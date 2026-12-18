@@ -2,8 +2,10 @@
 
 Run: python3 -B scripts/test_restore_host_content.py
 """
+import base64
 import hashlib
 import io
+import json
 import os
 from pathlib import Path
 import runpy
@@ -50,6 +52,36 @@ def make_version_row(
             if storage_override is not None
             else f"{storage_prefix}/versions/{product}/{version}/{fname}"
         ),
+    }
+
+
+def make_release_row(
+    project_id: str,
+    artifact_id: str,
+    data: bytes,
+    *,
+    schema: str = "env_main",
+    env_id: str | None = None,
+    storage_prefix: str = "/host-software",
+    digest_override: str | None = None,
+    size_override: int | None = None,
+    storage_override: str | None = None,
+    has_body: bool = False,
+) -> dict:
+    env_hash = hashlib.sha256(project_id.encode("utf-8")).hexdigest()
+    return {
+        "schema": schema,
+        "envId": project_id if env_id is None else env_id,
+        "projectId": project_id,
+        "id": artifact_id,
+        "digest": digest_override if digest_override is not None else hashlib.sha256(data).hexdigest(),
+        "sizeBytes": size_override if size_override is not None else len(data),
+        "storageLocation": (
+            storage_override
+            if storage_override is not None
+            else f"{storage_prefix}/release-artifacts/{env_hash}/{artifact_id}"
+        ),
+        "hasBody": has_body,
     }
 
 
@@ -460,6 +492,228 @@ class RestoreHostContentTest(unittest.TestCase):
         # With replace_existing=True (resume path), atomic swap succeeds cleanly.
         MOD["version_content"](good_tar, pkg_exist, [row1], replace_existing=True)
         self.assertEqual((pkg_exist / "versions" / "p1" / "1.0.0" / "a1-a1.bin").read_bytes(), art1)
+
+    def test_empty_release_artifacts_dir_and_incoming_excluded_in_backup_and_restore(self) -> None:
+        src = self.tmp / "src-empty-rel"
+        env_hash = hashlib.sha256(b"main").hexdigest()
+        (src / "release-artifacts" / env_hash).mkdir(parents=True, mode=0o700)
+        (src / "release-artifacts" / env_hash / ".incoming-stale-001").write_bytes(b"partial-upload")
+
+        archive = self.tmp / "empty-rel.tar"
+        MOD["backup_software_content"](src, archive, release_artifacts=[])
+        with tarfile.open(archive) as tar:
+            names = tar.getnames()
+        self.assertEqual(names, ["."])
+
+        # Also accept an archive explicitly containing empty release-artifacts/<envHash>/ and .incoming-*
+        old_tar = self.tmp / "old-empty-rel.tar"
+        with tarfile.open(old_tar, "w") as tar:
+            add_dir(tar, ".")
+            add_dir(tar, "release-artifacts")
+            add_dir(tar, f"release-artifacts/{env_hash}")
+            add_file(tar, f"release-artifacts/{env_hash}/.incoming-001", b"partial")
+        dst = self.tmp / "dst-empty-rel"
+        MOD["package_content"](old_tar, dst, defer_db_content=True)
+        MOD["db_verified_software_content"](old_tar, dst, release_artifacts=[])
+        self.assertFalse((dst / "release-artifacts").exists())
+
+    def test_release_artifacts_backup_restore_migration_sql_and_combined_atomicity(self) -> None:
+        src = self.tmp / "src-all-three"
+        src.mkdir(mode=0o700)
+        pkg_bytes = b"env-pkg-bytes"
+        env_hash, pkg_name = make_env_pkg(pkg_bytes)
+        (src / env_hash).mkdir(mode=0o700)
+        (src / env_hash / pkg_name).write_bytes(pkg_bytes)
+
+        ver_bytes = b"version-artifact-bytes"
+        ver_row = make_version_row("prod-a", "1.0.0", "art-v1", "svc/v1.bin", ver_bytes)
+        (src / "versions" / "prod-a" / "1.0.0").mkdir(parents=True, mode=0o700)
+        (src / "versions" / "prod-a" / "1.0.0" / "art-v1-v1.bin").write_bytes(ver_bytes)
+
+        rel_main = b"\x7fELF" + (b"main-release-" * 6000)
+        rel_other = b"\x7fELF" + (b"other-release-" * 6000)
+        h_main = hashlib.sha256(b"main").hexdigest()
+        h_other = hashlib.sha256(b"env-prod").hexdigest()
+        rel_rows = [
+            make_release_row("main", "a1b2c3d4e5f60718293a4b5c6d7e8f90", rel_main, schema="env_main", storage_prefix="/srv/old-root/packages"),
+            make_release_row("env-prod", "0f1e2d3c4b5a69788796a5b4c3d2e1f0", rel_other, schema="env_prod", storage_prefix="/host-software"),
+        ]
+        (src / "release-artifacts" / h_main).mkdir(parents=True, mode=0o700)
+        (src / "release-artifacts" / h_main / "a1b2c3d4e5f60718293a4b5c6d7e8f90").write_bytes(rel_main)
+        (src / "release-artifacts" / h_main / ".incoming-inflight").write_bytes(b"temp-bytes")
+        (src / "release-artifacts" / h_other).mkdir(parents=True, mode=0o700)
+        (src / "release-artifacts" / h_other / "0f1e2d3c4b5a69788796a5b4c3d2e1f0").write_bytes(rel_other)
+
+        archive = self.tmp / "all-three.tar"
+        MOD["backup_software_content"](src, archive, version_artifacts=[ver_row], release_artifacts=rel_rows)
+        with tarfile.open(archive) as tar:
+            names = tar.getnames()
+        self.assertIn(f"release-artifacts/{h_main}/a1b2c3d4e5f60718293a4b5c6d7e8f90", names)
+        self.assertIn(f"release-artifacts/{h_other}/0f1e2d3c4b5a69788796a5b4c3d2e1f0", names)
+        self.assertFalse(any(".incoming-" in n for n in names))
+
+        # Direct package_content without DB release manifest must refuse unverified release artifacts.
+        dst_unverified = self.tmp / "dst-rel-unverified"
+        with self.assertRaises(ValueError):
+            MOD["package_content"](archive, dst_unverified, version_artifacts=[ver_row])
+        self.assertFalse(os.path.lexists(dst_unverified))
+
+        # Two-phase restore matching scripts/restore.
+        dst = self.tmp / "dst-all-three"
+        MOD["package_content"](archive, dst, defer_db_content=True)
+        self.assertTrue((dst / env_hash / pkg_name).is_file())
+        self.assertFalse((dst / "versions").exists())
+        self.assertFalse((dst / "release-artifacts").exists())
+
+        MOD["db_verified_software_content"](archive, dst, version_artifacts=[ver_row], release_artifacts=rel_rows)
+        rf1 = dst / "release-artifacts" / h_main / "a1b2c3d4e5f60718293a4b5c6d7e8f90"
+        rf2 = dst / "release-artifacts" / h_other / "0f1e2d3c4b5a69788796a5b4c3d2e1f0"
+        self.assertEqual(rf1.read_bytes(), rel_main)
+        self.assertEqual(rf2.read_bytes(), rel_other)
+        self.assertEqual(stat.S_IMODE(rf1.stat().st_mode), 0o400)
+        self.assertEqual(stat.S_IMODE((dst / "release-artifacts" / h_main).stat().st_mode), 0o700)
+        self.assertFalse((dst / "release-artifacts" / h_main / ".incoming-inflight").exists())
+
+        # Rewrite SQL only rewrites migrated original path (/srv/old-root/packages -> /host-software),
+        # passes external values purely via Base64 COPY + parameterized USING (never raw literals),
+        # preserves original trigger mode ('O'/'A'/'R') and rejects abnormal trigger states ('D').
+        self.assertEqual(MOD["build_release_location_rewrite_sql"]([rel_rows[1]], target_root="/host-software"), "")
+
+        special_prefix = "/srv/ops's-host/$hiops_release_rewrite$/测试 \"100%\" ;--/pkg"
+        special_row = make_release_row(
+            "main", "a1b2c3d4e5f60718293a4b5c6d7e8f90", rel_main,
+            schema="env_main", storage_prefix=special_prefix,
+        )
+        rewrite_sql = MOD["build_release_location_rewrite_sql"]([special_row, rel_rows[1]], target_root="/host-software")
+        # External values MUST NOT appear as raw literals in generated SQL script.
+        self.assertNotIn(special_prefix, rewrite_sql)
+        self.assertNotIn("ops's-host", rewrite_sql)
+        self.assertNotIn("测试", rewrite_sql)
+        self.assertNotIn("a1b2c3d4e5f60718293a4b5c6d7e8f90", rewrite_sql)
+        self.assertNotIn("0f1e2d3c4b5a69788796a5b4c3d2e1f0", rewrite_sql)
+        # Static parameterized DO block + trigger state preservation checks.
+        self.assertIn("COPY _hiops_release_rewrite_chunks (seq, chunk) FROM STDIN;", rewrite_sql)
+        self.assertIn("USING rrec.new_location, rrec.id, rrec.project_id, rrec.size_bytes, rrec.sha256, rrec.old_location;", rewrite_sql)
+        self.assertIn("orig_tgenabled NOT IN ('O', 'A', 'R')", rewrite_sql)
+        self.assertIn("ENABLE TRIGGER immutable_release_software_artifacts", rewrite_sql)
+        self.assertIn("ENABLE ALWAYS TRIGGER immutable_release_software_artifacts", rewrite_sql)
+        self.assertIn("ENABLE REPLICA TRIGGER immutable_release_software_artifacts", rewrite_sql)
+        self.assertIn("post_tgenabled IS DISTINCT FROM orig_tgenabled", rewrite_sql)
+        # Decode Base64 COPY payload and confirm ONLY the migrated row is present with exact fields.
+        copy_start = rewrite_sql.index("COPY _hiops_release_rewrite_chunks (seq, chunk) FROM STDIN;\n")
+        copy_body = rewrite_sql[copy_start:].split("\n", 1)[1].split("\n\\.\n", 1)[0]
+        chunks = [line.split("\t", 1)[1] for line in copy_body.splitlines()]
+        decoded = json.loads(base64.b64decode("".join(chunks)).decode("utf-8"))
+        self.assertEqual(len(decoded), 1)
+        self.assertEqual(decoded[0]["schema"], "env_main")
+        self.assertEqual(decoded[0]["id"], "a1b2c3d4e5f60718293a4b5c6d7e8f90")
+        self.assertEqual(decoded[0]["oldLocation"], f"{special_prefix}/release-artifacts/{h_main}/a1b2c3d4e5f60718293a4b5c6d7e8f90")
+        self.assertEqual(decoded[0]["newLocation"], f"/host-software/release-artifacts/{h_main}/a1b2c3d4e5f60718293a4b5c6d7e8f90")
+
+    def test_release_artifacts_security_rejections_zero_pollution(self) -> None:
+        rel_data = b"release-artifact-data-payload"
+        h_main = hashlib.sha256(b"main").hexdigest()
+        h_other = hashlib.sha256(b"other").hexdigest()
+        aid = "art00112233445566778899aabbccdd"
+        row = make_release_row("main", aid, rel_data)
+        ver_bytes = b"good-version-bytes"
+        ver_row = make_version_row("prod-a", "1.0.0", "art-v1", "svc/v1.bin", ver_bytes)
+
+        # 1. Backup rejects symlink, corrupt SHA-256, missing file, and untracked/wrong-env file.
+        outside = self.tmp / "secret.txt"
+        outside.write_bytes(b"secret")
+        src_sym = self.tmp / "rel-bk-sym"
+        (src_sym / "release-artifacts" / h_main).mkdir(parents=True, mode=0o700)
+        os.symlink(outside, src_sym / "release-artifacts" / h_main / aid)
+        out_sym = self.tmp / "out-rel-sym.tar"
+        with self.assertRaisesRegex(ValueError, "符号链接"):
+            MOD["backup_software_content"](src_sym, out_sym, release_artifacts=[row])
+        self.assertFalse(out_sym.exists())
+
+        src_sym_inc = self.tmp / "rel-bk-sym-inc"
+        (src_sym_inc / "release-artifacts" / h_main).mkdir(parents=True, mode=0o700)
+        (src_sym_inc / "release-artifacts" / h_main / aid).write_bytes(rel_data)
+        os.symlink(outside, src_sym_inc / "release-artifacts" / h_main / ".incoming-evil")
+        with self.assertRaisesRegex(ValueError, "符号链接"):
+            MOD["backup_software_content"](src_sym_inc, self.tmp / "out-sym-inc.tar", release_artifacts=[row])
+
+        src_mixed = self.tmp / "rel-bk-mixed"
+        (src_mixed / "release-artifacts" / h_other).mkdir(parents=True, mode=0o700)
+        (src_mixed / "release-artifacts" / h_other / aid).write_bytes(rel_data)
+        with self.assertRaisesRegex(ValueError, "未登记|归属不符"):
+            MOD["backup_software_content"](src_mixed, self.tmp / "out-mixed.tar", release_artifacts=[row])
+
+        # 2. Restore rejects tampered SHA-256 while leaving BOTH versions/ and release-artifacts/ unpolluted!
+        bad_rel_tar = self.tmp / "bad-rel-with-good-ver.tar"
+        with tarfile.open(bad_rel_tar, "w") as tar:
+            add_dir(tar, ".")
+            add_file(tar, "versions/prod-a/1.0.0/art-v1-v1.bin", ver_bytes)
+            add_file(tar, f"release-artifacts/{h_main}/{aid}", b"RELEASE-artifact-data-payload")
+        pkg_dir = self.tmp / "pkg-atomic-check"
+        pkg_dir.mkdir(mode=0o700)
+        with self.assertRaisesRegex(ValueError, "SHA-256"):
+            MOD["db_verified_software_content"](bad_rel_tar, pkg_dir, version_artifacts=[ver_row], release_artifacts=[row])
+        self.assertEqual(list(pkg_dir.iterdir()), [], "neither versions nor release-artifacts may be published on failure")
+
+        # 3. Restore rejects missing release artifact, wrong-env file, symlink, traversal, duplicate, over-limit, and bad DB metadata.
+        good_tar = self.tmp / "good-rel.tar"
+        with tarfile.open(good_tar, "w") as tar:
+            add_dir(tar, ".")
+            add_file(tar, f"release-artifacts/{h_main}/{aid}", rel_data)
+
+        missing_tar = self.tmp / "missing-rel.tar"
+        with tarfile.open(missing_tar, "w") as tar:
+            add_dir(tar, ".")
+            add_dir(tar, "release-artifacts")
+        pkg2 = self.tmp / "pkg-missing-rel"
+        pkg2.mkdir(mode=0o700)
+        with self.assertRaisesRegex(ValueError, "缺少"):
+            MOD["release_artifact_content"](missing_tar, pkg2, [row])
+        self.assertEqual(list(pkg2.iterdir()), [])
+
+        # Missing software.tar when DB has local release artifact.
+        with self.assertRaisesRegex(ValueError, "software.tar"):
+            MOD["release_artifact_content"](None, pkg2, [row])
+
+        # Wrong-env placement in archive (mixed/cross-env).
+        wrong_env_tar = self.tmp / "wrong-env-rel.tar"
+        with tarfile.open(wrong_env_tar, "w") as tar:
+            add_dir(tar, ".")
+            add_file(tar, f"release-artifacts/{h_other}/{aid}", rel_data)
+        with self.assertRaisesRegex(ValueError, "未登记|归属不符"):
+            MOD["release_artifact_content"](wrong_env_tar, pkg2, [row])
+        self.assertEqual(list(pkg2.iterdir()), [])
+
+        # Over size limit.
+        with self.assertRaisesRegex(ValueError, "限额"):
+            MOD["release_artifact_content"](good_tar, pkg2, [row], max_release_bytes=len(rel_data) - 1)
+        self.assertEqual(list(pkg2.iterdir()), [])
+
+        # Symlink in release-artifacts/.incoming-* rejected at preflight before target creation.
+        sym_rel_tar = self.tmp / "sym-rel.tar"
+        with tarfile.open(sym_rel_tar, "w") as tar:
+            add_dir(tar, ".")
+            add_dir(tar, "release-artifacts")
+            add_dir(tar, f"release-artifacts/{h_main}")
+            add_symlink(tar, f"release-artifacts/{h_main}/.incoming-sym", "/etc/passwd")
+        dst_sym = self.tmp / "dst-sym-rel"
+        with self.assertRaisesRegex(ValueError, "符号链接"):
+            MOD["package_content"](sym_rel_tar, dst_sym, defer_db_content=True)
+        self.assertFalse(os.path.lexists(dst_sym))
+
+        # DB row ownership mismatch (envId != projectId), hasBody=True, or storageLocation escape / non-canonical rejected.
+        for bad_row in (
+            make_release_row("main", aid, rel_data, env_id="other"),
+            make_release_row("main", aid, rel_data, has_body=True),
+            make_release_row("main", aid, rel_data, storage_override=f"/host-software/release-artifacts/{h_other}/{aid}"),
+            make_release_row("main", aid, rel_data, storage_override="/etc/passwd"),
+            make_release_row("main", aid, rel_data, storage_override=f"/release-artifacts/{h_main}/{aid}"),
+            make_release_row("main", aid, rel_data, storage_override=f"/host-software//release-artifacts/{h_main}/{aid}"),
+            make_release_row("main", aid, rel_data, storage_override=f"/host-software/release-artifacts/{h_main}/{aid}/"),
+        ):
+            with self.assertRaises(ValueError):
+                MOD["release_artifact_content"](good_tar, pkg2, [bad_row])
+        self.assertEqual(list(pkg2.iterdir()), [])
 
 
 if __name__ == "__main__":
