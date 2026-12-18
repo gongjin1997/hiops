@@ -826,3 +826,75 @@ func TestScenario6LargeArtifactStreamingMemoryPostgres(t *testing.T) {
 	}
 	t.Logf("Scenario ⑥ streaming artifact (%d MiB) verified with O(1) heap growth: %d KiB", artifactBytes>>20, heapGrowth>>10)
 }
+
+// A release artifact uploaded through the catalog above the inline limit is kept as a
+// file under software.package_root and still reaches a real agent through a release.
+func TestCatalogFileArtifactReleasesToRealAgent(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 1)
+	script := "#!/bin/sh\necho file-artifact-ok\n" + strings.Repeat("# padding to move the upload past the inline limit\n", 3000)
+	var mpBuf bytes.Buffer
+	mw := multipart.NewWriter(&mpBuf)
+	_ = mw.WriteField("name", "file-bin")
+	_ = mw.WriteField("version", "1.0.0")
+	part, err := mw.CreateFormFile("file", "file-bin.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = part.Write([]byte(script))
+	_ = mw.Close()
+	req, err := http.NewRequest(http.MethodPost, h.HTTP.URL+"/api/v1/environments/"+h.EnvID+"/artifacts", &mpBuf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	req.AddCookie(h.AdminCookie)
+	req.AddCookie(h.CSRFCookie)
+	req.Header.Set("X-CSRF-Token", h.CSRFCookie.Value)
+	resp, err := h.HTTP.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	var artifact struct {
+		ID string `json:"id"`
+	}
+	if resp.StatusCode != http.StatusCreated || json.Unmarshal(raw, &artifact) != nil || artifact.ID == "" {
+		t.Fatalf("upload artifact HTTP %d: %s", resp.StatusCode, raw)
+	}
+	var kind string
+	var hasBody bool
+	if err := h.EnvDB().QueryRow(`SELECT storage_kind, body IS NOT NULL FROM software_artifacts WHERE id=$1`, artifact.ID).Scan(&kind, &hasBody); err != nil || kind != "local" || hasBody {
+		t.Fatalf("catalog upload storage kind=%s body=%v err=%v", kind, hasBody, err)
+	}
+	var cfgResp struct {
+		VersionID string `json:"versionId"`
+	}
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/configs", map[string]any{
+		"name": "file-bin-cfg", "environment": "staging", "content": "MODE=file\n",
+	}, http.StatusCreated, &cfgResp)
+	rel := h.DoRaw(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/releases", map[string]any{
+		"name": "file-bin-1.0.0", "application": "file-bin", "environment": "staging",
+		"artifactId": artifact.ID, "configVersionId": cfgResp.VersionID, "nodeIds": []string{h.Agents[0].NodeID},
+	}, map[string]string{httpx.IdempotencyKeyHeader: "file-artifact-rel-1"})
+	relRaw, _ := io.ReadAll(rel.Body)
+	_ = rel.Body.Close()
+	if rel.StatusCode != http.StatusCreated && rel.StatusCode != http.StatusAccepted {
+		t.Fatalf("create release HTTP %d: %s", rel.StatusCode, relRaw)
+	}
+	deadline := time.Now().Add(30 * time.Second)
+	for time.Now().Before(deadline) {
+		var list []struct {
+			Status string `json:"status"`
+		}
+		h.API(http.MethodGet, "/api/v1/environments/"+h.EnvID+"/releases", nil, http.StatusOK, &list)
+		if len(list) > 0 && list[0].Status == "succeeded" {
+			return
+		}
+		if len(list) > 0 && list[0].Status == "failed" {
+			t.Fatalf("release of file-stored artifact failed: %+v", list[0])
+		}
+		time.Sleep(150 * time.Millisecond)
+	}
+	t.Fatal("timed out waiting for the agent to install the file-stored artifact")
+}
