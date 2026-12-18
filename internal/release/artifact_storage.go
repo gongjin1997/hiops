@@ -29,8 +29,8 @@ const (
 )
 
 var (
-	errArtifactTooLarge = errors.New("artifact too large")
-	errArtifactStorage  = errors.New("artifact storage unavailable")
+	errArtifactTooLarge = errors.New("软件文件超过上传上限")
+	errArtifactStorage  = errors.New("制品存储不可用")
 )
 
 // releaseArtifactDirectory returns the owner-only directory for one environment's release files.
