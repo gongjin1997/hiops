@@ -253,6 +253,64 @@ func SyncRuntimeSettingsFromDB(ctx context.Context, db *sql.DB) {
 	salt.ConfigureSaltErrorKeywords(strings.Join(saltKeywords, ","))
 }
 
+// RuntimeSettingsRefreshInterval is how often each process re-reads live settings, so a
+// change saved by the API process reaches separately deployed workers and the other way round.
+const RuntimeSettingsRefreshInterval = 30 * time.Second
+
+// RunRuntimeSettingsRefresh re-reads log redaction words and Salt error keywords every
+// interval until ctx ends. A failed read keeps the values already in effect, so a brief
+// database outage never drops configured words back to the defaults.
+func RunRuntimeSettingsRefresh(ctx context.Context, db *sql.DB, interval time.Duration) {
+	if db == nil {
+		return
+	}
+	if interval <= 0 {
+		interval = RuntimeSettingsRefreshInterval
+	}
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			_ = RefreshRuntimeSettings(ctx, db)
+		}
+	}
+}
+
+// RefreshRuntimeSettings applies the stored log redaction words and Salt error keywords to
+// this process. It changes nothing and returns the error when either read fails.
+func RefreshRuntimeSettings(ctx context.Context, db *sql.DB) error {
+	words, err := readKeywordSetting(ctx, db, SettingSensitiveWords, false, httpx.DefaultSensitiveLogWords)
+	if err != nil {
+		return err
+	}
+	saltKeywords, err := readKeywordSetting(ctx, db, SettingSaltErrorKeywords, true, salt.DefaultSaltErrorKeywords)
+	if err != nil {
+		return err
+	}
+	httpx.SetSensitiveLogWords(words)
+	salt.ConfigureSaltErrorKeywords(strings.Join(saltKeywords, ","))
+	return nil
+}
+
+func readKeywordSetting(ctx context.Context, db *sql.DB, key string, lower bool, defaults []string) ([]string, error) {
+	var raw []byte
+	err := db.QueryRowContext(ctx, `SELECT value FROM system_settings WHERE key = $1`, key).Scan(&raw)
+	if err == sql.ErrNoRows {
+		return append([]string(nil), defaults...), nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var words []string
+	if json.Unmarshal(raw, &words) != nil || len(words) == 0 {
+		return append([]string(nil), defaults...), nil
+	}
+	return normalizeKeywordList(words, lower), nil
+}
+
 func (s *Service) loadSaltSettingsView(ctx context.Context) (SaltSettingsView, error) {
 	view := SaltSettingsView{
 		ErrorKeywords: append([]string(nil), salt.DefaultSaltErrorKeywords...),

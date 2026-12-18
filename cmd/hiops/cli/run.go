@@ -20,6 +20,7 @@ import (
 	_ "github.com/lib/pq"
 	"hiops/internal/app"
 	"hiops/internal/conf"
+	"hiops/internal/environment"
 	"hiops/internal/httpx"
 	"hiops/internal/migrate/previous"
 	"hiops/internal/software"
@@ -309,6 +310,8 @@ func firstString(values ...string) string {
 func startServiceWorkers(parent context.Context, mode string, srv *app.Server) func() {
 	ctx, cancel := context.WithCancel(parent)
 	var workers sync.WaitGroup
+	// Pick up settings saved by another process (api and workers can run separately).
+	workers.Go(func() { environment.RunRuntimeSettingsRefresh(ctx, srv.DB, environment.RuntimeSettingsRefreshInterval) })
 	if mode == "api" {
 		// In api-only mode DB schedulers are disabled, so keep the host-local stage reaper active.
 		workers.Go(func() { software.RunDownloadStageReaper(ctx) })
