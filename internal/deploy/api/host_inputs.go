@@ -34,20 +34,22 @@ import (
 // The same projection runs at save time and at admission. Only the latter
 // supplies parameter values and resolves the file body for the existing adapter.
 type stepContext struct {
-	key, tokenID string
-	env          string
-	ctx          context.Context
-	db           *sql.DB
-	app          string
-	actor        string
-	confirm      string
-	apiParams    map[string]bool
-	definitions  []TemplateParam
-	groupDefs    []TemplateParam
-	values       map[string]string
-	component    bool
-	inspect      bool
-	run          bool
+	key, tokenID    string
+	env             string
+	ctx             context.Context
+	db              *sql.DB
+	controlDB       *sql.DB
+	app             string
+	actor           string
+	confirm         string
+	sourceVersionID string
+	apiParams       map[string]bool
+	definitions     []TemplateParam
+	groupDefs       []TemplateParam
+	values          map[string]string
+	component       bool
+	inspect         bool
+	run             bool
 }
 
 func (c stepContext) hosts(e stepErrors, raw any) []string {
@@ -231,12 +233,59 @@ func (c stepContext) resolveScriptParamValue(raw string) (string, bool, string) 
 	return resolved, true, ""
 }
 
+func (c stepContext) resolveVersionScriptExecUser(digest string) (string, error) {
+	if !c.run || c.sourceVersionID == "" || digest == "" || c.controlDB == nil || c.db == nil {
+		return "", nil
+	}
+	var inVersion bool
+	if err := c.controlDB.QueryRowContext(c.ctx, `SELECT EXISTS(
+ SELECT 1 FROM delivery_version_scripts s
+ JOIN delivery_product_versions v ON v.id = s.version_id
+ WHERE s.version_id=$1 AND v.status='ready' AND (v.scope='platform' OR v.env_id=$2)
+   AND lower(s.sha256)=$3)`, c.sourceVersionID, c.env, digest).Scan(&inVersion); err != nil {
+		return "", err
+	}
+	if !inVersion {
+		return "", nil
+	}
+	var user string
+	err := c.db.QueryRowContext(c.ctx, `SELECT coalesce(execute_user,'')
+ FROM ops_scripts WHERE appid=$1 AND script_status='approved' AND lower(sha256)=$2
+ ORDER BY registry_revision DESC, created_date DESC, id DESC LIMIT 1`, c.app, digest).Scan(&user)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	user = strings.TrimSpace(user)
+	if !contract.IACFileUserRegex.MatchString(user) {
+		return "", nil
+	}
+	return user, nil
+}
+
 func (c stepContext) script(e stepErrors) (map[string]any, error) {
 	var in scriptInput
 	if !e.decode(&in) {
 		return nil, nil
 	}
 	hosts := c.hosts(e, in.Hosts)
+	if c.run && c.sourceVersionID != "" && strings.TrimSpace(in.User) == "" {
+		cand := strings.ToLower(strings.TrimSpace(in.Digest))
+		if cand == "" && strings.TrimSpace(in.Content) != "" && len(in.Content) <= 64<<10 && !strings.ContainsRune(in.Content, 0) {
+			cand = agentproto.ScriptContentDigest(in.Content)
+		}
+		if validDigest(cand) {
+			resolvedUser, err := c.resolveVersionScriptExecUser(cand)
+			if err != nil {
+				return nil, err
+			}
+			if resolvedUser != "" {
+				in.User = resolvedUser
+			}
+		}
+	}
 	timeout := hostOptions(e, in.User)
 	if strings.TrimSpace(in.ID) == "" && strings.TrimSpace(in.Content) == "" && in.Digest == "" {
 		e.config("scriptId", "请选择已登记脚本或填写脚本内容")

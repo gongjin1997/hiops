@@ -21,6 +21,7 @@ import (
 	"hiops/internal/deploy/api/sqlfiles"
 	"hiops/internal/deploy/api/stackparams"
 	"hiops/internal/deploy/api/templateusage"
+	"hiops/internal/deploy/contract"
 	"hiops/internal/deploy/hostaction"
 	"hiops/internal/deploy/stack"
 	"hiops/internal/execution"
@@ -1575,7 +1576,58 @@ func decodeTemplatePayload(id string, raw []byte) TemplateRecord {
 		protectLegacyConfig(&tpl.Steps[i])
 		protectLegacyAPI(&tpl.Steps[i])
 	}
+	if tpl.SourceVersionID != "" {
+		projectVersionTemplate(&tpl)
+	}
 	return tpl
+}
+
+func projectVersionTemplate(tpl *TemplateRecord) {
+	hasParam := func(key string) bool {
+		for _, p := range tpl.Parameters {
+			if p.Key == key {
+				return true
+			}
+		}
+		return false
+	}
+	ensureParam := func(p TemplateParam) {
+		if !hasParam(p.Key) {
+			tpl.Parameters = append(tpl.Parameters, p)
+		}
+	}
+	for i := range tpl.Steps {
+		st := &tpl.Steps[i]
+		if st.Config == nil {
+			st.Config = map[string]any{}
+		}
+		switch st.Type {
+		case "sqlTool":
+			delete(st.Config, "connectionUrl")
+			delete(st.Config, "username")
+			delete(st.Config, "password")
+			delete(st.Config, "paramSnapshotId")
+			if ref, _ := st.Config["connectionRef"].(string); strings.TrimSpace(ref) == "" {
+				st.Config["connectionRef"] = "${DB_CONNECTION_REF}"
+				ensureParam(TemplateParam{
+					Key:         "DB_CONNECTION_REF",
+					Type:        ParamTypeString,
+					Required:    true,
+					Description: "本环境已登记数据库连接名称",
+				})
+			}
+		case "script":
+			if _, provided, _ := contract.FormatHostParamValue(st.Config["hosts"]); !provided {
+				st.Config["hosts"] = "${TARGET_HOSTS}"
+				ensureParam(TemplateParam{
+					Key:         "TARGET_HOSTS",
+					Type:        ParamTypeHost,
+					Required:    true,
+					Description: "目标部署主机",
+				})
+			}
+		}
+	}
 }
 
 func (s *Service) recordEnvAudit(ctx context.Context, envID string, actor httpx.Actor, action, resID string, detail map[string]any) {
@@ -1824,6 +1876,48 @@ func (s *Service) admitStack(w http.ResponseWriter, r *http.Request, db *sql.DB,
 			})
 		}
 	}
+	versionSQL := map[string]boundVersionSQL{}
+	for i, t := range locked {
+		if !t.ReadOnly || strings.TrimSpace(t.SourceVersionID) == "" {
+			continue
+		}
+		prefix := ""
+		if st.RunGroupID != "" {
+			prefix = RunGroupMemberKey(plan.members[i], i) + ":"
+		}
+		for stepIdx, spec := range plan.steps {
+			if spec.ExecutorType != "sqlTool" {
+				continue
+			}
+			if prefix != "" && !strings.HasPrefix(spec.Key, prefix) {
+				continue
+			}
+			var in struct {
+				SQLFile string `json:"sqlFile"`
+			}
+			if json.Unmarshal(spec.Input, &in) != nil {
+				continue
+			}
+			sqlFile := strings.TrimSpace(in.SQLFile)
+			if sqlFile == "" {
+				continue
+			}
+			digest, msg, err := loadVersionSQLDigest(ctx, s.ControlDB, scope.env, t.SourceVersionID, sqlFile)
+			if err != nil {
+				versionFailure(w, err)
+				return
+			}
+			if msg != "" {
+				field := fmt.Sprintf("steps[%d].config.sqlFile", stepIdx)
+				if st.RunGroupID != "" {
+					field = fmt.Sprintf("members[%d].steps[0].config.sqlFile", i)
+				}
+				httpx.FailField(w, field, msg)
+				return
+			}
+			versionSQL[spec.Key] = boundVersionSQL{VersionID: t.SourceVersionID, SQLFile: sqlFile, SHA256: digest}
+		}
+	}
 	for i, spec := range plan.steps {
 		if spec.PreparedHostAction {
 			if err := hostaction.Recheck(ctx, tx, scope.env, scope.app, actor.ID, spec); err != nil {
@@ -1871,8 +1965,9 @@ func (s *Service) admitStack(w http.ResponseWriter, r *http.Request, db *sql.DB,
 	st.ID, st.ExecutionRunID, st.Status, st.CreatedBy, st.CreatedAt = store.UID(), run.ID, run.Status, actor.ID, time.Now().UTC().Format(time.RFC3339)
 	raw, err := json.Marshal(struct {
 		StackRecord
-		App string `json:"appId"`
-	}{st, scope.app})
+		App        string                     `json:"appId"`
+		VersionSQL map[string]boundVersionSQL `json:"versionSqlBindings,omitempty"`
+	}{st, scope.app, versionSQL})
 	if err == nil {
 		_, err = (versionWriter{tx}).ExecContext(ctx, `INSERT INTO deploy_stacks(family,id,payload) VALUES('dp_stack_v1',$1,$2)`, st.ID, raw)
 	}

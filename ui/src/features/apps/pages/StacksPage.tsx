@@ -54,6 +54,61 @@ export function StacksPage() {
     });
   }, [allStacks, list.q, list.filters.kind, list.filters.status]);
 
+  // 历史失败/取消且无 templateVersion 的行直显“选择版本后部署”与“重试失败步骤”（约 219px）；按权限收窄或隐藏操作列，1280 默认列宽 884px 无横向溢出（DESIGN.md 5.6）
+  const opsColumn: Column<DeployStack> = {
+    key: "ops",
+    title: S.cols.actions,
+    width: canRead ? 244 : 132,
+    render: (_, r) => (
+      <RowActions
+        max={2}
+        actions={[
+          canExec && canRead && r.templateId && r.templateVersion
+            ? { key: "again", label: S.deployAgain, onClick: () => navigate(deployHref(env, r.templateId ?? "", r.templateVersion ?? "")) }
+            : false,
+          canExec && canRead && r.templateId && !r.templateVersion
+            ? { key: "choose", label: L.chooseNew, onClick: () => navigate(envHref(env,
+              "apps/stacks/new?templateId=" + enc(r.templateId ?? "") + "&chooseVersion=1")) }
+            : false,
+          canExec && (r.status === "failed" || r.status === "cancelled")
+            ? {
+                key: "retry",
+                label: S.retry,
+                onClick: () => {
+                  if (prod.isProd) {
+                    void confirm({
+                      title: S.prodRetryTitle(r.name),
+                      content: S.prodRetryBody,
+                      okText: S.retry,
+                      ...prod.confirmProps,
+                      onOk: () => act.mutateAsync({ id: r.id, action: "retry", confirmEnvironment: prod.confirmEnvironment }),
+                    });
+                    return;
+                  }
+                  void act.mutateAsync({ id: r.id, action: "retry" });
+                },
+              }
+            : false,
+          canExec && (r.status === "running" || r.status === "pending")
+            ? {
+                key: "cancel",
+                label: S.cancel,
+                danger: true,
+                onClick: () =>
+                  void confirm({
+                    title: S.cancelTitle(r.name),
+                    content: S.cancelBody,
+                    okText: S.cancel,
+                    danger: true,
+                    onOk: () => act.mutateAsync({ id: r.id, action: "cancel" }),
+                  }),
+              }
+            : false,
+        ]}
+      />
+    ),
+  };
+
   const cols: Column<DeployStack>[] = [
     {
       key: "name",
@@ -74,59 +129,7 @@ export function StacksPage() {
     },
     { key: "by", title: S.cols.creator, width: 120, defaultHidden: true, render: (_, r) => <Person name={formatActorName(r.createdBy)} /> },
     { key: "at", title: S.cols.createdAt, width: TIME_WIDTH, render: (_, r) => <Time value={r.createdAt} /> },
-    {
-      key: "ops",
-      title: S.cols.actions,
-      width: 196,
-      render: (_, r) => (
-        <RowActions
-          max={2}
-          actions={[
-            canExec && canRead && r.templateId && r.templateVersion
-              ? { key: "again", label: S.deployAgain, onClick: () => navigate(deployHref(env, r.templateId ?? "", r.templateVersion ?? "")) }
-              : false,
-            canExec && canRead && r.templateId && !r.templateVersion
-              ? { key: "choose", label: L.chooseNew, onClick: () => navigate(envHref(env,
-                "apps/stacks/new?templateId=" + enc(r.templateId ?? "") + "&chooseVersion=1")) }
-              : false,
-            canExec && (r.status === "failed" || r.status === "cancelled")
-              ? {
-                  key: "retry",
-                  label: S.retry,
-                  onClick: () => {
-                    if (prod.isProd) {
-                      void confirm({
-                        title: S.prodRetryTitle(r.name),
-                        content: S.prodRetryBody,
-                        okText: S.retry,
-                        ...prod.confirmProps,
-                        onOk: () => act.mutateAsync({ id: r.id, action: "retry", confirmEnvironment: prod.confirmEnvironment }),
-                      });
-                      return;
-                    }
-                    void act.mutateAsync({ id: r.id, action: "retry" });
-                  },
-                }
-              : false,
-            canExec && (r.status === "running" || r.status === "pending")
-              ? {
-                  key: "cancel",
-                  label: S.cancel,
-                  danger: true,
-                  onClick: () =>
-                    void confirm({
-                      title: S.cancelTitle(r.name),
-                      content: S.cancelBody,
-                      okText: S.cancel,
-                      danger: true,
-                      onOk: () => act.mutateAsync({ id: r.id, action: "cancel" }),
-                    }),
-                }
-              : false,
-          ]}
-        />
-      ),
-    },
+    ...(canExec ? [opsColumn] : []),
   ];
 
   return (
