@@ -270,6 +270,9 @@ it("关闭再打开引入表单不复用旧账号", async () => {
   open();
   await select();
   click("取消");
+  await screen.findByText(msg.common.leaveTitle);
+  click(msg.common.leave);
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   open();
   expect(screen.queryByRole("combobox")).toBeNull();
   click("开始引入");
