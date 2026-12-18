@@ -90,6 +90,20 @@ jobs:
       - name: Go unit and PostgreSQL integration tests
         run: ./scripts/ci --only go-test --shard ${{ matrix.shard }}/6
 
+  # 数据竞争检查：不连数据库的单元测试加 -race 跑一遍。连库的测试在这里会自动跳过，
+  # 它们照常在 go-test 里跑；12-18 本地全量跑过一次没有发现竞争，约 3 分钟。
+  go-race:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Go unit tests with race detector
+        run: go test -race -count=1 ./...
+
   vulncheck:
     runs-on: ubuntu-latest
     timeout-minutes: 15
