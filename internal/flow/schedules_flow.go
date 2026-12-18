@@ -10,6 +10,8 @@ import (
 	nodepkg "hiops/internal/node"
 	"hiops/internal/release"
 	"hiops/internal/store"
+	"net/http"
+	"sort"
 )
 
 // insertFlowRun requires the caller to hold the project's write lock and authorize
@@ -75,17 +77,17 @@ func bindScheduledTemplate(raw []byte, bindings map[string]scheduleBinding) (flo
 	if err := json.Unmarshal(raw, &spec); err != nil {
 		return spec, err
 	}
-	used := 0
+	used := map[string]bool{}
 	for i := range spec.Steps {
 		node := &spec.Steps[i]
 		if node.Kind != "deploy" && node.Kind != "checkpoint" {
-			return spec, httpx.ChangeBad("计划只支持节点部署与人工检查点，变更工作流需要单独审批")
+			return spec, scheduleFieldError("templateId", "计划只支持节点部署与人工检查点，变更工作流需要单独审批")
 		}
 		binding, exists := bindings[node.Key]
 		if !exists || node.Kind != "deploy" || node.Release == nil {
 			continue
 		}
-		used++
+		used[node.Key] = true
 		if binding.ArtifactID != nil {
 			node.Release.ArtifactID = *binding.ArtifactID
 		}
@@ -96,8 +98,23 @@ func bindScheduledTemplate(raw []byte, bindings map[string]scheduleBinding) (flo
 			node.Release.NodeIDs = append([]string{}, binding.NodeIDs...)
 		}
 	}
-	if used != len(bindings) {
-		return spec, httpx.ChangeBad("参数只能绑定到模板声明的部署步骤")
+	if len(used) != len(bindings) {
+		var fe httpx.FieldErrors
+		keys := make([]string, 0, len(bindings))
+		for k := range bindings {
+			if !used[k] {
+				keys = append(keys, k)
+			}
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			if release.ApplicationSlug.MatchString(k) {
+				fe.Add("bindings."+k, "参数只能绑定到模板声明的部署步骤")
+			} else {
+				fe.Add("bindings", "参数只能绑定到模板声明的部署步骤")
+			}
+		}
+		return spec, scheduleFieldsError(fe)
 	}
 	return spec, spec.normalize()
 }
@@ -108,9 +125,6 @@ func (s *Service) validateScheduledTarget(ctx context.Context, tx *sql.Tx, proje
 			continue
 		}
 		input := *node.Release
-		if err := nodepkg.RequireHostsInEnvironment(ctx, tx, project, input.NodeIDs); err != nil {
-			return err
-		}
 		var archived bool
 		err := tx.QueryRowContext(ctx, `SELECT archived FROM env_apps WHERE project_id=$1 AND slug=$2`, project, input.Application).Scan(&archived)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
@@ -119,11 +133,52 @@ func (s *Service) validateScheduledTarget(ctx context.Context, tx *sql.Tx, proje
 		if archived {
 			return httpx.ReleaseConflict("计划的目标应用已归档")
 		}
+		var fe httpx.FieldErrors
+		prefix := "bindings." + node.Key + "."
+		hasEnvErr := false
 		if _, err := release.ReadReleasePayload(ctx, tx, project, input); err != nil {
-			return err
+			var re *httpx.ReleaseError
+			if errors.As(err, &re) && re.Status == http.StatusUnprocessableEntity && re.Details != nil {
+				if list, ok := re.Details["fields"].([]httpx.FieldError); ok && len(list) > 0 {
+					for _, f := range list {
+						if f.Field == "environment" {
+							hasEnvErr = true
+							fe.Add("templateId", f.Message)
+						} else {
+							fe.Add(prefix+f.Field, f.Message)
+						}
+					}
+				} else {
+					return err
+				}
+			} else {
+				return err
+			}
 		}
-		if _, err := release.ReadReleaseTargets(ctx, tx, project, input.Environment, input.NodeIDs); err != nil {
-			return err
+		if !hasEnvErr {
+			hostErrRecorded := false
+			if err := nodepkg.RequireHostsInEnvironment(ctx, tx, project, input.NodeIDs); err != nil {
+				var re *httpx.ReleaseError
+				if errors.As(err, &re) && re.Status == http.StatusUnprocessableEntity {
+					fe.Add(prefix+"nodeIds", re.Message)
+					hostErrRecorded = true
+				} else {
+					return err
+				}
+			}
+			if !hostErrRecorded {
+				if _, err := release.ReadReleaseTargets(ctx, tx, project, input.Environment, input.NodeIDs); err != nil {
+					var re *httpx.ReleaseError
+					if errors.As(err, &re) && re.Status == http.StatusUnprocessableEntity {
+						fe.Add(prefix+"nodeIds", re.Message)
+					} else {
+						return err
+					}
+				}
+			}
+		}
+		if fe.Any() {
+			return scheduleFieldsError(fe)
 		}
 	}
 	return nil

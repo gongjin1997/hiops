@@ -17,6 +17,7 @@ import (
 	"strings"
 	"testing"
 
+	"hiops/internal/httpx"
 	"hiops/internal/release"
 )
 
@@ -463,8 +464,8 @@ func TestReleaseTargetsNameRejectedNodesPostgres(t *testing.T) {
 	}
 	_, err = release.ReadReleaseTargets(ctx, tx, "main", "staging", []string{"t-ok", "t-dev", "t-off", "t-missing"})
 	var rejected *releaseError
-	if !errors.As(err, &rejected) || rejected.Status != 400 {
-		t.Fatalf("expected a 400 rejection, got %v", err)
+	if !errors.As(err, &rejected) || rejected.Status != 422 || rejected.Code != httpx.ErrCodeValidationFailed {
+		t.Fatalf("expected a 422 VALIDATION_FAILED rejection, got %v", err)
 	}
 	for _, want := range []string{"dev node（属于 development 环境）", "off node（已停用）", "t-missing（节点不存在）"} {
 		if !strings.Contains(rejected.Message, want) {

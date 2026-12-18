@@ -219,13 +219,20 @@ func TestFlowG01DecodeAndG05ActionFieldErrorsOffline(t *testing.T) {
 		}
 	})
 
-	t.Run("scheduleInvalidKindPreserves400", func(t *testing.T) {
+	t.Run("scheduleInvalidKindReturns422FieldError", func(t *testing.T) {
 		body := `{"name":"s1","templateId":"tpl-1","revision":1,"kind":"monthly","timezone":"Asia/Shanghai","localStart":"2026-12-20T09:00","missedPolicy":"skip","bindings":{}}`
 		req := httptest.NewRequest(http.MethodPost, "/api/v1/environments/main/schedules", strings.NewReader(body))
 		w := httptest.NewRecorder()
 		mux.ServeHTTP(w, req)
-		if w.Code != http.StatusBadRequest {
-			t.Fatalf("got %d, want 400: %s", w.Code, w.Body.String())
+		if w.Code != http.StatusUnprocessableEntity {
+			t.Fatalf("got %d, want 422: %s", w.Code, w.Body.String())
+		}
+		var env errEnv
+		if err := json.Unmarshal(w.Body.Bytes(), &env); err != nil {
+			t.Fatal(err)
+		}
+		if env.Error.Code != httpx.ErrCodeValidationFailed || len(env.Error.Details.Fields) != 1 || env.Error.Details.Fields[0].Field != "kind" {
+			t.Fatalf("unexpected schedule kind 422 payload: %+v", env)
 		}
 	})
 

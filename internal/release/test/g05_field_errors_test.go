@@ -1,15 +1,48 @@
 package release_test
 
 import (
+	"bytes"
+	"context"
+	"database/sql"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
+	"hiops/internal/app"
+	delivwire "hiops/internal/delivery/wire"
 	"hiops/internal/httpx"
 	"hiops/internal/release"
+	"hiops/internal/testkit"
 )
+
+func decodeG05Envelope(t *testing.T, rec *httptest.ResponseRecorder, wantStatus int) (string, map[string]string) {
+	t.Helper()
+	if rec.Code != wantStatus {
+		t.Fatalf("HTTP %d, want %d: %s", rec.Code, wantStatus, rec.Body.String())
+	}
+	var env struct {
+		Error struct {
+			Code    string `json:"code"`
+			Message string `json:"message"`
+			Details struct {
+				Fields []httpx.FieldError `json:"fields"`
+			} `json:"details"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &env); err != nil {
+		t.Fatalf("decode error body %s: %v", rec.Body.String(), err)
+	}
+	got := map[string]string{}
+	for _, f := range env.Error.Details.Fields {
+		if f.Field == "" || strings.TrimSpace(f.Message) == "" {
+			t.Fatalf("empty field error item: %+v", f)
+		}
+		got[f.Field] = f.Message
+	}
+	return env.Error.Code, got
+}
 
 func TestReleaseG05FieldErrorsContractOffline(t *testing.T) {
 	mux := http.NewServeMux()
@@ -27,39 +60,41 @@ func TestReleaseG05FieldErrorsContractOffline(t *testing.T) {
 		method     string
 		path       string
 		body       string
-		wantStatus int
 		wantFields []string
 	}{
 		{
-			name:       "createNodeBlankFields",
+			name:       "createNodeBlankFieldsParallel",
 			method:     http.MethodPost,
 			path:       "/api/v1/environments/main/nodes",
 			body:       `{"name":"","environment":"","address":""}`,
-			wantStatus: http.StatusBadRequest,
 			wantFields: []string{"name", "environment", "address"},
 		},
 		{
-			name:       "createConfigMissingContent",
+			name:       "createConfigMissingFieldsAndBadAppParallel",
 			method:     http.MethodPost,
 			path:       "/api/v1/environments/main/configs",
-			body:       `{"name":"","environment":"staging"}`,
-			wantStatus: http.StatusBadRequest,
-			wantFields: []string{"name", "content"},
+			body:       `{"name":"","environment":"","application":"-bad"}`,
+			wantFields: []string{"name", "environment", "application", "content"},
 		},
 		{
-			name:       "updateConfigInvalidVersionAndMissingContent",
+			name:       "updateConfigInvalidVersionAndMissingContentParallel",
 			method:     http.MethodPut,
 			path:       "/api/v1/environments/main/configs/cfg-1",
 			body:       `{"expectedVersion":0}`,
-			wantStatus: http.StatusBadRequest,
 			wantFields: []string{"expectedVersion", "content"},
+		},
+		{
+			name:       "createReleaseAllInvalidFieldsParallel",
+			method:     http.MethodPost,
+			path:       "/api/v1/environments/main/releases",
+			body:       `{"packageFormat":"bad","maxConcurrentDownloads":-1,"maxConcurrentInstalls":-2,"name":" ","application":"-bad","environment":"a/b","artifactId":"","configVersionId":"","nodeIds":[]}`,
+			wantFields: []string{"packageFormat", "maxConcurrentDownloads", "maxConcurrentInstalls", "name", "application", "environment", "artifactId", "configVersionId", "nodeIds"},
 		},
 		{
 			name:       "createReleaseInvalidPackageFormat",
 			method:     http.MethodPost,
 			path:       "/api/v1/environments/main/releases",
 			body:       `{"packageFormat":"bad","name":"r1","application":"demo","environment":"staging","artifactId":"a1","configVersionId":"c1","nodeIds":["n1"]}`,
-			wantStatus: http.StatusBadRequest,
 			wantFields: []string{"packageFormat"},
 		},
 		{
@@ -67,7 +102,6 @@ func TestReleaseG05FieldErrorsContractOffline(t *testing.T) {
 			method:     http.MethodPost,
 			path:       "/api/v1/environments/main/releases",
 			body:       `{"name":"r1","application":"demo","environment":"staging","artifactId":"a1","configVersionId":"c1","nodeIds":["n1"],"maxConcurrentDownloads":-1,"maxConcurrentInstalls":-2}`,
-			wantStatus: http.StatusBadRequest,
 			wantFields: []string{"maxConcurrentDownloads", "maxConcurrentInstalls"},
 		},
 		{
@@ -75,7 +109,6 @@ func TestReleaseG05FieldErrorsContractOffline(t *testing.T) {
 			method:     http.MethodPost,
 			path:       "/api/v1/environments/main/releases",
 			body:       `{"name":" ","application":"demo","environment":"staging","artifactId":"a1","configVersionId":"c1","nodeIds":["n1"]}`,
-			wantStatus: http.StatusBadRequest,
 			wantFields: []string{"name"},
 		},
 		{
@@ -83,7 +116,6 @@ func TestReleaseG05FieldErrorsContractOffline(t *testing.T) {
 			method:     http.MethodPost,
 			path:       "/api/v1/environments/main/releases",
 			body:       `{"name":"r1","application":"-bad","environment":"staging","artifactId":"a1","configVersionId":"c1","nodeIds":["n1"]}`,
-			wantStatus: http.StatusBadRequest,
 			wantFields: []string{"application"},
 		},
 		{
@@ -91,7 +123,6 @@ func TestReleaseG05FieldErrorsContractOffline(t *testing.T) {
 			method:     http.MethodPost,
 			path:       "/api/v1/environments/main/releases",
 			body:       `{"name":"r1","application":"demo","environment":"a/b","artifactId":"a1","configVersionId":"c1","nodeIds":["n1"]}`,
-			wantStatus: http.StatusBadRequest,
 			wantFields: []string{"environment"},
 		},
 		{
@@ -99,7 +130,6 @@ func TestReleaseG05FieldErrorsContractOffline(t *testing.T) {
 			method:     http.MethodPost,
 			path:       "/api/v1/environments/main/releases",
 			body:       `{"name":"r1","application":"demo","environment":"staging","artifactId":"","configVersionId":"c1","nodeIds":["n1"]}`,
-			wantStatus: http.StatusBadRequest,
 			wantFields: []string{"artifactId"},
 		},
 		{
@@ -107,7 +137,6 @@ func TestReleaseG05FieldErrorsContractOffline(t *testing.T) {
 			method:     http.MethodPost,
 			path:       "/api/v1/environments/main/releases",
 			body:       `{"name":"r1","application":"demo","environment":"staging","artifactId":"a1","configVersionId":"","nodeIds":["n1"]}`,
-			wantStatus: http.StatusBadRequest,
 			wantFields: []string{"configVersionId"},
 		},
 		{
@@ -115,7 +144,6 @@ func TestReleaseG05FieldErrorsContractOffline(t *testing.T) {
 			method:     http.MethodPost,
 			path:       "/api/v1/environments/main/releases",
 			body:       `{"name":"r1","application":"demo","environment":"staging","artifactId":"a1","configVersionId":"c1","nodeIds":[]}`,
-			wantStatus: http.StatusBadRequest,
 			wantFields: []string{"nodeIds"},
 		},
 	}
@@ -125,35 +153,152 @@ func TestReleaseG05FieldErrorsContractOffline(t *testing.T) {
 			req := httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body))
 			rec := httptest.NewRecorder()
 			mux.ServeHTTP(rec, req)
-			if rec.Code != tc.wantStatus {
-				t.Fatalf("HTTP %d, want %d: %s", rec.Code, tc.wantStatus, rec.Body.String())
-			}
-			var env struct {
-				Error struct {
-					Code    string `json:"code"`
-					Details struct {
-						Fields []httpx.FieldError `json:"fields"`
-					} `json:"details"`
-				} `json:"error"`
-			}
-			if err := json.Unmarshal(rec.Body.Bytes(), &env); err != nil {
-				t.Fatalf("decode error body %s: %v", rec.Body.String(), err)
-			}
-			if env.Error.Code != httpx.ErrCodeValidationFailed {
-				t.Fatalf("code = %q, want %q", env.Error.Code, httpx.ErrCodeValidationFailed)
-			}
-			got := map[string]bool{}
-			for _, f := range env.Error.Details.Fields {
-				if f.Field == "" || strings.TrimSpace(f.Message) == "" {
-					t.Fatalf("empty field error item: %+v", f)
-				}
-				got[f.Field] = true
+			code, got := decodeG05Envelope(t, rec, http.StatusUnprocessableEntity)
+			if code != httpx.ErrCodeValidationFailed {
+				t.Fatalf("code = %q, want %q", code, httpx.ErrCodeValidationFailed)
 			}
 			for _, wf := range tc.wantFields {
-				if !got[wf] {
-					t.Fatalf("missing field %q in details.fields=%+v (body=%s)", wf, env.Error.Details.Fields, rec.Body.String())
+				if _, ok := got[wf]; !ok {
+					t.Fatalf("missing field %q in details.fields=%v (body=%s)", wf, got, rec.Body.String())
 				}
 			}
 		})
+	}
+
+	// Format/decode/unknown-field/query-param errors MUST stay HTTP 400.
+	bad400Cases := []struct {
+		name   string
+		method string
+		path   string
+		body   string
+	}{
+		{"malformedJSONNode", http.MethodPost, "/api/v1/environments/main/nodes", `{bad`},
+		{"unknownFieldNode", http.MethodPost, "/api/v1/environments/main/nodes", `{"name":"n1","environment":"staging","address":"192.0.2.10","extra":1}`},
+		{"wrongTypeConfigVersion", http.MethodPut, "/api/v1/environments/main/configs/c1", `{"expectedVersion":"one","content":"a"}`},
+		{"unknownFieldRelease", http.MethodPost, "/api/v1/environments/main/releases", `{"name":"r1","application":"demo","environment":"staging","artifactId":"a1","configVersionId":"c1","nodeIds":["n1"],"extra":1}`},
+		{"badQueryNodes", http.MethodGet, "/api/v1/environments/main/nodes?application=-bad", ``},
+		{"badQueryConfigs", http.MethodGet, "/api/v1/environments/main/configs?application=-bad", ``},
+		{"badQueryReleasesStatus", http.MethodGet, "/api/v1/environments/main/releases?status=bogus", ``},
+	}
+	for _, tc := range bad400Cases {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body))
+			rec := httptest.NewRecorder()
+			mux.ServeHTTP(rec, req)
+			if rec.Code != http.StatusBadRequest {
+				t.Fatalf("HTTP %d, want 400: %s", rec.Code, rec.Body.String())
+			}
+		})
+	}
+}
+
+func TestReleaseG05DatabaseFieldValidationPostgres(t *testing.T) {
+	ctx := context.Background()
+	dsn := testkit.PostgresDSN(t)
+	db, err := sql.Open("postgres", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	const adminPass = "G05RelAdmin!2026"
+	srv, err := app.New(ctx, db, app.Options{
+		AdminPassword:  adminPass,
+		EnvironmentDSN: dsn,
+		Delivery:       delivwire.Options{CredentialKey: strings.Repeat("5c", 32)},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+	h := srv.Handler(nil)
+
+	doReq := func(method, path string, body any, cookie *http.Cookie) *httptest.ResponseRecorder {
+		t.Helper()
+		var raw []byte
+		if body != nil {
+			raw, _ = json.Marshal(body)
+		}
+		req := httptest.NewRequest(method, path, bytes.NewReader(raw))
+		if body != nil {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		if cookie != nil {
+			req.AddCookie(cookie)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec
+	}
+
+	loginRec := doReq(http.MethodPost, "/api/v1/login", map[string]string{
+		"username": "admin",
+		"password": adminPass,
+	}, nil)
+	if loginRec.Code != http.StatusOK {
+		t.Fatalf("admin login failed: %d %s", loginRec.Code, loginRec.Body.String())
+	}
+	var admin *http.Cookie
+	for _, c := range loginRec.Result().Cookies() {
+		if c.Name == httpx.SessionCookieName {
+			admin = c
+		}
+	}
+	if admin == nil {
+		t.Fatal("missing admin cookie")
+	}
+
+	// 1. POST /nodes unregistered target environment -> 422 environment
+	rec := doReq(http.MethodPost, "/api/v1/environments/main/nodes", map[string]any{
+		"name":        "node-g05",
+		"environment": "no-such-target",
+		"address":     "192.0.2.10",
+	}, admin)
+	code, fields := decodeG05Envelope(t, rec, http.StatusUnprocessableEntity)
+	if code != httpx.ErrCodeValidationFailed || fields["environment"] == "" {
+		t.Fatalf("POST /nodes unregistered env: code=%q fields=%v", code, fields)
+	}
+
+	// 2. POST /configs unregistered environment + unknown application -> 422 collecting BOTH environment & application
+	rec = doReq(http.MethodPost, "/api/v1/environments/main/configs", map[string]any{
+		"name":        "app.conf",
+		"environment": "no-such-target",
+		"application": "missing-app",
+		"content":     "k=v",
+	}, admin)
+	code, fields = decodeG05Envelope(t, rec, http.StatusUnprocessableEntity)
+	if code != httpx.ErrCodeValidationFailed || fields["environment"] == "" || fields["application"] == "" {
+		t.Fatalf("POST /configs unregistered env+app: code=%q fields=%v", code, fields)
+	}
+
+	// 3. POST /releases valid staging env + missing artifactId, configVersionId, and nodeIds -> 422 collecting ALL THREE!
+	rec = doReq(http.MethodPost, "/api/v1/environments/main/releases", map[string]any{
+		"name":            "rel-missing-refs",
+		"application":     "demo",
+		"environment":     "staging",
+		"artifactId":      "missing-artifact",
+		"configVersionId": "missing-cfg-ver",
+		"nodeIds":         []string{"missing-node-1"},
+	}, admin)
+	code, fields = decodeG05Envelope(t, rec, http.StatusUnprocessableEntity)
+	if code != httpx.ErrCodeValidationFailed || fields["artifactId"] == "" || fields["configVersionId"] == "" || fields["nodeIds"] == "" {
+		t.Fatalf("POST /releases missing refs: code=%q fields=%v body=%s", code, fields, rec.Body.String())
+	}
+
+	// 4. POST /releases unregistered environment -> 422 environment without spurious configVersionId/nodeIds errors
+	rec = doReq(http.MethodPost, "/api/v1/environments/main/releases", map[string]any{
+		"name":            "rel-bad-env",
+		"application":     "demo",
+		"environment":     "no-such-target",
+		"artifactId":      "missing-artifact",
+		"configVersionId": "missing-cfg-ver",
+		"nodeIds":         []string{"missing-node-1"},
+	}, admin)
+	code, fields = decodeG05Envelope(t, rec, http.StatusUnprocessableEntity)
+	if code != httpx.ErrCodeValidationFailed || fields["environment"] == "" || fields["artifactId"] == "" {
+		t.Fatalf("POST /releases bad env+artifact: code=%q fields=%v", code, fields)
+	}
+	if _, spurious := fields["configVersionId"]; spurious {
+		t.Fatalf("unregistered env should not report spurious configVersionId: %v", fields)
 	}
 }

@@ -127,7 +127,7 @@ func TestSchedulePostgres(t *testing.T) {
 	bad := in
 	bad.Name, bad.TemplateID = "forbidden", "reject"
 	bad.Bindings = nil
-	a.request("POST", "/schedules", "operator-a", "", bad, 400, nil)
+	a.request("POST", "/schedules", "operator-a", "", bad, 422, nil)
 	bad = in
 	bad.Name = "changed"
 	a.request("POST", "/schedules", "operator-a", "once-key", bad, 409, nil)

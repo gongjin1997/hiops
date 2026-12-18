@@ -12,7 +12,9 @@ import (
 	"hiops/internal/release"
 	"hiops/internal/store"
 	"net/http"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -201,13 +203,31 @@ func listScheduleOccurrences(ctx context.Context, tx *sql.Tx, project, id string
 	return occurrences, rows.Err()
 }
 
-func scheduleFieldError(field, message string) error {
-	return &httpx.ReleaseError{
-		Status:  http.StatusBadRequest,
-		Code:    httpx.ErrCodeValidationFailed,
-		Message: message,
-		Details: map[string]any{"fields": []httpx.FieldError{{Field: field, Message: message}}},
+func scheduleFieldsError(fe httpx.FieldErrors) error {
+	fields := fe.List()
+	if len(fields) == 0 {
+		return &httpx.ReleaseError{
+			Status:  http.StatusUnprocessableEntity,
+			Code:    httpx.ErrCodeValidationFailed,
+			Message: "请求参数校验未通过",
+		}
 	}
+	summary := fields[0].Message
+	if len(fields) > 1 {
+		summary = fields[0].Message + "（共 " + strconv.Itoa(len(fields)) + " 项校验失败）"
+	}
+	return &httpx.ReleaseError{
+		Status:  http.StatusUnprocessableEntity,
+		Code:    httpx.ErrCodeValidationFailed,
+		Message: summary,
+		Details: map[string]any{"fields": fields},
+	}
+}
+
+func scheduleFieldError(field, message string) error {
+	var fe httpx.FieldErrors
+	fe.Add(field, message)
+	return scheduleFieldsError(fe)
 }
 
 func normalizeSchedule(in *scheduleInput) (ScheduleCalendar, error) {
@@ -222,33 +242,74 @@ func normalizeSchedule(in *scheduleInput) (ScheduleCalendar, error) {
 	if in.Revision < 1 {
 		fe.Add("revision", "请选择有效的编排模板修订号")
 	}
-	if len(in.Bindings) > 100 {
-		fe.Add("bindings", "参数绑定数量不能超过 100 项")
-	}
-	if fe.Any() {
-		return ScheduleCalendar{}, &httpx.ReleaseError{
-			Status:  http.StatusBadRequest,
-			Code:    httpx.ErrCodeValidationFailed,
-			Message: "请输入计划名称、固定模板修订与有效的参数绑定",
-			Details: map[string]any{"fields": fe.List()},
-		}
-	}
 	if in.MissedPolicy != "latest" && in.MissedPolicy != "skip" {
-		return ScheduleCalendar{}, scheduleFieldError("missedPolicy", "请选择错过时的处理方式")
+		fe.Add("missedPolicy", "请选择错过时的处理方式")
 	}
 	if in.Bindings == nil {
 		in.Bindings = map[string]scheduleBinding{}
 	}
-	for key, v := range in.Bindings {
-		if !release.ApplicationSlug.MatchString(key) || v.ArtifactID == nil && v.ConfigVersionID == nil && v.NodeIDs == nil {
-			return ScheduleCalendar{}, scheduleFieldError("bindings", "绑定需要部署步骤和至少一个覆盖值")
+	if len(in.Bindings) > 100 {
+		fe.Add("bindings", "参数绑定数量不能超过 100 项")
+	} else {
+		keys := make([]string, 0, len(in.Bindings))
+		for key := range in.Bindings {
+			keys = append(keys, key)
 		}
-		if len(v.NodeIDs) > release.MaxReleaseNodes {
-			return ScheduleCalendar{}, scheduleFieldError("bindings", "每个步骤最多绑定 100 个节点")
+		sort.Strings(keys)
+		for _, key := range keys {
+			if !release.ApplicationSlug.MatchString(key) {
+				fe.Add("bindings", "绑定需要有效的部署步骤标识")
+				continue
+			}
+			v := in.Bindings[key]
+			prefix := "bindings." + key
+			if v.ArtifactID == nil && v.ConfigVersionID == nil && v.NodeIDs == nil {
+				fe.Add(prefix, "绑定需要部署步骤和至少一个覆盖值")
+				continue
+			}
+			if v.ArtifactID != nil {
+				trimmed := strings.TrimSpace(*v.ArtifactID)
+				*v.ArtifactID = trimmed
+				if !release.ValidReleaseText(trimmed, 128) {
+					fe.Add(prefix+".artifactId", "请选择要发布的制品")
+				}
+			}
+			if v.ConfigVersionID != nil {
+				trimmed := strings.TrimSpace(*v.ConfigVersionID)
+				*v.ConfigVersionID = trimmed
+				if !release.ValidReleaseText(trimmed, 128) {
+					fe.Add(prefix+".configVersionId", "请选择配置版本")
+				}
+			}
+			if v.NodeIDs != nil {
+				nodes := make([]string, 0, len(v.NodeIDs))
+				for _, id := range v.NodeIDs {
+					if id = strings.TrimSpace(id); id != "" {
+						nodes = append(nodes, id)
+					}
+				}
+				sort.Strings(nodes)
+				nodes = slices.Compact(nodes)
+				v.NodeIDs = nodes
+				in.Bindings[key] = v
+				if len(nodes) == 0 || len(nodes) > release.MaxReleaseNodes {
+					fe.Add(prefix+".nodeIds", "每个步骤需绑定 1 至 "+strconv.Itoa(release.MaxReleaseNodes)+" 个节点")
+				} else {
+					for _, id := range nodes {
+						if !release.ValidReleaseText(id, 128) {
+							fe.Add(prefix+".nodeIds", "节点标识无效："+id)
+							break
+						}
+					}
+				}
+			}
 		}
-		sort.Strings(v.NodeIDs)
 	}
-	return NewScheduleCalendar(in.Kind, in.Timezone, in.LocalStart)
+	cal := parseScheduleCalendar(in.Kind, in.Timezone, in.LocalStart, &fe)
+	if fe.Any() {
+		return ScheduleCalendar{}, scheduleFieldsError(fe)
+	}
+	return cal, nil
 }
 
 func lockScheduleProject(ctx context.Context, tx *sql.Tx, project string) error {
@@ -334,7 +395,7 @@ func (s *Service) CreateScheduleInProject(ctx context.Context, project, actor, k
 		return empty, false, err
 	}
 	if !next.After(now) {
-		return empty, false, httpx.ChangeBad("首次执行时间应晚于当前时间")
+		return empty, false, scheduleFieldError("localStart", "首次执行时间应晚于当前时间")
 	}
 	binding, _ := json.Marshal(in.Bindings)
 	frozen, _ := json.Marshal(spec)

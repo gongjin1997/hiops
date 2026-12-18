@@ -4,6 +4,7 @@ import (
 	"time"
 	_ "time/tzdata"
 
+	"hiops/internal/httpx"
 	"hiops/internal/release"
 )
 
@@ -16,25 +17,43 @@ type ScheduleCalendar struct {
 	zone  *time.Location
 }
 
-func NewScheduleCalendar(kind, timezone, localStart string) (ScheduleCalendar, error) {
-	var c ScheduleCalendar
+func parseScheduleCalendar(kind, timezone, localStart string, fe *httpx.FieldErrors) ScheduleCalendar {
 	if kind != "once" && kind != "daily" && kind != "weekly" {
-		return c, scheduleFieldError("kind", "计划规则应为执行一次、每日执行或每周执行")
+		fe.Add("kind", "计划规则应为执行一次、每日执行或每周执行")
 	}
+	var zone *time.Location
 	if !release.ValidReleaseText(timezone, 100) || timezone == "Local" {
-		return c, scheduleFieldError("timezone", "请输入明确的 IANA 时区，例如 Asia/Shanghai")
-	}
-	zone, err := time.LoadLocation(timezone)
-	if err != nil {
-		return c, scheduleFieldError("timezone", "时区无法识别")
+		fe.Add("timezone", "请输入明确的 IANA 时区，例如 Asia/Shanghai")
+	} else {
+		loaded, err := time.LoadLocation(timezone)
+		if err != nil {
+			fe.Add("timezone", "时区无法识别")
+		} else {
+			zone = loaded
+		}
 	}
 	start, err := time.Parse(scheduleLocalLayout, localStart)
-	if err != nil || start.Format(scheduleLocalLayout) != localStart || start.Year() < 2000 || start.Year() > 9998 {
-		return c, scheduleFieldError("localStart", "请输入有效的当地时间，精确到分钟")
+	startValid := err == nil && start.Format(scheduleLocalLayout) == localStart && start.Year() >= 2000 && start.Year() <= 9998
+	if !startValid {
+		fe.Add("localStart", "请输入有效的当地时间，精确到分钟")
+		return ScheduleCalendar{}
 	}
-	c = ScheduleCalendar{kind: kind, start: start, zone: zone}
+	if zone == nil {
+		return ScheduleCalendar{}
+	}
+	c := ScheduleCalendar{kind: kind, start: start, zone: zone}
 	if kind == "once" && c.slot(start).IsZero() {
-		return c, scheduleFieldError("localStart", "当地时间不存在，请调整夏令时切换日的时间")
+		fe.Add("localStart", "当地时间不存在，请调整夏令时切换日的时间")
+		return ScheduleCalendar{}
+	}
+	return c
+}
+
+func NewScheduleCalendar(kind, timezone, localStart string) (ScheduleCalendar, error) {
+	var fe httpx.FieldErrors
+	c := parseScheduleCalendar(kind, timezone, localStart, &fe)
+	if fe.Any() {
+		return ScheduleCalendar{}, scheduleFieldsError(fe)
 	}
 	return c, nil
 }
