@@ -29,7 +29,7 @@ import {
 } from "../api";
 import { hasWorkflowCycle, isValidSlug } from "../util";
 import s from "../release.module.css";
-import { DataTable, Field, FormDrawer, Mono, NameLink, Notice, Panel, Person, RowActions, Status, Time, TIME_WIDTH, Toolbar, useConfirm, type Column } from "@/foundation";
+import { DataTable, Field, FormDrawer, Mono, NameLink, Notice, Person, RowActions, Status, Time, TIME_WIDTH, useConfirm, type Column } from "@/foundation";
 
 const W = msg.release.workflows;
 
@@ -269,44 +269,56 @@ function Workspace({ session, tab }: { session: Session; tab: "templates" | "run
     },
   ];
 
+  const panelProps = {
+    tabs: {
+      active: tab,
+      items: [
+        { key: "runs", label: W.tabs.runs, to: envHref(env, "release/workflows"), count: query.data?.runs?.length },
+        { key: "templates", label: W.tabs.templates, to: envHref(env, "release/workflows/templates"), count: latestTemplates.length },
+      ],
+    },
+  };
+
+  const toolbarProps = {
+    search: { value: list.q, onChange: list.setQ, placeholder: W.search },
+    filtered: list.filtered,
+    onReset: list.reset,
+    updatedAt: query.dataUpdatedAt,
+    onRefresh: () => void query.refetch(),
+    refreshing: query.isFetching,
+    actions:
+      canWrite ? (
+        <Button type="primary" icon={<Plus size={15} />} onClick={openNew}>
+          {W.createTemplate}
+        </Button>
+      ) : undefined,
+  };
+
   return (
-    <Panel
-      padding="none"
-      tabs={{ active: tab, items: [
-          { key: "runs", label: W.tabs.runs, to: envHref(env, "release/workflows"), count: query.data?.runs?.length },
-          { key: "templates", label: W.tabs.templates, to: envHref(env, "release/workflows/templates"), count: latestTemplates.length },
-        ] }}
-    >
-      <Toolbar
-        search={{ value: list.q, onChange: list.setQ, placeholder: W.search }}
-        filtered={list.filtered}
-        onReset={list.reset}
-        updatedAt={query.dataUpdatedAt}
-        onRefresh={() => void query.refetch()}
-        refreshing={query.isFetching}
-        actions={
-          canWrite ? (
-            <Button type="primary" icon={<Plus size={15} />} onClick={openNew}>
-              {W.createTemplate}
-            </Button>
-          ) : undefined
-        }
-      />
+    <>
       {tab === "runs" ? (
-        <DataTable<FlowRunRow> variant="bare"
+        <DataTable<FlowRunRow>
+          id="release.workflows.runs"
+          panel={panelProps}
+          toolbar={toolbarProps}
           columns={runCols}
           data={filteredRuns}
           rowKey={(r) => r.id}
           query={query}
           empty={{ title: W.emptyRuns, description: W.emptyRunsDesc }}
+          ariaLabel={W.tabs.runs}
         />
       ) : (
-        <DataTable<FlowTemplateRow> variant="bare"
+        <DataTable<FlowTemplateRow>
+          id="release.workflows.templates"
+          panel={panelProps}
+          toolbar={toolbarProps}
           columns={tplCols}
           data={filteredTemplates}
           rowKey={(r) => `${r.id}:${r.revision}`}
           query={query}
           empty={{ title: W.emptyTemplates, description: W.emptyTemplatesDesc }}
+          ariaLabel={W.tabs.templates}
         />
       )}
       <FormDrawer
@@ -399,6 +411,6 @@ function Workspace({ session, tab }: { session: Session; tab: "templates" | "run
         </Flex>
         </div>
       </FormDrawer>
-    </Panel>
+    </>
   );
 }
