@@ -35,6 +35,19 @@ type databaseScriptSource struct {
 	expectedSHA256 string
 }
 
+func validSHA256Hex(s string) bool {
+	if len(s) != 64 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
+			return false
+		}
+	}
+	return true
+}
+
 func (s *Server) resolveDatabaseScriptSource(ctx context.Context, envDB *sql.DB, envID, appID, runID, stepKey, sqlFile string) (databaseScriptSource, error) {
 	runID = strings.TrimSpace(runID)
 	stepKey = strings.TrimSpace(stepKey)
@@ -134,23 +147,24 @@ func (s *Server) resolveDatabaseScriptSource(ctx context.Context, envDB *sql.DB,
 		}
 		return databaseScriptSource{}, nil
 	}
-	if hasBound {
-		wantVer := strings.TrimSpace(bound.VersionID)
-		wantFile := strings.TrimLeft(strings.TrimSpace(bound.SQLFile), "/")
-		gotFile := strings.TrimLeft(strings.TrimSpace(sqlFile), "/")
-		wantSHA := strings.ToLower(strings.TrimSpace(bound.SHA256))
-		if wantVer != sourceVersionID || wantFile != gotFile || len(wantSHA) != 64 {
-			return databaseScriptSource{}, errors.New("产品版本 SQL 来源绑定不匹配或已被篡改，拒绝执行")
-		}
-		return databaseScriptSource{versionID: sourceVersionID, expectedSHA256: wantSHA}, nil
+	if !hasBound {
+		return databaseScriptSource{}, errors.New("缺少受理时冻结的产品版本 SQL 文件绑定，拒绝执行")
 	}
-	if len(st.VersionSQL) > 0 {
-		return databaseScriptSource{}, errors.New("缺少受信任的产品版本 SQL 文件绑定，拒绝执行")
+	wantVer := strings.TrimSpace(bound.VersionID)
+	wantFile := strings.TrimLeft(strings.TrimSpace(bound.SQLFile), "/")
+	gotFile := strings.TrimLeft(strings.TrimSpace(sqlFile), "/")
+	wantSHA := strings.ToLower(strings.TrimSpace(bound.SHA256))
+	if wantVer != sourceVersionID || wantFile != gotFile || !validSHA256Hex(wantSHA) {
+		return databaseScriptSource{}, errors.New("产品版本 SQL 来源绑定不匹配或已被篡改，拒绝执行")
 	}
-	return databaseScriptSource{versionID: sourceVersionID}, nil
+	return databaseScriptSource{versionID: sourceVersionID, expectedSHA256: wantSHA}, nil
 }
 
 func (s *Server) loadVerifiedVersionSQL(ctx context.Context, envID, versionID, sqlFile, expectedSHA string) (string, error) {
+	expectedSHA = strings.ToLower(strings.TrimSpace(expectedSHA))
+	if !validSHA256Hex(expectedSHA) {
+		return "", errors.New("缺少受理时冻结的产品版本 SQL 摘要绑定，拒绝执行")
+	}
 	root := s.platformServer()
 	rows, err := root.DB.QueryContext(ctx, `SELECT lower(f.sha256), f.content
 FROM delivery_version_files f
@@ -181,7 +195,7 @@ LIMIT 2`, versionID, envID, sqlFile)
 	if actual != storedSHA {
 		return "", errors.New("产品版本 SQL 文件摘要校验失败，拒绝执行")
 	}
-	if expectedSHA != "" && actual != expectedSHA {
+	if actual != expectedSHA {
 		return "", errors.New("产品版本 SQL 文件已变化或被替换，拒绝执行")
 	}
 	return content, nil

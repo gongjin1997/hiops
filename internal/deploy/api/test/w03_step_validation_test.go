@@ -1120,6 +1120,56 @@ func TestW03VersionSQLSourceFailClosedAndOrdinaryCompatPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// Negative 9 (e4514): Product version SQL stack where the ENTIRE versionSqlBindings object is MISSING ->
+	// MUST reject even when delivery_product_versions is ready & delivery_version_files is intact, zero writes!
+	if r := runDirectSQL("neg-missing-version-bindings", execution.KindTemplate, "step-1", stepMap{
+		"connectionRef": "e4504-target-pg", "sqlFile": sampleSQLPath, "sqlVersion": "neg-9",
+	}, func(runID string) {
+		raw, _ := json.Marshal(stepMap{
+			"id": "stk-missing-bindings", "appId": appID, "executionRunId": runID, "templateId": "tpl-db", "sourceVersionId": pv100.ID,
+		})
+		if _, err := db.ExecContext(ctx, `INSERT INTO deploy_stacks(family, id, payload) VALUES('dp_stack_v1', 'stk-missing-bindings', $1::jsonb)`, string(raw)); err != nil {
+			t.Fatal(err)
+		}
+	}); r.Status != execution.StatusFailed {
+		t.Fatalf("missing versionSqlBindings must fail closed, got %s", r.Status)
+	}
+	assertZeroSentinelAndOrders("neg-missing-version-bindings")
+
+	// Negative 10 (e4514): Product version SQL stack where versionSqlBindings is an EMPTY object {} ->
+	// MUST reject even when delivery_product_versions is ready & delivery_version_files is intact, zero writes!
+	if r := runDirectSQL("neg-empty-version-bindings", execution.KindTemplate, "step-1", stepMap{
+		"connectionRef": "e4504-target-pg", "sqlFile": sampleSQLPath, "sqlVersion": "neg-10",
+	}, func(runID string) {
+		raw, _ := json.Marshal(stepMap{
+			"id": "stk-empty-bindings", "appId": appID, "executionRunId": runID, "templateId": "tpl-db", "sourceVersionId": pv100.ID,
+			"versionSqlBindings": stepMap{},
+		})
+		if _, err := db.ExecContext(ctx, `INSERT INTO deploy_stacks(family, id, payload) VALUES('dp_stack_v1', 'stk-empty-bindings', $1::jsonb)`, string(raw)); err != nil {
+			t.Fatal(err)
+		}
+	}); r.Status != execution.StatusFailed {
+		t.Fatalf("empty versionSqlBindings must fail closed, got %s", r.Status)
+	}
+	assertZeroSentinelAndOrders("neg-empty-version-bindings")
+
+	// Negative 11 (e4514): Run-group member with product version sourceVersionId but missing versionSqlBindings ->
+	// MUST reject with zero writes and no fallback to ordinary file!
+	if r := runDirectSQL("neg-rungroup-missing-version-bindings", execution.KindTemplate, "m1:step-1", stepMap{
+		"connectionRef": "e4504-target-pg", "sqlFile": sampleSQLPath, "sqlVersion": "neg-11",
+	}, func(runID string) {
+		raw, _ := json.Marshal(stepMap{
+			"id": "stk-rg-missing-bindings", "appId": appID, "executionRunId": runID, "runGroupId": "rg-1",
+			"members": []stepMap{{"key": "m1", "templateId": "tpl-db", "sourceVersionId": pv100.ID}},
+		})
+		if _, err := db.ExecContext(ctx, `INSERT INTO deploy_stacks(family, id, payload) VALUES('dp_stack_v1', 'stk-rg-missing-bindings', $1::jsonb)`, string(raw)); err != nil {
+			t.Fatal(err)
+		}
+	}); r.Status != execution.StatusFailed {
+		t.Fatalf("run-group member missing versionSqlBindings must fail closed, got %s", r.Status)
+	}
+	assertZeroSentinelAndOrders("neg-rungroup-missing-version-bindings")
+
 	// Positive 1: Ordinary non-versioned template (single stack AND run-group) using ordinary kittingFile/sqlFile succeeds!
 	var ordTpl deployapi.TemplateRecord
 	h.API(http.MethodPost, base+"/templates", stepMap{
@@ -1184,7 +1234,7 @@ func TestW03VersionSQLSourceFailClosedAndOrdinaryCompatPostgres(t *testing.T) {
 	if err := h.DB.QueryRowContext(ctx, fmt.Sprintf(`SELECT count(*) FROM "%s".sample_erp_orders WHERE id='seed-1.0.0'`, targetSchema)).Scan(&orderCount); err != nil || orderCount != 1 {
 		t.Fatalf("expected sample_erp_orders row from verified version SQL, got count=%d err=%v", orderCount, err)
 	}
-	t.Log("evidence e4504 Finding 1: 8 fail-closed negative cases produced zero target writes without ordinary fallback; server-frozen versionSqlBindings verified; ordinary & versioned stacks both succeeded")
+	t.Log("evidence e4504/e4514 Finding 1: 11 fail-closed negative cases (including missing/empty versionSqlBindings) produced zero target writes without ordinary fallback; server-frozen versionSqlBindings verified; ordinary & versioned stacks both succeeded")
 }
 
 // TestW03VersionTemplateSyncFailureFeedbackRecoveryAndUserProtectionPostgres verifies e4504 Finding 2:
