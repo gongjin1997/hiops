@@ -174,12 +174,24 @@ func (c *apiConn) QueryContext(_ context.Context, q string, args []driver.NamedV
 			return none, nil
 		}
 		return singleAPI(b)
-	case has("SELECT EXISTS(SELECT 1 FROM exec_targets"):
+	case has("SELECT EXISTS(SELECT 1 FROM exec_events WHERE run_id=$1 AND event_type='run.cancel_requested')"):
+		return singleAPI(false)
+	case has("SELECT EXISTS(SELECT 1 FROM exec_targets WHERE id=$1 AND attempt_count=$2 AND external_ref=$3"):
 		if len(r.Steps) == 0 {
 			return singleAPI(false)
 		}
 		target := r.Steps[0].Targets[0]
-		return singleAPI(target.ID == arg(1) && int64(target.AttemptCount) == arg(2) && target.Status == execution.StatusRunning)
+		return singleAPI(target.ID == arg(1) && int64(target.AttemptCount) == arg(2) && target.ExternalRef == arg(3) &&
+			(target.Status == execution.StatusRunning || target.Status == execution.StatusUnconfirmed))
+	case has("SELECT status FROM exec_targets WHERE id=$1 AND attempt_count=$2"):
+		if len(r.Steps) == 0 {
+			return none, nil
+		}
+		target := r.Steps[0].Targets[0]
+		if target.ID != arg(1) || int64(target.AttemptCount) != arg(2) {
+			return none, nil
+		}
+		return singleAPI(target.Status)
 	case has("SELECT id FROM exec_runs WHERE env_id=$1 AND idempotency_key IN ($2,$3) LIMIT 1"):
 		if arg(1) == r.EnvID && (arg(2) == r.IdempotencyKey || arg(3) == r.IdempotencyKey) {
 			return singleAPI(r.ID)

@@ -1024,6 +1024,28 @@ func (s *Service) AdvanceRun(ctx context.Context, runID string) (bool, error) {
 			}
 			continue
 		}
+		if curStatus == StatusUnconfirmed && !started {
+			// The target is waiting on a stop or on reconciliation. A finished or failed
+			// dispatch must not overwrite that. When the user cancelled the run while this
+			// dispatch was in flight, nothing is left on the node, so the target ends cancelled.
+			var cancelRequested bool
+			if err := tx2.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM exec_events WHERE run_id=$1 AND event_type='run.cancel_requested')`, runID).Scan(&cancelRequested); err != nil {
+				return true, err
+			}
+			if cancelRequested {
+				msg := "执行已取消，下发在取消后才结束"
+				if err := finishAttemptTx(ctx, tx2, o.work.target.ID, o.work.attempt, StatusCancelled, "", msg, nil, now2); err != nil {
+					return true, err
+				}
+				if _, err := tx2.ExecContext(ctx, `UPDATE exec_targets SET status=$2, error_message=$3, next_retry_at=NULL, finished_at=$4, updated_at=$4 WHERE id=$1`,
+					o.work.target.ID, StatusCancelled, msg, now2); err != nil {
+					return true, err
+				}
+				_ = appendEventTx(ctx, tx2, runID, runEnvID, o.work.step.ID, o.work.target.ID, "target.cancelled", StatusCancelled, msg, nil)
+				phase3TerminalTargets = append(phase3TerminalTargets, o.work.target.ID)
+			}
+			continue
+		}
 		if o.err != nil {
 			// Check if executor returned a permanent/domain failure vs internal error.
 			if isRetryableFailure(o.work.target, o.work.step.Policy) {

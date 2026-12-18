@@ -125,6 +125,23 @@ func TestCancelDuringDispatchPostgres(t *testing.T) {
 		t.Fatal("lock kept after the node confirmed the stop")
 	}
 
+	// 1b. Cancel mid-dispatch, and the dispatch then reports it already finished: nothing is
+	// left on the node, so the target ends cancelled (not succeeded) and the lock is released.
+	run1b, done1b := newRun("race-1b", "h1b")
+	if _, err := execSvc.CancelRun(ctx, th.envID, run1b.ID, execution.ResolutionInput{Rationale: "测试取消"}); err != nil {
+		t.Fatal(err)
+	}
+	release <- execution.DispatchResult{Done: true, Status: execution.StatusSucceeded, Message: "late ok"}
+	if err := <-done1b; err != nil {
+		t.Fatal(err)
+	}
+	if st, _ := target(run1b.ID); st != execution.StatusCancelled {
+		t.Fatalf("finished dispatch on a cancelled run should end cancelled, got %s", st)
+	}
+	if lockHeld(run1b.ID, "h1b") {
+		t.Fatal("lock kept after a cancelled target finished")
+	}
+
 	// 2. The target was cancelled elsewhere while the dispatch ran: a late "succeeded" must not
 	// overwrite it, and a late "started" result gets a Cancel.
 	for i, res := range []execution.DispatchResult{
