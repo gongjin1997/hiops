@@ -471,6 +471,14 @@ func TestB21SkipWaiveStateGuardsAndDownstreamWarningPostgres(t *testing.T) {
 	if !strings.Contains(itemB1.Reason, "依赖的服务已跳过") || !strings.Contains(itemC1.Reason, "依赖的服务已跳过") {
 		t.Fatalf("B21: expected downstream items marked with '依赖的服务已跳过', got svc-b=%q svc-c=%q", itemB1.Reason, itemC1.Reason)
 	}
+	// Skipping the same item again is a no-op that returns the project instead of an error.
+	var skipAgain workflow.Project
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj1.ID+"/actions/skip", map[string]any{
+		"planItemId": itemA1.ID,
+	}, http.StatusOK, &skipAgain)
+	if again := itemBySvc(skipAgain.PlanItems, "svc-a"); again.ExecutionStatus != execution.StatusSkipped {
+		t.Fatalf("repeated skip changed the item: %+v", again)
+	}
 
 	// ---- Project 2: Running state blocks skip (409); succeeded item blocks skip (409); failed item allows waive ----
 	var proj2 workflow.Project

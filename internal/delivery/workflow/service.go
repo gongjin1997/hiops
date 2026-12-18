@@ -2620,14 +2620,11 @@ FROM delivery_v2_plan_items WHERE project_id=$1 ORDER BY seq ASC FOR UPDATE`, pr
 	var affectedDownstream []string
 	if mode == "skip" {
 		if target.action == ActionSkip || target.execStatus == execution.StatusSkipped {
-			return Project{}, &GateError{
-				Status:  http.StatusConflict,
-				Message: "该计划项已处于跳过状态",
-				Violations: []httpx.GateViolation{{
-					Code:    "item_already_skipped",
-					Message: "无需重复跳过",
-				}},
+			// Already skipped: a repeated click or retried request gets the same result.
+			if err := tx.Rollback(); err != nil {
+				return Project{}, err
 			}
+			return s.GetProject(ctx, envID, projectID)
 		}
 		switch target.execStatus {
 		case execution.StatusPending, execution.StatusFailed, execution.StatusCancelled, "canceled":
@@ -2774,6 +2771,13 @@ func (s *Service) ConfirmItemRemoved(ctx context.Context, envID, projectID, plan
 		&it.FromVersion, &it.ToVersion, &it.ToVersionID, &it.ArtifactDigest, &it.ScriptName,
 	); err != nil {
 		return Project{}, err
+	}
+	if it.Action == ActionRemove && it.ScriptName == "" && it.ExecutionStatus == execution.StatusSucceeded {
+		// Already confirmed: a repeated click or retried request gets the same result.
+		if err := tx.Rollback(); err != nil {
+			return Project{}, err
+		}
+		return s.GetProject(ctx, envID, projectID)
 	}
 	if it.Action != ActionRemove || it.ExecutionStatus != ExecStatusPendingManualConfirm || it.ScriptName != "" {
 		return Project{}, &GateError{Status: http.StatusConflict, Message: "只有处于“待人工确认”状态的下线计划项才能确认已下线"}

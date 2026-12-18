@@ -383,7 +383,7 @@ func TestB13FullDeployReinstallAndScaleInRemovePostgres(t *testing.T) {
 	}
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pRemoveManual.ID+"/actions/confirm-removed", map[string]any{
 		"planItemId": remItemID, "reason": "重复确认",
-	}, http.StatusConflict, nil)
+	}, http.StatusOK, nil)
 	var reread workflow.Project
 	h.API(http.MethodGet, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pRemoveManual.ID, nil, http.StatusOK, &reread)
 	if item := findPlanItem(t, reread.PlanItems, "web-svc", hosts[2]); strings.Contains(item.Reason, "请") || strings.Contains(item.Reason, "需人工") || item.ExecutionStatus != execution.StatusSucceeded || len(reread.Warnings) > 0 {
@@ -476,10 +476,11 @@ func TestB13FullDeployReinstallAndScaleInRemovePostgres(t *testing.T) {
 			t.Errorf("confirm: %v", err)
 		}
 	}
-	if succeeded != 1 || conflicts != 1 {
+	// A repeated confirmation is a no-op that returns the project; the instance is archived once.
+	if succeeded != 2 || conflicts != 0 {
 		t.Fatalf("concurrent confirmations: succeeded=%d conflicts=%d", succeeded, conflicts)
 	}
-	h.API(http.MethodPost, base+"/actions/confirm-removed", confirm, http.StatusConflict, nil)
+	h.API(http.MethodPost, base+"/actions/confirm-removed", confirm, http.StatusOK, nil)
 	var done workflow.Project
 	h.API(http.MethodGet, base, nil, http.StatusOK, &done)
 	removed := findPlanItem(t, done.PlanItems, "web-svc", hosts[1])
