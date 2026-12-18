@@ -28,7 +28,7 @@ import { RuleDrawer } from "../region/RuleDrawer";
 import { canManage, ruleDefaults, validRule } from "../region/rules";
 import L from "../region/messages.json";
 import s from "../assets.module.css";
-import { ConfirmProvider, DataTable, DescriptionList, EmptyState, Mono, NameLink, NotFound, Notice, Panel, RefreshButton, RowActions, SectionTitle, SplitPanel, StatusDot, Time, TIME_WIDTH, UpdatedAt, useConfirm, type Column } from "@/foundation";
+import { type Column, ConfirmProvider, DataTable, DescriptionList, EmptyState, Mono, NameLink, NotFound, Notice, Panel, PaneSection, RefreshButton, RowActions, SectionTitle, SplitPanel, StatusDot, Time, TIME_WIDTH, UpdatedAt, useConfirm } from "@/foundation";
 
 const T = msg.assets.topology;
 
@@ -67,7 +67,7 @@ function TreeView({ env }: { env: string }) {
   const empty = !tree.nodes.length && !query.isLoading && !query.isError;
   return (
     <SplitPanel side={<AssetSidebar state={state} />}>
-      <div className={s.pad}>
+      <PaneSection>
         <SectionTitle extra={<>
           <Button onClick={() => navigate(envHref(env, "assets/topology/rules"))}>{T.tabs.rules}</Button>
           {!state.denied && <Button icon={<RefreshCw size={14} aria-hidden />} loading={query.isFetching || hosts.isFetching}
@@ -81,7 +81,7 @@ function TreeView({ env }: { env: string }) {
           ...(resource ? [{ label: R.code, value: <Mono>{resource.code || msg.common.empty}</Mono> }] : []),
           { label: B.description, value: selected.description },
         ]} />}
-      </div>
+      </PaneSection>
       {state.denied || state.missing || (query.isError && key !== ALL) ? null :
         empty && !filtered.length && !hosts.isLoading && !hosts.isError ?
           <EmptyState title={T[kind].empty} description={T[kind].emptyDesc} /> :

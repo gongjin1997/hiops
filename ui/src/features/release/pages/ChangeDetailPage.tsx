@@ -12,8 +12,7 @@ import { BatchPanel } from "../changeHistory/BatchPanel";
 import { decisions, title } from "../changeHistory/model";
 import { useArchive } from "../changeHistory/read";
 import M from "../changeHistory/messages.json";
-import s from "../release.module.css";
-import { CopyText, DescriptionList, ErrorState, ForbiddenState, Hint, Notice, ObjectSummary, Panel, Person, SectionTitle, SplitPanel, StatusBadge, Time } from "@/foundation";
+import { CopyText, DescriptionList, ErrorState, ForbiddenState, Hint, Notice, ObjectSummary, Panel, PaneSection, Person, SectionTitle, SplitPanel, StatusBadge, Time } from "@/foundation";
 
 const C = msg.release.changes;
 const D = C.detailPage;
@@ -48,9 +47,9 @@ function Archive({ access, id }: { access: Access; id: string }) {
   const active = params.get("stage") || "submit";
   if (query.error) return <ErrorState error={query.error} onRetry={() => void query.refetch()} />;
   if (!query.data) return <SplitPanel
-    side={<div className={s.pad}><Skeleton active /></div>}
+    side={<PaneSection><Skeleton active /></PaneSection>}
   >
-    <div className={s.pad}><Skeleton active paragraph={{ rows: 8 }} /></div>
+    <PaneSection><Skeleton active paragraph={{ rows: 8 }} /></PaneSection>
   </SplitPanel>;
   const { plan, history, planned } = query.data;
   const { spec } = plan;

@@ -13,7 +13,7 @@ import { useAction, errorText } from "@/lib/query/action";
 import { configApi, configKeys, useConfigItemHistory, useConfigItems, useConfigLabels, type ConfigItemRevision } from "../api";
 import { compact, useDeleteConfirm, useEnvAccess } from "../util";
 import s from "../config.module.css";
-import { DataTable, FormModal, Mono, Notice, ObjectGone, ObjectSummary, PageState, Person, RowActions, SectionTitle, SplitPanel, Time, TIME_WIDTH, type Column } from "@/foundation";
+import { type Column, DataTable, FormModal, Mono, Notice, ObjectGone, ObjectSummary, PageState, PaneSection, Person, RowActions, SectionTitle, SplitPanel, Time, TIME_WIDTH } from "@/foundation";
 
 const T = msg.config;
 const D = T.itemDetail;
@@ -96,7 +96,7 @@ export function ConfigItemDetailPage() {
           )}
         </>}
       >
-        <Flex vertical className="hi-fill hi-scroll hi-pad" gap={24}>
+        <PaneSection>
           <Flex vertical gap={12}>
             <SectionTitle
               extra={item.sensitive && item.hasValue && canReveal && (
@@ -125,7 +125,7 @@ export function ConfigItemDetailPage() {
               ariaLabel={D.revisions}
             />
           </Flex>
-        </Flex>
+        </PaneSection>
       </SplitPanel>
       <FormModal open={!!compare} title={compare ? D.comparing(compare.revision) : ""} onClose={() => setCompare(null)} onSubmit={() => setCompare(null)} readOnly width={800}>
         {compare && <DiffViewer before={compare.body.value ?? ""} after={item.value} language="text" />}

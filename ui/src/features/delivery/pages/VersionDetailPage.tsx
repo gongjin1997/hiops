@@ -20,7 +20,7 @@ import L from "../versionScriptDiff.json";
 import { VersionScripts } from "../sections/VersionScripts";
 import { labelOf } from "@/lib/status";
 import s from "../delivery.module.css";
-import { Bytes, CopyText, DataTable, EmptyState, ErrorState, ForbiddenState, Mono, Notice, ObjectSummary, Panel, Person, SectionTitle, SplitPanel, Status, StatusDot, Time, type Column } from "@/foundation";
+import { Bytes, type Column, CopyText, DataTable, EmptyState, ErrorState, ForbiddenState, Mono, Notice, ObjectSummary, Panel, PaneSection, Person, SectionTitle, SplitPanel, Status, StatusDot, Time } from "@/foundation";
 
 const D = msg.delivery;
 const V = D.versions;
@@ -38,9 +38,9 @@ export function VersionDetailPage() {
   if (ver.isLoading) {
     return (
       <SplitPanel
-        side={<div className={s.pad}><Skeleton active /></div>}
+        side={<PaneSection><Skeleton active /></PaneSection>}
       >
-        <div className={s.pad}><Skeleton active paragraph={{ rows: 8 }} /></div>
+        <PaneSection><Skeleton active paragraph={{ rows: 8 }} /></PaneSection>
       </SplitPanel>
     );
   }

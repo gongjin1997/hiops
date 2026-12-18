@@ -14,8 +14,7 @@ import { CheckDetail, RecordDetail } from "./RecordDetail";
 import { collectionRows, isCollection } from "../collection";
 import { CollectionResults } from "../CollectionResults";
 import T from "../i18n/zh-CN/collect.json";
-import s from "../ops.module.css";
-import { DataTable, ErrorState, LOADED, Mono, NotFound, Notice, ObjectSummary, Panel, Person, ReasonModal, RequirePerm, RowActions, SectionTitle, SplitPanel, Status, StatusDot, Time, type Column } from "@/foundation";
+import { type Column, DataTable, ErrorState, LOADED, Mono, NotFound, Notice, ObjectSummary, Panel, PaneSection, Person, ReasonModal, RequirePerm, RowActions, SectionTitle, SplitPanel, Status, StatusDot, Time } from "@/foundation";
 
 const D = msg.ops.runs.detailPage;
 
@@ -59,9 +58,9 @@ function KernelDetail({ env, id }: { env: string; id: string }) {
   if (query.isLoading) {
     return (
       <SplitPanel
-        side={<div className={s.pad}><Skeleton active /></div>}
+        side={<PaneSection><Skeleton active /></PaneSection>}
       >
-        <div className={s.pad}><Skeleton active paragraph={{ rows: 8 }} /></div>
+        <PaneSection><Skeleton active paragraph={{ rows: 8 }} /></PaneSection>
       </SplitPanel>
     );
   }

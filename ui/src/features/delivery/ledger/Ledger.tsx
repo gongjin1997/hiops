@@ -10,7 +10,7 @@ import { useLedger, useLedgerReport, type LedgerEntry } from "../api";
 import { acceptanceVersion } from "../util";
 import { access, type Access } from "./model";
 import M from "./messages.json";
-import { type Column, CopyText, DataTable, DescriptionList, FormDrawer, Mono, NameLink, Notice, PageLoading, Panel, Person, StatusDot, Time, TIME_WIDTH, Toolbar, type ToolbarProps } from "@/foundation";
+import { type Column, CopyText, DataTable, DescriptionList, FormDrawer, Mono, NameLink, Notice, PageLoading, Panel, PaneSection, Person, StatusDot, Time, TIME_WIDTH, Toolbar, type ToolbarProps } from "@/foundation";
 
 const D = msg.delivery;
 const G = D.ledger;
@@ -89,13 +89,13 @@ function LedgerTable({ session }: { session: Access }) {
       options={[{ value: "env", label: G.scopeEnv }, { value: "all", label: G.scopeAll }]} />,
   };
   return <>
-    {query.error && !query.isFetching ? <><Toolbar {...toolbar} /><Flex vertical gap={16} className="hi-pad">
+    {query.error && !query.isFetching ? <><Toolbar {...toolbar} /><PaneSection>
       <Notice type={denied(query.error) ? "warning" : "error"} action={<Flex gap={8} wrap align="center">
         {all && <Button onClick={() => setGlobal(false)}>{M.local}</Button>}
         {cursors.length > 0 && <Button onClick={() => move([])}>{M.first}</Button>}
         {(!cursorError || !cursors.length) && <Button onClick={refresh}>{msg.common.retry}</Button>}
       </Flex>}>{denied(query.error) ? M.denied : cursorError ? M.invalidCursor : M.failed}</Notice>
-    </Flex></> : <DataTable<LedgerEntry> id="delivery.ledger" toolbar={toolbar} variant="bare" columns={ledgerCols} data={page?.items} rowKey={r => r.id}
+    </PaneSection></> : <DataTable<LedgerEntry> id="delivery.ledger" toolbar={toolbar} variant="bare" columns={ledgerCols} data={page?.items} rowKey={r => r.id}
       query={{ ...query, isLoading: !page, error: null }} empty={{ title: G.empty, description: M.emptyHint }}
       noMatch={list.filtered && { title: M.none, onClear: list.reset }}
       cursor={{

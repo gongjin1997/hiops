@@ -19,7 +19,7 @@ import L from "../catalog/messages.json";
 import { NodeProgress, TaskFacts } from "../nodeSelection/Progress";
 import { eventsFor, nodeName } from "../nodeSelection/tasks";
 import s from "../release.module.css";
-import { ConfirmProvider, CopyText, ErrorState, ForbiddenState, Hint, Mono, Notice, ObjectSummary, Panel, SegmentBar, SplitPanel, StatusBadge, Time, useConfirm } from "@/foundation";
+import { ConfirmProvider, CopyText, ErrorState, ForbiddenState, Hint, Mono, Notice, ObjectSummary, Panel, PaneSection, SegmentBar, SplitPanel, StatusBadge, Time, useConfirm } from "@/foundation";
 
 const R = msg.release.releases;
 const D = R.detailPage;
@@ -90,9 +90,9 @@ function Detail({ access, id }: { access: Access; id: string }) {
     return (
       <SplitPanel
         sideWidth="wide"
-        side={<div className={s.pad}><Skeleton active /></div>}
+        side={<PaneSection><Skeleton active /></PaneSection>}
       >
-        <div className={s.pad}><Skeleton active paragraph={{ rows: 8 }} /></div>
+        <PaneSection><Skeleton active paragraph={{ rows: 8 }} /></PaneSection>
       </SplitPanel>
     );
   }
@@ -136,9 +136,9 @@ function Detail({ access, id }: { access: Access; id: string }) {
             { label: D.facts.createdAt, value: <Time value={rel.createdAt} /> },
           ]}
         />
-        <div className={s.pad}>
+        <PaneSection>
           <NodeProgress nodes={nodes} group={[rel.application, rel.environment].join(" · ")} active={active} choose={setNode} />
-        </div>
+        </PaneSection>
       </>}
     >
       {/* 右栏（执行详情 P7）：卡片头是整次发布的进度和操作，日志撑满下面的高度，日志标题和节点范围放在日志工具条里，不再套一个带边框的日志框。 */}
@@ -208,7 +208,7 @@ function Detail({ access, id }: { access: Access; id: string }) {
         }
       >
         <Flex vertical className={s.logPane}>
-          <Flex vertical gap={16} className="hi-pad">
+          <PaneSection>
             <SegmentBar
               total={nodes.length}
               parts={[
@@ -225,7 +225,7 @@ function Detail({ access, id }: { access: Access; id: string }) {
                 {L.earlierError}
               </Notice>
             )}
-          </Flex>
+          </PaneSection>
           {/* 日志区一直在：没有事件时工具条照样能换节点范围、加载早期事件，正文写明原因（DESIGN.md 5.16）。 */}
           <LogViewer
             key={node}

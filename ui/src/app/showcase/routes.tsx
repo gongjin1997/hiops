@@ -12,7 +12,7 @@ import { Sparkline } from "@/components/Chart/MiniCharts";
 import { EnvClassTag } from "../shell/EnvSwitcher";
 import { usePageCrumbs } from "@/lib/page/meta";
 import s from "./showcase.module.css";
-import { CheckList, type Column, DataTable, DescriptionList, EmptyState, ErrorState, Field, ForbiddenState, FormGroup, Hint, IconButton, LOADED, NameLink, NoMatchState, Notice, OptionCards, Panel, RemoteSelect, RowActions, rowExpansion, SectionNav, SectionTitle, SegmentBar, SideList, SplitPanel, StageBar, StatRow, StatTile, StatusDot, StatusTag, SubTabs, TimeRangeFilter, Trend } from "@/foundation";
+import { CheckList, type Column, DataTable, DescriptionList, EmptyState, ErrorState, Field, ForbiddenState, FormGroup, Hint, IconButton, LOADED, NameLink, NoMatchState, Notice, OptionCards, Panel, PaneSection, RemoteSelect, RowActions, rowExpansion, SectionNav, SectionTitle, SegmentBar, SideList, SplitPanel, StageBar, StatRow, StatTile, StatusDot, StatusTag, SubTabs, TimeRangeFilter, Trend } from "@/foundation";
 
 const T = msg.showcase;
 const SW: TokenName[] = [
@@ -306,7 +306,10 @@ export function Component() {
               />
             </>}
           >
-            <div className={s.demoPane}>{T.phoneMain}</div>
+            <PaneSection>
+              <SectionTitle extra={<Button>{msg.common.refresh}</Button>}>{T.phoneMain}</SectionTitle>
+              <Hint>{T.paneNote}</Hint>
+            </PaneSection>
           </SplitPanel>
         </Panel>
 
@@ -542,9 +545,9 @@ export function Component() {
                 </List.Item>
               )}
             />
-            <div className="hi-pad">
+            <PaneSection>
               <Timeline items={T.timeline.map(([w, at], i) => ({ key: w, content: <Flex vertical gap={4}><span>{w}</span><Hint>{at}</Hint></Flex>, color: i === 0 ? "blue" : i === 1 ? "green" : "gray" }))} />
-            </div>
+            </PaneSection>
           </div>
         </Panel>
 

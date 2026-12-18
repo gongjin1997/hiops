@@ -22,7 +22,7 @@ import {
   planRows, projectAllows, projectPrechecks, projectReadOnly, retryConfirmMessage,
 } from "../util";
 import s from "../delivery.module.css";
-import { ConfirmProvider, ErrorState, FormModal, Mono, Notice, ObjectSummary, PageLoading, Panel, Person, SplitPanel, Status, StatusDot, Time, useConfirm } from "@/foundation";
+import { ConfirmProvider, ErrorState, FormModal, Mono, Notice, ObjectSummary, PageLoading, Panel, PaneSection, Person, SplitPanel, Status, StatusDot, Time, useConfirm } from "@/foundation";
 
 const D = msg.delivery;
 const DT = D.detail;
@@ -177,9 +177,9 @@ function ProjectWorkspace({ env, id, step, item }: { env: string; id: string; st
   if (query.isLoading) {
     return (
       <SplitPanel
-        side={<div className={s.pad}><Skeleton active /></div>}
+        side={<PaneSection><Skeleton active /></PaneSection>}
       >
-        <div className={s.pad}><Skeleton active paragraph={{ rows: 8 }} /></div>
+        <PaneSection><Skeleton active paragraph={{ rows: 8 }} /></PaneSection>
       </SplitPanel>
     );
   }

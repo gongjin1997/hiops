@@ -40,7 +40,7 @@ import {
 import { EnrollDrawer } from "../sections/EnrollDrawer";
 import { formatMemoryBytes } from "../util";
 import s from "../assets.module.css";
-import { ConfirmProvider, DataTable, DescriptionList, ErrorState, Hint, Mono, NotFound, Notice, ObjectSummary, OneTimeSecret, Panel, RowActions, SectionNav, SectionTitle, SplitPanel, Status, StatusDot, Time, TIME_WIDTH, useConfirm, type Column } from "@/foundation";
+import { type Column, ConfirmProvider, DataTable, DescriptionList, ErrorState, Hint, Mono, NotFound, Notice, ObjectSummary, OneTimeSecret, Panel, PaneSection, RowActions, SectionNav, SectionTitle, SplitPanel, Status, StatusDot, Time, TIME_WIDTH, useConfirm } from "@/foundation";
 
 const A = msg.assets;
 const D = A.hostDetail;
@@ -65,7 +65,7 @@ export function HostDetailPage() {
   if (hostQ.isLoading) return <Panel
     padding="none"
   >
-    <div className={s.pad}><Skeleton active /></div>
+    <PaneSection><Skeleton active /></PaneSection>
   </Panel>;
   const canKeepUsage = sec === "usage" && !!host && isApiError(hostQ.error)
     && (hostQ.error.status === 0 || hostQ.error.status >= 500);
@@ -112,7 +112,7 @@ export function HostDetailPage() {
 function OverviewTab({ env, host }: { env: string; host: Host }) {
   const O = D.overview;
   return (
-    <div className={s.pad}>
+    <PaneSection>
       {host.lifecycleStatus === "retired" && <Notice type="warning">{A.hosts.retiredNote}</Notice>}
       <SectionTitle>{O.basic}</SectionTitle>
       {/* 列数随宽度走底座的默认（1280 起 4 列），宽屏上不只排两列、留一大片空 */}
@@ -131,7 +131,7 @@ function OverviewTab({ env, host }: { env: string; host: Host }) {
       />
       <SectionTitle>{O.channels}</SectionTitle>
       <ChannelTable env={env} host={host} />
-    </div>
+    </PaneSection>
   );
 }
 
@@ -436,7 +436,7 @@ function UsageContent({ env, host, canWrite, readError, retry }: UsageProps & { 
   ];
 
   return (<>
-    <div className={s.pad}>
+    <PaneSection>
       <SectionTitle extra={<>
         {canWrite && ready && host.lifecycleStatus !== "retired" && !active && (
           <Button type="primary" onClick={() => setAction({ kind: "use" })}>{U.register}</Button>
@@ -464,7 +464,7 @@ function UsageContent({ env, host, canWrite, readError, retry }: UsageProps & { 
       {canWrite && action && <ConfirmProvider>
         <HostActionModal env={env} host={host} action={action} stale={stale} onClose={() => setAction(undefined)} />
       </ConfirmProvider>}
-    </div>
+    </PaneSection>
     {/* 使用记录铺满右栏剩下的高度，没有记录时空态在这块居中 */}
     <DataTable<HostRequest> variant="bare" noFoot rowKey={(r) => r.id} columns={cols} data={records} query={reqs} empty={{ title: U.empty }} />
   </>);

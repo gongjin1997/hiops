@@ -42,8 +42,7 @@ import L from "../paramImport/messages.json";
 import { ParamImport } from "../paramImport/ParamImport";
 import { labelOf } from "@/lib/status";
 import { SpecEditor, type SpecDraft } from "../sections/SpecEditor";
-import s from "../delivery.module.css";
-import { CopyText, DataTable, EmptyState, FormDrawer, Mono, Notice, Panel, RemoteSelect, RowActions, Status, StatusDot, Time, TIME_WIDTH, Toolbar, useConfirm, type Column, type FilterDef, type ToolbarProps } from "@/foundation";
+import { type Column, CopyText, DataTable, EmptyState, type FilterDef, FormDrawer, Mono, Notice, Panel, PaneSection, RemoteSelect, RowActions, Status, StatusDot, Time, TIME_WIDTH, Toolbar, type ToolbarProps, useConfirm } from "@/foundation";
 
 const P = msg.delivery.params;
 const V = msg.delivery.versions;
@@ -691,7 +690,7 @@ function ParamsWorkspace({ env }: { env: string }) {
         </>
       ) : !activeVersionId && !customParams ? (
         versions.isLoading ? (
-          <div className="hi-pad"><Skeleton active paragraph={{ rows: 6 }} /></div>
+          <PaneSection><Skeleton active paragraph={{ rows: 6 }} /></PaneSection>
         ) : (
           <EmptyState
             title={P.noVersionTitle}
@@ -805,7 +804,7 @@ function ParamsWorkspace({ env }: { env: string }) {
       ) : showDualTables ? (
         <>
           <Toolbar {...sharedToolbar} />
-          {validationNotice && <div className={s.pad}>{validationNotice}</div>}
+          {validationNotice && <PaneSection>{validationNotice}</PaneSection>}
           <Panel height="auto" variant="plain" padding="none">
             <DataTable<ParamValueView>
               variant="bare"

@@ -200,6 +200,14 @@ export function SubTabs({ items, active, onChange, extra, "aria-label": ariaLabe
 }
 
 /**
+ * 栏里的一段内容（分栏卡片的右栏、页签卡片的内容区）：左右 24、上下 20，里面竖排、间距 16，手机上内边距 16（DESIGN.md 3.4）。
+ * 高度随内容：后面接的 bare 表格、编辑器或日志填满余下的高度。页面不再各自写一份带内边距的 div。
+ */
+export function PaneSection({ children }: { children: ReactNode }) {
+  return <div className={s.paneSection}>{children}</div>;
+}
+
+/**
  * 卡片里的分组标题（16/24、600）。右侧的操作由底座排成一组（间距 8）并给小号（DESIGN.md 5.1），
  * 页面直接传几个按钮或开关，不用再包一层排间距，也不写 size。
  */

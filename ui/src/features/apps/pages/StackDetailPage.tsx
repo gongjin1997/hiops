@@ -24,7 +24,7 @@ import { eventsToLogLines } from "../util";
 import { GroupDiagram } from "../sections/GroupDiagram";
 import { executionGraph } from "../groupGraph";
 import s from "../apps.module.css";
-import { CopyText, DataTable, EmptyState, ErrorState, LOADED, Mono, Notice, ObjectSummary, Panel, Person, SectionTitle, SideList, SplitPanel, Status, StatusDot, Time, useConfirm, type Column } from "@/foundation";
+import { type Column, CopyText, DataTable, EmptyState, ErrorState, LOADED, Mono, Notice, ObjectSummary, Panel, PaneSection, Person, SectionTitle, SideList, SplitPanel, Status, StatusDot, Time, useConfirm } from "@/foundation";
 
 const S = msg.apps.stacks;
 const D = S.detailPage;
@@ -68,9 +68,9 @@ export function StackDetailPage() {
   if (stackQuery.isLoading) {
     return (
       <SplitPanel
-        side={<div className={s.pad}><Skeleton active /></div>}
+        side={<PaneSection><Skeleton active /></PaneSection>}
       >
-        <div className={s.pad}><Skeleton active paragraph={{ rows: 8 }} /></div>
+        <PaneSection><Skeleton active paragraph={{ rows: 8 }} /></PaneSection>
       </SplitPanel>
     );
   }

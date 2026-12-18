@@ -32,7 +32,7 @@ import {
 import { labelOf } from "@/lib/status";
 import { useGatewaySave } from "../useGatewaySave";
 import s from "../api.module.css";
-import { CopyText, DataTable, DescriptionList, ErrorState, ForbiddenState, FormActions, Hint, Mono, Notice, ObjectGone, ObjectSummary, PageState, Panel, SectionTitle, SplitPanel, StatRow, StatTile, StatusDot, Time, TimeRangeFilter, type Column } from "@/foundation";
+import { type Column, CopyText, DataTable, DescriptionList, ErrorState, ForbiddenState, FormActions, Hint, Mono, Notice, ObjectGone, ObjectSummary, PageState, Panel, PaneSection, SectionTitle, SplitPanel, StatRow, StatTile, StatusDot, Time, TimeRangeFilter } from "@/foundation";
 
 const A = msg.api;
 const D = A.detail;
@@ -94,12 +94,12 @@ function RuleDetail({ env, id, tab, actor }: { env: string; id: string; tab: str
             { key: "test", label: D.tabs.test, to: `${base}/test` },
           ] }}
       >
-        <Flex vertical gap={24} className="hi-fill hi-scroll hi-pad">
+        <PaneSection>
           {active === "overview" && <OverviewTab rule={rule} query={detail} />}
           {active === "auth" && <AuthTab key={JSON.stringify([env, id, canWrite])} env={env} rule={rule} canWrite={canWrite} />}
           {active === "monitor" && <MonitorTab env={env} rule={rule} />}
           {active === "test" && <TestTab env={env} rule={rule} canReadCalls={perms.has("gateway.call:read")} />}
-        </Flex>
+        </PaneSection>
       </Panel>
     </SplitPanel>
   );

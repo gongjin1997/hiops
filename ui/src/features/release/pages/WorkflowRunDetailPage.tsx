@@ -16,7 +16,7 @@ import L from "../checkpoint/messages.json";
 import { flowEventsToLogLines } from "../util";
 import { labelOf } from "@/lib/status";
 import s from "../release.module.css";
-import { type Column, CopyText, DataTable, EmptyState, ErrorState, ForbiddenState, LOADED, Mono, Notice, ObjectSummary, PageLoading, Panel, Person, ReasonModal, SplitPanel, Status, StatusBadge, Time, useConfirm } from "@/foundation";
+import { type Column, CopyText, DataTable, EmptyState, ErrorState, ForbiddenState, LOADED, Mono, Notice, ObjectSummary, PageLoading, Panel, PaneSection, Person, ReasonModal, SplitPanel, Status, StatusBadge, Time, useConfirm } from "@/foundation";
 
 const W = msg.release.workflows;
 const D = W.detailPage;
@@ -54,9 +54,9 @@ function RunDetail({ access }: { access: RunAccess }) {
   if (query.isLoading) {
     return (
       <SplitPanel
-        side={<div className={s.pad}><Skeleton active /></div>}
+        side={<PaneSection><Skeleton active /></PaneSection>}
       >
-        <div className={s.pad}><Skeleton active paragraph={{ rows: 8 }} /></div>
+        <PaneSection><Skeleton active paragraph={{ rows: 8 }} /></PaneSection>
       </SplitPanel>
     );
   }
@@ -142,14 +142,14 @@ function RunDetail({ access }: { access: RunAccess }) {
           }
         >
           <Flex vertical className={s.logPane}>
-            <Flex vertical gap={16} className="hi-pad">
+            <PaneSection>
               {result && <Notice type={result.type} action={result.uncertain &&
                 <Button size="small" loading={query.isFetching} onClick={() => void act.refresh()}>{L.refresh}</Button>}>
                 {result.text}
               </Notice>}
               {keys.length > 0 && !requested && !result && <Notice type="warning">{L.changed}</Notice>}
               <DataTable<FlowStepRow> variant="inset" noFoot columns={stepCols} data={steps} rowKey={(r) => r.key} query={LOADED} empty={{ title: msg.common.empty }} />
-            </Flex>
+            </PaneSection>
             {logLines.length === 0 ? (
               <EmptyState title={D.noEvents} />
             ) : (

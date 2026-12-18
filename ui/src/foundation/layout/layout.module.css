@@ -36,6 +36,8 @@
 /* 卡片内分栏：栏间是一条可拖动的竖线，每栏各自滚动 */
 .split { height: 100%; }
 .pane { min-height: 0; overflow: auto; display: flex; flex-direction: column; }
+/* 栏里的一段内容（PaneSection）：高度随内容，后面的 bare 表格、编辑器填满余下高度 */
+.paneSection { flex: none; padding: var(--hi-space-20) var(--hi-space-24); display: flex; flex-direction: column; gap: var(--hi-space-16); }
 
 /* 窄于 992：并排的卡片改成上下排，内容区整体滚动 */
 @media (max-width: 991px) {
@@ -64,6 +66,7 @@
   .footer { position: sticky; bottom: 0; z-index: 2; padding: var(--hi-space-12) var(--hi-space-16); background: var(--hi-color-bg-container);
     border-radius: 0 0 var(--hi-radius-lg) var(--hi-radius-lg); }
   .subTabs { padding-inline: var(--hi-space-16); }
+  .paneSection { padding: var(--hi-space-16); }
 }
 
 /* 手机上的分栏：上下排，侧栏在前（对象摘要、目录树、列表），侧栏最高半屏、自己滚动，下面是主栏 */

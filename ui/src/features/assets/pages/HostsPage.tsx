@@ -34,7 +34,7 @@ import s from "../assets.module.css";
 
 import { abnormal, labels, PendingHealth, summarize, useHealth } from "@/lib/overview/health";
 import L from "@/lib/overview/summary.json";
-import { ConfirmProvider, DataTable, FilterSelect, Hint, IconButton, EmptyState, ErrorState, ForbiddenState, FormDrawer, Mono, NameLink, NoMatchState, RowActions, SplitPanel, Status, Toolbar, type Column, type ToolbarProps } from "@/foundation";
+import { type Column, ConfirmProvider, DataTable, EmptyState, ErrorState, FilterSelect, ForbiddenState, FormDrawer, Hint, IconButton, Mono, NameLink, NoMatchState, PaneSection, RowActions, SplitPanel, Status, Toolbar, type ToolbarProps } from "@/foundation";
 
 const A = msg.assets;
 const H = A.hosts;
@@ -460,7 +460,7 @@ function EnvironmentHosts({ env }: { env: string }) {
           <Flex vertical className="hi-fill">
             <Toolbar {...toolbar} />
             {hint && <div className={s.hintPad}>{hint}</div>}
-            {showHealth && (health.loading || hosts.isFetching) ? <div className="hi-pad"><Skeleton active /></div> :
+            {showHealth && (health.loading || hosts.isFetching) ? <PaneSection><Skeleton active /></PaneSection> :
             filtered.length === 0 ? emptyState() : (
               <div className={s.hexBody}>
                 <div className={s.inlineRow}>
