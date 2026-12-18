@@ -1,15 +1,26 @@
 """Regression checks for scripts/ci-e2e and scripts/verify isolation & gating.
 Run: python3 -B scripts/test_ci_e2e.py
 """
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+import gzip
+import hashlib
+import json
 import os
 import re
 import stat
 import subprocess
+import sys
 import tempfile
+import threading
 import unittest
+import urllib.parse
 
 SCRIPTS_DIR = Path(__file__).resolve().parent
+if str(SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_DIR))
+
+import verify_restore_versions as vrv  # noqa: E402
 
 
 class CiE2EScriptTest(unittest.TestCase):
@@ -95,6 +106,456 @@ class CiE2EScriptTest(unittest.TestCase):
         self.assertIn('leaf("rungroups", "运行分组"', src)
         self.assertIn('apiPath: "run-groups", route: "run-groups"', src)
         self.assertIn('assert.equal(items.flatMap((g) => g.children ?? []).length, 44, "二级菜单数量")', src)
+
+    def test_verify_wires_restore_versions_and_transient_fixtures_before_backup(self):
+        src = (SCRIPTS_DIR / "verify").read_text(encoding="utf-8")
+        idx_staging = src.index('staging_dir=versions_dir/".staging"/"verify-transient"')
+        idx_lock = src.index('lock_file=versions_dir/".locks"/f"sample-erp@{ver}"')
+        idx_upload = src.index('upload_tmp=root/".upload-verify-transient.tmp"')
+        idx_backup = src.index('"$root/scripts/backup" "$verify_dir/backup"')
+        idx_check = src.index('python3 "$root/scripts/verify_restore_versions.py"')
+        self.assertLess(idx_upload, idx_backup)
+        self.assertLess(idx_lock, idx_backup)
+        self.assertLess(idx_staging, idx_backup)
+        self.assertLess(idx_backup, idx_check)
+        self.assertIn('--restored-origin "http://127.0.0.1:$restored_port"', src)
+        self.assertIn('--repeated-origin "http://127.0.0.1:$repeated_port"', src)
+        self.assertIn("'delivery_product_versions','delivery_version_artifacts'", src)
+
+
+class VerifyRestoreVersionsTest(unittest.TestCase):
+    def _build_fixture_tree(self, tmp: Path):
+        env_hash = hashlib.sha256(b"main").hexdigest()
+        pkg_bytes = gzip.compress(b"isolated software package backup verification", mtime=0)
+        pkg_name = hashlib.sha512(pkg_bytes).hexdigest() + ".tar.gz"
+        art_bytes = b"console inspection fixture\n"
+        art_sha = hashlib.sha256(art_bytes).hexdigest()
+        product = "sample-erp"
+        version = "2.4.6.8"
+        ver_id = "ver-sample-001"
+        manifest_sha = hashlib.sha256(b"manifest-v2-sample").hexdigest()
+        storage_loc = f"/host-software/versions/{product}/{version}/sample-sample.txt"
+
+        ver_row = {
+            "id": ver_id,
+            "product": product,
+            "version": version,
+            "formatVersion": 2,
+            "scope": "platform",
+            "status": "ready",
+            "manifestSha256": manifest_sha,
+        }
+        art_rows = [
+            {
+                "id": "sample",
+                "relPath": "sample.txt",
+                "sha256": art_sha,
+                "size": len(art_bytes),
+                "storageLocation": storage_loc,
+                "transferred": True,
+            }
+        ]
+
+        src = tmp / "source"
+        restored = tmp / "restored"
+        repeated = tmp / "restored-twice"
+
+        for inst in (src, restored, repeated):
+            sw = inst / "software-packages"
+            (sw / env_hash).mkdir(parents=True, exist_ok=True)
+            pkg = sw / env_hash / pkg_name
+            pkg.write_bytes(pkg_bytes)
+            pkg.chmod(0o400)
+            art_path = sw / "versions" / product / version / "sample-sample.txt"
+            art_path.parent.mkdir(parents=True, exist_ok=True)
+            art_path.write_bytes(art_bytes)
+            art_path.chmod(0o400)
+
+        # Transient fixtures exist ONLY on source before backup.
+        src_sw = src / "software-packages"
+        (src_sw / ".upload-verify-transient.tmp").write_bytes(b"tmp")
+        (src_sw / "versions" / ".locks").mkdir(parents=True, exist_ok=True)
+        (src_sw / "versions" / ".locks" / f"{product}@{version}").write_bytes(b"")
+        (src_sw / "versions" / ".staging" / "verify-transient").mkdir(parents=True, exist_ok=True)
+        (src_sw / "versions" / ".staging" / "verify-transient" / "partial.bin").write_bytes(b"partial")
+
+        return {
+            "src": src,
+            "restored": restored,
+            "repeated": repeated,
+            "env_hash": env_hash,
+            "pkg_name": pkg_name,
+            "pkg_bytes": pkg_bytes,
+            "art_bytes": art_bytes,
+            "product": product,
+            "version": version,
+            "ver_row": ver_row,
+            "art_rows": art_rows,
+        }
+
+    def _start_mock_api(self, ver_row: dict, art_rows: list[dict], *, mutate_detail=None, keep_session_after_logout=False):
+        state = {"logged_in": False, "logout_called": False, "logout_csrf_ok": False, "logout_empty_body": False}
+        csrf_token = "test-csrf-token-value"
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, format, *args):  # noqa: A002
+                pass
+
+            def _send(self, code: int, payload: dict | None = None, headers: list[tuple[str, str]] | None = None):
+                body = json.dumps(payload).encode("utf-8") if payload is not None else b""
+                self.send_response(code)
+                if payload is not None:
+                    self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                for k, v in (headers or []):
+                    self.send_header(k, v)
+                self.end_headers()
+                if body:
+                    self.wfile.write(body)
+
+            def do_POST(self):
+                length = int(self.headers.get("Content-Length") or "0")
+                raw = self.rfile.read(length) if length > 0 else b""
+                if self.path == "/api/v1/login":
+                    req = json.loads(raw.decode("utf-8"))
+                    if req.get("username") == "admin" and req.get("password") == "pw-test-123":
+                        state["logged_in"] = True
+                        self._send(
+                            200,
+                            {"ok": True},
+                            headers=[
+                                ("Set-Cookie", "hiops_session=sess-1; Path=/; HttpOnly"),
+                                ("Set-Cookie", f"hiops_csrf={csrf_token}; Path=/"),
+                            ],
+                        )
+                        return
+                    self._send(401, {"error": "unauthorized"})
+                    return
+                if self.path == "/api/v1/logout":
+                    state["logout_called"] = True
+                    state["logout_csrf_ok"] = self.headers.get("X-CSRF-Token") == csrf_token
+                    state["logout_empty_body"] = len(raw) == 0
+                    if not state["logout_csrf_ok"] or not state["logout_empty_body"]:
+                        self._send(400, {"error": "bad logout request"})
+                        return
+                    if not keep_session_after_logout:
+                        state["logged_in"] = False
+                    self._send(200, {"ok": True})
+                    return
+                self._send(404, {"error": "not found"})
+
+            def do_GET(self):
+                parsed = urllib.parse.urlsplit(self.path)
+                if parsed.path == "/api/v1/me":
+                    self._send(200 if state["logged_in"] else 401, {"user": "admin" if state["logged_in"] else None})
+                    return
+                if not state["logged_in"]:
+                    self._send(401, {"error": "unauthorized"})
+                    return
+                if parsed.path in ("/api/v1/system/product-versions", "/api/v1/environments/main/product-versions"):
+                    item = {
+                        "id": ver_row["id"],
+                        "product": ver_row["product"],
+                        "version": ver_row["version"],
+                        "formatVersion": ver_row["formatVersion"],
+                        "scope": ver_row["scope"],
+                        "manifestSha256": ver_row["manifestSha256"],
+                    }
+                    self._send(200, {"items": [item], "total": 1})
+                    return
+                if parsed.path == f"/api/v1/system/product-versions/{ver_row['id']}":
+                    detail = {
+                        "id": ver_row["id"],
+                        "product": ver_row["product"],
+                        "version": ver_row["version"],
+                        "formatVersion": ver_row["formatVersion"],
+                        "scope": ver_row["scope"],
+                        "manifestSha256": ver_row["manifestSha256"],
+                        "artifacts": [
+                            {
+                                "id": a["id"],
+                                "path": a["relPath"],
+                                "checksum_sha256": a["sha256"],
+                                "size": a["size"],
+                                "storageLocation": a["storageLocation"],
+                                "transferred": a["transferred"],
+                            }
+                            for a in art_rows
+                        ],
+                    }
+                    if mutate_detail:
+                        mutate_detail(detail)
+                    self._send(200, detail)
+                    return
+                self._send(404, {"error": "not found"})
+
+        server = HTTPServer(("127.0.0.1", 0), Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        origin = f"http://127.0.0.1:{server.server_port}"
+        return server, thread, origin, state
+
+    def test_positive_end_to_end_fs_db_and_api(self):
+        with tempfile.TemporaryDirectory() as td:
+            fx = self._build_fixture_tree(Path(td))
+            src_sw = fx["src"] / "software-packages"
+            rest_sw = fx["restored"] / "software-packages"
+            rep_sw = fx["repeated"] / "software-packages"
+
+            vrv.verify_source_transient_fixtures_present(src_sw, 0, fx["product"], fx["version"])
+            vrv.verify_source_transient_fixtures_present(src_sw, 1, fx["product"], fx["version"])
+            self.assertEqual(vrv.verify_env_software_packages(src_sw, rest_sw), 1)
+            self.assertEqual(vrv.verify_env_software_packages(src_sw, rep_sw, distinct_from=[rest_sw]), 1)
+            vrv.verify_no_locks_or_staging(rest_sw)
+            vrv.verify_no_locks_or_staging(rep_sw)
+
+            def read_sql(_state_dir: Path, sql: str) -> str:
+                if "delivery_product_versions" in sql:
+                    return json.dumps(fx["ver_row"])
+                if "delivery_version_artifacts" in sql:
+                    return json.dumps(fx["art_rows"])
+                raise AssertionError(f"unexpected sql: {sql}")
+
+            ver, arts = vrv.verify_product_version_records_db(
+                read_sql, fx["src"], [fx["restored"], fx["repeated"]], fx["product"], fx["version"]
+            )
+            self.assertEqual(ver, fx["ver_row"])
+            self.assertEqual(arts, fx["art_rows"])
+
+            self.assertEqual(vrv.verify_product_version_artifacts_on_disk(src_sw, rest_sw, arts), 1)
+            self.assertEqual(vrv.verify_product_version_artifacts_on_disk(src_sw, rep_sw, arts, distinct_from=[rest_sw]), 1)
+
+            server, thread, origin, state = self._start_mock_api(ver, arts)
+            try:
+                vrv.verify_restored_version_api(origin, "pw-test-123", ver, arts)
+            finally:
+                server.shutdown()
+                server.server_close()
+                thread.join(timeout=3)
+            self.assertTrue(state["logout_called"])
+            self.assertTrue(state["logout_csrf_ok"])
+            self.assertTrue(state["logout_empty_body"])
+            self.assertFalse(state["logged_in"])
+
+    def test_negative_env_package_missing_tampered_or_hardlinked(self):
+        with tempfile.TemporaryDirectory() as td:
+            fx = self._build_fixture_tree(Path(td))
+            src_sw = fx["src"] / "software-packages"
+            rest_sw = fx["restored"] / "software-packages"
+            pkg = rest_sw / fx["env_hash"] / fx["pkg_name"]
+
+            # 1-byte tamper -> SHA-512 mismatch
+            pkg.chmod(0o600)
+            pkg.write_bytes(fx["pkg_bytes"][:-1] + bytes([fx["pkg_bytes"][-1] ^ 0x01]))
+            with self.assertRaises(AssertionError):
+                vrv.verify_env_software_packages(src_sw, rest_sw)
+
+            # Hardlink to source -> inode isolation failure
+            pkg.unlink()
+            os.link(src_sw / fx["env_hash"] / fx["pkg_name"], pkg)
+            with self.assertRaises(AssertionError):
+                vrv.verify_env_software_packages(src_sw, rest_sw)
+
+            # Missing package -> failure
+            pkg.unlink()
+            with self.assertRaises(AssertionError):
+                vrv.verify_env_software_packages(src_sw, rest_sw)
+
+    def test_negative_locks_staging_upload_and_symlink_rejected(self):
+        for rel_path, kind in (
+            ("versions/.locks/sample-erp@2.4.6.8", "file"),
+            ("versions/.locks", "dir"),
+            ("versions/.staging/verify-transient/partial.bin", "file"),
+            ("versions/.staging", "dir"),
+            (".upload-leaked.tmp", "file"),
+            ("versions/sample-erp/2.4.6.8/escape-link", "symlink"),
+        ):
+            with self.subTest(leaked=rel_path, kind=kind), tempfile.TemporaryDirectory() as td:
+                fx = self._build_fixture_tree(Path(td))
+                rest_sw = fx["restored"] / "software-packages"
+                target = rest_sw / rel_path
+                target.parent.mkdir(parents=True, exist_ok=True)
+                if kind == "dir":
+                    target.mkdir(exist_ok=True)
+                elif kind == "file":
+                    target.write_bytes(b"leaked")
+                else:
+                    os.symlink("/etc/hosts", target)
+                with self.assertRaises(AssertionError):
+                    vrv.verify_no_locks_or_staging(rest_sw)
+
+    def test_negative_missing_source_transient_fixtures_rejected(self):
+        for drop_rel in (
+            ".upload-verify-transient.tmp",
+            "versions/.locks/sample-erp@2.4.6.8",
+            "versions/.staging/verify-transient/partial.bin",
+        ):
+            with self.subTest(drop=drop_rel), tempfile.TemporaryDirectory() as td:
+                fx = self._build_fixture_tree(Path(td))
+                src_sw = fx["src"] / "software-packages"
+                (src_sw / drop_rel).unlink()
+                with self.assertRaises(AssertionError):
+                    vrv.verify_source_transient_fixtures_present(src_sw, 1, fx["product"], fx["version"])
+
+    def test_negative_db_record_missing_unready_or_tampered(self):
+        with tempfile.TemporaryDirectory() as td:
+            fx = self._build_fixture_tree(Path(td))
+
+            # Missing version row on restored
+            def missing_dst(state_dir: Path, sql: str) -> str:
+                if state_dir == fx["restored"] and "delivery_product_versions" in sql:
+                    return ""
+                return json.dumps(fx["ver_row"] if "delivery_product_versions" in sql else fx["art_rows"])
+
+            with self.assertRaises(AssertionError):
+                vrv.verify_product_version_records_db(missing_dst, fx["src"], [fx["restored"]], fx["product"], fx["version"])
+
+            # Non-ready status
+            bad_ver = dict(fx["ver_row"], status="importing")
+            with self.assertRaises(AssertionError):
+                vrv.verify_product_version_records_db(
+                    lambda _d, sql: json.dumps(bad_ver if "delivery_product_versions" in sql else fx["art_rows"]),
+                    fx["src"],
+                    [fx["restored"]],
+                    fx["product"],
+                    fx["version"],
+                )
+
+            # Tampered manifest_sha256 on restored
+            def tampered_manifest(state_dir: Path, sql: str) -> str:
+                if "delivery_product_versions" in sql:
+                    row = dict(fx["ver_row"], manifestSha256="0" * 64) if state_dir == fx["restored"] else fx["ver_row"]
+                    return json.dumps(row)
+                return json.dumps(fx["art_rows"])
+
+            with self.assertRaises(AssertionError):
+                vrv.verify_product_version_records_db(tampered_manifest, fx["src"], [fx["restored"]], fx["product"], fx["version"])
+
+            # Untransferred artifact row
+            bad_arts = [dict(fx["art_rows"][0], transferred=False)]
+            with self.assertRaises(AssertionError):
+                vrv.verify_product_version_records_db(
+                    lambda _d, sql: json.dumps(fx["ver_row"] if "delivery_product_versions" in sql else bad_arts),
+                    fx["src"],
+                    [fx["restored"]],
+                    fx["product"],
+                    fx["version"],
+                )
+
+    def test_negative_version_artifact_disk_tampered_hardlinked_or_unsafe_path(self):
+        with tempfile.TemporaryDirectory() as td:
+            fx = self._build_fixture_tree(Path(td))
+            src_sw = fx["src"] / "software-packages"
+            rest_sw = fx["restored"] / "software-packages"
+            art_file = rest_sw / "versions" / fx["product"] / fx["version"] / "sample-sample.txt"
+
+            # 1-byte tamper -> SHA-256 mismatch
+            art_file.chmod(0o600)
+            art_file.write_bytes(fx["art_bytes"][:-1] + b"X")
+            with self.assertRaises(AssertionError):
+                vrv.verify_product_version_artifacts_on_disk(src_sw, rest_sw, fx["art_rows"])
+
+            # Hardlink to source -> inode isolation failure
+            art_file.unlink()
+            os.link(src_sw / "versions" / fx["product"] / fx["version"] / "sample-sample.txt", art_file)
+            with self.assertRaises(AssertionError):
+                vrv.verify_product_version_artifacts_on_disk(src_sw, rest_sw, fx["art_rows"])
+
+            # Unreadable file (when non-root)
+            art_file.unlink()
+            art_file.write_bytes(fx["art_bytes"])
+            if os.geteuid() != 0:
+                art_file.chmod(0o000)
+                try:
+                    with self.assertRaises(AssertionError):
+                        vrv.verify_product_version_artifacts_on_disk(src_sw, rest_sw, fx["art_rows"])
+                finally:
+                    art_file.chmod(0o600)
+
+            # Unsafe storage_location paths
+            for bad_loc in (
+                "/etc/passwd",
+                "/host-software/versions/../../etc/passwd",
+                "/host-software/versions/.locks/sample-erp@2.4.6.8",
+                "/host-software/versions/.staging/x/sample.txt",
+                "/host-software/other/sample.txt",
+            ):
+                with self.subTest(bad_loc=bad_loc), self.assertRaises(AssertionError):
+                    vrv.host_path_for_storage_location(rest_sw, bad_loc)
+
+    def test_negative_api_non_loopback_tampered_digest_and_stuck_session(self):
+        with tempfile.TemporaryDirectory() as td:
+            fx = self._build_fixture_tree(Path(td))
+            ver, arts = fx["ver_row"], fx["art_rows"]
+
+            # Non-loopback rejected before any network call
+            with self.assertRaises(AssertionError):
+                vrv.verify_restored_version_api("http://example.com:17880", "pw-test-123", ver, arts)
+
+            # Tampered checksum_sha256 raises AND still logs out in finally
+            server, thread, origin, state = self._start_mock_api(
+                ver, arts, mutate_detail=lambda d: d["artifacts"][0].update({"checksum_sha256": "f" * 64})
+            )
+            try:
+                with self.assertRaises(AssertionError):
+                    vrv.verify_restored_version_api(origin, "pw-test-123", ver, arts)
+            finally:
+                server.shutdown()
+                server.server_close()
+                thread.join(timeout=3)
+            self.assertTrue(state["logout_called"], "logout must still run on API mismatch")
+            self.assertFalse(state["logged_in"])
+
+            # Session still active after logout -> rejected
+            server2, thread2, origin2, _ = self._start_mock_api(ver, arts, keep_session_after_logout=True)
+            try:
+                with self.assertRaises(AssertionError):
+                    vrv.verify_restored_version_api(origin2, "pw-test-123", ver, arts)
+            finally:
+                server2.shutdown()
+                server2.server_close()
+                thread2.join(timeout=3)
+
+    def test_container_readability_positive_and_negative(self):
+        with tempfile.TemporaryDirectory() as td:
+            fx = self._build_fixture_tree(Path(td))
+            restored = fx["restored"]
+            arts = fx["art_rows"]
+            stamp = vrv.instance_stamp(restored)
+            orig_check_output = vrv.subprocess.check_output
+
+            def fake_ok(cmd, text=True):
+                if cmd[:2] == ["docker", "inspect"]:
+                    return stamp + "\n"
+                if cmd[:2] == ["docker", "exec"]:
+                    self.assertEqual(cmd[2], "hiops-web-" + stamp)
+                    self.assertEqual(cmd[-1], arts[0]["storageLocation"])
+                    return f"{arts[0]['sha256']}  {arts[0]['storageLocation']}\n"
+                raise AssertionError(f"unexpected cmd: {cmd}")
+
+            def fake_wrong_label(cmd, text=True):
+                if cmd[:2] == ["docker", "inspect"]:
+                    return "deadbeef0000\n"
+                raise AssertionError(f"unexpected cmd: {cmd}")
+
+            def fake_wrong_sha(cmd, text=True):
+                if cmd[:2] == ["docker", "inspect"]:
+                    return stamp + "\n"
+                return f"{'0' * 64}  {arts[0]['storageLocation']}\n"
+
+            try:
+                vrv.subprocess.check_output = fake_ok
+                vrv.verify_container_artifact_readability(restored, arts)
+
+                vrv.subprocess.check_output = fake_wrong_label
+                with self.assertRaises(AssertionError):
+                    vrv.verify_container_artifact_readability(restored, arts)
+
+                vrv.subprocess.check_output = fake_wrong_sha
+                with self.assertRaises(AssertionError):
+                    vrv.verify_container_artifact_readability(restored, arts)
+            finally:
+                vrv.subprocess.check_output = orig_check_output
 
 
 if __name__ == "__main__":
