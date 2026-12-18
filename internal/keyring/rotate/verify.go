@@ -328,6 +328,16 @@ WHERE secret_enc IS NOT NULL AND octet_length(secret_enc) > 0 ORDER BY scope, ki
 			}
 			record("platform", "env_integrations", c, a, l, fails)
 		}
+		for _, st := range textStores {
+			if !st.control {
+				continue
+			}
+			c, a, l, fails, err := verifyTextStore(ctx, tx, envScope{envID: installedEnv, schema: rootSchema}, st, kr)
+			if err != nil {
+				return report, err
+			}
+			record("platform", st.name, c, a, l, fails)
+		}
 		_ = tx.Rollback()
 	}
 
@@ -615,6 +625,17 @@ WHERE key_value IS NOT NULL AND left(key_value, $1) = $2 ORDER BY id`, len(prefi
 			`SELECT count(*) FROM deploy_stack_config_works WHERE lower(coalesce(payload->>'status', payload->>'state', '')) IN ('create','running','dispatching','unconfirmed')`); err != nil {
 			_ = tx.Rollback()
 			return report, err
+		}
+		for _, st := range textStores {
+			if st.control {
+				continue
+			}
+			c, a, l, fails, err := verifyTextStore(ctx, tx, sc, st, kr)
+			if err != nil {
+				_ = tx.Rollback()
+				return report, err
+			}
+			record(scopeName, st.name, c, a, l, fails)
 		}
 
 		_ = tx.Rollback()
