@@ -126,8 +126,13 @@ func (s *supervisor) start(ctx context.Context) error {
 	return err
 }
 
+// readyWait is how long a running Go process may take to become ready. The
+// process migrates the schema before /readyz answers, so the wait follows the
+// server's own startup deadline; an exit is detected separately and at once.
+const readyWait = 30 * time.Minute
+
 func (s *supervisor) waitReady(ctx context.Context) error {
-	probe, cancel := context.WithTimeout(ctx, 25*time.Second)
+	probe, cancel := context.WithTimeout(ctx, readyWait)
 	defer cancel()
 	ticker := time.NewTicker(200 * time.Millisecond)
 	defer ticker.Stop()
