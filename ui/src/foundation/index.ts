@@ -2,7 +2,7 @@
 // 这里只放组件库没有的组合件，全部由 antd 组件加设计令牌拼成；页面只从 "@/foundation" 引入，不引入子路径。
 
 // 布局：卡片、并排、分栏、页签
-export { Panel, PanelRow, PanelColumn, PaneSection, SplitPanel, SectionTitle, SubTabs, tabItems } from "./layout/Panel";
+export { Panel, PanelRow, PanelColumn, PaneFill, PaneSection, SplitPanel, SectionTitle, SubTabs, tabItems } from "./layout/Panel";
 export type { PanelProps, PanelTab, SplitPanelProps } from "./layout/Panel";
 
 // 展示：按钮、状态、文本、描述列表、统计卡、进度

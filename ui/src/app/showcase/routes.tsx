@@ -5,14 +5,14 @@ import { AlertCircle, CircleCheck, Columns3Cog, Download, Hexagon, MoreHorizonta
 import { msg } from "@/i18n";
 import { tokens, cssVar, type TokenName } from "@/design/tokens";
 import { StepTree } from "@/components/StepTree/StepTree";
-import { CodeEditor } from "@/components/Code/Code";
+import { CodeEditor, CodeViewer } from "@/components/Code/Code";
 import { LogViewer, toLogLines } from "@/components/Log/LogViewer";
 import { HexGrid, HexLegend, type HexGroup, type HexMode } from "@/components/Hex/HexGrid";
 import { Sparkline } from "@/components/Chart/MiniCharts";
 import { EnvClassTag } from "../shell/EnvSwitcher";
 import { usePageCrumbs } from "@/lib/page/meta";
 import s from "./showcase.module.css";
-import { CheckList, type Column, DataTable, DescriptionList, EmptyState, ErrorState, Field, ForbiddenState, FormGroup, Hint, IconButton, LOADED, NameLink, NoMatchState, Notice, OptionCards, Panel, PaneSection, RemoteSelect, RowActions, rowExpansion, SectionNav, SectionTitle, SegmentBar, SideList, SplitPanel, StageBar, StatRow, StatTile, StatusDot, StatusTag, SubTabs, TimeRangeFilter, Trend } from "@/foundation";
+import { CheckList, type Column, DataTable, DescriptionList, EmptyState, ErrorState, Field, ForbiddenState, FormGroup, Hint, IconButton, LOADED, NameLink, NoMatchState, Notice, OptionCards, Panel, PaneFill, PaneSection, RemoteSelect, RowActions, rowExpansion, SectionNav, SectionTitle, SegmentBar, SideList, SplitPanel, StageBar, StatRow, StatTile, StatusDot, StatusTag, SubTabs, TimeRangeFilter, Trend } from "@/foundation";
 
 const T = msg.showcase;
 const SW: TokenName[] = [
@@ -310,6 +310,9 @@ export function Component() {
               <SectionTitle extra={<Button>{msg.common.refresh}</Button>}>{T.phoneMain}</SectionTitle>
               <Hint>{T.paneNote}</Hint>
             </PaneSection>
+            <PaneFill>
+              <CodeViewer value={T.paneFillSample} language="yaml" ariaLabel={T.paneFillLabel} fill />
+            </PaneFill>
           </SplitPanel>
         </Panel>
 

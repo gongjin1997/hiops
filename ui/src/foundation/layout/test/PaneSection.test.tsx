@@ -1,7 +1,7 @@
-// 底座 PaneSection（DESIGN.md 3.4 卡片的结构）：栏里的一段内容只有一层容器，子元素直接竖排在里面。
+// 底座 PaneSection、PaneFill（DESIGN.md 3.4 卡片的结构）：栏里的一段内容、填满余下高度的一块，都只有一层容器。
 import { afterEach, describe, expect, it } from "vitest";
 import { cleanup, render } from "@testing-library/react";
-import { PaneSection } from "@/foundation";
+import { PaneFill, PaneSection } from "@/foundation";
 
 afterEach(cleanup);
 
@@ -20,5 +20,22 @@ describe("PaneSection 栏里的一段内容", () => {
     expect([...box.children].map((c) => c.tagName)).toEqual(["H5", "P"]);
     // 不接受页面传进来的样式：内边距、间距只由底座决定
     expect(box.getAttribute("style")).toBeNull();
+  });
+});
+
+describe("PaneFill 栏里填满余下高度的一块", () => {
+  it("接在 PaneSection 后面，只包一层，编辑器直接放在里面", () => {
+    const { container } = render(
+      <>
+        <PaneSection><h5>application.yml</h5></PaneSection>
+        <PaneFill><pre aria-label="内容">a: 1</pre></PaneFill>
+      </>,
+    );
+    const [section, fill] = [...container.children] as HTMLElement[];
+    expect(section.className).toMatch(/paneSection/);
+    expect(fill.tagName).toBe("DIV");
+    expect(fill.className).toMatch(/paneFill/);
+    expect([...fill.children].map((c) => c.tagName)).toEqual(["PRE"]);
+    expect(fill.getAttribute("style")).toBeNull();
   });
 });

@@ -208,6 +208,14 @@ export function PaneSection({ children }: { children: ReactNode }) {
 }
 
 /**
+ * 栏里填满余下高度的一块：接在 PaneSection 后面，放编辑器、预览、日志（它们写 fill），左右下与 PaneSection 对齐（DESIGN.md 3.4）。
+ * 视口太矮或手机上不再填满，按里面控件的最小高度显示，整栏滚动。表格不用它，用 bare 表格。
+ */
+export function PaneFill({ children }: { children: ReactNode }) {
+  return <div className={s.paneFill}>{children}</div>;
+}
+
+/**
  * 卡片里的分组标题（16/24、600）。右侧的操作由底座排成一组（间距 8）并给小号（DESIGN.md 5.1），
  * 页面直接传几个按钮或开关，不用再包一层排间距，也不写 size。
  */
