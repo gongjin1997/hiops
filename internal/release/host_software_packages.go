@@ -12,13 +12,10 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
-	"time"
 
 	"hiops/internal/agentproto"
 	"hiops/internal/store"
 )
-
-const archiveTransferTimeout = 30 * time.Minute
 
 func (s *Service) hostSoftwareDirectory(project string, create bool) (string, error) {
 	root := s.SoftwarePackageRoot
@@ -74,9 +71,7 @@ func (s *Service) uploadHostSoftwareArchive(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	defer func() { temp.Close(); os.Remove(temp.Name()) }()
-	controller := http.NewResponseController(w)
-	_ = controller.SetReadDeadline(time.Now().Add(archiveTransferTimeout))
-	_ = controller.SetWriteDeadline(time.Now().Add(archiveTransferTimeout))
+	httpx.AllowLongTransfer(w)
 	reader := http.MaxBytesReader(w, r.Body, agentproto.MaxSoftwareArchive)
 	digest := sha512.New()
 	n, err := io.Copy(io.MultiWriter(temp, digest), reader)
@@ -205,7 +200,7 @@ func (s *Service) downloadHostSoftwareArchive(w http.ResponseWriter, r *http.Req
 		httpx.Fail(w, 409, "软件包已变更")
 		return
 	}
-	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(archiveTransferTimeout))
+	httpx.AllowLongTransfer(w)
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "application/gzip")
 	w.Header().Set("Content-Length", strconv.FormatInt(info.Size(), 10))

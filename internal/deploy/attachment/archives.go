@@ -58,6 +58,7 @@ func (s Service) exportModel(archive bool) http.Handler {
 			contentType = "application/zip"
 		}
 		w.Header().Set("Content-Type", contentType)
+		httpx.AllowLongTransfer(w)
 		w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": filename}))
 		w.Header().Set("Cache-Control", "no-store")
 		_, _ = w.Write(value)
@@ -167,6 +168,7 @@ func (s Service) uploadModel() http.Handler {
 }
 
 func uploadedFile(w http.ResponseWriter, r *http.Request) (string, []byte, error) {
+	httpx.AllowLongTransfer(w)
 	r.Body = http.MaxBytesReader(w, r.Body, contract.MaxArchive+65536)
 	reader, err := r.MultipartReader()
 	if err != nil {

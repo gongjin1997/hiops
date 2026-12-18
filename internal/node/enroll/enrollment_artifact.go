@@ -81,5 +81,6 @@ func (s *Service) downloadEnrollmentAgent(w http.ResponseWriter, r *http.Request
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("X-HiOPS-Agent-SHA256", digest)
 	w.Header().Set("Content-Length", strconv.FormatInt(size, 10))
+	httpx.AllowLongTransfer(w)
 	_, _ = io.Copy(w, file)
 }

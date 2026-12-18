@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hiops/internal/httpx"
 	"hiops/internal/store"
 	"io"
 	"mime"
@@ -76,6 +77,7 @@ func logicalPath(raw string) (string, error) {
 	return path.Clean("/" + strings.TrimPrefix(raw, "/")), nil
 }
 func (s transferStore) upload(w http.ResponseWriter, r *http.Request) {
+	httpx.AllowLongTransfer(w)
 	r.Body = http.MaxBytesReader(w, r.Body, 65<<20)
 	if err := r.ParseMultipartForm(1 << 20); err != nil {
 		transferFail(w, transferIssue("上传文件格式无效"))
@@ -276,6 +278,7 @@ func ServeFile(w http.ResponseWriter, r *http.Request, db *sql.DB, pathname stri
 		return
 	}
 	w.Header().Set("Content-Type", "application/octet-stream")
+	httpx.AllowLongTransfer(w)
 	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": path.Base(name)}))
 	w.Header().Set("Content-Length", strconv.Itoa(size))
 	w.Header().Set("ETag", `"`+hash+`"`)

@@ -758,6 +758,7 @@ func (s *Service) catalogUploadArtifact(w http.ResponseWriter, r *http.Request) 
 	if !ok {
 		return
 	}
+	httpx.AllowLongTransfer(w)
 	r.Body = http.MaxBytesReader(w, r.Body, maxArtifactBytes+(1<<20))
 	err := r.ParseMultipartForm(4 << 20)
 	if r.MultipartForm != nil {
@@ -888,5 +889,6 @@ func (s *Service) catalogDownloadArtifact(w http.ResponseWriter, r *http.Request
 	w.Header().Set("Cache-Control", "private, no-cache")
 	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": filename}))
 	w.Header().Set("ETag", `"`+hash+`"`)
+	httpx.AllowLongTransfer(w)
 	http.ServeContent(w, r, filename, time.Time{}, bytes.NewReader(body))
 }

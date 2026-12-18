@@ -33,6 +33,7 @@ func (s Service) legacyAttachmentUpload() http.Handler {
 }
 
 func legacyMultipartAttachment(w http.ResponseWriter, r *http.Request) (string, string, []byte, error) {
+	httpx.AllowLongTransfer(w)
 	r.Body = http.MaxBytesReader(w, r.Body, contract.MaxArchive+65536)
 	reader, err := r.MultipartReader()
 	if err != nil {

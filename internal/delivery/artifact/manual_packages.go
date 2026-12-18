@@ -22,6 +22,7 @@ import (
 
 	"hiops/internal/audit"
 	"hiops/internal/delivery/wire"
+	"hiops/internal/httpx"
 	"hiops/internal/software"
 	"hiops/internal/store"
 )
@@ -252,6 +253,7 @@ func manualFilename(name string) bool {
 
 func readManualPart(w http.ResponseWriter, r *http.Request) (manualPart, error) {
 	var part manualPart
+	httpx.AllowLongTransfer(w)
 	r.Body = http.MaxBytesReader(w, r.Body, 65<<20)
 	reader, e := r.MultipartReader()
 	if e != nil {
