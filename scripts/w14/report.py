@@ -9,7 +9,7 @@ import sys
 
 LABELS = {
     'englishWord':'未列入白名单的英文','englishMessage':'英文提示','internalCode':'内部编码',
-    'id32':'32 位编号','isoTime':'ISO 时间','permission':'权限异常','errorText':'页面报错',
+    'id32':'32 位编号','idShort':'缩略编号','isoTime':'ISO 时间','permission':'权限异常','errorText':'页面报错',
     'development':'开发用语','retired':'已取消入口','cardBottom':'底距不符','collapsed':'高度或宽度塌陷',
     'clipped':'卡片裁切','cardMissing':'缺少卡片','doubleScroll':'嵌套纵滚','pageScroll':'页面纵滚',
     'horizontal':'横向溢出','columnBottom':'列底边不齐','blank':'空白页','consoleError':'控制台报错',

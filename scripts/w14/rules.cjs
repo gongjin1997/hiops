@@ -22,11 +22,45 @@ const english =
 const code =
   /\b(?:default|staging|production|development|unconfirmed|succeeded|pending|cancelled|[a-z][a-z0-9]*_[\w]+|[a-z][a-z0-9]*\.[a-z][a-z0-9_.-]*:[a-z]+|[a-z][a-z]+[A-Z][a-z][a-zA-Z]+)\b/g
 const ids = /\b[0-9a-f]{32}\b/gi
+const shortIds = /(?<![0-9A-Za-z_])[0-9a-f]{8,}…/gi
 const iso = /\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:\d\d)?/g
-function wording(lines, key = '') {
+const modelCodeSlot = /^[a-z][a-z0-9_]{1,63}$/
+const dictCodeSlot = /^[A-Za-z][A-Za-z0-9_.-]{1,63}$/
+const artifactPathRuleSlot = /^\{[a-z][a-z0-9_]*\}(?:[/:.-](?:\{[a-z][a-z0-9_]*\}|[a-z0-9_.-]+))+\/?$/
+const auditObjectShortIdSlot = /^(?:Salt\s+)?[\u4e00-\u9fff][\u4e00-\u9fff /]* · [0-9a-f]{8}…$/i
+
+function makeSlotCounts(values, pattern) {
+  const map = new Map()
+  if (!Array.isArray(values)) return map
+  for (const raw of values) {
+    const v = typeof raw === 'string' ? raw.trim() : ''
+    if (!v || !pattern.test(v)) continue
+    map.set(v, (map.get(v) || 0) + 1)
+  }
+  return map
+}
+
+function takeSlot(map, value) {
+  const n = map.get(value) || 0
+  if (n <= 0) return false
+  if (n === 1) map.delete(value)
+  else map.set(value, n - 1)
+  return true
+}
+
+function wording(lines, key = '', slots = null) {
   const hits = [],
     known = new Set(),
     seen = new Set()
+  const isAuditPage = key === 'system.oplogs' || key === 'audit'
+  const modelCodes = key === 'assets.models' ? makeSlotCounts(slots?.modelCodes, modelCodeSlot) : new Map()
+  const dictCategoryCodes =
+    key === 'config.dictionaries' ? makeSlotCounts(slots?.dictCategoryCodes, dictCodeSlot) : new Map()
+  const artifactPathRules =
+    key === 'delivery.rules' ? makeSlotCounts(slots?.artifactPathRules, artifactPathRuleSlot) : new Map()
+  const auditObjectShortIds = isAuditPage
+    ? makeSlotCounts(slots?.auditObjectShortIds, auditObjectShortIdSlot)
+    : new Map()
   const add = (type, token, line) => {
     const sig = type + ' ' + token
     if (seen.has(sig)) return
@@ -38,6 +72,17 @@ function wording(lines, key = '') {
     .flatMap((t) => (t || '').split(/[\n\t]/))
     .map((l) => l.trim())
     .filter(Boolean)) {
+    // Only consume structured cells that were extracted from their exact DOM column/slot
+    // and satisfy strict syntax rules; multiset counts preserve duplicates elsewhere on the page.
+    if (
+      takeSlot(modelCodes, line) ||
+      takeSlot(dictCategoryCodes, line) ||
+      takeSlot(artifactPathRules, line) ||
+      takeSlot(auditObjectShortIds, line)
+    ) {
+      known.add(line)
+      continue
+    }
     // Restrict product examples to the paths and controls which actually use them.
     // Never remove the rest of a line (e.g. an error following a filename).
     if (['ops.collect', 'ops.dispatch'].includes(key) && (line.startsWith('例如 ') || line.startsWith('/'))) {
@@ -46,9 +91,14 @@ function wording(lines, key = '') {
         ' ',
       )
     }
+    if (key === 'ops.collect') {
+      line = line
+        .replace(/(^|[\s，。、；：（「“])\/(?:opt\/hiops\/files\/|var\/log|etc)(?=\s|$|[，。、；：）」”])/g, '$1 ')
+        .replace(/以\s*root\s*运行/g, '以 运行')
+    }
     if (!line.trim()) continue
     if (key === 'config.dictionaries' && /^[-drwx]{9,10}$/.test(line)) continue
-    for (const [type, pattern] of [
+    const patterns = [
       ['development', dev],
       ['id32', ids],
       ['isoTime', iso],
@@ -56,7 +106,9 @@ function wording(lines, key = '') {
       ['permission', denied],
       ['errorText', errors],
       ['englishMessage', english],
-    ]) {
+    ]
+    if (isAuditPage) patterns.push(['idShort', shortIds])
+    for (const [type, pattern] of patterns) {
       for (const token of line.match(pattern) || []) add(type, token, line)
     }
     // The menu editor deliberately displays console paths. Do not suppress
@@ -64,7 +116,9 @@ function wording(lines, key = '') {
     const literal = (
       key === 'system.menus'
         ? line.replace(/\/console\/(?:env\/(?:\{env\}|main)|admin)(?:\/[a-z0-9-]+)*/g, ' ')
-        : line
+        : isAuditPage
+          ? line.replace(shortIds, ' ')
+          : line
     )
       .replace(/https?:\/\/[^\s，。；）]+/g, ' ')
       .replace(/\bv?\d+(?:\.\d+){1,3}\b/g, ' ')

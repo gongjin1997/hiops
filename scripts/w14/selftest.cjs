@@ -243,6 +243,248 @@ async function main() {
       wording(['filePermission'], 'config.dictionaries').hits.some((x) => x.type === 'internalCode'),
       'raw dictionary field',
     )
+    // Structured DOM-slot calibration: positive & negative controls on real browser DOM
+    const probeWording = async (markup, key) => {
+      const raw = await probeRaw(markup)
+      return wording([raw.text], key, raw.slots)
+    }
+    // 1. assets.models 编码 column (positive, wrong column, multiset duplicate, suffix error, split AntD table)
+    expect(
+      !(
+        await probeWording(
+          '<section class="card fill"><table><thead><tr><th>模型名称</th><th>编码</th><th>分组</th></tr></thead><tbody><tr><td>主机</td><td>m_host</td><td>主机管理</td></tr><tr><td>安全域</td><td>m_security_area</td><td>组织架构</td></tr></tbody></table></section>',
+          'assets.models',
+        )
+      ).hits.length,
+      'assets.models code column allowed',
+    )
+    expect(
+      !(
+        await probeWording(
+          '<section class="card fill"><div class="ant-table-container"><div class="ant-table-header"><table><thead><tr><th>模型名称</th><th>编码</th></tr></thead></table></div><div class="ant-table-body"><table><tbody><tr class="ant-table-measure-row"><td></td><td></td></tr><tr><td>主机</td><td>m_host</td></tr></tbody></table></div></div></section>',
+          'assets.models',
+        )
+      ).hits.length,
+      'assets.models split ant-table code column allowed',
+    )
+    expect(
+      (
+        await probeWording(
+          '<section class="card fill"><table><thead><tr><th>模型名称</th><th>编码</th></tr></thead><tbody><tr><td>m_host</td><td>m_region</td></tr></tbody></table></section>',
+          'assets.models',
+        )
+      ).hits.some((x) => x.type === 'internalCode' && x.token === 'm_host'),
+      'assets.models code in name column fails',
+    )
+    expect(
+      (
+        await probeWording(
+          '<section class="card fill"><table><thead><tr><th>模型名称</th><th>编码</th></tr></thead><tbody><tr><td>m_host</td><td>m_host</td></tr></tbody></table></section>',
+          'assets.models',
+        )
+      ).hits.some((x) => x.type === 'internalCode' && x.token === 'm_host'),
+      'assets.models duplicate code outside code column fails',
+    )
+    expect(
+      (
+        await probeWording(
+          '<section class="card fill"><table><thead><tr><th>模型名称</th><th>编码</th></tr></thead><tbody><tr><td>主机</td><td>m_host error</td></tr></tbody></table></section>',
+          'assets.models',
+        )
+      ).hits.some((x) => x.type === 'englishMessage'),
+      'assets.models code column with trailing error fails',
+    )
+    expect(
+      wording(['m_host'], 'assets.models').hits.some((x) => x.type === 'internalCode'),
+      'assets.models plain code without DOM slot fails',
+    )
+    // 2. config.dictionaries SideList .hint paired with CJK .label
+    expect(
+      !(
+        await probeWording(
+          '<section class="card fill"><ul><li><button type="button"><span><span class="_label_a_1" style="display:block">文件权限编码</span><span class="_hint_a_2" style="display:block">filePermission</span></span></button></li><li><button type="button"><span><span class="_label_a_1" style="display:block">任务</span><span class="_hint_a_2" style="display:block">task</span></span></button></li></ul></section>',
+          'config.dictionaries',
+        )
+      ).hits.length,
+      'config.dictionaries sidelist hint paired with CJK label allowed',
+    )
+    expect(
+      (
+        await probeWording(
+          '<section class="card fill"><ul><li><button type="button"><span><span class="_label_a_1" style="display:block">File Permission</span><span class="_hint_a_2" style="display:block">filePermission</span></span></button></li></ul></section>',
+          'config.dictionaries',
+        )
+      ).hits.some((x) => x.type === 'internalCode' && x.token === 'filePermission'),
+      'config.dictionaries untranslated label does not exempt hint',
+    )
+    expect(
+      (
+        await probeWording(
+          '<section class="card fill"><table><thead><tr><th>编码</th><th>内容</th></tr></thead><tbody><tr><td>filePermission</td><td>只读</td></tr></tbody></table></section>',
+          'config.dictionaries',
+        )
+      ).hits.some((x) => x.type === 'internalCode' && x.token === 'filePermission'),
+      'config.dictionaries code in right table still fails',
+    )
+    expect(
+      (
+        await probeWording(
+          '<section class="card fill"><ul><li><button type="button"><span><span class="_label_a_1" style="display:block">文件权限编码</span><span class="_hint_a_2" style="display:block">filePermission failed</span></span></button></li></ul></section>',
+          'config.dictionaries',
+        )
+      ).hits.some((x) => x.token === 'failed'),
+      'config.dictionaries hint with extra english fails',
+    )
+    // 3. delivery.rules {var} path-rule columns vs 规则名称
+    expect(
+      !(
+        await probeWording(
+          '<section class="card fill"><table><thead><tr><th>规则名称</th><th>对象存储路径规则</th><th>镜像仓库路径规则</th></tr></thead><tbody><tr><td>基础镜像</td><td>{deploy_version}/backend/deployment/runtimes/</td><td>{repo}/{orga}/{image_name}:{image_version}</td></tr><tr><td>交付清单</td><td>{deploy_version}/backend/deployment/{deploy_version}.json</td><td>—</td></tr></tbody></table></section>',
+          'delivery.rules',
+        )
+      ).hits.length,
+      'delivery.rules path template columns allowed',
+    )
+    expect(
+      (
+        await probeWording(
+          '<section class="card fill"><table><thead><tr><th>规则名称</th><th>对象存储路径规则</th></tr></thead><tbody><tr><td>基础镜像 Base Image</td><td>{deploy_version}/images/{service_name}/</td></tr></tbody></table></section>',
+          'delivery.rules',
+        )
+      ).hits.some((x) => x.type === 'englishWord' && x.token === 'Base'),
+      'delivery.rules English built-in name still fails',
+    )
+    expect(
+      (
+        await probeWording(
+          '<section class="card fill"><table><thead><tr><th>规则名称</th><th>对象存储路径规则</th></tr></thead><tbody><tr><td>{deploy_version}/images/{service_name}/</td><td>—</td></tr></tbody></table></section>',
+          'delivery.rules',
+        )
+      ).hits.some((x) => x.type === 'internalCode' && x.token === 'deploy_version'),
+      'delivery.rules path template in name column fails',
+    )
+    expect(
+      (
+        await probeWording(
+          '<section class="card fill"><table><thead><tr><th>规则名称</th><th>对象存储路径规则</th></tr></thead><tbody><tr><td>镜像</td><td>{deploy_version}/images/ error</td></tr></tbody></table></section>',
+          'delivery.rules',
+        )
+      ).hits.some((x) => x.type === 'englishMessage'),
+      'delivery.rules path column with trailing error fails',
+    )
+    // 4. ops.collect documented inline directory paths & 以 root 运行
+    expect(
+      !wording(
+        [
+          '每台主机收集一个文件。节点程序用自己的运行账号读文件，以 root 运行时所有文件都能读。提交前会核对目录授权和节点能力。',
+          '限 /opt/hiops/files/ 下的单个文件。要收 /var/log、/etc 等其他目录的文件，先在“收集目录”里登记该目录。平台与节点协商启用流式传输后最大 1 GiB，旧版或未协商时最大 8 MiB。',
+        ],
+        'ops.collect',
+      ).hits.length,
+      'ops.collect documented inline paths and root note allowed',
+    )
+    expect(
+      wording(
+        ['节点程序用自己的运行账号读文件，以 root 运行时 Permission denied'],
+        'ops.collect',
+      ).hits.some((x) => x.type === 'englishMessage'),
+      'ops.collect error after root note still fails',
+    )
+    expect(
+      wording(['限 /opt/hiops/files/secret.txt 下的文件'], 'ops.collect').hits.some(
+        (x) => x.type === 'internalCode' && x.token === 'secret.txt',
+      ),
+      'ops.collect undocumented file path still fails',
+    )
+    expect(
+      wording(['以 root 运行时所有文件都能读'], 'overview').hits.some(
+        (x) => x.type === 'englishWord' && x.token === 'root',
+      ),
+      'root phrase on non-collect page fails',
+    )
+    expect(
+      wording(['当前用户 root'], 'ops.collect').hits.some(
+        (x) => x.type === 'englishWord' && x.token === 'root',
+      ),
+      'standalone root word on ops.collect fails',
+    )
+    // 5. system.oplogs & audit shortened 8-hex IDs: letter-prefixed AND digit-prefixed in the SAME dataset.
+    // Calibrated ONLY for formatted 对象 cells; 主体 column with raw/shortened hex MUST FAIL for BOTH prefixes.
+    const auditPositiveMarkup =
+      '<section class="card fill"><table><thead><tr><th>时间</th><th>主体</th><th>动作</th><th>对象</th><th>结果</th></tr></thead><tbody>' +
+      '<tr><td>2026-12-18 09:01:29</td><td>巡检只读成员</td><td>登录平台</td><td>账号会话 · af4f708e…</td><td>成功</td></tr>' +
+      '<tr><td>2026-12-18 09:01:29</td><td>平台管理员</td><td>修改密码</td><td>登录凭据 · 289f03cb…</td><td>成功</td></tr>' +
+      '<tr><td>2026-12-18 09:01:28</td><td>平台管理员</td><td>节点 Salt 巡检</td><td>Salt 节点 · c0ffee12…</td><td>成功</td></tr>' +
+      '</tbody></table></section>'
+    expect(
+      !(await probeWording(auditPositiveMarkup, 'system.oplogs')).hits.length,
+      'system.oplogs object column allows both letter-prefixed and digit-prefixed 8-hex IDs',
+    )
+    expect(
+      !(await probeWording(auditPositiveMarkup, 'audit')).hits.length,
+      'audit object column allows both letter-prefixed and digit-prefixed 8-hex IDs',
+    )
+    const actorShortHexRes = await probeWording(
+      '<section class="card fill"><table><thead><tr><th>时间</th><th>主体</th><th>动作</th><th>对象</th></tr></thead><tbody>' +
+        '<tr><td>2026-12-18 09:01:29</td><td>af4f708e…</td><td>修改密码</td><td>登录凭据 · af4f708e…</td></tr>' +
+        '<tr><td>2026-12-18 09:01:28</td><td>289f03cb…</td><td>修改密码</td><td>登录凭据 · 289f03cb…</td></tr>' +
+        '</tbody></table></section>',
+      'system.oplogs',
+    )
+    expect(
+      actorShortHexRes.hits.some((x) => x.type === 'idShort' && x.token === 'af4f708e…') &&
+        actorShortHexRes.hits.some((x) => x.type === 'idShort' && x.token === '289f03cb…'),
+      'system.oplogs actor column rejects both letter-prefixed and digit-prefixed 8-hex IDs',
+    )
+    const auditFull32Res = await probeWording(
+      '<section class="card fill"><table><thead><tr><th>主体</th><th>对象</th></tr></thead><tbody>' +
+        '<tr><td>巡检只读成员</td><td>用户 · af4f708e1234567890abcdef12345678</td></tr>' +
+        '<tr><td>平台管理员</td><td>用户 · 289f03cb1234567890abcdef12345678</td></tr>' +
+        '</tbody></table></section>',
+      'system.oplogs',
+    )
+    expect(
+      auditFull32Res.hits.some((x) => x.type === 'id32' && x.token === 'af4f708e1234567890abcdef12345678') &&
+        auditFull32Res.hits.some((x) => x.type === 'id32' && x.token === '289f03cb1234567890abcdef12345678'),
+      'system.oplogs full 32-hex ID in object column still fails id32',
+    )
+    const auditWrongColRes = await probeWording(
+      '<section class="card fill"><table><thead><tr><th>主体</th><th>动作</th><th>对象</th></tr></thead><tbody>' +
+        '<tr><td>巡检只读成员</td><td>登录凭据 · af4f708e…</td><td>用户 · af4f708e…</td></tr>' +
+        '<tr><td>平台管理员</td><td>登录凭据 · 289f03cb…</td><td>用户 · 289f03cb…</td></tr>' +
+        '</tbody></table></section>',
+      'system.oplogs',
+    )
+    expect(
+      auditWrongColRes.hits.some((x) => x.type === 'idShort' && x.token === 'af4f708e…') &&
+        auditWrongColRes.hits.some((x) => x.type === 'idShort' && x.token === '289f03cb…'),
+      'system.oplogs shortened 8-hex ID in non-object column fails for both prefixes',
+    )
+    const auditExtraEnglishRes = await probeWording(
+      '<section class="card fill"><table><thead><tr><th>主体</th><th>对象</th></tr></thead><tbody>' +
+        '<tr><td>巡检只读成员</td><td>用户 · af4f708e… error</td></tr>' +
+        '<tr><td>平台管理员</td><td>用户 · 289f03cb… failed</td></tr>' +
+        '<tr><td>平台管理员</td><td>credential · af4f708e…</td></tr>' +
+        '</tbody></table></section>',
+      'system.oplogs',
+    )
+    expect(
+      auditExtraEnglishRes.hits.some((x) => x.type === 'englishMessage' && x.token === 'error') &&
+        auditExtraEnglishRes.hits.some((x) => x.type === 'englishWord' && x.token === 'failed') &&
+        auditExtraEnglishRes.hits.some((x) => x.type === 'englishWord' && x.token === 'credential'),
+      'system.oplogs same-line extra English or untranslated resource type fails',
+    )
+    expect(
+      (
+        await probeWording(
+          '<section class="card fill"><table><thead><tr><th>主体</th><th>动作</th><th>对象</th></tr></thead><tbody>' +
+            '<tr><td>巡检只读成员</td><td>用户 · af4f708e…</td><td>用户 · af4f708e…</td></tr>' +
+            '</tbody></table></section>',
+          'system.oplogs',
+        )
+      ).hits.some((x) => x.type === 'idShort' && x.token === 'af4f708e…'),
+      'system.oplogs multiset duplicate outside object column still fails',
+    )
     for (const [text, type] of [
       ['没有权限访问此页面', 'permission'],
       ['读取失败', 'errorText'],

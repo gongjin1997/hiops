@@ -376,11 +376,11 @@ async function inspect(page, profile, entry, href, row, m, env) {
   await m.ready()
   const raw = await page.evaluate(measure)
   row.route = clean(new URL(page.url()).pathname)
-  const { text, hints, inputs, shellText, ...metrics } = raw
+  const { text, hints, inputs, shellText, slots, ...metrics } = raw
   for (const c of metrics.occluded) c.action = clean(c.action)
   row.metrics = metrics
   row.layout = layout(raw)
-  const wordingResult = wording([text, ...hints, ...inputs, raw.title, raw.crumb, shellText], entry.key)
+  const wordingResult = wording([text, ...hints, ...inputs, raw.title, raw.crumb, shellText], entry.key, slots)
   row.hits = wordingResult.hits.map((x) => ({ type: x.type, token: clean(x.token), sample: clean(x.sample) }))
   row.allowed = wordingResult.allowed
   row.textSha256 = sha(text)
