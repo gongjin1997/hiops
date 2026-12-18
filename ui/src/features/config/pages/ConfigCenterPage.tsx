@@ -1,9 +1,10 @@
 // 配置中心（docs/design/页面设计.md 7.10、F14、R1）：按标签分组的键值配置。
-// 左栏标签列表；右栏是所选标签的键值表格（键等宽、值、敏感开关只写不读、说明），抽屉表单编辑，
-// 支持“批量粘贴”（每行 键=值 解析进表格，保存前以 DiffViewer 展示差异），不提供整段代码编辑（D26）。
+// 左栏标签列表；右栏是所选标签的键值表格（键等宽、值、敏感值只写不读、说明）。新建和编辑是盖在列表上的对话框
+// （config/items/new、config/items/{id}/edit，DESIGN.md 5.14）；支持“批量粘贴”（每行 键=值 解析进表格，
+// 保存前以 DiffViewer 展示差异），不提供整段代码编辑（D26）。
 import { useMemo, useState } from "react";
-import { useNavigate } from "react-router";
-import { Button, Form, Input, Select, Switch, Flex, Tag } from "antd";
+import { useLocation } from "react-router";
+import { Button, Form, Input, Select, Flex, Tag } from "antd";
 import { ClipboardPaste, Eye, EyeOff, Plus } from "lucide-react";
 import type { ConfigLabelCreateRequest } from "@/api/schema";
 import { msg } from "@/i18n";
@@ -19,34 +20,35 @@ import {
   useConfigLabels,
   useDeployTargets,
   type ConfigItem,
-  type ConfigItemInput,
-  type ConfigLabel,
 } from "../api";
 import { labelBody, useCatalogEditor, useCatalogSave } from "../catalogForms";
 import F from "../catalogMessages.json";
 import { compact, parseKeyValueLines, useDeleteConfirm, useEnvAccess, type ParsedKV } from "../util";
 import s from "../config.module.css";
-import { ConfirmProvider, DataTable, FormDrawer, FormModal, Mono, NameLink, Notice, Person, RowActions, SideList, SplitPanel, Time, TIME_WIDTH, type Column } from "@/foundation";
+import { ConfirmProvider, DataTable, FormModal, Mono, NameLink, Notice, Person, RowActions, SideList, SplitPanel, Time, TIME_WIDTH, useOpenOverlay, type Column } from "@/foundation";
 
 const T = msg.config;
 const ALL_LABEL = "__all__";
 const DEFAULT_LABEL = "default";
 
-export function ConfigCenterPage({ tab }: { tab?: "items" | "groups" }) {
+export function ConfigCenterPage() {
   const { env, can } = useEnvAccess();
-  const navigate = useNavigate();
+  const location = useLocation();
+  const open = useOpenOverlay();
   const list = useListState({ filterKeys: ["label"] });
   const labels = useConfigLabels(env);
   const items = useConfigItems(env);
   const confirmDelete = useDeleteConfirm();
   const label = useCatalogEditor<true>(env, "config.item:write");
-  const [itemDrawer, setItemDrawer] = useState<{ item?: ConfigItem } | null>(null);
   const [pasteOpen, setPasteOpen] = useState(false);
   const [revealed, setRevealed] = useState<Record<string, string>>({});
 
   const canWrite = can("config.item:write");
   const canReveal = can("config.item:reveal");
-  const selectedLabel = list.filters.label || (tab === "groups" ? ALL_LABEL : ALL_LABEL);
+  const selectedLabel = list.filters.label || ALL_LABEL;
+  // 对话框盖在列表上；新建带上列表的查询参数，所选标签就是新配置项的标签
+  const createItem = () => open({ pathname: envHref(env, "config/items/new"), search: location.search });
+  const editItem = (r: ConfigItem) => open(envHref(env, `config/items/${encodeURIComponent(r.id)}/edit`));
 
   const labelList = useMemo(() => labels.data?.items ?? [], [labels.data]);
   const allItems = useMemo(() => items.data?.items ?? [], [items.data]);
@@ -117,12 +119,12 @@ export function ConfigCenterPage({ tab }: { tab?: "items" | "groups" }) {
       render: (_, r) => labelName(r.labelId),
     },
     {
+      // 值列不定宽，吃掉剩下的宽度；放不下的省略，悬停看全文（DESIGN.md 5.6）
       key: "value",
       title: T.items.cols.value,
-      width: 240,
       render: (_, r) => {
         if (!r.sensitive) {
-          return <span className={s.preview} title={r.value}><Mono>{r.value || msg.common.empty}</Mono></span>;
+          return <span title={r.value}><Mono>{r.value || msg.common.empty}</Mono></span>;
         }
         const plain = revealed[r.id];
         return (
@@ -150,16 +152,16 @@ export function ConfigCenterPage({ tab }: { tab?: "items" | "groups" }) {
     { key: "description", title: T.groups.cols.description, width: 160, defaultHidden: true, render: (_, r) => r.description || msg.common.empty },
     { key: "updatedBy", title: T.items.cols.updatedBy, width: 116, defaultHidden: true, render: (_, r) => <Person name={formatActorName(r.updatedBy)} /> },
     { key: "updatedAt", title: T.items.cols.updatedAt, width: TIME_WIDTH, defaultHidden: true, render: (_, r) => <Time value={r.updatedAt} /> },
-    {
+    // 修订历史在详情里（键就是详情链接）；没有写权限时整列不显示（DESIGN.md 5.6）
+    canWrite && {
       key: "ops",
       title: T.items.cols.actions,
-      width: canWrite ? 184 : 88,
+      width: 120,
       render: (_, r) => (
         <RowActions
-          actions={compact([
-            { key: "history", label: T.itemDetail.revisions, onClick: () => navigate(envHref(env, `config/items/${encodeURIComponent(r.id)}`)) },
-            canWrite && { key: "edit", label: T.common.edit, onClick: () => setItemDrawer({ item: r }) },
-            canWrite && {
+          actions={[
+            { key: "edit", label: T.common.edit, onClick: () => editItem(r) },
+            {
               key: "delete",
               label: T.common.delete,
               danger: true,
@@ -171,7 +173,7 @@ export function ConfigCenterPage({ tab }: { tab?: "items" | "groups" }) {
                 onOk: () => removeItem.mutateAsync(r.id),
               }),
             },
-          ])}
+          ]}
         />
       ),
     },
@@ -232,7 +234,7 @@ export function ConfigCenterPage({ tab }: { tab?: "items" | "groups" }) {
           empty={{
             title: T.items.emptyTitle,
             description: T.items.emptyDesc,
-            action: canWrite ? <Button type="primary" onClick={() => setItemDrawer({})}>{T.items.create}</Button> : undefined,
+            action: canWrite ? <Button type="primary" onClick={createItem}>{T.items.create}</Button> : undefined,
           }}
           noMatch={list.filtered && { title: T.items.noMatch, onClear: list.reset }}
           ariaLabel={msg.shell.nav["config.items"]}
@@ -248,7 +250,7 @@ export function ConfigCenterPage({ tab }: { tab?: "items" | "groups" }) {
                 <Button icon={<ClipboardPaste size={16} aria-hidden />} onClick={() => setPasteOpen(true)}>
                   {T.paste.action}
                 </Button>
-                <Button type="primary" icon={<Plus size={16} aria-hidden />} onClick={() => setItemDrawer({})}>
+                <Button type="primary" icon={<Plus size={16} aria-hidden />} onClick={createItem}>
                   {T.items.create}
                 </Button>
               </Flex>
@@ -258,15 +260,6 @@ export function ConfigCenterPage({ tab }: { tab?: "items" | "groups" }) {
       </SplitPanel>
       {label.current && (
         <ConfirmProvider><CreateLabelModal env={env} onClose={label.close} /></ConfirmProvider>
-      )}
-      {canWrite && itemDrawer && (
-        <ItemDrawer
-          env={env}
-          labels={labelList}
-          defaultLabelId={targetLabelId}
-          item={itemDrawer.item}
-          onClose={() => setItemDrawer(null)}
-        />
       )}
       {canWrite && pasteOpen && (
         <BatchPasteModal
@@ -308,106 +301,6 @@ function CreateLabelModal({ env, onClose }: { env: string; onClose: () => void }
         </Form.Item>
       </Form>
     </FormModal>
-  );
-}
-
-interface ItemValues {
-  labelId?: string;
-  key: string;
-  sensitive: boolean;
-  value: string;
-  description?: string;
-}
-
-function ItemDrawer({
-  env,
-  labels,
-  defaultLabelId,
-  item,
-  onClose,
-}: {
-  env: string;
-  labels: ConfigLabel[];
-  defaultLabelId: string;
-  item?: ConfigItem;
-  onClose: () => void;
-}) {
-  const [form] = Form.useForm<ItemValues>();
-  const [dirty, setDirty] = useState(false);
-  const sensitive = !!Form.useWatch("sensitive", form);
-  const editing = !!item;
-
-  const save = useAction(
-    (v: ItemValues) => {
-      const body: ConfigItemInput = {
-        labelId: v.labelId ?? "",
-        key: v.key.trim(),
-        sensitive: v.sensitive,
-        value: v.sensitive ? "" : (v.value ?? ""),
-        secretValue: v.sensitive ? (v.value ?? "") : "",
-        description: (v.description ?? "").trim(),
-      };
-      return item ? configApi.updateItem(env, item.id, body) : configApi.createItem(env, body);
-    },
-    {
-      success: editing ? T.items.saved : T.items.created,
-      invalidate: [configKeys.items(env), ...(item ? [configKeys.history(env, item.id)] : [])],
-      errorToast: false,
-      onSuccess: onClose,
-    },
-  );
-
-  return (
-    <FormDrawer
-      open
-      title={item ? T.itemForm.editTitle(item.key) : T.itemForm.newTitle}
-      onClose={onClose}
-      onSubmit={() => form.submit()}
-      submitting={save.isPending}
-      submitText={editing ? T.itemForm.save : T.itemForm.create}
-      error={save.error ? errorText(save.error) : undefined}
-      dirty={dirty}
-    >
-      <Form
-        form={form}
-        layout="vertical"
-        initialValues={{
-          labelId: item ? (item.labelId && item.labelId !== DEFAULT_LABEL ? item.labelId : undefined) : (defaultLabelId || undefined),
-          key: item?.key ?? "",
-          sensitive: item?.sensitive ?? false,
-          value: item?.sensitive ? "" : item?.value ?? "",
-          description: item?.description ?? "",
-        }}
-        onFinish={(v) => save.mutate(v)}
-        onValuesChange={() => setDirty(true)}
-      >
-        <Form.Item name="labelId" label={T.itemForm.group} extra={T.itemForm.groupHint}>
-          <Select
-            allowClear
-            showSearch
-            optionFilterProp="label"
-            options={labels.map((l) => ({ value: l.id, label: l.name }))}
-            placeholder={T.items.defaultGroup}
-          />
-        </Form.Item>
-        <Form.Item name="key" label={T.itemForm.key} rules={[{ required: true, whitespace: true, message: T.itemForm.keyRequired }]}>
-          <Input placeholder={T.itemForm.keyPlaceholder} maxLength={256} autoFocus={!editing} spellCheck={false} />
-        </Form.Item>
-        <Form.Item name="sensitive" label={T.itemForm.sensitive} valuePropName="checked" extra={T.itemForm.sensitiveHint}>
-          <Switch />
-        </Form.Item>
-        <Form.Item name="value" label={T.itemForm.value} extra={sensitive && editing ? T.itemForm.valueKeep : undefined}>
-          {sensitive ? (
-            <Input.Password maxLength={4096} autoComplete="new-password" placeholder={editing ? T.itemForm.valueKeep : undefined} />
-          ) : (
-            <Input maxLength={4096} spellCheck={false} />
-          )}
-        </Form.Item>
-        <Form.Item name="description" label={T.itemForm.description}>
-          <Input.TextArea autoSize={{ minRows: 2, maxRows: 4 }} maxLength={1024} />
-        </Form.Item>
-      </Form>
-    </FormDrawer>
   );
 }
 

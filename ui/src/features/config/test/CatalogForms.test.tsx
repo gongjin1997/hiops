@@ -77,10 +77,10 @@ function mount(page: "labels" | "master", replies: Array<Response | Promise<Resp
   return { writes, reads, router };
 }
 
-async function open(action: "新建标签" | "新建企业" | "编辑" | "复制" | "新增子数据") {
+async function open(action: "新建标签" | "新建企业" | "编辑" | "复制" | "新增下级") {
   const label = action === "新建标签";
-  if (action === "编辑" || action === "复制" || action === "新增子数据") {
-    const row = within((await screen.findByText(action === "新增子数据" ? parent.sourceName : node.sourceName)).closest("tr")!);
+  if (action === "编辑" || action === "复制" || action === "新增下级") {
+    const row = within((await screen.findByText(action === "新增下级" ? parent.sourceName : node.sourceName)).closest("tr")!);
     fireEvent.click(row.getByText(action));
   } else fireEvent.click(await screen.findByText(action));
   const dialog = await screen.findByRole("dialog");
@@ -108,7 +108,7 @@ it.each(["", null, undefined])("明确清空可选值 %# 不回填旧上级", va
   expect(body).toEqual({ sourceType: node.sourceType, sourceName: "更名", parentId: "", code: "", description: "" });
 });
 
-it.each(["新建标签", "新建企业", "复制", "编辑", "新增子数据"] as const)("%s 保稿、首错与重提", async action => {
+it.each(["新建标签", "新建企业", "复制", "编辑", "新增下级"] as const)("%s 保稿、首错与重提", async action => {
   const label = action === "新建标签";
   const edit = action === "编辑";
   const { writes, reads } = mount(label ? "labels" : "master", [
@@ -134,7 +134,7 @@ it.each(["新建标签", "新建企业", "复制", "编辑", "新增子数据"] 
   submit();
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(writes).toHaveLength(2);
-  const child = action === "新增子数据";
+  const child = action === "新增下级";
   const fresh = action === "新建企业";
   const body = label ? { name: "修改后", environment: "", description: "" } : {
     sourceName: "修改后", sourceType: child ? "region" : fresh ? "enterprise" : "custom",
@@ -171,7 +171,7 @@ it.each(["新建标签", "编辑"] as const)("%s 只改名称时不重聚焦，�
 
 it("多字段中层级和上级固定时改聚焦编码，保留可见提示", async () => {
   const { writes } = mount("master", [invalid("sourceType", "parentId", "code")]);
-  const { modal, field, fill, submit } = await open("新增子数据");
+  const { modal, field, fill, submit } = await open("新增下级");
   fill("sourceName", "区域");
   submit();
   await modal.findByText(T.hidden);
@@ -275,4 +275,13 @@ it.each(["permission", "user"] as const)("编辑时 %s 变更，移除旧确认�
   await waitFor(() => expect(screen.queryAllByRole("dialog")).toHaveLength(0));
   if (kind === "permission") expect(screen.queryByText("编辑")).toBeNull();
   else expect((await open("编辑")).field("sourceName").value).toBe(node.sourceName);
+});
+
+it("基础数据每行的第一个操作都是编辑；能加下级的行接着是新增下级，最后一级接着是复制，删除在“更多”里", async () => {
+  mount("master");
+  const actions = (name: string) =>
+    within(screen.getByText(name).closest("tr")!).getAllByRole("button").map(b => b.textContent).filter(Boolean);
+  await screen.findByText(parent.sourceName);
+  expect(actions(parent.sourceName)).toEqual(["编辑", "新增下级", "更多"]);
+  expect(actions(node.sourceName)).toEqual(["编辑", "复制", "更多"]);
 });

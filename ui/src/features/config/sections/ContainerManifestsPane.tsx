@@ -1,9 +1,10 @@
 // 配置文件 › 容器清单（docs/design/页面设计.md 7.10，P5-20 第 4 项 / B24）：按环境和服务维护容器清单修订、对比版本基线提议并采用或忽略。
-// 左栏按服务列出，地址 config/files/manifests/{服务}；左栏顶部的类别切换由配置文件页传入。
+// 左栏按服务列出，地址 config/files/manifests/{服务}，没选服务时打开第一个；左栏顶部的类别切换由配置文件页传入。
+// 右栏顶部是“内容、预览、修订历史”三个页签：内容铺满右栏（PaneFill），修订历史是一张表。
 import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Link, useNavigate, useParams, useSearchParams } from "react-router";
-import { App, Button, Flex, Form, Input, Select, Tag, Typography } from "antd";
-import { FileText, Pencil } from "lucide-react";
+import { Link, Navigate, useNavigate, useParams, useSearchParams } from "react-router";
+import { App, Button, Flex, Form, Input, Select, Tag } from "antd";
+import { FileText } from "lucide-react";
 import { msg } from "@/i18n";
 import { CodeEditor, CodeViewer, DiffViewer } from "@/components/Code/Code";
 import { envHref } from "@/lib/env";
@@ -26,7 +27,7 @@ import { readServices, useCreateScope, useManifestServices } from "../manifestCa
 import P from "../manifestMessages.json";
 import { ManifestPreviewPane } from "./ManifestPreview";
 import s from "../config.module.css";
-import { BlockState, EmptyState, ErrorState, FormDrawer, FormModal, Notice, Panel, SideList, SplitPanel, Status, StatusDot, useCloseGuard, useConfirm, useUnsavedGuard } from "@/foundation";
+import { BlockState, type Column, DataTable, EmptyState, ErrorState, FormDrawer, FormModal, Notice, PaneFill, PaneSection, RowActions, SectionTitle, SideList, SplitPanel, Status, StatusDot, SubTabs, Time, TIME_WIDTH, useCloseGuard, useConfirm, useUnsavedGuard } from "@/foundation";
 
 const F = msg.config.files;
 const M = F.manifests;
@@ -62,6 +63,9 @@ export function ContainerManifestsPane({ head, ...access }: ManifestAccess & { h
   ]);
   const open = (svc: string, revision?: string) => navigate(envHref(env, "config/files/manifests/" +
     encodeURIComponent(svc) + (revision ? "?rev=" + encodeURIComponent(revision) : "")));
+  // 没选服务时打开左栏的第一个，右栏不留一块“请选择”的空白
+  const first = !q && !service ? filtered[0] : undefined;
+  if (first) return <Navigate replace to={envHref(env, "config/files/manifests/" + encodeURIComponent(first.serviceName))} />;
 
   let right;
   if (list.error) right = <ErrorState error={list.error} onRetry={() => void list.refetch()} />;
@@ -197,92 +201,94 @@ function ManifestServiceDetail({ env, summary, canWrite, canReadCatalog, canRead
     <BlockState title={M.noRevision} action={<Button onClick={() => setViewing(null)}>{F.backCurrent}</Button>} />
   );
 
+  const revColumns: Column<K8sManifestRevision>[] = [
+    { key: "rev", title: F.revisions, width: 72, render: (_, r) => <span className={s.revName}>{M.revLabel(r.revision)}</span> },
+    { key: "status", title: M.statusCol, width: 120, render: (_, r) => <Status domain="manifestRevision" value={r.status} /> },
+    { key: "source", title: M.sourceCol, width: 112, render: (_, r) => labelOf(M.source, r.sourceKind, "config.manifestSource") },
+    { key: "version", title: M.versionCol, render: (_, r) => r.sourceVersion ? <span title={r.sourceVersion}>{r.sourceVersion}</span> : msg.common.empty },
+    { key: "at", title: M.createdCol, width: TIME_WIDTH, render: (_, r) => <Time value={r.createdAt} /> },
+    {
+      key: "ops", title: M.actionsCol, width: 184,
+      render: (_, r) => r.status === "active" ? null : (
+        <RowActions
+          actions={[
+            { key: "view", label: F.viewRevision, onClick: () => { setViewing(r); setTab("content"); } },
+            !!summary.activeRevision && { key: "compare", label: F.compare, onClick: () => setCompare(r) },
+            canWrite && r.status !== "ignored" && { key: "adopt", label: M.adopt, onClick: () => confirmAdopt(r) },
+            canWrite && r.status === "pending" && { key: "ignore", label: M.ignore, onClick: () => confirmIgnore(r) },
+          ]}
+        />
+      ),
+    },
+  ];
+
   return (
-    <Panel
-      variant="plain"
-      padding="none"
-      title={
-        <Flex align="center" gap={12}>
-          <Typography.Text strong ellipsis>{summary.serviceName}</Typography.Text>
-          <Tag>{M.revLabel(currentRev.revision)} · {M.status[currentRev.status]}</Tag>
-          {summary.pendingCount > 0 && <StatusDot tone="warning">{M.pendingBadge(summary.pendingCount)}</StatusDot>}
-        </Flex>
-      }
-      extra={
-        <Flex align="center" gap={8}>
-          {canWrite && !editing && !viewing && tab === "content" && (
-            <Button icon={<Pencil size={16} aria-hidden />} onClick={() => { setDraft(activeContent); setEditing(true); save.reset(); }}>
-              {F.edit}
-            </Button>
+    <>
+      {!editing && (
+        <SubTabs
+          aria-label={summary.serviceName}
+          active={tab}
+          onChange={setTab}
+          items={[
+            { key: "content", label: M.content },
+            { key: "preview", label: M.preview },
+            { key: "history", label: F.revisions, count: revisions.length },
+          ]}
+        />
+      )}
+      {tab === "content" && <>
+        <PaneSection>
+          <SectionTitle
+            extra={<>
+              {canWrite && !editing && !viewing && (
+                <Button onClick={() => { setDraft(activeContent); setEditing(true); save.reset(); }}>{F.edit}</Button>
+              )}
+              {editing && (
+                <>
+                  <Button onClick={() => void cancelEdit()} disabled={save.isPending}>{F.cancelEdit}</Button>
+                  <Button type="primary" disabled={!canSave} onClick={() => setReviewing(true)}>{F.save}</Button>
+                </>
+              )}
+            </>}
+          >
+            <Flex component="span" wrap align="center" gap={8}>
+              {summary.serviceName}
+              <Tag>{M.revLabel(currentRev.revision)} · {M.status[currentRev.status]}</Tag>
+              {summary.pendingCount > 0 && <StatusDot tone="warning">{M.pendingBadge(summary.pendingCount)}</StatusDot>}
+            </Flex>
+          </SectionTitle>
+          {editing && masked && <Notice type="warning">{M.reenter}</Notice>}
+          {summary.pendingCount > 0 && <Notice type="warning">{M.pendingNotice(summary.pendingCount)}</Notice>}
+          {viewing && (
+            <Notice type="info" action={<Button type="link" onClick={() => setViewing(null)}>{F.backCurrent}</Button>}>
+              {M.revLabel(viewing.revision)}
+            </Notice>
           )}
-          {editing && (
-            <>
-              <Button onClick={() => void cancelEdit()} disabled={save.isPending}>
-                {F.cancelEdit}
-              </Button>
-              <Button type="primary" disabled={!canSave} onClick={() => setReviewing(true)}>
-                {F.save}
-              </Button>
-            </>
-          )}
-        </Flex>
-      }
-      tabs={editing ? undefined : {
-        active: tab,
-        onChange: setTab,
-        items: [
-          { key: "content", label: M.content },
-          { key: "preview", label: M.preview },
-          { key: "history", label: F.revisions, count: revisions.length },
-        ],
-      }}
-    >
-      {tab === "preview" && (canReadCatalog && canReadParams ? (
-        <ManifestPreviewPane key={currentRev.id} env={env} revision={currentRev} revisions={revisions}
-          onSelect={setViewing} namespace={namespace} failedTest={failedTest} />
-      ) : <BlockState title={M.noPreview} />)}
-      {tab === "content" && <div className={s.paneBody}>
-        {editing && masked && <Notice type="warning">{M.reenter}</Notice>}
-        {summary.pendingCount > 0 && <Notice type="warning">{M.pendingNotice(summary.pendingCount)}</Notice>}
-        {viewing && (
-          <Notice type="info" action={<Button type="link" onClick={() => setViewing(null)}>{F.backCurrent}</Button>}>
-            {M.revLabel(viewing.revision)}
-          </Notice>
-        )}
-        <div className={s.editorFill}>
+        </PaneSection>
+        <PaneFill>
           {editing ? (
             <CodeEditor value={draft} onChange={setDraft} language="yaml" ariaLabel={summary.serviceName} fill onSave={() => canSave && setReviewing(true)} />
           ) : (
             <CodeViewer value={currentRev?.content ?? ""} language="yaml" ariaLabel={summary.serviceName} fill />
           )}
-        </div>
-      </div>}
-      {tab === "history" && <div className={s.paneBody} aria-label={F.revisions}>
-        {revisions.map((r) => {
-          const isActive = r.status === "active";
-          const on = currentRev?.id === r.id;
-          return (
-            <div key={r.id} className={[s.revRow, on ? s.revOn : ""].join(" ")}>
-              <span className={s.revName}>{M.revLabel(r.revision)}</span>
-              <Status domain="manifestRevision" value={r.status} />
-              <Tag variant="outlined">{labelOf(M.source, r.sourceKind, "config.manifestSource")}</Tag>
-              {r.sourceVersion && <Typography.Text ellipsis={{ tooltip: r.sourceVersion }}>{r.sourceVersion}</Typography.Text>}
-              {!isActive && (
-                <span className={s.revActions}>
-                  <Button type="link" onClick={() => { setViewing(r); setTab("content"); }}>{F.viewRevision}</Button>
-                  {summary.activeRevision && <Button type="link" onClick={() => setCompare(r)}>{F.compare}</Button>}
-                  {canWrite && !editing && r.status !== "ignored" && (
-                    <Button type="link" onClick={() => confirmAdopt(r)}>{M.adopt}</Button>
-                  )}
-                  {canWrite && !editing && r.status === "pending" && (
-                    <Button type="link" onClick={() => confirmIgnore(r)}>{M.ignore}</Button>
-                  )}
-                </span>
-              )}
-            </div>
-          );
-        })}
-      </div>}
+        </PaneFill>
+      </>}
+      {tab === "preview" && (canReadCatalog && canReadParams ? (
+        <ManifestPreviewPane key={currentRev.id} env={env} revision={currentRev} revisions={revisions}
+          onSelect={setViewing} namespace={namespace} failedTest={failedTest} />
+      ) : <BlockState title={M.noPreview} />)}
+      {tab === "history" && (
+        <DataTable<K8sManifestRevision>
+          variant="bare"
+          noFoot
+          columns={revColumns}
+          rowKey={(r) => r.id}
+          data={revisions}
+          query={revs}
+          empty={{ title: M.noRevision }}
+          ariaLabel={F.revisions}
+        />
+      )}
       <FormModal
         open={reviewing}
         title={F.diffTitle}
@@ -307,7 +313,7 @@ function ManifestServiceDetail({ env, summary, canWrite, canReadCatalog, canRead
       >
         {compare && summary.activeRevision && <DiffViewer before={summary.activeRevision.content} after={compare.content} language="yaml" />}
       </FormModal>
-    </Panel>
+    </>
   );
 }
 

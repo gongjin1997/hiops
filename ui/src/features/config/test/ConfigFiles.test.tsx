@@ -23,10 +23,15 @@ const settings = {
   applications: [{ slug: "orders", name: "订单" }, { slug: "legacy", name: "旧应用", archived: true }],
 };
 
+let files: typeof bound[] = [bound];
+let versions: typeof bound[] = [bound];
+
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+  files = [bound];
+  versions = [bound];
 });
 
 function mount(reply: (body: Record<string, unknown>) => Response, initial = "/console/env/main/config/files") {
@@ -38,9 +43,9 @@ function mount(reply: (body: Record<string, unknown>) => Response, initial = "/c
   vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
     const path = new URL(url, "http://fixture.invalid").pathname;
     if (init.method === "GET") {
-      if (path === root + "/configs") return Response.json({ items: [bound] });
+      if (path === root + "/configs") return Response.json({ items: files });
       if (path === root + "/settings") return Response.json(settings);
-      if (path.startsWith(root + "/configs/")) return Response.json({ items: [bound] });
+      if (path.startsWith(root + "/configs/")) return Response.json({ items: versions });
       return Response.json({}, { status: 404 });
     }
     if (init.method === "POST" && path === root + "/configs") {
@@ -100,4 +105,35 @@ it("后端拒绝应用时错误标在绑定应用下面", async () => {
 it("详情标题写出绑定的应用", async () => {
   mount(() => Response.json({}, { status: 400 }), "/console/env/main/config/files/f1");
   expect((await screen.findByTitle(F.application)).textContent).toBe("订单");
+});
+
+it("没选文件时打开左栏第一个文件，内容直接铺满右栏，不套第二层卡片", async () => {
+  const { router } = mount(() => Response.json({}, { status: 400 }));
+  await waitFor(() => expect(router.state.location.pathname).toBe("/console/env/main/config/files/f1"));
+  const content = await screen.findByLabelText("orders.yaml", { selector: "pre" });
+  expect(content.textContent).toBe("a: 1\n");
+  expect(content.parentElement!.className).toMatch(/paneFill/);
+  // 分栏卡片是唯一的卡片：右栏里没有再套一层 Panel，也没有“请选择左侧的文件”
+  expect(document.querySelectorAll(".ant-card")).toHaveLength(1);
+  expect(screen.queryByText(F.pick)).toBeNull();
+});
+
+it("标题行的修订下拉切换旧修订：只读提示、对比当前、选回此修订；回到当前后才能编辑", async () => {
+  const latest = { ...bound, version: 2, versionId: "r2", content: "a: 2\n" };
+  files = [latest];
+  versions = [latest, bound];
+  const { router } = mount(() => Response.json({}, { status: 400 }), "/console/env/main/config/files/f1");
+  expect((await screen.findByLabelText("orders.yaml", { selector: "pre" })).textContent).toBe("a: 2\n");
+  expect(screen.getByRole("button", { name: F.edit })).toBeTruthy();
+  fireEvent.mouseDown(screen.getByRole("combobox", { name: F.revisions }));
+  fireEvent.click(await screen.findByTitle(F.revision(1)));
+  await waitFor(() => expect(new URLSearchParams(router.state.location.search).get("rev")).toBe("1"));
+  expect((await screen.findByLabelText("orders.yaml", { selector: "pre" })).textContent).toBe("a: 1\n");
+  expect(screen.getByText(F.viewing(1))).toBeTruthy();
+  expect(screen.getByRole("button", { name: F.compare })).toBeTruthy();
+  expect(screen.getByRole("button", { name: F.restore })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: F.edit })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: F.backCurrent }));
+  await waitFor(() => expect(router.state.location.search).toBe(""));
+  expect(screen.getByRole("button", { name: F.edit })).toBeTruthy();
 });

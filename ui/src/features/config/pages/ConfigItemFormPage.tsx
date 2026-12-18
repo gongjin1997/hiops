@@ -1,23 +1,40 @@
-// 配置项表单（DESIGN.md 5.4、7.10、8.6）。每个环境、主体和对象有独立的草稿与提交生命周期。
-import { useState, type KeyboardEvent } from "react";
-import { useNavigate, useParams } from "react-router";
+// 配置项表单（DESIGN.md 5.4、5.14，页面设计 7.10）：只有 5 个字段，用对话框，不用整页。
+// 字段依次是键（必填，打开时焦点在这里，由 FormModal 放）、标签、敏感、值、说明；敏感放在值前面，因为它决定值用哪种输入框。
+// 地址 config/items/new、config/items/{id}/edit 盖在打开它的页面上（列表或详情）；关闭和保存成功都回到来处。
+// 直接打开地址的，新建下面是列表，编辑下面是详情；关闭换成那一页，保存成功到详情。
+// 每个环境、主体和对象有独立的草稿与提交生命周期（useItemSave）；对话框不写面包屑，位置由下面的页面说明。
+import { useState, type KeyboardEvent, type ReactNode } from "react";
+import { useLocation, useNavigate, useParams, useSearchParams } from "react-router";
 import { useQuery } from "@tanstack/react-query";
-import { Button, Form, Input, Select, Spin, Switch } from "antd";
+import { Button, Form, Input, Select, Skeleton, Switch } from "antd";
 import { msg } from "@/i18n";
 import { useMe, useNavigation } from "@/lib/auth";
 import { envApi, envHref, useRequiredEnvId } from "@/lib/env";
-import { usePageCrumbs } from "@/lib/page/meta";
 import { api, enc } from "@/lib/request/client";
 import { isApiError } from "@/lib/request/errors";
 import { configKeys, type ConfigLabel, type ConfigItemRevision } from "../api";
 import { readItem, keyError, trim, type Draft } from "../itemForm";
 import M from "../itemFormMessages.json";
 import { itemScope, useItemSave } from "../useItemSave";
-import { AsideSection, ConfirmProvider, DescriptionList, FormPage, internalError, Mono, Notice, ObjectGone, PageState } from "@/foundation";
+import { ConfirmProvider, DescriptionList, FormModal, Hint, internalError, Mono, Notice, SectionTitle, useCloseOverlay } from "@/foundation";
 
 const T = msg.config;
 const F = T.itemForm;
 type Context = { scope: string; env: string; id?: string; canRead: boolean };
+
+/** 关闭：回到打开它的页面；直接打开地址的换成下面那一页（新建是列表，编辑是详情）。 */
+function useClose() {
+  const env = useRequiredEnvId();
+  const { id } = useParams();
+  const { search } = useLocation();
+  return useCloseOverlay(envHref(env, id ? "config/items/" + encodeURIComponent(id) : "config/items" + search));
+}
+
+/** 还不能显示表单时（读取中、无权、读取失败、对象不存在）的对话框：只有关闭。 */
+function Placeholder({ title, children }: { title: string; children: ReactNode }) {
+  const close = useClose();
+  return <FormModal open readOnly title={title} onClose={close} onSubmit={close}>{children}</FormModal>;
+}
 
 export function ConfigItemFormPage() {
   const { id } = useParams();
@@ -25,14 +42,16 @@ export function ConfigItemFormPage() {
   const me = useMe();
   const nav = useNavigation(env);
   const scope = itemScope(env, id, me.data, nav.data);
-  if (me.isLoading || nav.isLoading) return <Spin aria-label={msg.common.loading} />;
-  if (!scope || nav.error || me.error) return <PageState kind="forbidden" />;
+  const title = id ? T.itemDetail.edit : F.newTitle;
+  if (me.isLoading || nav.isLoading) return <Placeholder title={title}><Skeleton active aria-label={msg.common.loading} /></Placeholder>;
+  if (!scope || nav.error || me.error) return <Placeholder title={title}><Notice type="warning">{M.denied}</Notice></Placeholder>;
   const context = { scope, env, id, canRead: nav.data?.permissions.includes("config.item:read") === true };
   return <ConfirmProvider key={scope}>{id ? <EditItem {...context} id={id} /> : <ItemForm {...context} />}</ConfirmProvider>;
 }
 
 function EditItem(props: Context & { id: string }) {
   const { env, id, scope } = props;
+  const title = T.itemDetail.edit;
   // 列表查询使用 keepPreviousData，不能将过渡期间的旧列表当作当前对象的编辑初值。
   const query = useQuery({
     queryKey: [...configKeys.item(env, id), "edit", scope],
@@ -40,35 +59,41 @@ function EditItem(props: Context & { id: string }) {
     gcTime: 0,
     refetchOnMount: "always",
   });
-  if (query.isLoading || !query.isFetchedAfterMount) return <Spin aria-label={msg.common.loading} />;
-  if (isApiError(query.error) && [401, 403].includes(query.error.status)) return <PageState kind="forbidden" />;
+  if (query.isLoading || !query.isFetchedAfterMount) return <Placeholder title={title}><Skeleton active aria-label={msg.common.loading} /></Placeholder>;
+  if (isApiError(query.error) && [401, 403].includes(query.error.status)) return <Placeholder title={title}><Notice type="warning">{M.denied}</Notice></Placeholder>;
   if (query.error && !query.data) {
     const problem = internalError(query.error);
     return (
-      <PageState
-        kind="error"
-        description={problem?.content ?? problem?.text ?? msg.common.errors.readFailed}
-        actions={<Button onClick={() => void query.refetch()}>{msg.common.retry}</Button>}
-      />
+      <Placeholder title={title}>
+        <Notice type="error" action={<Button onClick={() => void query.refetch()}>{msg.common.retry}</Button>}>
+          {problem?.content ?? problem?.text ?? msg.common.errors.readFailed}
+        </Notice>
+      </Placeholder>
     );
   }
-  if (!query.data)
-    return <ObjectGone what={T.itemDetail.gone} listLabel={T.itemDetail.backList} listTo={envHref(env, "config/items")} />;
+  if (!query.data) return <Placeholder title={title}><Notice type="warning">{M.missing}</Notice></Placeholder>;
   const initial = query.data.draft;
-  if (!initial) return <PageState kind="error" description={M.original} />;
+  if (!initial) return <Placeholder title={title}><Notice type="error">{M.original}</Notice></Placeholder>;
   return <ItemForm {...props} initial={initial} version={query.data.updatedAt} />;
 }
 
 function ItemForm({ env, id, scope, initial, canRead, version }: Context & { initial?: Draft; version?: string }) {
   const navigate = useNavigate();
+  const close = useClose();
+  const [sp] = useSearchParams();
   const [original] = useState(initial);
+  // 从列表的某个标签下新建时，带上这个标签；“全部”和“默认”不预选
+  const [preset] = useState(() => {
+    const label = id ? null : sp.get("label");
+    return label && label !== "default" ? label : undefined;
+  });
   const labels = useQuery({
     queryKey: [...configKeys.labels(env), "form", scope],
     queryFn: ({ signal }) => api.get<{ items: ConfigLabel[] }>(envApi(env, "/config-center/labels"), { signal }),
     enabled: canRead,
     gcTime: 0,
   });
-  // 历史只取摘要所需的修订号。切换主体或环境即中止旧读取。
+  // 历史只取下一个修订号。切换主体或环境即中止旧读取。
   const history = useQuery({
     queryKey: [...configKeys.history(env, id ?? ""), "form", scope],
     queryFn: async ({ signal }) => {
@@ -83,19 +108,10 @@ function ItemForm({ env, id, scope, initial, canRead, version }: Context & { ini
   });
   const [form] = Form.useForm<Draft>();
   const save = useItemSave({ form, scope, id, env, original, initial, version, canRead });
-  usePageCrumbs(
-    id
-      ? [
-          { label: original?.key ?? "", to: envHref(env, "config/items/" + encodeURIComponent(id)) },
-          { label: T.itemDetail.edit },
-        ]
-      : [{ label: F.newTitle }],
-  );
 
   const sensitive = Form.useWatch("sensitive", form) ?? original?.sensitive ?? false;
-  const key = Form.useWatch("key", form) ?? original?.key ?? "";
   const selected = Form.useWatch("labelId", form);
-  const selectedLabel = selected ?? (form.isFieldTouched("labelId") ? undefined : original?.labelId);
+  const selectedLabel = selected ?? (form.isFieldTouched("labelId") ? undefined : original?.labelId ?? preset);
   const options = (Array.isArray(labels.data?.items) ? labels.data.items : [])
     .filter((l) => typeof l?.id === "string" && !!l.id && l.id !== "default" && !!trim(l.name))
     .map((l) => ({ value: l.id, label: l.name }));
@@ -122,85 +138,53 @@ function ItemForm({ env, id, scope, initial, canRead, version }: Context & { ini
   const latest = save.latest;
   const disabled = save.busy || save.locked;
   return (
-    <FormPage
-      error={save.notice}
-      errorRef={save.alert}
-      actions={
-        <>
-          <Button
-            onClick={() => (save.locked ? navigate(envHref(env, canRead ? "config/items" : "home")) : navigate(-1))}
-            disabled={save.busy}
-          >
-            {save.locked ? M.back : msg.common.cancel}
-          </Button>
-          {save.inspect && (
-            <Button type="primary" loading={save.busy} onClick={save.inspect}>
-              {M.inspect}
-            </Button>
-          )}
-          {!save.locked && (
-            <Button type="primary" loading={save.busy} onClick={() => form.submit()}>
-              {save.action}
-            </Button>
-          )}
-        </>
-      }
-      aside={
-        <>
-          <AsideSection title={F.summary}>
-            <DescriptionList
-              columns={1}
-              items={[
-                { label: F.key, value: trim(key) ? <Mono>{trim(key)}</Mono> : msg.common.empty },
-                { label: F.group, value: labelName(selectedLabel) },
-                { label: T.items.cols.attrs, value: sensitive ? T.items.encrypted : T.items.plain },
-                !!id && {
-                  label: T.itemDetail.revisions,
-                  value: nextRev ? T.itemDetail.revision(nextRev) : msg.common.empty,
-                },
-              ]}
-            />
-            <Notice type="info">{id ? F.revisionNext : F.summaryHint}</Notice>
-          </AsideSection>
-          {latest && (
-            <AsideSection title={M.latest}>
-              <DescriptionList
-                columns={1}
-                items={[
-                  { label: F.key, value: <Mono>{latest.key}</Mono> },
-                  { label: F.group, value: labelName(latest.labelId) },
-                  { label: T.items.cols.attrs, value: latest.sensitive ? T.items.encrypted : T.items.plain },
-                  { label: F.value, value: latest.sensitive ? T.items.secretMask : latest.value },
-                  { label: F.description, value: latest.description },
-                ]}
-              />
-            </AsideSection>
-          )}
-        </>
-      }
+    <FormModal
+      open
+      title={id ? F.editTitle(original?.key ?? "") : F.newTitle}
+      // 结果不确定或被拒绝后只能回列表核对，不能再提交
+      onClose={() => (save.locked ? void navigate(envHref(env, canRead ? "config/items" : "home")) : close())}
+      onSubmit={() => form.submit()}
+      submitting={save.busy}
+      submitText={save.action}
+      readOnly={save.locked}
+      cancelText={save.locked ? M.back : undefined}
+      extraFooter={save.inspect && <Button loading={save.busy} onClick={save.inspect}>{M.inspect}</Button>}
     >
+      {save.notice && (
+        <div ref={save.alert} tabIndex={-1}>
+          <Notice type="error">{save.notice}</Notice>
+        </div>
+      )}
       {labels.error && (
-        <Notice
-          type="warning"
-          action={
-            <Button size="small" onClick={() => void labels.refetch()}>
-              {msg.common.retry}
-            </Button>
-          }
-        >
+        <Notice type="warning" action={<Button onClick={() => void labels.refetch()}>{msg.common.retry}</Button>}>
           {M.labelsFailed}
         </Notice>
       )}
       <Form
         form={form}
         layout="vertical"
-        initialValues={original ?? { key: "", value: "", description: "", sensitive: false, secretValue: "" }}
+        initialValues={original ?? { key: "", value: "", description: "", sensitive: false, secretValue: "", labelId: preset }}
         disabled={disabled}
         onFinish={save.submit}
         onValuesChange={save.change}
         scrollToFirstError={{ focus: true, block: "center" }}
         validateTrigger="onBlur"
       >
+        <Form.Item
+          name="key"
+          label={F.key}
+          required
+          rules={[
+            {
+              validator: (_, v) => {
+                const error = keyError(v);
+                return error ? Promise.reject(new Error(error)) : Promise.resolve();
+              },
+            },
+          ]}
+        >
+          <Input placeholder={F.keyPlaceholder} spellCheck={false} onPressEnter={enter} />
+        </Form.Item>
         <Form.Item
           name="labelId"
           label={F.group}
@@ -215,21 +199,6 @@ function ItemForm({ env, id, scope, initial, canRead, version }: Context & { ini
             disabled={disabled || !canRead}
             placeholder={T.items.defaultGroup}
           />
-        </Form.Item>
-        <Form.Item
-          name="key"
-          label={F.key}
-          required
-          rules={[
-            {
-              validator: (_, v) => {
-                const error = keyError(v);
-                return error ? Promise.reject(new Error(error)) : Promise.resolve();
-              },
-            },
-          ]}
-        >
-          <Input placeholder={F.keyPlaceholder} autoFocus={!id} spellCheck={false} onPressEnter={enter} />
         </Form.Item>
         <Form.Item
           name="sensitive"
@@ -258,6 +227,22 @@ function ItemForm({ env, id, scope, initial, canRead, version }: Context & { ini
           <Input.TextArea autoSize={{ minRows: 2, maxRows: 5 }} />
         </Form.Item>
       </Form>
-    </FormPage>
+      <Hint>{id && nextRev ? F.revisionOf(T.itemDetail.revision(nextRev)) : F.summaryHint}</Hint>
+      {latest && (
+        <>
+          <SectionTitle>{M.latest}</SectionTitle>
+          <DescriptionList
+            columns={1}
+            items={[
+              { label: F.key, value: <Mono>{latest.key}</Mono> },
+              { label: F.group, value: labelName(latest.labelId) },
+              { label: T.items.cols.attrs, value: latest.sensitive ? T.items.encrypted : T.items.plain },
+              { label: F.value, value: latest.sensitive ? T.items.secretMask : latest.value },
+              { label: F.description, value: latest.description },
+            ]}
+          />
+        </>
+      )}
+    </FormModal>
   );
 }

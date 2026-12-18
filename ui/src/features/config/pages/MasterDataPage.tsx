@@ -1,5 +1,5 @@
 // 基础数据（docs/design/页面设计.md 7.10，P1）：企业 › 区域 › 安全域的树形表格，是这三级数据的唯一来源，主机和区域规则直接引用。
-// 行操作：新增子数据、复制、编辑、删除（有子节点时不能删，旁边说明子节点数）。
+// 行操作：编辑在第一位，企业和区域接着是新增下级，其余（复制、删除）在“更多”里；有下级时不能删，说明下级数。
 import { useEffect, useMemo, useState } from "react";
 import { Button, Form, Input, Select, Tag } from "antd";
 import { Plus } from "lucide-react";
@@ -96,18 +96,18 @@ export function MasterDataPage() {
   const columns = compact<Column<Row>>([
     { key: "name", title: M.cols.name, render: (_, r) => <span className={s.strong}>{r.sourceName}</span> },
     { key: "type", title: M.cols.type, width: 120, render: (_, r) => <Tag variant="outlined">{typeLabel(r.sourceType)}</Tag> },
-    { key: "code", title: M.cols.code, render: (_, r) => (r.code ? <Mono>{r.code}</Mono> : msg.common.empty) },
+    { key: "code", title: M.cols.code, width: 160, render: (_, r) => (r.code ? <Mono>{r.code}</Mono> : msg.common.empty) },
     { key: "description", title: M.cols.description, render: (_, r) => r.description || msg.common.empty },
     canWrite && {
-      key: "ops", title: M.cols.actions, width: 220,
+      key: "ops", title: M.cols.actions, width: 196,
       render: (_, r) => {
         const next = childLevel(r.sourceType);
         const kids = childCount.get(r.id) ?? 0;
         return (
           <RowActions
             actions={[
-              next && { key: "child", label: M.addChild, onClick: () => setEditing({ mode: "child", parent: r }) },
               { key: "edit", label: M.edit, onClick: () => setEditing({ mode: "edit", node: r }) },
+              next && { key: "child", label: M.addChild, onClick: () => setEditing({ mode: "child", parent: r }) },
               { key: "copy", label: M.copy, onClick: () => setEditing({ mode: "copy", node: r }) },
               {
                 key: "delete", label: M.delete, danger: true, disabled: kids > 0, disabledReason: M.deleteChildren(kids),

@@ -1,11 +1,12 @@
-// 配置文件（docs/design/页面设计.md 7.10，P2、P3）：左栏顶部切换“配置文件”“容器清单”。
-// 配置文件按部署目标分组，右栏是选中文件的内容和修订：第一次保存是 V1，内容变化生成下一修订；保存前显示“当前修改差异”；可以选回旧修订（另存为新修订）。
+// 配置文件（docs/design/页面设计.md 7.10，P2）：左栏顶部切换“配置文件”“容器清单”。
+// 配置文件按部署目标分组，右栏是选中文件的内容：标题行右侧用修订下拉切换查看旧修订，内容铺满右栏（PaneFill）。
+// 第一次保存是 V1，内容变化生成下一修订；保存前显示“当前修改差异”；可以选回旧修订（另存为新修订）。没选文件时打开第一个。
 // 容器清单按服务列出（sections/ContainerManifestsPane.tsx）。
 // 地址：config/files、config/files/{id}（查看旧修订用 ?rev=）；config/files/manifests、config/files/manifests/{服务}。
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } from "react-router";
-import { App, Button, Flex, Form, Input, Segmented, Select, Tag, Typography } from "antd";
-import { FileText, Pencil } from "lucide-react";
+import { App, Button, Flex, Form, Input, Segmented, Select, Tag } from "antd";
+import { FileText } from "lucide-react";
 import { msg } from "@/i18n";
 import { CodeEditor, CodeViewer, DiffViewer } from "@/components/Code/Code";
 import { envHref } from "@/lib/env";
@@ -16,8 +17,7 @@ import { configKeys, fileApi, useConfigFiles, useConfigFileVersions, useDeployTa
 import { useManifestCluster } from "@/lib/env/manifestCluster";
 import { ContainerManifestsPane } from "../sections/ContainerManifestsPane";
 import { languageOf, useEnvAccess } from "../util";
-import s from "../config.module.css";
-import { BlockState, EmptyState, ErrorState, FormDrawer, FormModal, Notice, Panel, SideList, SplitPanel, useConfirm, useUnsavedGuard } from "@/foundation";
+import { BlockState, EmptyState, ErrorState, FormDrawer, FormModal, Notice, Panel, PaneFill, PaneSection, SectionTitle, SideList, SplitPanel, useConfirm, useUnsavedGuard } from "@/foundation";
 
 const F = msg.config.files;
 const NAME_RULE = /\.(properties|ya?ml)$/i;
@@ -76,6 +76,7 @@ export function ConfigFilesPage({ section = "files" }: { section?: "files" | "ma
 function ConfigFileList({ env, canWrite, head }: { env: string; canWrite: boolean; head: ReactNode }) {
   const { id } = useParams();
   const navigate = useNavigate();
+  const location = useLocation();
   const files = useConfigFiles(env);
   const targets = useDeployTargets(env);
   const [q, setQ] = useState("");
@@ -99,6 +100,9 @@ function ConfigFileList({ env, canWrite, head }: { env: string; canWrite: boolea
   }, [all, q]);
 
   const open = (f: ConfigFile) => navigate(envHref(env, `config/files/${encodeURIComponent(f.id)}`));
+  // 没选文件时打开左栏的第一个，右栏不留一块“请选择”的空白
+  const first = !q ? groups[0]?.[1][0] : undefined;
+  if (!id && first) return <Navigate replace to={{ pathname: envHref(env, `config/files/${encodeURIComponent(first.id)}`) }} state={location.state} />;
 
   let right;
   if (files.error) right = <ErrorState error={files.error} onRetry={() => void files.refetch()} />;
@@ -186,64 +190,61 @@ function FileDetail({ env, file, targetName, appName, canWrite }: { env: string;
       onOk: () => save.mutateAsync(v.content),
     });
 
+  const list = versions.data?.items ?? [];
+  const setRev = (v?: number) => setSp((p) => {
+    if (v && v !== file.version) p.set("rev", String(v));
+    else p.delete("rev");
+    return p;
+  }, { replace: true });
+
   return (
-    <Panel
-      variant="plain"
-      padding="none"
-      title={
-        <Flex align="center" gap={12}>
-          <Typography.Text strong ellipsis>{file.name}</Typography.Text>
-          <Tag variant="outlined">{targetName}</Tag>
-          {appName && <Tag variant="outlined" title={F.application}>{appName}</Tag>}
-          <Tag>{F.revision(file.version)}</Tag>
-        </Flex>
-      }
-      extra={
-        <Flex align="center" gap={8}>
-          {canWrite && !editing && !viewing && (
-            <Button icon={<Pencil size={16} aria-hidden />} onClick={() => { setDraft(file.content); setEditing(true); save.reset(); }}>{F.edit}</Button>
-          )}
-          {editing && (
-            <>
-              <Button onClick={() => { setEditing(false); setDraft(file.content); save.reset(); }} disabled={save.isPending}>{F.cancelEdit}</Button>
-              <Button type="primary" disabled={!dirty} onClick={() => setReviewing(true)}>{F.save}</Button>
-            </>
-          )}
-        </Flex>
-      }
-    >
-      <div className={s.paneBody}>
+    <>
+      <PaneSection>
+        <SectionTitle
+          extra={<>
+            {!editing && (
+              <Select
+                aria-label={F.revisions}
+                value={viewing?.version ?? file.version}
+                onChange={(v: number) => setRev(v)}
+                popupMatchSelectWidth={false}
+                options={(list.length ? list : [file]).map((v) => ({
+                  value: v.version,
+                  label: v.version === file.version ? F.revisionCurrent(v.version) : F.revision(v.version),
+                }))}
+              />
+            )}
+            {viewing && <Button onClick={() => setCompare(viewing)}>{F.compare}</Button>}
+            {viewing && canWrite && <Button onClick={() => restore(viewing)}>{F.restore}</Button>}
+            {canWrite && !editing && !viewing && (
+              <Button onClick={() => { setDraft(file.content); setEditing(true); save.reset(); }}>{F.edit}</Button>
+            )}
+            {editing && (
+              <>
+                <Button onClick={() => { setEditing(false); setDraft(file.content); save.reset(); }} disabled={save.isPending}>{F.cancelEdit}</Button>
+                <Button type="primary" disabled={!dirty} onClick={() => setReviewing(true)}>{F.save}</Button>
+              </>
+            )}
+          </>}
+        >
+          <Flex component="span" wrap align="center" gap={8}>
+            {file.name}
+            <Tag variant="outlined">{targetName}</Tag>
+            {appName && <Tag variant="outlined" title={F.application}>{appName}</Tag>}
+          </Flex>
+        </SectionTitle>
         {viewing && (
-          <Notice type="info" action={<Button type="link" onClick={() => setSp((p) => { p.delete("rev"); return p; }, { replace: true })}>{F.backCurrent}</Button>}>
+          <Notice type="info" action={<Button type="link" onClick={() => setRev()}>{F.backCurrent}</Button>}>
             {F.viewing(viewing.version)}
           </Notice>
         )}
         {conflict && <Notice type="warning">{F.conflict}</Notice>}
-        <div className={s.editorFill}>
-          {editing
-            ? <CodeEditor value={draft} onChange={setDraft} language={lang} ariaLabel={file.name} fill onSave={() => dirty && setReviewing(true)} />
-            : <CodeViewer value={viewing ? viewing.content : file.content} language={lang} ariaLabel={file.name} fill />}
-        </div>
-      </div>
-      <div className={s.revList} aria-label={F.revisions}>
-        {(versions.data?.items ?? []).map((v) => {
-          const isCurrent = v.version === file.version;
-          const on = viewing ? viewing.version === v.version : isCurrent;
-          return (
-            <div key={v.versionId} className={[s.revRow, on ? s.revOn : ""].join(" ")}>
-              <span className={s.revName}>{F.revision(v.version)}</span>
-              {isCurrent && <Tag>{F.current}</Tag>}
-              {!isCurrent && (
-                <span className={s.revActions}>
-                  <Button type="link" onClick={() => setSp((p) => { p.set("rev", String(v.version)); return p; }, { replace: true })}>{F.viewRevision}</Button>
-                  <Button type="link" onClick={() => setCompare(v)}>{F.compare}</Button>
-                  {canWrite && !editing && <Button type="link" onClick={() => restore(v)}>{F.restore}</Button>}
-                </span>
-              )}
-            </div>
-          );
-        })}
-      </div>
+      </PaneSection>
+      <PaneFill>
+        {editing
+          ? <CodeEditor value={draft} onChange={setDraft} language={lang} ariaLabel={file.name} fill onSave={() => dirty && setReviewing(true)} />
+          : <CodeViewer value={viewing ? viewing.content : file.content} language={lang} ariaLabel={file.name} fill />}
+      </PaneFill>
       <FormModal
         open={reviewing}
         title={F.diffTitle}
@@ -260,7 +261,7 @@ function FileDetail({ env, file, targetName, appName, canWrite }: { env: string;
       <FormModal open={!!compare} title={compare ? `${F.revision(compare.version)} · ${F.revision(file.version)}` : ""} width={800} onClose={() => setCompare(null)} onSubmit={() => setCompare(null)} readOnly>
         {compare && <DiffViewer before={compare.content} after={file.content} language={lang} />}
       </FormModal>
-    </Panel>
+    </>
   );
 }
 
