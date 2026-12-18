@@ -763,7 +763,7 @@ func (s *Service) AdvanceRun(ctx context.Context, runID string) (bool, error) {
 			tgt := &st.Targets[ti]
 			switch tgt.Status {
 			case StatusRunning:
-				if _, dispatching := s.inflightDispatches.Load(tgt.ID); dispatching {
+				if activeAttempt, dispatching := s.inflightDispatches.Load(tgt.ID); dispatching && activeAttempt == tgt.AttemptCount {
 					continue
 				}
 				// Timeout check -> transition to unconfirmed (Issue 25: do NOT cancel siblings!).
@@ -909,11 +909,11 @@ func (s *Service) AdvanceRun(ctx context.Context, runID string) (bool, error) {
 		return false, err
 	}
 	for _, d := range dispatches {
-		s.inflightDispatches.Store(d.target.ID, struct{}{})
+		s.inflightDispatches.Store(d.target.ID, d.attempt)
 	}
 	defer func() {
 		for _, d := range dispatches {
-			s.inflightDispatches.Delete(d.target.ID)
+			s.inflightDispatches.CompareAndDelete(d.target.ID, d.attempt)
 		}
 	}()
 	if err := tx.Commit(); err != nil {
@@ -1002,12 +1002,21 @@ func (s *Service) AdvanceRun(ctx context.Context, runID string) (bool, error) {
 	}
 	var lateCancels []lateCancel
 	for _, o := range dOutcomes {
-		curStatus, current, err := inFlightAttemptStatus(ctx, tx2, o.work.target.ID, o.work.attempt)
+		curStatus, curExternalRef, current, err := inFlightAttemptStatus(ctx, tx2, o.work.target.ID, o.work.attempt)
 		if err != nil {
 			return true, err
 		}
+		cancelRequested := false
+		if curStatus == StatusUnconfirmed {
+			cancelRequested, err = isAttemptCancelRequestedTx(ctx, tx2, runID, o.work.target.ID, o.work.attempt)
+			if err != nil {
+				return true, err
+			}
+		}
 		started := o.err == nil && !o.res.Done && o.res.ExternalRef != ""
-		if started && (!current || curStatus == StatusUnconfirmed) {
+		// Send late Cancel ONLY when this exact attempt was explicitly cancelled or superseded;
+		// non-cancel unconfirmed states (e.g., timeout) must never trigger spurious cancellation.
+		if started && (curStatus == StatusCancelled || curStatus == "" || (curStatus == StatusUnconfirmed && cancelRequested)) {
 			lateCancels = append(lateCancels, lateCancel{exec: o.work.exec, req: CancelRequest{
 				EnvID: o.work.envID, RunID: runID, StepID: o.work.step.ID, TargetID: o.work.target.ID,
 				TargetKey: o.work.target.TargetKey, Actor: o.work.actor, ExternalRef: o.res.ExternalRef,
@@ -1016,29 +1025,57 @@ func (s *Service) AdvanceRun(ctx context.Context, runID string) (bool, error) {
 		}
 		if !current {
 			if started {
+				msg := "下发完成时目标已取消，已通知节点停止"
+				evtStatus := StatusCancelled
+				if curStatus != StatusCancelled {
+					msg = "下发完成时目标尝试已变更，已通知节点停止旧任务"
+					if curStatus != "" {
+						evtStatus = curStatus
+					}
+				}
 				if _, err := tx2.ExecContext(ctx, `UPDATE exec_attempts SET external_ref=$3, message=$4 WHERE target_id=$1 AND attempt_no=$2`,
-					o.work.target.ID, o.work.attempt, o.res.ExternalRef, "下发完成时目标已取消，已通知节点停止"); err != nil {
+					o.work.target.ID, o.work.attempt, o.res.ExternalRef, msg); err != nil {
 					return true, err
 				}
-				_ = appendEventTx(ctx, tx2, runID, runEnvID, o.work.step.ID, o.work.target.ID, "target.dispatched_after_cancel", StatusCancelled, "下发完成时目标已取消，已通知节点停止", map[string]any{"externalRef": o.res.ExternalRef})
+				_ = appendEventTx(ctx, tx2, runID, runEnvID, o.work.step.ID, o.work.target.ID, "target.dispatched_after_cancel", evtStatus, msg, map[string]any{"externalRef": o.res.ExternalRef, "attempt": o.work.attempt})
 			}
 			continue
 		}
-		if curStatus == StatusUnconfirmed && !started {
-			// The target is waiting on a stop or on reconciliation. A finished or failed
-			// dispatch must not overwrite that. When the user cancelled the run while this
-			// dispatch was in flight, nothing is left on the node, so the target ends cancelled.
-			var cancelRequested bool
-			if err := tx2.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM exec_events WHERE run_id=$1 AND event_type='run.cancel_requested')`, runID).Scan(&cancelRequested); err != nil {
-				return true, err
+		// sendAPI (APICallType) while unconfirmed: preserve reserved/unknown external_ref & receipt
+		// and stay unconfirmed so already-sent or unknown calls are never rewritten to cancelled
+		// or replayed. Only a proven not-sent preflight refusal may settle cancelled on cancel.
+		if o.work.step.ExecutorType == APICallType && curStatus == StatusUnconfirmed {
+			ref := curExternalRef
+			if ref == "" {
+				ref = o.res.ExternalRef
+			}
+			if ref != "" {
+				if curExternalRef == "" {
+					recJSON := defaultJSON(o.res.Receipt, `{"state":"unconfirmed"}`)
+					if _, err := tx2.ExecContext(ctx, `UPDATE exec_targets
+ SET status=$2, external_ref=CASE WHEN external_ref<>'' THEN external_ref ELSE $3 END,
+     receipt_json=CASE WHEN receipt_json<>'{}'::jsonb THEN receipt_json ELSE $4::jsonb END,
+     updated_at=$5
+ WHERE id=$1`, o.work.target.ID, StatusUnconfirmed, ref, recJSON, now2); err != nil {
+						return true, err
+					}
+					if _, err := tx2.ExecContext(ctx, `UPDATE exec_attempts
+ SET external_ref=CASE WHEN external_ref<>'' THEN external_ref ELSE $3 END
+ WHERE target_id=$1 AND attempt_no=$2`, o.work.target.ID, o.work.attempt, ref); err != nil {
+						return true, err
+					}
+				}
+				continue
 			}
 			if cancelRequested {
-				msg := "执行已取消，下发在取消后才结束"
-				if err := finishAttemptTx(ctx, tx2, o.work.target.ID, o.work.attempt, StatusCancelled, "", msg, nil, now2); err != nil {
+				msg := "执行已取消，接口调用未发送"
+				recJSON := defaultJSON(o.res.Receipt, `{"state":"not_sent"}`)
+				outJSON := defaultJSON(o.res.Output, string(recJSON))
+				if err := finishAttemptTx(ctx, tx2, o.work.target.ID, o.work.attempt, StatusCancelled, "", msg, outJSON, now2); err != nil {
 					return true, err
 				}
-				if _, err := tx2.ExecContext(ctx, `UPDATE exec_targets SET status=$2, error_message=$3, next_retry_at=NULL, finished_at=$4, updated_at=$4 WHERE id=$1`,
-					o.work.target.ID, StatusCancelled, msg, now2); err != nil {
+				if _, err := tx2.ExecContext(ctx, `UPDATE exec_targets SET status=$2, receipt_json=$3, output_json=$4, error_message=$5, max_attempts=attempt_count, next_retry_at=NULL, finished_at=$6, updated_at=$6 WHERE id=$1`,
+					o.work.target.ID, StatusCancelled, recJSON, outJSON, msg, now2); err != nil {
 					return true, err
 				}
 				_ = appendEventTx(ctx, tx2, runID, runEnvID, o.work.step.ID, o.work.target.ID, "target.cancelled", StatusCancelled, msg, nil)
@@ -1047,8 +1084,13 @@ func (s *Service) AdvanceRun(ctx context.Context, runID string) (bool, error) {
 			continue
 		}
 		if o.err != nil {
+			if curStatus == StatusUnconfirmed && !cancelRequested {
+				// Non-cancel unconfirmed (e.g., timeout): keep unconfirmed for reconciliation; never auto-retry.
+				continue
+			}
 			// Check if executor returned a permanent/domain failure vs internal error.
-			if isRetryableFailure(o.work.target, o.work.step.Policy) {
+			// Never schedule automatic retries after cancellation or unconfirmed transition.
+			if curStatus == StatusRunning && isRetryableFailure(o.work.target, o.work.step.Policy) {
 				nextAt := now2.Add(o.work.step.Policy.EffectiveRetryInterval())
 				if err := finishAttemptTx(ctx, tx2, o.work.target.ID, o.work.attempt, StatusFailed, "", o.err.Error(), nil, now2); err != nil {
 					return true, err
@@ -1059,14 +1101,24 @@ func (s *Service) AdvanceRun(ctx context.Context, runID string) (bool, error) {
 				}
 				_ = appendEventTx(ctx, tx2, runID, runEnvID, o.work.step.ID, o.work.target.ID, "target.retry_scheduled", StatusFailed, o.err.Error(), nil)
 			} else {
-				if err := finishAttemptTx(ctx, tx2, o.work.target.ID, o.work.attempt, StatusFailed, "", o.err.Error(), nil, now2); err != nil {
+				termStatus := StatusFailed
+				termMsg := o.err.Error()
+				if curStatus == StatusUnconfirmed && cancelRequested && errors.Is(o.err, context.Canceled) {
+					termStatus = StatusCancelled
+					termMsg = "执行已取消，下发已中止"
+				}
+				if err := finishAttemptTx(ctx, tx2, o.work.target.ID, o.work.attempt, termStatus, "", termMsg, nil, now2); err != nil {
 					return true, err
 				}
-				if _, err := tx2.ExecContext(ctx, `UPDATE exec_targets SET status=$2, error_message=$3, finished_at=$4, updated_at=$4 WHERE id=$1`,
-					o.work.target.ID, StatusFailed, o.err.Error(), now2); err != nil {
+				if _, err := tx2.ExecContext(ctx, `UPDATE exec_targets SET status=$2, error_message=$3, max_attempts=attempt_count, next_retry_at=NULL, finished_at=$4, updated_at=$4 WHERE id=$1`,
+					o.work.target.ID, termStatus, termMsg, now2); err != nil {
 					return true, err
 				}
-				_ = appendEventTx(ctx, tx2, runID, runEnvID, o.work.step.ID, o.work.target.ID, "target.failed", StatusFailed, o.err.Error(), nil)
+				evt := "target." + termStatus
+				if curStatus == StatusUnconfirmed {
+					evt = "target.late_writeback"
+				}
+				_ = appendEventTx(ctx, tx2, runID, runEnvID, o.work.step.ID, o.work.target.ID, evt, termStatus, termMsg, nil)
 				phase3TerminalTargets = append(phase3TerminalTargets, o.work.target.ID)
 			}
 			continue
@@ -1099,7 +1151,7 @@ func (s *Service) AdvanceRun(ctx context.Context, runID string) (bool, error) {
 			_ = appendEventTx(ctx, tx2, runID, runEnvID, o.work.step.ID, o.work.target.ID, "target.unrecognized_status", StatusUnconfirmed, msg, map[string]any{"rawStatus": st})
 			continue
 		}
-		if st == StatusFailed && isRetryableFailure(o.work.target, o.work.step.Policy) {
+		if st == StatusFailed && curStatus == StatusRunning && !cancelRequested && isRetryableFailure(o.work.target, o.work.step.Policy) {
 			nextAt := now2.Add(o.work.step.Policy.EffectiveRetryInterval())
 			if err := finishAttemptTx(ctx, tx2, o.work.target.ID, o.work.attempt, StatusFailed, o.res.ExternalRef, o.res.Message, outJSON, now2); err != nil {
 				return true, err
@@ -1111,25 +1163,51 @@ func (s *Service) AdvanceRun(ctx context.Context, runID string) (bool, error) {
 			_ = appendEventTx(ctx, tx2, runID, runEnvID, o.work.step.ID, o.work.target.ID, "target.retry_scheduled", StatusFailed, o.res.Message, nil)
 			continue
 		}
+		if !IsTerminalStatus(st) {
+			if _, err := tx2.ExecContext(ctx, `UPDATE exec_attempts SET status=$3, external_ref=CASE WHEN $4<>'' THEN $4 ELSE external_ref END, message=$5, output_json=$6 WHERE target_id=$1 AND attempt_no=$2`,
+				o.work.target.ID, o.work.attempt, st, o.res.ExternalRef, o.res.Message, outJSON); err != nil {
+				return true, err
+			}
+			if _, err := tx2.ExecContext(ctx, `UPDATE exec_targets SET status=$2, external_ref=CASE WHEN $3<>'' THEN $3 ELSE external_ref END, receipt_json=$4, output_json=$5, error_message=$6, updated_at=$7 WHERE id=$1`,
+				o.work.target.ID, st, o.res.ExternalRef, recJSON, outJSON, errMsgIfFailed(st, o.res.Message), now2); err != nil {
+				return true, err
+			}
+			_ = appendEventTx(ctx, tx2, runID, runEnvID, o.work.step.ID, o.work.target.ID, "target."+st, st, o.res.Message, nil)
+			continue
+		}
 		if err := finishAttemptTx(ctx, tx2, o.work.target.ID, o.work.attempt, st, o.res.ExternalRef, o.res.Message, outJSON, now2); err != nil {
 			return true, err
 		}
-		if _, err := tx2.ExecContext(ctx, `UPDATE exec_targets SET status=$2, external_ref=$3, receipt_json=$4, output_json=$5, error_message=$6, finished_at=$7, updated_at=$7 WHERE id=$1`,
-			o.work.target.ID, st, o.res.ExternalRef, recJSON, outJSON, errMsgIfFailed(st, o.res.Message), now2); err != nil {
-			return true, err
+		if curStatus == StatusUnconfirmed && st == StatusFailed {
+			if _, err := tx2.ExecContext(ctx, `UPDATE exec_targets SET status=$2, external_ref=CASE WHEN $3<>'' THEN $3 ELSE external_ref END, receipt_json=$4, output_json=$5, error_message=$6, max_attempts=attempt_count, next_retry_at=NULL, finished_at=$7, updated_at=$7 WHERE id=$1`,
+				o.work.target.ID, st, o.res.ExternalRef, recJSON, outJSON, errMsgIfFailed(st, o.res.Message), now2); err != nil {
+				return true, err
+			}
+		} else {
+			if _, err := tx2.ExecContext(ctx, `UPDATE exec_targets SET status=$2, external_ref=CASE WHEN $3<>'' THEN $3 ELSE external_ref END, receipt_json=$4, output_json=$5, error_message=$6, finished_at=$7, updated_at=$7 WHERE id=$1`,
+				o.work.target.ID, st, o.res.ExternalRef, recJSON, outJSON, errMsgIfFailed(st, o.res.Message), now2); err != nil {
+				return true, err
+			}
 		}
-		_ = appendEventTx(ctx, tx2, runID, runEnvID, o.work.step.ID, o.work.target.ID, "target."+st, st, o.res.Message, nil)
-		if IsTerminalStatus(st) {
-			phase3TerminalTargets = append(phase3TerminalTargets, o.work.target.ID)
+		evt := "target." + st
+		if curStatus == StatusUnconfirmed {
+			evt = "target.late_writeback"
 		}
+		_ = appendEventTx(ctx, tx2, runID, runEnvID, o.work.step.ID, o.work.target.ID, evt, st, o.res.Message, nil)
+		phase3TerminalTargets = append(phase3TerminalTargets, o.work.target.ID)
 	}
 
 	for _, o := range qOutcomes {
-		var current bool
-		if err := tx2.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM exec_targets WHERE id=$1 AND attempt_count=$2 AND external_ref=$3 AND status IN ('running','unconfirmed'))`, o.work.target.ID, o.work.target.AttemptCount, o.work.target.ExternalRef).Scan(&current); err != nil {
-			return true, err
+		var curStatus string
+		qErr := tx2.QueryRowContext(ctx, `SELECT status FROM exec_targets WHERE id=$1 AND attempt_count=$2 AND external_ref=$3 FOR UPDATE`,
+			o.work.target.ID, o.work.target.AttemptCount, o.work.target.ExternalRef).Scan(&curStatus)
+		if errors.Is(qErr, sql.ErrNoRows) {
+			continue
 		}
-		if !current {
+		if qErr != nil {
+			return true, qErr
+		}
+		if curStatus != StatusRunning && curStatus != StatusUnconfirmed {
 			continue
 		}
 		if o.err != nil {
@@ -1154,7 +1232,7 @@ func (s *Service) AdvanceRun(ctx context.Context, runID string) (bool, error) {
 			continue
 		}
 		outJSON := defaultJSON(o.res.Output, "{}")
-		if st == StatusFailed && o.work.target.Status != StatusUnconfirmed && isRetryableFailure(o.work.target, o.work.step.Policy) {
+		if st == StatusFailed && curStatus == StatusRunning && isRetryableFailure(o.work.target, o.work.step.Policy) {
 			nextAt := now2.Add(o.work.step.Policy.EffectiveRetryInterval())
 			if err := finishAttemptTx(ctx, tx2, o.work.target.ID, o.work.target.AttemptCount, StatusFailed, o.work.target.ExternalRef, o.res.Message, outJSON, now2); err != nil {
 				return true, err
@@ -1166,21 +1244,38 @@ func (s *Service) AdvanceRun(ctx context.Context, runID string) (bool, error) {
 			_ = appendEventTx(ctx, tx2, runID, runEnvID, o.work.step.ID, o.work.target.ID, "target.retry_scheduled", StatusFailed, o.res.Message, nil)
 			continue
 		}
+		if !IsTerminalStatus(st) {
+			if _, err := tx2.ExecContext(ctx, `UPDATE exec_attempts SET status=$3, external_ref=CASE WHEN $4<>'' THEN $4 ELSE external_ref END, message=$5, output_json=$6 WHERE target_id=$1 AND attempt_no=$2`,
+				o.work.target.ID, o.work.target.AttemptCount, st, o.work.target.ExternalRef, o.res.Message, outJSON); err != nil {
+				return true, err
+			}
+			if _, err := tx2.ExecContext(ctx, `UPDATE exec_targets SET status=$2, output_json=$3, error_message=$4, updated_at=$5 WHERE id=$1`,
+				o.work.target.ID, st, outJSON, errMsgIfFailed(st, o.res.Message), now2); err != nil {
+				return true, err
+			}
+			_ = appendEventTx(ctx, tx2, runID, runEnvID, o.work.step.ID, o.work.target.ID, "target."+st, st, o.res.Message, nil)
+			continue
+		}
 		if err := finishAttemptTx(ctx, tx2, o.work.target.ID, o.work.target.AttemptCount, st, o.work.target.ExternalRef, o.res.Message, outJSON, now2); err != nil {
 			return true, err
 		}
-		if _, err := tx2.ExecContext(ctx, `UPDATE exec_targets SET status=$2, output_json=$3, error_message=$4, finished_at=$5, updated_at=$5 WHERE id=$1`,
-			o.work.target.ID, st, outJSON, errMsgIfFailed(st, o.res.Message), now2); err != nil {
-			return true, err
+		if curStatus == StatusUnconfirmed && st == StatusFailed {
+			if _, err := tx2.ExecContext(ctx, `UPDATE exec_targets SET status=$2, output_json=$3, error_message=$4, max_attempts=attempt_count, next_retry_at=NULL, finished_at=$5, updated_at=$5 WHERE id=$1`,
+				o.work.target.ID, st, outJSON, errMsgIfFailed(st, o.res.Message), now2); err != nil {
+				return true, err
+			}
+		} else {
+			if _, err := tx2.ExecContext(ctx, `UPDATE exec_targets SET status=$2, output_json=$3, error_message=$4, finished_at=$5, updated_at=$5 WHERE id=$1`,
+				o.work.target.ID, st, outJSON, errMsgIfFailed(st, o.res.Message), now2); err != nil {
+				return true, err
+			}
 		}
 		evt := "target." + st
-		if o.work.target.Status == StatusUnconfirmed {
+		if curStatus == StatusUnconfirmed {
 			evt = "target.late_writeback"
 		}
 		_ = appendEventTx(ctx, tx2, runID, runEnvID, o.work.step.ID, o.work.target.ID, evt, st, o.res.Message, nil)
-		if IsTerminalStatus(st) {
-			phase3TerminalTargets = append(phase3TerminalTargets, o.work.target.ID)
-		}
+		phase3TerminalTargets = append(phase3TerminalTargets, o.work.target.ID)
 	}
 
 	if err := s.notifyTargetsTerminalTx(ctx, tx2, runID, phase3TerminalTargets); err != nil {

@@ -1130,3 +1130,150 @@ func TestB20CancelDuringDispatchRealDeliveryAgentPostgres(t *testing.T) {
 		t.Fatalf("Case B: expected B08 live inventory updated for mid-done-svc@1.0.0, got %+v", invB.Items)
 	}
 }
+
+// TestB20SyncSQLToolCommittedOnMidDispatchStopPostgres verifies that when a synchronous sqlTool
+// migration has already committed in PostgreSQL during Phase 2 and delivery StopExecution lands
+// before Phase 3 returns, the kernel preserves the true succeeded status, output_json, and B08
+// live inventory update, and releases exec_target_locks (never overwriting committed SQL to cancelled).
+func TestB20SyncSQLToolCommittedOnMidDispatchStopPostgres(t *testing.T) {
+	ctx := context.Background()
+	h := sampleproduct.NewClusterHarness(t, 0)
+	jdbcURL, pgUser, pgPass, pgSchema := h.PGTargetSchema()
+	execSvc := h.Server.ExecutionService()
+
+	realSQL, ok := execSvc.Registry.Get("sqlTool")
+	if !ok {
+		t.Fatal("real sqlTool StepExecutor not registered")
+	}
+	pausedSQL := &dispatchPauseExecutor{StepExecutor: realSQL}
+	execSvc.Registry.MustRegister(pausedSQL)
+	t.Cleanup(func() { execSvc.Registry.MustRegister(realSQL) })
+
+	sqlScript := "CREATE TABLE IF NOT EXISTS b20_mid_sql_ok (id int PRIMARY KEY, note text NOT NULL);\nINSERT INTO b20_mid_sql_ok(id, note) VALUES (42, 'committed-before-stop') ON CONFLICT DO NOTHING;\n"
+	rel := writeManifestFixture(t, h.KitRoot, "b20-sql/1.0.0", map[string]any{
+		"formatVersion": 2,
+		"product":       "b20-sql-sync",
+		"name":          "B20 同步 SQL 提交竞态测试",
+		"version":       "1.0.0",
+		"artifactory": []map[string]any{
+			{"id": "a-sql", "type": "sql", "name": "init.sql", "service_name": "db-sync-svc", "version": "1.0.0", "path": "/init.sql", "checksum_sha256": sha256Hex(sqlScript), "size": len(sqlScript)},
+		},
+		"services": []map[string]any{
+			{"name": "db-sync-svc", "app": "b20-sql-sync", "tier": "M1", "deployMode": "template", "artifactRefs": []string{"a-sql"}, "sqlFile": "/init.sql", "sqlVersion": "b20-sql-1.0.0", "defaultReplicas": 1, "deployTimeoutSeconds": 120},
+		},
+		"scripts": []map[string]any{},
+	}, map[string]string{"/init.sql": sqlScript})
+
+	var ver version.ProductVersion
+	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": rel}, http.StatusCreated, &ver)
+	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
+		"product":   "b20-sql-sync",
+		"versionId": ver.ID,
+		"bindings":  []map[string]any{},
+		"parameters": []map[string]any{
+			{"key": "DB_JDBC_URL", "scope": "environment", "value": jdbcURL},
+			{"key": "DB_USERNAME", "scope": "environment", "value": pgUser},
+			{"key": "DB_PASSWORD", "scope": "environment", "value": pgPass, "sensitive": true},
+		},
+	}, http.StatusOK, nil)
+
+	var proj workflow.Project
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects", map[string]any{
+		"name": "B20 同步 SQL 竞态", "product": "b20-sql-sync", "scenario": "deploy", "targetVersionId": ver.ID,
+	}, http.StatusCreated, &proj)
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj.ID+"/actions/plan", map[string]any{}, http.StatusOK, nil)
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/prechecks", map[string]any{"versionId": ver.ID}, http.StatusCreated, nil)
+	var started workflow.Project
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj.ID+"/actions/start", map[string]any{}, http.StatusAccepted, &started)
+	runID := started.ExecutionRunID
+
+	committed := make(chan execution.DispatchResult, 1)
+	release := make(chan struct{})
+	var closeOnce sync.Once
+	closeRel := func() { closeOnce.Do(func() { close(release) }) }
+	t.Cleanup(closeRel)
+	pausedSQL.Arm(func(res execution.DispatchResult, derr error) {
+		if derr != nil {
+			committed <- execution.DispatchResult{Status: "ERR:" + derr.Error()}
+			return
+		}
+		committed <- res
+	}, release)
+
+	advDone := make(chan error, 1)
+	go func() {
+		_, aerr := execSvc.AdvanceRun(ctx, runID)
+		advDone <- aerr
+	}()
+
+	var res execution.DispatchResult
+	select {
+	case res = <-committed:
+	case <-time.After(15 * time.Second):
+		t.Fatal("timed out waiting for real sqlTool Dispatch to commit")
+	}
+	if !res.Done || res.Status != execution.StatusSucceeded {
+		t.Fatalf("expected committed sqlTool DispatchResult succeeded, got %+v", res)
+	}
+
+	// Confirm the SQL row is ALREADY committed in the target PostgreSQL schema before StopExecution runs!
+	var note string
+	if err := h.DB.QueryRowContext(ctx, `SELECT note FROM "`+pgSchema+`".b20_mid_sql_ok WHERE id=42`).Scan(&note); err != nil || note != "committed-before-stop" {
+		t.Fatalf("expected committed SQL row in %s, got note=%q err=%v", pgSchema, note, err)
+	}
+
+	// StopExecution lands AFTER sqlTool committed in target DB but BEFORE Phase 3 writes back!
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj.ID+"/actions/stop", map[string]any{"reason": "SQL 提交后停止"}, http.StatusOK, nil)
+	var midStatus string
+	if err := h.DB.QueryRowContext(ctx, `SELECT t.status FROM exec_targets t JOIN exec_steps s ON s.id=t.step_id WHERE t.run_id=$1 AND s.executor_type='sqlTool' LIMIT 1`, runID).Scan(&midStatus); err != nil {
+		t.Fatal(err)
+	}
+	if midStatus != execution.StatusUnconfirmed {
+		t.Fatalf("expected sqlTool target unconfirmed mid-dispatch before Phase 3, got %q", midStatus)
+	}
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj.ID+"/actions/retry", map[string]any{}, http.StatusConflict, nil)
+
+	// Unblock Phase 3 -> MUST preserve true succeeded status, output_json, B08 inventory, and release lock!
+	closeRel()
+	if err := <-advDone; err != nil {
+		t.Fatalf("AdvanceRun failed: %v", err)
+	}
+	var tgtStatus, tgtOut string
+	if err := h.DB.QueryRowContext(ctx, `SELECT t.status, t.output_json::text
+ FROM exec_targets t JOIN exec_steps s ON s.id=t.step_id
+ WHERE t.run_id=$1 AND s.executor_type='sqlTool' LIMIT 1`, runID).Scan(&tgtStatus, &tgtOut); err != nil {
+		t.Fatalf("query sqlTool target: %v", err)
+	}
+	if tgtStatus != execution.StatusSucceeded {
+		t.Fatalf("committed sqlTool must preserve true succeeded status (not cancelled), got %q", tgtStatus)
+	}
+	if !strings.Contains(tgtOut, "b20-sql-1.0.0") || !strings.Contains(tgtOut, `"rowsAffected"`) {
+		t.Fatalf("committed sqlTool output_json lost: %s", tgtOut)
+	}
+	var afterLocks int
+	if err := h.DB.QueryRowContext(ctx, `SELECT count(*) FROM exec_target_locks WHERE run_id=$1`, runID).Scan(&afterLocks); err != nil {
+		t.Fatal(err)
+	}
+	if afterLocks != 0 {
+		t.Fatalf("expected target lock released after sqlTool succeeded writeback, got %d", afterLocks)
+	}
+	var gotProj workflow.Project
+	h.API(http.MethodGet, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj.ID, nil, http.StatusOK, &gotProj)
+	var sqlItem *workflow.PlanItem
+	for i := range gotProj.PlanItems {
+		if gotProj.PlanItems[i].ServiceName == "db-sync-svc" {
+			sqlItem = &gotProj.PlanItems[i]
+			break
+		}
+	}
+	if sqlItem == nil || sqlItem.ExecutionStatus != execution.StatusSucceeded {
+		t.Fatalf("expected delivery plan item db-sync-svc succeeded, got %+v", sqlItem)
+	}
+	var inv struct {
+		Items []site.LiveInventoryEntry `json:"items"`
+	}
+	h.API(http.MethodGet, "/api/v1/environments/"+h.EnvID+"/site/inventory?product=b20-sql-sync", nil, http.StatusOK, &inv)
+	if len(inv.Items) != 1 || inv.Items[0].ServiceName != "db-sync-svc" || inv.Items[0].Version != "1.0.0" {
+		t.Fatalf("expected B08 live inventory updated for committed sqlTool db-sync-svc@1.0.0, got %+v", inv.Items)
+	}
+}

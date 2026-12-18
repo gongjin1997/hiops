@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"strconv"
 	"strings"
 )
 
@@ -119,17 +120,27 @@ func (s *Service) checkAPIRetry(ctx context.Context, tx *sql.Tx, run Run, stepID
 
 // A completion arriving after cancellation, manual resolution or a different
 // attempt must not replace that newer state.
-// inFlightAttemptStatus reports the target's status when it is still on this attempt and in
-// flight (running, or unconfirmed after a cancel request). current is false when the target moved
-// on: cancelled, retried or settled by someone else.
-func inFlightAttemptStatus(ctx context.Context, tx *sql.Tx, id string, attempt int) (string, bool, error) {
-	var status string
-	err := tx.QueryRowContext(ctx, `SELECT status FROM exec_targets WHERE id=$1 AND attempt_count=$2 FOR UPDATE`, id, attempt).Scan(&status)
+// inFlightAttemptStatus reports the target's live status and external_ref when it is still on this
+// attempt and in flight (running, or unconfirmed after a cancel request or timeout). current is
+// false when the target moved on: cancelled, retried or settled by someone else.
+func inFlightAttemptStatus(ctx context.Context, tx *sql.Tx, id string, attempt int) (status, externalRef string, current bool, err error) {
+	err = tx.QueryRowContext(ctx, `SELECT status, external_ref FROM exec_targets WHERE id=$1 AND attempt_count=$2 FOR UPDATE`, id, attempt).Scan(&status, &externalRef)
 	if errors.Is(err, sql.ErrNoRows) {
-		return "", false, nil
+		return "", "", false, nil
 	}
 	if err != nil {
-		return "", false, err
+		return "", "", false, err
 	}
-	return status, status == StatusRunning || status == StatusUnconfirmed, nil
+	return status, externalRef, status == StatusRunning || status == StatusUnconfirmed, nil
+}
+
+// isAttemptCancelRequestedTx reports whether CancelRun explicitly requested stopping this exact
+// target attempt, without consulting historical cancel events from earlier attempts of the run.
+func isAttemptCancelRequestedTx(ctx context.Context, tx *sql.Tx, runID, targetID string, attempt int) (bool, error) {
+	var requested bool
+	err := tx.QueryRowContext(ctx, `SELECT EXISTS(
+ SELECT 1 FROM exec_events
+ WHERE run_id=$1 AND target_id=$2 AND event_type='target.cancel_requested' AND payload_json->>'attempt'=$3
+)`, runID, targetID, strconv.Itoa(attempt)).Scan(&requested)
+	return requested, err
 }
