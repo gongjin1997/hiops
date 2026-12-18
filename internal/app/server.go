@@ -1199,10 +1199,7 @@ func (s *Server) SiteService() *site.Service {
 					continue
 				}
 				_, content, _, ferr := version.LoadVersionFileContent(ctx, root.DB, pv.ID, sv.Name, "container_manifest")
-				if ferr != nil || strings.TrimSpace(content) == "" {
-					content = sv.ContainerManifest
-				}
-				if strings.TrimSpace(content) != "" {
+				if ferr == nil && strings.TrimSpace(content) != "" {
 					_, _, _ = k8s.CreateVersionProposal(ctx, root.DB, envID, sv.Name, pv.ID, pv.Version, content, actorID)
 				}
 			}

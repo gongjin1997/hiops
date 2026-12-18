@@ -526,7 +526,7 @@ spec:
 			DefaultReplicas:      2,
 			DefaultSpec:          map[string]string{"cpu": "500m", "cpuLimit": "1000m", "memory": "512Mi", "memoryLimit": "1Gi"},
 			DeployTimeoutSeconds: 600,
-			ContainerManifest:    k8sManifest,
+			ContainerManifest:    "/gateway-k8s/" + version + "/gateway-k8s.yaml",
 		})
 	}
 
