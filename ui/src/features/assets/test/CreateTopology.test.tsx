@@ -67,7 +67,7 @@ function mount(opts: {
     if (url.endsWith("/hosts")) return Response.json({ items: [{ id: "h1", hostName: "主机甲", address: "192.0.2.1" }], total: 1 });
     return Response.json([]);
   });
-  const path = opts.path ?? "topology/business";
+  const path = opts.path ?? "topology";
   const router = createMemoryRouter([
     { path: "/console/env/:env/assets/*", element: <Component /> },
     { path: "/login", element: <div /> },
@@ -97,7 +97,7 @@ async function open(name?: string) {
   type(B.name, "  新  节点  ");
 }
 
-for (const path of ["hosts", "topology/business"]) {
+for (const path of ["hosts", "topology"]) {
   it.each([[undefined, undefined, "business"], [parent.name, parent.id, "cluster"], [child.name, child.id, "module"]] as const)(
     path + " 完整 201 后选中正确节点并保留筛选 %#", async (name, parentId, level) => {
       const { router, calls, writes, reads } = mount({ path, search: "?q=主机&channel=none&page=4&pageSize=50&before=cursor" });
@@ -175,7 +175,7 @@ it.each([{ appId: target.appId }, { extra: null }])("201 额外字段即使无�
   expect(createdId({ ...receipt(sample), ...extra }, sample, target, initial)).toBeUndefined();
 });
 
-for (const [path, name] of [["topology/business", undefined], ["hosts", parent.name]] as const) {
+for (const [path, name] of [["topology", undefined], ["hosts", parent.name]] as const) {
   it.each([["appId", "app-b"], ["envId", "b"], ["environmentId", "b"], ["projectId", "b"]] as const)(
     path + " 201 额外字段 %s 冲突时保稿锁写，主动核对仅读当前环境", async (key, value) => {
       const { router, calls } = mount({
@@ -350,7 +350,7 @@ for (const changeKind of ["换主体编号", "换主体类型", "换应用", "�
   it.each([401, 422, 201])("%i " + changeKind + " 后旧响应不跳转、不选中、不读写并保留新草稿", async status => {
     const held = delayed();
     const { client, router, writes, calls, expired, path } = mount({ respond: () => held.response,
-      path: changeKind === "换环境" ? "hosts" : "topology/business" });
+      path: changeKind === "换环境" ? "hosts" : "topology" });
     await open(parent.name);
     submit();
     await waitFor(() => expect(writes).toHaveLength(1));
@@ -399,7 +399,7 @@ it("主动核对期间换人，旧 GET 的 401 不触发全局退出", async () 
   await act(async () => held.release(error(401)));
   expect(input(B.name).value).toBe("  新  节点  ");
   expect(expired).not.toHaveBeenCalled();
-  expect(router.state.location.pathname).toBe(page("a", "topology/business"));
+  expect(router.state.location.pathname).toBe(page("a", "topology"));
   expect(calls).toHaveLength(n);
   expect(writes).toHaveLength(1);
 });

@@ -1,14 +1,16 @@
-import { useState } from "react";
+// 按主机巡检（docs/design/页面设计.md 7.15，D54）：巡检子页的主体。没有结果时是一张卡片：工具栏（登记概况、按主机巡检）和空态；
+// 有结果时统计卡一行在上，结果卡片在下（Report）。开始巡检的范围和检查项在对话框里选（Setup）。
+import { useState, type ReactNode } from "react";
 import { Button, Flex } from "antd";
-import { Download } from "lucide-react";
+import { Download, Play } from "lucide-react";
+import { msg } from "@/i18n";
 import { exportRows, Report } from "./Report";
 import { Setup } from "./Setup";
 import { useHostInspection } from "./useHostInspection";
 import type { Access } from "./useScope";
 import type { Row } from "./results";
 import L from "./messages.json";
-import s from "../assets.module.css";
-import { Hint, Notice } from "@/foundation";
+import { EmptyState, Hint, Notice, Panel } from "@/foundation";
 
 function Progress({ rows }: { rows: Row[] }) {
   const returned = rows.filter(r => r.checkedAt).length;
@@ -28,35 +30,36 @@ function Progress({ rows }: { rows: Row[] }) {
   </Flex>;
 }
 
-export function HostInspection({ env, allowed, back }: Access & { back: () => void }) {
-  const [editing, edit] = useState(true);
+export function HostInspection({ env, allowed, overview }: Access & { overview?: ReactNode }) {
+  const [editing, edit] = useState(false);
   const { run, start, recheck, stop, error, reset } = useHostInspection({ env, allowed });
-  return <div className={s.hexBody}>
-    <Flex gap={8} wrap align="center" justify="space-between">
-      <Flex gap={8} wrap align="center">
-        <strong>{L.title}</strong>
-        {run && <Progress rows={run.rows} />}
-      </Flex>
-      <Flex gap={8} wrap align="center">
-        {run?.busy ? <Button onClick={stop}>{L.stop}</Button> : <>
-          {run && <Button icon={<Download size={14} aria-hidden />} onClick={() => {
-            if (allowed()) exportRows(run.rows);
-          }}>{L.export}</Button>}
-          {!editing && <Button type="primary" onClick={() => { reset(); edit(true); }}>{L.retake}</Button>}
-        </>}
-        <Button onClick={back}>{L.back}</Button>
-      </Flex>
-    </Flex>
-    {editing && <Setup env={env} allowed={allowed} onClose={back}
-      onRun={(hosts, file) => { if (allowed()) { edit(false); start(hosts, file); } }} />}
+  const begin = () => { reset(); edit(true); };
+  // 页面级操作：登记概况、导出（有结果时）和主按钮（巡检中换成“停止后续批次”）
+  const actions = <>
+    {overview}
+    {run && !run.busy && <Button icon={<Download size={14} aria-hidden />} onClick={() => {
+      if (allowed()) exportRows(run.rows);
+    }}>{L.export}</Button>}
+    {run?.busy
+      ? <Button onClick={stop}>{L.stop}</Button>
+      : <Button type="primary" icon={<Play size={14} aria-hidden />} onClick={begin}>{run ? L.retake : L.start}</Button>}
+  </>;
+  const notices = (error || run?.busy || run?.stopped || run?.error || run?.file || run?.rows.some(r => r.blocked)) && <Flex vertical gap={8}>
     {error && <Notice type="error">{error}</Notice>}
-    {run && <Flex vertical gap={16}>
-      {run.busy && <Notice>{run.file ? L.stage : L.stageHost} {L.abort}</Notice>}
-      {run.stopped && <Notice type="warning">{L.stopped}</Notice>}
-      {run.error && <Notice type="error" title={L.batchError}>{run.error}</Notice>}
-      {run.rows.some(r => r.blocked) && <Notice type="warning">{L.blockedHint}</Notice>}
-      {run.file && <Hint>{L.fileAlert}</Hint>}
-      <Report rows={run.rows} busy={run.busy} recheck={recheck} />
-    </Flex>}
-  </div>;
+    {run?.busy && <Notice>{run.file ? L.stage : L.stageHost} {L.abort}</Notice>}
+    {run?.stopped && <Notice type="warning">{L.stopped}</Notice>}
+    {run?.error && <Notice type="error" title={L.batchError}>{run.error}</Notice>}
+    {run?.rows.some(r => r.blocked) && <Notice type="warning">{L.blockedHint}</Notice>}
+    {run?.file && <Hint>{L.fileAlert}</Hint>}
+  </Flex>;
+  return <>
+    {editing && <Setup env={env} allowed={allowed} onClose={() => edit(false)}
+      onRun={(hosts, file) => { if (allowed()) { edit(false); start(hosts, file); } }} />}
+    {run ? <Report rows={run.rows} busy={run.busy} recheck={recheck} actions={actions} progress={<Progress rows={run.rows} />} notices={notices} />
+      : <Panel>
+        {/* 还没有结果：没有可筛的内容，不放工具栏；两个出路放在空态里，空态撑满卡片居中 */}
+        {error && <Notice type="error">{error}</Notice>}
+        <EmptyState title={msg.assets.nodes.inspection.empty} description={L.hostsIntro} action={actions} />
+      </Panel>}
+  </>;
 }

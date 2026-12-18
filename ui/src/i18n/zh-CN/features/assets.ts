@@ -70,7 +70,6 @@ export const assets = {
       name: "主机名", ip: "IP 地址", module: "所属模块", region: "区域", zone: "安全域", lifecycle: "生命周期",
       channel: "执行通道", os: "系统", actions: "操作",
     },
-    detail: "详情",
     installSoftware: "安装软件",
     registerUse: "登记使用",
     setActive: "设为使用中",
@@ -128,17 +127,18 @@ export const assets = {
 
   hostDetail: {
     title: (name: string) => name,
-    tabs: { overview: "概览", channels: "执行通道", services: "软件与服务", processes: "进程", runs: "执行记录", usage: "使用登记", history: "变更历史" },
+    tabs: { overview: "概览", services: "软件与服务", processes: "进程", runs: "执行记录", usage: "使用登记", history: "变更历史" },
     notFound: "主机不存在或已被删除",
     overview: {
       ip: "IP 地址", os: "系统版本", arch: "架构", cpu: "CPU", memory: "内存", region: "区域", zone: "安全域", lifecycle: "生命周期",
       module: "所属模块", retiredAt: "退役时间", retireReason: "退役原因", id: "资产编号", cores: (n: number) => `${n} 核`,
+      basic: "基本信息", channels: "执行通道",
       sourceTag: (s: string) => `来源：${s}`,
     },
     channels: {
       agent: "Go Agent",
       salt: "Salt Minion",
-      cols: { channel: "通道", id: "标识", status: "状态", seen: "最近心跳或应答", master: "所属主控", actions: "操作" },
+      cols: { channel: "通道", id: "标识", status: "状态", seen: "最近心跳或应答", actions: "操作" },
       notEnrolled: "未接入",
       saltMaster: (ip: string) => `主控 ${ip}`,
       saltStatus: "以巡检结果为准",
@@ -148,7 +148,7 @@ export const assets = {
       checkSalt: "去巡检",
     },
     services: {
-      cols: { app: "应用", version: "软件版本", target: "部署目标", format: "包格式", last: "最近一次操作", actions: "操作" },
+      cols: { app: "应用与版本", target: "部署目标", format: "包格式", last: "最近一次操作", actions: "操作" },
       empty: "这台主机上还没有平台安装的软件服务",
       emptyNoAgent: "这台主机没有 Go Agent 通道，平台不能在上面安装和启停服务",
       status: "查询状态",
@@ -189,6 +189,7 @@ export const assets = {
       giveBackTitle: (name: string) => `归还 ${name}？`,
       giveBackBody: "归还后这台主机回到空闲状态，记录保留。",
       cols: { user: "使用人", purpose: "用途", state: "状态", updated: "更新时间" },
+      records: "使用记录",
       empty: "还没有使用记录",
       giveBackReason: "使用结束",
     },
@@ -231,7 +232,9 @@ export const assets = {
   },
 
   nodes: {
-    tabs: { agents: "Go Agent", salt: "Salt", inspection: "巡检" },
+    // 执行节点是 Go Agent 列表；Salt 通道和巡检是从工具栏进入的子页（D54）
+    pages: { salt: "Salt 通道", inspection: "巡检" },
+    saltIntro: "可选的执行通道：平台经登记的主控向 Minion 下发命令和文件",
     agents: {
       search: "搜索节点名称、主机或地址",
       status: "状态",
@@ -276,7 +279,7 @@ export const assets = {
       observed: (d: string) => `节点上报摘要 ${d}`,
     },
     salt: {
-      tabs: { masters: "主控", bindings: "Minion 归属", files: "受管文件" },
+      sections: { masters: "主控", bindings: "Minion 归属", files: "受管文件" },
       masters: {
         cols: { endpoint: "API 地址", address: "主控 IP", user: "账号", status: "运行状态", updated: "最近更新", actions: "操作" },
         add: "登记主控",

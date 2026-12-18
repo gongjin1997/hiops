@@ -221,14 +221,15 @@ function EnvironmentHosts({ env }: { env: string }) {
       render: (_, r) => <Status domain="hostLifecycle" value={r.lifecycleStatus} />,
     },
     { key: "ch", title: H.cols.channel, width: 148, render: (_, r) => <ChannelTags host={r} /> },
+    // 名称就是详情链接，不再放“详情”；最常用的“登记使用”在外，生命周期和退役收进“更多”
     {
       key: "ops",
       title: H.cols.actions,
-      width: 184,
+      width: 152,
       render: (_, r) => (
         <RowActions
+          max={2}
           actions={[
-            { key: "detail", label: H.detail, onClick: () => navigate(envHref(env, `assets/hosts/${enc(r.id)}`)) },
             canWrite && r.lifecycleStatus !== "retired" && {
               key: "use", label: H.registerUse, disabled: !!r.activeRequest, disabledReason: M.already,
               onClick: () => setEdit({ host: r, action: { kind: "use" } }),
@@ -450,7 +451,7 @@ function EnvironmentHosts({ env }: { env: string }) {
             toolbar={toolbar}
             notice={hint}
             rowKey={(r) => r.id}
-            columns={columns}
+            columns={canWrite ? columns : columns.filter((c) => c.key !== "ops")}
             data={filtered}
             query={hosts}
             empty={{ title: H.emptyTitle }}

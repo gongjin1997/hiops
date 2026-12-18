@@ -31,6 +31,16 @@ it("卡片头、提示条、小卡片空态里的按钮自动是小号；区块�
   expect(small("正文")).toBe(false);
 });
 
+it("空态里的几个出路排成一组：同一个父元素，按钮仍是默认尺寸", () => {
+  wrap(<EmptyState title="还没有巡检结果" action={<><Button>登记概况</Button><Button type="primary">按主机巡检</Button></>} />);
+  const overview = screen.getByRole("button", { name: "登记概况" });
+  const start = screen.getByRole("button", { name: "按主机巡检" });
+  expect(overview.parentElement).toBe(start.parentElement);
+  expect(overview.parentElement?.classList.contains("ant-flex")).toBe(true);
+  expect(small("登记概况")).toBe(false);
+  expect(small("按主机巡检")).toBe(false);
+});
+
 it("小卡片里的空态不带图标，正常空态带图标", () => {
   const { container } = wrap(<><EmptyState compact title="近 14 天暂无执行记录" /><EmptyState title="暂无工程" /></>);
   const [compact, normal] = screen.getAllByRole("status");

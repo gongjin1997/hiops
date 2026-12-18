@@ -16,6 +16,8 @@ const val = (v: ReactNode) => (v === null || v === undefined || v === "" ? EMPTY
 export interface DescItem {
   label: ReactNode;
   value: ReactNode;
+  /** 跟在值后面的辅助说明（辅助色小字，隔 8），如“仅含本次返回的节点”；不要自己拼在值里 */
+  hint?: ReactNode;
   /** 占几列：all 占满一行 */
   span?: 1 | 2 | "all";
   key?: string;
@@ -40,7 +42,8 @@ export function DescriptionList({ items, columns, layout = "vertical", title, ex
   const antItems: DescriptionsProps["items"] = list.map((it, i) => ({
     key: it.key ?? String(i),
     label: it.label,
-    children: val(it.value),
+    // 值的格子组件库按弹性布局排，值和说明之间的空格会被吃掉：说明由这里排成一组、隔 8
+    children: it.hint ? <Flex wrap align="baseline" gap={8}><span>{val(it.value)}</span><Hint>{it.hint}</Hint></Flex> : val(it.value),
     span: it.span === "all" ? "filled" : it.span,
   }));
   return (

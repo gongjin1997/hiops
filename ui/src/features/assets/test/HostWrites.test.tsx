@@ -343,3 +343,20 @@ it("归还仅收到未显示字段时，保留原有说明，安全提示可聚�
   expect(field("reason").value).toBe("完成联调");
   expect(document.body.textContent).not.toContain("extraSafe");
 });
+
+it("主机详情的分区不套框：单表分区和使用记录铺满右栏，执行记录的匹配说明只写在表脚一处", async () => {
+  const D = msg.assets.hostDetail;
+  const { go } = mount({ detail: true });
+  await screen.findByText(D.usage.records);
+  // 使用登记：上面是“当前使用”，下面的使用记录是填满右栏的表，不是缩进在内边距里的表
+  expect(document.querySelector(".hi-table-inset")).toBeNull();
+  expect(document.querySelector(".hi-table-card")).toBeTruthy();
+  for (const section of ["services", "processes", "history"]) {
+    await go(`${page}/h1/${section}`);
+    await waitFor(() => expect(document.querySelector(".hi-table-card")).toBeTruthy());
+    expect(document.querySelector(".hi-table-inset")).toBeNull();
+  }
+  await go(`${page}/h1/runs`);
+  await screen.findByText(D.runs.empty);
+  expect(screen.getAllByText(D.runs.note)).toHaveLength(1);
+});

@@ -22,7 +22,8 @@
 
 /* 执行通道标签 */
 .tags { display: inline-flex; flex-wrap: wrap; gap: var(--hi-space-4); }
-.dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--hi-color-neutral-icon); }
+/* 标签里的圆点不是组件库图标，组件库不给它留间距：这里补上，圆点和文字隔 4 */
+.dot { display: inline-block; width: 6px; height: 6px; margin-inline-end: var(--hi-space-4); border-radius: 50%; background: var(--hi-color-neutral-icon); }
 .on { background: var(--hi-color-success-icon); }
 .off { background: var(--hi-color-error); border-radius: 1px; }
 .none { color: var(--hi-color-text-tertiary); }

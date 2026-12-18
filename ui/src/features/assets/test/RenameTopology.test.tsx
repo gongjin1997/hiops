@@ -57,7 +57,7 @@ function mount(opts: {
     if (url.endsWith("/hosts")) return tree([{ id: "h1", hostName: "实例甲", address: "192.0.2.1" }]);
     return Response.json([]);
   });
-  const url = "/console/env/a/assets/" + (opts.path ?? "topology/business") +
+  const url = "/console/env/a/assets/" + (opts.path ?? "topology") +
     "?treeEnv=a&node=" + encodeURIComponent("biz:" + encodeURIComponent(row.id)) + "&pageSize=50";
   const router = createMemoryRouter([
     { path: "/console/env/:env/assets/*", element: <Component /> }, { path: "/login", element: <div /> },
@@ -87,7 +87,7 @@ async function open(name = row.name) {
   type(draft);
 }
 
-it.each(["hosts", "topology/business"])("%s 只写名称和原名，双击及回车不重发，回读保留选择和筛选", async path => {
+it.each(["hosts", "topology"])("%s 只写名称和原名，双击及回车不重发，回读保留选择和筛选", async path => {
   const { router, calls, bodies, url } = mount({ path });
   await open();
   const n = calls.length;
@@ -235,7 +235,7 @@ it.each(["换环境", "换主体", "撤权恢复"])("%s 后旧 401 不跳转、�
   await open();
   save();
   await waitFor(() => expect(calls).toContain(put));
-  if (kind === "换环境") await act(() => router.navigate("/console/env/b/assets/topology/business"));
+  if (kind === "换环境") await act(() => router.navigate("/console/env/b/assets/topology"));
   else if (kind === "换主体") await act(async () => { client.setQueryData(authKeys.me, me("service_account")); });
   else {
     await act(async () => { client.setQueryData(authKeys.navigation("a"), nav([read])); });

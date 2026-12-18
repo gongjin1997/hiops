@@ -1,7 +1,7 @@
 // 空、错、无权限、整页状态（DESIGN.md 5.13）。任何情况下都不显示空白页；空态不用来报错。
 // 区块级用组件库 Empty，整页级用组件库 Result（放在填满内容区的卡片里）。
 import type { ReactNode } from "react";
-import { Button, Empty, Result, Skeleton, Typography } from "antd";
+import { Button, Empty, Flex, Result, Skeleton, Typography } from "antd";
 import { CircleAlert, FileQuestion, Inbox, Lock, RotateCw, SearchX, ServerCrash, Unplug } from "lucide-react";
 import { msg } from "@/i18n";
 import { Panel } from "../layout/Panel";
@@ -39,7 +39,8 @@ export function BlockState({ icon, title, description, action, role = "status", 
         </>
       }
     >
-      {action && (compact ? <SmallSize>{action}</SmallSize> : action)}
+      {/* 几个出路排成一组、居中、间距 8；页面直接传按钮，不用自己包一层 */}
+      {action && <Flex justify="center" align="center" gap={8} wrap>{compact ? <SmallSize>{action}</SmallSize> : action}</Flex>}
     </Empty>
     </div>
   );

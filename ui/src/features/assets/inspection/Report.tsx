@@ -1,4 +1,6 @@
-import { useState } from "react";
+// 按主机巡检的结果（docs/design/页面设计.md 7.15，D54）：统计卡一行（点一张即按它筛选）在结果卡片上面，不套在卡片里；
+// 结果卡片是工具栏、进度和提示、表格或蜂窝图。单元格只有一行：IP 跟在主机名后面，主控名跟在通道后面。
+import { useState, type ReactNode } from "react";
 import { Button, Segmented, Switch, Flex, Tag } from "antd";
 import { useSearchParams } from "react-router";
 import { HexGrid, HexLegend, hexSizeFor } from "@/components/Hex/HexGrid";
@@ -9,7 +11,8 @@ import { selectColumn } from "./Picker";
 import { channels, filterHosts, type Target } from "./scope";
 import { advice, categories, category, channelLabel, fileLabel, groupHosts, statistics, status, tone, type Category, type Row } from "./results";
 import L from "./messages.json";
-import { DataTable, DescriptionList, FilterSelect, FormDrawer, Hint, LOADED, Mono, NameLink, SearchInput, StatRow, StatTile, StatusDot, Time, type Column, RowActionButton } from "@/foundation";
+import s from "../assets.module.css";
+import { DataTable, DescriptionList, FormDrawer, Hint, LOADED, Mono, NameLink, Panel, StatRow, StatTile, StatusDot, Time, Toolbar, type Column, type ToolbarProps, RowActionButton } from "@/foundation";
 
 const C = msg.common;
 const labels = { ok: msg.status.check.passed, warn: msg.status.check.warning, err: msg.status.check.failed, idle: msg.status.check.unchecked };
@@ -21,7 +24,7 @@ export function exportRows(rows: Row[]) {
 }
 
 function Channel({ host }: { host: Target }) {
-  return host.master ? <Flex vertical gap={2}><Flex gap={8} wrap align="center"><Tag>Salt</Tag></Flex><Hint>{host.master.name}</Hint></Flex> : <Tag>{L.agent}</Tag>;
+  return host.master ? <span title={`Salt ${host.master.name}`}><Tag>Salt</Tag><Hint>{host.master.name}</Hint></span> : <Tag>{L.agent}</Tag>;
 }
 
 function Summary({ rows, active, select }: { rows: Row[]; active?: Category; select: (key: Category) => void }) {
@@ -39,8 +42,15 @@ function Summary({ rows, active, select }: { rows: Row[]; active?: Category; sel
   </StatRow>;
 }
 
-type ReportProps = { rows: Row[]; busy: boolean; recheck: (row: Row) => void };
-export function Report({ rows, busy, recheck }: ReportProps) {
+type ReportProps = {
+  rows: Row[]; busy: boolean; recheck: (row: Row) => void;
+  /** 工具栏右端的页面级操作（登记概况、导出、主按钮） */
+  actions?: ReactNode;
+  /** 工具栏下面的进度和提示 */
+  progress?: ReactNode;
+  notices?: ReactNode;
+};
+export function Report({ rows, busy, recheck, actions, progress, notices }: ReportProps) {
   const [term, setTerm] = useState("");
   const [channel, setChannel] = useState<string>();
   const [onlyBad, setOnlyBad] = useState(true);
@@ -107,60 +117,77 @@ export function Report({ rows, busy, recheck }: ReportProps) {
 
   const columns: Column<Row>[] = [
     selectColumn(slice, selected, mark),
-    { key: "name", title: L.host, render: (_, r) => <Flex vertical gap={2}><Flex gap={8} wrap align="center"><NameLink onClick={() => open(r.id)}>{r.name}</NameLink></Flex><Hint>{r.id}</Hint></Flex> },
-    { key: "address", width: 144, title: L.address, render: (_, r) => <Mono>{r.address}</Mono> },
-    { key: "channel", width: 164, title: L.channelName, render: (_, r) => <Channel host={r} /> },
-    { key: "minion", title: L.minion, width: 124, render: (_, r) => r.master?.minion ?? C.empty },
+    {
+      key: "name",
+      title: L.host,
+      ellipsis: true,
+      render: (_, r) => <span title={`${r.name} ${r.address} · ${r.id}`}><NameLink onClick={() => open(r.id)}>{r.name}</NameLink> <Hint><Mono>{r.address}</Mono></Hint></span>,
+    },
+    { key: "channel", width: 160, ellipsis: true, title: L.channelName, render: (_, r) => <Channel host={r} /> },
+    { key: "minion", title: L.minion, width: 124, ellipsis: true, render: (_, r) => r.master?.minion ?? C.empty },
     { key: "status", title: L.status, width: 116, render: (_, r) => <StatusDot tone={tone(r)}>{status(r)}</StatusDot> },
     { key: "file", title: L.file, width: 96, render: (_, r) => fileLabel(r) },
-    { key: "tip", title: L.tip, width: 206, render: (_, r) => advice(r) },
+    { key: "tip", title: L.tip, ellipsis: true, render: (_, r) => <span title={advice(r)}>{advice(r)}</span> },
     { key: "ops", title: L.action, width: 80, render: (_, r) =>
       <RowActionButton action={busy || !r.binding
         ? { key: "recheck", label: L.recheck, onClick: () => check(r), disabled: true, disabledReason: r.blocked ?? "" }
         : { key: "recheck", label: L.recheck, onClick: () => check(r) }} /> },
   ];
-  return <Flex vertical gap={16}>
+  const filtered = !!(term || channel || filter || onlyBad || selectedOnly);
+  const toolbar: ToolbarProps = {
+    search: { value: term, onChange: v => { setTerm(v); setPage(1); }, placeholder: L.query },
+    filters: [{ key: "channel", label: L.channelName, options: channels(rows), value: channel,
+      onChange: k => { setChannel(k); setPage(1); } }],
+    filtered,
+    onReset: reset,
+    tools: candidates.length >= 20 && <Segmented size="small" value={hex ? "hex" : "table"}
+      options={[{ value: "table", label: msg.assets.hosts.viewTable }, { value: "hex", label: msg.assets.hosts.viewHex }]}
+      onChange={switchView} />,
+    actions,
+    children: <Flex align="center" gap={4}><Switch size="small" checked={onlyBad} aria-label={L.onlyBad}
+      onChange={v => { setFilter(undefined); setOnlyBad(v); setPage(1); }} />{L.onlyBad}</Flex>,
+  };
+  // 进度、复查结果、已选、提示：工具栏和表格之间，各占一行
+  const head = (progress || reviewed || selected.size > 0 || notices) && <Flex vertical gap={8}>
+    {progress}
     {reviewed && <Flex gap={8} wrap align="center" role="status">
       <strong>{L.recheck} · {reviewed.name} · {reviewed.id}</strong>
       <StatusDot tone={tone(reviewed)}>{status(reviewed)}</StatusDot>
       {reviewed.master && <Hint>{L.file} · {fileLabel(reviewed)}</Hint>}
       <Button size="small" onClick={() => open(reviewed.id)}>{L.detail}</Button>
     </Flex>}
-    <Summary rows={rows} active={filter} select={select} />
-    <Flex gap={8} wrap align="center" justify="space-between">
-      <Flex gap={8} wrap align="center">
-        <SearchInput value={term} onChange={v => { setTerm(v); setPage(1); }} placeholder={L.query} width={240} />
-        <FilterSelect label={L.channelName} options={channels(rows)} value={channel}
-          onChange={k => { setChannel(k); setPage(1); }} width={180} />
-        <Flex wrap align="center" gap={4}><Switch size="small" checked={onlyBad} aria-label={L.onlyBad}
-          onChange={v => { setFilter(undefined); setOnlyBad(v); setPage(1); }} />{L.onlyBad}</Flex>
-        {(term || channel || filter || onlyBad || selectedOnly) && <Button type="link" size="small" onClick={reset}>{L.showAll}</Button>}
-      </Flex>
-      {candidates.length >= 20 && <Segmented value={hex ? "hex" : "table"}
-        options={[{ value: "table", label: msg.assets.hosts.viewTable }, { value: "hex", label: msg.assets.hosts.viewHex }]}
-        onChange={switchView} />}
-    </Flex>
     {!!selected.size && <Flex gap={8} wrap align="center">
       <Hint>{C.selected(String(selected.size), L.count)}</Hint>
       <Button size="small" onClick={locate}>{L.showSelection}</Button>
       <Button size="small" onClick={() => { mark(new Set()); limit(false); }}>{C.clearSelection}</Button>
     </Flex>}
-    {hex ? <Flex vertical gap={12}>
-      <Flex wrap align="center" gap={4}><Switch size="small" checked={badFirst} aria-label={L.badFirst} onChange={prioritize} />{L.badFirst}</Flex>
-      <HexLegend mode="check" counts={counts} labels={labels} hidden={hidden}
-        onToggle={key => change("hide", (hidden.includes(key) ? hidden.filter(k => k !== key) : [...hidden, key]).join(","))} />
-      {/* 点击远端格子时不让外框先滚回首格，键盘仍由蜂窝本身接收焦点。 */}
-      <div onMouseDown={e => {
-        if (e.button === 0 && e.target instanceof Element && e.target.closest('[role="gridcell"]')) e.preventDefault();
-      }}>
-        <HexGrid mode="check" badFirst={badFirst} selected={selected} onSelect={mark} hint={C.hexHint} groups={groups} labels={labels} hidden={onlyBad ? [...hidden, "ok"] : hidden}
-          size={hexSizeFor(candidates.length)} onOpen={item => open(item.id)} ariaLabel={L.allTargets} />
-      </div>
-      <Hint>{C.totalOf(String(candidates.length), L.count)}</Hint>
-    </Flex> : <DataTable<Row> variant="inset" ariaLabel={L.allTargets} columns={columns} rowKey={r => r.id} query={LOADED}
-      data={slice} total={matched.length} page={current} pageSize={size}
-      onPageChange={(next, nextSize) => { setPage(next); setSize(nextSize); }}
-      empty={{ title: onlyBad && scoped.length ? L.noProblems : L.noMatch }} />}
+    {notices}
+  </Flex>;
+  return <>
+    <Summary rows={rows} active={filter} select={select} />
+    <Panel padding="none">
+      {hex ? <>
+        <Toolbar {...toolbar} />
+        <div className={s.hexBody}>
+          {head}
+          <Flex wrap align="center" gap={4}><Switch size="small" checked={badFirst} aria-label={L.badFirst} onChange={prioritize} />{L.badFirst}</Flex>
+          <HexLegend mode="check" counts={counts} labels={labels} hidden={hidden}
+            onToggle={key => change("hide", (hidden.includes(key) ? hidden.filter(k => k !== key) : [...hidden, key]).join(","))} />
+          {/* 点击远端格子时不让外框先滚回首格，键盘仍由蜂窝本身接收焦点。 */}
+          <div onMouseDown={e => {
+            if (e.button === 0 && e.target instanceof Element && e.target.closest('[role="gridcell"]')) e.preventDefault();
+          }}>
+            <HexGrid mode="check" badFirst={badFirst} selected={selected} onSelect={mark} hint={C.hexHint} groups={groups} labels={labels} hidden={onlyBad ? [...hidden, "ok"] : hidden}
+              size={hexSizeFor(candidates.length)} onOpen={item => open(item.id)} ariaLabel={L.allTargets} />
+          </div>
+          <Hint>{C.totalOf(String(candidates.length), L.count)}</Hint>
+        </div>
+      </> : <DataTable<Row> variant="bare" toolbar={toolbar} notice={head || undefined}
+        ariaLabel={L.allTargets} columns={columns} rowKey={r => r.id} query={LOADED}
+        data={slice} total={matched.length} page={current} pageSize={size}
+        onPageChange={(next, nextSize) => { setPage(next); setSize(nextSize); }}
+        empty={{ title: onlyBad && scoped.length ? L.noProblems : L.noMatch }} />}
+    </Panel>
     {detail && <FormDrawer open readOnly title={detail.name} size={480} onClose={() => open(undefined)} onSubmit={() => open(undefined)}
       extraFooter={<Button type="primary" disabled={busy || !detail.binding} onClick={() => check(detail)}>{L.recheck}</Button>}>
       <DescriptionList columns={1} items={[
@@ -175,5 +202,5 @@ export function Report({ rows, busy, recheck }: ReportProps) {
         { label: L.checkedAt, value: <Time value={detail.checkedAt} /> },
       ]} />
     </FormDrawer>}
-  </Flex>;
+  </>;
 }

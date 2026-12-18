@@ -101,7 +101,7 @@ describe("主机资产与执行节点布局和状态字典回归（DEF-FE-B2-05 
       return Response.json({ items: [] });
     });
 
-    renderAssets("/console/env/lab/assets/nodes/agents", "/console/env/:env/assets/nodes/:tab", <NodesPage />);
+    renderAssets("/console/env/lab/assets/nodes", "/console/env/:env/assets/nodes", <NodesPage />);
     const nameBtn = await screen.findByRole("button", { name: "agent-01" });
     expect(nameBtn.getAttribute("aria-pressed")).toBe("false");
     expect(screen.getByText(msg.status.agent.online)).toBeTruthy();

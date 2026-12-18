@@ -20,6 +20,7 @@ export function Component() {
       <Route path="hosts/:id/:section" element={<RequirePerm any={READ_ASSET}><HostDetailPage /></RequirePerm>} />
       <Route path="nodes" element={<RequirePerm any={READ_NODE}><NodesPage /></RequirePerm>} />
       <Route path="nodes/:tab" element={<RequirePerm any={READ_NODE}><NodesPage /></RequirePerm>} />
+      <Route path="nodes/:tab/:section" element={<RequirePerm any={READ_NODE}><NodesPage /></RequirePerm>} />
       <Route path="topology" element={<RequirePerm any={READ_ASSET}><TopologyPage /></RequirePerm>} />
       <Route path="topology/:tab" element={<RequirePerm any={READ_ASSET}><TopologyPage /></RequirePerm>} />
       <Route path="processes" element={<RequirePerm any={READ_ASSET}><ProcessesPage /></RequirePerm>} />

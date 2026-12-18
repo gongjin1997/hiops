@@ -86,3 +86,22 @@ it("不是下拉的少用条件写成 moreFields：在“更多筛选”里带�
   expect(await screen.findByText("按部署目标")).toBeTruthy();
   expect((screen.getByLabelText("按应用") as HTMLInputElement).value).toBe("orders");
 });
+
+it("分隔线只隔开左边的刷新和工具：只有动作时不画，免得动作前面孤零零一条竖线", () => {
+  size.bar = 1200;
+  size.right = 300;
+  const { container, unmount } = render(
+    <ConfigProvider button={{ autoInsertSpace: false }}>
+      <Toolbar actions={<button type="button">新建</button>} />
+    </ConfigProvider>,
+  );
+  expect(screen.getByRole("button", { name: "新建" })).toBeTruthy();
+  expect(container.querySelector(".ant-divider")).toBeNull();
+  unmount();
+  const again = render(
+    <ConfigProvider button={{ autoInsertSpace: false }}>
+      <Toolbar onRefresh={() => undefined} actions={<button type="button">新建</button>} />
+    </ConfigProvider>,
+  );
+  expect(again.container.querySelector(".ant-divider")).not.toBeNull();
+});

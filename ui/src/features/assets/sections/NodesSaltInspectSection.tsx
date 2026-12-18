@@ -1,12 +1,15 @@
-// 执行节点 · Salt 分区（主控/Minion 归属/受管文件）与双通道巡检分区（docs/design/页面设计.md 7.15）。
+// 执行节点的两个子页（docs/design/页面设计.md 7.15，D54）：Salt 通道（P3：左栏摘要和分区导航，右栏主控、Minion 归属、受管文件）
+// 与巡检（统计卡一行 + 结果卡片，登记概况在抽屉里）。不分页签，卡片里不再套卡片。
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router";
-import { Button, Flex, Form, Input, Segmented, Select, Switch, Typography } from "antd";
-import { Download, Play, Plus } from "lucide-react";
+import { Button, Flex, Form, Input, Segmented, Select, Switch, Tooltip, Typography } from "antd";
+import { Download, Plus } from "lucide-react";
 import { msg } from "@/i18n";
-import { HexGrid, HexLegend, hexSizeFor, type HexItem } from "@/components/Hex/HexGrid";
+import { hexSizeFor, type HexItem } from "@/components/Hex/HexGrid";
 import { useMe, useNavigation, usePermissions } from "@/lib/auth";
+import { envHref } from "@/lib/env";
 import { formatTime } from "@/lib/format";
+import { usePageCrumbs } from "@/lib/page/meta";
 import { errorText, useAction } from "@/lib/query/action";
 import { statusOf } from "@/lib/status";
 import {
@@ -32,10 +35,14 @@ import I from "./inspection.json";
 import { HostInspection } from "../inspection/HostInspection";
 import H from "../inspection/messages.json";
 import s from "../assets.module.css";
-import { DataTable, DescriptionList, EmptyState, ForbiddenState, FormDrawer, Mono, NameLink, Notice, Panel, RowActions, StatRow, StatTile, Status, StatusDot, SubTabs, Time, TIME_WIDTH, useConfirm, type Column } from "@/foundation";
+import { DataTable, DescriptionList, EmptyState, ForbiddenState, FormDrawer, Hint, Mono, Notice, ObjectSummary, PageLoading, Panel, RowActions, SectionNav, SectionTitle, SplitPanel, Status, StatusDot, Time, TIME_WIDTH, useConfirm, type Column } from "@/foundation";
 
-const S = msg.assets.nodes.salt;
-const INS = msg.assets.nodes.inspection;
+const N = msg.assets.nodes;
+const S = N.salt;
+const INS = N.inspection;
+
+export const SALT_SECTIONS = ["masters", "bindings", "files"] as const;
+export type SaltSection = (typeof SALT_SECTIONS)[number];
 
 function inspectNodeStatus(status: string) {
   const known = Object.hasOwn(INS.status, status);
@@ -45,24 +52,33 @@ function inspectNodeStatus(status: string) {
   };
 }
 
-export function NodesSaltSection({ env }: { env: string }) {
-  const [sub, setSub] = useState<"masters" | "bindings" | "files">("masters");
+/** Salt 通道子页：分区写进地址 nodes/salt/{masters|bindings|files}，左栏分区后面是条数。 */
+export function NodesSaltSection({ env, section }: { env: string; section: SaltSection }) {
+  const masters = useSaltMasters(env);
+  const bindings = useSaltBindings(env);
+  const files = useSaltFiles(env);
+  const base = envHref(env, "assets/nodes/salt");
+  usePageCrumbs([{ label: N.pages.salt, to: `${base}/masters` }, { label: S.sections[section] }]);
+  const counts: Record<SaltSection, number | undefined> = {
+    masters: masters.data?.length,
+    bindings: bindings.data?.length,
+    files: files.data?.length,
+  };
   return (
-    <>
-      <SubTabs
-        aria-label={msg.assets.nodes.tabs.salt}
-        active={sub}
-        onChange={(k) => setSub(k as "masters" | "bindings" | "files")}
-        items={[
-          { key: "masters", label: S.tabs.masters },
-          { key: "bindings", label: S.tabs.bindings },
-          { key: "files", label: S.tabs.files },
-        ]}
-      />
-      {sub === "masters" && <SaltMastersTab env={env} />}
-      {sub === "bindings" && <SaltBindingsTab env={env} />}
-      {sub === "files" && <SaltFilesTab env={env} />}
-    </>
+    <SplitPanel
+      side={<>
+        <ObjectSummary name={N.pages.salt} meta={<Hint>{N.saltIntro}</Hint>} />
+        <SectionNav
+          label={N.pages.salt}
+          active={section}
+          groups={[{ items: SALT_SECTIONS.map((k) => ({ key: k, label: S.sections[k], to: `${base}/${k}`, count: counts[k] })) }]}
+        />
+      </>}
+    >
+      {section === "masters" && <SaltMastersTab env={env} />}
+      {section === "bindings" && <SaltBindingsTab env={env} />}
+      {section === "files" && <SaltFilesTab env={env} />}
+    </SplitPanel>
   );
 }
 
@@ -91,18 +107,18 @@ function SaltMastersTab({ env }: { env: string }) {
     success: M.removed,
   });
 
+  // 1280 宽时右栏约 730：账号默认收起
   const cols: Column<SaltMaster>[] = [
-    { key: "ep", title: M.cols.endpoint, render: (_, r) => <Mono>{r.endpoint}</Mono> },
-    { key: "addr", title: M.cols.address, width: 140, render: (_, r) => <Mono>{r.address}</Mono> },
-    { key: "user", title: M.cols.user, width: 120, render: (_, r) => r.username },
-    { key: "st", title: M.cols.status, width: 120, render: (_, r) => <Status domain="execution" value={r.running || r.status} /> },
+    { key: "ep", title: M.cols.endpoint, ellipsis: true, render: (_, r) => <Mono>{r.endpoint}</Mono> },
+    { key: "addr", title: M.cols.address, width: 132, render: (_, r) => <Mono>{r.address}</Mono> },
+    { key: "user", title: M.cols.user, width: 120, defaultHidden: true, render: (_, r) => r.username },
+    { key: "st", title: M.cols.status, width: 112, render: (_, r) => <Status domain="execution" value={r.running || r.status} /> },
     { key: "upd", title: M.cols.updated, width: TIME_WIDTH, render: (_, r) => <Time value={r.updatedAt} /> },
     {
       key: "ops",
       title: M.cols.actions,
-      width: 96,
-      render: (_, r) =>
-        canWrite ? (
+      width: 88,
+      render: (_, r) => (
           <RowActions
             actions={[
               {
@@ -120,7 +136,7 @@ function SaltMastersTab({ env }: { env: string }) {
               },
             ]}
           />
-        ) : null,
+        ),
     },
   ];
 
@@ -128,6 +144,7 @@ function SaltMastersTab({ env }: { env: string }) {
     <>
       <DataTable<SaltMaster>
         id="assets.saltMasters"
+        variant="bare"
         toolbar={{
           updatedAt: masters.dataUpdatedAt || undefined,
           onRefresh: () => void masters.refetch(),
@@ -137,7 +154,13 @@ function SaltMastersTab({ env }: { env: string }) {
               {M.add}
             </Button>
           ),
-        }} variant="inset" rowKey={(r) => String(r.id)} columns={cols} data={masters.data ?? []} query={masters} empty={{ title: M.empty, description: M.emptyDesc }} />
+        }}
+        rowKey={(r) => String(r.id)}
+        columns={canWrite ? cols : cols.filter((c) => c.key !== "ops")}
+        data={masters.data ?? []}
+        query={masters}
+        empty={{ title: M.empty, description: M.emptyDesc }}
+      />
       <FormDrawer open={open} size={480} title={M.addTitle} submitText={M.add} submitting={add.isPending} onClose={() => setOpen(false)} onSubmit={() => void form.validateFields().then((v) => add.mutate(v))}>
         <Form form={form} layout="vertical">
           {!!add.error && <Notice type="error">{errorText(add.error)}</Notice>}
@@ -204,18 +227,22 @@ function SaltBindingsTab({ env }: { env: string }) {
     success: B.removed,
   });
 
+  // 主机名和 IP 总是一起看，合成一列；更新时间默认收起（1280 宽时右栏约 730）
   const cols: Column<SaltBinding>[] = [
-    { key: "host", title: B.cols.host, render: (_, r) => <span className={s.strong}>{r.hostName}</span> },
-    { key: "ip", title: B.cols.ip, width: 140, render: (_, r) => <Mono>{r.hostIp}</Mono> },
-    { key: "master", title: B.cols.master, width: 140, render: (_, r) => <Mono>{r.masterIp}</Mono> },
-    { key: "minion", title: B.cols.minion, render: (_, r) => <Mono>{r.minionId}</Mono> },
-    { key: "upd", title: B.cols.updated, width: TIME_WIDTH, render: (_, r) => <Time value={r.updatedAt} /> },
+    {
+      key: "host",
+      title: B.cols.host,
+      ellipsis: true,
+      render: (_, r) => <span title={`${r.hostName} ${r.hostIp}`}><span className={s.strong}>{r.hostName}</span> <Hint><Mono>{r.hostIp}</Mono></Hint></span>,
+    },
+    { key: "master", title: B.cols.master, width: 132, render: (_, r) => <Mono>{r.masterIp}</Mono> },
+    { key: "minion", title: B.cols.minion, width: 160, ellipsis: true, render: (_, r) => <Mono>{r.minionId}</Mono> },
+    { key: "upd", title: B.cols.updated, width: TIME_WIDTH, defaultHidden: true, render: (_, r) => <Time value={r.updatedAt} /> },
     {
       key: "ops",
       title: B.cols.actions,
-      width: 132,
-      render: (_, r) =>
-        canWrite ? (
+      width: 120,
+      render: (_, r) => (
           <RowActions
             actions={[
               { key: "edit", label: B.edit, onClick: () => { setEditing(r); setOpen(true); } },
@@ -234,24 +261,34 @@ function SaltBindingsTab({ env }: { env: string }) {
               },
             ]}
           />
-        ) : null,
+        ),
     },
   ];
+  const noMasters = (masters.data?.length ?? 0) === 0;
 
   return (
     <>
       <DataTable<SaltBinding>
         id="assets.saltBindings"
+        variant="bare"
         toolbar={{
           updatedAt: bindings.dataUpdatedAt || undefined,
           onRefresh: () => void bindings.refetch(),
           refreshing: bindings.isFetching,
           actions: canWrite && (
-            <Button type="primary" icon={<Plus size={16} aria-hidden />} disabled={(masters.data?.length ?? 0) === 0} onClick={() => { setEditing(null); setOpen(true); }}>
-              {B.add}
-            </Button>
+            <Tooltip title={noMasters ? B.noMasters : undefined}>
+              <Button type="primary" icon={<Plus size={16} aria-hidden />} disabled={noMasters} onClick={() => { setEditing(null); setOpen(true); }}>
+                {B.add}
+              </Button>
+            </Tooltip>
           ),
-        }} variant="inset" rowKey={(r) => r.assetId} columns={cols} data={bindings.data ?? []} query={bindings} empty={{ title: B.empty, description: B.emptyDesc }} />
+        }}
+        rowKey={(r) => r.assetId}
+        columns={canWrite ? cols : cols.filter((c) => c.key !== "ops")}
+        data={bindings.data ?? []}
+        query={bindings}
+        empty={{ title: B.empty, description: B.emptyDesc }}
+      />
       <FormDrawer open={open} size={480} title={editing ? B.editTitle : B.addTitle} submitText={msg.common.save} submitting={save.isPending} onClose={() => { setOpen(false); setEditing(null); }} onSubmit={() => void form.validateFields().then((v) => save.mutate(v))}>
         <Form form={form} layout="vertical">
           {!!save.error && <Notice type="error">{errorText(save.error)}</Notice>}
@@ -298,18 +335,18 @@ function SaltFilesTab({ env }: { env: string }) {
     success: F.removed,
   });
 
+  // 规则版本默认收起（1280 宽时右栏约 730）；路径单行省略，悬停看全文
   const cols: Column<SaltFileRule>[] = [
-    { key: "host", title: F.cols.host, width: 148, render: (_, r) => <span className={s.strong}>{hostByAsset.get(r.assetId) ?? r.assetId}</span> },
-    { key: "src", title: F.cols.source, render: (_, r) => <Mono>{r.source}</Mono> },
-    { key: "dst", title: F.cols.destination, render: (_, r) => <Mono>{r.destination}</Mono> },
-    { key: "sha", title: F.cols.sha256, width: 132, render: (_, r) => <Mono>{r.sha256.slice(0, 12)}</Mono> },
-    { key: "ver", title: F.cols.version, width: 100, render: (_, r) => r.ruleVersion },
+    { key: "host", title: F.cols.host, width: 140, ellipsis: true, render: (_, r) => <span className={s.strong}>{hostByAsset.get(r.assetId) ?? r.assetId}</span> },
+    { key: "src", title: F.cols.source, ellipsis: true, render: (_, r) => <span title={r.source}><Mono>{r.source}</Mono></span> },
+    { key: "dst", title: F.cols.destination, ellipsis: true, render: (_, r) => <span title={r.destination}><Mono>{r.destination}</Mono></span> },
+    { key: "sha", title: F.cols.sha256, width: 120, render: (_, r) => <span title={r.sha256}><Mono>{r.sha256.slice(0, 12)}</Mono></span> },
+    { key: "ver", title: F.cols.version, width: 100, defaultHidden: true, render: (_, r) => r.ruleVersion },
     {
       key: "ops",
       title: F.cols.actions,
-      width: 84,
-      render: (_, r) =>
-        canWrite ? (
+      width: 80,
+      render: (_, r) => (
           <RowActions
             actions={[
               {
@@ -327,24 +364,34 @@ function SaltFilesTab({ env }: { env: string }) {
               },
             ]}
           />
-        ) : null,
+        ),
     },
   ];
+  const noBindings = (bindings.data?.length ?? 0) === 0;
 
   return (
     <>
       <DataTable<SaltFileRule>
         id="assets.saltFiles"
+        variant="bare"
         toolbar={{
           updatedAt: files.dataUpdatedAt || undefined,
           onRefresh: () => void files.refetch(),
           refreshing: files.isFetching,
           actions: canWrite && (
-            <Button type="primary" icon={<Plus size={16} aria-hidden />} disabled={(bindings.data?.length ?? 0) === 0} onClick={() => setOpen(true)}>
-              {F.add}
-            </Button>
+            <Tooltip title={noBindings ? S.bindings.empty : undefined}>
+              <Button type="primary" icon={<Plus size={16} aria-hidden />} disabled={noBindings} onClick={() => setOpen(true)}>
+                {F.add}
+              </Button>
+            </Tooltip>
           ),
-        }} variant="inset" rowKey={(r) => `${r.assetId}:${r.ruleVersion}`} columns={cols} data={files.data ?? []} query={files} empty={{ title: F.empty }} />
+        }}
+        rowKey={(r) => `${r.assetId}:${r.ruleVersion}`}
+        columns={canWrite ? cols : cols.filter((c) => c.key !== "ops")}
+        data={files.data ?? []}
+        query={files}
+        empty={{ title: F.empty, description: F.hostHelp }}
+      />
       <FormDrawer open={open} size={480} title={F.addTitle} submitText={msg.common.save} submitting={save.isPending} onClose={() => setOpen(false)} onSubmit={() => void form.validateFields().then((v) => save.mutate(v))}>
         <Form form={form} layout="vertical">
           {!!save.error && <Notice type="error">{errorText(save.error)}</Notice>}
@@ -422,41 +469,39 @@ export function useNodeView(ids: string[], pageSize?: number) {
   return { hex, switcher, summary, selection, grid, detail, open, toggle };
 }
 
-const inspectionLabels = { ok: msg.status.check.passed, warn: msg.status.check.warning, err: msg.status.check.failed, idle: msg.status.check.unchecked };
-
-function inspectionState(status: string) {
-  const { tone } = inspectNodeStatus(status);
-  if (tone === "success") return "ok";
-  if (tone === "error") return "err";
-  return "idle";
-}
-
+/** 巡检子页：按主机巡检的结果（统计卡一行 + 结果卡片，D54）；登记概况在抽屉里。 */
 export function NodesInspectionSection({ env }: { env: string }) {
+  usePageCrumbs([{ label: N.pages.inspection }]);
   const nav = useNavigation(env);
   const me = useMe();
   const user = me.data?.user;
-  if (nav.isLoading || nav.isFetching || me.isLoading) return <Notice>{msg.common.loading}</Notice>;
-  if (me.error || nav.error || !user?.id || !canInspect(nav.data, env)) return <ForbiddenState description={I.denied} />;
-  return <Inspection key={JSON.stringify([env, user.id, user.subjectType])}
+  if (nav.isLoading || nav.isFetching || me.isLoading) return <PageLoading />;
+  if (me.error || nav.error || !user?.id || !canInspect(nav.data, env)) return <Panel><ForbiddenState description={I.denied} /></Panel>;
+  return <InspectionPage key={JSON.stringify([env, user.id, user.subjectType])}
     env={env} actor={user.id} subject={user.subjectType} />;
 }
 
-function Inspection({ env, actor, subject }: { env: string; actor: string; subject?: string }) {
-  const [onlyBad, setOnlyBad] = useState(false);
+function InspectionPage({ env, actor, subject }: { env: string; actor: string; subject?: string }) {
   const inspect = useInspection(env, actor, subject);
-  const [byHost, setByHost] = useState(false);
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <HostInspection env={env} allowed={inspect.allowed} overview={<Button onClick={() => setOpen(true)}>{H.overview}</Button>} />
+      <FormDrawer open={open} readOnly size={720} title={H.overview} onClose={() => setOpen(false)} onSubmit={() => setOpen(false)}>
+        <Overview inspect={inspect} />
+      </FormDrawer>
+    </>
+  );
+}
+
+/** 登记概况：Go Agent 心跳和 Salt 主控登记的一次快照。计数写成描述列表，两张明细表不画框。 */
+function Overview({ inspect }: { inspect: ReturnType<typeof useInspection> }) {
+  const [onlyBad, setOnlyBad] = useState(false);
   const report = inspect.report;
   const nodeRows = (report?.nodeFindings ?? []).filter((n) => !onlyBad || n.status !== "online");
   const masterRows = report?.masterFindings ?? [];
-  const view = useNodeView(nodeRows.map(row => row.nodeId));
-  const detail = nodeRows.find(row => row.nodeId === view.detail);
-  // 登记概况按页显示，逐台主机的应答和文件结果只在按主机巡检中显示。
-  const counts: Record<string, number> = {};
-  const items = nodeRows.map(row => {
-    const state = inspectionState(row.status);
-    counts[state] = (counts[state] ?? 0) + 1;
-    return { id: row.nodeId, name: row.name, ip: row.address, state, why: row.detail };
-  });
+  const nodesId = "inspection-nodes";
+  const mastersId = "inspection-masters";
 
   const exportCsv = () => {
     if (!report?.nodeFindings.length || !inspect.allowed()) return;
@@ -466,132 +511,94 @@ function Inspection({ env, actor, subject }: { env: string; actor: string; subje
       report.nodeFindings.map((n) => [n.name, n.address, n.targetEnvironment, inspectNodeStatus(n.status).label, n.detail]),
     );
   };
-
-  if (byHost) return <HostInspection env={env} allowed={inspect.allowed} back={() => setByHost(false)} />;
-  function read(action: () => void) {
-    view.open("");
-    view.grid.onSelect(new Set());
-    action();
-  }
   const paged = report?.nodeTotal !== undefined;
+  const loaded = { isLoading: false, isFetching: false, error: null, refetch: () => {} };
   return (
-    <div className={s.hexBody}>
-      <div className={s.inlineRow}>
-        <Button type="primary" icon={<Play size={14} aria-hidden />} disabled={inspect.pending}
-          onClick={() => { if (inspect.allowed()) { read(inspect.clear); setByHost(true); } }}>{H.start}</Button>
-        <span className={s.muted}>{H.hostsIntro}</span>
-      </div>
-      <Flex justify="space-between" align="center" gap={12} wrap>
-        <Flex wrap align="center" gap={8}>
-          <Typography.Text strong>{H.overview}</Typography.Text>
-          <Button loading={inspect.pending} onClick={() => read(inspect.start)}>
-            {inspect.pending ? INS.running : INS.start}
-          </Button>
-          {report && <Typography.Text type="secondary">{report.inspectedAt ? INS.inspectedAt(formatTime(report.inspectedAt)) : I.noTime}</Typography.Text>}
-        </Flex>
-        {!!report?.nodeFindings.length && (
-          <Flex wrap align="center" gap={8}>
-            <Typography.Text type="secondary">{INS.onlyBad}</Typography.Text>
-            <Switch aria-label={INS.onlyBad} size="small" checked={onlyBad} onChange={setOnlyBad} />
-            <Button icon={<Download size={14} aria-hidden />} onClick={exportCsv}>{paged ? H.exportPage : I.export}</Button>
-          </Flex>
-        )}
+    <Flex vertical gap={16}>
+      <Flex wrap align="center" gap={8}>
+        <Button type="primary" loading={inspect.pending} onClick={() => inspect.start()}>
+          {inspect.pending ? INS.running : INS.start}
+        </Button>
+        {report && <Typography.Text type="secondary">{report.inspectedAt ? INS.inspectedAt(formatTime(report.inspectedAt)) : I.noTime}</Typography.Text>}
       </Flex>
-      <Notice type="info">{I.scope}</Notice>
+      <Hint>{I.scope}</Hint>
       {inspect.error && <Notice type="error">{inspect.error}</Notice>}
       {!report && !inspect.pending && !inspect.error && <EmptyState title={H.overviewEmpty} description={H.overviewIntro} />}
-      {report && (
-        <div className={s.stack}>
-          {paged && <Flex justify="space-between" align="center" gap={12} wrap>
-            <Typography.Text strong>{H.summaryTotal} · {H.nodeTotal} {report.nodeTotal} · {H.active} {report.onlineTotal} · {H.masterTotal} {report.masterTotal}</Typography.Text>
-            <Flex wrap align="center" gap={8}>
-              <Button size="small" disabled={inspect.page === 1} onClick={() => read(inspect.previous)}>{msg.common.prevPage}</Button>
-              <span>{H.page} {inspect.page}</span>
-              <Button size="small" disabled={!report.nextCursor} onClick={() => read(inspect.next)}>{msg.common.nextPage}</Button>
-            </Flex>
-          </Flex>}
-          {!paged && (report.totalNodes >= nodeLimit || report.saltMasters >= masterLimit) && (
-            <Notice type="warning">
-              {report.totalNodes >= nodeLimit && <div>{I.nodeLimit}</div>}
-              {report.saltMasters >= masterLimit && <div>{I.masterLimit}</div>}
-            </Notice>
-          )}
-          <StatRow>
-            <StatTile label={paged ? H.summaryPage : I.online} value={`${report.onlineNodes} / ${report.totalNodes}`} sub={I.nodeScope} />
-            <StatTile label={paged ? H.summaryMasterPage : I.masters} value={report.saltMasters} sub={I.masterScope} />
-            <StatTile label={I.bindings} value={report.saltBindings} sub={I.notProbed} />
-            <StatTile label={I.files} value={report.managedFiles} sub={I.notVerified} />
-          </StatRow>
-          <Panel
-            height="auto"
-            padding="none"
-            title={INS.nodesTitle}
-            subtitle={msg.common.totalOf(String(nodeRows.length), msg.assets.nodes.agents.unit)}
-            extra={view.switcher}
-            aria-label={INS.nodesTitle}
+      {report && <>
+        {paged && <Flex justify="space-between" align="center" gap={12} wrap>
+          <Typography.Text strong>{H.summaryTotal} · {H.nodeTotal} {report.nodeTotal} · {H.active} {report.onlineTotal} · {H.masterTotal} {report.masterTotal}</Typography.Text>
+          <Flex wrap align="center" gap={8}>
+            <Button size="small" disabled={inspect.page === 1} onClick={inspect.previous}>{msg.common.prevPage}</Button>
+            <span>{H.page} {inspect.page}</span>
+            <Button size="small" disabled={!report.nextCursor} onClick={inspect.next}>{msg.common.nextPage}</Button>
+          </Flex>
+        </Flex>}
+        {!paged && (report.totalNodes >= nodeLimit || report.saltMasters >= masterLimit) && (
+          <Notice type="warning">
+            {report.totalNodes >= nodeLimit && <div>{I.nodeLimit}</div>}
+            {report.saltMasters >= masterLimit && <div>{I.masterLimit}</div>}
+          </Notice>
+        )}
+        <DescriptionList
+          columns={2}
+          items={[
+            { label: paged ? H.summaryPage : I.online, value: `${report.onlineNodes} / ${report.totalNodes}`, hint: I.nodeScope },
+            { label: paged ? H.summaryMasterPage : I.masters, value: report.saltMasters, hint: I.masterScope },
+            { label: I.bindings, value: report.saltBindings, hint: I.notProbed },
+            { label: I.files, value: report.managedFiles, hint: I.notVerified },
+          ]}
+        />
+        <section aria-labelledby={nodesId}>
+          <SectionTitle
+            id={nodesId}
+            extra={!!report.nodeFindings.length && <Flex wrap align="center" gap={8}>
+              <Switch aria-label={INS.onlyBad} size="small" checked={onlyBad} onChange={setOnlyBad} />
+              <Typography.Text type="secondary">{INS.onlyBad}</Typography.Text>
+              <Button size="small" icon={<Download size={14} aria-hidden />} onClick={exportCsv}>{paged ? H.exportPage : I.export}</Button>
+            </Flex>}
           >
-            {view.hex ? <div className="hi-pad">
-              <div className={s.stack}>
-                <HexLegend mode="check" counts={counts} labels={inspectionLabels} hidden={view.grid.hidden} onToggle={view.toggle} />
-                <HexGrid {...view.grid} mode="check" groups={[{ key: "agent", name: msg.assets.nodes.tabs.agents, items }]}
-                  labels={inspectionLabels} ariaLabel={INS.nodesTitle} />
-                {view.summary}
-              </div>
-            </div> : <DataTable<InspectReport["nodeFindings"][number]>
-              selection={view.selection}
-              variant="bare"
-              noFoot
-              rowKey={(r) => r.nodeId}
-              columns={[
-                { key: "name", title: INS.cols.name, render: (_, r) => <NameLink onClick={() => view.open(r.nodeId)} pressed={view.detail === r.nodeId}>{r.name}</NameLink> },
-                { key: "addr", title: INS.cols.address, width: 140, render: (_, r) => <Mono>{r.address}</Mono> },
-                { key: "target", title: INS.cols.target, width: 120, render: (_, r) => r.targetEnvironment || msg.common.empty },
-                {
-                  key: "st",
-                  title: INS.cols.status,
-                  width: 108,
-                  render: (_, r) => {
-                    const st = inspectNodeStatus(r.status);
-                    return <StatusDot tone={st.tone}>{st.label}</StatusDot>;
-                  },
+            {INS.nodesTitle}
+          </SectionTitle>
+          <DataTable<InspectReport["nodeFindings"][number]>
+            variant="inset"
+            rowKey={(r) => r.nodeId}
+            columns={[
+              { key: "name", title: INS.cols.name, ellipsis: true, render: (_, r) => <span className={s.strong}>{r.name}</span> },
+              { key: "addr", title: INS.cols.address, width: 132, render: (_, r) => <Mono>{r.address}</Mono> },
+              { key: "target", title: INS.cols.target, width: 112, render: (_, r) => r.targetEnvironment || msg.common.empty },
+              {
+                key: "st",
+                title: INS.cols.status,
+                width: 96,
+                render: (_, r) => {
+                  const st = inspectNodeStatus(r.status);
+                  return <StatusDot tone={st.tone}>{st.label}</StatusDot>;
                 },
-                { key: "detail", title: INS.cols.detail, render: (_, r) => r.detail || msg.common.empty },
-              ]}
-              data={nodeRows}
-              query={{ isLoading: false, isFetching: false, error: null, refetch: () => {} }}
-              empty={{ title: report.totalNodes ? I.noProblems : I.emptyNodes }}
-            />}
-            <FormDrawer title={detail?.name ?? ""} size={480} open={!!detail} readOnly onClose={() => view.open("")} onSubmit={() => {}}>
-              {detail && <DescriptionList columns={1} items={[
-                { label: INS.cols.address, value: <Mono>{detail.address}</Mono> },
-                { label: INS.cols.target, value: detail.targetEnvironment },
-                {
-                  label: INS.cols.status,
-                  value: (() => {
-                    const st = inspectNodeStatus(detail.status);
-                    return <StatusDot tone={st.tone}>{st.label}</StatusDot>;
-                  })(),
-                },
-                { label: INS.cols.detail, value: detail.detail },
-              ]} />}
-            </FormDrawer>
-          </Panel>
+              },
+              { key: "detail", title: INS.cols.detail, ellipsis: true, render: (_, r) => <span title={r.detail}>{r.detail || msg.common.empty}</span> },
+            ]}
+            data={nodeRows}
+            query={loaded}
+            empty={{ title: report.totalNodes ? I.noProblems : I.emptyNodes }}
+          />
+        </section>
+        <section aria-labelledby={mastersId}>
+          <SectionTitle id={mastersId}>{INS.mastersTitle}</SectionTitle>
           <DataTable<InspectReport["masterFindings"][number]>
-            noFoot
+            variant="inset"
             rowKey={(r) => String(r.id)}
             columns={[
-              { key: "ep", title: INS.cols.endpoint, render: (_, r) => <Mono>{r.endpoint}</Mono> },
-              { key: "addr", title: INS.cols.address, width: 140, render: (_, r) => <Mono>{r.address}</Mono> },
-              { key: "run", title: INS.cols.running, width: 120, render: (_, r) => <Status domain="execution" value={r.running || r.status} /> },
-              { key: "detail", title: INS.cols.detail, render: (_, r) => r.detail || msg.common.empty },
+              { key: "ep", title: INS.cols.endpoint, ellipsis: true, render: (_, r) => <Mono>{r.endpoint}</Mono> },
+              { key: "addr", title: INS.cols.address, width: 132, render: (_, r) => <Mono>{r.address}</Mono> },
+              { key: "run", title: INS.cols.running, width: 112, render: (_, r) => <Status domain="execution" value={r.running || r.status} /> },
+              { key: "detail", title: INS.cols.detail, ellipsis: true, render: (_, r) => <span title={r.detail}>{r.detail || msg.common.empty}</span> },
             ]}
             data={masterRows}
-            query={{ isLoading: false, isFetching: false, error: null, refetch: () => {} }}
+            query={loaded}
             empty={{ title: I.emptyMasters }}
-            panel={{ title: INS.mastersTitle, subtitle: msg.common.totalOf(String(masterRows.length), msg.assets.nodes.agents.unit), height: "auto", "aria-label": INS.mastersTitle }}
           />
-        </div>
-      )}
-    </div>
+        </section>
+      </>}
+    </Flex>
   );
 }

@@ -9,6 +9,7 @@ import { setUnauthenticatedHandler } from "@/lib/request/client";
 import { NodesPage } from "../pages/NodesPage";
 import { matchesReport } from "../sections/inspection";
 import L from "../sections/inspection.json";
+import H from "../inspection/messages.json";
 
 const I = msg.assets.nodes.inspection;
 const permissions = ["node.agent:read", "node.inspect:execute"];
@@ -23,7 +24,12 @@ const master = { id: 1, endpoint: "master-demo", address: "192.0.2.2", status: "
 const replied = () => Response.json(report);
 const fail = (status: number) => Response.json({ error: { message: "private-error", details: {} } }, { status });
 const calls: { path: string; init: RequestInit }[] = [];
-const start = async () => fireEvent.click(await screen.findByRole("button", { name: I.start }));
+// 登记概况在只读抽屉里：抽屉没开就先打开，再在抽屉里点“开始巡检”
+const drawer = async () => {
+  if (!screen.queryByRole("dialog")) fireEvent.click(await screen.findByRole("button", { name: H.overview }));
+  return screen.findByRole("dialog");
+};
+const start = async () => fireEvent.click(await within(await drawer()).findByRole("button", { name: I.start }));
 
 function mount(reply: () => Response | Promise<Response> = replied, navigation = nav()) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
@@ -34,7 +40,10 @@ function mount(reply: () => Response | Promise<Response> = replied, navigation =
     calls.push({ path, init });
     return reply();
   });
-  const router = createMemoryRouter([{ path: "/console/env/:env/assets/nodes/:tab", element: <NodesPage /> }],
+  const router = createMemoryRouter([
+    { path: "/console/env/:env/assets/nodes", element: <NodesPage /> },
+    { path: "/console/env/:env/assets/nodes/:tab", element: <NodesPage /> },
+  ],
     { initialEntries: ["/console/env/a/assets/nodes/inspection"] });
   render(<ConfigProvider theme={{ token: { motion: false } }} button={{ autoInsertSpace: false }}><App>
     <QueryClientProvider client={client}><RouterProvider router={router} /></QueryClientProvider>
@@ -70,16 +79,18 @@ it.each([nav("a", permissions.slice(0, 1)), nav("a", permissions.slice(1)), nav(
 it("只显式发起一次，零条不能当全部在线，未返回主控不能断言未登记", async () => {
   mount(() => Response.json(empty));
   expect(calls).toHaveLength(0);
-  const trigger = await screen.findByText(I.start);
+  const trigger = await within(await drawer()).findByText(I.start);
+  expect(calls).toHaveLength(0);
   fireEvent.click(trigger);
   fireEvent.click(trigger);
   await screen.findByText(L.emptyNodes);
   expect(screen.getByText(L.emptyMasters)).toBeTruthy();
   const nodesRegion = screen.getByRole("region", { name: I.nodesTitle });
   const mastersRegion = screen.getByRole("region", { name: I.mastersTitle });
-  expect(within(nodesRegion).getByText(I.nodesTitle)).toBeTruthy();
-  expect(within(mastersRegion).getByText(I.mastersTitle)).toBeTruthy();
-  expect(mastersRegion.querySelector(".ant-card-head-title")?.textContent).toContain(I.mastersTitle);
+  // 两张明细是抽屉里的两节，用小标题分开，不再各套一张卡片
+  expect(within(nodesRegion).getByRole("heading", { name: I.nodesTitle })).toBeTruthy();
+  expect(within(mastersRegion).getByRole("heading", { name: I.mastersTitle })).toBeTruthy();
+  expect(screen.getByRole("dialog").querySelector(".ant-card")).toBeNull();
   expect(screen.queryByText(I.allGood)).toBeNull();
   expect(screen.queryByText(I.noMasters)).toBeNull();
   expect(screen.queryByText(L.export)).toBeNull();
@@ -95,7 +106,7 @@ it("本次没有异常与没有节点分开，主控、归属和文件不混入�
   await screen.findByText(L.noProblems);
   expect(screen.queryByText(L.emptyNodes)).toBeNull();
   const mastersRegion = screen.getByRole("region", { name: I.mastersTitle });
-  expect(mastersRegion.querySelector(".ant-card-head-title")?.textContent).toContain(I.mastersTitle);
+  expect(within(mastersRegion).getByRole("heading", { name: I.mastersTitle })).toBeTruthy();
   expect(within(mastersRegion).getByText(master.endpoint)).toBeTruthy();
   expect(screen.getByText(L.notProbed)).toBeTruthy();
   expect(screen.getByText(L.notVerified)).toBeTruthy();
@@ -117,7 +128,7 @@ it.each([401, 403, 404, 500, 200])("重取失败或错属 %i 清除旧报告、�
   expect(calls).toHaveLength(2);
 });
 
-it.each(["切环境", "切主体", "撤权", "离开页签"])("%s 后取消在途回执，不显示旧结果或因迟到的 401 跳转", async change => {
+it.each(["切环境", "切主体", "撤权", "离开子页"])("%s 后取消在途回执，不显示旧结果或因迟到的 401 跳转", async change => {
   let finish!: (r: Response) => void;
   const deferred = new Promise<Response>(r => { finish = r; });
   const { client, router } = mount(() => calls.length === 1 ? replied() : deferred);
@@ -131,7 +142,8 @@ it.each(["切环境", "切主体", "撤权", "离开页签"])("%s 后取消在�
   if (change === "切环境") await act(() => router.navigate("/console/env/b/assets/nodes/inspection"));
   if (change === "切主体") act(() => { client.setQueryData(authKeys.me, { user: { id: "other", subjectType: "user" } }); });
   if (change === "撤权") act(() => { client.setQueryData(authKeys.navigation("a"), nav("a", [permissions[0]])); });
-  if (change === "离开页签") await act(() => router.navigate("/console/env/a/assets/nodes/missing"));
+  // 离开巡检子页：去一个不发请求的地址，免得列表请求混进记录
+  if (change === "离开子页") await act(() => router.navigate("/console/env/a/assets/nodes/missing"));
   await waitFor(() => expect(calls[1].init.signal?.aborted).toBe(true));
   await act(async () => { finish(change === "切主体" || change === "撤权" ? replied() : fail(401)); await deferred; });
   expect(redirect).not.toHaveBeenCalled();

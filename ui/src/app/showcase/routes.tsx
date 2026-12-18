@@ -12,7 +12,7 @@ import { Sparkline } from "@/components/Chart/MiniCharts";
 import { EnvClassTag } from "../shell/EnvSwitcher";
 import { usePageCrumbs } from "@/lib/page/meta";
 import s from "./showcase.module.css";
-import { CheckList, type Column, DataTable, DescriptionList, EmptyState, ErrorState, Field, ForbiddenState, FormGroup, Hint, IconButton, LOADED, NameLink, NoMatchState, Notice, OptionCards, Panel, RemoteSelect, RowActions, rowExpansion, SectionNav, SegmentBar, SideList, SplitPanel, StageBar, StatRow, StatTile, StatusDot, StatusTag, SubTabs, TimeRangeFilter, Trend } from "@/foundation";
+import { CheckList, type Column, DataTable, DescriptionList, EmptyState, ErrorState, Field, ForbiddenState, FormGroup, Hint, IconButton, LOADED, NameLink, NoMatchState, Notice, OptionCards, Panel, RemoteSelect, RowActions, rowExpansion, SectionNav, SectionTitle, SegmentBar, SideList, SplitPanel, StageBar, StatRow, StatTile, StatusDot, StatusTag, SubTabs, TimeRangeFilter, Trend } from "@/foundation";
 
 const T = msg.showcase;
 const SW: TokenName[] = [
@@ -238,6 +238,11 @@ export function Component() {
             <div className={s.line}><Button type="primary">{T.createProject}</Button><Button>{msg.common.cancel}</Button></div>
             <div className={s.line}><Button>{msg.common.cancel}</Button><Button type="primary">{msg.common.save}</Button></div>
           </div>
+          <h3 className={s.h3}>{T.btnSection}</h3>
+          <SectionTitle extra={<>
+            <Button icon={<RefreshCw size={14} aria-hidden />}>{msg.common.refresh}</Button>
+            <Button type="primary">{T.createProject}</Button>
+          </>}>{T.sectionSample}</SectionTitle>
         </Panel>
 
         <Panel
@@ -434,7 +439,7 @@ export function Component() {
               ]} />
             </div>
           </div>
-          <div className={s.block}><DescriptionList columns={4} items={T.kv.map(([l, v]) => ({ label: l, value: v }))} /></div>
+          <div className={s.block}><DescriptionList columns={4} items={T.kv.map(([l, v], i) => ({ label: l, value: v, hint: i === 0 ? T.kvHint : undefined }))} /></div>
           <div className={s.block}><DescriptionList items={T.desc.map(([l, v]) => ({ label: l, value: v }))} /></div>
         </Panel>
 

@@ -1,12 +1,12 @@
 // 业务拓扑（docs/design/页面设计.md 7.10，P2）：业务树、资源分组、区域规则与重新归类预览。
 import { useState } from "react";
-import { useParams } from "react-router";
-import { Button, Grid, Tag } from "antd";
+import { Navigate, useLocation, useNavigate, useParams } from "react-router";
+import { Button, Grid } from "antd";
 import { Plus, RefreshCw } from "lucide-react";
 import { msg } from "@/i18n";
 import { ChannelTags } from "@/components/HostPicker/HostPicker";
 import { AssetSidebar, useAssetTree } from "../sections/AssetSidebar";
-import { ALL, levelName, UNASSIGNED, type TreeKind } from "../assetTree";
+import { ALL, levelName, UNASSIGNED } from "../assetTree";
 import M from "../treeMessages.json";
 import { useNavigation } from "@/lib/auth";
 import { envHref, useRequiredEnvId } from "@/lib/env";
@@ -28,39 +28,37 @@ import { RuleDrawer } from "../region/RuleDrawer";
 import { canManage, ruleDefaults, validRule } from "../region/rules";
 import L from "../region/messages.json";
 import s from "../assets.module.css";
-import { ConfirmProvider, DataTable, DescriptionList, EmptyState, Mono, NameLink, NotFound, Notice, Panel, RefreshButton, RowActions, SectionTitle, SplitPanel, StatusDot, Time, TIME_WIDTH, UpdatedAt, useConfirm, type Column, type PanelProps } from "@/foundation";
+import { ConfirmProvider, DataTable, DescriptionList, EmptyState, Mono, NameLink, NotFound, Notice, Panel, RefreshButton, RowActions, SectionTitle, SplitPanel, StatusDot, Time, TIME_WIDTH, UpdatedAt, useConfirm, type Column } from "@/foundation";
 
 const T = msg.assets.topology;
-const TABS = ["business", "resource", "rules"] as const;
-type TopoTab = (typeof TABS)[number];
 
+/**
+ * 业务拓扑不分页签（D55）：侧栏的切换在业务树和资源分组之间换树（?tree=resource），
+ * 区域规则是从右侧标题进入的子页 topology/rules。旧的 topology/business、topology/resource 转到对应的树。
+ */
 export function TopologyPage() {
   const env = useRequiredEnvId();
-  const { tab = "business" } = useParams();
-  const known = TABS.includes(tab as TopoTab);
-  const active = tab as TopoTab;
-
-  usePageCrumbs([known && { label: T.tabs[active] }]);
-  if (!known) return <NotFound />;
-
-  const tabs: NonNullable<PanelProps["tabs"]> = {
-    active,
-    items: TABS.map((k) => ({ key: k, label: T.tabs[k], to: envHref(env, `assets/topology/${k}`) })),
-  };
-
-  if (active === "rules") {
-    return (
-      <Panel padding="none" tabs={tabs}>
-        <RegionRulesTab env={env} />
-      </Panel>
-    );
+  const { tab } = useParams();
+  const { search } = useLocation();
+  if (tab === "business" || tab === "resource") {
+    const params = new URLSearchParams(search);
+    if (tab === "resource") {
+      params.set("tree", "resource");
+      params.set("treeEnv", env);
+    } else params.delete("tree");
+    const query = params.toString();
+    return <Navigate to={envHref(env, "assets/topology") + (query ? `?${query}` : "")} replace />;
   }
-  return <TreeTab key={JSON.stringify([env, active])} env={env} tab={active} tabs={tabs} />;
+  if (tab === "rules") return <RegionRulesPage env={env} />;
+  if (tab) return <NotFound />;
+  return <TreeView key={env} env={env} />;
 }
 
-function TreeTab({ env, tab, tabs }: { env: string; tab: TreeKind; tabs: NonNullable<PanelProps["tabs"]> }) {
-  const state = useAssetTree(env, tab);
-  const { hosts, tree, selected, filtered, query, key } = state;
+function TreeView({ env }: { env: string }) {
+  usePageCrumbs([]);
+  const state = useAssetTree(env);
+  const navigate = useNavigate();
+  const { hosts, tree, selected, filtered, query, key, kind } = state;
   const B = T.business;
   const R = T.resource;
   const regular = selected && key !== ALL && key !== UNASSIGNED;
@@ -68,15 +66,13 @@ function TreeTab({ env, tab, tabs }: { env: string; tab: TreeKind; tabs: NonNull
   const resource = selected?.resource;
   const empty = !tree.nodes.length && !query.isLoading && !query.isError;
   return (
-    <SplitPanel
-      tabs={tabs}
-      side={<AssetSidebar state={state} />}
-    >
+    <SplitPanel side={<AssetSidebar state={state} />}>
       <div className={s.pad}>
         <SectionTitle extra={<>
-          {!state.denied && <Button size="small" icon={<RefreshCw size={14} />} loading={query.isFetching || hosts.isFetching}
+          <Button onClick={() => navigate(envHref(env, "assets/topology/rules"))}>{T.tabs.rules}</Button>
+          {!state.denied && <Button icon={<RefreshCw size={14} aria-hidden />} loading={query.isFetching || hosts.isFetching}
             onClick={() => { void query.refetch(); void hosts.refetch(); }}>{msg.common.refresh}</Button>}
-        </>}>{selected?.label || T.tabs[tab]}</SectionTitle>
+        </>}>{selected?.label || T.tabs[kind]}</SectionTitle>
         {regular && <DescriptionList columns={3} items={[
           { label: B.facts.level, value: levelName(selected) },
           { label: B.facts.parent, value: selected.unresolved ? M.unresolved : parent ? parent.label : B.root },
@@ -88,12 +84,12 @@ function TreeTab({ env, tab, tabs }: { env: string; tab: TreeKind; tabs: NonNull
       </div>
       {state.denied || state.missing || (query.isError && key !== ALL) ? null :
         empty && !filtered.length && !hosts.isLoading && !hosts.isError ?
-          <EmptyState title={T[tab].empty} description={T[tab].emptyDesc} /> :
+          <EmptyState title={T[kind].empty} description={T[kind].emptyDesc} /> :
           <DataTable<Host>
             variant="bare"
             rowKey={r => r.id}
             columns={[
-              { key: "name", title: msg.assets.hosts.cols.name, render: (_, r) => <NameLink to={envHref(env, `assets/hosts/${enc(r.id)}`)}>{r.hostName}</NameLink> },
+              { key: "name", title: msg.assets.hosts.cols.name, ellipsis: true, render: (_, r) => <NameLink to={envHref(env, `assets/hosts/${enc(r.id)}`)}>{r.hostName}</NameLink> },
               { key: "ip", title: msg.assets.hosts.cols.ip, width: 148, render: (_, r) => <Mono>{r.address}</Mono> },
               { key: "ch", title: msg.assets.hosts.cols.channel, width: 160, render: (_, r) => <ChannelTags host={r} /> },
             ]}
@@ -105,12 +101,16 @@ function TreeTab({ env, tab, tabs }: { env: string; tab: TreeKind; tabs: NonNull
   );
 }
 
-function RegionRulesTab({ env }: { env: string }) {
+/** 区域规则子页：面包屑是“业务拓扑 / 区域规则”，规则表撑满一张卡片。 */
+function RegionRulesPage({ env }: { env: string }) {
+  usePageCrumbs([{ label: T.tabs.rules }]);
   const nav = useNavigation(env);
   const canWrite = !nav.error && canManage(env, nav.data);
-  return <ConfirmProvider key={JSON.stringify([env, canWrite])}>
-    <RuleList env={env} canWrite={canWrite} />
-  </ConfirmProvider>;
+  return <Panel padding="none">
+    <ConfirmProvider key={JSON.stringify([env, canWrite])}>
+      <RuleList env={env} canWrite={canWrite} />
+    </ConfirmProvider>
+  </Panel>;
 }
 
 function RuleList({ env, canWrite }: { env: string; canWrite: boolean }) {
@@ -149,8 +149,12 @@ function RuleList({ env, canWrite }: { env: string; canWrite: boolean }) {
     {
       key: "target",
       title: R.cols.target,
-      render: (_, r) =>
-        [r.targetRegion, r.targetSecurityZone, r.targetTopologyNode].filter(Boolean).map((x) => <Tag key={x} variant="outlined">{x}</Tag>),
+      ellipsis: true,
+      // 区域、安全域、拓扑节点写成一行文字，长了省略、悬停看全，不用一排标签把列撑出去
+      render: (_, r) => {
+        const text = [r.targetRegion, r.targetSecurityZone, r.targetTopologyNode].filter(Boolean).join(" / ");
+        return <span title={text}>{text || msg.common.empty}</span>;
+      },
     },
     {
       key: "en",

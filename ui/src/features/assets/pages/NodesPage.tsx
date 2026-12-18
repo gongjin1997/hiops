@@ -1,15 +1,15 @@
-// 执行节点（docs/design/页面设计.md 7.15，P1）：三页签（Go Agent、Salt、巡检）；支持表格与蜂窝视图、凭据轮换、Agent 维护与受管文件查看。
+// 执行节点（docs/design/页面设计.md 7.15，P1）：Go Agent 列表（表格与蜂窝视图、凭据轮换、Agent 维护、受管文件）。
+// Salt 通道和巡检是从工具栏进入的子页，不分页签（D54）：nodes/salt/{masters|bindings|files}、nodes/inspection。
 import { useMemo, useState } from "react";
-import { useParams } from "react-router";
-import { Button, Flex, Form, Input, Modal, Select } from "antd";
+import { Navigate, useLocation, useNavigate, useParams } from "react-router";
+import { Button, Form, Input, Modal, Select } from "antd";
 import { Plus } from "lucide-react";
 import { msg } from "@/i18n";
 import { HexGrid, type HexGroup, type HexItem } from "@/components/Hex/HexGrid";
-import { usePermissions } from "@/lib/auth";
+import { useNavigation, usePermissions } from "@/lib/auth";
 import { envHref, useRequiredEnvId } from "@/lib/env";
 import { formatTime } from "@/lib/format";
 import { useListState } from "@/lib/list";
-import { usePageCrumbs } from "@/lib/page/meta";
 import { errorText, useAction } from "@/lib/query/action";
 import { statusOptions } from "@/lib/status";
 import {
@@ -24,34 +24,25 @@ import {
   type ManagedNodeFile,
 } from "../api";
 import { EnrollDrawer } from "../sections/EnrollDrawer";
-import { NodesInspectionSection, NodesSaltSection, useNodeView } from "../sections/NodesSaltInspectSection";
+import { canInspect } from "../sections/inspection";
+import { NodesInspectionSection, NodesSaltSection, SALT_SECTIONS, useNodeView, type SaltSection } from "../sections/NodesSaltInspectSection";
 import s from "../assets.module.css";
 import { DataTable, DescriptionList, EmptyState, FormDrawer, FormModal, Mono, NameLink, NotFound, Notice, OneTimeSecret, Panel, RowActions, Status, StatusDot, Time, TIME_WIDTH, Toolbar, useConfirm, type Column, type ToolbarProps } from "@/foundation";
 
 const N = msg.assets.nodes;
 const AG = N.agents;
-const TABS = ["agents", "salt", "inspection"] as const;
-type NodesTab = (typeof TABS)[number];
 
 export function NodesPage() {
   const env = useRequiredEnvId();
-  const { tab = "agents" } = useParams();
-  const known = TABS.includes(tab as NodesTab);
-  const active = tab as NodesTab;
-
-  usePageCrumbs([known && { label: N.tabs[active] }]);
-  if (!known) return <NotFound />;
-
-  return (
-    <Panel
-      padding="none"
-      tabs={{ active, items: TABS.map((k) => ({ key: k, label: N.tabs[k], to: envHref(env, `assets/nodes/${k}`) })) }}
-    >
-      {active === "agents" && <AgentsTab key={env} env={env} />}
-      {active === "salt" && <NodesSaltSection env={env} />}
-      {active === "inspection" && <NodesInspectionSection key={env} env={env} />}
-    </Panel>
-  );
+  const { tab, section } = useParams();
+  const { search } = useLocation();
+  // 旧地址：nodes/agents 回到列表，nodes/salt 进主控分区，地址里的筛选和视图带过去
+  if (tab === "agents" && !section) return <Navigate to={envHref(env, "assets/nodes") + search} replace />;
+  if (tab === "salt" && !section) return <Navigate to={envHref(env, "assets/nodes/salt/masters") + search} replace />;
+  if (tab === "salt" && SALT_SECTIONS.includes(section as SaltSection)) return <NodesSaltSection key={env} env={env} section={section as SaltSection} />;
+  if (tab === "inspection" && !section) return <NodesInspectionSection key={env} env={env} />;
+  if (tab) return <NotFound />;
+  return <AgentsTab key={env} env={env} />;
 }
 
 function AgentsTab({ env }: { env: string }) {
@@ -60,6 +51,8 @@ function AgentsTab({ env }: { env: string }) {
   const list = useListState({ filterKeys: ["status"] });
   const canWrite = perms.has("node.agent:write");
   const nodes = useAgentNodes(env);
+  const navigate = useNavigate();
+  const nav = useNavigation(env);
 
   const [enrollOpen, setEnrollOpen] = useState(false);
   const [rotated, setRotated] = useState<{ name: string; token: string } | null>(null);
@@ -118,7 +111,7 @@ function AgentsTab({ env }: { env: string }) {
   });
 
   const cols: Column<AgentNode>[] = [
-    { key: "name", title: AG.cols.name, render: (_, r) => <NameLink onClick={() => view.open(r.id)} pressed={view.detail === r.id}>{r.name}</NameLink> },
+    { key: "name", title: AG.cols.name, ellipsis: true, render: (_, r) => <NameLink onClick={() => view.open(r.id)} pressed={view.detail === r.id}>{r.name}</NameLink> },
     { key: "addr", title: AG.cols.address, width: 136, render: (_, r) => <Mono>{r.address}</Mono> },
     { key: "target", title: AG.cols.target, width: 112, render: (_, r) => r.environment || msg.common.empty },
     {
@@ -183,16 +176,19 @@ function AgentsTab({ env }: { env: string }) {
     onRefresh: () => void nodes.refetch(),
     refreshing: nodes.isFetching,
     tools: view.switcher,
-    actions: canWrite && <Button type="primary" icon={<Plus size={16} aria-hidden />} onClick={() => setEnrollOpen(true)}>{msg.assets.hosts.enroll}</Button>,
+    // 两条执行通道各自的子页：Salt 通道（主控、Minion 归属、受管文件）和巡检
+    actions: <>
+      <Button onClick={() => navigate(envHref(env, "assets/nodes/salt/masters"))}>{N.pages.salt}</Button>
+      {canInspect(nav.data, env) && <Button onClick={() => navigate(envHref(env, "assets/nodes/inspection"))}>{N.pages.inspection}</Button>}
+      {canWrite && <Button type="primary" icon={<Plus size={16} aria-hidden />} onClick={() => setEnrollOpen(true)}>{msg.assets.hosts.enroll}</Button>}
+    </>,
   };
 
   return (
     <>
-
       {!view.hex ? (
         <DataTable<AgentNode>
           id="assets.agents"
-          variant="bare"
           toolbar={toolbar}
           selection={view.selection}
           rowKey={(r) => r.id}
@@ -207,7 +203,7 @@ function AgentsTab({ env }: { env: string }) {
           }
         />
       ) : (
-        <Flex vertical className="hi-fill">
+        <Panel padding="none">
           <Toolbar {...toolbar} />
           <div className={s.hexBody}>
           {rows.length === 0 ? (
@@ -228,8 +224,8 @@ function AgentsTab({ env }: { env: string }) {
               {view.summary}
             </>
           )}
-        </div>
-        </Flex>
+          </div>
+        </Panel>
       )}
 
       <FormDrawer title={detail?.name ?? ""} size={480} open={!!detail} readOnly onClose={() => view.open("")} onSubmit={() => {}}>

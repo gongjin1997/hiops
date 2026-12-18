@@ -22,6 +22,8 @@ describe("P5-24 G05 Salt 管理抽屉 422 字段定位", () => {
     qc.setQueryData(authKeys.me, { user: { id: "u1", isAdmin: true } });
     qc.setQueryData(authKeys.navigation("main"), { environmentId: "main", permissions: perms, platformPermissions: [], envPermissions: perms });
     qc.setQueryData(assetKeys.saltMasters("main"), []);
+    qc.setQueryData(assetKeys.saltBindings("main"), []);
+    qc.setQueryData(assetKeys.saltFiles("main"), []);
 
     const post = vi.spyOn(api, "post").mockRejectedValue(
       new ApiError(422, "主控地址不合法", "VALIDATION_FAILED", {
@@ -35,7 +37,7 @@ describe("P5-24 G05 Salt 管理抽屉 422 字段定位", () => {
           <MemoryRouter>
             <QueryClientProvider client={qc}>
               <ConfirmProvider>
-                <NodesSaltSection env="main" />
+                <NodesSaltSection env="main" section="masters" />
               </ConfirmProvider>
             </QueryClientProvider>
           </MemoryRouter>

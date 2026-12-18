@@ -199,12 +199,15 @@ export function SubTabs({ items, active, onChange, extra, "aria-label": ariaLabe
   );
 }
 
-/** 卡片里的分组标题（16/24、600），右侧可放链接或小按钮。 */
+/**
+ * 卡片里的分组标题（16/24、600）。右侧的操作由底座排成一组（间距 8）并给小号（DESIGN.md 5.1），
+ * 页面直接传几个按钮或开关，不用再包一层排间距，也不写 size。
+ */
 export function SectionTitle({ children, extra, level = 5, id }: { children: ReactNode; extra?: ReactNode; level?: 4 | 5; id?: string }) {
   return (
     <Flex align="center" justify="space-between" gap={12} wrap>
       <Typography.Title level={level} id={id} style={{ margin: 0 }}>{children}</Typography.Title>
-      {extra}
+      {extra && <SmallSize><Flex align="center" gap={8} wrap>{extra}</Flex></SmallSize>}
     </Flex>
   );
 }

@@ -1,4 +1,4 @@
-// W08 回归测试：双通道巡检 Go Agent 节点状态统一从 @/lib/status 状态字典取色，并完整翻译全部状态与未知态。
+// W08 回归测试：登记概况里 Go Agent 节点状态统一从 @/lib/status 状态字典取色，并完整翻译全部状态与未知态。
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -8,6 +8,7 @@ import { msg } from "@/i18n";
 import { authKeys } from "@/lib/auth";
 import { NodesInspectionSection } from "../NodesSaltInspectSection";
 import I from "../inspection.json";
+import H from "../../inspection/messages.json";
 
 const INS = msg.assets.nodes.inspection;
 
@@ -23,7 +24,7 @@ afterEach(() => {
 });
 
 describe("W08 节点巡检在线状态字典回归", () => {
-  it("节点状态表与详情抽屉均按状态字典渲染状态点与译文，未知态不透出英文原码且不产生字典告警", async () => {
+  it("登记概况的节点状态表按状态字典渲染状态点与译文，未知态不透出英文原码且不产生字典告警", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
     const perms = ["node.agent:read", "node.inspect:execute"];
@@ -61,11 +62,14 @@ describe("W08 节点巡检在线状态字典回归", () => {
       </ConfigProvider>,
     );
 
-    fireEvent.click(await screen.findByRole("button", { name: INS.start }));
-    await screen.findByText("node-online");
+    // 登记概况在只读抽屉里：先打开抽屉，再显式发起
+    fireEvent.click(await screen.findByRole("button", { name: H.overview }));
+    const drawer = await screen.findByRole("dialog");
+    fireEvent.click(within(drawer).getByRole("button", { name: INS.start }));
+    await within(drawer).findByText("node-online");
 
     const checkRow = (name: string, expectedLabel: string, expectedDotClass: string) => {
-      const row = screen.getByText(name).closest("tr") as HTMLElement;
+      const row = within(drawer).getByText(name).closest("tr") as HTMLElement;
       expect(row).toBeTruthy();
       expect(within(row).getByText(expectedLabel)).toBeTruthy();
       expect(row.querySelector(`.ant-badge-status-dot.${expectedDotClass}`)).toBeTruthy();
@@ -78,11 +82,9 @@ describe("W08 节点巡检在线状态字典回归", () => {
     checkRow("node-weird", I.unknown, "ant-badge-status-default");
     expect(document.body.textContent).not.toContain("unexpected_raw_code");
 
-    // 点击节点打开只读详情抽屉，核对状态点与译文一致
-    fireEvent.click(screen.getByText("node-offline"));
-    const dialog = await screen.findByRole("dialog");
-    expect(within(dialog).getByText(INS.status.offline!)).toBeTruthy();
-    expect(dialog.querySelector(".ant-badge-status-dot.ant-badge-status-error")).toBeTruthy();
+    // 一行已写全名称、地址、部署目标、状态和说明，不再叠一层节点详情抽屉
+    expect(screen.getAllByRole("dialog")).toHaveLength(1);
+    expect(within(drawer).getByText("心跳超时")).toBeTruthy();
 
     const statusWarnings = warn.mock.calls.filter((args) => String(args[0]).includes("[status]"));
     expect(statusWarnings).toHaveLength(0);

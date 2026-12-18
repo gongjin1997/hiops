@@ -21,9 +21,10 @@ function node(i: number) {
   };
 }
 
-function mount(n: number, url = "agents?view=hex") {
+// url 接在 nodes 后面：列表是 "?view=hex"，巡检子页是 "/inspection"
+function mount(n: number, url = "?view=hex") {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
-  if (url.startsWith("inspection")) {
+  if (url.startsWith("/inspection")) {
     const permissions = ["node.agent:read", "node.inspect:execute"];
     client.setQueryData(authKeys.me, { user: { id: "member", subjectType: "user" } });
     client.setQueryData(authKeys.navigation("lab"), { environmentId: "lab", permissions, envPermissions: permissions });
@@ -42,7 +43,8 @@ function mount(n: number, url = "agents?view=hex") {
     throw new Error(path);
   });
   render(<ConfigProvider theme={{ token: { motion: false } }} button={{ autoInsertSpace: false }}><App><QueryClientProvider client={client}>
-    <MemoryRouter initialEntries={["/console/env/lab/assets/nodes/" + url]}><Routes>
+    <MemoryRouter initialEntries={["/console/env/lab/assets/nodes" + url]}><Routes>
+      <Route path="/console/env/:env/assets/nodes" element={<NodesPage />} />
       <Route path="/console/env/:env/assets/nodes/:tab" element={<NodesPage />} />
     </Routes></MemoryRouter>
   </QueryClientProvider></App></ConfigProvider>);
@@ -88,20 +90,32 @@ it("5001 个节点按部署目标聚合，计入未上报与停用，空格选�
 });
 
 it("搜索只取当前结果，状态与视图从地址恢复", async () => {
-  mount(80, "agents?view=hex&status=registered");
+  mount(80, "?view=hex&status=registered");
   await screen.findByText("sample-40");
   expect(screen.queryByText("sample-0")).toBeNull();
   expect(screen.queryByText("蜂窝视图")).toBeNull();
 });
 
-it("巡检只取接口返回的节点，主控汇总不伪装成主机检查", async () => {
-  const calls = mount(5001, "inspection?view=hex");
-  fireEvent.click(screen.getByText("开始巡检"));
-  const grid = await screen.findByRole("grid");
-  expect(grid.querySelectorAll("[role=gridcell]")).toHaveLength(200);
-  expect(screen.getByText("synthetic")).toBeTruthy();
-  fireEvent.click(screen.getByRole("switch", { name: "只看异常" }));
-  await screen.findByText("sample-20");
-  expect(screen.queryByRole("grid")).toBeNull();
+it("旧地址 nodes/agents 带着筛选和视图回到列表", async () => {
+  mount(80, "/agents?view=hex&status=registered");
+  await screen.findByText("sample-40");
+  expect(screen.queryByText("sample-0")).toBeNull();
+});
+
+it("登记概况只取接口返回的节点，主控汇总单列一张表，不伪装成主机检查", async () => {
+  const calls = mount(5001, "/inspection");
+  fireEvent.click(await screen.findByRole("button", { name: "登记概况" }));
+  const drawer = within(await screen.findByRole("dialog"));
+  fireEvent.click(drawer.getByRole("button", { name: "开始巡检" }));
+  await drawer.findByText("198 / 200");
+  expect(drawer.queryByRole("grid")).toBeNull();
+  const masters = drawer.getByRole("region", { name: "Salt 主控" });
+  expect(within(masters).getByText("synthetic")).toBeTruthy();
+  const nodes = drawer.getByRole("region", { name: "Go Agent 节点" });
+  expect(within(nodes).queryByText("synthetic")).toBeNull();
+  fireEvent.click(drawer.getByRole("switch", { name: "只看异常" }));
+  await within(nodes).findByText("sample-20");
+  expect(within(nodes).getByText("sample-40")).toBeTruthy();
+  expect(within(nodes).queryByText("sample-0")).toBeNull();
   expect(calls).toEqual(["/api/v1/environments/lab/salt/inspect"]);
 });

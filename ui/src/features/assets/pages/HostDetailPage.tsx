@@ -1,7 +1,8 @@
-// 主机详情（docs/design/页面设计.md 7.6、7.13，P3）：左栏对象面板 + 7 分区导航（概览、执行通道、软件与服务、进程、执行记录、使用登记、变更历史）。
+// 主机详情（docs/design/页面设计.md 7.6、7.13，P3）：左栏对象面板 + 6 分区导航（概览、软件与服务、进程、执行记录、使用登记、变更历史）。
+// 执行通道并进概览（D53），旧地址 hosts/:id/channels 回到概览。
 import { useMemo, useState } from "react";
-import { useNavigate, useParams } from "react-router";
-import { Button, Modal, Skeleton, Tag } from "antd";
+import { Navigate, useNavigate, useParams } from "react-router";
+import { Button, Modal, Skeleton, Tag, Typography } from "antd";
 import { msg } from "@/i18n";
 import { ChannelTags } from "@/components/HostPicker/HostPicker";
 import { HostActionModal, useHostWriteAccess, type HostAction } from "../hostForms";
@@ -13,6 +14,7 @@ import { usePageCrumbs } from "@/lib/page/meta";
 import { useAction } from "@/lib/query/action";
 import { enc } from "@/lib/request/client";
 import { isApiError } from "@/lib/request/errors";
+import { formatAuditAction } from "@/lib/audit/format";
 import { labelOf, statusOf } from "@/lib/status";
 import {
   agentStatus,
@@ -38,11 +40,11 @@ import {
 import { EnrollDrawer } from "../sections/EnrollDrawer";
 import { formatMemoryBytes } from "../util";
 import s from "../assets.module.css";
-import { ConfirmProvider, DataTable, DescriptionList, ErrorState, Mono, NotFound, Notice, ObjectSummary, OneTimeSecret, Panel, RowActions, SectionNav, SectionTitle, SplitPanel, Status, StatusDot, Time, TIME_WIDTH, useConfirm, type Column } from "@/foundation";
+import { ConfirmProvider, DataTable, DescriptionList, ErrorState, Hint, Mono, NotFound, Notice, ObjectSummary, OneTimeSecret, Panel, RowActions, SectionNav, SectionTitle, SplitPanel, Status, StatusDot, Time, TIME_WIDTH, useConfirm, type Column } from "@/foundation";
 
 const A = msg.assets;
 const D = A.hostDetail;
-const SECTIONS = ["overview", "channels", "services", "processes", "runs", "usage", "history"] as const;
+const SECTIONS = ["overview", "services", "processes", "runs", "usage", "history"] as const;
 type HostSection = (typeof SECTIONS)[number];
 
 export function HostDetailPage() {
@@ -58,6 +60,7 @@ export function HostDetailPage() {
     known && { label: D.tabs[sec] },
   ]);
 
+  if (section === "channels") return <Navigate to={envHref(env, `assets/hosts/${enc(id)}/overview`)} replace />;
   if (!known) return <NotFound />;
   if (hostQ.isLoading) return <Panel
     padding="none"
@@ -84,7 +87,6 @@ export function HostDetailPage() {
           facts={[
             { label: D.overview.lifecycle, value: <Status domain="hostLifecycle" value={host.lifecycleStatus} /> },
             { label: A.hosts.cols.channel, value: <ChannelTags host={host} /> },
-            { label: D.overview.region, value: host.regionName || msg.common.empty },
           ]}
         />
         <SectionNav
@@ -96,8 +98,7 @@ export function HostDetailPage() {
         />
       </>}
     >
-      {sec === "overview" && <OverviewTab host={host} />}
-      {sec === "channels" && <ChannelsTab env={env} host={host} />}
+      {sec === "overview" && <OverviewTab env={env} host={host} />}
       {sec === "services" && <ServicesTab env={env} host={host} />}
       {sec === "processes" && <ProcessesTab env={env} host={host} />}
       {sec === "runs" && <RunsTab env={env} host={host} />}
@@ -107,16 +108,16 @@ export function HostDetailPage() {
   );
 }
 
-function OverviewTab({ host }: { host: Host }) {
+// 概览：IP、生命周期、执行通道标签已在左栏摘要里，这里不再重复；执行通道的明细和维护操作在下面一节。
+function OverviewTab({ env, host }: { env: string; host: Host }) {
   const O = D.overview;
   return (
     <div className={s.pad}>
       {host.lifecycleStatus === "retired" && <Notice type="warning">{A.hosts.retiredNote}</Notice>}
+      <SectionTitle>{O.basic}</SectionTitle>
+      {/* 列数随宽度走底座的默认（1280 起 4 列），宽屏上不只排两列、留一大片空 */}
       <DescriptionList
-        columns={2}
         items={[
-          { label: O.ip, value: <Mono>{host.address}</Mono> },
-          { label: O.lifecycle, value: <Status domain="hostLifecycle" value={host.lifecycleStatus} /> },
           { label: O.module, value: host.businessGroup || host.topologyNode },
           { label: O.region, value: host.regionName },
           { label: O.zone, value: host.securityZoneName },
@@ -128,11 +129,13 @@ function OverviewTab({ host }: { host: Host }) {
           host.retireReason ? { label: O.retireReason, value: host.retireReason, span: 2 } : false,
         ]}
       />
+      <SectionTitle>{O.channels}</SectionTitle>
+      <ChannelTable env={env} host={host} />
     </div>
   );
 }
 
-function ChannelsTab({ env, host }: { env: string; host: Host }) {
+function ChannelTable({ env, host }: { env: string; host: Host }) {
   const CH = D.channels;
   const navigate = useNavigate();
   const perms = usePermissions(env);
@@ -180,16 +183,21 @@ function ChannelsTab({ env, host }: { env: string; host: Host }) {
     },
   ];
 
+  // 1280 宽时右栏表格只有约 720：所属主控用辅助色跟在标识后面，不单占一列（DESIGN.md 5.6 内容第 4 条）
   const cols: Column<ChannelRow>[] = [
-    { key: "ch", title: CH.cols.channel, width: 132, render: (_, r) => <span className={s.strong}>{r.channel}</span> },
-    { key: "id", title: CH.cols.id, render: (_, r) => <Mono>{r.id}</Mono> },
-    { key: "st", title: CH.cols.status, width: 132, render: (_, r) => r.status },
+    { key: "ch", title: CH.cols.channel, width: 120, render: (_, r) => <span className={s.strong}>{r.channel}</span> },
+    {
+      key: "id",
+      title: CH.cols.id,
+      ellipsis: true,
+      render: (_, r) => <span title={r.master ? `${r.id} · ${r.master}` : r.id}><Mono>{r.id}</Mono>{r.master && <Hint> {r.master}</Hint>}</span>,
+    },
+    { key: "st", title: CH.cols.status, width: 136, render: (_, r) => r.status },
     { key: "seen", title: CH.cols.seen, width: TIME_WIDTH, render: (_, r) => (r.seen ? <Time value={r.seen} /> : msg.common.empty) },
-    { key: "master", title: CH.cols.master, width: 148, render: (_, r) => r.master || msg.common.empty },
     {
       key: "ops",
       title: CH.cols.actions,
-      width: 176,
+      width: 112,
       render: (_, r) => {
         if (r.kind === "agent") {
           return (
@@ -222,7 +230,7 @@ function ChannelsTab({ env, host }: { env: string; host: Host }) {
   ];
 
   return (
-    <div className={s.pad}>
+    <>
       <DataTable<ChannelRow>
         variant="inset"
         noFoot
@@ -247,7 +255,7 @@ function ChannelsTab({ env, host }: { env: string; host: Host }) {
       >
         {rotated && <OneTimeSecret secret={rotated.token} warning={A.nodes.agents.rotatedWarning} filename="agent-token.txt" />}
       </Modal>
-    </div>
+    </>
   );
 }
 
@@ -272,21 +280,27 @@ function ServicesTab({ env, host }: { env: string; host: Host }) {
     },
   );
 
+  // 应用和版本总是一起看，合成一列；1280 宽时右栏表格只有约 720（DESIGN.md 5.6 内容第 4 条）
   const cols: Column<InstalledService>[] = [
-    { key: "app", title: SV.cols.app, render: (_, r) => <span className={s.strong}>{r.application}</span> },
-    { key: "ver", title: SV.cols.version, width: 140, render: (_, r) => <Mono>{r.version}</Mono> },
-    { key: "target", title: SV.cols.target, width: 120, render: (_, r) => r.environment || msg.common.empty },
-    { key: "fmt", title: SV.cols.format, width: 100, render: (_, r) => <Tag variant="outlined">{r.packageFormat}</Tag> },
+    {
+      key: "app",
+      title: SV.cols.app,
+      ellipsis: true,
+      render: (_, r) => <span title={`${r.application} ${r.version}`}><span className={s.strong}>{r.application}</span> <Hint><Mono>{r.version}</Mono></Hint></span>,
+    },
+    { key: "target", title: SV.cols.target, width: 104, render: (_, r) => r.environment || msg.common.empty },
+    { key: "fmt", title: SV.cols.format, width: 88, render: (_, r) => <Tag variant="outlined">{r.packageFormat}</Tag> },
     {
       key: "last",
       title: SV.cols.last,
-      width: 200,
+      width: 160,
+      ellipsis: true,
       render: (_, r) => <ServiceLastOp env={env} node={r.nodeId} app={r.application} />,
     },
     {
       key: "ops",
       title: SV.cols.actions,
-      width: 210,
+      width: 192,
       render: (_, r) =>
         canOp ? (
           <RowActions
@@ -328,9 +342,10 @@ function ServicesTab({ env, host }: { env: string; host: Host }) {
     },
   ];
 
+  // 只有一张表的分区：表格直接铺满右栏，没有数据时空态在右栏居中，不只占上半截
   return (
     <DataTable<InstalledService>
-      variant="inset"
+      variant="bare"
       noFoot
       rowKey={(r) => `${r.nodeId}:${r.application}:${r.releaseId}`}
       columns={cols}
@@ -362,7 +377,7 @@ function ProcessesTab({ env, host }: { env: string; host: Host }) {
     { key: "port", title: P.cols.port, width: 96, align: "right", render: (_, r) => r.port || msg.common.empty },
     { key: "dir", title: P.cols.dir, render: (_, r) => <Mono>{r.workDir || msg.common.empty}</Mono> },
   ];
-  return <DataTable<ProcessDef> variant="inset" noFoot rowKey={(r) => r.id} columns={cols} data={list} query={procs} empty={{ title: P.empty }} />;
+  return <DataTable<ProcessDef> variant="bare" noFoot rowKey={(r) => r.id} columns={cols} data={list} query={procs} empty={{ title: P.empty }} />;
 }
 
 function RunsTab({ env, host }: { env: string; host: Host }) {
@@ -376,11 +391,17 @@ function RunsTab({ env, host }: { env: string; host: Host }) {
     { key: "actor", title: R.cols.actor, width: 120, render: (_, r) => formatActorName(r.actor) || msg.common.empty },
     { key: "time", title: R.cols.time, width: TIME_WIDTH, render: (_, r) => <Time value={r.startedAt} /> },
   ];
+  // 匹配规则只写在表脚一处，不放常驻提示条，空态也不再重复
   return (
-    <div className={s.pad}>
-      <Notice type="info">{R.note}</Notice>
-      <DataTable<ExecutionRecord> variant="inset" noFoot rowKey={(r) => r.id} columns={cols} data={runs.data ?? []} query={runs} empty={{ title: R.empty }} />
-    </div>
+    <DataTable<ExecutionRecord>
+      variant="bare"
+      rowKey={(r) => r.id}
+      columns={cols}
+      data={runs.data ?? []}
+      query={runs}
+      footExtra={<Hint>{R.note}</Hint>}
+      empty={{ title: R.empty }}
+    />
   );
 }
 
@@ -414,7 +435,7 @@ function UsageContent({ env, host, canWrite, readError, retry }: UsageProps & { 
     { key: "updated", title: U.cols.updated, width: TIME_WIDTH, render: (_, r) => <Time value={r.updatedAt} /> },
   ];
 
-  return (
+  return (<>
     <div className={s.pad}>
       <SectionTitle extra={<>
         {canWrite && ready && host.lifecycleStatus !== "retired" && !active && (
@@ -437,25 +458,28 @@ function UsageContent({ env, host, canWrite, readError, retry }: UsageProps & { 
           ]}
         />
       ) : (
-        ready && <Notice type="info">{U.none}</Notice>
+        ready && <Typography.Text type="secondary">{U.none}</Typography.Text>
       )}
-      <DataTable<HostRequest> variant="inset" noFoot rowKey={(r) => r.id} columns={cols} data={records} query={reqs} empty={{ title: U.empty }} />
+      <SectionTitle>{U.records}</SectionTitle>
       {canWrite && action && <ConfirmProvider>
         <HostActionModal env={env} host={host} action={action} stale={stale} onClose={() => setAction(undefined)} />
       </ConfirmProvider>}
     </div>
-  );
+    {/* 使用记录铺满右栏剩下的高度，没有记录时空态在这块居中 */}
+    <DataTable<HostRequest> variant="bare" noFoot rowKey={(r) => r.id} columns={cols} data={records} query={reqs} empty={{ title: U.empty }} />
+  </>);
 }
 
 function HistoryTab({ env, host }: { env: string; host: Host }) {
   const H = D.history;
   const hist = useObjectHistory(env, host.id);
+  // 动作按审计字典翻译（与审计日志同一份），悬停看原始动作码
   const cols: Column<HistoryEntry>[] = [
     { key: "time", title: H.cols.time, width: TIME_WIDTH, render: (_, r) => <Time value={r.at} /> },
-    { key: "actor", title: H.cols.actor, width: 132, render: (_, r) => r.actor },
-    { key: "action", title: H.cols.action, width: 160, render: (_, r) => <Mono>{r.action}</Mono> },
-    { key: "reason", title: H.cols.reason, render: (_, r) => r.reason || msg.common.empty },
-    { key: "rev", title: H.cols.revision, width: 84, render: (_, r) => `V${r.revision}` },
+    { key: "actor", title: H.cols.actor, width: 120, ellipsis: true, render: (_, r) => r.actor },
+    { key: "action", title: H.cols.action, width: 148, ellipsis: true, render: (_, r) => <span title={r.action}>{formatAuditAction(r.action)}</span> },
+    { key: "reason", title: H.cols.reason, ellipsis: true, render: (_, r) => r.reason || msg.common.empty },
+    { key: "rev", title: H.cols.revision, width: 72, render: (_, r) => `V${r.revision}` },
   ];
-  return <DataTable<HistoryEntry> variant="inset" noFoot rowKey={(r) => String(r.seq)} columns={cols} data={hist.data ?? []} query={hist} empty={{ title: H.empty }} />;
+  return <DataTable<HistoryEntry> variant="bare" noFoot rowKey={(r) => String(r.seq)} columns={cols} data={hist.data ?? []} query={hist} empty={{ title: H.empty }} />;
 }

@@ -287,13 +287,14 @@ export function Toolbar({ search, filters = [], moreFilters, moreFields = [], fi
       </Flex>
       <Flex ref={rightRef} align="center" gap={GAP} className={s.right}>
         {!phone && <UpdatedAt at={updatedAt} />}
-        <span className={s.tools}>
+        {(onRefresh || tools) && <span className={s.tools}>
           {onRefresh && <RefreshButton onRefresh={onRefresh} refreshing={refreshing} />}
           {tools}
-        </span>
+        </span>}
         {actions && !batch && (
           <>
-            <Divider orientation="vertical" className={s.divider} />
+            {/* 分隔线只隔开左边的更新时间、刷新和工具；左边什么都没有时不画，免得动作前面孤零零一条竖线 */}
+            {((!phone && !!updatedAt) || onRefresh || tools) && <Divider orientation="vertical" className={s.divider} />}
             <span className={s.actions}>{actions}</span>
           </>
         )}
