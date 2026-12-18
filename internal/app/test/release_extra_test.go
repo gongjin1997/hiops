@@ -10,12 +10,14 @@ import (
 	_ "github.com/lib/pq"
 
 	"io"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"hiops/internal/httpx"
 	"hiops/internal/release"
@@ -475,4 +477,125 @@ func TestReleaseTargetsNameRejectedNodesPostgres(t *testing.T) {
 	if strings.Contains(rejected.Message, "good node") {
 		t.Errorf("rejection names a valid node: %q", rejected.Message)
 	}
+}
+
+// Catalog uploads above 64 KiB are streamed to software.package_root instead of the
+// database, served back from the file with range support, and listed with their
+// package format; small files and rows stored before stay inline and keep working.
+func TestReleaseArtifactsStoredAsFilesPostgres(t *testing.T) {
+	root := t.TempDir()
+	if err := os.Chmod(root, 0700); err != nil {
+		t.Fatal(err)
+	}
+	s, h := projectionServer(t, Options{SoftwarePackageRoot: root})
+	admin := loginProjectionUser(t, h, "admin")
+	upload := func(name, filename string, content []byte, want int) map[string]any {
+		t.Helper()
+		var buf bytes.Buffer
+		mw := multipart.NewWriter(&buf)
+		part, err := mw.CreateFormFile("file", filename)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = part.Write(content)
+		_ = mw.WriteField("name", name)
+		_ = mw.WriteField("version", "1.0.0")
+		_ = mw.Close()
+		req := httptest.NewRequest(http.MethodPost, testNativeAPI+"/environments/main/artifacts", &buf)
+		req.Header.Set("Content-Type", mw.FormDataContentType())
+		req.AddCookie(admin)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != want {
+			t.Fatalf("upload %s returned %d, want %d: %s", name, rec.Code, want, rec.Body.String())
+		}
+		out := map[string]any{}
+		_ = json.Unmarshal(rec.Body.Bytes(), &out)
+		return out
+	}
+	// A temporary file left by a stopped process is swept on the next upload.
+	envDir := filepath.Join(root, "release-artifacts", releaseHash([]byte("main")))
+	if err := os.MkdirAll(envDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	stale := filepath.Join(envDir, ".incoming-stale")
+	if err := os.WriteFile(stale, []byte("partial"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-48 * time.Hour)
+	if err := os.Chtimes(stale, old, old); err != nil {
+		t.Fatal(err)
+	}
+	large := append([]byte("\x7fELF"), bytes.Repeat([]byte("release-payload-"), 20<<10)...)
+	small := []byte("#!/bin/sh\necho small\n")
+	big := upload("big-app", "big.bin", large, http.StatusCreated)
+	little := upload("small-app", "small.sh", small, http.StatusCreated)
+	if big["packageFormat"] != "executable" || big["size"] != float64(len(large)) {
+		t.Fatalf("large upload metadata: %v", big)
+	}
+	upload("big-app", "again.bin", large, http.StatusConflict)
+
+	envDB := mainEnvDB(t, s)
+	var kind, location string
+	var hasBody bool
+	if err := envDB.QueryRow(`SELECT storage_kind,storage_location,body IS NOT NULL FROM software_artifacts WHERE id=$1`, big["id"]).Scan(&kind, &location, &hasBody); err != nil {
+		t.Fatal(err)
+	}
+	stored, err := os.ReadFile(location)
+	if kind != "local" || hasBody || err != nil || !bytes.Equal(stored, large) || !strings.HasPrefix(location, filepath.Join(root, "release-artifacts")+string(os.PathSeparator)) {
+		t.Fatalf("large artifact storage kind=%s location=%s body=%v err=%v", kind, location, hasBody, err)
+	}
+	files, _ := filepath.Glob(filepath.Join(filepath.Dir(location), "*"))
+	hidden, _ := filepath.Glob(filepath.Join(filepath.Dir(location), ".incoming-*"))
+	if len(files) != 1 || len(hidden) != 0 {
+		t.Fatalf("release artifact directory holds %v and temporary files %v", files, hidden)
+	}
+	if err := envDB.QueryRow(`SELECT storage_kind,body IS NOT NULL FROM software_artifacts WHERE id=$1`, little["id"]).Scan(&kind, &hasBody); err != nil || kind != "inline" || !hasBody {
+		t.Fatalf("small artifact should stay inline: kind=%s body=%v err=%v", kind, hasBody, err)
+	}
+
+	download := func(id, rangeHeader string, wantStatus int) []byte {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, testNativeAPI+"/environments/main/artifacts/"+id+"/download", nil)
+		if rangeHeader != "" {
+			req.Header.Set("Range", rangeHeader)
+		}
+		req.AddCookie(admin)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != wantStatus {
+			t.Fatalf("download %s returned %d, want %d: %s", id, rec.Code, wantStatus, rec.Body.String())
+		}
+		return rec.Body.Bytes()
+	}
+	if got := download(big["id"].(string), "", http.StatusOK); !bytes.Equal(got, large) {
+		t.Fatalf("large download returned %d bytes, want %d", len(got), len(large))
+	}
+	if got := download(big["id"].(string), "bytes=0-3", http.StatusPartialContent); string(got) != "\x7fELF" {
+		t.Fatalf("range download returned %q", got)
+	}
+	if got := download(little["id"].(string), "", http.StatusOK); !bytes.Equal(got, small) {
+		t.Fatalf("inline download returned %q", got)
+	}
+
+	req := httptest.NewRequest(http.MethodGet, testNativeAPI+"/environments/main/artifacts", nil)
+	req.AddCookie(admin)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	var listed struct {
+		Items []map[string]any `json:"items"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &listed); err != nil || len(listed.Items) != 2 {
+		t.Fatalf("artifact list: %v %s", err, rec.Body.String())
+	}
+	for _, item := range listed.Items {
+		if item["id"] == big["id"] && (item["packageFormat"] != "executable" || item["size"] != float64(len(large))) {
+			t.Fatalf("listed large artifact lost its metadata: %v", item)
+		}
+	}
+
+	if err := os.Remove(location); err != nil {
+		t.Fatal(err)
+	}
+	download(big["id"].(string), "", http.StatusConflict)
 }

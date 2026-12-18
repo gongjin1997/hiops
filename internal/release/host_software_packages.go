@@ -17,10 +17,17 @@ import (
 	"hiops/internal/store"
 )
 
-func (s *Service) hostSoftwareDirectory(project string, create bool) (string, error) {
+// errNoPackageRoot means software.package_root is not configured at all.
+var errNoPackageRoot = errors.New("未登记软件包存储目录")
+
+// packageRoot returns the validated software.package_root directory.
+func (s *Service) packageRoot() (string, error) {
 	root := s.SoftwarePackageRoot
-	if root == "" || !filepath.IsAbs(root) || filepath.Clean(root) != root || root == "/" {
-		return "", errors.New("未登记软件包存储目录")
+	if root == "" {
+		return "", errNoPackageRoot
+	}
+	if !filepath.IsAbs(root) || filepath.Clean(root) != root || root == "/" {
+		return "", errors.New("软件包存储目录无效")
 	}
 	resolved, err := filepath.EvalSymlinks(root)
 	if err != nil || resolved != root {
@@ -30,13 +37,18 @@ func (s *Service) hostSoftwareDirectory(project string, create bool) (string, er
 	if err != nil || !stat.IsDir() || stat.Mode().Perm()&0022 != 0 {
 		return "", errors.New("软件包存储目录权限无效")
 	}
-	directory := filepath.Join(root, ReleaseHash([]byte(project)))
+	return root, nil
+}
+
+// privateDirectory returns parent/name as an owner-only directory, creating it when asked.
+func privateDirectory(parent, name string, create bool) (string, error) {
+	directory := filepath.Join(parent, name)
 	if create {
-		if err = os.Mkdir(directory, 0700); err != nil && !errors.Is(err, os.ErrExist) {
+		if err := os.Mkdir(directory, 0700); err != nil && !errors.Is(err, os.ErrExist) {
 			return "", err
 		}
 	}
-	stat, err = os.Lstat(directory)
+	stat, err := os.Lstat(directory)
 	if err != nil {
 		return "", err
 	}
@@ -44,6 +56,14 @@ func (s *Service) hostSoftwareDirectory(project string, create bool) (string, er
 		return "", errors.New("环境软件包目录无效")
 	}
 	return directory, nil
+}
+
+func (s *Service) hostSoftwareDirectory(project string, create bool) (string, error) {
+	root, err := s.packageRoot()
+	if err != nil {
+		return "", err
+	}
+	return privateDirectory(root, ReleaseHash([]byte(project)), create)
 }
 
 func (s *Service) uploadHostSoftwareArchive(w http.ResponseWriter, r *http.Request) {
