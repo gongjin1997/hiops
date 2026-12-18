@@ -247,6 +247,17 @@ func TestReleaseTransactionsPostgres(t *testing.T) {
 	}
 	expectConflict(report(releaseAgentIdentity{ID: "r-n2", Project: "main", Environment: "staging"}, a, "succeeded", 100))
 	requireReport(a, "running", 90)
+	// A task queued behind running work on a node that keeps polling is only waiting for its
+	// turn, so its expiry moves with the polls instead of failing 45 minutes after creation.
+	waiting, _ := create("two", "k-two")
+	exec(`UPDATE release_tasks SET expires_at=clock_timestamp()+interval '1 minute' WHERE release_id=$1`, waiting)
+	if claim() != nil {
+		t.Fatal("queued work handed out while the node is still running a release")
+	}
+	var extended bool
+	if err := db.QueryRowContext(ctx, `SELECT expires_at>clock_timestamp()+interval '40 minutes' FROM release_tasks WHERE release_id=$1`, waiting).Scan(&extended); err != nil || !extended {
+		t.Fatalf("queued task on a polling node kept its old expiry: %v %v", extended, err)
+	}
 	requireReport(a, "succeeded", 100)
 	requireReport(a, "succeeded", 100)
 	view, err := s.ReleaseService().ReadReleaseDetail(ctx, "main", first)

@@ -146,6 +146,9 @@ func (s *Service) takeReleaseTask(ctx context.Context, tx *sql.Tx, agent Release
 	if err := recoverReleaseTasks(ctx, tx, agent.Project, agent.ID); err != nil {
 		return nil, err
 	}
+	if err := keepPollingNodeTasksQueued(ctx, tx, agent, softwareInstall); err != nil {
+		return nil, err
+	}
 	if s.NodeBusyCheck != nil {
 		busy, err := s.NodeBusyCheck(ctx, tx, agent.ID)
 		if err != nil || busy {
@@ -177,7 +180,10 @@ ORDER BY t.queue_seq LIMIT 1`, agent.ID, agent.Project, agent.Environment, maxRe
 	// Enforce per-release concurrent install cap (问题 28b / P5-05).
 	if maxConcInstalls > 0 && !work.Cancel {
 		var runningNodes int
-		if qerr := tx.QueryRowContext(ctx, `SELECT count(*) FROM release_tasks WHERE release_id=$1 AND status='running'`, work.ReleaseID).Scan(&runningNodes); qerr == nil && runningNodes >= maxConcInstalls {
+		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM release_tasks WHERE release_id=$1 AND status='running'`, work.ReleaseID).Scan(&runningNodes); err != nil {
+			return nil, err
+		}
+		if runningNodes >= maxConcInstalls {
 			return nil, nil
 		}
 	}
@@ -212,6 +218,25 @@ WHERE id=$1`, work.TaskID, work.Attempt, ReleaseHash([]byte(lease)), previous, w
 		return nil, err
 	}
 	return &work, refreshRelease(ctx, tx, work.ReleaseID)
+}
+
+// releaseQueueWait is how long a queued task may wait for a node that has stopped polling.
+const releaseQueueWait = "45 minutes"
+
+// keepPollingNodeTasksQueued pushes back the expiry of the queued tasks of a node that is
+// polling right now. Such a task is only waiting for its turn: behind an earlier task on the
+// same node, behind the release's concurrent-install cap, or while the node is busy with other
+// work. The expiry is meant for nodes that stop coming, so a large release with a small cap no
+// longer fails its later nodes 45 minutes after it was created. Tasks the node cannot take at
+// all (a software package for an agent without package support) keep their original expiry.
+// The expiry is only moved once less than 30 minutes are left, so polls do not rewrite rows.
+func keepPollingNodeTasksQueued(ctx context.Context, tx *sql.Tx, agent ReleaseAgentIdentity, softwareInstall bool) error {
+	_, err := tx.ExecContext(ctx, `UPDATE release_tasks t SET expires_at=clock_timestamp()+interval '`+releaseQueueWait+`'
+FROM release_records r
+WHERE r.id=t.release_id AND t.node_id=$1 AND r.project_id=$2 AND r.environment=$3 AND t.status='queued'
+AND NOT r.cancel_requested AND (r.package_format='' OR $4)
+AND t.expires_at<clock_timestamp()+interval '30 minutes'`, agent.ID, agent.Project, agent.Environment, softwareInstall)
+	return err
 }
 
 func releaseRequestID(w http.ResponseWriter, r *http.Request) string {
