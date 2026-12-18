@@ -1275,23 +1275,39 @@ func buildStepSpecForItem(proj Project, it PlanItem, pv version.ProductVersion, 
 
 // SyncExecution reconciles the active kernel run's persisted state into delivery_v2_plan_items
 // and delivery_v2_projects without synchronously advancing the execution kernel (B07 / B08).
+// Locks delivery_v2_projects and delivery_v2_plan_items BEFORE reading the kernel run in the
+// same transaction so stale pre-lock snapshots can never overwrite kernel terminal writes,
+// retries, or stop transitions.
 func (s *Service) SyncExecution(ctx context.Context, envID, projectID string) error {
 	if s.ExecutionService == nil {
 		return nil
 	}
-	proj, err := s.loadProjectRow(ctx, envID, projectID)
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	proj, err := s.lockProjectRowTx(ctx, tx, envID, projectID)
 	if err != nil {
 		return err
 	}
 	if proj.Status == StatusVerifying && proj.VerifyRunID != "" {
-		return s.syncVerifyRun(ctx, envID, proj)
+		return s.syncVerifyRunTx(ctx, tx, envID, proj)
 	}
-	if proj.ExecutionRunID == "" {
+	if proj.ExecutionRunID == "" || proj.Status == StatusAccepted || proj.Status == StatusAbandoned {
 		return nil
 	}
-	run, err := s.ExecutionService.GetRun(ctx, envID, proj.ExecutionRunID)
+	items, err := loadPlanItemsForUpdate(ctx, tx, envID, projectID)
 	if err != nil {
 		return err
+	}
+	run, err := s.ExecutionService.GetRunTx(ctx, tx, envID, proj.ExecutionRunID)
+	if err != nil {
+		return err
+	}
+	if run.Kind != execution.KindDeliveryPlan || (strings.TrimSpace(run.SourceRef) != "" && run.SourceRef != projectID) {
+		return nil
 	}
 
 	stepByID := make(map[string]execution.Step, len(run.Steps))
@@ -1312,16 +1328,6 @@ func (s *Service) SyncExecution(ctx context.Context, envID, projectID string) er
 			}
 		}
 	}
-	items, err := loadPlanItemsWith(ctx, s.DB, envID, projectID)
-	if err != nil {
-		return err
-	}
-
-	tx, err := s.DB.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
 
 	for _, it := range items {
 		if it.ExecutionID != run.ID || it.ExecutionStepID == "" {
@@ -1395,13 +1401,22 @@ func (s *Service) SyncExecution(ctx context.Context, envID, projectID string) er
 				effectiveStatus = execution.StatusRunning
 			}
 		}
+		if it.ExecutionStatus == execution.StatusRunning && effectiveStatus == execution.StatusPending {
+			effectiveStatus = execution.StatusRunning
+		}
 		if effectiveStatus == it.ExecutionStatus && errMsg == it.LastError {
 			continue
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE delivery_v2_plan_items
+		res, err := tx.ExecContext(ctx, `UPDATE delivery_v2_plan_items
  SET execution_status=$2, last_error=$3, duration_ms=$4, started_at=coalesce($5,started_at), finished_at=$6
- WHERE id=$1`, it.ID, effectiveStatus, errMsg, durMS, startedAt, finishedAt); err != nil {
+ WHERE id=$1 AND execution_id=$7
+   AND execution_status NOT IN ('succeeded','succeeded_with_warnings','failed','skipped','cancelled')`,
+			it.ID, effectiveStatus, errMsg, durMS, startedAt, finishedAt, run.ID)
+		if err != nil {
 			return err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			continue
 		}
 		if (effectiveStatus == execution.StatusSucceeded || effectiveStatus == execution.StatusSucceededWithWarnings) && it.Action != ActionSkip && it.Action != ActionCheck {
 			var targets []execution.Target
@@ -1445,8 +1460,10 @@ func (s *Service) SyncExecution(ctx context.Context, envID, projectID string) er
 			}
 			nextStep = "deploy_run"
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE delivery_v2_projects SET status=$3, current_step=$4, updated_at=now() WHERE env_id=$1 AND id=$2 AND status='running'`,
-			envID, projectID, nextStatus, nextStep); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE delivery_v2_projects
+ SET status=$3, current_step=$4, updated_at=now()
+ WHERE env_id=$1 AND id=$2 AND status='running' AND execution_run_id=$5`,
+			envID, projectID, nextStatus, nextStep, run.ID); err != nil {
 			return err
 		}
 	}
@@ -1464,14 +1481,31 @@ func (s *Service) ApplyTargetResultTx(ctx context.Context, tx *sql.Tx, run execu
 	if run.Kind != execution.KindDeliveryPlan {
 		return nil
 	}
+	// Lock owning project row BEFORE plan items to keep a strict acyclic lock order
+	// (delivery_v2_projects -> delivery_v2_plan_items -> delivery_live_inventory) with
+	// SyncExecution, RetryFailed, and StopExecution, and reject callbacks from superseded runs.
+	var lockedProj Project
+	if projectID := strings.TrimSpace(run.SourceRef); projectID != "" && strings.TrimSpace(run.EnvID) != "" {
+		var err error
+		lockedProj, err = s.lockProjectRowTx(ctx, tx, run.EnvID, projectID)
+		if err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return nil
+			}
+			return err
+		}
+		if lockedProj.ExecutionRunID != run.ID || lockedProj.Status == StatusAccepted || lockedProj.Status == StatusAbandoned {
+			return nil
+		}
+	}
 	// Merged artifact staging step ("artsvc:svc:<service>:<action>:<verID>:<artifactID>") (B11 #5).
 	if strings.HasPrefix(step.StepKey, "artsvc:") {
 		svcName := parseMergedArtServiceName(step.StepKey)
 		if svcName != "" && (target.Status == execution.StatusFailed || target.Status == execution.StatusUnconfirmed) {
 			_, err := tx.ExecContext(ctx, `UPDATE delivery_v2_plan_items
  SET execution_status=$3, last_error=$4, finished_at=$5
- WHERE project_id=$1 AND service_name=$2 AND target_key=$6`,
-				run.SourceRef, svcName, target.Status, target.ErrorMessage, target.FinishedAt, target.TargetKey)
+ WHERE project_id=$1 AND execution_id=$7 AND service_name=$2 AND target_key=$6`,
+				run.SourceRef, svcName, target.Status, target.ErrorMessage, target.FinishedAt, target.TargetKey, run.ID)
 			return err
 		}
 		return nil
@@ -1487,7 +1521,7 @@ func (s *Service) ApplyTargetResultTx(ctx context.Context, tx *sql.Tx, run execu
 		if target.Status == execution.StatusFailed || target.Status == execution.StatusUnconfirmed {
 			_, err := tx.ExecContext(ctx, `UPDATE delivery_v2_plan_items
  SET execution_status=$2, last_error=$3, finished_at=$4
- WHERE id=$1`, itemID, target.Status, target.ErrorMessage, target.FinishedAt)
+ WHERE id=$1 AND execution_id=$5`, itemID, target.Status, target.ErrorMessage, target.FinishedAt, run.ID)
 			return err
 		}
 		return nil
@@ -1499,9 +1533,9 @@ func (s *Service) ApplyTargetResultTx(ctx context.Context, tx *sql.Tx, run execu
 	row := tx.QueryRowContext(ctx, `SELECT id, project_id, env_id, service_name, target_key, target_kind, action,
  from_version, to_version, to_version_id, template_ref, artifact_digest, replicas, spec, execution_status, last_error
 FROM delivery_v2_plan_items
-WHERE execution_step_id=$1 AND (target_key=$2 OR $3)
-ORDER BY CASE WHEN target_key=$2 THEN 0 ELSE 1 END, seq ASC LIMIT 1`,
-		step.ID, target.TargetKey, len(step.Targets) <= 1)
+WHERE execution_step_id=$1 AND execution_id=$4 AND (target_key=$2 OR $3)
+ORDER BY CASE WHEN target_key=$2 THEN 0 ELSE 1 END, seq ASC LIMIT 1 FOR UPDATE`,
+		step.ID, target.TargetKey, len(step.Targets) <= 1, run.ID)
 	if err := row.Scan(
 		&it.ID, &it.ProjectID, &it.EnvID, &it.ServiceName, &it.TargetKey, &it.TargetKind, &it.Action,
 		&it.FromVersion, &it.ToVersion, &it.ToVersionID, &it.TemplateRef, &it.ArtifactDigest, &it.Replicas, &specRaw,
@@ -1553,12 +1587,14 @@ ORDER BY CASE WHEN target_key=$2 THEN 0 ELSE 1 END, seq ASC LIMIT 1`,
 	}
 
 	if (target.Status == execution.StatusSucceeded || target.Status == execution.StatusSucceededWithWarnings) && it.Action != ActionSkip && it.Action != ActionCheck {
-		var proj Project
-		if err := tx.QueryRowContext(ctx, `SELECT id, env_id, product, target_version_id, coalesce(param_snapshot_id,'')
+		proj := lockedProj
+		if proj.ID == "" {
+			if err := tx.QueryRowContext(ctx, `SELECT id, env_id, product, target_version_id, coalesce(param_snapshot_id,'')
 FROM delivery_v2_projects WHERE id=$1`, it.ProjectID).Scan(
-			&proj.ID, &proj.EnvID, &proj.Product, &proj.TargetVersionID, &proj.ParamSnapshotID,
-		); err != nil {
-			return err
+				&proj.ID, &proj.EnvID, &proj.Product, &proj.TargetVersionID, &proj.ParamSnapshotID,
+			); err != nil {
+				return err
+			}
 		}
 		if err := s.recordPlanItemInventoryTx(ctx, tx, proj, run.ID, it, step, []execution.Target{target}); err != nil {
 			return err
@@ -1584,6 +1620,16 @@ func (s *Service) ApplyRunTerminalTx(ctx context.Context, tx *sql.Tx, run execut
 	if run.Kind != execution.KindDeliveryPlan || strings.TrimSpace(run.SourceRef) == "" {
 		return nil
 	}
+	proj, err := s.lockProjectRowTx(ctx, tx, run.EnvID, run.SourceRef)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		return err
+	}
+	if proj.ExecutionRunID != run.ID {
+		return nil
+	}
 	var nextStatus, nextStep string
 	switch run.Status {
 	case execution.StatusSucceeded, execution.StatusSucceededWithWarnings:
@@ -1606,8 +1652,8 @@ func (s *Service) ApplyRunTerminalTx(ctx context.Context, tx *sql.Tx, run execut
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE delivery_v2_projects
  SET status=$3, current_step=$4, updated_at=now()
- WHERE env_id=$1 AND id=$2 AND status NOT IN ('accepted','abandoned','stopped')`,
-		run.EnvID, run.SourceRef, nextStatus, nextStep); err != nil {
+ WHERE env_id=$1 AND id=$2 AND execution_run_id=$5 AND status NOT IN ('accepted','abandoned','stopped')`,
+		run.EnvID, run.SourceRef, nextStatus, nextStep, run.ID); err != nil {
 		return err
 	}
 	return s.appendEventTx(ctx, tx, run.SourceRef, run.EnvID, "execution.terminal", nextStep, nextStatus,
@@ -1706,6 +1752,18 @@ func (s *Service) applyVerifyTargetResultTx(ctx context.Context, tx *sql.Tx, run
 	projectID := strings.TrimSpace(run.SourceRef)
 	if projectID == "" {
 		return nil
+	}
+	if strings.TrimSpace(run.EnvID) != "" {
+		proj, err := s.lockProjectRowTx(ctx, tx, run.EnvID, projectID)
+		if err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return nil
+			}
+			return err
+		}
+		if proj.VerifyRunID != run.ID || proj.Status == StatusAccepted || proj.Status == StatusAbandoned {
+			return nil
+		}
 	}
 	var meta verifyStepInputMeta
 	_ = json.Unmarshal(step.Input, &meta)
@@ -1819,6 +1877,16 @@ func (s *Service) applyVerifyRunTerminalTx(ctx context.Context, tx *sql.Tx, run 
 	if projectID == "" {
 		return nil
 	}
+	proj, err := s.lockProjectRowTx(ctx, tx, run.EnvID, projectID)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		return err
+	}
+	if proj.VerifyRunID != run.ID {
+		return nil
+	}
 	var failedChecks, passedChecks, unconfigChecks int
 	rows, err := tx.QueryContext(ctx, `SELECT check_status, waived, action FROM delivery_v2_plan_items WHERE project_id=$1`, projectID)
 	if err != nil {
@@ -1865,8 +1933,8 @@ func (s *Service) applyVerifyRunTerminalTx(ctx context.Context, tx *sql.Tx, run 
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE delivery_v2_projects
  SET status=$3, current_step=$4, updated_at=now()
- WHERE env_id=$1 AND id=$2 AND status NOT IN ('accepted','abandoned')`,
-		run.EnvID, projectID, nextStatus, nextStep); err != nil {
+ WHERE env_id=$1 AND id=$2 AND coalesce(verify_run_id,'')=$5 AND status NOT IN ('accepted','abandoned','stopped')`,
+		run.EnvID, projectID, nextStatus, nextStep, run.ID); err != nil {
 		return err
 	}
 	return s.appendEventTx(ctx, tx, projectID, run.EnvID, "verify.completed", nextStep, nextStatus,
@@ -1881,22 +1949,17 @@ func (s *Service) applyVerifyRunTerminalTx(ctx context.Context, tx *sql.Tx, run 
 		})
 }
 
-func (s *Service) syncVerifyRun(ctx context.Context, envID string, proj Project) error {
+func (s *Service) syncVerifyRunTx(ctx context.Context, tx *sql.Tx, envID string, proj Project) error {
 	if s.ExecutionService == nil || proj.VerifyRunID == "" {
 		return nil
 	}
-	run, err := s.ExecutionService.GetRun(ctx, envID, proj.VerifyRunID)
+	run, err := s.ExecutionService.GetRunTx(ctx, tx, envID, proj.VerifyRunID)
 	if err != nil {
 		return err
 	}
 	if !execution.IsTerminalStatus(run.Status) && run.Status != execution.StatusManualIntervention {
 		return nil
 	}
-	tx, err := s.DB.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
 	for _, st := range run.Steps {
 		for _, tgt := range st.Targets {
 			if execution.IsTerminalStatus(tgt.Status) {
