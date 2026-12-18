@@ -1493,6 +1493,12 @@ func (s *Service) GetRun(ctx context.Context, envID, runID string) (Run, error) 
 		return Run{}, err
 	}
 	defer tx.Rollback()
+	return s.GetRunTx(ctx, tx, envID, runID)
+}
+
+// GetRunTx loads a complete execution run using an existing transaction so callers
+// holding workflow row locks read the fresh committed run state on the same connection.
+func (s *Service) GetRunTx(ctx context.Context, tx *sql.Tx, envID, runID string) (Run, error) {
 	run, err := s.loadRunTx(ctx, tx, runID, true)
 	if err != nil {
 		return Run{}, err
