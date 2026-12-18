@@ -54,7 +54,7 @@ func (s operationLogService) operationLogs(w http.ResponseWriter, r *http.Reques
 	// (sys_operationlog_t, audit_events, account_events) were dropped in P4-12.
 	const source = `FROM (
  SELECT 2*e.id AS id,
-  coalesce(nullif(e.actor_name,''), u.username, e.actor_id) AS username,
+  coalesce(nullif(nullif(e.actor_name,''), e.actor_id), nullif(u.username,''), e.actor_id) AS username,
   CASE WHEN e.action LIKE 'oplog.%' THEN substr(e.action,7) ELSE e.action END AS operation,
   nullif(e.detail->>'method','') AS method,
   CASE
@@ -62,7 +62,7 @@ func (s operationLogService) operationLogs(w http.ResponseWriter, r *http.Reques
     ELSE coalesce(nullif(e.resource_id,''), nullif(e.detail->>'params',''))
   END AS params,
   nullif(e.source_ip,'') AS ip,
-  coalesce(nullif(e.detail->>'createdBy',''), nullif(e.actor_name,''), u.username, e.actor_id) AS created_by,
+  coalesce(nullif(e.detail->>'createdBy',''), nullif(nullif(e.actor_name,''), e.actor_id), nullif(u.username,''), e.actor_id) AS created_by,
   e.occurred_at AS created_date,
   CASE
     WHEN e.action='legacy.system.menu.POST' AND e.resource_id='` + httpx.LegacyPrefix + `/system/api/menu' THEN 'MenuItemServiceImpl'
