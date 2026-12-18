@@ -247,6 +247,11 @@ func TestB19RetryGuardsUnconfirmedReconcileAndReuseRunPostgres(t *testing.T) {
 		t.Fatalf("Case 1: expected unconfirmed plan item, got %+v", stoppedA.PlanItems)
 	}
 	itemAID := stoppedA.PlanItems[0].ID
+	if stoppedA.Status == workflow.StatusStopped {
+		if run := findNode(stoppedA.StepTree, "deploy_run"); run == nil || !strings.Contains(run.GateReason, "执行已停止（模拟节点断联）") {
+			t.Fatalf("Case 1: stopped project should show the stop reason on the deploy step, got %+v", run)
+		}
+	}
 
 	// 1) Calling retry with an unconfirmed item MUST return HTTP 409 listing it!
 	retry409 := h.DoRaw(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+projA.ID+"/actions/retry", map[string]any{}, nil)
@@ -542,5 +547,75 @@ func TestB21SkipWaiveStateGuardsAndDownstreamWarningPostgres(t *testing.T) {
 	}, http.StatusOK, &waived2)
 	if !itemBySvc(waived2.PlanItems, "svc-b").Waived {
 		t.Fatalf("B21: expected svc-b waived=true after waiving failed item")
+	}
+}
+
+func findNode(nodes []workflow.StepNode, key string) *workflow.StepNode {
+	for i := range nodes {
+		if nodes[i].Key == key {
+			return &nodes[i]
+		}
+		if n := findNode(nodes[i].Children, key); n != nil {
+			return n
+		}
+	}
+	return nil
+}
+
+// 页面顶部显示当前步骤的 gateReason：执行停下时要说出是哪个服务、为什么，不能只给数量。
+func TestGateReasonNamesTheFailingServiceAndStop(t *testing.T) {
+	items := []workflow.PlanItem{
+		{ID: "i3", Seq: 3, ServiceName: "gateway", Action: workflow.ActionInstall, ExecutionStatus: execution.StatusFailed, LastError: "later"},
+		{ID: "i1", Seq: 1, ServiceName: "api", Action: workflow.ActionInstall, ExecutionStatus: execution.StatusSucceeded},
+		{ID: "i0", Seq: 0, ServiceName: "waived", Action: workflow.ActionInstall, ExecutionStatus: execution.StatusFailed, Waived: true, LastError: "ignored"},
+		{ID: "i2", Seq: 2, ServiceName: "db", TargetKey: "host-a", Action: workflow.ActionInstall, ExecutionStatus: execution.StatusFailed, LastError: "端口 5432\n已被占用"},
+	}
+	ec := workflow.EvalContext{
+		Project:    workflow.Project{Scenario: workflow.ScenarioDeploy, Status: workflow.StatusStopped, PlanDigest: "d"},
+		PlanItems:  items,
+		Summary:    workflow.ProjectSummary{ExecutableItems: 3, SucceededItems: 1, FailedItems: 2},
+		StopReason: "现场要求暂停",
+	}
+	tree := workflow.EvaluateStepTree(ec)
+	run := findNode(tree, "deploy_run")
+	if run == nil {
+		t.Fatal("deploy_run node missing")
+	}
+	for _, want := range []string{"执行已停止（现场要求暂停）", "存在 2 项失败与 0 项待核对", "服务「db」（host-a）：端口 5432 已被占用"} {
+		if !strings.Contains(run.GateReason, want) {
+			t.Fatalf("deploy_run gateReason %q missing %q", run.GateReason, want)
+		}
+	}
+	if strings.Contains(run.GateReason, "waived") || strings.Contains(run.GateReason, "later") {
+		t.Fatalf("gateReason should name only the first non-waived failure: %q", run.GateReason)
+	}
+	if exec := findNode(tree, "execute"); exec == nil || !strings.Contains(exec.GateReason, "服务「db」") {
+		t.Fatalf("execute gateReason should name the failing service: %+v", exec)
+	}
+
+	ec.Project.Status = workflow.StatusFailed
+	ec.StopReason = ""
+	run = findNode(workflow.EvaluateStepTree(ec), "deploy_run")
+	if strings.Contains(run.GateReason, "已停止") {
+		t.Fatalf("a failed (not stopped) run must not say it was stopped: %q", run.GateReason)
+	}
+
+	// 没有错误信息时给出状态说明；超长错误截断。
+	ec.PlanItems = []workflow.PlanItem{{ID: "x", Seq: 1, ServiceName: "cache", Action: workflow.ActionInstall, ExecutionStatus: execution.StatusUnconfirmed}}
+	ec.Summary = workflow.ProjectSummary{ExecutableItems: 1, UnconfirmedItems: 1}
+	if run = findNode(workflow.EvaluateStepTree(ec), "deploy_run"); !strings.Contains(run.GateReason, "服务「cache」：结果待核对") {
+		t.Fatalf("unconfirmed item without error: %q", run.GateReason)
+	}
+	ec.PlanItems[0].LastError = strings.Repeat("错", 300)
+	if run = findNode(workflow.EvaluateStepTree(ec), "deploy_run"); !strings.HasSuffix(run.GateReason, "…") || len([]rune(run.GateReason)) > 200 {
+		t.Fatalf("long error should be clipped: %d runes", len([]rune(run.GateReason)))
+	}
+
+	// 调测失败时说出哪个服务检查没过。
+	ec.Project.Status = workflow.StatusVerifyFailed
+	ec.PlanItems = []workflow.PlanItem{{ID: "c", Seq: 1, ServiceName: "web", Action: workflow.ActionInstall, ExecutionStatus: execution.StatusSucceeded, CheckStatus: "failed"}}
+	ec.Summary = workflow.ProjectSummary{ExecutableItems: 1, SucceededItems: 1, ChecksFailed: 1}
+	if v := findNode(workflow.EvaluateStepTree(ec), "verify"); v == nil || !strings.Contains(v.GateReason, "服务「web」检查未通过") {
+		t.Fatalf("verify gateReason should name the failing check: %+v", v)
 	}
 }
