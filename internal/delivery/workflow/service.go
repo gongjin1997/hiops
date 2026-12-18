@@ -294,6 +294,7 @@ func (s *Service) GetProject(ctx context.Context, envID, projectID string) (Proj
 	proj.StepTree = EvaluateStepTree(EvalContext{
 		Project: proj, PlanItems: items, Summary: summary, ParamsValid: paramsValid,
 		PrecheckOK: len(violations) == 0, PrecheckReason: strings.Join(reasons, "；"),
+		StopReason: s.lastStopReason(ctx, envID, projectID, proj.Status),
 	})
 	proj.AllowedActions = computeAllowedActions(proj, summary, len(violations) == 0 && paramsValid)
 
@@ -2881,6 +2882,19 @@ func (s *Service) StopExecution(ctx context.Context, envID, projectID, reason, a
 	return s.GetProject(ctx, envID, projectID)
 }
 
+// lastStopReason reads the reason of the latest stop, only while the project is stopped.
+func (s *Service) lastStopReason(ctx context.Context, envID, projectID, status string) string {
+	if status != StatusStopped {
+		return ""
+	}
+	var reason sql.NullString
+	if err := s.DB.QueryRowContext(ctx, `SELECT payload->>'reason' FROM delivery_v2_events
+ WHERE env_id=$1 AND project_id=$2 AND event_type='project.stopped' ORDER BY seq DESC LIMIT 1`, envID, projectID).Scan(&reason); err != nil {
+		return ""
+	}
+	return reason.String
+}
+
 // AdvanceNextStep advances currentStep ONLY when the current step's backend gate is satisfied.
 func (s *Service) AdvanceNextStep(ctx context.Context, envID, projectID, actorID string) (Project, error) {
 	proj, err := s.GetProject(ctx, envID, projectID)
@@ -3269,15 +3283,15 @@ func computeProjectSummary(proj Project, items []PlanItem) ProjectSummary {
 	case sum.RunningItems > 0:
 		sum.AcceptBlocker = fmt.Sprintf("仍有 %d 项服务在执行中", sum.RunningItems)
 	case sum.UnconfirmedItems > 0:
-		sum.AcceptBlocker = fmt.Sprintf("存在 %d 项待核对/需人工处理服务", sum.UnconfirmedItems)
+		sum.AcceptBlocker = withDetail(fmt.Sprintf("存在 %d 项待核对/需人工处理服务", sum.UnconfirmedItems), firstExecFailure(items))
 	case sum.FailedItems > 0:
-		sum.AcceptBlocker = fmt.Sprintf("存在 %d 项执行失败服务，请重试或带理由豁免", sum.FailedItems)
+		sum.AcceptBlocker = withDetail(fmt.Sprintf("存在 %d 项执行失败服务，请重试或带理由豁免", sum.FailedItems), firstExecFailure(items))
 	case pendingRemoval(items):
 		sum.AcceptBlocker = manualRemovalReason
 	case sum.ExecutableItems > 0 && sum.SucceededItems+sum.WaivedItems < sum.ExecutableItems:
 		sum.AcceptBlocker = "存在尚未执行的服务计划项"
 	case sum.ChecksFailed > 0:
-		sum.AcceptBlocker = fmt.Sprintf("存在 %d 项服务健康检查未通过，请修复重测或带理由豁免", sum.ChecksFailed)
+		sum.AcceptBlocker = withDetail(fmt.Sprintf("存在 %d 项服务健康检查未通过，请修复重测或带理由豁免", sum.ChecksFailed), firstCheckFailure(items))
 	case sum.ChecksPending > 0:
 		sum.AcceptBlocker = fmt.Sprintf("仍有 %d 项服务尚未执行健康检查（请先运行调测）", sum.ChecksPending)
 	default:
