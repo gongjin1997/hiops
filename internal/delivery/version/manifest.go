@@ -79,9 +79,46 @@ func ParamRuleRegex(paramType string, required bool) string {
 	return base
 }
 
+// ScriptReferencesParam reports whether script content references parameter key
+// as a shell variable ($KEY / ${KEY...}) or Python environment lookup key.
+func ScriptReferencesParam(scriptType, content, key string) bool {
+	if content == "" || key == "" {
+		return false
+	}
+	for _, suffix := range []string{"}", ":", "-", "+", "=", "?", "#", "%", "/"} {
+		if strings.Contains(content, "${"+key+suffix) {
+			return true
+		}
+	}
+	needle := "$" + key
+	for off := 0; off < len(content); {
+		idx := strings.Index(content[off:], needle)
+		if idx < 0 {
+			break
+		}
+		end := off + idx + len(needle)
+		if end == len(content) || !isParamIdentChar(content[end]) {
+			return true
+		}
+		off = end
+	}
+	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(scriptType)), "py") {
+		if strings.Contains(content, `"`+key+`"`) || strings.Contains(content, `'`+key+`'`) {
+			return true
+		}
+	}
+	return false
+}
+
+func isParamIdentChar(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_'
+}
+
 // ComputeScriptParamRules computes the Agent param_rules map for one product-version script:
-// - If sc.Params is non-empty, includes those declared keys;
-// - Otherwise includes all environment-scoped parameters plus service-scoped parameters for sc.Service;
+// - If sc.Params is non-empty, includes those declared keys with their manifest required flag;
+// - Otherwise includes all environment-scoped parameters plus service-scoped parameters for sc.Service,
+//   keeping required=true for keys referenced by sc.Content and making unreferenced keys optional so
+//   standalone template deployment neither fabricates nor leaks unrelated credentials;
 // - Always adds the 6 platform fixed environment variables (B01).
 func ComputeScriptParamRules(sc ScriptEntry, params []ParamDefinition) map[string]string {
 	rules := map[string]string{
@@ -124,7 +161,8 @@ func ComputeScriptParamRules(sc ScriptEntry, params []ParamDefinition) map[strin
 		if !ValidScriptParamKey(k) {
 			continue
 		}
-		rules[k] = ParamRuleRegex(def.Type, def.Required)
+		required := def.Required && ScriptReferencesParam(sc.Type, sc.Content, k)
+		rules[k] = ParamRuleRegex(def.Type, required)
 	}
 	return rules
 }

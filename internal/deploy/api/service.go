@@ -21,6 +21,7 @@ import (
 	"hiops/internal/deploy/api/sqlfiles"
 	"hiops/internal/deploy/api/stackparams"
 	"hiops/internal/deploy/api/templateusage"
+	"hiops/internal/deploy/contract"
 	"hiops/internal/deploy/hostaction"
 	"hiops/internal/deploy/stack"
 	"hiops/internal/execution"
@@ -1575,7 +1576,58 @@ func decodeTemplatePayload(id string, raw []byte) TemplateRecord {
 		protectLegacyConfig(&tpl.Steps[i])
 		protectLegacyAPI(&tpl.Steps[i])
 	}
+	if tpl.SourceVersionID != "" {
+		projectVersionTemplate(&tpl)
+	}
 	return tpl
+}
+
+func projectVersionTemplate(tpl *TemplateRecord) {
+	hasParam := func(key string) bool {
+		for _, p := range tpl.Parameters {
+			if p.Key == key {
+				return true
+			}
+		}
+		return false
+	}
+	ensureParam := func(p TemplateParam) {
+		if !hasParam(p.Key) {
+			tpl.Parameters = append(tpl.Parameters, p)
+		}
+	}
+	for i := range tpl.Steps {
+		st := &tpl.Steps[i]
+		if st.Config == nil {
+			st.Config = map[string]any{}
+		}
+		switch st.Type {
+		case "sqlTool":
+			delete(st.Config, "connectionUrl")
+			delete(st.Config, "username")
+			delete(st.Config, "password")
+			delete(st.Config, "paramSnapshotId")
+			if ref, _ := st.Config["connectionRef"].(string); strings.TrimSpace(ref) == "" {
+				st.Config["connectionRef"] = "${DB_CONNECTION_REF}"
+				ensureParam(TemplateParam{
+					Key:         "DB_CONNECTION_REF",
+					Type:        ParamTypeString,
+					Required:    true,
+					Description: "本环境已登记数据库连接名称",
+				})
+			}
+		case "script":
+			if _, provided, _ := contract.FormatHostParamValue(st.Config["hosts"]); !provided {
+				st.Config["hosts"] = "${TARGET_HOSTS}"
+				ensureParam(TemplateParam{
+					Key:         "TARGET_HOSTS",
+					Type:        ParamTypeHost,
+					Required:    true,
+					Description: "目标部署主机",
+				})
+			}
+		}
+	}
 }
 
 func (s *Service) recordEnvAudit(ctx context.Context, envID string, actor httpx.Actor, action, resID string, detail map[string]any) {

@@ -656,8 +656,10 @@ func (s *Server) EnvironmentService() *environment.Service {
 		WithEnvTables: s.withEnvTablesTx,
 		OnCreated: []func(ctx context.Context, tx *sql.Tx, envID string) error{
 			func(ctx context.Context, tx *sql.Tx, envID string) error {
-				_, err := root.seedEnvironmentAssetCatalogTx(ctx, tx, envID)
-				return err
+				if _, err := root.seedEnvironmentAssetCatalogTx(ctx, tx, envID); err != nil {
+					return err
+				}
+				return root.syncPlatformVersionTemplatesToEnvTx(ctx, tx, envID)
 			},
 		},
 	}
@@ -1140,7 +1142,12 @@ func (s *Server) ProductVersionService() *version.Service {
 				return target.DB, target.LegacyAppID(), nil
 			},
 			OnVersionImported: func(ctx context.Context, pv version.ProductVersion, actorID string) error {
-				return k8s.ProposeManifestsOnVersionImport(ctx, root.DB, pv, actorID)
+				k8sErr := k8s.ProposeManifestsOnVersionImport(ctx, root.DB, pv, actorID)
+				tplErr := root.syncVersionTemplatesOnImport(ctx, pv, actorID)
+				if k8sErr != nil {
+					return k8sErr
+				}
+				return tplErr
 			},
 		})
 	}

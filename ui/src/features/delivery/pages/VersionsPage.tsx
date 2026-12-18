@@ -148,7 +148,7 @@ function ImportDialog({ env, canBind, onClose }: { env: string; canBind: boolean
       });
     },
     {
-      invalidate: [deliveryKeys.envVersions(env)],
+      invalidate: [deliveryKeys.envVersions(env), [env, "apps", "templates"], [env, "apps", "step-types"], [env, "ops", "scripts"]],
       form, errorToast: false,
       success: pv => pv.notice ? "" : R.imported,
       onSuccess: (pv) => {

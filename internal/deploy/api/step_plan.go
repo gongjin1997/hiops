@@ -1,10 +1,14 @@
 package api
 
 import (
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
+	"regexp"
 	"strings"
 
 	"hiops/internal/deploy/contract"
@@ -104,7 +108,7 @@ func (s *Service) stepWriteFields(r *http.Request, steps []TemplateStep, c stepC
 					return nil, err
 				}
 			}
-			if st.checkSQLShape(e) {
+			if st.checkSQLShape(st.Config, e) {
 				raw, _ := json.Marshal(st.Config)
 				prefix := e.path
 				if !st.flatErrors() {
@@ -144,13 +148,13 @@ func (s *Service) stepWriteFields(r *http.Request, steps []TemplateStep, c stepC
 	return fields.List(), nil
 }
 
-func (st *TemplateStep) checkSQLShape(e stepErrors) bool {
+func (st *TemplateStep) checkSQLShape(cfg map[string]any, e stepErrors) bool {
 	// Additional connection fields are rejected by the D26 parser even in
 	// disabled steps. Validate scalar types here for precise field locations.
 	allowed := map[string]bool{}
 	for _, f := range stepFields(st.Type) {
 		allowed[f.Key] = true
-		v, ok := st.Config[f.Key]
+		v, ok := cfg[f.Key]
 		if !ok {
 			continue
 		}
@@ -193,17 +197,76 @@ func (st *TemplateStep) checkSQLShape(e stepErrors) bool {
 			}
 		}
 	}
-	for key := range st.Config {
+	for key := range cfg {
 		if !allowed[key] {
 			e.config("connectionRef", "仅允许登记连接名称和数据库脚本字段")
 			return false
 		}
 	}
-	if path, _ := st.Config["kittingFile"].(string); path != "" && !validKitPath(path) {
+	if path, _ := cfg["kittingFile"].(string); path != "" && !validKitPath(path) {
 		e.config("kittingFile", "齐套文件须为相对路径")
 		return false
 	}
 	return true
+}
+
+var versionParamRefRegex = regexp.MustCompile(`^\$\{([A-Za-z_][A-Za-z0-9_.-]{0,127})\}$`)
+
+func (c stepContext) resolveVersionSQLConfig(e stepErrors, src map[string]any) (map[string]any, bool) {
+	cfg := maps.Clone(src)
+	if cfg == nil {
+		cfg = map[string]any{}
+	}
+	delete(cfg, "connectionUrl")
+	delete(cfg, "username")
+	delete(cfg, "password")
+	delete(cfg, "paramSnapshotId")
+	if rawRef, ok := cfg["connectionRef"].(string); ok {
+		if m := versionParamRefRegex.FindStringSubmatch(strings.TrimSpace(rawRef)); m != nil {
+			key := m[1]
+			for _, p := range c.groupDefs {
+				if p.Key == key && (p.Sensitive || p.rawSensitiveInvalid) {
+					e.config("connectionRef", "数据库连接引用不能使用敏感模板参数")
+					return nil, false
+				}
+			}
+			var def *TemplateParam
+			for i := range c.definitions {
+				if c.definitions[i].Key == key {
+					def = &c.definitions[i]
+					break
+				}
+			}
+			if def == nil || def.Sensitive || def.rawSensitiveInvalid || def.Type != ParamTypeString {
+				e.config("connectionRef", "数据库连接引用只能使用已声明的非敏感文本参数")
+				return nil, false
+			}
+			cfg["connectionRef"] = strings.TrimSpace(c.values[key])
+		}
+	}
+	return cfg, true
+}
+
+func (c stepContext) verifyVersionSQLFile(e stepErrors, cfg map[string]any) {
+	sqlFile, _ := cfg["sqlFile"].(string)
+	if strings.TrimSpace(sqlFile) == "" || c.sourceVersionID == "" || c.controlDB == nil {
+		return
+	}
+	var storedSHA, content string
+	err := c.controlDB.QueryRowContext(c.ctx, `SELECT lower(f.sha256), f.content
+FROM delivery_version_files f
+JOIN delivery_product_versions v ON v.id = f.version_id
+WHERE f.version_id=$1 AND v.status='ready' AND (v.scope='platform' OR v.env_id=$2)
+  AND f.kind='sql' AND ltrim(f.rel_path, '/')=ltrim($3, '/')
+LIMIT 1`, c.sourceVersionID, c.env, sqlFile).Scan(&storedSHA, &content)
+	if err != nil {
+		e.config("sqlFile", "来源产品版本中找不到有效的已登记 SQL 文件")
+		return
+	}
+	sum := sha256.Sum256([]byte(content))
+	if hex.EncodeToString(sum[:]) != storedSHA {
+		e.config("sqlFile", "来源产品版本 SQL 文件摘要校验失败")
+	}
 }
 
 func (c stepContext) hostInput(e stepErrors) (json.RawMessage, error) {
@@ -259,6 +322,11 @@ func (c stepContext) specs(fields *httpx.FieldErrors, a *stepAvailability, tpl T
 	c.definitions = tpl.Parameters
 	c.run = true
 	c.env = a.envID
+	if tpl.ReadOnly && tpl.SourceVersionID != "" {
+		c.sourceVersionID = tpl.SourceVersionID
+	} else {
+		c.sourceVersionID = ""
+	}
 	var out []execution.StepSpec
 	depsByKey := map[string][]string{}
 	previous := base
@@ -298,15 +366,36 @@ func (c stepContext) specs(fields *httpx.FieldErrors, a *stepAvailability, tpl T
 			e.config("repositoryFileId", "仓库文件仅适用于本应用的普通模板文件分发步骤")
 			continue
 		}
-		raw, err := json.Marshal(st.Config)
-		if err != nil {
-			return nil, err
-		}
+		var raw json.RawMessage
+		var err error
 		typ := st.Type
-		if typ == "sqlTool" && (st.flat || !legacyDatabaseStep(raw)) && !st.checkSQLShape(e) {
-			continue
+		if typ == "sqlTool" {
+			cfg := st.Config
+			if c.sourceVersionID != "" {
+				resolved, ok := c.resolveVersionSQLConfig(e, cfg)
+				if !ok {
+					continue
+				}
+				cfg = resolved
+			}
+			raw, err = json.Marshal(cfg)
+			if err != nil {
+				return nil, err
+			}
+			if (st.flat || !legacyDatabaseStep(raw)) && !st.checkSQLShape(cfg, e) {
+				continue
+			}
+			a.checkStep(fields, member, i, typ, raw)
+			if c.sourceVersionID != "" {
+				c.verifyVersionSQLFile(e, cfg)
+			}
+		} else {
+			raw, err = json.Marshal(st.Config)
+			if err != nil {
+				return nil, err
+			}
+			a.checkStep(fields, member, i, typ, raw)
 		}
-		a.checkStep(fields, member, i, typ, raw)
 		switch typ {
 		case execution.APICallType:
 			raw = nil // only prepareAPISpecs can populate a sealed request
@@ -344,7 +433,7 @@ func (c stepContext) specs(fields *httpx.FieldErrors, a *stepAvailability, tpl T
 		previous = []string{sk}
 		depsByKey[local] = previous
 	}
-	if len(out) == 0 {
+	if len(out) == 0 && !fields.Any() {
 		key := "steps"
 		if member > 0 {
 			key = fmt.Sprintf("members[%d].steps", member-1)
