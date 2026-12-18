@@ -48,7 +48,7 @@ function inspectNodeStatus(status: string) {
 export function NodesSaltSection({ env }: { env: string }) {
   const [sub, setSub] = useState<"masters" | "bindings" | "files">("masters");
   return (
-    <>
+    <div className={s.saltBody}>
       <SubTabs
         aria-label={msg.assets.nodes.tabs.salt}
         active={sub}
@@ -62,7 +62,7 @@ export function NodesSaltSection({ env }: { env: string }) {
       {sub === "masters" && <SaltMastersTab env={env} />}
       {sub === "bindings" && <SaltBindingsTab env={env} />}
       {sub === "files" && <SaltFilesTab env={env} />}
-    </>
+    </div>
   );
 }
 
@@ -137,7 +137,7 @@ function SaltMastersTab({ env }: { env: string }) {
               {M.add}
             </Button>
           ),
-        }} variant="inset" rowKey={(r) => String(r.id)} columns={cols} data={masters.data ?? []} query={masters} empty={{ title: M.empty, description: M.emptyDesc }} />
+        }} variant="bare" rowKey={(r) => String(r.id)} columns={cols} data={masters.data ?? []} query={masters} empty={{ title: M.empty, description: M.emptyDesc }} />
       <FormDrawer open={open} size={480} title={M.addTitle} submitText={M.add} submitting={add.isPending} onClose={() => setOpen(false)} onSubmit={() => void form.validateFields().then((v) => add.mutate(v))}>
         <Form form={form} layout="vertical">
           {!!add.error && <Notice type="error">{errorText(add.error)}</Notice>}
@@ -251,7 +251,7 @@ function SaltBindingsTab({ env }: { env: string }) {
               {B.add}
             </Button>
           ),
-        }} variant="inset" rowKey={(r) => r.assetId} columns={cols} data={bindings.data ?? []} query={bindings} empty={{ title: B.empty, description: B.emptyDesc }} />
+        }} variant="bare" rowKey={(r) => r.assetId} columns={cols} data={bindings.data ?? []} query={bindings} empty={{ title: B.empty, description: B.emptyDesc }} />
       <FormDrawer open={open} size={480} title={editing ? B.editTitle : B.addTitle} submitText={msg.common.save} submitting={save.isPending} onClose={() => { setOpen(false); setEditing(null); }} onSubmit={() => void form.validateFields().then((v) => save.mutate(v))}>
         <Form form={form} layout="vertical">
           {!!save.error && <Notice type="error">{errorText(save.error)}</Notice>}
@@ -344,7 +344,7 @@ function SaltFilesTab({ env }: { env: string }) {
               {F.add}
             </Button>
           ),
-        }} variant="inset" rowKey={(r) => `${r.assetId}:${r.ruleVersion}`} columns={cols} data={files.data ?? []} query={files} empty={{ title: F.empty }} />
+        }} variant="bare" rowKey={(r) => `${r.assetId}:${r.ruleVersion}`} columns={cols} data={files.data ?? []} query={files} empty={{ title: F.empty }} />
       <FormDrawer open={open} size={480} title={F.addTitle} submitText={msg.common.save} submitting={save.isPending} onClose={() => setOpen(false)} onSubmit={() => void form.validateFields().then((v) => save.mutate(v))}>
         <Form form={form} layout="vertical">
           {!!save.error && <Notice type="error">{errorText(save.error)}</Notice>}
