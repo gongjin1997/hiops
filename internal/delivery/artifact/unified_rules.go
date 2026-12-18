@@ -670,7 +670,7 @@ func (s UnifiedArtifactRulesService) CreateRule(w http.ResponseWriter, r *http.R
 				httpx.Fail(w, http.StatusConflict, "规则名称已存在")
 				return
 			case "23503":
-				httpx.Fail(w, http.StatusBadRequest, "所属规则集不存在")
+				httpx.FailField(w, "rulesetId", "所属规则集不存在")
 				return
 			}
 		}
@@ -751,7 +751,7 @@ func (s UnifiedArtifactRulesService) UpdateRule(w http.ResponseWriter, r *http.R
 				httpx.Fail(w, http.StatusConflict, "规则名称已存在")
 				return
 			case "23503":
-				httpx.Fail(w, http.StatusBadRequest, "所属规则集不存在")
+				httpx.FailField(w, "rulesetId", "所属规则集不存在")
 				return
 			}
 		}
