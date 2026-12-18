@@ -1,22 +1,25 @@
 import { useState } from "react";
-import { Button, Input, InputNumber, Select, Flex, Row, Col } from "antd";
+import { Button, Input, InputNumber, Select, Flex, Row, Col, Typography } from "antd";
 import { Trash2 } from "lucide-react";
 import { msg } from "@/i18n";
 import type { StackOpsCommand } from "../api";
 import { encode, issue, problem, read, stackFields, type Mapping, type Script } from "./model";
 import L from "./messages.json";
 import s from "./mapping.module.css";
-import { Field, FormDrawer, Hint, Notice } from "@/foundation";
+import { Field, FormDrawer, FormGroup, Hint, IconButton, Notice } from "@/foundation";
 
 const E = msg.apps.editor.ops;
 const fields = stackFields.map(value => ({ value, label: L.fields[value as keyof typeof L.fields] + " · " + value }));
 const sources = [{value:"fixed",label:L.fixed},{value:"field",label:L.field}];
 type Props = {
+  /** 第几条命令（从 0 起），组标题“命令 1 · 名称”用 */
+  index: number;
   command: StackOpsCommand; scripts: Script[]; locked: boolean; unavailable?: string;
   current: () => boolean | undefined; change: (command: StackOpsCommand) => void; remove: () => void;
 };
 
-export function CommandRow({ command, scripts, locked, unavailable, current, change, remove }: Props) {
+// 一条运维命令是一组可增删的字段（FormGroup，D46）：标题行右边是删除，参数映射在抽屉里编辑
+export function CommandRow({ index, command, scripts, locked, unavailable, current, change, remove }: Props) {
   const [edit, setEdit] = useState<{ previous: StackOpsCommand; script: Script; rows: Mapping[] }>();
   const rows = read(command);
   const selected = scripts.find(item => item.id === command.scriptId);
@@ -41,7 +44,9 @@ export function CommandRow({ command, scripts, locked, unavailable, current, cha
     change(next);
     close();
   }
-  return <Flex vertical gap={12}>
+  return <FormGroup title={E.commandTitle(index + 1, command.commandName.trim())}
+    extra={!locked && !unavailable && <IconButton danger label={msg.common.remove + E.commandName}
+      icon={<Trash2 size={16} />} onClick={remove} />}>
     <Row gutter={[24, 16]}>
       <Col xs={24} lg={8}><Field label={E.commandName}>
         <Input aria-label={E.commandName} disabled={locked} value={command.commandName}
@@ -58,20 +63,16 @@ export function CommandRow({ command, scripts, locked, unavailable, current, cha
           }} />
       </Field></Col>
       <Col xs={24} lg={8}><Field label={E.timeout}>
-        <Flex gap={8} wrap align="center">
-          <InputNumber controls={false} aria-label={E.timeout} disabled={locked} value={command.timeoutSeconds} min={5} max={3600}
-            onChange={n => change({ ...command, timeoutSeconds:Number(n ?? 300) })} />
-          {!locked && !unavailable && <Button size="small" type="text" danger aria-label={msg.common.remove + E.commandName}
-            icon={<Trash2 size={14} />} onClick={remove} />}
-        </Flex>
+        <InputNumber controls={false} aria-label={E.timeout} disabled={locked} value={command.timeoutSeconds} min={5} max={3600}
+          onChange={n => change({ ...command, timeoutSeconds:Number(n ?? 300) })} />
       </Field></Col>
     </Row>
-    <Flex gap={8} wrap align="center">
-      <strong>{L.title}</strong>
-      <Hint>{rows?.length ? rows.map(r => r.key).join(", ") : L.none}</Hint>
-      {!locked && selected && rows && <Button size="small" disabled={!!unavailable}
-        onClick={() => switchTo(selected)}>{L.open}</Button>}
-    </Flex>
+    <Field label={L.title}>
+      <Flex gap={8} wrap align="center">
+        <Typography.Text type={rows?.length ? undefined : "secondary"}>{rows?.length ? rows.map(r => r.key).join(", ") : L.none}</Typography.Text>
+        {!locked && selected && rows && <Button disabled={!!unavailable} onClick={() => switchTo(selected)}>{L.open}</Button>}
+      </Flex>
+    </Field>
     {error && <Notice type="warning">{error}</Notice>}
     {active && <FormDrawer open title={L.title} onClose={close} onSubmit={confirm} submitText={L.apply}>
       <Flex vertical gap={12}>
@@ -83,7 +84,7 @@ export function CommandRow({ command, scripts, locked, unavailable, current, cha
           change={next => setEdit({...active,rows:next})} />
       </Flex>
     </FormDrawer>}
-  </Flex>;
+  </FormGroup>;
 }
 
 function MappingRows({ script, rows, command, change }: {

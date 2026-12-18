@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { Button } from "antd";
+import { Button, Col, Row } from "antd";
+import { msg } from "@/i18n";
 import { VersionSelect } from "../versions/VersionControls";
 import { hasRevision, useVersions, validVersion } from "../versions/requests";
 import V from "../versions/messages.json";
@@ -7,10 +8,12 @@ import { MemberPicker } from "./MemberPicker";
 import type { DraftMember } from "./draft";
 import M from "./messages.json";
 import s from "./memberTemplates.module.css";
-import { ErrorState, Notice } from "@/foundation";
+import { ErrorState, Field, Notice } from "@/foundation";
 
 type Props = { env: string; member: DraftMember; onChange: (value: DraftMember) => void };
+const T = msg.apps.templates;
 
+/** 运行组成员的模板和版本：一行两个字段，左边是所选模板和“更换模板”，右边是版本下拉。 */
 export function MemberTemplate({ env, member, onChange }: Props) {
   const [open, setOpen] = useState(false);
   const list = useVersions(env, member.templateId);
@@ -29,13 +32,23 @@ export function MemberTemplate({ env, member, onChange }: Props) {
   }, [current, version, member, list.isFetching, list.isSuccess, list.data, onChange, unavailable]);
 
   return <>
-    <div className={s.binding}>
-      {member.label && <span className={s.name} title={member.label}>{member.label}</span>}
-      <Button size="small" onClick={() => setOpen(true)}>{member.templateId ? M.change : M.choose}</Button>
-    </div>
-    <VersionSelect list={list} label={V.member + " " + member.key} version={version}
-      onChange={value => onChange({ ...member, templateVersion: value,
-        revision: list.data?.items.find(v => v.version === value)?.revision })} />
+    <Row gutter={[24, 16]}>
+      <Col span={12}>
+        <Field label={T.groupMemberTemplate}>
+          <div className={s.binding}>
+            {member.label && <span className={s.name} title={member.label}>{member.label}</span>}
+            <Button onClick={() => setOpen(true)}>{member.templateId ? M.change : M.choose}</Button>
+          </div>
+        </Field>
+      </Col>
+      <Col span={12}>
+        <Field label={T.groupMemberVersion} help={V.groupRule}>
+          <VersionSelect block list={list} label={V.member + " " + member.key} version={version}
+            onChange={value => onChange({ ...member, templateVersion: value,
+              revision: list.data?.items.find(v => v.version === value)?.revision })} />
+        </Field>
+      </Col>
+    </Row>
     {list.error && <ErrorState error={list.error} onRetry={() => void list.refetch()} />}
     {list.isSuccess && !list.isFetching && (!list.data.items.length ||
       (version && chosen?.revision !== member.revision)) && <Notice>{M.changed}</Notice>}

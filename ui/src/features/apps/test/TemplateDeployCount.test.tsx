@@ -86,7 +86,7 @@ it("只展示与当前行版本对应的值，重复绑定不在页面另算，�
   expect(count("模板B")).toBe("0");
   expect(count("模板C")).toBe("未知");
   expect(count("模板D")).toBe("9,007,199,254,740,991");
-  expect(requests.sort()).toEqual([root + "a/deploy/run-groups?page=1&pageSize=20", root + "a/deploy/templates?page=1&pageSize=20"]);
+  expect(requests.sort()).toEqual([root + "a/deploy/templates?page=1&pageSize=20"]);
 });
 
 it("缺字段、非整数、越界、错误环境或非当前版不冒充零", async () => {

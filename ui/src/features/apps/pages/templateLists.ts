@@ -36,11 +36,12 @@ function readPage<T extends DeployTemplate | RunGroup>(
 }
 
 function usePage<T extends DeployTemplate | RunGroup>(
-  env: string, app: string | undefined, kind: "templates" | "run-groups", params: Params,
+  env: string, app: string | undefined, kind: "templates" | "run-groups", params: Params, enabled: boolean,
 ) {
   const templates = kind === "templates";
   const key = templates ? appsKeys.templates(env) : appsKeys.runGroups(env);
   const query = useQuery({
+    enabled,
     queryKey: [...key, app, "page", params],
     queryFn: async ({ signal }) => {
       const raw = await api.get<Reply<T> | T[]>(envApi(env, "/deploy/" + kind), { query: params, signal });
@@ -51,16 +52,18 @@ function usePage<T extends DeployTemplate | RunGroup>(
   return { query, data: query.isSuccess ? query.data : undefined };
 }
 
-export function useTemplateLists(env: string, app: string | undefined, basic: boolean, canWrite: boolean) {
+/** 部署模板、运行分组两张列表（各自一个菜单，D51）：只读本页的那张；运行分组页可写时另读模板候选，给新成员一个默认模板 */
+export function useTemplateLists(env: string, app: string | undefined, kind: "templates" | "run-groups", canWrite: boolean) {
   const list = useListState();
   const { page, pageSize } = list;
   const q = list.q.trim();
   const params = { page, pageSize, q: q || undefined };
-  // 运行组的成员候选独立于两张表的搜索和页码，沿用原来的 200 条范围。
+  const basic = kind === "templates";
+  // 运行组的成员候选独立于列表的搜索和页码，沿用原来的 200 条范围。
   // 旧端只识别 limit，漏传会把运行组可选模板从 200 条缩至 50 条。
-  const candidates = canWrite ? { page: 1, pageSize: 200, limit: 200 } : { page: 1, pageSize: 20 };
-  const templates = usePage<DeployTemplate>(env, app, "templates", basic ? params : candidates);
-  const groups = usePage<RunGroup>(env, app, "run-groups", basic ? { page: 1, pageSize: 20 } : params);
+  const candidates = { page: 1, pageSize: 200, limit: 200 };
+  const templates = usePage<DeployTemplate>(env, app, "templates", basic ? params : candidates, basic || canWrite);
+  const groups = usePage<RunGroup>(env, app, "run-groups", params, !basic);
   const active = basic ? templates : groups;
   const error = active.query.error;
   const denied = isApiError(error) && [401, 403, 404].includes(error.status);
@@ -71,7 +74,7 @@ export function useTemplateLists(env: string, app: string | undefined, basic: bo
     if (outside && !active.query.isFetching) list.setPage(last);
   }, [active.query.isFetching, last, list, outside]);
 
-  // 工具栏可能在切换页签或环境后才提交防抖中的输入。
+  // 工具栏可能在切换菜单或环境后才提交防抖中的输入。
   const mounted = useRef(false);
   useLayoutEffect(() => {
     mounted.current = true;

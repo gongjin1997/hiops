@@ -75,7 +75,7 @@ export function ObjectPicker<T extends object>({ title, value, onChange, labelOf
             {value.length > shown.length && <Typography.Text type="secondary">{msg.common.select.picked(value.length)}</Typography.Text>}
           </>
         )}
-        <Button size="small" disabled={disabled} onClick={start}>{msg.common.select.pick}</Button>
+        <Button disabled={disabled} onClick={start}>{msg.common.select.pick}</Button>
       </Flex>
       <Drawer
         open={open}

@@ -83,7 +83,7 @@ it("组件读者和仅有模板写入的用户均不能维护组件，搜索与�
   await screen.findByText("两步组件");
   expect(Object.fromEntries(history[0].url.searchParams)).toEqual({ q: "pair", page: "1", pageSize: "10" });
   for (const label of ["新建组件", "导入", "编辑", "删除", "复制"]) expect(screen.queryByText(label)).toBeNull();
-  await click("查看");
+  await click("两步组件");
   await screen.findByDisplayValue("准备");
   expect(screen.queryByText("从组件插入")).toBeNull();
   expect(screen.getByLabelText("步骤名称").hasAttribute("disabled")).toBe(true);
@@ -124,7 +124,7 @@ it("停用旧件再有写权限也仅查看导出，原文隐藏标志优先", a
   const legacy = { ...item, steps: [], disabled: true, readOnly: true, insertable: false, stepCount: 0 };
   mount([maintain, write], u => u.pathname === base ? response({ items: [legacy], total: 1 }) :
     u.pathname === path ? response({ ...legacy, legacySource: { redacted: true, content: "secret-marker" } }) : undefined);
-  await click("查看");
+  await click("两步组件");
   await screen.findByText("原始内容含敏感信息，已隐藏。");
   expect(screen.queryByText("secret-marker")).toBeNull();
   expect(screen.queryByText("编辑")).toBeNull();

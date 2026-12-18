@@ -60,7 +60,7 @@ type SystemMenuSettingView struct {
 	ShowOrder   int    `json:"showOrder"`
 }
 
-// CanonicalNavigationDefs returns the exact 11 top-level and 43 second-level menus from DESIGN.md §2.3.
+// CanonicalNavigationDefs returns the exact 11 top-level and 44 second-level menus from DESIGN.md §2.3.
 func CanonicalNavigationDefs() []NavigationItemDef {
 	return []NavigationItemDef{
 		// 11 top-level menus (all 4 Chinese chars, paths per DESIGN.md §2.8)
@@ -90,8 +90,9 @@ func CanonicalNavigationDefs() []NavigationItemDef {
 		{Key: "release.workflows", ParentKey: "release", DefaultName: "编排流程", Scope: perm.ScopeEnvironment, Path: "/console/env/{env}/release/workflows", RequiredAnyOf: []string{perm.PermFlowWorkflowRead}, DefaultOrder: 30},
 		{Key: "release.schedules", ParentKey: "release", DefaultName: "定时任务", Scope: perm.ScopeEnvironment, Path: "/console/env/{env}/release/schedules", RequiredAnyOf: []string{perm.PermFlowWorkflowRead}, DefaultOrder: 40},
 
-		// 应用部署 (3)
+		// 应用部署 (4)
 		{Key: "deploy.templates", ParentKey: "deploy", DefaultName: "部署模板", Scope: perm.ScopeEnvironment, Path: "/console/env/{env}/apps/templates", RequiredAnyOf: []string{perm.PermDeployTemplateRead}, DefaultOrder: 10},
+		{Key: "deploy.rungroups", ParentKey: "deploy", DefaultName: "运行分组", Scope: perm.ScopeEnvironment, Path: "/console/env/{env}/apps/run-groups", RequiredAnyOf: []string{perm.PermDeployTemplateRead}, DefaultOrder: 15},
 		{Key: "deploy.components", ParentKey: "deploy", DefaultName: "组件模板", Scope: perm.ScopeEnvironment, Path: "/console/env/{env}/apps/components", RequiredAnyOf: []string{perm.PermDeployTemplateRead}, DefaultOrder: 20},
 		{Key: "deploy.stacks", ParentKey: "deploy", DefaultName: "部署堆栈", Scope: perm.ScopeEnvironment, Path: "/console/env/{env}/apps/stacks", RequiredAnyOf: []string{perm.PermDeployStackRead}, DefaultOrder: 30},
 

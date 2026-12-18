@@ -99,7 +99,7 @@ export function ComponentPicker(props: Props) {
                 <Flex gap={8} wrap align="center"><Mono>{item.code || msg.common.empty}</Mono>{C.count(item.stepCount)}</Flex>
                 <span className={s.muted}>{item.disabledReason || item.steps.map(st => st.name || st.type).join(" → ")}</span>
               </Flex>
-              <Button size="small" type="primary" loading={busy === item.id}
+              <Button size="small" loading={busy === item.id}
                 disabled={!!busy || stale || (inserting && (!item.insertable || item.disabled || item.readOnly))}
                 onClick={() => void choose(item)}>{inserting ? C.insert : msg.common.export}</Button>
             </div>

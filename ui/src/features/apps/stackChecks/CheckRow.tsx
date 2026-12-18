@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef } from "react";
-import { Button, Input, Select, Flex, Row, Col } from "antd";
+import { Input, Select, Row, Col } from "antd";
 import { Trash2 } from "lucide-react";
 import { msg } from "@/i18n";
 import { errors, known, numeric, replaceable, switchType, type Draft } from "./model";
@@ -9,14 +9,15 @@ import { ScriptFields } from "./script/ScriptFields";
 import { scriptSession, type Access } from "./script/access";
 import S from "./script/messages.json";
 import H from "./http/messages.json";
-import { Field, Hint, Notice, useConfirm } from "@/foundation";
+import { Field, FormGroup, Hint, IconButton, Notice, useConfirm } from "@/foundation";
 
 const E = msg.apps.editor.ops;
 const types = Object.entries(E.checkTypes).map(([value,label]) => ({ value,label }));
 const text = (v: unknown) => typeof v === "string" || typeof v === "number" ? String(v) : "";
 
-export function CheckRow({ row, rows, locked, access, change, remove }: {
-  row: Draft; rows: Draft[]; access?:Access; locked: boolean; change: (next: Draft) => void; remove: () => void;
+// 一个状态检查项是一组可增删的字段（FormGroup，D46）：标题行右边是删除；类型改不了的（含扩展字段）不能删
+export function CheckRow({ index, row, rows, locked, access, change, remove }: {
+  index: number; row: Draft; rows: Draft[]; access?:Access; locked: boolean; change: (next: Draft) => void; remove: () => void;
 }) {
   const confirm = useConfirm();
   const current = useRef<Draft | undefined>(undefined);
@@ -24,7 +25,10 @@ export function CheckRow({ row, rows, locked, access, change, remove }: {
     current.current = locked ? undefined : row;
     return () => { current.current = undefined; };
   }, [row, locked]);
-  if (!known(row)) return <Notice type="warning">{row.checkType === "http" ? H.blocked : row.checkType === "script" ? S.protected : L.unknown}</Notice>;
+  const title = E.checkTitle(index + 1, typeof row.name === "string" ? row.name.trim() : "");
+  if (!known(row)) return <FormGroup title={title}>
+    <Notice type="warning">{row.checkType === "http" ? H.blocked : row.checkType === "script" ? S.protected : L.unknown}</Notice>
+  </FormGroup>;
   const canSwitch = replaceable(row);
   const issue = errors(row,rows);
   const config = row.config;
@@ -34,7 +38,8 @@ export function CheckRow({ row, rows, locked, access, change, remove }: {
     const ok = await confirm({ title:L.replace, content:L.notice, okText:L.ok, warning:true });
     if (ok && current.current === row) change(switchType(row,next));
   };
-  return <Flex vertical gap={12}>
+  return <FormGroup title={title}
+    extra={!locked && canSwitch && <IconButton danger label={L.remove} icon={<Trash2 size={16}/>} onClick={remove}/>}>
     <Row gutter={[24, 16]}>
       <Col xs={24} lg={8}><Field label={E.checkName} required error={issue.name}>
         <Input aria-label={E.checkName} disabled={locked} value={row.name} onChange={e=>change({...row,name:e.target.value})} />
@@ -44,11 +49,8 @@ export function CheckRow({ row, rows, locked, access, change, remove }: {
           options={types} value={row.checkType} onChange={v=>void choose(v)} />
       </Field></Col>
       <Col xs={24} lg={8}><Field label={E.timeout} required error={issue.timeout}>
-        <Flex gap={8} align="center">
-          <Input aria-label={E.checksTitle+" "+E.timeout} inputMode="numeric" disabled={locked} value={text(row.timeoutSeconds)}
-            onChange={e=>change({...row,timeoutSeconds:numeric(e.target.value)})} />
-          {!locked && canSwitch && <Button type="text" danger aria-label={L.remove} icon={<Trash2 size={14}/>} onClick={remove}/>}
-        </Flex>
+        <Input aria-label={E.checksTitle+" "+E.timeout} inputMode="numeric" disabled={locked} value={text(row.timeoutSeconds)}
+          onChange={e=>change({...row,timeoutSeconds:numeric(e.target.value)})} />
       </Field></Col>
     </Row>
     {!canSwitch && <Hint>{L.extra}</Hint>}
@@ -81,5 +83,5 @@ export function CheckRow({ row, rows, locked, access, change, remove }: {
       <ScriptFields config={config} access={access} locked={locked}
         stale={!!row[scriptSession] && row[scriptSession] !== access?.session}
         update={next=>{ if (access?.valid()) change({...row,config:next,[scriptSession]:access.session}); }}/>}
-  </Flex>;
+  </FormGroup>;
 }

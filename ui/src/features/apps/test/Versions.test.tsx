@@ -315,7 +315,7 @@ it("同模板多号预览逐个查找，不回退其他版本，执行图依据�
 });
 
 it("新组两成员可以是同一模板的不同版本，只保存版本号", async () => {
-  mount("templates/run-groups", r => r.method === "POST" ? json({ ...r.body, id: "g" }, 201) : undefined);
+  mount("run-groups", r => r.method === "POST" ? json({ ...r.body, id: "g" }, 201) : undefined);
   await waitFor(() => expect(read("/templates")).toHaveLength(1));
   await click("新建运行组");
   const drawer = within(await screen.findByRole("dialog"));
@@ -332,7 +332,7 @@ it("新组两成员可以是同一模板的不同版本，只保存版本号", a
   ]);
 });
 it("已存组区分固定号和旧成员的执行时取值，缺号不按名猜", async () => {
-  mount("templates/run-groups", r => r.path === "/run-groups" ? json({ items: [{ id: "g", name: "旧运行组", members: [
+  mount("run-groups", r => r.path === "/run-groups" ? json({ items: [{ id: "g", name: "旧运行组", members: [
     { key: "a", templateId: "t", templateVersion: "v1" }, { key: "b", templateId: "t" },
     { key: "c", templateId: "t", templateVersion: "gone", name: current.name },
   ] }] }) : undefined);
@@ -428,6 +428,20 @@ it("栈列表与再次部署均保留原模板号，不能把当前名称和版�
   await click("再次部署");
   await waitFor(() => expect(router.state.location.search).toContain("templateVersion=v1"));
 });
+it("应用堆栈和运行组堆栈在一张表里按类型筛选，原来的页签地址带上类型", async () => {
+  const { router } = mount("stacks/run-groups", r => r.path === "/stacks" ? json({ items: [
+    { ...stack, id: "a1", name: "应用栈甲" }, { ...stack, id: "g1", name: "组合栈乙", runGroupId: "g" },
+  ] }) : r.path === "/run-groups" ? json({ items: [{ id: "g", name: "灰度组", members: [] }] }) : undefined);
+  await screen.findByText("组合栈乙");
+  expect(router.state.location.pathname).toBe("/console/env/a/apps/stacks");
+  expect(router.state.location.search).toBe("?kind=run-group");
+  expect(screen.queryByText("应用栈甲")).toBeNull();
+  expect(screen.queryAllByRole("tab")).toHaveLength(0);
+  await screen.findByText("灰度组");
+  await click("重置");
+  await screen.findByText("应用栈甲");
+  expect(screen.getByText("组合栈乙")).toBeTruthy();
+});
 it("显式查询参数指定缺失版本也不回退当前", async () => {
   mount(edit + "?version=missing");
   await screen.findByText("无法读取指定版本");
@@ -456,7 +470,7 @@ it("权限在确认前收回时不写入", async () => {
   expect(writes()).toHaveLength(0);
 });
 it("历史版本详情失效不拿同模板其他版填充未固定的成员", async () => {
-  mount("templates/run-groups", r => r.path === "/run-groups" ? json({ items: [{ id: "g", name: "引用组", members: [
+  mount("run-groups", r => r.path === "/run-groups" ? json({ items: [{ id: "g", name: "引用组", members: [
     { key: "a", templateId: "t", templateVersion: "v1" }, { key: "b", templateId: "t" },
   ] }] }) : r.path === tpl ? fail(404) : undefined);
   await click("引用组");
@@ -487,7 +501,7 @@ it("当前草稿另存新号不重复确认，参数和步骤与修改一并提�
     version: "v3", expectedRevision: current.revision, baseVersion: "v2" });
 });
 it("运行组执行不提交实时预览的版本或修订，失败保留输入", async () => {
-  mount("templates/run-groups", r => {
+  mount("run-groups", r => {
     if (r.method === "POST") return fail(409, "运行组已更改");
     if (r.path === "/run-groups") return json({ items: [{ name: "指定运行组", id: "g", members: [{ key: "one",
       templateId: "t", templateVersion: "v1" }] }] });
@@ -530,7 +544,7 @@ it("模板列表的部署带明确版号，切到历史版后摘要与参数使�
   expect(screen.queryByText("第二版启动")).toBeNull();
 });
 it("新成员以版本接口公布的当前号为准，显式选择后不被刷新重置", async () => {
-  const { qc } = mount("templates/run-groups", r => r.path === "/templates" ? json({ items: [original] }) : undefined);
+  const { qc } = mount("run-groups", r => r.path === "/templates" ? json({ items: [original] }) : undefined);
   await waitFor(() => expect(read("/templates")).toHaveLength(1));
   await click("新建运行组");
   await screen.findByText("第二版启动");

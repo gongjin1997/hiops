@@ -1,4 +1,5 @@
 import { Link } from "react-router";
+import { msg } from "@/i18n";
 import { usePermissions } from "@/lib/auth";
 import type { DeployStack, TemplateBinding } from "../api";
 import { hasRevision, versionHref } from "./requests";
@@ -19,6 +20,29 @@ function Binding({ env, row, canRead }: { env: string; row: TemplateBinding; can
     {link ? <Link to={link}>{bindingName(row)}</Link> : (row.templateName || templateVersion) && bindingName(row)}
     {templateId && templateVersion && templateRevision ?
       <><Hint>{L.revision}</Hint><CopyText value={templateRevision} head={8} /></> : <Hint>{L.missing}</Hint>}
+  </span>;
+}
+
+/** 列表单元格里的一行（D44）：应用堆栈写“模板 · 版本”，修订号在悬停说明里；运行组堆栈写“运行组名 · N 个成员”，
+ *  成员的模板版本在悬停说明里。完整的版本和修订在执行详情里看（Bindings） */
+export function BindingSummary({ env, stack, groupName }: { env: string; stack: DeployStack; groupName?: string }) {
+  const perms = usePermissions(env);
+  const canRead = !perms.error && perms.has("deploy.template:read");
+  if (stack.runGroupId) {
+    const members = stack.members ?? [];
+    const title = members.map(m => (m.key ? m.key + msg.common.titleSep : "") + bindingName(m)).join("\n");
+    return <span title={title || L.missing}>
+      <strong>{groupName || L.group}</strong>
+      <span className="hi-muted">{msg.common.titleSep}{msg.apps.stacks.memberCount(members.length)}</span>
+    </span>;
+  }
+  const { templateId, templateVersion, templateRevision } = stack;
+  const pinned = !!(templateId && templateVersion && templateRevision);
+  const link = canRead && hasRevision(templateId) && hasRevision(templateVersion) && hasRevision(templateRevision)
+    ? versionHref(env, templateId, templateVersion, templateRevision) : undefined;
+  return <span title={pinned ? L.revision + " " + templateRevision : L.missing}>
+    {link ? <Link to={link}>{bindingName(stack)}</Link> : bindingName(stack)}
+    {!pinned && <span className="hi-muted">{msg.common.titleSep}{L.missing}</span>}
   </span>;
 }
 

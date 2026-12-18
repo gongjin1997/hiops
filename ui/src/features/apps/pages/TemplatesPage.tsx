@@ -1,45 +1,28 @@
-// 部署模板与运行组（docs/design/页面设计.md 7.4，P1）：模板导入导出、产品版本只读另存为、运行组编排与一键启动部署。
+// 部署模板（docs/design/页面设计.md 7.4，P1）：模板导入导出、产品版本只读另存为、一键部署。运行组是“运行分组”菜单（D51）。
 import { useEffect, useRef, useState } from "react";
-import { Navigate, useNavigate, useSearchParams } from "react-router";
-import { App as AntdApp, Button, Flex, Form, Input, Select, Tag, Tooltip, Typography } from "antd";
-import { Plus, Trash2, Upload } from "lucide-react";
+import { useNavigate } from "react-router";
+import { App as AntdApp, Button, Flex, Form, Input, Tag, Tooltip } from "antd";
+import { Plus, Upload } from "lucide-react";
 import { msg } from "@/i18n";
 import { formatNumber } from "@/lib/format";
 import D from "./deployCountMessages.json";
 import U from "./templateUpdaterMessages.json";
 import S from "./templateVisibilityMessages.json";
-import { useNavigation, usePermissions } from "@/lib/auth";
-import { envHref, productionConfirmMeta, useCurrentEnvironment, useRequiredEnvId } from "@/lib/env";
+import { usePermissions } from "@/lib/auth";
+import { envHref, useCurrentEnvironment } from "@/lib/env";
+import { EnvironmentGate } from "./EnvironmentGate";
 import { useTemplateLists } from "./templateLists";
 import P from "./templateListMessages.json";
-import { errorText, useAction } from "@/lib/query/action";
+import { useAction } from "@/lib/query/action";
 import { enc } from "@/lib/request/client";
-import {
-  appsKeys,
-  createRunGroup,
-  executeRunGroup,
-  importTemplate,
-  saveAsTemplate,
-  type DeployTemplate,
-  type RunGroup,
-} from "../api";
+import { appsKeys, importTemplate, saveAsTemplate, type DeployTemplate } from "../api";
 import { parameterError } from "../parameters";
-import { nextMemberKey, removeMember, renameMember } from "../groupGraph";
-import { GroupDiagram } from "../sections/GroupDiagram";
-import { isApiError } from "@/lib/request/errors";
 import { blocked, containsCustom } from "../legacySteps/model";
-import W from "../legacySteps/messages.json";
-import { StoredGroup, useGroupPreview } from "../versions/GroupVersions";
-import { MemberTemplate } from "../memberTemplates/MemberTemplate";
-import { memberPayload, useMemberPreview, type DraftMember } from "../memberTemplates/draft";
-import M from "../memberTemplates/messages.json";
 import { TemplateBatchTable } from "../batchExport/BatchTemplateExport";
 import { TemplateExportDialog } from "../templateExport/TemplateExportDialog";
-import { deployHref, hasCommon, hasRevision, product, useAppId, useIntent, validVersion } from "../versions/requests";
+import { deployHref, hasCommon, hasRevision, product, useIntent, validVersion } from "../versions/requests";
 import V from "../versions/messages.json";
-import L from "../groupText.json";
-import s from "../apps.module.css";
-import { DataTable, ErrorState, Field, FileButton, ForbiddenState, FormDrawer, FormModal, Mono, NameLink, Notice, Panel, Person, RowActions, Time, TIME_WIDTH, useConfirm, type Column } from "@/foundation";
+import { FileButton, FormModal, Mono, NameLink, Notice, Person, RowActions, Time, TIME_WIDTH, type Column } from "@/foundation";
 
 const T = msg.apps.templates;
 
@@ -90,61 +73,27 @@ function currentDeployCount(env: string, row: TemplateListRow) {
   return <span title={value}><Mono>{value}</Mono></span>;
 }
 
-export function TemplatesPage({ tab = "basic" }: { tab?: "basic" | "run-groups" }) {
-  const env = useRequiredEnvId();
-  const app = useAppId(env);
-  const nav = useNavigation(env);
-  const [previous, setPrevious] = useState(env);
-  const [params] = useSearchParams();
-  // 环境切换保留查询条件，但原环境的页码不适用。首次访问仍可直接打开分享的页码。
-  if (previous !== env) {
-    if (params.has("page")) {
-      const next = new URLSearchParams(params);
-      next.delete("page");
-      return <Navigate replace to={{ search: next.toString() }} />;
-    }
-    setPrevious(env);
-  }
-  if (nav.error) return <ErrorState error={nav.error} onRetry={() => void nav.refetch()} />;
-  if (nav.data?.environmentId !== env) return <ForbiddenState />;
-  return <EnvironmentTemplates key={JSON.stringify([env, app, tab])} env={env} tab={tab} />;
+export function TemplatesPage() {
+  return <EnvironmentGate>{(env, app) => <EnvironmentTemplates key={JSON.stringify([env, app])} env={env} />}</EnvironmentGate>;
 }
 
-function EnvironmentTemplates({ env, tab }: { env: string; tab: "basic" | "run-groups" }) {
+function EnvironmentTemplates({ env }: { env: string }) {
   const navigate = useNavigate();
   const perms = usePermissions(env);
   const { message } = AntdApp.useApp();
-  const confirm = useConfirm();
   const current = useCurrentEnvironment().env;
-  const prod = productionConfirmMeta(current, env);
   const copyIntent = useIntent();
-  const groupIntent = useIntent();
-  const execIntent = useIntent();
   const canExport = !perms.error && perms.has("deploy.template:read");
   const canWrite = !perms.error && perms.has("deploy.template:write");
   const canExec = !perms.error && perms.has("deploy.stack:execute");
-  const { templates, groups, list, search, pagination, denied, limited } = useTemplateLists(env, current?.appId, tab === "basic", canWrite);
-  // 读文件期间切换页签、环境或离开页面，丢弃这次导入
+  const { templates, list, search, pagination, limited } = useTemplateLists(env, current?.appId, "templates", canWrite);
+  // 读文件期间切换环境或离开页面，丢弃这次导入
   const importing = useRef(0);
-  useEffect(() => () => { importing.current++; }, [tab, env]);
+  useEffect(() => () => { importing.current++; }, [env]);
 
   const [exportTarget, setExportTarget] = useState<DeployTemplate>();
   const [saveAsTarget, setSaveAsTarget] = useState<DeployTemplate | null>(null);
   const [saveAsForm] = Form.useForm<{ name: string; version?: string; description?: string }>();
-
-  const memberRows = useRef<(HTMLDivElement | null)[]>([]);
-  const [detailId, setDetailId] = useState<string>();
-  const detail = groups.data?.items.find(group => group.id === detailId);
-  const [rgOpen, setRgOpen] = useState(false);
-  const [rgName, setRgName] = useState("");
-  const [rgTried, setRgTried] = useState(false);
-  const [rgDesc, setRgDesc] = useState("");
-  const [rgMembers, setRgMembers] = useState<DraftMember[]>([]);
-
-  const [execTarget, setExecTarget] = useState<RunGroup | null>(null);
-  const stored = useGroupPreview(env, canExec ? execTarget?.members ?? [] : [], true);
-  const groupLocked = stored.loading || stored.invalid || !execTarget?.members?.length;
-  const [execForm] = Form.useForm<{ name?: string; serviceName?: string }>();
 
   const doSaveAs = useAction(
     async (v: { name: string; version?: string; description?: string }) => {
@@ -171,40 +120,6 @@ function EnvironmentTemplates({ env, tab }: { env: string; tab: "basic" | "run-g
     invalidate: [appsKeys.templates(env)],
     success: T.imported,
     errorToast: false,
-  });
-
-  const doCreateGroup = useAction(async () => {
-    const body = { name: rgName.trim(), description: rgDesc.trim(), members: rgMembers.map(memberPayload) };
-    const group = await createRunGroup(env, body, groupIntent.key(env, body));
-    if (!group?.id) throw new Error(V.invalidResponse);
-    return group;
-  }, {
-    errorToast: false,
-    invalidate: [appsKeys.runGroups(env), ...rgMembers.map(m => appsKeys.template(env, m.templateId))],
-    success: T.groupCreated,
-    onSuccess: () => {
-      groupIntent.reset();
-      setRgOpen(false);
-      setRgName("");
-      setRgDesc("");
-      setRgMembers([]);
-    },
-  });
-
-  const doExecGroup = useAction(async (v: { name?: string; serviceName?: string; confirmEnvironment?: string }) => {
-    if (!canExec || !execTarget?.id || groupLocked) throw new Error(V.unavailable);
-    const result = await executeRunGroup(env, execTarget.id, v, execIntent.key(env, execTarget.id, v));
-    if (!result?.id) throw new Error(V.invalidResponse);
-    return result;
-  }, {
-    invalidate: [appsKeys.stacks(env), ...(execTarget?.members ?? []).map(m => appsKeys.template(env, m.templateId))],
-    success: V.accepted,
-    errorToast: false,
-    onSuccess: (stack) => {
-      execIntent.reset();
-      setExecTarget(null);
-      navigate(envHref(env, `apps/stacks/${enc(stack.id)}`));
-    },
   });
 
   const handleImportFile = async (file: File | undefined) => {
@@ -244,13 +159,14 @@ function EnvironmentTemplates({ env, tab }: { env: string; tab: "basic" | "run-g
       title: <Tooltip trigger={["hover", "focus"]} title={S.environment + " · " + S.description}>
         <span tabIndex={0}>{S.title}</span>
       </Tooltip>,
-      width: 100, 
+      width: 100,
+      defaultHidden: true,
       render: (_, row) => visibility(env, current?.appId, row),
     },
     {
       key: "src",
       title: T.cols.source,
-      width: 140,
+      width: 120,
       render: (_, r) => <Tag>{r.readOnly || r.sourceVersionId ? T.sourceVersion : T.sourceLocal}</Tag>,
     },
     { key: "steps", title: T.cols.steps, width: 80, align: "right", render: (_, r) => String(r.steps?.length ?? 0) },
@@ -259,8 +175,8 @@ function EnvironmentTemplates({ env, tab }: { env: string; tab: "basic" | "run-g
       align: "right", width: 100, 
       render: (_, row) => currentDeployCount(env, row),
     },
-    { key: "params", title: T.cols.params, width: 88, align: "right", render: (_, r) => String(r.parameters?.length ?? 0) },
-    { key: "updatedByName", title: U.title, width: 120, 
+    { key: "params", title: T.cols.params, width: 88, align: "right", defaultHidden: true, render: (_, r) => String(r.parameters?.length ?? 0) },
+    { key: "updatedByName", title: U.title, width: 120, defaultHidden: true,
       render: (_, row) => currentUpdater(env, row) },
     { key: "upd", title: T.cols.updatedAt, width: TIME_WIDTH, render: (_, r) => <Time value={r.updatedAt} /> },
     {
@@ -296,150 +212,44 @@ function EnvironmentTemplates({ env, tab }: { env: string; tab: "basic" | "run-g
     },
   ];
 
-  const preview = useMemberPreview(env, rgOpen && canWrite ? rgMembers : []);
-  const initial = templates.data?.items[0];
-  const newMember = (key: string) => ({ key, templateId: initial?.id ?? "", label: initial?.name, dependsOn: [] });
-  const groupCols: Column<RunGroup>[] = [
-    { key: "name", title: T.groupCols.name, render: (_, r) => (
-      <NameLink onClick={() => setDetailId(r.id)}>{r.name}</NameLink>
-    ) },
-    { key: "cnt", title: T.groupCols.members, width: 100, align: "right", render: (_, r) => String(r.members?.length ?? 0) },
-    { key: "desc", title: T.groupCols.description, dataIndex: "description", ellipsis: true, render: (v) => (v ? String(v) : msg.common.empty) },
-    { key: "upd", title: T.groupCols.updatedAt, width: TIME_WIDTH, render: (_, r) => <Time value={r.updatedAt} /> },
-    {
-      key: "ops",
-      title: T.groupCols.actions,
-      width: 140,
-      render: (_, r) => (
-        <RowActions
-          actions={[
-            canExec
-              ? {
-                  key: "exec",
-                  label: T.execute,
-                  onClick: () => {
-                    doExecGroup.reset();
-                    execForm.resetFields();
-                    setExecTarget(r);
-                  },
-                }
-              : false,
-          ]}
-        />
-      ),
-    },
-  ];
-
-  const submitGroup = () => {
-    if (!canWrite || doCreateGroup.isPending) return;
-    if (!rgName.trim()) {
-      setRgTried(true);
-      return;
-    }
-    if (rgMembers.length === 0 || rgMembers.some((m) => !m.templateId)) {
-      void message.error(T.groupNeedMember);
-      return;
-    }
-    if (!canWrite || preview.loading || preview.invalid || rgMembers.some(m => !m.templateVersion || !m.revision)) {
-      void message.error(preview.loading ? V.loading : V.readFailed);
-      return;
-    }
-    const problem = preview.columns.find(col => col.error);
-    if (problem) {
-      void message.error(problem.label + " · " + problem.error);
-      return;
-    }
-    doCreateGroup.mutate();
-  };
-
   return (
-    <Panel
-      padding="none"
-      tabs={{ active: tab, items: [
-          { key: "basic", label: T.tabs.basic, to: envHref(env, "apps/templates"), count: denied ? undefined : templates.data?.tabTotal },
-          { key: "run-groups", label: T.tabs.runGroups, to: envHref(env, "apps/templates/run-groups"), count: denied ? undefined : groups.data?.tabTotal },
-        ] }}
-    >
-      {tab === "basic" ? (
-        <>
-          <TemplateBatchTable
-            toolbar={{
-              search: { ...search, placeholder: T.search },
-              filtered: list.filtered,
-              onReset: list.reset,
-              updatedAt: templates.query.dataUpdatedAt,
-              onRefresh: () => void templates.query.refetch(),
-              refreshing: templates.query.isFetching,
-              actions: canWrite ? (
-                <Flex gap={8} wrap align="center">
-                  <FileButton icon={<Upload size={15} />} loading={doImport.isPending} accept=".json,application/json"
-                    onPick={f => void handleImportFile(f)}>{T.import}</FileButton>
-                  <Button type="primary" icon={<Plus size={15} />} onClick={() => navigate(envHref(env, "apps/templates/new"))}>
-                    {T.add}
-                  </Button>
-                </Flex>
-              ) : undefined,
-            }}
-            id="apps.templates"
-            variant="bare"
-            notice={(canWrite && !!doImport.error) || rangeHint ? <>
-              {canWrite && !!doImport.error && <Notice type="error" action={<Button size="small"
-                onClick={() => doImport.reset()}>{msg.common.close}</Button>}>{parameterError(doImport.error)}</Notice>}
-              {rangeHint}
-            </> : undefined}
-            key={JSON.stringify([list.q, list.page, list.pageSize, canExport, templates.query.dataUpdatedAt])}
-            {...pagination}
-            env={env}
-            allowed={canExport}
-            columns={tplCols}
-            data={templates.data?.items}
-            rowKey={(r) => r.id}
-            query={templates.query}
-            noMatch={list.filtered && { title: T.noMatch, onClear: list.reset }}
-            empty={{ title: T.empty, description: T.emptyDesc }}
-          />
-        </>
-      ) : (
-        <>
-          <DataTable<RunGroup>
-            id="apps.runGroups"
-            toolbar={{
-              search: { ...search, placeholder: T.searchGroup },
-              filtered: list.filtered,
-              onReset: list.reset,
-              updatedAt: groups.query.dataUpdatedAt,
-              onRefresh: () => void groups.query.refetch(),
-              refreshing: groups.query.isFetching,
-              actions: canWrite ? (
-                <Button
-                  type="primary"
-                  icon={<Plus size={15} />}
-                  onClick={() => {
-                    setRgName("");
-                    setRgTried(false);
-                    setRgDesc("");
-                    doCreateGroup.reset();
-                    setRgMembers([newMember("m1")]);
-                    setRgOpen(true);
-                  }}
-                >
-                  {T.addGroup}
-                </Button>
-              ) : undefined,
-            }}
-            notice={rangeHint} variant="bare"
-            key={JSON.stringify([list.q, list.page, list.pageSize])}
-            {...pagination}
-            columns={groupCols}
-            data={groups.data?.items}
-            rowKey={(r) => r.id}
-            query={groups.query}
-            noMatch={list.filtered && { title: P.noGroups, onClear: list.reset }}
-            empty={{ title: T.groupEmpty, description: T.groupEmptyDesc }}
-          />
-        </>
-      )}
-      {tab === "basic" && canExport && exportTarget && templates.data?.items.includes(exportTarget) && (
+    <>
+      <TemplateBatchTable
+        toolbar={{
+          search: { ...search, placeholder: T.search },
+          filtered: list.filtered,
+          onReset: list.reset,
+          updatedAt: templates.query.dataUpdatedAt,
+          onRefresh: () => void templates.query.refetch(),
+          refreshing: templates.query.isFetching,
+          actions: canWrite ? (
+            <Flex gap={8} wrap align="center">
+              <FileButton icon={<Upload size={15} />} loading={doImport.isPending} accept=".json,application/json"
+                onPick={f => void handleImportFile(f)}>{T.import}</FileButton>
+              <Button type="primary" icon={<Plus size={15} />} onClick={() => navigate(envHref(env, "apps/templates/new"))}>
+                {T.add}
+              </Button>
+            </Flex>
+          ) : undefined,
+        }}
+        id="apps.templates"
+        notice={(canWrite && !!doImport.error) || rangeHint ? <>
+          {canWrite && !!doImport.error && <Notice type="error" action={<Button size="small"
+            onClick={() => doImport.reset()}>{msg.common.close}</Button>}>{parameterError(doImport.error)}</Notice>}
+          {rangeHint}
+        </> : undefined}
+        key={JSON.stringify([list.q, list.page, list.pageSize, canExport, templates.query.dataUpdatedAt])}
+        {...pagination}
+        env={env}
+        allowed={canExport}
+        columns={tplCols}
+        data={templates.data?.items}
+        rowKey={(r) => r.id}
+        query={templates.query}
+        noMatch={list.filtered && { title: T.noMatch, onClear: list.reset }}
+        empty={{ title: T.empty, description: T.emptyDesc }}
+      />
+      {canExport && exportTarget && templates.data?.items.includes(exportTarget) && (
         <TemplateExportDialog key={exportTarget.id} env={env} template={exportTarget} onClose={() => setExportTarget(undefined)} />
       )}
       <FormModal
@@ -466,111 +276,6 @@ function EnvironmentTemplates({ env, tab }: { env: string; tab: "basic" | "run-g
           </Form.Item>
         </Form>
       </FormModal>
-      <FormDrawer open={!!detail} title={detail?.name || L.title} readOnly size={720}
-        onClose={() => setDetailId(undefined)} onSubmit={() => setDetailId(undefined)}>
-        {detail && <StoredGroup key={detail.id} env={env} members={detail.members ?? []} />}
-      </FormDrawer>
-      <FormDrawer
-        open={rgOpen && canWrite}
-        error={doCreateGroup.error ? errorText(doCreateGroup.error) : undefined}
-        title={T.groupTitle}
-        size={720}
-        submitting={doCreateGroup.isPending}
-        onClose={() => setRgOpen(false)}
-        onSubmit={() => void submitGroup()}
-      >
-        <Flex vertical gap={16}>
-          <Notice>{V.groupRule}</Notice>
-          <Field label={T.groupName} required error={rgTried && !rgName.trim() ? msg.common.fieldRequired(T.groupName) : undefined}>
-            <Input value={rgName} status={rgTried && !rgName.trim() ? "error" : undefined} onChange={(e) => setRgName(e.target.value)} />
-          </Field>
-          <Field label={T.groupDesc}>
-            <Input.TextArea rows={2} value={rgDesc} onChange={(e) => setRgDesc(e.target.value)} />
-          </Field>
-          <Flex gap={8} wrap align="center" justify="space-between">
-            <Typography.Text strong>{T.groupMembers}</Typography.Text>
-            <Button
-              size="small"
-              icon={<Plus size={14} />}
-              onClick={() =>
-                setRgMembers((prev) => [...prev, newMember(nextMemberKey(prev))])
-              }
-            >
-              {T.groupAddMember}
-            </Button>
-          </Flex>
-          {rgMembers.map((mem, idx) => (
-            <div key={idx} ref={el => { memberRows.current[idx] = el; }} className={s.box}>
-              <Flex gap={8} wrap align="center" justify="space-between">
-                <Input
-                  className={s.selectShort}
-                  value={mem.key}
-                  placeholder={T.groupMemberKey}
-                  onChange={(e) => setRgMembers((prev) => renameMember(prev, idx, e.target.value.trim()))}
-                />
-                {rgOpen && canWrite && <MemberTemplate env={env} member={mem} key={mem.templateId}
-                  onChange={value => setRgMembers(prev => prev.map((m, i) =>
-                    i === idx && m.templateId === mem.templateId
-                      ? { ...value, key: m.key, dependsOn: m.dependsOn } : m))} />}
-                <Button
-                  size="small"
-                  type="text"
-                  danger
-                  icon={<Trash2 size={14} />}
-                  aria-label={msg.common.remove}
-                  onClick={() => setRgMembers((prev) => removeMember(prev, idx))}
-                />
-              </Flex>
-              {isApiError(doCreateGroup.error) && doCreateGroup.error.fieldErrors.filter(f => f.field.startsWith("members[" + idx + "]"))
-                .map(f => <Notice type="error" key={f.field}>{f.message}</Notice>)}
-              <Select
-                mode="multiple"
-                placeholder={T.groupMemberDepends}
-                value={mem.dependsOn ?? []}
-                onChange={(deps) => setRgMembers((prev) => prev.map((x, i) => (i === idx ? { ...x, dependsOn: deps } : x)))}
-                options={rgMembers.slice(0, idx).filter(m => !!m.key).map((x) => ({ value: x.key, label: x.key }))}
-              />
-            </div>
-          ))}
-          {preview.changed && <Notice type="error">{M.changed}</Notice>}
-          {preview.loading ? <Notice>{V.loading}</Notice> : !!preview.columns.length && <GroupDiagram columns={preview.columns} onSelect={idx => {
-            const row = memberRows.current[idx];
-            row?.scrollIntoView({ block: "nearest" });
-            row?.querySelector("input")?.focus({ preventScroll: true });
-          }} />}
-        </Flex>
-      </FormDrawer>
-      <FormModal
-        open={canExec && execTarget !== null}
-        readOnly={groupLocked}
-        error={doExecGroup.error ? errorText(doExecGroup.error) : undefined}
-        title={execTarget ? T.execGroupTitle(execTarget.name) : ""}
-        submitText={T.execute}
-        submitting={doExecGroup.isPending}
-        onClose={() => setExecTarget(null)}
-        onSubmit={() => execForm.submit()}
-      >
-        {execTarget && <>
-          <Notice>{V.groupRule}</Notice>
-          {stored.loading ? <Notice>{V.loading}</Notice> : <>
-            {groupLocked && <Notice type="warning">{W.group}</Notice>}
-            <GroupDiagram columns={stored.columns} />
-          </>}
-        </>}
-        <Form form={execForm} layout="vertical" disabled={groupLocked || doExecGroup.isPending} onFinish={async v => {
-          if (!canExec || groupLocked || doExecGroup.isPending || !execTarget) return;
-          if (prod.isProd && !await confirm({ title: T.execGroupTitle(execTarget.name),
-            content: V.groupRule, okText: T.execute, ...prod.confirmProps })) return;
-          doExecGroup.mutate({ ...v, confirmEnvironment: prod.confirmEnvironment });
-        }}>
-          <Form.Item name="name" label={T.execStackName}>
-            <Input />
-          </Form.Item>
-          <Form.Item name="serviceName" label={T.execServiceName}>
-            <Input />
-          </Form.Item>
-        </Form>
-      </FormModal>
-    </Panel>
+    </>
   );
 }

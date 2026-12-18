@@ -58,7 +58,7 @@ export function recentDeployments(env: string, data: { items: Stack[] }) {
         key: id,
         at: run.startedAt,
         title: present(stack.name) ? stack.name : id,
-        kind: stack.runGroupId ? msg.apps.stacks.tabs.runGroups : msg.apps.stacks.tabs.app,
+        kind: msg.apps.stacks.kinds[stack.runGroupId ? "run-group" : "app"],
         service: present(stack.serviceName) ? stack.serviceName : msg.common.empty,
         label: info.label,
         tone: info.tone,

@@ -28,7 +28,7 @@ function mount(config:Draft["config"]=prior, fetcher:()=>Promise<Response>=async
   const current={env:"main",app:"a",session,valid:()=>true};
   function Page({access,disabled}:{access?:Access;disabled:boolean}){
     const [draft,setDraft]=useState(source);
-    return <CheckRow row={draft} rows={[draft]} access={access} locked={disabled}
+    return <CheckRow index={0} row={draft} rows={[draft]} access={access} locked={disabled}
       remove={()=>undefined} change={value=>{row=value;setDraft(value)}}/>;
   }
   const page=(access?:Access,disabled=false)=><ConfigProvider theme={{token:{motion:false}}} button={{autoInsertSpace:false}}>

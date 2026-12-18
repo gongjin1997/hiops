@@ -12,7 +12,7 @@ import { isApiError } from "@/lib/request/errors";
 import { appsKeys, deleteComponent, exportComponent, importComponent, useComponents } from "../api";
 import { ComponentDetails, ComponentEditor } from "../sections/ComponentEditor";
 import { ComponentPicker } from "../sections/ComponentPicker";
-import { DataTable, FileField, FormModal, Mono, Person, RowActions, Time, TIME_WIDTH, useConfirm, type Column } from "@/foundation";
+import { DataTable, FileField, FormModal, Mono, NameLink, Person, RowActions, Time, TIME_WIDTH, useConfirm, type Column } from "@/foundation";
 
 const C = msg.apps.components;
 const T = msg.common;
@@ -54,19 +54,18 @@ function Components({ env }: { env: string }) {
   if (editor && canWrite) return <ComponentEditor env={env} {...editor} close={() => setEditor(undefined)} />;
 
   const cols: Column<ComponentRecord>[] = [
-    { key: "name", title: C.name, render: (_, r) => <span title={r.name}>{r.name}</span> },
+    { key: "name", title: C.name, render: (_, r) => <NameLink onClick={() => setView(r.id)}>{r.name}</NameLink> },
     { key: "code", title: C.code, width: 144, render: (_, r) => <Mono>{r.code || T.empty}</Mono> },
-    { key: "revision", title: msg.apps.editor.version, width: 96, render: (_, r) => C.revision(r.revision) },
+    { key: "revision", title: msg.apps.editor.version, width: 96, defaultHidden: true, render: (_, r) => C.revision(r.revision) },
     { key: "steps", title: C.cols.steps, width: 80, align: "right", render: (_, r) => r.stepCount },
     { key: "category", title: C.category, width: 108, render: (_, r) => r.category || T.empty },
     { key: "state", title: C.state, width: 104, render: (_, r) =>
       <span title={r.disabledReason}><Tag>{r.disabled ? T.disabled : T.enabled}</Tag></span> },
-    { key: "by", title: C.updatedBy, width: 128, render: (_, r) => <Person name={r.updatedBy} /> },
+    { key: "by", title: C.updatedBy, width: 128, defaultHidden: true, render: (_, r) => <Person name={r.updatedBy} /> },
     { key: "updated", title: C.cols.updatedAt, width: TIME_WIDTH, render: (_, r) => <Time value={r.updatedAt} /> },
-    { key: "ops", title: C.cols.actions, width: canWrite ? 184 : 120, render: (_, row) => {
+    { key: "ops", title: C.cols.actions, width: canWrite ? 160 : 96, render: (_, row) => {
       const writable = canWrite && !row.readOnly;
       return <RowActions actions={[
-        { key: "view", label: C.view, onClick: () => setView(row.id) },
         writable && { key: "edit", label: T.edit, onClick: () => setEditor({ id: row.id }) },
         writable && { key: "copy", label: T.copy, onClick: () => setEditor({ id: row.id, copy: true }) },
         { key: "export", label: T.export, onClick: () => download.mutate(row) },

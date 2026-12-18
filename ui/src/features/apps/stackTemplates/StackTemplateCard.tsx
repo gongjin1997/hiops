@@ -1,6 +1,5 @@
 import { useState } from "react";
 import { Button } from "antd";
-import { Layers } from "lucide-react";
 import { formatTime } from "@/lib/format";
 import type { DeployTemplate } from "../api";
 import { VersionSelect } from "../versions/VersionControls";
@@ -32,7 +31,6 @@ export function StackTemplateCard({ env, id, version, template, versions, manual
 
   return <>
     <div className={s.picked}>
-      <span className={s.tile}><Layers size={19} aria-hidden /></span>
       <div className={s.text}>
         <div className={s.name} title={template?.name}>{template?.name ?? placeholder}</div>
         {template && <div className={s.meta}>

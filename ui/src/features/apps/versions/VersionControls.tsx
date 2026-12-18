@@ -12,13 +12,14 @@ import { CopyText, DataTable, FormModal, Hint, Mono, Notice, Person, TIME_WIDTH,
 
 type Versions = ReturnType<typeof useVersions>;
 const T = msg.apps.templates;
-export function VersionSelect({ list, version, onChange, label, disabled, frozen }: {
-  list: Versions; version?: string; onChange: (version: string) => void; label?: string; disabled?: boolean; frozen?: boolean;
+/** 模板版本下拉。放在卡片头、页签栏里时按内容定宽（block 不写）；放在表单字段里写 block，和别的输入框一样撑满所在的列。 */
+export function VersionSelect({ list, version, onChange, label, disabled, frozen, block }: {
+  list: Versions; version?: string; onChange: (version: string) => void; label?: string; disabled?: boolean; frozen?: boolean; block?: boolean;
 }) {
   const options = (list.data?.items ?? []).map(item => ({
     value: item.version, label: item.version + (item.current ? " · " + L.current : ""),
   }));
-  return <Select aria-label={label ?? L.select} className={s.select} loading={list.isFetching}
+  return <Select aria-label={label ?? L.select} className={block ? s.number : s.select} loading={list.isFetching}
     placeholder={frozen ? version + " · " + L.pinned : list.isFetching ? L.loading : L.select} notFoundContent={L.empty} disabled={disabled || list.isError}
     value={!frozen && options.some(o => o.value === version) ? version : undefined} onChange={onChange}
     showSearch={{ optionFilterProp: "label" }} options={options} />;

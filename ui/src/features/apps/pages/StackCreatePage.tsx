@@ -366,21 +366,17 @@ function StackForm({ env, app, scope, permissions }: { env: string; app: string;
         </Field></Col>
       </Row>
 
-      <Field label={M.title} required>
+      <Field label={M.title} required help={templateId ? (manual && !version ? L.choose : L.stackRule) : undefined}>
         <StackTemplateCard env={env} id={templateId} version={version} versions={list} manual={manual}
           template={verified ? template : undefined} loading={list.isLoading || templateDetail.isLoading}
           busy={checking || submitMutation.isPending} change={changeTemplate} />
       </Field>
 
-      {templateId && <Flex vertical gap={4}>
-        <Hint>{L.stackRule}</Hint>
-        {manual && !version && <Notice>{L.choose}</Notice>}
-        {list.error ? <ErrorState error={list.error} onRetry={() => void list.refetch()} /> :
-          !list.isFetching && !list.data?.items.length ? <Notice>{L.empty}</Notice> : null}
-        {!scopeOK && <Notice type="error">{M.unavailable}</Notice>}
-        {template && !verified && <Notice type="warning">{L.changed}</Notice>}
-        {hasCommon(template?.steps) && <Notice type="warning">{L.common}</Notice>}
-      </Flex>}
+      {templateId && (list.error ? <ErrorState error={list.error} onRetry={() => void list.refetch()} /> :
+        !list.isFetching && !list.data?.items.length ? <Notice>{L.empty}</Notice> : null)}
+      {templateId && !scopeOK && <Notice type="error">{M.unavailable}</Notice>}
+      {templateId && template && !verified && <Notice type="warning">{L.changed}</Notice>}
+      {templateId && hasCommon(template?.steps) && <Notice type="warning">{L.common}</Notice>}
       {verified && !!ordinary?.parameters.length && <SourceFields env={env} app={envObj?.appId} state={sources}
         clearError={() => submitMutation.reset()}
         labelError={errors.some(f => f.field.startsWith("configLabelIds")) ||
@@ -389,9 +385,9 @@ function StackForm({ env, app, scope, permissions }: { env: string; app: string;
         onClick={() => { submitMutation.reset(); sources.refresh(); setDropped(false); setStale(false); setAccepted(undefined); void list.refetch(); if (version !== undefined) void templateDetail.refetch(); }}
         loading={templateDetail.isFetching}>{P.refresh}</Button>}>{C.paramsTitle}</SectionTitle>
       {dropped && <Notice type="warning">{P.badType}</Notice>}
-      {!templateId ? <Notice>{C.selectTemplateFirst}</Notice> : templateDetail.isLoading || list.isLoading ? <Skeleton active /> :
+      {!templateId ? <Hint>{C.selectTemplateFirst}</Hint> : templateDetail.isLoading || list.isLoading ? <Skeleton active /> :
         templateDetail.isError ? <ErrorState error={templateDetail.error} onRetry={() => void templateDetail.refetch()} /> :
-        !template ? null : !rows.length ? <Notice>{C.paramsEmpty}</Notice> : (
+        !template ? null : !rows.length ? <Hint>{C.paramsEmpty}</Hint> : (
           <div ref={fields}>
             <Flex gap={8} wrap align="center" justify="space-between">
               <Checkbox checked={onlyMissing} onChange={e => setOnlyMissing(e.target.checked)}>

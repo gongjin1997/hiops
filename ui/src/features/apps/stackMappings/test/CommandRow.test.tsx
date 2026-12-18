@@ -2,6 +2,7 @@ import { expect, it } from "vitest";
 import { act, screen, waitFor } from "@testing-library/react";
 import { msg } from "@/i18n";
 import L from "../messages.json";
+import V from "../../versions/messages.json";
 import { change, choose, click, command, E, mount, next, ops, path, rights, save, script } from "../testkit/fixture";
 
 const open=()=>click(L.open);
@@ -63,4 +64,15 @@ it("返回其他版本不会接受或自动重发",async()=>{
   const {writes}=await mount({put:async()=>Response.json({...ops,templateVersion:"v1"})});
   await screen.findByText(L.open);change(E.commandName,"kept");await save();
   await screen.findByText(L.savedError);await screen.findByDisplayValue("kept");expect(writes).toHaveLength(1);
+});
+it("堆栈运维页签的页脚只有一个主按钮“保存运维配置”，放弃修改也在页脚",async()=>{
+  await mount();await screen.findByText(L.open);
+  // 一个视图一个主按钮（DESIGN.md 5.18、D52）：这个页签里不再出现“保存模板”
+  expect(screen.queryByRole("button",{name:msg.apps.editor.save})).toBeNull();
+  const solid=()=>[...document.querySelectorAll("button.ant-btn-variant-solid")].map(b=>b.textContent);
+  expect(solid()).toEqual([E.saveOps]);
+  expect(screen.queryByRole("button",{name:V.discard})).toBeNull();
+  change(E.commandName,"second");
+  expect(await screen.findByRole("button",{name:V.discard})).toBeTruthy();
+  expect(solid()).toEqual([E.saveOps]);
 });

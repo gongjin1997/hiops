@@ -61,6 +61,8 @@ function cell(id: string, title = "可见范围") {
 
 beforeEach(() => {
   calls.length = 0;
+  // 这一列默认收起（1280 宽放不下全部列），测的是用户在列设置里打开它之后的内容
+  localStorage.setItem("hiops.pref.table.apps.templates", JSON.stringify({ columns: { visibilityScope: true, updatedByName: true } }));
   const style = window.getComputedStyle.bind(window);
   vi.spyOn(window, "getComputedStyle").mockImplementation((el) => style(el));
 });
@@ -170,5 +172,5 @@ it("200 行各自取值，仅请求模板和运行组原列表各一次", async 
   expect(screen.getAllByText("本环境")).toHaveLength(100);
   expect(cell("198").textContent).toBe("未知");
   expect(cell("199").textContent).toBe("本环境");
-  expect(calls.sort()).toEqual(["/api/v1/environments/a/deploy/run-groups?page=1&pageSize=20", list("a")]);
+  expect(calls.sort()).toEqual([list("a")]);
 });

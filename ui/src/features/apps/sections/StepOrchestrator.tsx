@@ -221,7 +221,7 @@ export function StepOrchestrator({ env, steps, params = [], addHostParam, config
               <Input aria-label={O.search} placeholder={O.search} allowClear value={search} onChange={e => setSearch(e.target.value)} />
               <div className={lib.items}>{items}</div>
             </div>}>
-            <Button type="primary" icon={<Plus size={15} />}>
+            <Button icon={<Plus size={15} />}>
               {S.library}
             </Button>
           </Dropdown>

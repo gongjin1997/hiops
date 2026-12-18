@@ -1,4 +1,4 @@
-// 部署堆栈列表（docs/design/页面设计.md 7.5，P1）：区分应用堆栈与运行组堆栈，支持终止、重试失败步骤与再次部署。
+// 部署堆栈列表（docs/design/页面设计.md 7.5，P1）：应用堆栈与运行组堆栈在一张表里，按“类型”筛选（D51）；支持终止、重试失败步骤与再次部署。
 import { useMemo } from "react";
 import { useNavigate } from "react-router";
 import { Button } from "antd";
@@ -10,7 +10,7 @@ import { useListState } from "@/lib/list";
 import { useAction } from "@/lib/query/action";
 import { enc } from "@/lib/request/client";
 import { appsKeys, executeStackAction, useRunGroups, useStacks, type DeployStack } from "../api";
-import { Bindings } from "../versions/Bindings";
+import { BindingSummary } from "../versions/Bindings";
 import { deployHref } from "../versions/requests";
 import L from "../versions/messages.json";
 import { runStatusTone } from "../util";
@@ -19,7 +19,7 @@ import { DataTable, NameLink, Person, RowActions, StatusDot, Time, TIME_WIDTH, u
 const S = msg.apps.stacks;
 const ST = msg.apps.status;
 
-export function StacksPage({ tab = "app" }: { tab?: "app" | "run-groups" }) {
+export function StacksPage() {
   const env = useRequiredEnvId();
   const { env: envObj } = useCurrentEnvironment();
   const prod = productionConfirmMeta(envObj, env);
@@ -27,11 +27,12 @@ export function StacksPage({ tab = "app" }: { tab?: "app" | "run-groups" }) {
   const perms = usePermissions(env);
   const confirm = useConfirm();
   const canExec = perms.has("deploy.stack:execute");
-  const list = useListState({ filterKeys: ["status"] });
+  const list = useListState({ filterKeys: ["kind", "status"] });
 
   const stacks = useStacks(env);
   const canRead = !perms.error && perms.has("deploy.template:read");
-  const runGroups = useRunGroups(env, canRead && tab === "run-groups");
+  const allStacks = useMemo(() => stacks.data ?? [], [stacks.data]);
+  const runGroups = useRunGroups(env, canRead && allStacks.some((x) => !!x.runGroupId));
   const rgNameMap = useMemo(() => new Map((runGroups.data ?? []).map((g) => [g.id, g.name])), [runGroups.data]);
 
   const act = useAction(
@@ -42,19 +43,16 @@ export function StacksPage({ tab = "app" }: { tab?: "app" | "run-groups" }) {
     },
   );
 
-  const allStacks = useMemo(() => stacks.data ?? [], [stacks.data]);
-  const appStacks = useMemo(() => allStacks.filter((x) => !x.runGroupId), [allStacks]);
-  const rgStacks = useMemo(() => allStacks.filter((x) => !!x.runGroupId), [allStacks]);
-
   const rows = useMemo(() => {
-    const src = tab === "run-groups" ? rgStacks : appStacks;
     const kw = list.q.trim().toLowerCase();
-    return src.filter((r) => {
+    const kind = list.filters.kind;
+    return allStacks.filter((r) => {
+      if (kind && (kind === "run-group") !== !!r.runGroupId) return false;
       if (list.filters.status && r.status !== list.filters.status) return false;
       if (!kw) return true;
       return r.name.toLowerCase().includes(kw) || (r.serviceName ?? "").toLowerCase().includes(kw);
     });
-  }, [tab, appStacks, rgStacks, list.q, list.filters.status]);
+  }, [allStacks, list.q, list.filters.kind, list.filters.status]);
 
   const cols: Column<DeployStack>[] = [
     {
@@ -64,13 +62,10 @@ export function StacksPage({ tab = "app" }: { tab?: "app" | "run-groups" }) {
     },
     {
       key: "tpl",
-      title: tab === "app" ? L.version : S.cols.template,
-      render: (_, r) => <>
-        {r.runGroupId && <strong>{rgNameMap.get(r.runGroupId) || L.group}</strong>}
-        <Bindings env={env} stack={r} />
-      </>,
+      title: S.cols.template,
+      render: (_, r) => <BindingSummary env={env} stack={r} groupName={r.runGroupId ? rgNameMap.get(r.runGroupId) : undefined} />,
     },
-    { key: "svc", title: S.cols.service, width: 140, render: (_, r) => r.serviceName || msg.common.empty },
+    { key: "svc", title: S.cols.service, width: 140, defaultHidden: true, render: (_, r) => r.serviceName || msg.common.empty },
     {
       key: "status",
       title: S.cols.status,
@@ -86,7 +81,6 @@ export function StacksPage({ tab = "app" }: { tab?: "app" | "run-groups" }) {
       render: (_, r) => (
         <RowActions
           actions={[
-            { key: "detail", label: S.detail, onClick: () => navigate(envHref(env, `apps/stacks/${enc(r.id)}`)) },
             canExec && canRead && r.templateId && r.templateVersion
               ? { key: "again", label: S.deployAgain, onClick: () => navigate(deployHref(env, r.templateId ?? "", r.templateVersion ?? "")) }
               : false,
@@ -143,8 +137,16 @@ export function StacksPage({ tab = "app" }: { tab?: "app" | "run-groups" }) {
       query={stacks}
       empty={list.filtered ? { title: S.noMatch } : { title: S.empty, description: S.emptyDesc }}
       toolbar={{
-        search: { value: list.q, onChange: list.setQ, placeholder: S.search },
+        // 类型代替原来的两个页签，要常驻工具栏：搜索框收窄到 220，1280 宽下两个筛选都不进“更多筛选”
+        search: { value: list.q, onChange: list.setQ, placeholder: S.search, width: 220 },
         filters: [
+          {
+            key: "kind",
+            label: S.kind,
+            value: list.filters.kind,
+            onChange: (v) => list.setFilter("kind", v),
+            options: Object.entries(S.kinds).map(([value, label]) => ({ value, label })),
+          },
           {
             key: "status",
             label: S.cols.status,
@@ -164,10 +166,6 @@ export function StacksPage({ tab = "app" }: { tab?: "app" | "run-groups" }) {
           </Button>
         ) : undefined,
       }}
-      panel={{ tabs: { active: tab, items: [
-          { key: "app", label: S.tabs.app, to: envHref(env, "apps/stacks"), count: appStacks.length },
-          { key: "run-groups", label: S.tabs.runGroups, to: envHref(env, "apps/stacks/run-groups"), count: rgStacks.length },
-        ] } }}
     />
   );
 }

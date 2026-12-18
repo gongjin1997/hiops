@@ -101,7 +101,7 @@ export function ParameterFields({ env, params, onChange, readOnly, error }: Para
   return (
     <Flex vertical gap={16}>
       {!readOnly && <Flex gap={8} wrap align="center">
-        <Button type="primary" icon={<Plus size={15} />} onClick={() => onChange([...params, { key: "", type: "string" }])}>{E.add}</Button>
+        <Button icon={<Plus size={15} />} onClick={() => onChange([...params, { key: "", type: "string" }])}>{E.add}</Button>
         <Button onClick={() => setBulk(true)}>{E.bulkPaste}</Button>
       </Flex>}
       {!params.length ? <EmptyState title={E.empty} description={E.emptyDesc} /> :

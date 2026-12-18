@@ -70,6 +70,7 @@ export const NAV: NavGroup[] = [
     key: "apps", backendKey: "deploy", label: N.apps, icon: Layers, scope: "env",
     children: [
       leaf("apps.templates", "deploy.templates", "apps/templates", ["deploy.template:read"]),
+      leaf("apps.runGroups", "deploy.rungroups", "apps/run-groups", ["deploy.template:read"]),
       leaf("apps.components", "deploy.components", "apps/components", ["deploy.template:read"]),
       leaf("apps.stacks", "deploy.stacks", "apps/stacks", ["deploy.stack:read"]),
     ],

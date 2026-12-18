@@ -17,7 +17,7 @@ function Child({ row, index, preview }: { row: PreviewRow; index: number; previe
   const { step, name, type, issues, warning } = row;
   const S = msg.apps.editor.steps;
   return (
-    <div className={s.box}>
+    <div className={s.childRow}>
       <Flex align="flex-start" gap={12}>
         <span className={s.stepIdx}>{index + 1}</span>
         <Flex vertical gap={4} className={s.stepText}>

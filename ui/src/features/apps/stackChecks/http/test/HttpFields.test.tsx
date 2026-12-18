@@ -15,7 +15,7 @@ function mount(extra:Record<string,unknown>={},locked=false) {
   const network=vi.fn();vi.stubGlobal("fetch",network);
   function Page({disabled}:{disabled:boolean}){
     const [current,setCurrent]=useState(row);
-    return <CheckRow row={current} rows={[current]} locked={disabled} remove={()=>undefined} change={next=>{row=next;setCurrent(next)}}/>;
+    return <CheckRow index={0} row={current} rows={[current]} locked={disabled} remove={()=>undefined} change={next=>{row=next;setCurrent(next)}}/>;
   }
   const page=(disabled:boolean)=><ConfigProvider theme={{token:{motion:false}}} button={{autoInsertSpace:false}}>
     <App><ConfirmProvider><Page disabled={disabled}/></ConfirmProvider></App>

@@ -50,8 +50,7 @@ import { ImportVersion } from "../versions/importVersion/ImportVersion";
 import { downloadVersion, VersionDialog, VersionSelect, VersionTable, type VersionFields } from "../versions/VersionControls";
 import L from "../versions/messages.json";
 import Steps from "../stepMessages.json";
-import s from "../apps.module.css";
-import { AsideSection, CopyText, DescriptionList, EmptyState, ErrorState, Field, FormColumns, FormLock, FormModal, Notice, NumberedSteps, PageLoading, Panel, SectionTitle, useConfirm, useUnsavedGuard } from "@/foundation";
+import { AsideSection, CopyText, DescriptionList, ErrorState, Field, FormColumns, FormLock, FormModal, Hint, Notice, NumberedSteps, PageLoading, Panel, SectionTitle, useConfirm, useUnsavedGuard } from "@/foundation";
 import { usePageCrumbs } from "@/lib/page/meta";
 
 const T = msg.apps.templates;
@@ -352,6 +351,9 @@ function TemplateEditor({ env, id, app }: { env: string; id?: string; app?: stri
   };
   const conflict = query.stale || [save.error, branchError].some(e => isApiError(e) && e.status === 409);
   const fieldError = (key: string) => isApiError(save.error) ? save.error.fieldErrors.find(f => f.field === key)?.message : undefined;
+  // 堆栈运维是单独保存的配置：在这个页签里页脚的主操作换成“保存运维配置”，一个视图只有一个主按钮（DESIGN.md 5.1，D45）
+  const opsFooter = tab === "ops" && !converted && !isNew && !readOnly && !query.common && !query.frozen && canReadOps &&
+    !stackOpsQuery.error && !(stackOpsQuery.data && !verifiedOps) && opsLoaded;
   return (
     <Panel
       status={dirty ? msg.common.unsavedChanges : undefined}
@@ -373,7 +375,14 @@ function TemplateEditor({ env, id, app }: { env: string; id?: string; app?: stri
       footer={
         <>
           <Button onClick={() => navigate(envHref(env, "apps/templates"))}>{E.back}</Button>
-          {!readOnly && (
+          {opsFooter ? <>
+            {opsDirty && <Button disabled={busy} onClick={() => void confirm({ title: L.discard, content: msg.common.leaveBody,
+              okText: L.discard, warning: true }).then(ok => { if (ok) setOpsLoaded(false); })}>{L.discard}</Button>}
+            <Button type="primary" disabled={!validChecks || commands.blocked || opsLocked || (busy && !commands.pending)} loading={commands.pending}
+              onClick={() => !busy && validChecks && (!opsChecks.some(row=>row[scriptSession]) || access?.valid()) && void commands.save()}>
+              {E.ops.saveOps}
+            </Button>
+          </> : !readOnly && (
             <Button type="primary" aria-label={converted ? G.copy : E.save} disabled={stepReadOnly || hasCommon || configState.unavailable || configState.busy || !!apiState.warning} loading={save.isPending} onClick={() => void handleSave()}>
               {converted ? G.copy : E.save}
             </Button>
@@ -515,70 +524,36 @@ function TemplateEditor({ env, id, app }: { env: string; id?: string; app?: stri
             stackOpsQuery.error ? <ErrorState error={stackOpsQuery.error} onRetry={() => void stackOpsQuery.refetch()} /> :
             stackOpsQuery.data && !verifiedOps ? <Notice type="error">{O.stale}</Notice> :
             !opsLoaded ? <Skeleton active /> :
-            <FormLock locked={busy}><Flex vertical gap={20}>
+            <FormLock locked={busy}><Flex vertical gap={24}>
               <Notice>{L.ops}</Notice>
-              <SectionTitle
-                extra={
-                  !opsLocked ? (
-                    <Button
-                      size="small"
-                      icon={<Plus size={14} />}
-                      onClick={() => setOpsCommands((prev) => [...prev, { commandName: "", scriptId: "", timeoutSeconds: 300 }])}
-                    >
-                      {E.ops.addCommand}
-                    </Button>
-                  ) : undefined
-                }
-              >
-                {E.ops.commandsTitle}
-              </SectionTitle>
+              <SectionTitle>{E.ops.commandsTitle}</SectionTitle>
               {!opsLocked && !!opsCommands.length && commands.denied && <Notice action={commands.retry &&
                 <Button size="small" onClick={() => void commands.retry?.()}>{msg.common.retry}</Button>}>
                 {commands.denied}
               </Notice>}
-              {opsCommands.length === 0 ? <EmptyState title={E.ops.emptyCommands} /> :
-                opsCommands.map((cmd,idx) => <div key={cmd.id || idx} className={s.box}>
-                  <CommandRow key={commands.scope} command={cmd} scripts={commands.scripts}
-                    locked={opsLocked} unavailable={commands.denied} current={commands.valid}
-                    change={next => setOpsCommands(prev => prev.map(item => item === cmd ? next : item))}
-                    remove={() => setOpsCommands(prev => prev.filter(item => item !== cmd))} />
-                </div>)}
+              {opsCommands.length === 0 && <Hint>{E.ops.emptyCommands}</Hint>}
+              {opsCommands.map((cmd,idx) => <CommandRow key={(cmd.id || idx) + "|" + commands.scope} index={idx} command={cmd}
+                scripts={commands.scripts} locked={opsLocked} unavailable={commands.denied} current={commands.valid}
+                change={next => setOpsCommands(prev => prev.map(item => item === cmd ? next : item))}
+                remove={() => setOpsCommands(prev => prev.filter(item => item !== cmd))} />)}
+              {!opsLocked && <Button type="dashed" block icon={<Plus size={16} />}
+                onClick={() => setOpsCommands((prev) => [...prev, { commandName: "", scriptId: "", timeoutSeconds: 300 }])}>
+                {E.ops.addCommand}
+              </Button>}
 
-              <SectionTitle
-                extra={
-                  !opsLocked ? (
-                    <Button
-                      size="small"
-                      disabled={opsChecks.length >= 64}
-                      icon={<Plus size={14} />}
-                      onClick={() => setOpsChecks((prev) => [...prev, { name: "", checkType: "http", config: { url: "" }, timeoutSeconds: 10 }])}
-                    >
-                      {E.ops.addCheck}
-                    </Button>
-                  ) : undefined
-                }
-              >
-                {E.ops.checksTitle}
-              </SectionTitle>
+              <SectionTitle>{E.ops.checksTitle}</SectionTitle>
               {opsChecks.length >= 64 && <Notice>{K.limit}</Notice>}
-              {opsChecks.length === 0 ? <EmptyState title={E.ops.emptyChecks} /> :
-                opsChecks.map((check,idx) => <div key={check.id || idx} className={s.box}>
-                  <CheckRow row={check} rows={opsChecks} access={access} locked={opsLocked || busy}
-                    change={next => setOpsChecks(prev => prev.map(item => item === check ? next : item))}
-                    remove={() => setOpsChecks(prev => prev.filter(item => item !== check))} />
-                </div>)}
+              {opsChecks.length === 0 && <Hint>{E.ops.emptyChecks}</Hint>}
+              {opsChecks.map((check,idx) => <CheckRow key={check.id || idx} index={idx} row={check} rows={opsChecks}
+                access={access} locked={opsLocked || busy}
+                change={next => setOpsChecks(prev => prev.map(item => item === check ? next : item))}
+                remove={() => setOpsChecks(prev => prev.filter(item => item !== check))} />)}
+              {!opsLocked && <Button type="dashed" block disabled={opsChecks.length >= 64} icon={<Plus size={16} />}
+                onClick={() => setOpsChecks((prev) => [...prev, { name: "", checkType: "http", config: { url: "" }, timeoutSeconds: 10 }])}>
+                {E.ops.addCheck}
+              </Button>}
 
-              {!readOnly && !query.common && (
-                <Flex gap={8} wrap align="center" justify="flex-end">
-                  {opsDirty && <Button onClick={() => void confirm({ title: L.discard, content: msg.common.leaveBody,
-                    okText: L.discard, warning: true }).then(ok => { if (ok) setOpsLoaded(false); })}>{L.discard}</Button>}
-                  {commands.error && <Notice type="error">{commands.error}</Notice>}
-                  <Button type="primary" disabled={!validChecks || commands.blocked || opsLocked} loading={commands.pending}
-                    onClick={() => !busy && validChecks && (!opsChecks.some(row=>row[scriptSession]) || access?.valid()) && void commands.save()}>
-                    {E.ops.saveOps}
-                  </Button>
-                </Flex>
-              )}
+              {!readOnly && !query.common && commands.error && <Notice type="error">{commands.error}</Notice>}
             </Flex></FormLock>}
             </Flex>
           ))}

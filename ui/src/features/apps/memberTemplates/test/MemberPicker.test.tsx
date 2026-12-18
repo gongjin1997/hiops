@@ -6,12 +6,13 @@ import { createMemoryRouter, RouterProvider } from "react-router";
 import { authKeys } from "@/lib/auth";
 import { envKeys } from "@/lib/env";
 import { Component } from "../../routes";
+import { appsKeys } from "../../api";
 import { memberPayload } from "../draft";
 import { ConfirmProvider } from "@/foundation";
 
 const read = "deploy.template:read";
 const write = "deploy.template:write";
-const root = "/console/env/a/apps/templates/run-groups";
+const root = "/console/env/a/apps/run-groups";
 const row = (n: number, version = n === 1 ? "Build.Tail" : "v2") => ({
   id: "t-" + n,
   name: "应用" + n,
@@ -46,8 +47,10 @@ const reply = (u: URL) => {
   });
 };
 
+let mounted: QueryClient;
 function mount(intercept?: (u: URL) => Response | Promise<Response> | undefined, permissions = [read, write]) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+  mounted = client;
   client.setQueryData(envKeys.list, [{ id: "a", appId: "app-a" }, { id: "b", appId: "app-b" }]);
   client.setQueryData(authKeys.navigation("a"), { environmentId: "a", permissions });
   client.setQueryData(authKeys.navigation("b"), { environmentId: "b", permissions: [read] });
@@ -88,8 +91,10 @@ afterEach(() => {
   expect(methods.every(m => m === "GET")).toBe(true);
 });
 const click = async (name: string) => fireEvent.click(await screen.findByRole("button", { name }));
+// 新成员默认用模板候选的第一项：等候选读完再新建
 async function open() {
-  await screen.findByText("221");
+  await waitFor(() => expect(mounted.getQueryCache().findAll({ queryKey: appsKeys.templates("a") })
+    .some(q => q.state.status === "success")).toBe(true));
   await click("新建运行组");
   await screen.findByText("准备 221 v2");
   await click("更换模板");
@@ -209,11 +214,11 @@ it.each([{ envId: "b" }, { appId: "app-b" }])("拒绝错属候选 %j，原成员
   expect(screen.getByText("准备 221 v2")).toBeTruthy();
 });
 
-it("仅有读权没有候选入口", async () => {
+it("仅有读权没有候选入口，也不读模板候选", async () => {
   mount(undefined, [read]);
-  await screen.findByText("221");
+  await screen.findByText("还没有运行组");
   expect(screen.queryByText("新建运行组")).toBeNull();
-  expect(calls).toHaveLength(2);
+  expect(calls.map(u => u.pathname.split("/").pop())).toEqual(["run-groups"]);
 });
 
 it("提交只传原契约，别名、依赖和指定版不丢失", () => {

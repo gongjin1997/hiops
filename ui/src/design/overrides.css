@@ -78,3 +78,6 @@
    只管 Form.Item 的直接子元素；和单位下拉拼在一起（Space.Compact）的数字框不受影响。 */
 .ant-form-item-control-input-content > .ant-input-number,
 .ant-form-item-control-input-content > .ant-picker { width: 100%; }
+
+/* 10. 卡片头右侧、页签栏右侧放几个控件时统一隔 8、垂直居中（5.1）：组件库只给一个容器，各页自己包 Flex 就会有的贴在一起、有的隔开 */
+.ant-card-extra, .ant-tabs-extra-content { display: flex; align-items: center; gap: var(--hi-space-8); }
