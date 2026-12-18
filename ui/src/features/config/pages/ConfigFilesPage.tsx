@@ -274,6 +274,7 @@ function CreateFileDrawer({ env, open, targets, onClose, onCreated }: { env: str
   const create = useAction((v: NewFile) => fileApi.create(env, { name: v.name.trim(), environment: v.environment, content: v.content }), {
     success: F.created,
     invalidate: [configKeys.files(env)],
+    form,
     errorToast: false,
     onSuccess: (f) => { form.resetFields(); setDirty(false); onCreated(f); },
   });

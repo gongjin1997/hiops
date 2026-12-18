@@ -238,7 +238,7 @@ function CategoryModal({ access, onClose, onCreated }: { access: Access; onClose
       check(access, undefined, true);
       return dictApi.create(env, { namespace: space, parentId: "0", parentCode: "0", type: space === "delivery" ? "text" : "", code: v.code.trim(), name: v.name.trim(), description: v.description?.trim() || undefined });
     },
-    { success: D.saved, invalidate: [configKeys.dictionary(env, space)], errorToast: false, onSuccess: onCreated },
+    { form, success: D.saved, invalidate: [configKeys.dictionary(env, space)], errorToast: false, onSuccess: onCreated },
   );
   return (
     <FormModal open title={D.formCategory} onClose={onClose} onSubmit={() => form.submit()} submitting={save.isPending} submitText={msg.config.itemForm.create}
@@ -291,7 +291,7 @@ function ItemDrawer({ access, category, item, risk, onClose }: { access: Access;
       };
       return item ? dictApi.update(env, item.id, body) : dictApi.create(env, body);
     },
-    { success: D.saved, invalidate: [configKeys.dictionary(env, space)], errorToast: false, onSuccess: onClose },
+    { form, success: D.saved, invalidate: [configKeys.dictionary(env, space)], errorToast: false, onSuccess: onClose },
   );
   return (
     <FormDrawer open title={item ? D.formEdit(item.code) : D.formItem} onClose={onClose} onSubmit={() => form.submit()} submitting={save.isPending}

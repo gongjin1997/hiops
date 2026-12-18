@@ -8,6 +8,7 @@ import { HexGrid, HexLegend, hexSizeFor, type HexItem } from "@/components/Hex/H
 import { useMe, useNavigation, usePermissions } from "@/lib/auth";
 import { formatTime } from "@/lib/format";
 import { errorText, useAction } from "@/lib/query/action";
+import { statusOf } from "@/lib/status";
 import {
   assetKeys,
   createSaltMaster,
@@ -35,7 +36,14 @@ import { DataTable, DescriptionList, EmptyState, ForbiddenState, FormDrawer, Mon
 
 const S = msg.assets.nodes.salt;
 const INS = msg.assets.nodes.inspection;
-const inspectNodeLabel = (status: string) => (Object.hasOwn(INS.status, status) ? INS.status[status]! : I.unknown);
+
+function inspectNodeStatus(status: string) {
+  const known = Object.hasOwn(INS.status, status);
+  return {
+    tone: statusOf("agent", known ? status : undefined).tone,
+    label: known ? INS.status[status]! : I.unknown,
+  };
+}
 
 export function NodesSaltSection({ env }: { env: string }) {
   const [sub, setSub] = useState<"masters" | "bindings" | "files">("masters");
@@ -70,6 +78,7 @@ function SaltMastersTab({ env }: { env: string }) {
   const add = useAction((v: { endpoint: string; address: string; username: string; password: string }) => createSaltMaster(env, v), {
     invalidate: [assetKeys.saltMasters(env)],
     success: M.added,
+    form,
     errorToast: false,
     onSuccess: () => {
       form.resetFields();
@@ -181,6 +190,7 @@ function SaltBindingsTab({ env }: { env: string }) {
     {
       invalidate: [assetKeys.saltBindings(env), assetKeys.hosts(env)],
       success: B.saved,
+      form,
       errorToast: false,
       onSuccess: () => {
         setOpen(false);
@@ -275,6 +285,7 @@ function SaltFilesTab({ env }: { env: string }) {
   const save = useAction((v: { assetId: string; source: string; destination: string; sha256: string }) => saveSaltFile(env, v), {
     invalidate: [assetKeys.saltFiles(env)],
     success: F.saved,
+    form,
     errorToast: false,
     onSuccess: () => {
       form.resetFields();
@@ -414,8 +425,9 @@ export function useNodeView(ids: string[], pageSize?: number) {
 const inspectionLabels = { ok: msg.status.check.passed, warn: msg.status.check.warning, err: msg.status.check.failed, idle: msg.status.check.unchecked };
 
 function inspectionState(status: string) {
-  if (status === "online") return "ok";
-  if (status === "offline") return "err";
+  const { tone } = inspectNodeStatus(status);
+  if (tone === "success") return "ok";
+  if (tone === "error") return "err";
   return "idle";
 }
 
@@ -451,7 +463,7 @@ function Inspection({ env, actor, subject }: { env: string; actor: string; subje
     downloadCsv(
       INS.exportFile,
       [INS.cols.name, INS.cols.address, INS.cols.target, INS.cols.status, INS.cols.detail],
-      report.nodeFindings.map((n) => [n.name, n.address, n.targetEnvironment, inspectNodeLabel(n.status), n.detail]),
+      report.nodeFindings.map((n) => [n.name, n.address, n.targetEnvironment, inspectNodeStatus(n.status).label, n.detail]),
     );
   };
 
@@ -534,7 +546,15 @@ function Inspection({ env, actor, subject }: { env: string; actor: string; subje
                 { key: "name", title: INS.cols.name, render: (_, r) => <NameLink onClick={() => view.open(r.nodeId)} pressed={view.detail === r.nodeId}>{r.name}</NameLink> },
                 { key: "addr", title: INS.cols.address, width: 140, render: (_, r) => <Mono>{r.address}</Mono> },
                 { key: "target", title: INS.cols.target, width: 120, render: (_, r) => r.targetEnvironment || msg.common.empty },
-                { key: "st", title: INS.cols.status, width: 108, render: (_, r) => <StatusDot tone={r.status === "online" ? "success" : r.status === "offline" ? "error" : "neutral"}>{inspectNodeLabel(r.status)}</StatusDot> },
+                {
+                  key: "st",
+                  title: INS.cols.status,
+                  width: 108,
+                  render: (_, r) => {
+                    const st = inspectNodeStatus(r.status);
+                    return <StatusDot tone={st.tone}>{st.label}</StatusDot>;
+                  },
+                },
                 { key: "detail", title: INS.cols.detail, render: (_, r) => r.detail || msg.common.empty },
               ]}
               data={nodeRows}
@@ -545,7 +565,13 @@ function Inspection({ env, actor, subject }: { env: string; actor: string; subje
               {detail && <DescriptionList columns={1} items={[
                 { label: INS.cols.address, value: <Mono>{detail.address}</Mono> },
                 { label: INS.cols.target, value: detail.targetEnvironment },
-                { label: INS.cols.status, value: inspectNodeLabel(detail.status) },
+                {
+                  label: INS.cols.status,
+                  value: (() => {
+                    const st = inspectNodeStatus(detail.status);
+                    return <StatusDot tone={st.tone}>{st.label}</StatusDot>;
+                  })(),
+                },
                 { label: INS.cols.detail, value: detail.detail },
               ]} />}
             </FormDrawer>

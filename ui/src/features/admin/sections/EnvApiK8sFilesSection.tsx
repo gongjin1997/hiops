@@ -171,6 +171,13 @@ function ApiCallRuleDrawer({
     {
       invalidate: [adminKeys.envApiCallRules(envId)],
       success: A.saved,
+      form,
+      fieldMap: {
+        "credentials.token": "token",
+        "credentials.username": "username",
+        "credentials.password": "password",
+        "credentials.secret": "secret",
+      },
       errorToast: false,
       onSuccess: onClose,
     },

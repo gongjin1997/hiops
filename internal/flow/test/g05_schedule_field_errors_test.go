@@ -1,0 +1,308 @@
+package flow_test
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"hiops/internal/app"
+	delivwire "hiops/internal/delivery/wire"
+	"hiops/internal/flow"
+	"hiops/internal/httpx"
+	"hiops/internal/testkit"
+)
+
+func decodeFlowG05(t *testing.T, rec *httptest.ResponseRecorder, wantStatus int) (string, map[string]string) {
+	t.Helper()
+	if rec.Code != wantStatus {
+		t.Fatalf("HTTP %d, want %d: %s", rec.Code, wantStatus, rec.Body.String())
+	}
+	var env struct {
+		Error struct {
+			Code    string `json:"code"`
+			Details struct {
+				Fields []httpx.FieldError `json:"fields"`
+			} `json:"details"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &env); err != nil {
+		t.Fatalf("decode %s: %v", rec.Body.String(), err)
+	}
+	got := map[string]string{}
+	for _, f := range env.Error.Details.Fields {
+		if f.Field == "" || strings.TrimSpace(f.Message) == "" {
+			t.Fatalf("empty field error item: %+v", f)
+		}
+		got[f.Field] = f.Message
+	}
+	return env.Error.Code, got
+}
+
+func TestFlowScheduleG05FieldErrorsContractOffline(t *testing.T) {
+	mux := http.NewServeMux()
+	svc := &flow.Service{
+		ProjectAuth: func(w http.ResponseWriter, r *http.Request, minRole string) (httpx.Actor, bool) {
+			return httpx.Actor{ID: "synthetic-operator", Username: "op"}, true
+		},
+	}
+	svc.RegisterFlows(mux)
+	svc.RegisterSchedules(mux)
+
+	cases := []struct {
+		name       string
+		path       string
+		body       string
+		wantFields []string
+	}{
+		{
+			name:       "parallelAllScheduleFieldsAndBindings",
+			path:       "/api/v1/environments/main/schedules",
+			body:       `{"name":"","templateId":"","revision":0,"kind":"monthly","timezone":"Invalid/Zone","localStart":"bad-time","missedPolicy":"bad","bindings":{"stepA":{},"stepB":{"artifactId":"","configVersionId":"","nodeIds":[]}}}`,
+			wantFields: []string{"name", "templateId", "revision", "missedPolicy", "bindings.stepA", "bindings.stepB.artifactId", "bindings.stepB.configVersionId", "bindings.stepB.nodeIds", "kind", "timezone", "localStart"},
+		},
+		{
+			name:       "missingNameTemplateRevision",
+			path:       "/api/v1/environments/main/schedules",
+			body:       `{"name":"","templateId":"","revision":0,"kind":"daily","timezone":"Asia/Shanghai","localStart":"2026-12-20T09:00","missedPolicy":"skip"}`,
+			wantFields: []string{"name", "templateId", "revision"},
+		},
+		{
+			name:       "invalidMissedPolicy",
+			path:       "/api/v1/environments/main/schedules",
+			body:       `{"name":"nightly","templateId":"tpl-1","revision":1,"kind":"daily","timezone":"Asia/Shanghai","localStart":"2026-12-20T09:00","missedPolicy":"bad"}`,
+			wantFields: []string{"missedPolicy"},
+		},
+		{
+			name:       "invalidKind",
+			path:       "/api/v1/environments/main/schedules",
+			body:       `{"name":"nightly","templateId":"tpl-1","revision":1,"kind":"monthly","timezone":"Asia/Shanghai","localStart":"2026-12-20T09:00","missedPolicy":"skip"}`,
+			wantFields: []string{"kind"},
+		},
+		{
+			name:       "invalidTimezone",
+			path:       "/api/v1/environments/main/schedules",
+			body:       `{"name":"nightly","templateId":"tpl-1","revision":1,"kind":"daily","timezone":"Invalid/Zone","localStart":"2026-12-20T09:00","missedPolicy":"skip"}`,
+			wantFields: []string{"timezone"},
+		},
+		{
+			name:       "invalidLocalStart",
+			path:       "/api/v1/environments/main/schedules",
+			body:       `{"name":"nightly","templateId":"tpl-1","revision":1,"kind":"daily","timezone":"Asia/Shanghai","localStart":"bad-time","missedPolicy":"skip"}`,
+			wantFields: []string{"localStart"},
+		},
+		{
+			name:       "onceOnNonexistentDSTLocalStart",
+			path:       "/api/v1/environments/main/schedules",
+			body:       `{"name":"nightly","templateId":"tpl-1","revision":1,"kind":"once","timezone":"America/New_York","localStart":"2025-03-09T02:30","missedPolicy":"skip"}`,
+			wantFields: []string{"localStart"},
+		},
+		{
+			name:       "invalidBindingEmptyOverride",
+			path:       "/api/v1/environments/main/schedules",
+			body:       `{"name":"nightly","templateId":"tpl-1","revision":1,"kind":"daily","timezone":"Asia/Shanghai","localStart":"2026-12-20T09:00","missedPolicy":"skip","bindings":{"deploy":{}}}`,
+			wantFields: []string{"bindings.deploy"},
+		},
+		{
+			name:       "invalidBindingSlugKey",
+			path:       "/api/v1/environments/main/schedules",
+			body:       `{"name":"nightly","templateId":"tpl-1","revision":1,"kind":"daily","timezone":"Asia/Shanghai","localStart":"2026-12-20T09:00","missedPolicy":"skip","bindings":{"-bad-key":{"artifactId":"a1"}}}`,
+			wantFields: []string{"bindings"},
+		},
+		{
+			name:       "workflowTemplateDeployStepReleasePathsPrefixed",
+			path:       "/api/v1/environments/main/workflows/templates",
+			body:       `{"expectedRevision":0,"spec":{"name":"wf-g05","steps":[{"key":"deploy","kind":"deploy","after":[],"release":{"name":"","application":"-bad","environment":"a/b","artifactId":"","configVersionId":"","nodeIds":[]}}]}}`,
+			wantFields: []string{"spec.steps[0].release.name", "spec.steps[0].release.application", "spec.steps[0].release.environment", "spec.steps[0].release.artifactId", "spec.steps[0].release.configVersionId", "spec.steps[0].release.nodeIds"},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, tc.path, strings.NewReader(tc.body))
+			rec := httptest.NewRecorder()
+			mux.ServeHTTP(rec, req)
+			code, got := decodeFlowG05(t, rec, http.StatusUnprocessableEntity)
+			if code != httpx.ErrCodeValidationFailed {
+				t.Fatalf("code = %q, want %q", code, httpx.ErrCodeValidationFailed)
+			}
+			for _, wf := range tc.wantFields {
+				if _, ok := got[wf]; !ok {
+					t.Fatalf("missing field %q in %v (body=%s)", wf, got, rec.Body.String())
+				}
+			}
+		})
+	}
+
+	// Malformed JSON, wrong JSON types, and unknown fields MUST stay HTTP 400.
+	for _, tc := range []struct {
+		name string
+		body string
+	}{
+		{"malformedJSON", `{bad`},
+		{"wrongTypeRevision", `{"name":"n","templateId":"t","revision":"one","kind":"daily","timezone":"UTC","localStart":"2026-12-20T09:00","missedPolicy":"skip"}`},
+		{"unknownField", `{"name":"n","templateId":"t","revision":1,"kind":"daily","timezone":"UTC","localStart":"2026-12-20T09:00","missedPolicy":"skip","extra":1}`},
+	} {
+		t.Run("format400_"+tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, "/api/v1/environments/main/schedules", strings.NewReader(tc.body))
+			rec := httptest.NewRecorder()
+			mux.ServeHTTP(rec, req)
+			if rec.Code != http.StatusBadRequest {
+				t.Fatalf("HTTP %d, want 400: %s", rec.Code, rec.Body.String())
+			}
+		})
+	}
+}
+
+func TestFlowScheduleG05DatabaseFieldValidationPostgres(t *testing.T) {
+	ctx := context.Background()
+	dsn := testkit.PostgresDSN(t)
+	db, err := sql.Open("postgres", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	const adminPass = "G05FlowAdmin!2026"
+	srv, err := app.New(ctx, db, app.Options{
+		AdminPassword:  adminPass,
+		EnvironmentDSN: dsn,
+		Delivery:       delivwire.Options{CredentialKey: strings.Repeat("6d", 32)},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+	h := srv.Handler(nil)
+
+	doReq := func(method, path string, body any, cookie *http.Cookie) *httptest.ResponseRecorder {
+		t.Helper()
+		var raw []byte
+		if body != nil {
+			raw, _ = json.Marshal(body)
+		}
+		req := httptest.NewRequest(method, path, bytes.NewReader(raw))
+		if body != nil {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		if cookie != nil {
+			req.AddCookie(cookie)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec
+	}
+
+	loginRec := doReq(http.MethodPost, "/api/v1/login", map[string]string{
+		"username": "admin",
+		"password": adminPass,
+	}, nil)
+	if loginRec.Code != http.StatusOK {
+		t.Fatalf("admin login failed: %d %s", loginRec.Code, loginRec.Body.String())
+	}
+	var admin *http.Cookie
+	for _, c := range loginRec.Result().Cookies() {
+		if c.Name == httpx.SessionCookieName {
+			admin = c
+		}
+	}
+	if admin == nil {
+		t.Fatal("missing admin cookie")
+	}
+
+	// Create one checkpoint workflow template and one change workflow template.
+	cpRec := doReq(http.MethodPost, "/api/v1/environments/main/workflows/templates", map[string]any{
+		"expectedRevision": 0,
+		"spec": map[string]any{
+			"name":  "g05-cp-tpl",
+			"steps": []map[string]any{{"key": "approve", "kind": "checkpoint", "after": []string{}}},
+		},
+	}, admin)
+	if cpRec.Code != http.StatusCreated {
+		t.Fatalf("create checkpoint template failed: %d %s", cpRec.Code, cpRec.Body.String())
+	}
+	var cpTpl struct {
+		ID       string `json:"id"`
+		Revision int    `json:"revision"`
+	}
+	_ = json.Unmarshal(cpRec.Body.Bytes(), &cpTpl)
+
+	chgRec := doReq(http.MethodPost, "/api/v1/environments/main/workflows/templates", map[string]any{
+		"expectedRevision": 0,
+		"spec": map[string]any{
+			"name":  "g05-change-tpl",
+			"steps": []map[string]any{{"key": "chg", "kind": "change", "after": []string{}}},
+		},
+	}, admin)
+	if chgRec.Code != http.StatusCreated {
+		t.Fatalf("create change template failed: %d %s", chgRec.Code, chgRec.Body.String())
+	}
+	var chgTpl struct {
+		ID       string `json:"id"`
+		Revision int    `json:"revision"`
+	}
+	_ = json.Unmarshal(chgRec.Body.Bytes(), &chgTpl)
+
+	future := time.Now().UTC().Add(2 * time.Hour).Truncate(time.Minute).Format("2006-01-02T15:04")
+	past := time.Now().UTC().Add(-2 * time.Hour).Truncate(time.Minute).Format("2006-01-02T15:04")
+
+	// 1. Change-step template -> 422 templateId
+	rec := doReq(http.MethodPost, "/api/v1/environments/main/schedules", map[string]any{
+		"name":         "sched-chg",
+		"templateId":   chgTpl.ID,
+		"revision":     chgTpl.Revision,
+		"kind":         "once",
+		"timezone":     "UTC",
+		"localStart":   future,
+		"missedPolicy": "skip",
+	}, admin)
+	code, fields := decodeFlowG05(t, rec, http.StatusUnprocessableEntity)
+	if code != httpx.ErrCodeValidationFailed || fields["templateId"] == "" {
+		t.Fatalf("change template schedule: code=%q fields=%v", code, fields)
+	}
+
+	// 2. Unbound step key in bindings -> 422 bindings.ghost
+	rec = doReq(http.MethodPost, "/api/v1/environments/main/schedules", map[string]any{
+		"name":         "sched-unbound",
+		"templateId":   cpTpl.ID,
+		"revision":     cpTpl.Revision,
+		"kind":         "once",
+		"timezone":     "UTC",
+		"localStart":   future,
+		"missedPolicy": "skip",
+		"bindings":     map[string]any{"ghost": map[string]any{"artifactId": "a1"}},
+	}, admin)
+	code, fields = decodeFlowG05(t, rec, http.StatusUnprocessableEntity)
+	if code != httpx.ErrCodeValidationFailed || fields["bindings.ghost"] == "" {
+		t.Fatalf("unbound binding schedule: code=%q fields=%v", code, fields)
+	}
+
+	// 3. Past localStart -> 422 localStart
+	rec = doReq(http.MethodPost, "/api/v1/environments/main/schedules", map[string]any{
+		"name":         "sched-past",
+		"templateId":   cpTpl.ID,
+		"revision":     cpTpl.Revision,
+		"kind":         "once",
+		"timezone":     "UTC",
+		"localStart":   past,
+		"missedPolicy": "skip",
+	}, admin)
+	code, fields = decodeFlowG05(t, rec, http.StatusUnprocessableEntity)
+	if code != httpx.ErrCodeValidationFailed || fields["localStart"] == "" {
+		t.Fatalf("past localStart schedule: code=%q fields=%v", code, fields)
+	}
+
+	// 4. Verify zero schedules persisted after all rejected writes.
+	var count int
+	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM flow_schedules`).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != 0 {
+		t.Fatalf("expected 0 persisted schedules after 422 rejections, got %d", count)
+	}
+}

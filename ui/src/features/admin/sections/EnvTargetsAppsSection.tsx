@@ -96,6 +96,7 @@ function TargetDrawer({
     {
       invalidate: [adminKeys.envSettings(envId)],
       success: T.saved,
+      form,
       errorToast: false,
       onSuccess: onClose,
     },
@@ -252,6 +253,7 @@ function AppDrawer({
     {
       invalidate: [adminKeys.envSettings(envId)],
       success: AP.saved,
+      form,
       errorToast: false,
       onSuccess: onClose,
     },

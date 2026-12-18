@@ -297,6 +297,7 @@ function UserFormDrawer({
     {
       invalidate: [adminKeys.accounts],
       success: editing ? U.updated : U.created,
+      form,
       errorToast: false,
       onSuccess: (out) => {
         onClose();

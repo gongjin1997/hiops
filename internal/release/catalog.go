@@ -262,8 +262,18 @@ func (s *Service) catalogCreateNode(w http.ResponseWriter, r *http.Request) {
 	input.Name = strings.TrimSpace(input.Name)
 	input.Environment = strings.TrimSpace(input.Environment)
 	input.Address = strings.TrimSpace(input.Address)
-	if !catalogString(input.Name, 128) || !catalogString(input.Environment, 64) || !catalogString(input.Address, 512) {
-		httpx.Fail(w, http.StatusBadRequest, "请填写有效的节点名称、环境和地址")
+	var fe httpx.FieldErrors
+	if !catalogString(input.Name, 128) {
+		fe.Add("name", "请填写有效的节点名称（不超过 128 字节）")
+	}
+	if !catalogString(input.Environment, 64) {
+		fe.Add("environment", "请选择有效的部署目标环境")
+	}
+	if !catalogString(input.Address, 512) {
+		fe.Add("address", "请填写有效的节点地址")
+	}
+	if fe.Any() {
+		httpx.FailFields(w, fe.List())
 		return
 	}
 	token, hash, err := catalogToken()
@@ -278,11 +288,16 @@ func (s *Service) catalogCreateNode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
-	if _, err = httpx.RequireEnvironment(ctx, tx, projectID, input.Environment); err != nil {
+	if err = AuthorizeChange(ctx, tx, projectID, actor.ID, "admin"); err != nil {
 		httpx.ChangeHTTP(w, err)
 		return
 	}
-	if err = AuthorizeChange(ctx, tx, projectID, actor.ID, "admin"); err != nil {
+	if _, err = httpx.RequireEnvironment(ctx, tx, projectID, input.Environment); err != nil {
+		var re *httpx.ReleaseError
+		if errors.As(err, &re) && re.Status == http.StatusBadRequest {
+			httpx.FailField(w, "environment", re.Message)
+			return
+		}
 		httpx.ChangeHTTP(w, err)
 		return
 	}
@@ -499,9 +514,24 @@ func (s *Service) catalogCreateConfig(w http.ResponseWriter, r *http.Request) {
 	if !httpx.DecodeLimit(w, r, &input, 6*maxConfigurationBytes+4096) {
 		return
 	}
-	input.Name, input.Environment = strings.TrimSpace(input.Name), strings.TrimSpace(input.Environment)
-	if !catalogString(input.Name, 128) || !catalogString(input.Environment, 64) || !catalogContentValid(input.Content) {
-		httpx.Fail(w, http.StatusBadRequest, "请填写名称和环境，配置内容最多 1 MiB")
+	input.Name = strings.TrimSpace(input.Name)
+	input.Environment = strings.TrimSpace(input.Environment)
+	input.Application = strings.TrimSpace(input.Application)
+	var fe httpx.FieldErrors
+	if !catalogString(input.Name, 128) {
+		fe.Add("name", "请填写有效的配置名称（不超过 128 字节）")
+	}
+	if !catalogString(input.Environment, 64) {
+		fe.Add("environment", "请选择有效的部署目标环境")
+	}
+	if input.Application != "" && !ApplicationSlug.MatchString(input.Application) {
+		fe.Add("application", "请选择本环境已登记且未归档的应用")
+	}
+	if !catalogContentValid(input.Content) {
+		fe.Add("content", "请填写有效的配置内容（最多 1 MiB）")
+	}
+	if fe.Any() {
+		httpx.FailFields(w, fe.List())
 		return
 	}
 	ctx, projectID := r.Context(), r.PathValue("project")
@@ -511,15 +541,20 @@ func (s *Service) catalogCreateConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
-	if _, err = httpx.RequireEnvironment(ctx, tx, projectID, input.Environment); err != nil {
-		httpx.ChangeHTTP(w, err)
-		return
-	}
 	if err = AuthorizeChange(ctx, tx, projectID, actor.ID, "operator"); err != nil {
 		httpx.ChangeHTTP(w, err)
 		return
 	}
-	input.Application = strings.TrimSpace(input.Application)
+	var dbFe httpx.FieldErrors
+	if _, err = httpx.RequireEnvironment(ctx, tx, projectID, input.Environment); err != nil {
+		var re *httpx.ReleaseError
+		if errors.As(err, &re) && re.Status == http.StatusBadRequest {
+			dbFe.Add("environment", re.Message)
+		} else {
+			httpx.ChangeHTTP(w, err)
+			return
+		}
+	}
 	if input.Application != "" {
 		var active bool
 		err = tx.QueryRowContext(ctx, "SELECT NOT archived FROM env_apps WHERE project_id=$1 AND slug=$2 FOR SHARE", projectID, input.Application).Scan(&active)
@@ -527,10 +562,13 @@ func (s *Service) catalogCreateConfig(w http.ResponseWriter, r *http.Request) {
 			httpx.InternalError(w, err)
 			return
 		}
-		if !active || !ApplicationSlug.MatchString(input.Application) {
-			httpx.FailField(w, "application", "请选择本环境已登记且未归档的应用")
-			return
+		if !active {
+			dbFe.Add("application", "请选择本环境已登记且未归档的应用")
 		}
+	}
+	if dbFe.Any() {
+		httpx.FailFields(w, dbFe.List())
+		return
 	}
 	config := catalogConfig{ID: store.UID(), Application: input.Application, Name: input.Name, Environment: input.Environment, Version: 1,
 		VersionID: store.UID(), Content: *input.Content}
@@ -580,8 +618,15 @@ func (s *Service) catalogUpdateConfig(w http.ResponseWriter, r *http.Request) {
 	if !httpx.DecodeLimit(w, r, &input, 6*maxConfigurationBytes+4096) {
 		return
 	}
-	if input.ExpectedVersion < 1 || !catalogContentValid(input.Content) {
-		httpx.Fail(w, http.StatusBadRequest, "请提供当前修订号，配置内容最多 1 MiB")
+	var fe httpx.FieldErrors
+	if input.ExpectedVersion < 1 {
+		fe.Add("expectedVersion", "请提供当前修订号")
+	}
+	if !catalogContentValid(input.Content) {
+		fe.Add("content", "请填写有效的配置内容（最多 1 MiB）")
+	}
+	if fe.Any() {
+		httpx.FailFields(w, fe.List())
 		return
 	}
 	ctx, projectID, id := r.Context(), r.PathValue("project"), r.PathValue("config")

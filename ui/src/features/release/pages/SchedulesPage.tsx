@@ -346,7 +346,7 @@ function ScheduleDrawer({ env, site, loadingSite, onClose, onCreated, session }:
       return record;
     },
     {
-      form, errorToast: false, invalidate: [releaseKeys.schedules(env)], success: S.created, onSuccess: onCreated,
+      form, fieldMap: { templateId: "templateKey", revision: "templateKey" }, errorToast: false, invalidate: [releaseKeys.schedules(env)], success: S.created, onSuccess: onCreated,
     },
   );
 

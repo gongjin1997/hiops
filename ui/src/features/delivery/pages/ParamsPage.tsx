@@ -1,10 +1,13 @@
 // 工程参数（docs/design/页面设计.md 7.10，P1）：部署规划（使用共享 HostPicker）、环境参数、服务参数、结构化规格参数（D26）、证书到期、参数历史。
 import { useMemo, useState } from "react";
 import { useNavigate, useParams } from "react-router";
-import { App, Button, DatePicker, Form, Input, InputNumber, Select, Skeleton, Switch, Tag, Typography } from "antd";
+import { App, AutoComplete, Button, DatePicker, Form, Input, InputNumber, Select, Skeleton, Switch, Tag, Typography } from "antd";
 import type { Dayjs } from "dayjs";
 import { Plus } from "lucide-react";
+import type { EnvironmentCandidateItem } from "@/api/schema";
+import { accessError, readCandidates } from "@/components/EnvironmentCandidate/api";
 import { msg } from "@/i18n";
+import { candidates as C } from "@/i18n/zh-CN/features/candidates";
 import { HostPicker } from "@/components/HostPicker/HostPicker";
 import { usePermissions } from "@/lib/auth";
 import { envHref, useRequiredEnvId } from "@/lib/env";
@@ -40,13 +43,49 @@ import { ParamImport } from "../paramImport/ParamImport";
 import { labelOf } from "@/lib/status";
 import { SpecEditor, type SpecDraft } from "../sections/SpecEditor";
 import s from "../delivery.module.css";
-import { CopyText, DataTable, EmptyState, FormDrawer, Mono, Notice, Panel, RowActions, Status, StatusDot, Time, TIME_WIDTH, Toolbar, useConfirm, type Column, type FilterDef } from "@/foundation";
+import { CopyText, DataTable, EmptyState, FormDrawer, Mono, Notice, Panel, RemoteSelect, RowActions, Status, StatusDot, Time, TIME_WIDTH, Toolbar, useConfirm, type Column, type FilterDef } from "@/foundation";
 
 const P = msg.delivery.params;
 const V = msg.delivery.versions;
 const encryptedValue = <><Tag>{L.savedEncrypted}</Tag> <Mono>{L.mask}</Mono></>;
 const historyValue = (value: string | undefined, sensitive: boolean) =>
   !value ? msg.common.empty : sensitive ? encryptedValue : <Mono>{value}</Mono>;
+
+function TargetEnvironmentField({
+  id,
+  env,
+  canReadTargets,
+  value,
+  onChange,
+}: {
+  id?: string;
+  env: string;
+  canReadTargets: boolean;
+  value?: string;
+  onChange?: (next: string) => void;
+}) {
+  const saved = value?.trim();
+  return (
+    <RemoteSelect<EnvironmentCandidateItem>
+      key={`${env}:${canReadTargets ? "1" : "0"}`}
+      id={id}
+      aria-label={P.target}
+      queryKey={[env, "candidates", "environment"]}
+      fetchPage={(q, cursor, signal) => readCandidates(env, "environment", q, cursor, signal)}
+      blockedText={!canReadTargets ? C.forbidden : undefined}
+      deniedText={accessError}
+      texts={{ failed: C.failed }}
+      allowClear
+      placeholder={C.placeholder(C.environment)}
+      value={saved || undefined}
+      labels={saved ? { [saved]: saved } : undefined}
+      onChange={(next, item) => {
+        if (!next) onChange?.("");
+        else if (item && !item.disabled) onChange?.(item.id);
+      }}
+    />
+  );
+}
 
 export function ParamsPage() {
   const env = useRequiredEnvId();
@@ -58,6 +97,7 @@ function ParamsWorkspace({ env }: { env: string }) {
   const navigate = useNavigate();
   const perms = usePermissions(env);
   const canWrite = !perms.error && perms.has("delivery.param:write");
+  const canReadTargets = !perms.error && perms.has("env.settings:read");
   const confirm = useConfirm();
   const { modal } = App.useApp();
 
@@ -98,7 +138,7 @@ function ParamsWorkspace({ env }: { env: string }) {
   }>();
   const [editBinding, setEditBinding] = useState<{ serviceName: string; current?: ServiceBinding } | null>(null);
   const [bindingHosts, setBindingHosts] = useState<string[]>([]);
-  const [bindingForm] = Form.useForm<{ targetEnvironment: string; dynamicGroupId?: string; replicas: number; port?: number; workPath?: string }>();
+  const [bindingForm] = Form.useForm<{ targetEnvironment?: string; dynamicGroupId?: string; replicas: number; port?: number; workPath?: string }>();
 
   const [editParam, setEditParam] = useState<{ key: string; scope: string; service?: string; sensitive: boolean; value?: string } | null>(null);
   const [paramForm] = Form.useForm<{ value: string }>();
@@ -107,15 +147,33 @@ function ParamsWorkspace({ env }: { env: string }) {
   const [certOpen, setCertOpen] = useState(false);
   const [certForm] = Form.useForm<{ name: string; serviceName?: string; subject?: string; expiresAt?: Dayjs }>();
 
-  const savePlan = useAction(
+  const planInvalidate = [deliveryKeys.sitePlan(env, product, activeVersionId), [env, "delivery", "param-history"]] as const;
+
+  const saveBinding = useAction(
     (payload: Parameters<typeof saveSitePlan>[1]) => saveSitePlan(env, payload),
     {
-      invalidate: [deliveryKeys.sitePlan(env, product, activeVersionId), [env, "delivery", "param-history"]],
+      invalidate: planInvalidate,
       success: P.saved,
-      onSuccess: () => {
-        setEditBinding(null);
-        setEditParam(null);
+      form: bindingForm,
+      fieldMap: (f) => {
+        const m = /^bindings\[\d+\]\.(.+)$/.exec(f);
+        return m ? m[1] : undefined;
       },
+      onSuccess: () => setEditBinding(null),
+    },
+  );
+
+  const saveParam = useAction(
+    (payload: Parameters<typeof saveSitePlan>[1]) => saveSitePlan(env, payload),
+    {
+      invalidate: planInvalidate,
+      success: P.saved,
+      form: paramForm,
+      fieldMap: (f) => {
+        const m = /^parameters\[\d+\]\.(.+)$/.exec(f);
+        return m ? m[1] : undefined;
+      },
+      onSuccess: () => setEditParam(null),
     },
   );
 
@@ -200,11 +258,23 @@ function ParamsWorkspace({ env }: { env: string }) {
   const groupNameById = useMemo(() => new Map((dynamicGroups.data ?? []).map((g) => [g.id, g.name])), [dynamicGroups.data]);
 
   const services = useMemo(() => versionDetail.data?.services ?? [], [versionDetail.data]);
+  const serviceOptions = useMemo(() => {
+    const seen = new Set<string>();
+    const add = (name?: string) => {
+      const trimmed = name?.trim();
+      if (trimmed) seen.add(trimmed);
+    };
+    for (const sv of services) add(sv.name);
+    for (const b of plan.data?.bindings ?? []) add(b.serviceName);
+    for (const item of serviceParams.data ?? []) add(item.mapping);
+    for (const cert of certs.data ?? []) add(cert.serviceName);
+    return [...seen].map((name) => ({ value: name, label: name }));
+  }, [services, plan.data?.bindings, serviceParams.data, certs.data]);
 
   const openBindingEditor = (serviceName: string, defaultReplicas: number) => {
     const cur = bindingBySvc.get(serviceName);
     bindingForm.setFieldsValue({
-      targetEnvironment: cur?.targetEnvironment || "production",
+      targetEnvironment: cur?.targetEnvironment || undefined,
       dynamicGroupId: cur?.dynamicGroupId || undefined,
       replicas: cur?.replicas || defaultReplicas || 1,
       port: cur?.port || undefined,
@@ -219,17 +289,17 @@ function ParamsWorkspace({ env }: { env: string }) {
     const v = await bindingForm.validateFields();
     const cur = editBinding.current;
     const next: ServiceBinding = {
-      ...(cur ?? { product, serviceName: editBinding.serviceName, targetEnvironment: "production", hosts: [], replicas: 1 }),
+      ...(cur ?? { product, serviceName: editBinding.serviceName, targetEnvironment: "", hosts: [], replicas: 1 }),
       product,
       serviceName: editBinding.serviceName,
-      targetEnvironment: v.targetEnvironment,
+      targetEnvironment: (v.targetEnvironment ?? "").trim(),
       hosts: bindingHosts,
       dynamicGroupId: v.dynamicGroupId || "",
       replicas: Number(v.replicas || 1),
       port: Number(v.port || 0),
       workPath: (v.workPath ?? "").trim(),
     };
-    await savePlan.mutateAsync({ product, versionId: activeVersionId, bindings: [next] });
+    saveBinding.mutate({ product, versionId: activeVersionId, bindings: [next] });
   };
 
   const mergedParams = useMemo(() => {
@@ -593,7 +663,7 @@ function ParamsWorkspace({ env }: { env: string }) {
                       label: P.services,
                       value: svcFilter,
                       onChange: setSvcFilter,
-                      options: services.map((sv) => ({ value: sv.name, label: sv.name })),
+                      options: serviceOptions,
                     },
                   ]
                 : []),
@@ -763,13 +833,13 @@ function ParamsWorkspace({ env }: { env: string }) {
         open={editBinding !== null}
         title={editBinding ? P.bindingTitle(editBinding.serviceName) : ""}
         size={720}
-        submitting={savePlan.isPending}
+        submitting={saveBinding.isPending}
         onClose={() => setEditBinding(null)}
         onSubmit={() => void submitBinding()}
       >
         <Form form={bindingForm} layout="vertical">
           <Form.Item name="targetEnvironment" label={P.target}>
-            <Input />
+            <TargetEnvironmentField env={env} canReadTargets={canReadTargets} />
           </Form.Item>
           <Form.Item label={P.hosts}>
             <HostPicker env={env} value={bindingHosts} onChange={setBindingHosts} valueKey="hostName" />
@@ -792,12 +862,12 @@ function ParamsWorkspace({ env }: { env: string }) {
         open={editParam !== null}
         title={editParam ? P.editTitle(editParam.key) : ""}
         size={480}
-        submitting={savePlan.isPending}
+        submitting={saveParam.isPending}
         onClose={() => setEditParam(null)}
         onSubmit={async () => {
           if (!editParam) return;
           const v = await paramForm.validateFields();
-          await savePlan.mutateAsync({
+          saveParam.mutate({
             product,
             versionId: activeVersionId,
             parameters: [{ key: editParam.key, scope: editParam.scope, service: editParam.service, value: v.value ?? "", sensitive: editParam.sensitive }],
@@ -867,7 +937,11 @@ function ParamsWorkspace({ env }: { env: string }) {
           </Form.Item>
           {editCustom?.kind === "service" && (
             <Form.Item name="mapping" label={P.paramMapping} rules={[{ required: true }]}>
-              <Input />
+              <AutoComplete
+                allowClear
+                options={serviceOptions}
+                filterOption={(input, option) => String(option?.value ?? "").toLowerCase().includes(input.trim().toLowerCase())}
+              />
             </Form.Item>
           )}
           <Form.Item name="key" label={P.paramKey} rules={[{ required: true }]}>
@@ -905,7 +979,11 @@ function ParamsWorkspace({ env }: { env: string }) {
             <Input />
           </Form.Item>
           <Form.Item name="serviceName" label={P.certService}>
-            <Input />
+            <AutoComplete
+              allowClear
+              options={serviceOptions}
+              filterOption={(input, option) => String(option?.value ?? "").toLowerCase().includes(input.trim().toLowerCase())}
+            />
           </Form.Item>
           <Form.Item name="subject" label={P.certSubject}>
             <Input />

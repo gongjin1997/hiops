@@ -75,6 +75,8 @@ export function EnvRegistrySection({ envId }: { envId: string }) {
     {
       invalidate: [adminKeys.envRegistry(envId)],
       success: R.saved,
+      form,
+      fieldMap: { credentials: mode === "bearer" ? "token" : "password" },
       errorToast: false,
     },
   );
@@ -194,6 +196,14 @@ export function EnvStorageSection({ envId }: { envId: string }) {
     {
       invalidate: [adminKeys.envIntegration(envId, "object_store")],
       success: ST.saved,
+      form,
+      fieldMap: {
+        "config.endpoint": "endpoint",
+        "config.bucket": "bucket",
+        "config.region": "region",
+        "config.signatureVersion": "signatureVersion",
+        credentials: "accessKey",
+      },
       errorToast: false,
       onSuccess: () => setTestRes(null),
     },
