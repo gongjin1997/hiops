@@ -91,7 +91,7 @@ func TestW05MigrationV187UpgradePermissionsIdempotencyAndNoLossPostgres(t *testi
 		t.Fatal(err)
 	}
 	envID := "before"
-	envNS := store.EnvSchemaPrefix + store.TokenDigest(baseSchema+"\x00"+envID)[:32]
+	envNS := store.EnvSchemaPrefix + store.TokenDigest(baseSchema + "\x00" + envID)[:32]
 	if _, err := tx.ExecContext(ctx, `INSERT INTO env_environments(id, name) VALUES($1, '升级前环境') ON CONFLICT DO NOTHING`, envID); err != nil {
 		_ = tx.Rollback()
 		t.Fatal(err)
