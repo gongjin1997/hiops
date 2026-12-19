@@ -4,48 +4,11 @@ import (
 	"context"
 	"database/sql"
 	"net/http"
+	"sort"
 	"time"
 
 	"hiops/internal/httpx"
-	"hiops/internal/openapi"
 )
-
-func init() {
-	openapi.RegisterFragment(openapi.Fragment{
-		Name: "observe_business_metrics",
-		Schemas: map[string]any{
-			"VersionDistributionItem": map[string]any{
-				"type": "object",
-				"properties": map[string]any{
-					"envId":         map[string]any{"type": "string"},
-					"product":       map[string]any{"type": "string"},
-					"serviceName":   map[string]any{"type": "string"},
-					"version":       map[string]any{"type": "string"},
-					"targetKind":    map[string]any{"type": "string"},
-					"instanceCount": map[string]any{"type": "integer"},
-					"totalReplicas": map[string]any{"type": "integer"},
-				},
-			},
-			"BusinessMetricsReport": map[string]any{
-				"type": "object",
-				"properties": map[string]any{
-					"envId":                     map[string]any{"type": "string"},
-					"pendingExecutions":         map[string]any{"type": "integer"},
-					"runningExecutions":         map[string]any{"type": "integer"},
-					"avgPendingWaitSeconds":     map[string]any{"type": "number"},
-					"maxPendingWaitSeconds":     map[string]any{"type": "number"},
-					"unconfirmedCount":          map[string]any{"type": "integer"},
-					"manualInterventionCount":   map[string]any{"type": "integer"},
-					"failedPrecheckCount":       map[string]any{"type": "integer"},
-					"openIncidentsCount":        map[string]any{"type": "integer"},
-					"versionDistribution":       map[string]any{"type": "array", "items": map[string]any{"$ref": "#/components/schemas/VersionDistributionItem"}},
-					"environmentQueueBreakdown": map[string]any{"type": "array", "items": map[string]any{"type": "object"}},
-					"collectedAt":               map[string]any{"type": "string", "format": "date-time"},
-				},
-			},
-		},
-	})
-}
 
 // VersionDistributionItem reports live version distribution per (env, product, service, version)
 // from delivery_live_inventory (P5-12 / P6-05).
@@ -290,6 +253,9 @@ ORDER BY env_id ASC, coalesce(product,'') ASC, service_name ASC, version ASC`, e
 	for _, b := range byEnv {
 		rep.EnvironmentQueueBreakdown = append(rep.EnvironmentQueueBreakdown, *b)
 	}
+	sort.Slice(rep.EnvironmentQueueBreakdown, func(i, j int) bool {
+		return rep.EnvironmentQueueBreakdown[i].EnvID < rep.EnvironmentQueueBreakdown[j].EnvID
+	})
 	return rep, nil
 }
 

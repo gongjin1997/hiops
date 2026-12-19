@@ -1,5 +1,6 @@
 // 系统管理分组的接口（只调用 /api/v1；类型逐项对照后端 Go 处理函数编写）。
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import type { BusinessMetricsReport, EnvQueueBreakdown } from "@/api/schema";
 import { api, apiUrl, enc, newIdempotencyKey, request, type Query } from "@/lib/request/client";
 import { directory } from "./deliveryFiles/model";
 import { envRoleToLevel, normalizeEnvRole } from "./util";
@@ -451,6 +452,7 @@ export interface UpgradeLeftoverListResponse {
 export const adminKeys = {
   opLogs: (q: Query) => ["platform", "audit-logs", q] as const,
   envs: ["platform", "environments"] as const,
+  businessMetrics: ["platform", "metrics", "business"] as const,
   env: (id: string) => ["platform", "environments", id] as const,
   envMembers: (id: string) => ["platform", "environments", id, "members"] as const,
   envSettings: (id: string) => ["platform", "environments", id, "settings"] as const,
@@ -492,6 +494,19 @@ export function useSystemEnvironments() {
     queryKey: adminKeys.envs,
     queryFn: () => api.get<SystemEnvironment[]>("/system/environments"),
     placeholderData: keepPreviousData,
+  });
+}
+
+export type { BusinessMetricsReport, EnvQueueBreakdown };
+
+/** 各环境运行情况（P6-15）：平台跨环境业务指标，环境列表按环境标识取每行的队列计数。 */
+export function usePlatformBusinessMetrics(enabled: boolean) {
+  return useQuery({
+    queryKey: adminKeys.businessMetrics,
+    queryFn: ({ signal }) => api.get<BusinessMetricsReport>("/system/metrics/business", { signal }),
+    enabled,
+    staleTime: 15_000,
+    refetchInterval: 30_000,
   });
 }
 

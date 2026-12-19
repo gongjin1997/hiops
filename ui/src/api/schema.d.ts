@@ -277,8 +277,9 @@ export interface BusinessMetricsReport {
   avgPendingWaitSeconds?: number;
   collectedAt?: string;
   envId?: string;
-  environmentQueueBreakdown?: Record<string, unknown>[];
+  environmentQueueBreakdown?: EnvQueueBreakdown[];
   failedPrecheckCount?: number;
+  failedPrechecks?: FailedPrecheckSummary[];
   manualInterventionCount?: number;
   maxPendingWaitSeconds?: number;
   openIncidentsCount?: number;
@@ -1300,6 +1301,17 @@ export interface EnvMemberSetRequest {
   role?: "admin" | "operator" | "viewer" | "auditor";
 }
 
+export interface EnvQueueBreakdown {
+  avgPendingWaitSeconds?: number;
+  envId?: string;
+  failedPrecheckCount?: number;
+  manualInterventionCount?: number;
+  maxPendingWaitSeconds?: number;
+  pendingExecutions?: number;
+  runningExecutions?: number;
+  unconfirmedCount?: number;
+}
+
 export interface EnvRegistryCredentialsInput {
   /** @writeOnly */
   accessKey?: string;
@@ -1487,6 +1499,16 @@ export interface ExecutorDescriptor {
   displayName: string;
   targetsHosts: boolean;
   type: string;
+}
+
+export interface FailedPrecheckSummary {
+  createdAt?: string;
+  envId?: string;
+  failedCount?: number;
+  id?: string;
+  product?: string;
+  projectId?: string;
+  versionId?: string;
 }
 
 export interface FailurePolicySpec {
