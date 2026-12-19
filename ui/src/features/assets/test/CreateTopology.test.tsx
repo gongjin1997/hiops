@@ -319,8 +319,7 @@ it("内置、明确异属和内嵌记录无写入口，模块不能新建子节�
   fireEvent.click(leaf.querySelector("button")!);
   const menu = within(await screen.findByRole("menu"));
   expect(menu.queryByRole("menuitem", { name: B.addChild })).toBeNull();
-  expect(menu.getAllByRole("menuitem")).toHaveLength(1);
-  expect(menu.getByRole("menuitem", { name: "重命名" })).toBeTruthy();
+  expect(menu.getAllByRole("menuitem").map(item => item.textContent)).toEqual(["重命名", "删除"]);
 });
 
 function delayed() {

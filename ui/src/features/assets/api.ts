@@ -202,6 +202,10 @@ export const createTopologyNode = (env: string, body: {
 export const renameTopologyNode = (env: string, id: string, body: { name: string; expectedName: string }) =>
   api.put<unknown>(envApi(env, `/cmdb/topology/${enc(id)}/name`), body, { expectedStatus: 200, skipAuthRedirect: true });
 
+/** 删除业务拓扑节点：服务端在锁内核对子节点、旧版嵌套数据和主机、业务引用，有的话 409 说明原因。 */
+export const deleteTopologyNode = (env: string, id: string) =>
+  api.delete<{ deleted: boolean; id: string }>(envApi(env, `/cmdb/topology/${enc(id)}`));
+
 /** 基础数据（企业、区域、安全域）：config_master_data 的 payload。 */
 export interface MasterDataItem {
   id: string;
