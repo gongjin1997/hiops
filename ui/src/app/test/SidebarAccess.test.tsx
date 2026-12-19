@@ -1,8 +1,12 @@
+import { readFileSync } from "node:fs";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { ConfigProvider } from "antd";
+import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, expect, it } from "vitest";
 import type { NavNode } from "@/lib/auth";
 import { allPages, type NavPage } from "../nav";
 import { recentPages, recordVisit } from "../shell/SearchPalette";
-import { visibleNav } from "../shell/Sidebar";
+import { Sidebar, visibleNav } from "../shell/Sidebar";
 
 const node = (key: string, children?: NavNode[], scope: NavNode["scope"] = "environment"): NavNode =>
   ({ key, name: key, defaultName: key, showOrder: 10, path: "", scope, children });
@@ -11,7 +15,10 @@ const read = new Set(["ops.record:read"]);
 const operator = new Set([...read, "ops.command:execute"]);
 const page = (key: string): NavPage => allPages().find(p => p.key === key)!;
 
-afterEach(() => localStorage.clear());
+afterEach(() => {
+  cleanup();
+  localStorage.clear();
+});
 
 it("导航和当前权限同时匹配才列入口，不补回停用菜单", () => {
   expect(visibleNav(undefined, operator)).toEqual([]);
@@ -49,4 +56,116 @@ it("最近访问按身份、环境和可见入口筛选后再取五条，丢弃�
   expect(recentPages("other", "a", allowed)).toEqual([]);
   expect(recentPages("me", "b", allowed).map(r => r.path)).toEqual(["/console/env/b/ops/scripts"]);
   expect(recentPages("me", "a", [])).toEqual([]);
+});
+
+it("外壳链接显式保留 :focus-visible 焦点环，不被组件库 a:focus 覆盖（DESIGN.md 4.3、8.8）", () => {
+  const shellCss = readFileSync("src/app/shell/shell.module.css", "utf8");
+  expect(shellCss).toMatch(/\.header\s+a\.logo:focus-visible/);
+  expect(shellCss).toMatch(/\.sidebar\s+a\.navItem:focus-visible/);
+  expect(shellCss).toMatch(/\.flyout\s+a\.flyoutItem:focus-visible/);
+  expect(shellCss).toMatch(/\.header\s+\.crumb\s+a:focus-visible/);
+  expect(shellCss).toMatch(/\.manualList\s*\{[^}]*list-style:\s*disc/);
+  const envCss = readFileSync("src/app/shell/envSwitcher.module.css", "utf8");
+  expect(envCss).toMatch(/\.panel\s+\.foot\s+a:focus-visible/);
+});
+
+it("折叠侧栏支持纯键盘进入浮层子链、方向键选择、Esc 回焦与无焦点陷阱离开", async () => {
+  const delivery = {
+    ...node("delivery", [
+      { ...node("delivery.projects"), name: "交付工程", showOrder: 10 },
+      { ...node("delivery.ledger"), name: "交付台账", showOrder: 20 },
+    ]),
+    name: "交付管理",
+    showOrder: 20,
+  };
+  const ops = {
+    ...node("ops", [
+      { ...node("ops.records"), name: "执行记录", showOrder: 10 },
+      { ...node("ops.command"), name: "命令执行", showOrder: 20 },
+    ]),
+    name: "运维作业",
+    showOrder: 30,
+  };
+  // 只给 delivery.project:read 与 ops.record:read（不给 ops.command:execute，验证权限过滤仍生效）
+  const perms = new Set(["delivery.project:read", "ops.record:read"]);
+  const router = createMemoryRouter(
+    [{
+      path: "*",
+      element: (
+        <div>
+          <Sidebar env="main" collapsed navItems={[{ ...node("overview"), name: "运维总览" }, delivery, ops]} permissions={perms} />
+          <main id="hi-main"><button type="button">主区按钮</button></main>
+        </div>
+      ),
+    }],
+    { initialEntries: ["/console/env/main/home"] },
+  );
+  render(
+    <ConfigProvider theme={{ token: { motion: false } }}>
+      <RouterProvider router={router} />
+    </ConfigProvider>,
+  );
+
+  // 折叠态无子项的一级链接也带可访问名称
+  expect(screen.getByRole("link", { name: "运维总览" })).toBeTruthy();
+
+  // 1. 聚焦“交付管理”图标按钮 -> 打开浮层；按 Tab 进入首个子链“交付工程”
+  const deliveryBtn = screen.getByRole("button", { name: "交付管理" });
+  const opsBtn = screen.getByRole("button", { name: "运维作业" });
+  fireEvent.focus(deliveryBtn);
+  expect(deliveryBtn.getAttribute("aria-expanded")).toBe("true");
+  const projectsLink = await screen.findByRole("link", { name: "交付工程" });
+  const ledgerLink = screen.getByRole("link", { name: "交付台账" });
+
+  fireEvent.keyDown(deliveryBtn, { key: "Tab" });
+  expect(document.activeElement).toBe(projectsLink);
+
+  // 2. 浮层内方向键移动
+  fireEvent.keyDown(projectsLink, { key: "ArrowDown" });
+  expect(document.activeElement).toBe(ledgerLink);
+  fireEvent.keyDown(ledgerLink, { key: "ArrowUp" });
+  expect(document.activeElement).toBe(projectsLink);
+
+  // 3. 按 Esc 收起浮层并回焦到“交付管理”触发器，且不立即重新弹出
+  fireEvent.keyDown(projectsLink, { key: "Escape" });
+  expect(document.activeElement).toBe(deliveryBtn);
+  expect(deliveryBtn.getAttribute("aria-expanded")).toBe("false");
+
+  // 4. 关闭状态下按 Tab 不拦截（无焦点陷阱）；按 ArrowRight 重新展开并聚焦首项
+  const tabEvent = new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true });
+  deliveryBtn.dispatchEvent(tabEvent);
+  expect(tabEvent.defaultPrevented).toBe(false);
+
+  fireEvent.keyDown(deliveryBtn, { key: "ArrowRight" });
+  await waitFor(() => expect(deliveryBtn.getAttribute("aria-expanded")).toBe("true"));
+  const projectsAgain = await screen.findByRole("link", { name: "交付工程" });
+  await waitFor(() => expect(document.activeElement).toBe(projectsAgain));
+
+  // 5. Shift+Tab 从首项退回触发器并收起
+  fireEvent.keyDown(projectsAgain, { key: "Tab", shiftKey: true });
+  expect(document.activeElement).toBe(deliveryBtn);
+  expect(deliveryBtn.getAttribute("aria-expanded")).toBe("false");
+
+  // 6. 从末项按 Tab 正常离开当前浮层并切往下一个侧栏项“运维作业”
+  fireEvent.keyDown(deliveryBtn, { key: "Enter" });
+  const ledgerAgain = await screen.findByRole("link", { name: "交付台账" });
+  ledgerAgain.focus();
+  fireEvent.keyDown(ledgerAgain, { key: "Tab" });
+  expect(document.activeElement).toBe(opsBtn);
+
+  // 7. “运维作业”只列出有权的“执行记录”（不含无权的“命令执行”），末项按 Tab 离开侧栏进入主区按钮
+  expect(opsBtn.getAttribute("aria-expanded")).toBe("true");
+  const runsLink = await screen.findByRole("link", { name: "执行记录" });
+  expect(screen.queryByRole("link", { name: "命令执行" })).toBeNull();
+  fireEvent.keyDown(opsBtn, { key: "Tab" });
+  expect(document.activeElement).toBe(runsLink);
+  fireEvent.keyDown(runsLink, { key: "Tab" });
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: "主区按钮" }));
+
+  // 8. 点击浮层子链正常导航并收起浮层
+  fireEvent.focus(deliveryBtn);
+  const target = await screen.findByRole("link", { name: "交付台账" });
+  fireEvent.click(target);
+  await waitFor(() => expect(router.state.location.pathname).toBe("/console/env/main/delivery/ledger"));
+  expect(deliveryBtn.getAttribute("aria-expanded")).toBe("false");
 });

@@ -8,6 +8,11 @@
 .brand { display: flex; align-items: center; gap: var(--hi-space-8); width: calc(var(--hi-size-sidebar) - var(--hi-space-8)); flex: none; }
 .logo { display: inline-flex; align-items: center; gap: var(--hi-space-8); font-size: var(--hi-font-size-lg); line-height: var(--hi-line-height-lg);
   font-weight: 600; color: var(--hi-color-text); border-radius: var(--hi-radius); white-space: nowrap; }
+/* 显式保留链接焦点环，避免组件库运行时注入的 a:focus { outline: none } 覆盖全局 :focus-visible（DESIGN.md 4.3、8.8） */
+.header a.logo:focus-visible,
+.sidebar a.navItem:focus-visible,
+.drawerNav a.navItem:focus-visible { outline: 2px solid var(--hi-color-accent); outline-offset: 2px; }
+.header .crumb a:focus-visible { outline: 2px solid var(--hi-color-accent); outline-offset: -2px; border-radius: var(--hi-radius-sm); }
 .crumb { display: flex; align-items: center; gap: var(--hi-space-8); flex: 0 1 auto; min-width: 0; padding-left: var(--hi-space-4); color: var(--hi-color-text-tertiary);
   white-space: nowrap; overflow: hidden; }
 .crumb a { color: var(--hi-color-text-tertiary); }
@@ -81,11 +86,12 @@
 .collapsed .navLabel, .collapsed .chev, .collapsed .count { display: none; }
 .collapsed .sub { display: none; }
 .collapsed .divider { margin: var(--hi-space-8) var(--hi-space-4); }
-.flyout { min-width: 168px; padding: 6px; }
+.flyout { min-width: 168px; padding: 6px; outline: none; }
 .flyoutTitle { padding: 6px 10px 4px; font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm); color: var(--hi-color-text-tertiary); }
 .flyoutItem { display: flex; align-items: center; height: 32px; padding: 0 10px; border-radius: var(--hi-radius-sm); color: var(--hi-color-text); }
 .flyoutItem:hover { background: var(--hi-color-fill-2); }
 .flyoutItem.active { box-shadow: none; background: var(--hi-color-fill-selected); }
+.flyout a.flyoutItem:focus-visible { outline: 2px solid var(--hi-color-accent); outline-offset: -2px; }
 
 /* ---------- 内容区：固定占满页头以下、侧栏以右；滚动只发生在卡片内部 ---------- */
 .main { position: fixed; inset: var(--hi-size-header) 0 0 var(--hi-size-sidebar); display: flex; flex-direction: column; gap: var(--hi-space-16);
@@ -136,6 +142,8 @@
 .shortcutTable { width: 100%; border-collapse: collapse; }
 .shortcutTable td { padding: var(--hi-space-8) 0; border-bottom: 1px solid var(--hi-color-split); }
 .shortcutTable td:first-child { width: 160px; }
+.manualSection { margin-top: var(--hi-space-16); display: flex; flex-direction: column; gap: var(--hi-space-8); }
+.manualList { margin: 0; padding-left: 20px; list-style: disc; display: flex; flex-direction: column; gap: var(--hi-space-8); color: var(--hi-color-text); }
 .whatsNew { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--hi-space-16) var(--hi-space-24); margin-top: var(--hi-space-16);
   max-height: 60vh; overflow: auto; }
 .whatsNewGroup { display: flex; flex-direction: column; gap: var(--hi-space-2); }

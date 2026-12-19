@@ -101,6 +101,7 @@ func (s *Service) RegisterRBAC(m *http.ServeMux) {
 }
 
 func (s *Service) handleMeProfile(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
 	actor, ok := s.Actor(w, r)
 	if !ok {
 		return
@@ -127,6 +128,7 @@ func (s *Service) handleMeProfile(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) handleMePermissions(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
 	actor, ok := s.Actor(w, r)
 	if !ok {
 		return

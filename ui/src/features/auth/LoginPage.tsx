@@ -12,7 +12,7 @@ import { Lock, ShieldCheck, User } from "lucide-react";
 import { msg } from "@/i18n";
 import { Logo } from "@/components/Logo/Logo";
 import { PasswordRules, passwordValid } from "@/components/Password/PasswordRules";
-import { api } from "@/lib/request/client";
+import { api, broadcastAuthzSync, resetLastPermVersion } from "@/lib/request/client";
 import { isApiError } from "@/lib/request/errors";
 import { authApi, safeReturnTo, type Me, type SsoProvider } from "@/lib/auth";
 import { LoginStage } from "./stage/LoginStage";
@@ -71,7 +71,9 @@ export function LoginPage() {
   const sso = useQuery({ queryKey: ["auth", "sso"], queryFn: authApi.ssoProvider, retry: false, staleTime: 5 * 60_000 });
 
   const finish = () => {
+    resetLastPermVersion();
     qc.clear();
+    broadcastAuthzSync("authz-changed");
     navigate(returnTo, { replace: true });
   };
 

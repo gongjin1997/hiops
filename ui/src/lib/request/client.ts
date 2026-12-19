@@ -4,8 +4,27 @@ import { msg } from "@/i18n";
 import { ApiError, parseErrorBody } from "./errors";
 
 export const API_BASE = "/api/v1";
+export const PERM_VERSION_HEADER = "X-HiOPS-Perm-Version";
+export const AUTHZ_SYNC_CHANNEL = "hiops-authz-sync";
 const CSRF_COOKIE = "hiops_csrf";
 const CSRF_HEADER = "X-CSRF-Token";
+
+export interface AuthzSyncMessage {
+  type: "authz-changed" | "session-ended";
+  version?: string;
+}
+
+/** 退出登录或重新登录后通知同源其他标签页立即核对会话与权限，避免跨标签沿用旧账号缓存。 */
+export function broadcastAuthzSync(type: AuthzSyncMessage["type"], version?: string): void {
+  if (typeof BroadcastChannel === "undefined") return;
+  try {
+    const ch = new BroadcastChannel(AUTHZ_SYNC_CHANNEL);
+    ch.postMessage({ type, version } satisfies AuthzSyncMessage);
+    ch.close();
+  } catch {
+    // 忽略不支持或已关闭通道时的异常
+  }
+}
 
 export type Query = Record<string, string | number | boolean | null | undefined | readonly (string | number)[]>;
 
@@ -32,6 +51,67 @@ let onUnauthenticated: UnauthenticatedHandler | null = null;
 /** 外壳在启动时注册：会话失效时跳到登录页并带返回地址。 */
 export function setUnauthenticatedHandler(fn: UnauthenticatedHandler | null): void {
   onUnauthenticated = fn;
+}
+
+export type AuthzSignal =
+  | { kind: "version"; version: string }
+  | { kind: "denied"; status: 403 | 404; path: string };
+
+type AuthzSignalHandler = (signal: AuthzSignal) => void;
+let onAuthzSignal: AuthzSignalHandler | null = null;
+let lastPermVersion = "";
+
+/** 外壳在启动时注册：收到服务端新权限版本头或 403/环境 404 时立即刷新权限与导航。 */
+export function setAuthzSignalHandler(fn: AuthzSignalHandler | null): void {
+  onAuthzSignal = fn;
+}
+
+export function getLastPermVersion(): string {
+  return lastPermVersion;
+}
+
+export function resetLastPermVersion(): void {
+  lastPermVersion = "";
+}
+
+/** 环境作用域接口在失去环境成员资格时按防枚举契约返回 404，需要触发权限重校验。 */
+export function isEnvScopedApiPath(path: string): boolean {
+  return /^\/(?:environments|projects|system\/environments)\/[^/]+(?:\/|$)/.test(path);
+}
+
+function observePermVersion(res: Response): string | null {
+  const version = res.headers.get(PERM_VERSION_HEADER);
+  if (version) {
+    lastPermVersion = version;
+    if (onAuthzSignal) onAuthzSignal({ kind: "version", version });
+  }
+  return version;
+}
+
+export interface AuthzProbeResult {
+  status: number;
+  version: string | null;
+}
+
+/** 静默探针：只读取服务端权限版本头，版本未变时不触碰页面缓存，避免合法页面失焦或丢输入。 */
+export async function probeAuthzVersion(signal?: AbortSignal): Promise<AuthzProbeResult | null> {
+  try {
+    const res = await fetch(apiUrl("/me"), {
+      method: "GET",
+      credentials: "same-origin",
+      headers: { Accept: "application/json", "Cache-Control": "no-store" },
+      signal,
+    });
+    const version = res.headers.get(PERM_VERSION_HEADER);
+    if (version) lastPermVersion = version;
+    if (res.status === 401 && onUnauthenticated) {
+      onUnauthenticated(new ApiError(401, msg.common.errors.sessionEnded));
+    }
+    void res.body?.cancel().catch(() => undefined);
+    return { status: res.status, version };
+  } catch {
+    return null;
+  }
 }
 
 export function readCookie(name: string): string {
@@ -113,6 +193,7 @@ async function send(method: string, path: string, opts: RequestOptions): Promise
 export async function request<T>(method: string, path: string, opts: RequestOptions = {}): Promise<T> {
   const upper = method.toUpperCase();
   const res = await send(upper, path, opts);
+  observePermVersion(res);
 
   if (!res.ok) {
     let parsed: unknown = null;
@@ -124,6 +205,9 @@ export async function request<T>(method: string, path: string, opts: RequestOpti
     }
     const err = parseErrorBody(res.status, parsed, msg.common.errors.operationFailed(res.status));
     if (res.status === 401 && !opts.skipAuthRedirect && onUnauthenticated) onUnauthenticated(err);
+    if (onAuthzSignal && (res.status === 403 || (res.status === 404 && isEnvScopedApiPath(path)))) {
+      onAuthzSignal({ kind: "denied", status: res.status as 403 | 404, path });
+    }
     throw err;
   }
 

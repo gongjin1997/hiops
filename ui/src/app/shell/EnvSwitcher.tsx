@@ -25,7 +25,7 @@ export function EnvClassTag({ cls }: { cls: string }) {
   return <StatusTag tone={ENV_CLASS_TONE[c]} icon={false}>{T.envClass[c]}</StatusTag>;
 }
 
-export function EnvSwitcher({ env, platform, canManage }: { env: string | undefined; platform: boolean; canManage: boolean }) {
+export function EnvSwitcher({ env, platform, canManage, stayWhere, onOpen }: { env: string | undefined; platform: boolean; canManage: boolean; stayWhere?: string; onOpen?: () => void }) {
   const target = useContext(MemberTarget);
   const files = useContext(FilesTarget);
   const environments = useEnvironments();
@@ -54,7 +54,10 @@ export function EnvSwitcher({ env, platform, canManage }: { env: string | undefi
   function changeOpen(next: boolean) {
     setOpen(next);
     setQ("");
-    if (next) setActive(Math.max(0, all.findIndex((e) => e.id === env)));
+    if (next) {
+      setActive(Math.max(0, all.findIndex((e) => e.id === env)));
+      onOpen?.();
+    }
   }
 
   useEffect(() => {
@@ -99,7 +102,7 @@ export function EnvSwitcher({ env, platform, canManage }: { env: string | undefi
   };
 
   const activeId = list[active] ? `env-opt-${list[active].id}` : undefined;
-  const where = nav ? (nav.item ? `${nav.group.label} › ${nav.item.label}` : nav.group.label) : "";
+  const where = stayWhere ?? (nav ? (nav.item ? `${nav.group.label} › ${nav.item.label}` : nav.group.label) : "");
   const panel = (
     <div className={p.panel} onKeyDown={onKeyDown}>
       {(data?.length ?? 0) > 8 && (
@@ -201,7 +204,7 @@ export function EnvSwitcher({ env, platform, canManage }: { env: string | undefi
         ) : (
           <>
             {current && <EnvClassTag cls={current.class} />}
-            <span className={p.switchName}>{current?.name ?? env}</span>
+            <span className={p.switchName}>{current?.name || T.envPanel.title}</span>
           </>
         )}
         <ChevronDown size={16} aria-hidden className={p.chev} />

@@ -89,3 +89,51 @@ it("多环境搜索时空结果与输入法回车不跳转，关闭后清空检�
   expect(screen.getAllByRole("option")).toHaveLength(9);
   expect(writes).toEqual([]);
 });
+
+it("加载中、失权或未知深链接环境不回显原始 32 位环境编号，展示可读“切换环境”且可合法切换", async () => {
+  const rawId = "f89aa9209cd60b70bdb773d0bd1c116c";
+  const prod = { id: "main", name: "华东生产", class: "production", role: "viewer" };
+
+  // 1. 环境列表加载中：不回显 rawId，也不误标生产
+  const pendingClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
+  const pendingRouter = createMemoryRouter(
+    [{ path: "*", element: <EnvSwitcher env={rawId} platform={false} canManage={false} /> }],
+    { initialEntries: [`/console/env/${rawId}/home`] },
+  );
+  render(
+    <ConfigProvider theme={{ token: { motion: false } }}><App>
+      <QueryClientProvider client={pendingClient}><RouterProvider router={pendingRouter} /></QueryClientProvider>
+    </App></ConfigProvider>,
+  );
+  const loadingBtn = screen.getByRole("button", { name: "切换环境" });
+  expect(loadingBtn.textContent).toBe("切换环境");
+  expect(loadingBtn.textContent).not.toContain(rawId);
+  cleanup();
+
+  // 2. 已移出环境 / 未知深链接：不回显 rawId，打开弹层仍可合法切换到可访问环境
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  client.setQueryData(envKeys.list, [prod]);
+  const writes: unknown[] = [];
+  vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+    if (init.method !== "GET") writes.push([init.method, url, JSON.parse(String(init.body))]);
+    return Response.json([prod]);
+  });
+  const router = createMemoryRouter(
+    [{ path: "*", element: <EnvSwitcher env={rawId} platform={false} canManage={false} /> }],
+    { initialEntries: [`/console/env/${rawId}/assets/hosts`] },
+  );
+  render(
+    <ConfigProvider theme={{ token: { motion: false } }}><App>
+      <QueryClientProvider client={client}><RouterProvider router={router} /></QueryClientProvider>
+    </App></ConfigProvider>,
+  );
+  const btn = screen.getByRole("button", { name: "切换环境" });
+  expect(btn.textContent).toBe("切换环境");
+  expect(btn.textContent).not.toContain(rawId);
+  expect(btn.textContent).not.toContain("生产");
+  fireEvent.click(btn);
+  fireEvent.click(await screen.findByRole("option", { name: /华东生产/ }));
+  await waitFor(() => expect(router.state.location.pathname).toBe("/console/env/main/assets/hosts"));
+  expect(writes).toEqual([["POST", "/api/v1/session/environment", { environmentId: "main" }]]);
+});

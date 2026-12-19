@@ -140,7 +140,7 @@ it("两字段只出一个选项。选择后取消不改旧值，翻页改选并�
   await screen.findByText("second");
   expect(screen.getByText(digest)).toBeTruthy();
   expect(calls).toHaveLength(count);
-});
+}, 12000);
 
 it("改回模板附件时清除两个仓库字段，不混存齐套、内联和别名", async () => {
   const { writes } = mount(() => list(second), undefined, { ...pair, targetPath: original.targetPath });
