@@ -15,7 +15,9 @@ function identify(id: string, me?: Me, nav?: Navigation, envs?: Environment[]) {
     (platform && nav.platformPermissions.includes("system.environment:write") && nav.permissions.includes("system.environment:write"));
   if (!platform && !write) return;
   const accounts = platform && nav.platformPermissions.includes("system.user:read") && nav.permissions.includes("system.user:read");
-  return { id, actor: user.id, platform, accounts, write, key: JSON.stringify([id, user.id, user.subjectType, platform, accounts, write]) };
+  // 级别说明读权限目录，接口要平台的 system.role:read
+  const levels = platform && nav.platformPermissions.includes("system.role:read") && nav.permissions.includes("system.role:read");
+  return { id, actor: user.id, platform, accounts, write, levels, key: JSON.stringify([id, user.id, user.subjectType, platform, accounts, write, levels]) };
 }
 
 // 只接受当前主体在地址所指环境的新授权。旧表单回调也要重查查询缓存。

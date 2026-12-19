@@ -81,7 +81,8 @@ func (s *Service) RegisterRBAC(m *http.ServeMux) {
 	// Permission catalog & built-in roles (read-only per Z7; custom roles/groups/bindings/policies removed)
 	s.registerDeclared(m, httpx.RouteSpec{
 		Method: "GET", Pattern: "/system/permissions", Permission: perm.PermSystemRoleRead, Scope: httpx.ScopePlatform,
-		Summary: "查询平台全部内置权限项目录",
+		Summary: "查询平台全部内置权限项目录（每项带最低成员级别）", OperationID: "getSystemPermissions",
+		Response: PermissionCatalog{},
 	}, s.handleListPermissions)
 	s.registerDeclared(m, httpx.RouteSpec{
 		Method: "GET", Pattern: "/system/roles", Permission: perm.PermSystemRoleRead, Scope: httpx.ScopePlatform,
@@ -148,8 +149,27 @@ func (s *Service) handleMePermissions(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// PermissionCatalogItem 是权限目录的一项，带上服务端判权用的最低级别（perm.LevelOf）：
+// read 只读、operate 实施、manage 管理、platform 平台管理员。
+type PermissionCatalogItem struct {
+	perm.PermissionDefinition
+	Level string `json:"level"`
+}
+
+// PermissionCatalog 是 GET /system/permissions 的响应：成员分区的“级别说明”按它列出每个级别能做什么。
+type PermissionCatalog struct {
+	Items []PermissionCatalogItem `json:"items"`
+}
+
 func (s *Service) handleListPermissions(w http.ResponseWriter, _ *http.Request) {
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": perm.AllPermissions()})
+	defs := perm.AllPermissions()
+	out := PermissionCatalog{Items: make([]PermissionCatalogItem, 0, len(defs))}
+	for _, def := range defs {
+		// 启动时 ValidateLevelCatalog 保证每一项都登记了级别
+		level, _ := perm.LevelOf(def.Code)
+		out.Items = append(out.Items, PermissionCatalogItem{PermissionDefinition: def, Level: level.String()})
+	}
+	httpx.WriteJSON(w, http.StatusOK, out)
 }
 
 func (s *Service) handleListRoles(w http.ResponseWriter, r *http.Request) {

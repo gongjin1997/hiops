@@ -2628,6 +2628,18 @@ export interface PeerProbeStatusView {
   targetNode: string;
 }
 
+export interface PermissionCatalog {
+  items?: PermissionCatalogItem[];
+}
+
+export interface PermissionCatalogItem {
+  code?: string;
+  domain?: string;
+  label?: string;
+  level?: string;
+  scopeType?: string;
+}
+
 export interface PlanItem {
   action?: string;
   artifactDigest?: string;

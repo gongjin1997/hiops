@@ -2253,13 +2253,27 @@ func TestZ3SimplifiedLevelAuthzAndPortalMappingPostgres(t *testing.T) {
 	if mgrPerms.IsPlatformAdmin || mgrPerms.Level != "manage" || len(mgrPerms.PlatformPermissions) != 0 || len(mgrPerms.EnvPermissions) != 61 || !slices.Contains(mgrPerms.EnvPermissions, perm.PermAuditLogRead) {
 		t.Fatalf("unexpected manage /me/permissions: %+v", mgrPerms)
 	}
-	var permCatalog struct {
-		Items []perm.PermissionDefinition `json:"items"`
-	}
+	var permCatalog iam.PermissionCatalog
 	identityRequest(t, h, "GET", "/api/v1/system/permissions", nil, pAdminCookie, 200, &permCatalog)
 	if len(permCatalog.Items) != 73 {
 		t.Fatalf("expected 73 permissions in /api/v1/system/permissions (12 platform + 61 env), got %d", len(permCatalog.Items))
 	}
+	// P6-15 级别说明：每项带服务端判权用的最低级别，与 perm.LevelOf 一致，平台项都是 platform。
+	levelCount := map[string]int{}
+	for _, item := range permCatalog.Items {
+		want, ok := perm.LevelOf(item.Code)
+		if !ok || item.Level != want.String() || item.Label == "" || item.Domain == "" {
+			t.Fatalf("unexpected catalog item %+v (want level %q)", item, want.String())
+		}
+		if item.ScopeType == perm.ScopePlatform && item.Level != "platform" {
+			t.Fatalf("platform permission %s must be platform level, got %q", item.Code, item.Level)
+		}
+		levelCount[item.Level]++
+	}
+	if levelCount["platform"] != 12 || levelCount["manage"] != 12 || levelCount["read"] != 16 || levelCount["operate"] != 33 {
+		t.Fatalf("unexpected level counts in permission catalog: %v", levelCount)
+	}
+	identityRequest(t, h, "GET", "/api/v1/system/permissions", nil, manageCookie, 403, nil)
 	if opPerms.Level != "operate" || !slices.Contains(opPerms.EnvPermissions, perm.PermDeliveryProjectExecute) || slices.Contains(opPerms.EnvPermissions, perm.PermAuditLogRead) {
 		t.Fatalf("unexpected operate /me/permissions: %+v", opPerms)
 	}
