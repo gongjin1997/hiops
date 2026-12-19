@@ -1,7 +1,7 @@
 // 确认（DESIGN.md 5.14、8.3）：L2 用确认框写明对象和后果；L3 再加“输入名称以确认”。对生产环境执行时在标题上方显示红色的环境标签。
 // 用法：const confirm = useConfirm(); const ok = await confirm({ title, content, okText, danger: true, typeToConfirm, onOk });
-import { createContext, useCallback, useContext, useRef, useState, type ReactNode } from "react";
-import { Button, Flex, Form, Input, Modal } from "antd";
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { Button, Flex, Form, Input, Modal, type InputRef } from "antd";
 import { TriangleAlert, Trash2 } from "lucide-react";
 import { msg } from "@/i18n";
 import { StatusTag } from "../display/Status";
@@ -39,6 +39,42 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>("");
   const cancelRef = useRef<HTMLButtonElement>(null);
+  const okRef = useRef<HTMLButtonElement>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<InputRef>(null);
+  const focusFrame = useRef<number | undefined>(undefined);
+
+  const focusInitial = useCallback((item: Pending | null) => {
+    if (!item) return;
+    if (item.typeToConfirm) {
+      const input = inputRef.current?.input;
+      if (input && document.activeElement !== input) input.focus();
+      return;
+    }
+    const cancel = cancelRef.current;
+    if (!cancel) return;
+    const active = document.activeElement;
+    // 已经由操作者或失败提示移到正文或底部按钮上的焦点不再抢回；落在弹窗外、外框或关闭按钮上时归位到“取消”。
+    const inContent = active === cancel || active === okRef.current || !!(active && bodyRef.current?.contains(active));
+    if (!inContent) cancel.focus();
+  }, []);
+
+  useEffect(() => {
+    if (!pending) return;
+    if (focusFrame.current !== undefined) window.cancelAnimationFrame(focusFrame.current);
+    focusFrame.current = window.requestAnimationFrame(() => {
+      focusFrame.current = window.requestAnimationFrame(() => {
+        focusFrame.current = undefined;
+        focusInitial(pending);
+      });
+    });
+    return () => {
+      if (focusFrame.current !== undefined) {
+        window.cancelAnimationFrame(focusFrame.current);
+        focusFrame.current = undefined;
+      }
+    };
+  }, [pending, focusInitial]);
 
   const open = useCallback((o: ConfirmOptions) => new Promise<boolean>((resolve) => {
     setTyped("");
@@ -84,7 +120,7 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
         mask={{ closable: !busy }}
         keyboard={!busy}
         onCancel={() => close(false)}
-        afterOpenChange={(v) => v && !p?.typeToConfirm && cancelRef.current?.focus()}
+        afterOpenChange={(v) => v && focusInitial(p)}
         title={
           p && (
             <Flex vertical gap={8} align="flex-start">
@@ -99,14 +135,14 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
         footer={
           p && [
             <Button key="cancel" ref={cancelRef} onClick={() => close(false)} disabled={busy}>{p.cancelText ?? msg.common.cancel}</Button>,
-            <Button key="ok" type="primary" danger={p.danger} loading={busy} disabled={blocked} onClick={() => void confirmOk()}>
+            <Button key="ok" ref={okRef} type="primary" danger={p.danger} loading={busy} disabled={blocked} onClick={() => void confirmOk()}>
               {p.okText}
             </Button>,
           ]
         }
       >
         {p && (
-          <Flex vertical gap={12} className={[s.body, icon ? s.indent : ""].join(" ")}>
+          <Flex ref={bodyRef} vertical gap={12} className={[s.body, icon ? s.indent : ""].join(" ")}>
             {p.content && <div>{p.content}</div>}
             {p.typeToConfirm && (
               <Form layout="vertical" component={false}>
@@ -115,7 +151,7 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
                   style={{ marginBottom: 0 }}
                   label={<span>{p.typeKind === "environment" ? msg.common.typeEnvToConfirmBefore : msg.common.typeToConfirmBefore} <b>{p.typeToConfirm}</b> {msg.common.typeToConfirmAfter}</span>}
                 >
-                  <Input id="hi-type-confirm" value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="off" autoFocus
+                  <Input ref={inputRef} id="hi-type-confirm" value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="off" autoFocus
                     onPressEnter={() => !blocked && void confirmOk()} />
                 </Form.Item>
               </Form>

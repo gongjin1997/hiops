@@ -1,9 +1,9 @@
 // 对话框表单（DESIGN.md 5.14）：打开后焦点落在第一个能填的字段上，跳过禁用和只读的；没有能填的字段时留在对话框里；
 // 入场动画结束前焦点已经被页面放到对话框里别处的，不再抢走。
 // 组件库在打开时把焦点给对话框自己，字段上的 autoFocus 在挂载时对话框还没进文档，常常不生效，所以由 FormModal 统一做。
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { afterEach, expect, it } from "vitest";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { ConfigProvider, Form, Input } from "antd";
 import { FormModal } from "../Forms";
 
@@ -65,4 +65,55 @@ it("入场动画结束前焦点已经在对话框里别处的，不抢回第一�
   // 等“已打开”的通知过去，焦点仍在按钮上
   await new Promise((r) => setTimeout(r, 300));
   expect(document.activeElement).toBe(copy);
+});
+
+it("未收到入场动画结束回调时（motion 开启），从关闭切换为打开仍把焦点落到首个可填字段", async () => {
+  function Demo() {
+    const [visible, setVisible] = useState(false);
+    return (
+      <ConfigProvider button={{ autoInsertSpace: false }}>
+        <button type="button" onClick={() => setVisible(true)}>打开表单</button>
+        <FormModal open={visible} title="新建项" onClose={() => setVisible(false)} onSubmit={() => setVisible(false)}>
+          <Form layout="vertical">
+            <Form.Item label="名称"><Input aria-label="名称" /></Form.Item>
+          </Form>
+        </FormModal>
+      </ConfigProvider>
+    );
+  }
+  render(<Demo />);
+  const trigger = screen.getByRole("button", { name: "打开表单" });
+  trigger.focus();
+  fireEvent.click(trigger);
+  const input = await screen.findByLabelText("名称");
+  await waitFor(() => expect(document.activeElement).toBe(input));
+});
+
+it("关闭后再次重开仍把焦点落到首个可填字段", async () => {
+  function Demo() {
+    const [visible, setVisible] = useState(false);
+    return (
+      <ConfigProvider theme={{ token: { motion: false } }} button={{ autoInsertSpace: false }}>
+        <button type="button" onClick={() => setVisible(true)}>打开表单</button>
+        <FormModal open={visible} title="新建项" onClose={() => setVisible(false)} onSubmit={() => setVisible(false)}>
+          <Form layout="vertical">
+            <Form.Item label="名称"><Input aria-label="名称" /></Form.Item>
+          </Form>
+        </FormModal>
+      </ConfigProvider>
+    );
+  }
+  render(<Demo />);
+  const trigger = screen.getByRole("button", { name: "打开表单" });
+  trigger.focus();
+  fireEvent.click(trigger);
+  const input = await screen.findByLabelText("名称");
+  await waitFor(() => expect(document.activeElement).toBe(input));
+
+  fireEvent.click(screen.getByRole("button", { name: "取消" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+  fireEvent.click(trigger);
+  const inputAgain = await screen.findByLabelText("名称");
+  await waitFor(() => expect(document.activeElement).toBe(inputAgain));
 });

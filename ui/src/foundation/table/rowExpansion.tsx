@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import type { TableProps } from "antd";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { IconButton } from "../display/IconButton";
+import s from "./dataTable.module.css";
 
 export function rowExpansion<T>({ show, hide, name, render }: {
   /** 收起时按钮的名称，如“展开计划明细” */
@@ -16,13 +17,15 @@ export function rowExpansion<T>({ show, hide, name, render }: {
   return {
     columnWidth: 48,
     expandIcon: ({ expanded, record, onExpand }) => (
-      <IconButton
-        size="small"
-        label={(expanded ? hide : show) + " · " + name(record)}
-        aria-expanded={!!expanded}
-        icon={expanded ? <ChevronDown size={16} aria-hidden /> : <ChevronRight size={16} aria-hidden />}
-        onClick={(e) => onExpand(record, e)}
-      />
+      <span className={s.expand}>
+        <IconButton
+          size="small"
+          label={(expanded ? hide : show) + " · " + name(record)}
+          aria-expanded={!!expanded}
+          icon={expanded ? <ChevronDown size={16} aria-hidden /> : <ChevronRight size={16} aria-hidden />}
+          onClick={(e) => onExpand(record, e)}
+        />
+      </span>
     ),
     expandedRowRender: (row) => render(row),
   };

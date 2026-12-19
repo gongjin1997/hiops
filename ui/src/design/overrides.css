@@ -39,10 +39,12 @@
   font-size: var(--hi-font-size-label);
   line-height: var(--hi-line-height-label);
   font-weight: 600;
-  padding-block: 9.5px; /* 高 40 含 1px 底线 */
+  padding-block: 9.5px !important; /* 高 40 含 1px 底线，不随三档密度变化 */
   white-space: nowrap;
   border-bottom-color: var(--hi-color-border);
 }
+/* 表头全选框与表头文字共用 20px 行高，避免把表头撑到 42px */
+.ant-table-wrapper .ant-table-thead .ant-checkbox-wrapper { line-height: var(--hi-line-height-label); }
 /* 紧凑密度（size=small）的内边距规则选择器更长，所以这里用 !important */
 .hi-table-card .ant-table-thead > tr > :first-child,
 .hi-table-card .ant-table-tbody > tr:not(.ant-table-placeholder) > :first-child { padding-inline-start: 24px !important; }
@@ -99,4 +101,39 @@
   .ant-modal .ant-modal-container { max-height: calc(100vh - 24px) !important; }
   .ant-alert { flex-wrap: wrap; }
   .ant-alert > .ant-alert-actions { order: 3; flex-basis: 100%; margin-inline-start: 24px; margin-top: 8px; }
+}
+
+/* 12. 状态点（5.11）：8px 形状在颜色之外区分五种状态，减少红绿色觉障碍误读；
+       成功与中性用圆、警告用菱形、错误用方块、进行中用 1 秒旋转的缺口圆环（去掉默认脉冲光晕）。 */
+.ant-badge.ant-badge-status .ant-badge-status-dot {
+  width: 8px !important;
+  height: 8px !important;
+  border-radius: 50% !important;
+}
+.ant-badge.ant-badge-status .ant-badge-status-default {
+  background-color: var(--hi-color-neutral-icon) !important;
+}
+.ant-badge.ant-badge-status .ant-badge-status-success {
+  background-color: var(--hi-color-success-icon) !important;
+}
+.ant-badge.ant-badge-status .ant-badge-status-warning {
+  background-color: var(--hi-color-warning-icon) !important;
+  border-radius: 1px !important;
+  transform: rotate(45deg) scale(0.9);
+}
+.ant-badge.ant-badge-status .ant-badge-status-error {
+  background-color: var(--hi-color-error) !important;
+  border-radius: 1px !important;
+}
+.ant-badge.ant-badge-status .ant-badge-status-processing {
+  background-color: transparent !important;
+  border: 2px solid var(--hi-color-info-icon);
+  border-right-color: transparent;
+  animation: hi-spin 1s linear infinite;
+}
+.ant-badge.ant-badge-status .ant-badge-status-processing::after {
+  display: none !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ant-badge.ant-badge-status .ant-badge-status-processing { animation: none; }
 }

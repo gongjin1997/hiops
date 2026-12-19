@@ -14,7 +14,7 @@
   min-height: var(--hi-size-control); padding: var(--hi-space-4) var(--hi-space-12);
   border: 0; border-radius: var(--hi-radius); background: transparent; color: var(--hi-color-text); text-align: left; cursor: pointer;
 }
-.main:focus-visible { outline: 2px solid var(--hi-color-primary); outline-offset: -2px; }
+.main:focus-visible { outline: 2px solid var(--hi-color-accent); outline-offset: -2px; }
 .text { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; }
 .label, .hint { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .on .label { font-weight: 600; }
@@ -28,7 +28,7 @@
   border: 0; border-radius: var(--hi-radius-sm); background: transparent; color: var(--hi-color-text-secondary); cursor: pointer;
 }
 .more:hover { background: var(--hi-color-fill-1); color: var(--hi-color-text); }
-.more:focus-visible { display: inline-flex; outline: 2px solid var(--hi-color-primary); outline-offset: -2px; }
+.more:focus-visible { display: inline-flex; outline: 2px solid var(--hi-color-accent); outline-offset: -2px; }
 .hasMenu:hover .more, .hasMenu:focus-within .more, .hasMenu.on .more, .more[aria-expanded="true"] { display: inline-flex; }
 .hasMenu:hover .count, .hasMenu:focus-within .count, .hasMenu.on .count, .hasMenu.menuOpen .count { display: none; }
 
@@ -51,7 +51,7 @@
 /* 手机（3.6）：收成一行选择器，点开从底部升起完整列表，最高七成屏 */
 .picker { display: flex; align-items: center; gap: var(--hi-space-8); width: 100%; min-height: 48px; padding: var(--hi-space-8) var(--hi-space-16);
   border: 0; background: transparent; color: var(--hi-color-text); text-align: left; cursor: pointer; }
-.picker:focus-visible { outline: 2px solid var(--hi-color-primary); outline-offset: -2px; }
+.picker:focus-visible { outline: 2px solid var(--hi-color-accent); outline-offset: -2px; }
 .pickerLabel { flex: none; color: var(--hi-color-text-secondary); font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm); }
 .pickerValue { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
 .pickerIcon { flex: none; color: var(--hi-color-text-tertiary); }

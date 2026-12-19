@@ -302,6 +302,30 @@ function focusFirstField(root: HTMLElement | null) {
 export function FormModal({ open, title, onClose, onSubmit, submitting, submitText, cancelText, error, dirty, danger, children, readOnly, extraFooter, width = 520 }: OverlayFormProps & { width?: 520 | 800 }) {
   const guardedClose = useCloseGuard(!!dirty && !submitting, onClose);
   const panel = useRef<HTMLDivElement>(null);
+  const focusTimer = useRef<number | undefined>(undefined);
+
+  const scheduleFocus = () => {
+    if (focusTimer.current !== undefined) window.cancelAnimationFrame(focusTimer.current);
+    // 等两帧让门户节点和早期错误聚焦（如 setTimeout(0)）先完成，再补落第一个可填字段（兼容 Chrome 92 动画时序）
+    focusTimer.current = window.requestAnimationFrame(() => {
+      focusTimer.current = window.requestAnimationFrame(() => {
+        focusTimer.current = undefined;
+        focusFirstField(panel.current);
+      });
+    });
+  };
+
+  useEffect(() => {
+    if (!open) return;
+    scheduleFocus();
+    return () => {
+      if (focusTimer.current !== undefined) {
+        window.cancelAnimationFrame(focusTimer.current);
+        focusTimer.current = undefined;
+      }
+    };
+  }, [open]);
+
   return (
     <Modal
       open={open}
@@ -309,7 +333,11 @@ export function FormModal({ open, title, onClose, onSubmit, submitting, submitTe
       width={width}
       panelRef={panel}
       classNames={{ body: s.modalBody }}
-      afterOpenChange={(visible) => visible && focusFirstField(panel.current)}
+      afterOpenChange={(visible) => {
+        if (!visible) return;
+        focusFirstField(panel.current);
+        scheduleFocus();
+      }}
       onCancel={() => void guardedClose()}
       mask={{ closable: !dirty }}
       keyboard={!submitting}
