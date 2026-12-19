@@ -137,6 +137,8 @@ export interface HexGridProps {
   hidden?: string[];
   onlyBad?: boolean;
   badFirst?: boolean;
+  /** 显式重排键（切换分组方式或排序规则时传入；变化时清空本页留下的空位并按当前输入重新排位） */
+  layoutKey?: string | number;
   size?: number;
   selected?: Set<string>;
   onSelect?: (ids: Set<string>) => void;
@@ -238,9 +240,91 @@ interface CellsProps extends HexGridProps {
   restore?: boolean;
 }
 
+interface SlotState {
+  mode: HexMode;
+  badFirst: boolean;
+  layoutKey: string | number | undefined;
+  /** groupKey -> 有序槽位表；null 代表本页生命周期内被删除后保留的空位 */
+  groups: Map<string, (string | null)[]>;
+}
+
+interface LaidCell {
+  it: HexItem;
+  slot: number;
+  cx: number;
+  cy: number;
+  row: number;
+  col: number;
+}
+
+interface LaidGroup {
+  key: string;
+  name: string;
+  items: HexItem[];
+  slotCount: number;
+  cells: LaidCell[];
+  byId: Map<string, LaidCell>;
+}
+
+function uniqueItems(items: HexItem[]): HexItem[] {
+  const seen = new Set<string>();
+  const out: HexItem[] = [];
+  for (const it of items) {
+    if (seen.has(it.id)) continue;
+    seen.add(it.id);
+    out.push(it);
+  }
+  return out;
+}
+
+function sortItems(items: HexItem[], badFirst: boolean, kindOf: (st: string) => Kind): HexItem[] {
+  if (!badFirst) return items;
+  return [...items].sort((a, b) => Number(BAD.has(kindOf(b.state))) - Number(BAD.has(kindOf(a.state))));
+}
+
+function reconcileSlots(
+  prev: SlotState | null,
+  mode: HexMode,
+  badFirst: boolean,
+  layoutKey: string | number | undefined,
+  groups: HexGroup[],
+  kindOf: (st: string) => Kind,
+): SlotState {
+  const reset = !prev || prev.mode !== mode || prev.badFirst !== badFirst || prev.layoutKey !== layoutKey;
+  const nextGroups = new Map<string, (string | null)[]>();
+  for (const g of groups) {
+    const items = uniqueItems(g.items);
+    if (!items.length) continue;
+    const prevSlots = reset ? undefined : prev.groups.get(g.key);
+    if (!prevSlots) {
+      nextGroups.set(g.key, sortItems(items, badFirst, kindOf).map((it) => it.id));
+      continue;
+    }
+    const present = new Set(items.map((it) => it.id));
+    const placed = new Set<string>();
+    const slots: (string | null)[] = prevSlots.map((id) => {
+      if (id !== null && present.has(id) && !placed.has(id)) {
+        placed.add(id);
+        return id;
+      }
+      return null;
+    });
+    for (const it of items) {
+      if (!placed.has(it.id)) {
+        placed.add(it.id);
+        slots.push(it.id);
+      }
+    }
+    nextGroups.set(g.key, slots);
+  }
+  return { mode, badFirst, layoutKey, groups: nextGroups };
+}
+
 function Cells({ overview, initial, drill, restore, ...props }: CellsProps) {
-  const { mode, groups, labels, hidden = [], onlyBad, badFirst, selected, onSelect, onOpen, unit = msg.common.unitHost, hint, badLabel, warnLabel, twoColumns, ariaLabel } = props;
+  const { mode, groups, labels, hidden = [], onlyBad, badFirst, layoutKey, selected, onSelect, onOpen, unit = msg.common.unitHost, hint, badLabel, warnLabel, twoColumns, ariaLabel } = props;
   const wrapRef = useRef<HTMLDivElement>(null);
+  const slotStateRef = useRef<SlotState | null>(null);
+  const lastFocusRef = useRef<{ groupKey: string; slot: number } | null>(null);
   const [width, setWidth] = useState(800);
   useLayoutEffect(() => {
     const el = wrapRef.current;
@@ -263,25 +347,68 @@ function Cells({ overview, initial, drill, restore, ...props }: CellsProps) {
   const colWidth = twoColumns ? (width - 40) / 2 : width;
   const cols = Math.max(1, Math.floor((colWidth - w / 2) / w));
 
-  // 排列：默认按主机名；“异常优先”把每组里异常的格子排到组首
-  const laid = groups.map((g) => {
-    const items = badFirst ? [...g.items].sort((a, b) => Number(BAD.has(kindOf(b.state))) - Number(BAD.has(kindOf(a.state)))) : g.items;
-    return { ...g, items };
+  const posOf = (slot: number) => {
+    const row = Math.floor(slot / cols);
+    const col = slot % cols;
+    return { cx: w / 2 + col * w + (row % 2 ? w / 2 : 0), cy: R + row * pitchY, row, col };
+  };
+
+  // 原位槽位管理（DESIGN.md 5.19 行为 1）：仅针对成员层，汇总层（overview）按实时分组紧凑排布、不残留空组。
+  const nextSlotState = overview ? null : reconcileSlots(slotStateRef.current, mode, Boolean(badFirst), layoutKey, groups, kindOf);
+  useLayoutEffect(() => {
+    slotStateRef.current = nextSlotState;
   });
-  const flat = laid.flatMap((g, gi) => g.items.map((it, i) => ({ it, gi, i })));
+
+  const laid: LaidGroup[] = groups.map((g) => {
+    const items = uniqueItems(g.items);
+    const orderedSlots: (string | null)[] = overview
+      ? sortItems(items, Boolean(badFirst), kindOf).map((it) => it.id)
+      : (nextSlotState?.groups.get(g.key) ?? []);
+    const itemById = new Map(items.map((it) => [it.id, it]));
+    const cells: LaidCell[] = [];
+    const byId = new Map<string, LaidCell>();
+    for (let slot = 0; slot < orderedSlots.length; slot += 1) {
+      const id = orderedSlots[slot];
+      if (id === null) continue;
+      const it = itemById.get(id);
+      if (!it) continue;
+      const { cx, cy, row, col } = posOf(slot);
+      const cell: LaidCell = { it, slot, cx, cy, row, col };
+      cells.push(cell);
+      byId.set(id, cell);
+    }
+    return { key: g.key, name: g.name, items, slotCount: orderedSlots.length, cells, byId };
+  });
+
+  const flat = laid.flatMap((g, gi) => g.cells.map((c) => ({ ...c, gi, groupKey: g.key })));
   const grid = total <= KEYBOARD_LIMIT;
   const [focusId, setFocusId] = useState(initial);
-  const first = flat.findIndex(f => f.it.id === focusId);
-  const focus = first < 0 ? 0 : first;
+  const first = flat.findIndex((f) => f.it.id === focusId);
+  const fallbackFocus = (() => {
+    if (first >= 0 || !flat.length) return first < 0 ? 0 : first;
+    const prevPos = lastFocusRef.current;
+    if (!prevPos) return 0;
+    const inGroup = flat.map((f, idx) => ({ f, idx })).filter(({ f }) => f.groupKey === prevPos.groupKey);
+    if (!inGroup.length) return 0;
+    const after = inGroup.find(({ f }) => f.slot >= prevPos.slot);
+    return (after ?? inGroup[inGroup.length - 1]!).idx;
+  })();
+  const focus = first >= 0 ? first : fallbackFocus;
   const [hasFocus, setHasFocus] = useState(false);
   const [tipClosed, setTipClosed] = useState(false);
   const [keyboardCell, setKeyboardCell] = useState<SVGElement | null>(null);
-  const [hover, setHover] = useState<{ gi: number; i: number; id: string; x: number; y: number; anchor: SVGElement } | null>(null);
+  const [hover, setHover] = useState<{ groupKey: string; id: string; anchor: SVGElement } | null>(null);
   const prefix = useId();
   const cellId = (id: string) => overview || drill ? `${prefix}-hex-${encodeURIComponent(id)}` : `hex-${id}`;
   const focused = flat[focus];
   const activeId = grid && focused ? cellId(focused.it.id) : undefined;
   const grouped = !!overview;
+  useLayoutEffect(() => {
+    lastFocusRef.current = focused ? { groupKey: focused.groupKey, slot: focused.slot } : null;
+    if (focusId !== undefined && first < 0 && focused && focused.it.id !== focusId) {
+      setFocusId(focused.it.id);
+    }
+  }, [focused, focusId, first]);
   useLayoutEffect(() => {
     if (restore) wrapRef.current?.focus({ preventScroll: true });
   }, [restore]);
@@ -290,12 +417,6 @@ function Cells({ overview, initial, drill, restore, ...props }: CellsProps) {
     target?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
     setKeyboardCell(grouped && target instanceof SVGElement ? target : null);
   }, [activeId, hasFocus, grouped]);
-
-  const posOf = (i: number) => {
-    const row = Math.floor(i / cols);
-    const col = i % cols;
-    return { cx: w / 2 + col * w + (row % 2 ? w / 2 : 0), cy: R + row * pitchY, row, col };
-  };
 
   const toggleSel = (id: string) => {
     if (!onSelect) return;
@@ -310,14 +431,37 @@ function Cells({ overview, initial, drill, restore, ...props }: CellsProps) {
     else onOpen?.(it);
   };
 
+  const findVerticalTarget = (curIdx: number, dir: 1 | -1): number => {
+    const cur = flat[curIdx]!;
+    const g = laid[cur.gi]!;
+    if (g.cells.length > 0) {
+      const maxRow = g.cells[g.cells.length - 1]!.row;
+      for (let row = cur.row + dir; row >= 0 && row <= maxRow; row += dir) {
+        const candidates = g.cells.filter((c) => c.row === row);
+        if (!candidates.length) continue;
+        const exact = candidates.find((c) => c.col === cur.col);
+        const picked = exact ?? candidates.reduce((best, cand) => {
+          const dxCand = Math.abs(cand.cx - cur.cx);
+          const dxBest = Math.abs(best.cx - cur.cx);
+          if (dxCand !== dxBest) return dxCand < dxBest ? cand : best;
+          return Math.abs(cand.col - cur.col) < Math.abs(best.col - cur.col) ? cand : best;
+        });
+        const idx = flat.findIndex((f) => f.gi === cur.gi && f.slot === picked.slot);
+        if (idx >= 0) return idx;
+      }
+    }
+    for (let gi = cur.gi + dir; gi >= 0 && gi < laid.length; gi += dir) {
+      const idx = flat.findIndex((f) => f.gi === gi);
+      if (idx >= 0) return idx;
+    }
+    return curIdx;
+  };
+
   const onKeyDown = (e: KeyboardEvent) => {
     if (!grid || !flat.length) return;
     const cur = flat[focus];
     if (!cur) return;
-    const g = laid[cur.gi]!;
-    const p = posOf(cur.i);
     let next = focus;
-    const globalIndex = (gi: number, i: number) => flat.findIndex((f) => f.gi === gi && f.i === i);
     if (e.key === "Escape" && overview && (hover || !tipClosed)) {
       e.stopPropagation();
       setTipClosed(true);
@@ -327,14 +471,18 @@ function Cells({ overview, initial, drill, restore, ...props }: CellsProps) {
     if (e.key === "ArrowRight") next = Math.min(flat.length - 1, focus + 1);
     else if (e.key === "ArrowLeft") next = Math.max(0, focus - 1);
     else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-      const row = p.row + (e.key === "ArrowDown" ? 1 : -1);
-      const target = row * cols + p.col;
-      if (row >= 0 && row * cols < g.items.length) next = globalIndex(cur.gi, Math.min(target, g.items.length - 1));
-      else if (e.key === "ArrowDown" && cur.gi < laid.length - 1) next = globalIndex(cur.gi + 1, 0);
-      else if (e.key === "ArrowUp" && cur.gi > 0) next = globalIndex(cur.gi - 1, 0);
-    } else if (e.key === "PageDown" && cur.gi < laid.length - 1) next = globalIndex(cur.gi + 1, 0);
-    else if (e.key === "PageUp" && cur.gi > 0) next = globalIndex(cur.gi - 1, 0);
-    else if (e.key === " ") {
+      next = findVerticalTarget(focus, e.key === "ArrowDown" ? 1 : -1);
+    } else if (e.key === "PageDown") {
+      for (let gi = cur.gi + 1; gi < laid.length; gi += 1) {
+        const idx = flat.findIndex((f) => f.gi === gi);
+        if (idx >= 0) { next = idx; break; }
+      }
+    } else if (e.key === "PageUp") {
+      for (let gi = cur.gi - 1; gi >= 0; gi -= 1) {
+        const idx = flat.findIndex((f) => f.gi === gi);
+        if (idx >= 0) { next = idx; break; }
+      }
+    } else if (e.key === " ") {
       e.preventDefault();
       if (overview) onOpen?.(cur.it);
       else toggleSel(cur.it.id);
@@ -350,9 +498,12 @@ function Cells({ overview, initial, drill, restore, ...props }: CellsProps) {
     setFocusId(flat[next]?.it.id);
   };
 
-  const hovered = hover && laid[hover.gi]?.items[hover.i]?.id === hover.id ? hover : null;
+  const hoveredGi = hover ? laid.findIndex((g) => g.key === hover.groupKey) : -1;
+  const hoveredGroup = hoveredGi >= 0 ? laid[hoveredGi] : undefined;
+  const hoveredCell = hover && hoveredGroup ? hoveredGroup.byId.get(hover.id) : undefined;
+  const hovered = hover && hoveredGroup && hoveredCell ? { gi: hoveredGi, group: hoveredGroup, cell: hoveredCell, anchor: hover.anchor } : null;
   const anchor = hovered?.anchor ?? (hasFocus && !tipClosed ? keyboardCell : null);
-  const tip = overview && anchor && overview.data.summaries.get(hovered?.id ?? focused.it.id);
+  const tip = overview && anchor && overview.data.summaries.get(hovered?.cell.it.id ?? focused.it.id);
   return (
     <div
       ref={wrapRef}
@@ -366,7 +517,7 @@ function Cells({ overview, initial, drill, restore, ...props }: CellsProps) {
       aria-activedescendant={activeId}
     >
       {laid.map((g, gi) => {
-        const rows = Math.ceil(g.items.length / cols) || 1;
+        const rows = Math.ceil(g.slotCount / cols) || 1;
         const h = 2 * R + (rows - 1) * pitchY;
         const svgW = Math.min(colWidth, cols * w + (rows > 1 ? w / 2 : 0));
         const count = overview?.data.total ?? g.items.length;
@@ -384,8 +535,7 @@ function Cells({ overview, initial, drill, restore, ...props }: CellsProps) {
             </div>
             {overview && <p className={s.guide}>{grid ? t.hint : t.many}</p>}
             <svg className={s.svg} width={svgW} height={h} role={grid ? "row" : undefined} aria-hidden={!grid}>
-              {g.items.map((it, i) => {
-                const { cx, cy } = posOf(i);
+              {g.cells.map(({ it, cx, cy }) => {
                 const kind = kindOf(it.state);
                 const dim = hidden.includes(it.state) || (!!onlyBad && !BAD.has(kind));
                 const bucket = overview?.data.summaries.get(it.id);
@@ -400,13 +550,13 @@ function Cells({ overview, initial, drill, restore, ...props }: CellsProps) {
                     role={grid ? "gridcell" : undefined}
                     aria-label={description}
                     aria-selected={grid && !overview ? !!isSel : undefined}
-                    onMouseEnter={e => setHover({ gi, i, id: it.id, x: cx, y: cy, anchor: e.currentTarget })}
+                    onMouseEnter={e => setHover({ groupKey: g.key, id: it.id, anchor: e.currentTarget })}
                     onMouseLeave={() => setHover(null)}
                     onClick={(e) => onCellClick(e, it)}
                   >
                     <Cell kind={kind} cx={cx} cy={cy} r={r} w={w} dim={dim} />
                     {isSel && <path d={hexPath(cx, cy, r + 2.5, Math.max(1, w * 0.1))} fill="none" stroke={cssVar("color-primary")} strokeWidth={2} pointerEvents="none" />}
-                    {hovered && hovered.gi === gi && hovered.i === i && (
+                    {hovered && hovered.gi === gi && hovered.cell.it.id === it.id && (
                       <path d={hexPath(cx, cy, r + 2, Math.max(1, w * 0.1))} fill="none" stroke={cssVar("color-text-secondary")} strokeWidth={1.5} pointerEvents="none" />
                     )}
                     {isFocus && <path d={hexPath(cx, cy, r + 3, Math.max(1, w * 0.1))} fill="none" stroke={cssVar("color-accent")} strokeWidth={2} pointerEvents="none" />}
@@ -419,16 +569,15 @@ function Cells({ overview, initial, drill, restore, ...props }: CellsProps) {
       })}
       {tip && anchor && <GroupTip anchor={anchor} item={tip} names={overview.names} unit={unit} />}
       {hovered && !overview && (() => {
-        const g = laid[hovered.gi];
-        const it = g?.items[hovered.i];
-        if (!g || !it) return null;
+        const { group: g, cell } = hovered;
+        const { it } = cell;
         const svgs = wrapRef.current?.querySelectorAll("svg");
         const svgEl = svgs?.[hovered.gi];
         const host = wrapRef.current?.getBoundingClientRect();
         const box = svgEl?.getBoundingClientRect();
         if (!host || !box) return null;
-        const x = box.left - host.left + hovered.x;
-        const y = box.top - host.top + hovered.y;
+        const x = box.left - host.left + cell.cx;
+        const y = box.top - host.top + cell.cy;
         const right = x + w + 248 < host.width;
         const st = kinds[it.state];
         return (

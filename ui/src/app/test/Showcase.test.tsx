@@ -12,6 +12,19 @@ import { ConfirmProvider } from "@/foundation";
 import { msg } from "@/i18n";
 import { Component as Showcase } from "../showcase/routes";
 
+// jsdom 无原生 Canvas 2D 上下文，真实浏览器已验证 ECharts 渲染；局部替身消除 19 条 not implemented 噪音并保留 TimeSeries 的序列、数值表与空态断言。
+vi.mock("@/components/Chart/TimeSeriesImpl", () => ({
+  default: ({ ariaLabel, kind, series, x }: { ariaLabel: string; kind: string; series: { name: string; data: (number | null)[] }[]; x: string[] }) => (
+    <div
+      role="img"
+      aria-label={ariaLabel}
+      data-chart-kind={kind}
+      data-chart-x={x.join(",")}
+      data-chart-series={series.map((sr) => `${sr.name}:${sr.data.join("/")}`).join("|")}
+    />
+  ),
+}));
+
 const T = msg.showcase;
 
 function mountShowcase() {
@@ -63,12 +76,13 @@ describe("/console/components 组件总览（P6-02）", () => {
     expect(screen.getByRole("list", { name: T.pickListSection })).toBeTruthy();
     expect(screen.getByDisplayValue("demo-enroll-example-0001")).toBeTruthy();
 
-    // 零过期文案 & 零废弃悬浮批量条
+    // 零过期文案 & 零废弃悬浮批量条 & 零空锚点 href="#"
     const fullText = container.textContent ?? "";
     for (const stale of ["暂停点", "批准了变更", "申请在 6 台主机", "高危操作", "运行组"]) {
       expect(fullText, stale).not.toContain(stale);
     }
     expect(container.querySelector('[class*="batchDemo"]')).toBeNull();
+    expect(container.querySelectorAll('a[href="#"]')).toHaveLength(0);
 
     // 所有可见非编辑器 input / textarea / select 均有无障碍名称
     const unlabelled: string[] = [];
@@ -125,7 +139,13 @@ describe("/console/components 组件总览（P6-02）", () => {
   it("图表样例复用 TimeSeries 展示三序列柱图、可切等价数据表核对数值并支持无数据空态反馈", async () => {
     mountShowcase();
 
-    // 默认图表视图：切换至等价数据表视图并核对三环境四周数值
+    // 默认图表视图：确认 TimeSeries 传入三序列与柱图配置
+    const chartImg = await screen.findByRole("img", { name: T.chartTitle });
+    expect(chartImg.getAttribute("data-chart-kind")).toBe("bar");
+    expect(chartImg.getAttribute("data-chart-x")).toBe("第 1 周,第 2 周,第 3 周,第 4 周");
+    expect(chartImg.getAttribute("data-chart-series")).toBe("华东生产:16/22/19/32|华东预发布:10/14/17/12|研发联调:6/8/5/10");
+
+    // 切换至等价数据表视图并核对三环境四周数值
     const tableOpt = screen.getByRole("radio", { name: T.chartViewTable });
     fireEvent.click(tableOpt);
     const table = await screen.findByRole("table", { name: T.chartTitle });
@@ -154,5 +174,55 @@ describe("/console/components 组件总览（P6-02）", () => {
     expect(screen.getByRole("table", { name: T.chartTitle })).toBeTruthy();
     fireEvent.click(screen.getByRole("radio", { name: T.chartViewChart }));
     expect(screen.queryByRole("table", { name: T.chartTitle })).toBeNull();
+  });
+
+  it("蜂窝原位刷新示例支持删除留空、新增排到组尾、显式重排与模拟重进清空", () => {
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(320);
+    mountShowcase();
+
+    const refreshGrid = screen.getByRole("grid", { name: T.hexRefreshLabel });
+    const pathD = (id: string) => refreshGrid.querySelector(`#hex-${id} path`)!.getAttribute("d");
+    const slot0D = pathD("rf-1");
+    const slot1D = pathD("rf-2");
+
+    // 删除首台：rf-2 路径坐标不变，格数 6 -> 5
+    fireEvent.click(screen.getByRole("button", { name: T.hexRefreshDeleteFirst }));
+    expect(within(refreshGrid).getAllByRole("gridcell")).toHaveLength(5);
+    expect(pathD("rf-2")).toBe(slot1D);
+
+    // 新增主机：排到组尾，不回填 rf-1 的槽位 0
+    fireEvent.click(screen.getByRole("button", { name: T.hexRefreshAddTail }));
+    expect(within(refreshGrid).getAllByRole("gridcell")).toHaveLength(6);
+    expect(pathD("rf-2")).toBe(slot1D);
+    expect(pathD("rf-7")).not.toBe(slot0D);
+
+    // 显式重排：清空空位，新输入首位 rf-7 落入槽位 0
+    fireEvent.click(screen.getByRole("button", { name: T.hexRefreshRelayout }));
+    expect(pathD("rf-7")).toBe(slot0D);
+
+    // 再次删除首台后模拟重进页面（卸载重挂）：不残留旧空位
+    fireEvent.click(screen.getByRole("button", { name: T.hexRefreshDeleteFirst }));
+    expect(pathD("rf-2")).toBe(slot1D);
+    fireEvent.click(screen.getByRole("button", { name: T.hexRefreshRemount }));
+    const remountedGrid = screen.getByRole("grid", { name: T.hexRefreshLabel });
+    expect(remountedGrid.querySelector("#hex-rf-2 path")!.getAttribute("d")).toBe(slot0D);
+  });
+
+  it("演示按钮与告警动作点击提供本地无副作用反馈，手机分栏导航可本地切分区", async () => {
+    mountShowcase();
+
+    // “查看节点”为可点击链接按钮（非死链 href="#"），点击出现本地演示提示
+    fireEvent.click(screen.getByRole("button", { name: T.viewNodes }));
+    expect(await screen.findByText(T.actionDemo(T.viewNodes))).toBeTruthy();
+
+    // 按钮示例中的“保存”与“刷新”点击均有本地反馈
+    fireEvent.click(screen.getAllByRole("button", { name: msg.common.save })[0]!);
+    expect(await screen.findByText(T.actionDemo(msg.common.save))).toBeTruthy();
+    fireEvent.click(screen.getAllByRole("button", { name: msg.common.refresh })[0]!);
+    expect(await screen.findByText(T.actionDemo(msg.common.refresh))).toBeTruthy();
+
+    // 手机分栏分区导航可本地切换到“成员”
+    fireEvent.click(screen.getByRole("link", { name: "成员" }));
+    expect(await screen.findByText(`${T.phoneMain}${msg.common.titleSep}成员`)).toBeTruthy();
   });
 });
