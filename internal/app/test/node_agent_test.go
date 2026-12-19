@@ -432,6 +432,118 @@ func TestNodePeerProbeUsesActualSourceAgentPostgres(t *testing.T) {
 	}
 }
 
+// TestNodeLocalServiceClaimedByAgentLoopPostgres runs two real agents: the one with a services
+// file must claim the local service action queued from the nodes page and report back; the one
+// without never polls for such actions, so its request stays queued.
+func TestNodeLocalServiceClaimedByAgentLoopPostgres(t *testing.T) {
+	db := environmentTestDB(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	s, err := New(ctx, db, Options{
+		AdminPassword: testEnvironmentPassword,
+		Delivery:      wire.Options{CredentialKey: strings.Repeat("8f", 32)},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const serviceToken = "local-service-node-token"
+	const plainToken = "plain-node-token"
+	if _, err = db.Exec(`INSERT INTO node_agents(id,project_id,name,environment,address,token_hash)
+ VALUES ('service-node','main','service','staging','127.0.0.2',$1),
+ ('plain-node','main','plain','staging','127.0.0.3',$2)`, releaseHash([]byte(serviceToken)), releaseHash([]byte(plainToken))); err != nil {
+		t.Fatal(err)
+	}
+	h := s.Handler(nil)
+	admin := loginProjectionUser(t, h, "admin")
+	api := httptest.NewServer(h)
+	defer api.Close()
+	// The unit does not exist, so the status query fails whether or not the machine runs systemd:
+	// the action ends as failed, which shows the node claimed it and sent a receipt.
+	unit := "hiops-lifecycle-fixture-" + strconv.FormatInt(time.Now().UnixNano(), 36) + ".service"
+	policyFile := filepath.Join(t.TempDir(), "services.json")
+	policy, err := json.Marshal(portalInput{"services": []portalInput{{
+		"application": "main", "environment": "staging", "unit": unit, "healthURL": "http://127.0.0.1:9/health",
+	}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(policyFile, policy, 0600); err != nil {
+		t.Fatal(err)
+	}
+	agents, stopAgents := context.WithCancel(ctx)
+	done := make(chan error, 2)
+	for _, options := range []agent.Options{
+		{ServerURL: api.URL, NodeID: "service-node", Token: serviceToken, Root: t.TempDir(), ServicesFile: policyFile, PollInterval: 30 * time.Millisecond},
+		{ServerURL: api.URL, NodeID: "plain-node", Token: plainToken, Root: t.TempDir(), PollInterval: 30 * time.Millisecond},
+	} {
+		go func() { done <- agent.Run(agents, options) }()
+	}
+	defer func() {
+		stopAgents()
+		for range 2 {
+			select {
+			case err := <-done:
+				if err != nil {
+					t.Errorf("agent shutdown: %v", err)
+				}
+			case <-time.After(2 * time.Second):
+				t.Error("agent did not exit")
+			}
+		}
+	}()
+	tick := time.NewTicker(30 * time.Millisecond)
+	defer tick.Stop()
+	wait := func(what string, ready func() bool) {
+		t.Helper()
+		for !ready() {
+			select {
+			case <-ctx.Done():
+				t.Fatal(what)
+			case <-tick.C:
+			}
+		}
+	}
+	wait("two agents did not register heartbeats", func() bool {
+		var alive int
+		if err := db.QueryRowContext(ctx, `SELECT count(*) FROM node_agents WHERE project_id='main' AND id IN ('service-node','plain-node') AND last_seen IS NOT NULL`).Scan(&alive); err != nil {
+			t.Fatal(err)
+		}
+		return alive == 2
+	})
+	submit := func(node string) string {
+		t.Helper()
+		var queued struct {
+			ID string `json:"id"`
+		}
+		identityRequest(t, h, "POST", testNativeAPI+"/environments/main/node-lifecycle", map[string]string{"nodeId": node, "action": "status"}, admin, http.StatusAccepted, &queued)
+		return queued.ID
+	}
+	status := func(id string) (string, bool) {
+		t.Helper()
+		var value string
+		var finished bool
+		if err := db.QueryRowContext(ctx, `SELECT status, finished_at IS NOT NULL FROM node_service_operations WHERE id=$1`, id).Scan(&value, &finished); err != nil {
+			t.Fatal(err)
+		}
+		return value, finished
+	}
+	claimed, idle := submit("service-node"), submit("plain-node")
+	wait("the agent with a services file did not claim the local service action", func() bool {
+		value, finished := status(claimed)
+		if value != "queued" && value != "leased" && value != "failed" {
+			t.Fatalf("local service action for a missing unit ended as %q", value)
+		}
+		return value == "failed" && finished
+	})
+	// Ten more poll intervals: an agent that polled for local service actions would have taken it.
+	for range 10 {
+		<-tick.C
+	}
+	if value, finished := status(idle); value != "queued" || finished {
+		t.Fatalf("an agent without a services file touched a local service action: %q finished=%t", value, finished)
+	}
+}
+
 // --- from installed_services_test.go ---
 const testInstalledServices = testNativeAPI + "/environments/main/host-services"
 

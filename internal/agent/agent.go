@@ -100,6 +100,7 @@ func Run(ctx context.Context, opts Options) error {
 		scriptSyncInterval = 30 * time.Second
 	}
 	installedLifecycle := a.sw.HasInstalledServicePolicies()
+	localLifecycle := a.sw.HasServicePolicies()
 	var nextInventoryReport time.Time
 	var nextScriptSync time.Time
 	for {
@@ -133,6 +134,11 @@ func Run(ctx context.Context, opts Options) error {
 			if w == nil && installedLifecycle {
 				if err := a.sw.ServeInstalledServiceOnce(ctx); err != nil && ctx.Err() == nil {
 					log.Printf("hiops-agent: 已安装服务控制: %v", err)
+				}
+			}
+			if w == nil && localLifecycle {
+				if err := a.sw.ServeLifecycleOnce(ctx); err != nil && ctx.Err() == nil {
+					log.Printf("hiops-agent: 本地服务控制: %v", err)
 				}
 			}
 			if w == nil && len(a.peerEndpoints) > 0 {

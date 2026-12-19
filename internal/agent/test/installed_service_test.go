@@ -481,23 +481,35 @@ func TestInstalledServiceEnrollmentPolling(t *testing.T) {
 	if err := saveEnrollmentProfile(p, profile); err != nil {
 		t.Fatal(err)
 	}
-	for _, test := range []struct{ name, packageField string }{
-		{"generic only", ""},
-		{"installed policy", `,"package":{"format":"executable"}`},
+	// Any service policy makes the node poll for local service actions from the nodes page
+	// (docs/design/页面设计.md 7.15); only a policy with a package also polls for
+	// installed-service actions. Without a services file the node polls for neither.
+	for _, test := range []struct {
+		name, packageField string
+		noPolicy           bool
+	}{
+		{name: "no policy", noPolicy: true},
+		{name: "generic only"},
+		{name: "installed policy", packageField: `,"package":{"format":"executable"}`},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			policy := filepath.Join(t.TempDir(), "services.json")
-			data := fmt.Sprintf(`{"services":[{"application":"fixture","environment":"staging","unit":"fixture.service","healthURL":"http://127.0.0.1:8080/ready"%s}]}`, test.packageField)
-			if err := os.WriteFile(policy, []byte(data), 0600); err != nil {
-				t.Fatal(err)
+			genericCount.Store(0)
+			typedCount.Store(0)
+			policy := ""
+			if !test.noPolicy {
+				policy = filepath.Join(t.TempDir(), "services.json")
+				data := fmt.Sprintf(`{"services":[{"application":"fixture","environment":"staging","unit":"fixture.service","healthURL":"http://127.0.0.1:8080/ready"%s}]}`, test.packageField)
+				if err := os.WriteFile(policy, []byte(data), 0600); err != nil {
+					t.Fatal(err)
+				}
 			}
 			ctx, cancel := context.WithTimeout(t.Context(), 125*time.Millisecond)
 			defer cancel()
 			if err := Run(ctx, Options{EnrollmentDir: p, ServicesFile: policy, PollInterval: 10 * time.Millisecond}); err != nil {
 				t.Fatal(err)
 			}
-			if genericCount.Load() != 0 || (typedCount.Load() > 0) != (test.packageField != "") {
-				t.Fatalf("polling did not match installed-service policy: typed=%d generic=%d", typedCount.Load(), genericCount.Load())
+			if (genericCount.Load() > 0) == test.noPolicy || (typedCount.Load() > 0) != (test.packageField != "") {
+				t.Fatalf("polling did not match the services file: typed=%d generic=%d", typedCount.Load(), genericCount.Load())
 			}
 		})
 	}

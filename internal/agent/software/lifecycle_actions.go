@@ -23,6 +23,14 @@ func (s systemdController) reload(ctx context.Context, unit string) error {
 	return err
 }
 
+// HasServicePolicies reports whether the services file registers any unit. Only then does
+// the node poll for the local service actions (status, start, reload, stop) queued from the
+// nodes page: without a policy it could only fail them, and every claim takes the
+// environment's agent lock on the server.
+func (a *agent) HasServicePolicies() bool {
+	return len(a.Services) > 0
+}
+
 // applyLifecycle controls a local service selected by its installed policy.
 // Request values cannot select a systemd unit or supply command arguments.
 func (a *agent) ApplyLifecycle(ctx context.Context, application, environment, action string) (string, error) {
