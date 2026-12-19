@@ -92,11 +92,16 @@ const tones: { [D in StatusDomain]: Record<keyof Labels[D], Tone> } = {
   online: { online: S, offline: E, unknown: N },
 };
 
+const warned = new Set<string>();
+
+/** 开发环境提示字典缺值。同一张表的同一个值只提示一次，表格每行、每次渲染都会查表，不去重会刷屏。正式构建里这段会被去掉。 */
 function warnMissing(scope: string, value: string): void {
-  if (import.meta.env.DEV) {
-    // eslint-disable-next-line no-console
-    console.warn(`[status] missing label in ${scope}: ${value}`);
-  }
+  if (!import.meta.env.DEV) return;
+  const key = `${scope}\n${value}`;
+  if (warned.has(key)) return;
+  warned.add(key);
+  // eslint-disable-next-line no-console
+  console.warn(`[status] missing label in ${scope}: ${value}`);
 }
 
 /** 查状态：返回类别和显示文字。未知的值按中性显示原值，并在开发环境提示缺失。 */

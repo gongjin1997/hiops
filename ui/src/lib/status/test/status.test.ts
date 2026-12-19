@@ -6,6 +6,7 @@ import { isTerminal, labelOf, statusOf, statusOptions, type StatusDomain } from 
 
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 });
 
 describe("statusOf 与 labelOf（W08 / DESIGN.md 5.11）", () => {
@@ -32,6 +33,29 @@ describe("statusOf 与 labelOf（W08 / DESIGN.md 5.11）", () => {
     // 原型属性名不能误命中字典
     expect(statusOf("gatewayCall", "toString")).toEqual({ tone: "neutral", label: "toString" });
     expect(warn).toHaveBeenCalledTimes(2);
+  });
+
+  it("同一张表的同一个缺值只提示一次；换表或换值再提示", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    for (let i = 0; i < 3; i++) expect(statusOf("execution", "warn_once_state").label).toBe("warn_once_state");
+    expect(warn).toHaveBeenCalledTimes(1);
+    statusOf("release", "warn_once_state");
+    expect(warn).toHaveBeenCalledTimes(2);
+    for (let i = 0; i < 3; i++) expect(labelOf({ shell: "Shell" }, "warn_once_label", "test.labels")).toBe("warn_once_label");
+    expect(warn).toHaveBeenCalledTimes(3);
+    expect(warn.mock.calls.map(([text]) => text)).toEqual([
+      "[status] missing label in status.execution: warn_once_state",
+      "[status] missing label in status.release: warn_once_state",
+      "[status] missing label in test.labels: warn_once_label",
+    ]);
+  });
+
+  it("正式构建不提示缺值，照样按中性显示原值", () => {
+    vi.stubEnv("DEV", false);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    expect(statusOf("execution", "prod_only_state")).toEqual({ tone: "neutral", label: "prod_only_state" });
+    expect(labelOf({ shell: "Shell" }, "prod_only_label", "test.labels")).toBe("prod_only_label");
+    expect(warn).not.toHaveBeenCalled();
   });
 
   it("空值或空白返回占位符且不触发缺值提示；已知值支持大小写归并", () => {
