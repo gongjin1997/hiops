@@ -643,8 +643,8 @@ flowchart LR
 
 加载规则：
 
-1. 字体文件放在 `ui/src/design/fonts/`，文件名带内容哈希，长期缓存；`font-display: swap`；登录页预加载 Inter 和思源黑体 Regular。
-2. 思源黑体的 `@font-face` 先写 `local()`：本机装了思源黑体（或 Noto Sans CJK SC）时直接用本机的，不下载。
+1. 字体文件放在 `ui/src/design/fonts/`，文件名带内容哈希，长期缓存；`font-display: swap`。入口 HTML 由构建插件为 Inter 输出 `<link rel="preload" as="font" type="font/woff2" crossorigin>`，应用启动（含登录页）调用 `preloadSiteFonts` 预热 Inter 与思源黑体 Regular。
+2. 思源黑体的 `@font-face` 先写 `local()`：本机装了思源黑体（或 Noto Sans CJK SC）时直接用本机的，不下载；因此思源黑体不写静态 `<link rel="preload">`，而是通过 `document.fonts.load` 沿用同一套 `local()` 优先顺序。
 3. 子集由仓库里的脚本生成并提交，构建不依赖额外工具：收集界面文案（`i18n`、状态字典和各分组的 `messages.json`）用到的全部非 ASCII 字符，加上本文和设计稿用到的汉字，并入 GB2312 一级字。现在共用到 1,091 个汉字，其中 8 个不在一级字里，靠这一步补上。字表只列子集里真有字形的字符。CI 检查界面文案里的每个非 ASCII 字符（汉字、标点和 `⌘` 这类符号）都在字表里，缺字时失败并列出缺的字；源字体本身没有的符号也会报出来，要换一个字符。
 4. 子集以外的字（生僻的姓名、用户输入的内容）按字体栈落到系统中文字体，不显示方框。
 5. 正文字体栈里思源黑体排在系统字体前面：`-apple-system` 自带中文回退（苹方），排在它后面就用不上思源黑体。代码字体栈里等宽字体排在思源黑体前面：框线、制表这类字符要用等宽字形，中文字体里的是全角。
