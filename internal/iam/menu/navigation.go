@@ -81,8 +81,8 @@ func CanonicalNavigationDefs() []NavigationItemDef {
 		{Key: "delivery.ledger", ParentKey: "delivery", DefaultName: "交付台账", Scope: perm.ScopeEnvironment, Path: "/console/env/{env}/delivery/ledger", RequiredAnyOf: []string{perm.PermDeliveryProjectRead}, DefaultOrder: 12},
 		{Key: "delivery.versions", ParentKey: "delivery", DefaultName: "产品版本", Scope: perm.ScopeEnvironment, Path: "/console/env/{env}/delivery/versions", RequiredAnyOf: []string{perm.PermDeliveryProjectRead}, DefaultOrder: 15},
 		{Key: "delivery.params", ParentKey: "delivery", DefaultName: "工程参数", Scope: perm.ScopeEnvironment, Path: "/console/env/{env}/delivery/params", RequiredAnyOf: []string{perm.PermDeliveryParamRead}, DefaultOrder: 20},
-		{Key: "delivery.rules", ParentKey: "delivery", DefaultName: "制品规则", Scope: perm.ScopeEnvironment, Path: "/console/env/{env}/delivery/rules", RequiredAnyOf: []string{perm.PermDeliveryProjectRead}, DefaultOrder: 30},
-		{Key: "delivery.catalog", ParentKey: "delivery", DefaultName: "服务目录", Scope: perm.ScopeEnvironment, Path: "/console/env/{env}/delivery/catalog", RequiredAnyOf: []string{perm.PermDeliveryProjectRead}, DefaultOrder: 40},
+		{Key: "delivery.rules", ParentKey: "delivery", DefaultName: "制品规则", Scope: perm.ScopeEnvironment, Path: "/console/env/{env}/delivery/artifact-rules", RequiredAnyOf: []string{perm.PermDeliveryProjectRead}, DefaultOrder: 30},
+		{Key: "delivery.catalog", ParentKey: "delivery", DefaultName: "服务目录", Scope: perm.ScopeEnvironment, Path: "/console/env/{env}/delivery/service-catalog", RequiredAnyOf: []string{perm.PermDeliveryProjectRead}, DefaultOrder: 40},
 
 		// 发布管理 (4)
 		{Key: "release.releases", ParentKey: "release", DefaultName: "发布记录", Scope: perm.ScopeEnvironment, Path: "/console/env/{env}/release/releases", RequiredAnyOf: []string{perm.PermReleaseRead}, DefaultOrder: 10},
@@ -107,16 +107,16 @@ func CanonicalNavigationDefs() []NavigationItemDef {
 		// 配置管理 (4)
 		{Key: "config.items", ParentKey: "config", DefaultName: "配置中心", Scope: perm.ScopeEnvironment, Path: "/console/env/{env}/config/items", RequiredAnyOf: []string{perm.PermConfigItemRead}, DefaultOrder: 10},
 		{Key: "config.files", ParentKey: "config", DefaultName: "配置文件", Scope: perm.ScopeEnvironment, Path: "/console/env/{env}/config/files", RequiredAnyOf: []string{perm.PermConfigFileRead}, DefaultOrder: 20},
-		{Key: "config.masterdata", ParentKey: "config", DefaultName: "基础数据", Scope: perm.ScopeEnvironment, Path: "/console/env/{env}/config/masterdata", RequiredAnyOf: []string{perm.PermConfigItemRead}, DefaultOrder: 30},
-		{Key: "config.dictionaries", ParentKey: "config", DefaultName: "数据字典", Scope: perm.ScopeEnvironment, Path: "/console/env/{env}/config/dictionaries", RequiredAnyOf: []string{perm.PermConfigItemRead}, DefaultOrder: 40},
+		{Key: "config.masterdata", ParentKey: "config", DefaultName: "基础数据", Scope: perm.ScopeEnvironment, Path: "/console/env/{env}/config/master-data", RequiredAnyOf: []string{perm.PermConfigItemRead}, DefaultOrder: 30},
+		{Key: "config.dictionaries", ParentKey: "config", DefaultName: "数据字典", Scope: perm.ScopeEnvironment, Path: "/console/env/{env}/config/dictionary", RequiredAnyOf: []string{perm.PermConfigItemRead}, DefaultOrder: 40},
 
 		// 运维作业 (7)
 		{Key: "ops.dispatch", ParentKey: "ops", DefaultName: "文件分发", Scope: perm.ScopeEnvironment, Path: "/console/env/{env}/ops/dispatch", RequiredAnyOf: []string{perm.PermOpsDispatchExecute}, DefaultOrder: 10},
 		{Key: "ops.collect", ParentKey: "ops", DefaultName: "文件收集", Scope: perm.ScopeEnvironment, Path: "/console/env/{env}/ops/collect", RequiredAnyOf: []string{perm.PermOpsCollectExecute}, DefaultOrder: 20},
-		{Key: "ops.command", ParentKey: "ops", DefaultName: "命令执行", Scope: perm.ScopeEnvironment, Path: "/console/env/{env}/ops/command", RequiredAnyOf: []string{perm.PermOpsCommandExecute}, DefaultOrder: 30},
-		{Key: "ops.records", ParentKey: "ops", DefaultName: "执行记录", Scope: perm.ScopeEnvironment, Path: "/console/env/{env}/ops/records", RequiredAnyOf: []string{perm.PermOpsRecordRead}, DefaultOrder: 40},
+		{Key: "ops.command", ParentKey: "ops", DefaultName: "命令执行", Scope: perm.ScopeEnvironment, Path: "/console/env/{env}/ops/commands", RequiredAnyOf: []string{perm.PermOpsCommandExecute}, DefaultOrder: 30},
+		{Key: "ops.records", ParentKey: "ops", DefaultName: "执行记录", Scope: perm.ScopeEnvironment, Path: "/console/env/{env}/ops/runs", RequiredAnyOf: []string{perm.PermOpsRecordRead}, DefaultOrder: 40},
 		{Key: "ops.scripts", ParentKey: "ops", DefaultName: "脚本仓库", Scope: perm.ScopeEnvironment, Path: "/console/env/{env}/ops/scripts", RequiredAnyOf: []string{perm.PermOpsRecordRead}, DefaultOrder: 50},
-		{Key: "ops.software", ParentKey: "ops", DefaultName: "软件仓库", Scope: perm.ScopeEnvironment, Path: "/console/env/{env}/ops/software", RequiredAnyOf: []string{perm.PermOpsRecordRead}, DefaultOrder: 60},
+		{Key: "ops.software", ParentKey: "ops", DefaultName: "软件仓库", Scope: perm.ScopeEnvironment, Path: "/console/env/{env}/ops/packages", RequiredAnyOf: []string{perm.PermOpsRecordRead}, DefaultOrder: 60},
 		{Key: "ops.accounts", ParentKey: "ops", DefaultName: "执行账号", Scope: perm.ScopeEnvironment, Path: "/console/env/{env}/ops/accounts", RequiredAnyOf: []string{perm.PermOpsRecordRead}, DefaultOrder: 70},
 
 		// 接口管理 (3)
@@ -133,9 +133,9 @@ func CanonicalNavigationDefs() []NavigationItemDef {
 		{Key: "system.environments", ParentKey: "system", DefaultName: "环境管理", Scope: perm.ScopePlatform, Path: "/console/admin/environments", RequiredAnyOf: []string{perm.PermSystemEnvironmentRead}, DefaultOrder: 10},
 		{Key: "system.users", ParentKey: "system", DefaultName: "用户管理", Scope: perm.ScopePlatform, Path: "/console/admin/users", RequiredAnyOf: []string{perm.PermSystemUserRead}, DefaultOrder: 20},
 		{Key: "system.tokens", ParentKey: "system", DefaultName: "访问令牌", Scope: perm.ScopePlatform, Path: "/console/admin/tokens", RequiredAnyOf: []string{perm.PermSystemUserRead}, DefaultOrder: 40},
-		{Key: "system.menus", ParentKey: "system", DefaultName: "菜单管理", Scope: perm.ScopePlatform, Path: "/console/admin/menus", RequiredAnyOf: []string{perm.PermSystemMenuWrite}, DefaultOrder: 50},
+		{Key: "system.menus", ParentKey: "system", DefaultName: "菜单管理", Scope: perm.ScopePlatform, Path: "/console/admin/navigation", RequiredAnyOf: []string{perm.PermSystemMenuWrite}, DefaultOrder: 50},
 		{Key: "system.integrations", ParentKey: "system", DefaultName: "集成配置", Scope: perm.ScopePlatform, Path: "/console/admin/integrations", RequiredAnyOf: []string{perm.PermSystemIntegrationRead}, DefaultOrder: 60},
-		{Key: "system.oplogs", ParentKey: "system", DefaultName: "操作日志", Scope: perm.ScopePlatform, Path: "/console/admin/oplogs", RequiredAnyOf: []string{perm.PermSystemOpLogRead}, DefaultOrder: 70},
+		{Key: "system.oplogs", ParentKey: "system", DefaultName: "操作日志", Scope: perm.ScopePlatform, Path: "/console/admin/operation-log", RequiredAnyOf: []string{perm.PermSystemOpLogRead}, DefaultOrder: 70},
 		{Key: "system.upgrade", ParentKey: "system", DefaultName: "平台升级", Scope: perm.ScopePlatform, Path: "/console/admin/upgrade", RequiredAnyOf: []string{perm.PermSystemUpgradeExecute}, DefaultOrder: 80},
 	}
 }
@@ -286,16 +286,20 @@ func ComputeNavigation(platformPerms, envPerms []string, envID string, overrides
 }
 
 func (s NavService) HandleMeNavigation(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
 	actor, ok := s.ActorAuth(w, r)
 	if !ok {
 		return
 	}
-	envID := strings.TrimSpace(r.URL.Query().Get("environment"))
-	if envID == "" {
+	q := r.URL.Query()
+	envID := strings.TrimSpace(q.Get("environment"))
+	fromSession := false
+	if envID == "" && !q.Has("environment") {
 		if c, err := r.Cookie(s.SessionCookieName); err == nil {
 			var selected sql.NullString
 			if err := s.DB.QueryRowContext(r.Context(), `SELECT environment_id FROM iam_sessions WHERE token_hash=$1`, store.TokenDigest(c.Value)).Scan(&selected); err == nil && selected.Valid {
-				envID = selected.String
+				envID = strings.TrimSpace(selected.String)
+				fromSession = envID != ""
 			}
 		}
 	}
@@ -303,6 +307,9 @@ func (s NavService) HandleMeNavigation(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
+	}
+	if fromSession && len(envPerms) == 0 {
+		envID = ""
 	}
 	overrides, err := LoadMenuOverrides(r.Context(), s.DB)
 	if err != nil {

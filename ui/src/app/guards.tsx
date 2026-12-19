@@ -45,13 +45,22 @@ export function ConsoleIndex() {
     if (first) navigate(`/console/env/${enc(first.id)}/home`, { replace: true });
   }, [first, navigate]);
   if (envs.isLoading || first) return null;
+  if (envs.isError) {
+    return (
+      <div className={s.boot}>
+        <PageState kind="error" actions={<Button onClick={() => void envs.refetch()}>{msg.common.retry}</Button>} />
+      </div>
+    );
+  }
   return <Navigate to="/console/admin" replace />;
 }
 
-/** 平台级首页：系统管理没有自己的页面，进入第一个有权限的二级菜单；都没有时说明还没有分配环境。 */
+/** 平台级首页：系统管理没有自己的页面，进入第一个有权限的二级菜单；无平台权限但有环境时显示无权限，没有任何环境时说明还没有分配环境。 */
 export function AdminIndex() {
   const envs = useEnvironments();
-  const perms = usePermissions(envs.data?.[0]?.id);
+  const navigate = useNavigate();
+  const first = envs.data?.[0];
+  const perms = usePermissions(first?.id);
   const order: [string, string][] = [
     ["system.environment:read", "environments"],
     ["system.user:read", "users"],
@@ -63,6 +72,14 @@ export function AdminIndex() {
   if (perms.loading || envs.isLoading) return null;
   const target = order.find(([p]) => perms.has(p));
   if (target) return <Navigate to={`/console/admin/${target[1]}`} replace />;
+  if (first) {
+    return (
+      <PageState
+        kind="forbidden"
+        actions={<Button onClick={() => navigate(`/console/env/${enc(first.id)}/home`)}>{msg.shell.states.backHome}</Button>}
+      />
+    );
+  }
   return <PageState kind="noEnv" />;
 }
 

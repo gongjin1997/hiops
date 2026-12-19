@@ -136,6 +136,8 @@
 .shortcutTable { width: 100%; border-collapse: collapse; }
 .shortcutTable td { padding: var(--hi-space-8) 0; border-bottom: 1px solid var(--hi-color-split); }
 .shortcutTable td:first-child { width: 160px; }
+.manualSection { margin-top: var(--hi-space-16); display: flex; flex-direction: column; gap: var(--hi-space-8); }
+.manualList { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: var(--hi-space-8); color: var(--hi-color-text); }
 .whatsNew { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--hi-space-16) var(--hi-space-24); margin-top: var(--hi-space-16);
   max-height: 60vh; overflow: auto; }
 .whatsNewGroup { display: flex; flex-direction: column; gap: var(--hi-space-2); }

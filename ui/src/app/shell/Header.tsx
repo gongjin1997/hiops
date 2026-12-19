@@ -8,6 +8,7 @@ import { msg } from "@/i18n";
 import { Logo } from "@/components/Logo/Logo";
 import { authApi, useBootstrapInfo, type Actor } from "@/lib/auth";
 import { orEmpty } from "@/lib/format";
+import { broadcastAuthzSync, resetLastPermVersion } from "@/lib/request/client";
 import { SiteInfo } from "./SiteInfo";
 import { EnvSwitcher } from "./EnvSwitcher";
 import type { Crumb } from "@/lib/page/meta";
@@ -27,12 +28,14 @@ export interface HeaderProps {
   production: boolean;
   user: Actor | undefined;
   canManageEnvs: boolean;
+  stayWhere?: string;
   onToggleNav: () => void;
   onOpenSearch: () => void;
+  onOpenEnvSwitcher?: () => void;
   narrow: boolean;
 }
 
-export function Header({ crumbs, homeHref, env, platform, production, user, canManageEnvs, onToggleNav, onOpenSearch, narrow }: HeaderProps) {
+export function Header({ crumbs, homeHref, env, platform, production, user, canManageEnvs, stayWhere, onToggleNav, onOpenSearch, onOpenEnvSwitcher, narrow }: HeaderProps) {
   const navigate = useNavigate();
   const qc = useQueryClient();
   const [dialog, setDialog] = useState<null | "shortcuts" | "about" | "whatsNew">(null);
@@ -41,12 +44,28 @@ export function Header({ crumbs, homeHref, env, platform, production, user, canM
     try {
       await authApi.logout();
     } finally {
-      qc.clear();
+      resetLastPermVersion();
+      broadcastAuthzSync("session-ended");
+      void qc.cancelQueries();
       navigate("/login", { replace: true });
+      window.setTimeout(() => qc.clear(), 0);
     }
   };
 
   const helpItems: MenuProps["items"] = [
+    {
+      key: "manual",
+      label: (
+        <a href="/console/help" target="_blank" rel="noopener noreferrer">
+          {H.manual}
+        </a>
+      ),
+      onClick: ({ domEvent }) => {
+        if (!(domEvent.target instanceof Element && domEvent.target.closest("a"))) {
+          window.open("/console/help", "_blank", "noopener,noreferrer");
+        }
+      },
+    },
     { key: "shortcuts", label: H.shortcuts, onClick: () => setDialog("shortcuts") },
     { key: "whatsNew", label: H.whatsNew, onClick: () => setDialog("whatsNew") },
     { key: "about", label: H.about, onClick: () => setDialog("about") },
@@ -98,7 +117,7 @@ export function Header({ crumbs, homeHref, env, platform, production, user, canM
         <span>{H.search}</span>
         <Typography.Text keyboard>{isMac ? H.searchShortcutMac : H.searchShortcut}</Typography.Text>
       </button>
-      <EnvSwitcher env={env} platform={platform} canManage={canManageEnvs} />
+      <EnvSwitcher env={env} platform={platform} canManage={canManageEnvs} stayWhere={stayWhere} onOpen={onOpenEnvSwitcher} />
       <div className={s.tools}>
         <Dropdown menu={{ items: helpItems }} trigger={["click"]} placement="bottomRight">
           <span>

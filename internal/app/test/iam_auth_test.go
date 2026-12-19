@@ -3928,3 +3928,203 @@ func TestReadyzChecksSchemaVersion(t *testing.T) {
 		t.Fatalf("readyz after restoring the schema = %d %s", code, body)
 	}
 }
+
+func TestP601PermVersionHeaderAndNavigationPaths(t *testing.T) {
+	db := openTestDB(t)
+	s, err := New(context.Background(), db, Options{AdminPassword: "P601-AdminPass!2026"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	h := s.Handler(nil)
+
+	adminCookie := identityCookie(identityRequest(t, h, "POST", "/api/v1/login", map[string]string{
+		"username": "admin", "password": "P601-AdminPass!2026",
+	}, nil, 200, nil))
+
+	// 1. Canonical menu paths match frontend routes (none of the 9 legacy stale paths remain).
+	var menuResp struct {
+		Items []menu.SystemMenuSettingView `json:"items"`
+	}
+	identityRequest(t, h, "GET", "/api/v1/system/menus", nil, adminCookie, 200, &menuResp)
+	wantPaths := map[string]string{
+		"delivery.rules":      "/console/env/{env}/delivery/artifact-rules",
+		"delivery.catalog":    "/console/env/{env}/delivery/service-catalog",
+		"config.masterdata":   "/console/env/{env}/config/master-data",
+		"config.dictionaries": "/console/env/{env}/config/dictionary",
+		"ops.command":         "/console/env/{env}/ops/commands",
+		"ops.records":         "/console/env/{env}/ops/runs",
+		"ops.software":        "/console/env/{env}/ops/packages",
+		"system.menus":        "/console/admin/navigation",
+		"system.oplogs":       "/console/admin/operation-log",
+	}
+	gotPaths := map[string]string{}
+	for _, it := range menuResp.Items {
+		gotPaths[it.Key] = it.Path
+	}
+	for key, want := range wantPaths {
+		if gotPaths[key] != want {
+			t.Fatalf("menu %q path = %q, want %q", key, gotPaths[key], want)
+		}
+	}
+
+	// 2. Provision dedicated member with manage on main and verify X-HiOPS-Perm-Version + Cache-Control.
+	var created struct {
+		Account           struct{ ID string }
+		TemporaryPassword string
+	}
+	identityRequest(t, h, "POST", "/api/v1/accounts", map[string]any{
+		"username": "p601-member", "name": "P601成员", "isAdmin": false,
+	}, adminCookie, 201, &created)
+	memberPass := "P601-MemberPass!2026"
+	setFirstPassword(t, h, "p601-member", created.TemporaryPassword, memberPass)
+	identityRequest(t, h, "PUT", "/api/v1/system/environments/main/members/"+created.Account.ID, map[string]any{
+		"level": "manage",
+	}, adminCookie, 200, nil)
+	memberCookie := identityCookie(identityRequest(t, h, "POST", "/api/v1/login", map[string]string{
+		"username": "p601-member", "password": memberPass,
+	}, nil, 200, nil))
+
+	// Explicitly persist main as session environment, then check explicit empty ?environment= returns environmentId="".
+	identityRequest(t, h, "POST", "/api/v1/session/environment", map[string]any{"environmentId": "main"}, memberCookie, 200, nil)
+	var emptyNav struct {
+		EnvironmentID string `json:"environmentId"`
+	}
+	emptyNavRec := identityRequest(t, h, "GET", "/api/v1/me/navigation?environment=", nil, memberCookie, 200, &emptyNav)
+	if emptyNav.EnvironmentID != "" {
+		t.Fatalf("explicit empty ?environment= returned environmentId=%q, want empty", emptyNav.EnvironmentID)
+	}
+	if emptyNavRec.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("expected Cache-Control=no-store on /me/navigation, got %q", emptyNavRec.Header().Get("Cache-Control"))
+	}
+
+	vManage := emptyNavRec.Header().Get(iam.PermVersionHeader)
+	if vManage == "" {
+		t.Fatalf("expected non-empty %s header", iam.PermVersionHeader)
+	}
+	meRec := identityRequest(t, h, "GET", "/api/v1/me", nil, memberCookie, 200, nil)
+	if meRec.Header().Get(iam.PermVersionHeader) != vManage || meRec.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("/me header mismatch: ver=%q (want %q) cc=%q", meRec.Header().Get(iam.PermVersionHeader), vManage, meRec.Header().Get("Cache-Control"))
+	}
+
+	// 3. Active demotion manage -> read changes X-HiOPS-Perm-Version immediately (including on 403).
+	identityRequest(t, h, "PUT", "/api/v1/system/environments/main/members/"+created.Account.ID, map[string]any{
+		"level": "read",
+	}, adminCookie, 200, nil)
+	audit403 := identityRequest(t, h, "GET", "/api/v1/environments/main/audit-logs", nil, memberCookie, 403, nil)
+	vRead := audit403.Header().Get(iam.PermVersionHeader)
+	if vRead == "" || vRead == vManage {
+		t.Fatalf("expected %s to change after demote manage->read: before=%q after=%q", iam.PermVersionHeader, vManage, vRead)
+	}
+
+	// 4. Active removal from env changes X-HiOPS-Perm-Version immediately (including on 404 anti-enumeration).
+	identityRequest(t, h, "DELETE", "/api/v1/system/environments/main/members/"+created.Account.ID, nil, adminCookie, 200, nil)
+	audit404 := identityRequest(t, h, "GET", "/api/v1/environments/main/audit-logs", nil, memberCookie, 404, nil)
+	vRemoved := audit404.Header().Get(iam.PermVersionHeader)
+	if vRemoved == "" || vRemoved == vRead {
+		t.Fatalf("expected %s to change after removing membership: before=%q after=%q", iam.PermVersionHeader, vRead, vRemoved)
+	}
+	// Omitted ?environment must not fall back to a revoked env.
+	var omittedNav struct {
+		EnvironmentID string `json:"environmentId"`
+	}
+	identityRequest(t, h, "GET", "/api/v1/me/navigation", nil, memberCookie, 200, &omittedNav)
+	if omittedNav.EnvironmentID != "" {
+		t.Fatalf("omitted ?environment after removal returned environmentId=%q, want empty", omittedNav.EnvironmentID)
+	}
+
+	// 5. Scoped isolation:
+	//    - Restoring main membership exposes main metadata & env menu updates in X-HiOPS-Perm-Version;
+	//    - Unrelated environment rename or platform-only menu update must NOT perturb this non-admin member's version;
+	//    - Same-permission different user MUST produce a distinct X-HiOPS-Perm-Version (subject-bound);
+	//    - Normal 200 business route does not pay permVersion header overhead.
+	identityRequest(t, h, "PUT", "/api/v1/system/environments/main/members/"+created.Account.ID, map[string]any{
+		"level": "read",
+	}, adminCookie, 200, nil)
+	vRestoredRead := identityRequest(t, h, "GET", "/api/v1/me", nil, memberCookie, 200, nil).Header().Get(iam.PermVersionHeader)
+	if vRestoredRead == "" || vRestoredRead == vRemoved {
+		t.Fatalf("expected %s to change after restoring read membership: before=%q after=%q", iam.PermVersionHeader, vRemoved, vRestoredRead)
+	}
+	// Normal 200 business endpoint omits permVersion header (narrowed to refresh routes + denials).
+	bizRec := identityRequest(t, h, "GET", "/api/v1/environments/main/delivery/projects", nil, memberCookie, 200, nil)
+	if got := bizRec.Header().Get(iam.PermVersionHeader); got != "" {
+		t.Fatalf("normal 200 business route should not emit %s, got %q", iam.PermVersionHeader, got)
+	}
+
+	// Create an unrelated environment that p601-member cannot access and rename it -> must NOT change member's version.
+	var otherEnv struct{ ID string }
+	identityRequest(t, h, "POST", "/api/v1/system/environments", map[string]any{
+		"name": "无关环境初名", "class": "development",
+	}, adminCookie, 201, &otherEnv)
+	identityRequest(t, h, "PATCH", "/api/v1/system/environments/"+otherEnv.ID, map[string]any{
+		"name": "无关环境新名", "class": "staging",
+	}, adminCookie, 200, nil)
+	if vAfterOther := identityRequest(t, h, "GET", "/api/v1/me", nil, memberCookie, 200, nil).Header().Get(iam.PermVersionHeader); vAfterOther != vRestoredRead {
+		t.Fatalf("unrelated environment change must not alter member %s: before=%q after=%q", iam.PermVersionHeader, vRestoredRead, vAfterOther)
+	}
+
+	// Platform-only menu customization must NOT alter non-admin member's version.
+	identityRequest(t, h, "PUT", "/api/v1/system/menus", map[string]any{
+		"items": []map[string]any{{"key": "system.users", "displayName": "账号管理", "enabled": true, "showOrder": 20}},
+	}, adminCookie, 200, nil)
+	if vAfterPlatMenu := identityRequest(t, h, "GET", "/api/v1/me", nil, memberCookie, 200, nil).Header().Get(iam.PermVersionHeader); vAfterPlatMenu != vRestoredRead {
+		t.Fatalf("platform-only menu update must not alter non-admin %s: before=%q after=%q", iam.PermVersionHeader, vRestoredRead, vAfterPlatMenu)
+	}
+
+	// Environment menu customization & visible environment metadata update DO bump member's version.
+	identityRequest(t, h, "PUT", "/api/v1/system/menus", map[string]any{
+		"items": []map[string]any{{"key": "audit", "displayName": "合规审计", "enabled": true, "showOrder": 5}},
+	}, adminCookie, 200, nil)
+	vMenu := identityRequest(t, h, "GET", "/api/v1/me", nil, memberCookie, 200, nil).Header().Get(iam.PermVersionHeader)
+	if vMenu == "" || vMenu == vRestoredRead {
+		t.Fatalf("expected %s to change after env menu update: before=%q after=%q", iam.PermVersionHeader, vRestoredRead, vMenu)
+	}
+	identityRequest(t, h, "PATCH", "/api/v1/system/environments/main", map[string]any{
+		"name": "生产主环", "class": "production",
+	}, adminCookie, 200, nil)
+	vEnv := identityRequest(t, h, "GET", "/api/v1/me", nil, memberCookie, 200, nil).Header().Get(iam.PermVersionHeader)
+	if vEnv == "" || vEnv == vMenu {
+		t.Fatalf("expected %s to change after visible env metadata update: before=%q after=%q", iam.PermVersionHeader, vMenu, vEnv)
+	}
+
+	// Same-permission second member MUST have a distinct subject-bound X-HiOPS-Perm-Version.
+	var peer struct {
+		Account           struct{ ID string }
+		TemporaryPassword string
+	}
+	identityRequest(t, h, "POST", "/api/v1/accounts", map[string]any{
+		"username": "p601-peer-read", "name": "同权对端", "isAdmin": false,
+	}, adminCookie, 201, &peer)
+	peerPass := "P601-PeerPass!2026"
+	setFirstPassword(t, h, "p601-peer-read", peer.TemporaryPassword, peerPass)
+	identityRequest(t, h, "PUT", "/api/v1/system/environments/main/members/"+peer.Account.ID, map[string]any{
+		"level": "read",
+	}, adminCookie, 200, nil)
+	peerCookie := identityCookie(identityRequest(t, h, "POST", "/api/v1/login", map[string]string{
+		"username": "p601-peer-read", "password": peerPass,
+	}, nil, 200, nil))
+	vPeer := identityRequest(t, h, "GET", "/api/v1/me", nil, peerCookie, 200, nil).Header().Get(iam.PermVersionHeader)
+	if vPeer == "" || vPeer == vEnv {
+		t.Fatalf("same-permission distinct subjects must have distinct %s: member=%q peer=%q", iam.PermVersionHeader, vEnv, vPeer)
+	}
+
+	// 6. Platform admin demotion bumps X-HiOPS-Perm-Version immediately.
+	var pa struct {
+		Account           struct{ ID string }
+		TemporaryPassword string
+	}
+	identityRequest(t, h, "POST", "/api/v1/accounts", map[string]any{
+		"username": "p601-pa", "name": "P601平台", "isAdmin": true,
+	}, adminCookie, 201, &pa)
+	paPass := "P601-PaPass!2026"
+	setFirstPassword(t, h, "p601-pa", pa.TemporaryPassword, paPass)
+	paCookie := identityCookie(identityRequest(t, h, "POST", "/api/v1/login", map[string]string{
+		"username": "p601-pa", "password": paPass,
+	}, nil, 200, nil))
+	vPA := identityRequest(t, h, "GET", "/api/v1/me", nil, paCookie, 200, nil).Header().Get(iam.PermVersionHeader)
+	identityRequest(t, h, "PATCH", "/api/v1/accounts/"+pa.Account.ID, map[string]any{"isAdmin": false}, adminCookie, 200, nil)
+	vPADemoted := identityRequest(t, h, "GET", "/api/v1/me", nil, paCookie, 200, nil).Header().Get(iam.PermVersionHeader)
+	if vPADemoted == "" || vPADemoted == vPA {
+		t.Fatalf("expected %s to change after platform admin demotion: before=%q after=%q", iam.PermVersionHeader, vPA, vPADemoted)
+	}
+}

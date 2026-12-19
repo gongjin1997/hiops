@@ -2,7 +2,9 @@ package iam
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"errors"
 	"net/http"
 	"strings"
@@ -12,6 +14,10 @@ import (
 	"hiops/internal/iam/token"
 	"hiops/internal/store"
 )
+
+// PermVersionHeader carries a deterministic opaque fingerprint of the caller's
+// current authorization and menu presentation state (DESIGN.md 9.5).
+const PermVersionHeader = "X-HiOPS-Perm-Version"
 
 // AuthzRequest describes a single simplified authorization decision request (任务书 Z3).
 type AuthzRequest struct {
@@ -305,6 +311,98 @@ func (s *Service) EffectivePermissions(ctx context.Context, userID, envID string
 	return platformPerms, envPerms, err
 }
 
+// isPermVersionRefreshRoute lists the shell/auth bootstrap endpoints that carry
+// X-HiOPS-Perm-Version on success; business endpoints emit it only on 403/404 denials
+// to avoid per-request overhead on hot data paths (DESIGN.md 9.5).
+func isPermVersionRefreshRoute(pattern string) bool {
+	switch pattern {
+	case "/me", "/me/navigation", "/me/permissions", "/environments":
+		return true
+	}
+	return false
+}
+
+// permVersion returns a deterministic opaque fingerprint bound to the caller's
+// subject identity (userID + subjectType), account status/admin flag, ONLY the
+// environments visible to this caller, and ONLY the menu presentation settings
+// that affect this caller. Changes to unrelated environments or inaccessible
+// platform menus do not perturb this caller's version.
+func (s *Service) permVersion(ctx context.Context, actor httpx.Actor) string {
+	if s == nil || s.DB == nil || actor.ID == "" {
+		return ""
+	}
+	var isAdmin bool
+	var accountStatus, username string
+	if err := s.DB.QueryRowContext(ctx,
+		`SELECT is_admin, account_status, username FROM iam_users WHERE id=$1`,
+		actor.ID,
+	).Scan(&isAdmin, &accountStatus, &username); err != nil {
+		// Minimal test schemas may omit username column.
+		if fallbackErr := s.DB.QueryRowContext(ctx,
+			`SELECT is_admin, account_status FROM iam_users WHERE id=$1`,
+			actor.ID,
+		).Scan(&isAdmin, &accountStatus); fallbackErr != nil {
+			return ""
+		}
+	}
+
+	var envState, menuState string
+	if isAdmin {
+		err := s.DB.QueryRowContext(ctx, `
+SELECT
+  COALESCE((SELECT string_agg(id || ':' || environment_class || ':' || name, ',' ORDER BY id) FROM env_environments), ''),
+  COALESCE((SELECT string_agg(menu_key || ':' || enabled::text || ':' || show_order::text || ':' || display_name, ',' ORDER BY menu_key) FROM iam_menu_settings), '')`,
+		).Scan(&envState, &menuState)
+		if err != nil {
+			envState, menuState = "", ""
+		}
+	} else {
+		err := s.DB.QueryRowContext(ctx, `
+SELECT
+  COALESCE((
+    SELECT string_agg(e.id || '=' || m.level || ':' || e.environment_class || ':' || e.name, ',' ORDER BY e.id)
+    FROM iam_memberships m
+    JOIN env_environments e ON e.id = m.project_id
+    WHERE m.user_id = $1
+  ), ''),
+  COALESCE((
+    SELECT string_agg(menu_key || ':' || enabled::text || ':' || show_order::text || ':' || display_name, ',' ORDER BY menu_key)
+    FROM iam_menu_settings
+    WHERE menu_key <> 'system' AND menu_key NOT LIKE 'system.%'
+      AND EXISTS (SELECT 1 FROM iam_memberships WHERE user_id = $1)
+  ), '')`,
+			actor.ID,
+		).Scan(&envState, &menuState)
+		if err != nil {
+			// Minimal test schemas may omit env_environments or iam_menu_settings.
+			if fallbackErr := s.DB.QueryRowContext(ctx, `
+SELECT COALESCE((SELECT string_agg(project_id || '=' || role, ',' ORDER BY project_id) FROM iam_memberships WHERE user_id=$1), '')`,
+				actor.ID,
+			).Scan(&envState); fallbackErr != nil {
+				return ""
+			}
+		}
+	}
+
+	payload := actor.SubjectType + "|" + actor.ID + "|" + username + "|" +
+		boolText(isAdmin) + "|" + accountStatus + "\n" + envState + "\n" + menuState
+	sum := sha256.Sum256([]byte(payload))
+	return hex.EncodeToString(sum[:8])
+}
+
+func boolText(v bool) string {
+	if v {
+		return "1"
+	}
+	return "0"
+}
+
+func (s *Service) writePermVersionHeader(w http.ResponseWriter, r *http.Request, actor httpx.Actor) {
+	if ver := s.permVersion(r.Context(), actor); ver != "" {
+		w.Header().Set(PermVersionHeader, ver)
+	}
+}
+
 // isSecurityGateExemptRoute lists only the routes strictly required during
 // forced password change (P5-20 #2 / docs/design/页面设计.md 7.9):
 // login/logout bootstrap, reading forced-change state (/me, /session),
@@ -372,6 +470,9 @@ func (s *Service) AuthorizeMiddleware(spec httpx.RouteSpec, next http.HandlerFun
 		}
 
 		if spec.Scope == httpx.ScopeAuthenticated {
+			if isPermVersionRefreshRoute(spec.Pattern) {
+				s.writePermVersionHeader(w, r, actor)
+			}
 			ctx := withAuthorizedContext(r.Context(), authorizedContext{
 				actor:           actor,
 				subjectType:     iamperm.SubjectUser,
@@ -391,6 +492,7 @@ func (s *Service) AuthorizeMiddleware(spec httpx.RouteSpec, next http.HandlerFun
 		candidates = append(candidates, spec.AnyOf...)
 		routeLevel, hasLevel := iamperm.RequiredLevel(candidates...)
 		if !hasLevel {
+			s.writePermVersionHeader(w, r, actor)
 			httpx.Fail(w, http.StatusForbidden, "未识别的路由权限级别")
 			return
 		}
@@ -445,6 +547,7 @@ func (s *Service) AuthorizeMiddleware(spec httpx.RouteSpec, next http.HandlerFun
 			if status == 0 {
 				status = http.StatusForbidden
 			}
+			s.writePermVersionHeader(w, r, actor)
 			httpx.Fail(w, status, "需要平台管理员权限")
 			return
 		}
@@ -475,6 +578,7 @@ func (s *Service) AuthorizeMiddleware(spec httpx.RouteSpec, next http.HandlerFun
 			}
 		}
 		if envID == "" {
+			s.writePermVersionHeader(w, r, actor)
 			httpx.Fail(w, http.StatusNotFound, "环境不存在")
 			return
 		}
@@ -489,6 +593,7 @@ func (s *Service) AuthorizeMiddleware(spec httpx.RouteSpec, next http.HandlerFun
 					return
 				}
 				if !envExists {
+					s.writePermVersionHeader(w, r, actor)
 					httpx.Fail(w, http.StatusNotFound, "环境不存在")
 					return
 				}
@@ -520,6 +625,7 @@ func (s *Service) AuthorizeMiddleware(spec httpx.RouteSpec, next http.HandlerFun
 		}
 		if !hasMember {
 			// Anti-enumeration contract: non-members receive 404 on environment routes.
+			s.writePermVersionHeader(w, r, actor)
 			httpx.Fail(w, http.StatusNotFound, "环境不存在")
 			return
 		}
@@ -529,6 +635,7 @@ func (s *Service) AuthorizeMiddleware(spec httpx.RouteSpec, next http.HandlerFun
 			if status == 0 {
 				status = http.StatusForbidden
 			}
+			s.writePermVersionHeader(w, r, actor)
 			httpx.Fail(w, status, "当前成员级别无此操作权限")
 			return
 		}

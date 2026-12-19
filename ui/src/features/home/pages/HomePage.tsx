@@ -37,8 +37,11 @@ export function HomePage() {
   const env = useRequiredEnvId();
   const nav = useNavigation(env);
   const me = useMe();
-  if (me.isLoading || nav.isFetching) return <PageLoading />;
-  if (nav.error || me.error || !me.data?.user?.id || nav.data?.environmentId !== env) return <ForbiddenState />;
+  const envMatched = nav.data?.environmentId === env;
+  if (me.isLoading || (nav.isFetching && !envMatched)) return <PageLoading />;
+  const envPerms = nav.data?.envPermissions ?? nav.data?.permissions?.filter((p) => !p.startsWith("system.")) ?? [];
+  const canReadEnv = envPerms.some((p) => p.endsWith(":read"));
+  if (nav.error || me.error || !me.data?.user?.id || !nav.data || !envMatched || !canReadEnv) return <ForbiddenState />;
   const actor = me.data.user.id;
   const scope = JSON.stringify([env, actor, me.data.user.subjectType, nav.data.permissions]);
   return <Summary key={scope} env={env} actor={actor} scope={scope} />;
