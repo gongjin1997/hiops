@@ -382,7 +382,7 @@ func (s *Service) handleBootstrapInferred(w http.ResponseWriter, r *http.Request
 	}
 	res, err := s.BootstrapInferredInventory(r.Context(), r.PathValue("project"), req.Product, actor.ID, actor.Name, actorSubj(r))
 	if errors.Is(err, ErrBootstrapNeedsProduct) {
-		httpx.FailField(w, "product", err.Error())
+		httpx.FailField(w, "product", "请先选择产品版本再推断存量")
 		return
 	}
 	if err != nil {
