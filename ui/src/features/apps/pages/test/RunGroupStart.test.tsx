@@ -5,8 +5,8 @@ import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { authKeys } from "@/lib/auth";
 import { envKeys } from "@/lib/env";
-import { mergeGroupParameters } from "../parameters";
-import { Component } from "../routes";
+import { mergeGroupParameters } from "../../parameters";
+import { Component } from "../../routes";
 import { ConfirmProvider } from "@/foundation";
 
 // 运行组启动填参数（页面设计 7.4“一键部署”）：合并成员模板版本声明的参数，同名只填一次，注明来自哪些成员。
