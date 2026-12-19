@@ -34,9 +34,11 @@
 /* 名称列：正文色、600，平时不带下划线，悬停时出现下划线 */
 .name { color: var(--hi-color-text); font-weight: 600; }
 .name:hover { text-decoration: underline; text-decoration-color: var(--hi-color-link-underline); text-underline-offset: 3px; }
-.nameButton.nameButton { height: auto; padding: 0; gap: var(--hi-space-4); color: var(--hi-color-text); font-weight: 600; text-align: left; white-space: normal; }
+.nameButton.nameButton { height: auto; padding: 0; border: 0; gap: var(--hi-space-4); color: var(--hi-color-text); font-weight: 600; line-height: var(--hi-line-height); text-align: left; white-space: normal; vertical-align: top; }
 .nameButton.nameButton:hover { color: var(--hi-color-text); text-decoration: underline; text-decoration-color: var(--hi-color-link-underline); text-underline-offset: 3px; }
 .nameButton[aria-pressed="true"] { color: var(--hi-color-primary); }
+/* 展开按钮高 24，上下各收 1 并去除基线空隙，与普通文本行共用 36 / 44 / 52 三档行高 */
+.expand { display: flex; align-items: center; justify-content: center; margin-block: -1px; }
 /* 行内操作：小号链接按钮自带左右 7 的内边距，第一个按钮的文字与列头对齐；按钮高 24，上下各收 1 保持行高不变 */
 .actions { margin-block: -1px; margin-inline-start: -7px; white-space: nowrap; }
 .disabledWrap { display: inline-flex; cursor: not-allowed; }

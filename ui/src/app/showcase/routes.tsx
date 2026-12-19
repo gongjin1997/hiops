@@ -1,6 +1,6 @@
 // 组件总览页（DESIGN.md 10.3、18 号设计稿）：对照设计稿检查令牌和组件。不进导航。
 import { useMemo, useState, type Key } from "react";
-import { App, Button, Checkbox, Col, Flex, Form, Input, InputNumber, List, Pagination, Popconfirm, Radio, Row, Segmented, Select, Steps, Switch, Tag, Timeline, Tooltip, Typography } from "antd";
+import { App, Button, Checkbox, Col, Flex, Input, InputNumber, List, Pagination, Radio, Row, Segmented, Select, Steps, Switch, Tag, Timeline, Typography } from "antd";
 import { AlertCircle, CircleCheck, Columns3Cog, Download, Hexagon, MoreHorizontal, Plus, RefreshCw, Rows3, Trash2, Upload } from "lucide-react";
 import { msg } from "@/i18n";
 import { tokens, cssVar, type TokenName } from "@/design/tokens";
@@ -11,8 +11,9 @@ import { HexGrid, HexLegend, type HexGroup, type HexMode } from "@/components/He
 import { Sparkline } from "@/components/Chart/MiniCharts";
 import { EnvClassTag } from "../shell/EnvSwitcher";
 import { usePageCrumbs } from "@/lib/page/meta";
+import { ChartShowcase, FeedbackOverlays, FileAndPickDemo, FormatsDemo, HexTiersDemo, LogoShowcase, SideTreeDemo } from "./ShowcaseExtras";
 import s from "./showcase.module.css";
-import { CheckList, type Column, DataTable, DescriptionList, EmptyState, ErrorState, Field, ForbiddenState, FormGroup, FormModal, Hint, IconButton, LOADED, NameLink, NoMatchState, Notice, OptionCards, Panel, PaneFill, PaneSection, RemoteSelect, RowActions, rowExpansion, SectionNav, SectionTitle, SegmentBar, SideList, SplitPanel, StageBar, StatRow, StatTile, StatusDot, StatusTag, SubTabs, TimeRangeFilter, Trend } from "@/foundation";
+import { CheckList, type Column, DataTable, DescriptionList, EmptyState, ErrorState, Field, ForbiddenState, FormGroup, Hint, IconButton, LOADED, NameLink, NoMatchState, Notice, OptionCards, Panel, PaneFill, PaneSection, RemoteSelect, RowActions, rowExpansion, SectionNav, SectionTitle, SegmentBar, SideList, SplitPanel, StageBar, StatRow, StatTile, StatusDot, StatusTag, SubTabs, TimeRangeFilter, Trend } from "@/foundation";
 
 const T = msg.showcase;
 const SW: TokenName[] = [
@@ -122,13 +123,13 @@ export function Component() {
   const [code, setCode] = useState(T.sqlSample);
   const [hidden, setHidden] = useState<Record<string, string[]>>({});
   const [tab, setTab] = useState("basic");
-  const [steps, setSteps] = useState(["approve", "deploy-orders"]);
+  const [steps, setSteps] = useState(["confirm-m2", "deploy-orders"]);
   const [sideKey, setSideKey] = useState("core");
   const [sideSearch, setSideSearch] = useState("");
   const [timeRange, setTimeRange] = useState<{ range?: string; from?: string; to?: string }>({});
   const [remoteA, setRemoteA] = useState<string | undefined>("order-service");
   const [remoteB, setRemoteB] = useState<string | undefined>(T.scenes[0]);
-  const [dialogOpen, setDialogOpen] = useState(false);
+  const [hexSelected, setHexSelected] = useState<Set<string>>(() => new Set(["node-0"]));
   const logLines = useMemo(() => toLogLines(T.logSample, (l) => l.startsWith("==>")), []);
   const modes: HexMode[] = ["node", "run", "check", "version"];
 
@@ -165,6 +166,7 @@ export function Component() {
             <EnvClassTag cls="development" />
             <EnvClassTag cls="custom" />
           </div>
+          <LogoShowcase />
         </Panel>
 
         <Panel
@@ -181,6 +183,13 @@ export function Component() {
           <div className={s.typeRow}>
             <span className={s.spec}>13 / 20 · JetBrains Mono</span>
             <span className="hi-mono">{T.codeSample}</span>
+          </div>
+          <div className={s.typeRow}>
+            <span className={s.spec}>{T.fontSampleSpec}</span>
+            <span className={s.fontSample}>
+              <span>{T.fontSampleText}</span>
+              <span className="hi-strong">{T.fontSampleText}</span>
+            </span>
           </div>
           <h3 className={s.h3}>{T.spacing}</h3>
           <div className={s.sp}>
@@ -235,9 +244,14 @@ export function Component() {
             <Button type="link" size="small" danger>{msg.common.delete}</Button>
           </div>
           <h3 className={s.h3}>{T.btnOrder}</h3>
-          <div className={s.lineSplit}>
-            <div className={s.line}><Button type="primary">{T.createProject}</Button><Button>{msg.common.cancel}</Button></div>
-            <div className={s.line}><Button>{msg.common.cancel}</Button><Button type="primary">{msg.common.save}</Button></div>
+          <div className={s.btnRight}>
+            <Button>{msg.common.cancel}</Button>
+            <Button type="primary">{msg.common.save}</Button>
+          </div>
+          <div className={s.btnRight}>
+            <Button danger>{T.terminate}</Button>
+            <Button>{T.testConnection}</Button>
+            <Button type="primary">{msg.common.save}</Button>
           </div>
           <h3 className={s.h3}>{T.btnSection}</h3>
           <SectionTitle extra={<>
@@ -331,6 +345,8 @@ export function Component() {
               <Col xs={24} lg={12}><Field label={T.timeout}><InputNumber defaultValue={1500} controls={false} suffix={T.seconds} /></Field></Col>
               <Col xs={24} lg={12}><Field label={T.envId} help={T.readOnlyHint}><Input value="hd-prod" readOnly variant="filled" /></Field></Col>
               <Col xs={24} lg={12}><Field label={T.name} required error={T.error}><Input status="error" /></Field></Col>
+              <Col xs={24} lg={12}><Field label={T.largeInputLabel}><Input size="large" placeholder={T.largeInputPlaceholder} /></Field></Col>
+              <Col xs={24} lg={12}><Field label={T.disabledLabel}><Input value={T.disabledValue} disabled /></Field></Col>
             </Row>
             {steps.map((key, i) => (
               <FormGroup
@@ -354,14 +370,15 @@ export function Component() {
           </Flex>
           <h3 className={s.h3}>{T.select}</h3>
           <div className={s.line}>
-            <Select style={{ width: 160 }} placeholder={T.scene} options={T.scenes.map((v) => ({ value: v, label: v }))} />
-            <Select style={{ width: 160 }} defaultValue={T.scenes[0]} options={T.scenes.map((v) => ({ value: v, label: v }))}
+            <Select aria-label={T.selectSingle} style={{ width: 160 }} placeholder={T.scene} options={T.scenes.map((v) => ({ value: v, label: v }))} />
+            <Select aria-label={T.selectFilter} style={{ width: 160 }} defaultValue={T.scenes[0]} options={T.scenes.map((v) => ({ value: v, label: v }))}
               labelRender={(it) => msg.common.filterValue(T.scene, it.label)} />
-            <Select mode="multiple" style={{ width: 280 }} defaultValue={T.scenes.slice(0, 2)} options={T.scenes.map((v) => ({ value: v, label: v }))} maxTagCount={3} />
+            <Select aria-label={T.selectMultiple} mode="multiple" style={{ width: 280 }} defaultValue={T.scenes.slice(0, 2)} options={T.scenes.map((v) => ({ value: v, label: v }))} maxTagCount={3} />
+            <Select aria-label={T.selectDisabled} disabled style={{ width: 160 }} defaultValue={T.scenes[0]} options={T.scenes.map((v) => ({ value: v, label: v }))} />
             <TimeRangeFilter allowAll range={timeRange.range} from={timeRange.from} to={timeRange.to} onChange={setTimeRange} />
             <Button icon={<MoreHorizontal size={16} aria-hidden />}>{msg.common.more}</Button>
           </div>
-          <div className={s.grid2}>
+          <div className={[s.grid2, s.block].join(" ")}>
             <RemoteSelect
               aria-label={T.chips[0]}
               queryKey={["showcase", "remote-a"]}
@@ -379,6 +396,7 @@ export function Component() {
               onChange={(v) => setRemoteB(v)}
             />
           </div>
+          <FileAndPickDemo />
         </Panel>
 
         <Panel
@@ -389,18 +407,26 @@ export function Component() {
           <div className={s.line}>
             <Checkbox defaultChecked>{T.checkbox}</Checkbox>
             <Checkbox indeterminate>{msg.common.selectAll}</Checkbox>
+            <Checkbox disabled>{T.disabledCheckbox}</Checkbox>
             <Radio.Group defaultValue="a" options={[{ value: "a", label: T.radioA }, { value: "b", label: T.radioB }]} />
             <label className={s.inline}><Switch defaultChecked />{T.switchLabel}</label>
+            <label className={s.inline}><Switch disabled />{T.disabledSwitch}</label>
             <Segmented options={[{ value: "table", label: T.segTable }, { value: "hex", label: T.segHex }]} />
             <Segmented options={[{ value: "table", icon: <Rows3 size={16} aria-label={T.segTable} /> }, { value: "hex", icon: <Hexagon size={16} aria-label={T.segHex} /> }]} />
           </div>
           <div className={s.block}>
             <OptionCards label={T.scene} value={scene} onChange={setScene}
-              options={T.optionCards.map(([t, d], i) => ({ value: ["deploy", "upgrade", "scale"][i]!, title: t, description: d }))} />
+              options={[
+                ...T.optionCards.map(([t, d], i) => ({ value: ["deploy", "upgrade", "scale"][i]!, title: t, description: d })),
+                { value: "maint", title: T.disabledOptionTitle, description: T.disabledOptionDesc, disabled: true },
+              ]} />
           </div>
           <div className={s.block}>
             <CheckList label={T.scene} value={chips} onChange={setChips} groups={T.chipGroups}
-              options={T.chips.map((c, i) => ({ value: c, label: c, group: T.chipGroups[i < 3 ? 0 : 1] }))} />
+              options={[
+                ...T.chips.map((c, i) => ({ value: c, label: c, group: T.chipGroups[i < 3 ? 0 : 1] })),
+                { value: T.disabledChip, label: T.disabledChip, group: T.chipGroups[1], disabled: true },
+              ]} />
           </div>
         </Panel>
 
@@ -414,12 +440,6 @@ export function Component() {
           <div className={s.lineSplit}>
             <span className="hi-muted">{msg.common.total("128")}</span>
             <Pagination total={128} defaultCurrent={1} showSizeChanger />
-          </div>
-          <div className={s.batchDemo}>
-            <span><span>{msg.common.selectedPrefix}</span> <b>3</b> {msg.common.unitHost}</span>
-            <span className={s.batchSep} />
-            <span>{msg.common.export}</span>
-            <span className={s.batchDanger}>{msg.common.delete}</span>
           </div>
         </Panel>
 
@@ -451,6 +471,7 @@ export function Component() {
           </div>
           <div className={s.block}><DescriptionList columns={4} items={T.kv.map(([l, v], i) => ({ label: l, value: v, hint: i === 0 ? T.kvHint : undefined }))} /></div>
           <div className={s.block}><DescriptionList items={T.desc.map(([l, v]) => ({ label: l, value: v }))} /></div>
+          <FormatsDemo />
         </Panel>
 
         <Panel
@@ -464,27 +485,7 @@ export function Component() {
             <Notice type="warning" action={<a className="hi-link" href="#">{T.viewNodes}</a>}>{T.noticeWarning}</Notice>
             <Notice type="error">{T.noticeError}</Notice>
           </div>
-          <div className={s.line} style={{ marginTop: 16 }}>
-            <Button onClick={() => void message.success(T.toast)}>{T.showToast}</Button>
-            <Tooltip title={T.tooltip}><Button>{T.tooltip}</Button></Tooltip>
-            <Popconfirm title={T.popTitle} description={T.popBody} okText={T.remove} okButtonProps={{ danger: true }} cancelText={msg.common.cancel}>
-              <Button danger>{T.remove}</Button>
-            </Popconfirm>
-            <Button onClick={() => setDialogOpen(true)}>{T.longDialog}</Button>
-          </div>
-          <FormModal open={dialogOpen} title={T.longDialogTitle} onClose={() => setDialogOpen(false)} onSubmit={() => setDialogOpen(false)}>
-            <Form layout="vertical">
-              <Form.Item label={T.dialogFields.key} required><Input defaultValue="order.datasource" /></Form.Item>
-              <Form.Item label={T.dialogFields.label}>
-                <Select defaultValue={T.dialogLabels[0]} options={T.dialogLabels.map((v) => ({ value: v, label: v }))} />
-              </Form.Item>
-              <Form.Item label={T.dialogFields.value} extra={T.longDialogNote}>
-                <Input.TextArea rows={14} defaultValue={T.dialogValue} />
-              </Form.Item>
-              <Form.Item label={T.dialogFields.sensitive}><Switch /></Form.Item>
-              <Form.Item label={T.dialogFields.description}><Input.TextArea rows={3} /></Form.Item>
-            </Form>
-          </FormModal>
+          <FeedbackOverlays />
         </Panel>
 
         <Panel
@@ -494,20 +495,21 @@ export function Component() {
           title={T.emptyTitle}
         >
           <div className={s.grid2}>
-            <EmptyState title={T.emptyTitle} description={T.emptyDesc} action={<Button size="small" type="primary" icon={<Plus size={14} aria-hidden />}>{T.newProject}</Button>} />
-            <NoMatchState title={T.noMatch} onClear={() => undefined} />
-            <ErrorState error={new Error(msg.common.errors.serviceUnavailable(503))} onRetry={() => undefined} />
+            <EmptyState title={T.emptyTitle} description={T.emptyDesc} action={<Button type="primary" icon={<Plus size={16} aria-hidden />} onClick={() => void message.info(T.newProject)}>{T.newProject}</Button>} />
+            <NoMatchState title={T.noMatch} onClear={() => void message.info(T.actionCleared)} />
+            <ErrorState error={new Error(msg.common.errors.serviceUnavailable(503))} onRetry={() => void message.info(T.actionRetried)} />
             <ForbiddenState />
           </div>
+          <EmptyState compact title={T.compactEmptyTitle} description={T.compactEmptyDesc} action={<Button onClick={() => void message.info(T.newProject)}>{T.newProject}</Button>} />
         </Panel>
 
         <Panel
           height="auto"
           padding="none"
-          className={s.sec}
+          className={[s.sec, s.wide].join(" ")}
           title={T.stepTree}
         >
-          <div className={s.grid2}>
+          <div className={s.grid3}>
             <div className={s.treeBox}>
               <StepTree label={T.stepTree} active="t7" items={T.treeItems.map(([level, label, state], i) => ({ key: `t${i}`, level, label, state, meta: level === 1 && i === 5 ? "1 / 3" : undefined }))} />
             </div>
@@ -535,19 +537,26 @@ export function Component() {
                 create={{ label: T.sideListAdd, onClick: () => void message.info(T.sideListAdd) }}
               />
             </div>
+            <SideTreeDemo />
           </div>
         </Panel>
 
         <Panel
           height="auto"
-          className={s.sec}
+          className={[s.sec, s.wide].join(" ")}
           title={T.codeLog}
         >
-          <h3 className={s.h3}>{T.codeTitle}</h3>
-          <CodeEditor value={code} onChange={setCode} language="sql" ariaLabel={T.codeTitle} minHeight={140} />
-          <h3 className={s.h3}>{T.logTitle}</h3>
-          <div className={s.logBox}>
-            <LogViewer lines={logLines} ariaLabel={T.logTitle} bordered endNote={msg.common.logEmpty} />
+          <div className={s.grid2}>
+            <div>
+              <h3 className={s.h3}>{T.codeTitle}</h3>
+              <CodeEditor value={code} onChange={setCode} language="sql" ariaLabel={T.codeTitle} minHeight={140} />
+            </div>
+            <div>
+              <h3 className={s.h3}>{T.logTitle}</h3>
+              <div className={s.logBox}>
+                <LogViewer lines={logLines} ariaLabel={T.logTitle} bordered endNote={msg.common.logEmpty} />
+              </div>
+            </div>
           </div>
         </Panel>
 
@@ -588,26 +597,42 @@ export function Component() {
                   <HexLegend mode={m} counts={counts} hidden={hidden[m] ?? []} labels={T.hexLabels[m]!}
                     onToggle={(st) => setHidden((h) => ({ ...h, [m]: (h[m] ?? []).includes(st) ? (h[m] ?? []).filter((x) => x !== st) : [...(h[m] ?? []), st] }))} />
                   <div className={s.hexBox}>
-                    <HexGrid mode={m} groups={groups} labels={T.hexLabels[m]!} hidden={hidden[m] ?? []} hint={msg.common.hexHint} ariaLabel={T.hexModes[m]} />
+                    <HexGrid
+                      mode={m}
+                      groups={groups}
+                      labels={T.hexLabels[m]!}
+                      hidden={hidden[m] ?? []}
+                      hint={msg.common.hexHint}
+                      ariaLabel={T.hexModes[m]}
+                      selected={m === "node" ? hexSelected : undefined}
+                      onSelect={m === "node" ? (ids) => { setHexSelected(ids); void message.info(T.hexSelectedCount(ids.size)); } : undefined}
+                      onOpen={(it) => void message.info(T.hexOpened(it.name))}
+                    />
                   </div>
                 </div>
               );
             })}
           </div>
-          <h3 className={s.h3}>{T.chartPalette}</h3>
-          <div className={s.palette}>
-            {(["chart-1", "chart-2", "chart-3", "chart-4", "chart-5", "chart-6", "chart-7", "chart-8"] as TokenName[]).map((n, i) => (
-              <div key={n}>
-                <i style={{ background: cssVar(n) }} />
-                {i + 1}
-                <b>{tokens[n]}</b>
+          <HexTiersDemo />
+          <div className={[s.grid2, s.block].join(" ")}>
+            <div>
+              <h3 className={s.h3}>{T.chartPalette}</h3>
+              <div className={s.palette}>
+                {(["chart-1", "chart-2", "chart-3", "chart-4", "chart-5", "chart-6", "chart-7", "chart-8"] as TokenName[]).map((n, i) => (
+                  <div key={n}>
+                    <i style={{ background: cssVar(n) }} />
+                    {i + 1}
+                    <b>{tokens[n]}</b>
+                  </div>
+                ))}
               </div>
-            ))}
-          </div>
-          <div className={s.line} style={{ marginTop: 16 }}>
-            <Tag>{T.scenes[0]}</Tag>
-            <Tag variant="outlined">{T.scenes[1]}</Tag>
-            <Button icon={<Download size={16} aria-hidden />}>{msg.common.export}</Button>
+              <div className={s.line} style={{ marginTop: 16 }}>
+                <Tag>{T.scenes[0]}</Tag>
+                <Tag variant="outlined">{T.scenes[1]}</Tag>
+                <Button icon={<Download size={16} aria-hidden />}>{msg.common.export}</Button>
+              </div>
+            </div>
+            <ChartShowcase />
           </div>
         </Panel>
       </div>

@@ -93,7 +93,31 @@ it("缺少页面读取权限时不查仓库", () => {
   expect(calls).toEqual([]);
 });
 
-it("多文件整批拒绝，选择和移除都不写入，保留显式提交", async () => {
+it("首次读取 503、403 与慢请求不冒充空仓库，真实空数组才显示空态", async () => {
+  // 503：展示错误态与重试，重试成功后恢复列表
+  let n = 0;
+  mount({ get: () => (++n === 1 ? error(503, "服务不可用") : list([artifact])) });
+  expect(await screen.findByRole("alert")).toBeTruthy();
+  expect(screen.queryByText("软件仓库里还没有软件包")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "重试" }));
+  expect(await screen.findByText(artifact.filename)).toBeTruthy();
+
+  cleanup();
+  // 403：展示无权限态，不冒充空仓库
+  mount({ get: () => error(403, "无权读取软件仓库") });
+  expect(await screen.findByText("没有权限查看")).toBeTruthy();
+  expect(screen.queryByText("软件仓库里还没有软件包")).toBeNull();
+
+  cleanup();
+  // 慢请求：加载中不闪烁空态；返回真实 [] 后再显示空态
+  let finish!: (r: Response) => void;
+  mount({ get: () => new Promise(resolve => { finish = resolve; }) });
+  expect(screen.queryByText("软件仓库里还没有软件包")).toBeNull();
+  await act(async () => finish(list([])));
+  expect(await screen.findByText("软件仓库里还没有软件包")).toBeTruthy();
+});
+
+it("多文件整批拒绝，选择和移除都不写入，暂存区移除后焦点回到上传触发按钮", async () => {
   const { posts } = mount();
   await open();
   expect(document.querySelector<HTMLInputElement>('input[type="file"]')!.multiple).toBe(false);
@@ -102,7 +126,11 @@ it("多文件整批拒绝，选择和移除都不写入，保留显式提交", a
   select(file());
   expect(await screen.findByText(t.ready)).toBeTruthy();
   expect(drawer().queryByRole("button", { name: "中止 demo.bin" })).toBeNull();
-  action("移除");
+  const removeBtn = drawer().getByRole("button", { name: "移除 demo.bin" });
+  removeBtn.focus();
+  fireEvent.click(removeBtn);
+  const trigger = drawer().getByRole("button", { name: "拖入文件，或点击选择" });
+  await waitFor(() => expect(document.activeElement).toBe(trigger));
   submit();
   await screen.findByText("请选择要上传的软件包文件");
   expect(posts).toHaveLength(0);
@@ -127,13 +155,15 @@ it.each([
   { filename: "empty.bin", length: 0, expected: t.empty },
   { filename: "a".repeat(256), length: 3, expected: t.filename },
   { filename: "large.bin", length: 128 * 1024 * 1024 + 1, expected: /文件过大/ },
-])("拒绝无效文件 $length B", async ({ filename, length, expected }) => {
+])("拒绝无效文件 $length B 且不提供无效重试", async ({ filename, length, expected }) => {
   const { posts } = mount();
   await open();
   const f = new File([], filename);
   Object.defineProperty(f, "size", { value: length });
   select(f);
-  await screen.findByText(expected);
+  const alert = await screen.findByText(expected);
+  expect(alert.closest("li")?.getAttribute("data-state")).toBe("invalid");
+  expect(drawer().queryByRole("button", { name: /重试/ })).toBeNull();
   expect(posts).toHaveLength(0);
 });
 

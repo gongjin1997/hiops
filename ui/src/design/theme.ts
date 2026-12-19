@@ -1,5 +1,5 @@
 // Ant Design 主题（DESIGN.md 4.8）。所有取值来自 tokens.ts，变量名对照 antd 6 的类型定义。
-// 主题变量做不到的写在 overrides.css；对话框的版式是全局配置，见文件末尾的 modalConfig。
+// 主题变量做不到的写在 overrides.css；对话框版式与抽屉关闭按钮位置是全局配置，见文件末尾的 modalConfig、drawerConfig。
 import type { ConfigProviderProps, ThemeConfig } from "antd";
 import { tokens as t } from "./tokens";
 
@@ -93,6 +93,8 @@ export const theme: ThemeConfig = {
       paddingInline: 15,
       paddingInlineSM: 7,
       paddingInlineLG: 19,
+      // 大号按钮仍用 8px 圆角，不随卡片的 borderRadiusLG 变成 12px（DESIGN.md 4.3、5.1）
+      borderRadiusLG: px(t.radius),
       contentFontSizeLG: px(t["font-size-lg"]),
     },
     Checkbox: { colorBorder: t["color-neutral-icon"] },
@@ -111,12 +113,14 @@ export const theme: ThemeConfig = {
       activeShadow: t["shadow-focus"],
       errorActiveShadow: t["shadow-focus-error"],
       paddingInline: 11,
+      borderRadiusLG: px(t.radius),
     },
     InputNumber: {
       hoverBorderColor: t["color-border-hover"],
       activeBorderColor: t["color-text"],
       activeShadow: t["shadow-focus"],
       errorActiveShadow: t["shadow-focus-error"],
+      borderRadiusLG: px(t.radius),
     },
     Select: {
       hoverBorderColor: t["color-border-hover"],
@@ -127,11 +131,13 @@ export const theme: ThemeConfig = {
       optionActiveBg: t["color-fill-2"],
       optionSelectedBg: t["color-bg-container"],
       optionSelectedFontWeight: 600,
+      borderRadiusLG: px(t.radius),
     },
     DatePicker: {
       hoverBorderColor: t["color-border-hover"],
       activeBorderColor: t["color-text"],
       activeShadow: t["shadow-focus"],
+      borderRadiusLG: px(t.radius),
     },
     Table: {
       headerBg: t["color-bg-container"],
@@ -266,3 +272,8 @@ export const modalConfig = {
     footer: { padding: "0 24px", marginTop: 8 },
   },
 } satisfies ConfigProviderProps["modal"];
+
+/** 抽屉头部关闭按钮放在最右侧（DESIGN.md 5.14：标题在左，关闭按钮在最右）。 */
+export const drawerConfig = {
+  closable: { placement: "end" },
+} satisfies ConfigProviderProps["drawer"];

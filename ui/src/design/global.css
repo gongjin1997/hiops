@@ -68,7 +68,7 @@ a.hi-link:hover, .hi-prose a:hover { text-decoration-color: currentColor; }
 :focus-visible { outline: 2px solid var(--hi-color-accent); outline-offset: 2px; }
 
 /* 少量通用的文字样式 */
-.hi-mono { font-family: var(--hi-font-family-code); font-size: var(--hi-font-size-label); }
+.hi-mono { font-family: var(--hi-font-family-code); font-size: var(--hi-font-size-label); line-height: var(--hi-line-height-label); }
 .hi-num { font-variant-numeric: tabular-nums; }
 .hi-muted { color: var(--hi-color-text-secondary); }
 .hi-hint { color: var(--hi-color-text-tertiary); font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm); }

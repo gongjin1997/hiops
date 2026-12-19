@@ -63,8 +63,15 @@ export function FileUpload<T = unknown>(props: FileUploadProps<T>) {
     add(Array.from(event.dataTransfer.files));
   }
 
+  function setTrigger(node: HTMLButtonElement | null) {
+    trigger.current = node;
+    const ext = props.triggerRef;
+    if (typeof ext === "function") ext(node);
+    else if (ext && "current" in ext) ext.current = node;
+  }
+
   const choose = {
-    ref: trigger,
+    ref: setTrigger,
     disabled: !!disabled,
     onClick: () => picker.current?.click(),
     "aria-describedby": `${hintId} ${noticeId}`,

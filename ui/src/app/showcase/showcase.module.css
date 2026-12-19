@@ -17,9 +17,18 @@
 .t28 { font-size: var(--hi-font-size-stat); line-height: var(--hi-line-height-stat); font-weight: 600; letter-spacing: -0.01em; }
 .t20 { font-size: var(--hi-font-size-xl); line-height: var(--hi-line-height-xl); font-weight: 600; }
 .t16 { font-size: var(--hi-font-size-lg); line-height: var(--hi-line-height-lg); font-weight: 600; }
-.t14 { font-size: var(--hi-font-size); }
-.t13 { font-size: var(--hi-font-size-label); font-weight: 600; color: var(--hi-color-text-tertiary); }
-.t12 { font-size: var(--hi-font-size-sm); color: var(--hi-color-text-tertiary); }
+.t14 { font-size: var(--hi-font-size); line-height: var(--hi-line-height); }
+.t13 { font-size: var(--hi-font-size-label); line-height: var(--hi-line-height-label); font-weight: 600; color: var(--hi-color-text-tertiary); }
+.t12 { font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm); color: var(--hi-color-text-tertiary); }
+.fontSample { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: var(--hi-space-16); font-size: var(--hi-font-size); line-height: var(--hi-line-height); }
+.logoGrid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--hi-space-12); }
+.logoCard { display: flex; flex-direction: column; gap: var(--hi-space-8); padding: var(--hi-space-12); border: 1px solid var(--hi-color-border); border-radius: var(--hi-radius); }
+.logoCanvas { background: var(--hi-color-bg-layout); color: var(--hi-color-text-secondary); }
+.logoWhite { background: var(--hi-color-bg-container); color: var(--hi-color-text-secondary); }
+.logoDark { background: var(--hi-color-bg-spotlight); border-color: var(--hi-color-bg-spotlight); color: var(--hi-color-text-inverse); }
+.logoLabel { font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm); }
+.logoSizes { display: flex; align-items: flex-end; gap: var(--hi-space-12); flex-wrap: wrap; }
+.logoItem { display: inline-flex; flex-direction: column; align-items: center; gap: var(--hi-space-4); font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm); font-family: var(--hi-font-family-code); }
 .sp { display: flex; align-items: flex-end; gap: var(--hi-space-16); }
 .sp div, .rad div { text-align: center; font-size: var(--hi-font-size-sm); color: var(--hi-color-text-tertiary); }
 .sp i { display: block; margin: 0 auto var(--hi-space-4); background: var(--hi-color-fill-3); }
@@ -28,15 +37,12 @@
 /* 输入示例按表单栏最宽 640 排（DESIGN.md 5.4） */
 .form { max-width: 640px; }
 .grid2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--hi-space-16) var(--hi-space-24); }
+.grid3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--hi-space-16); }
+.btnRight { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--hi-space-8); margin-top: var(--hi-space-8); }
 .inline { display: inline-flex; align-items: center; gap: var(--hi-space-8); }
 .block { margin-top: var(--hi-space-16); }
 .gap8 { height: var(--hi-space-8); }
 .stack { display: flex; flex-direction: column; gap: var(--hi-space-8); }
-.batchDemo { display: inline-flex; align-items: center; gap: var(--hi-space-16); height: 44px; margin-top: var(--hi-space-16); padding: 0 var(--hi-space-16);
-  border-radius: var(--hi-radius-lg); background: var(--hi-color-primary); color: var(--hi-color-text-inverse); box-shadow: var(--hi-shadow-popup); }
-.batchDemo b { font-weight: 600; }
-.batchSep { width: 1px; height: 20px; background: rgb(250 249 245 / 18%); }
-.batchDanger { color: var(--hi-color-error-on-dark); }
 .treeBox { display: flex; flex-direction: column; height: 380px; padding-bottom: var(--hi-space-8); }
 .sideBox { display: flex; flex-direction: column; height: 380px; border-left: 1px solid var(--hi-color-split); }
 .logBox { display: flex; flex-direction: column; height: 220px; }
@@ -47,5 +53,5 @@
 .palette b { display: block; font-weight: 400; font-family: var(--hi-font-family-code); }
 .demoPane { padding: var(--hi-space-12); }
 @media (max-width: 767px) {
-  .sheet, .grid2 { grid-template-columns: minmax(0, 1fr); }
+  .sheet, .grid2, .grid3, .logoGrid { grid-template-columns: minmax(0, 1fr); }
 }

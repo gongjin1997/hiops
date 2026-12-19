@@ -82,7 +82,7 @@
 .stackCollapsible { max-height: none; overflow: visible; }
 .sideToggle { display: flex; align-items: center; justify-content: space-between; gap: var(--hi-space-8); width: 100%; min-height: 48px;
   padding: var(--hi-space-8) var(--hi-space-16); border: 0; background: transparent; color: var(--hi-color-text); font-weight: 600; cursor: pointer; }
-.sideToggle:focus-visible { outline: 2px solid var(--hi-color-primary); outline-offset: -2px; }
+.sideToggle:focus-visible { outline: 2px solid var(--hi-color-accent); outline-offset: -2px; }
 .sideBody { max-height: 50vh; overflow: auto; border-top: 1px solid var(--hi-color-split); }
 
 /* 页签计数：浅底圆角数字，不用徽标（徽标会把数字拆开滚动，0 也不显示） */
