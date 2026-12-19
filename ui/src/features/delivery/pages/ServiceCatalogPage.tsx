@@ -76,9 +76,9 @@ export function ServiceCatalogPage() {
     [inventory.data, activeSpec],
   );
 
-  const bootstrap = useAction(() => bootstrapInferredInventory(env), {
+  const bootstrap = useAction(() => bootstrapInferredInventory(env, product), {
     invalidate: [deliveryKeys.inventory(env, product, "")],
-    onSuccess: (res) => void message.success(C.bootstrapped(res.inserted)),
+    onSuccess: (res) => void message.success(C.bootstrapped(res.inserted, res.skipped ?? 0)),
   });
   const confirmEntry = useAction(({ serviceName, targetKey }: { serviceName: string; targetKey: string }) => confirmInferredInventory(env, serviceName, targetKey), {
     invalidate: [deliveryKeys.inventory(env, product, "")],
@@ -273,7 +273,7 @@ export function ServiceCatalogPage() {
             {detailTab === "instances" && (canWrite || (canExec && showContainer)) && (
               <Flex gap={8} wrap align="center" justify="flex-end" className={s.tabTools}>
                 {canWrite && (
-                  <Button loading={bootstrap.isPending} onClick={() => void bootstrap.mutateAsync()}>
+                  <Button loading={bootstrap.isPending} disabled={!product} onClick={() => void bootstrap.mutateAsync()}>
                     {C.bootstrap}
                   </Button>
                 )}

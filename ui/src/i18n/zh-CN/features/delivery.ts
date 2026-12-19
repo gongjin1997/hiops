@@ -537,7 +537,7 @@ export const delivery = {
     confirmed: "已确认",
     confirmTitle: (svc: string, target: string) => `确认 ${svc}（${target}）的现网记录？`,
     bootstrap: "从历史记录推断",
-    bootstrapped: (n: number) => `已推断 ${n} 条现网记录`,
+    bootstrapped: (n: number, skipped: number) => skipped ? `已推断 ${n} 条现网记录，${skipped} 个服务的历史记录里没有主机，未写入` : `已推断 ${n} 条现网记录`,
     driftCheck: "漂移检查",
     driftResult: (n: number, d: number) => `检查 ${n} 个实例，${d} 个有漂移`,
     k8sDriftCheck: "容器漂移检查",
