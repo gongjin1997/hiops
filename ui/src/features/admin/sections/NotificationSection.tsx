@@ -172,7 +172,7 @@ function ChannelSection({ model, list, summary, statusError, userId }: Props & {
         {number && <> <span className={s.channelNumber}>{N.requestId} <CopyText value={number} /></span></>}
       </Notice>
     </div>}
-    <DataTable<Channel> variant="inset" ariaLabel={N.title} data={list.items} columns={columns} query={{ ...LOADED, isFetching: refreshing }}
+    <DataTable<Channel> variant="bare" ariaLabel={N.title} data={list.items} columns={columns} query={{ ...LOADED, isFetching: refreshing }}
       rowKey={(c) => c.id} empty={{ title: N.empty, description: write ? F.empty : N.readOnly, action: add }} />
     {/* 确认层与抽屉同寿命，避免重开时旧确认层被新抽屉挡住。 */}
     {write && editor && <ConfirmProvider><NotificationDrawer original={editor === "new" ? undefined : editor} list={list}

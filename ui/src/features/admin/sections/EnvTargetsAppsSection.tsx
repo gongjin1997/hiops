@@ -50,7 +50,7 @@ export function EnvTargetsSection({ envId }: { envId: string }) {
             </Button>
           ),
         }}
-        variant="inset"
+        variant="bare"
         rowKey={(r) => r.slug}
         columns={columns}
         data={settings.data?.environments ?? []}
@@ -202,7 +202,7 @@ export function EnvAppsSection({ envId }: { envId: string }) {
             </Button>
           ),
         }}
-        variant="inset"
+        variant="bare"
         rowKey={(r) => r.slug}
         columns={columns}
         data={settings.data?.applications ?? []}

@@ -227,7 +227,7 @@ function UserSessionsSection({ user }: { user: AdminAccount }) {
             </Button>
           ),
         }}
-        variant="inset"
+        variant="bare"
         rowKey={(r) => r.id}
         columns={columns}
         data={items}
@@ -296,7 +296,7 @@ function UserTokensSection({ user }: { user: AdminAccount }) {
           onRefresh: () => void tokens.refetch(),
           refreshing: tokens.isFetching,
         }}
-        variant="inset"
+        variant="bare"
         rowKey={(r) => r.id}
         columns={columns}
         data={tokens.data?.items ?? []}

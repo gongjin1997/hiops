@@ -146,9 +146,9 @@ function Members({ access }: { access: MemberAccess }) {
 
   return (
     <>
-      {remove.error && <Notice type="error">{remove.error}</Notice>}
       <DataTable<EnvironmentMember>
         id="admin.members"
+        notice={remove.error && <Notice type="error">{remove.error}</Notice>}
         toolbar={{
           search: { value: q, onChange: setQ, placeholder: M.search },
           updatedAt: members.dataUpdatedAt || undefined,
@@ -163,7 +163,7 @@ function Members({ access }: { access: MemberAccess }) {
             )}
           </>,
         }}
-        variant="inset"
+        variant="bare"
         rowKey={(r) => r.id}
         columns={columns}
         data={rows}
