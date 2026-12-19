@@ -125,7 +125,9 @@ export function switchEnvPath(pathname: string, search: string, toEnv: string, l
     const query = new URLSearchParams(search);
     if (query.has("range") || query.has("from") || query.has("to")) {
       for (const key of ["range", "from", "to", "page", "before"]) query.delete(key);
-      search = query.size ? "?" + query.toString() : "";
+      // URLSearchParams.size 要 Chrome 113，基线是 92。
+      const qs = query.toString();
+      search = qs ? "?" + qs : "";
     }
   }
   return `/console/env/${enc}/${rest}${search}`;
