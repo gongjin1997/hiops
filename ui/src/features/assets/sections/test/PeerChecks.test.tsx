@@ -5,6 +5,7 @@ import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { authKeys } from "@/lib/auth";
 import { ConfirmProvider } from "@/foundation";
+import { colWidths, DRAWER_TABLE_WIDTH } from "@/testing/columns";
 import { NodesPage } from "../../pages/NodesPage";
 import type { PeerProbePermitItem } from "../../api";
 
@@ -82,6 +83,20 @@ it("只读成员看得到许可和最近结果，没有检查、撤销和授予"
   expect(d.queryByRole("button", { name: "检查" })).toBeNull();
   expect(d.queryByText("授予许可")).toBeNull();
   expect(calls.filter(c => c.method !== "GET")).toEqual([]);
+});
+
+it("许可表的全部列放得进 720 宽的抽屉，检查时间和授予时间在展开行里", async () => {
+  mount(true);
+  const d = await openPeer(true);
+  const dialog = d.getByText("甲节点").closest<HTMLElement>('[role="dialog"]')!;
+  expect(d.getAllByRole("columnheader").map(h => h.textContent)).toEqual(["", "目标节点", "端口", "最近结果", "操作"]);
+  expect(colWidths(dialog).reduce((a, b) => a + b, 0)).toBeLessThanOrEqual(DRAWER_TABLE_WIDTH);
+  expect(d.queryByText("检查时间")).toBeNull();
+  const expand = permitRow(d, "甲节点").getByRole("button", { name: "展开许可详情 · 甲节点:443" });
+  fireEvent.click(expand);
+  expect(await d.findByText("检查时间")).toBeTruthy();
+  expect(d.getByText("授予时间")).toBeTruthy();
+  expect(expand.getAttribute("aria-expanded")).toBe("true");
 });
 
 it("按许可发起检查，按探测编号读到结果后刷新许可表", async () => {

@@ -5,6 +5,7 @@ import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { authKeys } from "@/lib/auth";
 import { ConfirmProvider } from "@/foundation";
+import { colWidths, DRAWER_TABLE_WIDTH } from "@/testing/columns";
 import { NodesPage } from "../../pages/NodesPage";
 import type { NodeLifecycleOperationView } from "../../api";
 
@@ -62,15 +63,28 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
-it("只读成员看得到最近动作和服务状态，没有提交按钮", async () => {
+it("只读成员看得到最近动作和服务状态，发起人和结束时间在展开行里，没有提交按钮", async () => {
   mount(["node.agent:read"]);
   const drawer = await openService(false);
   const row = within((await within(drawer).findByText("查询状态")).closest("tr")!);
   expect(row.getByText("已完成")).toBeTruthy();
   expect(row.getByText("运行中")).toBeTruthy();
-  expect(row.getByText("管理员")).toBeTruthy();
+  expect(row.queryByText("管理员")).toBeNull();
+  const expand = row.getByRole("button", { name: /^展开动作详情 · 查询状态 / });
+  fireEvent.click(expand);
+  expect(await within(drawer).findByText("管理员")).toBeTruthy();
+  expect(within(drawer).getByText("结束时间")).toBeTruthy();
+  expect(expand.getAttribute("aria-expanded")).toBe("true");
   for (const name of ["启动", "停止", "重载"]) expect(within(drawer).queryByRole("button", { name })).toBeNull();
   expect(calls.filter(c => c.method !== "GET")).toEqual([]);
+});
+
+it("动作表的全部列放得进 720 宽的抽屉", async () => {
+  mount(["node.agent:read"]);
+  const drawer = await openService(false);
+  await within(drawer).findByText("查询状态");
+  expect(within(drawer).getAllByRole("columnheader").map(h => h.textContent)).toEqual(["", "动作", "状态", "服务状态", "提交时间"]);
+  expect(colWidths(drawer).reduce((a, b) => a + b, 0)).toBeLessThanOrEqual(DRAWER_TABLE_WIDTH);
 });
 
 it("提交启动后等节点回执：没结束时按钮不可用，回执后显示结果", async () => {

@@ -8,7 +8,8 @@ import {
   assetKeys, nodeWorkPending, submitNodeLifecycle, useNodeLifecycle,
   type AgentNode, type NodeLifecycleOperationView, type NodeServiceAction,
 } from "../api";
-import { DataTable, FormDrawer, Notice, Status, Time, TIME_WIDTH, useConfirm, type Column } from "@/foundation";
+import { formatTime } from "@/lib/format";
+import { DataTable, DescriptionList, FormDrawer, Notice, rowExpansion, Status, Time, TIME_WIDTH, useConfirm, type Column } from "@/foundation";
 
 const SV = msg.assets.nodes.service;
 const ACTIONS: NodeServiceAction[] = ["status", "start", "reload", "stop"];
@@ -33,14 +34,23 @@ export function NodeServiceDrawer({ env, node, canControl, onClose }: {
       : run.mutate(action);
 
   const empty = <Typography.Text type="secondary">{msg.common.empty}</Typography.Text>;
+  const actionLabel = (r: NodeLifecycleOperationView) => labelOf(SV.actions, r.action, "assets.nodeServiceAction");
+  // 抽屉 720 宽，表格全部列都要放得下（DESIGN.md 5.6）：发起人和结束时间收进展开行
   const cols: Column<NodeLifecycleOperationView>[] = [
-    { key: "action", title: SV.cols.action, width: 96, render: (_, r) => labelOf(SV.actions, r.action, "assets.nodeServiceAction") },
+    { key: "action", title: SV.cols.action, width: 96, render: (_, r) => actionLabel(r) },
     { key: "status", title: SV.cols.status, width: 128, render: (_, r) => <Status domain="nodeJob" value={r.status} /> },
     { key: "state", title: SV.cols.state, width: 104, render: (_, r) => (r.state ? <Status domain="serviceUnit" value={r.state} /> : empty) },
-    { key: "actor", title: SV.cols.actor, ellipsis: true, render: (_, r) => r.actor || msg.common.empty },
     { key: "created", title: SV.cols.created, width: TIME_WIDTH, render: (_, r) => <Time value={r.createdAt} /> },
-    { key: "finished", title: SV.cols.finished, width: TIME_WIDTH, render: (_, r) => (r.finishedAt ? <Time value={r.finishedAt} /> : empty) },
   ];
+  const details = rowExpansion<NodeLifecycleOperationView>({
+    show: SV.show, hide: SV.hide, name: (r) => actionLabel(r) + " " + formatTime(r.createdAt),
+    render: (r) => (
+      <DescriptionList items={[
+        { label: SV.cols.actor, value: r.actor },
+        { label: SV.cols.finished, value: r.finishedAt && <Time value={r.finishedAt} /> },
+      ]} />
+    ),
+  });
 
   const locked = busy || run.isPending || !!node.disabledAt;
   return (
@@ -56,6 +66,7 @@ export function NodeServiceDrawer({ env, node, canControl, onClose }: {
         noFoot
         rowKey={(r) => r.id}
         columns={cols}
+        expandable={details}
         data={items}
         query={list}
         empty={{ title: SV.empty, description: SV.emptyDesc }}
