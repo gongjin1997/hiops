@@ -408,6 +408,8 @@ export const createSchedule = (env: string, body: ScheduleInput, idempotencyKey:
 
 export const pauseSchedule = (env: string, id: string) => api.post<ScheduleRecord>(envApi(env, `/schedules/${enc(id)}/pause`), {});
 export const resumeSchedule = (env: string, id: string) => api.post<ScheduleRecord>(envApi(env, `/schedules/${enc(id)}/resume`), {});
+/** 取消后不再触发，从列表移除；已触发的运行和记录保留。重复取消返回同一结果。 */
+export const cancelSchedule = (env: string, id: string) => api.post<ScheduleRecord>(envApi(env, `/schedules/${enc(id)}/cancel`), {});
 export const runScheduleNow = (env: string, id: string, reason: string) =>
   api.post<ScheduleOccurrence>(envApi(env, `/schedules/${enc(id)}/runs`), { reason }, { idempotencyKey: newIdempotencyKey() });
 export const replayScheduleOccurrence = (env: string, id: string, occId: string, reason: string) =>

@@ -104,6 +104,7 @@ func (s *Service) RegisterSchedules(m *http.ServeMux) {
 	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: path + "/{schedule}", Permission: perm.PermFlowWorkflowRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "获取定时任务详情与触发记录"}, s.getSchedule)
 	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{NoRequestBody: true, Method: "POST", Pattern: path + "/{schedule}/pause", Permission: perm.PermFlowScheduleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "暂停定时任务"}, s.pauseSchedule)
 	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{NoRequestBody: true, Method: "POST", Pattern: path + "/{schedule}/resume", Permission: perm.PermFlowScheduleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "恢复定时任务"}, s.resumeSchedule)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{NoRequestBody: true, Method: "POST", Pattern: path + "/{schedule}/cancel", Permission: perm.PermFlowScheduleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "取消定时任务（不再触发，已触发的运行和记录保留）"}, s.cancelSchedule)
 	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{NoRequestBody: true, Method: "POST", Pattern: path + "/{schedule}/runs", Permission: perm.PermFlowWorkflowExecute, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "手动触发一次定时任务"}, s.manuallyRunSchedule)
 	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{NoRequestBody: true, Method: "POST", Pattern: path + "/{schedule}/runs/{occurrence}/replay", Permission: perm.PermFlowWorkflowExecute, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "重放被阻塞的定时任务触发记录"}, s.replaySchedule)
 }
@@ -137,7 +138,7 @@ func (s *Service) listSchedules(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
 		return
 	}
-	rows, err := s.DB.QueryContext(r.Context(), `SELECT `+scheduleFields+scheduleJoin+` WHERE s.project_id=$1 ORDER BY s.created_at DESC,s.id LIMIT 300`, r.PathValue("project"))
+	rows, err := s.DB.QueryContext(r.Context(), `SELECT `+scheduleFields+scheduleJoin+` WHERE s.project_id=$1 AND s.state<>'cancelled' ORDER BY s.created_at DESC,s.id LIMIT 300`, r.PathValue("project"))
 	if err != nil {
 		httpx.InventoryError(w, err)
 		return
@@ -426,7 +427,13 @@ func LockNotificationSchedule(ctx context.Context, tx *sql.Tx, project, id, writ
 	if err != nil || writer == "" {
 		return err
 	}
-	return authorizeScheduleManager(ctx, tx, schedule, writer)
+	if err := authorizeScheduleManager(ctx, tx, schedule, writer); err != nil {
+		return err
+	}
+	if schedule.State == "cancelled" {
+		return scheduleCancelled()
+	}
+	return nil
 }
 
 func authorizeScheduleManager(ctx context.Context, tx *sql.Tx, schedule ScheduleRecord, actor string) error {

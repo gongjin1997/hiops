@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -59,11 +60,12 @@ func TestW05MigrationV187UpgradePermissionsIdempotencyAndNoLossPostgres(t *testi
 
 	// 1. Verify append-only migration numbering & per-environment declaration.
 	all := app.SchemaMigrations()
-	if len(all) < 2 {
-		t.Fatalf("unexpected migration count: %d", len(all))
+	at := slices.IndexFunc(all, func(m store.Migration) bool { return m.Version == 187 })
+	if at < 1 {
+		t.Fatalf("v187 migration not registered: count=%d", len(all))
 	}
-	last := all[len(all)-1]
-	prev := all[len(all)-2]
+	last := all[at]
+	prev := all[at-1]
 	if prev.Version != 186 || last.Version != 187 || !last.PerEnvironment || last.DDL != hostaction.LegacyAggregateStepsSchema {
 		t.Fatalf("unexpected v187 migration registration: prev=%d last=%d perEnv=%v matchDDL=%v",
 			prev.Version, last.Version, last.PerEnvironment, last.DDL == hostaction.LegacyAggregateStepsSchema)
@@ -416,12 +418,14 @@ func TestW05MigrationV187UpgradePermissionsIdempotencyAndNoLossPostgres(t *testi
 	}
 	t.Cleanup(func() { _ = srv.Close() })
 
+	// Later migrations run in the same upgrade, so expect the latest version.
+	latest := all[len(all)-1].Version
 	var ctrlVer, envVer int
-	if err := db.QueryRowContext(ctx, `SELECT max(version) FROM store_schema_versions`).Scan(&ctrlVer); err != nil || ctrlVer != 187 {
-		t.Fatalf("expected control schema version 187, got %d (err=%v)", ctrlVer, err)
+	if err := db.QueryRowContext(ctx, `SELECT max(version) FROM store_schema_versions`).Scan(&ctrlVer); err != nil || ctrlVer != latest {
+		t.Fatalf("expected control schema version %d, got %d (err=%v)", latest, ctrlVer, err)
 	}
-	if err := db.QueryRowContext(ctx, `SELECT schema_version FROM env_storages WHERE environment_id=$1`, envID).Scan(&envVer); err != nil || envVer != 187 {
-		t.Fatalf("expected env_storages schema_version 187, got %d (err=%v)", envVer, err)
+	if err := db.QueryRowContext(ctx, `SELECT schema_version FROM env_storages WHERE environment_id=$1`, envID).Scan(&envVer); err != nil || envVer != latest {
+		t.Fatalf("expected env_storages schema_version %d, got %d (err=%v)", latest, envVer, err)
 	}
 
 	envDB, err := srv.OpenEnvironmentDB(ctx, envID)

@@ -51,6 +51,9 @@ func (s *Service) ChangeScheduleState(ctx context.Context, project, id, actor, s
 	if err := authorizeScheduleManager(ctx, tx, schedule, actor); err != nil {
 		return schedule, err
 	}
+	if schedule.State == "cancelled" {
+		return schedule, scheduleCancelled()
+	}
 	if schedule.State == "completed" {
 		return schedule, httpx.ReleaseConflict("一次计划已处理，其手动执行与历史仍可使用")
 	}
@@ -121,6 +124,10 @@ WHERE project_id=$1 AND schedule_id=$2 AND requested_by=$3 AND request_key=$4`, 
 	if !errors.Is(err, sql.ErrNoRows) {
 		return empty, false, err
 	}
+	// A request repeated with its old key still gets its earlier result.
+	if schedule.State == "cancelled" {
+		return empty, false, scheduleCancelled()
+	}
 	occurrence := scheduleOccurrence{ID: store.UID(), ScheduleID: id, RequestedBy: actor, Trigger: "manual"}
 	if err := s.launchScheduleOccurrence(ctx, tx, schedule, &occurrence); err != nil {
 		return empty, false, err
@@ -160,6 +167,9 @@ func (s *Service) ReplayScheduleOccurrence(ctx context.Context, project, id, occ
 	}
 	if err := authorizeScheduleManager(ctx, tx, schedule, actor); err != nil {
 		return empty, err
+	}
+	if schedule.State == "cancelled" {
+		return empty, scheduleCancelled()
 	}
 	x, err := scanScheduleOccurrence(tx.QueryRowContext(ctx, `SELECT `+occurrenceFields+` FROM flow_schedule_occurrences WHERE project_id=$1 AND schedule_id=$2 AND id=$3 FOR UPDATE`, project, id, occurrence))
 	if err != nil {

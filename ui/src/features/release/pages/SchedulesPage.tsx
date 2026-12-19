@@ -12,6 +12,7 @@ import { errorText, useAction } from "@/lib/query/action";
 import { enc, newIdempotencyKey } from "@/lib/request/client";
 import { isApiError } from "@/lib/request/errors";
 import {
+  cancelSchedule,
   createSchedule,
   pauseSchedule,
   releaseKeys,
@@ -36,7 +37,7 @@ import { ScheduleBindings, SchedulePreview, useBindingScope } from "../deploySte
 import D from "../deploySteps/messages.json";
 import { useScheduleNotifications } from "../ScheduleNotifications";
 import s from "../release.module.css";
-import { DataTable, DescriptionList, FormDrawer, Hint, Mono, ReasonModal, RowActions, Status, TIME_WIDTH, useUnsavedGuard, type Column } from "@/foundation";
+import { DataTable, DescriptionList, FormDrawer, Hint, Mono, ReasonModal, RowActions, Status, TIME_WIDTH, useConfirm, useUnsavedGuard, type Column } from "@/foundation";
 
 const S = msg.release.schedules;
 
@@ -96,6 +97,27 @@ function EnvironmentSchedules({ env, session }: { env: string; session?: Session
     invalidate: [releaseKeys.schedules(env)],
     success: S.resumed,
   });
+  // 取消是终态：确认框写明保留什么（DESIGN.md 8.3 L2），失败时错误留在确认框里。
+  const confirm = useConfirm();
+  const cancel = useAction(async (id: string) => {
+    const result = await cancelSchedule(env, id);
+    if (result?.id !== id || result.state !== "cancelled") throw new Error(S.cancelUnconfirmed);
+    return result;
+  }, {
+    invalidate: [releaseKeys.schedules(env)],
+    success: S.cancelled,
+    errorToast: false,
+    // 被取消的任务离开列表，正开着它的触发记录抽屉一并关闭。
+    onSuccess: (result) => setHistoryTarget((target) => target?.id === result.id ? null : target),
+  });
+  const askCancel = (r: ScheduleRecord) => void confirm({
+    title: S.cancelTitle(r.name),
+    content: S.cancelContent,
+    okText: S.cancel,
+    cancelText: S.cancelKeep,
+    danger: true,
+    onOk: () => cancel.mutateAsync(r.id),
+  });
   const trigger = useAction(
     async ({ scheduleId, occId, reason }: { scheduleId: string; occId?: string; reason: string }) => {
       const result = await (occId ? replayScheduleOccurrence(env, scheduleId, occId, reason) : runScheduleNow(env, scheduleId, reason));
@@ -149,6 +171,7 @@ function EnvironmentSchedules({ env, session }: { env: string; session?: Session
             canWrite && canManage(r) && r.state === "active" ? { key: "pause", label: S.pause, onClick: () => pause.mutate(r.id) } : false,
             canWrite && canManage(r) && r.state === "paused" ? { key: "res", label: S.resume, onClick: () => resume.mutate(r.id) } : false,
             notifications.action(r.id),
+            canWrite && canManage(r) ? { key: "cancel", label: S.cancel, danger: true, onClick: () => askCancel(r) } : false,
           ]}
         />
       ),

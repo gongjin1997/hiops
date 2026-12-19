@@ -4994,6 +4994,9 @@ export interface APIPaths {
   "/environments/{project}/schedules/{schedule}": {
     get: { operationId: "getEnvironmentsProjectSchedulesSchedule"; scope: "environment"; error: ErrorEnvelope };
   };
+  "/environments/{project}/schedules/{schedule}/cancel": {
+    post: { operationId: "postEnvironmentsProjectSchedulesScheduleCancel"; scope: "environment"; error: ErrorEnvelope };
+  };
   "/environments/{project}/schedules/{schedule}/notification-binding": {
     get: { operationId: "readScheduleNotificationBinding"; scope: "environment"; error: ErrorEnvelope };
     put: { operationId: "updateScheduleNotificationBinding"; scope: "environment"; error: ErrorEnvelope };

@@ -51,7 +51,7 @@ const tones: { [D in StatusDomain]: Record<keyof Labels[D], Tone> } = {
   },
   workflowRun: { pending: N, queued: P, running: P, waiting: W, cancelling: P, succeeded: S, failed: E, cancelled: N },
   workflowStep: { pending: N, skipped: N, running: P, waiting: W, cancelling: P, succeeded: S, failed: E, cancelled: N },
-  schedule: { active: S, paused: W, completed: N },
+  schedule: { active: S, paused: W, completed: N, cancelled: N },
   scheduleOccurrence: { started: S, skipped: W, blocked: E, pending: N, failed: E },
   nodeJob: { queued: P, leased: P, succeeded: S, failed: E, unknown: W, expired: N, rolled_back: N },
   peerProbe: { queued: P, leased: P, reachable: S, unreachable: E, refused: W, expired: N },

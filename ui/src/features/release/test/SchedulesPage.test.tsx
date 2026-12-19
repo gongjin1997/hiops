@@ -24,6 +24,7 @@ const daily = { ...once, id: "daily", name: "每日核对", kind: "daily", state
 const weekly = { ...once, id: "weekly", name: "周一核对", kind: "weekly", timezone: "Pacific/Kiritimati", localStart: "2028-01-31T00:15", state: "active", nextRunAt: "2028-02-06T10:15:00Z" } satisfies ScheduleRecord;
 type Write = { url: string; body: ScheduleInput; key: string | undefined };
 const writes: Write[] = [];
+const cancels: string[] = [];
 
 function pendingResponse() {
   let resolve!: (response: Response) => void;
@@ -31,10 +32,12 @@ function pendingResponse() {
   return { promise, resolve };
 }
 
-function mount({ permissions = all, site = "Pacific/Kiritimati", post, templates = [template] }: {
+function mount({ permissions = all, site = "Pacific/Kiritimati", post, cancel, templates = [template] }: {
   permissions?: string[];
   site?: string | Promise<Response>;
   post?: (body: ScheduleInput) => Response | Promise<Response>;
+  /** 返回回执时用它代替默认的取消成功 */
+  cancel?: (id: string) => Response | undefined;
   templates?: typeof template[];
 } = {}) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
@@ -45,6 +48,14 @@ function mount({ permissions = all, site = "Pacific/Kiritimati", post, templates
   vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit) => {
     if (url === "/api/v1/bootstrap") return typeof site === "string" ? Response.json({ site: { timezone: site } }) : site;
     if (url === "/api/v1/environments/lab/workflows") return Response.json({ templates, runs: [] });
+    const cancelled = init.method === "POST" && url.match(/^\/api\/v1\/environments\/lab\/schedules\/([^/]+)\/cancel$/);
+    if (cancelled) {
+      cancels.push(cancelled[1]);
+      const refused = cancel?.(cancelled[1]);
+      if (refused) return refused;
+      const [row] = rows.splice(rows.findIndex((r) => r.id === cancelled[1]), 1);
+      return Response.json({ ...row, state: "cancelled", nextRunAt: null });
+    }
     if (init.method === "POST") {
       const body = JSON.parse(String(init.body));
       writes.push({ url, body, key: (init.headers as Record<string, string>)["Idempotency-Key"] });
@@ -69,6 +80,7 @@ function mount({ permissions = all, site = "Pacific/Kiritimati", post, templates
 
 beforeEach(() => {
   writes.length = 0;
+  cancels.length = 0;
   const style = window.getComputedStyle.bind(window);
   vi.spyOn(window, "getComputedStyle").mockImplementation((el) => style(el));
   vi.setSystemTime(new Date("2027-01-03T10:05:00Z"));
@@ -285,4 +297,52 @@ it("未给出现场时区时沿用平台默认，过期的草稿给出校验提�
   save(dialog);
   await dialog.findByText("首次执行时间须晚于所选时区的当前时间。");
   expect(writes).toHaveLength(0);
+});
+
+it("所有人取消任务要先确认，保留不发请求；失败原因留在确认框，成功后任务离开列表", async () => {
+  let refuse = true;
+  mount({ cancel: () => refuse ? Response.json({ error: { message: "操作冲突，请刷新后重试" } }, { status: 409 }) : undefined });
+  const row = () => within(screen.getByText(weekly.name).closest("tr")!);
+  const ask = async () => {
+    fireEvent.click(row().getByRole("button", { name: /更多/ }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "取消任务" }));
+    return within((await screen.findByText("取消定时任务“周一核对”？")).closest<HTMLElement>('[role="dialog"]')!);
+  };
+  await screen.findByText(weekly.name);
+  let dialog = await ask();
+  expect(dialog.getByText(/已触发的运行、触发记录和通知设置都保留/)).toBeTruthy();
+  fireEvent.click(dialog.getByRole("button", { name: "保留任务" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(cancels).toEqual([]);
+
+  dialog = await ask();
+  fireEvent.click(dialog.getByRole("button", { name: "取消任务" }));
+  expect(await dialog.findByText("操作冲突，请刷新后重试")).toBeTruthy();
+  expect(cancels).toEqual(["weekly"]);
+  expect(screen.queryByText("定时任务已取消")).toBeNull();
+  refuse = false;
+  fireEvent.click(dialog.getByRole("button", { name: "取消任务" }));
+  expect(await screen.findByText("定时任务已取消")).toBeTruthy();
+  await waitFor(() => expect(screen.queryByText(weekly.name)).toBeNull());
+  expect(cancels).toEqual(["weekly", "weekly"]);
+  expect(screen.getByText(daily.name)).toBeTruthy();
+  expect(writes).toHaveLength(0);
+});
+
+it("只读成员和非所有人看不到取消；已完成的一次任务也能取消", async () => {
+  const client = mount();
+  const menu = async (name: string) => {
+    fireEvent.click(within(screen.getByText(name).closest("tr")!).getByRole("button", { name: /更多/ }));
+    return screen.findAllByRole("menuitem");
+  };
+  await screen.findByText(once.name);
+  expect((await menu(once.name)).map((item) => item.textContent)).toContain("取消任务");
+  act(() => { client.setQueryData(authKeys.me, { user: { id: "other" } }); });
+  await waitFor(() => expect(within(screen.getByText(once.name).closest("tr")!).queryByRole("button", { name: /更多/ })).toBeNull());
+  expect(screen.queryByText("取消任务")).toBeNull();
+  cleanup();
+  mount({ permissions: ["flow.workflow:read", "flow.workflow:execute"] });
+  await screen.findByText(once.name);
+  expect(screen.queryByText("取消任务")).toBeNull();
+  expect(cancels).toEqual([]);
 });

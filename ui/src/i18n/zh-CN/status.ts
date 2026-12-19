@@ -59,7 +59,7 @@ export const status = {
     cancelling: "终止中", succeeded: "成功", failed: "失败", cancelled: "已取消",
   },
   /** 定时编排与单次触发记录 */
-  schedule: { active: "启用中", paused: "已暂停", completed: "已完成" },
+  schedule: { active: "启用中", paused: "已暂停", completed: "已完成", cancelled: "已取消" },
   scheduleOccurrence: { started: "已启动", skipped: "已跳过", blocked: "已阻断", pending: "未开始", failed: "失败" },
   /** 节点作业（安装、启停、已安装服务操作） */
   nodeJob: {
