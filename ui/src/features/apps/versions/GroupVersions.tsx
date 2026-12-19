@@ -38,7 +38,12 @@ export function useGroupPreview(env: string, members: RunGroupMember[], stored =
   const pinned = records.flatMap((tpl, i) => tpl && pairs[i].templateVersion !== undefined ? [tpl] : []);
   const columns = groupPreview(members, pinned, stored, unpinned);
   const invalid = records.some(t => !hasRevision(t?.revision) || hasCommon(t?.steps) || blocked(t?.steps ?? []));
-  return { columns, loading, invalid };
+  // 每个成员对应读到的模板（与编排图同一份），运行组启动时据此合并参数；成员标识缺省时与服务端一样用 mN。
+  const byPair = new Map(pairs.map((m, i) => [JSON.stringify([m.templateId, m.templateVersion]), records[i]]));
+  const bound = members.map((m, i) => ({
+    key: m.key || "m" + (i + 1), template: byPair.get(JSON.stringify([m.templateId, m.templateVersion])),
+  }));
+  return { columns, loading, invalid, members: bound };
 }
 
 export function StoredGroup({ env, members }: { env: string; members: RunGroupMember[] }) {

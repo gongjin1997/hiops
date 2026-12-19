@@ -8,9 +8,13 @@ import { msg } from "@/i18n";
 import { usePermissions } from "@/lib/auth";
 import { envHref, productionConfirmMeta, useCurrentEnvironment } from "@/lib/env";
 import { errorText, useAction } from "@/lib/query/action";
+import { labelOf } from "@/lib/status";
 import { enc } from "@/lib/request/client";
 import { isApiError } from "@/lib/request/errors";
 import { appsKeys, createRunGroup, executeRunGroup, type RunGroup } from "../api";
+import { mergeGroupParameters, paramKind, stackValues, type Override } from "../parameters";
+import PM from "../parameterMessages.json";
+import { StackParameterRow, ValueHint } from "../sections/ParameterFields";
 import { nextMemberKey, removeMember, renameMember } from "../groupGraph";
 import { GroupDiagram } from "../sections/GroupDiagram";
 import W from "../legacySteps/messages.json";
@@ -25,10 +29,12 @@ import { EnvironmentGate } from "./EnvironmentGate";
 import { useTemplateLists } from "./templateLists";
 import P from "./templateListMessages.json";
 import {
-  DataTable, Field, FormDrawer, FormGroup, FormModal, IconButton, NameLink, Notice, RowActions, Time, TIME_WIDTH, useConfirm, type Column,
+  DataTable, Field, FormDrawer, FormGroup, FormSection, Hint, IconButton, NameLink, Notice, RowActions, Time, TIME_WIDTH, useConfirm, type Column,
 } from "@/foundation";
 
 const T = msg.apps.templates;
+const S = msg.apps.stacks.createPage;
+const PT = msg.apps.editor.params.types;
 
 export function RunGroupsPage() {
   return <EnvironmentGate>{(env, app) => <EnvironmentRunGroups key={JSON.stringify([env, app])} env={env} />}</EnvironmentGate>;
@@ -60,6 +66,12 @@ function EnvironmentRunGroups({ env }: { env: string }) {
   const stored = useGroupPreview(env, canExec ? execTarget?.members ?? [] : [], true);
   const groupLocked = stored.loading || stored.invalid || !execTarget?.members?.length;
   const [execForm] = Form.useForm<{ name?: string; serviceName?: string }>();
+  // 启动参数：合并成员模板声明的参数（与服务端同一规则），只提交手动填写的值。
+  const [overrides, setOverrides] = useState(new Map<string, Override>());
+  const [execTried, setExecTried] = useState(false);
+  const { params: groupParams, conflicts } = mergeGroupParameters(stored.members);
+  const { rows: paramRows, inputs } = stackValues(groupParams, overrides);
+  const missingRequired = paramRows.filter(r => r.param.required && r.missing);
 
   const doCreateGroup = useAction(async () => {
     const body = { name: rgName.trim(), description: rgDesc.trim(), members: rgMembers.map(memberPayload) };
@@ -79,7 +91,7 @@ function EnvironmentRunGroups({ env }: { env: string }) {
     },
   });
 
-  const doExecGroup = useAction(async (v: { name?: string; serviceName?: string; confirmEnvironment?: string }) => {
+  const doExecGroup = useAction(async (v: { name?: string; serviceName?: string; confirmEnvironment?: string; parameters?: Record<string, string> }) => {
     if (!canExec || !execTarget?.id || groupLocked) throw new Error(V.unavailable);
     const result = await executeRunGroup(env, execTarget.id, v, execIntent.key(env, execTarget.id, v));
     if (!result?.id) throw new Error(V.invalidResponse);
@@ -101,6 +113,7 @@ function EnvironmentRunGroups({ env }: { env: string }) {
     </Notice>
   );
 
+  const execErrors = isApiError(doExecGroup.error) ? doExecGroup.error.fieldErrors : [];
   const preview = useMemberPreview(env, rgOpen && canWrite ? rgMembers : []);
   const initial = templates.data?.items[0];
   const newMember = (key: string) => ({ key, templateId: initial?.id ?? "", label: initial?.name, dependsOn: [] });
@@ -125,6 +138,8 @@ function EnvironmentRunGroups({ env }: { env: string }) {
                   onClick: () => {
                     doExecGroup.reset();
                     execForm.resetFields();
+                    setOverrides(new Map());
+                    setExecTried(false);
                     setExecTarget(r);
                   },
                 }
@@ -265,13 +280,14 @@ function EnvironmentRunGroups({ env }: { env: string }) {
           }} />}
         </Flex>
       </FormDrawer>
-      <FormModal
+      <FormDrawer
         open={canExec && execTarget !== null}
         readOnly={groupLocked}
         error={doExecGroup.error ? errorText(doExecGroup.error) : undefined}
         title={execTarget ? T.execGroupTitle(execTarget.name) : ""}
         submitText={T.execute}
         submitting={doExecGroup.isPending}
+        dirty={overrides.size > 0}
         onClose={() => setExecTarget(null)}
         onSubmit={() => execForm.submit()}
       >
@@ -284,18 +300,66 @@ function EnvironmentRunGroups({ env }: { env: string }) {
         </>}
         <Form form={execForm} layout="vertical" disabled={groupLocked || doExecGroup.isPending} onFinish={async v => {
           if (!canExec || groupLocked || doExecGroup.isPending || !execTarget) return;
+          setExecTried(true);
+          if (conflicts.size) {
+            void message.error(T.execConflicts);
+            return;
+          }
+          if (missingRequired.length) {
+            void message.error(S.missingParams(missingRequired.length));
+            return;
+          }
+          if (paramRows.some(r => r.invalid)) {
+            void message.error(PM.boolInvalid);
+            return;
+          }
           if (prod.isProd && !await confirm({ title: T.execGroupTitle(execTarget.name),
             content: V.groupRule, okText: T.execute, ...prod.confirmProps })) return;
-          doExecGroup.mutate({ ...v, confirmEnvironment: prod.confirmEnvironment });
+          doExecGroup.mutate({ ...v, ...(Object.keys(inputs).length ? { parameters: inputs } : {}),
+            confirmEnvironment: prod.confirmEnvironment });
         }}>
-          <Form.Item name="name" label={T.execStackName}>
-            <Input />
-          </Form.Item>
-          <Form.Item name="serviceName" label={T.execServiceName}>
-            <Input />
-          </Form.Item>
+          <Row gutter={[24, 0]}>
+            <Col span={12}>
+              <Form.Item name="name" label={T.execStackName}>
+                <Input />
+              </Form.Item>
+            </Col>
+            <Col span={12}>
+              <Form.Item name="serviceName" label={T.execServiceName}>
+                <Input />
+              </Form.Item>
+            </Col>
+          </Row>
         </Form>
-      </FormModal>
+        {execTarget && !stored.loading && !groupLocked && <>
+          <FormSection>{T.execParams}</FormSection>
+          {!paramRows.length ? <Hint>{T.execParamsEmpty}</Hint> : <>
+            <Hint>{T.execParamsHint}</Hint>
+            {execTried && missingRequired.length > 0 && <Notice type="warning">{S.missingParams(missingRequired.length)}</Notice>}
+            {paramRows.map(({ param, value, override, missing }) => {
+              const types = conflicts.get(param.key);
+              const server = execErrors.find(e => e.field === "parameters." + param.key)?.message;
+              const error = server || (types ? T.execParamConflict(types.map(t => labelOf(PT, t, "apps.paramType"))) : undefined) ||
+                (execTried && param.required && missing ? PM.missingRequired : undefined);
+              const change = (next?: string) => {
+                if (doExecGroup.isError) doExecGroup.reset();
+                setOverrides(prev => {
+                  const updated = new Map(prev);
+                  if (next === undefined) updated.delete(param.key);
+                  else updated.set(param.key, { type: paramKind(param), value: next });
+                  return updated;
+                });
+              };
+              return (
+                <StackParameterRow key={param.key} env={env} param={param} value={value} error={error} onChange={change}
+                  hints={<><Hint>{T.execParamFrom(param.members)}</Hint><ValueHint param={param} override={override} missing={missing} /></>}
+                  reset={override !== undefined ? { onClick: () => change(),
+                    label: param.defaultValue ? msg.common.restoreDefault : PM.reset } : undefined} />
+              );
+            })}
+          </>}
+        </>}
+      </FormDrawer>
     </>
   );
 }

@@ -75,6 +75,12 @@ export const apps = {
     execGroupTitle: (name: string) => `启动运行组“${name}”`,
     execStackName: "堆栈名称",
     execServiceName: "服务名称",
+    execParams: "运行参数",
+    execParamsHint: "合并各成员模板版本声明的参数，同名参数只填一次；不填的用模板默认值。",
+    execParamsEmpty: "成员模板没有声明参数，可直接启动。",
+    execParamFrom: (members: string[]) => `来自 ${members.join("、")}`,
+    execParamConflict: (types: string[]) => `成员模板对这个参数声明了不同的类型（${types.join("与")}），请先统一模板后再启动`,
+    execConflicts: "有参数在成员模板里类型不一致，不能启动",
   },
 
   editor: {

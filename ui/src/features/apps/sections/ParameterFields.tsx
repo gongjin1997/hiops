@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Button, Checkbox, Input, Select, Switch, Flex } from "antd";
 import { Plus, Trash2 } from "lucide-react";
 import { HostPicker } from "@/components/HostPicker/HostPicker";
@@ -8,7 +8,7 @@ import type { TemplateParam } from "../api";
 import { booleanValue, paramKind, previewParameters, withDefault } from "../parameters";
 import P from "../parameterMessages.json";
 import s from "./parameters.module.css";
-import { EmptyState, FormModal, Hint, Notice, useConfirm } from "@/foundation";
+import { EmptyState, Field, FormModal, Hint, Notice, useConfirm } from "@/foundation";
 
 const E = msg.apps.editor.params;
 const C = msg.common;
@@ -47,6 +47,48 @@ export function ParameterValue({ env, param, label, value, readOnly, onChange, e
   const Control = param.sensitive || kind === "secret" ? Input.Password : Input;
   return <Control aria-label={label} disabled={readOnly} status={error ? "error" : undefined}
     value={value ?? ""} onChange={e => onChange(e.target.value)} />;
+}
+
+/** 取值状态提示：模板默认、手动覆盖、清空后沿用默认、未设置。未设置的布尔参数由控件自己提示。 */
+export function ValueHint({ param, override, missing }: { param: TemplateParam; override?: string; missing: boolean }) {
+  if (missing && paramKind(param) === "bool") return null;
+  return <Hint>{override === "" && param.defaultValue ? P.clearOverride :
+    missing ? P.unset : override === undefined ? P.default : P.override}</Hint>;
+}
+
+type RowProps = {
+  env: string; param: TemplateParam; value?: string; error?: string;
+  /** 名称后面的提示：参数来源、取值状态 */
+  hints?: ReactNode;
+  /** 取值控件，缺省按参数类型用 ParameterValue */
+  control?: ReactNode;
+  /** 有手动值时的恢复操作 */
+  reset?: { label: string; onClick: () => void };
+  onChange: (value?: string) => void;
+  /** 焦点进出这一行 */
+  onFocusChange?: (inside: boolean) => void;
+};
+
+/** 堆栈参数的一行：显示名和键、提示、取值控件、恢复操作，下面是参数说明。新建堆栈和运行组启动共用。 */
+export function StackParameterRow({ env, param, value, error, hints, control, reset, onChange, onFocusChange }: RowProps) {
+  const label = param.label || param.key;
+  return (
+    <div className={s.stackRow} role="group" aria-label={param.key}
+      onFocus={onFocusChange && (() => onFocusChange(true))}
+      onBlur={onFocusChange && (event => { if (!event.currentTarget.contains(event.relatedTarget)) onFocusChange(false); })}>
+      <Field label={<span className={s.paramLabel}>
+        {label}
+        {param.label && param.label !== param.key && <Hint>{param.key}</Hint>}
+        {hints}
+      </span>} required={param.required} error={error}>
+        <Flex gap={8} align="center">
+          {control ?? <ParameterValue env={env} param={param} label={label} value={value} error={!!error} onChange={onChange} />}
+          {reset && <Button type="link" className={s.reset} onClick={reset.onClick}>{reset.label}</Button>}
+        </Flex>
+        {param.description && <Hint>{param.description}</Hint>}
+      </Field>
+    </div>
+  );
 }
 
 type ParamsProps = {
