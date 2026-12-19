@@ -43,6 +43,24 @@ var errNodeLifecycleChanged = errors.New("原节点登记已变更，需要重�
 var errNodeLifecycleAuthority = errors.New("本地服务控制需要当前环境管理员权限")
 var errNodeLifecycleUnavailable = errors.New("已登记节点停用或主机绑定不唯一")
 
+// nodeLifecycleRejection 把排队时的已知拒绝原因换成固定的业务提示和状态码，响应里只写这几句固定文字，不写错误原文。
+func nodeLifecycleRejection(err error) (int, string, bool) {
+	for _, known := range []struct {
+		err    error
+		status int
+	}{
+		{errNodeLifecycleAuthority, http.StatusForbidden},
+		{errNodeLifecycleBusy, http.StatusConflict},
+		{errNodeLifecycleChanged, http.StatusConflict},
+		{errNodeLifecycleUnavailable, http.StatusConflict},
+	} {
+		if errors.Is(err, known.err) {
+			return known.status, known.err.Error(), true
+		}
+	}
+	return 0, "", false
+}
+
 func (s *Service) QueueLegacyNodeAction(r *http.Request, action, hostname, address string) (string, bool, error) {
 	return s.QueueNodeAction(r, action, hostname, address, "")
 }
@@ -344,14 +362,11 @@ func (s *Service) submitNodeLifecycle(w http.ResponseWriter, r *http.Request) {
 	trusted.Header.Set("userid", member.ID)
 	trusted.Header.Set("ops-appid", application)
 	id, matched, err := s.QueueNodeAction(trusted, input.Action, "", "", input.NodeID)
-	switch {
-	case errors.Is(err, errNodeLifecycleAuthority):
-		httpx.Fail(w, http.StatusForbidden, err.Error())
+	if status, message, known := nodeLifecycleRejection(err); known {
+		httpx.Fail(w, status, message)
 		return
-	case errors.Is(err, errNodeLifecycleBusy), errors.Is(err, errNodeLifecycleChanged), errors.Is(err, errNodeLifecycleUnavailable):
-		httpx.Fail(w, http.StatusConflict, err.Error())
-		return
-	case err != nil:
+	}
+	if err != nil {
 		httpx.Fail(w, http.StatusConflict, "当前环境未能受理本地服务动作")
 		return
 	}

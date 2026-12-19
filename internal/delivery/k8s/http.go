@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"net/http"
 	"regexp"
 	"strings"
@@ -202,7 +203,8 @@ func (a API) handleGetLiveWorkload(w http.ResponseWriter, r *http.Request) {
 	}
 	live, err := ReadLiveWorkload(r.Context(), cluster, kind, ns, name)
 	if errors.Is(err, ErrLiveWorkloadNotFound) {
-		httpx.Fail(w, http.StatusNotFound, err.Error())
+		// 只拼已校验过的类型、命名空间和名称，不把错误原文写进响应（TestE03NoRawInternalErrors）
+		httpx.Fail(w, http.StatusNotFound, fmt.Sprintf("%s %s/%s/%s", ErrLiveWorkloadNotFound.Error(), kind, LiveWorkloadNamespace(cluster, ns), name))
 		return
 	}
 	if err != nil {
