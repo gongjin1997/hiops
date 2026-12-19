@@ -501,3 +501,84 @@ it("帮助菜单提供新标签页“使用手册”本地入口，/console/help
   expect(manualLink.getAttribute("target")).toBe("_blank");
   expect(manualLink.getAttribute("rel")).toContain("noopener");
 });
+
+it("帮助与账号下拉菜单进入菜单项后按 Esc 回焦对应触发器，关闭帮助三弹窗后回焦帮助按钮，正常跳转不抢焦", async () => {
+  stubMatchMedia(() => false);
+  const me: Me = {
+    user: { id: "u1", name: "测试员", username: "u1", isAdmin: false, subjectType: "user" },
+    platformPermissions: [],
+    envPermissions: ["ops.record:read"],
+    security: { mustChangePassword: false, passwordExpired: false, passwordExpiringSoon: false, passwordExpiresInDays: 90, mfaEnabled: false, mfaEnrollmentRequired: false },
+  };
+  const nav: Navigation = {
+    environmentId: "main",
+    items: [HOME_NODE],
+    platformPermissions: [],
+    envPermissions: ["ops.record:read"],
+    permissions: ["ops.record:read"],
+  };
+  vi.stubGlobal("fetch", vi.fn(async (input: string) => {
+    const u = new URL(input, "https://fixture.invalid");
+    if (u.pathname === "/api/v1/me") return Response.json(me);
+    if (u.pathname === "/api/v1/environments") return Response.json([ENV_PROD]);
+    if (u.pathname === "/api/v1/me/navigation") return Response.json(nav);
+    return Response.json({ user: me.user, version: "v1.0.0", site: { name: "现场", timezone: "Asia/Shanghai", version: "v1" } });
+  }));
+
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const router = createMemoryRouter([
+    {
+      path: "/console/env/:env",
+      element: <AppShell scope="env" />,
+      children: [{ path: "home", element: <div>总览页</div> }],
+    },
+    {
+      path: "/account/*",
+      element: <AppShell scope="platform" />,
+      children: [{ path: "*", element: <button type="button">资料页控件</button> }],
+    },
+  ], { initialEntries: ["/console/env/main/home"] });
+
+  render(
+    <ConfigProvider theme={{ token: { motion: false } }}>
+      <App><QueryClientProvider client={client}><RouterProvider router={router} /></QueryClientProvider></App>
+    </ConfigProvider>,
+  );
+  await screen.findByText("总览页");
+
+  // 1. 帮助下拉菜单进入菜单项后按 Esc -> 回焦帮助按钮
+  const helpBtn = screen.getByRole("button", { name: "帮助" });
+  fireEvent.click(helpBtn);
+  const shortcutsItem = await screen.findByRole("menuitem", { name: "键盘快捷键" });
+  shortcutsItem.focus();
+  fireEvent.keyDown(shortcutsItem, { key: "Escape" });
+  await waitFor(() => expect(helpBtn.getAttribute("aria-expanded")).toBe("false"));
+  expect(document.activeElement).toBe(helpBtn);
+
+  // 2. 帮助三弹窗（键盘快捷键 / 改了什么 / 版本信息）关闭后回焦帮助按钮
+  for (const label of ["键盘快捷键", "改了什么", "版本信息"]) {
+    fireEvent.click(helpBtn);
+    const item = await screen.findByRole("menuitem", { name: label });
+    fireEvent.click(item);
+    const closeBtn = await screen.findByRole("button", { name: "Close" });
+    fireEvent.click(closeBtn);
+    await waitFor(() => expect(document.activeElement).toBe(helpBtn));
+  }
+
+  // 3. 账号下拉菜单进入菜单项后按 Esc -> 回焦账号按钮
+  const accountBtn = screen.getByRole("button", { name: "账号" });
+  fireEvent.click(accountBtn);
+  const profileItem = await screen.findByRole("menuitem", { name: "基本资料" });
+  profileItem.focus();
+  fireEvent.keyDown(profileItem, { key: "Escape" });
+  await waitFor(() => expect(accountBtn.getAttribute("aria-expanded")).toBe("false"));
+  expect(document.activeElement).toBe(accountBtn);
+
+  // 4. 账号下拉菜单点击“基本资料”正常跳转后，不抢焦回账号按钮
+  fireEvent.click(accountBtn);
+  fireEvent.click(await screen.findByRole("menuitem", { name: "基本资料" }));
+  const profileCtrl = await screen.findByRole("button", { name: "资料页控件" });
+  profileCtrl.focus();
+  await new Promise((r) => setTimeout(r, 40));
+  expect(document.activeElement).toBe(profileCtrl);
+});
