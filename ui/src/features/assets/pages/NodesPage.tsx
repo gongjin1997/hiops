@@ -24,6 +24,7 @@ import {
   type ManagedNodeFile,
 } from "../api";
 import { EnrollDrawer } from "../sections/EnrollDrawer";
+import { PeerChecksDrawer } from "../sections/PeerChecksDrawer";
 import { canInspect } from "../sections/inspection";
 import { NodesInspectionSection, NodesSaltSection, SALT_SECTIONS, useNodeView, type SaltSection } from "../sections/NodesSaltInspectSection";
 import s from "../assets.module.css";
@@ -58,6 +59,7 @@ function AgentsTab({ env }: { env: string }) {
   const [rotated, setRotated] = useState<{ name: string; token: string } | null>(null);
   const [maintainNode, setMaintainNode] = useState<AgentNode | null>(null);
   const [filesNode, setFilesNode] = useState<AgentNode | null>(null);
+  const [peerNode, setPeerNode] = useState<AgentNode | null>(null);
 
   const rows = useMemo(() => {
     const kw = list.q.toLowerCase();
@@ -130,6 +132,7 @@ function AgentsTab({ env }: { env: string }) {
           actions={[
             { key: "files", label: AG.files, onClick: () => setFilesNode(r) },
             canWrite && !r.disabledAt && { key: "maint", label: AG.maintain, onClick: () => setMaintainNode(r) },
+            { key: "peer", label: msg.assets.nodes.peer.action, onClick: () => setPeerNode(r) },
             canWrite && !r.disabledAt && {
               key: "rot",
               label: AG.rotate,
@@ -248,6 +251,8 @@ function AgentsTab({ env }: { env: string }) {
       </Modal>
       {maintainNode && <MaintainModal env={env} node={maintainNode} onClose={() => setMaintainNode(null)} />}
       {filesNode && <NodeFilesDrawer env={env} node={filesNode} onClose={() => setFilesNode(null)} />}
+      {peerNode && <PeerChecksDrawer env={env} node={peerNode} nodes={(nodes.data ?? []).filter(n => n.projectId === env)} canWrite={canWrite}
+        onClose={() => setPeerNode(null)} />}
     </>
   );
 }

@@ -28,6 +28,8 @@ func init() {
 	schemas := map[string]any{}
 	openapi.ReflectSchema(PeerProbePermitRequest{}, schemas)
 	openapi.ReflectSchema(PeerProbePermitView{}, schemas)
+	openapi.ReflectSchema(PeerProbePermitList{}, schemas)
+	openapi.ReflectSchema(PeerProbeStatusView{}, schemas)
 	openapi.RegisterFragment(openapi.Fragment{
 		Name:    "node_peer_permits_v1",
 		Schemas: schemas,
@@ -41,6 +43,19 @@ func init() {
 				RequestSchema:  "PeerProbePermitRequest",
 				ResponseSchema: "PeerProbePermitView",
 				Description:    "撤销当前环境源节点到目标节点指定 TCP 端口的连通性探测许可并记审计；请求体必填 targetNode 与 port，目标许可不存在时按幂等删除返回 enabled=false。",
+			},
+			"GET " + canonicalPath: {
+				ResponseSchema: "PeerProbePermitList",
+				Description:    "列出当前环境源节点的全部连通性探测许可，附源节点是否在线和每条许可最近一次检查的状态与时间；源节点不在当前环境时返回 404。",
+			},
+			"POST /environments/{project}" + peerProbeStartPath: {
+				RequestSchema:  "PeerProbePermitRequest",
+				ResponseSchema: "PeerProbeStatusView",
+				Description:    "按已授予的许可让源节点连接目标节点的 TCP 端口一次，受理后返回 202 和探测编号，用 GET /peer-probes/{id} 读结果；没有许可返回 404，源节点不在线、队列已满或登记刚变更返回 409。",
+			},
+			"GET /environments/{project}" + peerProbeStatusPath: {
+				ResponseSchema: "PeerProbeStatusView",
+				Description:    "读取一次节点间连通性探测的状态；排队超过 30 秒没人领取或领取后租约过期的显示为 expired。",
 			},
 		},
 	})

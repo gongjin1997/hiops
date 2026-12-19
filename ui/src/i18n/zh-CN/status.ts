@@ -66,6 +66,10 @@ export const status = {
     queued: "等待节点领取", leased: "节点执行中", succeeded: "已完成", failed: "失败", unknown: "结果待确认", expired: "未领取已过期",
     rolled_back: "已回退",
   },
+  /** 节点间连通检查（源节点连接目标节点的 TCP 端口） */
+  peerProbe: {
+    queued: "等待节点领取", leased: "节点检查中", reachable: "可达", unreachable: "不可达", refused: "节点本地未许可", expired: "超时未回执",
+  },
   /** 主机接入凭证 */
   enrollment: { issued: "待接入", claimed: "待启动", online: "已确认", revoked: "已撤销", expired: "已过期" },
   /** Go Agent 节点 */

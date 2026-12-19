@@ -75,6 +75,10 @@ func TestNodeDomainG01ContractsAndTitlesOffline(t *testing.T) {
 			schema:   "NodeProvisionRequest",
 			required: []string{"action"},
 		},
+		"POST /environments/{project}/nodes/{source}/peer-probes": {
+			schema:   "PeerProbePermitRequest",
+			required: []string{"targetNode", "port"},
+		},
 		"POST /environments/{project}/salt/masters": {
 			schema:   "NodeSaltMasterCreateRequest",
 			required: []string{"endpoint", "address", "username", "password"},
@@ -116,6 +120,8 @@ func TestNodeDomainG01ContractsAndTitlesOffline(t *testing.T) {
 		{"POST", "/environments/{project}/nodes/{node}/provision"},
 		{"GET", "/environments/{project}/nodes/{node}/provision/{id}"},
 		{"GET", "/environments/{project}/peer-probes/{id}"},
+		{"GET", "/environments/{project}/nodes/{source}/peer-permits"},
+		{"POST", "/environments/{project}/nodes/{source}/peer-probes"},
 		{"PUT", "/environments/{project}/nodes/{source}/peer-permits"},
 		{"DELETE", "/environments/{project}/nodes/{source}/peer-permits"},
 		{"GET", "/environments/{project}/salt/masters"},

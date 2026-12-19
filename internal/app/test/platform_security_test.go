@@ -739,12 +739,14 @@ func TestNativeEnvironmentOperationAliases(t *testing.T) {
 		{"POST", "/nodes/node/provision"},
 		{"PUT", "/nodes/node/peer-permits"},
 		{"DELETE", "/nodes/node/peer-permits"},
+		{"POST", "/nodes/node/peer-probes"},
 	}
 	readOperations := []struct{ method, path string }{
 		{"GET", "/node-lifecycle/request"},
 		{"GET", "/nodes/node/managed-files"},
 		{"GET", "/nodes/node/provision/request"},
 		{"GET", "/peer-probes/request"},
+		{"GET", "/nodes/node/peer-permits"},
 	}
 	retiredOperations := []struct{ method, path string }{
 		{"GET", "/operation-risk"}, {"POST", "/operation-risk"},

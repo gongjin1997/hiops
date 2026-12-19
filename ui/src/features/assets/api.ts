@@ -4,6 +4,7 @@
 // Go Agent 节点 internal/release/catalog.go；接入凭证 internal/node/enroll；Salt internal/node/saltapi；
 // 已安装服务 internal/node/installed_services.go；本地服务与 Agent 维护 internal/node/node_lifecycle.go、enroll/agent_install.go。
 import { useQuery } from "@tanstack/react-query";
+import type { PeerProbePermitList, PeerProbePermitRequest, PeerProbeStatusView } from "@/api/schema";
 import { api, apiUrl, enc, itemsOf, newIdempotencyKey, request } from "@/lib/request/client";
 import { envApi } from "@/lib/env";
 import { loadTreePages } from "./treePages";
@@ -100,6 +101,8 @@ export const assetKeys = {
   hostServices: (env: string) => [env, "assets", "host-services"] as const,
   serviceOps: (env: string, node: string, app: string) => [env, "assets", "host-services", node, app] as const,
   managedFiles: (env: string, node: string) => [env, "assets", "nodes", node, "managed-files"] as const,
+  peerPermits: (env: string, node: string) => [env, "assets", "nodes", node, "peer-permits"] as const,
+  peerProbe: (env: string, id: string) => [env, "assets", "peer-probes", id] as const,
   executions: (env: string, object: string) => [env, "assets", "executions", object] as const,
 };
 
@@ -416,6 +419,38 @@ export const useManagedNodeFiles = (env: string, node: string | undefined) =>
     queryKey: assetKeys.managedFiles(env, node ?? ""),
     queryFn: () => api.get<unknown>(envApi(env, `/nodes/${enc(node ?? "")}/managed-files`)),
     enabled: !!node,
+  });
+
+// ───────────── 执行节点：节点间连通检查（internal/node/peerprobe） ─────────────
+
+export type { PeerProbePermitItem, PeerProbePermitList, PeerProbeStatusView } from "@/api/schema";
+
+/** 还没结束的探测：排队等源节点领取、源节点检查中。 */
+export const probePending = (status?: string) => status === "queued" || status === "leased";
+
+export const usePeerPermits = (env: string, node: string | undefined) =>
+  useQuery({
+    queryKey: assetKeys.peerPermits(env, node ?? ""),
+    queryFn: () => api.get<PeerProbePermitList>(envApi(env, `/nodes/${enc(node ?? "")}/peer-permits`)),
+    enabled: !!node,
+  });
+
+export const grantPeerPermit = (env: string, node: string, body: PeerProbePermitRequest) =>
+  api.put<unknown>(envApi(env, `/nodes/${enc(node)}/peer-permits`), body);
+
+export const revokePeerPermit = (env: string, node: string, body: PeerProbePermitRequest) =>
+  api.delete<unknown>(envApi(env, `/nodes/${enc(node)}/peer-permits`), { body });
+
+export const startPeerProbe = (env: string, node: string, body: PeerProbePermitRequest) =>
+  api.post<PeerProbeStatusView>(envApi(env, `/nodes/${enc(node)}/peer-probes`), body, { expectedStatus: 202 });
+
+/** 读一次探测，没结束时每秒再读；服务端把排队超过 30 秒或租约过期的报为超时，轮询自然停下。 */
+export const usePeerProbe = (env: string, id: string | undefined) =>
+  useQuery({
+    queryKey: assetKeys.peerProbe(env, id ?? ""),
+    queryFn: () => api.get<PeerProbeStatusView>(envApi(env, `/peer-probes/${enc(id ?? "")}`)),
+    enabled: !!id,
+    refetchInterval: (q) => (probePending(q.state.data?.status) ? 1000 : false),
   });
 
 // ───────────── 主机接入 ─────────────

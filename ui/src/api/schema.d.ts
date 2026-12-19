@@ -2512,6 +2512,24 @@ export interface PasswordChangeRequest {
   newPassword: string;
 }
 
+export interface PeerProbePermitItem {
+  createdAt: string;
+  createdBy: string;
+  lastCheckedAt?: string;
+  lastProbeId?: string;
+  lastStatus?: "queued" | "leased" | "reachable" | "unreachable" | "refused" | "expired";
+  port: number;
+  targetAddress: string;
+  targetName: string;
+  targetNode: string;
+}
+
+export interface PeerProbePermitList {
+  items: PeerProbePermitItem[];
+  sourceNode: string;
+  sourceOnline: boolean;
+}
+
 export interface PeerProbePermitRequest {
   port: number;
   targetNode: string;
@@ -2521,6 +2539,14 @@ export interface PeerProbePermitView {
   enabled: boolean;
   port: number;
   sourceNode: string;
+  targetNode: string;
+}
+
+export interface PeerProbeStatusView {
+  id: string;
+  port: number;
+  sourceNode: string;
+  status: "queued" | "leased" | "reachable" | "unreachable" | "refused" | "expired";
   targetNode: string;
 }
 
@@ -4695,7 +4721,11 @@ export interface APIPaths {
   };
   "/environments/{project}/nodes/{source}/peer-permits": {
     delete: { operationId: "deleteEnvironmentsProjectNodesSourcePeerPermits"; scope: "environment"; error: ErrorEnvelope };
+    get: { operationId: "getEnvironmentsProjectNodesSourcePeerPermits"; scope: "environment"; error: ErrorEnvelope };
     put: { operationId: "putEnvironmentsProjectNodesSourcePeerPermits"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/nodes/{source}/peer-probes": {
+    post: { operationId: "postEnvironmentsProjectNodesSourcePeerProbes"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{project}/notification-options": {
     get: { operationId: "listNotificationOptions"; scope: "environment"; error: ErrorEnvelope };
