@@ -18,6 +18,7 @@ import {
   disableNode,
   provisionNode,
   rotateNode,
+  rotateScriptKey,
   useAgentNodes,
   useManagedNodeFiles,
   type AgentNode,
@@ -109,6 +110,10 @@ function AgentsTab({ env }: { env: string }) {
     onSuccess: (res) => setRotated({ name: res.name, token: res.token }),
   });
 
+  const rotateKey = useAction((id: string) => rotateScriptKey(env, id), {
+    success: (res) => AG.scriptKeyDone(res.keyVersion),
+  });
+
   const disable = useAction((id: string) => disableNode(env, id), {
     invalidate: [assetKeys.nodes(env)],
     success: AG.disabled,
@@ -146,6 +151,18 @@ function AgentsTab({ env }: { env: string }) {
                   okText: AG.rotateOk,
                   warning: true,
                   onOk: () => rotate.mutateAsync(r.id),
+                }),
+            },
+            canWrite && !r.disabledAt && {
+              key: "skey",
+              label: AG.scriptKey,
+              onClick: () =>
+                void confirm({
+                  title: AG.scriptKeyTitle(r.name),
+                  content: AG.scriptKeyBody,
+                  okText: AG.scriptKeyOk,
+                  warning: true,
+                  onOk: () => rotateKey.mutateAsync(r.id),
                 }),
             },
             canWrite && !r.disabledAt && {

@@ -404,6 +404,13 @@ export const rotateNode = (env: string, id: string) => api.post<AgentNode & { to
 
 export const disableNode = (env: string, id: string) => api.post<AgentNode>(envApi(env, `/nodes/${enc(id)}/offline`), {});
 
+/** 节点脚本签名密钥轮换的结果（internal/ops/script_signing_key.go 的 NodeScriptKeyRotationResult）。 */
+export interface ScriptKeyRotation { nodeId: string; keyVersion: number; rotatedAt: string }
+
+/** 轮换节点的脚本签名密钥：新密钥由节点下次同步脚本登记时领取一次。接口不收请求体。 */
+export const rotateScriptKey = (env: string, id: string) =>
+  api.post<ScriptKeyRotation>(envApi(env, `/ops/scripts/nodes/${enc(id)}/rotate-key`));
+
 export const provisionNode = (env: string, id: string, action: "install" | "upgrade" | "uninstall", version: string) =>
   api.post<{ id: string; status: string }>(envApi(env, `/nodes/${enc(id)}/provision`), { action, version });
 
