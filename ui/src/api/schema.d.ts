@@ -1991,11 +1991,13 @@ export interface LiveInventoryEntry {
 
 export interface LiveWorkloadSpec {
   desiredReplicas?: number;
+  generation?: number;
   images?: string[];
   kind?: string;
   name?: string;
   namespace?: string;
   readyReplicas?: number;
+  runningSpec?: Record<string, unknown>;
 }
 
 export interface LoginRequest {

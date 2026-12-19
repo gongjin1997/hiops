@@ -22,6 +22,7 @@ import {
   type LiveInventoryEntry,
   type ServiceSpec,
 } from "../api";
+import { LiveSpecModal } from "../sections/LiveSpecModal";
 import { labelOf } from "@/lib/status";
 import { tierOrder } from "../util";
 import s from "../delivery.module.css";
@@ -49,6 +50,7 @@ export function ServiceCatalogPage() {
   const [q, setQ] = useState("");
   const [selectedService, setSelectedService] = useState("");
   const [detailTab, setDetailTab] = useState("basic");
+  const [liveEntry, setLiveEntry] = useState<LiveInventoryEntry>();
 
   const services = useMemo(() => {
     const kw = q.trim().toLowerCase();
@@ -156,6 +158,9 @@ export function ServiceCatalogPage() {
       render: (_, r) => (
         <RowActions
           actions={[
+            showContainer && (r.targetKind === "container" || r.targetKind === "k8s")
+              ? { key: "live", label: C.live.action, onClick: () => setLiveEntry(r) }
+              : false,
             canWrite && r.sourceStatus === "inferred"
               ? {
                   key: "confirm",
@@ -288,6 +293,9 @@ export function ServiceCatalogPage() {
                 query={inventory}
                 empty={{ title: C.instancesEmpty }}
               />
+            )}
+            {liveEntry && showContainer && liveEntry.serviceName === activeSpec.name && (
+              <LiveSpecModal env={env} entry={liveEntry} onClose={() => setLiveEntry(undefined)} />
             )}
         </Panel>
       )}
