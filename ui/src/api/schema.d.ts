@@ -1521,6 +1521,16 @@ export interface FailurePolicySpec {
   retryIntervalSeconds?: number;
 }
 
+export interface FailureSummary {
+  attempts?: number;
+  env?: string;
+  externalRef?: string;
+  lastError?: string;
+  state?: string;
+  taskId?: number;
+  updatedAt?: string;
+}
+
 export interface FieldError {
   field: string;
   message: string;
@@ -1973,6 +1983,21 @@ export interface K8sManifestRevision {
   sourceVersionId?: string;
   status?: string;
   summary?: string;
+}
+
+export interface KindStatus {
+  dueQueuedCount?: number;
+  expiredRunningCount?: number;
+  failedCount24h?: number;
+  leaseMs?: number;
+  maxLagSeconds?: number;
+  name?: string;
+  perEnv?: number;
+  pollIntervalMs?: number;
+  queuedCount?: number;
+  recentFailures?: FailureSummary[];
+  reconcileCount?: number;
+  runningCount?: number;
 }
 
 export interface KittingSQLFile {
@@ -3557,6 +3582,11 @@ export interface StackParameterPreviewRequest {
   templateId: string;
   templateRevision: string;
   templateVersion: string;
+}
+
+export interface StatusReport {
+  generatedAt?: string;
+  kinds?: KindStatus[];
 }
 
 export interface StepNode {

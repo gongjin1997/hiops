@@ -70,6 +70,8 @@ export const status = {
   serviceUnit: {
     active: "运行中", inactive: "已停止", activating: "启动中", deactivating: "停止中", failed: "失败", reloading: "重载中", maintenance: "维护中",
   },
+  /** 后台任务的最近失败（调度器任务带着错误时的状态） */
+  schedulerFailure: { queued: "等待重试", running: "重试中", done: "后来成功", failed: "重试用完", reconcile: "待核对" },
   /** 节点间连通检查（源节点连接目标节点的 TCP 端口） */
   peerProbe: {
     queued: "等待节点领取", leased: "节点检查中", reachable: "可达", unreachable: "不可达", refused: "节点本地未许可", expired: "超时未回执",

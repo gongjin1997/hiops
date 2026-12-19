@@ -420,8 +420,10 @@ func (s *Server) registerSchedulerRoutes(m *http.ServeMux) {
 	s.registerDeclared(m, httpx.RouteSpec{
 		Method:  "GET",
 		Pattern: "/system/scheduler/status", Summary: "查询调度器运行状态",
-		Permission: perm.PermSystemIntegrationRead,
-		Scope:      httpx.ScopePlatform,
+		Permission:  perm.PermSystemIntegrationRead,
+		Scope:       httpx.ScopePlatform,
+		OperationID: "getSystemSchedulerStatus",
+		Response:    scheduler.StatusReport{},
 	}, s.handleSchedulerStatus)
 }
 

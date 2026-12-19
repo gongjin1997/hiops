@@ -1,4 +1,4 @@
-// 集成配置 · 安全策略与运行保留分区（docs/design/页面设计.md 7.10）：出站白名单/脱敏词/审计保留>=180天、认证会话策略、运行参数与保留策略。
+// 集成配置 · 安全策略与运行保留分区（docs/design/页面设计.md 7.10）：出站白名单/脱敏词/审计保留>=180天、认证会话策略、运行参数与保留策略、后台任务（P6-15）。
 import { useEffect } from "react";
 import { Button, Form, Input, InputNumber, Select, Switch, Tag } from "antd";
 import { msg } from "@/i18n";
@@ -15,6 +15,7 @@ import {
   type RuntimeSettings,
   type SiteSettings,
 } from "../api";
+import { SchedulerStatus } from "../scheduler/SchedulerStatus";
 import { parseLineList, TIMEZONE_OPTIONS } from "../util";
 import s from "../admin.module.css";
 import { FormActions, Notice, SectionTitle } from "@/foundation";
@@ -165,6 +166,7 @@ export function IntegrationsSecuritySection() {
 export function IntegrationsRuntimeSection() {
   const perms = usePermissions(undefined);
   const canWrite = perms.has("system.integration:write");
+  const canReadTasks = perms.has("system.integration:read");
   const all = useSystemSettingsAll();
   const [siteForm] = Form.useForm<Pick<SiteSettings, "name" | "timezone">>();
   const [rtForm] = Form.useForm<RuntimeSettings>();
@@ -311,6 +313,11 @@ export function IntegrationsRuntimeSection() {
           )}
         </Form>
       </div>
+
+      {canReadTasks && <>
+        <div className={s.divider} />
+        <SchedulerStatus />
+      </>}
     </div>
   );
 }
