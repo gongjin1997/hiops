@@ -66,6 +66,10 @@ export const status = {
     queued: "等待节点领取", leased: "节点执行中", succeeded: "已完成", failed: "失败", unknown: "结果待确认", expired: "未领取已过期",
     rolled_back: "已回退",
   },
+  /** 节点本地服务单元的状态（节点回执的 systemd 单元状态） */
+  serviceUnit: {
+    active: "运行中", inactive: "已停止", activating: "启动中", deactivating: "停止中", failed: "失败", reloading: "重载中", maintenance: "维护中",
+  },
   /** 节点间连通检查（源节点连接目标节点的 TCP 端口） */
   peerProbe: {
     queued: "等待节点领取", leased: "节点检查中", reachable: "可达", unreachable: "不可达", refused: "节点本地未许可", expired: "超时未回执",

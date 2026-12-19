@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"time"
 
 	"hiops/internal/agentproto"
 	"hiops/internal/httpx"
@@ -40,6 +41,7 @@ CREATE INDEX relay_node_lifecycle_project ON relay_node_lifecycle(project_id,cre
 var errNodeLifecycleBusy = errors.New("节点已有待处理的服务动作")
 var errNodeLifecycleChanged = errors.New("原节点登记已变更，需要重新授权作业")
 var errNodeLifecycleAuthority = errors.New("本地服务控制需要当前环境管理员权限")
+var errNodeLifecycleUnavailable = errors.New("已登记节点停用或主机绑定不唯一")
 
 func (s *Service) QueueLegacyNodeAction(r *http.Request, action, hostname, address string) (string, bool, error) {
 	return s.QueueNodeAction(r, action, hostname, address, "")
@@ -103,7 +105,7 @@ func (s *Service) QueueCorrelatedNodeAction(r *http.Request, action, hostname, a
 		return "", false, nil
 	}
 	if len(targets) != 1 || !targets[0].enabled {
-		return "", true, errors.New("已登记节点停用或主机绑定不唯一")
+		return "", true, errNodeLifecycleUnavailable
 	}
 	var isAdmin bool
 	var role string
@@ -342,7 +344,14 @@ func (s *Service) submitNodeLifecycle(w http.ResponseWriter, r *http.Request) {
 	trusted.Header.Set("userid", member.ID)
 	trusted.Header.Set("ops-appid", application)
 	id, matched, err := s.QueueNodeAction(trusted, input.Action, "", "", input.NodeID)
-	if err != nil {
+	switch {
+	case errors.Is(err, errNodeLifecycleAuthority):
+		httpx.Fail(w, http.StatusForbidden, err.Error())
+		return
+	case errors.Is(err, errNodeLifecycleBusy), errors.Is(err, errNodeLifecycleChanged), errors.Is(err, errNodeLifecycleUnavailable):
+		httpx.Fail(w, http.StatusConflict, err.Error())
+		return
+	case err != nil:
 		httpx.Fail(w, http.StatusConflict, "当前环境未能受理本地服务动作")
 		return
 	}
@@ -354,18 +363,50 @@ func (s *Service) submitNodeLifecycle(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusAccepted, map[string]string{"id": id})
 }
 
+// NodeLifecycleOperationView is one local service action of a node, as
+// returned by GET /environments/{project}/node-lifecycle/{id} and listed by
+// GET /environments/{project}/nodes/{node}/lifecycle (P6-09).
+type NodeLifecycleOperationView struct {
+	ID          string     `json:"id" label:"动作编号" desc:"本地服务动作的唯一编号" required:"true"`
+	NodeID      string     `json:"nodeId" label:"节点编号" desc:"执行动作的已登记节点编号" required:"true"`
+	Application string     `json:"application" label:"应用标识" desc:"节点本地服务策略里的应用标识，原生环境为环境编号" required:"true"`
+	Action      string     `json:"action" label:"服务动作" desc:"start 启动、stop 停止、reload 重载、status 查询状态" required:"true" enum:"start,stop,reload,status"`
+	Status      string     `json:"status" label:"动作状态" desc:"queued 等待节点领取、leased 节点执行中、succeeded 已完成、failed 失败、unknown 结果待确认（节点报告无法确认或领取后租约过期）、expired 排队超过 5 分钟没人领取" required:"true" enum:"queued,leased,succeeded,failed,unknown,expired"`
+	State       *string    `json:"state" label:"服务状态" desc:"节点回执的本地服务单元状态：active、inactive、activating、deactivating、failed、reloading、maintenance；动作没成功时为空"`
+	Actor       string     `json:"actor" label:"发起人" desc:"提交动作的账号显示名" required:"true"`
+	CreatedAt   time.Time  `json:"createdAt" label:"提交时间" desc:"动作提交时间" required:"true"`
+	FinishedAt  *time.Time `json:"finishedAt" label:"结束时间" desc:"动作结束时间，还没结束时为空"`
+}
+
+// NodeLifecycleOperationList is the response of GET
+// /environments/{project}/nodes/{node}/lifecycle (P6-09).
+type NodeLifecycleOperationList struct {
+	NodeID string                       `json:"nodeId" label:"节点编号" desc:"所查询的已登记节点编号" required:"true"`
+	Items  []NodeLifecycleOperationView `json:"items" label:"最近动作" desc:"按提交时间倒序的最近 20 次本地服务动作，不含已安装服务的操作" required:"true"`
+}
+
+// nodeLifecycleViewSQL reads node_service_operations rows aliased d; a lease
+// that ran out reads as unknown and work queued for over 5 minutes as expired,
+// the same rule expireNodeLifecycle later writes.
+const nodeLifecycleViewSQL = `SELECT d.id,d.node_id,d.application,d.action,
+ CASE WHEN d.status='leased' AND d.lease_until<clock_timestamp() THEN 'unknown'
+      WHEN d.status='queued' AND d.created_at<clock_timestamp()-interval '5 minutes' THEN 'expired'
+      ELSE d.status END,
+ d.observed_state,coalesce(nullif(u.name,''),u.username,d.actor),d.created_at,d.finished_at
+ FROM node_service_operations d LEFT JOIN iam_users u ON u.id=d.actor`
+
+func scanNodeLifecycle(row interface{ Scan(...any) error }) (NodeLifecycleOperationView, error) {
+	var v NodeLifecycleOperationView
+	err := row.Scan(&v.ID, &v.NodeID, &v.Application, &v.Action, &v.Status, &v.State, &v.Actor, &v.CreatedAt, &v.FinishedAt)
+	return v, err
+}
+
 func (s *Service) readNodeLifecycle(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.IAM.Project(w, r, "viewer"); !ok {
 		return
 	}
-	var action, status, node, app string
-	var state *string
-	err := s.DB.QueryRowContext(r.Context(), `SELECT action,
- CASE WHEN status='leased' AND lease_until<clock_timestamp() THEN 'unknown'
-      WHEN status='queued' AND created_at<clock_timestamp()-interval '5 minutes' THEN 'expired'
-      ELSE status END,
- node_id,application,observed_state FROM node_service_operations WHERE project_id=$1 AND id=$2 AND installed_task_id IS NULL`, r.PathValue("project"), r.PathValue("id")).
-		Scan(&action, &status, &node, &app, &state)
+	view, err := scanNodeLifecycle(s.controlDB().QueryRowContext(r.Context(), nodeLifecycleViewSQL+`
+ WHERE d.project_id=$1 AND d.id=$2 AND d.installed_task_id IS NULL`, r.PathValue("project"), r.PathValue("id")))
 	if errors.Is(err, sql.ErrNoRows) {
 		httpx.Fail(w, http.StatusNotFound, "本地服务动作不存在")
 		return
@@ -375,7 +416,47 @@ func (s *Service) readNodeLifecycle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"id": r.PathValue("id"), "action": action, "status": status, "nodeId": node, "application": app, "state": state})
+	httpx.WriteJSON(w, http.StatusOK, view)
+}
+
+func (s *Service) listNodeLifecycle(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.IAM.Project(w, r, "viewer"); !ok {
+		return
+	}
+	ctx, db := r.Context(), s.controlDB()
+	project, node := r.PathValue("project"), r.PathValue("node")
+	var known bool
+	if err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM node_agents WHERE project_id=$1 AND id=$2)`, project, node).Scan(&known); err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
+	if !known {
+		httpx.Fail(w, http.StatusNotFound, "当前环境没有此登记节点")
+		return
+	}
+	rows, err := db.QueryContext(ctx, nodeLifecycleViewSQL+`
+ WHERE d.project_id=$1 AND d.node_id=$2 AND d.installed_task_id IS NULL
+ ORDER BY d.created_at DESC,d.id DESC LIMIT 20`, project, node)
+	if err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
+	defer rows.Close()
+	out := NodeLifecycleOperationList{NodeID: node, Items: []NodeLifecycleOperationView{}}
+	for rows.Next() {
+		view, err := scanNodeLifecycle(rows)
+		if err != nil {
+			httpx.InternalError(w, err)
+			return
+		}
+		out.Items = append(out.Items, view)
+	}
+	if err := rows.Err(); err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	httpx.WriteJSON(w, http.StatusOK, out)
 }
 
 func (s *Service) RegisterNodeLifecycle(mux *http.ServeMux) {
@@ -383,6 +464,24 @@ func (s *Service) RegisterNodeLifecycle(mux *http.ServeMux) {
 	s.registerInstalledServices(mux)
 	s.handleAgentRoute(mux, "POST", agentproto.LifecycleResultPath+"{id}", s.reportNodeLifecycle)
 	s.registerEnvironmentAlias(mux, "POST", "/node-lifecycle", perm.PermNodeServiceControl, "提交节点本地服务控制动作", NodeLifecycleOperationRequest{}, s.submitNodeLifecycle)
-	s.registerEnvironmentAlias(mux, "GET", "/node-lifecycle/{id}", perm.PermNodeAgentRead, "查询节点本地服务控制动作状态", nil, s.readNodeLifecycle)
+	for _, read := range []struct {
+		pattern, summary string
+		response         any
+		handler          http.HandlerFunc
+	}{
+		{"/node-lifecycle/{id}", "查询节点本地服务控制动作状态", NodeLifecycleOperationView{}, s.readNodeLifecycle},
+		{"/nodes/{node}/lifecycle", "列出节点最近的本地服务控制动作", NodeLifecycleOperationList{}, s.listNodeLifecycle},
+	} {
+		httpx.RegisterEnvAPI(mux, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{
+			Method:     "GET",
+			Pattern:    read.pattern,
+			Permission: perm.PermNodeAgentRead,
+			Scope:      httpx.ScopeEnvironment,
+			EnvParam:   "project",
+			Tag:        "node",
+			Summary:    read.summary,
+			Response:   read.response,
+		}, read.handler)
+	}
 	s.registerEnvironmentAlias(mux, "GET", "/nodes/{node}/managed-files", perm.PermNodeAgentRead, "查询节点近期受管文件状态", nil, s.readManagedNodeFiles)
 }

@@ -6,7 +6,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { msg } from "@/i18n";
 import { errorText, useAction } from "@/lib/query/action";
 import {
-  assetKeys, grantPeerPermit, probePending, revokePeerPermit, startPeerProbe, usePeerPermits, usePeerProbe,
+  assetKeys, grantPeerPermit, nodeWorkPending, revokePeerPermit, startPeerProbe, usePeerPermits, usePeerProbe,
   type AgentNode, type PeerProbePermitItem,
 } from "../api";
 import { DataTable, FormDrawer, FormSection, Mono, Notice, RowActions, Status, Time, TIME_WIDTH, useConfirm, type Column } from "@/foundation";
@@ -19,7 +19,7 @@ const permitKey = (r: { targetNode: string; port: number }) => r.targetNode + ":
 function LiveResult({ env, id, onDone }: { env: string; id: string; onDone: () => void }) {
   const probe = usePeerProbe(env, id);
   const status = probe.data?.status;
-  const finished = !!status && !probePending(status);
+  const finished = !!status && !nodeWorkPending(status);
   useEffect(() => {
     if (finished) onDone();
   }, [finished, onDone]);
@@ -58,7 +58,7 @@ export function PeerChecksDrawer({ env, node, nodes, canWrite, onClose }: {
     { key: "result", title: PR.cols.result, width: 152, render: (_, r) => {
       const live = running[permitKey(r)];
       // 许可表已经读到这次检查的结果后，就用表里的
-      if (live && !(r.lastProbeId === live && !probePending(r.lastStatus))) return <LiveResult env={env} id={live} onDone={refresh} />;
+      if (live && !(r.lastProbeId === live && !nodeWorkPending(r.lastStatus))) return <LiveResult env={env} id={live} onDone={refresh} />;
       return r.lastStatus ? <Status domain="peerProbe" value={r.lastStatus} /> : <Typography.Text type="secondary">{PR.never}</Typography.Text>;
     } },
     { key: "checked", title: PR.cols.checked, width: TIME_WIDTH, render: (_, r) => <Time value={r.lastCheckedAt} /> },

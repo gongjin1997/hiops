@@ -2167,9 +2167,38 @@ export interface NodeInstalledServiceOperationRequest {
   taskId: string;
 }
 
+export interface NodeLifecycleOperationList {
+  items: NodeNodeLifecycleOperationView[];
+  nodeId: string;
+}
+
 export interface NodeLifecycleOperationRequest {
   action: "start" | "stop" | "reload" | "status";
   nodeId: string;
+}
+
+export interface NodeLifecycleOperationView {
+  action: "start" | "stop" | "reload" | "status";
+  actor: string;
+  application: string;
+  createdAt: string;
+  finishedAt?: string;
+  id: string;
+  nodeId: string;
+  state?: string;
+  status: "queued" | "leased" | "succeeded" | "failed" | "unknown" | "expired";
+}
+
+export interface NodeNodeLifecycleOperationView {
+  action: "start" | "stop" | "reload" | "status";
+  actor: string;
+  application: string;
+  createdAt: string;
+  finishedAt?: string;
+  id: string;
+  nodeId: string;
+  state?: string;
+  status: "queued" | "leased" | "succeeded" | "failed" | "unknown" | "expired";
 }
 
 export interface NodeProvisionRequest {
@@ -4703,6 +4732,9 @@ export interface APIPaths {
   "/environments/{project}/nodes": {
     get: { operationId: "getEnvironmentsProjectNodes"; scope: "environment"; error: ErrorEnvelope };
     post: { operationId: "postEnvironmentsProjectNodes"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/nodes/{node}/lifecycle": {
+    get: { operationId: "getEnvironmentsProjectNodesNodeLifecycle"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{project}/nodes/{node}/managed-files": {
     get: { operationId: "getEnvironmentsProjectNodesNodeManagedFiles"; scope: "environment"; error: ErrorEnvelope };

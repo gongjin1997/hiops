@@ -24,6 +24,7 @@ import {
   type ManagedNodeFile,
 } from "../api";
 import { EnrollDrawer } from "../sections/EnrollDrawer";
+import { NodeServiceDrawer } from "../sections/NodeServiceDrawer";
 import { PeerChecksDrawer } from "../sections/PeerChecksDrawer";
 import { canInspect } from "../sections/inspection";
 import { NodesInspectionSection, NodesSaltSection, SALT_SECTIONS, useNodeView, type SaltSection } from "../sections/NodesSaltInspectSection";
@@ -60,6 +61,7 @@ function AgentsTab({ env }: { env: string }) {
   const [maintainNode, setMaintainNode] = useState<AgentNode | null>(null);
   const [filesNode, setFilesNode] = useState<AgentNode | null>(null);
   const [peerNode, setPeerNode] = useState<AgentNode | null>(null);
+  const [serviceNode, setServiceNode] = useState<AgentNode | null>(null);
 
   const rows = useMemo(() => {
     const kw = list.q.toLowerCase();
@@ -132,6 +134,7 @@ function AgentsTab({ env }: { env: string }) {
           actions={[
             { key: "files", label: AG.files, onClick: () => setFilesNode(r) },
             canWrite && !r.disabledAt && { key: "maint", label: AG.maintain, onClick: () => setMaintainNode(r) },
+            { key: "svc", label: msg.assets.nodes.service.action, onClick: () => setServiceNode(r) },
             { key: "peer", label: msg.assets.nodes.peer.action, onClick: () => setPeerNode(r) },
             canWrite && !r.disabledAt && {
               key: "rot",
@@ -251,6 +254,8 @@ function AgentsTab({ env }: { env: string }) {
       </Modal>
       {maintainNode && <MaintainModal env={env} node={maintainNode} onClose={() => setMaintainNode(null)} />}
       {filesNode && <NodeFilesDrawer env={env} node={filesNode} onClose={() => setFilesNode(null)} />}
+      {serviceNode && <NodeServiceDrawer env={env} node={serviceNode} canControl={canWrite && perms.has("node.service:control")}
+        onClose={() => setServiceNode(null)} />}
       {peerNode && <PeerChecksDrawer env={env} node={peerNode} nodes={(nodes.data ?? []).filter(n => n.projectId === env)} canWrite={canWrite}
         onClose={() => setPeerNode(null)} />}
     </>

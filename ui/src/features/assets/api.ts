@@ -4,7 +4,9 @@
 // Go Agent 节点 internal/release/catalog.go；接入凭证 internal/node/enroll；Salt internal/node/saltapi；
 // 已安装服务 internal/node/installed_services.go；本地服务与 Agent 维护 internal/node/node_lifecycle.go、enroll/agent_install.go。
 import { useQuery } from "@tanstack/react-query";
-import type { PeerProbePermitList, PeerProbePermitRequest, PeerProbeStatusView } from "@/api/schema";
+import type {
+  NodeLifecycleOperationList, NodeLifecycleOperationRequest, PeerProbePermitList, PeerProbePermitRequest, PeerProbeStatusView,
+} from "@/api/schema";
 import { api, apiUrl, enc, itemsOf, newIdempotencyKey, request } from "@/lib/request/client";
 import { envApi } from "@/lib/env";
 import { loadTreePages } from "./treePages";
@@ -103,6 +105,7 @@ export const assetKeys = {
   managedFiles: (env: string, node: string) => [env, "assets", "nodes", node, "managed-files"] as const,
   peerPermits: (env: string, node: string) => [env, "assets", "nodes", node, "peer-permits"] as const,
   peerProbe: (env: string, id: string) => [env, "assets", "peer-probes", id] as const,
+  nodeLifecycle: (env: string, node: string) => [env, "assets", "nodes", node, "lifecycle"] as const,
   executions: (env: string, object: string) => [env, "assets", "executions", object] as const,
 };
 
@@ -425,8 +428,8 @@ export const useManagedNodeFiles = (env: string, node: string | undefined) =>
 
 export type { PeerProbePermitItem, PeerProbePermitList, PeerProbeStatusView } from "@/api/schema";
 
-/** 还没结束的探测：排队等源节点领取、源节点检查中。 */
-export const probePending = (status?: string) => status === "queued" || status === "leased";
+/** 节点还没做完的活（连通检查、本地服务动作）：排队等节点领取、节点执行中。 */
+export const nodeWorkPending = (status?: string) => status === "queued" || status === "leased";
 
 export const usePeerPermits = (env: string, node: string | undefined) =>
   useQuery({
@@ -450,8 +453,25 @@ export const usePeerProbe = (env: string, id: string | undefined) =>
     queryKey: assetKeys.peerProbe(env, id ?? ""),
     queryFn: () => api.get<PeerProbeStatusView>(envApi(env, `/peer-probes/${enc(id ?? "")}`)),
     enabled: !!id,
-    refetchInterval: (q) => (probePending(q.state.data?.status) ? 1000 : false),
+    refetchInterval: (q) => (nodeWorkPending(q.state.data?.status) ? 1000 : false),
   });
+
+// ───────────── 执行节点：本地服务（internal/node/node_lifecycle.go） ─────────────
+
+export type { NodeLifecycleOperationList, NodeLifecycleOperationView } from "@/api/schema";
+export type NodeServiceAction = NodeLifecycleOperationRequest["action"];
+
+/** 节点最近 20 次本地服务动作；有没结束的动作时每秒再读，节点回执后自然停下。 */
+export const useNodeLifecycle = (env: string, node: string | undefined) =>
+  useQuery({
+    queryKey: assetKeys.nodeLifecycle(env, node ?? ""),
+    queryFn: () => api.get<NodeLifecycleOperationList>(envApi(env, `/nodes/${enc(node ?? "")}/lifecycle`)),
+    enabled: !!node,
+    refetchInterval: (q) => ((q.state.data?.items ?? []).some((o) => nodeWorkPending(o.status)) ? 1000 : false),
+  });
+
+export const submitNodeLifecycle = (env: string, node: string, action: NodeServiceAction) =>
+  api.post<{ id: string }>(envApi(env, "/node-lifecycle"), { nodeId: node, action } satisfies NodeLifecycleOperationRequest, { expectedStatus: 202 });
 
 // ───────────── 主机接入 ─────────────
 
