@@ -456,6 +456,13 @@ func TestReleaseTargetsNameRejectedNodesPostgres(t *testing.T) {
 	if _, err := db.ExecContext(ctx, `UPDATE node_agents SET disabled_at=clock_timestamp() WHERE id='t-off'`); err != nil {
 		t.Fatal(err)
 	}
+	// A-03: a node whose CMDB host is in maintenance is not sent new releases.
+	if _, err := db.ExecContext(ctx, `INSERT INTO node_agents(id,project_id,name,environment,address,token_hash) VALUES ('t-maint','main','maint node','staging','fixture',$1)`, releaseHash([]byte("t4"))); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mainEnvDB(t, s).ExecContext(ctx, `INSERT INTO cmdb_instances(kind,id,payload) VALUES ('cmdb_host_t','h-maint',jsonb_build_object('id','h-maint','appid','main','host_name','maint node','host_innerip','10.0.0.9','lifecycle_status','maintenance','go_node_id','t-maint'))`); err != nil {
+		t.Fatal(err)
+	}
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -465,12 +472,12 @@ func TestReleaseTargetsNameRejectedNodesPostgres(t *testing.T) {
 	if err != nil || len(targets) != 1 || targets[0].Name != "good node" {
 		t.Fatalf("valid node rejected: %+v %v", targets, err)
 	}
-	_, err = release.ReadReleaseTargets(ctx, tx, "main", "staging", []string{"t-ok", "t-dev", "t-off", "t-missing"})
+	_, err = release.ReadReleaseTargets(ctx, tx, "main", "staging", []string{"t-ok", "t-dev", "t-off", "t-missing", "t-maint"})
 	var rejected *releaseError
 	if !errors.As(err, &rejected) || rejected.Status != 422 || rejected.Code != httpx.ErrCodeValidationFailed {
 		t.Fatalf("expected a 422 VALIDATION_FAILED rejection, got %v", err)
 	}
-	for _, want := range []string{"dev node（属于 development 环境）", "off node（已停用）", "t-missing（节点不存在）"} {
+	for _, want := range []string{"dev node（属于 development 环境）", "off node（已停用）", "t-missing（节点不存在）", "maint node（主机维护中）"} {
 		if !strings.Contains(rejected.Message, want) {
 			t.Errorf("rejection %q does not mention %q", rejected.Message, want)
 		}

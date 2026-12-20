@@ -667,26 +667,36 @@ func ReadReleasePayloadWithKey(ctx context.Context, tx *sql.Tx, project string, 
 // names each of them with the reason instead of a single generic rejection.
 func ReadReleaseTargets(ctx context.Context, tx *sql.Tx, project, environment string, ids []string) ([]ReleaseTarget, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT n.id,n.name,n.environment,n.disabled_at IS NOT NULL,n.retired_at IS NOT NULL,
- EXISTS(SELECT 1 FROM cmdb_inventory_assets a WHERE a.project_id=$1 AND a.node_id=n.id AND a.retired_at IS NOT NULL)
+ EXISTS(SELECT 1 FROM cmdb_inventory_assets a WHERE a.project_id=$1 AND a.node_id=n.id AND a.retired_at IS NOT NULL),
+ COALESCE(n.host_asset_id,'')
  FROM node_agents n WHERE n.project_id=$1 AND n.id=ANY($2)`, project, pq.Array(ids))
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	type nodeState struct {
-		name, environment               string
+		name, environment, hostAsset    string
 		disabled, retired, assetRetired bool
+		maintenance                     bool
 	}
 	found := make(map[string]nodeState, len(ids))
 	for rows.Next() {
 		var id string
 		var st nodeState
-		if err := rows.Scan(&id, &st.name, &st.environment, &st.disabled, &st.retired, &st.assetRetired); err != nil {
+		if err := rows.Scan(&id, &st.name, &st.environment, &st.disabled, &st.retired, &st.assetRetired, &st.hostAsset); err != nil {
 			return nil, err
 		}
 		found[id] = st
 	}
 	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	// A-03: a node whose host asset is in maintenance is not sent new releases.
+	if err := markMaintenanceTargets(ctx, tx, project, found, func(st nodeState) string { return st.hostAsset },
+		func(id string) { st := found[id]; st.maintenance = true; found[id] = st }); err != nil {
 		return nil, err
 	}
 	targets := make([]ReleaseTarget, 0, len(ids))
@@ -704,6 +714,8 @@ func ReadReleaseTargets(ctx context.Context, tx *sql.Tx, project, environment st
 			reason = "已停用"
 		case st.retired || st.assetRetired:
 			reason = "已退役"
+		case st.maintenance:
+			reason = "主机维护中"
 		}
 		if reason != "" {
 			problems = append(problems, st.name+"（"+reason+"）")
@@ -719,6 +731,53 @@ func ReadReleaseTargets(ctx context.Context, tx *sql.Tx, project, environment st
 		return nil, releaseFieldError("nodeIds", "以下节点不能参与本次发布："+strings.Join(problems, "、"))
 	}
 	return targets, nil
+}
+
+// markMaintenanceTargets looks up, in the environment's CMDB, which of the nodes
+// belong to a host asset whose lifecycle is maintenance, matched by the node's
+// host asset or by the host's linked node, and calls mark for each of them.
+func markMaintenanceTargets[T any](ctx context.Context, tx *sql.Tx, project string, nodes map[string]T, asset func(T) string, mark func(id string)) error {
+	if len(nodes) == 0 {
+		return nil
+	}
+	nodeIDs := make([]string, 0, len(nodes))
+	byAsset := map[string]string{}
+	for id, st := range nodes {
+		nodeIDs = append(nodeIDs, id)
+		if a := asset(st); a != "" {
+			byAsset[a] = id
+		}
+	}
+	assets := make([]string, 0, len(byAsset))
+	for a := range byAsset {
+		assets = append(assets, a)
+	}
+	return store.WithEnvironmentTablesIfScoped(ctx, tx, project, func() error {
+		var ok bool
+		if err := tx.QueryRowContext(ctx, `SELECT to_regclass('cmdb_instances') IS NOT NULL`).Scan(&ok); err != nil || !ok {
+			return err
+		}
+		rows, err := tx.QueryContext(ctx, `SELECT id, coalesce(payload->>'go_node_id','') FROM cmdb_instances
+ WHERE kind='cmdb_host_t' AND lower(coalesce(payload->>'lifecycle_status',''))='maintenance'
+   AND (id=ANY($1) OR payload->>'go_node_id'=ANY($2))`, pq.Array(assets), pq.Array(nodeIDs))
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var id, node string
+			if err := rows.Scan(&id, &node); err != nil {
+				return err
+			}
+			if n, ok := byAsset[id]; ok {
+				mark(n)
+			}
+			if _, ok := nodes[node]; ok && node != "" {
+				mark(node)
+			}
+		}
+		return rows.Err()
+	})
 }
 
 func (s *Service) InsertRelease(ctx context.Context, tx *sql.Tx, project, actor, key, fingerprint, operation, source string, input ReleaseInput, payload ReleasePayload, targets []ReleaseTarget) (string, error) {

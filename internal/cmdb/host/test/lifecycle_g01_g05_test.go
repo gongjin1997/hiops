@@ -687,12 +687,6 @@ func TestHostCreateAndLifecycleG05AndCompatPG16(t *testing.T) {
 		t.Fatalf("retire mismatch: %+v", lv)
 	}
 
-	// Retired host cannot be un-retired -> 409 Conflict.
-	doHostJSON(t, h, http.MethodPut, lifecycleURL, map[string]any{
-		"status": "active",
-		"reason": "尝试恢复已退役主机",
-	}, http.StatusConflict, nil)
-
 	// Read-back detail & filtered list + audit records.
 	h.API(http.MethodGet, hostsURL+"/"+hPlanned.ID, nil, http.StatusOK, &detailView)
 	if detailView.LifecycleStatus != catalog.HostLifecycleRetired || detailView.Revision != 4 {
@@ -706,6 +700,23 @@ func TestHostCreateAndLifecycleG05AndCompatPG16(t *testing.T) {
 		countEnvAudits(t, h.DB, envID, "cmdb.host.lifecycle.maintenance") < 1 ||
 		countEnvAudits(t, h.DB, envID, "cmdb.host.retire") < 1 {
 		t.Fatalf("missing expected lifecycle audit records in audit_env_events")
+	}
+
+	// A-01: a retired host's name and address can be registered again; while that new
+	// host is in use the retired one cannot come back, and once it is retired it can.
+	var reused host.HostAssetView
+	doHostJSON(t, h, http.MethodPost, hostsURL, map[string]any{
+		"hostName": "app-node-01", "address": "10.66.1.10", "regionId": reg.ID, "securityZoneId": zone.ID,
+	}, http.StatusCreated, &reused)
+	doHostJSON(t, h, http.MethodPut, lifecycleURL, map[string]any{"status": "active"}, http.StatusConflict, nil)
+	doHostJSON(t, h, http.MethodPut, hostsURL+"/"+reused.ID+"/lifecycle", map[string]any{"status": "retired"}, http.StatusOK, nil)
+	var back host.HostAssetView
+	doHostJSON(t, h, http.MethodPut, lifecycleURL, map[string]any{"status": "active"}, http.StatusOK, &back)
+	if back.LifecycleStatus != catalog.HostLifecycleActive || back.RetiredAt != "" || back.RetireReason != "" || back.Revision != 5 {
+		t.Fatalf("unretire mismatch: %+v", back)
+	}
+	if countEnvAudits(t, h.DB, envID, "cmdb.host.unretire") < 1 {
+		t.Fatalf("missing cmdb.host.unretire audit record")
 	}
 }
 

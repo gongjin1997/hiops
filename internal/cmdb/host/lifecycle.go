@@ -261,7 +261,10 @@ func TransitionHostLifecycleTx(ctx context.Context, controlTx, envTx *sql.Tx, pr
 	}
 	current := catalog.NormalizeHostLifecycle(host.Str("lifecycle_status"))
 	if catalog.IsHostDocRetired(host) {
-		return nil, httpx.ReleaseConflict("已退役主机不可恢复或再次变更生命周期")
+		if status == catalog.HostLifecycleRetired {
+			return host, nil
+		}
+		return unretireHostTx(ctx, controlTx, envTx, project, app, actor, hostID, host, status)
 	}
 	if status == catalog.HostLifecycleRetired {
 		reason = strings.TrimSpace(reason)
@@ -319,6 +322,42 @@ func TransitionHostLifecycleTx(ctx context.Context, controlTx, envTx *sql.Tx, pr
 		return nil, err
 	}
 	if err = audit.Record(ctx, controlTx, project, actor, "cmdb.host.lifecycle."+status, hostID); err != nil {
+		return nil, err
+	}
+	return host, nil
+}
+
+// unretireHostTx brings a retired host back to status (A-01). It is refused while
+// another host in use already has the same name or address; the linked node and
+// inventory asset are brought back with it.
+func unretireHostTx(ctx context.Context, controlTx, envTx *sql.Tx, project, app, actor, hostID string, host catalog.Doc, status string) (catalog.Doc, error) {
+	other, err := FindHostMatch(ctx, envTx, app, host.Str("host_name"), host.Str("host_innerip"))
+	if err != nil {
+		return nil, err
+	}
+	if other != nil && other.Str("id") != hostID {
+		return nil, httpx.ReleaseConflict("已有同名或同地址的在用主机，不能恢复这台退役主机")
+	}
+	host["lifecycle_status"] = status
+	delete(host, "retired_at")
+	delete(host, "retired_by")
+	delete(host, "retire_reason")
+	host["revision"] = hostRevision(host) + 1
+	catalog.AssetChanges(host, actor, false)
+	if err = catalog.Persist(ctx, envTx, catalog.HostKind, host, true); err != nil {
+		return nil, err
+	}
+	nodeID := host.Str("go_node_id")
+	if _, err = controlTx.ExecContext(ctx, `UPDATE node_agents SET retired_at=NULL
+		WHERE project_id=$1 AND retired_at IS NOT NULL AND (($2<>'' AND id=$2) OR host_asset_id=$3)`, project, nodeID, hostID); err != nil {
+		return nil, err
+	}
+	if _, err = controlTx.ExecContext(ctx, `UPDATE cmdb_inventory_assets SET retired_at=NULL, revision=revision+1
+		WHERE project_id=$1 AND retired_at IS NOT NULL AND (id=$2 OR ($3<>'' AND id=$3) OR ($4<>'' AND node_id=$4))`,
+		project, hostID, host.Str("native_asset_id"), nodeID); err != nil {
+		return nil, err
+	}
+	if err = audit.Record(ctx, controlTx, project, actor, "cmdb.host.unretire", hostID); err != nil {
 		return nil, err
 	}
 	return host, nil

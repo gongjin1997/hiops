@@ -239,6 +239,12 @@ function EnvironmentHosts({ env }: { env: string }) {
               label: H.setActive,
               onClick: () => setEdit({ host: r, action: { kind: "lifecycle", to: "active" } }),
             },
+            // A-01：退役可以撤销，改回使用中即可恢复。
+            canWrite && r.lifecycleStatus === "retired" && {
+              key: "restore",
+              label: H.restore,
+              onClick: () => setEdit({ host: r, action: { kind: "lifecycle", to: "active" } }),
+            },
             canWrite && r.lifecycleStatus !== "maintenance" && r.lifecycleStatus !== "retired" && {
               key: "maint",
               label: H.setMaintenance,

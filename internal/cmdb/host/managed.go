@@ -22,9 +22,12 @@ func HostRecord(ctx context.Context, q catalog.Reader, app, id string) (catalog.
 	return catalog.CatalogRow(ctx, q, managedHosts, app, id)
 }
 
+// FindHostMatch finds the host in use with this name or address. Retired hosts are
+// left out (A-01), so a retired machine's name and address can be registered again.
 func FindHostMatch(ctx context.Context, q catalog.Reader, app, hostname, address string) (catalog.Doc, error) {
 	p := catalog.Where(catalog.HostKind)
 	p.Match("appid", app)
+	p.Conditions = append(p.Conditions, "lower(coalesce(payload->>'lifecycle_status',''))<>'retired' AND coalesce(payload->>'retired_at','')=''")
 	if hostname != "" && address != "" {
 		p.Args = append(p.Args, hostname, address)
 		p.Conditions = append(p.Conditions, fmt.Sprintf("(payload->>'host_name'=$%d OR payload->>'host_innerip'=$%d)", len(p.Args)-1, len(p.Args)))

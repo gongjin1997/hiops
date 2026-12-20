@@ -54,7 +54,7 @@ func init() {
 			"PUT " + base + "/{hostId}/lifecycle": {
 				RequestSchema:  "UpdateHostLifecycleRequest",
 				ResponseSchema: "HostAssetView",
-				Description:    "变更主机生命周期状态（planned、active、maintenance、retired）；退役原因选填，须无未归还使用登记或在途任务，退役后不可恢复。",
+				Description:    "变更主机生命周期状态（planned、active、maintenance、retired）；退役原因选填，须无未归还使用登记或在途任务；退役主机可改回其他状态恢复使用（同名或同地址已有在用主机时不能恢复）。",
 			},
 			"POST " + base + "/{hostId}/requests": {
 				SuccessStatus:  "201",
@@ -86,7 +86,7 @@ type CreateHostRequest struct {
 
 // UpdateHostLifecycleRequest is the request payload for PUT /environments/{project}/hosts/{hostId}/lifecycle (P5-24 G01/G05).
 type UpdateHostLifecycleRequest struct {
-	Status string `json:"status" label:"生命周期状态" desc:"目标生命周期状态，可选 planned、active、maintenance、retired；已退役主机不可恢复" required:"true" enum:"planned,active,maintenance,retired"`
+	Status string `json:"status" label:"生命周期状态" desc:"目标生命周期状态，可选 planned、active、maintenance、retired；已退役主机可改回其他状态恢复" required:"true" enum:"planned,active,maintenance,retired"`
 	Reason string `json:"reason,omitempty" label:"变更原因" desc:"变更依据（记入审计）；当 status 为 retired 时必填且不少于 3 个字符，不超过 2400 字节" maxLength:"2400"`
 }
 
