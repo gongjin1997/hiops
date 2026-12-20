@@ -7,7 +7,7 @@
   "readback":"已收到导入回执，尚未核对全部原编号。请重新读取，勿重复导入。", "exportError":"导出失败，请重新读取当前空间后再试。",
   "denied":"当前环境的访问权限已变化，请刷新后重试。", "missing":"当前分类已变化，请重新选择分类。",
   "complete":"已按编号核对新增记录", "rows":"条", "row":"工作表第", "line":"行", "unknown":"工作簿内容不符合要求。",
-  "yes":"是", "no":"否", "protected":"已加密，原取值、描述、备注和扩展字段会保留，本次只编辑标识、名称和排序。",
+  "yes":"是", "no":"否", "protected":"已加密，原取值、描述、备注和扩展字段会保留，本次只编辑名称和排序。",
   "nested":"下级", "back":"上一级", "current":"当前分类", "result":"导入记录", "locate":"查看记录",
   "fields":{"namespace":"空间","code":"编码","name":"名称","parentCode":"父编码","type":"类型","value":"内容","orderNum":"排序","description":"描述","extValue1":"扩展字段1","extValue2":"扩展字段2","extValue3":"扩展字段3","extValue4":"扩展字段4","remark":"备注","encrypted":"是否加密"}
 }

@@ -11,11 +11,12 @@ function scope(env: string, space: DictSpace, user?: Me, nav?: Navigation, envs?
   const key = JSON.stringify([env, space, user.user.id, user.user.subjectType, target.appId, target.class, target.name, [...nav.permissions].sort()]);
   return { env, space, key, write: nav.permissions.includes("config.dictionary:write") };
 }
-export function useAccess(env: string, space: DictSpace) {
+export function useAccessState(env: string, space: DictSpace) {
   const client = useQueryClient();
   const me = useMe();
   const nav = useNavigation(env);
   const envs = useEnvironments();
+  const loading = me.isLoading || nav.isLoading || envs.isLoading;
   const selected = !me.error && !nav.error && !envs.error ? scope(env, space, me.data, nav.data, envs.data) : undefined;
   const active = useRef<string | undefined>(undefined);
   const key = selected?.key;
@@ -30,7 +31,11 @@ export function useAccess(env: string, space: DictSpace) {
     return !!key && active.current === key && [a, b, c].every(q => q?.status === "success" && q.fetchStatus === "idle") &&
       scope(env, space, a?.data, b?.data, c?.data)?.key === key;
   };
-  return selected && { ...selected, current };
+  return { loading, access: selected && { ...selected, current } };
+}
+
+export function useAccess(env: string, space: DictSpace) {
+  return useAccessState(env, space).access;
 }
 
 export type Access = NonNullable<ReturnType<typeof useAccess>>;

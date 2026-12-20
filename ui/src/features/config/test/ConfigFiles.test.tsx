@@ -29,7 +29,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function mount(reply: (body: Record<string, unknown>) => Response, initial = "/console/env/main/config/files") {
+function mount(reply: (body: Record<string, unknown>) => Response, initial = "/console/env/main/config/files", versions = [bound]) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
   client.setQueryData(authKeys.me, { user: { id: "u", subjectType: "user" } });
   client.setQueryData(envKeys.list, [{ id: "main", appId: "a" }]);
@@ -38,12 +38,12 @@ function mount(reply: (body: Record<string, unknown>) => Response, initial = "/c
   vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
     const path = new URL(url, "http://fixture.invalid").pathname;
     if (init.method === "GET") {
-      if (path === root + "/configs") return Response.json({ items: [bound] });
+      if (path === root + "/configs") return Response.json({ items: [versions[0]] });
       if (path === root + "/settings") return Response.json(settings);
-      if (path.startsWith(root + "/configs/")) return Response.json({ items: [bound] });
+      if (path.startsWith(root + "/configs/")) return Response.json({ items: versions });
       return Response.json({}, { status: 404 });
     }
-    if (init.method === "POST" && path === root + "/configs") {
+    if ((init.method === "POST" && path === root + "/configs") || (init.method === "PUT" && path === root + "/configs/f1")) {
       const body = JSON.parse(String(init.body)) as Record<string, unknown>;
       posts.push(body);
       return reply(body);
@@ -100,4 +100,55 @@ it("后端拒绝应用时错误标在绑定应用下面", async () => {
 it("详情标题写出绑定的应用", async () => {
   mount(() => Response.json({}, { status: 400 }), "/console/env/main/config/files/f1");
   expect((await screen.findByTitle(F.application)).textContent).toBe("订单");
+});
+
+const fileUrl = "/console/env/main/config/files/f1";
+const v0 = { ...bound, versionId: "legacy-zero", version: 0, content: "legacy: true" };
+
+it("指定 V0 展示原正文，选回以当前修订提交，保留历史编号", async () => {
+  const { posts } = mount(() => Response.json({ ...bound, version: 2, versionId: "r2", content: v0.content }),
+    fileUrl + "?rev=0", [bound, v0]);
+  await screen.findByText(F.viewing(0));
+  expect(screen.getByLabelText(bound.name).textContent).toBe(v0.content);
+  fireEvent.click(screen.getByRole("button", { name: F.restore }));
+  fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: F.restore }));
+  await waitFor(() => expect(posts).toEqual([{ expectedVersion: 1, content: v0.content }]));
+});
+
+it("省略 rev 显示当前内容，相同正文不可重复恢复，无变化不能提交", async () => {
+  const { posts } = mount(() => Response.json({}), fileUrl, [bound, { ...v0, content: bound.content }]);
+  const restore = await screen.findByRole("button", { name: F.restore });
+  expect(restore.hasAttribute("disabled")).toBe(true);
+  expect(screen.queryByText(F.viewing(0))).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: F.edit }));
+  expect(screen.getByRole("button", { name: F.save }).hasAttribute("disabled")).toBe(true);
+  expect(screen.getByRole("button", { name: F.viewRevision }).hasAttribute("disabled")).toBe(true);
+  expect(posts).toHaveLength(0);
+});
+
+it("409 关闭差异对话框并保留草稿，明确选择新版后才用新编号保存", async () => {
+  const versions = [bound];
+  const later = { ...bound, version: 2, versionId: "r2", content: "other: 2" };
+  const { posts } = mount(() => {
+    if (versions.length === 1) {
+      versions.unshift(later);
+      return Response.json({ error: { message: "版本已变化" } }, { status: 409 });
+    }
+    return Response.json({ ...later, version: 3, versionId: "r3" });
+  }, fileUrl, versions);
+  fireEvent.click(await screen.findByRole("button", { name: F.edit }));
+  const draft = "a: draft";
+  fireEvent.change(screen.getByLabelText(bound.name), { target: { value: draft } });
+  const save = async () => {
+    fireEvent.click(screen.getByRole("button", { name: F.save }));
+    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: F.save }));
+  };
+  await save();
+  const rebase = await screen.findByRole("button", { name: F.rebaseLatest(2) });
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect((screen.getByLabelText(bound.name) as HTMLTextAreaElement).value).toBe(draft);
+  expect(posts).toEqual([{ expectedVersion: 1, content: draft }]);
+  fireEvent.click(rebase);
+  await save();
+  await waitFor(() => expect(posts[1]).toEqual({ expectedVersion: 2, content: draft }));
 });

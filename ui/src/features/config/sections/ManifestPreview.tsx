@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router";
-import { Button, Flex, Input, Select, Typography } from "antd";
+import { Button, Flex, Input, Select } from "antd";
 import type { ManifestPreview, ManifestPreviewRequest } from "@/api/schema";
 import { CodeViewer } from "@/components/Code/Code";
 import { msg } from "@/i18n";
@@ -34,6 +34,12 @@ export function ManifestPreviewPane(props: PreviewProps) {
   const target = { env, service: revision.serviceName, revisionId: revision.id };
   if (!scope) return <Notice type="warning">{M.noPreview}</Notice>;
   if (!validTarget(target) || revision.envId !== env) return <Notice type="warning">{P.blocked}</Notice>;
+  if (revision.status !== "active" && revision.status !== "superseded") {
+    const active = props.revisions.find(r => r.status === "active" && r.envId === env && r.serviceName === revision.serviceName);
+    return <Notice type="warning" action={active && <Button onClick={() => props.onSelect(active)}>{msg.config.files.backCurrent}</Button>}>
+      {P.notAdopted}
+    </Notice>;
+  }
   return <Preview key={JSON.stringify([scope, target, revision.sourceVersionId])} {...props} scope={scope} />;
 }
 
@@ -102,7 +108,8 @@ function Preview({ env, revision, revisions, onSelect, namespace, failedTest, sc
         <label data-field="revisionId">{M.revision}
           <Select aria-label={M.revision} value={revision.id}
             status={isApiError(error) && error.fieldErrors.some(f => f.field === "revisionId") ? "error" : undefined}
-            options={revisions.map((r) => ({ value: r.id, label: M.revLabel(r.revision) + " · " + M.status[r.status] }))}
+            options={revisions.filter(r => r.envId === env && r.serviceName === revision.serviceName &&
+              (r.status === "active" || r.status === "superseded")).map((r) => ({ value: r.id, label: M.revLabel(r.revision) + " · " + M.status[r.status] }))}
             onChange={(id) => { const r = revisions.find((item) => item.id === id); if (r) onSelect(r); }} />
         </label>
         <label data-field="versionId">{M.version}
@@ -171,13 +178,12 @@ function Objects({ data }: { data: ManifestPreview }) {
         empty={{ title: M.objectCount(0) }}
         columns={[
           { key: "kind", title: M.kind, width: 140, render: (_, r) => r.kind },
-          { key: "name", title: M.objectName + " / " + M.namespace, width: 200, render: (_, r) => <Flex vertical>
-            <span>{r.name}</span><Typography.Text type="secondary">{r.namespace || msg.common.empty}</Typography.Text>
-          </Flex> },
+          { key: "name", title: M.objectName, width: 180, ellipsis: true, render: (_, r) => r.name },
+          { key: "namespace", title: M.namespace, width: 140, ellipsis: true, render: (_, r) => r.namespace || msg.common.empty },
           { key: "replicas", title: M.replicas, width: 88, render: (_, r) => r.replicas ?? msg.common.empty },
-          { key: "images", title: M.images, render: (_, r) => r.images.length ? <Flex vertical gap={8}>{r.images.map((image, i) => {
+          { key: "images", title: M.images, render: (_, r) => r.images.length ? <Flex className={s.imageList} gap={8}>{r.images.map((image, i) => {
             const warning = data.warnings.find((w) => w.objectIndex === r.index && w.imageIndex === i);
-            return <Flex key={i} gap={8} wrap align="center" title={warning?.message}>
+            return <Flex key={i} gap={8} align="center" title={warning?.message ?? image}>
               <PathText value={image} />
               {warning && <StatusDot tone="warning">{warning.code === "IMAGE_ARTIFACT_UNMATCHED" ? M.unmatched : warning.message}</StatusDot>}
             </Flex>;

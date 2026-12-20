@@ -675,6 +675,7 @@ export interface ConfigCenterItem {
   id?: string;
   key?: string;
   labelId?: string;
+  revision?: number;
   /** @writeOnly */
   secretValue?: string;
   sensitive?: boolean;

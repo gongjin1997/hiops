@@ -15,9 +15,9 @@ const READ_FILE = ["config.file:read"];
 export function Component() {
   return (
     <Routes>
-      <Route path="items" element={<RequirePerm any={READ_ITEM}><ConfigCenterPage tab="items" /></RequirePerm>} />
-      <Route path="items/items" element={<RequirePerm any={READ_ITEM}><ConfigCenterPage tab="items" /></RequirePerm>} />
-      <Route path="items/groups" element={<RequirePerm any={READ_ITEM}><ConfigCenterPage tab="groups" /></RequirePerm>} />
+      <Route path="items" element={<RequirePerm any={READ_ITEM}><ConfigCenterPage /></RequirePerm>} />
+      <Route path="items/items" element={<RequirePerm any={READ_ITEM}><ConfigCenterPage /></RequirePerm>} />
+      <Route path="items/groups" element={<RequirePerm any={READ_ITEM}><ConfigCenterPage /></RequirePerm>} />
       <Route path="items/new" element={<RequirePerm any={WRITE_ITEM}><ConfigItemFormPage /></RequirePerm>} />
       <Route path="items/:id" element={<RequirePerm any={READ_ITEM}><ConfigItemDetailPage /></RequirePerm>} />
       <Route path="items/:id/edit" element={<RequirePerm any={WRITE_ITEM}><ConfigItemFormPage /></RequirePerm>} />
