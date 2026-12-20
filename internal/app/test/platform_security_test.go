@@ -2357,3 +2357,51 @@ SELECT 'd02-'||g, 'KEY_'||lpad(g::text,4,'0'), 'v', 'global', 'last', 'main', 1 
 		t.Fatalf("list cut at %d (total %d, truncated %v), want all 620 rows", len(out.Items), out.Total, out.Truncated)
 	}
 }
+
+// F-12/P-15: event logs of kernel runs and finished delivery projects older than
+// the execution-log window are purged; the runs, projects and newer events stay.
+func TestRetentionPurgesOldExecutionAndDeliveryEventsPostgres(t *testing.T) {
+	s, _ := projectionServer(t, Options{})
+	db := s.DB
+	old := time.Now().UTC().AddDate(0, 0, -200)
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := db.Exec(q, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`INSERT INTO exec_runs(id, env_id, kind, status, started_at, finished_at) VALUES
+ ('f12-old','main','ops.command','succeeded',$1,$1), ('f12-new','main','ops.command','succeeded',now(),now()),
+ ('f12-live','main','ops.command','running',$1,NULL)`, old)
+	exec(`INSERT INTO exec_events(run_id, env_id, event_type) VALUES
+ ('f12-old','main','run.started'), ('f12-old','main','run.finished'), ('f12-new','main','run.started'), ('f12-live','main','run.started')`)
+	exec(`INSERT INTO delivery_v2_projects(id, env_id, name, product, scenario, status, finished_at) VALUES
+ ('f12-done','main','f12 done','sample-erp','deploy','accepted',$1), ('f12-open','main','f12 open','sample-erp','deploy','planned',NULL)`, old)
+	exec(`INSERT INTO delivery_v2_events(project_id, env_id, event_type) VALUES
+ ('f12-done','main','project.accepted'), ('f12-open','main','plan.generated')`)
+	if _, err := s.RunRetentionPurgeOnce(t.Context(), time.Now(), 50); err != nil {
+		t.Fatal(err)
+	}
+	count := func(q string) int {
+		var n int
+		if err := db.QueryRow(q).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if n := count(`SELECT count(*) FROM exec_events WHERE run_id='f12-old'`); n != 0 {
+		t.Fatalf("old run kept %d events", n)
+	}
+	if n := count(`SELECT count(*) FROM exec_events WHERE run_id IN ('f12-new','f12-live')`); n != 2 {
+		t.Fatalf("newer or unfinished run lost events: %d left", n)
+	}
+	if n := count(`SELECT count(*) FROM delivery_v2_events WHERE project_id='f12-done'`); n != 0 {
+		t.Fatalf("finished project kept %d events", n)
+	}
+	if n := count(`SELECT count(*) FROM delivery_v2_events WHERE project_id='f12-open'`); n != 1 {
+		t.Fatalf("open project lost events")
+	}
+	if n := count(`SELECT count(*) FROM exec_runs WHERE id LIKE 'f12-%'`) + count(`SELECT count(*) FROM delivery_v2_projects WHERE id LIKE 'f12-%'`); n != 5 {
+		t.Fatalf("runs or projects were removed: %d left", n)
+	}
+}
