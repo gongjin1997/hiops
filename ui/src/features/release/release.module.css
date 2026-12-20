@@ -9,3 +9,5 @@
 /* 表单顶部的提示条：与第一个字段隔开 16；没有提示时不占位 */
 .formNotices { display: flex; flex-direction: column; gap: var(--hi-space-8); margin-bottom: var(--hi-space-16); }
 .formNotices:empty { display: none; }
+/* 重试与回滚确认框里的节点勾选列表：节点较多时在框内滚动，避免撑破 720 高度视口 */
+.nodePickList { max-height: 15rem; overflow: auto; }

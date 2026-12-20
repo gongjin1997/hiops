@@ -49,9 +49,15 @@ describe("release/util", () => {
     expect(statusOf("release", "failed").tone).toBe("error");
     expect(statusOf("change", "paused").tone).toBe("warning");
 
-    const rLines = releaseEventsToLogLines([{ seq: "1", kind: "task", status: "failed", progress: 50, message: "timeout", nodeId: "n1" }]);
+    const rLines = releaseEventsToLogLines([
+      { seq: "1", kind: "task", status: "failed", progress: 50, message: "timeout", nodeId: "n1" },
+      { seq: "2", kind: "release.targets_skipped", status: "queued", progress: 0, message: "已跳过 1 个节点：n2（节点环境已改变）" },
+    ]);
     expect(rLines[0]?.level).toBe("error");
     expect(rLines[0]?.text).toContain("50%");
+    expect(rLines[1]?.level).toBe("system");
+    expect(rLines[1]?.text).toContain("[跳过节点 · 排队中]");
+    expect(rLines[1]?.text).not.toContain("release.targets_skipped");
 
     const fLines = flowEventsToLogLines([{ seq: 2, step: "s1", action: "cancel", actor: "alice", reason: "stop" }]);
     expect(fLines[0]?.level).toBe("warn");
