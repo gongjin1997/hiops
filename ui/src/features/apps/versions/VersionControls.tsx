@@ -8,7 +8,7 @@ import { exportTemplate } from "../api";
 import { product, validVersion, type TemplateVersion, type useVersions } from "./requests";
 import L from "./messages.json";
 import s from "./versions.module.css";
-import { CopyText, DataTable, FormModal, Hint, Mono, Notice, Person, RowActions, TIME_WIDTH, Time, type Column } from "@/foundation";
+import { CopyText, DataTable, DescriptionList, FormModal, Mono, Notice, Person, RowActions, TIME_WIDTH, Time, rowExpansion, type Column } from "@/foundation";
 
 type Versions = ReturnType<typeof useVersions>;
 const T = msg.apps.templates;
@@ -49,19 +49,29 @@ export function deleteBlocked(r: TemplateVersion) {
 export function VersionTable({ list, onView, onExport, onDelete }: {
   list: Versions; onView: (version: string) => void; onExport: (row: TemplateVersion) => void; onDelete?: (row: TemplateVersion) => void;
 }) {
+  const groups = (row: TemplateVersion) => row.runGroups?.map(g =>
+    [g.name || L.group, g.version].filter(Boolean).join(" · ")).join(msg.common.listSep) || msg.common.empty;
+  const expandable = rowExpansion<TemplateVersion>({
+    show: L.showDetails, hide: L.hideDetails, name: r => r.version,
+    render: r => <DescriptionList columns={2} items={[
+      { label: T.cols.source, value: product(r) ? T.sourceVersion : T.sourceLocal },
+      { label: L.revision, value: <CopyText value={r.revision} head={12} /> },
+      { label: msg.apps.editor.description, value: r.description || msg.common.empty, span: "all" },
+      { label: L.groups, value: groups(r), span: "all" },
+    ]} />,
+  });
   const columns: Column<TemplateVersion>[] = [
-    { key: "name", title: L.title, width: 152, render: (_, r) => <Flex vertical gap={4}>
-      <Flex gap={8} wrap align="center"><Mono>{r.version}</Mono>{r.current && <Tag>{L.current}</Tag>}</Flex>
-      <Hint>{product(r) ? T.sourceVersion : T.sourceLocal}</Hint>
-      <CopyText value={r.revision} head={8} />
+    { key: "name", title: L.title, width: 128, render: (_, r) => <Flex gap={8} align="center">
+      <span className={s.version} title={r.version}><Mono>{r.version}</Mono></span>
+      {r.current && <Tag>{L.current}</Tag>}
     </Flex> },
-    { key: "description", title: msg.apps.editor.description, width: 140, ellipsis: true, render: (_, r) => r.description || msg.common.empty },
+    { key: "description", title: msg.apps.editor.description, width: 96, ellipsis: true, render: (_, r) => r.description || msg.common.empty },
     { key: "steps", title: T.cols.steps, width: 72, align: "right", render: (_, r) => r.stepCount ?? msg.common.empty },
     { key: "count", title: L.count, width: 84, align: "right", render: (_, r) => r.deployCount ?? msg.common.empty },
-    { key: "groups", title: L.groups, width: 136, ellipsis: true, render: (_, r) => r.runGroups?.length ?
-      r.runGroups.map(g => <div key={JSON.stringify([g.id, g.version])}>{[g.name || L.group, g.version].filter(Boolean).join(" · ")}</div>) : msg.common.empty },
-    { key: "time", title: L.by + " / " + T.cols.updatedAt, width: TIME_WIDTH, render: (_, r) =>
-      <Flex vertical gap={4}><Person name={formatActorName(r.updatedBy)} /><Time value={r.updatedAt} /></Flex> },
+    { key: "groups", title: L.groups, width: 120, ellipsis: true, render: (_, r) => groups(r) },
+    { key: "by", title: L.by, width: 96, ellipsis: true, render: (_, r) =>
+      <span title={formatActorName(r.updatedBy)}><Person name={formatActorName(r.updatedBy)} /></span> },
+    { key: "time", title: T.cols.updatedAt, width: TIME_WIDTH, render: (_, r) => <Time value={r.updatedAt} /> },
     { key: "ops", title: T.cols.actions, width: onDelete ? 164 : 112, render: (_, r) => {
       const blocked = deleteBlocked(r);
       const remove = { key: "delete", label: L.delete, danger: true, onClick: () => onDelete?.(r) };
@@ -72,7 +82,7 @@ export function VersionTable({ list, onView, onExport, onDelete }: {
       ]} />;
     } },
   ];
-  return <DataTable variant="inset" columns={columns} data={list.data?.items} query={list} rowKey={r => r.version} empty={{ title: L.empty }} />;
+  return <DataTable variant="inset" columns={columns} expandable={expandable} data={list.data?.items} query={list} rowKey={r => r.version} empty={{ title: L.empty }} />;
 }
 
 export type VersionFields = { version: string; description: string };

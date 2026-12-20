@@ -105,6 +105,11 @@ it("按真实版本列出引用、计数和更新人，历史只读，按版本�
   expect(screen.getByText(/灰度组/).textContent).toContain("g1");
   expect(screen.getAllByText("17")).toHaveLength(2);
   expect(screen.getAllByText("维护员")).toHaveLength(2);
+  await click("展开版本明细 · v1");
+  expect(screen.getAllByText(/灰度组 · g1/)).toHaveLength(2);
+  expect(screen.getByText(original.revision)).toBeTruthy();
+  await click("收起版本明细 · v1");
+  expect(screen.getByRole("button", { name: "展开版本明细 · v1" }).getAttribute("aria-expanded")).toBe("false");
   await choose("选择模板版本", "v1");
   expect((await field(original.name)).disabled).toBe(true);
   expect(screen.queryByText("保存模板")).toBeNull();
@@ -574,7 +579,7 @@ function mountVersions(refuse: { value: boolean }) {
   });
 }
 const versionRow = async (version: string) =>
-  within((await screen.findAllByRole("row")).find(row => row.querySelector("td")?.textContent?.startsWith(version)) as HTMLElement);
+  within((await screen.findByRole("button", { name: "展开版本明细 · " + version })).closest("tr") as HTMLElement);
 const openMore = async (version: string) => fireEvent.click((await versionRow(version)).getByRole("button", { name: /更多/ }));
 
 it("版本页签删除：当前版本和被运行组引用的版本禁用并写明原因；历史版本确认后带修订删除，失败留在确认框", async () => {
@@ -600,7 +605,7 @@ it("版本页签删除：当前版本和被运行组引用的版本禁用并写�
   refuse.value = false;
   fireEvent.click(ask.getByRole("button", { name: "删除" }));
   expect(await screen.findByText("版本已删除")).toBeTruthy();
-  await waitFor(() => expect(screen.getAllByRole("row").some(row => row.querySelector("td")?.textContent?.startsWith("v0"))).toBe(false));
+  await waitFor(() => expect(screen.queryByRole("button", { name: "展开版本明细 · v0" })).toBeNull());
   expect(writes().map(w => [w.method, w.path, w.url.search])).toEqual([
     ["DELETE", tpl + "/versions/v0", "?revision=rev-zero"], ["DELETE", tpl + "/versions/v0", "?revision=rev-zero"],
   ]);

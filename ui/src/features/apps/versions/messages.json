@@ -10,6 +10,8 @@
   "unknown": "未记录模板名称",
   "empty": "没有版本记录",
   "groups": "运行组引用",
+  "showDetails": "展开版本明细",
+  "hideDetails": "收起版本明细",
   "count": "部署次数",
   "by": "更新人",
   "revision": "修订",
