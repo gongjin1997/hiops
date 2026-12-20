@@ -59,8 +59,22 @@ describe("release/util", () => {
     expect(rLines[1]?.text).toContain("[跳过节点 · 排队中]");
     expect(rLines[1]?.text).not.toContain("release.targets_skipped");
 
-    const fLines = flowEventsToLogLines([{ seq: 2, step: "s1", action: "cancel", actor: "alice", reason: "stop" }]);
-    expect(fLines[0]?.level).toBe("warn");
+    const fLines = flowEventsToLogLines([
+      { seq: 1, step: "", action: "submit", actor: "initial-admin", reason: "已固定模板版本" },
+      { seq: 2, step: "s1", action: "cancel", actor: "alice", reason: "stop" },
+      { seq: 3, step: "s2", action: "skipped", actor: "worker", reason: "前置失败跳过" },
+      { seq: 4, step: "s3", action: "failed", actor: "worker", reason: "发布未成功" },
+    ]);
+    expect(fLines[0]?.level).toBe("info");
+    expect(fLines[0]?.text).toContain("[编排 · 提交运行]");
+    expect(fLines[0]?.text).toContain("(初始管理员)");
+    expect(fLines[0]?.text).not.toContain("workflow/");
+    expect(fLines[1]?.level).toBe("warn");
+    expect(fLines[1]?.text).toContain("[s1 · 终止运行]");
+    expect(fLines[2]?.level).toBe("warn");
+    expect(fLines[2]?.text).toContain("[s2 · 已跳过] (系统调度)");
+    expect(fLines[3]?.level).toBe("error");
+    expect(fLines[3]?.text).toContain("[s3 · 失败] (系统调度)");
   });
 
   it("W07: maps IANA timezones to Chinese display labels and formats localStart without ISO T", () => {

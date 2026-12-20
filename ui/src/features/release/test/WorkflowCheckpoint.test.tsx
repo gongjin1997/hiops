@@ -208,3 +208,46 @@ it.each(["编号", "状态", "事件", "回读", "网络"])("决定后%s不明�
   expect(screen.queryByText(L.approved + " second")).toBeNull();
   expect(document.body.innerHTML).not.toContain("private-diagnostic");
 });
+
+it("检查点理由选填（F-13）：留空可直接通过并回读确认，提示不再要求至少 3 字节", async () => {
+  mount(c => c.method === "POST" ? response() : Response.json(posts().length ? decided("approve", "") : data()));
+  await pick(L.approve);
+  const dialog = within(screen.getByRole("dialog"));
+  expect(dialog.getByText(L.reasonHint)).toBeTruthy();
+  expect(dialog.queryByText(/至少 3 字节/)).toBeNull();
+  fireEvent.click(dialog.getByRole("button", { name: L.approve }));
+  await screen.findByText(L.approved + " second");
+  expect(posts().map(c => c.body)).toEqual([{ action: "approve", key: "second", reason: "" }]);
+});
+
+it("无失败/跳过步骤时不显示重试与续跑，终止中隐藏终止按钮，32 位关联发布编号截断显示并保留完整链接", async () => {
+  const fullReleaseId = "3ddc83e7f1df97ec49fbb8a42f234177";
+  const cleanRunning = (): FlowRunDetail => ({
+    run: {
+      id: "run-1", owner: "initial-admin", state: "running", revision: 2, createdAt: stamp,
+      spec: { name: "正常执行中", steps: [{ key: "deploy-a", kind: "deploy", after: [] }, { key: "gate", kind: "checkpoint", after: ["deploy-a"] }] },
+    },
+    steps: [
+      { key: "deploy-a", kind: "deploy", state: "running", releaseId: fullReleaseId, reason: "已受理节点发布" },
+      { key: "gate", kind: "checkpoint", state: "waiting", reason: "等待复核" },
+    ],
+    events: [{ seq: 1, step: "", action: "submit", actor: "initial-admin", reason: "已固定模板版本", at: stamp }],
+  });
+  mount(() => Response.json(cleanRunning()));
+  expect(await screen.findByText("初始管理员")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "重试失败步骤" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "从失败处续跑" })).toBeNull();
+  expect(screen.getByRole("button", { name: "终止运行" })).toBeTruthy();
+  const relLink = screen.getByRole("link", { name: "3ddc83e7…4177" });
+  expect(relLink.getAttribute("href")).toBe(`/console/env/a/release/releases/${fullReleaseId}`);
+  expect(document.body.textContent).not.toContain("workflow/submit");
+  expect(document.body.textContent).toContain("[编排 · 提交运行]");
+
+  cleanup();
+  const cancelling = cleanRunning();
+  cancelling.run.state = "cancelling";
+  mount(() => Response.json(cancelling));
+  expect(await screen.findByText("deploy-a")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "终止运行" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "重试失败步骤" })).toBeNull();
+});
