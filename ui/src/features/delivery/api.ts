@@ -196,6 +196,14 @@ export interface DeliveryPlan {
   items: PlanItem[];
 }
 
+export interface ReportArtifact {
+  serviceName: string;
+  name: string;
+  version: string;
+  sha256: string;
+  size: number;
+}
+
 export interface AcceptanceReport {
   id: string;
   projectId: string;
@@ -204,7 +212,17 @@ export interface AcceptanceReport {
   scenario: string;
   versionId: string;
   version?: string;
-  snapshot?: { version?: string; rollbackVersions?: { versionId: string; version: string }[] };
+  snapshot?: {
+    projectName?: string;
+    scenarioLabel?: string;
+    version?: string;
+    manifestDigest?: string;
+    planDigest?: string;
+    items?: PlanItem[];
+    waivers?: StepWaiver[];
+    artifacts?: ReportArtifact[];
+    rollbackVersions?: { versionId: string; version: string }[];
+  };
   manifestDigest: string;
   planDigest: string;
   reportDigest: string;
@@ -672,6 +690,7 @@ export interface LiveInventoryEntry {
   paramSnapshotDigest?: string;
   runningReplicas: number;
   runningSpec?: Record<string, string>;
+  lastExecutionId?: string;
   lastCheckStatus?: string;
   lastCheckAt?: string | null;
   sourceStatus: string;

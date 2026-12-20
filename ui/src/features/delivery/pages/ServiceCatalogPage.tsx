@@ -9,6 +9,7 @@ import { usePermissions } from "@/lib/auth";
 import { envHref, useRequiredEnvId } from "@/lib/env";
 import { formatTime } from "@/lib/format";
 import { useAction } from "@/lib/query/action";
+import { enc } from "@/lib/request/client";
 import {
   acknowledgeInventoryExternalEvents,
   bootstrapInferredInventory,
@@ -25,8 +26,7 @@ import {
 import { LiveSpecModal } from "../sections/LiveSpecModal";
 import { labelOf } from "@/lib/status";
 import { tierOrder } from "../util";
-import s from "../delivery.module.css";
-import { CopyText, DataTable, DescriptionList, EmptyState, ErrorState, Mono, PageLoading, Panel, RowActions, SideList, SplitPanel, Status, StatusTag, Time, useConfirm, type Column, type SideGroup } from "@/foundation";
+import { CopyText, DataTable, DescriptionList, EmptyState, ErrorState, Mono, NameLink, PageLoading, Panel, RowActions, SideList, SplitPanel, Status, StatusTag, Time, TIME_WIDTH, useConfirm, type Column, type SideGroup } from "@/foundation";
 
 const C = msg.delivery.catalog;
 const V = msg.delivery.versions;
@@ -95,41 +95,89 @@ export function ServiceCatalogPage() {
 
   const checkCols: Column<CheckSpec>[] = [
     { key: "n", title: C.checkCols.name, dataIndex: "name" },
-    { key: "k", title: C.checkCols.kind, width: 100, render: (_, r) => <Tag>{labelOf(C.checkKind, r.kind, "delivery.checkKind")}</Tag> },
-    { key: "ex", title: C.checkCols.execution, width: 96, render: (_, r) => labelOf(C.execution, r.execution, "delivery.checkExec") },
+    { key: "k", title: C.checkCols.kind, width: 84, render: (_, r) => <Tag>{labelOf(C.checkKind, r.kind, "delivery.checkKind")}</Tag> },
+    { key: "ex", title: C.checkCols.execution, width: 80, render: (_, r) => labelOf(C.execution, r.execution, "delivery.checkExec") },
     { key: "t", title: C.checkCols.target, render: (_, r) => <Mono>{r.target}</Mono> },
-    { key: "exp", title: C.checkCols.expect, width: 120, render: (_, r) => (r.expectedCode ? <Mono>{String(r.expectedCode)}</Mono> : r.expectedContent || msg.common.empty) },
+    { key: "exp", title: C.checkCols.expect, width: 96, render: (_, r) => (r.expectedCode ? <Mono>{String(r.expectedCode)}</Mono> : r.expectedContent || msg.common.empty) },
     {
       key: "tm",
       title: C.timing,
-      width: 220,
+      width: 188,
       render: (_, r) => C.timingValue(r.startupWaitSeconds ?? 0, r.intervalSeconds ?? 5, r.timeoutSeconds ?? 10),
     },
   ];
 
+  // 1280 宽下服务目录右栏约 740px：默认列放得下（DESIGN.md 5.6），形态、上一版本、制品摘要、参数快照和检查时间可在列设置里打开
   const instCols: Column<LiveInventoryEntry>[] = [
-    { key: "tgt", title: C.instanceCols.target, render: (_, r) => <Mono>{r.targetKey}</Mono> },
-    { key: "kind", title: C.instanceCols.kind, width: 80, render: (_, r) => <Tag>{labelOf(C.kind, r.targetKind, "delivery.targetKind")}</Tag> },
-    { key: "ver", title: C.instanceCols.version, width: 108, render: (_, r) => <Mono>{r.version}</Mono> },
-    { key: "tpl", title: C.instanceCols.template, width: 132, render: (_, r) => (r.templateRef ? <Mono>{r.templateRef}</Mono> : msg.common.empty) },
-    { key: "art", title: C.instanceCols.artifact, width: 150, render: (_, r) => <CopyText value={r.artifactDigest} /> },
+    { key: "tgt", title: C.instanceCols.target, render: (_, r) => <span title={r.targetKey}><Mono>{r.targetKey}</Mono></span> },
+    { key: "kind", title: C.instanceCols.kind, width: 72, defaultHidden: true, render: (_, r) => <Tag>{labelOf(C.kind, r.targetKind, "delivery.targetKind")}</Tag> },
+    {
+      key: "ver",
+      title: C.instanceCols.version,
+      width: 84,
+      render: (_, r) => (
+        <span title={r.previousVersion ? `${r.version}（${C.instanceCols.previousVersion} ${r.previousVersion}）` : r.version}>
+          <Mono>{r.version}</Mono>
+        </span>
+      ),
+    },
+    {
+      key: "prev",
+      title: C.instanceCols.previousVersion,
+      width: 96,
+      defaultHidden: true,
+      render: (_, r) => (r.previousVersion ? <Mono>{r.previousVersion}</Mono> : msg.common.empty),
+    },
+    {
+      key: "tpl",
+      title: C.instanceCols.template,
+      width: 108,
+      render: (_, r) => {
+        const ver = r.templateVersion?.trim();
+        const ref = r.templateRef?.trim();
+        const shown = ver || ref;
+        if (!shown) return msg.common.empty;
+        const tip = ver && ref && ver !== ref ? `${ver}（${ref}）` : shown;
+        return <span title={tip}><Mono>{shown}</Mono></span>;
+      },
+    },
+    { key: "art", title: C.instanceCols.artifact, width: 148, defaultHidden: true, render: (_, r) => (r.artifactDigest ? <CopyText value={r.artifactDigest} /> : msg.common.empty) },
+    { key: "params", title: C.instanceCols.params, width: 148, defaultHidden: true, render: (_, r) => (r.paramSnapshotDigest ? <CopyText value={r.paramSnapshotDigest} /> : msg.common.empty) },
+    {
+      key: "exec",
+      title: C.instanceCols.lastExecution,
+      width: 84,
+      render: (_, r) =>
+        r.lastExecutionId ? (
+          <span title={r.lastExecutionId}>
+            <NameLink to={envHref(env, `ops/runs/${enc(r.lastExecutionId)}`)}>{C.viewExecution}</NameLink>
+          </span>
+        ) : (
+          msg.common.empty
+        ),
+    },
     {
       key: "chk",
       title: C.instanceCols.lastCheck,
-      width: 140,
+      width: 96,
       render: (_, r) =>
         r.lastCheckStatus ? (
-          <Status domain="check" value={r.lastCheckStatus} />
+          <Tooltip title={r.lastCheckAt ? formatTime(r.lastCheckAt) : undefined}>
+            <span>
+              <Status domain="check" value={r.lastCheckStatus} />
+            </span>
+          </Tooltip>
         ) : (
           <Time value={r.lastCheckAt} />
         ),
     },
+    { key: "chkAt", title: C.instanceCols.lastCheckAt, width: TIME_WIDTH, defaultHidden: true, render: (_, r) => <Time value={r.lastCheckAt} /> },
     {
       key: "src",
       title: C.instanceCols.source,
-      width: 170,
+      width: 104,
       render: (_, r) => (
-        <Flex wrap align="center" gap={8}>
+        <Flex wrap align="center" gap={6}>
           <Status domain="sourceVerification" value={r.sourceStatus} />
           {(r.externalChanges ?? 0) > 0 && (
             <Tooltip
@@ -154,9 +202,10 @@ export function ServiceCatalogPage() {
     {
       key: "ops",
       title: C.instanceCols.actions,
-      width: 132,
+      width: 100,
       render: (_, r) => (
         <RowActions
+          max={1}
           actions={[
             showContainer && (r.targetKind === "container" || r.targetKind === "k8s")
               ? { key: "live", label: C.live.action, onClick: () => setLiveEntry(r) }
@@ -270,23 +319,30 @@ export function ServiceCatalogPage() {
                 empty={{ title: C.checksEmpty }}
               />
             )}
-            {detailTab === "instances" && (canWrite || (canExec && showContainer)) && (
-              <Flex gap={8} wrap align="center" justify="flex-end" className={s.tabTools}>
-                {canWrite && (
-                  <Button loading={bootstrap.isPending} disabled={!product} onClick={() => void bootstrap.mutateAsync()}>
-                    {C.bootstrap}
-                  </Button>
-                )}
-                {canExec && showContainer && (
-                  <Button loading={k8sDrift.isPending} onClick={() => void k8sDrift.mutateAsync(activeSpec.name)}>
-                    {C.k8sDriftCheck}
-                  </Button>
-                )}
-              </Flex>
-            )}
             {detailTab === "instances" && (
               <DataTable<LiveInventoryEntry>
+                id="delivery.catalog.instances"
                 variant="inset"
+                toolbar={{
+                  updatedAt: inventory.dataUpdatedAt,
+                  onRefresh: () => void inventory.refetch(),
+                  refreshing: inventory.isFetching,
+                  actions:
+                    canWrite || (canExec && showContainer) ? (
+                      <>
+                        {canWrite && (
+                          <Button loading={bootstrap.isPending} disabled={!product} onClick={() => void bootstrap.mutateAsync()}>
+                            {C.bootstrap}
+                          </Button>
+                        )}
+                        {canExec && showContainer && (
+                          <Button loading={k8sDrift.isPending} onClick={() => void k8sDrift.mutateAsync(activeSpec.name)}>
+                            {C.k8sDriftCheck}
+                          </Button>
+                        )}
+                      </>
+                    ) : undefined,
+                }}
                 columns={instCols}
                 data={svcInstances}
                 rowKey={(r) => `${r.serviceName}:${r.targetKey}`}

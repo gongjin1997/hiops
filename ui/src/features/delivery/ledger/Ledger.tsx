@@ -1,12 +1,15 @@
 import { useState } from "react";
+import { Link } from "react-router";
 import { Button, Segmented, Skeleton, Tag, Flex, Typography } from "antd";
 import { msg } from "@/i18n";
 import { useMe, useNavigation } from "@/lib/auth";
-import { useRequiredEnvId } from "@/lib/env";
+import { envHref, useRequiredEnvId } from "@/lib/env";
 import { useListState } from "@/lib/list";
+import { enc } from "@/lib/request/client";
 import { labelOf } from "@/lib/status";
 import { isApiError } from "@/lib/request/errors";
 import { useLedger, useLedgerReport, type LedgerEntry } from "../api";
+import { AcceptanceReportExportButton, AcceptanceReportSnapshot } from "../sections/AcceptanceReportSnapshot";
 import { acceptanceVersion } from "../util";
 import { access, type Access } from "./model";
 import M from "./messages.json";
@@ -112,22 +115,41 @@ function LedgerReport({ session, all, row, close }: {
 }) {
   const query = useLedgerReport(session, all, row);
   const report = !query.error && !query.isFetching && query.isFetchedAfterMount ? query.data : undefined;
-  return <FormDrawer open readOnly title={D.accept.report} onClose={close} onSubmit={close}>
+  return <FormDrawer open readOnly size={720} title={D.accept.report} onClose={close} onSubmit={close}>
     {query.error && !query.isFetching ? <Notice type="warning"
       action={<Button onClick={() => void query.refetch()}>{msg.common.retry}</Button>}>
       {denied(query.error) ? M.reportDenied : M.reportFailed}
-    </Notice> : !report ? <Skeleton active /> : <DescriptionList columns={2} items={[
-      { label: G.cols.env, value: <Mono>{report.envId}</Mono> },
-      { label: G.cols.project, value: row.projectName },
-      { label: M.projectId, value: <CopyText value={report.projectId} /> },
-      { label: M.reportId, value: <CopyText value={report.id} /> },
-      { label: G.cols.product, value: report.product },
-      { label: G.cols.scenario, value: labelOf(D.scenario, report.scenario, "delivery.scenario") },
-      { label: D.accept.reportVersion, value: <Mono>{acceptanceVersion(report)}</Mono>, span: 2 },
-      { label: D.accept.acceptedBy, value: <Person name={report.acceptedBy} /> },
-      { label: D.accept.acceptedAt, value: <Time value={report.acceptedAt} /> },
-      { label: D.accept.reportDigest, value: <CopyText value={report.reportDigest} /> },
-      { label: D.accept.signedBy, value: report.signedBy ? <Person name={report.signedBy} /> : G.notSigned },
-    ]} />}
+    </Notice> : !report ? <Skeleton active /> : <Flex vertical gap={16}>
+      <Flex gap={12} wrap align="center" justify="space-between">
+        <Flex gap={12} wrap align="center">
+          <Link to={envHref(report.envId, `delivery/projects/${enc(report.projectId)}/accept`)} className="hi-link">
+            {D.accept.openProject}
+          </Link>
+          <Link to={envHref(report.envId, "delivery/service-catalog")} className="hi-link">
+            {D.accept.openCatalog}
+          </Link>
+        </Flex>
+        <AcceptanceReportExportButton env={report.envId} projectId={report.projectId} />
+      </Flex>
+      <DescriptionList columns={2} items={[
+        { label: G.cols.env, value: <Mono>{report.envId}</Mono> },
+        { label: G.cols.project, value: row.projectName || report.snapshot?.projectName || report.projectId },
+        { label: M.projectId, value: <CopyText value={report.projectId} /> },
+        { label: M.reportId, value: <CopyText value={report.id} /> },
+        { label: G.cols.product, value: report.product },
+        { label: G.cols.scenario, value: labelOf(D.scenario, report.scenario, "delivery.scenario") },
+        { label: D.accept.reportVersion, value: <Mono>{acceptanceVersion(report)}</Mono>, span: "all" },
+        report.manifestDigest ? { label: D.accept.manifestDigest, value: <CopyText value={report.manifestDigest} /> } : false,
+        report.planDigest ? { label: D.accept.planDigest, value: <CopyText value={report.planDigest} /> } : false,
+        { label: D.accept.reportDigest, value: <CopyText value={report.reportDigest} /> },
+        report.executor ? { label: D.accept.executor, value: <Person name={report.executor} /> } : false,
+        { label: D.accept.acceptedBy, value: <Person name={report.acceptedBy} /> },
+        { label: D.accept.acceptedAt, value: <Time value={report.acceptedAt} /> },
+        { label: D.accept.signedBy, value: report.signedBy ? <Person name={report.signedBy} /> : G.notSigned },
+        report.signedAt ? { label: D.accept.signedAt, value: <Time value={report.signedAt} /> } : false,
+        report.signoffNote ? { label: D.accept.signoffNote, value: report.signoffNote, span: "all" } : false,
+      ]} />
+      <AcceptanceReportSnapshot env={report.envId} report={report} showWaivers />
+    </Flex>}
   </FormDrawer>;
 }

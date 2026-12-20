@@ -20,7 +20,21 @@ const ledger = {
   serviceName: "gateway", targetKey: "container:gateway", targetKind: "container", runningReplicas: 2,
   runningSpec: { cpu: "500m", cpuLimit: "1", memory: "512Mi", memoryLimit: "1Gi", image: "reg.local/gw:1.0.0" },
 };
-const hostRow = { ...ledger, serviceName: "order", targetKey: "host-1", targetKind: "host", runningSpec: undefined };
+const hostRow = {
+  ...ledger,
+  serviceName: "order",
+  targetKey: "host-1",
+  targetKind: "host",
+  previousVersion: "0.9.0",
+  templateRef: "tpl-order",
+  templateVersion: "tpl-v2.3",
+  artifactDigest: "art-sha-1234567890abcdef",
+  paramSnapshotDigest: "param-sha-abcdef1234567890",
+  lastExecutionId: "run-host-123",
+  lastCheckStatus: "passed",
+  lastCheckAt: "2026-12-20T07:05:00Z",
+  runningSpec: undefined,
+};
 const live = {
   kind: "Deployment", namespace: "erp", name: "gateway", generation: 3, readyReplicas: 2, desiredReplicas: 3,
   images: ["reg.local/gw:1.0.0", "reg.local/agent:1.0"],
@@ -116,10 +130,16 @@ it("主机实例和没有登记集群的环境都没有这个操作", async () =
   fireEvent.click(screen.getAllByText("order")[0]);
   const hostCell = (await screen.findByText("host-1")).closest("tr")!;
   expect(within(hostCell).queryByRole("button", { name: "读集群规格" })).toBeNull();
+  // 主机现网实例展示模板版本、最近执行记录链接和最近检查结果，且不凭空伪造未提供字段
+  expect(within(hostCell).getByText("tpl-v2.3")).toBeTruthy();
+  const execLink = within(hostCell).getByRole("link", { name: "执行记录" });
+  expect(execLink.getAttribute("href")).toBe("/console/env/lab/ops/runs/run-host-123");
+  expect(within(hostCell).getByText("通过")).toBeTruthy();
   cleanup();
 
   mount({ cluster: false });
   fireEvent.click(await screen.findByRole("tab", { name: /现网实例/ }));
   const row = (await screen.findByText("container:gateway")).closest("tr")!;
   expect(within(row).queryByRole("button", { name: "读集群规格" })).toBeNull();
+  expect(within(row).queryByRole("link", { name: "执行记录" })).toBeNull();
 });
