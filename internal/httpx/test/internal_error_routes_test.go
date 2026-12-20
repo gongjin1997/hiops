@@ -91,7 +91,7 @@ func (c *e03Conn) QueryContext(_ context.Context, q string, _ []driver.NamedValu
 	case "empty":
 		return &e03Rows{n: 1}, nil
 	case "draft", "frozen":
-		return e03Row("p", "lab", "name", "product", "deploy", "", "", "draft", "scene_confirm", []byte("[]"), []byte("[]"), "", c.mode == "frozen", "", "", nil, "", "", "", "", "", "", now, now, nil)
+		return e03Row("p", "lab", "name", "product", "deploy", "", "", "draft", "scene_confirm", []byte("[]"), []byte("[]"), "", c.mode == "frozen", "", "", "", "", "", "", now, now, nil)
 	case "terminal":
 		if strings.Contains(q, "FROM exec_runs ") {
 			b := []byte("{}")
