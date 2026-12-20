@@ -1,6 +1,7 @@
 package agent_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -265,5 +266,24 @@ func TestExistingEnrolledNodeUsesHostLocalPaths(t *testing.T) {
 	defer lock.Close()
 	if _, err := os.Stat(filepath.Join(customRoot, ".hiops-agent.lock")); err != nil {
 		t.Fatalf("expected .hiops-agent.lock in custom root: %v", err)
+	}
+}
+
+// N-08: a user-level install turns on linger so the agent survives logout,
+// and a refusal leaves the install in place with the command to finish it.
+func TestEnableUserLinger(t *testing.T) {
+	var calls [][]string
+	var out bytes.Buffer
+	enroll.EnableUserLinger(func(args ...string) error {
+		calls = append(calls, args)
+		return nil
+	}, &out)
+	if len(calls) != 1 || len(calls[0]) != 1 || calls[0][0] != "enable-linger" || !strings.Contains(out.String(), "已为当前用户开启") {
+		t.Fatalf("linger not requested: %v %q", calls, out.String())
+	}
+	out.Reset()
+	enroll.EnableUserLinger(func(...string) error { return errors.New("denied") }, &out)
+	if !strings.Contains(out.String(), "sudo loginctl enable-linger") {
+		t.Fatalf("refusal must name the fix: %q", out.String())
 	}
 }
