@@ -387,13 +387,21 @@ INSERT INTO ops_basic_targets(id,job,task,node_id,node_name,address,environment,
 		"status": "retired", "reason": "Salt 主机下线退役",
 	}, admin, 200, nil)
 
-	// Cannot un-retire a retired host or submit a resource request against it.
-	identityRequest(t, h, "PUT", "/api/v1/environments/main/hosts/"+hostView.ID+"/lifecycle", map[string]any{
-		"status": "active",
-	}, admin, 409, nil)
+	// A retired host takes no resource request.
 	identityRequest(t, h, "POST", "/api/v1/environments/main/hosts/"+hostView.ID+"/requests", map[string]any{
 		"purpose": "已退役主机不可申请",
 	}, admin, 409, nil)
+	// A-01: retirement is reversible; retire it again for the target checks below.
+	var restored host.HostAssetView
+	identityRequest(t, h, "PUT", "/api/v1/environments/main/hosts/"+hostView.ID+"/lifecycle", map[string]any{
+		"status": "active",
+	}, admin, 200, &restored)
+	if restored.LifecycleStatus != catalog.HostLifecycleActive || restored.RetiredAt != "" {
+		t.Fatalf("expected restored core-app-01, got %+v", restored)
+	}
+	identityRequest(t, h, "PUT", "/api/v1/environments/main/hosts/"+hostView.ID+"/lifecycle", map[string]any{
+		"status": "retired", "reason": "恢复后再次退役",
+	}, admin, 200, nil)
 
 	// =========================================================================
 	// 4. Retired Hosts Rejected as Release, Ops Job, Exec & Deploy Targets
