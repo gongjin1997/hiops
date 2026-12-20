@@ -57,7 +57,7 @@ describe("集群和服务候选", () => {
 });
 
 const preview = vi.fn<(path: string, init: RequestInit) => Promise<Response>>();
-function mount() {
+function mount(selected = revision) {
   const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false } } });
   client.setQueryData(authKeys.me, { user: { id: "reader" } });
   client.setQueryData(envKeys.list, [{ id: "lab", appId: "app" }]);
@@ -66,7 +66,7 @@ function mount() {
   render(
     <ConfigProvider theme={{ token: { motion: false } }} button={{ autoInsertSpace: false }}>
       <App><QueryClientProvider client={client}><MemoryRouter>
-        <ManifestPreviewPane env="lab" revisions={[revision]} revision={revision} onSelect={() => {}} failedTest={false} namespace="test" />
+        <ManifestPreviewPane env="lab" revisions={[selected]} revision={selected} onSelect={() => {}} failedTest={false} namespace="test" />
       </MemoryRouter></QueryClientProvider></App>
     </ConfigProvider>,
   );
@@ -145,4 +145,11 @@ describe("已存清单预览", () => {
     expect(screen.queryByText("渲染摘要")).toBeNull();
     expect(screen.queryByText("app")).toBeNull();
   });
+});
+
+it.each(["pending", "ignored"] as const)("不向预览接口提交未生效的修订 %s", async status => {
+  mount({ ...revision, status });
+  expect(await screen.findByText(/只能预览当前/)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "预览" })).toBeNull();
+  expect(preview).not.toHaveBeenCalled();
 });

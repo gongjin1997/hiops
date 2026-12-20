@@ -26,7 +26,7 @@ import { readServices, useCreateScope, useManifestServices } from "../manifestCa
 import P from "../manifestMessages.json";
 import { ManifestPreviewPane } from "./ManifestPreview";
 import s from "../config.module.css";
-import { BlockState, EmptyState, ErrorState, FormDrawer, FormModal, Notice, Panel, SideList, SplitPanel, Status, StatusDot, useCloseGuard, useConfirm, useUnsavedGuard } from "@/foundation";
+import { BlockState, ConfirmProvider, EmptyState, ErrorState, FormDrawer, FormModal, Notice, PageLoading, Panel, SideList, SplitPanel, Status, StatusDot, useCloseGuard, useConfirm, useUnsavedGuard } from "@/foundation";
 
 const F = msg.config.files;
 const M = F.manifests;
@@ -50,7 +50,7 @@ export function ContainerManifestsPane({ head, ...access }: ManifestAccess & { h
   const accessScope = useCreateScope(env);
   const canCreate = !!accessScope.key && canWrite && canReadCatalog && !!list.data && !list.error;
 
-  const all = useMemo(() => list.data?.items ?? [], [list.data]);
+  const all = useMemo(() => list.isError ? [] : list.data?.items ?? [], [list.data, list.isError]);
   const filtered = useMemo(() => {
     const kw = q.trim().toLowerCase();
     return all.filter((item) => !kw || item.serviceName.toLowerCase().includes(kw));
@@ -65,7 +65,7 @@ export function ContainerManifestsPane({ head, ...access }: ManifestAccess & { h
 
   let right;
   if (list.error) right = <ErrorState error={list.error} onRetry={() => void list.refetch()} />;
-  else if (list.isLoading) right = null;
+  else if (list.isLoading) right = <PageLoading />;
   else if (!all.length) {
     right = (
       <EmptyState
@@ -77,7 +77,7 @@ export function ContainerManifestsPane({ head, ...access }: ManifestAccess & { h
   } else if (!active) {
     right = <BlockState icon={<FileText size={40} strokeWidth={1.2} aria-hidden />} title={service ? msg.shell.states.objectGone(M.listLabel) : M.pick} />;
   } else {
-    right = <ManifestServiceDetail key={active.serviceName} {...access} summary={active} />;
+    right = <ConfirmProvider key={active.serviceName}><ManifestServiceDetail {...access} summary={active} /></ConfirmProvider>;
   }
 
   return (
@@ -237,52 +237,54 @@ function ManifestServiceDetail({ env, summary, canWrite, canReadCatalog, canRead
         ],
       }}
     >
-      {tab === "preview" && (canReadCatalog && canReadParams ? (
-        <ManifestPreviewPane key={currentRev.id} env={env} revision={currentRev} revisions={revisions}
-          onSelect={setViewing} namespace={namespace} failedTest={failedTest} />
-      ) : <BlockState title={M.noPreview} />)}
-      {tab === "content" && <div className={s.paneBody}>
-        {editing && masked && <Notice type="warning">{M.reenter}</Notice>}
-        {summary.pendingCount > 0 && <Notice type="warning">{M.pendingNotice(summary.pendingCount)}</Notice>}
-        {viewing && (
-          <Notice type="info" action={<Button type="link" onClick={() => setViewing(null)}>{F.backCurrent}</Button>}>
-            {M.revLabel(viewing.revision)}
-          </Notice>
-        )}
-        <div className={s.editorFill}>
-          {editing ? (
-            <CodeEditor value={draft} onChange={setDraft} language="yaml" ariaLabel={summary.serviceName} fill onSave={() => canSave && setReviewing(true)} />
-          ) : (
-            <CodeViewer value={currentRev?.content ?? ""} language="yaml" ariaLabel={summary.serviceName} fill />
+      <div className={s.paneFrame}>
+        {tab === "preview" && (canReadCatalog && canReadParams ? (
+          <ManifestPreviewPane key={currentRev.id} env={env} revision={currentRev} revisions={revisions}
+            onSelect={setViewing} namespace={namespace} failedTest={failedTest} />
+        ) : <BlockState title={M.noPreview} />)}
+        {tab === "content" && <div className={s.paneBody}>
+          {editing && masked && <Notice type="warning">{M.reenter}</Notice>}
+          {summary.pendingCount > 0 && <Notice type="warning">{M.pendingNotice(summary.pendingCount)}</Notice>}
+          {viewing && (
+            <Notice type="info" action={<Button type="link" onClick={() => setViewing(null)}>{F.backCurrent}</Button>}>
+              {M.revLabel(viewing.revision)}
+            </Notice>
           )}
-        </div>
-      </div>}
-      {tab === "history" && <div className={s.paneBody} aria-label={F.revisions}>
-        {revisions.map((r) => {
-          const isActive = r.status === "active";
-          const on = currentRev?.id === r.id;
-          return (
-            <div key={r.id} className={[s.revRow, on ? s.revOn : ""].join(" ")}>
-              <span className={s.revName}>{M.revLabel(r.revision)}</span>
-              <Status domain="manifestRevision" value={r.status} />
-              <Tag variant="outlined">{labelOf(M.source, r.sourceKind, "config.manifestSource")}</Tag>
-              {r.sourceVersion && <Typography.Text ellipsis={{ tooltip: r.sourceVersion }}>{r.sourceVersion}</Typography.Text>}
-              {!isActive && (
-                <span className={s.revActions}>
-                  <Button type="link" onClick={() => { setViewing(r); setTab("content"); }}>{F.viewRevision}</Button>
-                  {summary.activeRevision && <Button type="link" onClick={() => setCompare(r)}>{F.compare}</Button>}
-                  {canWrite && !editing && r.status !== "ignored" && (
-                    <Button type="link" onClick={() => confirmAdopt(r)}>{M.adopt}</Button>
-                  )}
-                  {canWrite && !editing && r.status === "pending" && (
-                    <Button type="link" onClick={() => confirmIgnore(r)}>{M.ignore}</Button>
-                  )}
-                </span>
-              )}
-            </div>
-          );
-        })}
-      </div>}
+          <div className={s.editorFill}>
+            {editing ? (
+              <CodeEditor value={draft} onChange={setDraft} language="yaml" ariaLabel={summary.serviceName} fill onSave={() => canSave && setReviewing(true)} />
+            ) : (
+              <CodeViewer value={currentRev?.content ?? ""} language="yaml" ariaLabel={summary.serviceName} fill />
+            )}
+          </div>
+        </div>}
+        {tab === "history" && <div className={s.paneBody} aria-label={F.revisions}>
+          {revisions.map((r) => {
+            const isActive = r.status === "active";
+            const on = currentRev?.id === r.id;
+            return (
+              <div key={r.id} className={[s.revRow, on ? s.revOn : ""].join(" ")}>
+                <span className={s.revName}>{M.revLabel(r.revision)}</span>
+                <Status domain="manifestRevision" value={r.status} />
+                <Tag variant="outlined">{labelOf(M.source, r.sourceKind, "config.manifestSource")}</Tag>
+                {r.sourceVersion && <Typography.Text ellipsis={{ tooltip: r.sourceVersion }}>{r.sourceVersion}</Typography.Text>}
+                {!isActive && (
+                  <span className={s.revActions}>
+                    <Button type="link" onClick={() => { setViewing(r); setTab("content"); }}>{F.viewRevision}</Button>
+                    {summary.activeRevision && <Button type="link" onClick={() => setCompare(r)}>{F.compare}</Button>}
+                    {canWrite && !editing && r.status !== "ignored" && (
+                      <Button type="link" onClick={() => confirmAdopt(r)}>{M.adopt}</Button>
+                    )}
+                    {canWrite && !editing && r.status === "pending" && (
+                      <Button type="link" onClick={() => confirmIgnore(r)}>{M.ignore}</Button>
+                    )}
+                  </span>
+                )}
+              </div>
+            );
+          })}
+        </div>}
+      </div>
       <FormModal
         open={reviewing}
         title={F.diffTitle}

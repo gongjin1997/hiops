@@ -9,6 +9,8 @@
 .summary { flex-wrap: wrap; justify-content: space-between; }
 .digest { flex: none; border-top: 1px solid var(--hi-color-border); padding: var(--hi-space-12) var(--hi-space-24); }
 .digest > button { margin-left: auto; }
+.imageList { min-width: 0; overflow-x: auto; white-space: nowrap; }
+.imageList > * { flex: none; }
 .hint { color: var(--hi-color-text-secondary); }
 .missing { color: var(--hi-color-error); }
 .viewer { height: 50vh; display: flex; flex-direction: column; }
