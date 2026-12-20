@@ -13,6 +13,7 @@ import { AcceptanceReportExportButton, AcceptanceReportSnapshot } from "../secti
 import { acceptanceVersion } from "../util";
 import { access, buildEnvironmentDisplayMap, type Access, type EnvironmentDisplay } from "./model";
 import M from "./messages.json";
+import s from "../delivery.module.css";
 import { type Column, CopyText, DataTable, DescriptionList, FormDrawer, Mono, NameLink, Notice, PageLoading, Panel, PaneSection, Person, StatusDot, Time, TIME_WIDTH, Toolbar, type ToolbarProps } from "@/foundation";
 
 const D = msg.delivery;
@@ -79,25 +80,28 @@ function LedgerTable({ session }: { session: Access }) {
     {
       key: "proj",
       title: G.cols.project,
+      ellipsis: true,
       render: (_, r) => <NameLink onClick={() => setSelected(r.id)}>{r.projectName || r.projectId}</NameLink>,
     },
-    { key: "product", title: G.cols.product, dataIndex: "product", width: all ? 104 : 120, ellipsis: true },
-    { key: "ver", title: G.cols.version, width: all ? 88 : 112, render: (_, r) => <Mono>{r.version}</Mono> },
-    { key: "sc", title: G.cols.scenario, width: 88, render: (_, r) => <Tag>{labelOf(D.scenario, r.scenario, "delivery.scenario")}</Tag> },
-    ...(all ? [{ key: "env", title: G.cols.env, width: 120, ellipsis: true, render: (_: unknown, r: LedgerEntry) => renderEnv(r.envId) }] : []),
+    { key: "product", title: G.cols.product, dataIndex: "product", width: all ? 96 : 120, ellipsis: true },
+    { key: "ver", title: G.cols.version, width: all ? 80 : 112, render: (_, r) => <Mono>{r.version}</Mono> },
+    { key: "sc", title: G.cols.scenario, width: 92, render: (_, r) => <Tag>{labelOf(D.scenario, r.scenario, "delivery.scenario")}</Tag> },
+    ...(all ? [{ key: "env", title: G.cols.env, width: 132, ellipsis: true, render: (_: unknown, r: LedgerEntry) => renderEnv(r.envId) }] : []),
     { key: "by", title: G.cols.acceptedBy, width: all ? 96 : 112, ellipsis: true, render: (_, r) => <Person name={r.acceptedBy} /> },
     { key: "at", title: G.cols.acceptedAt, width: TIME_WIDTH, render: (_, r) => <Time value={r.acceptedAt} /> },
     { key: "dig", title: G.cols.report, width: 164, defaultHidden: true, render: (_, r) => <CopyText value={r.reportDigest} /> },
     {
       key: "sig",
       title: G.cols.signed,
-      width: 116,
+      width: 164,
       ellipsis: true,
       render: (_, r) =>
         r.signedBy ? (
-          <span title={G.signedBy(r.signedBy)}>
-            <StatusDot tone="success">{G.signedBy(r.signedBy)}</StatusDot>
-          </span>
+          <StatusDot tone="success">
+            <span className={s.sigText} title={G.signedBy(r.signedBy)}>
+              {G.signedBy(r.signedBy)}
+            </span>
+          </StatusDot>
         ) : (
           <Typography.Text type="secondary">{G.notSigned}</Typography.Text>
         ),
