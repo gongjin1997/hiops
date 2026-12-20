@@ -242,6 +242,10 @@ it("无失败/跳过步骤时不显示重试与续跑，终止中隐藏终止按
   expect(relLink.getAttribute("href")).toBe(`/console/env/a/release/releases/${fullReleaseId}`);
   expect(document.body.textContent).not.toContain("workflow/submit");
   expect(document.body.textContent).toContain("[编排 · 提交运行]");
+  // 含等待检查点操作列时总列宽不超 1280 右栏 722px，且操作列宽足够容纳“通过”“拒绝”两按钮不裁切
+  const cols = Array.from(document.querySelectorAll("colgroup col")).map((el) => Number.parseInt((el as HTMLElement).style.width || "0", 10));
+  expect(cols.at(-1)).toBeGreaterThanOrEqual(112);
+  expect(cols.reduce((sum, w) => sum + (w || 160), 0)).toBeLessThanOrEqual(722);
 
   cleanup();
   const cancelling = cleanRunning();
