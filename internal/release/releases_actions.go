@@ -89,7 +89,7 @@ SELECT $1,id,node_id,'task.cancelled','cancelled',progress,message FROM changed`
 // ReleaseActionConfirmRequest is the optional request payload for retrying or rolling back a release (G01).
 type ReleaseActionConfirmRequest struct {
 	ConfirmEnvironment string   `json:"confirmEnvironment,omitempty" label:"生产环境确认名称" desc:"生产环境执行重试或回滚时须填写当前环境名称"`
-	NodeIDs            []string `json:"nodeIds,omitempty" label:"只对这些节点执行" desc:"选填；留空时重试全部失败或已取消的节点、回滚全部可回滚的节点；填写时只对其中可执行的节点操作"`
+	NodeIDs            []string `json:"nodeIds,omitempty" label:"只对这些节点执行" desc:"省略此字段时重试所有失败或已取消的节点，或回滚所有可回滚节点。指定时仅操作所选的合格节点。空数组、null、空白编号和发布范围外的编号返回 422。"`
 }
 
 func (s *Service) retryRelease(w http.ResponseWriter, r *http.Request) {
