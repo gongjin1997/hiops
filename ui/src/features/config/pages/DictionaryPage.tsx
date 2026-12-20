@@ -3,8 +3,8 @@
 // 高危脚本规则在平台空间的 script_risk_patterns 分类里维护，改动前提示影响范围。地址：config/dictionary?space=&category=
 import { useMemo, useState } from "react";
 import { useSearchParams } from "react-router";
-import { Button, Form, Input, InputNumber, Segmented, Flex, Row, Col } from "antd";
-import { FolderTree, Plus } from "lucide-react";
+import { Button, Form, Input, InputNumber, Segmented, Flex, Row, Col, Tag } from "antd";
+import { Plus } from "lucide-react";
 import { msg } from "@/i18n";
 import { useListState } from "@/lib/list";
 import { useAction, errorText } from "@/lib/query/action";
@@ -12,10 +12,10 @@ import { configKeys, dictApi, useDictionary, type DictInput, type DictItem } fro
 import { useRequiredEnvId } from "@/lib/env";
 import { compact, useDeleteConfirm } from "../util";
 import { Workbook } from "../dictionary/Workbook";
-import { useAccess, check, type Access } from "../dictionary/access";
+import { useAccessState, check, type Access } from "../dictionary/access";
 import { hierarchy } from "../dictionary/model";
 import L from "../dictionary/messages.json";
-import { BlockState, ConfirmProvider, DataTable, ErrorState, ForbiddenState, FormDrawer, FormModal, Mono, Notice, RowActions, SideList, SplitPanel, Toolbar, type Column } from "@/foundation";
+import { ConfirmProvider, DataTable, ForbiddenState, FormDrawer, FormModal, Mono, NameLink, Notice, PageLoading, RowActions, SideList, SplitPanel, type Column } from "@/foundation";
 
 const D = msg.config.dictionary;
 const RISK_CATEGORY = "script_risk_patterns";
@@ -23,7 +23,8 @@ const RISK_CATEGORY = "script_risk_patterns";
 export function DictionaryPage() {
   const env = useRequiredEnvId();
   const [sp] = useSearchParams();
-  const scope = useAccess(env, sp.get("space") === "delivery" ? "delivery" : "platform");
+  const { loading, access: scope } = useAccessState(env, sp.get("space") === "delivery" ? "delivery" : "platform");
+  if (loading) return <PageLoading />;
   if (!scope) return <ForbiddenState />;
   return <ConfirmProvider key={scope.key}><Directory scope={scope} /></ConfirmProvider>;
 }
@@ -36,9 +37,11 @@ function Directory({ scope }: { scope: Access }) {
   const list = useListState({ filterKeys: ["entry"] });
   const [catModal, setCatModal] = useState(false);
   const [itemDrawer, setItemDrawer] = useState<{ parent: string; item?: DictItem } | null>(null);
+  const [exportError, setExportError] = useState("");
   const confirmDelete = useDeleteConfirm();
   const ready = dict.isSuccess && !dict.isFetching;
-  const canWrite = ready && scope.write;
+  const canWrite = dict.isSuccess && scope.write;
+
 
   const all = useMemo(() => dict.isError ? [] : dict.data?.items ?? [], [dict.data, dict.isError]);
   const tree = useMemo(() => hierarchy(all), [all]);
@@ -89,11 +92,16 @@ function Directory({ scope }: { scope: Access }) {
       title: D.cols.code,
       width: 148,
       render: (_, r) => countOf(r) && !branch.includes(r)
-        ? <Button type="link" size="small" onClick={() => setParam("category", r.id)}>{r.code} · {L.nested} {countOf(r)}</Button>
+        ? <NameLink onClick={() => setParam("category", r.id)}><Mono>{r.code}</Mono> · {L.nested} {countOf(r)}</NameLink>
         : <Mono>{r.code}</Mono>,
     },
     { key: "name", title: D.cols.name, width: 160, render: (_, r) => r.name || msg.common.empty },
-    { key: "value", title: D.cols.value, width: 160, render: (_, r) => (r.value ? <Mono>{r.value}</Mono> : msg.common.empty) },
+    {
+      key: "value",
+      title: D.cols.value,
+      width: 160,
+      render: (_, r) => (r.encrypted ? <Tag>{msg.config.items.encrypted}</Tag> : r.value ? <Mono>{r.value}</Mono> : msg.common.empty),
+    },
     { key: "encrypted", title: L.fields.encrypted, width: 92, defaultHidden: true, render: (_, r) => r.encrypted ? L.yes : L.no },
     { key: "description", title: D.cols.description, width: 160, defaultHidden: true, render: (_, r) => r.description || msg.common.empty },
     {
@@ -129,7 +137,7 @@ function Directory({ scope }: { scope: Access }) {
     refreshing: dict.isFetching,
     actions: (
       <Flex gap={8} wrap align="center">
-        <Workbook access={scope} disabled={!ready} locate={locate}
+        <Workbook access={scope} disabled={!ready} locate={locate} onExportError={setExportError}
           reload={async () => {
             const result = await dict.refetch({ throwOnError: true });
             return result.data?.items ?? [];
@@ -138,8 +146,9 @@ function Directory({ scope }: { scope: Access }) {
       </Flex>
     ),
   };
-  const tableNotice = parent || risk ? (
+  const tableNotice = parent || risk || exportError ? (
     <Flex vertical gap={8}>
+      {exportError && <Notice type="error">{exportError}</Notice>}
       {parent && <Flex gap={8} wrap align="center">
         <Button size="small" onClick={() => setParam("category", parent.id)}>{L.back}</Button>
         <span>{L.current} · {category?.name || category?.code}</span>
@@ -191,39 +200,30 @@ function Directory({ scope }: { scope: Access }) {
           create={canWrite ? { label: D.createCategory, onClick: () => setCatModal(true) } : undefined}
         />}
       >
-        {dict.isError ? (
-          <>
-            <Toolbar {...toolbarProps} />
-            <ErrorState error={dict.error} onRetry={() => void dict.refetch()} />
-          </>
-        ) : category ? (
-          <DataTable<DictItem>
-            id="config.dictionary.items"
-            variant="bare"
-            toolbar={toolbarProps}
-            notice={tableNotice}
-            columns={columns}
-            rowKey={(r) => r.id}
-            data={dict.data ? children.slice((list.page - 1) * list.pageSize, list.page * list.pageSize) : undefined}
-            query={dict}
-            total={children.length}
-            page={list.page}
-            pageSize={list.pageSize}
-            onPageChange={(p, ps) => list.setPage(p, ps)}
-            empty={{ title: D.emptyTitle, action: canWrite ? <Button type="primary" onClick={() => setItemDrawer({ parent: category.id })}>{D.createItem}</Button> : undefined }}
-            noMatch={list.filtered && { title: D.noMatch, onClear: list.reset }}
-            ariaLabel={category.name || category.code}
-          />
-        ) : (
-          <>
-            <Toolbar {...toolbarProps} />
-            <BlockState icon={<FolderTree size={40} strokeWidth={1.2} aria-hidden />} title={dict.isLoading ? L.reading : catId ? L.missing : D.pickCategory} />
-          </>
-        )}
+        {/* 刷新、空空间首次导入及回读失败均复用同一工具栏，避免卸载工作簿抽屉而丢失已提交的回执。 */}
+        <DataTable<DictItem>
+          id="config.dictionary.items"
+          variant="bare"
+          toolbar={toolbarProps}
+          notice={tableNotice}
+          columns={columns}
+          rowKey={(r) => r.id}
+          data={dict.isSuccess ? children.slice((list.page - 1) * list.pageSize, list.page * list.pageSize) : undefined}
+          query={dict}
+          total={children.length}
+          page={list.page}
+          pageSize={list.pageSize}
+          onPageChange={(p, ps) => list.setPage(p, ps)}
+          empty={category
+            ? { title: D.emptyTitle, action: canWrite ? <Button onClick={() => setItemDrawer({ parent: category.id })}>{D.createItem}</Button> : undefined }
+            : { title: catId ? L.missing : D.categoryEmpty, action: canWrite && !catId ? <Button onClick={() => setCatModal(true)}>{D.createCategory}</Button> : undefined }}
+          noMatch={!!category && list.filtered && { title: D.noMatch, onClear: list.reset }}
+          ariaLabel={category?.name || category?.code || D.categories}
+        />
       </SplitPanel>
-      {catModal && scope.write && <CategoryModal access={scope} onClose={() => setCatModal(false)} onCreated={(c) => { if (scope.current()) { setCatModal(false); setParam("category", c.id); } }} />}
-      {itemDrawer && category && itemDrawer.parent === category.id && (
-        <ItemDrawer key={category.id} access={scope} category={category} item={itemDrawer.item} risk={risk} onClose={() => setItemDrawer(null)} />
+      {catModal && canWrite && <CategoryModal access={scope} onClose={() => setCatModal(false)} onCreated={(c) => { if (scope.current()) { setCatModal(false); setParam("category", c.id); } }} />}
+      {itemDrawer && canWrite && category && itemDrawer.parent === category.id && (
+        <ItemDrawer key={category.id} access={scope} category={category} item={itemDrawer.item} risk={risk} onClose={() => setItemDrawer(null)} onSaved={row => { setItemDrawer(null); if (!itemDrawer.item || list.filtered) locate(row.id); }} />
       )}
     </>
   );
@@ -269,7 +269,7 @@ interface ItemValues {
   extValue4?: string;
 }
 
-function ItemDrawer({ access, category, item, risk, onClose }: { access: Access; category: DictItem; item?: DictItem; risk: boolean; onClose: () => void }) {
+function ItemDrawer({ access, category, item, risk, onClose, onSaved }: { onSaved: (row: DictItem) => void; access: Access; category: DictItem; item?: DictItem; risk: boolean; onClose: () => void }) {
   const { env, space } = access;
   const [form] = Form.useForm<ItemValues>();
   const [dirty, setDirty] = useState(false);
@@ -281,7 +281,7 @@ function ItemDrawer({ access, category, item, risk, onClose }: { access: Access;
         parentId: space === "delivery" ? category.id : "0",
         parentCode: space === "delivery" ? category.id : category.code,
         type: item?.type ?? (space === "delivery" ? "text" : ""),
-        code: v.code.trim(),
+        code: item?.code ?? v.code.trim(),
         name: (v.name ?? "").trim(),
         orderNum: v.orderNum ?? undefined,
         ...(!item?.encrypted && {
@@ -291,7 +291,7 @@ function ItemDrawer({ access, category, item, risk, onClose }: { access: Access;
       };
       return item ? dictApi.update(env, item.id, body) : dictApi.create(env, body);
     },
-    { form, success: D.saved, invalidate: [configKeys.dictionary(env, space)], errorToast: false, onSuccess: onClose },
+    { form, success: D.saved, invalidate: [configKeys.dictionary(env, space)], errorToast: false, onSuccess: row => { if (access.current()) onSaved(row); } },
   );
   return (
     <FormDrawer open title={item ? D.formEdit(item.code) : D.formItem} onClose={onClose} onSubmit={() => form.submit()} submitting={save.isPending}
@@ -300,11 +300,11 @@ function ItemDrawer({ access, category, item, risk, onClose }: { access: Access;
       <Form form={form} layout="vertical" onFinish={(v) => save.mutate(v)} onValuesChange={() => setDirty(true)}
         initialValues={item ? { code: item.code, name: item.name, value: item.value, description: item.description, orderNum: item.orderNum, extValue2: item.extValue2, extValue3: item.extValue3, extValue4: item.extValue4 } : {}}>
         <Row gutter={[24, 16]}>
-          <Col xs={24} lg={12}><Form.Item name="code" label={D.code} rules={[{ required: true, whitespace: true, message: D.codeRequired }]}>
-            <Input maxLength={512} autoFocus={!item} spellCheck={false} />
+          <Col xs={24} lg={12}><Form.Item name="code" label={D.code} extra={item ? D.codeImmutable : undefined} rules={[{ required: true, whitespace: true, message: D.codeRequired }]}>
+            <Input maxLength={512} autoFocus={!item} disabled={!!item} spellCheck={false} />
           </Form.Item></Col>
           <Col xs={24} lg={12}><Form.Item name="name" label={D.name}>
-            <Input maxLength={512} />
+            <Input maxLength={512} autoFocus={!!item} />
           </Form.Item></Col>
         </Row>
         {item?.encrypted ? <Notice>{L.protected}</Notice> : <>

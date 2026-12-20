@@ -13,10 +13,11 @@ type Props = {
   disabled: boolean;
   reload: () => Promise<DictItem[]>;
   locate: (id: string) => void;
+  onExportError?: (message: string) => void;
 };
 const D = msg.config.dictionary;
 
-export function Workbook({ access, disabled, reload, locate }: Props) {
+export function Workbook({ access, disabled, reload, locate, onExportError }: Props) {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -40,11 +41,16 @@ export function Workbook({ access, disabled, reload, locate }: Props) {
   };
   const download = async () => {
     if (disabled || task.current) return;
+    onExportError?.("");
     const signal = began();
     try {
       await exportBook(access, signal);
     } catch (err) {
-      if (!signal.aborted) setError(denied(err) ? L.denied : rejection(err).join(" ") || L.exportError);
+      if (!signal.aborted) {
+        const message = denied(err) ? L.denied : rejection(err).join(" ") || L.exportError;
+        if (onExportError) onExportError(message);
+        else setError(message);
+      }
     } finally { done(); }
   };
   const read = async (items: Imported[], signal: AbortSignal) => {
@@ -95,9 +101,9 @@ export function Workbook({ access, disabled, reload, locate }: Props) {
   };
   const blocked = error === L.denied || error === L.failed;
   return <>
-    {!open && error && <Notice type="error">{error}</Notice>}
+    {!open && !onExportError && error && <Notice type="error">{error}</Notice>}
     <Button disabled={disabled || busy} title={L.scope} loading={busy && !open} onClick={() => void download()}>{L.export}</Button>
-    {access.write && <Button disabled={disabled || busy} onClick={() => { setError(""); setOpen(true); }}>{L.import}</Button>}
+    {access.write && <Button disabled={disabled || busy} onClick={() => { setError(""); onExportError?.(""); setOpen(true); }}>{L.import}</Button>}
     {open && <FormDrawer open title={L.import + " · " + D.spaces[access.space]} onClose={close}
       onSubmit={() => void submit()} submitting={busy} readOnly={!!selected || blocked} size={480}
       submitText={receipt ? L.again : L.add}>

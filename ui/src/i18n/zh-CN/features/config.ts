@@ -277,6 +277,7 @@ export const config = {
     formEdit: (code: string) => `编辑 ${code}`,
     code: "编码",
     codeRequired: "请输入编码",
+    codeImmutable: "编辑时编码不可修改",
     name: "内容",
     value: "取值",
     description: "描述",
