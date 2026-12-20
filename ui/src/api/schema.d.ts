@@ -4636,6 +4636,7 @@ export interface APIPaths {
     post: { operationId: "createDeployTemplateVersion"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{project}/deploy/templates/{id}/versions/{version}": {
+    delete: { operationId: "deleteDeployTemplateVersion"; scope: "environment"; error: ErrorEnvelope };
     get: { operationId: "getDeployTemplateVersion"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{project}/deploy/templates/{templateId}/stack-ops": {

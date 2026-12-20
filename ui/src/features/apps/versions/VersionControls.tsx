@@ -1,6 +1,5 @@
 import { useState } from "react";
-import { Button, Form, Input, Select, Flex, Tag } from "antd";
-import { Download } from "lucide-react";
+import { Form, Input, Select, Flex, Tag } from "antd";
 import { msg } from "@/i18n";
 import { formatActorName } from "@/lib/format";
 import { errorText } from "@/lib/query/action";
@@ -9,7 +8,7 @@ import { exportTemplate } from "../api";
 import { product, validVersion, type TemplateVersion, type useVersions } from "./requests";
 import L from "./messages.json";
 import s from "./versions.module.css";
-import { CopyText, DataTable, FormModal, Hint, Mono, Notice, Person, TIME_WIDTH, Time, type Column } from "@/foundation";
+import { CopyText, DataTable, FormModal, Hint, Mono, Notice, Person, RowActions, TIME_WIDTH, Time, type Column } from "@/foundation";
 
 type Versions = ReturnType<typeof useVersions>;
 const T = msg.apps.templates;
@@ -39,8 +38,16 @@ export async function downloadVersion(env: string, id: string, version: string, 
   URL.revokeObjectURL(url);
 }
 
-export function VersionTable({ list, onView, onExport }: {
-  list: Versions; onView: (version: string) => void; onExport: (row: TemplateVersion) => void;
+/** 删除禁用的原因：当前版本、产品版本、被运行组引用的版本不能删（页面设计 7.4）。 */
+export function deleteBlocked(r: TemplateVersion) {
+  if (r.current) return L.deleteCurrent;
+  if (product(r)) return L.deleteProduct;
+  if (r.runGroups?.length) return L.deleteReferenced + r.runGroups.map(g => [g.name || L.group, g.version].filter(Boolean).join(" ")).join(msg.common.listSep);
+  return undefined;
+}
+
+export function VersionTable({ list, onView, onExport, onDelete }: {
+  list: Versions; onView: (version: string) => void; onExport: (row: TemplateVersion) => void; onDelete?: (row: TemplateVersion) => void;
 }) {
   const columns: Column<TemplateVersion>[] = [
     { key: "name", title: L.title, render: (_, r) => <Flex vertical gap={4}>
@@ -55,10 +62,15 @@ export function VersionTable({ list, onView, onExport }: {
       r.runGroups.map(g => <div key={JSON.stringify([g.id, g.version])}>{[g.name || L.group, g.version].filter(Boolean).join(" · ")}</div>) : msg.common.empty },
     { key: "time", title: L.by + " / " + T.cols.updatedAt, width: TIME_WIDTH, render: (_, r) =>
       <Flex vertical gap={4}><Person name={formatActorName(r.updatedBy)} /><Time value={r.updatedAt} /></Flex> },
-    { key: "ops", title: T.cols.actions, width: 96, render: (_, r) => <Flex gap={8} wrap align="center">
-      <Button type="link" onClick={() => onView(r.version)}>{L.view}</Button>
-      <Button type="text" size="small" aria-label={T.export + " " + r.version} icon={<Download size={14} />} onClick={() => onExport(r)} />
-    </Flex> },
+    { key: "ops", title: T.cols.actions, width: onDelete ? 160 : 112, render: (_, r) => {
+      const blocked = deleteBlocked(r);
+      const remove = { key: "delete", label: L.delete, danger: true, onClick: () => onDelete?.(r) };
+      return <RowActions actions={[
+        { key: "view", label: L.view, onClick: () => onView(r.version) },
+        { key: "export", label: T.export, onClick: () => onExport(r) },
+        onDelete && (blocked ? { ...remove, disabled: true, disabledReason: blocked } : remove),
+      ]} />;
+    } },
   ];
   return <DataTable variant="inset" columns={columns} data={list.data?.items} query={list} rowKey={r => r.version} empty={{ title: L.empty }} />;
 }

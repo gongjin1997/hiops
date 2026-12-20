@@ -6,7 +6,7 @@ import { App as AntdApp, Button, Form, Input, Skeleton, Flex, Row, Col } from "a
 import { Plus } from "lucide-react";
 import { msg } from "@/i18n";
 import { useNavigation, usePermissions } from "@/lib/auth";
-import { envHref, useRequiredEnvId } from "@/lib/env";
+import { envHref, productionConfirmMeta, useCurrentEnvironment, useRequiredEnvId } from "@/lib/env";
 import { formatTime } from "@/lib/format";
 import { errorText, useAction } from "@/lib/query/action";
 import { apiSaveError } from "../apiStep/input";
@@ -47,7 +47,7 @@ import { hasDependencyCycle } from "../util";
 import { ParameterFields } from "../sections/ParameterFields";
 import { parameterError } from "../parameters";
 import P from "../parameterMessages.json";
-import { createVersion, hasCommon as containsCommon, useAppId, useIntent, versionHref } from "../versions/requests";
+import { createVersion, deleteVersion, hasCommon as containsCommon, useAppId, useIntent, versionHref, type TemplateVersion } from "../versions/requests";
 import { useSelection, useTemplate } from "../versions/editor";
 import { ImportVersion } from "../versions/importVersion/ImportVersion";
 import { downloadVersion, VersionDialog, VersionSelect, VersionTable, type VersionFields } from "../versions/VersionControls";
@@ -79,6 +79,7 @@ function TemplateEditor({ env, id, app }: { env: string; id?: string; app?: stri
   const { saveTemplate, saveAsTemplate } = query;
   const E = { ...msg.apps.editor, readonlyNotice: query.readonlyNotice ?? msg.apps.editor.readonlyNotice };
   const confirm = useConfirm();
+  const prod = productionConfirmMeta(useCurrentEnvironment().env, env);
   const stepTypes = useStepTypes(env);
 
   const route = useParams();
@@ -207,6 +208,9 @@ function TemplateEditor({ env, id, app }: { env: string; id?: string; app?: stri
   }, {
     invalidate: [appsKeys.templates(env), appsKeys.template(env, id ?? "")], success: L.branchSuccess, errorToast: false,
     onSuccess: () => { setParamsDirty(false); setBranchOpen(false); intent.reset(); },
+  });
+  const removeVersion = useAction((row: TemplateVersion) => deleteVersion(env, id ?? "", row), {
+    errorToast: false, success: L.deleted, onSuccess: () => void query.list.refetch(),
   });
   const switched = branch.isSuccess ? branch.data : undefined;
   useEffect(() => {
@@ -431,7 +435,11 @@ function TemplateEditor({ env, id, app }: { env: string; id?: string; app?: stri
           <ImportVersion env={env} record={query.data} list={query.list} dirty={dirty} disabled={busy || query.stale}
             reload={() => void reload()} />}
         {id && tab === "versions" && <VersionTable list={query.list} onView={select}
-          onExport={row => void downloadVersion(env, id, row.version, row.revision).catch(err => message.error(errorText(err)))} />}
+          onExport={row => void downloadVersion(env, id, row.version, row.revision).catch(err => message.error(errorText(err)))}
+          onDelete={canWrite ? row => void confirm({
+            title: L.deleteTitle + " " + row.version, content: L.deleteBody, okText: L.delete, danger: true,
+            typeToConfirm: prod.isProd ? row.version : undefined, onOk: () => removeVersion.mutateAsync(row),
+          }) : undefined} />}
         {id && branchOpen && query.canBranch && <VersionDialog list={query.list} description={description}
           previous={previousBranch} onEdit={() => { if (branch.isError) branch.reset(); }}
           pending={branch.isPending} error={branch.error} onClose={() => { setBranchOpen(false); setPreviousBranch(undefined); }}

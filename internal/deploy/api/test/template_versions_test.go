@@ -862,3 +862,78 @@ func TestTemplateUpdaterReadAndImportPostgres(t *testing.T) {
 	unchangedVersions(t, h, before)
 	t.Log("evidence real isolated edit by a different member, import ignores embedded updater, viewer and admin see only membership name, revoked actor 404 and removed editor omitted, no read mutations")
 }
+
+// TestTemplateVersionDeletePostgres: a saved version can be deleted unless it
+// is current, pinned by a run group version or changed since it was read.
+// The deleted version stays readable by revision for stacks created from it.
+func TestTemplateVersionDeletePostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	base := configURL(h)
+	var one, two, three versionView
+	configHTTP(t, h, "POST", base+"/templates", versionInput("first"), 201, &one, nil)
+	path := base + "/templates/" + one.ID
+	configHTTP(t, h, "POST", path+"/versions", stepMap{"version": "two", "expectedRevision": one.Revision}, 201, &two, nil)
+	configHTTP(t, h, "POST", path+"/versions", stepMap{"version": "three", "expectedRevision": two.Revision}, 201, &three, nil)
+	var stack versionStack
+	configHTTP(t, h, "POST", base+"/stacks", stepMap{"templateId": one.ID, "templateVersion": "one"}, 202, &stack, nil)
+	var group struct{ ID, Revision string }
+	configHTTP(t, h, "POST", base+"/run-groups", stepMap{"name": "钉住二", "members": []stepMap{{"key": "a", "templateId": one.ID, "templateVersion": "two"}}}, 201, &group, nil)
+
+	before := versionState(t, h)
+	configHTTP(t, h, "DELETE", path+"/versions/three", nil, 409, nil, nil)
+	raw := configHTTP(t, h, "DELETE", path+"/versions/two", nil, 409, nil, nil)
+	if !bytes.Contains(raw, []byte("钉住二")) {
+		t.Fatalf("referrer not named: %s", raw)
+	}
+	configHTTP(t, h, "DELETE", path+"/versions/absent", nil, 404, nil, nil)
+	configHTTP(t, h, "DELETE", path+"/versions/one?revision="+two.Revision, nil, 409, nil, nil)
+	configHTTP(t, h, "DELETE", base+"/templates/missing/versions/one", nil, 404, nil, nil)
+	unchangedVersions(t, h, before)
+
+	var deleted struct {
+		Deleted bool
+		Version string
+	}
+	configHTTP(t, h, "DELETE", path+"/versions/one?revision="+one.Revision, nil, 200, &deleted, nil)
+	if !deleted.Deleted || deleted.Version != "one" {
+		t.Fatalf("delete result %+v", deleted)
+	}
+	versions := versionsOf(t, h, path, "three")
+	if len(versions) != 2 || versions["two"].Revision != two.Revision || len(versions["two"].RunGroups) != 1 {
+		t.Fatalf("versions after delete: %+v", versions)
+	}
+	configHTTP(t, h, "DELETE", path+"/versions/one", nil, 404, nil, nil)
+	configHTTP(t, h, "GET", path+"/versions/one", nil, 404, nil, nil)
+	configHTTP(t, h, "POST", base+"/stacks", stepMap{"templateId": one.ID, "templateVersion": "one"}, 404, nil, nil)
+	var pinned versionView
+	configHTTP(t, h, "GET", path+"/versions/one?revision="+stack.TemplateRevision, nil, 200, &pinned, nil)
+	if pinned.Version != "one" || pinned.Revision != one.Revision || len(pinned.Steps) != 1 || pinned.Steps[0].Key != "first" {
+		t.Fatalf("stack revision not kept: %+v", pinned)
+	}
+	var kept versionStack
+	configHTTP(t, h, "GET", base+"/stacks/"+stack.ID, nil, 200, &kept, nil)
+	if kept.TemplateVersion != "one" || kept.TemplateRevision != one.Revision {
+		t.Fatal("stack changed")
+	}
+
+	// The number is free again; the archived revision still belongs to old stacks.
+	body := versionInput("again")
+	body["version"] = "one"
+	body["expectedRevision"] = three.Revision
+	var again versionView
+	configHTTP(t, h, "POST", path+"/versions", body, 201, &again, nil)
+	if again.Version != "one" || again.Revision == one.Revision {
+		t.Fatalf("re-created version %+v", again)
+	}
+	configHTTP(t, h, "GET", path+"/versions/one?revision="+one.Revision, nil, 200, &pinned, nil)
+	if pinned.Revision != one.Revision || pinned.Steps[0].Key != "first" {
+		t.Fatal("archived revision lost after re-create")
+	}
+
+	configHTTP(t, h, "DELETE", base+"/run-groups/"+group.ID, nil, 200, nil, nil)
+	configHTTP(t, h, "DELETE", path+"/versions/two?revision="+two.Revision, nil, 200, nil, nil)
+	var audits int
+	if err := h.EnvDB().QueryRow(`SELECT count(*) FROM audit_env_events WHERE action='deploy.template.version.delete' AND resource_id=$1 AND outcome='success'`, one.ID).Scan(&audits); err != nil || audits != 2 {
+		t.Fatalf("audits=%d err=%v", audits, err)
+	}
+}

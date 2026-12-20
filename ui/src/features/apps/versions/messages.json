@@ -49,5 +49,12 @@
   "changed": "该版本已更新，请刷新参数并核对后再部署。",
   "noAccess": "需要模板读取权限才能选择版本。",
   "nameRequired": "请输入不同的新模板名称",
-  "chooseNew": "选择版本后部署"
+  "chooseNew": "选择版本后部署",
+  "delete": "删除",
+  "deleteTitle": "删除模板版本",
+  "deleteBody": "删除后不能再选这个版本部署，也不能以它为基础另存。用它创建的堆栈和执行记录保留，仍能查看创建时的修订。",
+  "deleteCurrent": "当前版本不能删除",
+  "deleteProduct": "产品版本带来的版本不能删除",
+  "deleteReferenced": "被运行组引用：",
+  "deleted": "版本已删除"
 }

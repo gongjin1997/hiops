@@ -95,10 +95,13 @@ func init() {
 		Name:    "deploy_api_v1",
 		Schemas: schemas,
 		Operations: map[string]openapi.OperationOverride{
-			"POST " + stackparams.Route:                                        {Description: "仅预览普通模板的参数来源，不传手填值。需 deploy.template:read 和 deploy.stack:execute。具体标签另需 config.item:read，读取环境全局参数另需 delivery.param:read。"},
-			"POST /environments/{project}/deploy/templates":                    {RequestSchema: "DeployTemplateCreateRequest", SuccessStatus: "201"},
-			"PUT /environments/{project}/deploy/templates/{id}":                {RequestSchema: "DeployTemplateUpdateRequest"},
-			"POST /environments/{project}/deploy/templates/{id}/versions":      {RequestSchema: "DeployTemplateVersionCreateRequest", SuccessStatus: "201"},
+			"POST " + stackparams.Route:                                   {Description: "仅预览普通模板的参数来源，不传手填值。需 deploy.template:read 和 deploy.stack:execute。具体标签另需 config.item:read，读取环境全局参数另需 delivery.param:read。"},
+			"POST /environments/{project}/deploy/templates":               {RequestSchema: "DeployTemplateCreateRequest", SuccessStatus: "201"},
+			"PUT /environments/{project}/deploy/templates/{id}":           {RequestSchema: "DeployTemplateUpdateRequest"},
+			"POST /environments/{project}/deploy/templates/{id}/versions": {RequestSchema: "DeployTemplateVersionCreateRequest", SuccessStatus: "201"},
+			"DELETE /environments/{project}/deploy/templates/{id}/versions/{version}": {QueryParameters: []map[string]any{
+				{"name": "revision", "in": "query", "description": "版本列表里这一行的修订，指定时拒绝删除已变更的版本", "schema": map[string]any{"type": "string"}},
+			}},
 			"POST /environments/{project}/deploy/templates/{id}/save-as":       {RequestSchema: "DeployTemplateSaveAsRequest", SuccessStatus: "201", RequestBodyOptional: true},
 			"POST /environments/{project}/deploy/templates/import":             {RequestSchema: "DeployTemplateImportRequest", SuccessStatus: "201"},
 			"POST /environments/{project}/deploy/run-groups":                   {RequestSchema: "DeployRunGroupCreateRequest", SuccessStatus: "201"},
@@ -394,6 +397,7 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 
 	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/templates/{id}/versions", Permission: perm.PermDeployTemplateRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "deploy", OperationID: "listDeployTemplateVersions", Summary: "查询模板版本、部署次数及运行组引用"}, s.handleTemplateVersions)
 	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/templates/{id}/versions/{version}", Permission: perm.PermDeployTemplateRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "deploy", OperationID: "getDeployTemplateVersion", Summary: "按版本读取模板"}, s.handleGetTemplate)
+	reg(httpx.RouteSpec{Method: "DELETE", Pattern: base + "/templates/{id}/versions/{version}", Permission: perm.PermDeployTemplateWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "deploy", OperationID: "deleteDeployTemplateVersion", Summary: "删除模板的一个历史版本（当前版本和被运行组引用的版本不能删）"}, s.handleDeleteTemplateVersion)
 	reg(httpx.RouteSpec{Method: "POST", Pattern: base + "/templates/{id}/versions", Permission: perm.PermDeployTemplateWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Idempotent: true, Tag: "deploy", OperationID: "createDeployTemplateVersion", Summary: "另存新版本并切换当前版本", Request: DeployTemplateVersionCreateRequest{}}, s.handleUpdateTemplate)
 
 	s.registerComponentRoutes(reg)

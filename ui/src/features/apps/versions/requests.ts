@@ -107,6 +107,15 @@ export async function createVersion(env: string, id: string, edit: VersionEdit, 
   return checkSaved(saved, id, edit.version);
 }
 
+/** 删除一个历史版本。带上版本表里这一行的修订，版本变过就返回 409。 */
+export async function deleteVersion(env: string, id: string, row: Pick<TemplateVersion, "version" | "revision">) {
+  if (!validVersion(row.version) || !hasRevision(row.revision)) throw new Error(L.unverified);
+  const res = await api.delete<{ deleted?: boolean; version?: string }>(path(env, id) + "/versions/" + enc(row.version),
+    { query: { revision: row.revision } });
+  if (res?.deleted !== true || res.version !== row.version) throw new Error(L.invalidResponse);
+  return res;
+}
+
 // 同一次提交即使响应丢失也复用原键。成功后、切换来源或更改请求体才开始下一次提交。
 export function useIntent() {
   const last = useRef<{ input: string; key: string } | null>(null);
