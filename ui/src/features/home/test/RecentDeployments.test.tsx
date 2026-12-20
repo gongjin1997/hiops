@@ -164,4 +164,40 @@ describe("运维总览按环境授权", () => {
     expect(screen.queryByText("部署堆栈")).toBeNull();
     expect(calls()).toHaveLength(2);
   });
+
+  it.each([
+    { label: "1280 窄栏", narrow: true, wantWidths: ["140px", "96px", "92px", "100px", "200px"], wantTable: "628px" },
+    { label: "1920 宽栏", narrow: false, wantWidths: ["", "104px", "116px", "116px", "200px"], wantTable: "696px" },
+  ])("最近部署五列按视口收口并完整展示开始时间（$label）", async ({ narrow, wantWidths, wantTable }) => {
+    const origMatchMedia = window.matchMedia;
+    window.matchMedia = vi.fn((query: string) => ({
+      matches: query === "(max-width: 1359px)" ? narrow : false,
+      media: query,
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    })) as unknown as typeof window.matchMedia;
+    try {
+      mount([projectRead, stackRead], () =>
+        Response.json({
+          items: [
+            { ...sample("a", "2026-12-15T08:12:42.917234Z"), serviceName: "redis-cluster", runGroupId: "rg-1" },
+          ],
+        }),
+      );
+      fireEvent.click(deployment());
+      expect(await screen.findByText("2026-12-15 16:12:42")).toBeTruthy();
+      expect(screen.getByText("运行组堆栈")).toBeTruthy();
+      const region = screen.getByRole("region", { name: "最近活动" });
+      const cols = Array.from(region.querySelectorAll(".ant-table-body colgroup col")).map((c) => (c as HTMLElement).style.width);
+      expect(cols).toEqual(wantWidths);
+      const bodyTable = region.querySelector(".ant-table-body table") as HTMLElement | null;
+      expect(bodyTable?.style.width).toBe(wantTable);
+    } finally {
+      window.matchMedia = origMatchMedia;
+    }
+  });
 });
