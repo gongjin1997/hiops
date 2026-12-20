@@ -475,6 +475,43 @@ func TestRunGroupValidationRealPostgresCompatAndDefectGuard(t *testing.T) {
 		t.Fatalf("unexpected diamond join deps: step=%+v", diamondRun.Steps[6])
 	}
 
+	// P-05: inside a template, a step with no explicit dependency after two parallel
+	// branches waits for both, and a dependent member waits for both open ends.
+	tplFan := createTpl("rg-val-fan", []stepMap{
+		{"key": "f0", "name": "准备", "type": "startStep"},
+		{"key": "fa", "name": "分支甲", "type": "startStep", "dependsOn": []string{"f0"}},
+		{"key": "fb", "name": "分支乙", "type": "startStep", "dependsOn": []string{"f0"}},
+		{"key": "fj", "name": "汇合", "type": "startStep"},
+	})
+	tplEnds := createTpl("rg-val-ends", []stepMap{
+		{"key": "e0", "name": "准备", "type": "startStep"},
+		{"key": "ea", "name": "末端甲", "type": "startStep", "dependsOn": []string{"e0"}},
+		{"key": "eb", "name": "末端乙", "type": "startStep", "dependsOn": []string{"e0"}},
+	})
+	var fanGroup deployapi.RunGroupRecord
+	h.API(http.MethodPost, base+"/run-groups", deployapi.RunGroupRecord{Name: "并行分支汇合", Members: []deployapi.RunGroupMember{
+		{Key: "fan", TemplateID: tplFan.ID},
+		{Key: "ends", TemplateID: tplEnds.ID},
+		{Key: "after", TemplateID: tplTail.ID, DependsOn: []string{"ends"}},
+	}}, http.StatusCreated, &fanGroup)
+	var fanStack deployapi.StackRecord
+	h.API(http.MethodPost, base+"/run-groups/"+fanGroup.ID+"/execute", stepMap{"name": "并行分支"}, http.StatusAccepted, &fanStack)
+	fanRun, err := h.Server.ExecutionService().GetRun(t.Context(), h.EnvID, fanStack.ExecutionRunID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fanDeps := map[string][]string{}
+	for _, st := range fanRun.Steps {
+		fanDeps[st.StepKey] = st.DependsOn
+	}
+	if !slices.Equal(fanDeps["fan:fj"], []string{"fan:fa", "fan:fb"}) {
+		t.Fatalf("join after parallel branches should wait for both, got %v", fanDeps["fan:fj"])
+	}
+	if !slices.Equal(fanDeps["after:c"], []string{"ends:ea", "ends:eb"}) {
+		t.Fatalf("dependent member should wait for every open end, got %v", fanDeps["after:c"])
+	}
+	h.API(http.MethodPost, base+"/stacks/"+fanStack.ID+"/actions/cancel", nil, http.StatusOK, nil)
+
 	// 3. Stored broken run groups loaded directly from real PG16 deploy_run_groups:
 	//    validator blocks silent-drop defects without modifying stored rows.
 	seedBrokenGroup := func(rec deployapi.RunGroupRecord) (string, string) {

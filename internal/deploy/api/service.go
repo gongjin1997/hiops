@@ -987,7 +987,7 @@ func (s *Service) handleExecuteRunGroup(w http.ResponseWriter, r *http.Request) 
 	if !ok {
 		return
 	}
-	memberLastStep := map[string]string{}
+	memberLastStep := map[string][]string{}
 	ValidateRunGroupCompositeStepKeys(&fields, rg.Members, memberTemplates)
 	if fields.Any() {
 		httpx.FailFields(w, fields.List())
@@ -1014,12 +1014,12 @@ func (s *Service) handleExecuteRunGroup(w http.ResponseWriter, r *http.Request) 
 		mk := RunGroupMemberKey(mem, mi)
 		var baseDeps []string
 		for index, dep := range mem.DependsOn {
-			last, ok := memberLastStep[dep]
+			ends, ok := memberLastStep[dep]
 			if !ok {
 				fields.Add(fmt.Sprintf("members[%d].dependsOn[%d]", mi, index), "前置成员没有可执行步骤，请调整依赖")
 				continue
 			}
-			baseDeps = append(baseDeps, last)
+			baseDeps = append(baseDeps, ends...)
 		}
 		part, err := s.deploymentSpecs(r, builder, &fields, availability, memberTemplates[mi], mi+1, mk+":", baseDeps)
 		if err != nil {
@@ -1027,7 +1027,8 @@ func (s *Service) handleExecuteRunGroup(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 		if len(part) > 0 {
-			memberLastStep[mk] = part[len(part)-1].Key
+			// P-05: a dependent member waits for every open end of this one.
+			memberLastStep[mk] = OpenEnds(part)
 		}
 		steps = append(steps, part...)
 	}

@@ -11,6 +11,7 @@ import (
 	"maps"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 
 	"hiops/internal/deploy/contract"
@@ -332,6 +333,24 @@ func stepKey(st TemplateStep, index int) string {
 	return fmt.Sprintf("step-%d", index+1)
 }
 
+// OpenEnds lists the steps no other step in specs depends on, in order: what a
+// later group member has to wait for.
+func OpenEnds(specs []execution.StepSpec) []string {
+	used := map[string]bool{}
+	for _, sp := range specs {
+		for _, d := range sp.DependsOn {
+			used[d] = true
+		}
+	}
+	var out []string
+	for _, sp := range specs {
+		if !used[sp.Key] {
+			out = append(out, sp.Key)
+		}
+	}
+	return out
+}
+
 func checkStepKeys(fields *httpx.FieldErrors, steps []TemplateStep, member int) {
 	seen := map[string]bool{}
 	for i := range steps {
@@ -354,7 +373,9 @@ func checkStepKeys(fields *httpx.FieldErrors, steps []TemplateStep, member int) 
 
 // specs projects both stack and group members into the same execution input.
 // Disabled steps stay in the template. Explicit dependents inherit their
-// predecessors; implicit order simply follows the previous enabled step.
+// predecessors; a step without explicit dependencies waits for every open end
+// so far, so after parallel branches it waits for all of them (P-05), and in a
+// plain chain that is simply the previous enabled step.
 func (c stepContext) specs(fields *httpx.FieldErrors, a *stepAvailability, tpl TemplateRecord, member int, prefix string, base []string) ([]execution.StepSpec, error) {
 	checkStepKeys(fields, tpl.Steps, member)
 	group := c.definitions
@@ -369,7 +390,8 @@ func (c stepContext) specs(fields *httpx.FieldErrors, a *stepAvailability, tpl T
 	}
 	var out []execution.StepSpec
 	depsByKey := map[string][]string{}
-	previous := base
+	// tails holds the steps no later step depends on yet, in template order.
+	tails := append([]string(nil), base...)
 	for i := range tpl.Steps {
 		st := &tpl.Steps[i]
 		e := atStep(fields, st, member, i)
@@ -385,7 +407,7 @@ func (c stepContext) specs(fields *httpx.FieldErrors, a *stepAvailability, tpl T
 		}
 		e.common()
 		local := stepKey(*st, i)
-		deps := previous
+		deps := append([]string(nil), tails...)
 		if len(st.DependsOn) > 0 {
 			deps = nil
 			seen := map[string]bool{}
@@ -470,8 +492,9 @@ func (c stepContext) specs(fields *httpx.FieldErrors, a *stepAvailability, tpl T
 		}
 		sk := prefix + local
 		out = append(out, execution.StepSpec{Key: sk, Name: name, ExecutorType: typ, PreparedHostAction: hoststep.Fields(typ) != nil && raw != nil, DependsOn: deps, Input: raw, Policy: st.Policy})
-		previous = []string{sk}
-		depsByKey[local] = previous
+		tails = slices.DeleteFunc(tails, func(k string) bool { return slices.Contains(deps, k) })
+		tails = append(tails, sk)
+		depsByKey[local] = []string{sk}
 	}
 	if len(out) == 0 && !fields.Any() {
 		key := "steps"
