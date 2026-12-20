@@ -49,6 +49,17 @@ const R = msg.delivery.rules;
 const BASE_SCOPE_OPTIONS = Object.entries(R.varScopes).map(([value, label]) => ({ value, label }));
 const BASE_SCOPE_VALUES = new Set(Object.keys(R.varScopes));
 
+/** 解析规则列表展示名：保留用户自定义中文名，仅在历史或导入的内置规则缺中文名时回退内置中文名。 */
+function resolveRuleDisplayName(rule: Pick<ArtifactRule, "name" | "nameCn">): { label: string; tip: string; builtinCn: string } {
+  const en = rule.name?.trim() ?? "";
+  const rawCn = rule.nameCn?.trim() ?? "";
+  const builtinCn = en && Object.prototype.hasOwnProperty.call(R.builtinNames, en) ? R.builtinNames[en] : "";
+  const cn = rawCn && rawCn !== en ? rawCn : builtinCn || rawCn;
+  const label = cn || en || msg.common.empty;
+  const tip = cn && en && en !== cn ? msg.common.withNote(cn, en) : label;
+  return { label, tip, builtinCn };
+}
+
 /** 将规则变量列表转为列表只读列的中文摘要与悬停原值对照，避免在列表列直接露出内部变量编码。 */
 function formatRuleVariableCell(declared: string[]): { text: string; title?: string } {
   if (declared.length === 0) return { text: "" };
@@ -225,9 +236,10 @@ export function ArtifactRulesPage() {
   const shownRules = useMemo(() => {
     const kw = ruleQ.trim().toLowerCase();
     if (!kw) return rules.data ?? [];
-    return (rules.data ?? []).filter((r) =>
-      [r.name, r.nameCn, r.storageRule, r.registryRule].some((v) => (v ?? "").toLowerCase().includes(kw)),
-    );
+    return (rules.data ?? []).filter((r) => {
+      const display = resolveRuleDisplayName(r);
+      return [r.name, r.nameCn, display.label, r.storageRule, r.registryRule].some((v) => (v ?? "").toLowerCase().includes(kw));
+    });
   }, [rules.data, ruleQ]);
 
   const setInitialValues = useMemo(
@@ -238,9 +250,10 @@ export function ArtifactRulesPage() {
     if (!editRule || editRule === "new") {
       return { name: "", nameCn: "", storageRule: "", registryRule: "", variables: [] };
     }
+    const display = resolveRuleDisplayName(editRule);
     return {
       name: editRule.name,
-      nameCn: editRule.nameCn,
+      nameCn: editRule.nameCn?.trim() && editRule.nameCn.trim() !== editRule.name.trim() ? editRule.nameCn : display.builtinCn || editRule.nameCn,
       storageRule: editRule.storageRule,
       registryRule: editRule.registryRule,
       variables: parseArtifactRuleVariables(editRule.variables),
@@ -337,10 +350,7 @@ export function ArtifactRulesPage() {
       title: R.ruleCols.name,
       width: 152,
       render: (_, r) => {
-        const cn = r.nameCn?.trim();
-        const en = r.name?.trim();
-        const label = cn || en || msg.common.empty;
-        const tip = cn && en && en !== cn ? msg.common.withNote(cn, en) : label;
+        const { label, tip } = resolveRuleDisplayName(r);
         return <span title={tip}>{label}</span>;
       },
     },
@@ -354,8 +364,12 @@ export function ArtifactRulesPage() {
         const declared = parseVariableNames(r.variables);
         const missing = unresolvedRuleVariables(r.storageRule, r.registryRule, declared);
         const formatted = formatRuleVariableCell(declared);
+        const tip =
+          missing.length > 0
+            ? [R.unresolvedTitle(missing), formatted.title].filter(Boolean).join(msg.common.titleSep)
+            : formatted.title;
         return (
-          <span title={formatted.title}>
+          <span title={tip}>
             {missing.length > 0 ? <StatusDot tone="warning">{R.unresolved}</StatusDot> : formatted.text || msg.common.empty}
           </span>
         );
@@ -376,7 +390,7 @@ export function ArtifactRulesPage() {
                   danger: true,
                   onClick: () =>
                     void confirm({
-                      title: R.deleteRuleTitle(r.nameCn || r.name),
+                      title: R.deleteRuleTitle(resolveRuleDisplayName(r).label),
                       content: R.deleteBody,
                       okText: msg.common.delete,
                       danger: true,

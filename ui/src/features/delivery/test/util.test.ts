@@ -72,8 +72,20 @@ describe("delivery/util", () => {
   });
 
   it("extracts rule placeholders and detects unresolved variables", () => {
-    expect(extractRulePlaceholders("/releases/${product}/{{ version }}/pkg.tar.gz")).toEqual(["product", "version"]);
+    expect(extractRulePlaceholders("/releases/${product}/{{ version }}/{service_name}/pkg.tar.gz")).toEqual([
+      "product",
+      "version",
+      "service_name",
+    ]);
     expect(unresolvedRuleVariables("/a/${product}/${version}", "reg/${env}/img", ["product", "version"])).toEqual(["env"]);
+    expect(
+      unresolvedRuleVariables("{deploy_version}/images/{service_name}/", "{repo}/{orga}/{image_name}:{image_version}", [
+        "deploy_version",
+        "service_name",
+        "repo",
+        "orga",
+      ]),
+    ).toEqual(["image_name", "image_version"]);
     expect(parseVariableNames([{ varname: "deploy_version", mapfield: "version" }, "version", { name: "product" }, { key: "env" }, "version"])).toEqual([
       "deploy_version",
       "version",

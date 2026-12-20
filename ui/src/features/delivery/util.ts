@@ -171,13 +171,13 @@ export function formatSpecQuantity(amount: number | string | null | undefined, u
   return unit === "core" ? String(amount) : `${amount}${unit}`;
 }
 
-/** 提取路径规则里的占位变量（如 ${var} 或 {{var}}），校验是否存在未声明变量。 */
+/** 提取路径规则里的占位变量（兼容 {var}、${var}、{{var}}），校验是否存在未声明变量。 */
 export function extractRulePlaceholders(pattern: string): string[] {
   const found = new Set<string>();
-  const re = /\$\{([A-Za-z0-9_.-]+)\}|\{\{\s*([A-Za-z0-9_.-]+)\s*\}\}/g;
+  const re = /\$\{([A-Za-z0-9_.-]+)\}|\{\{\s*([A-Za-z0-9_.-]+)\s*\}\}|\{([A-Za-z0-9_.-]+)\}/g;
   let m: RegExpExecArray | null;
   while ((m = re.exec(pattern)) !== null) {
-    const name = m[1] || m[2];
+    const name = m[1] || m[2] || m[3];
     if (name) found.add(name);
   }
   return [...found];
