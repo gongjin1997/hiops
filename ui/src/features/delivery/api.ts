@@ -862,8 +862,8 @@ export const useRunningSpecs = (env: string, product: string, enabled = true) =>
     enabled: enabled && !!product,
   });
 
-export const bootstrapInferredInventory = (env: string) =>
-  api.post<{ inserted: number }>(envApi(env, "/site/inventory/bootstrap-inferred"), {}, { idempotencyKey: newIdempotencyKey() });
+export const bootstrapInferredInventory = (env: string, product: string) =>
+  api.post<{ inserted: number; skipped: number }>(envApi(env, "/site/inventory/bootstrap-inferred"), { product }, { idempotencyKey: newIdempotencyKey() });
 
 export const confirmInferredInventory = (env: string, serviceName: string, targetKey: string) =>
   api.post<unknown>(envApi(env, "/site/inventory/confirm"), { serviceName, targetKey }, { idempotencyKey: newIdempotencyKey() });

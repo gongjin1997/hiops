@@ -10,6 +10,7 @@ import { envKeys, switchEnvPath } from "@/lib/env";
 import { monitorKeys } from "../api";
 import { Component } from "../routes";
 import L from "../checks/detailMessages.json";
+import { checkHref } from "../checks/checkLink";
 
 const C = msg.monitor.checks;
 const read = "observe.metric:read";
@@ -275,4 +276,16 @@ it("浏览器重新进入可直接查看明确指向另一环境的不同检查"
   expect(location().search).toBe("?check=two&tag=b");
   expect(screen.queryByText("history-a-one")).toBeNull();
   expect(unexpected).toEqual([]);
+});
+
+it("Chrome 92 没有 URLSearchParams.size 时关闭详情不留下多余的问号", () => {
+  const desc = Object.getOwnPropertyDescriptor(URLSearchParams.prototype, "size");
+  Object.defineProperty(URLSearchParams.prototype, "size", { configurable: true, get: () => undefined });
+  try {
+    const at = (search: string) => ({ pathname: "/console/env/main/monitor/checks", search, hash: "" }) as unknown as Parameters<typeof checkHref>[0];
+    expect(checkHref(at("?check=a"))).toBe("/console/env/main/monitor/checks");
+    expect(checkHref(at(""), "b")).toBe("/console/env/main/monitor/checks?check=b");
+  } finally {
+    if (desc) Object.defineProperty(URLSearchParams.prototype, "size", desc);
+  }
 });

@@ -33,7 +33,7 @@ FROM release_tasks t
 JOIN release_records r ON r.id=t.release_id
 JOIN node_agents n ON n.id=t.node_id
 WHERE (t.status='running' AND t.lease_until <= clock_timestamp())
-   OR (t.status='queued' AND ((NOT t.result_uncertain AND t.expires_at <= clock_timestamp()) OR n.environment <> r.environment))
+   OR (t.status='queued' AND ((t.expires_at <= clock_timestamp() AND (NOT t.result_uncertain OR `+releaseNodeGone+`)) OR n.environment <> r.environment))
 ORDER BY r.project_id LIMIT 100`)
 			if err != nil {
 				return err

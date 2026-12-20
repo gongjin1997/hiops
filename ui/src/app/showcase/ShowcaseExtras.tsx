@@ -4,7 +4,7 @@ import { App, Button, Flex, Form, Input, Popconfirm, Segmented, Select, Switch, 
 import { msg } from "@/i18n";
 import { Logo } from "@/components/Logo/Logo";
 import { FileUpload } from "@/components/FileUpload/FileUpload";
-import { HexGrid, type HexGroup } from "@/components/Hex/HexGrid";
+import { HexGrid, type HexGroup, type HexItem } from "@/components/Hex/HexGrid";
 import { TimeSeries, type Series } from "@/components/Chart/TimeSeries";
 import { Bytes, CopyText, DescriptionList, Duration, Field, FileField, FormDrawer, FormModal, ObjectSummary, OneTimeSecret, PathText, Person, PickList, ReasonModal, SideTree, StatusTag, Time, useConfirm, type TreeItem } from "@/foundation";
 import s from "./showcase.module.css";
@@ -88,7 +88,7 @@ export function FeedbackOverlays() {
     <>
       <div className={s.line} style={{ marginTop: 16 }}>
         <Button onClick={() => void message.success(T.toast)}>{T.showToast}</Button>
-        <Tooltip title={T.tooltip}><Button>{T.tooltip}</Button></Tooltip>
+        <Tooltip title={T.tooltip}><Button onClick={() => void message.info(T.actionDemo(T.tooltip))}>{T.tooltip}</Button></Tooltip>
         <Popconfirm
           open={popOpen}
           onOpenChange={openPop}
@@ -331,6 +331,92 @@ export function HexTiersDemo() {
         )}
       </div>
     </>
+  );
+}
+
+function makeRefreshItems(): HexItem[] {
+  return [
+    { id: "rf-1", state: "ok", name: "hd-live-01", ip: "10.32.8.11" },
+    { id: "rf-2", state: "ok", name: "hd-live-02", ip: "10.32.8.12" },
+    { id: "rf-3", state: "warn", name: "hd-live-03", ip: "10.32.8.13" },
+    { id: "rf-4", state: "ok", name: "hd-live-04", ip: "10.32.8.14" },
+    { id: "rf-5", state: "err", name: "hd-live-05", ip: "10.32.8.15" },
+    { id: "rf-6", state: "ok", name: "hd-live-06", ip: "10.32.8.16" },
+  ];
+}
+
+/** 原位刷新演示（DESIGN.md 5.19 行为 1）：验证删除留空、新增排到组尾、状态原位刷新、异常优先/显式重排与卸载清空。 */
+export function HexRefreshDemo() {
+  const [items, setItems] = useState<HexItem[]>(() => makeRefreshItems());
+  const [badFirst, setBadFirst] = useState(false);
+  const [layoutKey, setLayoutKey] = useState(0);
+  const [mountKey, setMountKey] = useState(0);
+  const [selected, setSelected] = useState<Set<string>>(() => new Set(["rf-2"]));
+  const seqRef = useRef(7);
+
+  const groups = useMemo<HexGroup[]>(() => [{ key: "rf", name: T.hexGroup, items }], [items]);
+
+  const toggleSecond = () => {
+    setItems((prev) => prev.map((it) => (it.id === "rf-2" ? { ...it, state: it.state === "ok" ? "err" : "ok" } : it)));
+  };
+
+  const deleteFirst = () => {
+    setItems((prev) => (prev.length > 1 ? prev.slice(1) : prev));
+  };
+
+  const addHost = () => {
+    const n = seqRef.current;
+    seqRef.current += 1;
+    const added: HexItem = {
+      id: `rf-${n}`,
+      state: "ok",
+      name: `hd-live-00-${n}`,
+      ip: `10.32.8.${10 + n}`,
+    };
+    // 故意把新项插在输入数组开头，验证原位刷新仍把新增排到组尾而不回填删空位
+    setItems((prev) => [added, ...prev]);
+  };
+
+  const resetAll = () => {
+    seqRef.current = 7;
+    setItems(makeRefreshItems());
+    setBadFirst(false);
+    setSelected(new Set(["rf-2"]));
+    setLayoutKey((k) => k + 1);
+  };
+
+  return (
+    <div className={s.block}>
+      <Flex align="center" justify="space-between" gap={8} wrap>
+        <h3 className={s.h3}>{T.hexRefreshTitle}</h3>
+        <Flex align="center" gap={8} wrap>
+          <Button size="small" onClick={toggleSecond}>{T.hexRefreshToggleState}</Button>
+          <Button size="small" onClick={deleteFirst} disabled={items.length <= 1}>{T.hexRefreshDeleteFirst}</Button>
+          <Button size="small" onClick={addHost}>{T.hexRefreshAddTail}</Button>
+          <label className={s.inline}>
+            <Switch size="small" checked={badFirst} onChange={setBadFirst} aria-label={T.hexRefreshBadFirst} />
+            {T.hexRefreshBadFirst}
+          </label>
+          <Button size="small" onClick={() => setLayoutKey((k) => k + 1)}>{T.hexRefreshRelayout}</Button>
+          <Button size="small" onClick={() => setMountKey((k) => k + 1)}>{T.hexRefreshRemount}</Button>
+          <Button size="small" onClick={resetAll}>{T.hexRefreshReset}</Button>
+        </Flex>
+      </Flex>
+      <div className={s.hexBox}>
+        <HexGrid
+          key={mountKey}
+          mode="node"
+          size={28}
+          groups={groups}
+          labels={T.hexLabels.node!}
+          badFirst={badFirst}
+          layoutKey={layoutKey}
+          selected={selected}
+          onSelect={setSelected}
+          ariaLabel={T.hexRefreshLabel}
+        />
+      </div>
+    </div>
   );
 }
 

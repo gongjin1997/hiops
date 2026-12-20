@@ -376,12 +376,20 @@ func (s *Service) handleBootstrapInferred(w http.ResponseWriter, r *http.Request
 	if !ok {
 		return
 	}
-	n, err := s.BootstrapInferredInventory(r.Context(), r.PathValue("project"), actor.ID, actor.Name, actorSubj(r))
+	var req BootstrapInferredRequest
+	if !httpx.DecodeLimit(w, r, &req, 64<<10) {
+		return
+	}
+	res, err := s.BootstrapInferredInventory(r.Context(), r.PathValue("project"), req.Product, actor.ID, actor.Name, actorSubj(r))
+	if errors.Is(err, ErrBootstrapNeedsProduct) {
+		httpx.FailField(w, "product", "请先选择产品版本再推断存量")
+		return
+	}
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"inserted": n})
+	httpx.WriteJSON(w, http.StatusOK, res)
 }
 
 func (s *Service) handleConfirmInferred(w http.ResponseWriter, r *http.Request) {

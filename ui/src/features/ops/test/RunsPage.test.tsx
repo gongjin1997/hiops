@@ -191,6 +191,17 @@ it("切换环境只清除执行列表的日期与分页，保留类型、状态�
   expect(switchEnvPath("/console/env/lab/home", search, "next", "home")).toBe("/console/env/next/home" + search);
 });
 
+it("Chrome 92 没有 URLSearchParams.size 时清空日期不留下多余的问号", () => {
+  const desc = Object.getOwnPropertyDescriptor(URLSearchParams.prototype, "size");
+  Object.defineProperty(URLSearchParams.prototype, "size", { configurable: true, get: () => undefined });
+  try {
+    expect(switchEnvPath(page, "?range=today&page=2", "next", "ops/runs")).toBe("/console/env/next/ops/runs");
+    expect(switchEnvPath(page, "?range=today&status=failed", "next", "ops/runs")).toBe("/console/env/next/ops/runs?status=failed");
+  } finally {
+    if (desc) Object.defineProperty(URLSearchParams.prototype, "size", desc);
+  }
+});
+
 it("仅指定结束日时不填开始日，带偏移的旧链接保持瞬时精度", async () => {
   mount("?to=2024-10-06", [check], [read], "Australia/Lord_Howe");
   await screen.findByText(check.name);

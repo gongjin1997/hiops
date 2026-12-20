@@ -142,6 +142,33 @@ func (s *Service) claimReleaseTask(w http.ResponseWriter, r *http.Request) {
 	}{work, work == nil})
 }
 
+// heartbeatReleaseAgent marks the node online without claiming work (N-02). Like a poll, it
+// keeps the node's queued releases waiting, because the node will take them once its current
+// operation ends.
+func (s *Service) heartbeatReleaseAgent(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	tx, agent, err := s.ReleaseAgentTransaction(ctx, r)
+	if err != nil {
+		httpx.RespondReleaseError(w, err)
+		return
+	}
+	defer tx.Rollback()
+	if err := TouchReleaseAgent(ctx, tx, agent); err != nil {
+		httpx.RespondReleaseError(w, err)
+		return
+	}
+	softwareInstall := httpx.HeaderOrCompat(r.Header, httpx.CanonicalSoftwareInstallHeader, httpx.LegacySoftwareInstallHeader) == "1"
+	if err := keepPollingNodeTasksQueued(ctx, tx, agent, softwareInstall); err != nil {
+		httpx.RespondReleaseError(w, err)
+		return
+	}
+	if err := tx.Commit(); err != nil {
+		httpx.RespondReleaseError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 func (s *Service) takeReleaseTask(ctx context.Context, tx *sql.Tx, agent ReleaseAgentIdentity, softwareInstall bool) (*releaseWork, error) {
 	if err := recoverReleaseTasks(ctx, tx, agent.Project, agent.ID); err != nil {
 		return nil, err
@@ -222,6 +249,11 @@ WHERE id=$1`, work.TaskID, work.Attempt, ReleaseHash([]byte(lease)), previous, w
 
 // releaseQueueWait is how long a queued task may wait for a node that has stopped polling.
 const releaseQueueWait = "45 minutes"
+
+// releaseNodeGone is true for a task row whose node has not polled for releaseQueueWait. A queued
+// task with an uncertain result waits for its node to report what it installed, and gives up only
+// when that node has stopped coming (R-02).
+const releaseNodeGone = "COALESCE(n.last_seen,'-infinity'::timestamptz)<=clock_timestamp()-interval '" + releaseQueueWait + "'"
 
 // keepPollingNodeTasksQueued pushes back the expiry of the queued tasks of a node that is
 // polling right now. Such a task is only waiting for its turn: behind an earlier task on the
@@ -527,21 +559,21 @@ SELECT t.id,t.release_id,t.node_id,t.status,t.attempt,t.progress,r.cancel_reques
 FROM release_tasks t JOIN release_records r ON r.id=t.release_id JOIN node_agents n ON n.id=t.node_id
 WHERE r.project_id=$1 AND ($2='' OR t.node_id=$2) AND
 	((t.status='running' AND t.lease_until<=clock_timestamp()) OR
-	 (t.status='queued' AND ((NOT t.result_uncertain AND t.expires_at<=clock_timestamp()) OR n.environment<>r.environment)))
+	 (t.status='queued' AND ((t.expires_at<=clock_timestamp() AND (NOT t.result_uncertain OR `+releaseNodeGone+`)) OR n.environment<>r.environment)))
 ORDER BY t.queue_seq LIMIT 200`, project, node)
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
 	type expiredTask struct {
-		id, release, node, previous       string
+		id, release, node, status         string
 		attempt, progress                 int
 		cancel, uncertain, expired, moved bool
 	}
 	var expired []expiredTask
 	for rows.Next() {
 		var t expiredTask
-		if err := rows.Scan(&t.id, &t.release, &t.node, &t.previous, &t.attempt, &t.progress, &t.cancel, &t.uncertain, &t.expired, &t.moved); err != nil {
+		if err := rows.Scan(&t.id, &t.release, &t.node, &t.status, &t.attempt, &t.progress, &t.cancel, &t.uncertain, &t.expired, &t.moved); err != nil {
 			return err
 		}
 		expired = append(expired, t)
@@ -555,8 +587,14 @@ ORDER BY t.queue_seq LIMIT 200`, project, node)
 	affected := map[string]bool{}
 	for _, t := range expired {
 		state, message := "queued", "节点租约过期，等待重新领取"
+		// A task whose result is uncertain goes back to the queue so that its node can report
+		// what it actually installed. That wait is bounded: a queued uncertain task is only
+		// selected here once its expiry passed and its node has not polled for releaseQueueWait
+		// (releaseNodeGone), so it fails instead of keeping the release, its cancel, retry and
+		// rollback blocked forever (R-02).
+		reconcileWait := t.uncertain && !t.moved && !(t.status == "queued" && t.expired)
 		switch {
-		case t.uncertain && !t.moved:
+		case reconcileWait:
 			message = "待节点核对已安装版本"
 		case t.cancel && !t.uncertain:
 			state, message = "cancelled", "取消意图已生效"
@@ -604,7 +642,7 @@ func (s *Service) sweepReleases(ctx context.Context) error {
 	rows, err := s.DB.QueryContext(ctx, `
 SELECT DISTINCT r.project_id FROM release_tasks t JOIN release_records r ON r.id=t.release_id JOIN node_agents n ON n.id=t.node_id
 WHERE (t.status='running' AND t.lease_until<=clock_timestamp()) OR
-	(t.status='queued' AND ((NOT t.result_uncertain AND t.expires_at<=clock_timestamp()) OR n.environment<>r.environment))
+	(t.status='queued' AND ((t.expires_at<=clock_timestamp() AND (NOT t.result_uncertain OR `+releaseNodeGone+`)) OR n.environment<>r.environment))
 ORDER BY r.project_id LIMIT 100`)
 	if err != nil {
 		return err
