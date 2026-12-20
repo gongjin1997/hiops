@@ -74,15 +74,7 @@ func (s saltService) saltFileRuleOperation(w http.ResponseWriter, r *http.Reques
 		return nil, err
 	}
 	defer tx.Rollback()
-	var isAdmin bool
-	var role string
-	err = tx.QueryRowContext(ctx, `SELECT u.is_admin, coalesce(m.role,'')
- FROM iam_users u LEFT JOIN iam_memberships m ON m.project_id=$1 AND m.user_id=u.id
- WHERE u.id=$2 AND u.account_status='active' FOR SHARE OF u`, v.Environment, v.ID).Scan(&isAdmin, &role)
-	if errors.Is(err, sql.ErrNoRows) || err == nil && !isAdmin && role != "admin" {
-		return nil, configError("需要当前环境管理员")
-	}
-	if err != nil {
+	if err = requireSaltManager(ctx, tx, v); err != nil {
 		return nil, err
 	}
 	if r.Method != http.MethodGet {
@@ -155,7 +147,7 @@ func currentSaltFileBinding(ctx context.Context, tx *sql.Tx, v httpx.PortalViewe
 	err = tx.QueryRowContext(ctx, `SELECT b.grant_id::text,m.id,m.revision,m.endpoint,b.minion_id
  FROM node_salt_minion_bindings b JOIN node_salt_masters m ON m.id=b.master_id
  WHERE b.app_id=$1 AND b.asset_id=$2 AND b.host_name=$3 AND b.host_ip=$4 FOR SHARE OF b,m`, v.App, h.id, h.name, h.ip).Scan(&grant, &id, &revision, &endpoint, &minion)
-	if errors.Is(err, sql.ErrNoRows) || err == nil && (!h.canUse(id) || !usableSaltEndpoint(endpoint) || !exactSaltMinion.MatchString(minion)) {
+	if errors.Is(err, sql.ErrNoRows) || err == nil && (!h.canUse(id) || !usableSaltEndpoint(endpoint) || !ValidMinionID(minion)) {
 		return "", 0, nil
 	}
 	return grant, revision, err

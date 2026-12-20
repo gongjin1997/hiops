@@ -497,7 +497,7 @@ WHERE key_value IS NOT NULL AND left(key_value, $1) = $2 ORDER BY id`, len(prefi
 		} else if ok {
 			var c, a, l int64
 			var fails []VerifyFailure
-			rows, err := tx.QueryContext(ctx, `SELECT id, secret FROM `+masterTable+` WHERE octet_length(secret) > 0 ORDER BY id`)
+			rows, err := tx.QueryContext(ctx, `SELECT id, secret,host(address),coalesce(properties->>'source'='api_v1',false) FROM `+masterTable+` WHERE octet_length(secret) > 0 ORDER BY id`)
 			if err != nil {
 				_ = tx.Rollback()
 				return report, err
@@ -505,12 +505,14 @@ WHERE key_value IS NOT NULL AND left(key_value, $1) = $2 ORDER BY id`, len(prefi
 			for rows.Next() {
 				var id int64
 				var sealed []byte
-				if err := rows.Scan(&id, &sealed); err != nil {
+				var address string
+				var canonical bool
+				if err := rows.Scan(&id, &sealed, &address, &canonical); err != nil {
 					rows.Close()
 					_ = tx.Rollback()
 					return report, err
 				}
-				owner := "master/" + sc.envID + "/" + strconv.FormatInt(id, 10)
+				owner := keyring.SaltMasterOwner(sc.envID, id, address, canonical)
 				checkOne(scopeName, "master_configs", strconv.FormatInt(id, 10), owner, sealed, false, &c, &a, &l, &fails)
 			}
 			rows.Close()

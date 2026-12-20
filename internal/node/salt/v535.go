@@ -8,9 +8,6 @@ import (
 	"path"
 	"regexp"
 	"slices"
-	"strconv"
-
-	"hiops/internal/keyring"
 	"strings"
 )
 
@@ -31,7 +28,7 @@ func ValidSaltManagedPath(pathname string) bool {
 // a registered Salt 3008.6 master. It prefers read-only wheel key.list_all +
 // local test.ping, and falls back gracefully to test.ping when wheel is restricted.
 func (s *SaltBackend) CheckMinionStatus(ctx context.Context, target SaltTarget) (string, error) {
-	if !exactSaltMinion.MatchString(target.Minion) {
+	if !ValidMinionID(target.Minion) {
 		return "unregistered", ErrSaltUpstream
 	}
 	return s.minionStatus(ctx, target, false)
@@ -48,17 +45,12 @@ func (s *SaltBackend) InspectMinion(ctx context.Context, t *SaltTarget, v1 bool)
 	if !t.Inspectable() {
 		return "", ErrSaltUpstream
 	}
-	if v1 {
-		pass, err := keyring.OpenCredential(s.key, "salt-master/"+s.environment+"/"+t.Master.ip, t.Master.credential)
-		if err != nil || pass == "" {
-			return "", ErrSaltUpstream
-		}
-		t.Master.credential, err = keyring.SealCredential(s.key, "master/"+s.environment+"/"+strconv.FormatInt(t.Master.ID, 10), pass)
-		if err != nil {
-			return "", ErrSaltUpstream
-		}
+	t.Master.canonicalV1 = v1
+	status, err := s.minionStatus(ctx, *t, true)
+	if err != nil {
+		return "", err
 	}
-	return s.minionStatus(ctx, *t, true)
+	return status, nil
 }
 
 func (s *SaltBackend) minionStatus(ctx context.Context, target SaltTarget, strict bool) (string, error) {
@@ -151,7 +143,10 @@ func (s *SaltBackend) checkMinionStatusWithToken(ctx context.Context, target Sal
 		if !haveKeys {
 			return "", code, ErrSaltUpstream
 		}
-		if state == "registered" && (!found || v == false || v == "false") {
+		// Salt 3008.6 can return a diagnostic string for an accepted, offline key.
+		msg, _ := v.(string)
+		firstLine, _, _ := strings.Cut(msg, "\n")
+		if state == "registered" && (!found || v == false || v == "false" || firstLine == "Minion did not return. [No response]") {
 			state = "timeout"
 		}
 		return state, code, nil

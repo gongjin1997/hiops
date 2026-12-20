@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -79,9 +80,42 @@ func SyncHostAgentChannelTx(ctx context.Context, envTx *sql.Tx, app, hostID, nod
 	return catalog.Persist(ctx, envTx, catalog.HostKind, host, true)
 }
 
+func updateSaltPip(host catalog.Doc, masterID int64, remove bool) {
+	master := strconv.FormatInt(masterID, 10)
+	var parts []string
+	seen := map[string]bool{}
+	for raw := range strings.SplitSeq(host.Str("pip"), ",") {
+		item := strings.TrimSpace(raw)
+		if item == "" || seen[item] || remove && item == master {
+			continue
+		}
+		seen[item] = true
+		parts = append(parts, item)
+	}
+	if !remove && !seen[master] {
+		parts = append(parts, master)
+	}
+	if len(parts) > 0 {
+		host["pip"] = strings.Join(parts, ",")
+	} else {
+		delete(host, "pip")
+	}
+}
+
 // SyncHostSaltChannelTx updates a CMDB host document's Salt execution channel fields
 // when a Salt Minion binding is written (masterID > 0) or removed (masterID == 0).
+// When binding, it also ensures masterID is present in payload.pip while preserving
+// any existing comma-separated master IDs.
 func SyncHostSaltChannelTx(ctx context.Context, envTx *sql.Tx, app, hostID string, masterID int64, minionID, actor string) error {
+	return updateHostSaltTx(ctx, envTx, app, hostID, masterID, minionID, actor, false)
+}
+
+// ClearDeletedSaltMasterTx prunes a deleted master without disturbing another binding.
+func ClearDeletedSaltMasterTx(ctx context.Context, envTx *sql.Tx, app, hostID string, masterID int64, actor string) error {
+	return updateHostSaltTx(ctx, envTx, app, hostID, masterID, "", actor, true)
+}
+
+func updateHostSaltTx(ctx context.Context, envTx *sql.Tx, app, hostID string, masterID int64, minionID, actor string, deleted bool) error {
 	if envTx == nil || hostID == "" {
 		return nil
 	}
@@ -98,9 +132,16 @@ func SyncHostSaltChannelTx(ctx context.Context, envTx *sql.Tx, app, hostID strin
 	if err = json.Unmarshal(raw, &host); err != nil {
 		return err
 	}
-	if masterID > 0 && strings.TrimSpace(minionID) != "" {
+	if deleted {
+		updateSaltPip(host, masterID, true)
+		if catalog.HostInt64(host["salt_master_id"]) == masterID {
+			delete(host, "salt_master_id")
+			delete(host, "salt_minion_id")
+		}
+	} else if masterID > 0 && strings.TrimSpace(minionID) != "" {
 		host["salt_master_id"] = masterID
 		host["salt_minion_id"] = strings.TrimSpace(minionID)
+		updateSaltPip(host, masterID, false)
 	} else {
 		delete(host, "salt_master_id")
 		delete(host, "salt_minion_id")
@@ -1260,6 +1301,7 @@ func (s *NativeService) buildHostAssetViews(ctx context.Context, project, app st
 		minionID string
 	}
 	saltByAsset := map[string]saltLive{}
+	saltSynced := false
 	saltTable := "node_salt_minion_bindings"
 	if catalog.TableExistsIn(ctx, envQ, saltTable) {
 		if rows, err := envQ.QueryContext(ctx, `SELECT asset_id, master_id, minion_id FROM `+saltTable+` WHERE app_id=$1`, app); err == nil {
@@ -1270,7 +1312,9 @@ func (s *NativeService) buildHostAssetViews(ctx context.Context, project, app st
 					saltByAsset[aid] = saltLive{masterID: masterID, minionID: mid}
 				}
 			}
-			_ = rows.Err()
+			if rows.Err() == nil {
+				saltSynced = true
+			}
 			rows.Close()
 		}
 	}
@@ -1362,10 +1406,13 @@ func (s *NativeService) buildHostAssetViews(ctx context.Context, project, app st
 				v.LifecycleStatus = catalog.HostLifecycleRetired
 			}
 		}
-		// Enrich Salt live state.
+		// Enrich Salt live state from authoritative node_salt_minion_bindings when available.
 		if sl, ok := saltByAsset[id]; ok {
 			v.SaltMasterID = sl.masterID
 			v.SaltMinionID = sl.minionID
+		} else if saltSynced {
+			v.SaltMasterID = 0
+			v.SaltMinionID = ""
 		}
 		switch {
 		case v.GoNodeID != "":

@@ -84,7 +84,7 @@ func (s *SaltBackend) fileJobProof(target SaltTarget, jid, destination, digest s
 }
 
 func validSaltFileTarget(target SaltTarget) bool {
-	return target.AssetID != "" && target.Grant != "" && exactSaltMinion.MatchString(target.Minion) &&
+	return target.AssetID != "" && target.Grant != "" && ValidMinionID(target.Minion) &&
 		target.Master.ID > 0 && target.Master.Revision > 0 && usableSaltEndpoint(target.Master.endpoint)
 }
 

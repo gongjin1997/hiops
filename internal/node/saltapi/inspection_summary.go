@@ -50,8 +50,10 @@ func (i inspection) nodes(ctx context.Context, out map[string]any, c *summaryCur
 	}
 	defer tx.Rollback()
 	var total, online, active int
-	if err = tx.QueryRowContext(ctx, `SELECT count(*),count(*) FILTER (WHERE disabled_at IS NULL AND retired_at IS NULL AND last_seen >= $2 AND last_seen <= $3)
- FROM node_agents WHERE project_id=$1`, i.env, i.now.Add(-2*time.Minute), i.now).Scan(&total, &online); err != nil {
+	var observed time.Time
+	if err = tx.QueryRowContext(ctx, `SELECT statement_timestamp(), count(*),count(*) FILTER (WHERE disabled_at IS NULL AND retired_at IS NULL
+ AND last_seen BETWEEN statement_timestamp() - interval '2 minutes' AND statement_timestamp())
+ FROM node_agents WHERE project_id=$1`, i.env).Scan(&observed, &total, &online); err != nil {
 		return err
 	}
 	nodes := []map[string]any{}
@@ -79,7 +81,7 @@ func (i inspection) nodes(ctx context.Context, out map[string]any, c *summaryCur
 				status, detail = "retired", "节点已退服"
 			case disabled.Valid:
 				status, detail = "disabled", "节点已停用"
-			case recent(i.now, seen):
+			case recent(observed, seen):
 				status, detail = "online", fmt.Sprintf("Go Agent 心跳正常（%s）", seen.Time.UTC().Format(time.RFC3339))
 				active++
 			}

@@ -18,6 +18,7 @@ import (
 	"github.com/lib/pq"
 
 	"hiops/internal/audit"
+	cmdbhost "hiops/internal/cmdb/host"
 	"hiops/internal/httpx"
 	"hiops/internal/iam/perm"
 	"hiops/internal/keyring"
@@ -245,9 +246,10 @@ func (s *Service) handleCreateMaster(w http.ResponseWriter, r *http.Request) {
 	} else if u, err := url.Parse(in.Endpoint); err != nil || u.Host == "" || (u.Scheme != "https" && u.Scheme != "http") {
 		fe.Add("endpoint", "Salt 主控接口地址格式无效")
 	}
+	addr, addrErr := netip.ParseAddr(in.Address)
 	if in.Address == "" {
 		fe.Add("address", "请填写 Salt 主控 IP 地址")
-	} else if addr, err := netip.ParseAddr(in.Address); err != nil || addr.Zone() != "" {
+	} else if addrErr != nil || addr.Zone() != "" {
 		fe.Add("address", "Salt 主控 IP 地址无效")
 	}
 	if len(in.Username) < 3 {
@@ -267,7 +269,8 @@ func (s *Service) handleCreateMaster(w http.ResponseWriter, r *http.Request) {
 		httpx.FailField(w, "endpoint", "Salt 主控地址未通过出站安全校验")
 		return
 	}
-	sealed, err := keyring.SealCredential(s.CredentialKey, "salt-master/"+envID+"/"+in.Address, in.Password)
+	in.Address = addr.String()
+	sealed, err := keyring.SealCredential(s.CredentialKey, keyring.SaltMasterOwner(envID, 0, in.Address, true), in.Password)
 	if err != nil {
 		logSafeError(w, r, "salt.master.seal", http.StatusUnprocessableEntity, err)
 		httpx.Fail(w, http.StatusUnprocessableEntity, "加密 Salt 主控凭据失败")
@@ -308,13 +311,21 @@ func (s *Service) handleDeleteMaster(w http.ResponseWriter, r *http.Request) {
 		httpx.InternalError(w, err)
 		return
 	}
-	res, err := envDB.ExecContext(r.Context(), `DELETE FROM node_salt_masters WHERE id=$1`, id)
+	tx, err := envDB.BeginTx(r.Context(), nil)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
 	}
-	if n, _ := res.RowsAffected(); n == 0 {
+	defer tx.Rollback()
+	if err = salt.DeleteMasterTx(r.Context(), tx, id, actor.ID); errors.Is(err, sql.ErrNoRows) {
 		httpx.Fail(w, http.StatusNotFound, "Salt 主控不存在")
+		return
+	} else if err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
+	if err = tx.Commit(); err != nil {
+		httpx.InternalError(w, err)
 		return
 	}
 	s.recordAudit(r.Context(), envID, actor, "node.salt.master.delete", strconv.FormatInt(id, 10), nil)
@@ -400,19 +411,45 @@ func (s *Service) handleUpsertBinding(w http.ResponseWriter, r *http.Request) {
 	}
 	if in.MinionID == "" {
 		fe.Add("minionId", "请填写 Salt Minion 标识")
+	} else if !salt.ValidMinionID(in.MinionID) {
+		fe.Add("minionId", "请填写精确的 Minion 标识")
 	}
 	if fe.Any() {
 		httpx.FailFields(w, fe.List())
 		return
 	}
+	ctx := r.Context()
+	tx, err := envDB.BeginTx(ctx, nil)
+	if err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
+	defer tx.Rollback()
+	reason, err := salt.ValidateBindingTx(ctx, tx, envID, appID, in.AssetID, in.HostName, in.HostIP, in.MasterID)
+	if err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
+	if reason != "" {
+		httpx.Fail(w, http.StatusConflict, reason)
+		return
+	}
 	var grantID string
-	if err := envDB.QueryRowContext(r.Context(), `INSERT INTO node_salt_minion_bindings(app_id, asset_id, host_name, host_ip, master_id, minion_id, actor, updated_at)
+	if err := tx.QueryRowContext(ctx, `INSERT INTO node_salt_minion_bindings(app_id, asset_id, host_name, host_ip, master_id, minion_id, actor, updated_at)
 VALUES($1,$2,$3,$4,$5,$6,$7,clock_timestamp())
 ON CONFLICT(app_id, asset_id) DO UPDATE SET
  host_name=EXCLUDED.host_name, host_ip=EXCLUDED.host_ip, master_id=EXCLUDED.master_id, minion_id=EXCLUDED.minion_id,
  grant_id=gen_random_uuid(), actor=EXCLUDED.actor, updated_at=clock_timestamp()
 RETURNING grant_id::text`, appID, in.AssetID, in.HostName, in.HostIP, in.MasterID, in.MinionID, actor.ID).Scan(&grantID); err != nil {
 		writeSaltBindingUpsertError(w, r, err)
+		return
+	}
+	if err = cmdbhost.SyncHostSaltChannelTx(ctx, tx, appID, in.AssetID, in.MasterID, in.MinionID, actor.ID); err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
+	if err = tx.Commit(); err != nil {
+		httpx.InternalError(w, err)
 		return
 	}
 	s.recordAudit(r.Context(), envID, actor, "node.salt.binding.save", in.AssetID, map[string]any{"masterId": in.MasterID, "minionId": in.MinionID})
@@ -442,13 +479,24 @@ func (s *Service) handleDeleteBinding(w http.ResponseWriter, r *http.Request) {
 		httpx.InternalError(w, err)
 		return
 	}
-	res, err := envDB.ExecContext(r.Context(), `DELETE FROM node_salt_minion_bindings WHERE app_id=$1 AND asset_id=$2`, appID, assetID)
+	ctx := r.Context()
+	tx, err := envDB.BeginTx(ctx, nil)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
 	}
-	if n, _ := res.RowsAffected(); n == 0 {
+	defer tx.Rollback()
+	err = salt.DeleteBindingTx(ctx, tx, appID, assetID, actor.ID, nil)
+	if errors.Is(err, sql.ErrNoRows) {
 		httpx.Fail(w, http.StatusNotFound, "Salt 归属绑定不存在")
+		return
+	}
+	if err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
+	if err = tx.Commit(); err != nil {
+		httpx.InternalError(w, err)
 		return
 	}
 	s.recordAudit(r.Context(), envID, actor, "node.salt.binding.delete", assetID, nil)
