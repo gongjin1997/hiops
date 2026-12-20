@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/lib/pq"
+	"hiops/internal/audit"
 	"hiops/internal/httpx"
 	"hiops/internal/store"
 )
@@ -202,6 +203,11 @@ func CreateRunningCheckRunTx(ctx context.Context, tx *sql.Tx, run CheckRun) (Che
  VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
 		run.ID, run.ProjectID, checkIDArg, run.TriggerType, run.TriggerRef, run.Status,
 		run.TotalItems, run.PassedItems, run.PassRate, run.Summary, run.StartedBy, run.StartedAt, run.FinishedAt)
+	// Manual platform and node trials share this insert. Audit the run once,
+	// not each attempt, and never include the check configuration.
+	if err == nil && run.TriggerType == TriggerManual && run.StartedBy != "" {
+		err = audit.Record(ctx, tx, run.ProjectID, run.StartedBy, "observe.check.run", run.ID)
+	}
 	return run, err
 }
 
