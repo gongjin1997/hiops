@@ -112,12 +112,35 @@ func (s *Service) overviewAttention(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, 200, out)
 }
 
-// A version may belong to several projects. Only return a destination when
-// the scope resolves uniquely. Rollback and removal sources are not inferred.
+// A version may belong to several projects with different deployed services (D-05).
+// Only return a destination when exactly one usable (non-sealed) project in the same
+// environment and product is covered by latest and has no newer covering precheck.
+// Rollback and dialingTest sources are never inferred.
 const precheckProjectSQL = `(SELECT CASE WHEN count(*)=1 THEN min(p.id) END
- FROM delivery_v2_projects p WHERE p.env_id=latest.env_id AND p.product=latest.product
+ FROM delivery_v2_projects p
+ CROSS JOIN LATERAL (
+  SELECT coalesce(jsonb_agg(DISTINCT i.service_name), '[]'::jsonb) AS services
+  FROM delivery_v2_plan_items i
+  WHERE i.env_id=p.env_id AND i.project_id=p.id
+    AND i.to_version_id=latest.version_id AND i.action NOT IN ('skip','check')
+ ) need
+ WHERE p.env_id=latest.env_id AND p.product=latest.product
  AND latest.version_id<>'' AND p.target_version_id=latest.version_id
- AND p.scenario NOT IN ('dialingTest','rollback'))`
+ AND p.scenario NOT IN ('dialingTest','rollback')
+ AND p.status NOT IN ('accepted','abandoned')
+ AND (
+  jsonb_array_length(latest.services)=0
+  OR (jsonb_array_length(need.services)>0 AND latest.services @> need.services)
+ )
+ AND NOT EXISTS (
+  SELECT 1 FROM delivery_precheck_runs n
+  WHERE n.env_id=latest.env_id AND n.version_id=latest.version_id
+    AND (n.created_at,n.id)>(latest.created_at,latest.id)
+    AND (
+     CASE WHEN jsonb_typeof(n.services)='array' THEN jsonb_array_length(n.services) ELSE 0 END = 0
+     OR (jsonb_array_length(need.services)>0 AND jsonb_typeof(n.services)='array' AND n.services @> need.services)
+    )
+ ))`
 
 // Resolve the business version label only from a trusted, ready product version
 // belonging to the same product and visible to this environment (platform v2 or
@@ -134,11 +157,25 @@ const precheckVersionLabelSQL = `coalesce((SELECT btrim(v.version)
    AND btrim(v.version)<>''
    AND v.version !~ '[[:cntrl:]]'), '')`
 
-// The gate selects by environment and version, including the ID tie break.
-const attentionSQL = `WITH latest AS (
- SELECT DISTINCT ON (version_id) id,env_id,product,version_id,created_at,gate_satisfied
+// Align with site.latestCoveringPrecheck (D-05): a newer run supersedes an older
+// run for the same (env_id, version_id) only when the newer run covers all
+// services checked by the older run (empty services = whole version).
+const attentionSQL = `WITH precheck_runs AS (
+ SELECT id,env_id,product,version_id,created_at,gate_satisfied,
+        CASE WHEN jsonb_typeof(services)='array' THEN services ELSE '[]'::jsonb END AS services
  FROM delivery_precheck_runs WHERE $3 AND env_id=$1 AND version_id<>''
- ORDER BY version_id,created_at DESC,id DESC
+), latest AS (
+ SELECT r.id,r.env_id,r.product,r.version_id,r.created_at,r.gate_satisfied,r.services
+ FROM precheck_runs r
+ WHERE NOT EXISTS (
+  SELECT 1 FROM precheck_runs n
+  WHERE n.version_id=r.version_id
+    AND (n.created_at,n.id)>(r.created_at,r.id)
+    AND (
+     jsonb_array_length(n.services)=0
+     OR (jsonb_array_length(r.services)>0 AND n.services @> r.services)
+    )
+ )
 ), tasks AS MATERIALIZED (
  SELECT 'manifest_revision'::text AS kind, m.id, m.service_name, m.created_at AS at,
         m.revision, ''::text AS project_id, ''::text AS project_name, ''::text AS target_key,
