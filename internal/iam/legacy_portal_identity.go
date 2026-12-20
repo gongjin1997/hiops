@@ -113,7 +113,7 @@ WITH apps AS (
 	FROM env_environments p
 	JOIN env_portal_app_oids i ON i.project_id=p.id
 	LEFT JOIN iam_memberships m ON m.project_id=p.id AND m.user_id=$1
-	WHERE $5 OR m.user_id IS NOT NULL
+	WHERE p.deleted_at IS NULL AND ($5 OR m.user_id IS NOT NULL)
 )
 SELECT id, name, app_id, role, app_oid FROM apps
 WHERE ($4='' OR app_id ILIKE '%' || $4 || '%')

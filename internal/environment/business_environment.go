@@ -110,7 +110,7 @@ func (s *Service) BusinessEnvironment(r *http.Request, actor string) (environmen
  FROM env_environments p
  JOIN iam_users u ON u.id=$1 AND `+iam.ActiveLocalAccount+`
  LEFT JOIN iam_memberships m ON m.project_id=p.id AND m.user_id=u.id
- WHERE p.id=$2 AND (u.is_admin OR m.user_id IS NOT NULL)`, actor, id)
+ WHERE p.id=$2 AND p.deleted_at IS NULL AND (u.is_admin OR m.user_id IS NOT NULL)`, actor, id)
 	return s.scanEnvironment(row)
 }
 

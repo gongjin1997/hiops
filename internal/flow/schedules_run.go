@@ -235,9 +235,14 @@ func (s *Service) RunSchedules(ctx context.Context) {
 	}
 }
 
+// liveScheduleEnvironment keeps the schedules of a deleted environment (P6-15)
+// from firing. They stay as they were; they are just never due again.
+const liveScheduleEnvironment = `
+ AND NOT EXISTS(SELECT 1 FROM env_environments gone WHERE gone.id=flow_schedules.project_id AND gone.deleted_at IS NOT NULL)`
+
 func (s *Service) pollSchedules(ctx context.Context) error {
 	rows, err := s.DB.QueryContext(ctx, `SELECT project_id,id FROM flow_schedules
-WHERE state='active' AND next_run_at<=clock_timestamp() ORDER BY next_run_at,project_id,id LIMIT 200`)
+WHERE state='active' AND next_run_at<=clock_timestamp()`+liveScheduleEnvironment+` ORDER BY next_run_at,project_id,id LIMIT 200`)
 	if err != nil {
 		return err
 	}

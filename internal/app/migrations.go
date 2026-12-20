@@ -276,6 +276,7 @@ func SchemaMigrations() []store.Migration {
 		{Version: 187, Name: "迁移可无损确定的旧 fileOps 与 userOps 模板步骤为 5.15 具体步骤", DDL: hostaction.LegacyAggregateStepsSchema, PerEnvironment: true},
 		{Version: 188, Name: "定时任务可以取消：取消后不再触发、从列表移除，名称可再用", DDL: flow.ScheduleCancelSchema, PerEnvironment: false},
 		{Version: 189, Name: "清理没有产品或主机的推断存量台账", DDL: site.InferredCleanupSchema, PerEnvironment: false},
+		{Version: 190, Name: "环境可以删除：标记删除时间，数据保留，名称可再用", DDL: environment.SoftDeleteSchema, PerEnvironment: false},
 	}
 }
 

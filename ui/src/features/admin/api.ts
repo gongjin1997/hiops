@@ -53,6 +53,8 @@ export interface SystemEnvironment {
   changeApprovalRequired: boolean;
   description: string;
   revision: number;
+  /** 安装时创建的环境，不能删除（P6-15）。旧服务不返回。 */
+  builtin?: boolean;
 }
 
 export interface SystemEnvironmentInput {
@@ -726,6 +728,9 @@ export const adminApi = {
   createEnvironment: (body: SystemEnvironmentInput) => api.post<SystemEnvironment>("/system/environments", body),
   updateEnvironment: (id: string, body: SystemEnvironmentInput) =>
     api.patch<SystemEnvironment>(`/system/environments/${enc(id)}`, body),
+  /** 删除环境（P6-15，标记删除）：带修订号，别人刚改过时返回 409。 */
+  deleteEnvironment: (env: Pick<SystemEnvironment, "id" | "revision">) =>
+    api.delete<{ deleted: boolean; id: string }>(`/system/environments/${enc(env.id)}`, { query: { revision: env.revision } }),
   lookupEnvMember: (envId: string, username: string, signal: AbortSignal) =>
     api.get<EnvironmentMember>(`/system/environments/${enc(envId)}/members/lookup`, memberOptions(signal, { query: { username } })),
   setEnvMember: (envId: string, userId: string, role: string, signal: AbortSignal) => {

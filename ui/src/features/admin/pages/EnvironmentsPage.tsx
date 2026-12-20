@@ -1,4 +1,5 @@
-// 环境管理列表（docs/design/页面设计.md 7.7，P1）：环境名称、类型、我的角色、参数来源、运行情况（P6-15）、说明、操作（编辑、成员、设为默认环境）。
+// 环境管理列表（docs/design/页面设计.md 7.7，P1）：环境名称、类型、我的角色、参数来源、运行情况（P6-15）、说明、操作（编辑、成员、详情，更多：设为默认环境、删除）。
+// 删除（P6-15）是 L3：输入环境名称确认；后端只标记删除，安装时创建的环境不能删，还有执行没结束时返回 409，错误留在确认框里。
 import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 import { Button, Flex, Tag } from "antd";
@@ -11,11 +12,11 @@ import { useAction } from "@/lib/query/action";
 import { enc } from "@/lib/request/client";
 import { formatDuration } from "@/lib/format";
 import { labelOf } from "@/lib/status";
-import { adminKeys, usePlatformBusinessMetrics, useSystemEnvironments, type EnvQueueBreakdown, type SystemEnvironment } from "../api";
+import { adminApi, adminKeys, usePlatformBusinessMetrics, useSystemEnvironments, type EnvQueueBreakdown, type SystemEnvironment } from "../api";
 import { EnvEditDrawer } from "../sections/EnvEditDrawer";
 import { normalizeEnvRole } from "../util";
 import s from "../admin.module.css";
-import { DataTable, Hint, RowActions, StatusTag, type Column } from "@/foundation";
+import { DataTable, Hint, RowActions, StatusTag, useConfirm, type Column } from "@/foundation";
 
 const E = msg.admin.env;
 const C = msg.admin.common;
@@ -63,6 +64,22 @@ export function EnvironmentsPage() {
   const setDefault = useAction((env: SystemEnvironment) => selectSessionEnvironment(env.id), {
     invalidate: [adminKeys.envs, envKeys.list],
     success: (_, env) => E.defaultSwitched(env.name),
+  });
+  const confirm = useConfirm();
+  const remove = useAction((env: SystemEnvironment) => adminApi.deleteEnvironment(env), {
+    invalidate: [adminKeys.envs, envKeys.list],
+    success: (_, env) => E.deleted(env.name),
+    errorToast: false,
+  });
+  const askDelete = (r: SystemEnvironment) => void confirm({
+    title: E.deleteTitle(r.name),
+    content: E.deleteBody,
+    okText: E.deleteOk,
+    danger: true,
+    typeToConfirm: r.name,
+    typeKind: "environment",
+    productionLabel: normalizeEnvClass(r.class) === "production" ? msg.common.productionTarget(r.name) : undefined,
+    onOk: () => remove.mutateAsync(r),
   });
 
   const rows = useMemo(() => {
@@ -137,6 +154,10 @@ export function EnvironmentsPage() {
             { key: "members", label: E.membersAction, onClick: () => navigate(`/console/admin/environments/${enc(r.id)}/members`) },
             { key: "detail", label: C.detail, onClick: () => navigate(`/console/admin/environments/${enc(r.id)}/basic`) },
             !r.selected && r.role ? { key: "default", label: E.setDefault, onClick: () => setDefault.mutate(r) } : false,
+            canWrite && {
+              key: "delete", label: E.deleteAction, danger: true, onClick: () => askDelete(r),
+              disabled: !!r.builtin, disabledReason: E.builtinNoDelete,
+            },
           ]}
         />
       ),

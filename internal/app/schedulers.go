@@ -90,7 +90,9 @@ func (c *envDirectoryCache) list(ctx context.Context) []string {
 }
 
 func (s *Server) initializedEnvironmentIDs(ctx context.Context) ([]string, error) {
-	rows, err := s.DB.QueryContext(ctx, "SELECT environment_id FROM env_storages ORDER BY environment_id")
+	// Deleted environments (P6-15) get no more background work; their data stays as it is.
+	rows, err := s.DB.QueryContext(ctx, `SELECT s.environment_id FROM env_storages s
+ JOIN env_environments e ON e.id=s.environment_id AND e.deleted_at IS NULL ORDER BY s.environment_id`)
 	if err != nil {
 		return nil, err
 	}

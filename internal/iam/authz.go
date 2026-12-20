@@ -110,11 +110,23 @@ type AuthzQueryer interface {
 
 // UserEnvLevel reads a user's single environment level directly from iam_memberships (任务书 Z3 第 3 条).
 func UserEnvLevel(ctx context.Context, q AuthzQueryer, envID, userID string) (iamperm.Level, bool, error) {
+	return memberEnvLevel(ctx, q, `SELECT level FROM iam_memberships WHERE project_id=$1 AND user_id=$2`, envID, userID)
+}
+
+// liveUserEnvLevel is UserEnvLevel for the route authorizer: a membership in a
+// deleted environment (P6-15) no longer opens that environment's routes.
+func liveUserEnvLevel(ctx context.Context, q AuthzQueryer, envID, userID string) (iamperm.Level, bool, error) {
+	return memberEnvLevel(ctx, q, `SELECT m.level FROM iam_memberships m
+ JOIN env_environments e ON e.id=m.project_id AND e.deleted_at IS NULL
+ WHERE m.project_id=$1 AND m.user_id=$2`, envID, userID)
+}
+
+func memberEnvLevel(ctx context.Context, q AuthzQueryer, query, envID, userID string) (iamperm.Level, bool, error) {
 	if envID == "" || userID == "" {
 		return iamperm.LevelNone, false, nil
 	}
 	var raw string
-	err := q.QueryRowContext(ctx, `SELECT level FROM iam_memberships WHERE project_id=$1 AND user_id=$2`, envID, userID).Scan(&raw)
+	err := q.QueryRowContext(ctx, query, envID, userID).Scan(&raw)
 	if errors.Is(err, sql.ErrNoRows) {
 		return iamperm.LevelNone, false, nil
 	}
@@ -350,7 +362,7 @@ func (s *Service) permVersion(ctx context.Context, actor httpx.Actor) string {
 	if isAdmin {
 		err := s.DB.QueryRowContext(ctx, `
 SELECT
-  COALESCE((SELECT string_agg(id || ':' || environment_class || ':' || name, ',' ORDER BY id) FROM env_environments), ''),
+  COALESCE((SELECT string_agg(id || ':' || environment_class || ':' || name, ',' ORDER BY id) FROM env_environments WHERE deleted_at IS NULL), ''),
   COALESCE((SELECT string_agg(menu_key || ':' || enabled::text || ':' || show_order::text || ':' || display_name, ',' ORDER BY menu_key) FROM iam_menu_settings), '')`,
 		).Scan(&envState, &menuState)
 		if err != nil {
@@ -362,7 +374,7 @@ SELECT
   COALESCE((
     SELECT string_agg(e.id || '=' || m.level || ':' || e.environment_class || ':' || e.name, ',' ORDER BY e.id)
     FROM iam_memberships m
-    JOIN env_environments e ON e.id = m.project_id
+    JOIN env_environments e ON e.id = m.project_id AND e.deleted_at IS NULL
     WHERE m.user_id = $1
   ), ''),
   COALESCE((
@@ -588,7 +600,7 @@ func (s *Service) AuthorizeMiddleware(spec httpx.RouteSpec, next http.HandlerFun
 		if actor.IsAdmin {
 			if spec.PlatformPermission == "" {
 				var envExists bool
-				if err := s.DB.QueryRowContext(r.Context(), `SELECT EXISTS(SELECT 1 FROM env_environments WHERE id=$1)`, envID).Scan(&envExists); err != nil {
+				if err := s.DB.QueryRowContext(r.Context(), `SELECT EXISTS(SELECT 1 FROM env_environments WHERE id=$1 AND deleted_at IS NULL)`, envID).Scan(&envExists); err != nil {
 					httpx.InternalError(w, err)
 					return
 				}
@@ -618,7 +630,7 @@ func (s *Service) AuthorizeMiddleware(spec httpx.RouteSpec, next http.HandlerFun
 			return
 		}
 
-		memberLv, hasMember, err := UserEnvLevel(r.Context(), s.DB, envID, actor.ID)
+		memberLv, hasMember, err := liveUserEnvLevel(r.Context(), s.DB, envID, actor.ID)
 		if err != nil {
 			httpx.InternalError(w, err)
 			return

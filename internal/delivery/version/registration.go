@@ -107,7 +107,7 @@ func (s *Service) importTargets(ctx context.Context, actor registrationActor, bi
 		}
 		return []registrationTarget{target}, nil
 	}
-	rows, err := s.DB.QueryContext(ctx, `SELECT id FROM env_environments ORDER BY id`)
+	rows, err := s.DB.QueryContext(ctx, `SELECT id FROM env_environments WHERE deleted_at IS NULL ORDER BY id`)
 	if err != nil {
 		return nil, err
 	}

@@ -40,7 +40,7 @@ func RegisterScheduledTasks(r *scheduler.Runner, deps ScheduledTasksDeps) error 
 		},
 		Produce: func(ctx context.Context, db *sql.DB) error {
 			rows, err := db.QueryContext(ctx, `SELECT project_id, id FROM flow_schedules
-WHERE state='active' AND next_run_at <= clock_timestamp()
+WHERE state='active' AND next_run_at <= clock_timestamp()`+liveScheduleEnvironment+`
 ORDER BY next_run_at ASC, project_id ASC, id ASC LIMIT 200`)
 			if err != nil {
 				return err

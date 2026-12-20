@@ -5217,6 +5217,7 @@ export interface APIPaths {
     post: { operationId: "postSystemEnvironments"; scope: "platform"; error: ErrorEnvelope };
   };
   "/system/environments/{env}": {
+    delete: { operationId: "deleteSystemEnvironmentsEnv"; scope: "platform"; error: ErrorEnvelope };
     get: { operationId: "getSystemEnvironmentsEnv"; scope: "environment"; error: ErrorEnvelope };
     patch: { operationId: "patchSystemEnvironmentsEnv"; scope: "platform"; error: ErrorEnvelope };
   };

@@ -212,7 +212,7 @@ func (s *Service) SweepIncidents(ctx context.Context) error {
 }
 
 func (s *Service) sweepIncidents(ctx context.Context) error {
-	rows, e := s.DB.QueryContext(ctx, "SELECT id FROM env_environments ORDER BY id")
+	rows, e := s.DB.QueryContext(ctx, "SELECT id FROM env_environments WHERE deleted_at IS NULL ORDER BY id")
 	if e != nil {
 		return e
 	}

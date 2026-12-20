@@ -32,7 +32,7 @@ func (s *Server) syncVersionTemplatesOnImport(ctx context.Context, pv version.Pr
 			envIDs = []string{id}
 		}
 	} else {
-		rows, err := root.DB.QueryContext(ctx, `SELECT id FROM env_environments ORDER BY id`)
+		rows, err := root.DB.QueryContext(ctx, `SELECT id FROM env_environments WHERE deleted_at IS NULL ORDER BY id`)
 		if err != nil {
 			slog.Warn("同步产品版本自带模板时读取环境列表失败", "versionId", pv.ID, "error", err)
 			return err
@@ -98,7 +98,7 @@ func (s *Server) SyncBundledVersionTemplates(ctx context.Context, envID, version
 	var envIDs []string
 	if envID != "" {
 		var exists bool
-		if err := root.DB.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM env_environments WHERE id=$1)`, envID).Scan(&exists); err != nil {
+		if err := root.DB.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM env_environments WHERE id=$1 AND deleted_at IS NULL)`, envID).Scan(&exists); err != nil {
 			return err
 		}
 		if !exists {
@@ -106,7 +106,7 @@ func (s *Server) SyncBundledVersionTemplates(ctx context.Context, envID, version
 		}
 		envIDs = []string{envID}
 	} else {
-		rows, err := root.DB.QueryContext(ctx, `SELECT id FROM env_environments ORDER BY id`)
+		rows, err := root.DB.QueryContext(ctx, `SELECT id FROM env_environments WHERE deleted_at IS NULL ORDER BY id`)
 		if err != nil {
 			return err
 		}
@@ -154,7 +154,7 @@ func (s *Server) backfillBundledVersionTemplatesTx(ctx context.Context, tx *sql.
 	if !hasReady {
 		return nil
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT id FROM env_environments ORDER BY id`)
+	rows, err := tx.QueryContext(ctx, `SELECT id FROM env_environments WHERE deleted_at IS NULL ORDER BY id`)
 	if err != nil {
 		return err
 	}
