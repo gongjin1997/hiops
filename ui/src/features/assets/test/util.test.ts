@@ -8,6 +8,7 @@ import {
   formatMemoryBytes,
   isValidIpAddress,
   isValidModelCode,
+  isValidSaltFilePath,
   isValidSha256,
   splitLines,
 } from "../util";
@@ -32,6 +33,24 @@ describe("assets/util", () => {
     expect(isValidModelCode("1bad")).toBe(false);
     expect(isValidModelCode("a")).toBe(false);
     expect(isValidModelCode("bad-code")).toBe(false);
+
+    expect(isValidSaltFilePath("salt://file/p609/app.conf", "salt://file/")).toBe(true);
+    expect(isValidSaltFilePath("/opt/hiops/files/p609/app.conf", "/opt/hiops/files/")).toBe(true);
+    for (const bad of [
+      "salt://app.conf",
+      "salt://file/",
+      "salt://file/../etc/passwd",
+      "salt://file/sub/../a.conf",
+      "salt://file/a.conf?saltenv=other",
+      "salt://file/%2e%2e/a.conf",
+      "salt://file/.hidden",
+      "salt://file/" + "a/".repeat(256) + "b",
+    ]) {
+      expect(isValidSaltFilePath(bad, "salt://file/")).toBe(false);
+    }
+    for (const bad of ["/tmp/app.conf", "/opt/hiops/files/", "/opt/hiops/files/../etc/passwd", "/opt/hiops/files/a//b"]) {
+      expect(isValidSaltFilePath(bad, "/opt/hiops/files/")).toBe(false);
+    }
   });
 
   it("formats memory bytes and status tones", () => {

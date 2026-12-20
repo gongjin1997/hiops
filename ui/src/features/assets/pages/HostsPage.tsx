@@ -535,6 +535,7 @@ function EnvironmentHosts({ env }: { env: string }) {
                   toggle={() => setHiddenStates(p => p.includes("unknown") ? p.filter(x => x !== "unknown") : [...p, "unknown"])} />
                 <HexGrid
                   mode="node"
+                  layoutKey={groupBy}
                   groups={hexData.groups}
                   labels={labels}
                   hidden={hiddenStates}

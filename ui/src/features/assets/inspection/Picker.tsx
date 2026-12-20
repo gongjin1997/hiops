@@ -35,8 +35,19 @@ export function Picker({ hosts, value, onClose, onConfirm }: Props) {
   const slice = filtered.slice((page - 1) * size, page * size);
   const cols: Column<Target>[] = [
     selectColumn(slice, selected, setSelected, r => !!r.binding && !r.blocked),
-    { key: "host", title: L.host, render: (_, r) => <Flex vertical gap={2}><strong>{r.name}</strong><Hint><Mono>{r.address}</Mono></Hint><Hint>{r.id}</Hint>
-      {r.blocked && <Hint>{r.blocked}</Hint>}</Flex> },
+    {
+      key: "host",
+      title: L.host,
+      ellipsis: true,
+      render: (_, r) => (
+        <Flex vertical gap={2}>
+          <span title={`${r.name} ${r.address} · ${r.id}`}>
+            <strong>{r.name}</strong> <Hint><Mono>{r.address}</Mono></Hint>
+          </span>
+          {r.blocked && <Hint>{r.blocked}</Hint>}
+        </Flex>
+      ),
+    },
     { key: "channel", title: L.channelName, render: (_, r) => channelLabel(r) },
     { key: "minion", title: L.minion, render: (_, r) => r.master?.minion ?? msg.common.empty },
   ];

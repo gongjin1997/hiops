@@ -110,11 +110,12 @@ export const assetKeys = {
   executions: (env: string, object: string) => [env, "assets", "executions", object] as const,
 };
 
-export const useHosts = (env: string) =>
+export const useHosts = (env: string, enabled = true) =>
   useQuery({
     queryKey: assetKeys.hosts(env),
     queryFn: ({ signal }) => api.get<{ items: Host[]; total: number }>(envApi(env, "/hosts"), { signal }),
     select: (d) => itemsOf(d),
+    enabled: enabled && !!env,
     staleTime: 15_000,
   });
 
@@ -584,11 +585,12 @@ export interface SaltFileRule {
   ruleVersion: string;
 }
 
-export const useSaltMasters = (env: string) =>
+export const useSaltMasters = (env: string, enabled = true) =>
   useQuery({
     queryKey: assetKeys.saltMasters(env),
-    queryFn: () => api.get<{ items: SaltMaster[] }>(envApi(env, "/salt/masters")),
+    queryFn: ({ signal }) => api.get<{ items: SaltMaster[] }>(envApi(env, "/salt/masters"), { signal }),
     select: (d) => itemsOf(d),
+    enabled: enabled && !!env,
   });
 
 export const createSaltMaster = (env: string, body: { endpoint: string; address: string; username: string; password: string }) =>
@@ -596,11 +598,12 @@ export const createSaltMaster = (env: string, body: { endpoint: string; address:
 
 export const deleteSaltMaster = (env: string, id: number) => api.delete<unknown>(envApi(env, `/salt/masters/${id}`));
 
-export const useSaltBindings = (env: string) =>
+export const useSaltBindings = (env: string, enabled = true) =>
   useQuery({
     queryKey: assetKeys.saltBindings(env),
-    queryFn: () => api.get<{ items: SaltBinding[] }>(envApi(env, "/salt/bindings")),
+    queryFn: ({ signal }) => api.get<{ items: SaltBinding[] }>(envApi(env, "/salt/bindings"), { signal }),
     select: (d) => itemsOf(d),
+    enabled: enabled && !!env,
   });
 
 export const saveSaltBinding = (env: string, body: { assetId: string; hostName: string; hostIp: string; masterId: number; minionId: string }) =>
@@ -608,11 +611,12 @@ export const saveSaltBinding = (env: string, body: { assetId: string; hostName: 
 
 export const deleteSaltBinding = (env: string, assetId: string) => api.delete<unknown>(envApi(env, "/salt/bindings"), { query: { assetId } });
 
-export const useSaltFiles = (env: string) =>
+export const useSaltFiles = (env: string, enabled = true) =>
   useQuery({
     queryKey: assetKeys.saltFiles(env),
-    queryFn: () => api.get<{ items: SaltFileRule[] }>(envApi(env, "/salt/managed-files")),
+    queryFn: ({ signal }) => api.get<{ items: SaltFileRule[] }>(envApi(env, "/salt/managed-files"), { signal }),
     select: (d) => itemsOf(d),
+    enabled: enabled && !!env,
   });
 
 export const saveSaltFile = (env: string, body: { assetId: string; source: string; destination: string; sha256: string }) =>

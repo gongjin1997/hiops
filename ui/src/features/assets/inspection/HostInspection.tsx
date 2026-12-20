@@ -1,6 +1,6 @@
 // 按主机巡检（docs/design/页面设计.md 7.15，D54）：巡检子页的主体。没有结果时是一张卡片：工具栏（登记概况、按主机巡检）和空态；
 // 有结果时统计卡一行在上，结果卡片在下（Report）。开始巡检的范围和检查项在对话框里选（Setup）。
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Button, Flex } from "antd";
 import { Download, Play } from "lucide-react";
 import { msg } from "@/i18n";
@@ -10,6 +10,7 @@ import { useHostInspection } from "./useHostInspection";
 import type { Access } from "./useScope";
 import type { Row } from "./results";
 import L from "./messages.json";
+import I from "../sections/inspection.json";
 import { EmptyState, Hint, Notice, Panel } from "@/foundation";
 
 function Progress({ rows }: { rows: Row[] }) {
@@ -30,19 +31,25 @@ function Progress({ rows }: { rows: Row[] }) {
   </Flex>;
 }
 
-export function HostInspection({ env, allowed, overview }: Access & { overview?: ReactNode }) {
+export function HostInspection({ env, allowed, canStart = true, overview }: Access & { canStart?: boolean; overview?: ReactNode }) {
   const [editing, edit] = useState(false);
-  const { run, start, recheck, stop, error, reset } = useHostInspection({ env, allowed });
-  const begin = () => { reset(); edit(true); };
+  const { run, start, recheck, stop, error, reset, revoke } = useHostInspection({ env, allowed });
+  useEffect(() => {
+    if (!canStart) {
+      edit(false);
+      revoke();
+    }
+  }, [canStart, revoke]);
+  const begin = () => { if (!canStart) return; reset(); edit(true); };
   // 页面级操作：登记概况、导出（有结果时）和主按钮（巡检中换成“停止后续批次”）
   const actions = <>
     {overview}
-    {run && !run.busy && <Button icon={<Download size={14} aria-hidden />} onClick={() => {
+    {canStart && run && !run.busy && <Button icon={<Download size={14} aria-hidden />} onClick={() => {
       if (allowed()) exportRows(run.rows);
     }}>{L.export}</Button>}
-    {run?.busy
+    {canStart && (run?.busy
       ? <Button onClick={stop}>{L.stop}</Button>
-      : <Button type="primary" icon={<Play size={14} aria-hidden />} onClick={begin}>{run ? L.retake : L.start}</Button>}
+      : <Button type="primary" icon={<Play size={14} aria-hidden />} onClick={begin}>{run ? L.retake : L.start}</Button>)}
   </>;
   const notices = (error || run?.busy || run?.stopped || run?.error || run?.file || run?.rows.some(r => r.blocked)) && <Flex vertical gap={8}>
     {error && <Notice type="error">{error}</Notice>}
@@ -53,12 +60,13 @@ export function HostInspection({ env, allowed, overview }: Access & { overview?:
     {run?.file && <Hint>{L.fileAlert}</Hint>}
   </Flex>;
   return <>
-    {editing && <Setup env={env} allowed={allowed} onClose={() => edit(false)}
+    {editing && canStart && <Setup env={env} allowed={allowed} onClose={() => edit(false)}
       onRun={(hosts, file) => { if (allowed()) { edit(false); start(hosts, file); } }} />}
-    {run ? <Report rows={run.rows} busy={run.busy} recheck={recheck} actions={actions} progress={<Progress rows={run.rows} />} notices={notices} />
+    {run && canStart ? <Report rows={run.rows} busy={run.busy} recheck={recheck} actions={actions} progress={<Progress rows={run.rows} />} notices={notices} />
       : <Panel>
         {/* 还没有结果：没有可筛的内容，不放工具栏；两个出路放在空态里，空态撑满卡片居中 */}
         {error && <Notice type="error">{error}</Notice>}
+        {!canStart && <Notice>{I.hostReadRequired}</Notice>}
         <EmptyState title={msg.assets.nodes.inspection.empty} description={L.hostsIntro} action={actions} />
       </Panel>}
   </>;
