@@ -12,6 +12,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -1084,19 +1085,15 @@ func (s *Service) handleListStacks(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		st.ID = id
-		if st.ExecutionRunID != "" && s.ExecutionService != nil {
-			if run, rerr := s.ExecutionService.GetRun(r.Context(), envID, st.ExecutionRunID); rerr == nil {
-				st.Status = run.Status
-				// Older rows may still embed the initial run. Use the same
-				// successful read for both the summary and all nested targets.
-				st.Run = &run
-			}
-		}
 		items = append(items, st)
 	}
 	if err := rows.Err(); err != nil {
 		httpx.InternalError(w, err)
 		return
+	}
+	_ = rows.Close()
+	for i := range items {
+		s.resolveStackRun(r.Context(), envDB, envID, &items[i])
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items})
 }
@@ -1310,13 +1307,166 @@ func (s *Service) handleGetStack(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	st.ID = id
-	if st.ExecutionRunID != "" && s.ExecutionService != nil {
-		if run, rerr := s.ExecutionService.GetRun(r.Context(), envID, st.ExecutionRunID); rerr == nil {
-			st.Status = run.Status
-			st.Run = &run
+	s.resolveStackRun(r.Context(), envDB, envID, &st)
+	httpx.WriteJSON(w, http.StatusOK, st)
+}
+
+func stackRunSharedWithOther(ctx context.Context, envDB *sql.DB, stackID, runID string) (bool, error) {
+	if envDB == nil || stackID == "" || runID == "" {
+		return false, nil
+	}
+	var shared bool
+	err := envDB.QueryRowContext(ctx,
+		`SELECT EXISTS(SELECT 1 FROM deploy_stacks WHERE family='dp_stack_v1' AND id<>$1 AND payload->>'executionRunId'=$2)`,
+		stackID, runID,
+	).Scan(&shared)
+	return shared, err
+}
+
+// stackRunMatches checks whether a live execution run (or legacy embedded snapshot)
+// provably belongs to this stack's environment, kind, source template/run-group,
+// pinned version/revision, members, and creator.
+func stackRunMatches(envID string, st StackRecord, run *execution.Run, live bool) bool {
+	if st.ExecutionRunID == "" || run == nil || run.ID == "" || run.ID != st.ExecutionRunID {
+		return false
+	}
+	if live {
+		if run.EnvID != envID || run.Kind != execution.KindTemplate {
+			return false
+		}
+	} else {
+		if run.EnvID != "" && run.EnvID != envID {
+			return false
+		}
+		if run.Kind != "" && run.Kind != execution.KindTemplate {
+			return false
 		}
 	}
-	httpx.WriteJSON(w, http.StatusOK, st)
+	if st.CreatedBy != "" && run.Actor != "" && run.Actor != st.CreatedBy {
+		return false
+	}
+	isRunGroup := st.RunGroupID != ""
+	if isRunGroup && st.TemplateID != "" {
+		return false
+	}
+	expectedRef := st.TemplateID
+	if isRunGroup {
+		expectedRef = st.RunGroupID
+	}
+	if expectedRef != "" {
+		if live {
+			if run.SourceRef != expectedRef {
+				return false
+			}
+		} else if run.SourceRef != "" && run.SourceRef != expectedRef {
+			return false
+		}
+	}
+	rawInputs := bytes.TrimSpace(run.Inputs)
+	var inputs map[string]any
+	if len(rawInputs) > 0 && !bytes.Equal(rawInputs, []byte("null")) {
+		if err := json.Unmarshal(rawInputs, &inputs); err != nil || inputs == nil {
+			return false
+		}
+	}
+	if len(inputs) == 0 {
+		if live && (st.TemplateRevision != "" || st.RunGroupVersion != "" || len(st.Members) > 0) {
+			return false
+		}
+		return true
+	}
+	strField := func(k string) (string, bool) {
+		v, ok := inputs[k]
+		if !ok || v == nil {
+			return "", false
+		}
+		s, ok := v.(string)
+		return s, ok
+	}
+	if isRunGroup {
+		if tid, ok := strField("templateId"); ok && tid != "" {
+			return false
+		}
+		if rgID, ok := strField("runGroupId"); ok && rgID != "" && rgID != st.RunGroupID {
+			return false
+		} else if !ok && live {
+			return false
+		}
+		if st.RunGroupVersion != "" {
+			rgVer, ok := strField("runGroupVersion")
+			if !ok || rgVer != st.RunGroupVersion {
+				return false
+			}
+		}
+		if len(st.Members) > 0 {
+			rawMem, exists := inputs["members"]
+			if !exists {
+				return false
+			}
+			enc, err := json.Marshal(rawMem)
+			if err != nil {
+				return false
+			}
+			var gotMembers []StackMember
+			if json.Unmarshal(enc, &gotMembers) != nil || !slices.Equal(gotMembers, st.Members) {
+				return false
+			}
+		}
+		return true
+	}
+	if rgID, ok := strField("runGroupId"); ok && rgID != "" {
+		return false
+	}
+	if _, hasMembers := inputs["members"]; hasMembers {
+		return false
+	}
+	tplID, hasTplID := strField("templateId")
+	if hasTplID && tplID != "" && st.TemplateID != "" && tplID != st.TemplateID {
+		return false
+	}
+	if live && st.TemplateRevision != "" && (!hasTplID || tplID != st.TemplateID) {
+		return false
+	}
+	if st.TemplateVersion != "" {
+		tplVer, hasTplVer := strField("templateVersion")
+		if (hasTplVer || hasTplID) && tplVer != st.TemplateVersion {
+			return false
+		}
+	}
+	if st.TemplateRevision != "" {
+		tplRev, hasTplRev := strField("templateRevision")
+		if !hasTplRev || tplRev != st.TemplateRevision {
+			return false
+		}
+	}
+	return true
+}
+
+func (s *Service) resolveStackRun(ctx context.Context, envDB *sql.DB, envID string, st *StackRecord) {
+	if !stackRunMatches(envID, *st, st.Run, false) {
+		st.Run = nil
+	}
+	if st.ExecutionRunID == "" || s.ExecutionService == nil {
+		return
+	}
+	shared, err := stackRunSharedWithOther(ctx, envDB, st.ID, st.ExecutionRunID)
+	if err != nil {
+		return
+	}
+	if shared {
+		st.Run = nil
+		return
+	}
+	run, rerr := s.ExecutionService.GetRun(ctx, envID, st.ExecutionRunID)
+	if rerr != nil {
+		return
+	}
+	if !stackRunMatches(envID, *st, &run, true) {
+		st.Run = nil
+		return
+	}
+	st.Status = run.Status
+	st.Run = &run
 }
 
 // Only a missing v1 row reaches this read. The ops snapshot also checks
@@ -1387,10 +1537,33 @@ func (s *Service) handleGetStackLogs(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, 404, "部署堆栈不存在")
 		return
 	}
+	st.ID = id
 	events := make([]execution.Event, 0)
 	if st.ExecutionRunID != "" {
 		if s.ExecutionService == nil {
 			httpx.InternalError(w, errors.New("执行记录读取服务不可用"))
+			return
+		}
+		shared, serr := stackRunSharedWithOther(r.Context(), envDB, st.ID, st.ExecutionRunID)
+		if serr != nil {
+			httpx.InternalError(w, serr)
+			return
+		}
+		if shared {
+			httpx.Fail(w, http.StatusConflict, "堆栈关联的执行记录归属不一致，请核对执行记录")
+			return
+		}
+		run, rerr := s.ExecutionService.GetRun(r.Context(), envID, st.ExecutionRunID)
+		if rerr != nil {
+			if errors.Is(rerr, sql.ErrNoRows) {
+				httpx.WriteJSON(w, http.StatusOK, map[string]any{"stackId": id, "executionRunId": st.ExecutionRunID, "events": events})
+				return
+			}
+			httpx.InternalError(w, rerr)
+			return
+		}
+		if !stackRunMatches(envID, st, &run, true) {
+			httpx.Fail(w, http.StatusConflict, "堆栈关联的执行记录归属不一致，请核对执行记录")
 			return
 		}
 		var lerr error
@@ -1507,6 +1680,13 @@ func (s *Service) handleStackAction(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, 404, "部署堆栈不存在")
 		return
 	}
+	st.ID = id
+	switch action {
+	case "cancel", "retry", "resume", "reconcile", "confirm-succeeded", "abandon":
+	default:
+		httpx.Fail(w, http.StatusBadRequest, "不支持的堆栈操作: "+action)
+		return
+	}
 	var body DeployStackActionRequest
 	if !deploymentBody(w, r, &body, true) {
 		return
@@ -1516,6 +1696,38 @@ func (s *Service) handleStackAction(w http.ResponseWriter, r *http.Request) {
 			httpx.RespondReleaseError(w, err)
 			return
 		}
+	}
+	if st.ExecutionRunID == "" || s.ExecutionService == nil {
+		httpx.Fail(w, http.StatusConflict, "无法读取当前环境的堆栈执行记录")
+		return
+	}
+	shared, serr := stackRunSharedWithOther(r.Context(), envDB, st.ID, st.ExecutionRunID)
+	if serr != nil {
+		reqID := deployAPIRequestID(w, r)
+		log.Printf("request failed id=%s: deploy stack action=%s ownership check (type=%T)", reqID, action, serr)
+		httpx.Fail(w, http.StatusConflict, "无法读取当前环境的堆栈执行记录")
+		return
+	}
+	if shared {
+		httpx.Fail(w, http.StatusConflict, "堆栈关联的执行记录归属不一致，拒绝执行控制操作")
+		return
+	}
+	current, readErr := s.ExecutionService.GetRun(r.Context(), envID, st.ExecutionRunID)
+	if readErr != nil {
+		if action == "cancel" && !errors.Is(readErr, sql.ErrNoRows) {
+			writeStackActionError(w, r, action, readErr)
+			return
+		}
+		if !errors.Is(readErr, sql.ErrNoRows) {
+			reqID := deployAPIRequestID(w, r)
+			log.Printf("request failed id=%s: deploy stack action=%s read run (type=%T)", reqID, action, readErr)
+		}
+		httpx.Fail(w, http.StatusConflict, "无法读取当前环境的堆栈执行记录")
+		return
+	}
+	if !stackRunMatches(envID, st, &current, true) {
+		httpx.Fail(w, http.StatusConflict, "堆栈关联的执行记录归属不一致，拒绝执行控制操作")
+		return
 	}
 	in := execution.ResolutionInput{
 		StepID:    body.StepID,
@@ -1530,15 +1742,6 @@ func (s *Service) handleStackAction(w http.ResponseWriter, r *http.Request) {
 	case "cancel":
 		run, err = s.ExecutionService.CancelRun(r.Context(), envID, st.ExecutionRunID, in)
 	case "retry", "resume":
-		current, readErr := s.ExecutionService.GetRun(r.Context(), envID, st.ExecutionRunID)
-		if readErr != nil {
-			if !errors.Is(readErr, sql.ErrNoRows) {
-				reqID := deployAPIRequestID(w, r)
-				log.Printf("request failed id=%s: deploy stack action=%s read run (type=%T)", reqID, action, readErr)
-			}
-			httpx.Fail(w, http.StatusConflict, "无法读取当前环境的堆栈执行记录")
-			return
-		}
 		availability, checkErr := s.loadStepAvailability(r.Context(), envID, envDB, appID)
 		if checkErr != nil {
 			httpx.InternalError(w, checkErr)
@@ -1561,9 +1764,6 @@ func (s *Service) handleStackAction(w http.ResponseWriter, r *http.Request) {
 		run, err = s.ExecutionService.ConfirmSucceeded(r.Context(), envID, st.ExecutionRunID, in)
 	case "abandon":
 		run, err = s.ExecutionService.AbandonTarget(r.Context(), envID, st.ExecutionRunID, in)
-	default:
-		httpx.Fail(w, http.StatusBadRequest, "不支持的堆栈操作: "+action)
-		return
 	}
 	if err == nil && (action == "reconcile" || action == "confirm-succeeded" || action == "abandon") {
 		_, _ = s.ExecutionService.AdvanceRun(r.Context(), run.ID)

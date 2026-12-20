@@ -403,6 +403,9 @@ func (c *stackActionFaultConn) ExecContext(context.Context, string, []driver.Nam
 
 func (c *stackActionFaultConn) QueryContext(_ context.Context, q string, _ []driver.NamedValue) (driver.Rows, error) {
 	now := time.Unix(1, 0)
+	if strings.Contains(q, "SELECT EXISTS") && strings.Contains(q, "FROM deploy_stacks") {
+		return &stackActionRows{cols: []string{"exists"}, values: [][]driver.Value{{false}}}, nil
+	}
 	if strings.Contains(q, "FROM deploy_stacks") {
 		raw := []byte(`{"id":"stk-1","appId":"app-main","name":"stack-demo","executionRunId":"run-1","status":"failed"}`)
 		return &stackActionRows{cols: []string{"payload"}, values: [][]driver.Value{{raw}}}, nil

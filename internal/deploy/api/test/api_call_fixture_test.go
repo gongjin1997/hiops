@@ -166,6 +166,22 @@ func (c *apiConn) QueryContext(_ context.Context, q string, args []driver.NamedV
 	case has("SELECT (SELECT payload FROM deploy_template_versions WHERE id=$1") && has("SELECT payload FROM deploy_templates WHERE family='dp_appmodel_t' AND id=$1"):
 		id := arg(1).(string)
 		return singleAPI(c.docs["versions/"+id], c.docs[id])
+	case has("SELECT EXISTS(SELECT 1 FROM deploy_stacks WHERE family='dp_stack_v1' AND id<>$1 AND payload->>'executionRunId'=$2)"):
+		selfID, wantRun := arg(1).(string), arg(2).(string)
+		shared := false
+		for docID, raw := range c.docs {
+			if docID == selfID || len(raw) == 0 {
+				continue
+			}
+			var doc struct {
+				ExecutionRunID string `json:"executionRunId"`
+			}
+			if json.Unmarshal(raw, &doc) == nil && doc.ExecutionRunID != "" && doc.ExecutionRunID == wantRun {
+				shared = true
+				break
+			}
+		}
+		return singleAPI(shared)
 	case has("SELECT id, payload FROM deploy_stacks WHERE family='dp_stack_v1'"):
 		return singleAPI("stack", c.docs["stack"])
 	case has("SELECT payload FROM deploy_"):
@@ -228,7 +244,11 @@ func (c *apiConn) QueryContext(_ context.Context, q string, args []driver.NamedV
 		if arg(1) != r.ID {
 			return none, nil
 		}
-		return singleAPI(r.ID, r.EnvID, r.Kind, r.Name, "", r.SourceRef, "", r.Actor, r.ActorType, r.Status, []byte("{}"), []byte("{}"), []byte("{}"), "", int64(0), "", "", nil, now, nil, nil, now)
+		inputs := []byte(r.Inputs)
+		if len(inputs) == 0 {
+			inputs = []byte("{}")
+		}
+		return singleAPI(r.ID, r.EnvID, r.Kind, r.Name, "", r.SourceRef, "", r.Actor, r.ActorType, r.Status, []byte("{}"), inputs, []byte("{}"), "", int64(0), "", "", nil, now, nil, nil, now)
 	case has("FROM exec_steps WHERE run_id="):
 		rows := &apiRows{}
 		for _, s := range r.Steps {
