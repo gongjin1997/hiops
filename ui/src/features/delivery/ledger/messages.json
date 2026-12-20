@@ -11,5 +11,7 @@
   "projectId": "工程编号",
   "reportDenied": "没有权限读取目标环境的验收报告。",
   "reportFailed": "未能核对这条交付记录的验收报告，请重新读取。",
+  "unknownEnv": "未知环境",
+  "unknownEnvHint": "环境已移除或当前账号不可访问其名称。",
   "emptyHint": "工程验收后，这里按产品和版本列出交付记录。点击工程名可查看验收报告。"
 }
