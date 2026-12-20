@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"hiops/internal/audit"
 	"hiops/internal/httpx"
@@ -213,7 +214,7 @@ func ListLeftovers(ctx context.Context, db *sql.DB, f LeftoverFilter) (LeftoverL
 		conds = append(conds, "resolved_at IS NULL")
 	}
 	if cat := strings.TrimSpace(f.Category); cat != "" {
-		conds = append(conds, "category = "+addArg(cat))
+		conds = append(conds, "COALESCE(NULLIF(category,''), 'general') = "+addArg(cat))
 	}
 	if env := strings.TrimSpace(f.EnvironmentID); env != "" {
 		conds = append(conds, "environment_id = "+addArg(env))
@@ -280,7 +281,7 @@ func ResolveLeftoverTx(ctx context.Context, tx *sql.Tx, id int64, actor httpx.Ac
 		return it, &httpx.ReleaseError{Status: http.StatusConflict, Message: "该升级遗留记录已标记为已处理"}
 	}
 	note = strings.TrimSpace(note)
-	if len(note) > 1000 {
+	if utf8.RuneCountInString(note) > 1000 {
 		return it, &httpx.ReleaseError{Status: http.StatusUnprocessableEntity, Message: "处理说明不能超过 1000 字"}
 	}
 	now := time.Now().UTC()
@@ -346,6 +347,7 @@ func (a LeftoverAPI) RegisterRoutes(m *http.ServeMux) {
 }
 
 func (a LeftoverAPI) handleList(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "private, no-store")
 	if _, ok := a.Actor(w, r); !ok {
 		return
 	}
@@ -401,7 +403,7 @@ func (a LeftoverAPI) handleResolve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if len(strings.TrimSpace(req.Note)) > 1000 {
+	if utf8.RuneCountInString(strings.TrimSpace(req.Note)) > 1000 {
 		httpx.FailField(w, "note", "处理说明不能超过 1000 字")
 		return
 	}

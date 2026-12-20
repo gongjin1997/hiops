@@ -1,9 +1,11 @@
 package upgrade
 
 import (
+	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"strings"
@@ -41,6 +43,9 @@ func init() {
 					"binaryDigest":    map[string]any{"type": "string"},
 					"message":         map[string]any{"type": "string"},
 					"canConfirm":      map[string]any{"type": "boolean"},
+					"canceled":        map[string]any{"type": "boolean"},
+					"canCancel":       map[string]any{"type": "boolean"},
+					"canRetry":        map[string]any{"type": "boolean"},
 					"canClear":        map[string]any{"type": "boolean"},
 					"createdAt":       map[string]any{"type": "string", "format": "date-time"},
 					"finishedAt":      map[string]any{"type": "string", "format": "date-time"},
@@ -58,6 +63,10 @@ func init() {
 					"candidateAvailable":     map[string]any{"type": "boolean"},
 					"candidateVersion":       map[string]any{"type": "string"},
 					"candidateMessage":       map[string]any{"type": "string"},
+					"candidateSchemaVersion": map[string]any{"type": "integer"},
+					"candidateBinaryDigest":  map[string]any{"type": "string"},
+					"candidateBundleDigest":  map[string]any{"type": "string"},
+					"candidateETag":          map[string]any{"type": "string"},
 					"unresolvedLeftovers":    map[string]any{"type": "integer"},
 					"history":                map[string]any{"type": "array", "items": map[string]any{"$ref": "#/components/schemas/PlatformUpgradeHistoryItem"}},
 				},
@@ -87,7 +96,16 @@ func (s *Service) RegisterV1Routes(m *http.ServeMux, routes *httpx.RouteRegistry
 	reg(http.MethodGet, "/system/upgrades/{id}", false, false, "获取指定平台升级记录详情与阶段日志", s.handleV1UpgradeDetail)
 	reg(http.MethodPost, "/system/upgrades/actions/start", true, true, "启动离线平台升级候选包准备流程", s.handleV1UpgradeStart)
 	reg(http.MethodPost, "/system/upgrades/{id}/actions/confirm", true, true, "确认平台升级阶段并推进安装队列", s.handleV1UpgradeConfirm)
+	reg(http.MethodPost, "/system/upgrades/{id}/actions/cancel", true, true, "放弃尚在等待确认的升级任务", s.handleV1UpgradeCancel)
+	reg(http.MethodPost, "/system/upgrades/{id}/actions/retry", true, true, "重新准备相同发行包的失败升级任务", s.handleV1UpgradeStart)
 	reg(http.MethodDelete, "/system/upgrades/{id}", false, false, "清理已完成的平台升级可见历史记录", s.handleV1UpgradeClear)
+}
+
+// Pin the reviewed manifest as well as the archive. Reusing a version label
+// alone must not transfer approval to a replacement candidate.
+func candidateTag(rel Release) string {
+	raw, _ := json.Marshal(rel)
+	return fmt.Sprintf(`"%x"`, sha256.Sum256(raw))
 }
 
 func (s *Service) handleV1UpgradeList(w http.ResponseWriter, r *http.Request) {
@@ -148,23 +166,30 @@ func (s *Service) handleV1UpgradeList(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	w.Header().Set("Cache-Control", "private, no-store")
 	candAvail := false
 	candVer := ""
 	candMsg := "未检测到离线升级包"
-	if rel, err := s.Source.Candidate(); err == nil {
+	rel, err := s.Source.Candidate()
+	if err == nil {
 		candAvail = true
 		candVer = rel.Version
 		candMsg = "检测到可用离线升级包 " + rel.Version
+	} else if s.Source.Directory == "" && s.Source.TrustedDigest == "" {
+		candMsg = "此实例不由升级器托管，请按运行手册升级"
 	} else if !errors.Is(err, os.ErrNotExist) {
-		candMsg = "离线升级包校验失败：" + err.Error()
+		candMsg = "离线升级包校验失败，请核对发行信息及文件摘要"
 	}
 
 	history := make([]map[string]any, 0, len(records))
 	for _, rec := range records {
-		history = append(history, rec.toV1HistoryItem())
+		item := rec.toV1HistoryItem()
+		item["canCancel"] = rec.CanConfirm
+		item["canRetry"] = candAvail && rec.V1Status == "fail" && rec.Attempt == rel
+		history = append(history, item)
 	}
 
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{
+	result := map[string]any{
 		"schemaVersion":          schemaVer,
 		"currentVersion":         curVersion,
 		"currentVersionRecorded": curVersionRecorded,
@@ -176,7 +201,14 @@ func (s *Service) handleV1UpgradeList(w http.ResponseWriter, r *http.Request) {
 		"candidateMessage":       candMsg,
 		"unresolvedLeftovers":    unresolvedLeftovers,
 		"history":                history,
-	})
+	}
+	if candAvail {
+		result["candidateSchemaVersion"] = rel.SchemaVersion
+		result["candidateBinaryDigest"] = rel.BinaryDigest
+		result["candidateBundleDigest"] = rel.BundleDigest
+		result["candidateETag"] = candidateTag(rel)
+	}
+	httpx.WriteJSON(w, http.StatusOK, result)
 }
 
 func (s *Service) handleV1UpgradeDetail(w http.ResponseWriter, r *http.Request) {
@@ -239,6 +271,12 @@ func (s *Service) handleV1UpgradeStart(w http.ResponseWriter, r *http.Request) {
 		httpx.InternalError(w, err)
 		return
 	}
+	if tag := r.Header.Get("If-Match"); tag != "" && tag != candidateTag(rel) {
+		httpx.Fail(w, http.StatusPreconditionFailed, "候选升级包已变化，请重新检查")
+		return
+	}
+	retry := r.PathValue("id")
+	action := "system.upgrade.start"
 	tx, err := s.DB.BeginTx(r.Context(), nil)
 	if err != nil {
 		httpx.InternalError(w, err)
@@ -257,6 +295,22 @@ func (s *Service) handleV1UpgradeStart(w http.ResponseWriter, r *http.Request) {
 		httpx.ChangeHTTP(w, err)
 		return
 	}
+	if retry != "" {
+		var eligible bool
+		err = tx.QueryRowContext(r.Context(), `SELECT EXISTS(SELECT 1 FROM upgrade_records u
+ WHERE u.id=$1 AND u.status='fail' AND u.run_started_at IS NOT NULL AND u.version=$2 AND u.schema_version=$3
+ AND u.bundle_digest=$4 AND u.binary_digest=$5 AND `+visibleUpgrade+`)`,
+			retry, rel.Version, rel.SchemaVersion, rel.BundleDigest, rel.BinaryDigest).Scan(&eligible)
+		if err != nil {
+			httpx.InternalError(w, err)
+			return
+		}
+		if !eligible {
+			httpx.Fail(w, http.StatusConflict, "只可重试相同可信发行包的失败安装")
+			return
+		}
+		action = "system.upgrade.retry"
+	}
 	var active int
 	if err = tx.QueryRowContext(r.Context(), `SELECT count(*) FROM upgrade_records WHERE status IN ('waiting','queued','running')`).Scan(&active); err != nil {
 		httpx.InternalError(w, err)
@@ -267,9 +321,9 @@ func (s *Service) handleV1UpgradeStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var id string
-	if err = tx.QueryRowContext(r.Context(), `INSERT INTO upgrade_records(id,version,schema_version,bundle_digest,binary_digest,stage,status,requested_by,message)
-VALUES(replace(gen_random_uuid()::text,'-',''),$1,$2,$3,$4,'manualConfirm','waiting',$5,'等待管理员确认安装离线升级包') RETURNING id`,
-		rel.Version, rel.SchemaVersion, rel.BundleDigest, rel.BinaryDigest, actor.ID).Scan(&id); err != nil {
+	if err = tx.QueryRowContext(r.Context(), `INSERT INTO upgrade_records(id,version,schema_version,bundle_digest,binary_digest,stage,status,requested_by,retry_of,message)
+VALUES(replace(gen_random_uuid()::text,'-',''),$1,$2,$3,$4,'manualConfirm','waiting',$5,nullif($6,''),'等待管理员确认安装离线升级包') RETURNING id`,
+		rel.Version, rel.SchemaVersion, rel.BundleDigest, rel.BinaryDigest, actor.ID, retry).Scan(&id); err != nil {
 		httpx.InternalError(w, err)
 		return
 	}
@@ -281,7 +335,7 @@ VALUES(replace(gen_random_uuid()::text,'-',''),$1,$2,$3,$4,'manualConfirm','wait
 		ActorType:    actor.SubjectType,
 		ActorID:      actor.ID,
 		ActorName:    actor.Username,
-		Action:       "system.upgrade.start",
+		Action:       action,
 		ResourceType: "upgrade",
 		ResourceID:   id,
 		Outcome:      "success",
@@ -304,6 +358,14 @@ VALUES(replace(gen_random_uuid()::text,'-',''),$1,$2,$3,$4,'manualConfirm','wait
 }
 
 func (s *Service) handleV1UpgradeConfirm(w http.ResponseWriter, r *http.Request) {
+	s.decideV1Upgrade(w, r, false)
+}
+
+func (s *Service) handleV1UpgradeCancel(w http.ResponseWriter, r *http.Request) {
+	s.decideV1Upgrade(w, r, true)
+}
+
+func (s *Service) decideV1Upgrade(w http.ResponseWriter, r *http.Request, cancel bool) {
 	actor, ok := s.AccountAdmin(w, r)
 	if !ok {
 		return
@@ -323,8 +385,15 @@ func (s *Service) handleV1UpgradeConfirm(w http.ResponseWriter, r *http.Request)
 		httpx.ChangeHTTP(w, err)
 		return
 	}
-	res, err := tx.ExecContext(r.Context(), `UPDATE upgrade_records SET stage='install', status='queued', message='管理员已确认，等待安装执行', updated_at=now()
-WHERE id=$1 AND stage='manualConfirm' AND status='waiting'`, id)
+	stage, status, message := "install", "queued", "管理员已确认，等待安装执行"
+	action, code := "system.upgrade.confirm", http.StatusAccepted
+	if cancel {
+		stage, status, message = "end", "fail", "管理员已放弃升级，未开始安装"
+		action, code = "system.upgrade.cancel", http.StatusOK
+	}
+	res, err := tx.ExecContext(r.Context(), `UPDATE upgrade_records SET stage=$2,status=$3,message=$4,
+ confirmed_by=CASE WHEN $5 THEN NULL ELSE $6 END,finished_at=CASE WHEN $5 THEN now() ELSE NULL END,updated_at=now()
+ WHERE id=$1 AND stage='manualConfirm' AND status='waiting'`, id, stage, status, message, cancel, actor.ID)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
@@ -334,7 +403,13 @@ WHERE id=$1 AND stage='manualConfirm' AND status='waiting'`, id)
 		httpx.Fail(w, http.StatusConflict, "升级任务不存在或不在待确认状态")
 		return
 	}
-	if _, err = tx.ExecContext(r.Context(), `INSERT INTO upgrade_events(upgrade_id,stage,status,actor,message) VALUES($1,'install','queued',$2,'管理员已确认平台升级安装')`, id, actor.ID); err != nil {
+	// The legacy record status has no cancellation value. Preserve the
+	// decision on the event so readers need not infer it from message text.
+	eventStatus := status
+	if cancel {
+		eventStatus = "canceled"
+	}
+	if _, err = tx.ExecContext(r.Context(), `INSERT INTO upgrade_events(upgrade_id,stage,status,actor,message) VALUES($1,$2,$3,$4,$5)`, id, stage, eventStatus, actor.ID, message); err != nil {
 		httpx.InternalError(w, err)
 		return
 	}
@@ -342,7 +417,7 @@ WHERE id=$1 AND stage='manualConfirm' AND status='waiting'`, id)
 		ActorType:    actor.SubjectType,
 		ActorID:      actor.ID,
 		ActorName:    actor.Username,
-		Action:       "system.upgrade.confirm",
+		Action:       action,
 		ResourceType: "upgrade",
 		ResourceID:   id,
 		Outcome:      "success",
@@ -354,7 +429,7 @@ WHERE id=$1 AND stage='manualConfirm' AND status='waiting'`, id)
 		httpx.InternalError(w, err)
 		return
 	}
-	httpx.WriteJSON(w, http.StatusAccepted, map[string]any{"id": id, "stage": "install", "status": "queued"})
+	httpx.WriteJSON(w, code, map[string]any{"id": id, "stage": stage, "status": status})
 }
 
 func (s *Service) handleV1UpgradeClear(w http.ResponseWriter, r *http.Request) {
