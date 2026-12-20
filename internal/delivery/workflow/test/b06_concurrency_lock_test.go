@@ -22,7 +22,7 @@ func TestB06StateMachineTransitionTable(t *testing.T) {
 	allStatuses := []string{
 		workflow.StatusDraft,
 		workflow.StatusPlanned,
-		workflow.StatusApproved,
+		"approved", // D-07: the empty approval status is gone; nothing may run from it.
 		workflow.StatusRunning,
 		workflow.StatusStopped,
 		workflow.StatusVerifying,
@@ -34,14 +34,14 @@ func TestB06StateMachineTransitionTable(t *testing.T) {
 	}
 	expectedAllowed := map[string]map[string]bool{
 		"plan":   {workflow.StatusDraft: true, workflow.StatusPlanned: true},
-		"start":  {workflow.StatusPlanned: true, workflow.StatusApproved: true, workflow.StatusFailed: true, workflow.StatusStopped: true},
+		"start":  {workflow.StatusPlanned: true, workflow.StatusFailed: true, workflow.StatusStopped: true},
 		"retry":  {workflow.StatusFailed: true, workflow.StatusStopped: true, workflow.StatusPendingAcceptance: true},
-		"skip":   {workflow.StatusPlanned: true, workflow.StatusApproved: true, workflow.StatusStopped: true, workflow.StatusFailed: true, workflow.StatusPendingAcceptance: true},
-		"waive":  {workflow.StatusPlanned: true, workflow.StatusApproved: true, workflow.StatusStopped: true, workflow.StatusFailed: true, workflow.StatusVerifyFailed: true, workflow.StatusPendingAcceptance: true},
-		"verify": {workflow.StatusPlanned: true, workflow.StatusApproved: true, workflow.StatusPendingAcceptance: true, workflow.StatusVerifyFailed: true, workflow.StatusFailed: true, workflow.StatusStopped: true},
-		"cancel": {workflow.StatusDraft: true, workflow.StatusPlanned: true, workflow.StatusApproved: true, workflow.StatusStopped: true, workflow.StatusVerifyFailed: true, workflow.StatusPendingAcceptance: true, workflow.StatusFailed: true},
-		"accept": {workflow.StatusPendingAcceptance: true, workflow.StatusVerifyFailed: true, workflow.StatusPlanned: true, workflow.StatusApproved: true, workflow.StatusFailed: true},
-		"replan": {workflow.StatusPlanned: true, workflow.StatusApproved: true, workflow.StatusFailed: true, workflow.StatusStopped: true},
+		"skip":   {workflow.StatusPlanned: true, workflow.StatusStopped: true, workflow.StatusFailed: true, workflow.StatusPendingAcceptance: true},
+		"waive":  {workflow.StatusPlanned: true, workflow.StatusStopped: true, workflow.StatusFailed: true, workflow.StatusVerifyFailed: true, workflow.StatusPendingAcceptance: true},
+		"verify": {workflow.StatusPlanned: true, workflow.StatusPendingAcceptance: true, workflow.StatusVerifyFailed: true, workflow.StatusFailed: true, workflow.StatusStopped: true},
+		"cancel": {workflow.StatusDraft: true, workflow.StatusPlanned: true, workflow.StatusStopped: true, workflow.StatusVerifyFailed: true, workflow.StatusPendingAcceptance: true, workflow.StatusFailed: true},
+		"accept": {workflow.StatusPendingAcceptance: true, workflow.StatusVerifyFailed: true, workflow.StatusPlanned: true, workflow.StatusFailed: true},
+		"replan": {workflow.StatusPlanned: true, workflow.StatusFailed: true, workflow.StatusStopped: true},
 		"stop":   {workflow.StatusRunning: true, workflow.StatusVerifying: true},
 	}
 

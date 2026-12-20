@@ -46,7 +46,6 @@ export interface APICallRuleInput {
 export interface AcceptanceReport {
   acceptedAt?: string;
   acceptedBy?: string;
-  approver?: string;
   envId?: string;
   executor?: string;
   id?: string;
@@ -67,8 +66,6 @@ export interface AcceptanceReport {
 export interface AcceptanceSnapshot {
   acceptedAt?: string;
   acceptedBy?: string;
-  approvedChangeId?: string;
-  approver?: string;
   artifacts?: ReportArtifact[];
   envId?: string;
   executor?: string;
@@ -105,7 +102,6 @@ export interface AcknowledgeExternalEventsRequest {
 }
 
 export interface ActionRequest {
-  approvedChangeId?: string;
   batchSize?: number;
   confirmEnvironment?: string;
   failureTolerancePercent?: number;
@@ -2861,9 +2857,6 @@ export interface Project {
   acceptanceReportId?: string;
   affectedDownstreamServices?: string[];
   allowedActions?: string[];
-  approvedAt?: string;
-  approvedBy?: string;
-  approvedChangeId?: string;
   createdAt?: string;
   createdBy?: string;
   currentStep?: string;
@@ -4077,7 +4070,6 @@ export interface WaivePrecheckRequest {
 }
 
 export interface WorkflowActionRequest {
-  approvedChangeId?: string;
   batchSize?: number;
   confirmEnvironment?: string;
   failureTolerancePercent?: number;
@@ -4188,9 +4180,6 @@ export interface WorkflowProject {
   acceptanceReportId?: string;
   affectedDownstreamServices?: string[];
   allowedActions?: string[];
-  approvedAt?: string;
-  approvedBy?: string;
-  approvedChangeId?: string;
   createdAt?: string;
   createdBy?: string;
   currentStep?: string;

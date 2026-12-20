@@ -447,7 +447,7 @@ func (s *Service) handleProjectAction(w http.ResponseWriter, r *http.Request) {
 			httpx.FailFields(w, fe.List())
 			return
 		}
-		proj, err := s.StartExecution(r.Context(), envID, projectID, req.ApprovedChangeID, actor.ID, actor.Username, actor.SubjectType, ExecutionOverrides{
+		proj, err := s.StartExecution(r.Context(), envID, projectID, actor.ID, actor.Username, actor.SubjectType, ExecutionOverrides{
 			OverallTimeoutSeconds:   req.OverallTimeoutSeconds,
 			BatchSize:               req.BatchSize,
 			MaxConcurrency:          req.MaxConcurrency,

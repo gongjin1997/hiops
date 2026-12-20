@@ -23,12 +23,12 @@ func (s *Service) GetAcceptanceReport(ctx context.Context, envID, projectID stri
 	var rawSnap []byte
 	var signedAt sql.NullTime
 	err := s.DB.QueryRowContext(ctx, `SELECT id, project_id, env_id, product, scenario, version_id, version,
- manifest_digest, plan_digest, report_digest, snapshot_json, executor, approver, accepted_by, accepted_at,
+ manifest_digest, plan_digest, report_digest, snapshot_json, executor, accepted_by, accepted_at,
  signed_by, signed_at, signoff_note
 FROM delivery_acceptance_reports WHERE env_id=$1 AND project_id=$2`, envID, projectID).Scan(
 		&r.ID, &r.ProjectID, &r.EnvID, &r.Product, &r.Scenario, &r.VersionID, &r.Version,
 		&r.ManifestDigest, &r.PlanDigest, &r.ReportDigest, &rawSnap,
-		&r.Executor, &r.Approver, &r.AcceptedBy, &r.AcceptedAt,
+		&r.Executor, &r.AcceptedBy, &r.AcceptedAt,
 		&r.SignedBy, &signedAt, &r.SignoffNote,
 	)
 	if err != nil {
@@ -91,7 +91,6 @@ func RenderReportXLSX(r AcceptanceReport) ([]byte, error) {
 		{"计划摘要(SHA-256)", r.PlanDigest},
 		{"报告快照摘要(SHA-256)", r.ReportDigest},
 		{"执行人", r.Executor},
-		{"审批人", r.Approver},
 		{"验收人", r.AcceptedBy},
 		{"验收时间", r.AcceptedAt.UTC().Format(time.RFC3339)},
 		{"客户签收人", r.SignedBy},
@@ -179,7 +178,7 @@ func RenderReportPDF(r AcceptanceReport) []byte {
 		fmt.Sprintf("Manifest SHA256: %s", r.ManifestDigest),
 		fmt.Sprintf("Plan SHA256    : %s", r.PlanDigest),
 		fmt.Sprintf("Report SHA256  : %s", r.ReportDigest),
-		fmt.Sprintf("Executor       : %s  |  Approver: %s", r.Executor, r.Approver),
+		fmt.Sprintf("Executor       : %s", r.Executor),
 		fmt.Sprintf("Accepted By    : %s  at  %s", r.AcceptedBy, r.AcceptedAt.UTC().Format(time.RFC3339)),
 	}
 	if r.SignedBy != "" {

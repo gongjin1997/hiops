@@ -1237,7 +1237,7 @@ func (s *Server) WorkflowService() *workflow.Service {
 			LegacyAPIV1Prefix: legacyAPIV1Prefix,
 			ProjectAuth:       iamSvc.Project,
 			ActorAuth:         iamSvc.Actor,
-			VerifyProtectedTargets: func(ctx context.Context, envID, _, _, _ string, hosts []string) error {
+			VerifyProtectedTargets: func(ctx context.Context, envID, _, _ string, hosts []string) error {
 				scoped, cleanup, err := root.openStackOpsScope(ctx, envID)
 				if err == nil && scoped != nil && scoped.DB != nil {
 					defer cleanup()

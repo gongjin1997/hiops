@@ -48,9 +48,9 @@ type Options struct {
 	LegacyAPIV1Prefix string
 	ProjectAuth       func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool)
 	ActorAuth         func(http.ResponseWriter, *http.Request) (httpx.Actor, bool)
-	// VerifyProtectedTargets validates that any protected target hosts in the plan have
-	// an approved Change bound to planDigest (Issue 38). Optional during bootstrap; enforced when set.
-	VerifyProtectedTargets func(ctx context.Context, envID, projectID, changeID, planDigest string, hosts []string) error
+	// VerifyProtectedTargets validates that every target host in the plan belongs
+	// to this environment. Optional during bootstrap; enforced when set.
+	VerifyProtectedTargets func(ctx context.Context, envID, projectID, planDigest string, hosts []string) error
 	// ExecuteServiceCheck runs one configured service check (platform or node side).
 	ExecuteServiceCheck func(ctx context.Context, envID, host string, spec version.CheckSpec, params map[string]string) CheckOutcome
 	// BeforeStartCommitTx is an optional hook invoked inside the StartExecution transaction
@@ -155,13 +155,13 @@ func (s *Service) UpdateProjectConfig(ctx context.Context, envID, projectID stri
 	if err != nil {
 		return Project{}, err
 	}
-	if proj.PlanFrozen || proj.Status == StatusApproved || proj.Status == StatusRunning || proj.Status == StatusAccepted || proj.Status == StatusAbandoned {
+	if proj.PlanFrozen || proj.Status == StatusRunning || proj.Status == StatusAccepted || proj.Status == StatusAbandoned {
 		return Project{}, &GateError{
 			Status:  http.StatusConflict,
 			Message: "计划已冻结或工程已进入执行/终态，不可再修改工程配置",
 			Violations: []httpx.GateViolation{{
 				Code:    "plan_frozen",
-				Message: "批准或启动执行后的计划不可修改，请先新建工程或回滚",
+				Message: "启动执行后的计划不可修改，请先新建工程或回滚",
 			}},
 		}
 	}
@@ -613,7 +613,7 @@ func (s *Service) ReplanProject(ctx context.Context, envID, projectID string, fo
 // host-in-environment check, B05 parameter snapshot), auto-registers version scripts into ops_scripts,
 // atomically freezes plan_digest & plan_frozen=true, and creates the P5-15 Execution Kernel run
 // inside the SAME transaction (B06 / Z5).
-func (s *Service) StartExecution(ctx context.Context, envID, projectID, changeID, actorID, actorName, actorType string, opts ...ExecutionOverrides) (Project, error) {
+func (s *Service) StartExecution(ctx context.Context, envID, projectID, actorID, actorName, actorType string, opts ...ExecutionOverrides) (Project, error) {
 	var ov ExecutionOverrides
 	if len(opts) > 0 {
 		ov = opts[0]
@@ -668,13 +668,9 @@ func (s *Service) StartExecution(ctx context.Context, envID, projectID, changeID
 	// Read-only backend gate enforcement for deploy / upgrade / scaleOut / rollback:
 	if preProj.Scenario != ScenarioDialingTest {
 		var violations []httpx.GateViolation
-		effectiveChangeID := strings.TrimSpace(changeID)
-		if effectiveChangeID == "" {
-			effectiveChangeID = preProj.ApprovedChangeID
-		}
 		if s.VerifyProtectedTargets != nil {
 			hosts := extractPlanHosts(toStart)
-			if verr := s.VerifyProtectedTargets(ctx, envID, projectID, effectiveChangeID, preProj.PlanDigest, hosts); verr != nil {
+			if verr := s.VerifyProtectedTargets(ctx, envID, projectID, preProj.PlanDigest, hosts); verr != nil {
 				violations = append(violations, httpx.GateViolation{
 					Code:    "protected_target_approval_required",
 					Message: verr.Error(),
@@ -3232,8 +3228,6 @@ func (s *Service) AcceptProject(ctx context.Context, envID, projectID, actorID, 
 		RedactedParams: redactedParams,
 		Artifacts:      artifacts,
 		Executor:       proj.CreatedBy,
-		Approver:       proj.ApprovedBy,
-		ApprovedChange: proj.ApprovedChangeID,
 		AcceptedBy:     actorID,
 		AcceptedAt:     acceptedAt,
 	}
@@ -3267,7 +3261,7 @@ func (s *Service) AcceptProject(ctx context.Context, envID, projectID, actorID, 
 ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
 		reportID, proj.ID, envID, proj.Product, proj.Scenario, snapshot.VersionID, snapshot.Version,
 		snapshot.ManifestDigest, proj.PlanDigest, reportDigest, snapBytes,
-		proj.CreatedBy, proj.ApprovedBy, actorID, acceptedAt,
+		proj.CreatedBy, "", actorID, acceptedAt,
 	); err != nil {
 		return AcceptanceReport{}, err
 	}
@@ -3387,7 +3381,7 @@ func computeAllowedActions(proj Project, sum ProjectSummary, precheckOK bool) []
 	if !proj.PlanFrozen {
 		actions = append(actions, "plan")
 	}
-	if proj.PlanDigest != "" && (proj.Status == StatusPlanned || proj.Status == StatusApproved || proj.Status == StatusFailed || proj.Status == StatusStopped) {
+	if proj.PlanDigest != "" && (proj.Status == StatusPlanned || proj.Status == StatusFailed || proj.Status == StatusStopped) {
 		actions = append(actions, "replan")
 	}
 	if proj.PlanDigest != "" && precheckOK && commandAllowedStatuses["start"][proj.Status] && sum.UnconfirmedItems == 0 && !pendingRemoval(proj.PlanItems) {
@@ -3421,7 +3415,7 @@ func computeAllowedActions(proj Project, sum ProjectSummary, precheckOK bool) []
 // Keep all three project queries in the same order as scanProjectRow.
 const projectColumns = `id, env_id, name, product, scenario, target_version_id, target_version,
  status, current_step, selected_services, force_reinstall_services,
- plan_digest, plan_frozen, approved_change_id, approved_by, approved_at, precheck_run_id, execution_run_id, coalesce(verify_run_id,''), param_snapshot_id,
+ plan_digest, plan_frozen, precheck_run_id, execution_run_id, coalesce(verify_run_id,''), param_snapshot_id,
  description, created_by, created_at, updated_at, finished_at`
 
 func (s *Service) lockProjectRowTx(ctx context.Context, tx *sql.Tx, envID, projectID string) (Project, error) {
@@ -3443,11 +3437,11 @@ type rowScanner interface {
 func scanProjectRow(r rowScanner, extra ...any) (Project, error) {
 	var p Project
 	var selRaw, forceRaw []byte
-	var appAt, finAt sql.NullTime
+	var finAt sql.NullTime
 	dest := []any{
 		&p.ID, &p.EnvID, &p.Name, &p.Product, &p.Scenario, &p.TargetVersionID, &p.TargetVersion,
 		&p.Status, &p.CurrentStep, &selRaw, &forceRaw,
-		&p.PlanDigest, &p.PlanFrozen, &p.ApprovedChangeID, &p.ApprovedBy, &appAt,
+		&p.PlanDigest, &p.PlanFrozen,
 		&p.PrecheckRunID, &p.ExecutionRunID, &p.VerifyRunID, &p.ParamSnapshotID, &p.Description, &p.CreatedBy, &p.CreatedAt, &p.UpdatedAt, &finAt,
 	}
 	dest = append(dest, extra...)
@@ -3456,10 +3450,6 @@ func scanProjectRow(r rowScanner, extra ...any) (Project, error) {
 	}
 	_ = json.Unmarshal(selRaw, &p.SelectedServices)
 	_ = json.Unmarshal(forceRaw, &p.ForceReinstall)
-	if appAt.Valid {
-		t := appAt.Time
-		p.ApprovedAt = &t
-	}
 	if finAt.Valid {
 		t := finAt.Time
 		p.FinishedAt = &t

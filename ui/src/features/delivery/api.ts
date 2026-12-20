@@ -227,7 +227,6 @@ export interface AcceptanceReport {
   planDigest: string;
   reportDigest: string;
   executor: string;
-  approver?: string;
   acceptedBy: string;
   acceptedAt: string;
   signedBy?: string;

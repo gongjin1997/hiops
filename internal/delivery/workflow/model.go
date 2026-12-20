@@ -20,7 +20,6 @@ const (
 const (
 	StatusDraft             = "draft"
 	StatusPlanned           = "planned"
-	StatusApproved          = "approved"
 	StatusRunning           = "running"
 	StatusStopped           = "stopped"
 	StatusVerifying         = "verifying"
@@ -109,9 +108,6 @@ type Project struct {
 	ForceReinstall             []string                `json:"forceReinstallServices"`
 	PlanDigest                 string                  `json:"planDigest,omitempty"`
 	PlanFrozen                 bool                    `json:"planFrozen"`
-	ApprovedChangeID           string                  `json:"approvedChangeId,omitempty"`
-	ApprovedBy                 string                  `json:"approvedBy,omitempty"`
-	ApprovedAt                 *time.Time              `json:"approvedAt,omitempty"`
 	PrecheckRunID              string                  `json:"precheckRunId,omitempty"`
 	ExecutionRunID             string                  `json:"executionRunId,omitempty"`
 	VerifyRunID                string                  `json:"verifyRunId,omitempty"`
@@ -285,8 +281,6 @@ type AcceptanceSnapshot struct {
 	Artifacts        []ReportArtifact     `json:"artifacts" label:"制品摘要列表"`
 	RollbackVersions []RollbackVersion    `json:"rollbackVersions,omitempty" label:"实际回滚版本"`
 	Executor         string               `json:"executor" label:"执行人"`
-	Approver         string               `json:"approver,omitempty" label:"复核人"`
-	ApprovedChange   string               `json:"approvedChangeId,omitempty" label:"关联变更编号"`
 	AcceptedBy       string               `json:"acceptedBy" label:"验收人"`
 	AcceptedAt       time.Time            `json:"acceptedAt" label:"验收时间"`
 }
@@ -337,7 +331,6 @@ type AcceptanceReport struct {
 	ReportDigest   string             `json:"reportDigest" label:"报告摘要"`
 	Snapshot       AcceptanceSnapshot `json:"snapshot" label:"验收快照"`
 	Executor       string             `json:"executor" label:"执行人"`
-	Approver       string             `json:"approver,omitempty" label:"复核人"`
 	AcceptedBy     string             `json:"acceptedBy" label:"验收人"`
 	AcceptedAt     time.Time          `json:"acceptedAt" label:"验收时间"`
 	SignedBy       string             `json:"signedBy,omitempty" label:"签收人"`
@@ -386,7 +379,6 @@ type ActionRequest struct {
 	PlanItemID              string   `json:"planItemId,omitempty" label:"计划项编号"`
 	StepKey                 string   `json:"stepKey,omitempty" label:"步骤键"`
 	Reason                  string   `json:"reason,omitempty" label:"操作理由" maxLength:"500"`
-	ApprovedChangeID        string   `json:"approvedChangeId,omitempty" label:"关联变更编号"`
 	ConfirmEnvironment      string   `json:"confirmEnvironment,omitempty" label:"生产环境名称确认"`
 	UseLatestParams         bool     `json:"useLatestParams,omitempty" label:"使用最新现场参数"`
 	ForceReinstall          []string `json:"forceReinstallServices,omitempty" label:"强制重装服务"`
