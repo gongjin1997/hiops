@@ -166,7 +166,9 @@ func BindApplication(ctx context.Context, tx *sql.Tx, p, app string) error {
 
 // ChangeReason validates an audit/change rationale string.
 func ChangeReason(s string) bool {
-	return len(strings.TrimSpace(s)) >= 3 && len(s) <= 2400 && strings.IndexByte(s, 0) < 0
+	// F-13: a reason is optional everywhere. When given it is kept, so it only
+	// has to fit the column and carry no NUL byte.
+	return len(s) <= 2400 && strings.IndexByte(s, 0) < 0
 }
 
 // RespondReleaseError writes a standardized HTTP error for ReleaseError, sql.ErrNoRows, or production change gate errors.

@@ -193,7 +193,7 @@ function KernelDetail({ env, id }: { env: string; id: string }) {
         label={D.rationaleLabel}
         submitText={modal?.label ?? msg.common.ok}
         danger={modal?.action === "cancel" || modal?.action === "abandon"}
-        min={1}
+        optional
         submitting={act.isPending}
         onClose={() => setModal(null)}
         onSubmit={(text) => modal && act.mutateAsync({ action: modal.action, targetId: modal.targetId, stepId: modal.stepId, text })}

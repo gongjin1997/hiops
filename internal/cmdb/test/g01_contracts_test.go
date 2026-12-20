@@ -58,7 +58,7 @@ func TestCMDBDomainG01ContractsAndTitlesOffline(t *testing.T) {
 	}{
 		"POST /environments/{project}/inventory/commands": {
 			schema:   "CMDBInventoryCommandRequest",
-			required: []string{"action", "reason"},
+			required: []string{"action"},
 		},
 		"POST /environments/{project}/region-rules/reclassify/preview": {
 			schema:   "CMDBRegionReclassifyRequest",
@@ -232,6 +232,6 @@ func TestCMDBInventoryCommandG05Synthetic(t *testing.T) {
 	}, "action")
 	assertField(http.MethodPost, "/api/v1/environments/env-synth/inventory/commands", cmdb.CMDBInventoryCommandRequest{
 		Action: "asset.create",
-		Reason: "",
+		Reason: "含\x00空字符",
 	}, "reason")
 }

@@ -82,7 +82,7 @@ type CMDBInventoryCommandRequest struct {
 	Node        string             `json:"node" label:"关联节点编号" desc:"可选关联的已启用执行节点编号"`
 	Attrs       map[string]any     `json:"attrs" label:"资产自定义属性" desc:"按资产模型字段定义填写的属性键值"`
 	Asset       string             `json:"asset" label:"资产编号" desc:"发起主机使用登记时的目标资产编号"`
-	Reason      string             `json:"reason" label:"操作依据" desc:"操作原因与审计依据" required:"true"`
+	Reason      string             `json:"reason,omitempty" label:"操作依据" desc:"操作原因与审计依据（选填）" maxLength:"2400"`
 }
 
 type invCommand = CMDBInventoryCommandRequest
@@ -306,7 +306,7 @@ func (s *NativeService) inventoryCommand(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	if !httpx.ChangeReason(c.Reason) {
-		httpx.FailField(w, "reason", "请填写操作依据")
+		httpx.FailField(w, "reason", "操作依据不能超过 2400 字节，也不能含空字符")
 		return
 	}
 	ctx, p := r.Context(), r.PathValue("project")

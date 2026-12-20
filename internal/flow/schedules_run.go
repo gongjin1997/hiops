@@ -10,6 +10,7 @@ import (
 	"hiops/internal/store"
 	"log"
 	"net/http"
+	"strings"
 	"time"
 )
 
@@ -87,7 +88,11 @@ func (s *Service) manuallyRunSchedule(w http.ResponseWriter, r *http.Request) {
 		httpx.InventoryError(w, err)
 		return
 	}
-	x, created, err := s.RunScheduleManually(r.Context(), r.PathValue("project"), r.PathValue("schedule"), actor.ID, key)
+	reason, ok := scheduleTriggerReason(w, r)
+	if !ok {
+		return
+	}
+	x, created, err := s.RunScheduleManually(r.Context(), r.PathValue("project"), r.PathValue("schedule"), actor.ID, key, reason)
 	if err != nil {
 		httpx.InventoryError(w, err)
 		return
@@ -99,7 +104,33 @@ func (s *Service) manuallyRunSchedule(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, status, x)
 }
 
-func (s *Service) RunScheduleManually(ctx context.Context, project, id, actor, requestKey string) (scheduleOccurrence, bool, error) {
+// ScheduleTriggerRequest carries the optional reason for running or replaying
+// a schedule by hand (R-18); it is kept in the started workflow run's history.
+type ScheduleTriggerRequest struct {
+	Reason string `json:"reason,omitempty" label:"触发原因" desc:"选填，记入编排运行的操作记录" maxLength:"2400"`
+}
+
+func scheduleTriggerReason(w http.ResponseWriter, r *http.Request) (string, bool) {
+	var in ScheduleTriggerRequest
+	if r.ContentLength != 0 && !httpx.DecodeLimit(w, r, &in, 16<<10) {
+		return "", false
+	}
+	if !httpx.ChangeReason(in.Reason) {
+		httpx.FailField(w, "reason", "触发原因不能超过 2400 字节，也不能含空字符")
+		return "", false
+	}
+	return strings.TrimSpace(in.Reason), true
+}
+
+// noteTriggerReason records a hand trigger's reason on the run it started.
+func noteTriggerReason(ctx context.Context, tx *sql.Tx, project, run, actor, reason string) error {
+	if run == "" || reason == "" {
+		return nil
+	}
+	return flowEvent(ctx, tx, project, run, "", "trigger", actor, reason)
+}
+
+func (s *Service) RunScheduleManually(ctx context.Context, project, id, actor, requestKey, reason string) (scheduleOccurrence, bool, error) {
 	var empty scheduleOccurrence
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
@@ -135,6 +166,9 @@ WHERE project_id=$1 AND schedule_id=$2 AND requested_by=$3 AND request_key=$4`, 
 	if err := insertScheduleOccurrence(ctx, tx, project, &occurrence, requestKey); err != nil {
 		return empty, false, err
 	}
+	if err := noteTriggerReason(ctx, tx, project, occurrence.WorkflowRunID, actor, reason); err != nil {
+		return empty, false, err
+	}
 	return occurrence, true, tx.Commit()
 }
 
@@ -143,7 +177,11 @@ func (s *Service) replaySchedule(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	x, err := s.ReplayScheduleOccurrence(r.Context(), r.PathValue("project"), r.PathValue("schedule"), r.PathValue("occurrence"), actor.ID)
+	reason, ok := scheduleTriggerReason(w, r)
+	if !ok {
+		return
+	}
+	x, err := s.ReplayScheduleOccurrence(r.Context(), r.PathValue("project"), r.PathValue("schedule"), r.PathValue("occurrence"), actor.ID, reason)
 	if err != nil {
 		httpx.InventoryError(w, err)
 		return
@@ -151,7 +189,7 @@ func (s *Service) replaySchedule(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, x)
 }
 
-func (s *Service) ReplayScheduleOccurrence(ctx context.Context, project, id, occurrence, actor string) (scheduleOccurrence, error) {
+func (s *Service) ReplayScheduleOccurrence(ctx context.Context, project, id, occurrence, actor, reason string) (scheduleOccurrence, error) {
 	var empty scheduleOccurrence
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
@@ -191,6 +229,9 @@ WHERE project_id=$1 AND id=$2 RETURNING updated_at`, project, x.ID, x.State, x.W
 		return x, err
 	}
 	if err := audit.Record(ctx, tx, project, actor, "schedule.replay", x.ID); err != nil {
+		return x, err
+	}
+	if err := noteTriggerReason(ctx, tx, project, x.WorkflowRunID, actor, reason); err != nil {
 		return x, err
 	}
 	return x, tx.Commit()

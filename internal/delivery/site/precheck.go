@@ -596,7 +596,7 @@ func recomputePrecheckRun(run *PrecheckRun) {
 	}
 }
 
-// WaivePrecheckItem waives one failed precheck item with mandatory rationale and recomputes the gate.
+// WaivePrecheckItem waives one failed precheck item with an optional rationale and recomputes the gate.
 func (s *Service) WaivePrecheckItem(ctx context.Context, envID, runID, itemID, reason, actorID, actorName, actorType string) (PrecheckRun, error) {
 	// The reason is optional, like every other waive: an empty one is recorded as the default.
 	if reason = strings.TrimSpace(reason); reason == "" {

@@ -153,9 +153,6 @@ it("登记冲突只回读，重开表单没有旧错误或草稿", async () => {
 it("维护原因保稿，目标状态不映射到可编辑控件，修改后再提交", async () => {
   const { writes } = mount({ write: i => i === 1 ? invalid("status", "reason") : Response.json(host) });
   await action(H.setMaintenance);
-  submit(H.lifecycleOk);
-  await focus("reason");
-  expect(writes).toHaveLength(0);
   type("reason", "例行维护");
   submit(H.lifecycleOk);
   await screen.findByText(M.status);
@@ -307,20 +304,27 @@ it("不向其他主机的使用登记发归还请求", async () => {
   expect(writes).toHaveLength(0);
 });
 
-it("退役必须填原因，取消不发请求", async () => {
+it("退役对话框取消不发请求", async () => {
   const { writes } = mount();
   await action(H.retire);
-  submit(H.retireOk);
-  await focus("reason");
   submit(msg.common.cancel);
   await closed();
   expect(writes).toHaveLength(0);
 });
 
+it("退役原因不填也能提交", async () => {
+  const { writes } = mount({ write: () => Response.json(host) });
+  await action(H.retire);
+  submit(H.retireOk);
+  await closed();
+  expect(writes).toHaveLength(1);
+  expect(writes[0]).toMatchObject({ method: "PUT", path: target + "/h1/lifecycle", body: { status: "retired" } });
+});
+
 it("使用用途按服务端字节边界拦截，修改后只提交一次", async () => {
   const { writes } = mount({ detail: true, write: () => Response.json(record) });
   await open(U.register);
-  for (const value of ["ab", "测".repeat(801)]) {
+  for (const value of ["", "测".repeat(801)]) {
     type("purpose", value);
     submit(U.register);
     await focus("purpose");

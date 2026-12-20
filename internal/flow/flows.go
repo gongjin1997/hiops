@@ -128,14 +128,14 @@ type FlowRunStartRequest struct {
 type FlowRunActionRequest struct {
 	Action             string `json:"action" label:"控制操作类型" required:"true" enum:"cancel,retry,resume,approve,reject"`
 	Key                string `json:"key,omitempty" label:"目标步骤标识" desc:"检查点确认或单步骤重试时指定步骤标识"`
-	Reason             string `json:"reason" label:"操作依据" required:"true" minLength:"3" maxLength:"2400"`
+	Reason             string `json:"reason,omitempty" label:"操作依据" desc:"选填" maxLength:"2400"`
 	ConfirmEnvironment string `json:"confirmEnvironment,omitempty" label:"生产环境确认名称" desc:"生产环境执行 retry 或 resume 时须填写当前环境名称"`
 }
 
 // FlowRunNamedActionRequest is the request payload for POST /environments/{project}/workflows/runs/{run}/actions/{retry|resume} (G01).
 type FlowRunNamedActionRequest struct {
 	Key                string `json:"key,omitempty" label:"目标步骤标识" desc:"可选指定要重试的失败步骤标识"`
-	Reason             string `json:"reason" label:"操作依据" required:"true" minLength:"3" maxLength:"2400"`
+	Reason             string `json:"reason,omitempty" label:"操作依据" desc:"选填" maxLength:"2400"`
 	ConfirmEnvironment string `json:"confirmEnvironment,omitempty" label:"生产环境确认名称" desc:"生产环境执行重试或续跑时须填写当前环境名称"`
 }
 
@@ -647,7 +647,7 @@ func (s *Service) executeFlowAction(w http.ResponseWriter, r *http.Request, acti
 		return
 	}
 	if !httpx.ChangeReason(in.Reason) {
-		httpx.FailField(w, "reason", "需要操作依据")
+		httpx.FailField(w, "reason", "操作依据不能超过 2400 字节，也不能含空字符")
 		return
 	}
 	// Z4 #5.1: workflow checkpoints and actions all run at operator (实施) level.

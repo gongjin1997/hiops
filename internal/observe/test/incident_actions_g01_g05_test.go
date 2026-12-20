@@ -298,7 +298,7 @@ func assertIncidentActionOpenAPI(t *testing.T, label string, doc openapi.Documen
 
 	reqSchema := doc.Components.Schemas["IncidentActionRequest"].(map[string]any)
 	reqRequired, _ := json.Marshal(reqSchema["required"])
-	if string(reqRequired) != `["action","revision","reason"]` {
+	if string(reqRequired) != `["action","revision"]` {
 		t.Fatalf("%s: IncidentActionRequest required=%s", label, string(reqRequired))
 	}
 	reqProps := reqSchema["properties"].(map[string]any)
@@ -323,8 +323,8 @@ func assertIncidentActionOpenAPI(t *testing.T, label string, doc openapi.Documen
 		t.Fatalf("%s: reason must not set Unicode char maxLength (ChangeReason validates UTF-8 bytes): %+v", label, reasonProp)
 	}
 	reasonDesc, _ := reasonProp["description"].(string)
-	if !strings.Contains(reasonDesc, "UTF-8") || !strings.Contains(reasonDesc, "3 字节") || !strings.Contains(reasonDesc, "2400 字节") || !strings.Contains(reasonDesc, "NUL") {
-		t.Fatalf("%s: reason description must state UTF-8 3..2400 byte & NUL semantics, got %q", label, reasonDesc)
+	if !strings.Contains(reasonDesc, "UTF-8") || !strings.Contains(reasonDesc, "选填") || !strings.Contains(reasonDesc, "2400 字节") || !strings.Contains(reasonDesc, "NUL") {
+		t.Fatalf("%s: reason description must state optional, UTF-8 2400 byte & NUL semantics, got %q", label, reasonDesc)
 	}
 
 	viewSchema := doc.Components.Schemas["IncidentActionView"].(map[string]any)
@@ -482,11 +482,11 @@ func TestIncidentActionsG05StateTransitionsHistoryAndAuditPG16(t *testing.T) {
 	for _, body := range []string{`{}`, `{"action":null,"revision":null,"reason":null}`} {
 		s := body
 		st, raw := doIncidentRaw(t, h, http.MethodPost, incCURL, &s, true)
-		assertIncidentValidationFields(t, "missing-"+body, st, raw, []string{"action", "revision", "reason"})
+		assertIncidentValidationFields(t, "missing-"+body, st, raw, []string{"action", "revision"})
 	}
 
 	// 4b. Multi-field invalid across all 3 fields in one pass.
-	multiBad := fmt.Sprintf(`{"action":"resolve_%s","revision":0,"reason":"ab"}`, secretVal)
+	multiBad := fmt.Sprintf(`{"action":"resolve_%s","revision":0,"reason":"a\u0000b"}`, secretVal)
 	st, raw := doIncidentRaw(t, h, http.MethodPost, incCURL, &multiBad, true)
 	assertIncidentValidationFields(t, "multi-invalid", st, raw, []string{"action", "revision", "reason"}, secretVal)
 
@@ -540,9 +540,6 @@ func TestIncidentActionsG05StateTransitionsHistoryAndAuditPG16(t *testing.T) {
 		"reason":   strings.Repeat("z", 2401),
 	})
 	for _, badReason := range []string{
-		`{"action":"ack","revision":1,"reason":"   "}`,
-		`{"action":"ack","revision":1,"reason":"ok"}`,
-		`{"action":"ack","revision":1,"reason":"  ok  "}`,
 		string(overlongCJK),
 		string(paddedOverlongCJK),
 		string(overlongASCII),
@@ -562,6 +559,9 @@ func TestIncidentActionsG05StateTransitionsHistoryAndAuditPG16(t *testing.T) {
 		name   string
 		reason string
 	}{
+		{"empty-optional", ""},
+		{"blank-optional", "   "},
+		{"short-ok", "ok"},
 		{"single-cjk-3bytes", "好"},
 		{"padded-cjk-3bytes", "  好  "},
 		{"ascii-3bytes", "abc"},

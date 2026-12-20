@@ -609,8 +609,8 @@ func TestHostCreateAndLifecycleG05AndCompatPG16(t *testing.T) {
 	st, raw = doHostRawText(t, h, http.MethodPut, lifecycleURL, &badStatusAndReason, true)
 	assertHostValidationFields(t, "lifecycle-invalid-status-and-reason", st, raw, []string{"status", "reason"}, secretVal)
 
-	// 6c. Retired missing reason & too-short reason (<3 bytes).
-	for _, body := range []string{`{"status":"retired"}`, `{"status":"retired","reason":"ab"}`, `{"status":"retired","reason":"   "}`} {
+	// 6c. F-13: the retire reason is optional, but a NUL or overlong reason is still rejected.
+	for _, body := range []string{`{"status":"retired","reason":"a\u0000b"}`, `{"status":"retired","reason":"` + strings.Repeat("z", 2401) + `"}`} {
 		s := body
 		st, raw = doHostRawText(t, h, http.MethodPut, lifecycleURL, &s, true)
 		assertHostValidationFields(t, "lifecycle-retire-reason-"+body, st, raw, []string{"reason"})
@@ -770,8 +770,8 @@ func TestHostUsageRegisterAndReturnG05AndCompatPG16(t *testing.T) {
 		st, raw := doHostRawText(t, h, http.MethodPost, reqURLA, &s, true)
 		assertHostValidationFields(t, "usage-empty-"+body, st, raw, []string{"purpose"})
 	}
-	// 2b. UI short {purpose:"ab", reason:"ab"} -> single purpose error (not duplicated on reason).
-	uiShort := `{"purpose":"ab","reason":"ab"}`
+	// 2b. Identical invalid purpose/reason -> single purpose error (not duplicated on reason).
+	uiShort := `{"purpose":"a\u0000b","reason":"a\u0000b"}`
 	st, raw := doHostRawText(t, h, http.MethodPost, reqURLA, &uiShort, true)
 	uiFields := assertHostValidationFields(t, "usage-ui-short", st, raw, []string{"purpose"})
 	if len(uiFields) != 1 {
@@ -781,8 +781,8 @@ func TestHostUsageRegisterAndReturnG05AndCompatPG16(t *testing.T) {
 	multiUsageBad, _ := json.Marshal(map[string]any{
 		"user":      "alice\ninject",
 		"expiresAt": strings.Repeat("9", 65),
-		"purpose":   "x",
-		"reason":    "y",
+		"purpose":   "x\x00",
+		"reason":    "y\x00",
 	})
 	sMultiUsage := string(multiUsageBad)
 	st, raw = doHostRawText(t, h, http.MethodPost, reqURLA, &sMultiUsage, true)

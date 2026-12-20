@@ -98,7 +98,7 @@ func TestFlowCancelStopsReleaseAndRetryOnlyFailedNodesPostgres(t *testing.T) {
 		t.Fatalf("after a failed node: run=%s step=%s", rs, ss)
 	}
 	_, _, firstRelease := state(run)
-	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/workflows/runs/"+run+"/actions/retry", map[string]any{"reason": "修好节点 2"}, http.StatusOK, nil)
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/workflows/runs/"+run+"/actions/retry", map[string]any{}, http.StatusOK, nil) // F-13: no reason needed
 	rs, ss, retryRelease := state(run)
 	if rs != "running" || ss != "running" || retryRelease == "" || retryRelease == firstRelease {
 		t.Fatalf("retry should start a new release on the step: run=%s step=%s release=%s", rs, ss, retryRelease)

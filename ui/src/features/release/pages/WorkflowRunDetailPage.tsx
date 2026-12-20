@@ -165,7 +165,7 @@ function RunDetail({ access }: { access: RunAccess }) {
       <ReasonModal
         open={modal !== null}
         title={modal?.label ?? ""}
-        placeholder={D.reasonLabel}
+        optional
         submitText={modal?.label ?? msg.common.ok}
         danger={modal?.action === "cancel"}
         submitting={busy || (modal !== null && query.isFetching)}

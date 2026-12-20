@@ -78,7 +78,7 @@ async function open(label = A.ack) {
 }
 
 it.each([
-  ["空白", "\n\u0085\u3000", A.reasonRequired], ["两字节", "\u0085é ", T.short], ["空字符", "abc\0", T.nul],
+  ["空白选填", "\n\u0085\u3000", undefined], ["两字节", "\u0085é ", undefined], ["空", "", undefined], ["空字符", "abc\0", T.nul],
   ["首尾计入上限", " " + "汉".repeat(800), T.long], ["超过上限", "a".repeat(2401), T.long],
   ["单汉字", " 汉 ", undefined], ["三个字节", "abc", undefined], ["四字节", "😀", undefined],
   ["字节顺序标记", "\ufeff", undefined], ["中文上限", "汉".repeat(800), undefined],
@@ -96,10 +96,10 @@ it("只允许有效编号、修订和状态对应的动作", () => {
   }
 });
 
-it("本地校验拦截短说明、超长和空字符，保留输入", async () => {
+it("本地校验拦截超长和空字符，保留输入", async () => {
   const { writes } = mount();
   const { modal, fill, input, send } = await open();
-  for (const [value, error] of [[" a ", T.short], ["a".repeat(2401), T.long], ["abc\0", T.nul]]) {
+  for (const [value, error] of [["a".repeat(2401), T.long], ["abc\0", T.nul]]) {
     fill(value);
     send();
     await modal.findByText(error);

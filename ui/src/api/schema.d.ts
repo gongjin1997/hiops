@@ -328,7 +328,7 @@ export interface CMDBInventoryCommandRequest {
   name?: string;
   node?: string;
   parent?: string;
-  reason: string;
+  reason?: string;
   resource?: string;
   revision?: number;
   tree?: "business" | "resource";
@@ -1662,13 +1662,13 @@ export interface FlowRunActionRequest {
   action: "cancel" | "retry" | "resume" | "approve" | "reject";
   confirmEnvironment?: string;
   key?: string;
-  reason: string;
+  reason?: string;
 }
 
 export interface FlowRunNamedActionRequest {
   confirmEnvironment?: string;
   key?: string;
-  reason: string;
+  reason?: string;
 }
 
 export interface FlowRunStartRequest {
@@ -1693,6 +1693,10 @@ export interface FlowScheduleCreateRequest {
   revision: number;
   templateId: string;
   timezone: string;
+}
+
+export interface FlowScheduleTriggerRequest {
+  reason?: string;
 }
 
 export interface FlowStepSpec {
@@ -1896,7 +1900,7 @@ export interface ImportV1Request {
 
 export interface IncidentActionRequest {
   action: "ack" | "close";
-  reason: string;
+  reason?: string;
   revision: number;
 }
 
@@ -3231,6 +3235,10 @@ export interface SavePlanRequest {
   parameters?: ParamValueInput[];
   product?: string;
   versionId?: string;
+}
+
+export interface ScheduleTriggerRequest {
+  reason?: string;
 }
 
 export interface ScriptCandidateItem {

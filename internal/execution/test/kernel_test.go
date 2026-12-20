@@ -727,14 +727,10 @@ func TestUnconfirmedLateWritebackAndAuditedManualActionsPostgres(t *testing.T) {
 	_, _ = execSvc.AdvanceRun(ctx, run2.ID)
 	_, _ = th.db.ExecContext(ctx, `UPDATE exec_targets SET deadline=now()-interval '5 seconds' WHERE run_id=$1`, run2.ID)
 	_, _ = execSvc.AdvanceRun(ctx, run2.ID)
-	// Empty rationale rejected!
-	noRat := th.doRaw(http.MethodPost, "/api/v1/environments/"+th.envID+"/executions/"+run2.ID+"/actions/confirm-succeeded", map[string]any{}, nil)
-	if noRat.Code == http.StatusOK {
-		t.Fatalf("expected confirm-succeeded without rationale to be rejected")
-	}
+	// F-13: the rationale is optional; an empty body confirms the target.
 	var confOut httpx.CommandResult
 	th.api(http.MethodPost, "/api/v1/environments/"+th.envID+"/executions/"+run2.ID+"/actions/confirm-succeeded",
-		map[string]any{"rationale": "现场已人工登录主机核对进程与端口均已就绪"}, nil, http.StatusOK, &confOut)
+		map[string]any{}, nil, http.StatusOK, &confOut)
 	// Advance downstream step s2 -> run completes succeeded!
 	_, _ = execSvc.AdvanceRun(ctx, run2.ID)
 	afterConf, _ := execSvc.GetRun(ctx, th.envID, run2.ID)

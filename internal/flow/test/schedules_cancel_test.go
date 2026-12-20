@@ -60,9 +60,14 @@ func TestScheduleCancelPostgres(t *testing.T) {
 	path := "/schedules/" + plan.ID
 	// A run started before cancelling keeps its trigger record and run.
 	var manual flow.ScheduleOccurrence
-	a.request(t, "POST", path+"/runs", "operator", "manual-1", nil, 201, &manual)
+	a.request(t, "POST", path+"/runs", "operator", "manual-1", map[string]any{"reason": "上线前手工补跑"}, 201, &manual)
 	if manual.WorkflowRunID == "" {
 		t.Fatalf("manual run did not start: %+v", manual)
+	}
+	// R-18: the reason given for a manual run is kept on the started workflow run.
+	var triggerReason string
+	if err := db.QueryRowContext(ctx, "SELECT reason FROM flow_events WHERE project_id='main' AND run_id=$1 AND action='trigger'", manual.WorkflowRunID).Scan(&triggerReason); err != nil || triggerReason != "上线前手工补跑" {
+		t.Fatalf("manual run reason not saved: %q err=%v", triggerReason, err)
 	}
 
 	a.request(t, "POST", path+"/cancel", "viewer", "", nil, 403, nil)

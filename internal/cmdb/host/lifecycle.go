@@ -266,7 +266,7 @@ func TransitionHostLifecycleTx(ctx context.Context, controlTx, envTx *sql.Tx, pr
 	if status == catalog.HostLifecycleRetired {
 		reason = strings.TrimSpace(reason)
 		if !httpx.ChangeReason(reason) {
-			return nil, &httpx.ReleaseError{Status: 422, Message: "主机退役必须填写原因"}
+			return nil, &httpx.ReleaseError{Status: 422, Message: "退役原因不能超过 2400 字节，也不能含空字符"}
 		}
 		blockReason, err := CheckHostRetirableTx(ctx, controlTx, envTx, project, app, host)
 		if err != nil {

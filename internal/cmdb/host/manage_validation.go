@@ -54,7 +54,7 @@ func init() {
 			"PUT " + base + "/{hostId}/lifecycle": {
 				RequestSchema:  "UpdateHostLifecycleRequest",
 				ResponseSchema: "HostAssetView",
-				Description:    "变更主机生命周期状态（planned、active、maintenance、retired）；退役须填写原因且无未归还使用登记或在途任务，退役后不可恢复。",
+				Description:    "变更主机生命周期状态（planned、active、maintenance、retired）；退役原因选填，须无未归还使用登记或在途任务，退役后不可恢复。",
 			},
 			"POST " + base + "/{hostId}/requests": {
 				SuccessStatus:  "201",
@@ -440,7 +440,7 @@ func validateUpdateHostLifecycleRequest(fe *httpx.FieldErrors, hostID string, in
 	if !skip["reason"] {
 		if normalized == catalog.HostLifecycleRetired {
 			if !httpx.ChangeReason(rawReason) {
-				fe.Add("reason", "主机退役必须填写不少于 3 个字符且不超过 2400 字节的原因")
+				fe.Add("reason", "退役原因不能超过 2400 字节，也不能含空字符")
 			}
 		} else if rawReason != "" {
 			if len(rawReason) > maxHostReasonBytes || strings.IndexByte(rawReason, 0) >= 0 {
@@ -496,14 +496,14 @@ func validateCreateHostUsageRequest(fe *httpx.FieldErrors, hostID string, in *Cr
 	reasonInvalid := false
 	if !skip["purpose"] && rawPurpose != "" {
 		if len(rawPurpose) > maxHostReasonBytes || strings.IndexByte(rawPurpose, 0) >= 0 || (in.Purpose != "" && !httpx.ChangeReason(rawPurpose)) {
-			fe.Add("purpose", "主机使用用途须为 3 至 2400 字节且不能包含非法控制字符")
+			fe.Add("purpose", "主机使用用途不能超过 2400 字节，也不能含空字符")
 			purposeInvalid = true
 		}
 	}
 	if !skip["reason"] && rawReason != "" {
 		if len(rawReason) > maxHostReasonBytes || strings.IndexByte(rawReason, 0) >= 0 || (in.Reason != "" && !httpx.ChangeReason(rawReason)) {
 			if !purposeInvalid || rawReason != rawPurpose {
-				fe.Add("reason", "主机使用依据须为 3 至 2400 字节且不能包含非法控制字符")
+				fe.Add("reason", "主机使用依据不能超过 2400 字节，也不能含空字符")
 			}
 			reasonInvalid = true
 		}

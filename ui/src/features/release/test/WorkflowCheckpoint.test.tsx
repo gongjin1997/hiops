@@ -92,9 +92,9 @@ afterEach(() => {
   }
 });
 
-it.each(["", "  ", "ab", "é", " ab  ", "a\0bc", "\u0085ab\u0085", "好".repeat(800) + " ", "x".repeat(2401)])(
-  "ChangeReason 拒绝空白、短值、空字符或原文超限 %#", s => expect(reasonError(s)).toBeTruthy());
-it.each(["准", "abc", " 😄 ", "好".repeat(800), "x".repeat(2400)])(
+it.each(["a\0bc", "好".repeat(800) + " ", "x".repeat(2401)])(
+  "ChangeReason 拒绝空字符或原文超限 %#", s => expect(reasonError(s)).toBeTruthy());
+it.each(["", "  ", "ab", "é", "准", "abc", " 😄 ", "好".repeat(800), "x".repeat(2400)])(
   "按 UTF-8 字节数通过 %#", s => {
     expect(reasonError(s)).toBeUndefined();
     expect(bytes(s)).toBe(new TextEncoder().encode(s).length);

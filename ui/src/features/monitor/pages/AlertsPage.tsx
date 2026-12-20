@@ -280,7 +280,7 @@ function IncidentActionModal({ env, item, current, readError, action, onClose }:
     >
       <Form form={form} layout="vertical" disabled={busy} onFinish={submit} scrollToFirstError={{ focus: true }}
         onValuesChange={() => { setDirty(true); if (!issue?.reread) setIssue(undefined); }}>
-        <Form.Item name="reason" label={A.reasonLabel} required extra={T.hint}
+        <Form.Item name="reason" label={A.reasonLabel} extra={T.hint}
           rules={[{ validator: (_, raw = "") => {
             const problem = incidentReasonError(raw);
             return problem ? Promise.reject(new Error(problem)) : Promise.resolve();

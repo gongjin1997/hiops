@@ -541,11 +541,12 @@ func (s *Service) ReconcileTarget(ctx context.Context, envID, runID string, in R
 }
 
 // ConfirmSucceeded marks unconfirmed/manual_intervention targets (or the run) as succeeded
-// with mandatory human rationale and resumes downstream DAG steps (action 2 of 3 audited manual actions).
+// with an optional human rationale and resumes downstream DAG steps (action 2 of 3 audited manual actions).
 func (s *Service) ConfirmSucceeded(ctx context.Context, envID, runID string, in ResolutionInput) (Run, error) {
+	// A-18: the rationale is optional; an empty one is recorded as such.
 	rationale := strings.TrimSpace(in.Rationale)
 	if rationale == "" {
-		return Run{}, httpx.Rejection("确认成功必须填写依据（rationale）")
+		rationale = "未填写依据"
 	}
 
 	tx, err := s.DB.BeginTx(ctx, nil)
@@ -657,13 +658,14 @@ func (s *Service) ConfirmSucceeded(ctx context.Context, envID, runID string, in 
 	return updated, nil
 }
 
-// AbandonTarget abandons unconfirmed/manual_intervention targets (or the run) with mandatory
+// AbandonTarget abandons unconfirmed/manual_intervention targets (or the run) with an optional
 // rationale, marks them failed, applies failure policy, releases target locks when terminal,
 // and records audit evidence (action 3 of 3 audited manual actions).
 func (s *Service) AbandonTarget(ctx context.Context, envID, runID string, in ResolutionInput) (Run, error) {
+	// A-18: the rationale is optional; an empty one is recorded as such.
 	rationale := strings.TrimSpace(in.Rationale)
 	if rationale == "" {
-		return Run{}, httpx.Rejection("放弃处理必须填写理由（rationale）")
+		rationale = "未填写理由"
 	}
 
 	tx, err := s.DB.BeginTx(ctx, nil)

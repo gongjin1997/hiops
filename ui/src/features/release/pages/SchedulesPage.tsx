@@ -283,7 +283,8 @@ function EnvironmentSchedules({ env, session }: { env: string; session?: Session
       <ReasonModal
         open={runTarget !== null}
         title={runTarget ? (runTarget.occId ? S.replay : `${S.runNow} · ${runTarget.schedule.name}`) : ""}
-        placeholder={S.triggerReason}
+        label={S.triggerReason}
+        optional
         submitText={runTarget?.occId ? S.replay : S.runNow}
         submitting={trigger.isPending}
         onClose={() => setRunTarget(null)}
