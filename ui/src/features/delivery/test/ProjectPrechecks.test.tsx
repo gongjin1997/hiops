@@ -13,7 +13,8 @@ import { descValue } from "@/testing/descriptions";
 const prefix = "/api/v1/environments/lab";
 const checks = prefix + "/site/prechecks";
 const detail = prefix + "/delivery/projects/p1";
-const latest = (id: string) => checks + "/latest?versionId=" + encodeURIComponent(id);
+// D-05：工程页按工程读预检，只查本工程涉及的服务。
+const latest = (id: string) => checks + "/latest?versionId=" + encodeURIComponent(id) + "&projectId=p1";
 const versionA = "release-a";
 const versionB = "release-b";
 const permissions = ["delivery.project:read", "delivery.project:execute", "delivery.project:write"];
@@ -148,7 +149,7 @@ describe("工作台按版本检查", () => {
     fireEvent.click(panel(/1\.0/).getByRole("button", { name: "重新检查" }));
     await panel(/1\.0/).findByText(/通过 2、/);
     expect(vi.mocked(fetch).mock.calls.filter(([url]) => url === checks).map(([, req]) => req?.body)).toEqual([
-      JSON.stringify({ versionId: versionB }), JSON.stringify({ versionId: versionA }),
+      JSON.stringify({ versionId: versionB, projectId: "p1" }), JSON.stringify({ versionId: versionA, projectId: "p1" }),
     ]);
     expect(calls("GET").slice(4).sort()).toEqual([detail, latest(versionA)].sort());
   });
@@ -199,7 +200,7 @@ describe("工作台按版本检查", () => {
     fireEvent.click(await screen.findByRole("button", { name: "执行检查" }));
     await screen.findByRole("button", { name: "重新检查" });
     expect(calls("GET")).toEqual([latest("target-id"), latest("target-id"), detail]);
-    expect(fetch).toHaveBeenCalledWith(checks, expect.objectContaining({ method: "POST", body: JSON.stringify({ versionId: "target-id" }) }));
+    expect(fetch).toHaveBeenCalledWith(checks, expect.objectContaining({ method: "POST", body: JSON.stringify({ versionId: "target-id", projectId: "p1" }) }));
     expect(screen.getByRole("row", { name: /host-0/ }).textContent).toMatch(/1\.0.*clean-0/);
     expect(screen.getByRole("row", { name: /host-1/ }).textContent).toMatch(/1\.1.*clean-1/);
   });
@@ -237,7 +238,7 @@ describe("预检的独立状态和豁免", () => {
     expect(screen.queryByRole("button", { name: /豁免|执行检查|重新检查|生成计划|重新规划/ })).toBeNull();
   });
 
-  it("只允许当前检查记录的三类失败项豁免，理由选填，重读对应版本和详情", async () => {
+  it("只允许当前检查记录的四类失败项豁免（含节点在线），理由选填，重读对应版本和详情", async () => {
     const failures = [
       failure("port_check"), failure("certificate_expiry"), failure("connectivity_db"),
       failure("node_online"), failure("port_check", { id: "blocked", details: { waivable: false } }),
@@ -249,8 +250,8 @@ describe("预检的独立状态和豁免", () => {
       .mockResolvedValueOnce(Response.json(data));
     mount(data);
     const b = panel(/1\.1/);
-    expect(await b.findAllByRole("button", { name: "豁免" })).toHaveLength(3);
-    expect(b.getAllByText("不可豁免")).toHaveLength(2);
+    expect(await b.findAllByRole("button", { name: "豁免" })).toHaveLength(4);
+    expect(b.getAllByText("不可豁免")).toHaveLength(1);
     fireEvent.click(b.getAllByRole("button", { name: "豁免" })[0]);
     const dialog = within(await screen.findByRole("dialog"));
     expect(dialog.getByText(/目标版本 1\.1/)).toBeTruthy();
@@ -299,7 +300,8 @@ describe("预检的独立状态和豁免", () => {
     fireEvent.click(screen.getByText("切环境"));
     await screen.findByText(/通过 8、/);
     await act(async () => { resolve(Response.json(first)); await previous; });
-    expect(calls("GET")).toEqual([latest(versionB), latest(versionB), latest(versionB).replace("/lab/", "/second/")]);
+    const p2 = latest(versionB).replace("projectId=p1", "projectId=p2");
+    expect(calls("GET")).toEqual([latest(versionB), p2, p2.replace("/lab/", "/second/")]);
     expect(screen.getByText(/通过 8、/)).toBeTruthy();
     expect(screen.queryByRole("button", { name: "豁免" })).toBeNull();
     expect(calls("POST")).toEqual([checks]);

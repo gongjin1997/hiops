@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 
 	"hiops/internal/execution"
@@ -12,6 +13,20 @@ import (
 
 func needsExecution(it PlanItem) bool {
 	return it.Action != ActionSkip && it.Action != ActionCheck && !it.Waived && !execution.IsSuccessLikeStatus(it.ExecutionStatus)
+}
+
+// precheckServices lists the services this plan deploys from versionID, the
+// same set site.ProjectPrecheckServices reads (D-05).
+func precheckServices(items []PlanItem, versionID string) []string {
+	var out []string
+	for _, it := range items {
+		if it.ToVersionID != versionID || it.Action == ActionSkip || it.Action == ActionCheck || slices.Contains(out, it.ServiceName) {
+			continue
+		}
+		out = append(out, it.ServiceName)
+	}
+	slices.Sort(out)
+	return out
 }
 
 // Use exactly the same gate for the project view and the start command. The
@@ -26,7 +41,7 @@ func (s *Service) projectPrechecks(ctx context.Context, p Project, items []PlanI
 		if s.SiteService == nil {
 			issues = []httpx.GateViolation{{Gate: "precheck", Code: "PRECHECK_ERROR", Message: "现场预检服务不可用"}}
 		} else {
-			ok, details := s.SiteService.CheckPrecheckGate(ctx, p.EnvID, id)
+			ok, details := s.SiteService.CheckServicesPrecheckGate(ctx, p.EnvID, id, precheckServices(items, id))
 			if ok {
 				return
 			}

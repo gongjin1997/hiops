@@ -302,7 +302,7 @@ func (s *Service) handleRunPrecheck(w http.ResponseWriter, r *http.Request) {
 		httpx.FailField(w, "versionId", "请选择要预检的产品版本")
 		return
 	}
-	run, err := s.RunPrecheck(r.Context(), r.PathValue("project"), strings.TrimSpace(req.VersionID), actor.ID, actor.Name, actorSubj(r))
+	run, err := s.RunProjectPrecheck(r.Context(), r.PathValue("project"), strings.TrimSpace(req.VersionID), req.ProjectID, actor.ID, actor.Name, actorSubj(r))
 	if err != nil {
 		httpx.FailCode(w, http.StatusUnprocessableEntity, httpx.ErrCodeValidationFailed, httpx.PublicMessage(w, err, "预检未完成，请核对产品版本和环境配置"), nil)
 		return
@@ -314,7 +314,7 @@ func (s *Service) handleGetLatestPrecheck(w http.ResponseWriter, r *http.Request
 	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
 		return
 	}
-	run, err := s.GetLatestPrecheck(r.Context(), r.PathValue("project"), r.URL.Query().Get("versionId"))
+	run, err := s.GetLatestProjectPrecheck(r.Context(), r.PathValue("project"), r.URL.Query().Get("versionId"), r.URL.Query().Get("projectId"))
 	if errors.Is(err, sql.ErrNoRows) {
 		httpx.FailCode(w, http.StatusNotFound, httpx.ErrCodeNotFound, "尚未执行部署前预检", nil)
 		return

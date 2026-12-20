@@ -235,7 +235,7 @@ func TestPrecheckGateWaiverAndLiveInventoryDriftDetectionPostgres(t *testing.T) 
 		t.Fatalf("expected CheckPrecheckGate to block deployment, got ok=%v violations=%+v", okGate, violations)
 	}
 
-	// B15: Fake host_resources & exec_channel must be gone; waiving node_online MUST return 422 "该项不能豁免"!
+	// B15: Fake host_resources & exec_channel must be gone; D-05: waiving node_online is allowed.
 	for _, it := range failedRun.Items {
 		if it.Category == "scripts_approved" || it.Category == "host_resources" || it.Category == "exec_channel" {
 			t.Fatalf("B15/Z5: precheck must not include removed category %q: %+v", it.Category, it)
@@ -244,8 +244,8 @@ func TestPrecheckGateWaiverAndLiveInventoryDriftDetectionPostgres(t *testing.T) 
 			wResp := h.DoRaw(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/prechecks/"+failedRun.ID+"/items/"+it.ID+"/waive",
 				map[string]any{"reason": "尝试豁免离线节点"}, nil)
 			_ = wResp.Body.Close()
-			if wResp.StatusCode != http.StatusUnprocessableEntity {
-				t.Fatalf("B15: waiving node_online must return 422, got %d", wResp.StatusCode)
+			if wResp.StatusCode != http.StatusOK {
+				t.Fatalf("D-05: waiving node_online must be allowed, got %d", wResp.StatusCode)
 			}
 		}
 	}

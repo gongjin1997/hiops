@@ -158,3 +158,11 @@ const InferredCleanupSchema = `
 DELETE FROM delivery_live_inventory
  WHERE source_status='inferred' AND (product='' OR target_key='inferred-host');
 `
+
+// PrecheckScopeSchema defines Migration v191: a precheck can cover only the
+// services one delivery project deploys (D-05). Existing runs keep an empty
+// scope, which means the whole version.
+const PrecheckScopeSchema = `
+ALTER TABLE delivery_precheck_runs ADD COLUMN IF NOT EXISTS project_id text NOT NULL DEFAULT '';
+ALTER TABLE delivery_precheck_runs ADD COLUMN IF NOT EXISTS services jsonb NOT NULL DEFAULT '[]'::jsonb;
+`

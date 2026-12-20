@@ -103,6 +103,7 @@ type UpsertCertificateRequest struct {
 // RunPrecheckRequest initiates a pre-deployment site precheck against a product version.
 type RunPrecheckRequest struct {
 	VersionID string `json:"versionId" label:"目标产品版本" required:"true"`
+	ProjectID string `json:"projectId,omitempty" label:"交付工程" desc:"选填；填写时只检查该工程从此版本部署的服务" maxLength:"128"`
 }
 
 // WaivePrecheckRequest records a rationale for waiving a single failed precheck item.
@@ -170,7 +171,9 @@ type PrecheckRun struct {
 	Product       string         `json:"product"`
 	VersionID     string         `json:"versionId"`
 	InputDigest   string         `json:"inputDigest,omitempty"`
-	Status        string         `json:"status"` // passed, failed, waived
+	ProjectID     string         `json:"projectId,omitempty"`
+	Services      []string       `json:"services,omitempty"` // checked services; empty means the whole version
+	Status        string         `json:"status"`             // passed, failed, waived
 	GateSatisfied bool           `json:"gateSatisfied"`
 	PassedCount   int            `json:"passedCount"`
 	WarningCount  int            `json:"warningCount"`

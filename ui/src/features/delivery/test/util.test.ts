@@ -122,7 +122,7 @@ describe("delivery/util", () => {
 
   it("enforces non-waivable precheck rules, displays backend item remarks verbatim, and derives verify pass rate from backend summary", () => {
     expect(isPrecheckWaivable({ category: "deploy_mode" })).toBe(false);
-    expect(isPrecheckWaivable({ category: "node_online" })).toBe(false);
+    expect(isPrecheckWaivable({ category: "node_online" })).toBe(true);
     expect(isPrecheckWaivable({ category: "params_valid" })).toBe(false);
     expect(isPrecheckWaivable({ category: "planning_hosts" })).toBe(false);
     expect(isPrecheckWaivable({ category: "k8s_cluster" })).toBe(false);

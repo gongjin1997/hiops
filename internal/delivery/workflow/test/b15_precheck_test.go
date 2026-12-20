@@ -23,7 +23,7 @@ import (
 //  1. Modifying a parameter after precheck causes StartExecution to be rejected with error code "precheck_stale";
 //     re-running precheck allows execution to start;
 //  2. Backdating precheck created_at to 25 hours ago causes StartExecution to be rejected with "precheck_expired";
-//  3. Waiving node_online returns HTTP 422 "该项不能豁免", and fake host_resources / exec_channel checks are gone;
+//  3. Waiving node_online is allowed (D-05), and fake host_resources / exec_channel checks are gone;
 //  4. A product version declaring connections=[{name:"orders-db", urlParam:"ORDERS_PG_URL", ...}] (no DB_* params!)
 //     succeeds end-to-end across precheck, sqlTool execution, and serviceCheck verification.
 func TestB15PrecheckStaleExpiredStrictWaiveAndManifestConnectionsPostgres(t *testing.T) {
@@ -101,7 +101,7 @@ func TestB15PrecheckStaleExpiredStrictWaiveAndManifestConnectionsPostgres(t *tes
 		t.Fatalf("expected 1 manifest connection 'orders-db', got %+v", pv.Connections)
 	}
 
-	// Case 3: Ghost host fails node_online; host_resources & exec_channel absent; waiving node_online returns 422!
+	// Case 3: Ghost host fails node_online; host_resources & exec_channel absent; waiving node_online is allowed (D-05)
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
 		"product": "b15-orders", "versionId": pv.ID,
 		"bindings": []map[string]any{
@@ -129,12 +129,14 @@ func TestB15PrecheckStaleExpiredStrictWaiveAndManifestConnectionsPostgres(t *tes
 	if nodeOnlineID == "" {
 		t.Fatalf("expected failed node_online item for offline-ghost, got %+v", badRun.Items)
 	}
-	waiveResp := h.DoRaw(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/prechecks/"+badRun.ID+"/items/"+nodeOnlineID+"/waive",
-		map[string]any{"reason": "试图豁免离线节点"}, nil)
-	waiveBody, _ := io.ReadAll(waiveResp.Body)
-	_ = waiveResp.Body.Close()
-	if waiveResp.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(string(waiveBody), "该项不能豁免") {
-		t.Fatalf("B15 Case 3: expected 422 '该项不能豁免' when waiving node_online, got %d: %s", waiveResp.StatusCode, string(waiveBody))
+	// D-05: an offline node no longer holds the whole delivery; the operator may waive it.
+	var waivedRun site.PrecheckRun
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/prechecks/"+badRun.ID+"/items/"+nodeOnlineID+"/waive",
+		map[string]any{"reason": "节点稍后上线"}, http.StatusOK, &waivedRun)
+	for _, it := range waivedRun.Items {
+		if it.ID == nodeOnlineID && it.Status != site.PrecheckWaived {
+			t.Fatalf("D-05: node_online item should be waived, got %+v", it)
+		}
 	}
 
 	// Fix host binding -> precheck passes using custom "orders-db" connection (ZERO DB_* params!).

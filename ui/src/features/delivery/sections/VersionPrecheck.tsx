@@ -60,7 +60,7 @@ export function VersionPrecheck({ env, projectId, versionId, label, blocked, can
   const operation = useMutation({
     mutationKey: key,
     mutationFn: (op: Operation) => op.action === "run"
-      ? runSitePrecheck(env, versionId)
+      ? runSitePrecheck(env, versionId, projectId)
       : waivePrecheckItem(env, op.runId, op.itemId, op.reason),
     onSuccess: () => setRequested(null),
     onSettled: async (_, error) => {

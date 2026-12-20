@@ -436,10 +436,10 @@ export function projectPrechecks(project: DeliveryProject) {
   return { targets: [...targets.values()], missing };
 }
 
-/** 判定预检失败项是否允许豁免（B15）：仅 certificate_expiry、connectivity_db、port_check 三类可豁免。 */
+/** 判定预检失败项是否允许豁免（B15、D-05）：证书、数据库连通、端口和节点在线四类可豁免。 */
 export function isPrecheckWaivable(item: { category?: string; details?: unknown }): boolean {
   const cat = (item.category ?? "").trim();
-  if (cat !== "certificate_expiry" && cat !== "connectivity_db" && cat !== "port_check") {
+  if (cat !== "certificate_expiry" && cat !== "connectivity_db" && cat !== "port_check" && cat !== "node_online") {
     return false;
   }
   if (item.details && typeof item.details === "object") {

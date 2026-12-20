@@ -2753,6 +2753,8 @@ export interface PrecheckRun {
   items?: PrecheckItem[];
   passedCount?: number;
   product?: string;
+  projectId?: string;
+  services?: string[];
   status?: string;
   versionId?: string;
   waivedCount?: number;
@@ -3123,6 +3125,7 @@ export interface RunPolicy {
 }
 
 export interface RunPrecheckRequest {
+  projectId?: string;
   versionId: string;
 }
 
@@ -3420,6 +3423,8 @@ export interface SitePrecheckRun {
   items?: PrecheckItem[];
   passedCount?: number;
   product?: string;
+  projectId?: string;
+  services?: string[];
   status?: string;
   versionId?: string;
   waivedCount?: number;

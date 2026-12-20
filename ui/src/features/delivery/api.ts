@@ -827,7 +827,7 @@ export const useLatestPrecheck = (env: string, projectId: string, versionId: str
     queryKey: deliveryKeys.precheck(env, projectId, versionId),
     queryFn: async ({ signal }) => {
       try {
-        const run = await api.get<PrecheckRun>(envApi(env, "/site/prechecks/latest"), { query: { versionId }, signal });
+        const run = await api.get<PrecheckRun>(envApi(env, "/site/prechecks/latest"), { query: { versionId, projectId }, signal });
         if (run.envId !== env || run.versionId !== versionId || !run.id) throw new Error(msg.delivery.precheck.wrongRun);
         return run;
       } catch (error) {
@@ -840,8 +840,9 @@ export const useLatestPrecheck = (env: string, projectId: string, versionId: str
     retry: false,
   });
 
-export const runSitePrecheck = (env: string, versionId: string) =>
-  api.post<PrecheckRun>(envApi(env, "/site/prechecks"), { versionId }, { idempotencyKey: newIdempotencyKey() });
+/** projectId 让预检只查这个工程从该版本部署的服务（D-05）。 */
+export const runSitePrecheck = (env: string, versionId: string, projectId?: string) =>
+  api.post<PrecheckRun>(envApi(env, "/site/prechecks"), { versionId, ...(projectId ? { projectId } : {}) }, { idempotencyKey: newIdempotencyKey() });
 
 export const waivePrecheckItem = (env: string, runId: string, itemId: string, reason: string) =>
   api.post<PrecheckRun>(envApi(env, `/site/prechecks/${enc(runId)}/items/${enc(itemId)}/waive`), { reason }, { idempotencyKey: newIdempotencyKey() });
