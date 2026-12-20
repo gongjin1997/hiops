@@ -753,7 +753,7 @@ func checkRollbackReport(t *testing.T, h *sampleproduct.ClusterHarness, report w
 		resp := h.DoRaw(http.MethodGet, path+format, nil, nil)
 		defer resp.Body.Close()
 		raw, err := io.ReadAll(resp.Body)
-		if err != nil || resp.StatusCode != http.StatusOK || secret != "" && bytes.Contains(raw, []byte(secret)) {
+		if err != nil || resp.StatusCode != http.StatusOK || secret != "" && (bytes.Contains(raw, []byte(secret)) || bytes.Contains(raw, []byte(pdfHex(secret)))) {
 			t.Fatalf("invalid or unredacted %s report", format)
 		}
 		return raw
@@ -783,7 +783,7 @@ func checkRollbackReport(t *testing.T, h *sampleproduct.ClusterHarness, report w
 	}
 	checkExport := func(s string) {
 		t.Helper()
-		if !strings.Contains(workbook.String(), s) || !bytes.Contains(pdf, []byte(s)) {
+		if !strings.Contains(workbook.String(), s) || !bytes.Contains(pdf, []byte(pdfHex(s))) {
 			t.Errorf("rollback evidence missing from Excel or PDF: %s", s)
 		}
 	}
@@ -1969,13 +1969,7 @@ func TestAcceptanceReportPDFKeepsChinese(t *testing.T) {
 	r := workflow.AcceptanceReport{ID: "rpt-1", ProjectID: "p-1", EnvID: "main", Executor: "张三", AcceptedBy: "李四", AcceptedAt: time.Now()}
 	r.Snapshot.ProjectName = "订单服务升级"
 	pdf := string(workflow.RenderReportPDF(r))
-	hex := func(s string) string {
-		var b strings.Builder
-		for _, c := range s {
-			fmt.Fprintf(&b, "%04X", c)
-		}
-		return b.String()
-	}
+	hex := pdfHex
 	for _, want := range []string{"/STSong-Light", "/UniGB-UCS2-H", "/ToUnicode", hex("订单服务升级"), hex("执行人：张三")} {
 		if !strings.Contains(pdf, want) {
 			t.Fatalf("PDF lacks %q", want)
@@ -1984,4 +1978,14 @@ func TestAcceptanceReportPDFKeepsChinese(t *testing.T) {
 	if strings.Contains(pdf, "????") {
 		t.Fatal("Chinese text was replaced with question marks")
 	}
+}
+
+// pdfHex encodes text the way RenderReportPDF writes it: UCS-2 code units as
+// upper-case hex, so tests can look for report text inside the PDF bytes.
+func pdfHex(s string) string {
+	var b strings.Builder
+	for _, c := range s {
+		fmt.Fprintf(&b, "%04X", c)
+	}
+	return b.String()
 }
