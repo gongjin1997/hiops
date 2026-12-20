@@ -1,11 +1,13 @@
 /* 配置管理分组的少量样式：只用令牌（DESIGN.md 4.8）。 */
 .muted { color: var(--hi-color-text-tertiary); }
 .strong { font-weight: 600; }
+.cellInline { margin-block: -1px; }
 .preview { display: inline-block; max-width: 48ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
 .side { display: flex; flex-direction: column; gap: var(--hi-space-16); padding: var(--hi-space-24); overflow: auto; }
 
+.paneFrame { height: 100%; min-height: 0; display: flex; flex-direction: column; }
 .paneBody { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; gap: var(--hi-space-16); padding: var(--hi-space-20) var(--hi-space-24); overflow: auto; }
-.editorFill { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; }
+.editorFill { flex: 1 1 0; min-height: calc(var(--hi-size-row) * 3); display: flex; flex-direction: column; }
 .revList { flex: none; max-height: 40%; overflow: auto; border-top: 1px solid var(--hi-color-border); }
 .revRow { display: flex; align-items: center; gap: var(--hi-space-12); min-height: var(--hi-size-row); padding: 0 var(--hi-space-24); border-bottom: 1px solid var(--hi-color-split); }
 .revRow:last-child { border-bottom: 0; }
@@ -16,6 +18,7 @@
 
 
 /* 整页滚动（手机或矮屏，3.6）：右栏按内容撑高，编辑器取自己的最小高度，修订列表不再限高 */
+:global([data-hi-flow]) .paneFrame { height: auto; }
 :global([data-hi-flow]) .paneBody, :global([data-hi-flow]) .editorFill { flex: none; overflow: visible; }
 :global([data-hi-flow]) .revList { max-height: none; }
 :global([data-hi-phone]) .paneBody, :global([data-hi-phone]) .side { padding: var(--hi-space-16); }
