@@ -132,6 +132,11 @@ func TestModelFilePauseAndRestartReplaysReceiptWithoutAnotherDelivery(t *testing
 
 func TestAbsoluteFileDispatch(t *testing.T) {
 	dir := t.TempDir()
+	// D62 preserves existing directories. Set a private mode distinct from
+	// newly created parents, independent of the test runner's umask.
+	if err := os.Chmod(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
 	data := []byte("new file\n")
 	sum := sha256.Sum256(data)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write(data) }))
@@ -149,8 +154,11 @@ func TestAbsoluteFileDispatch(t *testing.T) {
 	run(true)
 	for path, mode := range map[string]os.FileMode{dir: 0700, filepath.Dir(file): 0755, filepath.Join(dir, "delivery"): 0755, file: 0640} {
 		info, err := os.Stat(path)
-		if err != nil || info.Mode().Perm() != mode {
-			t.Fatalf("unexpected directory or file mode for %s: %v", path, err)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := info.Mode().Perm(); got != mode {
+			t.Fatalf("mode for %s: got %04o, want %04o", path, got, mode)
 		}
 	}
 	if raw, err := os.ReadFile(file); err != nil || !bytes.Equal(raw, data) {
