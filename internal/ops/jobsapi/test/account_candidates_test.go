@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"hiops/internal/app"
 	delivwire "hiops/internal/delivery/wire"
@@ -754,6 +755,30 @@ func TestOpsAccountsP611BoundaryAndRevocationPostgres(t *testing.T) {
 		t.Fatalf("unexpected created views: s1=%+v s2=%+v ssh=%+v", acctShared1, acctShared2, acctSSH)
 	}
 
+	// Read the exact record, not another account with the same name or username.
+	detail := func(want jobsapi.ExecutionAccountView, cookie *http.Cookie) {
+		t.Helper()
+		rec, raw := callRaw("detail", http.MethodGet, mainBase+"/"+want.ID, "", cookie, nil, 200)
+		var got jobsapi.ExecutionAccountView
+		if json.Unmarshal(raw, &got) != nil || rec.Header().Get("Cache-Control") != "no-store" || got.UpdatedAt.IsZero() {
+			t.Fatal("missing account metadata or cache protection")
+		}
+		if got.UpdatedAt.Sub(want.UpdatedAt).Abs() >= time.Microsecond {
+			t.Fatal("stored update time differs")
+		}
+		got.UpdatedAt = want.UpdatedAt
+		if got != want {
+			t.Fatal("detail differs from the requested account")
+		}
+	}
+	for _, want := range []jobsapi.ExecutionAccountView{acctShared1, acctShared2, acctSSH} {
+		detail(want, readMain)
+	}
+	callRaw("detail-cross-env", http.MethodGet, mainBase+"/"+acctEnvB.ID, "", admin, nil, 404)
+	callRaw("detail-other-scope", http.MethodGet, envBBase+"/"+acctShared1.ID, "", admin, nil, 404)
+	callRaw("detail-nul", http.MethodGet, mainBase+"/bad%00id", "", admin, nil, 404)
+	callRaw("detail-anonymous", http.MethodGet, mainBase+"/"+acctShared1.ID, "", nil, nil, 401)
+
 	// Duplicate name in same env returns 409 CONFLICT.
 	_, dupRaw := callRaw("dup-name-409", http.MethodPost, mainBase, `{"name":"共享账号甲","username":"other-user"}`, manageMain, nil, http.StatusConflict)
 	var dupErr httpx.ErrorEnvelope
@@ -864,6 +889,8 @@ func TestOpsAccountsP611BoundaryAndRevocationPostgres(t *testing.T) {
 	if delRec.Header().Get("Cache-Control") != "no-store" {
 		t.Fatal("delete missing Cache-Control: no-store")
 	}
+	callRaw("detail-deleted", http.MethodGet, mainBase+"/"+acctShared1.ID, "", readMain, nil, 404)
+	detail(acctShared2, readMain)
 	var afterOneDel jobsapi.ExecutionAccountPage
 	doOpsJSON(t, h, http.MethodGet, mainBase+"?page=1&pageSize=20&q=shared-runner", nil, readMain, nil, http.StatusOK, &afterOneDel)
 	if afterOneDel.Total == nil || *afterOneDel.Total != 1 || len(afterOneDel.Items) != 1 || afterOneDel.Items[0].ID != acctShared2.ID {
@@ -881,6 +908,12 @@ func TestOpsAccountsP611BoundaryAndRevocationPostgres(t *testing.T) {
 	if len(candAfterBoth.Items) != 0 {
 		t.Fatalf("candidate should vanish once all shared records are deleted: %+v", candAfterBoth)
 	}
+	reused := createAccount(mainBase, "p611-reuse", manageMain, nil, map[string]any{"name": acctShared1.Name, "username": acctShared1.Username})
+	if reused.ID == acctShared1.ID {
+		t.Fatal("reused hidden ID")
+	}
+	detail(reused, readMain)
+	callRaw("deleted-after-reuse", http.MethodGet, mainBase+"/"+acctShared1.ID, "", admin, nil, 404)
 	// envB record must remain intact.
 	var envBList jobsapi.ExecutionAccountPage
 	doOpsJSON(t, h, http.MethodGet, envBBase+"?page=1&pageSize=20", nil, admin, nil, http.StatusOK, &envBList)
@@ -917,8 +950,9 @@ func TestOpsAccountsP611BoundaryAndRevocationPostgres(t *testing.T) {
 	// Cross-subjectType cursor (cookie cursor replayed with same user's PAT) -> 400.
 	callRaw("pat-replay-cookie-cursor-400", http.MethodGet, mainBase+"/candidates?cursor="+url.QueryEscape(savedCursorPage1), "", nil, manageAuth, http.StatusBadRequest)
 
-	// Revoke manage PAT -> immediate 401 on all 4 endpoints.
+	// The revoked token must also lose detail access.
 	doOpsJSON(t, h, http.MethodDelete, "/api/v1/me/tokens/"+managePAT.Item.ID, nil, manageMain, nil, http.StatusOK, nil)
+	callRaw("revoked-pat-detail", http.MethodGet, mainBase+"/"+acctDash.ID, "", nil, manageAuth, 401)
 	callRaw("revoked-pat-list-401", http.MethodGet, mainBase+"?page=1", "", nil, manageAuth, http.StatusUnauthorized)
 	callRaw("revoked-pat-cand-401", http.MethodGet, mainBase+"/candidates", "", nil, manageAuth, http.StatusUnauthorized)
 	callRaw("revoked-pat-create-401", http.MethodPost, mainBase, `{"name":"吊销后创建","username":"u"}`, nil, manageAuth, http.StatusUnauthorized)
@@ -928,27 +962,31 @@ func TestOpsAccountsP611BoundaryAndRevocationPostgres(t *testing.T) {
 	if _, err := db.ExecContext(ctx, `UPDATE iam_memberships SET level='operate', role='operator' WHERE project_id='main' AND user_id=(SELECT id FROM iam_users WHERE username='p611-manage')`); err != nil {
 		t.Fatal(err)
 	}
+	detail(acctDash, manageMain)
 	callRaw("downgraded-list-200", http.MethodGet, mainBase+"?page=1", "", manageMain, nil, http.StatusOK)
 	callRaw("downgraded-cand-200", http.MethodGet, mainBase+"/candidates?limit=2&cursor="+url.QueryEscape(savedCursorPage1), "", manageMain, nil, http.StatusOK)
 	callRaw("downgraded-create-replay-403", http.MethodPost, mainBase, `{"name":" 共享账号甲 ","username":" shared-runner ","authKind":"os_user","description":" 仅系统用户 "}`, manageMain, map[string]string{httpx.IdempotencyKeyHeader: "p611-idem-shared-1"}, http.StatusForbidden)
 	callRaw("downgraded-delete-403", http.MethodDelete, mainBase+"/"+acctDash.ID, "", manageMain, nil, http.StatusForbidden)
 
-	// Remove membership: immediate 404 on all 4 endpoints (even with valid cursor).
+	// Remove membership: all reads and writes are denied, even with a valid cursor.
 	if _, err := db.ExecContext(ctx, `DELETE FROM iam_memberships WHERE project_id='main' AND user_id=(SELECT id FROM iam_users WHERE username='p611-manage')`); err != nil {
 		t.Fatal(err)
 	}
+	callRaw("removed-detail", http.MethodGet, mainBase+"/"+acctDash.ID, "", manageMain, nil, 404)
 	callRaw("unmembered-list-404", http.MethodGet, mainBase+"?page=1", "", manageMain, nil, http.StatusNotFound)
 	callRaw("unmembered-cand-404", http.MethodGet, mainBase+"/candidates?limit=2&cursor="+url.QueryEscape(savedCursorPage1), "", manageMain, nil, http.StatusNotFound)
 	callRaw("unmembered-create-404", http.MethodPost, mainBase, `{"name":"无成员","username":"u"}`, manageMain, nil, http.StatusNotFound)
 	callRaw("unmembered-delete-404", http.MethodDelete, mainBase+"/"+acctDash.ID, "", manageMain, nil, http.StatusNotFound)
 
-	// Restore membership, then disable user -> immediate 401 on all 4 endpoints (cookie & PAT).
+	// Restore membership and verify detail before disabling both users.
 	if _, err := db.ExecContext(ctx, `INSERT INTO iam_memberships(project_id,user_id,role,level) SELECT 'main',id,'admin','manage' FROM iam_users WHERE username='p611-manage'`); err != nil {
 		t.Fatal(err)
 	}
+	detail(acctDash, manageMain)
 	if _, err := db.ExecContext(ctx, `UPDATE iam_users SET account_status='disabled' WHERE username IN ('p611-manage','p611-read')`); err != nil {
 		t.Fatal(err)
 	}
+	callRaw("disabled-detail", http.MethodGet, mainBase+"/"+acctDash.ID, "", manageMain, nil, 401)
 	callRaw("disabled-cookie-list-401", http.MethodGet, mainBase+"?page=1", "", manageMain, nil, http.StatusUnauthorized)
 	callRaw("disabled-cookie-cand-401", http.MethodGet, mainBase+"/candidates", "", manageMain, nil, http.StatusUnauthorized)
 	callRaw("disabled-cookie-create-401", http.MethodPost, mainBase, `{"name":"停用创建","username":"u"}`, manageMain, nil, http.StatusUnauthorized)
@@ -964,6 +1002,7 @@ func TestOpsAccountsP611BoundaryAndRevocationPostgres(t *testing.T) {
 	if _, err := db.ExecContext(ctx, `ALTER TABLE ops_execution_accounts RENAME TO unavailable_p611_accounts`); err != nil {
 		t.Fatal(err)
 	}
+	callRaw("db-outage-detail", http.MethodGet, mainBase+"/"+acctDash.ID, "", admin, nil, 500)
 	failRec, failRaw := callRaw("db-outage-create-500", http.MethodPost, mainBase, `{"name":"断库创建","username":"u"}`, admin, nil, http.StatusInternalServerError)
 	if failRec.Header().Get(httpx.RequestIDHeader) == "" {
 		t.Fatal("500 response missing X-Request-Id")

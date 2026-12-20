@@ -156,6 +156,7 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/accounts", Permission: perm.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "ops", OperationID: "listOpsAccounts", Response: ExecutionAccountPage{}, Summary: "查询执行账号列表（凭据脱敏）"}, s.handleListAccounts)
 	reg(httpx.RouteSpec{Method: http.MethodGet, Pattern: base + "/accounts/candidates", Permission: perm.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "ops", OperationID: "listOpsAccountCandidates", Summary: "查询本环境执行账号候选列表", Response: AccountCandidateListResponse{}}, s.handleListAccountCandidates)
 	reg(httpx.RouteSpec{Method: "POST", Pattern: base + "/accounts", Permission: perm.PermOpsAccountWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Idempotent: true, Tag: "ops", OperationID: "createOpsAccount", Summary: "新建执行账号（凭据加密存储）", Request: CreateOpsAccountRequest{}}, s.handleCreateAccount)
+	reg(httpx.RouteSpec{Method: http.MethodGet, Pattern: base + "/accounts/{id}", Permission: perm.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "ops", OperationID: "getOpsAccount", Summary: "按编号查看本环境执行账号（凭据脱敏）", Response: ExecutionAccountView{}}, s.handleGetAccount)
 	reg(httpx.RouteSpec{Method: "DELETE", Pattern: base + "/accounts/{id}", Permission: perm.PermOpsAccountWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "ops", OperationID: "deleteOpsAccount", Summary: "删除执行账号"}, s.handleDeleteAccount)
 }
 
@@ -443,6 +444,39 @@ func (s *Service) handleListAccounts(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, page)
 }
 
+// Never load credential material into the list or detail response.
+const accountColumns = `SELECT id,env_id,name,username,auth_kind,secret_enc<>'',description,created_by,updated_at`
+
+func scanAccount(row interface{ Scan(...any) error }) (ExecutionAccountView, error) {
+	var a ExecutionAccountView
+	err := row.Scan(&a.ID, &a.EnvID, &a.Name, &a.Username, &a.AuthKind, &a.HasSecret, &a.Description, &a.CreatedBy, &a.UpdatedAt)
+	return a, err
+}
+
+func (s *Service) handleGetAccount(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
+		return
+	}
+	id := r.PathValue("id")
+	if strings.TrimSpace(id) == "" || !utf8.ValidString(id) || strings.ContainsRune(id, 0) {
+		httpx.Fail(w, http.StatusNotFound, "执行账号不存在")
+		return
+	}
+	row := s.ControlDB.QueryRowContext(r.Context(), accountColumns+` FROM ops_execution_accounts
+ WHERE env_id=$1 AND id=$2 AND deleted_at IS NULL`, r.PathValue("project"), id)
+	a, err := scanAccount(row)
+	if errors.Is(err, sql.ErrNoRows) {
+		httpx.Fail(w, http.StatusNotFound, "执行账号不存在")
+		return
+	}
+	if err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, a)
+}
+
 // Read the total and rows from one snapshot, even when the requested page
 // is past the end. Candidates intentionally have different identity rules.
 func (s *Service) readAccounts(ctx context.Context, env string, p httpx.PageParams, paged bool) (ExecutionAccountPage, error) {
@@ -465,15 +499,15 @@ func (s *Service) readAccounts(ctx context.Context, env string, p httpx.PagePara
 		}
 		result.Total, result.Page, result.PageSize = &total, p.Page, p.PageSize
 	}
-	rows, err := query(ctx, `SELECT id,env_id,name,username,auth_kind,secret_enc<>'',description,created_by,updated_at`+
+	rows, err := query(ctx, accountColumns+
 		scope+` ORDER BY created_at DESC,id DESC LIMIT $3 OFFSET $4`, env, p.Query, p.PageSize, p.Offset())
 	if err != nil {
 		return result, err
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var a ExecutionAccountView
-		if err = rows.Scan(&a.ID, &a.EnvID, &a.Name, &a.Username, &a.AuthKind, &a.HasSecret, &a.Description, &a.CreatedBy, &a.UpdatedAt); err != nil {
+		a, err := scanAccount(rows)
+		if err != nil {
 			return result, err
 		}
 		result.Items = append(result.Items, a)
