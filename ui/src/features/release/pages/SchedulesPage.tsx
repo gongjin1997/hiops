@@ -27,8 +27,9 @@ import {
   type ScheduleRecord,
 } from "../api";
 import { labelOf, statusOf } from "@/lib/status";
+import { middleEllipsis } from "@/lib/format";
 import { formatLocalStartDisplay } from "../util";
-import { atWeekday, localFormat, localTimeAt, parseLocalStart, ruleText, scheduleInput, zoneName, zoneOptions, type ScheduleFormValues } from "../schedule";
+import { atWeekday, localFormat, localTimeAt, occurrenceReasonText, parseLocalStart, ruleText, scheduleInput, zoneName, zoneOptions, type ScheduleFormValues } from "../schedule";
 import { useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/request/client";
 import { envApi } from "@/lib/env";
@@ -38,7 +39,7 @@ import { ScheduleBindings, SchedulePreview, useBindingScope } from "../deploySte
 import D from "../deploySteps/messages.json";
 import { useScheduleNotifications } from "../ScheduleNotifications";
 import s from "../release.module.css";
-import { DataTable, DescriptionList, FormDrawer, Hint, Mono, ReasonModal, RowActions, Status, TIME_WIDTH, useConfirm, useUnsavedGuard, type Column } from "@/foundation";
+import { DataTable, DescriptionList, FormDrawer, Hint, Mono, Notice, ReasonModal, RowActions, Status, TIME_WIDTH, useConfirm, useUnsavedGuard, type Column } from "@/foundation";
 
 const S = msg.release.schedules;
 
@@ -71,6 +72,7 @@ export function SchedulesPage() {
 }
 
 function EnvironmentSchedules({ env, session }: { env: string; session?: Session }) {
+  const queryClient = useQueryClient();
   const perms = usePermissions(env);
   const user = useMe().data?.user;
   const current = useCurrentEnvironment();
@@ -90,6 +92,7 @@ function EnvironmentSchedules({ env, session }: { env: string; session?: Session
   const detailQuery = useScheduleDetail(env, historyTarget?.id, session?.key);
 
   const [runTarget, setRunTarget] = useState<{ schedule: ScheduleRecord; occId?: string } | null>(null);
+  const triggerAttempt = useRef<{ intent: string; key: string } | null>(null);
 
   const pause = useAction((id: string) => pauseSchedule(env, id), {
     invalidate: [releaseKeys.schedules(env)],
@@ -122,16 +125,56 @@ function EnvironmentSchedules({ env, session }: { env: string; session?: Session
   });
   const trigger = useAction(
     async ({ scheduleId, occId, reason }: { scheduleId: string; occId?: string; reason: string }) => {
-      const result = await (occId ? replayScheduleOccurrence(env, scheduleId, occId, reason) : runScheduleNow(env, scheduleId, reason));
-      if (result?.state !== "started") throw new Error(result?.blockedReason || result?.reason || S.triggerUnconfirmed);
-      return result;
+      let key: string | undefined;
+      if (!occId) {
+        // 同一确认框同一意图在无明确回执后重试时复用幂等键；明确受理、受阻或拒绝后清零，新意图使用新键。
+        const intent = JSON.stringify([scheduleId, reason]);
+        if (triggerAttempt.current?.intent !== intent) {
+          triggerAttempt.current = { intent, key: newIdempotencyKey() };
+        }
+        key = triggerAttempt.current.key;
+      }
+      let result: ScheduleOccurrence | undefined;
+      try {
+        result = await (occId
+          ? replayScheduleOccurrence(env, scheduleId, occId, reason)
+          : runScheduleNow(env, scheduleId, reason, key));
+      } catch (err) {
+        if (isApiError(err) && err.status < 500) triggerAttempt.current = null;
+        throw err;
+      }
+      const validBase = !!result && typeof result.id === "string" && !!result.id.trim() &&
+        result.scheduleId === scheduleId && (!occId || result.id === occId);
+      if (!validBase) throw new Error(S.triggerUnconfirmed);
+      if (result.state === "started") {
+        if (typeof result.workflowRunId !== "string" || !result.workflowRunId.trim()) {
+          throw new Error(S.triggerUnconfirmed);
+        }
+        triggerAttempt.current = null;
+        return result;
+      }
+      if (result.state === "blocked" || result.state === "skipped") {
+        triggerAttempt.current = null;
+        void queryClient.invalidateQueries({ queryKey: releaseKeys.schedules(env) });
+        void queryClient.invalidateQueries({ queryKey: releaseKeys.schedule(env, scheduleId) });
+        throw new Error((result.state === "blocked" ? result.blockedReason : "") || result.reason || S.triggerUnconfirmed);
+      }
+      throw new Error(S.triggerUnconfirmed);
     },
     {
-      invalidate: [releaseKeys.schedules(env), ...(historyTarget ? [releaseKeys.schedule(env, historyTarget.id)] : [])],
+      invalidate: [releaseKeys.schedules(env)],
       success: (_, v) => v.occId ? S.replayed : S.triggered,
-      onSuccess: () => setRunTarget(null),
+      onSuccess: (_, v) => {
+        void queryClient.invalidateQueries({ queryKey: releaseKeys.schedule(env, v.scheduleId) });
+        setRunTarget(null);
+      },
     },
   );
+  const openRunTarget = (next: { schedule: ScheduleRecord; occId?: string }) => {
+    triggerAttempt.current = null;
+    trigger.reset();
+    setRunTarget(next);
+  };
 
   const rows = useMemo(() => {
     const kw = list.q.trim().toLowerCase();
@@ -169,7 +212,7 @@ function EnvironmentSchedules({ env, session }: { env: string; session?: Session
           max={2}
           actions={[
             { key: "hist", label: S.history, onClick: () => setHistoryTarget(r) },
-            canExec && canManage(r) ? { key: "run", label: S.runNow, onClick: () => setRunTarget({ schedule: r }) } : false,
+            canExec && canManage(r) ? { key: "run", label: S.runNow, onClick: () => openRunTarget({ schedule: r }) } : false,
             canWrite && canManage(r) && session?.schedule && r.state !== "completed" ? { key: "edit", label: S.edit, onClick: () => setEditTarget(r) } : false,
             canWrite && canManage(r) && r.state === "active" ? { key: "pause", label: S.pause, onClick: () => pause.mutate(r.id) } : false,
             canWrite && canManage(r) && r.state === "paused" ? { key: "res", label: S.resume, onClick: () => resume.mutate(r.id) } : false,
@@ -181,11 +224,13 @@ function EnvironmentSchedules({ env, session }: { env: string; session?: Session
     },
   ];
 
+  const historyRecord = detailQuery.data?.schedule ?? historyTarget;
+
   const occCols: Column<ScheduleOccurrence>[] = [
     { key: "tr", title: S.occCols.trigger, width: 100, render: (_, r) => <Tag>{labelOf(S.triggerKind, r.trigger, "schedule.trigger")}</Tag> },
     {
       key: "at", title: site ? S.occCols.scheduledAt : S.utcScheduledAt, width: TIME_WIDTH, 
-      render: (_, r) => <ScheduleTime value={r.scheduledAt} site={site} plan={historyTarget?.timezone ?? "UTC"} />,
+      render: (_, r) => <ScheduleTime value={r.scheduledAt} site={site} plan={historyRecord?.timezone ?? "UTC"} />,
     },
     {
       key: "st",
@@ -197,10 +242,22 @@ function EnvironmentSchedules({ env, session }: { env: string; session?: Session
       key: "run",
       title: S.occCols.run,
       width: 140,
-      render: (_, r) =>
-        r.workflowRunId ? <Link to={envHref(env, `release/workflows/runs/${enc(r.workflowRunId)}`)}><Mono>{r.workflowRunId}</Mono></Link> : msg.common.empty,
+      render: (_, r) => {
+        if (!r.workflowRunId) return msg.common.empty;
+        const shown = middleEllipsis(r.workflowRunId, 8, 4);
+        const link = <Link to={envHref(env, `release/workflows/runs/${enc(r.workflowRunId)}`)}><Mono>{shown}</Mono></Link>;
+        return shown !== r.workflowRunId ? <Tooltip title={r.workflowRunId}>{link}</Tooltip> : link;
+      },
     },
-    { key: "msg", title: S.occCols.reason, render: (_, r) => r.blockedReason || r.reason || msg.common.empty, ellipsis: true },
+    {
+      key: "msg",
+      title: S.occCols.reason,
+      ellipsis: { showTitle: false },
+      render: (_, r) => {
+        const text = occurrenceReasonText(r);
+        return text === msg.common.empty ? text : <Tooltip title={text}><span>{text}</span></Tooltip>;
+      },
+    },
     {
       key: "ops",
       title: S.occCols.actions,
@@ -208,8 +265,8 @@ function EnvironmentSchedules({ env, session }: { env: string; session?: Session
       render: (_, r) => (
         <RowActions
           actions={[
-            canExec && historyTarget && canManage(historyTarget) && r.state !== "started"
-              ? { key: "rep", label: S.replay, disabled: r.state === "skipped", disabledReason: S.skipped, onClick: () => setRunTarget({ schedule: historyTarget, occId: r.id }) }
+            canExec && historyRecord && canManage(historyRecord) && r.state !== "started"
+              ? { key: "rep", label: S.replay, disabled: r.state === "skipped", disabledReason: S.skipped, onClick: () => openRunTarget({ schedule: historyRecord, occId: r.id }) }
               : false,
           ]}
         />
@@ -272,17 +329,17 @@ function EnvironmentSchedules({ env, session }: { env: string; session?: Session
         onClose={() => setHistoryTarget(null)}
         onSubmit={() => setHistoryTarget(null)}
       >
-        {historyTarget && <Flex vertical gap={24}>
+        {historyRecord && <Flex vertical gap={24}>
           <DescriptionList columns={2} items={[
-            { label: S.template, value: S.fixedRevision(historyTarget.templateName, historyTarget.revision) },
-            { label: S.cols.rule, value: ruleText(historyTarget.kind, historyTarget.localStart) },
-            { label: S.localStart, value: formatLocalStartDisplay(historyTarget.localStart) },
-            { label: S.cols.timezone, value: S.zoneOption(zoneName(historyTarget.timezone), historyTarget.timezone) },
-            { label: S.missedPolicy, value: labelOf(S.missed, historyTarget.missedPolicy, "schedule.missed") },
-            { label: S.cols.state, value: statusOf("schedule", historyTarget.state).label },
+            { label: S.template, value: S.fixedRevision(historyRecord.templateName, historyRecord.revision) },
+            { label: S.cols.rule, value: ruleText(historyRecord.kind, historyRecord.localStart) },
+            { label: S.localStart, value: formatLocalStartDisplay(historyRecord.localStart) },
+            { label: S.cols.timezone, value: S.zoneOption(zoneName(historyRecord.timezone), historyRecord.timezone) },
+            { label: S.missedPolicy, value: labelOf(S.missed, historyRecord.missedPolicy, "schedule.missed") },
+            { label: S.cols.state, value: statusOf("schedule", historyRecord.state).label },
           ]} />
           {session?.deploy && !detailQuery.isFetching && !detailQuery.error &&
-            <SchedulePreview row={historyTarget} detail={detailQuery.data?.schedule} session={session} />}
+            <SchedulePreview row={historyRecord} detail={detailQuery.data?.schedule} session={session} />}
           <DataTable<ScheduleOccurrence>
             variant="inset"
             columns={occCols}
@@ -300,9 +357,16 @@ function EnvironmentSchedules({ env, session }: { env: string; session?: Session
         optional
         submitText={runTarget?.occId ? S.replay : S.runNow}
         submitting={trigger.isPending}
-        onClose={() => setRunTarget(null)}
+        onClose={() => {
+          if (trigger.isPending) return;
+          triggerAttempt.current = null;
+          trigger.reset();
+          setRunTarget(null);
+        }}
         onSubmit={(reason) => runTarget && trigger.mutateAsync({ scheduleId: runTarget.schedule.id, occId: runTarget.occId, reason })}
-      />
+      >
+        {trigger.error ? <Notice type="error">{errorText(trigger.error)}</Notice> : null}
+      </ReasonModal>
     </>
   );
 }
@@ -325,8 +389,8 @@ function ScheduleDrawer({ env, site, loadingSite, onClose, onCreated, session, e
   const [form] = Form.useForm<ScheduleFormValues>();
   const [dirty, setDirty] = useState(false);
   useUnsavedGuard(dirty);
-  const manualZone = useRef(false);
-  const manualStart = useRef(false);
+  const manualZone = useRef(!!editing);
+  const manualStart = useRef(!!editing);
   const submitting = useRef(false);
   const attempt = useRef<{ body: string; key: string } | null>(null);
   const formBox = useRef<HTMLDivElement>(null);
@@ -514,7 +578,7 @@ function ScheduleDrawer({ env, site, loadingSite, onClose, onCreated, session, e
               ? S.weeklyHelp(ruleText("weekly", start.format(localFormat)), zoneName(zone))
               : S.localStartHelp}</span>
           }
-          dependencies={["timezone"]}
+          dependencies={["timezone", "kind"]}
           normalize={(v: Dayjs | null) => v && parseLocalStart(v.format(localFormat))}
           rules={[
             { required: true, message: S.localStartPlaceholder },
@@ -530,7 +594,7 @@ function ScheduleDrawer({ env, site, loadingSite, onClose, onCreated, session, e
             showTime={{ format: "HH:mm" }}
             format="YYYY-MM-DD HH:mm"
             showNow={false}
-            disabledDate={(d) => !editing && !!now && d.format("YYYY-MM-DD") < now.format("YYYY-MM-DD")}
+            disabledDate={(d) => (!editing || kind === "once") && !!now && d.format("YYYY-MM-DD") < now.format("YYYY-MM-DD")}
             placeholder={S.localStartPlaceholder}
           />
         </Form.Item>
