@@ -2297,8 +2297,12 @@ func (s *Service) RetryFailed(ctx context.Context, envID, projectID string, useL
 	}
 	// D-06: a retry dispatches to hosts again, so it passes the same precheck
 	// gate as a start, scoped to the items being retried; waivers still apply.
-	if violations := s.projectPrechecks(ctx, preProj, preToRetry); len(violations) > 0 {
-		return Project{}, &GateError{Status: http.StatusUnprocessableEntity, Message: "重试前门控校验未通过", Violations: violations}
+	// It runs after the parameter checks, just before anything is dispatched.
+	precheckGate := func() error {
+		if violations := s.projectPrechecks(ctx, preProj, preToRetry); len(violations) > 0 {
+			return &GateError{Status: http.StatusUnprocessableEntity, Message: "重试前门控校验未通过", Violations: violations}
+		}
+		return nil
 	}
 
 	pvCache, err := s.loadPlanVersions(ctx, preProj, preToRetry)
@@ -2336,6 +2340,9 @@ func (s *Service) RetryFailed(ctx context.Context, envID, projectID string, useL
 			return Project{}, err
 		}
 		if err := s.validateFrozenParams(ctx, tx, proj); err != nil {
+			return Project{}, err
+		}
+		if err := precheckGate(); err != nil {
 			return Project{}, err
 		}
 		// RetryRun checks the live external target state and commits on its
@@ -2384,6 +2391,9 @@ func (s *Service) RetryFailed(ctx context.Context, envID, projectID string, useL
 		newDigest = snap.Digest
 		proj.ParamSnapshotID = snapID
 	} else if err := s.validateFrozenParams(ctx, tx, proj); err != nil {
+		return Project{}, err
+	}
+	if err := precheckGate(); err != nil {
 		return Project{}, err
 	}
 
