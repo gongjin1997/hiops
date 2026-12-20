@@ -293,15 +293,18 @@ func (s *Service) GetProject(ctx context.Context, envID, projectID string) (Proj
 	summary := computeProjectSummary(proj, items)
 	proj.Summary = &summary
 
-	violations := s.projectPrechecks(ctx, proj, items)
+	var violations []httpx.GateViolation
 	var reasons []string
-	for _, v := range violations {
-		reasons = append(reasons, v.Message)
-	}
 	paramsValid := true
-	if proj.Scenario != ScenarioRollback && proj.Scenario != ScenarioDialingTest && s.SiteService != nil {
-		sp, err := s.SiteService.GetSitePlan(ctx, envID, proj.Product, proj.TargetVersionID)
-		paramsValid = err == nil && len(sp.ValidationErrors) == 0
+	if proj.Status != StatusAccepted && proj.Status != StatusAbandoned {
+		violations = s.projectPrechecks(ctx, proj, items)
+		for _, v := range violations {
+			reasons = append(reasons, v.Message)
+		}
+		if proj.Scenario != ScenarioRollback && proj.Scenario != ScenarioDialingTest && s.SiteService != nil {
+			sp, err := s.SiteService.GetSitePlan(ctx, envID, proj.Product, proj.TargetVersionID)
+			paramsValid = err == nil && len(sp.ValidationErrors) == 0
+		}
 	}
 	proj.StepTree = EvaluateStepTree(EvalContext{
 		Project: proj, PlanItems: items, Summary: summary, ParamsValid: paramsValid,
