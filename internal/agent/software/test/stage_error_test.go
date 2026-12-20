@@ -73,8 +73,7 @@ func TestHandleReportsPermanentFailureOnReadOnlyVersionsDir(t *testing.T) {
 func TestHandleKeepsTransientNetworkErrorNonTerminal(t *testing.T) {
 	var mu sync.Mutex
 	var statuses []string
-	var srv *httptest.Server
-	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/agent/v1/tasks/t-net/report":
 			var body struct {

@@ -245,5 +245,5 @@ func isTemporaryStageErr(err error) bool {
 		return false
 	}
 	var network net.Error
-	return errors.As(err, &network) && (network.Timeout() || network.Temporary())
+	return errors.As(err, &network) && network.Timeout()
 }
