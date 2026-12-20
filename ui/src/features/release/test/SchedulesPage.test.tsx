@@ -8,7 +8,7 @@ import { createMemoryRouter, RouterProvider } from "react-router";
 import { authKeys } from "@/lib/auth";
 import { envKeys } from "@/lib/env";
 import { Component } from "../routes";
-import type { ScheduleInput, ScheduleRecord } from "../api";
+import type { ScheduleInput, ScheduleOccurrence, ScheduleRecord } from "../api";
 import { ConfirmProvider } from "@/foundation";
 
 const base = "/api/v1/environments/lab/schedules";
@@ -23,7 +23,9 @@ const once = {
 const daily = { ...once, id: "daily", name: "每日核对", kind: "daily", state: "paused", missedPolicy: "latest", nextRunAt: "2028-01-30T21:49:00Z" } satisfies ScheduleRecord;
 const weekly = { ...once, id: "weekly", name: "周一核对", kind: "weekly", timezone: "Pacific/Kiritimati", localStart: "2028-01-31T00:15", state: "active", nextRunAt: "2028-02-06T10:15:00Z" } satisfies ScheduleRecord;
 type Write = { url: string; body: ScheduleInput; key: string | undefined };
+type RunWrite = { url: string; body: { reason?: string }; key: string | undefined };
 const writes: Write[] = [];
+const runWrites: RunWrite[] = [];
 const cancels: string[] = [];
 
 function pendingResponse() {
@@ -32,12 +34,15 @@ function pendingResponse() {
   return { promise, resolve };
 }
 
-function mount({ permissions = all, site = "Pacific/Kiritimati", post, cancel, templates = [template] }: {
+function mount({ permissions = all, site = "Pacific/Kiritimati", post, cancel, run, replay, occurrencesBySchedule, templates = [template] }: {
   permissions?: string[];
   site?: string | Promise<Response>;
   post?: (body: ScheduleInput) => Response | Promise<Response>;
   /** 返回回执时用它代替默认的取消成功 */
   cancel?: (id: string) => Response | undefined;
+  run?: (id: string, body: { reason?: string }, key: string | undefined) => Response | Promise<Response>;
+  replay?: (id: string, occId: string, body: { reason?: string }) => Response | Promise<Response>;
+  occurrencesBySchedule?: Record<string, ScheduleOccurrence[]>;
   templates?: typeof template[];
 } = {}) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
@@ -56,6 +61,19 @@ function mount({ permissions = all, site = "Pacific/Kiritimati", post, cancel, t
       const [row] = rows.splice(rows.findIndex((r) => r.id === cancelled[1]), 1);
       return Response.json({ ...row, state: "cancelled", nextRunAt: null });
     }
+    const replayed = init.method === "POST" && url.match(/^\/api\/v1\/environments\/lab\/schedules\/([^/]+)\/runs\/([^/]+)\/replay$/);
+    if (replayed && replay) {
+      const body = init.body ? JSON.parse(String(init.body)) : {};
+      runWrites.push({ url, body, key: (init.headers as Record<string, string>)?.["Idempotency-Key"] });
+      return replay(replayed[1], replayed[2], body);
+    }
+    const ran = init.method === "POST" && url.match(/^\/api\/v1\/environments\/lab\/schedules\/([^/]+)\/runs$/);
+    if (ran && run) {
+      const body = init.body ? JSON.parse(String(init.body)) : {};
+      const key = (init.headers as Record<string, string>)?.["Idempotency-Key"];
+      runWrites.push({ url, body, key });
+      return run(ran[1], body, key);
+    }
     if (init.method === "PUT") {
       const body = JSON.parse(String(init.body));
       writes.push({ url, body, key: undefined });
@@ -71,7 +89,7 @@ function mount({ permissions = all, site = "Pacific/Kiritimati", post, cancel, t
     }
     if (url === base) return Response.json(rows);
     const schedule = rows.find((r) => url === base + "/" + r.id);
-    if (schedule) return Response.json({ schedule, occurrences: [] });
+    if (schedule) return Response.json({ schedule, occurrences: occurrencesBySchedule?.[schedule.id] ?? [] });
     throw new Error(url);
   }));
   const router = createMemoryRouter([{ path: "/console/env/:env/release/*", element: <Component /> }], { initialEntries: ["/console/env/lab/release/schedules"] });
@@ -85,6 +103,7 @@ function mount({ permissions = all, site = "Pacific/Kiritimati", post, cancel, t
 
 beforeEach(() => {
   writes.length = 0;
+  runWrites.length = 0;
   cancels.length = 0;
   const style = window.getComputedStyle.bind(window);
   vi.spyOn(window, "getComputedStyle").mockImplementation((el) => style(el));
@@ -370,11 +389,135 @@ it("修改定时任务带出原设置，保存发出修改请求（R-08）", asy
   expect(await screen.findByText("定时任务已修改")).toBeTruthy();
 });
 
-it("修改暂停中的定时任务时说明保存后仍保持暂停", async () => {
+it("修改暂停中的定时任务时说明保存后仍保持暂停，切换时区保留原首次当地时间", async () => {
   mount({ templates: [{ ...template, revision: 2 }] });
   await screen.findByText(daily.name);
   fireEvent.click(within(screen.getByText(daily.name).closest("tr")!).getByRole("button", { name: /更多/ }));
   fireEvent.click(await screen.findByRole("menuitem", { name: "修改" }));
   const dialog = within(await screen.findByRole("dialog"));
   expect(await dialog.findByText(/保存后仍保持暂停/)).toBeTruthy();
+  const picker = dialog.getByLabelText(/首次执行/) as HTMLInputElement;
+  expect(picker.value).toBe("2028-01-31 06:49");
+  await select(dialog, "时区", "北京时间（Asia/Shanghai）");
+  expect(picker.value).toBe("2028-01-31 06:49");
+});
+
+it("受阻触发记录重放成功后优先展示本次已受理说明，并将原受阻原因标注为历史（32 位运行编号截断）", async () => {
+  const fullRunId = "59d080831141f90e84cc032408674f6a";
+  const occs: ScheduleOccurrence[] = [
+    {
+      id: "occ-blocked", scheduleId: "weekly", requestedBy: "operator", trigger: "scheduled",
+      scheduledAt: "2028-02-06T10:15:00Z", state: "blocked", reason: "目标节点已停用",
+      blockedReason: "目标节点已停用", createdAt: "2028-02-06T10:15:00Z",
+    },
+    {
+      id: "occ-skipped", scheduleId: "weekly", requestedBy: "operator", trigger: "scheduled",
+      scheduledAt: "2028-01-30T10:15:00Z", state: "skipped", reason: "上一次运行尚未结束，跳过本次",
+      createdAt: "2028-01-30T10:15:00Z",
+    },
+  ];
+  mount({
+    occurrencesBySchedule: { weekly: occs },
+    replay: (_id, occId) => {
+      occs[0] = {
+        ...occs[0],
+        id: occId,
+        state: "started",
+        workflowRunId: fullRunId,
+        reason: "已重新核验并受理编排",
+        blockedReason: "目标节点已停用",
+      };
+      return Response.json(occs[0]);
+    },
+  });
+  await screen.findByText(weekly.name);
+  fireEvent.click(within(screen.getByText(weekly.name).closest("tr")!).getByRole("button", { name: "触发记录" }));
+  const drawer = within(await screen.findByRole("dialog"));
+  expect(await drawer.findByText("目标节点已停用")).toBeTruthy();
+  expect(drawer.getByText("上一次运行尚未结束，跳过本次")).toBeTruthy();
+  const replayButtons = drawer.getAllByRole("button", { name: "重放" });
+  expect((replayButtons[1] as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.click(replayButtons[0]);
+
+  const dialogs = await screen.findAllByRole("dialog");
+  const modal = within(dialogs[dialogs.length - 1]);
+  fireEvent.click(modal.getByRole("button", { name: "重放" }));
+
+  expect(await screen.findByText("已重放此次触发")).toBeTruthy();
+  expect(await drawer.findByText("已重新核验并受理编排（原受阻原因：目标节点已停用）")).toBeTruthy();
+  const runLink = drawer.getByRole("link", { name: "59d08083…4f6a" });
+  expect(runLink.getAttribute("href")).toBe(`/console/env/lab/release/workflows/runs/${fullRunId}`);
+});
+
+it("立即执行无回执重试复用同次幂等键，已受理后新意图换新键，受阻回执立即刷新触发历史", async () => {
+  const occs: ScheduleOccurrence[] = [];
+  let attemptCount = 0;
+  mount({
+    occurrencesBySchedule: { weekly: occs },
+    run: (scheduleId) => {
+      attemptCount += 1;
+      if (attemptCount === 1) return new Response(null, { status: 204 });
+      if (attemptCount === 2) {
+        return Response.json({
+          id: "occ-m1", scheduleId, requestedBy: "operator", trigger: "manual",
+          state: "started", workflowRunId: "", reason: "缺少运行编号的坏回执", createdAt: "2028-02-06T10:15:00Z",
+        });
+      }
+      if (attemptCount === 3) {
+        const started: ScheduleOccurrence = {
+          id: "occ-m1", scheduleId, requestedBy: "operator", trigger: "manual",
+          state: "started", workflowRunId: "run-manual-01", reason: "已受理编排运行", createdAt: "2028-02-06T10:15:00Z",
+        };
+        occs.unshift(started);
+        return Response.json(started, { status: 200 });
+      }
+      const blocked: ScheduleOccurrence = {
+        id: "occ-m2", scheduleId, requestedBy: "operator", trigger: "manual",
+        state: "blocked", reason: "节点维护中", blockedReason: "节点维护中", createdAt: "2028-02-06T10:16:00Z",
+      };
+      occs.unshift(blocked);
+      return Response.json(blocked, { status: 201 });
+    },
+  });
+  await screen.findByText(weekly.name);
+  const row = () => within(screen.getByText(weekly.name).closest("tr")!);
+  fireEvent.click(row().getByRole("button", { name: /更多/ }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "立即执行" }));
+  let modal = within(await screen.findByRole("dialog"));
+  fireEvent.change(modal.getByRole("textbox"), { target: { value: "手工补跑" } });
+
+  // 1. 204 无回执 -> 不提示成功，重试复用同一幂等键
+  fireEvent.click(modal.getByRole("button", { name: "立即执行" }));
+  await waitFor(() => expect(runWrites).toHaveLength(1));
+  expect(await modal.findByText(/本次执行未获受理/)).toBeTruthy();
+
+  // 2. 缺 workflowRunId 的不完整回执 -> 仍不提示成功，继续复用同一幂等键
+  fireEvent.click(modal.getByRole("button", { name: "立即执行" }));
+  await waitFor(() => expect(runWrites).toHaveLength(2));
+  expect(runWrites[1].key).toBe(runWrites[0].key);
+  expect(screen.queryByText("已手动触发一次运行")).toBeNull();
+
+  // 3. 第三次拿到完整回执 -> 复用同一幂等键成功关闭弹窗
+  fireEvent.click(modal.getByRole("button", { name: "立即执行" }));
+  expect(await screen.findByText("已手动触发一次运行")).toBeTruthy();
+  expect(runWrites[2].key).toBe(runWrites[0].key);
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+  // 4. 新开弹窗同原因 -> 新意图使用新幂等键；返回 blocked 时刷新历史可见该受阻记录
+  fireEvent.click(row().getByRole("button", { name: /更多/ }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "立即执行" }));
+  modal = within(await screen.findByRole("dialog"));
+  fireEvent.change(modal.getByRole("textbox"), { target: { value: "手工补跑" } });
+  fireEvent.click(modal.getByRole("button", { name: "立即执行" }));
+  await waitFor(() => expect(runWrites).toHaveLength(4));
+  expect(runWrites[3].key).toBeTruthy();
+  expect(runWrites[3].key).not.toBe(runWrites[0].key);
+  expect(await modal.findByText("节点维护中")).toBeTruthy();
+
+  fireEvent.click(modal.getByRole("button", { name: "取消" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  fireEvent.click(row().getByRole("button", { name: "触发记录" }));
+  const drawer = within(await screen.findByRole("dialog"));
+  expect(await drawer.findByText("节点维护中")).toBeTruthy();
+  expect(drawer.getByText("run-manual-01")).toBeTruthy();
 });

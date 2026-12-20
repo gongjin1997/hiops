@@ -284,6 +284,8 @@ export const release = {
     missingReceipt: "未收到有效的创建回执，请刷新列表核对任务。",
     zonePlaceholder: "选择时区",
     triggerUnconfirmed: "本次执行未获受理，请查看触发记录。",
+    replayedWithBlocked: (reason: string, blocked: string) => `${reason}（原受阻原因：${blocked}）`,
+    priorBlocked: (blocked: string) => `原受阻原因：${blocked}`,
     skipped: "已跳过的时段可另行手动执行一次。",
     fixedRevision: (name: string, revision: number) => `${name} · 修订 ${revision}`,
     localStartPlaceholder: "选择日期和时间",

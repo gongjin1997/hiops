@@ -2,7 +2,7 @@
 import dayjs, { type Dayjs } from "dayjs";
 import utc from "dayjs/plugin/utc";
 import { msg } from "@/i18n";
-import type { ScheduleInput } from "./api";
+import type { ScheduleInput, ScheduleOccurrence } from "./api";
 
 dayjs.extend(utc);
 const S = msg.release.schedules;
@@ -82,4 +82,19 @@ export function scheduleInput(v: ScheduleFormValues, bindings: ScheduleInput["bi
     missedPolicy: v.missedPolicy,
     bindings,
   };
+}
+
+/** 区分触发记录当前状态说明与重放成功后保留的历史受阻原因（P6-07）。 */
+export function occurrenceReasonText(r: Pick<ScheduleOccurrence, "state" | "reason" | "blockedReason">): string {
+  const reason = (r.reason ?? "").trim();
+  const blocked = (r.blockedReason ?? "").trim();
+  if (r.state === "started") {
+    if (reason && blocked && blocked !== reason) return S.replayedWithBlocked(reason, blocked);
+    if (reason) return reason;
+    if (blocked) return S.priorBlocked(blocked);
+    return msg.common.empty;
+  }
+  if (r.state === "blocked") return blocked || reason || msg.common.empty;
+  if (r.state === "skipped") return reason || msg.common.empty;
+  return reason || blocked || msg.common.empty;
 }
