@@ -1245,7 +1245,6 @@ func (s *Server) WorkflowService() *workflow.Service {
 				}
 				return node.RequireHostsInEnvironment(ctx, root.DB, envID, hosts)
 			},
-			ExecuteServiceCheck: root.executeWorkflowServiceCheck,
 		})
 	}
 	return root.wfSvc

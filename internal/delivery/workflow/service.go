@@ -51,8 +51,6 @@ type Options struct {
 	// VerifyProtectedTargets validates that every target host in the plan belongs
 	// to this environment. Optional during bootstrap; enforced when set.
 	VerifyProtectedTargets func(ctx context.Context, envID, projectID, planDigest string, hosts []string) error
-	// ExecuteServiceCheck runs one configured service check (platform or node side).
-	ExecuteServiceCheck func(ctx context.Context, envID, host string, spec version.CheckSpec, params map[string]string) CheckOutcome
 	// BeforeStartCommitTx is an optional hook invoked inside the StartExecution transaction
 	// right after CreateRunTx and before Commit (used by B06 transactional rollback tests).
 	BeforeStartCommitTx func(ctx context.Context, tx *sql.Tx, projectID, runID string) error
@@ -357,7 +355,6 @@ func (s *Service) GeneratePlan(ctx context.Context, envID, projectID string, for
 		targetVer = pv.Version
 	}
 	digest := ComputePlanDigest(proj.Product, proj.Scenario, targetVerID, items)
-	planJSON, _ := json.Marshal(items)
 	forceJSON, _ := json.Marshal(nonNilSlice(proj.ForceReinstall))
 
 	tx, batch, err := s.beginPlanChange(ctx, before, old, "plan", actorID, actorName, actorType)
@@ -393,9 +390,9 @@ func (s *Service) GeneratePlan(ctx context.Context, envID, projectID string, for
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE delivery_v2_projects
  SET status=$3, current_step=$4, target_version_id=$5, target_version=$6, plan_digest=$7,
-  plan_json=$8, force_reinstall_services=$9, updated_at=now()
+  force_reinstall_services=$8, updated_at=now()
  WHERE env_id=$1 AND id=$2`,
-		envID, projectID, StatusPlanned, nextStep, targetVerID, targetVer, digest, planJSON, forceJSON,
+		envID, projectID, StatusPlanned, nextStep, targetVerID, targetVer, digest, forceJSON,
 	); err != nil {
 		return DeliveryPlan{}, err
 	}
@@ -556,7 +553,6 @@ func (s *Service) ReplanProject(ctx context.Context, envID, projectID string, fo
 		return DeliveryPlan{}, err
 	}
 	digest := ComputePlanDigest(preProj.Product, preProj.Scenario, targetVerID, allItems)
-	planJSON, _ := json.Marshal(allItems)
 	forceJSON, _ := json.Marshal(nonNilSlice(preProj.ForceReinstall))
 	nextStep := "prepare"
 	if preProj.Scenario == ScenarioDialingTest {
@@ -564,9 +560,9 @@ func (s *Service) ReplanProject(ctx context.Context, envID, projectID string, fo
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE delivery_v2_projects
  SET status=$3, plan_frozen=false, current_step=$4, target_version_id=$5, target_version=$6,
-     plan_digest=$7, plan_json=$8, force_reinstall_services=$9, execution_run_id='', updated_at=now()
+     plan_digest=$7, force_reinstall_services=$8, execution_run_id='', updated_at=now()
  WHERE env_id=$1 AND id=$2`,
-		envID, projectID, StatusPlanned, nextStep, targetVerID, targetVer, digest, planJSON, forceJSON,
+		envID, projectID, StatusPlanned, nextStep, targetVerID, targetVer, digest, forceJSON,
 	); err != nil {
 		return DeliveryPlan{}, err
 	}
@@ -2299,6 +2295,11 @@ func (s *Service) RetryFailed(ctx context.Context, envID, projectID string, useL
 	if len(preToRetry) == 0 {
 		return Project{}, &GateError{Status: http.StatusUnprocessableEntity, Message: "当前没有可重试的失败或已取消计划项"}
 	}
+	// D-06: a retry dispatches to hosts again, so it passes the same precheck
+	// gate as a start, scoped to the items being retried; waivers still apply.
+	if violations := s.projectPrechecks(ctx, preProj, preToRetry); len(violations) > 0 {
+		return Project{}, &GateError{Status: http.StatusUnprocessableEntity, Message: "重试前门控校验未通过", Violations: violations}
+	}
 
 	pvCache, err := s.loadPlanVersions(ctx, preProj, preToRetry)
 	if err != nil {
@@ -2530,13 +2531,18 @@ ORDER BY CASE WHEN target_key=$3 THEN 0 ELSE 1 END LIMIT 1`, execID, stepID, tar
 
 	// Recompute project status if it was stopped/failed and all executable items are now resolved/succeeded.
 	items, lerr := loadPlanItemsWith(ctx, s.DB, envID, projectID)
-	if lerr == nil {
+	current, cerr := s.loadProjectRow(ctx, envID, projectID)
+	if lerr == nil && cerr == nil {
+		proj = current
 		sum := computeProjectSummary(proj, items)
 		if sum.RunningItems == 0 && sum.UnconfirmedItems == 0 && sum.FailedItems == 0 &&
 			sum.ExecutableItems > 0 && sum.SucceededItems+sum.WaivedItems >= sum.ExecutableItems &&
 			proj.Status != StatusAccepted && proj.Status != StatusAbandoned {
-			_, _ = s.DB.ExecContext(ctx, `UPDATE delivery_v2_projects SET status=$3, current_step='verify', updated_at=now() WHERE env_id=$1 AND id=$2`,
-				envID, projectID, StatusPendingAcceptance)
+			// D-10: compare-and-set on the status this request read, so a stop,
+			// cancel or accept that landed meanwhile is never overwritten.
+			_, _ = s.DB.ExecContext(ctx, `UPDATE delivery_v2_projects SET status=$3, current_step='verify', updated_at=now()
+ WHERE env_id=$1 AND id=$2 AND status=$4`,
+				envID, projectID, StatusPendingAcceptance, current.Status)
 		}
 	}
 
@@ -3007,8 +3013,15 @@ func (s *Service) AdvanceNextStep(ctx context.Context, envID, projectID, actorID
 			break
 		}
 	}
-	if _, err := s.DB.ExecContext(ctx, `UPDATE delivery_v2_projects SET current_step=$3, updated_at=now() WHERE env_id=$1 AND id=$2`, envID, projectID, next); err != nil {
+	// D-10: compare-and-set on the step that was read, so two concurrent
+	// "next" requests cannot each move the project one step further.
+	res, err := s.DB.ExecContext(ctx, `UPDATE delivery_v2_projects SET current_step=$3, updated_at=now()
+ WHERE env_id=$1 AND id=$2 AND current_step=$4 AND status NOT IN ('accepted','abandoned')`, envID, projectID, next, proj.CurrentStep)
+	if err != nil {
 		return Project{}, err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return Project{}, &GateError{Status: http.StatusConflict, Message: "工程步骤已被其他操作改变，请刷新后再试"}
 	}
 	s.appendEvent(ctx, projectID, envID, "step.advanced", next, proj.Status, "已进入步骤："+next, actorID, nil)
 	return s.GetProject(ctx, envID, projectID)

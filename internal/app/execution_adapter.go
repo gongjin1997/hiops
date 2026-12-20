@@ -1471,15 +1471,6 @@ func (s *Server) executePlatformHTTPOrTCPCheck(ctx context.Context, spec version
 	}
 }
 
-// executeWorkflowServiceCheck runs one platform-side service check (kept for direct callers).
-func (s *Server) executeWorkflowServiceCheck(ctx context.Context, envID, targetKey string, spec version.CheckSpec, params map[string]string) workflow.CheckOutcome {
-	target := spec.Target
-	for k, v := range params {
-		target = strings.ReplaceAll(target, "${"+k+"}", v)
-	}
-	return s.executePlatformHTTPOrTCPCheck(ctx, spec, target, params)
-}
-
 func nonEmptyJSON(s string) string {
 	if strings.TrimSpace(s) == "" {
 		return "{}"
