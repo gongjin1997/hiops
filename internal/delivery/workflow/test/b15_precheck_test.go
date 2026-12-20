@@ -430,3 +430,157 @@ func TestD26ProductNamedConnectionsPostgres(t *testing.T) {
 	}
 	t.Log("two declarations, other environment ignored, missing 2 -> 1 -> 0; probe kept digest, edit invalidated precheck 422; fresh start 202, one row on selected schema, service check passed")
 }
+
+// TestTerminalProjectStepTreeFrozenAfterPrecheckExpiryPostgres verifies that terminal read-only
+// projects (accepted / abandoned) NEVER regress historical prepare/precheck steps back to active
+// or blocked when a precheck expires (>24h) or site params change later, while active pre-execution
+// plans on the same version remain strictly blocked by precheck expiry.
+func TestTerminalProjectStepTreeFrozenAfterPrecheckExpiryPostgres(t *testing.T) {
+	ctx := context.Background()
+	h := sampleproduct.NewClusterHarness(t, 1)
+	nodeName := h.Agents[0].Name
+
+	art := "scale-artifact\n"
+	sc := "#!/bin/sh\nset -eu\necho scale-ok\n"
+	rel := writeManifestFixture(t, h.KitRoot, "term-freeze/1.0.0", map[string]any{
+		"formatVersion": 2,
+		"product":       "term-freeze-prod",
+		"version":       "1.0.0",
+		"name":          "终态步骤冻结测试",
+		"parameters": []map[string]any{{
+			"key": "CLUSTER_REGION", "scope": "environment", "type": "string", "required": true,
+		}},
+		"services": []map[string]any{{
+			"name": "cache-node", "app": "term-freeze-prod", "tier": "M2", "deployMode": "release",
+			"artifactRefs": []string{"art-cache"}, "defaultReplicas": 1, "deployTimeoutSeconds": 120,
+			"failurePolicy": map[string]any{"retryCount": 0},
+			"checks": []map[string]any{{
+				"name": "cache-check", "kind": "script", "execution": "node", "target": "cache-install",
+				"timeoutSeconds": 15, "intervalSeconds": 1,
+			}},
+		}},
+		"scripts": []map[string]any{{
+			"name": "cache-install", "service": "cache-node", "action": "install", "type": "shell",
+			"path": "/install.sh", "sha256": sha256Hex(sc),
+		}},
+		"artifactory": []map[string]any{{
+			"id": "art-cache", "type": "package", "name": "cache.tgz", "service_name": "cache-node",
+			"version": "1.0.0", "path": "/cache.tgz", "checksum_sha256": sha256Hex(art), "size": len(art),
+		}},
+	}, map[string]string{"/cache.tgz": art, "/install.sh": sc})
+
+	var pv version.ProductVersion
+	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": rel}, http.StatusCreated, &pv)
+	base := "/api/v1/environments/" + h.EnvID
+	h.API(http.MethodPut, base+"/site/plan", map[string]any{
+		"product": "term-freeze-prod", "versionId": pv.ID,
+		"bindings":   []map[string]any{{"serviceName": "cache-node", "targetEnvironment": "host", "hosts": []string{nodeName}, "replicas": 1}},
+		"parameters": []map[string]any{{"key": "CLUSTER_REGION", "scope": "environment", "value": "cn-east"}},
+	}, http.StatusOK, nil)
+
+	var pre site.PrecheckRun
+	h.API(http.MethodPost, base+"/site/prechecks", map[string]any{"versionId": pv.ID}, http.StatusCreated, &pre)
+	if !pre.GateSatisfied {
+		t.Fatalf("expected precheck pass, got %+v", pre)
+	}
+
+	// 1. ScaleOut project runs through plan -> start -> verify -> accept (exact scenario of bab6522b).
+	var acceptedProj workflow.Project
+	h.API(http.MethodPost, base+"/delivery/projects", map[string]any{
+		"name": "已验收扩容工程", "product": "term-freeze-prod", "scenario": workflow.ScenarioScaleOut, "targetVersionId": pv.ID,
+	}, http.StatusCreated, &acceptedProj)
+	h.API(http.MethodPost, base+"/delivery/projects/"+acceptedProj.ID+"/actions/plan", map[string]any{}, http.StatusOK, nil)
+	h.API(http.MethodPost, base+"/delivery/projects/"+acceptedProj.ID+"/actions/start", map[string]any{}, http.StatusAccepted, nil)
+	acceptedProj = waitProjectSettled(t, h, acceptedProj.ID, 30*time.Second)
+	acceptedProj = verifyAndWaitSettled(t, h, acceptedProj.ID, 30*time.Second)
+	h.API(http.MethodPost, base+"/delivery/projects/"+acceptedProj.ID+"/actions/accept", map[string]any{}, http.StatusOK, nil)
+
+	// 2. Second project abandoned after starting execution (planFrozen=true), third project still planned (active).
+	var abandonedProj workflow.Project
+	h.API(http.MethodPost, base+"/delivery/projects", map[string]any{
+		"name": "已放弃工程", "product": "term-freeze-prod", "scenario": workflow.ScenarioScaleOut, "targetVersionId": pv.ID,
+	}, http.StatusCreated, &abandonedProj)
+	h.API(http.MethodPost, base+"/delivery/projects/"+abandonedProj.ID+"/actions/plan", map[string]any{}, http.StatusOK, nil)
+	h.API(http.MethodPost, base+"/delivery/projects/"+abandonedProj.ID+"/actions/start", map[string]any{}, http.StatusAccepted, nil)
+	abandonedProj = waitProjectSettled(t, h, abandonedProj.ID, 30*time.Second)
+	h.API(http.MethodPost, base+"/delivery/projects/"+abandonedProj.ID+"/actions/abandon", map[string]any{"reason": "测试放弃"}, http.StatusOK, nil)
+
+	var activeProj workflow.Project
+	h.API(http.MethodPost, base+"/delivery/projects", map[string]any{
+		"name": "活跃待执行工程", "product": "term-freeze-prod", "scenario": workflow.ScenarioScaleOut, "targetVersionId": pv.ID,
+	}, http.StatusCreated, &activeProj)
+	h.API(http.MethodPost, base+"/delivery/projects/"+activeProj.ID+"/actions/plan", map[string]any{}, http.StatusOK, nil)
+
+	// Expire the precheck (>24h): verify active project gets exact "precheck_expired" 422 BEFORE mutating params!
+	if _, err := h.DB.ExecContext(ctx, `UPDATE delivery_precheck_runs SET created_at = now() - interval '25 hours' WHERE env_id=$1 AND version_id=$2`, h.EnvID, pv.ID); err != nil {
+		t.Fatal(err)
+	}
+	var startErr struct {
+		Error struct {
+			Code string `json:"code"`
+		} `json:"error"`
+	}
+	h.API(http.MethodPost, base+"/delivery/projects/"+activeProj.ID+"/actions/start", map[string]any{}, http.StatusUnprocessableEntity, &startErr)
+	if startErr.Error.Code != "precheck_expired" {
+		t.Fatalf("expected active start blocked with exact precheck_expired after 25h backdate, got %+v", startErr)
+	}
+
+	var walkNodes func(nodes []workflow.StepNode, fn func(workflow.StepNode))
+	walkNodes = func(nodes []workflow.StepNode, fn func(workflow.StepNode)) {
+		for _, n := range nodes {
+			fn(n)
+			walkNodes(n.Children, fn)
+		}
+	}
+
+	// Active pre-execution project STILL shows blocked precheck ("超过有效期") and active prepare!
+	var gotActive workflow.Project
+	h.API(http.MethodGet, base+"/delivery/projects/"+activeProj.ID, nil, http.StatusOK, &gotActive)
+	var activePrepare, activePrecheck *workflow.StepNode
+	walkNodes(gotActive.StepTree, func(n workflow.StepNode) {
+		cp := n
+		if n.Key == "prepare" {
+			activePrepare = &cp
+		}
+		if n.Key == "precheck" {
+			activePrecheck = &cp
+		}
+	})
+	if activePrepare == nil || activePrecheck == nil || activePrepare.GateSatisfied ||
+		activePrecheck.Status != workflow.StepStatusBlocked || !strings.Contains(activePrecheck.GateReason, "超过有效期") {
+		t.Fatalf("active project must remain blocked with expiry reason after 25h: prepare=%+v precheck=%+v", activePrepare, activePrecheck)
+	}
+
+	// Also mutate site plan (changing binding & deleting parameter) to verify later drift never regresses terminal projects either.
+	h.API(http.MethodPut, base+"/site/plan", map[string]any{
+		"product": "term-freeze-prod", "versionId": pv.ID,
+		"parameters": []map[string]any{{"key": "CLUSTER_REGION", "scope": "environment", "value": "cn-west"}},
+	}, http.StatusOK, nil)
+	if _, err := h.DB.ExecContext(ctx, `DELETE FROM delivery_site_param_values WHERE env_id=$1 AND product='term-freeze-prod' AND param_key='CLUSTER_REGION'`, h.EnvID); err != nil {
+		t.Fatal(err)
+	}
+
+	// Accepted project: EVERY step stays done (or skipped if 0 executable deploy_run), ZERO active/blocked/expired!
+	var gotAccepted workflow.Project
+	h.API(http.MethodGet, base+"/delivery/projects/"+acceptedProj.ID, nil, http.StatusOK, &gotAccepted)
+	walkNodes(gotAccepted.StepTree, func(n workflow.StepNode) {
+		if n.Status != workflow.StepStatusDone && !(n.Key == "deploy_run" && n.Status == workflow.StepStatusSkipped) {
+			t.Fatalf("accepted project step %q regressed to status=%q gateSatisfied=%v reason=%q", n.Key, n.Status, n.GateSatisfied, n.GateReason)
+		}
+		if !n.GateSatisfied || strings.Contains(n.GateReason, "超过有效期") {
+			t.Fatalf("accepted project step %q unexpectedly invalidated: %+v", n.Key, n)
+		}
+	})
+
+	// Abandoned frozen project: prepare/precheck stay done, ZERO active steps, ZERO precheck-expired regression!
+	var gotAbandoned workflow.Project
+	h.API(http.MethodGet, base+"/delivery/projects/"+abandonedProj.ID, nil, http.StatusOK, &gotAbandoned)
+	walkNodes(gotAbandoned.StepTree, func(n workflow.StepNode) {
+		if n.Status == workflow.StepStatusActive || strings.Contains(n.GateReason, "超过有效期") {
+			t.Fatalf("abandoned project step %q must not be active or precheck-expired: %+v", n.Key, n)
+		}
+		if (n.Key == "prepare" || n.Key == "precheck" || n.Key == "site_plan_params") && n.Status != workflow.StepStatusDone {
+			t.Fatalf("abandoned frozen project historical step %q expected done, got %+v", n.Key, n)
+		}
+	})
+}

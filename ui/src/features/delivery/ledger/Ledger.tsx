@@ -1,14 +1,17 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
+import { Link } from "react-router";
 import { Button, Segmented, Skeleton, Tag, Flex, Typography } from "antd";
 import { msg } from "@/i18n";
 import { useMe, useNavigation } from "@/lib/auth";
-import { useRequiredEnvId } from "@/lib/env";
+import { envHref, useEnvironments, useRequiredEnvId } from "@/lib/env";
 import { useListState } from "@/lib/list";
+import { enc } from "@/lib/request/client";
 import { labelOf } from "@/lib/status";
 import { isApiError } from "@/lib/request/errors";
-import { useLedger, useLedgerReport, type LedgerEntry } from "../api";
+import { useLedger, useLedgerReport, useLedgerSystemEnvironments, type LedgerEntry } from "../api";
+import { AcceptanceReportExportButton, AcceptanceReportSnapshot } from "../sections/AcceptanceReportSnapshot";
 import { acceptanceVersion } from "../util";
-import { access, type Access } from "./model";
+import { access, buildEnvironmentDisplayMap, type Access, type EnvironmentDisplay } from "./model";
 import M from "./messages.json";
 import { type Column, CopyText, DataTable, DescriptionList, FormDrawer, Mono, NameLink, Notice, PageLoading, Panel, PaneSection, Person, StatusDot, Time, TIME_WIDTH, Toolbar, type ToolbarProps } from "@/foundation";
 
@@ -52,6 +55,20 @@ function LedgerTable({ session }: { session: Access }) {
   const query = useLedger(session, filters, cursors);
   const page = !query.error && !query.isFetching && query.isFetchedAfterMount ? query.data : undefined;
   const row = page?.items.find(item => item.id === selected);
+  const envs = useEnvironments();
+  const visibleEnvs = envs.isSuccess ? envs.data : undefined;
+  const missingEnv =
+    all &&
+    session.platform &&
+    !envs.isLoading &&
+    !!page?.items.some((item) => !visibleEnvs?.some((e) => e.id === item.envId));
+  const sysEnvs = useLedgerSystemEnvironments(session, missingEnv);
+  const envMap = useMemo(
+    () => buildEnvironmentDisplayMap([visibleEnvs, all && session.platform && !sysEnvs.error ? sysEnvs.data : undefined]),
+    [visibleEnvs, all, session.platform, sysEnvs.data, sysEnvs.error],
+  );
+  const envLoading = envs.isLoading || (missingEnv && sysEnvs.isFetching);
+  const renderEnv = (envId: string) => renderEnvironmentCell(envId, envMap, envLoading);
   const move = (next: string[]) => { setSelected(undefined); setPosition({ identity, cursors: next }); };
   const refresh = () => { setSelected(undefined); void query.refetch(); };
   const cursorError = (isApiError(query.error) && query.error.status === 400 && query.error.fieldErrors.some(f => f.field === "cursor")) ||
@@ -67,7 +84,7 @@ function LedgerTable({ session }: { session: Access }) {
     { key: "product", title: G.cols.product, dataIndex: "product", width: 120 },
     { key: "ver", title: G.cols.version, width: 112, render: (_, r) => <Mono>{r.version}</Mono> },
     { key: "sc", title: G.cols.scenario, width: 96, render: (_, r) => <Tag>{labelOf(D.scenario, r.scenario, "delivery.scenario")}</Tag> },
-    ...(all ? [{ key: "env", title: G.cols.env, width: 120, render: (_: unknown, r: LedgerEntry) => <Mono>{r.envId}</Mono> }] : []),
+    ...(all ? [{ key: "env", title: G.cols.env, width: 140, render: (_: unknown, r: LedgerEntry) => renderEnv(r.envId) }] : []),
     { key: "by", title: G.cols.acceptedBy, width: 112, render: (_, r) => <Person name={r.acceptedBy} /> },
     { key: "at", title: G.cols.acceptedAt, width: TIME_WIDTH, render: (_, r) => <Time value={r.acceptedAt} /> },
     { key: "dig", title: G.cols.report, width: 164, defaultHidden: true, render: (_, r) => <CopyText value={r.reportDigest} /> },
@@ -103,31 +120,57 @@ function LedgerTable({ session }: { session: Access }) {
         onPrev: () => move(cursors.slice(0, -1)),
         onNext: () => { if (page?.nextCursor) move([...cursors, page.nextCursor]); },
       }} />}
-    {row && <LedgerReport key={row.id} session={session} all={all} row={row} close={() => setSelected(undefined)} />}
+    {row && <LedgerReport key={row.id} session={session} all={all} row={row} envMap={envMap} envLoading={envLoading} close={() => setSelected(undefined)} />}
   </>;
 }
 
-function LedgerReport({ session, all, row, close }: {
-  session: Access; all: boolean; row: LedgerEntry; close: () => void;
+function renderEnvironmentCell(envId: string, envMap: Map<string, EnvironmentDisplay>, loading: boolean) {
+  const hit = envMap.get(envId);
+  if (hit) return <span title={hit.title}>{hit.label}</span>;
+  if (loading) return msg.common.empty;
+  return <Typography.Text type="secondary" title={M.unknownEnvHint}>{M.unknownEnv}</Typography.Text>;
+}
+
+function LedgerReport({ session, all, row, envMap, envLoading, close }: {
+  session: Access; all: boolean; row: LedgerEntry; envMap: Map<string, EnvironmentDisplay>; envLoading: boolean; close: () => void;
 }) {
   const query = useLedgerReport(session, all, row);
   const report = !query.error && !query.isFetching && query.isFetchedAfterMount ? query.data : undefined;
-  return <FormDrawer open readOnly title={D.accept.report} onClose={close} onSubmit={close}>
+  return <FormDrawer open readOnly size={720} title={D.accept.report} onClose={close} onSubmit={close}>
     {query.error && !query.isFetching ? <Notice type="warning"
       action={<Button onClick={() => void query.refetch()}>{msg.common.retry}</Button>}>
       {denied(query.error) ? M.reportDenied : M.reportFailed}
-    </Notice> : !report ? <Skeleton active /> : <DescriptionList columns={2} items={[
-      { label: G.cols.env, value: <Mono>{report.envId}</Mono> },
-      { label: G.cols.project, value: row.projectName },
-      { label: M.projectId, value: <CopyText value={report.projectId} /> },
-      { label: M.reportId, value: <CopyText value={report.id} /> },
-      { label: G.cols.product, value: report.product },
-      { label: G.cols.scenario, value: labelOf(D.scenario, report.scenario, "delivery.scenario") },
-      { label: D.accept.reportVersion, value: <Mono>{acceptanceVersion(report)}</Mono>, span: 2 },
-      { label: D.accept.acceptedBy, value: <Person name={report.acceptedBy} /> },
-      { label: D.accept.acceptedAt, value: <Time value={report.acceptedAt} /> },
-      { label: D.accept.reportDigest, value: <CopyText value={report.reportDigest} /> },
-      { label: D.accept.signedBy, value: report.signedBy ? <Person name={report.signedBy} /> : G.notSigned },
-    ]} />}
+    </Notice> : !report ? <Skeleton active /> : <Flex vertical gap={16}>
+      <Flex gap={12} wrap align="center" justify="space-between">
+        <Flex gap={12} wrap align="center">
+          <Link to={envHref(report.envId, `delivery/projects/${enc(report.projectId)}/accept`)} className="hi-link">
+            {D.accept.openProject}
+          </Link>
+          <Link to={envHref(report.envId, "delivery/service-catalog")} className="hi-link">
+            {D.accept.openCatalog}
+          </Link>
+        </Flex>
+        <AcceptanceReportExportButton env={report.envId} projectId={report.projectId} />
+      </Flex>
+      <DescriptionList columns={2} items={[
+        { label: G.cols.env, value: renderEnvironmentCell(report.envId, envMap, envLoading) },
+        { label: G.cols.project, value: row.projectName || report.snapshot?.projectName || report.projectId },
+        { label: M.projectId, value: <CopyText value={report.projectId} /> },
+        { label: M.reportId, value: <CopyText value={report.id} /> },
+        { label: G.cols.product, value: report.product },
+        { label: G.cols.scenario, value: labelOf(D.scenario, report.scenario, "delivery.scenario") },
+        { label: D.accept.reportVersion, value: <Mono>{acceptanceVersion(report)}</Mono>, span: "all" },
+        report.manifestDigest ? { label: D.accept.manifestDigest, value: <CopyText value={report.manifestDigest} /> } : false,
+        report.planDigest ? { label: D.accept.planDigest, value: <CopyText value={report.planDigest} /> } : false,
+        { label: D.accept.reportDigest, value: <CopyText value={report.reportDigest} /> },
+        report.executor ? { label: D.accept.executor, value: <Person name={report.executor} /> } : false,
+        { label: D.accept.acceptedBy, value: <Person name={report.acceptedBy} /> },
+        { label: D.accept.acceptedAt, value: <Time value={report.acceptedAt} /> },
+        { label: D.accept.signedBy, value: report.signedBy ? <Person name={report.signedBy} /> : G.notSigned },
+        report.signedAt ? { label: D.accept.signedAt, value: <Time value={report.signedAt} /> } : false,
+        report.signoffNote ? { label: D.accept.signoffNote, value: report.signoffNote, span: "all" } : false,
+      ]} />
+      <AcceptanceReportSnapshot env={report.envId} report={report} showWaivers />
+    </Flex>}
   </FormDrawer>;
 }

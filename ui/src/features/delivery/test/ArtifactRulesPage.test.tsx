@@ -32,7 +32,7 @@ function mountRules(
       name: "Base Image",
       nameCn: "基础镜像",
       storageRule: "{deploy_version}/backend/deployment/runtimes/",
-      registryRule: "{repo}/{orga}/{image_name}:{image_version}",
+      registryRule: "{deploy_version}/{image_name}",
       variables: [
         { varname: "deploy_version", mapfield: "version", scope: "version", vendorTag: "keep-me" },
         { varname: "image_name", mapfield: "pathname", splitrule: "/ :,1", scope: "package" },
@@ -106,7 +106,11 @@ describe("制品规则列表展示与结构化变量编辑", () => {
 
     expect(screen.getByText("custom-bundle")).toBeTruthy();
     expect(screen.getByText("{deploy_version}/backend/deployment/runtimes/")).toBeTruthy();
-    expect(screen.getByText("{repo}/{orga}/{image_name}:{image_version}")).toBeTruthy();
+    expect(screen.getByText("{deploy_version}/{image_name}")).toBeTruthy();
+    // 单花括号 {var} 缺失声明时同样触发“有未配置的变量”警告并提示缺失变量名
+    const customRow = screen.getByText("custom-bundle").closest("tr")!;
+    expect(customRow.textContent).toContain(R.unresolved);
+    expect(within(customRow).getByText(R.unresolved).closest("span[title]")?.getAttribute("title")).toContain("deploy_version");
 
     const searchInput = screen.getByPlaceholderText(R.ruleSearch);
     fireEvent.change(searchInput, { target: { value: "Base Image" } });
@@ -216,7 +220,7 @@ describe("制品规则列表展示与结构化变量编辑", () => {
       name: "Base Image",
       nameCn: "基础镜像",
       storageRule: "{deploy_version}/backend/deployment/runtimes/",
-      registryRule: "{repo}/{orga}/{image_name}:{image_version}",
+      registryRule: "{deploy_version}/{image_name}",
       variables: [
         { vendorTag: "keep-me", varname: "deploy_version", mapfield: "version", scope: "version" },
         { varname: "image_version", mapfield: "pathname", splitrule: ":,1" },
@@ -499,5 +503,59 @@ describe("制品规则列表展示与结构化变量编辑", () => {
 
       cleanup();
     }
+  });
+
+  it("历史缺中文或英文同名内置规则按内置中文表回退显示并支持中文检索，且不覆盖用户自定义中文名", async () => {
+    mountRules({
+      rules: [
+        {
+          id: "r-legacy-empty-cn",
+          rulesetId: "rs-1",
+          name: "Container Image",
+          nameCn: "",
+          storageRule: "{deploy_version}/images/",
+          registryRule: "",
+          variables: [{ varname: "deploy_version", mapfield: "version", scope: "version" }],
+        },
+        {
+          id: "r-legacy-en-cn",
+          rulesetId: "rs-1",
+          name: "Deploy Package",
+          nameCn: "Deploy Package",
+          storageRule: "{deploy_version}/packages/",
+          registryRule: "",
+          variables: [{ varname: "deploy_version", mapfield: "version", scope: "version" }],
+        },
+        {
+          id: "r-custom-cn",
+          rulesetId: "rs-1",
+          name: "Env Params",
+          nameCn: "现场自定义参数包",
+          storageRule: "{deploy_version}/params/",
+          registryRule: "",
+          variables: [{ varname: "deploy_version", mapfield: "version", scope: "version" }],
+        },
+      ],
+    });
+
+    const imgCell = await screen.findByText("镜像");
+    expect(imgCell.getAttribute("title")).toBe("镜像（Container Image）");
+    const pkgCell = screen.getByText("部署包");
+    expect(pkgCell.getAttribute("title")).toBe("部署包（Deploy Package）");
+    // 用户自定义中文名不被内置表覆盖
+    const customCnCell = screen.getByText("现场自定义参数包");
+    expect(customCnCell.getAttribute("title")).toBe("现场自定义参数包（Env Params）");
+
+    // 按回退后的中文名可检索
+    const searchInput = screen.getByPlaceholderText(R.ruleSearch);
+    fireEvent.change(searchInput, { target: { value: "部署包" } });
+    await waitFor(() => expect(screen.queryByText("镜像")).toBeNull());
+    expect(screen.getByText("部署包")).toBeTruthy();
+
+    // 打开编辑抽屉自动带入内置中文名便于保存补全
+    fireEvent.click(screen.getByRole("button", { name: msg.common.edit }));
+    const dialog = within(await screen.findByRole("dialog"));
+    expect(dialog.getByDisplayValue("Deploy Package")).toBeTruthy();
+    expect(dialog.getByDisplayValue("部署包")).toBeTruthy();
   });
 });

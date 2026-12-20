@@ -1,6 +1,7 @@
 // 交付管理纯辅助函数：状态色板、步骤树转换与导航、层级排序、规格数值单位解析、规则变量校验（零 UI 依赖）。
 import type { StepState, StepTreeItem } from "@/components/StepTree/StepTree";
 import { msg } from "@/i18n";
+import { projectStageProgress as stageFromSummary } from "@/lib/overview/projectStage";
 import { labelOf, statusOf, type Tone } from "@/lib/status";
 import type { AcceptanceReport, ArtifactRuleVariable, DeliveryProject, PlanItem } from "./api";
 
@@ -106,26 +107,11 @@ export function projectStageProgress(
   currentStep: string,
   stepTree?: RawStepNode[],
 ): { total: number; done: number; failed: boolean; allOk: boolean } {
-  const total = Math.max(1, stageCount || stepTree?.length || 4);
-  if (status === "accepted") return { total, done: total, failed: false, allOk: true };
-  if (stepTree && stepTree.length > 0) {
-    const done = stepTree.filter((n) => n.status === "done" || n.status === "skipped").length;
-    const failed = status === "failed" || stepTree.some((n) => n.status === "failed");
-    return { total: stepTree.length, done, failed, allOk: false };
-  }
-  const map: Record<string, number> = {
-    scene_confirm: 0,
-    prepare: 1,
-    version_scripts: 1,
-    site_plan_params: 1,
-    precheck: 1,
-    execute: 2,
-    deploy_run: 2,
-    verify: 2,
-    accept: Math.max(0, total - 1),
-  };
-  const done = Math.min(total - 1, map[currentStep] ?? 0);
-  return { total, done, failed: status === "failed", allOk: false };
+  const summary = stageFromSummary({ stageCount: stageCount || stepTree?.length, status, currentStep });
+  if (!stepTree?.length || summary.allOk) return summary;
+  const done = stepTree.filter((n) => n.status === "done" || n.status === "skipped").length;
+  const failed = summary.failed || stepTree.some((n) => n.status === "failed");
+  return { total: stepTree.length, done, failed, allOk: false };
 }
 
 /**
@@ -171,13 +157,13 @@ export function formatSpecQuantity(amount: number | string | null | undefined, u
   return unit === "core" ? String(amount) : `${amount}${unit}`;
 }
 
-/** 提取路径规则里的占位变量（如 ${var} 或 {{var}}），校验是否存在未声明变量。 */
+/** 提取路径规则里的占位变量（兼容 {var}、${var}、{{var}}），校验是否存在未声明变量。 */
 export function extractRulePlaceholders(pattern: string): string[] {
   const found = new Set<string>();
-  const re = /\$\{([A-Za-z0-9_.-]+)\}|\{\{\s*([A-Za-z0-9_.-]+)\s*\}\}/g;
+  const re = /\$\{([A-Za-z0-9_.-]+)\}|\{\{\s*([A-Za-z0-9_.-]+)\s*\}\}|\{([A-Za-z0-9_.-]+)\}/g;
   let m: RegExpExecArray | null;
   while ((m = re.exec(pattern)) !== null) {
-    const name = m[1] || m[2];
+    const name = m[1] || m[2] || m[3];
     if (name) found.add(name);
   }
   return [...found];

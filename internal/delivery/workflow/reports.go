@@ -105,10 +105,10 @@ func RenderReportXLSX(r AcceptanceReport) ([]byte, error) {
 	// Sheet 2: 服务明细
 	s2 := "服务部署与检查明细"
 	_, _ = f.NewSheet(s2)
-	header2 := []any{"序号", "服务名", "目标", "类型", "动作", "原版本", "目标版本", "执行状态", "检查状态", "耗时(ms)", "豁免", "豁免理由"}
+	header2 := []any{"序号", "服务名", "目标", "类型", "动作", "原版本", "目标版本", "执行状态", "检查状态", "耗时(ms)", "豁免", "豁免理由", "模板版本", "制品摘要", "执行编号", "渲染摘要"}
 	_ = f.SetSheetRow(s2, "A1", &header2)
 	for i, it := range r.Snapshot.Items {
-		row := []any{it.Seq, it.ServiceName, it.TargetKey, it.TargetKind, it.Action, it.FromVersion, it.ToVersion, it.ExecutionStatus, it.CheckStatus, it.DurationMS, it.Waived, it.WaiveReason}
+		row := []any{it.Seq, it.ServiceName, it.TargetKey, it.TargetKind, it.Action, it.FromVersion, it.ToVersion, it.ExecutionStatus, it.CheckStatus, it.DurationMS, it.Waived, it.WaiveReason, it.TemplateVersion, it.ArtifactDigest, it.ExecutionID, it.RenderDigest}
 		cell, _ := excelize.CoordinatesToCellName(1, i+2)
 		_ = f.SetSheetRow(s2, cell, &row)
 	}
@@ -187,8 +187,16 @@ func RenderReportPDF(r AcceptanceReport) []byte {
 	}
 	lines = append(lines, "------------------------------------------------------------", "Service Delivery & Check Results:")
 	for _, it := range r.Snapshot.Items {
-		lines = append(lines, fmt.Sprintf("  [%02d] %-16s %-18s action=%-9s exec=%-10s check=%-10s (%s->%s)",
-			it.Seq, it.ServiceName, it.TargetKey, it.Action, it.ExecutionStatus, it.CheckStatus, it.FromVersion, it.ToVersion))
+		lines = append(lines, fmt.Sprintf("  [%02d] %s @ %s", it.Seq, it.ServiceName, it.TargetKey),
+			fmt.Sprintf("       action=%s exec=%s check=%s (%s->%s)", it.Action, it.ExecutionStatus, it.CheckStatus, it.FromVersion, it.ToVersion))
+		for _, field := range []struct{ name, value string }{
+			{"tpl", it.TemplateVersion}, {"run", it.ExecutionID},
+			{"artifact", it.ArtifactDigest}, {"render", it.RenderDigest},
+		} {
+			if field.value != "" {
+				lines = append(lines, "       "+field.name+"="+field.value)
+			}
+		}
 	}
 	if len(r.Snapshot.Waivers) > 0 {
 		lines = append(lines, "------------------------------------------------------------", fmt.Sprintf("Waivers Recorded: %d", len(r.Snapshot.Waivers)))
@@ -211,11 +219,22 @@ func RenderReportPDF(r AcceptanceReport) []byte {
 		"3 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>\nendobj\n",
 	}
 	var pages []string
-	for page := range slices.Chunk(lines, 50) {
+	// Courier at 8pt fits 112 characters between 36pt margins on a 612pt page.
+	// Wrap the printable text before PDF escaping and before counting pages.
+	var printable []string
+	for _, line := range lines {
+		line = asciiSafe(line)
+		for len(line) > 112 {
+			printable = append(printable, line[:112])
+			line = line[112:]
+		}
+		printable = append(printable, line)
+	}
+	for page := range slices.Chunk(printable, 50) {
 		var content strings.Builder
 		content.WriteString("BT\n/F1 8 Tf\n36 760 Td\n14 TL\n")
 		for _, ln := range page {
-			fmt.Fprintf(&content, "(%s) Tj T*\n", pdfEscape(asciiSafe(ln)))
+			fmt.Fprintf(&content, "(%s) Tj T*\n", pdfEscape(ln))
 		}
 		content.WriteString("ET\n")
 		id := len(objs) + 1

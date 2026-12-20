@@ -266,7 +266,7 @@ func (a artifactRules) queryRules(ctx context.Context, tx *sql.Tx, in, out wire.
 	return nil
 }
 
-var ruleEnglish = regexp.MustCompile(`^[A-Za-z0-9 -]{1,64}$`)
+var ruleEnglish = regexp.MustCompile(`^[A-Za-z0-9 _-]{1,64}$`)
 var ruleChinese = regexp.MustCompile(`^[一-龥A-Za-z0-9._-]{1,64}$`)
 var rulePattern = regexp.MustCompile(`^[A-Za-z0-9_:/{}.\-]{1,512}$`)
 

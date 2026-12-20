@@ -2,6 +2,7 @@ import { authKeys, type Me, type Navigation } from "@/lib/auth";
 import type { QueryClient } from "@tanstack/react-query";
 import { envApi, envHref } from "@/lib/env";
 import { api, enc } from "@/lib/request/client";
+import { isApiError } from "@/lib/request/errors";
 import { readProjects } from "@/lib/overview/projects";
 import { readTasks } from "./api";
 import { taskAccess, type AttentionRow } from "./attention";
@@ -10,7 +11,7 @@ import L from "./taskMessages.json";
 
 interface Latest {
   envId: string; product: string; versionId: string; id: string; gateSatisfied: boolean;
-  createdAt: string; failedCount: number;
+  createdAt: string; failedCount: number; services?: string[];
 }
 interface Step { key: string; kind: string; state?: string }
 interface Detail {
@@ -93,18 +94,60 @@ export async function locate(client: QueryClient, env: string, actor: string, ro
   if (!check) return;
   const task = check.expired ? await expiredTask(env, check, active, signal) : undefined;
   if (!active() || (check.expired && !task)) return;
-  const latest = await api.get<Latest>(envApi(env, "/site/prechecks/latest"), { ...options, query: { versionId: check.versionId } });
-  if (!active() || !sameCheck(env, check, latest)) return;
   const projects = (await readProjects<Target>(env, signal, active)).filter(p => matching(p, env, check));
   if (!active()) return;
-  const chosen = choice ? projects.find(p => p.id === choice) :
-    projects.length === 1 && projects[0].id === (check.expired ? task?.projectId : check.projectId) ? projects[0] : undefined;
-  if (choice && (!chosen || sealed(chosen))) return;
-  if (chosen && !sealed(chosen)) {
-    client.removeQueries({ queryKey: [env, "delivery", "project", chosen.id], type: "inactive" });
-    client.removeQueries({ queryKey: [env, "delivery", "precheck", chosen.id, check.versionId], type: "inactive" });
-    const path = "delivery/projects/" + enc(chosen.id) + "/precheck";
+  const latestFor = (projectId?: string) =>
+    api.get<Latest>(envApi(env, "/site/prechecks/latest"), {
+      ...options,
+      query: projectId ? { versionId: check.versionId, projectId } : { versionId: check.versionId },
+    });
+  const jumpTo = (project: Target): Destination => {
+    client.removeQueries({ queryKey: [env, "delivery", "project", project.id], type: "inactive" });
+    client.removeQueries({ queryKey: [env, "delivery", "precheck", project.id, check.versionId], type: "inactive" });
+    const path = "delivery/projects/" + enc(project.id) + "/precheck";
     return { to: envHref(env, path + "?versionId=" + enc(check.versionId) + "&precheckId=" + enc(check.id)) };
+  };
+  if (choice) {
+    const chosen = projects.find(p => p.id === choice);
+    if (!chosen || sealed(chosen)) return;
+    const latest = await latestFor(chosen.id);
+    if (!active() || !sameCheck(env, check, latest)) return;
+    return jumpTo(chosen);
   }
-  return { preview: { check, projects, createdAt: latest.createdAt, failedCount: latest.failedCount } };
+  const hintProjectId = check.expired ? task?.projectId : check.projectId;
+  const hinted = hintProjectId ? projects.find(p => p.id === hintProjectId) : undefined;
+  if (hinted && !sealed(hinted)) {
+    const latest = await latestFor(hinted.id);
+    if (!active() || !sameCheck(env, check, latest)) return;
+    return jumpTo(hinted);
+  }
+  let latest: Latest | undefined;
+  let visibleProjects = projects;
+  try {
+    const bare = await latestFor();
+    if (!active()) return;
+    if (sameCheck(env, check, bare)) latest = bare;
+  } catch (e) {
+    if (!isApiError(e) || e.status !== 404) throw e;
+  }
+  const needScopedFilter = (!latest || (Array.isArray(latest.services) && latest.services.length > 0)) && projects.length > 0;
+  if (needScopedFilter) {
+    const matched: Target[] = [];
+    for (const project of projects) {
+      if (!active()) return;
+      try {
+        const candidate = await latestFor(project.id);
+        if (!active()) return;
+        if (sameCheck(env, check, candidate)) {
+          latest ??= candidate;
+          matched.push(project);
+        }
+      } catch (e) {
+        if (!isApiError(e) || e.status !== 404) throw e;
+      }
+    }
+    visibleProjects = matched;
+  }
+  if (!active() || !latest) return;
+  return { preview: { check, projects: visibleProjects, createdAt: latest.createdAt, failedCount: latest.failedCount } };
 }

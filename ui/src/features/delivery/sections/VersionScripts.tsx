@@ -5,7 +5,7 @@ import type { ImportScriptRegistration } from "@/api/schema";
 import { msg } from "@/i18n";
 import { usePermissions } from "@/lib/auth";
 import { useAction } from "@/lib/query/action";
-import { statusOf } from "@/lib/status";
+import { labelOf, statusOf } from "@/lib/status";
 import { deliveryKeys, registerVersionScripts, useVersionScripts, type ScriptEntry, type VersionScriptStatus } from "../api";
 import R from "../registrationMessages.json";
 import { RegistrationAccount, registrationError, useRegistrationCheck } from "./RegistrationAccount";
@@ -84,7 +84,7 @@ const columns: Column<Row>[] = [
     <span title={row.path ? `${row.name} ${row.path}` : row.name}>{row.name}{row.path && <> <Hint>{row.path}</Hint></>}</span>
   ) },
   { key: "svc", title: D.cols.service, width: 104, dataIndex: "service" },
-  { key: "type", title: D.cols.type, width: 72, dataIndex: "type" },
+  { key: "type", title: D.cols.type, width: 72, render: (_, row) => labelOf(D.type, row.type, "delivery.scriptType") },
   { key: "sha", title: D.cols.digest, width: 120, render: (_, row) => <CopyText value={row.sha256} head={5} tail={3} /> },
   { key: "st", title: D.cols.status, width: 128, render: (_, row) => status(row.registration) },
   { key: "account", title: R.account, width: 128, render: (_, row) => identity(row.registration) },

@@ -227,7 +227,8 @@ func (s *Service) listProjects(ctx context.Context, q projectFilter, after proje
 	if limit <= 0 || limit > httpx.MaxPageSize {
 		limit = projectDefaultLimit
 	}
-	rows, err := s.DB.QueryContext(ctx, `SELECT `+projectColumns+`
+	rows, err := s.DB.QueryContext(ctx, `SELECT `+projectColumns+`,
+ coalesce((SELECT r.id FROM delivery_acceptance_reports r WHERE r.project_id=delivery_v2_projects.id AND r.env_id=delivery_v2_projects.env_id), '')
 FROM delivery_v2_projects
 WHERE env_id=$1
  AND ($2='' OR scenario=$2)
@@ -242,10 +243,12 @@ ORDER BY created_at DESC,id DESC LIMIT $7`, q.env, q.scenario, q.status, q.searc
 	defer rows.Close()
 	page := projectPage{Items: make([]Project, 0, limit)}
 	for rows.Next() {
-		p, err := scanProjectRow(rows)
+		var repID string
+		p, err := scanProjectRow(rows, &repID)
 		if err != nil {
 			return projectPage{}, err
 		}
+		p.AcceptanceReportID = repID
 		if len(page.Items) == limit {
 			last := page.Items[limit-1]
 			page.NextCursor = q.cursor(last.ID, last.CreatedAt)
@@ -290,15 +293,18 @@ func (s *Service) GetProject(ctx context.Context, envID, projectID string) (Proj
 	summary := computeProjectSummary(proj, items)
 	proj.Summary = &summary
 
-	violations := s.projectPrechecks(ctx, proj, items)
+	var violations []httpx.GateViolation
 	var reasons []string
-	for _, v := range violations {
-		reasons = append(reasons, v.Message)
-	}
 	paramsValid := true
-	if proj.Scenario != ScenarioRollback && proj.Scenario != ScenarioDialingTest && s.SiteService != nil {
-		sp, err := s.SiteService.GetSitePlan(ctx, envID, proj.Product, proj.TargetVersionID)
-		paramsValid = err == nil && len(sp.ValidationErrors) == 0
+	if proj.Status != StatusAccepted && proj.Status != StatusAbandoned {
+		violations = s.projectPrechecks(ctx, proj, items)
+		for _, v := range violations {
+			reasons = append(reasons, v.Message)
+		}
+		if proj.Scenario != ScenarioRollback && proj.Scenario != ScenarioDialingTest && s.SiteService != nil {
+			sp, err := s.SiteService.GetSitePlan(ctx, envID, proj.Product, proj.TargetVersionID)
+			paramsValid = err == nil && len(sp.ValidationErrors) == 0
+		}
 	}
 	proj.StepTree = EvaluateStepTree(EvalContext{
 		Project: proj, PlanItems: items, Summary: summary, ParamsValid: paramsValid,
@@ -1540,14 +1546,14 @@ func (s *Service) ApplyTargetResultTx(ctx context.Context, tx *sql.Tx, run execu
 	var it PlanItem
 	var specRaw []byte
 	row := tx.QueryRowContext(ctx, `SELECT id, project_id, env_id, service_name, target_key, target_kind, action,
- from_version, to_version, to_version_id, template_ref, artifact_digest, replicas, spec, execution_status, last_error
+ from_version, to_version, to_version_id, template_ref, coalesce(template_version,''), coalesce(render_digest,''), artifact_digest, replicas, spec, execution_status, last_error
 FROM delivery_v2_plan_items
 WHERE execution_step_id=$1 AND execution_id=$4 AND (target_key=$2 OR $3)
 ORDER BY CASE WHEN target_key=$2 THEN 0 ELSE 1 END, seq ASC LIMIT 1 FOR UPDATE`,
 		step.ID, target.TargetKey, len(step.Targets) <= 1, run.ID)
 	if err := row.Scan(
 		&it.ID, &it.ProjectID, &it.EnvID, &it.ServiceName, &it.TargetKey, &it.TargetKind, &it.Action,
-		&it.FromVersion, &it.ToVersion, &it.ToVersionID, &it.TemplateRef, &it.ArtifactDigest, &it.Replicas, &specRaw,
+		&it.FromVersion, &it.ToVersion, &it.ToVersionID, &it.TemplateRef, &it.TemplateVersion, &it.RenderDigest, &it.ArtifactDigest, &it.Replicas, &specRaw,
 		&it.ExecutionStatus, &it.LastError,
 	); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -1742,6 +1748,7 @@ func (s *Service) recordPlanItemInventoryTx(ctx context.Context, tx *sql.Tx, pro
 		Version:             it.ToVersion,
 		VersionID:           it.ToVersionID,
 		TemplateRef:         it.TemplateRef,
+		TemplateVersion:     it.TemplateVersion,
 		ArtifactDigest:      artifactDigest,
 		ParamSnapshotDigest: paramHash,
 		RunningReplicas:     runningReplicas,
@@ -1866,7 +1873,7 @@ ORDER BY seq ASC LIMIT 1 FOR UPDATE`, projectID, svcName, target.TargetKey).Scan
 	}
 	if checkStatus == "passed" || checkStatus == "failed" {
 		_, _ = tx.ExecContext(ctx, `UPDATE delivery_live_inventory
- SET last_check_status=$3, last_check_at=now()
+ SET last_check_status=$3, last_check_at=now(), updated_at=now()
  WHERE env_id=$1 AND service_name=$2 AND target_key=$4`, run.EnvID, svcName, checkStatus, target.TargetKey)
 	}
 	return s.appendEventTx(ctx, tx, projectID, run.EnvID, "item.updated", "verify", checkStatus,
@@ -3433,16 +3440,18 @@ type rowScanner interface {
 	Scan(dest ...any) error
 }
 
-func scanProjectRow(r rowScanner) (Project, error) {
+func scanProjectRow(r rowScanner, extra ...any) (Project, error) {
 	var p Project
 	var selRaw, forceRaw []byte
 	var appAt, finAt sql.NullTime
-	if err := r.Scan(
+	dest := []any{
 		&p.ID, &p.EnvID, &p.Name, &p.Product, &p.Scenario, &p.TargetVersionID, &p.TargetVersion,
 		&p.Status, &p.CurrentStep, &selRaw, &forceRaw,
 		&p.PlanDigest, &p.PlanFrozen, &p.ApprovedChangeID, &p.ApprovedBy, &appAt,
 		&p.PrecheckRunID, &p.ExecutionRunID, &p.VerifyRunID, &p.ParamSnapshotID, &p.Description, &p.CreatedBy, &p.CreatedAt, &p.UpdatedAt, &finAt,
-	); err != nil {
+	}
+	dest = append(dest, extra...)
+	if err := r.Scan(dest...); err != nil {
 		return Project{}, err
 	}
 	_ = json.Unmarshal(selRaw, &p.SelectedServices)

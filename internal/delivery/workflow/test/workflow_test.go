@@ -1701,3 +1701,248 @@ func TestDeliveryProjectAndActionG05FieldErrorsPostgres(t *testing.T) {
 		}
 	}
 }
+
+func TestP604ProjectPlanReportLedgerInventoryLinkagePostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 1)
+	nodeName := h.Agents[0].Name
+
+	artBody := "p604-linkage-artifact-v1\n"
+	tplDoc := `{"amVersion":"tpl-v2.3","steps":[]}`
+	scBody := "#!/bin/sh\nset -eu\necho p604-install-ok\n"
+	rel := writeManifestFixture(t, h.KitRoot, "p604-link/1.2.0", map[string]any{
+		"formatVersion": 2,
+		"product":       "p604-link-prod",
+		"name":          "同版本关联验收产品",
+		"version":       "1.2.0",
+		"parameters": []map[string]any{{
+			"key": "APP_REGION", "scope": "environment", "type": "string", "required": true, "defaultValue": "ap-northeast",
+		}},
+		"artifactory": []map[string]any{
+			{
+				"id": "art-api", "type": "package", "name": "orders.tar.gz", "service_name": "orders-api", "version": "1.2.0",
+				"path": "/orders.tar.gz", "checksum_sha256": sha256Hex(artBody), "size": len(artBody),
+			},
+			{
+				"id": "art-tpl-orders-api", "type": "file", "name": "tpl-orders-api.json", "service_name": "orders-api", "version": "1.2.0",
+				"path": "/tpl-orders-api.json", "checksum_sha256": sha256Hex(tplDoc), "size": len(tplDoc),
+			},
+		},
+		"services": []map[string]any{{
+			"name": "orders-api", "app": "p604-link-prod", "tier": "M2", "deployMode": "template",
+			"templateRef":  "tpl-orders-api",
+			"artifactRefs": []string{"art-api", "art-tpl-orders-api"}, "defaultReplicas": 1, "deployTimeoutSeconds": 120,
+			"failurePolicy": map[string]any{"retryCount": 0},
+			"checks": []map[string]any{{
+				"name": "orders-health", "kind": "script", "execution": "node", "target": "orders-install",
+				"timeoutSeconds": 15, "intervalSeconds": 1, "startupWaitSeconds": 0,
+			}},
+		}},
+		"scripts": []map[string]any{
+			{
+				"name": "orders-install", "service": "orders-api", "action": "install", "type": "shell",
+				"path": "/install.sh", "sha256": sha256Hex(scBody),
+			},
+		},
+	}, map[string]string{"/orders.tar.gz": artBody, "/tpl-orders-api.json": tplDoc, "/install.sh": scBody})
+
+	var ver version.ProductVersion
+	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": rel}, http.StatusCreated, &ver)
+
+	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
+		"product":   "p604-link-prod",
+		"versionId": ver.ID,
+		"bindings": []map[string]any{{
+			"serviceName": "orders-api", "targetEnvironment": "host", "hosts": []string{nodeName}, "replicas": 1,
+		}},
+		"parameters": []map[string]any{{
+			"key": "APP_REGION", "scope": "environment", "value": "ap-northeast",
+		}},
+	}, http.StatusOK, nil)
+
+	var pre site.PrecheckRun
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/prechecks", map[string]any{"versionId": ver.ID}, http.StatusCreated, &pre)
+	if !pre.GateSatisfied {
+		t.Fatalf("expected precheck gate satisfied, got %+v", pre)
+	}
+
+	var proj workflow.Project
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects", map[string]any{
+		"name": "同版本关联工程", "product": "p604-link-prod", "scenario": workflow.ScenarioDeploy, "targetVersionId": ver.ID,
+	}, http.StatusCreated, &proj)
+
+	var plan workflow.DeliveryPlan
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj.ID+"/actions/plan", map[string]any{}, http.StatusOK, &plan)
+	if len(plan.Items) != 1 || plan.Items[0].TemplateVersion != "tpl-v2.3" || plan.Items[0].ArtifactDigest == "" {
+		t.Fatalf("expected plan item with templateVersion=tpl-v2.3 and artifactDigest, got %+v", plan.Items)
+	}
+
+	// Execute via kernel + real agent, then verify and accept.
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj.ID+"/actions/start", map[string]any{}, http.StatusAccepted, &proj)
+	proj = waitProjectSettled(t, h, proj.ID, 30*time.Second)
+	if proj.Status != workflow.StatusPendingAcceptance || proj.ExecutionRunID == "" {
+		t.Fatalf("expected pending_acceptance with executionRunId, got status=%s run=%q", proj.Status, proj.ExecutionRunID)
+	}
+	proj = verifyAndWaitSettled(t, h, proj.ID, 30*time.Second)
+	if proj.Summary == nil || !proj.Summary.CanAccept {
+		t.Fatalf("expected CanAccept=true after verify, got %+v", proj.Summary)
+	}
+
+	var report workflow.AcceptanceReport
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj.ID+"/actions/accept", map[string]any{}, http.StatusOK, &report)
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj.ID+"/acceptance-report/signoff", map[string]any{
+		"signedBy": "验收人甲", "signoffNote": "全链路关联核对通过",
+	}, http.StatusOK, &report)
+
+	// 1. Project list populates acceptanceReportId matching report.ID.
+	var listResp struct {
+		Items []workflow.Project `json:"items"`
+	}
+	h.API(http.MethodGet, "/api/v1/environments/"+h.EnvID+"/delivery/projects", nil, http.StatusOK, &listResp)
+	var listed *workflow.Project
+	for i := range listResp.Items {
+		if listResp.Items[i].ID == proj.ID {
+			listed = &listResp.Items[i]
+			break
+		}
+	}
+	if listed == nil || listed.AcceptanceReportID != report.ID {
+		t.Fatalf("expected projects list to populate acceptanceReportId=%q, got %+v", report.ID, listed)
+	}
+
+	// 2. Acceptance report snapshot, XLSX, and PDF carry exact same-version templateVersion, artifactDigest, executionId.
+	if report.PlanDigest != plan.PlanDigest || report.ManifestDigest != ver.ManifestSHA256 || len(report.Snapshot.Items) != 1 {
+		t.Fatalf("report digest/items mismatch: %+v", report)
+	}
+	snapItem := report.Snapshot.Items[0]
+	if snapItem.TemplateVersion != "tpl-v2.3" || snapItem.ExecutionID != proj.ExecutionRunID || snapItem.ArtifactDigest != plan.Items[0].ArtifactDigest {
+		t.Fatalf("snapshot item linkage mismatch: %+v", snapItem)
+	}
+
+	xlsxResp := h.DoRaw(http.MethodGet, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj.ID+"/acceptance-report?format=xlsx", nil, nil)
+	xlsxRaw, _ := io.ReadAll(xlsxResp.Body)
+	_ = xlsxResp.Body.Close()
+	if xlsxResp.StatusCode != http.StatusOK {
+		t.Fatalf("xlsx export status=%d", xlsxResp.StatusCode)
+	}
+	wb, err := excelize.OpenReader(bytes.NewReader(xlsxRaw))
+	if err != nil {
+		t.Fatalf("open xlsx: %v", err)
+	}
+	defer wb.Close()
+	itemRows, err := wb.GetRows("服务部署与检查明细")
+	if err != nil || len(itemRows) < 2 {
+		t.Fatalf("read xlsx detail sheet: err=%v rows=%v", err, itemRows)
+	}
+	joinedXLSX := strings.Join(itemRows[1], "|")
+	if !strings.Contains(joinedXLSX, "tpl-v2.3") || !strings.Contains(joinedXLSX, proj.ExecutionRunID) || !strings.Contains(joinedXLSX, plan.Items[0].ArtifactDigest) {
+		t.Fatalf("xlsx missing linkage fields: %s", joinedXLSX)
+	}
+
+	pdfResp := h.DoRaw(http.MethodGet, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj.ID+"/acceptance-report?format=pdf", nil, nil)
+	pdfRaw, _ := io.ReadAll(pdfResp.Body)
+	_ = pdfResp.Body.Close()
+	if pdfResp.StatusCode != http.StatusOK || !bytes.Contains(pdfRaw, []byte("tpl=tpl-v2.3")) || !bytes.Contains(pdfRaw, []byte("run="+proj.ExecutionRunID)) {
+		t.Fatalf("pdf missing linkage fields (status=%d)", pdfResp.StatusCode)
+	}
+
+	// 3. Env ledger & platform ledger carry exact matching report id, planDigest, reportDigest, signedBy.
+	for _, ledgerPath := range []string{
+		"/api/v1/environments/" + h.EnvID + "/delivery/ledger",
+		"/api/v1/system/delivery/ledger?product=p604-link-prod",
+	} {
+		var lResp struct {
+			Items []workflow.LedgerEntry `json:"items"`
+		}
+		h.API(http.MethodGet, ledgerPath, nil, http.StatusOK, &lResp)
+		if len(lResp.Items) != 1 || lResp.Items[0].ID != report.ID || lResp.Items[0].PlanDigest != plan.PlanDigest ||
+			lResp.Items[0].ReportDigest != report.ReportDigest || lResp.Items[0].SignedBy != "验收人甲" {
+			t.Fatalf("ledger %s linkage mismatch: %+v", ledgerPath, lResp.Items)
+		}
+	}
+
+	// 4. Live inventory records exact same version, versionId, templateRef, templateVersion, artifactDigest,
+	// paramSnapshotDigest, lastExecutionId, and lastCheckStatus='passed' with timestamp.
+	var invResp struct {
+		Items []site.LiveInventoryEntry `json:"items"`
+	}
+	h.API(http.MethodGet, "/api/v1/environments/"+h.EnvID+"/site/inventory?product=p604-link-prod", nil, http.StatusOK, &invResp)
+	if len(invResp.Items) != 1 {
+		t.Fatalf("expected 1 live inventory entry, got %+v", invResp.Items)
+	}
+	inv := invResp.Items[0]
+	if inv.ServiceName != "orders-api" || inv.TargetKey != nodeName ||
+		inv.Version != "1.2.0" || inv.VersionID != ver.ID ||
+		inv.TemplateRef != "tpl-orders-api" || inv.TemplateVersion != "tpl-v2.3" ||
+		inv.ArtifactDigest != plan.Items[0].ArtifactDigest ||
+		inv.ParamSnapshotDigest == "" ||
+		inv.LastExecutionID != proj.ExecutionRunID ||
+		inv.LastCheckStatus != "passed" || inv.LastCheckAt == nil {
+		t.Fatalf("live inventory linkage mismatch: %+v", inv)
+	}
+
+	// 5. Host execution record referenced by lastExecutionId / snapshot item is directly readable via /executions/{id}.
+	var runResp struct {
+		ID     string `json:"id"`
+		Status string `json:"status"`
+		Steps  []struct {
+			Targets []struct {
+				TargetKey string `json:"targetKey"`
+				Status    string `json:"status"`
+			} `json:"targets"`
+		} `json:"steps"`
+	}
+	h.API(http.MethodGet, "/api/v1/environments/"+h.EnvID+"/executions/"+inv.LastExecutionID, nil, http.StatusOK, &runResp)
+	if runResp.ID != proj.ExecutionRunID || runResp.Status != execution.StatusSucceeded {
+		t.Fatalf("linked execution run mismatch: %+v", runResp)
+	}
+	foundHostTarget := false
+	for _, st := range runResp.Steps {
+		for _, tg := range st.Targets {
+			if tg.TargetKey == nodeName && tg.Status == execution.StatusSucceeded {
+				foundHostTarget = true
+			}
+		}
+	}
+	if !foundHostTarget {
+		t.Fatalf("linked execution run missing succeeded host target %q: %+v", nodeName, runResp)
+	}
+}
+
+func TestP604ReportExportKeepsExecutionAndBothDigests(t *testing.T) {
+	item := workflow.PlanItem{
+		Seq: 1, ServiceName: "sample-orders", TargetKey: strings.Repeat("node", 12),
+		TemplateVersion: "tpl-2.1.0", ExecutionID: strings.Repeat("ab", 16),
+		ArtifactDigest: strings.Repeat("c", 64), RenderDigest: strings.Repeat("e", 64),
+	}
+	r := workflow.AcceptanceReport{Snapshot: workflow.AcceptanceSnapshot{Items: []workflow.PlanItem{item}}}
+	pdf := string(workflow.RenderReportPDF(r))
+	for _, val := range []string{"run=" + item.ExecutionID, "tpl=" + item.TemplateVersion, item.ArtifactDigest, item.RenderDigest} {
+		if !strings.Contains(pdf, val) {
+			t.Errorf("PDF missing %q", val)
+		}
+	}
+	for _, row := range strings.Split(pdf, "\n") {
+		if text, ok := strings.CutSuffix(row, ") Tj T*"); ok && len(text)-1 > 112 {
+			t.Errorf("PDF report line exceeds printable area: %d characters", len(text)-1)
+		}
+	}
+	raw, err := workflow.RenderReportXLSX(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	book, err := excelize.OpenReader(bytes.NewReader(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer book.Close()
+	rows, err := book.GetRows("服务部署与检查明细")
+	if err != nil || len(rows) < 2 {
+		t.Fatalf("detail sheet: %v", err)
+	}
+	for name, want := range map[string]string{"制品摘要": item.ArtifactDigest, "渲染摘要": item.RenderDigest, "执行编号": item.ExecutionID} {
+		i := slices.Index(rows[0], name)
+		if i < 0 || i >= len(rows[1]) || rows[1][i] != want {
+			t.Errorf("%s missing or mismatched", name)
+		}
+	}
+}

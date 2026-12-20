@@ -57,6 +57,9 @@ describe("delivery/util", () => {
   });
 
   it("computes stage progress and sorts tiers M1 < M2 < M3", () => {
+    expect(projectStageProgress(3, "verify_failed", "verify")).toEqual({ total: 3, done: 1, failed: true, allOk: false });
+    expect(projectStageProgress(4, "stopped", "deploy_run")).toEqual({ total: 4, done: 2, failed: false, allOk: false });
+    expect(projectStageProgress(4, "verify_failed", "verify")).toEqual({ total: 4, done: 2, failed: true, allOk: false });
     expect(projectStageProgress(4, "accepted", "accept")).toEqual({ total: 4, done: 4, failed: false, allOk: true });
     expect(projectStageProgress(3, "running", "precheck", SAMPLE_TREE)).toEqual({ total: 3, done: 1, failed: false, allOk: false });
     expect(["M3", "M1", "M2"].sort((a, b) => tierOrder(a) - tierOrder(b))).toEqual(["M1", "M2", "M3"]);
@@ -72,8 +75,20 @@ describe("delivery/util", () => {
   });
 
   it("extracts rule placeholders and detects unresolved variables", () => {
-    expect(extractRulePlaceholders("/releases/${product}/{{ version }}/pkg.tar.gz")).toEqual(["product", "version"]);
+    expect(extractRulePlaceholders("/releases/${product}/{{ version }}/{service_name}/pkg.tar.gz")).toEqual([
+      "product",
+      "version",
+      "service_name",
+    ]);
     expect(unresolvedRuleVariables("/a/${product}/${version}", "reg/${env}/img", ["product", "version"])).toEqual(["env"]);
+    expect(
+      unresolvedRuleVariables("{deploy_version}/images/{service_name}/", "{repo}/{orga}/{image_name}:{image_version}", [
+        "deploy_version",
+        "service_name",
+        "repo",
+        "orga",
+      ]),
+    ).toEqual(["image_name", "image_version"]);
     expect(parseVariableNames([{ varname: "deploy_version", mapfield: "version" }, "version", { name: "product" }, { key: "env" }, "version"])).toEqual([
       "deploy_version",
       "version",
