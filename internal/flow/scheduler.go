@@ -134,7 +134,13 @@ WHERE state IN ('running', 'cancelling') ORDER BY project_id, id LIMIT 200`)
 			if err := deps.AdvanceFlow(ctx, task.Env, p.RunID); err != nil {
 				return err
 			}
-			return task.CompleteDB(ctx, deps.ControlDB)
+			if err := task.CompleteDB(ctx, deps.ControlDB); err != nil {
+				return err
+			}
+			// R-15: a running flow is re-enqueued every second under one dedupe
+			// key; keep only its latest finished row instead of ~86k rows a day.
+			scheduler.PruneOlderDonePolls(ctx, deps.ControlDB, task)
+			return nil
 		},
 	})
 	return errors.Join(err1, err2)

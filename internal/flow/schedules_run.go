@@ -8,7 +8,6 @@ import (
 	"hiops/internal/httpx"
 	"hiops/internal/release"
 	"hiops/internal/store"
-	"log"
 	"net/http"
 	"strings"
 	"time"
@@ -262,55 +261,10 @@ VALUES($1,$2,$3,$4,$5,$6,$7,NULLIF($8,''),$9,NULLIF($10,''),$11,$12) RETURNING c
 	return audit.Record(ctx, tx, project, x.RequestedBy, "schedule."+x.Trigger+"."+x.State, x.ID)
 }
 
-func (s *Service) RunSchedules(ctx context.Context) {
-	tick := time.NewTicker(time.Second)
-	defer tick.Stop()
-	for ctx.Err() == nil {
-		if err := s.pollSchedules(ctx); err != nil && ctx.Err() == nil {
-			log.Print("schedule worker: ", err)
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-tick.C:
-		}
-	}
-}
-
 // liveScheduleEnvironment keeps the schedules of a deleted environment (P6-15)
 // from firing. They stay as they were; they are just never due again.
 const liveScheduleEnvironment = `
  AND NOT EXISTS(SELECT 1 FROM env_environments gone WHERE gone.id=flow_schedules.project_id AND gone.deleted_at IS NOT NULL)`
-
-func (s *Service) pollSchedules(ctx context.Context) error {
-	rows, err := s.DB.QueryContext(ctx, `SELECT project_id,id FROM flow_schedules
-WHERE state='active' AND next_run_at<=clock_timestamp()`+liveScheduleEnvironment+` ORDER BY next_run_at,project_id,id LIMIT 200`)
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	var batch [][2]string
-	for rows.Next() {
-		var row [2]string
-		if err := rows.Scan(&row[0], &row[1]); err != nil {
-			return err
-		}
-		batch = append(batch, row)
-	}
-	if err := rows.Err(); err != nil {
-		return err
-	}
-	if err := rows.Close(); err != nil {
-		return err
-	}
-	var failures []error
-	for _, row := range batch {
-		if err := s.ExecuteDueSchedule(ctx, row[0], row[1], time.Time{}); err != nil {
-			failures = append(failures, err)
-		}
-	}
-	return errors.Join(failures...)
-}
 
 func (s *Service) ExecuteDueSchedule(ctx context.Context, project, id string, now time.Time) error {
 	tx, err := s.DB.BeginTx(ctx, nil)

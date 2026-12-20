@@ -378,9 +378,23 @@ SELECT project_id,'actual-poller','actual poller',owner_id,template_id,revision,
 FROM flow_schedules WHERE project_id='main' AND id=$1`, atomic.ID, dueSlot.Format(scheduleLocalLayout), dueSlot)
 	pollCtx, stopPoll := context.WithTimeout(ctx, 5*time.Second)
 	defer stopPoll()
+	// Two concurrent scheduler handlers race on the same due slot (R-14: the
+	// unified scheduler is the only trigger path left).
 	for i := 0; i < 2; i++ {
 		wg.Add(1)
-		go func() { defer wg.Done(); s.FlowService().RunSchedules(pollCtx) }()
+		go func() {
+			defer wg.Done()
+			for pollCtx.Err() == nil {
+				if err := s.FlowService().ExecuteDueSchedule(pollCtx, "main", "actual-poller", time.Time{}); err != nil || pollCtx.Err() != nil {
+					return
+				}
+				var state string
+				if db.QueryRowContext(pollCtx, `SELECT state FROM flow_schedules WHERE project_id='main' AND id='actual-poller'`).Scan(&state) != nil || state == "completed" {
+					return
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+		}()
 	}
 	var polled string
 	for pollCtx.Err() == nil {

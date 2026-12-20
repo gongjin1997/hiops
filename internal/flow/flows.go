@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"sort"
 	"strings"
-	"time"
 
 	"github.com/lib/pq"
 
@@ -1248,37 +1247,4 @@ func (s *Service) AdvanceFlow(ctx context.Context, p, id string) error {
 		}
 	}
 	return tx.Commit()
-}
-
-func (s *Service) RunWorkflowReconciliation(ctx context.Context) {
-	tick := time.NewTicker(time.Second)
-	defer tick.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-tick.C:
-			rows, e := s.DB.QueryContext(ctx, "SELECT project_id,id FROM flow_runs WHERE state IN('running','cancelling') ORDER BY project_id,id")
-			if e != nil {
-				continue
-			}
-			var batch [][2]string
-			for rows.Next() {
-				var k [2]string
-				if rows.Scan(&k[0], &k[1]) == nil {
-					batch = append(batch, k)
-				}
-			}
-			_ = rows.Err()
-			rows.Close()
-			for _, k := range batch {
-				if ctx.Err() != nil {
-					return
-				}
-				if err := s.AdvanceFlow(ctx, k[0], k[1]); err != nil && ctx.Err() == nil {
-					fmt.Printf("workflow %s reconciliation: %v\n", k[1], err)
-				}
-			}
-		}
-	}
 }

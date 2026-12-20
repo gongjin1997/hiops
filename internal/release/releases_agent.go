@@ -17,7 +17,6 @@ import (
 	"os"
 	"strconv"
 	"strings"
-	"time"
 )
 
 type ReleaseAgentIdentity struct{ ID, Project, Environment string }
@@ -658,21 +657,6 @@ available_at=clock_timestamp()+interval '3 seconds',updated_at=clock_timestamp()
 		}
 	}
 	return nil
-}
-
-func (s *Service) RunWorker(ctx context.Context) {
-	ticker := time.NewTicker(5 * time.Second)
-	defer ticker.Stop()
-	for ctx.Err() == nil {
-		if err := s.sweepReleases(ctx); err != nil && ctx.Err() == nil {
-			log.Printf("release worker: sweep failed (type=%T)", err)
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-		}
-	}
 }
 
 func (s *Service) sweepReleases(ctx context.Context) error {
