@@ -108,11 +108,11 @@ func ValidateServicePolicy(p *servicePolicy) error {
 	health, err := url.Parse(p.HealthURL)
 	if err != nil || len(p.HealthURL) > 512 || health.Scheme != "http" && health.Scheme != "https" || health.User != nil ||
 		health.RawQuery != "" || health.ForceQuery || strings.Contains(p.HealthURL, "#") || health.Opaque != "" {
-		return errors.New("健康检查须为无嵌入认证和查询参数的回环 HTTP(S) URL")
+		return errors.New("健康检查须为无嵌入认证和查询参数的本机或局域网 HTTP(S) URL")
 	}
 	port, portErr := strconv.Atoi(health.Port())
-	if ip := net.ParseIP(health.Hostname()); ip == nil || !ip.IsLoopback() || portErr != nil || port < 1 || port > 65535 {
-		return errors.New("健康检查须指定回环 IP 字面量和端口")
+	if ip := net.ParseIP(health.Hostname()); !healthAddressAllowed(ip) || portErr != nil || port < 1 || port > 65535 {
+		return errors.New("健康检查须指定本机回环或局域网私有 IP 字面量和端口")
 	}
 	if p.RestartSeconds == 0 {
 		p.RestartSeconds = 10
@@ -120,8 +120,11 @@ func ValidateServicePolicy(p *servicePolicy) error {
 	if p.HealthSeconds == 0 {
 		p.HealthSeconds = 15
 	}
-	if p.RestartSeconds < 1 || p.RestartSeconds > 30 || p.HealthSeconds < 1 || p.HealthSeconds > 30 {
-		return errors.New("服务重启及健康检查超时须在 1 至 30 秒之间")
+	// N-06: each timeout may now be up to 60 seconds, but both run inside one
+	// 75-second release lease, so together they must leave room for the switch.
+	if p.RestartSeconds < 1 || p.RestartSeconds > maxServiceStepSeconds || p.HealthSeconds < 1 || p.HealthSeconds > maxServiceStepSeconds ||
+		p.RestartSeconds+p.HealthSeconds > maxServiceStepSeconds {
+		return errors.New("服务重启及健康检查超时须各在 1 至 60 秒之间，且合计不超过 60 秒")
 	}
 	for _, localFile := range []string{p.HealthCAFile, p.HealthAuthorizationFile} {
 		if localFile != "" && (health.Scheme != "https" || !filepath.IsAbs(localFile) || filepath.Clean(localFile) != localFile) {
@@ -222,6 +225,16 @@ func (s systemdController) stop(ctx context.Context, unit string) error {
 	return err
 }
 
+// maxServiceStepSeconds bounds restart plus health wait so both fit in the
+// release lease the server grants for one activation.
+const maxServiceStepSeconds = 60
+
+// healthAddressAllowed admits loopback and private LAN addresses (N-06), so a
+// service fronted by a local proxy or bound to the host's LAN IP can be checked.
+func healthAddressAllowed(ip net.IP) bool {
+	return ip != nil && (ip.IsLoopback() || ip.IsPrivate())
+}
+
 func LocalHealthClient() *http.Client {
 	return localHealthClientWithRoots(nil)
 }
@@ -234,8 +247,8 @@ func localHealthClientWithRoots(roots *x509.CertPool) *http.Client {
 			TLSClientConfig:   &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: roots},
 			DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
 				host, _, err := net.SplitHostPort(address)
-				if err != nil || !net.ParseIP(host).IsLoopback() {
-					return nil, errors.New("健康检查连接必须留在回环接口")
+				if err != nil || !healthAddressAllowed(net.ParseIP(host)) {
+					return nil, errors.New("健康检查连接必须留在本机或局域网私有地址")
 				}
 				return dial.DialContext(ctx, network, address)
 			},
