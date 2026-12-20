@@ -46,6 +46,7 @@ export const account = {
   recoveryDone: "已保存，关闭",
   mfaDisableTitle: "停用双因素认证",
   mfaDisableDesc: "停用后登录只需要密码。请输入当前密码和验证码（或一个恢复码）确认。",
+  mfaDisableNeedCode: "请输入 6 位验证码或一个恢复码",
   mfaRecoveryCode: "恢复码（没有验证码时填写）",
   mfaDisabled: "双因素认证已停用",
   // 登录设备

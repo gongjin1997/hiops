@@ -13,11 +13,12 @@ import { msg } from "@/i18n";
 import { Logo } from "@/components/Logo/Logo";
 import { PasswordRules, passwordValid } from "@/components/Password/PasswordRules";
 import { api, broadcastAuthzSync, resetLastPermVersion } from "@/lib/request/client";
-import { isApiError } from "@/lib/request/errors";
+import { applyFormFieldErrors, isApiError } from "@/lib/request/errors";
+import { errorText } from "@/lib/query/action";
 import { authApi, safeReturnTo, type Me, type SsoProvider } from "@/lib/auth";
 import { LoginStage } from "./stage/LoginStage";
 import s from "./auth.module.css";
-import { Notice } from "@/foundation";
+import { internalError, Notice } from "@/foundation";
 
 const T = msg.auth;
 
@@ -45,20 +46,61 @@ function loginError(e: unknown): string {
     const left = Number(e.body.remainingAttempts ?? e.details.remainingAttempts);
     return Number.isFinite(left) && left > 0 ? T.badCredentialsLeft(left) : T.badCredentials;
   }
-  return e.message;
+  return errorText(e);
+}
+
+/** 显式传入且通过同源白名单的返回地址（仅用于 OIDC 发起链接；无参数或非法地址返回 null）。 */
+function explicitSafeReturnTo(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!trimmed || !trimmed.startsWith("/") || trimmed.startsWith("//") || trimmed.includes("\\")) return null;
+  try {
+    const u = new URL(trimmed, window.location.origin);
+    if (u.origin !== window.location.origin) return null;
+    if (!/^\/(console|account)(\/|$)/.test(u.pathname)) return null;
+    return safeReturnTo(u.pathname + u.search);
+  } catch {
+    return null;
+  }
+}
+
+/** 为 OIDC 入口附带显式合法 returnTo；无参数或非 OIDC 场景保持原地址。 */
+function oidcLoginHref(url: string | undefined, explicitTarget: string | null): string | undefined {
+  if (!url) return undefined;
+  if (!explicitTarget) return url;
+  const sep = url.includes("?") ? "&" : "?";
+  return `${url}${sep}returnTo=${encodeURIComponent(explicitTarget)}`;
+}
+
+/** 仅按固定枚举把回调 ssoError 映射为本地文案，绝不直接展示 URL 或服务端原文。 */
+function ssoErrorNotice(raw: string | null): NoticeState {
+  const code = raw?.trim();
+  if (!code) return null;
+  const text = Object.prototype.hasOwnProperty.call(T.ssoErrors, code)
+    ? T.ssoErrors[code]
+    : T.ssoErrorFallback;
+  return { type: code === "cancelled" ? "warning" : "error", text };
 }
 
 export function LoginPage() {
   const [params] = useSearchParams();
   const navigate = useNavigate();
   const qc = useQueryClient();
-  const returnTo = safeReturnTo(params.get("returnTo"));
+  const rawReturnTo = params.get("returnTo");
+  const returnTo = safeReturnTo(rawReturnTo);
+  const explicitReturnTo = explicitSafeReturnTo(rawReturnTo);
+  const ssoErrorParam = params.get("ssoError");
   const [step, setStep] = useState<Step>("login");
   const [username, setUsername] = useState("");
   const [expired, setExpired] = useState(false);
-  const [notice, setNotice] = useState<NoticeState>(null);
+  const [notice, setNotice] = useState<NoticeState>(() => ssoErrorNotice(ssoErrorParam));
   // 双因素第二步要连同登录名、密码一起提交；只放在内存里
   const secret = useRef({ password: "", ldap: false });
+
+  useEffect(() => {
+    const next = ssoErrorNotice(ssoErrorParam);
+    if (next) setNotice(next);
+  }, [ssoErrorParam]);
 
   const session = useQuery({
     queryKey: ["auth", "login-session"],
@@ -102,6 +144,17 @@ export function LoginPage() {
     finish();
   };
 
+  const resetToLogin = (nextNotice: NoticeState) => {
+    secret.current = { password: "", ldap: false };
+    resetLastPermVersion();
+    qc.clear();
+    qc.setQueryData(["auth", "login-session"], null);
+    broadcastAuthzSync("authz-changed");
+    setExpired(false);
+    setNotice(nextNotice);
+    setStep("login");
+  };
+
   let body: ReactNode;
   if (session.isLoading) {
     body = (
@@ -115,18 +168,11 @@ export function LoginPage() {
         username={username}
         expired={expired}
         prefill={secret.current.password}
-        onDone={() => {
-          secret.current.password = "";
-          qc.clear();
-          setNotice({ type: "success", text: T.changed });
-          setStep("login");
-        }}
+        onDone={() => resetToLogin({ type: "success", text: T.changed })}
+        onSessionExpired={() => resetToLogin({ type: "error", text: msg.common.errors.sessionEnded })}
         onLogout={async () => {
           await authApi.logout().catch(() => undefined);
-          secret.current.password = "";
-          qc.clear();
-          setNotice(null);
-          setStep("login");
+          resetToLogin(null);
         }}
       />
     );
@@ -147,6 +193,7 @@ export function LoginPage() {
         username={username}
         notice={notice}
         sso={sso.data}
+        explicitReturnTo={explicitReturnTo}
         onSubmit={async (name, password, ldap) => {
           setUsername(name);
           secret.current = { password, ldap };
@@ -184,16 +231,32 @@ export function LoginPage() {
   );
 }
 
-function LoginStep({ username, notice, sso, onSubmit }: {
+function LoginStep({ username, notice, sso, explicitReturnTo, onSubmit }: {
   username: string;
   notice: NoticeState;
   sso: SsoProvider | undefined;
+  explicitReturnTo: string | null;
   onSubmit: (username: string, password: string, ldap: boolean) => Promise<void>;
 }) {
   const [form] = Form.useForm<{ username: string; password: string }>();
   const [busy, setBusy] = useState(false);
   const [ldap, setLdap] = useState(false);
   const ssoOn = !!sso?.enabled;
+  const oidcHref = sso?.kind === "oidc" ? oidcLoginHref(sso.loginUrl, explicitReturnTo) : sso?.loginUrl;
+  const initialFocus = useRef<"username" | "password">(username ? "password" : "username");
+
+  useEffect(() => {
+    const raf = window.requestAnimationFrame(() => {
+      try {
+        const active = document.activeElement;
+        if (active && active !== document.body && active.closest("form")) return;
+        (form.getFieldInstance(initialFocus.current) as { focus?: () => void } | null)?.focus?.();
+      } catch {
+        // 忽略无布局测试环境中的聚焦异常
+      }
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [form]);
 
   const submit = async (v: { username: string; password: string }) => {
     setBusy(true);
@@ -227,7 +290,7 @@ function LoginStep({ username, notice, sso, onSubmit }: {
               {ldap ? T.localMode : sso.name ? T.ssoNamed(sso.name) : T.sso}
             </Button>
           ) : (
-            <Button size="large" block icon={<ShieldCheck size={16} aria-hidden />} href={sso.loginUrl}>
+            <Button size="large" block icon={<ShieldCheck size={16} aria-hidden />} href={oidcHref}>
               {sso.name ? T.ssoNamed(sso.name) : T.sso}
             </Button>
           )}
@@ -275,17 +338,18 @@ function MfaStep({ onBack, onSubmit }: { onBack: () => void; onSubmit: (code: { 
       </Form>
       <div className={s.links}>
         <Button type="link" onClick={onBack}>{T.backToLogin}</Button>
-        <Button type="link" onClick={() => { setRecovery(!recovery); setError(""); }}>{recovery ? T.useTotp : T.useRecovery}</Button>
+        <Button type="link" onClick={() => { form.resetFields(); setRecovery(!recovery); setError(""); }}>{recovery ? T.useTotp : T.useRecovery}</Button>
       </div>
     </Card>
   );
 }
 
-function PasswordStep({ username, expired, prefill, onDone, onLogout }: {
+function PasswordStep({ username, expired, prefill, onDone, onSessionExpired, onLogout }: {
   username: string;
   expired: boolean;
   prefill: string;
   onDone: () => void;
+  onSessionExpired: () => void;
   onLogout: () => Promise<void>;
 }) {
   const [form] = Form.useForm<{ current: string; next: string; confirm: string }>();
@@ -301,10 +365,37 @@ function PasswordStep({ username, expired, prefill, onDone, onLogout }: {
       await authApi.changePassword({ current: v.current, new: v.next });
       onDone();
     } catch (e) {
+      if (isApiError(e) && e.status === 401) {
+        onSessionExpired();
+        return;
+      }
       if (isApiError(e) && e.status === 403) {
         form.setFields([{ name: "current", errors: [expired ? e.message : T.wrongCurrent] }]);
+        if (typeof form.scrollToField === "function") {
+          try {
+            form.scrollToField("current", { focus: true, block: "center" });
+          } catch {
+            // 忽略无布局测试环境中的滚动异常，保留字段错误绑定
+          }
+        }
       } else {
-        setError(isApiError(e) ? e.message : msg.common.errors.network);
+        const failure = internalError(e);
+        const mapped = !failure
+          ? applyFormFieldErrors((fields) => form.setFields(fields as Parameters<typeof form.setFields>[0]), e, { fieldMap: { new: "next" } })
+          : { applied: 0, fields: [] as (string | number)[][], firstField: undefined };
+        const known = new Set(["current", "next", "confirm"]);
+        const firstKnown = mapped.fields.find((path) => typeof path[0] === "string" && known.has(path[0]));
+        if (firstKnown) {
+          if (typeof form.scrollToField === "function") {
+            try {
+              form.scrollToField(firstKnown as Parameters<typeof form.scrollToField>[0], { focus: true, block: "center" });
+            } catch {
+              // 忽略无布局测试环境中的滚动异常，保留字段错误绑定
+            }
+          }
+        } else {
+          setError(errorText(e));
+        }
       }
     } finally {
       setBusy(false);

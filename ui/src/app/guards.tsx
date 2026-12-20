@@ -33,6 +33,10 @@ export function RequireSession() {
       </div>
     );
   }
+  // 须改密（临时密码或密码过期）：在路由守卫入口统一拦回登录页的改密步骤，避免 /console 等页提前请求业务接口触发 403（7.9）
+  if (me.data && (me.data.security?.mustChangePassword || me.data.security?.passwordExpired)) {
+    return <Navigate to="/login" replace />;
+  }
   return <Outlet />;
 }
 
