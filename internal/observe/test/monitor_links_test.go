@@ -1,6 +1,8 @@
 package observe_test
 
 import (
+	"context"
+	"database/sql"
 	"fmt"
 	"testing"
 	"time"
@@ -31,6 +33,13 @@ func TestIncidentJobSourceAndRecoveryPostgres(t *testing.T) {
 		return list[0]
 	}
 	first := load(1)
+	// A missing environment storage registration is not evidence of recovery.
+	partial := h.Server.ObserveService()
+	partial.Trends.InEnvironment = func(context.Context, *sql.Tx, string, func() error) error { return sql.ErrNoRows }
+	if err := partial.SyncIncidents(t.Context(), env); err != nil {
+		t.Fatal(err)
+	}
+
 	if first.State != "open" || first.Handler != "" || load(1).ID != first.ID {
 		t.Fatal("duplicate or invalid initial state")
 	}

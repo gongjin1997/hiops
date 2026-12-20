@@ -200,7 +200,8 @@ const incidentSources = `WITH sources AS MATERIALIZED (
  ON CONFLICT(project_id,kind,source_id) WHERE source_resolved_at IS NULL DO UPDATE SET last_seen=now(),name=EXCLUDED.name
  ), recovered AS (
  UPDATE observe_incidents i SET source_resolved_at=now(),state=CASE WHEN i.state='closed' THEN 'closed' ELSE 'resolved' END,revision=i.revision+1
- WHERE i.project_id=$1 AND i.source_resolved_at IS NULL AND NOT EXISTS(SELECT 1 FROM sources s WHERE s.kind=i.kind AND s.source_id=i.source_id)
+ WHERE i.project_id=$1 AND i.source_resolved_at IS NULL AND (i.kind<>'job' OR $4::boolean)
+ AND NOT EXISTS(SELECT 1 FROM sources s WHERE s.kind=i.kind AND s.source_id=i.source_id)
  RETURNING i.id,i.revision)
  INSERT INTO observe_incident_histories(incident,revision,actor,action,reason) SELECT id,revision,'worker','resolve','本轮观测已无该异常' FROM recovered`
 
@@ -216,6 +217,7 @@ func (s *Service) SyncIncidents(ctx context.Context, p string) error {
 	// Use the execution list's scoped job reader so transport jobs do not
 	// become separate alerts. Do not resolve incidents if the read failed.
 	var ids, names []string
+	jobsRead := false
 	if s.Trends.Jobs != nil && s.Trends.InEnvironment != nil {
 		var now time.Time
 		if e = tx.QueryRowContext(ctx, "SELECT now()").Scan(&now); e != nil {
@@ -230,11 +232,14 @@ func (s *Service) SyncIncidents(ctx context.Context, p string) error {
 				}
 			})
 		})
-		if e != nil && !errors.Is(e, sql.ErrNoRows) {
+		if errors.Is(e, sql.ErrNoRows) {
+			ids, names = nil, nil
+		} else if e != nil {
 			return e
 		}
+		jobsRead = e == nil
 	}
-	if _, e = tx.ExecContext(ctx, incidentSources, p, pq.Array(ids), pq.Array(names)); e != nil {
+	if _, e = tx.ExecContext(ctx, incidentSources, p, pq.Array(ids), pq.Array(names), jobsRead); e != nil {
 		return e
 	}
 	return tx.Commit()
