@@ -7,6 +7,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { msg } from "@/i18n";
 import { authKeys } from "@/lib/auth";
 import { envKeys } from "@/lib/env";
+import { readAllMasterData } from "../api";
 import { catalogRow, labelBody, masterBody } from "../catalogForms";
 import T from "../catalogMessages.json";
 import { ConfigCenterPage } from "../pages/ConfigCenterPage";
@@ -43,7 +44,7 @@ afterEach(() => {
 });
 
 function mount(page: "labels" | "master", replies: Array<Response | Promise<Response>> = [],
-  access = nav("a"), rows: unknown[] = [parent, node]) {
+  access = nav("a"), rows: unknown[] = [parent, node], next?: unknown[]) {
   client.setQueryData(authKeys.me, { user: { id: "demo", subjectType: "user" } });
   client.setQueryData(authKeys.bootstrap, { site: { timezone: "Asia/Shanghai" } });
   client.setQueryData(envKeys.list, [{ id: "a" }, { id: "b" }]);
@@ -59,7 +60,8 @@ function mount(page: "labels" | "master", replies: Array<Response | Promise<Resp
       if (path === labels) return Response.json({ items: [{ id: "l", name: "演示标签" }] });
       if (path === root + "/config-center/items") return Response.json({ items: [] });
       if (path === root + "/settings") return Response.json({ environments: [{ slug: "dev", name: "研发目标" }] });
-      if (path === master) return Response.json({ items: rows });
+      if (path === master) return Response.json({ items: rows, nextCursor: next ? "after-1" : undefined });
+      if (next && path === master + "?cursor=after-1") return Response.json({ items: next });
     }
     if (replies.length && ((method === "POST" && [labels, master].includes(url)) ||
       (method === "PUT" && url === master + "/n%2F1"))) {
@@ -275,4 +277,42 @@ it.each(["permission", "user"] as const)("编辑时 %s 变更，移除旧确认�
   await waitFor(() => expect(screen.queryAllByRole("dialog")).toHaveLength(0));
   if (kind === "permission") expect(screen.queryByText("编辑")).toBeNull();
   else expect((await open("编辑")).field("sourceName").value).toBe(node.sourceName);
+});
+
+it("基础数据按游标补齐跨页父级，引用和子节点均阻止删除", async () => {
+  const leaf = { ...node, sourceType: "security_domain", sourceParentId: "alias", ruleCount: 2, hostCount: 1 };
+  const owner = { ...parent, sourceType: "region", sourceId: "alias", parentId: "default" };
+  const { reads, writes } = mount("master", [], nav("a"), [leaf], [owner]);
+  await screen.findByText(node.sourceName);
+  expect(reads).toEqual([master, master + "?cursor=after-1"]);
+  const rows = screen.getAllByRole("row").filter(r => r.hasAttribute("data-row-key"));
+  expect(rows.map(r => r.getAttribute("data-row-key"))).toEqual([parent.id, node.id]);
+  expect(rows[1].textContent).toContain("3 处引用");
+  for (const [i, reason] of [msg.config.masterData.deleteChildren(1), msg.config.masterData.deleteReferenced(3)].entries()) {
+    const more = within(rows[i]).getByRole("button", { name: /更多/ });
+    fireEvent.click(more);
+    const menuItem = (await screen.findByText(reason)).closest('[role="menuitem"]');
+    expect(menuItem?.getAttribute("aria-disabled")).toBe("true");
+    fireEvent.keyDown(menuItem!, { key: "Escape" });
+  }
+  expect(writes).toEqual([]);
+});
+
+it.each(["cursor", "count", "duplicate"])("基础数据分页不完整时不交出残缺树 %s", async mode => {
+  const fetch = vi.fn().mockResolvedValueOnce(Response.json({ items: [parent], total: 2, nextCursor: "cursor" }))
+    .mockResolvedValueOnce(Response.json({
+      items: [mode === "duplicate" ? parent : node],
+      total: mode === "count" ? 3 : 2, nextCursor: mode === "cursor" ? "cursor" : undefined,
+    }));
+  vi.stubGlobal("fetch", fetch);
+  await expect(readAllMasterData("a")).rejects.toThrow(msg.config.masterData.incomplete);
+  expect(fetch).toHaveBeenCalledTimes(2);
+});
+
+it("存量环形父引用不丢整条分支，内置项禁删", async () => {
+  mount("master", [], nav("a"), [{ ...parent, parentId: node.id, appId: "cmdb_system" }, node]);
+  await screen.findByText(node.sourceName);
+  const row = screen.getByText(parent.sourceName).closest("tr")!;
+  fireEvent.click(within(row).getByRole("button", { name: /更多/ }));
+  expect(await screen.findByText(msg.config.masterData.builtin)).toBeTruthy();
 });
