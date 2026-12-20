@@ -116,7 +116,7 @@ export function ServiceCatalogPage() {
       title: C.instanceCols.version,
       width: 84,
       render: (_, r) => (
-        <span title={r.previousVersion ? `${r.version}（${C.instanceCols.previousVersion} ${r.previousVersion}）` : r.version}>
+        <span title={r.previousVersion ? msg.common.withNote(r.version, `${C.instanceCols.previousVersion} ${r.previousVersion}`) : r.version}>
           <Mono>{r.version}</Mono>
         </span>
       ),
@@ -137,7 +137,7 @@ export function ServiceCatalogPage() {
         const ref = r.templateRef?.trim();
         const shown = ver || ref;
         if (!shown) return msg.common.empty;
-        const tip = ver && ref && ver !== ref ? `${ver}（${ref}）` : shown;
+        const tip = ver && ref && ver !== ref ? msg.common.withNote(ver, ref) : shown;
         return <span title={tip}><Mono>{shown}</Mono></span>;
       },
     },
