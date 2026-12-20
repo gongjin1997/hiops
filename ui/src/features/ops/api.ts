@@ -1,7 +1,7 @@
 // 运维作业分组 API 与 React Query 封装（直连 /api/v1/environments/{env}/{ops/*,executions*,artifacts*}）。
 import { useQuery } from "@tanstack/react-query";
 import type { AccountCandidateListResponse, ExecutionAccountView } from "@/api/schema";
-import { api, apiUrl, enc, itemsOf, newIdempotencyKey } from "@/lib/request/client";
+import { api, apiUrl, enc, itemsOf } from "@/lib/request/client";
 import { msg } from "@/i18n";
 import { ApiError, isApiError } from "@/lib/request/errors";
 import { envApi } from "@/lib/env";
@@ -62,13 +62,13 @@ export interface KernelRun {
 export const dispatchOpsFile = (
   env: string,
   body: { name?: string; hosts: string[]; path: string; content: string; executeUser?: string; group?: string; mode?: number; confirmEnvironment?: string },
-) => api.post<KernelRun>(envApi(env, "/ops/file-dispatch"), body, { idempotencyKey: newIdempotencyKey() });
+) => api.post<KernelRun>(envApi(env, "/ops/file-dispatch"), body, { idempotent: true });
 
 export const collectOpsFile = (
   env: string,
   body: { name?: string; hosts: string[]; path: string; confirmEnvironment?: string },
   signal: AbortSignal,
-) => api.post<KernelRun>(envApi(env, "/ops/file-collect"), body, { signal, idempotencyKey: newIdempotencyKey() });
+) => api.post<KernelRun>(envApi(env, "/ops/file-collect"), body, { signal, idempotent: true });
 
 export const collectionPath = (env: string, run: string, target: string) =>
   envApi(env, `/ops/file-collect/${enc(run)}/targets/${enc(target)}/download`);
@@ -79,7 +79,7 @@ export const getCollectedFile = (env: string, run: string, target: string, signa
 export const executeOpsCommand = (
   env: string,
   body: { name?: string; hosts: string[]; scriptName: string; scriptDigest: string; scriptType: string; executeUser?: string; timeout?: number; confirmEnvironment?: string },
-) => api.post<KernelRun>(envApi(env, "/ops/commands"), body, { idempotencyKey: newIdempotencyKey() });
+) => api.post<KernelRun>(envApi(env, "/ops/commands"), body, { idempotent: true });
 
 // ───────────── 统一执行记录与内核控制 ─────────────
 
@@ -162,7 +162,7 @@ export const executeKernelAction = (
   id: string,
   action: "cancel" | "retry" | "reconcile" | "confirm-succeeded" | "abandon",
   body: { targetId?: string; stepId?: string; rationale?: string } = {},
-) => api.post<unknown>(envApi(env, `/executions/${enc(id)}/actions/${action}`), body, { idempotencyKey: newIdempotencyKey() });
+) => api.post<unknown>(envApi(env, `/executions/${enc(id)}/actions/${action}`), body, { idempotent: true });
 
 // ───────────── 脚本仓库 ─────────────
 
@@ -330,6 +330,6 @@ export function useExecutionAccountPage(env: string, scope: string, page: number
 export const createExecutionAccount = (
   env: string,
   body: { name: string; username: string; authKind: string; secret?: string; description?: string },
-) => api.post<ExecutionAccount>(envApi(env, "/ops/accounts"), body, { idempotencyKey: newIdempotencyKey() });
+) => api.post<ExecutionAccount>(envApi(env, "/ops/accounts"), body, { idempotent: true });
 
 export const deleteExecutionAccount = (env: string, id: string) => api.delete<unknown>(envApi(env, `/ops/accounts/${enc(id)}`));

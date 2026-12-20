@@ -1,7 +1,7 @@
 // 系统管理分组的接口（只调用 /api/v1；类型逐项对照后端 Go 处理函数编写）。
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import type { UpgradeLeftoverItem as Leftover, BusinessMetricsReport, EnvQueueBreakdown, PermissionCatalog, StatusReport } from "@/api/schema";
-import { api, apiUrl, enc, newIdempotencyKey, request, type Query } from "@/lib/request/client";
+import { api, apiUrl, enc, request, type Query } from "@/lib/request/client";
 import { directory } from "./deliveryFiles/model";
 import { envRoleToLevel, normalizeEnvRole } from "./util";
 import { rangeToQuery } from "@/foundation";
@@ -741,7 +741,7 @@ export const adminApi = {
     envId: string,
     body: { action: "environment" | "app"; slug: string; name: string; description?: string; archived?: boolean; protected?: boolean; revision: number },
   ) =>
-    api.post<{ id: string }>(`/environments/${enc(envId)}/settings/commands`, body, { idempotencyKey: newIdempotencyKey() }),
+    api.post<{ id: string }>(`/environments/${enc(envId)}/settings/commands`, body, { idempotent: true }),
   saveEnvRegistry: (envId: string, body: RegistrySettingsInput) =>
     api.put<RegistrySettingsView>(`/system/environments/${enc(envId)}/registry`, body),
   saveEnvIntegration: (envId: string, kind: string, body: { enabled: boolean; config: Record<string, unknown>; credentials?: Record<string, unknown> }, signal?: AbortSignal) =>
@@ -821,17 +821,17 @@ export const adminApi = {
   startUpgrade: (ifMatch?: string, retryId?: string) =>
     api.post<{ id: string; version: string; status: string; stage: string }>(
       retryId ? `/system/upgrades/${enc(retryId)}/actions/retry` : "/system/upgrades/actions/start",
-      {}, { ifMatch, idempotencyKey: newIdempotencyKey() },
+      {}, { ifMatch, idempotent: true },
     ),
   cancelUpgrade: (id: string) =>
     api.post<{ id: string; stage: string; status: string }>(`/system/upgrades/${enc(id)}/actions/cancel`, {}, {
-      idempotencyKey: newIdempotencyKey(),
+      idempotent: true,
     }),
   confirmUpgrade: (id: string) =>
     api.post<{ id: string; stage: string; status: string }>(`/system/upgrades/${enc(id)}/actions/confirm`, {}, {
-      idempotencyKey: newIdempotencyKey(),
+      idempotent: true,
     }),
   clearUpgrade: (id: string) => api.delete<unknown>(`/system/upgrades/${enc(id)}`),
   resolveLeftover: (id: number, note: string) =>
-    api.post<UpgradeLeftoverItem>(`/system/upgrade-leftovers/${id}/resolve`, { note }, { idempotencyKey: newIdempotencyKey() }),
+    api.post<UpgradeLeftoverItem>(`/system/upgrade-leftovers/${id}/resolve`, { note }, { idempotent: true }),
 };

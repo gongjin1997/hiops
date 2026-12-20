@@ -35,6 +35,11 @@ export interface RequestOptions {
   signal?: AbortSignal;
   /** 会产生执行的动作必须带幂等键（9.4 第 7 条）。 */
   idempotencyKey?: string;
+  /**
+   * 自动幂等键（U-04）：同一方法、地址和请求体在还没收到任何响应时（断网、超时后用户再点一次）
+   * 复用同一个键，服务端据此只受理一次；收到响应后下一次提交换新键。传了 idempotencyKey 时以它为准。
+   */
+  idempotent?: boolean;
   ifMatch?: string;
   ifNoneMatch?: string;
   /** 登录、退出等接口自己处理 401，不跳转登录页。 */
@@ -150,6 +155,33 @@ export function newIdempotencyKey(): string {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
 }
 
+// 还没收到响应的写请求：指纹 -> 幂等键。
+const pendingIntents = new Map<string, string>();
+const MAX_PENDING_INTENTS = 64;
+
+function intentOf(method: string, path: string, opts: RequestOptions): { fingerprint: string; key: string } | null {
+  if (!opts.idempotent) return null;
+  // 文件等二进制正文无法比对内容，每次提交单独一个键。
+  if (opts.body !== undefined && isBodyInit(opts.body)) return { fingerprint: "", key: newIdempotencyKey() };
+  let encoded: string;
+  try {
+    encoded = opts.body === undefined ? "" : JSON.stringify(opts.body);
+  } catch {
+    return { fingerprint: "", key: newIdempotencyKey() };
+  }
+  const fingerprint = `${method} ${path}${buildQuery(opts.query)} ${encoded}`;
+  let key = pendingIntents.get(fingerprint);
+  if (!key) {
+    if (pendingIntents.size >= MAX_PENDING_INTENTS) {
+      const oldest = pendingIntents.keys().next().value;
+      if (oldest !== undefined) pendingIntents.delete(oldest);
+    }
+    key = newIdempotencyKey();
+    pendingIntents.set(fingerprint, key);
+  }
+  return { fingerprint, key };
+}
+
 const isBodyInit = (b: unknown): b is FormData | Blob | ArrayBuffer | URLSearchParams =>
   (typeof FormData !== "undefined" && b instanceof FormData) ||
   (typeof Blob !== "undefined" && b instanceof Blob) ||
@@ -172,18 +204,23 @@ async function send(method: string, path: string, opts: RequestOptions): Promise
     const csrf = readCookie(CSRF_COOKIE);
     if (csrf) headers[CSRF_HEADER] = csrf;
   }
-  if (opts.idempotencyKey) headers["Idempotency-Key"] = opts.idempotencyKey;
+  const intent = opts.idempotencyKey ? null : intentOf(method, path, opts);
+  const idemKey = opts.idempotencyKey ?? intent?.key;
+  if (idemKey) headers["Idempotency-Key"] = idemKey;
   if (opts.ifMatch) headers["If-Match"] = opts.ifMatch;
   if (opts.ifNoneMatch) headers["If-None-Match"] = opts.ifNoneMatch;
 
   try {
-    return await fetch(apiUrl(path, opts.query), {
+    const res = await fetch(apiUrl(path, opts.query), {
       method,
       headers,
       body,
       credentials: "same-origin",
       signal: opts.signal,
     });
+    // 服务端已给出结果（成功或失败），这次意图到此结束；没收到响应时保留键，供重试复用。
+    if (intent) pendingIntents.delete(intent.fingerprint);
+    return res;
   } catch (e) {
     if (e instanceof DOMException && e.name === "AbortError") throw e;
     throw new ApiError(0, msg.common.errors.network);
@@ -255,11 +292,21 @@ export async function requestRaw(method: string, path: string, opts: Omit<Reques
   return { status: res.status, headers: res.headers, text };
 }
 
+/**
+ * 给选项加上请求体（U-05）。用原型链而不是展开：展开会在调用时就读取 getter，
+ * 像 `get skipAuthRedirect()` 这样要等响应回来时才判断的选项会被定死。
+ */
+function withBody(opts: RequestOptions | undefined, body: unknown): RequestOptions {
+  const out = Object.create(opts ?? null) as RequestOptions;
+  Object.defineProperty(out, "body", { value: body, enumerable: true });
+  return out;
+}
+
 export const api = {
   get: <T>(path: string, opts?: RequestOptions) => request<T>("GET", path, opts),
-  post: <T>(path: string, body?: unknown, opts?: RequestOptions) => request<T>("POST", path, { ...opts, body }),
-  put: <T>(path: string, body?: unknown, opts?: RequestOptions) => request<T>("PUT", path, { ...opts, body }),
-  patch: <T>(path: string, body?: unknown, opts?: RequestOptions) => request<T>("PATCH", path, { ...opts, body }),
+  post: <T>(path: string, body?: unknown, opts?: RequestOptions) => request<T>("POST", path, withBody(opts, body)),
+  put: <T>(path: string, body?: unknown, opts?: RequestOptions) => request<T>("PUT", path, withBody(opts, body)),
+  patch: <T>(path: string, body?: unknown, opts?: RequestOptions) => request<T>("PATCH", path, withBody(opts, body)),
   delete: <T>(path: string, opts?: RequestOptions) => request<T>("DELETE", path, opts),
 };
 

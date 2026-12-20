@@ -175,10 +175,10 @@ export const useRelease = (env: string, id: string | undefined) =>
   });
 
 export const createRelease = (env: string, body: ReleaseInput) =>
-  api.post<ReleaseRecord>(envApi(env, "/releases"), body, { idempotencyKey: newIdempotencyKey() });
+  api.post<ReleaseRecord>(envApi(env, "/releases"), body, { idempotent: true });
 
 export const releaseAction = (env: string, id: string, action: "cancel" | "retry" | "rollback", body: { confirmEnvironment?: string; nodeIds?: string[] } = {}) =>
-  api.post<ReleaseRecord>(envApi(env, `/releases/${enc(id)}/${action}`), body, { idempotencyKey: newIdempotencyKey() });
+  api.post<ReleaseRecord>(envApi(env, `/releases/${enc(id)}/${action}`), body, { idempotent: true });
 
 // ───────────── 分批变更管理 ─────────────
 
@@ -325,7 +325,7 @@ export const saveWorkflowTemplate = (env: string, body: { id?: string; expectedR
   });
 
 export const startWorkflowRun = (env: string, body: { template: string; revision: number; changes?: Record<string, string>; bindings?: ScheduleInput["bindings"]; confirmEnvironment?: string }) =>
-  api.post<{ id: string }>(envApi(env, "/workflows/runs"), body, { idempotencyKey: newIdempotencyKey() });
+  api.post<{ id: string }>(envApi(env, "/workflows/runs"), body, { idempotent: true });
 
 export type FlowAction =
   | { action: "approve" | "reject"; key: string; reason: string }
@@ -337,7 +337,7 @@ export function workflowRunAction(env: string, id: string, input: FlowAction, si
   if (input.action === "retry" || input.action === "resume") {
     return api.post<{ id: string }>(path + "/" + input.action, {
       reason: input.reason, confirmEnvironment: input.confirmEnvironment,
-    }, { ...options, idempotencyKey: newIdempotencyKey() });
+    }, { ...options, idempotent: true });
   }
   return api.post<{ id: string }>(path, {
     action: input.action, key: "key" in input ? input.key : "", reason: input.reason,
@@ -419,4 +419,4 @@ export const cancelSchedule = (env: string, id: string) => api.post<ScheduleReco
 export const runScheduleNow = (env: string, id: string, reason: string, idempotencyKey = newIdempotencyKey()) =>
   api.post<ScheduleOccurrence>(envApi(env, `/schedules/${enc(id)}/runs`), { reason }, { idempotencyKey });
 export const replayScheduleOccurrence = (env: string, id: string, occId: string, reason: string) =>
-  api.post<ScheduleOccurrence>(envApi(env, `/schedules/${enc(id)}/runs/${enc(occId)}/replay`), { reason }, { idempotencyKey: newIdempotencyKey() });
+  api.post<ScheduleOccurrence>(envApi(env, `/schedules/${enc(id)}/runs/${enc(occId)}/replay`), { reason }, { idempotent: true });

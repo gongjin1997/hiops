@@ -8,7 +8,7 @@ import type {
   DeleteHostsRequest, DeleteHostsResult,
   NodeLifecycleOperationList, NodeLifecycleOperationRequest, PeerProbePermitList, PeerProbePermitRequest, PeerProbeStatusView,
 } from "@/api/schema";
-import { api, apiUrl, enc, itemsOf, newIdempotencyKey, request } from "@/lib/request/client";
+import { api, apiUrl, enc, itemsOf, request } from "@/lib/request/client";
 import { envApi } from "@/lib/env";
 import { loadTreePages } from "./treePages";
 import { isApiError } from "@/lib/request/errors";
@@ -144,7 +144,7 @@ export const useHostRequests = (env: string, id: string) =>
 
 /** 登记使用：填写用途（D24 起直接生效；后端还在按申请处理时状态显示为待处理）。 */
 export const registerHostUse = (env: string, id: string, purpose: string) =>
-  api.post<HostRequest>(envApi(env, `/hosts/${enc(id)}/requests`), { purpose, reason: purpose }, { idempotencyKey: newIdempotencyKey() });
+  api.post<HostRequest>(envApi(env, `/hosts/${enc(id)}/requests`), { purpose, reason: purpose }, { idempotent: true });
 
 /** 归还（已生效登记走直接归还接口；历史待处理登记走撤回命令）。 */
 export const closeHostUse = (env: string, hostId: string, req: HostRequest, reason: string) =>
@@ -152,12 +152,12 @@ export const closeHostUse = (env: string, hostId: string, req: HostRequest, reas
     ? api.post<{ id: string }>(
         envApi(env, "/inventory/commands"),
         { action: "request.withdraw", id: req.id, revision: req.revision, reason },
-        { idempotencyKey: newIdempotencyKey() },
+        { idempotent: true },
       )
     : api.post<HostRequest>(
         envApi(env, `/hosts/${enc(hostId)}/requests/${enc(req.id)}/return`),
         { reason },
-        { idempotencyKey: newIdempotencyKey() },
+        { idempotent: true },
       );
 
 /** 资产属性的修改历史（来自审计）；没有历史时服务端返回 404，这里当作空列表。 */
@@ -697,7 +697,7 @@ export const submitServiceOperation = (env: string, s: InstalledService, action:
   api.post<{ id: string }>(
     envApi(env, `/host-services/${enc(s.nodeId)}/operations`),
     { application: s.application, releaseId: s.releaseId, taskId: s.taskId, action },
-    { idempotencyKey: newIdempotencyKey() },
+    { idempotent: true },
   );
 
 // ───────────── 执行记录（主机详情的“执行记录”页签） ─────────────

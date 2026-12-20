@@ -4,7 +4,7 @@ import type {
   ComponentUpdate, ComponentVersion, TemplateParam as WireParam, TemplateStep as WireStep,
 } from "@/api/schema";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { api, enc, itemsOf, newIdempotencyKey, request } from "@/lib/request/client";
+import { api, enc, itemsOf, request } from "@/lib/request/client";
 import { envApi, envKeys, useCurrentEnvironment, type Environment } from "@/lib/env";
 import { readHostSteps } from "./hostOperations/accounts";
 import V from "./versions/messages.json";
@@ -283,7 +283,7 @@ export const exportTemplate = (env: string, id: string, query: { version: string
   api.get<{ formatVersion: number; template: DeployTemplate }>(envApi(env, `/deploy/templates/${enc(id)}/export`), { query });
 
 export const importTemplate = (env: string, template: DeployTemplate) =>
-  api.post<DeployTemplate>(envApi(env, "/deploy/templates/import"), { template }, { idempotencyKey: newIdempotencyKey() });
+  api.post<DeployTemplate>(envApi(env, "/deploy/templates/import"), { template }, { idempotent: true });
 
 export const useTemplateStackOps = (env: string, templateId: string | undefined, version: string) =>
   useQuery({
@@ -337,13 +337,13 @@ export const useComponent = (env: string, id: string, view = false) =>
   });
 
 export function saveComponent(env: string, body: ComponentInput, original?: ComponentRecord) {
-  if (!original) return api.post<ComponentRecord>(envApi(env, "/deploy/components"), body, { idempotencyKey: newIdempotencyKey() });
+  if (!original) return api.post<ComponentRecord>(envApi(env, "/deploy/components"), body, { idempotent: true });
   const update: ComponentUpdate = { ...body, revision: original.revision };
   return api.put<ComponentRecord>(componentPath(env, original.id), update);
 }
 
 export const importComponent = (env: string, archive: ComponentArchive) =>
-  api.post<ComponentRecord>(envApi(env, "/deploy/components/import"), archive, { idempotencyKey: newIdempotencyKey() });
+  api.post<ComponentRecord>(envApi(env, "/deploy/components/import"), archive, { idempotent: true });
 
 export const exportComponent = (env: string, id: string) =>
   api.get<Blob>(componentPath(env, id) + "/export", { responseType: "blob" });
@@ -405,7 +405,7 @@ export const executeStackAction = (
   id: string,
   action: StackAction,
   body: { stepId?: string; targetId?: string; rationale?: string; confirmEnvironment?: string } = {},
-) => api.post<DeployStack>(envApi(env, `/deploy/stacks/${enc(id)}/actions/${action}`), body, { idempotencyKey: newIdempotencyKey() });
+) => api.post<DeployStack>(envApi(env, `/deploy/stacks/${enc(id)}/actions/${action}`), body, { idempotent: true });
 
 export const readStackOps = (env: string, stackId: string, signal: AbortSignal) =>
   api.get<StackOpsView>(envApi(env, `/deploy/stacks/${enc(stackId)}/ops`),

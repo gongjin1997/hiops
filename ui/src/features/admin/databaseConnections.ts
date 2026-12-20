@@ -2,7 +2,7 @@ import type {
   DatabaseConnectionDetail, DatabaseConnectionInput, DatabaseConnectionList, DatabaseConnectionSummary, DatabaseConnectionTest,
 } from "@/api/schema";
 import { envApi } from "@/lib/env";
-import { api, enc, newIdempotencyKey } from "@/lib/request/client";
+import { api, enc } from "@/lib/request/client";
 import { isApiError } from "@/lib/request/errors";
 import D from "./databaseMessages.json";
 
@@ -90,7 +90,7 @@ export const databases = {
     return d;
   },
   save: (env: string, body: DatabaseConnectionInput, id?: string) =>
-    id ? api.put<Detail>(entry(env, id), body) : api.post<Detail>(path(env), body, { idempotencyKey: newIdempotencyKey() }),
+    id ? api.put<Detail>(entry(env, id), body) : api.post<Detail>(path(env), body, { idempotent: true }),
   test: (env: string, row: Summary, signal: AbortSignal) =>
-    api.post<Receipt>(entry(env, row.id) + "/test", { revision: row.revision }, { signal, idempotencyKey: newIdempotencyKey() }),
+    api.post<Receipt>(entry(env, row.id) + "/test", { revision: row.revision }, { signal, idempotent: true }),
 };
