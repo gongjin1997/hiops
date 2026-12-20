@@ -107,14 +107,14 @@ export function ServiceCatalogPage() {
     },
   ];
 
-  // 1280 宽下服务目录右栏约 740px：默认列放得下（DESIGN.md 5.6），形态、上一版本、制品摘要、参数快照和检查时间可在列设置里打开
+  // 1280 宽下服务目录右栏约 722px：默认列放得下（DESIGN.md 5.6），形态、上一版本、制品摘要、参数快照和检查时间可在列设置里打开
   const instCols: Column<LiveInventoryEntry>[] = [
-    { key: "tgt", title: C.instanceCols.target, render: (_, r) => <span title={r.targetKey}><Mono>{r.targetKey}</Mono></span> },
+    { key: "tgt", title: C.instanceCols.target, ellipsis: true, render: (_, r) => <span title={r.targetKey}><Mono>{r.targetKey}</Mono></span> },
     { key: "kind", title: C.instanceCols.kind, width: 72, defaultHidden: true, render: (_, r) => <Tag>{labelOf(C.kind, r.targetKind, "delivery.targetKind")}</Tag> },
     {
       key: "ver",
       title: C.instanceCols.version,
-      width: 84,
+      width: 76,
       render: (_, r) => (
         <span title={r.previousVersion ? msg.common.withNote(r.version, `${C.instanceCols.previousVersion} ${r.previousVersion}`) : r.version}>
           <Mono>{r.version}</Mono>
@@ -131,7 +131,8 @@ export function ServiceCatalogPage() {
     {
       key: "tpl",
       title: C.instanceCols.template,
-      width: 108,
+      width: 100,
+      ellipsis: true,
       render: (_, r) => {
         const ver = r.templateVersion?.trim();
         const ref = r.templateRef?.trim();
@@ -146,7 +147,7 @@ export function ServiceCatalogPage() {
     {
       key: "exec",
       title: C.instanceCols.lastExecution,
-      width: 84,
+      width: 80,
       render: (_, r) =>
         r.lastExecutionId ? (
           <span title={r.lastExecutionId}>
@@ -159,7 +160,7 @@ export function ServiceCatalogPage() {
     {
       key: "chk",
       title: C.instanceCols.lastCheck,
-      width: 96,
+      width: 84,
       render: (_, r) =>
         r.lastCheckStatus ? (
           <Tooltip title={r.lastCheckAt ? formatTime(r.lastCheckAt) : undefined}>
@@ -175,7 +176,7 @@ export function ServiceCatalogPage() {
     {
       key: "src",
       title: C.instanceCols.source,
-      width: 104,
+      width: 92,
       render: (_, r) => (
         <Flex wrap align="center" gap={6}>
           <Status domain="sourceVerification" value={r.sourceStatus} />
@@ -202,7 +203,7 @@ export function ServiceCatalogPage() {
     {
       key: "ops",
       title: C.instanceCols.actions,
-      width: 100,
+      width: 92,
       render: (_, r) => (
         <RowActions
           max={1}

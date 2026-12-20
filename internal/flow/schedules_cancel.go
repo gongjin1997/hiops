@@ -23,6 +23,23 @@ ALTER TABLE flow_schedules
 CREATE UNIQUE INDEX IF NOT EXISTS flow_schedules_live_name ON flow_schedules(project_id,name) WHERE state<>'cancelled';
 `
 
+// ScheduleLineageSchema ties an edited schedule to the one it replaced. An edit
+// cancels the old schedule and creates a new one (R-08), so each new one gets a
+// row here with the first schedule's id as lineage_id. The overlap guard (R-09)
+// looks at runs of the whole lineage, so a run the old schedule started and that
+// is still going also holds back the new schedule. A schedule with no row was
+// never edited and counts as its own lineage. The rows live beside
+// flow_schedules so its frozen definitions and history stay as they were.
+const ScheduleLineageSchema = `
+CREATE TABLE IF NOT EXISTS flow_schedule_lineage (
+ project_id text NOT NULL, schedule_id text NOT NULL, lineage_id text NOT NULL,
+ created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+ PRIMARY KEY(project_id,schedule_id),
+ FOREIGN KEY(project_id,schedule_id) REFERENCES flow_schedules(project_id,id)
+);
+CREATE INDEX IF NOT EXISTS flow_schedule_lineage_root ON flow_schedule_lineage(project_id,lineage_id);
+`
+
 func scheduleCancelled() error { return httpx.ReleaseConflict("定时任务已取消") }
 
 func (s *Service) cancelSchedule(w http.ResponseWriter, r *http.Request) {

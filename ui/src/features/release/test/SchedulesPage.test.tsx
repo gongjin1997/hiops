@@ -361,10 +361,20 @@ it("修改定时任务带出原设置，保存发出修改请求（R-08）", asy
   expect(await dialog.findByText("修改定时任务“周一核对”")).toBeTruthy();
   const name = dialog.getByLabelText(/任务名称/) as HTMLInputElement;
   expect(name.value).toBe(weekly.name);
+  expect(dialog.queryByText(/保存后仍保持暂停/)).toBeNull();
   fireEvent.change(name, { target: { value: "周一复核" } });
   save(dialog);
   await waitFor(() => expect(writes).toHaveLength(1));
   expect(writes[0].url).toBe(base + "/weekly");
   expect(writes[0].body).toMatchObject({ name: "周一复核", templateId: "inspect", revision: 2, kind: "weekly", localStart: weekly.localStart });
   expect(await screen.findByText("定时任务已修改")).toBeTruthy();
+});
+
+it("修改暂停中的定时任务时说明保存后仍保持暂停", async () => {
+  mount({ templates: [{ ...template, revision: 2 }] });
+  await screen.findByText(daily.name);
+  fireEvent.click(within(screen.getByText(daily.name).closest("tr")!).getByRole("button", { name: /更多/ }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "修改" }));
+  const dialog = within(await screen.findByRole("dialog"));
+  expect(await dialog.findByText(/保存后仍保持暂停/)).toBeTruthy();
 });

@@ -210,6 +210,7 @@ export const release = {
     edit: "修改",
     edited: "定时任务已修改",
     editHint: "保存后会按新设置建立同名计划，原计划的触发记录仍可在历史里查看。",
+    editPausedHint: "这个定时任务正在暂停，保存后仍保持暂停，需要时在列表里恢复。",
     cols: {
       name: "任务名称",
       template: "编排模板",

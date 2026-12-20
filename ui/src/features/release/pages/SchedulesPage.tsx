@@ -445,7 +445,7 @@ function ScheduleDrawer({ env, site, loadingSite, onClose, onCreated, session, e
       onSubmit={form.submit}
     >
       <div ref={formBox}>
-      {editing && <Hint>{S.editHint}</Hint>}
+      {editing && <Hint>{editing.state === "paused" ? `${S.editHint}${S.editPausedHint}` : S.editHint}</Hint>}
       <Form
         form={form}
         layout="vertical"

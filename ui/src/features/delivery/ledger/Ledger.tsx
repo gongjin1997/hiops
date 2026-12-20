@@ -13,6 +13,7 @@ import { AcceptanceReportExportButton, AcceptanceReportSnapshot } from "../secti
 import { acceptanceVersion } from "../util";
 import { access, buildEnvironmentDisplayMap, type Access, type EnvironmentDisplay } from "./model";
 import M from "./messages.json";
+import s from "../delivery.module.css";
 import { type Column, CopyText, DataTable, DescriptionList, FormDrawer, Mono, NameLink, Notice, PageLoading, Panel, PaneSection, Person, StatusDot, Time, TIME_WIDTH, Toolbar, type ToolbarProps } from "@/foundation";
 
 const D = msg.delivery;
@@ -74,25 +75,36 @@ function LedgerTable({ session }: { session: Access }) {
   const cursorError = (isApiError(query.error) && query.error.status === 400 && query.error.fieldErrors.some(f => f.field === "cursor")) ||
     query.error?.message === M.invalidCursor;
 
-  // 首列是这次交付（工程名，点开看验收报告）；1280 宽下默认的列放得下，报告摘要默认隐藏
+  // 首列是这次交付（工程名，点开看验收报告）；1280 宽下本环境与全部环境默认列均不横溢，报告摘要默认隐藏
   const ledgerCols: Column<LedgerEntry>[] = [
     {
       key: "proj",
       title: G.cols.project,
+      ellipsis: true,
       render: (_, r) => <NameLink onClick={() => setSelected(r.id)}>{r.projectName || r.projectId}</NameLink>,
     },
-    { key: "product", title: G.cols.product, dataIndex: "product", width: 120 },
-    { key: "ver", title: G.cols.version, width: 112, render: (_, r) => <Mono>{r.version}</Mono> },
-    { key: "sc", title: G.cols.scenario, width: 96, render: (_, r) => <Tag>{labelOf(D.scenario, r.scenario, "delivery.scenario")}</Tag> },
-    ...(all ? [{ key: "env", title: G.cols.env, width: 140, render: (_: unknown, r: LedgerEntry) => renderEnv(r.envId) }] : []),
-    { key: "by", title: G.cols.acceptedBy, width: 112, render: (_, r) => <Person name={r.acceptedBy} /> },
+    { key: "product", title: G.cols.product, dataIndex: "product", width: all ? 96 : 120, ellipsis: true },
+    { key: "ver", title: G.cols.version, width: all ? 80 : 112, render: (_, r) => <Mono>{r.version}</Mono> },
+    { key: "sc", title: G.cols.scenario, width: 92, render: (_, r) => <Tag>{labelOf(D.scenario, r.scenario, "delivery.scenario")}</Tag> },
+    ...(all ? [{ key: "env", title: G.cols.env, width: 132, ellipsis: true, render: (_: unknown, r: LedgerEntry) => renderEnv(r.envId) }] : []),
+    { key: "by", title: G.cols.acceptedBy, width: all ? 96 : 112, ellipsis: true, render: (_, r) => <Person name={r.acceptedBy} /> },
     { key: "at", title: G.cols.acceptedAt, width: TIME_WIDTH, render: (_, r) => <Time value={r.acceptedAt} /> },
     { key: "dig", title: G.cols.report, width: 164, defaultHidden: true, render: (_, r) => <CopyText value={r.reportDigest} /> },
     {
       key: "sig",
       title: G.cols.signed,
-      width: 112,
-      render: (_, r) => (r.signedBy ? <StatusDot tone="success">{G.signedBy(r.signedBy)}</StatusDot> : <Typography.Text type="secondary">{G.notSigned}</Typography.Text>),
+      width: 164,
+      ellipsis: true,
+      render: (_, r) =>
+        r.signedBy ? (
+          <StatusDot tone="success">
+            <span className={s.sigText} title={G.signedBy(r.signedBy)}>
+              {G.signedBy(r.signedBy)}
+            </span>
+          </StatusDot>
+        ) : (
+          <Typography.Text type="secondary">{G.notSigned}</Typography.Text>
+        ),
     },
   ];
 

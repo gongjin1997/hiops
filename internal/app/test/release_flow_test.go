@@ -309,6 +309,43 @@ func TestSchedulePostgres(t *testing.T) {
 	}
 	a.request("PUT", overlapPath, "operator-a", "", edit, 409, nil)
 
+	// The run the old plan started is still going, so the edited plan's first
+	// slot is skipped too: the overlap guard follows the plan across edits.
+	if err := s.FlowService().ExecuteDueSchedule(ctx, "main", edited.ID, *edited.NextRunAt); err != nil {
+		t.Fatal(err)
+	}
+	editedPath := "/schedules/" + edited.ID
+	a.request("GET", editedPath, "viewer", "", nil, 200, &detail)
+	if detail.Schedule.State != "active" || len(detail.Occurrences) != 1 || detail.Occurrences[0].State != "skipped" ||
+		!strings.Contains(detail.Occurrences[0].Reason, "上一次运行尚未结束") {
+		t.Fatalf("edited plan overlapped the old plan's run: %+v", detail)
+	}
+
+	// Editing a paused plan keeps it paused, and it does not fire until resumed.
+	a.request("POST", editedPath+"/pause", "operator-a", "", nil, 200, nil)
+	var editedPaused scheduleRecord
+	a.request("PUT", editedPath, "operator-a", "", edit, 200, &editedPaused)
+	if editedPaused.ID == edited.ID || editedPaused.State != "paused" || editedPaused.NextRunAt == nil {
+		t.Fatalf("editing a paused plan resumed it: %+v", editedPaused)
+	}
+	pausedPath := "/schedules/" + editedPaused.ID
+	if err := s.FlowService().ExecuteDueSchedule(ctx, "main", editedPaused.ID, *editedPaused.NextRunAt); err != nil {
+		t.Fatal(err)
+	}
+	a.request("GET", pausedPath, "viewer", "", nil, 200, &detail)
+	if detail.Schedule.State != "paused" || len(detail.Occurrences) != 0 {
+		t.Fatalf("paused plan fired after an edit: %+v", detail)
+	}
+	// After two edits the guard still sees the first plan's run once resumed.
+	a.request("POST", pausedPath+"/resume", "operator-a", "", nil, 200, nil)
+	if err := s.FlowService().ExecuteDueSchedule(ctx, "main", editedPaused.ID, *editedPaused.NextRunAt); err != nil {
+		t.Fatal(err)
+	}
+	a.request("GET", pausedPath, "viewer", "", nil, 200, &detail)
+	if len(detail.Occurrences) != 1 || detail.Occurrences[0].State != "skipped" {
+		t.Fatalf("second edit lost the overlap guard: %+v", detail)
+	}
+
 	in.Name, in.Kind = "atomic", "once"
 	var atomic scheduleRecord
 	a.request("POST", "/schedules", "operator-a", "", in, 201, &atomic)
