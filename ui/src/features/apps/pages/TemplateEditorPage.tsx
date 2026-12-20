@@ -122,6 +122,7 @@ function TemplateEditor({ env, id, app }: { env: string; id?: string; app?: stri
   const [previousBranch, setPreviousBranch] = useState<VersionFields>();
   const [basicDirty, setBasicDirty] = useState(false);
   const [basicError, setBasicError] = useState("");
+  const [basicFocusTick, setBasicFocusTick] = useState(0);
   const basicBox = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -264,14 +265,18 @@ function TemplateEditor({ env, id, app }: { env: string; id?: string; app?: stri
   };
 
   useEffect(() => {
-    if (tab !== "basic" || save.isPending || !isApiError(save.error) || !basicBox.current) return;
-    const hit = save.error.fieldErrors.find(f => f.field === "name" || f.field === "version" || f.field === "description");
-    if (!hit) return;
+    if (tab !== "basic" || save.isPending || !basicBox.current) return;
+    const hitField = basicError
+      ? "name"
+      : isApiError(save.error)
+        ? save.error.fieldErrors.find(f => f.field === "name" || f.field === "version" || f.field === "description")?.field
+        : undefined;
+    if (!hitField) return;
     const fieldEl = Array.from(basicBox.current.querySelectorAll<HTMLElement>("[data-field]"))
-      .find(el => el.dataset.field === hit.field);
+      .find(el => el.dataset.field === hitField);
     fieldEl?.scrollIntoView?.({ block: "center" });
     fieldEl?.querySelector<HTMLElement>("input:not(:disabled), textarea:not(:disabled)")?.focus({ preventScroll: true });
-  }, [tab, save.isPending, save.error]);
+  }, [tab, save.isPending, save.error, basicError, basicFocusTick]);
 
   if (!isNew && (query.isLoading || (query.data && !initialized))) return <PageLoading />;
   if (!isNew && query.error) {
@@ -289,6 +294,8 @@ function TemplateEditor({ env, id, app }: { env: string; id?: string; app?: stri
     if (readOnly || stepReadOnly || hasCommon || save.isPending) return;
     setStepErrors([]);
     if (!name.trim()) {
+      setBasicError(E.required(E.name));
+      setBasicFocusTick(n => n + 1);
       void message.error(E.required(E.name));
       setTab("basic");
       return;
@@ -333,7 +340,7 @@ function TemplateEditor({ env, id, app }: { env: string; id?: string; app?: stri
   const openBranch = () => {
     if (!query.canBranch || busy || (legacy && stepReadOnly)) return;
     if (opsDirty) { setTab("ops"); void message.error(L.opsDirty); return; }
-    if (!name.trim()) { setTab("basic"); setBasicError(E.required(E.name)); return; }
+    if (!name.trim()) { setTab("basic"); setBasicError(E.required(E.name)); setBasicFocusTick(n => n + 1); return; }
     if (hasDependencyCycle(steps)) { setTab("steps"); void message.error(E.cycleError); return; }
     {
       const errors = stepReadOnly ? issues() : [...configState.validate(params, false), ...apiState.validate(params), ...issues()];

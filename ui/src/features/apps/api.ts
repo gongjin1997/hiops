@@ -107,6 +107,8 @@ export interface ExecTarget {
   attemptCount: number;
   maxAttempts: number;
   errorMessage?: string;
+  receipt?: Record<string, unknown>;
+  output?: Record<string, unknown>;
 }
 
 export interface ExecStep {

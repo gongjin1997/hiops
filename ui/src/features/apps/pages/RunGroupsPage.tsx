@@ -191,40 +191,41 @@ function EnvironmentRunGroups({ env }: { env: string }) {
     setExecVersion(r.version);
     setExecTarget(r);
   };
+  const opsCol: Column<RunGroup> = {
+    key: "ops",
+    title: T.groupCols.actions,
+    width: canExec && canWrite ? 192 : canWrite ? 136 : 104,
+    render: (_, r) => (
+      <RowActions
+        actions={[
+          canExec && { key: "exec", label: T.execute, onClick: () => openExec(r) },
+          canWrite && { key: "edit", label: T.edit, onClick: () => openEdit(r) },
+          canWrite && {
+            key: "delete",
+            label: T.deleteGroup,
+            danger: true,
+            onClick: () => void confirm({
+              title: T.deleteGroupTitle(r.name),
+              content: T.deleteGroupBody,
+              okText: T.deleteGroup,
+              danger: true,
+              typeToConfirm: prod.isProd ? r.name : undefined,
+              onOk: () => doDelete.mutateAsync(r),
+            }),
+          },
+        ]}
+      />
+    ),
+  };
   const cols: Column<RunGroup>[] = [
     { key: "name", title: T.groupCols.name, render: (_, r) => (
       <NameLink onClick={() => setDetailId(r.id)}>{r.name}</NameLink>
     ) },
-    { key: "ver", title: T.groupCols.version, width: 110, render: (_, r) => (r.version ? <Mono>{r.version}</Mono> : msg.common.empty) },
-    { key: "cnt", title: T.groupCols.members, width: 100, align: "right", render: (_, r) => String(r.members?.length ?? 0) },
+    { key: "ver", title: T.groupCols.version, width: 96, render: (_, r) => (r.version ? <Mono>{r.version}</Mono> : msg.common.empty) },
+    { key: "cnt", title: T.groupCols.members, width: 84, align: "right", render: (_, r) => String(r.members?.length ?? 0) },
     { key: "desc", title: T.groupCols.description, dataIndex: "description", ellipsis: true, render: (v) => (v ? String(v) : msg.common.empty) },
     { key: "upd", title: T.groupCols.updatedAt, width: TIME_WIDTH, render: (_, r) => <Time value={r.updatedAt} /> },
-    {
-      key: "ops",
-      title: T.groupCols.actions,
-      width: 168,
-      render: (_, r) => (
-        <RowActions
-          actions={[
-            canExec && { key: "exec", label: T.execute, onClick: () => openExec(r) },
-            canWrite && { key: "edit", label: T.edit, onClick: () => openEdit(r) },
-            canWrite && {
-              key: "delete",
-              label: T.deleteGroup,
-              danger: true,
-              onClick: () => void confirm({
-                title: T.deleteGroupTitle(r.name),
-                content: T.deleteGroupBody,
-                okText: T.deleteGroup,
-                danger: true,
-                typeToConfirm: prod.isProd ? r.name : undefined,
-                onOk: () => doDelete.mutateAsync(r),
-              }),
-            },
-          ]}
-        />
-      ),
-    },
+    ...(canExec || canWrite ? [opsCol] : []),
   ];
 
   const readyGroup = () => {

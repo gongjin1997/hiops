@@ -28,6 +28,10 @@ export function CommandRow({ index, command, scripts, locked, unavailable, fresh
   const error = locked || unavailable || fresh ? undefined : problem(command,scripts);
   const active = !locked && !unavailable && edit?.previous === command &&
     scripts.find(s => s.id === edit.script.id) === edit.script ? edit : undefined;
+  // Only an explicit selection can replace a previously bound account.
+  const selectScript = (script: Script): StackOpsCommand => ({
+    ...command, scriptId: script.id, execUser: script.executeUser ?? command.execUser,
+  });
   const switchTo = (script: Script) => {
     if (locked || unavailable || !rows || !current()) return;
     setEdit({ previous: command, script, rows, added: [] });
@@ -41,7 +45,7 @@ export function CommandRow({ index, command, scripts, locked, unavailable, fresh
       setEdit({ ...active, tried: true });
       return;
     }
-    const next = { ...command, scriptId: script.id, paramMappings };
+    const next = { ...(command.scriptId === script.id ? command : selectScript(script)), paramMappings };
     if (command.scriptId !== script.id) {
       if (command.scriptName !== undefined) next.scriptName = script.name;
       if (command.scriptStatus !== undefined) next.scriptStatus = "approved";
@@ -64,7 +68,7 @@ export function CommandRow({ index, command, scripts, locked, unavailable, fresh
             const script = scripts.find(sc => sc.id === id);
             if (!script || !rows || !current() || command.scriptId === id) return;
             if (command.scriptId || rows.length) switchTo(script);
-            else change({ ...command, scriptId:id });
+            else change(selectScript(script));
           }} />
       </Field></Col>
       <Col xs={24} lg={8}><Field label={E.timeout}>
@@ -72,6 +76,10 @@ export function CommandRow({ index, command, scripts, locked, unavailable, fresh
           onChange={n => change({ ...command, timeoutSeconds:Number(n ?? 300) })} />
       </Field></Col>
     </Row>
+    {selected?.executeUser && !locked && !unavailable && rows && command.execUser !== selected.executeUser &&
+      <Button type="link" size="small" onClick={() => {
+        if (current()) change(selectScript(selected));
+      }}>{L.bindUser.replace("{user}", selected.executeUser)}</Button>}
     <Field label={L.title}>
       <Flex gap={8} wrap align="center">
         <Typography.Text type={rows?.length ? undefined : "secondary"}>{rows?.length ? rows.map(r => r.key).join(", ") : L.none}</Typography.Text>

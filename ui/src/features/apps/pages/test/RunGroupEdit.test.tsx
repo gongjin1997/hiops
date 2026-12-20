@@ -35,11 +35,11 @@ const calls: Request[] = [];
 const writes = () => calls.filter(r => r.method !== "GET");
 const json = (body: unknown, status = 200) => Response.json(body, { status });
 
-function mount(reply?: (r: Request) => Response | undefined) {
+function mount(reply?: (r: Request) => Response | undefined, permissions = access) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
   qc.setQueryData(authKeys.me, { user: { id: "tester", subjectType: "user" } });
   qc.setQueryData(envKeys.list, [{ id: "e", appId: "svc", name: "测试区", class: "staging" }]);
-  qc.setQueryData(authKeys.navigation("e"), { environmentId: "e", permissions: access });
+  qc.setQueryData(authKeys.navigation("e"), { environmentId: "e", permissions });
   vi.stubGlobal("fetch", async (input: string, init: RequestInit) => {
     const url = new URL(input, "http://localhost");
     const path = url.pathname.replace("/api/v1/environments/e/deploy", "");
@@ -179,4 +179,17 @@ it("详情抽屉列出版本和部署次数，点查看切到历史版本，只�
   expect(await d.findByText("正在看历史版本 v1，只读；启动执行时可以选它。")).toBeTruthy();
   expect(calls.some(c => c.path === "/run-groups/g" && c.search === "?version=v1")).toBe(true);
   expect(writes()).toHaveLength(0);
+});
+
+it("只读权限隐藏空操作列；可写可执行时操作列留足宽度防更多按钮裁切", async () => {
+  mount();
+  await groupRow();
+  const cols = Array.from(document.querySelectorAll("colgroup col"));
+  const opsWidth = parseInt(cols[cols.length - 1]?.getAttribute("style")?.match(/width:\s*(\d+)px/)?.[1] ?? "0", 10);
+  expect(opsWidth).toBe(204);
+
+  cleanup();
+  mount(undefined, ["deploy.template:read"]);
+  await groupRow();
+  expect(screen.queryByRole("columnheader", { name: "操作" })).toBeNull();
 });

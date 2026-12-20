@@ -21,14 +21,14 @@ export function GroupDetail({ env, group }: { env: string; group: RunGroup }) {
   const members = history ? at.data?.members : group.members;
   const items = versions.data?.items ?? [];
   const columns: Column<GroupVersion>[] = [
-    { key: "version", title: C.version, width: 140, render: (_, r) =>
-      <Flex gap={8} wrap align="center"><Mono>{r.version}</Mono>{r.current && <Tag>{V.current}</Tag>}</Flex> },
-    { key: "description", title: C.description, ellipsis: true, render: (_, r) => r.description || msg.common.empty },
-    { key: "members", title: C.members, width: 80, align: "right", render: (_, r) => r.memberCount },
-    { key: "count", title: C.count, width: 88, align: "right", render: (_, r) => r.deployCount },
+    { key: "version", title: C.version, width: 112, render: (_, r) =>
+      <Flex gap={8} wrap={false} align="center"><Mono>{r.version}</Mono>{r.current && <Tag>{V.current}</Tag>}</Flex> },
+    { key: "description", title: C.description, width: 116, ellipsis: true, render: (_, r) => r.description || msg.common.empty },
+    { key: "members", title: C.members, width: 72, align: "right", render: (_, r) => r.memberCount },
+    { key: "count", title: C.count, width: 80, align: "right", render: (_, r) => r.deployCount },
     { key: "by", title: C.by, width: TIME_WIDTH, render: (_, r) =>
       <Flex vertical gap={4}><Person name={formatActorName(r.updatedBy)} /><Time value={r.updatedAt} /></Flex> },
-    { key: "ops", title: C.actions, width: 72, render: (_, r) =>
+    { key: "ops", title: C.actions, width: 68, render: (_, r) =>
       <Button type="link" disabled={r.version === version} onClick={() => setVersion(r.version)}>{T.view}</Button> },
   ];
   return <Flex vertical gap={16}>

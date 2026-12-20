@@ -7,9 +7,24 @@ import {
   hasDependencyCycle,
   moveItem,
   parseBulkParams,
+  readTargetReadback,
 } from "../util";
 
 describe("apps/util", () => {
+  it("脚本退出码必须同时符合目标终态、回执结果和执行类型", () => {
+    const code = (status: string, success: boolean, exitCode: number, kind = "script", canceled = false) => {
+      const target = { status, output: { success, exitCode, canceled } };
+      return readTargetReadback(target, kind).exitCode;
+    };
+    expect(code("succeeded", true, 0)).toBe(0);
+    expect(code("failed", false, 42)).toBe(42);
+    expect(code("succeeded", true, 42)).toBeUndefined();
+    expect(code("failed", false, 0)).toBeUndefined();
+    expect(code("unconfirmed", true, 0)).toBeUndefined();
+    expect(code("failed", false, 42, "script", true)).toBeUndefined();
+    expect(code("succeeded", true, 0, "sendAPI")).toBeUndefined();
+  });
+
   it("generates deterministic stack name from date", () => {
     const dt = new Date(2026, 11, 12, 9, 5, 3);
     expect(generateStackName(dt)).toBe("job-20261212-090503");

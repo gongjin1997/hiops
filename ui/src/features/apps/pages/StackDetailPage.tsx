@@ -2,13 +2,16 @@
 import { useMemo, useState } from "react";
 import { useParams } from "react-router";
 import { Button, Skeleton, Tag, Flex } from "antd";
+import { ChevronDown, ChevronRight } from "lucide-react";
 import { msg } from "@/i18n";
 import { usePageCrumbs } from "@/lib/page/meta";
 import { LogViewer } from "@/components/Log/LogViewer";
 import { usePermissions } from "@/lib/auth";
 import { productionConfirmMeta, useCurrentEnvironment, useRequiredEnvId } from "@/lib/env";
-import { formatActorName } from "@/lib/format";
+import { formatActorName, middleEllipsis } from "@/lib/format";
 import { useAction } from "@/lib/query/action";
+import { labelOf } from "@/lib/status";
+import G from "../groupText.json";
 import Ops from "../stackStatus/messages.json";
 import { StackOperations } from "../stackStatus/StackOperations";
 import { Bindings } from "../versions/Bindings";
@@ -21,11 +24,11 @@ import {
   useStackLogs,
   type ExecTarget,
 } from "../api";
-import { eventsToLogLines } from "../util";
+import { eventsToLogLines, hasTargetReadback, readTargetReadback } from "../util";
 import { GroupDiagram } from "../sections/GroupDiagram";
 import { executionGraph } from "../groupGraph";
 import s from "../apps.module.css";
-import { type Column, CopyText, DataTable, EmptyState, ErrorState, LOADED, Mono, Notice, ObjectSummary, Panel, PaneSection, Person, ReasonModal, SectionTitle, SideList, SplitPanel, Status, StatusDot, Time, useConfirm } from "@/foundation";
+import { type Column, CopyText, DataTable, type DataTableProps, DescriptionList, EmptyState, ErrorState, IconButton, LOADED, Mono, Notice, ObjectSummary, Panel, PaneSection, PathText, Person, ReasonModal, SectionTitle, SideList, SplitPanel, Status, StatusDot, Time, useConfirm } from "@/foundation";
 
 const S = msg.apps.stacks;
 const D = S.detailPage;
@@ -91,17 +94,79 @@ export function StackDetailPage() {
   const opsOnly = stack.id === id && !stack.runGroupId && stack.executionRunId === "" && !stack.run &&
     stack.status === "unknown" && !!stack.templateId && !!stack.templateVersion;
   const tab = opsOnly ? "ops" : selectedTab;
+  const formatTargetSummary = (target: ExecTarget): string => {
+    const rb = readTargetReadback(target, activeStep?.executorType);
+    if (target.errorMessage) {
+      const prefix = rb.httpStatus !== undefined
+        ? D.targetReadback.httpStatus(rb.httpStatus)
+        : rb.exitCode !== undefined
+          ? D.targetReadback.exitCode(rb.exitCode)
+          : "";
+      return prefix ? `${prefix} · ${target.errorMessage}` : target.errorMessage;
+    }
+    return [
+      rb.sha256 ? D.targetReadback.digestShort(middleEllipsis(rb.sha256, 12, 6)) : "",
+      rb.filePath ?? "",
+      rb.httpStatus !== undefined ? D.targetReadback.httpStatus(rb.httpStatus) : "",
+      rb.exitCode !== undefined ? D.targetReadback.exitCode(rb.exitCode) : "",
+    ].filter(Boolean).join(" · ");
+  };
+
+  const showTargetReadback = (activeStep?.targets ?? []).some((t) =>
+    hasTargetReadback(readTargetReadback(t, activeStep?.executorType)),
+  );
+
+  const targetExpandable: DataTableProps<ExecTarget>["expandable"] | undefined = showTargetReadback
+    ? {
+        columnWidth: 48,
+        rowExpandable: (r) => hasTargetReadback(readTargetReadback(r, activeStep?.executorType)),
+        expandIcon: ({ expanded, expandable, record, onExpand }) =>
+          expandable ? (
+            <IconButton
+              size="small"
+              label={`${expanded ? D.targetReadback.hideDetail : D.targetReadback.showDetail} · ${record.targetKey}`}
+              aria-expanded={!!expanded}
+              icon={expanded ? <ChevronDown size={16} aria-hidden /> : <ChevronRight size={16} aria-hidden />}
+              onClick={(e) => onExpand(record, e)}
+            />
+          ) : null,
+        expandedRowRender: (r) => {
+          const rb = readTargetReadback(r, activeStep?.executorType);
+          const items = [
+            ...(rb.filePath ? [{ label: D.targetReadback.filePathLabel, value: <PathText value={rb.filePath} /> }] : []),
+            ...(rb.sha256 ? [{ label: D.targetReadback.digestLabel, value: <CopyText value={rb.sha256} head={24} tail={8} /> }] : []),
+            ...(rb.httpStatus !== undefined ? [{ label: D.targetReadback.httpStatusLabel, value: <Mono>{rb.httpStatus}</Mono> }] : []),
+            ...(rb.exitCode !== undefined ? [{ label: D.targetReadback.exitCodeLabel, value: <Mono>{rb.exitCode}</Mono> }] : []),
+            ...(r.errorMessage ? [{ label: D.targetCols.message, value: r.errorMessage, span: "all" as const }] : []),
+          ];
+          return (
+            <div role="group" aria-label={`${D.targetReadback.detailTitle} · ${r.targetKey}`}>
+              <DescriptionList columns={2} items={items} />
+            </div>
+          );
+        },
+      }
+    : undefined;
+
   const targetCols: Column<ExecTarget>[] = [
-    { key: "tgt", title: D.targetCols.target, render: (_, r) => <Mono>{r.targetKey}</Mono> },
-    { key: "kind", title: D.targetCols.kind, width: 100, render: (_, r) => <Tag>{r.targetKind}</Tag> },
+    { key: "tgt", title: D.targetCols.target, width: 148, ellipsis: true, render: (_, r) => <span title={r.targetKey}><Mono>{r.targetKey}</Mono></span> },
+    { key: "kind", title: D.targetCols.kind, width: 84, render: (_, r) => <Tag>{labelOf(D.targetKinds, r.targetKind, "apps.targetKind")}</Tag> },
     {
       key: "st",
       title: D.targetCols.status,
-      width: 132,
+      width: 124,
       render: (_, r) => <Status domain="execution" value={r.status} />,
     },
-    { key: "att", title: D.targetCols.attempts, width: 96, align: "right", render: (_, r) => `${r.attemptCount}/${r.maxAttempts}` },
-    { key: "msg", title: D.targetCols.message, dataIndex: "errorMessage", ellipsis: true, render: (v) => (v ? String(v) : msg.common.empty) },
+    { key: "att", title: D.targetCols.attempts, width: 76, align: "right", render: (_, r) => `${r.attemptCount}/${r.maxAttempts}` },
+    {
+      key: "msg",
+      title: D.targetCols.message,
+      ellipsis: true,
+      render: (_, r) => {
+        const text = formatTargetSummary(r);
+        return text ? <span title={text}>{text}</span> : msg.common.empty;
+      },
+    },
   ];
 
   return (
@@ -111,7 +176,7 @@ export function StackDetailPage() {
           name={stack.name}
           meta={opsOnly ? <StatusDot tone="neutral">{Ops.unknown}</StatusDot> : <Status domain="execution" value={stack.status} />}
           facts={opsOnly ? [
-            { label: L.version, value: <Mono>{stack.templateId} · {stack.templateVersion}</Mono> },
+            { label: L.version, value: <Mono>{stack.templateName || middleEllipsis(stack.templateId ?? "", 8, 4)} · {stack.templateVersion}</Mono> },
           ] : [
             ...(!stack.runGroupId ? [{ label: L.version, value: <Bindings env={env} stack={stack} /> }] : []),
             { label: D.facts.service, value: stack.serviceName || msg.common.empty },
@@ -130,7 +195,7 @@ export function StackDetailPage() {
       <Panel
         variant="plain"
         title={activeStep?.name ?? stack.name}
-        subtitle={activeStep?.executorType}
+        subtitle={activeStep?.executorType ? labelOf(G.types, activeStep.executorType, "apps.stepType") : undefined}
         extra={
           <Flex gap={8} wrap align="center">
             {canExec && pending && (
@@ -197,6 +262,7 @@ export function StackDetailPage() {
                 <SectionTitle>{D.targetsTitle}</SectionTitle>
                 <DataTable<ExecTarget> variant="inset"
                   columns={targetCols}
+                  expandable={targetExpandable}
                   data={activeStep.targets ?? []}
                   rowKey={(r) => r.id}
                   query={LOADED}

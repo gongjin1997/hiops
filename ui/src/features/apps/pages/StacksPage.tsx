@@ -61,7 +61,7 @@ export function StacksPage() {
     width: canRead ? 244 : 132,
     render: (_, r) => (
       <RowActions
-        max={2}
+        max={r.status === "succeeded_with_warnings" && !r.templateVersion ? 1 : 2}
         actions={[
           canExec && canRead && r.templateId && r.templateVersion
             ? { key: "again", label: S.deployAgain, onClick: () => navigate(deployHref(env, r.templateId ?? "", r.templateVersion ?? "")) }
@@ -70,16 +70,16 @@ export function StacksPage() {
             ? { key: "choose", label: L.chooseNew, onClick: () => navigate(envHref(env,
               "apps/stacks/new?templateId=" + enc(r.templateId ?? "") + "&chooseVersion=1")) }
             : false,
-          canExec && (r.status === "failed" || r.status === "cancelled")
+          canExec && (r.status === "failed" || r.status === "cancelled" || r.status === "succeeded_with_warnings")
             ? {
                 key: "retry",
-                label: S.retry,
+                label: r.status === "succeeded_with_warnings" ? S.retryWarned : S.retry,
                 onClick: () => {
                   if (prod.isProd) {
                     void confirm({
                       title: S.prodRetryTitle(r.name),
                       content: S.prodRetryBody,
-                      okText: S.retry,
+                      okText: r.status === "succeeded_with_warnings" ? S.retryWarned : S.retry,
                       ...prod.confirmProps,
                       onOk: () => act.mutateAsync({ id: r.id, action: "retry", confirmEnvironment: prod.confirmEnvironment }),
                     });

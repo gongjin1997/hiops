@@ -28,6 +28,8 @@
 
 .selectShort { width: 8rem; }
 /* 步骤库里本环境暂不满足条件的类型：可以加，名称下面用警示色写缺什么 */
+.libNotes { display: flex; flex-direction: column; gap: var(--hi-space-8); padding: var(--hi-space-4) var(--hi-space-8) var(--hi-space-8); border-bottom: 1px solid var(--hi-color-split); }
+.libNote { display: flex; align-items: center; justify-content: space-between; gap: var(--hi-space-12); }
 .libItem { display: flex; align-items: center; justify-content: space-between; gap: var(--hi-space-12); min-width: 16rem; }
 .libItemReason { font-size: var(--hi-font-size-xs); color: var(--hi-color-warning); margin-top: var(--hi-space-2); }
 .stepText { min-width: 0; }

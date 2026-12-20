@@ -29,7 +29,7 @@ import lib from "../hostOperations/library.module.css";
 import { custom } from "../legacySteps/model";
 import W from "../legacySteps/messages.json";
 import { StepFields } from "./StepFields";
-import { declaredFields, editableType, fieldPath } from "../stepInputs";
+import { declaredFields, editableType, fieldError, fieldPath } from "../stepInputs";
 import M from "../stepMessages.json";
 import { ComponentPicker } from "./ComponentPicker";
 import { useStepTypes, type TemplateParam, type TemplateStep } from "../api";
@@ -59,6 +59,7 @@ export function StepOrchestrator({ env, steps, params = [], addHostParam, config
   const { message } = AntdApp.useApp();
   const [selectedIdx, setSelectedIdx] = useState<number>();
   const [compOpen, setCompOpen] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
 
   const stepTypes = useStepTypes(env);
   const [search, setSearch] = useState("");
@@ -135,35 +136,31 @@ export function StepOrchestrator({ env, steps, params = [], addHostParam, config
     updateActive({ policy: { ...(activeStep.policy ?? {}), ...patch } });
   };
 
-  const libraryMenuItems = useMemo(() => {
-    if (stepTypes.isLoading || stepTypes.isFetching) return [{ key: "_loading", label: msg.common.loading, disabled: true }];
-    if (stepTypes.isError) return [{ key: "_error", label: S.libraryError, onClick: () => void stepTypes.refetch() }];
+  const { libraryMenuItems, sharedNotes } = useMemo(() => {
+    if (stepTypes.isLoading || stepTypes.isFetching) {
+      return { libraryMenuItems: [{ key: "_loading", label: msg.common.loading, disabled: true }], sharedNotes: [] as { reason: string; href?: string }[] };
+    }
+    if (stepTypes.isError) {
+      return { libraryMenuItems: [{ key: "_error", label: S.libraryError, onClick: () => void stepTypes.refetch() }], sharedNotes: [] as { reason: string; href?: string }[] };
+    }
     const term = search.trim().toLowerCase();
     const list = (reliable ?? []).filter(d => d.type !== "common" && declaredFields(d) !== undefined &&
       (!hostAction(d.type) || (unique(registry, d.type) && (allowInsertComponent || d.type !== "addUser"))) &&
       (d.type !== UPDATE || state.enabled) && (d.type !== SEND || apiReady) &&
       [d.displayName, d.type].some(v => v?.toLowerCase().includes(term)));
     if (list.length === 0) {
-      return [{ key: "_empty", label: term ? msg.common.noOptions : S.libraryEmpty, disabled: true }];
+      return { libraryMenuItems: [{ key: "_empty", label: term ? msg.common.noOptions : S.libraryEmpty, disabled: true }], sharedNotes: [] as { reason: string; href?: string }[] };
     }
-    // 同一原因（如“本环境还没有在线的 Go Agent”）卡住多个类型时，只在最上面说一次，各项只标“待配置”，免得每一项都重复一整句
+    // 同一原因（如“本环境还没有在线的 Go Agent”）卡住多个类型时，只在最上面说一次，各项只标“待配置”，免得每一项都重复一整句。
+    // 顶部提示渲染在非禁用提示区，避免 disabled 菜单项阻断“去配置”链接点击与键盘聚焦。
     const reasonOf = (d: (typeof list)[number]) => d.unavailableReason || S.unmetDefault;
     const tally = new Map<string, number>();
     for (const d of list) if (d.available === false && d.type !== "sqlTool") tally.set(reasonOf(d), (tally.get(reasonOf(d)) ?? 0) + 1);
     const shared = new Set([...tally].filter(([, n]) => n > 1).map(([r]) => r));
-    const notes = [...shared].map((reason) => {
-      const href = list.map(d => d.available === false && d.type !== "sqlTool" && reasonOf(d) === reason ? fixPath(env, d) : undefined).find(Boolean);
-      return {
-        key: `_unmet:${reason}`,
-        disabled: true,
-        label: (
-          <div className={s.libItem}>
-            <div className={s.libItemReason}>{S.unmetHint(reason)}</div>
-            {href && <Link to={href} className={s.libFixLink} onClick={(ev) => ev.stopPropagation()}>{S.goConfig}</Link>}
-          </div>
-        ),
-      };
-    });
+    const notes = [...shared].map((reason) => ({
+      reason,
+      href: list.map(d => d.available === false && d.type !== "sqlTool" && reasonOf(d) === reason ? fixPath(env, d) : undefined).find(Boolean),
+    }));
     const groups = new Map<string, typeof list>();
     for (const d of list) {
       const cat = group(d.type) || d.category || "other";
@@ -171,40 +168,43 @@ export function StepOrchestrator({ env, steps, params = [], addHostParam, config
       arr.push(d);
       groups.set(cat, arr);
     }
-    return [...notes, ...[...groups.entries()].map(([cat, items]) => ({
-      type: "group" as const,
-      key: cat,
-      label: labelOf(S.categories, cat, "apps.stepCategory"),
-      children: items.map((d) => {
-        const name = d.displayName || d.type;
-        const href = fixPath(env, d);
-        const available = d.available !== false;
-        return {
-          key: d.type,
-          onClick: () => addStep(d.type, name),
-          label: available ? name : d.type !== "sqlTool" && shared.has(reasonOf(d)) ? (
-            <div className={s.libItem}>
-              <span>{name}</span>
-              <span className={s.libItemReason}>{S.unmetShort}</span>
-            </div>
-          ) : (
-            <div className={s.libItem}>
-              <div>
-                <div>{name}</div>
-                <div className={s.libItemReason}>{d.type === "sqlTool"
-                  ? <>{d.unavailableReason || S.unmetDefault} {M.sqlSave}</>
-                  : S.unmetHint(d.unavailableReason || S.unmetDefault)}</div>
+    return {
+      sharedNotes: notes,
+      libraryMenuItems: [...groups.entries()].map(([cat, items]) => ({
+        type: "group" as const,
+        key: cat,
+        label: group(items[0].type) ?? labelOf(S.categories, cat, "apps.stepCategory"),
+        children: items.map((d) => {
+          const name = d.displayName || d.type;
+          const href = fixPath(env, d);
+          const available = d.available !== false;
+          return {
+            key: d.type,
+            onClick: () => { addStep(d.type, name); setMenuOpen(false); },
+            label: available ? name : d.type !== "sqlTool" && shared.has(reasonOf(d)) ? (
+              <div className={s.libItem}>
+                <span>{name}</span>
+                <span className={s.libItemReason}>{S.unmetShort}</span>
               </div>
-              {href && (
-                <Link to={href} className={s.libFixLink} onClick={(ev) => ev.stopPropagation()}>
-                  {S.goConfig}
-                </Link>
-              )}
-            </div>
-          ),
-        };
-      }),
-    }))];
+            ) : (
+              <div className={s.libItem}>
+                <div>
+                  <div>{name}</div>
+                  <div className={s.libItemReason}>{d.type === "sqlTool"
+                    ? <>{d.unavailableReason || S.unmetDefault} {M.sqlSave}</>
+                    : S.unmetHint(d.unavailableReason || S.unmetDefault)}</div>
+                </div>
+                {href && (
+                  <Link to={href} className={s.libFixLink} onClick={(ev) => { ev.stopPropagation(); setMenuOpen(false); }}>
+                    {S.goConfig}
+                  </Link>
+                )}
+              </div>
+            ),
+          };
+        }),
+      })),
+    };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [reliable, stepTypes.isFetching, stepTypes.isLoading, stepTypes.isError, steps, state.enabled, apiReady, search, position, allowInsertComponent, env, readOnly]);
 
@@ -242,9 +242,20 @@ export function StepOrchestrator({ env, steps, params = [], addHostParam, config
     <Flex vertical gap={16}>
       {!readOnly && (
         <Flex gap={8} wrap align="center">
-          <Dropdown menu={{ items: libraryMenuItems }} trigger={["click"]} onOpenChange={() => setSearch("")}
+          <Dropdown open={menuOpen} menu={{ items: libraryMenuItems }} trigger={["click"]}
+            onOpenChange={(next) => { setMenuOpen(next); if (!next) setSearch(""); }}
             popupRender={items => <div className={lib.popup}>
               <Input aria-label={O.search} placeholder={O.search} allowClear value={search} onChange={e => setSearch(e.target.value)} />
+              {sharedNotes.length > 0 && (
+                <div className={s.libNotes}>
+                  {sharedNotes.map(({ reason, href }) => (
+                    <div key={reason} className={s.libNote}>
+                      <div className={s.libItemReason}>{S.unmetHint(reason)}</div>
+                      {href && <Link to={href} className={s.libFixLink} onClick={() => setMenuOpen(false)}>{S.goConfig}</Link>}
+                    </div>
+                  ))}
+                </div>
+              )}
               <div className={lib.items}>{items}</div>
             </div>}>
             <Button icon={<Plus size={15} />}>
@@ -398,20 +409,23 @@ export function StepOrchestrator({ env, steps, params = [], addHostParam, config
                 {C.disabledStep}
               </Checkbox>
               <Row gutter={[24, 16]}>
-                <Col xs={24} lg={12}><Field label={S.name}>
-                  <Input aria-label={S.name} disabled={locked} value={activeStep.name} onChange={(e) => updateActive({ name: e.target.value })} />
+                <Col xs={24} lg={12}><Field label={S.name} data-field="name" error={fieldError(activeIssues, "name")}>
+                  <Input aria-label={S.name} disabled={locked} status={fieldError(activeIssues, "name") ? "error" : undefined}
+                    value={activeStep.name} onChange={(e) => updateActive({ name: e.target.value })} />
                 </Field></Col>
-                <Col xs={24} lg={12}><Field label={S.key} data-field="key">
+                <Col xs={24} lg={12}><Field label={S.key} data-field="key" error={fieldError(activeIssues, "key")}>
                   <Input aria-label={S.key} disabled={locked || !!activeStep.sourceComponent || keyReferenced}
+                    status={fieldError(activeIssues, "key") ? "error" : undefined}
                     title={keyReferenced ? C.lockedKeys : undefined} value={activeStep.key} onChange={(e) => updateActive({ key: e.target.value.trim() })} />
                 </Field></Col>
               </Row>
 
-              <Field label={S.dependsOn} data-field="dependsOn">
+              <Field label={S.dependsOn} data-field="dependsOn" error={fieldError(activeIssues, "dependsOn")}>
                 <Select
                   mode="multiple"
                   aria-label={S.dependsOn}
                   disabled={locked}
+                  status={fieldError(activeIssues, "dependsOn") ? "error" : undefined}
                   value={activeStep.dependsOn ?? []}
                   onChange={(vals) => updateActive({ dependsOn: vals })}
                   options={otherStepOpts}
@@ -449,9 +463,10 @@ export function StepOrchestrator({ env, steps, params = [], addHostParam, config
                 {apiActive ? L.invalidPolicy : Q.invalidPolicy}
               </Notice>}
               <Row gutter={[24, 16]}>
-                <Col xs={24} lg={12}><Field label={S.retryCount} data-field="policy.retryCount">
+                <Col xs={24} lg={12}><Field label={S.retryCount} data-field="policy.retryCount" error={fieldError(activeIssues, "policy.retryCount")}>
                   <InputNumber controls={false}
                     disabled={locked || singleAttempt}
+                    status={fieldError(activeIssues, "policy.retryCount") ? "error" : undefined}
                     min={0}
                     max={10}
                     value={activeStep.policy?.retryCount ?? 0}
@@ -467,10 +482,11 @@ export function StepOrchestrator({ env, steps, params = [], addHostParam, config
                     onChange={(n) => updatePolicy({ retryIntervalSeconds: Number(n ?? 5) })}
                   />
                 </Field></Col>
-                <Col xs={24} lg={12}><Field label={S.timeout} data-field="policy.timeoutSeconds">
+                <Col xs={24} lg={12}><Field label={S.timeout} data-field="policy.timeoutSeconds" error={fieldError(activeIssues, "policy.timeoutSeconds")}>
                   <InputNumber controls={false}
                     disabled={locked}
                     aria-label={S.timeout}
+                    status={fieldError(activeIssues, "policy.timeoutSeconds") ? "error" : undefined}
                     min={hostActive ? undefined : 10}
                     max={hostActive ? undefined : 86400}
                     value={activeStep.policy?.timeoutSeconds ?? (hostActive ? 300 : 600)}

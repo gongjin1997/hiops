@@ -193,3 +193,24 @@ it("状态检查表在窄栏收敛为四列单行，保留主机成员、检查�
   // 表格单元格不使用纵排双行容器（DESIGN.md 5.6）
   expect(document.querySelectorAll("tbody td .ant-flex-vertical")).toHaveLength(0);
 });
+
+it("状态检查表对 32 位十六进制成员编号自动中段省略，悬停保留完整编号", async () => {
+  const hexId = "046e5b7896ae3c9c9bc1ee6cce85404c";
+  mount({
+    get: () => json({
+      ...start,
+      checkState: "complete",
+      checkSequence: 1,
+      members: [{ memberId: hexId, hostName: "p608-agent-1" }],
+      statusCheckResults: [{
+        memberId: hexId, targetHost: "p608-agent-1", checkId: "tcp", checkName: "TCP端口检查",
+        checkType: "tcp", verdict: "passed", checkedAt: "2026-12-20T13:16:30Z",
+      }],
+    }),
+  });
+  await enter();
+  await screen.findByText("p608-agent-1");
+  expect(screen.getByText("046e5b78…404c")).toBeTruthy();
+  expect(screen.queryByText(hexId)).toBeNull();
+  expect(screen.getByTitle(`p608-agent-1 (${hexId})`)).toBeTruthy();
+});
