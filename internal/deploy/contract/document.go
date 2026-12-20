@@ -55,6 +55,16 @@ const (
 	VersionedModelGroupFamily = "dp_appmodelgroup_new_t"
 )
 
+// Deleted*Family rows were removed through the legacy deleteJobs API. Every
+// reader selects by family, so the changed family hides a deleted run, its
+// tasks and logs while the history stays in the table (D60).
+const (
+	DeletedModelJobFamily = "dp_appmodel_job_deleted"
+	DeletedTaskFamily     = "dp_appmodel_task_deleted"
+	DeletedTaskLogFamily  = "dp_appmodel_tasklog_deleted"
+	DeletedJobLogFamily   = "dp_appmodel_joblog_deleted"
+)
+
 // Schema runs in the installed schema and in each environment's business schema (historical v38 DDL).
 // Duplicate historical documents can still be inspected and repaired in place.
 const Schema = `
@@ -273,13 +283,13 @@ func TableForFamily(family string) (table string, hasFamily bool) {
 		return "deploy_run_groups", true
 	case VersionedModelGroupFamily:
 		return "deploy_run_group_versions", false
-	case ModelJobFamily, IACJobFamily, "op_service_t":
+	case ModelJobFamily, IACJobFamily, "op_service_t", DeletedModelJobFamily:
 		return "deploy_stacks", true
 	case ModelGroupJobFamily:
 		return "deploy_run_group_stacks", false
-	case TaskFamily, IACSubJobFamily, SaltRemoteCopyFamily:
+	case TaskFamily, IACSubJobFamily, SaltRemoteCopyFamily, DeletedTaskFamily:
 		return "deploy_stack_tasks", true
-	case TaskLogFamily, JobLogFamily, StackLogFamily:
+	case TaskLogFamily, JobLogFamily, StackLogFamily, DeletedTaskLogFamily, DeletedJobLogFamily:
 		return "deploy_stack_logs", true
 	case StackGroupFamily:
 		return "deploy_stack_groups", false
