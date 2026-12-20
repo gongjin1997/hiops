@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/xuri/excelize/v2"
+	"hiops/internal/configcenter/dictionarybook"
 	"hiops/internal/delivery/wire"
 	"hiops/internal/httpx"
 	"hiops/internal/objectstore"
@@ -86,6 +87,15 @@ func MakeBook(sheet string, columns []wire.Column, records []wire.Object) (*byte
 			if err := f.SetCellValue(sheet, cell, v); err != nil {
 				return nil, err
 			}
+		}
+	}
+	if sheet == dictionarySheet && len(columns) > 0 {
+		endCell, err := excelize.CoordinatesToCellName(len(columns), len(records)+1)
+		if err != nil {
+			return nil, err
+		}
+		if err := f.SetSheetDimension(sheet, "A1:"+endCell); err != nil {
+			return nil, err
 		}
 	}
 	return f.WriteToBuffer()
@@ -389,6 +399,22 @@ func (s service) registerDictionaryBooks(mux *http.ServeMux, wrap func(http.Hand
 		if len(rows) == 0 {
 			wire.Write(w, r, wire.Bad("导出数据字典出错：数据字典数据没有数据，不能导出"))
 			return
+		}
+		for _, row := range rows {
+			if dictionarybook.Protected(
+				wire.Str(row["type"]),
+				wire.Str(row["value"]),
+				wire.Str(row["description"]),
+				wire.Str(row["extValue1"]),
+				wire.Str(row["extValue2"]),
+				wire.Str(row["extValue3"]),
+			) {
+				row["value"] = ""
+				row["description"] = ""
+				row["extValue1"] = ""
+				row["extValue2"] = ""
+				row["extValue3"] = ""
+			}
 		}
 		SendBook(w, r, dictionarySheet, dictionarySheet, dictionaryColumns, rows)
 	})
