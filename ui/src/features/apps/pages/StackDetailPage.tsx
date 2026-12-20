@@ -16,6 +16,7 @@ import L from "../versions/messages.json";
 import {
   appsKeys,
   executeStackAction,
+  type StackAction,
   useStack,
   useStackLogs,
   type ExecTarget,
@@ -24,7 +25,7 @@ import { eventsToLogLines } from "../util";
 import { GroupDiagram } from "../sections/GroupDiagram";
 import { executionGraph } from "../groupGraph";
 import s from "../apps.module.css";
-import { type Column, CopyText, DataTable, EmptyState, ErrorState, LOADED, Mono, Notice, ObjectSummary, Panel, PaneSection, Person, SectionTitle, SideList, SplitPanel, Status, StatusDot, Time, useConfirm } from "@/foundation";
+import { type Column, CopyText, DataTable, EmptyState, ErrorState, LOADED, Mono, Notice, ObjectSummary, Panel, PaneSection, Person, ReasonModal, SectionTitle, SideList, SplitPanel, Status, StatusDot, Time, useConfirm } from "@/foundation";
 
 const S = msg.apps.stacks;
 const D = S.detailPage;
@@ -50,19 +51,27 @@ export function StackDetailPage() {
   const logsQuery = useStackLogs(env, logId, running);
 
   const act = useAction(
-    (payload: "cancel" | "retry" | "resume" | { action: "cancel" | "retry" | "resume"; confirmEnvironment?: string }) =>
+    (payload: StackAction | { action: StackAction; confirmEnvironment?: string; rationale?: string }) =>
       typeof payload === "string"
         ? executeStackAction(env, id ?? "", payload)
-        : executeStackAction(env, id ?? "", payload.action, { confirmEnvironment: payload.confirmEnvironment }),
+        : executeStackAction(env, id ?? "", payload.action, {
+          ...(payload.confirmEnvironment ? { confirmEnvironment: payload.confirmEnvironment } : {}),
+          ...(payload.rationale ? { rationale: payload.rationale } : {}),
+        }),
     {
       invalidate: [appsKeys.stack(env, id ?? ""), appsKeys.stackLogs(env, id ?? ""), appsKeys.stacks(env)],
     },
   );
+  const [settle, setSettle] = useState<"confirm-succeeded" | "abandon" | null>(null);
 
   const steps = useMemo(() => stack?.run?.steps ?? [], [stack?.run?.steps]);
   const runDiagram = useMemo(() => stack?.runGroupId ? executionGraph(steps, stack.members) : [], [stack?.runGroupId, stack?.members, steps]);
   const activeStep = steps.find((st) => st.id === selectedStepId) ?? steps[0];
   const logLines = useMemo(() => eventsToLogLines(logsQuery.data?.events ?? []), [logsQuery.data]);
+  // 有待核对或需人工处理的目标时，在堆栈页直接给出核对、确认成功、确认失败（P-08）。
+  const pending = steps.some(st => st.status === "unconfirmed" || st.status === "manual_intervention" ||
+    (st.targets ?? []).some(t => t.status === "unconfirmed" || t.status === "manual_intervention")) ||
+    stack?.status === "unconfirmed" || stack?.status === "manual_intervention";
   const paramEntries = useMemo(() => Object.entries(stack?.parameters ?? {}).map(([key, value]) => ({ key, value })), [stack?.parameters]);
 
   if (stackQuery.isLoading) {
@@ -124,7 +133,14 @@ export function StackDetailPage() {
         subtitle={activeStep?.executorType}
         extra={
           <Flex gap={8} wrap align="center">
-            {canExec && (stack.status === "failed" || stack.status === "cancelled") && (
+            {canExec && pending && (
+              <>
+                <Button loading={act.isPending} onClick={() => void act.mutateAsync("reconcile")}>{S.reconcile}</Button>
+                <Button loading={act.isPending} onClick={() => setSettle("confirm-succeeded")}>{S.confirmSucceeded}</Button>
+                <Button danger loading={act.isPending} onClick={() => setSettle("abandon")}>{S.confirmFailed}</Button>
+              </>
+            )}
+            {canExec && (stack.status === "failed" || stack.status === "cancelled" || stack.status === "succeeded_with_warnings") && (
               <Button
                 type="primary"
                 loading={act.isPending}
@@ -142,7 +158,7 @@ export function StackDetailPage() {
                   void act.mutateAsync("retry");
                 }}
               >
-                {S.retry}
+                {stack.status === "succeeded_with_warnings" ? S.retryWarned : S.retry}
               </Button>
             )}
             {canExec && running && (
@@ -216,6 +232,18 @@ export function StackDetailPage() {
           />
         )}
       </Panel>
+      <ReasonModal
+        open={settle !== null}
+        optional
+        danger={settle === "abandon"}
+        title={settle === "abandon" ? S.confirmFailedTitle(stack.name) : S.confirmSucceededTitle(stack.name)}
+        submitText={settle === "abandon" ? S.confirmFailed : S.confirmSucceeded}
+        submitting={act.isPending}
+        onClose={() => setSettle(null)}
+        onSubmit={(rationale) => settle && act.mutateAsync({ action: settle, rationale }).then(() => setSettle(null))}
+      >
+        <p>{settle === "abandon" ? S.confirmFailedBody : S.confirmSucceededBody}</p>
+      </ReasonModal>
     </SplitPanel>
   );
 }

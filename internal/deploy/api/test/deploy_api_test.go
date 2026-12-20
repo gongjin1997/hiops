@@ -623,4 +623,15 @@ func TestDeployStackActionBusinessAndNormalPostgres(t *testing.T) {
 	if retryResp.StatusCode != http.StatusConflict || !strings.Contains(string(retryBody), "没有可重试的失败步骤") {
 		t.Fatalf("expected 409 no failed steps rejection, got %d %s", retryResp.StatusCode, string(retryBody))
 	}
+
+	// P-08: the stack offers reconcile / confirm-succeeded / abandon; on a finished stack
+	// they are refused with the execution's own reason instead of an unsupported action.
+	for action, want := range map[string]string{"confirm-succeeded": "仅待核对或需人工处理的执行允许确认成功", "abandon": "仅待核对或需人工处理的执行允许放弃"} {
+		resp := h.DoRaw(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/deploy/stacks/"+st.ID+"/actions/"+action, map[string]any{}, nil)
+		body, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusConflict || !strings.Contains(string(body), want) {
+			t.Fatalf("%s on a finished stack: got %d %s", action, resp.StatusCode, string(body))
+		}
+	}
 }

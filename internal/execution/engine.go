@@ -1290,6 +1290,12 @@ func (s *Service) AdvanceRun(ctx context.Context, runID string) (bool, error) {
 			}
 		}
 	} else {
+		// P-09: internal errors count only while they come one after another; a
+		// clean pass starts the count again instead of freezing the run after five
+		// errors spread over its whole life.
+		if _, err := tx2.ExecContext(ctx, `UPDATE exec_runs SET error_count=0 WHERE id=$1 AND error_count>0`, runID); err != nil {
+			return true, err
+		}
 		if err := s.recomputeStepAndRunStatusTx(ctx, tx2, runID, now2); err != nil {
 			return true, err
 		}

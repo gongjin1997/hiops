@@ -327,6 +327,19 @@ func (s *Service) RetryRun(ctx context.Context, envID, runID string, in Resoluti
 	if err := s.checkAPIRetry(ctx, tx, run, in.StepID); err != nil {
 		return Run{}, err
 	}
+	// P-07: a step that finished with warnings can be run again too, when it is
+	// the step asked for or when nothing failed.
+	hasFailed := false
+	for _, st := range run.Steps {
+		if st.Status == StatusFailed || st.Status == StatusCancelled || st.Status == StatusManualIntervention {
+			hasFailed = true
+		}
+	}
+	retryWarnings := in.StepID != "" || !hasFailed
+	retryable := func(status string) bool {
+		return status == StatusFailed || status == StatusCancelled || status == StatusManualIntervention ||
+			retryWarnings && status == StatusSucceededWithWarnings
+	}
 	// Re-acquire service-instance target locks for targets being retried!
 	var lockKeys []TargetLockKey
 	var retryStepIDs []string
@@ -335,12 +348,12 @@ func (s *Service) RetryRun(ctx context.Context, envID, runID string, in Resoluti
 		if in.StepID != "" && st.ID != in.StepID && st.StepKey != in.StepID {
 			continue
 		}
-		if st.Status != StatusFailed && st.Status != StatusCancelled && st.Status != StatusManualIntervention {
+		if !retryable(st.Status) {
 			continue
 		}
 		retryStepIDs = append(retryStepIDs, st.ID)
 		for _, tgt := range st.Targets {
-			if tgt.Status == StatusFailed || tgt.Status == StatusCancelled || tgt.Status == StatusManualIntervention {
+			if retryable(tgt.Status) {
 				retryTargetIDs = append(retryTargetIDs, tgt.ID)
 				svc := tgt.ServiceName
 				if svc == "" {

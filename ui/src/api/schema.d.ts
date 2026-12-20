@@ -1108,6 +1108,7 @@ export interface DeployStackActionRequest {
   confirmEnvironment?: string;
   rationale?: string;
   stepId?: string;
+  targetId?: string;
 }
 
 export interface DeployStackCreateRequest {

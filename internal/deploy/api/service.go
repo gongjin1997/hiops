@@ -280,6 +280,7 @@ type DeployRunGroupExecuteRequest struct {
 // DeployStackActionRequest is the optional request payload for POST /environments/{project}/deploy/stacks/{id}/actions/{action} (G01).
 type DeployStackActionRequest struct {
 	StepID             string `json:"stepId,omitempty" label:"目标步骤标识" desc:"重试或续跑时可选指定单个失败步骤"`
+	TargetID           string `json:"targetId,omitempty" label:"目标编号" desc:"核对、确认成功、确认失败时可选指定单个待核对目标"`
 	Rationale          string `json:"rationale,omitempty" label:"操作原因"`
 	ConfirmEnvironment string `json:"confirmEnvironment,omitempty" label:"生产环境确认名称" desc:"生产环境执行重试或续跑时须填写当前环境名称"`
 }
@@ -423,7 +424,7 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 	reg(httpx.RouteSpec{Method: "POST", Pattern: base + "/stacks", Permission: perm.PermDeployStackExecute, Scope: httpx.ScopeEnvironment, EnvParam: "project", Idempotent: true, Tag: "deploy", OperationID: "createDeployStack", Summary: "创建并经统一执行内核启动部署堆栈", Request: stackparams.CreateInput{}}, s.handleCreateStack)
 	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/stacks/{id}", Permission: perm.PermDeployStackRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "deploy", OperationID: "getDeployStack", Summary: "获取部署堆栈详情与内核运行状态"}, s.handleGetStack)
 	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/stacks/{id}/logs", Permission: perm.PermDeployStackRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "deploy", OperationID: "getDeployStackLogs", Summary: "查询部署堆栈事件与步骤日志"}, s.handleGetStackLogs)
-	reg(httpx.RouteSpec{Method: "POST", Pattern: base + "/stacks/{id}/actions/{action}", Permission: perm.PermDeployStackExecute, Scope: httpx.ScopeEnvironment, EnvParam: "project", Idempotent: true, Tag: "deploy", OperationID: "executeDeployStackAction", Summary: "执行部署堆栈命令（终止 cancel、重试失败步骤 retry、续跑 resume）", Request: DeployStackActionRequest{}}, s.handleStackAction)
+	reg(httpx.RouteSpec{Method: "POST", Pattern: base + "/stacks/{id}/actions/{action}", Permission: perm.PermDeployStackExecute, Scope: httpx.ScopeEnvironment, EnvParam: "project", Idempotent: true, Tag: "deploy", OperationID: "executeDeployStackAction", Summary: "执行部署堆栈命令（终止 cancel、重试失败或带警告步骤 retry、续跑 resume、核对 reconcile、确认成功 confirm-succeeded、确认失败 abandon）", Request: DeployStackActionRequest{}}, s.handleStackAction)
 }
 
 func (s *Service) handleStepTypes(w http.ResponseWriter, r *http.Request) {
@@ -1501,6 +1502,7 @@ func (s *Service) handleStackAction(w http.ResponseWriter, r *http.Request) {
 	}
 	in := execution.ResolutionInput{
 		StepID:    body.StepID,
+		TargetID:  body.TargetID,
 		Rationale: body.Rationale,
 		ActorID:   actor.ID,
 		ActorName: actor.Username,
@@ -1534,11 +1536,28 @@ func (s *Service) handleStackAction(w http.ResponseWriter, r *http.Request) {
 			_, _ = s.ExecutionService.AdvanceRun(r.Context(), run.ID)
 			run, _ = s.ExecutionService.GetRun(r.Context(), envID, run.ID)
 		}
+	// P-08: results that are unconfirmed or wait for a person can be settled from
+	// the stack itself, as on the execution page.
+	case "reconcile":
+		run, err = s.ExecutionService.ReconcileTarget(r.Context(), envID, st.ExecutionRunID, in)
+	case "confirm-succeeded":
+		run, err = s.ExecutionService.ConfirmSucceeded(r.Context(), envID, st.ExecutionRunID, in)
+	case "abandon":
+		run, err = s.ExecutionService.AbandonTarget(r.Context(), envID, st.ExecutionRunID, in)
 	default:
 		httpx.Fail(w, http.StatusBadRequest, "不支持的堆栈操作: "+action)
 		return
 	}
+	if err == nil && (action == "reconcile" || action == "confirm-succeeded" || action == "abandon") {
+		_, _ = s.ExecutionService.AdvanceRun(r.Context(), run.ID)
+		run, _ = s.ExecutionService.GetRun(r.Context(), envID, run.ID)
+	}
 	if err != nil {
+		var reason httpx.Rejection
+		if (action == "reconcile" || action == "confirm-succeeded" || action == "abandon") && errors.As(err, &reason) {
+			httpx.Fail(w, http.StatusConflict, string(reason))
+			return
+		}
 		writeStackActionError(w, r, action, err)
 		return
 	}

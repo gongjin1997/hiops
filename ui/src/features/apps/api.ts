@@ -395,11 +395,14 @@ export const useStackLogs = (env: string, id: string | undefined, running: boole
 export const createStack = (env: string, body: { name?: string; templateId: string; templateVersion: string; serviceName?: string; parameters?: Record<string, string>; confirmEnvironment?: string }, idempotencyKey: string) =>
   api.post<DeployStack>(envApi(env, "/deploy/stacks"), body, { idempotencyKey });
 
+/** 堆栈命令：终止、重试、续跑，以及待核对结果的核对、确认成功、确认失败（P-08）。 */
+export type StackAction = "cancel" | "retry" | "resume" | "reconcile" | "confirm-succeeded" | "abandon";
+
 export const executeStackAction = (
   env: string,
   id: string,
-  action: "cancel" | "retry" | "resume",
-  body: { stepId?: string; rationale?: string; confirmEnvironment?: string } = {},
+  action: StackAction,
+  body: { stepId?: string; targetId?: string; rationale?: string; confirmEnvironment?: string } = {},
 ) => api.post<DeployStack>(envApi(env, `/deploy/stacks/${enc(id)}/actions/${action}`), body, { idempotencyKey: newIdempotencyKey() });
 
 export const readStackOps = (env: string, stackId: string, signal: AbortSignal) =>

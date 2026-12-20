@@ -576,6 +576,17 @@ func TestFailurePoliciesRetryToleranceOnFailureContinuePostgres(t *testing.T) {
 	if gotCont.Status != execution.StatusSucceededWithWarnings || gotCont.Steps[0].Status != execution.StatusSucceededWithWarnings || gotCont.Steps[1].Status != execution.StatusSucceeded {
 		t.Fatalf("expected onFailure=continue -> succeeded_with_warnings + downstream succeeded, got %+v", gotCont)
 	}
+	// P-07: a run that finished with warnings can retry the warned step.
+	retried, err := execSvc.RetryRun(ctx, th.envID, runCont.ID, execution.ResolutionInput{ActorID: "admin"})
+	if err != nil {
+		t.Fatalf("retry of a run with warnings rejected: %v", err)
+	}
+	if retried.Status != execution.StatusRunning || retried.Steps[0].Status != execution.StatusPending || retried.Steps[1].Status != execution.StatusSucceeded {
+		t.Fatalf("retry should reset only the warned step, got run=%s steps=%s/%s", retried.Status, retried.Steps[0].Status, retried.Steps[1].Status)
+	}
+	if again := driveToTerminal(runCont.ID); again.Status != execution.StatusSucceededWithWarnings {
+		t.Fatalf("retried warned step should finish with warnings again, got %s", again.Status)
+	}
 
 	// 3. Host batching + failureTolerancePercent=25 (1 of 4 fails <= 25%) -> batch 2 proceeds -> succeeded_with_warnings!
 	cancelFalse := false
@@ -774,6 +785,43 @@ func TestUnconfirmedLateWritebackAndAuditedManualActionsPostgres(t *testing.T) {
 	var remainingLocks int
 	if err := th.db.QueryRowContext(ctx, `SELECT count(*) FROM exec_target_locks WHERE run_id=$1`, run3.ID).Scan(&remainingLocks); err != nil || remainingLocks != 0 {
 		t.Fatalf("expected target locks released on abandon, got %d err=%v", remainingLocks, err)
+	}
+
+	// P-09: internal errors only count while they come one after another; a clean pass resets the count.
+	run5, err := execSvc.CreateRun(ctx, execution.CreateRunRequest{
+		EnvID: th.envID, Kind: execution.KindTemplate, Name: "flaky-run", ServiceName: "svc-flaky", Actor: "admin",
+		Policy: execution.RunPolicy{MaxErrorCount: 2},
+		Steps:  []execution.StepSpec{{Key: "s1", Name: "偶发异常步骤", ExecutorType: "asyncProbe", Input: json.RawMessage(`{"hosts":["broken-target"]}`)}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	errorCount := func() int {
+		t.Helper()
+		var n int
+		if err := th.db.QueryRowContext(ctx, `SELECT error_count FROM exec_runs WHERE id=$1`, run5.ID).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	advance5 := func() {
+		_, _ = th.db.ExecContext(ctx, `UPDATE exec_runs SET due=now()-interval '1 second' WHERE id=$1`, run5.ID)
+		_, _ = execSvc.AdvanceRun(ctx, run5.ID)
+	}
+	forceQueryErr.Store(true)
+	for i := 0; i < 4 && errorCount() == 0; i++ {
+		advance5()
+	}
+	if errorCount() != 1 {
+		t.Fatalf("expected one internal error recorded, got %d", errorCount())
+	}
+	forceQueryErr.Store(false)
+	advance5()
+	if n := errorCount(); n != 0 {
+		t.Fatalf("expected a clean pass to reset error_count, got %d", n)
+	}
+	if got5, _ := execSvc.GetRun(ctx, th.envID, run5.ID); got5.Status == execution.StatusManualIntervention {
+		t.Fatalf("run frozen after a single internal error: %+v", got5)
 	}
 
 	// Verify all 3 manual actions wrote audit_env_events!
