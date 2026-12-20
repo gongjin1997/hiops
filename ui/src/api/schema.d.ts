@@ -1958,6 +1958,18 @@ export interface JobsapiCollectionDirectory {
   revision: number;
 }
 
+export interface JobsapiExecutionAccountView {
+  authKind?: string;
+  createdBy?: string;
+  description?: string;
+  envId?: string;
+  hasSecret?: boolean;
+  id?: string;
+  name?: string;
+  updatedAt?: string;
+  username?: string;
+}
+
 export interface K8sDriftCheckRequest {
   serviceName?: string;
 }
@@ -2711,8 +2723,11 @@ export interface PlanItemAttempt {
 export interface PlatformUpgradeHistoryItem {
   binaryDigest?: string;
   buildVersion?: string;
+  canCancel?: boolean;
   canClear?: boolean;
   canConfirm?: boolean;
+  canRetry?: boolean;
+  canceled?: boolean;
   createdAt?: string;
   eventType?: "first_install" | "upgrade" | "rollback" | "install";
   finishedAt?: string;
@@ -2730,7 +2745,11 @@ export interface PlatformUpgradeHistoryItem {
 
 export interface PlatformUpgradeStatus {
   candidateAvailable?: boolean;
+  candidateBinaryDigest?: string;
+  candidateBundleDigest?: string;
+  candidateETag?: string;
   candidateMessage?: string;
+  candidateSchemaVersion?: number;
   candidateVersion?: string;
   currentBuild?: string;
   currentDigest?: string;
@@ -4890,6 +4909,7 @@ export interface APIPaths {
   };
   "/environments/{project}/ops/accounts/{id}": {
     delete: { operationId: "deleteOpsAccount"; scope: "environment"; error: ErrorEnvelope };
+    get: { operationId: "getOpsAccount"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{project}/ops/commands": {
     post: { operationId: "executeOpsCommand"; scope: "environment"; error: ErrorEnvelope };
@@ -5365,8 +5385,14 @@ export interface APIPaths {
     delete: { operationId: "deleteSystemUpgradesId"; scope: "platform"; error: ErrorEnvelope };
     get: { operationId: "getSystemUpgradesId"; scope: "platform"; error: ErrorEnvelope };
   };
+  "/system/upgrades/{id}/actions/cancel": {
+    post: { operationId: "postSystemUpgradesIdActionsCancel"; scope: "platform"; error: ErrorEnvelope };
+  };
   "/system/upgrades/{id}/actions/confirm": {
     post: { operationId: "postSystemUpgradesIdActionsConfirm"; scope: "platform"; error: ErrorEnvelope };
+  };
+  "/system/upgrades/{id}/actions/retry": {
+    post: { operationId: "postSystemUpgradesIdActionsRetry"; scope: "platform"; error: ErrorEnvelope };
   };
   "/ui/header/apps": {
     get: { operationId: "getUiHeaderApps"; scope: "authenticated"; error: ErrorEnvelope };
