@@ -684,25 +684,17 @@ func (s *Service) executeFlowAction(w http.ResponseWriter, r *http.Request, acti
 			httpx.Fail(w, 409, "编排当前状态不允许重试或续跑")
 			return
 		}
-		if in.Key != "" {
-			res, rerr := tx.ExecContext(ctx, `UPDATE flow_steps SET state='pending', release_id=NULL, reason=''
- WHERE project_id=$1 AND run_id=$2 AND key=$3 AND state IN ('failed','skipped')`, p, id, in.Key)
-			if rerr != nil {
-				e = rerr
-			} else if n, _ := res.RowsAffected(); n == 0 {
+		var n int
+		n, e = s.retryFlowStepsTx(ctx, tx, p, id, in.Key, a.ID)
+		if e == nil && n == 0 {
+			if in.Key != "" {
 				e = httpx.ReleaseConflict("目标步骤未处于失败或已跳过状态")
-			}
-			if e == nil {
-				_, e = tx.ExecContext(ctx, `UPDATE flow_steps SET state='pending', reason='' WHERE project_id=$1 AND run_id=$2 AND state='skipped'`, p, id)
-			}
-		} else {
-			res, rerr := tx.ExecContext(ctx, `UPDATE flow_steps SET state='pending', release_id=NULL, reason=''
- WHERE project_id=$1 AND run_id=$2 AND state IN ('failed','skipped')`, p, id)
-			if rerr != nil {
-				e = rerr
-			} else if n, _ := res.RowsAffected(); n == 0 {
+			} else {
 				e = httpx.ReleaseConflict("当前运行没有失败或已跳过的步骤可供续跑")
 			}
+		}
+		if e == nil && in.Key != "" {
+			_, e = tx.ExecContext(ctx, `UPDATE flow_steps SET state='pending', reason='' WHERE project_id=$1 AND run_id=$2 AND state='skipped'`, p, id)
 		}
 		if e == nil {
 			_, e = tx.ExecContext(ctx, `UPDATE flow_runs SET state='running', ended_at=NULL WHERE project_id=$1 AND id=$2`, p, id)
@@ -714,6 +706,9 @@ func (s *Service) executeFlowAction(w http.ResponseWriter, r *http.Request, acti
 		}
 		if in.Action == "cancel" {
 			_, e = tx.ExecContext(ctx, "UPDATE flow_runs SET state='cancelling' WHERE project_id=$1 AND id=$2", p, id)
+			if e == nil {
+				e = cancelFlowReleasesTx(ctx, tx, p, id, a.ID)
+			}
 		} else {
 			next := "succeeded"
 			if in.Action == "reject" {
@@ -740,6 +735,90 @@ func (s *Service) executeFlowAction(w http.ResponseWriter, r *http.Request, acti
 		return
 	}
 	httpx.WriteJSON(w, 200, map[string]string{"id": id})
+}
+
+// cancelFlowReleasesTx stops the releases this run still has in flight
+// (R-03): cancelling a workflow cancels its running deploy steps too.
+func cancelFlowReleasesTx(ctx context.Context, tx *sql.Tx, p, id, actor string) error {
+	rows, err := tx.QueryContext(ctx, `SELECT r.id FROM flow_steps s JOIN release_records r ON r.id=s.release_id AND r.project_id=s.project_id
+ WHERE s.project_id=$1 AND s.run_id=$2 AND s.state='running' AND r.status IN ('queued','running') AND NOT r.cancel_requested ORDER BY s.key`, p, id)
+	if err != nil {
+		return err
+	}
+	var ids []string
+	for rows.Next() {
+		var rid string
+		if err := rows.Scan(&rid); err != nil {
+			rows.Close()
+			return err
+		}
+		ids = append(ids, rid)
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, rid := range ids {
+		if err := release.RequestReleaseCancelTx(ctx, tx, p, rid, actor); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// retryFlowStepsTx resets failed or skipped steps (one step when key is set)
+// and returns how many it reset. A deploy step whose release ran gets a retry
+// release of only its failed or cancelled nodes (R-04); a step that never
+// released, or whose nodes can no longer be retried, runs again from the template.
+func (s *Service) retryFlowStepsTx(ctx context.Context, tx *sql.Tx, p, id, key, actor string) (int, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT s.key,s.state,COALESCE(s.release_id,''),COALESCE(r.status,'')
+ FROM flow_steps s LEFT JOIN release_records r ON r.id=s.release_id AND r.project_id=s.project_id
+ WHERE s.project_id=$1 AND s.run_id=$2 AND s.state IN ('failed','skipped') AND ($3='' OR s.key=$3) ORDER BY s.key`, p, id, key)
+	if err != nil {
+		return 0, err
+	}
+	type step struct{ key, state, release, status string }
+	var steps []step
+	for rows.Next() {
+		var x step
+		if err := rows.Scan(&x.key, &x.state, &x.release, &x.status); err != nil {
+			rows.Close()
+			return 0, err
+		}
+		steps = append(steps, x)
+	}
+	if err := rows.Close(); err != nil {
+		return 0, err
+	}
+	if err := rows.Err(); err != nil {
+		return 0, err
+	}
+	for _, x := range steps {
+		if x.state == "failed" && x.release != "" && (x.status == "failed" || x.status == "cancelled") && s.Releases != nil {
+			idem := "flow-retry-" + id + "-" + x.key + "-" + store.UID()[:8]
+			rid, _, derr := s.Releases.DeriveReleaseTx(ctx, tx, p, x.release, actor, "retry", idem)
+			if derr == nil {
+				if _, err := tx.ExecContext(ctx, `UPDATE flow_steps SET state='running', release_id=$4, reason=$5 WHERE project_id=$1 AND run_id=$2 AND key=$3`,
+					p, id, x.key, rid, "只重试未成功的节点"); err != nil {
+					return 0, err
+				}
+				if err := flowEvent(ctx, tx, p, id, x.key, "running", actor, "只重试未成功的节点"); err != nil {
+					return 0, err
+				}
+				continue
+			}
+			var business *httpx.ReleaseError
+			if !errors.As(derr, &business) {
+				return 0, derr
+			}
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE flow_steps SET state='pending', release_id=NULL, reason='' WHERE project_id=$1 AND run_id=$2 AND key=$3`, p, id, x.key); err != nil {
+			return 0, err
+		}
+	}
+	return len(steps), nil
 }
 
 type flowStatus struct{ state, release, change string }
@@ -803,7 +882,14 @@ func (s *Service) AdvanceFlow(ctx context.Context, p, id string) error {
 			switch v.release {
 			case "succeeded":
 				e = set(n.Key, "succeeded", "", "节点执行已确认")
-			case "failed", "cancelled":
+			case "cancelled":
+				if state == "cancelling" {
+					// R-03: the workflow cancel stopped this release; the step is not a failure.
+					e = set(n.Key, "skipped", "", "编排已取消，发布已停止")
+				} else {
+					e = set(n.Key, "failed", "", "发布未成功")
+				}
+			case "failed":
 				e = set(n.Key, "failed", "", "发布未成功")
 			}
 		} else if v.state == "waiting" && n.Kind == "change" {

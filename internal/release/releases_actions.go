@@ -40,13 +40,23 @@ func (s *Service) CancelReleaseTransaction(ctx context.Context, project, id, act
 	if err := AuthorizeChange(ctx, tx, project, actor, "operator"); err != nil {
 		return err
 	}
+	if err := RequestReleaseCancelTx(ctx, tx, project, id, actor); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// RequestReleaseCancelTx registers a cancel on a queued or running release
+// inside the caller's transaction, which already holds the project lock. A
+// workflow uses it to stop its own release when the workflow is cancelled.
+func RequestReleaseCancelTx(ctx context.Context, tx *sql.Tx, project, id, actor string) error {
 	var status string
 	var already bool
 	if err := tx.QueryRowContext(ctx, `SELECT status,cancel_requested FROM release_records WHERE id=$1 AND project_id=$2`, id, project).Scan(&status, &already); err != nil {
 		return err
 	}
 	if already {
-		return tx.Commit()
+		return nil
 	}
 	if status != "queued" && status != "running" {
 		return httpx.ReleaseConflict("发布已结束")
@@ -69,10 +79,7 @@ SELECT $1,id,node_id,'task.cancelled','cancelled',progress,message FROM changed`
 	if err := refreshRelease(ctx, tx, id); err != nil {
 		return err
 	}
-	if err := audit.Record(ctx, tx, project, actor, "release.cancel", id); err != nil {
-		return err
-	}
-	return tx.Commit()
+	return audit.Record(ctx, tx, project, actor, "release.cancel", id)
 }
 
 // ReleaseActionConfirmRequest is the optional request payload for retrying or rolling back a release (G01).
@@ -131,6 +138,17 @@ func (s *Service) DeriveReleaseTransaction(ctx context.Context, project, source,
 	if err := AuthorizeChange(ctx, tx, project, actor, "operator"); err != nil {
 		return "", false, err
 	}
+	id, created, err := s.DeriveReleaseTx(ctx, tx, project, source, actor, operation, key)
+	if err != nil || !created {
+		return id, created, err
+	}
+	return id, true, tx.Commit()
+}
+
+// DeriveReleaseTx creates a retry or rollback of source inside the caller's
+// transaction, which already holds the project lock and checked the actor. A
+// retry only takes the nodes that failed or were cancelled.
+func (s *Service) DeriveReleaseTx(ctx context.Context, tx *sql.Tx, project, source, actor, operation, key string) (string, bool, error) {
 	fingerprint := ReleaseHash([]byte(operation + ":" + source))
 	if existing, err := findReleaseRequest(ctx, tx, project, actor, key, fingerprint); err != nil || existing != "" {
 		return existing, false, err
@@ -172,7 +190,7 @@ func (s *Service) DeriveReleaseTransaction(ctx context.Context, project, source,
 			return "", false, err
 		}
 	}
-	return id, true, tx.Commit()
+	return id, true, nil
 }
 
 func storedReleasePayload(ctx context.Context, tx *sql.Tx, project, id string) (ReleasePayload, error) {
