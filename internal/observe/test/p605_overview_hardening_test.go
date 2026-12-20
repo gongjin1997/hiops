@@ -5,13 +5,16 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"reflect"
+	"slices"
 	"testing"
 	"time"
 
 	"hiops/internal/app"
 	"hiops/internal/delivery/site"
+	"hiops/internal/execution"
 	"hiops/internal/httpx"
 	"hiops/internal/observe"
 	"hiops/internal/store"
@@ -403,5 +406,152 @@ func TestP605VersionDistributionMixedEmptyDeletedEnvAndPermsPostgres(t *testing.
 	}
 	if st, _ := p605DoGet(t, handler, "/api/v1/environments/main/metrics/business", readerCookie); st != http.StatusNotFound {
 		t.Fatalf("revoked member env metrics status=%d want=404", st)
+	}
+}
+
+func TestP605ExecutionsBareDateSiteTimezoneAndDSTPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	env, _ := u01CreateEnv(t, h, "p605-tz-exec")
+
+	// Cross-day boundary runs + DST 23h (2026-03-08) & 25h (2026-11-01) in America/New_York:
+	// - sh-next:    2026-12-18T17:30:00Z -> Asia/Shanghai 2026-12-19 01:30 | UTC/NY 2026-12-18
+	// - ny-prev:    2026-12-19T02:30:00Z -> Asia/Shanghai/UTC 2026-12-19   | NY 2026-12-18 21:30
+	// - common-19:  2026-12-19T12:00:00Z -> 2026-12-19 in all 3 zones
+	// - dst23-end:  2026-03-09T03:59:59Z -> NY 2026-03-08 23:59:59 EDT (last second of 23h day)
+	// - dst23-next: 2026-03-09T04:00:00Z -> NY 2026-03-09 00:00:00 EDT (first second of next day, <24h after 03-08 00:00 EST!)
+	// - dst25-late: 2026-11-02T04:30:00Z -> NY 2026-11-01 23:30:00 EST (25th hour of 25h day, >24h after 11-01 00:00 EDT!)
+	// - dst25-next: 2026-11-02T05:00:00Z -> NY 2026-11-02 00:00:00 EST (first second of next day)
+	seed := []struct {
+		id string
+		ts string
+	}{
+		{"sh-next", "2026-12-18T17:30:00Z"},
+		{"ny-prev", "2026-12-19T02:30:00Z"},
+		{"common-19", "2026-12-19T12:00:00Z"},
+		{"dst23-end", "2026-03-09T03:59:59Z"},
+		{"dst23-next", "2026-03-09T04:00:00Z"},
+		{"dst25-late", "2026-11-02T04:30:00Z"},
+		{"dst25-next", "2026-11-02T05:00:00Z"},
+	}
+	for _, s := range seed {
+		at, err := time.Parse(time.RFC3339, s.ts)
+		if err != nil {
+			t.Fatalf("parse %s: %T", s.id, err)
+		}
+		u01SeedExecRun(t, h.DB, env, s.id, execution.KindOpsJob, "", "failed", at)
+	}
+
+	queryIDs := func(q string) []string {
+		t.Helper()
+		p := n02List(t, h, env, q)
+		ids := make([]string, 0, len(p.Items))
+		for _, it := range p.Items {
+			ids = append(ids, it.ID)
+		}
+		slices.Sort(ids)
+		return ids
+	}
+	assertIDs := func(label, q string, want ...string) {
+		t.Helper()
+		got := queryIDs(q)
+		slices.Sort(want)
+		if !slices.Equal(got, want) {
+			t.Fatalf("%s (%s): got=%v want=%v", label, q, got, want)
+		}
+	}
+
+	// 1. Default site timezone (Asia/Shanghai): bare dates align to +08:00 business day.
+	assertIDs("shanghai 12-18", "from=2026-12-18&to=2026-12-18")
+	assertIDs("shanghai 12-19", "from=2026-12-19&to=2026-12-19", "common-19", "ny-prev", "sh-next")
+
+	// 2. Explicit timezone=UTC override aligns bare dates to UTC.
+	assertIDs("utc 12-18", "from=2026-12-18&to=2026-12-18&timezone=UTC", "sh-next")
+	assertIDs("utc 12-19", "from=2026-12-19&to=2026-12-19&timezone=UTC", "common-19", "ny-prev")
+
+	// 3. RFC3339 with explicit offset / Z keeps exact instant filtering regardless of site timezone.
+	assertIDs("rfc3339 offset", "from="+url.QueryEscape("2026-12-19T01:00:00+08:00")+"&to="+url.QueryEscape("2026-12-19T02:00:00+08:00"), "sh-next")
+	assertIDs("rfc3339 utc", "from="+url.QueryEscape("2026-12-19T02:00:00Z")+"&to="+url.QueryEscape("2026-12-19T03:00:00Z"), "ny-prev")
+
+	// 4. Switch site timezone to America/New_York and verify cross-day + DST 23h & 25h boundaries.
+	h.API(http.MethodPut, "/api/v1/system/settings/site", map[string]any{
+		"name":     "P605-NY",
+		"timezone": "America/New_York",
+	}, http.StatusOK, nil)
+	assertIDs("ny 12-18", "from=2026-12-18&to=2026-12-18", "ny-prev", "sh-next")
+	assertIDs("ny 12-19", "from=2026-12-19&to=2026-12-19", "common-19")
+	assertIDs("ny dst 23h day", "from=2026-03-08&to=2026-03-08", "dst23-end")
+	assertIDs("ny dst 23h next", "from=2026-03-09&to=2026-03-09", "dst23-next")
+	assertIDs("ny dst 25h day", "from=2026-11-01&to=2026-11-01", "dst25-late")
+	assertIDs("ny dst 25h next", "from=2026-11-02&to=2026-11-02", "dst25-next")
+
+	// 5. Invalid timezone returns 400.
+	h.API(http.MethodGet, "/api/v1/environments/"+env+"/executions?from=2026-12-19&timezone=Bad/Zone", nil, http.StatusBadRequest, nil)
+}
+
+func TestP605BusinessMetricsQueueBreakdownTargetParityPostgres(t *testing.T) {
+	dsn := os.Getenv(testkit.DatabaseEnv)
+	if dsn == "" {
+		t.Skip("requires isolated Postgres")
+	}
+	db := testkit.FreshDB(t, dsn)
+	srv, err := app.New(t.Context(), db, app.Options{EnvironmentDSN: dsn, AdminPassword: rand.Text() + "-Aa2"})
+	if err != nil {
+		t.Fatalf("app.New failed: %T", err)
+	}
+	defer srv.Close()
+
+	adminCookie := p605NewSession(t, srv, "initial-admin")
+	handler := srv.Handler(nil)
+
+	if _, err := db.Exec(`INSERT INTO env_environments(id,name,environment_class) VALUES('env-del-q','已删队列环境','staging')`); err != nil {
+		t.Fatalf("seed deleted env failed: %T", err)
+	}
+	if _, err := db.Exec(`UPDATE env_environments SET deleted_at=now() WHERE id='env-del-q'`); err != nil {
+		t.Fatalf("soft-delete env failed: %T", err)
+	}
+
+	// Main env: 1 run-level unconfirmed + 1 run-level manual_intervention + 1 running run with
+	// 1 unconfirmed target and 1 manual_intervention target -> both top-level and breakdown must be (2, 2).
+	// Deleted env: 1 running run with stuck targets -> excluded from platform top-level and breakdown.
+	if _, err := db.Exec(`INSERT INTO exec_runs(id,env_id,kind,name,status,actor,created_at,updated_at) VALUES
+ ('r-run-u','main','ops_job','run-u','unconfirmed','initial-admin',now(),now()),
+ ('r-run-m','main','ops_job','run-m','manual_intervention','initial-admin',now(),now()),
+ ('r-active','main','ops_job','run-active','running','initial-admin',now(),now()),
+ ('r-del-active','env-del-q','ops_job','del-active','running','initial-admin',now(),now())`); err != nil {
+		t.Fatalf("seed exec_runs failed: %T", err)
+	}
+	if _, err := db.Exec(`INSERT INTO exec_steps(id,run_id,step_key,name,executor_type,status) VALUES
+ ('st-main','r-active','s1','step-1','node_agent','running'),
+ ('st-del','r-del-active','s1','step-1','node_agent','running')`); err != nil {
+		t.Fatalf("seed exec_steps failed: %T", err)
+	}
+	if _, err := db.Exec(`INSERT INTO exec_targets(id,run_id,step_id,target_kind,target_key,status) VALUES
+ ('t-main-u','r-active','st-main','host','host-1','unconfirmed'),
+ ('t-main-m','r-active','st-main','host','host-2','manual_intervention'),
+ ('t-del-u','r-del-active','st-del','host','host-del-1','unconfirmed'),
+ ('t-del-m','r-del-active','st-del','host','host-del-2','manual_intervention')`); err != nil {
+		t.Fatalf("seed exec_targets failed: %T", err)
+	}
+
+	for _, ep := range []string{"/api/v1/environments/main/metrics/business", "/api/v1/system/metrics/business"} {
+		st, body := p605DoGet(t, handler, ep, adminCookie)
+		if st != http.StatusOK {
+			t.Fatalf("GET %s status=%d want=200", ep, st)
+		}
+		var rep observe.BusinessMetricsReport
+		if err := json.Unmarshal(body, &rep); err != nil {
+			t.Fatalf("decode %s: %T", ep, err)
+		}
+		if rep.UnconfirmedCount != 2 || rep.ManualInterventionCount != 2 {
+			t.Fatalf("%s top-level mismatch: unconf=%d manual=%d want=2,2", ep, rep.UnconfirmedCount, rep.ManualInterventionCount)
+		}
+		if len(rep.EnvironmentQueueBreakdown) != 1 || rep.EnvironmentQueueBreakdown[0].EnvID != "main" {
+			t.Fatalf("%s breakdown env count mismatch: len=%d", ep, len(rep.EnvironmentQueueBreakdown))
+		}
+		b := rep.EnvironmentQueueBreakdown[0]
+		if b.UnconfirmedCount != rep.UnconfirmedCount || b.ManualInterventionCount != rep.ManualInterventionCount {
+			t.Fatalf("%s breakdown/top-level mismatch: breakdown=(%d,%d) top=(%d,%d)",
+				ep, b.UnconfirmedCount, b.ManualInterventionCount, rep.UnconfirmedCount, rep.ManualInterventionCount)
+		}
 	}
 }

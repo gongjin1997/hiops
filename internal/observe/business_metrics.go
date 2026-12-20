@@ -92,15 +92,16 @@ func queryBusinessMetricsTx(ctx context.Context, tx *sql.Tx, envID string) (Busi
 		CollectedAt:               time.Now().UTC(),
 	}
 
-	var hasExecRuns, hasPrechecks, hasLiveInv, hasIncidents, hasProjects, hasPlanItems, hasEnvs bool
+	var hasExecRuns, hasExecTargets, hasPrechecks, hasLiveInv, hasIncidents, hasProjects, hasPlanItems, hasEnvs bool
 	if err := tx.QueryRowContext(ctx, `SELECT
  to_regclass('exec_runs') IS NOT NULL,
+ to_regclass('exec_targets') IS NOT NULL,
  to_regclass('delivery_precheck_runs') IS NOT NULL,
  to_regclass('delivery_live_inventory') IS NOT NULL,
  to_regclass('observe_incidents') IS NOT NULL,
  to_regclass('delivery_v2_projects') IS NOT NULL,
  to_regclass('delivery_v2_plan_items') IS NOT NULL,
- to_regclass('env_environments') IS NOT NULL`).Scan(&hasExecRuns, &hasPrechecks, &hasLiveInv, &hasIncidents, &hasProjects, &hasPlanItems, &hasEnvs); err != nil {
+ to_regclass('env_environments') IS NOT NULL`).Scan(&hasExecRuns, &hasExecTargets, &hasPrechecks, &hasLiveInv, &hasIncidents, &hasProjects, &hasPlanItems, &hasEnvs); err != nil {
 		return rep, err
 	}
 
@@ -141,18 +142,6 @@ WHERE ($1='' OR env_id=$1)`+activeEnvFilter("exec_runs.env_id"), envID).Scan(
 			return rep, err
 		}
 
-		// Also include target-level unconfirmed / manual_intervention if any step target is stuck while run isn't yet terminal.
-		var targetUnconf, targetManual int64
-		if err := tx.QueryRowContext(ctx, `SELECT
- COUNT(*) FILTER (WHERE t.status='unconfirmed'),
- COUNT(*) FILTER (WHERE t.status='manual_intervention')
-FROM exec_targets t
-JOIN exec_runs r ON r.id=t.run_id
-WHERE ($1='' OR r.env_id=$1)`+activeEnvFilter("r.env_id")+` AND r.status NOT IN ('unconfirmed','manual_intervention')`, envID).Scan(&targetUnconf, &targetManual); err == nil {
-			rep.UnconfirmedCount += targetUnconf
-			rep.ManualInterventionCount += targetManual
-		}
-
 		rows, err := tx.QueryContext(ctx, `SELECT
  env_id,
  COUNT(*) FILTER (WHERE status='pending'),
@@ -188,6 +177,43 @@ ORDER BY env_id ASC`, envID)
 			return rep, err
 		}
 		rows.Close()
+
+		// Also include target-level unconfirmed / manual_intervention if any step target is stuck while run isn't yet terminal,
+		// keeping top-level totals and per-environment breakdown consistent in the same snapshot.
+		if hasExecTargets {
+			tRows, err := tx.QueryContext(ctx, `SELECT
+ r.env_id,
+ COUNT(*) FILTER (WHERE t.status='unconfirmed'),
+ COUNT(*) FILTER (WHERE t.status='manual_intervention')
+FROM exec_targets t
+JOIN exec_runs r ON r.id=t.run_id
+WHERE ($1='' OR r.env_id=$1)`+activeEnvFilter("r.env_id")+`
+  AND r.status NOT IN ('unconfirmed','manual_intervention')
+  AND t.status IN ('unconfirmed','manual_intervention')
+GROUP BY r.env_id
+ORDER BY r.env_id ASC`, envID)
+			if err != nil {
+				return rep, err
+			}
+			for tRows.Next() {
+				var id string
+				var targetUnconf, targetManual int64
+				if err := tRows.Scan(&id, &targetUnconf, &targetManual); err != nil {
+					tRows.Close()
+					return rep, err
+				}
+				rep.UnconfirmedCount += targetUnconf
+				rep.ManualInterventionCount += targetManual
+				cur := getEnv(id)
+				cur.UnconfirmedCount += targetUnconf
+				cur.ManualInterventionCount += targetManual
+			}
+			if err := tRows.Err(); err != nil {
+				tRows.Close()
+				return rep, err
+			}
+			tRows.Close()
+		}
 	}
 
 	if hasPrechecks {
