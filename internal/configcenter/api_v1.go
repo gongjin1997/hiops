@@ -196,7 +196,14 @@ func (a V1API) RegisterRoutes(m *http.ServeMux) {
 	})
 	register(http.MethodPost, "/master-data", perm.PermConfigMasterdataWrite, "新建基础数据节点", a.handleUpsertMasterData, MasterDataWriteRequest{}, MasterDataWriteResponse{})
 	register(http.MethodPut, "/master-data/{id}", perm.PermConfigMasterdataWrite, "更新基础数据节点", a.handleUpsertMasterData, MasterDataWriteRequest{}, MasterDataWriteResponse{})
-	reg(http.MethodDelete, "/master-data/{id}", perm.PermConfigMasterdataWrite, "删除基础数据节点", a.handleDeleteMasterData)
+	reg(http.MethodDelete, "/master-data/{id}", perm.PermConfigMasterdataWrite, "删除基础数据节点", func(w http.ResponseWriter, r *http.Request) {
+		masterdata.ServeDelete(w, r, masterdata.DeleteDeps{
+			ControlDB:   a.ControlDB,
+			ProjectAuth: a.ProjectAuth,
+			OpenEnvDB:   a.OpenEnvDB,
+			RecordAudit: a.recordAudit,
+		})
+	})
 }
 
 func (a V1API) recordAudit(ctx context.Context, envID string, actor httpx.Actor, action, resourceID string, detail map[string]any) {
@@ -1185,28 +1192,4 @@ ON CONFLICT(id) DO UPDATE SET payload=EXCLUDED.payload
 	}
 	a.recordAudit(r.Context(), envID, actor, "config.master_data.save", id, map[string]any{"sourceType": in.SourceType, "sourceName": in.SourceName})
 	httpx.WriteJSON(w, status, payload)
-}
-
-func (a V1API) handleDeleteMasterData(w http.ResponseWriter, r *http.Request) {
-	actor, ok := a.ProjectAuth(w, r, "operator")
-	if !ok {
-		return
-	}
-	envID, id := r.PathValue("project"), strings.TrimSpace(r.PathValue("id"))
-	envDB, _, err := a.OpenEnvDB(r.Context(), envID)
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	res, err := envDB.ExecContext(r.Context(), `DELETE FROM config_master_data WHERE id=$1`, id)
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		httpx.Fail(w, http.StatusNotFound, "基础数据节点不存在")
-		return
-	}
-	a.recordAudit(r.Context(), envID, actor, "config.master_data.delete", id, nil)
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"deleted": true, "id": id})
 }
