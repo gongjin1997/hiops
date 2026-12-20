@@ -1203,6 +1203,7 @@ func (s *Service) handleCreateStack(w http.ResponseWriter, r *http.Request) {
 	var tpl TemplateRecord
 	var fields httpx.FieldErrors
 	var selection *stackSelection
+	var protectedKeys map[string]bool
 	if in.WithSources {
 		req := in.Selection()
 		if !req.Validate(w) {
@@ -1238,6 +1239,7 @@ func (s *Service) handleCreateStack(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		tpl = snapshot.TemplateRecord
+		protectedKeys = stackparams.ProtectedKeys(snapshot.doc)
 	}
 	if len(tpl.Steps) == 0 {
 		httpx.FailField(w, "steps", "模板未包含任何步骤，不能创建部署堆栈")
@@ -1249,7 +1251,7 @@ func (s *Service) handleCreateStack(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	resolvedParams := ResolveStackParameters(&fields, tpl.Parameters, in.Parameters)
-	builder := stepContext{ctx: r.Context(), db: envDB, app: appID, actor: actor.ID, confirm: in.ConfirmEnvironment, apiParams: map[string]bool{}, values: resolvedParams}
+	builder := stepContext{ctx: r.Context(), db: envDB, app: appID, actor: actor.ID, confirm: in.ConfirmEnvironment, apiParams: map[string]bool{}, protected: protectedKeys, definitions: tpl.Parameters, values: resolvedParams}
 	steps, err := s.deploymentSpecs(r, builder, &fields, availability, tpl, 0, "", nil)
 	if err != nil {
 		repositoryStepError(w, err)

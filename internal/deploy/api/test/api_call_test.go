@@ -760,3 +760,68 @@ func TestStackLogsHandlesReadFailureAndEmptyEvents(t *testing.T) {
 	invokeAPI(t, noExecMux, "GET", "deploy/stacks/stack/logs", nil, 500)
 	invokeAPI(t, noExecMux, "GET", "deploy/stacks/empty-run/logs", nil, 200)
 }
+
+func TestStackAndRunGroupNeverPersistSensitiveParameters(t *testing.T) {
+	f := newAPIFixture(t)
+	mux, _ := f.routes()
+	const secretVal = "TOP_SECRET_STACK_PARAM_9182"
+
+	// 1. Single-template stack must never store or return sensitive parameter values in stack.parameters.
+	tplID := saveAPI(t, mux, apiMap{
+		"name": "sensitive-param-tpl",
+		"parameters": []any{
+			apiMap{"key": "envTag", "type": "string", "defaultValue": "staging-x"},
+			apiMap{"key": "deploySecret", "type": "string", "sensitive": true},
+		},
+		"steps": []any{apiMap{"key": "begin", "type": "startStep", "name": "开始"}},
+	})
+	rawCreate := invokeAPI(t, mux, "POST", "deploy/stacks", apiMap{
+		"templateId": tplID,
+		"parameters": apiMap{"envTag": "staging-x", "deploySecret": secretVal},
+	}, 202)
+	var st api.StackRecord
+	if json.Unmarshal(rawCreate, &st) != nil || st.ID == "" {
+		t.Fatal("decode created stack failed")
+	}
+	if bytes.Contains(rawCreate, []byte(secretVal)) || st.Parameters["deploySecret"] != "" || st.Parameters["envTag"] != "staging-x" {
+		t.Fatal("single stack creation leaked sensitive parameter or lost shared parameter")
+	}
+	if bytes.Contains(f.docs[st.ID], []byte(secretVal)) {
+		t.Fatal("sensitive parameter persisted to deploy_stacks payload")
+	}
+	rawGet := invokeAPI(t, mux, "GET", "deploy/stacks/"+st.ID, nil, 200)
+	if bytes.Contains(rawGet, []byte(secretVal)) {
+		t.Fatal("GET /deploy/stacks/{id} leaked sensitive parameter")
+	}
+
+	// 2. Run-group execution must redact any parameter marked sensitive on ANY member template.
+	plainTplID := saveAPI(t, mux, apiMap{
+		"name": "plain-member-tpl",
+		"parameters": []any{
+			apiMap{"key": "envTag", "type": "string", "defaultValue": "staging-x"},
+			apiMap{"key": "deploySecret", "type": "string"},
+		},
+		"steps": []any{apiMap{"key": "begin", "type": "startStep", "name": "开始"}},
+	})
+	var rg api.RunGroupRecord
+	rawRG := invokeAPI(t, mux, "POST", "deploy/run-groups", apiMap{
+		"name": "sensitive-rg",
+		"members": []any{
+			apiMap{"key": "m1", "templateId": tplID},
+			apiMap{"key": "m2", "templateId": plainTplID},
+		},
+	}, 201)
+	if json.Unmarshal(rawRG, &rg) != nil || rg.ID == "" {
+		t.Fatal("decode run group failed")
+	}
+	rawExec := invokeAPI(t, mux, "POST", "deploy/run-groups/"+rg.ID+"/execute", apiMap{
+		"parameters": apiMap{"envTag": "staging-x", "deploySecret": secretVal},
+	}, 202)
+	var rgStack api.StackRecord
+	if json.Unmarshal(rawExec, &rgStack) != nil || rgStack.ID == "" {
+		t.Fatal("decode run group stack failed")
+	}
+	if bytes.Contains(rawExec, []byte(secretVal)) || bytes.Contains(f.docs[rgStack.ID], []byte(secretVal)) || rgStack.Parameters["envTag"] != "staging-x" {
+		t.Fatal("run group stack leaked sensitive parameter or lost shared parameter")
+	}
+}

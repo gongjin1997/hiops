@@ -44,6 +44,7 @@ type stepContext struct {
 	confirm         string
 	sourceVersionID string
 	apiParams       map[string]bool
+	protected       map[string]bool
 	definitions     []TemplateParam
 	groupDefs       []TemplateParam
 	values          map[string]string
