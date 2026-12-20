@@ -61,6 +61,11 @@ func TestSystemUpgradeCandidateCancelRetryPostgres(t *testing.T) {
 	if row := do(cancel, 200); row["stage"] != "end" || row["id"] != canceled || row["status"] != "fail" {
 		t.Fatal("unexpected cancellation receipt")
 	}
+	detail := e06DoJSON(t, api, "GET", base+"/"+canceled, nil, admin, 200)["info"].(map[string]any)
+	history := list()["history"].([]any)[0].(map[string]any)
+	if history["canceled"] != true || detail["canceled"] != true || history["canRetry"] != false {
+		t.Fatal("an abandoned task must be distinguished from a failed installation")
+	}
 	do(cancel, 409)
 	do("/"+canceled+"/actions/confirm", 409)
 	do("/"+canceled+"/actions/retry", 409)
@@ -74,7 +79,7 @@ func TestSystemUpgradeCandidateCancelRetryPostgres(t *testing.T) {
 		t.Fatal("expected a failed install")
 	}
 	row := list()["history"].([]any)[0].(map[string]any)
-	if row["id"] != failed || row["canRetry"] != true || row["message"] != upgrade.ErrPreviousRestored.Error() {
+	if row["id"] != failed || row["canRetry"] != true || row["canceled"] != false || row["message"] != upgrade.ErrPreviousRestored.Error() {
 		t.Fatal("failed upgrade must report only verified recovery")
 	}
 	retry := "/" + failed + "/actions/retry"

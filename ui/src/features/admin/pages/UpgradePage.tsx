@@ -73,7 +73,7 @@ function detailStage(info: Info) {
 
 function eventLabel(row: RecordData, legacy: boolean) {
   if (row.recordKind === "upgrade" || (legacy && isLegacy(row))) {
-    return statusOf(row) === "fail" ? L.failed : L.upgrade;
+    return statusOf(row) === "fail" && !row.canceled ? L.failed : L.upgrade;
   }
   if (row.recordKind !== "installation") return L.unknown;
   switch (row.eventType) {
@@ -140,7 +140,7 @@ function startable(data: UpgradeListResponse) {
 }
 
 function retryable(data: UpgradeListResponse, row: UpgradeHistoryItem) {
-  return row.canRetry === true && row.recordKind === "upgrade" && row.status === "fail" && row.stage === "end" &&
+  return !row.canceled && row.canRetry === true && row.recordKind === "upgrade" && row.status === "fail" && row.stage === "end" &&
     row.version === startable(data) && row.schemaVersion === data.candidateSchemaVersion &&
     row.binaryDigest === data.candidateBinaryDigest && validId(row.id);
 }
@@ -174,7 +174,7 @@ function sameRecord(row: UpgradeHistoryItem, info: Info, legacy: boolean) {
   if (stage === "end" ? info.stage !== "end" :
     ["manualConfirm", "install", "end"].includes(info.stage) && info.stage !== stage) return false;
   if (legacy !== isLegacy(info) || legacy !== isLegacy(row)) return false;
-  return row.id === info.id && row.recordKind === info.recordKind && row.eventType === info.eventType
+  return row.id === info.id && row.canceled === info.canceled && row.recordKind === info.recordKind && row.eventType === info.eventType
     && row.canConfirm === info.canConfirm && row.canClear === info.canClear
     && row.version === info.version && row.schemaVersion === info.schemaVersion
     && row.productVersion === info.productVersion && row.versionRecorded === info.versionRecorded
@@ -190,6 +190,7 @@ function readError(error: unknown) {
 
 function Status({ row }: { row: RecordData }) {
   const status = statusOf(row);
+  if (row.canceled && status === "fail") return <StatusDot tone="neutral">{L.abandoned}</StatusDot>;
   return <StatusDot tone={libStatusOf("upgrade", status).tone}>{Object.hasOwn(UP.statuses, status) ? UP.statuses[status] : L.unknown}</StatusDot>;
 }
 
@@ -490,7 +491,8 @@ function RecordDetails({ info, logs, legacy, mismatch }: UpgradeDetailResponse &
           {logs.map(lg => (
             <div key={lg.id} className={s.logItem}>
               <div className={s.logMeta}>
-                <StatusDot tone={libStatusOf("upgrade", lg.status).tone}>{Object.hasOwn(UP.statuses, lg.status) ? UP.statuses[lg.status] : L.unknown}</StatusDot>
+                {lg.status === "canceled" ? <StatusDot tone="neutral">{L.abandoned}</StatusDot> :
+                  <StatusDot tone={libStatusOf("upgrade", lg.status).tone}>{Object.hasOwn(UP.statuses, lg.status) ? UP.statuses[lg.status] : L.unknown}</StatusDot>}
                 <Time value={lg.createTime} />
               </div>
               <div className={s.channelLabel}>{lg.logText}</div>

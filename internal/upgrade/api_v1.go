@@ -43,6 +43,7 @@ func init() {
 					"binaryDigest":    map[string]any{"type": "string"},
 					"message":         map[string]any{"type": "string"},
 					"canConfirm":      map[string]any{"type": "boolean"},
+					"canceled":        map[string]any{"type": "boolean"},
 					"canCancel":       map[string]any{"type": "boolean"},
 					"canRetry":        map[string]any{"type": "boolean"},
 					"canClear":        map[string]any{"type": "boolean"},
@@ -402,7 +403,13 @@ func (s *Service) decideV1Upgrade(w http.ResponseWriter, r *http.Request, cancel
 		httpx.Fail(w, http.StatusConflict, "升级任务不存在或不在待确认状态")
 		return
 	}
-	if _, err = tx.ExecContext(r.Context(), `INSERT INTO upgrade_events(upgrade_id,stage,status,actor,message) VALUES($1,$2,$3,$4,$5)`, id, stage, status, actor.ID, message); err != nil {
+	// The legacy record status has no cancellation value. Preserve the
+	// decision on the event so readers need not infer it from message text.
+	eventStatus := status
+	if cancel {
+		eventStatus = "canceled"
+	}
+	if _, err = tx.ExecContext(r.Context(), `INSERT INTO upgrade_events(upgrade_id,stage,status,actor,message) VALUES($1,$2,$3,$4,$5)`, id, stage, eventStatus, actor.ID, message); err != nil {
 		httpx.InternalError(w, err)
 		return
 	}

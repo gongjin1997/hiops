@@ -364,6 +364,7 @@ export interface SSOProviderView {
 type UpgradeVersionSource = "release" | "installation" | "runtime" | "unrecorded";
 
 interface UpgradeMetadata {
+  canceled?: boolean;
   recordKind?: "installation" | "upgrade";
   eventType?: "first_install" | "install" | "upgrade" | "rollback";
   productVersion?: string;

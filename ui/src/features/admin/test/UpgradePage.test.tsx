@@ -632,7 +632,7 @@ describe("候选发行包与人工决定", () => {
   it("详情放弃先重读再按号提交，不能误确认安装", async () => {
     const item = { ...waiting, canCancel: true };
     const { writes, data } = mount({ rows: [item], write: () => {
-      const ended = { ...item, status: "fail", stage: "end", canCancel: false, canConfirm: false, canClear: true };
+      const ended = { ...item, canceled: true, status: "fail", stage: "end", canCancel: false, canConfirm: false, canClear: true };
       data.history = [ended];
       return Response.json(ended);
     } });
@@ -643,6 +643,8 @@ describe("候选发行包与人工决定", () => {
     expect(writes).toHaveLength(0);
     fireEvent.click(inDialog(L.cancelUpgrade));
     await screen.findByText(L.canceled);
+    expect(row(item.id).getByText(L.abandoned)).toBeTruthy();
+    expect(row(item.id).queryByText(L.failed)).toBeNull();
     expect(writes.map(r => r.path)).toEqual([base + "/waiting/actions/cancel"]);
     expect(writes[0].key).toBeTruthy();
   });
