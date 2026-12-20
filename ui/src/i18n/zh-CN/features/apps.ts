@@ -375,6 +375,7 @@ export const apps = {
         runId: "执行编号",
       },
       targetCols: { target: "目标", kind: "类型", status: "状态", attempts: "尝试", message: "说明" },
+      targetKinds: { host: "主机", container: "容器", external: "外部" } as Record<string, string>,
       opsStatusTitle: "服务状态检查",
       opsCheckNow: "立即检查",
       opsChecked: "状态检查已触发",

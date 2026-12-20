@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Button, Input, Select, Flex } from "antd";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { msg } from "@/i18n";
+import { middleEllipsis } from "@/lib/format";
 import { isApiError } from "@/lib/request/errors";
 import { statusOf } from "@/lib/status";
 import { appsKeys, readStackCommandJob } from "../../api";
@@ -29,7 +30,7 @@ const targetColumns: Column<TargetResult>[] = [
     ellipsis: true,
     render: (_, r) => (
       <span title={`${r.hostName} (${r.memberId})`}>
-        <span>{r.hostName}</span>{" "}<Hint>{r.memberId}</Hint>
+        <span>{r.hostName}</span>{" "}<Hint>{middleEllipsis(r.memberId, 8, 4)}</Hint>
       </span>
     ),
   },

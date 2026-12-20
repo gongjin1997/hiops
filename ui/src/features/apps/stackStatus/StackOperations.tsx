@@ -1,6 +1,7 @@
 import { Button, Skeleton, Flex, Tag } from "antd";
 import { Link } from "react-router";
 import { msg } from "@/i18n";
+import { middleEllipsis } from "@/lib/format";
 import { labelOf } from "@/lib/status";
 import type { DeployStack } from "../api";
 import { useOpsAccess, type Context } from "./access";
@@ -20,10 +21,11 @@ const columns: Column<Row>[] = [
     ellipsis: true,
     render: (_, r) => {
       const host = r.host || msg.common.empty;
+      const member = r.member ? middleEllipsis(r.member, 8, 4) : "";
       return (
         <span title={r.member ? `${host} (${r.member})` : host}>
           <span>{host}</span>
-          {r.member ? <> <Hint>{r.member}</Hint></> : null}
+          {member ? <> <Hint>{member}</Hint></> : null}
         </span>
       );
     },

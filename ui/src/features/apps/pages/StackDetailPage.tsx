@@ -7,8 +7,10 @@ import { usePageCrumbs } from "@/lib/page/meta";
 import { LogViewer } from "@/components/Log/LogViewer";
 import { usePermissions } from "@/lib/auth";
 import { productionConfirmMeta, useCurrentEnvironment, useRequiredEnvId } from "@/lib/env";
-import { formatActorName } from "@/lib/format";
+import { formatActorName, middleEllipsis } from "@/lib/format";
 import { useAction } from "@/lib/query/action";
+import { labelOf } from "@/lib/status";
+import G from "../groupText.json";
 import Ops from "../stackStatus/messages.json";
 import { StackOperations } from "../stackStatus/StackOperations";
 import { Bindings } from "../versions/Bindings";
@@ -93,7 +95,7 @@ export function StackDetailPage() {
   const tab = opsOnly ? "ops" : selectedTab;
   const targetCols: Column<ExecTarget>[] = [
     { key: "tgt", title: D.targetCols.target, render: (_, r) => <Mono>{r.targetKey}</Mono> },
-    { key: "kind", title: D.targetCols.kind, width: 100, render: (_, r) => <Tag>{r.targetKind}</Tag> },
+    { key: "kind", title: D.targetCols.kind, width: 100, render: (_, r) => <Tag>{labelOf(D.targetKinds, r.targetKind, "apps.targetKind")}</Tag> },
     {
       key: "st",
       title: D.targetCols.status,
@@ -111,7 +113,7 @@ export function StackDetailPage() {
           name={stack.name}
           meta={opsOnly ? <StatusDot tone="neutral">{Ops.unknown}</StatusDot> : <Status domain="execution" value={stack.status} />}
           facts={opsOnly ? [
-            { label: L.version, value: <Mono>{stack.templateId} · {stack.templateVersion}</Mono> },
+            { label: L.version, value: <Mono>{stack.templateName || middleEllipsis(stack.templateId ?? "", 8, 4)} · {stack.templateVersion}</Mono> },
           ] : [
             ...(!stack.runGroupId ? [{ label: L.version, value: <Bindings env={env} stack={stack} /> }] : []),
             { label: D.facts.service, value: stack.serviceName || msg.common.empty },
@@ -130,7 +132,7 @@ export function StackDetailPage() {
       <Panel
         variant="plain"
         title={activeStep?.name ?? stack.name}
-        subtitle={activeStep?.executorType}
+        subtitle={activeStep?.executorType ? labelOf(G.types, activeStep.executorType, "apps.stepType") : undefined}
         extra={
           <Flex gap={8} wrap align="center">
             {canExec && pending && (
