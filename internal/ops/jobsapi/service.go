@@ -221,6 +221,31 @@ func validateOpsHosts(fe *httpx.FieldErrors, hosts []string) {
 	}
 }
 
+// Legacy command and inline file requests can name a local OS identity
+// without an account record. Once managed here, a deleted username cannot
+// be used again unless another live record still authorizes that username.
+func (s *Service) checkLegacyAccount(w http.ResponseWriter, r *http.Request, username string) bool {
+	if username == "" {
+		return true
+	}
+	if username != strings.TrimSpace(username) || strings.ContainsAny(username, "\r\n\x00") {
+		httpx.FailField(w, "executeUser", "请重新选择本环境的执行账号")
+		return false
+	}
+	var deleted bool
+	err := s.ControlDB.QueryRowContext(r.Context(), `SELECT coalesce(bool_and(deleted_at IS NOT NULL),false)
+ FROM ops_execution_accounts WHERE env_id=$1 AND username=$2`, r.PathValue("project"), username).Scan(&deleted)
+	if err != nil {
+		httpx.InternalError(w, err)
+		return false
+	}
+	if deleted {
+		httpx.FailField(w, "executeUser", "执行账号已删除，请重新选择")
+		return false
+	}
+	return true
+}
+
 func (s *Service) handleFileDispatch(w http.ResponseWriter, r *http.Request) {
 	actor, ok := s.ProjectAuth(w, r, "operator")
 	if !ok {
@@ -242,6 +267,9 @@ func (s *Service) handleFileDispatch(w http.ResponseWriter, r *http.Request) {
 	envID := r.PathValue("project")
 	if err := httpx.RequireProductionConfirm(r.Context(), s.ControlDB, envID, req.ConfirmEnvironment); err != nil {
 		httpx.RespondReleaseError(w, err)
+		return
+	}
+	if !s.checkLegacyAccount(w, r, req.ExecuteUser) {
 		return
 	}
 	name := strings.TrimSpace(req.Name)
@@ -301,6 +329,9 @@ func (s *Service) handleExecuteCommand(w http.ResponseWriter, r *http.Request) {
 	envID := r.PathValue("project")
 	if err := httpx.RequireProductionConfirm(r.Context(), s.ControlDB, envID, req.ConfirmEnvironment); err != nil {
 		httpx.RespondReleaseError(w, err)
+		return
+	}
+	if !s.checkLegacyAccount(w, r, req.ExecuteUser) {
 		return
 	}
 	name := strings.TrimSpace(req.Name)

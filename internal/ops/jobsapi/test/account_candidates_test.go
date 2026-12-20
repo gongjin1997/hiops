@@ -908,6 +908,19 @@ func TestOpsAccountsP611BoundaryAndRevocationPostgres(t *testing.T) {
 	if len(candAfterBoth.Items) != 0 {
 		t.Fatalf("candidate should vanish once all shared records are deleted: %+v", candAfterBoth)
 	}
+	// A stale form cannot submit an inline job after the last local
+	// registration disappears. A live namesake in another environment is irrelevant.
+	before := snapshotOpsDB(t, ctx, db)
+	for _, tc := range []struct{ end, body string }{
+		{"commands", `{"executeUser":"shared-runner","hosts":["fixture"],"scriptDigest":"test"}`},
+		{"file-dispatch", `{"executeUser":"shared-runner","hosts":["fixture"],"path":"/tmp/test"}`},
+	} {
+		rec, raw := callRaw("removed-"+tc.end, http.MethodPost, jobBase+"/ops/"+tc.end, tc.body, operateMain, nil, 422)
+		assertG05Validation(t, tc.end, rec.Code, raw, []string{"executeUser"})
+	}
+	if before != snapshotOpsDB(t, ctx, db) {
+		t.Fatal("deleted account admitted work")
+	}
 	reused := createAccount(mainBase, "p611-reuse", manageMain, nil, map[string]any{"name": acctShared1.Name, "username": acctShared1.Username})
 	if reused.ID == acctShared1.ID {
 		t.Fatal("reused hidden ID")
