@@ -75,7 +75,7 @@ func TestIACScriptReceiptRestartsOneRealExecution(t *testing.T) {
 	}
 	for _, mode := range []string{"offline-before-acceptance", "accepted-reply-lost"} {
 		t.Run(mode, func(t *testing.T) {
-			const script = "printf 'ran\n' >> execution-count; printf 'original log\n'; VALUE='recorded output\nnext line'"
+			const script = "printf 'ran\n' >> $TEST_ROOT/execution-count; printf 'original log\n'; VALUE='recorded output\nnext line'"
 			a, w, _ := iacScriptFixture(t, script, "VALUE")
 			a.Opts.NodeID, a.Opts.Token = "receipt-node", "fixture-registration-token"
 			var resumed, assigned, ordinarySent, ordinaryReceived atomic.Bool
