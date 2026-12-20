@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"io/fs"
 	"net"
 	"net/http"
 	"os"
@@ -111,9 +112,15 @@ func (a *agent) Handle(ctx context.Context, w *transport.Work) {
 		a.Terminal(ctx, w, "failed", 0, "已核对，未切换至目标版本")
 		return
 	}
+	// N-05: a re-attempt with no activation receipt and no unfinished
+	// activation journal never reached the service switch (download, staging
+	// or the lease itself failed), so it is installed again under the
+	// release's retry policy. Only an unresolved journal still refuses.
 	if activeService && w.Attempt > 1 {
-		a.Terminal(ctx, w, "failed", 0, "此前租约已结束且无成功激活记录，未重新安装")
-		return
+		if _, err := os.Lstat(a.PendingPath()); !errors.Is(err, fs.ErrNotExist) {
+			a.Terminal(ctx, w, "failed", 0, "此前激活记录尚未恢复，未重新安装")
+			return
+		}
 	}
 	reply, err := a.Report(ctx, w, "running", 5, "准备安装")
 	if err != nil {
