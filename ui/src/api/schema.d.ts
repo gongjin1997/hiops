@@ -2944,6 +2944,7 @@ export interface RegisterVersionScriptsRequest {
 
 export interface ReleaseActionConfirmRequest {
   confirmEnvironment?: string;
+  nodeIds?: string[];
 }
 
 export interface ReleaseArtifactUpload {
@@ -2967,12 +2968,12 @@ export interface ReleaseConfigUpdateRequest {
 export interface ReleaseInput {
   application: string;
   artifactId: string;
-  configVersionId: string;
+  configVersionId?: string;
   confirmEnvironment?: string;
   environment: string;
   maxConcurrentDownloads?: number;
   maxConcurrentInstalls?: number;
-  name: string;
+  name?: string;
   nodeIds: string[];
   packageFormat?: "executable" | "elasticsearch-tar" | "generic-tar";
 }

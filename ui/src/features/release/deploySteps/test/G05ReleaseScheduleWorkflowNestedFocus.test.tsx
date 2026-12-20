@@ -8,6 +8,7 @@ import { authKeys } from "@/lib/auth";
 import { envKeys } from "@/lib/env";
 import { Component as ReleaseRoutes } from "../../routes";
 import { DeployFields } from "../Fields";
+import type { ReleaseInput } from "../../api";
 import { MAX_RELEASE_NODES } from "../../nodeLimit";
 import { ConfirmProvider } from "@/foundation";
 import { useState } from "react";
@@ -304,7 +305,7 @@ describe("P5-24 G05 新版应用部署与发布管理页面嵌套 422 定位、�
 
     let latestNodes: string[] = [];
     function Harness() {
-      const [val, setVal] = useState({
+      const [val, setVal] = useState<ReleaseInput>({
         name: "千节点校验",
         application: "app-demo",
         environment: "staging",

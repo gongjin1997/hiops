@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha512"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -598,4 +599,138 @@ func TestReleaseArtifactsStoredAsFilesPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	download(big["id"].(string), "", http.StatusConflict)
+}
+
+// TestReleaseOptionalNameConfigAndPickedNodesPostgres checks R-10 and R-11: a release
+// may leave out its name (named after the application and version) and its config
+// version (the config of the latest successful release is kept; a first release still
+// has to choose one), and a retry can be limited to chosen nodes.
+func TestReleaseOptionalNameConfigAndPickedNodesPostgres(t *testing.T) {
+	dsn := os.Getenv("HIOPS_TEST_RELEASE_DSN")
+	if dsn == "" {
+		t.Skip("HIOPS_TEST_RELEASE_DSN not set")
+	}
+	db := freshIntegrationDB(t, dsn)
+	ctx := context.Background()
+	s, err := New(ctx, db, Options{AdminPassword: "release-fixture-password", EnvironmentDSN: dsn})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	envDB := mainEnvDB(t, s)
+	run := func(target *sql.DB, query string, args ...any) {
+		t.Helper()
+		if _, err := target.ExecContext(ctx, query, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run(db, `INSERT INTO node_agents(id,project_id,name,environment,address,token_hash) VALUES ('o-n1','main','node one','staging','fixture',$1),('o-n2','main','node two','staging','fixture',$2)`, releaseHash([]byte("o1")), releaseHash([]byte("o2")))
+	run(envDB, `INSERT INTO config_files(id,appid,project_id,group_name,environment,file_name,file_kind,current_version) VALUES ('o-cfg','main','main','staging','staging','settings','release',1)`)
+	run(envDB, `INSERT INTO config_file_revisions(file_id,revision,version_id,contents,content_encoding) VALUES ('o-cfg',1,'o-config',convert_to('x=1','UTF8'),'utf8')`)
+	for _, version := range []string{"one", "two"} {
+		body := []byte("optional payload " + version)
+		run(envDB, `INSERT INTO software_artifacts(id,project_id,app_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,storage_location,source,body) VALUES ($1,'main','main','release','fixture artifact',$2,'fixture',$3,octet_length($4::bytea),'inline','inline://'||$1,'Release',$4::bytea)`, "o-"+version, version, releaseHash(body), body)
+	}
+	n1 := releaseAgentIdentity{ID: "o-n1", Project: "main", Environment: "staging"}
+	n2 := releaseAgentIdentity{ID: "o-n2", Project: "main", Environment: "staging"}
+	create := func(version, config, key string, nodes ...string) (string, error) {
+		input := releaseInput{Application: "demo", Environment: "staging", ArtifactID: "o-" + version, ConfigVersionID: config, NodeIDs: nodes}
+		if err := release.NormalizeReleaseInput(&input); err != nil {
+			return "", err
+		}
+		id, _, err := s.ReleaseService().CreateReleaseTransaction(ctx, "main", "initial-admin", key, key, input)
+		return id, err
+	}
+	claim := func(agent releaseAgentIdentity) *releaseWork {
+		t.Helper()
+		tx, err := db.BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback()
+		if err := lockReleaseProject(ctx, tx, agent.Project); err != nil {
+			t.Fatal(err)
+		}
+		w, err := s.ReleaseService().TakeReleaseTask(ctx, tx, agent, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := tx.Commit(); err != nil {
+			t.Fatal(err)
+		}
+		return w
+	}
+	finish := func(agent releaseAgentIdentity, w *releaseWork, status string) {
+		t.Helper()
+		tx, err := db.BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback()
+		if err := lockReleaseProject(ctx, tx, agent.Project); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := updateReleaseReport(ctx, tx, agent, w.TaskID, releaseTaskReport{LeaseToken: w.LeaseToken, Status: status, Progress: 100, Message: "fixture"}); err != nil {
+			t.Fatal(err)
+		}
+		if err := tx.Commit(); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// A first release with no config version to inherit still asks for one.
+	_, err = create("one", "", "o-none", n1.ID)
+	var rejected *releaseError
+	if !errors.As(err, &rejected) || rejected.Status != 422 || !strings.Contains(rejected.Message, "首次发布请选择配置版本") {
+		t.Fatalf("first release without config should name the missing config, got %v", err)
+	}
+
+	// No name: the release is named after the application and version.
+	first, err := create("one", "o-config", "o-first", n1.ID, n2.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	view, err := s.ReleaseService().ReadReleaseDetail(ctx, "main", first)
+	if err != nil || view.Name != "demo one" {
+		t.Fatalf("unnamed release got name %q: %v", view.Name, err)
+	}
+	for _, agent := range []releaseAgentIdentity{n1, n2} {
+		w := claim(agent)
+		if w == nil || w.ReleaseID != first {
+			t.Fatalf("node %s did not get the first release: %+v", agent.ID, w)
+		}
+		finish(agent, w, "failed")
+	}
+
+	// R-11: a node outside the release is rejected; a picked node limits the retry.
+	_, _, err = s.ReleaseService().DeriveReleaseTransaction(ctx, "main", first, "initial-admin", "retry", "o-retry-bad", "o-missing")
+	if !errors.As(err, &rejected) || rejected.Status != 422 {
+		t.Fatalf("retry with a node outside the release should be rejected, got %v", err)
+	}
+	retry, fresh, err := s.ReleaseService().DeriveReleaseTransaction(ctx, "main", first, "initial-admin", "retry", "o-retry", n2.ID)
+	if err != nil || !fresh {
+		t.Fatalf("retry of node two failed: %s %v", retry, err)
+	}
+	view, err = s.ReleaseService().ReadReleaseDetail(ctx, "main", retry)
+	if err != nil || view.NodeCount != 1 || view.Nodes[0].NodeName != "node two" {
+		t.Fatalf("retry should only take node two: %+v %v", view, err)
+	}
+	w := claim(n2)
+	if w == nil || w.ReleaseID != retry {
+		t.Fatalf("node two did not get the retry: %+v", w)
+	}
+	finish(n2, w, "succeeded")
+
+	// No config version: the config of the latest successful release is kept.
+	next, err := create("two", "", "o-next", n2.ID)
+	if err != nil {
+		t.Fatalf("release without config after a success should keep the last config: %v", err)
+	}
+	var config, content string
+	if err := db.QueryRowContext(ctx, `SELECT config_version_id,config_content FROM release_records WHERE id=$1`, next).Scan(&config, &content); err != nil {
+		t.Fatal(err)
+	}
+	if config != "o-config" || content != "x=1" {
+		t.Fatalf("inherited config %q %q, want o-config x=1", config, content)
+	}
 }

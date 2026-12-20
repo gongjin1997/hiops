@@ -794,9 +794,8 @@ func (s *Service) updateDeliveryServiceDeployMode(w http.ResponseWriter, r *http
 	if mode == "release" {
 		if len(in.GoRelease) == 0 ||
 			strings.TrimSpace(httpx.PortalText(in.GoRelease, "artifactId")) == "" ||
-			strings.TrimSpace(httpx.PortalText(in.GoRelease, "configVersionId")) == "" ||
 			strings.TrimSpace(httpx.PortalText(in.GoRelease, "environment")) == "" {
-			httpx.FailField(w, "goRelease", "按发布部署必须提供有效的发布配置（制品、配置版本、部署目标与目标节点）")
+			httpx.FailField(w, "goRelease", "按发布部署必须提供有效的发布配置（制品、部署目标与目标节点；配置版本留空时沿用上次成功发布的配置）")
 			return
 		}
 		if nodes, ok := in.GoRelease["nodeIds"].([]any); !ok || len(nodes) == 0 {

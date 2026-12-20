@@ -100,11 +100,13 @@ export const readWorkflowProjects = (env: string, q: string, cursor: string, sig
 
 export interface ReleaseInput {
   packageFormat?: "generic-tar" | "executable" | "elasticsearch-tar";
-  name: string;
+  /** 选填，留空时服务端按“应用标识 制品版本”命名 */
+  name?: string;
   application: string;
   environment: string;
   artifactId: string;
-  configVersionId: string;
+  /** 选填，留空时沿用上次成功发布的配置 */
+  configVersionId?: string;
   nodeIds: string[];
   maxConcurrentDownloads?: number;
   maxConcurrentInstalls?: number;
@@ -175,7 +177,7 @@ export const useRelease = (env: string, id: string | undefined) =>
 export const createRelease = (env: string, body: ReleaseInput) =>
   api.post<ReleaseRecord>(envApi(env, "/releases"), body, { idempotencyKey: newIdempotencyKey() });
 
-export const releaseAction = (env: string, id: string, action: "cancel" | "retry" | "rollback", body: { confirmEnvironment?: string } = {}) =>
+export const releaseAction = (env: string, id: string, action: "cancel" | "retry" | "rollback", body: { confirmEnvironment?: string; nodeIds?: string[] } = {}) =>
   api.post<ReleaseRecord>(envApi(env, `/releases/${enc(id)}/${action}`), body, { idempotencyKey: newIdempotencyKey() });
 
 // ───────────── 分批变更管理 ─────────────

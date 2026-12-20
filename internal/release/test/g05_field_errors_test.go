@@ -88,7 +88,7 @@ func TestReleaseG05FieldErrorsContractOffline(t *testing.T) {
 			name:       "createReleaseAllInvalidFieldsParallel",
 			method:     http.MethodPost,
 			path:       "/api/v1/environments/main/releases",
-			body:       `{"packageFormat":"bad","maxConcurrentDownloads":-1,"maxConcurrentInstalls":-2,"name":" ","application":"-bad","environment":"a/b","artifactId":"","configVersionId":"","nodeIds":[]}`,
+			body:       `{"packageFormat":"bad","maxConcurrentDownloads":-1,"maxConcurrentInstalls":-2,"name":"r\u0001","application":"-bad","environment":"a/b","artifactId":"","configVersionId":"c\u0001","nodeIds":[]}`,
 			wantFields: []string{"packageFormat", "maxConcurrentDownloads", "maxConcurrentInstalls", "name", "application", "environment", "artifactId", "configVersionId", "nodeIds"},
 		},
 		{
@@ -106,10 +106,10 @@ func TestReleaseG05FieldErrorsContractOffline(t *testing.T) {
 			wantFields: []string{"maxConcurrentDownloads", "maxConcurrentInstalls"},
 		},
 		{
-			name:       "createReleaseBlankName",
+			name:       "createReleaseControlCharName",
 			method:     http.MethodPost,
 			path:       "/api/v1/environments/main/releases",
-			body:       `{"name":" ","application":"demo","environment":"staging","artifactId":"a1","configVersionId":"c1","nodeIds":["n1"]}`,
+			body:       `{"name":"r\u0001","application":"demo","environment":"staging","artifactId":"a1","configVersionId":"c1","nodeIds":["n1"]}`,
 			wantFields: []string{"name"},
 		},
 		{
@@ -134,10 +134,10 @@ func TestReleaseG05FieldErrorsContractOffline(t *testing.T) {
 			wantFields: []string{"artifactId"},
 		},
 		{
-			name:       "createReleaseMissingConfigVersion",
+			name:       "createReleaseBadConfigVersion",
 			method:     http.MethodPost,
 			path:       "/api/v1/environments/main/releases",
-			body:       `{"name":"r1","application":"demo","environment":"staging","artifactId":"a1","configVersionId":"","nodeIds":["n1"]}`,
+			body:       `{"name":"r1","application":"demo","environment":"staging","artifactId":"a1","configVersionId":"c\u0001","nodeIds":["n1"]}`,
 			wantFields: []string{"configVersionId"},
 		},
 		{

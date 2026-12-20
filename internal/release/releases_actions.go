@@ -9,6 +9,8 @@ import (
 	"hiops/internal/httpx"
 	"hiops/internal/store"
 	"net/http"
+	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"unicode"
@@ -84,7 +86,8 @@ SELECT $1,id,node_id,'task.cancelled','cancelled',progress,message FROM changed`
 
 // ReleaseActionConfirmRequest is the optional request payload for retrying or rolling back a release (G01).
 type ReleaseActionConfirmRequest struct {
-	ConfirmEnvironment string `json:"confirmEnvironment,omitempty" label:"生产环境确认名称" desc:"生产环境执行重试或回滚时须填写当前环境名称"`
+	ConfirmEnvironment string   `json:"confirmEnvironment,omitempty" label:"生产环境确认名称" desc:"生产环境执行重试或回滚时须填写当前环境名称"`
+	NodeIDs            []string `json:"nodeIds,omitempty" label:"只对这些节点执行" desc:"选填；留空时重试全部失败或已取消的节点、回滚全部可回滚的节点；填写时只对其中可执行的节点操作"`
 }
 
 func (s *Service) retryRelease(w http.ResponseWriter, r *http.Request) {
@@ -114,7 +117,7 @@ func (s *Service) deriveRelease(w http.ResponseWriter, r *http.Request, operatio
 		httpx.RespondReleaseError(w, err)
 		return
 	}
-	id, created, err := s.DeriveReleaseTransaction(r.Context(), project, source, actor.ID, operation, key)
+	id, created, err := s.DeriveReleaseTransaction(r.Context(), project, source, actor.ID, operation, key, body.NodeIDs...)
 	if err != nil {
 		httpx.RespondReleaseError(w, err)
 		return
@@ -126,7 +129,7 @@ func (s *Service) deriveRelease(w http.ResponseWriter, r *http.Request, operatio
 	s.writeReleaseDetail(w, r, id, status)
 }
 
-func (s *Service) DeriveReleaseTransaction(ctx context.Context, project, source, actor, operation, key string) (string, bool, error) {
+func (s *Service) DeriveReleaseTransaction(ctx context.Context, project, source, actor, operation, key string, nodes ...string) (string, bool, error) {
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return "", false, err
@@ -138,7 +141,7 @@ func (s *Service) DeriveReleaseTransaction(ctx context.Context, project, source,
 	if err := AuthorizeChange(ctx, tx, project, actor, "operator"); err != nil {
 		return "", false, err
 	}
-	id, created, err := s.DeriveReleaseTx(ctx, tx, project, source, actor, operation, key)
+	id, created, err := s.DeriveReleaseTx(ctx, tx, project, source, actor, operation, key, nodes...)
 	if err != nil || !created {
 		return id, created, err
 	}
@@ -147,9 +150,25 @@ func (s *Service) DeriveReleaseTransaction(ctx context.Context, project, source,
 
 // DeriveReleaseTx creates a retry or rollback of source inside the caller's
 // transaction, which already holds the project lock and checked the actor. A
-// retry only takes the nodes that failed or were cancelled.
-func (s *Service) DeriveReleaseTx(ctx context.Context, tx *sql.Tx, project, source, actor, operation, key string) (string, bool, error) {
-	fingerprint := ReleaseHash([]byte(operation + ":" + source))
+// retry only takes the nodes that failed or were cancelled. When nodes is not
+// empty, only those of them that can take part are acted on (R-11).
+func (s *Service) DeriveReleaseTx(ctx context.Context, tx *sql.Tx, project, source, actor, operation, key string, nodes ...string) (string, bool, error) {
+	picked := make([]string, 0, len(nodes))
+	for _, id := range nodes {
+		if id = strings.TrimSpace(id); id != "" {
+			picked = append(picked, id)
+		}
+	}
+	sort.Strings(picked)
+	picked = slices.Compact(picked)
+	if len(picked) > MaxReleaseNodes {
+		return "", false, releaseFieldError("nodeIds", "最多选择 "+strconv.Itoa(MaxReleaseNodes)+" 个节点")
+	}
+	fingerprintText := operation + ":" + source
+	if len(picked) > 0 {
+		fingerprintText += ":" + strings.Join(picked, ",")
+	}
+	fingerprint := ReleaseHash([]byte(fingerprintText))
 	if existing, err := findReleaseRequest(ctx, tx, project, actor, key, fingerprint); err != nil || existing != "" {
 		return existing, false, err
 	}
@@ -161,7 +180,7 @@ func (s *Service) DeriveReleaseTx(ctx context.Context, tx *sql.Tx, project, sour
 		return "", false, httpx.ReleaseConflict("请等待原发布结束")
 	}
 	var payloadID = source
-	targets, previous, skipped, err := deriveTargets(ctx, tx, parent, operation)
+	targets, previous, skipped, err := deriveTargets(ctx, tx, parent, operation, picked)
 	if err != nil {
 		return "", false, err
 	}
@@ -207,7 +226,11 @@ type skippedTarget struct{ Name, Reason string }
 // (environment changed, a newer release of the same application is pending or installed,
 // the installed version moved on, or a different previous version) are skipped instead of
 // failing the whole action; only when no node is left does the action fail.
-func deriveTargets(ctx context.Context, tx *sql.Tx, source ReleaseRecord, operation string) ([]ReleaseTarget, string, []skippedTarget, error) {
+func deriveTargets(ctx context.Context, tx *sql.Tx, source ReleaseRecord, operation string, picked []string) ([]ReleaseTarget, string, []skippedTarget, error) {
+	want := make(map[string]bool, len(picked))
+	for _, id := range picked {
+		want[id] = true
+	}
 	rows, err := tx.QueryContext(ctx, `
 SELECT t.node_id,n.name,t.id,t.status,COALESCE(t.previous_release_id,''),COALESCE(i.task_id,''),n.environment,
        EXISTS(SELECT 1 FROM release_tasks q JOIN release_records qr ON qr.id=q.release_id
@@ -230,7 +253,18 @@ WHERE t.release_id=$1 ORDER BY t.queue_seq`, source.ID, source.Application, sour
 		if err := rows.Scan(&target.ID, &target.Name, &task, &status, &prior, &installedTask, &environment, &newer); err != nil {
 			return nil, "", nil, err
 		}
+		if len(want) > 0 && !want[target.ID] {
+			continue
+		}
+		delete(want, target.ID)
 		if operation == "retry" && status != "failed" && status != "cancelled" || operation == "rollback" && status != "succeeded" {
+			if len(want) > 0 {
+				reason := "该节点没有失败或取消"
+				if operation == "rollback" {
+					reason = "该节点没有安装成功"
+				}
+				skipped = append(skipped, skippedTarget{Name: target.Name, Reason: reason})
+			}
 			continue
 		}
 		skip := func(reason string) { skipped = append(skipped, skippedTarget{Name: target.Name, Reason: reason}) }
@@ -261,6 +295,9 @@ WHERE t.release_id=$1 ORDER BY t.queue_seq`, source.ID, source.Application, sour
 	}
 	if err := rows.Err(); err != nil {
 		return nil, "", nil, err
+	}
+	if len(want) > 0 {
+		return nil, "", nil, releaseFieldError("nodeIds", "有 "+strconv.Itoa(len(want))+" 个所选节点不在这次发布里")
 	}
 	if len(targets) == 0 {
 		if len(skipped) > 0 {

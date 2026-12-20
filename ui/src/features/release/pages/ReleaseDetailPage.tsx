@@ -1,7 +1,7 @@
 // 发布详情（docs/design/页面设计.md 7.12，P7）：展示目标节点进度与不确定回执提示、实时事件日志，支持终止、重试与回滚。
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router";
-import { Button, Select, Skeleton, Tag, Flex, Typography } from "antd";
+import { Button, Checkbox, Select, Skeleton, Tag, Flex, Typography } from "antd";
 import { msg } from "@/i18n";
 import { usePageCrumbs } from "@/lib/page/meta";
 import { LogViewer } from "@/components/Log/LogViewer";
@@ -24,6 +24,18 @@ import { ConfirmProvider, CopyText, ErrorState, ForbiddenState, Hint, Mono, Noti
 const R = msg.release.releases;
 const D = R.detailPage;
 const ST = msg.status.release;
+
+/** 重试、回滚前勾选要处理的节点（R-11），默认全选；勾选结果写进 onChange。 */
+function NodePick({ options, onChange }: { options: { value: string; label: string }[]; onChange: (ids: string[]) => void }) {
+  const [value, setValue] = useState(() => options.map(o => o.value));
+  return (
+    <Flex vertical gap={4}>
+      <Typography.Text strong>{R.pickNodes}</Typography.Text>
+      <Checkbox.Group options={options} value={value} onChange={ids => { const next = ids.map(String); setValue(next); onChange(next); }} />
+      {value.length === 0 && <Typography.Text type="danger">{R.pickNodesRequired}</Typography.Text>}
+    </Flex>
+  );
+}
 
 export function ReleaseDetailPage() {
   const env = useRequiredEnvId();
@@ -64,10 +76,13 @@ function Detail({ access, id }: { access: Access; id: string }) {
     return () => { alive.current = false; };
   }, []);
   const act = useAction(
-    (payload: "cancel" | "retry" | "rollback" | { action: "cancel" | "retry" | "rollback"; confirmEnvironment?: string }) =>
+    (payload: "cancel" | "retry" | "rollback" | { action: "cancel" | "retry" | "rollback"; confirmEnvironment?: string; nodeIds?: string[] }) =>
       !alive.current || !access.current() ? Promise.reject(new Error(L.denied)) : typeof payload === "string"
         ? releaseAction(env, id ?? "", payload)
-        : releaseAction(env, id ?? "", payload.action, { confirmEnvironment: payload.confirmEnvironment }),
+        : releaseAction(env, id ?? "", payload.action, {
+          ...(payload.confirmEnvironment ? { confirmEnvironment: payload.confirmEnvironment } : {}),
+          ...(payload.nodeIds ? { nodeIds: payload.nodeIds } : {}),
+        }),
     {
       invalidate: [releaseKeys.release(env, id ?? ""), releaseKeys.releases(env)],
       onSuccess: (res, vars) => {
@@ -80,6 +95,23 @@ function Detail({ access, id }: { access: Access; id: string }) {
   const nodes = useMemo(() => [...(rel?.nodes ?? [])].sort((a, b) =>
     a.nodeName.localeCompare(b.nodeName) || a.nodeId.localeCompare(b.nodeId)), [rel?.nodes]);
   const nodeNameMap = useMemo(() => new Map(nodes.map((n) => [n.nodeId, nodeName(n)])), [nodes]);
+  const picked = useRef<string[]>([]);
+  // 重试只针对失败或已取消的节点，回滚只针对安装成功的节点；多于一个时让用户勾选。
+  const pickable = (action: "retry" | "rollback") => nodes
+    .filter(n => action === "retry" ? n.status === "failed" || n.status === "cancelled" : n.status === "succeeded")
+    .map(n => ({ value: n.nodeId, label: nodeName(n) }));
+  const pickContent = (action: "retry" | "rollback", body: string) => {
+    const options = pickable(action);
+    picked.current = options.map(o => o.value);
+    return options.length > 1
+      ? <Flex vertical gap={12}><div>{body}</div><NodePick options={options} onChange={ids => { picked.current = ids; }} /></Flex>
+      : body;
+  };
+  const pickedNodes = (action: "retry" | "rollback") => {
+    const all = pickable(action).length;
+    if (picked.current.length === 0) throw new Error(R.pickNodesRequired);
+    return all > 1 && picked.current.length < all ? [...picked.current] : undefined;
+  };
   const active = nodes.find(row => row.id === node);
   const logLines = useMemo(() => {
     const events = merge(earlier.items, snapshotEvents, stream.items);
@@ -170,13 +202,13 @@ function Detail({ access, id }: { access: Access; id: string }) {
                 type="primary"
                 loading={act.isPending}
                 onClick={() => {
-                  if (prod.isProd) {
+                  if (prod.isProd || pickable("retry").length > 1) {
                     void confirm({
-                      title: R.prodRetryTitle(rel.name),
-                      content: R.prodRetryBody,
+                      title: prod.isProd ? R.prodRetryTitle(rel.name) : R.retryPickTitle(rel.name),
+                      content: pickContent("retry", prod.isProd ? R.prodRetryBody : R.retryPickBody),
                       okText: R.retry,
                       ...prod.confirmProps,
-                      onOk: () => act.mutateAsync({ action: "retry", confirmEnvironment: prod.confirmEnvironment }),
+                      onOk: () => act.mutateAsync({ action: "retry", confirmEnvironment: prod.confirmEnvironment, nodeIds: pickedNodes("retry") }),
                     });
                     return;
                   }
@@ -193,11 +225,11 @@ function Detail({ access, id }: { access: Access; id: string }) {
                 onClick={() =>
                   void confirm({
                     title: prod.isProd ? R.prodRollbackTitle(rel.name) : R.rollbackTitle(rel.name),
-                    content: prod.isProd ? R.prodRollbackBody : R.rollbackBody,
+                    content: pickContent("rollback", prod.isProd ? R.prodRollbackBody : R.rollbackBody),
                     okText: R.rollback,
                     danger: true,
                     ...prod.confirmProps,
-                    onOk: () => act.mutateAsync({ action: "rollback", confirmEnvironment: prod.confirmEnvironment }),
+                    onOk: () => act.mutateAsync({ action: "rollback", confirmEnvironment: prod.confirmEnvironment, nodeIds: pickedNodes("rollback") }),
                   })
                 }
               >

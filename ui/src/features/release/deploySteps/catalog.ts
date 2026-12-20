@@ -92,6 +92,6 @@ export type Inputs = Awaited<ReturnType<typeof inputs>>;
 export function validRelease(r: ReleaseInput, base: Sources, data: Inputs) {
   const ids = new Set(data.nodes.map(n => n.id));
   return base.apps.some(a => a.id === r.application) && base.targets.some(t => t.id === r.environment) &&
-    base.artifacts.some(a => a.id === r.artifactId) && data.history.some(v => v.versionId === r.configVersionId && eligible(v, r.application, r.environment)) &&
+    base.artifacts.some(a => a.id === r.artifactId) && (!r.configVersionId || data.history.some(v => v.versionId === r.configVersionId && eligible(v, r.application, r.environment))) &&
     r.nodeIds.every(id => ids.has(id));
 }

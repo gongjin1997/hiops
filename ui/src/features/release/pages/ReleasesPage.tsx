@@ -35,12 +35,12 @@ import { MAX_RELEASE_NODES } from "../nodeLimit";
 const R = msg.release.releases;
 
 interface ReleaseFormValues {
-  name: string;
+  name?: string;
   application: Selection;
   environment: Selection;
   artifactId: string;
-  configId: string;
-  configVersionId: string;
+  configId?: string;
+  configVersionId?: string;
   nodeIds: string[];
   maxConcurrentDownloads?: number;
   maxConcurrentInstalls?: number;
@@ -102,17 +102,18 @@ function EnvironmentReleases({ s, list }: { s: Access; list: ListStateApi }) {
     const signal = request.current?.signal;
     if (!signal || !createOpen || !s.create || !v.nodeIds.length ||
       v.nodeIds.join("\0") !== form.getFieldValue("nodeIds")?.join("\0") || catalog.busy || catalog.failed || v.configId !== catalog.chosen?.id ||
-      !configVersions.data?.some(r => r.versionId === v.configVersionId)) throw new Error(L.invalid);
+      (!!v.configId && !v.configVersionId) ||
+      (!!v.configVersionId && !configVersions.data?.some(r => r.versionId === v.configVersionId))) throw new Error(L.invalid);
     check(s, signal);
     await checkCandidates(v.environment, v.application);
     const selected = artifacts.data?.find(r => r.id === v.artifactId);
     const payload: ReleaseInput = {
       ...(selected?.packageFormat ? { packageFormat: selected.packageFormat } : {}),
-      name: v.name.trim(),
+      ...(v.name?.trim() ? { name: v.name.trim() } : {}),
       application: v.application.id,
       environment: v.environment.id,
       artifactId: v.artifactId,
-      configVersionId: v.configVersionId,
+      ...(v.configVersionId ? { configVersionId: v.configVersionId } : {}),
       nodeIds: v.nodeIds,
       maxConcurrentDownloads: v.maxConcurrentDownloads || undefined,
       maxConcurrentInstalls: v.maxConcurrentInstalls || undefined,
@@ -132,7 +133,7 @@ function EnvironmentReleases({ s, list }: { s: Access; list: ListStateApi }) {
     if (last.current?.body !== body) last.current = { body, key: newIdempotencyKey() };
     const result = await api.post<ReleaseRecord>(envApi(env, "/releases"), payload, { signal, idempotencyKey: last.current.key });
     check(s, signal);
-    if (!valid(result?.id) || result.projectId !== env || result.artifactId !== v.artifactId || result.configVersionId !== v.configVersionId ||
+    if (!valid(result?.id) || result.projectId !== env || result.artifactId !== v.artifactId || (!!v.configVersionId && result.configVersionId !== v.configVersionId) ||
       result.application !== payload.application || result.environment !== payload.environment) throw new Error(L.unknown);
     return result;
   }, {
@@ -168,7 +169,7 @@ function EnvironmentReleases({ s, list }: { s: Access; list: ListStateApi }) {
       // 确认框的输入框仍能收到回车。同一次确认只创建一个发布请求，失败后允许重试。
       let pending: Promise<ReleaseRecord> | undefined;
       void confirm({
-        title: R.prodConfirmTitle(values.name.trim()),
+        title: R.prodConfirmTitle(values.name?.trim() || values.application.id),
         content: R.prodConfirmBody,
         okText: R.submit,
         ...prod.confirmProps,
@@ -366,8 +367,8 @@ function EnvironmentReleases({ s, list }: { s: Access; list: ListStateApi }) {
           {!catalog.busy && !catalog.failed && (!artifacts.data?.length || (pickedApplication && pickedTarget && (!catalog.visible.length || !nodes.data?.length))) &&
             <Notice type="warning">{L.missing}</Notice>}
           </div>
-          <Form.Item name="name" label={R.name} rules={[{ required: true, whitespace: true }]}>
-            <Input />
+          <Form.Item name="name" label={R.name}>
+            <Input placeholder={R.nameHint} />
           </Form.Item>
           <Row gutter={[24, 16]}>
             <Col xs={24} lg={12}><EnvironmentCandidate env={env} field="application" /></Col>
@@ -383,16 +384,18 @@ function EnvironmentReleases({ s, list }: { s: Access; list: ListStateApi }) {
             />
           </Form.Item>
           <Row gutter={[24, 16]}>
-            <Col xs={24} lg={12}><Form.Item name="configId" label={R.config} rules={[{ required: true }]}>
+            <Col xs={24} lg={12}><Form.Item name="configId" label={R.config} extra={R.configHint}>
               <Select
                 showSearch
                 optionFilterProp="label"
+                allowClear
                 onChange={() => form.setFieldValue("configVersionId", undefined)}
                 disabled={!pickedTarget || !pickedApplication || submitRelease.isPending || catalog.c.isFetching}
                 options={catalog.visible.map((c) => ({ value: c.id, label: [c.name, ownerLabel(c)].join(" · ") }))}
               />
             </Form.Item></Col>
-            <Col xs={24} lg={12}><Form.Item name="configVersionId" label={R.configVersion} rules={[{ required: true }]}>
+            <Col xs={24} lg={12}><Form.Item name="configVersionId" label={R.configVersion} dependencies={["configId"]}
+              rules={[({ getFieldValue }) => ({ required: !!getFieldValue("configId") })]}>
               <Select
                 disabled={!catalog.chosen || configVersions.isFetching || configVersions.isError || submitRelease.isPending}
                 // 历史接口的 id 是配置文件标识，发布需要该行的修订标识。

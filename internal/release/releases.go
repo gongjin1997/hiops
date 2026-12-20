@@ -149,11 +149,11 @@ var ApplicationSlug = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$`)
 
 type ReleaseInput struct {
 	PackageFormat          string   `json:"packageFormat,omitempty" label:"软件包格式" enum:"executable,elasticsearch-tar,generic-tar" desc:"留空按默认格式处理；支持 executable（Linux 可执行文件）、elasticsearch-tar 或 generic-tar"`
-	Name                   string   `json:"name" label:"发布名称" required:"true" minLength:"1" maxLength:"160"`
+	Name                   string   `json:"name,omitempty" label:"发布名称" maxLength:"160" desc:"选填；留空时按“应用标识 制品版本”自动生成"`
 	Application            string   `json:"application" label:"应用标识" required:"true" minLength:"1" maxLength:"64" pattern:"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$"`
 	Environment            string   `json:"environment" label:"目标部署环境" required:"true" minLength:"1" maxLength:"80"`
 	ArtifactID             string   `json:"artifactId" label:"制品编号" required:"true" minLength:"1" maxLength:"128"`
-	ConfigVersionID        string   `json:"configVersionId" label:"配置版本编号" required:"true" minLength:"1" maxLength:"128"`
+	ConfigVersionID        string   `json:"configVersionId,omitempty" label:"配置版本编号" maxLength:"128" desc:"选填；留空时沿用该应用在该环境最近一次成功发布的配置，首次发布须选择"`
 	NodeIDs                []string `json:"nodeIds" label:"目标节点编号列表" required:"true" desc:"选择 1 至 1000 个属于当前环境的执行节点"`
 	MaxConcurrentDownloads int      `json:"maxConcurrentDownloads,omitempty" label:"最大并发下载数" minimum:"0" desc:"0 表示不限制并发下载数"`
 	MaxConcurrentInstalls  int      `json:"maxConcurrentInstalls,omitempty" label:"最大并发安装数" minimum:"0" desc:"0 表示不限制并发安装数"`
@@ -476,8 +476,8 @@ func NormalizeReleaseInput(input *ReleaseInput) error {
 	input.Environment = strings.TrimSpace(input.Environment)
 	input.ArtifactID = strings.TrimSpace(input.ArtifactID)
 	input.ConfigVersionID = strings.TrimSpace(input.ConfigVersionID)
-	if !ValidReleaseText(input.Name, 160) {
-		fe.Add("name", "请填写发布名称（不超过 160 字节，不含控制字符）")
+	if input.Name != "" && !ValidReleaseText(input.Name, 160) {
+		fe.Add("name", "发布名称不超过 160 字节，也不能含控制字符")
 	}
 	if !ApplicationSlug.MatchString(input.Application) {
 		fe.Add("application", "应用标识须以字母或数字开头，只含字母、数字、下划线和短横线，最长 64 个字符")
@@ -488,8 +488,8 @@ func NormalizeReleaseInput(input *ReleaseInput) error {
 	if !ValidReleaseText(input.ArtifactID, 128) {
 		fe.Add("artifactId", "请选择要发布的制品")
 	}
-	if !ValidReleaseText(input.ConfigVersionID, 128) {
-		fe.Add("configVersionId", "请选择配置版本")
+	if input.ConfigVersionID != "" && !ValidReleaseText(input.ConfigVersionID, 128) {
+		fe.Add("configVersionId", "配置版本编号无效")
 	}
 	// Blank entries and repeated nodes are dropped rather than rejected: selecting a node twice
 	// means the same thing as selecting it once.
@@ -617,7 +617,18 @@ func ReadReleasePayloadWithKey(ctx context.Context, tx *sql.Tx, project string, 
 			}
 		}
 	}
-	if envValid {
+	if envValid && input.ConfigVersionID == "" {
+		// R-10: no config version chosen -> keep the config of the latest successful
+		// release of this application in this environment.
+		err = tx.QueryRowContext(ctx, `SELECT config_version_id,config_content,config_sha256 FROM release_records
+ WHERE project_id=$1 AND application=$2 AND environment=$3 AND status='succeeded'
+ ORDER BY created_at DESC, id DESC LIMIT 1`, project, input.Application, input.Environment).Scan(&x.ConfigVersionID, &x.Config, &x.ConfigSHA256)
+		if errors.Is(err, sql.ErrNoRows) {
+			fe.Add("configVersionId", "这个应用在该环境还没有成功的发布，首次发布请选择配置版本")
+		} else if err != nil {
+			return x, err
+		}
+	} else if envValid {
 		var fileID, encoding string
 		var rawConfig []byte
 		err = store.WithEnvironmentTablesIfScoped(ctx, tx, project, func() error {
@@ -711,6 +722,14 @@ func ReadReleaseTargets(ctx context.Context, tx *sql.Tx, project, environment st
 }
 
 func (s *Service) InsertRelease(ctx context.Context, tx *sql.Tx, project, actor, key, fingerprint, operation, source string, input ReleaseInput, payload ReleasePayload, targets []ReleaseTarget) (string, error) {
+	if input.Name == "" {
+		// R-10: an unnamed release is called after what it installs.
+		input.Name = strings.TrimSpace(input.Application + " " + payload.ArtifactVersion)
+		for len(input.Name) > 160 {
+			_, size := utf8.DecodeLastRuneInString(input.Name)
+			input.Name = input.Name[:len(input.Name)-size]
+		}
+	}
 	if err := httpx.BindApplication(ctx, tx, project, input.Application); err != nil {
 		return "", err
 	}
