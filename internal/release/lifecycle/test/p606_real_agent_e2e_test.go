@@ -1,4 +1,4 @@
-package release_test
+package lifecycle_test
 
 import (
 	"bufio"

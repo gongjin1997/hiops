@@ -8,6 +8,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -336,5 +337,80 @@ func TestReleaseG05DatabaseFieldValidationPostgres(t *testing.T) {
 	h.ServeHTTP(badArtRec, badArtReq)
 	if badArtRec.Code != http.StatusBadRequest {
 		t.Fatalf("POST /artifacts incomplete multipart got %d, want 400: %s", badArtRec.Code, badArtRec.Body.String())
+	}
+}
+
+func TestReleaseR11DecodeAndInvalidNodeIDsZeroWriteOffline(t *testing.T) {
+	mux := http.NewServeMux()
+	svc := &release.Service{
+		ProjectAuth: func(w http.ResponseWriter, r *http.Request, minRole string) (httpx.Actor, bool) {
+			return httpx.Actor{ID: "synthetic-admin", Username: "admin"}, true
+		},
+		RecordAgentInventory: func(w http.ResponseWriter, r *http.Request) {},
+	}
+	svc.RegisterRoutes(mux)
+
+	for _, action := range []string{"retry", "rollback"} {
+		path := "/api/v1/environments/main/releases/rel-1/" + action
+		bad400 := []struct {
+			name string
+			body string
+		}{
+			{"malformedJSON", `{"nodeIds":["n1"`},
+			{"unknownField", `{"node_ids":["n1"]}`},
+			{"extraUnknownField", `{"nodeIds":["n1"],"extra":true}`},
+			{"wrongNodeIdsType", `{"nodeIds":"n1"}`},
+			{"wrongNodeIdsElemType", `{"nodeIds":[123]}`},
+			{"wrongConfirmType", `{"confirmEnvironment":123}`},
+			{"topLevelNull", `null`},
+			{"topLevelArray", `["n1"]`},
+			{"trailingJSON", `{}{}`},
+			{"oversizedBody", `{"confirmEnvironment":"` + strings.Repeat("a", 300<<10) + `"}`},
+		}
+		for _, tc := range bad400 {
+			t.Run(action+"/"+tc.name, func(t *testing.T) {
+				req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(tc.body))
+				rec := httptest.NewRecorder()
+				mux.ServeHTTP(rec, req)
+				if rec.Code != http.StatusBadRequest {
+					t.Fatalf("%s %s HTTP %d, want 400: %s", action, tc.name, rec.Code, rec.Body.String())
+				}
+			})
+		}
+
+		tooMany := make([]string, release.MaxReleaseNodes+1)
+		for i := range tooMany {
+			tooMany[i] = "node-" + strconv.Itoa(i)
+		}
+		tooManyBody, _ := json.Marshal(map[string]any{"nodeIds": tooMany})
+
+		bad422 := []struct {
+			name string
+			body string
+		}{
+			{"explicitEmptyArray", `{"nodeIds":[]}`},
+			{"explicitNull", `{"nodeIds":null}`},
+			{"explicitCaseVariantEmpty", `{"NODEIDS":[]}`},
+			{"explicitCaseVariantNull", `{"NODEIDS":null}`},
+			{"singleEmptyString", `{"nodeIds":[""]}`},
+			{"onlyWhitespace", `{"nodeIds":["   ","\t"]}`},
+			{"mixedValidAndBlank", `{"nodeIds":["n1","  "]}`},
+			{"controlCharNodeID", `{"nodeIds":["n1","bad\u0001id"]}`},
+			{"tooManyNodes", string(tooManyBody)},
+		}
+		for _, tc := range bad422 {
+			t.Run(action+"/"+tc.name, func(t *testing.T) {
+				req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(tc.body))
+				rec := httptest.NewRecorder()
+				mux.ServeHTTP(rec, req)
+				code, fields := decodeG05Envelope(t, rec, http.StatusUnprocessableEntity)
+				if code != httpx.ErrCodeValidationFailed {
+					t.Fatalf("code = %q, want %q", code, httpx.ErrCodeValidationFailed)
+				}
+				if _, ok := fields["nodeIds"]; !ok {
+					t.Fatalf("missing nodeIds field error in %v (body=%s)", fields, rec.Body.String())
+				}
+			})
+		}
 	}
 }
