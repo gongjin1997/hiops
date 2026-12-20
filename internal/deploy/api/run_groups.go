@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"hiops/internal/deploy/contract"
 	"hiops/internal/httpx"
 	"hiops/internal/iam/perm"
 	"hiops/internal/openapi"
@@ -339,7 +340,9 @@ func (s *Service) handleRunGroupVersions(w http.ResponseWriter, r *http.Request)
 	httpx.WriteJSON(w, http.StatusOK, RunGroupVersionList{RunGroupID: id, CurrentVersion: current, Revision: doc.Revision, Items: items})
 }
 
-// handleDeleteRunGroup removes the group with all its versions. Stacks keep
+// handleDeleteRunGroup marks the group, with all its versions, deleted (D61).
+// The row stays under the deleted family with who removed it when; lists,
+// starts and template-version references read dp_appgroup_t only. Stacks keep
 // their own member snapshot, so stacks already started are not affected.
 func (s *Service) handleDeleteRunGroup(w http.ResponseWriter, r *http.Request) {
 	actor, ok := s.ProjectAuth(w, r, "operator")
@@ -367,7 +370,13 @@ func (s *Service) handleDeleteRunGroup(w http.ResponseWriter, r *http.Request) {
 		versionFailure(w, errRevision)
 		return
 	}
-	if _, err := (versionWriter{tx}).ExecContext(r.Context(), `DELETE FROM deploy_run_groups WHERE family='dp_appgroup_t' AND id=$1`, id); err != nil {
+	mark, err := contract.DeletedMark(actor.ID, time.Now())
+	if err != nil {
+		versionFailure(w, err)
+		return
+	}
+	if _, err := (versionWriter{tx}).ExecContext(r.Context(), `UPDATE deploy_run_groups SET family=$2, payload=payload||$3::jsonb WHERE family='dp_appgroup_t' AND id=$1`,
+		id, contract.DeletedRunGroupFamily, string(mark)); err != nil {
 		versionFailure(w, err)
 		return
 	}

@@ -141,7 +141,7 @@ it("删除先写明后果，带列表读到的修订；失败原因留在确认�
   fireEvent.click((await groupRow()).getByRole("button", { name: /更多/ }));
   fireEvent.click(await screen.findByRole("menuitem", { name: "删除" }));
   const ask = await dialogOf("删除运行组“组合发布”");
-  expect(ask.getByText(/已创建的堆栈和执行记录不受影响/)).toBeTruthy();
+  expect(ask.getByText(/已创建的堆栈和执行记录不受影响，运行组记录保留/)).toBeTruthy();
   fireEvent.click(ask.getByRole("button", { name: "删除" }));
   expect(await ask.findByText("模板或运行组已更改，请刷新后重试")).toBeTruthy();
   refuse = false;

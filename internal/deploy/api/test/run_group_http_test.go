@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	deployapi "hiops/internal/deploy/api"
+	"hiops/internal/deploy/contract"
 	"hiops/internal/store"
 	"hiops/internal/testkit/sampleproduct"
 )
@@ -154,6 +155,20 @@ func TestRunGroupEditVersionsDeletePostgres(t *testing.T) {
 	h.API("GET", path, nil, 404, nil)
 	h.API("GET", path+"/versions", nil, 404, nil)
 	h.API("POST", path+"/execute", stepMap{}, 404, nil)
+	h.API("DELETE", path, nil, 404, nil)
+	// D61: the group and both versions stay under the deleted family with who
+	// removed it when; the list no longer shows it.
+	var family, deletedBy, deletedAt string
+	var keptVersions int
+	if err := db.QueryRow(`SELECT family, coalesce(payload->>'deletedBy',''), coalesce(payload->>'deletedAt',''), jsonb_array_length(payload->'versions')
+ FROM deploy_run_groups WHERE id=$1`, rg.ID).Scan(&family, &deletedBy, &deletedAt, &keptVersions); err != nil ||
+		family != contract.DeletedRunGroupFamily || deletedBy != rg.UpdatedBy || deletedAt == "" || keptVersions != 2 {
+		t.Fatalf("soft delete family=%q by=%q at=%q versions=%d err=%v", family, deletedBy, deletedAt, keptVersions, err)
+	}
+	h.API("GET", base+"/run-groups", nil, 200, &list)
+	if len(list.Items) != 0 {
+		t.Fatalf("deleted group still listed: %+v", list.Items)
+	}
 	var kept deployapi.StackRecord
 	h.API("GET", base+"/stacks/"+stack.ID, nil, 200, &kept)
 	if kept.RunGroupID != rg.ID || kept.RunGroupVersion != "v1" {

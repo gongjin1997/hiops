@@ -58,7 +58,7 @@ const (
 
 // Deleted*Family rows were removed through a delete API. Every reader selects
 // by family, so the changed family hides a deleted run (with its tasks and
-// logs) or component while the row stays in its table (D60, D61).
+// logs), component or run group while the row stays in its table (D60, D61).
 const (
 	DeletedModelJobFamily          = "dp_appmodel_job_deleted"
 	DeletedTaskFamily              = "dp_appmodel_task_deleted"
@@ -66,6 +66,7 @@ const (
 	DeletedJobLogFamily            = "dp_appmodel_joblog_deleted"
 	DeletedComponentFamily         = "dp_component_deleted"
 	DeletedComponentTemplateFamily = "ops_component_template_deleted"
+	DeletedRunGroupFamily          = "dp_appgroup_deleted"
 )
 
 // DeletedMark is merged into a soft-deleted document's payload: who removed it

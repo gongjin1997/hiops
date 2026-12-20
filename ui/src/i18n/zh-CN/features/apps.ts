@@ -92,7 +92,7 @@ export const apps = {
     groupBranchInfo: "新版本保存后切为当前版本，原版本保留，启动执行时仍可以选它。",
     deleteGroup: "删除",
     deleteGroupTitle: (name: string) => `删除运行组“${name}”`,
-    deleteGroupBody: "删除后，这个运行组和它的所有版本都不能再启动；已创建的堆栈和执行记录不受影响。",
+    deleteGroupBody: "删除后，这个运行组和它的所有版本都不能再启动；已创建的堆栈和执行记录不受影响，运行组记录保留。",
     groupDeleted: "运行组已删除",
     groupVersions: "版本",
     groupVersionCols: { version: "版本", description: "说明", members: "成员数", count: "部署次数", by: "更新人 / 更新时间", actions: "操作" },
