@@ -108,43 +108,39 @@ function UserProfileSection({ user }: { user: AdminAccount }) {
 
   return (
     <div className={s.section}>
-      <SectionTitle extra={<>
-        {canWrite && (
-          <div className={s.inlineRow}>
-            <Button onClick={() => unlock.mutate()} loading={unlock.isPending}>
-              {U.unlock}
-            </Button>
-            <Button
-              onClick={() =>
-                void confirm({
-                  title: U.resetMfaTitle(user.name),
-                  content: U.resetMfaBody,
-                  okText: U.resetMfa,
-                  warning: true,
-                  onOk: () => resetMfa.mutateAsync(),
-                })
-              }
-            >
-              {U.resetMfa}
-            </Button>
-            {!isSelf && (
-              <Button
-                danger={user.status !== "disabled"}
-                onClick={() =>
-                  void confirm({
-                    title: user.status === "disabled" ? U.enableTitle(user.name) : U.disableTitle(user.name),
-                    content: user.status === "disabled" ? U.enableBody : U.disableBody,
-                    okText: user.status === "disabled" ? U.enable : U.disable,
-                    danger: user.status !== "disabled",
-                    warning: user.status === "disabled",
-                    onOk: () => toggle.mutateAsync(),
-                  })
-                }
-              >
-                {user.status === "disabled" ? U.enable : U.disable}
-              </Button>
-            )}
-          </div>
+      <SectionTitle extra={canWrite && <>
+        <Button onClick={() => unlock.mutate()} loading={unlock.isPending}>
+          {U.unlock}
+        </Button>
+        <Button
+          onClick={() =>
+            void confirm({
+              title: U.resetMfaTitle(user.name),
+              content: U.resetMfaBody,
+              okText: U.resetMfa,
+              warning: true,
+              onOk: () => resetMfa.mutateAsync(),
+            })
+          }
+        >
+          {U.resetMfa}
+        </Button>
+        {!isSelf && (
+          <Button
+            danger={user.status !== "disabled"}
+            onClick={() =>
+              void confirm({
+                title: user.status === "disabled" ? U.enableTitle(user.name) : U.disableTitle(user.name),
+                content: user.status === "disabled" ? U.enableBody : U.disableBody,
+                okText: user.status === "disabled" ? U.enable : U.disable,
+                danger: user.status !== "disabled",
+                warning: user.status === "disabled",
+                onOk: () => toggle.mutateAsync(),
+              })
+            }
+          >
+            {user.status === "disabled" ? U.enable : U.disable}
+          </Button>
         )}
       </>}>{U.sections.profile}</SectionTitle>
       <DescriptionList

@@ -83,13 +83,9 @@ export function EnvRegistrySection({ envId }: { envId: string }) {
 
   return (
     <div className={s.section}>
-      <SectionTitle extra={<>
-        {reg.data && (
-          <div className={s.inlineRow}>
-            <Tag variant="outlined">{C.sourceTag(R.sourceLabel, labelOf(C.sourceLabels, reg.data.source, "admin.source"))}</Tag>
-            {reg.data.hasCredentials && <Tag>{C.configured}</Tag>}
-          </div>
-        )}
+      <SectionTitle extra={reg.data && <>
+        <Tag variant="outlined">{C.sourceTag(R.sourceLabel, labelOf(C.sourceLabels, reg.data.source, "admin.source"))}</Tag>
+        {reg.data.hasCredentials && <Tag>{C.configured}</Tag>}
       </>}>{R.title}</SectionTitle>
       {!!save.error && <Notice type="error">{errorText(save.error)}</Notice>}
       <Form
@@ -225,13 +221,9 @@ export function EnvStorageSection({ envId }: { envId: string }) {
 
   return (
     <div className={s.section}>
-      <SectionTitle extra={<>
-        {data && (
-          <div className={s.inlineRow}>
-            <Status domain="integration" value={data.status} />
-            <Tag variant="outlined">{labelOf(C.sourceLabels, data.source, "admin.source")}</Tag>
-          </div>
-        )}
+      <SectionTitle extra={data && <>
+        <Status domain="integration" value={data.status} />
+        <Tag variant="outlined">{labelOf(C.sourceLabels, data.source, "admin.source")}</Tag>
       </>}>{ST.title}</SectionTitle>
       {data && (
         <DescriptionList
