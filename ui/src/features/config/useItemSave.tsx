@@ -48,7 +48,7 @@ interface Options {
   scope: string;
   original?: Draft;
   initial?: Draft;
-  version?: string;
+  version?: string | number;
   canRead: boolean;
 }
 // 只记录在途范围，不缓存提交参数或敏感值。离开再进入同一对象也不能并发写两次。
@@ -64,7 +64,8 @@ export function useItemSave({ form, env, id, scope, original, initial, version, 
   const [dirty, setDirty] = useState(false);
   const [issue, setIssue] = useState<Feedback>();
   const [conflict, setConflict] = useState(false);
-  const [latest, setLatest] = useState<Draft>();
+  const [review, setLatest] = useState<{ draft: Draft; version: number | string }>();
+  const latest = review?.draft;
   const [saved, setSaved] = useState<string>();
   const active = useRef(false);
   const reading = useRef<AbortController | null>(null);
@@ -220,7 +221,7 @@ export function useItemSave({ form, env, id, scope, original, initial, version, 
           report({ notice: fresh ? M.original : M.missing, locked: true });
           return;
         }
-        setLatest(snapshot);
+        setLatest({ draft: snapshot, version: fresh.version });
         report({ notice: M.conflict });
         return;
       }
@@ -251,7 +252,8 @@ export function useItemSave({ form, env, id, scope, original, initial, version, 
       inFlight.add(scope);
       pending.set(client, inFlight);
       // 不经过 mutation cache，避免保留密码。服务端没有幂等键，不能自动重试。
-      const result = await writeItem(env, id, body);
+      const expected = review?.version ?? version;
+      const result = await writeItem(env, id, body, typeof expected === "number" ? expected : undefined);
       if (!current()) return;
       const appId = client.getQueryData<Environment[]>(envKeys.list)?.find((row) => row.id === env)?.appId;
       const resultId = savedId(result, body, id, appId);

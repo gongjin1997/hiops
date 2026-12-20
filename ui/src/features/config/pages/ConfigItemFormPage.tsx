@@ -1,6 +1,6 @@
 // 配置项表单（DESIGN.md 5.4、7.10、8.6）。每个环境、主体和对象有独立的草稿与提交生命周期。
 import { useState, type KeyboardEvent } from "react";
-import { useNavigate, useParams } from "react-router";
+import { useNavigate, useParams, useSearchParams } from "react-router";
 import { useQuery } from "@tanstack/react-query";
 import { Button, Form, Input, Select, Spin, Switch } from "antd";
 import { msg } from "@/i18n";
@@ -56,11 +56,14 @@ function EditItem(props: Context & { id: string }) {
     return <ObjectGone what={T.itemDetail.gone} listLabel={T.itemDetail.backList} listTo={envHref(env, "config/items")} />;
   const initial = query.data.draft;
   if (!initial) return <PageState kind="error" description={M.original} />;
-  return <ItemForm {...props} initial={initial} version={query.data.updatedAt} />;
+  return <ItemForm {...props} initial={initial} version={query.data.version} />;
 }
 
-function ItemForm({ env, id, scope, initial, canRead, version }: Context & { initial?: Draft; version?: string }) {
+function ItemForm({ env, id, scope, initial, canRead, version }: Context & { initial?: Draft; version?: string | number }) {
   const navigate = useNavigate();
+  const [sp] = useSearchParams();
+  const preselectedLabel = !id ? trim(sp.get("label")) : "";
+  const defaultLabelId = preselectedLabel && preselectedLabel !== "default" ? preselectedLabel : undefined;
   const [original] = useState(initial);
   const labels = useQuery({
     queryKey: [...configKeys.labels(env), "form", scope],
@@ -78,7 +81,7 @@ function ItemForm({ env, id, scope, initial, canRead, version }: Context & { ini
       );
       return (items[0]?.revision ?? 0) + 1;
     },
-    enabled: !!id,
+    enabled: !!id && typeof version !== "number",
     gcTime: 0,
   });
   const [form] = Form.useForm<Draft>();
@@ -95,7 +98,7 @@ function ItemForm({ env, id, scope, initial, canRead, version }: Context & { ini
   const sensitive = Form.useWatch("sensitive", form) ?? original?.sensitive ?? false;
   const key = Form.useWatch("key", form) ?? original?.key ?? "";
   const selected = Form.useWatch("labelId", form);
-  const selectedLabel = selected ?? (form.isFieldTouched("labelId") ? undefined : original?.labelId);
+  const selectedLabel = selected ?? (form.isFieldTouched("labelId") ? undefined : (original?.labelId ?? defaultLabelId));
   const options = (Array.isArray(labels.data?.items) ? labels.data.items : [])
     .filter((l) => typeof l?.id === "string" && !!l.id && l.id !== "default" && !!trim(l.name))
     .map((l) => ({ value: l.id, label: l.name }));
@@ -103,7 +106,7 @@ function ItemForm({ env, id, scope, initial, canRead, version }: Context & { ini
     options.push({ value: selectedLabel, label: M.unknownLabel });
   const labelName = (value?: string) =>
     !value ? T.items.defaultGroup : (options.find((o) => o.value === value)?.label ?? M.unknownLabel);
-  const nextRev = history.data;
+  const nextRev = typeof version === "number" ? version + 1 : history.data;
   const keep = sensitive && original?.sensitive;
   const valueHint = keep
     ? F.valueKeep
@@ -194,7 +197,7 @@ function ItemForm({ env, id, scope, initial, canRead, version }: Context & { ini
       <Form
         form={form}
         layout="vertical"
-        initialValues={original ?? { key: "", value: "", description: "", sensitive: false, secretValue: "" }}
+        initialValues={original ?? { key: "", labelId: defaultLabelId, value: "", description: "", sensitive: false, secretValue: "" }}
         disabled={disabled}
         onFinish={save.submit}
         onValuesChange={save.change}

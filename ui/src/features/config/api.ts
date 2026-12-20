@@ -5,7 +5,7 @@ import type { Access } from "./dictionary/access";
 import { safeItem } from "./dictionary/model";
 import { readSpace } from "./dictionary/service";
 import type { ManifestPreview, ManifestPreviewRequest } from "@/api/schema";
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { api, enc } from "@/lib/request/client";
 import { envApi } from "@/lib/env";
 
@@ -22,6 +22,7 @@ export interface ConfigLabel {
 }
 
 export interface ConfigItem {
+  revision?: number;
   id: string;
   key: string;
   labelId?: string;
@@ -81,8 +82,7 @@ export function useConfigLabels(env: string) {
 export function useConfigItems(env: string) {
   return useQuery({
     queryKey: configKeys.items(env),
-    queryFn: () => api.get<Listed<ConfigItem>>(envApi(env, "/config-center/items")),
-    placeholderData: keepPreviousData,
+    queryFn: ({ signal }) => api.get<Listed<ConfigItem>>(envApi(env, "/config-center/items"), { signal }),
   });
 }
 
@@ -98,11 +98,7 @@ export const configApi = {
   createLabel: (env: string, body: { name: string; environment: string; description: string }) =>
     api.post<ConfigLabel>(envApi(env, "/config-center/labels"), body),
   deleteLabel: (env: string, id: string) => api.delete<unknown>(envApi(env, `/config-center/labels/${enc(id)}`)),
-  createItem: (env: string, body: ConfigItemInput) => api.post<ConfigItem>(envApi(env, "/config-center/items"), body),
-  updateItem: (env: string, id: string, body: ConfigItemInput) => api.put<ConfigItem>(envApi(env, `/config-center/items/${enc(id)}`), body),
   deleteItem: (env: string, id: string) => api.delete<unknown>(envApi(env, `/config-center/items/${enc(id)}`)),
-  /** 查看加密内容的明文：需要 config.item:reveal，服务端记审计；结果不缓存。 */
-  revealItem: (env: string, id: string) => api.post<{ id: string; key: string; value: string }>(envApi(env, `/config-center/items/${enc(id)}/reveal`), {}),
 };
 
 // ---------- 配置文件 ----------

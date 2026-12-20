@@ -87,6 +87,7 @@ afterEach(() => {
 function mount(row?: ConfigItem, replies: (Response | Promise<Response>)[] = []) {
   const writes: { path: string; body: Record<string, unknown>; method: string }[] = [];
   const reads: string[] = [];
+  const matches: (string | null)[] = [];
   const rows: Record<string, ConfigItem | undefined> = { a: row, b: { ...plain, key: "other" } };
   vi.stubGlobal("fetch", async (path: string, init: RequestInit) => {
     const method = init.method ?? "GET";
@@ -103,6 +104,7 @@ function mount(row?: ConfigItem, replies: (Response | Promise<Response>)[] = [])
       replies.length &&
       ((method === "POST" && path === base + "items") || (method === "PUT" && path === base + "items/n%2F1"))
     ) {
+      matches.push(new Headers(init.headers).get("If-Match"));
       writes.push({ method, path, body: JSON.parse(String(init.body)) });
       return replies.shift();
     }
@@ -128,7 +130,7 @@ function mount(row?: ConfigItem, replies: (Response | Promise<Response>)[] = [])
       </App>
     </ConfigProvider>,
   );
-  return { writes, reads, router, rows };
+  return { writes, reads, router, rows, matches };
 }
 const ready = () => waitFor(() => expect(field("key")).toBeTruthy());
 
@@ -323,12 +325,12 @@ it("从敏感切到普通不会把密码带出，切回时替换输入清空", a
   await waitFor(() => expect(field("secretValue")?.value).toBe(""));
 });
 it("409 回读显示差异，不自动覆盖，覆盖需要确认", async () => {
-  const { writes, reads, rows } = mount(plain, [fail(409), ok({ description: "草稿" })]);
+  const { writes, reads, rows, matches } = mount({ ...plain, revision: 0 }, [fail(409), ok({ description: "草稿" })]);
   await ready();
   fill("description", "草稿");
   click("保存");
   await screen.findByText(M.conflict);
-  rows.a = { ...plain, description: "其他修改" };
+  rows.a = { ...plain, revision: 2, description: "其他修改" };
   fireEvent.click(await screen.findByRole("button", { name: M.compare }));
   await screen.findByText("其他修改");
   expect(field("description").value).toBe("草稿");
@@ -338,6 +340,7 @@ it("409 回读显示差异，不自动覆盖，覆盖需要确认", async () => 
   await confirm(M.overwrite);
   await screen.findByText("详情");
   expect(writes).toHaveLength(2);
+  expect(matches).toEqual(['"0"', '"2"']);
 });
 it("500 保留草稿，提供安全的请求编号，禁止回显服务端原文", async () => {
   mount(undefined, [fail(500, { requestId })]);
