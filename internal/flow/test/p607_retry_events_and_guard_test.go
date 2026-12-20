@@ -130,8 +130,10 @@ func TestFlowP607RetryEventOrderBranchIsolationAndSkippedGuardPostgres(t *testin
 	}
 	readDetail := func() (string, map[string]string, []flowEvt) {
 		var det struct {
-			Run    struct{ State string `json:"state"` } `json:"run"`
-			Steps  []struct {
+			Run struct {
+				State string `json:"state"`
+			} `json:"run"`
+			Steps []struct {
 				Key   string `json:"key"`
 				State string `json:"state"`
 			} `json:"steps"`
