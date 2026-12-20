@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/xuri/excelize/v2"
-	"hiops/internal/configcenter/dictionarybook"
 	"hiops/internal/delivery/wire"
 	"hiops/internal/httpx"
 	"hiops/internal/objectstore"
@@ -401,20 +400,7 @@ func (s service) registerDictionaryBooks(mux *http.ServeMux, wrap func(http.Hand
 			return
 		}
 		for _, row := range rows {
-			if dictionarybook.Protected(
-				wire.Str(row["type"]),
-				wire.Str(row["value"]),
-				wire.Str(row["description"]),
-				wire.Str(row["extValue1"]),
-				wire.Str(row["extValue2"]),
-				wire.Str(row["extValue3"]),
-			) {
-				row["value"] = ""
-				row["description"] = ""
-				row["extValue1"] = ""
-				row["extValue2"] = ""
-				row["extValue3"] = ""
-			}
+			redactDictionaryRow(row)
 		}
 		SendBook(w, r, dictionarySheet, dictionarySheet, dictionaryColumns, rows)
 	})
@@ -449,6 +435,15 @@ func saveDictionaryBook(tx *sql.Tx, r *http.Request, rows []wire.Object) (wire.R
 		}
 		if reason, err := dictionaryDuplicate(ctx, tx, wire.Str(row["key"]), checkID); reason != "" || err != nil {
 			return wire.Bad(reason), err
+		}
+		if exists {
+			keep, problem, err := protectDictionaryUpdate(ctx, tx, id, row)
+			if err != nil || problem != "" {
+				return wire.Bad(problem), err
+			}
+			if keep {
+				continue
+			}
 		}
 		if err := putDictionary(ctx, tx, id, row, "", exists, true); err != nil {
 			return wire.Result{}, err

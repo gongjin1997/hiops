@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"hiops/internal/configcenter"
+	"hiops/internal/configcenter/dictionarybook"
 	"hiops/internal/delivery/wire"
 )
 
@@ -18,6 +19,43 @@ var dictionaryFields = []wire.PreparationField{
 	{Column: "ext_value2", Key: "extValue2"}, {Column: "ext_value3", Key: "extValue3"}, {Column: "description", Key: "description"},
 	{Column: "created_by", Key: "createdBy"}, {Column: "created_at", Key: "createdTime"},
 	{Column: "updated_by", Key: "lastUpdatedBy"}, {Column: "updated_at", Key: "lastUpdatedTime"},
+	// These fields determine protection for the whole row. Neither is a legacy output column.
+	{Column: "ext_value4", Key: "extValue4"}, {Column: "remark", Key: "remark"},
+}
+
+func protectedDictionaryRow(row wire.Object) bool {
+	return dictionarybook.Protected(wire.Str(row["type"]), wire.Str(row["value"]), wire.Str(row["description"]),
+		wire.Str(row["extValue1"]), wire.Str(row["extValue2"]), wire.Str(row["extValue3"]), wire.Str(row["extValue4"]), wire.Str(row["remark"]))
+}
+
+var dictionaryPrivateColumns = []string{"value", "description", "extValue1", "extValue2", "extValue3"}
+
+func redactDictionaryRow(row wire.Object) {
+	if protectedDictionaryRow(row) {
+		for _, k := range dictionaryPrivateColumns {
+			row[k] = ""
+		}
+	}
+	delete(row, "extValue4")
+	delete(row, "remark")
+}
+
+// Legacy clients echo the blank fields of a masked row. Never treat those
+// blanks as new values, even if a submitted type would remove the protection.
+func protectDictionaryUpdate(ctx context.Context, tx *sql.Tx, id string, in wire.Object) (keep bool, problem string, err error) {
+	rows, err := Rows(ctx, tx, dictionaryFields, dictionaryTable, " WHERE namespace='delivery' AND id=$1 FOR UPDATE", id)
+	if err != nil || len(rows) == 0 || !protectedDictionaryRow(rows[0]) {
+		return false, "", err
+	}
+	for _, k := range dictionaryPrivateColumns {
+		if wire.Str(in[k]) != "" {
+			return false, "不支持覆盖受保护内容", nil
+		}
+	}
+	if wire.Str(in["key"]) != wire.Str(rows[0]["key"]) || wire.Str(in["type"]) != wire.Str(rows[0]["type"]) || wire.Str(in["pid"]) != wire.Str(rows[0]["pid"]) {
+		return false, "请在数据字典页面修改受保护项", nil
+	}
+	return true, "", nil
 }
 
 func (s service) listDictionary(tx *sql.Tx, r *http.Request, _ wire.Object) (wire.Result, error) {
@@ -61,6 +99,13 @@ func (s service) saveDictionary(tx *sql.Tx, r *http.Request, in wire.Object) (wi
 		}
 	}
 	if update {
+		keep, problem, err := protectDictionaryUpdate(ctx, tx, id, in)
+		if err != nil || problem != "" {
+			return wire.Bad(problem), err
+		}
+		if keep {
+			return wire.Success(nil), nil
+		}
 		return wire.Success(nil), putDictionary(ctx, tx, id, in, wire.Actor(r), true, false)
 	}
 	id, err := wire.NewID()
