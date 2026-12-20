@@ -321,13 +321,14 @@ func deleteUnchangedDeploymentHost(ctx context.Context, tx *sql.Tx, app string, 
 			UNION ALL SELECT payload FROM cmdb_topology_nodes
 			UNION ALL SELECT payload FROM cmdb_dynamic_groups
 			UNION ALL SELECT payload FROM cmdb_associations
-			UNION ALL SELECT payload FROM cmdb_instances WHERE kind NOT IN ($1,$2,$3,$4)
+			UNION ALL SELECT payload FROM cmdb_instances WHERE kind NOT IN ($1,$2,$3,$4,$9)
 		) docs
 		WHERE (coalesce(payload->>'appid',payload->>'appId')=$5 OR
 		     coalesce(payload->>'appid',payload->>'appId') IS NULL)
 		AND (payload->>'host_name'=$6 OR payload->>'hostName'=$6 OR payload->>'host_id'=$7 OR
 		     payload->>'hostId'=$7 OR payload->>'host_innerip'=$8))`,
-		catalog.HostKind, deploymentHostAssetKind, deploymentHostJobKind, collect.NodeAssetInventory, app, lease.Name, lease.Asset, lease.Address).Scan(&attached)
+		catalog.HostKind, deploymentHostAssetKind, deploymentHostJobKind, collect.NodeAssetInventory, app, lease.Name, lease.Asset, lease.Address,
+		catalog.DeletedHostKind).Scan(&attached)
 	if err != nil || attached {
 		return err
 	}

@@ -41,6 +41,8 @@ func init() {
 	openapi.ReflectSchema(CreateHostUsageRequest{}, schemas)
 	openapi.ReflectSchema(ReturnHostUsageRequest{}, schemas)
 	openapi.ReflectSchema(HostAssetView{}, schemas)
+	openapi.ReflectSchema(DeleteHostsRequest{}, schemas)
+	openapi.ReflectSchema(DeleteHostsResult{}, schemas)
 	openapi.RegisterFragment(openapi.Fragment{
 		Name:    "cmdb_host_manage_v1",
 		Schemas: schemas,
@@ -50,6 +52,11 @@ func init() {
 				RequestSchema:  "CreateHostRequest",
 				ResponseSchema: "HostAssetView",
 				Description:    "在当前环境登记主机资产；未指定区域时按区域规则自动归类，新建主机仅支持 planned、active 或 maintenance 状态。",
+			},
+			"POST " + base + "/batch-delete": {
+				RequestSchema:  "DeleteHostsRequest",
+				ResponseSchema: "DeleteHostsResult",
+				Description:    "标记删除一批主机（1 至 100 台）：主机从列表、业务树和执行目标里移除，数据保留，名称和地址可以再登记；绑定的 Go 节点一起标记退役。有未结束的使用登记或在途作业的主机不能删，一台不能删时整批都不删（409，写明主机和原因）；有主机不存在或已删除时 404。",
 			},
 			"PUT " + base + "/{hostId}/lifecycle": {
 				RequestSchema:  "UpdateHostLifecycleRequest",

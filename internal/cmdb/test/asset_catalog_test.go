@@ -16,6 +16,7 @@ import (
 	"github.com/jamesdrando/xlsgo"
 	"hiops/internal/agentproto"
 	"hiops/internal/audit"
+	"hiops/internal/cmdb/catalog"
 	"hiops/internal/configcenter"
 )
 
@@ -64,9 +65,15 @@ func TestAssetCatalogPostgres(t *testing.T) {
 	if err := audit.RefreshPartitionState(t.Context(), db); err != nil {
 		t.Fatal(err)
 	}
+	// 旧接口删主机走标记删除（决策 D59），要查占用、把关联节点和资产清单标为退役：补上这几张平台表的最小结构。
 	if _, err := db.Exec(`CREATE TABLE node_agents (
  id text PRIMARY KEY, project_id text NOT NULL, name text NOT NULL, address text, disabled_at timestamptz,last_seen timestamptz,
- token_hash text NOT NULL DEFAULT 'fixture');`); err != nil {
+ token_hash text NOT NULL DEFAULT 'fixture', host_asset_id text, retired_at timestamptz);
+CREATE TABLE approval_resource_requests (project_id text NOT NULL, asset_id text NOT NULL, state text NOT NULL);
+CREATE TABLE release_tasks (node_id text, status text);
+CREATE TABLE node_service_operations (node_id text, status text);
+CREATE TABLE node_agent_installs (node_id text, status text);
+CREATE TABLE cmdb_inventory_assets (project_id text, id text, node_id text, retired_at timestamptz, revision bigint NOT NULL DEFAULT 1, business_group text);`); err != nil {
 		t.Fatal(err)
 	}
 	mux := http.NewServeMux()
@@ -304,11 +311,57 @@ func TestAssetCatalogPostgres(t *testing.T) {
 	if err := db.QueryRow("SELECT payload->'service_group'->0->>'group_id' FROM cmdb_instances WHERE kind=$1 AND id=$2", hostKind, hid).Scan(&groupID); err != nil || groupID != "module" {
 		t.Fatalf("binding: %q %v", groupID, err)
 	}
+	// 旧接口的三种删法都只打删除标记（决策 D59）：主机行留在库里，类型改成 cmdb_host_deleted。
+	deletedAs := func(id string) {
+		t.Helper()
+		var kind, by, at string
+		if err := db.QueryRow(`SELECT kind, coalesce(payload->>'deleted_by',''), coalesce(payload->>'deleted_at','') FROM cmdb_instances WHERE id=$1`, id).Scan(&kind, &by, &at); err != nil {
+			t.Fatalf("host %s row gone: %v", id, err)
+		}
+		if kind != catalog.DeletedHostKind || by != "tester" || at == "" {
+			t.Fatalf("host %s kind=%q deleted_by=%q deleted_at=%q", id, kind, by, at)
+		}
+	}
+	if _, err := db.Exec(`INSERT INTO node_agents(id,project_id,name,address) VALUES('node-alpha','fixture-environment','alpha','192.0.2.25')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO approval_resource_requests(project_id,asset_id,state) VALUES('fixture-environment',$1,'assigned')`, hid); err != nil {
+		t.Fatal(err)
+	}
+	busy := request("POST", "/host/deleteByIpAndHostname", `{"host_name":"alpha","host_innerip":"192.0.2.25"}`, "app", "operator", -1)
+	if msg, _ := busy["message"].(string); !strings.Contains(msg, "无法删除") || !strings.Contains(msg, "这一批都没有删除") {
+		t.Fatalf("busy legacy delete message: %v", busy)
+	}
+	var liveKind string
+	if err := db.QueryRow(`SELECT kind FROM cmdb_instances WHERE id=$1`, hid).Scan(&liveKind); err != nil || liveKind != hostKind {
+		t.Fatalf("busy host changed: %q %v", liveKind, err)
+	}
+	if _, err := db.Exec(`DELETE FROM approval_resource_requests`); err != nil {
+		t.Fatal(err)
+	}
 	req("POST", "/host/deleteByIpAndHostname", `{"host_name":"alpha","host_innerip":"192.0.2.25"}`)
+	deletedAs(hid)
+	var nodeRetired bool
+	if err := db.QueryRow(`SELECT retired_at IS NOT NULL FROM node_agents WHERE id='node-alpha'`).Scan(&nodeRetired); err != nil || !nodeRetired {
+		t.Fatalf("linked node not retired: %v %v", nodeRetired, err)
+	}
+	var deleteAudits int
+	if err := db.QueryRow(`SELECT count(*) FROM audit_env_events WHERE action='cmdb.host.delete' AND resource_id='alpha'`).Scan(&deleteAudits); err != nil || deleteAudits != 1 {
+		t.Fatalf("delete audit: %d %v", deleteAudits, err)
+	}
+	// 删除后同名同地址可以再登记，得到新的主机
+	again := object(req("POST", "/host", `{"host_name":"alpha","host_innerip":"192.0.2.25"}`))["id"].(string)
+	if again == hid {
+		t.Fatalf("re-registered host reused deleted id %s", hid)
+	}
 	second := object(req("POST", "/host", `{"host_name":"gamma","host_innerip":"192.0.2.26"}`))["id"].(string)
-	req("POST", "/host/batchDelete", `["`+second+`"]`)
+	req("POST", "/host/batchDelete", `["`+second+`","`+again+`"]`)
+	deletedAs(second)
+	deletedAs(again)
 	third := object(req("POST", "/host", `{"host_name":"delta","host_innerip":"192.0.2.27"}`))["id"].(string)
 	req("DELETE", "/host?id="+third, "")
+	deletedAs(third)
+	request("DELETE", "/host?id="+third, "", "app", "operator", -1)
 	seed(models, "local-menu", `{"id":"local-menu","appid":"app","uniqueId":"m_custom","modelGroup":"biz","modelName":"Menu","type":0}`)
 	seed(instanceKind("m_custom"), "asset-separate", `{"id":"asset-separate","appid":"app","model_id":"m_custom","account_id":"alias","obj_name":"other store"}`)
 	req("POST", "/dynamicmenu/save/m_custom", `{"obj_name":"instance","account_id":"alias","association_type":"main"}`)
@@ -680,9 +733,9 @@ func TestAssetCatalogPostgres(t *testing.T) {
 
 	// The real registration emits a scoped CMDB log entry for mutations.
 	// This legacy test loads only split CMDB tables. Include the independent
-	// inventory and rule columns consulted by the shared topology guard.
+	// inventory and rule columns consulted by the shared topology guard
+	// (cmdb_inventory_assets is created above with the host delete fixture).
 	if _, err := db.Exec(`
-CREATE TABLE cmdb_inventory_assets(project_id text, business_group text);
 CREATE TABLE cmdb_inventory_groups(project_id text,tree text,id text,parent_id text);
 CREATE TABLE cmdb_region_rules(project_id text,target_topology_node text);`); err != nil {
 		t.Fatal(err)
