@@ -1,29 +1,27 @@
 // 平台升级（docs/design/页面设计.md 7.10，P3/P7）：升级遗留卡片、当前版本与候选包检测、L3 启动升级、详情确认与日志、升级历史。
 import { useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { Button, Flex, Form, Input, Modal, Skeleton, Switch, Tag, Typography } from "antd";
+import { Button, Flex, Modal, Skeleton, Tag } from "antd";
 import { msg } from "@/i18n";
 import { authKeys, useMe, useNavigation, type Me, type Navigation } from "@/lib/auth";
 import { isApiError } from "@/lib/request/errors";
-import { errorText, useAction } from "@/lib/query/action";
+import { useAction } from "@/lib/query/action";
 import { statusOf as libStatusOf } from "@/lib/status";
 import {
   adminApi,
   adminKeys,
   usePlatformUpgrades,
   useUpgradeDetail,
-  useUpgradeLeftovers,
   type UpgradeHistoryItem,
   type UpgradeDetailResponse,
   type UpgradeListResponse,
-  type UpgradeLeftoverItem,
 } from "../api";
+import { UpgradeLeftovers } from "../UpgradeLeftovers";
 import L from "../upgradeMessages.json";
 import s from "../admin.module.css";
-import { type Column, ConfirmProvider, CopyText, DataTable, DescriptionList, FormDrawer, FormModal, Hint, Mono, Notice, PageLoading, Panel, RowActions, SectionTitle, StatusDot, Time, TIME_WIDTH, useConfirm } from "@/foundation";
+import { type Column, ConfirmProvider, CopyText, DataTable, DescriptionList, FormDrawer, Hint, Mono, Notice, PageLoading, Panel, RowActions, SectionTitle, StatusDot, Time, TIME_WIDTH, useConfirm } from "@/foundation";
 
 const UP = msg.admin.upgrade;
-const LF = UP.leftovers;
 const C = msg.admin.common;
 
 type Info = UpgradeDetailResponse["info"];
@@ -197,9 +195,7 @@ export function UpgradePage() {
 function UpgradeWorkspace({ write, actorId }: { write: boolean; actorId: string }) {
   const client = useQueryClient();
   const confirm = useConfirm();
-  const [includeResolved, setIncludeResolved] = useState(false);
   const [detailId, setDetailId] = useState<string | null>(null);
-  const [resolving, setResolving] = useState<UpgradeLeftoverItem | null>(null);
   const [review, setReview] = useState<Review>();
   const [failure, setFailure] = useState("");
   const [checking, setChecking] = useState(false);
@@ -211,14 +207,11 @@ function UpgradeWorkspace({ write, actorId }: { write: boolean; actorId: string 
   }, []);
 
   const upgrades = usePlatformUpgrades();
-  const leftovers = useUpgradeLeftovers(includeResolved);
   const detail = useUpgradeDetail(review?.row.id ?? detailId);
   const data = upgrades.error ? undefined : upgrades.data;
   const legacy = !!data && legacyList(data);
   const current = evidence(data?.currentVersion, data?.currentVersionRecorded, data?.currentVersionSource);
   const history = Array.isArray(data?.history) ? data.history : [];
-  const leftoverData = leftovers.error ? undefined : leftovers.data;
-  const showLeftovers = (leftoverData?.unresolvedCount ?? 0) > 0 || includeResolved;
   const selected = history.find(row => row.id === detailId);
   const info = detail.error ? undefined : detail.data?.info;
   const canWrite = write && !!data && !upgrades.isFetching;
@@ -351,51 +344,9 @@ function UpgradeWorkspace({ write, actorId }: { write: boolean; actorId: string 
     ) },
   ];
 
-  const leftoverCols: Column<UpgradeLeftoverItem>[] = [
-    { key: "cat", title: LF.cols.category, width: 176, render: (_, r) => <Tag variant="outlined">{LF.categories[r.category] ?? (r.category || LF.categories.general)}</Tag> },
-    { key: "src", title: LF.cols.source, width: 148, render: (_, r) => <Mono>{r.source}</Mono> },
-    { key: "key", title: LF.cols.itemKey, width: 180, render: (_, r) => <Mono>{r.itemKey}</Mono> },
-    { key: "reason", title: LF.cols.reason, render: (_, r) => r.reason },
-    { key: "at", title: LF.cols.recordedAt, width: TIME_WIDTH, render: (_, r) => <Time value={r.recordedAt} /> },
-    {
-      key: "st",
-      title: LF.cols.status,
-      width: 100,
-      render: (_, r) => (
-        <StatusDot tone={r.resolvedAt ? "success" : "warning"}>{r.resolvedAt ? LF.resolved : LF.unresolved}</StatusDot>
-      ),
-    },
-    {
-      key: "ops",
-      title: LF.cols.actions,
-      width: 120,
-      render: (_, r) =>
-        canWrite && !r.resolvedAt ? (
-          <RowActions actions={[{ key: "resolve", label: LF.resolve, onClick: () => setResolving(r) }]} />
-        ) : null,
-    },
-  ];
-
   return (
     <>
-        {showLeftovers && (
-          <DataTable<UpgradeLeftoverItem>
-            panel={{ height: "auto", title: LF.title(leftoverData?.unresolvedCount ?? 0), subtitle: LF.desc, extra: <Flex align="center" gap={8}>
-                <Typography.Text type="secondary">{LF.showResolved}</Typography.Text>
-                <Switch aria-label={LF.showResolved} size="small" checked={includeResolved} onChange={setIncludeResolved} />
-              </Flex> }}
-            noFoot
-            rowKey={(r) => String(r.id)}
-            columns={leftoverCols}
-            data={leftoverData?.items ?? []}
-            query={leftovers}
-            empty={{ title: LF.resolved }}
-          />
-        )}
-
-        {leftovers.error && <Notice type="error" action={<Button onClick={() => void leftovers.refetch()}>{L.retry}</Button>}>
-          {readError(leftovers.error)}
-        </Notice>}
+        {data && <UpgradeLeftovers actorId={actorId} canWrite={canWrite} stillAuthorized={stillAuthorized} />}
         <Panel height="auto" title={UP.currentTitle} extra={
           <Flex align="center" gap={8}>
             <Button loading={upgrades.isFetching} onClick={() => void upgrades.refetch()}>{UP.checkNow}</Button>
@@ -466,9 +417,6 @@ function UpgradeWorkspace({ write, actorId }: { write: boolean; actorId: string 
             </div>
           </Modal>
         )}
-        {resolving && write && data && !leftovers.error && (
-          <ResolveLeftoverModal item={resolving} includeResolved={includeResolved} onClose={() => setResolving(null)} />
-        )}
     </>
   );
 }
@@ -510,42 +458,5 @@ function RecordDetails({ info, logs, legacy, mismatch }: UpgradeDetailResponse &
           ))}
         </div>}
     </div>
-  );
-}
-
-function ResolveLeftoverModal({
-  item,
-  includeResolved,
-  onClose,
-}: {
-  item: UpgradeLeftoverItem;
-  includeResolved: boolean;
-  onClose: () => void;
-}) {
-  const [note, setNote] = useState("");
-  const resolve = useAction(() => adminApi.resolveLeftover(item.id, note.trim()), {
-    invalidate: [adminKeys.leftovers(includeResolved), adminKeys.upgrades],
-    success: LF.resolvedMsg,
-    errorToast: false,
-    onSuccess: onClose,
-  });
-
-  return (
-    <FormModal
-      open
-      width={520}
-      title={LF.resolveTitle}
-      submitText={LF.resolve}
-      submitting={resolve.isPending}
-      onClose={onClose}
-      onSubmit={() => resolve.mutate()}
-    >
-      <Form layout="vertical">
-        {!!resolve.error && <Notice type="error">{errorText(resolve.error)}</Notice>}
-        <Form.Item label={LF.noteLabel}>
-          <Input.TextArea rows={3} value={note} onChange={(e) => setNote(e.target.value)} placeholder={LF.notePlaceholder} maxLength={500} />
-        </Form.Item>
-      </Form>
-    </FormModal>
   );
 }

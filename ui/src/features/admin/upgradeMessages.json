@@ -46,5 +46,26 @@
   "clearBody": "仅隐藏这条已完成的记录。当前程序和数据库结构不会改变。",
   "recheck": "请重新检测候选包并核对版本。",
   "badDetail": "详情编号与所选记录不一致，请重新读取。",
-  "retry": "重新读取"
+  "retry": "重新读取",
+  "leftoverAll": "查看全部遗留",
+  "leftoverTitle": "升级遗留",
+  "leftoverEmpty": "当前范围暂无遗留事项",
+  "leftoverInvalid": "遗留记录的翻页信息不完整，请重新读取。",
+  "environment": "所属环境",
+  "platform": "平台",
+  "process": "去处理",
+  "accountTip": "请在用户管理中重设临时密码，完成后系统会自动标记。",
+  "categories": {
+    "salt_file_move_required": "受管文件需迁移",
+    "invalid_api_call_rule": "接口调用规则待检查",
+    "node_missing_signing_key": "节点签名密钥缺失",
+    "config_import_error": "配置导入失败",
+    "stack_ops_import": "堆栈运维导入异常",
+    "deleted_table_exported": "已导出历史数据",
+    "deleted_cloud_resource_docs": "已导出云资源",
+    "dictionary_merge_overlap": "字典合并冲突",
+    "artifact_rule_conflict": "制品规则冲突",
+    "legacy_gateway_merged": "旧网关合并",
+    "demo_environment_removed": "演示环境移除"
+  }
 }

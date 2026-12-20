@@ -1,6 +1,6 @@
 // 系统管理分组的接口（只调用 /api/v1；类型逐项对照后端 Go 处理函数编写）。
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import type { BusinessMetricsReport, EnvQueueBreakdown, PermissionCatalog, StatusReport } from "@/api/schema";
+import type { UpgradeLeftoverItem as Leftover, BusinessMetricsReport, EnvQueueBreakdown, PermissionCatalog, StatusReport } from "@/api/schema";
 import { api, apiUrl, enc, newIdempotencyKey, request, type Query } from "@/lib/request/client";
 import { directory } from "./deliveryFiles/model";
 import { envRoleToLevel, normalizeEnvRole } from "./util";
@@ -429,18 +429,9 @@ export interface UpgradeDetailResponse {
   }[];
 }
 
-export interface UpgradeLeftoverItem {
-  id: number;
-  migration: number;
-  category: string;
-  environmentId?: string;
-  source: string;
-  itemKey: string;
-  reason: string;
+export interface UpgradeLeftoverItem extends Leftover {
   recordedAt: string;
   resolvedAt?: string | null;
-  resolvedBy?: string;
-  resolutionNote?: string;
 }
 
 export interface UpgradeLeftoverListResponse {
@@ -476,7 +467,7 @@ export const adminKeys = {
   sso: ["platform", "sso"] as const,
   upgrades: ["platform", "upgrades"] as const,
   upgradeDetail: (id: string) => ["platform", "upgrades", id] as const,
-  leftovers: (includeResolved: boolean) => ["platform", "upgrade-leftovers", includeResolved] as const,
+  leftovers: (actorId: string) => ["platform", "upgrade-leftovers", actorId] as const,
 };
 
 /**
@@ -708,14 +699,13 @@ export function useUpgradeDetail(id: string | null) {
   });
 }
 
-export function useUpgradeLeftovers(includeResolved: boolean) {
+export function useUpgradeLeftovers(actorId: string, includeResolved: boolean, category?: string, before?: number) {
   return useQuery({
-    queryKey: adminKeys.leftovers(includeResolved),
-    queryFn: () =>
-      api.get<UpgradeLeftoverListResponse>("/system/upgrade-leftovers", {
-        query: { includeResolved: includeResolved ? "true" : "false", limit: 100 },
-      }),
-    placeholderData: keepPreviousData,
+    queryKey: [...adminKeys.leftovers(actorId), includeResolved, category, before],
+    queryFn: ({ signal }) => api.get<UpgradeLeftoverListResponse>("/system/upgrade-leftovers", {
+      query: { includeResolved: String(includeResolved), limit: 10, category, before }, signal,
+    }),
+    retry: false,
   });
 }
 
@@ -831,5 +821,5 @@ export const adminApi = {
     }),
   clearUpgrade: (id: string) => api.delete<unknown>(`/system/upgrades/${enc(id)}`),
   resolveLeftover: (id: number, note: string) =>
-    api.post<UpgradeLeftoverItem>(`/system/upgrade-leftovers/${id}/resolve`, { note }),
+    api.post<UpgradeLeftoverItem>(`/system/upgrade-leftovers/${id}/resolve`, { note }, { idempotencyKey: newIdempotencyKey() }),
 };

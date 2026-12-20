@@ -54,7 +54,7 @@ function oldDetail(row: UpgradeHistoryItem) {
 type Request = { path: string; method: string; key: string | null; body?: string };
 function mount(options: {
   list?: Partial<UpgradeListResponse>; rows?: UpgradeHistoryItem[]; old?: boolean; grant?: boolean;
-  admin?: boolean; left?: boolean; read?: (path: string, n: number) => Response | undefined;
+  admin?: boolean; left?: boolean; read?: (path: string, n: number, url: string) => Response | undefined;
   write?: (r: Request) => Response | Promise<Response>;
 } = {}) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
@@ -72,7 +72,7 @@ function mount(options: {
       return options.write?.(request) ?? Response.json({ error: { message: "服务端已拒绝" } }, { status: 403 });
     }
     reads.push(path);
-    const injected = options.read?.(path, reads.filter(r => r === path).length);
+    const injected = options.read?.(path, reads.filter(r => r === path).length, url);
     if (injected) return injected;
     if (path === "/api/v1/me/navigation") return Response.json({ permissions, platformPermissions: permissions });
     if (path === "/api/v1/me") return Response.json({ user: { id: "test", isAdmin: options.admin !== false } });
@@ -522,6 +522,82 @@ describe("升级操作与服务端约束", () => {
     await screen.findByText(L.denied);
     expect(screen.queryByText(build)).toBeNull();
     expect(screen.queryByText(UP.start)).toBeNull();
+    expect(writes).toHaveLength(0);
+  });
+});
+
+describe("升级遗留按实际迁移分类复核", () => {
+  const cat = "sendapi_reauth";
+  const counts = { [cat]: 101, referenced_legacy_builtin: 1, unsupported_kitting_format: 1, pending_account: 1 };
+  const label = UP.leftovers.categories.api_call_auth + " 101";
+
+  it("使用分类计数和服务端游标，已处理开关重置游标，链接只定位原环境", async () => {
+    const seen: URLSearchParams[] = [];
+    const { writes } = mount({ read: (path, _n, url) => {
+      if (path !== leftovers) return;
+      const q = new URL(url, "https://fixture.invalid").searchParams;
+      seen.push(q);
+      const tail = q.has("before");
+      return Response.json({ unresolvedCount: 104, categoryCounts: counts, hasMore: !tail, nextCursor: tail ? undefined : 87,
+        items: [{ id: tail ? 12 : 87, category: cat, environmentId: "sample", source: "private-source", itemKey: "private-key",
+          reason: tail ? "末项认证" : "首项认证", recordedAt: timestamp }] });
+    } });
+    await screen.findByText(label);
+    expect(screen.getByText(UP.leftovers.categories.legacy_builtin + " 1")).toBeTruthy();
+    expect(screen.getByText(UP.leftovers.categories.kitting_format + " 1")).toBeTruthy();
+    click(label);
+    await screen.findByText("首项认证");
+    expect(box().getByRole("link").getAttribute("href")).toBe("/console/env/sample/apps/templates");
+    expect(seen.at(-1)?.get("category")).toBe(cat);
+    fireEvent.click(inDialog(msg.common.nextPage));
+    await screen.findByText("末项认证");
+    expect(seen.at(-1)?.get("before")).toBe("87");
+    expect(inDialog(msg.common.nextPage).disabled).toBe(true);
+    expect(screen.queryByText("private-key")).toBeNull();
+    fireEvent.click(box().getByRole("switch"));
+    await screen.findByText("首项认证");
+    expect(seen.at(-1)?.get("includeResolved")).toBe("true");
+    expect(seen.at(-1)?.has("before")).toBe(false);
+    expect(writes).toHaveLength(0);
+  });
+
+  it("待激活账号只指向原用户，不能跳过临时密码处理", async () => {
+    mount({ read: path => path === leftovers ? Response.json({ unresolvedCount: 1, categoryCounts: { pending_account: 1 },
+      items: [{ id: 10, category: "pending_account", source: "iam_users", itemKey: "acct-a", reason: "待重设", recordedAt: timestamp }] }) : undefined });
+    await screen.findByText("待重设");
+    expect(screen.getByRole("link", { name: L.process }).getAttribute("href")).toBe("/console/admin/users/acct-a/profile");
+    expect(screen.queryByText(UP.leftovers.resolve)).toBeNull();
+  });
+
+  it("处理按原号确认并重读，最后一项消失后收起遗留卡片", async () => {
+    let done = false;
+    const { writes } = mount({ left: true, read: path => path === leftovers && done ?
+      Response.json({ items: [], unresolvedCount: 0, categoryCounts: {} }) : undefined,
+      write: () => { done = true; return Response.json({ id: 7, resolvedAt: timestamp }); } });
+    await screen.findByText("合成迁移遗留");
+    click(UP.leftovers.resolve);
+    fireEvent.change(box().getByLabelText(UP.leftovers.noteLabel), { target: { value: " 已核对 " } });
+    fireEvent.click(inDialog(UP.leftovers.resolve));
+    await waitFor(() => expect(screen.queryByText(UP.leftovers.title(1))).toBeNull());
+    expect(writes).toHaveLength(1);
+    expect(writes[0]).toMatchObject({ method: "POST", path: leftovers + "/7/resolve", body: '{"note":"已核对"}' });
+    expect(writes[0].key).toBeTruthy();
+  });
+
+  it("续页撤权立即清除原行及操作", async () => {
+    const { writes } = mount({ read: (path, _n, url) => {
+      if (path !== leftovers) return;
+      if (url.includes("before=")) return Response.json({}, { status: 403 });
+      return Response.json({ unresolvedCount: 2, hasMore: true, nextCursor: 10,
+        items: [{ id: 10, category: cat, reason: "遗留项一", recordedAt: timestamp }] });
+    } });
+    await screen.findByText(L.leftoverAll);
+    click(L.leftoverAll);
+    await screen.findByText("遗留项一");
+    fireEvent.click(inDialog(msg.common.nextPage));
+    await screen.findByText(L.denied);
+    expect(screen.queryByText("遗留项一")).toBeNull();
+    expect(screen.queryByText(UP.leftovers.resolve)).toBeNull();
     expect(writes).toHaveLength(0);
   });
 });
