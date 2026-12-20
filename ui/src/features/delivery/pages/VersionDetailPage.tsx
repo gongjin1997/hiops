@@ -64,7 +64,7 @@ export function VersionDetailPage() {
   const paramCols: Column<ParamDefinition>[] = [
     { key: "key", title: V.paramCols.key, render: (_, r) => <Mono>{r.key}</Mono> },
     { key: "scope", title: V.paramCols.scope, width: 136, render: (_, r) => (r.scope === "service" && r.service ? <Mono>{r.service}</Mono> : labelOf(V.paramScope, r.scope, "delivery.paramScope")) },
-    { key: "type", title: V.paramCols.type, width: 88, render: (_, r) => <Tag>{r.type}</Tag> },
+    { key: "type", title: V.paramCols.type, width: 88, render: (_, r) => <Tag>{labelOf(V.paramType, r.type, "delivery.paramType")}</Tag> },
     { key: "req", title: V.paramCols.required, width: 64, render: (_, r) => (r.required ? msg.common.yes : msg.common.no) },
     { key: "def", title: V.paramCols.default, width: 112, render: (_, r) => (r.defaultValue ? <Mono>{r.defaultValue}</Mono> : msg.common.empty) },
     { key: "desc", title: V.paramCols.description, dataIndex: "description" },
@@ -73,7 +73,7 @@ export function VersionDetailPage() {
   const artifactCols: Column<ArtifactEntry>[] = [
     { key: "name", title: V.artifactCols.name, dataIndex: "name" },
     { key: "svc", title: V.artifactCols.service, dataIndex: "service_name", width: 112 },
-    { key: "type", title: V.artifactCols.type, width: 80, render: (_, r) => <Tag>{r.type}</Tag> },
+    { key: "type", title: V.artifactCols.type, width: 88, render: (_, r) => <Tag>{labelOf(V.artifactType, r.type, "delivery.artifactType")}</Tag> },
     { key: "ver", title: V.artifactCols.version, width: 88, render: (_, r) => <Mono>{r.version}</Mono> },
     { key: "sha", title: V.artifactCols.digest, width: 120, render: (_, r) => <CopyText value={r.checksum_sha256} head={5} tail={3} /> },
     { key: "sz", title: V.artifactCols.size, width: 80, align: "right", render: (_, r) => <Bytes value={r.size} /> },

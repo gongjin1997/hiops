@@ -283,7 +283,7 @@ function SitePlanVerifyStep({ env, project }: { env: string; project: DeliveryPr
       <DataTable variant="inset"
         columns={[
           { key: "svc", title: D.sitePlan.cols.service, dataIndex: "serviceName" },
-          { key: "env", title: D.sitePlan.cols.target, width: 120, render: (_, r) => <Tag>{r.targetEnvironment}</Tag> },
+          { key: "env", title: D.sitePlan.cols.target, width: 120, render: (_, r) => (r.targetEnvironment ? <Tag>{r.targetEnvironment}</Tag> : msg.common.empty) },
           {
             key: "hosts",
             title: D.sitePlan.cols.hosts,
