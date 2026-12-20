@@ -366,3 +366,42 @@ func TestFlowEncryptedConfigRevisionDecryptedDuringSaveAndAdvancePostgres(t *tes
 		t.Fatalf("expected active schedule with sealed config, got %+v", sched)
 	}
 }
+
+// TestScheduleCompletedRejectsUpdatePostgres verifies that PUT /schedules/{id}
+// rejects a completed one-shot schedule with HTTP 409 and preserves its state,
+// matching 页面设计 7.14 and ChangeScheduleState.
+func TestScheduleCompletedRejectsUpdatePostgres(t *testing.T) {
+	a := newWeeklyAPI(t)
+	ctx := t.Context()
+	var tpl struct {
+		ID       string
+		Revision int
+	}
+	a.request(t, "POST", "/workflows/templates", "operator", "", map[string]any{
+		"expectedRevision": 0,
+		"spec":             flow.FlowSpec{Name: "一次任务防修改模板", Steps: []flow.FlowNode{{Key: "cp", Kind: "checkpoint"}}},
+	}, 201, &tpl)
+	start := time.Now().UTC().Add(2 * time.Hour).Truncate(time.Minute)
+	in := flow.ScheduleInput{
+		Name: "已完成一次任务", TemplateID: tpl.ID, Revision: tpl.Revision, Kind: "once",
+		Timezone: "UTC", LocalStart: start.Format(flow.ScheduleLocalLayout), MissedPolicy: "latest",
+		Bindings: map[string]flow.ScheduleBinding{},
+	}
+	var created flow.ScheduleRecord
+	a.request(t, "POST", "/schedules", "operator", "once-complete-create", in, 201, &created)
+	if err := a.server.FlowService().ExecuteDueSchedule(ctx, "main", created.ID, start.Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	// Completed one-shot schedule must reject PUT update with 409 and stay completed.
+	updatedIn := in
+	updatedIn.LocalStart = start.Add(24 * time.Hour).Format(flow.ScheduleLocalLayout)
+	a.request(t, "PUT", "/schedules/"+created.ID, "operator", "", updatedIn, 409, nil)
+	var detail struct {
+		Schedule    flow.ScheduleRecord
+		Occurrences []flow.ScheduleOccurrence
+	}
+	a.request(t, "GET", "/schedules/"+created.ID, "viewer", "", nil, 200, &detail)
+	if detail.Schedule.State != "completed" || detail.Schedule.NextRunAt != nil || len(detail.Occurrences) != 1 {
+		t.Fatalf("completed schedule was altered by rejected PUT: %+v", detail)
+	}
+}
