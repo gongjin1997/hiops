@@ -126,7 +126,7 @@ function startBlock(data: UpgradeListResponse) {
     if (!/^"[0-9a-f]{64}"$/.test(data.candidateETag ?? "") ||
       !/^[0-9a-f]{64}$/.test(data.candidateBinaryDigest ?? "") || !/^[0-9a-f]{64}$/.test(data.candidateBundleDigest ?? "") ||
       schema(data.candidateSchemaVersion) === L.unknown || schema(data.schemaVersion) === L.unknown) return L.recheck;
-    if (data.candidateSchemaVersion! < data.schemaVersion) return L.olderSchema;
+    if (data.candidateSchemaVersion !== undefined && data.candidateSchemaVersion < data.schemaVersion) return L.olderSchema;
     if (data.candidateBinaryDigest === data.currentDigest) return L.alreadyInstalled;
   }
   if (data.history.some(r => ["waiting", "queued", "running"].includes(r.status))) return L.busy;
@@ -376,7 +376,7 @@ function UpgradeWorkspace({ write, actorId }: { write: boolean; actorId: string 
   return (
     <>
         {data && <UpgradeLeftovers actorId={actorId} canWrite={canWrite} stillAuthorized={stillAuthorized} />}
-        <Panel height="auto" title={UP.currentTitle} extra={
+        <Panel height="fit" title={UP.currentTitle} extra={
           <Flex align="center" gap={8}>
             <Button loading={upgrades.isFetching} onClick={() => void upgrades.refetch()}>{UP.checkNow}</Button>
             {canWrite && data && startable(data) && (

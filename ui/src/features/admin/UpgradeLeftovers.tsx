@@ -100,7 +100,7 @@ export function UpgradeLeftovers({ actorId, canWrite, stillAuthorized }: Props) 
     </Flex>;
   };
   const columns: Column<Item>[] = [
-    { key: "category", title: LF.cols.category, width: 172, render: (_, row) => categoryName(row.category) },
+    { key: "category", title: LF.cols.category, width: 198, render: (_, row) => categoryName(row.category) },
     { key: "environment", title: L.environment, width: 110, render: (_, row) =>
       row.environmentId ? envs.data?.find(env => env.id === row.environmentId)?.name ?? L.unknown : L.platform },
     { key: "reason", title: LF.cols.reason, render: (_, row) => <span title={row.reason}>{row.reason}</span> },
@@ -114,15 +114,19 @@ export function UpgradeLeftovers({ actorId, canWrite, stillAuthorized }: Props) 
     {isApiError(query.error) && query.error.status === 403 ? L.denied : L.read}
   </Notice>;
   const single = count === 1 && filter === undefined ? items[0] : undefined;
+  const groups = Object.entries(data?.categoryCounts ?? {}).map(([key, n]) =>
+    <Button key={key} size="small" onClick={() => open(key)}>{categoryName(key)} {n}</Button>);
+  const compact = !single && groups.length <= 3;
   return <>
-    {count > 0 && <Panel height="auto" title={LF.title(count)} extra={
-      <Button onClick={() => open("")}>{L.leftoverAll}</Button>
-    }>
-      <Flex wrap gap={8} align="center">
-        {Object.entries(data?.categoryCounts ?? {}).map(([key, n]) =>
-          <Button key={key} size="small" onClick={() => open(key)}>{categoryName(key)} {n}</Button>)}
+    {count > 0 && <Panel height={compact ? "auto" : "fit"} padding={compact ? "none" : "default"}
+      title={LF.title(count)} extra={<Flex gap={8} align="center">
+        {compact && groups}
+        <Button onClick={() => open("")}>{L.leftoverAll}</Button>
+      </Flex>}>
+      {!compact && <Flex wrap gap={8} align="center">
+        {groups}
         {single && <><Typography.Text>{single.reason}</Typography.Text>{actions(single)}</>}
-      </Flex>
+      </Flex>}
     </Panel>}
     {filter !== undefined && <FormDrawer open readOnly size={960}
       title={filter ? categoryName(filter) : L.leftoverTitle} onClose={() => open()} onSubmit={() => open()}>
