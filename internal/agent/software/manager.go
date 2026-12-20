@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"time"
 
@@ -176,6 +177,13 @@ func (a *agent) Handle(ctx context.Context, w *transport.Work) {
 	}
 staged:
 	if stage.err != nil {
+		var respErr *transport.ResponseError
+		if errors.As(stage.err, &respErr) && respErr.Code == http.StatusConflict {
+			if beat, berr := a.Report(ctx, w, "running", 15, "核对取消状态"); berr == nil && beat.Cancel {
+				a.Terminal(ctx, w, "cancelled", 15, "安装前收到取消请求")
+				return
+			}
+		}
 		if isTemporaryStageErr(stage.err) {
 			return
 		}
@@ -220,9 +228,22 @@ func isTemporaryStageErr(err error) bool {
 	if errors.As(err, &response) {
 		return response.Temporary() || response.Code == http.StatusConflict || response.Code == http.StatusUnauthorized || response.Code == http.StatusForbidden
 	}
-	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, io.ErrUnexpectedEOF) {
 		return true
 	}
+	// Do not match bare net.Error on filesystem errors: Go's syscall.Errno implements
+	// net.Error (even when Timeout() and Temporary() are both false), which previously
+	// misclassified local EACCES/ENOSPC/EROFS stage failures as transient network errors.
+	var urlErr *url.Error
+	var opErr *net.OpError
+	var dnsErr *net.DNSError
+	if errors.As(err, &urlErr) || errors.As(err, &opErr) || errors.As(err, &dnsErr) {
+		return true
+	}
+	var pathErr *os.PathError
+	if errors.As(err, &pathErr) {
+		return false
+	}
 	var network net.Error
-	return errors.As(err, &network) || errors.Is(err, io.ErrUnexpectedEOF)
+	return errors.As(err, &network) && (network.Timeout() || network.Temporary())
 }
