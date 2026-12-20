@@ -202,12 +202,32 @@ func TestCommandParamsAdmissionPostgres(t *testing.T) {
 	f.expect(t, withParams, "key", string(raw), 202, "")
 	f.counts(t, 2)
 	t.Log("evidence text spaces, empty, false and 0 preserved, fixed variables excluded, 202 detail list SSE audit replay clean, actor isolation, no attempts")
+
+	// A-11: a declared parameter whose rule accepts an empty value may be left
+	// out; it is sent empty. One whose rule needs a value is still required.
+	jobSQL(t, f.env, `UPDATE ops_scripts SET param_rules='{"zone":".+","note":".*"}'`)
+	optional := commandRequest()
+	optional.Params = map[string]string{"zone": "east"}
+	raw, _ = json.Marshal(optional)
+	w = f.expect(t, withParams, "optional", string(raw), 202, "")
+	st = f.inspect(t, w)
+	in = jobsapi.OpsCommandParamsRequest{}
+	if json.Unmarshal(st.Input, &in) != nil || !maps.Equal(in.Params, map[string]string{"zone": "east", "note": ""}) {
+		t.Fatalf("optional parameter not sent empty: %v", in.Params)
+	}
+	optional.Params = map[string]string{"note": "x"}
+	raw, _ = json.Marshal(optional)
+	f.expect(t, withParams, "required", string(raw), 422, "params.zone")
 }
 
 func TestCommandParamsValidationPostgres(t *testing.T) {
 	f := commandFixture(t)
+	// A-11: with no parameters at all, the required one is named.
+	for _, none := range []string{"{}"} {
+		f.expect(t, withParams, "key", strings.Replace(sampleCommand, `{"zone":"east","enabled":"false"}`, none, 1), 422, "params.zone")
+	}
 	for _, bad := range []string{
-		"{}", "null", "[]", `{"enabled":null,"zone":"east"}`, `{"enabled":false,"zone":"east"}`,
+		"null", "[]", `{"enabled":null,"zone":"east"}`, `{"enabled":false,"zone":"east"}`,
 		`{"enabled":"false","zone":0}`, `{"zone":"east","\u007aone":"west","enabled":"true"}`,
 		`{"zone":"east","enabled":"true","PRIVATE_MARK":"unknown"}`,
 	} {
