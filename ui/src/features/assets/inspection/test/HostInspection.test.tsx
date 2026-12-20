@@ -217,7 +217,7 @@ it("FE-S02/S04/S05/S06/S08：32 台混批拆组、未核对与漂移区分、单
   }));
   const blockedList = [
     { assetId: "asset-blocked-1", hostName: "p609-blocked-1", hostIp: "192.0.2.250", channel: "salt", masterId: 101, masterIp: "192.0.2.101", minionId: "minion-blk-1", blockedReason: "缺少有效地址" },
-    { assetId: "asset-blocked-2", hostName: "p609-blocked-2", hostIp: "192.0.2.251", channel: "agent", blockedReason: "资产未确认" },
+    { assetId: "asset-blocked-2", hostName: "p609-agent-blocked-01", hostIp: "192.0.2.251", channel: "agent", blockedReason: "资产未确认" },
   ];
   const allCandidates = [...agentList, ...saltList, ...blockedList];
   const byId = new Map(allCandidates.map((c) => [c.assetId, c]));
@@ -282,6 +282,8 @@ it("FE-S02/S04/S05/S06/S08：32 台混批拆组、未核对与漂移区分、单
     const sentIds = checkBodies.flatMap((b) => (b.targets as { assetId: string }[]).map((t) => t.assetId));
     expect(sentIds).not.toContain("asset-blocked-1");
     expect(sentIds).not.toContain("asset-blocked-2");
+    const longName = screen.getByRole("button", { name: "p609-agent-blocked-01" });
+    expect(longName.closest("[title]")?.getAttribute("title")).toContain("p609-agent-blocked-01 192.0.2.251");
 
     // 2. 验证未核对（salt-04 ok+unchecked）不计入已完成且展示“文件待核对 1 台”
     expect(screen.getByText("65 / 68 " + L.complete)).toBeTruthy();

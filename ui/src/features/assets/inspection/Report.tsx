@@ -122,7 +122,10 @@ export function Report({ rows, busy, recheck, actions, progress, notices }: Repo
       key: "name",
       title: L.host,
       ellipsis: true,
-      render: (_, r) => <span title={`${r.name} ${r.address} · ${r.id}`}><NameLink onClick={() => open(r.id)}>{r.name}</NameLink> <Hint><Mono>{r.address}</Mono></Hint></span>,
+      render: (_, r) => <span className={s.inspectionHost} title={`${r.name} ${r.address} · ${r.id}`}>
+        <NameLink onClick={() => open(r.id)}><span className={s.hostLabel}>{r.name}</span></NameLink>{" "}
+        <Hint><Mono>{r.address}</Mono></Hint>
+      </span>,
     },
     { key: "channel", width: 160, ellipsis: true, title: L.channelName, render: (_, r) => <Channel host={r} /> },
     { key: "minion", title: L.minion, width: 124, ellipsis: true, render: (_, r) => r.master?.minion ?? C.empty },

@@ -4,6 +4,9 @@
 .inlineRow { display: flex; align-items: center; gap: var(--hi-space-8); flex-wrap: wrap; }
 .stack { display: flex; flex-direction: column; gap: var(--hi-space-16); }
 .hintPad { padding: 0 var(--hi-space-24) var(--hi-space-12); }
+/* 名称按钮默认可折行。巡检表单行展示，完整名称可从标题和详情查看。 */
+.inspectionHost > button { max-width: 100%; }
+.hostLabel { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .hexBody { padding: var(--hi-space-20) var(--hi-space-24); display: flex; flex-direction: column; gap: var(--hi-space-16); flex: 1 1 0; min-height: 0; overflow: auto; }
 .cmdBox {
   padding: var(--hi-space-12) var(--hi-space-16); border-radius: var(--hi-radius-md);
