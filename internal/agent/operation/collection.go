@@ -14,14 +14,15 @@ import (
 )
 
 // Messages reach the execution detail, so none of them names a local path.
+// The platform passes on only the texts listed in agentproto.
 const (
-	errCollectionMissing    = basicFileError("文件不存在")
-	errCollectionNotFile    = basicFileError("不是普通文件，只能收集普通文件")
-	errCollectionEmpty      = basicFileError("文件为空")
-	errCollectionTooLarge   = basicFileError("文件超过大小上限，可以改为只收集末尾一段")
-	errCollectionLoop       = basicFileError("路径里的符号链接成环")
-	errCollectionUnreadable = basicFileError("文件读取失败")
-	errCollectionScope      = basicFileError("无法核实文件收集授权或节点身份")
+	errCollectionMissing    = basicFileError(agentproto.CollectionFailMissing)
+	errCollectionNotFile    = basicFileError(agentproto.CollectionFailNotFile)
+	errCollectionEmpty      = basicFileError(agentproto.CollectionFailEmpty)
+	errCollectionTooLarge   = basicFileError(agentproto.CollectionFailTooLarge)
+	errCollectionLoop       = basicFileError(agentproto.CollectionFailLoop)
+	errCollectionUnreadable = basicFileError(agentproto.CollectionFailUnreadable)
+	errCollectionScope      = basicFileError(agentproto.CollectionFailScope)
 )
 
 // Every Linux node announces the account it runs as. The exchange area is

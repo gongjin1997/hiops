@@ -786,7 +786,13 @@ func (s *Service) reportBasicOperation(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if strings.HasPrefix(c.fingerprint, collect.Prefix) {
-		out = agentproto.OperationResult{Canceled: out.Canceled, Message: "受管节点未返回已核验的文件"}
+		// Keep the node's own reason, such as a missing file or no read access
+		// for its account; those texts name no local path. Replace anything else.
+		message := "受管节点未返回已核验的文件"
+		if agentproto.PublicCollectionFailure(out.Message) {
+			message = out.Message
+		}
+		out = agentproto.OperationResult{Canceled: out.Canceled, Message: message}
 	}
 	published := publicStackConfigResult(c.fingerprint, out)
 	if e = completeBasicTarget(r.Context(), tx, c, a.name, published); e != nil {

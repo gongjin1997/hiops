@@ -28,6 +28,42 @@ const (
 // account collects, root included: the node reads with its own identity.
 var ValidCollectionUser = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_.-]{0,63}$`).MatchString
 
+// Collection failures a node reports for one host. They name the node
+// account but never a local path, so the platform shows them as they are in
+// the execution detail. Any other text from a node is replaced.
+const (
+	CollectionFailMissing    = "文件不存在"
+	CollectionFailNotFile    = "不是普通文件，只能收集普通文件"
+	CollectionFailEmpty      = "文件为空"
+	CollectionFailTooLarge   = "文件超过大小上限，可以改为只收集末尾一段"
+	CollectionFailLoop       = "路径里的符号链接成环"
+	CollectionFailUnreadable = "文件读取失败"
+	CollectionFailScope      = "无法核实文件收集授权或节点身份"
+)
+
+const readDeniedPrefix, readDeniedSuffix = "节点程序账号 ", " 没有读权限"
+
+// CollectionReadDenied is the failure for a node account that cannot read the file.
+func CollectionReadDenied(account string) string {
+	return readDeniedPrefix + account + readDeniedSuffix
+}
+
+// PublicCollectionFailure reports whether a node's failure text is one of the
+// collection failures above.
+func PublicCollectionFailure(message string) bool {
+	switch message {
+	case CollectionFailMissing, CollectionFailNotFile, CollectionFailEmpty, CollectionFailTooLarge,
+		CollectionFailLoop, CollectionFailUnreadable, CollectionFailScope:
+		return true
+	}
+	account, ok := strings.CutPrefix(message, readDeniedPrefix)
+	if !ok {
+		return false
+	}
+	account, ok = strings.CutSuffix(account, readDeniedSuffix)
+	return ok && ValidCollectionUser(account)
+}
+
 // ValidCollectionPath accepts one canonical file path below the exchange
 // area. Hidden names and any other file name characters are allowed; only
 // empty or space-padded segments and control characters are refused.

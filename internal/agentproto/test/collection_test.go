@@ -48,3 +48,22 @@ func TestCollectionScopeAndWire(t *testing.T) {
 		t.Fatal("ordinary heartbeat wire changed")
 	}
 }
+
+// The platform shows a node's collection failure only when it is one of the
+// listed texts; anything else could carry a local path or file content.
+func TestPublicCollectionFailure(t *testing.T) {
+	for _, ok := range []string{agentproto.CollectionFailMissing, agentproto.CollectionFailNotFile, agentproto.CollectionFailEmpty,
+		agentproto.CollectionFailTooLarge, agentproto.CollectionFailLoop, agentproto.CollectionFailUnreadable, agentproto.CollectionFailScope,
+		agentproto.CollectionReadDenied("root"), agentproto.CollectionReadDenied("www-data")} {
+		if !agentproto.PublicCollectionFailure(ok) {
+			t.Fatalf("listed failure %q hidden", ok)
+		}
+	}
+	for _, bad := range []string{"", "private-marker", "open /var/log/app.log: permission denied", agentproto.CollectionFailMissing + " /var/log/app.log",
+		agentproto.CollectionReadDenied(""), agentproto.CollectionReadDenied("a/b"), agentproto.CollectionReadDenied("x 没有读权限 /etc/shadow"),
+		agentproto.CollectionReadDenied(strings.Repeat("x", 65))} {
+		if agentproto.PublicCollectionFailure(bad) {
+			t.Fatalf("unlisted failure %q passed on", bad)
+		}
+	}
+}
