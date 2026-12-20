@@ -131,18 +131,13 @@ func (s *Service) admitCommand(w http.ResponseWriter, r *http.Request, tx *sql.T
 	if !src.authorizeWrite(w, r, tx, req.ConfirmEnvironment) || !src.bound(w, ctx, tx, "ops_scripts") {
 		return
 	}
-	var id, name, kind, user, content string
-	var rules []byte
 	digest := strings.ToLower(req.ScriptDigest)
-	err := tx.QueryRowContext(ctx, `SELECT id,coalesce(script_name,''),coalesce(type,'shell'),
-        coalesce(execute_user,''),coalesce(content,''),param_rules
-        FROM ops_scripts WHERE appid=$1 AND lower(sha256)=$2 AND script_status='approved'
-        ORDER BY registry_revision DESC,created_date DESC,id DESC LIMIT 1 FOR SHARE`, src.app, digest).Scan(&id, &name, &kind, &user, &content, &rules)
+	script, err := ResolveCommandRegistration(ctx, tx, src.app, digest, req.ScriptID, req.ScriptName, req.ScriptType, req.ExecuteUser)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		httpx.InternalError(w, err)
 		return
 	}
-	kind = agentproto.CanonicalScriptType(kind)
+	id, name, kind, user, content, rules := script.ID, script.Name, script.Kind, script.User, script.Content, script.Rules
 	if err != nil || req.ScriptID != id || req.ScriptName != name || kind != agentproto.CanonicalScriptType(req.ScriptType) ||
 		(kind != "shell" && kind != "python") || strings.TrimSpace(content) == "" || agentproto.ScriptContentDigest(content) != digest ||
 		(user != "" && user != req.ExecuteUser) {

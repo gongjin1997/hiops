@@ -10,8 +10,8 @@ import { ApiError, isApiError } from "@/lib/request/errors";
 import { useListState } from "@/lib/list";
 import { useAction, errorText } from "@/lib/query/action";
 import { labelOf } from "@/lib/status";
-import { createExecutionAccount, deleteExecutionAccount, opsKeys, useExecutionAccountPage, type ExecutionAccount } from "../api";
-import { type Column, DataTable, FormDrawer, Mono, Notice, PageLoading, RowActions, StatusDot, Time, TIME_WIDTH, useConfirm } from "@/foundation";
+import { createExecutionAccount, deleteExecutionAccount, opsKeys, useExecutionAccount, useExecutionAccountPage, type ExecutionAccount } from "../api";
+import { type Column, CopyText, DataTable, DescriptionList, ErrorState, FormDrawer, NameLink, Mono, Notice, PageLoading, RowActions, StatusDot, Time, TIME_WIDTH, useConfirm } from "@/foundation";
 
 const A = msg.ops.accounts;
 
@@ -93,6 +93,10 @@ function Accounts({ env, scope, canWrite }: { env: string; scope: string; canWri
     list.setPage(Math.max(1, Math.ceil(data.total / list.pageSize)));
   }, [data, list]);
   const [open, setOpen] = useState(false);
+  const [selected, select] = useState("");
+  useLayoutEffect(() => {
+    if (selected && !data?.items.some(row => row.id === selected)) select("");
+  }, [data, selected]);
   const [form] = Form.useForm<AccountFormValues>();
   const authKind = Form.useWatch("authKind", form) ?? "os_user";
   const [banner, setBanner] = useState("");
@@ -164,7 +168,8 @@ function Accounts({ env, scope, canWrite }: { env: string; scope: string; canWri
   });
 
   const cols: Column<ExecutionAccount>[] = [
-    { key: "name", title: A.cols.name, dataIndex: "name" },
+    { key: "name", title: A.cols.name, render: (_, row) =>
+      <NameLink pressed={row.id === selected} onClick={() => select(row.id)}>{row.name}</NameLink> },
     { key: "user", title: A.cols.username, width: 136, render: (_, r) => <Mono>{r.username}</Mono> },
     { key: "kind", title: A.cols.authKind, width: 116, render: (_, r) => <Tag>{labelOf(A.authKinds, r.authKind, "ops.authKind")}</Tag> },
     {
@@ -240,6 +245,8 @@ function Accounts({ env, scope, canWrite }: { env: string; scope: string; canWri
           ) : undefined,
         }}
       />
+      {selected && data && <AccountDetail key={selected} id={selected} env={env} scope={scope}
+        close={() => select("")} refresh={query.refetch} />}
       <FormDrawer
         open={open && canWrite && !denied}
         title={A.addTitle}
@@ -281,5 +288,35 @@ function Accounts({ env, scope, canWrite }: { env: string; scope: string; canWri
         </Form>
       </FormDrawer>
     </>
+  );
+}
+
+function AccountDetail({ env, scope, id, close, refresh }: {
+  env: string; scope: string; id: string; close: () => void; refresh: () => void;
+}) {
+  const { message } = App.useApp();
+  const query = useExecutionAccount(env, scope, id);
+  const account = query.isFetching || query.error ? undefined : query.data;
+  const status = isApiError(query.error) ? query.error.status : undefined;
+  useLayoutEffect(() => {
+    if (status === 401 || status === 403 || status === 404) {
+      void message.warning(status === 404 ? A.gone : msg.ops.accountChoice.denied);
+      refresh();
+    }
+  }, [status, refresh, message]);
+  return (
+    <FormDrawer open readOnly size={480} title={A.detail} onClose={close} onSubmit={close}>
+      {query.error ? <ErrorState error={query.error} onRetry={() => void query.refetch()} /> :
+        !account ? <PageLoading /> :
+          <DescriptionList columns={1} items={[
+            { label: A.id, value: <CopyText value={account.id} /> },
+            { label: A.name, value: account.name },
+            { label: A.username, value: <Mono>{account.username}</Mono> },
+            { label: A.authKind, value: labelOf(A.authKinds, account.authKind, "ops.authKind") },
+            { label: A.cols.secret, value: account.hasSecret ? A.hasSecret : A.noSecret },
+            { label: A.description, value: account.description || msg.common.empty },
+            { label: A.cols.updatedAt, value: <Time value={account.updatedAt} /> },
+          ]} />}
+    </FormDrawer>
   );
 }

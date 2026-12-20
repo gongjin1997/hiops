@@ -27,6 +27,9 @@ func iacScriptFixture(t *testing.T, source string, names ...string) (*opAgent, *
 		t.Fatal(err)
 	}
 	root := t.TempDir()
+	// D62 uses the requested account's home, so even negative probes must
+	// address only the fixture's private directory.
+	source = strings.ReplaceAll(source, "$TEST_ROOT", "'"+strings.ReplaceAll(root, "'", "'\\''")+"'")
 	script, manifest := filepath.Join(root, "fixture.sh"), filepath.Join(root, "local-iac.json")
 	if err := os.WriteFile(script, []byte(source), 0600); err != nil {
 		t.Fatal(err)
@@ -144,7 +147,7 @@ func TestIACScriptLocalScopeContentAndContrastWithLegacy(t *testing.T) {
 			w.Parameters = map[string]string{}
 		}},
 		{"tampered-source", func(t *testing.T, _ *opAgent, _ *agentproto.OperationWork, entry iacRegisteredOperation) {
-			if err := os.WriteFile(entry.File, []byte(": > task-started"), 0600); err != nil {
+			if err := os.WriteFile(entry.File, []byte(": > '"+strings.ReplaceAll(filepath.Dir(entry.File), "'", "'\\''")+"'/task-started"), 0600); err != nil {
 				t.Fatal(err)
 			}
 		}},
@@ -156,7 +159,7 @@ func TestIACScriptLocalScopeContentAndContrastWithLegacy(t *testing.T) {
 		}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			a, w, entry := iacScriptFixture(t, ": > task-started; VALUE='ok'", "VALUE")
+			a, w, entry := iacScriptFixture(t, ": > $TEST_ROOT/task-started; VALUE='ok'", "VALUE")
 			test.edit(t, a, w, entry)
 			result := a.RunIACScriptOperation(t.Context(), w)
 			if result.Success || result.IACScript.ExitCode != nil || len(result.IACScript.Outputs) != 0 {
@@ -187,7 +190,7 @@ func TestIACScriptLocalScopeContentAndContrastWithLegacy(t *testing.T) {
 
 func TestIACScriptDeadlineCheckedBeforeStartAndDuringExecution(t *testing.T) {
 	for _, deadline := range []time.Time{{}, time.Now().Add(-time.Minute)} {
-		a, w, entry := iacScriptFixture(t, ": > task-started")
+		a, w, entry := iacScriptFixture(t, ": > $TEST_ROOT/task-started")
 		w.IACScript.Deadline = deadline
 		result := a.RunIACScriptOperation(t.Context(), w)
 		if result.Success || result.IACScript.ExitCode != nil || !strings.Contains(result.Message, "截止时间") {

@@ -225,6 +225,9 @@ func (a *agent) ApplyBasicOperation(ctx context.Context, w *agentproto.Operation
 			}
 			return out, false
 		}
+		if w.Kind == "sendfile" {
+			err = deliveryError(err)
+		}
 		// File-system errors can contain the private local installation root.
 		out.Message = "节点未完成作业"
 		var rejected basicFileError
@@ -268,7 +271,14 @@ func (a *agent) basicExchange(w *agentproto.OperationWork) (*os.Root, string, er
 	if prefix == "" {
 		prefix = "/opt/hiops/files"
 	}
-	if !agentproto.ValidOperationPath(prefix) || !strings.HasPrefix(w.Path, prefix+"/") {
+	if !agentproto.ValidOperationPath(prefix) {
+		return nil, "", basicFileError("节点的文件收发目录前缀无效")
+	}
+	if !strings.HasPrefix(w.Path, prefix+"/") {
+		// Collection still has its own binding and must never follow this path.
+		if w.Kind == "sendfile" && w.Path != prefix {
+			return openDeliveryParent(w.Path)
+		}
 		return nil, "", basicFileError("路径超出本节点的文件收发目录")
 	}
 	base := a.Opts.ExchangeRoot

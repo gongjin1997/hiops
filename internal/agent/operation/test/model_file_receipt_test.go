@@ -39,6 +39,10 @@ func TestModelFilePauseAndRestartReplaysReceiptWithoutAnotherDelivery(t *testing
 			loseReceipt.Store(true)
 			var claimed, requests, downloaded, reported atomic.Int32
 			file := filepath.Join(root, "exchange", work.Application, work.Environment, "model-fixture.txt")
+			if restartPhase == "afterRename" {
+				file = filepath.Join(root, "absolute", "model-fixture.txt")
+				work.Path = file
+			}
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {
 				case agentproto.OperationPrefix + "claim":
@@ -123,5 +127,66 @@ func TestModelFilePauseAndRestartReplaysReceiptWithoutAnotherDelivery(t *testing
 				t.Fatal("acknowledged model file lease was not cleared")
 			}
 		})
+	}
+}
+
+func TestAbsoluteFileDispatch(t *testing.T) {
+	dir := t.TempDir()
+	data := []byte("new file\n")
+	sum := sha256.Sum256(data)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write(data) }))
+	defer server.Close()
+	a := newTestAgent(Options{Root: dir, NodeID: "node", Token: "fixture"}, server.URL, server.Client())
+	file := filepath.Join(dir, "delivery", "sub", "file.txt")
+	work := agentproto.OperationWork{Kind: "sendfile", Application: "demo", Environment: "stage", ID: "job", Path: file, Mode: 0640, Size: int64(len(data)), SHA256: hex.EncodeToString(sum[:]), Lease: strings.Repeat("x", 64)}
+	run := func(ok bool) {
+		t.Helper()
+		result, _ := a.ApplyBasicOperation(t.Context(), &work)
+		if result.Success != ok {
+			t.Fatalf("result success=%v, %s", result.Success, result.Message)
+		}
+	}
+	run(true)
+	for path, mode := range map[string]os.FileMode{dir: 0700, filepath.Dir(file): 0755, filepath.Join(dir, "delivery"): 0755, file: 0640} {
+		info, err := os.Stat(path)
+		if err != nil || info.Mode().Perm() != mode {
+			t.Fatalf("unexpected directory or file mode for %s: %v", path, err)
+		}
+	}
+	if raw, err := os.ReadFile(file); err != nil || !bytes.Equal(raw, data) {
+		t.Fatal("file missing or incorrect")
+	}
+	if err := os.WriteFile(file, []byte("keep"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	digest := work.SHA256
+	work.SHA256 = strings.Repeat("0", 64)
+	run(false)
+	work.SHA256 = digest
+	if b, err := os.ReadFile(file); err != nil || string(b) != "keep" {
+		t.Fatal("digest failure overwrote destination")
+	}
+	if matches, _ := filepath.Glob(filepath.Join(filepath.Dir(file), ".hiops-*")); len(matches) > 0 {
+		t.Fatal("temporary file left behind")
+	}
+	if err := os.Symlink(filepath.Dir(file), filepath.Join(dir, "link")); err != nil {
+		t.Fatal(err)
+	}
+	work.Path = filepath.Join(dir, "link", "file.txt")
+	run(false)
+	work.Path = file
+	work.Kind = "pushfile"
+	run(false)
+	if os.Geteuid() != 0 {
+		locked := filepath.Join(dir, "locked")
+		if err := os.Mkdir(locked, 0500); err != nil {
+			t.Fatal(err)
+		}
+		work.Path = filepath.Join(locked, "file.txt")
+		work.Kind = "sendfile"
+		result, _ := a.ApplyBasicOperation(t.Context(), &work)
+		if result.Success || !strings.Contains(result.Message, "没有写权限") || strings.Contains(result.Message, dir) {
+			t.Fatal("missing safe permission error")
+		}
 	}
 }

@@ -117,9 +117,6 @@ func (a *agent) runRegisteredOperation(ctx context.Context, w *agentproto.Operat
 		if execUser == "" {
 			execUser = w.User
 		}
-		if e := checkBasicFileIdentity(execUser, ""); e != nil {
-			return "", nil, e
-		}
 		scriptType = signed.ScriptType
 		paramRules = signed.Parameters
 		workDirFile = filepath.Join(a.Opts.Root, "script")
@@ -148,9 +145,7 @@ func (a *agent) runRegisteredOperation(ctx context.Context, w *agentproto.Operat
 		if entry == nil {
 			return "", nil, basicFileError("节点未登记对应环境、执行账号与脚本摘要")
 		}
-		if e := checkBasicFileIdentity(entry.User, ""); e != nil {
-			return "", nil, e
-		}
+		execUser = entry.User
 		src, e := verifiedOperationSource(entry, 64<<10, false)
 		if e != nil {
 			return "", nil, e
@@ -195,6 +190,9 @@ func (a *agent) runRegisteredOperation(ctx context.Context, w *agentproto.Operat
 		env = append(env, key+"="+value)
 	}
 	cmd, waitDone := registeredOperationCommandWithGrace(ctx, workDirFile, source, env, interpreter, arguments...)
+	if err := setScriptIdentity(cmd, execUser); err != nil {
+		return "", nil, err
+	}
 	var output basicOutput
 	cmd.Stdout = &output
 	cmd.Stderr = &output

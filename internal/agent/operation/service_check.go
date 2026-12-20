@@ -315,16 +315,8 @@ func (a *agent) runNodeScriptCheck(ctx context.Context, w *agentproto.OperationW
 		return
 	}
 	if signed != nil {
-		execUser := signed.ExecuteUser
-		if execUser == "" {
-			execUser = wantUser
-		}
-		if execUser != "" {
-			if err := checkBasicFileIdentity(execUser, ""); err != nil {
-				res.Verdict = agentproto.CheckVerdictFailed
-				res.Message = err.Error()
-				return
-			}
+		if signed.ExecuteUser != "" {
+			wantUser = signed.ExecuteUser
 		}
 		scriptType = signed.ScriptType
 		paramRules = signed.Parameters
@@ -364,11 +356,7 @@ func (a *agent) runNodeScriptCheck(ctx context.Context, w *agentproto.OperationW
 			res.Message = "节点未登记对应环境、执行账号与脚本摘要"
 			return
 		}
-		if err := checkBasicFileIdentity(entry.User, ""); err != nil {
-			res.Verdict = agentproto.CheckVerdictFailed
-			res.Message = err.Error()
-			return
-		}
+		wantUser = entry.User
 		src, err := verifiedOperationSource(entry, 64<<10, false)
 		if err != nil {
 			res.Verdict = agentproto.CheckVerdictFailed
@@ -425,6 +413,11 @@ func (a *agent) runNodeScriptCheck(ctx context.Context, w *agentproto.OperationW
 		env = append(env, key+"="+value)
 	}
 	cmd := registeredOperationCommand(ctx, workDirFile, source, env, interpreter, arguments...)
+	if err := setScriptIdentity(cmd, wantUser); err != nil {
+		res.Verdict = agentproto.CheckVerdictFailed
+		res.Message = err.Error()
+		return
+	}
 	var output basicOutput
 	cmd.Stdout = &output
 	cmd.Stderr = &output
