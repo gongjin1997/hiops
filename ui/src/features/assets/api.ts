@@ -5,6 +5,7 @@
 // 已安装服务 internal/node/installed_services.go；本地服务与 Agent 维护 internal/node/node_lifecycle.go、enroll/agent_install.go。
 import { useQuery } from "@tanstack/react-query";
 import type {
+  DeleteHostsRequest, DeleteHostsResult,
   NodeLifecycleOperationList, NodeLifecycleOperationRequest, PeerProbePermitList, PeerProbePermitRequest, PeerProbeStatusView,
 } from "@/api/schema";
 import { api, apiUrl, enc, itemsOf, newIdempotencyKey, request } from "@/lib/request/client";
@@ -128,6 +129,10 @@ export const createHost = (env: string, body: HostInput) => api.post<Host>(envAp
 
 export const setHostLifecycle = (env: string, id: string, status: string, reason: string) =>
   api.put<Host>(envApi(env, `/hosts/${enc(id)}/lifecycle`), { status, reason });
+
+/** 批量删除（P6-09，标记删除，数据保留）：有一台不能删时整批都不删，原因写在 409 里。 */
+export const deleteHosts = (env: string, ids: string[]) =>
+  api.post<DeleteHostsResult>(envApi(env, "/hosts/batch-delete"), { ids } satisfies DeleteHostsRequest);
 
 export const useHostRequests = (env: string, id: string) =>
   useQuery({

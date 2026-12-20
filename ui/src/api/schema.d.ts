@@ -971,6 +971,15 @@ export interface DbconnSetting {
   value: string;
 }
 
+export interface DeleteHostsRequest {
+  ids: string[];
+}
+
+export interface DeleteHostsResult {
+  deleted?: number;
+  ids?: string[];
+}
+
 export interface DeliveryAcceptanceReport {
   acceptedBy?: string;
   id?: string;
@@ -4724,6 +4733,9 @@ export interface APIPaths {
   "/environments/{project}/hosts": {
     get: { operationId: "getEnvironmentsProjectHosts"; scope: "environment"; error: ErrorEnvelope };
     post: { operationId: "postEnvironmentsProjectHosts"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/hosts/batch-delete": {
+    post: { operationId: "postEnvironmentsProjectHostsBatchDelete"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{project}/hosts/{hostId}": {
     get: { operationId: "getEnvironmentsProjectHostsHostId"; scope: "resource"; error: ErrorEnvelope };

@@ -118,6 +118,12 @@ func SyncHostSaltChannelTx(ctx context.Context, envTx *sql.Tx, app, hostID strin
 // CheckHostRetirableTx enforces 方案 6.1 retirement guards: a host with pending or
 // assigned resource requests or in-flight release/ops/salt/node tasks cannot be retired.
 func CheckHostRetirableTx(ctx context.Context, controlQ, envQ catalog.Reader, project, app string, host catalog.Doc) (string, error) {
+	return hostBusyReason(ctx, controlQ, envQ, project, app, host, "退役")
+}
+
+// hostBusyReason returns why the host cannot be retired or deleted right now;
+// verb names the refused action in the message (退役 or 删除).
+func hostBusyReason(ctx context.Context, controlQ, envQ catalog.Reader, project, app string, host catalog.Doc, verb string) (string, error) {
 	if host == nil {
 		return "", catalog.Invalid("主机资产不存在")
 	}
@@ -141,7 +147,7 @@ func CheckHostRetirableTx(ctx context.Context, controlQ, envQ catalog.Reader, pr
 		return "", err
 	}
 	if hasReq {
-		return "主机仍有未结或已分配的资源申请，无法退役", nil
+		return "主机仍有未结或已分配的资源申请，无法" + verb, nil
 	}
 
 	// Collect all matching Go node IDs (linked by go_node_id, host_asset_id, or exact name+address).
@@ -189,7 +195,7 @@ func CheckHostRetirableTx(ctx context.Context, controlQ, envQ catalog.Reader, pr
 			return "", err
 		}
 		if busyControl {
-			return "主机仍有在途发布任务或节点操作，无法退役", nil
+			return "主机仍有在途发布任务或节点操作，无法" + verb, nil
 		}
 	}
 
@@ -210,7 +216,7 @@ func CheckHostRetirableTx(ctx context.Context, controlQ, envQ catalog.Reader, pr
 				return "", err
 			}
 			if busyBasic {
-				return "主机仍有在途运维作业，无法退役", nil
+				return "主机仍有在途运维作业，无法" + verb, nil
 			}
 		}
 		for _, saltCheck := range []struct {
@@ -232,7 +238,7 @@ func CheckHostRetirableTx(ctx context.Context, controlQ, envQ catalog.Reader, pr
 				return "", err
 			}
 			if busySalt {
-				return "主机仍有在途 Salt 作业，无法退役", nil
+				return "主机仍有在途 Salt 作业，无法" + verb, nil
 			}
 		}
 	}
@@ -288,23 +294,7 @@ func TransitionHostLifecycleTx(ctx context.Context, controlTx, envTx *sql.Tx, pr
 		if err = catalog.Persist(ctx, envTx, catalog.HostKind, host, true); err != nil {
 			return nil, err
 		}
-		// Mark any linked Go Agent node as retired so releases, exec, and enrollment immediately block it.
-		nodeID := host.Str("go_node_id")
-		hostName, hostIP := host.Str("host_name"), host.Str("host_innerip")
-		if _, err = controlTx.ExecContext(ctx, `UPDATE node_agents SET retired_at=COALESCE(retired_at, now())
-			WHERE project_id=$1 AND (
-				($2<>'' AND id=$2)
-				OR host_asset_id=$3
-				OR ($4<>'' AND name=$4 AND ($5='' OR address=$5))
-			)`, project, nodeID, hostID, hostName, hostIP); err != nil {
-			return nil, err
-		}
-		// Keep legacy inventory_assets synchronized if a mirrored row exists.
-		nativeAssetID := host.Str("native_asset_id")
-		if _, err = controlTx.ExecContext(ctx, `UPDATE cmdb_inventory_assets SET retired_at=COALESCE(retired_at, now()), revision=revision+1
-			WHERE project_id=$1 AND retired_at IS NULL AND (
-				id=$2 OR ($3<>'' AND id=$3) OR ($4<>'' AND node_id=$4)
-			)`, project, hostID, nativeAssetID, nodeID); err != nil {
+		if err = retireHostChannelsTx(ctx, controlTx, project, hostID, host); err != nil {
 			return nil, err
 		}
 		if err = audit.Record(ctx, controlTx, project, actor, "cmdb.host.retire", hostID); err != nil {
@@ -361,6 +351,27 @@ func unretireHostTx(ctx context.Context, controlTx, envTx *sql.Tx, project, app,
 		return nil, err
 	}
 	return host, nil
+}
+
+// retireHostChannelsTx marks the host's Go Agent nodes retired, so releases,
+// execution and enrollment block them at once, and keeps a mirrored legacy
+// inventory row in step. Retiring and deleting a host both use it.
+func retireHostChannelsTx(ctx context.Context, controlTx *sql.Tx, project, hostID string, host catalog.Doc) error {
+	nodeID := host.Str("go_node_id")
+	hostName, hostIP := host.Str("host_name"), host.Str("host_innerip")
+	if _, err := controlTx.ExecContext(ctx, `UPDATE node_agents SET retired_at=COALESCE(retired_at, now())
+			WHERE project_id=$1 AND (
+				($2<>'' AND id=$2)
+				OR host_asset_id=$3
+				OR ($4<>'' AND name=$4 AND ($5='' OR address=$5))
+			)`, project, nodeID, hostID, hostName, hostIP); err != nil {
+		return err
+	}
+	_, err := controlTx.ExecContext(ctx, `UPDATE cmdb_inventory_assets SET retired_at=COALESCE(retired_at, now()), revision=revision+1
+			WHERE project_id=$1 AND retired_at IS NULL AND (
+				id=$2 OR ($3<>'' AND id=$3) OR ($4<>'' AND node_id=$4)
+			)`, project, hostID, host.Str("native_asset_id"), nodeID)
+	return err
 }
 
 // BackfillHostExecutionChannelsTx backfills 1:1 Go Agent node links and Salt Minion
@@ -1204,6 +1215,7 @@ func (s *NativeService) registerHostAssetRoutes(m *http.ServeMux) {
 	const p = "/environments/{project}/hosts"
 	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p, Permission: perm.PermCMDBAssetRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "cmdb", Summary: "查询环境主机资产列表"}, s.handleListHosts)
 	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: p, Permission: perm.PermCMDBAssetWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "cmdb", Summary: "登记环境主机资产", Request: CreateHostRequest{}, Response: HostAssetView{}}, s.handleCreateHost)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: p + "/batch-delete", Permission: perm.PermCMDBAssetWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "cmdb", Summary: "批量删除主机资产（标记删除，数据保留；有一台不能删时整批都不删）", Request: DeleteHostsRequest{}, Response: DeleteHostsResult{}}, s.handleDeleteHosts)
 	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p + "/{hostId}", Permission: perm.PermCMDBAssetRead, Scope: httpx.ScopeResource, EnvParam: "project", ScopeParam: "hostId", Tag: "cmdb", Summary: "查询环境主机资产详情"}, s.handleGetHost)
 	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "PUT", Pattern: p + "/{hostId}/lifecycle", Permission: perm.PermCMDBAssetWrite, Scope: httpx.ScopeResource, EnvParam: "project", ScopeParam: "hostId", Tag: "cmdb", Summary: "变更主机生命周期状态", Request: UpdateHostLifecycleRequest{}, Response: HostAssetView{}}, s.handleHostLifecycle)
 	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p + "/{hostId}/requests", Permission: perm.PermCMDBAssetRead, Scope: httpx.ScopeResource, EnvParam: "project", ScopeParam: "hostId", Tag: "cmdb", Summary: "查询主机使用登记记录"}, s.handleListHostRequests)
