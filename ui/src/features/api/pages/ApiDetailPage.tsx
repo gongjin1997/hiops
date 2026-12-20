@@ -12,6 +12,8 @@ import { CodeViewer } from "@/components/Code/Code";
 import { useMe, useNavigation, usePermissions, useSiteTimezone } from "@/lib/auth";
 import { session } from "../batch/session";
 import { validTag } from "../tags/value";
+import { parameterTypes } from "./ParameterFields";
+import M from "../gatewayMessages.json";
 import T from "../tags/messages.json";
 import { envHref, useRequiredEnvId } from "@/lib/env";
 import { usePageCrumbs } from "@/lib/page/meta";
@@ -78,7 +80,7 @@ function RuleDetail({ env, id, tab, actor }: { env: string; id: string; tab: str
         facts={[
           { label: D.facts.upstream, value: rule.upstreamAlias || rule.service || msg.common.empty },
           { label: D.facts.path, value: <Mono>{rule.path || rule.targetUrl || msg.common.empty}</Mono> },
-          { label: D.facts.router, value: rule.routerUrl || msg.common.empty },
+          { label: D.facts.router, value: rule.routerId === "default" ? M.defaultRoute : rule.routerUrl || rule.routerId || msg.common.empty },
           { label: D.facts.revision, value: `V${rule.revision}` },
           { label: D.facts.updatedAt, value: <Time value={rule.updatedAt} /> },
         ]}
@@ -98,7 +100,7 @@ function RuleDetail({ env, id, tab, actor }: { env: string; id: string; tab: str
           {active === "overview" && <OverviewTab rule={rule} query={detail} />}
           {active === "auth" && <AuthTab key={JSON.stringify([env, id, canWrite])} env={env} rule={rule} canWrite={canWrite} />}
           {active === "monitor" && <MonitorTab env={env} rule={rule} />}
-          {active === "test" && <TestTab env={env} rule={rule} canReadCalls={perms.has("gateway.call:read")} />}
+          {active === "test" && <TestTab key={rule.revision} env={env} rule={rule} canWrite={canWrite} canReadCalls={perms.has("gateway.call:read")} />}
         </PaneSection>
       </Panel>
     </SplitPanel>
@@ -107,10 +109,10 @@ function RuleDetail({ env, id, tab, actor }: { env: string; id: string; tab: str
 
 function OverviewTab({ rule, query }: { rule: GatewayRule; query: { isLoading: boolean; isFetching: boolean; error: unknown; refetch: () => unknown } }) {
   const paramCols: Column<GatewayParameter>[] = [
-    { key: "type", title: A.rules.form.paramType, width: 120, render: (_, r) => (r.type ? labelOf(A.rules.form.paramTypes, r.type, "api.paramType") : labelOf(A.rules.form.paramTypes, "query", "api.paramType")) },
-    { key: "source", title: A.rules.form.paramSource, render: (_, r) => <Mono>{r.source || r.name || msg.common.empty}</Mono> },
-    { key: "target", title: A.rules.form.paramTarget, render: (_, r) => <Mono>{r.target || msg.common.empty}</Mono> },
-    { key: "value", title: A.rules.form.paramValue, render: (_, r) => (r.value ? <Mono>{r.value}</Mono> : msg.common.empty) },
+    { key: "type", title: A.rules.form.paramType, width: 120, render: (_, r) => labelOf(parameterTypes, r.type || "config", "api.paramType") },
+    { key: "source", title: A.rules.form.paramSource, render: (_, r) => <Mono>{r.type === "mapping" ? [r.source, r.name].join(" / ") : r.source || r.name || msg.common.empty}</Mono> },
+    { key: "target", title: A.rules.form.paramTarget, render: (_, r) => <Mono>{r.type === "mapping" ? [r.target, r.value].join(" / ") : r.target || msg.common.empty}</Mono> },
+    { key: "value", title: A.rules.form.paramValue, render: (_, r) => (r.type !== "mapping" && r.value ? <Mono>{r.value}</Mono> : msg.common.empty) },
   ];
 
   return (
@@ -163,26 +165,28 @@ function OverviewTab({ rule, query }: { rule: GatewayRule; query: { isLoading: b
 }
 
 function AuthTab({ env, rule, canWrite }: { env: string; rule: GatewayRule; canWrite: boolean }) {
-  const apps = useGatewayApps(env);
-  const [form] = Form.useForm<{ needAuthorize: boolean; authAppIds: string[] }>();
+  const canReadApps = usePermissions(env).has("env.settings:read");
+  const apps = useGatewayApps(env, canReadApps);
+  type Grants = { needAuthorize: boolean; authAppIds: string[]; authServiceAccounts: string[] };
+  const [form] = Form.useForm<Grants>();
   const initialApps = useMemo(
     () => (rule.authAppIds ?? []).map((e) => e?.appid ?? "").filter(Boolean),
     [rule.authAppIds],
   );
   const save = useGatewaySave(form,
-    (v: { needAuthorize: boolean; authAppIds: string[] }) =>
+    (v: Grants) =>
       gatewayApi.updateRuleAuth(env, rule.id, {
         needAuthorize: v.needAuthorize,
         authAppIds: v.authAppIds ?? [],
-        authServiceAccounts: [],
+        authServiceAccounts: v.authServiceAccounts ?? [],
       }),
     { success: D.auth.saved, invalidate: [gatewayKeys.rule(env, rule.id), gatewayKeys.rules(env)] },
   );
   useEffect(() => {
-    if (!save.dirty && !save.submitting) form.setFieldsValue({ needAuthorize: rule.needAuthorize, authAppIds: initialApps });
-  }, [form, rule.needAuthorize, initialApps, save.dirty, save.submitting]);
+    if (!save.dirty && !save.submitting) form.setFieldsValue({ needAuthorize: rule.needAuthorize, authAppIds: initialApps, authServiceAccounts: rule.authServiceAccounts ?? [] });
+  }, [form, rule.needAuthorize, rule.authServiceAccounts, initialApps, save.dirty, save.submitting]);
 
-  const appOptions = (apps.data?.applications ?? []).map((a) => ({ value: a.slug, label: a.name || a.slug }));
+  const appOptions = (canReadApps && !apps.error ? apps.data?.applications ?? [] : []).map((a) => ({ value: a.slug, label: a.name || a.slug }));
   const needAuth = Form.useWatch("needAuthorize", form);
 
   return (
@@ -195,6 +199,11 @@ function AuthTab({ env, rule, canWrite }: { env: string; rule: GatewayRule; canW
         {needAuth && (
           <Form.Item name="authAppIds" label={D.auth.apps} extra={appOptions.length === 0 ? D.auth.noApps : undefined}>
             <Select mode="multiple" showSearch optionFilterProp="label" placeholder={D.auth.appsPlaceholder} options={appOptions} />
+          </Form.Item>
+        )}
+        {needAuth && (
+          <Form.Item name="authServiceAccounts" label={M.accounts} extra={canWrite ? M.accountHint : undefined}>
+            <Select mode="tags" maxCount={200} />
           </Form.Item>
         )}
         {canWrite && save.error}
@@ -333,7 +342,8 @@ function responseView(text: string): Pick<TestResult, "body" | "json"> {
   }
 }
 
-function TestTab({ env, rule, canReadCalls }: { env: string; rule: GatewayRule; canReadCalls: boolean }) {
+function TestTab({ env, rule, canReadCalls, canWrite }: { env: string; rule: GatewayRule; canReadCalls: boolean; canWrite: boolean }) {
+  const isGet = rule.method.toUpperCase() === "GET";
   const [fields, setFields] = useState<TestField[]>(() =>
     (rule.queryKeys ?? []).map((k) => ({ key: k, value: "", type: "string" })),
   );
@@ -342,23 +352,42 @@ function TestTab({ env, rule, canReadCalls }: { env: string; rule: GatewayRule; 
   // 任何状态码都是一次完成的试调，原样显示；只有没收到响应才进 invoke.error。
   const invoke = useAction(
     async () => {
-      const payload: Record<string, unknown> = {};
+      setResult(null);
+      const payload: Record<string, string | boolean | number | string[]> = Object.create(null);
       for (const f of fields) {
         const k = f.key.trim();
         if (!k) continue;
-        if (f.type === "number") payload[k] = Number(f.value);
-        else if (f.type === "boolean") payload[k] = f.value === "true" || f.value === "1";
-        else payload[k] = f.value;
+        let value: string | boolean | number = f.value;
+        if (f.type === "number") {
+          if (!f.value.trim() || !Number.isFinite(Number(f.value))) throw new Error(M.number);
+          value = Number(f.value);
+        } else if (f.type === "boolean") {
+          if (!["true", "false", "1", "0"].includes(f.value)) throw new Error(M.boolean);
+          value = f.value === "true" || f.value === "1";
+        }
+        if (isGet) {
+          // 数组保留同名查询参数的顺序和空值，严格校验仍由网关执行。
+          const prior = payload[k];
+          if (Array.isArray(prior)) prior.push(String(value));
+          else payload[k] = [String(value)];
+        } else {
+          if (k in payload) throw new Error(M.repeatBody);
+          payload[k] = value;
+        }
       }
-      setResult(null);
       const start = performance.now();
       const res = await gatewayApi.invokeRule(env, rule.id, rule.method, payload);
       const elapsed = Math.round(performance.now() - start);
       setResult({ status: res.status, callId: res.headers.get(CALL_ID_HEADER) || undefined, elapsed, ...responseView(res.text) });
-      return res;
+      return res.headers.has(CALL_ID_HEADER);
     },
-    { errorToast: false },
+    {
+      errorToast: false,
+      invalidate: recorded => recorded ? [[...gatewayKeys.rule(env, rule.id), "monitor"], [env, "gateway", "calls"]] : [],
+    },
   );
+  if (!isGet && rule.method.toUpperCase() !== "POST") return <Notice type="info">{M.unsupportedTest}</Notice>;
+  if (!isGet && !canWrite) return <Notice type="info">{M.postDenied}</Notice>;
   const lost = isApiError(invoke.error) && invoke.error.status === 0;
 
   return (
@@ -366,20 +395,26 @@ function TestTab({ env, rule, canReadCalls }: { env: string; rule: GatewayRule; 
       <Notice type="info">{D.test.hint}</Notice>
       <SectionTitle>{D.test.paramsTitle}</SectionTitle>
       <Flex vertical gap={8}>
+        {!!fields.length && <div className={s.kvRow} aria-hidden>
+          <span>{D.test.fieldKey}</span><span>{D.test.fieldType}</span><span>{D.test.fieldValue}</span>
+        </div>}
         {fields.map((f, idx) => (
           <div key={idx} className={s.kvRow}>
             <Input
+              aria-label={D.test.fieldKey}
               value={f.key}
               placeholder={D.test.fieldKey}
               spellCheck={false}
               onChange={(e) => setFields((prev) => prev.map((it, i) => (i === idx ? { ...it, key: e.target.value } : it)))}
             />
             <Select
+              aria-label={D.test.fieldType}
               value={f.type}
               options={Object.entries(D.test.fieldTypes).map(([value, label]) => ({ value, label }))}
               onChange={(v) => setFields((prev) => prev.map((it, i) => (i === idx ? { ...it, type: v as TestField["type"] } : it)))}
             />
             <Input
+              aria-label={D.test.fieldValue}
               value={f.value}
               placeholder={D.test.fieldValue}
               spellCheck={false}

@@ -10,7 +10,21 @@ import { internalError } from "@/foundation";
 // 提交和错误定位共用过滤条件。保留草稿中的空行，响应下标只计算真正发出的行。
 export function ruleRows(parameters: GatewayParameter[] = []) {
   return parameters.flatMap((row, index) =>
-    row?.source?.trim() || row?.target?.trim() || row?.name?.trim() ? [{ row, index }] : []);
+    row?.source?.trim() || row?.target?.trim() || row?.name?.trim() || row?.value?.trim() ? [{ row, index }] : []);
+}
+
+export function ruleParameters(parameters?: GatewayParameter[]) {
+  return ruleRows(parameters).map(({ row }) => {
+    const type = row.type || "config";
+    const target = row.target?.trim();
+    const desc = row.desc;
+    if (type === "static" || type === "config") {
+      return { type, name: row.name?.trim(), target, value: row.value ?? "", desc };
+    }
+    const source = row.source?.trim();
+    if (type === "mapping") return { type, source, target, name: row.name, value: row.value, desc };
+    return { type, source, target, desc };
+  });
 }
 
 export function queryTags(keys: string[] = []) {
@@ -65,10 +79,9 @@ export function gatewayErrors(form: FormInstance, error: unknown, submitted: obj
       const index = rows[Number(param[1])]?.index;
       if (index !== undefined) {
         const cell = param[2];
-        // 原表单只有类型、来源和目标。整行及无独立控件的错误随本行类型提示。
-        const rowError = !["source", "target", "type"].includes(cell);
-        target = controls.get(["parameters", index, rowError ? "type" : cell].join("."));
-        if (rowError && text === M.invalid) text = M.mapping;
+        const mounted = cell && cell !== "desc" && controls.get(["parameters", index, cell].join("."));
+        target = mounted || controls.get(["parameters", index, "type"].join("."));
+        if (!mounted && text === M.invalid) text = M.mapping;
       }
     } else if (tag) {
       const i = Number(tag[2]);
@@ -84,8 +97,12 @@ export function gatewayErrors(form: FormInstance, error: unknown, submitted: obj
       notice = M.lockedAlias;
       continue;
     } else if (controls.has("needAuthorize") && /^authServiceAccounts(?:\[\d+\])?$/.test(field)) {
-      notice = M.account;
-      continue;
+      target = controls.get("authServiceAccounts");
+      text = M.account;
+      if (!target) {
+        notice = M.account;
+        continue;
+      }
     } else if (/^[a-zA-Z]+$/.test(field)) {
       target = controls.get(field === "upstreamAlias" ? "service" : field);
     }

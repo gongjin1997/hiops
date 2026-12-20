@@ -8,7 +8,7 @@ import { labels, hasTag, tagInput, trimTag, validTag } from "../tags/value";
 import { preserveGrants, useRuleWrite } from "../tags/save";
 import T from "../tags/messages.json";
 import { Button, Form, Input, InputNumber, Select, Switch, Tag, Flex, Row, Col } from "antd";
-import { Plus, Trash2 } from "lucide-react";
+import { Plus } from "lucide-react";
 import { msg } from "@/i18n";
 import { useMe, useNavigation } from "@/lib/auth";
 import { BatchTable } from "../batch/BatchTable";
@@ -17,7 +17,8 @@ import L from "../batch/messages.json";
 import { envHref, normalizeEnvClass, useCurrentEnvironment, useRequiredEnvId } from "@/lib/env";
 import { useListState } from "@/lib/list";
 import { useAction } from "@/lib/query/action";
-import { queryTags, ruleRows } from "../gatewayFields";
+import { ParameterFields } from "./ParameterFields";
+import { queryTags, ruleParameters } from "../gatewayFields";
 import M from "../gatewayMessages.json";
 import { useGatewaySave } from "../useGatewaySave";
 import {
@@ -282,7 +283,7 @@ function RuleDrawer({ access, rule, onClose, revoke }: {
   const [form] = Form.useForm<RuleFormValues>();
   const upstreams = useGatewayUpstreams(env);
   const routers = useGatewayRouters(env);
-  const apps = useGatewayApps(env);
+  const apps = useGatewayApps(env, access.apps);
   const isLimit = Form.useWatch("isLimit", form);
   const editing = !!rule;
 
@@ -299,12 +300,7 @@ function RuleDrawer({ access, rule, onClose, revoke }: {
         path: (v.path ?? "").trim(),
         queryKeys: queryTags(v.queryKeys).map(({ key }) => key),
         strictQueryKeys: v.strictQueryKeys,
-        parameters: ruleRows(v.parameters).map(({ row: p }) => ({
-          type: p.type || "query",
-          source: p.source?.trim(),
-          target: p.target?.trim(),
-          value: p.value?.trim(),
-        })),
+        parameters: ruleParameters(v.parameters),
         description: (v.description ?? "").trim(),
         isLimit: v.isLimit,
         perMinute: v.perMinute ?? 1000,
@@ -352,7 +348,7 @@ function RuleDrawer({ access, rule, onClose, revoke }: {
           tags: labels(rule?.tags),
           queryKeys: rule?.queryKeys ?? [],
           strictQueryKeys: rule?.strictQueryKeys ?? false,
-          parameters: (rule?.parameters ?? []).map(p => ({ ...p, type: p?.type ?? "query" })),
+          parameters: (rule?.parameters ?? []).map(p => ({ ...p, type: p?.type || "config" })),
           isLimit: rule?.isLimit ?? true,
           perMinute: rule?.perMinute ?? 1000,
           perHour: rule?.perHour ?? 6000,
@@ -376,7 +372,7 @@ function RuleDrawer({ access, rule, onClose, revoke }: {
                   showSearch
                   optionFilterProp="label"
                   placeholder={R.form.appPlaceholder}
-                  options={(apps.data?.applications ?? []).map((a) => ({ value: a.slug, label: a.name || a.slug }))}
+                  options={(access.apps && !apps.error ? apps.data?.applications ?? [] : []).map((a) => ({ value: a.slug, label: a.name || a.slug }))}
                 />
               </Form.Item></Col>
               <Col xs={24} lg={12}><Form.Item name="service" label={R.form.upstream} dependencies={["routerId"]}
@@ -390,7 +386,7 @@ function RuleDrawer({ access, rule, onClose, revoke }: {
                   optionFilterProp="label"
                   loading={upstreams.isLoading}
                   placeholder={R.form.upstreamPlaceholder}
-                  options={upstreamList.map((u) => ({ value: u.alias, label: u.name || u.alias }))}
+                  options={upstreamList.map((u) => ({ value: u.alias, label: u.name || u.alias, disabled: !u.enabled }))}
                 />
               </Form.Item></Col>
               <Col xs={24} lg={12}><Form.Item name="routerId" label={R.form.router}>
@@ -400,7 +396,11 @@ function RuleDrawer({ access, rule, onClose, revoke }: {
                   optionFilterProp="label"
                   loading={routers.isLoading}
                   placeholder={R.form.routerPlaceholder}
-                  options={(routers.data?.items ?? []).map((rt) => ({ value: rt.id, label: rt.name }))}
+                  options={[
+                    ...((routers.data?.items ?? []).some(rt => rt.isDefault && rt.enabled) || rule?.routerId === "default"
+                      ? [{ value: "default", label: M.defaultRoute }] : []),
+                    ...(routers.data?.items ?? []).filter(rt => rt.id !== "default").map(rt => ({ value: rt.id, label: rt.name, disabled: !rt.enabled })),
+                  ]}
                 />
               </Form.Item></Col>
               <Col xs={24} lg={12}><Form.Item name="method" label={R.form.method} rules={[{ required: true }]}>
@@ -436,18 +436,7 @@ function RuleDrawer({ access, rule, onClose, revoke }: {
               {(fields, { add, remove: removeRow }, { errors }) => (
                 <Flex vertical gap={8}>
                   {fields.map(({ key, name }) => (
-                    <div key={key} className={s.paramRow} role="group" aria-label={M.row.replace("{n}", String(name + 1))}>
-                      <Form.Item name={[name, "type"]} label={R.form.paramType}>
-                        <Select options={Object.entries(R.form.paramTypes).map(([value, label]) => ({ value, label }))} />
-                      </Form.Item>
-                      <Form.Item name={[name, "source"]} label={R.form.paramSource}>
-                        <Input spellCheck={false} />
-                      </Form.Item>
-                      <Form.Item name={[name, "target"]} label={R.form.paramTarget}>
-                        <Input spellCheck={false} />
-                      </Form.Item>
-                      <Button type="text" danger icon={<Trash2 size={14} aria-hidden />} onClick={() => removeRow(name)} aria-label={M.remove.replace("{n}", String(name + 1))} />
-                    </div>
+                    <ParameterFields key={key} index={name} remove={() => removeRow(name)} />
                   ))}
                   <div>
                     <Button size="small" aria-invalid={!!errors.length} aria-describedby={errors.length ? "mapping-errors" : undefined}

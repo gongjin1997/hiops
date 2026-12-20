@@ -1,32 +1,45 @@
 // 调用记录（docs/design/页面设计.md 7.10，P1）：按时间倒序列出对外接口与试调请求，游标翻页（DESIGN.md 5.8）；敏感字段已脱敏。
 // 详情按地址里的编号读取（api/calls/{id}）：刷新、分享、从试调结果点过来都能打开同一条，只读抽屉查看响应摘要。
-import { useMemo } from "react";
+import { useId, useMemo } from "react";
 import { useLocation, useParams } from "react-router";
 import { Button, Flex, Skeleton, Tag } from "antd";
 import { msg } from "@/i18n";
-import { useSiteTimezone } from "@/lib/auth";
+import M from "../gatewayMessages.json";
+import { useMe, useNavigation, useSiteTimezone } from "@/lib/auth";
 import { CodeViewer } from "@/components/Code/Code";
 import { envHref, useRequiredEnvId } from "@/lib/env";
 import { useCursorPager, useListState, useWindowQuery } from "@/lib/list";
 import { labelOf } from "@/lib/status";
 import { isApiError } from "@/lib/request/errors";
 import { useGatewayCall, useGatewayCalls, useGatewayRules, type GatewayCall } from "../api";
-import { CopyText, DataTable, DescriptionList, EmptyState, ErrorState, FormDrawer, Mono, Notice, RowActions, SectionTitle, Status, Time, TIME_WIDTH, TimeRangeFilter, useCloseOverlay, useOpenOverlay, type Column } from "@/foundation";
+import { CopyText, DataTable, ForbiddenState, DescriptionList, EmptyState, ErrorState, FormDrawer, Mono, Notice, RowActions, SectionTitle, Status, Time, TIME_WIDTH, TimeRangeFilter, useCloseOverlay, useOpenOverlay, type Column } from "@/foundation";
 
 const A = msg.api;
 const C = A.calls;
 const PAGE_SIZE = 50;
+const statuses = Array.from({ length: 500 }, (_, i) => ({ value: String(i + 100), label: String(i + 100) }));
 
 export function CallsPage() {
   const env = useRequiredEnvId();
+  const me = useMe(), nav = useNavigation(env);
+  if (me.isFetching || nav.isFetching) return null;
+  if (me.error || nav.error || !me.data?.user.id || nav.data?.environmentId !== env ||
+    !nav.data.permissions.includes("gateway.call:read")) return <ForbiddenState />;
+  const readRules = nav.data.permissions.includes("gateway.rule:read");
+  return <CallRecords key={JSON.stringify([env, me.data.user.id, me.data.user.subjectType, readRules])} env={env} readRules={readRules} />;
+}
+
+function CallRecords({ env, readRules }: { env: string; readRules: boolean }) {
   const zone = useSiteTimezone();
   const { id = "" } = useParams();
   const location = useLocation();
-  const list = useListState({ filterKeys: ["ruleId", "outcome", "range", "from", "to"] });
-  const { ruleId, outcome, range, from, to } = list.filters;
+  const list = useListState({ filterKeys: ["ruleId", "status", "outcome", "range", "from", "to"] });
+  const { ruleId, status, outcome, range, from, to } = list.filters;
   const relative = range !== "custom";
-  const rules = useGatewayRules(env);
-  const calls = useGatewayCalls(env, { caller: list.q || undefined, ruleId, outcome, limit: PAGE_SIZE, before: list.before || undefined }, { range, from, to }, zone);
+  const rules = useGatewayRules(env, readRules);
+  // 仅在本次打开的列表内共用翻页快照，切换身份或重新进入后重读。
+  const scope = useId();
+  const calls = useGatewayCalls(env, { caller: list.q || undefined, ruleId, status, outcome, limit: PAGE_SIZE, before: list.before || undefined }, { range, from, to }, scope, zone);
   const fresh = calls.error || calls.isFetching ? undefined : calls.data;
 
   // 几个查询参数一次写进地址：换条件/回第一页清游标并释放相对时段冻结的起止，翻页时把实际起止随游标写入地址。
@@ -37,11 +50,11 @@ export function CallsPage() {
   }, fresh?.next);
   const expired = !!list.before && isApiError(calls.error) && calls.error.status === 400;
   // 起止写进地址只是为了翻页，不算筛选条件
-  const filtered = !!(list.q || ruleId || outcome || range);
+  const filtered = !!(list.q || ruleId || status || outcome || range);
 
   const ruleOptions = useMemo(
-    () => (rules.data?.items ?? []).map((r) => ({ value: r.id, label: r.name })),
-    [rules.data],
+    () => (!readRules || rules.error ? [] : rules.data?.items ?? []).map((r) => ({ value: r.id, label: r.name })),
+    [readRules, rules.data, rules.error],
   );
   const ruleNameMap = useMemo(() => new Map(ruleOptions.map((o) => [o.value, o.label])), [ruleOptions]);
 
@@ -73,7 +86,7 @@ export function CallsPage() {
         id="api.calls"
         columns={columns}
         rowKey={(r) => r.id}
-        data={calls.data?.items}
+        data={calls.error ? undefined : calls.data?.items}
         query={calls}
         cursor={pager}
         notice={expired && <Notice type="warning" action={<Button size="small" onClick={() => change({})}>{C.fromStart}</Button>}>{C.cursorExpired}</Notice>}
@@ -83,7 +96,7 @@ export function CallsPage() {
         toolbar={{
           search: { value: list.q, onChange: (q) => change({ q: q.trim() }), placeholder: C.search },
           filters: [
-            { key: "ruleId", label: C.rule, value: ruleId, onChange: (v) => change({ ruleId: v }), options: ruleOptions, showSearch: true },
+            ...(readRules ? [{ key: "ruleId", label: C.rule, value: ruleId, onChange: (v?: string) => change({ ruleId: v }), options: ruleOptions, showSearch: true }] : []),
             {
               key: "outcome",
               label: C.outcome,
@@ -91,6 +104,7 @@ export function CallsPage() {
               onChange: (v) => change({ outcome: v }),
               options: Object.entries(msg.status.gatewayCall).map(([value, label]) => ({ value, label })),
             },
+            { key: "status", label: M.statusHint, value: status, onChange: (v) => change({ status: v }), options: statuses, showSearch: true },
           ],
           filtered,
           onReset: list.reset,
@@ -115,6 +129,7 @@ function CallDetail({ env, id, ruleNames }: { env: string; id: string; ruleNames
     if (isApiError(query.error) && query.error.status === 404) return <EmptyState title={C.notFound} description={C.notFoundDesc(id)} />;
     return <ErrorState error={query.error} onRetry={() => void query.refetch()} />;
   }
+  if (!call && query.isSuccess) return <Notice type="error" action={<Button onClick={() => void query.refetch()}>{msg.common.retry}</Button>}>{M.incorrectRecord}</Notice>;
   if (!call) return <Skeleton active paragraph={{ rows: 6 }} />;
   return (
     <Flex vertical gap={24}>

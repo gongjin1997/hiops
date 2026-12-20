@@ -32,7 +32,7 @@ const READ = ["gateway.rule:read", "gateway.call:read"];
 
 type Handler = (url: URL, init: RequestInit) => Response | Promise<Response>;
 
-function mount(path: string, handler: Handler, permissions = READ, timezone = "Asia/Shanghai") {
+function mount(path: string, handler: Handler, permissions = READ, timezone = "Asia/Shanghai", selectedRule = rule) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
   client.setQueryData(envKeys.list, [{ id: "a", name: "甲区" }, { id: "b", name: "乙区" }]);
   client.setQueryData(authKeys.me, { user: { id: "operator" } });
@@ -42,7 +42,7 @@ function mount(path: string, handler: Handler, permissions = READ, timezone = "A
   vi.stubGlobal("fetch", async (input: string, init: RequestInit = {}) => {
     const url = new URL(input, "http://localhost");
     requests.push(url);
-    if (url.pathname === `${root}/rules/a1`) return Response.json({ rule });
+    if (url.pathname === `${root}/rules/a1`) return Response.json({ rule: selectedRule });
     if (url.pathname.endsWith("/gateway/rules")) return Response.json({ items: [rule], total: 1 });
     return handler(url, init);
   });
@@ -473,4 +473,48 @@ it("调用结果字典区分 fail（失败）与 error（错误）：列表和�
   expect(lastErrReq.searchParams.get("outcome")).toBe("error");
   expect(lastErrReq.searchParams.get("before")).toBeNull();
   expect(lastErrReq.searchParams.has("offset")).toBe(false);
+});
+
+it("同名查询值按输入顺序透传，保留空项", async () => {
+  const { requests } = mount("apis/a1/test", () => new Response(null, { status: 204 }));
+  fireEvent.change(await screen.findByPlaceholderText("取值"), { target: { value: "first" } });
+  for (const v of ["", "last"]) {
+    fireEvent.click(screen.getByText("添加字段"));
+    fireEvent.change(screen.getAllByPlaceholderText("字段名").at(-1)!, { target: { value: "code" } });
+    fireEvent.change(screen.getAllByPlaceholderText("取值").at(-1)!, { target: { value: v } });
+  }
+  await send();
+  await screen.findByText("204");
+  const req = requests.find(u => u.pathname === root + "/invoke/a1");
+  expect(req?.searchParams.getAll("code")).toEqual(["first", "", "last"]);
+});
+
+it.each(["POST", "PUT", "PATCH", "DELETE", "HEAD"])("只读成员没有 %s 试调入口", async method => {
+  const { requests } = mount("apis/a1/test", () => new Response(null, { status: 204 }), READ, "Asia/Tokyo", { ...rule, method });
+  await screen.findByText("订单明细");
+  expect(screen.queryByRole("button", { name: /发起测试/ })).toBeNull();
+  expect(requests.some(r => r.pathname.includes("/invoke/"))).toBe(false);
+});
+
+it("POST 同名字段拒绝底层覆盖，保留当前编辑值", async () => {
+  const { requests } = mount("apis/a1/test", () => new Response(null, { status: 204 }),
+    [...READ, "gateway.rule:write"], "Asia/Tokyo", { ...rule, method: "POST" });
+  fireEvent.change(await screen.findByPlaceholderText("取值"), { target: { value: "first" } });
+  fireEvent.click(screen.getByText("添加字段"));
+  fireEvent.change(screen.getAllByPlaceholderText("字段名").at(-1)!, { target: { value: "code" } });
+  await send();
+  expect(await screen.findByText(/请求体中有同名字段/)).toBeTruthy();
+  expect(screen.getByDisplayValue("first")).toBeTruthy();
+  expect(requests.some(r => r.pathname.includes("/invoke/"))).toBe(false);
+});
+
+it("只读调用权限按状态码和结果筛选，不额外读取接口列表或展示异号摘要", async () => {
+  const { requests } = mount("calls/expected?status=503&outcome=fail", url => url.pathname.endsWith("/expected")
+    ? Response.json(call("another")) : Response.json({ items: [], total: 0, limit: 50 }), ["gateway.call:read"]);
+  expect(await screen.findByText(/返回的调用编号/)).toBeTruthy();
+  expect(screen.queryByText("HTTP 200")).toBeNull();
+  expect(requests.some(r => r.pathname.endsWith("/rules"))).toBe(false);
+  const query = requests.find(r => r.pathname === root + "/calls")?.searchParams;
+  expect(query?.get("status")).toEqual("503");
+  expect(query?.get("outcome")).toEqual("fail");
 });
