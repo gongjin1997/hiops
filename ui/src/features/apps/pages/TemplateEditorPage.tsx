@@ -105,6 +105,9 @@ function TemplateEditor({ env, id, app }: { env: string; id?: string; app?: stri
 
   const [opsCommands, setOpsCommands] = useState<StackOpsCommand[]>([]);
   const [opsChecks, setOpsChecks] = useState<CheckDraft[]>([]);
+  // 刚添加、还没改过的命令和检查项先不报错；一改就换成新对象，不在集合里了
+  const [fresh] = useState(() => new WeakSet<object>());
+  const added = <T extends object>(row: T) => { fresh.add(row); return row; };
   const [opsLoaded, setOpsLoaded] = useState(false);
 
   const [opsOriginal, setOpsOriginal] = useState("");
@@ -562,10 +565,11 @@ function TemplateEditor({ env, id, app }: { env: string; id?: string; app?: stri
               {opsCommands.length === 0 && <Hint>{E.ops.emptyCommands}</Hint>}
               {opsCommands.map((cmd,idx) => <CommandRow key={(cmd.id || idx) + "|" + commands.scope} index={idx} command={cmd}
                 scripts={commands.scripts} locked={opsLocked} unavailable={commands.denied} current={commands.valid}
+                fresh={fresh.has(cmd)}
                 change={next => setOpsCommands(prev => prev.map(item => item === cmd ? next : item))}
                 remove={() => setOpsCommands(prev => prev.filter(item => item !== cmd))} />)}
               {!opsLocked && <Button type="dashed" block icon={<Plus size={16} />}
-                onClick={() => setOpsCommands((prev) => [...prev, { commandName: "", scriptId: "", timeoutSeconds: 300 }])}>
+                onClick={() => setOpsCommands((prev) => [...prev, added({ commandName: "", scriptId: "", timeoutSeconds: 300 })])}>
                 {E.ops.addCommand}
               </Button>}
 
@@ -573,11 +577,11 @@ function TemplateEditor({ env, id, app }: { env: string; id?: string; app?: stri
               {opsChecks.length >= 64 && <Notice>{K.limit}</Notice>}
               {opsChecks.length === 0 && <Hint>{E.ops.emptyChecks}</Hint>}
               {opsChecks.map((check,idx) => <CheckRow key={check.id || idx} index={idx} row={check} rows={opsChecks}
-                access={access} locked={opsLocked || busy}
+                access={access} locked={opsLocked || busy} fresh={fresh.has(check)}
                 change={next => setOpsChecks(prev => prev.map(item => item === check ? next : item))}
                 remove={() => setOpsChecks(prev => prev.filter(item => item !== check))} />)}
               {!opsLocked && <Button type="dashed" block disabled={opsChecks.length >= 64} icon={<Plus size={16} />}
-                onClick={() => setOpsChecks((prev) => [...prev, { name: "", checkType: "http", config: { url: "" }, timeoutSeconds: 10 }])}>
+                onClick={() => setOpsChecks((prev) => [...prev, added({ name: "", checkType: "http", config: { url: "" }, timeoutSeconds: 10 })])}>
                 {E.ops.addCheck}
               </Button>}
 

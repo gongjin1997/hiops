@@ -15,27 +15,32 @@ type Props = {
   /** 第几条命令（从 0 起），组标题“命令 1 · 名称”用 */
   index: number;
   command: StackOpsCommand; scripts: Script[]; locked: boolean; unavailable?: string;
+  /** 刚添加、还没改过的命令：先不显示校验提示（没输入前不报错） */
+  fresh?: boolean;
   current: () => boolean | undefined; change: (command: StackOpsCommand) => void; remove: () => void;
 };
 
 // 一条运维命令是一组可增删的字段（FormGroup，D46）：标题行右边是删除，参数映射在抽屉里编辑
-export function CommandRow({ index, command, scripts, locked, unavailable, current, change, remove }: Props) {
-  const [edit, setEdit] = useState<{ previous: StackOpsCommand; script: Script; rows: Mapping[] }>();
+export function CommandRow({ index, command, scripts, locked, unavailable, fresh, current, change, remove }: Props) {
+  const [edit, setEdit] = useState<{ previous: StackOpsCommand; script: Script; rows: Mapping[]; added: Mapping[]; tried?: boolean }>();
   const rows = read(command);
   const selected = scripts.find(item => item.id === command.scriptId);
-  const error = locked || unavailable ? undefined : problem(command,scripts);
+  const error = locked || unavailable || fresh ? undefined : problem(command,scripts);
   const active = !locked && !unavailable && edit?.previous === command &&
     scripts.find(s => s.id === edit.script.id) === edit.script ? edit : undefined;
   const switchTo = (script: Script) => {
     if (locked || unavailable || !rows || !current()) return;
-    setEdit({ previous: command, script, rows });
+    setEdit({ previous: command, script, rows, added: [] });
   };
   const close = () => setEdit(undefined);
   function confirm() {
     if (!active || !current()) return;
     const {script,rows} = active;
     const paramMappings = encode(rows,script,command);
-    if (!paramMappings) return;
+    if (!paramMappings) {
+      setEdit({ ...active, tried: true });
+      return;
+    }
     const next = { ...command, scriptId: script.id, paramMappings };
     if (command.scriptId !== script.id) {
       if (command.scriptName !== undefined) next.scriptName = script.name;
@@ -81,20 +86,24 @@ export function CommandRow({ index, command, scripts, locked, unavailable, curre
         {active.rows.some(r => r.source === "legacy") && <Notice>{L.keep}</Notice>}
         {!active.script.keys.length && <Hint>{L.empty}</Hint>}
         <MappingRows script={active.script} rows={active.rows} command={command}
-          change={next => setEdit({...active,rows:next})} />
+          quiet={row => !active.tried && active.added.includes(row)}
+          change={(next, added) => setEdit({...active,rows:next,added:added ? [...active.added,added] : active.added})} />
       </Flex>
     </FormDrawer>}
   </FormGroup>;
 }
 
-function MappingRows({ script, rows, command, change }: {
-  script: Script; rows: Mapping[]; command: StackOpsCommand; change: (next: Mapping[]) => void;
+function MappingRows({ script, rows, command, quiet, change }: {
+  script: Script; rows: Mapping[]; command: StackOpsCommand;
+  /** 刚添加、还没改过的映射行先不报错，点“确认映射”后再显示 */
+  quiet: (row: Mapping) => boolean;
+  change: (next: Mapping[], added?: Mapping) => void;
 }) {
   const names = (i: number) => script.keys.filter(k => !rows.some((r,j) => j !== i && k === r.key));
   return <>
     {rows.map((r,i) => {
       const patch = (value: Partial<Mapping>) => change(rows.map((v,j) => i === j ? {...v,...value} : v));
-      const problem = issue(r,i,rows,script,command);
+      const problem = quiet(r) ? undefined : issue(r,i,rows,script,command);
       const legacy = r.source === "legacy";
       return <Flex vertical key={i} gap={4}>
         <div className={s.line}>
@@ -122,6 +131,9 @@ function MappingRows({ script, rows, command, change }: {
     })}
     {rows.length > 64 && <Notice type="error">{L.limit}</Notice>}
     <Flex gap={8} wrap align="center"><Button disabled={rows.length >= 64 || !names(-1).length || rows.some(r => !r.key)}
-      onClick={() => change([...rows,{key:"",source:"fixed",value:""}])}>{L.add}</Button></Flex>
+      onClick={() => {
+        const added: Mapping = {key:"",source:"fixed",value:""};
+        change([...rows,added],added);
+      }}>{L.add}</Button></Flex>
   </>;
 }
