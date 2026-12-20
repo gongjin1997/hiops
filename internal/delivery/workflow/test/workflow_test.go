@@ -1729,7 +1729,7 @@ func TestP604ProjectPlanReportLedgerInventoryLinkagePostgres(t *testing.T) {
 		},
 		"services": []map[string]any{{
 			"name": "orders-api", "app": "p604-link-prod", "tier": "M2", "deployMode": "template",
-			"templateRef": "tpl-orders-api",
+			"templateRef":  "tpl-orders-api",
 			"artifactRefs": []string{"art-api", "art-tpl-orders-api"}, "defaultReplicas": 1, "deployTimeoutSeconds": 120,
 			"failurePolicy": map[string]any{"retryCount": 0},
 			"checks": []map[string]any{{
