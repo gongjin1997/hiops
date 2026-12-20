@@ -229,7 +229,7 @@ export const ops = {
     removed: "执行账号已删除",
     remove: "删除",
     removeTitle: (name: string) => `删除执行账号“${name}”？`,
-    removeBody: "删除后引用该账号的新作业需要重新选择执行账号。",
+    removeBody: "删除后引用该账号的新作业需要重新选择执行账号；保存的凭据会一并清掉。账号记录保留，名称可以再用。",
     empty: "还没有执行账号",
     emptyDesc: "登记主机上用于执行脚本和分发文件的系统账号，凭据加密保存且不回显。",
     noMatch: "未找到匹配的执行账号",

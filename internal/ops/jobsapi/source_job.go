@@ -148,7 +148,7 @@ func (src jobSource) checkAccount(w http.ResponseWriter, ctx context.Context, tx
 	}
 	var id string
 	err := tx.QueryRowContext(ctx, `SELECT id FROM ops_execution_accounts
-        WHERE env_id=$1 AND username=$2 ORDER BY id LIMIT 1 FOR SHARE`, src.env, user).Scan(&id)
+        WHERE env_id=$1 AND username=$2 AND deleted_at IS NULL ORDER BY id LIMIT 1 FOR SHARE`, src.env, user).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) || strings.TrimSpace(user) != user {
 		httpx.FailField(w, "executeUser", "请重新选择本环境的执行账号")
 		return false

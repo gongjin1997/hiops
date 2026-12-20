@@ -145,7 +145,7 @@ func (s *Service) handleListAccountCandidates(w http.ResponseWriter, r *http.Req
 		return
 	}
 
-	where := "WHERE env_id=$1"
+	where := "WHERE env_id=$1 AND deleted_at IS NULL"
 	args := []any{envID}
 	if q != "" {
 		args = append(args, escapeAccountLikePattern(q))

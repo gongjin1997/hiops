@@ -86,6 +86,18 @@ CREATE TABLE IF NOT EXISTS ops_execution_accounts (
 CREATE INDEX IF NOT EXISTS ops_execution_accounts_env_idx ON ops_execution_accounts(env_id, created_at DESC);
 `
 
+// SoftDeleteSchema (Migration v194, D61) keeps a deleted execution account's
+// row: deleted_at and deleted_by mark it, its sealed secret is cleared, and the
+// list, the candidates and the job admission check skip it. The name is only
+// unique among live accounts, so it can be used again.
+const SoftDeleteSchema = `
+ALTER TABLE ops_execution_accounts
+ ADD COLUMN IF NOT EXISTS deleted_at timestamptz,
+ ADD COLUMN IF NOT EXISTS deleted_by text NOT NULL DEFAULT '';
+ALTER TABLE ops_execution_accounts DROP CONSTRAINT IF EXISTS ops_execution_accounts_env_id_name_key;
+CREATE UNIQUE INDEX IF NOT EXISTS ops_execution_accounts_env_id_name_key ON ops_execution_accounts(env_id, name) WHERE deleted_at IS NULL;
+`
+
 // Options configures the canonical P5-09 Ops Jobs service.
 type Options struct {
 	OpenEnvDB         func(context.Context, string) (*sql.DB, string, error)
@@ -434,7 +446,7 @@ func (s *Service) handleListAccounts(w http.ResponseWriter, r *http.Request) {
 // Read the total and rows from one snapshot, even when the requested page
 // is past the end. Candidates intentionally have different identity rules.
 func (s *Service) readAccounts(ctx context.Context, env string, p httpx.PageParams, paged bool) (ExecutionAccountPage, error) {
-	const scope = ` FROM ops_execution_accounts WHERE env_id=$1 AND
+	const scope = ` FROM ops_execution_accounts WHERE env_id=$1 AND deleted_at IS NULL AND
  ($2='' OR strpos(lower(name),lower($2))>0 OR strpos(lower(username),lower($2))>0)`
 	result := ExecutionAccountPage{Items: make([]ExecutionAccountView, 0, p.PageSize)}
 	query := s.ControlDB.QueryContext
@@ -568,7 +580,9 @@ func (s *Service) handleDeleteAccount(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusNotFound, "执行账号不存在")
 		return
 	}
-	res, err := s.ControlDB.ExecContext(r.Context(), `DELETE FROM ops_execution_accounts WHERE env_id=$1 AND id=$2`, envID, id)
+	// D61: keep the row for history and audit; clear the secret, free the name.
+	res, err := s.ControlDB.ExecContext(r.Context(), `UPDATE ops_execution_accounts SET deleted_at=now(), deleted_by=$3, secret_enc=''
+ WHERE env_id=$1 AND id=$2 AND deleted_at IS NULL`, envID, id, actor.ID)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return

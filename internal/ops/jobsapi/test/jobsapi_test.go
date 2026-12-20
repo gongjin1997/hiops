@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
+	"errors"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lib/pq"
 	"hiops/internal/app"
 	"hiops/internal/execution"
 	"hiops/internal/ops/jobsapi"
@@ -56,6 +58,58 @@ func TestMigrationV151ThreeWayPostgres(t *testing.T) {
 	}
 	if err := app.MigrateSchema(ctx, upDB, "main"); err != nil {
 		t.Fatalf("step upgrade v150->v151: %v", err)
+	}
+}
+
+// TestExecutionAccountSoftDeleteMigrationPostgres: migration 194 (D61) on a
+// table that already holds accounts keeps every row live, replaces the name
+// constraint with a unique index over accounts that are not deleted, and can
+// run again.
+func TestExecutionAccountSoftDeleteMigrationPostgres(t *testing.T) {
+	db := testkit.Postgres(t)
+	if _, err := db.Exec(jobsapi.Schema); err != nil {
+		t.Fatal(err)
+	}
+	var named int
+	if err := db.QueryRow(`SELECT count(*) FROM pg_constraint WHERE conrelid='ops_execution_accounts'::regclass AND conname='ops_execution_accounts_env_id_name_key'`).Scan(&named); err != nil || named != 1 {
+		t.Fatalf("name constraint before upgrade=%d err=%v", named, err)
+	}
+	insert := func(id, name string) error {
+		_, err := db.Exec(`INSERT INTO ops_execution_accounts(id,env_id,name,username) VALUES($1,'main',$2,'runner')`, id, name)
+		return err
+	}
+	for _, id := range []string{"a1", "a2"} {
+		if err := insert(id, "account-"+id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for range 2 {
+		if _, err := db.Exec(jobsapi.SoftDeleteSchema); err != nil {
+			t.Fatalf("migration 194: %v", err)
+		}
+	}
+	var live int
+	if err := db.QueryRow(`SELECT count(*) FROM ops_execution_accounts WHERE deleted_at IS NULL AND deleted_by=''`).Scan(&live); err != nil || live != 2 {
+		t.Fatalf("existing accounts after upgrade=%d err=%v", live, err)
+	}
+	var constraints int
+	if err := db.QueryRow(`SELECT count(*) FROM pg_constraint WHERE conrelid='ops_execution_accounts'::regclass AND contype='u'`).Scan(&constraints); err != nil || constraints != 0 {
+		t.Fatalf("name constraint still there: %d err=%v", constraints, err)
+	}
+	var partial string
+	if err := db.QueryRow(`SELECT indexdef FROM pg_indexes WHERE schemaname=current_schema() AND tablename='ops_execution_accounts' AND indexname='ops_execution_accounts_env_id_name_key'`).Scan(&partial); err != nil ||
+		!strings.Contains(partial, "UNIQUE") || !strings.Contains(partial, "deleted_at IS NULL") {
+		t.Fatalf("partial unique index=%q err=%v", partial, err)
+	}
+	var pqErr *pq.Error
+	if err := insert("a3", "account-a1"); !errors.As(err, &pqErr) || pqErr.Code != "23505" {
+		t.Fatalf("two live accounts share a name: %v", err)
+	}
+	if _, err := db.Exec(`UPDATE ops_execution_accounts SET deleted_at=now(), deleted_by='admin' WHERE id='a1'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := insert("a3", "account-a1"); err != nil {
+		t.Fatalf("deleted account still holds its name: %v", err)
 	}
 }
 
@@ -160,4 +214,30 @@ func TestOpsJobsKernelDispatchCommandFileAndEncryptedAccountsPostgres(t *testing
 		t.Fatalf("expected 1 listed account with hasSecret=true, got %+v", listResp.Items)
 	}
 	h.API(http.MethodDelete, "/api/v1/environments/"+h.EnvID+"/ops/accounts/"+acct.ID, nil, http.StatusOK, nil)
+
+	// D61: the row stays with who and when, the sealed secret is cleared, the
+	// list no longer shows it, a second delete finds nothing, the name is free.
+	var deletedAt sql.NullTime
+	var deletedBy, encAfter string
+	if err := h.DB.QueryRowContext(ctx, `SELECT deleted_at, deleted_by, secret_enc FROM ops_execution_accounts WHERE id=$1`, acct.ID).Scan(&deletedAt, &deletedBy, &encAfter); err != nil {
+		t.Fatalf("deleted account row should stay: %v", err)
+	}
+	if !deletedAt.Valid || deletedBy == "" || deletedBy != acct.CreatedBy || encAfter != "" {
+		t.Fatalf("expected deleted_at, deleted_by=%q and a cleared secret, got at=%v by=%q cleared=%v", acct.CreatedBy, deletedAt, deletedBy, encAfter == "")
+	}
+	var afterDelete struct {
+		Items []jobsapi.ExecutionAccountView `json:"items"`
+	}
+	h.API(http.MethodGet, "/api/v1/environments/"+h.EnvID+"/ops/accounts", nil, http.StatusOK, &afterDelete)
+	if len(afterDelete.Items) != 0 {
+		t.Fatalf("deleted account still listed: %+v", afterDelete.Items)
+	}
+	h.API(http.MethodDelete, "/api/v1/environments/"+h.EnvID+"/ops/accounts/"+acct.ID, nil, http.StatusNotFound, nil)
+	var again jobsapi.ExecutionAccountView
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/ops/accounts", map[string]any{
+		"name": "部署执行账号", "username": "hiops-deploy",
+	}, http.StatusCreated, &again)
+	if again.ID == "" || again.ID == acct.ID || again.HasSecret {
+		t.Fatalf("expected a new account under the freed name, got %+v", again)
+	}
 }

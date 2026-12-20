@@ -53,7 +53,7 @@ func newJobFixture(t *testing.T) *jobFixture {
 	}
 	f.env.SetMaxOpenConns(1)
 	jobSQL(t, f.env, "SET search_path="+local+","+control)
-	jobSQL(t, f.db, execution.Schema+httpx.IdempotencySchema+jobsapi.Schema+`
+	jobSQL(t, f.db, execution.Schema+httpx.IdempotencySchema+jobsapi.Schema+jobsapi.SoftDeleteSchema+`
      CREATE TABLE env_storages(environment_id text,namespace text);
      CREATE TABLE env_environments(id text,name text,environment_class text,maintenance_readonly bool);
      CREATE TABLE iam_users(id text,is_admin bool,account_status text);
@@ -299,6 +299,18 @@ func TestCommandParamsRegistrationPostgres(t *testing.T) {
 	f.expect(t, withParams, "second", strings.Replace(sampleCommand, `"executeUser":"runner",`, "", 1), 202, "")
 	f.counts(t, 2)
 	t.Log("evidence same digest ordered by revision then creation, stale registration, foreign app and environment, actual content drift, bound and unbound accounts")
+}
+
+// D61: a deleted execution account no longer admits commands; the row is
+// still in the table, only the admission check skips it.
+func TestCommandDeletedAccountPostgres(t *testing.T) {
+	f := commandFixture(t)
+	jobSQL(t, f.env, `UPDATE ops_scripts SET execute_user='' WHERE id='script-300'`)
+	local := strings.Replace(sampleCommand, "runner", "local", 1)
+	f.expect(t, withParams, "live", local, 202, "")
+	jobSQL(t, f.db, `UPDATE ops_execution_accounts SET deleted_at=now(), deleted_by='admin' WHERE id='a'`)
+	f.expect(t, withParams, "deleted", local, 422, "executeUser")
+	f.counts(t, 1)
 }
 
 func TestCommandParamsAccessPostgres(t *testing.T) {
