@@ -74,18 +74,18 @@ function RunDetail({ access }: { access: RunAccess }) {
 
   const requested = canExec && keys.length === 1 && waiting(data, keys[0]) ? keys[0] : undefined;
   const stepCols: Column<FlowStepRow>[] = [
-    { key: "k", title: D.stepCols.key, render: (_, r) => r.key === requested ? <LocatedStep step={r.key} /> : <Mono>{r.key}</Mono> },
-    { key: "kind", title: D.stepCols.kind, width: 132, render: (_, r) => <Tag>{labelOf(W.stepKinds, r.kind, "release.stepKind")}</Tag> },
+    { key: "k", title: D.stepCols.key, width: 112, render: (_, r) => r.key === requested ? <LocatedStep step={r.key} /> : <Mono>{r.key}</Mono> },
+    { key: "kind", title: D.stepCols.kind, width: 112, render: (_, r) => <Tag>{labelOf(W.stepKinds, r.kind, "release.stepKind")}</Tag> },
     {
       key: "st",
       title: D.stepCols.state,
-      width: 112,
+      width: 92,
       render: (_, r) => <Status domain="workflowStep" value={r.state} />,
     },
     {
       key: "ref",
       title: D.stepCols.ref,
-      width: 144,
+      width: 128,
       render: (_, r) => {
         if (r.releaseId) {
           const shown = middleEllipsis(r.releaseId, 8, 4);
@@ -105,7 +105,7 @@ function RunDetail({ access }: { access: RunAccess }) {
 
   if (canExec && steps.some(row => waiting(data, row.key))) {
     stepCols.push({
-      key: "actions", width: 96, title: L.action,
+      key: "actions", width: 112, title: L.action,
       render: (_, row) => waiting(data, row.key) ? <Flex gap={8} align="center">
         {(["approve", "reject"] as const).map(action =>
           <Button type="link" size="small" key={action} danger={action === "reject"} disabled={locked}
