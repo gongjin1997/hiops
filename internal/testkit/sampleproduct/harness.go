@@ -366,6 +366,16 @@ func (h *ClusterHarness) StartAgent(ma *ManagedAgent) {
 	})
 }
 
+// PID returns this test agent's process ID, or zero when it is stopped.
+func (ma *ManagedAgent) PID() int {
+	ma.mu.Lock()
+	defer ma.mu.Unlock()
+	if ma.cmd == nil || ma.cmd.Process == nil {
+		return 0
+	}
+	return ma.cmd.Process.Pid
+}
+
 // StderrText returns captured stderr logs from this agent subprocess.
 func (ma *ManagedAgent) StderrText() string {
 	ma.mu.Lock()
