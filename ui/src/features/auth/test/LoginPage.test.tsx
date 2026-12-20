@@ -245,7 +245,7 @@ it("首次改密 422 字段错误精确落在新密码字段且不重复顶部�
   expect(screen.getByLabelText(msg.auth.username)).toBeTruthy();
 });
 
-it("强改/密码过期步骤提交遇 401 会话过期时清暂存密码回登录表单、保留安全 returnTo 且可直接重登（OBS-P603-GUARD-01）", async () => {
+it("首次改密或密码过期时遇到 401，清除暂存密码并保留站内返回地址，可直接重新登录", async () => {
   let loginPhase = 0;
   mount(false, (path, init) => {
     const url = new URL(path, "http://localhost");
