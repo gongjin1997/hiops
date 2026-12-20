@@ -20,15 +20,19 @@ var dictionaryFields = []wire.PreparationField{
 	{Column: "created_by", Key: "createdBy"}, {Column: "created_at", Key: "createdTime"},
 	{Column: "updated_by", Key: "lastUpdatedBy"}, {Column: "updated_at", Key: "lastUpdatedTime"},
 	// These fields determine protection for the whole row. Neither is a legacy output column.
-	{Column: "ext_value4", Key: "extValue4"}, {Column: "remark", Key: "remark"},
+	{Column: "ext_value4", Key: "extValue4"}, {Column: "remark", Key: "remark"}, {Column: "name", Key: "storedName"},
 }
 
 func protectedDictionaryRow(row wire.Object) bool {
-	return dictionarybook.Protected(wire.Str(row["type"]), wire.Str(row["value"]), wire.Str(row["description"]),
+	return dictionarybook.Protected(wire.Str(row["type"]), wire.Str(row["storedName"]), wire.Str(row["value"]), wire.Str(row["description"]),
 		wire.Str(row["extValue1"]), wire.Str(row["extValue2"]), wire.Str(row["extValue3"]), wire.Str(row["extValue4"]), wire.Str(row["remark"]))
 }
 
 var dictionaryPrivateColumns = []string{"value", "description", "extValue1", "extValue2", "extValue3"}
+
+func protectedDictionaryIdentity(row wire.Object) bool {
+	return dictionarybook.Protected("", wire.Str(row["id"]), wire.Str(row["pid"]), wire.Str(row["key"]), wire.Str(row["type"]))
+}
 
 func redactDictionaryRow(row wire.Object) {
 	if protectedDictionaryRow(row) {
@@ -38,6 +42,7 @@ func redactDictionaryRow(row wire.Object) {
 	}
 	delete(row, "extValue4")
 	delete(row, "remark")
+	delete(row, "storedName")
 }
 
 // Legacy clients echo the blank fields of a masked row. Never treat those
@@ -52,8 +57,10 @@ func protectDictionaryUpdate(ctx context.Context, tx *sql.Tx, id string, in wire
 			return false, "不支持覆盖受保护内容", nil
 		}
 	}
-	if wire.Str(in["key"]) != wire.Str(rows[0]["key"]) || wire.Str(in["type"]) != wire.Str(rows[0]["type"]) || wire.Str(in["pid"]) != wire.Str(rows[0]["pid"]) {
-		return false, "请在数据字典页面修改受保护项", nil
+	for _, k := range []string{"key", "type", "pid"} {
+		if wire.Str(in[k]) != wire.Str(rows[0][k]) {
+			return false, "请在数据字典页面修改受保护项", nil
+		}
 	}
 	return true, "", nil
 }

@@ -400,6 +400,10 @@ func (s service) registerDictionaryBooks(mux *http.ServeMux, wrap func(http.Hand
 			return
 		}
 		for _, row := range rows {
+			if protectedDictionaryIdentity(row) {
+				wire.Write(w, r, wire.Bad("导出数据字典出错：标识含受保护内容，无法导出"))
+				return
+			}
 			redactDictionaryRow(row)
 		}
 		SendBook(w, r, dictionarySheet, dictionarySheet, dictionaryColumns, rows)
@@ -420,6 +424,9 @@ func saveDictionaryBook(tx *sql.Tx, r *http.Request, rows []wire.Object) (wire.R
 			if strings.TrimSpace(wire.Str(row[f.Column])) == "" {
 				return wire.Bad(f.Key + "不能为空"), nil
 			}
+		}
+		if protectedDictionaryIdentity(row) || protectedDictionaryRow(row) {
+			return wire.Bad("工作簿不支持导入受保护的数据字典项"), nil
 		}
 		id := wire.Str(row["id"])
 		if reason, err := checkDictionaryParent(ctx, tx, id, wire.Str(row["pid"])); reason != "" || err != nil {
@@ -442,7 +449,7 @@ func saveDictionaryBook(tx *sql.Tx, r *http.Request, rows []wire.Object) (wire.R
 				return wire.Bad(problem), err
 			}
 			if keep {
-				continue
+				return wire.Bad("工作簿不支持覆盖受保护的数据字典项"), nil
 			}
 		}
 		if err := putDictionary(ctx, tx, id, row, "", exists, true); err != nil {

@@ -24,7 +24,7 @@ func TestP610DeliveryDictionaryExportProtectionPostgres(t *testing.T) {
 			t.Fatalf("expected 4 rows, got %d", len(rows))
 		}
 		for _, r := range rows {
-			if r["extValue4"] != nil || r["remark"] != nil {
+			if r["extValue4"] != nil || r["remark"] != nil || r["storedName"] != nil {
 				t.Fatal("internal protection columns returned")
 			}
 			switch wire.Str(r["key"]) {
@@ -50,7 +50,7 @@ func TestP610DeliveryDictionaryExportProtectionPostgres(t *testing.T) {
 	}
 	check(list)
 	books := p.export(preparation.ConfigPrefix+"/export/all", preparation.DictionarySheet, preparation.DictionaryColumns, check)
-	p.upload(preparation.ConfigPrefix+"/import/file", books, "200")
+	p.upload(preparation.ConfigPrefix+"/import/file", books, "5000")
 	p.compare("PUT", preparation.ConfigPrefix, wire.Object{"id": "d1", "pid": "0", "type": "text", "key": "protected-type", "value": "overwritten"}, "", "5000")
 	p.compare("PUT", preparation.ConfigPrefix, wire.Object{"id": "d1", "pid": "0", "type": "text", "key": "protected-type"}, "", "5000")
 	corrupt, err := preparation.MakeBook(preparation.DictionarySheet, preparation.DictionaryColumns, []wire.Object{

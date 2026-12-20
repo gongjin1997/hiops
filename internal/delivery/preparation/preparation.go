@@ -111,6 +111,9 @@ func PagedWhere(tx *sql.Tx, r *http.Request, fields []wire.PreparationField, tab
 	items, err := Rows(r.Context(), tx, fields, table, where, append(args, size, (page-1)*size)...)
 	if table == dictionaryTable {
 		for _, item := range items {
+			if protectedDictionaryIdentity(item) {
+				return wire.Bad("字典项标识含受保护内容"), nil
+			}
 			redactDictionaryRow(item)
 		}
 	}
