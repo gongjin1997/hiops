@@ -173,9 +173,11 @@ func decodeOpsJobRequest(w http.ResponseWriter, r *http.Request, dst any) bool {
 	}
 	if err := json.Unmarshal(trimmed, dst); err != nil {
 		var typeErr *json.UnmarshalTypeError
-		if errors.As(err, &typeErr) && strings.TrimSpace(typeErr.Field) != "" {
-			httpx.FailField(w, typeErr.Field, "字段类型无效")
-			return false
+		if errors.As(err, &typeErr) {
+			if field := httpx.JSONTypeField(dst, typeErr); field != "" {
+				httpx.FailField(w, field, "字段类型无效")
+				return false
+			}
 		}
 		httpx.FailField(w, "body", "请求体须为有效的 JSON 对象")
 		return false

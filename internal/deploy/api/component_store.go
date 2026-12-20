@@ -113,8 +113,10 @@ func componentBody(w http.ResponseWriter, r *http.Request, op string) (Component
 	if err := json.Unmarshal(raw, &in); err != nil {
 		var typeErr *json.UnmarshalTypeError
 		field := "component"
-		if errors.As(err, &typeErr) && typeErr.Field != "" {
-			field = strings.TrimPrefix(strings.TrimPrefix(typeErr.Field, "ComponentInput."), "ComponentVersion.")
+		if errors.As(err, &typeErr) {
+			if path := httpx.JSONTypeField(&in, typeErr); path != "" {
+				field = strings.TrimPrefix(strings.TrimPrefix(path, "ComponentInput."), "ComponentVersion.")
+			}
 		}
 		httpx.FailField(w, field, "请检查组件字段的类型")
 		return in, false
