@@ -57,4 +57,10 @@ WHERE parent.family='dp_appmodel_job_t' AND parent.id=$1 AND parent.payload->>'s
 	if err := db.QueryRow(`SELECT (SELECT count(*) FROM deploy_stacks WHERE family=$1)+(SELECT count(*) FROM deploy_stack_tasks WHERE family=$2)+(SELECT count(*) FROM deploy_stack_logs WHERE family=$3)`, contract.ModelJobFamily, contract.TaskFamily, contract.TaskLogFamily).Scan(&count); err != nil || count != 0 {
 		t.Fatal(count, err)
 	}
+	// D60: the finished local run is hidden, not gone.
+	var jobs, tasks int
+	if err := db.QueryRow(`SELECT (SELECT count(*) FROM deploy_stacks WHERE family=$1 AND id=$3),(SELECT count(*) FROM deploy_stack_tasks WHERE family=$2)`,
+		contract.DeletedModelJobFamily, contract.DeletedTaskFamily, job).Scan(&jobs, &tasks); err != nil || jobs != 1 || tasks == 0 {
+		t.Fatal(jobs, tasks, err)
+	}
 }

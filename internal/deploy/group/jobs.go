@@ -3,6 +3,7 @@ package group
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"hiops/internal/httpx"
 	"net/http"
@@ -76,17 +77,27 @@ func (s Service) deleteJobs(r *http.Request, in contract.Document) (contract.Rep
 			return contract.Reply{}, err
 		}
 	}
+	// D60: the run, its tasks and logs keep their rows; a deleted family hides
+	// them from every reader, and deletedAt/deletedBy say who removed them.
+	mark, err := json.Marshal(map[string]string{"deletedAt": time.Now().Format(contract.TimeFormat), "deletedBy": r.Header.Get("userid")})
+	if err != nil {
+		return contract.Reply{}, err
+	}
 	_, err = tx.ExecContext(ctx, related+`, linked_tasks AS (
  SELECT id FROM deploy_stack_tasks d WHERE d.family='dp_appmodel_task_t'
    AND (d.payload->>'appId' IS NULL OR d.payload->>'appId'=$1) AND d.payload->>'jobId' IN(SELECT id FROM related)
-), del_logs AS (
- DELETE FROM deploy_stack_logs d WHERE (d.payload->>'appId' IS NULL OR d.payload->>'appId'=$1) AND
+), hide_logs AS (
+ UPDATE deploy_stack_logs d SET family=CASE d.family WHEN 'dp_appmodel_joblog_t' THEN $4 ELSE $5 END, payload=d.payload||$3::jsonb
+ WHERE (d.payload->>'appId' IS NULL OR d.payload->>'appId'=$1) AND
   ((d.family='dp_appmodel_joblog_t' AND d.payload->>'jobId' IN(SELECT id FROM related)) OR
    (d.family='dp_appmodel_tasklog_t' AND d.payload->>'taskId' IN(SELECT id FROM linked_tasks)))
-), del_tasks AS (
- DELETE FROM deploy_stack_tasks d WHERE d.family='dp_appmodel_task_t' AND d.id IN(SELECT id FROM linked_tasks)
+), hide_tasks AS (
+ UPDATE deploy_stack_tasks d SET family=$6, payload=d.payload||$3::jsonb
+ WHERE d.family='dp_appmodel_task_t' AND d.id IN(SELECT id FROM linked_tasks)
 )
-DELETE FROM deploy_stacks d WHERE d.family='dp_appmodel_job_t' AND d.id IN(SELECT id FROM related)`, app, pq.Array(ids))
+UPDATE deploy_stacks d SET family=$7, payload=d.payload||$3::jsonb
+ WHERE d.family='dp_appmodel_job_t' AND d.id IN(SELECT id FROM related)`, app, pq.Array(ids), string(mark),
+		contract.DeletedJobLogFamily, contract.DeletedTaskLogFamily, contract.DeletedTaskFamily, contract.DeletedModelJobFamily)
 	if err != nil {
 		return contract.Reply{}, err
 	}

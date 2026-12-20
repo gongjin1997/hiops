@@ -3,6 +3,7 @@ package group_test
 import (
 	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 
 	"hiops/internal/deploy/contract"
@@ -77,9 +78,39 @@ INSERT INTO deploy_stack_logs(family,id,payload) VALUES
 	if err := db.QueryRow(`SELECT (SELECT count(*) FROM deploy_stacks WHERE id='foreign' AND payload->>'status'='running')+(SELECT count(*) FROM deploy_stack_tasks WHERE id='boundary' AND payload->>'status'='running')`).Scan(&count); err != nil || count != 2 {
 		t.Fatal(count, err)
 	}
-	if err := db.QueryRow(`SELECT (SELECT count(*) FROM deploy_stacks)+(SELECT count(*) FROM deploy_stack_tasks)+(SELECT count(*) FROM deploy_stack_logs)`).Scan(&count); err != nil || count != 2 {
+	// D60: only the foreign run and task stay visible; the deleted run, its
+	// child, task and logs keep their rows under the deleted families.
+	if err := db.QueryRow(`SELECT (SELECT count(*) FROM deploy_stacks WHERE family=$1)+(SELECT count(*) FROM deploy_stack_tasks WHERE family=$2)+(SELECT count(*) FROM deploy_stack_logs WHERE family IN($3,$4))`,
+		contract.ModelJobFamily, contract.TaskFamily, contract.JobLogFamily, contract.TaskLogFamily).Scan(&count); err != nil || count != 2 {
 		t.Fatal(count, err)
 	}
+	rows, err := db.Query(`SELECT id,family,coalesce(payload->>'deletedBy',''),coalesce(payload->>'deletedAt','') FROM deploy_stacks WHERE family=$1
+UNION ALL SELECT id,family,coalesce(payload->>'deletedBy',''),coalesce(payload->>'deletedAt','') FROM deploy_stack_tasks WHERE family=$2
+UNION ALL SELECT id,family,coalesce(payload->>'deletedBy',''),coalesce(payload->>'deletedAt','') FROM deploy_stack_logs WHERE family IN($3,$4) ORDER BY 1`,
+		contract.DeletedModelJobFamily, contract.DeletedTaskFamily, contract.DeletedJobLogFamily, contract.DeletedTaskLogFamily)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var kept []string
+	for rows.Next() {
+		var id, family, by, at string
+		if err := rows.Scan(&id, &family, &by, &at); err != nil {
+			t.Fatal(err)
+		}
+		if by != "trusted-account" || at == "" {
+			t.Fatal("deleted row lacks who and when", id, by, at)
+		}
+		kept = append(kept, id+":"+family)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(kept, " "); got != "child:dp_appmodel_job_deleted child-task-log:dp_appmodel_tasklog_deleted parent:dp_appmodel_job_deleted parents-log:dp_appmodel_joblog_deleted task:dp_appmodel_task_deleted" {
+		t.Fatal(got)
+	}
+	call("POST", contract.DeployPrefix+"/deleteJobs", "owner", `{"jobIds":["parent"]}`, "201")
+	call("POST", contract.DeployPrefix+"/modifyJobStatus", "owner", `{"jobId":"parent","newStatus":"running"}`, "201")
 }
 
 func TestAppModelLocalJobResume(t *testing.T) {
