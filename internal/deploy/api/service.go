@@ -2060,6 +2060,17 @@ func (s templateScope) members(w http.ResponseWriter, r *http.Request, q compone
 			continue
 		}
 		templates[i] = selected.TemplateRecord
+		// Typed parameters omit legacy protection flags. Restore them from
+		// the pinned revision before merging same-name group parameters.
+		if protected := stackparams.ProtectedKeys(selected.doc); len(protected) > 0 {
+			params := slices.Clone(selected.Parameters)
+			for j := range params {
+				if protected[strings.TrimSpace(params[j].Key)] {
+					params[j].Sensitive = true
+				}
+			}
+			templates[i].Parameters = params
+		}
 	}
 	if fields.Any() {
 		httpx.FailFields(w, fields.List())
