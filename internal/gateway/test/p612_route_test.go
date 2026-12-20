@@ -1,0 +1,84 @@
+package gateway_test
+
+import (
+	"encoding/json"
+	"net/http"
+	"slices"
+	"testing"
+)
+
+func TestP612SelectedRouterAndDefaultPG16(t *testing.T) {
+	h := newP612Harness(t)
+	const root = "/api/v1/environments/main/gateway/"
+	createRouter := func(name, prefix string) string {
+		t.Helper()
+		code, raw := h.doJSON("POST", root+"routers", map[string]any{"name": name, "urlType": "https", "domainName": h.upstreamHostPort() + prefix, "isDefault": true}, nil)
+		var router struct{ ID string }
+		if code != http.StatusCreated || json.Unmarshal(raw, &router) != nil || router.ID == "" {
+			t.Fatalf("router: HTTP %d", code)
+		}
+		return router.ID
+	}
+	createRule := func(t *testing.T, name, router, alias string, want int) string {
+		t.Helper()
+		code, raw := h.doJSON("POST", root+"rules", map[string]any{
+			"name": name, "routerId": router, "service": alias, "method": "GET", "path": "/v1/report", "enabled": true, "isLimit": false, "strictQueryKeys": false,
+			"parameters": []map[string]string{{"type": "query", "source": "city", "target": "region"}, {"type": "static", "target": "parameter", "name": "fixed", "value": "constant"}},
+		}, nil)
+		if code != want {
+			t.Fatalf("rule %s: HTTP %d want %d", name, code, want)
+		}
+		if want == 422 {
+			return ""
+		}
+		var ref struct{ ID string }
+		if json.Unmarshal(raw, &ref) != nil || ref.ID == "" {
+			t.Fatal("missing rule id")
+		}
+		return ref.ID
+	}
+	invoke := func(t *testing.T, ref, wantPath string) {
+		t.Helper()
+		h.resetHits()
+		code, _ := h.doJSON("GET", root+"invoke/"+ref+"?city=first&city=&city=last", nil, nil)
+		if code != 200 || h.hitCount() != 1 {
+			t.Fatalf("invoke: HTTP %d hits=%d", code, h.hitCount())
+		}
+		hit := h.lastHit()
+		if hit.Path != wantPath || !slices.Equal(hit.Query["region"], []string{"first", "", "last"}) || hit.Query.Get("fixed") != "constant" || hit.Headers.Get("X-Relay-Call") == "" {
+			t.Fatal("forwarded path, query or correlation mismatch")
+		}
+	}
+	createRule(t, "缺省未登记", "default", "", 422)
+	pinned := createRouter("原路由", "/alpha")
+	t.Run("combined", func(t *testing.T) {
+		id := createRule(t, "明确绑定", pinned, "demo68", 200)
+		invoke(t, id, "/alpha/v1/report")
+		// A second registration of the same origin cannot override a disabled binding.
+		if _, err := h.db.Exec(`UPDATE gateway_upstreams SET enabled=false WHERE alias='demo68'`); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if _, err := h.db.Exec(`UPDATE gateway_upstreams SET enabled=true WHERE alias='demo68'`); err != nil {
+				t.Error(err)
+			}
+		})
+		code, _ := h.doJSON("POST", root+"upstreams", map[string]any{"alias": "sameorigin", "name": "同址服务", "baseUrl": h.upstream.URL, "enabled": true}, nil)
+		if code != http.StatusCreated {
+			t.Fatalf("second registration: HTTP %d", code)
+		}
+		h.resetHits()
+		code, _ = h.doJSON("GET", root+"invoke/"+id, nil, nil)
+		if code != http.StatusServiceUnavailable || h.hitCount() != 0 {
+			t.Fatalf("disabled binding: HTTP %d hits=%d", code, h.hitCount())
+		}
+	})
+	t.Run("default", func(t *testing.T) {
+		id := createRule(t, "默认引用", "default", "", 200)
+		invoke(t, id, "/alpha/v1/report")
+		createRouter("新路由", "/beta")
+		invoke(t, id, "/beta/v1/report")
+		fixed := createRule(t, "固定引用", pinned, "", 200)
+		invoke(t, fixed, "/alpha/v1/report")
+	})
+}

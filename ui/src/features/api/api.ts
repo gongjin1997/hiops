@@ -1,9 +1,10 @@
 // 接口管理分组的接口封装（只调用 /api/v1；类型严格对照 internal/gateway/{native_gateway,upstreams,monitor,store}.go）。
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { api, enc, requestRaw, type Query } from "@/lib/request/client";
 import { envApi } from "@/lib/env";
 import { currentSiteTimezone } from "@/lib/format/site";
 import { rangeToQuery } from "@/foundation";
+import M from "./gatewayMessages.json";
 
 /** 转发到上游的调用在响应头里带调用记录编号（internal/httpx 的 CanonicalCallIDHeader）；平台直接拒绝的请求没有。 */
 export const CALL_ID_HEADER = "X-HiOPS-Call-ID";
@@ -180,11 +181,12 @@ export const gatewayKeys = {
   settings: (env: string) => [env, "gateway", "settings"] as const,
 };
 
-export function useGatewayRules(env: string) {
+export function useGatewayRules(env: string, enabled = true) {
   return useQuery({
     queryKey: gatewayKeys.rules(env),
-    queryFn: () => api.get<Listed<GatewayRule>>(envApi(env, "/gateway/rules")),
-    placeholderData: keepPreviousData,
+    queryFn: ({ signal }) => api.get<Listed<GatewayRule>>(envApi(env, "/gateway/rules"), { signal }),
+    enabled,
+    gcTime: 0, staleTime: 0, retry: false,
   });
 }
 
@@ -220,7 +222,7 @@ export function useGatewayRuleMonitor(
       const data = await api.get<GatewayRuleMonitor>(envApi(env, `/gateway/rules/${enc(id)}/monitor`), { query: window, signal });
       return { ...data, window, readAt };
     },
-    placeholderData: keepPreviousData,
+    gcTime: 0, staleTime: 0, retry: false,
     enabled: !!id,
   });
 }
@@ -228,14 +230,16 @@ export function useGatewayRuleMonitor(
 export function useGatewayRouters(env: string) {
   return useQuery({
     queryKey: gatewayKeys.routers(env),
-    queryFn: () => api.get<Listed<GatewayRouter>>(envApi(env, "/gateway/routers")),
+    queryFn: ({ signal }) => api.get<Listed<GatewayRouter>>(envApi(env, "/gateway/routers"), { signal }),
+    gcTime: 0, staleTime: 0, retry: false,
   });
 }
 
 export function useGatewayUpstreams(env: string) {
   return useQuery({
     queryKey: gatewayKeys.upstreams(env),
-    queryFn: () => api.get<Listed<GatewayUpstream>>(envApi(env, "/gateway/upstreams")),
+    queryFn: ({ signal }) => api.get<Listed<GatewayUpstream>>(envApi(env, "/gateway/upstreams"), { signal }),
+    gcTime: 0, staleTime: 0, retry: false,
   });
 }
 
@@ -248,10 +252,11 @@ export function useGatewayCalls(
   env: string,
   query: Query & { before?: string },
   time: { range?: string; from?: string; to?: string },
+  scope: string,
   zone: string = currentSiteTimezone(),
 ) {
   return useQuery({
-    queryKey: gatewayKeys.calls(env, { ...query, ...time, zone }),
+    queryKey: [...gatewayKeys.calls(env, { ...query, ...time, zone }), scope],
     queryFn: async ({ signal }) => {
       const window = query.before
         ? rangeToQuery("custom", time.from, time.to, "7d", zone)
@@ -262,7 +267,7 @@ export function useGatewayCalls(
       );
       return { ...page, window };
     },
-    placeholderData: keepPreviousData,
+    retry: false,
   });
 }
 
@@ -272,15 +277,15 @@ export function useGatewayCall(env: string, id: string) {
     queryKey: gatewayKeys.call(env, id),
     queryFn: ({ signal }) => api.get<GatewayCall>(envApi(env, `/gateway/calls/${enc(id)}`), { signal }),
     enabled: !!id,
-    retry: false,
+    gcTime: 0, staleTime: 0, retry: false,
   });
 }
 
-export function useGatewayApps(env: string) {
+export function useGatewayApps(env: string, enabled: boolean) {
   return useQuery({
     queryKey: gatewayKeys.settings(env),
-    queryFn: () => api.get<{ applications?: { slug: string; name: string }[] }>(envApi(env, "/settings")),
-    staleTime: 60_000,
+    queryFn: ({ signal }) => api.get<{ applications?: { slug: string; name: string }[] }>(envApi(env, "/settings"), { signal }),
+    enabled, gcTime: 0, staleTime: 0, retry: false,
   });
 }
 
@@ -291,10 +296,14 @@ export const gatewayApi = {
   updateRuleAuth: (env: string, id: string, body: { needAuthorize: boolean; authAppIds: string[]; authServiceAccounts: string[] }) =>
     api.put<unknown>(envApi(env, `/gateway/rules/${enc(id)}/auth`), body),
   /** 试调：任何状态码都原样返回（requestRaw），页面显示状态码、调用编号和正文。 */
-  invokeRule: (env: string, ruleRef: string, method: string, params: Record<string, unknown>) =>
-    method.toUpperCase() === "GET"
-      ? requestRaw("GET", envApi(env, `/gateway/invoke/${enc(ruleRef)}`), { query: params as Query })
-      : requestRaw("POST", envApi(env, `/gateway/invoke/${enc(ruleRef)}`), { body: params }),
+  invokeRule: async (env: string, ruleRef: string, method: string, params: Record<string, unknown>) => {
+    const path = envApi(env, `/gateway/invoke/${enc(ruleRef)}`);
+    switch (method.toUpperCase()) {
+      case "GET": return requestRaw("GET", path, { query: params as Query });
+      case "POST": return requestRaw("POST", path, { body: params });
+      default: throw new Error(M.unsupportedTest);
+    }
+  },
   createRouter: (env: string, body: GatewayRouterInput) => api.post<GatewayRouter>(envApi(env, "/gateway/routers"), body),
   updateRouter: (env: string, id: string, body: GatewayRouterInput) => api.put<GatewayRouter>(envApi(env, `/gateway/routers/${enc(id)}`), body),
   deleteRouter: (env: string, id: string) => api.delete<unknown>(envApi(env, `/gateway/routers/${enc(id)}`)),
