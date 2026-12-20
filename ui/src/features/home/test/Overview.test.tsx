@@ -6,7 +6,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { authKeys } from "@/lib/auth";
 import { envKeys } from "@/lib/env";
 import { evidence, summarize, type HomeHost, type HomeIncident } from "@/lib/overview/health";
-import { inProgress, readProjects } from "@/lib/overview/projects";
+import { inProgress, projectStageProgress, readProjects, recentProjects } from "@/lib/overview/projects";
 import { HomePage } from "../pages/HomePage";
 import { Component } from "../routes";
 
@@ -210,4 +210,126 @@ it.each([
     window.matchMedia = origMatchMedia;
     vi.useRealTimers();
   }
+});
+
+it("projectStageProgress 按步骤与状态统一口径：stopped/verify_failed 不退回 0 且覆盖 3 阶段服务调测", () => {
+  expect(projectStageProgress({ stageCount: 4, scenario: "deploy", status: "draft", currentStep: "scene_confirm" }))
+    .toEqual({ total: 4, done: 0, failed: false, allOk: false });
+  expect(projectStageProgress({ stageCount: 4, scenario: "deploy", status: "planned", currentStep: "prepare" }))
+    .toEqual({ total: 4, done: 1, failed: false, allOk: false });
+  expect(projectStageProgress({ stageCount: 4, scenario: "deploy", status: "stopped", currentStep: "deploy_run" }))
+    .toEqual({ total: 4, done: 2, failed: false, allOk: false });
+  expect(projectStageProgress({ stageCount: 4, scenario: "deploy", status: "failed", currentStep: "deploy_run" }))
+    .toEqual({ total: 4, done: 2, failed: true, allOk: false });
+  expect(projectStageProgress({ stageCount: 4, scenario: "deploy", status: "verify_failed", currentStep: "verify" }))
+    .toEqual({ total: 4, done: 2, failed: true, allOk: false });
+  expect(projectStageProgress({ stageCount: 4, scenario: "deploy", status: "pending_acceptance", currentStep: "verify" }))
+    .toEqual({ total: 4, done: 2, failed: false, allOk: false });
+  expect(projectStageProgress({ stageCount: 4, scenario: "deploy", status: "pending_acceptance", currentStep: "accept" }))
+    .toEqual({ total: 4, done: 3, failed: false, allOk: false });
+  expect(projectStageProgress({ stageCount: 4, scenario: "deploy", status: "accepted", currentStep: "accept" }))
+    .toEqual({ total: 4, done: 4, failed: false, allOk: true });
+  expect(projectStageProgress({ stageCount: 3, scenario: "dialingTest", status: "planned", currentStep: "execute" }))
+    .toEqual({ total: 3, done: 1, failed: false, allOk: false });
+  expect(projectStageProgress({ stageCount: 3, scenario: "dialingTest", status: "verify_failed", currentStep: "verify" }))
+    .toEqual({ total: 3, done: 1, failed: true, allOk: false });
+  expect(projectStageProgress({ stageCount: 4, scenario: "upgrade", status: "abandoned", currentStep: "prepare" }))
+    .toEqual({ total: 4, done: 1, failed: false, allOk: false });
+});
+
+it("recentProjects 按更新时间倒序取前八，支持微秒排序与等时稳定且不改动共用缓存数组", () => {
+  const cached = [
+    ...Array.from({ length: 9 }, (_, i) => ({
+      id: `proj-new-0${9 - i}`,
+      updatedAt: `2026-12-19T0${9 - i}:00:00.000000Z`,
+    })),
+    { id: "proj-tie-early", updatedAt: "2026-12-19T12:00:00.123400Z" },
+    { id: "proj-tie-late", updatedAt: "2026-12-19T12:00:00.123900Z" },
+    { id: "proj-old-hot", updatedAt: "2026-12-20T01:00:00.000000Z" },
+  ];
+  const snapshot = cached.map((x) => x.id);
+  const top8 = recentProjects(cached, 8);
+  expect(top8.map((x) => x.id)).toEqual([
+    "proj-old-hot",
+    "proj-tie-late",
+    "proj-tie-early",
+    "proj-new-09",
+    "proj-new-08",
+    "proj-new-07",
+    "proj-new-06",
+    "proj-new-05",
+  ]);
+  expect(cached.map((x) => x.id)).toEqual(snapshot);
+
+  // 完全相等时间保留原列表顺序
+  const equal = [
+    { id: "first", updatedAt: "2026-12-20T00:00:00.123456Z" },
+    { id: "second", updatedAt: "2026-12-20T00:00:00.123456Z" },
+  ];
+  expect(recentProjects(equal, 8).map((x) => x.id)).toEqual(["first", "second"]);
+});
+
+it("首页最近工程按更新时间排首位、展示真实阶段进度，超过 1000 台主机切换按模块聚合", async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+  client.setQueryData(authKeys.me, { user: { id: "u", subjectType: "user" } });
+  client.setQueryData(authKeys.bootstrap, { site: { timezone: "Asia/Shanghai" } });
+  client.setQueryData(envKeys.list, [{ id: "a", name: "甲区" }]);
+  client.setQueryData(authKeys.navigation("a"), {
+    environmentId: "a",
+    permissions: ["delivery.project:read", "cmdb.asset:read", "observe.metric:read"],
+  });
+  const projects = [
+    ...Array.from({ length: 9 }, (_, i) => ({
+      id: `proj-new-0${9 - i}`,
+      envId: "a",
+      name: `较新创建工程-${9 - i}`,
+      scenario: "deploy",
+      scenarioLabel: "全量部署",
+      stageCount: 4,
+      status: "planned",
+      currentStep: "prepare",
+      updatedAt: `2026-12-18T0${9 - i}:00:00Z`,
+    })),
+    {
+      id: "proj-old-hot",
+      envId: "a",
+      name: "最旧创建最新更新工程",
+      scenario: "deploy",
+      scenarioLabel: "全量部署",
+      stageCount: 4,
+      status: "stopped",
+      currentStep: "deploy_run",
+      updatedAt: "2026-12-20T01:00:00Z",
+    },
+  ];
+  const hosts = Array.from({ length: 1001 }, (_, i) => ({
+    ...host(`h-${i}`, true),
+    businessGroup: "核心业务",
+    topologyNode: i < 600 ? "交易模块" : "账务模块",
+  }));
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    if (url.includes("/delivery/projects")) return Response.json({ items: projects });
+    if (url.includes("/hosts")) return Response.json({ items: hosts, total: hosts.length });
+    if (url.endsWith("/incidents")) return Response.json([]);
+    if (url.includes("/overview/attention")) return Response.json({
+      envId: "a", total: 0, countsByType: { manifest_revision: 0, manual_removal: 0, workflow_checkpoint: 0, precheck_expired: 0 }, items: [], nextCursor: "",
+    });
+    return Response.json({ items: [] });
+  }));
+  const router = createMemoryRouter([{ path: "/console/env/:env/home", element: <HomePage /> }], { initialEntries: ["/console/env/a/home"] });
+  render(
+    <ConfigProvider theme={{ token: { motion: false } }}>
+      <App>
+        <QueryClientProvider client={client}>
+          <RouterProvider router={router} />
+        </QueryClientProvider>
+      </App>
+    </ConfigProvider>,
+  );
+  const firstLink = await screen.findByRole("link", { name: "最旧创建最新更新工程" });
+  expect(firstLink.getAttribute("href")).toBe("/console/env/a/delivery/projects/proj-old-hot");
+  expect(screen.getByText("3/4")).toBeTruthy();
+  expect(await screen.findByText("1,001 台，按模块聚合")).toBeTruthy();
+  expect(screen.getByText("交易模块")).toBeTruthy();
+  expect(screen.getByText("账务模块")).toBeTruthy();
 });

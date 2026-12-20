@@ -1,7 +1,14 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { QueryClient } from "@tanstack/react-query";
+import { authKeys } from "@/lib/auth";
 import { mergeAttention, taskHref } from "../attention";
-import { matching, sameCheck, sealed, validCheckpoint } from "../destinations";
+import { locate, matching, sameCheck, sealed, validCheckpoint } from "../destinations";
 import type { AttentionItem, OverviewAttention } from "../taskTypes";
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
 
 const env = "a", at = "2026-12-16T00:00:00Z";
 const task: AttentionItem = { type: "workflow_checkpoint", at, serviceName: "", stepKey: "gate", runId: "one",
@@ -99,5 +106,94 @@ describe("预检与人工检查点定位", () => {
     expect(cpRow?.source).toBe("编排运行 · gate");
     expect(cpRow?.source).not.toContain(hexRun);
     expect(cpRow?.to).toContain(hexRun);
+  });
+
+  it("D-05 分服务预检被其他服务新预检覆盖整版最新值时，仍按 projectId 校验直跳或只列实际匹配工程", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const navData = {
+      environmentId: env,
+      permissions: ["observe.metric:read", "delivery.project:read", "delivery.project:execute"],
+      envPermissions: ["observe.metric:read", "delivery.project:read", "delivery.project:execute"],
+    };
+    const meData = { user: { id: "u1", subjectType: "user" } };
+    client.setQueryData(authKeys.me, meData);
+    client.setQueryData(authKeys.navigation(env), navData);
+
+    const expiredA: AttentionItem = {
+      type: "precheck_expired",
+      key: "precheck_expired:expired-a",
+      precheckId: "expired-a",
+      product: "shared-product",
+      versionId: "shared-version",
+      projectId: "p604-a",
+      title: "「shared-product」版本「1.0.0」的预检已过期",
+      sourceLabel: "部署前预检",
+      statusLabel: "已过期",
+      serviceName: "",
+      at,
+    };
+    const latestMap: Record<string, Record<string, unknown>> = {
+      "": { id: "fresh-b", envId: env, product: "shared-product", versionId: "shared-version", gateSatisfied: true, createdAt: at, failedCount: 0, services: ["service-b"] },
+      "p604-a": { id: "expired-a", envId: env, product: "shared-product", versionId: "shared-version", gateSatisfied: true, createdAt: at, failedCount: 0, services: ["service-a"] },
+      "p604-a2": { id: "expired-a", envId: env, product: "shared-product", versionId: "shared-version", gateSatisfied: true, createdAt: at, failedCount: 0, services: ["service-a"] },
+      "p604-b": { id: "fresh-b", envId: env, product: "shared-product", versionId: "shared-version", gateSatisfied: true, createdAt: at, failedCount: 0, services: ["service-b"] },
+    };
+    let ambiguous = false;
+    vi.stubGlobal("fetch", vi.fn(async (input: string) => {
+      const u = new URL(input, "http://localhost");
+      if (u.pathname === "/api/v1/me") return Response.json(meData);
+      if (u.pathname === "/api/v1/me/navigation") return Response.json(navData);
+      if (u.pathname.endsWith("/overview/attention")) {
+        return Response.json({
+          envId: env,
+          total: 1,
+          countsByType: { manifest_revision: 0, manual_removal: 0, workflow_checkpoint: 0, precheck_expired: 1 },
+          items: [{ ...expiredA, projectId: ambiguous ? "" : "p604-a" }],
+          nextCursor: "",
+        });
+      }
+      if (u.pathname.endsWith("/delivery/projects")) {
+        const items = [
+          { id: "p604-a", envId: env, product: "shared-product", targetVersionId: "shared-version", scenario: "deploy", name: "项目甲", status: "planned" },
+          ...(ambiguous ? [{ id: "p604-a2", envId: env, product: "shared-product", targetVersionId: "shared-version", scenario: "deploy", name: "项目甲二", status: "planned" }] : []),
+          { id: "p604-b", envId: env, product: "shared-product", targetVersionId: "shared-version", scenario: "deploy", name: "项目乙", status: "planned" },
+        ];
+        return Response.json({ items });
+      }
+      if (u.pathname.endsWith("/site/prechecks/latest")) {
+        const pid = u.searchParams.get("projectId") ?? "";
+        return Response.json(latestMap[pid] ?? latestMap[""]);
+      }
+      throw new Error("unexpected " + input);
+    }));
+
+    const row = {
+      key: expiredA.key,
+      title: expiredA.title,
+      label: "预检已过期",
+      at,
+      tone: "warning" as const,
+      task: expiredA,
+      check: { id: "expired-a", product: "shared-product", versionId: "shared-version", projectId: "p604-a", expired: true },
+    };
+
+    // 1. 唯一匹配工程 p604-a 时直接通过 ?projectId=p604-a 核验并直跳
+    const direct = await locate(client, env, "u1", row, new AbortController().signal);
+    expect(direct).toEqual({
+      to: "/console/env/a/delivery/projects/p604-a/precheck?versionId=shared-version&precheckId=expired-a",
+    });
+
+    // 2. 多工程共享 service-a 时打开记录抽屉，仅列 p604-a 与 p604-a2（排除已被 fresh-b 覆盖的 p604-b）
+    ambiguous = true;
+    const preview = await locate(client, env, "u1", {
+      ...row,
+      task: { ...expiredA, projectId: "" },
+      check: { ...row.check, projectId: "" },
+    }, new AbortController().signal);
+    expect(preview && "preview" in preview ? preview.preview.projects.map(p => p.id) : []).toEqual(["p604-a", "p604-a2"]);
+
+    // 3. 强行选择 p604-b 被拒绝（其最新预检为 fresh-b）
+    const rejected = await locate(client, env, "u1", row, new AbortController().signal, "p604-b");
+    expect(rejected).toBeUndefined();
   });
 });
