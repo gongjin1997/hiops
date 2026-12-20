@@ -324,7 +324,7 @@ export const saveWorkflowTemplate = (env: string, body: { id?: string; expectedR
     signal, expectedStatus: 201, get skipAuthRedirect() { return !!signal?.aborted; },
   });
 
-export const startWorkflowRun = (env: string, body: { template: string; revision: number; changes?: Record<string, string>; confirmEnvironment?: string }) =>
+export const startWorkflowRun = (env: string, body: { template: string; revision: number; changes?: Record<string, string>; bindings?: ScheduleInput["bindings"]; confirmEnvironment?: string }) =>
   api.post<{ id: string }>(envApi(env, "/workflows/runs"), body, { idempotencyKey: newIdempotencyKey() });
 
 export type FlowAction =
@@ -402,6 +402,10 @@ export const useScheduleDetail = (env: string, id: string | undefined, scope?: s
     },
     enabled: !!id,
   });
+
+/** 修改定时任务（R-08）：服务端取消原计划并按新定义建立同名计划，原触发记录保留。 */
+export const updateSchedule = (env: string, id: string, body: ScheduleInput, signal?: AbortSignal) =>
+  api.put<ScheduleRecord>(envApi(env, `/schedules/${enc(id)}`), body, { signal, get skipAuthRedirect() { return !!signal?.aborted; } });
 
 export const createSchedule = (env: string, body: ScheduleInput, idempotencyKey: string, signal?: AbortSignal) =>
   api.post<ScheduleRecord>(envApi(env, "/schedules"), body, {

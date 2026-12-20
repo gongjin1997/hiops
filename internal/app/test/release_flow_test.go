@@ -282,6 +282,33 @@ func TestSchedulePostgres(t *testing.T) {
 	}
 	exec(`UPDATE node_agents SET disabled_at=NULL WHERE id='node-2'`)
 
+	// R-08: a run started by hand can override a deploy step for this run only.
+	var manualRun struct{ ID string }
+	a.request("POST", "/workflows/runs", "operator-a", "manual-bind", map[string]any{"template": "fixture", "revision": 1,
+		"bindings": map[string]any{"deploy": map[string]any{"nodeIds": []string{"node-2"}}}}, 201, &manualRun)
+	var manualFlow struct{ Run struct{ Spec flowSpec } }
+	a.request("GET", "/workflows/runs/"+manualRun.ID, "viewer", "", nil, 200, &manualFlow)
+	if nodes := manualFlow.Run.Spec.Steps[0].Release.NodeIDs; len(nodes) != 1 || nodes[0] != "node-2" {
+		t.Fatalf("manual run did not take the bound nodes: %+v", manualFlow.Run.Spec.Steps[0].Release)
+	}
+	a.request("POST", "/workflows/runs", "operator-a", "manual-bad", map[string]any{"template": "fixture", "revision": 1,
+		"bindings": map[string]any{"review": map[string]any{"nodeIds": []string{"node-2"}}}}, 422, nil)
+
+	// R-08: editing a schedule replaces it under the same name; the old one keeps its history.
+	edit := in
+	edit.Name, edit.MissedPolicy = "overlap", "skip"
+	edit.LocalStart = start.Add(-48 * time.Hour).Format(scheduleLocalLayout)
+	var edited scheduleRecord
+	a.request("PUT", overlapPath, "operator-a", "", edit, 200, &edited)
+	if edited.ID == overlap.ID || edited.Name != "overlap" || edited.State != "active" || edited.NextRunAt == nil {
+		t.Fatalf("edited schedule: %+v", edited)
+	}
+	a.request("GET", overlapPath, "viewer", "", nil, 200, &detail)
+	if detail.Schedule.State != "cancelled" || len(detail.Occurrences) != 2 {
+		t.Fatalf("old schedule after edit: %+v", detail)
+	}
+	a.request("PUT", overlapPath, "operator-a", "", edit, 409, nil)
+
 	in.Name, in.Kind = "atomic", "once"
 	var atomic scheduleRecord
 	a.request("POST", "/schedules", "operator-a", "", in, 201, &atomic)

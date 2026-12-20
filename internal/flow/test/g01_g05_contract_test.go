@@ -52,8 +52,8 @@ func TestFlowG01OpenAPIContractsAndTitles(t *testing.T) {
 			matched = append(matched, spec)
 		}
 	}
-	if len(matched) != 14 {
-		t.Fatalf("expected 14 flow/schedule routes, got %d", len(matched))
+	if len(matched) != 15 {
+		t.Fatalf("expected 15 flow/schedule routes, got %d", len(matched))
 	}
 
 	wantJSONWrite := map[string]string{
@@ -63,6 +63,7 @@ func TestFlowG01OpenAPIContractsAndTitles(t *testing.T) {
 		"POST /environments/{project}/workflows/runs/{run}/actions/retry":  "FlowRunNamedActionRequest",
 		"POST /environments/{project}/workflows/runs/{run}/actions/resume": "FlowRunNamedActionRequest",
 		"POST /environments/{project}/schedules":                           "FlowScheduleCreateRequest",
+		"PUT /environments/{project}/schedules/{schedule}":                 "FlowScheduleCreateRequest",
 	}
 
 	noBodyRoutes := map[string]bool{

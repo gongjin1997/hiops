@@ -58,6 +58,9 @@ func init() {
 				RequestSchema: "FlowScheduleCreateRequest",
 				SuccessStatus: "201",
 			},
+			"PUT /environments/{project}/schedules/{schedule}": {
+				RequestSchema: "FlowScheduleCreateRequest",
+			},
 		},
 	})
 }
@@ -118,10 +121,13 @@ type FlowTemplateSaveRequest struct {
 
 // FlowRunStartRequest is the request payload for POST /environments/{project}/workflows/runs (G01).
 type FlowRunStartRequest struct {
-	Template           string            `json:"template" label:"编排模板编号" required:"true" minLength:"1"`
-	Revision           int               `json:"revision" label:"编排模板修订号" required:"true" minimum:"1"`
-	Changes            map[string]string `json:"changes,omitempty" label:"变更步骤关联变更单映射" desc:"键为 change 类型步骤标识，值为同环境有效变更单编号"`
-	ConfirmEnvironment string            `json:"confirmEnvironment,omitempty" label:"生产环境确认名称" desc:"生产环境启动编排运行时须填写当前环境名称"`
+	Template string            `json:"template" label:"编排模板编号" required:"true" minLength:"1"`
+	Revision int               `json:"revision" label:"编排模板修订号" required:"true" minimum:"1"`
+	Changes  map[string]string `json:"changes,omitempty" label:"变更步骤关联变更单映射" desc:"键为 change 类型步骤标识，值为同环境有效变更单编号"`
+	// R-08: like a schedule, a run started by hand can override a deploy step's
+	// artifact, config version or nodes for this run only.
+	Bindings           map[string]FlowScheduleBinding `json:"bindings,omitempty" label:"本次运行的部署参数" desc:"键为部署步骤标识，可覆盖制品、配置版本或目标节点，只对本次运行生效"`
+	ConfirmEnvironment string                         `json:"confirmEnvironment,omitempty" label:"生产环境确认名称" desc:"生产环境启动编排运行时须填写当前环境名称"`
 }
 
 // FlowRunActionRequest is the request payload for POST /environments/{project}/workflows/runs/{run}/actions (G01).
@@ -576,7 +582,23 @@ func (s *Service) startFlow(w http.ResponseWriter, r *http.Request) {
 		httpx.InventoryError(w, e)
 		return
 	}
-	id, e = insertFlowRun(ctx, tx, p, a.ID, in.Template, in.Revision, key, fp, spec, in.Changes, nil, "已固定模板版本与运行输入")
+	var executionSpec []byte
+	if len(in.Bindings) > 0 {
+		if spec, executionSpec, e = s.bindManualRun(ctx, tx, p, a.ID, spec, in.Bindings); e != nil {
+			if fe, ok := httpx.AsFieldErrors(e); ok {
+				httpx.FailFields(w, fe.List())
+				return
+			}
+			var re *httpx.ReleaseError
+			if errors.As(e, &re) {
+				httpx.RespondReleaseError(w, re)
+				return
+			}
+			httpx.InventoryError(w, e)
+			return
+		}
+	}
+	id, e = insertFlowRun(ctx, tx, p, a.ID, in.Template, in.Revision, key, fp, spec, in.Changes, executionSpec, "已固定模板版本与运行输入")
 	if e == nil {
 		e = tx.Commit()
 	}
@@ -586,6 +608,58 @@ func (s *Service) startFlow(w http.ResponseWriter, r *http.Request) {
 	}
 	httpx.WriteJSON(w, 201, map[string]string{"id": id})
 }
+
+// bindManualRun applies a manual run's deploy step overrides (R-08), checks the
+// resulting releases the way a schedule's are checked, and returns the spec this run
+// executes, which is kept with the run.
+func (s *Service) bindManualRun(ctx context.Context, tx *sql.Tx, p, actor string, spec flowSpec, bindings map[string]FlowScheduleBinding) (flowSpec, []byte, error) {
+	var fe httpx.FieldErrors
+	if len(bindings) > 100 {
+		fe.Add("bindings", "参数绑定数量不能超过 100 项")
+		return spec, nil, scheduleFieldsError(fe)
+	}
+	normalizeBindings(&fe, bindings)
+	if fe.Any() {
+		return spec, nil, scheduleFieldsError(fe)
+	}
+	used := 0
+	for i := range spec.Steps {
+		node := &spec.Steps[i]
+		b, ok := bindings[node.Key]
+		if !ok {
+			continue
+		}
+		if node.Kind != "deploy" || node.Release == nil {
+			fe.Add("bindings."+node.Key, "参数只能绑定到模板声明的部署步骤")
+			continue
+		}
+		used++
+		copied := *node.Release
+		copied.NodeIDs = append([]string(nil), copied.NodeIDs...)
+		if b.ArtifactID != nil {
+			copied.ArtifactID = *b.ArtifactID
+		}
+		if b.ConfigVersionID != nil {
+			copied.ConfigVersionID = *b.ConfigVersionID
+		}
+		if b.NodeIDs != nil {
+			copied.NodeIDs = append([]string(nil), b.NodeIDs...)
+		}
+		node.Release = &copied
+	}
+	if !fe.Any() && used != len(bindings) {
+		fe.Add("bindings", "参数只能绑定到模板声明的部署步骤")
+	}
+	if fe.Any() {
+		return spec, nil, scheduleFieldsError(fe)
+	}
+	if err := s.validateScheduledTarget(ctx, tx, p, actor, spec); err != nil {
+		return spec, nil, err
+	}
+	raw, err := json.Marshal(spec)
+	return spec, raw, err
+}
+
 func (s *Service) readFlow(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
 		return

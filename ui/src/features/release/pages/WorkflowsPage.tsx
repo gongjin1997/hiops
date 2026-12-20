@@ -13,10 +13,11 @@ import { ProjectSelect } from "../flowProjects/ProjectSelect";
 import M from "../flowProjects/messages.json";
 import D from "../deploySteps/messages.json";
 import { DeployFields } from "../deploySteps/Fields";
-import { blank, graphOK, issue as releaseIssue, recheck, sameSteps } from "../deploySteps/model";
+import { blank, graphOK, issue as releaseIssue, recheck, sameSteps, type Bindings } from "../deploySteps/model";
+import { ScheduleBindings } from "../deploySteps/ScheduleBindings";
 import { envHref, productionConfirmMeta, useCurrentEnvironment, useRequiredEnvId } from "@/lib/env";
 import { useListState } from "@/lib/list";
-import { useAction } from "@/lib/query/action";
+import { errorText, useAction } from "@/lib/query/action";
 import { enc } from "@/lib/request/client";
 import {
   releaseKeys,
@@ -120,8 +121,8 @@ function Workspace({ session }: { session: Session }) {
   const [steps, setSteps] = useState<FlowNode[]>([]);
 
   const startRun = useAction(
-    ({ template, revision, confirmEnvironment }: { template: string; revision: number; confirmEnvironment?: string }) =>
-      startWorkflowRun(env, { template, revision, confirmEnvironment }),
+    ({ template, revision, confirmEnvironment, bindings }: { template: string; revision: number; confirmEnvironment?: string; bindings?: Bindings }) =>
+      startWorkflowRun(env, { template, revision, confirmEnvironment, ...(bindings && Object.keys(bindings).length ? { bindings } : {}) }),
     {
       invalidate: [releaseKeys.workflows(env)],
       success: W.started,
@@ -154,6 +155,21 @@ function Workspace({ session }: { session: Session }) {
     return map;
   }, [query.data]);
   const [runsOf, setRunsOf] = useState<FlowTemplateRow | null>(null);
+  // R-08：带参数启动，覆盖部署步骤的制品、配置版本或节点，只对这一次运行生效。
+  const [boundOf, setBoundOf] = useState<FlowTemplateRow | null>(null);
+  const [bound, setBound] = useState<Bindings>({});
+  const submitBound = () => {
+    if (!boundOf) return;
+    const run = { template: boundOf.id, revision: boundOf.revision, bindings: bound };
+    if (prod.isProd) {
+      void confirm({
+        title: W.startTitle(boundOf.name, boundOf.revision), content: W.prodStartBody, okText: W.startConfirm, ...prod.confirmProps,
+        onOk: () => startRun.mutateAsync({ ...run, confirmEnvironment: prod.confirmEnvironment }),
+      });
+      return;
+    }
+    void startRun.mutateAsync(run).catch(() => undefined);
+  };
   const templateRuns = useMemo(() => runsOf
     ? (query.data?.runs ?? []).filter((r) => r.template === runsOf.id).sort((a, b) => b.createdAt.localeCompare(a.createdAt))
     : [], [query.data, runsOf]);
@@ -338,6 +354,9 @@ function Workspace({ session }: { session: Session }) {
                     }),
                 }
               : false,
+            canExec && session.deploy && r.spec?.steps?.some(st => st.kind === "deploy")
+              ? { key: "bound", label: W.startBound, onClick: () => { setBound({}); startRun.reset(); setBoundOf(r); } }
+              : false,
             canWrite ? { key: "rev", label: W.editTemplate, onClick: () => openNewRevision(r) } : false,
           ]}
         />
@@ -372,6 +391,21 @@ function Workspace({ session }: { session: Session }) {
 
   return (
     <>
+      <FormDrawer
+        open={boundOf !== null}
+        size={720}
+        title={boundOf ? W.startBoundTitle(boundOf.name, boundOf.revision) : ""}
+        submitText={W.startConfirm}
+        submitting={startRun.isPending}
+        error={startRun.error && !(isApiError(startRun.error) && startRun.error.fieldErrors.length) ? errorText(startRun.error) : undefined}
+        onClose={() => { if (!startRun.isPending) setBoundOf(null); }}
+        onSubmit={submitBound}
+      >
+        <Hint>{W.startBoundHint}</Hint>
+        {boundOf && <ScheduleBindings anyTemplate session={session} template={boundOf} busy={startRun.isPending}
+          errors={isApiError(startRun.error) ? startRun.error.fieldErrors : undefined}
+          value={bound} update={next => { setBound(next); startRun.reset(); }} />}
+      </FormDrawer>
       <DataTable<FlowTemplateRow>
         id="release.workflows"
         toolbar={{

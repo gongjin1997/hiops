@@ -56,6 +56,11 @@ function mount({ permissions = all, site = "Pacific/Kiritimati", post, cancel, t
       const [row] = rows.splice(rows.findIndex((r) => r.id === cancelled[1]), 1);
       return Response.json({ ...row, state: "cancelled", nextRunAt: null });
     }
+    if (init.method === "PUT") {
+      const body = JSON.parse(String(init.body));
+      writes.push({ url, body, key: undefined });
+      return Response.json({ ...weekly, ...body, id: "edited", state: "active" });
+    }
     if (init.method === "POST") {
       const body = JSON.parse(String(init.body));
       writes.push({ url, body, key: (init.headers as Record<string, string>)["Idempotency-Key"] });
@@ -345,4 +350,21 @@ it("只读成员和非所有人看不到取消；已完成的一次任务也能�
   await screen.findByText(once.name);
   expect(screen.queryByText("取消任务")).toBeNull();
   expect(cancels).toEqual([]);
+});
+
+it("修改定时任务带出原设置，保存发出修改请求（R-08）", async () => {
+  mount({ templates: [{ ...template, revision: 2 }] });
+  await screen.findByText(weekly.name);
+  fireEvent.click(within(screen.getByText(weekly.name).closest("tr")!).getByRole("button", { name: /更多/ }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "修改" }));
+  const dialog = within(await screen.findByRole("dialog"));
+  expect(await dialog.findByText("修改定时任务“周一核对”")).toBeTruthy();
+  const name = dialog.getByLabelText(/任务名称/) as HTMLInputElement;
+  expect(name.value).toBe(weekly.name);
+  fireEvent.change(name, { target: { value: "周一复核" } });
+  save(dialog);
+  await waitFor(() => expect(writes).toHaveLength(1));
+  expect(writes[0].url).toBe(base + "/weekly");
+  expect(writes[0].body).toMatchObject({ name: "周一复核", templateId: "inspect", revision: 2, kind: "weekly", localStart: weekly.localStart });
+  expect(await screen.findByText("定时任务已修改")).toBeTruthy();
 });

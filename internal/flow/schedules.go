@@ -104,6 +104,7 @@ func (s *Service) RegisterSchedules(m *http.ServeMux) {
 	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: path, Permission: perm.PermFlowWorkflowRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "查询定时任务列表"}, s.listSchedules)
 	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: path, Permission: perm.PermFlowScheduleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "创建编排定时任务", Request: FlowScheduleCreateRequest{}}, s.createSchedule)
 	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: path + "/{schedule}", Permission: perm.PermFlowWorkflowRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "获取定时任务详情与触发记录"}, s.getSchedule)
+	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "PUT", Pattern: path + "/{schedule}", Permission: perm.PermFlowScheduleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "修改定时任务（取消原计划并按新定义建立同名计划，原触发记录保留）", Request: FlowScheduleCreateRequest{}}, s.updateSchedule)
 	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{NoRequestBody: true, Method: "POST", Pattern: path + "/{schedule}/pause", Permission: perm.PermFlowScheduleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "暂停定时任务"}, s.pauseSchedule)
 	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{NoRequestBody: true, Method: "POST", Pattern: path + "/{schedule}/resume", Permission: perm.PermFlowScheduleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "恢复定时任务"}, s.resumeSchedule)
 	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{NoRequestBody: true, Method: "POST", Pattern: path + "/{schedule}/cancel", Permission: perm.PermFlowScheduleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "取消定时任务（不再触发，已触发的运行和记录保留）"}, s.cancelSchedule)
@@ -251,11 +252,22 @@ func normalizeSchedule(in *scheduleInput) (ScheduleCalendar, error) {
 	if in.Bindings == nil {
 		in.Bindings = map[string]scheduleBinding{}
 	}
-	if len(in.Bindings) > 100 {
+	normalizeBindings(&fe, in.Bindings)
+	cal := parseScheduleCalendar(in.Kind, in.Timezone, in.LocalStart, &fe)
+	if fe.Any() {
+		return ScheduleCalendar{}, scheduleFieldsError(fe)
+	}
+	return cal, nil
+}
+
+// normalizeBindings trims and checks deploy step overrides, for a schedule and for a
+// workflow started by hand (R-08), and reports problems under bindings.<step>.
+func normalizeBindings(fe *httpx.FieldErrors, bindings map[string]scheduleBinding) {
+	if len(bindings) > 100 {
 		fe.Add("bindings", "参数绑定数量不能超过 100 项")
 	} else {
-		keys := make([]string, 0, len(in.Bindings))
-		for key := range in.Bindings {
+		keys := make([]string, 0, len(bindings))
+		for key := range bindings {
 			keys = append(keys, key)
 		}
 		sort.Strings(keys)
@@ -264,7 +276,7 @@ func normalizeSchedule(in *scheduleInput) (ScheduleCalendar, error) {
 				fe.Add("bindings", "绑定需要有效的部署步骤标识")
 				continue
 			}
-			v := in.Bindings[key]
+			v := bindings[key]
 			prefix := "bindings." + key
 			if v.ArtifactID == nil && v.ConfigVersionID == nil && v.NodeIDs == nil {
 				fe.Add(prefix, "绑定需要部署步骤和至少一个覆盖值")
@@ -294,7 +306,7 @@ func normalizeSchedule(in *scheduleInput) (ScheduleCalendar, error) {
 				sort.Strings(nodes)
 				nodes = slices.Compact(nodes)
 				v.NodeIDs = nodes
-				in.Bindings[key] = v
+				bindings[key] = v
 				if len(nodes) == 0 || len(nodes) > release.MaxReleaseNodes {
 					fe.Add(prefix+".nodeIds", "每个步骤需绑定 1 至 "+strconv.Itoa(release.MaxReleaseNodes)+" 个节点")
 				} else {
@@ -308,11 +320,6 @@ func normalizeSchedule(in *scheduleInput) (ScheduleCalendar, error) {
 			}
 		}
 	}
-	cal := parseScheduleCalendar(in.Kind, in.Timezone, in.LocalStart, &fe)
-	if fe.Any() {
-		return ScheduleCalendar{}, scheduleFieldsError(fe)
-	}
-	return cal, nil
 }
 
 func lockScheduleProject(ctx context.Context, tx *sql.Tx, project string) error {
@@ -381,24 +388,39 @@ func (s *Service) CreateScheduleInProject(ctx context.Context, project, actor, k
 			return empty, false, err
 		}
 	}
-	var raw []byte
-	if err := tx.QueryRowContext(ctx, `SELECT spec FROM flow_versions WHERE project_id=$1 AND template=$2 AND revision=$3`, project, in.TemplateID, in.Revision).Scan(&raw); err != nil {
-		return empty, false, err
-	}
-	spec, err := bindScheduledTemplate(raw, in.Bindings)
+	created, err := s.insertScheduleTx(ctx, tx, project, actor, key, fingerprint, in, calendar, false)
 	if err != nil {
 		return empty, false, err
 	}
+	return created, true, tx.Commit()
+}
+
+// insertScheduleTx pins the template and bindings of in and stores a new active
+// schedule owned by actor, inside the caller's transaction.
+func (s *Service) insertScheduleTx(ctx context.Context, tx *sql.Tx, project, actor, key, fingerprint string, in scheduleInput, calendar ScheduleCalendar, carryOn bool) (ScheduleRecord, error) {
+	var empty ScheduleRecord
+	var raw []byte
+	if err := tx.QueryRowContext(ctx, `SELECT spec FROM flow_versions WHERE project_id=$1 AND template=$2 AND revision=$3`, project, in.TemplateID, in.Revision).Scan(&raw); err != nil {
+		return empty, err
+	}
+	spec, err := bindScheduledTemplate(raw, in.Bindings)
+	if err != nil {
+		return empty, err
+	}
 	if err := s.validateScheduledTarget(ctx, tx, project, actor, spec); err != nil {
-		return empty, false, err
+		return empty, err
 	}
 	next := calendar.nextAfter(time.Time{})
 	var now time.Time
 	if err := tx.QueryRowContext(ctx, `SELECT clock_timestamp()`).Scan(&now); err != nil {
-		return empty, false, err
+		return empty, err
 	}
-	if !next.After(now) {
-		return empty, false, scheduleFieldError("localStart", "首次执行时间应晚于当前时间")
+	if !next.After(now) && carryOn && in.Kind != "once" {
+		// An edited repeating plan keeps its start date and goes on from now.
+		next = calendar.nextAfter(now)
+	}
+	if next.IsZero() || !next.After(now) {
+		return empty, scheduleFieldError("localStart", "首次执行时间应晚于当前时间")
 	}
 	binding, _ := json.Marshal(in.Bindings)
 	frozen, _ := json.Marshal(spec)
@@ -406,16 +428,79 @@ func (s *Service) CreateScheduleInProject(ctx context.Context, project, actor, k
 	if _, err := tx.ExecContext(ctx, `INSERT INTO flow_schedules(project_id,id,name,owner_id,template_id,revision,bindings,execution_spec,kind,timezone,local_start,missed_policy,state,next_run_at,request_key,fingerprint)
 VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'active',$13,NULLIF($14,''),$15)`, project, id, in.Name, actor, in.TemplateID, in.Revision,
 		string(binding), string(frozen), in.Kind, in.Timezone, in.LocalStart, in.MissedPolicy, next, key, fingerprint); err != nil {
-		return empty, false, err
+		return empty, err
 	}
 	if err := audit.Record(ctx, tx, project, actor, "schedule.create", id); err != nil {
-		return empty, false, err
+		return empty, err
 	}
-	created, err := scanScheduleRecord(tx.QueryRowContext(ctx, `SELECT `+scheduleFields+scheduleJoin+` WHERE s.project_id=$1 AND s.id=$2`, project, id))
+	return scanScheduleRecord(tx.QueryRowContext(ctx, `SELECT `+scheduleFields+scheduleJoin+` WHERE s.project_id=$1 AND s.id=$2`, project, id))
+}
+
+// updateSchedule replaces a schedule's definition (R-08). A schedule's pinned
+// definition never changes in place, so the edit cancels the old schedule, which
+// keeps its history and runs, and creates the new one under the same name, with
+// its notification binding, in one transaction. The editor becomes the owner.
+func (s *Service) updateSchedule(w http.ResponseWriter, r *http.Request) {
+	actor, ok := s.ProjectAuth(w, r, "operator")
+	if !ok {
+		return
+	}
+	var in scheduleInput
+	if !httpx.Decode(w, r, &in) {
+		return
+	}
+	calendar, err := normalizeSchedule(&in)
 	if err != nil {
-		return empty, false, err
+		httpx.InventoryError(w, err)
+		return
 	}
-	return created, true, tx.Commit()
+	updated, err := s.ReplaceSchedule(r.Context(), r.PathValue("project"), r.PathValue("schedule"), actor.ID, in, calendar)
+	if err != nil {
+		httpx.InventoryError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, updated)
+}
+
+func (s *Service) ReplaceSchedule(ctx context.Context, project, id, actor string, in scheduleInput, calendar ScheduleCalendar) (ScheduleRecord, error) {
+	var empty ScheduleRecord
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return empty, err
+	}
+	defer tx.Rollback()
+	if err := lockScheduleProject(ctx, tx, project); err != nil {
+		return empty, err
+	}
+	old, err := lockSchedule(ctx, tx, project, id)
+	if err != nil {
+		return empty, err
+	}
+	if err := authorizeScheduleManager(ctx, tx, old, actor); err != nil {
+		return empty, err
+	}
+	if old.State == "cancelled" {
+		return empty, scheduleCancelled()
+	}
+	if err := release.AuthorizeChange(ctx, tx, project, actor, "operator"); err != nil {
+		return empty, err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE flow_schedules SET state='cancelled',next_run_at=NULL,updated_at=clock_timestamp() WHERE project_id=$1 AND id=$2`, project, id); err != nil {
+		return empty, err
+	}
+	body, _ := json.Marshal(in)
+	created, err := s.insertScheduleTx(ctx, tx, project, actor, "", release.ReleaseHash(body), in, calendar, true)
+	if err != nil {
+		return empty, err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO notification_bindings(project_id,purpose,source_id,revision,channel_ids,events)
+SELECT project_id,purpose,$3,1,channel_ids,events FROM notification_bindings WHERE project_id=$1 AND purpose='task' AND source_id=$2`, project, id, created.ID); err != nil {
+		return empty, err
+	}
+	if err := audit.Record(ctx, tx, project, actor, "schedule.update", created.ID); err != nil {
+		return empty, err
+	}
+	return created, tx.Commit()
 }
 
 func lockSchedule(ctx context.Context, tx *sql.Tx, project, id string) (ScheduleRecord, error) {

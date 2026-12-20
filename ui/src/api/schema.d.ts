@@ -1673,6 +1673,7 @@ export interface FlowRunNamedActionRequest {
 }
 
 export interface FlowRunStartRequest {
+  bindings?: { [key: string]: FlowScheduleBinding };
   changes?: Record<string, unknown>;
   confirmEnvironment?: string;
   revision: number;
@@ -5029,6 +5030,7 @@ export interface APIPaths {
   };
   "/environments/{project}/schedules/{schedule}": {
     get: { operationId: "getEnvironmentsProjectSchedulesSchedule"; scope: "environment"; error: ErrorEnvelope };
+    put: { operationId: "putEnvironmentsProjectSchedulesSchedule"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{project}/schedules/{schedule}/cancel": {
     post: { operationId: "postEnvironmentsProjectSchedulesScheduleCancel"; scope: "environment"; error: ErrorEnvelope };

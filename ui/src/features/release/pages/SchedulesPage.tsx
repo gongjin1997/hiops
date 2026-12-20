@@ -14,6 +14,7 @@ import { isApiError } from "@/lib/request/errors";
 import {
   cancelSchedule,
   createSchedule,
+  updateSchedule,
   pauseSchedule,
   releaseKeys,
   replayScheduleOccurrence,
@@ -84,6 +85,7 @@ function EnvironmentSchedules({ env, session }: { env: string; session?: Session
   const notifications = useScheduleNotifications(env, !perms.error && perms.has("flow.workflow:read"), query.data,
     (row) => canWrite && !!user?.id && canManage(row));
   const [createOpen, setCreateOpen] = useState(false);
+  const [editTarget, setEditTarget] = useState<ScheduleRecord | null>(null);
   const [historyTarget, setHistoryTarget] = useState<ScheduleRecord | null>(null);
   const detailQuery = useScheduleDetail(env, historyTarget?.id, session?.key);
 
@@ -168,6 +170,7 @@ function EnvironmentSchedules({ env, session }: { env: string; session?: Session
           actions={[
             { key: "hist", label: S.history, onClick: () => setHistoryTarget(r) },
             canExec && canManage(r) ? { key: "run", label: S.runNow, onClick: () => setRunTarget({ schedule: r }) } : false,
+            canWrite && canManage(r) && session?.schedule && r.state !== "completed" ? { key: "edit", label: S.edit, onClick: () => setEditTarget(r) } : false,
             canWrite && canManage(r) && r.state === "active" ? { key: "pause", label: S.pause, onClick: () => pause.mutate(r.id) } : false,
             canWrite && canManage(r) && r.state === "paused" ? { key: "res", label: S.resume, onClick: () => resume.mutate(r.id) } : false,
             notifications.action(r.id),
@@ -251,6 +254,16 @@ function EnvironmentSchedules({ env, session }: { env: string; session?: Session
           }}
         />
       )}
+      {editTarget && canWrite && session && (
+        <ScheduleDrawer
+          key={editTarget.id}
+          session={session} env={env} editing={editTarget}
+          site={bootstrap.data ? siteTimezone : undefined}
+          loadingSite={bootstrap.isPending}
+          onClose={() => setEditTarget(null)}
+          onCreated={() => setEditTarget(null)}
+        />
+      )}
       <FormDrawer
         open={historyTarget !== null}
         title={historyTarget ? S.historyTitle(historyTarget.name) : ""}
@@ -294,17 +307,19 @@ function EnvironmentSchedules({ env, session }: { env: string; session?: Session
   );
 }
 
-function ScheduleDrawer({ env, site, loadingSite, onClose, onCreated, session }: {
+function ScheduleDrawer({ env, site, loadingSite, onClose, onCreated, session, editing }: {
   session: Session;
   env: string;
   site?: string;
   loadingSite: boolean;
   onClose: () => void;
   onCreated: () => void;
+  /** 修改已有计划（R-08）：表单带出原设置，保存时替换原计划。 */
+  editing?: ScheduleRecord;
 }) {
   const workflows = useWorkflows(env, session.key);
   const client = useQueryClient();
-  const [bindings, setBindings] = useState<Bindings>({});
+  const [bindings, setBindings] = useState<Bindings>(() => editing?.bindings ?? {});
   const active = useRef<AbortController | null>(null);
   useLayoutEffect(() => () => active.current?.abort(), []);
   const [form] = Form.useForm<ScheduleFormValues>();
@@ -324,10 +339,10 @@ function ScheduleDrawer({ env, site, loadingSite, onClose, onCreated, session }:
 
   // 现场设置可能晚于抽屉到达。用户已指定时区或当地时间时，保留对应字段。
   useEffect(() => {
-    if (!site || manualZone.current) return;
+    if (!site || manualZone.current || editing) return;
     form.setFieldValue("timezone", site);
     if (!manualStart.current) form.setFieldValue("localStart", localTimeAt(new Date(), site, 30)?.startOf("minute"));
-  }, [form, site]);
+  }, [form, site, editing]);
 
   const templateKey = Form.useWatch("templateKey", form);
   const templates = workflows.error ? [] : workflows.data?.templates ?? [];
@@ -356,7 +371,9 @@ function ScheduleDrawer({ env, site, loadingSite, onClose, onCreated, session }:
       // 同一份输入在无回执后重试复用幂等键；修改请求体再提交使用新键。
       const serialized = JSON.stringify(body);
       if (attempt.current?.body !== serialized) attempt.current = { body: serialized, key: newIdempotencyKey() };
-      const record = await createSchedule(env, body, attempt.current.key, ctrl.signal);
+      const record = editing
+        ? await updateSchedule(env, editing.id, body, ctrl.signal)
+        : await createSchedule(env, body, attempt.current.key, ctrl.signal);
       if (!valid() || !receipt(env, body, record)) throw new Error(S.missingReceipt);
       if (rows.length) {
         const result = await api.get<{ schedule: ScheduleRecord }>(envApi(env, "/schedules/" + enc(record.id)), {
@@ -367,7 +384,7 @@ function ScheduleDrawer({ env, site, loadingSite, onClose, onCreated, session }:
       return record;
     },
     {
-      form, fieldMap: { templateId: "templateKey", revision: "templateKey" }, errorToast: false, invalidate: [releaseKeys.schedules(env)], success: S.created, onSuccess: onCreated,
+      form, fieldMap: { templateId: "templateKey", revision: "templateKey" }, errorToast: false, invalidate: [releaseKeys.schedules(env)], success: editing ? S.edited : S.created, onSuccess: onCreated,
     },
   );
 
@@ -401,7 +418,7 @@ function ScheduleDrawer({ env, site, loadingSite, onClose, onCreated, session }:
   function changed(fields: Partial<ScheduleFormValues>) {
     setDirty(true);
     if (create.error) create.reset();
-    if ("templateKey" in fields) setBindings({});
+    if ("templateKey" in fields && fields.templateKey !== (editing && editing.templateId + ":" + editing.revision)) setBindings({});
     if (fields.timezone) {
       manualZone.current = true;
       if (!manualStart.current) form.setFieldValue("localStart", localTimeAt(new Date(), fields.timezone, 30)?.startOf("minute"));
@@ -421,17 +438,21 @@ function ScheduleDrawer({ env, site, loadingSite, onClose, onCreated, session }:
       open
       dirty={dirty}
       size={720}
-      title={S.createTitle}
+      title={editing ? S.editTitle(editing.name) : S.createTitle}
       submitting={create.isPending}
       error={create.error ? errorText(create.error) : undefined}
       onClose={() => { if (!submitting.current) onClose(); }}
       onSubmit={form.submit}
     >
       <div ref={formBox}>
+      {editing && <Hint>{S.editHint}</Hint>}
       <Form
         form={form}
         layout="vertical"
-        initialValues={{ kind: "daily", missedPolicy: "skip" }}
+        initialValues={editing ? {
+          name: editing.name, templateKey: editing.templateId + ":" + editing.revision, kind: editing.kind,
+          timezone: editing.timezone, localStart: parseLocalStart(editing.localStart) ?? undefined, missedPolicy: editing.missedPolicy,
+        } : { kind: "daily", missedPolicy: "skip" }}
         disabled={create.isPending}
         scrollToFirstError={{ focus: true }}
         onValuesChange={changed}
@@ -499,6 +520,8 @@ function ScheduleDrawer({ env, site, loadingSite, onClose, onCreated, session }:
             { required: true, message: S.localStartPlaceholder },
             { validator: (_, v?: Dayjs) => {
               const current = localTimeAt(new Date(), form.getFieldValue("timezone"));
+              // 修改重复执行的计划时，起始时间可以早于现在，之后从现在起按规则继续。
+              if (editing && form.getFieldValue("kind") !== "once") return Promise.resolve();
               return !v || !current || v.isAfter(current, "minute") ? Promise.resolve() : Promise.reject(new Error(S.futureStart));
             } },
           ]}
@@ -507,7 +530,7 @@ function ScheduleDrawer({ env, site, loadingSite, onClose, onCreated, session }:
             showTime={{ format: "HH:mm" }}
             format="YYYY-MM-DD HH:mm"
             showNow={false}
-            disabledDate={(d) => !!now && d.format("YYYY-MM-DD") < now.format("YYYY-MM-DD")}
+            disabledDate={(d) => !editing && !!now && d.format("YYYY-MM-DD") < now.format("YYYY-MM-DD")}
             placeholder={S.localStartPlaceholder}
           />
         </Form.Item>
