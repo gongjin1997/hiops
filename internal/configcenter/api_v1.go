@@ -38,6 +38,7 @@ func init() {
 					"secretValue": map[string]any{"type": "string", "writeOnly": true},
 					"sensitive":   map[string]any{"type": "boolean"},
 					"hasValue":    map[string]any{"type": "boolean"},
+					"revision":    map[string]any{"type": "integer", "minimum": 0, "description": "列表快照中的修订号。更新时可用 If-Match 携带加双引号的修订号。"},
 					"description": map[string]any{"type": "string"},
 				},
 			},
@@ -184,7 +185,7 @@ func (a V1API) RegisterRoutes(m *http.ServeMux) {
 	// Config Center items, history & encrypted reveal
 	reg(http.MethodGet, "/config-center/items", perm.PermConfigItemRead, "查询配置中心配置项（密文自动脱敏）", a.handleListItems)
 	register(http.MethodPost, "/config-center/items", perm.PermConfigItemWrite, "新建配置项并写入不可变版本历史", a.handleUpsertItem, ConfigItemCreateRequest{}, ConfigItemWriteResponse{})
-	register(http.MethodPut, "/config-center/items/{id}", perm.PermConfigItemWrite, "更新配置项并写入不可变版本历史", a.handleUpsertItem, ConfigItemUpdateRequest{}, ConfigItemWriteResponse{})
+	register(http.MethodPut, "/config-center/items/{id}", perm.PermConfigItemWrite, "更新配置项并写入不可变版本历史（可用 If-Match 指定带双引号的修订号，过期返回 409）", a.handleUpsertItem, ConfigItemUpdateRequest{}, ConfigItemWriteResponse{})
 	reg(http.MethodDelete, "/config-center/items/{id}", perm.PermConfigItemWrite, "删除配置项", a.handleDeleteItem)
 	reg(http.MethodGet, "/config-center/items/{id}/history", perm.PermConfigItemRead, "查询配置项历史修订记录", a.handleListItemHistory)
 	reg(http.MethodPost, "/config-center/items/{id}/reveal", perm.PermConfigItemReveal, "按权限解密查看单个敏感配置项明文并写审计", a.handleRevealItem)
@@ -448,9 +449,12 @@ func (a V1API) handleListItems(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	labelID := strings.TrimSpace(r.URL.Query().Get("labelId"))
-	rows, err := envDB.QueryContext(r.Context(), `SELECT id, payload FROM config_items
+	rows, err := envDB.QueryContext(r.Context(), `SELECT i.id, i.payload,
+ coalesce((SELECT max(h.revision) FROM config_item_histories h
+ WHERE h.project_id=$2 AND h.conf_id=i.id),0)
+ FROM config_items i
 WHERE ($1='' OR payload->>'confId'=$1 OR payload->>'labelId'=$1)
-ORDER BY sequence DESC LIMIT 200`, labelID)
+ORDER BY sequence DESC LIMIT 200`, labelID, r.PathValue("project"))
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
@@ -460,7 +464,8 @@ ORDER BY sequence DESC LIMIT 200`, labelID)
 	for rows.Next() {
 		var id string
 		var raw []byte
-		if err := rows.Scan(&id, &raw); err != nil {
+		var revision int
+		if err := rows.Scan(&id, &raw, &revision); err != nil {
 			httpx.InternalError(w, err)
 			return
 		}
@@ -469,7 +474,9 @@ ORDER BY sequence DESC LIMIT 200`, labelID)
 		if doc == nil {
 			doc = map[string]any{}
 		}
-		items = append(items, sanitizeConfigItem(id, doc))
+		item := sanitizeConfigItem(id, doc)
+		item["revision"] = revision
+		items = append(items, item)
 	}
 	if err := rows.Err(); err != nil {
 		httpx.InternalError(w, err)
@@ -816,6 +823,18 @@ func (a V1API) handleUpsertItem(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	// 和列表取同一修订号。先锁目标行再核对，避免预览或冲突重读后发生的写入被旧稿覆盖。
+	var nextRev int
+	if err := tx.QueryRowContext(r.Context(), `SELECT coalesce(max(revision),0)+1 FROM config_item_histories WHERE project_id=$1 AND conf_id=$2`, envID, id).Scan(&nextRev); err != nil {
+		itemWriteError(w, err)
+		return
+	}
+	if matches := r.Header.Values("If-Match"); r.Method == http.MethodPut && len(matches) > 0 {
+		if len(matches) != 1 || matches[0] != fmt.Sprintf(`"%d"`, nextRev-1) {
+			httpx.Fail(w, http.StatusConflict, "配置项已被修改，请重新核对后再保存")
+			return
+		}
+	}
 	labelID := existing.labelID
 	if in.LabelID != nil {
 		labelID = strings.TrimSpace(*in.LabelID)
@@ -968,11 +987,6 @@ func (a V1API) handleUpsertItem(w http.ResponseWriter, r *http.Request) {
  WHERE id=$1 RETURNING payload ? 'secretEncB64'`, id, string(raw), keep).Scan(&hasSecret)
 	}
 	if err != nil {
-		itemWriteError(w, err)
-		return
-	}
-	var nextRev int
-	if err := tx.QueryRowContext(r.Context(), `SELECT coalesce(max(revision),0)+1 FROM config_item_histories WHERE project_id=$1 AND conf_id=$2`, envID, id).Scan(&nextRev); err != nil {
 		itemWriteError(w, err)
 		return
 	}
