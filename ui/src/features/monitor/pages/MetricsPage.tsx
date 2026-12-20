@@ -4,7 +4,7 @@ import { Flex, Segmented, Select, Skeleton, Tag, Tooltip } from "antd";
 import { msg } from "@/i18n";
 import { TimeSeries } from "@/components/Chart/TimeSeries";
 import { executionTrend, failedTile, useExecutionOverview } from "@/lib/executions/overview";
-import { usePermissions } from "@/lib/auth";
+import { useMe, useNavigation, usePermissions } from "@/lib/auth";
 import { envHref, useRequiredEnvId } from "@/lib/env";
 import { formatNumber, formatTime } from "@/lib/format";
 import { labelOf } from "@/lib/status";
@@ -15,7 +15,7 @@ import {
   type VersionDistributionItem,
 } from "../api";
 import s from "../monitor.module.css";
-import { DataTable, EmptyState, ErrorState, Mono, Panel, PanelColumn, PanelRow, RefreshButton, StatTile, Trend, type Column } from "@/foundation";
+import { DataTable, EmptyState, ErrorState, ForbiddenState, Mono, PageLoading, Panel, PanelColumn, PanelRow, RefreshButton, StatTile, Trend, type Column } from "@/foundation";
 
 const ExecutionBars = lazy(() => import("./ExecutionBars"));
 const M = msg.monitor;
@@ -54,6 +54,16 @@ export function formatMetricRoute(route: string): string {
 
 export function MetricsPage() {
   const env = useRequiredEnvId();
+  const me = useMe();
+  const nav = useNavigation(env);
+  const envMatched = !nav.error && nav.data?.environmentId === env;
+  if (me.isLoading || (nav.isFetching && !envMatched)) return <PageLoading />;
+  if (!envMatched || me.error || !me.data?.user?.id || !nav.data?.permissions?.includes("observe.metric:read")) return <ForbiddenState />;
+  const scope = JSON.stringify([env, me.data.user.id, me.data.user.subjectType, nav.data.permissions]);
+  return <MetricsContent key={scope} env={env} scope={scope} />;
+}
+
+function MetricsContent({ env, scope }: { env: string; scope: string }) {
   const [hours, setHours] = useState<number>(24);
   const [view, setView] = useState<"chart" | "table">("chart");
 
@@ -62,8 +72,8 @@ export function MetricsPage() {
   const canObserve = perms.has("observe.metric:read");
   const overview = useExecutionOverview(env, canObserve);
   const trend = executionTrend(canObserve && !overview.error ? overview.data?.days : undefined);
-  const business = useBusinessMetrics(env);
-  const telemetry = useTelemetry(env, hours);
+  const business = useBusinessMetrics(env, canObserve, scope);
+  const telemetry = useTelemetry(env, hours, canObserve, scope);
 
   const refreshing = overview.isFetching || business.isFetching || telemetry.isFetching;
   const refreshAll = () => {
@@ -72,8 +82,9 @@ export function MetricsPage() {
     void telemetry.refetch();
   };
 
+  const tm = canObserve && !telemetry.error ? telemetry.data : undefined;
   const apiChart = useMemo(() => {
-    const pts = telemetry.data?.timeline ?? [];
+    const pts = tm?.timeline ?? [];
     return {
       x: pts.map((p) => formatTime(p.hour, overview.zone)),
       series: [
@@ -81,7 +92,7 @@ export function MetricsPage() {
         { name: K.chartErrors, data: pts.map((p) => p.errors), tone: "error" as const },
       ],
     };
-  }, [telemetry.data, overview.zone]);
+  }, [tm, overview.zone]);
 
   const apiChartEmpty = !apiChart.x.length || apiChart.series.every((sr) => sr.data.every((v) => v === null || v === 0));
 
@@ -101,8 +112,8 @@ export function MetricsPage() {
 
   const versionCols: Column<VersionDistributionItem>[] = [
     { key: "service", title: K.versionCols.service, width: 148, render: (_, r) => r.serviceName },
-    { key: "product", title: K.versionCols.product, width: 120, defaultHidden: true, render: (_, r) => <span className={s.strong}>{r.product}</span> },
-    { key: "version", title: K.versionCols.version, width: 112, render: (_, r) => <Mono>{r.version}</Mono> },
+    { key: "product", title: K.versionCols.product, width: 120, defaultHidden: true, render: (_, r) => <span className={s.strong}>{r.product || msg.common.empty}</span> },
+    { key: "version", title: K.versionCols.version, width: 112, render: (_, r) => (r.version ? <Mono>{r.version}</Mono> : msg.common.empty) },
     {
       key: "kind",
       title: K.versionCols.kind,
@@ -113,8 +124,10 @@ export function MetricsPage() {
     { key: "replicas", title: K.versionCols.replicas, width: 76, align: "right", defaultHidden: true, render: (_, r) => formatNumber(r.totalReplicas) },
   ];
 
-  const ov = overview.data;
-  const bm = business.data;
+  const ov = canObserve && !overview.error ? overview.data : undefined;
+  const bm = canObserve && !business.error && business.data && (!business.data.envId || business.data.envId === env)
+    ? business.data
+    : undefined;
   const attentionTotal = (bm?.unconfirmedCount ?? 0) + (bm?.manualInterventionCount ?? 0) + (bm?.failedPrecheckCount ?? 0);
   const queueTotal = (bm?.pendingExecutions ?? 0) + (bm?.runningExecutions ?? 0);
   const openAlerts = bm?.openIncidentsCount ?? 0;
@@ -183,7 +196,11 @@ export function MetricsPage() {
             }
           >
             <div className={view === "table" ? s.tableBody : undefined}>
-              {apiChartEmpty ? (
+              {telemetry.isLoading ? (
+                <Skeleton active title={false} paragraph={{ rows: 2 }} />
+              ) : telemetry.error ? (
+                <ErrorState compact error={telemetry.error} onRetry={() => void telemetry.refetch()} />
+              ) : apiChartEmpty ? (
                 <EmptyState compact title={msg.common.chartEmpty} />
               ) : (
                 <TimeSeries
@@ -203,7 +220,7 @@ export function MetricsPage() {
             noFoot
             rowKey={(r) => r.route}
             columns={routeCols}
-            data={telemetry.data?.routes ?? []}
+            data={tm ? tm.routes : undefined}
             query={telemetry}
             empty={{ title: K.emptyRoutes }}
           />
@@ -252,9 +269,9 @@ export function MetricsPage() {
             id="monitor.metrics.versions"
             panel={{ title: K.versionsTitle }}
             noFoot
-            rowKey={(r) => `${r.product}:${r.serviceName}:${r.version}:${r.targetKind}`}
+            rowKey={(r) => `${r.envId ?? env}:${r.product}:${r.serviceName}:${r.version}:${r.targetKind}`}
             columns={versionCols}
-            data={bm?.versionDistribution ?? []}
+            data={bm ? (bm.versionDistribution ?? []) : undefined}
             query={business}
             empty={{ title: K.emptyVersions }}
           />

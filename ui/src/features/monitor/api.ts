@@ -161,18 +161,31 @@ export function useIncidentDetail(env: string, id: number | null) {
   });
 }
 
-export function useTelemetry(env: string, hours: number) {
+export function useTelemetry(env: string, hours: number, enabled = true, actor = "") {
   return useQuery({
-    queryKey: monitorKeys.telemetry(env, hours),
-    queryFn: () => api.get<TelemetryReport>(envApi(env, "/telemetry"), { query: { hours } }),
-    placeholderData: keepPreviousData,
+    queryKey: [...monitorKeys.telemetry(env, hours), actor],
+    queryFn: ({ signal }) => api.get<TelemetryReport>(envApi(env, "/telemetry"), {
+      query: { hours },
+      signal,
+      get skipAuthRedirect() { return signal.aborted; },
+    }),
+    enabled,
+    gcTime: 0,
+    // 仅在同环境同主体切换统计小时窗时保留上一屏，切换环境或权限时立即清空并中止旧请求。
+    placeholderData: (prev, prevQuery) =>
+      prevQuery?.queryKey[0] === env && prevQuery?.queryKey[4] === actor ? prev : undefined,
   });
 }
 
-export function useBusinessMetrics(env: string) {
+export function useBusinessMetrics(env: string, enabled = true, actor = "") {
   return useQuery({
-    queryKey: monitorKeys.business(env),
-    queryFn: () => api.get<BusinessMetricsReport>(envApi(env, "/metrics/business")),
+    queryKey: [...monitorKeys.business(env), actor],
+    queryFn: ({ signal }) => api.get<BusinessMetricsReport>(envApi(env, "/metrics/business"), {
+      signal,
+      get skipAuthRedirect() { return signal.aborted; },
+    }),
+    enabled,
+    gcTime: 0,
   });
 }
 
