@@ -257,6 +257,9 @@ func (c *apiConn) ExecContext(_ context.Context, q string, args []driver.NamedVa
 	case has("INSERT INTO exec_targets"):
 		s := &r.Steps[len(r.Steps)-1]
 		s.Targets = append(s.Targets, execution.Target{ID: str(1), TargetKind: str(4), TargetKey: str(5), Status: str(9)})
+	case has("UPDATE exec_runs SET error_count=0"):
+		// P-09: a clean pass resets the consecutive internal-error count; the
+		// synthetic run never records errors, so there is nothing to reset.
 	case has("UPDATE exec_runs SET status"):
 		r.Status = str(2)
 	case has("UPDATE exec_steps SET status"):
