@@ -24,10 +24,13 @@ type TrendService struct {
 }
 
 type Day struct {
-	Day    string `json:"day"`
-	Total  int64  `json:"total"`
-	Done   int64  `json:"done"`
-	Failed int64  `json:"failed"`
+	Day       string `json:"day"`
+	Total     int64  `json:"total"`
+	Done      int64  `json:"done"`
+	Failed    int64  `json:"failed"`
+	JobTotal  int64  `json:"jobTotal"`
+	JobDone   int64  `json:"jobDone"`
+	JobFailed int64  `json:"jobFailed"`
 }
 
 type Overview struct {
@@ -60,6 +63,17 @@ func (s TrendService) OverviewTx(ctx context.Context, tx *sql.Tx, envID string, 
 		day := byDate[row.StartedAt.In(loc).Format(time.DateOnly)]
 		if day == nil {
 			return
+		}
+		// Use the same independent rows as the type=ops_job drill-down,
+		// including standalone checks and excluding transport jobs.
+		if row.Type == ExecTypeOpsJob {
+			day.JobTotal++
+			switch row.Status {
+			case execution.StatusSucceeded, execution.StatusSucceededWithWarnings:
+				day.JobDone++
+			case execution.StatusFailed:
+				day.JobFailed++
+			}
 		}
 		day.Total++
 		switch row.Status {

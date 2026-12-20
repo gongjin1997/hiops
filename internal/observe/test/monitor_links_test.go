@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"hiops/internal/execution"
 	"hiops/internal/testkit/sampleproduct"
 )
 
@@ -142,5 +143,43 @@ func TestNodeOnlineSamplePostgres(t *testing.T) {
 		if item.OnlineRate != 33.33 || item.Samples < 1 {
 			t.Fatalf("incorrect sample %+v", item)
 		}
+	}
+}
+
+func TestJobDayBreakdownPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	env, db := u01CreateEnv(t, h, "metrics-jobs")
+	const zone = "Asia/Shanghai"
+	midnight := u01DBTodayDate(t, h.DB, zone).AddDate(0, 0, -1)
+	u01SeedExecRun(t, h.DB, env, "job-ok", execution.KindOpsJob, "", execution.StatusSucceeded, midnight)
+	u01SeedExecRun(t, h.DB, env, "job-before", execution.KindOpsJob, "", execution.StatusFailed, midnight.Add(-time.Second))
+	u01SeedRelease(t, h.DB, env, "release-not-job", "failed", "", midnight)
+	u01SeedKernelOpsSubJob(t, db, env, "child", "job-ok", "fail", midnight)
+	u01Exec(t, h.DB, `INSERT INTO observe_check_runs(id,project_id,trigger_type,status,started_by,summary,started_at,finished_at)
+ VALUES('independent',$1,'manual','failed','initial-admin','fixture',$2,$2)`, env, midnight)
+	var result struct {
+		Days []struct {
+			Day                                               string
+			Total, Done, Failed, JobTotal, JobDone, JobFailed int
+		}
+	}
+	h.API("GET", "/api/v1/environments/"+env+"/overview?days=14&timezone=Asia%2FShanghai", nil, 200, &result)
+	var matches int
+	for _, d := range result.Days {
+		switch d.Day {
+		case midnight.Format(time.DateOnly):
+			matches++
+			if d.Total != 3 || d.Done != 1 || d.Failed != 2 || d.JobTotal != 2 || d.JobDone != 1 || d.JobFailed != 1 {
+				t.Errorf("mixed sources %+v", d)
+			}
+		case midnight.AddDate(0, 0, -1).Format(time.DateOnly):
+			matches++
+			if d.JobTotal != 1 || d.JobFailed != 1 || d.JobDone != 0 {
+				t.Errorf("previous day %+v", d)
+			}
+		}
+	}
+	if matches != 2 {
+		t.Fatal("missing calendar days")
 	}
 }

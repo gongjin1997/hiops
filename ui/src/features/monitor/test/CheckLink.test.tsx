@@ -289,3 +289,9 @@ it("Chrome 92 没有 URLSearchParams.size 时关闭详情不留下多余的问�
     if (desc) Object.defineProperty(URLSearchParams.prototype, "size", desc);
   }
 });
+
+it("空列表保留一个新建入口", async () => {
+  mount("", { grants: [read, write], list: () => Response.json({ items: [] }) });
+  await screen.findByText(C.emptyTitle);
+  expect(screen.getAllByRole("button", { name: C.create })).toHaveLength(1);
+});

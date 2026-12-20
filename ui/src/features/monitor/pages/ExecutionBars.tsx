@@ -8,13 +8,15 @@ import { tokens as t } from "@/design/tokens";
 import { Link } from "react-router";
 import { dayLink, type OverviewDay } from "@/lib/executions/overview";
 import { msg } from "@/i18n";
+import { jobRates } from "../series";
+import T from "../incidentMessages.json";
 import s from "../monitor.module.css";
 
 echarts.use([BarChart, GridComponent, LegendComponent, TooltipComponent, SVGRenderer]);
 const grid = { top: 28, left: 48, right: 12, bottom: 24 };
 const K = msg.monitor.metrics;
 
-export default function ExecutionBars({ env, days, canRead }: { env: string; days: OverviewDay[]; canRead: boolean }) {
+export default function ExecutionBars({ env, days, canRead, rates = false }: { rates?: boolean; env: string; days: OverviewDay[]; canRead: boolean }) {
   const node = useRef<HTMLDivElement>(null);
   const instance = useRef<echarts.EChartsType | null>(null);
   useEffect(() => {
@@ -30,13 +32,13 @@ export default function ExecutionBars({ env, days, canRead }: { env: string; day
         borderColor: t["color-border"], textStyle: { color: t["color-text"], fontSize: 12 } },
       xAxis: { type: "category", data: days.map((d) => d.day), axisLine: { lineStyle: { color: t["chart-axis"] } },
         axisTick: { show: false }, axisLabel: { ...axisLabel, formatter: (day: string) => day.slice(5) } },
-      yAxis: { type: "value", minInterval: 1, axisLabel: { ...axisLabel, formatter: `{value} ${K.unitCount}` },
+      yAxis: { type: "value", minInterval: 1, max: rates ? 100 : undefined, axisLabel: { ...axisLabel, formatter: rates ? "{value}%" : `{value} ${K.unitCount}` },
         splitLine: { lineStyle: { color: t["chart-grid"] } } },
-      series: [
+      series: (rates ? [{ name: T.jobsPercent, data: jobRates(days) }] : [
         { name: K.chartTotal, data: days.map((d) => d.total) },
         { name: K.chartDone, data: days.map((d) => d.done ?? null) },
         { name: K.chartFailed, data: days.map((d) => d.failed ?? null) },
-      ].map((series) => ({ ...series, type: "bar", barMaxWidth: 16 })),
+      ]).map((series) => ({ ...series, type: "bar", barMaxWidth: 16 })),
     });
     const observer = new ResizeObserver(() => chart.resize());
     observer.observe(node.current!);
@@ -45,7 +47,7 @@ export default function ExecutionBars({ env, days, canRead }: { env: string; day
       instance.current = null;
       chart.dispose();
     };
-  }, [days]);
+  }, [days, rates]);
 
   function highlight(index?: number) {
     const chart = instance.current;
@@ -56,19 +58,24 @@ export default function ExecutionBars({ env, days, canRead }: { env: string; day
 
   return (
     <div className={s.bars}>
-      <div ref={node} className={s.plot} role="img" aria-label={K.chartReleaseTitle} />
+      <div ref={node} className={s.plot} role="img" aria-label={rates ? T.jobs : K.chartReleaseTitle} />
       {canRead && (
         <div className={s.dayLinks} style={grid}>
-          {days.map((day, i) => day.total ? (
-            <Link
-              key={day.day}
-              {...dayLink(env, day)}
-              onMouseEnter={() => highlight(i)}
-              onMouseLeave={() => highlight()}
-              onFocus={() => highlight(i)}
-              onBlur={() => highlight()}
-            />
-          ) : <span key={day.day} />)}
+          {days.map((day, i) => {
+            if (!day.total) return <span key={day.day} />;
+            const link = dayLink(env, day);
+            return (
+              <Link
+                key={day.day}
+                {...link}
+                to={link.to + (rates ? "&type=ops_job" : "")}
+                onMouseEnter={() => highlight(i)}
+                onMouseLeave={() => highlight()}
+                onFocus={() => highlight(i)}
+                onBlur={() => highlight()}
+              />
+            );
+          })}
         </div>
       )}
     </div>

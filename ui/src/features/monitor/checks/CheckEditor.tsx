@@ -72,7 +72,7 @@ export function useCheckEditor({ env, item, onClose }: Props) {
       onClose();
     } catch (err) {
       if (!current()) return;
-      const next = checkIssues(values.checkType, err);
+      const next = checkIssues(values.checkType, err, request.body.executor === "node");
       form.setFields(Array.from(next.fields, ([name, errors]) => ({ name, errors })));
       setIssue(next);
     } finally {
