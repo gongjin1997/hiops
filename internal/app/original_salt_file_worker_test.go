@@ -251,4 +251,27 @@ func TestSaltFileSubmissionRecoveryAndFencingPostgres(t *testing.T) {
 		len(envelope.Jobs) != 1 || envelope.Jobs["worker-b"].State != "pending" {
 		t.Fatalf("browser lookup of batch returned %d %s", reply.Code, reply.Body)
 	}
+	// Accepted jobs return only a verdict on the last poll. The worker must
+	// preserve this target's upstream receipt, without affecting the other row.
+	const upstreamJID = "20261220000102000003"
+	upstreamProof := strings.Repeat("e", 64)
+	_, err = envDB.Exec(`UPDATE node_salt_file_targets SET state='accepted', upstream_jid=$2, upstream_proof=$3,
+ next_attempt=clock_timestamp()-interval '1 second' WHERE job=$1 AND host_name='worker-a'`, batchID, upstreamJID, upstreamProof)
+	if err != nil {
+		t.Fatal(err)
+	}
+	claimed, err := srv.claimSaltFile(t.Context())
+	if err != nil || claimed.Previous() != "accepted" || claimed.Job() != batchID {
+		t.Fatalf("accepted claim %v: %v", claimed.Previous(), err)
+	}
+	if err = srv.finishSaltFile(t.Context(), claimed, node.NewSaltFileOutcome("succeeded", "")); err != nil {
+		t.Fatal(err)
+	}
+	var matches int
+	err = envDB.QueryRow(`SELECT count(*) FROM node_salt_file_targets WHERE job=$1 AND
+ ((host_name='worker-a' AND state='succeeded' AND upstream_jid=$2 AND upstream_proof=$3)
+ OR (host_name='worker-b' AND state='ready' AND upstream_jid IS NULL AND upstream_proof IS NULL))`, batchID, upstreamJID, upstreamProof).Scan(&matches)
+	if err != nil || matches != 2 {
+		t.Fatalf("terminal receipt and sibling: matches=%d err=%v", matches, err)
+	}
 }

@@ -224,10 +224,11 @@ func (s *Service) FinishSaltFile(ctx context.Context, w saltFileWork, out saltFi
 			out = saltFileOutcome{state: "unknown", reason: "主控或授权变更，无法确认本次回执"}
 		}
 	}
+	// Terminal lookups only return a verdict. Keep the original accepted JID and proof.
 	var updated int64
 	err = s.RoleEnvironmentSQL(ctx, tx, s.LegacyProject(), func() error {
 		res, e := tx.ExecContext(ctx, `UPDATE node_salt_file_targets SET state=$1,reason=$2,claim_id=NULL,
- upstream_jid=NULLIF($3,''),upstream_proof=NULLIF($4,''),next_attempt=clock_timestamp()+interval '2 seconds',updated_at=clock_timestamp()
+ upstream_jid=coalesce(NULLIF($3,''),upstream_jid),upstream_proof=coalesce(NULLIF($4,''),upstream_proof),next_attempt=clock_timestamp()+interval '2 seconds',updated_at=clock_timestamp()
  WHERE job=$5 AND ordinal=$6 AND claim_id=$7 AND state IN ('submitting','checking')`, out.state, out.reason, out.upstream.JID, out.upstream.Proof, w.job, w.ordinal, w.claim)
 		if e != nil {
 			return e
