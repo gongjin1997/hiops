@@ -599,8 +599,10 @@ func TestP607RealAgentWorkflowCheckpointAndScheduleNotificationE2EPostgres(t *te
 			t.Fatalf("create user %s failed: status=%d", username, uResp.StatusCode)
 		}
 		var uOut struct {
-			Account           struct{ ID string `json:"id"` } `json:"account"`
-			TemporaryPassword string                          `json:"temporaryPassword"`
+			Account struct {
+				ID string `json:"id"`
+			} `json:"account"`
+			TemporaryPassword string `json:"temporaryPassword"`
 		}
 		_ = json.Unmarshal(uRaw, &uOut)
 		if envLevel != "" {
@@ -1036,25 +1038,25 @@ func TestP607RealAgentWorkflowCheckpointAndScheduleNotificationE2EPostgres(t *te
 			"suite":        "TestP607RealAgentWorkflowCheckpointAndScheduleNotificationE2EPostgres",
 			"siteTimezone": "Asia/Tokyo",
 			"guards": map[string]any{
-				"dagCycle422Field":                  "spec.steps",
-				"missingDependency422Field":         "spec.steps[0].after",
-				"wrongTargetNode422Field":           "spec.steps[0].release.nodeIds",
-				"readOnlyCheckpointApprove403":      true,
-				"nonMemberWorkflowRead404":          true,
-				"duplicateCheckpointDecision409":    true,
-				"skippedDownstreamDirectRetry409":   true,
+				"dagCycle422Field":                   "spec.steps",
+				"missingDependency422Field":          "spec.steps[0].after",
+				"wrongTargetNode422Field":            "spec.steps[0].release.nodeIds",
+				"readOnlyCheckpointApprove403":       true,
+				"nonMemberWorkflowRead404":           true,
+				"duplicateCheckpointDecision409":     true,
+				"skippedDownstreamDirectRetry409":    true,
 				"concurrent8WorkersSingleOccurrence": true,
 				"replayStartedOccurrenceNoDuplicate": true,
-				"r09CrossRevisionOverlapSkipped":    true,
-				"cancelledScheduleExcludedFromList": true,
+				"r09CrossRevisionOverlapSkipped":     true,
+				"cancelledScheduleExcludedFromList":  true,
 			},
 			"workflowParallelAndResume": map[string]any{
-				"templateId":              wfTpl.ID,
-				"runId":                   run1.ID,
-				"midCheckpointWaiting":    midRun1,
-				"afterBranchBDeployFail":  failedBranchRun1,
-				"afterResumeSucceeded":    resumedRun1,
-				"agent1DiskAfterResume":   a2Disk,
+				"templateId":             wfTpl.ID,
+				"runId":                  run1.ID,
+				"midCheckpointWaiting":   midRun1,
+				"afterBranchBDeployFail": failedBranchRun1,
+				"afterResumeSucceeded":   resumedRun1,
+				"agent1DiskAfterResume":  a2Disk,
 				"agent2DiskUntouchedOnResume": map[string]any{
 					"taskIdBefore": b2DiskBeforeResume.TaskID,
 					"taskIdAfter":  b2DiskAfterResume.TaskID,
@@ -1074,13 +1076,13 @@ func TestP607RealAgentWorkflowCheckpointAndScheduleNotificationE2EPostgres(t *te
 				"succeededWebhookReceipt": succeededWebhook,
 			},
 			"missedPoliciesAndLineage": map[string]any{
-				"weeklySkipDetail":         skipDet,
-				"weeklyLatestDetail":       latestDet,
-				"weeklyLatestRunFailed":    latestRunFailed,
-				"failedWebhookReceipt":     failedWebhook,
-				"editedLineageSkipDetail":  editedDet,
-				"cancelledReadback":        cancelledReadback,
-				"activeSchedulesList":      activeSchedules,
+				"weeklySkipDetail":        skipDet,
+				"weeklyLatestDetail":      latestDet,
+				"weeklyLatestRunFailed":   latestRunFailed,
+				"failedWebhookReceipt":    failedWebhook,
+				"editedLineageSkipDetail": editedDet,
+				"cancelledReadback":       cancelledReadback,
+				"activeSchedulesList":     activeSchedules,
 			},
 			"workflowsListSnapshot": wfList,
 		}
