@@ -458,3 +458,70 @@ func TestSignedScriptRegistryRevocationAndPostImportOverrideOperationsFile(t *te
 		t.Fatalf("expected unregistered script error with registration wording, got err=%v", err)
 	}
 }
+
+// The same content may be registered for one account and for any account.
+// The node runs the row for exactly the requested account and refuses only
+// when two rows fit equally well. The parameter rules tell the rows apart.
+func TestSignedScriptRegistrySameContentForSeveralAccounts(t *testing.T) {
+	currentUser, err := user.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	nodeID := "node-signed-same"
+	signingKey := randomAgentTestKey(t)
+	body := "#!/bin/sh\necho \"same:${MODE:-none}\"\n"
+	digest := agentproto.ScriptContentDigest(body)
+	other := "#!/bin/sh\necho two-accounts\n"
+	otherDigest := agentproto.ScriptContentDigest(other)
+	row := func(id, account, content string, params map[string]string) agentproto.SignedScriptEntry {
+		return agentproto.SignedScriptEntry{ScriptID: id, ScriptName: id, Application: "main", Environment: "prod",
+			ExecuteUser: account, ScriptType: "shell", Digest: agentproto.ScriptContentDigest(content), Content: content, Parameters: params}
+	}
+	bundle := agentproto.SignedScriptRegistry{
+		Version: agentproto.ScriptRegistryVersion, NodeID: nodeID, ProjectID: "main", KeyVersion: 1, Revision: 3, IssuedAt: time.Now().UTC(),
+		Scripts: []agentproto.SignedScriptEntry{
+			row("for-account", currentUser.Username, body, map[string]string{"MODE": `^[a-z]+$`}),
+			row("for-any", "", body, nil),
+			row("first-account", "first-sample", other, nil),
+			row("second-account", "second-sample", other, nil),
+		},
+	}
+	if err := agentproto.SignScriptRegistry(&bundle, signingKey); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case agentproto.ScriptRegistryKeyPath:
+			_ = json.NewEncoder(w).Encode(agentproto.ScriptSigningKeyProvision{NodeID: nodeID, KeyVersion: 1, KeyHex: hex.EncodeToString(signingKey), IssuedAt: time.Now().UTC()})
+		case agentproto.ScriptRegistryPath:
+			w.Header().Set(agentproto.ScriptKeyVersionHeader, "1")
+			_ = json.NewEncoder(w).Encode(bundle)
+		case agentproto.ScriptRegistryAckPath:
+			_, _ = w.Write([]byte(`{"ok":true}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	a, err := newAgent(Options{ServerURL: srv.URL, NodeID: nodeID, Token: "sample-token", Root: t.TempDir(), AllowInsecureHTTP: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.SyncScriptRegistry(context.Background()); err != nil {
+		t.Fatalf("sync failed: %v", err)
+	}
+	run := func(account, digest string, params map[string]string) (string, error) {
+		return a.RunRegisteredOperation(context.Background(), &agentproto.OperationWork{Kind: "runscript", Application: "main", Environment: "prod",
+			User: account, ScriptType: "shell", ScriptDigest: digest, Parameters: params, Timeout: 10})
+	}
+	if out, err := run(currentUser.Username, digest, map[string]string{"MODE": "named"}); err != nil || out != "same:named" {
+		t.Fatalf("row for the requested account not chosen: %q %v", out, err)
+	}
+	if out, err := run("", digest, nil); err != nil || out != "same:none" {
+		t.Fatalf("row for any account not chosen: %q %v", out, err)
+	}
+	if _, err := run("", otherDigest, nil); err == nil || !strings.Contains(err.Error(), "多个执行账号") {
+		t.Fatalf("two equally fitting accounts not refused: %v", err)
+	}
+	t.Log("same content for one account and any account: each request runs its own row; two named accounts with no account requested refused")
+}

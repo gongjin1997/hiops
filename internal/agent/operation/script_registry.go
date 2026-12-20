@@ -298,7 +298,11 @@ func (a *agent) loadSignedScriptRegistry() (*agentproto.SignedScriptRegistry, er
 
 func findSignedScriptInBundle(reg *agentproto.SignedScriptRegistry, app, env, execUser, scriptType, digest string) (*agentproto.SignedScriptEntry, []byte, error) {
 	wantType := agentproto.CanonicalScriptType(scriptType)
+	// The platform keeps one row per account, type and content, so the same
+	// content can be registered for several accounts, or for one account and
+	// for any account. A row for exactly the requested account wins.
 	var matched *agentproto.SignedScriptEntry
+	exact, tied := false, false
 	for i := range reg.Scripts {
 		row := &reg.Scripts[i]
 		if row.Application != app {
@@ -316,10 +320,16 @@ func findSignedScriptInBundle(reg *agentproto.SignedScriptRegistry, app, env, ex
 		if row.Digest != digest {
 			continue
 		}
-		if matched != nil {
-			return nil, nil, basicFileError("节点签名登记缓存存在重复的脚本摘要")
+		rowExact := row.ExecuteUser == execUser
+		switch {
+		case matched == nil || rowExact && !exact:
+			matched, exact, tied = row, rowExact, false
+		case rowExact == exact:
+			tied = true
 		}
-		matched = row
+	}
+	if tied {
+		return nil, nil, basicFileError("同一脚本内容登记了多个执行账号，请在作业中选择执行账号")
 	}
 	if matched == nil {
 		return nil, nil, nil
