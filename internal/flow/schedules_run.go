@@ -248,6 +248,7 @@ func (s *Service) launchScheduleOccurrence(ctx context.Context, tx *sql.Tx, sche
 		return err
 	}
 	occurrence.State, occurrence.Reason, occurrence.BlockedReason = "blocked", blocked.Message, blocked.Message
+	occurrence.ownerBlocked = blocked.Status == http.StatusForbidden
 	return nil
 }
 
@@ -349,12 +350,15 @@ func (s *Service) ExecuteDueSchedule(ctx context.Context, project, id string, no
 	}
 	state := "active"
 	if !decision.eligible.IsZero() {
+		// R-09: a blocked slot is kept (it can be replayed) but no longer pauses the
+		// whole plan, so a node that was offline once does not stop every later run.
+		// Only an owner who may no longer run the plan still pauses it, since every
+		// later slot would be blocked the same way.
 		x := scheduledOccurrence(schedule, decision.eligible)
-		stateFound, err := s.saveScheduledSlot(ctx, tx, schedule, &x)
-		if err != nil {
+		if _, err := s.saveScheduledSlot(ctx, tx, schedule, &x); err != nil {
 			return err
 		}
-		if stateFound == "blocked" {
+		if x.ownerBlocked {
 			state = "paused"
 		}
 	}
@@ -382,6 +386,19 @@ func (s *Service) saveScheduledSlot(ctx context.Context, tx *sql.Tx, schedule Sc
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
 		return "", err
+	}
+	if x.State != "skipped" && x.Trigger == "scheduled" {
+		// R-09: while the run this plan started last time is still going, this slot
+		// is skipped instead of starting a second run on the same targets.
+		var busy bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM flow_schedule_occurrences o
+ JOIN flow_runs r ON r.project_id=o.project_id AND r.id=o.workflow_run_id
+ WHERE o.project_id=$1 AND o.schedule_id=$2 AND r.state IN ('running','cancelling'))`, schedule.ProjectID, schedule.ID).Scan(&busy); err != nil {
+			return "", err
+		}
+		if busy {
+			x.State, x.Reason = "skipped", "上一次运行尚未结束，跳过本次"
+		}
 	}
 	if x.State != "skipped" {
 		if err := s.launchScheduleOccurrence(ctx, tx, schedule, x); err != nil {

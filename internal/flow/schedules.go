@@ -95,6 +95,8 @@ type scheduleOccurrence struct {
 	BlockedReason  string     `json:"blockedReason,omitempty"`
 	CreatedAt      time.Time  `json:"createdAt"`
 	UpdatedAt      time.Time  `json:"updatedAt"`
+	// ownerBlocked marks a slot blocked because the plan's owner may no longer run it.
+	ownerBlocked bool
 }
 
 func (s *Service) RegisterSchedules(m *http.ServeMux) {

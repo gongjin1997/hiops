@@ -246,6 +246,42 @@ func TestSchedulePostgres(t *testing.T) {
 		t.Fatal("replayed blocker produced another run")
 	}
 
+	// R-09: while the plan's last run is still going, the next slot is skipped and the
+	// plan stays active; a slot blocked by an unusable node does not pause the plan.
+	in.Name, in.Kind, in.MissedPolicy = "overlap", "daily", "latest"
+	var overlap scheduleRecord
+	a.request("POST", "/schedules", "operator-a", "", in, 201, &overlap)
+	overlapPath := "/schedules/" + overlap.ID
+	if err := s.FlowService().ExecuteDueSchedule(ctx, "main", overlap.ID, start.Add(2*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.FlowService().ExecuteDueSchedule(ctx, "main", overlap.ID, start.AddDate(0, 0, 1).Add(2*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	a.request("GET", overlapPath, "viewer", "", nil, 200, &detail)
+	if detail.Schedule.State != "active" || len(detail.Occurrences) != 2 {
+		t.Fatalf("overlapping slot handling: %+v", detail)
+	}
+	states := map[string]string{}
+	for _, o := range detail.Occurrences {
+		states[o.State] = o.Reason
+	}
+	if _, ok := states["started"]; !ok || !strings.Contains(states["skipped"], "上一次运行尚未结束") {
+		t.Fatalf("second slot should be skipped while the first run is going: %+v", detail.Occurrences)
+	}
+	in.Name = "offline"
+	var offline scheduleRecord
+	a.request("POST", "/schedules", "operator-a", "", in, 201, &offline)
+	exec(`UPDATE node_agents SET disabled_at=now() WHERE id='node-2'`)
+	if err := s.FlowService().ExecuteDueSchedule(ctx, "main", offline.ID, start.Add(2*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	a.request("GET", "/schedules/"+offline.ID, "viewer", "", nil, 200, &detail)
+	if detail.Schedule.State != "active" || len(detail.Occurrences) != 1 || detail.Occurrences[0].State != "blocked" {
+		t.Fatalf("a node problem should block the slot but keep the plan active: %+v", detail)
+	}
+	exec(`UPDATE node_agents SET disabled_at=NULL WHERE id='node-2'`)
+
 	in.Name, in.Kind = "atomic", "once"
 	var atomic scheduleRecord
 	a.request("POST", "/schedules", "operator-a", "", in, 201, &atomic)
@@ -255,7 +291,7 @@ func TestSchedulePostgres(t *testing.T) {
 		t.Fatal("expected audit transaction failure")
 	}
 	var runCount int
-	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM flow_runs WHERE intent_key LIKE 'schedule:%'`).Scan(&runCount); err != nil || runCount != 3 {
+	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM flow_runs WHERE intent_key LIKE 'schedule:%'`).Scan(&runCount); err != nil || runCount != 4 { // includes the R-09 overlap run
 		t.Fatalf("partial run committed, count=%d err=%v", runCount, err)
 	}
 	a.request("GET", "/schedules/"+atomic.ID, "viewer", "", nil, 200, &detail)
@@ -266,7 +302,7 @@ func TestSchedulePostgres(t *testing.T) {
 	if err := s.FlowService().ExecuteDueSchedule(ctx, "main", atomic.ID, start.Add(time.Second)); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM flow_runs WHERE intent_key LIKE 'schedule:%'`).Scan(&runCount); err != nil || runCount != 4 {
+	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM flow_runs WHERE intent_key LIKE 'schedule:%'`).Scan(&runCount); err != nil || runCount != 5 {
 		t.Fatalf("retry did not initiate one run: count=%d err=%v", runCount, err)
 	}
 
