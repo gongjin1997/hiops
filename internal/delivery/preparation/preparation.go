@@ -109,6 +109,14 @@ func PagedWhere(tx *sql.Tx, r *http.Request, fields []wire.PreparationField, tab
 	}
 	where += order + fmt.Sprintf(" LIMIT $%d OFFSET $%d", len(args)+1, len(args)+2)
 	items, err := Rows(r.Context(), tx, fields, table, where, append(args, size, (page-1)*size)...)
+	if table == dictionaryTable {
+		for _, item := range items {
+			if protectedDictionaryIdentity(item) {
+				return wire.Bad("字典项标识含受保护内容"), nil
+			}
+			redactDictionaryRow(item)
+		}
+	}
 	return wire.Success(wire.Object{"pageNum": page, "pageSize": size, "total": total, "totalPage": pages, "list": items}), err
 }
 

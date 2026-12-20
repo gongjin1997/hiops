@@ -642,11 +642,21 @@ func (s UnifiedDictionaryService) Update(w http.ResponseWriter, r *http.Request)
 		in.Value = in.ExtValue1
 	}
 
-	if curNS == DictionaryNamespaceDelivery && strings.TrimSpace(in.ParentID) != "" && strings.TrimSpace(in.ParentID) != "0" {
+	nextParentID := strings.TrimSpace(in.ParentID)
+	if curNS == DictionaryNamespaceDelivery && nextParentID != "" && nextParentID != "0" {
+		var parentExists bool
+		if err := tx.QueryRowContext(r.Context(), `SELECT EXISTS(SELECT 1 FROM config_dictionaries WHERE namespace='delivery' AND id=$1)`, nextParentID).Scan(&parentExists); err != nil {
+			httpx.InternalError(w, err)
+			return
+		}
+		if !parentExists {
+			httpx.FailField(w, "parentId", "父项不存在")
+			return
+		}
 		var cycle bool
 		if err := tx.QueryRowContext(r.Context(), `WITH RECURSIVE anc(id) AS (
  VALUES ($1::text) UNION SELECT d.parent_id FROM config_dictionaries d JOIN anc a ON d.id=a.id WHERE d.namespace='delivery' AND d.parent_id <> '' AND d.parent_id <> '0'
-) SELECT EXISTS(SELECT 1 FROM anc WHERE id=$2)`, strings.TrimSpace(in.ParentID), curID).Scan(&cycle); err != nil {
+) SELECT EXISTS(SELECT 1 FROM anc WHERE id=$2)`, nextParentID, curID).Scan(&cycle); err != nil {
 			httpx.InternalError(w, err)
 			return
 		}
@@ -669,13 +679,14 @@ UPDATE config_dictionaries SET
  remark = COALESCE($10, remark),
  item_type = CASE WHEN $11<>'' THEN $11 ELSE item_type END,
  parent_id = CASE WHEN $12<>'' THEN $12 ELSE parent_id END,
+ parent_code = CASE WHEN $14 AND $12<>'' THEN $12 ELSE parent_code END,
  updated_by = $13,
  updated_at = now()
 WHERE id=$1
 RETURNING `+unifiedDictSelectCols,
 		curID, name, in.Value, in.OrderNum, in.Description,
 		in.ExtValue1, in.ExtValue2, in.ExtValue3, in.ExtValue4, in.Remark,
-		strings.TrimSpace(in.ItemType), strings.TrimSpace(in.ParentID), actor.ID).Scan)
+		strings.TrimSpace(in.ItemType), nextParentID, actor.ID, curNS == DictionaryNamespaceDelivery).Scan)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
