@@ -274,6 +274,31 @@ func TestCommandParamsLimitsPostgres(t *testing.T) {
 	t.Log("evidence 65 keys, 65 declarations and 2049 bytes rejected, 64 keys and UTF-8 2048 bytes accepted")
 }
 
+func TestCommandRegistrationByAccountPostgres(t *testing.T) {
+	f := commandFixture(t)
+	jobSQL(t, f.env, `INSERT INTO ops_scripts SELECT 'second',appid,'demo-second',type,'other',content,sha256,param_rules,script_status,4,now()
+ FROM ops_scripts WHERE id='script-300'`)
+	f.expect(t, withParams, "mismatch", strings.Replace(sampleCommand, "runner", "other", 1), 409, "")
+	f.expect(t, withParams, "first", sampleCommand, 202, "")
+	second := strings.NewReplacer("script-300", "second", "demo-300", "demo-second", "runner", "other").Replace(sampleCommand)
+	f.expect(t, withParams, "second", second, 202, "")
+	f.counts(t, 2)
+	tx, err := f.env.BeginTx(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	for _, tc := range []struct{ user, name string }{{"runner", "demo-300"}, {"other", "demo-second"}} {
+		r, err := jobsapi.ResolveCommandRegistration(t.Context(), tx, f.app, commandRequest().ScriptDigest, "", tc.name, "shell", tc.user)
+		if err != nil || r.User != tc.user {
+			t.Fatal("plain command resolved the wrong account", err)
+		}
+	}
+	if _, err := jobsapi.ResolveCommandRegistration(t.Context(), tx, f.app, commandRequest().ScriptDigest, "", "", "shell", ""); err != sql.ErrNoRows {
+		t.Fatal("ambiguous command should require a selection")
+	}
+}
+
 func TestCommandParamsRegistrationPostgres(t *testing.T) {
 	f := commandFixture(t)
 	for _, s := range []string{"script-300", "demo-300", "shell", commandRequest().ScriptDigest, "runner"} {
@@ -283,7 +308,7 @@ func TestCommandParamsRegistrationPostgres(t *testing.T) {
 	f.expect(t, withParams, "key", sampleCommand, 409, "")
 	f.app = "app-demo"
 	f.expect(t, strings.Replace(withParams, "main", "other", 1), "key", sampleCommand, 403, "")
-	jobSQL(t, f.env, `INSERT INTO ops_scripts SELECT 'newer',appid,'second',type,'other',content,sha256,param_rules,script_status,4,created_date-interval '2 days'
+	jobSQL(t, f.env, `INSERT INTO ops_scripts SELECT 'newer',appid,'second',type,'runner',content,sha256,param_rules,script_status,4,created_date-interval '2 days'
  FROM ops_scripts WHERE id='script-300'`)
 	f.expect(t, withParams, "key", sampleCommand, 409, "")
 	jobSQL(t, f.env, `UPDATE ops_scripts SET registry_revision=3,created_date=now()+interval '1 hour' WHERE id='newer'`)

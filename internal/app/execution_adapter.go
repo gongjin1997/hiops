@@ -29,6 +29,7 @@ import (
 	"hiops/internal/execution"
 	"hiops/internal/execution/hoststep"
 	"hiops/internal/ops"
+	"hiops/internal/ops/jobsapi"
 	"hiops/internal/outbound"
 	"hiops/internal/store"
 
@@ -439,6 +440,7 @@ func (s *Server) dispatchKernelHostScript(ctx context.Context, req execution.Dis
 		Action          string            `json:"action"`
 		ArtifactDir     string            `json:"artifactDir"`
 		ParamSnapshotID string            `json:"paramSnapshotId"`
+		ScriptID        string            `json:"scriptId"`
 		ScriptName      string            `json:"scriptName"`
 		ScriptType      string            `json:"scriptType"`
 		ScriptDigest    string            `json:"scriptDigest"`
@@ -508,7 +510,13 @@ func (s *Server) dispatchKernelHostScript(ctx context.Context, req execution.Dis
 	// satisfies environment script risk rules, and read its registered param_rules (B01/Z5/W05).
 	var execUser, scriptType, scriptContent string
 	var rawParamRules []byte
-	if err := tx.QueryRowContext(ctx, `SELECT coalesce(execute_user,''), coalesce(type,'shell'), coalesce(content,''), coalesce(param_rules,'{}'::jsonb)
+	if req.StepKey == "command-exec" || req.StepKey == execution.StepCommandWithParams {
+		script, lookupErr := jobsapi.ResolveCommandRegistration(ctx, tx, appID, digest, in.ScriptID, in.ScriptName, in.ScriptType, in.ExecuteUser)
+		if lookupErr != nil {
+			return execution.DispatchResult{}, errors.New("脚本登记、执行账号或摘要已变化，请重新选择")
+		}
+		execUser, scriptType, scriptContent, rawParamRules = script.User, script.Kind, script.Content, script.Rules
+	} else if err := tx.QueryRowContext(ctx, `SELECT coalesce(execute_user,''), coalesce(type,'shell'), coalesce(content,''), coalesce(param_rules,'{}'::jsonb)
 FROM ops_scripts WHERE appid=$1 AND lower(sha256)=$2 AND script_status='approved'
 ORDER BY registry_revision DESC, created_date DESC, id DESC LIMIT 1`,
 		appID, digest).Scan(&execUser, &scriptType, &scriptContent, &rawParamRules); err != nil {
