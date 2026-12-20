@@ -48,23 +48,25 @@ export function NodePicker({ rows, artifact, application, target, initial, cance
     setSelected(next);
   };
   const toggle = (id: string) => change(toggleSelection(selected, [id], !selected.has(id)));
+  // 720 抽屉内容宽约 672px（含纵滚约 656px）：各列总宽控制在 632px 内，避免抽屉内表格横向溢出（DESIGN.md 5.6）
   const columns: Column<Option>[] = [
     { key: "pick", title: <Checkbox aria-label={T.all} checked={all} indeterminate={!all && ids.some(id => selected.has(id))}
-      onChange={e => change(toggleSelection(selected, ids, e.target.checked))} />, width: 48,
+      onChange={e => change(toggleSelection(selected, ids, e.target.checked))} />, width: 44,
       render: (_, n) => <Checkbox aria-label={n.name + " · " + n.id} checked={selected.has(n.id)} onChange={() => toggle(n.id)} /> },
     { key: "node", title: T.name, ellipsis: true, render: (_, n) => <span title={n.id}>{n.name}</span> },
-    { key: "address", title: T.address, width: 132, render: (_, n) => <Mono>{n.address}</Mono> },
-    { key: "state", title: T.status, width: 96, render: (_, n) => labelOf(labels, status(n), "release.nodeVersion") },
+    { key: "address", title: T.address, width: 116, ellipsis: true, render: (_, n) => <Mono>{n.address}</Mono> },
+    { key: "state", title: T.status, width: 84, render: (_, n) => labelOf(labels, status(n), "release.nodeVersion") },
     {
       key: "installed",
       title: T.installed,
+      width: 140,
       ellipsis: true,
       render: (_, n) => n.installation?.state === "known"
         ? <span title={`${n.installation.artifactName} · ${n.installation.artifactVersion}`}><Mono>{n.installation.artifactVersion}</Mono> · {n.installation.artifactName}</span>
         : msg.common.empty,
     },
     // 上一版本按节点分开标：每台只看它自己的安装记录，不拿别的节点的记录推断（DESIGN.md 5.19）
-    { key: "previous", title: T.previous, width: 112, render: (_, n) => previousOf(n) ? <Mono>{previousOf(n)}</Mono> : msg.common.empty },
+    { key: "previous", title: T.previous, width: 88, ellipsis: true, render: (_, n) => previousOf(n) ? <Mono>{previousOf(n)}</Mono> : msg.common.empty },
   ];
   return <FormDrawer open title={T.choose + " · " + application + " · " + target} size={720} onClose={cancel}
     submitText={msg.common.ok} error={error} onSubmit={() => {
