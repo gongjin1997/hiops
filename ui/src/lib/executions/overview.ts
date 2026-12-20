@@ -30,8 +30,13 @@ export function useExecutionOverview(env: string, enabled: boolean) {
   const ready = enabled && !!bootstrap.data && !bootstrap.error && !bootstrap.isFetching;
   const query = useQuery({
     queryKey: [env, "overview", 14, zone],
+    gcTime: 0,
     queryFn: async ({ signal }) => {
-      const data = await api.get<EnvOverview>(envApi(env, "/overview"), { query: { days: 14 }, signal });
+      const data = await api.get<EnvOverview>(envApi(env, "/overview"), {
+        query: { days: 14 },
+        signal,
+        get skipAuthRedirect() { return signal.aborted; },
+      });
       // 现场设置可能刚被另一会话修改，不能把新时区的结果装入旧时区缓存。
       if (data.timezone && zoneId(data.timezone) !== zoneId(zone)) {
         await bootstrap.refetch();
