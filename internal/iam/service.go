@@ -112,10 +112,11 @@ func (s *Service) navService() menu.NavService {
 
 func (s *Service) totpService() totp.Service {
 	return totp.Service{
-		DB:         s.DB,
-		ActorAuth:  s.Actor,
-		SealSecret: s.sealSecret,
-		OpenSecret: s.openSecret,
+		DB:                   s.DB,
+		ActorAuth:            s.Actor,
+		AllowPasswordAttempt: s.allowPasswordAttempt,
+		SealSecret:           s.sealSecret,
+		OpenSecret:           s.openSecret,
 		IsAdminMFARequired: func(_ context.Context, _ string) bool {
 			return false
 		},

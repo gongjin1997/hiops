@@ -471,15 +471,23 @@ func (s *Service) handleRevokeMySession(w http.ResponseWriter, r *http.Request) 
 	if !ok {
 		return
 	}
+	if actor.SubjectType == store.SubjectTypePersonalToken {
+		httpx.Fail(w, http.StatusForbidden, "个人访问令牌不能注销登录会话，请使用浏览器登录会话操作")
+		return
+	}
 	sid := strings.TrimSpace(r.PathValue("session"))
-	res, err := s.DB.ExecContext(r.Context(), `DELETE FROM iam_sessions WHERE id=$1 AND user_id=$2`, sid, actor.ID)
+	var deletedHash string
+	err := s.DB.QueryRowContext(r.Context(), `DELETE FROM iam_sessions WHERE id=$1 AND user_id=$2 RETURNING token_hash`, sid, actor.ID).Scan(&deletedHash)
+	if errors.Is(err, sql.ErrNoRows) {
+		httpx.Fail(w, http.StatusNotFound, "会话不存在")
+		return
+	}
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
 	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		httpx.Fail(w, http.StatusNotFound, "会话不存在")
-		return
+	if c, cErr := r.Cookie(httpx.SessionCookieName); cErr == nil && store.TokenDigest(c.Value) == deletedHash {
+		s.clearSessionCookies(w)
 	}
 	if aErr := auditpkg.RecordAccountEventDB(r.Context(), s.DB, actor.ID, actor.ID, "session.revoke"); aErr != nil {
 		log.Printf("iam audit session.revoke failed user=%s (type=%T)", actor.ID, aErr)

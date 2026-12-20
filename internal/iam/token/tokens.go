@@ -293,6 +293,10 @@ func (s Service) handleCreateMyToken(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if actor.SubjectType == store.SubjectTypePersonalToken {
+		fail(w, http.StatusForbidden, "个人访问令牌不能创建或吊销访问令牌，请使用浏览器登录会话操作")
+		return
+	}
 	if strings.HasPrefix(actor.Username, "sa:") {
 		fail(w, http.StatusForbidden, "服务账号不能创建个人访问令牌")
 		return
@@ -330,6 +334,10 @@ func (s Service) handleCreateMyToken(w http.ResponseWriter, r *http.Request) {
 func (s Service) handleRevokeMyToken(w http.ResponseWriter, r *http.Request) {
 	actor, ok := s.actor(w, r)
 	if !ok {
+		return
+	}
+	if actor.SubjectType == store.SubjectTypePersonalToken {
+		fail(w, http.StatusForbidden, "个人访问令牌不能创建或吊销访问令牌，请使用浏览器登录会话操作")
 		return
 	}
 	tokID := strings.TrimSpace(r.PathValue("token"))

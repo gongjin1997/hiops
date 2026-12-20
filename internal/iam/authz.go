@@ -429,6 +429,34 @@ func isSecurityGateExemptRoute(pattern string) bool {
 	return false
 }
 
+// PasswordGateRequired reports whether actorID must change their password
+// (forced initial/reset temporary password or expired local password).
+func (s *Service) PasswordGateRequired(ctx context.Context, actorID string) (bool, error) {
+	st, err := s.passwordStatus(ctx, s.DB, actorID)
+	if err != nil {
+		return false, err
+	}
+	return st.MustChangePassword || st.PasswordExpired, nil
+}
+
+// EnforcePasswordGate blocks non-exempt requests from interactive user sessions
+// when forced password change or password expiry applies, failing closed on read faults.
+func (s *Service) EnforcePasswordGate(w http.ResponseWriter, r *http.Request, actor httpx.Actor) bool {
+	if actor.SubjectType == store.SubjectTypePersonalToken {
+		return true
+	}
+	blocked, err := s.PasswordGateRequired(r.Context(), actor.ID)
+	if err != nil {
+		httpx.InternalError(w, err)
+		return false
+	}
+	if blocked {
+		httpx.Fail(w, http.StatusForbidden, "密码须修改后方可继续操作，请先完成改密")
+		return false
+	}
+	return true
+}
+
 // AuthorizeMiddleware enforces a declared httpx.RouteSpec in exactly four steps (任务书 Z3):
 //  1. Identify subject (personal bearer token or cookie session; service accounts disabled).
 //  2. Password change gate (no forced MFA gate).
@@ -469,13 +497,7 @@ func (s *Service) AuthorizeMiddleware(spec httpx.RouteSpec, next http.HandlerFun
 			// Step 2: Mandatory password-change gate (forced MFA gate removed per 任务书 2.2 / Z3).
 			// Fail closed whenever password status cannot be read so a storage fault never bypasses forced password change.
 			if !isSecurityGateExemptRoute(spec.Pattern) {
-				st, err := s.passwordStatus(r.Context(), s.DB, actor.ID)
-				if err != nil {
-					httpx.InternalError(w, err)
-					return
-				}
-				if st.MustChangePassword || st.PasswordExpired {
-					httpx.Fail(w, http.StatusForbidden, "密码须修改后方可继续操作，请先完成改密")
+				if !s.EnforcePasswordGate(w, r, actor) {
 					return
 				}
 			}

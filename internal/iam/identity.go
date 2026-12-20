@@ -450,16 +450,16 @@ func (s *Service) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if mfaEnabled && !mfaOK {
-		_ = auditpkg.RecordPlatform(r.Context(), s.DB, auditpkg.Event{
-			ActorID:      id,
-			ActorName:    normUser,
-			Action:       "auth.mfa.verify",
-			ResourceType: "auth",
-			ResourceID:   id,
-			Outcome:      "failure",
-			SourceIP:     ip,
-		})
 		if strings.TrimSpace(in.TOTPCode) != "" || strings.TrimSpace(in.RecoveryCode) != "" {
+			_ = auditpkg.RecordPlatform(r.Context(), s.DB, auditpkg.Event{
+				ActorID:      id,
+				ActorName:    normUser,
+				Action:       "auth.mfa.verify",
+				ResourceType: "auth",
+				ResourceID:   id,
+				Outcome:      "failure",
+				SourceIP:     ip,
+			})
 			locked, lErr := s.checkAndApplyLockout(r.Context(), normUser, ip)
 			if lErr != nil {
 				httpx.InternalError(w, lErr)
@@ -469,9 +469,6 @@ func (s *Service) login(w http.ResponseWriter, r *http.Request) {
 				httpx.Fail(w, http.StatusLocked, "连续验证失败次数过多，账号已锁定 15 分钟")
 				return
 			}
-		} else if rErr := s.recordLoginAttempt(r.Context(), normUser, ip, false); rErr != nil {
-			httpx.InternalError(w, rErr)
-			return
 		}
 		httpx.WriteJSON(w, http.StatusUnauthorized, map[string]any{
 			"error":       "请输入有效的双因素动态验证码或恢复码",

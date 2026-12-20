@@ -85,6 +85,9 @@ func (s *Server) serveLegacyEnvironment(w http.ResponseWriter, r *http.Request, 
 	if !ok {
 		return
 	}
+	if !s.IAMService().EnforcePasswordGate(w, r, a) {
+		return
+	}
 	if isReadOnly && a.IsAdmin && (r.URL.Path == auditpkg.OperationLogPath || r.URL.Path == accountDirectoryPath || strings.HasPrefix(r.URL.Path, upgrade.InstallationAPI+"/")) {
 		environment.RemovePageSelector(r)
 		installed.ServeHTTP(w, r)

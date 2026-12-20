@@ -24,11 +24,12 @@ import (
 )
 
 type Service struct {
-	DB                 *sql.DB
-	ActorAuth          func(w http.ResponseWriter, r *http.Request) (httpx.Actor, bool)
-	SealSecret         func(owner string, plain []byte) ([]byte, error)
-	OpenSecret         func(owner string, ciphertext []byte) ([]byte, error)
-	IsAdminMFARequired func(ctx context.Context, userID string) bool
+	DB                   *sql.DB
+	ActorAuth            func(w http.ResponseWriter, r *http.Request) (httpx.Actor, bool)
+	AllowPasswordAttempt func(r *http.Request) bool
+	SealSecret           func(owner string, plain []byte) ([]byte, error)
+	OpenSecret           func(owner string, ciphertext []byte) ([]byte, error)
+	IsAdminMFARequired   func(ctx context.Context, userID string) bool
 }
 
 const RecoveryCodeCount = recoveryCodeCount
@@ -253,6 +254,10 @@ func (s Service) HandleSetupMyMFA(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if actor.SubjectType == store.SubjectTypePersonalToken {
+		httpx.Fail(w, http.StatusForbidden, "个人访问令牌不能修改双因素认证设置，请使用浏览器登录会话操作")
+		return
+	}
 	var alreadyEnabled bool
 	if err := s.DB.QueryRowContext(r.Context(), `SELECT enabled FROM iam_mfa WHERE user_id=$1`, actor.ID).Scan(&alreadyEnabled); err == nil && alreadyEnabled {
 		httpx.Fail(w, http.StatusConflict, "双因素认证已开启，如需重置请先停用")
@@ -301,13 +306,23 @@ func (s Service) HandleEnableMyMFA(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if actor.SubjectType == store.SubjectTypePersonalToken {
+		httpx.Fail(w, http.StatusForbidden, "个人访问令牌不能修改双因素认证设置，请使用浏览器登录会话操作")
+		return
+	}
 	var in IAMMFAEnableRequest
 	if !httpx.DecodeLimit(w, r, &in, 4<<10) {
 		return
 	}
+	tx, err := s.DB.BeginTx(r.Context(), nil)
+	if err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
+	defer tx.Rollback()
 	var ciphertext []byte
 	var enabled bool
-	err := s.DB.QueryRowContext(r.Context(), `SELECT secret_ciphertext, enabled FROM iam_mfa WHERE user_id=$1`, actor.ID).
+	err = tx.QueryRowContext(r.Context(), `SELECT secret_ciphertext, enabled FROM iam_mfa WHERE user_id=$1 FOR UPDATE`, actor.ID).
 		Scan(&ciphertext, &enabled)
 	if errors.Is(err, sql.ErrNoRows) {
 		httpx.Fail(w, http.StatusUnprocessableEntity, "请先生成双因素认证密钥")
@@ -337,15 +352,9 @@ func (s Service) HandleEnableMyMFA(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	hashesJSON, _ := json.Marshal(hashes)
-	tx, err := s.DB.BeginTx(r.Context(), nil)
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	defer tx.Rollback()
 	if _, err := tx.ExecContext(r.Context(), `
 UPDATE iam_mfa SET enabled=true, recovery_hashes=$2, last_used_step=$3, verified_at=now(), updated_at=now()
-WHERE user_id=$1`, actor.ID, hashesJSON, matchedStep); err != nil {
+WHERE user_id=$1 AND enabled=false`, actor.ID, hashesJSON, matchedStep); err != nil {
 		httpx.InternalError(w, err)
 		return
 	}
@@ -368,30 +377,20 @@ func (s Service) HandleDisableMyMFA(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if actor.SubjectType == store.SubjectTypePersonalToken {
+		httpx.Fail(w, http.StatusForbidden, "个人访问令牌不能修改双因素认证设置，请使用浏览器登录会话操作")
+		return
+	}
 	if s.IsAdminMFARequired != nil && s.IsAdminMFARequired(r.Context(), actor.ID) {
 		httpx.Fail(w, http.StatusForbidden, "当前平台策略要求平台管理员必须开启双因素认证")
 		return
 	}
+	if s.AllowPasswordAttempt != nil && !s.AllowPasswordAttempt(r) {
+		httpx.Fail(w, http.StatusTooManyRequests, "请求过多，请稍后再试")
+		return
+	}
 	var in IAMMFADisableRequest
 	if !httpx.DecodeLimit(w, r, &in, 8<<10) {
-		return
-	}
-	var storedHash string
-	if err := s.DB.QueryRowContext(r.Context(), `SELECT password_hash FROM iam_users WHERE id=$1`, actor.ID).Scan(&storedHash); err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	if storedHash != "sso-managed" && !password.Matches(storedHash, in.Password) {
-		httpx.Fail(w, http.StatusForbidden, "当前密码不匹配")
-		return
-	}
-	enabled, verified, err := s.VerifyUserMFA(r.Context(), actor.ID, in.Code, in.RecoveryCode)
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	if enabled && !verified {
-		httpx.Fail(w, http.StatusForbidden, "双因素动态验证码或恢复码无效")
 		return
 	}
 	tx, err := s.DB.BeginTx(r.Context(), nil)
@@ -400,6 +399,59 @@ func (s Service) HandleDisableMyMFA(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
+	var (
+		ciphertext   []byte
+		enabled      bool
+		recRaw       []byte
+		lastUsedStep int64
+	)
+	err = tx.QueryRowContext(r.Context(), `
+SELECT secret_ciphertext, enabled, recovery_hashes, coalesce(last_used_step, 0)
+FROM iam_mfa WHERE user_id=$1 FOR UPDATE`, actor.ID).
+		Scan(&ciphertext, &enabled, &recRaw, &lastUsedStep)
+	if errors.Is(err, sql.ErrNoRows) || !enabled {
+		httpx.Fail(w, http.StatusConflict, "当前账号尚未开启双因素认证")
+		return
+	}
+	if err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
+	var storedHash string
+	if err := tx.QueryRowContext(r.Context(), `SELECT password_hash FROM iam_users WHERE id=$1`, actor.ID).Scan(&storedHash); err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
+	if storedHash != "sso-managed" && !password.Matches(storedHash, in.Password) {
+		httpx.Fail(w, http.StatusForbidden, "当前密码不匹配")
+		return
+	}
+	verified := false
+	if strings.TrimSpace(in.Code) != "" {
+		secretBytes, err := s.OpenSecret(totpSecretOwner(actor.ID), ciphertext)
+		if err != nil {
+			httpx.InternalError(w, err)
+			return
+		}
+		if matchedStep, valid := verifyTOTPWithStep(string(secretBytes), in.Code, time.Now()); valid && matchedStep > lastUsedStep {
+			verified = true
+		}
+	}
+	if !verified && strings.TrimSpace(in.RecoveryCode) != "" {
+		digest := store.TokenDigest(normalizeRecoveryCode(in.RecoveryCode))
+		var hashes []string
+		_ = json.Unmarshal(recRaw, &hashes)
+		for _, h := range hashes {
+			if subtle.ConstantTimeCompare([]byte(h), []byte(digest)) == 1 {
+				verified = true
+				break
+			}
+		}
+	}
+	if !verified {
+		httpx.Fail(w, http.StatusForbidden, "双因素动态验证码或恢复码无效")
+		return
+	}
 	if _, err := tx.ExecContext(r.Context(), `DELETE FROM iam_mfa WHERE user_id=$1`, actor.ID); err != nil {
 		httpx.InternalError(w, err)
 		return

@@ -12,6 +12,7 @@ import (
 	"hiops/internal/iam/perm"
 	"hiops/internal/node/salt"
 	"hiops/internal/ops"
+	"hiops/internal/store"
 	"io"
 	"net/http"
 	"strings"
@@ -119,6 +120,18 @@ func (s *Server) gateOriginalDocument(w http.ResponseWriter, r *http.Request) bo
 	}
 	actor, err := s.IAMService().SessionActor(r)
 	if err == nil {
+		if actor.SubjectType != store.SubjectTypePersonalToken {
+			blocked, gateErr := s.IAMService().PasswordGateRequired(r.Context(), actor.ID)
+			if gateErr != nil {
+				httpx.InternalError(w, gateErr)
+				return false
+			}
+			if blocked {
+				w.Header().Set("Cache-Control", "private, no-store")
+				http.Redirect(w, r, "/login", http.StatusSeeOther)
+				return false
+			}
+		}
 		var env environment.EnvironmentView
 		env, err = s.EnvironmentService().BusinessEnvironment(r, actor.ID)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
