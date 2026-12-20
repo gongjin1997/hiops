@@ -324,7 +324,8 @@ function NodeFilesDrawer({ env, node, onClose }: { env: string; node: AgentNode;
       : [];
   return (
     <FormDrawer open size={720} title={AG.filesTitle(node.name)} readOnly onClose={onClose} onSubmit={onClose}>
-      <DataTable<ManagedNodeFile>
+      {/* 读到了、一个文件都没有：抽屉里只放空态，撑满抽屉居中（DESIGN.md 5.13），不贴在表头下面 */}
+      {files.isSuccess && !items.length ? <EmptyState title={AG.filesEmpty} /> : <DataTable<ManagedNodeFile>
         variant="inset"
         noFoot
         rowKey={(r) => String(r.destination ?? r.path ?? Math.random())}
@@ -335,7 +336,7 @@ function NodeFilesDrawer({ env, node, onClose }: { env: string; node: AgentNode;
         data={items}
         query={files}
         empty={{ title: AG.filesEmpty }}
-      />
+      />}
     </FormDrawer>
   );
 }

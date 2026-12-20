@@ -137,3 +137,7 @@
 @media (prefers-reduced-motion: reduce) {
   .ant-badge.ant-badge-status .ant-badge-status-processing { animation: none; }
 }
+
+/* 13. 抽屉体里只有空、错、无权限这类区块状态时撑满抽屉、垂直居中（5.13）：组件库的抽屉体不是弹性容器，
+       区块状态只有最小高 128，会贴在抽屉顶上 */
+.ant-drawer-body > .hi-state:only-child { min-height: 100%; }
