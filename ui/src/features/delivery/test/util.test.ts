@@ -57,6 +57,9 @@ describe("delivery/util", () => {
   });
 
   it("computes stage progress and sorts tiers M1 < M2 < M3", () => {
+    expect(projectStageProgress(3, "verify_failed", "verify")).toEqual({ total: 3, done: 1, failed: true, allOk: false });
+    expect(projectStageProgress(4, "stopped", "deploy_run")).toEqual({ total: 4, done: 2, failed: false, allOk: false });
+    expect(projectStageProgress(4, "verify_failed", "verify")).toEqual({ total: 4, done: 2, failed: true, allOk: false });
     expect(projectStageProgress(4, "accepted", "accept")).toEqual({ total: 4, done: 4, failed: false, allOk: true });
     expect(projectStageProgress(3, "running", "precheck", SAMPLE_TREE)).toEqual({ total: 3, done: 1, failed: false, allOk: false });
     expect(["M3", "M1", "M2"].sort((a, b) => tierOrder(a) - tierOrder(b))).toEqual(["M1", "M2", "M3"]);
