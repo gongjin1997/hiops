@@ -4,9 +4,10 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { App, ConfigProvider } from "antd";
 import { MemoryRouter } from "react-router";
 import { authKeys } from "@/lib/auth";
+import { envKeys } from "@/lib/env";
 import type { AcceptanceReport } from "../../api";
 import { Ledger } from "../Ledger";
-import { checkedPage, checkedReport } from "../model";
+import { buildEnvironmentDisplayMap, checkedPage, checkedReport } from "../model";
 import M from "../messages.json";
 
 const platform = "system.environment:read";
@@ -29,9 +30,17 @@ const deferred = () => {
   return { promise, resolve };
 };
 
-function mount(reply: (url: URL) => Promise<Response> | Response, admin = true) {
+function mount(
+  reply: (url: URL) => Promise<Response> | Response,
+  admin = true,
+  envs: Array<{ id: string; name: string }> = [
+    { id: "main", name: "默认环境" },
+    { id: "lab", name: "测试环境" },
+  ],
+) {
   const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false } } });
-  client.setQueryData(authKeys.me, actor("alice"));
+  client.setQueryData(authKeys.me, actor("alice", admin));
+  client.setQueryData(envKeys.list, envs);
   for (const env of ["main", "lab"]) client.setQueryData(authKeys.navigation(env), navigation(env, admin));
   vi.stubGlobal("fetch", vi.fn((path: string, init?: RequestInit) => {
     expect(init?.method || "GET").toBe("GET");
@@ -210,4 +219,80 @@ it("台账报告抽屉完整展示关联入口、导出按钮与固化明细及�
     "_blank",
     "noopener,noreferrer",
   );
+});
+
+it("全部环境台账与报告抽屉复用有权可见环境名，同名保留短编号辨识，无权或缺映射安全回退且不跨权查询（F-P604-02）", async () => {
+  const envA = "0973bdc7830041234567890abcdef001";
+  const envB = "c754d58f520041234567890abcdef002";
+  const envC = "d899a11e660041234567890abcdef003";
+  const envDeleted = "deadbeef000041234567890abcdef999";
+
+  // 1. 纯映射函数校验：先按 ID 去重再统计重名，同名附短编号辨识，完整 ID 留悬停提示
+  const map = buildEnvironmentDisplayMap([
+    [
+      { id: envA, name: "生产环境" },
+      { id: envB, name: "生产环境" },
+      { id: envC, name: "预发验证" },
+    ],
+    [{ id: envC, name: "预发验证" }],
+  ]);
+  expect(map.get(envA)).toEqual({ label: "生产环境（0973bdc7）", title: `生产环境（${envA}）` });
+  expect(map.get(envB)).toEqual({ label: "生产环境（c754d58f）", title: `生产环境（${envB}）` });
+  expect(map.get(envC)).toEqual({ label: "预发验证", title: `预发验证（${envC}）` });
+  expect(map.get(envDeleted)).toBeUndefined();
+
+  // 2. 平台有权用户切到全部环境：非成员环境通过 /system/environments 补充名称，缺失/已移除环境回退“未知环境”而不露 32 位内部编号
+  const rows = [
+    { ...row("工程甲", envA), id: "r-a", projectId: "p-a" },
+    { ...row("工程乙", envB), id: "r-b", projectId: "p-b" },
+    { ...row("工程丙", envC), id: "r-c", projectId: "p-c" },
+    { ...row("工程丁", envDeleted), id: "r-d", projectId: "p-d" },
+  ];
+  mount(
+    u => {
+      if (u.pathname === all) return Response.json({ items: rows });
+      if (u.pathname === "/api/v1/system/environments") {
+        return Response.json([
+          { id: envA, name: "生产环境" },
+          { id: envB, name: "生产环境" },
+          { id: envC, name: "预发验证" },
+        ]);
+      }
+      if (u.pathname.endsWith("/acceptance-report")) {
+        return Response.json({ ...rows[0], acceptedBy: "验收人甲", acceptedAt: "2026-12-20T07:00:00Z" });
+      }
+      return page("本地工程", "main");
+    },
+    true,
+    [
+      { id: "main", name: "默认环境" },
+      { id: envA, name: "生产环境" },
+    ],
+  );
+
+  await screen.findByText("本地工程");
+  // 本环境范围不发 /system/environments
+  expect(calls.some(u => u.pathname === "/api/v1/system/environments")).toBe(false);
+
+  fireEvent.click(screen.getByText("全部环境"));
+  expect(await screen.findByText("生产环境（0973bdc7）")).toBeTruthy();
+  expect(screen.getByText("生产环境（c754d58f）")).toBeTruthy();
+  expect(screen.getByText("预发验证")).toBeTruthy();
+  expect(screen.getByText(M.unknownEnv)).toBeTruthy();
+  // 表格中不直接露出 32 位内部环境编号
+  expect(document.body.textContent).not.toContain(envA);
+  expect(document.body.textContent).not.toContain(envDeleted);
+
+  // 点开报告抽屉同样显示可读环境名（含同名短编号辨识）而非 32 位内部编号
+  fireEvent.click(screen.getByText("工程甲"));
+  await screen.findByText("验收人甲");
+  const drawer = document.querySelector("[role='dialog']")!;
+  expect(drawer.textContent).toContain("生产环境（0973bdc7）");
+  expect(drawer.textContent).not.toContain(envA);
+});
+
+it("无平台环境权限时仅用当前可见环境名，绝不跨权请求 /system/environments（F-P604-02）", async () => {
+  mount(() => page("仅本环境", "main"), false, [{ id: "main", name: "默认环境" }]);
+  await screen.findByText("仅本环境");
+  expect(calls.some(u => u.pathname === "/api/v1/system/environments")).toBe(false);
 });

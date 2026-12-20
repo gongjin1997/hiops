@@ -1,17 +1,17 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { Link } from "react-router";
 import { Button, Segmented, Skeleton, Tag, Flex, Typography } from "antd";
 import { msg } from "@/i18n";
 import { useMe, useNavigation } from "@/lib/auth";
-import { envHref, useRequiredEnvId } from "@/lib/env";
+import { envHref, useEnvironments, useRequiredEnvId } from "@/lib/env";
 import { useListState } from "@/lib/list";
 import { enc } from "@/lib/request/client";
 import { labelOf } from "@/lib/status";
 import { isApiError } from "@/lib/request/errors";
-import { useLedger, useLedgerReport, type LedgerEntry } from "../api";
+import { useLedger, useLedgerReport, useLedgerSystemEnvironments, type LedgerEntry } from "../api";
 import { AcceptanceReportExportButton, AcceptanceReportSnapshot } from "../sections/AcceptanceReportSnapshot";
 import { acceptanceVersion } from "../util";
-import { access, type Access } from "./model";
+import { access, buildEnvironmentDisplayMap, type Access, type EnvironmentDisplay } from "./model";
 import M from "./messages.json";
 import { type Column, CopyText, DataTable, DescriptionList, FormDrawer, Mono, NameLink, Notice, PageLoading, Panel, PaneSection, Person, StatusDot, Time, TIME_WIDTH, Toolbar, type ToolbarProps } from "@/foundation";
 
@@ -55,6 +55,20 @@ function LedgerTable({ session }: { session: Access }) {
   const query = useLedger(session, filters, cursors);
   const page = !query.error && !query.isFetching && query.isFetchedAfterMount ? query.data : undefined;
   const row = page?.items.find(item => item.id === selected);
+  const envs = useEnvironments();
+  const visibleEnvs = envs.isSuccess ? envs.data : undefined;
+  const missingEnv =
+    all &&
+    session.platform &&
+    !envs.isLoading &&
+    !!page?.items.some((item) => !visibleEnvs?.some((e) => e.id === item.envId));
+  const sysEnvs = useLedgerSystemEnvironments(session, missingEnv);
+  const envMap = useMemo(
+    () => buildEnvironmentDisplayMap([visibleEnvs, all && session.platform && !sysEnvs.error ? sysEnvs.data : undefined]),
+    [visibleEnvs, all, session.platform, sysEnvs.data, sysEnvs.error],
+  );
+  const envLoading = envs.isLoading || (missingEnv && sysEnvs.isFetching);
+  const renderEnv = (envId: string) => renderEnvironmentCell(envId, envMap, envLoading);
   const move = (next: string[]) => { setSelected(undefined); setPosition({ identity, cursors: next }); };
   const refresh = () => { setSelected(undefined); void query.refetch(); };
   const cursorError = (isApiError(query.error) && query.error.status === 400 && query.error.fieldErrors.some(f => f.field === "cursor")) ||
@@ -70,7 +84,7 @@ function LedgerTable({ session }: { session: Access }) {
     { key: "product", title: G.cols.product, dataIndex: "product", width: 120 },
     { key: "ver", title: G.cols.version, width: 112, render: (_, r) => <Mono>{r.version}</Mono> },
     { key: "sc", title: G.cols.scenario, width: 96, render: (_, r) => <Tag>{labelOf(D.scenario, r.scenario, "delivery.scenario")}</Tag> },
-    ...(all ? [{ key: "env", title: G.cols.env, width: 120, render: (_: unknown, r: LedgerEntry) => <Mono>{r.envId}</Mono> }] : []),
+    ...(all ? [{ key: "env", title: G.cols.env, width: 140, render: (_: unknown, r: LedgerEntry) => renderEnv(r.envId) }] : []),
     { key: "by", title: G.cols.acceptedBy, width: 112, render: (_, r) => <Person name={r.acceptedBy} /> },
     { key: "at", title: G.cols.acceptedAt, width: TIME_WIDTH, render: (_, r) => <Time value={r.acceptedAt} /> },
     { key: "dig", title: G.cols.report, width: 164, defaultHidden: true, render: (_, r) => <CopyText value={r.reportDigest} /> },
@@ -106,12 +120,19 @@ function LedgerTable({ session }: { session: Access }) {
         onPrev: () => move(cursors.slice(0, -1)),
         onNext: () => { if (page?.nextCursor) move([...cursors, page.nextCursor]); },
       }} />}
-    {row && <LedgerReport key={row.id} session={session} all={all} row={row} close={() => setSelected(undefined)} />}
+    {row && <LedgerReport key={row.id} session={session} all={all} row={row} envMap={envMap} envLoading={envLoading} close={() => setSelected(undefined)} />}
   </>;
 }
 
-function LedgerReport({ session, all, row, close }: {
-  session: Access; all: boolean; row: LedgerEntry; close: () => void;
+function renderEnvironmentCell(envId: string, envMap: Map<string, EnvironmentDisplay>, loading: boolean) {
+  const hit = envMap.get(envId);
+  if (hit) return <span title={hit.title}>{hit.label}</span>;
+  if (loading) return msg.common.empty;
+  return <Typography.Text type="secondary" title={M.unknownEnvHint}>{M.unknownEnv}</Typography.Text>;
+}
+
+function LedgerReport({ session, all, row, envMap, envLoading, close }: {
+  session: Access; all: boolean; row: LedgerEntry; envMap: Map<string, EnvironmentDisplay>; envLoading: boolean; close: () => void;
 }) {
   const query = useLedgerReport(session, all, row);
   const report = !query.error && !query.isFetching && query.isFetchedAfterMount ? query.data : undefined;
@@ -132,7 +153,7 @@ function LedgerReport({ session, all, row, close }: {
         <AcceptanceReportExportButton env={report.envId} projectId={report.projectId} />
       </Flex>
       <DescriptionList columns={2} items={[
-        { label: G.cols.env, value: <Mono>{report.envId}</Mono> },
+        { label: G.cols.env, value: renderEnvironmentCell(report.envId, envMap, envLoading) },
         { label: G.cols.project, value: row.projectName || report.snapshot?.projectName || report.projectId },
         { label: M.projectId, value: <CopyText value={report.projectId} /> },
         { label: M.reportId, value: <CopyText value={report.id} /> },

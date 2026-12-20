@@ -3,7 +3,7 @@ import type { AccountCandidateListResponse, ImportRequest, LiveWorkloadSpec, Ove
 import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useProjectIndex } from "@/lib/overview/projects";
 import { authKeys, type Me, type Navigation } from "@/lib/auth";
-import { access, checkedPage, checkedReport, type Access, type Filters, type Page } from "./ledger/model";
+import { access, checkedPage, checkedReport, type Access, type Filters, type NamedEnvironment, type Page } from "./ledger/model";
 import M from "./ledger/messages.json";
 import { msg } from "@/i18n";
 import { api, apiUrl, enc, itemsOf, newIdempotencyKey } from "@/lib/request/client";
@@ -388,6 +388,23 @@ export function useLedgerReport(session: Access, all: boolean, row: LedgerEntry)
       const report = await readReport(envId, projectId, signal);
       if (signal.aborted || !currentLedger(client, session, all)) throw new Error(M.access);
       return checkedReport(row, report);
+    },
+  });
+}
+
+/** 仅在平台台账视图、已核实 system.environment:read 且当前页出现非成员环境时读取平台环境名，撤权即丢弃。 */
+export function useLedgerSystemEnvironments(session: Access, enabled: boolean) {
+  const client = useQueryClient();
+  const allow = enabled && session.platform;
+  return useQuery({
+    ...fresh,
+    queryKey: [...deliveryKeys.platformLedger(), "envs", session.key],
+    enabled: allow,
+    queryFn: async ({ signal }) => {
+      if (!currentLedger(client, session, true)) return [];
+      const data = await api.get<NamedEnvironment[]>("/system/environments", { signal, skipAuthRedirect: true });
+      if (signal.aborted || !currentLedger(client, session, true) || !Array.isArray(data)) return [];
+      return data;
     },
   });
 }
