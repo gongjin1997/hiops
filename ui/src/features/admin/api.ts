@@ -375,6 +375,8 @@ interface UpgradeMetadata {
 }
 
 export interface UpgradeHistoryItem extends UpgradeMetadata {
+  canCancel?: boolean;
+  canRetry?: boolean;
   id: string;
   version: string;
   status: string;
@@ -395,6 +397,10 @@ export interface UpgradeListResponse {
   currentDigest: string;
   candidateAvailable: boolean;
   candidateVersion: string;
+  candidateSchemaVersion?: number;
+  candidateBinaryDigest?: string;
+  candidateBundleDigest?: string;
+  candidateETag?: string;
   candidateMessage: string;
   unresolvedLeftovers: number;
   history: UpgradeHistoryItem[];
@@ -811,8 +817,13 @@ export const adminApi = {
       groupMapping: Record<string, string>;
     },
   ) => api.put<SSOProviderView>(`/system/sso/${enc(kind)}`, body),
-  startUpgrade: () =>
-    api.post<{ id: string; version: string; status: string; stage: string }>("/system/upgrades/actions/start", {}, {
+  startUpgrade: (ifMatch?: string, retryId?: string) =>
+    api.post<{ id: string; version: string; status: string; stage: string }>(
+      retryId ? `/system/upgrades/${enc(retryId)}/actions/retry` : "/system/upgrades/actions/start",
+      {}, { ifMatch, idempotencyKey: newIdempotencyKey() },
+    ),
+  cancelUpgrade: (id: string) =>
+    api.post<{ id: string; stage: string; status: string }>(`/system/upgrades/${enc(id)}/actions/cancel`, {}, {
       idempotencyKey: newIdempotencyKey(),
     }),
   confirmUpgrade: (id: string) =>

@@ -26,7 +26,7 @@ const C = msg.admin.common;
 
 type Info = UpgradeDetailResponse["info"];
 type RecordData = UpgradeHistoryItem | Info;
-type Action = "confirm" | "clear";
+type Action = "confirm" | "cancel" | "clear";
 type Review = { row: UpgradeHistoryItem; action: Action };
 const fields = ["recordKind", "eventType", "productVersion", "versionRecorded", "versionSource", "buildVersion", "canConfirm", "canClear"];
 const isLegacy = (r: RecordData) => !fields.some(key => Object.hasOwn(r, key));
@@ -115,8 +115,20 @@ function candidate(data: UpgradeListResponse) {
   return data.candidateAvailable === true && releaseNumber(value) > 0 ? value : "";
 }
 
+function hasManifest(data: UpgradeListResponse) {
+  return "candidateETag" in data || "candidateSchemaVersion" in data ||
+    "candidateBinaryDigest" in data || "candidateBundleDigest" in data;
+}
+
 function startBlock(data: UpgradeListResponse) {
   if (!Array.isArray(data.history)) return L.recheck;
+  if (hasManifest(data)) {
+    if (!/^"[0-9a-f]{64}"$/.test(data.candidateETag ?? "") ||
+      !/^[0-9a-f]{64}$/.test(data.candidateBinaryDigest ?? "") || !/^[0-9a-f]{64}$/.test(data.candidateBundleDigest ?? "") ||
+      schema(data.candidateSchemaVersion) === L.unknown || schema(data.schemaVersion) === L.unknown) return L.recheck;
+    if (data.candidateSchemaVersion! < data.schemaVersion) return L.olderSchema;
+    if (data.candidateBinaryDigest === data.currentDigest) return L.alreadyInstalled;
+  }
   if (data.history.some(r => ["waiting", "queued", "running"].includes(r.status))) return L.busy;
   const current = evidence(data.currentVersion, data.currentVersionRecorded, data.currentVersionSource);
   if (releaseNumber(current.version) >= releaseNumber(candidate(data))) return L.notNewer;
@@ -127,6 +139,12 @@ function startable(data: UpgradeListResponse) {
   return candidate(data) && !startBlock(data) ? candidate(data) : "";
 }
 
+function retryable(data: UpgradeListResponse, row: UpgradeHistoryItem) {
+  return row.canRetry === true && row.recordKind === "upgrade" && row.status === "fail" && row.stage === "end" &&
+    row.version === startable(data) && row.schemaVersion === data.candidateSchemaVersion &&
+    row.binaryDigest === data.candidateBinaryDigest && validId(row.id);
+}
+
 // Only a complete pre-E06 response may fall back to the old state machine.
 function permitted(row: UpgradeHistoryItem, action: Action, legacy: boolean) {
   if (!validId(row.id) || legacy !== isLegacy(row) || schema(row.schemaVersion) === L.unknown ||
@@ -134,7 +152,8 @@ function permitted(row: UpgradeHistoryItem, action: Action, legacy: boolean) {
   const { status, stage } = row;
   const old = legacy && releasePattern.test(text(row.version));
   const upgrade = row.recordKind === "upgrade" && row.eventType === "upgrade";
-  if (action === "confirm") {
+  if (action === "cancel" && (legacy || row.canCancel !== true)) return false;
+  if (action !== "clear") {
     const target = recordVersion(row, legacy).version;
     return stage === "manualConfirm" && status === "waiting" && releaseNumber(target) > 0
       && target === row.version && (old || (upgrade && row.versionSource === "release"
@@ -223,9 +242,9 @@ function UpgradeWorkspace({ write, actorId }: { write: boolean; actorId: string 
       me.data.user.isAdmin === true && (nav?.data?.platformPermissions ?? nav?.data?.permissions ?? []).includes("system.upgrade:execute");
   }
 
-  const startUpgrade = useAction(async (version: string) => {
-    const result = await adminApi.startUpgrade();
-    if (!result || !validId(result.id) || result.version !== version || result.stage !== "manualConfirm" || result.status !== "waiting") {
+  const startUpgrade = useAction(async ({ version, tag, retryId }: { version: string; tag?: string; retryId?: string }) => {
+    const result = await adminApi.startUpgrade(tag, retryId);
+    if (!result || !validId(result.id) || result.id === retryId || result.version !== version || result.stage !== "manualConfirm" || result.status !== "waiting") {
       throw new Error(L.unconfirmed);
     }
     return result;
@@ -237,26 +256,35 @@ function UpgradeWorkspace({ write, actorId }: { write: boolean; actorId: string 
     const result = await adminApi.confirmUpgrade(id);
     if (result?.id !== id || result.status !== "queued" || result.stage !== "install") throw new Error(L.unconfirmed);
   }, { invalidate: [adminKeys.upgrades], success: UP.confirmed, errorToast: false });
+  const cancelUpgrade = useAction(async (id: string) => {
+    const result = await adminApi.cancelUpgrade(id);
+    if (result?.id !== id || result.status !== "fail" || result.stage !== "end") throw new Error(L.unconfirmed);
+  }, { invalidate: [adminKeys.upgrades], success: L.canceled, errorToast: false });
   const clearUpgrade = useAction(async (id: string) => {
     const result = await adminApi.clearUpgrade(id);
     if (!result || typeof result !== "object" || !("deleted" in result) || result.deleted !== true ||
       !("id" in result) || result.id !== id) throw new Error(L.unconfirmed);
   }, { success: UP.cleared, errorToast: false });
-  const busy = checking || startUpgrade.isPending || confirmUpgrade.isPending || clearUpgrade.isPending;
+  const busy = checking || startUpgrade.isPending || confirmUpgrade.isPending || cancelUpgrade.isPending || clearUpgrade.isPending;
 
-  function start(version: string) {
-    if (!canWrite || !version || busy) return;
+  function start(version: string, retryId?: string) {
+    if (!canWrite || !data || !version || busy) return;
+    const tag = data.candidateETag;
     void confirm({
-      title: UP.startTitle(version), content: UP.startBody, okText: UP.start, warning: true, typeToConfirm: version,
+      title: UP.startTitle(version), content: retryId ? L.retryBody : UP.startBody,
+      okText: retryId ? L.retryInstall : UP.start, warning: true, typeToConfirm: version,
       onOk: async () => {
         if (locked.current) throw new Error(L.checking);
         locked.current = true;
         try {
           const latest = await upgrades.refetch();
-          if (!stillAuthorized() || latest.error || !latest.data || startable(latest.data) !== version) {
+          if (!stillAuthorized() || latest.error || !latest.data || startable(latest.data) !== version ||
+            tag !== latest.data.candidateETag || latest.data.candidateSchemaVersion !== data.candidateSchemaVersion ||
+            latest.data.candidateBinaryDigest !== data.candidateBinaryDigest || latest.data.candidateBundleDigest !== data.candidateBundleDigest ||
+            (retryId && !latest.data.history.some(row => row.id === retryId && retryable(latest.data, row)))) {
             throw new Error(L.recheck);
           }
-          try { await startUpgrade.mutateAsync(version); }
+          try { await startUpgrade.mutateAsync({ version, tag, retryId }); }
           catch (error) { void upgrades.refetch(); throw error; }
         } finally {
           locked.current = false;
@@ -300,6 +328,7 @@ function UpgradeWorkspace({ write, actorId }: { write: boolean; actorId: string 
         return;
       }
       if (action === "confirm") await confirmUpgrade.mutateAsync(row.id);
+      else if (action === "cancel") await cancelUpgrade.mutateAsync(row.id);
       else {
         await clearUpgrade.mutateAsync(row.id);
         setDetailId(null);
@@ -372,6 +401,13 @@ function UpgradeWorkspace({ write, actorId }: { write: boolean; actorId: string 
                 ) : <span className={s.muted}>
                   {data.candidateAvailable ? L.badCandidate : text(data.candidateMessage) || L.notFound}
                 </span> },
+                ...(candidate(data) && hasManifest(data) ? [
+                  { label: L.candidateSchema, value: <Mono>{schema(data.candidateSchemaVersion)}</Mono> },
+                  { label: L.candidateBinary, value: data.candidateBinaryDigest
+                    ? <CopyText value={data.candidateBinaryDigest} head={12} tail={8} /> : L.unknown },
+                  { label: L.candidateBundle, value: data.candidateBundleDigest
+                    ? <CopyText value={data.candidateBundleDigest} head={12} tail={8} /> : L.unknown },
+                ] : []),
               ]} />}
         </Panel>
 
@@ -384,6 +420,10 @@ function UpgradeWorkspace({ write, actorId }: { write: boolean; actorId: string 
               <>
                 {allowed(selected, "clear") &&
                   <Button danger onClick={() => openReview(selected, "clear")}>{UP.clear}</Button>}
+                {allowed(selected, "cancel") &&
+                  <Button danger onClick={() => openReview(selected, "cancel")}>{L.cancelUpgrade}</Button>}
+                {canWrite && data && retryable(data, selected) && sameRecord(selected, info, legacy) &&
+                  <Button type="primary" onClick={() => start(selected.version, selected.id)}>{L.retryInstall}</Button>}
                 {allowed(selected, "confirm") &&
                   <Button type="primary" onClick={() => openReview(selected, "confirm")}>{UP.confirmInstall}</Button>}
               </>
@@ -399,13 +439,13 @@ function UpgradeWorkspace({ write, actorId }: { write: boolean; actorId: string 
         )}
 
         {review && (
-          <Modal open destroyOnHidden title={review.action === "clear" ? L.clearTitle : UP.confirmInstallTitle(review.row.version)}
-            okText={review.action === "clear" ? UP.clear : UP.confirmInstall} cancelText={C.cancel}
-            okButtonProps={{ danger: review.action === "clear", disabled: !consistent || detail.isFetching || !!failure || busy }}
+          <Modal open destroyOnHidden title={review.action === "clear" ? L.clearTitle : review.action === "cancel" ? L.cancelTitle : UP.confirmInstallTitle(review.row.version)}
+            okText={review.action === "clear" ? UP.clear : review.action === "cancel" ? L.cancelUpgrade : UP.confirmInstall} cancelText={C.cancel}
+            okButtonProps={{ danger: review.action !== "confirm", disabled: !consistent || detail.isFetching || !!failure || busy }}
             confirmLoading={busy} cancelButtonProps={{ disabled: busy }} keyboard={!busy} closable={!busy} mask={{ closable: !busy }}
             onCancel={() => { if (!locked.current) setReview(undefined); }} onOk={() => void submitReview()}>
             <div className={s.formCard}>
-              <div>{review.action === "clear" ? L.clearBody : UP.confirmInstallBody}</div>
+              <div>{review.action === "clear" ? L.clearBody : review.action === "cancel" ? L.cancelBody : UP.confirmInstallBody}</div>
               <div className={s.inlineRow}>
                 <Tag>{eventLabel(review.row, legacy)}</Tag>
                 <Mono>{recordVersion(review.row, legacy).version}</Mono>

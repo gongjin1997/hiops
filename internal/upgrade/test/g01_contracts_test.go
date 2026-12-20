@@ -63,6 +63,8 @@ func TestUpgradeOpenAPIContractsAndTitlesG01(t *testing.T) {
 	bodylessRoutes := map[string]bool{
 		"POST /system/upgrades/actions/start":        true,
 		"POST /system/upgrades/{id}/actions/confirm": true,
+		"POST /system/upgrades/{id}/actions/cancel":  true,
+		"POST /system/upgrades/{id}/actions/retry":   true,
 	}
 	seenBodyless := 0
 	for _, s := range specs {

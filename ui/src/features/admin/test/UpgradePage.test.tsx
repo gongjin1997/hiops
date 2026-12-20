@@ -51,7 +51,7 @@ function oldDetail(row: UpgradeHistoryItem) {
     beginTime: info.beginTime, endTime: info.endTime }, logs };
 }
 
-type Request = { path: string; method: string; key: string | null; body?: string };
+type Request = { path: string; method: string; key: string | null; tag: string | null; body?: string };
 function mount(options: {
   list?: Partial<UpgradeListResponse>; rows?: UpgradeHistoryItem[]; old?: boolean; grant?: boolean;
   admin?: boolean; left?: boolean; read?: (path: string, n: number, url: string) => Response | undefined;
@@ -67,7 +67,7 @@ function mount(options: {
   vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
     const path = url.split("?")[0];
     if (init.method !== "GET") {
-      const request = { path, method: init.method!, key: new Headers(init.headers).get("Idempotency-Key"), body: init.body as string };
+      const request = { path, method: init.method!, tag: new Headers(init.headers).get("If-Match"), key: new Headers(init.headers).get("Idempotency-Key"), body: init.body as string };
       writes.push(request);
       return options.write?.(request) ?? Response.json({ error: { message: "服务端已拒绝" } }, { status: 403 });
     }
@@ -599,5 +599,70 @@ describe("升级遗留按实际迁移分类复核", () => {
     expect(screen.queryByText("遗留项一")).toBeNull();
     expect(screen.queryByText(UP.leftovers.resolve)).toBeNull();
     expect(writes).toHaveLength(0);
+  });
+});
+
+describe("候选发行包与人工决定", () => {
+  const manifest = { candidateSchemaVersion: 199, candidateBinaryDigest: "c".repeat(64),
+    candidateBundleDigest: "b".repeat(64), candidateETag: '"' + "a".repeat(64) + '"' };
+  it.each([
+    [{ candidateSchemaVersion: 170 }, L.olderSchema],
+    [{ candidateBinaryDigest: digest }, L.alreadyInstalled],
+    [{ candidateBundleDigest: undefined }, L.recheck],
+  ] as const)("结构落后、已安装和不完整的候选不可启动 %#", async (extra, expected) => {
+    mount({ list: { ...manifest, ...extra } });
+    await ready();
+    expect(field(L.candidate)).toContain(expected);
+    expect(screen.queryByText(UP.start)).toBeNull();
+  });
+
+  it("版本相同但发行包已更换时撤回启动", async () => {
+    const { data, writes } = mount({ list: manifest });
+    await ready();
+    expect(field(L.candidateSchema)).toContain("V199");
+    expect(field(L.candidateBundle)).toContain("bbbbbbbb");
+    click(UP.start);
+    fireEvent.change(box().getByRole("textbox"), { target: { value: data.candidateVersion } });
+    data.candidateETag = '"' + "f".repeat(64) + '"';
+    fireEvent.click(inDialog(UP.start));
+    await screen.findByText(L.recheck);
+    expect(writes).toHaveLength(0);
+  });
+
+  it("详情放弃先重读再按号提交，不能误确认安装", async () => {
+    const item = { ...waiting, canCancel: true };
+    const { writes, data } = mount({ rows: [item], write: () => {
+      const ended = { ...item, status: "fail", stage: "end", canCancel: false, canConfirm: false, canClear: true };
+      data.history = [ended];
+      return Response.json(ended);
+    } });
+    await open(item.id);
+    fireEvent.click(inDialog(L.cancelUpgrade));
+    await screen.findByText(L.cancelBody);
+    await waitFor(() => expect(inDialog(L.cancelUpgrade).disabled).toBe(false));
+    expect(writes).toHaveLength(0);
+    fireEvent.click(inDialog(L.cancelUpgrade));
+    await screen.findByText(L.canceled);
+    expect(writes.map(r => r.path)).toEqual([base + "/waiting/actions/cancel"]);
+    expect(writes[0].key).toBeTruthy();
+  });
+
+  it("重试同一包带摘要条件并等待新一轮人工决定", async () => {
+    const failed = { ...upgraded, id: "failed", status: "fail", canRetry: true,
+      binaryDigest: manifest.candidateBinaryDigest, version: legacy.candidateVersion,
+      productVersion: legacy.candidateVersion, schemaVersion: manifest.candidateSchemaVersion };
+    const { data, writes } = mount({ rows: [failed], list: manifest, write: () => {
+      const created = { ...failed, id: "next", status: "waiting", stage: "manualConfirm", canConfirm: true, canClear: false, canRetry: false };
+      data.history = [created, failed];
+      return Response.json(created, { status: 202 });
+    } });
+    await open(failed.id);
+    fireEvent.click(inDialog(L.retryInstall));
+    await screen.findByText(L.retryBody);
+    fireEvent.change(box().getByRole("textbox"), { target: { value: legacy.candidateVersion } });
+    fireEvent.click(inDialog(L.retryInstall));
+    await waitFor(() => expect(inDialog(UP.confirmInstall)).toBeTruthy());
+    expect(writes).toHaveLength(1);
+    expect(writes[0]).toMatchObject({ path: base + "/failed/actions/retry", method: "POST", tag: manifest.candidateETag });
   });
 });

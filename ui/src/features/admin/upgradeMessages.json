@@ -67,5 +67,16 @@
     "artifact_rule_conflict": "制品规则冲突",
     "legacy_gateway_merged": "旧网关合并",
     "demo_environment_removed": "演示环境移除"
-  }
+  },
+  "candidateSchema": "候选结构版本",
+  "candidateBinary": "候选程序摘要",
+  "candidateBundle": "发行包摘要",
+  "olderSchema": "候选包数据库结构版本低于现有版本。",
+  "alreadyInstalled": "当前运行的程序与候选包一致。",
+  "cancelUpgrade": "放弃升级",
+  "cancelTitle": "放弃本次升级？",
+  "cancelBody": "本次任务将结束，当前程序和数据库结构保持不变。",
+  "canceled": "已放弃本次升级",
+  "retryInstall": "重试升级",
+  "retryBody": "将使用同一份发行包新建升级任务，仍需人工确认安装。"
 }

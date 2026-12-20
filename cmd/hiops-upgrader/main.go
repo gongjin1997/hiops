@@ -255,5 +255,5 @@ func (s *supervisor) install(ctx context.Context, expected upgrade.Release) erro
 	if restoreErr := s.start(recoverCtx); restoreErr != nil {
 		return fmt.Errorf("新进程未就绪且旧进程恢复失败：%w", restoreErr)
 	}
-	return fmt.Errorf("新进程未就绪，已恢复上一发行：%s", detail)
+	return fmt.Errorf("%w：%s", upgrade.ErrPreviousRestored, detail)
 }
