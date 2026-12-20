@@ -64,7 +64,8 @@ beforeEach(() => {
 afterEach(() => {
   cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals();
   expect(writes).toEqual([]);
-  expect(calls.every(u => u.pathname === path || u.pathname === path.replace("/main/", "/lab/"))).toBe(true);
+  expect(calls.every(u => u.pathname === path || u.pathname === path.replace("/main/", "/lab/") ||
+    u.pathname === path + "/record-1" || u.pathname === path + "/record-2")).toBe(true);
 });
 
 it("第 200、201 条用记录号区分，刷新和同用户名查询均按页重新读取", async () => {
@@ -157,4 +158,50 @@ it.each(["环境", "页码", "总数", "同号", "标记", "附加凭据", "旧�
   await view("无法读取执行账号，请重试");
   expect(ids()).toEqual([]);
   expect(JSON.stringify(client.getQueryCache().getAll().map(q => q.state))).not.toContain("unsafe-marker");
+});
+
+it("只读成员点击同用户名记录时按原号重读，展示服务端详情", async () => {
+  mount(url => url.pathname === path ? page([row(1), row(2)]) :
+    Response.json({ ...row(2), description: "按原号读取的说明" }));
+  fireEvent.click(await view("账号 2"));
+  await view("按原号读取的说明");
+  expect(calls.at(-1)?.pathname).toBe(path + "/record-2");
+  expect(screen.queryByText("删除")).toBeNull();
+  expect(screen.queryByText("新建执行账号")).toBeNull();
+});
+
+it.each(["异环境", "异号", "包含凭据"])("拒绝账号详情 %s，异常字段不进入缓存", async kind => {
+  const { client } = mount(url => url.pathname === path ? page([row(1)]) :
+    Response.json({ ...row(1), description: "unsafe-marker", ...({
+      异环境: { envId: "lab" }, 异号: { id: "record-2" }, 包含凭据: { secret: "unsafe-marker" },
+    }[kind]) }));
+  fireEvent.click(await view("边界_100%"));
+  await view("无法读取执行账号，请重试");
+  expect(JSON.stringify(client.getQueryCache().getAll().map(q => q.state))).not.toContain("unsafe-marker");
+});
+
+it.each([403, 404])("账号详情 %i 清除旧行，按当前权限重取", async status => {
+  mount(url => url.pathname !== path ? failure(status) : calls.length === 1 ? page([row(1)]) : page([]));
+  fireEvent.click(await view("边界_100%"));
+  await waitFor(() => expect(calls).toHaveLength(3));
+  await waitFor(() => expect(ids()).toEqual([]));
+  expect(document.body.textContent).not.toContain("unsafe-marker");
+});
+
+it("详情未返回时撤销读权，迟回不显示", async () => {
+  let finish!: (data: Response) => void;
+  const pending = new Promise<Response>(resolve => { finish = resolve; });
+  let signal!: AbortSignal;
+  const { client } = mount((url, s) => {
+    if (url.pathname === path) return page([row(1)]);
+    signal = s;
+    return pending;
+  });
+  fireEvent.click(await view("边界_100%"));
+  await waitFor(() => expect(calls).toHaveLength(2));
+  await act(async () => { client.setQueryData(authKeys.navigation("main"), nav([])); });
+  await waitFor(() => expect(signal.aborted).toBe(true));
+  await act(async () => { finish(Response.json({ ...row(1), description: "unsafe-marker" })); await pending; });
+  expect(screen.queryByText("执行账号详情")).toBeNull();
+  expect(document.body.textContent).not.toContain("unsafe-marker");
 });
