@@ -2336,3 +2336,24 @@ func TestUploadContractsUseActualWireFormat(t *testing.T) {
 		}
 	}
 }
+
+// D-02: the parameter page reads the whole list; more than the old 500-row cap
+// comes back in full and the response says it was not cut.
+func TestDeliveryGlobalParamsListBeyondOldCapPostgres(t *testing.T) {
+	s, h := projectionServer(t, Options{})
+	admin := loginProjectionUser(t, h, "admin")
+	mainDB := mainEnvDB(t, s)
+	if _, err := mainDB.Exec(`INSERT INTO delivery_parameter_versions(id,key_name,key_value,parameter_type,version_tag,appid,version_time)
+SELECT 'd02-'||g, 'KEY_'||lpad(g::text,4,'0'), 'v', 'global', 'last', 'main', 1 FROM generate_series(1,620) g`); err != nil {
+		t.Fatal(err)
+	}
+	var out struct {
+		Items     []map[string]any `json:"items"`
+		Total     int              `json:"total"`
+		Truncated bool             `json:"truncated"`
+	}
+	identityRequest(t, h, "GET", "/api/v1/environments/main/delivery/params/global", nil, admin, http.StatusOK, &out)
+	if len(out.Items) < 620 || out.Total != len(out.Items) || out.Truncated {
+		t.Fatalf("list cut at %d (total %d, truncated %v), want all 620 rows", len(out.Items), out.Total, out.Truncated)
+	}
+}
