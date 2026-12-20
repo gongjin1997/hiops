@@ -67,4 +67,25 @@ func TestEnvironmentAuditContinuationPostgres(t *testing.T) {
 	get("two", next, 400)
 	actor = "other"
 	get("one", next, 400)
+
+	// Historical imports may not have passed through RecordEnv. Only the
+	// public search fields can match. Never search or return hidden values.
+	if _, err := db.Exec(`INSERT INTO audit_env_events(project_id,actor_name,action,resource_type,resource_id,detail)
+	 VALUES ('one','reviewer','check.review','check','case-42',
+	 '{"accessKey":"fixture-hidden","runs":[{"api_key":"fixture-nested","result":"passed"}]}')`); err != nil {
+		t.Fatal(err)
+	}
+	for _, term := range []string{"fixture-hidden", "fixture-nested"} {
+		if p := get("one", "q="+term, 200); p.Total != 0 || len(p.Items) != 0 {
+			t.Error("hidden detail matched public search")
+		}
+	}
+	p := get("one", "q=reviewer&action=check.review&object=case-42&resourceType=check", 200)
+	if p.Total != 1 || len(p.Items) != 1 {
+		t.Fatal("expected one public match")
+	}
+	raw, err := json.Marshal(p.Items[0].Detail)
+	if err != nil || string(raw) != `{"accessKey":"******","runs":[{"api_key":"******","result":"passed"}]}` {
+		t.Fatal("expected nested details masked without removing non-sensitive fields")
+	}
 }
