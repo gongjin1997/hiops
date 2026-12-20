@@ -521,3 +521,52 @@ it("立即执行无回执重试复用同次幂等键，已受理后新意图换�
   expect(await drawer.findByText("节点维护中")).toBeTruthy();
   expect(drawer.getByText("run-manual-01")).toBeTruthy();
 });
+
+it("下次执行按现场时区显示，键盘聚焦悬停同时展示计划时区与异区本机时间（7.14 / D30）", async () => {
+  // 现场 Pacific/Kiritimati (+14)、计划 Asia/Tokyo (+9)、本机 America/Los_Angeles (-8) 三区跨日：
+  // 2028-01-30T21:49:00Z -> 现场 2028-01-31 11:49:00，计划 2028-01-31 06:49:00，本机 2028-01-30 13:49:00。
+  const RealDTF = Intl.DateTimeFormat;
+  vi.spyOn(Intl, "DateTimeFormat").mockImplementation(function (...args: ConstructorParameters<typeof Intl.DateTimeFormat>) {
+    const inst = new RealDTF(...args);
+    if (!args.length) {
+      const origResolved = inst.resolvedOptions.bind(inst);
+      inst.resolvedOptions = () => ({ ...origResolved(), timeZone: "America/Los_Angeles" });
+    }
+    return inst;
+  } as unknown as typeof Intl.DateTimeFormat);
+  mount({ site: "Pacific/Kiritimati" });
+  const row = (await screen.findByText(daily.name)).closest("tr")!;
+  const timeEl = within(row).getByText("2028-01-31 11:49:00");
+  expect(timeEl.tagName).toBe("TIME");
+  expect(timeEl.getAttribute("tabindex")).toBe("0");
+  fireEvent.focus(timeEl);
+  const tooltip = await screen.findByRole("tooltip");
+  expect(tooltip.textContent).toContain("现场时区 · Pacific/Kiritimati");
+  expect(tooltip.textContent).toContain("计划时区 · Asia/Tokyo");
+  expect(tooltip.textContent).toContain("当地时间 2028-01-31 06:49:00");
+  expect(tooltip.textContent).toContain("本机时间 2028-01-30 13:49:00（America/Los_Angeles）");
+  expect(tooltip.textContent).toContain("UTC 2028-01-30 21:49:00");
+});
+
+it("现场时区晚到前点星期产生的时区提示在异步到达后清除，每周切星期同时清除过期时间校验错", async () => {
+  const late = pendingResponse();
+  mount({ site: late.promise });
+  const dialog = await openForm();
+  fireEvent.click(dialog.getByText("每周执行"));
+  fireEvent.click(await dialog.findByText("周三"));
+  expect(await dialog.findByText("选择时区")).toBeTruthy();
+
+  late.resolve(Response.json({ site: { timezone: "Pacific/Kiritimati" } }));
+  await dialog.findByDisplayValue("2027-01-04 00:35");
+  await waitFor(() => expect(dialog.queryByText("选择时区")).toBeNull());
+
+  // 推进时钟使当前默认时间过期，触发校验错误后点周日联动顺延并清除错误
+  vi.setSystemTime(new Date("2027-01-03T10:36:00Z"));
+  fireEvent.change(dialog.getByLabelText(/任务名称/), { target: { value: "过期后切星期" } });
+  await select(dialog, "编排模板", "节点检查 · 修订 5");
+  save(dialog);
+  expect(await dialog.findByText("首次执行时间须晚于所选时区的当前时间。")).toBeTruthy();
+  fireEvent.click(dialog.getByText("周日"));
+  await waitFor(() => expect(dialog.getByDisplayValue("2027-01-10 00:35")).toBeTruthy());
+  await waitFor(() => expect(dialog.queryByText("首次执行时间须晚于所选时区的当前时间。")).toBeNull());
+});
