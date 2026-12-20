@@ -804,7 +804,7 @@ func (s *Service) executeFlowAction(w http.ResponseWriter, r *http.Request, acti
 		}
 		if e == nil && in.Key != "" && len(downstreamSkipped) > 0 {
 			_, e = tx.ExecContext(ctx, `UPDATE flow_steps SET state='pending', reason=''
- WHERE project_id=$1 AND run_id=$2 AND state='skipped' AND key=ANY($3::text[])`, p, id, pq.Array(downstreamSkipped))
+ WHERE project_id=$1 AND run_id=$2 AND state='skipped' AND release_id IS NULL AND key=ANY($3::text[])`, p, id, pq.Array(downstreamSkipped))
 		}
 		if e == nil {
 			_, e = tx.ExecContext(ctx, `UPDATE flow_runs SET state='running', ended_at=NULL WHERE project_id=$1 AND id=$2`, p, id)
@@ -949,9 +949,13 @@ func retryableDownstreamSkipped(spec flowSpec, states map[string]string, rootKey
 // retryFlowStepsTx resets failed or skipped steps (one step when key is set)
 // and returns how many it reset plus the keys of deploy steps that immediately
 // entered running via a derived retry release (so the caller records the retry/resume
-// action event before the step running events). A deploy step whose release ran
-// gets a retry release of only its failed or cancelled nodes (R-04); a step that
-// never released, or whose nodes can no longer be retried, runs again from the template.
+// action event before the step running events). A deploy step that already created
+// a release derives a retry release of only its failed or cancelled nodes (R-04);
+// if derivation is rejected (e.g. superseded by a newer release or no retryable
+// targets remain), it returns that error without clearing release_id or falling
+// back to a full template re-release, rolling back the enclosing transaction
+// atomically across all branches. Steps that never created a release (pre-dispatch
+// failures, rejected checkpoints, skipped downstream steps) reset to pending cleanly.
 func (s *Service) retryFlowStepsTx(ctx context.Context, tx *sql.Tx, p, id, key, actor string) (int, []string, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT s.key,s.state,COALESCE(s.release_id,''),COALESCE(r.status,'')
  FROM flow_steps s LEFT JOIN release_records r ON r.id=s.release_id AND r.project_id=s.project_id
@@ -977,21 +981,21 @@ func (s *Service) retryFlowStepsTx(ctx context.Context, tx *sql.Tx, p, id, key, 
 	}
 	var restarted []string
 	for _, x := range steps {
-		if x.state == "failed" && x.release != "" && (x.status == "failed" || x.status == "cancelled") && s.Releases != nil {
+		if x.release != "" {
+			if (x.status != "failed" && x.status != "cancelled") || s.Releases == nil {
+				return 0, nil, httpx.ReleaseConflict("原发布当前状态不允许重试，已保留原记录")
+			}
 			idem := "flow-retry-" + id + "-" + x.key + "-" + store.UID()[:8]
 			rid, _, derr := s.Releases.DeriveReleaseTx(ctx, tx, p, x.release, actor, "retry", idem)
-			if derr == nil {
-				if _, err := tx.ExecContext(ctx, `UPDATE flow_steps SET state='running', release_id=$4, reason=$5 WHERE project_id=$1 AND run_id=$2 AND key=$3`,
-					p, id, x.key, rid, "只重试未成功的节点"); err != nil {
-					return 0, nil, err
-				}
-				restarted = append(restarted, x.key)
-				continue
-			}
-			var business *httpx.ReleaseError
-			if !errors.As(derr, &business) {
+			if derr != nil {
 				return 0, nil, derr
 			}
+			if _, err := tx.ExecContext(ctx, `UPDATE flow_steps SET state='running', release_id=$4, reason=$5 WHERE project_id=$1 AND run_id=$2 AND key=$3`,
+				p, id, x.key, rid, "只重试未成功的节点"); err != nil {
+				return 0, nil, err
+			}
+			restarted = append(restarted, x.key)
+			continue
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE flow_steps SET state='pending', release_id=NULL, reason='' WHERE project_id=$1 AND run_id=$2 AND key=$3`, p, id, x.key); err != nil {
 			return 0, nil, err

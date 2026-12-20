@@ -405,3 +405,256 @@ func TestScheduleCompletedRejectsUpdatePostgres(t *testing.T) {
 		t.Fatalf("completed schedule was altered by rejected PUT: %+v", detail)
 	}
 }
+
+// TestFlowSupersededRetryConflictAtomicityAndPreDispatchRecoveryPostgres verifies:
+//  1. When a failed deploy step already created a release whose failed node(s) have
+//     been superseded by a newer release (or blocked), retry and resume MUST return
+//     HTTP 409, preserve the original run/step state and release_id, and create zero
+//     extra release_records / release_tasks / flow_events (never falling back to a full
+//     template re-release that replays already-succeeded nodes).
+//  2. Multi-branch atomicity: when resume/retry spans a retryable branch (a1) and a
+//     superseded branch (b1), the entire transaction rolls back cleanly — neither branch
+//     commits partial retry releases or state resets; retrying only a1 still succeeds.
+//  3. Pre-dispatch recoverable failure (release_id IS NULL, e.g. node temporarily offline
+//     before AdvanceFlow created any release) still resets to pending and succeeds once
+//     the node is re-enabled.
+func TestFlowSupersededRetryConflictAtomicityAndPreDispatchRecoveryPostgres(t *testing.T) {
+	ctx := context.Background()
+	h := sampleproduct.NewClusterHarness(t, 0)
+
+	ids := make([]string, 4)
+	toks := make([]string, 4)
+	for i := range ids {
+		var n struct {
+			ID    string `json:"id"`
+			Token string `json:"token"`
+		}
+		h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/nodes", map[string]any{
+			"name":        "sup-node-" + string(rune('1'+i)),
+			"environment": "staging",
+			"address":     "192.0.2." + string(rune('4'+i)) + "1",
+		}, http.StatusCreated, &n)
+		ids[i], toks[i] = n.ID, n.Token
+	}
+
+	payload := []byte("superseded-guard-payload")
+	sum := sha256.Sum256(payload)
+	artID := store.UID()
+	if _, err := h.EnvDB().ExecContext(ctx, `INSERT INTO software_artifacts(
+ id, project_id, app_id, artifact_type, name, version, filename, storage_kind, digest, size_bytes, body, created_by
+) VALUES($1,$2,$3,'release','sup-svc','1.0.0','sup-svc.bin','inline',$4,$5,$6,'admin')`,
+		artID, h.EnvID, h.EnvServer().LegacyAppID(), hex.EncodeToString(sum[:]), len(payload), payload); err != nil {
+		t.Fatal(err)
+	}
+	var cfg struct {
+		VersionID string `json:"versionId"`
+	}
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/configs", map[string]any{
+		"name": "sup-cfg", "environment": "staging", "content": "S=1\n",
+	}, http.StatusCreated, &cfg)
+
+	flowSvc := h.Server.FlowService()
+	startRun := func(tplID string, rev int) string {
+		t.Helper()
+		resp := h.DoRaw(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/workflows/runs", map[string]any{
+			"template": tplID, "revision": rev,
+		}, map[string]string{"Idempotency-Key": "sup-run-" + store.UID()})
+		raw, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusCreated {
+			t.Fatalf("start run status=%d body=%s", resp.StatusCode, string(raw))
+		}
+		var out struct {
+			ID string `json:"id"`
+		}
+		_ = json.Unmarshal(raw, &out)
+		if err := flowSvc.AdvanceFlow(ctx, h.EnvID, out.ID); err != nil {
+			t.Fatal(err)
+		}
+		return out.ID
+	}
+	stepInfo := func(runID, key string) (string, string, string) {
+		t.Helper()
+		var rs, ss, rid string
+		if err := h.DB.QueryRowContext(ctx, `SELECT r.state, s.state, COALESCE(s.release_id,'')
+ FROM flow_runs r JOIN flow_steps s ON s.project_id=r.project_id AND s.run_id=r.id
+ WHERE r.project_id=$1 AND r.id=$2 AND s.key=$3`, h.EnvID, runID, key).Scan(&rs, &ss, &rid); err != nil {
+			t.Fatal(err)
+		}
+		return rs, ss, rid
+	}
+	dbCounts := func(runID string) (releases, tasks, events int) {
+		t.Helper()
+		if err := h.DB.QueryRowContext(ctx, `SELECT
+ (SELECT count(*) FROM release_records WHERE project_id=$1),
+ (SELECT count(*) FROM release_tasks WHERE release_id IN (SELECT id FROM release_records WHERE project_id=$1)),
+ (SELECT count(*) FROM flow_events WHERE project_id=$1 AND run_id=$2)`, h.EnvID, runID).Scan(&releases, &tasks, &events); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+
+	// 1) Multi-branch template: branch A (a1 on node0+node1 -> a2), branch B (b1 on node2+node3 -> b2).
+	var multiTpl struct {
+		ID       string `json:"id"`
+		Revision int    `json:"revision"`
+	}
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/workflows/templates", map[string]any{
+		"expectedRevision": 0,
+		"spec": map[string]any{
+			"name": "sup-multi-branch",
+			"steps": []map[string]any{
+				{"key": "a1", "kind": "deploy", "after": []string{}, "release": map[string]any{
+					"name": "branch-a1", "application": "sup-app-a", "environment": "staging",
+					"artifactId": artID, "configVersionId": cfg.VersionID, "nodeIds": []string{ids[0], ids[1]},
+				}},
+				{"key": "a2", "kind": "checkpoint", "after": []string{"a1"}},
+				{"key": "b1", "kind": "deploy", "after": []string{}, "release": map[string]any{
+					"name": "branch-b1", "application": "sup-app-b", "environment": "staging",
+					"artifactId": artID, "configVersionId": cfg.VersionID, "nodeIds": []string{ids[2], ids[3]},
+				}},
+				{"key": "b2", "kind": "checkpoint", "after": []string{"b1"}},
+			},
+		},
+	}, http.StatusCreated, &multiTpl)
+
+	// Run A: on a1 (node0 ok, node1 fail); on b1 (node2 ok, node3 fail).
+	runA := startRun(multiTpl.ID, multiTpl.Revision)
+	for i, status := range []string{"succeeded", "failed", "succeeded", "failed"} {
+		w := claimNode(t, h, ids[i], toks[i])
+		if w == nil {
+			t.Fatalf("runA missing work for node %d", i)
+		}
+		reportNode(t, h, ids[i], toks[i], w.TaskID, w.LeaseToken, status)
+	}
+	if err := flowSvc.AdvanceFlow(ctx, h.EnvID, runA); err != nil {
+		t.Fatal(err)
+	}
+	rsA, ssA1, origRelA1 := stepInfo(runA, "a1")
+	_, ssB1, origRelB1 := stepInfo(runA, "b1")
+	if rsA != "failed" || ssA1 != "failed" || ssB1 != "failed" || origRelA1 == "" || origRelB1 == "" {
+		t.Fatalf("unexpected runA state: run=%s a1=%s/%s b1=%s/%s", rsA, ssA1, origRelA1, ssB1, origRelB1)
+	}
+
+	// Supersede ONLY branch B (sup-app-b on node2 + node3) with a newer succeeded release!
+	var bOnlyTpl struct {
+		ID       string `json:"id"`
+		Revision int    `json:"revision"`
+	}
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/workflows/templates", map[string]any{
+		"expectedRevision": 0,
+		"spec": map[string]any{
+			"name": "sup-b-supersede",
+			"steps": []map[string]any{
+				{"key": "b_new", "kind": "deploy", "after": []string{}, "release": map[string]any{
+					"name": "b-newer", "application": "sup-app-b", "environment": "staging",
+					"artifactId": artID, "configVersionId": cfg.VersionID, "nodeIds": []string{ids[2], ids[3]},
+				}},
+			},
+		},
+	}, http.StatusCreated, &bOnlyTpl)
+	runB := startRun(bOnlyTpl.ID, bOnlyTpl.Revision)
+	for _, i := range []int{2, 3} {
+		w := claimNode(t, h, ids[i], toks[i])
+		if w == nil {
+			t.Fatalf("runB missing work for node %d", i)
+		}
+		reportNode(t, h, ids[i], toks[i], w.TaskID, w.LeaseToken, "succeeded")
+	}
+	if err := flowSvc.AdvanceFlow(ctx, h.EnvID, runB); err != nil {
+		t.Fatal(err)
+	}
+
+	relBefore, taskBefore, evtBefore := dbCounts(runA)
+
+	// 1a) Single-step retry on superseded b1 -> HTTP 409, zero DB writes, original release_id preserved!
+	for _, ep := range []struct {
+		path string
+		body map[string]any
+	}{
+		{"/api/v1/environments/" + h.EnvID + "/workflows/runs/" + runA + "/actions/retry", map[string]any{"key": "b1"}},
+		{"/api/v1/environments/" + h.EnvID + "/workflows/runs/" + runA + "/actions/retry", map[string]any{}},
+		{"/api/v1/environments/" + h.EnvID + "/workflows/runs/" + runA + "/actions/resume", map[string]any{}},
+	} {
+		h.API(http.MethodPost, ep.path, ep.body, http.StatusConflict, nil)
+		if err := flowSvc.AdvanceFlow(ctx, h.EnvID, runA); err != nil {
+			t.Fatal(err)
+		}
+		relAfter, taskAfter, evtAfter := dbCounts(runA)
+		curRun, curA1, curRelA1 := stepInfo(runA, "a1")
+		_, curB1, curRelB1 := stepInfo(runA, "b1")
+		_, curA2, _ := stepInfo(runA, "a2")
+		_, curB2, _ := stepInfo(runA, "b2")
+		if relAfter != relBefore || taskAfter != taskBefore || evtAfter != evtBefore ||
+			curRun != "failed" || curA1 != "failed" || curB1 != "failed" || curA2 != "skipped" || curB2 != "skipped" ||
+			curRelA1 != origRelA1 || curRelB1 != origRelB1 {
+			t.Fatalf("rejected %s mutated state/DB (atomicity broken): rel %d->%d task %d->%d evt %d->%d run=%s a1=%s(%s) b1=%s(%s) a2=%s b2=%s",
+				ep.path, relBefore, relAfter, taskBefore, taskAfter, evtBefore, evtAfter,
+				curRun, curA1, curRelA1, curB1, curRelB1, curA2, curB2)
+		}
+	}
+
+	// 1b) Selective retry of ONLY unaffected branch a1 MUST still succeed and retry ONLY failed node1 (R-04)!
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/workflows/runs/"+runA+"/actions/retry", map[string]any{"key": "a1"}, http.StatusOK, nil)
+	if w := claimNode(t, h, ids[0], toks[0]); w != nil {
+		t.Fatal("already-succeeded node0 must not receive retry task")
+	}
+	w1 := claimNode(t, h, ids[1], toks[1])
+	if w1 == nil {
+		t.Fatal("failed node1 should receive selective a1 retry task")
+	}
+	reportNode(t, h, ids[1], toks[1], w1.TaskID, w1.LeaseToken, "succeeded")
+	if err := flowSvc.AdvanceFlow(ctx, h.EnvID, runA); err != nil {
+		t.Fatal(err)
+	}
+	_, curA1, _ := stepInfo(runA, "a1")
+	_, curA2, _ := stepInfo(runA, "a2")
+	_, curB1, curRelB1 := stepInfo(runA, "b1")
+	if curA1 != "succeeded" || curA2 != "waiting" || curB1 != "failed" || curRelB1 != origRelB1 {
+		t.Fatalf("selective a1 retry unexpected states: a1=%s a2=%s b1=%s(%s)", curA1, curA2, curB1, curRelB1)
+	}
+
+	// 2) Pre-dispatch recoverable failure (release_id IS NULL): node disabled before AdvanceFlow -> fails with NULL release_id -> re-enable node -> retry succeeds!
+	var preTpl struct {
+		ID       string `json:"id"`
+		Revision int    `json:"revision"`
+	}
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/workflows/templates", map[string]any{
+		"expectedRevision": 0,
+		"spec": map[string]any{
+			"name": "pre-dispatch-recoverable",
+			"steps": []map[string]any{
+				{"key": "d_pre", "kind": "deploy", "after": []string{}, "release": map[string]any{
+					"name": "pre-fail", "application": "sup-app-pre", "environment": "staging",
+					"artifactId": artID, "configVersionId": cfg.VersionID, "nodeIds": []string{ids[0]},
+				}},
+			},
+		},
+	}, http.StatusCreated, &preTpl)
+	// Offline node0 right after template save so AdvanceFlow fails BEFORE creating any release record.
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/nodes/"+ids[0]+"/offline", nil, http.StatusOK, nil)
+	runPre := startRun(preTpl.ID, preTpl.Revision)
+	rsPre, ssPre, ridPre := stepInfo(runPre, "d_pre")
+	if rsPre != "failed" || ssPre != "failed" || ridPre != "" {
+		t.Fatalf("expected pre-dispatch failure with empty release_id, got run=%s step=%s rel=%q", rsPre, ssPre, ridPre)
+	}
+	// Re-enable node0, then retry -> must reset pending, create release, and succeed!
+	if _, err := h.DB.ExecContext(ctx, `UPDATE node_agents SET disabled_at=NULL WHERE project_id=$1 AND id=$2`, h.EnvID, ids[0]); err != nil {
+		t.Fatal(err)
+	}
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/workflows/runs/"+runPre+"/actions/retry", map[string]any{}, http.StatusOK, nil)
+	if err := flowSvc.AdvanceFlow(ctx, h.EnvID, runPre); err != nil {
+		t.Fatal(err)
+	}
+	wPre := claimNode(t, h, ids[0], toks[0])
+	if wPre == nil {
+		t.Fatal("expected recoverable pre-dispatch step to dispatch release on retry")
+	}
+	reportNode(t, h, ids[0], toks[0], wPre.TaskID, wPre.LeaseToken, "succeeded")
+	if err := flowSvc.AdvanceFlow(ctx, h.EnvID, runPre); err != nil {
+		t.Fatal(err)
+	}
+	if rs, ss, rid := stepInfo(runPre, "d_pre"); rs != "succeeded" || ss != "succeeded" || rid == "" {
+		t.Fatalf("pre-dispatch retry did not recover cleanly: run=%s step=%s rel=%q", rs, ss, rid)
+	}
+}
