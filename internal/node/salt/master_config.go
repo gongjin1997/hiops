@@ -20,6 +20,7 @@ import (
 
 	"github.com/lib/pq"
 	auditpkg "hiops/internal/audit"
+	cmdbhost "hiops/internal/cmdb/host"
 	"hiops/internal/keyring"
 	"hiops/internal/outbound"
 	"hiops/internal/store"
@@ -79,6 +80,7 @@ func configAudit(ctx context.Context, tx *sql.Tx, r *http.Request, v httpx.Porta
 type masterProbe struct {
 	id, revision               int64
 	endpoint, ip, user, module string
+	v1                         bool
 	secret                     []byte
 }
 
@@ -208,16 +210,10 @@ func (s saltService) masterOperation(r *http.Request, v httpx.PortalViewer, in h
 	id := int64(httpx.IntVal(in["id"]))
 	var out httpx.JSONMap
 	if op == "" {
-		res, err := tx.ExecContext(r.Context(), "DELETE FROM node_salt_masters WHERE id=$1", id)
-		if err != nil {
-			return nil, err
-		}
-		n, err := res.RowsAffected()
-		if err != nil {
-			return nil, err
-		}
-		if n == 0 {
+		if err := DeleteMasterTx(r.Context(), tx, id, v.ID); errors.Is(err, sql.ErrNoRows) {
 			return nil, configError("删除对象不存在")
+		} else if err != nil {
+			return nil, err
 		}
 		out = httpx.SystemOK("删除成功", nil)
 		out["id"] = id
@@ -287,10 +283,11 @@ func (s saltService) saveMaster(r *http.Request, tx *sql.Tx, v httpx.PortalViewe
 		if n < 6 || n > 30 {
 			return 0, nil, configError("密码长度应该在6-30")
 		}
-		secret, err = keyring.SealCredential(s.configKey, "master/"+v.Environment+"/"+strconv.FormatInt(id, 10), pass)
+		secret, err = keyring.SealCredential(s.configKey, keyring.SaltMasterOwner(v.Environment, id, ip, false), pass)
 		if err != nil {
 			return 0, nil, configError("需要安装实例凭据密钥")
 		}
+		delete(props, "source")
 	} else if !edit || oldIP != ip || oldAPI != api || oldUser != user {
 		return 0, nil, configError("登记或更换连接身份时需要提供密码")
 	}
@@ -322,15 +319,57 @@ func (s saltService) saveMaster(r *http.Request, tx *sql.Tx, v httpx.PortalViewe
 	return id, record, e
 }
 
+// DeleteMasterTx locks the registration before taking a snapshot. Binding
+// writers hold a shared lock on this row, so no new grant can slip in.
+func DeleteMasterTx(ctx context.Context, tx *sql.Tx, masterID int64, actor string) error {
+	var id int64
+	if err := tx.QueryRowContext(ctx, `SELECT id FROM node_salt_masters WHERE id=$1 FOR UPDATE`, masterID).Scan(&id); err != nil {
+		return err
+	}
+	// Unbinding keeps the allowed master list for later reuse. A deleted
+	// registration must be removed even from those previously unbound hosts.
+	rows, err := tx.QueryContext(ctx, `SELECT h.payload->>'appid', h.id FROM cmdb_instances h
+ WHERE h.kind='cmdb_host_t' AND h.payload->>'appid' IS NOT NULL AND (
+ h.payload->>'salt_master_id'=$1::bigint::text OR
+ $1::bigint::text=ANY(regexp_split_to_array(btrim(coalesce(h.payload->>'pip','')),'\s*,\s*')) OR
+ EXISTS (SELECT 1 FROM node_salt_minion_bindings b WHERE b.app_id=h.payload->>'appid' AND b.asset_id=h.id AND b.master_id=$1))
+ ORDER BY 1,2 FOR UPDATE OF h`, id)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	type binding struct{ app, asset string }
+	var affected []binding
+	for rows.Next() {
+		var b binding
+		if err = rows.Scan(&b.app, &b.asset); err != nil {
+			return err
+		}
+		affected = append(affected, b)
+	}
+	if err = rows.Err(); err != nil {
+		return err
+	}
+	if _, err = tx.ExecContext(ctx, `DELETE FROM node_salt_masters WHERE id=$1`, id); err != nil {
+		return err
+	}
+	for _, b := range affected {
+		if err = cmdbhost.ClearDeletedSaltMasterTx(ctx, tx, b.app, b.asset, id, actor); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (s saltService) probeMasters(ctx context.Context, environment string, source string, args []any) error {
-	rows, e := s.db.QueryContext(ctx, "SELECT id,revision,endpoint,host(address),username,coalesce(properties->>'authmodule','pam'),secret"+source+" ORDER BY id", args...)
+	rows, e := s.db.QueryContext(ctx, "SELECT id,revision,endpoint,host(address),username,coalesce(properties->>'authmodule','pam'),coalesce(properties->>'source'='api_v1',false),secret"+source+" ORDER BY id", args...)
 	if e != nil {
 		return e
 	}
 	var records []masterProbe
 	for rows.Next() {
 		var x masterProbe
-		if e = rows.Scan(&x.id, &x.revision, &x.endpoint, &x.ip, &x.user, &x.module, &x.secret); e != nil {
+		if e = rows.Scan(&x.id, &x.revision, &x.endpoint, &x.ip, &x.user, &x.module, &x.v1, &x.secret); e != nil {
 			rows.Close()
 			return e
 		}
@@ -345,8 +384,8 @@ func (s saltService) probeMasters(ctx context.Context, environment string, sourc
 		if e := ctx.Err(); e != nil {
 			return e
 		}
-		pass, e := keyring.OpenCredential(s.configKey, "master/"+environment+"/"+strconv.FormatInt(x.id, 10), x.secret)
-		if e != nil {
+		pass, e := keyring.OpenCredential(s.configKey, keyring.SaltMasterOwner(environment, x.id, x.ip, x.v1), x.secret)
+		if e != nil || pass == "" {
 			return configError("主节点凭据无法读取")
 		}
 		state := "fail"

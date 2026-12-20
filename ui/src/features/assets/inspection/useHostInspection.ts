@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { runBatches } from "./batches";
 import { check, failure, invalidates, type FileCheck } from "./requests";
 import type { Access } from "./useScope";
@@ -91,5 +91,12 @@ export function useHostInspection({ env, allowed }: Access) {
     setRun(undefined);
     setError(undefined);
   }
-  return { run, start, recheck, stop, error, reset };
+
+  const revoke = useCallback(() => {
+    active.current?.abort();
+    active.current = null;
+    setRun(undefined);
+    setError(undefined);
+  }, []);
+  return { run, start, recheck, stop, error, reset, revoke };
 }

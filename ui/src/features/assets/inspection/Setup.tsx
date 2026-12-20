@@ -115,7 +115,7 @@ export function Setup({ env, allowed, onClose, onRun }: Props) {
             <Field label={L.sha} required><Input aria-label={L.sha} value={sha} placeholder={L.checksumLabel}
               onChange={e => { setSha(e.target.value); setError(undefined); }} /></Field>
           </> : owner && <>
-            <Hint>{owner.name} · {owner.address} · {owner.id}</Hint>
+            <Hint><span title={owner.id}>{owner.name} · {owner.address}</span></Hint>
             {files.loading && <span role="status">{L.loadingRules}</span>}
             {files.error && <Flex gap={8} wrap align="center"><Notice type="error">{files.error}</Notice>
               <Button onClick={() => changeFile("rule")}>{msg.common.retry}</Button></Flex>}

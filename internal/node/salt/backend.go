@@ -7,7 +7,6 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"strconv"
 	"sync"
 	"time"
 
@@ -32,7 +31,10 @@ type SaltBackend struct {
 	now         func() time.Time
 }
 
-type saltMasterKey struct{ id, revision int64 }
+type saltMasterKey struct {
+	id, revision int64
+	canonicalV1  bool
+}
 type saltToken struct {
 	value     string
 	expires   time.Time
@@ -77,7 +79,7 @@ func (s *SaltBackend) Login(ctx context.Context, m SaltMaster) error {
 }
 
 func (s *SaltBackend) token(ctx context.Context, m SaltMaster, rejected *saltToken) (*saltToken, error) {
-	key := saltMasterKey{m.ID, m.Revision}
+	key := saltMasterKey{id: m.ID, revision: m.Revision, canonicalV1: m.canonicalV1}
 	for {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -148,8 +150,8 @@ func (s *SaltBackend) token(ctx context.Context, m SaltMaster, rejected *saltTok
 
 func (s *SaltBackend) fetch(ctx context.Context, m SaltMaster) (string, time.Time, error) {
 	var none time.Time
-	password, err := keyring.OpenCredential(s.key, "master/"+s.environment+"/"+strconv.FormatInt(m.ID, 10), m.credential)
-	if err != nil {
+	password, err := keyring.OpenCredential(s.key, keyring.SaltMasterOwner(s.environment, m.ID, m.ip, m.canonicalV1), m.credential)
+	if err != nil || password == "" {
 		return "", none, ErrSaltUpstream
 	}
 	var login struct {
@@ -186,7 +188,7 @@ func (s *SaltBackend) fetch(ctx context.Context, m SaltMaster) (string, time.Tim
 }
 
 func (s *SaltBackend) Ping(ctx context.Context, target SaltTarget) (bool, error) {
-	if !exactSaltMinion.MatchString(target.Minion) {
+	if !ValidMinionID(target.Minion) {
 		return false, ErrSaltUpstream
 	}
 	token, err := s.token(ctx, target.Master, nil)

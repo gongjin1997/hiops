@@ -10,10 +10,19 @@ import { internalError } from "@/foundation";
 export const nodeLimit = 200;
 export const masterLimit = 100;
 
-export function canInspect(nav: Navigation | undefined, env: string) {
-  return !!env && nav?.environmentId === env && ["node.agent:read", "node.inspect:execute"].every(
+export function hasNodeAccess(nav: Navigation | undefined, env: string, ...extra: string[]) {
+  return !!env && nav?.environmentId === env && ["node.agent:read", ...extra].every(
     key => nav.permissions?.includes(key) && nav.envPermissions?.includes(key),
   );
+}
+
+export function canInspect(nav: Navigation | undefined, env: string) {
+  return hasNodeAccess(nav, env, "node.inspect:execute");
+}
+
+/** 按主机逐台巡检还要求当前环境资产查看权。 */
+export function canInspectHosts(nav: Navigation | undefined, env: string) {
+  return hasNodeAccess(nav, env, "node.inspect:execute", "cmdb.asset:read");
 }
 
 // 旧版只返回当页计数，整体数量必须同时由服务端返回。
@@ -66,6 +75,13 @@ export function useInspection(env: string, actor: string, subject?: string) {
       me?.status === "success" && me.data?.user.id === actor && me.data.user.subjectType === subject;
   }, [actor, client, env, subject]);
 
+  const hostAllowed = useCallback(() => {
+    const nav = client.getQueryState<Navigation>(authKeys.navigation(env));
+    const me = client.getQueryState<Me>(authKeys.me);
+    return nav?.status === "success" && nav.fetchStatus === "idle" && canInspectHosts(nav.data, env) &&
+      me?.status === "success" && me.data?.user.id === actor && me.data.user.subjectType === subject;
+  }, [actor, client, env, subject]);
+
   async function start(history: Position[] = []) {
     if (!allowed() || active.current) return;
     const controller = new AbortController();
@@ -95,5 +111,5 @@ export function useInspection(env: string, actor: string, subject?: string) {
       masters: (history.at(-1)?.masters ?? 0) + page.saltMasters }]);
   }
   const previous = () => { if (history.length) void start(history.slice(0, -1)); };
-  return { ...result, start, allowed, next, previous, page: history.length + 1, clear: () => setResult({}) };
+  return { ...result, start, allowed, hostAllowed, next, previous, page: history.length + 1, clear: () => setResult({}) };
 }

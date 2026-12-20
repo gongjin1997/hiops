@@ -7,7 +7,7 @@ import { msg } from "@/i18n";
 import { ChannelTags } from "@/components/HostPicker/HostPicker";
 import { HostActionModal, useHostWriteAccess, type HostAction } from "../hostForms";
 import M from "../hostMessages.json";
-import { usePermissions } from "@/lib/auth";
+import { useNavigation, usePermissions } from "@/lib/auth";
 import { envHref, useRequiredEnvId } from "@/lib/env";
 import { formatActorName } from "@/lib/format";
 import { usePageCrumbs } from "@/lib/page/meta";
@@ -38,6 +38,7 @@ import {
   type ProcessDef,
 } from "../api";
 import { EnrollDrawer } from "../sections/EnrollDrawer";
+import { canInspect, hasNodeAccess } from "../sections/inspection";
 import { formatMemoryBytes } from "../util";
 import s from "../assets.module.css";
 import { type Column, ConfirmProvider, DataTable, DescriptionList, ErrorState, Hint, Mono, NotFound, Notice, ObjectSummary, OneTimeSecret, Panel, PaneSection, RowActions, SectionNav, SectionTitle, SplitPanel, Status, StatusDot, Time, TIME_WIDTH, useConfirm } from "@/foundation";
@@ -138,16 +139,18 @@ function OverviewTab({ env, host }: { env: string; host: Host }) {
 function ChannelTable({ env, host }: { env: string; host: Host }) {
   const CH = D.channels;
   const navigate = useNavigate();
-  const perms = usePermissions(env);
+  const nav = useNavigation(env);
   const confirm = useConfirm();
-  const canAgent = perms.has("node.agent:write");
-  const nodes = useAgentNodes(env, perms.has("node.agent:read"));
-  const bindings = useSaltBindings(env);
+  const canReadNode = !nav.error && hasNodeAccess(nav.data, env);
+  const canAgent = canReadNode && hasNodeAccess(nav.data, env, "node.agent:write");
+  const allowInspect = canReadNode && canInspect(nav.data, env);
+  const nodes = useAgentNodes(env, canReadNode);
+  const bindings = useSaltBindings(env, canReadNode);
   const [enrollOpen, setEnrollOpen] = useState(false);
   const [rotated, setRotated] = useState<{ name: string; token: string } | null>(null);
 
-  const agent = (nodes.data ?? []).find((n) => n.id === host.goNodeId || n.name === host.hostName || n.address === host.address);
-  const binding = (bindings.data ?? []).find((b) => b.assetId === host.id || b.hostName === host.hostName || b.hostIp === host.address);
+  const agent = canReadNode ? nodes.data?.find((n) => n.id === host.goNodeId) : undefined;
+  const binding = canReadNode ? bindings.data?.find((b) => b.assetId === host.id) : undefined;
 
   const rotate = useAction((id: string) => rotateNode(env, id), {
     invalidate: [assetKeys.nodes(env), assetKeys.hosts(env)],
@@ -177,7 +180,7 @@ function ChannelTable({ env, host }: { env: string; host: Host }) {
       key: "salt",
       channel: CH.salt,
       id: binding?.minionId ?? CH.notEnrolled,
-      status: <StatusDot tone={binding ? "success" : "neutral"}>{binding ? CH.saltStatus : CH.notEnrolled}</StatusDot>,
+      status: <StatusDot tone="neutral">{binding ? CH.saltStatus : CH.notEnrolled}</StatusDot>,
       master: binding ? CH.saltMaster(binding.masterIp) : undefined,
       kind: "salt",
     },
@@ -222,7 +225,7 @@ function ChannelTable({ env, host }: { env: string; host: Host }) {
         }
         return (
           <RowActions
-            actions={[{ key: "check", label: CH.checkSalt, onClick: () => navigate(envHref(env, "assets/nodes/inspection")) }]}
+            actions={[allowInspect && { key: "check", label: CH.checkSalt, onClick: () => navigate(envHref(env, "assets/nodes/inspection")) }]}
           />
         );
       },

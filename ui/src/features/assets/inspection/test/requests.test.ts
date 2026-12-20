@@ -87,3 +87,18 @@ it("概况区分本页与总量，缺失或矛盾的新计数不能用于翻页"
   for (const patch of [{ onlineTotal: 202 }, { masterTotal: -1 }, { masterTotal: undefined }, { nextCursor: "" }])
     expect(matchesReport({ ...report, ...patch }, "a")).toBe(false);
 });
+
+it("单台受管文件规则恰好 200 条通过，超过 200 条或规则版本重复均拒绝", async () => {
+  const makeRules = (count: number) => Array.from({ length: count }, (_, i) => ({
+    assetId: "2",
+    ruleVersion: `rule-${String(i + 1).padStart(3, "0")}`,
+    destination: `/opt/hiops/files/p609/f-${i + 1}.conf`,
+  }));
+  const duplicate = makeRules(2);
+  duplicate[1].ruleVersion = duplicate[0].ruleVersion;
+  mock({ items: makeRules(200) }, { items: makeRules(201) }, { items: duplicate });
+  const got = await rules(ctx, "2");
+  expect(got).toHaveLength(200);
+  await expect(rules(ctx, "2")).rejects.toThrow(L.wrongFile);
+  await expect(rules(ctx, "2")).rejects.toThrow(L.wrongFile);
+});

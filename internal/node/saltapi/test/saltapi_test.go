@@ -13,6 +13,18 @@ import (
 	"hiops/internal/testkit/sampleproduct"
 )
 
+func createSaltAsset(t *testing.T, h *sampleproduct.ClusterHarness, name, ip string) string {
+	t.Helper()
+	var row struct {
+		ID string `json:"id"`
+	}
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/hosts", map[string]any{"hostName": name, "address": ip}, http.StatusCreated, &row)
+	if row.ID == "" {
+		t.Fatal("missing host id")
+	}
+	return row.ID
+}
+
 func TestSaltV1AndGatewayV1P510P511Postgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 1)
 	h.AllowLocalOutbound()
@@ -48,11 +60,12 @@ func TestSaltV1AndGatewayV1P510P511Postgres(t *testing.T) {
 	}
 	_ = json.Unmarshal(rawMaster, &master)
 
-	// 2. Minion binding CRUD.
+	// 2. Minion binding CRUD on a separate asset from the Go Agent.
+	asset := createSaltAsset(t, h, "salt-v1-host", "192.0.2.111")
 	h.API(http.MethodPut, fmt.Sprintf("/api/v1/environments/%s/salt/bindings", envID), map[string]any{
-		"assetId":  "asset-host-1",
-		"hostName": h.Agents[0].Name,
-		"hostIp":   "192.0.2.11",
+		"assetId":  asset,
+		"hostName": "salt-v1-host",
+		"hostIp":   "192.0.2.111",
 		"masterId": master.ID,
 		"minionId": "minion-sample-1",
 	}, http.StatusOK, nil)
@@ -62,7 +75,7 @@ func TestSaltV1AndGatewayV1P510P511Postgres(t *testing.T) {
 	sum := sha256.Sum256([]byte("app.conf=ok\n"))
 	digest := hex.EncodeToString(sum[:])
 	badFile := h.DoRaw(http.MethodPut, fmt.Sprintf("/api/v1/environments/%s/salt/managed-files", envID), map[string]any{
-		"assetId":     "asset-host-1",
+		"assetId":     asset,
 		"source":      "/etc/shadow",
 		"destination": "/etc/shadow",
 		"sha256":      digest,
@@ -75,7 +88,7 @@ func TestSaltV1AndGatewayV1P510P511Postgres(t *testing.T) {
 		RuleVersion string `json:"ruleVersion"`
 	}
 	h.API(http.MethodPut, fmt.Sprintf("/api/v1/environments/%s/salt/managed-files", envID), map[string]any{
-		"assetId":     "asset-host-1",
+		"assetId":     asset,
 		"source":      "salt://file/app.conf",
 		"destination": "/opt/hiops/files/dst/app.conf",
 		"sha256":      digest,

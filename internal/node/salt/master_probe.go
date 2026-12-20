@@ -3,7 +3,6 @@ package salt
 import (
 	"context"
 	"database/sql"
-	"strconv"
 
 	"hiops/internal/keyring"
 )
@@ -13,13 +12,17 @@ import (
 func ProbeRegisteredMaster(ctx context.Context, db *sql.DB, environment, key string, id, revision int64) (bool, error) {
 	var m masterProbe
 	err := db.QueryRowContext(ctx, `SELECT id,revision,endpoint,host(address),username,
- coalesce(properties->>'authmodule','pam'),secret FROM node_salt_masters WHERE id=$1 AND revision=$2`, id, revision).
-		Scan(&m.id, &m.revision, &m.endpoint, &m.ip, &m.user, &m.module, &m.secret)
+ coalesce(properties->>'authmodule','pam'),coalesce(properties->>'source'='api_v1',false),secret
+ FROM node_salt_masters WHERE id=$1 AND revision=$2`, id, revision).
+		Scan(&m.id, &m.revision, &m.endpoint, &m.ip, &m.user, &m.module, &m.v1, &m.secret)
 	if err != nil {
 		return false, err
 	}
-	pass, err := keyring.OpenCredential(key, "master/"+environment+"/"+strconv.FormatInt(m.id, 10), m.secret)
-	if err != nil {
+	pass, err := keyring.OpenCredential(key, keyring.SaltMasterOwner(environment, m.id, m.ip, m.v1), m.secret)
+	if err != nil || pass == "" {
+		if err == nil {
+			return false, ErrSaltUpstream
+		}
 		return false, err
 	}
 	ok := masterOnline(ctx, m, pass)
