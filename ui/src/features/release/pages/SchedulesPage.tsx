@@ -27,7 +27,7 @@ import {
   type ScheduleRecord,
 } from "../api";
 import { labelOf, statusOf } from "@/lib/status";
-import { middleEllipsis } from "@/lib/format";
+import { middleEllipsis, timeHint } from "@/lib/format";
 import { formatLocalStartDisplay } from "../util";
 import { atWeekday, localFormat, localTimeAt, occurrenceReasonText, parseLocalStart, ruleText, scheduleInput, zoneName, zoneOptions, type ScheduleFormValues } from "../schedule";
 import { useQueryClient } from "@tanstack/react-query";
@@ -48,15 +48,18 @@ const DISPLAY = "YYYY-MM-DD HH:mm:ss";
 function ScheduleTime({ value, site, plan }: { value?: string | null; site?: string; plan: string }) {
   if (!value) return msg.common.empty;
   const instant = new Date(value);
-  const date = localTimeAt(instant, site ?? "UTC");
+  const displayZone = site ?? "UTC";
+  const date = localTimeAt(instant, displayZone);
   if (!date) return msg.common.empty;
   const planned = localTimeAt(instant, plan);
+  const browserHint = timeHint(instant, displayZone);
   return (
     <Tooltip trigger={["hover", "focus"]} title={
       <Flex vertical gap={2}>
         {site && <span>{S.siteAt(site)}</span>}
         <span>{S.planAt(plan)}</span>
         <span>{S.plannedTime(planned?.format(DISPLAY) ?? msg.common.empty)}</span>
+        {browserHint && <span>{browserHint}</span>}
         <span>UTC {localTimeAt(instant, "UTC")?.format(DISPLAY)}</span>
       </Flex>
     }>
@@ -404,8 +407,13 @@ function ScheduleDrawer({ env, site, loadingSite, onClose, onCreated, session, e
   // 现场设置可能晚于抽屉到达。用户已指定时区或当地时间时，保留对应字段。
   useEffect(() => {
     if (!site || manualZone.current || editing) return;
-    form.setFieldValue("timezone", site);
-    if (!manualStart.current) form.setFieldValue("localStart", localTimeAt(new Date(), site, 30)?.startOf("minute"));
+    const fields: { name: keyof ScheduleFormValues; value: unknown; errors: string[] }[] = [
+      { name: "timezone", value: site, errors: [] },
+    ];
+    if (!manualStart.current) {
+      fields.push({ name: "localStart", value: localTimeAt(new Date(), site, 30)?.startOf("minute"), errors: [] });
+    }
+    form.setFields(fields);
   }, [form, site, editing]);
 
   const templateKey = Form.useWatch("templateKey", form);
@@ -566,7 +574,7 @@ function ScheduleDrawer({ env, site, loadingSite, onClose, onCreated, session, e
                 }
                 const localStart = atWeekday(base, Number(value), current);
                 changed({ localStart });
-                form.setFieldValue("localStart", localStart);
+                form.setFields([{ name: "localStart", value: localStart, errors: [] }]);
               }}
             />
           </Form.Item>
