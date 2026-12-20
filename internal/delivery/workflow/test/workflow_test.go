@@ -1907,3 +1907,42 @@ func TestP604ProjectPlanReportLedgerInventoryLinkagePostgres(t *testing.T) {
 		t.Fatalf("linked execution run missing succeeded host target %q: %+v", nodeName, runResp)
 	}
 }
+
+func TestP604ReportExportKeepsExecutionAndBothDigests(t *testing.T) {
+	item := workflow.PlanItem{
+		Seq: 1, ServiceName: "sample-orders", TargetKey: strings.Repeat("node", 12),
+		TemplateVersion: "tpl-2.1.0", ExecutionID: strings.Repeat("ab", 16),
+		ArtifactDigest: strings.Repeat("c", 64), RenderDigest: strings.Repeat("e", 64),
+	}
+	r := workflow.AcceptanceReport{Snapshot: workflow.AcceptanceSnapshot{Items: []workflow.PlanItem{item}}}
+	pdf := string(workflow.RenderReportPDF(r))
+	for _, val := range []string{"run=" + item.ExecutionID, "tpl=" + item.TemplateVersion, item.ArtifactDigest, item.RenderDigest} {
+		if !strings.Contains(pdf, val) {
+			t.Errorf("PDF missing %q", val)
+		}
+	}
+	for _, row := range strings.Split(pdf, "\n") {
+		if text, ok := strings.CutSuffix(row, ") Tj T*"); ok && len(text)-1 > 112 {
+			t.Errorf("PDF report line exceeds printable area: %d characters", len(text)-1)
+		}
+	}
+	raw, err := workflow.RenderReportXLSX(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	book, err := excelize.OpenReader(bytes.NewReader(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer book.Close()
+	rows, err := book.GetRows("服务部署与检查明细")
+	if err != nil || len(rows) < 2 {
+		t.Fatalf("detail sheet: %v", err)
+	}
+	for name, want := range map[string]string{"制品摘要": item.ArtifactDigest, "渲染摘要": item.RenderDigest, "执行编号": item.ExecutionID} {
+		i := slices.Index(rows[0], name)
+		if i < 0 || i >= len(rows[1]) || rows[1][i] != want {
+			t.Errorf("%s missing or mismatched", name)
+		}
+	}
+}
