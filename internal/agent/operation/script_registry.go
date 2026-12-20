@@ -160,12 +160,15 @@ func (a *agent) SyncScriptRegistry(ctx context.Context) error {
 
 	callCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
-	resp, err := a.RequestHeaders(callCtx, http.MethodGet, agentproto.ScriptRegistryPath, "", nil, http.Header{
-		agentproto.ScriptRegistryHeader: {agentproto.ScriptRegistryVersion},
-	})
+	header := http.Header{agentproto.ScriptRegistryHeader: {agentproto.ScriptRegistryVersion}}
+	if tag, _ := a.registryTag.Load().(string); tag != "" && a.HasSignedScriptCache() {
+		header.Set("If-None-Match", tag)
+	}
+	resp, err := a.RequestHeaders(callCtx, http.MethodGet, agentproto.ScriptRegistryPath, "", nil, header)
 	if err != nil {
 		var statusErr *transport.ResponseError
-		if errors.As(err, &statusErr) && (statusErr.Code == http.StatusNotFound || statusErr.Code == http.StatusMethodNotAllowed) {
+		if errors.As(err, &statusErr) && (statusErr.Code == http.StatusNotFound || statusErr.Code == http.StatusMethodNotAllowed || statusErr.Code == http.StatusNotModified) {
+			// 304: the cached, verified and acknowledged registry is current.
 			return nil
 		}
 		return err
@@ -227,6 +230,11 @@ func (a *agent) SyncScriptRegistry(ctx context.Context) error {
 	ackResp, ackErr := a.Request(ackCtx, http.MethodPost, agentproto.ScriptRegistryAckPath, "", bytes.NewReader(ackBody))
 	if ackErr == nil {
 		ackResp.Body.Close()
+		// Ask for changes only once the platform has this node's receipt;
+		// until then every sync fetches and acknowledges in full.
+		a.registryTag.Store(agentproto.ScriptRegistryETag(&bundle))
+	} else {
+		a.registryTag.Store("")
 	}
 	return nil
 }

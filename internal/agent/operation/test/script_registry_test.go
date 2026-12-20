@@ -83,6 +83,8 @@ func TestSignedScriptRegistrySyncAndExecuteWithoutManualFile(t *testing.T) {
 	var mu sync.Mutex
 	keyDelivered := false
 	var acked agentproto.ScriptRegistryAck
+	var fetches []string
+	acks := 0
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case agentproto.ScriptRegistryKeyPath:
@@ -101,10 +103,20 @@ func TestSignedScriptRegistrySyncAndExecuteWithoutManualFile(t *testing.T) {
 				IssuedAt:   time.Now().UTC(),
 			})
 		case agentproto.ScriptRegistryPath:
-			w.Header().Set("Content-Type", "application/json")
 			w.Header().Set(agentproto.ScriptKeyVersionHeader, "1")
+			mu.Lock()
+			fetches = append(fetches, r.Header.Get("If-None-Match"))
+			mu.Unlock()
+			if tag := agentproto.ScriptRegistryETag(&bundle); r.Header.Get("If-None-Match") == tag {
+				w.WriteHeader(http.StatusNotModified)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(bundle)
 		case agentproto.ScriptRegistryAckPath:
+			mu.Lock()
+			acks++
+			mu.Unlock()
 			_ = json.NewDecoder(r.Body).Decode(&acked)
 			w.WriteHeader(http.StatusOK)
 			_, _ = w.Write([]byte(`{"ok":true}`))
@@ -132,6 +144,15 @@ func TestSignedScriptRegistrySyncAndExecuteWithoutManualFile(t *testing.T) {
 	if acked.Revision != 7 || acked.KeyVersion != 1 || len(acked.Digests) != 1 || acked.Digests[0] != digest {
 		t.Fatalf("unexpected ack: %+v", acked)
 	}
+	// N-04: an unchanged registry is answered 304 and not re-acknowledged.
+	if err := a.SyncScriptRegistry(context.Background()); err != nil {
+		t.Fatalf("second sync failed: %v", err)
+	}
+	mu.Lock()
+	if len(fetches) != 2 || fetches[0] != "" || fetches[1] != agentproto.ScriptRegistryETag(&bundle) || acks != 1 {
+		t.Fatalf("conditional sync: fetches=%q acks=%d", fetches, acks)
+	}
+	mu.Unlock()
 
 	work := &agentproto.OperationWork{
 		Kind:         "runscript",

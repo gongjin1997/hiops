@@ -89,13 +89,28 @@ func (s *Service) fetchSignedScriptRegistry(w http.ResponseWriter, r *http.Reque
 			httpx.InternalError(w, err)
 			return
 		}
-		httpx.WriteJSON(w, http.StatusOK, bundle)
+		writeScriptRegistry(w, r, &bundle, keyState.PendingDelivery)
 		return
 	}
 	bundle, err := BuildSignedScriptRegistryTx(r.Context(), tx, a.project, a.app, a.id, a.env, keyState.Key, keyState.KeyVersion, keyState.LegacyImported)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
+	}
+	writeScriptRegistry(w, r, &bundle, keyState.PendingDelivery)
+}
+
+// writeScriptRegistry answers 304 when the node already holds this exact
+// registry (N-04), so an unchanged registry is not re-sent, re-verified and
+// rewritten every sync. A pending key delivery always gets the full bundle.
+func writeScriptRegistry(w http.ResponseWriter, r *http.Request, bundle *agentproto.SignedScriptRegistry, keyPending bool) {
+	tag := agentproto.ScriptRegistryETag(bundle)
+	if tag != "" {
+		w.Header().Set("ETag", tag)
+		if !keyPending && r.Header.Get("If-None-Match") == tag {
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
 	}
 	httpx.WriteJSON(w, http.StatusOK, bundle)
 }

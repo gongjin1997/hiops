@@ -397,6 +397,25 @@ func TestScriptRegistrationApprovalSyncPrecheckAndMigrationPostgres(t *testing.T
 	if err := agentproto.VerifyScriptRegistry(&revBundle, nodeID, keyBytesV2, 2); err != nil {
 		t.Fatalf("expected revoked bundle to verify with rotated key v2: %v", err)
 	}
+	// N-04: the same registry asked for again with its tag answers 304 and no body.
+	if tag := revResp.Header.Get("ETag"); tag == "" || tag != agentproto.ScriptRegistryETag(&revBundle) {
+		t.Fatalf("registry ETag %q does not name its content", tag)
+	}
+	sameReq, err := http.NewRequestWithContext(ctx, http.MethodGet, ts.URL+agentproto.ScriptRegistryPath, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sameReq.Header.Set("Authorization", "Bearer "+nodeToken)
+	sameReq.Header.Set("X-Node-ID", nodeID)
+	sameReq.Header.Set("If-None-Match", revResp.Header.Get("ETag"))
+	sameResp, err := http.DefaultClient.Do(sameReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sameResp.Body.Close()
+	if sameResp.StatusCode != http.StatusNotModified {
+		t.Fatalf("unchanged registry status %d, want 304", sameResp.StatusCode)
+	}
 	foundRevokedDigest := false
 	for _, d := range revBundle.RevokedDigests {
 		if d == created.Digest {
