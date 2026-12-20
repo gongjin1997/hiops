@@ -238,4 +238,62 @@ describe("StacksPage 单行紧凑绑定、默认隐藏次要列、W08 状态与�
     expect(within(roRow).queryByRole("button", { name: msg.common.more })).toBeNull();
     expect(within(roRow).queryByRole("button", { name: msg.apps.stacks.retry })).toBeNull();
   });
+
+  it("带警告完成的堆栈在列表页也支持重新执行带警告的步骤（与详情页 P-07 一致）", async () => {
+    const requests: { method: string; path: string; body?: unknown }[] = [];
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+    client.setQueryData(authKeys.me, { user: { id: "u1", name: "平台管理员", isAdmin: true } });
+    client.setQueryData(envKeys.list, [{ id: "lab", appId: "app-lab", name: "实施验证", class: "staging" }]);
+    client.setQueryData(authKeys.navigation("lab"), {
+      environmentId: "lab",
+      permissions: ["deploy.stack:read", "deploy.stack:execute", "deploy.template:read"],
+    });
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      const u = new URL(url, "http://local");
+      const method = init?.method ?? "GET";
+      requests.push({ method, path: u.pathname, body: init?.body ? JSON.parse(String(init.body)) : undefined });
+      if (method === "GET" && u.pathname.endsWith("/deploy/stacks")) {
+        return Response.json({
+          items: [
+            {
+              id: "stk-warn",
+              name: "带警告演练堆栈",
+              templateId: "tpl-1",
+              templateName: "标准模板",
+              templateVersion: "2.0.0",
+              templateRevision: "rev-2",
+              status: "succeeded_with_warnings",
+              createdBy: "initial-admin",
+              createdAt: "2026-12-20T06:00:00Z",
+            },
+          ],
+        });
+      }
+      if (method === "POST" && u.pathname.endsWith("/stk-warn/actions/retry")) {
+        return Response.json({ id: "stk-warn", status: "running" });
+      }
+      return Response.json({ items: [] });
+    });
+
+    const router = createMemoryRouter([{ path: "/console/env/:env/apps/stacks", element: <StacksPage /> }], {
+      initialEntries: ["/console/env/lab/apps/stacks"],
+    });
+    render(
+      <ConfigProvider theme={{ token: { motion: false } }} button={{ autoInsertSpace: false }}>
+        <App>
+          <QueryClientProvider client={client}>
+            <ConfirmProvider>
+              <RouterProvider router={router} />
+            </ConfirmProvider>
+          </QueryClientProvider>
+        </App>
+      </ConfigProvider>,
+    );
+
+    const warnRow = (await screen.findByRole("link", { name: "带警告演练堆栈" })).closest("tr")!;
+    expect(within(warnRow).getByRole("button", { name: msg.apps.stacks.deployAgain })).toBeTruthy();
+    const retryWarnBtn = within(warnRow).getByRole("button", { name: msg.apps.stacks.retryWarned });
+    fireEvent.click(retryWarnBtn);
+    await waitFor(() => expect(requests.some(r => r.method === "POST" && r.path.endsWith("/stk-warn/actions/retry"))).toBe(true));
+  });
 });

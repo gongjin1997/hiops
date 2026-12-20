@@ -50,19 +50,19 @@ export function VersionTable({ list, onView, onExport, onDelete }: {
   list: Versions; onView: (version: string) => void; onExport: (row: TemplateVersion) => void; onDelete?: (row: TemplateVersion) => void;
 }) {
   const columns: Column<TemplateVersion>[] = [
-    { key: "name", title: L.title, render: (_, r) => <Flex vertical gap={4}>
+    { key: "name", title: L.title, width: 152, render: (_, r) => <Flex vertical gap={4}>
       <Flex gap={8} wrap align="center"><Mono>{r.version}</Mono>{r.current && <Tag>{L.current}</Tag>}</Flex>
       <Hint>{product(r) ? T.sourceVersion : T.sourceLocal}</Hint>
       <CopyText value={r.revision} head={8} />
     </Flex> },
-    { key: "description", title: msg.apps.editor.description, render: (_, r) => r.description || msg.common.empty },
-    { key: "steps", title: T.cols.steps, width: 82, align: "right", render: (_, r) => r.stepCount ?? msg.common.empty },
-    { key: "count", title: L.count, width: 96, align: "right", render: (_, r) => r.deployCount ?? msg.common.empty },
-    { key: "groups", title: L.groups, render: (_, r) => r.runGroups?.length ?
+    { key: "description", title: msg.apps.editor.description, width: 140, ellipsis: true, render: (_, r) => r.description || msg.common.empty },
+    { key: "steps", title: T.cols.steps, width: 72, align: "right", render: (_, r) => r.stepCount ?? msg.common.empty },
+    { key: "count", title: L.count, width: 84, align: "right", render: (_, r) => r.deployCount ?? msg.common.empty },
+    { key: "groups", title: L.groups, width: 136, ellipsis: true, render: (_, r) => r.runGroups?.length ?
       r.runGroups.map(g => <div key={JSON.stringify([g.id, g.version])}>{[g.name || L.group, g.version].filter(Boolean).join(" · ")}</div>) : msg.common.empty },
     { key: "time", title: L.by + " / " + T.cols.updatedAt, width: TIME_WIDTH, render: (_, r) =>
       <Flex vertical gap={4}><Person name={formatActorName(r.updatedBy)} /><Time value={r.updatedAt} /></Flex> },
-    { key: "ops", title: T.cols.actions, width: onDelete ? 160 : 112, render: (_, r) => {
+    { key: "ops", title: T.cols.actions, width: onDelete ? 164 : 112, render: (_, r) => {
       const blocked = deleteBlocked(r);
       const remove = { key: "delete", label: L.delete, danger: true, onClick: () => onDelete?.(r) };
       return <RowActions actions={[
