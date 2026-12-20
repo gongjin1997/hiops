@@ -105,10 +105,14 @@ func RenderReportXLSX(r AcceptanceReport) ([]byte, error) {
 	// Sheet 2: 服务明细
 	s2 := "服务部署与检查明细"
 	_, _ = f.NewSheet(s2)
-	header2 := []any{"序号", "服务名", "目标", "类型", "动作", "原版本", "目标版本", "执行状态", "检查状态", "耗时(ms)", "豁免", "豁免理由"}
+	header2 := []any{"序号", "服务名", "目标", "类型", "动作", "原版本", "目标版本", "执行状态", "检查状态", "耗时(ms)", "豁免", "豁免理由", "模板版本", "制品摘要", "执行编号"}
 	_ = f.SetSheetRow(s2, "A1", &header2)
 	for i, it := range r.Snapshot.Items {
-		row := []any{it.Seq, it.ServiceName, it.TargetKey, it.TargetKind, it.Action, it.FromVersion, it.ToVersion, it.ExecutionStatus, it.CheckStatus, it.DurationMS, it.Waived, it.WaiveReason}
+		digest := it.RenderDigest
+		if digest == "" {
+			digest = it.ArtifactDigest
+		}
+		row := []any{it.Seq, it.ServiceName, it.TargetKey, it.TargetKind, it.Action, it.FromVersion, it.ToVersion, it.ExecutionStatus, it.CheckStatus, it.DurationMS, it.Waived, it.WaiveReason, it.TemplateVersion, digest, it.ExecutionID}
 		cell, _ := excelize.CoordinatesToCellName(1, i+2)
 		_ = f.SetSheetRow(s2, cell, &row)
 	}
@@ -187,8 +191,15 @@ func RenderReportPDF(r AcceptanceReport) []byte {
 	}
 	lines = append(lines, "------------------------------------------------------------", "Service Delivery & Check Results:")
 	for _, it := range r.Snapshot.Items {
-		lines = append(lines, fmt.Sprintf("  [%02d] %-16s %-18s action=%-9s exec=%-10s check=%-10s (%s->%s)",
-			it.Seq, it.ServiceName, it.TargetKey, it.Action, it.ExecutionStatus, it.CheckStatus, it.FromVersion, it.ToVersion))
+		extra := ""
+		if it.TemplateVersion != "" {
+			extra += " tpl=" + it.TemplateVersion
+		}
+		if it.ExecutionID != "" {
+			extra += " run=" + it.ExecutionID
+		}
+		lines = append(lines, fmt.Sprintf("  [%02d] %-16s %-18s action=%-9s exec=%-10s check=%-10s (%s->%s)%s",
+			it.Seq, it.ServiceName, it.TargetKey, it.Action, it.ExecutionStatus, it.CheckStatus, it.FromVersion, it.ToVersion, extra))
 	}
 	if len(r.Snapshot.Waivers) > 0 {
 		lines = append(lines, "------------------------------------------------------------", fmt.Sprintf("Waivers Recorded: %d", len(r.Snapshot.Waivers)))
