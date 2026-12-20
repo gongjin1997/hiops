@@ -82,3 +82,36 @@ export function eventsToLogLines(events: RawRunEvent[]): LogLine[] {
     return { text, level };
   });
 }
+
+export interface TargetReadback {
+  sha256?: string;
+  filePath?: string;
+  httpStatus?: number;
+  exitCode?: number;
+}
+
+const SHA256_RE = /^[0-9a-f]{64}$/i;
+
+function intInRange(value: unknown, min: number, max: number): number | undefined {
+  return typeof value === "number" && Number.isInteger(value) && value >= min && value <= max ? value : undefined;
+}
+
+/** 仅从执行目标的 output / receipt 中按白名单提取可核验摘要、路径、HTTP 状态码与可信退出码，不展开任意原始正文。 */
+export function readTargetReadback(
+  target: { output?: Record<string, unknown>; receipt?: Record<string, unknown> },
+  executorType?: string,
+): TargetReadback {
+  const out = target.output && typeof target.output === "object" ? target.output : undefined;
+  const rec = target.receipt && typeof target.receipt === "object" ? target.receipt : undefined;
+  const rawSha = typeof out?.sha256 === "string" ? out.sha256.trim() : "";
+  const sha256 = SHA256_RE.test(rawSha) ? rawSha.toLowerCase() : undefined;
+  const httpStatus = intInRange(rec?.httpStatus, 100, 599) ?? intInRange(out?.httpStatus, 100, 599);
+  const exitCode = typeof out?.success === "boolean" ? intInRange(out.exitCode, 0, 255) : undefined;
+  const rawPath = executorType === "sendFile" && typeof out?.message === "string" ? out.message.trim() : "";
+  const filePath = rawPath.startsWith("/") && !/[\r\n]/.test(rawPath) ? rawPath : undefined;
+  return { sha256, filePath, httpStatus, exitCode };
+}
+
+export function hasTargetReadback(rb: TargetReadback): boolean {
+  return Boolean(rb.sha256 || rb.filePath || rb.httpStatus !== undefined || rb.exitCode !== undefined);
+}
