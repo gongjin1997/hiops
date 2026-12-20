@@ -295,7 +295,7 @@ export const admin = {
       passwordLabel: "密码",
       secretLabel: "HMAC 签名密钥",
       deleteTitle: (name: string) => `删除接口调用规则 ${name}？`,
-      deleteBody: "删除后，使用该规则前缀的部署步骤将无法继续调用对应上游地址。",
+      deleteBody: "删除后，使用该规则前缀的部署步骤将无法继续调用对应上游地址。保存的凭据会一并清掉；规则记录保留，名称可以再用。",
       saved: "接口调用规则已保存",
       emptyTitle: "暂无接口调用规则",
       emptyDesc: "登记允许部署步骤访问的 HTTPS 地址前缀及加密认证凭据。",

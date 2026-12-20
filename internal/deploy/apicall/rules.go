@@ -60,6 +60,22 @@ CREATE TABLE IF NOT EXISTS deploy_api_call_rules (
 CREATE INDEX IF NOT EXISTS deploy_api_call_rules_app_prefix ON deploy_api_call_rules(app_id, https_prefix);
 `
 
+// APICallRuleSoftDeleteSchema (migration 193, D61): deleting a rule only marks
+// it. The row keeps its name, prefix and auth type with who removed it when;
+// the sealed credentials are cleared because nothing can use or restore them.
+// Names stay unique among rules that are not deleted.
+const APICallRuleSoftDeleteSchema = `
+DO $$
+BEGIN
+  IF to_regclass('env_api_call_rules') IS NOT NULL THEN
+    ALTER TABLE env_api_call_rules ADD COLUMN IF NOT EXISTS deleted_at timestamptz;
+    ALTER TABLE env_api_call_rules ADD COLUMN IF NOT EXISTS deleted_by text NOT NULL DEFAULT '';
+    ALTER TABLE env_api_call_rules DROP CONSTRAINT IF EXISTS env_api_call_rules_app_id_name_key;
+    CREATE UNIQUE INDEX IF NOT EXISTS env_api_call_rules_app_id_name_key ON env_api_call_rules(app_id, name) WHERE deleted_at IS NULL;
+  END IF;
+END $$;
+`
+
 // APICallCredentials holds secret auth material for an API call rule.
 // Credentials are encrypted at rest and never returned in API responses or written to logs.
 type APICallCredentials struct {
@@ -209,7 +225,7 @@ func ListAPICallRulesTx(ctx context.Context, tx *sql.Tx, app string) ([]APICallR
 		return []APICallRule{}, nil
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT id, app_id, name, https_prefix, auth_type, credentials_encrypted<>'', created_by, created_at, updated_by, updated_at
- FROM env_api_call_rules WHERE app_id=$1 ORDER BY name, id`, app)
+ FROM env_api_call_rules WHERE app_id=$1 AND deleted_at IS NULL ORDER BY name, id`, app)
 	if err != nil {
 		return nil, err
 	}
@@ -232,7 +248,7 @@ func GetAPICallRuleTx(ctx context.Context, tx *sql.Tx, app, ruleID string) (APIC
 	var r APICallRule
 	var createdAt, updatedAt time.Time
 	err := tx.QueryRowContext(ctx, `SELECT id, app_id, name, https_prefix, auth_type, credentials_encrypted<>'', created_by, created_at, updated_by, updated_at
- FROM env_api_call_rules WHERE app_id=$1 AND id=$2`, app, ruleID).
+ FROM env_api_call_rules WHERE app_id=$1 AND id=$2 AND deleted_at IS NULL`, app, ruleID).
 		Scan(&r.ID, &r.AppID, &r.Name, &r.HTTPSPrefix, &r.AuthType, &r.HasCredentials, &r.CreatedBy, &createdAt, &r.UpdatedBy, &updatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return r, ErrAPICallRuleNotFound
@@ -253,7 +269,7 @@ func CreateAPICallRuleTx(ctx context.Context, tx *sql.Tx, app, actor, credential
 		return APICallRule{}, err
 	}
 	var duplicate bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM env_api_call_rules WHERE app_id=$1 AND name=$2)`, app, in.Name).Scan(&duplicate); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM env_api_call_rules WHERE app_id=$1 AND name=$2 AND deleted_at IS NULL)`, app, in.Name).Scan(&duplicate); err != nil {
 		return APICallRule{}, err
 	}
 	if duplicate {
@@ -285,7 +301,7 @@ func UpdateAPICallRuleTx(ctx context.Context, tx *sql.Tx, app, ruleID, actor, cr
 		return APICallRule{}, ErrAPICallRulesNotInitialized
 	}
 	var existingAuth, existingEnc string
-	err := tx.QueryRowContext(ctx, `SELECT auth_type, credentials_encrypted FROM env_api_call_rules WHERE app_id=$1 AND id=$2`, app, ruleID).
+	err := tx.QueryRowContext(ctx, `SELECT auth_type, credentials_encrypted FROM env_api_call_rules WHERE app_id=$1 AND id=$2 AND deleted_at IS NULL`, app, ruleID).
 		Scan(&existingAuth, &existingEnc)
 	if errors.Is(err, sql.ErrNoRows) {
 		return APICallRule{}, ErrAPICallRuleNotFound
@@ -299,7 +315,7 @@ func UpdateAPICallRuleTx(ctx context.Context, tx *sql.Tx, app, ruleID, actor, cr
 		return APICallRule{}, err
 	}
 	var duplicate bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM env_api_call_rules WHERE app_id=$1 AND name=$2 AND id<>$3)`, app, in.Name, ruleID).Scan(&duplicate); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM env_api_call_rules WHERE app_id=$1 AND name=$2 AND id<>$3 AND deleted_at IS NULL)`, app, in.Name, ruleID).Scan(&duplicate); err != nil {
 		return APICallRule{}, err
 	}
 	if duplicate {
@@ -318,7 +334,7 @@ func UpdateAPICallRuleTx(ctx context.Context, tx *sql.Tx, app, ruleID, actor, cr
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE env_api_call_rules
  SET name=$3, https_prefix=$4, auth_type=$5, credentials_encrypted=$6, updated_by=$7, updated_at=now()
- WHERE app_id=$1 AND id=$2`, app, ruleID, in.Name, in.HTTPSPrefix, in.AuthType, sealed, actor); err != nil {
+ WHERE app_id=$1 AND id=$2 AND deleted_at IS NULL`, app, ruleID, in.Name, in.HTTPSPrefix, in.AuthType, sealed, actor); err != nil {
 		var pqErr *pq.Error
 		if errors.As(err, &pqErr) && pqErr.Code == "23505" {
 			var fe httpx.FieldErrors
@@ -330,11 +346,14 @@ func UpdateAPICallRuleTx(ctx context.Context, tx *sql.Tx, app, ruleID, actor, cr
 	return GetAPICallRuleTx(ctx, tx, app, ruleID)
 }
 
-func DeleteAPICallRuleTx(ctx context.Context, tx *sql.Tx, app, ruleID string) error {
+// DeleteAPICallRuleTx marks a rule deleted (D61): readers skip it, its name
+// can be reused, and the sealed credentials are cleared.
+func DeleteAPICallRuleTx(ctx context.Context, tx *sql.Tx, app, ruleID, actor string) error {
 	if !apiCallRulesTableExists(ctx, tx) {
 		return ErrAPICallRulesNotInitialized
 	}
-	res, err := tx.ExecContext(ctx, `DELETE FROM env_api_call_rules WHERE app_id=$1 AND id=$2`, app, ruleID)
+	res, err := tx.ExecContext(ctx, `UPDATE env_api_call_rules SET deleted_at=now(), deleted_by=$3, credentials_encrypted=''
+ WHERE app_id=$1 AND id=$2 AND deleted_at IS NULL`, app, ruleID, actor)
 	if err != nil {
 		return err
 	}
@@ -411,7 +430,7 @@ func ValidateSendAPIStepRuleAtSaveTx(ctx context.Context, tx *sql.Tx, app, apiUR
 // LoadAPICallRuleAuthTx fetches and decrypts a rule's credentials strictly in memory.
 func LoadAPICallRuleAuthTx(ctx context.Context, tx *sql.Tx, app, ruleID, credentialKey string) (authType string, creds APICallCredentials, err error) {
 	var enc string
-	err = tx.QueryRowContext(ctx, `SELECT auth_type, credentials_encrypted FROM env_api_call_rules WHERE app_id=$1 AND id=$2`, app, ruleID).
+	err = tx.QueryRowContext(ctx, `SELECT auth_type, credentials_encrypted FROM env_api_call_rules WHERE app_id=$1 AND id=$2 AND deleted_at IS NULL`, app, ruleID).
 		Scan(&authType, &enc)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", APICallCredentials{}, ErrAPICallRuleDeleted

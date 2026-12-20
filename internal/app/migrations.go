@@ -279,6 +279,7 @@ func SchemaMigrations() []store.Migration {
 		{Version: 190, Name: "环境可以删除：标记删除时间，数据保留，名称可再用", DDL: environment.SoftDeleteSchema, PerEnvironment: false},
 		{Version: 191, Name: "部署前预检可只检查一个交付工程涉及的服务", DDL: site.PrecheckScopeSchema, PerEnvironment: false},
 		{Version: 192, Name: "修改后的定时任务记下前身，防重叠也看前身还在跑的运行", DDL: flow.ScheduleLineageSchema, PerEnvironment: false},
+		{Version: 193, Name: "接口调用规则删除只打标记：记下删除时间和删除人，清掉凭据，名称可再用", DDL: apicall.APICallRuleSoftDeleteSchema, PerEnvironment: true},
 	}
 }
 

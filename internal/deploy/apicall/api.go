@@ -259,7 +259,7 @@ func (s APIService) deleteAPICallRule(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
-	if err := DeleteAPICallRuleTx(r.Context(), tx, scoped.AppID, ruleID); err != nil {
+	if err := DeleteAPICallRuleTx(r.Context(), tx, scoped.AppID, ruleID, actor.ID); err != nil {
 		writeAPICallRuleError(w, r, "delete api call rule", "删除接口调用规则失败，请稍后重试或联系管理员", err)
 		return
 	}

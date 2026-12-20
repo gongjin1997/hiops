@@ -111,7 +111,8 @@ func (c *apiCallFaultConn) ExecContext(_ context.Context, q string, _ []driver.N
 		c.hits++
 		return nil, c.execErr
 	}
-	if c.missing && strings.HasPrefix(strings.TrimSpace(q), "DELETE ") {
+	// A delete marks the row (D61): UPDATE … SET deleted_at affects no row when it is missing.
+	if c.missing && (strings.HasPrefix(strings.TrimSpace(q), "DELETE ") || strings.Contains(q, "SET deleted_at")) {
 		return driver.RowsAffected(0), nil
 	}
 	return driver.RowsAffected(1), nil
@@ -409,7 +410,7 @@ func TestAPICallSafeErrorsOffline(t *testing.T) {
 func TestAPICallCRUDAndErrorsPostgres(t *testing.T) {
 	db := testkit.Postgres(t)
 	logBuf := captureAPICallLogs(t)
-	schema := strings.ReplaceAll(apicall.APICallRuleSchema, "deploy_api_call_rules", "env_api_call_rules")
+	schema := strings.ReplaceAll(apicall.APICallRuleSchema, "deploy_api_call_rules", "env_api_call_rules") + apicall.APICallRuleSoftDeleteSchema
 	if _, err := db.Exec(schema); err != nil {
 		t.Fatalf("create env_api_call_rules: %v", err)
 	}
@@ -480,6 +481,35 @@ func TestAPICallCRUDAndErrorsPostgres(t *testing.T) {
 	delAgain := do(http.MethodDelete, "/api/v1/environments/main/api-call-rules/"+created.ID, "", "pg-apicall-del2")
 	if delAgain.Code != http.StatusUnprocessableEntity || !strings.Contains(delAgain.Body.String(), "接口调用规则不存在") {
 		t.Fatalf("expected 422 not found on second delete, got %d %s", delAgain.Code, delAgain.Body.String())
+	}
+	// D61: the row stays with who removed it when, its sealed credentials are
+	// cleared, reads and edits skip it, and the name can be used again.
+	var deletedBy, name, sealed string
+	var deleted bool
+	if err := db.QueryRow(`SELECT deleted_at IS NOT NULL, deleted_by, name, credentials_encrypted FROM env_api_call_rules WHERE id=$1`, created.ID).
+		Scan(&deleted, &deletedBy, &name, &sealed); err != nil || !deleted || deletedBy != "admin-pg" || name != "pg-rule-updated" || sealed != "" {
+		t.Fatalf("soft delete deleted=%v by=%q name=%q sealedCleared=%v err=%v", deleted, deletedBy, name, sealed == "", err)
+	}
+	if listResp := do(http.MethodGet, "/api/v1/environments/main/api-call-rules", "", "pg-apicall-list2"); listResp.Code != http.StatusOK || strings.Contains(listResp.Body.String(), created.ID) {
+		t.Fatalf("deleted rule still listed: %d %s", listResp.Code, listResp.Body.String())
+	}
+	tx, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, loadErr := apicall.LoadAPICallRuleAuthTx(context.Background(), tx, "app-pg", created.ID, credKey)
+	_ = tx.Rollback()
+	if !errors.Is(loadErr, apicall.ErrAPICallRuleDeleted) {
+		t.Fatalf("deleted rule still loads for a call: %v", loadErr)
+	}
+	if updResp := do(http.MethodPut, "/api/v1/environments/main/api-call-rules/"+created.ID,
+		`{"name":"pg-rule-revived","httpsPrefix":"https://api.example.invalid/v2","authType":"none"}`, "pg-apicall-upd2"); updResp.Code == http.StatusOK {
+		t.Fatalf("deleted rule still editable: %s", updResp.Body.String())
+	}
+	reuse := do(http.MethodPost, "/api/v1/environments/main/api-call-rules",
+		`{"name":"pg-rule-updated","httpsPrefix":"https://api.example.invalid/v2","authType":"none"}`, "pg-apicall-reuse")
+	if reuse.Code != http.StatusCreated || strings.Contains(reuse.Body.String(), created.ID) {
+		t.Fatalf("deleted rule still holds its name: %d %s", reuse.Code, reuse.Body.String())
 	}
 
 	// Real PostgreSQL error via raising trigger: must NOT leak trigger SQL/canary text!
