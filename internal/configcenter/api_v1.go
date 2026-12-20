@@ -314,12 +314,17 @@ func (a V1API) handleDeleteLabel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	envID, id := r.PathValue("project"), strings.TrimSpace(r.PathValue("id"))
-	envDB, _, err := a.OpenEnvDB(r.Context(), envID)
+	envDB, appID, err := a.OpenEnvDB(r.Context(), envID)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
 	}
-	res, err := envDB.ExecContext(r.Context(), `DELETE FROM config_labels WHERE id=$1`, id)
+	res, err := envDB.ExecContext(r.Context(), `DELETE FROM config_labels WHERE id=$1
+ AND coalesce(nullif(payload->>'appId',''),$2)=$2
+ AND coalesce(nullif(payload->>'appid',''),$2)=$2
+ AND coalesce(nullif(payload->>'envId',''),$3)=$3
+ AND coalesce(nullif(payload->>'environmentId',''),$3)=$3
+ AND coalesce(nullif(payload->>'projectId',''),$3)=$3`, id, appID, envID)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
@@ -1008,12 +1013,17 @@ func (a V1API) handleDeleteItem(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	envID, id := r.PathValue("project"), strings.TrimSpace(r.PathValue("id"))
-	envDB, _, err := a.OpenEnvDB(r.Context(), envID)
+	envDB, appID, err := a.OpenEnvDB(r.Context(), envID)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
 	}
-	res, err := envDB.ExecContext(r.Context(), `DELETE FROM config_items WHERE id=$1`, id)
+	res, err := envDB.ExecContext(r.Context(), `DELETE FROM config_items WHERE id=$1
+ AND (payload->>'appId'=$2 OR (coalesce(payload->>'appId','')='' AND NOT (payload ? 'secretEncB64')))
+ AND coalesce(nullif(payload->>'appid',''),$2)=$2
+ AND coalesce(nullif(payload->>'envId',''),$3)=$3
+ AND coalesce(nullif(payload->>'environmentId',''),$3)=$3
+ AND coalesce(nullif(payload->>'projectId',''),$3)=$3`, id, appID, envID)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
@@ -1094,13 +1104,18 @@ func (a V1API) handleRevealItem(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	envID, id := r.PathValue("project"), strings.TrimSpace(r.PathValue("id"))
-	envDB, _, err := a.OpenEnvDB(r.Context(), envID)
+	envDB, appID, err := a.OpenEnvDB(r.Context(), envID)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
 	}
 	var raw []byte
-	err = envDB.QueryRowContext(r.Context(), `SELECT payload FROM config_items WHERE id=$1`, id).Scan(&raw)
+	err = envDB.QueryRowContext(r.Context(), `SELECT payload FROM config_items WHERE id=$1
+ AND (payload->>'appId'=$2 OR (coalesce(payload->>'appId','')='' AND NOT (payload ? 'secretEncB64')))
+ AND coalesce(nullif(payload->>'appid',''),$2)=$2
+ AND coalesce(nullif(payload->>'envId',''),$3)=$3
+ AND coalesce(nullif(payload->>'environmentId',''),$3)=$3
+ AND coalesce(nullif(payload->>'projectId',''),$3)=$3`, id, appID, envID).Scan(&raw)
 	if errors.Is(err, sql.ErrNoRows) {
 		httpx.Fail(w, http.StatusNotFound, "配置项不存在")
 		return

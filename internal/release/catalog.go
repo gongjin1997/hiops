@@ -646,26 +646,51 @@ func (s *Service) catalogUpdateConfig(w http.ResponseWriter, r *http.Request) {
 	config := catalogConfig{ID: id, VersionID: store.UID(), Content: *input.Content}
 	statusCode := 0
 	statusMsg := ""
+	unchanged := false
 	err = s.withEnvTables(ctx, tx, projectID, true, func() error {
-		err := tx.QueryRowContext(ctx, `UPDATE config_files
-			SET current_version=current_version+1, updated_by=$4, updated_at=now()
-			WHERE file_kind='release' AND project_id=$1 AND id=$2 AND current_version=$3
-			RETURNING file_name,environment,current_version,release_application`, projectID, id, input.ExpectedVersion, actor.ID).Scan(&config.Name, &config.Environment, &config.Version, &config.Application)
+		var current int
+		err := tx.QueryRowContext(ctx, `SELECT file_name, environment, current_version, release_application
+			FROM config_files
+			WHERE file_kind='release' AND project_id=$1 AND id=$2
+			FOR UPDATE`, projectID, id).Scan(&config.Name, &config.Environment, &current, &config.Application)
 		if errors.Is(err, sql.ErrNoRows) {
-			var current int
-			err = tx.QueryRowContext(ctx, "SELECT current_version FROM config_files WHERE file_kind='release' AND project_id=$1 AND id=$2", projectID, id).Scan(&current)
-			if errors.Is(err, sql.ErrNoRows) {
-				statusCode = http.StatusNotFound
-				statusMsg = "配置不存在"
-				return nil
-			}
-			if err != nil {
-				return err
-			}
+			statusCode = http.StatusNotFound
+			statusMsg = "配置不存在"
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if current != input.ExpectedVersion {
 			statusCode = http.StatusConflict
 			statusMsg = "配置已被其他人更新，请查看最新修订"
 			return nil
 		}
+		var curVersionID, curEncoding string
+		var curRaw []byte
+		revErr := tx.QueryRowContext(ctx, `SELECT version_id, contents, content_encoding
+			FROM config_file_revisions
+			WHERE file_id=$1 AND revision=$2`, id, current).Scan(&curVersionID, &curRaw, &curEncoding)
+		if revErr != nil && !errors.Is(revErr, sql.ErrNoRows) {
+			return revErr
+		}
+		if revErr == nil {
+			curContent, decErr := configcenter.DecodeConfigRevisionContent(id, curEncoding, curRaw, s.CredentialKey)
+			if decErr != nil {
+				return decErr
+			}
+			if curContent == *input.Content {
+				unchanged = true
+				config.Version = current
+				config.VersionID = curVersionID
+				config.Content = curContent
+				return nil
+			}
+		}
+		err = tx.QueryRowContext(ctx, `UPDATE config_files
+			SET current_version=current_version+1, updated_by=$4, updated_at=now()
+			WHERE file_kind='release' AND project_id=$1 AND id=$2 AND current_version=$3
+			RETURNING current_version`, projectID, id, input.ExpectedVersion, actor.ID).Scan(&config.Version)
 		if err != nil {
 			return err
 		}
@@ -678,7 +703,15 @@ func (s *Service) catalogUpdateConfig(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, statusCode, statusMsg)
 		return
 	}
-	if err != nil || catalogFinish(ctx, tx, projectID, actor.ID, "config.update", config.ID) != nil {
+	if err != nil {
+		httpx.Fail(w, http.StatusInternalServerError, "配置更新失败")
+		return
+	}
+	if unchanged {
+		httpx.WriteJSON(w, http.StatusOK, config)
+		return
+	}
+	if catalogFinish(ctx, tx, projectID, actor.ID, "config.update", config.ID) != nil {
 		httpx.Fail(w, http.StatusInternalServerError, "配置更新失败")
 		return
 	}
