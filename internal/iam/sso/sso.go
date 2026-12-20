@@ -224,7 +224,11 @@ func (s Service) handleUpsertSSOProvider(w http.ResponseWriter, r *http.Request)
 		name = strings.ToUpper(kind)
 	}
 	if in.Enabled {
-		if field, errMsg := validateSSOConfig(kind, in.Config); errMsg != "" {
+		defaultRedirectURI := ""
+		if kind == "oidc" {
+			defaultRedirectURI = s.oidcRedirectURI(r.Context(), in.Config)
+		}
+		if field, errMsg := validateSSOConfig(kind, in.Config, defaultRedirectURI); errMsg != "" {
 			httpx.FailField(w, field, errMsg)
 			return
 		}
@@ -323,7 +327,7 @@ func ldapUserFilterErrorMessage(err error) string {
 	return "LDAP 用户过滤条件无效"
 }
 
-func validateSSOConfig(kind string, cfg map[string]any) (string, string) {
+func validateSSOConfig(kind string, cfg map[string]any, defaultRedirectURI string) (string, string) {
 	str := func(k string) string {
 		v, _ := cfg[k].(string)
 		return strings.TrimSpace(v)
@@ -335,11 +339,18 @@ func validateSSOConfig(kind string, cfg map[string]any) (string, string) {
 		if str("clientId") == "" {
 			return "config.clientId", "OIDC 配置必须提供 issuer、clientId 与 redirectUri"
 		}
-		if str("redirectUri") == "" {
-			return "config.redirectUri", "OIDC 配置必须提供 issuer、clientId 与 redirectUri"
+		effectiveRedirect := str("redirectUri")
+		if effectiveRedirect == "" {
+			effectiveRedirect = strings.TrimSpace(defaultRedirectURI)
+		}
+		if effectiveRedirect == "" {
+			return "config.redirectUri", "OIDC 配置必须提供回调地址 redirectUri，或先在运行设置中配置平台对外访问地址"
 		}
 		for _, field := range []string{"issuer", "redirectUri", "authorizationEndpoint", "tokenEndpoint", "jwksUri"} {
 			raw := str(field)
+			if field == "redirectUri" && raw == "" {
+				raw = effectiveRedirect
+			}
 			if raw == "" {
 				continue
 			}
@@ -469,16 +480,129 @@ func (s Service) resolveOIDCEndpoints(ctx context.Context, rec *ssoProviderRecor
 	return doc, nil
 }
 
+const (
+	oidcErrorNotEnabled          = "not_enabled"
+	oidcErrorCancelled           = "cancelled"
+	oidcErrorInvalidState        = "invalid_state"
+	oidcErrorNotProvisioned      = "not_provisioned"
+	oidcErrorAccountDisabled     = "account_disabled"
+	oidcErrorIdentityConflict    = "identity_conflict"
+	oidcErrorProviderUnavailable = "provider_unavailable"
+	oidcErrorAuthFailed          = "auth_failed"
+)
+
 func (s Service) oidcRedirectURI(ctx context.Context, cfg map[string]any) string {
 	if explicit := cfgString(cfg, "redirectUri", ""); explicit != "" {
 		return explicit
 	}
 	if s.ExternalURL != nil {
 		if base := strings.TrimRight(strings.TrimSpace(s.ExternalURL(ctx)), "/"); base != "" {
-			return base + "/api/v1/auth/sso/oidc/callback"
+			return base + "/api/v1/sso/oidc/callback"
 		}
 	}
 	return ""
+}
+
+// sanitizeOIDCReturnTo enforces the same-origin /console|/account whitelist
+// (docs/design/页面设计.md 7.9, DESIGN.md 2.8 & 9.7 第 6 条). Invalid or
+// off-whitelist targets fall back to "" (so callers redirect to "/").
+func sanitizeOIDCReturnTo(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" || len(raw) > 2048 || !strings.HasPrefix(raw, "/") || strings.HasPrefix(raw, "//") {
+		return ""
+	}
+	for _, r := range raw {
+		if r < 0x20 || r == 0x7f || r == '\\' {
+			return ""
+		}
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "" || u.Host != "" || u.Opaque != "" || u.User != nil {
+		return ""
+	}
+	p := u.Path
+	if p == "" || !strings.HasPrefix(p, "/") || strings.HasPrefix(p, "//") {
+		return ""
+	}
+	for _, r := range p {
+		if r < 0x20 || r == 0x7f || r == '\\' {
+			return ""
+		}
+	}
+	for _, seg := range strings.Split(p, "/") {
+		if seg == "." || seg == ".." {
+			return ""
+		}
+	}
+	if p != "/console" && !strings.HasPrefix(p, "/console/") && p != "/account" && !strings.HasPrefix(p, "/account/") {
+		return ""
+	}
+	out := u.EscapedPath()
+	if u.RawQuery != "" {
+		out += "?" + u.RawQuery
+	}
+	return out
+}
+
+func encodeSSOBindCookie(browserSecret, returnTo string) string {
+	safe := sanitizeOIDCReturnTo(returnTo)
+	if safe == "" {
+		return browserSecret
+	}
+	return browserSecret + "." + base64.RawURLEncoding.EncodeToString([]byte(safe))
+}
+
+func decodeSSOBindReturnTo(cookieVal string) string {
+	idx := strings.IndexByte(cookieVal, '.')
+	if idx <= 0 || idx >= len(cookieVal)-1 {
+		return ""
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(cookieVal[idx+1:])
+	if err != nil {
+		return ""
+	}
+	return sanitizeOIDCReturnTo(string(raw))
+}
+
+func isBrowserOIDCNavigation(r *http.Request) bool {
+	if r.URL.Query().Get("format") == "json" {
+		return false
+	}
+	accept := r.Header.Get("Accept")
+	if strings.Contains(accept, "application/json") {
+		return false
+	}
+	return strings.Contains(accept, "text/html")
+}
+
+func (s Service) clearSSOBindCookie(w http.ResponseWriter) {
+	http.SetCookie(w, &http.Cookie{
+		Name: ssoBindCookieName, Value: "", Path: "/", HttpOnly: true,
+		Secure: s.SecureCookie, SameSite: http.SameSiteLaxMode, MaxAge: -1,
+	})
+}
+
+func (s Service) failOIDCBrowserOrJSON(w http.ResponseWriter, r *http.Request, status int, errCode, msg, returnTo string, clearCookie bool) {
+	w.Header().Set("Cache-Control", "private, no-store")
+	if clearCookie {
+		s.clearSSOBindCookie(w)
+	}
+	if isBrowserOIDCNavigation(r) {
+		q := url.Values{}
+		if errCode != "" {
+			q.Set("ssoError", errCode)
+		}
+		if safe := sanitizeOIDCReturnTo(returnTo); safe != "" {
+			q.Set("returnTo", safe)
+		}
+		target := "/login"
+		if enc := q.Encode(); enc != "" {
+			target += "?" + enc
+		}
+		http.Redirect(w, r, target, http.StatusSeeOther)
+		return
+	}
+	fail(w, status, msg)
 }
 
 func randomURLSafe(n int) (string, error) {
@@ -490,13 +614,19 @@ func randomURLSafe(n int) (string, error) {
 }
 
 func (s Service) handleOIDCStart(w http.ResponseWriter, r *http.Request) {
+	safeReturnTo := sanitizeOIDCReturnTo(r.URL.Query().Get("returnTo"))
 	rec, err := s.loadSSOProvider(r.Context(), "oidc")
 	if err != nil {
 		internalError(w, err)
 		return
 	}
 	if rec == nil || !rec.Enabled {
-		fail(w, http.StatusNotFound, "OIDC 单点登录未启用")
+		s.failOIDCBrowserOrJSON(w, r, http.StatusNotFound, oidcErrorNotEnabled, "OIDC 单点登录未启用", safeReturnTo, false)
+		return
+	}
+	redirectURI := s.oidcRedirectURI(r.Context(), rec.Config)
+	if redirectURI == "" {
+		s.failOIDCBrowserOrJSON(w, r, http.StatusBadGateway, oidcErrorProviderUnavailable, "OIDC 回调地址未配置", safeReturnTo, false)
 		return
 	}
 	disc, err := s.resolveOIDCEndpoints(r.Context(), rec)
@@ -505,7 +635,7 @@ func (s Service) handleOIDCStart(w http.ResponseWriter, r *http.Request) {
 			reqID := httpx.SetRequestID(w.Header(), w.Header())
 			log.Printf("sso oidc discovery failed id=%s type=%T", reqID, err)
 		}
-		fail(w, http.StatusBadGateway, "无法获取 OIDC 认证端点")
+		s.failOIDCBrowserOrJSON(w, r, http.StatusBadGateway, oidcErrorProviderUnavailable, "无法获取 OIDC 认证端点", safeReturnTo, false)
 		return
 	}
 	state, err := randomURLSafe(24)
@@ -528,16 +658,17 @@ func (s Service) handleOIDCStart(w http.ResponseWriter, r *http.Request) {
 		internalError(w, err)
 		return
 	}
+	bindValue := encodeSSOBindCookie(browserSecret, safeReturnTo)
 	_, _ = s.DB.ExecContext(r.Context(), `DELETE FROM iam_oidc_states WHERE expires_at <= now()`)
 	if _, err := s.DB.ExecContext(r.Context(), `
 INSERT INTO iam_oidc_states(state_hash, nonce, verifier, browser_hash, expires_at)
-VALUES($1,$2,$3,$4,clock_timestamp()+interval '5 minutes')`, tokenDigest(state), nonce, verifier, tokenDigest(browserSecret)); err != nil {
+VALUES($1,$2,$3,$4,clock_timestamp()+interval '5 minutes')`, tokenDigest(state), nonce, verifier, tokenDigest(bindValue)); err != nil {
 		internalError(w, err)
 		return
 	}
 
 	http.SetCookie(w, &http.Cookie{
-		Name: ssoBindCookieName, Value: browserSecret, Path: "/",
+		Name: ssoBindCookieName, Value: bindValue, Path: "/",
 		HttpOnly: true, Secure: s.SecureCookie, SameSite: http.SameSiteLaxMode, MaxAge: 300,
 	})
 
@@ -551,7 +682,7 @@ VALUES($1,$2,$3,$4,clock_timestamp()+interval '5 minutes')`, tokenDigest(state),
 	q := authURL.Query()
 	q.Set("response_type", "code")
 	q.Set("client_id", cfgString(rec.Config, "clientId", ""))
-	q.Set("redirect_uri", s.oidcRedirectURI(r.Context(), rec.Config))
+	q.Set("redirect_uri", redirectURI)
 	q.Set("scope", cfgString(rec.Config, "scopes", "openid profile email groups"))
 	q.Set("state", state)
 	q.Set("nonce", nonce)
@@ -566,63 +697,107 @@ VALUES($1,$2,$3,$4,clock_timestamp()+interval '5 minutes')`, tokenDigest(state),
 	http.Redirect(w, r, authURL.String(), http.StatusFound)
 }
 
+func (s Service) consumeBoundOIDCState(ctx context.Context, state, bindCookieVal string) string {
+	if state == "" || bindCookieVal == "" {
+		return ""
+	}
+	var browserHash string
+	err := s.DB.QueryRowContext(ctx, `
+DELETE FROM iam_oidc_states WHERE state_hash=$1 AND browser_hash=$2 AND expires_at>clock_timestamp()
+RETURNING browser_hash`, tokenDigest(state), tokenDigest(bindCookieVal)).Scan(&browserHash)
+	if err != nil {
+		return ""
+	}
+	return decodeSSOBindReturnTo(bindCookieVal)
+}
+
 func (s Service) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
+	bindCookie, bindErr := r.Cookie(ssoBindCookieName)
+	bindVal := ""
+	if bindErr == nil {
+		bindVal = bindCookie.Value
+	}
 	rec, err := s.loadSSOProvider(r.Context(), "oidc")
 	if err != nil {
 		internalError(w, err)
 		return
 	}
 	if rec == nil || !rec.Enabled {
-		fail(w, http.StatusNotFound, "OIDC 单点登录未启用")
+		s.failOIDCBrowserOrJSON(w, r, http.StatusNotFound, oidcErrorNotEnabled, "OIDC 单点登录未启用", "", true)
 		return
 	}
 	code := strings.TrimSpace(r.URL.Query().Get("code"))
 	state := strings.TrimSpace(r.URL.Query().Get("state"))
-	if code == "" || state == "" {
-		fail(w, http.StatusBadRequest, "缺少 OIDC 回调参数")
+	idpErr := strings.TrimSpace(r.URL.Query().Get("error"))
+	if idpErr != "" {
+		verifiedReturnTo := s.consumeBoundOIDCState(r.Context(), state, bindVal)
+		errCode := oidcErrorAuthFailed
+		errMsg := "身份提供方拒绝了本次单点登录请求"
+		switch idpErr {
+		case "access_denied", "login_required", "interaction_required":
+			errCode = oidcErrorCancelled
+			errMsg = "单点登录已取消或被拒绝"
+		}
+		_ = auditpkg.RecordPlatform(r.Context(), s.DB, auditpkg.Event{
+			ActorID:      "oidc-callback",
+			ActorName:    "oidc-callback",
+			Action:       "sso.oidc.callback",
+			ResourceType: "auth",
+			ResourceID:   rec.ID,
+			Outcome:      "failure",
+			Detail:       map[string]any{"reason": errCode},
+		})
+		s.failOIDCBrowserOrJSON(w, r, http.StatusUnauthorized, errCode, errMsg, verifiedReturnTo, true)
 		return
 	}
-	bindCookie, err := r.Cookie(ssoBindCookieName)
-	if err != nil || bindCookie.Value == "" {
-		fail(w, http.StatusForbidden, "OIDC 登录会话绑定校验失败")
+	if code == "" || state == "" {
+		verifiedReturnTo := s.consumeBoundOIDCState(r.Context(), state, bindVal)
+		s.failOIDCBrowserOrJSON(w, r, http.StatusBadRequest, oidcErrorInvalidState, "缺少 OIDC 回调参数", verifiedReturnTo, true)
+		return
+	}
+	if bindVal == "" {
+		s.failOIDCBrowserOrJSON(w, r, http.StatusForbidden, oidcErrorInvalidState, "OIDC 登录会话绑定校验失败", "", true)
 		return
 	}
 	// Clear one-time bind cookie.
-	http.SetCookie(w, &http.Cookie{
-		Name: ssoBindCookieName, Value: "", Path: "/", HttpOnly: true,
-		Secure: s.SecureCookie, SameSite: http.SameSiteLaxMode, MaxAge: -1,
-	})
+	s.clearSSOBindCookie(w)
 
 	var nonce, verifier, browserHash string
 	err = s.DB.QueryRowContext(r.Context(), `
 DELETE FROM iam_oidc_states WHERE state_hash=$1 AND expires_at>clock_timestamp()
 RETURNING nonce, verifier, browser_hash`, tokenDigest(state)).Scan(&nonce, &verifier, &browserHash)
 	if errors.Is(err, sql.ErrNoRows) {
-		fail(w, http.StatusForbidden, "OIDC 登录状态无效或已过期")
+		s.failOIDCBrowserOrJSON(w, r, http.StatusForbidden, oidcErrorInvalidState, "OIDC 登录状态无效或已过期", "", false)
 		return
 	}
 	if err != nil {
 		internalError(w, err)
 		return
 	}
-	if subtle.ConstantTimeCompare([]byte(browserHash), []byte(tokenDigest(bindCookie.Value))) != 1 {
-		fail(w, http.StatusForbidden, "OIDC 浏览器绑定校验失败")
+	if subtle.ConstantTimeCompare([]byte(browserHash), []byte(tokenDigest(bindVal))) != 1 {
+		s.failOIDCBrowserOrJSON(w, r, http.StatusForbidden, oidcErrorInvalidState, "OIDC 浏览器绑定校验失败", "", false)
 		return
 	}
+	verifiedReturnTo := decodeSSOBindReturnTo(bindVal)
 
+	redirectURI := s.oidcRedirectURI(r.Context(), rec.Config)
+	if redirectURI == "" {
+		s.failOIDCBrowserOrJSON(w, r, http.StatusBadGateway, oidcErrorProviderUnavailable, "OIDC 回调地址未配置", verifiedReturnTo, false)
+		return
+	}
 	disc, err := s.resolveOIDCEndpoints(r.Context(), rec)
 	if err != nil || disc.TokenEndpoint == "" {
 		if err != nil {
 			reqID := httpx.SetRequestID(w.Header(), w.Header())
 			log.Printf("sso oidc token endpoint discovery failed id=%s type=%T", reqID, err)
 		}
-		fail(w, http.StatusBadGateway, "无法解析 OIDC 令牌端点")
+		s.failOIDCBrowserOrJSON(w, r, http.StatusBadGateway, oidcErrorProviderUnavailable, "无法解析 OIDC 令牌端点", verifiedReturnTo, false)
 		return
 	}
 	form := url.Values{}
 	form.Set("grant_type", "authorization_code")
 	form.Set("code", code)
-	form.Set("redirect_uri", s.oidcRedirectURI(r.Context(), rec.Config))
+	form.Set("redirect_uri", redirectURI)
 	form.Set("client_id", cfgString(rec.Config, "clientId", ""))
 	form.Set("code_verifier", verifier)
 	if rec.Secret != "" {
@@ -642,7 +817,7 @@ RETURNING nonce, verifier, browser_hash`, tokenDigest(state)).Scan(&nonce, &veri
 	if err != nil {
 		reqID := httpx.SetRequestID(w.Header(), w.Header())
 		log.Printf("sso oidc token exchange request failed id=%s type=%T", reqID, err)
-		fail(w, http.StatusBadGateway, "请求 OIDC 令牌端点失败")
+		s.failOIDCBrowserOrJSON(w, r, http.StatusBadGateway, oidcErrorProviderUnavailable, "请求 OIDC 令牌端点失败", verifiedReturnTo, false)
 		return
 	}
 	defer tokenResp.Body.Close()
@@ -652,7 +827,7 @@ RETURNING nonce, verifier, browser_hash`, tokenDigest(state)).Scan(&nonce, &veri
 		Error       string `json:"error"`
 	}
 	if err := json.NewDecoder(io.LimitReader(tokenResp.Body, 256<<10)).Decode(&tokenPayload); err != nil || tokenResp.StatusCode >= 400 || tokenPayload.IDToken == "" {
-		fail(w, http.StatusUnauthorized, "OIDC 授权码换取令牌失败")
+		s.failOIDCBrowserOrJSON(w, r, http.StatusUnauthorized, oidcErrorAuthFailed, "OIDC 授权码换取令牌失败", verifiedReturnTo, false)
 		return
 	}
 
@@ -661,30 +836,51 @@ RETURNING nonce, verifier, browser_hash`, tokenDigest(state)).Scan(&nonce, &veri
 	if err != nil {
 		reqID := httpx.SetRequestID(w.Header(), w.Header())
 		log.Printf("sso oidc id_token verification failed id=%s type=%T", reqID, err)
-		fail(w, http.StatusUnauthorized, "OIDC 身份令牌校验失败")
+		s.failOIDCBrowserOrJSON(w, r, http.StatusUnauthorized, oidcErrorAuthFailed, "OIDC 身份令牌校验失败", verifiedReturnTo, false)
 		return
 	}
 
 	subject, _ := claims["sub"].(string)
-	username := claimString(claims, cfgString(rec.Config, "usernameClaim", "preferred_username"))
+	claimedUsername := claimString(claims, cfgString(rec.Config, "usernameClaim", "preferred_username"))
+	email := claimString(claims, cfgString(rec.Config, "emailClaim", "email"))
+	emailVerified, _ := claims["email_verified"].(bool)
+	username := claimedUsername
+	explicitUsername := claimedUsername != ""
 	if username == "" {
-		username = subject
+		if emailVerified && strings.Contains(email, "@") {
+			if local := strings.TrimSpace(strings.SplitN(email, "@", 2)[0]); local != "" {
+				username = local
+			}
+		}
+		if username == "" {
+			username = subject
+		}
 	}
 	displayName := claimString(claims, cfgString(rec.Config, "nameClaim", "name"))
 	if displayName == "" {
 		displayName = username
 	}
-	email := claimString(claims, cfgString(rec.Config, "emailClaim", "email"))
 	extGroups := claimStringSlice(claims, cfgString(rec.Config, "groupsClaim", "groups"))
 
 	actor, err := s.completeSSOLogin(w, r, rec, ssoIdentity{
-		Subject:  subject,
-		Username: username,
-		Name:     displayName,
-		Email:    email,
-		Groups:   extGroups,
+		Subject:          subject,
+		Username:         username,
+		ExplicitUsername: explicitUsername,
+		Name:             displayName,
+		Email:            email,
+		EmailVerified:    emailVerified,
+		Groups:           extGroups,
 	})
 	if err != nil {
+		var re *releaseError
+		if errors.As(err, &re) {
+			errCode := re.Code
+			if errCode == "" {
+				errCode = oidcErrorAuthFailed
+			}
+			s.failOIDCBrowserOrJSON(w, r, re.Status, errCode, re.Message, verifiedReturnTo, false)
+			return
+		}
 		changeHTTP(w, err)
 		return
 	}
@@ -692,15 +888,20 @@ RETURNING nonce, verifier, browser_hash`, tokenDigest(state)).Scan(&nonce, &veri
 		writeJSON(w, http.StatusOK, actor)
 		return
 	}
-	http.Redirect(w, r, "/", http.StatusFound)
+	target := "/"
+	if verifiedReturnTo != "" {
+		target = verifiedReturnTo
+	}
+	http.Redirect(w, r, target, http.StatusFound)
 }
 
 func (s Service) completeSSOLogin(w http.ResponseWriter, r *http.Request, rec *ssoProviderRecord, ext ssoIdentity) (Actor, error) {
 	ctx := r.Context()
 	ext.Subject = strings.TrimSpace(ext.Subject)
 	ext.Username = strings.ToLower(strings.TrimSpace(ext.Username))
+	ext.Email = strings.TrimSpace(ext.Email)
 	if ext.Subject == "" || ext.Username == "" {
-		return Actor{}, &releaseError{Status: http.StatusUnauthorized, Message: "外部身份缺少唯一标识"}
+		return Actor{}, &releaseError{Status: http.StatusUnauthorized, Code: oidcErrorAuthFailed, Message: "外部身份缺少唯一标识"}
 	}
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
@@ -712,16 +913,49 @@ func (s Service) completeSSOLogin(w http.ResponseWriter, r *http.Request, rec *s
 	err = tx.QueryRowContext(ctx, `
 SELECT u.id, u.account_status, u.password_hash
 FROM iam_user_identities ui JOIN iam_users u ON u.id=ui.user_id
-WHERE ui.provider_id=$1 AND ui.external_subject=$2`, rec.ID, ext.Subject).Scan(&userID, &status, &passHash)
+WHERE ui.provider_id=$1 AND ui.external_subject=$2
+FOR UPDATE OF u`, rec.ID, ext.Subject).Scan(&userID, &status, &passHash)
 	if errors.Is(err, sql.ErrNoRows) {
-		// Check pre-provisioned local account by username or email.
-		err = tx.QueryRowContext(ctx, `
-SELECT id, account_status, password_hash FROM iam_users
-WHERE id<>'demo-user' AND (lower(username)=$1 OR ($2<>'' AND lower(email)=lower($2)))
-LIMIT 1`, ext.Username, ext.Email).Scan(&userID, &status, &passHash)
-		if errors.Is(err, sql.ErrNoRows) {
+		// Match unambiguous existing account by explicit username claim or verified email only,
+		// locking candidate rows FOR UPDATE to protect pre-commit state against concurrent changes.
+		type ssoCandidate struct {
+			id         string
+			status     string
+			passHash   string
+			mustChange bool
+		}
+		rows, qErr := tx.QueryContext(ctx, `
+SELECT id, account_status, password_hash, must_change_password
+FROM iam_users
+WHERE id<>'demo-user'
+  AND (($1 AND lower(username)=$2) OR ($3 AND $4<>'' AND lower(email)=lower($4)))
+ORDER BY id ASC
+LIMIT 2
+FOR UPDATE`, ext.ExplicitUsername, ext.Username, ext.EmailVerified, ext.Email)
+		if qErr != nil {
+			return Actor{}, qErr
+		}
+		var candidates []ssoCandidate
+		for rows.Next() {
+			var c ssoCandidate
+			if sErr := rows.Scan(&c.id, &c.status, &c.passHash, &c.mustChange); sErr != nil {
+				rows.Close()
+				return Actor{}, sErr
+			}
+			candidates = append(candidates, c)
+		}
+		if rErr := rows.Err(); rErr != nil {
+			rows.Close()
+			return Actor{}, rErr
+		}
+		rows.Close()
+
+		if len(candidates) > 1 {
+			return Actor{}, &releaseError{Status: http.StatusForbidden, Code: oidcErrorIdentityConflict, Message: "外部身份命中多个本地账号，请联系平台管理员核对"}
+		}
+		if len(candidates) == 0 {
 			if !rec.AutoProvision {
-				return Actor{}, &releaseError{Status: http.StatusForbidden, Message: "账号尚未由管理员预开通，请联系平台管理员"}
+				return Actor{}, &releaseError{Status: http.StatusForbidden, Code: oidcErrorNotProvisioned, Message: "账号尚未由管理员预开通，请联系平台管理员"}
 			}
 			// Auto-provision local account with default read-only role in default environment (方案 7.2).
 			userID = "u-sso-" + uid()
@@ -761,31 +995,85 @@ VALUES($1,$2,$3,$4,$5,false,'active')`, userID, username, displayName, ext.Email
 			if err := accountEvent(ctx, tx, userID, userID, "sso.auto_provision."+rec.Kind); err != nil {
 				return Actor{}, err
 			}
-		} else if err != nil {
-			return Actor{}, err
-		}
-		if status == "disabled" {
-			return Actor{}, &releaseError{Status: http.StatusForbidden, Message: "账号已被停用"}
-		}
-		if status == "pending" {
-			// Activating a pre-provisioned SSO user on first SSO login.
-			passHash = "sso-managed"
-			if _, err := tx.ExecContext(ctx, `UPDATE iam_users SET account_status='active', password_hash=$2 WHERE id=$1`, userID, passHash); err != nil {
-				return Actor{}, err
+		} else {
+			cand := candidates[0]
+			userID, status, passHash = cand.id, cand.status, cand.passHash
+			// Guard against cross-subject binding collision on the same provider.
+			var existingSub string
+			bErr := tx.QueryRowContext(ctx, `SELECT external_subject FROM iam_user_identities WHERE provider_id=$1 AND user_id=$2`, rec.ID, userID).Scan(&existingSub)
+			if bErr == nil && existingSub != ext.Subject {
+				return Actor{}, &releaseError{Status: http.StatusForbidden, Code: oidcErrorIdentityConflict, Message: "该账号已绑定其他外部身份，请联系平台管理员"}
 			}
-			status = "active"
+			if bErr != nil && !errors.Is(bErr, sql.ErrNoRows) {
+				return Actor{}, bErr
+			}
+			if status == "disabled" {
+				return Actor{}, &releaseError{Status: http.StatusForbidden, Code: oidcErrorAccountDisabled, Message: "账号已被停用"}
+			}
+			switch passHash {
+			case "external-only", "sso-managed":
+				// Explicit external/SSO pre-provisioned account: activate pending/external-only
+				// without ever reviving a disabled account or clearing local forced-change state.
+				if cand.mustChange {
+					return Actor{}, &releaseError{Status: http.StatusForbidden, Code: oidcErrorAuthFailed, Message: "账号状态受限，请联系平台管理员核对"}
+				}
+				if status == "pending" || passHash == "external-only" {
+					passHash = "sso-managed"
+					if _, err := tx.ExecContext(ctx, `UPDATE iam_users SET account_status='active', password_hash=$2 WHERE id=$1 AND account_status<>'disabled'`, userID, passHash); err != nil {
+						return Actor{}, err
+					}
+					status = "active"
+				}
+			case "pending-activation", "pending-reset", "disabled":
+				// Never rewrite local unactivated/reset accounts into SSO-managed accounts.
+				return Actor{}, &releaseError{Status: http.StatusForbidden, Code: oidcErrorAuthFailed, Message: "该本地账号尚未完成初始化，不能直接转为单点登录"}
+			default:
+				// Existing local password account: NEVER clear must_change_password or overwrite password_hash.
+				if status != "active" {
+					return Actor{}, &releaseError{Status: http.StatusForbidden, Code: oidcErrorAccountDisabled, Message: "账号当前不可用"}
+				}
+				if cand.mustChange {
+					return Actor{}, &releaseError{Status: http.StatusForbidden, Code: oidcErrorAuthFailed, Message: "该本地账号须先完成首次改密，不能直接转为单点登录"}
+				}
+			}
 		}
 		if _, err := tx.ExecContext(ctx, `
 INSERT INTO iam_user_identities(provider_id,external_subject,user_id,external_username)
-VALUES($1,$2,$3,$4) ON CONFLICT(provider_id,external_subject) DO NOTHING`,
+VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING`,
 			rec.ID, ext.Subject, userID, ext.Username); err != nil {
 			return Actor{}, err
 		}
+		var boundUserID string
+		if err := tx.QueryRowContext(ctx, `SELECT user_id FROM iam_user_identities WHERE provider_id=$1 AND external_subject=$2`, rec.ID, ext.Subject).Scan(&boundUserID); err != nil || boundUserID != userID {
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return Actor{}, err
+			}
+			return Actor{}, &releaseError{Status: http.StatusForbidden, Code: oidcErrorIdentityConflict, Message: "该账号已绑定其他外部身份，请联系平台管理员"}
+		}
 	} else if err != nil {
 		return Actor{}, err
+	} else {
+		if status == "disabled" {
+			return Actor{}, &releaseError{Status: http.StatusForbidden, Code: oidcErrorAccountDisabled, Message: "账号已被停用"}
+		}
+		if status == "pending" && (passHash == "external-only" || passHash == "sso-managed") {
+			passHash = "sso-managed"
+			if _, err := tx.ExecContext(ctx, `UPDATE iam_users SET account_status='active', password_hash=$2 WHERE id=$1 AND account_status<>'disabled'`, userID, passHash); err != nil {
+				return Actor{}, err
+			}
+			status = "active"
+		} else if status == "active" && passHash == "external-only" {
+			passHash = "sso-managed"
+			if _, err := tx.ExecContext(ctx, `UPDATE iam_users SET password_hash=$2 WHERE id=$1 AND account_status='active'`, userID, passHash); err != nil {
+				return Actor{}, err
+			}
+		}
+		if passHash == "pending-activation" || passHash == "pending-reset" || passHash == "disabled" {
+			return Actor{}, &releaseError{Status: http.StatusForbidden, Code: oidcErrorAccountDisabled, Message: "账号当前不可用"}
+		}
 	}
 	if status != "active" {
-		return Actor{}, &releaseError{Status: http.StatusForbidden, Message: "账号当前不可用"}
+		return Actor{}, &releaseError{Status: http.StatusForbidden, Code: oidcErrorAccountDisabled, Message: "账号当前不可用"}
 	}
 
 	// Sync mapped external groups into iam_group_members (方案 7.2).
