@@ -281,6 +281,7 @@ func SchemaMigrations() []store.Migration {
 		{Version: 192, Name: "修改后的定时任务记下前身，防重叠也看前身还在跑的运行", DDL: flow.ScheduleLineageSchema, PerEnvironment: false},
 		{Version: 193, Name: "接口调用规则删除只打标记：记下删除时间和删除人，清掉凭据，名称可再用", DDL: apicall.APICallRuleSoftDeleteSchema, PerEnvironment: true},
 		{Version: 194, Name: "执行账号删除只打标记：记下删除时间和删除人，清掉凭据，名称可再用", DDL: jobsapi.SoftDeleteSchema, PerEnvironment: false},
+		{Version: 195, Name: "节点在线趋势按环境和分钟记录在线数与总数", DDL: observe.NodeTrendSchema, PerEnvironment: false},
 	}
 }
 

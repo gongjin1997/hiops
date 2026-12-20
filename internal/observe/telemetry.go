@@ -11,7 +11,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lib/pq"
+
 	"hiops/internal/audit"
+	"hiops/internal/execution"
 	"hiops/internal/httpx"
 
 	"hiops/internal/iam/perm"
@@ -156,12 +159,22 @@ func (s *Service) readTelemetry(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
-	routes, e := store.ProjectRows(ctx, tx, `SELECT route,SUM(calls) AS calls,SUM(client_errors) AS "clientErrors",SUM(server_errors) AS "serverErrors",round(SUM(elapsed_us)::numeric/GREATEST(SUM(calls),1)/1000,2) AS "averageMs",round(MAX(max_us)::numeric/1000,2) AS "maxMs" FROM observe_api_minute_stats WHERE project_id=$1 AND minute>=date_trunc('minute',now())-($2::integer * interval '1 hour') GROUP BY route ORDER BY SUM(calls) DESC,route`, r.PathValue("project"), hours)
+	// Use the same transaction clock, bounds and weighted totals for both views.
+	const totals = `SUM(calls) AS calls,SUM(client_errors) AS "clientErrors",SUM(server_errors) AS "serverErrors",
+ round(SUM(elapsed_us)::numeric/GREATEST(SUM(calls),1)/1000,2) AS "averageMs",round(MAX(max_us)::numeric/1000,2) AS "maxMs"
+ FROM observe_api_minute_stats WHERE project_id=$1 AND minute>date_trunc('minute',now())-($2::integer * interval '1 hour')
+ AND minute<=now() `
+	routes, e := store.ProjectRows(ctx, tx, `SELECT route,`+totals+`GROUP BY route ORDER BY SUM(calls) DESC,route`, r.PathValue("project"), hours)
 	if e != nil {
 		httpx.InternalError(w, e)
 		return
 	}
-	timeline, e := store.ProjectRows(ctx, tx, `SELECT date_trunc('hour',minute) AS hour,SUM(calls) AS calls,SUM(server_errors) AS errors FROM observe_api_minute_stats WHERE project_id=$1 AND minute>=date_trunc('minute',now())-($2::integer * interval '1 hour') GROUP BY 1 ORDER BY 1`, r.PathValue("project"), hours)
+	timeline, e := store.ProjectRows(ctx, tx, `SELECT date_trunc('hour',minute,'UTC') AS hour,SUM(server_errors) AS errors,`+totals+`GROUP BY 1 ORDER BY 1`, r.PathValue("project"), hours)
+	if e != nil {
+		httpx.InternalError(w, e)
+		return
+	}
+	nodes, e := nodeTimeline(ctx, tx, r.PathValue("project"), hours)
 	if e != nil {
 		httpx.InternalError(w, e)
 		return
@@ -170,14 +183,15 @@ func (s *Service) readTelemetry(w http.ResponseWriter, r *http.Request) {
 		httpx.InternalError(w, e)
 		return
 	}
-	httpx.WriteJSON(w, 200, map[string]any{"hours": hours, "routes": routes, "timeline": timeline})
+	httpx.WriteJSON(w, 200, map[string]any{"hours": hours, "routes": routes, "timeline": timeline, "nodeTimeline": nodes})
 }
 
 // The same snapshot determines both newly detected and recovered source episodes.
 const incidentSources = `WITH sources AS MATERIALIZED (
  SELECT 'node' AS kind,id AS source_id,name FROM node_agents WHERE project_id=$1 AND disabled_at IS NULL AND retired_at IS NULL AND last_seen<now()-interval '2 minutes'
+ UNION ALL SELECT 'job',id,name FROM unnest($2::text[],$3::text[]) AS job(id,name)
  UNION ALL SELECT 'release',id,name FROM release_records WHERE project_id=$1 AND status='failed' AND updated_at>=now()-interval '7 days'
- UNION ALL SELECT 'uncertain',t.id,n.name FROM release_tasks t JOIN release_records r ON r.id=t.release_id JOIN node_agents n ON n.id=t.node_id WHERE r.project_id=$1 AND t.result_uncertain
+ UNION ALL SELECT 'uncertain',t.id,n.name FROM release_tasks t JOIN release_records r ON r.id=t.release_id JOIN node_agents n ON n.id=t.node_id AND n.project_id=r.project_id WHERE r.project_id=$1 AND t.result_uncertain
  UNION ALL SELECT 'workflow',r.id,t.name FROM flow_runs r JOIN flow_templates t ON(t.project_id,t.id)=(r.project_id,r.template) WHERE r.project_id=$1 AND r.state='failed' AND r.ended_at>=now()-interval '7 days'
  UNION ALL SELECT 'api',route,route FROM observe_api_minute_stats WHERE project_id=$1 AND minute>=now()-interval '5 minutes' GROUP BY route HAVING SUM(server_errors)>=3
  UNION ALL SELECT 'service_check',id,'服务检查连续失败：'||name FROM observe_checks WHERE project_id=$1 AND status='active' AND consecutive_failures>=alert_after_failures
@@ -199,7 +213,28 @@ func (s *Service) SyncIncidents(ctx context.Context, p string) error {
 	if _, e = tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1,0))", "hiops:incident:"+p); e != nil {
 		return e
 	}
-	if _, e = tx.ExecContext(ctx, incidentSources, p); e != nil {
+	// Use the execution list's scoped job reader so transport jobs do not
+	// become separate alerts. Do not resolve incidents if the read failed.
+	var ids, names []string
+	if s.Trends.Jobs != nil && s.Trends.InEnvironment != nil {
+		var now time.Time
+		if e = tx.QueryRowContext(ctx, "SELECT now()").Scan(&now); e != nil {
+			return e
+		}
+		window := execution.TrendWindow{EnvID: p, From: now.Add(-7 * 24 * time.Hour), Until: now}
+		e = s.Trends.InEnvironment(ctx, tx, p, func() error {
+			return s.Trends.Jobs(ctx, tx, window, func(r execution.TrendRecord) {
+				if executions.NormalizeExecutionStatus(r.Status) == execution.StatusFailed {
+					ids = append(ids, r.ID)
+					names = append(names, r.Name)
+				}
+			})
+		})
+		if e != nil && !errors.Is(e, sql.ErrNoRows) {
+			return e
+		}
+	}
+	if _, e = tx.ExecContext(ctx, incidentSources, p, pq.Array(ids), pq.Array(names)); e != nil {
 		return e
 	}
 	return tx.Commit()
@@ -212,6 +247,9 @@ func (s *Service) SweepIncidents(ctx context.Context) error {
 }
 
 func (s *Service) sweepIncidents(ctx context.Context) error {
+	if err := s.sampleOnlineNodes(ctx); err != nil {
+		return err
+	}
 	rows, e := s.DB.QueryContext(ctx, "SELECT id FROM env_environments WHERE deleted_at IS NULL ORDER BY id")
 	if e != nil {
 		return e
@@ -282,7 +320,12 @@ func (s *Service) RunObservations(ctx context.Context) {
 	}
 }
 
-const incidentSelect = `SELECT i.id,i.kind,i.source_id AS "sourceId",i.name,i.state,i.first_seen AS "firstSeen",i.last_seen AS "lastSeen",i.source_resolved_at AS "sourceResolvedAt",i.revision FROM observe_incidents i WHERE i.project_id=$1 `
+const incidentSelect = `SELECT i.id,i.kind,i.source_id AS "sourceId",i.name,i.state,i.first_seen AS "firstSeen",i.last_seen AS "lastSeen",i.source_resolved_at AS "sourceResolvedAt",i.revision,
+ (SELECT COALESCE(NULLIF(u.name,''),h.actor) FROM observe_incident_histories h LEFT JOIN iam_users u ON u.id=h.actor
+ WHERE h.incident=i.id AND h.action IN ('ack','close') ORDER BY h.revision DESC LIMIT 1) AS handler,
+ (SELECT t.release_id FROM release_tasks t JOIN release_records r ON r.id=t.release_id
+ WHERE i.kind='uncertain' AND t.id=i.source_id AND r.project_id=i.project_id) AS "releaseId"
+ FROM observe_incidents i WHERE i.project_id=$1 `
 
 func (s *Service) readIncidents(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
