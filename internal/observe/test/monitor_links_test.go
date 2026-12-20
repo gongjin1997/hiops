@@ -1,0 +1,137 @@
+package observe_test
+
+import (
+	"fmt"
+	"testing"
+	"time"
+
+	"hiops/internal/testkit/sampleproduct"
+)
+
+func TestIncidentJobSourceAndRecoveryPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	env, db := u01CreateEnv(t, h, "incident-jobs")
+	path := "/api/v1/environments/" + env + "/incidents"
+	if _, err := db.Exec(`INSERT INTO ops_jobs(job_oid,appid,job_name,status,timeout,apply_type,created_date,last_updated_date)
+ VALUES ('standalone',$1,'巡检前置','fail',20,0,now() AT TIME ZONE 'UTC',now() AT TIME ZONE 'UTC')`, env); err != nil {
+		t.Fatal(err)
+	}
+	u01SeedKernelOpsSubJob(t, db, env, "internal-child", "kernel", "fail", time.Now())
+	type incident struct {
+		ID                             int64
+		Revision                       int
+		State, Handler, SourceID, Kind string
+	}
+	load := func(n int) incident {
+		var list []incident
+		h.API("GET", path, nil, 200, &list)
+		if len(list) != n || list[0].SourceID != "standalone" || list[0].Kind != "job" {
+			t.Fatalf("wanted one alert per standalone episode, got %d", len(list))
+		}
+		return list[0]
+	}
+	first := load(1)
+	if first.State != "open" || first.Handler != "" || load(1).ID != first.ID {
+		t.Fatal("duplicate or invalid initial state")
+	}
+	uri := fmt.Sprintf("%s/%d", path, first.ID)
+	h.API("POST", uri+"/actions", map[string]any{"action": "ack", "revision": first.Revision, "reason": "开始排查"}, 200, nil)
+	ack := load(1)
+	if ack.Handler == "" || ack.State != "acknowledged" {
+		t.Fatal("missing handler")
+	}
+	if _, err := db.Exec("UPDATE ops_jobs SET status='success' WHERE job_oid='standalone'"); err != nil {
+		t.Fatal(err)
+	}
+	recovered := load(1)
+	if recovered.ID != first.ID || recovered.Handler != ack.Handler || recovered.State != "resolved" {
+		t.Fatal("incorrect recovery")
+	}
+	var detail struct {
+		History  []struct{ Action string }
+		Incident incident
+	}
+	h.API("GET", uri, nil, 200, &detail)
+	if len(detail.History) != 2 || detail.History[0].Action != "ack" || detail.History[1].Action != "resolve" || detail.Incident.Handler != ack.Handler {
+		t.Fatal("missing history or operator")
+	}
+	if _, err := db.Exec("UPDATE ops_jobs SET status='fail' WHERE job_oid='standalone'"); err != nil {
+		t.Fatal(err)
+	}
+	if load(2).ID == first.ID {
+		t.Fatal("new episode reused old id")
+	}
+}
+
+func TestTelemetryPeriodTotalsPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	env, _ := u01CreateEnv(t, h, "metrics-scope")
+	if _, err := h.DB.Exec(`INSERT INTO observe_api_minute_stats(project_id,minute,route,calls,client_errors,server_errors,elapsed_us,max_us)
+ VALUES($1,date_trunc('hour',now())-interval '2 hours','GET /api/v1/environments/{project}/checks',4,1,1,60000,40000),
+ ($1,date_trunc('hour',now())-interval '119 minutes','GET /api/v1/environments/{project}/checks',2,0,1,6000,4000),
+ ($1,now()-interval '7 hours','outside',5,0,0,0,0),
+ ($1,now()+interval '1 hour','future',5,0,0,0,0),
+ ('main',now(),'other',10,0,0,0,0)`, env); err != nil {
+		t.Fatal(err)
+	}
+	type series struct {
+		Calls, ClientErrors, ServerErrors, Errors int
+		AverageMs, MaxMs                          float64
+	}
+	var result struct {
+		Routes, Timeline []series
+		Hours            int
+	}
+	h.API("GET", "/api/v1/environments/"+env+"/telemetry?hours=6", nil, 200, &result)
+	if result.Hours != 6 || len(result.Routes) != 1 || len(result.Timeline) != 1 {
+		t.Fatalf("extraneous observations: routes %d hours %d", len(result.Routes), len(result.Timeline))
+	}
+	for _, v := range []series{result.Routes[0], result.Timeline[0]} {
+		if v.Calls != 6 || v.ClientErrors != 1 || v.ServerErrors != 2 || v.AverageMs != 11 || v.MaxMs != 40 {
+			t.Fatalf("inconsistent aggregates %+v", v)
+		}
+	}
+	if result.Timeline[0].Errors != 2 {
+		t.Fatal("legacy server errors changed")
+	}
+}
+
+func TestNodeOnlineSamplePostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	env, _ := u01CreateEnv(t, h, "node-trend")
+	ctx := t.Context()
+	if _, err := h.DB.Exec(`INSERT INTO node_agents(id,project_id,name,address,environment,token_hash,last_seen,disabled_at,retired_at)
+ SELECT k,$1,k,'127.0.0.1','staging','fixture-'||k,CASE WHEN k!='pending' THEN now() END,
+ CASE WHEN k='disabled' THEN now() END,CASE WHEN k='retired' THEN now() END
+ FROM unnest(ARRAY['active','disabled','pending','retired']) k`, env); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.DB.Exec("INSERT INTO observe_node_minute_stats VALUES($1,now()-interval '9 days',1,1)", env); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		if err := h.Server.ObserveService().SweepIncidents(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var n int
+	if err := h.DB.QueryRow(`SELECT count(*) FROM observe_node_minute_stats WHERE project_id=$1 AND
+ (online<>1 OR nodes<>3 OR minute<now()-interval '2 minutes')`, env).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("sample mismatch %d %v", n, err)
+	}
+	var out struct {
+		NodeTimeline []struct {
+			OnlineRate float64
+			Samples    int
+		}
+	}
+	h.API("GET", "/api/v1/environments/"+env+"/telemetry?hours=6", nil, 200, &out)
+	if len(out.NodeTimeline) == 0 {
+		t.Fatal("missing online samples")
+	}
+	for _, item := range out.NodeTimeline {
+		if item.OnlineRate != 33.33 || item.Samples < 1 {
+			t.Fatalf("incorrect sample %+v", item)
+		}
+	}
+}
