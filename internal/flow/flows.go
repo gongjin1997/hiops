@@ -353,7 +353,7 @@ func (s *Service) saveFlow(w http.ResponseWriter, r *http.Request) {
 		}
 		prefix := fmt.Sprintf("spec.steps[%d].release.", i)
 		hasEnvErr := false
-		if _, err := release.ReadReleasePayload(ctx, tx, p, *n.Release); err != nil {
+		if _, err := release.ReadReleasePayloadWithKey(ctx, tx, p, *n.Release, s.credentialKey()); err != nil {
 			var re *httpx.ReleaseError
 			if errors.As(err, &re) && re.Status == http.StatusUnprocessableEntity && re.Details != nil {
 				if list, ok := re.Details["fields"].([]httpx.FieldError); ok && len(list) > 0 {
@@ -753,13 +753,48 @@ func (s *Service) executeFlowAction(w http.ResponseWriter, r *http.Request, acti
 		httpx.InventoryError(w, e)
 		return
 	}
+	var restartedSteps []string
 	if in.Action == "retry" || in.Action == "resume" {
 		if state != "failed" && state != "running" {
 			httpx.Fail(w, 409, "编排当前状态不允许重试或续跑")
 			return
 		}
+		var downstreamSkipped []string
+		if in.Key != "" {
+			var specRaw []byte
+			if e = tx.QueryRowContext(ctx, `SELECT COALESCE(r.execution_spec,v.spec)
+ FROM flow_runs r JOIN flow_versions v ON (v.project_id,v.template,v.revision)=(r.project_id,r.template,r.revision)
+ WHERE r.project_id=$1 AND r.id=$2`, p, id).Scan(&specRaw); e != nil {
+				httpx.InventoryError(w, e)
+				return
+			}
+			var spec flowSpec
+			if e = json.Unmarshal(specRaw, &spec); e != nil {
+				httpx.InventoryError(w, e)
+				return
+			}
+			stepStates, serr := loadFlowStepStatesTx(ctx, tx, p, id)
+			if serr != nil {
+				httpx.InventoryError(w, serr)
+				return
+			}
+			if stepStates[in.Key] == "skipped" {
+				for _, stepSpec := range spec.Steps {
+					if stepSpec.Key != in.Key {
+						continue
+					}
+					for _, dep := range stepSpec.After {
+						if stepStates[dep] != "succeeded" {
+							httpx.Fail(w, 409, "前置依赖步骤尚未成功，请先重试失败的前置步骤或从失败处续跑")
+							return
+						}
+					}
+				}
+			}
+			downstreamSkipped = retryableDownstreamSkipped(spec, stepStates, in.Key)
+		}
 		var n int
-		n, e = s.retryFlowStepsTx(ctx, tx, p, id, in.Key, a.ID)
+		n, restartedSteps, e = s.retryFlowStepsTx(ctx, tx, p, id, in.Key, a.ID)
 		if e == nil && n == 0 {
 			if in.Key != "" {
 				e = httpx.ReleaseConflict("目标步骤未处于失败或已跳过状态")
@@ -767,8 +802,9 @@ func (s *Service) executeFlowAction(w http.ResponseWriter, r *http.Request, acti
 				e = httpx.ReleaseConflict("当前运行没有失败或已跳过的步骤可供续跑")
 			}
 		}
-		if e == nil && in.Key != "" {
-			_, e = tx.ExecContext(ctx, `UPDATE flow_steps SET state='pending', reason='' WHERE project_id=$1 AND run_id=$2 AND state='skipped'`, p, id)
+		if e == nil && in.Key != "" && len(downstreamSkipped) > 0 {
+			_, e = tx.ExecContext(ctx, `UPDATE flow_steps SET state='pending', reason=''
+ WHERE project_id=$1 AND run_id=$2 AND state='skipped' AND key=ANY($3::text[])`, p, id, pq.Array(downstreamSkipped))
 		}
 		if e == nil {
 			_, e = tx.ExecContext(ctx, `UPDATE flow_runs SET state='running', ended_at=NULL WHERE project_id=$1 AND id=$2`, p, id)
@@ -797,6 +833,12 @@ func (s *Service) executeFlowAction(w http.ResponseWriter, r *http.Request, acti
 	}
 	if e == nil {
 		e = flowEvent(ctx, tx, p, id, in.Key, in.Action, a.ID, in.Reason)
+	}
+	for _, k := range restartedSteps {
+		if e != nil {
+			break
+		}
+		e = flowEvent(ctx, tx, p, id, k, "running", a.ID, "只重试未成功的节点")
 	}
 	if e == nil {
 		e = audit.Record(ctx, tx, p, a.ID, "workflow."+in.Action, id)
@@ -842,16 +884,80 @@ func cancelFlowReleasesTx(ctx context.Context, tx *sql.Tx, p, id, actor string) 
 	return nil
 }
 
+func (s *Service) credentialKey() string {
+	if s != nil && s.Releases != nil {
+		return s.Releases.CredentialKey
+	}
+	return ""
+}
+
+func loadFlowStepStatesTx(ctx context.Context, tx *sql.Tx, p, id string) (map[string]string, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT key, state FROM flow_steps WHERE project_id=$1 AND run_id=$2`, p, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	states := map[string]string{}
+	for rows.Next() {
+		var k, st string
+		if err := rows.Scan(&k, &st); err != nil {
+			return nil, err
+		}
+		states[k] = st
+	}
+	return states, rows.Err()
+}
+
+// retryableDownstreamSkipped returns only skipped steps reachable from rootKey
+// whose remaining upstream dependencies are not failed or skipped, so retrying
+// a single failed step does not churn unrelated failed branches.
+func retryableDownstreamSkipped(spec flowSpec, states map[string]string, rootKey string) []string {
+	reset := map[string]bool{rootKey: true}
+	var out []string
+	for {
+		changed := false
+		for _, n := range spec.Steps {
+			if states[n.Key] != "skipped" || reset[n.Key] {
+				continue
+			}
+			touchesReset := false
+			blockedByOther := false
+			for _, dep := range n.After {
+				if reset[dep] {
+					touchesReset = true
+					continue
+				}
+				if ds := states[dep]; ds == "failed" || ds == "skipped" {
+					blockedByOther = true
+					break
+				}
+			}
+			if touchesReset && !blockedByOther {
+				reset[n.Key] = true
+				out = append(out, n.Key)
+				changed = true
+			}
+		}
+		if !changed {
+			break
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
 // retryFlowStepsTx resets failed or skipped steps (one step when key is set)
-// and returns how many it reset. A deploy step whose release ran gets a retry
-// release of only its failed or cancelled nodes (R-04); a step that never
-// released, or whose nodes can no longer be retried, runs again from the template.
-func (s *Service) retryFlowStepsTx(ctx context.Context, tx *sql.Tx, p, id, key, actor string) (int, error) {
+// and returns how many it reset plus the keys of deploy steps that immediately
+// entered running via a derived retry release (so the caller records the retry/resume
+// action event before the step running events). A deploy step whose release ran
+// gets a retry release of only its failed or cancelled nodes (R-04); a step that
+// never released, or whose nodes can no longer be retried, runs again from the template.
+func (s *Service) retryFlowStepsTx(ctx context.Context, tx *sql.Tx, p, id, key, actor string) (int, []string, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT s.key,s.state,COALESCE(s.release_id,''),COALESCE(r.status,'')
  FROM flow_steps s LEFT JOIN release_records r ON r.id=s.release_id AND r.project_id=s.project_id
  WHERE s.project_id=$1 AND s.run_id=$2 AND s.state IN ('failed','skipped') AND ($3='' OR s.key=$3) ORDER BY s.key`, p, id, key)
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 	type step struct{ key, state, release, status string }
 	var steps []step
@@ -859,16 +965,17 @@ func (s *Service) retryFlowStepsTx(ctx context.Context, tx *sql.Tx, p, id, key, 
 		var x step
 		if err := rows.Scan(&x.key, &x.state, &x.release, &x.status); err != nil {
 			rows.Close()
-			return 0, err
+			return 0, nil, err
 		}
 		steps = append(steps, x)
 	}
 	if err := rows.Close(); err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 	if err := rows.Err(); err != nil {
-		return 0, err
+		return 0, nil, err
 	}
+	var restarted []string
 	for _, x := range steps {
 		if x.state == "failed" && x.release != "" && (x.status == "failed" || x.status == "cancelled") && s.Releases != nil {
 			idem := "flow-retry-" + id + "-" + x.key + "-" + store.UID()[:8]
@@ -876,23 +983,21 @@ func (s *Service) retryFlowStepsTx(ctx context.Context, tx *sql.Tx, p, id, key, 
 			if derr == nil {
 				if _, err := tx.ExecContext(ctx, `UPDATE flow_steps SET state='running', release_id=$4, reason=$5 WHERE project_id=$1 AND run_id=$2 AND key=$3`,
 					p, id, x.key, rid, "只重试未成功的节点"); err != nil {
-					return 0, err
+					return 0, nil, err
 				}
-				if err := flowEvent(ctx, tx, p, id, x.key, "running", actor, "只重试未成功的节点"); err != nil {
-					return 0, err
-				}
+				restarted = append(restarted, x.key)
 				continue
 			}
 			var business *httpx.ReleaseError
 			if !errors.As(derr, &business) {
-				return 0, derr
+				return 0, nil, derr
 			}
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE flow_steps SET state='pending', release_id=NULL, reason='' WHERE project_id=$1 AND run_id=$2 AND key=$3`, p, id, x.key); err != nil {
-			return 0, err
+			return 0, nil, err
 		}
 	}
-	return len(steps), nil
+	return len(steps), restarted, nil
 }
 
 type flowStatus struct{ state, release, change string }
@@ -1078,7 +1183,7 @@ func (s *Service) AdvanceFlow(ctx context.Context, p, id string) error {
 			}
 			return e
 		}
-		payload, err := release.ReadReleasePayload(ctx, tx, p, input)
+		payload, err := release.ReadReleasePayloadWithKey(ctx, tx, p, input, s.credentialKey())
 		var targets []release.ReleaseTarget
 		if err == nil {
 			targets, err = release.ReadReleaseTargets(ctx, tx, p, input.Environment, input.NodeIDs)

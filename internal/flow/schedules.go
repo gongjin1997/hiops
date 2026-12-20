@@ -496,6 +496,9 @@ func (s *Service) ReplaceSchedule(ctx context.Context, project, id, actor string
 	if old.State == "cancelled" {
 		return empty, scheduleCancelled()
 	}
+	if old.State == "completed" {
+		return empty, httpx.ReleaseConflict("一次计划已处理，其手动执行与历史仍可使用")
+	}
 	if err := release.AuthorizeChange(ctx, tx, project, actor, "operator"); err != nil {
 		return empty, err
 	}
