@@ -169,11 +169,26 @@ func (c *apiConn) QueryContext(_ context.Context, q string, args []driver.NamedV
 	case has("SELECT id, payload FROM deploy_stacks WHERE family='dp_stack_v1'"):
 		return singleAPI("stack", c.docs["stack"])
 	case has("SELECT payload FROM deploy_"):
+		if arg(1) == "stack-read-error" {
+			return nil, errors.New(testMarker)
+		}
 		b, ok := c.docs[arg(1).(string)]
 		if !ok {
 			return none, nil
 		}
 		return singleAPI(b)
+	case has("FROM exec_events WHERE run_id="):
+		if arg(1) == "events-read-error" {
+			return nil, errors.New(testMarker)
+		}
+		if arg(1) != r.ID || arg(2) != r.EnvID {
+			return none, nil
+		}
+		rows := &apiRows{}
+		for i, ev := range c.events {
+			rows.data = append(rows.data, []driver.Value{int64(i + 1), r.ID, r.EnvID, "step", "target", ev, r.Status, "事件消息", []byte("{}"), now})
+		}
+		return rows, nil
 	case has("event_type='target.cancel_requested'"):
 		return singleAPI(false)
 	case has("SELECT status FROM exec_targets WHERE id=$1 AND attempt_count=$2 AND external_ref=$3"):

@@ -695,3 +695,68 @@ func TestStackListRefreshesEmbeddedRun(t *testing.T) {
 		t.Fatal("unexpected dispatch")
 	}
 }
+
+func TestStackLogsHandlesReadFailureAndEmptyEvents(t *testing.T) {
+	f := newAPIFixture(t)
+	mux, _ := f.routes()
+
+	// 1. Stack row DB lookup failure must return 500 (never falsely report 404 or leak internal error).
+	rawErr := invokeAPI(t, mux, "GET", "deploy/stacks/stack-read-error/logs", nil, 500)
+	if bytes.Contains(rawErr, []byte(testMarker)) {
+		t.Fatal("stack lookup failure leaked internal detail")
+	}
+
+	// 2. Missing stack returns 404; foreign app/env row returns 404.
+	invokeAPI(t, mux, "GET", "deploy/stacks/absent/logs", nil, 404)
+	for _, raw := range []string{
+		`{"id":"foreign","appId":"other","executionRunId":"run"}`,
+		`{"id":"foreign","appId":"` + apiApp + `","envId":"other","executionRunId":"run"}`,
+	} {
+		f.docs["foreign"] = []byte(raw)
+		invokeAPI(t, mux, "GET", "deploy/stacks/foreign/logs", nil, 404)
+	}
+
+	// 3. Stack without executionRunId returns 200 with JSON array [] (never null).
+	f.docs["empty-run"] = []byte(`{"id":"empty-run","appId":"` + apiApp + `","status":"pending"}`)
+	emptyRaw := invokeAPI(t, mux, "GET", "deploy/stacks/empty-run/logs", nil, 200)
+	if !bytes.Contains(emptyRaw, []byte(`"events":[]`)) {
+		t.Fatalf("expected non-null empty events array, got %s", string(emptyRaw))
+	}
+
+	// 4. Stack with executionRunId whose run has 0 events (or belongs to another env) returns [] (never null or foreign events).
+	f.docs["stack"] = []byte(`{"id":"stack","appId":"` + apiApp + `","executionRunId":"run","status":"running"}`)
+	f.run = execution.Run{ID: "run", EnvID: "other", Status: "succeeded"}
+	f.events = []string{"run.succeeded"}
+	foreignEvRaw := invokeAPI(t, mux, "GET", "deploy/stacks/stack/logs", nil, 200)
+	if !bytes.Contains(foreignEvRaw, []byte(`"events":[]`)) {
+		t.Fatalf("expected empty events array when run belongs to other env, got %s", string(foreignEvRaw))
+	}
+
+	// 5. Same-env events return cleanly in order.
+	f.run = execution.Run{ID: "run", EnvID: apiEnv, Status: "succeeded"}
+	sameEnvRaw := invokeAPI(t, mux, "GET", "deploy/stacks/stack/logs", nil, 200)
+	if !bytes.Contains(sameEnvRaw, []byte(`"run.succeeded"`)) {
+		t.Fatalf("expected same-env events in stack logs, got %s", string(sameEnvRaw))
+	}
+
+	// 6. ListEventsAfter DB failure returns 500 without leaking raw error text.
+	f.docs["ev-err"] = []byte(`{"id":"ev-err","appId":"` + apiApp + `","executionRunId":"events-read-error","status":"running"}`)
+	evErrRaw := invokeAPI(t, mux, "GET", "deploy/stacks/ev-err/logs", nil, 500)
+	if bytes.Contains(evErrRaw, []byte(testMarker)) {
+		t.Fatal("events query failure leaked internal detail")
+	}
+
+	// 7. Nil ExecutionService with non-empty executionRunId returns 500 instead of panicking.
+	routes := httpx.NewRouteRegistry("", nil)
+	auth := func(w http.ResponseWriter, r *http.Request, _ string) (httpx.Actor, bool) {
+		return httpx.Actor{ID: apiActor, SubjectType: "user"}, true
+	}
+	noExecSvc := api.NewService(api.Options{
+		ControlDB: f.db, ProjectAuth: auth, Routes: routes,
+		OpenEnvDB: func(context.Context, string) (*sql.DB, string, error) { return f.db, apiApp, nil },
+	})
+	noExecMux := http.NewServeMux()
+	noExecSvc.RegisterRoutes(noExecMux)
+	invokeAPI(t, noExecMux, "GET", "deploy/stacks/stack/logs", nil, 500)
+	invokeAPI(t, noExecMux, "GET", "deploy/stacks/empty-run/logs", nil, 200)
+}

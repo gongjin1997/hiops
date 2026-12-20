@@ -1373,7 +1373,11 @@ func (s *Service) handleGetStackLogs(w http.ResponseWriter, r *http.Request) {
 	}
 	var raw []byte
 	if err := envDB.QueryRowContext(r.Context(), `SELECT payload FROM deploy_stacks WHERE family='dp_stack_v1' AND id=$1`, id).Scan(&raw); err != nil {
-		httpx.Fail(w, http.StatusNotFound, "部署堆栈不存在")
+		if errors.Is(err, sql.ErrNoRows) {
+			httpx.Fail(w, http.StatusNotFound, "部署堆栈不存在")
+		} else {
+			httpx.InternalError(w, err)
+		}
 		return
 	}
 	var st StackRecord
@@ -1381,10 +1385,21 @@ func (s *Service) handleGetStackLogs(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, 404, "部署堆栈不存在")
 		return
 	}
-	events, err := s.ExecutionService.ListEventsAfter(r.Context(), envID, st.ExecutionRunID, 0, 200)
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
+	events := make([]execution.Event, 0)
+	if st.ExecutionRunID != "" {
+		if s.ExecutionService == nil {
+			httpx.InternalError(w, errors.New("执行记录读取服务不可用"))
+			return
+		}
+		var lerr error
+		events, lerr = s.ExecutionService.ListEventsAfter(r.Context(), envID, st.ExecutionRunID, 0, 200)
+		if lerr != nil {
+			httpx.InternalError(w, lerr)
+			return
+		}
+		if events == nil {
+			events = make([]execution.Event, 0)
+		}
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"stackId": id, "executionRunId": st.ExecutionRunID, "events": events})
 }
