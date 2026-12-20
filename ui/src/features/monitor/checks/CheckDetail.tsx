@@ -3,8 +3,12 @@ import { msg } from "@/i18n";
 import { isApiError } from "@/lib/request/errors";
 import { useCheckRuns, type CheckDefinition, type CheckRun, type useChecks } from "../api";
 import { useCheckSwitch } from "./checkLink";
+import T from "../incidentMessages.json";
+import { envHref, useRequiredEnvId } from "@/lib/env";
+import { formatActorName, formatDuration, secondsBetween } from "@/lib/format";
+import { usePermissions } from "@/lib/auth";
 import L from "./detailMessages.json";
-import { DataTable, DescriptionList, FormDrawer, Mono, Notice, SectionTitle, Status, TIME_WIDTH, Time, internalError, type Column } from "@/foundation";
+import { NameLink, DataTable, DescriptionList, FormDrawer, Mono, Notice, SectionTitle, Status, TIME_WIDTH, Time, internalError, type Column } from "@/foundation";
 
 const C = msg.monitor.checks;
 
@@ -28,6 +32,10 @@ const columns: Column<CheckRun>[] = [
   { key: "trigger", title: C.runCols.trigger, width: 96, render: (_, r) => label(triggers, r.triggerType) },
   { key: "status", title: C.runCols.status, width: 96, render: (_, r) => <Status domain="checkVerdict" value={r.status} /> },
   { key: "passRate", title: C.runCols.passRate, width: 96, render: (_, r) => Number.isFinite(r.passRate) ? `${r.passRate}%` : msg.common.empty },
+  { key: "actor", title: T.actor, width: 120, defaultHidden: true, render: (_, r) =>
+    r.startedBy === "scheduler" ? T.scheduler : formatActorName(r.startedBy) || T.unknownActor },
+  { key: "elapsed", title: T.elapsed, width: 96, defaultHidden: true, render: (_, r) =>
+    r.finishedAt ? formatDuration(secondsBetween(r.startedAt, r.finishedAt)) : msg.common.empty },
   { key: "summary", title: C.runCols.summary, render: (_, r) => typeof r.summary === "string" && r.summary ? r.summary : msg.common.empty },
 ];
 
@@ -43,8 +51,17 @@ function History({ env, id }: { env: string; id: string }) {
 }
 
 function Facts({ check, compact, longName }: { check: CheckDefinition; compact: boolean; longName: boolean }) {
+  const env = useRequiredEnvId();
+  const permission = usePermissions(env);
+  const scope = check.scopeType === "service" ? T.service : check.scopeType === "stack" ? T.stack : T.periodic;
   const verdict = check.lastVerdict || "pending";
   return <DescriptionList columns={compact ? 1 : 2} items={[
+    { label: T.scope, value: [scope, check.scopeId].filter(Boolean).join(" · ") },
+    !!check.stage && { label: T.stage, value: check.stage === "start" ? T.checkStart : check.stage === "test" ? T.checkTest : check.stage },
+    check.scopeType === "service" && !permission.error && permission.has("delivery.project:read") &&
+      { label: T.source, value: <NameLink to={envHref(env, "delivery/service-catalog")}>{T.catalog}</NameLink> },
+    Array.isArray(check.config?.targetHosts) && !!check.config.targetHosts.length && check.config.targetHosts.every(h => typeof h === "string") &&
+      { label: T.targetHosts, value: check.config.targetHosts.join(T.targetSeparator), span: "all" },
     longName && { label: C.cols.name, value: check.name, span: "all" },
     { label: L.id, value: <Mono>{check.id}</Mono> },
     { label: C.form.status, value: label(C.statuses, check.status) },

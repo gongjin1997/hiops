@@ -1,5 +1,5 @@
 // 监控告警分组接口（只调用 /api/v1；对照 internal/observe/{telemetry,business_metrics,checks,check_store}.go）。
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { api, enc } from "@/lib/request/client";
 import { envApi } from "@/lib/env";
 
@@ -7,6 +7,8 @@ export interface Incident {
   id: number;
   kind: string;
   sourceId: string;
+  handler?: string | null;
+  releaseId?: string | null;
   name: string;
   state: "open" | "acknowledged" | "closed" | "resolved" | string;
   firstSeen: string;
@@ -36,12 +38,17 @@ export interface TelemetryPoint {
   hour: string;
   calls: number;
   errors: number;
+  clientErrors?: number;
+  serverErrors?: number;
+  averageMs?: number;
+  maxMs?: number;
 }
 
 export interface TelemetryReport {
   hours: number;
   routes: TelemetryRoute[];
   timeline: TelemetryPoint[];
+  nodeTimeline?: { hour: string; onlineRate: number; samples: number }[];
 }
 
 export interface VersionDistributionItem {
@@ -69,6 +76,7 @@ export interface BusinessMetricsReport {
 }
 
 export interface CheckConfig {
+  targetHosts?: unknown;
   method?: string;
   url?: string;
   expectStatusMin?: number;
@@ -123,6 +131,7 @@ export interface CheckInput extends Pick<CheckDefinition, "scopeType" | "scopeId
 }
 
 export interface CheckRun {
+  projectId?: string;
   id: string;
   checkId?: string;
   triggerType: string;
@@ -148,15 +157,16 @@ export const monitorKeys = {
 export function useIncidents(env: string) {
   return useQuery({
     queryKey: monitorKeys.incidents(env),
-    queryFn: () => api.get<Incident[]>(envApi(env, "/incidents")),
-    placeholderData: keepPreviousData,
+    queryFn: ({ signal }) => api.get<Incident[]>(envApi(env, "/incidents"), { signal }),
+    gcTime: 0,
   });
 }
 
 export function useIncidentDetail(env: string, id: number | null) {
   return useQuery({
     queryKey: monitorKeys.incident(env, id ?? 0),
-    queryFn: () => api.get<{ incident: Incident; history: IncidentHistoryItem[] }>(envApi(env, `/incidents/${id}`)),
+    queryFn: ({ signal }) => api.get<{ incident: Incident; history: IncidentHistoryItem[] }>(envApi(env, `/incidents/${id}`), { signal }),
+    gcTime: 0,
     enabled: id !== null && id > 0,
   });
 }
@@ -171,9 +181,6 @@ export function useTelemetry(env: string, hours: number, enabled = true, actor =
     }),
     enabled,
     gcTime: 0,
-    // 仅在同环境同主体切换统计小时窗时保留上一屏，切换环境或权限时立即清空并中止旧请求。
-    placeholderData: (prev, prevQuery) =>
-      prevQuery?.queryKey[0] === env && prevQuery?.queryKey[4] === actor ? prev : undefined,
   });
 }
 
@@ -192,15 +199,15 @@ export function useBusinessMetrics(env: string, enabled = true, actor = "") {
 export function useChecks(env: string) {
   return useQuery({
     queryKey: monitorKeys.checks(env),
-    queryFn: () => api.get<{ items: CheckDefinition[] }>(envApi(env, "/checks")),
-    placeholderData: keepPreviousData,
+    queryFn: ({ signal }) => api.get<{ items: CheckDefinition[] }>(envApi(env, "/checks"), { signal }),
+    gcTime: 0,
   });
 }
 
 export function useCheckRuns(env: string, checkId: string | null) {
   return useQuery({
     queryKey: monitorKeys.checkRuns(env, checkId ?? ""),
-    queryFn: () => api.get<{ items: CheckRun[] }>(envApi(env, "/check-runs"), { query: { checkId: checkId ?? "", limit: 30 } }),
+    queryFn: ({ signal }) => api.get<{ items: CheckRun[] }>(envApi(env, "/check-runs"), { signal, query: { checkId: checkId ?? "", limit: 30 } }),
     enabled: !!checkId,
   });
 }

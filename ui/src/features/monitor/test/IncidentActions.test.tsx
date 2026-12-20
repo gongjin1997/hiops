@@ -41,7 +41,7 @@ afterEach(() => {
   expect(unexpected.splice(0)).toEqual([]);
 });
 
-function mount(responses: (Response | Promise<Response>)[] = [], reads: Response[] = [], access = nav("a")) {
+function mount(responses: (Response | Promise<Response>)[] = [], reads: Response[] = [], access = nav("a"), detail?: Response) {
   client.setQueryData(authKeys.me, { user: { id: "demo", subjectType: "user" } });
   client.setQueryData(authKeys.bootstrap, { site: { timezone: "Asia/Shanghai" } });
   client.setQueryData(authKeys.navigation("a"), access);
@@ -49,6 +49,7 @@ function mount(responses: (Response | Promise<Response>)[] = [], reads: Response
   const writes: unknown[] = [];
   const lists: string[] = [];
   vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+    if (init.method === "GET" && url === path + "/7" && detail) return detail;
     if (init.method === "GET" && (url === path || url === "/api/v1/environments/b/incidents")) {
       lists.push(url);
       if (url !== path) return Response.json([{ ...event, name: "新环境告警" }]);
@@ -277,4 +278,20 @@ it.each(["换环境", "失权", "换人"] as const)("%s 时销毁旧稿，迟到
   expect(screen.queryByText(A.acked)).toBeNull();
   expect(screen.queryByText(T.reason)).toBeNull();
   if (fresh) expect(fresh.input.value).toBe("新说明");
+});
+
+it("抽屉按本次事件展示发生、接手和恢复，不重复补恢复记录", async () => {
+  const resolved = { ...assigned, state: "resolved", revision: 5, handler: "值班员", sourceResolvedAt: "2026-08-05T10:03:01Z" };
+  mount([], [], nav("a", false), Response.json({ incident: resolved, history: [
+    { revision: 4, action: "ack", actor: "值班员", reason: "检查链路", at: event.lastSeen },
+    { revision: 5, action: "resolve", actor: "worker", reason: "心跳恢复", at: resolved.sourceResolvedAt },
+  ] }));
+  fireEvent.click(await screen.findByText(msg.monitor.common.detail));
+  const drawer = within(await screen.findByRole("dialog"));
+  expect(await drawer.findAllByText(T.start)).toHaveLength(2);
+  expect(drawer.getByText(/接手处理.*检查链路/)).toBeTruthy();
+  expect(drawer.getByText(/系统检测到恢复.*心跳恢复/)).toBeTruthy();
+  expect(drawer.getByText("3 分 1 秒")).toBeTruthy();
+  expect(drawer.queryByText(T.recovered)).toBeNull();
+  expect(drawer.queryByRole("link")).toBeNull();
 });

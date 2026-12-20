@@ -13,10 +13,10 @@ const root = "/api/v1/environments/a";
 const checks = root + "/checks";
 const url = "http://127.0.0.1/health";
 
-function mount(scope: Pick<CheckDefinition, "scopeType" | "scopeId" | "stage">) {
+function mount(scope: Pick<CheckDefinition, "scopeType" | "scopeId" | "stage">, catalogEnv?: string) {
   const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false } } });
   client.setQueryData(envKeys.list, [{ id: "a" }]);
-  client.setQueryData(authKeys.navigation("a"), { permissions: ["observe.metric:read", "observe.check:write"] });
+  client.setQueryData(authKeys.navigation("a"), { permissions: ["observe.metric:read", "observe.check:write", ...(catalogEnv ? ["delivery.project:read"] : [])] });
   const original = {
     ...scope, id: "rule/1", name: "已有检查", checkType: "http", executor: "platform", status: "active",
     config: { method: "GET", url }, startupDelaySeconds: 7, consecutiveFailures: 1,
@@ -25,6 +25,14 @@ function mount(scope: Pick<CheckDefinition, "scopeType" | "scopeId" | "stage">) 
   const writes: { method?: string; path: string; body: Record<string, unknown> }[] = [];
   vi.stubGlobal("fetch", async (path: string, init: RequestInit) => {
     if (init.method === "GET") {
+      if (catalogEnv) {
+        const version = { id: "v-1", name: "测试版本", product: "demo", version: "v1" };
+        if (path.startsWith(root + "/product-versions/candidates?")) return Response.json({ items: [version] });
+        if (path === "/api/v1/system/product-versions/v-1") return Response.json({
+          ...version, envId: catalogEnv, scope: "env_local",
+          services: [{ name: "api-service", checks: [{ kind: "http", execution: "node", name: "启动就绪", target: "/health" }] }],
+        });
+      }
       if (path === checks) return Response.json({ items });
       if (path === root + "/notification-options?purpose=alert") {
         return Response.json({ items: [{ id: "duty", name: "值班组", kind: "webhook", enabled: true, available: true }] });
@@ -53,6 +61,7 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 it("独立新建按周期检查提交，列表已有服务归属不会带入", async () => {
   const writes = mount({ scopeType: "service", scopeId: "orders", stage: "start" });
   await screen.findByText("已有检查");
+  expect(screen.queryByText("交付检查")).toBeNull();
   fireEvent.click(screen.getByText("新建检查"));
   const drawer = within(await screen.findByRole("dialog"));
   fireEvent.change(drawer.getByLabelText(/检查名称/), { target: { value: "独立检查" } });
@@ -85,4 +94,22 @@ it.each([
   for (const key of ["scopeId", "stage", "id", "consecutiveFailures", "channelIds", "events", "revision"]) {
     if (!(key in scope)) expect(writes[0].body).not.toHaveProperty(key);
   }
+});
+
+it.each(["a", "b"])("服务目录只读，详情归属 %s 时按当前环境核验", async catalogEnv => {
+  const writes = mount({ scopeType: "periodic" }, catalogEnv);
+  fireEvent.click(await screen.findByText("交付检查"));
+  const drawer = within(await screen.findByRole("dialog"));
+  fireEvent.mouseDown(drawer.getByLabelText("产品版本"));
+  fireEvent.click(await screen.findByText("demo · v1 (测试版本)"));
+  if (catalogEnv === "a") {
+    expect(await drawer.findByText("启动就绪")).toBeTruthy();
+    expect(drawer.getByText("api-service")).toBeTruthy();
+  } else {
+    expect(await drawer.findByText(/产品版本已变化/)).toBeTruthy();
+    expect(drawer.queryByText("启动就绪")).toBeNull();
+  }
+  expect(drawer.getByRole("link").getAttribute("href")).toBe("/console/env/a/delivery/service-catalog");
+  expect(drawer.queryByText(/试运行|编辑|删除/)).toBeNull();
+  expect(writes).toHaveLength(0);
 });
