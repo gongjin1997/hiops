@@ -2,7 +2,7 @@ import type { RegisteredScriptOption, StackOpsCommand, StackOpsConfig } from "..
 import { isApproved } from "../stepInputs";
 import L from "./messages.json";
 
-export type Script = { id: string; name: string; digest: string; keys: string[] };
+export type Script = { id: string; name: string; digest: string; keys: string[]; executeUser?: string };
 export type Mapping = { key: string; source: "fixed" | "field" | "legacy"; value: string };
 type Registration = RegisteredScriptOption & {
   appId?: string; envId?: string; environmentId?: string; approvedSha256?: string;
@@ -30,7 +30,10 @@ export function catalog(items: Registration[], env: string, app: string) {
     const rules = item.paramRules;
     if (!object(rules) || Object.keys(rules).length > 64 || Object.entries(rules).some(([k,v]) =>
       !name.test(k) || typeof v !== "string" || !v || bytes(v) > 256)) continue;
-    result.push({id:item.id, name:item.scriptName, digest:item.sha256, keys:Object.keys(rules).sort()});
+    // Use the registered account only when it is valid for template stack commands.
+    const executeUser = typeof item.executeUser === "string" && /^[A-Za-z_][A-Za-z0-9_]{0,31}$/.test(item.executeUser)
+      ? item.executeUser : undefined;
+    result.push({id:item.id, name:item.scriptName, digest:item.sha256, keys:Object.keys(rules).sort(), executeUser});
   }
   return result.filter(item => !repeated.has(item.id));
 }

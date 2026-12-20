@@ -101,3 +101,43 @@ it("新加的映射行没选参数前不报错，点确认映射后才提示",as
   expect(await screen.findByText(L.missing)).toBeTruthy();
   expect(writes).toHaveLength(0);
 });
+
+it("新建运维命令时保留所选脚本的登记账号，保存后可供整栈执行核对", async () => {
+  const { writes } = await mount({
+    data: { ...ops, commands: [] },
+    items: [{ ...script, executeUser: "deploy_user", paramRules: {} }],
+  });
+  await screen.findByText(E.emptyCommands);
+  await click(E.addCommand);
+  change(E.commandName, "probe-check");
+  await waitFor(() => expect(screen.getByRole("combobox", { name: E.script }).hasAttribute("disabled")).toBe(false));
+  await choose(E.script, script.scriptName);
+  await save();
+  await waitFor(() => expect(writes).toHaveLength(1));
+  expect(writes[0]?.commands[0]).toMatchObject({ scriptId: script.id, execUser: "deploy_user" });
+});
+
+it("已有命令保留原账号，显式选择后才绑定脚本登记账号", async () => {
+  const { writes } = await mount({ items: [{ ...script, executeUser: "registered" }] });
+  const bind = L.bindUser.replace("{user}", "registered");
+  await screen.findByRole("button", { name: bind });
+  await open();
+  await click(L.apply);
+  await save();
+  await waitFor(() => expect(writes[0]?.commands[0]?.execUser).toBe(command.execUser));
+  await click(bind);
+  await waitFor(() => expect(screen.queryByRole("button", { name: bind })).toBeNull());
+  await save();
+  await waitFor(() => expect(writes[1]?.commands[0]?.execUser).toBe("registered"));
+});
+
+it("切换已登记脚本时确认使用新脚本的账号", async () => {
+  const { writes } = await mount({ items: [script, { ...next, executeUser: "next_user" }] });
+  await screen.findByText(L.open);
+  await choose(E.script, next.scriptName);
+  await screen.findByText(L.missing);
+  await choose(L.key + " 1", "target");
+  await click(L.apply);
+  await save();
+  await waitFor(() => expect(writes[0]?.commands[0]).toMatchObject({ scriptId: next.id, execUser: "next_user" }));
+});
