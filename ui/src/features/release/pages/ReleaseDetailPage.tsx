@@ -25,13 +25,30 @@ const R = msg.release.releases;
 const D = R.detailPage;
 const ST = msg.status.release;
 
-/** 重试、回滚前勾选要处理的节点（R-11），默认全选；勾选结果写进 onChange。 */
+/** 重试、回滚前勾选要处理的节点（R-11），默认全选；支持全选切换并在多节点时框内滚动。 */
 function NodePick({ options, onChange }: { options: { value: string; label: string }[]; onChange: (ids: string[]) => void }) {
   const [value, setValue] = useState(() => options.map(o => o.value));
+  const allChecked = value.length === options.length;
+  const someChecked = value.length > 0 && value.length < options.length;
+  const update = (next: string[]) => {
+    setValue(next);
+    onChange(next);
+  };
   return (
-    <Flex vertical gap={4}>
-      <Typography.Text strong>{R.pickNodes}</Typography.Text>
-      <Checkbox.Group options={options} value={value} onChange={ids => { const next = ids.map(String); setValue(next); onChange(next); }} />
+    <Flex vertical gap={8}>
+      <Flex align="center" justify="space-between" gap={8} wrap>
+        <Typography.Text strong>{R.pickNodes}</Typography.Text>
+        <Checkbox
+          checked={allChecked}
+          indeterminate={someChecked}
+          onChange={e => update(e.target.checked ? options.map(o => o.value) : [])}
+        >
+          {R.pickNodesAll(value.length, options.length)}
+        </Checkbox>
+      </Flex>
+      <div className={s.nodePickList}>
+        <Checkbox.Group options={options} value={value} onChange={ids => update(ids.map(String))} />
+      </div>
       {value.length === 0 && <Typography.Text type="danger">{R.pickNodesRequired}</Typography.Text>}
     </Flex>
   );
@@ -212,13 +229,13 @@ function Detail({ access, id }: { access: Access; id: string }) {
                     });
                     return;
                   }
-                  void act.mutateAsync("retry");
+                  act.mutate("retry");
                 }}
               >
                 {R.retry}
               </Button>
             )}
-            {canRollback && rel.status === "succeeded" && (
+            {canRollback && !running && pickable("rollback").length > 0 && (
               <Button
                 danger
                 loading={act.isPending}

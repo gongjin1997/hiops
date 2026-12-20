@@ -1,8 +1,9 @@
 // 编排运行详情（docs/design/页面设计.md 7.14，P7）：展示各步骤状态、关联发布/变更链接与事件日志，支持逐步决定人工检查点、重试失败步骤、续跑与终止。
 import { useEffect, useRef, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router";
-import { Button, Skeleton, Tag, Flex, Typography } from "antd";
+import { Button, Skeleton, Tag, Tooltip, Flex, Typography } from "antd";
 import { msg } from "@/i18n";
+import { formatActorName, middleEllipsis } from "@/lib/format";
 import { usePageCrumbs } from "@/lib/page/meta";
 import { LogViewer } from "@/components/Log/LogViewer";
 import { envHref, productionConfirmMeta, useRequiredEnvId } from "@/lib/env";
@@ -69,24 +70,33 @@ function RunDetail({ access }: { access: RunAccess }) {
   const { run, steps } = data;
   const logLines = flowEventsToLogLines(data.events);
   const running = run.state === "running" || run.state === "cancelling";
+  const hasRetryable = steps.some((st) => st.state === "failed" || st.state === "skipped");
 
   const requested = canExec && keys.length === 1 && waiting(data, keys[0]) ? keys[0] : undefined;
   const stepCols: Column<FlowStepRow>[] = [
-    { key: "k", title: D.stepCols.key, render: (_, r) => r.key === requested ? <LocatedStep step={r.key} /> : <Mono>{r.key}</Mono> },
-    { key: "kind", title: D.stepCols.kind, width: 132, render: (_, r) => <Tag>{labelOf(W.stepKinds, r.kind, "release.stepKind")}</Tag> },
+    { key: "k", title: D.stepCols.key, width: 112, render: (_, r) => r.key === requested ? <LocatedStep step={r.key} /> : <Mono>{r.key}</Mono> },
+    { key: "kind", title: D.stepCols.kind, width: 112, render: (_, r) => <Tag>{labelOf(W.stepKinds, r.kind, "release.stepKind")}</Tag> },
     {
       key: "st",
       title: D.stepCols.state,
-      width: 112,
+      width: 92,
       render: (_, r) => <Status domain="workflowStep" value={r.state} />,
     },
     {
       key: "ref",
       title: D.stepCols.ref,
-      width: 144,
+      width: 128,
       render: (_, r) => {
-        if (r.releaseId) return <Link to={envHref(env, `release/releases/${enc(r.releaseId)}`)}><Mono>{r.releaseId}</Mono></Link>;
-        if (r.changeId) return <Link to={envHref(env, `release/changes/${enc(r.changeId)}`)}><Mono>{r.changeId}</Mono></Link>;
+        if (r.releaseId) {
+          const shown = middleEllipsis(r.releaseId, 8, 4);
+          const link = <Link to={envHref(env, `release/releases/${enc(r.releaseId)}`)}><Mono>{shown}</Mono></Link>;
+          return shown !== r.releaseId ? <Tooltip title={r.releaseId}>{link}</Tooltip> : link;
+        }
+        if (r.changeId) {
+          const shown = middleEllipsis(r.changeId, 8, 4);
+          const link = <Link to={envHref(env, `release/changes/${enc(r.changeId)}`)}><Mono>{shown}</Mono></Link>;
+          return shown !== r.changeId ? <Tooltip title={r.changeId}>{link}</Tooltip> : link;
+        }
         return msg.common.empty;
       },
     },
@@ -95,7 +105,7 @@ function RunDetail({ access }: { access: RunAccess }) {
 
   if (canExec && steps.some(row => waiting(data, row.key))) {
     stepCols.push({
-      key: "actions", width: 96, title: L.action,
+      key: "actions", width: 112, title: L.action,
       render: (_, row) => waiting(data, row.key) ? <Flex gap={8} align="center">
         {(["approve", "reject"] as const).map(action =>
           <Button type="link" size="small" key={action} danger={action === "reject"} disabled={locked}
@@ -115,7 +125,7 @@ function RunDetail({ access }: { access: RunAccess }) {
           facts={[
             { label: W.runCols.id, value: <CopyText value={run.id} /> },
             { label: D.facts.revision, value: <Mono>v{run.revision}</Mono> },
-            { label: D.facts.owner, value: <Person name={run.owner} /> },
+            { label: D.facts.owner, value: <Person name={formatActorName(run.owner)} /> },
             { label: D.facts.createdAt, value: <Time value={run.createdAt} /> },
           ]}
         />}
@@ -127,13 +137,13 @@ function RunDetail({ access }: { access: RunAccess }) {
           title={D.stepsTitle}
           extra={
             <Flex gap={8} wrap align="center">
-              {canExec && (run.state === "failed" || run.state === "running") && (
+              {canExec && (run.state === "failed" || run.state === "running") && hasRetryable && (
                 <>
                   <Button disabled={locked} onClick={() => setModal({ action: "retry", label: D.retry })}>{D.retry}</Button>
                   <Button type="primary" disabled={locked} onClick={() => setModal({ action: "resume", label: D.resume })}>{D.resume}</Button>
                 </>
               )}
-              {canExec && running && (
+              {canExec && run.state === "running" && (
                 <Button danger disabled={locked} onClick={() => setModal({ action: "cancel", label: D.cancel })}>
                   {D.cancel}
                 </Button>

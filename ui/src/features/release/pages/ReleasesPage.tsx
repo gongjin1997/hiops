@@ -9,7 +9,7 @@ import { EnvironmentCandidate } from "@/components/EnvironmentCandidate/Environm
 import { useCandidateCheck, type Selection } from "@/components/EnvironmentCandidate/api";
 import { usePermissions } from "@/lib/auth";
 import { envApi, envHref, productionConfirmMeta, useCurrentEnvironment, useRequiredEnvId } from "@/lib/env";
-import { useCursorPager, useListState, type ListStateApi } from "@/lib/list";
+import { useListState, type ListStateApi } from "@/lib/list";
 import { errorText, useAction } from "@/lib/query/action";
 import { api, enc, newIdempotencyKey } from "@/lib/request/client";
 import { labelOf, statusOptions } from "@/lib/status";
@@ -53,7 +53,7 @@ export function ReleasesPage() {
   if (!s) return <ForbiddenState />;
   return <ConfirmProvider key={s.key}>
     <Panel padding="none">
-      <EnvironmentReleases s={s} list={list} key={JSON.stringify([list.q, list.filters])} />
+      <EnvironmentReleases s={s} list={list} key={s.key} />
     </Panel>
   </ConfirmProvider>;
 }
@@ -74,7 +74,24 @@ function EnvironmentReleases({ s, list }: { s: Access; list: ListStateApi }) {
   const pickedConfigId = Form.useWatch("configId", form);
 
   const query = useRecords(s, list);
-  const pager = useCursorPager(list, query.error || query.isFetching ? undefined : query.data?.next);
+  const filterKey = JSON.stringify([list.q, list.filters]);
+  const [cursorHistory, setCursorHistory] = useState<{ identity: string; stack: string[] }>({ identity: filterKey, stack: [] });
+  const stack = cursorHistory.identity === filterKey ? cursorHistory.stack : [];
+  const nextCursor = query.error || query.isFetching ? undefined : query.data?.next;
+  const pager = {
+    hasPrev: !!list.before,
+    hasNext: !!nextCursor,
+    onNext: () => {
+      if (!nextCursor) return;
+      setCursorHistory({ identity: filterKey, stack: [...stack, list.before] });
+      list.setBefore(nextCursor);
+    },
+    onPrev: () => {
+      const prev = stack[stack.length - 1] ?? "";
+      setCursorHistory({ identity: filterKey, stack: stack.slice(0, -1) });
+      list.setBefore(prev || undefined);
+    },
+  };
   const pickedApplication = Form.useWatch("application", form);
   const pickedTarget = Form.useWatch("environment", form);
   const pickedArtifact = Form.useWatch("artifactId", form);
@@ -138,7 +155,11 @@ function EnvironmentReleases({ s, list }: { s: Access; list: ListStateApi }) {
     return result;
   }, {
     form,
-    fieldMap: { packageFormat: "artifactId" },
+    fieldMap: (field) => {
+      if (field === "packageFormat") return "artifactId";
+      if (field === "configVersionId" && !form.getFieldValue("configId")) return "configId";
+      return undefined;
+    },
     errorToast: false,
     invalidate: [releaseKeys.releases(env)],
     success: R.created,
@@ -250,7 +271,7 @@ function EnvironmentReleases({ s, list }: { s: Access; list: ListStateApi }) {
                       });
                       return;
                     }
-                    void act.mutateAsync({ id: r.id, action: "retry" });
+                    act.mutate({ id: r.id, action: "retry" });
                   },
                 }
               : false,
@@ -325,7 +346,7 @@ function EnvironmentReleases({ s, list }: { s: Access; list: ListStateApi }) {
           <>
             {canExec && !s.create && <Notice>{L.access}</Notice>}
             {list.before && (query.isError || (!query.isFetching && !rows.length)) &&
-              <Button onClick={() => list.setBefore(undefined)}>{L.first}</Button>}
+              <Button onClick={() => { setCursorHistory({ identity: filterKey, stack: [] }); list.setBefore(undefined); }}>{L.first}</Button>}
           </>
         }
         cursor={pager}
@@ -350,9 +371,13 @@ function EnvironmentReleases({ s, list }: { s: Access; list: ListStateApi }) {
           if ("application" in changed || "environment" in changed) {
             setOutdated(false);
             setChooser(false);
-            form.setFieldsValue({ configId: undefined, configVersionId: undefined, nodeIds: [] });
+            form.setFields([
+              { name: "configId", value: undefined, errors: [] },
+              { name: "configVersionId", value: undefined, errors: [] },
+              { name: "nodeIds", value: [], errors: [] },
+            ]);
           }
-          if ("artifactId" in changed) form.setFieldValue("nodeIds", []);
+          if ("artifactId" in changed) form.setFields([{ name: "nodeIds", value: [], errors: [] }]);
         }} scrollToFirstError={{ focus: true }}>
           <div className={rs.formNotices}>
           {catalog.failed && <Notice type="error" action={<Button onClick={() => {
@@ -389,7 +414,7 @@ function EnvironmentReleases({ s, list }: { s: Access; list: ListStateApi }) {
                 showSearch
                 optionFilterProp="label"
                 allowClear
-                onChange={() => form.setFieldValue("configVersionId", undefined)}
+                onChange={() => form.setFields([{ name: "configVersionId", value: undefined, errors: [] }])}
                 disabled={!pickedTarget || !pickedApplication || submitRelease.isPending || catalog.c.isFetching}
                 options={catalog.visible.map((c) => ({ value: c.id, label: [c.name, ownerLabel(c)].join(" · ") }))}
               />
@@ -439,7 +464,7 @@ function EnvironmentReleases({ s, list }: { s: Access; list: ListStateApi }) {
         initial={form.getFieldValue("nodeIds") ?? []} cancel={() => setChooser(false)}
         confirm={ids => {
           setChooser(false);
-          if (s.current()) form.setFieldValue("nodeIds", ids);
+          if (s.current()) form.setFields([{ name: "nodeIds", value: ids, errors: [] }]);
         }} />}
     </>
   );

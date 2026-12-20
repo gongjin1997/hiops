@@ -1,9 +1,10 @@
 // 编排流程（docs/design/页面设计.md 7.14，P6-07）：编排模板列表（每行带最近一次运行），运行记录在抽屉里按模板列出；有向无环图依赖编辑器（带客户端环检测 ISS-03）、一键启动编排。
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import { App as AntdApp, Button, Col, Flex, Input, Row, Select, Typography } from "antd";
 import { Plus, Trash2 } from "lucide-react";
 import { msg } from "@/i18n";
+import { formatActorName } from "@/lib/format";
 import { useQueryClient } from "@tanstack/react-query";
 import { useMe, useNavigation, usePermissions } from "@/lib/auth";
 import { isApiError, type FieldError } from "@/lib/request/errors";
@@ -119,12 +120,16 @@ function Workspace({ session }: { session: Session }) {
   const [tplName, setTplName] = useState("");
   const [tried, setTried] = useState(false);
   const [steps, setSteps] = useState<FlowNode[]>([]);
+  const nextStepUid = useRef(1);
+  const [stepUids, setStepUids] = useState<number[]>([]);
+  const boundBox = useRef<HTMLDivElement>(null);
 
   const startRun = useAction(
     ({ template, revision, confirmEnvironment, bindings }: { template: string; revision: number; confirmEnvironment?: string; bindings?: Bindings }) =>
       startWorkflowRun(env, { template, revision, confirmEnvironment, ...(bindings && Object.keys(bindings).length ? { bindings } : {}) }),
     {
       invalidate: [releaseKeys.workflows(env)],
+      errorToast: false,
       success: W.started,
       onSuccess: (res) => navigate(envHref(env, `release/workflows/runs/${enc(res.id)}`)),
     },
@@ -158,6 +163,27 @@ function Workspace({ session }: { session: Session }) {
   // R-08：带参数启动，覆盖部署步骤的制品、配置版本或节点，只对这一次运行生效。
   const [boundOf, setBoundOf] = useState<FlowTemplateRow | null>(null);
   const [bound, setBound] = useState<Bindings>({});
+  useEffect(() => {
+    if (!boundOf || startRun.isPending || !isApiError(startRun.error) || !boundBox.current) return;
+    const target = startRun.error.fieldErrors.find((f) => f.field.startsWith("bindings."));
+    if (!target) return;
+    const rest = target.field.slice("bindings.".length);
+    const dot = rest.indexOf(".");
+    const stepKey = dot >= 0 ? rest.slice(0, dot) : rest;
+    const subField = dot >= 0 ? rest.slice(dot + 1) : "";
+    const stepEl = Array.from(boundBox.current.querySelectorAll<HTMLElement>("[data-binding-step]"))
+      .find((el) => el.dataset.bindingStep === stepKey);
+    const fieldEl = subField && stepEl
+      ? Array.from(stepEl.querySelectorAll<HTMLElement>("[data-field]")).find((el) => el.dataset.field === subField)
+      : undefined;
+    const container = fieldEl ?? stepEl;
+    if (!container) return;
+    container.scrollIntoView?.({ block: "center" });
+    const control = container.querySelector<HTMLElement>(
+      'input[role="combobox"]:not(:disabled), input:not([type="checkbox"]):not(:disabled), textarea:not(:disabled), input[type="checkbox"]:not(:disabled), button:not(:disabled)',
+    );
+    control?.focus({ preventScroll: true });
+  }, [boundOf, startRun.error, startRun.isPending]);
   const submitBound = () => {
     if (!boundOf) return;
     const run = { template: boundOf.id, revision: boundOf.revision, bindings: bound };
@@ -185,6 +211,7 @@ function Workspace({ session }: { session: Session }) {
   const openNew = () => {
     setTplName("");
     setSteps([{ key: "step-1", kind: "checkpoint", after: [] }]);
+    setStepUids([nextStepUid.current++]);
     setTried(false);
     clearValidation();
     setDrawer({ expectedRevision: 0 });
@@ -192,7 +219,9 @@ function Workspace({ session }: { session: Session }) {
 
   const openNewRevision = (tpl: FlowTemplateRow) => {
     setTplName(tpl.name);
-    setSteps((tpl.spec?.steps ?? []).map((st) => ({ ...st, after: [...(st.after ?? [])] })));
+    const nextSteps = (tpl.spec?.steps ?? []).map((st) => ({ ...st, after: [...(st.after ?? [])] }));
+    setSteps(nextSteps);
+    setStepUids(nextSteps.map(() => nextStepUid.current++));
     setTried(false);
     clearValidation();
     setDrawer({ id: tpl.id, expectedRevision: tpl.revision });
@@ -206,14 +235,37 @@ function Workspace({ session }: { session: Session }) {
       return;
     }
     if (steps.length === 0) {
-      void message.error(W.needStep);
+      setIssue({ text: W.needStep });
       return;
     }
-    if (steps.some((st) => !isValidSlug(st.key))) {
-      void message.error(msg.release.releases.invalidSlug);
+    const invalidSlugIdx = steps.findIndex((st) => !isValidSlug(st.key));
+    if (invalidSlugIdx >= 0) {
+      setServerErrors([{ field: `spec.steps[${invalidSlugIdx}].key`, message: msg.release.releases.invalidSlug }]);
       return;
     }
-    if (!hasCycle && !graphOK(steps)) { setIssue({ text: D.graph }); return; }
+    const seenKeys = new Set<string>();
+    const dupIdx = steps.findIndex((st) => {
+      if (seenKeys.has(st.key)) return true;
+      seenKeys.add(st.key);
+      return false;
+    });
+    if (dupIdx >= 0) {
+      setServerErrors([{ field: `spec.steps[${dupIdx}].key`, message: D.graph }]);
+      return;
+    }
+    const badAfterIdx = steps.findIndex((st) =>
+      !Array.isArray(st.after) || new Set(st.after).size !== st.after.length ||
+      st.after.some((dep) => dep === st.key || !seenKeys.has(dep)),
+    );
+    if (badAfterIdx >= 0) {
+      setServerErrors([{ field: `spec.steps[${badAfterIdx}].after`, message: D.graph }]);
+      return;
+    }
+    if (hasCycle) {
+      setIssue({ text: W.cycleError });
+      return;
+    }
+    if (!graphOK(steps)) { setIssue({ text: D.graph }); return; }
     const deployments: { release: NonNullable<FlowNode["release"]> }[] = [];
     for (const [index, step] of steps.entries()) {
       if (step.kind !== "deploy") continue;
@@ -307,7 +359,7 @@ function Workspace({ session }: { session: Session }) {
       width: 112,
       render: (_, r) => <Status domain="workflowRun" value={r.state} />,
     },
-    { key: "own", title: W.runCols.owner, render: (_, r) => <Person name={r.owner} /> },
+    { key: "own", title: W.runCols.owner, render: (_, r) => <Person name={formatActorName(r.owner)} /> },
     {
       key: "dur",
       title: W.runCols.duration,
@@ -323,7 +375,7 @@ function Workspace({ session }: { session: Session }) {
     {
       key: "last",
       title: W.tplCols.lastRun,
-      width: 220,
+      width: 256,
       render: (_, r) => {
         const run = lastRuns.get(r.id);
         return run
@@ -335,7 +387,7 @@ function Workspace({ session }: { session: Session }) {
     {
       key: "ops",
       title: W.tplCols.actions,
-      width: 216,
+      width: 224,
       render: (_, r) => (
         <RowActions
           actions={[
@@ -401,10 +453,12 @@ function Workspace({ session }: { session: Session }) {
         onClose={() => { if (!startRun.isPending) setBoundOf(null); }}
         onSubmit={submitBound}
       >
-        <Hint>{W.startBoundHint}</Hint>
-        {boundOf && <ScheduleBindings anyTemplate session={session} template={boundOf} busy={startRun.isPending}
-          errors={isApiError(startRun.error) ? startRun.error.fieldErrors : undefined}
-          value={bound} update={next => { setBound(next); startRun.reset(); }} />}
+        <div ref={boundBox}>
+          <Hint>{W.startBoundHint}</Hint>
+          {boundOf && <ScheduleBindings anyTemplate session={session} template={boundOf} busy={startRun.isPending}
+            errors={isApiError(startRun.error) ? startRun.error.fieldErrors : undefined}
+            value={bound} update={next => { setBound(next); startRun.reset(); }} />}
+        </div>
       </FormDrawer>
       <DataTable<FlowTemplateRow>
         id="release.workflows"
@@ -459,14 +513,18 @@ function Workspace({ session }: { session: Session }) {
           </Field>
           {steps.map((st, idx) => (
             <FormGroup
-              key={idx}
+              key={idx < stepUids.length ? stepUids[idx] : idx}
               title={W.stepTitle(idx + 1, st.key)}
               extra={steps.length > 1 && (
                 <IconButton
                   danger
                   label={W.removeStep(idx + 1, st.key)}
                   icon={<Trash2 size={16} />}
-                  onClick={() => { clearValidation(); setSteps(prev => prev.filter((_, i) => i !== idx)); }}
+                  onClick={() => {
+                    clearValidation();
+                    setSteps(prev => prev.filter((_, i) => i !== idx));
+                    setStepUids(prev => prev.filter((_, i) => i !== idx));
+                  }}
                 />
               )}
             >
@@ -528,7 +586,11 @@ function Workspace({ session }: { session: Session }) {
             type="dashed"
             block
             icon={<Plus size={16} />}
-            onClick={() => { clearValidation(); setSteps((prev) => [...prev, { key: `step-${prev.length + 1}`, kind: "checkpoint", after: [] }]); }}
+            onClick={() => {
+              clearValidation();
+              setSteps((prev) => [...prev, { key: `step-${prev.length + 1}`, kind: "checkpoint", after: [] }]);
+              setStepUids((prev) => [...prev, nextStepUid.current++]);
+            }}
           >
             {W.addStep}
           </Button>

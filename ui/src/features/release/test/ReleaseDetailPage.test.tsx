@@ -1,6 +1,6 @@
 // DEF-FE-03 回归测试：终态发布停 SSE 但保留历史与节点筛选、非终态按最新 seq 续读且转终态自动断开、日志本地化与去框套框。
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { ConfigProvider } from "antd";
@@ -373,5 +373,115 @@ describe("DEF-FE-03：发布详情终态停 SSE、续读游标、节点标识与
     expect(alert.textContent).toContain(L.denied);
     expect(screen.queryByRole("log")).toBeNull();
     expect(document.body.textContent).not.toContain("运行事件-1");
+  });
+
+  it("R-11：局部失败发布中文化展示跳过节点事件，支持全选/挑节点重试与仅对已成功节点发起回滚", async () => {
+    const NODE_2 = "3cb87f83367740119999000011112222";
+    const NODE_3 = "4cb87f83367740119999000011112222";
+    const posts: { path: string; body: unknown }[] = [];
+    const partial = {
+      ...releaseData("failed"),
+      name: "订单局部失败发布",
+      operation: "deploy",
+      nodeCount: 3,
+      nodes: [
+        { id: "t-ok", releaseId: "rel-1", projectId: "lab", nodeId: NODE_ID, nodeName: "app-ok-01", status: "succeeded", progress: 100, attempt: 1, updatedAt: "2026-12-17T08:01:00Z" },
+        { id: "t-fail-1", releaseId: "rel-1", projectId: "lab", nodeId: NODE_2, nodeName: "app-fail-02", status: "failed", progress: 40, attempt: 1, updatedAt: "2026-12-17T08:01:00Z" },
+        { id: "t-fail-2", releaseId: "rel-1", projectId: "lab", nodeId: NODE_3, nodeName: "app-fail-03", status: "cancelled", progress: 0, attempt: 1, updatedAt: "2026-12-17T08:01:00Z" },
+      ],
+      events: [
+        { seq: "1", kind: "release.targets_skipped", status: "queued", progress: 0, message: "已跳过 1 个节点：app-off（已停用）", createdAt: "2026-12-17T08:00:01Z" },
+      ],
+    };
+    vi.stubGlobal("fetch", vi.fn(async (input: string, init?: RequestInit) => {
+      const url = new URL(input, "http://localhost");
+      if (init?.method === "POST") {
+        posts.push({ path: url.pathname, body: JSON.parse(String(init.body || "{}")) });
+        return Response.json({ ...partial, id: "rel-derived" }, { status: 201 });
+      }
+      if (url.pathname.endsWith("/releases/rel-1")) return Response.json(partial);
+      return Response.json({ items: [] });
+    }));
+    vi.spyOn(streamMod, "openStream").mockImplementation(() => () => {});
+
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    client.setQueryData(authKeys.me, {
+      user: { id: "u1", name: "管理员", username: "admin", isAdmin: true, subjectType: "user" },
+      platformPermissions: PERMS,
+      envPermissions: PERMS,
+      security: { mustChangePassword: false, passwordExpired: false, passwordExpiringSoon: false, passwordExpiresInDays: 90, mfaEnabled: false, mfaEnrollmentRequired: false },
+    });
+    client.setQueryData(envKeys.list, [{ id: "lab", appId: "app-lab", name: "实施验证", class: "staging", role: "admin", defaultTarget: "east", legacyDelivery: false, selected: true }]);
+    client.setQueryData(authKeys.navigation("lab"), { environmentId: "lab", items: [], platformPermissions: PERMS, envPermissions: PERMS, permissions: PERMS });
+    const router = createMemoryRouter([
+      { path: "/console/env/:env/release/releases/:id", element: <ReleaseDetailPage /> },
+    ], { initialEntries: ["/console/env/lab/release/releases/rel-1"] });
+    render(
+      <ConfigProvider theme={{ token: { motion: false } }} button={{ autoInsertSpace: false }}>
+        <QueryClientProvider client={client}><RouterProvider router={router} /></QueryClientProvider>
+      </ConfigProvider>,
+    );
+
+    expect(await screen.findByText("订单局部失败发布")).toBeTruthy();
+    // 跳过节点事件本地化为中文，不露出 release.targets_skipped 原码
+    const log = screen.getByRole("log");
+    expect(log.textContent).toContain("跳过节点 · 排队中");
+    expect(log.textContent).not.toContain("release.targets_skipped");
+
+    // 局部失败发布存在已成功节点 app-ok-01，应提供回滚入口且保持重试为唯一主按钮
+    expect(screen.getByRole("button", { name: "回滚" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "重试" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByLabelText("全选（2 / 2）")).toBeTruthy();
+
+    // 取消全选后校验阻断，不发出请求
+    fireEvent.click(within(dialog).getByLabelText("全选（2 / 2）"));
+    expect(within(dialog).getByText(msg.release.releases.pickNodesRequired)).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("button", { name: "重试" }));
+    await waitFor(() => expect(within(dialog).getAllByText(msg.release.releases.pickNodesRequired).length).toBeGreaterThanOrEqual(2));
+    expect(posts).toHaveLength(0);
+
+    // 只选一个失败节点 app-fail-02 提交，请求体只携带该节点 ID
+    fireEvent.click(within(dialog).getByLabelText("app-fail-02"));
+    expect(within(dialog).getByLabelText("全选（1 / 2）")).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("button", { name: "重试" }));
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect(posts[0]).toEqual({ path: "/api/v1/environments/lab/releases/rel-1/retry", body: { nodeIds: [NODE_2] } });
+  });
+
+  it("R-11：全部失败无成功节点的发布不显示回滚按钮", async () => {
+    const allFailed = {
+      ...releaseData("failed"),
+      name: "全部失败发布单",
+      nodes: [
+        { id: TASK_ID, releaseId: "rel-1", projectId: "lab", nodeId: NODE_ID, nodeName: "impl-ecs-02", status: "failed", progress: 10, attempt: 1, updatedAt: "2026-12-17T08:01:00Z" },
+      ],
+    };
+    vi.stubGlobal("fetch", vi.fn(async (input: string) => {
+      const url = new URL(input, "http://localhost");
+      if (url.pathname.endsWith("/releases/rel-1")) return Response.json(allFailed);
+      return Response.json({ items: [] });
+    }));
+    vi.spyOn(streamMod, "openStream").mockImplementation(() => () => {});
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    client.setQueryData(authKeys.me, {
+      user: { id: "u1", name: "管理员", username: "admin", isAdmin: true, subjectType: "user" },
+      platformPermissions: PERMS,
+      envPermissions: PERMS,
+      security: { mustChangePassword: false, passwordExpired: false, passwordExpiringSoon: false, passwordExpiresInDays: 90, mfaEnabled: false, mfaEnrollmentRequired: false },
+    });
+    client.setQueryData(envKeys.list, [{ id: "lab", appId: "app-lab", name: "实施验证", class: "staging", role: "admin", defaultTarget: "east", legacyDelivery: false, selected: true }]);
+    client.setQueryData(authKeys.navigation("lab"), { environmentId: "lab", items: [], platformPermissions: PERMS, envPermissions: PERMS, permissions: PERMS });
+    const router = createMemoryRouter([{ path: "/console/env/:env/release/releases/:id", element: <ReleaseDetailPage /> }], {
+      initialEntries: ["/console/env/lab/release/releases/rel-1"],
+    });
+    render(
+      <ConfigProvider theme={{ token: { motion: false } }} button={{ autoInsertSpace: false }}>
+        <QueryClientProvider client={client}><RouterProvider router={router} /></QueryClientProvider>
+      </ConfigProvider>,
+    );
+    expect(await screen.findByText("全部失败发布单")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "重试" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "回滚" })).toBeNull();
   });
 });

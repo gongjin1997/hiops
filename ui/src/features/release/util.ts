@@ -1,6 +1,7 @@
 // 发布与编排纯辅助函数：标识校验、DAG 环检测、本地调度时间生成、时区中文名、事件转日志行（零 UI 依赖）。
 import { msg } from "@/i18n";
 import type { LogLine } from "@/components/Log/LogViewer";
+import { formatActorName } from "@/lib/format";
 import { labelOf, statusOf } from "@/lib/status";
 
 /** 校验发布应用/步骤标识（^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$）。 */
@@ -68,8 +69,18 @@ export function releaseEventsToLogLines(
 }
 
 export function flowEventsToLogLines(events: { seq: number; step: string; action: string; actor: string; reason: string }[]): LogLine[] {
-  return events.map((ev) => ({
-    text: `[#${ev.seq}] [${ev.step || "workflow"}/${ev.action}] (${ev.actor}) ${ev.reason}`.trim(),
-    level: ev.action.includes("fail") || ev.action === "reject" ? "error" : ev.action === "cancel" ? "warn" : "info",
-  }));
+  const W = msg.release.workflows;
+  return events.map((ev) => {
+    const scope = ev.step || W.detailPage.workflowScope;
+    const actionLabel = labelOf(W.eventActions, ev.action, "release.flowEventAction");
+    const actorLabel = ev.actor === "worker" ? W.detailPage.systemActor : formatActorName(ev.actor);
+    return {
+      text: `[#${ev.seq}] [${scope} · ${actionLabel}]${actorLabel ? ` (${actorLabel})` : ""} ${ev.reason}`.trim(),
+      level: ev.action.includes("fail") || ev.action === "reject"
+        ? "error"
+        : ev.action.includes("cancel") || ev.action === "skipped"
+          ? "warn"
+          : "info",
+    };
+  });
 }

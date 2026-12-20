@@ -135,7 +135,7 @@ export function EffectiveBindings({ template, row, detail }: {
       {values.map(({ key, release }) => <div key={key}>
         <strong>{key} · {release.application} · {release.environment}</strong>
         {fields.map(field => <div key={field}>{L[field]} · {Object.hasOwn(detail.bindings[key] ?? {}, field) ? L.override : L.inherit}
-          {" · "}{field === "nodeIds" ? release.nodeIds.join(msg.common.listSep) : release[field]}</div>)}
+          {" · "}{field === "nodeIds" ? release.nodeIds.join(msg.common.listSep) : (release[field] || msg.common.empty)}</div>)}
       </div>)}
     </Flex> : null;
 }

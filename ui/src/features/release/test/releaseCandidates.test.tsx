@@ -10,19 +10,24 @@ import { ConfirmProvider } from "@/foundation";
 
 const posts: RequestInit[] = [];
 let archived = false;
+let postResponse: () => Response = () => Response.json({ error: { message: "发布未完成" } }, { status: 409 });
+let releasesPages: Record<string, { items: object[]; next?: string }> = {};
 
-function mount(permissions = ["release.release:execute", "env.settings:read"]) {
+function mount(permissions = ["release.release:execute", "env.settings:read"], envClass: "production" | "staging" = "production") {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
   client.setQueryData(authKeys.me, { user: { id: "tester" } });
   client.setQueryData(authKeys.navigation("lab"), { environmentId: "lab", permissions: [
     ...permissions, "release.release:read", "ops.record:read", "config.file:read", "node.agent:read",
   ] });
-  client.setQueryData(envKeys.list, [{ id: "lab", appId: "shop", name: "南区验证", class: "production" }]);
+  client.setQueryData(envKeys.list, [{ id: "lab", appId: "shop", name: "南区验证", class: envClass }]);
   render(
     <ConfigProvider theme={{ token: { motion: false } }} button={{ autoInsertSpace: false }}>
       <App><QueryClientProvider client={client}><ConfirmProvider>
-        <MemoryRouter initialEntries={["/lab"]}>
-          <Routes><Route path="/:env" element={<ReleasesPage />} /></Routes>
+        <MemoryRouter initialEntries={["/console/env/lab/release/releases"]}>
+          <Routes>
+            <Route path="/console/env/:env/release/releases" element={<ReleasesPage />} />
+            <Route path="/console/env/:env/release/releases/:id" element={<div data-testid="release-detail">detail</div>} />
+          </Routes>
         </MemoryRouter>
       </ConfirmProvider></QueryClientProvider></App>
     </ConfigProvider>,
@@ -32,12 +37,21 @@ function mount(permissions = ["release.release:execute", "env.settings:read"]) {
 beforeEach(() => {
   posts.length = 0;
   archived = false;
+  postResponse = () => Response.json({ error: { message: "发布未完成" } }, { status: 409 });
+  releasesPages = {};
   const style = window.getComputedStyle.bind(window);
   vi.spyOn(window, "getComputedStyle").mockImplementation(el => style(el));
   vi.stubGlobal("fetch", vi.fn(async (path: string, init: RequestInit) => {
     if (init.method === "POST") {
       posts.push(init);
-      return Response.json({ error: { message: "发布未完成" } }, { status: 409 });
+      return postResponse();
+    }
+    const url = new URL(path, "http://localhost");
+    const key = url.pathname.split("/").pop()!;
+    if (key === "releases") {
+      const before = url.searchParams.get("before") ?? "";
+      if (releasesPages[before]) return Response.json(releasesPages[before]);
+      return Response.json({ items: [] });
     }
     const lists: Record<string, object[]> = {
       applications: [{ id: "order-app", name: "订单应用", disabled: archived, disabledReason: archived ? "应用已归档" : "" }],
@@ -47,7 +61,6 @@ beforeEach(() => {
       configs: [{ id: "file", name: "订单配置", environment: "east", version: 2, versionId: "revision" }],
       versions: [{ id: "file", name: "订单配置", environment: "east", content: "", versionId: "revision", version: 2 }],
     };
-    const key = new URL(path, "http://localhost").pathname.split("/").pop()!;
     return Response.json({ items: lists[key] ?? [] });
   }));
 });
@@ -101,4 +114,100 @@ it("生产确认后重新核验应用和受保护目标，提交原标识、配�
 it("缺发布执行权限时不显示新建入口", () => {
   mount(["env.settings:read"]);
   expect(screen.queryByText("新建发布")).toBeNull();
+});
+
+it("R-10：名称和配置版本留空可直接提交并由服务端自动命名与沿用上次配置", async () => {
+  postResponse = () => Response.json({
+    id: "rel-auto",
+    projectId: "lab",
+    name: "order-app 1.0",
+    application: "order-app",
+    environment: "east",
+    artifactId: "pkg",
+    artifactName: "订单制品",
+    artifactVersion: "1.0",
+    configVersionId: "inherited-rev",
+    status: "queued",
+    operation: "deploy",
+    nodeCount: 1,
+    nodes: [],
+    events: [],
+    createdAt: "2026-12-20T08:00:00Z",
+    updatedAt: "2026-12-20T08:00:00Z",
+  }, { status: 201 });
+  mount(undefined, "staging");
+  fireEvent.click(screen.getByText("新建发布"));
+  await choose("application", "订单应用");
+  await choose("environment", "东区集群");
+  await choose("artifactId", "订单制品 · 1.0");
+  await choose("nodeIds", "样例节点 (192.0.2.9 · east)");
+  fireEvent.click(screen.getByText("发起发布"));
+  expect(await screen.findByTestId("release-detail")).toBeTruthy();
+  expect(posts).toHaveLength(1);
+  expect(JSON.parse(String(posts[0].body))).toEqual({
+    application: "order-app",
+    environment: "east",
+    artifactId: "pkg",
+    nodeIds: ["node"],
+  });
+});
+
+it("R-10：首次发布未选配置返回 422 时将错误绑定并聚焦到可选的配置文件字段", async () => {
+  postResponse = () => Response.json({
+    error: {
+      code: "VALIDATION_FAILED",
+      message: "这个应用在该环境还没有成功的发布，首次发布请选择配置版本",
+      details: {
+        fields: [{ field: "configVersionId", message: "这个应用在该环境还没有成功的发布，首次发布请选择配置版本" }],
+      },
+    },
+  }, { status: 422 });
+  mount(undefined, "staging");
+  fireEvent.click(screen.getByText("新建发布"));
+  await choose("application", "订单应用");
+  await choose("environment", "东区集群");
+  await choose("artifactId", "订单制品 · 1.0");
+  await choose("nodeIds", "样例节点 (192.0.2.9 · east)");
+  fireEvent.click(screen.getByText("发起发布"));
+  const errors = await screen.findAllByText("这个应用在该环境还没有成功的发布，首次发布请选择配置版本");
+  expect(errors.length).toBeGreaterThanOrEqual(1);
+  // configVersionId 控件尚未启用，错误映射到已启用的 configId 以便键盘直接聚焦选择
+  const configInput = document.getElementById("configId")!;
+  expect(configInput.hasAttribute("disabled")).toBe(false);
+  expect(configInput.getAttribute("aria-invalid")).toBe("true");
+});
+
+it("搜索与更多筛选输入后保持组件不重挂、焦点与筛选气泡保留，同时重置游标栈", async () => {
+  const row = (id: string, name: string) => ({
+    id,
+    projectId: "lab",
+    name,
+    application: "order-app",
+    environment: "east",
+    artifactName: "订单制品",
+    artifactVersion: "1.0",
+    configVersionId: "revision",
+    operation: "deploy",
+    nodeCount: 1,
+    status: "succeeded",
+    createdAt: "2026-12-20T08:00:00Z",
+  });
+  releasesPages = {
+    "": { items: [row("r1", "第一页发布")], next: "cur-2" },
+    "cur-2": { items: [row("r2", "第二页发布")] },
+  };
+  mount(undefined, "staging");
+  expect(await screen.findByText("第一页发布")).toBeTruthy();
+
+  // 先翻到第二页，再修改搜索条件：搜索框元素实例不重挂且不丢焦点，且游标回到第一页
+  fireEvent.click(screen.getByRole("button", { name: "下一页" }));
+  expect(await screen.findByText("第二页发布")).toBeTruthy();
+
+  const search = screen.getByPlaceholderText("搜索发布名称") as HTMLInputElement;
+  search.focus();
+  fireEvent.change(search, { target: { value: "第一页" } });
+  expect(await screen.findByText("第一页发布")).toBeTruthy();
+  expect(screen.getByPlaceholderText("搜索发布名称")).toBe(search);
+  expect(document.activeElement).toBe(search);
+  expect(screen.getByRole("button", { name: "上一页" }).hasAttribute("disabled")).toBe(true);
 });

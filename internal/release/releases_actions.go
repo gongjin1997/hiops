@@ -1,6 +1,7 @@
 package release
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -8,6 +9,7 @@ import (
 	"hiops/internal/audit"
 	"hiops/internal/httpx"
 	"hiops/internal/store"
+	"io"
 	"net/http"
 	"slices"
 	"sort"
@@ -87,7 +89,7 @@ SELECT $1,id,node_id,'task.cancelled','cancelled',progress,message FROM changed`
 // ReleaseActionConfirmRequest is the optional request payload for retrying or rolling back a release (G01).
 type ReleaseActionConfirmRequest struct {
 	ConfirmEnvironment string   `json:"confirmEnvironment,omitempty" label:"生产环境确认名称" desc:"生产环境执行重试或回滚时须填写当前环境名称"`
-	NodeIDs            []string `json:"nodeIds,omitempty" label:"只对这些节点执行" desc:"选填；留空时重试全部失败或已取消的节点、回滚全部可回滚的节点；填写时只对其中可执行的节点操作"`
+	NodeIDs            []string `json:"nodeIds,omitempty" label:"只对这些节点执行" desc:"省略此字段时重试所有失败或已取消的节点，或回滚所有可回滚节点。指定时仅操作所选的合格节点。空数组、null、空白编号和发布范围外的编号返回 422。"`
 }
 
 func (s *Service) retryRelease(w http.ResponseWriter, r *http.Request) {
@@ -96,6 +98,83 @@ func (s *Service) retryRelease(w http.ResponseWriter, r *http.Request) {
 
 func (s *Service) rollbackRelease(w http.ResponseWriter, r *http.Request) {
 	s.deriveRelease(w, r, "rollback")
+}
+
+const maxReleaseActionBodyBytes = 256 << 10
+
+// decodeOptionalReleaseActionRequest allows legacy empty/omitted JSON bodies while rejecting
+// malformed JSON, unknown fields, non-object payloads, trailing tokens, and oversized bodies
+// so invalid input can never silently fall back to operating on every node in the release.
+func decodeOptionalReleaseActionRequest(w http.ResponseWriter, r *http.Request) (ReleaseActionConfirmRequest, bool, bool) {
+	var body ReleaseActionConfirmRequest
+	if r.Body == nil {
+		return body, false, true
+	}
+	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxReleaseActionBodyBytes))
+	if err != nil {
+		httpx.Fail(w, http.StatusBadRequest, "请求内容无效")
+		return body, false, false
+	}
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 {
+		return body, false, true
+	}
+	if trimmed[0] != '{' {
+		httpx.Fail(w, http.StatusBadRequest, "请求内容无效")
+		return body, false, false
+	}
+	dec := json.NewDecoder(bytes.NewReader(trimmed))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&body); err != nil {
+		httpx.Fail(w, http.StatusBadRequest, "请求内容无效")
+		return body, false, false
+	}
+	var extra any
+	if err := dec.Decode(&extra); err != io.EOF {
+		httpx.Fail(w, http.StatusBadRequest, "请求包含额外内容")
+		return body, false, false
+	}
+	explicitNodes := body.NodeIDs != nil
+	if !explicitNodes {
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(trimmed, &fields); err != nil {
+			httpx.Fail(w, http.StatusBadRequest, "请求内容无效")
+			return body, false, false
+		}
+		for k := range fields {
+			if strings.EqualFold(k, "nodeIds") {
+				explicitNodes = true
+				break
+			}
+		}
+	}
+	return body, explicitNodes, true
+}
+
+// normalizeDeriveNodes separates omitted node selection (all eligible nodes) from explicit
+// nodeIds input so explicit empty lists or blank/invalid entries fail with 422 instead of
+// expanding to the whole release.
+func normalizeDeriveNodes(explicit bool, nodes []string) ([]string, bool, error) {
+	if !explicit && len(nodes) == 0 {
+		return nil, false, nil
+	}
+	if len(nodes) == 0 {
+		return nil, true, releaseFieldError("nodeIds", "请至少选择一个节点")
+	}
+	picked := make([]string, 0, len(nodes))
+	for _, raw := range nodes {
+		id := strings.TrimSpace(raw)
+		if !ValidReleaseText(id, 128) {
+			return nil, true, releaseFieldError("nodeIds", "所选节点编号无效")
+		}
+		picked = append(picked, id)
+	}
+	sort.Strings(picked)
+	picked = slices.Compact(picked)
+	if len(picked) > MaxReleaseNodes {
+		return nil, true, releaseFieldError("nodeIds", "最多选择 "+strconv.Itoa(MaxReleaseNodes)+" 个节点")
+	}
+	return picked, true, nil
 }
 
 func (s *Service) deriveRelease(w http.ResponseWriter, r *http.Request, operation string) {
@@ -108,16 +187,21 @@ func (s *Service) deriveRelease(w http.ResponseWriter, r *http.Request, operatio
 		httpx.RespondReleaseError(w, err)
 		return
 	}
-	project, source := r.PathValue("project"), r.PathValue("release")
-	var body ReleaseActionConfirmRequest
-	if r.Body != nil && r.ContentLength != 0 {
-		_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&body)
+	body, explicitNodes, ok := decodeOptionalReleaseActionRequest(w, r)
+	if !ok {
+		return
 	}
+	picked, subset, err := normalizeDeriveNodes(explicitNodes, body.NodeIDs)
+	if err != nil {
+		httpx.RespondReleaseError(w, err)
+		return
+	}
+	project, source := r.PathValue("project"), r.PathValue("release")
 	if err := httpx.RequireProductionConfirm(r.Context(), s.DB, project, body.ConfirmEnvironment); err != nil {
 		httpx.RespondReleaseError(w, err)
 		return
 	}
-	id, created, err := s.DeriveReleaseTransaction(r.Context(), project, source, actor.ID, operation, key, body.NodeIDs...)
+	id, created, err := s.deriveReleaseTransaction(r.Context(), project, source, actor.ID, operation, key, subset, picked)
 	if err != nil {
 		httpx.RespondReleaseError(w, err)
 		return
@@ -130,6 +214,10 @@ func (s *Service) deriveRelease(w http.ResponseWriter, r *http.Request, operatio
 }
 
 func (s *Service) DeriveReleaseTransaction(ctx context.Context, project, source, actor, operation, key string, nodes ...string) (string, bool, error) {
+	return s.deriveReleaseTransaction(ctx, project, source, actor, operation, key, len(nodes) > 0, nodes)
+}
+
+func (s *Service) deriveReleaseTransaction(ctx context.Context, project, source, actor, operation, key string, explicitNodes bool, nodes []string) (string, bool, error) {
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return "", false, err
@@ -141,7 +229,7 @@ func (s *Service) DeriveReleaseTransaction(ctx context.Context, project, source,
 	if err := AuthorizeChange(ctx, tx, project, actor, "operator"); err != nil {
 		return "", false, err
 	}
-	id, created, err := s.DeriveReleaseTx(ctx, tx, project, source, actor, operation, key, nodes...)
+	id, created, err := s.deriveReleaseTx(ctx, tx, project, source, actor, operation, key, explicitNodes, nodes)
 	if err != nil || !created {
 		return id, created, err
 	}
@@ -153,19 +241,16 @@ func (s *Service) DeriveReleaseTransaction(ctx context.Context, project, source,
 // retry only takes the nodes that failed or were cancelled. When nodes is not
 // empty, only those of them that can take part are acted on (R-11).
 func (s *Service) DeriveReleaseTx(ctx context.Context, tx *sql.Tx, project, source, actor, operation, key string, nodes ...string) (string, bool, error) {
-	picked := make([]string, 0, len(nodes))
-	for _, id := range nodes {
-		if id = strings.TrimSpace(id); id != "" {
-			picked = append(picked, id)
-		}
-	}
-	sort.Strings(picked)
-	picked = slices.Compact(picked)
-	if len(picked) > MaxReleaseNodes {
-		return "", false, releaseFieldError("nodeIds", "最多选择 "+strconv.Itoa(MaxReleaseNodes)+" 个节点")
+	return s.deriveReleaseTx(ctx, tx, project, source, actor, operation, key, len(nodes) > 0, nodes)
+}
+
+func (s *Service) deriveReleaseTx(ctx context.Context, tx *sql.Tx, project, source, actor, operation, key string, explicitNodes bool, nodes []string) (string, bool, error) {
+	picked, subset, err := normalizeDeriveNodes(explicitNodes, nodes)
+	if err != nil {
+		return "", false, err
 	}
 	fingerprintText := operation + ":" + source
-	if len(picked) > 0 {
+	if subset {
 		fingerprintText += ":" + strings.Join(picked, ",")
 	}
 	fingerprint := ReleaseHash([]byte(fingerprintText))
@@ -180,7 +265,7 @@ func (s *Service) DeriveReleaseTx(ctx context.Context, tx *sql.Tx, project, sour
 		return "", false, httpx.ReleaseConflict("请等待原发布结束")
 	}
 	var payloadID = source
-	targets, previous, skipped, err := deriveTargets(ctx, tx, parent, operation, picked)
+	targets, previous, skipped, err := deriveTargets(ctx, tx, parent, operation, subset, picked)
 	if err != nil {
 		return "", false, err
 	}
@@ -226,10 +311,12 @@ type skippedTarget struct{ Name, Reason string }
 // (environment changed, a newer release of the same application is pending or installed,
 // the installed version moved on, or a different previous version) are skipped instead of
 // failing the whole action; only when no node is left does the action fail.
-func deriveTargets(ctx context.Context, tx *sql.Tx, source ReleaseRecord, operation string, picked []string) ([]ReleaseTarget, string, []skippedTarget, error) {
-	want := make(map[string]bool, len(picked))
+func deriveTargets(ctx context.Context, tx *sql.Tx, source ReleaseRecord, operation string, subset bool, picked []string) ([]ReleaseTarget, string, []skippedTarget, error) {
+	selected := make(map[string]bool, len(picked))
+	missing := make(map[string]bool, len(picked))
 	for _, id := range picked {
-		want[id] = true
+		selected[id] = true
+		missing[id] = true
 	}
 	rows, err := tx.QueryContext(ctx, `
 SELECT t.node_id,n.name,t.id,t.status,COALESCE(t.previous_release_id,''),COALESCE(i.task_id,''),n.environment,
@@ -253,12 +340,14 @@ WHERE t.release_id=$1 ORDER BY t.queue_seq`, source.ID, source.Application, sour
 		if err := rows.Scan(&target.ID, &target.Name, &task, &status, &prior, &installedTask, &environment, &newer); err != nil {
 			return nil, "", nil, err
 		}
-		if len(want) > 0 && !want[target.ID] {
-			continue
+		if subset {
+			if !selected[target.ID] {
+				continue
+			}
+			delete(missing, target.ID)
 		}
-		delete(want, target.ID)
 		if operation == "retry" && status != "failed" && status != "cancelled" || operation == "rollback" && status != "succeeded" {
-			if len(want) > 0 {
+			if subset {
 				reason := "该节点没有失败或取消"
 				if operation == "rollback" {
 					reason = "该节点没有安装成功"
@@ -296,8 +385,8 @@ WHERE t.release_id=$1 ORDER BY t.queue_seq`, source.ID, source.Application, sour
 	if err := rows.Err(); err != nil {
 		return nil, "", nil, err
 	}
-	if len(want) > 0 {
-		return nil, "", nil, releaseFieldError("nodeIds", "有 "+strconv.Itoa(len(want))+" 个所选节点不在这次发布里")
+	if len(missing) > 0 {
+		return nil, "", nil, releaseFieldError("nodeIds", "有 "+strconv.Itoa(len(missing))+" 个所选节点不在这次发布里")
 	}
 	if len(targets) == 0 {
 		if len(skipped) > 0 {
