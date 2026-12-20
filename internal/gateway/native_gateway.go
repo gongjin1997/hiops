@@ -846,7 +846,7 @@ func (s *NativeService) saveUnifiedRule(w http.ResponseWriter, r *http.Request, 
 		}
 		if in.RouterID != "" {
 			var exists bool
-			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM gateway_rules WHERE rule_kind='router' AND id=$1)`, in.RouterID).Scan(&exists); err != nil {
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM gateway_rules WHERE `+routerSelector+`)`, in.RouterID).Scan(&exists); err != nil {
 				return err
 			}
 			if !exists {
@@ -1712,7 +1712,7 @@ ORDER BY (id=$1) DESC LIMIT 1`, ruleRef).Scan(
 			}
 			return err
 		}
-		dest, timeout, err = resolveTargetURL(ctx, tx, fallback, addr)
+		dest, timeout, err = resolveTargetURL(ctx, tx, fallback, addr, rule.UpstreamAlias)
 		if err != nil {
 			var de dispatchError
 			if errors.As(err, &de) {
