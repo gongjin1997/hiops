@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"hiops/internal/objectstore"
@@ -55,15 +56,32 @@ const (
 	VersionedModelGroupFamily = "dp_appmodelgroup_new_t"
 )
 
-// Deleted*Family rows were removed through the legacy deleteJobs API. Every
-// reader selects by family, so the changed family hides a deleted run, its
-// tasks and logs while the history stays in the table (D60).
+// Deleted*Family rows were removed through a delete API. Every reader selects
+// by family, so the changed family hides a deleted run (with its tasks and
+// logs) or component while the row stays in its table (D60, D61).
 const (
-	DeletedModelJobFamily = "dp_appmodel_job_deleted"
-	DeletedTaskFamily     = "dp_appmodel_task_deleted"
-	DeletedTaskLogFamily  = "dp_appmodel_tasklog_deleted"
-	DeletedJobLogFamily   = "dp_appmodel_joblog_deleted"
+	DeletedModelJobFamily          = "dp_appmodel_job_deleted"
+	DeletedTaskFamily              = "dp_appmodel_task_deleted"
+	DeletedTaskLogFamily           = "dp_appmodel_tasklog_deleted"
+	DeletedJobLogFamily            = "dp_appmodel_joblog_deleted"
+	DeletedComponentFamily         = "dp_component_deleted"
+	DeletedComponentTemplateFamily = "ops_component_template_deleted"
 )
+
+// DeletedMark is merged into a soft-deleted document's payload: who removed it
+// and when (D61).
+func DeletedMark(actor string, at time.Time) ([]byte, error) {
+	return json.Marshal(map[string]string{"deletedAt": at.UTC().Format(time.RFC3339Nano), "deletedBy": actor})
+}
+
+// DeletedComponentFamilyOf names the family a live component family moves to
+// when it is deleted.
+func DeletedComponentFamilyOf(family string) string {
+	if family == ComponentTemplateFamily {
+		return DeletedComponentTemplateFamily
+	}
+	return DeletedComponentFamily
+}
 
 // Schema runs in the installed schema and in each environment's business schema (historical v38 DDL).
 // Duplicate historical documents can still be inspected and repaired in place.

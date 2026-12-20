@@ -160,11 +160,27 @@ func TestD26ComponentArrayLifecyclePostgres(t *testing.T) {
 	}
 	componentReply(t, h, "DELETE", path+"?revision=2", nil, 200, nil)
 	componentReply(t, h, "GET", path, nil, 404, nil)
+	// D61: the row stays under the deleted family, says who removed it when,
+	// and no longer holds its name or code.
+	var family, deletedBy, deletedAt string
+	if err := db.QueryRow(`SELECT family, coalesce(payload->>'deletedBy',''), coalesce(payload->>'deletedAt','') FROM deploy_templates WHERE id=$1`, c.ID).Scan(&family, &deletedBy, &deletedAt); err != nil ||
+		family != contract.DeletedComponentFamily || deletedBy != updated.UpdatedBy || deletedAt == "" {
+		t.Fatalf("soft delete family=%q by=%q at=%q err=%v", family, deletedBy, deletedAt, err)
+	}
+	componentReply(t, h, "GET", base, nil, 200, &list)
+	if list.Total != 1 || len(list.Items) != 1 || list.Items[0].ID != copied.ID {
+		t.Fatal("deleted component still listed")
+	}
+	var reused deployapi.ComponentRecord
+	componentReply(t, h, "POST", base, exampleComponent(c.Name, c.Code), 201, &reused)
+	if reused.ID == c.ID || reused.Revision != 1 {
+		t.Fatal("deleted component blocked its name and code")
+	}
 	var count int
 	if err := db.QueryRow(`SELECT count(*) FROM audit_env_events WHERE project_id=$1 AND resource_id=$2 AND action LIKE 'deploy.component.%'`, h.EnvID, c.ID).Scan(&count); err != nil || count != 3 {
 		t.Fatalf("audit count=%d err=%v", count, err)
 	}
-	t.Log("array storage, idempotent replay, 64-character limits, conflict, field locations, file import/export, revision, pagination, three audit events")
+	t.Log("array storage, idempotent replay, 64-character limits, conflict, field locations, file import/export, revision, pagination, soft delete frees name and code, three audit events")
 }
 
 func TestD26ComponentLegacyProtectionPostgres(t *testing.T) {
@@ -466,6 +482,19 @@ func TestD26ComponentLocksAndOldEntryPostgres(t *testing.T) {
 	componentReply(t, h, "DELETE", legacy+"/delete/"+created.Data, nil, 200, &reply)
 	if reply.Code == "200" {
 		t.Fatal("old delete removed converted component")
+	}
+	// D61: the legacy delete keeps the row under its deleted family too.
+	componentReply(t, h, "POST", legacy+"/save", oldDoc("gone", "gone-code"), 200, &created)
+	componentReply(t, h, "DELETE", legacy+"/delete/"+created.Data, nil, 200, &reply)
+	var family, deletedBy, deletedAt string
+	if err := db.QueryRow(`SELECT family, coalesce(payload->>'deletedBy',''), coalesce(payload->>'deletedAt','') FROM deploy_templates WHERE id=$1`, created.Data).Scan(&family, &deletedBy, &deletedAt); err != nil ||
+		reply.Code != "200" || family != contract.DeletedComponentTemplateFamily || deletedBy == "" || deletedAt == "" {
+		t.Fatalf("legacy soft delete code=%s family=%q by=%q at=%q err=%v", reply.Code, family, deletedBy, deletedAt, err)
+	}
+	componentReply(t, h, "GET", base+"?q=gone-code", nil, 200, &list)
+	componentReply(t, h, "POST", legacy+"/save", oldDoc("gone", "gone-code"), 200, &created)
+	if list.Total != 0 || created.Code != "200" {
+		t.Fatal("deleted legacy component still listed or holds its code")
 	}
 	var newRec deployapi.ComponentRecord
 	componentReply(t, h, "POST", base, exampleComponent("native", "native-code"), 201, &newRec)

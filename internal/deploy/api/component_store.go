@@ -278,7 +278,15 @@ func (s *Service) handleDeleteComponent(w http.ResponseWriter, r *http.Request) 
 	if !ok {
 		return
 	}
-	_, err := tx.ExecContext(r.Context(), `DELETE FROM deploy_templates WHERE family=$1 AND id=$2`, row.family, row.id)
+	// D61: the row stays; a deleted family hides it from lists, pickers and the
+	// code/name uniqueness check, and the payload says who removed it when.
+	mark, err := contract.DeletedMark(scope.actor.ID, time.Now())
+	if err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
+	_, err = tx.ExecContext(r.Context(), `UPDATE deploy_templates SET family=$3, payload=payload||$4::jsonb WHERE family=$1 AND id=$2`,
+		row.family, row.id, contract.DeletedComponentFamilyOf(row.family), string(mark))
 	if err != nil {
 		httpx.InternalError(w, err)
 		return

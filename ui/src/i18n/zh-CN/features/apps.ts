@@ -288,7 +288,7 @@ export const apps = {
     steps: "组件步骤",
     remove: "删除",
     removeTitle: (name: string) => `删除组件“${name}”？`,
-    removeBody: "已插入模板的步骤与组件脱钩，删除后不影响已有模板。",
+    removeBody: "已插入模板的步骤与组件脱钩，删除后不影响已有模板。组件记录保留，名称和编码可以再用。",
     created: "组件已创建",
     removed: "组件已删除",
     needStep: "组件至少需要包含一个步骤",
