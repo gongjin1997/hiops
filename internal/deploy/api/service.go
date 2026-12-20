@@ -1092,8 +1092,11 @@ func (s *Service) handleListStacks(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_ = rows.Close()
+	histories := make(map[string]*templateHistory)
+	scope := templateScope{envID, appID}
 	for i := range items {
 		s.resolveStackRun(r.Context(), envDB, envID, &items[i])
+		scope.filterStackParameters(r.Context(), envDB, &items[i], histories)
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items})
 }
@@ -1308,7 +1311,62 @@ func (s *Service) handleGetStack(w http.ResponseWriter, r *http.Request) {
 	}
 	st.ID = id
 	s.resolveStackRun(r.Context(), envDB, envID, &st)
+	(templateScope{envID, appID}).filterStackParameters(r.Context(), envDB, &st, nil)
 	httpx.WriteJSON(w, http.StatusOK, st)
+}
+
+// Older stacks may still contain values that are no longer persisted on
+// admission. Only project keys verified against every pinned member. Never
+// substitute the template's current version for a missing historical revision.
+func (s templateScope) filterStackParameters(ctx context.Context, q componentReader, st *StackRecord, histories map[string]*templateHistory) {
+	if len(st.Parameters) == 0 {
+		return
+	}
+	members := st.Members
+	if st.RunGroupID == "" {
+		members = []StackMember{{TemplateID: st.TemplateID, TemplateVersion: st.TemplateVersion, TemplateRevision: st.TemplateRevision}}
+	}
+	values := st.Parameters
+	st.Parameters = nil
+	if len(members) == 0 {
+		return
+	}
+	public := make(map[string]bool)
+	for _, m := range members {
+		if m.TemplateID == "" || m.TemplateVersion == "" || m.TemplateRevision == "" {
+			return
+		}
+		h, cached := histories[m.TemplateID]
+		if !cached {
+			var err error
+			h, err = s.history(ctx, q, m.TemplateID, false)
+			if err != nil {
+				return
+			}
+			if histories != nil {
+				histories[m.TemplateID] = h
+			}
+		}
+		x, ok := s.pinned(h, m.TemplateID, m.TemplateVersion, m.TemplateRevision)
+		if !ok {
+			return
+		}
+		for _, param := range x.Parameters {
+			key := strings.TrimSpace(param.Key)
+			if allowed, seen := public[key]; !seen || allowed {
+				public[key] = !param.Sensitive && !param.rawSensitiveInvalid
+			}
+		}
+		for key := range stackparams.ProtectedKeys(x.doc) {
+			public[key] = false
+		}
+	}
+	for key := range values {
+		if !public[key] {
+			delete(values, key)
+		}
+	}
+	st.Parameters = values
 }
 
 func stackRunSharedWithOther(ctx context.Context, envDB *sql.DB, stackID, runID string) (bool, error) {
@@ -1781,6 +1839,7 @@ func (s *Service) handleStackAction(w http.ResponseWriter, r *http.Request) {
 	st.Status = run.Status
 	st.Run = &run
 	s.recordEnvAudit(r.Context(), envID, actor, "deploy.stack."+action, id, map[string]any{"executionRunId": run.ID})
+	(templateScope{envID, appID}).filterStackParameters(r.Context(), envDB, &st, nil)
 	httpx.WriteJSON(w, http.StatusOK, st)
 }
 

@@ -18,6 +18,7 @@ import (
 
 	"hiops/internal/audit"
 	"hiops/internal/deploy/api/listpage"
+	"hiops/internal/deploy/api/stackparams"
 	"hiops/internal/deploy/contract"
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
@@ -1201,8 +1202,9 @@ func StackOpsSharedParams(ctx context.Context, tx *sql.Tx, env, app, stackID, id
 		return nil, nil
 	}
 	allowed := map[string]bool{}
+	protected := stackparams.ProtectedKeys(x.doc)
 	for _, p := range x.Parameters {
-		if p.Key == "" || p.Sensitive || p.Type == ParamTypeHost || p.Key == "hostName" || p.Key == "hostIp" || p.Key == "stackId" {
+		if p.Key == "" || p.Sensitive || p.rawSensitiveInvalid || protected[p.Key] || p.Type == ParamTypeHost || p.Key == "hostName" || p.Key == "hostIp" || p.Key == "stackId" {
 			continue
 		}
 		allowed[p.Key] = true

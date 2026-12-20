@@ -1,6 +1,7 @@
 package api_test
 
 import (
+	"bytes"
 	"encoding/json"
 	"slices"
 	"testing"
@@ -270,11 +271,50 @@ func TestRunGroupLegacyProtectedParameterPostgres(t *testing.T) {
 	if saved {
 		t.Fatal("protected member value persisted in stack parameters")
 	}
+	// Existing group stacks can still have the pre-fix payload.
+	writeFixture(t, db, `UPDATE deploy_stacks SET payload=jsonb_set(payload,'{parameters,legacyValue}','"old-marker"') WHERE id=$1`, st.ID)
 	var detail deployapi.StackRecord
 	h.API("GET", base+"/stacks/"+st.ID, nil, 200, &detail)
 	for _, record := range []deployapi.StackRecord{st, detail} {
 		if _, ok := record.Parameters["legacyValue"]; ok || record.Parameters["ordinary"] != "visible" {
 			t.Fatal("legacy parameter exposed or ordinary parameter lost")
 		}
+	}
+}
+
+func TestStackHistoryProtectsParametersPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	base := configURL(h)
+	var tpl deployapi.TemplateRecord
+	input := versionInput("begin")
+	input["parameters"] = []stepMap{{"key": "visible", "type": "string"}, {"key": "privateChoice", "type": "string", "sensitive": true}}
+	h.API("POST", base+"/templates", input, 201, &tpl)
+	var stack deployapi.StackRecord
+	h.API("POST", base+"/stacks", stepMap{"templateId": tpl.ID, "parameters": stepMap{"visible": "keep-value", "privateChoice": "new-marker"}}, 202, &stack)
+	if _, ok := stack.Parameters["privateChoice"]; ok {
+		t.Fatal("unexpected sensitive field at admission")
+	}
+	// Recreate an old payload with an already persisted private value in a disposable database.
+	db := h.EnvDB()
+	writeFixture(t, db, `UPDATE deploy_stacks SET payload=jsonb_set(payload,'{parameters,privateChoice}','"p608-history-only"') WHERE id=$1`, stack.ID)
+	for _, path := range []string{"/stacks", "/stacks/" + stack.ID} {
+		body := configHTTP(t, h, "GET", base+path, nil, 200, nil, nil)
+		if bytes.Contains(body, []byte("p608-history-only")) {
+			t.Errorf("%s: pre-fix sensitive value still projected", path)
+		}
+		if !bytes.Contains(body, []byte("keep-value")) {
+			t.Errorf("%s: ordinary value lost", path)
+		}
+	}
+	// A missing revision must not fall back to today's declarations.
+	writeFixture(t, db, `UPDATE deploy_stacks SET payload=jsonb_set(payload,'{templateRevision}','"missing"') WHERE id=$1`, stack.ID)
+	var unavailable deployapi.StackRecord
+	h.API("GET", base+"/stacks/"+stack.ID, nil, 200, &unavailable)
+	if len(unavailable.Parameters) != 0 {
+		t.Fatal("unverified parameter values projected")
+	}
+	var kept bool
+	if err := db.QueryRow(`SELECT payload#>>'{parameters,privateChoice}'='p608-history-only' FROM deploy_stacks WHERE id=$1`, stack.ID).Scan(&kept); err != nil || !kept {
+		t.Fatal("historical storage changed")
 	}
 }
