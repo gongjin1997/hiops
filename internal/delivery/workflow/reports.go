@@ -165,75 +165,79 @@ func RenderReportXLSX(r AcceptanceReport) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-// RenderReportPDF builds a standards-compliant, self-contained PDF 1.4 summary document
-// from an immutable AcceptanceReport without external binary dependencies.
+// RenderReportPDF builds a self-contained PDF 1.4 summary document from an
+// immutable AcceptanceReport without external binary dependencies. D-18: text
+// is written with the standard Chinese font STSong-Light (UniGB-UCS2-H), which
+// PDF viewers supply themselves, so Chinese names and labels no longer turn
+// into question marks and no font file has to be shipped.
 func RenderReportPDF(r AcceptanceReport) []byte {
 	lines := []string{
-		"Hand Infra OPS - Delivery Acceptance Report",
+		"交付验收报告",
 		"============================================================",
-		fmt.Sprintf("Report ID      : %s", r.ID),
-		fmt.Sprintf("Project ID     : %s (%s)", r.ProjectID, asciiSafe(r.Snapshot.ProjectName)),
-		fmt.Sprintf("Environment    : %s", r.EnvID),
-		fmt.Sprintf("Product/Version: %s @ %s (%s)", r.Product, r.Version, r.Scenario),
-		fmt.Sprintf("Manifest SHA256: %s", r.ManifestDigest),
-		fmt.Sprintf("Plan SHA256    : %s", r.PlanDigest),
-		fmt.Sprintf("Report SHA256  : %s", r.ReportDigest),
-		fmt.Sprintf("Executor       : %s", r.Executor),
-		fmt.Sprintf("Accepted By    : %s  at  %s", r.AcceptedBy, r.AcceptedAt.UTC().Format(time.RFC3339)),
+		"报告编号：" + r.ID,
+		"交付工程：" + r.Snapshot.ProjectName + "（" + r.ProjectID + "）",
+		"环境：" + r.EnvID,
+		"产品与版本：" + r.Product + " @ " + r.Version + "（" + r.Scenario + "）",
+		"清单摘要（SHA-256）：" + r.ManifestDigest,
+		"计划摘要（SHA-256）：" + r.PlanDigest,
+		"报告摘要（SHA-256）：" + r.ReportDigest,
+		"执行人：" + r.Executor,
+		"验收人：" + r.AcceptedBy + "，验收时间 " + r.AcceptedAt.UTC().Format(time.RFC3339),
 	}
 	if r.SignedBy != "" {
-		lines = append(lines, fmt.Sprintf("Customer Signoff: %s", asciiSafe(r.SignedBy)))
+		lines = append(lines, "客户签收人："+r.SignedBy)
 	}
-	lines = append(lines, "------------------------------------------------------------", "Service Delivery & Check Results:")
+	lines = append(lines, "------------------------------------------------------------", "服务交付与检查结果：")
 	for _, it := range r.Snapshot.Items {
-		lines = append(lines, fmt.Sprintf("  [%02d] %s @ %s", it.Seq, it.ServiceName, it.TargetKey),
-			fmt.Sprintf("       action=%s exec=%s check=%s (%s->%s)", it.Action, it.ExecutionStatus, it.CheckStatus, it.FromVersion, it.ToVersion))
+		lines = append(lines, fmt.Sprintf("  [%02d] %s  %s  动作 %s  执行 %s  检查 %s（%s -> %s）",
+			it.Seq, it.ServiceName, it.TargetKey, it.Action, it.ExecutionStatus, it.CheckStatus, it.FromVersion, it.ToVersion))
 		for _, field := range []struct{ name, value string }{
-			{"tpl", it.TemplateVersion}, {"run", it.ExecutionID},
-			{"artifact", it.ArtifactDigest}, {"render", it.RenderDigest},
+			{"模板版本", it.TemplateVersion}, {"执行编号", it.ExecutionID},
+			{"制品摘要", it.ArtifactDigest}, {"渲染摘要", it.RenderDigest},
 		} {
 			if field.value != "" {
-				lines = append(lines, "       "+field.name+"="+field.value)
+				lines = append(lines, "       "+field.name+" "+field.value)
 			}
 		}
 	}
 	if len(r.Snapshot.Waivers) > 0 {
-		lines = append(lines, "------------------------------------------------------------", fmt.Sprintf("Waivers Recorded: %d", len(r.Snapshot.Waivers)))
+		lines = append(lines, "------------------------------------------------------------", fmt.Sprintf("豁免记录：%d 条", len(r.Snapshot.Waivers)))
 	}
-	lines = append(lines, fmt.Sprintf("Parameters Snapshot: %d entries (secrets redacted) | Artifacts: %d",
+	lines = append(lines, fmt.Sprintf("参数快照：%d 项（敏感值已脱敏）  制品：%d 个",
 		len(r.Snapshot.RedactedParams), len(r.Snapshot.Artifacts)))
 	for _, v := range r.Snapshot.RollbackVersions {
-		lines = append(lines, "Rollback to "+v.Version+" ("+v.VersionID+")", "Manifest SHA256: "+v.ManifestDigest)
+		lines = append(lines, "回滚到 "+v.Version+"（"+v.VersionID+"）", "清单摘要（SHA-256）："+v.ManifestDigest)
 		for _, id := range v.PlanItemIDs {
-			lines = append(lines, "  Plan item "+id)
+			lines = append(lines, "  计划项 "+id)
 		}
 		for _, a := range v.Artifacts {
-			lines = append(lines, "  "+a.ServiceName+" / "+a.ArtifactID+" / "+a.Name, "  SHA256: "+a.SHA256)
+			lines = append(lines, "  "+a.ServiceName+" / "+a.ArtifactID+" / "+a.Name, "  SHA-256："+a.SHA256)
 		}
 	}
 	// Preserve the complete evidence even when the instance list fills a page.
 	objs := []string{
 		"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n",
 		"",
-		"3 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>\nendobj\n",
+		"3 0 obj\n<< /Type /Font /Subtype /Type0 /BaseFont /STSong-Light /Encoding /UniGB-UCS2-H /DescendantFonts [4 0 R] /ToUnicode 6 0 R >>\nendobj\n",
+		"4 0 obj\n<< /Type /Font /Subtype /CIDFontType0 /BaseFont /STSong-Light /CIDSystemInfo << /Registry (Adobe) /Ordering (GB1) /Supplement 2 >> /FontDescriptor 5 0 R /DW 1000 /W [1 95 500] >>\nendobj\n",
+		"5 0 obj\n<< /Type /FontDescriptor /FontName /STSong-Light /Flags 6 /FontBBox [-25 -254 1000 880] /ItalicAngle 0 /Ascent 880 /Descent -120 /CapHeight 626 /StemV 93 >>\nendobj\n",
+		// Codes are UCS-2 values, so copying or searching the text maps them
+		// back one to one.
+		fmt.Sprintf("6 0 obj\n<< /Length %d >>\nstream\n%sendstream\nendobj\n", len(ucs2ToUnicode), ucs2ToUnicode),
 	}
 	var pages []string
-	// Courier at 8pt fits 112 characters between 36pt margins on a 612pt page.
-	// Wrap the printable text before PDF escaping and before counting pages.
+	// At 8pt a half-width character is 4pt and a Chinese one 8pt, so 112
+	// half-width units fit between the 36pt margins of a 612pt page. Wrap
+	// before encoding and before counting pages.
 	var printable []string
 	for _, line := range lines {
-		line = asciiSafe(line)
-		for len(line) > 112 {
-			printable = append(printable, line[:112])
-			line = line[112:]
-		}
-		printable = append(printable, line)
+		printable = append(printable, wrapPDFLine(line, ReportPDFLineUnits)...)
 	}
 	for page := range slices.Chunk(printable, 50) {
 		var content strings.Builder
 		content.WriteString("BT\n/F1 8 Tf\n36 760 Td\n14 TL\n")
 		for _, ln := range page {
-			fmt.Fprintf(&content, "(%s) Tj T*\n", pdfEscape(ln))
+			fmt.Fprintf(&content, "<%s> Tj T*\n", pdfUCS2Hex(ln))
 		}
 		content.WriteString("ET\n")
 		id := len(objs) + 1
@@ -260,21 +264,35 @@ func RenderReportPDF(r AcceptanceReport) []byte {
 	return out.Bytes()
 }
 
-func pdfEscape(s string) string {
-	s = strings.ReplaceAll(s, "\\", "\\\\")
-	s = strings.ReplaceAll(s, "(", "\\(")
-	s = strings.ReplaceAll(s, ")", "\\)")
-	return s
-}
+const ucs2ToUnicode = `/CIDInit /ProcSet findresource begin
+12 dict begin
+begincmap
+/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def
+/CMapName /Adobe-Identity-UCS def
+/CMapType 2 def
+1 begincodespacerange
+<0000> <FFFF>
+endcodespacerange
+2 beginbfrange
+<0000> <D7FF> <0000>
+<E000> <FFFF> <E000>
+endbfrange
+endcmap
+CMapName currentdict /CMap defineresource pop
+end
+end
+`
 
-func asciiSafe(s string) string {
+// pdfUCS2Hex encodes one line as a hex string for the UniGB-UCS2-H CMap.
+// Control characters and characters outside the Basic Multilingual Plane,
+// which that CMap cannot carry, become "?".
+func pdfUCS2Hex(s string) string {
 	var b strings.Builder
 	for _, r := range s {
-		if r >= 32 && r <= 126 {
-			b.WriteRune(r)
-		} else {
-			b.WriteByte('?')
+		if r < 32 || r == 0x7f || r > 0xffff || r >= 0xd800 && r <= 0xdfff {
+			r = '?'
 		}
+		fmt.Fprintf(&b, "%04X", r)
 	}
 	return b.String()
 }
@@ -359,4 +377,40 @@ LIMIT $8`, q.env, q.product, q.version, q.scenario, q.search, after.ID, after.At
 		return DeliveryLedgerPage{}, err
 	}
 	return page, nil
+}
+
+// ReportPDFLineUnits is how many half-width units one PDF report line holds.
+const ReportPDFLineUnits = 112
+
+// ReportPDFUnits counts a line's width: printable ASCII is one unit, any
+// other character two, matching the /W widths of the report font.
+func ReportPDFUnits(s string) int {
+	n := 0
+	for _, r := range s {
+		if r >= 0x20 && r < 0x7f {
+			n++
+		} else {
+			n += 2
+		}
+	}
+	return n
+}
+
+// wrapPDFLine splits a line into pieces no wider than limit units, never
+// cutting a character in half.
+func wrapPDFLine(line string, limit int) []string {
+	var out []string
+	var cur strings.Builder
+	w := 0
+	for _, r := range line {
+		rw := ReportPDFUnits(string(r))
+		if w+rw > limit {
+			out = append(out, cur.String())
+			cur.Reset()
+			w = 0
+		}
+		cur.WriteRune(r)
+		w += rw
+	}
+	return append(out, cur.String())
 }

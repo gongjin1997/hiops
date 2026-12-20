@@ -1916,14 +1916,30 @@ func TestP604ReportExportKeepsExecutionAndBothDigests(t *testing.T) {
 	}
 	r := workflow.AcceptanceReport{Snapshot: workflow.AcceptanceSnapshot{Items: []workflow.PlanItem{item}}}
 	pdf := string(workflow.RenderReportPDF(r))
-	for _, val := range []string{"run=" + item.ExecutionID, "tpl=" + item.TemplateVersion, item.ArtifactDigest, item.RenderDigest} {
-		if !strings.Contains(pdf, val) {
-			t.Errorf("PDF missing %q", val)
-		}
-	}
+	// D-18: report text is written as UCS-2 hex, so decode each line to check
+	// its content and its printed width.
+	var text strings.Builder
 	for _, row := range strings.Split(pdf, "\n") {
-		if text, ok := strings.CutSuffix(row, ") Tj T*"); ok && len(text)-1 > 112 {
-			t.Errorf("PDF report line exceeds printable area: %d characters", len(text)-1)
+		h, ok := strings.CutSuffix(row, "> Tj T*")
+		if !ok || !strings.HasPrefix(h, "<") {
+			continue
+		}
+		var line strings.Builder
+		for i := 1; i+4 <= len(h); i += 4 {
+			var c rune
+			if _, err := fmt.Sscanf(h[i:i+4], "%04X", &c); err != nil {
+				t.Fatalf("bad PDF text %q", h)
+			}
+			line.WriteRune(c)
+		}
+		if n := workflow.ReportPDFUnits(line.String()); n > workflow.ReportPDFLineUnits {
+			t.Errorf("PDF report line exceeds printable area: %d units", n)
+		}
+		text.WriteString(line.String())
+	}
+	for _, val := range []string{"执行编号 " + item.ExecutionID, "模板版本 " + item.TemplateVersion, item.ArtifactDigest, item.RenderDigest} {
+		if !strings.Contains(text.String(), val) {
+			t.Errorf("PDF missing %q", val)
 		}
 	}
 	raw, err := workflow.RenderReportXLSX(r)
@@ -1944,5 +1960,28 @@ func TestP604ReportExportKeepsExecutionAndBothDigests(t *testing.T) {
 		if i < 0 || i >= len(rows[1]) || rows[1][i] != want {
 			t.Errorf("%s missing or mismatched", name)
 		}
+	}
+}
+
+// D-18: the acceptance report PDF carries Chinese text through the standard
+// STSong-Light font instead of turning it into question marks.
+func TestAcceptanceReportPDFKeepsChinese(t *testing.T) {
+	r := workflow.AcceptanceReport{ID: "rpt-1", ProjectID: "p-1", EnvID: "main", Executor: "张三", AcceptedBy: "李四", AcceptedAt: time.Now()}
+	r.Snapshot.ProjectName = "订单服务升级"
+	pdf := string(workflow.RenderReportPDF(r))
+	hex := func(s string) string {
+		var b strings.Builder
+		for _, c := range s {
+			fmt.Fprintf(&b, "%04X", c)
+		}
+		return b.String()
+	}
+	for _, want := range []string{"/STSong-Light", "/UniGB-UCS2-H", "/ToUnicode", hex("订单服务升级"), hex("执行人：张三")} {
+		if !strings.Contains(pdf, want) {
+			t.Fatalf("PDF lacks %q", want)
+		}
+	}
+	if strings.Contains(pdf, "????") {
+		t.Fatal("Chinese text was replaced with question marks")
 	}
 }
