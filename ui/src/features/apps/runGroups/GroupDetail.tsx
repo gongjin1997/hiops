@@ -1,0 +1,44 @@
+// 运行组详情抽屉（页面设计 7.4）：版本下拉、所选版本的编排图和版本表。历史版本只读，可以在“启动执行”里选它。
+import { useState } from "react";
+import { Button, Flex, Select, Skeleton, Tag } from "antd";
+import { msg } from "@/i18n";
+import { formatActorName } from "@/lib/format";
+import type { RunGroup } from "../api";
+import { StoredGroup } from "../versions/GroupVersions";
+import V from "../versions/messages.json";
+import s from "../versions/versions.module.css";
+import { useGroupAt, useGroupVersions, type GroupVersion } from "./requests";
+import { DataTable, ErrorState, FormSection, Mono, Notice, Person, Time, TIME_WIDTH, type Column } from "@/foundation";
+
+const T = msg.apps.templates;
+const C = T.groupVersionCols;
+
+export function GroupDetail({ env, group }: { env: string; group: RunGroup }) {
+  const versions = useGroupVersions(env, group.id);
+  const [version, setVersion] = useState(group.version);
+  const history = !!version && version !== group.version;
+  const at = useGroupAt(env, group.id, history ? version : undefined);
+  const members = history ? at.data?.members : group.members;
+  const items = versions.data?.items ?? [];
+  const columns: Column<GroupVersion>[] = [
+    { key: "version", title: C.version, width: 140, render: (_, r) =>
+      <Flex gap={8} wrap align="center"><Mono>{r.version}</Mono>{r.current && <Tag>{V.current}</Tag>}</Flex> },
+    { key: "description", title: C.description, ellipsis: true, render: (_, r) => r.description || msg.common.empty },
+    { key: "members", title: C.members, width: 80, align: "right", render: (_, r) => r.memberCount },
+    { key: "count", title: C.count, width: 88, align: "right", render: (_, r) => r.deployCount },
+    { key: "by", title: C.by, width: TIME_WIDTH, render: (_, r) =>
+      <Flex vertical gap={4}><Person name={formatActorName(r.updatedBy)} /><Time value={r.updatedAt} /></Flex> },
+    { key: "ops", title: C.actions, width: 72, render: (_, r) =>
+      <Button type="link" disabled={r.version === version} onClick={() => setVersion(r.version)}>{T.view}</Button> },
+  ];
+  return <Flex vertical gap={16}>
+    {items.length > 1 && <Select aria-label={T.execVersion} className={s.select} value={version} onChange={setVersion}
+      options={items.map(v => ({ value: v.version, label: v.version + (v.current ? " · " + V.current : "") }))} />}
+    {history && <Notice>{T.groupHistory(version)}</Notice>}
+    {at.error ? <ErrorState error={at.error} onRetry={() => void at.refetch()} />
+      : members ? <StoredGroup key={version} env={env} members={members} /> : <Skeleton active />}
+    <FormSection>{T.groupVersions}</FormSection>
+    <DataTable<GroupVersion> variant="inset" columns={columns} data={versions.data?.items} query={versions} rowKey={r => r.version}
+      empty={{ title: T.groupVersionsEmpty }} />
+  </Flex>;
+}

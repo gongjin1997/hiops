@@ -1315,6 +1315,12 @@ func guardTemplateVersion(ctx context.Context, tx *sql.Tx, app, version string, 
  FROM deploy_run_groups g CROSS JOIN LATERAL jsonb_array_elements(
  CASE WHEN jsonb_typeof(g.payload->'members')='array' THEN g.payload->'members' END) m
  WHERE g.family='dp_appgroup_t' AND m->>'templateId'=ANY($1::text[])
+ UNION ALL
+ SELECT m->>'templateId', m->>'templateVersion', false
+ FROM deploy_run_groups g CROSS JOIN LATERAL jsonb_array_elements(
+ CASE WHEN jsonb_typeof(g.payload->'versions')='array' THEN g.payload->'versions' END) v
+ CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(v->'members')='array' THEN v->'members' END) m
+ WHERE g.family='dp_appgroup_t' AND m->>'templateId'=ANY($1::text[])
  )
  SELECT EXISTS(SELECT FROM records WHERE coalesce(d->>'appId','') NOT IN ('',$2)
  OR d->>'v1Managed'='true' OR d ? 'v1Revisions' OR (d ? 'version' AND d ? 'parameters')

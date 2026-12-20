@@ -43,6 +43,8 @@ func init() {
 		TemplateSaveAs  DeployTemplateSaveAsRequest
 		TemplateImport  DeployTemplateImportRequest
 		RunGroupCreate  DeployRunGroupCreateRequest
+		RunGroupUpdate  DeployRunGroupUpdateRequest
+		RunGroupBranch  DeployRunGroupVersionCreateRequest
 		RunGroupExecute DeployRunGroupExecuteRequest
 		StackAction     DeployStackActionRequest
 	}{}, schemas)
@@ -265,6 +267,7 @@ type DeployRunGroupCreateRequest struct {
 
 // DeployRunGroupExecuteRequest is the optional request payload for POST /environments/{project}/deploy/run-groups/{id}/execute (G01).
 type DeployRunGroupExecuteRequest struct {
+	Version            string                     `json:"version,omitempty" label:"运行组版本" maxLength:"64" desc:"省略时启动当前版本"`
 	Name               string                     `json:"name,omitempty" label:"堆栈名称" desc:"留空时自动按运行组名称与时间生成"`
 	ServiceName        string                     `json:"serviceName,omitempty" label:"服务名称"`
 	Parameters         map[string]json.RawMessage `json:"parameters,omitempty" label:"部署参数值" desc:"按成员模板声明的参数键提供字符串、布尔或主机列表值"`
@@ -310,6 +313,11 @@ type RunGroupRecord struct {
 	Description string           `json:"description,omitempty" label:"运行组描述"`
 	Members     []RunGroupMember `json:"members" label:"模板成员列表" required:"true"`
 	UpdatedAt   string           `json:"updatedAt,omitempty" label:"更新时间"`
+	// Version is the current version; records saved before run groups had
+	// versions read as v1 (see runGroupDoc.history).
+	Version   string `json:"version,omitempty" label:"运行组版本"`
+	UpdatedBy string `json:"updatedBy,omitempty" label:"更新人"`
+	Revision  string `json:"revision,omitempty" label:"修订" desc:"修改、另存新版本和删除时回传，用于并发编辑校验；不保存"`
 }
 
 // StackRecord represents a deployment stack executed on the P5-15 Execution Kernel.
@@ -323,6 +331,7 @@ type StackRecord struct {
 	SourceVersionID  string            `json:"sourceVersionId,omitempty"`
 	Members          []StackMember     `json:"members,omitempty"`
 	RunGroupID       string            `json:"runGroupId,omitempty"`
+	RunGroupVersion  string            `json:"runGroupVersion,omitempty"`
 	ServiceName      string            `json:"serviceName,omitempty"`
 	ExecutionRunID   string            `json:"executionRunId"`
 	Status           string            `json:"status"`
@@ -392,6 +401,11 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 	// Run groups (composite kernel execution)
 	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/run-groups", Permission: perm.PermDeployTemplateRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "deploy", OperationID: "listDeployRunGroups", Summary: "查询运行组列表", Response: DeployRunGroupList{}}, s.handleListRunGroups)
 	reg(httpx.RouteSpec{Method: "POST", Pattern: base + "/run-groups", Permission: perm.PermDeployTemplateWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Idempotent: true, Tag: "deploy", OperationID: "createDeployRunGroup", Summary: "新建运行组", Request: DeployRunGroupCreateRequest{}}, s.handleCreateRunGroup)
+	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/run-groups/{id}", Permission: perm.PermDeployTemplateRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "deploy", OperationID: "getDeployRunGroup", Summary: "读取运行组（version 指定版本，省略时为当前版本）"}, s.handleGetRunGroup)
+	reg(httpx.RouteSpec{Method: "PUT", Pattern: base + "/run-groups/{id}", Permission: perm.PermDeployTemplateWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "deploy", OperationID: "updateDeployRunGroup", Summary: "修改运行组（覆盖当前版本）", Request: DeployRunGroupUpdateRequest{}}, s.handleUpdateRunGroup)
+	reg(httpx.RouteSpec{Method: "DELETE", Pattern: base + "/run-groups/{id}", Permission: perm.PermDeployTemplateWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "deploy", OperationID: "deleteDeployRunGroup", Summary: "删除运行组及其全部版本（已创建的堆栈不受影响）"}, s.handleDeleteRunGroup)
+	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/run-groups/{id}/versions", Permission: perm.PermDeployTemplateRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "deploy", OperationID: "listDeployRunGroupVersions", Summary: "查询运行组版本及部署次数", Response: RunGroupVersionList{}}, s.handleRunGroupVersions)
+	reg(httpx.RouteSpec{Method: "POST", Pattern: base + "/run-groups/{id}/versions", Permission: perm.PermDeployTemplateWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Idempotent: true, Tag: "deploy", OperationID: "createDeployRunGroupVersion", Summary: "运行组另存新版本并切换当前版本", Request: DeployRunGroupVersionCreateRequest{}}, s.handleCreateRunGroupVersion)
 	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/run-groups/{id}/graph", Permission: perm.PermDeployTemplateRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "deploy", OperationID: "getDeployRunGroupGraph", Summary: "获取运行组编排图数据"}, s.handleRunGroupGraph)
 	reg(httpx.RouteSpec{Method: "POST", Pattern: base + "/run-groups/{id}/execute", Permission: perm.PermDeployStackExecute, Scope: httpx.ScopeEnvironment, EnvParam: "project", Idempotent: true, Tag: "deploy", OperationID: "executeDeployRunGroup", Summary: "在统一执行内核上作为组合执行启动运行组", Request: DeployRunGroupExecuteRequest{}}, s.handleExecuteRunGroup)
 
@@ -819,7 +833,10 @@ func (s *Service) handleListRunGroups(w http.ResponseWriter, r *http.Request) {
 		if !page.Include(rec.Name) {
 			continue
 		}
-		rec.ID = id
+		rec.ID, rec.Revision = id, store.TokenDigest(string(raw))
+		if rec.Version == "" {
+			rec.Version = "v1"
+		}
 		items = append(items, rec)
 	}
 	if err := rows.Err(); err != nil {
@@ -870,12 +887,17 @@ func (s *Service) handleCreateRunGroup(w http.ResponseWriter, r *http.Request) {
 	}
 	req.ID = store.UID()
 	req.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
+	req.Version, req.UpdatedBy = "v1", actor.ID
 	raw, err := json.Marshal(struct {
 		RunGroupRecord
-		App string `json:"appId"`
-	}{req, app})
+		App      string            `json:"appId"`
+		Versions []runGroupVersion `json:"versions"`
+	}{req, app, []runGroupVersion{{Version: req.Version, Description: req.Description, Members: req.Members, UpdatedAt: req.UpdatedAt, UpdatedBy: actor.ID}}})
 	if err == nil {
 		_, err = (versionWriter{tx}).ExecContext(r.Context(), `INSERT INTO deploy_run_groups(family,id,payload) VALUES('dp_appgroup_t',$1,$2)`, req.ID, raw)
+	}
+	if err == nil {
+		req.Revision, err = storedRevision(r.Context(), tx, req.ID)
 	}
 	if err != nil {
 		versionFailure(w, err)
@@ -928,19 +950,24 @@ func (s *Service) handleExecuteRunGroup(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	scope := templateScope{envID, appID}
-	rg, groupRaw, err := scope.group(r.Context(), envDB, rgID, false)
+	var in DeployRunGroupExecuteRequest
+	if !deploymentBody(w, r, &in, true) {
+		return
+	}
+	doc, groupRaw, err := scope.groupDoc(r.Context(), envDB, rgID, false)
 	if err != nil {
 		versionFailure(w, err)
+		return
+	}
+	rg, found := doc.at(in.Version)
+	if !found {
+		httpx.FailField(w, "version", "运行组版本不存在，请重新选择")
 		return
 	}
 	var fields httpx.FieldErrors
 	ValidateRunGroupMembers(&fields, rg.Members)
 	if fields.Any() {
 		httpx.FailFields(w, fields.List())
-		return
-	}
-	var in DeployRunGroupExecuteRequest
-	if !deploymentBody(w, r, &in, true) {
 		return
 	}
 
@@ -1013,7 +1040,7 @@ func (s *Service) handleExecuteRunGroup(w http.ResponseWriter, r *http.Request) 
 		stackName = rg.Name + "-" + time.Now().UTC().Format("20060102150405")
 	}
 	plan := stackPlan{
-		stack:     StackRecord{Name: stackName, RunGroupID: rgID, ServiceName: strings.TrimSpace(in.ServiceName), Parameters: builder.stackParameters()},
+		stack:     StackRecord{Name: stackName, RunGroupID: rgID, RunGroupVersion: rg.Version, ServiceName: strings.TrimSpace(in.ServiceName), Parameters: builder.stackParameters()},
 		templates: memberTemplates, groupRaw: groupRaw, members: rg.Members, steps: steps,
 	}
 	if requiresConfirm {
@@ -1945,7 +1972,7 @@ func (s *Service) admitStack(w http.ResponseWriter, r *http.Request, db *sql.DB,
 	if st.RunGroupID == "" {
 		detail["templateId"], detail["templateVersion"], detail["templateRevision"] = st.TemplateID, st.TemplateVersion, st.TemplateRevision
 	} else {
-		detail["runGroupId"], detail["members"] = st.RunGroupID, st.Members
+		detail["runGroupId"], detail["runGroupVersion"], detail["members"] = st.RunGroupID, st.RunGroupVersion, st.Members
 	}
 	binding, err := json.Marshal(detail)
 	if err != nil {

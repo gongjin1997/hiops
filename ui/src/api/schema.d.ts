@@ -1081,6 +1081,7 @@ export interface DeployRunGroupExecuteRequest {
   name?: string;
   parameters?: Record<string, unknown>;
   serviceName?: string;
+  version?: string;
 }
 
 export interface DeployRunGroupList {
@@ -1089,6 +1090,21 @@ export interface DeployRunGroupList {
   pageSize?: number;
   tabTotal?: number;
   total?: number;
+}
+
+export interface DeployRunGroupUpdateRequest {
+  description?: string;
+  expectedRevision: string;
+  members: RunGroupMember[];
+  name: string;
+}
+
+export interface DeployRunGroupVersionCreateRequest {
+  description?: string;
+  expectedRevision: string;
+  members: RunGroupMember[];
+  name: string;
+  version: string;
 }
 
 export interface DeployStack {
@@ -3095,7 +3111,27 @@ export interface RunGroupRecord {
   id?: string;
   members: RunGroupMember[];
   name: string;
+  revision?: string;
   updatedAt?: string;
+  updatedBy?: string;
+  version?: string;
+}
+
+export interface RunGroupVersionList {
+  currentVersion?: string;
+  items?: RunGroupVersionRow[];
+  revision?: string;
+  runGroupId?: string;
+}
+
+export interface RunGroupVersionRow {
+  current?: boolean;
+  deployCount?: number;
+  description?: string;
+  memberCount?: number;
+  updatedAt?: string;
+  updatedBy?: string;
+  version?: string;
 }
 
 export interface RunPolicy {
@@ -4517,11 +4553,20 @@ export interface APIPaths {
     get: { operationId: "listDeployRunGroups"; scope: "environment"; error: ErrorEnvelope };
     post: { operationId: "createDeployRunGroup"; scope: "environment"; error: ErrorEnvelope };
   };
+  "/environments/{project}/deploy/run-groups/{id}": {
+    delete: { operationId: "deleteDeployRunGroup"; scope: "environment"; error: ErrorEnvelope };
+    get: { operationId: "getDeployRunGroup"; scope: "environment"; error: ErrorEnvelope };
+    put: { operationId: "updateDeployRunGroup"; scope: "environment"; error: ErrorEnvelope };
+  };
   "/environments/{project}/deploy/run-groups/{id}/execute": {
     post: { operationId: "executeDeployRunGroup"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{project}/deploy/run-groups/{id}/graph": {
     get: { operationId: "getDeployRunGroupGraph"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/deploy/run-groups/{id}/versions": {
+    get: { operationId: "listDeployRunGroupVersions"; scope: "environment"; error: ErrorEnvelope };
+    post: { operationId: "createDeployRunGroupVersion"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{project}/deploy/software-files/candidates": {
     get: { operationId: "listDeploySoftwareFileCandidates"; scope: "environment"; error: ErrorEnvelope };

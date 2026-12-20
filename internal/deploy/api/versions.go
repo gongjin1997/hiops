@@ -385,6 +385,7 @@ func (s templateScope) versionUsage(ctx context.Context, tx *sql.Tx, id, current
 	groups := map[string][]groupReference{}
 	rows, err := tx.QueryContext(ctx, `SELECT family,id,payload FROM deploy_run_groups WHERE family IN ('dp_appgroup_t','dp_appmodelgroup_t')
  AND (payload->'members' @> jsonb_build_array(jsonb_build_object('templateId',$1::text))
+ OR payload->'versions' @> jsonb_build_array(jsonb_build_object('members',jsonb_build_array(jsonb_build_object('templateId',$1::text))))
  OR payload->'amMembers' @> jsonb_build_array(jsonb_build_object('amId',$1::text)))
  UNION ALL SELECT 'group_versions',id,payload FROM deploy_run_group_versions
  WHERE payload->'versions' @> jsonb_build_array(jsonb_build_object('amMembers',jsonb_build_array(jsonb_build_object('amId',$1::text))))
@@ -424,6 +425,9 @@ func (s templateScope) versionUsage(ctx context.Context, tx *sql.Tx, id, current
 			if !d.matches(groupID, "groupId") {
 				continue
 			}
+			versions = d.children("versions")
+		} else if family == "dp_appgroup_t" && len(d.children("versions")) > 0 {
+			// Every saved run group version can still be started.
 			versions = d.children("versions")
 		}
 		for _, g := range versions {

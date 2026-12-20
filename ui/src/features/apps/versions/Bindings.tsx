@@ -34,6 +34,7 @@ export function BindingSummary({ env, stack, groupName }: { env: string; stack: 
     const title = members.map(m => (m.key ? m.key + msg.common.titleSep : "") + bindingName(m)).join("\n");
     return <span title={title || L.missing}>
       <strong>{groupName || L.group}</strong>
+      {stack.runGroupVersion && <span className="hi-muted">{msg.common.titleSep}{stack.runGroupVersion}</span>}
       <span className="hi-muted">{msg.common.titleSep}{msg.apps.stacks.memberCount(members.length)}</span>
     </span>;
   }

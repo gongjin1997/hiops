@@ -92,6 +92,10 @@ export interface RunGroup {
   description?: string;
   members: RunGroupMember[];
   updatedAt?: string;
+  /** 当前版本；旧记录读作 v1。修订在修改、另存新版本和删除时回传，内容一变就变 */
+  version?: string;
+  revision?: string;
+  updatedBy?: string;
 }
 
 export interface ExecTarget {
@@ -145,6 +149,7 @@ export interface DeployStack extends TemplateBinding {
   id: string;
   name: string;
   runGroupId?: string;
+  runGroupVersion?: string;
   serviceName?: string;
   executionRunId: string;
   status: string;
@@ -359,7 +364,7 @@ export const useRunGroups = (env: string, enabled = true) =>
 export const createRunGroup = (env: string, body: { name: string; description?: string; members: RunGroupMember[] }, idempotencyKey: string) =>
   api.post<RunGroup>(envApi(env, "/deploy/run-groups"), body, { idempotencyKey });
 
-export const executeRunGroup = (env: string, id: string, body: { confirmEnvironment?: string; name?: string; serviceName?: string; parameters?: Record<string, string> }, idempotencyKey: string) =>
+export const executeRunGroup = (env: string, id: string, body: { version?: string; confirmEnvironment?: string; name?: string; serviceName?: string; parameters?: Record<string, string> }, idempotencyKey: string) =>
   api.post<DeployStack>(envApi(env, `/deploy/run-groups/${enc(id)}/execute`), body, { idempotencyKey });
 
 // ───────────── 堆栈与堆栈运维 ─────────────

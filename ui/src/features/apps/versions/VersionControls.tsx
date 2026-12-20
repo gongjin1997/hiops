@@ -64,9 +64,11 @@ export function VersionTable({ list, onView, onExport }: {
 }
 
 export type VersionFields = { version: string; description: string };
-export function VersionDialog({ description, previous, list, error, pending, onClose, onSubmit, onEdit }: {
-  previous?: VersionFields; onEdit: () => void;
-  description: string; list: Versions; error: unknown; pending: boolean; onClose: () => void; onSubmit: (value: VersionFields) => void;
+/** 另存为新版本：模板和运行组共用，只用版本表查重名 */
+export function VersionDialog({ description, previous, list, error, pending, onClose, onSubmit, onEdit, info = L.branchInfo }: {
+  previous?: VersionFields; onEdit: () => void; info?: string;
+  description: string; list: { data?: { items: { version: string }[] } }; error: unknown; pending: boolean; onClose: () => void;
+  onSubmit: (value: VersionFields) => void;
 }) {
   const [form] = Form.useForm<VersionFields>();
   const [dirty, setDirty] = useState(false);
@@ -76,7 +78,7 @@ export function VersionDialog({ description, previous, list, error, pending, onC
   return <FormModal open title={L.branch} onClose={onClose} onSubmit={() => form.submit()} dirty={dirty}
     submitText={L.branchSubmit} submitting={pending} error={error && !issue ? errorText(error) : undefined}>
     <Flex vertical gap={16}>
-      <Notice>{L.branchInfo}</Notice>
+      <Notice>{info}</Notice>
       <Form form={form} layout="vertical" initialValues={previous ?? { description }} disabled={pending}
         onValuesChange={() => { setDirty(true); onEdit(); }}
         onFinish={onSubmit}>
