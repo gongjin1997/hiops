@@ -136,7 +136,7 @@ func (s *Service) validateScheduledTarget(ctx context.Context, tx *sql.Tx, proje
 		}
 		prefix := "bindings." + node.Key + "."
 		hasEnvErr := false
-		if _, err := release.ReadReleasePayload(ctx, tx, project, input); err != nil {
+		if _, err := release.ReadReleasePayloadWithKey(ctx, tx, project, input, s.credentialKey()); err != nil {
 			var re *httpx.ReleaseError
 			if errors.As(err, &re) && re.Status == http.StatusUnprocessableEntity && re.Details != nil {
 				if list, ok := re.Details["fields"].([]httpx.FieldError); ok && len(list) > 0 {
