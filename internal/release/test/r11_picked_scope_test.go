@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"testing"
@@ -163,6 +164,9 @@ func TestReleaseR11PickedScopeRetryAndRollbackPostgres(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// NormalizeReleaseInput sorts NodeIDs lexicographically before inserting release_tasks,
+	// so sorting nodes by ID guarantees nodes[0..3] match exact queue_seq order (1..4) every run.
+	sort.Slice(nodes, func(i, j int) bool { return nodes[i].ID < nodes[j].ID })
 	allNodeIDs := []string{nodes[0].ID, nodes[1].ID, nodes[2].ID, nodes[3].ID}
 
 	artV1 := uploadTestArtifact(t, ts, client, "main", "r11-pkg", "1.0.0", "r11-1.0.0.tar.gz", []byte("r11-payload-v1"))
@@ -320,8 +324,8 @@ func TestReleaseR11PickedScopeRetryAndRollbackPostgres(t *testing.T) {
 	if ineligResp.StatusCode != http.StatusConflict {
 		t.Fatalf("only ineligible first node retry status=%d want 409: %s", ineligResp.StatusCode, string(ineligRaw))
 	}
-	if !strings.Contains(string(ineligRaw), "r11-node-1（该节点没有失败或取消）") {
-		t.Fatalf("ineligible first node 409 should explain skipped node, got: %s", string(ineligRaw))
+	if !strings.Contains(string(ineligRaw), nodes[0].Name+"（该节点没有失败或取消）") {
+		t.Fatalf("ineligible first node 409 should explain skipped node %s, got: %s", nodes[0].Name, string(ineligRaw))
 	}
 	if after := snapshotCounts(t); after != beforeInelig {
 		t.Fatalf("ineligible retry wrote DB rows: before=%+v after=%+v", beforeInelig, after)
@@ -381,7 +385,7 @@ func TestReleaseR11PickedScopeRetryAndRollbackPostgres(t *testing.T) {
 	}
 	foundSkipEvent := false
 	for _, ev := range mixRetried.Events {
-		if ev.Kind == "release.targets_skipped" && strings.Contains(ev.Message, "r11-node-1（该节点没有失败或取消）") {
+		if ev.Kind == "release.targets_skipped" && strings.Contains(ev.Message, nodes[0].Name+"（该节点没有失败或取消）") {
 			foundSkipEvent = true
 		}
 	}
@@ -509,8 +513,8 @@ func TestReleaseR11PickedScopeRetryAndRollbackPostgres(t *testing.T) {
 	if rbIneligResp.StatusCode != http.StatusConflict {
 		t.Fatalf("only ineligible first node rollback status=%d want 409: %s", rbIneligResp.StatusCode, string(rbIneligRaw))
 	}
-	if !strings.Contains(string(rbIneligRaw), "r11-node-1（该节点没有安装成功）") {
-		t.Fatalf("ineligible rollback 409 should name skipped node, got: %s", string(rbIneligRaw))
+	if !strings.Contains(string(rbIneligRaw), nodes[0].Name+"（该节点没有安装成功）") {
+		t.Fatalf("ineligible rollback 409 should name skipped node %s, got: %s", nodes[0].Name, string(rbIneligRaw))
 	}
 	// Missing foreign node on rollback -> 422 with zero writes.
 	rbForeignResp, rbForeignRaw := doJSON(http.MethodPost, "/api/v1/environments/main/releases/"+relRbInelig.ID+"/rollback",
