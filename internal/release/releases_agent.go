@@ -115,8 +115,45 @@ func randomReleaseLease() (string, error) {
 	return hex.EncodeToString(value), nil
 }
 
+// idleReleasePoll answers a poll from a node that has no queued or running release
+// task without taking the environment lock (R-01): most polls find nothing, and with
+// many nodes the lock made every poll wait for the others. It reports handled=false
+// when the node has work, or when its identity is invalid, so the locked path decides.
+func (s *Service) idleReleasePoll(ctx context.Context, r *http.Request) (bool, error) {
+	id, hash := AgentHeader(r)
+	if id == "" {
+		return false, nil
+	}
+	var expected string
+	var busy bool
+	err := s.DB.QueryRowContext(ctx, `SELECT n.token_hash, EXISTS(
+  SELECT 1 FROM release_tasks t WHERE t.node_id=n.id AND t.status IN ('queued','running'))
+FROM node_agents n WHERE n.id=$1 AND n.disabled_at IS NULL`, id).Scan(&expected, &busy)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil || subtle.ConstantTimeCompare([]byte(expected), []byte(hash)) != 1 || busy {
+		return false, err
+	}
+	if _, err := s.DB.ExecContext(ctx, `UPDATE node_agents SET last_seen=clock_timestamp() WHERE id=$1 AND disabled_at IS NULL`, id); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
 func (s *Service) claimReleaseTask(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
+	if idle, err := s.idleReleasePoll(ctx, r); err != nil {
+		httpx.RespondReleaseError(w, err)
+		return
+	} else if idle {
+		w.Header().Set("Cache-Control", "no-store")
+		httpx.WriteJSON(w, http.StatusOK, struct {
+			Work       *releaseWork `json:"work"`
+			Operations bool         `json:"operations,omitempty"`
+		}{nil, true})
+		return
+	}
 	tx, agent, err := s.ReleaseAgentTransaction(ctx, r)
 	if err != nil {
 		httpx.RespondReleaseError(w, err)

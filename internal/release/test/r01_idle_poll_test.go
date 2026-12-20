@@ -1,0 +1,92 @@
+package release_test
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"testing"
+	"time"
+
+	"hiops/internal/app"
+	"hiops/internal/release"
+	"hiops/internal/store"
+	"hiops/internal/testkit"
+)
+
+// TestIdleReleasePollSkipsEnvironmentLockPostgres checks R-01: a node with no queued or
+// running release task gets its answer without waiting for the environment's release
+// lock, while a node with work still goes through the locked path and gets it.
+func TestIdleReleasePollSkipsEnvironmentLockPostgres(t *testing.T) {
+	dsn := os.Getenv(testkit.DatabaseEnv)
+	if dsn == "" {
+		t.Skip("requires isolated Postgres")
+	}
+	db := testkit.FreshDB(t, dsn)
+	srv, err := app.New(t.Context(), db, app.Options{EnvironmentDSN: dsn, AdminPassword: rand.Text() + "-Aa2"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+	idleToken, busyToken := rand.Text(), rand.Text()
+	if _, err = db.Exec(`INSERT INTO node_agents(id,project_id,name,environment,address,token_hash,last_seen) VALUES
+ ('idle','main','idle','staging','192.0.2.10',$1,now()-interval '40 minutes'),
+ ('busy','main','busy','staging','192.0.2.11',$2,now())`, release.ReleaseHash([]byte(idleToken)), release.ReleaseHash([]byte(busyToken))); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Exec(`INSERT INTO release_records(id,project_id,name,application,environment,artifact_id,artifact_name,artifact_version,
+ artifact_filename,artifact_sha256,artifact_size,config_version_id,config_content,config_sha256,status,operation,requested_by)
+ VALUES ('rel','main','rel','app','staging','pkg-1','pkg','1','file',repeat('a',64),1,'cfg','',repeat('b',64),'queued','deploy','initial-admin');
+ INSERT INTO release_tasks(id,release_id,node_id,node_name,status,attempt,expires_at) VALUES
+ ('t-busy','rel','busy','busy','queued',0,now()+interval '10 minutes')`); err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(srv.Handler(nil))
+	defer ts.Close()
+	claim := func(ctx context.Context, node, tok string) (int, json.RawMessage, error) {
+		req, _ := http.NewRequestWithContext(ctx, http.MethodPost, ts.URL+"/agent/v1/claim", nil)
+		req.Header.Set("Authorization", "Bearer "+tok)
+		req.Header.Set("X-Node-ID", node)
+		res, err := ts.Client().Do(req)
+		if err != nil {
+			return 0, nil, err
+		}
+		defer res.Body.Close()
+		var body struct {
+			Work json.RawMessage `json:"work"`
+		}
+		_ = json.NewDecoder(res.Body).Decode(&body)
+		return res.StatusCode, body.Work, nil
+	}
+
+	// Hold the environment's release lock, as a slow release change would.
+	holder, err := db.BeginTx(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.LockReleaseProject(t.Context(), holder, "main"); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	code, work, err := claim(ctx, "idle", idleToken)
+	cancel()
+	if err != nil || code != http.StatusOK || string(work) != "null" {
+		t.Fatalf("idle poll should answer without the lock: code=%d work=%s err=%v", code, work, err)
+	}
+	if code, _, _ := claim(t.Context(), "idle", "wrong"); code != http.StatusUnauthorized {
+		t.Fatalf("idle poll with a wrong token: HTTP %d", code)
+	}
+	var fresh bool
+	if err := db.QueryRow(`SELECT last_seen>now()-interval '1 minute' FROM node_agents WHERE id='idle'`).Scan(&fresh); err != nil || !fresh {
+		t.Fatalf("idle poll did not mark the node online: %v %v", fresh, err)
+	}
+	if err := holder.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	code, work, err = claim(t.Context(), "busy", busyToken)
+	if err != nil || code != http.StatusOK || string(work) == "null" || len(work) == 0 {
+		t.Fatalf("node with a queued task should get it: code=%d work=%s err=%v", code, work, err)
+	}
+}
