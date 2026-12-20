@@ -38,7 +38,14 @@ export function checkedPage(page: Page, env: string, all: boolean, cursors: stri
 }
 
 export function checkedReport(row: LedgerEntry, report: AcceptanceReport) {
-  if (report?.id !== row.id || report.envId !== row.envId || report.projectId !== row.projectId ||
-      (row.reportDigest && report.reportDigest !== row.reportDigest)) throw new Error(M.reportFailed);
+  if (
+    report?.id !== row.id ||
+    report.envId !== row.envId ||
+    report.projectId !== row.projectId ||
+    (row.reportDigest && report.reportDigest !== row.reportDigest) ||
+    (row.planDigest && report.planDigest !== row.planDigest)
+  ) {
+    throw new Error(M.reportFailed);
+  }
   return report;
 }

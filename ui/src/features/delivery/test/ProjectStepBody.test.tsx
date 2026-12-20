@@ -342,3 +342,73 @@ describe("首页人工下线定位", () => {
     expect(calls().every(([, opts]) => opts?.method === "GET")).toBe(true);
   });
 });
+
+describe("验收步骤报告同版本关联回读", () => {
+  it("验收步骤展示台账/现网入口、计划与清单摘要及固化服务部署明细", async () => {
+    vi.mocked(fetch).mockImplementation(async (input) => {
+      const path = String(input);
+      if (path.endsWith("/acceptance-report")) {
+        return Response.json({
+          id: "rep-1",
+          projectId: "p1",
+          envId: "lab",
+          product: "sample",
+          scenario: "upgrade",
+          versionId: "target",
+          version: "9.9.9",
+          manifestDigest: "manifest-sha-88",
+          planDigest: "sample-digest",
+          reportDigest: "report-sha-88",
+          executor: "ops",
+          acceptedBy: "审核人",
+          acceptedAt: "2026-12-20T07:00:00Z",
+          signedBy: "客户甲",
+          signoffNote: "升级验收通过",
+          snapshot: {
+            items: [
+              item("web", {
+                action: "upgrade",
+                fromVersion: "1.0.0",
+                toVersion: "9.9.9",
+                templateRef: "tpl-web",
+                templateVersion: "tpl-v9",
+                artifactDigest: "art-digest-1234567890",
+                executionStatus: "succeeded",
+                checkStatus: "passed",
+                executionId: "exec-run-9",
+              }),
+            ],
+          },
+        });
+      }
+      return Response.json({ items: [] });
+    });
+
+    renderProject(
+      project([], {
+        status: "accepted",
+        readOnly: true,
+        currentStep: "accept",
+        acceptanceReportId: "rep-1",
+        stepTree: ["scene_confirm", "prepare", "deploy_run", "verify", "accept"].map((key) => ({
+          key,
+          label: key,
+          stage: "",
+          description: "",
+          dataSource: "",
+          actionHint: "",
+          status: "done",
+          gateSatisfied: true,
+        })),
+      }),
+      "accept",
+    );
+
+    expect(await screen.findByText("升级验收通过")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "查看交付台账" }).getAttribute("href")).toBe("/console/env/lab/delivery/ledger");
+    expect(screen.getByRole("link", { name: "查看现网实例" }).getAttribute("href")).toBe("/console/env/lab/delivery/service-catalog");
+    expect(screen.getByRole("link", { name: "日志" }).getAttribute("href")).toBe("/console/env/lab/ops/runs/exec-run-9");
+    fireEvent.click(screen.getByRole("button", { name: /展开计划明细/ }));
+    expect(await screen.findByText("tpl-v9 (tpl-web)")).toBeTruthy();
+  });
+});

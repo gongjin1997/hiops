@@ -114,8 +114,8 @@ it("下一页迟回不能替换新搜索的结果，原游标不进入新检索"
   expect(Object.fromEntries(calls.at(-1)!.searchParams)).toEqual({ q: "关键词_%", limit: "20" });
 });
 
-it.each([{ id: "other" }, { envId: "lab" }, { projectId: "another" }, { reportDigest: "bad" }])("拒绝错属报告 %#", fields => {
-  const entry = row("来源");
+it.each([{ id: "other" }, { envId: "lab" }, { projectId: "another" }, { reportDigest: "bad" }, { planDigest: "wrong-plan" }])("拒绝错属报告 %#", fields => {
+  const entry = { ...row("来源"), planDigest: "plan-sha" };
   expect(() => checkedReport(entry, { ...entry, ...fields } as unknown as AcceptanceReport)).toThrow(M.reportFailed);
 });
 it.each(["..", ".", "a/b", "a?b", ""])("无效目标 %#", projectId => {
@@ -126,4 +126,88 @@ it("拒绝游标回环、重复和跨环境行", () => {
   expect(() => checkedPage({ items: [entry], nextCursor: "old" }, "main", false, ["old"])).toThrow(M.invalidCursor);
   expect(() => checkedPage({ items: [entry, entry] }, "main", false, [])).toThrow();
   expect(() => checkedPage({ items: [entry] }, "lab", false, [])).toThrow();
+});
+
+it("台账报告抽屉完整展示关联入口、导出按钮与固化明细及豁免记录", async () => {
+  const openSpy = vi.spyOn(window, "open").mockImplementation(() => null);
+  const fullReport = {
+    ...row("订单首装", "main"),
+    manifestDigest: "manifest-sha-1",
+    planDigest: "plan-sha-1",
+    executor: "ops-user",
+    acceptedBy: "验收主管",
+    acceptedAt: "2026-12-20T07:00:00Z",
+    signedBy: "客户代表",
+    signedAt: "2026-12-20T07:10:00Z",
+    signoffNote: "现网同版本核对一致",
+    snapshot: {
+      projectName: "订单首装",
+      items: [
+        {
+          id: "pi-1",
+          projectId: "demo",
+          envId: "main",
+          seq: 1,
+          tier: "M2",
+          serviceName: "orders-api",
+          targetKey: "host-01",
+          targetKind: "host",
+          action: "install",
+          toVersion: "1.0",
+          deployMode: "template",
+          templateRef: "tpl-orders",
+          templateVersion: "tpl-v2.3",
+          artifactDigest: "art-sha-999999999999",
+          replicas: 1,
+          executionStatus: "succeeded",
+          checkStatus: "passed",
+          executionId: "run-exec-1",
+          attemptCount: 1,
+          waived: false,
+          durationMs: 1200,
+        },
+      ],
+      waivers: [
+        {
+          id: "w-1",
+          stepKey: "precheck",
+          planItemId: "pi-1",
+          reason: "测试端口预占说明",
+          actorId: "admin",
+          createdAt: "2026-12-20T06:55:00Z",
+        },
+      ],
+    },
+  };
+  mount(u =>
+    u.pathname.endsWith("/acceptance-report")
+      ? Response.json(fullReport)
+      : Response.json({ items: [{ ...row("订单首装", "main"), planDigest: "plan-sha-1", signedBy: "客户代表" }] }),
+  );
+
+  fireEvent.click(await screen.findByText("订单首装"));
+  expect(await screen.findByText("现网同版本核对一致")).toBeTruthy();
+
+  const projLink = screen.getByRole("link", { name: "查看交付工程" });
+  expect(projLink.getAttribute("href")).toBe("/console/env/main/delivery/projects/demo/accept");
+  const catLink = screen.getByRole("link", { name: "查看现网实例" });
+  expect(catLink.getAttribute("href")).toBe("/console/env/main/delivery/service-catalog");
+
+  // 固化明细含服务、主机、执行日志链接，展开行可见模板版本与制品摘要
+  expect(screen.getByText("orders-api")).toBeTruthy();
+  expect(screen.getByText("host-01")).toBeTruthy();
+  const logLink = screen.getByRole("link", { name: "日志" });
+  expect(logLink.getAttribute("href")).toBe("/console/env/main/ops/runs/run-exec-1");
+  fireEvent.click(screen.getByRole("button", { name: /展开计划明细/ }));
+  expect(await screen.findByText("tpl-v2.3 (tpl-orders)")).toBeTruthy();
+  expect(screen.getByText("测试端口预占说明")).toBeTruthy();
+
+  // 导出报告支持 PDF / Excel / JSON
+  fireEvent.click(screen.getByRole("button", { name: /导出报告/ }));
+  fireEvent.click(await screen.findByText("导出 PDF"));
+  expect(openSpy).toHaveBeenCalledWith(
+    "/api/v1/environments/main/delivery/projects/demo/acceptance-report?format=pdf",
+    "_blank",
+    "noopener,noreferrer",
+  );
 });
