@@ -24,7 +24,7 @@ function mount(list = rows, path = "/") {
   </MemoryRouter></ConfigProvider>);
 }
 
-it("表格里每台节点按自己的记录写上一版本，没有记录的写“—”", () => {
+it("表格里每台节点按自己的记录写上一版本，没有记录的写“—”，且总宽放得下 720 抽屉", () => {
   mount();
   const table = screen.getByRole("table");
   expect(within(table).getByRole("columnheader", { name: T.previous })).toBeTruthy();
@@ -32,6 +32,8 @@ it("表格里每台节点按自己的记录写上一版本，没有记录的写�
   expect(cells("1").at(-1)!.textContent).toBe("2.0");
   expect(cells("2").at(-1)!.textContent).toBe("—");
   expect(cells("3").at(-1)!.textContent).toBe("1.0");
+  const rawW = (table as HTMLTableElement).style.width || (table as HTMLTableElement).style.minWidth || "";
+  expect(parseInt(rawW, 10)).toBeLessThanOrEqual(656);
 });
 
 it("蜂窝图的图例不再有全局的“上一版本”", () => {
