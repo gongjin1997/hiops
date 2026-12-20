@@ -109,5 +109,8 @@ export default defineConfig({
     setupFiles: ["./src/testing/setup.ts"],
     css: false,
     include: ["src/**/*.test.{ts,tsx}"],
+    // 全量并行跑时，表单和抽屉多的用例在慢机器上会超过默认的 5 秒（单跑 1–3 秒）；放宽到 30 秒，只防卡死，不掩盖失败
+    testTimeout: 30_000,
+    hookTimeout: 30_000,
   },
 });
