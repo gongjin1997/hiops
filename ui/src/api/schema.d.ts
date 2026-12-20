@@ -392,23 +392,6 @@ export interface CMDBRegionReclassifyRequest {
   includeManual?: boolean;
 }
 
-export interface CMDBSystemAccount {
-  authType?: string;
-  hasCredential?: boolean;
-  id?: string;
-  /** @writeOnly */
-  password?: string;
-  username?: string;
-}
-
-export interface CMDBSystemAccountRequest {
-  authType?: string;
-  description?: string;
-  /** @writeOnly */
-  password?: string;
-  username: string;
-}
-
 export interface CMDBTopologyNodeRequest {
   description?: unknown;
   hostIds?: unknown;
@@ -4383,14 +4366,6 @@ export interface APIPaths {
   "/environments/{project}/cmdb/processes/{id}": {
     delete: { operationId: "deleteEnvironmentsProjectCmdbProcessesId"; scope: "environment"; error: ErrorEnvelope };
     put: { operationId: "putEnvironmentsProjectCmdbProcessesId"; scope: "environment"; error: ErrorEnvelope };
-  };
-  "/environments/{project}/cmdb/system-accounts": {
-    get: { operationId: "getEnvironmentsProjectCmdbSystemAccounts"; scope: "environment"; error: ErrorEnvelope };
-    post: { operationId: "postEnvironmentsProjectCmdbSystemAccounts"; scope: "environment"; error: ErrorEnvelope };
-  };
-  "/environments/{project}/cmdb/system-accounts/{id}": {
-    delete: { operationId: "deleteEnvironmentsProjectCmdbSystemAccountsId"; scope: "environment"; error: ErrorEnvelope };
-    put: { operationId: "putEnvironmentsProjectCmdbSystemAccountsId"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{project}/cmdb/topology": {
     get: { operationId: "getEnvironmentsProjectCmdbTopology"; scope: "environment"; error: ErrorEnvelope };
