@@ -389,11 +389,16 @@ func (s *Service) saveScheduledSlot(ctx context.Context, tx *sql.Tx, schedule Sc
 	}
 	if x.State != "skipped" && x.Trigger == "scheduled" {
 		// R-09: while the run this plan started last time is still going, this slot
-		// is skipped instead of starting a second run on the same targets.
+		// is skipped instead of starting a second run on the same targets. Runs of
+		// the plans this one replaced by an edit count too (ScheduleLineageSchema).
 		var busy bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM flow_schedule_occurrences o
+		if err := tx.QueryRowContext(ctx, `WITH root AS (
+ SELECT COALESCE((SELECT lineage_id FROM flow_schedule_lineage WHERE project_id=$1 AND schedule_id=$2),$2) AS id)
+SELECT EXISTS(SELECT 1 FROM flow_schedule_occurrences o
  JOIN flow_runs r ON r.project_id=o.project_id AND r.id=o.workflow_run_id
- WHERE o.project_id=$1 AND o.schedule_id=$2 AND r.state IN ('running','cancelling'))`, schedule.ProjectID, schedule.ID).Scan(&busy); err != nil {
+ LEFT JOIN flow_schedule_lineage l ON l.project_id=o.project_id AND l.schedule_id=o.schedule_id
+ WHERE o.project_id=$1 AND r.state IN ('running','cancelling')
+ AND COALESCE(l.lineage_id,o.schedule_id)=(SELECT id FROM root))`, schedule.ProjectID, schedule.ID).Scan(&busy); err != nil {
 			return "", err
 		}
 		if busy {

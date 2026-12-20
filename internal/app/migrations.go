@@ -278,6 +278,7 @@ func SchemaMigrations() []store.Migration {
 		{Version: 189, Name: "清理没有产品或主机的推断存量台账", DDL: site.InferredCleanupSchema, PerEnvironment: false},
 		{Version: 190, Name: "环境可以删除：标记删除时间，数据保留，名称可再用", DDL: environment.SoftDeleteSchema, PerEnvironment: false},
 		{Version: 191, Name: "部署前预检可只检查一个交付工程涉及的服务", DDL: site.PrecheckScopeSchema, PerEnvironment: false},
+		{Version: 192, Name: "修改后的定时任务记下前身，防重叠也看前身还在跑的运行", DDL: flow.ScheduleLineageSchema, PerEnvironment: false},
 	}
 }
 
