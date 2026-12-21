@@ -2470,6 +2470,7 @@ INSERT INTO delivery_project_progresses(id,deploy_preparation,operate_history) V
 		wire.Prefix + "/progress/preparation/globalparam/to", wire.Prefix + "/progress/deploy", wire.Prefix + "/progress/check",
 		wire.Prefix + "/progress/history", wire.Prefix + "/progress/cancel", wire.Prefix + "/progress/success", wire.Prefix + "/progress/fail",
 		wire.FoundationAPI + "project/uploadImage", contract.StackPrefix + "/querAppConfig",
+		originalConnection, originalSaltAPI + "/login", originalSaltAPI,
 	} {
 		identityRequest(t, h, "POST", path, map[string]string{"id": "historical", "stage": "changed"}, session, 404, nil)
 	}
