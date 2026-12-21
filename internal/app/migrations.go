@@ -283,6 +283,7 @@ func SchemaMigrations() []store.Migration {
 		{Version: 194, Name: "执行账号删除只打标记：记下删除时间和删除人，清掉凭据，名称可再用", DDL: jobsapi.SoftDeleteSchema, PerEnvironment: false},
 		{Version: 195, Name: "节点在线趋势按环境和分钟记录在线数与总数", DDL: observe.NodeTrendSchema, PerEnvironment: false},
 		{Version: 196, Name: "受管文件分发记录备份选择和逐机备份路径", DDL: saltjob.ManagedFileJobSchema, PerEnvironment: true},
+		{Version: 197, Name: "记录节点正常轮询时报告的构建标识和实际协议", DDL: release.AgentReportSchema, PerEnvironment: false},
 	}
 }
 

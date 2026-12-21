@@ -17,6 +17,8 @@ import (
 )
 
 type Options struct {
+	BuildVersion      string
+	BuildRevision     string
 	EnrollmentDir     string
 	ServerURL         string
 	NodeID            string
@@ -147,6 +149,12 @@ func (c *Client) RequestHeaders(ctx context.Context, method, path, lease string,
 	}
 	if path == agentproto.ReleaseClaimPath || path == agentproto.HeartbeatPath {
 		r.Header.Set("X-HiOPS-Software-Install", "1")
+		if v := c.Opts.BuildVersion; len(v) <= 96 && agentproto.ValidAgentVersion(v) {
+			r.Header.Set(agentproto.AgentVersionHeader, v)
+		}
+		if rev := c.Opts.BuildRevision; agentproto.ValidAgentRevision(rev) {
+			r.Header.Set(agentproto.AgentRevisionHeader, rev)
+		}
 	}
 	res, err := c.HTTP.Do(r)
 	if err != nil {

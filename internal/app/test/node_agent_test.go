@@ -8,8 +8,11 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"hiops/internal/agent"
+	"hiops/internal/agent/transport"
 	"hiops/internal/agentproto"
 	"hiops/internal/app"
+	"hiops/internal/release"
+	"hiops/internal/store"
 
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
@@ -1602,5 +1605,170 @@ func TestCatalogPostgresConstraints(t *testing.T) {
 	}
 	if _, err := tx.ExecContext(ctx, "INSERT INTO artifacts VALUES ('c','x','same','v1','c.bin','digest',decode('00','hex'))"); !catalogConflict(err) {
 		t.Fatalf("expected same-project artifact conflict, got %v", err)
+	}
+}
+
+// A heartbeat is not evidence of a build unless that authenticated client
+// actually supplied one. Installation records and registration are separate.
+func TestNodeRuntimeReportPostgres(t *testing.T) {
+	s, h := projectionServer(t, Options{})
+	admin := loginProjectionUser(t, h, "admin")
+	other := createProjectionEnvironment(t, h, admin, "runtime-other")
+	var reg struct{ ID, Token string }
+	const base = "/api/v1/environments/main/nodes"
+	identityRequest(t, h, "POST", base, portalInput{"name": "runtime", "address": "192.0.2.213", "environment": "staging"}, admin, 201, &reg)
+	path := base + "/" + reg.ID + "/runtime"
+	identityRequest(t, h, "GET", path, nil, nil, 401, nil)
+	identityRequest(t, h, "GET", strings.Replace(path, "/main/", "/"+other+"/", 1), nil, admin, 404, nil)
+	read := func(status, protocol string) release.AgentRuntimeReport {
+		t.Helper()
+		var report release.AgentRuntimeReport
+		rec := identityRequest(t, h, "GET", path, nil, admin, 200, &report)
+		if report.EnvID != "main" || report.NodeID != reg.ID || report.Status != status || report.Protocol != protocol || strings.Contains(rec.Body.String(), reg.Token) {
+			t.Fatal("invalid runtime projection", report)
+		}
+		if status != "reported" && (report.Revision != "" || report.Version != "") {
+			t.Fatal("unexpected current build", report)
+		}
+		return report
+	}
+	if read("unknown", "").ObservedAt != nil {
+		t.Fatal("registration alone established a build")
+	}
+	ts := httptest.NewServer(h)
+	defer ts.Close()
+	revision := strings.Repeat("ab", 20)
+	c, err := transport.NewClient(transport.Options{ServerURL: ts.URL, NodeID: reg.ID, Token: reg.Token, Root: t.TempDir(), BuildVersion: "1.2.3", BuildRevision: revision})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if work, err := c.Claim(t.Context()); err != nil || work != nil {
+		t.Fatal(work, err)
+	}
+	first := read("reported", "agent-v1")
+	if first.ObservedAt == nil || first.LastLegacyPollAt != nil || first.Revision != revision || first.Version != "1.2.3" {
+		t.Fatal(first)
+	}
+	c.Opts.BuildVersion = ""
+	c.Opts.BuildRevision = revision + "-dirty"
+	if err := c.Heartbeat(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	second := read("reported", "agent-v1")
+	if second.Revision != revision+"-dirty" || second.Version != "" || !second.ObservedAt.After(*first.ObservedAt) {
+		t.Fatal(second)
+	}
+	poll := func(path, token, version string, want int) {
+		t.Helper()
+		r := httptest.NewRequest("POST", path, nil)
+		r.Header.Set("Authorization", "Bearer "+token)
+		r.Header.Set("X-Node-ID", reg.ID)
+		if version != "" {
+			r.Header.Set(agentproto.AgentVersionHeader, version)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, r)
+		if rec.Code != want {
+			t.Fatal(path, rec.Code)
+		}
+	}
+	poll(agentproto.HeartbeatPath, "wrong", "8.9.9", 401)
+	if !read("reported", "agent-v1").ObservedAt.Equal(*second.ObservedAt) {
+		t.Fatal("failed identity changed observation")
+	}
+	if _, err = s.DB.Exec("UPDATE node_agents SET poll_observed_at=now()-interval '3 minutes' WHERE id=$1", reg.ID); err != nil {
+		t.Fatal(err)
+	}
+	read("stale", "agent-v1")
+	poll(agentproto.HeartbeatPath, reg.Token, "private-marker", 204)
+	read("unknown", "agent-v1")
+	poll(legacyAgentPrefix+"/claim", reg.Token, "", 200)
+	legacy := read("unknown", "legacy")
+	if legacy.LastLegacyPollAt == nil {
+		t.Fatal("old protocol not observed")
+	}
+	if err := c.Heartbeat(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if !read("reported", "agent-v1").LastLegacyPollAt.Equal(*legacy.LastLegacyPollAt) {
+		t.Fatal("legacy evidence lost")
+	}
+	poll(agentproto.ReleaseClaimPath, reg.Token, "", 200)
+	read("unknown", "agent-v1")
+	if _, err = s.DB.Exec("UPDATE node_agents SET disabled_at=now() WHERE id=$1", reg.ID); err != nil {
+		t.Fatal(err)
+	}
+	poll(agentproto.HeartbeatPath, reg.Token, "2.0.0", 401)
+	read("disabled", "agent-v1")
+}
+
+func TestCompatibilityTrafficPostgres(t *testing.T) {
+	s, h := projectionServer(t, Options{})
+	admin := loginProjectionUser(t, h, "admin")
+	const endpoint = "/api/v1/system/metrics/compatibility"
+	identityRequest(t, h, "GET", endpoint, nil, nil, 401, nil)
+	var before, after app.CompatibilityTraffic
+	identityRequest(t, h, "GET", endpoint, nil, admin, 200, &before)
+	paths := map[string]string{
+		"agent": legacyAgentPrefix + "/heartbeat", "apiAlias": legacyAPIV1Prefix + "/me", "projectsAlias": "/api/v1/projects/main/nodes", "deliveryTrack1": wire.Prefix + "/progress",
+		"archiveImage": wire.RuleFoundationPrefix + "uploadImage", "saltHistory": wire.FoundationAPI + "basicom/job/log",
+		"connection": originalConnection, "salt": originalSaltAPI + "/login", "portal": "/healthy", "other": httpx.LegacyPrefix + "/private-marker",
+	}
+	for _, p := range paths {
+		r := httptest.NewRequest("GET", p+"?q=private-marker", nil)
+		h.ServeHTTP(httptest.NewRecorder(), r)
+	}
+	identityRequest(t, h, "GET", "/api/v1/environments/main/nodes", nil, admin, 200, nil)
+	rec := identityRequest(t, h, "GET", endpoint, nil, admin, 200, &after)
+	if !after.Since.Equal(before.Since) || after.ObservedAt.Before(after.Since) || len(after.Items) != len(paths) || strings.Contains(rec.Body.String(), "private-marker") {
+		t.Fatal(after)
+	}
+	for i, item := range after.Items {
+		if item.Requests != before.Items[i].Requests+1 || item.LastAt == nil || item.LastAt.After(after.ObservedAt) || paths[item.Family] == "" {
+			t.Fatal(item)
+		}
+	}
+	if _, err := s.DB.Exec(`UPDATE iam_users SET is_admin=false WHERE id='initial-admin';
+ INSERT INTO iam_memberships(project_id,user_id,role,level) VALUES('main','initial-admin','admin','manage')
+ ON CONFLICT(project_id,user_id) DO UPDATE SET role='admin',level='manage'`); err != nil {
+		t.Fatal(err)
+	}
+	identityRequest(t, h, "GET", endpoint, nil, admin, 403, nil)
+}
+
+func TestAgentReportUpgradeFrom196Postgres(t *testing.T) {
+	db := environmentTestDB(t)
+	ctx := t.Context()
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	migrations := app.SchemaMigrations()
+	i := 0
+	for i < len(migrations) && migrations[i].Version < 197 {
+		i++
+	}
+	if i == len(migrations) || migrations[i].Version != 197 || migrations[i-1].Version != 196 {
+		t.Fatal("missing report migration")
+	}
+	if err := store.ApplyMigrations(ctx, tx, migrations[:i]); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO env_environments(id,name) VALUES('main','默认环境') ON CONFLICT DO NOTHING;
+ INSERT INTO node_agents(id,project_id,name,environment,address,token_hash,last_seen)
+ VALUES ('existing','main','existing','staging','192.0.2.20','fixture',now())`); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := store.ApplyMigrations(ctx, tx, migrations[:i+1]); err != nil {
+			t.Fatal(err)
+		}
+		var preserved bool
+		if err := tx.QueryRowContext(ctx, `SELECT last_seen=now() AND token_hash='fixture' AND project_id='main' AND
+    reported_version IS NULL AND reported_revision IS NULL AND poll_observed_at IS NULL AND poll_protocol IS NULL AND last_legacy_poll_at IS NULL
+    FROM node_agents WHERE id='existing'`).Scan(&preserved); err != nil || !preserved {
+			t.Fatal("changed historical node", preserved, err)
+		}
 	}
 }

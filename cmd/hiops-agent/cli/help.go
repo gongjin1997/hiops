@@ -11,11 +11,12 @@ import (
 )
 
 type buildMetadata struct {
-	Version   string
-	BuildTime string
-	Revision  string
-	GoVersion string
-	Platform  string
+	Version        string
+	BuildTime      string
+	Revision       string
+	ReportRevision string
+	GoVersion      string
+	Platform       string
 }
 
 func readBuildMetadata() buildMetadata {
@@ -41,17 +42,22 @@ func readBuildMetadata() buildMetadata {
 	if builtAt == "" {
 		builtAt = "未记录"
 	}
+	reportRevision := rev
+	if rev != "" && modified {
+		reportRevision += "-dirty"
+	}
 	if rev == "" {
 		rev = "未记录"
 	} else if modified {
 		rev += "（含未提交改动）"
 	}
 	return buildMetadata{
-		Version:   ver,
-		BuildTime: builtAt,
-		Revision:  rev,
-		GoVersion: runtime.Version(),
-		Platform:  runtime.GOOS + "/" + runtime.GOARCH,
+		Version:        ver,
+		BuildTime:      builtAt,
+		Revision:       rev,
+		ReportRevision: reportRevision,
+		GoVersion:      runtime.Version(),
+		Platform:       runtime.GOOS + "/" + runtime.GOARCH,
 	}
 }
 

@@ -123,6 +123,17 @@ export interface Actor {
   username: string;
 }
 
+export interface AgentRuntimeReport {
+  envId: string;
+  lastLegacyPollAt?: string;
+  nodeId: string;
+  observedAt?: string;
+  protocol?: "agent-v1" | "legacy";
+  revision?: string;
+  status: "reported" | "unknown" | "stale" | "disabled";
+  version?: string;
+}
+
 export interface ArchiveImagePublication {
   artifactId?: string;
   envId: string;
@@ -564,6 +575,18 @@ export interface CommandTarget {
   channel: "agent" | "salt";
   hostName: string;
   memberId: string;
+}
+
+export interface CompatibilityCounter {
+  family: string;
+  lastAt?: string;
+  requests: number;
+}
+
+export interface CompatibilityTraffic {
+  items?: CompatibilityCounter[];
+  observedAt: string;
+  since: string;
 }
 
 export interface ComponentArchive {
@@ -4359,6 +4382,9 @@ export interface APIPaths {
   "/environments/{project}/nodes/{node}/rotate": {
     post: { operationId: "postEnvironmentsProjectNodesNodeRotate"; scope: "environment"; error: ErrorEnvelope };
   };
+  "/environments/{project}/nodes/{node}/runtime": {
+    get: { operationId: "getNodeRuntimeReport"; scope: "environment"; error: ErrorEnvelope };
+  };
   "/environments/{project}/nodes/{source}/peer-permits": {
     delete: { operationId: "deleteEnvironmentsProjectNodesSourcePeerPermits"; scope: "environment"; error: ErrorEnvelope };
     get: { operationId: "getEnvironmentsProjectNodesSourcePeerPermits"; scope: "environment"; error: ErrorEnvelope };
@@ -4785,6 +4811,9 @@ export interface APIPaths {
   };
   "/system/metrics/business": {
     get: { operationId: "getPlatformBusinessMetrics"; scope: "platform"; error: ErrorEnvelope };
+  };
+  "/system/metrics/compatibility": {
+    get: { operationId: "getCompatibilityTraffic"; scope: "platform"; error: ErrorEnvelope };
   };
   "/system/notification-channels": {
     get: { operationId: "listNotificationChannels"; scope: "platform"; error: ErrorEnvelope };

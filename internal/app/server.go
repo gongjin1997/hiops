@@ -1555,6 +1555,7 @@ func (s *Server) buildHandler() http.Handler {
 	flowSvc.RegisterSchedules(m)
 	observeSvc := s.ObserveService()
 	observeSvc.RegisterRoutes(m)
+	compatibility := s.registerCompatibilityWindow(m)
 	s.NotificationService().RegisterRoutes(m, s.routes)
 	s.registerSchedulerRoutes(m)
 	upgrade.LeftoverAPI{
@@ -1797,6 +1798,7 @@ func (s *Server) buildHandler() http.Handler {
 	}))
 	handler := auditpkg.RequestContextMiddleware(iamSvc.EnforceCSRF(observeSvc.Instrument(m)))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		compatibility.observe(r.URL.Path)
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "same-origin")
 		w.Header().Set("X-Frame-Options", "DENY")
