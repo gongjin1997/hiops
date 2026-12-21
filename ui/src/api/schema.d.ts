@@ -2977,6 +2977,21 @@ export interface SQLFileCandidates {
   nextCursor?: string;
 }
 
+export interface SaltHistoryLog {
+  createdAt?: string;
+  id: number;
+  saltJobId?: string;
+  status: string;
+  taskId: string;
+  type: string;
+}
+
+export interface SaltHistoryTask {
+  id: string;
+  logs?: SaltHistoryLog[];
+  status: string;
+}
+
 export interface SaltInspectionFile {
   path?: string;
   ruleVersion?: string;
@@ -3030,6 +3045,14 @@ export interface SaltInspectionRequest {
 export interface SaltInspectionSelection {
   assetId: string;
   binding: string;
+}
+
+export interface SaltJobHistory {
+  envId: string;
+  jobId: string;
+  kind: string;
+  status: string;
+  tasks?: SaltHistoryTask[];
 }
 
 export interface SaltMasterView {
@@ -4394,6 +4417,9 @@ export interface APIPaths {
   };
   "/environments/{project}/ops/jobs": {
     get: { operationId: "listOpsJobs"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/ops/salt-jobs/{job}/history": {
+    get: { operationId: "getSaltJobHistory"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{project}/ops/scripts": {
     get: { operationId: "getEnvironmentsProjectOpsScripts"; scope: "environment"; error: ErrorEnvelope };
