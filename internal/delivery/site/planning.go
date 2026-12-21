@@ -709,7 +709,9 @@ func (s *Service) environmentParamSuggestions(ctx context.Context, envID, produc
 				out = append(out, ParamSuggestion{Key: key, Scope: "environment", Value: value, Source: "environment"})
 			}
 		}
-		rows.Close()
+		if rows.Close() != nil || rows.Err() != nil {
+			return nil
+		}
 	}
 	if len(serviceKeys) > 0 {
 		rows, err := envDB.QueryContext(ctx, `SELECT DISTINCT ON (mapping,key_name) coalesce(mapping,''),key_name,coalesce(key_value,''),coalesce(encrypt_tag,'')
@@ -724,7 +726,9 @@ func (s *Service) environmentParamSuggestions(ctx context.Context, envID, produc
 				out = append(out, ParamSuggestion{Key: key, Scope: "service", Service: svc, Value: value, Source: "service"})
 			}
 		}
-		rows.Close()
+		if rows.Close() != nil || rows.Err() != nil {
+			return out
+		}
 	}
 	return out
 }
