@@ -171,3 +171,39 @@ func TestBuildKeepsSharedFragmentUnmodified(t *testing.T) {
 		t.Fatal("secret annotations should be local to the generated document")
 	}
 }
+
+func TestISS24NestedSchemasAndRequestParameters(t *testing.T) {
+	t.Parallel()
+	type object = map[string]any
+	property := func(name string) object {
+		return object{"type": "object", "properties": object{name: object{"type": "string"}}}
+	}
+	doc := openapi.Document{
+		Paths: map[string]object{"/environments/{project}/items": {
+			"post": object{
+				"parameters": []object{{"name": "querAppConfig", "in": "query"}},
+				"requestBody": object{"content": object{"application/json": object{
+					"schema": object{"items": property("pacakge")},
+				}}},
+				"responses": object{"200": object{"content": object{"application/json": object{
+					"schema": object{"oneOf": []any{property("statistatus")}},
+				}}}},
+			},
+		}},
+		Components: openapi.Components{Schemas: object{
+			"Nested": object{"additionalProperties": object{"allOf": []object{property("dwnloadsFIleSlice")}}},
+			"History": object{"properties": object{
+				"status": object{"enum": []string{"sucess"}, "example": "sucess"},
+			}, "description": "getDeoloyServiceList"},
+		}},
+	}
+	hits := openapi.CheckISS24Typos(doc)
+	if len(hits) != 4 {
+		t.Fatalf("expected four misspelled identifiers, got %v", hits)
+	}
+	for _, name := range []string{"querAppConfig", "pacakge", "statistatus", "dwnloadsFIleSlice"} {
+		if !strings.Contains(strings.Join(hits, "\n"), name) {
+			t.Errorf("missing %s in %v", name, hits)
+		}
+	}
+}

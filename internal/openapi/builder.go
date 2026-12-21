@@ -562,19 +562,64 @@ func CheckISS24Typos(doc Document) []string {
 			}
 		}
 	}
-	for p := range doc.Paths {
-		check("path", p)
+	// Fragments use both typed slices and JSON-decoded arrays. Only inspect
+	// names in the contract, never historical values, examples or prose.
+	walkList := func(v any, visit func(map[string]any)) {
+		switch entries := v.(type) {
+		case []map[string]any:
+			for _, entry := range entries {
+				visit(entry)
+			}
+		case []any:
+			for _, entry := range entries {
+				if obj, ok := entry.(map[string]any); ok {
+					visit(obj)
+				}
+			}
+		}
 	}
-	var walkSchema func(prefix string, v any)
+	var walkSchema func(string, any)
 	walkSchema = func(prefix string, v any) {
 		m, ok := v.(map[string]any)
 		if !ok {
 			return
 		}
-		if props, ok := m["properties"].(map[string]any); ok {
-			for k, pv := range props {
-				check("schema."+prefix, k)
-				walkSchema(prefix+"."+k, pv)
+		props, _ := m["properties"].(map[string]any)
+		for k, pv := range props {
+			check("schema."+prefix, k)
+			walkSchema(prefix+"."+k, pv)
+		}
+		for _, key := range []string{"items", "additionalProperties", "not"} {
+			if child, ok := m[key]; ok {
+				walkSchema(prefix+"."+key, child)
+			}
+		}
+		for _, key := range []string{"oneOf", "allOf", "anyOf", "prefixItems"} {
+			walkList(m[key], func(child map[string]any) { walkSchema(prefix+"."+key, child) })
+		}
+	}
+	walkContent := func(prefix string, v any) {
+		body, _ := v.(map[string]any)
+		content, _ := body["content"].(map[string]any)
+		for mime, item := range content {
+			media, _ := item.(map[string]any)
+			walkSchema(prefix+"."+mime, media["schema"])
+		}
+	}
+	for path, methods := range doc.Paths {
+		check("path", path)
+		for method, raw := range methods {
+			op, _ := raw.(map[string]any)
+			where := method + " " + path
+			walkList(op["parameters"], func(param map[string]any) {
+				name, _ := param["name"].(string)
+				check(where+" parameter", name)
+				walkSchema(where+"."+name, param["schema"])
+			})
+			walkContent(where+".request", op["requestBody"])
+			responses, _ := op["responses"].(map[string]any)
+			for status, response := range responses {
+				walkContent(where+"."+status, response)
 			}
 		}
 	}
