@@ -25,8 +25,10 @@ const host = (id: string, hostName: string, address: string) => ({
   id, hostName, address, lifecycleStatus: "active", channelType: "agent", revision: 1,
 });
 
-function mount(opts: { envClass?: string; envName?: string; write?: boolean; refuse?: { value: string } } = {}) {
-  let hosts = [host("h1", "app-node-01", "10.0.0.11"), host("h2", "app-node-02", "10.0.0.12"), host("h3", "db-node-03", "10.0.0.13")];
+function mount(opts: { envClass?: string; envName?: string; write?: boolean; refuse?: { value: string }; count?: number } = {}) {
+  let hosts = opts.count
+    ? Array.from({ length: opts.count }, (_, i) => host(`h${i + 1}`, `bulk-node-${String(i + 1).padStart(2, "0")}`, `10.0.1.${i + 1}`))
+    : [host("h1", "app-node-01", "10.0.0.11"), host("h2", "app-node-02", "10.0.0.12"), host("h3", "db-node-03", "10.0.0.13")];
   const posts: unknown[] = [];
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
   client.setQueryData(authKeys.me, { user: { id: "u1", name: "运维", isAdmin: false, subjectType: "user" } });
@@ -136,5 +138,17 @@ describe("删除主机（P6-09）", () => {
     const row = await rowOf("app-node-01");
     expect(within(row).queryByRole("checkbox")).toBeNull();
     expect(screen.queryByRole("button", { name: H.deleteSelected })).toBeNull();
+  });
+
+  it("U-06 主机多时按页渲染：每页 20 台，总数写全量，翻页看到后面的主机", async () => {
+    mount({ count: 25 });
+    expect(await screen.findByRole("link", { name: "bulk-node-01" })).toBeTruthy();
+    expect(listed("bulk-node-20")).toBe(true);
+    expect(listed("bulk-node-21")).toBe(false);
+    expect(screen.getByText(msg.common.total("25"))).toBeTruthy();
+    const two = screen.getByTitle("2");
+    fireEvent.click(two.querySelector("a") ?? two);
+    expect(await screen.findByRole("link", { name: "bulk-node-25" })).toBeTruthy();
+    expect(listed("bulk-node-01")).toBe(false);
   });
 });

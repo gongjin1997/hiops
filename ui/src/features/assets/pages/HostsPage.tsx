@@ -481,6 +481,8 @@ function EnvironmentHosts({ env }: { env: string }) {
   };
   const hint = showHealth && !health.loading && (uncertain || health.hint) ? <Hint>{uncertain && L.noHealth} {health.hint}</Hint> : null;
 
+  // A page past the end after filtering shows the last page.
+  const hostPage = Math.min(list.page, Math.max(1, Math.ceil(filtered.length / list.pageSize)));
   return (
     <>
       <SplitPanel
@@ -501,7 +503,13 @@ function EnvironmentHosts({ env }: { env: string }) {
               unit: H.unit,
               actions: [{ key: "delete", label: H.deleteSelected, danger: true, disabled: !envObj, onClick: askDelete }],
             } : undefined}
-            data={filtered}
+            // U-06: render one page of hosts; the tree, health and hex view
+            // still read the whole (at most 1,000) list.
+            data={filtered.slice((hostPage - 1) * list.pageSize, hostPage * list.pageSize)}
+            total={filtered.length}
+            page={hostPage}
+            pageSize={list.pageSize}
+            onPageChange={(p, ps) => list.setPage(p, ps)}
             query={hosts}
             empty={{ title: H.emptyTitle }}
           />

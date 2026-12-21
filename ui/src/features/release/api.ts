@@ -159,13 +159,6 @@ export interface ReleaseRecord {
   updatedAt: string;
 }
 
-export const useReleases = (env: string) =>
-  useQuery({
-    queryKey: releaseKeys.releases(env),
-    queryFn: () => api.get<{ items: ReleaseRecord[] } | ReleaseRecord[]>(envApi(env, "/releases")),
-    select: (d) => itemsOf(d),
-  });
-
 export const useRelease = (env: string, id: string | undefined) =>
   useQuery({
     queryKey: releaseKeys.release(env, id ?? ""),
