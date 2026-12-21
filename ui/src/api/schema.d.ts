@@ -2077,6 +2077,41 @@ export interface LoginRequest {
   username: string;
 }
 
+export interface ManagedFileJob {
+  backup: boolean;
+  createdAt: string;
+  destination: string;
+  envId: string;
+  items: ManagedFileResult[];
+  jobId: string;
+  source: string;
+  status: "pending" | "succeeded" | "failed" | "unknown";
+}
+
+export interface ManagedFileResult {
+  assetId: string;
+  backupPath?: string;
+  backupSha256?: string;
+  backupStatus: "skipped" | "pending" | "succeeded" | "failed" | "unknown";
+  bindingVersion: string;
+  hostIp: string;
+  hostName: string;
+  masterId: number;
+  masterRevision: number;
+  minionId: string;
+  reason?: string;
+  ruleVersion: string;
+  sha256: string;
+  state: "ready" | "submitting" | "accepted" | "checking" | "succeeded" | "failed" | "unknown";
+}
+
+export interface ManagedFileSelection {
+  assetId: string;
+  bindingVersion: string;
+  masterRevision: number;
+  ruleVersion: string;
+}
+
 export interface ManifestPreview {
   effectiveSpec: Record<string, unknown>;
   objects: ManifestPreviewObject[];
@@ -2286,6 +2321,12 @@ export interface NodeSaltBindingUpsertRequest {
   minionId: string;
 }
 
+export interface NodeSaltManagedFileDispatchRequest {
+  backup: boolean;
+  confirmEnvironment?: string;
+  targets: ManagedFileSelection[];
+}
+
 export interface NodeSaltManagedFileUpsertRequest {
   assetId: string;
   destination: string;
@@ -2298,6 +2339,39 @@ export interface NodeSaltMasterCreateRequest {
   endpoint: string;
   /** @writeOnly */
   password: string;
+  username: string;
+}
+
+export interface NodeSaltMasterDetail {
+  address: string;
+  createdAt: string;
+  endpoint: string;
+  hasPassword: boolean;
+  id: number;
+  revision: number;
+  running: string;
+  status: string;
+  updatedAt: string;
+  username: string;
+}
+
+export interface NodeSaltMasterScanRequest {
+  revision: number;
+}
+
+export interface NodeSaltMasterScanResult {
+  id: number;
+  revision: number;
+  running: string;
+  status: string;
+}
+
+export interface NodeSaltMasterUpdateRequest {
+  address: string;
+  endpoint: string;
+  /** @writeOnly */
+  password?: string;
+  revision: number;
   username: string;
 }
 
@@ -3248,6 +3322,34 @@ export interface SaltMasterView {
 export interface SaltSettingsInput {
   errorKeywords?: string[];
   errorKeywordsText?: string;
+}
+
+export interface SaltjobManagedFileJob {
+  backup: boolean;
+  createdAt: string;
+  destination: string;
+  envId: string;
+  items: SaltjobManagedFileResult[];
+  jobId: string;
+  source: string;
+  status: "pending" | "succeeded" | "failed" | "unknown";
+}
+
+export interface SaltjobManagedFileResult {
+  assetId: string;
+  backupPath?: string;
+  backupSha256?: string;
+  backupStatus: "skipped" | "pending" | "succeeded" | "failed" | "unknown";
+  bindingVersion: string;
+  hostIp: string;
+  hostName: string;
+  masterId: number;
+  masterRevision: number;
+  minionId: string;
+  reason?: string;
+  ruleVersion: string;
+  sha256: string;
+  state: "ready" | "submitting" | "accepted" | "checking" | "succeeded" | "failed" | "unknown";
 }
 
 export interface SaveManifestRevisionRequest {
@@ -5039,12 +5141,22 @@ export interface APIPaths {
     get: { operationId: "getEnvironmentsProjectSaltManagedFiles"; scope: "environment"; error: ErrorEnvelope };
     put: { operationId: "putEnvironmentsProjectSaltManagedFiles"; scope: "environment"; error: ErrorEnvelope };
   };
+  "/environments/{project}/salt/managed-files/dispatch": {
+    post: { operationId: "dispatchSaltManagedFiles"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/salt/managed-files/jobs/{jobId}": {
+    get: { operationId: "getSaltManagedFileJob"; scope: "environment"; error: ErrorEnvelope };
+  };
   "/environments/{project}/salt/masters": {
     get: { operationId: "getEnvironmentsProjectSaltMasters"; scope: "environment"; error: ErrorEnvelope };
     post: { operationId: "postEnvironmentsProjectSaltMasters"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{project}/salt/masters/{id}": {
     delete: { operationId: "deleteEnvironmentsProjectSaltMastersId"; scope: "environment"; error: ErrorEnvelope };
+    put: { operationId: "updateSaltMaster"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/salt/masters/{id}/scan": {
+    post: { operationId: "scanSaltMaster"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{project}/schedules": {
     get: { operationId: "getEnvironmentsProjectSchedules"; scope: "environment"; error: ErrorEnvelope };
