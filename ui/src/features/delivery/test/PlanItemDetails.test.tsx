@@ -97,6 +97,14 @@ function expand(n: number) {
   fireEvent.click(screen.getByRole("button", { name: "展开计划明细" + label }));
   return within(screen.getByRole("group", { name: "计划明细" + label }));
 }
+
+// 计划明细按行分组展示标签和值。摘要和资源可以同时缺失，按标签核对各自的值。
+function field(detail: ReturnType<typeof expand>, label: string) {
+  const header = detail.getByRole("columnheader", { name: label }) as HTMLTableCellElement;
+  const values = header.closest("tr")?.nextElementSibling as HTMLTableRowElement;
+  return values.cells[header.cellIndex].textContent;
+}
+
 beforeEach(() => {
   const style = window.getComputedStyle.bind(window);
   vi.spyOn(window, "getComputedStyle").mockImplementation((el) => style(el));
@@ -148,19 +156,27 @@ describe("冻结工程逐行查看计划快照", () => {
     expect(second.queryByText(/同一次渲染/)).toBeNull();
     const third = expand(3);
     expect(third.getAllByText("only")).toHaveLength(1);
-    expect(third.getByText("未知")).toBeTruthy();
+    expect(field(third, "制品摘要")).toBe("未知");
+    expect(field(third, "容器渲染摘要")).toBe("only");
   });
   it("旧行、空白与明确不适用分开，模板引用、目标版本和总摘要不回填", () => {
     preview([
-      item(1, { templateVersion: "  " }),
-      item(2, { deployMode: "release", templateRef: undefined }),
+      item(1, { templateVersion: "  ", toVersion: "line-version" }),
+      item(2, { deployMode: "release", templateRef: undefined, toVersion: "" }),
       item(3, { targetKind: "container", deployMode: "container", templateRef: undefined, artifactDigest: "older" }),
     ]);
     const legacy = expand(1);
-    expect(legacy.getAllByText("未知")).toHaveLength(2);
+    expect(field(legacy, "模板版本")).toBe("未知");
+    expect(field(legacy, "制品摘要")).toBe("未知");
+    expect(field(legacy, "产品版本")).toBe("line-version");
+    expect(field(legacy, "计划规格")).toBe("未知");
+    expect(field(legacy, "总配额")).toBe("未知");
     expect(legacy.queryByText(/template-name|product-version|project-digest/)).toBeNull();
-    expect(expand(2).getAllByText("不适用")).toHaveLength(2);
-    expect(expand(3).getByText("未知")).toBeTruthy();
+    const release = expand(2);
+    expect(release.getAllByText("不适用")).toHaveLength(2);
+    expect(field(release, "产品版本")).toBe("未知");
+    expect(release.queryByText("product-version")).toBeNull();
+    expect(field(expand(3), "容器渲染摘要")).toBe("未知");
   });
   it("没有计划时保持原空态", () => {
     preview([]);
