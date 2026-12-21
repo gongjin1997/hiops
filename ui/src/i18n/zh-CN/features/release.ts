@@ -195,6 +195,10 @@ export const release = {
     needDeliveryProject: "“交付工程计划”步骤要选择交付工程",
     saved: "编排模板已保存",
     started: "编排运行已启动",
+    selectRevision: "模板修订",
+    revisionOption: (rev: number, steps: number, latest: boolean) =>
+      latest ? `v${rev}（最新）· ${steps} 步` : `v${rev} · ${steps} 步`,
+    startChooseTitle: (name: string) => `启动编排“${name}”`,
     startTitle: (name: string, rev: number) => `启动编排“${name}” (v${rev})`,
     prodStartBody: "该编排将在生产环境按步骤自动推进执行，请核对目标后再确认。",
     startConfirm: "启动运行",

@@ -34,6 +34,38 @@ import { DataTable, Duration, Field, FormDrawer, FormGroup, Hint, IconButton, Mo
 
 const W = msg.release.workflows;
 
+/** 多修订编排启动前选择目标修订（默认最新，允许回选历史不可变修订）。 */
+function RevisionPick({
+  revisions,
+  defaultRevision,
+  onChange,
+}: {
+  revisions: FlowTemplateRow[];
+  defaultRevision: number;
+  onChange: (revision: number) => void;
+}) {
+  const [value, setValue] = useState(defaultRevision);
+  const latest = revisions[0]?.revision ?? defaultRevision;
+  return (
+    <Flex vertical gap={6}>
+      <Typography.Text strong>{W.selectRevision}</Typography.Text>
+      <Select
+        aria-label={W.selectRevision}
+        value={value}
+        style={{ width: "100%" }}
+        onChange={(next) => {
+          setValue(next);
+          onChange(next);
+        }}
+        options={revisions.map((item) => ({
+          value: item.revision,
+          label: W.revisionOption(item.revision, item.spec?.steps?.length ?? 0, item.revision === latest),
+        }))}
+      />
+    </Flex>
+  );
+}
+
 export function WorkflowsPage() {
   const env = useRequiredEnvId();
   const nav = useNavigation(env);
@@ -135,15 +167,23 @@ function Workspace({ session }: { session: Session }) {
     },
   );
 
-  // Deduplicate templates by id keeping highest revision
-  const latestTemplates = useMemo(() => {
-    const map = new Map<string, FlowTemplateRow>();
+  // 按模板归集全部不可变修订（新修订在前），列表行展示最新修订，启动时允许选择指定修订。
+  const revisionsByTemplate = useMemo(() => {
+    const map = new Map<string, FlowTemplateRow[]>();
     for (const row of query.data?.templates ?? []) {
-      const cur = map.get(row.id);
-      if (!cur || row.revision > cur.revision) map.set(row.id, row);
+      const existing = map.get(row.id);
+      if (existing) existing.push(row);
+      else map.set(row.id, [row]);
     }
-    return [...map.values()];
+    for (const rows of map.values()) rows.sort((a, b) => b.revision - a.revision);
+    return map;
   }, [query.data]);
+
+  const latestTemplates = useMemo(
+    () => [...revisionsByTemplate.values()].map((rows) => rows[0]!),
+    [revisionsByTemplate],
+  );
+  const pickedRevision = useRef(1);
 
   const filteredTemplates = useMemo(() => {
     const kw = list.q.trim().toLowerCase();
@@ -388,31 +428,53 @@ function Workspace({ session }: { session: Session }) {
       key: "ops",
       title: W.tplCols.actions,
       width: 224,
-      render: (_, r) => (
-        <RowActions
-          actions={[
-            { key: "runs", label: W.runs, onClick: () => setRunsOf(r) },
-            canExec
-              ? {
-                  key: "run",
-                  label: W.startRun,
-                  onClick: () =>
-                    void confirm({
-                      title: W.startTitle(r.name, r.revision),
-                      content: prod.isProd ? W.prodStartBody : undefined,
-                      okText: W.startConfirm,
-                      ...prod.confirmProps,
-                      onOk: () => startRun.mutateAsync({ template: r.id, revision: r.revision, confirmEnvironment: prod.confirmEnvironment }),
-                    }),
-                }
-              : false,
-            canExec && session.deploy && r.spec?.steps?.some(st => st.kind === "deploy")
-              ? { key: "bound", label: W.startBound, onClick: () => { setBound({}); startRun.reset(); setBoundOf(r); } }
-              : false,
-            canWrite ? { key: "rev", label: W.editTemplate, onClick: () => openNewRevision(r) } : false,
-          ]}
-        />
-      ),
+      render: (_, r) => {
+        const revs = revisionsByTemplate.get(r.id) ?? [r];
+        const deployRevs = revs.filter((item) => item.spec?.steps?.some((st) => st.kind === "deploy"));
+        return (
+          <RowActions
+            actions={[
+              { key: "runs", label: W.runs, onClick: () => setRunsOf(r) },
+              canExec
+                ? {
+                    key: "run",
+                    label: W.startRun,
+                    onClick: () => {
+                      pickedRevision.current = r.revision;
+                      const content = revs.length > 1
+                        ? (
+                          <Flex vertical gap={12}>
+                            {prod.isProd && <div>{W.prodStartBody}</div>}
+                            <RevisionPick
+                              revisions={revs}
+                              defaultRevision={r.revision}
+                              onChange={(rev) => { pickedRevision.current = rev; }}
+                            />
+                          </Flex>
+                        )
+                        : prod.isProd ? W.prodStartBody : undefined;
+                      void confirm({
+                        title: revs.length > 1 ? W.startChooseTitle(r.name) : W.startTitle(r.name, r.revision),
+                        content,
+                        okText: W.startConfirm,
+                        ...prod.confirmProps,
+                        onOk: () => startRun.mutateAsync({
+                          template: r.id,
+                          revision: pickedRevision.current,
+                          confirmEnvironment: prod.confirmEnvironment,
+                        }),
+                      });
+                    },
+                  }
+                : false,
+              canExec && session.deploy && deployRevs.length > 0
+                ? { key: "bound", label: W.startBound, onClick: () => { setBound({}); startRun.reset(); setBoundOf(deployRevs[0]!); } }
+                : false,
+              canWrite ? { key: "rev", label: W.editTemplate, onClick: () => openNewRevision(r) } : false,
+            ]}
+          />
+        );
+      },
     },
   ];
 
@@ -453,12 +515,40 @@ function Workspace({ session }: { session: Session }) {
         onClose={() => { if (!startRun.isPending) setBoundOf(null); }}
         onSubmit={submitBound}
       >
-        <div ref={boundBox}>
+        <Flex vertical gap={16} ref={boundBox}>
+          {boundOf && (() => {
+            const deployRevs = (revisionsByTemplate.get(boundOf.id) ?? [boundOf]).filter((item) =>
+              item.spec?.steps?.some((st) => st.kind === "deploy"),
+            );
+            const latestRev = (revisionsByTemplate.get(boundOf.id) ?? [boundOf])[0]?.revision ?? boundOf.revision;
+            if (deployRevs.length <= 1) return null;
+            return (
+              <Field label={W.selectRevision}>
+                <Select
+                  aria-label={W.selectRevision}
+                  value={boundOf.revision}
+                  disabled={startRun.isPending}
+                  onChange={(rev) => {
+                    const next = deployRevs.find((item) => item.revision === rev);
+                    if (next) {
+                      setBound({});
+                      startRun.reset();
+                      setBoundOf(next);
+                    }
+                  }}
+                  options={deployRevs.map((item) => ({
+                    value: item.revision,
+                    label: W.revisionOption(item.revision, item.spec?.steps?.length ?? 0, item.revision === latestRev),
+                  }))}
+                />
+              </Field>
+            );
+          })()}
           <Hint>{W.startBoundHint}</Hint>
           {boundOf && <ScheduleBindings anyTemplate session={session} template={boundOf} busy={startRun.isPending}
             errors={isApiError(startRun.error) ? startRun.error.fieldErrors : undefined}
             value={bound} update={next => { setBound(next); startRun.reset(); }} />}
-        </div>
+        </Flex>
       </FormDrawer>
       <DataTable<FlowTemplateRow>
         id="release.workflows"
