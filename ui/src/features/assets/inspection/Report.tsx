@@ -46,11 +46,12 @@ type ReportProps = {
   rows: Row[]; busy: boolean; recheck: (row: Row) => void;
   /** 工具栏右端的页面级操作（登记概况、导出、主按钮） */
   actions?: ReactNode;
+  dispatch?: (row: Row) => ReactNode;
   /** 工具栏下面的进度和提示 */
   progress?: ReactNode;
   notices?: ReactNode;
 };
-export function Report({ rows, busy, recheck, actions, progress, notices }: ReportProps) {
+export function Report({ rows, busy, recheck, actions, progress, notices, dispatch }: ReportProps) {
   const [term, setTerm] = useState("");
   const [channel, setChannel] = useState<string>();
   const [onlyBad, setOnlyBad] = useState(true);
@@ -132,10 +133,10 @@ export function Report({ rows, busy, recheck, actions, progress, notices }: Repo
     { key: "status", title: L.status, width: 116, render: (_, r) => <StatusDot tone={tone(r)}>{status(r)}</StatusDot> },
     { key: "file", title: L.file, width: 96, render: (_, r) => fileLabel(r) },
     { key: "tip", title: L.tip, ellipsis: true, render: (_, r) => <span title={advice(r)}>{advice(r)}</span> },
-    { key: "ops", title: L.action, width: 80, render: (_, r) =>
-      <RowActionButton action={busy || !r.binding
+    { key: "ops", title: L.action, width: dispatch ? 132 : 80, render: (_, r) =>
+      <Flex gap={8}><RowActionButton action={busy || !r.binding
         ? { key: "recheck", label: L.recheck, onClick: () => check(r), disabled: true, disabledReason: r.blocked ?? "" }
-        : { key: "recheck", label: L.recheck, onClick: () => check(r) }} /> },
+        : { key: "recheck", label: L.recheck, onClick: () => check(r) }} />{!busy && dispatch?.(r)}</Flex> },
   ];
   const filtered = !!(term || channel || filter || onlyBad || selectedOnly);
   const toolbar: ToolbarProps = {

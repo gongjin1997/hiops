@@ -1,6 +1,9 @@
 // 按主机巡检（docs/design/页面设计.md 7.15，D54）：巡检子页的主体。没有结果时是一张卡片：工具栏（登记概况、按主机巡检）和空态；
 // 有结果时统计卡一行在上，结果卡片在下（Report）。开始巡检的范围和检查项在对话框里选（Setup）。
 import { useEffect, useState, type ReactNode } from "react";
+import { Link } from "react-router";
+import { envHref } from "@/lib/env";
+import M from "../salt/messages.json";
 import { Button, Flex } from "antd";
 import { Download, Play } from "lucide-react";
 import { msg } from "@/i18n";
@@ -31,7 +34,7 @@ function Progress({ rows }: { rows: Row[] }) {
   </Flex>;
 }
 
-export function HostInspection({ env, allowed, canStart = true, overview }: Access & { canStart?: boolean; overview?: ReactNode }) {
+export function HostInspection({ env, allowed, canStart = true, overview, canDispatch }: Access & { canDispatch?: boolean; canStart?: boolean; overview?: ReactNode }) {
   const [editing, edit] = useState(false);
   const { run, start, recheck, stop, error, reset, revoke } = useHostInspection({ env, allowed });
   useEffect(() => {
@@ -42,6 +45,12 @@ export function HostInspection({ env, allowed, canStart = true, overview }: Acce
   }, [canStart, revoke]);
   const begin = () => { if (!canStart) return; reset(); edit(true); };
   // 页面级操作：登记概况、导出（有结果时）和主按钮（巡检中换成“停止后续批次”）
+  const file = run?.file;
+  const dispatch = canDispatch && file && "ruleVersion" in file ? (row: Row) => {
+    if (row.id !== file.assetId || row.file !== "mismatch" || !row.binding || !row.master) return null;
+    const query = new URLSearchParams({ assetId: row.id, ruleVersion: file.ruleVersion });
+    return <Link to={envHref(env, "assets/nodes/salt/files") + "?" + query}>{M.dispatch}</Link>;
+  } : undefined;
   const actions = <>
     {overview}
     {canStart && run && !run.busy && <Button icon={<Download size={14} aria-hidden />} onClick={() => {
@@ -62,7 +71,7 @@ export function HostInspection({ env, allowed, canStart = true, overview }: Acce
   return <>
     {editing && canStart && <Setup env={env} allowed={allowed} onClose={() => edit(false)}
       onRun={(hosts, file) => { if (allowed()) { edit(false); start(hosts, file); } }} />}
-    {run && canStart ? <Report rows={run.rows} busy={run.busy} recheck={recheck} actions={actions} progress={<Progress rows={run.rows} />} notices={notices} />
+    {run && canStart ? <Report dispatch={dispatch} rows={run.rows} busy={run.busy} recheck={recheck} actions={actions} progress={<Progress rows={run.rows} />} notices={notices} />
       : <Panel>
         {/* 还没有结果：没有可筛的内容，不放工具栏；两个出路放在空态里，空态撑满卡片居中 */}
         {error && <Notice type="error">{error}</Notice>}
