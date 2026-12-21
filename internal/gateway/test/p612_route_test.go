@@ -68,9 +68,9 @@ func TestP612SelectedRouterAndDefaultPG16(t *testing.T) {
 			t.Fatalf("second registration: HTTP %d", code)
 		}
 		h.resetHits()
-		code, _ = h.doJSON("GET", root+"invoke/"+id, nil, nil)
-		if code != http.StatusServiceUnavailable || h.hitCount() != 0 {
-			t.Fatalf("disabled binding: HTTP %d hits=%d", code, h.hitCount())
+		code, raw := h.doJSON("GET", root+"invoke/"+id, nil, nil)
+		if code != http.StatusServiceUnavailable || h.hitCount() != 0 || p612Message(raw) != "上游服务 demo68 未登记或已停用" {
+			t.Fatalf("disabled binding: HTTP %d hits=%d %s", code, h.hitCount(), raw)
 		}
 	})
 	t.Run("default", func(t *testing.T) {
@@ -81,4 +81,27 @@ func TestP612SelectedRouterAndDefaultPG16(t *testing.T) {
 		fixed := createRule(t, "固定引用", pinned, "", 200)
 		invoke(t, fixed, "/alpha/v1/report")
 	})
+	t.Run("unregistered router address", func(t *testing.T) {
+		// A router may point anywhere at save time; forwarding still only
+		// reaches registered upstreams, and the refusal names the fix.
+		code, raw := h.doJSON("POST", root+"routers", map[string]any{"name": "未登记地址", "urlType": "https", "domainName": "unregistered.invalid", "isDefault": false}, nil)
+		var router struct{ ID string }
+		if code != http.StatusCreated || json.Unmarshal(raw, &router) != nil || router.ID == "" {
+			t.Fatalf("router: HTTP %d", code)
+		}
+		id := createRule(t, "未登记路由", router.ID, "", 200)
+		h.resetHits()
+		code, raw = h.doJSON("GET", root+"invoke/"+id, nil, nil)
+		if code != http.StatusServiceUnavailable || h.hitCount() != 0 || p612Message(raw) != "转发地址不在已登记的上游服务下，需先在上游服务里登记" {
+			t.Fatalf("unregistered router: HTTP %d hits=%d %s", code, h.hitCount(), raw)
+		}
+	})
+}
+
+func p612Message(raw []byte) string {
+	var body struct {
+		Error struct{ Message string } `json:"error"`
+	}
+	_ = json.Unmarshal(raw, &body)
+	return body.Error.Message
 }
