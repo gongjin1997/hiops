@@ -60,5 +60,15 @@
   "catalogChanged": "产品版本已变化，请重新选择。",
   "noChecks": "该版本没有交付检查项",
   "recentLimit": "已读取最近 300 条告警，搜索和筛选只在这些记录中进行。",
-  "relatedAlerts": "查看相关告警"
+  "relatedAlerts": "查看相关告警",
+  "activeScope": "待处理 / 处理中",
+  "allAlerts": "全部告警",
+  "checkFilter": "服务检查编号",
+  "checkStats": "服务检查统计",
+  "checkHistory": "告警历史",
+  "checkRuns": "检查次数",
+  "checkTimeout": "超时",
+  "checkEmpty": "该时段没有服务检查记录",
+  "checkRate": "通过率",
+  "noActive": "暂无活跃告警"
 }

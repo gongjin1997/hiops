@@ -154,10 +154,10 @@ export const monitorKeys = {
   checkRuns: (env: string, checkId: string) => [env, "monitor", "check-runs", checkId] as const,
 };
 
-export function useIncidents(env: string) {
+export function useIncidents(env: string, state?: string, checkId?: string) {
   return useQuery({
-    queryKey: monitorKeys.incidents(env),
-    queryFn: ({ signal }) => api.get<Incident[]>(envApi(env, "/incidents"), { signal }),
+    queryKey: state || checkId ? [...monitorKeys.incidents(env), { state, checkId }] : monitorKeys.incidents(env),
+    queryFn: ({ signal }) => api.get<Incident[]>(envApi(env, "/incidents"), { query: { state, checkId }, signal }),
     gcTime: 0,
   });
 }
@@ -168,6 +168,37 @@ export function useIncidentDetail(env: string, id: number | null) {
     queryFn: ({ signal }) => api.get<{ incident: Incident; history: IncidentHistoryItem[] }>(envApi(env, `/incidents/${id}`), { signal }),
     gcTime: 0,
     enabled: id !== null && id > 0,
+  });
+}
+
+// internal/observe/check_metrics.go counts runs per check, not HTTP requests.
+interface CheckCounts {
+  runs: number;
+  passed: number;
+  failed: number;
+  timedOut: number;
+}
+
+export interface CheckMetric extends CheckCounts {
+  checkId: string;
+  checkName: string;
+  passRate: number;
+}
+
+export interface CheckReport {
+  hours: number;
+  checks: CheckMetric[];
+  timeline: (CheckCounts & { hour: string })[];
+}
+
+export function useCheckMetrics(env: string, hours: number, enabled: boolean, actor: string) {
+  return useQuery({
+    queryKey: [env, "monitor", "check-metrics", hours, actor],
+    queryFn: ({ signal }) => api.get<CheckReport>(envApi(env, "/check-metrics"), {
+      query: { hours }, signal, get skipAuthRedirect() { return signal.aborted; },
+    }),
+    enabled,
+    gcTime: 0,
   });
 }
 
