@@ -141,6 +141,8 @@ function CallDetail({ env, id, ruleNames }: { env: string; id: string; ruleNames
           { label: C.cols.rule, value: call.name || ruleNames.get(call.ruleId) || msg.common.empty },
           { label: C.callerType, value: labelOf(C.callerTypes, call.callerType, "api.callerType") },
           { label: C.cols.caller, value: <Mono>{call.appId || call.callerId || msg.common.empty}</Mono> },
+          call.callerId && call.appId && (call.callerType === "user" || call.callerType === "personal_token")
+            ? { label: M.accountId, value: <CopyText value={call.callerId} />, span: 2 } : undefined,
           { label: C.cols.method, value: <Mono>{call.method}</Mono> },
           { label: C.requestPath, value: <Mono>{call.requestPath || msg.common.empty}</Mono> },
           { label: C.cols.status, value: call.status !== undefined ? <Mono>{call.status}</Mono> : msg.common.empty },

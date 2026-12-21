@@ -37,7 +37,7 @@ const focused = (id: string) => waitFor(() => {
   expect(field(id)?.getAttribute("aria-describedby")).toContain(id + "_help");
 }, { timeout: 2500 });
 
-function mount(path: string, answers: (Response | Promise<Response>)[], write = true) {
+function mount(path: string, answers: (Response | Promise<Response>)[], write = true, binding = { envId: "a", callerAppId: "installed-app" }) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
   client.setQueryData(envKeys.list, [{ id: "a", name: "甲区" }, { id: "b", name: "乙区" }]);
   const permissions = ["gateway.rule:read", ...(write ? ["gateway.rule:write", "gateway.upstream:write"] : [])];
@@ -51,7 +51,7 @@ function mount(path: string, answers: (Response | Promise<Response>)[], write = 
     }
     reads.push(path);
     if (path.endsWith("/settings")) return Response.json({ applications: [{ name: "甲应用", slug: "app1" }, { name: "乙应用", slug: "app2" }] });
-    if (path.endsWith("/rules/a1")) return Response.json({ rule });
+    if (path.endsWith("/rules/a1")) return Response.json({ ...binding, rule });
     if (path.endsWith("/rules/b1")) return Response.json({ rule: { ...rule, id: "b1", name: "其他接口", needAuthorize: false } });
     const data = path.endsWith("/rules") ? rule : path.endsWith("/routers") ? route : service;
     return Response.json({ items: [data], total: 1 });
@@ -205,7 +205,7 @@ it("授权数组下标、服务账号保留、同对象重读和修改后重提"
   expect(screen.getByText(M.account)).toBeTruthy();
   expect(screen.getByText(/第 2 项.*已授权应用标识不能为空/)).toBeTruthy();
   await act(async () => {
-    client.setQueryData(gatewayKeys.rule("a", "a1"), { rule: { ...rule, name: "名称已更新", needAuthorize: false, authAppIds: [] } });
+    client.setQueryData(gatewayKeys.rule("a", "a1"), { envId: "a", callerAppId: "installed-app", rule: { ...rule, name: "名称已更新", needAuthorize: false, authAppIds: [] } });
   });
   await screen.findByText("名称已更新");
   expect(field("authAppIds")).toBeTruthy();
@@ -408,5 +408,27 @@ it("同环境撤回上游写权再恢复，旧编辑和确认都不能复用", a
   await change(true);
   await screen.findByText("编辑");
   expect(screen.queryByRole("dialog")).toBeNull();
+  expect(writes).toHaveLength(0);
+});
+
+it("D14 只显式授权平台认定的环境调用应用，原名单和服务账号不丢失", async () => {
+  mount("apis/a1/auth", []);
+  await screen.findByText("保存授权");
+  await waitFor(() => expect(field("authAppIds")).toBeTruthy());
+  expect(document.body.textContent).toContain("installed-app");
+  expect(screen.queryByText(/名单已包含本环境调用应用/)).toBeNull();
+  fireEvent.mouseDown(field("authAppIds"));
+  fireEvent.click(await screen.findByText("本环境调用应用（installed-app）"));
+  click("保存授权");
+  await waitFor(() => expect(writes).toHaveLength(1));
+  expect(writes[0].body).toEqual({ needAuthorize: true, authAppIds: ["app1", "app2", "installed-app"], authServiceAccounts: ["svc-demo"] });
+  expect(reads.some(p => p.endsWith("/settings"))).toBe(false);
+});
+
+it("D14 环境不符拒绝使用响应中的调用应用或旧规则", async () => {
+  mount("apis/a1/auth", [], true, { envId: "other", callerAppId: "wrong-scope" });
+  await screen.findByText(M.scopeMismatch);
+  expect(screen.queryByText("保存授权")).toBeNull();
+  expect(document.body.textContent).not.toContain("wrong-scope");
   expect(writes).toHaveLength(0);
 });

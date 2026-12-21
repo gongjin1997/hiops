@@ -13,6 +13,7 @@ import { useMe, useNavigation, usePermissions, useSiteTimezone } from "@/lib/aut
 import { session } from "../batch/session";
 import { validTag } from "../tags/value";
 import { parameterTypes } from "./ParameterFields";
+import { boundCaller, callerAccess, callerOptions } from "../caller";
 import M from "../gatewayMessages.json";
 import T from "../tags/messages.json";
 import { envHref, useRequiredEnvId } from "@/lib/env";
@@ -23,7 +24,6 @@ import {
   CALL_ID_HEADER,
   gatewayApi,
   gatewayKeys,
-  useGatewayApps,
   useGatewayRule,
   useGatewayRuleMonitor,
   type GatewayCallMetrics,
@@ -55,11 +55,14 @@ function RuleDetail({ env, id, tab, actor }: { env: string; id: string; tab: str
   const received = detail.error ? undefined : detail.data?.rule;
   const invalid = received && (received.id !== id ||
     (received.tags !== undefined && (!Array.isArray(received.tags) || !received.tags.every(validTag))));
-  const rule = invalid ? undefined : received;
+  const mismatch = detail.data?.envId !== undefined && detail.data.envId !== env;
+  const rule = invalid || mismatch ? undefined : received;
+  const caller = boundCaller(env, detail.data);
   usePageCrumbs([rule && { label: rule.name }]);
 
   if (detail.isLoading) return null;
   if (detail.error) return <PageState kind="error" description={errorText(detail.error)} />;
+  if (mismatch) return <PageState kind="error" description={M.scopeMismatch} />;
   if (invalid) return <PageState kind="error" description={T.malformed} />;
   if (!rule) return <ObjectGone what={D.gone} listLabel={D.backList} listTo={envHref(env, "api/apis")} />;
 
@@ -98,9 +101,9 @@ function RuleDetail({ env, id, tab, actor }: { env: string; id: string; tab: str
       >
         <PaneSection>
           {active === "overview" && <OverviewTab rule={rule} query={detail} />}
-          {active === "auth" && <AuthTab key={JSON.stringify([env, id, canWrite])} env={env} rule={rule} canWrite={canWrite} />}
+          {active === "auth" && <AuthTab key={JSON.stringify([env, id, canWrite, caller])} env={env} rule={rule} caller={caller} canWrite={canWrite} />}
           {active === "monitor" && <MonitorTab env={env} rule={rule} />}
-          {active === "test" && <TestTab key={rule.revision} env={env} rule={rule} canWrite={canWrite} canReadCalls={perms.has("gateway.call:read")} />}
+          {active === "test" && <TestTab key={rule.revision} env={env} rule={rule} caller={caller} canWrite={canWrite} canReadCalls={perms.has("gateway.call:read")} />}
         </PaneSection>
       </Panel>
     </SplitPanel>
@@ -164,9 +167,7 @@ function OverviewTab({ rule, query }: { rule: GatewayRule; query: { isLoading: b
   );
 }
 
-function AuthTab({ env, rule, canWrite }: { env: string; rule: GatewayRule; canWrite: boolean }) {
-  const canReadApps = usePermissions(env).has("env.settings:read");
-  const apps = useGatewayApps(env, canReadApps);
+function AuthTab({ env, rule, caller, canWrite }: { env: string; rule: GatewayRule; caller?: string; canWrite: boolean }) {
   type Grants = { needAuthorize: boolean; authAppIds: string[]; authServiceAccounts: string[] };
   const [form] = Form.useForm<Grants>();
   const initialApps = useMemo(
@@ -186,18 +187,25 @@ function AuthTab({ env, rule, canWrite }: { env: string; rule: GatewayRule; canW
     if (!save.dirty && !save.submitting) form.setFieldsValue({ needAuthorize: rule.needAuthorize, authAppIds: initialApps, authServiceAccounts: rule.authServiceAccounts ?? [] });
   }, [form, rule.needAuthorize, rule.authServiceAccounts, initialApps, save.dirty, save.submitting]);
 
-  const appOptions = (canReadApps && !apps.error ? apps.data?.applications ?? [] : []).map((a) => ({ value: a.slug, label: a.name || a.slug }));
+  const appOptions = callerOptions(caller, initialApps);
   const needAuth = Form.useWatch("needAuthorize", form);
+  const selected = Form.useWatch("authAppIds", form);
+  const access = callerAccess(rule, caller, selected);
+  const hint = { owner: M.ownerAccess, listed: M.listed, denied: M.notListed, unknown: M.missingCaller }[access];
 
   return (
     <Flex vertical gap={16}>
+      {caller && <DescriptionList columns={2} items={[
+        { label: M.caller, value: <Mono>{caller}</Mono> },
+        { label: A.rules.form.app, value: <Mono>{rule.appId || msg.common.empty}</Mono> },
+      ]} />}
       <Form {...save.formProps} layout="vertical" disabled={!canWrite || save.submitting}
         onFinish={canWrite ? save.formProps.onFinish : undefined}>
-        <Form.Item name="needAuthorize" label={D.auth.needAuthorize} valuePropName="checked" extra={D.auth.needAuthorizeHint}>
+        <Form.Item name="needAuthorize" label={D.auth.needAuthorize} valuePropName="checked" extra={M.accessHint}>
           <Switch />
         </Form.Item>
         {needAuth && (
-          <Form.Item name="authAppIds" label={D.auth.apps} extra={appOptions.length === 0 ? D.auth.noApps : undefined}>
+          <Form.Item name="authAppIds" label={D.auth.apps} extra={hint}>
             <Select mode="multiple" showSearch optionFilterProp="label" placeholder={D.auth.appsPlaceholder} options={appOptions} />
           </Form.Item>
         )}
@@ -342,7 +350,7 @@ function responseView(text: string): Pick<TestResult, "body" | "json"> {
   }
 }
 
-function TestTab({ env, rule, canReadCalls, canWrite }: { env: string; rule: GatewayRule; canReadCalls: boolean; canWrite: boolean }) {
+function TestTab({ env, rule, caller, canReadCalls, canWrite }: { env: string; rule: GatewayRule; caller?: string; canReadCalls: boolean; canWrite: boolean }) {
   const isGet = rule.method.toUpperCase() === "GET";
   const [fields, setFields] = useState<TestField[]>(() =>
     (rule.queryKeys ?? []).map((k) => ({ key: k, value: "", type: "string" })),
@@ -393,6 +401,8 @@ function TestTab({ env, rule, canReadCalls, canWrite }: { env: string; rule: Gat
   return (
     <Flex vertical gap={16}>
       <Notice type="info">{D.test.hint}</Notice>
+      {caller && <Hint>{M.caller} · <Mono>{caller}</Mono></Hint>}
+      {rule.needAuthorize && callerAccess(rule, caller) === "denied" && <Notice type="warning">{M.testDenied}</Notice>}
       <SectionTitle>{D.test.paramsTitle}</SectionTitle>
       <Flex vertical gap={8}>
         {!!fields.length && <div className={s.kvRow} aria-hidden>

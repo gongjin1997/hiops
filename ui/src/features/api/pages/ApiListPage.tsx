@@ -366,7 +366,7 @@ function RuleDrawer({ access, rule, onClose, revoke }: {
               <Col xs={24} lg={12}><Form.Item name="name" label={R.form.name} rules={[{ required: true, whitespace: true, message: R.form.nameRequired }]}>
                 <Input maxLength={150} autoFocus={!editing} />
               </Form.Item></Col>
-              <Col xs={24} lg={12}><Form.Item name="appId" label={R.form.app}>
+              <Col xs={24} lg={12}><Form.Item name="appId" label={R.form.app} extra={M.ownershipHint}>
                 <Select
                   allowClear
                   showSearch
