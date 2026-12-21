@@ -1841,7 +1841,7 @@ func TestP604ProjectPlanReportLedgerInventoryLinkagePostgres(t *testing.T) {
 	pdfResp := h.DoRaw(http.MethodGet, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj.ID+"/acceptance-report?format=pdf", nil, nil)
 	pdfRaw, _ := io.ReadAll(pdfResp.Body)
 	_ = pdfResp.Body.Close()
-	if pdfResp.StatusCode != http.StatusOK || !bytes.Contains(pdfRaw, []byte("tpl=tpl-v2.3")) || !bytes.Contains(pdfRaw, []byte("run="+proj.ExecutionRunID)) {
+	if pdfResp.StatusCode != http.StatusOK || !bytes.Contains(pdfRaw, []byte(pdfHex("模板版本 tpl-v2.3"))) || !bytes.Contains(pdfRaw, []byte(pdfHex("执行编号 "+proj.ExecutionRunID))) {
 		t.Fatalf("pdf missing linkage fields (status=%d)", pdfResp.StatusCode)
 	}
 
