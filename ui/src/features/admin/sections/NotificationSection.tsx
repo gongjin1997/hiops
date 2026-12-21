@@ -1,7 +1,7 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router";
-import { App, Button, ConfigProvider, Tag } from "antd";
+import { App, Button, ConfigProvider, Flex, Tag } from "antd";
 import { Plus } from "lucide-react";
 import { msg } from "@/i18n";
 import { useMe } from "@/lib/auth";
@@ -12,7 +12,7 @@ import { availableKinds, canTest, notifications, testSummary, type Channel, type
 import type { NotificationModel } from "../useNotificationChannels";
 import { ChannelDetails, NotificationDrawer, purposeText } from "./NotificationDrawer";
 import s from "../admin.module.css";
-import { ConfirmProvider, CopyText, DataTable, DescriptionList, FormDrawer, LOADED, Notice, RowActions, Status, StatusDot, TIME_WIDTH, Time, Toolbar, useConfirm, type Column } from "@/foundation";
+import { ConfirmProvider, CopyText, DataTable, DescriptionList, FormDrawer, LOADED, Notice, RowActions, Status, StatusDot, TIME_WIDTH, Time, useConfirm, type Column } from "@/foundation";
 
 const C = msg.admin.common;
 
@@ -46,15 +46,6 @@ export function NotificationSection(props: Props) {
 
 function ChannelSection({ model, list, summary, statusError, userId }: Props & { userId: string }) {
   const { write, attempt, refreshing } = model;
-  const header = useRef<HTMLDivElement>(null);
-  // 分栏卡片在小屏改为纵排。当前分区按内容高度排版，避免填充栏的零基准高度裁掉表格。
-  useLayoutEffect(() => {
-    const pane = header.current?.parentElement;
-    if (!pane) return;
-    const basis = pane.style.flexBasis;
-    pane.style.flexBasis = "auto";
-    return () => { pane.style.flexBasis = basis; };
-  }, []);
   const kinds = availableKinds(list);
   const address = useQuery({
     queryKey: [...adminKeys.settingsAll, "notification-links", userId],
@@ -105,13 +96,13 @@ function ChannelSection({ model, list, summary, statusError, userId }: Props & {
         <span ref={saved === c.id ? row : undefined}>{c.name}</span>
       </Button>
     ) },
-    { key: "kind", title: N.kind, width: 148, render: (_, c) => <Tag variant="outlined">{F.kinds[c.kind]}</Tag> },
-    { key: "purposes", width: 124, title: N.purposes, render: (_, c) => purposeText(c.purposes) },
+    { key: "kind", title: N.kind, width: 136, render: (_, c) => <Tag variant="outlined">{F.kinds[c.kind]}</Tag> },
+    { key: "purposes", width: 112, title: N.purposes, render: (_, c) => purposeText(c.purposes) },
     { key: "status", width: 152, title: N.test, render: (_, c) => {
       const local = attemptFor(c);
       return testLabel(c, resultOf(c), !!local && (local.busy || !!local.message));
     } },
-    { key: "time", width: TIME_WIDTH, title: C.lastTestedAt, render: (_, c) => {
+    { key: "time", defaultHidden: true, width: TIME_WIDTH, title: C.lastTestedAt, render: (_, c) => {
       const result = resultOf(c);
       return <Time value={result?.finishedAt ?? result?.createdAt} />;
     } },
@@ -139,40 +130,46 @@ function ChannelSection({ model, list, summary, statusError, userId }: Props & {
   const failed = result?.status === "failed";
   const enabled = list.items.filter((c) => c.enabled).length;
 
-  return <>
-    <div ref={header}>
-      <Toolbar onRefresh={() => { void model.refresh(); void address.refetch(); }}
-        refreshing={refreshing || address.isFetching} actions={list.items.length > 0 && add}>
-        <span>{N.enabledCount} {enabled}</span>
-        {summary && <Status domain="integration" value={summary} />}
-      </Toolbar>
-    </div>
-    {!address.isFetching && address.data === "missing" && (
-      <div className={s.noticePad}>
-        <Notice type="warning" action={write && <Link to="/console/admin/integrations/runtime">{F.runtime}</Link>}>
-          {F.missing}
-        </Notice>
-      </div>
-    )}
-    {!address.isFetching && (address.data === "unknown" || address.data === "denied") && (
-      <div className={s.noticePad}>
-        <Notice action={address.data === "unknown" && <Button type="link" size="small" onClick={() => void address.refetch()}>{F.retry}</Button>}>
-          {address.data === "denied" ? F.noAccess : F.unknown}
-        </Notice>
-      </div>
-    )}
-    {(!!model.error || statusError) && (
-      <div className={s.noticePad}><Notice type="error" action={<Button type="link" size="small" onClick={() => void model.refresh()}>{N.retry}</Button>}>{N.unavailable}</Notice></div>
-    )}
-    {issue && <div className={s.noticePad}>
-      <Notice type={attempt?.busy ? "info" : received ? "success" : failed ? "error" : "warning"} title={<span className={s.channelLabel}>{issue.name}</span>}>
-        <span className={s.channelLabel}>{attempt?.busy && !result?.retry ? attempt.testId ? N.accepted : C.testing :
-          attempt?.message ?? (result ? testSummary(issue, result) : N.unknown)}</span>
-        {result && <> <Time value={result.finishedAt ?? result.createdAt} /></>}
-        {number && <> <span className={s.channelNumber}>{N.requestId} <CopyText value={number} /></span></>}
+  const addressNotice = !address.isFetching && (
+    address.data === "missing" ? (
+      <Notice type="warning" action={write && <Link to="/console/admin/integrations/runtime">{F.runtime}</Link>}>
+        {F.missing}
       </Notice>
-    </div>}
-    <DataTable<Channel> variant="bare" ariaLabel={N.title} data={list.items} columns={columns} query={{ ...LOADED, isFetching: refreshing }}
+    ) : (address.data === "unknown" || address.data === "denied") && (
+      <Notice action={address.data === "unknown" && <Button type="link" size="small" onClick={() => void address.refetch()}>{F.retry}</Button>}>
+        {address.data === "denied" ? F.noAccess : F.unknown}
+      </Notice>
+    )
+  );
+  const notice = (addressNotice || model.error || statusError || issue) ? (
+    <Flex vertical gap={12}>
+      {addressNotice}
+      {(!!model.error || statusError) && (
+        <Notice type="error" action={<Button type="link" size="small" onClick={() => void model.refresh()}>{N.retry}</Button>}>{N.unavailable}</Notice>
+      )}
+      {issue && (
+        <Notice type={attempt?.busy ? "info" : received ? "success" : failed ? "error" : "warning"} title={<span className={s.channelLabel}>{issue.name}</span>}>
+          <span className={s.channelLabel}>{attempt?.busy && !result?.retry ? attempt.testId ? N.accepted : C.testing :
+            attempt?.message ?? (result ? testSummary(issue, result) : N.unknown)}</span>
+          {result && <> <Time value={result.finishedAt ?? result.createdAt} /></>}
+          {number && <> <span className={s.channelNumber}>{N.requestId} <CopyText value={number} /></span></>}
+        </Notice>
+      )}
+    </Flex>
+  ) : null;
+
+  return <>
+    <DataTable<Channel> id="admin.notificationChannels" variant="bare" ariaLabel={N.title}
+      toolbar={{
+        onRefresh: () => { void model.refresh(); void address.refetch(); },
+        refreshing: refreshing || address.isFetching,
+        actions: list.items.length > 0 && add,
+        children: <>
+          <span>{N.enabledCount} {enabled}</span>
+          {summary && <Status domain="integration" value={summary} />}
+        </>,
+      }}
+      notice={notice} data={list.items} columns={columns} query={{ ...LOADED, isFetching: refreshing }}
       rowKey={(c) => c.id} empty={{ title: N.empty, description: write ? F.empty : N.readOnly, action: add }} />
     {/* 确认层与抽屉同寿命，避免重开时旧确认层被新抽屉挡住。 */}
     {write && editor && <ConfirmProvider><NotificationDrawer original={editor === "new" ? undefined : editor} list={list}
