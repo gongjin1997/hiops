@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"sort"
 	"strconv"
@@ -170,6 +171,33 @@ func (s *Service) decryptSecret(owner, raw string) (string, error) {
 	return keyring.OpenCredential(s.CredentialKey, owner, decoded)
 }
 
+// Keep only public resource quantities in the revision history. Custom
+// extension fields, target names and connection details never enter it.
+func resourceRevision(replicas int, spec map[string]string) string {
+	resource := make(map[string]string)
+	for k, v := range spec {
+		if !isKnownSpecResourceKey(k) || strings.TrimSpace(v) == "" {
+			continue
+		}
+		// Older rows can predate the current unit checks.
+		parse := ParseSpecCPU
+		if strings.HasPrefix(k, "memory") {
+			parse = ParseSpecMemory
+		}
+		if _, err := parse(v); err != nil {
+			return ""
+		}
+		resource[k] = v
+	}
+	raw, _ := json.Marshal(struct {
+		Replicas int               `json:"replicas"`
+		Spec     map[string]string `json:"spec"`
+	}{replicas, resource})
+	return string(raw)
+}
+
+var errBindingChanged = errors.New("服务规划已变更")
+
 // SaveSitePlan validates and persists service->host bindings and typed parameter values for an environment.
 func (s *Service) SaveSitePlan(ctx context.Context, envID string, req SavePlanRequest, actorID, actorName, actorType string) (SitePlanView, error) {
 	req.Product = strings.TrimSpace(req.Product)
@@ -188,6 +216,8 @@ func (s *Service) SaveSitePlan(ctx context.Context, envID string, req SavePlanRe
 			pv = &loaded
 			if req.Product == "" {
 				req.Product = loaded.Product
+			} else if req.Product != loaded.Product {
+				fe.Add("versionId", "所选版本与产品不匹配")
 			}
 		}
 	}
@@ -244,6 +274,12 @@ func (s *Service) SaveSitePlan(ctx context.Context, envID string, req SavePlanRe
 	}
 	defer tx.Rollback()
 
+	if len(req.Bindings) > 0 {
+		// Serialize first inserts as well as updates for the same product.
+		if _, err = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended(json_build_array('site-plan', $1::text, $2::text)::text,0))`, envID, req.Product); err != nil {
+			return SitePlanView{}, err
+		}
+	}
 	for _, b := range req.Bindings {
 		b.ServiceName = strings.TrimSpace(b.ServiceName)
 		if b.ServiceName == "" {
@@ -258,6 +294,24 @@ func (s *Service) SaveSitePlan(ctx context.Context, envID string, req SavePlanRe
 			} else {
 				b.Replicas = 1
 			}
+		}
+		var prior ServiceBinding
+		var oldSpec []byte
+		err := tx.QueryRowContext(ctx, `SELECT id,updated_at,replicas,spec FROM delivery_site_service_bindings
+ WHERE env_id=$1 AND product=$2 AND service_name=$3 FOR UPDATE`, envID, req.Product, b.ServiceName).Scan(&prior.ID, &prior.UpdatedAt, &prior.Replicas, &oldSpec)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return SitePlanView{}, err
+		}
+		if !b.UpdatedAt.IsZero() && (!b.UpdatedAt.Equal(prior.UpdatedAt) || b.ID != "" && b.ID != prior.ID) {
+			return SitePlanView{}, errBindingChanged
+		}
+		action, previous := "create", ""
+		if prior.ID != "" {
+			if err = json.Unmarshal(oldSpec, &prior.Spec); err != nil {
+				return SitePlanView{}, err
+			}
+			action = "update"
+			previous = resourceRevision(prior.Replicas, prior.Spec)
 		}
 		hostsJSON, _ := json.Marshal(b.Hosts)
 		if len(b.Hosts) == 0 {
@@ -278,6 +332,15 @@ ON CONFLICT(env_id, product, service_name) DO UPDATE SET
 			b.Replicas, specJSON, b.Port, strings.TrimSpace(b.WorkPath), actorID,
 		); err != nil {
 			return SitePlanView{}, err
+		}
+		if next := resourceRevision(b.Replicas, b.Spec); next != "" && next != previous {
+			_, err = tx.ExecContext(ctx, `INSERT INTO delivery_param_history(
+ id,env_id,category,scope,service_name,param_key,action,old_value,new_value,description,actor_id,actor_name,created_at)
+ VALUES($1,$2,'spec',$3,$4,'工程规格与容量',$5,$6,$7,$8,$9,$10,clock_timestamp())`,
+				store.UID(), envID, req.Product, b.ServiceName, action, previous, next, req.VersionID, actorID, actorName)
+			if err != nil {
+				return SitePlanView{}, err
+			}
 		}
 	}
 
@@ -616,12 +679,12 @@ FROM delivery_site_certificates WHERE env_id=$1 ORDER BY expires_at ASC, name AS
 		if err := rows.Scan(&c.ID, &c.EnvID, &c.Name, &c.ServiceName, &c.Subject, &c.ExpiresAt, &c.UpdatedBy, &c.UpdatedAt); err != nil {
 			return nil, err
 		}
-		days := int(c.ExpiresAt.Sub(now).Hours() / 24)
-		c.DaysRemaining = days
+		remaining := c.ExpiresAt.Sub(now)
+		c.DaysRemaining = int(math.Ceil(remaining.Hours() / 24))
 		switch {
-		case c.ExpiresAt.Before(now):
+		case remaining <= 0:
 			c.ExpiryStatus = "expired"
-		case days <= 30:
+		case remaining <= 30*24*time.Hour:
 			c.ExpiryStatus = "expiring_soon"
 		default:
 			c.ExpiryStatus = "ok"

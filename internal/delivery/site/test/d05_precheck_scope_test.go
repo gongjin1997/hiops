@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"hiops/internal/delivery/site"
 	"hiops/internal/delivery/version"
@@ -112,6 +113,79 @@ func TestPrecheckScopedToDeliveryProjectPostgres(t *testing.T) {
 			h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/prechecks/"+whole.ID+"/items/"+it.ID+"/waive",
 				map[string]any{"reason": "节点稍后上线"}, http.StatusOK, nil)
 		}
+	}
+	// A gate must cover the actual capacity, resource requirements and
+	// certificate status that were checked, not a later edit.
+	api := "/api/v1/environments/" + h.EnvID + "/site/"
+	checkStale := func(want bool, step string) {
+		t.Helper()
+		_, violations := svc.CheckServicesPrecheckGate(ctx, h.EnvID, pv.ID, []string{"cfg-core"})
+		if got := slices.ContainsFunc(violations, func(v httpx.GateViolation) bool { return v.Code == "precheck_stale" }); got != want {
+			t.Errorf("%s: stale=%t want %t", step, got, want)
+		}
+	}
+	saveCert := func(service string, age time.Duration) site.SiteCertificate {
+		t.Helper()
+		var cert site.SiteCertificate
+		h.API(http.MethodPost, api+"certificates", map[string]any{"name": "tls-" + service, "serviceName": service, "subject": "CN=sample.invalid", "expiresAt": time.Now().UTC().Add(age)}, http.StatusCreated, &cert)
+		return cert
+	}
+	saveCert(other, -time.Hour)
+	checkStale(false, "unrelated service certificate")
+	cert := saveCert("cfg-core", 30*24*time.Hour+12*time.Hour)
+	if cert.ExpiryStatus != "ok" || cert.DaysRemaining != 31 {
+		t.Errorf("over 30 days: %s %d", cert.ExpiryStatus, cert.DaysRemaining)
+	}
+	checkStale(true, "new certificate")
+	recheck := func() {
+		h.API(http.MethodPost, api+"prechecks", map[string]any{"versionId": pv.ID, "projectId": "d05-proj"}, http.StatusCreated, &scoped)
+		checkStale(false, "after recheck")
+	}
+	recheck()
+	if updated := saveCert("cfg-core", -time.Hour); updated.ID != cert.ID || updated.ExpiryStatus != "expired" {
+		t.Fatal("certificate change lost identity or expiry")
+	}
+	checkStale(true, "expired replacement")
+	recheck()
+	if !slices.ContainsFunc(scoped.Items, func(it site.PrecheckItem) bool {
+		return it.ServiceName == "cfg-core" && it.Category == "certificate_expiry" && it.Status == site.PrecheckFailed && strings.Contains(string(it.Details), cert.ID)
+	}) {
+		t.Error("missing expired certificate reference in scoped result")
+	}
+	save := func(cpu string, count int) {
+		h.API(http.MethodPut, api+"plan", map[string]any{"product": pv.Product, "versionId": pv.ID, "bindings": []site.ServiceBinding{{
+			ServiceName: "cfg-core", TargetEnvironment: "staging", Hosts: []string{h.Agents[0].Name}, Replicas: count, Spec: map[string]string{"cpuApply": cpu, "extension": "omit-from-history"},
+		}}}, http.StatusOK, nil)
+	}
+	save("250m", 1)
+	checkStale(true, "CPU change")
+	recheck()
+	save("250m", 1)
+	checkStale(false, "identical save")
+	var before site.SitePlanView
+	h.API(http.MethodGet, api+"plan?versionId="+pv.ID, nil, http.StatusOK, &before)
+	var previous site.ServiceBinding
+	for _, binding := range before.Bindings {
+		if binding.ServiceName == "cfg-core" {
+			previous = binding
+		}
+	}
+	if previous.UpdatedAt.IsZero() {
+		t.Fatal("missing saved revision")
+	}
+	save("250m", 3)
+	h.API(http.MethodPut, api+"plan", site.SavePlanRequest{Product: pv.Product, VersionID: pv.ID, Bindings: []site.ServiceBinding{previous}}, http.StatusConflict, nil)
+	h.API(http.MethodPut, api+"plan", site.SavePlanRequest{Product: "different-product", VersionID: pv.ID, Bindings: []site.ServiceBinding{previous}}, http.StatusUnprocessableEntity, nil)
+	checkStale(true, "capacity change")
+	var hist struct {
+		Items []struct{ ID, OldValue, NewValue, Scope, ServiceName string }
+	}
+	h.API(http.MethodGet, "/api/v1/environments/"+h.EnvID+"/delivery/params/history?category=spec&serviceName=cfg-core", nil, http.StatusOK, &hist)
+	if len(hist.Items) != 3 {
+		t.Fatalf("need 3 distinct capacity/spec revisions, got %d", len(hist.Items))
+	}
+	if hist.Items[0].Scope != pv.Product || hist.Items[0].OldValue != hist.Items[1].NewValue || !strings.Contains(hist.Items[0].NewValue, `"replicas":3`) || !strings.Contains(hist.Items[0].NewValue, "250m") || strings.Contains(hist.Items[0].NewValue, "omit-from-history") {
+		t.Fatal("unexpected specification history")
 	}
 }
 
