@@ -2,21 +2,10 @@ package iam
 
 import (
 	"hiops/internal/httpx"
-	"hiops/internal/openapi"
 	"hiops/internal/store"
 	"net/http"
 	"strings"
 )
-
-func init() {
-	openapi.RegisterFragment(openapi.Fragment{
-		Name: "iam_legacy_portal_header",
-		Operations: map[string]openapi.OperationOverride{
-			"GET /ui/header/user": {Summary: "查询兼容门户页头当前用户信息"},
-			"GET /ui/header/apps": {Summary: "查询兼容门户页头可访问环境应用列表"},
-		},
-	})
-}
 
 // The historical migration checksum is retained for installed databases.
 const legacyPortalIdentitySchema = `

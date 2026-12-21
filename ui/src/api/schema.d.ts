@@ -4841,12 +4841,6 @@ export interface APIPaths {
   "/system/upgrades/{id}/actions/retry": {
     post: { operationId: "postSystemUpgradesIdActionsRetry"; scope: "platform"; error: ErrorEnvelope };
   };
-  "/ui/header/apps": {
-    get: { operationId: "getUiHeaderApps"; scope: "authenticated"; error: ErrorEnvelope };
-  };
-  "/ui/header/user": {
-    get: { operationId: "getUiHeaderUser"; scope: "authenticated"; error: ErrorEnvelope };
-  };
 }
 
 export type APIPath = keyof APIPaths;

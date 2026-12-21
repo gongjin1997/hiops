@@ -1,4 +1,4 @@
-// Package web serves the embedded Hand Infra OPS React SPA and clean legacy-URL redirects (DESIGN.md 2.8 & P6-16).
+// Package web serves the embedded Hand Infra OPS React SPA.
 package web
 
 import (
@@ -7,12 +7,9 @@ import (
 	"io/fs"
 	"mime"
 	"net/http"
-	"net/url"
 	"path"
 	"strings"
 	"time"
-
-	"hiops/internal/httpx"
 )
 
 //go:embed all:dist
@@ -26,7 +23,7 @@ type spaSite struct {
 	files     fs.FS
 }
 
-// Handler returns the HTTP handler serving the embedded new SPA and legacy URL redirects.
+// Handler returns the HTTP handler serving the embedded new SPA.
 func Handler() http.Handler {
 	sub, err := fs.Sub(files, "dist")
 	if err != nil {
@@ -91,68 +88,9 @@ func (s *spaSite) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if target, ok := legacyRedirectTarget(p, r.URL.RawQuery); ok {
-		w.Header().Set("Cache-Control", "no-store")
-		http.Redirect(w, r, target, http.StatusSeeOther)
-		return
-	}
-
 	http.NotFound(w, r)
 }
 
-// legacyRedirectTarget maps retired portal URLs (迁移对照第 7 节) to canonical SPA routes
-// using centralized compatibility constants from internal/httpx.
-func legacyRedirectTarget(p, rawQuery string) (string, bool) {
-	prefix := httpx.LegacyPrefix
-	if p == httpx.LegacySSOPrefix+"-iam" || p == httpx.LegacySSOPrefix+"-iam/" || p == httpx.LegacySSOPrefix+"-iam/index.html" {
-		return withQuery("/login", rawQuery), true
-	}
-	if p != prefix && !strings.HasPrefix(p, prefix+"/") {
-		return "", false
-	}
-	rest := strings.TrimPrefix(p, prefix)
-	rest = strings.TrimSuffix(rest, "/index.html")
-	trimmed := strings.TrimSuffix(rest, "/")
-
-	switch trimmed {
-	case "", "/workspace":
-		return "/console", true
-	case "/login":
-		return withQuery("/login", rawQuery), true
-	case "/activate":
-		return "/login", true
-	case "/account":
-		return withQuery("/account", rawQuery), true
-	}
-
-	switch {
-	case strings.HasPrefix(rest, "/delivery"), strings.HasPrefix(rest, "/deployDelivers"):
-		return "/console/env/main/delivery/projects", true
-	case strings.HasPrefix(rest, "/appdeploy"):
-		return "/console/env/main/apps/templates", true
-	case strings.HasPrefix(rest, "/cmdb"):
-		return "/console/env/main/assets/hosts", true
-	case strings.HasPrefix(rest, "/config"):
-		return "/console/env/main/config/items", true
-	case strings.HasPrefix(rest, "/systemcfg"):
-		return "/console/admin/environments", true
-	case strings.HasPrefix(rest, "/nodemanage"):
-		return "/console/env/main/assets/nodes?notice=" + url.QueryEscape("原节点平台已下线，执行节点在这里"), true
-	case strings.HasPrefix(rest, "/"+httpx.LegacyPathSegment+"Iac"):
-		return "/console/env/main/home?notice=" + url.QueryEscape("该功能已下线"), true
-	}
-	return "", false
-}
-
-func withQuery(target, rawQuery string) string {
-	if rawQuery == "" {
-		return target
-	}
-	return target + "?" + rawQuery
-}
-
-// servePrecompressed returns the build-time .br or .gz sibling of an asset when the client
-// accepts it (DESIGN.md 9.8). Assets are content-hashed, so the compressed copy never goes stale.
 func (s *spaSite) servePrecompressed(w http.ResponseWriter, r *http.Request) bool {
 	name := strings.TrimPrefix(path.Clean(r.URL.Path), "/")
 	if !strings.HasPrefix(name, "assets/") {

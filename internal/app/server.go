@@ -1464,9 +1464,6 @@ func (s *Server) buildHandler() http.Handler {
 	iamSvc.RegisterNativeAccounts(m)
 	envSvc := s.EnvironmentService()
 	envSvc.RegisterSystemEnvironments(m)
-	s.registerDeclared(m, httpx.RouteSpec{Summary: "读取页头当前账号", Method: "GET", Pattern: "/ui/header/user", Scope: httpx.ScopeAuthenticated}, iamSvc.LegacyPortalCurrentUser)
-	s.registerDeclared(m, httpx.RouteSpec{Summary: "读取页头应用列表", Method: "GET", Pattern: "/ui/header/apps", Scope: httpx.ScopeAuthenticated}, iamSvc.LegacyPortalApps)
-	legacyRoutes := s.newLegacyRoutes()
 	auditPages := auditpkg.PageService{DB: s.DB, ProjectAuth: iamSvc.Project}
 	s.registerDeclared(m, httpx.RouteSpec{Summary: "分页查询当前环境的审计事件", Method: "GET", Pattern: "/environments/{project}/audit/page", Permission: perm.PermAuditLogRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, auditPages.ProjectAudit)
 	auditSearch := auditpkg.SearchService{DB: s.DB, PlatformAuth: iamSvc.Actor, ProjectAuth: iamSvc.Project}
@@ -1764,12 +1761,8 @@ func (s *Server) buildHandler() http.Handler {
 	notFoundAPI := func(w http.ResponseWriter, r *http.Request) { httpx.Fail(w, 404, "接口不存在") }
 	m.HandleFunc("/api/", notFoundAPI)
 	m.HandleFunc("/agent/", notFoundAPI)
-	m.HandleFunc(httpx.LegacyPrefix+"/api/", notFoundAPI)
+	m.HandleFunc(httpx.LegacyPrefix+"/", notFoundAPI)
 	m.Handle("/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if _, pattern := legacyRoutes.Handler(r); pattern != "" {
-			s.serveLegacyEnvironment(w, r, legacyRoutes)
-			return
-		}
 		site, _ := r.Context().Value(siteHandlerKey{}).(http.Handler)
 		if site == nil {
 			http.NotFound(w, r)
@@ -1780,9 +1773,7 @@ func (s *Server) buildHandler() http.Handler {
 			httpx.Fail(w, 405, "此资源只支持读取")
 			return
 		}
-		if s.gateOriginalDocument(w, r) {
-			site.ServeHTTP(w, r)
-		}
+		site.ServeHTTP(w, r)
 	}))
 	handler := auditpkg.RequestContextMiddleware(iamSvc.EnforceCSRF(observeSvc.Instrument(m)))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
