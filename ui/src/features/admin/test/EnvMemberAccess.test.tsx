@@ -161,3 +161,132 @@ it("错属的查找结果不能转为可保存账号", async () => {
   await click(C.save);
   expect(calls.every(c => c.method === "GET")).toBe(true);
 });
+
+const settings = (id: string) => `/api/v1/environments/${id}/settings`;
+const releaseGrant = (id: string) => ({
+  ...grant(id), permissions: ["env.settings:write"], envPermissions: ["env.settings:write"],
+});
+const data = (env: string) => ({
+  environments: [{ slug: "same", name: env + "目标", revision: 1 }],
+  applications: [{ slug: "same", name: env + "应用", description: "", revision: 1, archived: false }],
+});
+const E = msg.admin.env;
+
+it.each(["targets", "apps"])("管理级直达 %s 只请求本环境设置，切换页签时清空抽屉", async section => {
+  const { router } = mount(c => c.path === settings("a") ? Response.json(data("甲")) : undefined, releaseGrant("a"), section);
+  const targets = section === "targets";
+  await screen.findByText(targets ? "甲目标" : "甲应用");
+  expect(screen.queryByText(E.sections.basic)).toBeNull();
+  expect(screen.queryByText(E.sections.members)).toBeNull();
+  await click(targets ? E.targets.add : E.apps.add);
+  const drawer = await screen.findByRole("dialog");
+  fireEvent.change(within(drawer).getByLabelText(targets ? E.targets.slugLabel : E.apps.slugLabel), { target: { value: "draft-a" } });
+  const next = targets ? "apps" : "targets";
+  fireEvent.click(screen.getByRole("tab", { name: E.sections[next] }));
+  await screen.findByText(targets ? "甲应用" : "甲目标");
+  expect(router.state.location.pathname).toBe("/console/admin/environments/a/" + next);
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.queryByDisplayValue("draft-a")).toBeNull();
+  expect(calls.every(c => c.path === settings("a") && c.method === "GET")).toBe(true);
+});
+
+it.each([
+  grant("a"), grant("a", false), releaseGrant("b"),
+  { ...releaseGrant("a"), envPermissions: [] }, { ...releaseGrant("a"), permissions: [] },
+])("管理成员权、只读、其他环境和不完整授权均不能读取发布设置 %#", async nav => {
+  const { router } = mount(undefined, nav, "targets");
+  await screen.findByText(msg.shell.states.forbiddenBlockTitle);
+  await act(() => router.navigate("/console/admin/environments/a/apps"));
+  await screen.findByText(msg.shell.states.forbiddenBlockTitle);
+  expect(calls).toHaveLength(0);
+  expect(screen.queryByText(E.apps.add)).toBeNull();
+});
+
+it("有环境设置权仍不能进入平台基本信息", async () => {
+  mount(undefined, releaseGrant("a"), "basic");
+  await screen.findByText(msg.shell.states.forbiddenPageTitle);
+  expect(calls).toHaveLength(0);
+});
+
+it("同标识跨环境切换只显示新环境，旧环境迟回不得覆盖", async () => {
+  let finish!: (r: Response) => void;
+  const slow = new Promise<Response>(resolve => { finish = resolve; });
+  const { client, router } = mount(c => c.path === settings("a") ? slow : c.path === settings("b") ?
+    Response.json(data("乙")) : undefined, releaseGrant("a"), "targets");
+  await waitFor(() => expect(calls.some(c => c.path === settings("a"))).toBe(true));
+  act(() => { client.setQueryData(authKeys.navigation("b"), releaseGrant("b")); });
+  await act(() => router.navigate("/console/admin/environments/b/targets"));
+  await screen.findByText("乙目标");
+  expect(calls.find(c => c.path === settings("a"))?.signal?.aborted).toBe(true);
+  await act(async () => { finish(Response.json(data("甲"))); await slow; });
+  expect(screen.queryByText("甲目标")).toBeNull();
+  expect(screen.getByText("乙目标")).toBeTruthy();
+  expect(calls.map(c => c.path)).toEqual([settings("a"), settings("b")]);
+});
+
+it.each(["降级", "移出环境", "换到无权环境"])("%s 时卸载原应用列表和归档确认", async change => {
+  const { client, router } = mount(c => c.path === settings("a") ? Response.json(data("甲")) : undefined, releaseGrant("a"), "apps");
+  await screen.findByText("甲应用");
+  await click(E.apps.archive);
+  await screen.findByText(E.apps.archiveConfirm("甲应用"));
+  if (change === "降级") act(() => { client.setQueryData(authKeys.navigation("a"), grant("a", false)); });
+  if (change === "移出环境") act(() => { client.setQueryData(envKeys.list, [{ id: "b", name: "乙区" }]); });
+  if (change === "换到无权环境") await act(() => router.navigate("/console/admin/environments/b/apps"));
+  await screen.findByText(msg.shell.states.forbiddenBlockTitle);
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.queryByText("甲应用")).toBeNull();
+  expect(calls.map(c => c.path)).toEqual([settings("a")]);
+});
+
+it.each(["targets", "apps"])("重开 %s 抽屉清除上次失败提示，保存只刷新本环境的候选", async section => {
+  let failed = true;
+  const { client } = mount(c => {
+    if (c.path === settings("a")) return Response.json(data("甲"));
+    if (c.path === settings("a") + "/commands") return failed ?
+      Response.json({ error: { message: "标识已存在" } }, { status: 409 }) : Response.json({ id: "another" });
+  }, releaseGrant("a"), section);
+  const targets = section === "targets";
+  const field = targets ? "environment" : "application";
+  const keys = (id: string) => [[id, "config", "settings"], [id, "candidates", field, ""]];
+  for (const key of [...keys("a"), ...keys("b")]) client.setQueryData(key, []);
+  const editor = targets ? E.targets : E.apps;
+  const fill = async () => {
+    await click(editor.add);
+    const box = within(await screen.findByRole("dialog"));
+    const slug = box.getByLabelText(editor.slugLabel);
+    expect((slug as HTMLInputElement).value).toBe("");
+    expect(box.queryByText("标识已存在")).toBeNull();
+    fireEvent.change(slug, { target: { value: "another" } });
+    fireEvent.change(box.getByLabelText(editor.nameLabel), { target: { value: "新名称" } });
+    fireEvent.click(box.getByRole("button", { name: C.save }));
+  };
+  await fill();
+  await screen.findByText("标识已存在");
+  await click(C.cancel);
+  failed = false;
+  await fill();
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(calls.filter(c => c.method === "POST")).toHaveLength(2);
+  for (const key of keys("a")) expect(client.getQueryState(key)?.isInvalidated).toBe(true);
+  for (const key of keys("b")) expect(client.getQueryState(key)?.isInvalidated).toBe(false);
+});
+
+it("平台读权限沿用原详情和分区，读取权限不产生编辑入口", async () => {
+  const { client } = mount(undefined, grant("a", false), "targets");
+  await screen.findByText(msg.shell.states.forbiddenBlockTitle);
+  act(() => {
+    client.setQueryData(adminKeys.env("a"), { id: "a", name: "甲区", class: "staging" });
+    client.setQueryData(adminKeys.envIntegration("a", "k8s_cluster"), { enabled: false });
+    client.setQueryData(adminKeys.envSettings("a"), data("甲"));
+    client.setQueryData(authKeys.me, { user: { ...me.user, isAdmin: true } });
+    client.setQueryData(authKeys.navigation("a"), {
+      environmentId: "a", permissions: ["system.environment:read"], platformPermissions: ["system.environment:read"],
+      envPermissions: [], items: [],
+    });
+  });
+  await screen.findByText("甲目标");
+  expect(screen.getByText(E.sections.basic)).toBeTruthy();
+  expect(screen.queryByText(E.targets.add)).toBeNull();
+  expect(screen.queryByText(C.edit)).toBeNull();
+  expect(calls).toHaveLength(0);
+});

@@ -558,11 +558,13 @@ export function useEnvMembers(id: string, owner: string, allowed: () => boolean)
   });
 }
 
-export function useEnvSettings(id: string) {
+export function useEnvSettings(id: string, scope?: string) {
+  const key = adminKeys.envSettings(id);
   return useQuery({
-    queryKey: adminKeys.envSettings(id),
-    queryFn: () => api.get<EnvSettingsView>(`/environments/${enc(id)}/settings`),
+    queryKey: scope ? [...key, scope] : key,
+    queryFn: ({ signal }) => api.get<EnvSettingsView>(`/environments/${enc(id)}/settings`, { signal }),
     enabled: !!id,
+    ...(scope && { staleTime: 0, gcTime: 0, retry: false, refetchOnMount: "always" as const }),
   });
 }
 

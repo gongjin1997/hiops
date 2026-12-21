@@ -196,6 +196,10 @@ it("主动撤权（权限版本变化与失权响应）：已开页立即切无�
   expect(document.title).toContain("合规审计");
   fireEvent.click(screen.getByRole("button", { name: /华东生产/ }));
   expect(await screen.findByText("切换后停留在“合规审计”")).toBeTruthy();
+  for (const [label, section] of [["部署目标", "targets"], ["应用", "apps"], ["交付文件", "files"], ["成员", "members"]]) {
+    expect(screen.getByRole("link", { name: label }).getAttribute("href")).toBe("/console/admin/environments/main/" + section);
+  }
+  expect(screen.queryByRole("link", { name: "环境管理" })).toBeNull();
   fireEvent.keyDown(screen.getByRole("listbox", { name: "切换环境" }), { key: "Escape" });
 
   // 5. 服务端降权 manage -> read，回切标签页（focus）：无需手动刷新，审计页立即变无权限，侧栏移除审计菜单
@@ -214,6 +218,11 @@ it("主动撤权（权限版本变化与失权响应）：已开页立即切无�
   expect(screen.queryByText("审计正文与导出")).toBeNull();
   expect(screen.queryByRole("link", { name: "合规审计" })).toBeNull();
   expect(screen.queryByRole("link", { name: "审计日志" })).toBeNull();
+
+  fireEvent.click(screen.getByRole("button", { name: /华东生产/ }));
+  const options = await screen.findByRole("listbox", { name: "切换环境" });
+  expect(screen.queryByRole("link", { name: /^(部署目标|应用|交付文件|成员)$/ })).toBeNull();
+  fireEvent.keyDown(options, { key: "Escape" });
 
   // 6. 服务端移出 main 环境：立即显示“此环境已不可访问”，Logo 与“切换环境”按钮切往仍可访问的 dev 环境而非死循环回 main
   permVersion = "v4-removed";

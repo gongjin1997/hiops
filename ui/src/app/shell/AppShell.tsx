@@ -10,7 +10,7 @@ import { readPref, writePref } from "@/lib/prefs";
 import { api, enc, resetLastPermVersion, setUnauthenticatedHandler } from "@/lib/request/client";
 import { allPages, findNav, navHref } from "../nav";
 import { useAuthzSync } from "./authzSync";
-import { FilesTarget, MemberTarget } from "./EnvSwitcher";
+import { SettingsTarget, MemberTarget } from "./EnvSwitcher";
 import { Header } from "./Header";
 import { PageMetaProvider, usePageMeta, type Crumb } from "@/lib/page/meta";
 import { recordVisit, SearchPalette } from "./SearchPalette";
@@ -22,7 +22,7 @@ import { TabBar } from "./TabBar";
 
 export type ShellScope = "env" | "platform";
 
-const memberPath = "/console/admin/environments/:id/members";
+const memberPath = "/console/admin/environments/:id/:section";
 
 function isEditableTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
@@ -34,7 +34,8 @@ function isEditableTarget(target: EventTarget | null): boolean {
 export function AppShell({ scope }: { scope: ShellScope }) {
   const me = useMe();
   const qc = useQueryClient();
-  const memberEnv = useMatch(memberPath)?.params.id;
+  const section = useMatch(memberPath)?.params;
+  const memberEnv = section && ["members", "targets", "apps"].includes(section.section ?? "") ? section.id : undefined;
   const user = me.data?.user;
   const actorIdentity = user?.id ? JSON.stringify([user.subjectType, user.id]) : "";
   const prevActorRef = useRef(actorIdentity);
@@ -184,7 +185,7 @@ function ShellInner({ scope, memberEnv }: { scope: ShellScope; memberEnv?: strin
       out.push({ label: msg.shell.header.manual });
     } else if (location.pathname.startsWith("/console/components")) {
       out.push({ label: msg.shell.nav.components });
-    } else if (current && resolvedCurrent) {
+    } else if (current && resolvedCurrent && (!memberEnv || permissions.has("system.environment:read"))) {
       if (current.item && resolvedCurrent.itemLabel) {
         out.push({ label: resolvedCurrent.groupLabel });
         out.push({ label: resolvedCurrent.itemLabel, to: navHref(current.group, current.item, env) });
@@ -194,7 +195,7 @@ function ShellInner({ scope, memberEnv }: { scope: ShellScope; memberEnv?: strin
     }
     if (granted) for (const c of extra) out.push(c);
     return out;
-  }, [location.pathname, current, resolvedCurrent, extra, env, granted]);
+  }, [location.pathname, current, resolvedCurrent, extra, env, granted, memberEnv, permissions]);
   const stayWhere = resolvedCurrent
     ? (resolvedCurrent.itemLabel ? `${resolvedCurrent.groupLabel} › ${resolvedCurrent.itemLabel}` : resolvedCurrent.groupLabel)
     : undefined;
@@ -247,7 +248,7 @@ function ShellInner({ scope, memberEnv }: { scope: ShellScope; memberEnv?: strin
   return (
     <div className={collapsed ? s.collapsed : undefined}>
       <MemberTarget.Provider value={currentEnv && !permissions.has("system.environment:read") && granted?.envPermissions?.includes("env.member:write") && permissions.has("env.member:write") ? env : undefined}>
-        <FilesTarget.Provider value={currentEnv && granted?.envPermissions?.includes("env.settings:write") &&
+        <SettingsTarget.Provider value={currentEnv && granted?.envPermissions?.includes("env.settings:write") &&
           permissions.has("env.settings:write") ? env : undefined}>
           <Header
             crumbs={crumbs}
@@ -263,7 +264,7 @@ function ShellInner({ scope, memberEnv }: { scope: ShellScope; memberEnv?: strin
             onOpenEnvSwitcher={checkAuthz}
             narrow={narrow}
           />
-        </FilesTarget.Provider>
+        </SettingsTarget.Provider>
       </MemberTarget.Provider>
       {routerNav.state === "loading" && <div className={s.progress} role="progressbar" aria-label={msg.common.loading} />}
       {narrow ? (
