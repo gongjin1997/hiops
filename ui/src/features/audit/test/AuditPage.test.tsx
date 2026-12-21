@@ -68,3 +68,22 @@ it("服务端缺少首屏范围时可以看详情，不能从新范围导出", a
   await screen.findByText("验收管理");
   expect(screen.getByRole("button", { name: "导出全部" })).toHaveProperty("disabled", true);
 });
+
+it("同一个筛选面板可以同时提交主体、对象、动作和结果", async () => {
+  const calls = mount();
+  await screen.findByText("验收管理");
+  fireEvent.click(screen.getByRole("button", { name: "更多筛选" }));
+  const apply = await screen.findByRole("button", { name: "应用筛选" });
+  const form = apply.closest("form")!;
+  const filters = { actor: "验收管理", object: "audit-host", action: "cmdb.host.create" };
+  for (const [id, value] of Object.entries(filters)) {
+    fireEvent.change(form.querySelector(`#${id}`)!, { target: { value } });
+  }
+  const outcome = form.querySelector("#outcome");
+  expect(outcome).toBeTruthy();
+  fireEvent.mouseDown(outcome!);
+  fireEvent.click(await screen.findByText("失败"));
+  fireEvent.click(apply);
+  await waitFor(() => expect(calls).toHaveLength(2));
+  expect(Object.fromEntries(calls[1])).toMatchObject({ ...filters, resourceType: "cmdb", outcome: "failure" });
+});

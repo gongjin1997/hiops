@@ -10,13 +10,12 @@ import { msg } from "@/i18n";
 import { CodeViewer } from "@/components/Code/Code";
 import { useRequiredEnvId } from "@/lib/env";
 import { useCursorPager, useListState, useWindowQuery } from "@/lib/list";
-import { labelOf, statusOptions } from "@/lib/status";
+import { labelOf } from "@/lib/status";
 import { formatAuditAction, formatAuditActor, formatAuditObject, formatAuditResourceType, isLongAuditId } from "@/lib/audit/format";
 import { identity, useEnvAuditLogs, type EnvAuditEntry, type Scope } from "../api";
 import { type Column, CopyText, DataTable, DescriptionList, ForbiddenState, FormDrawer, Mono, Notice, PageLoading, Person, rangeToQuery, RowActions, SectionTitle, Status, StatusBadge, Time, TIME_WIDTH, TimeRangeFilter } from "@/foundation";
 
 const T = msg.audit;
-const OUTCOME_OPTIONS = statusOptions("auditOutcome", ["success", "failure", "denied"]);
 
 export function AuditPage() {
   const env = useRequiredEnvId();
@@ -56,11 +55,13 @@ function Results({ list, scope, zone, generation, reload, revoke }: Props) {
   });
   const query = { q: list.q || undefined, ...fields, ...window };
   const change = useWindowQuery(relative);
+  const [exportStatus, setExportStatus] = useState("");
   const [first, setFirst] = useState<string>();
   const logs = useEnvAuditLogs(scope, query, list.before, generation, list.before ? undefined : first);
   const data = logs.error || logs.isFetching ? undefined : logs.data;
   const next = data?.next;
   const pager = useCursorPager({ ...list, setBefore: before => {
+    setExportStatus("");
     if (!before) setFirst(data?.first);
     change({ before, ...window, range: range ?? (relative ? "7d" : "custom") }, true);
   } }, next);
@@ -109,15 +110,9 @@ function Results({ list, scope, zone, generation, reload, revoke }: Props) {
         id="audit.logs"
         toolbar={{
           search: { value: list.q, onChange: q => change({ q: q.trim() }), placeholder: T.search },
-          filters: [{
-            key: "outcome",
-            label: T.outcome,
-            value: list.filters.outcome,
-            onChange: outcome => change({ outcome }),
-            options: OUTCOME_OPTIONS,
-          }],
           moreFilters: <MoreFilters values={fields} change={change} />,
-          actions: <ExportButton key={list.before} scope={scope} query={query} first={canRestart ? data?.first : undefined} revoke={revoke}
+          actions: <ExportButton key={list.before} scope={scope} query={query} first={canRestart ? data?.first : undefined}
+            setStatus={setExportStatus} revoke={revoke}
             disabled={!data?.items.length || !!incomplete} />,
           filtered: list.filtered,
           onReset: list.reset,
@@ -135,6 +130,7 @@ function Results({ list, scope, zone, generation, reload, revoke }: Props) {
         }}
         notice={
           <>
+            {exportStatus && <Notice type={exportStatus === L.failed ? "error" : "info"}>{exportStatus}</Notice>}
             {!!data?.items.length && !canRestart && !incomplete && <Notice type="warning">{L.noExport}</Notice>}
             {incomplete && <Notice type="warning">{L.legacy}</Notice>}
             {logs.error && list.before && <Button onClick={refresh}>{L.firstPage}</Button>}
