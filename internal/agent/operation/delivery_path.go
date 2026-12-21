@@ -10,10 +10,14 @@ import (
 	"syscall"
 )
 
-// Walk an already validated absolute path, pinning each directory. Do not
-// follow a symlink into another tree, or chmod an existing directory. Keep
-// the final parent open for the temporary file, checks and atomic rename.
+// Walk an already validated absolute path, pinning each directory. Links in
+// the existing part are resolved first; never chmod an existing directory.
+// Keep the final parent open for the temporary file, checks and atomic rename.
 func openDeliveryParent(path string) (*os.Root, string, error) {
+	path, err := resolveDeliveryPath(path)
+	if err != nil {
+		return nil, "", err
+	}
 	parent, err := os.OpenRoot("/")
 	if err != nil {
 		return nil, "", err
@@ -30,6 +34,33 @@ func openDeliveryParent(path string) (*os.Root, string, error) {
 		parent = child
 	}
 	return parent, filepath.Base(path), nil
+}
+
+// resolveDeliveryPath follows symbolic links the way cp and mkdir -p do
+// (D62): a target under /opt/app/current lands in the release it points to,
+// and a linked file is replaced where the link points. Only the part that
+// exists is resolved; the rest is created as plain directories.
+func resolveDeliveryPath(target string) (string, error) {
+	existing, rest := target, ""
+	for {
+		_, err := os.Lstat(existing)
+		if err == nil {
+			break
+		}
+		if !errors.Is(err, os.ErrNotExist) && !errors.Is(err, syscall.ENOTDIR) {
+			return "", err
+		}
+		rest = filepath.Join(filepath.Base(existing), rest)
+		existing = filepath.Dir(existing)
+	}
+	resolved, err := filepath.EvalSymlinks(existing)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return "", basicFileError("目标路径里的链接指向不存在的位置")
+		}
+		return "", err
+	}
+	return filepath.Join(resolved, rest), nil
 }
 
 func openDeliveryDir(parent *os.Root, part string) (*os.Root, error) {

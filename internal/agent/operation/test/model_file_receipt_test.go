@@ -177,11 +177,42 @@ func TestAbsoluteFileDispatch(t *testing.T) {
 	if matches, _ := filepath.Glob(filepath.Join(filepath.Dir(file), ".hiops-*")); len(matches) > 0 {
 		t.Fatal("temporary file left behind")
 	}
-	if err := os.Symlink(filepath.Dir(file), filepath.Join(dir, "link")); err != nil {
+	// Links in the path are followed like cp and mkdir -p: an absolute link
+	// to a directory (/opt/app/current), a relative one, and a linked file,
+	// which is replaced where it points and stays a link. A link to nowhere
+	// fails and says so.
+	reset := func() {
+		t.Helper()
+		if err := os.WriteFile(file, []byte("keep"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, link := range []struct{ name, target string }{
+		{"current", filepath.Dir(file)}, {"relative", filepath.Join("delivery", "sub")}, {"file-link.txt", file},
+	} {
+		if err := os.Symlink(link.target, filepath.Join(dir, link.name)); err != nil {
+			t.Fatal(err)
+		}
+		reset()
+		work.Path = filepath.Join(dir, link.name)
+		if link.name != "file-link.txt" {
+			work.Path = filepath.Join(work.Path, "file.txt")
+		}
+		run(true)
+		if b, err := os.ReadFile(file); err != nil || !bytes.Equal(b, data) {
+			t.Fatalf("write through %s did not reach the linked file", link.name)
+		}
+		if info, err := os.Lstat(filepath.Join(dir, link.name)); err != nil || info.Mode()&os.ModeSymlink == 0 {
+			t.Fatalf("link %s was replaced", link.name)
+		}
+	}
+	if err := os.Symlink(filepath.Join(dir, "absent"), filepath.Join(dir, "dangling")); err != nil {
 		t.Fatal(err)
 	}
-	work.Path = filepath.Join(dir, "link", "file.txt")
-	run(false)
+	work.Path = filepath.Join(dir, "dangling", "file.txt")
+	if result, _ := a.ApplyBasicOperation(t.Context(), &work); result.Success || result.Message != "目标路径里的链接指向不存在的位置" {
+		t.Fatalf("link to nowhere: %v %s", result.Success, result.Message)
+	}
 	work.Path = file
 	work.Kind = "pushfile"
 	run(false)
