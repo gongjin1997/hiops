@@ -406,9 +406,9 @@ func TestCanonicalRoutePrefixesAndLegacyAgentCompatibility(t *testing.T) {
 		if rec.Header().Get("Cache-Control") != "no-store" {
 			t.Fatalf("GET %s: Cache-Control=%q want=no-store", p, rec.Header().Get("Cache-Control"))
 		}
-		// Legacy /api/v1 alias must keep serving identically during transition.
+		// Retired aliases must not fall through to an active API or page.
 		alias := legacyAPIV1Prefix + strings.TrimPrefix(p, apiV1Prefix)
-		identityRequest(t, h, http.MethodGet, alias, nil, cookie, http.StatusOK, nil)
+		identityRequest(t, h, http.MethodGet, alias, nil, cookie, http.StatusNotFound, nil)
 	}
 
 	// Unknown /api/ and /agent/ paths must return JSON 404 with no-store.
@@ -420,7 +420,7 @@ func TestCanonicalRoutePrefixesAndLegacyAgentCompatibility(t *testing.T) {
 		}
 	}
 
-	// 3. Register a node via /api/v1 and verify BOTH /agent/v1/... and legacy node aliases work.
+	// 3. Register a node via /api/v1 and verify canonical and retired aliases separately.
 	var created struct {
 		ID    string `json:"id"`
 		Token string `json:"token"`
@@ -446,7 +446,7 @@ func TestCanonicalRoutePrefixesAndLegacyAgentCompatibility(t *testing.T) {
 		return rec
 	}
 
-	// Every polling endpoint must succeed on both canonical /agent/v1/... and legacy prefix.
+	// The canonical polling endpoints continue to serve agents.
 	agentPollCases := []struct {
 		suffix string
 		body   string
@@ -458,10 +458,16 @@ func TestCanonicalRoutePrefixesAndLegacyAgentCompatibility(t *testing.T) {
 		{"/installed-services/claim", ""},
 		{"/peer-probes/claim", ""},
 	}
+	wantStatus := func(prefix string) int {
+		if prefix == legacyAgentPrefix {
+			return http.StatusNotFound
+		}
+		return http.StatusOK
+	}
 	for _, tc := range agentPollCases {
 		for _, prefix := range []string{agentAPIPrefix, legacyAgentPrefix} {
 			rec := callAgent(http.MethodPost, prefix+tc.suffix, tc.body)
-			if rec.Code != http.StatusOK {
+			if rec.Code != wantStatus(prefix) {
 				t.Fatalf("POST %s%s: status=%d body=%s", prefix, tc.suffix, rec.Code, rec.Body.String())
 			}
 			if rec.Header().Get("Cache-Control") != "no-store" {
@@ -470,16 +476,16 @@ func TestCanonicalRoutePrefixesAndLegacyAgentCompatibility(t *testing.T) {
 		}
 	}
 
-	// Verify inventory submission on both canonical and legacy node paths.
+	// The canonical inventory route is the only active one.
 	invBody := `{"hostname":"prefix-node-01","os":"linux","arch":"amd64","cpuCount":2}`
 	for _, prefix := range []string{agentAPIPrefix, legacyAgentPrefix} {
 		rec := callAgent(http.MethodPost, prefix+"/inventory", invBody)
-		if rec.Code != http.StatusOK {
+		if rec.Code != wantStatus(prefix) {
 			t.Fatalf("POST %s/inventory: status=%d body=%s", prefix, rec.Code, rec.Body.String())
 		}
 	}
 
-	// Verify enrollment and task routes are bound (not generic 404) on both canonical and legacy paths.
+	// Verify enrollment and task routes are bound (not generic 404) only on canonical paths.
 	boundChecks := []struct {
 		method string
 		suffix string
@@ -500,7 +506,11 @@ func TestCanonicalRoutePrefixesAndLegacyAgentCompatibility(t *testing.T) {
 	for _, tc := range boundChecks {
 		for _, prefix := range []string{agentAPIPrefix, legacyAgentPrefix} {
 			rec := callAgent(tc.method, prefix+tc.suffix, `{}`)
-			if rec.Code == http.StatusNotFound && strings.Contains(rec.Body.String(), "接口不存在") {
+			if prefix == legacyAgentPrefix {
+				if rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), "接口不存在") {
+					t.Fatalf("retired route %s %s: %d %s", tc.method, tc.suffix, rec.Code, rec.Body)
+				}
+			} else if rec.Code == http.StatusNotFound && strings.Contains(rec.Body.String(), "接口不存在") {
 				t.Fatalf("%s %s%s fell through to 404 fallback", tc.method, prefix, tc.suffix)
 			}
 		}
@@ -2403,5 +2413,79 @@ func TestRetentionPurgesOldExecutionAndDeliveryEventsPostgres(t *testing.T) {
 	}
 	if n := count(`SELECT count(*) FROM exec_runs WHERE id LIKE 'f12-%'`) + count(`SELECT count(*) FROM delivery_v2_projects WHERE id LIKE 'f12-%'`); n != 5 {
 		t.Fatalf("runs or projects were removed: %d left", n)
+	}
+}
+
+// TestRetiredHTTPEntrypointsPostgres exercises the isolated retirement build.
+// Keep the old compatibility tests intact for the transition build.
+func TestRetiredHTTPEntrypointsPostgres(t *testing.T) {
+	db := environmentTestDB(t)
+	const password = "p801-local-fixture-only"
+	s, err := New(t.Context(), db, Options{AdminPassword: password})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { closeProjectionScopes(s) })
+	h := s.Handler(web.Handler())
+	login := identityRequest(t, h, "POST", "/api/v1/login", map[string]string{"username": "admin", "password": password}, nil, 200, nil)
+	var session *http.Cookie
+	for _, c := range login.Result().Cookies() {
+		if c.Name == httpx.SessionCookieName {
+			session = c
+		}
+	}
+	if session == nil {
+		t.Fatal("missing test session")
+	}
+	for _, path := range []string{"/console", "/api/v1/me", "/api/v1/environments", "/api/v1/environments/main/nodes", "/api/v1/environments/main/delivery/projects", "/api/v1/system/upgrades"} {
+		identityRequest(t, h, "GET", path, nil, session, 200, nil)
+	}
+
+	var node struct{ ID, Token string }
+	identityRequest(t, h, "POST", "/api/v1/environments/main/nodes", map[string]string{
+		"name": "retire-test", "environment": "development", "address": "192.0.2.10",
+	}, session, 201, &node)
+	for _, suffix := range []string{"/claim", "/heartbeat", "/operations/claim", "/provision/claim", "/lifecycle/claim", "/installed-services/claim", "/peer-probes/claim"} {
+		for _, prefix := range []string{agentAPIPrefix, legacyAgentPrefix} {
+			req := httptest.NewRequest("POST", prefix+suffix, nil)
+			req.Header.Set("X-Node-ID", node.ID)
+			req.Header.Set("Authorization", "Bearer "+node.Token)
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			if (prefix == agentAPIPrefix && rec.Code/100 != 2) || (prefix == legacyAgentPrefix && rec.Code != 404) {
+				t.Errorf("%s%s returned %d", prefix, suffix, rec.Code)
+			}
+		}
+	}
+	envDB := mainEnvDB(t, s)
+	if _, err := envDB.Exec(`INSERT INTO delivery_projects(id,name,version,status) VALUES('historical','previous','1.0','sucess');
+INSERT INTO delivery_project_progresses(id,deploy_preparation,operate_history) VALUES('historical','{"saved":true}','[]')`); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"/healthy", httpx.LegacyPrefix + "/", legacyAPIV1Prefix + "/me",
+		"/api/v1/projects/main/nodes", "/api/v1/ui/header/user", "/api/v1/ui/header/apps",
+		wire.Prefix, wire.Prefix + "/progress", wire.FoundationAPI + "basicom/job/log?jobOid=historical",
+		wire.RuleModelPrefix + "pacakge/statistatus",
+		contract.GroupPrefix + "/dwnloadsFIleSlice/group/0/10",
+		httpx.LegacyPrefix + "/model/api/platform/getDeoloyServiceList/historical",
+	} {
+		identityRequest(t, h, "GET", path, nil, session, 404, nil)
+	}
+	for _, method := range []string{"PUT", "DELETE"} {
+		identityRequest(t, h, method, wire.Prefix+"?id=historical", nil, session, 404, nil)
+	}
+	for _, path := range []string{
+		wire.Prefix, wire.Prefix + "/update/stage/status",
+		wire.Prefix + "/progress/preparation", wire.Prefix + "/progress/preparation/globalparam/from",
+		wire.Prefix + "/progress/preparation/globalparam/to", wire.Prefix + "/progress/deploy", wire.Prefix + "/progress/check",
+		wire.Prefix + "/progress/history", wire.Prefix + "/progress/cancel", wire.Prefix + "/progress/success", wire.Prefix + "/progress/fail",
+		wire.FoundationAPI + "project/uploadImage", contract.StackPrefix + "/querAppConfig",
+		originalConnection, originalSaltAPI + "/login", originalSaltAPI,
+	} {
+		identityRequest(t, h, "POST", path, map[string]string{"id": "historical", "stage": "changed"}, session, 404, nil)
+	}
+	var status, progress string
+	if err := envDB.QueryRow(`SELECT p.status,r.deploy_preparation FROM delivery_projects p JOIN delivery_project_progresses r USING(id) WHERE p.id='historical'`).Scan(&status, &progress); err != nil || status != "sucess" || progress != `{"saved":true}` {
+		t.Fatalf("historical project changed: %v", err)
 	}
 }

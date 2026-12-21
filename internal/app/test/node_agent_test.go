@@ -384,7 +384,7 @@ func exercisePeerSource(t *testing.T, check func(*testing.T, peerSample)) {
 		case <-tick.C:
 		}
 	}
-	request := func(method, path string, data portalInput, want int) portalInput {
+	call := func(handler http.Handler, method, path string, data portalInput, want int) portalInput {
 		t.Helper()
 		raw, err := json.Marshal(data)
 		if err != nil {
@@ -394,21 +394,34 @@ func exercisePeerSource(t *testing.T, check func(*testing.T, peerSample)) {
 		req.Header.Set("Content-Type", "application/json")
 		req.AddCookie(admin)
 		w := httptest.NewRecorder()
-		h.ServeHTTP(w, req)
+		handler.ServeHTTP(w, req)
 		var result portalInput
 		if w.Code != want || json.Unmarshal(w.Body.Bytes(), &result) != nil {
 			t.Fatalf("%s %s: HTTP %d %s", method, path, w.Code, w.Body)
 		}
 		return result
 	}
+	request := func(method, path string, data portalInput, want int) portalInput {
+		t.Helper()
+		return call(h, method, path, data, want)
+	}
 	permit := func(number int) {
 		t.Helper()
 		request("PUT", httpx.APIV1Prefix+"/environments/main/nodes/peer-source/peer-permits", portalInput{"targetNode": "peer-target", "port": number}, 200)
 	}
 
+	// A separate in-process mux exercises the retained legacy adapter with
+	// its real environment and session checks. It is never served by the web
+	// listener. TestRetiredHTTPEntrypointsPostgres checks the public 404s.
+	scoped, err := s.OpenEnvironment(ctx, "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	compatibility := http.NewServeMux()
+	scoped.NodeService().RegisterOriginalAgentAPI(compatibility)
 	original := func(path string, data portalInput) portalInput {
 		t.Helper()
-		return request("POST", path, data, 200)
+		return call(compatibility, "POST", path, data, 200)
 	}
 	check(t, peerSample{db: db, request: request, original: original, permit: permit, accepted: &accepted, denied: &deniedConnections, listener: allowed, port: port, deniedPort: deniedPort, ctx: ctx})
 }
@@ -1682,10 +1695,20 @@ func TestNodeRuntimeReportPostgres(t *testing.T) {
 	read("stale", "agent-v1")
 	poll(agentproto.HeartbeatPath, reg.Token, "private-marker", 204)
 	read("unknown", "agent-v1")
-	poll(legacyAgentPrefix+"/claim", reg.Token, "", 200)
-	legacy := read("unknown", "legacy")
+	// Historical evidence survives retirement. A rejected legacy poll cannot
+	// create or change any node observation.
+	before404 := read("unknown", "agent-v1")
+	poll(legacyAgentPrefix+"/claim", reg.Token, "", 404)
+	rejected := read("unknown", "agent-v1")
+	if rejected.LastLegacyPollAt != nil || !rejected.ObservedAt.Equal(*before404.ObservedAt) {
+		t.Fatal("retired path recorded a poll")
+	}
+	if _, err = s.DB.Exec("UPDATE node_agents SET last_legacy_poll_at=now()-interval '1 day' WHERE id=$1", reg.ID); err != nil {
+		t.Fatal(err)
+	}
+	legacy := read("unknown", "agent-v1")
 	if legacy.LastLegacyPollAt == nil {
-		t.Fatal("old protocol not observed")
+		t.Fatal("previous observation missing")
 	}
 	if err := c.Heartbeat(t.Context()); err != nil {
 		t.Fatal(err)

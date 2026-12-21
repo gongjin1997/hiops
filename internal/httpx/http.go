@@ -12,8 +12,6 @@ import (
 	"strings"
 	"time"
 
-	"hiops/internal/agentproto"
-
 	"github.com/lib/pq"
 )
 
@@ -89,24 +87,9 @@ func ReadLimit(w http.ResponseWriter, r *http.Request, fallback, limitMax int) (
 	return n, true
 }
 
-// handleAPI mounts a canonical /api/v1 route and an optional compatibility prefix alias.
-// Unexported so every /api/v1 route must register via RegisterAPI or RegisterEnvAPI with
-// a declared RouteSpec (P5-01, 2026-12-09 审计建议 3).
-func handleAPI(m *http.ServeMux, legacyPrefix, method, suffix string, h http.HandlerFunc) {
-	m.HandleFunc(method+" "+APIV1Prefix+suffix, h)
-	if legacyPrefix != "" {
-		m.HandleFunc(method+" "+legacyPrefix+suffix, h)
-	}
-}
-
-// HandleAgentRoute registers a canonical /agent/v1 route and an optional legacy agent prefix alias.
-func HandleAgentRoute(m *http.ServeMux, legacyAgentPrefix, method, agentPath string, h http.HandlerFunc) {
+// HandleAgentRoute registers the current node protocol path only.
+func HandleAgentRoute(m *http.ServeMux, _ string, method, agentPath string, h http.HandlerFunc) {
 	m.HandleFunc(method+" "+agentPath, h)
-	if legacyAgentPrefix != "" {
-		if suffix, ok := strings.CutPrefix(agentPath, agentproto.APIPrefix); ok {
-			m.HandleFunc(method+" "+legacyAgentPrefix+suffix, h)
-		}
-	}
 }
 
 type observationKey struct{}

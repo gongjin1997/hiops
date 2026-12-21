@@ -69,22 +69,20 @@ type RouteAuthorizer func(spec RouteSpec, next http.HandlerFunc) http.HandlerFun
 // RouteRegistry records every declared /api/v1 route and applies unified authorization
 // and optional idempotency middleware.
 type RouteRegistry struct {
-	mu           sync.Mutex
-	legacyPrefix string
-	authorizer   RouteAuthorizer
-	idemDB       *sql.DB
-	idemTTL      time.Duration
-	idemScope    func(*http.Request) string
-	specs        []RouteSpec
-	legacySpecs  []RouteSpec
+	mu          sync.Mutex
+	authorizer  RouteAuthorizer
+	idemDB      *sql.DB
+	idemTTL     time.Duration
+	idemScope   func(*http.Request) string
+	specs       []RouteSpec
+	legacySpecs []RouteSpec
 }
 
-// NewRouteRegistry creates a per-server route registry with optional legacy /api/v1 alias prefix
+// NewRouteRegistry creates a per-server route registry
 // and unified IAM authorization middleware.
-func NewRouteRegistry(legacyPrefix string, authorizer RouteAuthorizer) *RouteRegistry {
+func NewRouteRegistry(_ string, authorizer RouteAuthorizer) *RouteRegistry {
 	return &RouteRegistry{
-		legacyPrefix: legacyPrefix,
-		authorizer:   authorizer,
+		authorizer: authorizer,
 	}
 }
 
@@ -119,7 +117,7 @@ func validateRouteSpec(kind string, spec RouteSpec) {
 
 // RegisterAPI validates and mounts a declared /api/v1 route on m.
 // Routes lacking an explicit scope or permission panic immediately at startup (P5-01).
-func RegisterAPI(m *http.ServeMux, reg *RouteRegistry, legacyPrefix string, spec RouteSpec, h http.HandlerFunc) {
+func RegisterAPI(m *http.ServeMux, reg *RouteRegistry, _ string, spec RouteSpec, h http.HandlerFunc) {
 	spec = normalizeRouteSpec(spec)
 	validateRouteSpec("api", spec)
 	if reg != nil {
@@ -133,16 +131,11 @@ func RegisterAPI(m *http.ServeMux, reg *RouteRegistry, legacyPrefix string, spec
 		if reg.authorizer != nil {
 			h = reg.authorizer(spec, h)
 		}
-		if legacyPrefix == "" {
-			legacyPrefix = reg.legacyPrefix
-		}
 	}
-	handleAPI(m, legacyPrefix, spec.Method, spec.Pattern, h)
+	m.HandleFunc(spec.Method+" "+APIV1Prefix+spec.Pattern, h)
 }
 
-// RegisterEnvAPI registers both canonical /environments/{project}<suffix> and compatibility
-// /projects/{project}<suffix> routes with the same declared authorization spec.
-// Only the canonical /environments/{project}<suffix> entry is recorded in the route registry.
+// RegisterEnvAPI registers only the environment-scoped path.
 func RegisterEnvAPI(m *http.ServeMux, reg *RouteRegistry, legacyPrefix string, spec RouteSpec, h http.HandlerFunc) {
 	suffix := spec.Pattern
 	if !strings.HasPrefix(suffix, "/") {
@@ -158,16 +151,6 @@ func RegisterEnvAPI(m *http.ServeMux, reg *RouteRegistry, legacyPrefix string, s
 	}
 	RegisterAPI(m, reg, legacyPrefix, canonical, h)
 
-	alias := canonical
-	alias.Pattern = "/projects/{project}" + suffix
-	wrapped := h
-	if reg != nil && reg.authorizer != nil {
-		wrapped = reg.authorizer(alias, h)
-	}
-	if legacyPrefix == "" && reg != nil {
-		legacyPrefix = reg.legacyPrefix
-	}
-	handleAPI(m, legacyPrefix, alias.Method, alias.Pattern, wrapped)
 }
 
 // RegisterLegacy mounts a legacy route directly on spec.Pattern with unified IAM authorization
