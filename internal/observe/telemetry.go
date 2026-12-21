@@ -336,6 +336,18 @@ func (s *Service) readIncidents(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
 		return
 	}
+	q := r.URL.Query()
+	state, checkID := q.Get("state"), q.Get("checkId")
+	if len(q["state"]) > 1 || len(q["checkId"]) > 1 || strings.ContainsRune(checkID, 0) || len(checkID) > 256 {
+		httpx.Fail(w, http.StatusBadRequest, "告警筛选条件无效")
+		return
+	}
+	switch state {
+	case "", "active", "open", "acknowledged", "closed", "resolved":
+	default:
+		httpx.Fail(w, http.StatusBadRequest, "告警状态无效")
+		return
+	}
 	ctx, p := r.Context(), r.PathValue("project")
 	if e := s.SyncIncidents(ctx, p); e != nil {
 		httpx.InternalError(w, e)
@@ -347,7 +359,12 @@ func (s *Service) readIncidents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
-	out, e := store.ProjectRows(ctx, tx, incidentSelect+"ORDER BY i.id DESC LIMIT 300", p)
+	// Apply the metric's scope before the recent-history cap. A later
+	// recovery must not displace an older incident still being handled.
+	out, e := store.ProjectRows(ctx, tx, incidentSelect+`
+ AND ($2='' OR i.state=$2 OR ($2='active' AND i.state IN ('open','acknowledged')))
+ AND ($3='' OR (i.kind='service_check' AND i.source_id=$3))
+ ORDER BY i.id DESC LIMIT 300`, p, state, checkID)
 	if e != nil {
 		httpx.InternalError(w, e)
 		return
