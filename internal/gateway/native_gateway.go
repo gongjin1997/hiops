@@ -683,7 +683,9 @@ func (s *NativeService) listRules(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback()
 	items := []UnifiedRuleView{}
-	e = s.runEnvTx(ctx, tx, p, false, func(_ string) error {
+	var callerAppID string
+	e = s.runEnvTx(ctx, tx, p, false, func(appID string) error {
+		callerAppID = appID
 		var err error
 		items, err = scanUnifiedRules(ctx, tx, where, args...)
 		return err
@@ -695,7 +697,9 @@ func (s *NativeService) listRules(w http.ResponseWriter, r *http.Request) {
 		httpx.InternalError(w, e)
 		return
 	}
-	httpx.WriteJSON(w, 200, map[string]any{"items": items, "total": len(items)})
+	// This is the platform binding used by gatewayInvoke for sessions and
+	// personal tokens. Deployment slugs and rule owners are separate data.
+	httpx.WriteJSON(w, 200, map[string]any{"envId": p, "callerAppId": callerAppID, "items": items, "total": len(items)})
 }
 
 func (s *NativeService) getRule(w http.ResponseWriter, r *http.Request) {
@@ -721,7 +725,9 @@ func (s *NativeService) getRule(w http.ResponseWriter, r *http.Request) {
 	var item UnifiedRuleView
 	var monitor *MonitorStats
 	found := false
-	e = s.runEnvTx(ctx, tx, p, false, func(_ string) error {
+	var callerAppID string
+	e = s.runEnvTx(ctx, tx, p, false, func(appID string) error {
+		callerAppID = appID
 		list, err := scanUnifiedRules(ctx, tx, " AND id = $1", id)
 		if err != nil || len(list) == 0 {
 			return err
@@ -739,7 +745,7 @@ func (s *NativeService) getRule(w http.ResponseWriter, r *http.Request) {
 		httpx.InternalError(w, e)
 		return
 	}
-	httpx.WriteJSON(w, 200, map[string]any{"rule": item, "monitor": monitor})
+	httpx.WriteJSON(w, 200, map[string]any{"envId": p, "callerAppId": callerAppID, "rule": item, "monitor": monitor})
 }
 
 func (s *NativeService) gatewaySave(w http.ResponseWriter, r *http.Request) {
@@ -1568,8 +1574,16 @@ func (s *NativeService) getCallAPI(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, 200, item)
 }
 
-func authorizeExternalCaller(rule resolvedRule, subjectType string, actor httpx.Actor, envAppID, claimedCallerApp string) error {
-	claimedCallerApp = strings.TrimSpace(claimedCallerApp)
+func authorizeExternalCaller(rule resolvedRule, subjectType string, actor httpx.Actor, envAppID string, claims []string) error {
+	// A caller header is only a consistency check. Do not let the first of
+	// multiple claims hide a conflicting value in either dispatcher.
+	if len(claims) > 1 {
+		return &httpx.ReleaseError{Status: 403, Message: "请勿重复声明调用方应用"}
+	}
+	var claimedCallerApp string
+	if len(claims) == 1 {
+		claimedCallerApp = strings.TrimSpace(claims[0])
+	}
 	if subjectType == perm.SubjectServiceAccount {
 		// Service accounts do not have a platform-registered app binding; never accept
 		// client-supplied X-Caller-App to grant or spoof app identity (方案 6.9 / 问题 18).
@@ -1618,7 +1632,6 @@ func (s *NativeService) gatewayInvoke(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, p, ruleRef := r.Context(), r.PathValue("project"), r.PathValue("rule")
 	callerType := iam.RequestSubjectType(ctx)
-	callerApp := strings.TrimSpace(r.Header.Get("X-Caller-App"))
 	var body json.RawMessage
 	var e error
 	if r.Method == "POST" {
@@ -1694,7 +1707,7 @@ ORDER BY (id=$1) DESC LIMIT 1`, ruleRef).Scan(
 			httpErr = &httpx.ReleaseError{Status: 409, Message: "接口规则已停用"}
 			return nil
 		}
-		if err := authorizeExternalCaller(rule, callerType, a, envAppID, callerApp); err != nil {
+		if err := authorizeExternalCaller(rule, callerType, a, envAppID, r.Header.Values("X-Caller-App")); err != nil {
 			httpErr = err
 			return nil
 		}

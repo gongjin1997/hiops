@@ -149,7 +149,6 @@ func (d dispatcher) serve(w http.ResponseWriter, r *http.Request, mode string) {
 	w.Header().Set("Cache-Control", "no-store")
 	start := time.Now()
 	id := uuid()
-	w.Header().Set(httpx.CanonicalCallIDHeader, id)
 	call, err := d.prepare(r, mode)
 	var raw []byte
 	status := 0
@@ -185,6 +184,10 @@ func (d dispatcher) serve(w http.ResponseWriter, r *http.Request, mode string) {
 					return
 				}
 			}
+			// A local rejection has no traceable upstream call. Only publish
+			// the generated correlation ID after successful authorization.
+			w.Header().Set(httpx.CanonicalCallIDHeader, id)
+			req.Header.Set("X-Relay-Call", id)
 			attempted = true
 			res, e := d.client.Do(req)
 			if e != nil {
@@ -720,7 +723,6 @@ func (d dispatcher) rule(r *http.Request, key string) (resolvedRule, string, err
 	userID := r.Header.Get("userid")
 	callerType := dispatchCallerType(r)
 	saName := r.Header.Get("X-HiOPS-SA-Name")
-	claimedCallerApp := strings.TrimSpace(r.Header.Get("X-Caller-App"))
 	var row resolvedRule
 	var queryKeysRaw, uriVarsRaw, paramsRaw, authAppsRaw, authSAsRaw []byte
 	const find = `
@@ -756,7 +758,7 @@ ORDER BY (app_id = $2) DESC NULLS LAST, id LIMIT 1`
 	if callerType == perm.SubjectServiceAccount && saName != "" {
 		actor.Username = "sa:" + saName
 	}
-	if err := authorizeExternalCaller(row, callerType, actor, appID, claimedCallerApp); err != nil {
+	if err := authorizeExternalCaller(row, callerType, actor, appID, r.Header.Values("X-Caller-App")); err != nil {
 		var re *httpx.ReleaseError
 		if errors.As(err, &re) {
 			return row, "", dispatchError{re.Status, re.Message}
