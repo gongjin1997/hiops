@@ -107,6 +107,28 @@ class CiE2EScriptTest(unittest.TestCase):
         self.assertIn('apiPath: "run-groups", route: "run-groups"', src)
         self.assertIn('assert.equal(items.flatMap((g) => g.children ?? []).length, 44, "二级菜单数量")', src)
 
+    def test_console_paths_follow_current_routes_without_changing_menu_keys(self):
+        # No running server or Playwright needed. Read the independent browser expectations.
+        raw = subprocess.check_output([
+            "node", "-e",
+            "console.log(JSON.stringify(require('./check-new-console.cjs').expectedMenus('/console/env/test')))",
+        ], cwd=SCRIPTS_DIR, text=True)
+        menus = json.loads(raw)
+        expected = {
+            "delivery.rules": "delivery/artifact-rules", "delivery.catalog": "delivery/service-catalog",
+            "config.masterdata": "config/master-data", "config.dictionaries": "config/dictionary",
+            "ops.command": "ops/commands", "ops.records": "ops/runs", "ops.software": "ops/packages",
+            "system.menus": "navigation", "system.oplogs": "operation-log",
+        }
+        children = {c["key"]: c for m in menus for c in m.get("children", [])}
+        self.assertEqual(len(menus), 11)
+        self.assertEqual(len(children), 44)
+        for key, segment in expected.items():
+            root = "/console/admin/" if key.startswith("system.") else "/console/env/test/"
+            self.assertEqual(children[key]["path"], root + segment, key)
+            self.assertEqual(children[key]["href"], root + segment, key)
+        self.assertEqual(children["release.changes"]["marker"], "批次进度")
+
     def test_verify_wires_restore_versions_and_transient_fixtures_before_backup(self):
         src = (SCRIPTS_DIR / "verify").read_text(encoding="utf-8")
         idx_staging = src.index('staging_dir=versions_dir/".staging"/"verify-transient"')

@@ -3,7 +3,6 @@ const assert = require("node:assert/strict");
 const { createHash, randomUUID } = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
-const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright");
 
 const base = process.env.HIOPS_TEST_URL;
 const adminPassword = process.env.HIOPS_ADMIN_PASSWORD;
@@ -24,7 +23,7 @@ const header = (page) => page.getByRole("banner");
 const retired = /审批中心|角色权限|角色管理|切换角色|\/(approvals|roles)(?:[/?#]|$)/;
 
 // DESIGN.md 2.3，internal/iam/menu/navigation.go 与 ui/src/app/nav.ts。
-// 服务端的叶子路径段沿用菜单键，前端部分路径已改名。两份地址分别验，不用返回值推导预期。
+// 服务端和侧栏都使用当前页面地址。菜单键沿用原名，预期路径不从运行时响应推导。
 function expectedMenus(env) {
   const leaf = (key, name, role, marker, options = {}) => ({ key, name, role, marker, ...options });
   const group = (key, name, segment, children) => {
@@ -33,7 +32,7 @@ function expectedMenus(env) {
     return {
       key, name, scope, path: root,
       children: children.map((c) => ({
-        ...c, key: `${key}.${c.key}`, scope, path: `${root}/${c.apiPath ?? c.key}`,
+        ...c, key: `${key}.${c.key}`, scope, path: `${root}/${c.apiPath ?? c.route ?? c.key}`,
         href: `${root}/${c.route ?? c.key}`, crumbs: [name, c.name],
       })),
     };
@@ -54,7 +53,7 @@ function expectedMenus(env) {
     ]),
     group("release", "发布管理", "release", [
       leaf("releases", "发布记录", "columnheader", "发布名称", { shot: "05-releases.png" }),
-      leaf("changes", "变更管理", "columnheader", "计划批次"),
+      leaf("changes", "变更管理", "columnheader", "批次进度"),
       leaf("workflows", "编排流程", "textbox", "搜索编排名称"),
       leaf("schedules", "定时任务", "columnheader", "执行规则"),
     ]),
@@ -705,6 +704,7 @@ async function main() {
   if (!base || !adminPassword) {
     throw new Error("HIOPS_TEST_URL and HIOPS_ADMIN_PASSWORD are required");
   }
+  const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright");
   const extraArgs = (process.env.CHROME_ARGS || "").split(/\s+/).filter(Boolean);
   const browser = await chromium.launch({
     executablePath: process.env.CHROME_BIN || undefined,
@@ -736,7 +736,7 @@ async function main() {
     await field(page, "登录名", "username").waitFor();
     await field(page, "密码", "current-password").waitFor();
     await maybeShot(page, "01-login.png");
-    await login(page, "admin", adminPassword);
+    await login(page, process.env.HIOPS_TEST_ADMIN_USERNAME || "admin", adminPassword);
     const env = (await getJSON(page, "/environments")).find((e) => e.selected);
     assert.ok(env?.id, "管理员应有选中的默认环境");
     const root = `/console/env/${encodeURIComponent(env.id)}`;
@@ -749,10 +749,21 @@ async function main() {
     await maybeShot(page, home.shot);
     const toggle = named(header(page), "button", "折叠或展开导航");
     await toggle.click();
-    await sidebar(page).getByRole("button", { name: "交付管理", expanded: false }).waitFor({ state: "hidden" });
-    assert.equal(await sidebar(page).locator("button[aria-expanded]").count(), 0);
+    const collapsedGroup = sidebar(page).getByRole("button", { name: "交付管理", exact: true });
+    await sidebar(page).locator('button[aria-haspopup="menu"]').first().waitFor();
+    assert.equal(await sidebar(page).locator('button[aria-haspopup="menu"][aria-expanded="false"]').count(),
+      menus.filter((item) => item.children).length);
     await assertLayoutInvariants(page, "collapsed", 56);
+    await collapsedGroup.focus();
+    await collapsedGroup.press("Tab");
+    const firstChild = named(page, "link", "交付工程");
+    await firstChild.waitFor();
+    assert.equal(await firstChild.evaluate((el) => el === document.activeElement), true, "Tab 进入首个子菜单");
+    await firstChild.press("Escape");
+    await sidebar(page).getByRole("button", { name: "交付管理", expanded: false }).waitFor();
+    assert.equal(await collapsedGroup.evaluate((el) => el === document.activeElement), true, "Esc 回到分组");
     await toggle.click();
+    await sidebar(page).locator('button[aria-haspopup="menu"]').first().waitFor({ state: "hidden" });
     await sidebar(page).getByRole("button", { name: "交付管理", expanded: false }).waitFor();
     await assertOverview(page, home, env);
     await checkSearch(page, byKey["assets.hosts"], env);
@@ -765,6 +776,7 @@ async function main() {
       { href: "/account/profile", crumbs: ["个人账号", "基本资料"], role: "navigation", marker: "个人账号分区", scope: "platform" },
     ];
     for (const entry of [...pages, ...extras]) {
+      console.log("Check", entry.key || entry.href);
       await page.goto(base + entry.href);
       await assertPage(page, entry, env);
       if (entry.key === "system.menus") {
@@ -803,7 +815,7 @@ async function main() {
   }
 }
 
-module.exports = { assertVisibleSectionTitle, assertVisibleTableBody };
+module.exports = { assertVisibleSectionTitle, assertVisibleTableBody, expectedMenus };
 
 if (require.main === module) {
   main().catch((err) => {
