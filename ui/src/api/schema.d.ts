@@ -3530,6 +3530,7 @@ export interface UpdateChannelRequest {
 
 export interface UpdateHostLifecycleRequest {
   reason?: string;
+  revision?: number;
   status: "planned" | "active" | "maintenance" | "retired";
 }
 
