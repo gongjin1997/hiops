@@ -146,9 +146,12 @@ describe("删除主机（P6-09）", () => {
     expect(listed("bulk-node-20")).toBe(true);
     expect(listed("bulk-node-21")).toBe(false);
     expect(screen.getByText(msg.common.total("25"))).toBeTruthy();
+    // jsdom has no Element.scrollTo; the table scrolls to the top on a page change.
+    Object.defineProperty(HTMLElement.prototype, "scrollTo", { value: () => {}, configurable: true, writable: true });
     const two = screen.getByTitle("2");
     fireEvent.click(two.querySelector("a") ?? two);
     expect(await screen.findByRole("link", { name: "bulk-node-25" })).toBeTruthy();
     expect(listed("bulk-node-01")).toBe(false);
+    delete (HTMLElement.prototype as { scrollTo?: unknown }).scrollTo;
   });
 });
