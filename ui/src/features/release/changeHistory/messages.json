@@ -3,10 +3,15 @@
   "criteria":"计划验收条件", "actual":"实际验收记录", "rationale":"提交依据", "review":"原审批决定",
   "noSubmit":"未留提交决定记录", "noDecision":"未留审批决定记录", "noAcceptance":"未留验收记录",
   "none":"此批没有关联发布记录", "unavailable":"无法核实这批的关联发布，请刷新后重试。", "invalid":"无法核实当前变更记录，请刷新后重试。",
+  "issueDuplicate":"此批存在重复的关联发布记录，无法核实，已跳过读取与跳转。",
+  "issueUnplanned":"此批缺少可核实的计划节点，无法核对关联发布，已跳过读取与跳转。",
+  "issueScope":"此批关联发布的环境或归属与当前变更不一致，无法核实，已跳过读取与跳转。",
+  "issueUnknown":"此批关联的发布编号无效或状态未知，无法核实，已跳过读取与跳转。",
+  "releaseMissing":"未在当前环境找到此批关联的发布记录，已跳过跳转。",
   "missingPhase":"当前变更没有这个阶段，请从左侧选择。", "missingNode":"未留节点结果", "noNodes":"未留计划节点", "uncertain":"结果未定",
   "planned":"计划节点", "task":"任务编号", "node":"节点编号", "result":"原始回执", "events":"节点事件", "showEvents":"展开节点事件", "hideEvents":"收起节点事件", "event":"事件", "step":"阶段",
   "artifact":"制品编号", "config":"配置修订", "state":"原单状态", "release":"发布编号", "batchTotal":"计划批次", "nodeTotal":"计划节点数",
   "all":"全部操作记录", "details":"变更详情", "type":"计划类型", "time":"提交时间", "reason":"理由",
   "planKinds":{"release":"应用发布","delivery_plan":"交付计划","workflow_run":"编排执行","ops_job":"运维作业","deploy":"应用发布","rollback":"应用回滚","workflow":"编排发布"},
-  "actions":{"submit":"提交","approve":"批准","reject":"退回","start":"开始批次","check":"批次核对","pause":"暂停","accept":"验收","cancel":"取消","resume":"继续"}
+  "actions":{"submit":"提交","approve":"批准","reject":"驳回","start":"开始批次","check":"批次核对","pause":"暂停","accept":"验收","cancel":"取消","resume":"继续"}
 }

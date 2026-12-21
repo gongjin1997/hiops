@@ -7,7 +7,7 @@ import { enc } from "@/lib/request/client";
 import { statusOptions } from "@/lib/status";
 import type { ChangePlan } from "../api";
 import { useAccess, type Access } from "../catalog/access";
-import { matches, values } from "../changeHistory/model";
+import { batchProgress, matches, values } from "../changeHistory/model";
 import { usePlans } from "../changeHistory/read";
 import M from "../changeHistory/messages.json";
 import { CopyText, DataTable, ForbiddenState, Mono, NameLink, Person, Status, Time, TIME_WIDTH, type Column } from "@/foundation";
@@ -36,24 +36,24 @@ function Plans({ scope }: { scope: Access }) {
       render: (_, r) => <NameLink to={envHref(env, `release/changes/${enc(r.id)}`)}>{r.spec?.name || r.id}</NameLink>,
     },
     { key: "id", title: M.id, width: 144, defaultHidden: true, render: (_, r) => <CopyText value={r.id} head={6} /> },
-    { key: "app", title: C.cols.app, width: 120, render: (_, r) => (r.spec?.application ? <Mono>{r.spec.application}</Mono> : msg.common.empty) },
+    { key: "app", title: C.cols.app, width: 120, ellipsis: true, render: (_, r) => (r.spec?.application ? <Mono>{r.spec.application}</Mono> : msg.common.empty) },
     { key: "env", title: C.cols.targetEnv, width: 104, render: (_, r) => (r.spec?.environment ? <Tag>{r.spec.environment}</Tag> : msg.common.empty) },
     {
       key: "bat",
-      title: M.batchTotal,
-      width: 80,
+      title: C.cols.batches,
+      width: 96,
       align: "right",
-      render: (_, r) => r.spec?.batches?.length ?? msg.common.empty,
+      render: (_, r) => batchProgress(r) ?? msg.common.empty,
     },
     {
       key: "st",
       title: C.cols.state,
-      width: 108,
+      width: 136,
       render: (_, r) => <Status domain="change" value={r.state} />,
     },
     { key: "artifact", title: M.artifact, width: 148, defaultHidden: true, render: (_, r) => <CopyText value={r.spec?.artifactId} head={8} /> },
     { key: "config", title: M.config, width: 148, defaultHidden: true, render: (_, r) => <CopyText value={r.spec?.configVersionId} head={8} /> },
-    { key: "req", title: C.cols.requester, width: 120, defaultHidden: true, render: (_, r) => <Person name={r.requesterName || r.requester} /> },
+    { key: "req", title: C.cols.requester, width: 112, ellipsis: true, render: (_, r) => <Person name={r.requesterName || r.requester} /> },
     { key: "at", title: C.cols.createdAt, width: TIME_WIDTH, render: (_, r) => <Time value={r.createdAt} /> },
   ];
 

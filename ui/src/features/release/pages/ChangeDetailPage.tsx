@@ -3,16 +3,17 @@ import { useParams, useSearchParams } from "react-router";
 import { Flex, Skeleton, Timeline, Typography } from "antd";
 import { msg } from "@/i18n";
 import { usePageCrumbs } from "@/lib/page/meta";
+import { isApiError } from "@/lib/request/errors";
 import { labelOf } from "@/lib/status";
 import { StepTree } from "@/components/StepTree/StepTree";
-import { useRequiredEnvId } from "@/lib/env";
+import { envHref, useRequiredEnvId } from "@/lib/env";
 import type { ChangeDecision } from "../api";
 import { useAccess, type Access } from "../catalog/access";
 import { BatchPanel } from "../changeHistory/BatchPanel";
 import { decisions, title } from "../changeHistory/model";
 import { useArchive } from "../changeHistory/read";
 import M from "../changeHistory/messages.json";
-import { CopyText, DescriptionList, ErrorState, ForbiddenState, Hint, Notice, ObjectSummary, Panel, PaneSection, Person, SectionTitle, SplitPanel, StatusBadge, Time } from "@/foundation";
+import { CopyText, DescriptionList, ErrorState, ForbiddenState, Hint, Notice, ObjectGone, ObjectSummary, Panel, PaneSection, Person, SectionTitle, SplitPanel, StatusBadge, Time } from "@/foundation";
 
 const C = msg.release.changes;
 const D = C.detailPage;
@@ -45,7 +46,15 @@ function Archive({ access, id }: { access: Access; id: string }) {
   const named = query.data?.plan;
   usePageCrumbs([named && { label: named.spec?.name || named.id }]);
   const active = params.get("stage") || "submit";
-  if (query.error) return <ErrorState error={query.error} onRetry={() => void query.refetch()} />;
+  if (query.error) {
+    if (isApiError(query.error) && query.error.status === 404) {
+      return <ObjectGone what={D.gone} listLabel={D.backList} listTo={envHref(access.env, "release/changes")} />;
+    }
+    if (isApiError(query.error) && [401, 403].includes(query.error.status)) {
+      return <ForbiddenState />;
+    }
+    return <ErrorState error={query.error} onRetry={() => void query.refetch()} />;
+  }
   if (!query.data) return <SplitPanel
     side={<PaneSection><Skeleton active /></PaneSection>}
   >
