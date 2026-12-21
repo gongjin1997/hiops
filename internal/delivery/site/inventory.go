@@ -356,7 +356,7 @@ type BootstrapResult struct {
 	Skipped int `json:"skipped"`
 }
 
-// BootstrapInferredInventory scans historical succeeded delivery_service_logs and deploy_stacks
+// BootstrapInferredInventory scans successful historical deployments and their stack or release receipts
 // in envID and creates live ledger entries marked source_status='inferred' for human confirmation (方案 6.14).
 // Only services of product are inferred, each on the hosts its deploy stack ran on, with the
 // product version the historical project names, so a confirmed entry can feed later plans.
@@ -390,14 +390,15 @@ func (s *Service) BootstrapInferredInventory(ctx context.Context, envID, product
 		return BootstrapResult{}, err
 	}
 	type inferredRow struct {
-		svcName, version, versionID, tplRef, jobID string
-		hosts                                      []string
+		svcName, version, versionID, tplRef, jobID       string
+		serviceID, projectID, app, releaseID, releaseKey string
+		hosts                                            []string
 	}
 	var inferred []inferredRow
 	seen := map[string]bool{}
 
 	// 1. The newest succeeded run of each service of this product.
-	rows, err := envDB.QueryContext(ctx, `SELECT l.service_name, coalesce(p.version,''), coalesce(l.template_name,''), coalesce(l.callback_parameter::jsonb->>'jobId','')
+	rows, err := envDB.QueryContext(ctx, `SELECT l.id,l.project_id,l.app_id,coalesce(l.service_name,''),coalesce(p.version,''),coalesce(l.template_name,''),coalesce(l.callback_parameter,'')
 FROM delivery_service_logs l
 LEFT JOIN delivery_projects p ON p.id=l.project_id
 WHERE lower(coalesce(l.status,'')) IN ('success','sucess')
@@ -406,17 +407,29 @@ ORDER BY coalesce(l.end_time, l.last_updated_time, l.created_time) DESC NULLS LA
 		return BootstrapResult{}, err
 	}
 	for rows.Next() {
-		var svc, ver, tpl, jobID string
-		if err := rows.Scan(&svc, &ver, &tpl, &jobID); err != nil {
+		var r inferredRow
+		var raw []byte
+		if err := rows.Scan(&r.serviceID, &r.projectID, &r.app, &r.svcName, &r.version, &r.tplRef, &raw); err != nil {
 			rows.Close()
 			return BootstrapResult{}, err
 		}
-		svc, ver = strings.TrimSpace(svc), strings.TrimSpace(ver)
-		if svc == "" || seen[svc] || known[svc] == nil {
+		r.svcName = strings.TrimSpace(r.svcName)
+		r.version = strings.TrimSpace(r.version)
+		if r.svcName == "" || seen[r.svcName] || known[r.svcName] == nil {
 			continue
 		}
-		seen[svc] = true
-		inferred = append(inferred, inferredRow{svcName: svc, version: ver, versionID: known[svc][ver], tplRef: tpl, jobID: jobID})
+		seen[r.svcName] = true
+		r.versionID = known[r.svcName][r.version]
+		var callback struct {
+			JobID     string `json:"jobId"`
+			ReleaseID string `json:"releaseId"`
+		}
+		// A malformed or ambiguous receipt cannot establish the target. Do not
+		// fall back to a previous deployment or trust hosts supplied in a callback.
+		if json.Unmarshal(raw, &callback) == nil && (callback.JobID == "" || callback.ReleaseID == "") {
+			r.jobID, r.releaseID = callback.JobID, callback.ReleaseID
+		}
+		inferred = append(inferred, r)
 	}
 	if err := rows.Close(); err != nil {
 		return BootstrapResult{}, err
@@ -425,9 +438,26 @@ ORDER BY coalesce(l.end_time, l.last_updated_time, l.created_time) DESC NULLS LA
 		return BootstrapResult{}, err
 	}
 
-	// 2. Target hosts come from the deploy stack the run reported.
+	// 2. Resolve the source within the authorized environment before opening
+	// the control transaction. A release ID must belong to this exact service run.
 	var out BootstrapResult
 	for i := range inferred {
+		r := &inferred[i]
+		if r.releaseID != "" && r.versionID != "" {
+			var runID string
+			err := envDB.QueryRowContext(ctx, `SELECT e.id
+ FROM delivery_engineering_items i JOIN delivery_engineering_runs e ON e.id=i.run_id
+ WHERE e.project=$1 AND i.service=$2 AND i.receipt->>'releaseId'=$3
+   AND e.stage='deploy' AND i.state='success'
+ ORDER BY e.started DESC,e.id DESC LIMIT 1`, r.projectID, r.serviceID, r.releaseID).Scan(&runID)
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return BootstrapResult{}, err
+			}
+			if err == nil {
+				r.releaseKey = "delivery:" + runID + ":" + r.serviceID
+			}
+			continue
+		}
 		if inferred[i].jobID == "" {
 			continue
 		}
@@ -451,6 +481,13 @@ ORDER BY coalesce(l.end_time, l.last_updated_time, l.created_time) DESC NULLS LA
 	}
 	defer tx.Rollback()
 	for _, r := range inferred {
+		if r.releaseKey != "" {
+			hosts, err := installedReleaseHosts(ctx, tx, envID, r.versionID, r.svcName, r.app, r.releaseID, r.releaseKey)
+			if err != nil {
+				return BootstrapResult{}, err
+			}
+			r.jobID, r.hosts = r.releaseID, hosts
+		}
 		if len(r.hosts) == 0 {
 			out.Skipped++
 			continue
@@ -475,6 +512,36 @@ ON CONFLICT(env_id, service_name, target_key) DO NOTHING`,
 	}
 	s.recordEnvAudit(ctx, envID, actorID, actorName, actorType, "site.inventory.bootstrap_inferred", envID, map[string]any{"product": product, "inserted": out.Inserted, "skipped": out.Skipped})
 	return out, nil
+}
+
+// An older native release has no stack job. Use only a current installation
+// with a matching environment, application, successful task and agent receipt.
+// Lock the installation and node until the inferred rows are committed.
+func installedReleaseHosts(ctx context.Context, tx *sql.Tx, envID, versionID, service, app, id, key string) ([]string, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT n.name
+ FROM release_records r
+ JOIN delivery_version_services v ON v.version_id=$2 AND v.service_name=$3 AND v.app=r.application
+ JOIN release_tasks t ON t.release_id=r.id AND t.status='succeeded' AND NOT t.result_uncertain
+ JOIN node_agents n ON n.id=t.node_id AND n.project_id=r.project_id AND n.environment=r.environment AND n.name=t.node_name
+ JOIN release_installations a ON a.release_id=r.id AND a.task_id=t.id AND a.node_id=n.id
+   AND a.application=r.application AND a.environment=r.environment AND a.queue_seq=t.queue_seq
+ WHERE r.project_id=$1 AND r.application=$4 AND r.id=$5 AND r.idempotency_key=$6 AND r.status='succeeded'
+   AND n.disabled_at IS NULL AND n.retired_at IS NULL AND n.name<>''
+   AND EXISTS (SELECT 1 FROM release_receipts p WHERE p.task_id=t.id AND p.attempt=t.attempt)
+ ORDER BY n.id FOR SHARE OF a,n`, envID, versionID, service, app, id, key)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var hosts []string
+	for rows.Next() {
+		var host string
+		if err = rows.Scan(&host); err != nil {
+			return nil, err
+		}
+		hosts = append(hosts, host)
+	}
+	return hosts, rows.Err()
 }
 
 // ConfirmInferredEntry transitions an 'inferred' live inventory row to 'reconciled' with human attribution.

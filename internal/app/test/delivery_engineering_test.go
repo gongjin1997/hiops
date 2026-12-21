@@ -454,6 +454,48 @@ func TestEngineeringSchedulerInstallsBoundArtifactOnNode(t *testing.T) {
 	if e != nil || !installedFile || !installedConfig {
 		t.Fatalf("node bytes %v %v %v", installedFile, installedConfig, e)
 	}
+	// A pre-upgrade engineering release reports releaseId, not a stack jobId.
+	// Check the actual installation above, not just the service's success flag.
+	if _, err := db.Exec(`INSERT INTO delivery_product_versions(id,product,version,format_version,scope,env_id,manifest_sha256)
+VALUES ('old-version','prior-product','1',1,'env_local','main',repeat('a',64));
+INSERT INTO delivery_version_services(id,version_id,service_name,app) VALUES ('old-service','old-version','应用','demo')`); err != nil {
+		t.Fatal(err)
+	}
+	bootstrap := func(wantInserted, wantSkipped int) {
+		t.Helper()
+		var got struct{ Inserted, Skipped int }
+		identityRequest(t, s.Handler(nil), "POST", testNativeAPI+"/environments/main/site/inventory/bootstrap-inferred", portalInput{"product": "prior-product"}, admin, 200, &got)
+		if got.Inserted != wantInserted || got.Skipped != wantSkipped {
+			t.Fatalf("release inference=%+v, want %d/%d", got, wantInserted, wantSkipped)
+		}
+	}
+	// A cancelled release, a missing receipt and a different application
+	// must not produce entries even if the historical service claims success.
+	replaceReceipt := func(id string) {
+		t.Helper()
+		exec(`UPDATE delivery_service_logs SET callback_parameter=jsonb_build_object('releaseId',$1::text)::text WHERE id='service'`, id)
+	}
+	replaceReceipt(cancelledRelease)
+	bootstrap(0, 1)
+	replaceReceipt("missing")
+	bootstrap(0, 1)
+	replaceReceipt(release)
+	if _, err := db.Exec("UPDATE delivery_version_services SET app='wrong' WHERE id='old-service'"); err != nil {
+		t.Fatal(err)
+	}
+	bootstrap(0, 1)
+	if _, err := db.Exec("UPDATE delivery_version_services SET app='demo' WHERE id='old-service'"); err != nil {
+		t.Fatal(err)
+	}
+	bootstrap(1, 0)
+	bootstrap(0, 0)
+	var matched int
+	if err := db.QueryRow(`SELECT count(*) FROM delivery_live_inventory
+ WHERE env_id='main' AND product='prior-product' AND version_id='old-version' AND version='1'
+ AND service_name='应用' AND target_key=(SELECT name FROM node_agents WHERE id='engineering-node')
+ AND last_execution_id=$1 AND source_status='inferred' AND confirmed_at IS NULL`, release).Scan(&matched); err != nil || matched != 1 {
+		t.Fatalf("inferred matching installations=%d err=%v", matched, err)
+	}
 	call("dialingtest?id=service", nil, true)
 	scheduleAndDrain()
 	call("dialingstart?id=service", nil, true)
