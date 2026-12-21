@@ -183,3 +183,55 @@ func TestJobDayBreakdownPostgres(t *testing.T) {
 		t.Fatal("missing calendar days")
 	}
 }
+
+// A drill-down is scoped before the most-recent-300 limit. Acknowledged
+// incidents still count as active, unlike a closed check awaiting recovery.
+func TestMonitorActiveAndCheckDrillDownPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	env, _ := u01CreateEnv(t, h, "monitor-active")
+	path := "/api/v1/environments/" + env
+	u01Exec(t, h.DB, `INSERT INTO observe_checks(id,project_id,scope_type,name,check_type,executor,alert_after_failures,consecutive_failures)
+ SELECT id,$1,'periodic','相同名称','http','platform',2,2
+ FROM unnest(ARRAY['case-1','case-11','case-closed']) id`, env)
+	first := seedSyntheticIncident(t, h.DB, env, "service_check", "case-1", "相同名称", "acknowledged", false)
+	second := seedSyntheticIncident(t, h.DB, env, "service_check", "case-11", "相同名称", "open", false)
+	seedSyntheticIncident(t, h.DB, env, "service_check", "case-closed", "相同名称", "closed", false)
+	seedSyntheticIncident(t, h.DB, env, "node", "case-1", "相同名称", "resolved", true)
+	seedSyntheticIncident(t, h.DB, "main", "service_check", "case-1", "其他环境", "resolved", true)
+	u01Exec(t, h.DB, `INSERT INTO observe_incidents(project_id,kind,source_id,name,state,source_resolved_at)
+ SELECT $1,'service_check','previous-'||n,'相同名称','resolved',now() FROM generate_series(1,301) n`, env)
+	type incident struct {
+		ID                    int64
+		State, SourceID, Kind string
+	}
+	get := func(query string) []incident {
+		t.Helper()
+		var rows []incident
+		h.API("GET", path+"/incidents"+query, nil, 200, &rows)
+		return rows
+	}
+	for _, invalid := range []string{"state=unknown", "state=open&state=active", "checkId=a&checkId=b", "checkId=%00"} {
+		h.API("GET", path+"/incidents?"+invalid, nil, 400, nil)
+	}
+	if got := get(""); len(got) != 300 || got[0].State != "resolved" {
+		t.Fatal("default history changed")
+	}
+	var counts struct{ OpenIncidentsCount int }
+	h.API("GET", path+"/metrics/business", nil, 200, &counts)
+	if got := get("?state=active"); counts.OpenIncidentsCount != 2 || len(got) != 2 || got[0].ID != second || got[1].ID != first {
+		t.Errorf("active card %d, list %d", counts.OpenIncidentsCount, len(got))
+	}
+	if got := get("?checkId=case-1"); len(got) != 1 || got[0].ID != first {
+		t.Errorf("wrong check scope, got %d", len(got))
+	}
+	if got := get("?state=active&checkId=case-closed"); len(got) != 0 {
+		t.Errorf("closed incident returned, got %d", len(got))
+	}
+	u01Exec(t, h.DB, `UPDATE observe_checks SET consecutive_failures=0 WHERE project_id=$1 AND id='case-1'`, env)
+	if got := get("?state=active"); len(got) != 1 || got[0].ID != second {
+		t.Error("recovered incident remained active")
+	}
+	if got := get("?state=resolved&checkId=case-1"); len(got) != 1 || got[0].ID != first || got[0].State != "resolved" {
+		t.Error("recovery missing from history")
+	}
+}
