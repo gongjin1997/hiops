@@ -3,17 +3,14 @@ package app_test
 import (
 	"bytes"
 	"encoding/json"
-
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
-)
 
-// --- from key_flows_test.go ---
-func keyFlowBasePrefix() string {
-	return strings.TrimSuffix(testNativeAPI, "/api/v1")
-}
+	"hiops/internal/delivery/wire"
+	"hiops/internal/deploy/contract"
+)
 
 func keyFlowRequest(t *testing.T, h http.Handler, method, path string, body any, cookie *http.Cookie, headers map[string]string, status int, result any) *httptest.ResponseRecorder {
 	t.Helper()
@@ -84,7 +81,7 @@ func keyFlowClaimAndSucceed(t *testing.T, h http.Handler, nodeID, token string) 
 func TestKeyFlowDeliveryProjectExportImportPostgres(t *testing.T) {
 	_, h := projectionServer(t, Options{LegacyAppID: "keyflow-export"})
 	admin := loginProjectionUser(t, h, "admin")
-	projectAPI := keyFlowBasePrefix() + "/model/api/deploy/project"
+	projectAPI := wire.Prefix
 
 	var created portalInput
 	keyFlowRequest(t, h, "POST", projectAPI, portalInput{
@@ -153,7 +150,7 @@ func TestKeyFlowDeliveryProjectExportImportPostgres(t *testing.T) {
 func TestKeyFlowTemplateDeployAndStackPostgres(t *testing.T) {
 	_, h := projectionServer(t, Options{LegacyAppID: "keyflow-deploy"})
 	admin := loginProjectionUser(t, h, "admin")
-	appDeployAPI := keyFlowBasePrefix() + "/opsAppDeploy/api"
+	appDeployAPI := contract.ServicePrefix
 
 	var saved portalInput
 	keyFlowRequest(t, h, "POST", appDeployAPI+"/appModel/save", portalInput{
@@ -195,7 +192,7 @@ func TestKeyFlowTemplateDeployAndStackPostgres(t *testing.T) {
 func TestKeyFlowRunGroupSyncPostgres(t *testing.T) {
 	_, h := projectionServer(t, Options{LegacyAppID: "keyflow-rungroup"})
 	admin := loginProjectionUser(t, h, "admin")
-	appDeployAPI := keyFlowBasePrefix() + "/opsAppDeploy/api"
+	appDeployAPI := contract.ServicePrefix
 
 	// 创建发出信号的模板与等待信号的模板
 	var sigResp portalInput

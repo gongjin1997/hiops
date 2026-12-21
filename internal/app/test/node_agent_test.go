@@ -271,6 +271,22 @@ FROM cmdb_instances WHERE kind='cmdb_host_t' AND id='provision-asset'`).Scan(&st
 
 // --- from node_peer_probe_test.go ---
 func TestNodePeerProbeUsesActualSourceAgentPostgres(t *testing.T) {
+	t.Run("current", func(t *testing.T) { exercisePeerSource(t, checkCurrentPeerSource) })
+	t.Run("originalConnectionAndSalt", func(t *testing.T) { exercisePeerSource(t, checkOriginalPeerSource) })
+}
+
+type peerSample struct {
+	db               *sql.DB
+	request          func(method, path string, data portalInput, want int) portalInput
+	original         func(path string, data portalInput) portalInput
+	permit           func(number int)
+	accepted, denied *atomic.Int32
+	listener         net.Listener
+	port, deniedPort int
+	ctx              context.Context
+}
+
+func exercisePeerSource(t *testing.T, check func(*testing.T, peerSample)) {
 	db := environmentTestDB(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
@@ -288,6 +304,7 @@ func TestNodePeerProbeUsesActualSourceAgentPostgres(t *testing.T) {
  ('peer-target','main','target','staging','127.0.0.1',$2)`, releaseHash([]byte(sourceToken)), releaseHash([]byte(targetToken))); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { closeProjectionScopes(s) })
 	h := s.Handler(nil)
 	admin := loginProjectionUser(t, h, "admin")
 	api := httptest.NewServer(h)
@@ -381,20 +398,31 @@ func TestNodePeerProbeUsesActualSourceAgentPostgres(t *testing.T) {
 		}
 		return result
 	}
+	permit := func(number int) {
+		t.Helper()
+		request("PUT", httpx.APIV1Prefix+"/environments/main/nodes/peer-source/peer-permits", portalInput{"targetNode": "peer-target", "port": number}, 200)
+	}
+
+	original := func(path string, data portalInput) portalInput {
+		t.Helper()
+		return request("POST", path, data, 200)
+	}
+	check(t, peerSample{db: db, request: request, original: original, permit: permit, accepted: &accepted, denied: &deniedConnections, listener: allowed, port: port, deniedPort: deniedPort, ctx: ctx})
+}
+
+func checkOriginalPeerSource(t *testing.T, f peerSample) {
+	db, request, permit, accepted, deniedConnections := f.db, f.request, f.permit, f.accepted, f.denied
+	allowed, port, deniedPort := f.listener, f.port, f.deniedPort
 	probe := func(number int) map[string]any {
 		t.Helper()
-		got := request("POST", originalConnection, portalInput{
+		got := f.original(originalConnection, portalInput{
 			"sourceIp": []string{"127.0.0.2"},
 			"targetIp": []string{net.JoinHostPort("127.0.0.1", strconv.Itoa(number))},
-		}, 200)
+		})
 		return got["data"].([]any)[0].(map[string]any)
 	}
 	if refused := probe(port); refused["id"] != nil || refused["code"] != float64(3) {
 		t.Fatal(refused)
-	}
-	permit := func(number int) {
-		t.Helper()
-		request("PUT", httpx.APIV1Prefix+"/environments/main/nodes/peer-source/peer-permits", portalInput{"targetNode": "peer-target", "port": number}, 200)
 	}
 	permit(deniedPort)
 	refused := probe(deniedPort)
@@ -407,10 +435,10 @@ func TestNodePeerProbeUsesActualSourceAgentPostgres(t *testing.T) {
 		reached["sourceIp"] != "127.0.0.2" || reached["target"] != net.JoinHostPort("127.0.0.1", strconv.Itoa(port)) {
 		t.Fatal(reached, accepted.Load())
 	}
-	tokenReply := request("POST", originalSaltAPI+"/login", portalInput{"hostList": []string{"peer-source"}}, 200)
+	tokenReply := f.original(originalSaltAPI+"/login", portalInput{"hostList": []string{"peer-source"}})
 	token := tokenReply["return"].([]any)[0].(map[string]any)["token"].(string)
-	salt := request("POST", originalSaltAPI, portalInput{"fun": "test.remote", "tgt": []string{"source"}, "token": token,
-		"targetIps": []string{net.JoinHostPort("127.0.0.1", strconv.Itoa(port))}}, 200)
+	salt := f.original(originalSaltAPI, portalInput{"fun": "test.remote", "tgt": []string{"source"}, "token": token,
+		"targetIps": []string{net.JoinHostPort("127.0.0.1", strconv.Itoa(port))}})
 	if salt["data"].([]any)[0].(map[string]any)["code"] != float64(0) || accepted.Load() != 2 {
 		t.Fatal(salt, accepted.Load())
 	}
@@ -418,7 +446,7 @@ func TestNodePeerProbeUsesActualSourceAgentPostgres(t *testing.T) {
 	if history["status"] != "reachable" || history["sourceNode"] != "peer-source" || history["targetNode"] != "peer-target" {
 		t.Fatal(history)
 	}
-	if err = allowed.Close(); err != nil {
+	if err := allowed.Close(); err != nil {
 		t.Fatal(err)
 	}
 	unreachable := probe(port)
@@ -426,9 +454,77 @@ func TestNodePeerProbeUsesActualSourceAgentPostgres(t *testing.T) {
 		t.Fatal(unreachable)
 	}
 	var receipts int
-	if err = db.QueryRow(`SELECT count(*) FROM node_peer_probes WHERE project_id='main'
+	if err := db.QueryRow(`SELECT count(*) FROM node_peer_probes WHERE project_id='main'
  AND source_node='peer-source' AND target_node='peer-target' AND finished_at IS NOT NULL`).Scan(&receipts); err != nil || receipts != 4 {
 		t.Fatal(receipts, err)
+	}
+}
+
+// Exercise only the current API. Both agents share a private server. Only
+// the source has the local allowance for this temporary loopback listener.
+func checkCurrentPeerSource(t *testing.T, f peerSample) {
+	const base = httpx.APIV1Prefix + "/environments/main"
+	const start = base + "/nodes/peer-source/peer-probes"
+	input := func(port int) portalInput { return portalInput{"targetNode": "peer-target", "port": port} }
+	if got := f.request("POST", start, input(f.port), 404); got["id"] != nil || f.accepted.Load() != 0 {
+		t.Fatal("unpermitted", got)
+	}
+	seen := map[string]bool{}
+	probe := func(port int, want string) {
+		t.Helper()
+		queued := f.request("POST", start, input(port), 202)
+		id, _ := queued["id"].(string)
+		if id == "" || seen[id] || queued["status"] != "queued" {
+			t.Fatal(queued)
+		}
+		seen[id] = true
+		verify := func(row portalInput) {
+			t.Helper()
+			if row["id"] != id || row["sourceNode"] != "peer-source" || row["targetNode"] != "peer-target" || row["port"] != float64(port) {
+				t.Fatal(row)
+			}
+		}
+		verify(queued)
+		for {
+			row := f.request("GET", base+"/peer-probes/"+id, nil, 200)
+			verify(row)
+			if row["status"] == want {
+				break
+			}
+			if row["status"] != "queued" && row["status"] != "leased" {
+				t.Fatal(row, want)
+			}
+			select {
+			case <-f.ctx.Done():
+				t.Fatal("missing final peer receipt", id)
+			case <-time.After(20 * time.Millisecond):
+			}
+		}
+		var match bool
+		err := f.db.QueryRowContext(f.ctx, `SELECT host(source_address)='127.0.0.2' AND host(target_address)='127.0.0.1'
+   AND source_node='peer-source' AND target_node='peer-target' AND target_port=$2 AND status=$3 AND finished_at IS NOT NULL
+   FROM node_peer_probes WHERE project_id='main' AND id=$1`, id, port, want).Scan(&match)
+		if err != nil || !match {
+			t.Fatal("mismatched source or target", id, err)
+		}
+	}
+	f.permit(f.deniedPort)
+	probe(f.deniedPort, "refused")
+	if f.denied.Load() != 0 {
+		t.Fatal("locally denied connection reached listener")
+	}
+	f.permit(f.port)
+	probe(f.port, "reachable")
+	if f.accepted.Load() != 1 {
+		t.Fatal("missing loopback connection")
+	}
+	if err := f.listener.Close(); err != nil {
+		t.Fatal(err)
+	}
+	probe(f.port, "unreachable")
+	var count int
+	if err := f.db.QueryRow("SELECT count(*) FROM node_peer_probes WHERE project_id='main' AND source_node='peer-source'").Scan(&count); err != nil || count != 3 {
+		t.Fatal(count, err)
 	}
 }
 

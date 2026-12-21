@@ -123,6 +123,15 @@ export interface Actor {
   username: string;
 }
 
+export interface ArchiveImagePublication {
+  artifactId?: string;
+  envId: string;
+  itemId: string;
+  projectId: string;
+  status: "ready" | "queued" | "running" | "succeeded" | "failed" | "unknown";
+  versionId: string;
+}
+
 export interface ArtifactEntry {
   checksum_sha256: string;
   id: string;
@@ -2968,6 +2977,21 @@ export interface SQLFileCandidates {
   nextCursor?: string;
 }
 
+export interface SaltHistoryLog {
+  createdAt?: string;
+  id: number;
+  saltJobId?: string;
+  status: string;
+  taskId: string;
+  type: string;
+}
+
+export interface SaltHistoryTask {
+  id: string;
+  logs?: SaltHistoryLog[];
+  status: string;
+}
+
 export interface SaltInspectionFile {
   path?: string;
   ruleVersion?: string;
@@ -3021,6 +3045,14 @@ export interface SaltInspectionRequest {
 export interface SaltInspectionSelection {
   assetId: string;
   binding: string;
+}
+
+export interface SaltJobHistory {
+  envId: string;
+  jobId: string;
+  kind: string;
+  status: string;
+  tasks?: SaltHistoryTask[];
 }
 
 export interface SaltMasterView {
@@ -3913,6 +3945,10 @@ export interface APIPaths {
   "/environments/{project}/database-connections/{id}/test": {
     post: { operationId: "testDatabaseConnection"; scope: "environment"; error: ErrorEnvelope };
   };
+  "/environments/{project}/delivery/archive-projects/{archive}/versions/{version}/images/{item}/publication": {
+    get: { operationId: "getArchiveImagePublication"; scope: "environment"; error: ErrorEnvelope };
+    post: { operationId: "publishArchiveImage"; scope: "environment"; error: ErrorEnvelope };
+  };
   "/environments/{project}/delivery/ledger": {
     get: { operationId: "listEnvDeliveryLedger"; scope: "environment"; error: ErrorEnvelope };
   };
@@ -4381,6 +4417,9 @@ export interface APIPaths {
   };
   "/environments/{project}/ops/jobs": {
     get: { operationId: "listOpsJobs"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/ops/salt-jobs/{job}/history": {
+    get: { operationId: "getSaltJobHistory"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{project}/ops/scripts": {
     get: { operationId: "getEnvironmentsProjectOpsScripts"; scope: "environment"; error: ErrorEnvelope };
