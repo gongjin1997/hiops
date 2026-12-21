@@ -79,6 +79,12 @@ func TestNodeDomainG01ContractsAndTitlesOffline(t *testing.T) {
 			schema:   "PeerProbePermitRequest",
 			required: []string{"targetNode", "port"},
 		},
+		"PUT /environments/{project}/salt/masters/{id}": {
+			schema: "NodeSaltMasterUpdateRequest", required: []string{"revision", "endpoint", "address", "username"},
+		},
+		"POST /environments/{project}/salt/masters/{id}/scan": {
+			schema: "NodeSaltMasterScanRequest", required: []string{"revision"},
+		},
 		"POST /environments/{project}/salt/masters": {
 			schema:   "NodeSaltMasterCreateRequest",
 			required: []string{"endpoint", "address", "username", "password"},
@@ -86,6 +92,9 @@ func TestNodeDomainG01ContractsAndTitlesOffline(t *testing.T) {
 		"PUT /environments/{project}/salt/bindings": {
 			schema:   "NodeSaltBindingUpsertRequest",
 			required: []string{"assetId", "hostName", "hostIp", "masterId", "minionId"},
+		},
+		"POST /environments/{project}/salt/managed-files/dispatch": {
+			schema: "NodeSaltManagedFileDispatchRequest", required: []string{"targets", "backup"},
 		},
 		"PUT /environments/{project}/salt/managed-files": {
 			schema:   "NodeSaltManagedFileUpsertRequest",
@@ -126,12 +135,16 @@ func TestNodeDomainG01ContractsAndTitlesOffline(t *testing.T) {
 		{"PUT", "/environments/{project}/nodes/{source}/peer-permits"},
 		{"DELETE", "/environments/{project}/nodes/{source}/peer-permits"},
 		{"GET", "/environments/{project}/salt/masters"},
+		{"PUT", "/environments/{project}/salt/masters/{id}"},
+		{"POST", "/environments/{project}/salt/masters/{id}/scan"},
 		{"POST", "/environments/{project}/salt/masters"},
 		{"DELETE", "/environments/{project}/salt/masters/{id}"},
 		{"GET", "/environments/{project}/salt/bindings"},
 		{"PUT", "/environments/{project}/salt/bindings"},
 		{"DELETE", "/environments/{project}/salt/bindings"},
 		{"GET", "/environments/{project}/salt/managed-files"},
+		{"POST", "/environments/{project}/salt/managed-files/dispatch"},
+		{"GET", "/environments/{project}/salt/managed-files/jobs/{jobId}"},
 		{"PUT", "/environments/{project}/salt/managed-files"},
 		{"DELETE", "/environments/{project}/salt/managed-files"},
 		{"POST", "/environments/{project}/salt/inspect"},

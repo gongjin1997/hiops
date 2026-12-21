@@ -44,3 +44,9 @@ CREATE TABLE ` + store.LegacyTablePrefix + `salt_file_backups (
  PRIMARY KEY (app_id,asset_id,version_path));
 CREATE INDEX ` + store.LegacyTablePrefix + `salt_file_backup_active ON ` + store.LegacyTablePrefix + `salt_file_backups(app_id,asset_id,original_path,deadline) WHERE state='copying';
 CREATE INDEX ` + store.LegacyTablePrefix + `salt_file_backup_history ON ` + store.LegacyTablePrefix + `salt_file_backups(app_id,asset_id,grant_id,master_revision,updated_at DESC,version_path);`
+
+// NULL identifies pre-console jobs, including Foundation and compatibility
+// requests. A console job must explicitly choose whether to back up each file.
+// Keep its immutable backup name even if the rule is later replaced.
+const ManagedFileJobSchema = `ALTER TABLE node_salt_file_jobs ADD COLUMN managed_backup boolean;
+ALTER TABLE node_salt_file_targets ADD COLUMN backup_path text;`

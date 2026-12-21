@@ -963,6 +963,10 @@ func TestP609RealSalt30086EndToEndPostgres(t *testing.T) {
 			driftFileCheck.Items[0].FileStatus, recheckAfterRecovery.Items[0].FileStatus)
 	})
 
+	t.Run("ConsoleManagedFile", func(t *testing.T) {
+		evidence["consoleManagedFile"] = p609ConsoleDelivery(t, cfg)
+	})
+
 	if t.Failed() {
 		return
 	}

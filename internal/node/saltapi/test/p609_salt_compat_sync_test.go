@@ -251,6 +251,59 @@ func TestP609SaltV1MasterCompatAndBindingSyncPostgres(t *testing.T) {
 	srvLegacy := httptest.NewTLSServer(mockLegacy)
 	defer srvLegacy.Close()
 
+	t.Run("console-revision-credential-and-probe", func(t *testing.T) {
+		base := "/api/v1/environments/" + envA + "/salt/masters"
+		var master struct{ ID int64 }
+		h.API("POST", base, obj{"endpoint": srv1.URL, "address": "127.0.0.9", "username": mock1.username, "password": mock1.password}, 201, &master)
+		url := fmt.Sprintf("%s/%d", base, master.ID)
+		check := func(rev int, want string) {
+			t.Helper()
+			var got struct {
+				ID, Revision    int64
+				Status, Running string
+			}
+			h.API("POST", url+"/scan", obj{"revision": rev}, 200, &got)
+			if got.ID != master.ID || got.Revision != int64(rev) || got.Status != want || got.Running != want {
+				t.Fatalf("probe %d status %s", rev, got.Status)
+			}
+		}
+		check(1, "ok")
+		in := obj{"revision": 1, "endpoint": srv1.URL, "address": "127.0.0.9", "username": mock1.username}
+		var updated obj
+		h.API("PUT", url, in, 200, &updated)
+		if updated["revision"] != float64(2) || updated["hasPassword"] != true || updated["password"] != nil || updated["running"] != "unknown" {
+			t.Fatalf("invalid edit revision=%v saved=%v running=%v", updated["revision"], updated["hasPassword"], updated["running"])
+		}
+		check(2, "ok")
+		prior := mock1.loginCount.Load()
+		h.API("POST", url+"/scan", obj{"revision": 1}, 409, nil)
+		h.API("PUT", url, in, 409, nil)
+		if mock1.loginCount.Load() != prior {
+			t.Fatal("stale scan contacted the master")
+		}
+		in["revision"] = 2
+		in["endpoint"] = srv2.URL
+		in["username"] = mock2.username
+		h.API("PUT", url, in, 422, nil)
+		in["address"] = "127.0.0.8"
+		in["password"] = mock2.password
+		h.API("PUT", url, in, 200, &updated)
+		check(3, "ok")
+		mock2.mu.Lock()
+		mock2.denyLogin = true
+		mock2.mu.Unlock()
+		check(3, "fail")
+		mock2.mu.Lock()
+		mock2.denyLogin = false
+		mock2.mu.Unlock()
+		in["endpoint"] = "http://169.254.169.254"
+		in["revision"] = 3
+		h.API("PUT", url, in, 422, nil)
+		h.API("DELETE", url, nil, 200, nil)
+		h.API("POST", url+"/scan", obj{"revision": 3}, 404, nil)
+		mock1.loginCount.Store(0)
+		mock2.loginCount.Store(0)
+	})
 	// 1. Create CMDB hosts strictly through formal /api/v1/environments/{env}/hosts.
 	type hostResp struct {
 		ID           string `json:"id"`
@@ -1012,6 +1065,10 @@ func TestP609SaltWritePermissionsAndEnvIsolationPostgres(t *testing.T) {
 			{"upsert-binding", http.MethodPut, "/bindings", map[string]any{"assetId": hostA.ID, "hostName": hostA.HostName, "hostIp": hostA.Address, "masterId": masterA.ID, "minionId": "minion-op"}},
 			{"delete-binding", http.MethodDelete, "/bindings?assetId=" + hostA.ID, nil},
 			{"upsert-file", http.MethodPut, "/managed-files", map[string]any{"assetId": hostA.ID, "source": "salt://file/a.conf", "destination": "/opt/hiops/files/a.conf", "sha256": digest}},
+			{"edit-master", http.MethodPut, fmt.Sprintf("/masters/%d", masterA.ID), obj{"revision": 1}},
+			{"scan-master", http.MethodPost, fmt.Sprintf("/masters/%d/scan", masterA.ID), obj{"revision": 1}},
+			{"dispatch", http.MethodPost, "/managed-files/dispatch", map[string]any{}},
+			{"query-job", http.MethodGet, "/managed-files/jobs/" + strings.Repeat("a", 32), nil},
 			{"delete-file", http.MethodDelete, "/managed-files?assetId=" + hostA.ID + "&ruleVersion=00000000-0000-4000-8000-000000000001", nil},
 		}
 		for _, wc := range writeCalls {
@@ -1048,12 +1105,45 @@ func TestP609SaltWritePermissionsAndEnvIsolationPostgres(t *testing.T) {
 			t.Fatalf("manager upsert binding failed: HTTP %d %s", code, string(raw))
 		}
 		var mgrRule struct {
-			RuleVersion string `json:"ruleVersion"`
+			BindingVersion string
+			MasterRevision int64
+			RuleVersion    string `json:"ruleVersion"`
 		}
 		if code, raw := callAs(manager, http.MethodPut, base+"/managed-files", map[string]any{
 			"assetId": hostA.ID, "source": "salt://file/mgr.conf", "destination": "/opt/hiops/files/mgr.conf", "sha256": digest,
 		}, nil); code != http.StatusOK || json.Unmarshal(raw, &mgrRule) != nil {
 			t.Fatalf("manager upsert managed-file failed: HTTP %d %s", code, string(raw))
+		}
+		// A dispatch has stronger authority than a read-only probe. Replays
+		// and worker claims after downgrade must not use a cached decision.
+		in := obj{"backup": false, "targets": []obj{{"assetId": hostA.ID, "bindingVersion": mgrRule.BindingVersion, "masterRevision": mgrRule.MasterRevision, "ruleVersion": mgrRule.RuleVersion}}}
+		key := map[string]string{httpx.IdempotencyKeyHeader: "manager-only"}
+		code, data := callAs(manager, "POST", base+"/managed-files/dispatch", in, key)
+		var job saltjob.ManagedFileJob
+		if code != 202 || json.Unmarshal(data, &job) != nil || len(job.JobID) != 32 {
+			t.Fatalf("management admission %d", code)
+		}
+		url := base + "/managed-files/jobs/" + job.JobID
+		setLevel := func(level string) {
+			t.Helper()
+			if _, err := h.DB.ExecContext(t.Context(), `UPDATE iam_memberships SET level=$1 WHERE project_id=$2 AND user_id=$3`, level, envA, manager.id); err != nil {
+				t.Fatal(err)
+			}
+		}
+		setLevel("operate")
+		if c, _ := callAs(manager, "GET", url, nil, nil); c != 403 {
+			t.Fatalf("read after downgrade %d", c)
+		}
+		if c, _ := callAs(manager, "POST", base+"/managed-files/dispatch", in, key); c != 403 {
+			t.Fatalf("replay after downgrade %d", c)
+		}
+		if done, err := h.EnvServer().NodeService().ProcessSaltFiles(t.Context()); err != nil || !done {
+			t.Fatal("revoked worker", err)
+		}
+		setLevel("manage")
+		code, data = callAs(manager, "GET", url, nil, nil)
+		if code != 200 || json.Unmarshal(data, &job) != nil || job.Status != "failed" || len(job.Items) != 1 || !strings.Contains(job.Items[0].Reason, "授权") {
+			t.Fatalf("revoked worker receipt %d", code)
 		}
 		if code, raw := callAs(manager, http.MethodDelete, fmt.Sprintf("%s/managed-files?assetId=%s&ruleVersion=%s", base, hostA.ID, mgrRule.RuleVersion), nil, nil); code != http.StatusOK {
 			t.Fatalf("manager delete managed-file failed: HTTP %d %s", code, string(raw))

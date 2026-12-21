@@ -10,6 +10,28 @@ import (
 // ProbeRegisteredMaster reads the selected environment's stored master.
 // Callers supply the registered row ID and never a URL or credentials.
 func ProbeRegisteredMaster(ctx context.Context, db *sql.DB, environment, key string, id, revision int64) (bool, error) {
+	ok, err := CheckRegisteredMaster(ctx, db, environment, key, id, revision)
+	if err != nil {
+		return false, err
+	}
+	state := "fail"
+	if ok {
+		state = "ok"
+	}
+	res, err := db.ExecContext(ctx, "UPDATE node_salt_masters SET state=$3,running=$3 WHERE id=$1 AND revision=$2", id, revision, state)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	if err == nil && n != 1 {
+		return false, sql.ErrNoRows
+	}
+	return ok, err
+}
+
+// CheckRegisteredMaster tests only the saved identity at the requested
+// revision. The console rechecks access before publishing the observation.
+func CheckRegisteredMaster(ctx context.Context, db *sql.DB, environment, key string, id, revision int64) (bool, error) {
 	var m masterProbe
 	err := db.QueryRowContext(ctx, `SELECT id,revision,endpoint,host(address),username,
  coalesce(properties->>'authmodule','pam'),coalesce(properties->>'source'='api_v1',false),secret
@@ -29,17 +51,5 @@ func ProbeRegisteredMaster(ctx context.Context, db *sql.DB, environment, key str
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
-	state := "fail"
-	if ok {
-		state = "ok"
-	}
-	res, err := db.ExecContext(ctx, "UPDATE node_salt_masters SET state=$3,running=$3 WHERE id=$1 AND revision=$2", m.id, m.revision, state)
-	if err != nil {
-		return false, err
-	}
-	n, err := res.RowsAffected()
-	if err == nil && n != 1 {
-		return false, sql.ErrNoRows
-	}
-	return ok, err
+	return ok, nil
 }
