@@ -112,6 +112,7 @@ func Run(ctx context.Context, opts Options) error {
 	localLifecycle := a.sw.HasServicePolicies()
 	var nextInventoryReport time.Time
 	var nextScriptSync time.Time
+	idleRounds := 0
 	for {
 		select {
 		case <-ctx.Done():
@@ -141,17 +142,22 @@ func Run(ctx context.Context, opts Options) error {
 			}
 		} else {
 			failures = 0
-			if w == nil && installedLifecycle {
+			// N-03: ask the other claim paths only for work the server says
+			// is waiting, with a full round now and then for stale leases.
+			idleRounds++
+			full := !a.PendingKnown || idleRounds%agentproto.FullPollEvery == 0
+			wants := func(kind string) bool { return full || a.Pending[kind] }
+			if w == nil && installedLifecycle && wants(agentproto.PendingInstalledServices) {
 				if err := a.sw.ServeInstalledServiceOnce(ctx); err != nil && ctx.Err() == nil {
 					log.Printf("hiops-agent: 已安装服务控制: %v", err)
 				}
 			}
-			if w == nil && localLifecycle {
+			if w == nil && localLifecycle && wants(agentproto.PendingLifecycle) {
 				if err := a.sw.ServeLifecycleOnce(ctx); err != nil && ctx.Err() == nil {
 					log.Printf("hiops-agent: 本地服务控制: %v", err)
 				}
 			}
-			if w == nil && len(a.peerEndpoints) > 0 {
+			if w == nil && len(a.peerEndpoints) > 0 && wants(agentproto.PendingPeerProbes) {
 				if err := a.servePeerProbe(ctx); err != nil && ctx.Err() == nil {
 					log.Printf("hiops-agent: 节点连接回执: %v", err)
 				}

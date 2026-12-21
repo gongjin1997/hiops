@@ -79,6 +79,10 @@ type Client struct {
 	Opts       Options
 	HTTP       *http.Client
 	Operations bool
+	// N-03: what the last idle claim answer said waits for this node.
+	// PendingKnown is false when the server sent no list (an older server).
+	PendingKnown bool
+	Pending      map[string]bool
 }
 
 func NewClient(opts Options) (*Client, error) {
@@ -180,13 +184,21 @@ func (c *Client) Claim(ctx context.Context) (*Work, error) {
 	}
 	defer res.Body.Close()
 	var result struct {
-		Work       *Work `json:"work"`
-		Operations bool  `json:"operations"`
+		Work       *Work     `json:"work"`
+		Operations bool      `json:"operations"`
+		Pending    *[]string `json:"pending"`
 	}
 	if err := json.NewDecoder(io.LimitReader(res.Body, 2<<20)).Decode(&result); err != nil {
 		return nil, err
 	}
 	c.Operations = result.Operations
+	c.PendingKnown = result.Pending != nil
+	c.Pending = map[string]bool{}
+	if result.Pending != nil {
+		for _, kind := range *result.Pending {
+			c.Pending[kind] = true
+		}
+	}
 	return result.Work, nil
 }
 

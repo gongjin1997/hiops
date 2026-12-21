@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"hiops/internal/agentproto"
 	"hiops/internal/httpx"
 	"hiops/internal/store"
 	"io"
@@ -147,10 +148,7 @@ func (s *Service) claimReleaseTask(w http.ResponseWriter, r *http.Request) {
 		return
 	} else if idle {
 		w.Header().Set("Cache-Control", "no-store")
-		httpx.WriteJSON(w, http.StatusOK, struct {
-			Work       *releaseWork `json:"work"`
-			Operations bool         `json:"operations,omitempty"`
-		}{nil, true})
+		httpx.WriteJSON(w, http.StatusOK, claimAnswer{Operations: true, Pending: s.pendingAgentWork(ctx, r)})
 		return
 	}
 	tx, agent, err := s.ReleaseAgentTransaction(ctx, r)
@@ -171,11 +169,48 @@ func (s *Service) claimReleaseTask(w http.ResponseWriter, r *http.Request) {
 		httpx.RespondReleaseError(w, err)
 		return
 	}
+	answer := claimAnswer{Work: work, Operations: work == nil}
+	if work == nil {
+		answer.Pending = s.pendingAgentWork(ctx, r)
+	}
 	w.Header().Set("Cache-Control", "no-store")
-	httpx.WriteJSON(w, http.StatusOK, struct {
-		Work       *releaseWork `json:"work"`
-		Operations bool         `json:"operations,omitempty"`
-	}{work, work == nil})
+	httpx.WriteJSON(w, http.StatusOK, answer)
+}
+
+type claimAnswer struct {
+	Work       *releaseWork `json:"work"`
+	Operations bool         `json:"operations,omitempty"`
+	// Pending lists the other kinds of work queued for the node (N-03); nil
+	// when it could not be read, so the agent polls every kind.
+	Pending *[]string `json:"pending,omitempty"`
+}
+
+// pendingAgentWork reports which other claim paths have queued work for the
+// polling node, in one statement instead of one request and transaction per
+// path. Errors only mean the list is left out.
+func (s *Service) pendingAgentWork(ctx context.Context, r *http.Request) *[]string {
+	id, _ := AgentHeader(r)
+	if id == "" {
+		return nil
+	}
+	var lifecycle, installed, probes bool
+	if err := s.DB.QueryRowContext(ctx, `SELECT
+ EXISTS(SELECT 1 FROM node_service_operations d WHERE d.node_id=$1 AND d.status='queued' AND d.installed_task_id IS NULL),
+ EXISTS(SELECT 1 FROM node_service_operations d WHERE d.node_id=$1 AND d.status='queued' AND d.installed_task_id IS NOT NULL),
+ EXISTS(SELECT 1 FROM node_peer_probes q WHERE q.source_node=$1 AND q.status='queued')`, id).Scan(&lifecycle, &installed, &probes); err != nil {
+		return nil
+	}
+	out := []string{}
+	if lifecycle {
+		out = append(out, agentproto.PendingLifecycle)
+	}
+	if installed {
+		out = append(out, agentproto.PendingInstalledServices)
+	}
+	if probes {
+		out = append(out, agentproto.PendingPeerProbes)
+	}
+	return &out
 }
 
 // heartbeatReleaseAgent marks the node online without claiming work (N-02). Like a poll, it

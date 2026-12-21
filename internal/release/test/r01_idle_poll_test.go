@@ -90,3 +90,60 @@ func TestIdleReleasePollSkipsEnvironmentLockPostgres(t *testing.T) {
 		t.Fatalf("node with a queued task should get it: code=%d work=%s err=%v", code, work, err)
 	}
 }
+
+// TestIdleClaimListsPendingWorkPostgres checks N-03: an idle claim answer
+// lists the other kinds of work queued for the node, so the agent only asks
+// for those, and an empty list when nothing waits.
+func TestIdleClaimListsPendingWorkPostgres(t *testing.T) {
+	dsn := os.Getenv(testkit.DatabaseEnv)
+	if dsn == "" {
+		t.Skip("requires isolated Postgres")
+	}
+	db := testkit.FreshDB(t, dsn)
+	srv, err := app.New(t.Context(), db, app.Options{EnvironmentDSN: dsn, AdminPassword: rand.Text() + "-Aa2"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+	tok, peerTok := rand.Text(), rand.Text()
+	if _, err = db.Exec(`INSERT INTO node_agents(id,project_id,name,environment,address,token_hash,last_seen) VALUES
+ ('n03','main','n03','staging','192.0.2.20',$1,now()),('n03-peer','main','n03-peer','staging','192.0.2.21',$2,now())`,
+		release.ReleaseHash([]byte(tok)), release.ReleaseHash([]byte(peerTok))); err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(srv.Handler(nil))
+	defer ts.Close()
+	pending := func() *[]string {
+		t.Helper()
+		req, _ := http.NewRequestWithContext(t.Context(), http.MethodPost, ts.URL+"/agent/v1/claim", nil)
+		req.Header.Set("Authorization", "Bearer "+tok)
+		req.Header.Set("X-Node-ID", "n03")
+		res, err := ts.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		var body struct {
+			Pending *[]string `json:"pending"`
+		}
+		if err := json.NewDecoder(res.Body).Decode(&body); err != nil || res.StatusCode != http.StatusOK {
+			t.Fatalf("claim: HTTP %d %v", res.StatusCode, err)
+		}
+		return body.Pending
+	}
+	if got := pending(); got == nil || len(*got) != 0 {
+		t.Fatalf("nothing queued: pending = %v, want an empty list", got)
+	}
+	if _, err = db.Exec(`INSERT INTO node_service_operations(id,project_id,node_id,application,environment,target_name,target_address,target_token_hash,actor,action,status)
+ VALUES('op-n03','main','n03','app','staging','n03','192.0.2.20',$1,'initial-admin','reload','queued')`, release.ReleaseHash([]byte(tok))); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Exec(`INSERT INTO node_peer_probes(id,project_id,actor,source_node,source_token_hash,source_address,source_environment,target_node,target_address,target_port,status)
+ VALUES('pp-n03','main','initial-admin','n03',$1,'192.0.2.20','staging','n03-peer','192.0.2.21',8443,'queued')`, release.ReleaseHash([]byte(tok))); err != nil {
+		t.Fatal(err)
+	}
+	got := pending()
+	if got == nil || len(*got) != 2 || (*got)[0] != "lifecycle" || (*got)[1] != "peer-probes" {
+		t.Fatalf("queued lifecycle and probe: pending = %v", got)
+	}
+}
