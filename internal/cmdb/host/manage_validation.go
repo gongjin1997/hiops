@@ -35,6 +35,9 @@ var safeHostFieldName = regexp.MustCompile(`^[a-zA-Z0-9_.-]{1,64}$`)
 
 func init() {
 	const base = "/environments/{project}/hosts"
+	usageKey := []map[string]any{{"name": httpx.IdempotencyKeyHeader, "in": "header", "required": false,
+		"description": "同一用户对同一路径带同键同正文重试时返回原成功结果，换正文返回冲突。旧调用可省略。",
+		"schema":      map[string]any{"type": "string", "minLength": 1, "maxLength": 128}}}
 	schemas := map[string]any{}
 	openapi.ReflectSchema(CreateHostRequest{}, schemas)
 	openapi.ReflectSchema(UpdateHostLifecycleRequest{}, schemas)
@@ -64,12 +67,14 @@ func init() {
 				Description:    "变更主机生命周期状态（planned、active、maintenance、retired）；退役原因选填，须无未归还使用登记或在途任务；退役主机可改回其他状态恢复使用（同名或同地址已有在用主机时不能恢复）。",
 			},
 			"POST " + base + "/{hostId}/requests": {
-				SuccessStatus:  "201",
-				RequestSchema:  "CreateHostUsageRequest",
-				ResponseSchema: "HostReqView",
-				Description:    "按 DESIGN 7.6 直接登记主机使用并即时生效为 assigned（无审批环节），已退役主机不可登记使用。",
+				QueryParameters: usageKey,
+				SuccessStatus:   "201",
+				RequestSchema:   "CreateHostUsageRequest",
+				ResponseSchema:  "HostReqView",
+				Description:     "按 DESIGN 7.6 直接登记主机使用并即时生效为 assigned（无审批环节），已退役主机不可登记使用。",
 			},
 			"POST " + base + "/{hostId}/requests/{requestId}/return": {
+				QueryParameters:     usageKey,
 				RequestSchema:       "ReturnHostUsageRequest",
 				RequestBodyOptional: true,
 				ResponseSchema:      "HostReqView",
@@ -93,14 +98,15 @@ type CreateHostRequest struct {
 
 // UpdateHostLifecycleRequest is the request payload for PUT /environments/{project}/hosts/{hostId}/lifecycle (P5-24 G01/G05).
 type UpdateHostLifecycleRequest struct {
-	Status string `json:"status" label:"生命周期状态" desc:"目标生命周期状态，可选 planned、active、maintenance、retired；已退役主机可改回其他状态恢复" required:"true" enum:"planned,active,maintenance,retired"`
-	Reason string `json:"reason,omitempty" label:"变更原因" desc:"变更依据（记入审计）；当 status 为 retired 时必填且不少于 3 个字符，不超过 2400 字节" maxLength:"2400"`
+	Revision int    `json:"revision,omitempty" label:"当前主机修订" desc:"提交前读取的主机修订号，过期返回冲突。兼容旧请求省略。" minimum:"1"`
+	Status   string `json:"status" label:"生命周期状态" desc:"目标生命周期状态，可选 planned、active、maintenance、retired；已退役主机可改回其他状态恢复" required:"true" enum:"planned,active,maintenance,retired"`
+	Reason   string `json:"reason,omitempty" label:"变更原因" desc:"变更依据选填，记入审计，不超过 2400 字节且不能含空字符" maxLength:"2400"`
 }
 
 // CreateHostUsageRequest is the request payload for POST /environments/{project}/hosts/{hostId}/requests (P5-24 G01/G05).
 type CreateHostUsageRequest struct {
 	User      string `json:"user,omitempty" label:"使用人" desc:"实际使用人姓名或账号标识（可选，默认记录当前操作人）" maxLength:"128"`
-	Purpose   string `json:"purpose,omitempty" label:"使用用途" desc:"主机使用用途说明（与 reason 至少填写一项，不少于 3 个字符且不超过 2400 字节）" minLength:"3" maxLength:"2400"`
+	Purpose   string `json:"purpose,omitempty" label:"使用用途" desc:"主机使用用途说明，与 reason 至少填写一项，不超过 2400 字节且不能含空字符" maxLength:"2400"`
 	ExpiresAt string `json:"expiresAt,omitempty" label:"预计到期时间" desc:"可选预计归还或使用到期时间说明" maxLength:"64"`
 	Reason    string `json:"reason,omitempty" label:"使用依据" desc:"兼容字段；当 purpose 留空时作为使用用途与审计依据" maxLength:"2400"`
 }
@@ -122,8 +128,9 @@ var (
 		"labels":          true,
 	}
 	allowedHostLifecycleFields = map[string]bool{
-		"status": true,
-		"reason": true,
+		"revision": true,
+		"status":   true,
+		"reason":   true,
 	}
 	allowedHostUsageFields = map[string]bool{
 		"user":      true,
@@ -419,6 +426,11 @@ func decodeUpdateHostLifecycleRequest(w http.ResponseWriter, r *http.Request) (U
 	skip := make(map[string]bool)
 	decodeHostStringField(raw, dups, "status", "生命周期状态必须为字符串", &in.Status, &fe, skip)
 	decodeHostStringField(raw, dups, "reason", "变更原因必须为字符串", &in.Reason, &fe, skip)
+	if value, present := raw["revision"]; present {
+		if dups["revision"] || json.Unmarshal(value, &in.Revision) != nil || in.Revision <= 0 {
+			fe.Add("revision", "请提供当前主机的有效修订号")
+		}
+	}
 	rejectUnknownHostFields(raw, allowedHostLifecycleFields, &fe)
 	return in, fe, skip, true
 }
@@ -516,7 +528,7 @@ func validateCreateHostUsageRequest(fe *httpx.FieldErrors, hostID string, in *Cr
 		}
 	}
 	if !skip["purpose"] && !skip["reason"] && !purposeInvalid && !reasonInvalid && in.Purpose == "" && in.Reason == "" {
-		fe.Add("purpose", "请填写不少于 3 个字符的主机使用用途或依据")
+		fe.Add("purpose", "请填写主机使用用途或依据")
 	}
 
 	purpose := in.Purpose

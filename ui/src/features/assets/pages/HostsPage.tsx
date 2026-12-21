@@ -158,8 +158,13 @@ function EnvironmentHosts({ env }: { env: string }) {
     if (!canWrite) { setAddOpen(false); setEdit(undefined); setSelected([]); }
   }, [canWrite]);
   const latest = edit && hosts.data?.find(h => h.id === edit.host.id);
-  const stale = !!edit && (!latest || latest.hostName !== edit.host.hostName || !!hosts.error
-    || latest.lifecycleStatus === "retired" || (edit.action.kind !== "lifecycle" && !!latest.activeRequest));
+  const restoring = edit?.host.lifecycleStatus === "retired"
+    && edit.action.kind === "lifecycle" && edit.action.to === "active";
+  const stale = !!edit && (!latest || !!hosts.error
+    || latest.hostName !== edit.host.hostName || latest.address !== edit.host.address
+    || latest.revision !== edit.host.revision || latest.lifecycleStatus !== edit.host.lifecycleStatus
+    || (latest.lifecycleStatus === "retired" && !restoring)
+    || (edit.action.kind !== "lifecycle" && !!latest.activeRequest));
 
   const regions = useMemo(
     () => (state.canRead ? masterData.data ?? [] : []).filter((m) => masterLevel(m.sourceType) === "region"),
@@ -256,7 +261,7 @@ function EnvironmentHosts({ env }: { env: string }) {
       width: 96,
       render: (_, r) => <Status domain="hostLifecycle" value={r.lifecycleStatus} />,
     },
-    { key: "ch", title: H.cols.channel, width: 148, render: (_, r) => <ChannelTags host={r} /> },
+    { key: "ch", title: H.cols.channel, width: 144, render: (_, r) => <ChannelTags host={r} /> },
     // 名称就是详情链接，不再放“详情”；最常用的“登记使用”在外，生命周期和退役收进“更多”
     {
       key: "ops",

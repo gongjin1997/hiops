@@ -128,8 +128,8 @@ export const useHost = (env: string, id: string | undefined) =>
 
 export const createHost = (env: string, body: HostInput) => api.post<Host>(envApi(env, "/hosts"), body);
 
-export const setHostLifecycle = (env: string, id: string, status: string, reason: string) =>
-  api.put<Host>(envApi(env, `/hosts/${enc(id)}/lifecycle`), { status, reason });
+export const setHostLifecycle = (env: string, id: string, status: string, reason: string, revision: number) =>
+  api.put<Host>(envApi(env, `/hosts/${enc(id)}/lifecycle`), { status, reason, revision });
 
 /** 批量删除（P6-09，标记删除，数据保留）：有一台不能删时整批都不删，原因写在 409 里。 */
 export const deleteHosts = (env: string, ids: string[]) =>

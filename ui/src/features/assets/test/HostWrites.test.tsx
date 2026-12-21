@@ -6,6 +6,8 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { envKeys } from "@/lib/env";
 import { authKeys } from "@/lib/auth";
 import { msg } from "@/i18n";
+import { formatAuditAction } from "@/lib/audit/format";
+import { assetKeys } from "../api";
 import { Component } from "../routes";
 import M from "../hostMessages.json";
 import { ConfirmProvider } from "@/foundation";
@@ -61,6 +63,7 @@ function mount(opts: {
     <App><QueryClientProvider client={client}><ConfirmProvider><RouterProvider router={router} /></ConfirmProvider></QueryClientProvider></App>
   </ConfigProvider>);
   return {
+    replaceHost: (row: typeof host) => act(() => { client.setQueryData(assetKeys.hosts("lab"), { items: [row], total: 1 }); }),
     writes, reads, go: (to: string) => act(async () => { await router.navigate(to); }),
     revoke: () => act(() => { client.setQueryData(authKeys.navigation("lab"), { permissions: readonly, environmentId: "lab" }); }),
   };
@@ -150,6 +153,56 @@ it("登记冲突只回读，重开表单没有旧错误或草稿", async () => {
   expect(screen.queryByText(M.duplicate)).toBeNull();
 });
 
+it("退役主机可以恢复，提交原修订并按中文动作显示", async () => {
+  const { writes } = mount({ retired: true });
+  await open(H.restore);
+  expect(field("reason").disabled).toBe(false);
+  expect(screen.queryByText(M.changed)).toBeNull();
+  type("reason", "重新启用");
+  submit(H.lifecycleOk);
+  await closed();
+  expect(writes).toHaveLength(1);
+  expect(writes[0]).toMatchObject({ path: target + "/h1/lifecycle", method: "PUT",
+    body: { status: "active", reason: "重新启用", revision: 1 } });
+  expect(formatAuditAction("cmdb.host.unretire")).toBe("恢复使用主机");
+});
+
+it("同名在用时恢复冲突只回读，保留原因等待处理", async () => {
+  const { writes, reads } = mount({ retired: true, write: () => failure(409) });
+  await open(H.restore);
+  type("reason", "重新启用");
+  submit(H.lifecycleOk);
+  await screen.findByText(M.conflict);
+  expect(field("reason").value).toBe("重新启用");
+  expect(writes).toHaveLength(1);
+  expect(reads.filter(p => p === target)).toHaveLength(2);
+});
+
+it.each([
+  { ...host, lifecycleStatus: "retired", revision: 2 },
+  { ...host, lifecycleStatus: "active" },
+  { ...host, lifecycleStatus: "retired", address: other.address },
+  other,
+])("恢复时原主机或修订变更，拒绝旧确认 %#", async row => {
+  const { replaceHost, writes } = mount({ retired: true });
+  await open(H.restore);
+  expect(field("reason").disabled).toBe(false);
+  await replaceHost(row);
+  await screen.findByText(M.changed);
+  expect(field("reason").disabled).toBe(true);
+  submit(H.lifecycleOk);
+  expect(writes).toHaveLength(0);
+});
+
+it("维护表单打开后主机已退役，旧意图不能变成恢复", async () => {
+  const { writes, replaceHost } = mount();
+  await action(H.setMaintenance);
+  await replaceHost({ ...host, lifecycleStatus: "retired", revision: 2 });
+  await screen.findByText(M.changed);
+  submit(H.lifecycleOk);
+  expect(writes).toHaveLength(0);
+});
+
 it("维护原因保稿，目标状态不映射到可编辑控件，修改后再提交", async () => {
   const { writes } = mount({ write: i => i === 1 ? invalid("status", "reason") : Response.json(host) });
   await action(H.setMaintenance);
@@ -179,7 +232,7 @@ it("生产退役需要名称确认，422 不丢确认文字或原因，业务正
   await screen.findByText(M.retire);
   await focus("reason");
   expect(field("confirmName").value).toBe(host.hostName);
-  expect(writes[0].body).toEqual({ status: "retired", reason: "移出服务" });
+  expect(writes[0].body).toEqual({ status: "retired", reason: "移出服务", revision: 1 });
   expect(screen.getByText(M.retire)).toBeTruthy();
 });
 
@@ -223,6 +276,7 @@ it("归还可以直接确认，422 归还说明可改，登记不变时原样保
 
 it("历史待处理仍按旧修订撤回，不调用归还路径", async () => {
   const { writes } = mount({ detail: true, usage: { ...record, state: "requested" } });
+  expect(await screen.findByText("待审批")).toBeTruthy();
   await open(U.withdraw);
   expect(modal().queryByRole("textbox")).toBeNull();
   submit(U.withdraw);
