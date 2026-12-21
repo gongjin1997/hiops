@@ -197,7 +197,11 @@ const incidentSources = `WITH sources AS MATERIALIZED (
  UNION ALL SELECT 'service_check',id,'服务检查连续失败：'||name FROM observe_checks WHERE project_id=$1 AND status='active' AND consecutive_failures>=alert_after_failures
  ), detected AS (
  INSERT INTO observe_incidents(project_id,kind,source_id,name) SELECT $1,kind,source_id,name FROM sources
- ON CONFLICT(project_id,kind,source_id) WHERE source_resolved_at IS NULL DO UPDATE SET last_seen=now(),name=EXCLUDED.name
+ ON CONFLICT(project_id,kind,source_id) WHERE source_resolved_at IS NULL DO UPDATE SET
+ -- Service checks advance last_seen in syncCheckIncident on a new failed run.
+ -- Reading the list only observes their stored counter.
+ last_seen=CASE WHEN EXCLUDED.kind='service_check' THEN observe_incidents.last_seen ELSE now() END,
+ name=EXCLUDED.name
  ), recovered AS (
  UPDATE observe_incidents i SET source_resolved_at=now(),state=CASE WHEN i.state='closed' THEN 'closed' ELSE 'resolved' END,revision=i.revision+1
  WHERE i.project_id=$1 AND i.source_resolved_at IS NULL AND (i.kind<>'job' OR $4::boolean)
