@@ -78,7 +78,7 @@ export const account = {
   dayUnit: "天",
   tokenInherit: "令牌继承你的权限：你能在哪些环境做什么，令牌就能做什么。",
   tokenCreated: "令牌已创建",
-  tokenWarn: "令牌只显示这一次，请立即复制保存。丢失后只能吊销并重新创建。",
+  tokenWarn: (expiresAt: string) => `令牌只显示这一次，有效至 ${expiresAt}。请立即保存，丢失后只能吊销并重新创建。`,
   tokenDone: "已保存，关闭",
   revoke: "吊销",
   revokeTitle: (name: string) => `吊销令牌“${name}”？`,

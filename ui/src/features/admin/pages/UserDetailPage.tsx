@@ -295,7 +295,7 @@ function UserTokensSection({ user }: { user: AdminAccount }) {
         variant="bare"
         rowKey={(r) => r.id}
         columns={columns}
-        data={tokens.data?.items ?? []}
+        data={tokens.isError ? undefined : tokens.data?.items}
         query={tokens}
         empty={{ title: U.noTokens }}
       />

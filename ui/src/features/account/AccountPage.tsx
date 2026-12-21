@@ -9,6 +9,7 @@ import { Plus } from "lucide-react";
 import { msg } from "@/i18n";
 import { PasswordRules, passwordValid } from "@/components/Password/PasswordRules";
 import { authApi, useMe } from "@/lib/auth";
+import { formatTime } from "@/lib/format";
 import { usePageCrumbs } from "@/lib/page/meta";
 import { useEnvironments } from "@/lib/env";
 import { useAction, errorText } from "@/lib/query/action";
@@ -53,7 +54,7 @@ export function AccountPage() {
       {section === "profile" && <Profile />}
       {section === "security" && <Security />}
       {section === "sessions" && <Sessions />}
-      {section === "tokens" && <Tokens />}
+      {section === "tokens" && <Tokens key={user?.id} />}
     </SplitPanel>
   );
 }
@@ -434,7 +435,7 @@ function Tokens() {
           onRefresh: () => void tokens.refetch(),
           refreshing: tokens.isFetching,
           actions: <Button type="primary" icon={<Plus size={16} aria-hidden />} onClick={() => setCreateOpen(true)}>{T.newToken}</Button>,
-        }} columns={columns} rowKey={(r) => r.id} data={tokens.data?.items} query={tokens}
+        }} columns={columns} rowKey={(r) => r.id} data={tokens.isError ? undefined : tokens.data?.items} query={tokens}
         empty={{ title: T.tokensEmpty, description: T.tokensEmptyDesc, action: <Button type="primary" onClick={() => setCreateOpen(true)}>{T.newToken}</Button> }}
         ariaLabel={T.sections.tokens} />
       {createOpen && <CreateTokenModal onClose={() => setCreateOpen(false)} />}
@@ -444,30 +445,43 @@ function Tokens() {
 
 function CreateTokenModal({ onClose }: { onClose: () => void }) {
   const [form] = Form.useForm<{ name: string; days: number }>();
-  const [token, setToken] = useState<string | null>(null);
+  const confirm = useConfirm();
+  const [issued, setIssued] = useState<{ token: string; expiresAt: string } | null>(null);
   const [error, setError] = useState("");
-  const create = useAction((v: { name: string; expiresInDays: number }) => accountApi.createToken(v), {
+  const create = useAction(async (v: { name: string; days: number }) => {
+    const { token, item } = await accountApi.createToken({ name: v.name.trim(), expiresInDays: v.days });
+    // 明文只交给当前弹窗，不能作为写请求的结果进入缓存。
+    setIssued({ token, expiresAt: item.expiresAt });
+  }, {
     form, fieldMap: { expiresInDays: "days", expiresAt: "days" },
-    errorToast: false, invalidate: [accountKeys.tokens], onSuccess: (r) => setToken(r.token),
+    errorToast: false, invalidate: [accountKeys.tokens],
   });
-  if (token) {
+  if (issued) {
+    const confirmClose = async () => {
+      if (await confirm({
+        title: msg.common.confirmSavedTitle, content: msg.common.confirmSavedBody,
+        okText: msg.common.confirmSavedOk, warning: true,
+      })) onClose();
+    };
     return (
-      <FormModal open title={T.tokenCreated} onClose={onClose} onSubmit={onClose} submitText={T.tokenDone} cancelText={msg.common.close}>
-        <OneTimeSecret secret={token} warning={T.tokenWarn} />
+      <FormModal open title={T.tokenCreated} onClose={confirmClose} onSubmit={onClose} submitText={T.tokenDone} cancelText={msg.common.close}>
+        <OneTimeSecret secret={issued.token} warning={T.tokenWarn(formatTime(issued.expiresAt))}
+          expiresAt={Date.parse(issued.expiresAt)} filename="access-token.txt" />
       </FormModal>
     );
   }
   return (
-    <FormModal open title={T.newToken} onClose={onClose} submitText={T.newToken} submitting={create.isPending} error={error}
-      onSubmit={() => void form.validateFields().then((v) => {
+    <FormModal open title={T.newToken} onClose={() => { if (!create.isPending) onClose(); }} submitText={T.newToken}
+      submitting={create.isPending} error={error} onSubmit={() => form.submit()}>
+      <Form form={form} layout="vertical" requiredMark={false} initialValues={{ days: 90 }} onFinish={(values) => {
+        if (create.isPending) return;
         setError("");
-        create.mutate({ name: v.name.trim(), expiresInDays: v.days }, {
+        create.mutate(values, {
           onError: (e) => {
             if (!hasFieldErrorsFor(e, ["name", "expiresInDays", "expiresAt", "days"])) setError(errorText(e));
           },
         });
-      })}>
-      <Form form={form} layout="vertical" requiredMark={false} initialValues={{ days: 90 }}>
+      }}>
         <Form.Item name="name" label={T.tokenName} extra={T.tokenNameHelp} rules={[{ required: true, whitespace: true, message: T.tokenNameRequired }]}>
           <Input maxLength={150} autoFocus />
         </Form.Item>
