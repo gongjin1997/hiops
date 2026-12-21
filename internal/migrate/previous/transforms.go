@@ -4,17 +4,29 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"path"
 	"strings"
+	"time"
 
 	"hiops/internal/cmdb/host"
 	"hiops/internal/iam"
+	"hiops/internal/node/salt"
 	"hiops/internal/store"
 	"hiops/internal/upgrade"
 )
 
 const managedSaltFilesPrefix = "/opt/hiops/files/"
+
+var legacySaltManagedRoots = []struct {
+	prefix string
+	root   string
+}{
+	{prefix: "liveops/files/", root: "/liveops/files"},
+	{prefix: "opt/liveops/files/", root: "/opt/liveops/files"},
+	{prefix: "var/liveops/files/", root: "/var/liveops/files"},
+}
 
 // retiredVendorBuiltinDictCodes lists retired vendor product/cloud catalog dictionary codes
 // seeded by old installations (P1-07 / 迁移对照第 3 节).
@@ -33,6 +45,10 @@ var retiredVendorBuiltinDictCodes = map[string]bool{
 }
 
 func (r *runner) stepDataTransforms(ctx context.Context) (map[string]any, error) {
+	var curSchema string
+	if err := r.db.QueryRowContext(ctx, `SELECT current_schema()`).Scan(&curSchema); err != nil {
+		return nil, err
+	}
 	envs, err := listRegisteredEnvSchemas(ctx, r.db)
 	if err != nil {
 		return nil, err
@@ -40,10 +56,13 @@ func (r *runner) stepDataTransforms(ctx context.Context) (map[string]any, error)
 
 	var totalSendAPITpls, totalSendAPISteps int
 	var totalSaltRulesRewritten int
+	var totalSaltFilesMoved, totalSaltFilesFailed int
+	var allSaltMoves []SaltFileMoveResult
 	var totalUnsupportedKitting int
 	var totalNativeAssets int
 
 	for _, env := range envs {
+		var pendingSaltRules []rewrittenSaltFileRule
 		tx, err := r.db.BeginTx(ctx, nil)
 		if err != nil {
 			return nil, err
@@ -72,13 +91,14 @@ func (r *runner) stepDataTransforms(ctx context.Context) (map[string]any, error)
 				}
 			}
 
-			// 3b. Rewrite node_salt_file_rules target paths outside /opt/hiops/files/ and record Minion move leftovers.
+			// 3b. Collect node_salt_file_rules target paths outside /opt/hiops/files/ without rewriting yet.
+			// Rules are finalized atomically per-item after Minion relocation so an interrupted run never loses oldDest.
 			if existsInTx(ctx, tx, env.Namespace, "node_salt_file_rules") {
-				rewritten, err := migrateSaltFileRulesTx(ctx, tx, env.EnvID)
+				rules, err := listPendingSaltFileRulesTx(ctx, tx)
 				if err != nil {
 					return err
 				}
-				totalSaltRulesRewritten += rewritten
+				pendingSaltRules = rules
 			}
 
 			// 3c. Flag legacy vendor packaging kitting versions as "格式不支持".
@@ -99,6 +119,17 @@ func (r *runner) stepDataTransforms(ctx context.Context) (map[string]any, error)
 			return nil, err
 		}
 
+		if len(pendingSaltRules) > 0 {
+			moves, rewritten, moved, failed, err := r.relocateSaltFilesForEnv(ctx, curSchema, env, pendingSaltRules)
+			if err != nil {
+				return nil, fmt.Errorf("环境 %s Salt 受管文件迁移记录失败: %w", env.EnvID, err)
+			}
+			allSaltMoves = append(allSaltMoves, moves...)
+			totalSaltRulesRewritten += rewritten
+			totalSaltFilesMoved += moved
+			totalSaltFilesFailed += failed
+		}
+
 		// 3d. Migrate unmigrated native inventory assets into CMDB tables, writing audit directly to audit_env_events.
 		migratedAssets, err := migrateNativeInventoryForEnv(ctx, r.db, env.EnvID, env.Namespace, r.state.InstalledAppID)
 		if err != nil {
@@ -110,6 +141,12 @@ func (r *runner) stepDataTransforms(ctx context.Context) (map[string]any, error)
 	r.report.SendAPITemplatesFlagged = totalSendAPITpls
 	r.report.SendAPIStepsFlagged = totalSendAPISteps
 	r.report.SaltFileRulesRewritten = totalSaltRulesRewritten
+	r.report.SaltFilesMoved = totalSaltFilesMoved
+	r.report.SaltFilesMoveFailed = totalSaltFilesFailed
+	if allSaltMoves == nil {
+		allSaltMoves = []SaltFileMoveResult{}
+	}
+	r.report.SaltFileMoves = allSaltMoves
 	r.report.UnsupportedKittingFlagged = totalUnsupportedKitting
 	r.report.NativeAssetsMigrated = totalNativeAssets
 
@@ -118,95 +155,303 @@ func (r *runner) stepDataTransforms(ctx context.Context) (map[string]any, error)
 		"sendApiTemplatesFlagged":   totalSendAPITpls,
 		"sendApiStepsFlagged":       totalSendAPISteps,
 		"saltFileRulesRewritten":    totalSaltRulesRewritten,
+		"saltFilesMoved":            totalSaltFilesMoved,
+		"saltFilesMoveFailed":       totalSaltFilesFailed,
 		"unsupportedKittingFlagged": totalUnsupportedKitting,
 		"nativeAssetsMigrated":      totalNativeAssets,
 	}, nil
 }
 
-func migrateSaltFileRulesTx(ctx context.Context, tx *sql.Tx, envID string) (int, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT app_id, asset_id, source, destination
+type rewrittenSaltFileRule struct {
+	appID      string
+	assetID    string
+	source     string
+	oldDest    string
+	newDest    string
+	sha256     string
+	legacyRoot string
+}
+
+func listPendingSaltFileRulesTx(ctx context.Context, tx *sql.Tx) ([]rewrittenSaltFileRule, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT app_id, asset_id, source, destination, sha256
  FROM node_salt_file_rules
  WHERE NOT starts_with(destination, $1)
  ORDER BY app_id, asset_id, source, destination`, managedSaltFilesPrefix)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
-	type ruleRow struct{ appID, assetID, source, dest string }
-	var items []ruleRow
-	for rows.Next() {
-		var it ruleRow
-		if err := rows.Scan(&it.appID, &it.assetID, &it.source, &it.dest); err != nil {
-			rows.Close()
-			return 0, err
-		}
-		items = append(items, it)
-	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return 0, err
-	}
-	rows.Close()
+	defer rows.Close()
 
-	rewritten := 0
-	for _, it := range items {
-		newDest := rewriteSaltManagedDest(it.dest)
-		var clash bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(
- SELECT 1 FROM node_salt_file_rules WHERE app_id=$1 AND asset_id=$2 AND source=$3 AND destination=$4
-)`, it.appID, it.assetID, it.source, newDest).Scan(&clash); err != nil {
-			return rewritten, err
+	var pending []rewrittenSaltFileRule
+	for rows.Next() {
+		var appID, assetID, source, dest, sum string
+		if err := rows.Scan(&appID, &assetID, &source, &dest, &sum); err != nil {
+			return nil, err
 		}
-		if clash {
-			if err := upgrade.UpsertLeftoverTx(ctx, tx, upgrade.LeftoverInput{
-				Migration:     144,
-				Category:      "salt_file_move_required",
-				EnvironmentID: envID,
-				Source:        "node_salt_file_rules",
-				ItemKey:       fmt.Sprintf("%s:%s:%s", envID, it.assetID, it.dest),
-				Reason:        fmt.Sprintf("Salt 受管文件目标路径 %s 迁往 %s 时存在同名规则冲突，请人工确认并清理旧目录文件", it.dest, newDest),
-				Payload:       map[string]any{"appId": it.appID, "assetId": it.assetID, "source": it.source, "oldDestination": it.dest, "newDestination": newDest, "conflict": true},
-			}); err != nil {
-				return rewritten, err
+		newDest, legacyRoot := rewriteSaltManagedDest(dest)
+		pending = append(pending, rewrittenSaltFileRule{
+			appID:      appID,
+			assetID:    assetID,
+			source:     source,
+			oldDest:    dest,
+			newDest:    newDest,
+			sha256:     strings.TrimSpace(sum),
+			legacyRoot: legacyRoot,
+		})
+	}
+	return pending, rows.Err()
+}
+
+// describeSaltMoveError maps relocation errors to sanitized, operator-safe Chinese
+// summaries without echoing raw database, URL, or Salt master error strings.
+func describeSaltMoveError(err error) string {
+	switch {
+	case errors.Is(err, salt.ErrSaltFileLegacyMissing):
+		return "旧目录未找到受管文件"
+	case errors.Is(err, salt.ErrSaltFileSourceMismatch):
+		return "文件内容摘要与已登记规则不一致，已保留原文件"
+	case errors.Is(err, salt.ErrSaltFileConflict):
+		return "目标路径已存在内容不同的文件，已保留原文件"
+	case errors.Is(err, salt.ErrSaltFileLegacyCleanup):
+		return "新路径文件与权限已校验通过，但旧路径文件清理未确认"
+	case errors.Is(err, salt.ErrSaltFileInvalid):
+		return "受管文件路径、权限或链接类型不符合安全要求"
+	case errors.Is(err, salt.ErrSaltFileRejected):
+		return "Salt 主控鉴权或访问被拒绝"
+	case errors.Is(err, salt.ErrSaltFileLookupUnavailable):
+		return "Salt 主控不可达或无法读取文件元数据"
+	case errors.Is(err, salt.ErrSaltFileUnconfirmed):
+		return "Salt 文件复制或属性校验未确认，已保留原文件"
+	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
+		return "Salt 主控迁移操作超时或中断"
+	default:
+		return "Salt 受管文件自动迁移未完成，请人工核对"
+	}
+}
+
+func (r *runner) relocateSaltFilesForEnv(ctx context.Context, controlSchema string, env envNamespaceEntry, rules []rewrittenSaltFileRule) ([]SaltFileMoveResult, int, int, int, error) {
+	var opts []salt.BackendOption
+	if r.opts.SaltHTTPClient != nil {
+		opts = append(opts, salt.WithHTTPClient(r.opts.SaltHTTPClient))
+	}
+	var backend *salt.SaltBackend
+	if strings.TrimSpace(r.opts.CredentialKey) != "" {
+		backend = salt.NewSaltBackend(env.EnvID, r.opts.CredentialKey, opts...)
+	}
+
+	results := make([]SaltFileMoveResult, 0, len(rules))
+	rewritten, moved, failed := 0, 0, 0
+
+	finalizeRule := func(rule rewrittenSaltFileRule, rewriteRule bool, leftover *upgrade.LeftoverInput) error {
+		tx, err := r.db.BeginTx(ctx, nil)
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback()
+		if err := store.WithEnvironmentScope(ctx, tx, env.Namespace, func() error {
+			if rewriteRule {
+				if _, err := tx.ExecContext(ctx, `UPDATE node_salt_file_rules SET destination=$5, updated_at=clock_timestamp()
+ WHERE app_id=$1 AND asset_id=$2 AND source=$3 AND destination=$4`, rule.appID, rule.assetID, rule.source, rule.oldDest, rule.newDest); err != nil {
+					return err
+				}
+			}
+			if leftover != nil {
+				if err := upgrade.UpsertLeftoverTx(ctx, tx, *leftover); err != nil {
+					return err
+				}
+			}
+			return nil
+		}); err != nil {
+			return err
+		}
+		if err := tx.Commit(); err != nil {
+			return err
+		}
+		if rewriteRule {
+			rewritten++
+		}
+		return nil
+	}
+
+	recordFailure := func(rule rewrittenSaltFileRule, rewriteRule, conflict bool, minionID, errMsg string, partial *salt.MigratedFileProof) error {
+		failed++
+		res := SaltFileMoveResult{
+			EnvironmentID:   env.EnvID,
+			AppID:           rule.appID,
+			AssetID:         rule.assetID,
+			MinionID:        minionID,
+			SourcePath:      strings.TrimSpace(rule.oldDest),
+			DestinationPath: rule.newDest,
+			Status:          "failed",
+			Error:           errMsg,
+		}
+		payload := map[string]any{
+			"appId":          rule.appID,
+			"assetId":        rule.assetID,
+			"source":         rule.source,
+			"oldDestination": strings.TrimSpace(rule.oldDest),
+			"newDestination": rule.newDest,
+			"error":          errMsg,
+		}
+		if conflict {
+			payload["conflict"] = true
+		}
+		if minionID != "" {
+			payload["minionId"] = minionID
+		}
+		if partial != nil && partial.SHA256 != "" {
+			res.SHA256 = partial.SHA256
+			res.Mode = partial.Mode
+			res.Owner = partial.Owner
+			res.Group = partial.Group
+			res.RemovedLegacyCopy = partial.RemovedLegacyCopy
+			payload["verifiedDestinationSha256"] = partial.SHA256
+			payload["verifiedDestinationMode"] = partial.Mode
+			payload["verifiedDestinationOwner"] = partial.Owner
+			payload["verifiedDestinationGroup"] = partial.Group
+			payload["removedLegacyCopy"] = partial.RemovedLegacyCopy
+		}
+		results = append(results, res)
+
+		reason := fmt.Sprintf("Salt 受管文件规则已迁至 %s，但 Minion 资产 %s 自动迁移动作未完成（%s），请核对并处理旧目录文件 %s", rule.newDest, rule.assetID, errMsg, strings.TrimSpace(rule.oldDest))
+		if conflict {
+			reason = fmt.Sprintf("Salt 受管文件目标路径 %s 迁往 %s 时存在同名规则冲突，请人工确认并清理旧目录文件", strings.TrimSpace(rule.oldDest), rule.newDest)
+		}
+		lo := upgrade.LeftoverInput{
+			Migration:     144,
+			Category:      "salt_file_move_required",
+			EnvironmentID: env.EnvID,
+			Source:        "node_salt_file_rules",
+			ItemKey:       fmt.Sprintf("%s:%s:%s", env.EnvID, rule.assetID, strings.TrimSpace(rule.oldDest)),
+			Reason:        reason,
+			Payload:       payload,
+		}
+		return finalizeRule(rule, rewriteRule, &lo)
+	}
+
+	for _, rule := range rules {
+		var clash bool
+		var target salt.SaltTarget
+		var found bool
+		var targetErr error
+		lookupTx, err := r.db.BeginTx(ctx, nil)
+		if err != nil {
+			return results, rewritten, moved, failed, err
+		}
+		lookupErr := store.WithEnvironmentScope(ctx, lookupTx, env.Namespace, func() error {
+			if err := lookupTx.QueryRowContext(ctx, `SELECT EXISTS(
+ SELECT 1 FROM node_salt_file_rules WHERE app_id=$1 AND asset_id=$2 AND source=$3 AND destination=$4
+)`, rule.appID, rule.assetID, rule.source, rule.newDest).Scan(&clash); err != nil {
+				return err
+			}
+			if clash || backend == nil || rule.legacyRoot == "" {
+				return nil
+			}
+			target, found, targetErr = salt.SaltTargetByAsset(ctx, lookupTx, controlSchema, env.EnvID, rule.appID, rule.assetID)
+			return nil
+		})
+		_ = lookupTx.Rollback()
+		if lookupErr != nil {
+			if err := recordFailure(rule, true, false, "", "读取 Salt 受管文件规则状态失败", nil); err != nil {
+				return results, rewritten, moved, failed, err
 			}
 			continue
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE node_salt_file_rules SET destination=$5, updated_at=clock_timestamp()
- WHERE app_id=$1 AND asset_id=$2 AND source=$3 AND destination=$4`, it.appID, it.assetID, it.source, it.dest, newDest); err != nil {
-			return rewritten, err
+		if clash {
+			if err := recordFailure(rule, false, true, "", "目标路径已存在同名受管文件规则冲突，已保留原规则与原文件", nil); err != nil {
+				return results, rewritten, moved, failed, err
+			}
+			continue
 		}
-		rewritten++
-		if err := upgrade.UpsertLeftoverTx(ctx, tx, upgrade.LeftoverInput{
-			Migration:     144,
-			Category:      "salt_file_move_required",
-			EnvironmentID: envID,
-			Source:        "node_salt_file_rules",
-			ItemKey:       fmt.Sprintf("%s:%s:%s", envID, it.assetID, it.dest),
-			Reason:        fmt.Sprintf("Salt 受管文件规则已迁至 %s，启动后需对 Minion 资产 %s 下发移动作业将原文件 %s 迁入新受管目录", newDest, it.assetID, it.dest),
-			Payload:       map[string]any{"appId": it.appID, "assetId": it.assetID, "source": it.source, "oldDestination": it.dest, "newDestination": newDest},
-		}); err != nil {
-			return rewritten, err
+		if backend == nil {
+			if err := recordFailure(rule, true, false, "", "未提供凭据主密钥，无法连接已登记的 Salt 主控执行自动迁移", nil); err != nil {
+				return results, rewritten, moved, failed, err
+			}
+			continue
 		}
+		if rule.legacyRoot == "" {
+			if err := recordFailure(rule, true, false, "", "旧目录路径不在受管历史目录范围内，禁止自动跨目录搬迁", nil); err != nil {
+				return results, rewritten, moved, failed, err
+			}
+			continue
+		}
+		if targetErr != nil {
+			if err := recordFailure(rule, true, false, "", "读取 Salt 主机绑定信息失败", nil); err != nil {
+				return results, rewritten, moved, failed, err
+			}
+			continue
+		}
+		if !found {
+			if err := recordFailure(rule, true, false, "", "未找到可用的 Salt Minion 绑定或 HTTPS 主控", nil); err != nil {
+				return results, rewritten, moved, failed, err
+			}
+			continue
+		}
+
+		moveCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+		proof, moveErr := backend.RelocateManagedFile(moveCtx, target, rule.legacyRoot, strings.TrimSpace(rule.oldDest), rule.newDest, rule.sha256)
+		cancel()
+		if moveErr != nil {
+			var partial *salt.MigratedFileProof
+			if errors.Is(moveErr, salt.ErrSaltFileLegacyCleanup) {
+				partial = &proof
+			}
+			if err := recordFailure(rule, true, false, target.Minion, describeSaltMoveError(moveErr), partial); err != nil {
+				return results, rewritten, moved, failed, err
+			}
+			continue
+		}
+
+		if err := finalizeRule(rule, true, nil); err != nil {
+			return results, rewritten, moved, failed, err
+		}
+		moved++
+		status := "moved"
+		if proof.AlreadyMigrated {
+			status = "already_migrated"
+		}
+		results = append(results, SaltFileMoveResult{
+			EnvironmentID:     env.EnvID,
+			AppID:             rule.appID,
+			AssetID:           rule.assetID,
+			MinionID:          target.Minion,
+			SourcePath:        proof.SourcePath,
+			DestinationPath:   proof.DestinationPath,
+			SHA256:            proof.SHA256,
+			Mode:              proof.Mode,
+			Owner:             proof.Owner,
+			Group:             proof.Group,
+			Status:            status,
+			AlreadyMigrated:   proof.AlreadyMigrated,
+			RemovedLegacyCopy: proof.RemovedLegacyCopy,
+		})
 	}
-	return rewritten, nil
+	return results, rewritten, moved, failed, nil
 }
 
-func rewriteSaltManagedDest(dest string) string {
+func rewriteSaltManagedDest(dest string) (string, string) {
 	trimmed := strings.TrimSpace(dest)
 	if strings.HasPrefix(trimmed, managedSaltFilesPrefix) {
-		return trimmed
+		return trimmed, ""
 	}
 	clean := path.Clean("/" + strings.TrimLeft(trimmed, "/"))
 	rel := strings.TrimLeft(clean, "/")
-	for _, oldPrefix := range []string{"opt/liveops/files/", "var/liveops/files/", "opt/hiops/files/"} {
-		if strings.HasPrefix(rel, oldPrefix) {
-			rel = strings.TrimPrefix(rel, oldPrefix)
+	legacyRoot := ""
+	for _, entry := range legacySaltManagedRoots {
+		if strings.HasPrefix(rel, entry.prefix) {
+			rel = strings.TrimPrefix(rel, entry.prefix)
+			legacyRoot = entry.root
 			break
 		}
 	}
+	if legacyRoot == "" && strings.HasPrefix(rel, "opt/hiops/files/") {
+		rel = strings.TrimPrefix(rel, "opt/hiops/files/")
+	}
 	if rel == "" || rel == "." {
 		rel = "migrated"
+		legacyRoot = ""
 	}
-	return managedSaltFilesPrefix + rel
+	return managedSaltFilesPrefix + rel, legacyRoot
 }
 
 func flagUnsupportedKittingFormatsTx(ctx context.Context, tx *sql.Tx, envID string) (int, error) {

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -28,6 +29,9 @@ type Options struct {
 	TargetDBURLFile  string
 	TargetDBURLs     []string
 	RunID            string
+	// SaltHTTPClient optionally overrides the HTTP client used for Salt Minion
+	// file relocation during Step 3 (defaults to the registered-endpoint outbound client).
+	SaltHTTPClient *http.Client
 	// BeforeStepHook and AfterStepHook are optional instrumentation hooks (used by crash-resume tests).
 	BeforeStepHook func(step string) error
 	AfterStepHook  func(step string) error
@@ -110,6 +114,25 @@ type VerificationSummary struct {
 	Passed                    bool           `json:"passed"`
 }
 
+// SaltFileMoveResult captures the outcome of one Salt managed file relocation
+// attempted during Step 3 (方案 10.1 步骤 7).
+type SaltFileMoveResult struct {
+	EnvironmentID     string `json:"environmentId"`
+	AppID             string `json:"appId"`
+	AssetID           string `json:"assetId"`
+	MinionID          string `json:"minionId,omitempty"`
+	SourcePath        string `json:"sourcePath"`
+	DestinationPath   string `json:"destinationPath"`
+	SHA256            string `json:"sha256,omitempty"`
+	Mode              string `json:"mode,omitempty"`
+	Owner             string `json:"owner,omitempty"`
+	Group             string `json:"group,omitempty"`
+	Status            string `json:"status"`
+	AlreadyMigrated   bool   `json:"alreadyMigrated,omitempty"`
+	RemovedLegacyCopy bool   `json:"removedLegacyCopy"`
+	Error             string `json:"error,omitempty"`
+}
+
 // Report is the full structured upgrade report persisted as JSON and HTML.
 type Report struct {
 	RunID                     string                   `json:"runId"`
@@ -129,6 +152,9 @@ type Report struct {
 	SendAPITemplatesFlagged   int                      `json:"sendApiTemplatesFlagged"`
 	SendAPIStepsFlagged       int                      `json:"sendApiStepsFlagged"`
 	SaltFileRulesRewritten    int                      `json:"saltFileRulesRewritten"`
+	SaltFilesMoved            int                      `json:"saltFilesMoved"`
+	SaltFilesMoveFailed       int                      `json:"saltFilesMoveFailed"`
+	SaltFileMoves             []SaltFileMoveResult     `json:"saltFileMoves"`
 	UnsupportedKittingFlagged int                      `json:"unsupportedKittingFlagged"`
 	NativeAssetsMigrated      int                      `json:"nativeAssetsMigrated"`
 	DeletedLegacyBuiltins     int                      `json:"deletedLegacyBuiltins"`
@@ -232,6 +258,7 @@ func Run(ctx context.Context, db *sql.DB, opts Options) (*Report, error) {
 		MigrationTimings:     state.MigrationTimings,
 		V125AuditPartitionMs: state.V125AuditPartitionMs,
 		DroppedRetiredTables: state.DroppedRetiredTables,
+		SaltFileMoves:        []SaltFileMoveResult{},
 		ConfigMigration: ConfigMigrationSummary{
 			ImportedIntegrations:   []string{},
 			ImportedSystemSettings: []string{},
@@ -260,6 +287,11 @@ func Run(ctx context.Context, db *sql.DB, opts Options) (*Report, error) {
 		report.SendAPITemplatesFlagged = state.ReportSnapshot.SendAPITemplatesFlagged
 		report.SendAPIStepsFlagged = state.ReportSnapshot.SendAPIStepsFlagged
 		report.SaltFileRulesRewritten = state.ReportSnapshot.SaltFileRulesRewritten
+		report.SaltFilesMoved = state.ReportSnapshot.SaltFilesMoved
+		report.SaltFilesMoveFailed = state.ReportSnapshot.SaltFilesMoveFailed
+		if len(state.ReportSnapshot.SaltFileMoves) > 0 {
+			report.SaltFileMoves = append([]SaltFileMoveResult(nil), state.ReportSnapshot.SaltFileMoves...)
+		}
 		report.UnsupportedKittingFlagged = state.ReportSnapshot.UnsupportedKittingFlagged
 		report.NativeAssetsMigrated = state.ReportSnapshot.NativeAssetsMigrated
 		report.DeletedLegacyBuiltins = state.ReportSnapshot.DeletedLegacyBuiltins
