@@ -394,7 +394,7 @@ func TestNodePeerProbeUsesActualSourceAgentPostgres(t *testing.T) {
 	}
 	permit := func(number int) {
 		t.Helper()
-		request("PUT", httpx.LegacyPrefix+"/api/v1/projects/main/nodes/peer-source/peer-permits", portalInput{"targetNode": "peer-target", "port": number}, 200)
+		request("PUT", httpx.APIV1Prefix+"/environments/main/nodes/peer-source/peer-permits", portalInput{"targetNode": "peer-target", "port": number}, 200)
 	}
 	permit(deniedPort)
 	refused := probe(deniedPort)
@@ -414,7 +414,7 @@ func TestNodePeerProbeUsesActualSourceAgentPostgres(t *testing.T) {
 	if salt["data"].([]any)[0].(map[string]any)["code"] != float64(0) || accepted.Load() != 2 {
 		t.Fatal(salt, accepted.Load())
 	}
-	history := request("GET", httpx.LegacyPrefix+"/api/v1/environments/main/peer-probes/"+reached["id"].(string), nil, 200)
+	history := request("GET", httpx.APIV1Prefix+"/environments/main/peer-probes/"+reached["id"].(string), nil, 200)
 	if history["status"] != "reachable" || history["sourceNode"] != "peer-source" || history["targetNode"] != "peer-target" {
 		t.Fatal(history)
 	}
@@ -1460,7 +1460,7 @@ func TestCatalogRouteRegistration(t *testing.T) {
 		{"GET", "/artifacts"}, {"POST", "/artifacts"},
 		{"GET", "/artifacts/a/download"},
 	} {
-		request := httptest.NewRequest(route.method, httpx.LegacyPrefix+"/api/v1/environments/example"+route.suffix, nil)
+		request := httptest.NewRequest(route.method, httpx.APIV1Prefix+"/environments/example"+route.suffix, nil)
 		if _, pattern := mux.Handler(request); pattern == "" {
 			t.Errorf("missing handler for %s %s", route.method, route.suffix)
 		}

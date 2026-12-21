@@ -32,7 +32,7 @@ func (a scheduleTestHTTP) request(method, path, user, key string, payload any, s
 	if payload != nil {
 		raw, _ = json.Marshal(payload)
 	}
-	r := httptest.NewRequest(method, httpx.LegacyPrefix+"/api/v1/environments/main"+path, bytes.NewReader(raw))
+	r := httptest.NewRequest(method, httpx.APIV1Prefix+"/environments/main"+path, bytes.NewReader(raw))
 	r.AddCookie(&http.Cookie{Name: sessionCookieName, Value: "schedule-fixture-" + user})
 	if key != "" {
 		r.Header.Set("Idempotency-Key", key)
@@ -488,7 +488,7 @@ func TestSimultaneousReleaseAndConfigWriters(t *testing.T) {
 	client := &http.Client{Jar: jar}
 	send := func(method, p string, v any) (int, error) {
 		raw, _ := json.Marshal(v)
-		r, _ := http.NewRequest(method, api.URL+httpx.LegacyPrefix+"/api/v1"+p, bytes.NewReader(raw))
+		r, _ := http.NewRequest(method, api.URL+httpx.APIV1Prefix+p, bytes.NewReader(raw))
 		r.Header.Set("Content-Type", "application/json")
 		attachTestCSRF(client, r)
 		resp, e := client.Do(r)

@@ -1135,7 +1135,7 @@ func TestSampleProjectRequiresLocalAccount(t *testing.T) {
 	}
 	h := s.Handler(http.NotFoundHandler())
 	var bootstrap map[string]any
-	identityRequest(t, h, "GET", httpx.LegacyPrefix+"/api/v1/bootstrap", nil, nil, 200, &bootstrap)
+	identityRequest(t, h, "GET", httpx.APIV1Prefix+"/bootstrap", nil, nil, 200, &bootstrap)
 	if bootstrap["user"] != nil || bootstrap["version"] == "" {
 		t.Fatalf("unexpected anonymous bootstrap: %v", bootstrap)
 	}
@@ -1154,11 +1154,11 @@ func TestSampleProjectRequiresLocalAccount(t *testing.T) {
 			t.Fatalf("retired endpoint issued a cookie: %s", retired.path)
 		}
 	}
-	identityRequest(t, h, "GET", httpx.LegacyPrefix+"/api/v1/environments/main/nodes", nil, nil, 401, nil)
-	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/api/v1/login", map[string]string{"username": "demo", "password": password}, nil, 401, nil)
-	login := identityRequest(t, h, "POST", httpx.LegacyPrefix+"/api/v1/login", map[string]string{"username": "admin", "password": password}, nil, 200, nil)
-	identityRequest(t, h, "GET", httpx.LegacyPrefix+"/api/v1/environments/main/nodes", nil, login.Result().Cookies()[0], 200, nil)
-	identityRequest(t, h, "GET", httpx.LegacyPrefix+"/api/v1/environments/demo/nodes", nil, login.Result().Cookies()[0], 404, nil)
+	identityRequest(t, h, "GET", httpx.APIV1Prefix+"/environments/main/nodes", nil, nil, 401, nil)
+	identityRequest(t, h, "POST", httpx.APIV1Prefix+"/login", map[string]string{"username": "demo", "password": password}, nil, 401, nil)
+	login := identityRequest(t, h, "POST", httpx.APIV1Prefix+"/login", map[string]string{"username": "admin", "password": password}, nil, 200, nil)
+	identityRequest(t, h, "GET", httpx.APIV1Prefix+"/environments/main/nodes", nil, login.Result().Cookies()[0], 200, nil)
+	identityRequest(t, h, "GET", httpx.APIV1Prefix+"/environments/demo/nodes", nil, login.Result().Cookies()[0], 404, nil)
 	var actorCount, demoCount, nodeCount int
 	err = db.QueryRow("SELECT (SELECT count(*) FROM iam_users WHERE id='demo-user'), (SELECT count(*) FROM env_environments WHERE id='demo' OR name='演示环境'), (SELECT count(*) FROM node_agents WHERE id='demo-local')").
 		Scan(&actorCount, &demoCount, &nodeCount)
@@ -1228,7 +1228,7 @@ func TestLegacyIdentityMigration(t *testing.T) {
 	}
 	h := s.Handler(http.NotFoundHandler())
 	for _, token := range []string{"old-admin-token", "old-external-token", "old-demo-token"} {
-		identityRequest(t, h, "GET", httpx.LegacyPrefix+"/api/v1/session", nil, &http.Cookie{Name: sessionCookieName, Value: token}, 401, nil)
+		identityRequest(t, h, "GET", httpx.APIV1Prefix+"/session", nil, &http.Cookie{Name: sessionCookieName, Value: token}, 401, nil)
 	}
 	for _, table := range []string{"iam_sessions", "iam_oidc_states", "iam_account_credentials"} {
 		var count int
@@ -1254,7 +1254,7 @@ func TestLegacyIdentityMigration(t *testing.T) {
 	}
 	login := func(username, password string) *http.Cookie {
 		t.Helper()
-		r := identityRequest(t, h, "POST", httpx.LegacyPrefix+"/api/v1/login", map[string]string{"username": username, "password": password}, nil, 200, nil)
+		r := identityRequest(t, h, "POST", httpx.APIV1Prefix+"/login", map[string]string{"username": username, "password": password}, nil, 200, nil)
 		cookies := r.Result().Cookies()
 		if len(cookies) != 2 || cookies[0].Name != sessionCookieName || !cookies[0].Secure || !cookies[0].HttpOnly ||
 			cookies[1].Name != httpx.CSRFCookieName || !cookies[1].Secure || cookies[1].HttpOnly {
@@ -1263,9 +1263,9 @@ func TestLegacyIdentityMigration(t *testing.T) {
 		return cookies[0]
 	}
 	admin := login("admin", adminPass)
-	identityRequest(t, h, "GET", httpx.LegacyPrefix+"/api/v1/session", nil, &http.Cookie{Name: "relay_session", Value: admin.Value}, 401, nil)
+	identityRequest(t, h, "GET", httpx.APIV1Prefix+"/session", nil, &http.Cookie{Name: "relay_session", Value: admin.Value}, 401, nil)
 	var credential accountCredential
-	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/api/v1/accounts/external-actor/credential", nil, admin, 200, &credential)
+	identityRequest(t, h, "POST", httpx.APIV1Prefix+"/accounts/external-actor/credential", nil, admin, 200, &credential)
 	if credential.Account.ID != "external-actor" || credential.Account.CredentialType != "local" || credential.Account.Status != "active" || credential.TemporaryPassword == "" {
 		t.Fatalf("unexpected recovery account: %+v", credential.Account)
 	}
@@ -1273,7 +1273,7 @@ func TestLegacyIdentityMigration(t *testing.T) {
 	setFirstPassword(t, h, "sso-old-account", credential.TemporaryPassword, password)
 	local := login("sso-old-account", password)
 	var projects []environmentView
-	identityRequest(t, h, "GET", httpx.LegacyPrefix+"/api/v1/environments", nil, local, 200, &projects)
+	identityRequest(t, h, "GET", httpx.APIV1Prefix+"/environments", nil, local, 200, &projects)
 	if len(projects) != 1 || projects[0].ID != "main" || projects[0].Role != "operator" {
 		t.Fatalf("recovered account lost its project role: %+v", projects)
 	}
@@ -1282,7 +1282,7 @@ func TestLegacyIdentityMigration(t *testing.T) {
 		t.Fatal(err)
 	}
 	h = s.Handler(http.NotFoundHandler())
-	identityRequest(t, h, "GET", httpx.LegacyPrefix+"/api/v1/session", nil, local, 200, nil)
+	identityRequest(t, h, "GET", httpx.APIV1Prefix+"/session", nil, local, 200, nil)
 }
 
 func TestSystemMemberLevelRecoveryPostgres(t *testing.T) {
@@ -1409,7 +1409,7 @@ func TestProjectMembershipAndSessions(t *testing.T) {
 	do := func(c *http.Client, method, path string, body any, want int) map[string]any {
 		t.Helper()
 		raw, _ := json.Marshal(body)
-		req, _ := http.NewRequest(method, srv.URL+httpx.LegacyPrefix+"/api/v1"+path, bytes.NewReader(raw))
+		req, _ := http.NewRequest(method, srv.URL+httpx.APIV1Prefix+path, bytes.NewReader(raw))
 		attachTestCSRF(c, req)
 		res, e := c.Do(req)
 		if e != nil {
@@ -1508,7 +1508,7 @@ func TestNativeAccountLifecycle(t *testing.T) {
 		}
 	}
 	login := func(user, password string) *httptest.ResponseRecorder {
-		return do("POST", httpx.LegacyPrefix+"/api/v1/login", map[string]string{"username": user, "password": password}, nil)
+		return do("POST", httpx.APIV1Prefix+"/login", map[string]string{"username": user, "password": password}, nil)
 	}
 	cookieOf := func(w *httptest.ResponseRecorder) *http.Cookie {
 		t.Helper()
@@ -1539,7 +1539,7 @@ func TestNativeAccountLifecycle(t *testing.T) {
 			t.Fatalf("old login accepted: %s", p)
 		}
 	}
-	read(do("GET", httpx.LegacyPrefix+"/api/v1/accounts", nil, nil), 401, nil)
+	read(do("GET", httpx.APIV1Prefix+"/accounts", nil, nil), 401, nil)
 	read(do("GET", httpx.LegacyPrefix+"/api/v1/ui/header/user", nil, nil), 401, nil)
 	var profile map[string]any
 	read(do("GET", httpx.LegacyPrefix+"/api/v1/ui/header/user", nil, admin), 200, &profile)
@@ -1552,8 +1552,8 @@ func TestNativeAccountLifecycle(t *testing.T) {
 		ExpiresAt         time.Time
 	}
 	var first, next credentialResult
-	read(do("POST", httpx.LegacyPrefix+"/api/v1/accounts", map[string]any{"name": "部署人员", "username": "deployer"}, admin), 201, &first)
-	path := httpx.LegacyPrefix + "/api/v1/accounts/" + first.Account.ID
+	read(do("POST", httpx.APIV1Prefix+"/accounts", map[string]any{"name": "部署人员", "username": "deployer"}, admin), 201, &first)
+	path := httpx.APIV1Prefix + "/accounts/" + first.Account.ID
 	read(do("POST", path+"/credential", nil, admin), 200, &next)
 	if next.TemporaryPassword == "" || next.TemporaryPassword == first.TemporaryPassword || !iam.ValidPasswordPolicy(next.TemporaryPassword) {
 		t.Fatal("new credential")
@@ -1585,7 +1585,7 @@ func TestNativeAccountLifecycle(t *testing.T) {
 		wg.Add(1)
 		go func(c *http.Cookie) {
 			defer wg.Done()
-			ch <- do("POST", httpx.LegacyPrefix+"/api/v1/me/password", map[string]string{"current": next.TemporaryPassword, "new": password}, c).Code
+			ch <- do("POST", httpx.APIV1Prefix+"/me/password", map[string]string{"current": next.TemporaryPassword, "new": password}, c).Code
 		}(c)
 	}
 	wg.Wait()
@@ -1601,13 +1601,13 @@ func TestNativeAccountLifecycle(t *testing.T) {
 	read(l, 200, nil)
 	user := cookieOf(l)
 	var projects []any
-	read(do("GET", httpx.LegacyPrefix+"/api/v1/environments", nil, user), 200, &projects)
+	read(do("GET", httpx.APIV1Prefix+"/environments", nil, user), 200, &projects)
 	if len(projects) != 0 {
 		t.Fatal("automatic project grant")
 	}
-	read(do("GET", httpx.LegacyPrefix+"/api/v1/accounts", nil, user), 403, nil)
+	read(do("GET", httpx.APIV1Prefix+"/accounts", nil, user), 403, nil)
 	read(do("PATCH", path, map[string]bool{"enabled": false}, admin), 200, nil)
-	read(do("GET", httpx.LegacyPrefix+"/api/v1/session", nil, user), 401, nil)
+	read(do("GET", httpx.APIV1Prefix+"/session", nil, user), 401, nil)
 	read(login("deployer", password), 401, nil)
 	read(do("POST", path+"/credential", nil, admin), 409, nil)
 	read(do("PATCH", path, map[string]bool{"enabled": true}, admin), 200, nil)
@@ -1615,13 +1615,13 @@ func TestNativeAccountLifecycle(t *testing.T) {
 	read(l, 200, nil)
 	var reset credentialResult
 	read(do("POST", path+"/credential", nil, admin), 200, &reset)
-	read(do("GET", httpx.LegacyPrefix+"/api/v1/session", nil, cookieOf(l)), 401, nil)
+	read(do("GET", httpx.APIV1Prefix+"/session", nil, cookieOf(l)), 401, nil)
 	read(login("deployer", password), 401, nil)
 	l = login("deployer", reset.TemporaryPassword)
 	read(l, 200, nil)
-	read(do("POST", httpx.LegacyPrefix+"/api/v1/me/password", map[string]string{"current": reset.TemporaryPassword, "new": "DeployEnv-93!" + strings.Repeat("部署环境", 19)}, cookieOf(l)), 200, nil)
-	read(do("PATCH", httpx.LegacyPrefix+"/api/v1/accounts/initial-admin", map[string]bool{"enabled": false}, admin), 409, nil)
-	read(do("PATCH", httpx.LegacyPrefix+"/api/v1/accounts/initial-admin", map[string]bool{"isAdmin": false}, admin), 409, nil)
+	read(do("POST", httpx.APIV1Prefix+"/me/password", map[string]string{"current": reset.TemporaryPassword, "new": "DeployEnv-93!" + strings.Repeat("部署环境", 19)}, cookieOf(l)), 200, nil)
+	read(do("PATCH", httpx.APIV1Prefix+"/accounts/initial-admin", map[string]bool{"enabled": false}, admin), 409, nil)
+	read(do("PATCH", httpx.APIV1Prefix+"/accounts/initial-admin", map[string]bool{"isAdmin": false}, admin), 409, nil)
 	var events int
 	if e := db.QueryRow("SELECT count(*) FROM audit_platform_logs WHERE resource_id=$1 AND (action LIKE 'account.%' OR action LIKE 'credential.%')", first.Account.ID).Scan(&events); e != nil || events < 7 {
 		t.Fatal("account audit", events)

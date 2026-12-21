@@ -62,7 +62,7 @@ func TestPublishedConfigEntryAndTrustedContext(t *testing.T) {
 	const mon = httpx.LegacyPrefix + "/runtime/limitconfig/queryMonitor"
 	request("GET", proj+"?pageNum=1&pageSize=5", "", 401)
 	request("POST", mon, `{"apiId":"fixture"}`, 401)
-	request("POST", httpx.LegacyPrefix+"/api/v1/login", `{"username":"admin","password":"test-legacy-password"}`, 200)
+	request("POST", httpx.APIV1Prefix+"/login", `{"username":"admin","password":"test-legacy-password"}`, 200)
 	created := request("POST", proj, `{"name":"fixture","version":"1.0","type":"deploy"}`, 200)
 	if created["code"] != "200" {
 		t.Fatalf("create %v", created)
@@ -122,7 +122,7 @@ func TestPublishedConfigEntryAndTrustedContext(t *testing.T) {
 		setFirstPassword(t, s.Handler(nil), username, temporary, password)
 	}
 	provisionEnvironmentMember(t, request, firstLogin, "main", "old-viewer", "只读", "Legacy-Viewer-01", "viewer")
-	request("POST", httpx.LegacyPrefix+"/api/v1/login", `{"username":"old-viewer","password":"Legacy-Viewer-01"}`, 200)
+	request("POST", httpx.APIV1Prefix+"/login", `{"username":"old-viewer","password":"Legacy-Viewer-01"}`, 200)
 	request("POST", mon, `{"apiId":"fixture"}`, 200)
 	request("GET", httpx.LegacyPrefix+"/model/api/deploy/project?pageNum=1&pageSize=5", "", 200)
 	request("POST", httpx.LegacyPrefix+"/model/api/deploy/project", `{}`, 403)
