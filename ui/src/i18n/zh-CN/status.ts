@@ -44,10 +44,10 @@ export const status = {
     queued: "排队中", running: "执行中", succeeded: "成功", failed: "失败", cancelled: "已取消",
     cancelling: "终止中", pending: "等待中", waiting: "等待放行", skipped: "已跳过", uncertain: "结果待确认",
   },
-  /** 变更与批次（历史只读记录） */
+  /** 变更与批次（历史只读记录，按 DESIGN.md 8.2 / 页面设计 7.12 显示原历史状态） */
   change: {
-    submitted: "已提交", approved: "已就绪", paused: "批次暂停", review: "待核验", running: "执行中", accepted: "已验收",
-    rejected: "已退回", failed: "失败", cancelled: "已取消", ready: "待执行", pending: "未开始", succeeded: "成功",
+    submitted: "待审批", approved: "已批准", paused: "等待下一批", review: "待验收", running: "执行中", accepted: "已验收",
+    rejected: "已驳回", failed: "失败", cancelled: "已取消", ready: "待执行", pending: "未开始", succeeded: "成功",
   },
   /** 编排运行与步骤 */
   workflowRun: {

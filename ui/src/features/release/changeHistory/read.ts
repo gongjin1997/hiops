@@ -4,7 +4,7 @@ import { api, enc } from "@/lib/request/client";
 import { releaseKeys, type ChangeDetail, type ChangePlan, type ReleaseRecord } from "../api";
 import type { Access } from "../catalog/access";
 import { check, fresh, valid } from "../catalog/data";
-import { plannedBatches, readArchive, readPlans, results, type Batch } from "./model";
+import { BatchVerifyError, plannedBatches, readArchive, readPlans, results, type Batch } from "./model";
 import M from "./messages.json";
 
 async function read<T>(s: Access, path: string, signal: AbortSignal) {
@@ -25,18 +25,19 @@ export function useArchive(s: Access, id: string) {
     queryFn: async ({ signal }) => {
       if (!valid(id)) throw new Error(M.invalid);
       const data = readArchive(await read<ChangeDetail>(s, "/changes/" + enc(id), signal), s.env, id);
-      return { ...data, planned: plannedBatches(data) };
+      return { ...data, planned: plannedBatches(data, s.env) };
     },
     refetchInterval: q => !q.state.error && q.state.data?.plan.state === "running" ? 3000 : false,
   });
 }
 export function useBatch(s: Access, plan: ChangePlan, batch: Batch) {
-  const id = batch.link?.releaseId;
+  const id = !batch.ambiguous ? batch.link?.releaseId : undefined;
   return useQuery({ ...fresh, queryKey: [...releaseKeys.change(s.env, plan.id), s.key, plan.revision, batch.index, id, batch.ids],
     enabled: !!id, queryFn: async ({ signal }) => {
-      if (!id || !valid(id)) throw new Error(M.unavailable);
+      if (!id || !valid(id)) throw new BatchVerifyError("unknown", M.issueUnknown);
       const row = await read<ReleaseRecord>(s, "/releases/" + enc(id), signal);
-      return { status: row?.status, rows: results(s.env, plan, batch, row) };
+      const rows = results(s.env, plan, batch, row);
+      return { env: s.env, releaseId: row.id, status: row.status, rows };
     },
     refetchInterval: q => !q.state.error && ["queued", "running"].includes(q.state.data?.status ?? "") ? 3000 : false,
   });
