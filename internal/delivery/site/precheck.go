@@ -50,7 +50,7 @@ func (s *Service) EffectivePrecheckMaxAge() time.Duration {
 // ComputePrecheckInputDigest computes a deterministic SHA-256 digest of all inputs that affect
 // precheck validity for (envID, versionID) (B15 #1):
 //   - versionID
-//   - sorted service bindings (service, sorted hosts, port, replicas)
+//   - sorted service bindings, resource specifications and relevant certificate states
 //   - all environment & service parameter values (decrypted secrets included)
 //   - involved node IDs & lifecycle state
 //   - Kubernetes cluster integration revision
@@ -59,7 +59,7 @@ func (s *Service) ComputePrecheckInputDigest(ctx context.Context, envID, version
 }
 
 // computePrecheckInputDigest adds the checked service scope (D-05). An empty
-// scope covers the whole version and hashes exactly as before.
+// scope covers the whole version.
 func (s *Service) computePrecheckInputDigest(ctx context.Context, envID, versionID string, scope []string) (string, error) {
 	if s.VersionService == nil {
 		return "", errors.New("未挂载产品版本服务")
@@ -72,6 +72,13 @@ func (s *Service) computePrecheckInputDigest(ctx context.Context, envID, version
 	if err != nil {
 		return "", err
 	}
+	return s.precheckDigest(ctx, envID, pv, plan, scope)
+}
+
+// Use the same planning and certificate snapshot for checks and for the
+// stored digest. A later edit must invalidate, not bless, an older result.
+func (s *Service) precheckDigest(ctx context.Context, envID string, pv version.ProductVersion, plan SitePlanView, scope []string) (string, error) {
+	versionID := pv.ID
 	plainParams, _, err := s.LoadPlainParamValues(ctx, envID, pv.Product)
 	if err != nil {
 		return "", err
@@ -98,6 +105,25 @@ func (s *Service) computePrecheckInputDigest(ctx context.Context, envID, version
 		}
 		slices.Sort(hosts)
 		_, _ = fmt.Fprintf(h, "bind:%s|hosts=%s|port=%d|replicas=%d\n", b.ServiceName, strings.Join(hosts, ","), b.Port, b.Replicas)
+	}
+
+	// JSON keeps extension keys unambiguous and map ordering deterministic.
+	// Exclude countdowns and timestamps: a repeated save is not a new input.
+	enc := json.NewEncoder(h)
+	for _, b := range bindings {
+		if len(b.Spec) > 0 && (len(scope) == 0 || slices.Contains(scope, b.ServiceName)) {
+			if err := enc.Encode([]any{"resources", b.ServiceName, b.Spec}); err != nil {
+				return "", err
+			}
+		}
+	}
+	for _, c := range plan.Certificates {
+		if c.ServiceName != "" && len(scope) > 0 && !slices.Contains(scope, c.ServiceName) {
+			continue
+		}
+		if err := enc.Encode([]any{"cert", c.ID, c.Name, c.ServiceName, c.Subject, c.ExpiresAt.UTC(), c.ExpiryStatus}); err != nil {
+			return "", err
+		}
 	}
 
 	// Sorted parameter values (plaintext including secrets)
@@ -490,17 +516,21 @@ FROM node_agents WHERE project_id=$1`, envID)
 
 	// 5. Certificate expiry warning/failure check.
 	for _, cert := range plan.Certificates {
+		details := map[string]any{"certificateId": cert.ID, "expiresAt": cert.ExpiresAt.UTC(), "updatedAt": cert.UpdatedAt.UTC(), "expiryStatus": cert.ExpiryStatus}
 		switch cert.ExpiryStatus {
 		case "expired":
 			addItem("certificate_expiry", "", cert.ServiceName, "证书有效期检查", PrecheckFailed,
-				fmt.Sprintf("证书 %s 已于 %s 过期", cert.Name, cert.ExpiresAt.Format(time.RFC3339)), nil)
+				fmt.Sprintf("证书 %s 已于 %s 过期", cert.Name, cert.ExpiresAt.Format(time.RFC3339)), details)
 		case "expiring_soon":
 			addItem("certificate_expiry", "", cert.ServiceName, "证书有效期检查", PrecheckWarning,
-				fmt.Sprintf("证书 %s 将在 %d 天内到期", cert.Name, cert.DaysRemaining), nil)
+				fmt.Sprintf("证书 %s 将在 %d 天内到期", cert.Name, cert.DaysRemaining), details)
+		case "ok":
+			addItem("certificate_expiry", "", cert.ServiceName, "证书有效期检查", PrecheckPassed,
+				fmt.Sprintf("证书 %s 有效期至 %s", cert.Name, cert.ExpiresAt.Format(time.RFC3339)), details)
 		}
 	}
 
-	inputDigest, err := s.computePrecheckInputDigest(ctx, envID, versionID, scope)
+	inputDigest, err := s.precheckDigest(ctx, envID, pv, plan, scope)
 	if err != nil {
 		return PrecheckRun{}, fmt.Errorf("计算预检输入摘要失败: %w", err)
 	}

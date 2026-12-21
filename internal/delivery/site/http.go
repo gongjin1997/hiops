@@ -233,6 +233,10 @@ func (s *Service) handleSaveSitePlan(w http.ResponseWriter, r *http.Request) {
 	}
 	view, err := s.SaveSitePlan(r.Context(), r.PathValue("project"), req, actor.ID, actor.Name, actorSubj(r))
 	if err != nil {
+		if errors.Is(err, errBindingChanged) {
+			httpx.FailCode(w, http.StatusConflict, httpx.ErrCodeConflict, "服务规划已更新，请刷新后重试", nil)
+			return
+		}
 		if fe, ok := httpx.AsFieldErrors(err); ok {
 			httpx.FailFields(w, fe.List())
 			return
