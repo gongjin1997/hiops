@@ -21,14 +21,31 @@ var (
 // ReflectSchema converts a Go zero-value into an OpenAPI 3.1 JSON Schema object,
 // registering named struct types under schemas and returning a $ref when named (P5-24 G01).
 func ReflectSchema(val any, schemas map[string]any) map[string]any {
-	if val == nil {
-		return nil
-	}
+	return NewReflector(schemas).Schema(val)
+}
+
+// Reflector reflects many values into one schemas map and remembers the name
+// it gave each Go type, so a type used by several routes gets one schema
+// instead of a new package-prefixed copy per route (F-14).
+type Reflector struct {
+	schemas map[string]any
+	seen    map[reflect.Type]string
+}
+
+// NewReflector starts a Reflector that registers named types under schemas.
+func NewReflector(schemas map[string]any) *Reflector {
 	if schemas == nil {
 		schemas = map[string]any{}
 	}
-	seen := map[reflect.Type]string{}
-	return reflectType(reflect.TypeOf(val), schemas, seen)
+	return &Reflector{schemas: schemas, seen: map[reflect.Type]string{}}
+}
+
+// Schema converts one Go zero-value, as ReflectSchema does.
+func (r *Reflector) Schema(val any) map[string]any {
+	if val == nil {
+		return nil
+	}
+	return reflectType(reflect.TypeOf(val), r.schemas, r.seen)
 }
 
 func schemaNameForType(t reflect.Type, schemas map[string]any, seen map[reflect.Type]string) string {

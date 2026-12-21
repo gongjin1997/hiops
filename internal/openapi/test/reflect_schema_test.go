@@ -1,6 +1,7 @@
 package openapi_test
 
 import (
+	"strings"
 	"testing"
 
 	"hiops/internal/httpx"
@@ -79,5 +80,32 @@ func TestReflectRequestAndResponseSchemas(t *testing.T) {
 	badDoc := openapi.Build(badSpecs)
 	if problems := openapi.ValidateDomainWriteContracts(badSpecs, badDoc, func(httpx.RouteSpec) bool { return true }); len(problems) < 2 {
 		t.Fatalf("expected >=2 contract problems for missing Request and Summary, got %v", problems)
+	}
+}
+
+type f14Node struct {
+	ID string `json:"id"`
+}
+
+type f14Record struct {
+	Name  string    `json:"name"`
+	Nodes []f14Node `json:"nodes"`
+}
+
+// F-14: a Go type that several routes return, and the types inside it, get
+// one schema each, not a new package-prefixed copy per route.
+func TestBuildReflectsSharedTypeOnce(t *testing.T) {
+	doc := openapi.Build([]httpx.RouteSpec{
+		{Method: "GET", Pattern: "/f14/a", Scope: httpx.ScopePlatform, Response: f14Record{}},
+		{Method: "GET", Pattern: "/f14/b", Scope: httpx.ScopePlatform, Response: f14Record{}},
+		{Method: "POST", Pattern: "/f14/c", Scope: httpx.ScopePlatform, Request: f14Record{}, Response: f14Record{}},
+	})
+	for name := range doc.Components.Schemas {
+		if strings.HasSuffix(name, "f14Record") && name != "f14Record" || strings.HasSuffix(name, "f14Node") && name != "f14Node" {
+			t.Fatalf("shared type reflected again as %q", name)
+		}
+	}
+	if _, ok := doc.Components.Schemas["f14Record"]; !ok {
+		t.Fatal("shared response type missing from schemas")
 	}
 }

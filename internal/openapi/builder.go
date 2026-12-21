@@ -111,6 +111,9 @@ func Build(specs []httpx.RouteSpec, extraFragments ...Fragment) Document {
 
 	// Enforce writeOnly: true on every secret/credential property across all schemas (方案 3.4, P5-01).
 	enforceWriteOnlySecrets(schemas)
+	// One reflector for the whole document, so a Go type shared by several
+	// routes is one schema (F-14).
+	reflector := NewReflector(schemas)
 
 	// Sort specs deterministically by pattern then method.
 	sortedSpecs := make([]httpx.RouteSpec, len(specs))
@@ -151,7 +154,7 @@ func Build(specs []httpx.RouteSpec, extraFragments ...Fragment) Document {
 			if ref := requestRefs[typ]; reuse && ref != "" {
 				schema = map[string]any{"$ref": ref}
 				required = true
-			} else if reflected := ReflectSchema(body.request, schemas); len(reflected) > 0 {
+			} else if reflected := reflector.Schema(body.request); len(reflected) > 0 {
 				schema, required = reflected, true
 				if ref, ok := schema["$ref"].(string); ok {
 					requestRefs[typ] = ref
@@ -263,7 +266,7 @@ func Build(specs []httpx.RouteSpec, extraFragments ...Fragment) Document {
 			if ov.ResponseSchema != "" {
 				respSchema = map[string]any{"$ref": "#/components/schemas/" + ov.ResponseSchema}
 			} else if spec.Response != nil {
-				if reflected := ReflectSchema(spec.Response, schemas); len(reflected) > 0 {
+				if reflected := reflector.Schema(spec.Response); len(reflected) > 0 {
 					respSchema = reflected
 				}
 			}

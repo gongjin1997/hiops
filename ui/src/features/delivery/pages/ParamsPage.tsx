@@ -4,7 +4,7 @@ import { useNavigate, useParams } from "react-router";
 import { App, AutoComplete, Button, DatePicker, Form, Input, InputNumber, Select, Skeleton, Switch, Tag, Typography } from "antd";
 import type { Dayjs } from "dayjs";
 import { Plus } from "lucide-react";
-import type { EnvironmentCandidateItem } from "@/api/schema";
+import type { CandidateItem } from "@/api/schema";
 import { accessError, readCandidates } from "@/components/EnvironmentCandidate/api";
 import { msg } from "@/i18n";
 import { candidates as C } from "@/i18n/zh-CN/features/candidates";
@@ -65,7 +65,7 @@ function TargetEnvironmentField({
 }) {
   const saved = value?.trim();
   return (
-    <RemoteSelect<EnvironmentCandidateItem>
+    <RemoteSelect<CandidateItem>
       key={`${env}:${canReadTargets ? "1" : "0"}`}
       id={id}
       aria-label={P.target}

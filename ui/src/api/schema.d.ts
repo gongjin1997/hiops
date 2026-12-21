@@ -123,44 +123,6 @@ export interface Actor {
   username: string;
 }
 
-export interface ArtifactArtifactRuleInput {
-  name: string;
-  nameCn: string;
-  registryRule?: string;
-  rulesetId: string;
-  storageRule: string;
-  variables?: Record<string, unknown>;
-}
-
-export interface ArtifactArtifactRuleRecord {
-  createdAt?: string;
-  createdBy?: string;
-  id?: string;
-  name?: string;
-  nameCn?: string;
-  registryRule?: string;
-  rulesetId?: string;
-  storageRule?: string;
-  updatedAt?: string;
-  updatedBy?: string;
-  variables?: Record<string, unknown>;
-}
-
-export interface ArtifactArtifactRulesetInput {
-  description?: string;
-  name: string;
-}
-
-export interface ArtifactArtifactRulesetRecord {
-  createdAt?: string;
-  createdBy?: string;
-  description?: string;
-  id?: string;
-  name?: string;
-  updatedAt?: string;
-  updatedBy?: string;
-}
-
 export interface ArtifactEntry {
   checksum_sha256?: string;
   id?: string;
@@ -900,7 +862,7 @@ export interface DatabaseConnectionInput {
   password?: string;
   port: number;
   revision?: number;
-  settings?: DbconnSetting[];
+  settings?: Setting[];
   username: string;
 }
 
@@ -928,44 +890,6 @@ export interface DatabaseConnectionTest {
 
 export interface DatabaseConnectionTestInput {
   revision: number;
-}
-
-export interface DbconnDatabaseConnectionDetail {
-  dbname: string;
-  hasPassword: boolean;
-  host: string;
-  id: string;
-  lastTest?: DatabaseConnectionTest;
-  name: string;
-  port: number;
-  revision: number;
-  settings?: Setting[];
-  username: string;
-}
-
-export interface DbconnDatabaseConnectionInput {
-  dbname: string;
-  host: string;
-  name: string;
-  /** @writeOnly */
-  password?: string;
-  port: number;
-  revision?: number;
-  settings?: Setting[];
-  username: string;
-}
-
-export interface DbconnDatabaseConnectionTest {
-  message: string;
-  requestId: string;
-  revision: number;
-  status: "success" | "failed";
-  time: string;
-}
-
-export interface DbconnSetting {
-  key: string;
-  value: string;
 }
 
 export interface DeleteHostsRequest {
@@ -1399,27 +1323,6 @@ export interface EnvSystemUpdateRequest {
   stageRoot?: string;
 }
 
-export interface EnvironmentCandidateItem {
-  description?: string;
-  disabled: boolean;
-  disabledReason?: string;
-  id: string;
-  name: string;
-}
-
-export interface EnvironmentCandidateListResponse {
-  items: EnvironmentCandidateItem[];
-  nextCursor?: string;
-}
-
-export interface EnvironmentSiteSettingsView {
-  configured?: boolean;
-  name?: string;
-  timezone?: string;
-  updatedAt?: string;
-  updatedBy?: string;
-}
-
 export interface ErrorBody {
   code: string;
   details?: Record<string, unknown>;
@@ -1620,51 +1523,6 @@ export interface FileStoreTestResult {
   revision: number;
 }
 
-export interface FilestoreCollectionBinding {
-  function: string;
-  revision: number;
-  storeId: string;
-  stores: FilestoreFileStoreSummary[];
-}
-
-export interface FilestoreFileStoreConfig {
-  bucket: string;
-  endpoint: string;
-  region?: string;
-  signatureVersion?: "v4";
-}
-
-export interface FilestoreFileStoreCredentials {
-  /** @writeOnly */
-  accessKey: string;
-  /** @writeOnly */
-  secretKey: string;
-}
-
-export interface FilestoreFileStoreEntry {
-  config: FilestoreFileStoreConfig;
-  envId: string;
-  hasCredentials: boolean;
-  id: string;
-  name: string;
-  revision: number;
-}
-
-export interface FilestoreFileStoreInput {
-  config: FileStoreConfig;
-  /** @writeOnly */
-  credentials?: FilestoreFileStoreCredentials;
-  envId: string;
-  name: string;
-  revision?: number;
-}
-
-export interface FilestoreFileStoreSummary {
-  id: string;
-  name: string;
-  revision: number;
-}
-
 export interface FlowRunActionRequest {
   action: "cancel" | "retry" | "resume" | "approve" | "reject";
   confirmEnvironment?: string;
@@ -1703,10 +1561,6 @@ export interface FlowScheduleCreateRequest {
   timezone: string;
 }
 
-export interface FlowScheduleTriggerRequest {
-  reason?: string;
-}
-
 export interface FlowStepSpec {
   after?: string[];
   deliveryProjectId?: string;
@@ -1736,7 +1590,7 @@ export interface GateViolation {
 export type GatewayInvokeJSON = { [key: string]: GatewayInvokeJSON } | GatewayInvokeJSON[] | string | number | boolean | null;
 
 export interface GlobalParamImportRequest {
-  items: ParameterGlobalParamInput[];
+  items: GlobalParamInput[];
 }
 
 export interface GlobalParamInput {
@@ -1947,25 +1801,6 @@ export interface IntegrationView {
   statusLabel?: string;
 }
 
-export interface JobsapiCollectionDirectory {
-  id: string;
-  name: string;
-  path: string;
-  revision: number;
-}
-
-export interface JobsapiExecutionAccountView {
-  authKind?: string;
-  createdBy?: string;
-  description?: string;
-  envId?: string;
-  hasSecret?: boolean;
-  id?: string;
-  name?: string;
-  updatedAt?: string;
-  username?: string;
-}
-
 export interface K8sDriftCheckRequest {
   serviceName?: string;
 }
@@ -1988,24 +1823,6 @@ export interface K8sDriftReport {
   driftedCount?: number;
   envId?: string;
   findings?: K8sDriftFinding[];
-}
-
-export interface K8sManifestRevision {
-  content?: string;
-  contentSha256?: string;
-  createdAt?: string;
-  createdBy?: string;
-  decidedAt?: string;
-  decidedBy?: string;
-  envId?: string;
-  id?: string;
-  revision?: number;
-  serviceName?: string;
-  sourceKind?: string;
-  sourceVersion?: string;
-  sourceVersionId?: string;
-  status?: string;
-  summary?: string;
 }
 
 export interface KindStatus {
@@ -2275,7 +2092,7 @@ export interface NodeInstalledServiceOperationRequest {
 }
 
 export interface NodeLifecycleOperationList {
-  items: NodeNodeLifecycleOperationView[];
+  items: NodeLifecycleOperationView[];
   nodeId: string;
 }
 
@@ -2285,18 +2102,6 @@ export interface NodeLifecycleOperationRequest {
 }
 
 export interface NodeLifecycleOperationView {
-  action: "start" | "stop" | "reload" | "status";
-  actor: string;
-  application: string;
-  createdAt: string;
-  finishedAt?: string;
-  id: string;
-  nodeId: string;
-  state?: string;
-  status: "queued" | "leased" | "succeeded" | "failed" | "unknown" | "expired";
-}
-
-export interface NodeNodeLifecycleOperationView {
   action: "start" | "stop" | "reload" | "status";
   actor: string;
   application: string;
@@ -2381,39 +2186,6 @@ export interface NotificationBinding {
   revision: number;
 }
 
-export interface NotificationBindingRequest {
-  channelIds: string[];
-  events: string[];
-  revision: number;
-}
-
-export interface NotificationChannel {
-  enabled: boolean;
-  hasSigningSecret: boolean;
-  hasSmtpPassword?: boolean;
-  hasUrl: boolean;
-  id: string;
-  kind: "webhook" | "wecom" | "dingtalk" | "feishu" | "smtp";
-  lastTest?: NotificationTestResult;
-  name: string;
-  purposes: string[];
-  revision: number;
-  smtpFrom?: string;
-  smtpHost?: string;
-  smtpPort?: number;
-  smtpTlsMode?: "starttls" | "tls" | "none";
-  smtpTo?: string[];
-  smtpUsername?: string;
-  updatedAt: string;
-  urlHost: string;
-}
-
-export interface NotificationNotificationBinding {
-  channelIds: string[];
-  events: string[];
-  revision: number;
-}
-
 export interface NotificationOption {
   available: boolean;
   enabled: boolean;
@@ -2427,17 +2199,6 @@ export interface NotificationOption {
 
 export interface NotificationOptions {
   items: NotificationOption[];
-}
-
-export interface NotificationTestResult {
-  channelId: string;
-  createdAt: string;
-  finishedAt?: string;
-  message: string;
-  requestId: string;
-  revision: number;
-  status: "pending" | "succeeded" | "failed" | "unknown";
-  testId: string;
 }
 
 export interface ObserveCheckRunRequest {
@@ -2605,87 +2366,6 @@ export interface Parameter {
   target?: string;
   type?: "query" | "header" | "static" | "mapping" | "config";
   value?: string;
-}
-
-export interface ParameterGlobalParamInput {
-  appid?: string;
-  description?: string;
-  key: string;
-  sensitive?: boolean;
-  value?: string;
-}
-
-export interface ParameterGlobalParamView {
-  appid?: string;
-  description?: string;
-  hasValue?: boolean;
-  id?: string;
-  key?: string;
-  sensitive?: boolean;
-  updatedAt?: string;
-  updatedBy?: string;
-  value?: string;
-}
-
-export interface ParameterRevealParamRequest {
-  reason?: string;
-}
-
-export interface ParameterRevealParamResponse {
-  id?: string;
-  key?: string;
-  value?: string;
-}
-
-export interface ParameterServiceParamInput {
-  appid?: string;
-  description?: string;
-  key: string;
-  mapping: string;
-  sensitive?: boolean;
-  value?: string;
-}
-
-export interface ParameterServiceParamView {
-  appid?: string;
-  description?: string;
-  hasValue?: boolean;
-  id?: string;
-  key?: string;
-  mapping?: string;
-  sensitive?: boolean;
-  updatedAt?: string;
-  updatedBy?: string;
-  value?: string;
-}
-
-export interface ParameterSpecParamInput {
-  appId?: string;
-  cpuApply: string;
-  cpuLimit: string;
-  description?: string;
-  memoryApply: string;
-  memoryLimit: string;
-  nodeApply: number;
-  parameterName: string;
-  serviceName: string;
-  templateMatch: string;
-}
-
-export interface ParameterSpecParamView {
-  appId?: string;
-  cpuApply?: string;
-  cpuLimit?: string;
-  description?: string;
-  id?: string;
-  memoryApply?: string;
-  memoryLimit?: string;
-  nodeApply?: number;
-  parameterName?: string;
-  serviceName?: string;
-  templateMatch?: string;
-  updatedAt?: string;
-  updatedBy?: string;
 }
 
 export interface PasswordChangeRequest {
@@ -2856,47 +2536,28 @@ export interface PrecheckItem {
 }
 
 export interface PrecheckRun {
-  actor?: string;
-  createdAt?: string;
-  envId?: string;
+  envId: string;
   failedCount?: number;
-  gateSatisfied?: boolean;
-  id?: string;
-  inputDigest?: string;
-  items?: PrecheckItem[];
+  gateSatisfied: boolean;
+  id: string;
   passedCount?: number;
-  product?: string;
-  projectId?: string;
-  services?: string[];
-  status?: string;
+  status: "passed" | "failed" | "waived";
   versionId?: string;
   waivedCount?: number;
-  warningCount?: number;
 }
 
 export interface ProductVersion {
-  artifacts?: VersionArtifactEntry[];
-  connections?: VersionConnectionSpec[];
-  createdAt?: string;
+  createdAt: string;
   createdBy?: string;
-  description?: string;
   envId?: string;
-  files?: VersionVersionFile[];
-  formatVersion?: number;
-  id?: string;
-  manifestSha256?: string;
+  formatVersion: number;
+  id: string;
+  manifestSha256: string;
   name?: string;
-  notice?: string;
-  parameters?: VersionParamDefinition[];
-  product?: string;
-  scope?: string;
-  scripts?: VersionScriptEntry[];
-  services?: VersionServiceSpec[];
-  signatureAlgorithm?: string;
+  product: string;
+  scope: "platform" | "env_local";
   signedVerified?: boolean;
-  sourceDir?: string;
-  upgradeFrom?: string[];
-  version?: string;
+  version: string;
 }
 
 export interface ProductVersionCandidate {
@@ -3366,7 +3027,7 @@ export interface SaveManifestRevisionRequest {
 }
 
 export interface SavePlanRequest {
-  bindings?: SiteServiceBinding[];
+  bindings?: ServiceBinding[];
   parameters?: ParamValueInput[];
   product?: string;
   versionId?: string;
@@ -3455,7 +3116,7 @@ export interface ServiceBinding {
 }
 
 export interface ServiceParamImportRequest {
-  items: ParameterServiceParamInput[];
+  items: ServiceParamInput[];
 }
 
 export interface ServiceParamInput {
@@ -3539,22 +3200,6 @@ export interface SitePlanView {
   product: string;
 }
 
-export interface SitePrecheckItem {
-  category?: string;
-  checkName?: string;
-  checkedAt?: string;
-  details?: Record<string, unknown>;
-  id?: string;
-  message?: string;
-  runId?: string;
-  serviceName?: string;
-  status?: string;
-  targetHost?: string;
-  waiveReason?: string;
-  waivedAt?: string;
-  waivedBy?: string;
-}
-
 export interface SitePrecheckRun {
   actor?: string;
   createdAt?: string;
@@ -3574,22 +3219,6 @@ export interface SitePrecheckRun {
   warningCount?: number;
 }
 
-export interface SiteServiceBinding {
-  dynamicGroupId?: string;
-  envId?: string;
-  hosts?: string[];
-  id?: string;
-  port?: number;
-  product?: string;
-  replicas?: number;
-  serviceName: string;
-  spec?: Record<string, unknown>;
-  targetEnvironment?: string;
-  updatedAt?: string;
-  updatedBy?: string;
-  workPath?: string;
-}
-
 export interface SiteSettingsInput {
   name: string;
   timezone: string;
@@ -3603,22 +3232,9 @@ export interface SiteSettingsView {
   updatedBy?: string;
 }
 
-export interface SiteSiteCertificate {
-  daysRemaining?: number;
-  envId?: string;
-  expiresAt?: string;
-  expiryStatus?: string;
-  id?: string;
-  name?: string;
-  serviceName?: string;
-  subject?: string;
-  updatedAt?: string;
-  updatedBy?: string;
-}
-
 export interface SiteSitePlanView {
   bindings?: ServiceBinding[];
-  certificates?: SiteSiteCertificate[];
+  certificates?: SiteCertificate[];
   envId?: string;
   generatedHostParams?: Record<string, unknown>;
   parameters?: ParamValueView[];
@@ -3973,43 +3589,6 @@ export interface UpstreamUpdateInput {
   timeoutMs?: number;
 }
 
-export interface VersionArtifactEntry {
-  checksum_sha256?: string;
-  id?: string;
-  name?: string;
-  path?: string;
-  pathname?: string;
-  service_name?: string;
-  size?: number;
-  storageLocation?: string;
-  tag_info?: string;
-  transferred?: boolean;
-  type?: string;
-  version?: string;
-}
-
-export interface VersionCheckSpec {
-  execution?: string;
-  expectedCode?: number;
-  expectedContent?: string;
-  intervalSeconds?: number;
-  kind?: string;
-  name?: string;
-  retries?: number;
-  startupWaitSeconds?: number;
-  target?: string;
-  timeoutSeconds?: number;
-}
-
-export interface VersionConnectionSpec {
-  name?: string;
-  /** @writeOnly */
-  passwordParam?: string;
-  type?: string;
-  urlParam?: string;
-  userParam?: string;
-}
-
 export interface VersionDeployment {
   deployedServiceCount?: number;
   deploying?: boolean;
@@ -4030,16 +3609,6 @@ export interface VersionDistributionItem {
   targetKind?: string;
   totalReplicas?: number;
   version?: string;
-}
-
-export interface VersionFailurePolicySpec {
-  batchSize?: number;
-  cancelOthersOnFailure?: boolean;
-  failureTolerancePercent?: number;
-  maxConcurrency?: number;
-  onFailure?: string;
-  retryCount?: number;
-  retryIntervalSeconds?: number;
 }
 
 export interface VersionFile {
@@ -4068,17 +3637,6 @@ export interface VersionFileCandidates {
   nextCursor: string;
 }
 
-export interface VersionParamDefinition {
-  defaultValue?: string;
-  description?: string;
-  key?: string;
-  required?: boolean;
-  scope?: string;
-  sensitive?: boolean;
-  service?: string;
-  type?: string;
-}
-
 export interface VersionProductVersion {
   artifacts?: ArtifactEntry[];
   connections?: ConnectionSpec[];
@@ -4102,17 +3660,6 @@ export interface VersionProductVersion {
   sourceDir?: string;
   upgradeFrom?: string[];
   version?: string;
-}
-
-export interface VersionScriptEntry {
-  action?: string;
-  content?: string;
-  name?: string;
-  params?: string[];
-  path?: string;
-  service?: string;
-  sha256?: string;
-  type?: string;
 }
 
 export interface VersionScriptStatus {
@@ -4145,238 +3692,8 @@ export interface VersionScriptsView {
   versionId?: string;
 }
 
-export interface VersionServiceSpec {
-  app?: string;
-  artifactRefs?: string[];
-  checks?: VersionCheckSpec[];
-  connection?: string;
-  containerManifest?: string;
-  defaultReplicas?: number;
-  defaultSpec?: Record<string, unknown>;
-  dependsOn?: string[];
-  deployMode?: string;
-  deployTimeoutSeconds?: number;
-  failurePolicy?: VersionFailurePolicySpec;
-  name?: string;
-  sqlFile?: string;
-  sqlRollbackFile?: string;
-  sqlVersion?: string;
-  templateDoc?: Record<string, unknown>;
-  templateRef?: string;
-  tier?: string;
-}
-
-export interface VersionVersionFile {
-  id?: string;
-  kind?: string;
-  relPath?: string;
-  serviceName?: string;
-  sha256?: string;
-  sizeBytes?: number;
-  versionId?: string;
-}
-
 export interface WaivePrecheckRequest {
   reason?: string;
-}
-
-export interface WorkflowActionRequest {
-  batchSize?: number;
-  confirmEnvironment?: string;
-  failureTolerancePercent?: number;
-  forceReinstallServices?: string[];
-  maxConcurrency?: number;
-  overallTimeoutSeconds?: number;
-  planItemId?: string;
-  reason?: string;
-  stepKey?: string;
-  useLatestParams?: boolean;
-}
-
-export interface WorkflowDeliveryLedgerPage {
-  items: WorkflowLedgerEntry[];
-  nextCursor?: string;
-}
-
-export interface WorkflowDeliveryPlan {
-  envId?: string;
-  executableCount?: number;
-  frozen?: boolean;
-  items?: PlanItem[];
-  planDigest?: string;
-  product?: string;
-  projectId?: string;
-  reinstallItems?: string[];
-  rolloutPolicies?: ServiceRolloutSummary[];
-  scenario?: string;
-  skippedCount?: number;
-  skippedRollbackDatabases?: string[];
-  suggestedTimeoutSeconds?: number;
-  targetVersion?: string;
-  targetVersionId?: string;
-  warnings?: string[];
-}
-
-export interface WorkflowLedgerEntry {
-  acceptedAt?: string;
-  acceptedBy?: string;
-  envId?: string;
-  id?: string;
-  planDigest?: string;
-  product?: string;
-  projectId?: string;
-  projectName?: string;
-  reportDigest?: string;
-  scenario?: string;
-  signedAt?: string;
-  signedBy?: string;
-  status?: string;
-  version?: string;
-}
-
-export interface WorkflowPlanItem {
-  action?: string;
-  artifactDigest?: string;
-  artifactRef?: string;
-  attemptCount?: number;
-  attempts?: WorkflowPlanItemAttempt[];
-  checkDetails?: Record<string, unknown>;
-  checkStatus?: string;
-  dependsOn?: string[];
-  deployMode?: string;
-  diffCategories?: string[];
-  durationMs?: number;
-  envId?: string;
-  executionId?: string;
-  executionStatus?: string;
-  executionStepId?: string;
-  finishedAt?: string;
-  fromVersion?: string;
-  id?: string;
-  lastError?: string;
-  manifestRevisionId?: string;
-  projectId?: string;
-  reason?: string;
-  reinstall?: boolean;
-  renderDigest?: string;
-  replicas?: number;
-  scriptName?: string;
-  seq?: number;
-  serviceName?: string;
-  spec?: Record<string, unknown>;
-  startedAt?: string;
-  targetKey?: string;
-  targetKind?: string;
-  templateRef?: string;
-  templateVersion?: string;
-  tier?: string;
-  toVersion?: string;
-  toVersionId?: string;
-  waiveReason?: string;
-  waived?: boolean;
-  waivedAt?: string;
-  waivedBy?: string;
-}
-
-export interface WorkflowPlanItemAttempt {
-  attemptNo?: number;
-  externalRef?: string;
-  finishedAt?: string;
-  message?: string;
-  startedAt?: string;
-  status?: string;
-}
-
-export interface WorkflowProject {
-  acceptanceReportId?: string;
-  affectedDownstreamServices?: string[];
-  allowedActions?: string[];
-  createdAt?: string;
-  createdBy?: string;
-  currentStep?: string;
-  description?: string;
-  envId?: string;
-  executionRunId?: string;
-  finishedAt?: string;
-  forceReinstallServices?: string[];
-  id?: string;
-  name?: string;
-  paramSnapshotId?: string;
-  planDigest?: string;
-  planFrozen?: boolean;
-  planItems?: WorkflowPlanItem[];
-  precheckRunId?: string;
-  product?: string;
-  readOnly?: boolean;
-  reinstallItems?: string[];
-  rolloutPolicies?: WorkflowServiceRolloutSummary[];
-  scenario?: string;
-  scenarioLabel?: string;
-  selectedServices?: string[];
-  skippedRollbackDatabases?: string[];
-  stageCount?: number;
-  status?: string;
-  stepTree?: WorkflowStepNode[];
-  suggestedTimeoutSeconds?: number;
-  summary?: WorkflowProjectSummary;
-  targetVersion?: string;
-  targetVersionId?: string;
-  updatedAt?: string;
-  verifyRunId?: string;
-  waivers?: WorkflowStepWaiver[];
-  warnings?: string[];
-}
-
-export interface WorkflowProjectSummary {
-  acceptBlocker?: string;
-  canAccept?: boolean;
-  checksFailed?: number;
-  checksPassed?: number;
-  checksPending?: number;
-  checksUnconfigured?: number;
-  executableItems?: number;
-  failedItems?: number;
-  runningItems?: number;
-  skippedItems?: number;
-  succeededItems?: number;
-  totalItems?: number;
-  unconfirmedItems?: number;
-  waivedItems?: number;
-}
-
-export interface WorkflowServiceRolloutSummary {
-  batchSize?: number;
-  failureTolerancePercent?: number;
-  instanceCount?: number;
-  maxConcurrency?: number;
-  serviceName?: string;
-  summary?: string;
-  tier?: string;
-}
-
-export interface WorkflowStepNode {
-  actionHint?: string;
-  children?: WorkflowStepNode[];
-  dataSource?: string;
-  description?: string;
-  gateReason?: string;
-  gateSatisfied?: boolean;
-  key?: string;
-  label?: string;
-  stage?: string;
-  status?: string;
-}
-
-export interface WorkflowStepWaiver {
-  actorId?: string;
-  actorName?: string;
-  createdAt?: string;
-  envId?: string;
-  id?: string;
-  planItemId?: string;
-  projectId?: string;
-  reason?: string;
-  stepKey?: string;
 }
 
 export interface APIPaths {
