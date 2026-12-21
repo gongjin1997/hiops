@@ -69,11 +69,11 @@ func (s *Service) rootService() *Service {
 
 func (s *Service) peerProbeService() *peerprobe.Service {
 	return &peerprobe.Service{
-		DB:                s.DB,
-		RootDB:            s.controlDB(),
-		IAM:               s.IAM,
-		Routes:            s.Routes,
-		Release:           s.Release,
+		DB:      s.DB,
+		RootDB:  s.controlDB(),
+		IAM:     s.IAM,
+		Routes:  s.Routes,
+		Release: s.Release,
 	}
 }
 
@@ -83,12 +83,12 @@ func (s *Service) enrollService() *enroll.Service {
 		rootEnroll = s.Root.enrollService()
 	}
 	return &enroll.Service{
-		DB:                s.DB,
-		RootDB:            s.controlDB(),
-		Root:              rootEnroll,
-		IAM:               s.IAM,
-		Routes:            s.Routes,
-		Release:           s.Release,
+		DB:      s.DB,
+		RootDB:  s.controlDB(),
+		Root:    rootEnroll,
+		IAM:     s.IAM,
+		Routes:  s.Routes,
+		Release: s.Release,
 
 		EnrollmentAgentBinary:    s.EnrollmentAgentBinary,
 		LegacyProject:            s.LegacyProject,

@@ -196,7 +196,7 @@ func e07AssertActorFields(t *testing.T, label string, row map[string]any, wantID
 //   - paginated list and ?id= detail match identically, and /inventory/{object}/history shares exact semantics
 //   - stored audit_env_events rows are never mutated by reads.
 func TestCMDBAuditLogActorResolutionE07Postgres(t *testing.T) {
-	h := sampleproduct.NewClusterHarness(t, 0)
+	h := sampleproduct.NewPreviousClusterHarness(t, 0)
 
 	// Create synthetic users covering every E07 identity edge case.
 	dup1ID, dup1H := e07ProvisionMember(t, h, "main", "e07_li_01", "李工", "operate")
@@ -725,7 +725,7 @@ CREATE TABLE IF NOT EXISTS iam_users(
 // or fallback keys across list, detail ?id=, and /inventory/{object}/history, while
 // preserving compatibility fields and non-CMDB history principal semantics).
 func TestCMDBAuditLogLegacyFallbackConsistencyE07Postgres(t *testing.T) {
-	h := sampleproduct.NewClusterHarness(t, 0)
+	h := sampleproduct.NewPreviousClusterHarness(t, 0)
 	userA, _ := e07CreateAccount(t, h, "main", "e07_r2_a", "同姓操作员", "read")
 	userB, _ := e07CreateAccount(t, h, "main", "e07_r2_b", "同姓操作员", "read")
 	_, viewer := e07ProvisionMember(t, h, "main", "e07_r2_viewer", "只读审计员", "read")

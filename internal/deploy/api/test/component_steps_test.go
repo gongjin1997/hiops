@@ -442,7 +442,7 @@ func TestD26ComponentPermissionsPostgres(t *testing.T) {
 }
 
 func TestD26ComponentLocksAndOldEntryPostgres(t *testing.T) {
-	h := sampleproduct.NewClusterHarness(t, 0)
+	h := sampleproduct.NewPreviousClusterHarness(t, 0)
 	// The harness selects its generated environment for the legacy session too.
 	db := h.EnvDB()
 	base := componentsPath(h.EnvID)

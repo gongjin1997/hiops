@@ -1156,10 +1156,10 @@ func TestP609SaltWritePermissionsAndEnvIsolationPostgres(t *testing.T) {
 		}
 	})
 
-	// Verify legacy Salt endpoints enforce Z3 iam_memberships.level='manage' even if legacy role column drifts!
+	// The old paths are gone. The current binding API uses level even if the stored role drifts.
 	t.Run("legacy-salt-z3-level-enforcement", func(t *testing.T) {
 		envHdr := map[string]string{httpx.CanonicalEnvHeader: envA}
-		// Operator must be denied on legacy Salt master/binding/file-rule endpoints.
+		// The retired routes cannot expose or change master or binding data.
 		for _, tc := range []struct {
 			method, path string
 			body         any
@@ -1170,8 +1170,8 @@ func TestP609SaltWritePermissionsAndEnvIsolationPostgres(t *testing.T) {
 			{http.MethodGet, salt.SaltMinionBindingPath, nil},
 		} {
 			code, raw := callAs(operator, tc.method, tc.path, tc.body, envHdr)
-			if code != http.StatusForbidden {
-				t.Errorf("legacy %s %s as operator: got HTTP %d want 403 (%s)", tc.method, tc.path, code, string(raw))
+			if code != http.StatusNotFound {
+				t.Errorf("legacy %s %s as operator: got HTTP %d want 404 (%s)", tc.method, tc.path, code, string(raw))
 			}
 		}
 
@@ -1182,11 +1182,20 @@ func TestP609SaltWritePermissionsAndEnvIsolationPostgres(t *testing.T) {
 		t.Cleanup(func() {
 			_, _ = h.DB.ExecContext(context.Background(), `UPDATE iam_memberships SET role='admin' WHERE project_id=$1 AND user_id=$2`, envA, manager.id)
 		})
-		code, raw := callAs(manager, http.MethodGet, salt.SaltMinionBindingPath, nil, envHdr)
+		if code, _ := callAs(manager, http.MethodGet, salt.SaltMinionBindingPath, nil, envHdr); code != 404 {
+			t.Fatalf("retired bindings returned %d", code)
+		}
+		if code, _ := callAs(operator, http.MethodPut, base+"/bindings", map[string]any{}, nil); code != 403 {
+			t.Fatalf("operator binding write returned %d", code)
+		}
+		// Same input reaches validation only for the manager, with no state change.
+		if code, _ := callAs(manager, http.MethodPut, base+"/bindings", map[string]any{}, nil); code != 422 {
+			t.Fatalf("manager binding validation returned %d", code)
+		}
+		code, raw := callAs(manager, http.MethodGet, base+"/bindings", nil, nil)
 		var out map[string]any
-		_ = json.Unmarshal(raw, &out)
-		if code != http.StatusOK || out["code"] != "200" {
-			t.Errorf("legacy GET minionBindings failed for level='manage' user when stale role!='admin': HTTP %d body=%s", code, string(raw))
+		if code != 200 || json.Unmarshal(raw, &out) != nil || out["items"] == nil {
+			t.Fatalf("level=manage with stale role could not list bindings: %d", code)
 		}
 	})
 }

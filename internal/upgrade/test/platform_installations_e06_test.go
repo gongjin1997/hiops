@@ -326,7 +326,7 @@ func TestE06FirstInstallDedupAndNoExecutableActionsPostgres(t *testing.T) {
 	}
 
 	// 4. Legacy /updateLog and /projectLog/{id} stay consistent and preserve legacy fields.
-	legacyList := e06DoJSON(t, h, http.MethodGet, "/api/v1/system/upgrades?pageNum=1&pageSize=10", nil, adminCookies, http.StatusOK)
+	legacyList := e06DoJSON(t, h, http.MethodGet, upgrade.InstallationAPI+"/updateLog?pageNum=1&pageSize=10", nil, adminCookies, http.StatusOK)
 	legacyPage := legacyList["data"].(map[string]any)
 	if legacyPage["total"] != float64(1) {
 		t.Fatalf("unexpected legacy total: %+v", legacyPage)

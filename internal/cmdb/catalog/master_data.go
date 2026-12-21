@@ -61,6 +61,11 @@ func masterDataRawCode(payload doc) string {
 	if v := strings.TrimSpace(payload.Str("account_id")); v != "" {
 		return v
 	}
+	// The environment master-data API stores code directly. Preserve the
+	// precedence of recorded values on rows imported from earlier versions.
+	if v := strings.TrimSpace(payload.Str("code")); v != "" {
+		return v
+	}
 	return strings.TrimSpace(payload.Str("sourceName"))
 }
 

@@ -283,7 +283,7 @@ func TestOutboundPolicyFailClosedOnDBReadFailureAndAPICallDNSRebinding(t *testin
 		t.Fatal(err)
 	}
 	var deployOut portalInput
-	identityRequest(t, h, http.MethodPost, httpx.LegacyPrefix+"/opsAppDeploy/api/deploy/deployApp", portalInput{
+	identityRequest(t, historicalHandler(t, s), http.MethodPost, httpx.LegacyPrefix+"/opsAppDeploy/api/deploy/deployApp", portalInput{
 		"jobName": "rebind-job", "amId": "model-rebind-api", "regions": "global", "timeOut": "60",
 	}, admin, http.StatusOK, &deployOut)
 	if deployOut["code"] != "200" {
@@ -1194,10 +1194,20 @@ func TestInstalledBinaryHistoryAndPublishedPage(t *testing.T) {
 	if e = s.UpgradeService().RecordInstallDigest(ctx, actual); e != nil {
 		t.Fatal(e)
 	}
+	// Compare the historical page projection with the current list and detail.
+	const upgrades = "/api/v1/system/upgrades"
+	var current portalInput
+	identityRequest(t, h, "GET", upgrades, nil, viewer, 403, nil)
+	identityRequest(t, h, "GET", upgrades, nil, admin, 200, &current)
+	history := current["history"].([]any)
+	if len(history) != 3 || history[0].(map[string]any)["binaryDigest"] != actual || history[1].(map[string]any)["binaryDigest"] != other {
+		t.Fatal("current installation ordering")
+	}
+	previous := historicalHandler(t, s)
 	get := func(method, path string, cookie *http.Cookie, status int) portalInput {
 		t.Helper()
 		var out portalInput
-		identityRequest(t, h, method, installationAPI+path, nil, cookie, status, &out)
+		identityRequest(t, previous, method, installationAPI+path, nil, cookie, status, &out)
 		return out
 	}
 	res := get("GET", "/updateLog?pageNum=1&pageSize=2", admin, 200)
@@ -1221,9 +1231,24 @@ func TestInstalledBinaryHistoryAndPublishedPage(t *testing.T) {
 			t.Fatal(list)
 		}
 	}
+	if id != history[1].(map[string]any)["id"] {
+		t.Fatal("installation ID changed")
+	}
+	var detail, deleted portalInput
+	identityRequest(t, h, "GET", upgrades+"/"+id, nil, admin, 200, &detail)
+	if logs := detail["logs"].([]any); len(logs) != 1 || !strings.Contains(logs[0].(map[string]any)["logText"].(string), other) {
+		t.Fatal("installation log did not preserve digest")
+	}
 	get("DELETE", "/clear/"+id, viewer, 403)
-	if out := get("DELETE", "/clear/"+id, admin, 200); out["code"] != "200" {
-		t.Fatal(out)
+	identityRequest(t, h, "DELETE", upgrades+"/"+id, nil, viewer, 403, nil)
+	identityRequest(t, h, "DELETE", upgrades+"/"+id, nil, admin, 200, &deleted)
+	if deleted["deleted"] != true || deleted["id"] != id {
+		t.Fatal("wrong installation was hidden")
+	}
+	identityRequest(t, h, "GET", upgrades+"/"+id, nil, admin, 404, nil)
+	identityRequest(t, h, "GET", upgrades, nil, admin, 200, &current)
+	if len(current["history"].([]any)) != 2 {
+		t.Fatal("hidden record in current list")
 	}
 	if out := get("GET", "/projectLog/"+id, admin, 200); out["code"] == "200" {
 		t.Fatal(out)
@@ -1678,7 +1703,7 @@ VALUES('store-legacy-v2','legacy-store','https://s3.example.internal','\x01'::by
 	req.Header.Set("chunkindex", "0")
 	req.AddCookie(admin)
 	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, req)
+	historicalHandler(t, srv).ServeHTTP(rec, req)
 	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"200"`) {
 		t.Fatalf("staged chunk upload failed: code=%d body=%s", rec.Code, rec.Body.String())
 	}

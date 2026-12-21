@@ -141,11 +141,11 @@ func (s *NativeService) RegisterNativeRoutes(m *http.ServeMux) {
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: p + "/{object}/history", Permission: perm.PermCMDBAssetRead, Scope: httpx.ScopeResource, EnvParam: "project", ScopeParam: "object", Tag: "cmdb", Summary: "查询资产对象变更历史"}, s.inventoryHistory)
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: "/environments/{project}/operations", Permission: perm.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "查询环境运行异常汇总"}, s.operationsRead)
 	cfg := &catalog.NativeConfig{
-		DB:                s.DB,
-		Routes:            s.Routes,
-		ProjectAuth:       s.ProjectAuth,
-		LegacyAppID:       s.LegacyAppID,
-		OpenScopedAppDB:   s.OpenScopedAppDB,
+		DB:              s.DB,
+		Routes:          s.Routes,
+		ProjectAuth:     s.ProjectAuth,
+		LegacyAppID:     s.LegacyAppID,
+		OpenScopedAppDB: s.OpenScopedAppDB,
 	}
 	cfg.RegisterRegionRuleRoutes(m)
 	host.RegisterHostAssetRoutes(cfg, m)

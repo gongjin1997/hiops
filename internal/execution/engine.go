@@ -54,14 +54,14 @@ func NewService(opts Options) *Service {
 		RegisterBuiltins(reg, TemplateStepAdapter{})
 	}
 	return &Service{
-		DB:                opts.DB,
-		Registry:          reg,
-		Routes:            opts.Routes,
-		ProjectAuth:       opts.ProjectAuth,
-		AdvanceCfg:        opts.Advance.Normalized(),
-		Metrics:           &KernelMetrics{},
-		OnTargetTerminal:  opts.OnTargetTerminal,
-		OnRunTerminal:     opts.OnRunTerminal,
+		DB:               opts.DB,
+		Registry:         reg,
+		Routes:           opts.Routes,
+		ProjectAuth:      opts.ProjectAuth,
+		AdvanceCfg:       opts.Advance.Normalized(),
+		Metrics:          &KernelMetrics{},
+		OnTargetTerminal: opts.OnTargetTerminal,
+		OnRunTerminal:    opts.OnRunTerminal,
 	}
 }
 

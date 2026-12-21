@@ -65,8 +65,8 @@ func NewService(db *sql.DB, secureCookie bool, legacyProject, legacyAppID func()
 		return nil, err
 	}
 	return &Service{
-		DB:                db,
-		SecureCookie:      secureCookie,
+		DB:           db,
+		SecureCookie: secureCookie,
 
 		LegacyProject: legacyProject,
 		LegacyAppID:   legacyAppID,

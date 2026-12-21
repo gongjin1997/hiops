@@ -57,14 +57,14 @@ type Service struct {
 // NewService creates a Site Service instance.
 func NewService(opts Options) *Service {
 	return &Service{
-		DB:                opts.DB,
-		CredentialKey:     opts.CredentialKey,
-		VersionService:    opts.VersionService,
-		PrecheckMaxAge:    opts.PrecheckMaxAge,
-		Routes:            opts.Routes,
-		ProjectAuth:       opts.ProjectAuth,
-		OpenEnvDB:         opts.OpenEnvDB,
-		InspectHostFiles:  opts.InspectHostFiles,
+		DB:               opts.DB,
+		CredentialKey:    opts.CredentialKey,
+		VersionService:   opts.VersionService,
+		PrecheckMaxAge:   opts.PrecheckMaxAge,
+		Routes:           opts.Routes,
+		ProjectAuth:      opts.ProjectAuth,
+		OpenEnvDB:        opts.OpenEnvDB,
+		InspectHostFiles: opts.InspectHostFiles,
 	}
 }
 

@@ -216,24 +216,30 @@ VALUES ('cmdb_host_t','provision-asset','{"id":"provision-asset","appid":"main",
 	viewer := grantProjectionUser(t, router, admin, "main", "provision-viewer", "viewer")
 	observer := loginProjectionUser(t, router, viewer.Username)
 	body := portalInput{"hostName": "provision-node", "hostIp": "127.0.0.8", "pwd": "fixture-not-forwarded"}
+	// Exercise permission, target identity and candidate selection on the current API.
+	const provision = testNativeAPI + "/environments/main/nodes/provision-fixture/provision"
+	input := portalInput{"action": "install", "version": "1.0.0"}
+	identityRequest(t, router, "POST", hostInstall, body, observer, 404, nil)
+	identityRequest(t, router, "POST", hostInstall, body, admin, 404, nil)
+	identityRequest(t, router, "POST", provision, input, observer, 403, nil)
+	identityRequest(t, router, "POST", testNativeAPI+"/environments/main/nodes/unregistered/provision", input, admin, 404, nil)
+	// The historical CMDB adapter also checked the asset address before issuing a request.
+	previous := historicalHandler(t, s)
 	var install agentInstallResponse
-	identityRequest(t, router, "POST", hostInstall, body, observer, 403, nil)
-	identityRequest(t, router, "POST", hostInstall, portalInput{"hostName": "provision-node", "hostIp": "127.0.0.18"}, admin, 200, &install)
+	identityRequest(t, previous, "POST", hostInstall, body, observer, 403, nil)
+	identityRequest(t, previous, "POST", hostInstall, portalInput{"hostName": "provision-node", "hostIp": "127.0.0.18"}, admin, 200, &install)
 	if install.Code != 201 || install.Data.RequestID != "" {
 		t.Fatalf("install outside the registered asset: %+v", install)
 	}
-	identityRequest(t, router, "POST", hostInstall, body, admin, 200, &install)
-	if install.Code != 200 || install.Data.RequestID == "" || install.Data.Status != "queued" {
-		t.Fatalf("CMDB did not queue the enrolled supervisor's trusted binary: %+v", install)
-	}
-	awaitReceipt(install.Data.RequestID, "succeeded", "1.0.0")
+	installedID := submit("install", "1.0.0")
+	awaitReceipt(installedID, "succeeded", "1.0.0")
 	wait("local inventory from installed Go Agent", func() bool {
 		var state string
 		return envDB.QueryRowContext(ctx, `SELECT coalesce(payload->>'agent_status','')
 FROM cmdb_instances WHERE kind='cmdb_host_t' AND id='provision-asset'`).Scan(&state) == nil && state == "true"
 	})
 	var installed agentInstallResponse
-	identityRequest(t, router, "POST", hostInstall, body, admin, 200, &installed)
+	identityRequest(t, previous, "POST", hostInstall, body, admin, 200, &installed)
 	if installed.Code != 200 || installed.Data.Status != "online" || installed.Data.RequestID != "" {
 		t.Fatalf("enrolled Go Agent was queued again: %+v", installed)
 	}
@@ -1194,8 +1200,8 @@ func TestHostEnrollmentRejectsChangedAuthorityAndTargetPostgres(t *testing.T) {
 }
 
 func TestCMDBExistingHostEnrollmentPostgres(t *testing.T) {
-	s, h, admin, digest := enrollmentFixture(t)
-	h = historicalHandler(t, s)
+	s, _, admin, digest := enrollmentFixture(t)
+	h := historicalHandler(t, s)
 	const install = httpx.LegacyPrefix + "/cmdb/api/host/installAgent"
 	const name, address = "cmdb-first-host", "192.0.2.101"
 	var related struct {
