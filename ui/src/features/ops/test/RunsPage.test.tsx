@@ -18,7 +18,7 @@ const observe = "observe.metric:read";
 const check = { id: "r1", type: "ops_job", name: "探测一", typeLabel: "独立服务检查", detailPath: base + "/check-runs/r1" };
 const flow = { id: "f1", type: "workflow_run", name: "编排一", detailPath: base + "/executions/workflow_run/f1" };
 const calls: URL[] = [];
-function mount(suffix = "", items: object[] = [check, flow], permissions = [read, observe, "ops.command:execute"], zone = "", pending = false) {
+function mount(suffix = "", items: object[] = [check, flow], permissions = [read, observe, "ops.command:execute"], zone = "", pending?: Promise<void>) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
   client.setQueryData(authKeys.navigation("lab"), { permissions });
   if (!pending) client.setQueryData(authKeys.bootstrap, { site: { timezone: zone } });
@@ -26,7 +26,10 @@ function mount(suffix = "", items: object[] = [check, flow], permissions = [read
   vi.stubGlobal("fetch", vi.fn(async (path: string) => {
     const url = new URL(path, "http://localhost");
     calls.push(url);
-    if (url.pathname === "/api/v1/bootstrap") return Response.json({ site: { timezone: zone } });
+    if (url.pathname === "/api/v1/bootstrap") {
+      await pending;
+      return Response.json({ site: { timezone: zone } });
+    }
     if (url.pathname === base + "/executions") {
       return Response.json({ items: items.map((r) => ({ status: "failed", object: "", actor: "", ...r })), total: 32 });
     }
@@ -163,7 +166,13 @@ it.each([
   ["2024-03-10", "2024-03-10T05:00:00.000Z", "2024-03-11T03:59:59.999999999Z", "03-10"],
   ["2024-11-03", "2024-11-03T04:00:00.000Z", "2024-11-04T04:59:59.999999999Z", "11-03"],
 ])("现场日历 %s 等待设置后才请求完整闭区间", async (day, start, end, md) => {
-  mount("?from=" + day + "&to=" + day, [check], [read], "America/New_York", true);
+  let release!: () => void;
+  const pending = new Promise<void>(resolve => { release = resolve; });
+  mount("?from=" + day + "&to=" + day, [check], [read], "America/New_York", pending);
+  await waitFor(() => expect(calls.map(u => u.pathname)).toEqual(["/api/v1/bootstrap"]));
+  expect(screen.queryByText(check.name)).toBeNull();
+  await act(async () => { release(); await pending; });
+  await waitFor(() => expect(calls).toHaveLength(2));
   await screen.findByText(check.name);
   expect(calls.map(u => u.pathname)).toEqual(["/api/v1/bootstrap", base + "/executions"]);
   expect(Object.fromEntries(calls[1].searchParams)).toEqual({ from: start, to: end, limit: "20", offset: "0" });
