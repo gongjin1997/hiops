@@ -55,6 +55,12 @@ func (a originalAgentAPI) ReserveSaltBackup(r *http.Request, scope saltScope, fi
 // The caller holds the current environment's asset lock and has revalidated
 // the actor, file rule, binding and master revision in this transaction.
 func ReserveSaltBackupRow(ctx context.Context, tx *sql.Tx, app, actor string, file registeredSaltFile, original, version, digest, foundationTarget string) (saltBackupReceipt, error) {
+	return reserveSaltBackupRow(ctx, tx, app, actor, file, original, version, digest, foundationTarget, "")
+}
+
+// A console worker already owns its submitting row. Only that exact job
+// may exclude it from the competing-delivery check.
+func reserveSaltBackupRow(ctx context.Context, tx *sql.Tx, app, actor string, file registeredSaltFile, original, version, digest, foundationTarget, ownJob string) (saltBackupReceipt, error) {
 	var out saltBackupReceipt
 	var same bool
 	err := tx.QueryRowContext(ctx, `SELECT claim_id,source_sha256,state,deadline>clock_timestamp(),
@@ -82,7 +88,8 @@ func ReserveSaltBackupRow(ctx context.Context, tx *sql.Tx, app, actor string, fi
 	err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM node_salt_file_rules
  WHERE app_id=$1 AND asset_id=$2 AND destination=$3),
  EXISTS(SELECT 1 FROM node_salt_file_targets t JOIN node_salt_file_jobs j ON t.job=j.id
- WHERE j.app_id=$1 AND t.asset_id=$2 AND j.destination IN ($3,$4) AND t.state IN ('submitting','accepted','checking'))`, app, file.AssetID, version, original).Scan(&occupied, &active)
+ WHERE j.app_id=$1 AND t.asset_id=$2 AND j.id<>$5 AND ((j.destination IN ($3,$4) AND t.state IN ('submitting','accepted','checking'))
+ OR t.backup_path=$3))`, app, file.AssetID, version, original, ownJob).Scan(&occupied, &active)
 	if err != nil {
 		return out, err
 	}

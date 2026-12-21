@@ -22,6 +22,8 @@ type saltFileWork struct {
 	expired                                           bool
 	makeDirs                                          bool
 	foundation                                        bool
+	managed, backup                                   bool
+	backupPath                                        string
 }
 
 var errSaltBackupActive = errors.New("此文件已有运维操作正在执行")
@@ -47,10 +49,10 @@ func (s *Service) ClaimSaltFile(ctx context.Context) (saltFileWork, error) {
  FROM due d,node_salt_file_jobs j WHERE (t.job,t.ordinal)=(d.job,d.ordinal) AND j.id=d.job
  RETURNING t.job,t.ordinal,j.app_id,j.actor,j.source,j.destination,t.asset_id,t.host_name,t.host_ip,t.master_id,
  t.grant_id::text,t.master_revision,t.minion_id,t.sha256,t.rule_version::text,d.state,
- coalesce(t.upstream_jid,''),coalesce(t.upstream_proof,''),j.deadline<=clock_timestamp(),j.make_dirs,
+ coalesce(t.upstream_jid,''),coalesce(t.upstream_proof,''),j.deadline<=clock_timestamp(),j.make_dirs, j.managed_backup IS NOT NULL,coalesce(j.managed_backup,false),coalesce(t.backup_path,''),
  EXISTS(SELECT 1 FROM node_basic_salt_targets p WHERE p.salt_job=j.id)`, s.LegacyAppID(), w.claim).Scan(
 		&w.job, &w.ordinal, &w.app, &w.actor, &w.source, &w.destination, &w.asset, &w.name, &w.address, &w.master,
-		&w.grant, &w.revision, &w.minion, &w.digest, &w.rule, &w.previous, &w.upstream.JID, &w.upstream.Proof, &w.expired, &w.makeDirs, &w.foundation)
+		&w.grant, &w.revision, &w.minion, &w.digest, &w.rule, &w.previous, &w.upstream.JID, &w.upstream.Proof, &w.expired, &w.makeDirs, &w.managed, &w.backup, &w.backupPath, &w.foundation)
 	return w, err
 }
 
@@ -64,7 +66,17 @@ func (s *Service) saltFileAuthority(ctx context.Context, tx *sql.Tx, w saltFileW
 	if !ok || w.app != s.LegacyAppID() {
 		return target, &httpx.ReleaseError{Status: 403, Message: "文件分发授权已失效"}
 	}
+	if w.managed {
+		if err := LockManagedActor(ctx, tx, s.LegacyProject(), w.actor, true); err != nil {
+			return target, err
+		}
+	}
 	err = s.WithSaltFileTables(ctx, tx, func(control string) error {
+		if w.managed {
+			if err := checkManagedChannel(ctx, tx, s.LegacyProject(), w.app, w.asset); err != nil {
+				return err
+			}
+		}
 		var e error
 		var parentValid bool
 		e = tx.QueryRowContext(ctx, `SELECT t.status='running' AND p.phase='delivery' AND o.status='running'
@@ -166,8 +178,13 @@ func (s *Service) RunSaltFileWork(ctx context.Context, w saltFileWork) saltFileO
 	}
 	if w.previous == "ready" {
 		confirm := func(ctx context.Context) error {
-			if w.foundation {
+			if w.foundation || w.managed {
 				if err := s.RegisteredSalt().CheckRegisteredFileDeliveryTarget(ctx, target.SaltTarget, w.destination); err != nil {
+					return err
+				}
+			}
+			if w.backup {
+				if err := s.prepareManagedBackup(ctx, w, target); err != nil {
 					return err
 				}
 			}
@@ -178,6 +195,8 @@ func (s *Service) RunSaltFileWork(ctx context.Context, w saltFileWork) saltFileO
 		switch {
 		case e == nil:
 			return saltFileOutcome{state: "accepted", upstream: job}
+		case errors.Is(e, errManagedBackup):
+			return saltFileOutcome{state: "failed", reason: "未能核实原文件备份，未分发目标文件"}
 		case errors.Is(e, errSaltBackupActive):
 			return saltFileOutcome{state: "ready", reason: "等待已登记文件的版本备份"}
 		case errors.Is(e, salt.ErrSaltFileSourceMismatch):
@@ -240,7 +259,11 @@ func (s *Service) FinishSaltFile(ctx context.Context, w saltFileWork, out saltFi
 		return err
 	}
 	if updated == 1 && (out.state == "succeeded" || out.state == "failed" || out.state == "unknown") {
-		if err = auditpkg.Record(ctx, tx, s.LegacyProject(), w.actor, "legacy.salt.file."+out.state, w.job+"/"+w.asset); err != nil {
+		prefix := "legacy.salt.file."
+		if w.managed {
+			prefix = "node.salt.managed_file."
+		}
+		if err = auditpkg.Record(ctx, tx, s.LegacyProject(), w.actor, prefix+out.state, w.job+"/"+w.asset); err != nil {
 			return err
 		}
 	}

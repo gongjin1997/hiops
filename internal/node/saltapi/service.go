@@ -33,7 +33,8 @@ func init() {
 	openapi.RegisterFragment(openapi.Fragment{
 		Name: "node_salt_v1",
 		Operations: map[string]openapi.OperationOverride{
-			"POST /environments/{project}/salt/inspect": {RequestBodyOptional: true, ResponseSchema: "SaltInspectionReport", Description: "空正文或空对象为原节点、主控分页汇总。candidates 按授权资产编号续取，check 按候选原号和归属逐台检查。文件仅核对本次应答正常且归属未变的 Salt 主机，混入其他通道整批拒绝。"},
+			"POST /environments/{project}/salt/managed-files/dispatch": {QueryParameters: []map[string]any{{"name": httpx.IdempotencyKeyHeader, "in": "header", "required": true, "description": "同环境同一发起人按原键与同一组规则重取作业", "schema": map[string]any{"type": "string", "minLength": 1, "maxLength": 128}}}},
+			"POST /environments/{project}/salt/inspect":                {RequestBodyOptional: true, ResponseSchema: "SaltInspectionReport", Description: "空正文或空对象为原节点、主控分页汇总。candidates 按授权资产编号续取，check 按候选原号和归属逐台检查。文件仅核对本次应答正常且归属未变的 Salt 主机，混入其他通道整批拒绝。"},
 		},
 		Schemas: map[string]any{
 			"SaltMasterView": map[string]any{
@@ -127,6 +128,7 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 	if s.Routes == nil {
 		return
 	}
+	s.registerManaged(m)
 	p := "/environments/{project}/salt"
 	reg := func(method, sub, permission, summary string, req any, h http.HandlerFunc) {
 		spec := httpx.RouteSpec{

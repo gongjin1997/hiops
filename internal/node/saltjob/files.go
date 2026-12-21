@@ -172,51 +172,8 @@ func (a originalAgentAPI) SubmitSaltFile(r *http.Request, scope saltScope, in sa
 			seen[t.AssetID] = true
 			targets = append(targets, t)
 		}
-		execTargets := make([]exec.Target, len(targets))
-		for i, t := range targets {
-			execTargets[i] = exec.Target{
-				HostID:        t.AssetID,
-				HostName:      t.Name,
-				Address:       t.IP,
-				Environment:   a.server.LegacyProject(),
-				Channel:       exec.ChannelSalt,
-				SaltMasterID:  t.Master.ID,
-				SaltMasterRev: t.Master.Revision,
-				SaltGrant:     t.Grant,
-				SaltAssetID:   t.AssetID,
-				SaltMinion:    t.Minion,
-			}
-		}
-		router := exec.TxRouter{
-			Salt: func(ctx context.Context, tx *sql.Tx, tgts []exec.Target, w exec.Work) ([]exec.Receipt, error) {
-				var enqueueErr error
-				accepted, enqueueErr = EnqueueSaltFile(ctx, tx, w.App, w.Actor, saltFileDispatch{w.SourcePath, w.DestPath, key, makeDirs}, targets)
-				if enqueueErr != nil {
-					return nil, enqueueErr
-				}
-				receipts := make([]exec.Receipt, len(tgts))
-				for i, tgt := range tgts {
-					receipts[i] = exec.Receipt{
-						HostID:   tgt.HostID,
-						HostName: tgt.HostName,
-						Address:  tgt.Address,
-						Channel:  exec.ChannelSalt,
-						JobID:    accepted.job,
-						Status:   "queued",
-					}
-				}
-				return receipts, nil
-			},
-		}
-		_, err := router.DispatchTx(ctx, tx, execTargets, exec.Work{
-			Environment: a.server.LegacyProject(),
-			App:         app,
-			Actor:       actor,
-			Kind:        exec.WorkFile,
-			SourcePath:  source,
-			DestPath:    destination,
-			AllowSalt:   true,
-		})
+		var err error
+		accepted, err = dispatchSaltFiles(ctx, tx, a.server.LegacyProject(), app, actor, saltFileDispatch{source, destination, key, makeDirs}, targets, nil)
 		return err
 	})
 	if err == nil && accepted.created {
@@ -229,6 +186,58 @@ func (a originalAgentAPI) SubmitSaltFile(r *http.Request, scope saltScope, in sa
 		return nil, err
 	}
 	return httpx.PortalInput{"return": []httpx.PortalInput{{"jid": accepted.job, "minions": accepted.hosts}}}, nil
+}
+
+// Keep both console and compatibility admissions on the same transactional
+// execution router and durable Salt queue.
+func dispatchSaltFiles(ctx context.Context, tx *sql.Tx, project, app, actor string, in saltFileDispatch, targets []registeredSaltFile, backup *bool) (saltFileAdmission, error) {
+	var accepted saltFileAdmission
+	execTargets := make([]exec.Target, len(targets))
+	for i, t := range targets {
+		execTargets[i] = exec.Target{
+			HostID:        t.AssetID,
+			HostName:      t.Name,
+			Address:       t.IP,
+			Environment:   project,
+			Channel:       exec.ChannelSalt,
+			SaltMasterID:  t.Master.ID,
+			SaltMasterRev: t.Master.Revision,
+			SaltGrant:     t.Grant,
+			SaltAssetID:   t.AssetID,
+			SaltMinion:    t.Minion,
+		}
+	}
+	router := exec.TxRouter{
+		Salt: func(ctx context.Context, tx *sql.Tx, tgts []exec.Target, w exec.Work) ([]exec.Receipt, error) {
+			var enqueueErr error
+			accepted, enqueueErr = enqueueSaltFile(ctx, tx, w.App, w.Actor, in, targets, backup)
+			if enqueueErr != nil {
+				return nil, enqueueErr
+			}
+			receipts := make([]exec.Receipt, len(tgts))
+			for i, tgt := range tgts {
+				receipts[i] = exec.Receipt{
+					HostID:   tgt.HostID,
+					HostName: tgt.HostName,
+					Address:  tgt.Address,
+					Channel:  exec.ChannelSalt,
+					JobID:    accepted.job,
+					Status:   "queued",
+				}
+			}
+			return receipts, nil
+		},
+	}
+	_, err := router.DispatchTx(ctx, tx, execTargets, exec.Work{
+		Environment: project,
+		App:         app,
+		Actor:       actor,
+		Kind:        exec.WorkFile,
+		SourcePath:  in.source,
+		DestPath:    in.destination,
+		AllowSalt:   true,
+	})
+	return accepted, err
 }
 
 type saltFileDispatch struct {
@@ -246,6 +255,10 @@ type saltFileAdmission struct {
 // transaction. The ordinary Foundation task can link the returned JID in the
 // same transaction and let the registered Salt worker perform the transfer.
 func EnqueueSaltFile(ctx context.Context, tx *sql.Tx, app, actor string, in saltFileDispatch, targets []registeredSaltFile) (saltFileAdmission, error) {
+	return enqueueSaltFile(ctx, tx, app, actor, in, targets, nil)
+}
+
+func enqueueSaltFile(ctx context.Context, tx *sql.Tx, app, actor string, in saltFileDispatch, targets []registeredSaltFile, backup *bool) (saltFileAdmission, error) {
 	out := saltFileAdmission{job: store.UID()}
 	versions := make([]string, 0, len(targets))
 	for _, target := range targets {
@@ -256,6 +269,9 @@ func EnqueueSaltFile(ctx context.Context, tx *sql.Tx, app, actor string, in salt
 	// The v92 fingerprint has only three fields when directories are not created.
 	if in.makeDirs {
 		inputs = append(inputs, in.makeDirs)
+	}
+	if backup != nil {
+		inputs = append(inputs, "console", *backup)
 	}
 	raw, err := json.Marshal(inputs)
 	if err != nil {
@@ -297,6 +313,11 @@ func EnqueueSaltFile(ctx context.Context, tx *sql.Tx, app, actor string, in salt
 		return out, rows.Err()
 	}
 	out.created = true
+	if backup != nil {
+		if _, err = tx.ExecContext(ctx, `UPDATE node_salt_file_jobs SET managed_backup=$2 WHERE id=$1`, out.job, *backup); err != nil {
+			return out, err
+		}
+	}
 	for i, target := range targets {
 		_, err := tx.ExecContext(ctx, `INSERT INTO node_salt_file_targets
  (job,ordinal,asset_id,host_name,host_ip,master_id,grant_id,master_revision,minion_id,sha256,rule_version)

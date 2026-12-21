@@ -87,6 +87,9 @@ func TestNodeDomainG01ContractsAndTitlesOffline(t *testing.T) {
 			schema:   "NodeSaltBindingUpsertRequest",
 			required: []string{"assetId", "hostName", "hostIp", "masterId", "minionId"},
 		},
+		"POST /environments/{project}/salt/managed-files/dispatch": {
+			schema: "NodeSaltManagedFileDispatchRequest", required: []string{"targets", "backup"},
+		},
 		"PUT /environments/{project}/salt/managed-files": {
 			schema:   "NodeSaltManagedFileUpsertRequest",
 			required: []string{"assetId", "source", "destination", "sha256"},
@@ -132,6 +135,8 @@ func TestNodeDomainG01ContractsAndTitlesOffline(t *testing.T) {
 		{"PUT", "/environments/{project}/salt/bindings"},
 		{"DELETE", "/environments/{project}/salt/bindings"},
 		{"GET", "/environments/{project}/salt/managed-files"},
+		{"POST", "/environments/{project}/salt/managed-files/dispatch"},
+		{"GET", "/environments/{project}/salt/managed-files/jobs/{jobId}"},
 		{"PUT", "/environments/{project}/salt/managed-files"},
 		{"DELETE", "/environments/{project}/salt/managed-files"},
 		{"POST", "/environments/{project}/salt/inspect"},
