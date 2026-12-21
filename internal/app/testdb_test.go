@@ -23,7 +23,7 @@ import (
 )
 
 const (
-	testNativeAPI           = httpx.LegacyPrefix + "/api/v1"
+	testNativeAPI           = httpx.APIV1Prefix
 	testSystemEnvironments  = testNativeAPI + "/system/environments"
 	testEnvironmentPassword = "Isolated-Env-Test-Pass-01"
 )

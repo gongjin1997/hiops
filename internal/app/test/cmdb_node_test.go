@@ -732,7 +732,7 @@ func TestRegisteredNodeInventoryAndCMDBRescanPostgres(t *testing.T) {
  "processes":["fixture-process"],"accounts":[{"name":"fixture","uid":1200,"gid":1200,"home":"/home/fixture"}]}`
 	report := func(node, token, payload string, status int) {
 		t.Helper()
-		request := httptest.NewRequest(http.MethodPost, httpx.LegacyPrefix+"/api/v1/agent/inventory", strings.NewReader(payload))
+		request := httptest.NewRequest(http.MethodPost, agentAPIPrefix+"/inventory", strings.NewReader(payload))
 		request.Header.Set("X-Node-ID", node)
 		request.Header.Set("Authorization", "Bearer "+token)
 		response := httptest.NewRecorder()

@@ -88,7 +88,7 @@ func newInspection(t *testing.T) *inspectionFixture {
 	}
 	t.Cleanup(func() { _ = s.Close() })
 	w := httptest.NewRecorder()
-	s.Handler(nil).ServeHTTP(w, httptest.NewRequest("POST", httpx.LegacyPrefix+"/api/v1/login", strings.NewReader(`{"username":"admin","password":"Isolated-Lab-Inspect-27"}`)))
+	s.Handler(nil).ServeHTTP(w, httptest.NewRequest("POST", httpx.APIV1Prefix+"/login", strings.NewReader(`{"username":"admin","password":"Isolated-Lab-Inspect-27"}`)))
 	if w.Code != 200 {
 		t.Fatal("login")
 	}

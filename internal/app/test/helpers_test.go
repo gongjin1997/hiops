@@ -49,7 +49,7 @@ const (
 	legacyAPIV1Prefix                = httpx.LegacyPrefix + "/api/v1"
 	agentAPIPrefix                   = "/agent/v1"
 	legacyAgentPrefix                = httpx.LegacyPrefix + "/api/v1/agent"
-	testNativeAPI                    = httpx.LegacyPrefix + "/api/v1"
+	testNativeAPI                    = apiV1Prefix
 	testSystemEnvironments           = testNativeAPI + "/system/environments"
 	testEnvironmentPassword          = "Isolated-Env-Test-Pass-01"
 	sessionCookieName                = httpx.SessionCookieName

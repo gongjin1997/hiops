@@ -994,7 +994,7 @@ func setupLedger(t *testing.T) *ledgerFixture {
 	}
 	t.Cleanup(func() { _ = s.Close() })
 	f := &ledgerFixture{t: t, s: s, db: db, h: s.Handler(nil)}
-	const api = httpx.LegacyPrefix + "/api/v1"
+	const api = httpx.APIV1Prefix
 	login := f.request("POST", api+"/login", map[string]string{"username": "admin", "password": opts.AdminPassword}, 200)
 	f.cookie = login.Result().Cookies()[0]
 	create := f.request("POST", api+"/system/environments", map[string]string{"name": "other-ledger", "class": "staging"}, 201)

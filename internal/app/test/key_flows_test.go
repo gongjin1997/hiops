@@ -59,19 +59,19 @@ func keyFlowClaimAndSucceed(t *testing.T, h http.Handler, nodeID, token string) 
 	var claimed struct {
 		Work *releaseWork `json:"work"`
 	}
-	keyFlowRequest(t, h, "POST", testNativeAPI+"/agent/claim", nil, nil, headers, http.StatusOK, &claimed)
+	keyFlowRequest(t, h, "POST", agentAPIPrefix+"/claim", nil, nil, headers, http.StatusOK, &claimed)
 	if claimed.Work == nil {
 		t.Fatalf("node %s expected queued release work, got nil", nodeID)
 	}
 	work := *claimed.Work
 	var ack releaseAgentView
-	keyFlowRequest(t, h, "POST", testNativeAPI+"/agent/tasks/"+work.TaskID+"/report",
+	keyFlowRequest(t, h, "POST", agentAPIPrefix+"/tasks/"+work.TaskID+"/report",
 		releaseTaskReport{LeaseToken: work.LeaseToken, Status: "running", Progress: 50, Message: "installing"},
 		nil, headers, http.StatusOK, &ack)
 	if !ack.Accepted {
 		t.Fatalf("running report not accepted for task %s", work.TaskID)
 	}
-	keyFlowRequest(t, h, "POST", testNativeAPI+"/agent/tasks/"+work.TaskID+"/report",
+	keyFlowRequest(t, h, "POST", agentAPIPrefix+"/tasks/"+work.TaskID+"/report",
 		releaseTaskReport{LeaseToken: work.LeaseToken, Status: "succeeded", Progress: 100, Message: "installed"},
 		nil, headers, http.StatusOK, &ack)
 	if !ack.Accepted {

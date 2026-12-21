@@ -93,7 +93,7 @@ func TestHostSoftwareDistributionAndLeasePostgres(t *testing.T) {
 	}
 	claim := func(support bool) *releaseWork {
 		t.Helper()
-		req := httptest.NewRequest("POST", testNativeAPI+"/agent/claim", nil)
+		req := httptest.NewRequest("POST", agentAPIPrefix+"/claim", nil)
 		req.Header.Set("X-Node-ID", "sw-node")
 		req.Header.Set("Authorization", "Bearer "+token)
 		if support {
@@ -118,7 +118,7 @@ func TestHostSoftwareDistributionAndLeasePostgres(t *testing.T) {
 	}
 	download := func(lease, credential string, want int) {
 		t.Helper()
-		req := httptest.NewRequest("GET", testNativeAPI+"/agent/tasks/"+current.TaskID+"/software-package", nil)
+		req := httptest.NewRequest("GET", agentAPIPrefix+"/tasks/"+current.TaskID+"/software-package", nil)
 		req.Header.Set("Authorization", "Bearer "+credential)
 		req.Header.Set("X-Node-ID", "sw-node")
 		req.Header.Set("X-Lease-Token", lease)

@@ -603,7 +603,7 @@ func TestInstalledServiceOperationsPostgres(t *testing.T) {
 	}
 	installClaim := func(node string) *releaseWork {
 		t.Helper()
-		req := httptest.NewRequest("POST", testNativeAPI+"/agent/claim", nil)
+		req := httptest.NewRequest("POST", agentAPIPrefix+"/claim", nil)
 		req.Header.Set("Authorization", "Bearer "+token)
 		req.Header.Set("X-Node-ID", node)
 		req.Header.Set("X-HiOPS-Software-Install", "1")
@@ -622,7 +622,7 @@ func TestInstalledServiceOperationsPostgres(t *testing.T) {
 			t.Fatalf("unexpected install lease for release %s: %+v", job.ID, work)
 		}
 		report := releaseTaskReport{LeaseToken: work.LeaseToken, Status: "succeeded", Progress: 100, Message: "已确认安装"}
-		expectEnrollmentCode(t, enrollmentAgentCall(t, h, testNativeAPI+"/agent/tasks/"+work.TaskID+"/report", node, token, report), 200)
+		expectEnrollmentCode(t, enrollmentAgentCall(t, h, agentAPIPrefix+"/tasks/"+work.TaskID+"/report", node, token, report), 200)
 	}
 	list := func(path string, cookie *http.Cookie, want int) []installedService {
 		t.Helper()
@@ -962,7 +962,7 @@ func TestExistingHostNativeEnrollmentPostgres(t *testing.T) {
 	in := enrollmentClaim(record, digest, secret)
 	expectEnrollmentCode(t, enrollmentAgentCall(t, h, agentproto.EnrollClaimPath, "", "wrong-token", in), 401)
 	expectEnrollmentCode(t, enrollmentAgentCall(t, h, agentproto.EnrollObservePath, record.NodeID, secret, enrollmentObservation(record, digest)), 401)
-	expectEnrollmentCode(t, enrollmentAgentCall(t, h, testNativeAPI+"/agent/claim", record.NodeID, record.Token, nil), 401)
+	expectEnrollmentCode(t, enrollmentAgentCall(t, h, agentAPIPrefix+"/claim", record.NodeID, record.Token, nil), 401)
 	in.Address = "192.0.2.82"
 	expectEnrollmentCode(t, enrollmentAgentCall(t, h, agentproto.EnrollClaimPath, "", record.Token, in), 409)
 	in.Address, in.AgentSHA256 = record.Address, strings.Repeat("a", 64)
@@ -986,7 +986,7 @@ func TestExistingHostNativeEnrollmentPostgres(t *testing.T) {
 		}
 	}
 	assertEnrollmentNodeState(t, s.DB, record.NodeID, "", false)
-	expectEnrollmentCode(t, enrollmentAgentCall(t, h, testNativeAPI+"/agent/claim", record.NodeID, secret, nil), 401)
+	expectEnrollmentCode(t, enrollmentAgentCall(t, h, agentAPIPrefix+"/claim", record.NodeID, secret, nil), 401)
 	expectEnrollmentCode(t, enrollmentAgentCall(t, h, agentproto.EnrollClaimPath, "", record.Token, enrollmentClaim(record, digest, "other-secret")), 409)
 	observation := enrollmentObservation(record, digest)
 	expectEnrollmentCode(t, enrollmentAgentCall(t, h, agentproto.EnrollObservePath, "another-node", secret, observation), 401)
@@ -1006,7 +1006,7 @@ func TestExistingHostNativeEnrollmentPostgres(t *testing.T) {
 	if err := json.Unmarshal(state.Body.Bytes(), &recovered); err != nil || recovered.Status != "online" || recovered.NodeID != record.NodeID || recovered.Token != "" {
 		t.Fatalf("invalid online recovery response: %+v %v", recovered, err)
 	}
-	expectEnrollmentCode(t, enrollmentAgentCall(t, h, testNativeAPI+"/agent/claim", record.NodeID, secret, nil), 200)
+	expectEnrollmentCode(t, enrollmentAgentCall(t, h, agentAPIPrefix+"/claim", record.NodeID, secret, nil), 200)
 	identityRequest(t, h, "POST", enrollmentTestPath+"/"+record.ID+"/revoke", nil, admin, 409, nil)
 	identityRequest(t, h, "POST", enrollmentTestPath, nodeEnrollmentInput{Name: input.Name, Address: input.Address, NodeID: record.NodeID,
 		Environment: input.Environment, ReplaceCredential: true}, admin, 409, nil)
@@ -1208,7 +1208,7 @@ func TestEnrollmentKeepsExistingNodeCredentialsAndCandidatePostgres(t *testing.T
 	secret := "new-secret-from-preexisting-target"
 	expectEnrollmentCode(t, enrollmentAgentCall(t, h, agentproto.EnrollClaimPath, "", record.Token, enrollmentClaim(record, digest, secret)), 200)
 	assertEnrollmentNodeState(t, s.DB, oldNode, tokenDigest(oldSecret), false)
-	expectEnrollmentCode(t, enrollmentAgentCall(t, h, testNativeAPI+"/agent/claim", oldNode, oldSecret, nil), 200)
+	expectEnrollmentCode(t, enrollmentAgentCall(t, h, agentAPIPrefix+"/claim", oldNode, oldSecret, nil), 200)
 	expectEnrollmentCode(t, enrollmentAgentCall(t, h, agentproto.EnrollObservePath, oldNode, secret, enrollmentObservation(record, digest)), 409)
 	assertEnrollmentNodeState(t, s.DB, oldNode, tokenDigest(oldSecret), true)
 }
@@ -1368,7 +1368,7 @@ INSERT INTO iam_users(id,username,name,password_hash,is_admin) VALUES('actor','l
 		call(node, agentproto.LifecycleResultPath+id, string(data), want)
 	}
 	checkReleaseGuard(true)
-	if release := call("node-a", httpx.LegacyPrefix+"/api/v1/agent/claim", "", http.StatusOK); !strings.Contains(release.Body.String(), `"work":null`) {
+	if release := call("node-a", agentAPIPrefix+"/claim", "", http.StatusOK); !strings.Contains(release.Body.String(), `"work":null`) {
 		t.Fatalf("release claim during a leased service action %s", release.Body)
 	}
 	finish("node-b", "active", http.StatusConflict)
