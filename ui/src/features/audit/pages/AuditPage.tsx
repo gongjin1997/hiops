@@ -1,5 +1,5 @@
 // 环境审计日志（docs/design/页面设计.md 7.10、7.16，P1）：环境内全部业务写操作审计，游标翻页、只读、敏感字段服务端脱敏、展示签名校验状态。
-import { useMemo, useState } from "react";
+import { startTransition, useMemo, useState } from "react";
 import { Button, Flex } from "antd";
 import { useMe, useNavigation, useSiteTimezone } from "@/lib/auth";
 import { isApiError } from "@/lib/request/errors";
@@ -102,7 +102,8 @@ function Results({ list, scope, zone, generation, reload, revoke }: Props) {
   const denied = isApiError(logs.error) && [401, 403, 404].includes(logs.error.status);
   const incomplete = data?.hasMore && !next;
   const canRestart = typeof data?.first === "string" && !!data.first.trim();
-  const refresh = () => { change({}); reload(); };
+  // 清游标和重建时间范围应同时生效，避免先重读一次旧页。
+  const refresh = () => startTransition(() => { change({}); reload(); });
   if (denied) return <ForbiddenState description={L.denied} />;
   return (
     <>

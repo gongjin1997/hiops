@@ -87,3 +87,13 @@ it("同一个筛选面板可以同时提交主体、对象、动作和结果", a
   await waitFor(() => expect(calls).toHaveLength(2));
   expect(Object.fromEntries(calls[1])).toMatchObject({ ...filters, resourceType: "cmdb", outcome: "failure" });
 });
+
+it("在续页刷新只读新的首页，不用旧游标发起中间请求", async () => {
+  const calls = mount();
+  await screen.findByText("验收管理");
+  fireEvent.click(screen.getByText("下一页"));
+  await screen.findByText("实施人员");
+  fireEvent.click(screen.getByRole("button", { name: "刷新" }));
+  await screen.findByText("验收管理");
+  expect(calls.map(q => q.get("before"))).toEqual([null, "next", null]);
+});
