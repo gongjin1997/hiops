@@ -1695,10 +1695,20 @@ func TestNodeRuntimeReportPostgres(t *testing.T) {
 	read("stale", "agent-v1")
 	poll(agentproto.HeartbeatPath, reg.Token, "private-marker", 204)
 	read("unknown", "agent-v1")
-	poll(legacyAgentPrefix+"/claim", reg.Token, "", 200)
-	legacy := read("unknown", "legacy")
+	// Historical evidence survives retirement. A rejected legacy poll cannot
+	// create or change any node observation.
+	before404 := read("unknown", "agent-v1")
+	poll(legacyAgentPrefix+"/claim", reg.Token, "", 404)
+	rejected := read("unknown", "agent-v1")
+	if rejected.LastLegacyPollAt != nil || !rejected.ObservedAt.Equal(*before404.ObservedAt) {
+		t.Fatal("retired path recorded a poll")
+	}
+	if _, err = s.DB.Exec("UPDATE node_agents SET last_legacy_poll_at=now()-interval '1 day' WHERE id=$1", reg.ID); err != nil {
+		t.Fatal(err)
+	}
+	legacy := read("unknown", "agent-v1")
 	if legacy.LastLegacyPollAt == nil {
-		t.Fatal("old protocol not observed")
+		t.Fatal("previous observation missing")
 	}
 	if err := c.Heartbeat(t.Context()); err != nil {
 		t.Fatal(err)

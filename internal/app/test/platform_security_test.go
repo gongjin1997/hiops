@@ -406,9 +406,9 @@ func TestCanonicalRoutePrefixesAndLegacyAgentCompatibility(t *testing.T) {
 		if rec.Header().Get("Cache-Control") != "no-store" {
 			t.Fatalf("GET %s: Cache-Control=%q want=no-store", p, rec.Header().Get("Cache-Control"))
 		}
-		// Legacy /api/v1 alias must keep serving identically during transition.
+		// Retired aliases must not fall through to an active API or page.
 		alias := legacyAPIV1Prefix + strings.TrimPrefix(p, apiV1Prefix)
-		identityRequest(t, h, http.MethodGet, alias, nil, cookie, http.StatusOK, nil)
+		identityRequest(t, h, http.MethodGet, alias, nil, cookie, http.StatusNotFound, nil)
 	}
 
 	// Unknown /api/ and /agent/ paths must return JSON 404 with no-store.
@@ -420,7 +420,7 @@ func TestCanonicalRoutePrefixesAndLegacyAgentCompatibility(t *testing.T) {
 		}
 	}
 
-	// 3. Register a node via /api/v1 and verify BOTH /agent/v1/... and legacy node aliases work.
+	// 3. Register a node via /api/v1 and verify canonical and retired aliases separately.
 	var created struct {
 		ID    string `json:"id"`
 		Token string `json:"token"`
@@ -446,7 +446,7 @@ func TestCanonicalRoutePrefixesAndLegacyAgentCompatibility(t *testing.T) {
 		return rec
 	}
 
-	// Every polling endpoint must succeed on both canonical /agent/v1/... and legacy prefix.
+	// The canonical polling endpoints continue to serve agents.
 	agentPollCases := []struct {
 		suffix string
 		body   string
@@ -458,10 +458,16 @@ func TestCanonicalRoutePrefixesAndLegacyAgentCompatibility(t *testing.T) {
 		{"/installed-services/claim", ""},
 		{"/peer-probes/claim", ""},
 	}
+	wantStatus := func(prefix string) int {
+		if prefix == legacyAgentPrefix {
+			return http.StatusNotFound
+		}
+		return http.StatusOK
+	}
 	for _, tc := range agentPollCases {
 		for _, prefix := range []string{agentAPIPrefix, legacyAgentPrefix} {
 			rec := callAgent(http.MethodPost, prefix+tc.suffix, tc.body)
-			if rec.Code != http.StatusOK {
+			if rec.Code != wantStatus(prefix) {
 				t.Fatalf("POST %s%s: status=%d body=%s", prefix, tc.suffix, rec.Code, rec.Body.String())
 			}
 			if rec.Header().Get("Cache-Control") != "no-store" {
@@ -470,16 +476,16 @@ func TestCanonicalRoutePrefixesAndLegacyAgentCompatibility(t *testing.T) {
 		}
 	}
 
-	// Verify inventory submission on both canonical and legacy node paths.
+	// The canonical inventory route is the only active one.
 	invBody := `{"hostname":"prefix-node-01","os":"linux","arch":"amd64","cpuCount":2}`
 	for _, prefix := range []string{agentAPIPrefix, legacyAgentPrefix} {
 		rec := callAgent(http.MethodPost, prefix+"/inventory", invBody)
-		if rec.Code != http.StatusOK {
+		if rec.Code != wantStatus(prefix) {
 			t.Fatalf("POST %s/inventory: status=%d body=%s", prefix, rec.Code, rec.Body.String())
 		}
 	}
 
-	// Verify enrollment and task routes are bound (not generic 404) on both canonical and legacy paths.
+	// Verify enrollment and task routes are bound (not generic 404) only on canonical paths.
 	boundChecks := []struct {
 		method string
 		suffix string
@@ -500,7 +506,11 @@ func TestCanonicalRoutePrefixesAndLegacyAgentCompatibility(t *testing.T) {
 	for _, tc := range boundChecks {
 		for _, prefix := range []string{agentAPIPrefix, legacyAgentPrefix} {
 			rec := callAgent(tc.method, prefix+tc.suffix, `{}`)
-			if rec.Code == http.StatusNotFound && strings.Contains(rec.Body.String(), "接口不存在") {
+			if prefix == legacyAgentPrefix {
+				if rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), "接口不存在") {
+					t.Fatalf("retired route %s %s: %d %s", tc.method, tc.suffix, rec.Code, rec.Body)
+				}
+			} else if rec.Code == http.StatusNotFound && strings.Contains(rec.Body.String(), "接口不存在") {
 				t.Fatalf("%s %s%s fell through to 404 fallback", tc.method, prefix, tc.suffix)
 			}
 		}
