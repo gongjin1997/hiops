@@ -357,13 +357,37 @@ VALUES ('1.0.0', 'init.sql', 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 		t.Fatalf("expected legacy target table sql_version removed, exists=%t err=%v", oldTargetExists, err)
 	}
 
-	// Verify JSON & HTML report files exist and parse cleanly.
-	if rawJSON, err := os.ReadFile(rep.JSONReportPath); err != nil || !json.Valid(rawJSON) {
-		t.Fatalf("invalid JSON report %s: %v", rep.JSONReportPath, err)
+	// The persisted reports must contain the verification step, not just the preceding seven.
+	checkReports := func(got *previous.Report) {
+		t.Helper()
+		raw, err := os.ReadFile(got.JSONReportPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var disk previous.Report
+		if err := json.Unmarshal(raw, &disk); err != nil {
+			t.Fatal(err)
+		}
+		if len(disk.Steps) != 8 || len(got.Steps) != 8 || disk.RunID != got.RunID || !disk.FinishedAt.Equal(got.FinishedAt) || !disk.Verification.Passed {
+			t.Fatalf("persisted report: steps=%d, want 8 with matching run and finish time", len(disk.Steps))
+		}
+		html, err := os.ReadFile(got.HTMLReportPath)
+		if err != nil || !strings.Contains(string(html), got.RunID) {
+			t.Fatalf("invalid HTML report: %v", err)
+		}
+		for i, step := range got.Steps {
+			saved := disk.Steps[i]
+			row := fmt.Sprintf("<tr><td>%s</td><td>completed</td><td>%d</td><td>%t</td></tr>", step.Step, step.DurationMs, step.Resumed)
+			if saved.Step != step.Step || saved.Status != "completed" || saved.DurationMs != step.DurationMs || saved.Resumed != step.Resumed || strings.Count(string(html), row) != 1 {
+				t.Fatalf("step %d differs in persisted reports", i+1)
+			}
+		}
+		last := disk.Steps[7]
+		if last.Step != "8_verify_and_report" || last.Resumed || last.Summary["passed"] != true {
+			t.Fatal("verification is missing or stale")
+		}
 	}
-	if rawHTML, err := os.ReadFile(rep.HTMLReportPath); err != nil || !strings.Contains(string(rawHTML), rep.RunID) {
-		t.Fatalf("invalid HTML report %s: %v", rep.HTMLReportPath, err)
-	}
+	checkReports(rep)
 
 	// Verify platform audit event recorded.
 	var auditCnt int
@@ -383,6 +407,8 @@ VALUES ('1.0.0', 'init.sql', 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 	if err != nil || !rep2.Verification.Passed {
 		t.Fatalf("idempotent re-run failed: err=%v verification=%+v", err, rep2.Verification)
 	}
+
+	checkReports(rep2)
 
 	// Phase D: Boot full app.Server on the upgraded DB and verify /api/v1/system/upgrade-leftovers!
 	srv, err := app.New(ctx, db, app.Options{

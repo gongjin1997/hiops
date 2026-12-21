@@ -311,18 +311,30 @@ func Run(ctx context.Context, db *sql.DB, opts Options) (*Report, error) {
 			Summary:    summary,
 			UpdatedAt:  time.Now().UTC(),
 		}
+		res.Status = "completed"
 		if err != nil {
 			res.Status = "failed"
 			res.Error = err.Error()
-			r.report.Steps = append(r.report.Steps, res)
 			r.report.Errors = append(r.report.Errors, fmt.Sprintf("%s: %v", stepName, err))
+		}
+		r.report.Steps = append(r.report.Steps, res)
+		if stepName == stepVerifyReport && summary != nil {
+			r.report.FinishedAt = res.UpdatedAt
+			if writeErr := r.writeReports(); writeErr != nil {
+				err = errors.Join(err, fmt.Errorf("写入升级报告失败: %w", writeErr))
+				res.Status = "failed"
+				res.Error = err.Error()
+				r.report.Steps[len(r.report.Steps)-1] = res
+				r.report.Errors = append(r.report.Errors, fmt.Sprintf("%s: %v", stepName, writeErr))
+			}
+		}
+		if err != nil {
+			delete(r.state.CompletedSteps, stepName)
 			r.recordDBCheckpoint(ctx, stepName, "failed", summary, durMs, err.Error())
 			_ = r.saveCheckpoint()
 			return r.report, fmt.Errorf("升级步骤 %s 失败: %w", stepName, err)
 		}
-		res.Status = "completed"
 		r.state.CompletedSteps[stepName] = res
-		r.report.Steps = append(r.report.Steps, res)
 		r.syncReportToState()
 		r.recordDBCheckpoint(ctx, stepName, "completed", summary, durMs, "")
 		if err := r.saveCheckpoint(); err != nil {
@@ -335,7 +347,6 @@ func Run(ctx context.Context, db *sql.DB, opts Options) (*Report, error) {
 		}
 	}
 
-	r.report.FinishedAt = time.Now().UTC()
 	return r.report, nil
 }
 

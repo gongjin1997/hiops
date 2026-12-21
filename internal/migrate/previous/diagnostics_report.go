@@ -10,7 +10,6 @@ import (
 	"os"
 	"sort"
 	"strings"
-	"time"
 
 	"github.com/lib/pq"
 
@@ -510,7 +509,6 @@ func (r *runner) stepVerifyAndReport(ctx context.Context) (map[string]any, error
 		return nil, err
 	}
 	r.report.Leftovers = leftoversResp.Items
-	r.report.FinishedAt = time.Now().UTC()
 
 	// Record signed platform audit event for the upgrade run.
 	r.ensureAuditReady(ctx)
@@ -535,19 +533,6 @@ func (r *runner) stepVerifyAndReport(ctx context.Context) (map[string]any, error
 		return nil, fmt.Errorf("写入升级平台审计失败: %w", err)
 	}
 
-	// Write JSON and HTML upgrade reports.
-	jsonBytes, err := json.MarshalIndent(r.report, "", "  ")
-	if err != nil {
-		return nil, err
-	}
-	if err := os.WriteFile(r.report.JSONReportPath, jsonBytes, 0600); err != nil {
-		return nil, err
-	}
-	htmlBody := renderHTMLReport(r.report)
-	if err := os.WriteFile(r.report.HTMLReportPath, []byte(htmlBody), 0600); err != nil {
-		return nil, err
-	}
-
 	if !r.report.Verification.Passed {
 		return map[string]any{"passed": false, "issues": integrityIssues},
 			fmt.Errorf("升级后完整性校验未通过：%s", strings.Join(integrityIssues, "；"))
@@ -560,6 +545,19 @@ func (r *runner) stepVerifyAndReport(ctx context.Context) (map[string]any, error
 		"jsonReportPath": r.report.JSONReportPath,
 		"htmlReportPath": r.report.HTMLReportPath,
 	}, nil
+}
+
+// Serialize the completed verification result before marking the step durable.
+// The duration covers verification and audit, excluding publication of the report itself.
+func (r *runner) writeReports() error {
+	data, err := json.MarshalIndent(r.report, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err = os.WriteFile(r.report.JSONReportPath, data, 0600); err != nil {
+		return err
+	}
+	return os.WriteFile(r.report.HTMLReportPath, []byte(renderHTMLReport(r.report)), 0600)
 }
 
 func boolOutcome(ok bool) string {
