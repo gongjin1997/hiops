@@ -451,6 +451,12 @@ func TestOriginalRuntimePersistsRequestInfoPerEnvironment(t *testing.T) {
 	second := call(h, user, "same-rule-confidential-key", 429)
 	upFailure := call(h, user, "upstream-error-confidential-key", 502)
 	wrongKey := call(h, user, "unregistered", 400)
+	if second == "" || second == first {
+		t.Fatal("persisted rate limit must return a distinct receipt")
+	}
+	if wrongKey != "" {
+		t.Fatal("unregistered rule returned a call ID")
+	}
 	if sent.Load() != 2 {
 		t.Fatalf("incorrect number of delivered attempts: %d", sent.Load())
 	}

@@ -184,8 +184,7 @@ func (d dispatcher) serve(w http.ResponseWriter, r *http.Request, mode string) {
 					return
 				}
 			}
-			// A local rejection has no traceable upstream call. Only publish
-			// the generated correlation ID after successful authorization.
+			// Keep the ID visible if recording the outcome fails after dispatch.
 			w.Header().Set(httpx.CanonicalCallIDHeader, id)
 			req.Header.Set("X-Relay-Call", id)
 			attempted = true
@@ -238,6 +237,11 @@ func (d dispatcher) serve(w http.ResponseWriter, r *http.Request, mode string) {
 		if e := d.record(r, call, id, start, status, upstreamStatus, mode != "{resource...}", mode == "routerCheckOut", logRequest); e != nil {
 			http.Error(w, "执行结果记录失败，请核对上游执行记录", 500)
 			return
+		}
+		// A rate limit has no upstream attempt but does have a receipt.
+		// Expose it only after commit. Authorization failures have no receipt.
+		if logRequest && call.limit != nil {
+			w.Header().Set(httpx.CanonicalCallIDHeader, id)
 		}
 	}
 	if strings.HasPrefix(strings.ToLower(media), "application/json") {
