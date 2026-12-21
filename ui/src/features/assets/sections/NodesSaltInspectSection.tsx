@@ -146,14 +146,14 @@ function SaltMastersTab({ env }: { env: string }) {
   // 1280 宽时右栏约 730：账号默认收起
   const cols: Column<SaltMaster>[] = [
     { key: "ep", title: M.cols.endpoint, ellipsis: true, render: (_, r) => <Mono>{r.endpoint}</Mono> },
-    { key: "addr", title: M.cols.address, width: 132, render: (_, r) => <Mono>{r.address}</Mono> },
+    { key: "addr", title: M.cols.address, width: 120, render: (_, r) => <Mono>{r.address}</Mono> },
     { key: "user", title: M.cols.user, width: 120, defaultHidden: true, render: (_, r) => r.username },
-    { key: "st", title: M.cols.status, width: 112, render: (_, r) => <Status domain="saltMaster" value={r.running || r.status} /> },
+    { key: "st", title: M.cols.status, width: 96, render: (_, r) => <Status domain="saltMaster" value={r.running || r.status} /> },
     { key: "upd", title: M.cols.updated, width: TIME_WIDTH, render: (_, r) => <Time value={r.updatedAt} /> },
     {
       key: "ops",
       title: M.cols.actions,
-      width: 178,
+      width: 160,
       render: (_, r) => (
           <RowActions
             actions={[
