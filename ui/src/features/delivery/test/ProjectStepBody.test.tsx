@@ -84,6 +84,14 @@ const row = (name: RegExp) => screen.getByRole("row", { name });
 const confirmButton = () => screen.queryByRole("button", { name: "确认已下线" });
 
 describe("交付工程计划项", () => {
+  it("工程展开行直接展示计划中保存的版本、单实例规格与总配额", async () => {
+    renderProject(project([item("demo-plan", { replicas: 3, spec: { cpuApply: "375m", memoryLimit: "2Gi" }, toVersion: "7.11.1" })]));
+    fireEvent.click(await screen.findByRole("button", { name: /展开计划明细/ }));
+    expect(await screen.findByText(/CPU 申请 375m · 内存限制 2Gi/)).toBeTruthy();
+    expect(screen.getByText(/CPU 申请 1125m · 内存限制 6Gi/)).toBeTruthy();
+    expect(screen.getAllByText("7.11.1").length).toBeGreaterThan(0);
+  });
+
   it.each([
     { title: "显式目标优先于上一版", target: "1.0", items: [], expected: ["1.0", "1.0"] },
     { title: "未指定时各自取上一版", target: "", items: [], expected: ["1.1", "1.2"] },

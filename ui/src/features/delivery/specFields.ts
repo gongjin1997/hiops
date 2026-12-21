@@ -1,3 +1,4 @@
+import type { ParamHistoryEntry } from "./api";
 import { msg } from "@/i18n";
 import type { FieldError } from "@/lib/request/errors";
 import { formatSpecQuantity, specParts } from "./util";
@@ -62,6 +63,56 @@ export function writeSpec(original: Spec, values: SpecValues) {
     }
   }
   return { spec, errors, clear, changed };
+}
+
+// Count in the submitted unit. Multiplying decimal strings avoids rounding a
+// fractional core or MiB amount before summing a service's replicas.
+function total(value: string, replicas: number) {
+  const m = /^(\d+)(?:\.(\d+))?(m|Mi|Gi)?$/.exec(value.trim());
+  if (!m || value.length > 64) return msg.common.empty;
+  const fraction = m[2] ?? "";
+  const n = String(BigInt(m[1] + fraction) * BigInt(replicas)).padStart(fraction.length + 1, "0");
+  const amount = fraction ? (n.slice(0, -fraction.length) + "." + n.slice(-fraction.length)).replace(/\.?0+$/, "") : n;
+  return amount + (m[3] ?? L.cores);
+}
+
+export function resourceSummary(spec: Spec | undefined, replicas = 1) {
+  if (!spec || !Number.isSafeInteger(replicas) || replicas < 1) return "";
+  return quantities.flatMap(f => {
+    const v = spec[activeKey(spec, f)]?.trim();
+    return v ? [f.label + " " + total(v, replicas)] : [];
+  }).join(msg.common.titleSep);
+}
+
+export function revisionValue(raw?: string) {
+  if (!raw) return;
+  try {
+    const { replicas, spec } = JSON.parse(raw);
+    if (!Number.isSafeInteger(replicas) || replicas < 1 || replicas > 256 ||
+        !spec || Array.isArray(spec) || typeof spec !== "object") return;
+    for (const [key, value] of Object.entries(spec)) {
+      const f = quantities.find(q => q.keys.some(k => k === key));
+      if (!f || typeof value !== "string") return;
+      const { amount, unit } = specParts(value, f.initial);
+      if (!amount || validate(amount, unit, f)) return;
+    }
+    return { replicas: replicas as number, spec: spec as Spec };
+  } catch { return; }
+}
+
+export function revisionLabel(raw?: string) {
+  const value = revisionValue(raw);
+  if (!value) return;
+  return P.replicas + " " + value.replicas + msg.common.titleSep + (resourceSummary(value.spec) || L.versionDefaults);
+}
+
+export function specRevisions(rows: ParamHistoryEntry[], env: string, product: string, service: string) {
+  return rows.flatMap(row => {
+    if (row.envId !== env || row.scope !== product || row.serviceName !== service || row.category !== "spec" ||
+        row.paramKey !== L.resourceKey || row.sensitive || !row.id || !row.createdAt) return [];
+    const value = revisionValue(row.newValue);
+    return value ? [{ ...value, id: row.id, createdAt: row.createdAt }] : [];
+  });
 }
 
 export function specErrors(fields: FieldError[]) {

@@ -760,7 +760,7 @@ export const useSiteCerts = (env: string, enabled = true) =>
     enabled,
   });
 
-export const upsertSiteCert = (env: string, body: { name: string; serviceName?: string; subject?: string; expiresAt: string }) =>
+export const upsertSiteCert = (env: string, body: { id?: string; name: string; serviceName?: string; subject?: string; expiresAt: string }) =>
   api.post<SiteCertificate>(envApi(env, "/site/certificates"), body, { idempotent: true });
 
 // ───────────── 工程参数新接口与参数历史（G04 / K02） ─────────────
@@ -852,6 +852,15 @@ export const deleteDeliveryServiceParam = (env: string, id: string) =>
 
 export const revealDeliveryServiceParam = (env: string, id: string, reason = "") =>
   api.post<{ id: string; key: string; value: string }>(envApi(env, `/delivery/params/services/${enc(id)}/reveal`), { reason });
+
+export const useResourceHistory = (env: string, serviceName: string, key: string, enabled: boolean) =>
+  useQuery({
+    queryKey: [env, "delivery", "param-history", "service-spec", serviceName, key],
+    queryFn: ({ signal }) => api.get<{ items: ParamHistoryEntry[]; nextCursor?: string }>(envApi(env, "/delivery/params/history"), {
+      query: { category: "spec", key, serviceName, limit: 100 }, signal,
+    }),
+    enabled,
+  });
 
 export const useDeliveryParamHistory = (env: string, category: string, q: string, enabled = true) =>
   useQuery({

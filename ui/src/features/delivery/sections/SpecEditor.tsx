@@ -3,8 +3,9 @@ import { Form, InputNumber, Select, Flex } from "antd";
 import { msg } from "@/i18n";
 import { errorText, useAction } from "@/lib/query/action";
 import { isApiError } from "@/lib/request/errors";
-import { deliveryKeys, saveSitePlan, type ServiceBinding } from "../api";
-import { quantities, readSpec, specErrors, writeSpec, type SpecErrors, type SpecValues } from "../specFields";
+import { formatTime } from "@/lib/format";
+import { saveSitePlan, useResourceHistory, type ServiceBinding } from "../api";
+import { quantities, readSpec, resourceSummary, specRevisions, specErrors, writeSpec, type SpecErrors, type SpecValues } from "../specFields";
 import L from "../planMessages.json";
 import s from "../delivery.module.css";
 import { FormDrawer, Notice, useConfirm } from "@/foundation";
@@ -20,6 +21,7 @@ export interface SpecDraft {
   serviceName: string;
   current?: ServiceBinding;
   defaults?: Record<string, string>;
+  defaultReplicas?: number;
 }
 
 export function SpecEditor({ draft, close, stale }: { draft: SpecDraft; close: () => void; stale: boolean }) {
@@ -28,13 +30,22 @@ export function SpecEditor({ draft, close, stale }: { draft: SpecDraft; close: (
   const original = (useDefaults ? defaults : current?.spec) ?? {};
   const initial = readSpec(original);
   const invalidInput = quantities.some(f => initial[f.name] == null && f.keys.some(k => original[k]?.trim()));
-  const [form] = Form.useForm<SpecValues>();
+  const count = current?.replicas || draft.defaultReplicas || 1;
+  const [form] = Form.useForm<SpecValues & { replicas: number }>();
+  const [revision, setRevision] = useState("");
+  const [loadHistory, setLoadHistory] = useState(false);
+  const history = useResourceHistory(env, serviceName, L.resourceKey, loadHistory);
+  const options = specRevisions(history.data?.items ?? [], env, product, serviceName);
+  const fields = Form.useWatch([], form);
+  const preview = fields ? writeSpec(original, fields) : undefined;
+  const quota = preview && !Object.keys(preview.errors).length && fields?.replicas
+    ? resourceSummary(Object.keys(preview.spec).length ? preview.spec : defaults, fields.replicas) : "";
   const [dirty, setDirty] = useState(false);
   const [error, setError] = useState("");
   const confirm = useConfirm();
   const locked = useRef(false);
   const save = useAction((binding: ServiceBinding) => saveSitePlan(env, { product, versionId, bindings: [binding] }), {
-    invalidate: [deliveryKeys.sitePlan(env, product, versionId), [env, "delivery", "param-history"]],
+    invalidate: [[env, "delivery", "site-plan", product], [env, "delivery", "param-history"]],
     success: P.saved, errorToast: false, onSuccess: close,
   });
   // 请求失败回调执行时输入框可能仍禁用，等表单恢复后再滚动并聚焦。
@@ -53,16 +64,22 @@ export function SpecEditor({ draft, close, stale }: { draft: SpecDraft; close: (
     if (locked.current || stale) return;
     const { spec, errors, clear, changed } = writeSpec(original, form.getFieldsValue());
     if (Object.keys(errors).length) { report(errors); return; }
-    if (useDefaults && !changed) { close(); return; }
+    const replicas = form.getFieldValue("replicas");
+    if (!Number.isInteger(replicas) || replicas < 1 || replicas > 256) {
+      form.setFields([{ name: "replicas", errors: [L.countInvalid] }]);
+      return;
+    }
+    if (useDefaults && !changed && count === replicas) { close(); return; }
     locked.current = true;
     if (clear.length && !await confirm({ title: L.clearTitle, content: L.clearInfo + " " + clear.join(msg.common.listSep),
       okText: L.clearConfirm, warning: true })) { locked.current = false; return; }
     report({});
     save.mutate({
-      ...(current ?? { targetEnvironment: "production", hosts: [], replicas: 1 }),
-      product, serviceName, spec,
+      ...(current ?? { targetEnvironment: "", hosts: [] }),
+      product, serviceName, replicas, spec,
     }, {
       onError: err => {
+        if (isApiError(err) && err.status === 409) { report({}, L.stale); return; }
         const fields = isApiError(err) && err.status === 422 ? err.fieldErrors : [];
         const { errors, other } = specErrors(fields);
         report(errors, fields.length ? other.join(msg.common.listSep) : errorText(err));
@@ -74,16 +91,36 @@ export function SpecEditor({ draft, close, stale }: { draft: SpecDraft; close: (
   return <FormDrawer open title={P.spec + msg.common.titleSep + serviceName} size={480}
     submitting={save.isPending} dirty={dirty} error={stale ? L.stale : error}
     onClose={close} onSubmit={() => void submit()}>
-    <Form form={form} initialValues={initial} layout="vertical" disabled={save.isPending || stale}
+    <Form form={form} initialValues={{ ...initial, replicas: count }} layout="vertical" disabled={save.isPending || stale}
       onValuesChange={delta => {
         setDirty(true);
+        setRevision("");
         setError("");
         const changed = quantities.find(f => f.name in delta || f.unit in delta);
         if (changed) form.setFields([{ name: changed.name, errors: [] }]);
       }}>
       <Flex vertical gap={12}>
+        <Form.Item label={L.revision} htmlFor="specRevision" extra={history.isError ? L.historyError :
+          history.data?.nextCursor ? L.revisionLimit : L.revisionHelp}>
+          <Select id="specRevision" value={revision} loading={history.isFetching}
+            onOpenChange={open => { if (open) setLoadHistory(true); }}
+            options={[{ value: "", label: L.current }, ...options.map(r => ({ value: r.id,
+              label: [formatTime(r.createdAt), r.id.slice(0, 8), P.replicas + " " + r.replicas].join(msg.common.titleSep) }))]}
+            onChange={id => {
+              const chosen = options.find(r => r.id === id);
+              if (id && !chosen) return;
+              setRevision(id);
+              setDirty(!!chosen);
+              report({});
+              form.setFieldsValue({ ...(chosen ? readSpec(chosen.spec) : initial), replicas: chosen?.replicas ?? count });
+            }} />
+        </Form.Item>
+        <Form.Item name="replicas" label={P.replicas} rules={[{ required: true }]}>
+          <InputNumber min={1} max={256} controls={false} changeOnBlur={false} />
+        </Form.Item>
+        {quota && <Notice>{L.total + msg.common.titleSep + quota}</Notice>}
         {invalidInput && <Notice type="warning">{L.invalidStored}</Notice>}
-        {useDefaults && <Notice>{L.defaults}</Notice>}
+        {useDefaults && !revision && <Notice>{L.defaults}</Notice>}
         {quantities.map(f => {
           const mem = f.initial === "Gi";
           return <Form.Item key={f.name} label={f.label} htmlFor={f.name}>

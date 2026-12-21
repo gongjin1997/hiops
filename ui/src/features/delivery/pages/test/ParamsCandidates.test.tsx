@@ -9,6 +9,7 @@ import { candidates as C } from "@/i18n/zh-CN/features/candidates";
 import { authKeys } from "@/lib/auth";
 import { envKeys } from "@/lib/env";
 import { deliveryKeys } from "../../api";
+import R from "../../planMessages.json";
 import { ParamsPage } from "../ParamsPage";
 import { ConfirmProvider } from "@/foundation";
 
@@ -157,6 +158,43 @@ afterEach(() => {
 });
 
 describe("P5-25 W09 工程参数部署规划与服务候选回归", () => {
+  it("仅调规格沿用版本默认实例数，未选目标不代填生产环境", async () => {
+    const { writes } = mount({ tab: "spec" });
+    const row = (await screen.findByText("order-api")).closest("tr")!;
+    fireEvent.click(within(row).getByRole("button", { name: P.editSpec }));
+    const dialog = await screen.findByRole("dialog");
+    const amount = within(dialog).getByRole("spinbutton", { name: P.specCpuApply });
+    fireEvent.change(amount, { target: { value: "375" } });
+    await within(dialog).findByText(/750m/);
+    fireEvent.click(within(dialog).getByRole("button", { name: msg.common.save }));
+    await waitFor(() => expect(writes).toHaveLength(1));
+    expect(writes[0].body).toMatchObject({ product: "erp", versionId: "pv-1",
+      bindings: [{ serviceName: "order-api", replicas: 2, targetEnvironment: "", spec: { cpuApply: "375m" } }] });
+  });
+
+  it("现场时区显示并保存已有证书，只读用户没有登记或编辑按钮", async () => {
+    const cert = { id: "cert1", name: "test-ca", subject: "CN=example.invalid", serviceName: "order-api",
+      expiresAt: "2030-02-01T01:02:03Z", daysRemaining: 90, expiryStatus: "ok", updatedAt: "2026-09-10T01:02:03Z" };
+    const { qc, writes } = mount({ tab: "certs" });
+    act(() => {
+      qc.setQueryData(authKeys.bootstrap, { site: { timezone: "Asia/Shanghai" } });
+      qc.setQueryData(deliveryKeys.certs("lab"), [cert]);
+    });
+    fireEvent.click(await screen.findByRole("button", { name: msg.common.edit }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText(R.editCert)).toBeTruthy();
+    expect((dialog.querySelector("#expiresAt") as HTMLInputElement).value).toBe("2030-02-01 09:02:03");
+    fireEvent.click(within(dialog).getByRole("button", { name: msg.common.save }));
+    await waitFor(() => expect(writes).toHaveLength(1));
+    expect(writes[0].body).toMatchObject({ id: cert.id, name: cert.name, expiresAt: "2030-02-01T01:02:03.000Z" });
+    cleanup();
+    const viewer = mount({ tab: "certs", grants: ["delivery.param:read"] });
+    act(() => { viewer.qc.setQueryData(deliveryKeys.certs("lab"), [cert]); });
+    await screen.findByText(cert.name);
+    expect(screen.queryByRole("button", { name: P.addCert })).toBeNull();
+    expect(screen.queryByRole("button", { name: msg.common.edit })).toBeNull();
+  });
+
   it("部署规划目标环境从 /deployment-targets 分页检索选择并按 slug 提交，不静默预填 production，禁用项不可选", async () => {
     const { reads, writes } = mount({ tab: "plan", withBinding: false });
 
