@@ -38,6 +38,8 @@ func (s *Service) registerManaged(m *http.ServeMux) {
 	}
 	// Request keys are checked inside the environment transaction. A generic
 	// response cache would bypass today's master, actor and binding checks.
+	reg("PUT", "/masters/{id}", "updateSaltMaster", "按修订修改已登记的 Salt 主控", NodeSaltMasterUpdateRequest{}, NodeSaltMasterDetail{}, false, s.handleUpdateMaster)
+	reg("POST", "/masters/{id}/scan", "scanSaltMaster", "检查当前登记的 Salt 主控连接", NodeSaltMasterScanRequest{}, NodeSaltMasterScanResult{}, false, s.handleScanMaster)
 	reg("POST", "/managed-files/dispatch", "dispatchSaltManagedFiles", "按已保存的规则分发受管文件", NodeSaltManagedFileDispatchRequest{}, saltjob.ManagedFileJob{}, true, s.handleDispatch)
 	reg("GET", "/managed-files/jobs/{jobId}", "getSaltManagedFileJob", "按作业编号查看受管文件分发和备份结果", nil, saltjob.ManagedFileJob{}, false, s.handleFileJob)
 }
