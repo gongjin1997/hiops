@@ -28,6 +28,7 @@ import (
 	"hiops/internal/httpx"
 	"hiops/internal/ops"
 	"hiops/internal/outbound"
+	"hiops/internal/software"
 	"hiops/internal/testkit"
 )
 
@@ -147,6 +148,10 @@ func NewClusterHarness(t testing.TB, agentCount int) *ClusterHarness {
 		t.Fatal(err)
 	}
 
+	// app.New sets a process-wide staging root. Restore it before the
+	// fixture removes its private directory, including on setup failure.
+	previousStage := software.StagingDirectory()
+	t.Cleanup(func() { software.SetStagingDirectory(previousStage) })
 	agentBin := BuildAgentBinary(t)
 	adminPass := "SampleCluster!2026-" + suffix
 	srv, err := app.New(context.Background(), db, app.Options{

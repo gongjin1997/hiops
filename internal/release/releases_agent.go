@@ -135,10 +135,8 @@ FROM node_agents n WHERE n.id=$1 AND n.disabled_at IS NULL`, id).Scan(&expected,
 	if err != nil || subtle.ConstantTimeCompare([]byte(expected), []byte(hash)) != 1 || busy {
 		return false, err
 	}
-	if _, err := s.DB.ExecContext(ctx, `UPDATE node_agents SET last_seen=clock_timestamp() WHERE id=$1 AND disabled_at IS NULL`, id); err != nil {
-		return false, err
-	}
-	return true, nil
+	// Recheck the same binding in the update in case it was rotated while idle.
+	return recordPoll(ctx, s.DB, r)
 }
 
 func (s *Service) claimReleaseTask(w http.ResponseWriter, r *http.Request) {
@@ -157,7 +155,7 @@ func (s *Service) claimReleaseTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
-	if err := TouchReleaseAgent(ctx, tx, agent); err != nil {
+	if _, err := recordPoll(ctx, tx, r); err != nil {
 		httpx.RespondReleaseError(w, err)
 		return
 	}
@@ -224,7 +222,7 @@ func (s *Service) heartbeatReleaseAgent(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	defer tx.Rollback()
-	if err := TouchReleaseAgent(ctx, tx, agent); err != nil {
+	if _, err := recordPoll(ctx, tx, r); err != nil {
 		httpx.RespondReleaseError(w, err)
 		return
 	}
