@@ -15,8 +15,9 @@ const row = (id: number): EnvAuditEntry => ({
   signature: "hidden-signature", signKeyId: "hidden-key", signAlgorithm: "hidden-algorithm",
   verified: false, verificationStatus: "unsigned",
 });
-const first = { items: [row(2), row(1)], hasMore: true, next: "+cursor/=A", total: 3 };
-const last = { items: [{ ...row(52), occurredAt: "2026-10-01T12:11:11Z" }], total: 0, hasMore: false };
+const start = "+first/=A";
+const first = { first: start, items: [row(2), row(1)], hasMore: true, next: "+cursor/=A", total: 3 };
+const last = { first: start, items: [{ ...row(52), occurredAt: "2026-10-01T12:11:11Z" }], total: 0, hasMore: false };
 function prepare() {
   const client = new QueryClient();
   client.setQueryData(authKeys.me, actor);
@@ -29,7 +30,7 @@ function prepare() {
     calls.push(new URL(url, "https://fixture.invalid"));
     return Response.json(replies.shift());
   }));
-  const run = (progress = (_n: number) => {}) => collect(client, scope, query, work.signal, progress);
+  const run = (progress = (_n: number) => {}) => collect(client, scope, query, work.signal, progress, start);
   return { client, work, replies, calls, run };
 }
 afterEach(() => vi.unstubAllGlobals());
@@ -43,8 +44,14 @@ it("时间降序与编号乱序，续页只用原游标并固定全部条件", a
   expect(csv).toContain("r52");
   expect(csv).not.toContain("hidden");
   expect(calls.map(u => u.pathname.split("/").at(-1))).toEqual(["audit-logs", "audit-logs", "me", "navigation"]);
-  expect(Object.fromEntries(calls[0].searchParams)).toEqual({ ...query, limit: "300" });
+  expect(Object.fromEntries(calls[0].searchParams)).toEqual({ ...query, limit: "300", before: start });
   expect(Object.fromEntries(calls[1].searchParams)).toEqual({ ...query, limit: "300", before: first.next });
+});
+it.each([0, 1])("第 %i 批偏离列表范围时丢弃整份文件", async index => {
+  const { replies, run, calls } = prepare();
+  replies[index] = { ...(index ? last : first), first: "different" };
+  await expect(run()).rejects.toThrow();
+  expect(calls).toHaveLength(index + 1);
 });
 it("截断总数不能当末页", async () => {
   const { replies, run } = prepare();

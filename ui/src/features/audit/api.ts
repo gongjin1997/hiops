@@ -31,6 +31,8 @@ export interface EnvAuditPage {
   hasMore: boolean;
   total: number;
   totalCapped?: boolean;
+  /** 原查询的首屏游标，供返回首页和导出时复用同一记录上界。 */
+  first?: string;
   next?: string;
 }
 
@@ -54,7 +56,7 @@ export function validatePage(data: EnvAuditPage, env: string, limit: number, bef
       !Number.isSafeInteger(data.total) || data.total < 0 ||
       (data.totalCapped !== undefined && typeof data.totalCapped !== "boolean") ||
       (data.hasMore && !data.items.length) ||
-      (data.next !== undefined && (!data.hasMore || typeof data.next !== "string" || !data.next.trim() || data.next === before)) ||
+      (data.next !== undefined && (!data.hasMore || typeof data.next !== "string" || !data.next.trim() || data.next === before || data.next === data.first)) ||
       (!before && !data.totalCapped && (data.total < data.items.length || data.hasMore !== (data.total > data.items.length)))) {
     throw new Error(L.invalid);
   }
@@ -69,7 +71,7 @@ export function validatePage(data: EnvAuditPage, env: string, limit: number, bef
   return data;
 }
 
-export async function readPage(client: QueryClient, scope: Scope, query: Query, signal: AbortSignal, limit: number, before?: string) {
+export async function readPage(client: QueryClient, scope: Scope, query: Query, signal: AbortSignal, limit: number, before?: string, first?: string) {
   const from = typeof query.from === "string" ? Date.parse(query.from) : undefined;
   const to = typeof query.to === "string" ? Date.parse(query.to) : undefined;
   if ((from !== undefined && !Number.isFinite(from)) || (to !== undefined && !Number.isFinite(to)) ||
@@ -77,16 +79,17 @@ export async function readPage(client: QueryClient, scope: Scope, query: Query, 
   const active = () => !signal.aborted && current(client, scope);
   if (!active()) throw new Error(L.denied);
   const data = await api.get<EnvAuditPage>(envApi(scope.env, "/audit-logs"), {
-    query: { ...query, limit, before }, signal, expectedStatus: 200, get skipAuthRedirect() { return !active(); },
+    query: { ...query, limit, before: before || first }, signal, expectedStatus: 200, get skipAuthRedirect() { return !active(); },
   });
   if (!active()) throw new Error(L.denied);
+  if (first && data?.first !== first) throw new Error(L.invalid);
   return validatePage(data, scope.env, limit, before);
 }
 
-export function useEnvAuditLogs(scope: Scope, query: Query, before: string, generation: number) {
+export function useEnvAuditLogs(scope: Scope, query: Query, before: string, generation: number, first?: string) {
   return useQuery({
-    queryKey: [scope.env, "audit-logs", scope.actor, query, before, generation],
-    queryFn: ({ client, signal }) => readPage(client, scope, query, signal, 50, before || undefined),
+    queryKey: [scope.env, "audit-logs", scope.actor, query, before, generation, first],
+    queryFn: ({ client, signal }) => readPage(client, scope, query, signal, 50, before || undefined, first),
     retry: false, gcTime: 0, refetchOnWindowFocus: false, refetchOnReconnect: false,
   });
 }
