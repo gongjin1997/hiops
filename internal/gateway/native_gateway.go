@@ -1732,8 +1732,13 @@ ORDER BY (id=$1) DESC LIMIT 1`, ruleRef).Scan(
 				status := de.status
 				msg := de.message
 				if status == 403 {
+					// Say which registration is missing: the alias, or an
+					// upstream covering the router's address.
 					status = 503
-					msg = "上游别名尚未配置"
+					msg = "上游服务 " + rule.UpstreamAlias + " 未登记或已停用"
+					if rule.UpstreamAlias == "" {
+						msg = "转发地址不在已登记的上游服务下，需先在上游服务里登记"
+					}
 				}
 				httpErr = &httpx.ReleaseError{Status: status, Message: msg}
 				return nil
