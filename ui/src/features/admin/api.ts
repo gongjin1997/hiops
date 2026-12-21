@@ -629,8 +629,10 @@ export function useAccountSessions(id: string) {
 export function useAdminTokens(ownerId?: string) {
   return useQuery({
     queryKey: adminKeys.tokens(ownerId),
-    queryFn: () => api.get<{ items: AdminTokenView[] }>("/system/tokens", { query: ownerId ? { ownerId } : undefined }),
-    placeholderData: keepPreviousData,
+    queryFn: ({ signal }) => api.get<{ items: AdminTokenView[] }>("/system/tokens", { query: ownerId ? { ownerId } : undefined, signal }),
+    // 治理页与用户详情都能吊销。切换所有者或重开时不能保留上次的行和操作。
+    staleTime: 0,
+    gcTime: 0,
   });
 }
 

@@ -34,7 +34,7 @@ export function TokensPage() {
   const rows = useMemo(() => {
     const kw = list.q.toLowerCase();
     const st = list.filters.status;
-    return (tokens.data?.items ?? []).filter((t) => {
+    return tokens.data?.items.filter((t) => {
       const h = computeTokenHealth(t.expiresAt, t.revokedAt);
       if (st && h !== st) return false;
       if (!kw) return true;
@@ -48,8 +48,8 @@ export function TokensPage() {
     });
   }, [tokens.data, list.q, list.filters.status, ownerMap]);
 
-  const revoke = useAction((id: string) => adminApi.revokeToken(id), {
-    invalidate: [adminKeys.tokens()],
+  const revoke = useAction(({ id }: Pick<AdminTokenView, "id" | "ownerId">) => adminApi.revokeToken(id), {
+    invalidate: (_, token) => [adminKeys.tokens(), adminKeys.tokens(token.ownerId)],
     success: TK.revoked,
   });
 
@@ -110,7 +110,7 @@ export function TokensPage() {
                     content: TK.revokeBody,
                     okText: TK.revoke,
                     danger: true,
-                    onOk: () => revoke.mutateAsync(r.id),
+                    onOk: () => revoke.mutateAsync({ id: r.id, ownerId: r.ownerId }),
                   }),
               },
             ]}
@@ -124,7 +124,7 @@ export function TokensPage() {
       id="admin.tokens"
       rowKey={(r) => r.id}
       columns={columns}
-      data={rows}
+      data={tokens.isError ? undefined : rows}
       query={tokens}
       empty={
         list.filtered
