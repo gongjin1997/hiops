@@ -109,3 +109,34 @@ func TestBuildReflectsSharedTypeOnce(t *testing.T) {
 		t.Fatal("shared response type missing from schemas")
 	}
 }
+
+type f14View struct {
+	Seq    int64     `json:"seq,string"`
+	Name   string    `json:"name"`
+	Note   string    `json:"note,omitempty"`
+	Parent *f14Node  `json:"parent"`
+	Nodes  []f14Node `json:"nodes"`
+}
+
+type f14Input struct {
+	Name string `json:"name"`
+}
+
+// F-14: in the TypeScript types, a response-only type's fields that are always
+// in its JSON are required, ",string" numbers are strings, and nullable or
+// omitempty fields and request types stay optional.
+func TestTypeScriptMarksAlwaysPresentResponseFields(t *testing.T) {
+	ts := openapi.GenerateTypeScript(openapi.Build([]httpx.RouteSpec{
+		{Method: "GET", Pattern: "/f14/view", Scope: httpx.ScopePlatform, Response: f14View{}},
+		{Method: "POST", Pattern: "/f14/input", Scope: httpx.ScopePlatform, Request: f14Input{}, Response: f14Input{}},
+	}))
+	for _, want := range []string{"  seq: string;", "  name: string;", "  note?: string;", "  parent?: f14Node;", "  nodes?: f14Node[];"} {
+		if !strings.Contains(ts, "export interface f14View {") || !strings.Contains(ts, want) {
+			t.Fatalf("f14View lacks %q:\n%s", want, ts)
+		}
+	}
+	i := strings.Index(ts, "export interface f14Input {")
+	if i < 0 || !strings.Contains(ts[i:i+80], "name?: string;") {
+		t.Fatal("a request type's fields must stay optional")
+	}
+}

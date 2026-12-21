@@ -57,9 +57,9 @@ async function readAccounts(env: string, q: string, cursor: string, signal: Abor
   if (!Array.isArray(data?.items) || (data.nextCursor != null && typeof data.nextCursor !== "string")) throw new Error(T.failed);
   return {
     items: data.items.filter(item => typeof item?.id === "string" && item.id.trim())
-      .map(({ id, name, disabled, disabledReason }): AccountCandidateItem => ({
-        id, name: typeof name === "string" ? name : "", disabled: disabled !== false,
-        disabledReason: typeof disabledReason === "string" ? disabledReason : undefined,
+      .map(({ id, name, description, disabled, disabledReason }): AccountCandidateItem => ({
+        id, name: typeof name === "string" ? name : "", description: typeof description === "string" ? description : "", disabled: disabled !== false,
+        disabledReason: typeof disabledReason === "string" ? disabledReason : "",
       })),
     nextCursor: data.nextCursor,
   };

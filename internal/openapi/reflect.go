@@ -119,14 +119,20 @@ func reflectType(t reflect.Type, schemas map[string]any, seen map[reflect.Type]s
 			seen[t] = name
 		}
 		props := map[string]any{}
-		var required []string
-		collectStructFields(t, props, &required, schemas, seen)
+		var required, present []string
+		collectStructFields(t, props, &required, &present, schemas, seen)
 		obj := map[string]any{
 			"type":       "object",
 			"properties": props,
 		}
 		if len(required) > 0 {
 			obj["required"] = required
+		}
+		// F-14: fields without omitempty are always in the JSON this type
+		// encodes to. The TypeScript generator makes them required where the
+		// type is only ever a response.
+		if len(present) > 0 {
+			obj[PresentFieldsKey] = present
 		}
 		if name != "" {
 			schemas[name] = obj
@@ -138,7 +144,11 @@ func reflectType(t reflect.Type, schemas map[string]any, seen map[reflect.Type]s
 	}
 }
 
-func collectStructFields(t reflect.Type, props map[string]any, required *[]string, schemas map[string]any, seen map[reflect.Type]string) {
+// PresentFieldsKey lists, in a reflected struct schema, the properties
+// encoding/json always writes (no omitempty).
+const PresentFieldsKey = "x-hiops-present"
+
+func collectStructFields(t reflect.Type, props map[string]any, required, present *[]string, schemas map[string]any, seen map[reflect.Type]string) {
 	for i := 0; i < t.NumField(); i++ {
 		f := t.Field(i)
 		if !f.IsExported() {
@@ -155,7 +165,7 @@ func collectStructFields(t reflect.Type, props map[string]any, required *[]strin
 				ft = ft.Elem()
 			}
 			if ft.Kind() == reflect.Struct && ft != timeType {
-				collectStructFields(ft, props, required, schemas, seen)
+				collectStructFields(ft, props, required, present, schemas, seen)
 				continue
 			}
 		}
@@ -168,8 +178,24 @@ func collectStructFields(t reflect.Type, props map[string]any, required *[]strin
 		for k, v := range propSchema {
 			propCopy[k] = v
 		}
+		// The ",string" option writes a number or bool as a JSON string.
+		if opts["string"] {
+			if kind, _ := propCopy["type"].(string); kind == "integer" || kind == "number" || kind == "boolean" {
+				propCopy["type"] = "string"
+				delete(propCopy, "format")
+			}
+		}
 		applyFieldTags(f, propCopy, jsonName, opts, required)
 		props[jsonName] = propCopy
+		// A nil pointer, slice or map encodes as null, so only other kinds
+		// count as always present.
+		switch f.Type.Kind() {
+		case reflect.Pointer, reflect.Slice, reflect.Map, reflect.Interface:
+		default:
+			if !opts["omitempty"] && !opts["omitzero"] {
+				*present = append(*present, jsonName)
+			}
+		}
 	}
 }
 

@@ -27,8 +27,9 @@ func GenerateTypeScript(doc Document) string {
 		schemaNames = append(schemaNames, name)
 	}
 	sort.Strings(schemaNames)
+	inRequests := requestSchemas(doc)
 	for _, name := range schemaNames {
-		writeSchemaInterface(&b, name, doc.Components.Schemas[name])
+		writeSchemaInterface(&b, name, doc.Components.Schemas[name], !inRequests[name])
 		b.WriteByte('\n')
 	}
 
@@ -60,7 +61,45 @@ func GenerateTypeScript(doc Document) string {
 	return b.String()
 }
 
-func writeSchemaInterface(b *strings.Builder, name string, raw any) {
+// requestSchemas names every component schema a request body can reach,
+// directly or through other schemas (F-14). Only schemas outside this set get
+// their always-present fields marked required.
+func requestSchemas(doc Document) map[string]bool {
+	out := map[string]bool{}
+	var walk func(node any)
+	walk = func(node any) {
+		switch v := node.(type) {
+		case map[string]any:
+			if ref, ok := v["$ref"].(string); ok {
+				name := strings.TrimPrefix(ref, "#/components/schemas/")
+				if !out[name] {
+					out[name] = true
+					walk(doc.Components.Schemas[name])
+				}
+			}
+			for k, child := range v {
+				if k != "$ref" {
+					walk(child)
+				}
+			}
+		case []any:
+			for _, child := range v {
+				walk(child)
+			}
+		}
+	}
+	for _, methods := range doc.Paths {
+		for _, raw := range methods {
+			if op, ok := raw.(map[string]any); ok {
+				walk(op["requestBody"])
+				walk(op["parameters"])
+			}
+		}
+	}
+	return out
+}
+
+func writeSchemaInterface(b *strings.Builder, name string, raw any, responseOnly bool) {
 	obj, ok := raw.(map[string]any)
 	if !ok {
 		fmt.Fprintf(b, "export type %s = Record<string, unknown>;\n", name)
@@ -80,6 +119,21 @@ func writeSchemaInterface(b *strings.Builder, name string, raw any) {
 		for _, r := range reqsAny {
 			if s, ok := r.(string); ok {
 				reqSet[s] = true
+			}
+		}
+	}
+
+	if responseOnly {
+		switch present := obj[PresentFieldsKey].(type) {
+		case []string:
+			for _, p := range present {
+				reqSet[p] = true
+			}
+		case []any:
+			for _, p := range present {
+				if s, ok := p.(string); ok {
+					reqSet[s] = true
+				}
 			}
 		}
 	}

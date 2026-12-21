@@ -23,14 +23,14 @@ export interface APICallCredentials {
 }
 
 export interface APICallRule {
-  appId?: string;
-  authType?: "none" | "bearer" | "basic" | "hmac_sha256";
+  appId: string;
+  authType: "none" | "bearer" | "basic" | "hmac_sha256";
   createdAt?: string;
   createdBy?: string;
-  hasCredentials?: boolean;
-  httpsPrefix?: string;
-  id?: string;
-  name?: string;
+  hasCredentials: boolean;
+  httpsPrefix: string;
+  id: string;
+  name: string;
   updatedAt?: string;
   updatedBy?: string;
 }
@@ -44,57 +44,57 @@ export interface APICallRuleInput {
 }
 
 export interface AcceptanceReport {
-  acceptedAt?: string;
-  acceptedBy?: string;
-  envId?: string;
-  executor?: string;
-  id?: string;
-  manifestDigest?: string;
-  planDigest?: string;
-  product?: string;
-  projectId?: string;
-  reportDigest?: string;
-  scenario?: string;
+  acceptedAt: string;
+  acceptedBy: string;
+  envId: string;
+  executor: string;
+  id: string;
+  manifestDigest: string;
+  planDigest: string;
+  product: string;
+  projectId: string;
+  reportDigest: string;
+  scenario: string;
   signedAt?: string;
   signedBy?: string;
   signoffNote?: string;
-  snapshot?: AcceptanceSnapshot;
-  version?: string;
-  versionId?: string;
+  snapshot: AcceptanceSnapshot;
+  version: string;
+  versionId: string;
 }
 
 export interface AcceptanceSnapshot {
-  acceptedAt?: string;
-  acceptedBy?: string;
+  acceptedAt: string;
+  acceptedBy: string;
   artifacts?: ReportArtifact[];
-  envId?: string;
-  executor?: string;
+  envId: string;
+  executor: string;
   items?: PlanItem[];
-  manifestDigest?: string;
-  planDigest?: string;
-  product?: string;
-  projectId?: string;
-  projectName?: string;
+  manifestDigest: string;
+  planDigest: string;
+  product: string;
+  projectId: string;
+  projectName: string;
   redactedParams?: RedactedParamEntry[];
   rollbackVersions?: RollbackVersion[];
-  scenario?: string;
-  scenarioLabel?: string;
-  version?: string;
-  versionId?: string;
+  scenario: string;
+  scenarioLabel: string;
+  version: string;
+  versionId: string;
   waivers?: StepWaiver[];
 }
 
 export interface AccountCandidateItem {
-  description?: string;
+  description: string;
   disabled: boolean;
-  disabledReason?: string;
+  disabledReason: string;
   id: string;
   name: string;
 }
 
 export interface AccountCandidateListResponse {
   items: AccountCandidateItem[];
-  nextCursor?: string;
+  nextCursor: string;
 }
 
 export interface AcknowledgeExternalEventsRequest {
@@ -124,18 +124,18 @@ export interface Actor {
 }
 
 export interface ArtifactEntry {
-  checksum_sha256?: string;
-  id?: string;
-  name?: string;
-  path?: string;
+  checksum_sha256: string;
+  id: string;
+  name: string;
+  path: string;
   pathname?: string;
-  service_name?: string;
+  service_name: string;
   size?: number;
   storageLocation?: string;
   tag_info?: string;
   transferred?: boolean;
-  type?: string;
-  version?: string;
+  type: string;
+  version: string;
 }
 
 export interface ArtifactRuleInput {
@@ -148,16 +148,16 @@ export interface ArtifactRuleInput {
 }
 
 export interface ArtifactRuleRecord {
-  createdAt?: string;
-  createdBy?: string;
-  id?: string;
-  name?: string;
-  nameCn?: string;
-  registryRule?: string;
-  rulesetId?: string;
-  storageRule?: string;
-  updatedAt?: string;
-  updatedBy?: string;
+  createdAt: string;
+  createdBy: string;
+  id: string;
+  name: string;
+  nameCn: string;
+  registryRule: string;
+  rulesetId: string;
+  storageRule: string;
+  updatedAt: string;
+  updatedBy: string;
   variables?: Record<string, unknown>;
 }
 
@@ -167,13 +167,13 @@ export interface ArtifactRulesetInput {
 }
 
 export interface ArtifactRulesetRecord {
-  createdAt?: string;
-  createdBy?: string;
-  description?: string;
-  id?: string;
-  name?: string;
-  updatedAt?: string;
-  updatedBy?: string;
+  createdAt: string;
+  createdBy: string;
+  description: string;
+  id: string;
+  name: string;
+  updatedAt: string;
+  updatedBy: string;
 }
 
 export interface AttentionCounts {
@@ -232,18 +232,18 @@ export interface BootstrapInferredRequest {
 }
 
 export interface BusinessMetricsReport {
-  avgPendingWaitSeconds?: number;
-  collectedAt?: string;
+  avgPendingWaitSeconds: number;
+  collectedAt: string;
   envId?: string;
   environmentQueueBreakdown?: EnvQueueBreakdown[];
-  failedPrecheckCount?: number;
+  failedPrecheckCount: number;
   failedPrechecks?: FailedPrecheckSummary[];
-  manualInterventionCount?: number;
-  maxPendingWaitSeconds?: number;
-  openIncidentsCount?: number;
-  pendingExecutions?: number;
-  runningExecutions?: number;
-  unconfirmedCount?: number;
+  manualInterventionCount: number;
+  maxPendingWaitSeconds: number;
+  openIncidentsCount: number;
+  pendingExecutions: number;
+  runningExecutions: number;
+  unconfirmedCount: number;
   versionDistribution?: VersionDistributionItem[];
 }
 
@@ -384,16 +384,16 @@ export interface CMDBTopologyRenameResult {
 }
 
 export interface CandidateItem {
-  description?: string;
+  description: string;
   disabled: boolean;
-  disabledReason?: string;
+  disabledReason: string;
   id: string;
   name: string;
 }
 
 export interface CandidateListResponse {
   items: CandidateItem[];
-  nextCursor?: string;
+  nextCursor: string;
 }
 
 export interface Capabilities {
@@ -488,15 +488,15 @@ export interface CheckDefinition {
 }
 
 export interface CheckSpec {
-  execution?: string;
+  execution: string;
   expectedCode?: number;
   expectedContent?: string;
   intervalSeconds?: number;
-  kind?: string;
-  name?: string;
+  kind: string;
+  name: string;
   retries?: number;
   startupWaitSeconds?: number;
-  target?: string;
+  target: string;
   timeoutSeconds?: number;
 }
 
@@ -552,9 +552,9 @@ export interface CommandResult {
 }
 
 export interface CommandTarget {
-  channel?: "agent" | "salt";
-  hostName?: string;
-  memberId?: string;
+  channel: "agent" | "salt";
+  hostName: string;
+  memberId: string;
 }
 
 export interface ComponentArchive {
@@ -675,9 +675,9 @@ export interface ConfigDictionaryUpdateRequest {
 }
 
 export interface ConfigItemCandidateItem {
-  description?: string;
+  description: string;
   disabled: boolean;
-  disabledReason?: string;
+  disabledReason: string;
   id: string;
   key: string;
   labelId: string;
@@ -688,7 +688,7 @@ export interface ConfigItemCandidateItem {
 
 export interface ConfigItemCandidateListResponse {
   items: ConfigItemCandidateItem[];
-  nextCursor?: string;
+  nextCursor: string;
 }
 
 export interface ConfigItemCreateRequest {
@@ -733,16 +733,16 @@ export interface ConfigItemWriteResponse {
 }
 
 export interface ConfigLabelCandidateItem {
-  description?: string;
+  description: string;
   disabled: boolean;
-  disabledReason?: string;
+  disabledReason: string;
   id: string;
   name: string;
 }
 
 export interface ConfigLabelCandidateListResponse {
   items: ConfigLabelCandidateItem[];
-  nextCursor?: string;
+  nextCursor: string;
 }
 
 export interface ConfigLabelCreateRequest {
@@ -768,11 +768,11 @@ export interface ConfirmInferredRequest {
 }
 
 export interface ConnectionSpec {
-  name?: string;
+  name: string;
   /** @writeOnly */
   passwordParam?: string;
-  type?: string;
-  urlParam?: string;
+  type: string;
+  urlParam: string;
   userParam?: string;
 }
 
@@ -834,11 +834,11 @@ export interface CreateProjectRequest {
 
 export interface DailyCallMetrics {
   avgElapsedMs?: number;
-  callCount?: number;
-  day?: string;
-  elapsedCount?: number;
-  failureCount?: number;
-  successCount?: number;
+  callCount: number;
+  day: string;
+  elapsedCount: number;
+  failureCount: number;
+  successCount: number;
 }
 
 export interface DatabaseConnectionDetail {
@@ -897,7 +897,7 @@ export interface DeleteHostsRequest {
 }
 
 export interface DeleteHostsResult {
-  deleted?: number;
+  deleted: number;
   ids?: string[];
 }
 
@@ -919,21 +919,21 @@ export interface DeliveryLedgerPage {
 }
 
 export interface DeliveryPlan {
-  envId?: string;
-  executableCount?: number;
-  frozen?: boolean;
+  envId: string;
+  executableCount: number;
+  frozen: boolean;
   items?: PlanItem[];
-  planDigest?: string;
-  product?: string;
-  projectId?: string;
+  planDigest: string;
+  product: string;
+  projectId: string;
   reinstallItems?: string[];
   rolloutPolicies?: ServiceRolloutSummary[];
-  scenario?: string;
-  skippedCount?: number;
+  scenario: string;
+  skippedCount: number;
   skippedRollbackDatabases?: string[];
   suggestedTimeoutSeconds?: number;
-  targetVersion?: string;
-  targetVersionId?: string;
+  targetVersion: string;
+  targetVersionId: string;
   warnings?: string[];
 }
 
@@ -999,10 +999,10 @@ export interface DeployRunGroupExecuteRequest {
 
 export interface DeployRunGroupList {
   items: RunGroupRecord[];
-  page?: number;
-  pageSize?: number;
-  tabTotal?: number;
-  total?: number;
+  page: number;
+  pageSize: number;
+  tabTotal: number;
+  total: number;
 }
 
 export interface DeployRunGroupUpdateRequest {
@@ -1060,11 +1060,11 @@ export interface DeployStackOpsCommandRunRequest {
 
 export interface DeployStackOpsCommandRunResponse {
   commandBinding?: string;
-  commandName?: string;
-  jobId?: string;
+  commandName: string;
+  jobId: string;
   receipt?: StackCommandReceipt;
   receipts?: StackCommandReceipt[];
-  stackId?: string;
+  stackId: string;
 }
 
 export interface DeployStackOpsSaveRequest {
@@ -1127,26 +1127,26 @@ export interface DeployTemplateImportRequest {
 
 export interface DeployTemplateList {
   items: DeployTemplateListItem[];
-  page?: number;
-  pageSize?: number;
-  tabTotal?: number;
-  total?: number;
+  page: number;
+  pageSize: number;
+  tabTotal: number;
+  total: number;
 }
 
 export interface DeployTemplateListItem {
   createdBy?: string;
   deployCount: number;
   description?: string;
-  id?: string;
-  name?: string;
+  id: string;
+  name: string;
   parameters?: TemplateParam[];
-  readOnly?: boolean;
+  readOnly: boolean;
   revision?: string;
   sourceVersionId?: string;
   steps?: TemplateStep[];
   updatedAt?: string;
   updatedByName?: string;
-  version?: string;
+  version: string;
   visibilityScope?: "environment";
 }
 
@@ -1197,11 +1197,11 @@ export interface DistributionFile {
 }
 
 export interface DriftCheckReport {
-  checkedAt?: string;
-  checkedCount?: number;
-  drifted?: boolean;
-  driftedCount?: number;
-  envId?: string;
+  checkedAt: string;
+  checkedCount: number;
+  drifted: boolean;
+  driftedCount: number;
+  envId: string;
   findings?: DriftFinding[];
 }
 
@@ -1212,11 +1212,11 @@ export interface DriftCheckRequest {
 export interface DriftFinding {
   actualDigest?: string;
   expectedDigest?: string;
-  kind?: string;
-  message?: string;
-  pathOrProcess?: string;
-  serviceName?: string;
-  targetKey?: string;
+  kind: string;
+  message: string;
+  pathOrProcess: string;
+  serviceName: string;
+  targetKey: string;
 }
 
 export interface EnvIntegrationWriteRequest {
@@ -1232,14 +1232,14 @@ export interface EnvMemberSetRequest {
 }
 
 export interface EnvQueueBreakdown {
-  avgPendingWaitSeconds?: number;
-  envId?: string;
-  failedPrecheckCount?: number;
-  manualInterventionCount?: number;
-  maxPendingWaitSeconds?: number;
-  pendingExecutions?: number;
-  runningExecutions?: number;
-  unconfirmedCount?: number;
+  avgPendingWaitSeconds: number;
+  envId: string;
+  failedPrecheckCount: number;
+  manualInterventionCount: number;
+  maxPendingWaitSeconds: number;
+  pendingExecutions: number;
+  runningExecutions: number;
+  unconfirmedCount: number;
 }
 
 export interface EnvRegistryCredentialsInput {
@@ -1341,15 +1341,15 @@ export interface ExecutionAccountPage {
 }
 
 export interface ExecutionAccountView {
-  authKind?: string;
+  authKind: string;
   createdBy?: string;
   description?: string;
-  envId?: string;
-  hasSecret?: boolean;
-  id?: string;
-  name?: string;
-  updatedAt?: string;
-  username?: string;
+  envId: string;
+  hasSecret: boolean;
+  id: string;
+  name: string;
+  updatedAt: string;
+  username: string;
 }
 
 export interface ExecutionCreateRequest {
@@ -1411,13 +1411,13 @@ export interface ExecutorDescriptor {
 }
 
 export interface FailedPrecheckSummary {
-  createdAt?: string;
-  envId?: string;
-  failedCount?: number;
-  id?: string;
-  product?: string;
+  createdAt: string;
+  envId: string;
+  failedCount: number;
+  id: string;
+  product: string;
   projectId?: string;
-  versionId?: string;
+  versionId: string;
 }
 
 export interface FailurePolicySpec {
@@ -1431,13 +1431,13 @@ export interface FailurePolicySpec {
 }
 
 export interface FailureSummary {
-  attempts?: number;
-  env?: string;
+  attempts: number;
+  env: string;
   externalRef?: string;
-  lastError?: string;
-  state?: string;
-  taskId?: number;
-  updatedAt?: string;
+  lastError: string;
+  state: string;
+  taskId: number;
+  updatedAt: string;
 }
 
 export interface FieldError {
@@ -1602,32 +1602,32 @@ export interface GlobalParamInput {
 }
 
 export interface GlobalParamView {
-  appid?: string;
+  appid: string;
   description?: string;
-  hasValue?: boolean;
-  id?: string;
-  key?: string;
-  sensitive?: boolean;
-  updatedAt?: string;
+  hasValue: boolean;
+  id: string;
+  key: string;
+  sensitive: boolean;
+  updatedAt: string;
   updatedBy?: string;
   value?: string;
 }
 
 export interface HostAssetView {
   activeRequest?: HostReqView;
-  address?: string;
+  address: string;
   arch?: string;
   businessGroup?: string;
-  channelType?: string;
+  channelType: string;
   cpu?: number;
   enterpriseId?: string;
   fieldSources?: Record<string, unknown>;
   goNodeEnvironment?: string;
   goNodeId?: string;
-  goNodeOnline?: boolean;
-  hostName?: string;
-  id?: string;
-  lifecycleStatus?: string;
+  goNodeOnline: boolean;
+  hostName: string;
+  id: string;
+  lifecycleStatus: string;
   memoryBytes?: number;
   nativeAssetId?: string;
   osInfo?: string;
@@ -1636,7 +1636,7 @@ export interface HostAssetView {
   regionName?: string;
   retireReason?: string;
   retiredAt?: string;
-  revision?: number;
+  revision: number;
   saltMasterId?: number;
   saltMinionId?: string;
   securityZoneId?: string;
@@ -1645,17 +1645,17 @@ export interface HostAssetView {
 }
 
 export interface HostReqView {
-  assetId?: string;
-  assetName?: string;
-  createdAt?: string;
-  id?: string;
-  purpose?: string;
-  reason?: string;
-  requester?: string;
-  requesterName?: string;
-  revision?: number;
-  state?: string;
-  updatedAt?: string;
+  assetId: string;
+  assetName: string;
+  createdAt: string;
+  id: string;
+  purpose: string;
+  reason: string;
+  requester: string;
+  requesterName: string;
+  revision: number;
+  state: string;
+  updatedAt: string;
 }
 
 export interface IAMAccountCreateRequest {
@@ -1806,38 +1806,38 @@ export interface K8sDriftCheckRequest {
 }
 
 export interface K8sDriftFinding {
-  driftType?: string;
+  driftType: string;
   fieldPath?: string;
-  kind?: string;
-  message?: string;
-  name?: string;
-  namespace?: string;
-  serviceName?: string;
+  kind: string;
+  message: string;
+  name: string;
+  namespace: string;
+  serviceName: string;
 }
 
 export interface K8sDriftReport {
-  checkedAt?: string;
-  checkedObjects?: number;
-  checkedServices?: number;
-  drifted?: boolean;
-  driftedCount?: number;
-  envId?: string;
+  checkedAt: string;
+  checkedObjects: number;
+  checkedServices: number;
+  drifted: boolean;
+  driftedCount: number;
+  envId: string;
   findings?: K8sDriftFinding[];
 }
 
 export interface KindStatus {
-  dueQueuedCount?: number;
-  expiredRunningCount?: number;
-  failedCount24h?: number;
-  leaseMs?: number;
-  maxLagSeconds?: number;
-  name?: string;
-  perEnv?: number;
-  pollIntervalMs?: number;
-  queuedCount?: number;
+  dueQueuedCount: number;
+  expiredRunningCount: number;
+  failedCount24h: number;
+  leaseMs: number;
+  maxLagSeconds: number;
+  name: string;
+  perEnv: number;
+  pollIntervalMs: number;
+  queuedCount: number;
   recentFailures?: FailureSummary[];
-  reconcileCount?: number;
-  runningCount?: number;
+  reconcileCount: number;
+  runningCount: number;
 }
 
 export interface KittingSQLFile {
@@ -1850,18 +1850,18 @@ export interface KittingSQLFile {
 export interface LedgerEntry {
   acceptedAt?: string;
   acceptedBy?: string;
-  envId?: string;
-  id?: string;
+  envId: string;
+  id: string;
   planDigest?: string;
-  product?: string;
-  projectId?: string;
-  projectName?: string;
+  product: string;
+  projectId: string;
+  projectName: string;
   reportDigest?: string;
-  scenario?: string;
+  scenario: string;
   signedAt?: string;
   signedBy?: string;
-  status?: string;
-  version?: string;
+  status: string;
+  version: string;
 }
 
 export interface LiveInventoryEntry {
@@ -1877,13 +1877,13 @@ export interface LiveInventoryEntry {
 }
 
 export interface LiveWorkloadSpec {
-  desiredReplicas?: number;
-  generation?: number;
+  desiredReplicas: number;
+  generation: number;
   images?: string[];
-  kind?: string;
-  name?: string;
-  namespace?: string;
-  readyReplicas?: number;
+  kind: string;
+  name: string;
+  namespace: string;
+  readyReplicas: number;
   runningSpec?: Record<string, unknown>;
 }
 
@@ -1987,20 +1987,20 @@ export interface ManifestPreviewWarning {
 }
 
 export interface ManifestRevision {
-  content?: string;
-  contentSha256?: string;
-  createdAt?: string;
+  content: string;
+  contentSha256: string;
+  createdAt: string;
   createdBy?: string;
   decidedAt?: string;
   decidedBy?: string;
-  envId?: string;
-  id?: string;
-  revision?: number;
-  serviceName?: string;
-  sourceKind?: string;
+  envId: string;
+  id: string;
+  revision: number;
+  serviceName: string;
+  sourceKind: string;
   sourceVersion?: string;
   sourceVersionId?: string;
-  status?: string;
+  status: string;
   summary?: string;
 }
 
@@ -2324,20 +2324,20 @@ export interface OverviewAttention {
 export interface ParamDefinition {
   defaultValue?: string;
   description?: string;
-  key?: string;
-  required?: boolean;
-  scope?: string;
+  key: string;
+  required: boolean;
+  scope: string;
   sensitive?: boolean;
   service?: string;
-  type?: string;
+  type: string;
 }
 
 export interface ParamSuggestion {
-  key?: string;
-  scope?: string;
+  key: string;
+  scope: string;
   service?: string;
-  source?: string;
-  value?: string;
+  source: string;
+  value: string;
 }
 
 export interface ParamValueInput {
@@ -2350,10 +2350,10 @@ export interface ParamValueInput {
 
 export interface ParamValueView {
   generated?: boolean;
-  hasValue?: boolean;
-  key?: string;
-  scope?: string;
-  sensitive?: boolean;
+  hasValue: boolean;
+  key: string;
+  scope: string;
+  sensitive: boolean;
   service?: string;
   updatedAt?: string;
   value?: string;
@@ -2418,64 +2418,64 @@ export interface PermissionCatalog {
 }
 
 export interface PermissionCatalogItem {
-  code?: string;
-  domain?: string;
-  label?: string;
-  level?: string;
-  scopeType?: string;
+  code: string;
+  domain: string;
+  label: string;
+  level: string;
+  scopeType: string;
 }
 
 export interface PlanItem {
-  action?: string;
+  action: string;
   artifactDigest?: string;
   artifactRef?: string;
-  attemptCount?: number;
+  attemptCount: number;
   attempts?: PlanItemAttempt[];
   checkDetails?: Record<string, unknown>;
-  checkStatus?: string;
+  checkStatus: string;
   dependsOn?: string[];
-  deployMode?: string;
+  deployMode: string;
   diffCategories?: string[];
-  durationMs?: number;
-  envId?: string;
+  durationMs: number;
+  envId: string;
   executionId?: string;
-  executionStatus?: string;
+  executionStatus: string;
   executionStepId?: string;
   finishedAt?: string;
   fromVersion?: string;
-  id?: string;
+  id: string;
   lastError?: string;
   manifestRevisionId?: string;
-  projectId?: string;
+  projectId: string;
   reason?: string;
   reinstall?: boolean;
   renderDigest?: string;
-  replicas?: number;
+  replicas: number;
   scriptName?: string;
-  seq?: number;
-  serviceName?: string;
+  seq: number;
+  serviceName: string;
   spec?: Record<string, unknown>;
   startedAt?: string;
-  targetKey?: string;
-  targetKind?: string;
+  targetKey: string;
+  targetKind: string;
   templateRef?: string;
   templateVersion?: string;
-  tier?: string;
+  tier: string;
   toVersion?: string;
   toVersionId?: string;
   waiveReason?: string;
-  waived?: boolean;
+  waived: boolean;
   waivedAt?: string;
   waivedBy?: string;
 }
 
 export interface PlanItemAttempt {
-  attemptNo?: number;
+  attemptNo: number;
   externalRef?: string;
   finishedAt?: string;
   message?: string;
-  startedAt?: string;
-  status?: string;
+  startedAt: string;
+  status: string;
 }
 
 export interface PlatformUpgradeHistoryItem {
@@ -2520,15 +2520,15 @@ export interface PlatformUpgradeStatus {
 }
 
 export interface PrecheckItem {
-  category?: string;
-  checkName?: string;
-  checkedAt?: string;
+  category: string;
+  checkName: string;
+  checkedAt: string;
   details?: Record<string, unknown>;
-  id?: string;
-  message?: string;
-  runId?: string;
+  id: string;
+  message: string;
+  runId: string;
   serviceName?: string;
-  status?: string;
+  status: string;
   targetHost?: string;
   waiveReason?: string;
   waivedAt?: string;
@@ -2600,37 +2600,37 @@ export interface Project {
   acceptanceReportId?: string;
   affectedDownstreamServices?: string[];
   allowedActions?: string[];
-  createdAt?: string;
-  createdBy?: string;
-  currentStep?: string;
+  createdAt: string;
+  createdBy: string;
+  currentStep: string;
   description?: string;
-  envId?: string;
+  envId: string;
   executionRunId?: string;
   finishedAt?: string;
   forceReinstallServices?: string[];
-  id?: string;
-  name?: string;
+  id: string;
+  name: string;
   paramSnapshotId?: string;
   planDigest?: string;
-  planFrozen?: boolean;
+  planFrozen: boolean;
   planItems?: PlanItem[];
   precheckRunId?: string;
-  product?: string;
-  readOnly?: boolean;
+  product: string;
+  readOnly: boolean;
   reinstallItems?: string[];
   rolloutPolicies?: ServiceRolloutSummary[];
-  scenario?: string;
-  scenarioLabel?: string;
+  scenario: string;
+  scenarioLabel: string;
   selectedServices?: string[];
   skippedRollbackDatabases?: string[];
-  stageCount?: number;
-  status?: string;
+  stageCount: number;
+  status: string;
   stepTree?: StepNode[];
   suggestedTimeoutSeconds?: number;
   summary?: ProjectSummary;
-  targetVersion?: string;
-  targetVersionId?: string;
-  updatedAt?: string;
+  targetVersion: string;
+  targetVersionId: string;
+  updatedAt: string;
   verifyRunId?: string;
   waivers?: StepWaiver[];
   warnings?: string[];
@@ -2638,19 +2638,19 @@ export interface Project {
 
 export interface ProjectSummary {
   acceptBlocker?: string;
-  canAccept?: boolean;
-  checksFailed?: number;
-  checksPassed?: number;
-  checksPending?: number;
-  checksUnconfigured?: number;
-  executableItems?: number;
-  failedItems?: number;
-  runningItems?: number;
-  skippedItems?: number;
-  succeededItems?: number;
-  totalItems?: number;
-  unconfirmedItems?: number;
-  waivedItems?: number;
+  canAccept: boolean;
+  checksFailed: number;
+  checksPassed: number;
+  checksPending: number;
+  checksUnconfigured: number;
+  executableItems: number;
+  failedItems: number;
+  runningItems: number;
+  skippedItems: number;
+  succeededItems: number;
+  totalItems: number;
+  unconfirmedItems: number;
+  waivedItems: number;
 }
 
 export interface ReconcileServiceRequest {
@@ -2660,11 +2660,11 @@ export interface ReconcileServiceRequest {
 }
 
 export interface RedactedParamEntry {
-  key?: string;
-  scope?: string;
-  sensitive?: boolean;
+  key: string;
+  scope: string;
+  sensitive: boolean;
   serviceName?: string;
-  value?: string;
+  value: string;
 }
 
 export interface RegionRule {
@@ -2752,11 +2752,11 @@ export interface ReleaseNodeCreateRequest {
 }
 
 export interface ReportArtifact {
-  name?: string;
-  serviceName?: string;
-  sha256?: string;
-  size?: number;
-  version?: string;
+  name: string;
+  serviceName: string;
+  sha256: string;
+  size: number;
+  version: string;
 }
 
 export interface ResolutionInput {
@@ -2774,26 +2774,26 @@ export interface RevealParamRequest {
 }
 
 export interface RevealParamResponse {
-  id?: string;
-  key?: string;
-  value?: string;
+  id: string;
+  key: string;
+  value: string;
 }
 
 export interface RollbackArtifact {
-  artifactId?: string;
-  name?: string;
-  serviceName?: string;
-  sha256?: string;
-  size?: number;
-  version?: string;
+  artifactId: string;
+  name: string;
+  serviceName: string;
+  sha256: string;
+  size: number;
+  version: string;
 }
 
 export interface RollbackVersion {
   artifacts?: RollbackArtifact[];
-  manifestDigest?: string;
+  manifestDigest: string;
   planItemIds?: string[];
-  version?: string;
-  versionId?: string;
+  version: string;
+  versionId: string;
 }
 
 export interface RouterInput {
@@ -2812,8 +2812,8 @@ export interface RuleAuthInput {
 export interface RuleAuthResult {
   authAppIds?: Record<string, unknown>[];
   authServiceAccounts?: string[];
-  id?: string;
-  needAuthorize?: boolean;
+  id: string;
+  needAuthorize: boolean;
 }
 
 export interface RuleBatchInput {
@@ -2836,18 +2836,18 @@ export interface RuleBatchResult {
 
 export interface RuleMonitor {
   avgElapsedMs?: number;
-  callCount?: number;
-  elapsedCount?: number;
-  failureCount?: number;
-  ruleId?: string;
-  successCount?: number;
-  timezone?: string;
+  callCount: number;
+  elapsedCount: number;
+  failureCount: number;
+  ruleId: string;
+  successCount: number;
+  timezone: string;
   trend?: DailyCallMetrics[];
 }
 
 export interface RuleSaveResult {
-  id?: string;
-  revision?: number;
+  id: string;
+  revision: number;
 }
 
 export interface RuleSelection {
@@ -2865,7 +2865,7 @@ export interface RunGroupMember {
 
 export interface RunGroupRecord {
   description?: string;
-  id?: string;
+  id: string;
   members: RunGroupMember[];
   name: string;
   revision?: string;
@@ -2875,20 +2875,20 @@ export interface RunGroupRecord {
 }
 
 export interface RunGroupVersionList {
-  currentVersion?: string;
+  currentVersion: string;
   items?: RunGroupVersionRow[];
-  revision?: string;
-  runGroupId?: string;
+  revision: string;
+  runGroupId: string;
 }
 
 export interface RunGroupVersionRow {
-  current?: boolean;
-  deployCount?: number;
-  description?: string;
-  memberCount?: number;
-  updatedAt?: string;
-  updatedBy?: string;
-  version?: string;
+  current: boolean;
+  deployCount: number;
+  description: string;
+  memberCount: number;
+  updatedAt: string;
+  updatedBy: string;
+  version: string;
 }
 
 export interface RunPolicy {
@@ -3038,27 +3038,27 @@ export interface ScheduleTriggerRequest {
 }
 
 export interface ScriptCandidateItem {
-  description?: string;
+  description: string;
   disabled: boolean;
-  disabledReason?: string;
+  disabledReason: string;
   id: string;
   name: string;
 }
 
 export interface ScriptCandidateListResponse {
   items: ScriptCandidateItem[];
-  nextCursor?: string;
+  nextCursor: string;
 }
 
 export interface ScriptEntry {
   action?: string;
   content?: string;
-  name?: string;
+  name: string;
   params?: string[];
-  path?: string;
-  service?: string;
-  sha256?: string;
-  type?: string;
+  path: string;
+  service: string;
+  sha256: string;
+  type: string;
 }
 
 export interface ScriptNodeConfirmation {
@@ -3129,47 +3129,47 @@ export interface ServiceParamInput {
 }
 
 export interface ServiceParamView {
-  appid?: string;
+  appid: string;
   description?: string;
-  hasValue?: boolean;
-  id?: string;
-  key?: string;
-  mapping?: string;
-  sensitive?: boolean;
-  updatedAt?: string;
+  hasValue: boolean;
+  id: string;
+  key: string;
+  mapping: string;
+  sensitive: boolean;
+  updatedAt: string;
   updatedBy?: string;
   value?: string;
 }
 
 export interface ServiceRolloutSummary {
-  batchSize?: number;
-  failureTolerancePercent?: number;
-  instanceCount?: number;
-  maxConcurrency?: number;
-  serviceName?: string;
-  summary?: string;
-  tier?: string;
+  batchSize: number;
+  failureTolerancePercent: number;
+  instanceCount: number;
+  maxConcurrency: number;
+  serviceName: string;
+  summary: string;
+  tier: string;
 }
 
 export interface ServiceSpec {
-  app?: string;
+  app: string;
   artifactRefs?: string[];
   checks?: CheckSpec[];
   connection?: string;
   containerManifest?: string;
-  defaultReplicas?: number;
+  defaultReplicas: number;
   defaultSpec?: Record<string, unknown>;
   dependsOn?: string[];
-  deployMode?: string;
-  deployTimeoutSeconds?: number;
+  deployMode: string;
+  deployTimeoutSeconds: number;
   failurePolicy?: FailurePolicySpec;
-  name?: string;
+  name: string;
   sqlFile?: string;
   sqlRollbackFile?: string;
   sqlVersion?: string;
   templateDoc?: Record<string, unknown>;
-  templateRef?: string;
-  tier?: string;
+  templateRef: string;
+  tier: string;
 }
 
 export interface Setting {
@@ -3183,15 +3183,15 @@ export interface SignoffRequest {
 }
 
 export interface SiteCertificate {
-  daysRemaining?: number;
-  envId?: string;
-  expiresAt?: string;
-  expiryStatus?: string;
-  id?: string;
-  name?: string;
+  daysRemaining: number;
+  envId: string;
+  expiresAt: string;
+  expiryStatus: string;
+  id: string;
+  name: string;
   serviceName?: string;
   subject?: string;
-  updatedAt?: string;
+  updatedAt: string;
   updatedBy?: string;
 }
 
@@ -3201,22 +3201,22 @@ export interface SitePlanView {
 }
 
 export interface SitePrecheckRun {
-  actor?: string;
-  createdAt?: string;
-  envId?: string;
-  failedCount?: number;
-  gateSatisfied?: boolean;
-  id?: string;
+  actor: string;
+  createdAt: string;
+  envId: string;
+  failedCount: number;
+  gateSatisfied: boolean;
+  id: string;
   inputDigest?: string;
   items?: PrecheckItem[];
-  passedCount?: number;
-  product?: string;
+  passedCount: number;
+  product: string;
   projectId?: string;
   services?: string[];
-  status?: string;
-  versionId?: string;
-  waivedCount?: number;
-  warningCount?: number;
+  status: string;
+  versionId: string;
+  waivedCount: number;
+  warningCount: number;
 }
 
 export interface SiteSettingsInput {
@@ -3225,9 +3225,9 @@ export interface SiteSettingsInput {
 }
 
 export interface SiteSettingsView {
-  configured?: boolean;
-  name?: string;
-  timezone?: string;
+  configured: boolean;
+  name: string;
+  timezone: string;
   updatedAt?: string;
   updatedBy?: string;
 }
@@ -3235,10 +3235,10 @@ export interface SiteSettingsView {
 export interface SiteSitePlanView {
   bindings?: ServiceBinding[];
   certificates?: SiteCertificate[];
-  envId?: string;
+  envId: string;
   generatedHostParams?: Record<string, unknown>;
   parameters?: ParamValueView[];
-  product?: string;
+  product: string;
   suggestions?: ParamSuggestion[];
   validationErrors?: string[];
   versionId?: string;
@@ -3279,55 +3279,55 @@ export interface SpecParamInput {
 }
 
 export interface SpecParamView {
-  appId?: string;
-  cpuApply?: string;
-  cpuLimit?: string;
+  appId: string;
+  cpuApply: string;
+  cpuLimit: string;
   description?: string;
-  id?: string;
-  memoryApply?: string;
-  memoryLimit?: string;
-  nodeApply?: number;
-  parameterName?: string;
-  serviceName?: string;
-  templateMatch?: string;
-  updatedAt?: string;
+  id: string;
+  memoryApply: string;
+  memoryLimit: string;
+  nodeApply: number;
+  parameterName: string;
+  serviceName: string;
+  templateMatch: string;
+  updatedAt: string;
   updatedBy?: string;
 }
 
 export interface StackCommandJob {
   channel?: string;
-  commandId?: string;
-  commandName?: string;
+  commandId: string;
+  commandName: string;
   exitCode?: number;
   finishedAt?: string;
   hostName?: string;
-  jobId?: string;
-  stackId?: string;
-  status?: string;
+  jobId: string;
+  stackId: string;
+  status: string;
   targetId?: string;
   targets?: StackCommandJobTarget[];
-  templateId?: string;
-  templateVersion?: string;
+  templateId: string;
+  templateVersion: string;
 }
 
 export interface StackCommandJobTarget {
-  channel?: "agent" | "salt";
+  channel: "agent" | "salt";
   diagnostic?: string;
   exitCode?: number;
   finishedAt?: string;
-  hostName?: string;
-  memberId?: string;
-  status?: "queued" | "running" | "success" | "fail" | "canceled" | "timeout" | "unknown";
-  targetId?: string;
+  hostName: string;
+  memberId: string;
+  status: "queued" | "running" | "success" | "fail" | "canceled" | "timeout" | "unknown";
+  targetId: string;
 }
 
 export interface StackCommandReceipt {
-  channel?: "agent" | "salt";
-  hostName?: string;
-  jobId?: string;
+  channel: "agent" | "salt";
+  hostName: string;
+  jobId: string;
   memberId?: string;
-  status?: string;
-  targetId?: string;
+  status: string;
+  targetId: string;
 }
 
 export interface StackOpsCheck {
@@ -3381,21 +3381,21 @@ export interface StackParameterPreviewRequest {
 }
 
 export interface StatusReport {
-  generatedAt?: string;
+  generatedAt: string;
   kinds?: KindStatus[];
 }
 
 export interface StepNode {
-  actionHint?: string;
+  actionHint: string;
   children?: StepNode[];
-  dataSource?: string;
-  description?: string;
+  dataSource: string;
+  description: string;
   gateReason?: string;
-  gateSatisfied?: boolean;
-  key?: string;
-  label?: string;
-  stage?: string;
-  status?: string;
+  gateSatisfied: boolean;
+  key: string;
+  label: string;
+  stage: string;
+  status: string;
 }
 
 export interface StepPolicy {
@@ -3411,15 +3411,15 @@ export interface StepPolicy {
 }
 
 export interface StepWaiver {
-  actorId?: string;
+  actorId: string;
   actorName?: string;
-  createdAt?: string;
-  envId?: string;
-  id?: string;
+  createdAt: string;
+  envId: string;
+  id: string;
   planItemId?: string;
-  projectId?: string;
-  reason?: string;
-  stepKey?: string;
+  projectId: string;
+  reason: string;
+  stepKey: string;
 }
 
 export interface TemplateAttachmentCandidate {
@@ -3475,14 +3475,14 @@ export interface TestResult {
 }
 
 export interface UnifiedRouterView {
-  createdAt?: string;
-  domainName?: string;
-  enabled?: boolean;
-  id?: string;
-  isDefault?: boolean;
-  name?: string;
-  updatedAt?: string;
-  urlType?: string;
+  createdAt: string;
+  domainName: string;
+  enabled: boolean;
+  id: string;
+  isDefault: boolean;
+  name: string;
+  updatedAt: string;
+  urlType: string;
 }
 
 export interface UpdateChannelRequest {
@@ -3553,19 +3553,19 @@ export interface UpsertCertificateRequest {
 }
 
 export interface Upstream {
-  alias?: string;
-  baseUrl?: string;
-  createdAt?: string;
+  alias: string;
+  baseUrl: string;
+  createdAt: string;
   createdBy?: string;
   description?: string;
-  enabled?: boolean;
+  enabled: boolean;
   healthCheckPath?: string;
-  id?: string;
-  name?: string;
+  id: string;
+  name: string;
   projectId?: string;
   source?: string;
-  timeoutMs?: number;
-  updatedAt?: string;
+  timeoutMs: number;
+  updatedAt: string;
   updatedBy?: string;
 }
 
@@ -3602,22 +3602,22 @@ export interface VersionDiff {
 }
 
 export interface VersionDistributionItem {
-  envId?: string;
-  instanceCount?: number;
-  product?: string;
-  serviceName?: string;
-  targetKind?: string;
-  totalReplicas?: number;
-  version?: string;
+  envId: string;
+  instanceCount: number;
+  product: string;
+  serviceName: string;
+  targetKind: string;
+  totalReplicas: number;
+  version: string;
 }
 
 export interface VersionFile {
-  id?: string;
-  kind?: string;
-  relPath?: string;
-  serviceName?: string;
-  sha256?: string;
-  sizeBytes?: number;
+  id: string;
+  kind: string;
+  relPath: string;
+  serviceName: string;
+  sha256: string;
+  sizeBytes: number;
   versionId?: string;
 }
 
@@ -3640,56 +3640,56 @@ export interface VersionFileCandidates {
 export interface VersionProductVersion {
   artifacts?: ArtifactEntry[];
   connections?: ConnectionSpec[];
-  createdAt?: string;
-  createdBy?: string;
+  createdAt: string;
+  createdBy: string;
   description?: string;
   envId?: string;
   files?: VersionFile[];
-  formatVersion?: number;
-  id?: string;
-  manifestSha256?: string;
-  name?: string;
+  formatVersion: number;
+  id: string;
+  manifestSha256: string;
+  name: string;
   notice?: string;
   parameters?: ParamDefinition[];
-  product?: string;
-  scope?: string;
+  product: string;
+  scope: string;
   scripts?: ScriptEntry[];
   services?: ServiceSpec[];
   signatureAlgorithm?: string;
-  signedVerified?: boolean;
+  signedVerified: boolean;
   sourceDir?: string;
   upgradeFrom?: string[];
-  version?: string;
+  version: string;
 }
 
 export interface VersionScriptStatus {
   approvalSource?: string;
-  changedFromPrev?: boolean;
+  changedFromPrev: boolean;
   contentPreview?: string;
-  executeUser?: string;
+  executeUser: string;
   executeUserSource?: string;
   opsScriptId?: string;
   opsScriptName?: string;
   prevContentSample?: string;
   previousSha256?: string;
-  reusedExisting?: boolean;
-  scriptName?: string;
-  service?: string;
-  sha256?: string;
-  status?: string;
-  type?: string;
+  reusedExisting: boolean;
+  scriptName: string;
+  service: string;
+  sha256: string;
+  status: string;
+  type: string;
 }
 
 export interface VersionScriptsView {
-  allApproved?: boolean;
-  approvedCount?: number;
+  allApproved: boolean;
+  approvedCount: number;
   items?: VersionScriptStatus[];
-  pendingCount?: number;
-  product?: string;
-  rejectedCount?: number;
-  reusedCount?: number;
-  version?: string;
-  versionId?: string;
+  pendingCount: number;
+  product: string;
+  rejectedCount: number;
+  reusedCount: number;
+  version: string;
+  versionId: string;
 }
 
 export interface WaivePrecheckRequest {
