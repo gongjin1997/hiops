@@ -515,3 +515,39 @@ func SaltTargets(ctx context.Context, tx *sql.Tx, controlSchema, project, app, t
 	}
 	return result, rows.Err()
 }
+
+// SaltTargetByAsset reads the explicit, active Salt target registered for a single CMDB host asset.
+func SaltTargetByAsset(ctx context.Context, tx *sql.Tx, controlSchema, project, app, assetID string) (SaltTarget, bool, error) {
+	if strings.TrimSpace(app) == "" || strings.TrimSpace(assetID) == "" {
+		return SaltTarget{}, false, nil
+	}
+	var v SaltTarget
+	err := tx.QueryRowContext(ctx, `SELECT b.asset_id,b.host_name,b.host_ip,b.minion_id,b.grant_id::text,
+ m.id,m.revision,m.endpoint,host(m.address),m.username,coalesce(m.properties->>'authmodule','pam'),
+ coalesce(m.properties->>'source'='api_v1',false),m.secret
+ FROM node_salt_minion_bindings b
+ JOIN cmdb_instances h ON h.kind='cmdb_host_t' AND h.id=b.asset_id AND h.payload->>'appid'=b.app_id
+  AND h.payload->>'host_name'=b.host_name AND h.payload->>'host_innerip'=b.host_ip
+  AND coalesce(h.payload->>'lifecycle_status','')<>'retired' AND coalesce(h.payload->>'retired_at','')=''
+ JOIN node_salt_masters m ON m.id=b.master_id
+ WHERE b.app_id=$1 AND b.asset_id=$2
+ AND m.id::text=ANY(regexp_split_to_array(btrim(coalesce(h.payload->>'pip','')),'\s*,\s*'))
+ AND lower(left(m.endpoint,8))='https://'
+ AND NOT EXISTS(SELECT 1 FROM `+pq.QuoteIdentifier(controlSchema)+`.node_agents n
+  WHERE n.project_id=$3 AND (lower(n.name)=lower(b.host_name) OR n.address=b.host_ip OR n.host_asset_id=h.id OR n.id=h.payload->>'go_node_id'))
+ AND NOT EXISTS(SELECT 1 FROM cmdb_instances x WHERE x.kind='cmdb_host_t' AND x.payload->>'appid'=b.app_id AND x.id<>b.asset_id
+  AND (lower(x.payload->>'host_name')=lower(b.host_name) OR x.payload->>'host_innerip'=b.host_ip))
+ FOR SHARE OF b,h,m`, app, assetID, project).Scan(
+		&v.AssetID, &v.Name, &v.IP, &v.Minion, &v.Grant, &v.Master.ID, &v.Master.Revision, &v.Master.endpoint, &v.Master.ip,
+		&v.Master.user, &v.Master.module, &v.Master.canonicalV1, &v.Master.credential)
+	if errors.Is(err, sql.ErrNoRows) {
+		return SaltTarget{}, false, nil
+	}
+	if err != nil {
+		return SaltTarget{}, false, err
+	}
+	if !usableSaltEndpoint(v.Master.endpoint) || !ValidMinionID(v.Minion) {
+		return SaltTarget{}, false, nil
+	}
+	return v, true, nil
+}
