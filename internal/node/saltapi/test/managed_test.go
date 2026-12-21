@@ -11,8 +11,10 @@ import (
 	"sync"
 	"testing"
 
+	"hiops/internal/app"
 	"hiops/internal/httpx"
 	"hiops/internal/node/saltjob"
+	"hiops/internal/store"
 	"hiops/internal/testkit/sampleproduct"
 )
 
@@ -31,10 +33,35 @@ func TestManagedFilesV196UpgradePostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tx.Rollback()
-	if _, err = tx.Exec(`CREATE TEMP TABLE node_salt_file_jobs(id text,actor text,make_dirs boolean);
- CREATE TEMP TABLE node_salt_file_targets(job text,state text,upstream_jid text);
- INSERT INTO node_salt_file_jobs VALUES('old','owner',true);
- INSERT INTO node_salt_file_targets VALUES('old','accepted','1234');` + saltjob.ManagedFileJobSchema); err != nil {
+	// Reconstruct the full pre-upgrade business schema rather than a subset
+	// of columns. A transaction-private schema never changes the test DB's
+	// default search path or the registration of any other environment.
+	namespace := "salt_v195_" + store.UID()
+	if _, err = tx.Exec(`CREATE SCHEMA ` + namespace + `; SET LOCAL search_path TO ` + namespace + `,pg_catalog`); err != nil {
+		t.Fatal(err)
+	}
+	var migration store.Migration
+	for _, m := range app.SchemaMigrations() {
+		if m.Version == 196 {
+			migration = m
+			break
+		}
+		if m.PerEnvironment {
+			if _, err = tx.Exec(m.DDL); err != nil {
+				t.Fatalf("v%d: %v", m.Version, err)
+			}
+		}
+	}
+	if migration.DDL != saltjob.ManagedFileJobSchema || !migration.PerEnvironment {
+		t.Fatal("environment migration 196 missing")
+	}
+	if _, err = tx.Exec(`INSERT INTO node_salt_file_jobs(id,app_id,actor,source,destination,request_key,fingerprint,make_dirs)
+ VALUES('old','app','owner','salt://file/old','/opt/hiops/files/old','old-key','old-hash',true);
+ INSERT INTO node_salt_file_targets(job,ordinal,asset_id,host_name,host_ip,master_id,grant_id,master_revision,minion_id,sha256,rule_version,state,upstream_jid)
+ VALUES('old',0,'asset','qa','192.0.2.1',1,gen_random_uuid(),1,'qa',repeat('b',64),gen_random_uuid(),'accepted','1234')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = tx.Exec(migration.DDL); err != nil {
 		t.Fatal(err)
 	}
 	var preserved bool
