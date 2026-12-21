@@ -235,3 +235,29 @@ func TestMonitorActiveAndCheckDrillDownPostgres(t *testing.T) {
 		t.Error("recovery missing from history")
 	}
 }
+
+func TestMonitorRefreshKeepsLastCheckOccurrencePostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	env, _ := u01CreateEnv(t, h, "monitor-last-failure")
+	u01Exec(t, h.DB, `INSERT INTO observe_checks(id,project_id,scope_type,name,check_type,executor,alert_after_failures,consecutive_failures,last_verdict,last_run_at)
+ VALUES ('local-health',$1,'periodic','回环','http','platform',2,2,'failed',now()-interval '1 minute')`, env)
+	u01Exec(t, h.DB, `INSERT INTO observe_incidents(project_id,kind,source_id,name,state,first_seen,last_seen)
+ SELECT project_id,'service_check',id,name,'acknowledged',last_run_at,last_run_at FROM observe_checks WHERE project_id=$1`, env)
+	path := "/api/v1/environments/" + env + "/incidents"
+	var rows []struct {
+		ID                  int64
+		FirstSeen, LastSeen time.Time
+	}
+	h.API("GET", path, nil, 200, &rows)
+	if len(rows) != 1 {
+		t.Fatal("expected one failing check")
+	}
+	if !rows[0].FirstSeen.Equal(rows[0].LastSeen) {
+		t.Error("listing changed last occurrence without a new result")
+	}
+	before := rows[0]
+	h.API("GET", path+"?state=active", nil, 200, &rows)
+	if len(rows) != 1 || rows[0].ID != before.ID || !rows[0].LastSeen.Equal(before.LastSeen) {
+		t.Error("refresh changed last occurrence")
+	}
+}
