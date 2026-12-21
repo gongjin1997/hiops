@@ -241,6 +241,16 @@ describe("个人访问令牌（P7-09）", () => {
     createdAt: "2026-12-01T00:00:00Z", expiresAt: "2026-12-08T00:00:00Z",
   };
 
+  it("空态保留两个新建入口且只有一个主按钮，空态入口可打开表单", async () => {
+    mountAccount("/account/tokens", () => Response.json({ items: [] }));
+    await screen.findByText(msg.account.tokensEmpty);
+    const buttons = screen.getAllByRole("button", { name: msg.account.newToken });
+    expect(buttons).toHaveLength(2);
+    expect(buttons.filter((b) => b.classList.contains("ant-btn-primary"))).toHaveLength(1);
+    fireEvent.click(buttons[1]);
+    expect(await screen.findByRole("dialog", { name: msg.account.newToken })).toBeTruthy();
+  });
+
   it("七天整进入临期，到期或无效时间不显示有效，吊销优先", () => {
     const now = Date.parse(item.createdAt);
     expect(tokenState(item, now - 1)).toBe("active");
