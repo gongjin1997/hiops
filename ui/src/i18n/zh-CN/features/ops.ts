@@ -155,6 +155,7 @@ export const ops = {
       stepsTitle: "步骤与目标",
       facts: { kind: "类型", status: "状态", actor: "执行人", createdAt: "创建时间", finishedAt: "结束时间" },
       targetCols: { target: "目标", kind: "类型", status: "状态", attempts: "尝试", message: "说明" },
+      targetKinds: { host: "主机", container: "容器", database: "数据库", external: "外部服务" } as Record<string, string>,
       actions: {
         cancel: "终止",
         retry: "重试失败项",
