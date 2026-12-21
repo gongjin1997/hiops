@@ -23,7 +23,7 @@ type saltFileWork struct {
 	makeDirs                                          bool
 	foundation                                        bool
 	managed, backup                                   bool
-	backupPath                                        string
+	backupPath, backupClaim                           string
 }
 
 var errSaltBackupActive = errors.New("此文件已有运维操作正在执行")
@@ -97,10 +97,11 @@ func (s *Service) saltFileAuthority(ctx context.Context, tx *sql.Tx, w saltFileW
 			}
 			var busy bool
 			e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM node_salt_file_backups
- WHERE app_id=$1 AND asset_id=$2 AND original_path=$3 AND state='copying' AND deadline>clock_timestamp())
+ WHERE app_id=$1 AND asset_id=$2 AND original_path=$3 AND state='copying' AND deadline>clock_timestamp()
+ AND NOT ($5<>'' AND claim_id=$5 AND version_path=$6))
  OR EXISTS(SELECT 1 FROM node_basic_salt_targets p JOIN ops_basic_targets t ON t.id=p.target
  WHERE p.app_id=$1 AND p.asset_id=$2 AND p.destination=$3 AND p.phase IN ('backup','delivery','attributes')
- AND t.status='running' AND p.salt_job IS DISTINCT FROM $4)`, w.app, w.asset, w.destination, w.job).Scan(&busy)
+ AND t.status='running' AND p.salt_job IS DISTINCT FROM $4)`, w.app, w.asset, w.destination, w.job, w.backupClaim, w.backupPath).Scan(&busy)
 			if e != nil {
 				return e
 			}

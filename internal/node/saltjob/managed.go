@@ -182,7 +182,16 @@ func (s *Service) prepareManagedBackup(ctx context.Context, w saltFileWork, targ
 				return row, err
 			}
 		}
-		return row, tx.Commit()
+		if err = tx.Commit(); err != nil {
+			return row, err
+		}
+		// file.copy rechecks authority while this exact claim is still
+		// copying. Exclude only the claim created by this invocation, and
+		// only for its reserved path. Never adopt another writer's claim.
+		if row.created {
+			w.backupClaim = row.claim
+		}
+		return row, nil
 	}
 	result, err := s.RunRegisteredBackup(ctx, s.RegisteredSalt(), target, w.destination, w.backupPath, false, reserve)
 	if err != nil || result != salt.SaltFileSucceeded {
