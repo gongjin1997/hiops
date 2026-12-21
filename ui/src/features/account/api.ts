@@ -1,5 +1,6 @@
 // 个人账号的接口：/me、/me/password、/me/mfa*、/me/sessions、/me/tokens（Go：internal/iam/auth_policy.go、totp、token）。
 import { useQuery } from "@tanstack/react-query";
+import type { IAMTokenCreateRequest } from "@/api/schema";
 import { api, enc } from "@/lib/request/client";
 
 export interface MfaStatus {
@@ -52,21 +53,27 @@ export const accountApi = {
   mfaDisable: (body: { password: string; code?: string; recoveryCode?: string }) => api.post<void>("/me/mfa/disable", body),
   sessions: () => api.get<{ items: SessionItem[] }>("/me/sessions"),
   revokeSession: (id: string) => api.delete<void>(`/me/sessions/${enc(id)}`),
-  tokens: () => api.get<{ items: TokenItem[] }>("/me/tokens"),
-  createToken: (body: { name: string; expiresInDays: number }) => api.post<{ token: string; item: TokenItem }>("/me/tokens", body),
+  tokens: (signal?: AbortSignal) => api.get<{ items: TokenItem[] }>("/me/tokens", { signal }),
+  createToken: (body: Required<Pick<IAMTokenCreateRequest, "name" | "expiresInDays">>) => api.post<{ token: string; item: TokenItem }>("/me/tokens", body),
   revokeToken: (id: string) => api.delete<void>(`/me/tokens/${enc(id)}`),
 };
 
 export const useMfa = () => useQuery({ queryKey: accountKeys.mfa, queryFn: accountApi.mfa });
 export const useSessions = () => useQuery({ queryKey: accountKeys.sessions, queryFn: accountApi.sessions });
-export const useTokens = () => useQuery({ queryKey: accountKeys.tokens, queryFn: accountApi.tokens });
+export const useTokens = () => useQuery({
+  queryKey: accountKeys.tokens,
+  queryFn: ({ signal }) => accountApi.tokens(signal),
+  // 管理员可能已从其他页面吊销令牌，重开时重新读取。
+  staleTime: 0,
+  gcTime: 0,
+});
 
 /** 令牌状态：已吊销、已过期、7 天内到期、有效。 */
 export function tokenState(t: TokenItem, now = Date.now()): "revoked" | "expired" | "expiring" | "active" {
   if (t.revokedAt) return "revoked";
   const exp = Date.parse(t.expiresAt);
-  if (exp <= now) return "expired";
-  if (exp - now < 7 * 86_400_000) return "expiring";
+  if (Number.isNaN(exp) || exp <= now) return "expired";
+  if (exp - now <= 7 * 86_400_000) return "expiring";
   return "active";
 }
 

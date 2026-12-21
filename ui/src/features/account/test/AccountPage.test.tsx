@@ -1,11 +1,13 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { App, ConfigProvider } from "antd";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { authKeys } from "@/lib/auth";
 import { msg } from "@/i18n";
 import { ConfirmProvider } from "@/foundation";
+import { formatTime } from "@/lib/format";
+import { accountKeys, tokenState } from "../api";
 import { AccountPage } from "../AccountPage";
 
 type FetchHandler = (pathname: string, method: string, init?: RequestInit) => Promise<Response> | Response;
@@ -230,5 +232,102 @@ describe("AccountPage 交互、异常重试与聚焦回归（P6-03）", () => {
 
     expect(await within(dialog).findByText("令牌名称无效")).toBeTruthy();
     expect(within(dialog).queryAllByRole("alert")).toHaveLength(0);
+  });
+});
+
+describe("个人访问令牌（P7-09）", () => {
+  const item = {
+    id: "tk-1", ownerId: "u1", ownerType: "user", name: "菜单回读", tokenPrefix: "sample",
+    createdAt: "2026-12-01T00:00:00Z", expiresAt: "2026-12-08T00:00:00Z",
+  };
+
+  it("七天整进入临期，到期或无效时间不显示有效，吊销优先", () => {
+    const now = Date.parse(item.createdAt);
+    expect(tokenState(item, now - 1)).toBe("active");
+    expect(tokenState(item, now)).toBe("expiring");
+    expect(tokenState(item, Date.parse(item.expiresAt))).toBe("expired");
+    expect(tokenState({ ...item, expiresAt: "" }, now)).toBe("expired");
+    expect(tokenState({ ...item, revokedAt: item.createdAt }, Date.parse(item.expiresAt))).toBe("revoked");
+  });
+
+  it("重开个人令牌页读取管理员吊销后的状态，刷新失败不继续显示旧行", async () => {
+    let revoked = false;
+    let unavailable = false;
+    const { router, client } = mountAccount("/account/tokens", (path) => {
+      if (!path.endsWith("/me/tokens")) return Response.json([]);
+      if (unavailable) return Response.json({ error: { message: "列表暂时不可用" } }, { status: 503 });
+      return Response.json({ items: [{ ...item, expiresAt: "2099-01-01T00:00:00Z", revokedAt: revoked ? item.createdAt : undefined }] });
+    });
+    expect(await screen.findByText(msg.status.tokenHealth.active)).toBeTruthy();
+    await act(() => router.navigate("/account/profile"));
+    revoked = true;
+    await act(() => router.navigate("/account/tokens"));
+    expect(await screen.findByText(msg.status.tokenHealth.revoked)).toBeTruthy();
+    expect(screen.getByText(item.name).closest("tr")?.querySelector("button")).toBeNull();
+    unavailable = true;
+    await act(() => client.invalidateQueries({ queryKey: accountKeys.tokens }));
+    expect(await screen.findByRole("alert")).toBeTruthy();
+    expect(screen.queryByText(item.name)).toBeNull();
+    expect(screen.queryByText(msg.account.tokensEmpty)).toBeNull();
+    unavailable = false;
+    fireEvent.click(screen.getByRole("button", { name: msg.common.retry }));
+    expect(await screen.findByText(msg.status.tokenHealth.revoked)).toBeTruthy();
+  });
+
+  it("服务端返回已到期的时间时不展示或复制明文，离开页面清除弹窗", async () => {
+    const { router } = mountAccount("/account/tokens", (path, method) => {
+      if (path.endsWith("/me/tokens") && method === "POST") {
+        return Response.json({ token: crypto.randomUUID(), item: { ...item, expiresAt: new Date(Date.now() - 1000).toISOString() } });
+      }
+      return Response.json({ items: [] });
+    });
+    fireEvent.click((await screen.findAllByRole("button", { name: msg.account.newToken }))[0]);
+    const form = await screen.findByRole("dialog", { name: msg.account.newToken });
+    fireEvent.change(within(form).getByLabelText(msg.account.tokenName), { target: { value: item.name } });
+    fireEvent.click(within(form).getByRole("button", { name: msg.account.newToken }));
+    const modal = await screen.findByRole("dialog", { name: msg.account.tokenCreated });
+    const field = within(modal).getByLabelText(msg.common.oneTimeSecret) as HTMLInputElement;
+    expect(field.disabled && field.value === msg.common.expired).toBe(true);
+    expect(within(modal).queryByRole("button", { name: msg.common.copy })).toBeNull();
+    expect(within(modal).queryByRole("button", { name: msg.common.download })).toBeNull();
+    await act(() => router.navigate("/account/sessions"));
+    expect(screen.queryByLabelText(msg.common.oneTimeSecret)).toBeNull();
+  });
+
+  it("一次性显示签发响应的有效期，取消关闭仍可保存，确认后不在页面和请求缓存保留", async () => {
+    const token = crypto.randomUUID();
+    const expiresAt = new Date(Date.now() + 3 * 86_400_000).toISOString();
+    let posts = 0;
+    const { client } = mountAccount("/account/tokens", (path, method) => {
+      if (path.endsWith("/me/tokens") && method === "POST") {
+        posts++;
+        return Response.json({ token, item: { ...item, expiresAt } }, { status: 201 });
+      }
+      return Response.json({ items: posts ? [{ ...item, expiresAt }] : [] });
+    });
+    fireEvent.click((await screen.findAllByRole("button", { name: msg.account.newToken }))[0]);
+    const form = await screen.findByRole("dialog", { name: msg.account.newToken });
+    fireEvent.change(within(form).getByLabelText(msg.account.tokenName), { target: { value: item.name } });
+    fireEvent.click(within(form).getByRole("button", { name: msg.account.newToken }));
+    const modal = await screen.findByRole("dialog", { name: msg.account.tokenCreated });
+    const field = within(modal).getByLabelText(msg.common.oneTimeSecret) as HTMLInputElement;
+    expect(field.readOnly && field.value === token).toBe(true);
+    expect(modal.textContent).toContain(formatTime(expiresAt));
+    const close = () => fireEvent.click(within(modal).getByRole("button", { name: msg.common.close }));
+    const confirmation = async () => {
+      const title = await screen.findByText(msg.common.confirmSavedTitle);
+      return title.closest<HTMLElement>('[role="dialog"]')!;
+    };
+    await waitFor(() => expect(client.isMutating()).toBe(0));
+    close();
+    fireEvent.click(within(await confirmation()).getByRole("button", { name: msg.common.cancel }));
+    expect(field.isConnected && field.value === token).toBe(true);
+    close();
+    fireEvent.click(within(await confirmation()).getByRole("button", { name: msg.common.confirmSavedOk }));
+    await waitFor(() => expect(screen.queryByLabelText(msg.common.oneTimeSecret)).toBeNull());
+    expect(await screen.findByText(item.name)).toBeTruthy();
+    expect(posts).toBe(1);
+    expect(JSON.stringify(client.getQueriesData({})).includes(token)).toBe(false);
+    expect(client.getMutationCache().getAll().some((m) => JSON.stringify(m.state).includes(token))).toBe(false);
   });
 });
