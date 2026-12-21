@@ -57,7 +57,15 @@ VALUES($1,$2,$3,$4,'pending',NULLIF($5,''))`, p, id, n.Key, n.Kind, changes[n.Ke
 	if err := flowEvent(ctx, tx, p, id, "", "submit", owner, reason); err != nil {
 		return "", err
 	}
-	if err := audit.Record(ctx, tx, p, owner, "workflow.run", id); err != nil {
+	if err := audit.RecordEnv(ctx, tx, audit.Event{
+		ProjectID:    p,
+		ActorID:      owner,
+		Action:       "workflow.run",
+		ResourceType: audit.InferResourceType("workflow.run"),
+		ResourceID:   id,
+		Outcome:      "success",
+		Detail:       map[string]any{"template": template, "revision": revision, "name": spec.Name},
+	}); err != nil {
 		return "", err
 	}
 	return id, nil

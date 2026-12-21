@@ -299,7 +299,7 @@ func (s *Service) listFlows(w http.ResponseWriter, r *http.Request) {
 		httpx.InventoryError(w, e)
 		return
 	}
-	runs, e := store.ProjectRows(ctx, tx, `SELECT r.id,t.name,r.template,r.revision,r.state,r.owner_id AS owner,r.created_at AS "createdAt",r.ended_at AS "endedAt" FROM flow_runs r JOIN flow_templates t ON(t.project_id,t.id)=(r.project_id,r.template) WHERE r.project_id=$1 ORDER BY r.created_at DESC,r.id LIMIT 300`, id)
+	runs, e := store.ProjectRows(ctx, tx, `SELECT r.id,t.name,r.template,r.revision,r.state,COALESCE(NULLIF(u.name,''),NULLIF(u.username,''),r.owner_id) AS owner,r.created_at AS "createdAt",r.ended_at AS "endedAt" FROM flow_runs r JOIN flow_templates t ON(t.project_id,t.id)=(r.project_id,r.template) LEFT JOIN iam_users u ON u.id=r.owner_id WHERE r.project_id=$1 ORDER BY r.created_at DESC,r.id LIMIT 300`, id)
 	if e != nil {
 		httpx.InventoryError(w, e)
 		return
@@ -418,7 +418,15 @@ func (s *Service) saveFlow(w http.ResponseWriter, r *http.Request) {
 		_, e = tx.ExecContext(ctx, "INSERT INTO flow_versions(project_id,template,revision,spec) VALUES($1,$2,$3,$4)", p, in.ID, rev, string(raw))
 	}
 	if e == nil {
-		e = audit.Record(ctx, tx, p, a.ID, "workflow.version", in.ID)
+		e = audit.RecordEnv(ctx, tx, audit.Event{
+			ProjectID:    p,
+			ActorID:      a.ID,
+			Action:       "workflow.version",
+			ResourceType: audit.InferResourceType("workflow.version"),
+			ResourceID:   in.ID,
+			Outcome:      "success",
+			Detail:       map[string]any{"name": in.Spec.Name, "revision": rev},
+		})
 	}
 	if e == nil {
 		e = tx.Commit()
@@ -670,7 +678,7 @@ func (s *Service) readFlow(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
-	run, e := store.ProjectRows(ctx, tx, `SELECT r.id,r.owner_id AS owner,r.state,r.revision,COALESCE(r.execution_spec,v.spec) AS spec,r.created_at AS "createdAt" FROM flow_runs r JOIN flow_versions v ON(v.project_id,v.template,v.revision)=(r.project_id,r.template,r.revision) WHERE r.project_id=$1 AND r.id=$2`, p, id)
+	run, e := store.ProjectRows(ctx, tx, `SELECT r.id,COALESCE(NULLIF(u.name,''),NULLIF(u.username,''),r.owner_id) AS owner,r.state,r.revision,COALESCE(r.execution_spec,v.spec) AS spec,r.created_at AS "createdAt" FROM flow_runs r JOIN flow_versions v ON(v.project_id,v.template,v.revision)=(r.project_id,r.template,r.revision) LEFT JOIN iam_users u ON u.id=r.owner_id WHERE r.project_id=$1 AND r.id=$2`, p, id)
 	if e != nil {
 		httpx.InventoryError(w, e)
 		return
@@ -684,7 +692,7 @@ func (s *Service) readFlow(w http.ResponseWriter, r *http.Request) {
 		httpx.InventoryError(w, e)
 		return
 	}
-	events, e := store.ProjectRows(ctx, tx, "SELECT f.seq,f.step,f.action,COALESCE(u.name,f.actor) AS actor,f.reason,f.at FROM flow_events f LEFT JOIN iam_users u ON u.id=f.actor WHERE f.project_id=$1 AND f.run_id=$2 ORDER BY f.seq", p, id)
+	events, e := store.ProjectRows(ctx, tx, "SELECT f.seq,f.step,f.action,COALESCE(NULLIF(u.name,''),NULLIF(u.username,''),f.actor) AS actor,f.reason,f.at FROM flow_events f LEFT JOIN iam_users u ON u.id=f.actor WHERE f.project_id=$1 AND f.run_id=$2 ORDER BY f.seq", p, id)
 	if e != nil {
 		httpx.InventoryError(w, e)
 		return
@@ -840,7 +848,22 @@ func (s *Service) executeFlowAction(w http.ResponseWriter, r *http.Request, acti
 		e = flowEvent(ctx, tx, p, id, k, "running", a.ID, "只重试未成功的节点")
 	}
 	if e == nil {
-		e = audit.Record(ctx, tx, p, a.ID, "workflow."+in.Action, id)
+		detail := map[string]any{"action": in.Action}
+		if in.Key != "" {
+			detail["step"] = in.Key
+		}
+		if in.Action == "approve" || in.Action == "reject" || in.Reason != "" {
+			detail["reason"] = in.Reason
+		}
+		e = audit.RecordEnv(ctx, tx, audit.Event{
+			ProjectID:    p,
+			ActorID:      a.ID,
+			Action:       "workflow." + in.Action,
+			ResourceType: audit.InferResourceType("workflow." + in.Action),
+			ResourceID:   id,
+			Outcome:      "success",
+			Detail:       detail,
+		})
 	}
 	if e == nil {
 		e = tx.Commit()
@@ -1242,7 +1265,17 @@ func (s *Service) AdvanceFlow(ctx context.Context, p, id string) error {
 		if e = flowEvent(ctx, tx, p, id, "", next, "worker", "编排已终结"); e != nil {
 			return e
 		}
-		if e = audit.Record(ctx, tx, p, "worker", "workflow."+next, id); e != nil {
+		if e = audit.RecordEnv(ctx, tx, audit.Event{
+			ProjectID:    p,
+			ActorType:    "system",
+			ActorID:      "worker",
+			ActorName:    "系统调度",
+			Action:       "workflow." + next,
+			ResourceType: audit.InferResourceType("workflow." + next),
+			ResourceID:   id,
+			Outcome:      "success",
+			Detail:       map[string]any{"state": next},
+		}); e != nil {
 			return e
 		}
 	}
