@@ -436,7 +436,7 @@ function Tokens() {
           refreshing: tokens.isFetching,
           actions: <Button type="primary" icon={<Plus size={16} aria-hidden />} onClick={() => setCreateOpen(true)}>{T.newToken}</Button>,
         }} columns={columns} rowKey={(r) => r.id} data={tokens.isError ? undefined : tokens.data?.items} query={tokens}
-        empty={{ title: T.tokensEmpty, description: T.tokensEmptyDesc, action: <Button type="primary" onClick={() => setCreateOpen(true)}>{T.newToken}</Button> }}
+        empty={{ title: T.tokensEmpty, description: T.tokensEmptyDesc, action: <Button onClick={() => setCreateOpen(true)}>{T.newToken}</Button> }}
         ariaLabel={T.sections.tokens} />
       {createOpen && <CreateTokenModal onClose={() => setCreateOpen(false)} />}
     </>
