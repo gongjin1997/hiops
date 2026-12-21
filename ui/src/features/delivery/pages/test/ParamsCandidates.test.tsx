@@ -385,4 +385,26 @@ describe("P5-25 W09 工程参数部署规划与服务候选回归", () => {
       expect(document.activeElement).toBe(searchBox);
     }
   });
+
+  it("D-02 版本参数没填时用同名自定义参数预填，标出未保存，修改框带上预填值", async () => {
+    const { qc } = mount({ tab: "environment" });
+    await act(async () => {
+      qc.setQueryData(deliveryKeys.version("pv-1"), {
+        id: "pv-1", product: "erp", version: "1.0.0",
+        services: [{ name: "order-api", tier: "M2", deployMode: "template", defaultReplicas: 2 }],
+        parameters: [{ key: "SITE_TAG", scope: "environment", type: "string", required: true }],
+      });
+      qc.setQueryData(deliveryKeys.sitePlan("lab", "erp", "pv-1"), {
+        envId: "lab", product: "erp", versionId: "pv-1", bindings: [], parameters: [], certificates: [],
+        suggestions: [{ key: "SITE_TAG", scope: "environment", value: "blue", source: "environment" }],
+      });
+    });
+    expect(await screen.findByText(P.twoStoresNote)).toBeTruthy();
+    const tag = await screen.findByText(P.suggested);
+    const row = tag.closest("tr") as HTMLElement;
+    expect(within(row).getByText("blue")).toBeTruthy();
+    fireEvent.click(within(row).getByRole("button", { name: P.edit }));
+    const dialog = await screen.findByRole("dialog");
+    expect((within(dialog).getByRole("textbox") as HTMLInputElement).value).toBe("blue");
+  });
 });

@@ -308,17 +308,23 @@ function ParamsWorkspace({ env }: { env: string }) {
     for (const p of plan.data?.parameters ?? []) {
       valueMap.set(`${p.scope}:${p.service ?? ""}:${p.key}`, p);
     }
+    const suggestMap = new Map((plan.data?.suggestions ?? []).map((s) => [`${s.scope}:${s.service ?? ""}:${s.key}`, s.value]));
     const defs = (versionDetail.data?.parameters ?? []).filter((d) => d.scope === targetScope);
     const rows = defs.map((d) => {
-      const val = valueMap.get(`${d.scope}:${d.service ?? ""}:${d.key}`);
+      const id = `${d.scope}:${d.service ?? ""}:${d.key}`;
+      const val = valueMap.get(id);
+      // D-02: an unsaved planned parameter is prefilled from this tab's own
+      // parameters (the ones deploy templates use) when one has the same name.
+      const suggestion = val ? undefined : suggestMap.get(id);
       return {
         key: d.key,
         scope: d.scope,
         service: d.service ?? "",
-        value: val?.value ?? d.defaultValue ?? "",
+        value: val?.value ?? suggestion ?? d.defaultValue ?? "",
         sensitive: !!d.sensitive || !!val?.sensitive,
         hasValue: val ? val.hasValue : !!d.defaultValue,
         generated: !!val?.generated,
+        suggested: suggestion !== undefined,
         updatedAt: val?.updatedAt,
       };
     });
@@ -361,7 +367,7 @@ function ParamsWorkspace({ env }: { env: string }) {
       key: "src",
       title: P.paramCols.source,
       width: 132,
-      render: (_, r) => (r.generated ? <Tag>{P.generated}</Tag> : msg.common.empty),
+      render: (_, r) => (r.generated ? <Tag>{P.generated}</Tag> : r.suggested ? <Tag>{P.suggested}</Tag> : msg.common.empty),
     },
     { key: "upd", title: P.paramCols.updatedAt, width: TIME_WIDTH, render: (_, r) => <Time value={r.updatedAt} /> },
     {
@@ -805,6 +811,7 @@ function ParamsWorkspace({ env }: { env: string }) {
         <>
           <Toolbar {...sharedToolbar} />
           {validationNotice && <PaneSection>{validationNotice}</PaneSection>}
+          <PaneSection><Notice type="info">{P.twoStoresNote}</Notice></PaneSection>
           <Panel height="auto" variant="plain" padding="none">
             <DataTable<ParamValueView>
               variant="bare"

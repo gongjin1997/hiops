@@ -403,6 +403,8 @@ export const delivery = {
     validation: "下列问题需要先处理",
     paramCols: { key: "参数", service: "服务", value: "值", source: "来源", updatedAt: "更新时间", actions: "操作" },
     generated: "来自部署规划",
+    suggested: "预填，未保存",
+    twoStoresNote: "上面是这个产品版本的参数，交付工程用；下面是本环境自定义参数，部署模板和堆栈用。版本参数没填时，会用下面同名参数的值预填，保存后才生效。",
     sensitive: "已设置",
     notSet: "未设置",
     edit: "修改",

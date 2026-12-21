@@ -15,6 +15,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lib/pq"
+
 	auditpkg "hiops/internal/audit"
 	"hiops/internal/delivery/version"
 	"hiops/internal/httpx"
@@ -554,6 +556,7 @@ FROM delivery_site_param_values WHERE env_id=$1 AND ($2='' OR product=$2) ORDER 
 	if versionID != "" && s.VersionService != nil {
 		if pv, err := s.VersionService.GetVersion(ctx, versionID); err == nil {
 			view.ValidationErrors = ValidateParamValues(pv.Parameters, plainForVal)
+			view.Suggestions = s.environmentParamSuggestions(ctx, envID, product, pv.Parameters, plainForVal)
 		}
 	}
 	if len(decryptErrs) > 0 {
@@ -652,4 +655,76 @@ func (s *Service) recordEnvAudit(ctx context.Context, envID, actorID, actorName,
 		Outcome:      "success",
 		Detail:       detail,
 	})
+}
+
+// D-02: environmentParamSuggestions offers values from the parameter page's
+// environment and service tabs (the store deploy templates read) for planned
+// parameters that have no saved value yet. They only prefill the planning
+// form; nothing is saved until the user saves the plan. Sensitive definitions
+// and protected values are never suggested, and a failed read only means no
+// suggestions.
+func (s *Service) environmentParamSuggestions(ctx context.Context, envID, product string, defs []version.ParamDefinition, saved map[string]string) []ParamSuggestion {
+	if s.OpenEnvDB == nil {
+		return nil
+	}
+	var globalKeys, serviceKeys []string
+	for _, d := range defs {
+		if d.Sensitive || strings.EqualFold(d.Type, "secret") {
+			continue
+		}
+		if _, ok := saved[paramLookupKey(d.Scope, d.Service, d.Key)]; ok {
+			continue
+		}
+		if d.Scope == "service" {
+			serviceKeys = append(serviceKeys, strings.TrimSpace(d.Service)+"|"+strings.TrimSpace(d.Key))
+		} else {
+			globalKeys = append(globalKeys, strings.TrimSpace(d.Key))
+		}
+	}
+	if len(globalKeys) == 0 && len(serviceKeys) == 0 {
+		return nil
+	}
+	envDB, appID, err := s.OpenEnvDB(ctx, envID)
+	if err != nil || envDB == nil {
+		return nil
+	}
+	var exists bool
+	if err := envDB.QueryRowContext(ctx, `SELECT to_regclass('delivery_parameter_versions') IS NOT NULL`).Scan(&exists); err != nil || !exists {
+		return nil
+	}
+	usable := func(value, tag string) bool {
+		return value != "" && tag != "1" && !strings.EqualFold(tag, "true") && !strings.HasPrefix(value, httpx.LegacySecretPrefix)
+	}
+	var out []ParamSuggestion
+	if len(globalKeys) > 0 {
+		rows, err := envDB.QueryContext(ctx, `SELECT DISTINCT ON (key_name) key_name,coalesce(key_value,''),coalesce(encrypt_tag,'')
+ FROM delivery_parameter_versions WHERE parameter_type='global' AND version_tag='last' AND appid IN ($1,$3,'ALL') AND key_name=ANY($2::text[])
+ ORDER BY key_name,(appid=$3) DESC,(appid=$1) DESC,last_updated_time DESC NULLS LAST,version_time DESC,id`, product, pq.Array(globalKeys), appID)
+		if err != nil {
+			return nil
+		}
+		for rows.Next() {
+			var key, value, tag string
+			if rows.Scan(&key, &value, &tag) == nil && usable(value, tag) {
+				out = append(out, ParamSuggestion{Key: key, Scope: "environment", Value: value, Source: "environment"})
+			}
+		}
+		rows.Close()
+	}
+	if len(serviceKeys) > 0 {
+		rows, err := envDB.QueryContext(ctx, `SELECT DISTINCT ON (mapping,key_name) coalesce(mapping,''),key_name,coalesce(key_value,''),coalesce(encrypt_tag,'')
+ FROM delivery_parameter_versions WHERE parameter_type='service' AND version_tag='last' AND coalesce(mapping,'')||'|'||key_name=ANY($1::text[])
+ ORDER BY mapping,key_name,last_updated_time DESC NULLS LAST,version_time DESC,id`, pq.Array(serviceKeys))
+		if err != nil {
+			return out
+		}
+		for rows.Next() {
+			var svc, key, value, tag string
+			if rows.Scan(&svc, &key, &value, &tag) == nil && usable(value, tag) {
+				out = append(out, ParamSuggestion{Key: key, Scope: "service", Service: svc, Value: value, Source: "service"})
+			}
+		}
+		rows.Close()
+	}
+	return out
 }

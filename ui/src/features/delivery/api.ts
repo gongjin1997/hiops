@@ -1,5 +1,5 @@
 // 交付管理接口与 React Query 封装（全部直连后端 /api/v1，不编造路径）。
-import type { AccountCandidateListResponse, ImportRequest, LiveWorkloadSpec, OverviewAttention, RegisterVersionScriptsRequest } from "@/api/schema";
+import type { AccountCandidateListResponse, ImportRequest, LiveWorkloadSpec, OverviewAttention, RegisterVersionScriptsRequest, ParamSuggestion } from "@/api/schema";
 import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useProjectIndex } from "@/lib/overview/projects";
 import { authKeys, type Me, type Navigation } from "@/lib/auth";
@@ -623,6 +623,9 @@ export interface ParamValueView {
   sensitive: boolean;
   hasValue: boolean;
   generated?: boolean;
+  // D-02: true when the value is only a prefill from the environment or
+  // service tab's own parameters and has not been saved to the plan.
+  suggested?: boolean;
   updatedAt?: string;
 }
 
@@ -645,6 +648,7 @@ export interface SitePlanView {
   parameters: ParamValueView[];
   certificates: SiteCertificate[];
   validationErrors?: string[];
+  suggestions?: ParamSuggestion[];
 }
 
 export interface PrecheckItem {

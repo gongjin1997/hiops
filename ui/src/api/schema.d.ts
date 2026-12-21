@@ -2571,6 +2571,14 @@ export interface ParamDefinition {
   type?: string;
 }
 
+export interface ParamSuggestion {
+  key?: string;
+  scope?: string;
+  service?: string;
+  source?: string;
+  value?: string;
+}
+
 export interface ParamValueInput {
   key: string;
   scope?: "environment" | "service";
@@ -3615,6 +3623,7 @@ export interface SiteSitePlanView {
   generatedHostParams?: Record<string, unknown>;
   parameters?: ParamValueView[];
   product?: string;
+  suggestions?: ParamSuggestion[];
   validationErrors?: string[];
   versionId?: string;
 }
