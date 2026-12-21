@@ -26,8 +26,7 @@ func init() {
 		Name:    "iam_shared_requests",
 		Schemas: schemas,
 		Operations: map[string]openapi.OperationOverride{
-			"POST /account/password": {RequestSchema: "IAMPasswordChangeRequest"},
-			"POST /me/password":      {RequestSchema: "IAMPasswordChangeRequest"},
+			"POST /me/password": {RequestSchema: "IAMPasswordChangeRequest"},
 		},
 	})
 }
@@ -83,7 +82,6 @@ func (s *Service) RegisterIdentity(m *http.ServeMux) {
 	})
 	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: "/login", Scope: httpx.ScopePublic, Summary: "本地账号密码登录", Request: IAMLoginRequest{}}, s.login)
 	s.registerDeclared(m, httpx.RouteSpec{NoRequestBody: true, Method: "POST", Pattern: "/logout", Scope: httpx.ScopePublic, Summary: "退出当前登录会话"}, s.logout)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: "/account/password", Scope: httpx.ScopeAuthenticated, Summary: "修改当前账号登录密码（兼容路径）", Request: IAMPasswordChangeRequest{}}, s.changePassword)
 	s.registerDeclared(m, httpx.RouteSpec{NoRequestBody: true, Method: "POST", Pattern: "/account/revoke", Scope: httpx.ScopeAuthenticated, Summary: "吊销当前账号全部登录会话"}, s.revokeSessions)
 	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/session", Scope: httpx.ScopeAuthenticated, Summary: "查询当前登录会话与密码策略状态"}, func(w http.ResponseWriter, r *http.Request) {
 		a, ok := s.Actor(w, r)

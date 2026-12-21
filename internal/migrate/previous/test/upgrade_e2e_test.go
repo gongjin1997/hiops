@@ -430,7 +430,7 @@ VALUES ('1.0.0', 'init.sql', 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 		return ""
 	}
 	chBody, _ := json.Marshal(map[string]string{"current": resetPass, "new": "UpgradedAdmin-NewPass!2026"})
-	chReq, err := http.NewRequest(http.MethodPost, ts.URL+"/api/v1/account/password", strings.NewReader(string(chBody)))
+	chReq, err := http.NewRequest(http.MethodPost, ts.URL+"/api/v1/me/password", strings.NewReader(string(chBody)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -442,7 +442,7 @@ VALUES ('1.0.0', 'init.sql', 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 	}
 	chResp.Body.Close()
 	if chResp.StatusCode != http.StatusOK {
-		t.Fatalf("POST /api/v1/account/password status=%d", chResp.StatusCode)
+		t.Fatalf("POST /api/v1/me/password status=%d", chResp.StatusCode)
 	}
 	// Password change revokes prior sessions (P4-02); log in again with the new password.
 	loginBody2, _ := json.Marshal(map[string]string{"username": "sample_admin", "password": "UpgradedAdmin-NewPass!2026"})

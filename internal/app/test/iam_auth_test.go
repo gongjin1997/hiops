@@ -14,6 +14,7 @@ import (
 	"fmt"
 	_ "github.com/lib/pq"
 	"golang.org/x/crypto/bcrypt"
+	"hiops/internal/testkit/previoushttp"
 
 	"hiops/internal/app"
 	"hiops/internal/httpx"
@@ -1458,7 +1459,7 @@ func TestProjectMembershipAndSessions(t *testing.T) {
 	do(c, "GET", "/environments/main/configs", nil, 401)
 	do(b, "POST", "/login", map[string]string{"username": "reader", "password": "reader-test-1298374"}, 200)
 	do(c, "POST", "/login", map[string]string{"username": "reader", "password": "reader-test-1298374"}, 200)
-	do(b, "POST", "/account/password", map[string]string{"current": "reader-test-1298374", "new": "Reader-Next-Pass-01"}, 200)
+	do(b, "POST", "/me/password", map[string]string{"current": "reader-test-1298374", "new": "Reader-Next-Pass-01"}, 200)
 	do(c, "GET", "/environments/main/configs", nil, 401)
 	do(b, "POST", "/login", map[string]string{"username": "reader", "password": "reader-test-1298374"}, 401)
 	do(b, "POST", "/login", map[string]string{"username": "reader", "password": "Reader-Next-Pass-01"}, 200)
@@ -1540,11 +1541,15 @@ func TestNativeAccountLifecycle(t *testing.T) {
 		}
 	}
 	read(do("GET", httpx.APIV1Prefix+"/accounts", nil, nil), 401, nil)
-	read(do("GET", httpx.LegacyPrefix+"/api/v1/ui/header/user", nil, nil), 401, nil)
-	var profile map[string]any
-	read(do("GET", httpx.LegacyPrefix+"/api/v1/ui/header/user", nil, admin), 200, &profile)
-	if profile["userId"] != "initial-admin" {
-		t.Fatal(profile["userId"])
+	read(do("GET", httpx.LegacyPrefix+"/api/v1/ui/header/user", nil, nil), 404, nil)
+	read(do("GET", httpx.LegacyPrefix+"/api/v1/ui/header/user", nil, admin), 404, nil)
+	read(do("GET", "/api/v1/me", nil, nil), 401, nil)
+	var profile struct {
+		User httpx.Actor `json:"user"`
+	}
+	read(do("GET", "/api/v1/me", nil, admin), 200, &profile)
+	if profile.User.ID != "initial-admin" {
+		t.Fatal(profile.User.ID)
 	}
 	type credentialResult struct {
 		Account           nativeAccount
@@ -2185,52 +2190,35 @@ func TestIAMRoutePermissionMatrix(t *testing.T) {
 		}
 	}
 
-	// 2b. Verify declared legacy write/read routes obey the exact same Z3 level matrix.
-	legacySpecs := s.RegisteredLegacyRoutes()
-	if len(legacySpecs) < 4 {
-		t.Fatalf("expected declared legacy routes, got %d", len(legacySpecs))
-	}
-	for _, spec := range legacySpecs {
-		target := substituteMatrixPath(spec.Pattern)
+	// Verify the retired read/write surface cannot be revived by any role.
+	for _, method := range []string{"GET", "POST", "PUT", "DELETE"} {
 		for _, a := range actors {
-			if a.bearer != "" {
-				continue
-			}
-			wantAllow := expectedMatrixAllow(spec, a.isPlatformAdmin, a.memberLevel, a.hasMember, a.authenticated)
-			var body []byte
-			if spec.Method == http.MethodPost || spec.Method == http.MethodPut || spec.Method == http.MethodPatch {
-				body = []byte(`{}`)
-			} else if spec.Method == http.MethodDelete {
-				body = []byte(`[]`)
-			}
-			req := httptest.NewRequest(spec.Method, target, bytes.NewReader(body))
-			if body != nil {
-				req.Header.Set("Content-Type", "application/json")
-			}
+			req := httptest.NewRequest(method, ops.BasicPrefix+"/script", nil)
 			if a.cookie != nil {
 				req.AddCookie(a.cookie)
 			}
+			if a.bearer != "" {
+				req.Header.Set("Authorization", "Bearer "+a.bearer)
+			}
 			rec := httptest.NewRecorder()
 			h.ServeHTTP(rec, req)
-			code := rec.Code
-			if !wantAllow {
-				if !a.authenticated {
-					if code != http.StatusUnauthorized {
-						t.Errorf("LEGACY MATRIX DENY (anonymous) %s %s: got %d, want 401 (body=%s)", spec.Method, spec.Pattern, code, rec.Body.String())
-					}
-					continue
-				}
-				if code != http.StatusForbidden && code != http.StatusNotFound {
-					t.Errorf("LEGACY MATRIX DENY (%s) %s %s: got %d, want 403/404 (body=%s)", a.label, spec.Method, spec.Pattern, code, rec.Body.String())
-				}
-				continue
-			}
-			if code == http.StatusUnauthorized || code == http.StatusForbidden || code >= 500 {
-				t.Errorf("LEGACY MATRIX ALLOW (%s) %s %s: got %d (body=%s)", a.label, spec.Method, spec.Pattern, code, rec.Body.String())
+			if rec.Code != 404 {
+				t.Errorf("retired scripts %s %s got %d", method, a.label, rec.Code)
 			}
 		}
 	}
-
+	// Script removal is a revocation in the current contract.
+	for method, path := range map[string]string{"GET": "/ops/scripts", "POST": "/ops/scripts", "PUT": "/ops/scripts/{scriptId}", "REVOKE": "/ops/scripts/{scriptId}/actions/revoke"} {
+		verb := method
+		if method == "REVOKE" {
+			verb = "POST"
+		}
+		if !slices.ContainsFunc(specs, func(spec httpx.RouteSpec) bool {
+			return spec.Method == verb && spec.Pattern == "/environments/{project}"+path
+		}) {
+			t.Errorf("missing script route in matrix %s %s", verb, path)
+		}
+	}
 	// Verify platform_admin WITHOUT any environment membership CAN access all environment routes (任务书 2.2 / Z3)!
 	for _, envRoute := range []string{
 		"/api/v1/environments/main/overview",
@@ -2368,21 +2356,19 @@ func TestZ3SimplifiedLevelAuthzAndPortalMappingPostgres(t *testing.T) {
 		t.Fatalf("unexpected read /me/permissions: %+v", rdPerms)
 	}
 
-	// 2. Legacy portal role mapping (Z3 #6): platform_admin -> admin, manage -> admin, operate/read -> default.
-	var portalPA, portalMgr, portalOp map[string]any
-	identityRequest(t, h, "GET", httpx.LegacyPrefix+"/system/api/login", nil, pAdminCookie, 200, &portalPA)
-	identityRequest(t, h, "GET", httpx.LegacyPrefix+"/system/api/login", nil, manageCookie, 200, &portalMgr)
-	identityRequest(t, h, "GET", httpx.LegacyPrefix+"/system/api/login", nil, operateCookie, 200, &portalOp)
-	if roleMap, _ := portalPA["currentRole"].(map[string]any); roleMap["roleCode"] != "admin" {
-		t.Fatalf("expected platform_admin legacy portal roleCode=admin, got %+v", portalPA["currentRole"])
+	// Check real effective privileges without relying on the old portal labels.
+	for _, test := range []struct {
+		cookie   *http.Cookie
+		level    string
+		platform bool
+	}{{pAdminCookie, "manage", true}, {manageCookie, "manage", false}, {operateCookie, "operate", false}, {readCookie, "read", false}} {
+		identityRequest(t, h, "GET", httpx.LegacyPrefix+"/system/api/login", nil, test.cookie, 404, nil)
+		var current mePermsResp
+		identityRequest(t, h, "GET", "/api/v1/me?environment=main", nil, test.cookie, 200, &current)
+		if current.Level != test.level || current.IsPlatformAdmin != test.platform {
+			t.Fatal("current session role", current)
+		}
 	}
-	if roleMap, _ := portalMgr["currentRole"].(map[string]any); roleMap["roleCode"] != "admin" {
-		t.Fatalf("expected manage legacy portal roleCode=admin, got %+v", portalMgr["currentRole"])
-	}
-	if roleMap, _ := portalOp["currentRole"].(map[string]any); roleMap["roleCode"] != "default" {
-		t.Fatalf("expected operate legacy portal roleCode=default, got %+v", portalOp["currentRole"])
-	}
-
 	// 3. Retired CMDB role endpoint remains 404.
 	identityRequest(t, h, "GET", httpx.LegacyPrefix+"/cmdb/api/authority/role", nil, adminCookie, 404, nil)
 }
@@ -2399,8 +2385,8 @@ func TestIAMNavigationAndMenuManagementNoVisibility(t *testing.T) {
 		"username": "admin", "password": "menu-iam-password-01",
 	}, nil, 200, nil))
 
-	// 1. Legacy menu visibility-options endpoint is retired (ISS-18): 401 unauth, 404 when authenticated.
-	identityRequest(t, h, "GET", httpx.LegacyPrefix+"/system/api/menu/visibility-options", nil, nil, 401, nil)
+	// 1. Legacy menu visibility-options endpoint is retired (ISS-18): 404 regardless of login.
+	identityRequest(t, h, "GET", httpx.LegacyPrefix+"/system/api/menu/visibility-options", nil, nil, 404, nil)
 	identityRequest(t, h, "GET", httpx.LegacyPrefix+"/system/api/menu/visibility-options", nil, adminCookie, 404, nil)
 
 	// 2. GET /api/v1/system/menus returns 55 canonical items (11 top-level + 44 second-level, including delivery.versions), no visibility field.
@@ -2564,9 +2550,9 @@ func TestSingleSourceAuthzAndFailClosedLoginPostgres(t *testing.T) {
 	}, adminCookie, 200, nil)
 	u1Cookie := loginAs("ss-user1", u1Pass)
 	identityRequest(t, h, "GET", "/api/v1/environments/main/overview", nil, u1Cookie, 200, nil)
-	identityRequest(t, h, "POST", ops.BasicPrefix+"/script", map[string]any{
-		"name": "ss-s1", "scriptType": "shell", "content": "echo ok",
-	}, u1Cookie, 200, nil)
+	identityRequest(t, h, "POST", "/api/v1/environments/main/ops/scripts", map[string]any{
+		"scriptName": "ss-s1", "type": "shell", "content": "echo ok",
+	}, u1Cookie, 201, nil)
 
 	identityRequest(t, h, "GET", "/api/v1/environments/main/bindings", nil, adminCookie, 404, nil)
 	identityRequest(t, h, "DELETE", "/api/v1/environments/main/bindings/any", nil, adminCookie, 404, nil)
@@ -2577,9 +2563,9 @@ func TestSingleSourceAuthzAndFailClosedLoginPostgres(t *testing.T) {
 	}
 	u1Cookie = loginAs("ss-user1", u1Pass)
 	identityRequest(t, h, "GET", "/api/v1/environments/main/overview", nil, u1Cookie, http.StatusNotFound, nil)
-	identityRequest(t, h, "POST", ops.BasicPrefix+"/script", map[string]any{
-		"name": "ss-s1-revoked", "scriptType": "shell", "content": "echo no",
-	}, u1Cookie, http.StatusForbidden, nil)
+	identityRequest(t, h, "POST", "/api/v1/environments/main/ops/scripts", map[string]any{
+		"scriptName": "ss-s1-revoked", "type": "shell", "content": "echo no",
+	}, u1Cookie, http.StatusNotFound, nil)
 
 	// Scenario 2 (Z7): Custom roles CRUD, groups CRUD, bindings CRUD, and narrowing policies return 404;
 	// read-only GET /system/roles returns builtin roles only; DELETE /members removes membership & mirrors cleanly.
@@ -2622,9 +2608,9 @@ func TestSingleSourceAuthzAndFailClosedLoginPostgres(t *testing.T) {
 	identityRequest(t, h, "POST", "/api/v1/environments/main/ops/scripts", map[string]any{
 		"scriptName": "ss-s2-v1-custom", "type": "shell", "content": "echo custom-v1",
 	}, u2Cookie, 201, nil)
-	identityRequest(t, h, "POST", ops.BasicPrefix+"/script", map[string]any{
-		"name": "ss-s2-custom", "scriptType": "shell", "content": "echo custom",
-	}, u2Cookie, 200, nil)
+	identityRequest(t, h, "POST", "/api/v1/environments/main/ops/scripts", map[string]any{
+		"scriptName": "ss-s2-custom", "type": "shell", "content": "echo custom",
+	}, u2Cookie, 201, nil)
 
 	var removeResp struct {
 		OK              bool                 `json:"ok"`
@@ -2643,9 +2629,9 @@ func TestSingleSourceAuthzAndFailClosedLoginPostgres(t *testing.T) {
 	identityRequest(t, h, "POST", "/api/v1/environments/main/ops/scripts", map[string]any{
 		"scriptName": "ss-s2-v1-revoked", "type": "shell", "content": "echo no",
 	}, u2Cookie, http.StatusNotFound, nil)
-	identityRequest(t, h, "POST", ops.BasicPrefix+"/script", map[string]any{
-		"name": "ss-s2-revoked", "scriptType": "shell", "content": "echo no",
-	}, u2Cookie, http.StatusForbidden, nil)
+	identityRequest(t, h, "POST", "/api/v1/environments/main/ops/scripts", map[string]any{
+		"scriptName": "ss-s2-revoked", "type": "shell", "content": "echo no",
+	}, u2Cookie, http.StatusNotFound, nil)
 
 	// Scenario 3 (Z7): Grant operate level via /members -> legacy operator endpoints allow and iam_memberships reflects operator/operate.
 	u3ID, u3Pass := provisionUser("ss-user3", false)
@@ -2657,9 +2643,9 @@ func TestSingleSourceAuthzAndFailClosedLoginPostgres(t *testing.T) {
 		t.Fatalf("expected iam_memberships role=operator level=operate, got %q/%q (err=%v)", u3ViewRole, u3ViewLevel, err)
 	}
 	u3Cookie := loginAs("ss-user3", u3Pass)
-	identityRequest(t, h, "POST", ops.BasicPrefix+"/script", map[string]any{
-		"name": "ss-s3-member-operate", "scriptType": "shell", "content": "echo ok",
-	}, u3Cookie, 200, nil)
+	identityRequest(t, h, "POST", "/api/v1/environments/main/ops/scripts", map[string]any{
+		"scriptName": "ss-s3-member-operate", "type": "shell", "content": "echo ok",
+	}, u3Cookie, 201, nil)
 
 	// Scenario 4 (Z7): Verify initial-admin, env creator, platform_admin revocation via PATCH /accounts/{id}
 	// (while retired DELETE /system/bindings/{id} returns 404), and AdminInitAccount.
@@ -3126,11 +3112,17 @@ func TestLegacyWriteRouteGuardAndMultiSubjectTypeMatrixPostgres(t *testing.T) {
 	h := s.Handler(nil)
 
 	// 1. Validate every declared legacy write route has a valid scope and valid code-defined permission.
-	legacySpecs := app.LegacyWriteRouteSpecs()
+	legacySpecs := previoushttp.LegacyWriteRouteSpecs()
 	if len(legacySpecs) < 100 {
 		t.Fatalf("expected comprehensive legacy write route registry (>=100 entries), got %d", len(legacySpecs))
 	}
 	for _, spec := range legacySpecs {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(spec.Method, substituteMatrixPath(spec.Pattern), nil))
+		if rec.Code != 404 {
+			t.Fatalf("retired write %s %s = %d", spec.Method, spec.Pattern, rec.Code)
+		}
+
 		if spec.Method == "" || spec.Pattern == "" || spec.Scope == "" {
 			t.Fatalf("incomplete legacy write spec: %+v", spec)
 		}
@@ -3237,8 +3229,8 @@ func TestLegacyWriteRouteGuardAndMultiSubjectTypeMatrixPostgres(t *testing.T) {
 	}
 	_ = tx.Rollback()
 
-	// 3. Test representative legacy write routes across user cookie, personal_token, and retired SA token.
-	callLegacy := func(method, target, body string, cookie *http.Cookie, bearer string) *httptest.ResponseRecorder {
+	// 3. Test representative current write routes across user cookie, personal_token, and retired SA token.
+	callWrite := func(method, target, body string, cookie *http.Cookie, bearer string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(method, target, strings.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")
 		if cookie != nil {
@@ -3252,24 +3244,24 @@ func TestLegacyWriteRouteGuardAndMultiSubjectTypeMatrixPostgres(t *testing.T) {
 		return rec
 	}
 
-	// Viewer denied on legacy delivery project write; operator PAT allowed past IAM; SA token rejected (401).
-	if rec := callLegacy("POST", httpx.LegacyPrefix+"/model/api/deploy/project", `{}`, viewerCookie, ""); rec.Code != http.StatusForbidden {
-		t.Fatalf("viewer expected 403 on legacy project create, got %d %s", rec.Code, rec.Body.String())
+	// Viewer denied on current delivery project write; operator PAT allowed past IAM; SA token rejected (401).
+	if rec := callWrite("POST", "/api/v1/environments/main/delivery/projects", `{}`, viewerCookie, ""); rec.Code != http.StatusForbidden {
+		t.Fatalf("viewer expected 403 on current project create, got %d %s", rec.Code, rec.Body.String())
 	}
-	if rec := callLegacy("POST", httpx.LegacyPrefix+"/model/api/deploy/project", `{}`, nil, patWrite.Token); rec.Code == http.StatusForbidden || rec.Code == http.StatusUnauthorized {
-		t.Fatalf("operator PAT must pass IAM on legacy project create, got %d %s", rec.Code, rec.Body.String())
+	if rec := callWrite("POST", "/api/v1/environments/main/delivery/projects", `{}`, nil, patWrite.Token); rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("operator PAT must pass IAM on current project create, got %d %s", rec.Code, rec.Body.String())
 	}
-	if rec := callLegacy("POST", httpx.LegacyPrefix+"/model/api/deploy/project", `{}`, nil, retiredSAToken); rec.Code != http.StatusUnauthorized {
-		t.Fatalf("service account token expected 401 on legacy project create, got %d %s", rec.Code, rec.Body.String())
+	if rec := callWrite("POST", "/api/v1/environments/main/delivery/projects", `{}`, nil, retiredSAToken); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("service account token expected 401 on current project create, got %d %s", rec.Code, rec.Body.String())
 	}
 	_ = patNarrow
 
-	// Operator (cookie or PAT) MUST be denied on legacy platform upgrade write (requires system.upgrade:execute).
-	if rec := callLegacy("POST", httpx.LegacyPrefix+"/model/api/platform/start", `{}`, opCookie, ""); rec.Code != http.StatusForbidden {
-		t.Fatalf("operate member expected 403 on legacy platform upgrade start, got %d %s", rec.Code, rec.Body.String())
+	// Operator (cookie or PAT) MUST be denied on current platform upgrade write (requires system.upgrade:execute).
+	if rec := callWrite("POST", "/api/v1/system/upgrades/actions/start", `{}`, opCookie, ""); rec.Code != http.StatusForbidden {
+		t.Fatalf("operate member expected 403 on current platform upgrade start, got %d %s", rec.Code, rec.Body.String())
 	}
-	if rec := callLegacy("POST", httpx.LegacyPrefix+"/model/api/platform/start", `{}`, nil, patWrite.Token); rec.Code != http.StatusForbidden {
-		t.Fatalf("operate PAT expected 403 on legacy platform upgrade start, got %d %s", rec.Code, rec.Body.String())
+	if rec := callWrite("POST", "/api/v1/system/upgrades/actions/start", `{}`, nil, patWrite.Token); rec.Code != http.StatusForbidden {
+		t.Fatalf("operate PAT expected 403 on current platform upgrade start, got %d %s", rec.Code, rec.Body.String())
 	}
 
 	// 4. Write operation via personal_token on /api/v1 must record signed audit with exact subject, object, action.
@@ -3694,7 +3686,7 @@ VALUES ('legacy-pending','legacy-pending','待激活历史账号','pending-activ
 // TestP520Item2PasswordStatusReadFailureFailClosedPostgres verifies P5-20 #2 fail-closed protection
 // across auth_policy.passwordStatus, authz.AuthorizeMiddleware, identity.login / /session, and rbac_api.handleMeProfile
 // in an isolated PostgreSQL schema:
-//   - Necessary forced-change exemptions (/bootstrap, /me, /session, /me/password, /account/password, /logout, /account/revoke) work,
+//   - Necessary forced-change exemptions (/bootstrap, /me, /session, /me/password, /logout, /account/revoke) work,
 //     while non-exempt routes (/environments/main/overview, /me/navigation, /me/permissions, /ui/header/*, /me/tokens, /me/mfa/setup, /me/sessions) return 403;
 //   - On any passwordStatus read error (iam_users.password_updated_at fault, iam_mfa fault, or iam_auth_settings fault),
 //     protected routes, /session, /me, and /login all fail closed (HTTP 500, sanitized, never fake healthy 200);
@@ -3832,7 +3824,10 @@ func TestP520Item2PasswordStatusReadFailureFailClosedPostgres(t *testing.T) {
 		t.Fatalf("expected /session mustChangePassword=true, got %+v (%v)", sessResp, err)
 	}
 
-	// All non-exempt routes (business, nav, permissions, header, tokens, MFA, sessions) are blocked by the password-change gate (403).
+	for _, path := range []string{"/api/v1/ui/header/user", "/api/v1/ui/header/apps"} {
+		reqFrom("198.51.100.10", "GET", path, nil, &firstAuth, 404)
+	}
+	// All non-exempt routes (business, nav, permissions, environments, tokens, MFA, sessions) are blocked by the password-change gate (403).
 	for _, blocked := range []struct {
 		method, path string
 		body         any
@@ -3840,8 +3835,8 @@ func TestP520Item2PasswordStatusReadFailureFailClosedPostgres(t *testing.T) {
 		{"GET", "/api/v1/environments/main/overview", nil},
 		{"GET", "/api/v1/me/navigation?environment=main", nil},
 		{"GET", "/api/v1/me/permissions?environment=main", nil},
-		{"GET", "/api/v1/ui/header/user", nil},
-		{"GET", "/api/v1/ui/header/apps", nil},
+		{"GET", "/api/v1/environments", nil},
+		{"GET", "/api/v1/environments/main/nodes", nil},
 		{"POST", "/api/v1/me/tokens", map[string]any{"name": "blocked-token"}},
 		{"POST", "/api/v1/me/mfa/setup", nil},
 		{"GET", "/api/v1/me/sessions", nil},
@@ -3852,13 +3847,13 @@ func TestP520Item2PasswordStatusReadFailureFailClosedPostgres(t *testing.T) {
 		}
 	}
 
-	// Legacy password change alias (/account/password) is also exempt from the forced-change gate
-	// (wrong current password reaches changePassword handler "当前密码不匹配" rather than the gate message).
-	aliasResp := reqFrom("198.51.100.10", "POST", "/api/v1/account/password", map[string]string{
+	// Only the current password endpoint is exempt from the forced-change gate.
+	reqFrom("198.51.100.10", "POST", "/api/v1/account/password", nil, &firstAuth, 404)
+	changeResp := reqFrom("198.51.100.10", "POST", "/api/v1/me/password", map[string]string{
 		"current": "Wrong-Current-Pass!1", "new": "GateUser-AliasPass!2026",
 	}, &firstAuth, 403)
-	if !strings.Contains(aliasResp.Body.String(), "当前密码不匹配") {
-		t.Fatalf("/account/password expected changePassword handler response, got: %s", aliasResp.Body.String())
+	if !strings.Contains(changeResp.Body.String(), "当前密码不匹配") {
+		t.Fatalf("/me/password expected changePassword handler response, got: %s", changeResp.Body.String())
 	}
 
 	// Sign-out exemptions (/account/revoke and /logout) succeed and invalidate sessions.
@@ -3990,8 +3985,8 @@ func TestP520Item2PasswordStatusReadFailureFailClosedPostgres(t *testing.T) {
 		"/api/v1/environments/main/overview",
 		"/api/v1/me/navigation?environment=main",
 		"/api/v1/me/permissions?environment=main",
-		"/api/v1/ui/header/user",
-		"/api/v1/ui/header/apps",
+		"/api/v1/environments",
+		"/api/v1/environments/main/nodes",
 		"/api/v1/me/sessions",
 	} {
 		reqFrom("198.51.100.21", "GET", p, nil, &okAuth, 200)

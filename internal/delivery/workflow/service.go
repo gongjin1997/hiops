@@ -39,15 +39,15 @@ type CheckOutcome struct {
 
 // Options configures the Track-2 delivery workflow service.
 type Options struct {
-	DB                *sql.DB
-	CredentialKey     string
-	VersionService    *version.Service
-	SiteService       *site.Service
-	ExecutionService  *execution.Service
-	Routes            *httpx.RouteRegistry
-	LegacyAPIV1Prefix string
-	ProjectAuth       func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool)
-	ActorAuth         func(http.ResponseWriter, *http.Request) (httpx.Actor, bool)
+	DB               *sql.DB
+	CredentialKey    string
+	VersionService   *version.Service
+	SiteService      *site.Service
+	ExecutionService *execution.Service
+	Routes           *httpx.RouteRegistry
+
+	ProjectAuth func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool)
+	ActorAuth   func(http.ResponseWriter, *http.Request) (httpx.Actor, bool)
 	// VerifyProtectedTargets validates that every target host in the plan belongs
 	// to this environment. Optional during bootstrap; enforced when set.
 	VerifyProtectedTargets func(ctx context.Context, envID, projectID, planDigest string, hosts []string) error

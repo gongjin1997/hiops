@@ -170,12 +170,12 @@ type ParamHistoryItem struct {
 
 // API serves canonical /api/v1/environments/{project}/delivery/params/* routes (P5-24 G04 & K02).
 type API struct {
-	ControlDB         *sql.DB
-	CredentialKey     string
-	Routes            *httpx.RouteRegistry
-	LegacyAPIV1Prefix string
-	EnvDB             func(ctx context.Context, project string) (*sql.DB, func(), error)
-	ProjectAuth       func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool)
+	ControlDB     *sql.DB
+	CredentialKey string
+	Routes        *httpx.RouteRegistry
+
+	EnvDB       func(ctx context.Context, project string) (*sql.DB, func(), error)
+	ProjectAuth func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool)
 }
 
 // RegisterRoutes mounts all G04 delivery parameter & history /api/v1 routes.
@@ -184,7 +184,7 @@ func (a API) RegisterRoutes(m *http.ServeMux) {
 		return
 	}
 	reg := func(spec httpx.RouteSpec, h http.HandlerFunc) {
-		httpx.RegisterAPI(m, a.Routes, a.LegacyAPIV1Prefix, spec, h)
+		httpx.RegisterAPI(m, a.Routes, spec, h)
 	}
 
 	// Environment (global) parameters

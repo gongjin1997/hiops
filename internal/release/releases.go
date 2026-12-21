@@ -32,10 +32,9 @@ import (
 
 // Service owns catalog (nodes, configs, artifacts), releases, changes, SSE events, and host software packages.
 type Service struct {
-	DB                      *sql.DB
-	Routes                  *httpx.RouteRegistry
-	LegacyAPIV1Prefix       string
-	LegacyAgentPrefix       string
+	DB     *sql.DB
+	Routes *httpx.RouteRegistry
+
 	SoftwarePackageRoot     string
 	CredentialKey           string
 	WithEnvTables           func(ctx context.Context, tx *sql.Tx, project string, createIfMissing bool, fn func() error) error
@@ -227,19 +226,19 @@ type ReleaseTarget struct {
 }
 
 func (s *Service) RegisterRoutes(mux *http.ServeMux) {
-	httpx.RegisterAPI(mux, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Request: []byte{}, RequestMediaType: "application/octet-stream", AdditionalMediaTypes: []string{"application/gzip"}, Method: "PUT", Pattern: "/environments/{project}/software-packages/{sha512}", Permission: perm.PermOpsSoftwareWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "上传主机软件包归档文件"}, s.uploadHostSoftwareArchive)
-	httpx.HandleAgentRoute(mux, s.LegacyAgentPrefix, "GET", agentproto.TaskPattern+agentproto.TaskSoftwarePackage, s.downloadHostSoftwareArchive)
-	httpx.RegisterAPI(mux, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: "/environments/{project}/releases", Permission: perm.PermReleaseRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "查询软件发布列表"}, s.listReleases)
-	httpx.RegisterAPI(mux, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Response: ReleaseRecord{}, Method: "POST", Pattern: "/environments/{project}/releases", Permission: perm.PermReleaseExecute, Scope: httpx.ScopeApplication, EnvParam: "project", Summary: "发起软件发布", Request: ReleaseInput{}}, s.createRelease)
-	httpx.RegisterAPI(mux, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Response: ReleaseRecord{}, Method: "GET", Pattern: "/environments/{project}/releases/{release}", Permission: perm.PermReleaseRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "获取软件发布详情"}, s.getRelease)
-	httpx.RegisterAPI(mux, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Response: ReleaseRecord{}, NoRequestBody: true, Method: "POST", Pattern: "/environments/{project}/releases/{release}/cancel", Permission: perm.PermReleaseExecute, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "取消软件发布"}, s.cancelRelease)
-	httpx.RegisterAPI(mux, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Response: ReleaseRecord{}, Method: "POST", Pattern: "/environments/{project}/releases/{release}/retry", Permission: perm.PermReleaseExecute, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "重试软件发布失败或已取消节点", Request: ReleaseActionConfirmRequest{}}, s.retryRelease)
-	httpx.RegisterAPI(mux, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Response: ReleaseRecord{}, Method: "POST", Pattern: "/environments/{project}/releases/{release}/rollback", Permission: perm.PermReleaseRollback, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "回滚软件发布到上一安装版本", Request: ReleaseActionConfirmRequest{}}, s.rollbackRelease)
-	httpx.HandleAgentRoute(mux, s.LegacyAgentPrefix, "POST", agentproto.ReleaseClaimPath, s.claimReleaseTask)
-	httpx.HandleAgentRoute(mux, s.LegacyAgentPrefix, "POST", agentproto.HeartbeatPath, s.heartbeatReleaseAgent)
-	httpx.HandleAgentRoute(mux, s.LegacyAgentPrefix, "POST", agentproto.InventoryPath, s.RecordAgentInventory)
-	httpx.HandleAgentRoute(mux, s.LegacyAgentPrefix, "GET", agentproto.TaskPattern+agentproto.TaskArtifact, s.downloadReleaseArtifact)
-	httpx.HandleAgentRoute(mux, s.LegacyAgentPrefix, "POST", agentproto.TaskPattern+agentproto.TaskReport, s.reportReleaseTask)
+	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Request: []byte{}, RequestMediaType: "application/octet-stream", AdditionalMediaTypes: []string{"application/gzip"}, Method: "PUT", Pattern: "/environments/{project}/software-packages/{sha512}", Permission: perm.PermOpsSoftwareWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "上传主机软件包归档文件"}, s.uploadHostSoftwareArchive)
+	httpx.HandleAgentRoute(mux, "GET", agentproto.TaskPattern+agentproto.TaskSoftwarePackage, s.downloadHostSoftwareArchive)
+	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: "/environments/{project}/releases", Permission: perm.PermReleaseRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "查询软件发布列表"}, s.listReleases)
+	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Response: ReleaseRecord{}, Method: "POST", Pattern: "/environments/{project}/releases", Permission: perm.PermReleaseExecute, Scope: httpx.ScopeApplication, EnvParam: "project", Summary: "发起软件发布", Request: ReleaseInput{}}, s.createRelease)
+	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Response: ReleaseRecord{}, Method: "GET", Pattern: "/environments/{project}/releases/{release}", Permission: perm.PermReleaseRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "获取软件发布详情"}, s.getRelease)
+	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Response: ReleaseRecord{}, NoRequestBody: true, Method: "POST", Pattern: "/environments/{project}/releases/{release}/cancel", Permission: perm.PermReleaseExecute, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "取消软件发布"}, s.cancelRelease)
+	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Response: ReleaseRecord{}, Method: "POST", Pattern: "/environments/{project}/releases/{release}/retry", Permission: perm.PermReleaseExecute, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "重试软件发布失败或已取消节点", Request: ReleaseActionConfirmRequest{}}, s.retryRelease)
+	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Response: ReleaseRecord{}, Method: "POST", Pattern: "/environments/{project}/releases/{release}/rollback", Permission: perm.PermReleaseRollback, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "回滚软件发布到上一安装版本", Request: ReleaseActionConfirmRequest{}}, s.rollbackRelease)
+	httpx.HandleAgentRoute(mux, "POST", agentproto.ReleaseClaimPath, s.claimReleaseTask)
+	httpx.HandleAgentRoute(mux, "POST", agentproto.HeartbeatPath, s.heartbeatReleaseAgent)
+	httpx.HandleAgentRoute(mux, "POST", agentproto.InventoryPath, s.RecordAgentInventory)
+	httpx.HandleAgentRoute(mux, "GET", agentproto.TaskPattern+agentproto.TaskArtifact, s.downloadReleaseArtifact)
+	httpx.HandleAgentRoute(mux, "POST", agentproto.TaskPattern+agentproto.TaskReport, s.reportReleaseTask)
 }
 
 const releaseColumns = `id,project_id,name,application,environment,artifact_id,artifact_name,artifact_version,

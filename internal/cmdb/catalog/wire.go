@@ -94,12 +94,12 @@ type service struct {
 
 // NativeConfig holds dependencies shared by native CMDB routes (region rules, host lifecycle, inventory).
 type NativeConfig struct {
-	DB                *sql.DB
-	Routes            *httpx.RouteRegistry
-	LegacyAPIV1Prefix string
-	ProjectAuth       func(w http.ResponseWriter, r *http.Request, minRole string) (httpx.Actor, bool)
-	LegacyAppID       func() string
-	OpenScopedAppDB   func(ctx context.Context, project string) (*sql.DB, string, error)
+	DB     *sql.DB
+	Routes *httpx.RouteRegistry
+
+	ProjectAuth     func(w http.ResponseWriter, r *http.Request, minRole string) (httpx.Actor, bool)
+	LegacyAppID     func() string
+	OpenScopedAppDB func(ctx context.Context, project string) (*sql.DB, string, error)
 }
 
 type NativeService = NativeConfig

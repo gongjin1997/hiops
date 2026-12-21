@@ -16,12 +16,12 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"hiops/internal/delivery"
 	"hiops/internal/delivery/preparation"
 	"hiops/internal/delivery/specification"
 	"hiops/internal/delivery/wire"
 	"hiops/internal/httpx"
 	"hiops/internal/objectstore"
+	delivery "hiops/internal/testkit/trackone"
 )
 
 func buildZipBombXLSX(t *testing.T, uncompressedSize int, spoofHeader bool) []byte {

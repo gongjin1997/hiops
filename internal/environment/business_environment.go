@@ -35,7 +35,7 @@ func IsLegacyDocumentPath(p string) bool {
 // environment in their URL or in the same-origin referring document.
 func RequestedBusinessEnvironment(r *http.Request) (string, bool) {
 	query, present := pageEnvironmentInQuery(r.URL.RawQuery)
-	if values := httpx.EnvironmentHeaderValues(r.Header); len(values) > 0 {
+	if values := r.Header.Values(httpx.CanonicalEnvHeader); len(values) > 0 {
 		if len(values) != 1 || !ValidPageEnvironment(values[0]) || present && values[0] != query {
 			return "", true
 		}

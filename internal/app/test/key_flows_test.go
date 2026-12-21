@@ -79,7 +79,7 @@ func keyFlowClaimAndSucceed(t *testing.T, h http.Handler, nodeID, token string) 
 
 // 关键流程 13：工程的导入导出（建工程与阶段数据 -> 导出 JSON -> 导回新工程并核对）
 func TestKeyFlowDeliveryProjectExportImportPostgres(t *testing.T) {
-	_, h := projectionServer(t, Options{LegacyAppID: "keyflow-export"})
+	_, h := previousProjection(t, Options{LegacyAppID: "keyflow-export"})
 	admin := loginProjectionUser(t, h, "admin")
 	projectAPI := wire.Prefix
 
@@ -148,7 +148,7 @@ func TestKeyFlowDeliveryProjectExportImportPostgres(t *testing.T) {
 
 // 关键流程 2：模板部署与堆栈（创建本地模板 -> 发起部署生成堆栈 -> 查日志与状态）
 func TestKeyFlowTemplateDeployAndStackPostgres(t *testing.T) {
-	_, h := projectionServer(t, Options{LegacyAppID: "keyflow-deploy"})
+	_, h := previousProjection(t, Options{LegacyAppID: "keyflow-deploy"})
 	admin := loginProjectionUser(t, h, "admin")
 	appDeployAPI := contract.ServicePrefix
 
@@ -190,7 +190,7 @@ func TestKeyFlowTemplateDeployAndStackPostgres(t *testing.T) {
 
 // 关键流程 11：运行组同步（两个成员模板通过 startStep/sleepStep 跨成员同步执行）
 func TestKeyFlowRunGroupSyncPostgres(t *testing.T) {
-	_, h := projectionServer(t, Options{LegacyAppID: "keyflow-rungroup"})
+	_, h := previousProjection(t, Options{LegacyAppID: "keyflow-rungroup"})
 	admin := loginProjectionUser(t, h, "admin")
 	appDeployAPI := contract.ServicePrefix
 

@@ -108,7 +108,7 @@ func TestLegacyMaintenanceUsesCalendarAndPreservesCurrentRows(t *testing.T) {
 	if did, e := s.EnvironmentService().MaintainLegacyDataAt(context.Background(), now.AddDate(0, -1, 0)); e != nil || did {
 		t.Fatal("clock regression replay", did, e)
 	}
-	h := s.Handler(nil)
+	h := historicalHandler(t, s, nil)
 	admin := loginProjectionUser(t, h, "admin")
 	var env environment.SystemEnvironmentView
 	identityRequest(t, h, "POST", testSystemEnvironments, httpx.PortalInput{"name": "归档隔离", "class": "staging"}, admin, 201, &env)

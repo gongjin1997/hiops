@@ -7,7 +7,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"net/http"
-	"strings"
 
 	"hiops/internal/httpx"
 	iamperm "hiops/internal/iam/perm"
@@ -418,11 +417,11 @@ func (s *Service) writePermVersionHeader(w http.ResponseWriter, r *http.Request,
 // isSecurityGateExemptRoute lists only the routes strictly required during
 // forced password change (P5-20 #2 / docs/design/页面设计.md 7.9):
 // login/logout bootstrap, reading forced-change state (/me, /session),
-// changing password (/me/password, /account/password), and signing out (/logout, /account/revoke).
+// changing password (/me/password), and signing out (/logout, /account/revoke).
 func isSecurityGateExemptRoute(pattern string) bool {
 	switch pattern {
 	case "/bootstrap", "/login", "/logout", "/session",
-		"/account/password", "/account/revoke",
+		"/account/revoke",
 		"/me", "/me/password":
 		return true
 	}
@@ -596,20 +595,6 @@ func (s *Service) AuthorizeMiddleware(spec httpx.RouteSpec, next http.HandlerFun
 		}
 		if envID == "" {
 			envID = r.PathValue("env")
-		}
-		if envID == "" && spec.LegacyActiveEnv {
-			if h := strings.TrimSpace(r.Header.Get(httpx.CanonicalEnvHeader)); h != "" {
-				envID = h
-			} else if h := strings.TrimSpace(r.Header.Get(httpx.LegacyEnvHeader)); h != "" {
-				envID = h
-			} else if s.ActiveEnvironment != nil {
-				if resolved, aErr := s.ActiveEnvironment(r, actor.ID); aErr == nil && resolved != "" {
-					envID = resolved
-				}
-			}
-			if envID == "" && s.LegacyProject != nil {
-				envID = s.LegacyProject()
-			}
 		}
 		if envID == "" {
 			s.writePermVersionHeader(w, r, actor)

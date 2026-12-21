@@ -96,7 +96,7 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 		return
 	}
 	reg := func(spec httpx.RouteSpec, h http.HandlerFunc) {
-		httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, spec, h)
+		httpx.RegisterAPI(m, s.Routes, spec, h)
 	}
 	// Scenario catalog
 	reg(httpx.RouteSpec{

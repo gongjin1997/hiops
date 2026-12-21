@@ -134,7 +134,7 @@ func TestSampleProductFixtureAndManifestIntegrity(t *testing.T) {
 // Track-1 manual-bookkeeping gaps to be replaced by P5-15..P5-18 & P5-03.
 func TestScenario1FullDeployBaselinePostgres(t *testing.T) {
 	ctx := context.Background()
-	h := sampleproduct.NewClusterHarness(t, 3)
+	h := sampleproduct.NewPreviousClusterHarness(t, 3)
 	h.AllowLocalOutbound()
 
 	built, err := sampleproduct.BuildVersion(h.KitRoot, "1.0.0", sampleproduct.BuildOptions{
@@ -401,7 +401,7 @@ func TestScenario1FullDeployBaselinePostgres(t *testing.T) {
 //   - Concurrent full service check + real agent heartbeats + software release with zero PG deadlocks
 func TestScenario4FailureRecoveryAndConcurrencyPostgres(t *testing.T) {
 	ctx := context.Background()
-	h := sampleproduct.NewClusterHarness(t, 3)
+	h := sampleproduct.NewPreviousClusterHarness(t, 3)
 	h.AllowLocalOutbound()
 
 	execUser := sampleproduct.CurrentOSUser(t)

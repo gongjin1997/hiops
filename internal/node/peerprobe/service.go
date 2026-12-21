@@ -15,13 +15,11 @@ const (
 )
 
 type Service struct {
-	DB                *sql.DB
-	RootDB            *sql.DB
-	IAM               *iam.Service
-	Routes            *httpx.RouteRegistry
-	Release           *release.Service
-	LegacyAPIV1Prefix string
-	LegacyAgentPrefix string
+	DB      *sql.DB
+	RootDB  *sql.DB
+	IAM     *iam.Service
+	Routes  *httpx.RouteRegistry
+	Release *release.Service
 }
 
 func (s *Service) controlDB() *sql.DB {
@@ -32,5 +30,5 @@ func (s *Service) controlDB() *sql.DB {
 }
 
 func (s *Service) handleAgentRoute(m *http.ServeMux, method, path string, h http.HandlerFunc) {
-	httpx.HandleAgentRoute(m, s.LegacyAgentPrefix, method, path, h)
+	httpx.HandleAgentRoute(m, method, path, h)
 }

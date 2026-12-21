@@ -1,8 +1,10 @@
-package kitting
+package trackone
 
 import (
+	"context"
 	"database/sql"
 	"errors"
+	"hiops/internal/delivery/kitting"
 	"net/http"
 	"strings"
 	"time"
@@ -72,14 +74,14 @@ func (s service) pushProductKitting(r *http.Request, input wire.Object, opts wir
 	}
 	defer tx.Rollback()
 	projectName := name + "_" + time.Now().Format("20060102150405")
-	found, err := wire.ProjectExists(ctx, tx, projectName, "")
+	found, err := ProjectExists(ctx, tx, projectName, "")
 	if err != nil {
 		return wire.Result{}, err
 	}
 	if found {
 		return wire.Result{}, wire.RuleArgumentError("请求的推送工程已存在")
 	}
-	id, err := wire.CreateProject(ctx, tx, wire.Object{
+	id, err := CreateProject(ctx, tx, wire.Object{
 		"name": projectName, "version": version, "type": "deploy", "stage": "4",
 		"description": "外部服务调用制品推送 API",
 	}, wire.Actor(r), nil)
@@ -115,7 +117,7 @@ func (s service) pushProductKitting(r *http.Request, input wire.Object, opts wir
 	if err = catalog.StoreResolvedKitting(ctx, tx, id, meta, parsed.Items); err != nil {
 		return wire.Result{}, err
 	}
-	if _, err = queueKittingMove(tx, r, opts, id, "", version, "push"); err != nil {
+	if _, err = kitting.QueueKittingMove(tx, r, opts, id, "", version, "push"); err != nil {
 		return wire.Result{}, err
 	}
 	return wire.Success(wire.Object{"projectId": id, "name": name, "version": version, "jsonPath": key, "serviceFilters": input["serviceFilters"], "serviceConfigs": keys}), tx.Commit()
@@ -156,4 +158,29 @@ func readKittingServiceConfigs(r *http.Request, opts wire.Options, version strin
 		files = append(files, file)
 	}
 	return data, files, nil
+}
+
+func CreateProject(ctx context.Context, tx *sql.Tx, in wire.Object, user string, track wire.Object) (string, error) {
+	id, err := wire.NewID()
+	if err != nil {
+		return "", err
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO delivery_projects(id,name,version,env_config_path,type,stage,stage_status,status,created_by,created_time,last_updated_by,last_updated_time,description) VALUES($1,$2,$3,$4,$5,$6,$7,'create',$8,clock_timestamp(),$8,clock_timestamp(),$9)`, id, in["name"], in["version"], in["envConfigPath"], in["type"], in["stage"], in["stageStatus"], user, in["description"])
+	if err != nil {
+		return "", err
+	}
+	if track == nil {
+		track = wire.EmptyObj()
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO delivery_project_progresses(id,global_param_from,global_param_to,deploy_preparation,deploy_state,deploy_check,deploy_option_track,operate_history,created_by,created_time,last_updated_by,last_updated_time) VALUES($1,'{}','{}','{}','{}','{}',$2,'[]',$3,clock_timestamp(),$3,clock_timestamp())`, id, wire.Document(track), user)
+	return id, err
+}
+
+func ProjectExists(ctx context.Context, tx *sql.Tx, name, id string) (bool, error) {
+	if _, err := tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock(hashtext($1))", "legacy-delivery-name/"+name); err != nil {
+		return false, err
+	}
+	var yes bool
+	err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM delivery_projects WHERE name=$1 AND id<>$2)", name, id).Scan(&yes)
+	return yes, err
 }

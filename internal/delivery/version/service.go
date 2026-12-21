@@ -38,11 +38,11 @@ type Options struct {
 	DefaultPublicKey  ed25519.PublicKey
 	RequireSignature  bool
 	Routes            *httpx.RouteRegistry
-	LegacyAPIV1Prefix string
-	AccountAdmin      func(w http.ResponseWriter, r *http.Request) (httpx.Actor, bool)
-	ActorAuth         func(w http.ResponseWriter, r *http.Request) (httpx.Actor, bool)
-	ProjectAuth       func(w http.ResponseWriter, r *http.Request, minRole string) (httpx.Actor, bool)
-	OpenEnvDB         func(ctx context.Context, envID string) (*sql.DB, string, error)
+
+	AccountAdmin func(w http.ResponseWriter, r *http.Request) (httpx.Actor, bool)
+	ActorAuth    func(w http.ResponseWriter, r *http.Request) (httpx.Actor, bool)
+	ProjectAuth  func(w http.ResponseWriter, r *http.Request, minRole string) (httpx.Actor, bool)
+	OpenEnvDB    func(ctx context.Context, envID string) (*sql.DB, string, error)
 
 	// OnBeforeCopyArtifact is an optional test hook invoked before copying each artifact in ImportManifestV2 (B16).
 	OnBeforeCopyArtifact func(index int, a ArtifactEntry) error
@@ -64,11 +64,11 @@ type Service struct {
 	DefaultPublicKey  ed25519.PublicKey
 	RequireSignature  bool
 	Routes            *httpx.RouteRegistry
-	LegacyAPIV1Prefix string
-	AccountAdmin      func(w http.ResponseWriter, r *http.Request) (httpx.Actor, bool)
-	ActorAuth         func(w http.ResponseWriter, r *http.Request) (httpx.Actor, bool)
-	ProjectAuth       func(w http.ResponseWriter, r *http.Request, minRole string) (httpx.Actor, bool)
-	OpenEnvDB         func(ctx context.Context, envID string) (*sql.DB, string, error)
+
+	AccountAdmin func(w http.ResponseWriter, r *http.Request) (httpx.Actor, bool)
+	ActorAuth    func(w http.ResponseWriter, r *http.Request) (httpx.Actor, bool)
+	ProjectAuth  func(w http.ResponseWriter, r *http.Request, minRole string) (httpx.Actor, bool)
+	OpenEnvDB    func(ctx context.Context, envID string) (*sql.DB, string, error)
 
 	// OnBeforeCopyArtifact is an optional test hook invoked before copying each artifact in ImportManifestV2 (B16).
 	OnBeforeCopyArtifact func(index int, a ArtifactEntry) error
@@ -89,7 +89,6 @@ func NewService(opts Options) *Service {
 		DefaultPublicKey:     opts.DefaultPublicKey,
 		RequireSignature:     opts.RequireSignature,
 		Routes:               opts.Routes,
-		LegacyAPIV1Prefix:    opts.LegacyAPIV1Prefix,
 		AccountAdmin:         opts.AccountAdmin,
 		ActorAuth:            opts.ActorAuth,
 		ProjectAuth:          opts.ProjectAuth,

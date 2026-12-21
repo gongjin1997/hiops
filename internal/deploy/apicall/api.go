@@ -48,8 +48,8 @@ type EnvScope struct {
 
 // APIService serves environment-scoped API call rule management endpoints.
 type APIService struct {
-	Routes             *httpx.RouteRegistry
-	LegacyAPIV1Prefix  string
+	Routes *httpx.RouteRegistry
+
 	ProjectAuth        func(w http.ResponseWriter, r *http.Request, minRole string) (httpx.Actor, bool)
 	OpenEnvScope       func(ctx context.Context, project string) (EnvScope, func(), error)
 	ReadOutboundPolicy func(ctx context.Context) (outbound.Policy, error)
@@ -77,10 +77,10 @@ func (s APIService) checkOutboundAdmission(ctx context.Context, prefix string) e
 }
 
 func (s APIService) RegisterRoutes(m *http.ServeMux) {
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: http.MethodGet, Pattern: "/environments/{project}/api-call-rules", Permission: perm.PermEnvSettingsRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "deploy", Summary: "查询接口调用规则列表"}, s.listAPICallRules)
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: http.MethodPost, Pattern: "/environments/{project}/api-call-rules", Permission: perm.PermEnvSettingsWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "deploy", Summary: "新建接口调用规则", Request: APICallRuleInput{}, Response: APICallRule{}}, s.createAPICallRule)
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: http.MethodPut, Pattern: "/environments/{project}/api-call-rules/{ruleId}", Permission: perm.PermEnvSettingsWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "deploy", Summary: "更新接口调用规则", Request: APICallRuleInput{}, Response: APICallRule{}}, s.updateAPICallRule)
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: http.MethodDelete, Pattern: "/environments/{project}/api-call-rules/{ruleId}", Permission: perm.PermEnvSettingsWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "deploy", Summary: "删除接口调用规则"}, s.deleteAPICallRule)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: http.MethodGet, Pattern: "/environments/{project}/api-call-rules", Permission: perm.PermEnvSettingsRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "deploy", Summary: "查询接口调用规则列表"}, s.listAPICallRules)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: http.MethodPost, Pattern: "/environments/{project}/api-call-rules", Permission: perm.PermEnvSettingsWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "deploy", Summary: "新建接口调用规则", Request: APICallRuleInput{}, Response: APICallRule{}}, s.createAPICallRule)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: http.MethodPut, Pattern: "/environments/{project}/api-call-rules/{ruleId}", Permission: perm.PermEnvSettingsWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "deploy", Summary: "更新接口调用规则", Request: APICallRuleInput{}, Response: APICallRule{}}, s.updateAPICallRule)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: http.MethodDelete, Pattern: "/environments/{project}/api-call-rules/{ruleId}", Permission: perm.PermEnvSettingsWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "deploy", Summary: "删除接口调用规则"}, s.deleteAPICallRule)
 }
 
 func apiCallRequestID(w http.ResponseWriter, r *http.Request) string {

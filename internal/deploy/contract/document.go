@@ -488,7 +488,7 @@ func IsRead(r *http.Request) bool {
 	case Prefix + "/query", GroupPrefix + "/query", GroupPrefix + "/jobStack",
 		FilePrefix + "/clearModelFiles", FilePrefix + "/queryOpsManFiles",
 		StackPrefix + "/queryGroup", StackPrefix + "/queryStack", StackPrefix + "/queryStackLog",
-		DeployPrefix + "/queryConfigs", DeployPrefix + "/queryGroup", StackPrefix + "/querAppConfig",
+		DeployPrefix + "/queryConfigs", DeployPrefix + "/queryGroup", StackPrefix + "/queryAppConfig",
 		MetaSourcePrefix + "/queryMetaSrcByType",
 		ComponentTemplatePrefix + "/query", VersionedModelPrefix + "/query", AppModelVersionPrefix + "/queryVersion",
 		VersionedGroupPrefix + "/query", AppModelGroupVersionPref + "/queryVersion":

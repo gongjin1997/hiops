@@ -376,15 +376,14 @@ func (s *Service) EnforceCSRF(next http.Handler) http.Handler {
 }
 
 func isCSRFExemptPath(p string) bool {
-	if strings.HasPrefix(p, "/agent/") || strings.HasPrefix(p, httpx.LegacyPrefix+"/api/v1/agent/") {
+	if strings.HasPrefix(p, "/agent/v1/") {
 		return true
 	}
-	trimmed := strings.TrimPrefix(p, httpx.LegacyPrefix)
-	switch trimmed {
+	switch p {
 	case "/api/v1/login", "/api/v1/sso/ldap/login":
 		return true
 	}
-	return strings.HasPrefix(trimmed, "/api/v1/sso/")
+	return strings.HasPrefix(p, "/api/v1/sso/")
 }
 
 // RegisterAuthSecurity mounts P4-02 authentication security routes:

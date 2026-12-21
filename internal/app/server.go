@@ -138,9 +138,8 @@ func (s *Server) ResetStageArtifactDownloadCount() {
 }
 
 const (
-	legacyAPIV1Prefix    = httpx.LegacyPrefix + "/api/v1"
-	legacyAgentPrefix    = httpx.LegacyPrefix + "/api/v1/agent"
-	accountDirectoryPath = originalSystem + "/usermanager"
+	legacyAPIV1Prefix = httpx.LegacyPrefix + "/api/v1"
+	legacyAgentPrefix = httpx.LegacyPrefix + "/api/v1/agent"
 )
 
 func (options *Options) ConfigureConfigEnvironmentWorkKeys(raw string) error {
@@ -265,7 +264,7 @@ func New(ctx context.Context, db *sql.DB, options Options) (*Server, error) {
 		}
 	}
 	s := &Server{DB: db, options: options, approvalWebhookHTTP: options.ApprovalWebhookHTTP}
-	iamSvc, err := iam.NewService(db, options.SecureCookie, legacyAPIV1Prefix, originalSystem, s.LegacyProject, s.LegacyAppID)
+	iamSvc, err := iam.NewService(db, options.SecureCookie, s.LegacyProject, s.LegacyAppID)
 	if err != nil {
 		return nil, err
 	}
@@ -418,10 +417,6 @@ func (s *Server) bindDeliveryLibrary() {
 	o.VersionSourceBucket = o.Storage.DefaultBucket
 }
 
-func (s *Server) registerDeclared(m *http.ServeMux, spec httpx.RouteSpec, h http.HandlerFunc) {
-	httpx.RegisterAPI(m, s.routes, legacyAPIV1Prefix, spec, h)
-}
-
 // RegisteredAPIRoutes returns the server's declared /api/v1 routes.
 func (s *Server) RegisteredAPIRoutes() []httpx.RouteSpec {
 	if s.routes == nil {
@@ -430,28 +425,11 @@ func (s *Server) RegisteredAPIRoutes() []httpx.RouteSpec {
 	return s.routes.Specs()
 }
 
-// RegisteredLegacyRoutes returns all declared legacy routes registered with IAM authorization.
-func (s *Server) RegisteredLegacyRoutes() []httpx.RouteSpec {
-	if s.routes == nil {
-		return nil
-	}
-	return s.routes.LegacySpecs()
-}
-
-func (s *Server) legacyRouteRegistry() *httpx.RouteRegistry {
-	s.routesOnce.Do(func() {
-		root := s.platformServer()
-		authSvc := root.IAMService().WithScope(root.DB, s.options.SecureCookie, s.LegacyProject, s.LegacyAppID)
-		s.routes = httpx.NewRouteRegistry(legacyAPIV1Prefix, authSvc.AuthorizeMiddleware)
-	})
-	return s.routes
-}
-
 // Startup recovery may create the version service before the HTTP mux.
 // All cached services must capture the same registry that the mux will use.
 func (s *Server) initAPIRoutes(iamSvc *iam.Service) {
 	s.routesOnce.Do(func() {
-		s.routes = httpx.NewRouteRegistry(legacyAPIV1Prefix, iamSvc.AuthorizeMiddleware)
+		s.routes = httpx.NewRouteRegistry(iamSvc.AuthorizeMiddleware)
 	})
 }
 
@@ -465,15 +443,14 @@ func (s *Server) NodeService() *node.Service {
 	}
 	tr := s.DeployTransport()
 	return &node.Service{
-		DB:                      s.DB,
-		RootDB:                  root.DB,
-		Root:                    rootNode,
-		IAM:                     s.IAMService(),
-		Release:                 s.ReleaseService(),
-		Routes:                  s.routes,
-		SaltState:               &s.saltState,
-		LegacyAPIV1Prefix:       legacyAPIV1Prefix,
-		LegacyAgentPrefix:       legacyAgentPrefix,
+		DB:        s.DB,
+		RootDB:    root.DB,
+		Root:      rootNode,
+		IAM:       s.IAMService(),
+		Release:   s.ReleaseService(),
+		Routes:    s.routes,
+		SaltState: &s.saltState,
+
 		EnrollmentAgentBinary:   s.options.EnrollmentAgentBinary,
 		CredentialKey:           s.options.Delivery.CredentialKey,
 		FoundationSendFileRoute: ops.FoundationSendFileRoute,
@@ -487,7 +464,6 @@ func (s *Server) NodeService() *node.Service {
 			return scoped.db, nil
 		},
 		RoleEnvironmentSQL:       s.roleEnvironmentSQL,
-		LegacyAccess:             s.legacyAccess,
 		RecordLegacyAudit:        s.recordLegacyAudit,
 		AuthorizeIACRoute:        tr.AuthorizeIACRoute,
 		IsIACInstallProvision:    transport.IsIACInstallProvision,
@@ -504,15 +480,14 @@ func (s *Server) OpsService() *ops.Service {
 	}
 	tr := s.DeployTransport()
 	return &ops.Service{
-		DB:                s.DB,
-		RootDB:            root.DB,
-		Node:              s.NodeService(),
-		Storage:           s.options.Delivery.Storage,
-		CredentialKey:     credKey,
-		LegacyAgentPrefix: legacyAgentPrefix,
-		LegacyProject:     s.LegacyProject,
-		LegacyAppID:       s.LegacyAppID,
-		LegacyAccess:      s.legacyAccess,
+		DB:            s.DB,
+		RootDB:        root.DB,
+		Node:          s.NodeService(),
+		Storage:       s.options.Delivery.Storage,
+		CredentialKey: credKey,
+
+		LegacyProject: s.LegacyProject,
+		LegacyAppID:   s.LegacyAppID,
 		OpenScopedEnv: func(ctx context.Context, env string) (*sql.DB, string, error) {
 			scoped, err := root.legacyEnvironment(ctx, env)
 			if err != nil {
@@ -638,7 +613,6 @@ func (s *Server) EnvironmentService() *environment.Service {
 		RootDB:            root.DB,
 		IAM:               s.IAMService(),
 		Routes:            s.routes,
-		LegacyAPIV1Prefix: legacyAPIV1Prefix,
 		EnvironmentDSN:    s.options.EnvironmentDSN,
 		Delivery:          s.options.Delivery,
 		Maintenance:       s.options.Maintenance,
@@ -723,7 +697,7 @@ func (s *Server) IAMService() *iam.Service {
 	if root := s.platformServer(); root != nil && root.iamSvc != nil {
 		return root.iamSvc.WithScope(s.DB, s.options.SecureCookie, s.LegacyProject, s.LegacyAppID)
 	}
-	svc, _ := iam.NewService(s.DB, s.options.SecureCookie, legacyAPIV1Prefix, originalSystem, s.LegacyProject, s.LegacyAppID)
+	svc, _ := iam.NewService(s.DB, s.options.SecureCookie, s.LegacyProject, s.LegacyAppID)
 	return svc
 }
 
@@ -732,10 +706,9 @@ func (s *Server) EngineeringService() *engineering.Service {
 	iamSvc := s.IAMService()
 	tr := s.DeployTransport()
 	return &engineering.Service{
-		DB:                s.DB,
-		RootDB:            root.DB,
-		Routes:            s.routes,
-		LegacyAPIV1Prefix: legacyAPIV1Prefix,
+		DB:     s.DB,
+		RootDB: root.DB,
+		Routes: s.routes,
 		Delivery: engineering.DeliveryConfig{
 			CredentialKey:        s.options.Delivery.CredentialKey,
 			TemplateTargetDir:    s.options.Delivery.TemplateTargetDir,
@@ -751,7 +724,6 @@ func (s *Server) EngineeringService() *engineering.Service {
 		IACScriptRules: root.options.IACScriptRules,
 		LegacyProject:  s.LegacyProject,
 		LegacyAppID:    s.LegacyAppID,
-		LegacyAccess:   s.legacyAccess,
 		ProjectAuth:    iamSvc.Project,
 		OpenEnvDB: func(ctx context.Context, project string) (*sql.DB, func(), error) {
 			scoped, cleanup, err := s.openStackOpsScope(ctx, project)
@@ -903,14 +875,13 @@ func (s *Server) IACInstallMinionBackend() contract.IACInstallMinionBackend {
 func (s *Server) StackOpsService() *stackops.Service {
 	root := s.platformServer()
 	return &stackops.Service{
-		DB:                s.DB,
-		RootDB:            root.DB,
-		Routes:            s.routes,
-		LegacyAPIV1Prefix: legacyAPIV1Prefix,
-		StackStatusRules:  root.options.StackStatusRules,
-		LegacyProject:     s.LegacyProject,
-		LegacyAppID:       s.LegacyAppID,
-		ProjectAuth:       s.IAMService().Project,
+		DB:               s.DB,
+		RootDB:           root.DB,
+		Routes:           s.routes,
+		StackStatusRules: root.options.StackStatusRules,
+		LegacyProject:    s.LegacyProject,
+		LegacyAppID:      s.LegacyAppID,
+		ProjectAuth:      s.IAMService().Project,
 		OpenEnvScope: func(ctx context.Context, project string) (stackops.EnvScope, func(), error) {
 			scoped, cleanup, err := s.openStackOpsScope(ctx, project)
 			if err != nil {
@@ -961,9 +932,8 @@ func (s *Server) runStackOpsChecks(ctx context.Context, app, actor, stackID, hos
 
 func (s *Server) ReleaseService() *release.Service {
 	return &release.Service{
-		DB:                  s.DB,
-		LegacyAPIV1Prefix:   legacyAPIV1Prefix,
-		LegacyAgentPrefix:   legacyAgentPrefix,
+		DB: s.DB,
+
 		Routes:              s.routes,
 		SoftwarePackageRoot: s.options.SoftwarePackageRoot,
 		CredentialKey:       s.options.Delivery.CredentialKey,
@@ -988,11 +958,10 @@ func (s *Server) ReleaseService() *release.Service {
 
 func (s *Server) FlowService() *flow.Service {
 	return &flow.Service{
-		DB:                s.DB,
-		LegacyAPIV1Prefix: legacyAPIV1Prefix,
-		Routes:            s.routes,
-		ProjectAuth:       s.IAMService().Project,
-		Releases:          s.ReleaseService(),
+		DB:          s.DB,
+		Routes:      s.routes,
+		ProjectAuth: s.IAMService().Project,
+		Releases:    s.ReleaseService(),
 	}
 }
 
@@ -1004,15 +973,14 @@ func (s *Server) ApprovalService() *approval.Service {
 	}
 	iamSvc := s.IAMService()
 	return &approval.Service{
-		DB:                s.DB,
-		LegacyProject:     s.LegacyProject(),
-		LegacyAPIV1Prefix: legacyAPIV1Prefix,
-		Routes:            s.routes,
-		CredentialKey:     credKey,
-		WebhookHTTP:       root.approvalWebhookHTTP,
-		SecureCookie:      s.options.SecureCookie,
-		ActorAuth:         iamSvc.Actor,
-		ProjectAuth:       iamSvc.Project,
+		DB:            s.DB,
+		LegacyProject: s.LegacyProject(),
+		Routes:        s.routes,
+		CredentialKey: credKey,
+		WebhookHTTP:   root.approvalWebhookHTTP,
+		SecureCookie:  s.options.SecureCookie,
+		ActorAuth:     iamSvc.Actor,
+		ProjectAuth:   iamSvc.Project,
 		BusinessEnv: func(r *http.Request, actor string) (string, error) {
 			env, err := s.EnvironmentService().BusinessEnvironment(r, actor)
 			return env.ID, err
@@ -1025,11 +993,10 @@ func (s *Server) ApprovalService() *approval.Service {
 func (s *Server) GatewayService() *gateway.NativeService {
 	root := s.platformServer()
 	return &gateway.NativeService{
-		DB:                s.DB,
-		LegacyAPIV1Prefix: legacyAPIV1Prefix,
-		Routes:            s.routes,
-		Upstreams:         s.upstreams,
-		TLSConfig:         root.options.GatewayUpstreamTLS,
+		DB:        s.DB,
+		Routes:    s.routes,
+		Upstreams: s.upstreams,
+		TLSConfig: root.options.GatewayUpstreamTLS,
 		DefaultUpstreams: func(ctx context.Context, envID string) map[string]*url.URL {
 			return environment.ResolveUpstreamDefaults(ctx, root.DB, envID)
 		},
@@ -1082,11 +1049,10 @@ func (s *Server) ExecutionService() *execution.Service {
 			},
 		})
 		root.execSvc = execution.NewService(execution.Options{
-			DB:                root.DB,
-			Registry:          reg,
-			Routes:            root.routes,
-			LegacyAPIV1Prefix: legacyAPIV1Prefix,
-			ProjectAuth:       root.IAMService().Project,
+			DB:          root.DB,
+			Registry:    reg,
+			Routes:      root.routes,
+			ProjectAuth: root.IAMService().Project,
 			OnTargetTerminal: func(ctx context.Context, tx *sql.Tx, run execution.Run, step execution.Step, target execution.Target) error {
 				if run.Kind == execution.KindDeliveryPlan || run.Kind == execution.KindDeliveryVerify {
 					return root.WorkflowService().ApplyTargetResultTx(ctx, tx, run, step, target)
@@ -1134,7 +1100,6 @@ func (s *Server) ProductVersionService() *version.Service {
 			KitRoot:           root.options.Delivery.VersionSourceDir,
 			ArtifactStoreRoot: root.options.SoftwarePackageRoot,
 			Routes:            root.routes,
-			LegacyAPIV1Prefix: legacyAPIV1Prefix,
 			AccountAdmin:      iamSvc.AccountAdmin,
 			ActorAuth:         iamSvc.Actor,
 			ProjectAuth:       iamSvc.Project,
@@ -1166,13 +1131,12 @@ func (s *Server) SiteService() *site.Service {
 	if root.siteSvc == nil {
 		iamSvc := root.IAMService()
 		root.siteSvc = site.NewService(site.Options{
-			DB:                root.DB,
-			CredentialKey:     root.options.Delivery.CredentialKey,
-			VersionService:    verSvc,
-			PrecheckMaxAge:    root.options.Delivery.PrecheckMaxAge,
-			Routes:            root.routes,
-			LegacyAPIV1Prefix: legacyAPIV1Prefix,
-			ProjectAuth:       iamSvc.Project,
+			DB:             root.DB,
+			CredentialKey:  root.options.Delivery.CredentialKey,
+			VersionService: verSvc,
+			PrecheckMaxAge: root.options.Delivery.PrecheckMaxAge,
+			Routes:         root.routes,
+			ProjectAuth:    iamSvc.Project,
 			OpenEnvDB: func(ctx context.Context, envID string) (*sql.DB, string, error) {
 				target, err := root.OpenEnvironment(ctx, envID)
 				if err != nil {
@@ -1229,15 +1193,14 @@ func (s *Server) WorkflowService() *workflow.Service {
 	if root.wfSvc == nil {
 		iamSvc := root.IAMService()
 		root.wfSvc = workflow.NewService(workflow.Options{
-			DB:                root.DB,
-			CredentialKey:     root.options.Delivery.CredentialKey,
-			VersionService:    verSvc,
-			SiteService:       siteSvc,
-			ExecutionService:  execSvc,
-			Routes:            root.routes,
-			LegacyAPIV1Prefix: legacyAPIV1Prefix,
-			ProjectAuth:       iamSvc.Project,
-			ActorAuth:         iamSvc.Actor,
+			DB:               root.DB,
+			CredentialKey:    root.options.Delivery.CredentialKey,
+			VersionService:   verSvc,
+			SiteService:      siteSvc,
+			ExecutionService: execSvc,
+			Routes:           root.routes,
+			ProjectAuth:      iamSvc.Project,
+			ActorAuth:        iamSvc.Actor,
 			VerifyProtectedTargets: func(ctx context.Context, envID, _, _ string, hosts []string) error {
 				scoped, cleanup, err := root.openStackOpsScope(ctx, envID)
 				if err == nil && scoped != nil && scoped.DB != nil {
@@ -1277,13 +1240,12 @@ func (s *Server) ObserveService() *observe.Service {
 			Engineering:   engineering.VisitRunsTx,
 			Stacks:        depstack.VisitRunsTx,
 		},
-		DB:                s.DB,
-		OpenEnvDB:         root.OpenEnvironmentDB,
-		LegacyAPIV1Prefix: legacyAPIV1Prefix,
-		Routes:            s.routes,
-		ProjectAuth:       iamSvc.Project,
-		ActorAuth:         iamSvc.Actor,
-		NodeCheckRunner:   s.runNodeServiceCheck,
+		DB:              s.DB,
+		OpenEnvDB:       root.OpenEnvironmentDB,
+		Routes:          s.routes,
+		ProjectAuth:     iamSvc.Project,
+		ActorAuth:       iamSvc.Actor,
+		NodeCheckRunner: s.runNodeServiceCheck,
 	}
 }
 
@@ -1466,10 +1428,10 @@ func (s *Server) buildHandler() http.Handler {
 	envSvc := s.EnvironmentService()
 	envSvc.RegisterSystemEnvironments(m)
 	auditPages := auditpkg.PageService{DB: s.DB, ProjectAuth: iamSvc.Project}
-	s.registerDeclared(m, httpx.RouteSpec{Summary: "分页查询当前环境的审计事件", Method: "GET", Pattern: "/environments/{project}/audit/page", Permission: perm.PermAuditLogRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, auditPages.ProjectAudit)
+	httpx.RegisterAPI(m, s.routes, httpx.RouteSpec{Summary: "分页查询当前环境的审计事件", Method: "GET", Pattern: "/environments/{project}/audit/page", Permission: perm.PermAuditLogRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, auditPages.ProjectAudit)
 	auditSearch := auditpkg.SearchService{DB: s.DB, PlatformAuth: iamSvc.Actor, ProjectAuth: iamSvc.Project}
-	s.registerDeclared(m, httpx.RouteSpec{Summary: "检索平台审计日志", Method: "GET", Pattern: "/system/audit-logs", Permission: perm.PermSystemOpLogRead, Scope: httpx.ScopePlatform}, auditSearch.ListPlatformAuditLogs)
-	s.registerDeclared(m, httpx.RouteSpec{Summary: "检索环境审计日志", Method: "GET", Pattern: "/environments/{project}/audit-logs", Permission: perm.PermAuditLogRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, auditSearch.ListEnvAuditLogs)
+	httpx.RegisterAPI(m, s.routes, httpx.RouteSpec{Summary: "检索平台审计日志", Method: "GET", Pattern: "/system/audit-logs", Permission: perm.PermSystemOpLogRead, Scope: httpx.ScopePlatform}, auditSearch.ListPlatformAuditLogs)
+	httpx.RegisterAPI(m, s.routes, httpx.RouteSpec{Summary: "检索环境审计日志", Method: "GET", Pattern: "/environments/{project}/audit-logs", Permission: perm.PermAuditLogRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, auditSearch.ListEnvAuditLogs)
 	envDBOpener := func(ctx context.Context, project string) (*sql.DB, func(), error) {
 		scoped, cleanup, err := s.openStackOpsScope(ctx, project)
 		if err != nil {
@@ -1482,25 +1444,25 @@ func (s *Server) buildHandler() http.Handler {
 		EnvDB:       envDBOpener,
 		ProjectAuth: iamSvc.Project,
 	}
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/environments/{project}/dictionaries", Permission: perm.PermConfigItemRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, dictSvc.List)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/environments/{project}/dictionaries/export", Permission: perm.PermConfigItemRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, dictSvc.Export)
-	s.registerDeclared(m, httpx.RouteSpec{Summary: "导入字典工作簿", Request: configcenter.DictionaryWorkbookUpload{}, RequestMediaType: "multipart/form-data", Method: "POST", Pattern: "/environments/{project}/dictionaries/import", Permission: perm.PermConfigDictionaryWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, dictSvc.Import)
-	s.registerDeclared(m, httpx.RouteSpec{Summary: "新建数据字典项", Request: configcenter.ConfigDictionaryCreateRequest{}, Method: "POST", Pattern: "/environments/{project}/dictionaries", Permission: perm.PermConfigDictionaryWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, dictSvc.Create)
-	s.registerDeclared(m, httpx.RouteSpec{Summary: "更新数据字典项", Request: configcenter.ConfigDictionaryUpdateRequest{}, Method: "PUT", Pattern: "/environments/{project}/dictionaries/{id}", Permission: perm.PermConfigDictionaryWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, dictSvc.Update)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "DELETE", Pattern: "/environments/{project}/dictionaries/{id}", Permission: perm.PermConfigDictionaryWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, dictSvc.Delete)
+	httpx.RegisterAPI(m, s.routes, httpx.RouteSpec{Method: "GET", Pattern: "/environments/{project}/dictionaries", Permission: perm.PermConfigItemRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, dictSvc.List)
+	httpx.RegisterAPI(m, s.routes, httpx.RouteSpec{Method: "GET", Pattern: "/environments/{project}/dictionaries/export", Permission: perm.PermConfigItemRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, dictSvc.Export)
+	httpx.RegisterAPI(m, s.routes, httpx.RouteSpec{Summary: "导入字典工作簿", Request: configcenter.DictionaryWorkbookUpload{}, RequestMediaType: "multipart/form-data", Method: "POST", Pattern: "/environments/{project}/dictionaries/import", Permission: perm.PermConfigDictionaryWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, dictSvc.Import)
+	httpx.RegisterAPI(m, s.routes, httpx.RouteSpec{Summary: "新建数据字典项", Request: configcenter.ConfigDictionaryCreateRequest{}, Method: "POST", Pattern: "/environments/{project}/dictionaries", Permission: perm.PermConfigDictionaryWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, dictSvc.Create)
+	httpx.RegisterAPI(m, s.routes, httpx.RouteSpec{Summary: "更新数据字典项", Request: configcenter.ConfigDictionaryUpdateRequest{}, Method: "PUT", Pattern: "/environments/{project}/dictionaries/{id}", Permission: perm.PermConfigDictionaryWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, dictSvc.Update)
+	httpx.RegisterAPI(m, s.routes, httpx.RouteSpec{Method: "DELETE", Pattern: "/environments/{project}/dictionaries/{id}", Permission: perm.PermConfigDictionaryWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, dictSvc.Delete)
 	ruleSvc := artifact.UnifiedArtifactRulesService{
 		ControlDB:   s.DB,
 		EnvDB:       envDBOpener,
 		ProjectAuth: iamSvc.Project,
 	}
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/environments/{project}/artifact-rulesets", Permission: perm.PermDeliveryProjectRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "delivery", Summary: "查询制品规则集列表"}, ruleSvc.ListRulesets)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: "/environments/{project}/artifact-rulesets", Permission: perm.PermDeliveryRuleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "delivery", Summary: "新建制品规则集", Request: artifact.ArtifactRulesetInput{}, Response: artifact.ArtifactRulesetRecord{}}, ruleSvc.CreateRuleset)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "PUT", Pattern: "/environments/{project}/artifact-rulesets/{id}", Permission: perm.PermDeliveryRuleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "delivery", Summary: "修改制品规则集", Request: artifact.ArtifactRulesetInput{}, Response: artifact.ArtifactRulesetRecord{}}, ruleSvc.UpdateRuleset)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "DELETE", Pattern: "/environments/{project}/artifact-rulesets/{id}", Permission: perm.PermDeliveryRuleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "delivery", Summary: "删除制品规则集"}, ruleSvc.DeleteRuleset)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/environments/{project}/artifact-rules", Permission: perm.PermDeliveryProjectRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "delivery", Summary: "查询制品路径规则列表"}, ruleSvc.ListRules)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: "/environments/{project}/artifact-rules", Permission: perm.PermDeliveryRuleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "delivery", Summary: "新建制品路径规则", Request: artifact.ArtifactRuleInput{}, Response: artifact.ArtifactRuleRecord{}}, ruleSvc.CreateRule)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "PUT", Pattern: "/environments/{project}/artifact-rules/{id}", Permission: perm.PermDeliveryRuleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "delivery", Summary: "修改制品路径规则", Request: artifact.ArtifactRuleInput{}, Response: artifact.ArtifactRuleRecord{}}, ruleSvc.UpdateRule)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "DELETE", Pattern: "/environments/{project}/artifact-rules/{id}", Permission: perm.PermDeliveryRuleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "delivery", Summary: "删除制品路径规则"}, ruleSvc.DeleteRule)
+	httpx.RegisterAPI(m, s.routes, httpx.RouteSpec{Method: "GET", Pattern: "/environments/{project}/artifact-rulesets", Permission: perm.PermDeliveryProjectRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "delivery", Summary: "查询制品规则集列表"}, ruleSvc.ListRulesets)
+	httpx.RegisterAPI(m, s.routes, httpx.RouteSpec{Method: "POST", Pattern: "/environments/{project}/artifact-rulesets", Permission: perm.PermDeliveryRuleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "delivery", Summary: "新建制品规则集", Request: artifact.ArtifactRulesetInput{}, Response: artifact.ArtifactRulesetRecord{}}, ruleSvc.CreateRuleset)
+	httpx.RegisterAPI(m, s.routes, httpx.RouteSpec{Method: "PUT", Pattern: "/environments/{project}/artifact-rulesets/{id}", Permission: perm.PermDeliveryRuleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "delivery", Summary: "修改制品规则集", Request: artifact.ArtifactRulesetInput{}, Response: artifact.ArtifactRulesetRecord{}}, ruleSvc.UpdateRuleset)
+	httpx.RegisterAPI(m, s.routes, httpx.RouteSpec{Method: "DELETE", Pattern: "/environments/{project}/artifact-rulesets/{id}", Permission: perm.PermDeliveryRuleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "delivery", Summary: "删除制品规则集"}, ruleSvc.DeleteRuleset)
+	httpx.RegisterAPI(m, s.routes, httpx.RouteSpec{Method: "GET", Pattern: "/environments/{project}/artifact-rules", Permission: perm.PermDeliveryProjectRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "delivery", Summary: "查询制品路径规则列表"}, ruleSvc.ListRules)
+	httpx.RegisterAPI(m, s.routes, httpx.RouteSpec{Method: "POST", Pattern: "/environments/{project}/artifact-rules", Permission: perm.PermDeliveryRuleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "delivery", Summary: "新建制品路径规则", Request: artifact.ArtifactRuleInput{}, Response: artifact.ArtifactRuleRecord{}}, ruleSvc.CreateRule)
+	httpx.RegisterAPI(m, s.routes, httpx.RouteSpec{Method: "PUT", Pattern: "/environments/{project}/artifact-rules/{id}", Permission: perm.PermDeliveryRuleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "delivery", Summary: "修改制品路径规则", Request: artifact.ArtifactRuleInput{}, Response: artifact.ArtifactRuleRecord{}}, ruleSvc.UpdateRule)
+	httpx.RegisterAPI(m, s.routes, httpx.RouteSpec{Method: "DELETE", Pattern: "/environments/{project}/artifact-rules/{id}", Permission: perm.PermDeliveryRuleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "delivery", Summary: "删除制品路径规则"}, ruleSvc.DeleteRule)
 	softArtSvc := software.UnifiedArtifactService{
 		ControlDB: s.DB,
 		EnvDB:     envDBOpener,
@@ -1509,10 +1471,10 @@ func (s *Server) buildHandler() http.Handler {
 			return actor.ID, ok
 		},
 	}
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/environments/{project}/software-artifacts", Permission: perm.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, softArtSvc.List)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/environments/{project}/software-artifacts/{id}", Permission: perm.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, softArtSvc.Get)
-	s.registerDeclared(m, httpx.RouteSpec{Summary: "登记软件制品", Request: software.SoftwareArtifactCreateRequest{}, Method: "POST", Pattern: "/environments/{project}/software-artifacts", Permission: perm.PermOpsSoftwareWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, softArtSvc.Create)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "DELETE", Pattern: "/environments/{project}/software-artifacts/{id}", Permission: perm.PermOpsSoftwareWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, softArtSvc.Delete)
+	httpx.RegisterAPI(m, s.routes, httpx.RouteSpec{Method: "GET", Pattern: "/environments/{project}/software-artifacts", Permission: perm.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, softArtSvc.List)
+	httpx.RegisterAPI(m, s.routes, httpx.RouteSpec{Method: "GET", Pattern: "/environments/{project}/software-artifacts/{id}", Permission: perm.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, softArtSvc.Get)
+	httpx.RegisterAPI(m, s.routes, httpx.RouteSpec{Summary: "登记软件制品", Request: software.SoftwareArtifactCreateRequest{}, Method: "POST", Pattern: "/environments/{project}/software-artifacts", Permission: perm.PermOpsSoftwareWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, softArtSvc.Create)
+	httpx.RegisterAPI(m, s.routes, httpx.RouteSpec{Method: "DELETE", Pattern: "/environments/{project}/software-artifacts/{id}", Permission: perm.PermOpsSoftwareWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, softArtSvc.Delete)
 	relSvc := s.ReleaseService()
 	relSvc.RegisterCatalog(m)
 	nodeSvc := s.NodeService()
@@ -1522,14 +1484,13 @@ func (s *Server) buildHandler() http.Handler {
 	nodeSvc.RegisterNodeLifecycle(m)
 	nodeSvc.RegisterPeerProbeAPI(m)
 	nodeSvc.RegisterNodeProvision(m)
-	s.registerDeclared(m, httpx.RouteSpec{Summary: "续读指定发布的事件流", Method: "GET", Pattern: "/environments/{project}/releases/{release}/events", Permission: perm.PermReleaseRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, relSvc.ReleaseEvents)
+	httpx.RegisterAPI(m, s.routes, httpx.RouteSpec{Summary: "续读指定发布的事件流", Method: "GET", Pattern: "/environments/{project}/releases/{release}/events", Permission: perm.PermReleaseRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, relSvc.ReleaseEvents)
 	relSvc.RegisterChanges(m)
 	cmdbSvc := &cmdb.NativeService{
-		DB:                s.DB,
-		LegacyAPIV1Prefix: legacyAPIV1Prefix,
-		Routes:            s.routes,
-		ProjectAuth:       iamSvc.Project,
-		LegacyAppID:       s.LegacyAppID,
+		DB:          s.DB,
+		Routes:      s.routes,
+		ProjectAuth: iamSvc.Project,
+		LegacyAppID: s.LegacyAppID,
 		OpenScopedAppDB: func(ctx context.Context, project string) (*sql.DB, string, error) {
 			root := s.platformServer()
 			if project == "" {
@@ -1556,12 +1517,11 @@ func (s *Server) buildHandler() http.Handler {
 	s.NotificationService().RegisterRoutes(m, s.routes)
 	s.registerSchedulerRoutes(m)
 	upgrade.LeftoverAPI{
-		DB:               s.DB,
-		Routes:           s.routes,
-		Actor:            iamSvc.Actor,
-		RegisterDeclared: s.registerDeclared,
+		DB:     s.DB,
+		Routes: s.routes,
+		Actor:  iamSvc.Actor,
 	}.RegisterRoutes(m)
-	s.UpgradeService().RegisterV1Routes(m, s.routes, legacyAPIV1Prefix)
+	s.UpgradeService().RegisterV1Routes(m, s.routes)
 	openEnvDB := func(ctx context.Context, envID string) (*sql.DB, string, error) {
 		target, err := s.platformServer().OpenEnvironment(ctx, envID)
 		if err != nil {
@@ -1570,28 +1530,25 @@ func (s *Server) buildHandler() http.Handler {
 		return target.DB, target.LegacyAppID(), nil
 	}
 	catalog.V1API{
-		ControlDB:         s.DB,
-		CredentialKey:     s.options.Delivery.CredentialKey,
-		Routes:            s.routes,
-		LegacyAPIV1Prefix: legacyAPIV1Prefix,
-		ProjectAuth:       iamSvc.Project,
-		OpenEnvDB:         openEnvDB,
+		ControlDB:     s.DB,
+		CredentialKey: s.options.Delivery.CredentialKey,
+		Routes:        s.routes,
+		ProjectAuth:   iamSvc.Project,
+		OpenEnvDB:     openEnvDB,
 	}.RegisterRoutes(m)
 	configcenter.V1API{
-		ControlDB:         s.DB,
-		CredentialKey:     s.options.Delivery.CredentialKey,
-		Routes:            s.routes,
-		LegacyAPIV1Prefix: legacyAPIV1Prefix,
-		ProjectAuth:       iamSvc.Project,
-		OpenEnvDB:         openEnvDB,
+		ControlDB:     s.DB,
+		CredentialKey: s.options.Delivery.CredentialKey,
+		Routes:        s.routes,
+		ProjectAuth:   iamSvc.Project,
+		OpenEnvDB:     openEnvDB,
 	}.RegisterRoutes(m)
 	saltapi.NewService(saltapi.Options{
-		ControlDB:         s.DB,
-		CredentialKey:     s.options.Delivery.CredentialKey,
-		Routes:            s.routes,
-		LegacyAPIV1Prefix: legacyAPIV1Prefix,
-		ProjectAuth:       iamSvc.Project,
-		OpenEnvDB:         openEnvDB,
+		ControlDB:     s.DB,
+		CredentialKey: s.options.Delivery.CredentialKey,
+		Routes:        s.routes,
+		ProjectAuth:   iamSvc.Project,
+		OpenEnvDB:     openEnvDB,
 	}).RegisterRoutes(m)
 	s.StackOpsService().RegisterRoutes(m)
 	execSvc := s.ExecutionService()
@@ -1600,20 +1557,18 @@ func (s *Server) buildHandler() http.Handler {
 	siteSvc := s.SiteService()
 	siteSvc.RegisterRoutes(m)
 	parameter.API{
-		ControlDB:         s.DB,
-		CredentialKey:     s.options.Delivery.CredentialKey,
-		Routes:            s.routes,
-		LegacyAPIV1Prefix: legacyAPIV1Prefix,
-		EnvDB:             envDBOpener,
-		ProjectAuth:       iamSvc.Project,
+		ControlDB:     s.DB,
+		CredentialKey: s.options.Delivery.CredentialKey,
+		Routes:        s.routes,
+		EnvDB:         envDBOpener,
+		ProjectAuth:   iamSvc.Project,
 	}.RegisterRoutes(m)
 	k8s.API{
-		DB:                s.DB,
-		CredentialKey:     s.options.Delivery.CredentialKey,
-		SiteService:       siteSvc,
-		Routes:            s.routes,
-		LegacyAPIV1Prefix: legacyAPIV1Prefix,
-		ProjectAuth:       iamSvc.Project,
+		DB:            s.DB,
+		CredentialKey: s.options.Delivery.CredentialKey,
+		SiteService:   siteSvc,
+		Routes:        s.routes,
+		ProjectAuth:   iamSvc.Project,
 	}.RegisterRoutes(m)
 	kitting.ImageAPI{
 		ProjectAuth: iamSvc.Project,
@@ -1631,7 +1586,6 @@ func (s *Server) buildHandler() http.Handler {
 		ControlDB:           s.DB,
 		ExecutionService:    execSvc,
 		Routes:              s.routes,
-		LegacyAPIV1Prefix:   legacyAPIV1Prefix,
 		ProjectAuth:         iamSvc.Project,
 		// Inspect only the instance already opened for this request. An
 		// explicitly injected store or mount cannot prove a native binding.
@@ -1672,19 +1626,17 @@ func (s *Server) buildHandler() http.Handler {
 		},
 	}).RegisterRoutes(m)
 	jobsapi.NewService(jobsapi.Options{
-		OpenEnvDB:         openEnvDB,
-		ControlDB:         s.DB,
-		CredentialKey:     s.options.Delivery.CredentialKey,
-		ExecutionService:  execSvc,
-		Routes:            s.routes,
-		LegacyAPIV1Prefix: legacyAPIV1Prefix,
-		ProjectAuth:       iamSvc.Project,
+		OpenEnvDB:        openEnvDB,
+		ControlDB:        s.DB,
+		CredentialKey:    s.options.Delivery.CredentialKey,
+		ExecutionService: execSvc,
+		Routes:           s.routes,
+		ProjectAuth:      iamSvc.Project,
 	}).RegisterRoutes(m)
 	executions.Service{
 		Trends:                observeSvc.Trends,
 		DB:                    s.DB,
 		Routes:                s.routes,
-		LegacyAPIV1Prefix:     legacyAPIV1Prefix,
 		ProjectAuth:           iamSvc.Project,
 		ReadJobDetail:         ops.ReadJobDetailTx,
 		ReadEngineeringDetail: engineering.ReadExecutionDetailTx,
@@ -1694,10 +1646,9 @@ func (s *Server) buildHandler() http.Handler {
 	}.RegisterRoutes(m)
 	s.EngineeringService().RegisterDeliveryServiceDeployModeRoute(m)
 	ops.ScriptRegistryAPI{
-		Ops:               s.OpsService(),
-		Routes:            s.routes,
-		LegacyAPIV1Prefix: legacyAPIV1Prefix,
-		ProjectAuth:       iamSvc.Project,
+		Ops:         s.OpsService(),
+		Routes:      s.routes,
+		ProjectAuth: iamSvc.Project,
 		OpenEnvScope: func(ctx context.Context, project string) (*sql.DB, string, func(), error) {
 			scoped, cleanup, err := s.openStackOpsScope(ctx, project)
 			if err != nil {
@@ -1707,9 +1658,8 @@ func (s *Server) buildHandler() http.Handler {
 		},
 	}.RegisterRoutes(m)
 	apicall.APIService{
-		Routes:            s.routes,
-		LegacyAPIV1Prefix: legacyAPIV1Prefix,
-		ProjectAuth:       iamSvc.Project,
+		Routes:      s.routes,
+		ProjectAuth: iamSvc.Project,
 		OpenEnvScope: func(ctx context.Context, project string) (apicall.EnvScope, func(), error) {
 			scoped, cleanup, err := s.openStackOpsScope(ctx, project)
 			if err != nil {
@@ -1735,10 +1685,9 @@ func (s *Server) buildHandler() http.Handler {
 		AuditPlatformEvent: s.auditPlatformEvent,
 	}.RegisterRoutes(m)
 	configcenter.BearerFetchAPI{
-		Routes:            s.routes,
-		LegacyAPIV1Prefix: legacyAPIV1Prefix,
-		ReadPermission:    perm.PermConfigFileRead,
-		ProjectAuth:       iamSvc.Project,
+		Routes:         s.routes,
+		ReadPermission: perm.PermConfigFileRead,
+		ProjectAuth:    iamSvc.Project,
 		OpenEnvScope: func(ctx context.Context, project string) (configcenter.BearerFetchScope, func(), error) {
 			scoped, cleanup, err := s.openStackOpsScope(ctx, project)
 			if err != nil {
@@ -1752,7 +1701,7 @@ func (s *Server) buildHandler() http.Handler {
 		},
 	}.RegisterRoutes(m)
 	s.GatewayService().RegisterNativeRoutes(m)
-	s.registerDeclared(m, httpx.RouteSpec{
+	httpx.RegisterAPI(m, s.routes, httpx.RouteSpec{
 		Method:      "GET",
 		Pattern:     "/openapi.json",
 		Scope:       httpx.ScopeAuthenticated,

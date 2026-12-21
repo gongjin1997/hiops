@@ -53,16 +53,16 @@ func init() {
 
 // ScriptRegistryAPI serves the environment-scoped script registry HTTP endpoints.
 type ScriptRegistryAPI struct {
-	Ops               *Service
-	Routes            *httpx.RouteRegistry
-	LegacyAPIV1Prefix string
-	ProjectAuth       func(w http.ResponseWriter, r *http.Request, minRole string) (httpx.Actor, bool)
-	OpenEnvScope      func(ctx context.Context, project string) (*sql.DB, string, func(), error)
+	Ops    *Service
+	Routes *httpx.RouteRegistry
+
+	ProjectAuth  func(w http.ResponseWriter, r *http.Request, minRole string) (httpx.Actor, bool)
+	OpenEnvScope func(ctx context.Context, project string) (*sql.DB, string, func(), error)
 }
 
 func (a ScriptRegistryAPI) RegisterRoutes(m *http.ServeMux) {
 	reg := func(spec httpx.RouteSpec, h http.HandlerFunc) {
-		httpx.RegisterAPI(m, a.Routes, a.LegacyAPIV1Prefix, spec, h)
+		httpx.RegisterAPI(m, a.Routes, spec, h)
 	}
 	reg(httpx.RouteSpec{Method: http.MethodGet, Pattern: "/environments/{project}/ops/scripts", Permission: perm.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "ops", Summary: "查询脚本仓库列表"}, a.listOpsScripts)
 	scriptread.RegisterCandidates(reg, a.ProjectAuth, a.OpenEnvScope)

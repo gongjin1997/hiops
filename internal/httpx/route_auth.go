@@ -21,30 +21,30 @@ const (
 	ScopeResource      ScopeKind = "resource"
 )
 
-// RouteSpec declares the authorization and OpenAPI metadata for a single /api/v1 or legacy route (方案 3.4, 7.3).
+// RouteSpec declares the authorization and OpenAPI metadata for a single /api/v1 route (方案 3.4, 7.3).
 type RouteSpec struct {
-	Method               string
-	Pattern              string    // Canonical suffix under /api/v1 (e.g. "/environments/{project}/releases")
-	Permission           string    // Required permission code (e.g. "release.release:read")
-	AnyOf                []string  // Optional OR-list of permission codes (any single match permits)
-	PlatformPermission   string    // Optional platform-level permission that also authorizes this route (e.g. system.environment:write)
-	Scope                ScopeKind // public, authenticated, platform, environment, application, resource
-	EnvParam             string    // Path value name for environment ID (defaults to "project" for env/app/resource scopes)
-	ScopeParam           string    // Path value name for application slug or resource ID
-	DenyStatus           int       // Optional HTTP status when denied (defaults to 403)
-	LegacyActiveEnv      bool      // True for legacy routes whose environment scope comes from the active session scope
-	OperationID          string    // Optional OpenAPI operationId override
-	Tag                  string    // Optional OpenAPI domain tag override
-	Summary              string    // Optional OpenAPI summary override
-	Idempotent           bool      // True when execution-creating POST supports/requires Idempotency-Key
-	AsyncAccepted        bool      // True when handler returns 202 Accepted for background scheduler execution
-	StreamSSE            bool      // True when handler streams text/event-stream events with Last-Event-ID
-	Request              any       // Go value reflecting the actual payload, without server-derived fields.
-	NoRequestBody        bool      // Explicit action without a payload (not a missing contract).
-	RequestMediaType     string    // Defaults to application/json.
-	AdditionalMediaTypes []string  // Alternative content types sharing the same schema.
-	RequestOptional      bool      // Allows omission of a declared payload.
-	Response             any       // Optional Go struct zero-value for OpenAPI response schema reflection (G01)
+	Method             string
+	Pattern            string    // Canonical suffix under /api/v1 (e.g. "/environments/{project}/releases")
+	Permission         string    // Required permission code (e.g. "release.release:read")
+	AnyOf              []string  // Optional OR-list of permission codes (any single match permits)
+	PlatformPermission string    // Optional platform-level permission that also authorizes this route (e.g. system.environment:write)
+	Scope              ScopeKind // public, authenticated, platform, environment, application, resource
+	EnvParam           string    // Path value name for environment ID (defaults to "project" for env/app/resource scopes)
+	ScopeParam         string    // Path value name for application slug or resource ID
+	DenyStatus         int       // Optional HTTP status when denied (defaults to 403)
+
+	OperationID          string   // Optional OpenAPI operationId override
+	Tag                  string   // Optional OpenAPI domain tag override
+	Summary              string   // Optional OpenAPI summary override
+	Idempotent           bool     // True when execution-creating POST supports/requires Idempotency-Key
+	AsyncAccepted        bool     // True when handler returns 202 Accepted for background scheduler execution
+	StreamSSE            bool     // True when handler streams text/event-stream events with Last-Event-ID
+	Request              any      // Go value reflecting the actual payload, without server-derived fields.
+	NoRequestBody        bool     // Explicit action without a payload (not a missing contract).
+	RequestMediaType     string   // Defaults to application/json.
+	AdditionalMediaTypes []string // Alternative content types sharing the same schema.
+	RequestOptional      bool     // Allows omission of a declared payload.
+	Response             any      // Optional Go struct zero-value for OpenAPI response schema reflection (G01)
 }
 
 // EffectivePermissions returns all permission codes declared on the route.
@@ -69,18 +69,17 @@ type RouteAuthorizer func(spec RouteSpec, next http.HandlerFunc) http.HandlerFun
 // RouteRegistry records every declared /api/v1 route and applies unified authorization
 // and optional idempotency middleware.
 type RouteRegistry struct {
-	mu          sync.Mutex
-	authorizer  RouteAuthorizer
-	idemDB      *sql.DB
-	idemTTL     time.Duration
-	idemScope   func(*http.Request) string
-	specs       []RouteSpec
-	legacySpecs []RouteSpec
+	mu         sync.Mutex
+	authorizer RouteAuthorizer
+	idemDB     *sql.DB
+	idemTTL    time.Duration
+	idemScope  func(*http.Request) string
+	specs      []RouteSpec
 }
 
 // NewRouteRegistry creates a per-server route registry
 // and unified IAM authorization middleware.
-func NewRouteRegistry(_ string, authorizer RouteAuthorizer) *RouteRegistry {
+func NewRouteRegistry(authorizer RouteAuthorizer) *RouteRegistry {
 	return &RouteRegistry{
 		authorizer: authorizer,
 	}
@@ -117,7 +116,7 @@ func validateRouteSpec(kind string, spec RouteSpec) {
 
 // RegisterAPI validates and mounts a declared /api/v1 route on m.
 // Routes lacking an explicit scope or permission panic immediately at startup (P5-01).
-func RegisterAPI(m *http.ServeMux, reg *RouteRegistry, _ string, spec RouteSpec, h http.HandlerFunc) {
+func RegisterAPI(m *http.ServeMux, reg *RouteRegistry, spec RouteSpec, h http.HandlerFunc) {
 	spec = normalizeRouteSpec(spec)
 	validateRouteSpec("api", spec)
 	if reg != nil {
@@ -136,7 +135,7 @@ func RegisterAPI(m *http.ServeMux, reg *RouteRegistry, _ string, spec RouteSpec,
 }
 
 // RegisterEnvAPI registers only the environment-scoped path.
-func RegisterEnvAPI(m *http.ServeMux, reg *RouteRegistry, legacyPrefix string, spec RouteSpec, h http.HandlerFunc) {
+func RegisterEnvAPI(m *http.ServeMux, reg *RouteRegistry, spec RouteSpec, h http.HandlerFunc) {
 	suffix := spec.Pattern
 	if !strings.HasPrefix(suffix, "/") {
 		suffix = "/" + suffix
@@ -149,36 +148,19 @@ func RegisterEnvAPI(m *http.ServeMux, reg *RouteRegistry, legacyPrefix string, s
 	if canonical.EnvParam == "" {
 		canonical.EnvParam = "project"
 	}
-	RegisterAPI(m, reg, legacyPrefix, canonical, h)
-
+	RegisterAPI(m, reg, canonical, h)
 }
 
-// RegisterLegacy mounts a legacy route directly on spec.Pattern with unified IAM authorization
-// and records its declared RouteSpec for permission matrix verification.
-func RegisterLegacy(m *http.ServeMux, reg *RouteRegistry, spec RouteSpec, h http.HandlerFunc) {
-	spec.Method = strings.ToUpper(strings.TrimSpace(spec.Method))
-	validateRouteSpec("legacy", spec)
-	if reg != nil {
-		reg.mu.Lock()
-		reg.legacySpecs = append(reg.legacySpecs, spec)
-		reg.mu.Unlock()
-		if reg.authorizer != nil {
-			h = reg.authorizer(spec, h)
-		}
-	}
-	m.HandleFunc(spec.Method+" "+spec.Pattern, h)
-}
-
-// Validate checks every registered canonical and legacy route against validPerm,
+// Validate checks every registered current route against validPerm,
 // failing startup if any route omits permissions or references an unknown code.
 func (r *RouteRegistry) Validate(validPerm func(string) bool) error {
 	if r == nil {
 		return nil
 	}
 	r.mu.Lock()
-	all := make([]RouteSpec, 0, len(r.specs)+len(r.legacySpecs))
+	all := make([]RouteSpec, 0, len(r.specs))
 	all = append(all, r.specs...)
-	all = append(all, r.legacySpecs...)
+
 	r.mu.Unlock()
 	for _, spec := range all {
 		if spec.Scope == ScopePublic || spec.Scope == ScopeAuthenticated {
@@ -214,22 +196,10 @@ func (r *RouteRegistry) Specs() []RouteSpec {
 	return out
 }
 
-// LegacySpecs returns a snapshot of all declared legacy routes with IAM authorization specs.
-func (r *RouteRegistry) LegacySpecs() []RouteSpec {
-	if r == nil {
-		return nil
-	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	out := make([]RouteSpec, len(r.legacySpecs))
-	copy(out, r.legacySpecs)
-	return out
-}
-
 func normalizeRouteSpec(spec RouteSpec) RouteSpec {
 	spec.Method = strings.ToUpper(strings.TrimSpace(spec.Method))
 	if spec.Scope == "" {
-		if strings.HasPrefix(spec.Pattern, "/environments/") || strings.HasPrefix(spec.Pattern, "/projects/") {
+		if strings.HasPrefix(spec.Pattern, "/environments/") {
 			spec.Scope = ScopeEnvironment
 		} else if strings.HasPrefix(spec.Pattern, "/system/") || strings.HasPrefix(spec.Pattern, "/accounts") {
 			spec.Scope = ScopePlatform

@@ -30,7 +30,7 @@ func (f *apiFixture) routes() (*http.ServeMux, *execution.Service) {
 		return 0, errors.New("unrelated executor")
 	}})
 	reg.MustRegister(f.platform)
-	routes := httpx.NewRouteRegistry("", nil)
+	routes := httpx.NewRouteRegistry(nil)
 	auth := func(w http.ResponseWriter, r *http.Request, _ string) (httpx.Actor, bool) {
 		if r.PathValue("project") != apiEnv {
 			httpx.Fail(w, 404, "environment")
@@ -749,7 +749,7 @@ func TestStackLogsHandlesReadFailureAndEmptyEvents(t *testing.T) {
 	}
 
 	// 7. Nil ExecutionService with non-empty executionRunId returns 500 instead of panicking.
-	routes := httpx.NewRouteRegistry("", nil)
+	routes := httpx.NewRouteRegistry(nil)
 	auth := func(w http.ResponseWriter, r *http.Request, _ string) (httpx.Actor, bool) {
 		return httpx.Actor{ID: apiActor, SubjectType: "user"}, true
 	}

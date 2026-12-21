@@ -38,7 +38,7 @@ func (s *Server) registerCompatibilityWindow(m *http.ServeMux) *compatibilityWin
 	for _, family := range []string{"agent", "apiAlias", "projectsAlias", "deliveryTrack1", "archiveImage", "saltHistory", "connection", "salt", "portal", "other"} {
 		window.items = append(window.items, CompatibilityCounter{Family: family})
 	}
-	httpx.RegisterAPI(m, s.routes, "", httpx.RouteSpec{Method: "GET", Pattern: "/system/metrics/compatibility", Permission: perm.PermSystemEnvironmentRead, Scope: httpx.ScopePlatform, Tag: "observe", OperationID: "getCompatibilityTraffic", Summary: "查询本 Web 进程收到的旧入口请求，包含拒绝与未匹配请求", Response: CompatibilityTraffic{}}, func(w http.ResponseWriter, r *http.Request) {
+	httpx.RegisterAPI(m, s.routes, httpx.RouteSpec{Method: "GET", Pattern: "/system/metrics/compatibility", Permission: perm.PermSystemEnvironmentRead, Scope: httpx.ScopePlatform, Tag: "observe", OperationID: "getCompatibilityTraffic", Summary: "查询本 Web 进程收到的旧入口请求，包含拒绝与未匹配请求", Response: CompatibilityTraffic{}}, func(w http.ResponseWriter, r *http.Request) {
 		if _, ok := s.IAMService().Actor(w, r); !ok {
 			return
 		}

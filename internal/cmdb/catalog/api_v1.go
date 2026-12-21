@@ -132,12 +132,12 @@ func registerDefinitionContracts() {
 
 // V1API exposes canonical /api/v1/environments/{project}/cmdb/* asset catalog routes (P5-07).
 type V1API struct {
-	ControlDB         *sql.DB
-	CredentialKey     string
-	Routes            *httpx.RouteRegistry
-	LegacyAPIV1Prefix string
-	ProjectAuth       func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool)
-	OpenEnvDB         func(context.Context, string) (*sql.DB, string, error)
+	ControlDB     *sql.DB
+	CredentialKey string
+	Routes        *httpx.RouteRegistry
+
+	ProjectAuth func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool)
+	OpenEnvDB   func(context.Context, string) (*sql.DB, string, error)
 }
 
 // RegisterRoutes mounts CMDB models, topology, processes, dynamic groups, and system accounts on /api/v1.
@@ -147,7 +147,7 @@ func (a V1API) RegisterRoutes(m *http.ServeMux) {
 	}
 	p := "/environments/{project}/cmdb"
 	register := func(method, sub, permission, summary string, h http.HandlerFunc, request, response any) {
-		httpx.RegisterAPI(m, a.Routes, a.LegacyAPIV1Prefix, httpx.RouteSpec{
+		httpx.RegisterAPI(m, a.Routes, httpx.RouteSpec{
 			Method:     method,
 			Pattern:    p + sub,
 			Permission: permission,

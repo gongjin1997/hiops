@@ -146,7 +146,7 @@ func TestSaltAPISafeErrorsAndBusinessRejectionsSynthetic(t *testing.T) {
 	)
 
 	svc := saltapi.NewService(saltapi.Options{
-		Routes:        httpx.NewRouteRegistry("", nil),
+		Routes:        httpx.NewRouteRegistry(nil),
 		CredentialKey: credKey,
 		ProjectAuth: func(w http.ResponseWriter, _ *http.Request, _ string) (httpx.Actor, bool) {
 			if authDenied {

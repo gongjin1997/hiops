@@ -18,11 +18,11 @@ import (
 
 	"github.com/lib/pq"
 	"hiops/internal/configcenter"
-	"hiops/internal/delivery"
 	"hiops/internal/delivery/parameter"
 	"hiops/internal/delivery/preparation"
 	"hiops/internal/delivery/wire"
 	"hiops/internal/objectstore"
+	delivery "hiops/internal/testkit/trackone"
 )
 
 func TestParameterImportLeaseProjectOrderAndReplacement(t *testing.T) {

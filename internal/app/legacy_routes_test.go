@@ -26,7 +26,7 @@ func TestPublishedConfigEntryAndTrustedContext(t *testing.T) {
 	}
 	t.Cleanup(func() { closeProjectionScopes(s) })
 	envDB := mainEnvDB(t, s)
-	srv := httptest.NewServer(s.Handler(nil))
+	srv := httptest.NewServer(historicalHandler(t, s, nil))
 	defer srv.Close()
 	jar, _ := cookiejar.New(nil)
 	c := &http.Client{Jar: jar}
@@ -119,7 +119,7 @@ func TestPublishedConfigEntryAndTrustedContext(t *testing.T) {
 		t.Fatalf("expected legacy_cmdb_push to be dropped in P4-04, exists=%v err=%v", pushTableExists, e)
 	}
 	firstLogin := func(username, temporary, password string) {
-		setFirstPassword(t, s.Handler(nil), username, temporary, password)
+		setFirstPassword(t, historicalHandler(t, s, nil), username, temporary, password)
 	}
 	provisionEnvironmentMember(t, request, firstLogin, "main", "old-viewer", "只读", "Legacy-Viewer-01", "viewer")
 	request("POST", httpx.APIV1Prefix+"/login", `{"username":"old-viewer","password":"Legacy-Viewer-01"}`, 200)

@@ -351,7 +351,7 @@ func TestIAME03SSOAndLDAPSafeErrors(t *testing.T) {
 
 	ssoSvc := sso.Service{
 		DB:                   db,
-		Routes:               httpx.NewRouteRegistry("", nil),
+		Routes:               httpx.NewRouteRegistry(nil),
 		LegacyProject:        func() string { return "main" },
 		AllowPasswordAttempt: func(*http.Request) bool { return true },
 		ActorAuth: func(w http.ResponseWriter, r *http.Request) (httpx.Actor, bool) {
@@ -594,7 +594,7 @@ func TestIAME03SSOAndLDAPSafeErrors(t *testing.T) {
 	e03SSODBGlobal.mu.Lock()
 	e03SSODBGlobal.data.failErr = errors.New(iamPrivateFaultMarker)
 	e03SSODBGlobal.mu.Unlock()
-	iamSvc, err := iam.NewService(db, false, "", "", func() string { return "main" }, func() string { return "app" })
+	iamSvc, err := iam.NewService(db, false, func() string { return "main" }, func() string { return "app" })
 	if err != nil {
 		t.Fatal(err)
 	}

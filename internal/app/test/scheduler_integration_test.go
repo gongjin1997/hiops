@@ -188,7 +188,7 @@ func TestEngineeringCheckDelayAttemptsIntervalAndNonBlockingQueuePostgres(t *tes
 	}))
 	defer srv.Close()
 
-	h := s.Handler(nil)
+	h := historicalHandler(t, s)
 	admin := identityCookie(identityRequest(t, h, http.MethodPost, "/api/v1/login", map[string]string{
 		"username": "admin", "password": "Sched-Eng!2026",
 	}, nil, http.StatusOK, nil))
@@ -1023,7 +1023,7 @@ VALUES ('cmdb_host_t', 'h-pre-130', '{"id":"h-pre-130","appid":"main","host_name
 //     under status=manual_intervention, and is excluded from future polling.
 func TestBadJobIsolatedAndMarkedManualInterventionPostgres(t *testing.T) {
 	ctx := t.Context()
-	s, h := projectionServer(t, Options{
+	s, h := previousProjection(t, Options{
 		Delivery: wire.Options{CredentialKey: strings.Repeat("61", 32)},
 	})
 	envDB := mainEnvDB(t, s)
@@ -1152,7 +1152,7 @@ func TestBadJobIsolatedAndMarkedManualInterventionPostgres(t *testing.T) {
 // after hitting the retry cap the bad item transitions to "unconfirmed".
 func TestBadEngineeringItemDoesNotBlockSiblingItemPostgres(t *testing.T) {
 	ctx := t.Context()
-	s, h := projectionServer(t, Options{
+	s, h := previousProjection(t, Options{
 		Delivery: wire.Options{CredentialKey: strings.Repeat("62", 32)},
 	})
 	envDB := mainEnvDB(t, s)

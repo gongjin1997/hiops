@@ -94,7 +94,7 @@ func setup(t *testing.T) *fixture {
         FROM ops_basic_targets b JOIN exec_targets t ON t.external_ref='basic:main:'||b.id CROSS JOIN ops_scripts;
     CREATE TABLE ops_jobs AS SELECT job job_oid,'app-demo'::text appid,'run'::text four_name,'execution-kernel'::text created_by FROM ops_basic_targets;
     CREATE TABLE observe_checks(id text PRIMARY KEY,project_id text,scope_type text,scope_id text,stage text,name text,check_type text,executor text,status text,config jsonb,startup_delay_seconds int,attempts int,interval_seconds int,timeout_seconds int,pass_threshold_percent int,period_seconds int,alert_after_failures int,created_by text,updated_by text,updated_at timestamptz);`)
-	routes := httpx.NewRouteRegistry("", nil)
+	routes := httpx.NewRouteRegistry(nil)
 	auth := func(w http.ResponseWriter, r *http.Request, role string) (httpx.Actor, bool) {
 		if f.actor == "" {
 			httpx.Fail(w, 401, "请登录")

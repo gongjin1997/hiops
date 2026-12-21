@@ -100,13 +100,13 @@ CREATE UNIQUE INDEX IF NOT EXISTS ops_execution_accounts_env_id_name_key ON ops_
 
 // Options configures the canonical P5-09 Ops Jobs service.
 type Options struct {
-	OpenEnvDB         func(context.Context, string) (*sql.DB, string, error)
-	ControlDB         *sql.DB
-	CredentialKey     string
-	ExecutionService  *execution.Service
-	Routes            *httpx.RouteRegistry
-	LegacyAPIV1Prefix string
-	ProjectAuth       func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool)
+	OpenEnvDB        func(context.Context, string) (*sql.DB, string, error)
+	ControlDB        *sql.DB
+	CredentialKey    string
+	ExecutionService *execution.Service
+	Routes           *httpx.RouteRegistry
+
+	ProjectAuth func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool)
 }
 
 // Service exposes kernel-backed file dispatch, command execution, file collect, and execution accounts.
@@ -138,7 +138,7 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 		return
 	}
 	reg := func(spec httpx.RouteSpec, h http.HandlerFunc) {
-		httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, spec, h)
+		httpx.RegisterAPI(m, s.Routes, spec, h)
 	}
 	s.directoryRoutes(reg)
 	s.commandParamsRoute(reg)

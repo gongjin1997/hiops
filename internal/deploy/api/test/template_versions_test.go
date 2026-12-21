@@ -185,7 +185,7 @@ func TestTemplateVersionsBindingPostgres(t *testing.T) {
 }
 
 func TestTemplateVersionsIsolationPostgres(t *testing.T) {
-	h := sampleproduct.NewClusterHarness(t, 0)
+	h := sampleproduct.NewPreviousClusterHarness(t, 0)
 	var other struct{ ID string }
 	configHTTP(t, h, "POST", "/api/v1/system/environments", stepMap{"name": "other-template", "class": "staging", "stageRoot": filepath.Join(t.TempDir(), "stage")}, 201, &other, nil)
 	base := configURL(h)
@@ -265,7 +265,7 @@ func legacyVersionSave(t *testing.T, h *sampleproduct.ClusterHarness, id, v stri
 }
 
 func TestTemplateVersionsLegacyPostgres(t *testing.T) {
-	h := sampleproduct.NewClusterHarness(t, 0)
+	h := sampleproduct.NewPreviousClusterHarness(t, 0)
 	id := legacyVersionSave(t, h, "", "old", true)
 	legacyVersionSave(t, h, id, "latest", true)
 	db := h.EnvDB()
@@ -472,7 +472,7 @@ func TestTemplateVersionsConcurrentPostgres(t *testing.T) {
 }
 
 func TestTemplateVersionsMixedGroupPostgres(t *testing.T) {
-	h := sampleproduct.NewClusterHarness(t, 0)
+	h := sampleproduct.NewPreviousClusterHarness(t, 0)
 	base := configURL(h)
 	id := configSave(t, h, versionInput("a"))
 	path := base + "/templates/" + id
@@ -580,7 +580,7 @@ func TestTemplateVersionsControlledAPI(t *testing.T) {
 }
 
 func TestTemplateVersionsLegacyWritersPostgres(t *testing.T) {
-	h := sampleproduct.NewClusterHarness(t, 0)
+	h := sampleproduct.NewPreviousClusterHarness(t, 0)
 	base := configURL(h)
 	product := versionInput("owned")
 	product["readOnly"] = true
@@ -697,7 +697,7 @@ func boundVersionStack(t *testing.T, h *sampleproduct.ClusterHarness, id string)
 }
 
 func TestTemplateVersionsBridgeHistoryPostgres(t *testing.T) {
-	h := sampleproduct.NewClusterHarness(t, 0)
+	h := sampleproduct.NewPreviousClusterHarness(t, 0)
 	db := h.EnvDB()
 	base := configURL(h)
 	const id = "before-versions"
@@ -732,7 +732,7 @@ func TestTemplateVersionsBridgeHistoryPostgres(t *testing.T) {
 }
 
 func TestTemplateVersionsBridgeGroupPostgres(t *testing.T) {
-	h := sampleproduct.NewClusterHarness(t, 0)
+	h := sampleproduct.NewPreviousClusterHarness(t, 0)
 	base := configURL(h)
 	in := stepMap{"amType": "app", "share": "N", "amVersion": "before", "amName": "group-member",
 		"steps": []stepMap{{"stepName": "first", "stepType": "startStep"}}}
@@ -773,7 +773,7 @@ func TestTemplateVersionsBridgeGroupPostgres(t *testing.T) {
 // A matching number in the parent alone does not prove that a deployed
 // bridge can be reconstructed. Earlier model-only updates could drift.
 func TestTemplateVersionsDivergedBridgePostgres(t *testing.T) {
-	h := sampleproduct.NewClusterHarness(t, 0)
+	h := sampleproduct.NewPreviousClusterHarness(t, 0)
 	id := legacyVersionSave(t, h, "", "one", true)
 	writeFixture(t, h.EnvDB(), `UPDATE deploy_templates SET payload=jsonb_set(payload,'{steps,0,stepName}','"bridge-only"') WHERE family='dp_appmodel_t' AND id=$1`, id)
 	st := boundVersionStack(t, h, id)

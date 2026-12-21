@@ -22,10 +22,10 @@ import (
 
 // Service provides unified execution record listing and detail views across all five execution engines (方案 6.7).
 type Service struct {
-	Trends                TrendService
-	DB                    *sql.DB
-	Routes                *httpx.RouteRegistry
-	LegacyAPIV1Prefix     string
+	Trends TrendService
+	DB     *sql.DB
+	Routes *httpx.RouteRegistry
+
 	ProjectAuth           func(w http.ResponseWriter, r *http.Request, minRole string) (httpx.Actor, bool)
 	ReadJobDetail         func(context.Context, *sql.Tx, string) (execution.RecordDetail, error)
 	ReadStackDetail       func(context.Context, *sql.Tx, string) (execution.RecordDetail, error)
@@ -209,7 +209,7 @@ func parseExecutionTime(raw string) (time.Time, bool) {
 }
 
 func (s Service) RegisterRoutes(m *http.ServeMux) {
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
 		Method:     http.MethodGet,
 		Pattern:    "/environments/{project}/executions",
 		Permission: perm.PermOpsRecordRead,
@@ -218,7 +218,7 @@ func (s Service) RegisterRoutes(m *http.ServeMux) {
 		Tag:        "ops",
 		Summary:    "查询统一执行记录列表",
 	}, s.listUnifiedExecutions)
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
 		Method:     http.MethodGet,
 		Pattern:    "/environments/{project}/executions/{type}/{id}",
 		Permission: perm.PermOpsRecordRead,

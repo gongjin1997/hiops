@@ -409,9 +409,9 @@ func (a artifactRules) deleteRule(ctx context.Context, tx *sql.Tx, in, out wire.
 	}
 	if a.family == "foundation" {
 		if a.sets {
-			out["msg"] = "delete path ruleset sucess"
+			out["msg"] = "delete path ruleset success"
 		} else {
-			out["msg"] = "delete path rule sucess"
+			out["msg"] = "delete path rule success"
 		}
 	}
 	return nil

@@ -264,7 +264,7 @@ func TestP609RealSalt30086EndToEndPostgres(t *testing.T) {
 	// + PUT /salt/managed-files + POST /salt/inspect + dispatch compatibility.
 	// =========================================================================
 	t.Run("CanonicalV1EntryObservation", func(t *testing.T) {
-		h := sampleproduct.NewClusterHarness(t, 0)
+		h := sampleproduct.NewPreviousClusterHarness(t, 0)
 		h.AllowLocalOutbound()
 		envID := h.EnvID
 
@@ -430,7 +430,7 @@ func TestP609RealSalt30086EndToEndPostgres(t *testing.T) {
 	// recheck (mismatch -> match), runscript, pushfile, and Go Agent boundary.
 	// =========================================================================
 	t.Run("FullClosedLoopDeliveryDriftBackupRecoveryAndAgentScope", func(t *testing.T) {
-		h := sampleproduct.NewClusterHarness(t, 1)
+		h := sampleproduct.NewPreviousClusterHarness(t, 1)
 		h.AllowLocalOutbound()
 		envID := h.EnvID
 		envDB := h.EnvDB()

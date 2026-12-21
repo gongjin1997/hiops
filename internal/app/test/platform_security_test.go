@@ -769,6 +769,17 @@ func TestNativeEnvironmentOperationAliases(t *testing.T) {
 	}
 	for _, scope := range []string{"environments", "projects"} {
 		prefix := testNativeAPI + "/" + scope + "/"
+		if scope == "projects" {
+			for _, ops := range [][]struct{ method, path string }{writeOperations, readOperations, retiredOperations} {
+				for _, op := range ops {
+					for _, cookie := range []*http.Cookie{nil, viewer, admin} {
+						identityRequest(t, h, op.method, prefix+"main"+op.path, nil, cookie, 404, nil)
+						identityRequest(t, h, op.method, prefix+other+op.path, nil, cookie, 404, nil)
+					}
+				}
+			}
+			continue
+		}
 		for _, op := range writeOperations {
 			identityRequest(t, h, op.method, prefix+"main"+op.path, nil, nil, 401, nil)
 			identityRequest(t, h, op.method, prefix+"main"+op.path, nil, viewer, 403, nil)
@@ -786,19 +797,20 @@ func TestNativeEnvironmentOperationAliases(t *testing.T) {
 			identityRequest(t, h, op.method, prefix+"main"+op.path, nil, admin, 404, nil)
 		}
 	}
-	// Verify active environment alias parity between /environments/{id} and /projects/{id}.
-	var envServices, projServices catalogItems[installedService]
+	// Both permitted roles see the same service list on the canonical path.
+	var envServices, visible catalogItems[installedService]
 	identityRequest(t, h, "GET", testNativeAPI+"/environments/main/host-services", nil, admin, 200, &envServices)
-	identityRequest(t, h, "GET", testNativeAPI+"/projects/main/host-services", nil, admin, 200, &projServices)
-	if len(envServices.Items) != len(projServices.Items) {
-		t.Fatalf("environment and legacy project aliases diverged: env=%d proj=%d", len(envServices.Items), len(projServices.Items))
+	identityRequest(t, h, "GET", testNativeAPI+"/environments/main/host-services", nil, viewer, 200, &visible)
+	identityRequest(t, h, "GET", testNativeAPI+"/projects/main/host-services", nil, admin, 404, nil)
+	if len(envServices.Items) != len(visible.Items) {
+		t.Fatalf("host-services admin=%d viewer=%d", len(envServices.Items), len(visible.Items))
 	}
 }
 
 // The standard cluster fixture mounts a kit directory. Leave the environment's
 // native store enabled here so the upload, import and SQL picker share real rows.
 func TestSystemDeliveryImportAndDispatchPostgres(t *testing.T) {
-	s, handler := projectionServer(t, Options{})
+	s, handler := previousProjection(t, Options{})
 	server := httptest.NewServer(handler)
 	t.Cleanup(server.Close)
 	admin := loginProjectionUser(t, handler, "admin")
@@ -906,7 +918,7 @@ func TestEnvironmentDeliveryFilesPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	handler := s.Handler(nil)
+	handler := historicalHandler(t, s)
 	admin := loginProjectionUser(t, handler, "admin")
 	adminAdd := func(name string) string {
 		t.Helper()
@@ -998,6 +1010,14 @@ func TestEnvironmentDeliveryFilesPostgres(t *testing.T) {
 	for _, prefix := range []string{"", httpx.LegacyPrefix} {
 		base := prefix + strings.TrimPrefix(firstPath, httpx.LegacyPrefix)
 		for _, session := range []*http.Cookie{operator, viewer} {
+			if prefix != "" {
+				expect("GET", base, session, nil, "", "", 404)
+				target := item(base, key)
+				expect("GET", target, session, nil, "", "", 404)
+				expect("PUT", target, session, initial, firstVersion, "", 404)
+				expect("DELETE", target, session, nil, firstVersion, "", 404)
+				continue
+			}
 			raw, _ := expect("GET", base, session, nil, "", "", 200)
 			if err := json.Unmarshal(raw, &directory); err != nil || directory.CanWrite {
 				t.Fatalf("unexpected write access %s (%v)", raw, err)
@@ -1195,7 +1215,7 @@ func TestInstalledBinaryHistoryAndPublishedPage(t *testing.T) {
 	if v := get("GET", "/projectLog/"+id, admin, 200)["data"].(map[string]any); len(v["logs"].([]any)) != 1 || !strings.Contains(v["logs"].([]any)[0].(map[string]any)["logText"].(string), other) {
 		t.Fatal(v)
 	}
-	for _, path := range []string{"/serviceList", "/getDeoloyServiceList/" + id} {
+	for _, path := range []string{"/serviceList", "/getDeployServiceList/" + id} {
 		list := get("GET", path, admin, 200)["data"].([]any)
 		if len(list) != 1 || list[0].(map[string]any)["healthyUrl"] != "/readyz" {
 			t.Fatal(list)
@@ -1733,7 +1753,7 @@ func TestIssue24PlatformOnlyRegisteredOutboundAndCredentialReentryPostgres(t *te
 	caPool := x509.NewCertPool()
 	caPool.AddCert(gwTLS.Certificate())
 
-	s, h := projectionServer(t, Options{
+	s, h := previousProjection(t, Options{
 		Delivery:           wire.Options{CredentialKey: strings.Repeat("6f", 32)},
 		GatewayUpstreamTLS: &tls.Config{RootCAs: caPool, MinVersion: tls.VersionTLS12},
 	})
@@ -2255,7 +2275,7 @@ func TestSiteSettingsBootstrapG06Postgres(t *testing.T) {
 // - creating a new environment seeds its asset catalog in the same transaction;
 // - POST .../cmdb/api/init is idempotent and creates no duplicate records.
 func TestNewEnvironmentSeedsAssetCatalogK01Postgres(t *testing.T) {
-	_, h := projectionServer(t, Options{})
+	_, h := previousProjection(t, Options{})
 	admin := loginProjectionUser(t, h, "admin")
 
 	type modelList struct {

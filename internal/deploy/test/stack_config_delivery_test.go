@@ -194,7 +194,7 @@ func (f *stackConfigFixture) complete(w stack.StackConfigWork) {
 
 func TestStackConfigSelectorVersionsAndNativeReceiptPostgres(t *testing.T) {
 	f := newStackConfigFixture(t, "")
-	query := contract.StackPrefix + "/querAppConfig"
+	query := contract.StackPrefix + "/queryAppConfig"
 	page := contract.ObjectField(f.post(query, stackConfigApp, contract.Document{"groupName": "Deliv", "fileName": "ature"}, "200"), "data")
 	list := page.Objects("list")
 	if page.String("total") != "1" || page.String("pageNum") != "1" || len(list) != 1 || list[0].String("confId") != "file-id" || list[0].String("currFileText") != "feature: zero\n" {

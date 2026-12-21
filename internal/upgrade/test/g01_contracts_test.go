@@ -102,14 +102,11 @@ func TestUpgradeOpenAPIContractsAndTitlesG01(t *testing.T) {
 	}
 
 	// 4. Exhaustively verify EVERY route registered by upgrade.Service and upgrade.LeftoverAPI.
-	localRoutes := httpx.NewRouteRegistry("", nil)
+	localRoutes := httpx.NewRouteRegistry(nil)
 	localMux := http.NewServeMux()
-	(&upgrade.Service{}).RegisterV1Routes(localMux, localRoutes, "")
+	(&upgrade.Service{}).RegisterV1Routes(localMux, localRoutes)
 	(upgrade.LeftoverAPI{
 		Routes: localRoutes,
-		RegisterDeclared: func(m *http.ServeMux, spec httpx.RouteSpec, h http.HandlerFunc) {
-			httpx.RegisterAPI(m, localRoutes, "", spec, h)
-		},
 	}).RegisterRoutes(localMux)
 	localKeys := map[string]bool{}
 	for _, ls := range localRoutes.Specs() {
@@ -134,14 +131,11 @@ func TestUpgradeOpenAPIContractsAndTitlesG01(t *testing.T) {
 }
 
 func TestUpgradeLeftoverHandlerValidationG05(t *testing.T) {
-	routes := httpx.NewRouteRegistry("", nil)
+	routes := httpx.NewRouteRegistry(nil)
 	api := upgrade.LeftoverAPI{
 		Routes: routes,
 		Actor: func(http.ResponseWriter, *http.Request) (httpx.Actor, bool) {
 			return httpx.Actor{ID: "u-synth-admin", Username: "synthadmin", Name: "合成管理员", IsAdmin: true}, true
-		},
-		RegisterDeclared: func(m *http.ServeMux, spec httpx.RouteSpec, h http.HandlerFunc) {
-			httpx.RegisterAPI(m, routes, "", spec, h)
 		},
 	}
 	mux := http.NewServeMux()

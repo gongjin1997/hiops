@@ -12,12 +12,12 @@ import (
 	"strings"
 	"testing"
 
-	"hiops/internal/delivery"
 	"hiops/internal/delivery/preparation"
 	"hiops/internal/delivery/wire"
 	"hiops/internal/httpx"
 	"hiops/internal/objectstore"
 	"hiops/internal/store"
+	delivery "hiops/internal/testkit/trackone"
 )
 
 func TestServiceCatalogContract(t *testing.T) {

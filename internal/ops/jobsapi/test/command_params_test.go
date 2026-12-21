@@ -66,7 +66,7 @@ func newJobFixture(t *testing.T) *jobFixture {
      INSERT INTO iam_memberships VALUES ('main','alice','operate'),('main','bob','operate'),('other','alice','operate');
      INSERT INTO ops_execution_accounts(id,env_id,name,username) VALUES ('a','main','local','local'),('b','other','other','away');`)
 	jobSQL(t, f.db, "INSERT INTO env_storages VALUES ('main',$1)", local)
-	routes := httpx.NewRouteRegistry("", nil)
+	routes := httpx.NewRouteRegistry(nil)
 	auth := func(w http.ResponseWriter, _ *http.Request, _ string) (httpx.Actor, bool) {
 		if f.actor == "" {
 			httpx.Fail(w, 401, "请先登录")

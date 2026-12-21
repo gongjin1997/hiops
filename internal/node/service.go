@@ -25,15 +25,14 @@ const (
 type OriginalAgentAPI = originalAgentAPI
 
 type Service struct {
-	DB                       *sql.DB
-	RootDB                   *sql.DB
-	Root                     *Service
-	IAM                      *iam.Service
-	Routes                   *httpx.RouteRegistry
-	Release                  *release.Service
-	SaltState                *saltjob.SaltState
-	LegacyAPIV1Prefix        string
-	LegacyAgentPrefix        string
+	DB        *sql.DB
+	RootDB    *sql.DB
+	Root      *Service
+	IAM       *iam.Service
+	Routes    *httpx.RouteRegistry
+	Release   *release.Service
+	SaltState *saltjob.SaltState
+
 	EnrollmentAgentBinary    string
 	CredentialKey            string
 	FoundationSendFileRoute  string
@@ -75,8 +74,6 @@ func (s *Service) peerProbeService() *peerprobe.Service {
 		IAM:               s.IAM,
 		Routes:            s.Routes,
 		Release:           s.Release,
-		LegacyAPIV1Prefix: s.LegacyAPIV1Prefix,
-		LegacyAgentPrefix: s.LegacyAgentPrefix,
 	}
 }
 
@@ -86,14 +83,13 @@ func (s *Service) enrollService() *enroll.Service {
 		rootEnroll = s.Root.enrollService()
 	}
 	return &enroll.Service{
-		DB:                       s.DB,
-		RootDB:                   s.controlDB(),
-		Root:                     rootEnroll,
-		IAM:                      s.IAM,
-		Routes:                   s.Routes,
-		Release:                  s.Release,
-		LegacyAPIV1Prefix:        s.LegacyAPIV1Prefix,
-		LegacyAgentPrefix:        s.LegacyAgentPrefix,
+		DB:                s.DB,
+		RootDB:            s.controlDB(),
+		Root:              rootEnroll,
+		IAM:               s.IAM,
+		Routes:            s.Routes,
+		Release:           s.Release,
+
 		EnrollmentAgentBinary:    s.EnrollmentAgentBinary,
 		LegacyProject:            s.LegacyProject,
 		LegacyAppID:              s.LegacyAppID,
@@ -120,11 +116,11 @@ func (s *Service) saltJobService() *saltjob.Service {
 }
 
 func (s *Service) handleAgentRoute(m *http.ServeMux, method, path string, h http.HandlerFunc) {
-	httpx.HandleAgentRoute(m, s.LegacyAgentPrefix, method, path, h)
+	httpx.HandleAgentRoute(m, method, path, h)
 }
 
 func (s *Service) registerEnvironmentAlias(m *http.ServeMux, method, suffix, perm, summary string, req any, h http.HandlerFunc) {
-	httpx.RegisterEnvAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{
+	httpx.RegisterEnvAPI(m, s.Routes, httpx.RouteSpec{
 		Method:     method,
 		Pattern:    suffix,
 		Permission: perm,

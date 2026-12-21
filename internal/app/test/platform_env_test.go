@@ -1095,7 +1095,7 @@ func TestDeploymentBackgroundResumesAfterProcessRestart(t *testing.T) {
 		runDeploymentSchedulerProcess(t, schema)
 		return
 	}
-	server, h := projectionServer(t, Options{})
+	server, h := previousProjection(t, Options{})
 	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
 	defer cancel()
 	admin := loginProjectionUser(t, h, "admin")
@@ -1267,12 +1267,20 @@ func runDeploymentSchedulerProcess(t *testing.T, schema string) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The production runner must not write the retired first-track progress.
+	for _, kind := range server.SchedulerRunner().Kinds() {
+		if kind.Name == "engineering.template" || kind.Name == "delivery.param_import" {
+			t.Fatalf("retired progress writer still registered: %s", kind.Name)
+		}
+	}
+	// Only this pre-upgrade fixture replays the historical validation lease.
+	go server.RunEnvironmentQueues(ctx, app.NewEnvironmentQueue(time.Second, (*Server).ProcessEngineeringTemplates))
 	server.RunSchedulers(ctx)
 }
 
 // --- from parameter_import_worker_test.go ---
 func TestParameterImportUsesTheAcceptedEnvironment(t *testing.T) {
-	s, handler := projectionServer(t, Options{LegacyAppID: "installed-app"})
+	s, handler := previousProjection(t, Options{LegacyAppID: "installed-app"})
 	admin := loginProjectionUser(t, handler, "admin")
 	mainScope, err := s.OpenEnvironment(t.Context(), "main")
 	if err != nil {
@@ -1333,7 +1341,7 @@ func TestParameterImportRechecksApplicationGrantAndRoute(t *testing.T) {
 		io.WriteString(w, `[{"mapping":"fixture","name":"allowed","value":"fixture","appid":"bound-app"}]`)
 	}))
 	defer store.Close()
-	s, handler := projectionServer(t, Options{LegacyAppID: "bound-app", Delivery: wire.Options{
+	s, handler := previousProjection(t, Options{LegacyAppID: "bound-app", Delivery: wire.Options{
 		VersionSourceBucket: "versions", Storage: objectstore.ObjectStore{Endpoint: store.URL, AccessKey: "fixture", SecretKey: "fixture"},
 	}})
 	admin := loginProjectionUser(t, handler, "admin")

@@ -21,9 +21,9 @@ import (
 type Actor = httpx.Actor
 
 type Service struct {
-	DB                   *sql.DB
-	Routes               *httpx.RouteRegistry
-	LegacyAPIV1Prefix    string
+	DB     *sql.DB
+	Routes *httpx.RouteRegistry
+
 	ActiveLocalAccount   string
 	LegacyProject        func() string
 	ActorAuth            func(w http.ResponseWriter, r *http.Request) (httpx.Actor, bool)
@@ -31,7 +31,7 @@ type Service struct {
 }
 
 func (s Service) registerDeclared(m *http.ServeMux, spec httpx.RouteSpec, h http.HandlerFunc) {
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, spec, h)
+	httpx.RegisterAPI(m, s.Routes, spec, h)
 }
 func (s Service) actor(w http.ResponseWriter, r *http.Request) (Actor, bool) {
 	return s.ActorAuth(w, r)

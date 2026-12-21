@@ -88,7 +88,7 @@ func ReadLimit(w http.ResponseWriter, r *http.Request, fallback, limitMax int) (
 }
 
 // HandleAgentRoute registers the current node protocol path only.
-func HandleAgentRoute(m *http.ServeMux, _ string, method, agentPath string, h http.HandlerFunc) {
+func HandleAgentRoute(m *http.ServeMux, method, agentPath string, h http.HandlerFunc) {
 	m.HandleFunc(method+" "+agentPath, h)
 }
 

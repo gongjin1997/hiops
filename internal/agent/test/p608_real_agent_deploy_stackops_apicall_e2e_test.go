@@ -290,7 +290,7 @@ func TestP608RealAgentDeployStackOpsAndSendAPIE2EPostgres(t *testing.T) {
 	}, nil); r.StatusCode != http.StatusOK {
 		t.Fatalf("outsider login failed: status=%d", r.StatusCode)
 	}
-	if r, _ := doJSON(outsiderClient, http.MethodPost, "/api/v1/account/password", map[string]string{
+	if r, _ := doJSON(outsiderClient, http.MethodPost, "/api/v1/me/password", map[string]string{
 		"current": outsiderCreated.TemporaryPassword,
 		"new":     outsiderPass,
 	}, nil); r.StatusCode != http.StatusOK {

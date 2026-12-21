@@ -159,7 +159,7 @@ func (s *Service) claimReleaseTask(w http.ResponseWriter, r *http.Request) {
 		httpx.RespondReleaseError(w, err)
 		return
 	}
-	work, err := s.takeReleaseTask(ctx, tx, agent, httpx.HeaderOrCompat(r.Header, httpx.CanonicalSoftwareInstallHeader, httpx.LegacySoftwareInstallHeader) == "1")
+	work, err := s.takeReleaseTask(ctx, tx, agent, r.Header.Get(httpx.CanonicalSoftwareInstallHeader) == "1")
 	if err == nil {
 		err = tx.Commit()
 	}
@@ -226,7 +226,7 @@ func (s *Service) heartbeatReleaseAgent(w http.ResponseWriter, r *http.Request) 
 		httpx.RespondReleaseError(w, err)
 		return
 	}
-	softwareInstall := httpx.HeaderOrCompat(r.Header, httpx.CanonicalSoftwareInstallHeader, httpx.LegacySoftwareInstallHeader) == "1"
+	softwareInstall := r.Header.Get(httpx.CanonicalSoftwareInstallHeader) == "1"
 	if err := keepPollingNodeTasksQueued(ctx, tx, agent, softwareInstall); err != nil {
 		httpx.RespondReleaseError(w, err)
 		return

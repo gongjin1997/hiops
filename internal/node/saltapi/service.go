@@ -82,9 +82,9 @@ type Options struct {
 	InspectionBackend func(environment, key string) *salt.SaltBackend
 	CredentialKey     string
 	Routes            *httpx.RouteRegistry
-	LegacyAPIV1Prefix string
-	ProjectAuth       func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool)
-	OpenEnvDB         func(context.Context, string) (*sql.DB, string, error)
+
+	ProjectAuth func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool)
+	OpenEnvDB   func(context.Context, string) (*sql.DB, string, error)
 }
 
 // Service implements /api/v1/environments/{project}/salt/*.
@@ -141,7 +141,7 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 			Summary:    summary,
 			Request:    req,
 		}
-		httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, spec, h)
+		httpx.RegisterAPI(m, s.Routes, spec, h)
 	}
 	reg(http.MethodGet, "/masters", perm.PermNodeAgentRead, "查询环境 Salt 主控列表（凭据脱敏）", nil, s.handleListMasters)
 	reg(http.MethodPost, "/masters", perm.PermNodeSaltWrite, "登记 Salt 主控（凭据加密只写不读）", NodeSaltMasterCreateRequest{}, s.handleCreateMaster)

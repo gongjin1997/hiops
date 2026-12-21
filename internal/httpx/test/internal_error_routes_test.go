@@ -146,7 +146,7 @@ func TestE03BusinessResponses(t *testing.T) {
 			c := &e03Conn{mode: tc.mode}
 			db := sql.OpenDB(c)
 			defer db.Close()
-			reg := httpx.NewRouteRegistry("", nil)
+			reg := httpx.NewRouteRegistry(nil)
 			auth := func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool) {
 				return httpx.Actor{ID: "tester", SubjectType: "user", IsAdmin: true}, true
 			}

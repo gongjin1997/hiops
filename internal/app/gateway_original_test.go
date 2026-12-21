@@ -41,7 +41,7 @@ func TestReleasedRouterCallsAndMonitor(t *testing.T) {
 	}
 	t.Cleanup(func() { closeProjectionScopes(srv) })
 	envDB := mainEnvDB(t, srv)
-	h := srv.Handler(nil)
+	h := historicalHandler(t, srv, nil)
 	cookie := identityRequest(t, h, "POST", testNativeAPI+"/login", map[string]string{"username": "admin", "password": testEnvironmentPassword}, nil, 200, nil).Result().Cookies()[0]
 	save := func(id, method, target string, limit bool) {
 		t.Helper()
@@ -127,7 +127,7 @@ func TestOriginalFileTransferReassemblesAndSurvivesRetry(t *testing.T) {
 		t.Fatal(e)
 	}
 	t.Cleanup(func() { closeProjectionScopes(s) })
-	h := s.Handler(nil)
+	h := historicalHandler(t, s, nil)
 	cookie := identityRequest(t, h, "POST", testNativeAPI+"/login", map[string]string{"username": "admin", "password": testEnvironmentPassword}, nil, 200, nil).Result().Cookies()[0]
 	up := func(id, part, value string) string {
 		t.Helper()

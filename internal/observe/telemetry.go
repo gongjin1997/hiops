@@ -42,16 +42,16 @@ CREATE TABLE IF NOT EXISTS incident_history(
 
 // Service owns telemetry, incident tracking, service checks, and environment overview handlers.
 type Service struct {
-	PrecheckMaxAge    func() time.Duration
-	DB                *sql.DB
-	Trends            executions.TrendService
-	OpenEnvDB         func(ctx context.Context, envID string) (*sql.DB, error)
-	Routes            *httpx.RouteRegistry
-	LegacyAPIV1Prefix string
-	ProjectAuth       func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool)
-	ActorAuth         func(http.ResponseWriter, *http.Request) (httpx.Actor, bool)
-	CheckRunner       *PlatformRunner
-	NodeCheckRunner   func(ctx context.Context, project, actor string, def CheckDefinition, targetHosts []string, triggerType, triggerRef string) (CheckRun, error)
+	PrecheckMaxAge func() time.Duration
+	DB             *sql.DB
+	Trends         executions.TrendService
+	OpenEnvDB      func(ctx context.Context, envID string) (*sql.DB, error)
+	Routes         *httpx.RouteRegistry
+
+	ProjectAuth     func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool)
+	ActorAuth       func(http.ResponseWriter, *http.Request) (httpx.Actor, bool)
+	CheckRunner     *PlatformRunner
+	NodeCheckRunner func(ctx context.Context, project, actor string, def CheckDefinition, targetHosts []string, triggerType, triggerRef string) (CheckRun, error)
 }
 
 type observedWriter struct {
@@ -108,7 +108,7 @@ func (s *Service) Instrument(m *http.ServeMux) http.Handler {
 
 func (s *Service) RegisterRoutes(m *http.ServeMux) {
 	p := "/environments/{project}"
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
 		Method:      http.MethodGet,
 		Pattern:     attentionPath,
 		Permission:  perm.PermObserveMetricRead,
@@ -119,13 +119,13 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 		Summary:     "查询可处理的容器清单修订和缩容下线待办",
 		Response:    OverviewAttention{},
 	}, s.overviewAttention)
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p + "/overview", Permission: perm.PermObserveMetricRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "observe", Summary: "获取环境运维总览与业务运行维度"}, s.ProjectOverview)
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p + "/metrics/business", Permission: perm.PermObserveMetricRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "observe", OperationID: "getEnvBusinessMetrics", Summary: "获取环境业务运行指标（待推进队列与等待时长、待核对、需人工处理、失败预检与现网版本分布）"}, s.handleEnvBusinessMetrics)
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: "/system/metrics/business", Permission: perm.PermSystemEnvironmentRead, Scope: httpx.ScopePlatform, Tag: "observe", OperationID: "getPlatformBusinessMetrics", Response: BusinessMetricsReport{}, Summary: "获取平台跨环境业务运行指标（各环境待推进队列、待核对、需人工处理、失败预检与版本分布）"}, s.handlePlatformBusinessMetrics)
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p + "/telemetry", Permission: perm.PermObserveMetricRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "observe", Summary: "查询环境接口调用遥测统计"}, s.readTelemetry)
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p + "/incidents", Permission: perm.PermObserveMetricRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "observe", Summary: "查询环境告警事件列表"}, s.readIncidents)
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p + "/incidents/{incident}", Permission: perm.PermObserveMetricRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "observe", Summary: "查询环境告警事件详情"}, s.incidentDetail)
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: p + "/overview", Permission: perm.PermObserveMetricRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "observe", Summary: "获取环境运维总览与业务运行维度"}, s.ProjectOverview)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: p + "/metrics/business", Permission: perm.PermObserveMetricRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "observe", OperationID: "getEnvBusinessMetrics", Summary: "获取环境业务运行指标（待推进队列与等待时长、待核对、需人工处理、失败预检与现网版本分布）"}, s.handleEnvBusinessMetrics)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: "/system/metrics/business", Permission: perm.PermSystemEnvironmentRead, Scope: httpx.ScopePlatform, Tag: "observe", OperationID: "getPlatformBusinessMetrics", Response: BusinessMetricsReport{}, Summary: "获取平台跨环境业务运行指标（各环境待推进队列、待核对、需人工处理、失败预检与版本分布）"}, s.handlePlatformBusinessMetrics)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: p + "/telemetry", Permission: perm.PermObserveMetricRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "observe", Summary: "查询环境接口调用遥测统计"}, s.readTelemetry)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: p + "/incidents", Permission: perm.PermObserveMetricRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "observe", Summary: "查询环境告警事件列表"}, s.readIncidents)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: p + "/incidents/{incident}", Permission: perm.PermObserveMetricRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "observe", Summary: "查询环境告警事件详情"}, s.incidentDetail)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
 		Method:     "POST",
 		Pattern:    p + "/incidents/{incident}/actions",
 		Permission: perm.PermObserveAlertHandle,

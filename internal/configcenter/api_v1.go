@@ -147,12 +147,12 @@ func labelMasterField(fe *httpx.FieldErrors, field, label, value string, require
 
 // V1API exposes canonical /api/v1/environments/{project}/config-center/* and /master-data* (P5-08).
 type V1API struct {
-	ControlDB         *sql.DB
-	CredentialKey     string
-	Routes            *httpx.RouteRegistry
-	LegacyAPIV1Prefix string
-	ProjectAuth       func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool)
-	OpenEnvDB         func(context.Context, string) (*sql.DB, string, error)
+	ControlDB     *sql.DB
+	CredentialKey string
+	Routes        *httpx.RouteRegistry
+
+	ProjectAuth func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool)
+	OpenEnvDB   func(context.Context, string) (*sql.DB, string, error)
 }
 
 // RegisterRoutes mounts Config Center (labels, items, history, secret reveal) and Master Data on /api/v1.
@@ -162,7 +162,7 @@ func (a V1API) RegisterRoutes(m *http.ServeMux) {
 	}
 	p := "/environments/{project}"
 	register := func(method, sub, permission, summary string, h http.HandlerFunc, request, response any) {
-		httpx.RegisterAPI(m, a.Routes, a.LegacyAPIV1Prefix, httpx.RouteSpec{
+		httpx.RegisterAPI(m, a.Routes, httpx.RouteSpec{
 			Method:     method,
 			Pattern:    p + sub,
 			Permission: permission,

@@ -209,11 +209,11 @@ func (s *Service) claimBasicOperation(w http.ResponseWriter, r *http.Request) {
  AND EXISTS(SELECT 1 FROM exec_targets k WHERE k.id=t.id AND k.status='running' AND k.external_ref=j.fingerprint)))
  AND NOT EXISTS(SELECT 1 FROM ops_basic_targets prev WHERE prev.job=t.job AND prev.ordinal<t.ordinal AND prev.status<>'success')
  ORDER BY j.deadline,t.ordinal,t.id LIMIT 1 FOR UPDATE OF j SKIP LOCKED`, a.id, a.env, a.name, a.address, a.hash,
-		httpx.HeaderOrCompat(r.Header, agentproto.FileReceiptHeader, httpx.LegacyFileReceiptHeader) == agentproto.FileReceiptVersion,
-		httpx.HeaderOrCompat(r.Header, agentproto.ScriptReceiptHeader, httpx.LegacyScriptReceiptHeader) == agentproto.ScriptReceiptVersion,
-		stackStatusFingerprint, httpx.HeaderOrCompat(r.Header, agentproto.StackStatusHeader, httpx.LegacyStackStatusHeader) == agentproto.StackStatusVersion,
+		r.Header.Get(agentproto.FileReceiptHeader) == agentproto.FileReceiptVersion,
+		r.Header.Get(agentproto.ScriptReceiptHeader) == agentproto.ScriptReceiptVersion,
+		stackStatusFingerprint, r.Header.Get(agentproto.StackStatusHeader) == agentproto.StackStatusVersion,
 		modelFileFingerprintPrefix, contract.ModelFileTransportPrefix,
-		httpx.HeaderOrCompat(r.Header, agentproto.ModelFileHeader, httpx.LegacyModelFileHeader) == agentproto.ModelFileVersion,
+		r.Header.Get(agentproto.ModelFileHeader) == agentproto.ModelFileVersion,
 		stackConfigFileFingerprintPrefix,
 		serviceCheckFingerprintPrefix, r.Header.Get(agentproto.ServiceCheckHeader) == agentproto.ServiceCheckVersion, collect.Prefix, collectUser, collect.SupportsOptions(r)).
 		Scan(&id, &kind, &job, &task, &encoded, &digest, &size, &fingerprint, &deadline)

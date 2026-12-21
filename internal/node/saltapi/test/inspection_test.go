@@ -103,7 +103,7 @@ func newInspection(t *testing.T) *inspectionFixture {
 	f := &inspectionFixture{t: t, db: db, env: env.DB, h: mux, cookie: w.Result().Cookies()[0], mock: &masterStub{t: t}}
 	iam := s.IAMService()
 	saltapi.NewService(saltapi.Options{
-		ControlDB: db, CredentialKey: strings.Repeat("c", 64), Routes: httpx.NewRouteRegistry("", iam.AuthorizeMiddleware), ProjectAuth: iam.Project,
+		ControlDB: db, CredentialKey: strings.Repeat("c", 64), Routes: httpx.NewRouteRegistry(iam.AuthorizeMiddleware), ProjectAuth: iam.Project,
 		OpenEnvDB: func(ctx context.Context, id string) (*sql.DB, string, error) {
 			srv, err := s.OpenEnvironment(ctx, id)
 			if err != nil {

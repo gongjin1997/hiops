@@ -3772,9 +3772,6 @@ export interface WaivePrecheckRequest {
 }
 
 export interface APIPaths {
-  "/account/password": {
-    post: { operationId: "postAccountPassword"; scope: "authenticated"; error: ErrorEnvelope };
-  };
   "/account/revoke": {
     post: { operationId: "postAccountRevoke"; scope: "authenticated"; error: ErrorEnvelope };
   };

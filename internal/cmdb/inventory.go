@@ -21,12 +21,12 @@ import (
 )
 
 type NativeService struct {
-	DB                *sql.DB
-	Routes            *httpx.RouteRegistry
-	LegacyAPIV1Prefix string
-	ProjectAuth       func(w http.ResponseWriter, r *http.Request, minRole string) (httpx.Actor, bool)
-	LegacyAppID       func() string
-	OpenScopedAppDB   func(ctx context.Context, project string) (*sql.DB, string, error)
+	DB     *sql.DB
+	Routes *httpx.RouteRegistry
+
+	ProjectAuth     func(w http.ResponseWriter, r *http.Request, minRole string) (httpx.Actor, bool)
+	LegacyAppID     func() string
+	OpenScopedAppDB func(ctx context.Context, project string) (*sql.DB, string, error)
 }
 
 const InventorySchema = `
@@ -136,14 +136,13 @@ func inventoryValues(fields []catalog.InvField, v map[string]any) error {
 }
 func (s *NativeService) RegisterNativeRoutes(m *http.ServeMux) {
 	const p = "/environments/{project}/inventory"
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p, Permission: perm.PermCMDBAssetRead, Scope: httpx.ScopeResource, EnvParam: "project", Tag: "cmdb", Summary: "查询环境资产清单"}, s.inventoryRead)
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: p + "/commands", AnyOf: []string{perm.PermCMDBAssetWrite, perm.PermCMDBModelWrite, perm.PermCMDBRequestCreate}, Scope: httpx.ScopeResource, EnvParam: "project", Tag: "cmdb", Summary: "执行资产清单变更命令", Request: CMDBInventoryCommandRequest{}}, s.inventoryCommand)
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p + "/{object}/history", Permission: perm.PermCMDBAssetRead, Scope: httpx.ScopeResource, EnvParam: "project", ScopeParam: "object", Tag: "cmdb", Summary: "查询资产对象变更历史"}, s.inventoryHistory)
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: "/environments/{project}/operations", Permission: perm.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "查询环境运行异常汇总"}, s.operationsRead)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: p, Permission: perm.PermCMDBAssetRead, Scope: httpx.ScopeResource, EnvParam: "project", Tag: "cmdb", Summary: "查询环境资产清单"}, s.inventoryRead)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "POST", Pattern: p + "/commands", AnyOf: []string{perm.PermCMDBAssetWrite, perm.PermCMDBModelWrite, perm.PermCMDBRequestCreate}, Scope: httpx.ScopeResource, EnvParam: "project", Tag: "cmdb", Summary: "执行资产清单变更命令", Request: CMDBInventoryCommandRequest{}}, s.inventoryCommand)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: p + "/{object}/history", Permission: perm.PermCMDBAssetRead, Scope: httpx.ScopeResource, EnvParam: "project", ScopeParam: "object", Tag: "cmdb", Summary: "查询资产对象变更历史"}, s.inventoryHistory)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: "/environments/{project}/operations", Permission: perm.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "查询环境运行异常汇总"}, s.operationsRead)
 	cfg := &catalog.NativeConfig{
 		DB:                s.DB,
 		Routes:            s.Routes,
-		LegacyAPIV1Prefix: s.LegacyAPIV1Prefix,
 		ProjectAuth:       s.ProjectAuth,
 		LegacyAppID:       s.LegacyAppID,
 		OpenScopedAppDB:   s.OpenScopedAppDB,

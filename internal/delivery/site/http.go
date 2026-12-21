@@ -60,7 +60,7 @@ func init() {
 // RegisterRoutes mounts environment-scoped Site Planning, Precheck, Certificate, and Live Inventory routes.
 func (s *Service) RegisterRoutes(m *http.ServeMux) {
 	// Deployment planning
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
 		Method:     http.MethodGet,
 		Pattern:    "/environments/{project}/site/plan",
 		Permission: perm.PermDeliveryParamRead,
@@ -69,7 +69,7 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 		Summary:    "获取现场部署规划、脱敏参数值、自动生成主机参数与证书到期状态",
 	}, s.handleGetSitePlan)
 
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
 		Method:     http.MethodPut,
 		Pattern:    "/environments/{project}/site/plan",
 		Permission: perm.PermDeliveryParamWrite,
@@ -82,7 +82,7 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 	}, s.handleSaveSitePlan)
 
 	// Certificates
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
 		Method:     http.MethodGet,
 		Pattern:    "/environments/{project}/site/certificates",
 		Permission: perm.PermDeliveryParamRead,
@@ -91,7 +91,7 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 		Summary:    "查询现场证书与到期提醒列表",
 	}, s.handleListCertificates)
 
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
 		Method:     http.MethodPost,
 		Pattern:    "/environments/{project}/site/certificates",
 		Permission: perm.PermDeliveryParamWrite,
@@ -104,7 +104,7 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 	}, s.handleUpsertCertificate)
 
 	// Prechecks
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
 		Method:     http.MethodPost,
 		Pattern:    "/environments/{project}/site/prechecks",
 		Permission: perm.PermDeliveryProjectExecute,
@@ -116,7 +116,7 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 		Response:   PrecheckRun{},
 	}, s.handleRunPrecheck)
 
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
 		Method:     http.MethodGet,
 		Pattern:    "/environments/{project}/site/prechecks/latest",
 		Permission: perm.PermDeliveryProjectRead,
@@ -126,7 +126,7 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 		Response:   PrecheckRun{},
 	}, s.handleGetLatestPrecheck)
 
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
 		Method:     http.MethodPost,
 		Pattern:    "/environments/{project}/site/prechecks/{runId}/items/{itemId}/waive",
 		Permission: perm.PermDeliveryProjectExecute,
@@ -139,7 +139,7 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 	}, s.handleWaivePrecheckItem)
 
 	// Live Inventory Ledger + Running Specs + Inferred Bootstrap + Drift Check
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
 		Method:     http.MethodGet,
 		Pattern:    "/environments/{project}/site/inventory",
 		Permission: perm.PermDeliveryProjectRead,
@@ -148,7 +148,7 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 		Summary:    "查询现网台账（各服务实例当前版本、制品摘要、运行中规格与检查状态）",
 	}, s.handleListInventory)
 
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
 		Method:     http.MethodGet,
 		Pattern:    "/environments/{project}/site/inventory/running-specs",
 		Permission: perm.PermDeliveryProjectRead,
@@ -157,7 +157,7 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 		Summary:    "从现网台账读取各服务运行中的副本数与资源规格",
 	}, s.handleGetRunningSpecs)
 
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
 		Method:     http.MethodPost,
 		Pattern:    "/environments/{project}/site/inventory/bootstrap-inferred",
 		Permission: perm.PermDeliveryProjectWrite,
@@ -168,7 +168,7 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 		Request:    BootstrapInferredRequest{},
 	}, s.handleBootstrapInferred)
 
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
 		Method:     http.MethodPost,
 		Pattern:    "/environments/{project}/site/inventory/confirm",
 		Permission: perm.PermDeliveryProjectWrite,
@@ -179,7 +179,7 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 		Request:    ConfirmInferredRequest{},
 	}, s.handleConfirmInferred)
 
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
 		Method:     http.MethodPost,
 		Pattern:    "/environments/{project}/site/inventory/acknowledge",
 		Permission: perm.PermDeliveryProjectExecute,
@@ -190,7 +190,7 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 		Request:    AcknowledgeExternalEventsRequest{},
 	}, s.handleAcknowledgeExternalEvents)
 
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
 		Method:     http.MethodPost,
 		Pattern:    "/environments/{project}/site/inventory/drift-check",
 		Permission: perm.PermDeliveryProjectExecute,

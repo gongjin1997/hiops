@@ -16,8 +16,7 @@ var (
 	ValidAgentRevision = regexp.MustCompile(`^([a-f0-9]{40}|[a-f0-9]{64})(-dirty)?$`).MatchString
 )
 
-// The node and the server share the current protocol. Compatibility aliases
-// are server-only and must never be used to build a new node request.
+// The node and the server use only these protocol paths.
 const (
 	APIPrefix           = "/agent/v1"
 	ReleaseClaimPath    = APIPrefix + "/claim"

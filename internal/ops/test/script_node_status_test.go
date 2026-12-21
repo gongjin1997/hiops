@@ -73,7 +73,7 @@ func newStatusFixture(t *testing.T) *statusFixture {
       INSERT INTO node_agents VALUES ('a','main','disabled',now(),null,null),('b','main','retired',null,now(),null),('c','main','gone',null,null,null);
       INSERT INTO cmdb_inventory_assets VALUES ('main','c',now()),('foreign','node-221',now())`)
 	insertAcks(t, f.db)
-	a := ops.ScriptRegistryAPI{Routes: httpx.NewRouteRegistry("", nil),
+	a := ops.ScriptRegistryAPI{Routes: httpx.NewRouteRegistry(nil),
 		ProjectAuth: func(w http.ResponseWriter, _ *http.Request, role string) (httpx.Actor, bool) {
 			if role != "viewer" {
 				t.Fatal("wrong role")

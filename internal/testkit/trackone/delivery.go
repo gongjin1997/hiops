@@ -1,6 +1,6 @@
-// Package delivery implements the released project and progress controllers
-// and assembles the capability subpackages.
-package delivery
+// Package trackone generates previous-format projects and receipts in isolated
+// tests. It is not a delivery API and has no production callers.
+package trackone
 
 import (
 	"context"
@@ -82,7 +82,7 @@ func Register(mux *http.ServeMux, db *sql.DB, wrap func(http.Handler) http.Handl
 	catalog.Register(mux, base, wrap, options)
 	kitting.RegisterKittingMove(mux, base, wrap, options)
 	kitting.RegisterImagePublication(mux, base, wrap, options)
-	kitting.RegisterKittingServicePush(mux, base, wrap, options)
+	RegisterKittingServicePush(mux, base, wrap, options)
 	artifact.RegisterObjectTransfer(mux, base, wrap, options)
 	parameter.RegisterGlobalParameters(mux, base, wrap, options)
 	parameter.RegisterApplicationParameters(mux, base, wrap, options)
@@ -95,7 +95,7 @@ func (s service) create(tx *sql.Tx, r *http.Request, in wire.Object) (wire.Resul
 	if invalid := wire.ValidateProject(in, false); invalid != "" {
 		return wire.Bad(invalid), nil
 	}
-	found, err := wire.ProjectExists(r.Context(), tx, wire.Str(in["name"]), "")
+	found, err := ProjectExists(r.Context(), tx, wire.Str(in["name"]), "")
 	if err != nil {
 		return wire.Result{}, err
 	}
@@ -108,7 +108,7 @@ func (s service) create(tx *sql.Tx, r *http.Request, in wire.Object) (wire.Resul
 			fields[k] = wire.Str(v)
 		}
 	}
-	id, err := wire.CreateProject(r.Context(), tx, fields, wire.Actor(r), nil)
+	id, err := CreateProject(r.Context(), tx, fields, wire.Actor(r), nil)
 	return wire.Success(id), err
 }
 
@@ -117,7 +117,7 @@ func (s service) update(tx *sql.Tx, r *http.Request, in wire.Object) (wire.Resul
 		return wire.Bad(invalid), nil
 	}
 	id := wire.Str(in["id"])
-	found, err := wire.ProjectExists(r.Context(), tx, wire.Str(in["name"]), id)
+	found, err := ProjectExists(r.Context(), tx, wire.Str(in["name"]), id)
 	if err != nil {
 		return wire.Result{}, err
 	}
@@ -135,7 +135,7 @@ func (s service) importProject(tx *sql.Tx, r *http.Request, in wire.Object) (wir
 		}
 	}
 	name := wire.Str(in["name"])
-	found, err := wire.ProjectExists(r.Context(), tx, name, "")
+	found, err := ProjectExists(r.Context(), tx, name, "")
 	if err != nil {
 		return wire.Result{}, err
 	}
@@ -150,7 +150,7 @@ func (s service) importProject(tx *sql.Tx, r *http.Request, in wire.Object) (wir
 	if in["optionTrack"] != nil && track == nil {
 		return wire.SystemError(), nil
 	}
-	id, err := wire.CreateProject(r.Context(), tx, in, wire.Actor(r), track)
+	id, err := CreateProject(r.Context(), tx, in, wire.Actor(r), track)
 	return wire.Success(id), err
 }
 
@@ -215,11 +215,7 @@ type project struct {
 }
 
 func (p project) view() wire.Object {
-	return wire.Object{"id": p.id, "name": p.name, "version": p.version, "type": p.kind, "envConfigPath": p.env, "stage": p.stage, "stageStatus": p.stageStatus, "status": p.status, "finish": p.finished(), "description": p.description, "createdBy": p.user, "createdTime": wire.Date(p.created), "beginTime": wire.Date(p.begin), "endTime": wire.Date(p.end), "lastUpdatedBy": "", "lastUpdatedTime": nil, "deployProgress": nil}
-}
-
-func (p project) finished() bool {
-	return wire.StageFinished(p.stage)
+	return wire.Object{"id": p.id, "name": p.name, "version": p.version, "type": p.kind, "envConfigPath": p.env, "stage": p.stage, "stageStatus": p.stageStatus, "status": p.status, "finish": wire.StageFinished(p.stage), "description": p.description, "createdBy": p.user, "createdTime": wire.Date(p.created), "beginTime": wire.Date(p.begin), "endTime": wire.Date(p.end), "lastUpdatedBy": "", "lastUpdatedTime": nil, "deployProgress": nil}
 }
 
 const projectSelect = `SELECT id,name,version,coalesce(type,''),coalesce(env_config_path,''),coalesce(stage,''),coalesce(stage_status,''),coalesce(status,''),coalesce(created_by,''),coalesce(description,''),created_time,begin_time,end_time FROM delivery_projects`
@@ -277,7 +273,7 @@ func (s service) advance(tx *sql.Tx, r *http.Request, in wire.Object, phase stri
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return wire.Result{}, err
 	}
-	if p.finished() {
+	if wire.StageFinished(p.stage) {
 		return wire.Domain("部署工程已结束，不允许修改"), nil
 	}
 	col := map[string]string{"preparation": "deploy_preparation", "deploy": "deploy_state", "check": "deploy_check", "preparation/globalparam/from": "global_param_from", "preparation/globalparam/to": "global_param_to"}[phase]
@@ -399,7 +395,7 @@ func (s service) finish(tx *sql.Tx, r *http.Request, action string) (wire.Result
 	if action == "cancel" && (p.status == "sucess" || p.status == "fail") {
 		return wire.Domain("部署工程已结束，不能修改状态"), nil
 	}
-	if action != "cancel" && p.finished() {
+	if action != "cancel" && wire.StageFinished(p.stage) {
 		return wire.Domain("部署工程已结束，不允许修改"), nil
 	}
 	// Track-1 protection (问题 39c): do not finish/accept/cancel a project while any engineering run or item is still in-flight.

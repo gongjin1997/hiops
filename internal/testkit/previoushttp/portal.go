@@ -1,4 +1,4 @@
-package app
+package previoushttp
 
 import (
 	"database/sql"
@@ -20,7 +20,7 @@ import (
 
 const originalSystem = httpx.LegacyPrefix + "/system/api"
 
-func (s *Server) portalAccess(w http.ResponseWriter, r *http.Request, admin bool) (httpx.PortalViewer, bool) {
+func (s *scope) portalAccess(w http.ResponseWriter, r *http.Request, admin bool) (httpx.PortalViewer, bool) {
 	r.SetPathValue("project", s.LegacyProject())
 	iamSvc := s.IAMService()
 	var a httpx.Actor
@@ -53,9 +53,9 @@ func (s *Server) portalAccess(w http.ResponseWriter, r *http.Request, admin bool
 	v := httpx.PortalViewer{ID: a.ID, Username: a.Username, Name: a.Name, Role: a.Role, App: s.LegacyAppID(), Environment: s.LegacyProject()}
 	return v, ok
 }
-func (s *Server) registerOriginalPortal(mux *http.ServeMux) {
+func (s *scope) registerOriginalPortal(mux *http.ServeMux) {
 	cipherOpts := httpx.CipherOptions{
-		ConfigKey: s.options.Delivery.CredentialKey,
+		ConfigKey: s.EnvironmentService().Delivery.CredentialKey,
 		SM4Key:    s.options.SM4WorkKey,
 		UseSM4:    s.options.EncryptUseSM4,
 	}
@@ -63,15 +63,17 @@ func (s *Server) registerOriginalPortal(mux *http.ServeMux) {
 	menu.RegisterMenus(mux, s.DB, s.portalAccess)
 	configcenter.RegisterSystemConfig(mux, s.DB, s.portalAccess, cipherOpts.ConfigKey)
 	auditpkg.RegisterOperationLogs(mux, s.DB, s.portalAccess, cipherOpts.ConfigKey)
-	ops.RegisterLegacyOps(mux, s.DB, s.portalAccess, cipherOpts, s.legacyRouteRegistry())
+	ops.RegisterLegacyOps(mux, s.DB, s.portalAccess, cipherOpts, s.root.IAMService().AuthorizeMiddleware)
 	salt.RegisterSalt(mux, s.DB, s.portalAccess, cipherOpts.ConfigKey)
-	iamSvc.RegisterAccountDirectory(mux)
+	directory := *iamSvc
+	directory.OriginalSystemPrefix = originalSystem
+	directory.RegisterAccountDirectory(mux)
 	s.UpgradeService().RegisterRoutes(mux)
 	for _, method := range []string{"GET", "PUT", "DELETE"} {
 		mux.HandleFunc(method+" "+originalSystem+"/login", s.portalLogin)
 	}
 }
-func (s *Server) portalLogin(w http.ResponseWriter, r *http.Request) {
+func (s *scope) portalLogin(w http.ResponseWriter, r *http.Request) {
 	user, ok := s.portalAccess(w, r, false)
 	if !ok {
 		return
@@ -79,7 +81,7 @@ func (s *Server) portalLogin(w http.ResponseWriter, r *http.Request) {
 	s.writePortalLogin(w, r, user)
 }
 
-func (s *Server) writePortalLogin(w http.ResponseWriter, r *http.Request, user httpx.PortalViewer) {
+func (s *scope) writePortalLogin(w http.ResponseWriter, r *http.Request, user httpx.PortalViewer) {
 	if r.Method == "DELETE" {
 		if err := s.IAMService().EndSession(w, r); err != nil {
 			httpx.InternalError(w, err)
@@ -113,7 +115,7 @@ func (s *Server) writePortalLogin(w http.ResponseWriter, r *http.Request, user h
 		"version": httpx.LegacyPortalVersion, "status": "0000", "currentRole": active, "roleList": roles, "appids": apps, "userDto": u})
 }
 
-func (s *Server) gateOriginalDocument(w http.ResponseWriter, r *http.Request) bool {
+func (s *scope) gateOriginalDocument(w http.ResponseWriter, r *http.Request) bool {
 	p := strings.TrimSuffix(r.URL.Path, "index.html")
 	if !environment.IsLegacyDocumentPath(r.URL.Path) {
 		return true

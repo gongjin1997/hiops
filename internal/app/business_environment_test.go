@@ -16,7 +16,7 @@ import (
 
 func TestPublishedPageEnvironmentRemainsAuthorized(t *testing.T) {
 	server, _ := projectionServer(t, Options{})
-	handler := server.Handler(web.Handler())
+	handler := historicalHandler(t, server, web.Handler())
 	admin := loginProjectionUser(t, handler, "admin")
 	alpha := createProjectionEnvironment(t, handler, admin, "原页甲")
 	beta := createProjectionEnvironment(t, handler, admin, "原页乙")

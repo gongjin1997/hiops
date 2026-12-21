@@ -334,7 +334,7 @@ func TestModelDeleteReadFailuresPG16(t *testing.T) {
 		mux := http.NewServeMux()
 		catalog.V1API{
 			ControlDB: h.DB,
-			Routes:    httpx.NewRouteRegistry("", nil),
+			Routes:    httpx.NewRouteRegistry(nil),
 			ProjectAuth: func(w http.ResponseWriter, r *http.Request, role string) (httpx.Actor, bool) {
 				if role != "operator" {
 					t.Fatal("authorization changed")

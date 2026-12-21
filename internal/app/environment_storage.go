@@ -6,38 +6,27 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"strings"
-	"sync"
 
 	"github.com/lib/pq"
-	auditpkg "hiops/internal/audit"
+
 	"hiops/internal/cmdb"
 	"hiops/internal/configcenter"
 
 	"hiops/internal/environment"
-	"hiops/internal/httpx"
 
 	"hiops/internal/delivery/wire"
-	"hiops/internal/iam/menu"
+
 	"hiops/internal/objectstore"
 	"hiops/internal/software"
 	"hiops/internal/store"
-	"hiops/internal/upgrade"
 )
 
 const environmentStorageSchema = `CREATE TABLE ` + store.LegacyTablePrefix + `environment_storage (
  environment_id text PRIMARY KEY REFERENCES projects(id), namespace text NOT NULL UNIQUE, schema_version integer NOT NULL);`
 
 type legacyEnvironment struct {
-	db         *sql.DB
-	server     *Server
-	routesOnce sync.Once
-	mux        *http.ServeMux
-}
-
-func (e *legacyEnvironment) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	e.routesOnce.Do(func() { e.mux = e.server.newLegacyRoutes() })
-	e.mux.ServeHTTP(w, r)
+	db     *sql.DB
+	server *Server
 }
 
 // The platform owns identities, node receipts and installation-wide settings.
@@ -53,85 +42,6 @@ type environmentOpen struct {
 	done  chan struct{}
 	scope *legacyEnvironment
 	err   error
-}
-
-// The installed data stays in its original schema. Each additional environment
-// has its own business tables, including tables in the release without an owner column.
-func (s *Server) serveLegacyEnvironment(w http.ResponseWriter, r *http.Request, installed *http.ServeMux) {
-	w.Header().Set("Cache-Control", "private, no-store")
-	if r.URL.Path == "/healthy" {
-		installed.ServeHTTP(w, r)
-		return
-	}
-	_, matchedPattern := installed.Handler(r)
-	writeSpec, isReadOnly, policyFound := lookupLegacyWritePolicy(r, matchedPattern)
-	if !isReadOnly && !policyFound {
-		// Fail closed: unregistered legacy write routes are never allowed to execute (P5-01).
-		if _, ok := s.IAMService().Actor(w, r); !ok {
-			return
-		}
-		httpx.FailCode(w, http.StatusForbidden, httpx.ErrCodeForbidden, "该原接口写操作未登记权限，已拒绝", nil)
-		return
-	}
-	if !isReadOnly && (writeSpec.Scope == httpx.ScopePlatform || writeSpec.Scope == httpx.ScopeAuthenticated) {
-		// Enforce declared platform/authenticated IAM spec directly (bypassing legacy is_admin shortcuts).
-		s.IAMService().AuthorizeMiddleware(writeSpec, func(w http.ResponseWriter, r *http.Request) {
-			environment.RemovePageSelector(r)
-			installed.ServeHTTP(w, r)
-		})(w, r)
-		return
-	}
-	a, ok := s.IAMService().Actor(w, r)
-	if !ok {
-		return
-	}
-	if !s.IAMService().EnforcePasswordGate(w, r, a) {
-		return
-	}
-	if isReadOnly && a.IsAdmin && (r.URL.Path == auditpkg.OperationLogPath || r.URL.Path == accountDirectoryPath || strings.HasPrefix(r.URL.Path, upgrade.InstallationAPI+"/")) {
-		environment.RemovePageSelector(r)
-		installed.ServeHTTP(w, r)
-		return
-	}
-	env, err := s.EnvironmentService().BusinessEnvironment(r, a.ID)
-	if errors.Is(err, sql.ErrNoRows) {
-		if _, explicit := environment.RequestedBusinessEnvironment(r); explicit {
-			httpx.Fail(w, 403, "此页面的环境已不可访问，请重新选择环境")
-			return
-		}
-		if isReadOnly && a.IsAdmin && strings.HasPrefix(r.URL.Path, menu.MenuPrefix) {
-			installed.ServeHTTP(w, r)
-			return
-		}
-		if isReadOnly && a.IsAdmin && r.URL.Path == originalSystem+"/login" {
-			// The global column editor reads a session profile before opening the menu.
-			s.writePortalLogin(w, r, httpx.PortalViewer{ID: a.ID, Username: a.Username, Name: a.Name, Role: "admin"})
-			return
-		}
-		httpx.Fail(w, 403, "账号尚未获得环境授权")
-		return
-	}
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	environment.RemovePageSelector(r)
-	// Administrative routes still re-check the member's current rights in their handler.
-	scope, err := s.legacyEnvironment(r.Context(), env.ID)
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	if !isReadOnly {
-		r.SetPathValue("project", env.ID)
-		spec := writeSpec
-		spec.EnvParam = "project"
-		s.IAMService().AuthorizeMiddleware(spec, func(w http.ResponseWriter, r *http.Request) {
-			scope.ServeHTTP(w, r)
-		})(w, r)
-		return
-	}
-	scope.ServeHTTP(w, r)
 }
 
 func (s *Server) legacyEnvironment(ctx context.Context, id string) (*legacyEnvironment, error) {

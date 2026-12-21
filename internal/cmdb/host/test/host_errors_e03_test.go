@@ -152,7 +152,7 @@ func TestHostCreateSafeErrorsAndBusinessRejectionsSynthetic(t *testing.T) {
 	var authDenied bool
 	cfg := &catalog.NativeConfig{
 		DB:     db,
-		Routes: httpx.NewRouteRegistry("", nil),
+		Routes: httpx.NewRouteRegistry(nil),
 		ProjectAuth: func(w http.ResponseWriter, _ *http.Request, _ string) (httpx.Actor, bool) {
 			if authDenied {
 				httpx.Fail(w, http.StatusForbidden, "没有维护主机资产的权限")

@@ -413,12 +413,7 @@ func exercisePeerSource(t *testing.T, check func(*testing.T, peerSample)) {
 	// A separate in-process mux exercises the retained legacy adapter with
 	// its real environment and session checks. It is never served by the web
 	// listener. TestRetiredHTTPEntrypointsPostgres checks the public 404s.
-	scoped, err := s.OpenEnvironment(ctx, "main")
-	if err != nil {
-		t.Fatal(err)
-	}
-	compatibility := http.NewServeMux()
-	scoped.NodeService().RegisterOriginalAgentAPI(compatibility)
+	compatibility := historicalHandler(t, s)
 	original := func(path string, data portalInput) portalInput {
 		t.Helper()
 		return call(compatibility, "POST", path, data, 200)
@@ -1200,6 +1195,7 @@ func TestHostEnrollmentRejectsChangedAuthorityAndTargetPostgres(t *testing.T) {
 
 func TestCMDBExistingHostEnrollmentPostgres(t *testing.T) {
 	s, h, admin, digest := enrollmentFixture(t)
+	h = historicalHandler(t, s)
 	const install = httpx.LegacyPrefix + "/cmdb/api/host/installAgent"
 	const name, address = "cmdb-first-host", "192.0.2.101"
 	var related struct {

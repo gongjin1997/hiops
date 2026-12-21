@@ -35,7 +35,7 @@ import (
 
 // --- from artifact_and_rules_consolidation_test.go ---
 func TestArtifactAndRulesConsolidationPostgres(t *testing.T) {
-	s, h := projectionServer(t, Options{
+	s, h := previousProjection(t, Options{
 		Delivery: wire.Options{CredentialKey: strings.Repeat("48", 32)},
 	})
 	db := s.DB
@@ -407,7 +407,7 @@ func TestConfigConvergenceThreeStoresReleaseAndExplicitSettings(t *testing.T) {
 	}
 	defer s.Close()
 	envDB := mainEnvDB(t, s)
-	rawH := s.Handler(nil)
+	rawH := historicalHandler(t, s)
 	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Content-Type") == "" {
 			r.Header.Set("Content-Type", "application/json")
@@ -672,7 +672,7 @@ func TestDictionaryConsolidationNamespacesAndMigration(t *testing.T) {
 	}
 	defer s.Close()
 	envDB := mainEnvDB(t, s)
-	rawH := s.Handler(nil)
+	rawH := historicalHandler(t, s)
 	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Content-Type") == "" {
 			r.Header.Set("Content-Type", "application/json")
@@ -895,7 +895,7 @@ func TestGatewayConsolidationUpstreamsMigrationAndExternalAuth(t *testing.T) {
 	caPool.AddCert(upstreamB.Certificate())
 
 	// Start with ZERO env-var upstreams; all upstreams are registered in DB via API.
-	s, h := projectionServer(t, Options{Upstreams: "", GatewayUpstreamTLS: &tls.Config{RootCAs: caPool, MinVersion: tls.VersionTLS12}})
+	s, h := previousProjection(t, Options{Upstreams: "", GatewayUpstreamTLS: &tls.Config{RootCAs: caPool, MinVersion: tls.VersionTLS12}})
 	envDB := mainEnvDB(t, s)
 	admin := loginProjectionUser(t, h, "admin")
 
@@ -1273,7 +1273,7 @@ func TestGatewayRulesAndQuota(t *testing.T) {
 	}
 	defer s.Close()
 	envDB := mainEnvDB(t, s)
-	api := httptest.NewServer(s.Handler(nil))
+	api := httptest.NewServer(historicalHandler(t, s))
 	defer api.Close()
 	jar, _ := cookiejar.New(nil)
 	c := &http.Client{Jar: jar}
@@ -1334,7 +1334,7 @@ func TestGatewayProjectionInAuthorizedEnvironment(t *testing.T) {
 	}))
 	defer upstream.Close()
 	origins, _ := json.Marshal(map[string]string{"fixture": upstream.URL})
-	s, h := projectionServer(t, Options{Upstreams: string(origins), LegacyAppID: "installed-app"})
+	s, h := previousProjection(t, Options{Upstreams: string(origins), LegacyAppID: "installed-app"})
 	db := s.DB
 	// First use must not need a second connection while the rule transaction holds the first.
 	db.SetMaxOpenConns(1)
@@ -1410,7 +1410,7 @@ func TestGatewayProjectionInAuthorizedEnvironment(t *testing.T) {
 }
 
 func TestNativeCMDBQueuePreservesEnvironmentAndMemberRights(t *testing.T) {
-	s, h := projectionServer(t, Options{})
+	s, h := previousProjection(t, Options{})
 	admin := loginProjectionUser(t, h, "admin")
 	blue := createProjectionEnvironment(t, h, admin, "CMDB 蓝环境")
 	green := createProjectionEnvironment(t, h, admin, "CMDB 绿环境")
@@ -1483,7 +1483,7 @@ func TestGatewayExternalCallerAuthAndLegacyParityPostgres(t *testing.T) {
 	caPool := x509.NewCertPool()
 	caPool.AddCert(upstream.Certificate())
 
-	s, h := projectionServer(t, Options{GatewayUpstreamTLS: &tls.Config{RootCAs: caPool, MinVersion: tls.VersionTLS12}})
+	s, h := previousProjection(t, Options{GatewayUpstreamTLS: &tls.Config{RootCAs: caPool, MinVersion: tls.VersionTLS12}})
 	admin := loginProjectionUser(t, h, "admin")
 	envDB := mainEnvDB(t, s)
 	gwBase := testNativeAPI + "/environments/main/gateway"
@@ -1745,7 +1745,7 @@ func TestGatewayBoundCallerPostgres(t *testing.T) {
 	defer upstream.Close()
 	pool := x509.NewCertPool()
 	pool.AddCert(upstream.Certificate())
-	_, h := projectionServer(t, Options{LegacyAppID: bound, GatewayUpstreamTLS: &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}})
+	_, h := previousProjection(t, Options{LegacyAppID: bound, GatewayUpstreamTLS: &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}})
 	admin := loginProjectionUser(t, h, "admin")
 	other := createProjectionEnvironment(t, h, admin, "隔离区")
 	user := grantProjectionUser(t, h, admin, "main", "tester-706", "operator")

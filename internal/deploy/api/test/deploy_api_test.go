@@ -235,7 +235,7 @@ func TestDeployG01DecodeSemanticsAndG05FieldErrorsOffline(t *testing.T) {
 	mux := http.NewServeMux()
 	sentinel := errors.New("synthetic-envdb-stop")
 	svc := deployapi.NewService(deployapi.Options{
-		Routes: httpx.NewRouteRegistry("", nil),
+		Routes: httpx.NewRouteRegistry(nil),
 		ProjectAuth: func(w http.ResponseWriter, r *http.Request, minRole string) (httpx.Actor, bool) {
 			return httpx.Actor{ID: "synthetic-op", Username: "op"}, true
 		},
@@ -542,7 +542,7 @@ func TestDeployStackActionSafeErrorsOffline(t *testing.T) {
 			db := sql.OpenDB(conn)
 			defer db.Close()
 
-			routes := httpx.NewRouteRegistry("", nil)
+			routes := httpx.NewRouteRegistry(nil)
 			auth := func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool) {
 				return httpx.Actor{ID: "op-1", Username: "op", SubjectType: "user", IsAdmin: true}, true
 			}

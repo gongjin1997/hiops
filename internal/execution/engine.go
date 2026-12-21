@@ -21,23 +21,23 @@ import (
 
 // Options configures the unified execution kernel Service.
 type Options struct {
-	DB                *sql.DB
-	Registry          *Registry
-	Routes            *httpx.RouteRegistry
-	LegacyAPIV1Prefix string
-	ProjectAuth       func(w http.ResponseWriter, r *http.Request, minRole string) (httpx.Actor, bool)
-	Advance           AdvanceConfig
-	OnTargetTerminal  func(ctx context.Context, tx *sql.Tx, run Run, step Step, target Target) error
-	OnRunTerminal     func(ctx context.Context, tx *sql.Tx, run Run) error
+	DB       *sql.DB
+	Registry *Registry
+	Routes   *httpx.RouteRegistry
+
+	ProjectAuth      func(w http.ResponseWriter, r *http.Request, minRole string) (httpx.Actor, bool)
+	Advance          AdvanceConfig
+	OnTargetTerminal func(ctx context.Context, tx *sql.Tx, run Run, step Step, target Target) error
+	OnRunTerminal    func(ctx context.Context, tx *sql.Tx, run Run) error
 }
 
 // Service owns the execution kernel state machine, scheduler advancement, manual
 // resolution actions, and HTTP/SSE API surface.
 type Service struct {
-	DB                 *sql.DB
-	Registry           *Registry
-	Routes             *httpx.RouteRegistry
-	LegacyAPIV1Prefix  string
+	DB       *sql.DB
+	Registry *Registry
+	Routes   *httpx.RouteRegistry
+
 	ProjectAuth        func(w http.ResponseWriter, r *http.Request, minRole string) (httpx.Actor, bool)
 	AdvanceCfg         AdvanceConfig
 	Metrics            *KernelMetrics
@@ -57,7 +57,6 @@ func NewService(opts Options) *Service {
 		DB:                opts.DB,
 		Registry:          reg,
 		Routes:            opts.Routes,
-		LegacyAPIV1Prefix: opts.LegacyAPIV1Prefix,
 		ProjectAuth:       opts.ProjectAuth,
 		AdvanceCfg:        opts.Advance.Normalized(),
 		Metrics:           &KernelMetrics{},

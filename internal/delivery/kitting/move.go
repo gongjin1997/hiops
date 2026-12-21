@@ -32,7 +32,7 @@ func RegisterKittingMove(m *http.ServeMux, base wire.Service, wrap func(http.Han
 			if operation == "items-process" && category == "" {
 				return nil, wire.RuleArgumentError("参数 projectCode 和 projectId 不能为空")
 			}
-			return queueKittingMove(tx, r, opts, id, category, "", operation)
+			return QueueKittingMove(tx, r, opts, id, category, "", operation)
 		})
 	}
 	wire.Mount(m, wrap, wire.RuleModelPrefix+"manage", []wire.Route{
@@ -50,7 +50,7 @@ func modelMoveKitting(tx *sql.Tx, r *http.Request, in wire.Object, opts wire.Opt
 	if !catalog.KittingVersion.MatchString(version) {
 		return catalog.KittingBad("工程版本号无效"), nil
 	}
-	data, err := queueKittingMove(tx, r, opts, wire.Str(in["projectId"]), "", version, mode)
+	data, err := QueueKittingMove(tx, r, opts, wire.Str(in["projectId"]), "", version, mode)
 	if err != nil {
 		var argument wire.RuleArgumentError
 		if errors.As(err, &argument) {
@@ -61,7 +61,7 @@ func modelMoveKitting(tx *sql.Tx, r *http.Request, in wire.Object, opts wire.Opt
 	return wire.Success(data), nil
 }
 
-func queueKittingMove(tx *sql.Tx, r *http.Request, opts wire.Options, id, category, version, mode string) (wire.Object, error) {
+func QueueKittingMove(tx *sql.Tx, r *http.Request, opts wire.Options, id, category, version, mode string) (wire.Object, error) {
 	if !catalog.KittingID.MatchString(id) {
 		return nil, wire.RuleArgumentError("工程版本编号无效")
 	}

@@ -110,7 +110,7 @@ func TestP603AuthHardeningPostgres(t *testing.T) {
 		"username": "admin", "password": "P603HardAdmin!2026",
 	}, nil, "", 200))
 
-	// 1. Forced password change blocks legacy read-only routes AND legacy HTML documents.
+	// 1. Forced password change blocks current business reads. Retired pages cannot redirect or leak data.
 	var u1 struct {
 		Account           struct{ ID string }
 		TemporaryPassword string
@@ -130,20 +130,22 @@ func TestP603AuthHardeningPostgres(t *testing.T) {
 		method, path string
 		body         any
 	}{
-		{"legacy-login-read", "GET", httpx.LegacyPrefix + "/system/api/login", nil},
-		{"legacy-cmdb-read", "POST", httpx.LegacyPrefix + "/cmdb/api/host/list", map[string]any{}},
+		{"overview", "GET", "/api/v1/environments/main/overview", nil},
+		{"hosts", "GET", "/api/v1/environments/main/hosts", nil},
 	} {
 		rec := doReq(tc.stage, "198.51.100.2", tc.method, tc.path, tc.body, &u1TempAuth, "", http.StatusForbidden)
 		if !strings.Contains(rec.Body.String(), "密码须修改后方可继续操作") {
 			t.Fatalf("stage=%s case=%d status=%d missing forced-change message", tc.stage, idx, rec.Code)
 		}
 	}
-	docRec := doReq("legacy-doc-gate", "198.51.100.2", "GET", httpx.LegacyPrefix+"/systemcfg/", nil, &u1TempAuth, "", http.StatusSeeOther)
-	if docRec.Header().Get("Location") != "/login" {
+	doReq("legacy-login-read", "198.51.100.2", "GET", httpx.LegacyPrefix+"/system/api/login", nil, &u1TempAuth, "", 404)
+	doReq("legacy-cmdb-read", "198.51.100.2", "POST", httpx.LegacyPrefix+"/cmdb/api/host/list", map[string]any{}, &u1TempAuth, "", 404)
+	docRec := doReq("legacy-doc-gate", "198.51.100.2", "GET", httpx.LegacyPrefix+"/systemcfg/", nil, &u1TempAuth, "", http.StatusNotFound)
+	if docRec.Header().Get("Location") != "" {
 		t.Fatalf("stage=legacy-doc-gate status=%d locationMatched=%t", docRec.Code, false)
 	}
 
-	// Complete first password change -> legacy read routes now succeed.
+	// Complete first password change -> current read routes now succeed.
 	const u1Pass = "P603LegacyGate!2026"
 	doReq("change-initial-password", "198.51.100.2", "POST", "/api/v1/me/password", map[string]string{
 		"current": u1.TemporaryPassword, "new": u1Pass,
@@ -151,7 +153,10 @@ func TestP603AuthHardeningPostgres(t *testing.T) {
 	u1Auth := extractPair("relogin-after-change", doReq("relogin-after-change", "198.51.100.3", "POST", "/api/v1/login", map[string]string{
 		"username": "p603-legacy-gate", "password": u1Pass,
 	}, nil, "", 200))
-	doReq("legacy-login-after-change", "198.51.100.3", "GET", httpx.LegacyPrefix+"/system/api/login", nil, &u1Auth, "", 200)
+	doReq("legacy-login-after-change", "198.51.100.3", "GET", httpx.LegacyPrefix+"/system/api/login", nil, &u1Auth, "", 404)
+	for _, route := range []string{"overview", "hosts"} {
+		doReq(route+"-after-change", "198.51.100.3", "GET", "/api/v1/environments/main/"+route, nil, &u1Auth, "", 200)
+	}
 
 	// 2. MFA disable when NOT enabled -> 409 and zero auth.mfa.disable audit.
 	doReq("mfa-disable-before-enable", "198.51.100.3", "POST", "/api/v1/me/mfa/disable", map[string]string{"password": u1Pass}, &u1Auth, "", http.StatusConflict)

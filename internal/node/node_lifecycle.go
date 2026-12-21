@@ -487,7 +487,7 @@ func (s *Service) RegisterNodeLifecycle(mux *http.ServeMux) {
 		{"/node-lifecycle/{id}", "查询节点本地服务控制动作状态", NodeLifecycleOperationView{}, s.readNodeLifecycle},
 		{"/nodes/{node}/lifecycle", "列出节点最近的本地服务控制动作", NodeLifecycleOperationList{}, s.listNodeLifecycle},
 	} {
-		httpx.RegisterEnvAPI(mux, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{
+		httpx.RegisterEnvAPI(mux, s.Routes, httpx.RouteSpec{
 			Method:     "GET",
 			Pattern:    read.pattern,
 			Permission: perm.PermNodeAgentRead,

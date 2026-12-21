@@ -65,7 +65,7 @@ func TestEngineeringRunsClaimsStopsAndExecutionReceipts(t *testing.T) {
 	}
 	defer s.Close()
 	envDB := mainEnvDB(t, s)
-	h := s.Handler(nil)
+	h := historicalHandler(t, s)
 	admin := loginProjectionUser(t, h, "admin")
 	// Explicitly allowlist local test fixture IP for user-supplied HTTP service checks (P4-15).
 	identityRequest(t, h, http.MethodPut, "/api/v1/system/settings/security", map[string]any{
@@ -234,7 +234,7 @@ func TestEngineeringReleaseBindingNamesTheReason(t *testing.T) {
 	}
 	defer s.Close()
 	envDB := mainEnvDB(t, s)
-	h := s.Handler(nil)
+	h := historicalHandler(t, s)
 	admin := loginProjectionUser(t, h, "admin")
 	exec := func(q string, args ...any) {
 		t.Helper()
@@ -324,7 +324,7 @@ func TestEngineeringSchedulerInstallsBoundArtifactOnNode(t *testing.T) {
 	}
 	defer s.Close()
 	envDB := mainEnvDB(t, s)
-	h := s.Handler(nil)
+	h := historicalHandler(t, s)
 	admin := loginProjectionUser(t, h, "admin")
 	exec := func(q string, args ...any) {
 		t.Helper()
@@ -477,7 +477,7 @@ func TestEngineeringImportedGroupDeployAndRetry(t *testing.T) {
 	}
 	defer s.Close()
 	envDB := mainEnvDB(t, s)
-	h := s.Handler(nil)
+	h := historicalHandler(t, s)
 	admin := loginProjectionUser(t, h, "admin")
 	if _, err = envDB.Exec(`INSERT INTO delivery_projects(id,name,version) VALUES ('group-eng','原运行组工程','1');
  INSERT INTO deploy_templates(family,id,payload) VALUES
@@ -529,7 +529,7 @@ func TestEngineeringModelFileApprovalPostgres(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			s, h := projectionServer(t, Options{IACFileRules: rules, Delivery: delivwire.Options{CredentialKey: strings.Repeat("71", 32)}})
+			s, h := previousProjection(t, Options{IACFileRules: rules, Delivery: delivwire.Options{CredentialKey: strings.Repeat("71", 32)}})
 			mainSrv := mainEnvServer(t, s)
 			envDB := mainSrv.DB
 			admin := loginProjectionUser(t, h, "admin")
@@ -691,7 +691,7 @@ func TestEngineeringServiceChecksWithRealAgentNoExternalServices(t *testing.T) {
 	}
 	defer s.Close()
 	envDB := mainEnvDB(t, s)
-	h := s.Handler(nil)
+	h := historicalHandler(t, s)
 	api := httptest.NewServer(h)
 	defer api.Close()
 
@@ -1088,7 +1088,7 @@ func TestEngineeringServiceChecksMixedAgentAndSaltThroughDispatch(t *testing.T) 
 	defer s.Close()
 	mainSrv := mainEnvServer(t, s)
 	envDB := mainSrv.DB
-	h := s.Handler(nil)
+	h := historicalHandler(t, s)
 	api := httptest.NewServer(h)
 	defer api.Close()
 	admin := loginProjectionUser(t, h, "admin")
@@ -1267,7 +1267,7 @@ func TestModelInstallEngineeringOriginPostgres(t *testing.T) {
 	for _, outcome := range []string{"authorized-lease", "revoked-before-node-admission", "revoked-after-node-admission"} {
 		t.Run(outcome, func(t *testing.T) {
 			const project, app = "main", "engineering-minion-app"
-			s, h := projectionServer(t, Options{LegacyAppID: app, Delivery: delivwire.Options{CredentialKey: strings.Repeat("49", 32)}})
+			s, h := previousProjection(t, Options{LegacyAppID: app, Delivery: delivwire.Options{CredentialKey: strings.Repeat("49", 32)}})
 			envDB := mainEnvDB(t, s)
 			admin := loginProjectionUser(t, h, "admin")
 			actor := grantProjectionUser(t, h, admin, project, "minion-engineering-owner", "admin")
@@ -1405,7 +1405,7 @@ func TestModelInstallEngineeringOriginPostgres(t *testing.T) {
 func TestModelStackCatalogEngineeringPermissionPostgres(t *testing.T) {
 	const project, app = "main", "engineering-catalog-app"
 	const action = engineeringAPI + "/start/deploy/single"
-	s, h := projectionServer(t, Options{LegacyAppID: app, Delivery: delivwire.Options{CredentialKey: strings.Repeat("71", 32)}})
+	s, h := previousProjection(t, Options{LegacyAppID: app, Delivery: delivwire.Options{CredentialKey: strings.Repeat("71", 32)}})
 	admin := loginProjectionUser(t, h, "admin")
 	actor := grantProjectionUser(t, h, admin, project, "engineering-catalog-owner", "operator")
 	owner := loginProjectionUser(t, h, actor.Username)
@@ -1580,7 +1580,7 @@ func TestModelUpdateConfigEngineeringPermissionsPostgres(t *testing.T) {
 			t.Run(action[strings.LastIndexByte(action, '/')+1:]+"-"+target, func(t *testing.T) {
 				ctx := t.Context()
 				const app = "main"
-				s, h := projectionServer(t, Options{Delivery: delivwire.Options{CredentialKey: strings.Repeat("71", 32)}})
+				s, h := previousProjection(t, Options{Delivery: delivwire.Options{CredentialKey: strings.Repeat("71", 32)}})
 				envDB := mainEnvDB(t, s)
 				admin := loginProjectionUser(t, h, "admin")
 				actor := grantProjectionUser(t, h, admin, "main", "update-config-fixture-operator", "operator")
@@ -1785,7 +1785,7 @@ func TestAppModelScriptAndSendAPIAndPauseResumePostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	s, h := projectionServer(t, Options{
+	s, h := previousProjection(t, Options{
 		LegacyAppID:    app,
 		Delivery:       delivwire.Options{CredentialKey: credKey},
 		IACScriptRules: scriptRules,
@@ -1978,7 +1978,7 @@ func TestEngineeringDialingScriptAndBatchCancelPropagationPostgres(t *testing.T)
 	const app = "eng-script-cancel-app"
 	credKey := strings.Repeat("93", 32)
 	mockSalt := newMockSaltServer(t)
-	s, h := projectionServer(t, Options{
+	s, h := previousProjection(t, Options{
 		LegacyAppID: app,
 		Delivery:    delivwire.Options{CredentialKey: credKey},
 	})
@@ -2069,7 +2069,7 @@ func TestEngineeringDialingScriptAndBatchCancelPropagationPostgres(t *testing.T)
 // structural host/port/path-segment matching and rejection of dynamic scheme/host or
 // all-variable URLs at template save time.
 func TestSendAPIStepRuleStructuralSaveValidation(t *testing.T) {
-	s, h := projectionServer(t, Options{})
+	s, h := previousProjection(t, Options{})
 	_ = s
 	admin := loginProjectionUser(t, h, "admin")
 
@@ -2133,7 +2133,7 @@ func TestStackConfigNativeTransportPostgres(t *testing.T) {
 	ctx := t.Context()
 	key := strings.Repeat("71", 32)
 	rules := contract.IACFileRegistry{}
-	s, h := projectionServer(t, Options{IACFileRules: rules, Delivery: delivwire.Options{CredentialKey: key}})
+	s, h := previousProjection(t, Options{IACFileRules: rules, Delivery: delivwire.Options{CredentialKey: key}})
 	envDB := mainEnvDB(t, s)
 	admin := loginProjectionUser(t, h, "admin")
 	account := grantProjectionUser(t, h, admin, env, "stack-file-operator", "operator")
@@ -2382,7 +2382,7 @@ func TestStackConfigNativeTransportPostgres(t *testing.T) {
 // - Unified executions API filters "unconfirmed" and exposes unconfirmed/manual_intervention in statusDictionary.
 func TestEngineeringDeployTimeoutUnconfirmedAndLateWritebackPostgres(t *testing.T) {
 	ctx := t.Context()
-	s, h := projectionServer(t, Options{
+	s, h := previousProjection(t, Options{
 		Delivery: delivwire.Options{CredentialKey: strings.Repeat("51", 32)},
 	})
 	envDB := mainEnvDB(t, s)
@@ -2660,7 +2660,7 @@ VALUES('svc-25-stale','proj-25-ab',$1,'svc-stale','Model-25-Ab1','main','appDepl
 // first job finishes, submitting against the original host succeeds again.
 func TestTemplateSameTargetMutualExclusionPostgres(t *testing.T) {
 	ctx := t.Context()
-	s, h := projectionServer(t, Options{
+	s, h := previousProjection(t, Options{
 		Delivery: delivwire.Options{CredentialKey: strings.Repeat("52", 32)},
 	})
 	envDB := mainEnvDB(t, s)

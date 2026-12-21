@@ -9,7 +9,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"hiops/internal/agent"
+	"hiops/internal/agent/transport"
 	"hiops/internal/agentproto"
+	"hiops/internal/execution"
+	"hiops/internal/testkit/sampleproduct"
 
 	"hiops/internal/httpx"
 	"hiops/internal/observe"
@@ -39,7 +42,7 @@ func TestScriptRegistrationApprovalSyncPrecheckAndMigrationPostgres(t *testing.T
 		t.Fatal(err)
 	}
 	credKey := strings.Repeat("5a", 32)
-	s, h := projectionServer(t, Options{
+	s, h := previousProjection(t, Options{
 		AdminPassword: testEnvironmentPassword,
 		Delivery:      wire.Options{CredentialKey: credKey},
 	})
@@ -514,7 +517,7 @@ func TestScriptApprovalBypassGuardDigestIntegrityAndBlankStatus(t *testing.T) {
 		t.Fatal(err)
 	}
 	credKey := strings.Repeat("7c", 32)
-	s, h := projectionServer(t, Options{
+	s, h := previousProjection(t, Options{
 		AdminPassword: testEnvironmentPassword,
 		Delivery:      wire.Options{CredentialKey: credKey},
 	})
@@ -761,7 +764,7 @@ func TestScriptApprovalBypassGuardDigestIntegrityAndBlankStatus(t *testing.T) {
 func TestUnifiedExecMixedAgentAndSaltBatchAndStackOpsPostgres(t *testing.T) {
 	ctx := t.Context()
 	credKey := strings.Repeat("5a", 32)
-	s, h := projectionServer(t, Options{
+	s, h := previousProjection(t, Options{
 		Delivery: wire.Options{CredentialKey: credKey},
 	})
 	ts := httptest.NewServer(h)
@@ -963,7 +966,7 @@ func TestBasicJobsInstallCollectAndObserveEnrolledNodes(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	h := s.Handler(nil)
+	h := historicalHandler(t, s)
 	defer closeProjectionScopes(s)
 	admin := loginProjectionUser(t, h, "admin")
 	envDB := mainEnvDB(t, s)
@@ -1264,7 +1267,7 @@ func TestBasicJobsInstallCollectAndObserveEnrolledNodes(t *testing.T) {
 
 // --- from execution_records_and_approval_test.go ---
 func TestExecutionRecordsAndUnifiedApprovalPoliciesPostgres(t *testing.T) {
-	s, h := projectionServer(t, Options{
+	s, h := previousProjection(t, Options{
 		Delivery: wire.Options{CredentialKey: strings.Repeat("49", 32)},
 	})
 	db := s.DB
@@ -1591,40 +1594,56 @@ func TestExecutionRecordsAndUnifiedApprovalPoliciesPostgres(t *testing.T) {
 	execSQL(`INSERT INTO ops_node_script_sync(node_id,project_id,node_name,synced_revision,synced_digests)
  SELECT id, project_id, name, 1, jsonb_build_array($1::text) FROM node_agents WHERE project_id='main'`, approvedDigest)
 
-	// Path 4a-4e (Z4/Z7): sendfile, pushfile, runscript, template.script, and stack.command all execute
-	// directly WITHOUT any X-Approval-Order-Id or approval policy!
-	backupFalse := false
-	jobMode := 0
-	sendPayload := basicJobInput{
-		Name: "p409-send", Type: "file", Mode: &jobMode, User: "root", Timeout: 300, AgentTag: 0,
-		Servers: []basicServer{{HostName: "stg-host-01", Address: "10.49.0.20"}},
-		Parameters: basicParameters{
-			Name: "demo.cfg", Destination: "/tmp/demo.cfg", Source: "S3File",
-			Package: "p409-file", Mode: "0644", Replace: &backupFalse,
-		},
+	// The original endpoints must reject authenticated writes. Exercise the
+	// corresponding operations through the real environment API without orders.
+	current := s.Handler(nil)
+	// Advertise collection support by an authenticated agent poll.
+	endpoint := httptest.NewServer(current)
+	t.Cleanup(endpoint.Close)
+	peer := transport.Client{Base: endpoint.URL, HTTP: endpoint.Client(), Opts: transport.Options{NodeID: "p409-stg-node", Token: "tok-stg-p409"}}
+	if _, err := peer.Claim(t.Context()); err != nil {
+		t.Fatal("staging heartbeat failed")
 	}
-	if rec := doJSON("POST", httpx.LegacyPrefix+"/foundation/api/basicom/sendfile/start", sendPayload, opCookie, nil); rec.Code != 200 {
-		t.Fatalf("expected sendfile without approval order to succeed under Z4/Z7, got HTTP %d: %s", rec.Code, rec.Body.String())
+	headers := http.Header{}
+	headers.Set("X-HiOPS-Collection", "exchange-user-v1")
+	headers.Set("X-HiOPS-Collection-User", sampleproduct.CurrentOSUser(t))
+	resp, err := peer.RequestHeaders(t.Context(), "POST", agentproto.OperationPrefix+"claim", "", nil, headers)
+	if err != nil {
+		t.Fatal("capability claim failed")
 	}
-
-	// Path 4b: file.collect (pushfile)
-	collectPayload := basicJobInput{
-		Name: "p409-collect", Type: "file", Mode: &jobMode, User: "root", Timeout: 300, AgentTag: 0,
-		Servers:    []basicServer{{HostName: "stg-host-01", Address: "10.49.0.20"}},
-		Parameters: basicParameters{Path: "/var/log/demo.log"},
+	_ = resp.Body.Close()
+	if resp.StatusCode != 200 {
+		t.Fatalf("collection claim %d", resp.StatusCode)
 	}
-	if rec := doJSON("POST", httpx.LegacyPrefix+"/foundation/api/basicom/pushfile/start", collectPayload, opCookie, nil); rec.Code != 200 {
-		t.Fatalf("expected pushfile without approval order to succeed under Z4/Z7, got HTTP %d: %s", rec.Code, rec.Body.String())
+	storage := sampleproduct.NewCollectionStore(t)
+	var saved struct {
+		ID       string
+		Revision int
 	}
-
-	// Path 4c: command.run (runscript)
-	cmdPayload := basicJobInput{
-		Name: "p409-cmd", Type: "script", Mode: &jobMode, User: "root", Timeout: 300, AgentTag: 0,
-		Servers:    []basicServer{{HostName: "stg-host-01", Address: "10.49.0.20"}},
-		Parameters: basicParameters{ScriptType: "shell", Script: approvedScript},
-	}
-	if rec := doJSON("POST", httpx.LegacyPrefix+"/foundation/api/basicom/runscript/start", cmdPayload, opCookie, nil); rec.Code != 200 {
-		t.Fatalf("expected runscript without approval order to succeed under Z4/Z7, got HTTP %d: %s", rec.Code, rec.Body.String())
+	identityRequest(t, current, "POST", "/api/v1/system/integrations/object-stores", storage.Form("main", "collect"), admin, 201, &saved)
+	const env = "/api/v1/environments/main"
+	identityRequest(t, current, "PUT", env+"/integrations/storage-bindings/file_collect", map[string]any{"storeId": saved.ID, "revision": 0, "storeRevision": saved.Revision}, admin, 200, nil)
+	for _, entry := range []struct {
+		old, path string
+		input     map[string]any
+	}{
+		{"sendfile", "file-dispatch", map[string]any{"name": "p409-send", "path": "/opt/hiops/files/demo.cfg", "content": "cfg=1", "mode": 0644, "executeUser": "root"}},
+		{"pushfile", "file-collect", map[string]any{"name": "p409-collect", "path": "/opt/hiops/files/demo.log"}},
+		{"runscript", "commands", map[string]any{"name": "p409-cmd", "scriptName": "p409-ok", "scriptDigest": approvedDigest, "scriptType": "shell", "timeout": 300, "executeUser": "root"}},
+	} {
+		entry.input["hosts"] = []string{"stg-host-01"}
+		path := env + "/ops/" + entry.path
+		identityRequest(t, current, "POST", httpx.LegacyPrefix+"/foundation/api/basicom/"+entry.old+"/start", entry.input, opCookie, 404, nil)
+		identityRequest(t, current, "POST", path, entry.input, viewerCookie, 403, nil)
+		var run, persisted execution.Run
+		identityRequest(t, current, "POST", path, entry.input, opCookie, http.StatusAccepted, &run)
+		if run.ID == "" || run.Status == execution.StatusFailed || run.EnvID != "main" || run.Actor != opUser.ID || run.Kind != execution.KindOpsJob {
+			t.Fatalf("%s invalid accepted execution: %s %s %s", entry.path, run.ID, run.Status, run.ErrorMessage)
+		}
+		identityRequest(t, current, "GET", env+"/executions/"+run.ID, nil, opCookie, 200, &persisted)
+		if persisted.ID != run.ID || persisted.Name != entry.input["name"] || persisted.Actor != opUser.ID || persisted.EnvID != run.EnvID || persisted.Status != run.Status {
+			t.Fatalf("%s execution was not preserved", entry.path)
+		}
 	}
 
 	// Path 4d: template.script
@@ -1673,7 +1692,7 @@ func TestExecutionRecordsAndUnifiedApprovalPoliciesPostgres(t *testing.T) {
 }
 
 func TestProtectedTargetActualHostEnforcementAcrossAllDeployPaths(t *testing.T) {
-	s, h := projectionServer(t, Options{
+	s, h := previousProjection(t, Options{
 		Delivery: wire.Options{CredentialKey: strings.Repeat("51", 32)},
 	})
 	db := s.DB

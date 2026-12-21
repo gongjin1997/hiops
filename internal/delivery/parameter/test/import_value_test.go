@@ -67,7 +67,7 @@ func TestParamImportBeforeOpeningEnvironment(t *testing.T) {
 		t.Run(kind, func(t *testing.T) {
 			mux := http.NewServeMux()
 			api := parameter.API{
-				Routes: httpx.NewRouteRegistry("", nil),
+				Routes: httpx.NewRouteRegistry(nil),
 				ProjectAuth: func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool) {
 					return httpx.Actor{ID: "tester"}, true
 				},

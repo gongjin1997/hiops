@@ -220,7 +220,7 @@ func TestNodeDomainG01ContractsAndTitlesOffline(t *testing.T) {
 }
 
 func TestSaltAPIFormValidationG05Synthetic(t *testing.T) {
-	reg := httpx.NewRouteRegistry("", nil)
+	reg := httpx.NewRouteRegistry(nil)
 	svc := saltapi.NewService(saltapi.Options{
 		Routes: reg,
 		ProjectAuth: func(w http.ResponseWriter, r *http.Request, _ string) (httpx.Actor, bool) {

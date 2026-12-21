@@ -434,7 +434,7 @@ func TestSubmissionFieldsPostgres(t *testing.T) {
 	admin := loginOpsUser(t, srv.Handler(nil), "admin", pass)
 	viewer := createOpsMember(t, srv.Handler(nil), admin, "main", "ops-form-read", "只读成员", "ReadOnly-Form!27", "viewer")
 	iam := srv.IAMService()
-	routes := httpx.NewRouteRegistry("", iam.AuthorizeMiddleware)
+	routes := httpx.NewRouteRegistry(iam.AuthorizeMiddleware)
 	routes.SetIdempotency(db, httpx.DefaultIdempotencyTTL, func(r *http.Request) string { a, _ := iam.SessionActor(r); return a.ID })
 	mux := http.NewServeMux()
 	registry := execution.NewRegistry()

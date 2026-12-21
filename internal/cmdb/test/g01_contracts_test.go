@@ -163,7 +163,7 @@ func TestCMDBDomainG01ContractsAndTitlesOffline(t *testing.T) {
 }
 
 func TestCMDBInventoryCommandG05Synthetic(t *testing.T) {
-	reg := httpx.NewRouteRegistry("", nil)
+	reg := httpx.NewRouteRegistry(nil)
 	mux := http.NewServeMux()
 	allowOp := func(w http.ResponseWriter, r *http.Request, _ string) (httpx.Actor, bool) {
 		return httpx.Actor{ID: "synthetic-op", Username: "synthetic-op", Role: "operator"}, true

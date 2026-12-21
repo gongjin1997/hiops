@@ -363,7 +363,7 @@ func TestAuditConsolidationCrossDomainSigningSearchAndMigration(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	rawH := s.Handler(nil)
+	rawH := historicalHandler(t, s)
 	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Content-Type") == "" {
 			r.Header.Set("Content-Type", "application/json")
@@ -819,7 +819,7 @@ INSERT INTO ops_project_category_t(projectcode,name,` + store.LegacyColSourceSto
 		t.Fatalf("upgrade v133 -> latest failed: %v", err)
 	}
 	defer legacySrv.Close()
-	legacyH := legacySrv.Handler(nil)
+	legacyH := historicalHandler(t, legacySrv)
 	legacyAdmin := loginProjectionUser(t, legacyH, "admin")
 
 	// All retired legacy audit, dead historical, pre-split, and merged tables must be dropped after v134..v141.

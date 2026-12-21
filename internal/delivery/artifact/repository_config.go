@@ -323,7 +323,7 @@ func (s service) writeCategory(tx *sql.Tx, r *http.Request, in wire.Object, op s
 		if n == 0 {
 			return nil, sql.ErrNoRows
 		}
-		return wire.Object{"msg": "delete project category sucess"}, e
+		return wire.Object{"msg": "delete project category success"}, e
 	}
 	if !ruleChinese.MatchString(wire.Str(in["name"])) {
 		return nil, wire.RuleArgumentError("制品分类名称无效")

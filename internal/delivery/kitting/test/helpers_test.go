@@ -11,6 +11,7 @@ import (
 	"hiops/internal/delivery/kitting/catalog"
 	"hiops/internal/delivery/wire"
 	"hiops/internal/testkit"
+	"hiops/internal/testkit/trackone"
 )
 
 func isolatedDB(t *testing.T) *sql.DB {
@@ -39,6 +40,6 @@ func registerKittingMux(mux *http.ServeMux, db *sql.DB, wrap func(http.Handler) 
 	catalog.Register(mux, base, wrap, opts)
 	kitting.RegisterKittingMove(mux, base, wrap, opts)
 	kitting.RegisterImagePublication(mux, base, wrap, opts)
-	kitting.RegisterKittingServicePush(mux, base, wrap, opts)
+	trackone.RegisterKittingServicePush(mux, base, wrap, opts)
 	artifact.RegisterObjectTransfer(mux, base, wrap, opts)
 }

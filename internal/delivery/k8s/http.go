@@ -42,12 +42,12 @@ type K8sDriftCheckRequest struct {
 // API exposes live Kubernetes workload inspection, per-environment container manifest
 // revisions (P5-20 #4), and K8s cluster drift check routes.
 type API struct {
-	DB                *sql.DB
-	CredentialKey     string
-	SiteService       *site.Service
-	Routes            *httpx.RouteRegistry
-	LegacyAPIV1Prefix string
-	ProjectAuth       func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool)
+	DB            *sql.DB
+	CredentialKey string
+	SiteService   *site.Service
+	Routes        *httpx.RouteRegistry
+
+	ProjectAuth func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool)
 }
 
 // RegisterRoutes mounts environment-scoped K8s manifest revision, live workload, and drift check routes.
@@ -55,7 +55,7 @@ func (a API) RegisterRoutes(m *http.ServeMux) {
 	if a.Routes == nil {
 		return
 	}
-	httpx.RegisterAPI(m, a.Routes, a.LegacyAPIV1Prefix, httpx.RouteSpec{
+	httpx.RegisterAPI(m, a.Routes, httpx.RouteSpec{
 		Method:      http.MethodPost,
 		Pattern:     "/environments/{project}/k8s/manifests/{service}/preview",
 		Permission:  perm.PermConfigFileRead,
@@ -67,17 +67,17 @@ func (a API) RegisterRoutes(m *http.ServeMux) {
 		Request:     ManifestPreviewRequest{},
 		Response:    ManifestPreview{},
 	}, a.handlePreview)
-	httpx.RegisterAPI(m, a.Routes, a.LegacyAPIV1Prefix, httpx.RouteSpec{
+	httpx.RegisterAPI(m, a.Routes, httpx.RouteSpec{
 		Method: http.MethodGet, Pattern: previewVersionsPath, Permission: perm.PermConfigFileRead,
 		Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "config",
 		OperationID: "listManifestPreviewVersions", Summary: "按已存清单修订选择预览版本", Response: ManifestPreviewVersions{},
 	}, a.previewCatalogHandler(previewVersionsPath, previewVersions))
-	httpx.RegisterAPI(m, a.Routes, a.LegacyAPIV1Prefix, httpx.RouteSpec{
+	httpx.RegisterAPI(m, a.Routes, httpx.RouteSpec{
 		Method: http.MethodGet, Pattern: previewSnapshotsPath, Permission: perm.PermConfigFileRead,
 		Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "config",
 		OperationID: "listManifestPreviewSnapshots", Summary: "按清单修订和产品版本选择工程参数快照", Response: ManifestPreviewSnapshots{},
 	}, a.previewCatalogHandler(previewSnapshotsPath, previewSnapshots))
-	httpx.RegisterAPI(m, a.Routes, a.LegacyAPIV1Prefix, httpx.RouteSpec{
+	httpx.RegisterAPI(m, a.Routes, httpx.RouteSpec{
 		Method:      http.MethodGet,
 		Pattern:     "/environments/{project}/k8s/workloads/{name}/live-spec",
 		Permission:  perm.PermDeliveryProjectRead,
@@ -89,7 +89,7 @@ func (a API) RegisterRoutes(m *http.ServeMux) {
 		Response:    LiveWorkloadSpec{},
 	}, a.handleGetLiveWorkload)
 
-	httpx.RegisterAPI(m, a.Routes, a.LegacyAPIV1Prefix, httpx.RouteSpec{
+	httpx.RegisterAPI(m, a.Routes, httpx.RouteSpec{
 		Method:      http.MethodGet,
 		Pattern:     "/environments/{project}/k8s/manifests",
 		Permission:  perm.PermConfigFileRead,
@@ -100,7 +100,7 @@ func (a API) RegisterRoutes(m *http.ServeMux) {
 		Summary:     "查询当前环境各容器服务的清单当前修订与待确认提议",
 	}, a.handleListManifests)
 
-	httpx.RegisterAPI(m, a.Routes, a.LegacyAPIV1Prefix, httpx.RouteSpec{
+	httpx.RegisterAPI(m, a.Routes, httpx.RouteSpec{
 		Method:      http.MethodGet,
 		Pattern:     "/environments/{project}/k8s/manifests/{service}/revisions",
 		Permission:  perm.PermConfigFileRead,
@@ -111,7 +111,7 @@ func (a API) RegisterRoutes(m *http.ServeMux) {
 		Summary:     "查询指定容器服务的全部清单修订与差异基线",
 	}, a.handleListRevisions)
 
-	httpx.RegisterAPI(m, a.Routes, a.LegacyAPIV1Prefix, httpx.RouteSpec{
+	httpx.RegisterAPI(m, a.Routes, httpx.RouteSpec{
 		Method:      http.MethodPost,
 		Pattern:     "/environments/{project}/k8s/manifests/{service}/revisions",
 		Permission:  perm.PermConfigFileWrite,
@@ -124,7 +124,7 @@ func (a API) RegisterRoutes(m *http.ServeMux) {
 		Response:    ManifestRevision{},
 	}, a.handleCreateRevision)
 
-	httpx.RegisterAPI(m, a.Routes, a.LegacyAPIV1Prefix, httpx.RouteSpec{
+	httpx.RegisterAPI(m, a.Routes, httpx.RouteSpec{
 		Method:  http.MethodPost,
 		Pattern: "/environments/{project}/k8s/manifests/{service}/revisions/{id}/adopt", NoRequestBody: true,
 		Permission:  perm.PermConfigFileWrite,
@@ -136,7 +136,7 @@ func (a API) RegisterRoutes(m *http.ServeMux) {
 		Response:    ManifestRevision{},
 	}, a.handleAdoptRevision)
 
-	httpx.RegisterAPI(m, a.Routes, a.LegacyAPIV1Prefix, httpx.RouteSpec{
+	httpx.RegisterAPI(m, a.Routes, httpx.RouteSpec{
 		Method:  http.MethodPost,
 		Pattern: "/environments/{project}/k8s/manifests/{service}/revisions/{id}/ignore", NoRequestBody: true,
 		Permission:  perm.PermConfigFileWrite,
@@ -148,7 +148,7 @@ func (a API) RegisterRoutes(m *http.ServeMux) {
 		Response:    ManifestRevision{},
 	}, a.handleIgnoreProposal)
 
-	httpx.RegisterAPI(m, a.Routes, a.LegacyAPIV1Prefix, httpx.RouteSpec{
+	httpx.RegisterAPI(m, a.Routes, httpx.RouteSpec{
 		Method:      http.MethodPost,
 		Pattern:     "/environments/{project}/k8s/drift-check",
 		Permission:  perm.PermDeliveryProjectExecute,

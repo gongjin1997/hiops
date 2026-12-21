@@ -32,11 +32,11 @@ type (
 )
 
 type Service struct {
-	DB                  *sql.DB
-	RootDB              *sql.DB
-	IAM                 *iam.Service
-	Routes              *httpx.RouteRegistry
-	LegacyAPIV1Prefix   string
+	DB     *sql.DB
+	RootDB *sql.DB
+	IAM    *iam.Service
+	Routes *httpx.RouteRegistry
+
 	EnvironmentDSN      string
 	Delivery            wire.Options
 	Maintenance         MaintenanceOptions
@@ -75,5 +75,5 @@ func (s *Service) withEnvTables(ctx context.Context, tx *sql.Tx, project string,
 }
 
 func (s *Service) registerDeclared(m *http.ServeMux, spec httpx.RouteSpec, h http.HandlerFunc) {
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, spec, h)
+	httpx.RegisterAPI(m, s.Routes, spec, h)
 }

@@ -125,11 +125,11 @@ type Options struct {
 	ControlDB           *sql.DB
 	ExecutionService    *execution.Service
 	Routes              *httpx.RouteRegistry
-	LegacyAPIV1Prefix   string
-	ProjectAuth         func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool)
-	OpenEnvDB           func(ctx context.Context, envID string) (*sql.DB, string, error)
-	NativeSQLFiles      sqlfiles.Native
-	CheckKittingSQL     sqlfiles.KittingReader
+
+	ProjectAuth     func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool)
+	OpenEnvDB       func(ctx context.Context, envID string) (*sql.DB, string, error)
+	NativeSQLFiles  sqlfiles.Native
+	CheckKittingSQL sqlfiles.KittingReader
 }
 
 // Service serves canonical /api/v1 templates, components, run-groups, stacks, step-types, and graphs.
@@ -352,7 +352,7 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 		return
 	}
 	reg := func(spec httpx.RouteSpec, h http.HandlerFunc) {
-		httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, spec, h)
+		httpx.RegisterAPI(m, s.Routes, spec, h)
 	}
 	base := "/environments/{project}/deploy"
 	listpage.RegisterReferences(reg, s.ProjectAuth, s.OpenEnvDB, visibleScriptVersions)

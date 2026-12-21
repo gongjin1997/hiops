@@ -94,12 +94,12 @@ func NewBasicNodeIdentity(id, project, app, env, name, address, hash string) Bas
 }
 
 type Service struct {
-	DB                     *sql.DB
-	RootDB                 *sql.DB
-	Node                   *node.Service
-	Storage                objectstore.ObjectStore
-	CredentialKey          string
-	LegacyAgentPrefix      string
+	DB            *sql.DB
+	RootDB        *sql.DB
+	Node          *node.Service
+	Storage       objectstore.ObjectStore
+	CredentialKey string
+
 	LegacyProject          func() string
 	LegacyAppID            func() string
 	LegacyAccess           func(http.Handler) http.Handler
@@ -121,5 +121,5 @@ func (s *Service) controlDB() *sql.DB {
 }
 
 func (s *Service) handleAgentRoute(m *http.ServeMux, method, path string, h http.HandlerFunc) {
-	httpx.HandleAgentRoute(m, s.LegacyAgentPrefix, method, path, h)
+	httpx.HandleAgentRoute(m, method, path, h)
 }

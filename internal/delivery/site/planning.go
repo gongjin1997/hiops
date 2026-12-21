@@ -27,26 +27,26 @@ import (
 
 // Options configures the Site Planning, Precheck, and Live Inventory service (P5-17).
 type Options struct {
-	DB                *sql.DB
-	CredentialKey     string
-	VersionService    *version.Service
-	PrecheckMaxAge    time.Duration
-	Routes            *httpx.RouteRegistry
-	LegacyAPIV1Prefix string
-	ProjectAuth       func(w http.ResponseWriter, r *http.Request, minRole string) (httpx.Actor, bool)
-	OpenEnvDB         func(ctx context.Context, envID string) (*sql.DB, string, error)
+	DB             *sql.DB
+	CredentialKey  string
+	VersionService *version.Service
+	PrecheckMaxAge time.Duration
+	Routes         *httpx.RouteRegistry
+
+	ProjectAuth func(w http.ResponseWriter, r *http.Request, minRole string) (httpx.Actor, bool)
+	OpenEnvDB   func(ctx context.Context, envID string) (*sql.DB, string, error)
 	// Optional hook to inspect live file SHA-256 and process status on a host during drift checks.
 	InspectHostFiles func(ctx context.Context, envID, targetKey string, paths []string) (fileDigests map[string]string, runningProcs []string, err error)
 }
 
 // Service owns environment deployment planning, prechecks, certificates, and live inventory ledger.
 type Service struct {
-	DB                        *sql.DB
-	CredentialKey             string
-	VersionService            *version.Service
-	PrecheckMaxAge            time.Duration
-	Routes                    *httpx.RouteRegistry
-	LegacyAPIV1Prefix         string
+	DB             *sql.DB
+	CredentialKey  string
+	VersionService *version.Service
+	PrecheckMaxAge time.Duration
+	Routes         *httpx.RouteRegistry
+
 	ProjectAuth               func(w http.ResponseWriter, r *http.Request, minRole string) (httpx.Actor, bool)
 	OpenEnvDB                 func(ctx context.Context, envID string) (*sql.DB, string, error)
 	InspectHostFiles          func(ctx context.Context, envID, targetKey string, paths []string) (map[string]string, []string, error)
@@ -62,7 +62,6 @@ func NewService(opts Options) *Service {
 		VersionService:    opts.VersionService,
 		PrecheckMaxAge:    opts.PrecheckMaxAge,
 		Routes:            opts.Routes,
-		LegacyAPIV1Prefix: opts.LegacyAPIV1Prefix,
 		ProjectAuth:       opts.ProjectAuth,
 		OpenEnvDB:         opts.OpenEnvDB,
 		InspectHostFiles:  opts.InspectHostFiles,

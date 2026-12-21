@@ -320,14 +320,13 @@ func ResolveLeftoverTx(ctx context.Context, tx *sql.Tx, id int64, actor httpx.Ac
 
 // LeftoverAPI exposes /api/v1/system/upgrade-leftovers endpoints.
 type LeftoverAPI struct {
-	DB               *sql.DB
-	Routes           *httpx.RouteRegistry
-	Actor            func(http.ResponseWriter, *http.Request) (httpx.Actor, bool)
-	RegisterDeclared func(*http.ServeMux, httpx.RouteSpec, http.HandlerFunc)
+	DB     *sql.DB
+	Routes *httpx.RouteRegistry
+	Actor  func(http.ResponseWriter, *http.Request) (httpx.Actor, bool)
 }
 
 func (a LeftoverAPI) RegisterRoutes(m *http.ServeMux) {
-	a.RegisterDeclared(m, httpx.RouteSpec{
+	httpx.RegisterAPI(m, a.Routes, httpx.RouteSpec{
 		Method:     "GET",
 		Pattern:    "/system/upgrade-leftovers",
 		Permission: perm.PermSystemUpgradeExecute,
@@ -335,7 +334,7 @@ func (a LeftoverAPI) RegisterRoutes(m *http.ServeMux) {
 		Tag:        "system",
 		Summary:    "获取平台升级遗留事项列表",
 	}, a.handleList)
-	a.RegisterDeclared(m, httpx.RouteSpec{
+	httpx.RegisterAPI(m, a.Routes, httpx.RouteSpec{
 		Method:     "POST",
 		Pattern:    "/system/upgrade-leftovers/{id}/resolve",
 		Permission: perm.PermSystemUpgradeExecute,

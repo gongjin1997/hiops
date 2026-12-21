@@ -71,9 +71,9 @@ func RegisterPackages(m *http.ServeMux, base wire.Service, wrap func(http.Handle
 	} {
 		s.FoundationRoute(m, wrap, op.method, "project/"+op.path, op.read, op.fn)
 	}
-	wire.Mount(m, wrap, wire.RuleModelPrefix+"pacakge", []wire.Route{
+	wire.Mount(m, wrap, wire.RuleModelPrefix+"package", []wire.Route{
 		{Method: "GET", Suffix: "/query", Body: false, Invoke: s.modelPackages},
-		{Method: "GET", Suffix: "/statistatus", Body: false, Invoke: s.packageStatistics},
+		{Method: "GET", Suffix: "/statistics", Body: false, Invoke: s.packageStatistics},
 		{Method: "GET", Suffix: "/checkstatus", Body: false, Invoke: s.packageStatistics},
 	}, base, opts.Storage)
 	registerPackageDefinitions(m, wrap, opts)
@@ -299,7 +299,7 @@ func (s service) deletePackageVersion(tx *sql.Tx, r *http.Request, in wire.Objec
 		return nil, wire.RuleArgumentError("此版本正在处理制品，完成后可删除")
 	}
 	_, err = tx.ExecContext(r.Context(), "DELETE FROM delivery_package_versions WHERE id=$1", id)
-	return wire.Object{"id": id, "msg": "delete sucess."}, err
+	return wire.Object{"id": id, "msg": "delete success."}, err
 }
 
 func (s service) modelPackages(tx *sql.Tx, r *http.Request, _ wire.Object) (wire.Result, error) {

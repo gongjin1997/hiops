@@ -35,11 +35,11 @@ func (a ImageAPI) RegisterRoutes(m *http.ServeMux, routes *httpx.RouteRegistry) 
 	spec := httpx.RouteSpec{Method: "GET", Pattern: path, Scope: httpx.ScopeEnvironment, EnvParam: "project",
 		Permission: perm.PermDeliveryProjectRead, Tag: "delivery", OperationID: "getArchiveImagePublication",
 		Summary: "查看归档工程镜像条目的投递回执", Response: ArchiveImagePublication{}}
-	httpx.RegisterAPI(m, routes, "", spec, a.serve)
+	httpx.RegisterAPI(m, routes, spec, a.serve)
 	spec.Method, spec.Permission, spec.OperationID = "POST", perm.PermDeliveryProjectExecute, "publishArchiveImage"
 	spec.Summary = "按归档工程登记的源和仓库投递镜像"
 	spec.NoRequestBody, spec.Idempotent, spec.AsyncAccepted = true, true, true
-	httpx.RegisterAPI(m, routes, "", spec, a.serve)
+	httpx.RegisterAPI(m, routes, spec, a.serve)
 }
 
 func (a ImageAPI) serve(w http.ResponseWriter, r *http.Request) {

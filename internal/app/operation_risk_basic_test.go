@@ -25,7 +25,7 @@ func TestLegacyRiskGrantProtectsOriginalBasicJob(t *testing.T) {
 	}
 	t.Cleanup(func() { closeProjectionScopes(s) })
 	envDB := mainEnvDB(t, s)
-	h := s.Handler(nil)
+	h := historicalHandler(t, s, nil)
 	operator := loginProjectionUser(t, h, "admin")
 	if _, err = db.Exec(`INSERT INTO node_agents(id,project_id,name,environment,address,token_hash)
  VALUES('risk-node','main','risk-node','staging','192.0.2.219',$1)`, release.ReleaseHash([]byte("isolated-node-token"))); err != nil {

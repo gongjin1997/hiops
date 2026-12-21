@@ -1,4 +1,4 @@
-package app
+package previoushttp
 
 import (
 	"net/http"
@@ -8,7 +8,6 @@ import (
 	"hiops/internal/cmdb"
 	"hiops/internal/cmdb/catalog"
 	"hiops/internal/configcenter"
-	"hiops/internal/delivery"
 	"hiops/internal/delivery/artifact"
 	"hiops/internal/delivery/engineering"
 	"hiops/internal/delivery/parameter"
@@ -25,6 +24,7 @@ import (
 	"hiops/internal/node/saltjob"
 	"hiops/internal/ops"
 	"hiops/internal/software"
+	delivery "hiops/internal/testkit/trackone"
 	"hiops/internal/upgrade"
 )
 
@@ -39,21 +39,19 @@ const (
 
 func envWriteSpec(method, pattern, permission string) httpx.RouteSpec {
 	return httpx.RouteSpec{
-		Method:          method,
-		Pattern:         pattern,
-		Permission:      permission,
-		Scope:           httpx.ScopeEnvironment,
-		LegacyActiveEnv: true,
+		Method:     method,
+		Pattern:    pattern,
+		Permission: permission,
+		Scope:      httpx.ScopeEnvironment,
 	}
 }
 
 func envWriteAnySpec(method, pattern string, anyOf ...string) httpx.RouteSpec {
 	return httpx.RouteSpec{
-		Method:          method,
-		Pattern:         pattern,
-		AnyOf:           anyOf,
-		Scope:           httpx.ScopeEnvironment,
-		LegacyActiveEnv: true,
+		Method:  method,
+		Pattern: pattern,
+		AnyOf:   anyOf,
+		Scope:   httpx.ScopeEnvironment,
 	}
 }
 
@@ -68,11 +66,10 @@ func platformWriteSpec(method, pattern, permission string) httpx.RouteSpec {
 
 func resourceWriteSpec(method, pattern, permission string) httpx.RouteSpec {
 	return httpx.RouteSpec{
-		Method:          method,
-		Pattern:         pattern,
-		Permission:      permission,
-		Scope:           httpx.ScopeResource,
-		LegacyActiveEnv: true,
+		Method:     method,
+		Pattern:    pattern,
+		Permission: permission,
+		Scope:      httpx.ScopeResource,
 	}
 }
 
@@ -101,25 +98,25 @@ func buildLegacyWriteRouteSpecs() []httpx.RouteSpec {
 		{Method: "POST", Pattern: auditpkg.OperationLogPath + "/add", Scope: httpx.ScopeAuthenticated},
 
 		// 2. Legacy IAM access policies (environment policy write or platform environment write)
-		{Method: "POST", Pattern: originalSystem + "/rolesmanager", Permission: perm.PermEnvPolicyWrite, PlatformPermission: perm.PermSystemEnvironmentWrite, Scope: httpx.ScopeEnvironment, LegacyActiveEnv: true},
-		{Method: "PUT", Pattern: originalSystem + "/rolesmanager", Permission: perm.PermEnvPolicyWrite, PlatformPermission: perm.PermSystemEnvironmentWrite, Scope: httpx.ScopeEnvironment, LegacyActiveEnv: true},
-		{Method: "DELETE", Pattern: originalSystem + "/rolesmanager", Permission: perm.PermEnvPolicyWrite, PlatformPermission: perm.PermSystemEnvironmentWrite, Scope: httpx.ScopeEnvironment, LegacyActiveEnv: true},
-		{Method: "POST", Pattern: originalSystem + "/permmanager", Permission: perm.PermEnvPolicyWrite, PlatformPermission: perm.PermSystemEnvironmentWrite, Scope: httpx.ScopeEnvironment, LegacyActiveEnv: true},
-		{Method: "PUT", Pattern: originalSystem + "/permmanager", Permission: perm.PermEnvPolicyWrite, PlatformPermission: perm.PermSystemEnvironmentWrite, Scope: httpx.ScopeEnvironment, LegacyActiveEnv: true},
-		{Method: "DELETE", Pattern: originalSystem + "/permmanager", Permission: perm.PermEnvPolicyWrite, PlatformPermission: perm.PermSystemEnvironmentWrite, Scope: httpx.ScopeEnvironment, LegacyActiveEnv: true},
-		{Method: "POST", Pattern: originalSystem + "/userrolemanager", Permission: perm.PermEnvPolicyWrite, PlatformPermission: perm.PermSystemEnvironmentWrite, Scope: httpx.ScopeEnvironment, LegacyActiveEnv: true},
-		{Method: "PUT", Pattern: originalSystem + "/userrolemanager", Permission: perm.PermEnvPolicyWrite, PlatformPermission: perm.PermSystemEnvironmentWrite, Scope: httpx.ScopeEnvironment, LegacyActiveEnv: true},
-		{Method: "DELETE", Pattern: originalSystem + "/userrolemanager", Permission: perm.PermEnvPolicyWrite, PlatformPermission: perm.PermSystemEnvironmentWrite, Scope: httpx.ScopeEnvironment, LegacyActiveEnv: true},
-		{Method: "POST", Pattern: originalSystem + "/rolepermmanager/updatePermListForRole", Permission: perm.PermEnvPolicyWrite, PlatformPermission: perm.PermSystemEnvironmentWrite, Scope: httpx.ScopeEnvironment, LegacyActiveEnv: true},
-		{Method: "POST", Pattern: originalSystem + "/authManager/add", Permission: perm.PermEnvPolicyWrite, PlatformPermission: perm.PermSystemEnvironmentWrite, Scope: httpx.ScopeEnvironment, LegacyActiveEnv: true},
-		{Method: "POST", Pattern: originalSystem + "/authManager/edit", Permission: perm.PermEnvPolicyWrite, PlatformPermission: perm.PermSystemEnvironmentWrite, Scope: httpx.ScopeEnvironment, LegacyActiveEnv: true},
-		{Method: "DELETE", Pattern: originalSystem + "/authManager/delete", Permission: perm.PermEnvPolicyWrite, PlatformPermission: perm.PermSystemEnvironmentWrite, Scope: httpx.ScopeEnvironment, LegacyActiveEnv: true},
-		{Method: "DELETE", Pattern: originalSystem + "/authManager/deleteApi", Permission: perm.PermEnvPolicyWrite, PlatformPermission: perm.PermSystemEnvironmentWrite, Scope: httpx.ScopeEnvironment, LegacyActiveEnv: true},
-		{Method: "POST", Pattern: originalSystem + "/projectAuth", Permission: perm.PermEnvPolicyWrite, PlatformPermission: perm.PermSystemEnvironmentWrite, Scope: httpx.ScopeEnvironment, LegacyActiveEnv: true},
-		{Method: "PUT", Pattern: originalSystem + "/projectAuth", Permission: perm.PermEnvPolicyWrite, PlatformPermission: perm.PermSystemEnvironmentWrite, Scope: httpx.ScopeEnvironment, LegacyActiveEnv: true},
-		{Method: "DELETE", Pattern: originalSystem + "/projectAuth", Permission: perm.PermEnvPolicyWrite, PlatformPermission: perm.PermSystemEnvironmentWrite, Scope: httpx.ScopeEnvironment, LegacyActiveEnv: true},
-		{Method: "POST", Pattern: originalSystem + "/projectAuth/save", Permission: perm.PermEnvPolicyWrite, PlatformPermission: perm.PermSystemEnvironmentWrite, Scope: httpx.ScopeEnvironment, LegacyActiveEnv: true},
-		{Method: "DELETE", Pattern: originalSystem + "/projectAuth/{id}", Permission: perm.PermEnvPolicyWrite, PlatformPermission: perm.PermSystemEnvironmentWrite, Scope: httpx.ScopeEnvironment, LegacyActiveEnv: true},
+		{Method: "POST", Pattern: originalSystem + "/rolesmanager", Permission: perm.PermEnvPolicyWrite, PlatformPermission: perm.PermSystemEnvironmentWrite, Scope: httpx.ScopeEnvironment},
+		{Method: "PUT", Pattern: originalSystem + "/rolesmanager", Permission: perm.PermEnvPolicyWrite, PlatformPermission: perm.PermSystemEnvironmentWrite, Scope: httpx.ScopeEnvironment},
+		{Method: "DELETE", Pattern: originalSystem + "/rolesmanager", Permission: perm.PermEnvPolicyWrite, PlatformPermission: perm.PermSystemEnvironmentWrite, Scope: httpx.ScopeEnvironment},
+		{Method: "POST", Pattern: originalSystem + "/permmanager", Permission: perm.PermEnvPolicyWrite, PlatformPermission: perm.PermSystemEnvironmentWrite, Scope: httpx.ScopeEnvironment},
+		{Method: "PUT", Pattern: originalSystem + "/permmanager", Permission: perm.PermEnvPolicyWrite, PlatformPermission: perm.PermSystemEnvironmentWrite, Scope: httpx.ScopeEnvironment},
+		{Method: "DELETE", Pattern: originalSystem + "/permmanager", Permission: perm.PermEnvPolicyWrite, PlatformPermission: perm.PermSystemEnvironmentWrite, Scope: httpx.ScopeEnvironment},
+		{Method: "POST", Pattern: originalSystem + "/userrolemanager", Permission: perm.PermEnvPolicyWrite, PlatformPermission: perm.PermSystemEnvironmentWrite, Scope: httpx.ScopeEnvironment},
+		{Method: "PUT", Pattern: originalSystem + "/userrolemanager", Permission: perm.PermEnvPolicyWrite, PlatformPermission: perm.PermSystemEnvironmentWrite, Scope: httpx.ScopeEnvironment},
+		{Method: "DELETE", Pattern: originalSystem + "/userrolemanager", Permission: perm.PermEnvPolicyWrite, PlatformPermission: perm.PermSystemEnvironmentWrite, Scope: httpx.ScopeEnvironment},
+		{Method: "POST", Pattern: originalSystem + "/rolepermmanager/updatePermListForRole", Permission: perm.PermEnvPolicyWrite, PlatformPermission: perm.PermSystemEnvironmentWrite, Scope: httpx.ScopeEnvironment},
+		{Method: "POST", Pattern: originalSystem + "/authManager/add", Permission: perm.PermEnvPolicyWrite, PlatformPermission: perm.PermSystemEnvironmentWrite, Scope: httpx.ScopeEnvironment},
+		{Method: "POST", Pattern: originalSystem + "/authManager/edit", Permission: perm.PermEnvPolicyWrite, PlatformPermission: perm.PermSystemEnvironmentWrite, Scope: httpx.ScopeEnvironment},
+		{Method: "DELETE", Pattern: originalSystem + "/authManager/delete", Permission: perm.PermEnvPolicyWrite, PlatformPermission: perm.PermSystemEnvironmentWrite, Scope: httpx.ScopeEnvironment},
+		{Method: "DELETE", Pattern: originalSystem + "/authManager/deleteApi", Permission: perm.PermEnvPolicyWrite, PlatformPermission: perm.PermSystemEnvironmentWrite, Scope: httpx.ScopeEnvironment},
+		{Method: "POST", Pattern: originalSystem + "/projectAuth", Permission: perm.PermEnvPolicyWrite, PlatformPermission: perm.PermSystemEnvironmentWrite, Scope: httpx.ScopeEnvironment},
+		{Method: "PUT", Pattern: originalSystem + "/projectAuth", Permission: perm.PermEnvPolicyWrite, PlatformPermission: perm.PermSystemEnvironmentWrite, Scope: httpx.ScopeEnvironment},
+		{Method: "DELETE", Pattern: originalSystem + "/projectAuth", Permission: perm.PermEnvPolicyWrite, PlatformPermission: perm.PermSystemEnvironmentWrite, Scope: httpx.ScopeEnvironment},
+		{Method: "POST", Pattern: originalSystem + "/projectAuth/save", Permission: perm.PermEnvPolicyWrite, PlatformPermission: perm.PermSystemEnvironmentWrite, Scope: httpx.ScopeEnvironment},
+		{Method: "DELETE", Pattern: originalSystem + "/projectAuth/{id}", Permission: perm.PermEnvPolicyWrite, PlatformPermission: perm.PermSystemEnvironmentWrite, Scope: httpx.ScopeEnvironment},
 
 		// 3. System config files, dictionaries, and Salt master/bindings/file-rules
 		envWriteSpec("POST", configcenter.DictionaryPath, perm.PermConfigDictionaryWrite),

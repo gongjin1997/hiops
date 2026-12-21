@@ -52,13 +52,13 @@ type DeliveryConfig struct {
 
 // Service owns delivery engineering runs, template validation/import queues, and engineering service checks.
 type Service struct {
-	DB                *sql.DB
-	RootDB            *sql.DB
-	Routes            *httpx.RouteRegistry
-	LegacyAPIV1Prefix string
-	Delivery          DeliveryConfig
-	AppDeploy         *contract.Provider
-	IACScriptRules    contract.IACScriptRegistry
+	DB     *sql.DB
+	RootDB *sql.DB
+	Routes *httpx.RouteRegistry
+
+	Delivery       DeliveryConfig
+	AppDeploy      *contract.Provider
+	IACScriptRules contract.IACScriptRegistry
 
 	LegacyProject func() string
 	LegacyAppID   func() string
@@ -97,7 +97,7 @@ func (s *Service) controlDB() *sql.DB {
 }
 
 func (s *Service) registerDeclared(m *http.ServeMux, spec httpx.RouteSpec, h http.HandlerFunc) {
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, spec, h)
+	httpx.RegisterAPI(m, s.Routes, spec, h)
 }
 
 func NewProjectTemplate(id, version, description string) ProjectTemplate {

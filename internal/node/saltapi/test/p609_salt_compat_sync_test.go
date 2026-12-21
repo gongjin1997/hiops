@@ -204,7 +204,7 @@ func TestP609SaltV1MasterCompatAndBindingSyncPostgres(t *testing.T) {
 		return
 	}
 
-	h := sampleproduct.NewClusterHarness(t, 0)
+	h := sampleproduct.NewPreviousClusterHarness(t, 0)
 	h.AllowLocalOutbound()
 	envA := h.EnvID
 	envADB := h.EnvDB()

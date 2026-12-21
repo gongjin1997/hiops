@@ -24,7 +24,7 @@ func TestLegacyRiskApprovalProtectsInstallationHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { closeProjectionScopes(s) })
-	h := s.Handler(nil)
+	h := historicalHandler(t, s, nil)
 	admin := loginProjectionUser(t, h, "admin")
 	envAdminUser := grantProjectionUser(t, h, admin, "main", "non-platform-admin", "admin")
 	envAdmin := loginProjectionUser(t, h, envAdminUser.Username)

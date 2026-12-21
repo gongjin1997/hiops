@@ -31,7 +31,7 @@ var (
 
 func (s *Service) registerManaged(m *http.ServeMux) {
 	reg := func(method, path, id, summary string, request, response any, async bool, h http.HandlerFunc) {
-		httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{
+		httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
 			Method: method, Pattern: "/environments/{project}/salt" + path, Scope: httpx.ScopeEnvironment, EnvParam: "project",
 			Permission: perm.PermNodeSaltWrite, Tag: "node", OperationID: id, Summary: summary, Request: request, Response: response, AsyncAccepted: async,
 		}, h)

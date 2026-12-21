@@ -76,12 +76,12 @@ func init() {
 }
 
 // RegisterV1Routes mounts canonical /api/v1/system/upgrades* platform upgrade endpoints (P5-02).
-func (s *Service) RegisterV1Routes(m *http.ServeMux, routes *httpx.RouteRegistry, legacyPrefix string) {
+func (s *Service) RegisterV1Routes(m *http.ServeMux, routes *httpx.RouteRegistry) {
 	if routes == nil {
 		return
 	}
 	reg := func(method, pattern string, idemp, noBody bool, summary string, h http.HandlerFunc) {
-		httpx.RegisterAPI(m, routes, legacyPrefix, httpx.RouteSpec{
+		httpx.RegisterAPI(m, routes, httpx.RouteSpec{
 			Method:        method,
 			NoRequestBody: noBody,
 			Pattern:       pattern,

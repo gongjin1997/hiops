@@ -44,9 +44,9 @@ type loginLimiter struct {
 }
 
 type Service struct {
-	DB                   *sql.DB
-	SecureCookie         bool
-	LegacyAPIV1Prefix    string
+	DB           *sql.DB
+	SecureCookie bool
+
 	OriginalSystemPrefix string
 	CredentialKey        string
 	StrictCSRF           bool
@@ -59,18 +59,17 @@ type Service struct {
 	limiter              *loginLimiter
 }
 
-func NewService(db *sql.DB, secureCookie bool, legacyAPIV1Prefix, originalSystemPrefix string, legacyProject, legacyAppID func() string) (*Service, error) {
+func NewService(db *sql.DB, secureCookie bool, legacyProject, legacyAppID func() string) (*Service, error) {
 	dummy, err := password.Hash(store.UID() + store.UID())
 	if err != nil {
 		return nil, err
 	}
 	return &Service{
-		DB:                   db,
-		SecureCookie:         secureCookie,
-		LegacyAPIV1Prefix:    legacyAPIV1Prefix,
-		OriginalSystemPrefix: originalSystemPrefix,
-		LegacyProject:        legacyProject,
-		LegacyAppID:          legacyAppID,
+		DB:                db,
+		SecureCookie:      secureCookie,
+
+		LegacyProject: legacyProject,
+		LegacyAppID:   legacyAppID,
 		limiter: &loginLimiter{
 			attempts:      map[string]loginAttempt{},
 			dummyPassword: dummy,
@@ -87,7 +86,6 @@ func (s *Service) WithScope(db *sql.DB, secureCookie bool, legacyProject, legacy
 	return &Service{
 		DB:                   db,
 		SecureCookie:         secureCookie,
-		LegacyAPIV1Prefix:    s.LegacyAPIV1Prefix,
 		OriginalSystemPrefix: s.OriginalSystemPrefix,
 		CredentialKey:        s.CredentialKey,
 		StrictCSRF:           s.StrictCSRF,
@@ -127,7 +125,6 @@ func (s *Service) tokenService() token.Service {
 	return token.Service{
 		DB:                   s.DB,
 		Routes:               s.Routes,
-		LegacyAPIV1Prefix:    s.LegacyAPIV1Prefix,
 		ActiveLocalAccount:   activeLocalAccount,
 		LegacyProject:        s.LegacyProject,
 		ActorAuth:            s.Actor,
@@ -139,7 +136,6 @@ func (s *Service) ssoService() sso.Service {
 	return sso.Service{
 		DB:                            s.DB,
 		Routes:                        s.Routes,
-		LegacyAPIV1Prefix:             s.LegacyAPIV1Prefix,
 		SecureCookie:                  s.SecureCookie,
 		ExternalURL:                   s.ExternalURL,
 		LegacyProject:                 s.LegacyProject,
@@ -153,7 +149,7 @@ func (s *Service) ssoService() sso.Service {
 }
 
 func (s *Service) registerDeclared(m *http.ServeMux, spec httpx.RouteSpec, h http.HandlerFunc) {
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, spec, h)
+	httpx.RegisterAPI(m, s.Routes, spec, h)
 }
 
 func (s *Service) RegisterTokens(m *http.ServeMux) {

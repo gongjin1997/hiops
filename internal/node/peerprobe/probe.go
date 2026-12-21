@@ -20,7 +20,7 @@ const peerProbePermitPath = "/nodes/{source}/peer-permits"
 const peerProbeStatusPath = "/peer-probes/{id}"
 
 func (s *Service) RegisterAPI(m *http.ServeMux) {
-	httpx.RegisterEnvAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{
+	httpx.RegisterEnvAPI(m, s.Routes, httpx.RouteSpec{
 		Method:     "PUT",
 		Pattern:    peerProbePermitPath,
 		Permission: perm.PermNodeAgentWrite,
@@ -31,7 +31,7 @@ func (s *Service) RegisterAPI(m *http.ServeMux) {
 		Request:    PeerProbePermitRequest{},
 		Response:   PeerProbePermitView{},
 	}, s.changePeerProbePermit)
-	httpx.RegisterEnvAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{
+	httpx.RegisterEnvAPI(m, s.Routes, httpx.RouteSpec{
 		Method:     "DELETE",
 		Pattern:    peerProbePermitPath,
 		Permission: perm.PermNodeAgentWrite,
@@ -42,7 +42,7 @@ func (s *Service) RegisterAPI(m *http.ServeMux) {
 		Request:    PeerProbePermitRequest{},
 		Response:   PeerProbePermitView{},
 	}, s.changePeerProbePermit)
-	httpx.RegisterEnvAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{
+	httpx.RegisterEnvAPI(m, s.Routes, httpx.RouteSpec{
 		Method:     "GET",
 		Pattern:    peerProbePermitPath,
 		Permission: perm.PermNodeAgentRead,
@@ -52,7 +52,7 @@ func (s *Service) RegisterAPI(m *http.ServeMux) {
 		Summary:    "列出源节点的连通性探测许可",
 		Response:   PeerProbePermitList{},
 	}, s.listPeerProbePermits)
-	httpx.RegisterEnvAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{
+	httpx.RegisterEnvAPI(m, s.Routes, httpx.RouteSpec{
 		Method:        "POST",
 		Pattern:       peerProbeStartPath,
 		Permission:    perm.PermNodeAgentWrite,
@@ -64,7 +64,7 @@ func (s *Service) RegisterAPI(m *http.ServeMux) {
 		Request:       PeerProbePermitRequest{},
 		Response:      PeerProbeStatusView{},
 	}, s.startPeerProbe)
-	httpx.RegisterEnvAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{
+	httpx.RegisterEnvAPI(m, s.Routes, httpx.RouteSpec{
 		Method:     "GET",
 		Pattern:    peerProbeStatusPath,
 		Permission: perm.PermNodeAgentRead,
