@@ -89,27 +89,14 @@ CREATE INDEX IF NOT EXISTS approval_webhook_deliveries_project
  ON approval_webhook_deliveries(project_id, created_at DESC);
 `
 
-// WebhookDeliveryView exposes asynchronous webhook delivery attempts without secret material.
-type WebhookDeliveryView struct {
-	ID             string     `json:"id"`
-	ChannelID      string     `json:"channelId"`
-	ApprovalType   string     `json:"approvalType"`
-	ApprovalID     string     `json:"approvalId"`
-	Event          string     `json:"event"`
-	TargetURL      string     `json:"targetUrl"`
-	Status         string     `json:"status"`
-	Attempts       int        `json:"attempts"`
-	MaxAttempts    int        `json:"maxAttempts"`
-	NextAttemptAt  time.Time  `json:"nextAttemptAt"`
-	LastStatusCode int        `json:"lastStatusCode,omitempty"`
-	LastError      string     `json:"lastError,omitempty"`
-	CreatedAt      time.Time  `json:"createdAt"`
-	UpdatedAt      time.Time  `json:"updatedAt"`
-	DeliveredAt    *time.Time `json:"deliveredAt,omitempty"`
+// Service delivers previously recorded webhook notifications.
+type Service struct {
+	DB            *sql.DB
+	CredentialKey string
+	WebhookHTTP   *WebhookHTTPConfig
 }
 
-// WebhookHTTPConfig allows tests to supply a custom transport or resolver while
-// production leaves it nil and uses strict objectstore SSRF guards exclusively.
+// WebhookHTTPConfig supplies the test transport. Normal delivery uses the default validation and transport.
 type WebhookHTTPConfig struct {
 	ValidateURL func(ctx context.Context, rawURL string) error
 	Client      *http.Client

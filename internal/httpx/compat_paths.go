@@ -34,13 +34,8 @@ const (
 	LegacySaltScriptAccepted     = "liveops/salt/script/accepted/v1"
 
 	// 历史契约和持久化值
-	LegacyFieldIsEnabled        = "isLiveops"
 	LegacyComponentType         = "LiveOps"
 	LegacyComponentTypeExternal = "XAC"
-	LegacyPortalEnvEn           = "Liveops"
-	LegacyPortalVersion         = "Liveops2.0"
-	LegacyPortalAdminRole       = "liveops_admin"
-	LegacyPortalAdminRoleName   = "liveops admin"
 	LegacySaltEAuth             = "liveops"
 	LegacyUpgradeFieldUpdate    = "updateLiveops"
 	LegacyUpgradeFieldExternal  = "updateCsb"
@@ -50,36 +45,28 @@ const (
 	LegacyUpgradeStageStart     = "liveopsStart"
 	LegacyWatchProvider         = "liveops"
 
-	// 原版审计与高危审批方法/路径/Cookie 契约（P6-16 / P8-01 删除）
+	// 原版审计与高危审批方法/路径/Cookie 契约与历史回归样本
 	LegacyAuditServicePrefix    = "com.huawei.it.roma.liveops.app.service.admin.impl."
 	LegacyAuditControllerPrefix = "com.huawei.it.roma.liveops.app.controller."
-	LegacyRiskFileMethod        = "com.huawei.it.roma.liveops.operateFile"
-	LegacyRiskScriptMethod      = "com.huawei.it.roma.liveops.operateScript"
-	LegacyRiskAPISegment        = "orc"
-	LegacyRiskCheckSegment      = "orc-number-check"
-	LegacyRiskAPICodeCookie     = "orc-api-code"
-	LegacyRiskTokenCookie       = "x-orc-token"
 	LegacyRiskTokenHeader       = "X-ORC-Token"
 
-	// 原版门户语言 Cookie、敏感词检查路由、已退役单点登录前缀（P8-01 删除）
+	// 原版门户语言 Cookie、敏感词检查路由、已退役单点登录前缀
 	LegacyLangCookie       = "_ROMA_LANG"
 	LegacyTextCheckSegment = "romaCommon"
 	LegacySSOPrefix        = "/roma-web"
 
-	// 原版部署模板/全局参数/对象存储/镜像仓库/挂载目录/外部拨测协议字段（P3-02 / P3-05 / P3-08 / P3-10 / P8-01 删除）
+	// 原版部署模板/全局参数/对象存储/镜像仓库/挂载目录/外部拨测协议字段与存量数据标识
 	LegacyTemplateReleaseRoot    = "hcsVmRelease"
 	LegacyDisableUploadSetting   = "disableHcsS3Upload"
 	LegacyGlobalParamSegment     = "csb"
 	LegacyOrderExecutor          = "csb-order-app"
 	LegacyOrderDeployTaskID      = "csbDeployTaskId"
 	LegacyProbeType              = "GAIA"
-	LegacyProbeTypeLower         = "gaia"
 	LegacyProbeTestConfigKey     = "gaiaTestConfig"
 	LegacyProbeTestKey           = "gaiaTest"
 	LegacyExternalArtifactSource = store.LegacyExternalArtifactSource
 	LegacyStoreType              = "obs"
 	LegacyStoreTypeUpper         = "OBS"
-	LegacyStoreConfigSegment     = "obsconfig"
 	LegacyFieldSourceStore       = "sourceOBS"
 	LegacyFieldTargetStore       = "targetOBS"
 	LegacyFieldSourceStoreName   = "sourceOBSName"

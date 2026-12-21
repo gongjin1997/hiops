@@ -9,8 +9,6 @@ import (
 	"time"
 )
 
-const masterDataKind = "dp_metaresource_t"
-
 // MasterDataNode represents a normalized enterprise/region/security_domain node read
 // directly from the single master-data store (config_master_data).
 type MasterDataNode struct {

@@ -6,7 +6,7 @@ import (
 	"log"
 	"net/http"
 	"net/url"
-	"os"
+
 	"strconv"
 	"strings"
 
@@ -130,21 +130,12 @@ func (s *scope) registerLegacyRoutes(mux *http.ServeMux) {
 	envSvc := s.EnvironmentService()
 	stackSvc := s.StackOpsService()
 
-	nodeSvc.LegacyAccess = s.legacyAccess
-	engSvc.LegacyAccess = s.legacyAccess
 	opSvc := s.OpsService()
-	opSvc.LegacyAccess = s.legacyAccess
-	nodeSvc.RegisterOriginalAgentAPI(mux)
-	engSvc.RegisterEngineeringTemplates(mux)
-	opSvc.RegisterBasicJobs(mux)
-	engSvc.RegisterEngineeringRuns(mux)
-	mux.HandleFunc("GET /healthy", func(w http.ResponseWriter, r *http.Request) {
-		httpx.WriteJSON(w, http.StatusOK, struct {
-			Code    string            `json:"code"`
-			Data    map[string]string `json:"data"`
-			Message string            `json:"message"`
-		}{Code: "200", Data: map[string]string{"pid": strconv.Itoa(os.Getpid())}, Message: "SUCCESS"})
-	})
+
+	nodeSvc.RegisterOriginalAgentAPI(mux, s.legacyAccess)
+	engSvc.RegisterEngineeringTemplates(mux, s.legacyAccess)
+	opSvc.RegisterBasicJobs(mux, s.legacyAccess)
+	engSvc.RegisterEngineeringRuns(mux, s.legacyAccess)
 	modelAudit := func(r *http.Request, operation, target string) {
 		s.recordLegacyAudit(r, "legacy.appmodel."+operation, target)
 	}

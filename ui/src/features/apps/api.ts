@@ -261,13 +261,6 @@ function useAppKey(env: string, base: readonly string[]) {
   return [...base, current?.id === env ? current.appId : undefined];
 }
 
-export const useTemplates = (env: string) =>
-  useQuery({
-    queryKey: useAppKey(env, appsKeys.templates(env)),
-    queryFn: () => api.get<{ items: DeployTemplate[] }>(envApi(env, "/deploy/templates"), { query: { limit: 200 } }),
-    select: (d) => itemsOf(d),
-  });
-
 export const createTemplate = (env: string, body: Draft, idempotencyKey: string) =>
   api.post<DeployTemplate>(envApi(env, "/deploy/templates"), body, { idempotencyKey });
 

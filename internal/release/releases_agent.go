@@ -692,39 +692,6 @@ available_at=clock_timestamp()+interval '3 seconds',updated_at=clock_timestamp()
 	return nil
 }
 
-func (s *Service) sweepReleases(ctx context.Context) error {
-	rows, err := s.DB.QueryContext(ctx, `
-SELECT DISTINCT r.project_id FROM release_tasks t JOIN release_records r ON r.id=t.release_id JOIN node_agents n ON n.id=t.node_id
-WHERE (t.status='running' AND t.lease_until<=clock_timestamp()) OR
-	(t.status='queued' AND ((t.expires_at<=clock_timestamp() AND (NOT t.result_uncertain OR `+releaseNodeGone+`)) OR n.environment<>r.environment))
-ORDER BY r.project_id LIMIT 100`)
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	var projects []string
-	for rows.Next() {
-		var project string
-		if err := rows.Scan(&project); err != nil {
-			return err
-		}
-		projects = append(projects, project)
-	}
-	if err := rows.Err(); err != nil {
-		return err
-	}
-	if err := rows.Close(); err != nil {
-		return err
-	}
-	var failures []error
-	for _, project := range projects {
-		if err := s.sweepReleaseProject(ctx, project); err != nil {
-			failures = append(failures, err)
-		}
-	}
-	return errors.Join(failures...)
-}
-
 func (s *Service) sweepReleaseProject(ctx context.Context, project string) error {
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {

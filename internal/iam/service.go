@@ -34,7 +34,6 @@ func AccessPoliciesSchema() string {
 type (
 	NativeAccount     = nativeAccount
 	AccountCredential = accountCredential
-	AccountUpdate     = IAMAccountUpdateRequest
 )
 
 type loginLimiter struct {
@@ -47,19 +46,16 @@ type Service struct {
 	DB           *sql.DB
 	SecureCookie bool
 
-	OriginalSystemPrefix string
-	CredentialKey        string
-	StrictCSRF           bool
-	ExternalURL          func(context.Context) string
-	LegacyProject        func() string
-	LegacyAppID          func() string
-	ActiveEnvironment    func(*http.Request, string) (string, error)
-	SiteBootstrap        func(ctx context.Context, version string, isAdmin bool) any
-	Routes               *httpx.RouteRegistry
-	limiter              *loginLimiter
+	CredentialKey string
+	StrictCSRF    bool
+	ExternalURL   func(context.Context) string
+	LegacyProject func() string
+	SiteBootstrap func(ctx context.Context, version string, isAdmin bool) any
+	Routes        *httpx.RouteRegistry
+	limiter       *loginLimiter
 }
 
-func NewService(db *sql.DB, secureCookie bool, legacyProject, legacyAppID func() string) (*Service, error) {
+func NewService(db *sql.DB, secureCookie bool, legacyProject func() string) (*Service, error) {
 	dummy, err := password.Hash(store.UID() + store.UID())
 	if err != nil {
 		return nil, err
@@ -69,7 +65,6 @@ func NewService(db *sql.DB, secureCookie bool, legacyProject, legacyAppID func()
 		SecureCookie: secureCookie,
 
 		LegacyProject: legacyProject,
-		LegacyAppID:   legacyAppID,
 		limiter: &loginLimiter{
 			attempts:      map[string]loginAttempt{},
 			dummyPassword: dummy,
@@ -77,24 +72,21 @@ func NewService(db *sql.DB, secureCookie bool, legacyProject, legacyAppID func()
 	}, nil
 }
 
-func (s *Service) WithScope(db *sql.DB, secureCookie bool, legacyProject, legacyAppID func() string) *Service {
+func (s *Service) WithScope(db *sql.DB, secureCookie bool, legacyProject func() string) *Service {
 	lim := s.limiter
 	if lim == nil {
 		dummy, _ := password.Hash(store.UID() + store.UID())
 		lim = &loginLimiter{attempts: map[string]loginAttempt{}, dummyPassword: dummy}
 	}
 	return &Service{
-		DB:                   db,
-		SecureCookie:         secureCookie,
-		OriginalSystemPrefix: s.OriginalSystemPrefix,
-		CredentialKey:        s.CredentialKey,
-		StrictCSRF:           s.StrictCSRF,
-		ExternalURL:          s.ExternalURL,
-		LegacyProject:        legacyProject,
-		LegacyAppID:          legacyAppID,
-		ActiveEnvironment:    s.ActiveEnvironment,
-		Routes:               s.Routes,
-		limiter:              lim,
+		DB:            db,
+		SecureCookie:  secureCookie,
+		CredentialKey: s.CredentialKey,
+		StrictCSRF:    s.StrictCSRF,
+		ExternalURL:   s.ExternalURL,
+		LegacyProject: legacyProject,
+		Routes:        s.Routes,
+		limiter:       lim,
 	}
 }
 
@@ -156,6 +148,5 @@ func (s *Service) RegisterTokens(m *http.ServeMux) {
 	s.tokenService().RegisterTokens(m)
 }
 
-func authorizeChange(ctx context.Context, tx *sql.Tx, project, id, requested string) error {
-	return store.AuthorizeChange(ctx, tx, project, id, requested, &httpx.ReleaseError{Status: http.StatusForbidden, Message: "当前角色无此操作权限"})
-}
+// PolicyError represents an invalid engineering request.
+func PolicyError(message string) error { return &httpx.ReleaseError{Status: 422, Message: message} }

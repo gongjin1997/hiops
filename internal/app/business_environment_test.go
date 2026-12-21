@@ -1,11 +1,11 @@
 package app
 
 import (
-	"encoding/json"
-	"net/http"
+	"database/sql"
+	"errors"
 	"net/http/httptest"
 	"net/url"
-	"strings"
+
 	"testing"
 
 	"hiops/internal/delivery/wire"
@@ -16,7 +16,7 @@ import (
 
 func TestPublishedPageEnvironmentRemainsAuthorized(t *testing.T) {
 	server, _ := projectionServer(t, Options{})
-	handler := historicalHandler(t, server, web.Handler())
+	handler := server.Handler(web.Handler())
 	admin := loginProjectionUser(t, handler, "admin")
 	alpha := createProjectionEnvironment(t, handler, admin, "原页甲")
 	beta := createProjectionEnvironment(t, handler, admin, "原页乙")
@@ -27,26 +27,22 @@ func TestPublishedPageEnvironmentRemainsAuthorized(t *testing.T) {
 
 	const origin = "https:/" + httpx.LegacyPrefix + ".invalid"
 	ref := origin + httpx.LegacyPrefix + "/cmdb/?viewEnvironment=" + url.QueryEscape(alpha)
-	request := func(path string, cookie *http.Cookie, referrer, id string, status int) *httptest.ResponseRecorder {
-		t.Helper()
+	// Preserve historical selector parsing without reconstructing a portal login response.
+	scope := func(path, referrer, header string) (string, error) {
 		r := httptest.NewRequest("GET", origin+path, nil)
-		if cookie != nil {
-			r.AddCookie(cookie)
-		}
+		r.AddCookie(session)
 		if referrer != "" {
 			r.Header.Set("Referer", referrer)
 		}
-		if id != "" {
-			r.Header.Set("X-HiOPS-Environment", id)
+		if header != "" {
+			r.Header.Set(httpx.CanonicalEnvHeader, header)
 		}
-		w := httptest.NewRecorder()
-		handler.ServeHTTP(w, r)
-		if w.Code != status {
-			t.Fatalf("%s HTTP %d, want %d", path, w.Code, status)
-		}
-		return w
+		selected, err := server.EnvironmentService().BusinessEnvironment(r, reader.ID)
+		return selected.ID, err
 	}
 	profile := originalSystem + "/login"
+	identityRequest(t, handler, "GET", profile, nil, session, 404, nil)
+	identityRequest(t, handler, "GET", testNativeAPI+"/environments/"+alpha+"/hosts", nil, nil, 401, nil)
 	for _, tc := range []struct{ label, path, referrer, header, want string }{
 		{"session default", profile, "", "", beta},
 		{"AJAX without referrer", profile, "", alpha, alpha},
@@ -56,38 +52,43 @@ func TestPublishedPageEnvironmentRemainsAuthorized(t *testing.T) {
 		{"unrelated referrer", profile, "https://other.invalid" + httpx.LegacyPrefix + "/cmdb/?viewEnvironment=" + alpha, "", beta},
 	} {
 		t.Run(tc.label, func(t *testing.T) {
-			w := request(tc.path, session, tc.referrer, tc.header, 200)
-			var out struct {
-				Apps map[string]any `json:"appids"`
+			selected, err := scope(tc.path, tc.referrer, tc.header)
+			if err != nil || selected != tc.want {
+				t.Fatalf("scope %q want %q: %v", selected, tc.want, err)
 			}
-			if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil || len(out.Apps) != 1 || out.Apps[tc.want] == nil {
-				t.Fatalf("expected only %s, got %v (%v)", tc.want, out.Apps, err)
-			}
+			identityRequest(t, handler, "GET", testNativeAPI+"/environments/"+selected+"/hosts", nil, session, 200, nil)
 		})
 	}
-	request(profile, nil, ref, alpha, 401)
-	request(profile+"?viewEnvironment="+beta, session, "", alpha, 403)
-	request(profile+"?viewEnvironment=&viewEnvironment="+beta, session, "", "", 403)
-	request(profile+"?viewEnvironment=", session, "", "", 403)
-	request(profile+"?viewEnvironment=%zz", session, "", "", 403)
-	request(profile+"?viewEnvironment=%00", session, "", "", 403)
-	request(profile+"?viewEnvironment=%ff", session, "", "", 403)
+	invalid := func(path, referrer, header string) {
+		t.Helper()
+		if _, err := scope(path, referrer, header); !errors.Is(err, sql.ErrNoRows) {
+			t.Fatalf("unexpectedly resolved scope %q: %v", path, err)
+		}
+	}
+	invalid(profile+"?viewEnvironment="+beta, "", alpha)
+	for _, tail := range []string{"&viewEnvironment=" + beta, "", "%zz", "%00", "%ff"} {
+		invalid(profile+"?viewEnvironment="+tail, "", "")
+	}
 	// The other tab's operator role cannot authorize this tab's viewer.
+	history := historicalHandler(t, server)
 	input := httpx.PortalInput{"name": "scoped-environment", "version": "1.0", "type": "deploy"}
-	identityRequest(t, handler, "POST", wire.Prefix+"?viewEnvironment="+alpha, input, session, 403, nil)
+	identityRequest(t, history, "POST", wire.Prefix+"?viewEnvironment="+alpha, input, session, 403, nil)
 	var saved struct{ Code string }
-	identityRequest(t, handler, "POST", wire.Prefix+"?viewEnvironment="+beta, input, session, 200, &saved)
+	identityRequest(t, history, "POST", wire.Prefix+"?viewEnvironment="+beta, input, session, 200, &saved)
 	if saved.Code != "200" {
 		t.Fatal("authorized environment could not create the project", saved.Code)
 	}
 	identityRequest(t, handler, "DELETE", testSystemEnvironments+"/"+alpha+"/members/"+reader.ID, nil, admin, 200, nil)
-	request(profile, session, ref, "", 403)
-	request(profile, session, "", alpha, 403)
-	unavailable := request(httpx.LegacyPrefix+"/cmdb/?viewEnvironment="+alpha, session, "", "", 403)
-	if !strings.Contains(unavailable.Body.String(), "返回运维门户") {
-		t.Fatal("missing recovery navigation for a revoked bookmark")
+	invalid(profile, ref, "")
+	invalid(profile, "", alpha)
+	identityRequest(t, handler, "GET", testNativeAPI+"/environments/"+alpha+"/hosts", nil, session, 404, nil)
+	identityRequest(t, handler, "GET", httpx.LegacyPrefix+"/cmdb/?viewEnvironment="+alpha, nil, session, 404, nil)
+	// The console remains available for recovery, without falling back to a different environment.
+	identityRequest(t, handler, "GET", "/console", nil, session, 200, nil)
+	if selected, err := scope(profile, "", ""); err != nil || selected != beta {
+		t.Fatalf("session environment changed after revocation: %s, %v", selected, err)
 	}
-	request(profile, session, "", "", 200)
+	identityRequest(t, handler, "GET", testNativeAPI+"/environments/"+beta+"/hosts", nil, session, 200, nil)
 }
 
 func TestPageSelectorPreservesOriginalQuery(t *testing.T) {

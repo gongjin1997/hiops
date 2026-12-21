@@ -49,10 +49,7 @@ type (
 	BasicServer          = basicServer
 	BasicParameters      = basicParameters
 	BasicScriptParameter = basicScriptParameter
-	BasicTargetPlan      = basicTargetPlan
-	BasicSaltTargetPlan  = basicSaltTargetPlan
 	FoundationSaltWork   = foundationSaltWork
-	FoundationSaltOpWork = foundationSaltOpWork
 )
 
 func IsModelFileTransport(job, fp string) bool {
@@ -73,7 +70,6 @@ func (a BasicNodeIdentity) Hash() string    { return a.hash }
 
 func (c BasicClaim) ID() string                  { return c.id }
 func (c BasicClaim) Job() string                 { return c.job }
-func (c BasicClaim) Task() string                { return c.task }
 func (c BasicClaim) Kind() string                { return c.kind }
 func (c BasicClaim) Status() string              { return c.status }
 func (c BasicClaim) Fingerprint() string         { return c.fingerprint }
@@ -100,9 +96,9 @@ type Service struct {
 	Storage       objectstore.ObjectStore
 	CredentialKey string
 
-	LegacyProject          func() string
-	LegacyAppID            func() string
-	LegacyAccess           func(http.Handler) http.Handler
+	LegacyProject func() string
+	LegacyAppID   func() string
+
 	OpenScopedEnv          func(ctx context.Context, env string) (*sql.DB, string, error)
 	AuthorizeIACRoute      func(ctx context.Context, tx *sql.Tx, actor, route string) (bool, error)
 	AuthorizeIACComponent  func(ctx context.Context, tx *sql.Tx, actor string) (bool, error)

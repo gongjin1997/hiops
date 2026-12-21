@@ -18,7 +18,6 @@ const (
 	EnvironmentRegistrySchema           = environmentRegistrySchema
 	EnvironmentRegistryPrivateTLSSchema = environmentRegistryPrivateTLSSchema
 	DeliveryFileRoot                    = deliveryFileRoot
-	BusinessEnvironmentKey              = businessEnvironmentKey
 )
 
 type (

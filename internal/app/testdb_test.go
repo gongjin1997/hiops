@@ -104,7 +104,7 @@ func projectionServer(t *testing.T, options Options) (*Server, http.Handler) {
 			}
 		}
 	})
-	mux := historicalHandler(t, s, nil)
+	mux := historicalHandler(t, s)
 	return s, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
 		defer cancel()
@@ -276,8 +276,8 @@ const accountDirectoryPath = originalSystem + "/usermanager"
 
 // Only these historical tests submit pre-v1 data. Public /api/v1 and
 // /agent/v1 requests always go to the current handler.
-func historicalHandler(t testing.TB, s *Server, site http.Handler) http.Handler {
-	return previoushttp.Handler(t, s, site, func(server *Server) previoushttp.Options {
+func historicalHandler(t testing.TB, s *Server) http.Handler {
+	return previoushttp.Handler(t, s, func(server *Server) previoushttp.Options {
 		o := server.options
 		c := o.CMDB
 		c.TransferTarget = server.cmdbTransferTarget

@@ -73,9 +73,6 @@ export const collectOpsFile = (
 export const collectionPath = (env: string, run: string, target: string) =>
   envApi(env, `/ops/file-collect/${enc(run)}/targets/${enc(target)}/download`);
 
-export const getCollectedFile = (env: string, run: string, target: string, signal: AbortSignal) =>
-  api.get<Blob>(collectionPath(env, run, target), { signal, responseType: "blob", headers: { Accept: "application/octet-stream" } });
-
 export const executeOpsCommand = (
   env: string,
   body: { name?: string; hosts: string[]; scriptName: string; scriptDigest: string; scriptType: string; executeUser?: string; timeout?: number; confirmEnvironment?: string },
@@ -202,16 +199,6 @@ export interface ScriptPrecheckResult {
   actionHint?: string;
   missingNodes?: string[];
 }
-
-export const useOpsScripts = (env: string) =>
-  useQuery({
-    queryKey: opsKeys.scripts(env),
-    queryFn: () => api.get<{ items: OpsScript[] }>(envApi(env, "/ops/scripts")),
-    select: (d) => itemsOf(d),
-  });
-
-export const saveOpsScript = (env: string, id: string | undefined, body: OpsScriptInput) =>
-  id ? api.put<OpsScript>(envApi(env, `/ops/scripts/${enc(id)}`), body) : api.post<OpsScript>(envApi(env, "/ops/scripts"), body);
 
 export const revokeOpsScript = (env: string, id: string, comment = "") =>
   api.post<OpsScript>(envApi(env, `/ops/scripts/${enc(id)}/actions/revoke`), { comment });

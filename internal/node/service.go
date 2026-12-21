@@ -33,14 +33,14 @@ type Service struct {
 	Release   *release.Service
 	SaltState *saltjob.SaltState
 
-	EnrollmentAgentBinary    string
-	CredentialKey            string
-	FoundationSendFileRoute  string
-	LegacyProject            func() string
-	LegacyAppID              func() string
-	OpenScopedDB             func(ctx context.Context, env string) (*sql.DB, error)
-	RoleEnvironmentSQL       func(ctx context.Context, tx *sql.Tx, project string, fn func() error) error
-	LegacyAccess             func(http.Handler) http.Handler
+	EnrollmentAgentBinary   string
+	CredentialKey           string
+	FoundationSendFileRoute string
+	LegacyProject           func() string
+	LegacyAppID             func() string
+	OpenScopedDB            func(ctx context.Context, env string) (*sql.DB, error)
+	RoleEnvironmentSQL      func(ctx context.Context, tx *sql.Tx, project string, fn func() error) error
+
 	RecordLegacyAudit        func(r *http.Request, action, target string)
 	AuthorizeIACRoute        func(ctx context.Context, tx *sql.Tx, actor, route string) (bool, error)
 	IsIACInstallProvision    func(id string) bool

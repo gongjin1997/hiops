@@ -217,52 +217,6 @@ func PortalText(in PortalInput, key string) string {
 	return ""
 }
 
-// ReadPortalInput decodes a JSON object from r.Body with json.Number preservation.
-func ReadPortalInput(w http.ResponseWriter, r *http.Request) (PortalInput, bool) {
-	in := PortalInput{}
-	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 2<<20))
-	d.UseNumber()
-	if err := d.Decode(&in); err != nil || in == nil {
-		Fail(w, http.StatusBadRequest, "请求体格式错误")
-		return nil, false
-	}
-	return in, true
-}
-
-// PortalPaging extracts pageNum and pageSize query parameters.
-func PortalPaging(r *http.Request) (int64, int64, error) {
-	number, size := int64(1), int64(10)
-	for k, item := range map[string]*int64{"pageSize": &size, "pageNum": &number} {
-		if raw := r.URL.Query().Get(k); raw != "" {
-			v, err := strconv.ParseInt(raw, 10, 32)
-			if err != nil || v < 1 {
-				return 0, 0, &ReleaseError{Status: http.StatusBadRequest, Message: "分页参数错误"}
-			}
-			*item = v
-		}
-	}
-	return number, size, nil
-}
-
-// PortalBusinessResponse writes a portal status-envelope JSON response.
-func PortalBusinessResponse(w http.ResponseWriter, out any, err error) {
-	w.Header().Set("Cache-Control", "no-store")
-	if err == nil {
-		WriteJSON(w, http.StatusOK, out)
-		return
-	}
-	var app *ReleaseError
-	if errors.As(err, &app) {
-		WriteJSON(w, http.StatusOK, PortalInput{"status": "1001", "message": app.Error()})
-		return
-	}
-	if errors.Is(err, sql.ErrNoRows) {
-		WriteJSON(w, http.StatusOK, PortalInput{"status": "1001", "message": "记录不存在"})
-		return
-	}
-	InternalError(w, err)
-}
-
 // LongTransferTimeout is how long one file upload or download may take. The server's
 // default read and write deadlines are 2 minutes, which cut a 128 MB file off on links
 // slower than about 1 MB/s.

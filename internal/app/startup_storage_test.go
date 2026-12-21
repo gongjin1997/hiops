@@ -324,7 +324,7 @@ func TestOriginalDAOStorageAtStartup(t *testing.T) {
 			t.Fatalf("upgraded Foundation Salt target table in %s: %v", foundation, err)
 		}
 	}
-	h := historicalHandler(t, restarted, nil)
+	h := historicalHandler(t, restarted)
 	admin := loginProjectionUser(t, h, "admin")
 	call := func(method, path string, input any) map[string]any {
 		t.Helper()
@@ -534,7 +534,7 @@ func TestOriginalRuntimePersistsRequestInfoPerEnvironment(t *testing.T) {
 	}
 	t.Cleanup(func() { closeProjectionScopes(restarted) })
 	assertControlSchemaHasNoEnvTables(t, s.DB)
-	reopen := historicalHandler(t, restarted, nil)
+	reopen := historicalHandler(t, restarted)
 	check(reopen, user, first, other, "same-rule", "", 200, 0)
 	check(reopen, admin, main, "main", "same-rule", "", 200, 0)
 	identityRequest(t, reopen, "GET", gateway.Prefix+"/request-info/"+unknown, nil, user, 200, &pending)

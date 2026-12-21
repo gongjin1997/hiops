@@ -403,7 +403,7 @@ func TestStepExecutorExtensibilityAndSSEStreamPostgres(t *testing.T) {
 func TestServiceInstanceTargetLockAcrossDifferentTemplatesPostgres(t *testing.T) {
 	ctx := context.Background()
 	th := newHarness(t)
-	th.handler = previoushttp.Handler(t, th.srv, nil, func(*app.Server) previoushttp.Options { return previoushttp.Options{} })
+	th.handler = previoushttp.Handler(t, th.srv, func(*app.Server) previoushttp.Options { return previoushttp.Options{} })
 	envDB, err := th.srv.OpenEnvironmentDB(ctx, th.envID)
 	if err != nil {
 		t.Fatal(err)

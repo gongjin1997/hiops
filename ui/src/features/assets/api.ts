@@ -97,7 +97,6 @@ export const assetKeys = {
   models: (env: string) => [env, "assets", "models"] as const,
   nodes: (env: string) => [env, "assets", "nodes"] as const,
   enrollments: (env: string) => [env, "assets", "enrollments"] as const,
-  incidents: (env: string) => [env, "assets", "incidents"] as const,
   saltMasters: (env: string) => [env, "assets", "salt", "masters"] as const,
   saltBindings: (env: string) => [env, "assets", "salt", "bindings"] as const,
   saltFiles: (env: string) => [env, "assets", "salt", "files"] as const,
@@ -379,11 +378,6 @@ export const useModels = (env: string) =>
     select: (d) => itemsOf(d),
   });
 
-export const saveModel = (env: string, id: string | undefined, body: AssetModelInput) =>
-  id ? api.put<AssetModel>(envApi(env, `/cmdb/models/${enc(id)}`), body) : api.post<AssetModel>(envApi(env, "/cmdb/models"), body);
-
-export const deleteModel = (env: string, id: string) => api.delete<unknown>(envApi(env, `/cmdb/models/${enc(id)}`));
-
 // ───────────── 执行节点：Go Agent ─────────────
 
 export interface AgentNode {
@@ -423,9 +417,6 @@ export const rotateScriptKey = (env: string, id: string) =>
 
 export const provisionNode = (env: string, id: string, action: "install" | "upgrade" | "uninstall", version: string) =>
   api.post<{ id: string; status: string }>(envApi(env, `/nodes/${enc(id)}/provision`), { action, version });
-
-export const readProvision = (env: string, node: string, id: string) =>
-  api.get<{ action: string; status: string; version: string; sha256?: string; observedSha256?: string }>(envApi(env, `/nodes/${enc(node)}/provision/${enc(id)}`));
 
 export interface ManagedNodeFile {
   path?: string;
@@ -520,34 +511,6 @@ export const revokeEnrollment = (env: string, id: string) => api.post<Enrollment
 
 /** Go Agent 发行文件的下载地址（需要登录会话，浏览器直接下载）。 */
 export const agentDownloadUrl = (env: string) => apiUrl(envApi(env, "/node-enrollments/agent"));
-
-// ───────────── 告警（节点健康的“告警”档） ─────────────
-
-export interface Incident {
-  id: number;
-  kind: string;
-  sourceId: string;
-  name: string;
-  state: string;
-  sourceResolvedAt?: string | null;
-}
-
-/** 未恢复的告警事件；没有查看权限时当作没有。 */
-export const useOpenIncidents = (env: string) =>
-  useQuery({
-    queryKey: assetKeys.incidents(env),
-    queryFn: async () => {
-      try {
-        return await api.get<Incident[]>(envApi(env, "/incidents"));
-      } catch (e) {
-        if (isApiError(e) && (e.status === 403 || e.status === 404)) return [];
-        throw e;
-      }
-    },
-    select: (d) => (Array.isArray(d) ? d : []).filter((i) => !i.sourceResolvedAt && i.state !== "closed" && i.state !== "resolved"),
-    staleTime: 30_000,
-    retry: false,
-  });
 
 // ───────────── Salt ─────────────
 

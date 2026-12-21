@@ -37,7 +37,7 @@ func TestCertificateValidityWorkbookAndParameterSync(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { closeProjectionScopes(srv) })
-	h := historicalHandler(t, srv, nil)
+	h := historicalHandler(t, srv)
 	auth := identityRequest(t, h, "POST", testNativeAPI+"/login", map[string]string{"username": "admin", "password": testEnvironmentPassword}, nil, 200, nil).Result().Cookies()[0]
 	call := func(m, path string, in any, status int) map[string]any {
 		t.Helper()
@@ -140,7 +140,7 @@ func TestTextChecksAndOpaqueConfigValue(t *testing.T) {
 		t.Fatal(e)
 	}
 	t.Cleanup(func() { closeProjectionScopes(s) })
-	h := historicalHandler(t, s, nil)
+	h := historicalHandler(t, s)
 	cookie := identityRequest(t, h, "POST", testNativeAPI+"/login", map[string]string{"username": "admin", "password": testEnvironmentPassword}, nil, 200, nil).Result().Cookies()[0]
 	call := func(path string, body any) map[string]any {
 		t.Helper()

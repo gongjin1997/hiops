@@ -16,7 +16,6 @@ const (
 
 var (
 	DefaultHostHeaders = defaultHostHeaders
-	WorkbookColumns    = workbookColumns
 	CompoundMagic      = compoundMagic
 )
 

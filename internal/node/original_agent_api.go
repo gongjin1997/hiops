@@ -22,15 +22,15 @@ type originalAgentAPI struct {
 	server *Service
 }
 
-func (s *Service) RegisterOriginalAgentAPI(mux *http.ServeMux) {
+func (s *Service) RegisterOriginalAgentAPI(mux *http.ServeMux, access func(http.Handler) http.Handler) {
 	compat := originalAgentAPI{server: s, API: s.saltJobService().NewAPI()}
 	var key [32]byte
 	_, _ = rand.Read(key[:])
 	compat.SetKey(key)
-	mux.Handle("POST "+saltjob.OriginalSaltAPI+"/login", s.LegacyAccess(http.HandlerFunc(compat.saltLogin)))
-	mux.Handle("POST "+saltjob.OriginalSaltAPI, s.LegacyAccess(http.HandlerFunc(compat.saltAction)))
-	mux.Handle("POST "+originalFileCommand, s.LegacyAccess(http.HandlerFunc(compat.fileCommand)))
-	mux.Handle("POST "+originalConnection, s.LegacyAccess(http.HandlerFunc(compat.checkConnection)))
+	mux.Handle("POST "+saltjob.OriginalSaltAPI+"/login", access(http.HandlerFunc(compat.saltLogin)))
+	mux.Handle("POST "+saltjob.OriginalSaltAPI, access(http.HandlerFunc(compat.saltAction)))
+	mux.Handle("POST "+originalFileCommand, access(http.HandlerFunc(compat.fileCommand)))
+	mux.Handle("POST "+originalConnection, access(http.HandlerFunc(compat.checkConnection)))
 }
 
 func (a originalAgentAPI) saltLogin(w http.ResponseWriter, r *http.Request) {
@@ -87,7 +87,7 @@ func (a originalAgentAPI) saltLogin(w http.ResponseWriter, r *http.Request) {
 			perms = append(perms, "jobs.lookup_jid")
 		}
 	}
-	if r.Header.Get("X-HiOPS-Role") == "admin" && (scope.Native != nil || len(scope.External) == 0) {
+	if r.Header.Get(httpx.CanonicalRoleHeader) == "admin" && (scope.Native != nil || len(scope.External) == 0) {
 		perms = append(perms, "test.remote", "service.start", "service.stop", "service.reload", "service.status")
 	}
 	w.Header().Set("Cache-Control", "no-store")

@@ -70,7 +70,7 @@ func (s *scope) authorizeWork(ctx context.Context, actor string) (bool, error) {
 }
 func (s *scope) checkManagedTargets(r *http.Request, hosts []string) (bool, error) {
 	project, actor := r.PathValue("project"), r.Header.Get("userid")
-	if project == "" || actor == "" || r.Header.Get("X-HiOPS-Role") != "admin" || len(hosts) == 0 {
+	if project == "" || actor == "" || r.Header.Get(httpx.CanonicalRoleHeader) != "admin" || len(hosts) == 0 {
 		return false, nil
 	}
 	var valid bool
@@ -86,9 +86,9 @@ func Handler[S interface {
 	Services
 	Handler(http.Handler) http.Handler
 	OpenEnvironment(context.Context, string) (S, error)
-}](t testing.TB, s S, site http.Handler, config func(S) Options) http.Handler {
+}](t testing.TB, s S, config func(S) Options) http.Handler {
 	t.Helper()
-	current := s.Handler(site)
+	current := s.Handler(nil)
 	root := &scope{Services: s, DB: s.EnvironmentService().DB, options: config(s)}
 	root.root = root
 
@@ -115,7 +115,7 @@ func Handler[S interface {
 	})))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p := r.URL.Path
-		if p != "/healthy" && !strings.HasPrefix(p, httpx.LegacyPrefix+"/") {
+		if !strings.HasPrefix(p, httpx.LegacyPrefix+"/") {
 			current.ServeHTTP(w, r)
 			return
 		}
@@ -127,9 +127,6 @@ func Handler[S interface {
 		}
 		if _, pattern := root.mux.Handler(r); pattern != "" {
 			history.ServeHTTP(w, r)
-			return
-		}
-		if environment.IsLegacyDocumentPath(p) && site != nil && !root.gateOriginalDocument(w, r) {
 			return
 		}
 		for k, values := range probe.Header() {

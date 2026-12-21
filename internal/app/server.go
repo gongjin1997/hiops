@@ -264,7 +264,7 @@ func New(ctx context.Context, db *sql.DB, options Options) (*Server, error) {
 		}
 	}
 	s := &Server{DB: db, options: options, approvalWebhookHTTP: options.ApprovalWebhookHTTP}
-	iamSvc, err := iam.NewService(db, options.SecureCookie, s.LegacyProject, s.LegacyAppID)
+	iamSvc, err := iam.NewService(db, options.SecureCookie, s.LegacyProject)
 	if err != nil {
 		return nil, err
 	}
@@ -695,9 +695,9 @@ func (s *Server) IAMService() *iam.Service {
 		return s.iamSvc
 	}
 	if root := s.platformServer(); root != nil && root.iamSvc != nil {
-		return root.iamSvc.WithScope(s.DB, s.options.SecureCookie, s.LegacyProject, s.LegacyAppID)
+		return root.iamSvc.WithScope(s.DB, s.options.SecureCookie, s.LegacyProject)
 	}
-	svc, _ := iam.NewService(s.DB, s.options.SecureCookie, s.LegacyProject, s.LegacyAppID)
+	svc, _ := iam.NewService(s.DB, s.options.SecureCookie, s.LegacyProject)
 	return svc
 }
 
@@ -971,23 +971,7 @@ func (s *Server) ApprovalService() *approval.Service {
 	if credKey == "" {
 		credKey = s.options.Delivery.CredentialKey
 	}
-	iamSvc := s.IAMService()
-	return &approval.Service{
-		DB:            s.DB,
-		LegacyProject: s.LegacyProject(),
-		Routes:        s.routes,
-		CredentialKey: credKey,
-		WebhookHTTP:   root.approvalWebhookHTTP,
-		SecureCookie:  s.options.SecureCookie,
-		ActorAuth:     iamSvc.Actor,
-		ProjectAuth:   iamSvc.Project,
-		BusinessEnv: func(r *http.Request, actor string) (string, error) {
-			env, err := s.EnvironmentService().BusinessEnvironment(r, actor)
-			return env.ID, err
-		},
-		LockLocalSession: iam.LockLocalSession,
-		DecideCheckpoint: flow.DecideCheckpointTx,
-	}
+	return &approval.Service{DB: s.DB, CredentialKey: credKey, WebhookHTTP: root.approvalWebhookHTTP}
 }
 
 func (s *Server) GatewayService() *gateway.NativeService {
@@ -1389,13 +1373,6 @@ func (s *Server) buildHandler() http.Handler {
 		return httpx.ClientIPKey(r)
 	})
 	iamSvc.Routes = s.routes
-	iamSvc.ActiveEnvironment = func(r *http.Request, actorID string) (string, error) {
-		env, err := s.EnvironmentService().BusinessEnvironment(r, actorID)
-		if err != nil {
-			return "", err
-		}
-		return env.ID, nil
-	}
 	iamSvc.SiteBootstrap = func(ctx context.Context, version string, isAdmin bool) any {
 		return environment.BuildBootstrapSiteInfo(ctx, s.DB, version, isAdmin)
 	}

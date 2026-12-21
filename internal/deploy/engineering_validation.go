@@ -37,16 +37,6 @@ type EngineeringTemplateReport struct {
 	ScriptPrechecks []ScriptPrecheckItem
 }
 
-// EngineeringStepParameters reads the same parameter declarations exposed to the
-// model service. Group member parameters are derived from the current records.
-func EngineeringStepParameters(ctx context.Context, tx *sql.Tx, app, id string, isGroup bool) ([]string, bool, error) {
-	report, found, err := ValidateEngineeringTemplateTx(ctx, tx, app, id, isGroup, nil)
-	if err != nil || !found {
-		return nil, found, err
-	}
-	return report.Parameters, true, nil
-}
-
 // ValidateEngineeringTemplateTx runs platform-native validation on an
 // application model or model group without invoking any external IaC provider.
 func ValidateEngineeringTemplateTx(ctx context.Context, tx *sql.Tx, app, id string, isGroup bool, scriptRules contract.IACScriptRegistry) (EngineeringTemplateReport, bool, error) {

@@ -5,7 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"net/http"
-	"strings"
+
 	"time"
 
 	"hiops/internal/agentproto"
@@ -46,14 +46,11 @@ func recordPoll(ctx context.Context, db interface {
 	if len(r.Header.Values(agentproto.AgentRevisionHeader)) != 1 || !agentproto.ValidAgentRevision(revision) {
 		revision = ""
 	}
-	protocol := "agent-v1"
-	if !strings.HasPrefix(r.URL.Path, agentproto.APIPrefix+"/") {
-		protocol = "legacy"
-	}
+	// Only the authenticated /agent/v1 handlers call recordPoll. Historical
+	// protocol timestamps remain available on reads and are never rewritten.
 	result, err := db.ExecContext(ctx, `UPDATE node_agents SET last_seen=statement_timestamp(),
-  reported_version=NULLIF($3,''),reported_revision=NULLIF($4,''),poll_protocol=$5,poll_observed_at=statement_timestamp(),
-  last_legacy_poll_at=CASE WHEN $5='legacy' THEN statement_timestamp() ELSE last_legacy_poll_at END
- WHERE id=$1 AND token_hash=$2 AND disabled_at IS NULL`, id, hash, version, revision, protocol)
+  reported_version=NULLIF($3,''),reported_revision=NULLIF($4,''),poll_protocol='agent-v1',poll_observed_at=statement_timestamp()
+ WHERE id=$1 AND token_hash=$2 AND disabled_at IS NULL`, id, hash, version, revision)
 	if err != nil {
 		return false, err
 	}

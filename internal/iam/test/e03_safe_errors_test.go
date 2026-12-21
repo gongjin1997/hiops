@@ -594,7 +594,7 @@ func TestIAME03SSOAndLDAPSafeErrors(t *testing.T) {
 	e03SSODBGlobal.mu.Lock()
 	e03SSODBGlobal.data.failErr = errors.New(iamPrivateFaultMarker)
 	e03SSODBGlobal.mu.Unlock()
-	iamSvc, err := iam.NewService(db, false, func() string { return "main" }, func() string { return "app" })
+	iamSvc, err := iam.NewService(db, false, func() string { return "main" })
 	if err != nil {
 		t.Fatal(err)
 	}

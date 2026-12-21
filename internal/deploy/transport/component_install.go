@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"net/http"
 	"strconv"
 	"strings"
 	"time"
@@ -80,29 +79,6 @@ func (s *Service) authorizeIACInstallActor(ctx context.Context, tx *sql.Tx, orde
 		return false, err
 	}
 	return role == "admin", nil
-}
-
-func (s *Service) AdmitIACInstallMinion(r *http.Request, tx *sql.Tx, order deploy.IACInstallOrder,
-	targets []deploy.IACInstallTarget) (deploy.IACInstallBinding, error) {
-	ctx := r.Context()
-	var binding deploy.IACInstallBinding
-	if hasIACInstallModelOrigin(order) || order.Project != s.LegacyProject() || order.App != s.LegacyAppID() || r.Header.Get("X-HiOPS-Role") != "admin" {
-		return binding, installMinionDenied
-	}
-	if err := cmdb.LockIACInstallCatalog(ctx, tx, order.App); err != nil {
-		return binding, err
-	}
-	if err := store.LockReleaseProject(ctx, tx, order.Project); err != nil {
-		return binding, err
-	}
-	if _, err := iam.LockProjectSession(r, tx, order.Actor, order.Project, "admin"); err != nil {
-		var denied *httpx.ReleaseError
-		if errors.As(err, &denied) {
-			return binding, installMinionDenied
-		}
-		return binding, err
-	}
-	return s.queueIACInstallMinion(ctx, tx, order, targets)
 }
 
 func (s *Service) admitModelIACInstall(ctx context.Context, tx *sql.Tx, order deploy.IACInstallOrder,

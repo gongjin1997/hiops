@@ -12,24 +12,7 @@ import (
 	"hiops/internal/deploy/kitting"
 	"hiops/internal/deploy/model"
 	"hiops/internal/deploy/stack"
-	"hiops/internal/objectstore"
 )
-
-func Register(m *http.ServeMux, db *sql.DB, access func(http.Handler) http.Handler, audit func(*http.Request, string, string)) {
-	RegisterWithProvider(m, db, access, audit, nil)
-}
-
-func RegisterWithProvider(m *http.ServeMux, db *sql.DB, access func(http.Handler) http.Handler, audit func(*http.Request, string, string), provider *contract.Provider) {
-	RegisterWithStorage(m, db, access, audit, provider, objectstore.ObjectStore{})
-}
-
-func RegisterWithStorage(m *http.ServeMux, db *sql.DB, access func(http.Handler) http.Handler, audit func(*http.Request, string, string), provider *contract.Provider, store objectstore.ObjectStore, key ...string) {
-	sources := contract.StorageSources{Objects: store}
-	if len(key) > 0 {
-		sources.CredentialKey = key[0]
-	}
-	RegisterWithStorageSources(m, db, access, audit, provider, sources)
-}
 
 func RegisterWithStorageSources(m *http.ServeMux, db *sql.DB, access func(http.Handler) http.Handler, audit func(*http.Request, string, string), provider *contract.Provider, sources contract.StorageSources) {
 	base := contract.NewService(db, audit, provider, sources)

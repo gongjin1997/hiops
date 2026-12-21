@@ -19,7 +19,7 @@ func TestEnvironmentBusinessAccessPolicies(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { closeProjectionScopes(s) })
-	h := historicalHandler(t, s, nil)
+	h := historicalHandler(t, s)
 	login := func(name string) *http.Cookie {
 		return identityRequest(t, h, "POST", testNativeAPI+"/login", httpx.PortalInput{"username": name, "password": testEnvironmentPassword}, nil, 200, nil).Result().Cookies()[0]
 	}

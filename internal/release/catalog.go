@@ -503,13 +503,6 @@ func catalogContentValid(content *string) bool {
 		!strings.ContainsRune(*content, '\x00')
 }
 
-func insertCatalogConfig(ctx context.Context, tx *sql.Tx, projectID string, config catalogConfig) error {
-	_, err := tx.ExecContext(ctx, `INSERT INTO config_file_revisions
-		(file_id,revision,version_id,contents,content_encoding,created_by)
-		VALUES ($1,$2,$3,$4,'utf8','')`, config.ID, config.Version, config.VersionID, []byte(config.Content))
-	return err
-}
-
 func (s *Service) catalogCreateConfig(w http.ResponseWriter, r *http.Request) {
 	actor, ok := s.ProjectAuth(w, r, "operator")
 	if !ok {

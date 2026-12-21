@@ -376,7 +376,7 @@ func TestEnvironmentHandlerDecodeAndValidationG05(t *testing.T) {
 	}
 	defer db.Close()
 
-	iamSvc, err := iam.NewService(db, false, func() string { return "main" }, func() string { return "app" })
+	iamSvc, err := iam.NewService(db, false, func() string { return "main" })
 	if err != nil {
 		t.Fatalf("new iam service: %v", err)
 	}

@@ -17,10 +17,6 @@ export const releaseKeys = {
   workflowRun: (env: string, id: string) => [env, "release", "workflow-run", id] as const,
   schedules: (env: string) => [env, "release", "schedules"] as const,
   schedule: (env: string, id: string) => [env, "release", "schedule", id] as const,
-  nodes: (env: string) => [env, "release", "nodes"] as const,
-  artifacts: (env: string) => [env, "release", "artifacts"] as const,
-  configs: (env: string) => [env, "release", "configs"] as const,
-  configVersions: (env: string, cfgId: string) => [env, "release", "config-versions", cfgId] as const,
   deliveryProjects: (env: string) => [env, "release", "delivery-projects"] as const,
 };
 
@@ -54,39 +50,6 @@ export interface ConfigVersionOpt {
   createdAt?: string;
 }
 
-export const useNodeOptions = (env: string) =>
-  useQuery({
-    queryKey: releaseKeys.nodes(env),
-    queryFn: () => api.get<{ items: NodeOpt[] } | NodeOpt[]>(envApi(env, "/nodes")),
-    select: (d) => itemsOf(d).filter((n) => !n.disabledAt),
-    retry: false,
-  });
-
-export const useArtifactOptions = (env: string) =>
-  useQuery({
-    queryKey: releaseKeys.artifacts(env),
-    queryFn: () => api.get<{ items: ArtifactOpt[] } | ArtifactOpt[]>(envApi(env, "/artifacts")),
-    select: (d) => itemsOf(d),
-    retry: false,
-  });
-
-export const useConfigOptions = (env: string) =>
-  useQuery({
-    queryKey: releaseKeys.configs(env),
-    queryFn: () => api.get<{ items: ConfigOpt[] } | ConfigOpt[]>(envApi(env, "/configs")),
-    select: (d) => itemsOf(d),
-    retry: false,
-  });
-
-export const useConfigVersionOptions = (env: string, configId: string | undefined) =>
-  useQuery({
-    queryKey: releaseKeys.configVersions(env, configId ?? ""),
-    queryFn: () => api.get<{ items: ConfigVersionOpt[] } | ConfigVersionOpt[]>(envApi(env, `/configs/${enc(configId ?? "")}/versions`)),
-    select: (d) => itemsOf(d),
-    enabled: !!configId,
-    retry: false,
-  });
-
 export interface WorkflowProject {
   id: string;
   envId: string;
@@ -117,17 +80,6 @@ export interface ReleaseInput {
   maxConcurrentInstalls?: number;
   confirmEnvironment?: string;
 }
-
-export const useRelease = (env: string, id: string | undefined) =>
-  useQuery({
-    queryKey: releaseKeys.release(env, id ?? ""),
-    queryFn: () => api.get<ReleaseRecord>(envApi(env, `/releases/${enc(id ?? "")}`)),
-    enabled: !!id,
-    refetchInterval: (q) => (q.state.data?.status === "queued" || q.state.data?.status === "running" ? 3_000 : false),
-  });
-
-export const createRelease = (env: string, body: ReleaseInput) =>
-  api.post<ReleaseRecord>(envApi(env, "/releases"), body, { idempotent: true });
 
 export const releaseAction = (env: string, id: string, action: "cancel" | "retry" | "rollback", body: { confirmEnvironment?: string; nodeIds?: string[] } = {}) =>
   api.post<ReleaseRecord>(envApi(env, `/releases/${enc(id)}/${action}`), body, { idempotent: true });
@@ -178,21 +130,6 @@ export interface ChangeDetail {
   history: ChangeDecision[];
   batches: ChangeBatch[];
 }
-
-export const useChanges = (env: string) =>
-  useQuery({
-    queryKey: releaseKeys.changes(env),
-    queryFn: () => api.get<ChangePlan[] | { items: ChangePlan[] }>(envApi(env, "/changes")),
-    select: (d) => itemsOf(d),
-  });
-
-export const useChange = (env: string, id: string | undefined) =>
-  useQuery({
-    queryKey: releaseKeys.change(env, id ?? ""),
-    queryFn: () => api.get<ChangeDetail>(envApi(env, `/changes/${enc(id ?? "")}`)),
-    enabled: !!id,
-    refetchInterval: (q) => (q.state.data?.plan.state === "running" ? 3_000 : false),
-  });
 
 // ───────────── 编排流程 ─────────────
 

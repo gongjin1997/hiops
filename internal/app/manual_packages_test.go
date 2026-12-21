@@ -81,7 +81,7 @@ func TestManualRepositoryRoundTripAndRetry(t *testing.T) {
 			}
 			t.Cleanup(func() { closeProjectionScopes(s) })
 			envDB := mainEnvDB(t, s)
-			h := historicalHandler(t, s, nil)
+			h := historicalHandler(t, s)
 			admin := loginProjectionUser(t, h, "admin")
 			version := "2.0"
 			part := func(group string, index int, payload []byte, origin string, success bool) httpx.PortalInput {

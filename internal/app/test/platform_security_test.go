@@ -2461,8 +2461,7 @@ func TestRetentionPurgesOldExecutionAndDeliveryEventsPostgres(t *testing.T) {
 	}
 }
 
-// TestRetiredHTTPEntrypointsPostgres exercises the isolated retirement build.
-// Keep the old compatibility tests intact for the transition build.
+// Verify canonical handlers, rejected HTTP aliases, and preserved historical rows together.
 func TestRetiredHTTPEntrypointsPostgres(t *testing.T) {
 	db := environmentTestDB(t)
 	const password = "p801-local-fixture-only"

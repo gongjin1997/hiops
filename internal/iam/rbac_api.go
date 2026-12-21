@@ -23,46 +23,6 @@ type RoleView struct {
 	UpdatedAt   time.Time `json:"updatedAt"`
 }
 
-type GroupView struct {
-	ID             string    `json:"id"`
-	Name           string    `json:"name"`
-	Description    string    `json:"description"`
-	ExternalSource string    `json:"externalSource,omitempty"`
-	ExternalID     string    `json:"externalId,omitempty"`
-	MemberIDs      []string  `json:"memberIds"`
-	CreatedAt      time.Time `json:"createdAt"`
-}
-
-type BindingView struct {
-	ID          string    `json:"id"`
-	SubjectType string    `json:"subjectType"`
-	SubjectID   string    `json:"subjectId"`
-	RoleID      string    `json:"roleId"`
-	RoleCode    string    `json:"roleCode"`
-	RoleName    string    `json:"roleName"`
-	ScopeType   string    `json:"scopeType"`
-	ScopeEnvID  string    `json:"scopeEnvId,omitempty"`
-	ScopeID     string    `json:"scopeId,omitempty"`
-	CreatedBy   string    `json:"createdBy,omitempty"`
-	CreatedAt   time.Time `json:"createdAt"`
-}
-
-type PolicyView struct {
-	ID              string            `json:"id"`
-	Name            string            `json:"name"`
-	ScopeEnvID      string            `json:"scopeEnvId"`
-	SubjectType     string            `json:"subjectType"`
-	SubjectID       string            `json:"subjectId,omitempty"`
-	Conditions      map[string]string `json:"conditions"`
-	DenyPermissions []string          `json:"denyPermissions"`
-	Enabled         bool              `json:"enabled"`
-	Description     string            `json:"description"`
-	CreatedAt       time.Time         `json:"createdAt"`
-	UpdatedAt       time.Time         `json:"updatedAt"`
-}
-
-// RegisterRBAC mounts the simplified IAM self, built-in role catalog,
-// navigation, and menu-management /api/v1 routes (Z7).
 func (s *Service) RegisterRBAC(m *http.ServeMux) {
 	// Self endpoints (authenticated)
 	s.registerDeclared(m, httpx.RouteSpec{

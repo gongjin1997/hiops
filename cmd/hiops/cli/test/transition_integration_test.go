@@ -108,7 +108,7 @@ security:
 	t.Cleanup(func() { _ = srv.Close() })
 	handler := srv.Handler(nil)
 	if historical {
-		handler = previoushttp.Handler(t, srv, nil, func(*app.Server) previoushttp.Options {
+		handler = previoushttp.Handler(t, srv, func(*app.Server) previoushttp.Options {
 			return previoushttp.Options{ConfigCenter: opts.ConfigCenter, CMDB: opts.CMDB, Software: opts.Software, SM4WorkKey: opts.SM4WorkKey, EncryptUseSM4: opts.EncryptUseSM4}
 		})
 	}

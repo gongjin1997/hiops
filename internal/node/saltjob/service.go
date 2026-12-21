@@ -21,7 +21,6 @@ type (
 	SaltScope          = saltScope
 	SaltObservation    = saltObservation
 	SaltFileWork       = saltFileWork
-	SaltOpWork         = saltOpWork
 	RegisteredSaltFile = registeredSaltFile
 	SaltBackupReceipt  = saltBackupReceipt
 	SaltFileDispatch   = saltFileDispatch
@@ -78,7 +77,6 @@ func (f RegisteredSaltFile) Digest() string           { return f.digest }
 func (f RegisteredSaltFile) Rule() string             { return f.rule }
 func (r SaltBackupReceipt) Claim() string             { return r.claim }
 func (r SaltBackupReceipt) Digest() string            { return r.digest }
-func (r SaltBackupReceipt) State() string             { return r.state }
 func (r SaltBackupReceipt) Live() bool                { return r.live }
 func (r SaltBackupReceipt) Created() bool             { return r.created }
 func (a SaltFileAdmission) Job() string               { return a.job }

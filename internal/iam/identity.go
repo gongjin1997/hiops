@@ -610,31 +610,7 @@ func (s *Service) listMembers(w http.ResponseWriter, r *http.Request) {
 	}
 	httpx.WriteJSON(w, 200, out)
 }
-func LockMembershipAdmin(r *http.Request, tx *sql.Tx, p, actorID string) (bool, error) {
-	ctx := r.Context()
-	if err := store.LockReleaseProject(ctx, tx, p); err != nil {
-		return false, err
-	}
-	var id string
-	if err := tx.QueryRowContext(ctx, "SELECT id FROM env_environments WHERE id=$1 FOR UPDATE", p).Scan(&id); err != nil {
-		return false, err
-	}
-	_, admin, err := LockLocalSession(r, tx, actorID, false)
-	if err != nil {
-		return false, err
-	}
-	if admin {
-		return true, nil
-	}
-	lv, hasMember, err := UserEnvLevel(ctx, tx, p, actorID)
-	if err != nil {
-		return false, err
-	}
-	if !hasMember || lv < perm.LevelManage {
-		return false, &httpx.ReleaseError{Status: 403, Message: "需要环境管理级别权限"}
-	}
-	return false, nil
-}
+
 func (s *Service) listAudit(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.Project(w, r, "viewer"); !ok {
 		return

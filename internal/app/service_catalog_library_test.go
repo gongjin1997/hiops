@@ -26,7 +26,7 @@ func TestServiceConfigurationUsesEnvironmentLibrary(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { closeProjectionScopes(s) })
-	h := historicalHandler(t, s, nil)
+	h := historicalHandler(t, s)
 	cookie := loginProjectionUser(t, h, "admin")
 	call := func(method, path string, body any, want string) map[string]any {
 		t.Helper()

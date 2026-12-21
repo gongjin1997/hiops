@@ -52,7 +52,7 @@ func TestOriginalAgentScopedCompatibilityPostgres(t *testing.T) {
 	}
 	t.Cleanup(func() { closeProjectionScopes(s) })
 	envDB := mainEnvDB(t, s)
-	handler := historicalHandler(t, s, nil)
+	handler := historicalHandler(t, s)
 	admin := loginProjectionUser(t, handler, "admin")
 	otherSession := loginProjectionUser(t, handler, "admin")
 	operator := grantProjectionUser(t, handler, admin, "main", "compat-operator", "operator")

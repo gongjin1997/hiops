@@ -212,21 +212,20 @@ func merge(base, patch document) {
 }
 
 type (
-	Document   = document
-	Collection = collection
-	DBRunner   = dbRunner
+	Document = document
+
+	DBRunner = dbRunner
 )
 
 var (
-	LabelsCollection   = labels
-	ConfigsCollection  = configs
-	GroupsCollection   = groups
+	LabelsCollection  = labels
+	ConfigsCollection = configs
+
 	ViewsCollection    = views
 	MetadataCollection = metadata
 )
 
 func (c collection) Index() string { return c.index }
-func (c collection) Table() string { return c.table }
 
 func GetDocument(ctx context.Context, db dbRunner, kind collection, id string) (document, error) {
 	return get(ctx, db, kind, id)

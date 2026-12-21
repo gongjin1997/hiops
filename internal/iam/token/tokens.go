@@ -57,7 +57,6 @@ func clientIP(r *http.Request) string {
 }
 
 type TokenCreateInput = IAMTokenCreateRequest
-type BearerTokenIdentity = bearerTokenIdentity
 
 func ParseTokenExpiry(in TokenCreateInput, now time.Time) (time.Time, string) {
 	return parseTokenExpiry(in, now)
@@ -104,16 +103,6 @@ CREATE TABLE IF NOT EXISTS iam_tokens(
 );
 CREATE INDEX IF NOT EXISTS iam_tokens_owner ON iam_tokens(owner_type, owner_id, created_at DESC);
 `
-
-type ServiceAccountView struct {
-	ID          string    `json:"id"`
-	Name        string    `json:"name"`
-	Description string    `json:"description"`
-	Enabled     bool      `json:"enabled"`
-	CreatedBy   string    `json:"createdBy,omitempty"`
-	CreatedAt   time.Time `json:"createdAt"`
-	UpdatedAt   time.Time `json:"updatedAt"`
-}
 
 type TokenView struct {
 	ID               string     `json:"id"`

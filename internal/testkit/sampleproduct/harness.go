@@ -182,7 +182,7 @@ func newClusterHarness(t testing.TB, agentCount int, historical bool) *ClusterHa
 
 	handler := srv.Handler(nil)
 	if historical {
-		handler = previoushttp.Handler(t, srv, nil, func(*app.Server) previoushttp.Options { return previoushttp.Options{} })
+		handler = previoushttp.Handler(t, srv, func(*app.Server) previoushttp.Options { return previoushttp.Options{} })
 	}
 	ts := httptest.NewServer(handler)
 	t.Cleanup(ts.Close)

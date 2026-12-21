@@ -23,7 +23,7 @@ func TestRegisteredMasterSearchCredentialsAndStatus(t *testing.T) {
 		t.Fatal(e)
 	}
 	t.Cleanup(func() { closeProjectionScopes(srv) })
-	h := historicalHandler(t, srv, nil)
+	h := historicalHandler(t, srv)
 	admin := loginProjectionUser(t, h, "admin")
 	user := grantProjectionUser(t, h, admin, "main", "ordinary-reader", "viewer")
 	viewer := loginProjectionUser(t, h, user.Username)

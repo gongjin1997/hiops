@@ -71,9 +71,7 @@ const (
 	originalSaltAPI                  = saltjob.OriginalSaltAPI
 	originalConnection               = node.OriginalConnection
 	installationAPI                  = upgrade.InstallationAPI
-	legacyRiskAPI                    = approval.LegacyRiskAPI
 	riskSendFile                     = approval.RiskSendFile
-	riskLegacyFileMethod             = approval.RiskLegacyFileMethod
 	engineeringAPI                   = engineering.EngineeringAPI
 	engineeringServiceAPI            = engineering.EngineeringServiceAPI
 	engineeringTemplatePrefix        = engineering.EngineeringTemplatePrefix
@@ -664,7 +662,7 @@ func historicalHandler(t testing.TB, s *Server, opt ...Options) http.Handler {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return previoushttp.Handler(t, s, nil, func(server *Server) previoushttp.Options {
+	return previoushttp.Handler(t, s, func(server *Server) previoushttp.Options {
 		return previoushttp.Options{ConfigCenter: o.ConfigCenter, CMDB: o.CMDB, Software: o.Software, SM4WorkKey: o.SM4WorkKey, EncryptUseSM4: o.EncryptUseSM4, Upstreams: origins, GatewayUpstreamTLS: o.GatewayUpstreamTLS}
 	})
 }

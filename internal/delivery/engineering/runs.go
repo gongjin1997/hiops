@@ -128,12 +128,12 @@ type engineeringRunInput struct {
 	services, stops             []string
 }
 
-func (s *Service) RegisterEngineeringRuns(m *http.ServeMux) {
+func (s *Service) RegisterEngineeringRuns(m *http.ServeMux, access func(http.Handler) http.Handler) {
 	route := func(method, path string, fn http.HandlerFunc) {
-		m.Handle(method+" "+engineeringAPI+path, s.LegacyAccess(fn))
+		m.Handle(method+" "+engineeringAPI+path, access(fn))
 	}
 	route("GET", "/taskid/list", s.engineeringRunStatus)
-	s.registerEngineeringServices(m)
+	s.registerEngineeringServices(m, access)
 	for _, kind := range []string{"single", "batch"} {
 		route("GET", "/ifrun/"+kind, s.engineeringRunStatus)
 		route("POST", "/cancel/"+kind, s.manageEngineeringRun)

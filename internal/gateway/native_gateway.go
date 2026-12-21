@@ -214,12 +214,6 @@ type RuleAuthInput struct {
 	AuthServiceAccounts []string `json:"authServiceAccounts" label:"已授权服务账号" desc:"允许调用该接口的服务账号标识列表，最多 200 项，重复项会自动去重"`
 }
 
-// ValidateUpstreams validates transitional upstream alias JSON before server start.
-func ValidateUpstreams(raw string) error {
-	_, err := ParseUpstreams(raw)
-	return err
-}
-
 func ParseUpstreams(raw string) (map[string]*url.URL, error) {
 	out := map[string]*url.URL{}
 	if raw == "" {

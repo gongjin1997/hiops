@@ -54,7 +54,6 @@ const (
 	HostChannelSalt  = "salt"
 	HostChannelNone  = "none"
 
-	MasterDataKind  = masterDataKind
 	FieldSourcesKey = fieldSourcesKey
 
 	hostKind       = HostKind
@@ -67,7 +66,6 @@ var (
 	HostNamePattern      = regexp.MustCompile("^[A-Za-z0-9_.-]+$")
 	ProcessAssets        = processAssets
 	UserAssets           = userAssets
-	UserHostAssets       = userHostAssets
 	HostProcessAssets    = hostProcessAssets
 	BusinessAssets       = businessAssets
 	BuiltinInstanceNames = builtinInstanceNames
@@ -82,7 +80,6 @@ type (
 	Rejected     = rejected
 	AuditKey     = auditKey
 	AuditOutcome = auditOutcome
-	AssetCatalog = assetCatalog
 	Service      = service
 )
 

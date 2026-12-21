@@ -18,10 +18,6 @@ const accountDirectoryPath = originalSystem + "/usermanager"
 // has its own business tables, including tables in the release without an owner column.
 func (s *scope) serveLegacyEnvironment(w http.ResponseWriter, r *http.Request, installed *http.ServeMux) {
 	w.Header().Set("Cache-Control", "private, no-store")
-	if r.URL.Path == "/healthy" {
-		installed.ServeHTTP(w, r)
-		return
-	}
 	_, matchedPattern := installed.Handler(r)
 	writeSpec, isReadOnly, policyFound := lookupLegacyWritePolicy(r, matchedPattern)
 	if !isReadOnly && !policyFound {
@@ -60,11 +56,6 @@ func (s *scope) serveLegacyEnvironment(w http.ResponseWriter, r *http.Request, i
 		}
 		if isReadOnly && a.IsAdmin && strings.HasPrefix(r.URL.Path, menu.MenuPrefix) {
 			installed.ServeHTTP(w, r)
-			return
-		}
-		if isReadOnly && a.IsAdmin && r.URL.Path == originalSystem+"/login" {
-			// The global column editor reads a session profile before opening the menu.
-			s.writePortalLogin(w, r, httpx.PortalViewer{ID: a.ID, Username: a.Username, Name: a.Name, Role: "admin"})
 			return
 		}
 		httpx.Fail(w, 403, "账号尚未获得环境授权")
