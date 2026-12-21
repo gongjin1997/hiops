@@ -1,6 +1,7 @@
 // 系统管理分组的路由（DESIGN.md 2.3、2.8、7.7、7.10、7.17）：/console/admin/…，平台级页面。
 import { Navigate, Route, Routes, useMatch } from "react-router";
 import { EnvironmentClusterPage, EnvironmentFilesPage, EnvironmentDatabasePage, EnvironmentDetailPage, EnvironmentStoragePage } from "./pages/EnvironmentDetailPage";
+import { ReleaseSettingsEntry } from "./sections/ReleaseSettingsEntry";
 import { MembersEntry } from "./sections/EnvMembersSection";
 import { EnvironmentsPage } from "./pages/EnvironmentsPage";
 import { IntegrationsPage } from "./pages/IntegrationsPage";
@@ -13,7 +14,8 @@ import { UsersPage } from "./pages/UsersPage";
 import { NotFound, RequirePerm } from "@/foundation";
 
 export function Component() {
-  const members = useMatch("/console/admin/environments/:id/members");
+  const section = useMatch("/console/admin/environments/:id/:section")?.params.section;
+  const platform = <RequirePerm any={["system.environment:read"]}><EnvironmentDetailPage /></RequirePerm>;
   return (
     <Routes>
       <Route index element={<Navigate to="environments" replace />} />
@@ -31,9 +33,9 @@ export function Component() {
       <Route path="environments/:id/database-connections" element={<EnvironmentDatabasePage />} />
       <Route
         path="environments/:id/:section"
-        element={members
-          ? <MembersEntry platform={<EnvironmentDetailPage />} />
-          : <RequirePerm any={["system.environment:read"]}><EnvironmentDetailPage /></RequirePerm>}
+        element={section === "members" ? <MembersEntry platform={<EnvironmentDetailPage />} /> :
+          section === "targets" || section === "apps" ?
+            <ReleaseSettingsEntry section={section} platform={platform} /> : platform}
       />
       <Route
         path="users"
