@@ -11,7 +11,7 @@ import (
 	"unicode/utf8"
 )
 
-const OperationPrefix = "/agent/v1/operations/"
+const OperationPrefix = APIPrefix + "/operations/"
 
 // FileReceiptHeader advertises support for verifying the selected owner,
 // its primary group and the persisted mode on the new file descriptor.

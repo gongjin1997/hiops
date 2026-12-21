@@ -12,12 +12,13 @@ import (
 	"strings"
 	"time"
 
+	"hiops/internal/agentproto"
+
 	"github.com/lib/pq"
 )
 
 const (
 	APIV1Prefix       = "/api/v1"
-	AgentAPIPrefix    = "/agent/v1"
 	SessionCookieName = "hiops_session"
 	CSRFCookieName    = "hiops_csrf"
 )
@@ -102,7 +103,7 @@ func handleAPI(m *http.ServeMux, legacyPrefix, method, suffix string, h http.Han
 func HandleAgentRoute(m *http.ServeMux, legacyAgentPrefix, method, agentPath string, h http.HandlerFunc) {
 	m.HandleFunc(method+" "+agentPath, h)
 	if legacyAgentPrefix != "" {
-		if suffix, ok := strings.CutPrefix(agentPath, AgentAPIPrefix); ok {
+		if suffix, ok := strings.CutPrefix(agentPath, agentproto.APIPrefix); ok {
 			m.HandleFunc(method+" "+legacyAgentPrefix+suffix, h)
 		}
 	}

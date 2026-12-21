@@ -1,8 +1,8 @@
 package agentproto
 
-const LifecycleClaimPath = "/agent/v1/lifecycle/claim"
-const InstalledServicesClaimPath = "/agent/v1/installed-services/claim"
-const LifecycleResultPath = "/agent/v1/lifecycle/result/"
+const LifecycleClaimPath = APIPrefix + "/lifecycle/claim"
+const InstalledServicesClaimPath = APIPrefix + "/installed-services/claim"
+const LifecycleResultPath = APIPrefix + "/lifecycle/result/"
 
 const (
 	HealthHealthy    = "healthy"

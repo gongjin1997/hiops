@@ -145,7 +145,7 @@ func (c *Client) RequestHeaders(ctx context.Context, method, path, lease string,
 			r.ContentLength = part.Size()
 		}
 	}
-	if path == "/agent/v1/claim" || path == agentproto.HeartbeatPath {
+	if path == agentproto.ReleaseClaimPath || path == agentproto.HeartbeatPath {
 		r.Header.Set("X-HiOPS-Software-Install", "1")
 	}
 	res, err := c.HTTP.Do(r)
@@ -178,7 +178,7 @@ func (c *Client) Heartbeat(ctx context.Context) error {
 func (c *Client) Claim(ctx context.Context) (*Work, error) {
 	call, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
-	res, err := c.Request(call, http.MethodPost, "/agent/v1/claim", "", nil)
+	res, err := c.Request(call, http.MethodPost, agentproto.ReleaseClaimPath, "", nil)
 	if err != nil {
 		return nil, err
 	}
@@ -216,7 +216,7 @@ func (c *Client) Report(ctx context.Context, w *Work, status string, progress in
 	}
 	call, stop := context.WithTimeout(ctx, 10*time.Second)
 	defer stop()
-	res, err := c.Request(call, http.MethodPost, "/agent/v1/tasks/"+url.PathEscape(w.TaskID)+"/report", "", bytes.NewReader(raw))
+	res, err := c.Request(call, http.MethodPost, agentproto.TaskPath(w.TaskID)+agentproto.TaskReport, "", bytes.NewReader(raw))
 	if err != nil {
 		return answer, err
 	}

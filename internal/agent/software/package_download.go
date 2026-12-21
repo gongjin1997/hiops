@@ -5,12 +5,13 @@ import (
 	"crypto/sha512"
 	"encoding/hex"
 	"errors"
-	"hiops/internal/agent/transport"
 	"io"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
+
+	"hiops/internal/agent/transport"
+	"hiops/internal/agentproto"
 )
 
 func (a *agent) prepareSoftwareCache(ctx context.Context, w *transport.Work, cache, payload string) error {
@@ -34,7 +35,7 @@ func (a *agent) prepareSoftwareCache(ctx context.Context, w *transport.Work, cac
 	defer os.Remove(tmp.Name())
 	defer tmp.Close()
 
-	res, err := a.Request(ctx, http.MethodGet, "/agent/v1/tasks/"+url.PathEscape(w.TaskID)+"/software-package", w.LeaseToken, nil)
+	res, err := a.Request(ctx, http.MethodGet, agentproto.TaskPath(w.TaskID)+agentproto.TaskSoftwarePackage, w.LeaseToken, nil)
 	if err != nil {
 		return errSoftwareCache
 	}

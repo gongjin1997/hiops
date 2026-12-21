@@ -4,8 +4,8 @@ package agentproto
 import "time"
 
 const (
-	EnrollClaimPath   = "/agent/v1/enrollment/claim"
-	EnrollObservePath = "/agent/v1/enrollment/observe"
+	EnrollClaimPath   = APIPrefix + "/enrollment/claim"
+	EnrollObservePath = APIPrefix + "/enrollment/observe"
 )
 
 type EnrollRecord struct {

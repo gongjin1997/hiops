@@ -47,7 +47,7 @@ import (
 const (
 	apiV1Prefix                      = httpx.APIV1Prefix
 	legacyAPIV1Prefix                = httpx.LegacyPrefix + "/api/v1"
-	agentAPIPrefix                   = httpx.AgentAPIPrefix
+	agentAPIPrefix                   = "/agent/v1"
 	legacyAgentPrefix                = httpx.LegacyPrefix + "/api/v1/agent"
 	testNativeAPI                    = httpx.LegacyPrefix + "/api/v1"
 	testSystemEnvironments           = testNativeAPI + "/system/environments"
