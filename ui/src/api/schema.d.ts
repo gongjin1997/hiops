@@ -3040,34 +3040,6 @@ export interface SaltSettingsInput {
   errorKeywordsText?: string;
 }
 
-export interface SaltjobManagedFileJob {
-  backup: boolean;
-  createdAt: string;
-  destination: string;
-  envId: string;
-  items: SaltjobManagedFileResult[];
-  jobId: string;
-  source: string;
-  status: "pending" | "succeeded" | "failed" | "unknown";
-}
-
-export interface SaltjobManagedFileResult {
-  assetId: string;
-  backupPath?: string;
-  backupSha256?: string;
-  backupStatus: "skipped" | "pending" | "succeeded" | "failed" | "unknown";
-  bindingVersion: string;
-  hostIp: string;
-  hostName: string;
-  masterId: number;
-  masterRevision: number;
-  minionId: string;
-  reason?: string;
-  ruleVersion: string;
-  sha256: string;
-  state: "ready" | "submitting" | "accepted" | "checking" | "succeeded" | "failed" | "unknown";
-}
-
 export interface SaveManifestRevisionRequest {
   content?: string;
   summary?: string;
