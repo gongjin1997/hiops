@@ -64,9 +64,8 @@ request('/api/v1/session/environment', {'environmentId': 'main'})
 registered = request('/api/v1/system/environments/main/registry', {'revision': 0, 'url': registry,
     'namespace': 'fixture', 'mode': 'anonymous'}, 'PUT')
 assert registered['revision'] == 1 and not registered['hasCredentials']
-created = request('/liveops/model/api/deploy/project', {'name': '归档恢复-' + case, 'type': 'deploy', 'version': '1.0'})
-assert created['code'] == '200', created.get('message')
-project = created['data']
+# The archive represents an existing historical project, not a new deployment.
+project = secrets.token_hex(16)
 db = 'hiops-db-' + hashlib.sha256(str(state).encode()).hexdigest()[:12]
 def sql(statement):
     return subprocess.check_output(['docker', 'exec', '-i', db, 'psql', '-XAtq', '-U', 'hiops', '-d', 'hiops',
@@ -79,6 +78,10 @@ assert main_schema.startswith('env_'), 'unexpected main schema: ' + main_schema
 # Existing installations may already contain resolved item rows. Replay that
 # supported input and exercise the real claim, storage, digest and HTTP receipt.
 sql(f"""BEGIN;
+INSERT INTO "{main_schema}".delivery_projects(id,name,version,type,status,created_time)
+ VALUES(:'project','归档恢复-'||:'item','1.0','deploy','create',now());
+INSERT INTO "{main_schema}".delivery_project_progresses(id,deploy_option_track,operate_history,created_time)
+ VALUES(:'project','{{}}','[]',now());
 INSERT INTO "{main_schema}".delivery_package_versions(id,metadata) VALUES(:'project',jsonb_build_object('projectId',:'project'));
 INSERT INTO "{main_schema}".delivery_package_items(id,version_id,metadata,sequence_no) VALUES(:'item',:'project',jsonb_build_object(
  'type','docker-image','origpath',:'item'||'.tar','currpath',:'target','packcate','K8S AMD Image'),1);
