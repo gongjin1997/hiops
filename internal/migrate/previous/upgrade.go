@@ -288,6 +288,13 @@ func Run(ctx context.Context, db *sql.DB, opts Options) (*Report, error) {
 	}
 
 	for _, stepName := range orderedSteps {
+		// v99 has no checkpoint table until the schema upgrade. Also fill the
+		// missing export on resumes from a build that only kept its file record.
+		if stepName == stepDataTransforms {
+			if err := r.mirrorExportCheckpoint(ctx); err != nil {
+				return r.report, fmt.Errorf("补记数据导出断点失败: %w", err)
+			}
+		}
 		// Step 8 (verify_and_report) always re-runs if invoked on a completed DB to refresh report/checks,
 		// while steps 1..7 skip cleanly when already completed in the checkpoint.
 		if prev, done := r.state.CompletedSteps[stepName]; done && prev.Status == "completed" && stepName != stepVerifyReport {
@@ -419,6 +426,18 @@ func (r *runner) saveCheckpoint() error {
 		return err
 	}
 	return os.Rename(tmpPath, cpPath)
+}
+
+func (r *runner) mirrorExportCheckpoint(ctx context.Context) error {
+	export := r.state.CompletedSteps[stepExportDeleted]
+	summary, err := json.Marshal(export.Summary)
+	if err != nil {
+		return err
+	}
+	_, err = r.db.ExecContext(ctx, `INSERT INTO upgrade_migration_checkpoints(run_id, step, status, summary, duration_ms, updated_at)
+ VALUES($1,$2,'completed',$3::jsonb,$4,$5) ON CONFLICT (run_id, step) DO NOTHING`,
+		r.state.RunID, stepExportDeleted, string(summary), export.DurationMs, export.UpdatedAt)
+	return err
 }
 
 func (r *runner) recordDBCheckpoint(ctx context.Context, step, status string, summary map[string]any, durMs int64, errMsg string) {

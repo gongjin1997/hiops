@@ -376,6 +376,18 @@ VALUES ('1.0.0', 'init.sql', 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 			t.Fatalf("invalid HTML report: %v", err)
 		}
 		for i, step := range got.Steps {
+			summary, err := json.Marshal(step.Summary)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var matches bool
+			err = db.QueryRowContext(ctx, `SELECT EXISTS (
+ SELECT 1 FROM upgrade_migration_checkpoints WHERE run_id=$1 AND step=$2
+ AND status='completed' AND duration_ms=$3 AND summary=$4::jsonb)`,
+				got.RunID, step.Step, step.DurationMs, string(summary)).Scan(&matches)
+			if err != nil || !matches {
+				t.Fatalf("database checkpoint %s does not match the report: %v", step.Step, err)
+			}
 			saved := disk.Steps[i]
 			row := fmt.Sprintf("<tr><td>%s</td><td>completed</td><td>%d</td><td>%t</td></tr>", step.Step, step.DurationMs, step.Resumed)
 			if saved.Step != step.Step || saved.Status != "completed" || saved.DurationMs != step.DurationMs || saved.Resumed != step.Resumed || strings.Count(string(html), row) != 1 {
@@ -393,6 +405,12 @@ VALUES ('1.0.0', 'init.sql', 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 	var auditCnt int
 	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM audit_platform_logs WHERE action='system.upgrade.from_previous' AND resource_id=$1`, rep.RunID).Scan(&auditCnt); err != nil || auditCnt != 1 {
 		t.Fatalf("expected signed platform audit for upgrade run, got cnt=%d err=%v", auditCnt, err)
+	}
+
+	// Previous builds had no database record for the export. A resume must
+	// restore it from the file without exporting already removed data again.
+	if _, err := db.ExecContext(ctx, `DELETE FROM upgrade_migration_checkpoints WHERE run_id=$1 AND step=$2`, rep.RunID, rep.Steps[0].Step); err != nil {
+		t.Fatal(err)
 	}
 
 	// Phase C: Idempotent re-run must succeed cleanly.
