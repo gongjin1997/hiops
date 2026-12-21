@@ -469,24 +469,42 @@ INSERT INTO delivery_version_services(id,version_id,service_name,app) VALUES ('o
 			t.Fatalf("release inference=%+v, want %d/%d", got, wantInserted, wantSkipped)
 		}
 	}
-	// A cancelled release, a missing receipt and a different application
-	// must not produce entries even if the historical service claims success.
-	replaceReceipt := func(id string) {
+	// The callback alone is insufficient. Keep the original agent receipt
+	// intact for the positive case and subsequent lifecycle checks.
+	var original string
+	if err := envDB.QueryRow("SELECT callback_parameter FROM delivery_service_logs WHERE id='service'").Scan(&original); err != nil {
+		t.Fatal(err)
+	}
+	for _, invalid := range []string{
+		"malformed",
+		`{"releaseId":"missing"}`,
+		`{"releaseId":"` + cancelledRelease + `"}`,
+		`{"releaseId":"` + release + `","jobId":"other"}`,
+	} {
+		exec("UPDATE delivery_service_logs SET callback_parameter=$1 WHERE id='service'", invalid)
+		bootstrap(0, 1)
+	}
+	exec("UPDATE delivery_service_logs SET callback_parameter=$1 WHERE id='service'", original)
+	// Check the release actually installed, not a stale task or another app.
+	change := func(q string, args ...any) {
 		t.Helper()
-		exec(`UPDATE delivery_service_logs SET callback_parameter=jsonb_build_object('releaseId',$1::text)::text WHERE id='service'`, id)
+		result, err := db.Exec(q, args...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n, err := result.RowsAffected(); err != nil || n != 1 {
+			t.Fatalf("expected one changed record, got %d: %v", n, err)
+		}
 	}
-	replaceReceipt(cancelledRelease)
+	change("UPDATE delivery_version_services SET app='wrong' WHERE id='old-service'")
 	bootstrap(0, 1)
-	replaceReceipt("missing")
+	change("UPDATE delivery_version_services SET app='demo' WHERE id='old-service'")
+	change("UPDATE release_installations SET queue_seq=queue_seq+1 WHERE release_id=$1", release)
 	bootstrap(0, 1)
-	replaceReceipt(release)
-	if _, err := db.Exec("UPDATE delivery_version_services SET app='wrong' WHERE id='old-service'"); err != nil {
-		t.Fatal(err)
-	}
+	change("UPDATE release_installations SET queue_seq=queue_seq-1 WHERE release_id=$1", release)
+	change("UPDATE release_receipts SET attempt=attempt+1 WHERE task_id IN (SELECT id FROM release_tasks WHERE release_id=$1)", release)
 	bootstrap(0, 1)
-	if _, err := db.Exec("UPDATE delivery_version_services SET app='demo' WHERE id='old-service'"); err != nil {
-		t.Fatal(err)
-	}
+	change("UPDATE release_receipts SET attempt=attempt-1 WHERE task_id IN (SELECT id FROM release_tasks WHERE release_id=$1)", release)
 	bootstrap(1, 0)
 	bootstrap(0, 0)
 	var matched int
