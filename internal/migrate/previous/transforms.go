@@ -163,17 +163,20 @@ func (r *runner) stepDataTransforms(ctx context.Context) (map[string]any, error)
 }
 
 type rewrittenSaltFileRule struct {
-	appID      string
-	assetID    string
-	source     string
-	oldDest    string
-	newDest    string
-	sha256     string
-	legacyRoot string
+	appID          string
+	assetID        string
+	source         string
+	oldDest        string
+	newDest        string
+	sha256         string
+	legacyRoot     string
+	grantID        string
+	masterRevision int64
+	ruleVersion    string
 }
 
 func listPendingSaltFileRulesTx(ctx context.Context, tx *sql.Tx) ([]rewrittenSaltFileRule, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT app_id, asset_id, source, destination, sha256
+	rows, err := tx.QueryContext(ctx, `SELECT app_id, asset_id, source, destination, sha256, grant_id::text, master_revision, rule_version::text
  FROM node_salt_file_rules
  WHERE NOT starts_with(destination, $1)
  ORDER BY app_id, asset_id, source, destination`, managedSaltFilesPrefix)
@@ -184,20 +187,13 @@ func listPendingSaltFileRulesTx(ctx context.Context, tx *sql.Tx) ([]rewrittenSal
 
 	var pending []rewrittenSaltFileRule
 	for rows.Next() {
-		var appID, assetID, source, dest, sum string
-		if err := rows.Scan(&appID, &assetID, &source, &dest, &sum); err != nil {
+		var rule rewrittenSaltFileRule
+		if err := rows.Scan(&rule.appID, &rule.assetID, &rule.source, &rule.oldDest, &rule.sha256,
+			&rule.grantID, &rule.masterRevision, &rule.ruleVersion); err != nil {
 			return nil, err
 		}
-		newDest, legacyRoot := rewriteSaltManagedDest(dest)
-		pending = append(pending, rewrittenSaltFileRule{
-			appID:      appID,
-			assetID:    assetID,
-			source:     source,
-			oldDest:    dest,
-			newDest:    newDest,
-			sha256:     strings.TrimSpace(sum),
-			legacyRoot: legacyRoot,
-		})
+		rule.newDest, rule.legacyRoot = rewriteSaltManagedDest(rule.oldDest)
+		pending = append(pending, rule)
 	}
 	return pending, rows.Err()
 }
@@ -250,9 +246,16 @@ func (r *runner) relocateSaltFilesForEnv(ctx context.Context, controlSchema stri
 		defer tx.Rollback()
 		if err := store.WithEnvironmentScope(ctx, tx, env.Namespace, func() error {
 			if rewriteRule {
-				if _, err := tx.ExecContext(ctx, `UPDATE node_salt_file_rules SET destination=$5, updated_at=clock_timestamp()
- WHERE app_id=$1 AND asset_id=$2 AND source=$3 AND destination=$4`, rule.appID, rule.assetID, rule.source, rule.oldDest, rule.newDest); err != nil {
+				result, err := tx.ExecContext(ctx, `UPDATE node_salt_file_rules SET destination=$5, updated_at=clock_timestamp()
+ WHERE app_id=$1 AND asset_id=$2 AND source=$3 AND destination=$4 AND rule_version=$6::uuid
+ AND grant_id=$7::uuid AND master_revision=$8 AND sha256=$9`,
+					rule.appID, rule.assetID, rule.source, rule.oldDest, rule.newDest, rule.ruleVersion,
+					rule.grantID, rule.masterRevision, rule.sha256)
+				if err != nil {
 					return err
+				}
+				if changed, err := result.RowsAffected(); err != nil || changed != 1 {
+					return errors.New("受管文件规则在迁移期间已变更，请核对原记录")
 				}
 			}
 			if leftover != nil {
@@ -388,6 +391,15 @@ func (r *runner) relocateSaltFilesForEnv(ctx context.Context, controlSchema stri
 			continue
 		}
 
+		// Enforce the same grant, master revision and registered file contract
+		// as the managed-file API. A new binding must not inherit old approvals.
+		if target.Grant != rule.grantID || target.Master.Revision != rule.masterRevision ||
+			!salt.ValidSaltFileRule(rule.source, rule.newDest, rule.sha256) {
+			if err := recordFailure(rule, true, false, "", "文件登记、绑定或主控版本已失效，请重新核对授权", nil); err != nil {
+				return results, rewritten, moved, failed, err
+			}
+			continue
+		}
 		moveCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
 		proof, moveErr := backend.RelocateManagedFile(moveCtx, target, rule.legacyRoot, strings.TrimSpace(rule.oldDest), rule.newDest, rule.sha256)
 		cancel()

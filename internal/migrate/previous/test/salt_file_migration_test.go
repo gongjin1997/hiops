@@ -1,6 +1,7 @@
 package previous_test
 
 import (
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -155,11 +156,13 @@ func TestUpgradeSaltManagedFilesRelocationAndLeftoverPostgres(t *testing.T) {
 	db, _ := createIsolatedDatabase(t, "hiops_salt_mig")
 	loadSanitizedBaselineSQL(t, db)
 
+	var key [32]byte
+	rand.Read(key[:])
+	credKey := hex.EncodeToString(key[:])
+	saltPass := rand.Text()
 	const (
-		credKey    = "7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b"
 		minionID   = "p802-upgrade-minion-01"
 		saltUser   = "saltproof"
-		saltPass   = "UpgradeSaltPass!2026"
 		assetID    = "p802-salt-asset-01"
 		oldOK      = "/liveops/files/p802/app.conf"
 		newOK      = "/opt/hiops/files/p802/app.conf"
@@ -169,6 +172,8 @@ func TestUpgradeSaltManagedFilesRelocationAndLeftoverPostgres(t *testing.T) {
 		newCustom  = "/opt/hiops/files/etc/legacy-custom/ext.conf"
 		oldDrifted = "/liveops/files/p802/drifted.conf"
 		newDrifted = "/opt/hiops/files/p802/drifted.conf"
+		oldGrant   = "/liveops/files/p802/old-grant.conf"
+		oldMaster  = "/liveops/files/p802/old-master.conf"
 		oldResumed = "/liveops/files/p802/resumed.conf"
 		newResumed = "/opt/hiops/files/p802/resumed.conf"
 	)
@@ -180,6 +185,8 @@ func TestUpgradeSaltManagedFilesRelocationAndLeftoverPostgres(t *testing.T) {
 	srv, mu, entries := startMockSaltMasterForUpgrade(t, minionID, saltUser, saltPass, map[string]*mockSaltNodeEntry{
 		path.Dir(oldOK):      {kind: "dir", mode: "0755", user: "root", group: "root"},
 		path.Dir(newResumed): {kind: "dir", mode: "0755", user: "root", group: "root"},
+		oldGrant:             {kind: "file", mode: "0640", user: "appuser", group: "appgroup", content: body},
+		oldMaster:            {kind: "file", mode: "0640", user: "appuser", group: "appgroup", content: body},
 		oldOK:                {kind: "file", mode: "0640", user: "appuser", group: "appgroup", content: body},
 		oldDrifted:           {kind: "file", mode: "0640", user: "appuser", group: "appgroup", content: driftedBody},
 		newResumed:           {kind: "file", mode: "0640", user: "appuser", group: "appgroup", content: body},
@@ -214,6 +221,14 @@ VALUES ('cmdb_host_t', $1, jsonb_build_object('id',$1::text,'appid','main','host
 			`INSERT INTO public.liveops_salt_minion_bindings(app_id, asset_id, host_name, host_ip, master_id, minion_id, actor)
 VALUES ('main', $1, 'p802-salt-host-01', '192.0.2.88', $2, $3, 'sample_admin')`,
 			[]any{assetID, masterID, minionID},
+		},
+		{
+			`INSERT INTO public.liveops_salt_file_rules(app_id, asset_id, source, destination, sha256, grant_id, master_revision, actor)
+ SELECT 'main', $1, 'salt://file/p802/old-grant.conf', $2, $4, gen_random_uuid(), 1, 'sample_admin'
+ UNION ALL
+ SELECT 'main', $1, 'salt://file/p802/old-master.conf', $3, $4, grant_id, 2, 'sample_admin'
+ FROM public.liveops_salt_minion_bindings WHERE app_id='main' AND asset_id=$1`,
+			[]any{assetID, oldGrant, oldMaster, digest},
 		},
 		{
 			`INSERT INTO public.liveops_salt_file_rules(app_id, asset_id, source, destination, sha256, grant_id, master_revision, actor)
@@ -272,9 +287,9 @@ FROM public.liveops_salt_minion_bindings WHERE app_id='main' AND asset_id=$1`,
 	if !rep.Verification.Passed {
 		t.Fatalf("verification failed: %+v", rep.Verification)
 	}
-	if rep.SaltFileRulesRewritten != 5 || rep.SaltFilesMoved != 2 || rep.SaltFilesMoveFailed != 3 {
-		t.Fatalf("unexpected salt file migration counts: rewritten=%d moved=%d failed=%d moves=%+v",
-			rep.SaltFileRulesRewritten, rep.SaltFilesMoved, rep.SaltFilesMoveFailed, rep.SaltFileMoves)
+	if rep.SaltFileRulesRewritten != 7 || rep.SaltFilesMoved != 2 || rep.SaltFilesMoveFailed != 5 {
+		t.Fatalf("unexpected salt file migration counts: rewritten=%d moved=%d failed=%d",
+			rep.SaltFileRulesRewritten, rep.SaltFilesMoved, rep.SaltFilesMoveFailed)
 	}
 
 	// Ensure report error strings are sanitized (never leak raw pq/HTTP/URL strings).
@@ -315,7 +330,7 @@ FROM public.liveops_salt_minion_bindings WHERE app_id='main' AND asset_id=$1`,
 		t.Fatalf("unexpected rewritten destinations: %+v", gotDest)
 	}
 
-	// Verify real moved file kept exact SHA-256/mode/owner/group and removed old copy;
+	// Verify the simulated Minion file kept exact SHA-256/mode/owner/group and removed old copy;
 	// drifted file preserved original copy untouched and did NOT create destination.
 	mu.Lock()
 	_, oldStillThere := entries[oldOK]
@@ -347,4 +362,12 @@ FROM public.liveops_salt_minion_bindings WHERE app_id='main' AND asset_id=$1`,
 	if !leftoverKeys["main:"+assetID+":"+oldMiss] || !leftoverKeys["main:"+assetID+":"+oldCustom] || !leftoverKeys["main:"+assetID+":"+oldDrifted] {
 		t.Fatalf("expected failed moves recorded in salt_file_move_required leftovers, got %+v", leftoverKeys)
 	}
+	mu.Lock()
+	defer mu.Unlock()
+	for _, stale := range []string{oldGrant, oldMaster} {
+		if !leftoverKeys["main:"+assetID+":"+stale] || entries[stale] == nil || entries["/opt/hiops/files/p802/"+path.Base(stale)] != nil {
+			t.Fatalf("a stale registration must only create a leftover, without moving %s", stale)
+		}
+	}
+
 }
