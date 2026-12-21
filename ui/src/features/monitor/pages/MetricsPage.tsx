@@ -12,11 +12,13 @@ import { formatNumber } from "@/lib/format";
 import { labelOf } from "@/lib/status";
 import {
   useBusinessMetrics,
+  useCheckMetrics,
   useTelemetry,
   type TelemetryRoute,
   type VersionDistributionItem,
 } from "../api";
-import { hourly, jobRates, jobTrend } from "../series";
+import { CheckMetrics } from "./CheckMetrics";
+import { checkSeries, hourly, jobRates, jobTrend } from "../series";
 import { formatMetricRoute } from "../routeName";
 import s from "../monitor.module.css";
 import { DataTable, EmptyState, ErrorState, ForbiddenState, Mono, NameLink, PageLoading, Panel, PanelColumn, PanelRow, RefreshButton, StatTile, Trend, type Column } from "@/foundation";
@@ -59,19 +61,26 @@ function MetricsContent({ env, scope }: { env: string; scope: string }) {
   const business = useBusinessMetrics(env, canObserve, scope);
   const telemetry = useTelemetry(env, hours, canObserve, scope);
 
-  const refreshing = overview.isFetching || business.isFetching || telemetry.isFetching;
+  const showChecks = chart === "checks";
+  const checks = useCheckMetrics(env, hours, canObserve && showChecks, scope);
+  const report = showChecks && !checks.error && checks.data?.hours === hours ? checks.data : undefined;
+  const chartQuery = showChecks ? checks : telemetry;
+  const refreshing = overview.isFetching || business.isFetching || telemetry.isFetching || checks.isFetching;
   const refreshAll = () => {
     void overview.refetch();
     void business.refetch();
     void telemetry.refetch();
+    if (showChecks) void checks.refetch();
   };
 
   const tm = canObserve && !telemetry.error && (!telemetry.data?.hours || telemetry.data.hours === hours) ? telemetry.data : undefined;
   const totals = tm?.routes?.reduce((acc, row) => ({
     calls: acc.calls + row.calls, errors: acc.errors + row.clientErrors + row.serverErrors,
   }), { calls: 0, errors: 0 });
-  const apiChart = useMemo(() => hourly(tm, chart, overview.zone), [tm, chart, overview.zone]);
-  const apiTitle = chart === "online" ? T.online : chart === "latency" ? T.latency : T.throughput;
+  const apiChart = useMemo(() => showChecks ? checkSeries(report, overview.zone) : hourly(tm, chart, overview.zone),
+    [showChecks, report, tm, chart, overview.zone]);
+  const apiTitle = showChecks ? T.checkStats : chart === "online" ? T.online : chart === "latency" ? T.latency : T.throughput;
+  const alertKind = showChecks ? "service_check" : chart === "online" ? "node" : "api";
   const apiChartEmpty = !apiChart.x.length || apiChart.series.every((sr) => sr.data.every((v) => v === null || v === 0));
 
   const routeCols: Column<TelemetryRoute>[] = [
@@ -157,8 +166,8 @@ function MetricsContent({ env, scope }: { env: string; scope: string }) {
           label={K.statAlerts}
           value={bm ? formatNumber(openAlerts) : msg.common.empty}
           unit={K.unitCount}
-          sub={bm ? <Trend bad={openAlerts > 0}>{openAlerts > 0 ? M.alerts.states.open : M.alerts.emptyTitle}</Trend> : msg.common.empty}
-          to={envHref(env, "monitor/alerts")}
+          sub={bm ? <Trend bad={openAlerts > 0}>{openAlerts ? T.activeScope : T.noActive}</Trend> : msg.common.empty}
+          to={envHref(env, "monitor/alerts?state=active")}
         />
       </div>
 
@@ -166,11 +175,12 @@ function MetricsContent({ env, scope }: { env: string; scope: string }) {
         <PanelColumn>
           <Panel
             height="fit"
-            title={<NameLink to={envHref(env, chart === "online" ? "monitor/alerts?kind=node" : "monitor/alerts?kind=api")}>{T.relatedAlerts}</NameLink>}
+            title={<NameLink to={envHref(env, "monitor/alerts?kind=" + alertKind)}>{T.relatedAlerts}</NameLink>}
             extra={
               <Flex gap={8} align="center">
                 <Select aria-label={T.hourly} value={chart} onChange={setChart} options={[
                   { value: "traffic", label: T.throughput }, { value: "latency", label: T.latency }, { value: "online", label: T.online },
+                  { value: "checks", label: msg.shell.nav["monitor.checks"] },
                 ]} />
                 <Select
                   aria-label={K.hoursLabel}
@@ -184,10 +194,10 @@ function MetricsContent({ env, scope }: { env: string; scope: string }) {
             }
           >
             <div className={view === "table" ? s.tableBody : s.chartBody}>
-              {telemetry.isLoading ? (
+              {chartQuery.isLoading ? (
                 <Skeleton active title={false} paragraph={{ rows: 2 }} />
-              ) : telemetry.error ? (
-                <ErrorState compact error={telemetry.error} onRetry={() => void telemetry.refetch()} />
+              ) : chartQuery.error ? (
+                <ErrorState compact error={chartQuery.error} onRetry={() => void chartQuery.refetch()} />
               ) : apiChartEmpty ? (
                 <EmptyState compact title={msg.common.chartEmpty} />
               ) : (
@@ -203,21 +213,22 @@ function MetricsContent({ env, scope }: { env: string; scope: string }) {
               )}
             </div>
           </Panel>
-          <DataTable<TelemetryRoute>
-            id="monitor.metrics.routes"
-            panel={{ title: K.routesTitle, subtitle: route ? formatMetricRoute(route) : K.hoursOptions[String(hours)],
-              extra: route && <Button size="small" onClick={() => {
-                const next = new URLSearchParams(params);
-                next.delete("route");
-                setParams(next, { replace: true });
-              }}>{T.seeAll}</Button> }}
-            noFoot
-            rowKey={(r) => r.route}
-            columns={routeCols}
-            data={tm?.routes?.filter(r => !route || r.route === route)}
-            query={telemetry}
-            empty={{ title: K.emptyRoutes }}
-          />
+          {showChecks ? <CheckMetrics env={env} hours={hours} report={report} query={checks} /> :
+            <DataTable<TelemetryRoute>
+              id="monitor.metrics.routes"
+              panel={{ title: K.routesTitle, subtitle: route ? formatMetricRoute(route) : K.hoursOptions[String(hours)],
+                extra: route && <Button size="small" onClick={() => {
+                  const next = new URLSearchParams(params);
+                  next.delete("route");
+                  setParams(next, { replace: true });
+                }}>{T.seeAll}</Button> }}
+              noFoot
+              rowKey={(r) => r.route}
+              columns={routeCols}
+              data={tm?.routes?.filter(r => !route || r.route === route)}
+              query={telemetry}
+              empty={{ title: K.emptyRoutes }}
+            />}
         </PanelColumn>
 
         <PanelColumn>

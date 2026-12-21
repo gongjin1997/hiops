@@ -1,7 +1,7 @@
 // 告警事件（docs/design/页面设计.md 7.16，P1）：来源、对象、首次/最近发生时间、状态；行操作接手/关闭（带处置说明）；详情抽屉展示时间线。
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { App, Flex, Form, Input, Tag, Timeline, type TimelineItemProps } from "antd";
+import { App, Button, Flex, Form, Input, Tag, Timeline, type TimelineItemProps } from "antd";
 import { msg } from "@/i18n";
 import { useMe, useNavigation } from "@/lib/auth";
 import { useRequiredEnvId } from "@/lib/env";
@@ -18,7 +18,10 @@ import { ConfirmProvider, DataTable, DescriptionList, FormDrawer, FormModal, Hin
 
 const M = msg.monitor;
 const A = M.alerts;
-const ALERT_STATE_OPTIONS = statusOptions("alert", ["open", "acknowledged", "resolved", "closed"]);
+const ALERT_STATE_OPTIONS = [
+  { value: "active", label: M.metrics.statAlerts },
+  ...statusOptions("alert", ["open", "acknowledged", "resolved", "closed"]),
+];
 
 export function AlertsPage() {
   const env = useRequiredEnvId();
@@ -33,22 +36,27 @@ export function AlertsPage() {
 }
 
 function EnvironmentAlerts({ env, canHandle }: { env: string; canHandle: boolean }) {
-  const list = useListState({ filterKeys: ["kind", "state"] });
-  const incidents = useIncidents(env);
+  const list = useListState({ filterKeys: ["kind", "state", "checkId"] });
+  const { state, checkId } = list.filters;
+  const incidents = useIncidents(env, state, checkId);
+  const limited = !incidents.error && (incidents.data?.length ?? 0) >= 300;
+  const scoped = state === "active" || !!checkId;
   const [detailId, setDetailId] = useState<number | null>(null);
   const [acting, setActing] = useState<{ item: Incident; action: IncidentAction } | null>(null);
 
   const rows = useMemo(() => {
     const q = list.q.toLowerCase();
     const kind = list.filters.kind;
-    const st = list.filters.state;
     return (incidents.data ?? []).filter((it) => {
       if (kind && it.kind !== kind) return false;
-      if (st && it.state !== st) return false;
+      if (checkId && (it.kind !== "service_check" || it.sourceId !== checkId)) return false;
+      if (state === "active") {
+        if (it.state !== "open" && it.state !== "acknowledged") return false;
+      } else if (state && it.state !== state) return false;
       if (!q) return true;
       return incidentName(it).toLowerCase().includes(q) || it.sourceId.toLowerCase().includes(q);
     });
-  }, [incidents.data, list.q, list.filters.kind, list.filters.state]);
+  }, [incidents.data, list.q, list.filters.kind, state, checkId]);
 
   const columns: Column<Incident>[] = [
     { key: "name", title: A.cols.name, render: (_, r) => <span className={s.strong}>{incidentName(r)}</span> },
@@ -79,7 +87,10 @@ function EnvironmentAlerts({ env, canHandle }: { env: string; canHandle: boolean
     <>
       <DataTable<Incident>
         id="monitor.alerts"
-        notice={!incidents.error && (incidents.data?.length ?? 0) >= 300 && <Notice type="warning">{T.recentLimit}</Notice>}
+        notice={(scoped || limited) && <Notice type={limited ? "warning" : "info"}
+          action={scoped && <Button size="small" onClick={list.reset}>{T.allAlerts}</Button>}>
+          {[state === "active" && T.activeScope, checkId && `${T.checkFilter} ${checkId}`, limited && T.recentLimit].filter(Boolean).join(" · ")}
+        </Notice>}
         columns={columns}
         rowKey={(r) => String(r.id)}
         data={!incidents.error && incidents.data ? rows.slice((list.page - 1) * list.pageSize, list.page * list.pageSize) : undefined}

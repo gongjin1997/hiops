@@ -1,7 +1,7 @@
 import { executionTrend, type OverviewDay } from "@/lib/executions/overview";
 import { formatTime } from "@/lib/format";
 import { msg } from "@/i18n";
-import type { TelemetryReport } from "./api";
+import type { CheckReport, TelemetryReport } from "./api";
 import T from "./incidentMessages.json";
 
 const K = msg.monitor.metrics;
@@ -43,6 +43,19 @@ export function hourly(report: TelemetryReport | undefined, chart: string, zone:
       { name: K.chartCalls, data: pts.map(p => p.calls) },
       { name: K.routeCols.clientErrors, data: pts.map(p => p.clientErrors ?? null) },
       { name: K.routeCols.serverErrors, data: pts.map(p => p.serverErrors ?? p.errors) },
+    ],
+  };
+}
+
+export function checkSeries(report: CheckReport | undefined, zone: string) {
+  const points = report?.timeline ?? [];
+  return {
+    x: points.map(p => formatTime(p.hour, zone)),
+    series: [
+      { name: T.checkRuns, data: points.map(p => p.runs) },
+      { name: K.chartDone, data: points.map(p => p.passed) },
+      { name: K.chartFailed, data: points.map(p => p.failed) },
+      { name: T.checkTimeout, data: points.map(p => p.timedOut) },
     ],
   };
 }
