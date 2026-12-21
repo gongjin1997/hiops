@@ -4,11 +4,88 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright')
 const assert = require('node:assert/strict')
 const { layout, wording, classify } = require('./rules.cjs')
 const measure = require('./measure.cjs')
-const { maskLocatorsOf, screenshotWithMaskFallback } = require('./walk.cjs')
+const { maskLocatorsOf, screenshotWithMaskFallback, monitor } = require('./walk.cjs')
+const http = require('node:http')
 const names = []
 function expect(ok, name) {
   assert.ok(ok, name)
   names.push(name)
+}
+// Exercise the real request/response events on a disposable loopback server.
+async function checkMonitorClose(browser) {
+  const server = http.createServer((req, res) => {
+    if (req.url === '/api/v1/stalled') return
+    if (req.url === '/api/v1/partial') {
+      res.writeHead(200, { 'Content-Type': 'text/plain' })
+      res.write('partial')
+      return
+    }
+    if (req.url === '/api/v1/me') return setTimeout(() => res.end('ok'), 220)
+    if (req.url === '/api/v1/error') return setTimeout(() => res.writeHead(503).end(), 60)
+    res.writeHead(200, { 'Content-Type': 'text/html' }).end('<main>ready</main>')
+  })
+  await new Promise((resolve, reject) => {
+    server.once('error', reject)
+    server.listen(0, '127.0.0.1', resolve)
+  })
+  const base = 'http://127.0.0.1:' + server.address().port
+  const fields = () => ({ requests: [], actions: [], console: [], pageErrors: [] })
+  try {
+    for (const stalled of [false, true]) {
+      const page = await browser.newPage()
+      try {
+        await page.goto(base)
+        const initial = fields()
+        const last = fields()
+        const m = monitor(page, initial, undefined, { base, profiles: [] })
+        const start = async (name) => {
+          const url = base + '/api/v1/' + name
+          await Promise.all([
+            page.waitForRequest(url, { timeout: 3000 }),
+            page.evaluate((url) => {
+              void fetch(url).then((r) => r.text())
+            }, url),
+          ])
+        }
+        await start(stalled ? 'stalled' : 'me')
+        m.set(last)
+        await start(stalled ? 'partial' : 'me')
+        m.set(initial)
+        if (!stalled) await start('error')
+        const before = Date.now()
+        await m.close(stalled ? 600 : 2500)
+        if (stalled) {
+          expect(Date.now() - before < 4000 && page.isClosed(), 'monitor close is bounded')
+          expect(
+            initial.requests[0].status === null && classify(initial).includes('noResponse'),
+            'no headers before close still fails',
+          )
+          expect(
+            last.requests[0].status === 200 && classify(last).includes('notSettled'),
+            'unfinished response body still fails on original row',
+          )
+        } else {
+          expect(
+            initial.requests[0].status === 200 && initial.requests[0].ms > 0,
+            'bootstrap response received after row switch',
+          )
+          expect(
+            last.requests[0].status === 200 && last.requests[0].ms > 0 && !classify(last).length,
+            'last page request finishes before close',
+          )
+          expect(
+            initial.requests[1].status === 503 && classify(initial).includes('http5xx'),
+            'late HTTP error still fails',
+          )
+        }
+      } finally {
+        if (!page.isClosed()) await page.close()
+      }
+    }
+  } finally {
+    server.close()
+    server.closeAllConnections()
+  }
 }
 async function main() {
   const extraArgs = (process.env.CHROME_ARGS || '').split(/\s+/).filter(Boolean)
@@ -18,6 +95,7 @@ async function main() {
     args: ['--disable-dev-shm-usage', ...extraArgs],
   })
   try {
+    await checkMonitorClose(browser)
     const p = await browser.newPage({ viewport: { width: 1280, height: 720 } })
     await p.route('**/*', (route) => route.abort())
     const probeRaw = async (markup, css = '') => {

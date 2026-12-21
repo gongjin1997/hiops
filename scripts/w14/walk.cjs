@@ -15,14 +15,15 @@ const viewports = [
 ]
 let profiles = [],
   filter = []
-const clean = (s) =>
-  cfg.profiles
+const clean = (s) => redact(s, cfg)
+const redact = (s, config) =>
+  config.profiles
     .reduce((t, p) => t.replaceAll(p.password, '[masked]'), String(s))
     .replace(
       /\b(?:postgres(?:ql)?|jdbc):\S+|\b(?:password|cookie|token|authorization)\s*[:=]\s*\S+/gi,
       '[masked]',
     )
-    .replaceAll(cfg.base, '[loopback]')
+    .replaceAll(config.base, '[loopback]')
     .replace(/\s+/g, ' ')
     .slice(0, 300)
 const sha = (x) => crypto.createHash('sha256').update(x).digest('hex')
@@ -69,7 +70,8 @@ function leaves(nodes) {
       : [{ ...g, group: '', parent: '' }],
   )
 }
-function monitor(page, initial, env) {
+function monitor(page, initial, env, config = cfg) {
+  const clean = (s) => redact(s, config)
   let row = initial,
     stamp = Date.now()
   const active = new Map()
@@ -82,7 +84,7 @@ function monitor(page, initial, env) {
       row.phase === 'login' &&
       !row.submitted &&
       t.includes('401') &&
-      new URL(msg.location().url || cfg.base, cfg.base).pathname === '/api/v1/me'
+      new URL(msg.location().url || config.base, config.base).pathname === '/api/v1/me'
     )
       return
     row.console.push(t)
@@ -94,7 +96,7 @@ function monitor(page, initial, env) {
     const rec = { path: clean(u.pathname), method, status: null }
     if (row.phase === 'login' && method === 'GET' && u.pathname === '/api/v1/me' && !row.submitted)
       rec.beforeLogin = true
-    if (u.origin !== cfg.base) rec.external = true
+    if (u.origin !== config.base) rec.external = true
     if (['fetch', 'xhr', 'eventsource'].includes(r.resourceType()) && !u.pathname.startsWith('/api/v1/'))
       rec.apiOutsideV1 = true
     if (
@@ -134,6 +136,28 @@ function monitor(page, initial, env) {
     set(r) {
       row = r
       stamp = Date.now()
+    },
+    // Screenshots and focus changes can start requests after ready(). Keep
+    // their original owners, including requests from earlier rows or bootstrap.
+    async close(timeoutMs = 2000) {
+      const deadline = Date.now() + timeoutMs
+      stamp = Date.now()
+      for (;;) {
+        const pending = [...active.values()].filter((e) => e.track || e.record.status === null)
+        const now = Date.now()
+        if (!pending.length && now - stamp >= 160) break
+        if (now >= deadline) {
+          // Closing the page can turn a timeout into ERR_ABORTED. Preserve
+          // the failure even if that event arrives during teardown.
+          if (!pending.length) row.actions.push('notSettled')
+          for (const { row: owner, record } of pending) {
+            owner.actions.push(record.status === null ? 'noResponse' : 'notSettled')
+          }
+          break
+        }
+        await sleep(Math.min(25, deadline - now))
+      }
+      await page.close()
     },
     async ready() {
       const t = Date.now()
@@ -285,7 +309,7 @@ async function authorize(browser, user) {
   const rows = all.filter((x) => !filter.length || filter.includes(x.key))
   profile.selected = rows.map((x) => x.key)
   state.expected += rows.length * viewports.length
-  await page.close()
+  await m.close()
   login.anonymous401 = login.requests.filter((x) => x.beforeLogin && x.status === 401).length
   const loginIssues = classify({
     ...login,
@@ -548,7 +572,7 @@ async function scan({ ctx, profile, rows }, [width, height]) {
   } catch (e) {
     missing(where, codeOf(e))
   } finally {
-    await page.close().catch(() => {})
+    await m.close().catch((e) => missing(where, codeOf(e)))
     const issues = classify(scope)
     if (issues.length) fault(where, '侧栏和初始加载 ' + issues.join(','))
   }
@@ -645,7 +669,7 @@ function finish() {
   save('result.json', result)
   process.exitCode = browserExit
 }
-module.exports = { maskLocatorsOf, screenshotWithMaskFallback }
+module.exports = { maskLocatorsOf, screenshotWithMaskFallback, monitor }
 if (require.main === module) {
   cfg = JSON.parse(fs.readFileSync(0, 'utf8'))
   root = process.env.QA_OUT
