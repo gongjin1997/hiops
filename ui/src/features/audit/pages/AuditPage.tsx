@@ -56,10 +56,12 @@ function Results({ list, scope, zone, generation, reload, revoke }: Props) {
   });
   const query = { q: list.q || undefined, ...fields, ...window };
   const change = useWindowQuery(relative);
-  const logs = useEnvAuditLogs(scope, query, list.before, generation);
+  const [first, setFirst] = useState<string>();
+  const logs = useEnvAuditLogs(scope, query, list.before, generation, list.before ? undefined : first);
   const data = logs.error || logs.isFetching ? undefined : logs.data;
   const next = data?.next;
   const pager = useCursorPager({ ...list, setBefore: before => {
+    if (!before) setFirst(data?.first);
     change({ before, ...window, range: range ?? (relative ? "7d" : "custom") }, true);
   } }, next);
   const [detail, setDetail] = useState<{ row: EnvAuditEntry; page: string }>();
@@ -98,6 +100,7 @@ function Results({ list, scope, zone, generation, reload, revoke }: Props) {
 
   const denied = isApiError(logs.error) && [401, 403, 404].includes(logs.error.status);
   const incomplete = data?.hasMore && !next;
+  const canRestart = typeof data?.first === "string" && !!data.first.trim();
   const refresh = () => { change({}); reload(); };
   if (denied) return <ForbiddenState description={L.denied} />;
   return (
@@ -114,7 +117,7 @@ function Results({ list, scope, zone, generation, reload, revoke }: Props) {
             options: OUTCOME_OPTIONS,
           }],
           moreFilters: <MoreFilters values={fields} change={change} />,
-          actions: <ExportButton key={list.before} scope={scope} query={query} revoke={revoke}
+          actions: <ExportButton key={list.before} scope={scope} query={query} first={canRestart ? data?.first : undefined} revoke={revoke}
             disabled={!data?.items.length || !!incomplete} />,
           filtered: list.filtered,
           onReset: list.reset,
@@ -132,6 +135,7 @@ function Results({ list, scope, zone, generation, reload, revoke }: Props) {
         }}
         notice={
           <>
+            {!!data?.items.length && !canRestart && !incomplete && <Notice type="warning">{L.noExport}</Notice>}
             {incomplete && <Notice type="warning">{L.legacy}</Notice>}
             {logs.error && list.before && <Button onClick={refresh}>{L.firstPage}</Button>}
           </>
@@ -187,6 +191,7 @@ function Results({ list, scope, zone, generation, reload, revoke }: Props) {
                   ) : msg.common.empty,
                 },
                 { label: T.cols.source, value: <Mono>{open.sourceIp}</Mono> },
+                { label: L.count, value: <CopyText value={String(open.id)} /> },
                 { label: T.requestId, value: open.requestId ? <CopyText value={open.requestId} head={isLongAuditId(open.requestId) ? 8 : undefined} /> : msg.common.empty },
                 { label: T.sign, value: <StatusBadge domain="auditSign" value={open.verificationStatus} /> },
               ]}
