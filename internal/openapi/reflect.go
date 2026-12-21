@@ -188,9 +188,13 @@ func collectStructFields(t reflect.Type, props map[string]any, required, present
 		applyFieldTags(f, propCopy, jsonName, opts, required)
 		props[jsonName] = propCopy
 		// A nil pointer, slice or map encodes as null, so only other kinds
-		// count as always present.
+		// count as always present, unless the field says the code always
+		// fills it (present:"true").
 		switch f.Type.Kind() {
 		case reflect.Pointer, reflect.Slice, reflect.Map, reflect.Interface:
+			if f.Tag.Get("present") == "true" && !opts["omitempty"] {
+				*present = append(*present, jsonName)
+			}
 		default:
 			if !opts["omitempty"] && !opts["omitzero"] {
 				*present = append(*present, jsonName)

@@ -178,13 +178,13 @@ type ReleaseRecord struct {
 	MaxConcurrentDownloads int            `json:"maxConcurrentDownloads,omitempty"`
 	MaxConcurrentInstalls  int            `json:"maxConcurrentInstalls,omitempty"`
 	NodeCount              int            `json:"nodeCount"`
-	Nodes                  []releaseNode  `json:"nodes"`
-	Events                 []releaseEvent `json:"events"`
+	Nodes                  []ReleaseNode  `json:"nodes" present:"true"` // readRelease always fills them
+	Events                 []ReleaseEvent `json:"events" present:"true"`
 	CreatedAt              time.Time      `json:"createdAt"`
 	UpdatedAt              time.Time      `json:"updatedAt"`
 }
 
-type releaseNode struct {
+type ReleaseNode struct {
 	ID              string    `json:"id"`
 	NodeID          string    `json:"nodeId"`
 	NodeName        string    `json:"nodeName"`
@@ -196,7 +196,7 @@ type releaseNode struct {
 	UpdatedAt       time.Time `json:"updatedAt"`
 }
 
-type releaseEvent struct {
+type ReleaseEvent struct {
 	Seq       int64     `json:"seq,string"`
 	TaskID    string    `json:"taskId,omitempty"`
 	NodeID    string    `json:"nodeId,omitempty"`
@@ -230,11 +230,11 @@ func (s *Service) RegisterRoutes(mux *http.ServeMux) {
 	httpx.RegisterAPI(mux, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Request: []byte{}, RequestMediaType: "application/octet-stream", AdditionalMediaTypes: []string{"application/gzip"}, Method: "PUT", Pattern: "/environments/{project}/software-packages/{sha512}", Permission: perm.PermOpsSoftwareWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "上传主机软件包归档文件"}, s.uploadHostSoftwareArchive)
 	httpx.HandleAgentRoute(mux, s.LegacyAgentPrefix, "GET", "/agent/v1/tasks/{task}/software-package", s.downloadHostSoftwareArchive)
 	httpx.RegisterAPI(mux, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: "/environments/{project}/releases", Permission: perm.PermReleaseRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "查询软件发布列表"}, s.listReleases)
-	httpx.RegisterAPI(mux, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: "/environments/{project}/releases", Permission: perm.PermReleaseExecute, Scope: httpx.ScopeApplication, EnvParam: "project", Summary: "发起软件发布", Request: ReleaseInput{}}, s.createRelease)
-	httpx.RegisterAPI(mux, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: "/environments/{project}/releases/{release}", Permission: perm.PermReleaseRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "获取软件发布详情"}, s.getRelease)
-	httpx.RegisterAPI(mux, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{NoRequestBody: true, Method: "POST", Pattern: "/environments/{project}/releases/{release}/cancel", Permission: perm.PermReleaseExecute, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "取消软件发布"}, s.cancelRelease)
-	httpx.RegisterAPI(mux, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: "/environments/{project}/releases/{release}/retry", Permission: perm.PermReleaseExecute, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "重试软件发布失败或已取消节点", Request: ReleaseActionConfirmRequest{}}, s.retryRelease)
-	httpx.RegisterAPI(mux, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: "/environments/{project}/releases/{release}/rollback", Permission: perm.PermReleaseRollback, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "回滚软件发布到上一安装版本", Request: ReleaseActionConfirmRequest{}}, s.rollbackRelease)
+	httpx.RegisterAPI(mux, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Response: ReleaseRecord{}, Method: "POST", Pattern: "/environments/{project}/releases", Permission: perm.PermReleaseExecute, Scope: httpx.ScopeApplication, EnvParam: "project", Summary: "发起软件发布", Request: ReleaseInput{}}, s.createRelease)
+	httpx.RegisterAPI(mux, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Response: ReleaseRecord{}, Method: "GET", Pattern: "/environments/{project}/releases/{release}", Permission: perm.PermReleaseRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "获取软件发布详情"}, s.getRelease)
+	httpx.RegisterAPI(mux, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Response: ReleaseRecord{}, NoRequestBody: true, Method: "POST", Pattern: "/environments/{project}/releases/{release}/cancel", Permission: perm.PermReleaseExecute, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "取消软件发布"}, s.cancelRelease)
+	httpx.RegisterAPI(mux, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Response: ReleaseRecord{}, Method: "POST", Pattern: "/environments/{project}/releases/{release}/retry", Permission: perm.PermReleaseExecute, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "重试软件发布失败或已取消节点", Request: ReleaseActionConfirmRequest{}}, s.retryRelease)
+	httpx.RegisterAPI(mux, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Response: ReleaseRecord{}, Method: "POST", Pattern: "/environments/{project}/releases/{release}/rollback", Permission: perm.PermReleaseRollback, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "回滚软件发布到上一安装版本", Request: ReleaseActionConfirmRequest{}}, s.rollbackRelease)
 	httpx.HandleAgentRoute(mux, s.LegacyAgentPrefix, "POST", "/agent/v1/claim", s.claimReleaseTask)
 	httpx.HandleAgentRoute(mux, s.LegacyAgentPrefix, "POST", agentproto.HeartbeatPath, s.heartbeatReleaseAgent)
 	httpx.HandleAgentRoute(mux, s.LegacyAgentPrefix, "POST", "/agent/v1/inventory", s.RecordAgentInventory)
@@ -249,7 +249,7 @@ type ReleaseScanner interface{ Scan(...any) error }
 
 func readRelease(row ReleaseScanner) (ReleaseRecord, error) {
 	var x ReleaseRecord
-	x.Nodes, x.Events = []releaseNode{}, []releaseEvent{}
+	x.Nodes, x.Events = []ReleaseNode{}, []ReleaseEvent{}
 	err := row.Scan(&x.ID, &x.ProjectID, &x.Name, &x.Application, &x.Environment, &x.ArtifactID, &x.ArtifactName,
 		&x.ArtifactVersion, &x.ConfigVersionID, &x.Status, &x.Operation, &x.SourceReleaseID, &x.CancelRequested, &x.CreatedAt, &x.UpdatedAt, &x.PackageFormat, &x.MaxConcurrentDownloads, &x.MaxConcurrentInstalls)
 	return x, err
@@ -272,7 +272,7 @@ WHERE r.project_id=$1 AND t.release_id=ANY($2) ORDER BY t.queue_seq`, releases[0
 	defer rows.Close()
 	for rows.Next() {
 		var id string
-		var n releaseNode
+		var n ReleaseNode
 		if err := rows.Scan(&id, &n.ID, &n.NodeID, &n.NodeName, &n.Status, &n.Attempt, &n.Progress, &n.Message, &n.ResultUncertain, &n.UpdatedAt); err != nil {
 			return err
 		}
@@ -300,7 +300,7 @@ FROM (SELECT * FROM release_events WHERE release_id=$1 ORDER BY seq DESC LIMIT 5
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var e releaseEvent
+		var e ReleaseEvent
 		if err := rows.Scan(&e.Seq, &e.TaskID, &e.NodeID, &e.Kind, &e.Status, &e.Progress, &e.Message, &e.CreatedAt); err != nil {
 			return err
 		}

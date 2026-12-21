@@ -2732,6 +2732,17 @@ export interface ReleaseConfigUpdateRequest {
   expectedVersion: number;
 }
 
+export interface ReleaseEvent {
+  createdAt: string;
+  kind: string;
+  message: string;
+  nodeId?: string;
+  progress: number;
+  seq: string;
+  status: string;
+  taskId?: string;
+}
+
 export interface ReleaseInput {
   application: string;
   artifactId: string;
@@ -2745,10 +2756,46 @@ export interface ReleaseInput {
   packageFormat?: "executable" | "elasticsearch-tar" | "generic-tar";
 }
 
+export interface ReleaseNode {
+  attempt: number;
+  id: string;
+  message: string;
+  nodeId: string;
+  nodeName: string;
+  progress: number;
+  resultUncertain: boolean;
+  status: string;
+  updatedAt: string;
+}
+
 export interface ReleaseNodeCreateRequest {
   address: string;
   environment: string;
   name: string;
+}
+
+export interface ReleaseRecord {
+  application: string;
+  artifactId: string;
+  artifactName: string;
+  artifactVersion: string;
+  cancelRequested: boolean;
+  configVersionId: string;
+  createdAt: string;
+  environment: string;
+  events: ReleaseEvent[];
+  id: string;
+  maxConcurrentDownloads?: number;
+  maxConcurrentInstalls?: number;
+  name: string;
+  nodeCount: number;
+  nodes: ReleaseNode[];
+  operation: string;
+  packageFormat?: string;
+  projectId: string;
+  sourceReleaseId?: string;
+  status: string;
+  updatedAt: string;
 }
 
 export interface ReportArtifact {

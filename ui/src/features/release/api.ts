@@ -1,7 +1,12 @@
 // 发布与编排分组 API 与 React Query 封装（直连后端 /api/v1/environments/{env}/{releases,changes,workflows,schedules}）。
+import type { ReleaseEvent, ReleaseNode, ReleaseRecord } from "@/api/schema";
 import { useQuery } from "@tanstack/react-query";
 import { api, enc, itemsOf, newIdempotencyKey } from "@/lib/request/client";
 import { envApi } from "@/lib/env";
+
+// U-03: release records use the types generated from the Go structs.
+export type { ReleaseEvent, ReleaseRecord };
+export type ReleaseNodeTask = ReleaseNode;
 
 export const releaseKeys = {
   releases: (env: string) => [env, "release", "releases"] as const,
@@ -111,52 +116,6 @@ export interface ReleaseInput {
   maxConcurrentDownloads?: number;
   maxConcurrentInstalls?: number;
   confirmEnvironment?: string;
-}
-
-export interface ReleaseNodeTask {
-  id: string;
-  nodeId: string;
-  nodeName: string;
-  status: string;
-  attempt: number;
-  progress: number;
-  message: string;
-  resultUncertain: boolean;
-  updatedAt: string;
-}
-
-export interface ReleaseEvent {
-  seq: string;
-  taskId?: string;
-  nodeId?: string;
-  kind: string;
-  status: string;
-  progress: number;
-  message: string;
-  createdAt: string;
-}
-
-export interface ReleaseRecord {
-  id: string;
-  projectId: string;
-  name: string;
-  application: string;
-  environment: string;
-  artifactId: string;
-  artifactName: string;
-  artifactVersion: string;
-  configVersionId: string;
-  status: string;
-  operation: string;
-  sourceReleaseId?: string;
-  cancelRequested: boolean;
-  maxConcurrentDownloads?: number;
-  maxConcurrentInstalls?: number;
-  nodeCount: number;
-  nodes: ReleaseNodeTask[];
-  events: ReleaseEvent[];
-  createdAt: string;
-  updatedAt: string;
 }
 
 export const useRelease = (env: string, id: string | undefined) =>
