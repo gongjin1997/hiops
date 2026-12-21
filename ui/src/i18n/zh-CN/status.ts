@@ -99,7 +99,7 @@ export const status = {
     succeeded: "成功", success: "成功", failed: "失败", fail: "失败",
   },
   /** 主机使用登记 */
-  resourceRequest: { requested: "已提交", assigned: "使用中", returned: "已归还", withdrawn: "已撤回", rejected: "已关闭" },
+  resourceRequest: { requested: "待审批", assigned: "使用中", returned: "已归还", withdrawn: "已撤回", rejected: "已驳回" },
   /** 账号 */
   account: { active: "正常", must_change: "须改密", pending: "须改密", locked: "已锁定", disabled: "已停用" },
   /** 访问令牌健康状态 */

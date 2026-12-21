@@ -56,6 +56,7 @@ export const audit = {
     "node.salt.inspect": "节点 Salt 巡检",
     "cmdb.host.create": "新建主机",
     "cmdb.host.retire": "退役主机",
+    "cmdb.host.unretire": "恢复使用主机",
     "cmdb.host.delete": "删除主机",
     "cmdb.host.lifecycle.planned": "主机设为规划中",
     "cmdb.host.lifecycle.active": "主机设为使用中",

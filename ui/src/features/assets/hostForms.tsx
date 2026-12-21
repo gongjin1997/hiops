@@ -182,7 +182,7 @@ export function HostActionModal({ env, host, action, stale, onClose }: Props) {
       return U.registered;
     }
     if (action.kind === "lifecycle" || action.kind === "retire") {
-      await setHostLifecycle(env, host.id, action.kind === "retire" ? "retired" : action.to, reason);
+      await setHostLifecycle(env, host.id, action.kind === "retire" ? "retired" : action.to, reason, host.revision);
       return H.lifecycleDone;
     }
     await closeHostUse(env, host.id, action.record, action.kind === "withdraw" ? U.giveBackReason : reason);
