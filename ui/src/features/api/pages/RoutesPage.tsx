@@ -67,7 +67,7 @@ function RoutersTab({ env, canWrite }: { env: string; canWrite: boolean }) {
 
   const columns: Column<GatewayRouter>[] = [
     { key: "name", title: RT.routers.cols.name, render: (_, r) => <span className={s.strong}>{r.name}</span> },
-    { key: "urlType", title: RT.routers.cols.urlType, width: 100, render: (_, r) => <Tag variant="outlined"><Mono>{r.urlType}</Mono></Tag> },
+    { key: "urlType", title: RT.routers.cols.urlType, width: 116, render: (_, r) => <Tag variant="outlined"><Mono>{r.urlType}</Mono></Tag> },
     { key: "domain", title: RT.routers.cols.domain, render: (_, r) => <Mono>{r.domainName}</Mono> },
     { key: "isDefault", title: RT.routers.cols.isDefault, width: 96, render: (_, r) => (r.isDefault ? <Tag>{A.common.yes}</Tag> : msg.common.empty) },
     { key: "status", title: RT.routers.cols.status, width: 96, render: (_, r) => <StatusDot tone={r.enabled ? "success" : "neutral"}>{r.enabled ? A.common.enabled : A.common.disabled}</StatusDot> },

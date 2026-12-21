@@ -4,6 +4,7 @@ import { api, enc, requestRaw, type Query } from "@/lib/request/client";
 import { envApi } from "@/lib/env";
 import { currentSiteTimezone } from "@/lib/format/site";
 import { rangeToQuery } from "@/foundation";
+import type { CallerBinding } from "./caller";
 import M from "./gatewayMessages.json";
 
 /** 转发到上游的调用在响应头里带调用记录编号（internal/httpx 的 CanonicalCallIDHeader）；平台直接拒绝的请求没有。 */
@@ -191,7 +192,7 @@ export function useGatewayRules(env: string, enabled = true) {
 }
 
 export function readRule(env: string, id: string, signal: AbortSignal) {
-  return api.get<{ rule: GatewayRule; monitor?: GatewayMonitorStats }>(envApi(env, `/gateway/rules/${enc(id)}`),
+  return api.get<CallerBinding & { rule: GatewayRule; monitor?: GatewayMonitorStats }>(envApi(env, `/gateway/rules/${enc(id)}`),
     { signal, expectedStatus: 200, get skipAuthRedirect() { return signal.aborted; } });
 }
 
