@@ -24,6 +24,7 @@ import (
 	"hiops/internal/delivery/artifact"
 	"hiops/internal/delivery/engineering"
 	"hiops/internal/delivery/k8s"
+	"hiops/internal/delivery/kitting"
 	"hiops/internal/delivery/parameter"
 	"hiops/internal/delivery/site"
 	"hiops/internal/delivery/version"
@@ -1616,6 +1617,16 @@ func (s *Server) buildHandler() http.Handler {
 		LegacyAPIV1Prefix: legacyAPIV1Prefix,
 		ProjectAuth:       iamSvc.Project,
 	}.RegisterRoutes(m)
+	kitting.ImageAPI{
+		ProjectAuth: iamSvc.Project,
+		Open: func(ctx context.Context, env string) (*sql.DB, wire.Options, error) {
+			target, err := s.platformServer().OpenEnvironment(ctx, env)
+			if err != nil {
+				return nil, wire.Options{}, err
+			}
+			return target.DB, target.EnvironmentService().RegistryDeliveryOptions(), nil
+		},
+	}.RegisterRoutes(m, s.routes)
 	s.WorkflowService().RegisterRoutes(m)
 	deployapi.NewService(deployapi.Options{
 		ConfigCredentialKey: s.options.Delivery.CredentialKey,
