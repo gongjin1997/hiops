@@ -172,6 +172,10 @@ describe("DEF-FE-03：发布详情终态停 SSE、续读游标、节点标识与
     expect(await screen.findByText(L.live)).toBeTruthy();
     expect(screen.getByRole("log").textContent).toContain("节点完成 · 成功 100%");
     expect(screen.getByRole("log").textContent).toContain("节点安装完成");
+    // R-19：流上收到进度事件就刷新一次详情，不再靠 3 秒轮询
+    const detailReads = () => vi.mocked(fetch).mock.calls.filter(([u]) => new URL(String(u), "http://localhost").pathname.endsWith("/releases/rel-1")).length;
+    const before = detailReads();
+    await waitFor(() => expect(detailReads()).toBe(before + 1));
 
     // 转为终态 succeeded 后，自动断开 SSE、清除“正在接收事件”，且已收流事件继续保留
     await act(async () => {
