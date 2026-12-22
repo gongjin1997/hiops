@@ -2,7 +2,7 @@
 // 这里只放组件库没有的组合件，全部由 antd 组件加设计令牌拼成；页面只从 "@/foundation" 引入，不引入子路径。
 
 // 布局：卡片、并排、分栏、页签
-export { LogPane, Panel, PanelRow, PanelColumn, PaneFill, PaneSection, SplitPanel, SectionTitle, SubTabs, tabItems } from "./layout/Panel";
+export { LogPane, Panel, PanelRow, PanelColumn, PaneFill, PaneSection, SplitPanel, SectionTitle, SubTabs } from "./layout/Panel";
 export type { PanelProps, PanelTab, SplitPanelProps } from "./layout/Panel";
 
 // 展示：按钮、状态、文本、描述列表、统计卡、进度
@@ -16,12 +16,12 @@ export type { DescItem, DescriptionListProps, SegmentPart } from "./display/Info
 // 反馈：提示条、请求错误、状态页、确认、权限守卫
 export { Notice } from "./feedback/Notice";
 export type { NoticeProps, NoticeType } from "./feedback/Notice";
-export { internalError, renderErrorText } from "./feedback/RequestError";
+export { internalError } from "./feedback/RequestError";
 export { BlockState, EmptyState, ErrorState, ForbiddenState, NoMatchState, PageLoading, PageState } from "./feedback/States";
 export type { PageStateKind } from "./feedback/States";
 export { ConfirmProvider, useConfirm } from "./feedback/Confirm";
 export type { ConfirmOptions } from "./feedback/Confirm";
-export { useExecConfirm, withConfirm } from "./feedback/ExecConfirm";
+export { useExecConfirm } from "./feedback/ExecConfirm";
 export type { ExecConfirmOptions } from "./feedback/ExecConfirm";
 export { NotFound, ObjectGone, RequirePerm } from "./feedback/Guard";
 
@@ -48,7 +48,7 @@ export type { BatchAction, DataTableProps, QueryLike } from "./table/DataTable";
 export { TIME_WIDTH } from "./table/columns";
 export type { Column } from "./table/columns";
 export type { Density } from "./table/prefs";
-export { NameLink, RowActionButton, RowActions, actionMenuItems } from "./table/RowActions";
+export { NameLink, RowActionButton, RowActions } from "./table/RowActions";
 export { rowExpansion } from "./table/rowExpansion";
 export type { RowActionDef } from "./table/RowActions";
 export { FilterSelect, RefreshButton, SearchInput, Toolbar, UpdatedAt } from "./toolbar/Toolbar";
