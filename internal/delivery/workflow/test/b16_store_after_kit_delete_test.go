@@ -19,7 +19,6 @@ import (
 	"hiops/internal/delivery/site"
 	"hiops/internal/delivery/version"
 	"hiops/internal/delivery/workflow"
-	"hiops/internal/httpx"
 	"hiops/internal/testkit/sampleproduct"
 )
 
@@ -272,22 +271,31 @@ spec:
 		"name": "b14-patch-upgrade", "product": "b14-prod", "scenario": workflow.ScenarioUpgrade, "targetVersionId": v2.ID,
 	}, http.StatusCreated, &pUpg)
 	planPath := base + "/delivery/projects/" + pUpg.ID + "/actions/plan"
-	rejectPlan := func(code string) {
+	// D-11: a service the planner cannot execute is marked on its own rows; the
+	// rest of the plan is generated and start is refused until it is fixed or skipped.
+	rejectPlan := func(issue string) {
 		t.Helper()
-		var result workflowGateResponse
-		h.API(http.MethodPost, planPath, map[string]any{}, http.StatusUnprocessableEntity, &result)
-		v := result.Error.Details.Violations
-		if result.Error.Code != httpx.ErrCodeGateUnsatisfied || len(v) != 1 || v[0].Gate != "k8s_manifest" || v[0].Code != code || v[0].Target != "web-k8s" {
-			t.Fatalf("expected web-k8s manifest rejection %s, got %+v", code, result)
+		var marked workflow.DeliveryPlan
+		h.API(http.MethodPost, planPath, map[string]any{}, http.StatusOK, &marked)
+		var webIssue string
+		others := 0
+		for _, it := range marked.Items {
+			if it.ServiceName == "web-k8s" {
+				webIssue = it.PlanIssue
+			} else if it.PlanIssue == "" {
+				others++
+			}
 		}
-		var unchanged bool
-		if err := h.DB.QueryRow(`SELECT status='draft' AND plan_digest='' AND NOT plan_frozen
- AND NOT EXISTS (SELECT 1 FROM delivery_v2_plan_items WHERE project_id=$1)
- FROM delivery_v2_projects WHERE id=$1`, pUpg.ID).Scan(&unchanged); err != nil || !unchanged {
-			t.Fatalf("plan persisted after rejection %s, err=%v", code, err)
+		if !strings.Contains(webIssue, issue) || others == 0 {
+			t.Fatalf("expected only web-k8s marked with %q, got issue=%q unmarked=%d", issue, webIssue, others)
+		}
+		resp := h.DoRaw(http.MethodPost, base+"/delivery/projects/"+pUpg.ID+"/actions/start", map[string]any{}, nil)
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusUnprocessableEntity {
+			t.Fatalf("start with a marked plan row: HTTP %d, want 422", resp.StatusCode)
 		}
 	}
-	rejectPlan("K8S_MANIFEST_REVISION_MISSING")
+	rejectPlan("尚未在当前环境建立已采用的容器清单修订")
 
 	// Binding the service proposes the target version's stored manifest. Only adoption activates it.
 	h.API(http.MethodPut, base+"/site/plan", map[string]any{
@@ -306,8 +314,8 @@ spec:
 		t.Fatal("expected the pending web-k8s revision from the 1.0.1 version store")
 	}
 	// D-12: a pending proposal does not block by itself; with no adopted
-	// revision yet the plan names the missing revision and the proposal.
-	rejectPlan("K8S_MANIFEST_REVISION_MISSING")
+	// revision yet the row names the missing revision and the proposal.
+	rejectPlan("待确认提议")
 	var adopted k8s.ManifestRevision
 	h.API(http.MethodPost, revisionsPath+"/"+proposal.ID+"/adopt", map[string]any{}, http.StatusOK, &adopted)
 	if adopted.Status != k8s.RevisionStatusActive || adopted.ID != proposal.ID || adopted.Content != k8sV2 {

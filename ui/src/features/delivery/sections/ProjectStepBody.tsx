@@ -349,6 +349,8 @@ const versionChange = (r: PlanRow) =>
   r.fromVersion && r.targetVersion && r.fromVersion !== r.targetVersion ? D.precheck.versionChange(r.fromVersion, r.targetVersion) : r.targetVersion || r.fromVersion || "";
 
 // 下线项的版本和脚本始终和主机一起保留：来源和说明连成一行，悬停看全文
+// D-11：有计划问题、还没跳过的行。
+const openIssue = (r: PlanRow) => !!r.planIssue && r.executionStatus !== "skipped" && r.action !== "skip" && !r.waived;
 const remarkText = (r: PlanRow) => [r.source, r.remark].filter(Boolean).join(msg.common.titleSep);
 const planNote: Column<PlanRow> = {
   key: "remark", title: D.run.cols.remark, render: (_, r) => <OneLine value={remarkText(r)} />,
@@ -411,6 +413,7 @@ function PrecheckStep({ env, project, canWrite, canExec, scope }: Pick<StepBodyP
         />
       )}
       <PlanWarnings project={project} />
+      {rows.some(openIssue) && <Notice type="error">{D.precheck.planIssueNotice(rows.filter(openIssue).length)}</Notice>}
       {(project.reinstallItems ?? []).length > 0 && (
         <Notice type="warning">{D.detail.reinstallNotice((project.reinstallItems ?? []).length, project.reinstallItems ?? [])}</Notice>
       )}
@@ -425,7 +428,8 @@ function PrecheckStep({ env, project, canWrite, canExec, scope }: Pick<StepBodyP
           { ...planColumns[2], width: 96 },
           // 计划预览要看得到每一项会执行哪个脚本：没有其他说明时写“执行脚本 …”
           { ...planNote, title: D.precheck.planCols.reason,
-            render: (_, r) => <OneLine value={remarkText(r) || (r.scriptName ? D.precheck.scriptNote(r.scriptName) : "")} /> },
+            render: (_, r) => openIssue(r) ? <span className={s.planIssue}><OneLine value={D.precheck.planIssue(r.planIssue ?? "")} /></span>
+              : <OneLine value={remarkText(r) || (r.scriptName ? D.precheck.scriptNote(r.scriptName) : "")} /> },
         ]}
         data={rows}
         rowKey={(r) => r.id}

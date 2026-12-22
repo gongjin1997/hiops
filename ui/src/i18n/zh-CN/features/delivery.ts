@@ -226,6 +226,8 @@ export const delivery = {
     planCols: { seq: "顺序", tier: "层级", service: "服务", depends: "层内依赖", target: "目标", action: "动作", diff: "版本差异", script: "执行脚本", template: "模板", artifact: "制品摘要", from: "现网版本", to: "目标版本", version: "版本", reason: "说明" },
     versionChange: (from: string, to: string) => `${from} → ${to}`,
     scriptNote: (name: string) => `执行脚本 ${name}`,
+    planIssue: (issue: string) => `不能执行：${issue}`,
+    planIssueNotice: (n: number) => `${n} 个计划项不能执行，修好后重新规划，或跳过这些计划项后才能启动。`,
     rollout: "分批策略",
     planEmpty: "还没有生成计划",
     planEmptyDesc: "执行检查前先生成计划：按场景、目标版本、现网台账和部署规划算出每个服务的动作。",
