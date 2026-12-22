@@ -356,7 +356,7 @@ func (a *agent) RecoverActivation(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	policy, ok := a.Services[serviceKey{j.Application, j.Environment}]
+	policy, ok := a.policies()[serviceKey{j.Application, j.Environment}]
 	if !ok || j.Policy != PolicyHash(policy) {
 		return errors.New("恢复激活前须提供原本地服务策略")
 	}

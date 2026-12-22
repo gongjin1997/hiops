@@ -24,7 +24,7 @@ type installedServiceController interface {
 }
 
 func (a *agent) HasInstalledServicePolicies() bool {
-	for _, policy := range a.Services {
+	for _, policy := range a.policies() {
 		if policy.Package != nil && len(SoftwareExecutablePaths(policy.Package.Format)) != 0 {
 			return true
 		}
@@ -50,7 +50,7 @@ func (a *agent) ApplyInstalledService(ctx context.Context, item *agentproto.Life
 		return out
 	}
 
-	policy, ok := a.Services[serviceKey{item.Application, item.Environment}]
+	policy, ok := a.policies()[serviceKey{item.Application, item.Environment}]
 	if !ok || policy.Package == nil || policy.Package.Format != item.Installed.PackageFormat {
 		return fail(agentproto.ReasonPolicyUnavailable)
 	}
