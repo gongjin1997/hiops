@@ -147,3 +147,87 @@ func TestIdleClaimListsPendingWorkPostgres(t *testing.T) {
 		t.Fatalf("queued lifecycle and probe: pending = %v", got)
 	}
 }
+
+// TestNodeClaimSkipsTaskNotReadyYetPostgres checks R-12: a queued task that
+// waits for its retry time no longer holds back another application's release
+// on the same node, while a later release of the same application still waits.
+func TestNodeClaimSkipsTaskNotReadyYetPostgres(t *testing.T) {
+	dsn := os.Getenv(testkit.DatabaseEnv)
+	if dsn == "" {
+		t.Skip("requires isolated Postgres")
+	}
+	db := testkit.FreshDB(t, dsn)
+	srv, err := app.New(t.Context(), db, app.Options{EnvironmentDSN: dsn, AdminPassword: rand.Text() + "-Aa2"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+	token := rand.Text()
+	if _, err = db.Exec(`INSERT INTO node_agents(id,project_id,name,environment,address,token_hash,last_seen) VALUES
+ ('n1','main','n1','staging','192.0.2.20',$1,now())`, release.ReleaseHash([]byte(token))); err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range []struct{ id, app string }{{"rel-a1", "app-a"}, {"rel-a2", "app-a"}, {"rel-b", "app-b"}} {
+		if _, err = db.Exec(`INSERT INTO release_records(id,project_id,name,application,environment,artifact_id,artifact_name,artifact_version,
+ artifact_filename,artifact_sha256,artifact_size,config_version_id,config_content,config_sha256,status,operation,requested_by)
+ VALUES ($1,'main',$1,$2,'staging','pkg-1','pkg','1','file',repeat('a',64),1,'cfg','',repeat('b',64),'queued','deploy','initial-admin')`, r.id, r.app); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// rel-a1 waits for its retry time; rel-a2 is the same application behind it.
+	if _, err = db.Exec(`INSERT INTO release_tasks(id,release_id,node_id,node_name,status,attempt,expires_at,available_at) VALUES
+ ('t-a1','rel-a1','n1','n1','queued',1,now()+interval '10 minutes',now()+interval '5 minutes')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Exec(`INSERT INTO release_tasks(id,release_id,node_id,node_name,status,attempt,expires_at) VALUES
+ ('t-a2','rel-a2','n1','n1','queued',0,now()+interval '10 minutes')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Exec(`INSERT INTO release_tasks(id,release_id,node_id,node_name,status,attempt,expires_at) VALUES
+ ('t-b','rel-b','n1','n1','queued',0,now()+interval '10 minutes')`); err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(srv.Handler(nil))
+	defer ts.Close()
+	claim := func() string {
+		req, _ := http.NewRequestWithContext(t.Context(), http.MethodPost, ts.URL+"/agent/v1/claim", nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("X-Node-ID", "n1")
+		res, err := ts.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		var body struct {
+			Work *struct {
+				ReleaseID string `json:"releaseId"`
+			} `json:"work"`
+		}
+		if err := json.NewDecoder(res.Body).Decode(&body); err != nil || res.StatusCode != http.StatusOK {
+			t.Fatalf("claim: HTTP %d err=%v", res.StatusCode, err)
+		}
+		if body.Work == nil {
+			return ""
+		}
+		return body.Work.ReleaseID
+	}
+	if got := claim(); got != "rel-b" {
+		t.Fatalf("R-12: node should take the other application's release, got %q", got)
+	}
+	// One release task at a time per node: with rel-b running nothing else is handed out.
+	if got := claim(); got != "" {
+		t.Fatalf("R-12: node already running a task got another one: %q", got)
+	}
+	if _, err := db.Exec(`UPDATE release_tasks SET status='succeeded' WHERE id='t-b'`); err != nil {
+		t.Fatal(err)
+	}
+	if got := claim(); got != "" {
+		t.Fatalf("R-12: rel-a2 must wait behind rel-a1 of the same application, got %q", got)
+	}
+	if _, err := db.Exec(`UPDATE release_tasks SET available_at=now() WHERE id='t-a1'`); err != nil {
+		t.Fatal(err)
+	}
+	if got := claim(); got != "rel-a1" {
+		t.Fatalf("R-12: rel-a1 should be taken once it is ready, got %q", got)
+	}
+}

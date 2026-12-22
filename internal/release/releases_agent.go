@@ -251,6 +251,10 @@ func (s *Service) takeReleaseTask(ctx context.Context, tx *sql.Tx, agent Release
 			return nil, err
 		}
 	}
+	// R-12: the node takes the first task it can start now. A task waiting for
+	// its retry time or for its release's install cap no longer holds back other
+	// releases. Tasks of one application still go in queue order, and a node
+	// still runs one release task at a time.
 	var work releaseWork
 	var status, installedTask, expectedTask, previous string
 	var available, uncertain bool
@@ -263,8 +267,16 @@ COALESCE(i.task_id,''),COALESCE(t.expected_task_id,''),COALESCE(i.release_id,'')
 t.result_uncertain AND (r.cancel_requested OR t.expires_at<=clock_timestamp() OR t.attempt >= $4),r.package_format,r.max_concurrent_installs
 FROM release_tasks t JOIN release_records r ON r.id=t.release_id
 LEFT JOIN release_installations i ON i.node_id=t.node_id AND i.application=r.application AND i.environment=r.environment
-WHERE t.node_id=$1 AND r.project_id=$2 AND r.environment=$3 AND t.status IN ('queued','running')
-ORDER BY t.queue_seq LIMIT 1`, agent.ID, agent.Project, agent.Environment, maxReleaseAttempts).
+WHERE t.node_id=$1 AND r.project_id=$2 AND r.environment=$3 AND t.status='queued' AND t.available_at<=clock_timestamp()
+AND ($5 OR r.package_format='')
+AND (r.max_concurrent_installs<=0 OR r.cancel_requested OR
+ (SELECT count(*) FROM release_tasks c WHERE c.release_id=r.id AND c.status='running') < r.max_concurrent_installs)
+AND NOT EXISTS (SELECT 1 FROM release_tasks e JOIN release_records er ON er.id=e.release_id
+ WHERE e.node_id=t.node_id AND er.project_id=r.project_id AND er.environment=r.environment AND er.application=r.application
+ AND e.status IN ('queued','running') AND e.queue_seq<t.queue_seq)
+AND NOT EXISTS (SELECT 1 FROM release_tasks b JOIN release_records br ON br.id=b.release_id
+ WHERE b.node_id=t.node_id AND br.project_id=r.project_id AND br.environment=r.environment AND b.status='running')
+ORDER BY t.queue_seq LIMIT 1`, agent.ID, agent.Project, agent.Environment, maxReleaseAttempts, softwareInstall).
 		Scan(&work.ReleaseID, &work.TaskID, &work.Attempt, &work.Application, &work.Environment, &work.ArtifactID, &work.Filename, &work.SHA256, &work.Size,
 			&work.Config, &work.ConfigSHA256, &work.Cancel, &status, &available, &uncertain, &installedTask, &expectedTask, &previous, &work.Reconcile, &work.PackageFormat, &maxConcInstalls)
 	if errors.Is(err, sql.ErrNoRows) || err == nil && (status != "queued" || !available || work.PackageFormat != "" && !softwareInstall) {
