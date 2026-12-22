@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"os"
@@ -12,9 +13,17 @@ import (
 )
 
 func main() {
-	outPath := flag.String("out", "ui/src/api/schema.d.ts", "output TypeScript declaration path")
+	jsonOutput := flag.Bool("openapi", false, "write OpenAPI 3.1 JSON to stdout instead of generating TypeScript")
+	outPath := flag.String("out", "", "output TypeScript declaration path (default ui/src/api/schema.d.ts)")
 	checkOnly := flag.Bool("check", false, "verify output file matches generated types without modifying it")
 	flag.Parse()
+	if flag.NArg() != 0 || (*jsonOutput && (*checkOnly || *outPath != "")) {
+		flag.Usage()
+		os.Exit(2)
+	}
+	if *outPath == "" {
+		*outPath = "ui/src/api/schema.d.ts"
+	}
 
 	doc := app.CollectOpenAPIDocument()
 	if typos := openapi.CheckISS24Typos(doc); len(typos) > 0 {
@@ -22,6 +31,15 @@ func main() {
 			fmt.Fprintln(os.Stderr, "ISS-24 typo:", t)
 		}
 		os.Exit(1)
+	}
+	if *jsonOutput {
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		if err := enc.Encode(doc); err != nil {
+			fmt.Fprintf(os.Stderr, "genapitypes: encode OpenAPI: %v\n", err)
+			os.Exit(1)
+		}
+		return
 	}
 	generated := []byte(openapi.GenerateTypeScript(doc))
 
