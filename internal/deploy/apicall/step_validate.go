@@ -682,7 +682,7 @@ func ValidateStepInput(in StepInput, ctx ValidationContext, path, label string, 
 	// 7. receiveParams (key/value limits, dedup, anti-credential).
 	validateReceiveParams(in.ReceiveParams, &norm, add)
 
-	// 8. TimeoutSeconds vs MaxRequestTimeoutSeconds (30s) and PolicyTimeoutSeconds.
+	// 8. TimeoutSeconds vs MaxRequestTimeoutSeconds (300s) and PolicyTimeoutSeconds.
 	validateTimeout(in, ctx.PolicyTimeoutSeconds, &norm, add)
 
 	// 9. Response expectations: successCode, successTexts, outParam.
@@ -1160,11 +1160,11 @@ func validateReceiveParams(params []StepParam, norm *NormalizedStepInput, add fu
 
 func validateTimeout(in StepInput, policyTimeoutSeconds int, norm *NormalizedStepInput, add func(string, string)) {
 	if in.explicitTimeout && in.TimeoutSeconds <= 0 {
-		add("timeoutSeconds", "接口请求超时时间须为 1 至 30 秒")
+		add("timeoutSeconds", "接口请求超时时间须为 1 至 300 秒")
 		return
 	}
 	if in.TimeoutSeconds < 0 || in.TimeoutSeconds > MaxRequestTimeoutSeconds {
-		add("timeoutSeconds", "接口请求超时时间须为 1 至 30 秒")
+		add("timeoutSeconds", "接口请求超时时间须为 1 至 300 秒")
 		return
 	}
 	if in.TimeoutSeconds == 0 {

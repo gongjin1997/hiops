@@ -123,7 +123,7 @@ export function validateRequest(step: TemplateStep, index: number, data: Request
     JSON.stringify(Object.fromEntries(rows.map(r => [r.key, r.value])));
   if (bytes(size) > 65536) add("bodyFields", L.tooLong);
   const timeout = data.timeoutSeconds;
-  if (timeout !== undefined && (!Number.isInteger(timeout) || timeout < 1 || timeout > Math.min(30, step.policy?.timeoutSeconds || 30))) add("timeoutSeconds", L.badTimeout);
+  if (timeout !== undefined && (!Number.isInteger(timeout) || timeout < 1 || timeout > Math.min(300, step.policy?.timeoutSeconds || 300))) add("timeoutSeconds", L.badTimeout);
   if (data.successCode && !/^[1-5]\d{2}$/.test(data.successCode)) add("successCode", L.badCode);
   const texts = data.successTexts ?? [];
   if (texts.length > 16) add("successTexts", L.limit);

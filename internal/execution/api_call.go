@@ -12,6 +12,11 @@ import (
 // A user-supplied generic execution cannot resubmit a previously sealed step.
 const APICallType = "sendAPI"
 
+// MaxAPICallSeconds bounds one platform API request. The scheduler renews the
+// advancing worker's lease while the request is in flight, so a slow endpoint
+// does not hand the run to another worker.
+const MaxAPICallSeconds = 300
+
 func checkAPIAdmission(r CreateRunRequest) error {
 	for _, s := range r.Steps {
 		if strings.TrimSpace(s.ExecutorType) != APICallType {
@@ -19,7 +24,7 @@ func checkAPIAdmission(r CreateRunRequest) error {
 		}
 		if !s.PreparedAPI || r.Kind != KindTemplate || r.Actor == "" || r.SourceRef == "" ||
 			(r.ActorType != "user" && r.ActorType != "personal_token") || s.Policy.RetryCount != 0 ||
-			s.Policy.TimeoutSeconds <= 0 || s.Policy.TimeoutSeconds > 30 || s.Policy.FailureTolerancePercent != 0 || s.Policy.EffectiveOnFailure() != OnFailureFail {
+			s.Policy.TimeoutSeconds <= 0 || s.Policy.TimeoutSeconds > MaxAPICallSeconds || s.Policy.FailureTolerancePercent != 0 || s.Policy.EffectiveOnFailure() != OnFailureFail {
 			return runRejection{errors.New("接口调用仅接受部署预检后的单次平台请求")}
 		}
 	}
