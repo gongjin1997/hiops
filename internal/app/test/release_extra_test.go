@@ -217,7 +217,7 @@ func TestReleaseTransactionsPostgres(t *testing.T) {
 		if err := lockReleaseProject(ctx, tx, identity.Project); err != nil {
 			t.Fatal(err)
 		}
-		result, err := updateReleaseReport(ctx, tx, identity, work.TaskID, releaseTaskReport{LeaseToken: work.LeaseToken, Status: status, Progress: progress, Message: "fixture"})
+		result, err := s.ReleaseService().UpdateReleaseReport(ctx, tx, identity, work.TaskID, releaseTaskReport{LeaseToken: work.LeaseToken, Status: status, Progress: progress, Message: "fixture"})
 		if err != nil {
 			return err
 		}
@@ -262,8 +262,15 @@ func TestReleaseTransactionsPostgres(t *testing.T) {
 	if err := db.QueryRowContext(ctx, `SELECT expires_at>clock_timestamp()+interval '40 minutes' FROM release_tasks WHERE release_id=$1`, waiting).Scan(&extended); err != nil || !extended {
 		t.Fatalf("queued task on a polling node kept its old expiry: %v %v", extended, err)
 	}
+	// D-19: a finished release on a host tracked in the delivery inventory is
+	// recorded through the inventory's single entry point, once per report.
+	exec(`INSERT INTO delivery_live_inventory(env_id,service_name,target_key) VALUES('main','demo','node one')`)
 	requireReport(a, "succeeded", 100)
 	requireReport(a, "succeeded", 100)
+	var recorded int
+	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM delivery_live_inventory_events WHERE env_id='main' AND target_key='node one' AND source_kind='release' AND run_id=$1`, first).Scan(&recorded); err != nil || recorded != 1 {
+		t.Fatalf("release inventory event: %d %v", recorded, err)
+	}
 	view, err := s.ReleaseService().ReadReleaseDetail(ctx, "main", first)
 	if err != nil || view.Status != "succeeded" || view.ArtifactName != "fixture artifact" || view.ArtifactVersion != "one" || view.NodeCount != 1 || view.Nodes[0].NodeName != "node one" {
 		t.Fatalf("unexpected detail: %+v, %v", view, err)

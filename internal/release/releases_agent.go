@@ -516,7 +516,7 @@ func (s *Service) reportReleaseTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
-	answer, err := updateReleaseReport(ctx, tx, agent, r.PathValue("task"), report)
+	answer, err := updateReleaseReport(ctx, tx, agent, r.PathValue("task"), report, s.RecordInventoryChangeTx)
 	if err == nil {
 		err = tx.Commit()
 	}
@@ -527,7 +527,7 @@ func (s *Service) reportReleaseTask(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, answer)
 }
 
-func updateReleaseReport(ctx context.Context, tx *sql.Tx, agent ReleaseAgentIdentity, task string, report releaseTaskReport) (releaseAgentView, error) {
+func updateReleaseReport(ctx context.Context, tx *sql.Tx, agent ReleaseAgentIdentity, task string, report releaseTaskReport, recordInventory inventoryRecorder) (releaseAgentView, error) {
 	var result releaseAgentView
 	var release, current, application, currentMessage string
 	var attempt, progress int
@@ -594,33 +594,17 @@ WHERE release_installations.queue_seq <= EXCLUDED.queue_seq`, agent.ID, applicat
 		if _, err := tx.ExecContext(ctx, `INSERT INTO release_receipts(task_id,attempt,receipt_hash) VALUES($1,$2,$3) ON CONFLICT DO NOTHING`, task, attempt, fingerprint); err != nil {
 			return result, err
 		}
-		// B09: Record external change event in the SAME transaction if this node is tracked in delivery_live_inventory.
-		if next != "cancelled" {
-			var hasInvTables bool
-			if qerr := tx.QueryRowContext(ctx, `SELECT to_regclass('delivery_live_inventory') IS NOT NULL AND to_regclass('delivery_live_inventory_events') IS NOT NULL`).Scan(&hasInvTables); qerr != nil {
+		// B09: record the change in the same transaction when the host is tracked in the delivery inventory.
+		if next != "cancelled" && recordInventory != nil {
+			var hostName, releaseActor string
+			if qerr := tx.QueryRowContext(ctx, `SELECT coalesce(name,'') FROM node_agents WHERE id=$1`, agent.ID).Scan(&hostName); qerr != nil && !errors.Is(qerr, sql.ErrNoRows) {
 				return result, qerr
 			}
-			if hasInvTables {
-				var hostName, releaseActor string
-				if qerr := tx.QueryRowContext(ctx, `SELECT coalesce(name,'') FROM node_agents WHERE id=$1`, agent.ID).Scan(&hostName); qerr != nil && !errors.Is(qerr, sql.ErrNoRows) {
-					return result, qerr
-				}
-				if qerr := tx.QueryRowContext(ctx, `SELECT coalesce(requested_by,'') FROM release_records WHERE id=$1`, release).Scan(&releaseActor); qerr != nil && !errors.Is(qerr, sql.ErrNoRows) {
-					return result, qerr
-				}
-				if strings.TrimSpace(hostName) != "" {
-					var tracked bool
-					if qerr := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM delivery_live_inventory WHERE env_id=$1 AND target_key=$2)`, agent.Project, hostName).Scan(&tracked); qerr != nil {
-						return result, qerr
-					}
-					if tracked {
-						summary := "发布 " + application + " (" + next + ")"
-						if _, ierr := tx.ExecContext(ctx, `INSERT INTO delivery_live_inventory_events(id, env_id, target_key, source_kind, run_id, summary, actor, at)
-VALUES($1,$2,$3,'release',$4,$5,$6,now())`, store.UID(), agent.Project, hostName, release, summary, releaseActor); ierr != nil {
-							return result, ierr
-						}
-					}
-				}
+			if qerr := tx.QueryRowContext(ctx, `SELECT coalesce(requested_by,'') FROM release_records WHERE id=$1`, release).Scan(&releaseActor); qerr != nil && !errors.Is(qerr, sql.ErrNoRows) {
+				return result, qerr
+			}
+			if err := recordInventory(ctx, tx, agent.Project, hostName, "release", release, "发布 "+application+" ("+next+")", releaseActor); err != nil {
+				return result, err
 			}
 		}
 	}

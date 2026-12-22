@@ -953,6 +953,9 @@ func (s *Server) ReleaseService() *release.Service {
 			return node.RequireHostsInEnvironment(ctx, tx, envID, hosts)
 		},
 		OpenObjectStoreArtifact: s.platformServer().openObjectStoreArtifact,
+		RecordInventoryChangeTx: func(ctx context.Context, tx *sql.Tx, envID, targetKey, sourceKind, runID, summary, actor string) error {
+			return s.SiteService().RecordExternalChangeIfTrackedTx(ctx, tx, envID, targetKey, sourceKind, runID, summary, actor)
+		},
 	}
 }
 
@@ -1041,17 +1044,13 @@ func (s *Server) ExecutionService() *execution.Service {
 				if run.Kind == execution.KindDeliveryPlan || run.Kind == execution.KindDeliveryVerify {
 					return root.WorkflowService().ApplyTargetResultTx(ctx, tx, run, step, target)
 				}
-				// B09: Record out-of-band host changes (deploy_stack / ops_job / release) against hosts tracked in delivery_live_inventory.
+				// B09: record out-of-band host changes (deploy_stack / ops_job) against hosts tracked in delivery_live_inventory.
+				// Releases record theirs when the node reports, through the same site entry point.
 				if run.Kind != execution.KindServiceCheck && target.TargetKind == execution.TargetHost &&
 					target.Status != execution.StatusSkipped && target.Status != execution.StatusCancelled {
 					sourceKind := "ops_job"
-					switch run.Kind {
-					case execution.KindTemplate:
+					if run.Kind == execution.KindTemplate {
 						sourceKind = "deploy_stack"
-					case execution.KindRelease:
-						sourceKind = "release"
-					case execution.KindOpsJob:
-						sourceKind = "ops_job"
 					}
 					summary := strings.TrimSpace(run.Name)
 					if summary == "" {
