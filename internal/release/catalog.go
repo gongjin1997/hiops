@@ -300,7 +300,7 @@ func (s *Service) catalogCreateNode(w http.ResponseWriter, r *http.Request) {
 		httpx.ChangeHTTP(w, err)
 		return
 	}
-	if _, err = httpx.RequireEnvironment(ctx, tx, projectID, input.Environment); err != nil {
+	if err = requireTargetEnvironment(ctx, tx, projectID, input.Environment); err != nil {
 		var re *httpx.ReleaseError
 		if errors.As(err, &re) && re.Status == http.StatusBadRequest {
 			httpx.FailField(w, "environment", re.Message)
@@ -548,7 +548,7 @@ func (s *Service) catalogCreateConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var dbFe httpx.FieldErrors
-	if _, err = httpx.RequireEnvironment(ctx, tx, projectID, input.Environment); err != nil {
+	if err = requireTargetEnvironment(ctx, tx, projectID, input.Environment); err != nil {
 		var re *httpx.ReleaseError
 		if errors.As(err, &re) && re.Status == http.StatusBadRequest {
 			dbFe.Add("environment", re.Message)

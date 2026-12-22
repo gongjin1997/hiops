@@ -139,30 +139,6 @@ func ChangeBad(message string) error {
 // ValidLabel checks a standard 1..150 non-blank name label.
 func ValidLabel(v string) bool { return strings.TrimSpace(v) != "" && len(v) <= 150 }
 
-// RequireEnvironment verifies that env is registered as a target environment under project p.
-func RequireEnvironment(ctx context.Context, tx *sql.Tx, p, env string) (bool, error) {
-	var protected bool
-	err := tx.QueryRowContext(ctx, "SELECT protected FROM env_targets WHERE project_id=$1 AND slug=$2", p, env).Scan(&protected)
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, ChangeBad("请先在本环境登记目标环境")
-	}
-	return protected, err
-}
-
-// BindApplication ensures an application slug exists under project p and is not archived.
-func BindApplication(ctx context.Context, tx *sql.Tx, p, app string) error {
-	_, err := tx.ExecContext(ctx, "INSERT INTO env_apps(project_id,slug,name) VALUES($1,$2,$2) ON CONFLICT DO NOTHING", p, app)
-	if err != nil {
-		return err
-	}
-	var archived bool
-	err = tx.QueryRowContext(ctx, "SELECT archived FROM env_apps WHERE project_id=$1 AND slug=$2 FOR SHARE", p, app).Scan(&archived)
-	if err == nil && archived {
-		return ReleaseConflict("该应用已归档")
-	}
-	return err
-}
-
 // ChangeReason validates an audit/change rationale string.
 func ChangeReason(s string) bool {
 	// F-13: a reason is optional everywhere. When given it is kept, so it only
