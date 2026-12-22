@@ -129,6 +129,24 @@ func TestB18StopExecutionRetirePauseResumeAndMigratePausedPostgres(t *testing.T)
 		t.Fatalf("D-15: project must stay running after a failed stop, got %q err=%v", afterFailedStop, err)
 	}
 
+	// D-08: reading project details does not wait behind a writer holding the project row.
+	rowTx, err := h.DB.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rowTx.ExecContext(ctx, `SELECT 1 FROM delivery_v2_projects WHERE id=$1 FOR UPDATE`, proj.ID); err != nil {
+		t.Fatal(err)
+	}
+	readCtx, cancelRead := context.WithTimeout(ctx, 5*time.Second)
+	readStart := time.Now()
+	readProj, readErr := h.Server.WorkflowService().GetProject(readCtx, h.EnvID, proj.ID)
+	readTook := time.Since(readStart)
+	cancelRead()
+	_ = rowTx.Rollback()
+	if readErr != nil || readProj.Status != workflow.StatusRunning || readTook > 2*time.Second {
+		t.Fatalf("D-08 (took %s): project details must load while a writer holds the row, got %q err=%v", readTook, readProj.Status, readErr)
+	}
+
 	// 3. Stop execution -> project status becomes stopped, kernel run becomes cancelled after Agent stops process!
 	var stopped workflow.Project
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj.ID+"/actions/stop", map[string]any{

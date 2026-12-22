@@ -269,7 +269,7 @@ func (s *Service) GetProject(ctx context.Context, envID, projectID string) (Proj
 		return Project{}, err
 	}
 	if ((proj.Status == StatusRunning || proj.Status == StatusStopped) && proj.ExecutionRunID != "") || (proj.Status == StatusVerifying && proj.VerifyRunID != "") {
-		_ = s.SyncExecution(ctx, envID, projectID)
+		_ = s.syncExecution(ctx, envID, projectID, false)
 		if refreshed, rerr := s.loadProjectRow(ctx, envID, projectID); rerr == nil {
 			proj = refreshed
 		}
@@ -1286,6 +1286,13 @@ func buildStepSpecForItem(proj Project, it PlanItem, pv version.ProductVersion, 
 // same transaction so stale pre-lock snapshots can never overwrite kernel terminal writes,
 // retries, or stop transitions.
 func (s *Service) SyncExecution(ctx context.Context, envID, projectID string) error {
+	return s.syncExecution(ctx, envID, projectID, true)
+}
+
+// syncExecution with wait=false skips the sync when another writer holds the
+// project row, so reading project details never queues behind a write (D-08).
+// The background scheduler and the writer itself keep the project in step.
+func (s *Service) syncExecution(ctx context.Context, envID, projectID string, wait bool) error {
 	if s.ExecutionService == nil {
 		return nil
 	}
@@ -1295,7 +1302,15 @@ func (s *Service) SyncExecution(ctx context.Context, envID, projectID string) er
 	}
 	defer tx.Rollback()
 
-	proj, err := s.lockProjectRowTx(ctx, tx, envID, projectID)
+	lock := "FOR UPDATE"
+	if !wait {
+		lock = "FOR UPDATE SKIP LOCKED"
+	}
+	proj, err := scanProjectRow(tx.QueryRowContext(ctx, `SELECT `+projectColumns+`
+FROM delivery_v2_projects WHERE env_id=$1 AND id=$2 `+lock, envID, projectID))
+	if !wait && errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
 	if err != nil {
 		return err
 	}
