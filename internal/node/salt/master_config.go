@@ -27,12 +27,12 @@ import (
 )
 
 const MasterConfigPath = httpx.LegacyPrefix + "/system/api/saltMasterConfig"
-const MasterConfigSchema = `CREATE TABLE ` + store.LegacyTablePrefix + `master_configs(
+const MasterConfigSchema = `CREATE TABLE ` + store.BootstrapTablePrefix + `master_configs(
  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,endpoint text NOT NULL,address inet NOT NULL,username text NOT NULL,secret bytea NOT NULL,
  properties jsonb NOT NULL CHECK(jsonb_typeof(properties)='object'),state text NOT NULL DEFAULT 'fail',running text NOT NULL DEFAULT 'fail',
  revision bigint NOT NULL DEFAULT 1,creator text NOT NULL,updater text NOT NULL,created timestamptz NOT NULL DEFAULT now(),updated timestamptz NOT NULL DEFAULT now(),
  UNIQUE(endpoint,address));
-CREATE INDEX ` + store.LegacyTablePrefix + `master_address ON ` + store.LegacyTablePrefix + `master_configs(address);`
+CREATE INDEX ` + store.BootstrapTablePrefix + `master_address ON ` + store.BootstrapTablePrefix + `master_configs(address);`
 const masterProjection = `properties||jsonb_build_object('id',id,'masterApi',endpoint,'masterIp',host(address),'username',username,'password','********','status',state,
  'runningStatus',running,'createdBy',creator,'lastUpdatedBy',updater,'createdDate',created,'lastUpdatedDate',updated)`
 

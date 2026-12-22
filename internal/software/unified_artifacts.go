@@ -117,14 +117,14 @@ CREATE TRIGGER immutable_release_software_artifacts
 CREATE OR REPLACE FUNCTION clean_manual_artifact_upload() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
  IF OLD.source = 'ManualUpload' THEN
-  IF to_regclass('` + store.LegacyTablePrefix + `manual_upload') IS NOT NULL THEN
-   EXECUTE 'DELETE FROM ` + store.LegacyTablePrefix + `manual_upload WHERE record_id = $1' USING OLD.id;
+  IF to_regclass('` + store.BootstrapTablePrefix + `manual_upload') IS NOT NULL THEN
+   EXECUTE 'DELETE FROM ` + store.BootstrapTablePrefix + `manual_upload WHERE record_id = $1' USING OLD.id;
   END IF;
   IF NOT EXISTS (
    SELECT 1 FROM software_artifacts
    WHERE artifact_type <> 'software_version' AND app_id = OLD.app_id AND storage_location = OLD.storage_location
-  ) AND to_regclass('` + store.LegacyTablePrefix + `transfer_file') IS NOT NULL THEN
-   EXECUTE 'DELETE FROM ` + store.LegacyTablePrefix + `transfer_file WHERE appid = $1 AND pathname = $2'
+  ) AND to_regclass('` + store.BootstrapTablePrefix + `transfer_file') IS NOT NULL THEN
+   EXECUTE 'DELETE FROM ` + store.BootstrapTablePrefix + `transfer_file WHERE appid = $1 AND pathname = $2'
     USING OLD.app_id, '/' || OLD.storage_location;
   END IF;
  END IF;
@@ -139,7 +139,7 @@ DO $$
 BEGIN
  -- 1. Migrate ops_file_t into software_artifacts.
  IF to_regclass('ops_file_t') IS NOT NULL THEN
-  EXECUTE 'DROP TRIGGER IF EXISTS ` + store.LegacyTablePrefix + `removed_manual_object ON ops_file_t';
+  EXECUTE 'DROP TRIGGER IF EXISTS ` + store.BootstrapTablePrefix + `removed_manual_object ON ops_file_t';
   INSERT INTO software_artifacts(
    id, project_id, app_id, artifact_type, name, version, filename, digest, size_bytes,
    storage_kind, storage_location, source, file_type, release_notes, signature_url, s3_file_oid,
@@ -271,7 +271,7 @@ BEGIN
  END IF;
 
  -- 4. Migrate template attachment documents into software_artifacts.
- IF to_regclass('` + store.LegacyTablePrefix + `deployment_doc') IS NOT NULL THEN
+ IF to_regclass('` + store.BootstrapTablePrefix + `deployment_doc') IS NOT NULL THEN
   INSERT INTO software_artifacts(
    id, project_id, app_id, artifact_type, name, filename, digest, size_bytes,
    storage_kind, storage_location, source, body, metadata, created_by, updated_by
@@ -300,17 +300,17 @@ BEGIN
         ELSE '{}'::jsonb END,
    'migration',
    'migration'
-  FROM ` + store.LegacyTablePrefix + `deployment_doc d
+  FROM ` + store.BootstrapTablePrefix + `deployment_doc d
   WHERE d.family = 'appdeploy_attachment'
   ON CONFLICT (id) DO NOTHING;
 
-  DELETE FROM ` + store.LegacyTablePrefix + `deployment_doc WHERE family = 'appdeploy_attachment';
+  DELETE FROM ` + store.BootstrapTablePrefix + `deployment_doc WHERE family = 'appdeploy_attachment';
  END IF;
 
  DROP TABLE IF EXISTS ops_softversion_package_relations_t;
  DROP TABLE IF EXISTS ops_soft_version_manager_t;
  DROP TABLE IF EXISTS ops_file_t;
- DROP FUNCTION IF EXISTS ` + store.LegacyTablePrefix + `clean_manual_upload();
+ DROP FUNCTION IF EXISTS ` + store.BootstrapTablePrefix + `clean_manual_upload();
 END $$;
 `
 
@@ -327,9 +327,9 @@ BEGIN
  IF to_regclass('artifacts') IS NOT NULL THEN
   FOR rec IN SELECT DISTINCT project_id FROM artifacts LOOP
    target_schema := NULL;
-   IF to_regclass('` + store.LegacyTablePrefix + `environment_storage') IS NOT NULL THEN
+   IF to_regclass('` + store.BootstrapTablePrefix + `environment_storage') IS NOT NULL THEN
     SELECT namespace INTO target_schema
-    FROM ` + store.LegacyTablePrefix + `environment_storage
+    FROM ` + store.BootstrapTablePrefix + `environment_storage
     WHERE environment_id = rec.project_id;
    END IF;
    IF target_schema IS NULL OR to_regclass(format('%I.software_artifacts', target_schema)) IS NULL THEN
@@ -387,7 +387,7 @@ func MigrateLegacyArtifactsTx(ctx context.Context, tx *sql.Tx, projectID string)
  to_regclass('ops_soft_version_manager_t') IS NOT NULL,
  to_regclass('ops_softversion_package_relations_t') IS NOT NULL,
  to_regclass('artifacts') IS NOT NULL,
- to_regclass('`+store.LegacyTablePrefix+`deployment_doc') IS NOT NULL`).
+ to_regclass('`+store.BootstrapTablePrefix+`deployment_doc') IS NOT NULL`).
 		Scan(&hasFile, &hasVer, &hasRel, &hasArt, &hasDoc); err != nil {
 		return report, err
 	}
@@ -526,7 +526,7 @@ SELECT
       ELSE '{}'::jsonb END,
  'migration',
  'migration'
-FROM `+store.LegacyTablePrefix+`deployment_doc d
+FROM `+store.BootstrapTablePrefix+`deployment_doc d
 WHERE d.family = 'appdeploy_attachment'
 ON CONFLICT (id) DO NOTHING`, projectID)
 		if err != nil {

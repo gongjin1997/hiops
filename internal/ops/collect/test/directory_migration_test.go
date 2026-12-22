@@ -49,7 +49,7 @@ func TestDirectory179FreshPostgres(t *testing.T) {
 	var clean bool
 	if err := tx.QueryRow(`SELECT (SELECT checksum FROM store_schema_versions WHERE version=179)=$1
  AND NOT EXISTS(TABLE ops_collection_directories)
- AND NOT EXISTS(SELECT 1 FROM pg_tables WHERE schemaname=current_schema() AND (starts_with(tablename, 'relay_') OR starts_with(tablename, $2)))`, store.TokenDigest(m.DDL), store.LegacyTablePrefix).Scan(&clean); err != nil || !clean {
+ AND NOT EXISTS(SELECT 1 FROM pg_tables WHERE schemaname=current_schema() AND (starts_with(tablename, 'relay_') OR starts_with(tablename, $2)))`, store.TokenDigest(m.DDL), store.BootstrapTablePrefix).Scan(&clean); err != nil || !clean {
 		t.Fatal("fresh migration", err)
 	}
 }

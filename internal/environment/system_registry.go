@@ -24,7 +24,7 @@ import (
 )
 
 const environmentRegistrySchema = `
-CREATE TABLE ` + store.LegacyTablePrefix + `environment_registry (
+CREATE TABLE ` + store.BootstrapTablePrefix + `environment_registry (
  environment_id text PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
  registry_url text NOT NULL, registry_namespace text NOT NULL, token_realm text NOT NULL,
  auth_mode text NOT NULL CHECK (auth_mode IN ('anonymous','basic','bearer','` + httpx.LegacyRegistryAuthSigned + `')),
@@ -35,8 +35,8 @@ CREATE TABLE ` + store.LegacyTablePrefix + `environment_registry (
 `
 
 const environmentRegistryPrivateTLSSchema = `
-ALTER TABLE ` + store.LegacyTablePrefix + `environment_registry ADD COLUMN IF NOT EXISTS ca_cert_pem text NOT NULL DEFAULT '';
-ALTER TABLE ` + store.LegacyTablePrefix + `environment_registry ADD COLUMN IF NOT EXISTS allow_insecure_http boolean NOT NULL DEFAULT false;
+ALTER TABLE ` + store.BootstrapTablePrefix + `environment_registry ADD COLUMN IF NOT EXISTS ca_cert_pem text NOT NULL DEFAULT '';
+ALTER TABLE ` + store.BootstrapTablePrefix + `environment_registry ADD COLUMN IF NOT EXISTS allow_insecure_http boolean NOT NULL DEFAULT false;
 `
 
 type EnvRegistryConfiguration struct {

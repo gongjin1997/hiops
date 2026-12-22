@@ -38,10 +38,10 @@ CREATE TABLE ops_script_t (
   "last_updated_date" timestamp(6),
  PRIMARY KEY(id)
 );
-CREATE INDEX liveops_job_app_date ON ops_job_t(appid,created_date DESC);
-CREATE TABLE liveops_deployment_doc (
+CREATE INDEX initial_job_app_date ON ops_job_t(appid,created_date DESC);
+CREATE TABLE initial_deployment_doc (
  family text NOT NULL, id text NOT NULL, payload jsonb NOT NULL CHECK(jsonb_typeof(payload)='object'), seq bigint GENERATED ALWAYS AS IDENTITY, PRIMARY KEY(family,id)
 );
-CREATE INDEX liveops_deployment_app_date ON liveops_deployment_doc(family,(payload->>'appId'),(payload->>'createDate') DESC);
-CREATE INDEX liveops_deployment_job_ref ON liveops_deployment_doc(family,(payload->>'jobId'));
-CREATE INDEX liveops_deployment_task_ref ON liveops_deployment_doc(family,(payload->>'taskId'));
+CREATE INDEX initial_deployment_app_date ON initial_deployment_doc(family,(payload->>'appId'),(payload->>'createDate') DESC);
+CREATE INDEX initial_deployment_job_ref ON initial_deployment_doc(family,(payload->>'jobId'));
+CREATE INDEX initial_deployment_task_ref ON initial_deployment_doc(family,(payload->>'taskId'));

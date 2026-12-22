@@ -18,41 +18,41 @@ DECLARE
   ARRAY['legacy_deploy_service_list', 'delivery_services'],
   ARRAY['legacy_deploy_service_log', 'delivery_service_logs'],
   ARRAY['legacy_deploy_service_specification', 'delivery_service_specifications'],
-  ARRAY['` + LegacyTablePrefix + `appmodel_runtime_work', 'deploy_runtime_works'],
-  ARRAY['` + LegacyTablePrefix + `basic_jobs', 'ops_basic_jobs'],
-  ARRAY['` + LegacyTablePrefix + `basic_salt_ops', 'node_basic_salt_ops'],
-  ARRAY['` + LegacyTablePrefix + `basic_salt_targets', 'node_basic_salt_targets'],
-  ARRAY['` + LegacyTablePrefix + `basic_targets', 'ops_basic_targets'],
-  ARRAY['` + LegacyTablePrefix + `config_client', 'config_client_keys'],
-  ARRAY['` + LegacyTablePrefix + `config_credit', 'config_client_credits'],
-  ARRAY['` + LegacyTablePrefix + `config_file', 'config_files'],
-  ARRAY['` + LegacyTablePrefix + `config_revision', 'config_file_revisions'],
-  ARRAY['` + LegacyTablePrefix + `engineering_items', 'delivery_engineering_items'],
-  ARRAY['` + LegacyTablePrefix + `engineering_runs', 'delivery_engineering_runs'],
-  ARRAY['` + LegacyTablePrefix + `engineering_schedules', 'delivery_engineering_schedules'],
-  ARRAY['` + LegacyTablePrefix + `engineering_snapshot_key', 'delivery_snapshot_keys'],
-  ARRAY['` + LegacyTablePrefix + `engineering_template_work', 'delivery_template_works'],
-  ARRAY['` + LegacyTablePrefix + `manual_part', 'delivery_manual_parts'],
-  ARRAY['` + LegacyTablePrefix + `manual_upload', 'delivery_manual_uploads'],
-  ARRAY['` + LegacyTablePrefix + `master_configs', 'node_salt_masters'],
-  ARRAY['` + LegacyTablePrefix + `package_items', 'delivery_package_items'],
-  ARRAY['` + LegacyTablePrefix + `package_versions', 'delivery_package_versions'],
-  ARRAY['` + LegacyTablePrefix + `package_work', 'delivery_package_works'],
-  ARRAY['` + LegacyTablePrefix + `salt_file_backups', 'node_salt_file_backups'],
-  ARRAY['` + LegacyTablePrefix + `salt_file_jobs', 'node_salt_file_jobs'],
-  ARRAY['` + LegacyTablePrefix + `salt_file_rules', 'node_salt_file_rules'],
-  ARRAY['` + LegacyTablePrefix + `salt_file_targets', 'node_salt_file_targets'],
-  ARRAY['` + LegacyTablePrefix + `salt_minion_bindings', 'node_salt_minion_bindings'],
-  ARRAY['` + LegacyTablePrefix + `salt_op_jobs', 'node_salt_op_jobs'],
-  ARRAY['` + LegacyTablePrefix + `salt_op_targets', 'node_salt_op_targets'],
-  ARRAY['` + LegacyTablePrefix + `service_parameter_import', 'delivery_parameter_imports'],
-  ARRAY['` + LegacyTablePrefix + `service_parameter_import_work', 'delivery_parameter_import_works'],
-  ARRAY['` + LegacyTablePrefix + `transfer_batch', 'software_transfer_batches'],
-  ARRAY['` + LegacyTablePrefix + `transfer_chunk', 'software_transfer_chunks'],
-  ARRAY['` + LegacyTablePrefix + `transfer_file', 'software_transfer_files'],
+  ARRAY['` + BootstrapTablePrefix + `appmodel_runtime_work', 'deploy_runtime_works'],
+  ARRAY['` + BootstrapTablePrefix + `basic_jobs', 'ops_basic_jobs'],
+  ARRAY['` + BootstrapTablePrefix + `basic_salt_ops', 'node_basic_salt_ops'],
+  ARRAY['` + BootstrapTablePrefix + `basic_salt_targets', 'node_basic_salt_targets'],
+  ARRAY['` + BootstrapTablePrefix + `basic_targets', 'ops_basic_targets'],
+  ARRAY['` + BootstrapTablePrefix + `config_client', 'config_client_keys'],
+  ARRAY['` + BootstrapTablePrefix + `config_credit', 'config_client_credits'],
+  ARRAY['` + BootstrapTablePrefix + `config_file', 'config_files'],
+  ARRAY['` + BootstrapTablePrefix + `config_revision', 'config_file_revisions'],
+  ARRAY['` + BootstrapTablePrefix + `engineering_items', 'delivery_engineering_items'],
+  ARRAY['` + BootstrapTablePrefix + `engineering_runs', 'delivery_engineering_runs'],
+  ARRAY['` + BootstrapTablePrefix + `engineering_schedules', 'delivery_engineering_schedules'],
+  ARRAY['` + BootstrapTablePrefix + `engineering_snapshot_key', 'delivery_snapshot_keys'],
+  ARRAY['` + BootstrapTablePrefix + `engineering_template_work', 'delivery_template_works'],
+  ARRAY['` + BootstrapTablePrefix + `manual_part', 'delivery_manual_parts'],
+  ARRAY['` + BootstrapTablePrefix + `manual_upload', 'delivery_manual_uploads'],
+  ARRAY['` + BootstrapTablePrefix + `master_configs', 'node_salt_masters'],
+  ARRAY['` + BootstrapTablePrefix + `package_items', 'delivery_package_items'],
+  ARRAY['` + BootstrapTablePrefix + `package_versions', 'delivery_package_versions'],
+  ARRAY['` + BootstrapTablePrefix + `package_work', 'delivery_package_works'],
+  ARRAY['` + BootstrapTablePrefix + `salt_file_backups', 'node_salt_file_backups'],
+  ARRAY['` + BootstrapTablePrefix + `salt_file_jobs', 'node_salt_file_jobs'],
+  ARRAY['` + BootstrapTablePrefix + `salt_file_rules', 'node_salt_file_rules'],
+  ARRAY['` + BootstrapTablePrefix + `salt_file_targets', 'node_salt_file_targets'],
+  ARRAY['` + BootstrapTablePrefix + `salt_minion_bindings', 'node_salt_minion_bindings'],
+  ARRAY['` + BootstrapTablePrefix + `salt_op_jobs', 'node_salt_op_jobs'],
+  ARRAY['` + BootstrapTablePrefix + `salt_op_targets', 'node_salt_op_targets'],
+  ARRAY['` + BootstrapTablePrefix + `service_parameter_import', 'delivery_parameter_imports'],
+  ARRAY['` + BootstrapTablePrefix + `service_parameter_import_work', 'delivery_parameter_import_works'],
+  ARRAY['` + BootstrapTablePrefix + `transfer_batch', 'software_transfer_batches'],
+  ARRAY['` + BootstrapTablePrefix + `transfer_chunk', 'software_transfer_chunks'],
+  ARRAY['` + BootstrapTablePrefix + `transfer_file', 'software_transfer_files'],
   ARRAY['ops_job_log_t', 'ops_job_logs'],
   ARRAY['ops_job_t', 'ops_jobs'],
-  ARRAY['` + LegacyTableObjectStoreConfig + `', 'delivery_object_stores'],
+  ARRAY['` + BootstrapObjectStoreTable + `', 'delivery_object_stores'],
   ARRAY['ops_project_category_t', 'delivery_project_categories'],
   ARRAY['ops_script_t', 'ops_scripts'],
   ARRAY['ops_task_host_t', 'ops_task_hosts'],
@@ -83,21 +83,21 @@ BEGIN
  -- Rename legacy object-store column names on delivery_project_categories.
  IF EXISTS(
   SELECT 1 FROM information_schema.columns
-  WHERE table_schema=cur_schema AND table_name='delivery_project_categories' AND column_name='` + LegacyColSourceStore + `'
+  WHERE table_schema=cur_schema AND table_name='delivery_project_categories' AND column_name='` + BootstrapSourceStore + `'
  ) AND NOT EXISTS(
   SELECT 1 FROM information_schema.columns
   WHERE table_schema=cur_schema AND table_name='delivery_project_categories' AND column_name='source_store'
  ) THEN
-  EXECUTE format('ALTER TABLE %I.delivery_project_categories RENAME COLUMN %I TO source_store', cur_schema, '` + LegacyColSourceStore + `');
+  EXECUTE format('ALTER TABLE %I.delivery_project_categories RENAME COLUMN %I TO source_store', cur_schema, '` + BootstrapSourceStore + `');
  END IF;
  IF EXISTS(
   SELECT 1 FROM information_schema.columns
-  WHERE table_schema=cur_schema AND table_name='delivery_project_categories' AND column_name='` + LegacyColTargetStore + `'
+  WHERE table_schema=cur_schema AND table_name='delivery_project_categories' AND column_name='` + BootstrapTargetStore + `'
  ) AND NOT EXISTS(
   SELECT 1 FROM information_schema.columns
   WHERE table_schema=cur_schema AND table_name='delivery_project_categories' AND column_name='target_store'
  ) THEN
-  EXECUTE format('ALTER TABLE %I.delivery_project_categories RENAME COLUMN %I TO target_store', cur_schema, '` + LegacyColTargetStore + `');
+  EXECUTE format('ALTER TABLE %I.delivery_project_categories RENAME COLUMN %I TO target_store', cur_schema, '` + BootstrapTargetStore + `');
  END IF;
 
  -- Recreate manual-artifact cleanup trigger function against renamed tables.
@@ -140,8 +140,8 @@ END $body$;
   SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
   WHERE n.nspname=cur_schema AND c.relname='delivery_parameter_import_works' AND c.relkind='r'
  ) THEN
-  EXECUTE format('DROP TRIGGER IF EXISTS %I ON %I.delivery_parameter_import_works', '` + LegacyTablePrefix + `refresh_service_parameter_import_after_insert', cur_schema);
-  EXECUTE format('DROP TRIGGER IF EXISTS %I ON %I.delivery_parameter_import_works', '` + LegacyTablePrefix + `refresh_service_parameter_import_after_delete', cur_schema);
+  EXECUTE format('DROP TRIGGER IF EXISTS %I ON %I.delivery_parameter_import_works', '` + BootstrapTablePrefix + `refresh_service_parameter_import_after_insert', cur_schema);
+  EXECUTE format('DROP TRIGGER IF EXISTS %I ON %I.delivery_parameter_import_works', '` + BootstrapTablePrefix + `refresh_service_parameter_import_after_delete', cur_schema);
   EXECUTE format('DROP TRIGGER IF EXISTS hiops_refresh_parameter_import_after_insert ON %I.delivery_parameter_import_works', cur_schema);
   EXECUTE format('DROP TRIGGER IF EXISTS hiops_refresh_parameter_import_after_delete ON %I.delivery_parameter_import_works', cur_schema);
   EXECUTE $fn$
@@ -181,7 +181,7 @@ END $body$;
   $fn$;
   EXECUTE format('CREATE TRIGGER hiops_refresh_parameter_import_after_insert AFTER INSERT ON %I.delivery_parameter_import_works REFERENCING NEW TABLE AS changed_parameter_import_rows FOR EACH STATEMENT EXECUTE FUNCTION %I.hiops_refresh_parameter_import_heads()', cur_schema, cur_schema);
   EXECUTE format('CREATE TRIGGER hiops_refresh_parameter_import_after_delete AFTER DELETE ON %I.delivery_parameter_import_works REFERENCING OLD TABLE AS changed_parameter_import_rows FOR EACH STATEMENT EXECUTE FUNCTION %I.hiops_refresh_parameter_import_heads()', cur_schema, cur_schema);
-  EXECUTE format('DROP FUNCTION IF EXISTS %I.%I()', cur_schema, '` + LegacyTablePrefix + `refresh_service_parameter_import_heads');
+  EXECUTE format('DROP FUNCTION IF EXISTS %I.%I()', cur_schema, '` + BootstrapTablePrefix + `refresh_service_parameter_import_heads');
  END IF;
 
  IF EXISTS(
@@ -191,8 +191,8 @@ END $body$;
   SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
   WHERE n.nspname=cur_schema AND c.relname='delivery_parameter_import_works' AND c.relkind='r'
  ) THEN
-  EXECUTE format('DROP TRIGGER IF EXISTS %I ON %I.delivery_parameter_imports', '` + LegacyTablePrefix + `bridge_service_parameter_import_accept', cur_schema);
-  EXECUTE format('DROP TRIGGER IF EXISTS %I ON %I.delivery_parameter_imports', '` + LegacyTablePrefix + `bridge_service_parameter_import_hide', cur_schema);
+  EXECUTE format('DROP TRIGGER IF EXISTS %I ON %I.delivery_parameter_imports', '` + BootstrapTablePrefix + `bridge_service_parameter_import_accept', cur_schema);
+  EXECUTE format('DROP TRIGGER IF EXISTS %I ON %I.delivery_parameter_imports', '` + BootstrapTablePrefix + `bridge_service_parameter_import_hide', cur_schema);
   EXECUTE format('DROP TRIGGER IF EXISTS hiops_bridge_parameter_import_accept ON %I.delivery_parameter_imports', cur_schema);
   EXECUTE format('DROP TRIGGER IF EXISTS hiops_bridge_parameter_import_hide ON %I.delivery_parameter_imports', cur_schema);
   EXECUTE $fn$
@@ -214,7 +214,7 @@ END $body$;
   $fn$;
   EXECUTE format('CREATE TRIGGER hiops_bridge_parameter_import_accept BEFORE INSERT ON %I.delivery_parameter_imports FOR EACH ROW EXECUTE FUNCTION %I.hiops_bridge_parameter_import()', cur_schema, cur_schema);
   EXECUTE format('CREATE TRIGGER hiops_bridge_parameter_import_hide AFTER INSERT ON %I.delivery_parameter_imports FOR EACH ROW EXECUTE FUNCTION %I.hiops_bridge_parameter_import()', cur_schema, cur_schema);
-  EXECUTE format('DROP FUNCTION IF EXISTS %I.%I()', cur_schema, '` + LegacyTablePrefix + `bridge_service_parameter_import');
+  EXECUTE format('DROP FUNCTION IF EXISTS %I.%I()', cur_schema, '` + BootstrapTablePrefix + `bridge_service_parameter_import');
  END IF;
 
  -- Recreate engineering active-run deletion guard triggers against renamed tables.
@@ -225,13 +225,13 @@ END $body$;
   SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
   WHERE n.nspname=cur_schema AND c.relname='delivery_engineering_runs' AND c.relkind='r'
  ) THEN
-  EXECUTE format('DROP TRIGGER IF EXISTS %I ON %I.delivery_projects', '` + LegacyTablePrefix + `keep_active_engineering', cur_schema);
+  EXECUTE format('DROP TRIGGER IF EXISTS %I ON %I.delivery_projects', '` + BootstrapTablePrefix + `keep_active_engineering', cur_schema);
   EXECUTE format('DROP TRIGGER IF EXISTS hiops_keep_active_engineering ON %I.delivery_projects', cur_schema);
   IF EXISTS(
    SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
    WHERE n.nspname=cur_schema AND c.relname='delivery_service_logs' AND c.relkind='r'
   ) THEN
-   EXECUTE format('DROP TRIGGER IF EXISTS %I ON %I.delivery_service_logs', '` + LegacyTablePrefix + `keep_active_service', cur_schema);
+   EXECUTE format('DROP TRIGGER IF EXISTS %I ON %I.delivery_service_logs', '` + BootstrapTablePrefix + `keep_active_service', cur_schema);
    EXECUTE format('DROP TRIGGER IF EXISTS hiops_keep_active_service ON %I.delivery_service_logs', cur_schema);
   END IF;
   EXECUTE $fn$
@@ -256,7 +256,7 @@ END $body$;
   ) THEN
    EXECUTE format('CREATE TRIGGER hiops_keep_active_service BEFORE DELETE ON %I.delivery_service_logs FOR EACH ROW EXECUTE FUNCTION %I.hiops_engineering_keep_active()', cur_schema, cur_schema);
   END IF;
-  EXECUTE format('DROP FUNCTION IF EXISTS %I.%I()', cur_schema, '` + LegacyTablePrefix + `engineering_keep_active');
+  EXECUTE format('DROP FUNCTION IF EXISTS %I.%I()', cur_schema, '` + BootstrapTablePrefix + `engineering_keep_active');
  END IF;
 
  -- Rename remaining per-environment indexes and sequences carrying old prefixes.
@@ -264,12 +264,12 @@ END $body$;
   SELECT c.relname, c.relkind
   FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
   WHERE n.nspname=cur_schema AND c.relkind IN ('i','S')
-    AND (c.relname LIKE '` + LegacyTablePrefix + `%' OR c.relname LIKE 'legacy_%' OR c.relname LIKE 'relay_%' OR c.relname LIKE 'deploy_api_call_rules_%' OR c.relname LIKE '` + LegacyTableObjectStoreConfig + `%' OR c.relname LIKE 'ops_project_category_t%' OR c.relname LIKE 'ops_script_t%' OR c.relname LIKE 'ops_job_t%' OR c.relname LIKE 'ops_job_log_t%' OR c.relname LIKE 'ops_task_t%' OR c.relname LIKE 'ops_task_host_t%' OR c.relname LIKE 'ops_task_log_t%')
+    AND (c.relname LIKE '` + BootstrapTablePrefix + `%' OR c.relname LIKE 'legacy_%' OR c.relname LIKE 'relay_%' OR c.relname LIKE 'deploy_api_call_rules_%' OR c.relname LIKE '` + BootstrapObjectStoreTable + `%' OR c.relname LIKE 'ops_project_category_t%' OR c.relname LIKE 'ops_script_t%' OR c.relname LIKE 'ops_job_t%' OR c.relname LIKE 'ops_job_log_t%' OR c.relname LIKE 'ops_task_t%' OR c.relname LIKE 'ops_task_host_t%' OR c.relname LIKE 'ops_task_log_t%')
   ORDER BY c.relname
  LOOP
-  new_name := regexp_replace(obj.relname, '^(` + LegacyTablePrefix + `|legacy_|relay_)', 'hiops_');
+  new_name := regexp_replace(obj.relname, '^(` + BootstrapTablePrefix + `|legacy_|relay_)', 'hiops_');
   new_name := replace(new_name, 'deploy_api_call_rules_', 'env_api_call_rules_');
-  new_name := replace(new_name, '` + LegacyTableObjectStoreConfig + `', 'delivery_object_stores');
+  new_name := replace(new_name, '` + BootstrapObjectStoreTable + `', 'delivery_object_stores');
   new_name := replace(new_name, 'ops_project_category_t', 'delivery_project_categories');
   new_name := replace(new_name, 'ops_script_t', 'ops_scripts');
   new_name := replace(new_name, 'ops_job_log_t', 'ops_job_logs');
@@ -311,21 +311,21 @@ DECLARE
   ARRAY['inventory_models', 'cmdb_inventory_models'],
   ARRAY['inventory_requests', 'approval_resource_requests'],
   ARRAY['legacy_portal_project_apps', 'env_portal_app_oids'],
-  ARRAY['` + LegacyTablePrefix + `access_members', 'iam_policy_members'],
-  ARRAY['` + LegacyTablePrefix + `access_permissions', 'iam_policy_permissions'],
-  ARRAY['` + LegacyTablePrefix + `access_role_permissions', 'iam_policy_role_permissions'],
-  ARRAY['` + LegacyTablePrefix + `access_roles', 'iam_policy_roles'],
-  ARRAY['` + LegacyTablePrefix + `access_rules', 'iam_policy_rules'],
-  ARRAY['` + LegacyTablePrefix + `environment_bindings', 'iam_policy_env_bindings'],
-  ARRAY['` + LegacyTablePrefix + `environment_registry', 'env_registries'],
-  ARRAY['` + LegacyTablePrefix + `environment_storage', 'env_storages'],
-  ARRAY['` + LegacyTablePrefix + `maintenance_windows', 'env_maintenance_windows'],
-  ARRAY['` + LegacyTablePrefix + `menu_item', 'iam_menu_overrides'],
-  ARRAY['` + LegacyTablePrefix + `operation_risk_grants', 'approval_risk_grants'],
-  ARRAY['` + LegacyTablePrefix + `operation_risk_orders', 'approval_risk_orders'],
-  ARRAY['` + LegacyTablePrefix + `platform_installs', 'upgrade_platform_installs'],
-  ARRAY['` + LegacyTablePrefix + `platform_upgrade_events', 'upgrade_events'],
-  ARRAY['` + LegacyTablePrefix + `platform_upgrades', 'upgrade_records'],
+  ARRAY['` + BootstrapTablePrefix + `access_members', 'iam_policy_members'],
+  ARRAY['` + BootstrapTablePrefix + `access_permissions', 'iam_policy_permissions'],
+  ARRAY['` + BootstrapTablePrefix + `access_role_permissions', 'iam_policy_role_permissions'],
+  ARRAY['` + BootstrapTablePrefix + `access_roles', 'iam_policy_roles'],
+  ARRAY['` + BootstrapTablePrefix + `access_rules', 'iam_policy_rules'],
+  ARRAY['` + BootstrapTablePrefix + `environment_bindings', 'iam_policy_env_bindings'],
+  ARRAY['` + BootstrapTablePrefix + `environment_registry', 'env_registries'],
+  ARRAY['` + BootstrapTablePrefix + `environment_storage', 'env_storages'],
+  ARRAY['` + BootstrapTablePrefix + `maintenance_windows', 'env_maintenance_windows'],
+  ARRAY['` + BootstrapTablePrefix + `menu_item', 'iam_menu_overrides'],
+  ARRAY['` + BootstrapTablePrefix + `operation_risk_grants', 'approval_risk_grants'],
+  ARRAY['` + BootstrapTablePrefix + `operation_risk_orders', 'approval_risk_orders'],
+  ARRAY['` + BootstrapTablePrefix + `platform_installs', 'upgrade_platform_installs'],
+  ARRAY['` + BootstrapTablePrefix + `platform_upgrade_events', 'upgrade_events'],
+  ARRAY['` + BootstrapTablePrefix + `platform_upgrades', 'upgrade_records'],
   ARRAY['memberships', 'iam_memberships'],
   ARRAY['nodes', 'node_agents'],
   ARRAY['oidc_pending', 'iam_oidc_states'],
@@ -363,7 +363,7 @@ BEGIN
  -- 1. Merge legacy operation risk policies into unified approval_policies and drop legacy table.
  IF EXISTS(
   SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
-  WHERE n.nspname=cur_schema AND c.relname='` + LegacyTablePrefix + `operation_risk_policies' AND c.relkind='r'
+  WHERE n.nspname=cur_schema AND c.relname='` + BootstrapTablePrefix + `operation_risk_policies' AND c.relkind='r'
  ) THEN
   IF EXISTS(
    SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
@@ -381,9 +381,9 @@ BEGIN
      enabled, 24, updated_by, updated_at
     FROM %I.%I
     ON CONFLICT (project_id, operation) DO NOTHING
-   $sql$, cur_schema, cur_schema, '` + LegacyTablePrefix + `operation_risk_policies');
+   $sql$, cur_schema, cur_schema, '` + BootstrapTablePrefix + `operation_risk_policies');
   END IF;
-  EXECUTE format('DROP TABLE %I.%I CASCADE', cur_schema, '` + LegacyTablePrefix + `operation_risk_policies');
+  EXECUTE format('DROP TABLE %I.%I CASCADE', cur_schema, '` + BootstrapTablePrefix + `operation_risk_policies');
  END IF;
 
  -- 2. Merge account directory extension fields into users (renamed to iam_users below).
@@ -396,13 +396,13 @@ BEGIN
   EXECUTE format('ALTER TABLE %I.users ADD COLUMN IF NOT EXISTS description text NOT NULL DEFAULT ''''', cur_schema);
   EXECUTE format('ALTER TABLE %I.users ADD COLUMN IF NOT EXISTS created_at timestamptz NOT NULL DEFAULT now()', cur_schema);
   EXECUTE format('ALTER TABLE %I.users ADD COLUMN IF NOT EXISTS updated_at timestamptz NOT NULL DEFAULT now()', cur_schema);
-  EXECUTE format('DROP TRIGGER IF EXISTS %I ON %I.users', 'give_` + LegacyTablePrefix + `account_number', cur_schema);
-  EXECUTE format('DROP FUNCTION IF EXISTS %I.%I()', cur_schema, '` + LegacyTablePrefix + `account_number');
+  EXECUTE format('DROP TRIGGER IF EXISTS %I ON %I.users', 'give_` + BootstrapTablePrefix + `account_number', cur_schema);
+  EXECUTE format('DROP FUNCTION IF EXISTS %I.%I()', cur_schema, '` + BootstrapTablePrefix + `account_number');
   IF EXISTS(
    SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
-   WHERE n.nspname=cur_schema AND c.relname='` + LegacyTablePrefix + `account_directory' AND c.relkind='r'
+   WHERE n.nspname=cur_schema AND c.relname='` + BootstrapTablePrefix + `account_directory' AND c.relkind='r'
   ) THEN
-   EXECUTE format('SELECT COALESCE(max(number), 0) FROM %I.%I', cur_schema, '` + LegacyTablePrefix + `account_directory') INTO max_num;
+   EXECUTE format('SELECT COALESCE(max(number), 0) FROM %I.%I', cur_schema, '` + BootstrapTablePrefix + `account_directory') INTO max_num;
    -- Move any auto-assigned numbers out of the way before copying exact legacy directory numbers.
    EXECUTE format('UPDATE %I.users SET account_number = -(abs(account_number) + $1 + 1000) WHERE account_number IS NOT NULL', cur_schema) USING max_num;
    EXECUTE format($sql$
@@ -414,13 +414,13 @@ BEGIN
         updated_at = d.updated_at
     FROM %I.%I d
     WHERE u.id = d.user_id
-   $sql$, cur_schema, cur_schema, '` + LegacyTablePrefix + `account_directory');
+   $sql$, cur_schema, cur_schema, '` + BootstrapTablePrefix + `account_directory');
    EXECUTE format('SELECT COALESCE(max(account_number), 0) FROM %I.users WHERE account_number > 0', cur_schema) INTO max_num;
    IF max_num > 0 THEN
     EXECUTE format('SELECT setval(pg_get_serial_sequence(''%I.users'', ''account_number''), $1, true)', cur_schema) USING max_num;
    END IF;
    EXECUTE format('UPDATE %I.users SET account_number = nextval(pg_get_serial_sequence(''%I.users'', ''account_number'')) WHERE account_number IS NULL OR account_number <= 0', cur_schema, cur_schema);
-   EXECUTE format('DROP TABLE %I.%I CASCADE', cur_schema, '` + LegacyTablePrefix + `account_directory');
+   EXECUTE format('DROP TABLE %I.%I CASCADE', cur_schema, '` + BootstrapTablePrefix + `account_directory');
   END IF;
   EXECUTE format('CREATE UNIQUE INDEX IF NOT EXISTS iam_users_account_number_uidx ON %I.users(account_number)', cur_schema);
  END IF;
@@ -457,7 +457,7 @@ BEGIN
  END IF;
 
  -- 4. Drop legacy effective permissions view before renaming its backing tables.
- EXECUTE format('DROP VIEW IF EXISTS %I.%I', cur_schema, '` + LegacyTablePrefix + `effective_permissions');
+ EXECUTE format('DROP VIEW IF EXISTS %I.%I', cur_schema, '` + BootstrapTablePrefix + `effective_permissions');
 
  -- 5. Rename all control-plane tables.
  FOREACH pair SLICE 1 IN ARRAY pairs LOOP
@@ -587,10 +587,10 @@ END $body$;
   SELECT c.relname, c.relkind
   FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
   WHERE n.nspname=cur_schema AND c.relkind IN ('i','S')
-    AND (c.relname LIKE '` + LegacyTablePrefix + `%' OR c.relname LIKE 'legacy_%' OR c.relname LIKE 'relay_%')
+    AND (c.relname LIKE '` + BootstrapTablePrefix + `%' OR c.relname LIKE 'legacy_%' OR c.relname LIKE 'relay_%')
   ORDER BY c.relname
  LOOP
-  new_name := regexp_replace(obj.relname, '^(` + LegacyTablePrefix + `|legacy_|relay_)', 'hiops_');
+  new_name := regexp_replace(obj.relname, '^(` + BootstrapTablePrefix + `|legacy_|relay_)', 'hiops_');
   IF new_name <> obj.relname AND NOT EXISTS(
    SELECT 1 FROM pg_class c2 JOIN pg_namespace n2 ON n2.oid=c2.relnamespace
    WHERE n2.nspname=cur_schema AND c2.relname=new_name
@@ -653,7 +653,7 @@ DECLARE
   'ops_script_reset_approval'
  ];
  cur_schema text := current_schema();
- legacy_prefix text := '` + LegacyEnvSchemaPrefix + `';
+ legacy_prefix text := '` + BootstrapEnvSchemaPrefix + `';
  rec record;
  fn_rec record;
  new_ns text;

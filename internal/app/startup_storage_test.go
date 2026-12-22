@@ -166,7 +166,7 @@ func TestOriginalDAOStorageAtStartup(t *testing.T) {
 		t.Fatal(err)
 	}
 	const other = "v72-other-env"
-	legacyNamespace := store.LegacyEnvSchemaPrefix + store.TokenDigest(baseSchemaName + "\x00" + other)[:32]
+	legacyNamespace := store.BootstrapEnvSchemaPrefix + store.TokenDigest(baseSchemaName + "\x00" + other)[:32]
 	namespace := environmentNamespace(baseSchemaName, other)
 	mainNamespace := environmentNamespace(baseSchemaName, "main")
 	t.Cleanup(func() {
@@ -184,7 +184,7 @@ func TestOriginalDAOStorageAtStartup(t *testing.T) {
 		{`INSERT INTO projects(id,name) VALUES('main','默认环境'),($1,'DAO 仓库隔离验收')`, []any{other}},
 		{`INSERT INTO users(id,username,name,password_hash,is_admin,account_status) VALUES('initial-admin','admin','初始管理员',$1,true,'active')`, []any{adminHash}},
 		{`INSERT INTO memberships(project_id,user_id,role) VALUES('main','initial-admin','admin'),($1,'initial-admin','admin')`, []any{other}},
-		{`INSERT INTO ` + store.LegacyTablePrefix + `environment_storage(environment_id,namespace,schema_version) VALUES($1,$2,72)`, []any{other, legacyNamespace}},
+		{`INSERT INTO ` + store.BootstrapTablePrefix + `environment_storage(environment_id,namespace,schema_version) VALUES($1,$2,72)`, []any{other, legacyNamespace}},
 		{`CREATE SCHEMA IF NOT EXISTS ` + pq.QuoteIdentifier(legacyNamespace), nil},
 	} {
 		if _, err := tx72.ExecContext(t.Context(), stmt.q, stmt.args...); err != nil {
@@ -245,10 +245,10 @@ func TestOriginalDAOStorageAtStartup(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			if _, err := txSeed.Exec("INSERT INTO "+store.LegacyTablePrefix+"config_file(id,appid,group_name,file_name,current_version) VALUES($1,$2,'revisions','app.yml',0)", docID, id); err != nil {
+			if _, err := txSeed.Exec("INSERT INTO "+store.BootstrapTablePrefix+"config_file(id,appid,group_name,file_name,current_version) VALUES($1,$2,'revisions','app.yml',0)", docID, id); err != nil {
 				return err
 			}
-			_, err = txSeed.Exec("INSERT INTO "+store.LegacyTablePrefix+"config_revision(file_id,revision,contents) VALUES($1,0,$2)", docID, ciphertext)
+			_, err = txSeed.Exec("INSERT INTO "+store.BootstrapTablePrefix+"config_revision(file_id,revision,contents) VALUES($1,0,$2)", docID, ciphertext)
 			return err
 		}
 		if targetSchema != "" {

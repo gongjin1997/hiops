@@ -53,11 +53,11 @@ DO $$
 DECLARE
  c record;
 BEGIN
- IF to_regclass('` + hiopsstore.LegacyTablePrefix + `path_ruleset') IS NOT NULL THEN
+ IF to_regclass('` + hiopsstore.BootstrapTablePrefix + `path_ruleset') IS NOT NULL THEN
   -- 1. Delivery ("model") rulesets win on id or name conflict (方案 10.1).
   INSERT INTO delivery_artifact_rulesets(id, name, description, creator, updater, created_at, updated_at)
   SELECT id, name, coalesce(description, ''), creator, updater, created_at, updated_at
-  FROM ` + hiopsstore.LegacyTablePrefix + `path_ruleset
+  FROM ` + hiopsstore.BootstrapTablePrefix + `path_ruleset
   WHERE family = 'model'
   ORDER BY created_at, id
   ON CONFLICT DO NOTHING;
@@ -65,22 +65,22 @@ BEGIN
   -- 2. Non-delivery ("foundation") rulesets fill remaining unique entries.
   INSERT INTO delivery_artifact_rulesets(id, name, description, creator, updater, created_at, updated_at)
   SELECT id, name, coalesce(description, ''), creator, updater, created_at, updated_at
-  FROM ` + hiopsstore.LegacyTablePrefix + `path_ruleset
+  FROM ` + hiopsstore.BootstrapTablePrefix + `path_ruleset
   WHERE family <> 'model'
   ORDER BY created_at, id
   ON CONFLICT DO NOTHING;
 
-  IF to_regclass('` + hiopsstore.LegacyTablePrefix + `path_rule') IS NOT NULL THEN
+  IF to_regclass('` + hiopsstore.BootstrapTablePrefix + `path_rule') IS NOT NULL THEN
    -- 3. Delivery ("model") rules first.
    INSERT INTO delivery_artifact_rules(
     id, ruleset_id, name, name_cn, storage_rule, registry_rule, variables,
     creator, updater, created_at, updated_at
    )
-   SELECT r.id, target_rs.id, r.name, coalesce(r.name_cn, ''), coalesce(r.` + hiopsstore.LegacyColStoreRule + `, ''),
-          coalesce(r.` + hiopsstore.LegacyColRegistryRule + `, ''), r.variables,
+   SELECT r.id, target_rs.id, r.name, coalesce(r.name_cn, ''), coalesce(r.` + hiopsstore.BootstrapStoreRule + `, ''),
+          coalesce(r.` + hiopsstore.BootstrapRegistryRule + `, ''), r.variables,
           r.creator, r.updater, r.created_at, r.updated_at
-   FROM ` + hiopsstore.LegacyTablePrefix + `path_rule r
-   JOIN ` + hiopsstore.LegacyTablePrefix + `path_ruleset old_rs
+   FROM ` + hiopsstore.BootstrapTablePrefix + `path_rule r
+   JOIN ` + hiopsstore.BootstrapTablePrefix + `path_ruleset old_rs
      ON old_rs.family = r.family AND old_rs.id = r.ruleset_id
    JOIN delivery_artifact_rulesets target_rs
      ON target_rs.id = old_rs.id OR target_rs.name = old_rs.name
@@ -93,11 +93,11 @@ BEGIN
     id, ruleset_id, name, name_cn, storage_rule, registry_rule, variables,
     creator, updater, created_at, updated_at
    )
-   SELECT r.id, target_rs.id, r.name, coalesce(r.name_cn, ''), coalesce(r.` + hiopsstore.LegacyColStoreRule + `, ''),
-          coalesce(r.` + hiopsstore.LegacyColRegistryRule + `, ''), r.variables,
+   SELECT r.id, target_rs.id, r.name, coalesce(r.name_cn, ''), coalesce(r.` + hiopsstore.BootstrapStoreRule + `, ''),
+          coalesce(r.` + hiopsstore.BootstrapRegistryRule + `, ''), r.variables,
           r.creator, r.updater, r.created_at, r.updated_at
-   FROM ` + hiopsstore.LegacyTablePrefix + `path_rule r
-   JOIN ` + hiopsstore.LegacyTablePrefix + `path_ruleset old_rs
+   FROM ` + hiopsstore.BootstrapTablePrefix + `path_rule r
+   JOIN ` + hiopsstore.BootstrapTablePrefix + `path_ruleset old_rs
      ON old_rs.family = r.family AND old_rs.id = r.ruleset_id
    JOIN delivery_artifact_rulesets target_rs
      ON target_rs.id = old_rs.id OR target_rs.name = old_rs.name
@@ -114,18 +114,18 @@ BEGIN
    WHERE conrelid = 'ops_project_category_t'::regclass
      AND contype = 'f'
      AND (
-       (to_regclass('` + hiopsstore.LegacyTablePrefix + `path_ruleset') IS NOT NULL
-        AND confrelid = to_regclass('` + hiopsstore.LegacyTablePrefix + `path_ruleset'))
+       (to_regclass('` + hiopsstore.BootstrapTablePrefix + `path_ruleset') IS NOT NULL
+        AND confrelid = to_regclass('` + hiopsstore.BootstrapTablePrefix + `path_ruleset'))
        OR confrelid = to_regclass('delivery_artifact_rulesets')
      )
   LOOP
    EXECUTE format('ALTER TABLE ops_project_category_t DROP CONSTRAINT IF EXISTS %I', c.conname);
   END LOOP;
 
-  IF to_regclass('` + hiopsstore.LegacyTablePrefix + `path_ruleset') IS NOT NULL THEN
+  IF to_regclass('` + hiopsstore.BootstrapTablePrefix + `path_ruleset') IS NOT NULL THEN
    UPDATE ops_project_category_t cat
    SET rulesetid = target_rs.id
-   FROM ` + hiopsstore.LegacyTablePrefix + `path_ruleset old_rs
+   FROM ` + hiopsstore.BootstrapTablePrefix + `path_ruleset old_rs
    JOIN delivery_artifact_rulesets target_rs ON target_rs.name = old_rs.name
    WHERE cat.rulesetid = old_rs.id
      AND NOT EXISTS (SELECT 1 FROM delivery_artifact_rulesets cur WHERE cur.id = cat.rulesetid);
@@ -137,8 +137,8 @@ BEGIN
    FOREIGN KEY (rulesetid) REFERENCES delivery_artifact_rulesets(id);
  END IF;
 
- DROP TABLE IF EXISTS ` + hiopsstore.LegacyTablePrefix + `path_rule;
- DROP TABLE IF EXISTS ` + hiopsstore.LegacyTablePrefix + `path_ruleset;
+ DROP TABLE IF EXISTS ` + hiopsstore.BootstrapTablePrefix + `path_rule;
+ DROP TABLE IF EXISTS ` + hiopsstore.BootstrapTablePrefix + `path_ruleset;
 END $$;
 `
 
@@ -167,8 +167,8 @@ type ArtifactRuleMigrationReport struct {
 func MigrateLegacyArtifactRulesTx(ctx context.Context, tx *sql.Tx) (ArtifactRuleMigrationReport, error) {
 	report := ArtifactRuleMigrationReport{Conflicts: []ArtifactRuleConflict{}}
 	var hasLegacySets, hasLegacyRules bool
-	if err := tx.QueryRowContext(ctx, `SELECT to_regclass('`+hiopsstore.LegacyTablePrefix+`path_ruleset') IS NOT NULL,
- to_regclass('`+hiopsstore.LegacyTablePrefix+`path_rule') IS NOT NULL`).Scan(&hasLegacySets, &hasLegacyRules); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT to_regclass('`+hiopsstore.BootstrapTablePrefix+`path_ruleset') IS NOT NULL,
+ to_regclass('`+hiopsstore.BootstrapTablePrefix+`path_rule') IS NOT NULL`).Scan(&hasLegacySets, &hasLegacyRules); err != nil {
 		return report, err
 	}
 	if !hasLegacySets {
@@ -180,7 +180,7 @@ func MigrateLegacyArtifactRulesTx(ctx context.Context, tx *sql.Tx) (ArtifactRule
 		createdAt, updatedAt                     time.Time
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT family, id, name, coalesce(description,''), creator, updater, created_at, updated_at
- FROM `+hiopsstore.LegacyTablePrefix+`path_ruleset
+ FROM `+hiopsstore.BootstrapTablePrefix+`path_ruleset
  ORDER BY CASE WHEN family='model' THEN 0 ELSE 1 END, created_at, id`)
 	if err != nil {
 		return report, err
@@ -241,9 +241,9 @@ func MigrateLegacyArtifactRulesTx(ctx context.Context, tx *sql.Tx) (ArtifactRule
 			createdAt, updatedAt                                           time.Time
 		}
 		rRows, err := tx.QueryContext(ctx, `SELECT family, id, ruleset_id, name, coalesce(name_cn,''),
- coalesce(`+hiopsstore.LegacyColStoreRule+`,''), coalesce(`+hiopsstore.LegacyColRegistryRule+`,''),
+ coalesce(`+hiopsstore.BootstrapStoreRule+`,''), coalesce(`+hiopsstore.BootstrapRegistryRule+`,''),
  variables, creator, updater, created_at, updated_at
- FROM `+hiopsstore.LegacyTablePrefix+`path_rule
+ FROM `+hiopsstore.BootstrapTablePrefix+`path_rule
  ORDER BY CASE WHEN family='model' THEN 0 ELSE 1 END, created_at, id`)
 		if err != nil {
 			return report, err

@@ -25,10 +25,10 @@ const RepositorySchema = `CREATE TABLE ops_obsconfig_t(
 );
 CREATE TABLE ops_project_category_t (
  projectcode text PRIMARY KEY,name text NOT NULL UNIQUE,description text,image_repo text,image_orga text,status text,
- source_bucket text,target_bucket text,` + hiopsstore.LegacyColSourceStore + ` text REFERENCES ops_obsconfig_t(id),` + hiopsstore.LegacyColTargetStore + ` text REFERENCES ops_obsconfig_t(id),
+ source_bucket text,target_bucket text,` + hiopsstore.BootstrapSourceStore + ` text REFERENCES ops_obsconfig_t(id),` + hiopsstore.BootstrapTargetStore + ` text REFERENCES ops_obsconfig_t(id),
  ruleset_family text NOT NULL DEFAULT 'foundation' CHECK(ruleset_family='foundation'),rulesetid text,
  created_by text,created_date timestamptz NOT NULL DEFAULT now(),
- FOREIGN KEY(ruleset_family,rulesetid) REFERENCES ` + hiopsstore.LegacyTablePrefix + `path_ruleset(family,id)
+ FOREIGN KEY(ruleset_family,rulesetid) REFERENCES ` + hiopsstore.BootstrapTablePrefix + `path_ruleset(family,id)
 );`
 
 // RepositorySignatureBackfillSchema normalizes empty historical object-store

@@ -19,13 +19,13 @@ import (
 )
 
 const TransferPrefix = store.LegacyURLPrefix + "/opsFile/api/fileManager/"
-const TransferSchema = `CREATE TABLE ` + store.LegacyTablePrefix + `transfer_batch(
+const TransferSchema = `CREATE TABLE ` + store.BootstrapTablePrefix + `transfer_batch(
  appid text NOT NULL, file_id text NOT NULL, pathname text NOT NULL, size bigint NOT NULL CHECK(size>0),
  complete boolean NOT NULL DEFAULT false,created_at timestamptz NOT NULL DEFAULT now(),PRIMARY KEY(appid,file_id));
-CREATE TABLE ` + store.LegacyTablePrefix + `transfer_chunk(
+CREATE TABLE ` + store.BootstrapTablePrefix + `transfer_chunk(
  appid text NOT NULL,file_id text NOT NULL,part integer NOT NULL CHECK(part>=0),sha256 bytea NOT NULL,contents bytea,
- PRIMARY KEY(appid,file_id,part),FOREIGN KEY(appid,file_id) REFERENCES ` + store.LegacyTablePrefix + `transfer_batch ON DELETE CASCADE);
-CREATE TABLE ` + store.LegacyTablePrefix + `transfer_file(appid text NOT NULL,pathname text NOT NULL,contents bytea NOT NULL,sha256 bytea NOT NULL,
+ PRIMARY KEY(appid,file_id,part),FOREIGN KEY(appid,file_id) REFERENCES ` + store.BootstrapTablePrefix + `transfer_batch ON DELETE CASCADE);
+CREATE TABLE ` + store.BootstrapTablePrefix + `transfer_file(appid text NOT NULL,pathname text NOT NULL,contents bytea NOT NULL,sha256 bytea NOT NULL,
  owner_id text NOT NULL,updated_at timestamptz NOT NULL DEFAULT now(),PRIMARY KEY(appid,pathname));`
 
 type AuthorizeFile func(*http.Request, *sql.Tx, string, bool) (bool, error)

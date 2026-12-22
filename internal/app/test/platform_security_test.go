@@ -591,7 +591,7 @@ func TestBuiltInSeedDataIntegrity(t *testing.T) {
 	// 1. Built-in menu overrides start empty and retired menu_i18n table is dropped.
 	var menuRows int
 	var hasMenuI18n bool
-	if err := db.QueryRow(`SELECT (SELECT count(*) FROM iam_menu_overrides), to_regclass($1) IS NOT NULL`, store.LegacyTablePrefix+"menu_i18n").Scan(&menuRows, &hasMenuI18n); err != nil {
+	if err := db.QueryRow(`SELECT (SELECT count(*) FROM iam_menu_overrides), to_regclass($1) IS NOT NULL`, store.BootstrapTablePrefix+"menu_i18n").Scan(&menuRows, &hasMenuI18n); err != nil {
 		t.Fatal(err)
 	}
 	if menuRows != 0 || hasMenuI18n {
@@ -663,7 +663,7 @@ func TestBuiltInSeedDataIntegrity(t *testing.T) {
 	// 3. Built-in artifact path rules: single unified delivery_artifact_rulesets / delivery_artifact_rules tables
 	// (legacy path_ruleset / path_rule tables dropped), one neutral example ruleset "通用交付" with 6 valid rules.
 	var hasLegacySets, hasLegacyRules bool
-	if err := envDB.QueryRow(`SELECT to_regclass('`+store.LegacyTablePrefix+`path_ruleset') IS NOT NULL, to_regclass('`+store.LegacyTablePrefix+`path_rule') IS NOT NULL`).Scan(&hasLegacySets, &hasLegacyRules); err != nil || hasLegacySets || hasLegacyRules {
+	if err := envDB.QueryRow(`SELECT to_regclass('`+store.BootstrapTablePrefix+`path_ruleset') IS NOT NULL, to_regclass('`+store.BootstrapTablePrefix+`path_rule') IS NOT NULL`).Scan(&hasLegacySets, &hasLegacyRules); err != nil || hasLegacySets || hasLegacyRules {
 		t.Fatalf("legacy artifact rule tables still exist: sets=%t rules=%t err=%v", hasLegacySets, hasLegacyRules, err)
 	}
 	setRows, err := envDB.Query(`SELECT id, name FROM delivery_artifact_rulesets ORDER BY id`)
@@ -1630,7 +1630,7 @@ func TestP413MigrationsV132AndV133FreshReplayUpgradeAndStagedPurge(t *testing.T)
 		_ = tx.Rollback()
 		t.Fatal(err)
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO `+store.LegacyTableObjectStoreConfig+`(id,name,host,access_keyid,secret_accesskey,cache_path,created_by,signature_version)
+	if _, err := tx.ExecContext(ctx, `INSERT INTO `+store.BootstrapObjectStoreTable+`(id,name,host,access_keyid,secret_accesskey,cache_path,created_by,signature_version)
 VALUES('store-legacy-v2','legacy-store','https://s3.example.internal','\x01'::bytea,'\x02'::bytea,'/tmp','tester','')`); err != nil {
 		_ = tx.Rollback()
 		t.Fatalf("seed legacy empty signature_version row: %v", err)
@@ -1653,7 +1653,7 @@ VALUES('store-legacy-v2','legacy-store','https://s3.example.internal','\x01'::by
 	}
 
 	var sigVer string
-	if err := db.QueryRowContext(ctx, `SELECT signature_version FROM `+store.LegacyTableObjectStoreConfig+` WHERE id='store-legacy-v2'`).Scan(&sigVer); err != nil || sigVer != "v2" {
+	if err := db.QueryRowContext(ctx, `SELECT signature_version FROM `+store.BootstrapObjectStoreTable+` WHERE id='store-legacy-v2'`).Scan(&sigVer); err != nil || sigVer != "v2" {
 		t.Fatalf("expected v132 backfill signature_version='v2', got %q err=%v", sigVer, err)
 	}
 
@@ -1988,13 +1988,18 @@ ON CONFLICT(scope,kind) DO UPDATE SET enabled=true, config=excluded.config, secr
 // 改了一个字，已经装好的现场就会报“数据库迁移 N 的校验值与已应用记录不符”而无法启动。
 // 要改表结构，只能追加新的迁移（ALTER TABLE ... ADD COLUMN IF NOT EXISTS 之类）。
 //
-// testdata/migration_digests.txt 记录每个迁移的摘要。新增迁移后执行
+// testdata/migration_digests.txt 是正式 0.9 的不可变账本。
+// testdata/bootstrap_digests.txt 冻结新装步骤和 0.9 之后的增量。新增迁移后执行
 //
 //	HIOPS_APPEND_MIGRATION_DIGESTS=1 go test ./internal/app/test -run TestMigrationDigestsFrozen
 //
 // 只会追加新版本的行，不会改写已有的行。
 func TestMigrationDigestsFrozen(t *testing.T) {
-	const path = "testdata/migration_digests.txt"
+	released, err := os.ReadFile("testdata/migration_digests.txt")
+	if err != nil || store.TokenDigest(string(released)) != store.Release09LedgerDigest {
+		t.Fatalf("正式 0.9 的历史校验基线已改变：%v", err)
+	}
+	const path = "testdata/bootstrap_digests.txt"
 	frozen := map[int]string{}
 	f, err := os.Open(path)
 	if err != nil {
