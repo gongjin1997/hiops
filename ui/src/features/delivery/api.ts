@@ -496,6 +496,9 @@ export interface ProductVersion {
   signatureAlgorithm?: string;
   createdBy: string;
   createdAt: string;
+  /** 停用的版本不出现在新建交付工程里，已有工程不受影响。 */
+  disabledAt?: string;
+  disabledBy?: string;
   services?: ServiceSpec[];
   parameters?: ParamDefinition[];
   scripts?: ScriptEntry[];
@@ -570,6 +573,9 @@ export const useProductVersion = (id: string | undefined) =>
 
 export const readRegistrationAccounts = (env: string, q: string, cursor: string, signal: AbortSignal) =>
   api.get<AccountCandidateListResponse>(envApi(env, "/ops/accounts/candidates"), { query: { q, cursor, limit: 20 }, signal });
+
+export const setVersionDisabled = (id: string, disabled: boolean) =>
+  api.put<ProductVersionListItem>(`/system/product-versions/${enc(id)}/disabled`, { disabled });
 
 export const importPlatformVersion = (body: ImportRequest) =>
   api.post<ProductVersion>("/system/product-versions/import", body, { idempotent: true });

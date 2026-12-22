@@ -2919,6 +2919,7 @@ export interface ProductVersionListItem {
   createdBy: string;
   deployment?: VersionDeployment;
   description?: string;
+  disabledAt?: string;
   envId?: string;
   formatVersion: number;
   id: string;
@@ -4362,6 +4363,10 @@ export interface VersionDiff {
   toVersionId: string;
 }
 
+export interface VersionDisableRequest {
+  disabled: boolean;
+}
+
 export interface VersionDistributionItem {
   envId: string;
   instanceCount: number;
@@ -4404,6 +4409,8 @@ export interface VersionProductVersion {
   createdAt: string;
   createdBy: string;
   description?: string;
+  disabledAt?: string;
+  disabledBy?: string;
   envId?: string;
   files?: VersionFile[];
   formatVersion: number;
@@ -4419,6 +4426,26 @@ export interface VersionProductVersion {
   signatureAlgorithm?: string;
   signedVerified: boolean;
   sourceDir?: string;
+  upgradeFrom?: string[];
+  version: string;
+}
+
+export interface VersionProductVersionListItem {
+  createdAt: string;
+  createdBy: string;
+  deployment?: VersionVersionDeployment;
+  description?: string;
+  disabledAt?: string;
+  envId?: string;
+  formatVersion: number;
+  id: string;
+  manifestSha256: string;
+  name: string;
+  product: string;
+  scope: "platform" | "env_local";
+  serviceCount: number;
+  signatureAlgorithm?: string;
+  signedVerified: boolean;
   upgradeFrom?: string[];
   version: string;
 }
@@ -4451,6 +4478,11 @@ export interface VersionScriptsView {
   reusedCount: number;
   version: string;
   versionId: string;
+}
+
+export interface VersionVersionDeployment {
+  deployedServiceCount?: number;
+  deploying?: boolean;
 }
 
 export interface WaivePrecheckRequest {
@@ -5774,6 +5806,9 @@ export interface APIPaths {
   };
   "/system/product-versions/{id}": {
     get: { operationId: "getSystemProductVersionsId"; scope: "authenticated"; error: ErrorEnvelope };
+  };
+  "/system/product-versions/{id}/disabled": {
+    put: { operationId: "putSystemProductVersionsIdDisabled"; scope: "platform"; error: ErrorEnvelope };
   };
   "/system/roles": {
     get: { operationId: "getSystemRoles"; scope: "platform"; error: ErrorEnvelope };

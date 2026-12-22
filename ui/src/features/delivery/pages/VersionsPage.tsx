@@ -11,12 +11,12 @@ import { useListState } from "@/lib/list";
 import { labelOf } from "@/lib/status";
 import { useAction } from "@/lib/query/action";
 import { enc } from "@/lib/request/client";
-import { deliveryKeys, importPlatformVersion, useEnvVersions, type ProductVersionListItem } from "../api";
+import { deliveryKeys, importPlatformVersion, setVersionDisabled, useEnvVersions, type ProductVersionListItem } from "../api";
 import { RegistrationAccount, registrationError, useRegistrationCheck } from "../sections/RegistrationAccount";
 import { VersionDeployment } from "../sections/VersionDeployment";
 import R from "../registrationMessages.json";
 import L from "../versionDeployment.json";
-import { ConfirmProvider, DataTable, FormModal, Hint, Mono, NameLink, Notice, Person, StatusDot, Time, TIME_WIDTH, type Column } from "@/foundation";
+import { ConfirmProvider, DataTable, FormModal, Hint, Mono, NameLink, Notice, Person, RowActions, StatusDot, Time, TIME_WIDTH, useConfirm, type Column } from "@/foundation";
 
 const V = msg.delivery.versions;
 
@@ -64,6 +64,12 @@ function VersionList({ env, isAdmin, canBind }: { env: string; isAdmin: boolean;
     );
   }, [query.data, list.q]);
 
+  const confirm = useConfirm();
+  const toggle = useAction((v: { id: string; disabled: boolean }) => setVersionDisabled(v.id, v.disabled), {
+    invalidate: (_, v) => [deliveryKeys.envVersions(env), deliveryKeys.version(v.id)],
+    success: (_, v) => (v.disabled ? V.disabledDone : V.enabledDone),
+  });
+
   // 1280 宽下默认的列放得下（DESIGN.md 5.6）：可升级来源、引入人默认隐藏，需要时在列设置里打开
   const cols: Column<ProductVersionListItem>[] = [
     {
@@ -73,6 +79,7 @@ function VersionList({ env, isAdmin, canBind }: { env: string; isAdmin: boolean;
         <span title={r.name ? `${r.version} ${r.name}` : r.version}>
           <NameLink to={envHref(env, `delivery/versions/${enc(r.id)}`)}><Mono>{r.version}</Mono></NameLink>
           {r.name && <> <Hint>{r.name}</Hint></>}
+          {r.disabledAt && <> <Tag>{V.disabledTag}</Tag></>}
         </span>
       ),
     },
@@ -111,6 +118,22 @@ function VersionList({ env, isAdmin, canBind }: { env: string; isAdmin: boolean;
     },
     { key: "by", title: V.cols.creator, width: 120, defaultHidden: true, render: (_, r) => <Person name={r.createdBy} /> },
     { key: "at", title: V.cols.createdAt, width: TIME_WIDTH, render: (_, r) => <Time value={r.createdAt} /> },
+    ...(isAdmin ? [{
+      key: "ops",
+      title: V.cols.actions,
+      width: 96,
+      render: (_: unknown, r: ProductVersionListItem) => (
+        <RowActions
+          actions={[r.disabledAt
+            ? { key: "enable", label: V.enable, onClick: () => toggle.mutate({ id: r.id, disabled: false }) }
+            : {
+                key: "disable",
+                label: V.disable,
+                onClick: () => void confirm({ title: V.disable, content: V.disableConfirm, okText: V.disable, onOk: () => toggle.mutateAsync({ id: r.id, disabled: true }) }),
+              }]}
+        />
+      ),
+    } satisfies Column<ProductVersionListItem>] : []),
   ];
 
   return (

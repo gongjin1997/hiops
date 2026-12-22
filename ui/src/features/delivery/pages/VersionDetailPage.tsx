@@ -98,6 +98,7 @@ export function VersionDetailPage() {
           meta={
             <Flex wrap align="center" gap={4}>
               <Tag>{pv.product}</Tag>
+              {pv.disabledAt && <Tag color="default">{V.disabledTag}</Tag>}
               <StatusDot tone={pv.signedVerified ? "success" : "neutral"}>{pv.signedVerified ? V.signed : V.unsigned}</StatusDot>
             </Flex>
           }
@@ -110,7 +111,9 @@ export function VersionDetailPage() {
           ]}
         />
         <div className={s.sidePad}>
-          <Notice type="info">{V.immutable}</Notice>
+          {pv.disabledAt
+            ? <Notice type="warning">{V.disabledNotice(pv.disabledBy ?? "")}</Notice>
+            : <Notice type="info">{V.immutable}</Notice>}
         </div>
       </>}
     >

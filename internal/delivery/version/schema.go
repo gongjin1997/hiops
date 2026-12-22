@@ -185,3 +185,10 @@ CREATE TABLE IF NOT EXISTS delivery_version_files (
 CREATE INDEX IF NOT EXISTS delivery_version_files_ver_idx
   ON delivery_version_files(version_id, service_name);
 `
+
+// VersionDisableSchema lets an administrator take an old version out of the
+// picker for new delivery projects. Existing projects keep their version.
+const VersionDisableSchema = `
+ALTER TABLE delivery_product_versions ADD COLUMN IF NOT EXISTS disabled_at timestamptz;
+ALTER TABLE delivery_product_versions ADD COLUMN IF NOT EXISTS disabled_by text NOT NULL DEFAULT '';
+`
