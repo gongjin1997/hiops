@@ -86,18 +86,18 @@ npm run build --prefix ui
 
 `admin init` 和 `admin reset-password` 的 `--password-file` 都指定一个尚不存在的新输出文件。命令会以 `0600` 创建文件并写入随机口令，拒绝覆盖已有文件和符号链接。重置会吊销该账号的活跃会话。
 
-在 Linux amd64 的干净 Git 仓中使用当前提交和锁定依赖，准备仓外空目录。将 `VERSION` 设为高于已发布 0.9.0 的三段或四段候选号。打包不会创建标签或发布版本。构建会检查前端产物与已提交内容是否一致。程序以提交时间标记构建时间，包内 `REVISION` 和三个程序的 Go VCS 信息指向同一份源码。
+在 Linux amd64 的干净 Git 仓中使用当前提交和锁定依赖，准备仓外空目录。将 `VERSION` 设为高于已发布 `1.0.0` 的新三段或四段候选号（如 `1.0.1` 或 `1.0.0.1`，切勿重用已发布的 `0.9.0` 或 `1.0.0`）。打包不会创建标签或发布版本。构建会检查前端产物与已提交内容是否一致。程序以提交时间标记构建时间，包内 `REVISION` 和三个程序的 Go VCS 信息指向同一份源码。
 
 ```sh
 npm ci --prefix ui
 OUT=$(mktemp -d)
-./scripts/package "$OUT" "${VERSION:?请指定本次候选号}"
+./scripts/package "$OUT" "${VERSION:?请指定高于 1.0.0 的新候选号}"
 (cd "$OUT" && sha256sum -c SHA256SUMS && sha256sum -c "hiops-$VERSION-linux-amd64.tar.gz.sha256")
 ```
 
 发布材料为归档 `hiops-<版本>-linux-amd64.tar.gz`、同名 `.sha256` 文件、`release.json` 和 `SHA256SUMS`。包内 `hiops/MANIFEST.sha256` 校验解包内容。服务端、节点和升级器均支持离线 `version` 和 `--version`。受控升级协议使用四段版本号，三段版本会在末尾补零。
 
-仅对已经确认来源的本地构建做以下隔离验收。将 `TRUSTED_SHA256` 设为经独立渠道确认的候选归档摘要，`BASE_ARCHIVE` 指向已下载的正式 0.9.0 Linux amd64 原包。脚本从源码仓执行，使用临时 PostgreSQL 16、两个隔离数据库和本机回环端口，覆盖原版初始化、常规迁移、受信候选、损坏拒绝、恢复重试和运行版本核对。
+仅对已经确认来源的本地构建做以下隔离验收。将 `TRUSTED_SHA256` 设为经独立渠道确认的候选归档摘要，`BASE_ARCHIVE` 指向已下载的正式 `0.9.0`（或已发布基准版）Linux amd64 原包。脚本从源码仓执行，使用临时 PostgreSQL 16、两个隔离数据库和本机回环端口，覆盖原版初始化、常规迁移、受信候选、损坏拒绝、恢复重试和运行版本核对。
 
 ```sh
 ./scripts/check-platform-upgrade "$OUT/hiops-$VERSION-linux-amd64.tar.gz" "$TRUSTED_SHA256" "${BASE_ARCHIVE:?请提供正式版归档路径}"
