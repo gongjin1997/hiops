@@ -182,8 +182,8 @@ func (c *apiConn) QueryContext(_ context.Context, q string, args []driver.NamedV
 			}
 		}
 		return singleAPI(shared)
-	case has("SELECT id, payload FROM deploy_stacks WHERE family='dp_stack_v1'"):
-		return singleAPI("stack", c.docs["stack"])
+	case has("SELECT id, seq, payload FROM deploy_stacks WHERE family='dp_stack_v1'"):
+		return singleAPI("stack", int64(1), c.docs["stack"])
 	case has("SELECT payload FROM deploy_"):
 		if arg(1) == "stack-read-error" {
 			return nil, errors.New(testMarker)

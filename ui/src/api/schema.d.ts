@@ -3945,6 +3945,11 @@ export interface StackOpsCommand {
   updatedAt?: string;
 }
 
+export interface StackPage {
+  items: StackRecord[];
+  nextCursor?: string;
+}
+
 export interface StackParameterItem {
   issue?: string;
   key: string;

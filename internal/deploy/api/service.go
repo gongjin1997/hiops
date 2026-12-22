@@ -435,9 +435,7 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 	}, s.handleStackParameterPreview)
 
 	// Stacks (backed by Execution Kernel with retry failed steps & logs)
-	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/stacks", Response: struct {
-		Items []StackRecord `json:"items"`
-	}{}, Permission: perm.PermDeployStackRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "deploy", OperationID: "listDeployStacks", Summary: "查询部署堆栈列表"}, s.handleListStacks)
+	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/stacks", Response: StackPage{}, Permission: perm.PermDeployStackRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "deploy", OperationID: "listDeployStacks", Summary: "查询部署堆栈列表（按创建倒序分页，q 按名称或服务查找，kind 为 run-group 或 template）"}, s.handleListStacks)
 	reg(httpx.RouteSpec{Method: "POST", Pattern: base + "/stacks", Response: StackRecord{}, Permission: perm.PermDeployStackExecute, Scope: httpx.ScopeEnvironment, EnvParam: "project", Idempotent: true, Tag: "deploy", OperationID: "createDeployStack", Summary: "创建并经统一执行内核启动部署堆栈", Request: stackparams.CreateInput{}}, s.handleCreateStack)
 	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/stacks/{id}", Response: StackRecord{}, Permission: perm.PermDeployStackRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "deploy", OperationID: "getDeployStack", Summary: "获取部署堆栈详情与内核运行状态"}, s.handleGetStack)
 	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/stacks/{id}/logs", Response: struct {
@@ -1086,20 +1084,48 @@ func (s *Service) handleListStacks(w http.ResponseWriter, r *http.Request) {
 		httpx.InternalError(w, err)
 		return
 	}
-	rows, err := envDB.QueryContext(r.Context(), `SELECT id, payload FROM deploy_stacks WHERE family='dp_stack_v1' ORDER BY seq DESC LIMIT 100`)
+	// P-16: page by seq so older stacks stay reachable; the search and the
+	// run-group filter apply to the whole list, not just the current page.
+	qv := r.URL.Query()
+	limit, _ := strconv.Atoi(qv.Get("limit"))
+	if limit <= 0 || limit > 200 {
+		limit = 100
+	}
+	before, _ := strconv.ParseInt(qv.Get("before"), 10, 64)
+	needle := strings.ToLower(strings.TrimSpace(qv.Get("q")))
+	kind := qv.Get("kind")
+	if kind == "app" {
+		kind = "template"
+	}
+	if kind != "run-group" && kind != "template" {
+		kind = ""
+	}
+	rows, err := envDB.QueryContext(r.Context(), `SELECT id, seq, payload FROM deploy_stacks WHERE family='dp_stack_v1'
+ AND ($1::bigint<=0 OR seq<$1)
+ AND ($2='' OR strpos(lower(coalesce(payload->>'name','')),$2)>0 OR strpos(lower(coalesce(payload->>'serviceName','')),$2)>0)
+ AND ($3='' OR ($3='run-group')=(coalesce(payload->>'runGroupId','')<>''))
+ ORDER BY seq DESC LIMIT $4`, before, needle, kind, limit+1)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
 	}
 	defer rows.Close()
 	items := make([]StackRecord, 0)
+	var lastSeq int64
+	var more bool
 	for rows.Next() {
 		var id string
+		var seq int64
 		var raw []byte
-		if err := rows.Scan(&id, &raw); err != nil {
+		if err := rows.Scan(&id, &seq, &raw); err != nil {
 			httpx.InternalError(w, err)
 			return
 		}
+		if len(items) == limit {
+			more = true
+			break
+		}
+		lastSeq = seq
 		var st StackRecord
 		if !(templateScope{envID, appID}).boundRecord(id, raw, &st) {
 			continue
@@ -1118,7 +1144,17 @@ func (s *Service) handleListStacks(w http.ResponseWriter, r *http.Request) {
 		s.resolveStackRun(r.Context(), envDB, envID, &items[i])
 		scope.filterStackParameters(r.Context(), envDB, &items[i], histories)
 	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items})
+	page := StackPage{Items: items}
+	if more {
+		page.NextCursor = strconv.FormatInt(lastSeq, 10)
+	}
+	httpx.WriteJSON(w, http.StatusOK, page)
+}
+
+// StackPage is one page of deploy stacks, newest first.
+type StackPage struct {
+	Items      []StackRecord `json:"items" label:"部署堆栈" required:"true"`
+	NextCursor string        `json:"nextCursor,omitempty" label:"下一页游标" desc:"作为 before 传入取更早的堆栈，没有更多时省略"`
 }
 
 type stackSelection struct {

@@ -1,5 +1,5 @@
 // 部署堆栈列表（docs/design/页面设计.md 7.5，P1）：应用堆栈与运行组堆栈在一张表里，按“类型”筛选（D51）；支持终止、重试失败步骤与再次部署。
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router";
 import { Button } from "antd";
 import { Plus } from "lucide-react";
@@ -29,9 +29,15 @@ export function StacksPage() {
   const canExec = perms.has("deploy.stack:execute");
   const list = useListState({ filterKeys: ["kind", "status"] });
 
-  const stacks = useStacks(env);
+  // P-16：搜索和类型交给服务端，覆盖全部堆栈；游标翻到更早的一页
+  const [cursors, setCursors] = useState<string[]>([]);
+  const before = cursors[cursors.length - 1];
+  const search = list.q.trim();
+  const stacks = useStacks(env, { q: search, kind: list.filters.kind, before });
+  useEffect(() => setCursors([]), [search, list.filters.kind, env]);
   const canRead = !perms.error && perms.has("deploy.template:read");
-  const allStacks = useMemo(() => stacks.data ?? [], [stacks.data]);
+  const allStacks = useMemo(() => stacks.data?.items ?? [], [stacks.data]);
+  const nextCursor = stacks.data?.nextCursor;
   const runGroups = useRunGroups(env, canRead && allStacks.some((x) => !!x.runGroupId));
   const rgNameMap = useMemo(() => new Map((runGroups.data ?? []).map((g) => [g.id, g.name])), [runGroups.data]);
 
@@ -43,16 +49,11 @@ export function StacksPage() {
     },
   );
 
-  const rows = useMemo(() => {
-    const kw = list.q.trim().toLowerCase();
-    const kind = list.filters.kind;
-    return allStacks.filter((r) => {
-      if (kind && (kind === "run-group") !== !!r.runGroupId) return false;
-      if (list.filters.status && r.status !== list.filters.status) return false;
-      if (!kw) return true;
-      return r.name.toLowerCase().includes(kw) || (r.serviceName ?? "").toLowerCase().includes(kw);
-    });
-  }, [allStacks, list.q, list.filters.kind, list.filters.status]);
+  // 状态由内核运行算出，只能在本页过滤
+  const rows = useMemo(
+    () => allStacks.filter((r) => !list.filters.status || r.status === list.filters.status),
+    [allStacks, list.filters.status],
+  );
 
   // 历史失败/取消且无 templateVersion 的行直显“选择版本后部署”与“重试失败步骤”（约 219px）；按权限收窄或隐藏操作列，1280 默认列宽 884px 无横向溢出（DESIGN.md 5.6）
   const opsColumn: Column<DeployStack> = {
@@ -139,6 +140,12 @@ export function StacksPage() {
       data={rows}
       rowKey={(r) => r.id}
       query={stacks}
+      cursor={cursors.length > 0 || nextCursor ? {
+        hasPrev: cursors.length > 0 && !stacks.isFetching,
+        hasNext: !!nextCursor && !stacks.isFetching,
+        onPrev: () => setCursors((c) => c.slice(0, -1)),
+        onNext: () => nextCursor && setCursors((c) => [...c, nextCursor]),
+      } : undefined}
       empty={list.filtered ? { title: S.noMatch } : { title: S.empty, description: S.emptyDesc }}
       toolbar={{
         // 类型代替原来的两个页签，要常驻工具栏：搜索框收窄到 220，1280 宽下两个筛选都不进“更多筛选”
