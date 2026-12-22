@@ -71,8 +71,8 @@ func ManagedFileStatus(root string, key serviceKey) agentproto.ManagedFiles {
 }
 
 func (a *agent) LocalManagedFiles() []agentproto.ManagedFiles {
-	items := make([]agentproto.ManagedFiles, 0, len(a.policies()))
-	for key := range a.policies() {
+	items := make([]agentproto.ManagedFiles, 0, len(a.Policies()))
+	for key := range a.Policies() {
 		items = append(items, ManagedFileStatus(a.Opts.Root, key))
 	}
 	return items

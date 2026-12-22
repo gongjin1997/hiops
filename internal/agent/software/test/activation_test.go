@@ -503,21 +503,21 @@ func TestServicePoliciesReloadWithoutRestart(t *testing.T) {
 	}
 	m := software.NewManagerForTest(Options{}, "http://127.0.0.1:1", nil, nil, nil, nil)
 	m.WatchServicesFileForTest(path)
-	if got := m.PoliciesForTest(); len(got) != 1 {
+	if got := m.Policies(); len(got) != 1 {
 		t.Fatalf("first read %d policies", len(got))
 	}
 	if err := os.WriteFile(path, []byte(two), 0600); err != nil {
 		t.Fatal(err)
 	}
 	m.WatchServicesFileForTest(path)
-	if _, ok := m.PoliciesForTest()[serviceKey{Application: "orders", Environment: "staging"}]; !ok {
+	if _, ok := m.Policies()[serviceKey{Application: "orders", Environment: "staging"}]; !ok {
 		t.Fatal("added service not picked up without restart")
 	}
 	if err := os.WriteFile(path, []byte(`{"services":[{"application":"broken"`), 0600); err != nil {
 		t.Fatal(err)
 	}
 	m.WatchServicesFileForTest(path)
-	if got := m.PoliciesForTest(); len(got) != 2 {
+	if got := m.Policies(); len(got) != 2 {
 		t.Fatalf("broken edit replaced the policies in force: %d", len(got))
 	}
 }

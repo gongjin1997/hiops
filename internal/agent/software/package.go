@@ -68,7 +68,7 @@ func (a *agent) SoftwarePolicyFor(w *transport.Work) (*softwarePackagePolicy, er
 	if w.PackageFormat == "" {
 		return nil, nil
 	}
-	policy, ok := a.policies()[serviceKey{w.Application, w.Environment}]
+	policy, ok := a.Policies()[serviceKey{w.Application, w.Environment}]
 	if !ok || policy.Package == nil || policy.Package.Format != w.PackageFormat ||
 		!serviceUnitPattern.MatchString(policy.Unit) || validateSoftwarePackagePolicy(policy.Package) != nil {
 		return nil, errSoftwarePolicy

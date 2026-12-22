@@ -63,10 +63,10 @@ type policyFileStamp struct {
 // policyRecheck bounds how often the services file is looked at.
 const policyRecheck = 10 * time.Second
 
-// policies returns the current service policies. When the services file has
+// Policies returns the current service policies. When the services file has
 // changed since it was last read, it is read again; a file that no longer
 // parses leaves the previous policies in force, as a restart would refuse it.
-func (a *agent) policies() map[serviceKey]servicePolicy {
+func (a *agent) Policies() map[serviceKey]servicePolicy {
 	if a.servicesFile == "" {
 		return a.Services
 	}
@@ -143,9 +143,6 @@ func (a *agent) WatchServicesFileForTest(path string) {
 	a.policyMu.Unlock()
 }
 
-// PoliciesForTest returns the policies in force, reading the services file again if it changed.
-func (a *agent) PoliciesForTest() map[ServiceKey]ServicePolicy { return a.policies() }
-
 func NewSystemdController(scope string, run func(context.Context, ...string) ([]byte, error)) SystemdController {
 	return systemdController{scope: scope, run: run}
 }
@@ -162,7 +159,7 @@ func (a *agent) Handle(ctx context.Context, w *transport.Work) {
 		a.Terminal(ctx, w, "failed", 0, "本地安装状态无法验证")
 		return
 	}
-	policy, activeService := a.policies()[serviceKey{w.Application, w.Environment}]
+	policy, activeService := a.Policies()[serviceKey{w.Application, w.Environment}]
 	if a.ReflectActivation(ctx, w, current) {
 		return
 	}
