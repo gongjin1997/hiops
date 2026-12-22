@@ -32,7 +32,8 @@ export function useRecords(s: Access, { filters, q, before }: Filters) {
     },
   });
 }
-export function useDetail(s: Access, id: string) {
+/** streaming 为真时事件流在推送进度，由页面在收到事件时刷新，不再 3 秒轮询。 */
+export function useDetail(s: Access, id: string, streaming = false) {
   return useQuery({
     ...fresh, queryKey: [...releaseKeys.release(s.env, id), s.key],
     queryFn: async ({ signal }) => {
@@ -44,6 +45,6 @@ export function useDetail(s: Access, id: string) {
       if (!validTasks(result.nodes ?? [], id, s.env)) throw new Error(T.invalid);
       return result;
     },
-    refetchInterval: q => !q.state.error && ["running", "queued"].includes(q.state.data?.status ?? "") ? 3000 : false,
+    refetchInterval: q => !streaming && !q.state.error && ["running", "queued"].includes(q.state.data?.status ?? "") ? 3000 : false,
   });
 }

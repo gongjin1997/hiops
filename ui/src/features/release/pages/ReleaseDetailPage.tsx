@@ -73,12 +73,22 @@ function Detail({ access, id }: { access: Access; id: string }) {
   const canExec = perms.has("release.release:execute");
   const canRollback = perms.has("release.release:rollback") || canExec;
 
-  const query = useDetail(access, id);
+  // R-19：事件流连上后停掉 3 秒轮询，改为收到进度事件时刷新详情；断线时恢复轮询
+  const [streaming, setStreaming] = useState(false);
+  const query = useDetail(access, id, streaming);
   const rel = query.data;
   const live = query.isSuccess && !!rel && !isTerminal("release", rel.status);
   const snapshotEvents = useMemo(() => rel?.events ?? [], [rel?.events]);
   const snapshotAfter = useMemo(() => latestSeq(snapshotEvents), [snapshotEvents]);
   const stream = useProgress(access, id, live, snapshotAfter);
+  useEffect(() => setStreaming(live && stream.status === L.live), [live, stream.status]);
+  const refetchDetail = query.refetch;
+  const streamed = stream.items.length;
+  useEffect(() => {
+    if (!streamed) return;
+    const t = window.setTimeout(() => void refetchDetail(), 300);
+    return () => window.clearTimeout(t);
+  }, [streamed, refetchDetail]);
   const earlier = useEarlierEvents(access, id, snapshotEvents);
   const clearEarlier = earlier.clear;
   useEffect(() => {
