@@ -1,15 +1,30 @@
 #!/usr/bin/env bash
 set -euo pipefail
 umask 077
-[[ $# == 1 ]] || { echo '用法：scripts/check-platform-upgrade <当前源码构建的离线发行包>' >&2; exit 2; }
+[[ $# == 1 || $# == 2 ]] || { echo '用法：scripts/check-platform-upgrade <当前源码构建的离线发行包> [已确认的归档 SHA-256]' >&2; exit 2; }
+# Isolated test for an already trusted local build, not a trust bootstrap.
+unset PYTHONOPTIMIZE
 archive="$(realpath "$1")"
 cd "$(dirname "$0")/.."
+for key in "${!HIOPS_@}"; do unset "$key"; done
+digest=$(sha256sum "$archive" | cut -d' ' -f1)
+if [[ $# == 2 && "$digest" != "$2" ]]; then echo '归档与已确认摘要不符' >&2; exit 1; fi
+dir=$(dirname "$archive")
+version=$(python3 - "$dir/release.json" "$digest" <<'PY'
+import json,re,sys
+meta=json.load(open(sys.argv[1]))
+if not re.fullmatch(r'(0|[1-9][0-9]{0,2})(\.(0|[1-9][0-9]{0,2})){3}',meta['version']) or meta['version']=='0.0.0.0' or meta['sha256']!=sys.argv[2]:
+    sys.exit('发行清单中的版本或归档摘要不符')
+print(meta['version'])
+PY
+)
 work="$(mktemp -d /tmp/hiops-upgrade-check.XXXXXX)"
 name="hiops-upgrade-check-$(openssl rand -hex 5)"
 supervisor=""
+pgid=""
 cleanup() {
  if [[ -n "$supervisor" ]]; then kill "$supervisor" >/dev/null 2>&1 || :; wait "$supervisor" >/dev/null 2>&1 || :; fi
- docker stop "$name" >/dev/null 2>&1 || :
+ if [[ -n "${pgid:-}" ]]; then docker stop "$pgid" >/dev/null 2>&1 || :; fi
  python3 -c 'import pathlib,shutil,sys; p=pathlib.Path(sys.argv[1]); assert p.parent==pathlib.Path("/tmp") and p.name.startswith("hiops-upgrade-check."); shutil.rmtree(p)' "$work"
 }
 trap cleanup EXIT
@@ -17,7 +32,7 @@ mkdir -m700 "$work/state" "$work/drop" "$work/secrets"
 pg_password="$(openssl rand -hex 25)"
 admin_password="$(openssl rand -hex 20)"
 cred_key="$(openssl rand -hex 32)"
-docker run --rm -d --name "$name" -p 127.0.0.1::5432 -e "POSTGRES_PASSWORD=$pg_password" -e POSTGRES_USER=hiops -e POSTGRES_DB=hiops postgres:16 >/dev/null
+pgid=$(POSTGRES_PASSWORD="$pg_password" docker run --rm -d --name "$name" -p 127.0.0.1::5432 -e POSTGRES_PASSWORD -e POSTGRES_USER=hiops -e POSTGRES_DB=hiops postgres:16)
 for _ in {1..60}; do
  if docker exec "$name" pg_isready -h 127.0.0.1 -U hiops -d hiops >/dev/null 2>&1; then break; fi
  sleep .25
@@ -41,26 +56,56 @@ PY
 )"
 export HIOPS_UPGRADE_STATE_DIR="$work/state"
 export HIOPS_UPGRADE_DIR="$work/drop"
-export HIOPS_UPGRADE_DIGEST="$(sha256sum "$archive" | cut -d' ' -f1)"
-install -m600 "$archive" "$work/drop/hiops-9.9.9.1-linux-amd64.tar.gz"
-tar -xOzf "$archive" hiops/bin/hiops > "$work/candidate"
-tar -xOzf "$archive" hiops/bin/hiops-upgrader > "$work/upgrader"
-tar -xOzf "$archive" hiops/scripts/check-platform-upgrade > "$work/check-platform-upgrade"
-cmp scripts/check-platform-upgrade "$work/check-platform-upgrade"
-chmod 700 "$work/upgrader"
-candidate_digest="$(sha256sum "$work/candidate" | cut -d' ' -f1)"
+export HIOPS_UPGRADE_DIGEST="$digest"
+install -m600 "$archive" "$work/drop/hiops-$version-linux-amd64.tar.gz"
+install -m600 "$dir/release.json" "$work/drop/release.json"
+local_archive="$work/drop/hiops-$version-linux-amd64.tar.gz"
+[[ $(sha256sum "$local_archive" | cut -d' ' -f1) == "$digest" ]]
+tar -xzf "$local_archive" -C "$work"
+(cd "$work/hiops" && sha256sum --quiet -c MANIFEST.sha256)
+candidate_digest="$(sha256sum "$work/hiops/bin/hiops" | cut -d' ' -f1)"
+public=$("$work/hiops/bin/hiops" version | sed -n 's/^产品版本: //p')
+[[ -n "$public" && ("$public" == "$version" || "$public.0" == "$version") ]]
+for program in hiops-agent hiops-upgrader; do
+ "$work/hiops/bin/$program" version | grep -Fx "程序版本: $public"
+done
+# A second database keeps the previous-generation fixture out of the live upgrade path.
+if [[ "$public" == 0.9.0 ]]; then
+  docker exec "$pgid" createdb -U hiops previous
+  docker exec -i "$pgid" psql -qX -v ON_ERROR_STOP=1 -U hiops -d previous \
+    < internal/migrate/previous/test/testdata/previous-sanitized.sql >/dev/null
+  printf '%s' "${db_url%/*}/previous?sslmode=disable" > "$work/secrets/previous.url"
+  HIOPS_DATABASE_URL_FILE="$work/secrets/previous.url" "$work/hiops/bin/hiops" migrate \
+    --upgrade-from-previous --installed-env main --installed-app-id hiops --backup-dir "$work/previous" \
+    > "$work/migration.log" 2>&1 || { echo '样本迁移失败' >&2; exit 1; }
+  test -s "$work/previous/upgrade-report.html"
+  python3 - "$work/previous" <<'PY'
+import json, pathlib, sys
+p = pathlib.Path(sys.argv[1])
+report = json.loads((p / "upgrade-report.json").read_text())
+checkpoint = json.loads((p / "checkpoint.json").read_text())
+assert report["runId"] == checkpoint["runId"] and not report.get("errors")
+assert report["verification"]["passed"] and not report["verification"].get("remainingLegacyTables")
+assert len(report["steps"]) == len(checkpoint["completedSteps"]) == 8
+assert all(s["status"] == "completed" for s in report["steps"] + list(checkpoint["completedSteps"].values()))
+print("发行包上一代迁移报告和断点均完成八步", report["runId"], "遗留", len(report.get("leftovers", [])))
+PY
+fi
 CGO_ENABLED=0 go build -buildvcs=false -o "$work/state/hiops" ./cmd/hiops
 initial_digest="$(sha256sum "$work/state/hiops" | cut -d' ' -f1)"
 [[ "$initial_digest" != "$candidate_digest" ]]
-"$work/upgrader" > "$work/supervisor.log" 2>&1 &
+"$work/hiops/bin/hiops-upgrader" > "$work/supervisor.log" 2>&1 &
 supervisor=$!
 for _ in {1..120}; do
  if curl --noproxy '*' -sf --max-time 1 "http://$HIOPS_SERVER_LISTEN/readyz" > /dev/null; then break; fi
- kill -0 "$supervisor" || { sed -n '1,10p' "$work/supervisor.log" >&2; exit 1; }
+ kill -0 "$supervisor" || { echo '升级器未正常启动' >&2; exit 1; }
  sleep .25
 done
 schema_version="$(docker exec "$name" psql -X -U hiops -d hiops -Atqc 'SELECT max(version) FROM store_schema_versions')"
-ADMIN_PASS="$admin_password" SCHEMA_VERSION="$schema_version" CANDIDATE_DIGEST="$candidate_digest" INITIAL_DIGEST="$initial_digest" python3 - <<'PY'
+if [[ "$public" == 0.9.0 ]]; then
+  [[ $(docker exec "$pgid" psql -X -U hiops -d previous -Atqc 'SELECT max(version) FROM store_schema_versions') == "$schema_version" ]]
+fi
+PUBLIC_VERSION="$public" SCHEMA_VERSION="$schema_version" CANDIDATE_DIGEST="$candidate_digest" INITIAL_DIGEST="$initial_digest" python3 - <<'PY'
 import hashlib
 import http.cookiejar
 import json
@@ -74,14 +119,11 @@ import uuid
 
 base = "http://" + os.environ["HIOPS_SERVER_LISTEN"]
 drop = pathlib.Path(os.environ["HIOPS_UPGRADE_DIR"])
-archive = drop / "hiops-9.9.9.1-linux-amd64.tar.gz"
-release = {
-    "version": "9.9.9.1",
-    "schemaVersion": int(os.environ["SCHEMA_VERSION"]),
-    "sha256": os.environ["HIOPS_UPGRADE_DIGEST"],
-    "binarySha256": os.environ["CANDIDATE_DIGEST"],
-}
-(drop / "release.json").write_text(json.dumps(release))
+release = json.loads((drop / "release.json").read_text())
+archive = drop / ("hiops-" + release["version"] + "-linux-amd64.tar.gz")
+assert release["schemaVersion"] == int(os.environ["SCHEMA_VERSION"])
+assert release["sha256"] == os.environ["HIOPS_UPGRADE_DIGEST"]
+assert release["binarySha256"] == os.environ["CANDIDATE_DIGEST"]
 jar = http.cookiejar.CookieJar()
 client = urllib.request.build_opener(urllib.request.ProxyHandler({}), urllib.request.HTTPCookieProcessor(jar))
 
@@ -104,7 +146,8 @@ def request(path, method="GET", payload=None, *, expected=200, headers=None):
         return body
 
 
-assert request("/api/v1/login", "POST", {"username": "admin", "password": os.environ["ADMIN_PASS"]})
+password = pathlib.Path(os.environ["HIOPS_SECURITY_INITIAL_ADMIN_PASSWORD_FILE"]).read_text()
+assert request("/api/v1/login", "POST", {"username": "admin", "password": password})
 prefix = "/api/v1/system/upgrades"
 
 
@@ -136,6 +179,7 @@ def digest(path):
 
 candidate = request(prefix)
 assert candidate["candidateAvailable"] and candidate["candidateVersion"] == release["version"]
+assert candidate["candidateSchemaVersion"] == release["schemaVersion"]
 assert candidate["candidateBinaryDigest"] == release["binarySha256"]
 assert candidate["candidateBundleDigest"] == release["sha256"]
 tag = candidate["candidateETag"]
@@ -174,12 +218,15 @@ assert digest(state / "hiops.previous") == os.environ["INITIAL_DIGEST"]
 page = request(prefix)
 # The package can remain on disk. The server must reject installing it twice.
 assert page["currentDigest"] == release["binarySha256"]
+assert page["schemaVersion"] == release["schemaVersion"]
+assert page["currentVersionRecorded"] and page["currentVersion"] == release["version"]
 action("/actions/start", 409, tag=tag)
 successful = [item for item in page["history"] if item["status"] == "success"]
 assert len(successful) == 2 and successful[0]["id"] == second["id"]
 assert request(prefix + "/" + first["id"], "DELETE")["deleted"]
 request(prefix + "/" + first["id"], expected=404)
 assert not any(item["status"] == "fail" for item in request(prefix)["history"])
+print("已核实发行版本",os.environ["PUBLIC_VERSION"],"候选",release["version"],"结构",page["schemaVersion"],"运行摘要",page["currentDigest"])
 print("实际离线发行通过校验、启动、人工确认、失败重试和新进程就绪核验")
 PY
 [[ "$(docker exec "$name" psql -X -U hiops -d hiops -Atqc 'SELECT count(*) FROM upgrade_platform_installs')" == 2 ]]
