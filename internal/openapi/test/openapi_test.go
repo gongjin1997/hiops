@@ -47,6 +47,9 @@ func TestOpenAPIBuildWriteOnlyAndTypeScriptGen(t *testing.T) {
 	if doc.OpenAPI != "3.1.0" {
 		t.Fatalf("expected OpenAPI 3.1.0, got %q", doc.OpenAPI)
 	}
+	if doc.Info.Version != "1.0.0" || len(doc.Servers) != 1 || doc.Servers[0].URL != "/api/v1" {
+		t.Fatalf("unexpected API version or base URL: %q, %+v", doc.Info.Version, doc.Servers)
+	}
 	if len(doc.Paths) != 2 {
 		t.Fatalf("expected 2 paths, got %d", len(doc.Paths))
 	}
