@@ -53,10 +53,14 @@ bundle="$work/hiops"
 mkdir -p "$bundle/bin"
 # Export only the committed runtime files. Do not copy tests, private build files or audit material.
 inputs=(licenses scripts/local scripts/backup scripts/restore scripts/restore-host-content scripts/restore-foundation-salt.sql)
+inputs+=(docs/用户手册.md docs/运维手册.md docs/接口文档.md docs/开发指南.md docs/配置说明.md)
 notes="docs/releases/$version.md"
 if git cat-file -e "$commit:$notes" 2>/dev/null; then inputs+=("$notes"); fi
 git archive "$commit" -- "${inputs[@]}" | tar -xf - -C "$bundle"
-git show "$commit:docs/发行包使用.md" > "$bundle/README.md"
+# The package readme moves up one directory. Keep same-directory links
+# usable both in the source tree and in the extracted archive.
+git show "$commit:docs/发行包使用.md" | sed -E 's@\]\(([^:/)]+[.]md)(#[^)]*)?\)@](docs/\1\2)@g' > "$bundle/README.md"
+go run ./tools/genapitypes -openapi > "$bundle/docs/openapi.json"
 printf '%s\n' "$commit" > "$bundle/REVISION"
 for program in hiops hiops-agent hiops-upgrader; do
   CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -mod=readonly -buildvcs=true -trimpath \

@@ -245,8 +245,8 @@ type IAMTokenCreateRequest struct {
 	Name             string   `json:"name" label:"令牌名称" required:"true" minLength:"1" maxLength:"150"`
 	ExpiresInDays    int      `json:"expiresInDays,omitempty" label:"有效天数" minimum:"1" maximum:"365"`
 	ExpiresAt        string   `json:"expiresAt,omitempty" label:"过期时间（RFC3339）"`
-	ScopeEnvs        []string `json:"scopeEnvs,omitempty" label:"限定环境列表"`
-	ScopePermissions []string `json:"scopePermissions,omitempty" label:"限定权限列表"`
+	ScopeEnvs        []string `json:"scopeEnvs,omitempty" label:"环境列表（签发时忽略）" desc:"个人令牌继承本人权限，不能用本字段收窄权限"`
+	ScopePermissions []string `json:"scopePermissions,omitempty" label:"权限列表（签发时忽略）" desc:"个人令牌继承本人权限，不能用本字段收窄权限"`
 }
 
 func parseTokenExpiry(in IAMTokenCreateRequest, now time.Time) (time.Time, string) {

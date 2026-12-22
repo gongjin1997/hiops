@@ -1,10 +1,18 @@
 # Hand Infra OPS（汉得基础架构运维平台，代号 `hiops`）
 
-> 本文为当前重构阶段的运行与开发手册，详细架构约定、接口冻结与代码评审项以 [开发指南](docs/开发指南.md) 和 [配置说明](docs/配置说明.md) 为准。
-
 Hand Infra OPS（界面简称“运维平台”）以 Go 提供服务端、后台调度器、独立 Linux 节点程序和平台升级器，使用 PostgreSQL 16 保存业务数据，前端资源已编译并内嵌到 Go 服务端，运行时无需 Node.js。
 
-- 关键文档：[开发指南](docs/开发指南.md) · [配置说明](docs/配置说明.md) · [重构方案](重构方案.md) · [前端设计](DESIGN.md)
+## 使用文档
+
+| 任务 | 从这里开始 |
+| --- | --- |
+| 学习菜单与操作 | [用户手册](docs/用户手册.md) · 登录后打开“帮助 → 使用手册” `/console/help`，按菜单和关键字检索 |
+| 新装、升级和故障恢复 | [运维手册](docs/运维手册.md) · [配置说明](docs/配置说明.md) |
+| 调用平台接口 | [接口文档](docs/接口文档.md) · 认证后读取 `GET /api/v1/openapi.json` |
+| 构建、测试与贡献 | [开发指南](docs/开发指南.md) |
+
+从源码根目录执行 `go run ./tools/genapitypes -openapi` 可将同一份 OpenAPI 3.1 规范输出到标准输出。离线发行包中可直接打开 `docs/openapi.json`。更多设计资料见[重构方案](重构方案.md)和[前端设计](DESIGN.md)。
+
 - 规范入口包括登录 `/login`、账号中心 `/account`、控制台 `/console`、平台接口 `/api/v1/...`、节点协议 `/agent/v1/...`、健康探针 `/healthz` 与 `/readyz`。旧链接 `/activate` 和 `/activate/` 仅以 HTTP 303 跳转至 `/login`，不转发原查询参数。
 
 ## 三个可执行文件
