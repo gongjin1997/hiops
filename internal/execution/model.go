@@ -28,13 +28,19 @@ const (
 )
 
 // Execution kinds identifying the business entrypoint that created the run.
+// New runs are created only as template (deploy stacks), delivery_plan,
+// delivery_verify and ops_job. The other kinds are never created any more:
+// they stay so that runs written by older versions still display with the
+// right type in execution records and trends.
 const (
-	KindTemplate        = "template"
-	KindDeliveryPlan    = "delivery_plan"
-	KindDeliveryVerify  = "delivery_verify"
+	KindTemplate       = "template"
+	KindDeliveryPlan   = "delivery_plan"
+	KindDeliveryVerify = "delivery_verify"
+	KindOpsJob         = "ops_job"
+
+	// Read-only kinds of runs written by older versions.
 	KindRelease         = "release"
 	KindWorkflow        = "workflow"
-	KindOpsJob          = "ops_job"
 	KindServiceCheck    = "service_check"
 	KindContainerDeploy = "container_deploy"
 )
