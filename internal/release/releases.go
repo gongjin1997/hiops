@@ -560,7 +560,7 @@ func ReadReleasePayload(ctx context.Context, tx *sql.Tx, project string, input R
 func ReadReleasePayloadWithKey(ctx context.Context, tx *sql.Tx, project string, input ReleaseInput, credentialKey string) (ReleasePayload, error) {
 	var fe httpx.FieldErrors
 	envValid := true
-	if _, err := httpx.RequireEnvironment(ctx, tx, project, input.Environment); err != nil {
+	if err := requireTargetEnvironment(ctx, tx, project, input.Environment); err != nil {
 		var re *httpx.ReleaseError
 		if errors.As(err, &re) && re.Status == http.StatusBadRequest {
 			fe.Add("environment", re.Message)
@@ -792,7 +792,7 @@ func (s *Service) InsertRelease(ctx context.Context, tx *sql.Tx, project, actor,
 			input.Name = input.Name[:len(input.Name)-size]
 		}
 	}
-	if err := httpx.BindApplication(ctx, tx, project, input.Application); err != nil {
+	if err := bindApplication(ctx, tx, project, input.Application); err != nil {
 		return "", err
 	}
 	id := store.UID()
@@ -935,3 +935,30 @@ VALUES ($1,NULLIF($2,''),NULLIF($3,''),$4,$5,$6,$7)`, release, task, node, kind,
 }
 
 type inventoryRecorder func(ctx context.Context, tx *sql.Tx, envID, targetKey, sourceKind, runID, summary, actor string) error
+
+// F-20: these two checks read release tables, so they live with releases and
+// not in the generic HTTP package.
+
+// requireTargetEnvironment verifies that env is registered as a target
+// environment under project p.
+func requireTargetEnvironment(ctx context.Context, tx *sql.Tx, p, env string) error {
+	var ok bool
+	err := tx.QueryRowContext(ctx, "SELECT true FROM env_targets WHERE project_id=$1 AND slug=$2", p, env).Scan(&ok)
+	if errors.Is(err, sql.ErrNoRows) {
+		return httpx.ChangeBad("请先在本环境登记目标环境")
+	}
+	return err
+}
+
+// bindApplication ensures an application slug exists under project p and is not archived.
+func bindApplication(ctx context.Context, tx *sql.Tx, p, app string) error {
+	if _, err := tx.ExecContext(ctx, "INSERT INTO env_apps(project_id,slug,name) VALUES($1,$2,$2) ON CONFLICT DO NOTHING", p, app); err != nil {
+		return err
+	}
+	var archived bool
+	err := tx.QueryRowContext(ctx, "SELECT archived FROM env_apps WHERE project_id=$1 AND slug=$2 FOR SHARE", p, app).Scan(&archived)
+	if err == nil && archived {
+		return httpx.ReleaseConflict("该应用已归档")
+	}
+	return err
+}
