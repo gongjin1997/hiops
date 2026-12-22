@@ -162,7 +162,7 @@ func apiPurpose() outbound.Purpose {
 // SendHTTPS is the application adapter. Keep the policy dialer even after
 // preflight, with no proxy, redirect, connection reuse, or transport override.
 func SendHTTPS(req *http.Request, limit time.Duration) (*http.Response, error) {
-	if req == nil || req.URL == nil || req.URL.Scheme != "https" || req.URL.User != nil || limit <= 0 || limit > MaxRequestTimeoutSeconds*time.Second {
+	if req == nil || req.URL == nil || req.URL.Scheme != "https" || req.URL.User != nil || limit <= 0 || limit > execution.MaxAPICallSeconds*time.Second {
 		return nil, unavailable
 	}
 	return outbound.NewClient(nil, apiPurpose(), limit, outbound.WithDisableKeepAlives(true), outbound.WithDisableCompression(true)).Do(req)
