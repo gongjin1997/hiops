@@ -263,3 +263,18 @@ it("缺环境声明时保留旧 SQL 原值，不猜停用或登记入口", async
   expect(screen.queryByText(/此步骤类型已停用/)).toBeNull();
   expect(get().config).toEqual(sql);
 });
+
+it("P-12：主机步骤可设每批主机数、最大并发、容忍比例和取消其余主机，其他步骤不显示", async () => {
+  const hostType = { ...descriptor("script", [field("command")]), targetsHosts: true, category: "host" };
+  const get = mount(step({ command: "echo" }, "script"), [hostType]);
+  await screen.findByLabelText("每批主机数");
+  change("每批主机数", "5");
+  change("最大并发主机数", "2");
+  change("失败容忍比例（%）", "20");
+  fireEvent.click(screen.getByRole("checkbox", { name: "超过容忍比例后取消其余主机" }));
+  expect(get().policy).toMatchObject({ batchSize: 5, maxConcurrency: 2, failureTolerancePercent: 20, cancelOthersOnFailure: false });
+  cleanup();
+  mount(step({ sleepSecond: 1 }, "sleepStep"), [descriptor("sleepStep", [field("seconds", "integer")])]);
+  await screen.findByLabelText("等待秒数");
+  expect(screen.queryByLabelText("每批主机数")).toBeNull();
+});
