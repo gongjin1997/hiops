@@ -701,15 +701,19 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 			}
 		}
 	}
-	if len(violations) > 0 {
-		msgs := make([]string, 0, len(violations))
-		for _, v := range violations {
-			msgs = append(msgs, v.Message)
+	// D-11: a problem on one service marks only that service's rows; the rest of
+	// the plan is generated, and start waits until the marked rows are fixed or skipped.
+	issues := map[string]string{}
+	for _, v := range violations {
+		if issues[v.Target] == "" {
+			issues[v.Target] = v.Message
+		} else {
+			issues[v.Target] += "；" + v.Message
 		}
-		return nil, targetPV, &GateError{
-			Status:     422,
-			Message:    "计划包含缺少可执行部署方式的服务：" + strings.Join(msgs, "；"),
-			Violations: violations,
+	}
+	for i := range items {
+		if msg, ok := issues[items[i].ServiceName]; ok && items[i].Action != ActionSkip && items[i].Action != ActionCheck && items[i].Action != ActionRemove {
+			items[i].PlanIssue = msg
 		}
 	}
 	snapshotPlanTemplates(proj, items, verCache)

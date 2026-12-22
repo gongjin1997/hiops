@@ -103,6 +103,8 @@ export interface PlanItem {
   spec?: Record<string, string>;
   executionStatus: string;
   checkStatus: string;
+  /** D-11：这一行不能执行的原因；修好后重新规划或跳过这一行才能启动。 */
+  planIssue?: string;
   checkDetails?: unknown;
   executionId?: string;
   attemptCount: number;

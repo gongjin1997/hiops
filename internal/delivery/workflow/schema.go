@@ -320,3 +320,10 @@ ALTER TABLE delivery_v2_projects DROP COLUMN IF EXISTS pause_after_services;
 const PlanTemplateVersionSchema = `
 ALTER TABLE delivery_v2_plan_items ADD COLUMN IF NOT EXISTS template_version text NOT NULL DEFAULT '';
 `
+
+// PlanIssueSchema records, per plan item, the problem that keeps it from being
+// executed (D-11). A plan with such rows is still generated; start waits until
+// every row with an issue is fixed by replanning or skipped.
+const PlanIssueSchema = `
+ALTER TABLE delivery_v2_plan_items ADD COLUMN IF NOT EXISTS plan_issue text NOT NULL DEFAULT '';
+`

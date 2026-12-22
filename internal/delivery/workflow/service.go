@@ -375,11 +375,11 @@ func (s *Service) GeneratePlan(ctx context.Context, envID, projectID string, for
 		if _, err := tx.ExecContext(ctx, `INSERT INTO delivery_v2_plan_items(
  id, project_id, env_id, seq, service_name, target_key, target_kind, action, reinstall, diff_categories,
  from_version, to_version, to_version_id, tier, depends_on, deploy_mode, template_ref, script_name,
- manifest_revision_id, render_digest, artifact_ref, artifact_digest, replicas, spec, execution_status, check_status, reason, template_version
-) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28)`,
+ manifest_revision_id, render_digest, artifact_ref, artifact_digest, replicas, spec, execution_status, check_status, reason, template_version, plan_issue
+) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29)`,
 			it.ID, projectID, envID, it.Seq, it.ServiceName, it.TargetKey, it.TargetKind, it.Action, it.Reinstall, diffCatsJSON,
 			it.FromVersion, it.ToVersion, it.ToVersionID, it.Tier, depsJSON, it.DeployMode, it.TemplateRef, it.ScriptName,
-			it.ManifestRevisionID, it.RenderDigest, it.ArtifactRef, it.ArtifactDigest, it.Replicas, specJSON, it.ExecutionStatus, it.CheckStatus, it.Reason, it.TemplateVersion,
+			it.ManifestRevisionID, it.RenderDigest, it.ArtifactRef, it.ArtifactDigest, it.Replicas, specJSON, it.ExecutionStatus, it.CheckStatus, it.Reason, it.TemplateVersion, it.PlanIssue,
 		); err != nil {
 			return DeliveryPlan{}, err
 		}
@@ -538,11 +538,11 @@ func (s *Service) ReplanProject(ctx context.Context, envID, projectID string, fo
 		if _, err := tx.ExecContext(ctx, `INSERT INTO delivery_v2_plan_items(
  id, project_id, env_id, seq, service_name, target_key, target_kind, action, reinstall, diff_categories,
  from_version, to_version, to_version_id, tier, depends_on, deploy_mode, template_ref, script_name,
- manifest_revision_id, render_digest, artifact_ref, artifact_digest, replicas, spec, execution_status, check_status, reason, template_version
-) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28)`,
+ manifest_revision_id, render_digest, artifact_ref, artifact_digest, replicas, spec, execution_status, check_status, reason, template_version, plan_issue
+) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29)`,
 			fresh.ID, projectID, envID, fresh.Seq, fresh.ServiceName, fresh.TargetKey, fresh.TargetKind, fresh.Action, fresh.Reinstall, diffCatsJSON,
 			fresh.FromVersion, fresh.ToVersion, fresh.ToVersionID, fresh.Tier, depsJSON, fresh.DeployMode, fresh.TemplateRef, fresh.ScriptName,
-			fresh.ManifestRevisionID, fresh.RenderDigest, fresh.ArtifactRef, fresh.ArtifactDigest, fresh.Replicas, specJSON, fresh.ExecutionStatus, fresh.CheckStatus, fresh.Reason, fresh.TemplateVersion,
+			fresh.ManifestRevisionID, fresh.RenderDigest, fresh.ArtifactRef, fresh.ArtifactDigest, fresh.Replicas, specJSON, fresh.ExecutionStatus, fresh.CheckStatus, fresh.Reason, fresh.TemplateVersion, fresh.PlanIssue,
 		); err != nil {
 			return DeliveryPlan{}, err
 		}
@@ -643,6 +643,9 @@ func (s *Service) StartExecution(ctx context.Context, envID, projectID, actorID,
 	}
 
 	if err := checkUnconfirmedItems(preItems); err != nil {
+		return Project{}, err
+	}
+	if err := checkPlanIssues(preItems); err != nil {
 		return Project{}, err
 	}
 	if pendingRemoval(preItems) {
@@ -3526,7 +3529,7 @@ func queryPlanItems(ctx context.Context, q queryRunner, envID, projectID, lock s
  from_version, to_version, to_version_id, tier, depends_on, deploy_mode, template_ref, template_version, coalesce(script_name,''),
  coalesce(manifest_revision_id,''), coalesce(render_digest,''), artifact_ref, artifact_digest,
  replicas, spec, execution_status, check_status, check_details, execution_id, execution_step_id, attempt_count,
- waived, waive_reason, waived_by, waived_at, last_error, duration_ms, reason, started_at, finished_at
+ waived, waive_reason, waived_by, waived_at, last_error, duration_ms, reason, started_at, finished_at, plan_issue
 FROM delivery_v2_plan_items WHERE env_id=$1 AND project_id=$2 ORDER BY seq ASC, id ASC`+lock, envID, projectID)
 	if err != nil {
 		return nil, err
@@ -3542,7 +3545,7 @@ FROM delivery_v2_plan_items WHERE env_id=$1 AND project_id=$2 ORDER BY seq ASC, 
 			&it.FromVersion, &it.ToVersion, &it.ToVersionID, &it.Tier, &depsRaw, &it.DeployMode, &it.TemplateRef, &it.TemplateVersion, &it.ScriptName,
 			&it.ManifestRevisionID, &it.RenderDigest, &it.ArtifactRef, &it.ArtifactDigest, &it.Replicas, &specRaw, &it.ExecutionStatus, &it.CheckStatus,
 			&it.CheckDetails, &it.ExecutionID, &it.ExecutionStepID, &it.AttemptCount,
-			&it.Waived, &it.WaiveReason, &it.WaivedBy, &wAt, &it.LastError, &it.DurationMS, &it.Reason, &sAt, &fAt,
+			&it.Waived, &it.WaiveReason, &it.WaivedBy, &wAt, &it.LastError, &it.DurationMS, &it.Reason, &sAt, &fAt, &it.PlanIssue,
 		); err != nil {
 			return nil, err
 		}
@@ -3723,4 +3726,26 @@ func reasonOrDefault(reason string) string {
 		return reason
 	}
 	return defaultActionReason
+}
+
+// checkPlanIssues refuses to start while a plan row that cannot be executed is
+// neither fixed by replanning nor skipped (D-11).
+func checkPlanIssues(items []PlanItem) error {
+	var violations []httpx.GateViolation
+	var msgs []string
+	for _, it := range items {
+		if it.PlanIssue == "" || it.ExecutionStatus == execution.StatusSkipped || it.Action == ActionSkip || it.Waived {
+			continue
+		}
+		violations = append(violations, httpx.GateViolation{Gate: "plan_item", Code: "PLAN_ITEM_ISSUE", Message: it.PlanIssue, Target: it.ServiceName})
+		msgs = append(msgs, it.PlanIssue)
+	}
+	if len(violations) == 0 {
+		return nil
+	}
+	return &GateError{
+		Status:     http.StatusUnprocessableEntity,
+		Message:    "以下计划项不能执行，请修好后重新规划，或跳过这些计划项：" + strings.Join(msgs, "；"),
+		Violations: violations,
+	}
 }

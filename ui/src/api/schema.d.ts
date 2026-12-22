@@ -2782,6 +2782,7 @@ export interface PlanItem {
   id: string;
   lastError?: string;
   manifestRevisionId?: string;
+  planIssue?: string;
   projectId: string;
   reason?: string;
   reinstall?: boolean;

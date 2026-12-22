@@ -1,6 +1,7 @@
 package workflow_test
 
 import (
+	"io"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -209,7 +210,8 @@ func TestB02Step1NoStartStepAndDeployModeNonePostgres(t *testing.T) {
 		t.Fatal("deploy_mode precheck failure must NOT be waivable")
 	}
 
-	// GeneratePlan must also reject (422) instead of silently generating startStep!
+	// D-11: the plan is generated with the service marked, never with a silent
+	// startStep, and start is refused until the row is fixed or skipped.
 	var legProj workflow.Project
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects", map[string]any{
 		"name":            "b02-legacy-proj",
@@ -217,10 +219,25 @@ func TestB02Step1NoStartStepAndDeployModeNonePostgres(t *testing.T) {
 		"scenario":        workflow.ScenarioDeploy,
 		"targetVersionId": legVer.ID,
 	}, http.StatusCreated, &legProj)
-	planResp := h.DoRaw(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+legProj.ID+"/actions/plan", map[string]any{}, nil)
-	_ = planResp.Body.Close()
-	if planResp.StatusCode != http.StatusUnprocessableEntity {
-		t.Fatalf("expected GeneratePlan to fail with 422 when host service lacks deploy script, got %d", planResp.StatusCode)
+	var legPlan workflow.DeliveryPlan
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+legProj.ID+"/actions/plan", map[string]any{}, http.StatusOK, &legPlan)
+	marked := 0
+	for _, it := range legPlan.Items {
+		if it.PlanIssue != "" {
+			marked++
+		}
+		if it.ScriptName == "startStep" {
+			t.Fatalf("plan must not fall back to startStep: %+v", it)
+		}
+	}
+	if marked == 0 {
+		t.Fatalf("expected the service without a deploy script to be marked, got %+v", legPlan.Items)
+	}
+	startResp := h.DoRaw(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+legProj.ID+"/actions/start", map[string]any{}, nil)
+	startBody, _ := io.ReadAll(startResp.Body)
+	_ = startResp.Body.Close()
+	if startResp.StatusCode != http.StatusUnprocessableEntity {
+		t.Fatalf("expected start to be refused while a plan row cannot run, got %d %s", startResp.StatusCode, startBody)
 	}
 }
 

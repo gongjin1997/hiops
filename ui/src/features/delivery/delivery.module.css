@@ -22,3 +22,6 @@
 /* 整页滚动（手机或矮屏，3.6）：按内容撑高，不在卡片里再滚一层；手机左右留 16 */
 :global([data-hi-flow]) .scroll { flex: none; overflow: visible; }
 :global([data-hi-flow]) .sidePad { height: auto; }
+
+/* D-11：计划项不能执行的原因 */
+.planIssue { color: var(--hi-color-error); }

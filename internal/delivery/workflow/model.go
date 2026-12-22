@@ -190,6 +190,7 @@ type PlanItem struct {
 	Spec               map[string]string `json:"spec,omitempty" label:"资源规格"`
 	ExecutionStatus    string            `json:"executionStatus" label:"执行状态"`
 	CheckStatus        string            `json:"checkStatus" label:"检查状态"`
+	PlanIssue          string            `json:"planIssue,omitempty" label:"计划问题" desc:"这一行不能执行的原因；修好后重新规划或跳过这一行才能启动"`
 	CheckDetails       json.RawMessage   `json:"checkDetails,omitempty" label:"检查明细"`
 	ExecutionID        string            `json:"executionId,omitempty" label:"内核执行编号"`
 	ExecutionStepID    string            `json:"executionStepId,omitempty" label:"内核步骤编号"`

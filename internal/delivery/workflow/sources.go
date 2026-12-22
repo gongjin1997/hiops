@@ -213,7 +213,8 @@ func (s *Service) beginPlanChange(ctx context.Context, before Project, old []Pla
 func resolvePlanScripts(ctx context.Context, tx *sql.Tx, batch *version.PlanRegistration, p Project, items []PlanItem, verifyOnly bool, cache map[string]version.ProductVersion) error {
 	var ids []string
 	for _, it := range items {
-		if !needsExecution(it) {
+		// D-11: a row the planner marked cannot run, so it registers no script.
+		if !needsExecution(it) || it.PlanIssue != "" {
 			continue
 		}
 		if it.EnvID != p.EnvID || it.ProjectID != p.ID || it.ToVersionID == "" {
@@ -240,7 +241,7 @@ func resolvePlanScripts(ctx context.Context, tx *sql.Tx, batch *version.PlanRegi
 		return registrationGate(err)
 	}
 	for _, it := range items {
-		if !needsExecution(it) || it.Action == ActionRemove && it.ScriptName == "" {
+		if !needsExecution(it) || it.PlanIssue != "" || it.Action == ActionRemove && it.ScriptName == "" {
 			continue
 		}
 		pv := versions[it.ToVersionID]

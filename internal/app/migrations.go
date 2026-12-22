@@ -284,6 +284,7 @@ func SchemaMigrations() []store.Migration {
 		{Version: 195, Name: "节点在线趋势按环境和分钟记录在线数与总数", DDL: observe.NodeTrendSchema, PerEnvironment: false},
 		{Version: 196, Name: "受管文件分发记录备份选择和逐机备份路径", DDL: saltjob.ManagedFileJobSchema, PerEnvironment: true},
 		{Version: 197, Name: "记录节点正常轮询时报告的构建标识和实际协议", DDL: release.AgentReportSchema, PerEnvironment: false},
+		{Version: 198, Name: "交付计划项记录不能执行的原因，其余计划项照常生成", DDL: workflow.PlanIssueSchema, PerEnvironment: false},
 	}
 }
 
