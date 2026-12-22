@@ -97,7 +97,7 @@ OUT=$(mktemp -d)
 
 发布材料为归档 `hiops-<版本>-linux-amd64.tar.gz`、同名 `.sha256` 文件、`release.json` 和 `SHA256SUMS`。包内 `hiops/MANIFEST.sha256` 校验解包内容。服务端、节点和升级器均支持离线 `version` 和 `--version`。受控升级协议使用四段版本号，三段版本会在末尾补零。
 
-仅对已经确认来源的本地构建做以下隔离验收。将 `TRUSTED_SHA256` 设为经独立渠道确认的候选归档摘要，`BASE_ARCHIVE` 指向已下载的正式 `0.9.0`（或已发布基准版）Linux amd64 原包。脚本从源码仓执行，使用临时 PostgreSQL 16、两个隔离数据库和本机回环端口，覆盖原版初始化、常规迁移、受信候选、损坏拒绝、恢复重试和运行版本核对。
+仅对已经确认来源的本地构建做以下隔离验收。将 `TRUSTED_SHA256` 设为经独立渠道确认的候选归档摘要，`BASE_ARCHIVE` 指向已下载的正式 `0.9.0` Linux amd64 原包。脚本从源码仓执行，使用临时 PostgreSQL 16、两个隔离数据库和本机回环端口，覆盖原版初始化、常规迁移、受信候选、损坏拒绝、恢复重试和运行版本核对。
 
 ```sh
 ./scripts/check-platform-upgrade "$OUT/hiops-$VERSION-linux-amd64.tar.gz" "$TRUSTED_SHA256" "${BASE_ARCHIVE:?请提供正式版归档路径}"
