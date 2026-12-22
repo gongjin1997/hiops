@@ -1,136 +1,114 @@
-// 桌面模型。三个角色共用骨架，手指接触台面时由肩、肘和腕共同定位。
-import { type Group } from "three";
-import { align, colors as C, group, type Kit, V } from "./kit";
+// 四个人物：基础架构中心的工程师、客户、两位用户。共用同一副骨架。
+// 都按“面朝右、右手按键”来画，站在右边的整个左右翻转。
+import { colors as C, css } from "./palette";
 import { ease, press } from "./timeline";
+import { n, project, tint, type Pen, type Update } from "./pen";
 
-type Role = "engineer" | "staff" | "manager";
+export type Role = "engineer" | "client" | "staff" | "analyst";
+/** 用户手里拿着平板：请求从这里发出，结果回到这里。 */
+const holds = (role: Role) => role === "staff" || role === "analyst";
+export const LOOKS = {
+  engineer: { coat: C.teal, skin: 0xd98f62, hair: 0x262535, legs: C.night, shoes: C.dark, x: -4.9, z: 0.1 },
+  client: { coat: 0x365891, skin: 0xe39c72, hair: 0x303346, legs: 0x314358, shoes: C.dark, x: 4.9, z: 0.1 },
+  staff: { coat: C.coral, skin: 0xf7b48a, hair: 0x452932, legs: 0x314358, shoes: C.ivory, x: -6.75, z: 2.3 },
+  analyst: { coat: 0xe3a03a, skin: 0xefb186, hair: 0x5a3527, legs: C.dark, shoes: C.ivory, x: 6.75, z: 2.3 },
+};
 
-export function character(k: Kit, stage: Group, role: Role, x: number, z: number, at: number) {
-  const left = x < 0;
-  const sign = left ? 1 : -1;
-  const engineer = role === "engineer",
-    staff = role === "staff";
-  const root = group(stage, x, 0, z);
-  const coat = engineer ? C.teal : staff ? C.coral : 0x365891;
-  const skin = engineer ? 0xde9465 : staff ? 0xffbd92 : 0xe9a176;
-  const hair = engineer ? 0x262535 : staff ? 0x452932 : 0x303346;
-  const body = group(root);
-  body.rotation.y = sign * 0.36;
-  k.shadow(root, 0, 0.018, 0, 2.6, 1.8);
-  k.shadow(root, 0.3, 0.017, -0.22, 3.7, 2.25, 0.5);
-  for (const side of [-1, 1]) {
-    const hip = group(body, side * 0.325, 0, side * 0.085);
-    hip.rotation.y = side * 0.1;
-    k.box(hip, C.sole, 0, 0.108, 0.13, 0.57, 0.16, 0.95, 0.077);
-    k.box(hip, staff ? C.ivory : C.dark, 0, 0.247, 0.13, 0.58, 0.32, 0.92, 0.15);
-    k.box(hip, C.paper, 0, 0.37, 0.26, 0.36, 0.048, 0.1);
-    k.drum(hip, engineer ? C.night : 0x314358, 0, 0.907, 0, 0.24, 1.14, 0.297);
-    k.drum(hip, 0x435766, 0, 0.49, 0, 0.252, 0.11);
-    k.fuse(hip);
-  }
-  k.box(body, C.dark, 0, 1.48, 0, 1.24, 0.54, 0.77, 0.22);
-  k.box(body, coat, 0, 2.05, 0, 1.44, 1.48, 0.94, 0.32);
-  k.drum(body, skin, 0, 2.89, 0, 0.345, 0.49);
-  k.drum(body, C.ivory, 0, 2.79, 0, 0.51, 0.16, 0.41).scale.z = 0.81;
-  k.box(body, C.ivory, 0, 2.21, 0.465, 0.045, 1.04, 0.035, 0.01);
-  for (const s of [-1, 1]) {
-    k.box(body, C.ivory, s * 0.2, 2.57, 0.446, 0.232, 0.371, 0.094).rotation.z = -s * 0.64;
-    if (engineer) k.box(body, 0x58a49d, s * 0.5, 2.09, 0.445, 0.077, 1.04, 0.06);
-  }
-  // 工牌与工装
-  k.box(body, C.night, -0.315, 2.17, 0.488, 0.35, 0.37, 0.055);
-  k.box(body, C.ivory, -0.315, 2.14, 0.525, 0.3, 0.265, 0.033, 0.01);
-  k.box(body, C.gold, -0.315, 2.355, 0.535, 0.12, 0.086, 0.054, 0.01);
-  k.ball(body, coat, -0.368, 2.15, 0.55, 0.06, 0.06, 0.016);
-  k.box(body, C.silver, -0.24, 2.15, 0.55, 0.093, 0.035, 0.024, 0);
-  if (!staff && !engineer) k.box(body, C.coral, 0, 2.27, 0.52, 0.135, 0.61, 0.075);
-  k.fuse(body);
+/** 人物的位置。右边的人翻转朝左；scale 是进出场时的大小。 */
+export function place(role: Role, scale = 1, slide = 0) {
+  const { x, z } = LOOKS[role];
+  const [cx, cy] = project(x + slide, 0, z);
+  return `translate(${n(cx)} ${n(cy)}) scale(${n(x > 0 ? -scale : scale)} ${n(scale)})`;
+}
 
-  const head = group(body, 0, 3.68, 0.04);
-  k.ball(head, skin, 0, 0.02, 0, 0.91, 1.003, 0.85);
-  k.ball(head, skin, 0, -0.24, 0.095, 0.838, 0.72, 0.77);
-  k.ball(head, hair, 0, 0.356, -0.135, 0.982, 0.897, 0.962);
-  k.ball(head, hair, 0, 0.14, -0.45, 0.98, 0.91, 0.635);
-  k.ball(head, hair, -0.325, 0.728, 0.535, 0.715, 0.359, 0.421).rotation.z = 0.34;
-  k.ball(head, hair, 0.519, 0.632, 0.437, 0.48, 0.33, 0.35).rotation.z = -0.55;
-  for (const side of [-1, 1]) {
-    k.ball(head, skin, side * 0.84, -0.19, 0, 0.184, 0.214, 0.139);
-    k.ball(head, C.blush, side * 0.926, -0.192, 0.089, 0.065, 0.11, 0.05);
-    k.ball(head, hair, side * 0.797, 0.24, 0.164, 0.184, 0.45, 0.306).rotation.z = side * 0.17;
-    k.ball(head, hair, side * 0.319, 0.179, 0.804, 0.154, 0.04, 0.037).rotation.z = side * 0.07;
-    k.ball(head, C.blush, side * 0.512, -0.328, 0.704, 0.135, 0.068, 0.038).rotation.y = side * 0.53;
-    if (!staff && !engineer) {
-      k.hoop(head, C.night, side * 0.344, -0.101, 0.878, 0.276, 0.031);
-      k.rod(head, C.night, V(side * 0.612, -0.105, 0.86), V(side * 0.876, -0.043, 0.085), 0.03);
-    }
-    if (staff) k.ball(head, C.gold, side * 0.861, -0.406, 0.076, 0.07);
-  }
-  if (!staff && !engineer) k.rod(head, C.night, V(-0.071, -0.074, 0.902), V(0.071, -0.074, 0.902), 0.029);
-  if (staff) {
-    k.ball(head, hair, -0.28, 1.163, -0.364, 0.55, 0.515, 0.546);
-    k.hoop(head, C.gold, -0.28, 0.941, -0.337, 0.421, 0.058).rotation.x = Math.PI / 2;
-    k.ball(head, hair, -0.526, -0.081, -0.64, 0.52, 0.89, 0.53);
-  }
-  if (engineer) {
-    k.hoop(head, C.dark, 0, 0.26, -0.085, 1.035, 0.084).scale.y = 1.045;
-    for (const s of [-1, 1]) {
-      k.ball(head, C.night, s * 0.969, -0.04, -0.026, 0.213, 0.408, 0.363);
-      k.ball(head, C.coral, s * 1.111, -0.04, -0.026, 0.145, 0.308, 0.27);
-      k.ball(head, C.ivory, s * 1.24, -0.04, -0.026, 0.034, 0.13, 0.117);
-    }
-    k.rod(head, C.dark, V(-1.05, -0.202, 0.015), V(-0.59, -0.515, 0.786), 0.041);
-    k.ball(head, C.dark, -0.543, -0.505, 0.807, 0.154, 0.088, 0.104);
-  }
-  k.ball(head, skin, 0, -0.235, 0.851, 0.092, 0.076, 0.075);
-  for (const side of [-1, 1]) k.rod(head, hair, V(0, -0.485, 0.82), V(side * 0.138, -0.435, 0.798), 0.021);
-  k.fuse(head);
-  const eyes = [-1, 1].map((side) => {
-    const eye = group(head, side * 0.325, -0.097, 0.817);
-    k.ball(eye, C.night, 0, 0, 0, 0.084, 0.13, 0.059);
-    k.ball(eye, C.white, 0.021, 0.047, 0.051, 0.022);
-    k.fuse(eye);
-    return eye;
-  });
-  const hands = [-1, 1].map((side) => {
-    const upper = k.drum(root, coat, 0, 0, 0, 0.209, 1, 0.267);
-    const lower = k.drum(root, coat, 0, 0, 0, 0.166, 1, 0.205);
-    const elbow = k.ball(root, coat, 0, 0, 0, 0.209);
-    const shoulder = k.ball(root, coat, 0, 0, 0, 0.263);
-    const wrist = group(root);
-    k.ball(wrist, skin, 0, 0, 0, 0.213, 0.184, 0.235);
-    k.ball(wrist, skin, -side * 0.134, 0.058, 0.055, 0.119, 0.102, 0.145);
-    k.fuse(wrist);
-    return (t: number, push: number) => {
-      const active = side === sign;
-      const reach = active ? ease(t, at - 1.52, at - 0.54) - ease(t, at + 0.57, at + 1.31) : 0;
-      const celebrate = staff && !active ? ease(t, 21.14, 21.88) - 0.11 * Math.sin(Math.max(0, t - 21.88) * 6) : 0;
-      const a = V(side * 0.659, 2.395, -side * sign * 0.221);
-      const b = V(
-        side * (0.911 + 0.188 * reach + 0.26 * celebrate),
-        1.847 + 0.189 * reach + 0.72 * celebrate,
-        0.195 + 0.396 * reach,
-      );
-      const c = V(
-        side * (0.822 + 0.47 * reach + 0.684 * celebrate),
-        1.383 + 0.657 * reach - 0.246 * push + 1.82 * celebrate + 0.028 * Math.sin(3 * t) * (1 - reach),
-        0.425 + 0.67 * reach,
-      );
-      shoulder.position.copy(a);
-      elbow.position.copy(b);
-      wrist.position.copy(c);
-      align(upper, a, b);
-      align(lower, b, c);
-    };
-  });
+/** 身体、头和后侧的手臂。按键的手臂要盖在按钮台前面，由 frontArm 另画。 */
+export function person(p: Pen, role: Role) {
+  const { coat, skin, hair, legs, shoes } = LOOKS[role];
+  const flat = (c: number, by = 0) => css(tint(c, by));
+  const shoe = (x: number) =>
+    p.rect(x - 20, -10, 56, 11, 5, css(C.sole)) +
+    `<path d="M${x - 19} -7V-24Q${x - 19} -34 ${x - 8} -34H${x + 8}Q${x + 14} -25 ${x + 26} -22Q${x + 36} -18 ${x + 35} -7Z" fill="${p.face(shoes)}"/>` +
+    p.rect(x - 4, -28, 20, 4, 2, flat(C.paper));
+  const leg = (x: number) => p.rect(x - 17, -108, 34, 80, 6, p.round(legs)) + p.rect(x - 18, -40, 36, 9, 3, flat(0x435766, 0.08));
+  const collar = `<path d="M-14 -193L6 -178L-8 -161L-28 -179Z M26 -193L6 -178L20 -161L38 -179Z" fill="${css(C.ivory)}"/>`;
+  const trim = role === "engineer"
+    ? p.line("M-31 -168V-103", 0x58a49d, 5) + p.line("M41 -168V-103", 0x58a49d, 5)
+    : "";
+  const badge = p.rect(-29, -161, 27, 28, 3, css(C.night)) + p.rect(-26, -154, 21, 18, 2, css(C.ivory)) +
+    p.rect(-20, -166, 9, 7, 2, css(C.gold)) + p.oval(-20, -145, 4, 4, css(coat)) + p.line("M-13 -145H-8", C.silver, 2.5);
+  const body =
+    p.shadow(0.1, 0, 2.6, 1.7, 0.42) +
+    leg(-21) + leg(21) + shoe(-23) + shoe(19) +
+    p.rect(-43, -118, 86, 32, 14, css(C.dark)) +
+    p.rect(-19, -212, 46, 40, 12, p.round(skin)) +
+    `<path d="M-32 -192Q4 -204 40 -192Q56 -186 56 -164L54 -112Q53 -96 36 -96H-32Q-50 -96 -50 -112L-52 -164Q-51 -186 -32 -192Z" fill="${p.face(coat)}"/>` +
+    trim + collar + p.line("M6 -172V-100", C.ivory, 3) + badge +
+    (role === "client" ? `<path d="M1 -175H11L13 -134L6 -126L-1 -134Z" fill="${p.face(C.coral)}"/>` : "");
+
+  const strand = (x: number, y: number, rx: number, ry: number, turn: number, by = 0) =>
+    `<ellipse cx="${x}" cy="${y}" rx="${rx}" ry="${ry}" transform="rotate(${turn} ${x} ${y})" fill="${p.orb(tint(hair, by))}"/>`;
+  const eye = (i: number) => p.part(role + "-eye" + i, p.oval(0, 0, 6.2, 9.4, css(C.night)) + p.oval(2, -3.4, 1.8, 1.8, css(C.white)));
+  const back = strand(-6, -18, 72, 69, 0) +
+    (role === "staff" ? strand(-46, 10, 33, 62, 6) + strand(-20, -92, 39, 36, -8, 0.04) + p.line("M-49 -68Q-20 -53 10 -72", C.gold, 7) : "") +
+    (role === "analyst" ? strand(-42, 14, 35, 54, 4) + strand(40, 12, 34, 50, -6) : "");
+  const face =
+    p.oval(6, 7, 63, 59, p.orb(skin)) +
+    p.oval(-54, 15, 13, 15, css(tint(skin, -0.04))) + p.oval(-56, 15, 5.5, 8, css(C.blush)) +
+    p.oval(-14, 28, 11, 6, css(C.blush), ' opacity="0.6"') + p.oval(55, 27, 9, 6, css(C.blush), ' opacity="0.6"') +
+    p.oval(24, 20, 7, 5.6, css(tint(skin, 0.22))) +
+    p.line("M12 36Q22 43 33 35", hair, 2.8) +
+    p.line("M-9 -6Q0 -11 9 -8", hair, 5) + p.line("M35 -8Q44 -11 52 -6", hair, 5) +
+    eye(0) + eye(1);
+  const fringe =
+    strand(-54, -8, 14, 33, 8) + strand(45, -39, 36, 23, 33) + strand(-14, -41, 58, 27, -17, 0.05) +
+    `<path d="M-46 -52Q-22 -74 14 -70" fill="none" stroke="${css(C.white)}" stroke-opacity="0.14" stroke-width="9" stroke-linecap="round"/>`;
+  const gear =
+    role === "engineer"
+      ? p.line("M-66 6C-78 -108 82 -112 72 0", C.dark, 9) +
+        p.oval(70, 8, 10, 24, css(C.night)) + p.oval(76, 8, 6, 18, p.orb(C.coral)) +
+        p.oval(-64, 10, 15, 28, css(C.night)) + p.oval(-72, 10, 11, 22, p.orb(C.coral)) + p.oval(-79, 10, 3, 9, css(C.ivory)) +
+        p.line("M-62 32Q-46 52 -20 50", C.dark, 4) + p.oval(-15, 49, 12, 6.5, css(C.dark))
+      : role === "client"
+        ? p.line("M-19 7L-52 3", C.night, 3.6) +
+          `<circle cx="1" cy="9" r="19" fill="${css(C.white)}" fill-opacity="0.12" stroke="${css(C.night)}" stroke-width="4"/>` +
+          `<circle cx="43" cy="9" r="18" fill="${css(C.white)}" fill-opacity="0.12" stroke="${css(C.night)}" stroke-width="4"/>` +
+          p.line("M20 7Q22 4 25 7", C.night, 4)
+        : p.oval(-55, 34, 4.6, 4.6, css(role === "staff" ? C.gold : C.aqua));
+  return p.part(role, limb(p, role, "rear") + body + p.part(role + "-head", back + face + fringe + gear), ` transform="${place(role)}"`);
+}
+
+const tablet = (p: Pen, role: Role) => `<g transform="rotate(-9)">${p.rect(-3, -52, 48, 62, 7, css(C.night)) +
+  `<rect data-part="${role}-screen" x="2" y="-47" width="38" height="50" rx="3"/>` +
+  p.line("M9 -37H33M9 -28H26", C.white, 3.4) + `<g data-part="${role}-tick">${p.line("M12 -12L18 -6L30 -18", C.white, 4.6)}</g>`}</g>`;
+const limb = (p: Pen, role: Role, side: "front" | "rear") => {
+  const { coat, skin } = LOOKS[role];
+  return `<path data-part="${role}-${side}-sleeve" fill="none" stroke="${p.define("hs-s" + coat.toString(16), `<linearGradient # gradientUnits="userSpaceOnUse" x1="-90" y1="-190" x2="100" y2="-80"><stop offset="0" stop-color="${css(tint(coat, 0.12))}"/><stop offset="1" stop-color="${css(tint(coat, -0.1))}"/></linearGradient>`)}" stroke-width="29" stroke-linecap="round" stroke-linejoin="round"/>` +
+    `<g data-part="${role}-${side}-hand">${side === "front" && holds(role) ? tablet(p, role) : ""}${p.oval(0, 0, 15, 13.5, p.orb(skin)) + p.oval(9, -4, 7.5, 7, css(tint(skin, 0.06)))}</g>`;
+};
+
+export const frontArm = (p: Pen, role: Role) => p.part(role + "-front", limb(p, role, "front"), ` transform="${place(role)}"`);
+
+/** 让人物动起来：点头、眨眼、到点伸手按键、在 cheer 这段时间里举手。返回这一刻按下的程度，按钮跟着下沉。 */
+export function actor(role: Role, presses: readonly number[], [cheer, rest]: readonly [number, number], set: Update) {
+  const arm = (side: "front" | "rear", ...joints: (readonly [number, number])[]) => {
+    const [x, y] = joints[2];
+    set(`${role}-${side}-sleeve`, "d", "M" + joints.map((q) => q.map(n).join(" ")).join("L"));
+    set(`${role}-${side}-hand`, "transform", `translate(${n(x)} ${n(y + 7)})`);
+  };
+  const beat = LOOKS[role].x;
+  const lift = holds(role) ? 1 : 0;
   return (t: number) => {
-    const push = press(t, at);
-    head.rotation.y = sign * (0.24 + 0.15 * Math.sin(t * 1.67) - 0.17 * push);
-    head.rotation.x = 0.077 + 0.107 * Math.sin(t * 1.85) + 0.29 * push + 0.143 * press(t, 21.8);
-    head.rotation.z = 0.037 * Math.sin(1.77 * t);
-    head.position.y = 3.68 + 0.036 * Math.sin(t * 2.344);
-    const blink = Math.max(0.05, 1 - Math.pow(Math.max(0, Math.cos(t * 2.19 + x)), 180));
-    eyes.forEach((o) => (o.scale.y = blink));
-    hands.forEach((move) => move(t, push));
+    const push = presses.reduce((sum, at) => sum + press(t, at), 0);
+    const reach = presses.reduce((sum, at) => sum + ease(t, at - 1.3, at - 0.5) - ease(t, at + 0.5, at + 1.2), 0);
+    const wave = (ease(t, cheer, cheer + 0.6) - ease(t, rest, rest + 0.6)) * (1 - 0.13 * (1 + Math.sin(Math.max(0, t - cheer) * 6)));
+    const sway = 1.6 * Math.sin(3 * t + beat);
+    arm("front", [47, -166], [66 + 13 * reach + 5 * lift, -126 + 2 * reach + 8 * lift], [60 + 35 * reach + 17 * lift, -94 - 18 * reach - 34 * lift + 17 * push + sway * (1 - reach)]);
+    arm("rear", [-43, -166], [-64 - 19 * wave, -126 - 46 * wave], [-60 - 46 * wave, -94 - 124 * wave - sway]);
+    const x = 4 + 3 * Math.sin(t * 1.67 + beat) + 3 * push;
+    const y = -252 - 2.4 * Math.sin(t * 2.344 + beat) + 5 * push;
+    set(role + "-head", "transform", `translate(${n(x)} ${n(y)}) rotate(${n(2.1 * Math.sin(1.77 * t + beat) + 6 * push)})`);
+    const blink = Math.max(0.08, 1 - Math.pow(Math.max(0, Math.cos(t * 2.19 + beat)), 180));
+    for (const i of [0, 1]) set(role + "-eye" + i, "transform", `translate(${1 + 42 * i} 8) scale(1 ${n(blink)})`);
     return push;
   };
 }

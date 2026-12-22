@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { App, ConfigProvider } from "antd";
 import zhCN from "antd/locale/zh_CN";
@@ -10,7 +10,7 @@ import { StageStatic } from "../stage/LoginStage";
 
 type FetchHandler = (path: string, init?: RequestInit) => Promise<Response> | Response;
 
-/** wide：是否按宽屏（≥ 1024）渲染。jsdom 没有 WebGL 或视频解码器，宽屏最终显示同景海报。 */
+/** wide：是否按宽屏（≥ 1024）渲染。宽屏左栏放 SVG 动画。 */
 function mount(wide = false, handler?: FetchHandler, initialEntry = "/login") {
   vi.stubGlobal("matchMedia", (query: string) => ({
     matches: wide && query.includes("min-width"),
@@ -64,28 +64,27 @@ it("登录页只有标志和表单，不写“第一次登录”“忘记密码�
   expect(screen.queryByText(/第一次登录|临时密码|忘记密码/)).toBeNull();
 });
 
-it("窄屏（不到 1024）不渲染左侧动画，也不加载动画分块", async () => {
+it("窄屏（不到 1024）不渲染左侧动画", async () => {
   mount();
   await screen.findByLabelText("登录名");
   expect(screen.queryByRole("complementary")).toBeNull();
-  expect(document.querySelector("canvas")).toBeNull();
 });
 
-it("宽屏没有 WebGL 和可解码视频时回退同景海报，右栏登录仍可操作", async () => {
+it("宽屏左栏放 SVG 动画，右栏登录可操作", async () => {
   mount(true);
   const stage = await screen.findByRole("complementary", { name: msg.auth.stage.label });
-  const poster = await screen.findByAltText(msg.auth.stage.overview);
-  expect(stage.contains(poster)).toBe(true);
-  expect(stage.querySelector("canvas,video,button")).toBeNull();
+  await within(stage).findByRole("button", { name: msg.auth.stage.pause });
+  expect(stage.querySelector("svg [data-part='world']")).toBeTruthy();
+  expect(stage.querySelector("canvas,video,img")).toBeNull();
   expect(screen.getByLabelText("登录名")).toBeTruthy();
   expect(screen.getByRole("button", { name: /^登\s*录$/ })).toBeTruthy();
 });
 
-it("海报内容沿用差旅行程、人工审批和消息送达的说明，只有一张图", () => {
+it("静帧是一张图，说明从沟通资源讲到用户用上产品，停在最后一幕", () => {
   render(<StageStatic />);
-  const image=screen.getByRole("img");
-  expect(image.getAttribute("src")).toMatch(/trip.*\.webp/);
-  expect(image.getAttribute("alt")).toMatch(/云与数据中心.*汇联易.*审批人批准.*消息队列.*预订车票/);
+  const image = screen.getByRole("img");
+  expect(image.getAttribute("aria-label")).toMatch(/客户.*确认.*容器平台.*数据库.*DevOps.*汇联易.*用户/);
+  expect(image.querySelector("[data-part='staff-tick']")?.getAttribute("display")).toBe("inline");
 });
 
 it("启用 OIDC 单点登录时渲染服务端给出的登录链接，启用 LDAP 时可切换本地与域账号模式", async () => {

@@ -1959,7 +1959,7 @@ flowchart LR
 | 图标 | lucide-react 1.90 | 线性风格（4.4） |
 | 代码编辑 | CodeMirror 6 | 不依赖 blob Worker，满足 CSP |
 | 图表 | ECharts 6，按需引入、懒加载 | 全站只有几处图表 |
-| 三维动画 | Three.js，只用于登录页（7.9），按需加载 | WebGL 2 不可用时依次尝试同源视频和海报 |
+| 登录页动画 | 手写 SVG（7.9、D76） | 不用视频和三维库；随登录页脚本加载 |
 | 字体 | Inter、思源黑体（常用字子集）、JetBrains Mono，woff2 随前端打包 | 4.2 |
 | 日期 | dayjs | 组件库本身的依赖 |
 | 构建 | Vite 8 | 目标 `chrome92`、`edge92`、`firefox90` |
@@ -2171,7 +2171,7 @@ ui/src/
 | `13-drawer.png`、`14-confirm.png` | `mockups/overlay-drawer.html`、`mockups/overlay-confirm.html`，背景共用 `admin-bg.js` |
 | `15-env-switch.png` | `mockups/env-switch.html` |
 | `16-search.png` | `mockups/search.html` |
-| `17-login.png` | 实现截图（D31）：开发服务器上的 `/login`，1440 × 900，接口用拦截的响应（单点登录已配置、登录名或密码不正确还剩 3 次），舞台定格在 14.4 秒（审批人核对行程） |
+| `17-login.png` | 实现截图（D31）：开发服务器上的 `/login`，1440 × 900，接口用拦截的响应（单点登录已配置、登录名或密码不正确还剩 3 次），舞台定格在 20 秒（汉得产品全部上线） |
 | `18-components.png` | `mockups/components.html`（整页截图） |
 | `19-approvals.png` | `mockups/approvals.html` |
 | `20-change.png` | `mockups/change.html` |
@@ -2179,7 +2179,7 @@ ui/src/
 | `22-node-inspection.png` | `mockups/inspection.html` |
 | `23-hosts-honeycomb.png` | `mockups/hosts-hex.html`（`hex.js`） |
 | `24-deploy-fleet.png` | `mockups/deploy-fleet.html`（`hex.js`） |
-| `25-login-password.png` | 实现截图（D31）：同上，`/me` 返回须改密，舞台定格在 22.4 秒（申请人收到批准，可预订车票） |
+| `25-login-password.png` | 实现截图（D31）：同上，`/me` 返回须改密，舞台定格在 26.5 秒（两位用户收到结果） |
 | `layout-shell.png` | `mockups/anatomy.html`（画布 1840 × 1060，外壳装在中间，四周写标注） |
 | `layout-patterns.png` | `mockups/patterns.html`（画布 1760 × 1140，九种页面模式的线框） |
 

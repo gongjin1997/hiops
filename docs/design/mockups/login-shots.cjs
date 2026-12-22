@@ -25,11 +25,12 @@ async function stub(page, signedIn) {
   });
 }
 
-/** 把舞台定格在 t 秒，等画布淡入。 */
+/** 把舞台定格在 t 秒。 */
 async function freeze(page, t) {
-  await page.waitForFunction(() => document.querySelector("aside canvas")?.hiopsStage, null, { timeout: 30000 });
-  await page.evaluate((t) => document.querySelector("aside canvas").hiopsStage.seek(t), t);
-  await page.waitForTimeout(1200);
+  const stage = `[...document.querySelectorAll("aside div")].find((el) => el.hiopsStage)`;
+  await page.waitForFunction(stage, null, { timeout: 30000 });
+  await page.evaluate(`${stage}.hiopsStage.seek(${t})`);
+  await page.waitForTimeout(200);
 }
 
 (async () => {
@@ -50,7 +51,7 @@ async function freeze(page, t) {
   await login.getByRole("button", { name: "登录", exact: true }).click();
   await login.getByText("还可以再试 3 次").waitFor();
   await login.getByLabel("密码", { exact: true }).fill("Ligong-2026-ops");
-  await freeze(login, 14.4);
+  await freeze(login, 20);
   await login.screenshot({ path: path.join(out, "17-login.png") });
 
   // 25：临时密码登录后的强制改密，新密码满足前两条规则
@@ -59,7 +60,7 @@ async function freeze(page, t) {
   await change.getByLabel("新密码", { exact: true }).fill("Ligong-2026-ops");
   await change.getByLabel("确认新密码", { exact: true }).fill("Ligong-2026-ops");
   await change.getByLabel("新密码", { exact: true }).focus();
-  await freeze(change, 22.4);
+  await freeze(change, 26.5);
   await change.screenshot({ path: path.join(out, "25-login-password.png") });
 
   await browser.close();

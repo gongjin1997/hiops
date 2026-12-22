@@ -1,11 +1,11 @@
-// docs/design/页面设计.md 7.9、D31。只跟随显示偏好与会话检查，不订阅认证步骤或表单内容。
+// docs/design/页面设计.md 7.9、D31、D76。只跟随显示偏好与会话检查，不订阅认证步骤或表单内容。
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Button } from "antd";
 import { Pause, Play, RotateCcw } from "lucide-react";
 import { msg } from "@/i18n";
-import { attachPlayer, type Status } from "./media/playback";
-import poster from "./media/trip.webp?url";
-import { DURATION } from "./timeline";
+import { attachPlayer, type Status } from "./playback";
+import { createScene } from "./scene";
+import { DURATION, STILL } from "./timeline";
 import s from "./stage.module.css";
 
 const T = msg.auth.stage;
@@ -38,19 +38,23 @@ export function LoginStage({ active }: { active: boolean }) {
   );
 }
 
+/** 静帧：同一个画面停在四幕演完的时刻，不启动逐帧更新。 */
 export function StageStatic() {
-  return (
-    <div className={s.frame}>
-      <img src={poster} width={1080} height={960} alt={T.overview} />
-    </div>
-  );
+  const host = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!host.current) return;
+    const scene = createScene({ host: host.current });
+    scene.seek(STILL);
+    return scene.dispose;
+  }, []);
+  return <div ref={host} className={s.frame} role="img" aria-label={T.overview} />;
 }
 
 function Player() {
   const host = useRef<HTMLDivElement>(null);
   const bar = useRef<HTMLSpanElement>(null);
   const player = useRef<ReturnType<typeof attachPlayer> | null>(null);
-  const [status, setStatus] = useState<Status>("loading");
+  const [status, setStatus] = useState<Status>("playing");
   useEffect(() => {
     if (!host.current) return;
     const instance = attachPlayer(host.current, setStatus, (t) => {
@@ -63,15 +67,14 @@ function Player() {
     };
   }, []);
 
-  if (status === "poster") return <StageStatic />;
   const playing = status === "playing",
     ended = status === "ended";
   const Icon = playing ? Pause : ended ? RotateCcw : Play;
   return (
     <div className={s.player}>
       <span className="hi-visually-hidden">{T.overview}</span>
-      <div ref={host} className={s.frame} aria-hidden data-loading={status === "loading"} />
-      <div className={s.controls} style={{ visibility: status === "loading" ? "hidden" : "visible" }}>
+      <div ref={host} className={s.frame} aria-hidden />
+      <div className={s.controls}>
         <Button shape="round" icon={<Icon size={16} aria-hidden />} onClick={() => player.current?.toggle()}>
           {playing ? T.pause : ended ? T.replay : T.play}
         </Button>

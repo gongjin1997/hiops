@@ -3,50 +3,23 @@ import { msg } from "@/i18n";
 import { dotText } from "../stage/wordmark";
 import * as TL from "../stage/timeline";
 
-describe("同笔行程的三幕和六个镜头", () => {
-  it("每次转场只改变一个标题，停在可订票的结局", () => {
-    expect(TL.CUES).toHaveLength(msg.auth.stage.titles.length);
-    expect(msg.auth.stage.chapters).toHaveLength(3);
-    TL.CUES.forEach((cue, i) => {
-      if (i > 0) expect(TL.phase(cue - 0.001)).toBe(i - 1);
-      expect(TL.phase(cue)).toBe(i);
-    });
-    expect(TL.phase(TL.STILL)).toBe(5);
-    expect(TL.phase(TL.DURATION)).toBe(5);
+describe("四幕分镜", () => {
+  it("先确认资源再搭环境，环境就绪才部署，产品全部上线才服务用户", () => {
+    const order = [...TL.CHECKS, TL.CONFIRM, TL.CUES[1], TL.BUILD, TL.BASE, TL.CLUSTER, ...TL.SERVICES, TL.READY, TL.CUES[2], TL.DEPLOY, ...TL.PRODUCTS, TL.LIVE, ...TL.REQUESTS, TL.REQUESTS[1] + TL.ANSWER, TL.STILL, TL.DURATION];
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
+    expect(TL.CHECKS).toHaveLength(msg.auth.stage.resources.length);
+    expect(TL.SERVICES).toHaveLength(msg.auth.stage.services.length);
+    expect(TL.PRODUCTS).toHaveLength(msg.auth.stage.products.length + 1);
   });
-  it("环境先接通，模块落座并锁紧后才启动服务", () => {
-    expect(TL.journey(0).built).toBe(0);
-    expect(TL.journey(5.2)).toMatchObject({ built: 1, dock: 0, boot: 0 });
-    expect(TL.journey(7.26)).toMatchObject({ dock: 1, boot: 0 });
-    expect(TL.journey(7.86)).toMatchObject({ lock: 1, boot: 0 });
-    expect(TL.journey(9.32)).toMatchObject({ boot: 1, office: 0 });
-  });
-  it("两次按键分开，审批动作在提交后且先于消息入队", () => {
-    expect(TL.journey(TL.SUBMIT - 0.01).submitted).toBe(false);
-    expect(TL.journey(TL.SUBMIT)).toMatchObject({ submitted: true, approved: false, queued: false, office: 1 });
-    expect(TL.journey(TL.APPROVE - 0.01).approved).toBe(false);
-    expect(TL.journey(TL.APPROVE)).toMatchObject({ approved: true, queued: false, delivered: false });
-    expect(TL.press(TL.SUBMIT, TL.SUBMIT)).toBe(1);
-    expect(TL.press(TL.APPROVE, TL.SUBMIT)).toBe(0);
-    expect(TL.press(TL.APPROVE, TL.APPROVE)).toBe(1);
-  });
-  it("带编号的结果依次前进三格，出队后才给员工订票入口", () => {
-    expect(TL.journey(17.5)).toMatchObject({ approved: true, queued: true, delivered: false });
-    expect([17.5, 18.3, 19, 19.84].map(TL.queuePosition)).toEqual([0, 1, 2, 3]);
-    expect(TL.journey(TL.ARRIVE - 0.01)).toMatchObject({ queued: false, delivered: false });
-    expect(TL.journey(TL.ARRIVE)).toMatchObject({ queued: false, delivered: true });
-    expect(TL.journey(TL.STILL)).toEqual(TL.journey(TL.DURATION));
-  });
-  it("逐帧因果顺序一致，关节插值不越界", () => {
-    for (let i = 0; i < 24 * TL.DURATION; i++) {
-      const t = i / 24;
-      const x = TL.journey(t);
-      if (x.approved) expect(x.submitted).toBe(true);
-      if (x.queued || x.delivered) expect(x.approved).toBe(true);
-      if (x.delivered) expect(x.queued).toBe(false);
-      expect(TL.press(t, TL.APPROVE)).toBeGreaterThanOrEqual(0);
-      expect(TL.press(t, TL.APPROVE)).toBeLessThanOrEqual(1);
+  it("落下时不会穿过落点，着地后停稳", () => {
+    for (let t = 0; t < 2; t += 0.02) {
+      expect(TL.fall(t, 0.5)).toBeGreaterThanOrEqual(0);
+      expect(TL.fall(t, 0.5)).toBeLessThanOrEqual(1);
     }
+    expect(TL.fall(2, 0.5)).toBeCloseTo(0, 6);
+  });
+  it("按键到点压到底，插值不越界", () => {
+    expect([TL.CONFIRM - 1, TL.CONFIRM, TL.CONFIRM + 1].map((t) => TL.press(t, TL.CONFIRM))).toEqual([0, 1, 0]);
     expect([1, 2.5, 4].map((t) => TL.ease(t, 2, 3))).toEqual([0, 0.5, 1]);
   });
 });

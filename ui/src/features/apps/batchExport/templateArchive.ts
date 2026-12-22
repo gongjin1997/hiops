@@ -63,7 +63,7 @@ export async function readExport(env: string, { id, version, revision }: ExportC
 }
 
 export async function prepareArchive(entries: Record<string, Uint8Array>) {
-  const { zipSync } = await import("three/addons/libs/fflate.module.js");
+  const { zipSync } = await import("fflate");
   return new Blob([zipSync(entries, { level: 0 })], { type: "application/zip" });
 }
 
