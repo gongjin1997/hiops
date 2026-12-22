@@ -1,43 +1,88 @@
 #!/usr/bin/env bash
-# Build an offline Hand Infra OPS console + Go binaries archive.
-# 用法：
-#   scripts/package <输出目录> [版本号]               生成 <输出目录>/hiops-<版本号>-linux-amd64.tar.gz
-#   scripts/package <输出文件.tar.gz>                 生成指定路径的归档文件
+# Build a Linux amd64 offline distribution from a clean Git checkout.
 set -euo pipefail
 umask 077
-if [[ $# -lt 1 || $# -gt 2 ]];then
- echo '用法：scripts/package <输出目录> [版本号] 或 scripts/package /输出目录/hiops-<版本>-linux-amd64.tar.gz' >&2
- exit 2
+if [[ $# -lt 1 || $# -gt 2 || -z "$1" ]]; then
+  echo '用法：scripts/package <新输出目录或 .tar.gz 路径> [版本号]' >&2
+  exit 2
 fi
-root="$(cd "$(dirname "$0")/.." && pwd)"
 version="${2:-${HIOPS_VERSION:-0.9.0}}"
-if [[ "$1" == *.tar.gz ]];then
- target="$(realpath -m "$1")"
+if [[ "$1" == *.tar.gz ]]; then
+  target=$(realpath -m -- "$1")
+  if [[ $(basename "$target") =~ ^hiops-(.+)-linux-amd64\.tar\.gz$ ]]; then
+    named=${BASH_REMATCH[1]}
+    version="${2:-${HIOPS_VERSION:-$named}}"
+    [[ "$named" == "$version" ]] || { echo '文件名与发行版本不一致' >&2; exit 2; }
+  fi
 else
- outdir="$(realpath -m "$1")"
- target="$outdir/hiops-${version}-linux-amd64.tar.gz"
+  target="$(realpath -m -- "$1")/hiops-$version-linux-amd64.tar.gz"
 fi
-mkdir -p "$(dirname "$target")"
-work="$(mktemp -d)";export HIOPS_PACKAGE_TEMP="$work"
-cleanup(){ python3 - <<'PY'
-import os, shutil
-shutil.rmtree(os.environ['HIOPS_PACKAGE_TEMP'],ignore_errors=True)
-PY
+part='(0|[1-9][0-9]{0,2})'
+[[ "$version" =~ ^$part(\.$part){2,3}$ && "$version" != 0.0.0 && "$version" != 0.0.0.0 ]] ||
+  { echo '发行版本必须为非零三段或四段数字，每段 0 至 999，不含前导零' >&2; exit 2; }
+candidate="$version"
+[[ "$candidate" == *.*.*.* ]] || candidate+=.0
+dir=$(dirname "$target")
+archive=$(basename "$target")
+[[ "$archive" =~ ^[[:alnum:]_.-]+\.tar\.gz$ ]] || { echo '归档文件名无效' >&2; exit 2; }
+files=("$archive" "$archive.sha256" release.json SHA256SUMS)
+for file in "${files[@]}"; do
+  [[ ! -e "$dir/$file" && ! -L "$dir/$file" ]] || { echo "拒绝覆盖已有文件 $file" >&2; exit 1; }
+done
+cd "$(dirname "$0")/.."
+export GOWORK=off
+commit=$(git rev-parse HEAD)
+built=$(git show -s --format=%ct "$commit" | xargs -I '{}' date -u -d '@{}' +%Y-%m-%dT%H:%M:%SZ)
+clean(){
+  [[ $(git rev-parse HEAD) == "$commit" && -z "$(git status --porcelain --untracked-files=all)" ]] ||
+    { echo '发行构建需要同一份干净的已提交源码，含已提交的前端产物' >&2; exit 1; }
 }
-trap cleanup EXIT
-cd "$root"
+clean
 npm run lint --prefix ui
 npm run build --prefix ui
-mkdir -p "$work/hiops/bin" "$work/hiops/ui"
-cp -a cmd internal docs licenses scripts README.md go.mod go.sum .gitignore "$work/hiops/"
-cp -a ui/src ui/public ui/index.html ui/package.json ui/package-lock.json ui/eslint.config.js "$work/hiops/ui/"
-go mod vendor -o "$work/hiops/vendor"
-for program in hiops hiops-agent hiops-upgrader;do
- (cd "$work/hiops" && GOPROXY=off CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -mod=vendor -buildvcs=false -trimpath -ldflags '-s -w' -o "bin/$program" "./cmd/$program")
+clean
+mkdir -p -- "$dir"
+work=$(mktemp -d "$dir/.hiops-package.XXXXXXXX")
+trap 'rm -rf -- "$work"' EXIT
+bundle="$work/hiops"
+mkdir -p "$bundle/bin"
+# Export only the committed runtime files. Do not copy tests, private build files or audit material.
+inputs=(licenses scripts/local scripts/backup scripts/restore scripts/restore-host-content scripts/restore-foundation-salt.sql)
+notes="docs/releases/$version.md"
+if git cat-file -e "$commit:$notes" 2>/dev/null; then inputs+=("$notes"); fi
+git archive "$commit" -- "${inputs[@]}" | tar -xf - -C "$bundle"
+git show "$commit:docs/发行包使用.md" > "$bundle/README.md"
+printf '%s\n' "$commit" > "$bundle/REVISION"
+for program in hiops hiops-agent hiops-upgrader; do
+  CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -mod=readonly -buildvcs=true -trimpath \
+    -ldflags "-s -w -X hiops/internal/httpx.BuildVersion=$version -X hiops/internal/httpx.BuildTime=$built" \
+    -o "$bundle/bin/$program" "./cmd/$program"
+  go version -m "$bundle/bin/$program" | grep -Fq "vcs.revision=$commit"
+  go version -m "$bundle/bin/$program" | grep -Fq 'vcs.modified=false'
+  info=$("$bundle/bin/$program" version)
+  grep -Fxq "构建时间: $built" <<<"$info"
+  grep -Fxq "版本: $version" < <(sed -E 's/^(程序|产品)版本:/版本:/' <<<"$info")
+  printf '%s\n' "$info"
 done
-(cd "$work/hiops" && find . -type f ! -name MANIFEST.sha256 -print0 | LC_ALL=C sort -z | xargs -0 sha256sum > MANIFEST.sha256 && sha256sum -c --quiet MANIFEST.sha256)
-tmpout="$(mktemp "$(dirname "$target")/.hiops-package.XXXXXXXX")"
-tar --sort=name --mode='u+rwX,go+rX,go-w' --owner=0 --group=0 --numeric-owner --mtime='UTC 2020-01-01' -C "$work" -cf - hiops | gzip -n > "$tmpout"
-gzip -t "$tmpout";mv "$tmpout" "$target"
-(cd "$(dirname "$target")" && sha256sum "$(basename "$target")" > "$(basename "$target").sha256")
-printf '已生成 %s\n' "$target"
+clean
+schema=$("$bundle/bin/hiops" version | sed -n 's/^数据库结构版本: v\([0-9]*\)$/\1/p')
+[[ "$schema" =~ ^[1-9][0-9]*$ && "$schema" -le 100000 ]]
+"$bundle/bin/hiops" migrate --help | grep -Fq -- '-upgrade-from-previous'
+(
+  cd "$bundle"
+  find . -type f ! -path ./MANIFEST.sha256 -print0 | LC_ALL=C sort -z | xargs -0 sha256sum >MANIFEST.sha256
+  sha256sum --quiet -c MANIFEST.sha256
+)
+(
+  cd "$work"
+  tar --sort=name --mode='u+rwX,go+rX,go-w' --owner=0 --group=0 --numeric-owner --mtime='UTC 2020-01-01' -cf - hiops | gzip -n > "$archive"
+  gzip -t "$archive"
+  sha256sum -- "$archive" > "$archive.sha256"
+  printf '{"version":"%s","schemaVersion":%s,"sha256":"%s","binarySha256":"%s"}\n' \
+    "$candidate" "$schema" "$(cut -d' ' -f1 "$archive.sha256")" "$(sha256sum hiops/bin/hiops | cut -d' ' -f1)" > release.json
+  sha256sum -- "$archive" "$archive.sha256" release.json > SHA256SUMS
+  sha256sum --quiet -c SHA256SUMS
+)
+# Hard links publish a complete file without replacing a concurrent writer.
+for file in "${files[@]}"; do ln -T -- "$work/$file" "$dir/$file"; done
+printf '已生成 %s，来源 %s，离线候选 %s\n' "$target" "$commit" "$candidate"

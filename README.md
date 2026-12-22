@@ -5,7 +5,7 @@
 Hand Infra OPS（界面简称“运维平台”）以 Go 提供服务端、后台调度器、独立 Linux 节点程序和平台升级器，使用 PostgreSQL 16 保存业务数据，前端资源已编译并内嵌到 Go 服务端，运行时无需 Node.js。
 
 - 关键文档：[开发指南](docs/开发指南.md) · [配置说明](docs/配置说明.md) · [重构方案](重构方案.md) · [前端设计](DESIGN.md)
-- 规范入口：登录 `/login`、账号激活 `/activate`、账号中心 `/account`、控制台 `/console`、平台接口 `/api/v1/...`、节点协议 `/agent/v1/...`、健康探针 `/healthz` 与 `/readyz`。
+- 规范入口包括登录 `/login`、账号中心 `/account`、控制台 `/console`、平台接口 `/api/v1/...`、节点协议 `/agent/v1/...`、健康探针 `/healthz` 与 `/readyz`。旧链接 `/activate` 和 `/activate/` 仅以 HTTP 303 跳转至 `/login`，不转发原查询参数。
 
 ## 三个可执行文件
 
@@ -71,7 +71,28 @@ npm run lint --prefix ui
 npm run build --prefix ui
 ```
 
-- 发行包构建：`./scripts/package /输出目录 0.9.0`（生成 `hiops-0.9.0-linux-amd64.tar.gz` 及 `MANIFEST.sha256` 逐文件校验清单）。
+## 构建和核验过渡版 0.9
+
+1.0 只支持从 0.9 及以后的版本升级。上一代安装先升至 0.9。一次性迁移、普通迁移及离线候选目录的用法见 [0.9.0 发行说明](docs/releases/0.9.0.md) 和 [发行包使用说明](docs/发行包使用.md)。
+
+`admin init` 和 `admin reset-password` 的 `--password-file` 都指定一个尚不存在的新输出文件。命令会以 `0600` 创建文件并写入随机口令，拒绝覆盖已有文件和符号链接。重置会吊销该账号的活跃会话。
+
+在 Linux amd64 的干净 Git 仓中使用当前提交和锁定依赖，准备仓外空目录。构建会检查前端产物与已提交内容是否一致。程序以提交时间标记构建时间，包内 `REVISION` 和三个程序的 Go VCS 信息指向同一份源码。
+
+```sh
+npm ci --prefix ui
+OUT=$(mktemp -d)
+./scripts/package "$OUT" 0.9.0
+(cd "$OUT" && sha256sum -c SHA256SUMS && sha256sum -c hiops-0.9.0-linux-amd64.tar.gz.sha256)
+```
+
+发布材料为归档 `hiops-0.9.0-linux-amd64.tar.gz`、同名 `.sha256` 文件、`release.json` 和 `SHA256SUMS`。包内 `hiops/MANIFEST.sha256` 校验解包内容。服务端、节点和升级器均支持离线 `version` 和 `--version`。0.9.0 在原升级协议中对应四段版本 0.9.0.0，受控升级记录使用四段号。
+
+仅对已经确认来源的本地构建做以下隔离验收。将 `TRUSTED_SHA256` 设为经独立渠道确认的归档摘要。脚本从源码仓执行，使用临时 PostgreSQL 16、两个隔离数据库和本机回环端口，覆盖上一代样本迁移、受信候选、损坏拒绝、恢复重试和运行版本核对。
+
+```sh
+./scripts/check-platform-upgrade "$OUT/hiops-0.9.0-linux-amd64.tar.gz" "$TRUSTED_SHA256"
+```
 
 ## 备份与恢复
 

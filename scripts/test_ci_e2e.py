@@ -25,7 +25,7 @@ import verify_restore_versions as vrv  # noqa: E402
 
 class CiE2EScriptTest(unittest.TestCase):
     def test_bash_syntax_valid(self):
-        for name in ("ci-e2e", "verify"):
+        for name in ("ci-e2e", "verify", "package", "check-platform-upgrade"):
             proc = subprocess.run(
                 ["bash", "-n", str(SCRIPTS_DIR / name)],
                 capture_output=True,
@@ -33,6 +33,34 @@ class CiE2EScriptTest(unittest.TestCase):
                 check=False,
             )
             self.assertEqual(proc.returncode, 0, f"{name}: {proc.stderr}")
+
+    def test_package_version_and_existing_outputs_are_checked_before_build(self):
+        package = str(SCRIPTS_DIR / "package")
+        with tempfile.TemporaryDirectory() as d:
+            out = Path(d)
+            for version in ("0.0.0", "0.0.0.0", "0.09.0", "0.9", "0.9.0.00", "0.9.1000", "0.9.0.0.1", "../0.9.0"):
+                with self.subTest(version=version):
+                    proc = subprocess.run([package, d, version], capture_output=True, timeout=5)
+                    self.assertEqual(proc.returncode, 2)
+            target = out / "hiops-0.9.0-linux-amd64.tar.gz"
+            self.assertEqual(subprocess.run([package, str(target), "0.9.1"], capture_output=True, timeout=5).returncode, 2)
+            manifest = out / "release.json"
+            manifest.write_text("existing")
+            for version in ("0.9.0", "0.9.0.0", "999.999.999.999"):
+                proc = subprocess.run([package, d, version], capture_output=True, text=True, timeout=5)
+                self.assertEqual(proc.returncode, 1)
+                self.assertIn("拒绝覆盖", proc.stderr)
+            self.assertEqual(manifest.read_text(), "existing")
+            self.assertEqual(list(out.iterdir()), [manifest])
+
+    def test_platform_upgrade_rejects_untrusted_digest_before_startup(self):
+        with tempfile.TemporaryDirectory() as d:
+            archive = Path(d) / "hiops-0.9.0-linux-amd64.tar.gz"
+            archive.write_bytes(b"untrusted")
+            proc = subprocess.run([str(SCRIPTS_DIR / "check-platform-upgrade"), str(archive), "0" * 64],
+                                  capture_output=True, text=True, timeout=5)
+            self.assertEqual(proc.returncode, 1)
+            self.assertIn("摘要不符", proc.stderr)
 
     def test_stage3_sets_all_three_disposable_pg_dsns(self):
         src = (SCRIPTS_DIR / "ci-e2e").read_text(encoding="utf-8")
