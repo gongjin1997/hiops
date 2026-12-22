@@ -304,4 +304,16 @@ func TestNodeServiceCheckRegisteredScript(t *testing.T) {
 	if out.Success || out.ServiceCheck == nil || out.ServiceCheck.Verdict != agentproto.CheckVerdictFailed {
 		t.Fatalf("expected unregistered digest rejection, got %+v", out)
 	}
+
+	// A refused value is named by its parameter, never shown.
+	out = a.RunServiceCheck(context.Background(), &agentproto.OperationWork{
+		Kind: "check", Application: "main", Environment: "prod", User: cur.Username, Timeout: 10,
+		ServiceCheck: &agentproto.ServiceCheckWork{
+			CheckID: "script-param", CheckType: "script", ScriptType: "shell", ScriptDigest: digest, ScriptUser: cur.Username,
+			ScriptArgs: map[string]string{"SVC": "api", "WANT_CODE": "private-value"}, TimeoutSeconds: 5,
+		},
+	})
+	if out.Success || out.ServiceCheck == nil || out.ServiceCheck.Message != "检查脚本参数 WANT_CODE 的值不符合已登记格式" {
+		t.Fatalf("expected the refused parameter to be named, got %+v", out.ServiceCheck)
+	}
 }

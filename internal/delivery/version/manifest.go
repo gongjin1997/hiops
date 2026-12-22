@@ -1,6 +1,7 @@
 package version
 
 import (
+	"bytes"
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/base64"
@@ -9,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -177,6 +179,31 @@ var BuiltinPlanningParams = map[string]bool{
 	"appId":       true,
 }
 
+// malformedManifest says where the JSON is wrong. The decoder's own message
+// stays private, since it can quote the file.
+func malformedManifest(raw []byte, err error) error {
+	line := func(offset int64) int { return 1 + bytes.Count(raw[:min(int(offset), len(raw))], []byte("\n")) }
+	reason := httpx.Rejection("清单解析失败，请检查 JSON 格式和字段类型")
+	if syntax, ok := errors.AsType[*json.SyntaxError](err); ok {
+		reason = httpx.Rejectf("清单第 %d 行附近不是有效的 JSON", line(syntax.Offset))
+	} else if typ, ok := errors.AsType[*json.UnmarshalTypeError](err); ok {
+		reason = "清单的最外层必须是 JSON 对象"
+		if field := httpx.JSONTypeField(&ManifestV2{}, typ); field != "" {
+			reason = httpx.Rejectf("清单第 %d 行 %s 的类型不对", line(typ.Offset), field)
+		}
+	}
+	return fmt.Errorf("%w: %w", reason, err)
+}
+
+// unreadableFile tells a missing file from one the platform cannot read.
+func unreadableFile(what string, err error) error {
+	reason := httpx.Rejectf("%s读取失败，请检查它的类型和平台进程的读取权限", what)
+	if errors.Is(err, fs.ErrNotExist) {
+		reason = httpx.Rejectf("%s不存在", what)
+	}
+	return fmt.Errorf("%w: %w", reason, err)
+}
+
 // ParseAndValidateManifestV2 parses raw Manifest v2 JSON, rejects original vendor
 // 3-level manifests, validates required SHA-256 digests, DAG dependencies, and
 // optional Ed25519 signature (Decision D3 & D4).
@@ -187,7 +214,7 @@ func ParseAndValidateManifestV2(raw []byte, pubKey ed25519.PublicKey, requireSig
 	// Reject legacy original vendor 3-level manifest keys immediately (方案 5.8).
 	var top map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &top); err != nil {
-		return ManifestV2{}, "", false, fmt.Errorf("不支持的清单格式: %w", err)
+		return ManifestV2{}, "", false, malformedManifest(raw, err)
 	}
 	for _, forbidden := range []string{"KittingID", "Product", "Artifacts"} {
 		if _, exists := top[forbidden]; exists {
@@ -206,7 +233,7 @@ func ParseAndValidateManifestV2(raw []byte, pubKey ed25519.PublicKey, requireSig
 
 	var m ManifestV2
 	if err := json.Unmarshal(raw, &m); err != nil {
-		return ManifestV2{}, "", false, fmt.Errorf("解析清单第 2 版失败: %w", err)
+		return ManifestV2{}, "", false, malformedManifest(raw, err)
 	}
 	if m.FormatVersion != 2 {
 		return ManifestV2{}, "", false, httpx.Rejection("清单 formatVersion 必须为 2")
@@ -234,20 +261,20 @@ func ParseAndValidateManifestV2(raw []byte, pubKey ed25519.PublicKey, requireSig
 		a.Path = strings.TrimSpace(a.Path)
 		a.ChecksumSHA256 = strings.ToLower(strings.TrimSpace(a.ChecksumSHA256))
 		if a.ID == "" {
-			return ManifestV2{}, "", false, fmt.Errorf("artifactory[%d] 缺少 id", i)
+			return ManifestV2{}, "", false, httpx.Rejectf("artifactory[%d] 缺少 id", i)
 		}
 		// IDs become file name prefixes inside the private staging directory.
 		if strings.ContainsAny(a.ID, "/\\\x00") {
-			return ManifestV2{}, "", false, fmt.Errorf("artifactory[%d] 的 id 不能包含路径分隔符或空字符", i)
+			return ManifestV2{}, "", false, httpx.Rejectf("artifactory[%d] 的 id 不能包含路径分隔符或空字符", i)
 		}
 		if _, dup := artByID[a.ID]; dup {
-			return ManifestV2{}, "", false, fmt.Errorf("artifactory 存在重复 id: %s", a.ID)
+			return ManifestV2{}, "", false, httpx.Rejectf("artifactory 存在重复 id: %s", a.ID)
 		}
 		if a.Path == "" || strings.Contains(a.Path, "..") || strings.ContainsAny(a.Path, "\x00\\") {
-			return ManifestV2{}, "", false, fmt.Errorf("制品 %s 路径无效: %q", a.ID, a.Path)
+			return ManifestV2{}, "", false, httpx.Rejectf("制品 %s 路径无效: %q", a.ID, a.Path)
 		}
 		if !sha256HexPattern.MatchString(a.ChecksumSHA256) {
-			return ManifestV2{}, "", false, fmt.Errorf("制品 %s 缺少有效的 SHA-256 摘要（清单第 2 版必填）", a.ID)
+			return ManifestV2{}, "", false, httpx.Rejectf("制品 %s 缺少有效的 SHA-256 摘要（清单第 2 版必填）", a.ID)
 		}
 		artByID[a.ID] = *a
 	}
@@ -265,16 +292,16 @@ func ParseAndValidateManifestV2(raw []byte, pubKey ed25519.PublicKey, requireSig
 		c.UserParam = strings.TrimSpace(c.UserParam)
 		c.PasswordParam = strings.TrimSpace(c.PasswordParam)
 		if c.Name == "" {
-			return ManifestV2{}, "", false, fmt.Errorf("connections[%d] 缺少连接名称 name", i)
+			return ManifestV2{}, "", false, httpx.Rejectf("connections[%d] 缺少连接名称 name", i)
 		}
 		if _, dup := connByName[c.Name]; dup {
-			return ManifestV2{}, "", false, fmt.Errorf("connections 存在重复连接名称: %s", c.Name)
+			return ManifestV2{}, "", false, httpx.Rejectf("connections 存在重复连接名称: %s", c.Name)
 		}
 		if c.Type != "postgres" {
-			return ManifestV2{}, "", false, fmt.Errorf("连接 %s 的类型 %q 暂不支持（当前支持 postgres）", c.Name, c.Type)
+			return ManifestV2{}, "", false, httpx.Rejectf("连接 %s 的类型 %q 暂不支持（当前支持 postgres）", c.Name, c.Type)
 		}
 		if c.URLParam == "" && (!dbconn.ValidName(c.Name) || c.UserParam != "" || c.PasswordParam != "") {
-			return ManifestV2{}, "", false, fmt.Errorf("连接 %s 请使用有效登记名称，或同时声明 urlParam 参数名", c.Name)
+			return ManifestV2{}, "", false, httpx.Rejectf("连接 %s 请使用有效登记名称，或同时声明 urlParam 参数名", c.Name)
 		}
 		connByName[c.Name] = *c
 	}
@@ -286,39 +313,39 @@ func ParseAndValidateManifestV2(raw []byte, pubKey ed25519.PublicKey, requireSig
 		s.Name = strings.TrimSpace(s.Name)
 		s.Connection = strings.TrimSpace(s.Connection)
 		if s.Name == "" {
-			return ManifestV2{}, "", false, fmt.Errorf("services[%d] 缺少服务名", i)
+			return ManifestV2{}, "", false, httpx.Rejectf("services[%d] 缺少服务名", i)
 		}
 		if svcNames[s.Name] {
-			return ManifestV2{}, "", false, fmt.Errorf("服务名重复: %s", s.Name)
+			return ManifestV2{}, "", false, httpx.Rejectf("服务名重复: %s", s.Name)
 		}
 		svcNames[s.Name] = true
 		if s.SQLFile != "" && s.Connection == "" && len(m.Connections) > 1 {
 			for _, conn := range m.Connections {
 				if conn.RegisteredName() != "" {
-					return ManifestV2{}, "", false, fmt.Errorf("服务 %s 需指定已声明的数据库连接名称", s.Name)
+					return ManifestV2{}, "", false, httpx.Rejectf("服务 %s 需指定已声明的数据库连接名称", s.Name)
 				}
 			}
 		}
 		if s.Connection != "" {
 			if _, ok := connByName[s.Connection]; !ok {
-				return ManifestV2{}, "", false, fmt.Errorf("服务 %s 引用了未在 connections 中声明的连接 %q", s.Name, s.Connection)
+				return ManifestV2{}, "", false, httpx.Rejectf("服务 %s 引用了未在 connections 中声明的连接 %q", s.Name, s.Connection)
 			}
 		}
 		if s.Tier == "" {
 			s.Tier = "M3"
 		}
 		if s.Tier != "M1" && s.Tier != "M2" && s.Tier != "M3" {
-			return ManifestV2{}, "", false, fmt.Errorf("服务 %s 的层级 %q 无效（仅支持 M1/M2/M3）", s.Name, s.Tier)
+			return ManifestV2{}, "", false, httpx.Rejectf("服务 %s 的层级 %q 无效（仅支持 M1/M2/M3）", s.Name, s.Tier)
 		}
 		if s.DeployMode == "" {
 			s.DeployMode = "template"
 		}
 		if s.DeployMode != "template" && s.DeployMode != "release" && s.DeployMode != "container" && s.DeployMode != "none" {
-			return ManifestV2{}, "", false, fmt.Errorf("服务 %s 的部署方式 %q 无效", s.Name, s.DeployMode)
+			return ManifestV2{}, "", false, httpx.Rejectf("服务 %s 的部署方式 %q 无效", s.Name, s.DeployMode)
 		}
 		if cm := strings.TrimSpace(s.ContainerManifest); cm != "" {
 			if strings.ContainsAny(cm, "\r\n\x00\\") || strings.Contains(cm, "apiVersion:") || strings.Contains(cm, "..") {
-				return ManifestV2{}, "", false, httpx.Rejection(fmt.Sprintf("服务 %s 的 containerManifest 必须是版本包内的相对文件路径，不支持直接内联 YAML", s.Name))
+				return ManifestV2{}, "", false, httpx.Rejectf("服务 %s 的 containerManifest 必须是版本包内的相对文件路径，不支持直接内联 YAML", s.Name)
 			}
 		}
 		if s.DefaultReplicas <= 0 {
@@ -329,7 +356,7 @@ func ParseAndValidateManifestV2(raw []byte, pubKey ed25519.PublicKey, requireSig
 		}
 		for _, ref := range s.ArtifactRefs {
 			if _, ok := artByID[ref]; !ok {
-				return ManifestV2{}, "", false, fmt.Errorf("服务 %s 引用了不存在的制品 %s", s.Name, ref)
+				return ManifestV2{}, "", false, httpx.Rejectf("服务 %s 引用了不存在的制品 %s", s.Name, ref)
 			}
 		}
 	}
@@ -347,24 +374,24 @@ func ParseAndValidateManifestV2(raw []byte, pubKey ed25519.PublicKey, requireSig
 		sc.Action = NormalizeScriptAction(sc.Action)
 		sc.SHA256 = strings.ToLower(strings.TrimSpace(sc.SHA256))
 		if sc.Name == "" || scriptNames[sc.Name] {
-			return ManifestV2{}, "", false, fmt.Errorf("脚本名称为空或重复: %q", sc.Name)
+			return ManifestV2{}, "", false, httpx.Rejectf("脚本名称为空或重复: %q", sc.Name)
 		}
 		if sc.Action == "" {
-			return ManifestV2{}, "", false, fmt.Errorf("脚本 %s 的动作类型无效（仅支持 install/upgrade/rollback/uninstall）", sc.Name)
+			return ManifestV2{}, "", false, httpx.Rejectf("脚本 %s 的动作类型无效（仅支持 install/upgrade/rollback/uninstall）", sc.Name)
 		}
 		scriptNames[sc.Name] = true
 		if sc.Service != "" {
 			pairKey := sc.Service + "|" + sc.Action
 			if prevName, dup := svcActionSeen[pairKey]; dup {
-				return ManifestV2{}, "", false, fmt.Errorf("服务 %s 存在多个 %s 动作脚本（%s 与 %s），同一服务同一动作最多一个脚本", sc.Service, sc.Action, prevName, sc.Name)
+				return ManifestV2{}, "", false, httpx.Rejectf("服务 %s 存在多个 %s 动作脚本（%s 与 %s），同一服务同一动作最多一个脚本", sc.Service, sc.Action, prevName, sc.Name)
 			}
 			svcActionSeen[pairKey] = sc.Name
 		}
 		if !sha256HexPattern.MatchString(sc.SHA256) {
-			return ManifestV2{}, "", false, fmt.Errorf("脚本 %s 缺少有效的 SHA-256 摘要", sc.Name)
+			return ManifestV2{}, "", false, httpx.Rejectf("脚本 %s 缺少有效的 SHA-256 摘要", sc.Name)
 		}
 		if sc.Path == "" || strings.Contains(sc.Path, "..") || strings.ContainsAny(sc.Path, "\x00\\") {
-			return ManifestV2{}, "", false, fmt.Errorf("脚本 %s 路径无效: %q", sc.Name, sc.Path)
+			return ManifestV2{}, "", false, httpx.Rejectf("脚本 %s 路径无效: %q", sc.Name, sc.Path)
 		}
 	}
 
@@ -407,7 +434,7 @@ func ParseAndValidateManifestV2(raw []byte, pubKey ed25519.PublicKey, requireSig
 		}
 	}
 	if len(undeployable) > 0 {
-		return ManifestV2{}, "", false, errors.New(strings.Join(undeployable, "；"))
+		return ManifestV2{}, "", false, httpx.Rejection(strings.Join(undeployable, "；"))
 	}
 
 	// Optional Ed25519 signature check (Decision D3: not mandatory by default).
@@ -495,7 +522,7 @@ func ValidateServiceDeployability(svc ServiceSpec, scripts []ScriptEntry) error 
 	}
 	if mode == "container" || strings.TrimSpace(svc.ContainerManifest) != "" {
 		if strings.TrimSpace(svc.ContainerManifest) == "" {
-			return fmt.Errorf("服务 %s 没有可执行的部署方式：容器服务缺少容器清单（containerManifest）", svc.Name)
+			return httpx.Rejectf("服务 %s 没有可执行的部署方式：容器服务缺少容器清单（containerManifest）", svc.Name)
 		}
 		return nil
 	}
@@ -505,7 +532,7 @@ func ValidateServiceDeployability(svc ServiceSpec, scripts []ScriptEntry) error 
 	if SelectScriptForAction(scripts, svc.Name, "install") != nil {
 		return nil
 	}
-	return fmt.Errorf("服务 %s 没有可执行的部署方式：版本里没有该服务的部署脚本、SQL 或容器清单", svc.Name)
+	return httpx.Rejectf("服务 %s 没有可执行的部署方式：版本里没有该服务的部署脚本、SQL 或容器清单", svc.Name)
 }
 
 // RegisteredName distinguishes name-only D26 entries from existing B15
@@ -587,15 +614,15 @@ func validateServiceDAG(services []ServiceSpec) error {
 				continue
 			}
 			if dep == s.Name {
-				return httpx.Rejection(fmt.Sprintf("服务 %s 不能依赖自身", s.Name))
+				return httpx.Rejectf("服务 %s 不能依赖自身", s.Name)
 			}
 			depTier, ok := tierByName[dep]
 			if !ok {
-				return httpx.Rejection(fmt.Sprintf("服务 %s 依赖不存在的服务 %s", s.Name, dep))
+				return httpx.Rejectf("服务 %s 依赖不存在的服务 %s", s.Name, dep)
 			}
 			// Decision D4: tier is the outer barrier (M1 -> M2 -> M3); dependsOn may NOT point to a later tier.
 			if tierRankForDAG(depTier) > tierRankForDAG(s.Tier) {
-				return httpx.Rejection(fmt.Sprintf("服务 %s（%s）不能依赖更晚层级的服务 %s（%s）", s.Name, s.Tier, dep, depTier))
+				return httpx.Rejectf("服务 %s（%s）不能依赖更晚层级的服务 %s（%s）", s.Name, s.Tier, dep, depTier)
 			}
 			seen[dep] = true
 			adj[dep] = append(adj[dep], s.Name)
@@ -627,14 +654,14 @@ func validateServiceDAG(services []ServiceSpec) error {
 				cyclic = append(cyclic, s.Name)
 			}
 		}
-		return httpx.Rejection(fmt.Sprintf("清单中服务依赖关系（dependsOn）存在循环依赖：%s", strings.Join(cyclic, "、")))
+		return httpx.Rejectf("清单中服务依赖关系（dependsOn）存在循环依赖：%s", strings.Join(cyclic, "、"))
 	}
 	return nil
 }
 
-// ValidateTemplateParamRefs verifies that every ${VAR} referenced inside a service's template
+// validateTemplateParamRefs verifies that every ${VAR} referenced inside a service's template
 // document is declared in manifest parameters (or is a built-in planning variable).
-func ValidateTemplateParamRefs(templateRaw []byte, definedParams map[string]bool) error {
+func validateTemplateParamRefs(service string, templateRaw []byte, definedParams map[string]bool) error {
 	if len(templateRaw) == 0 {
 		return nil
 	}
@@ -650,7 +677,7 @@ func ValidateTemplateParamRefs(templateRaw []byte, definedParams map[string]bool
 		missing = append(missing, name)
 	}
 	if len(missing) > 0 {
-		return fmt.Errorf("模板引用了清单中未定义的参数: %s", strings.Join(missing, ", "))
+		return httpx.Rejectf("服务 %s 的模板引用了清单中未定义的参数：%s", service, strings.Join(missing, "、"))
 	}
 	return nil
 }
@@ -662,7 +689,7 @@ func StreamVerifyAndCopyFile(srcRoot *os.Root, relSrc, dstPath, expectedSHA256 s
 	expectedSHA256 = strings.ToLower(strings.TrimSpace(expectedSHA256))
 	cleanRel := strings.TrimPrefix(filepath.ToSlash(strings.TrimSpace(relSrc)), "/")
 	if cleanRel == "" || strings.Contains(cleanRel, "..") {
-		return 0, fmt.Errorf("非法制品相对路径: %q", relSrc)
+		return 0, httpx.Rejectf("制品路径无效：%q", relSrc)
 	}
 
 	// Resumable shortcut: if destination file already exists with matching SHA-256, verify and reuse.
@@ -675,7 +702,7 @@ func StreamVerifyAndCopyFile(srcRoot *os.Root, relSrc, dstPath, expectedSHA256 s
 					return 0, sErr
 				}
 				if srcSum != expectedSHA256 || srcSz != sz {
-					return 0, fmt.Errorf("制品 %s 摘要校验失败（源内容已被篡改：期望 %s，实际 %s）", cleanRel, expectedSHA256, srcSum)
+					return 0, httpx.Rejectf("制品 %s 摘要校验失败（源内容已被篡改：期望 %s，实际 %s）", cleanRel, expectedSHA256, srcSum)
 				}
 				return sz, nil
 			}
@@ -684,15 +711,15 @@ func StreamVerifyAndCopyFile(srcRoot *os.Root, relSrc, dstPath, expectedSHA256 s
 
 	f, err := srcRoot.Open(filepath.FromSlash(cleanRel))
 	if err != nil {
-		return 0, fmt.Errorf("读取源制品 %s 失败: %w", cleanRel, err)
+		return 0, unreadableFile("制品 "+cleanRel+" ", err)
 	}
 	defer f.Close()
 	info, err := f.Stat()
 	if err != nil || !info.Mode().IsRegular() {
-		return 0, fmt.Errorf("源制品 %s 不是常规文件", cleanRel)
+		return 0, httpx.Rejectf("制品 %s 不是普通文件", cleanRel)
 	}
 	if maxBytes > 0 && info.Size() > maxBytes {
-		return 0, fmt.Errorf("制品 %s 大小（%d 字节）超过配置的搬运上限（%d 字节）", cleanRel, info.Size(), maxBytes)
+		return 0, httpx.Rejectf("制品 %s 大小（%d 字节）超过配置的搬运上限（%d 字节）", cleanRel, info.Size(), maxBytes)
 	}
 
 	hash := sha256.New()
@@ -732,14 +759,14 @@ func StreamVerifyAndCopyFile(srcRoot *os.Root, relSrc, dstPath, expectedSHA256 s
 		if tmpPath != "" {
 			_ = os.Remove(tmpPath)
 		}
-		return 0, fmt.Errorf("制品 %s 超出配置的搬运上限（%d 字节）", cleanRel, maxBytes)
+		return 0, httpx.Rejectf("制品 %s 超出配置的搬运上限（%d 字节）", cleanRel, maxBytes)
 	}
 	gotSHA := hex.EncodeToString(hash.Sum(nil))
 	if gotSHA != expectedSHA256 {
 		if tmpPath != "" {
 			_ = os.Remove(tmpPath)
 		}
-		return 0, fmt.Errorf("制品 %s SHA-256 校验失败（期望 %s，实际 %s）", cleanRel, expectedSHA256, gotSHA)
+		return 0, httpx.Rejectf("制品 %s SHA-256 校验失败（期望 %s，实际 %s）", cleanRel, expectedSHA256, gotSHA)
 	}
 	if tmpPath != "" {
 		if err := os.Rename(tmpPath, dstPath); err != nil {
@@ -775,7 +802,7 @@ func streamFileSHA256(path string, maxBytes int64) (string, int64, error) {
 func streamRootFileSHA256(root *os.Root, rel string, maxBytes int64) (string, int64, error) {
 	f, err := root.Open(filepath.FromSlash(rel))
 	if err != nil {
-		return "", 0, err
+		return "", 0, unreadableFile("制品 "+rel+" ", err)
 	}
 	defer f.Close()
 	h := sha256.New()
@@ -789,7 +816,7 @@ func streamRootFileSHA256(root *os.Root, rel string, maxBytes int64) (string, in
 		return "", 0, err
 	}
 	if maxBytes > 0 && n > maxBytes {
-		return "", 0, httpx.Rejection("文件超出配置的大小上限")
+		return "", 0, httpx.Rejectf("制品 %s 超出配置的搬运上限（%d 字节）", rel, maxBytes)
 	}
 	return hex.EncodeToString(h.Sum(nil)), n, nil
 }

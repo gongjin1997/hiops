@@ -62,7 +62,10 @@ func ResourceCollectionPath(kind, ns string) (string, error) {
 	return fmt.Sprintf(tmpl, ns), nil
 }
 
-var manifestParamPlaceholderRe = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*)\}`)
+var (
+	manifestParamPlaceholderRe = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*)\}`)
+	yamlErrorLineRe            = regexp.MustCompile(`line (\d+)`)
+)
 
 // SubstituteManifestParams replaces every ${KEY} placeholder with values from params.
 // Missing keys fail closed and are reported in deterministic order (P5-20 #4 / B24).
@@ -96,29 +99,34 @@ func SubstituteManifestParams(raw string, params map[string]string) (string, err
 // Placeholders (${PARAM}) are safely normalized during save-time validation.
 func ValidateManifestYAML(raw []byte) ([]map[string]any, error) {
 	if len(strings.TrimSpace(string(raw))) == 0 {
-		return nil, errors.New("容器清单内容不能为空")
+		return nil, httpx.Rejection("容器清单内容不能为空")
 	}
 	sanitized := manifestParamPlaceholderRe.ReplaceAllString(string(raw), "hiops-param-placeholder")
 	docs, err := ParseMultiYAMLManifest([]byte(sanitized))
 	if err != nil {
-		return nil, err
+		// Only the line number: the parser's message can quote the manifest.
+		reason := httpx.Rejection("容器清单不是有效的 YAML")
+		if at := yamlErrorLineRe.FindStringSubmatch(err.Error()); at != nil {
+			reason = httpx.Rejectf("容器清单第 %s 行附近不是有效的 YAML", at[1])
+		}
+		return nil, fmt.Errorf("%w: %w", reason, err)
 	}
 	for idx, doc := range docs {
 		kind, _ := doc["kind"].(string)
 		kind = strings.TrimSpace(kind)
 		if kind == "" {
-			return nil, fmt.Errorf("容器清单第 %d 个对象缺少 kind", idx+1)
+			return nil, httpx.Rejectf("容器清单第 %d 个对象缺少 kind", idx+1)
 		}
 		if _, ok := AllowedResourceKinds[kind]; !ok {
-			return nil, fmt.Errorf("容器清单第 %d 个对象不允许使用资源类型 %s（仅支持命名空间级对象）", idx+1, kind)
+			return nil, httpx.Rejectf("容器清单第 %d 个对象不允许使用资源类型 %s（仅支持命名空间级对象）", idx+1, kind)
 		}
 		meta, _ := doc["metadata"].(map[string]any)
 		if meta == nil {
-			return nil, fmt.Errorf("容器清单第 %d 个对象（%s）缺少 metadata", idx+1, kind)
+			return nil, httpx.Rejectf("容器清单第 %d 个对象（%s）缺少 metadata", idx+1, kind)
 		}
 		name, _ := meta["name"].(string)
 		if strings.TrimSpace(name) == "" {
-			return nil, fmt.Errorf("容器清单第 %d 个对象（%s）缺少 metadata.name", idx+1, kind)
+			return nil, httpx.Rejectf("容器清单第 %d 个对象（%s）缺少 metadata.name", idx+1, kind)
 		}
 	}
 	return docs, nil
@@ -584,7 +592,10 @@ func CreateManualRevision(ctx context.Context, db *sql.DB, envID, serviceName, c
 		return ManifestRevision{}, errors.New("envId 与 serviceName 不能为空")
 	}
 	docs, err := ValidateManifestYAML([]byte(content))
-	if err != nil || containsSecretMask(docs) {
+	if err != nil {
+		return ManifestRevision{}, fmt.Errorf("%w: %w", errManifestContent, err)
+	}
+	if containsSecretMask(docs) {
 		return ManifestRevision{}, errManifestContent
 	}
 	digest := sha256String(content)

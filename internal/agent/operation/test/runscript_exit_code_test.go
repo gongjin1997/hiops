@@ -64,6 +64,13 @@ func TestRegisteredRunscriptOptionalExitCodeSemantics(t *testing.T) {
 			Parameters: map[string]string{},
 		},
 	}
+	paramSrc := "echo $ES_HEAP\n"
+	entries = append(entries, agentproto.SignedScriptEntry{
+		ScriptID: "s-param", ScriptName: "param", Application: "main", Environment: "prod",
+		ExecuteUser: currentUser.Username, ScriptType: "shell",
+		Digest: agentproto.ScriptContentDigest(paramSrc), Content: paramSrc,
+		Parameters: map[string]string{"ES_HEAP": "[0-9]+g"},
+	})
 	bundle := agentproto.SignedScriptRegistry{
 		Version: agentproto.ScriptRegistryVersion, NodeID: nodeID, ProjectID: "main",
 		Revision: 1, KeyVersion: 1, IssuedAt: time.Now().UTC(), Scripts: entries,
@@ -163,5 +170,15 @@ func TestRegisteredRunscriptOptionalExitCodeSemantics(t *testing.T) {
 	})
 	if resUnreg.Success || resUnreg.Canceled || resUnreg.ExitCode != nil {
 		t.Fatalf("unregistered result = %+v, want Success=false ExitCode=nil", resUnreg)
+	}
+
+	// 6. A refused parameter value is named by its key, never shown.
+	resParam, _ := a.ApplyBasicOperation(context.Background(), &agentproto.OperationWork{
+		Kind: "runscript", Application: "main", Environment: "prod",
+		User: currentUser.Username, ScriptType: "shell",
+		ScriptDigest: entries[3].Digest, Timeout: 5, Parameters: map[string]string{"ES_HEAP": "private-value"},
+	})
+	if resParam.Success || resParam.ExitCode != nil || resParam.Message != "参数 ES_HEAP 的值不符合已登记格式" {
+		t.Fatalf("refused parameter result = %+v", resParam)
 	}
 }

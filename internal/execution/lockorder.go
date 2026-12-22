@@ -1,6 +1,7 @@
 package execution
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -37,11 +38,12 @@ type TargetLockConflict struct {
 	ServiceName string
 	TargetKey   string
 	HolderRunID string
+	HolderName  string
 	OwnerKind   string
 }
 
 func (c TargetLockConflict) Error() string {
-	return fmt.Sprintf("服务实例 %s@%s 正由执行 %s（%s）占用，请等待完成后再提交", c.ServiceName, c.TargetKey, c.HolderRunID, c.OwnerKind)
+	return fmt.Sprintf("服务 %s 在 %s 上正由执行“%s”占用，请等它结束后再提交", c.ServiceName, c.TargetKey, cmp.Or(c.HolderName, c.HolderRunID))
 }
 
 func (c TargetLockConflict) Unwrap() error { return ErrTargetLocked }
@@ -119,9 +121,10 @@ func AcquireTargetLocksTx(ctx context.Context, tx *sql.Tx, runID, ownerKind stri
 			_, _ = tx.ExecContext(ctx, `ROLLBACK TO SAVEPOINT exec_lock_acquire`)
 			var pqErr *pq.Error
 			if errors.As(err, &pqErr) && pqErr.Code == "23505" {
-				var holder, holderKind string
-				_ = tx.QueryRowContext(ctx, `SELECT run_id, owner_kind FROM exec_target_locks
- WHERE env_id=$1 AND service_name=$2 AND target_key=$3`, k.EnvID, k.ServiceName, k.TargetKey).Scan(&holder, &holderKind)
+				var holder, holderKind, holderName string
+				_ = tx.QueryRowContext(ctx, `SELECT l.run_id, l.owner_kind, coalesce(r.name,'') FROM exec_target_locks l
+ LEFT JOIN exec_runs r ON r.id=l.run_id
+ WHERE l.env_id=$1 AND l.service_name=$2 AND l.target_key=$3`, k.EnvID, k.ServiceName, k.TargetKey).Scan(&holder, &holderKind, &holderName)
 				if holder == runID {
 					continue
 				}
@@ -130,6 +133,7 @@ func AcquireTargetLocksTx(ctx context.Context, tx *sql.Tx, runID, ownerKind stri
 					ServiceName: k.ServiceName,
 					TargetKey:   k.TargetKey,
 					HolderRunID: holder,
+					HolderName:  holderName,
 					OwnerKind:   holderKind,
 				}
 			}

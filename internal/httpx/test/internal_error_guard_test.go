@@ -142,6 +142,13 @@ func rawHTTPCalls(name string, src any, includeRejections bool) ([]token.Positio
 			// including concatenation, multiline expressions and import aliases.
 			// Explicit package sentinels (ErrName) are public business messages.
 			unsafe := raw(values)
+			if includeRejections {
+				switch key {
+				case "hiops/internal/httpx.Rejection", "hiops/internal/httpx.Rejectf":
+					// These texts reach the user, so another error must not be part of them.
+					unsafe = raw(args)
+				}
+			}
 			if includeRejections && len(args) >= 3 {
 				switch key {
 				case "hiops/internal/httpx.Fail", "hiops/internal/httpx.FailCode", "hiops/internal/httpx.FailGate", "hiops/internal/httpx.FailField":
@@ -262,6 +269,10 @@ func run() {
 			oerr.Error())`, true},
 		{`x.Fail(w, 403, stack.ErrCheckDenied.Error())`, false},
 		{`x.Fail(w, 409, x.PublicMessage(w, err, "发生冲突"))`, false},
+		{`return x.Rejection(err.Error())`, true},
+		{`return x.Rejectf("读取 %s 失败: %v", name, err)`, true},
+		{`return x.Rejectf("读取 %s 失败: %s", name, readErr.Error())`, true},
+		{`return fmt.Errorf("%w: %w", x.Rejectf("读取 %s 失败", name), err)`, false},
 	} {
 		hits, err := rawHTTPCalls("example.go", prefix+tc.body+"\n}", true)
 		if err != nil || (len(hits) != 0) != tc.hit {

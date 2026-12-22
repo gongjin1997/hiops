@@ -240,7 +240,7 @@ func (l *importLock) checkTarget() error {
 		if err != nil {
 			return err
 		}
-		return errors.New("版本目标目录已存在，请管理员检查后处理，禁止覆盖")
+		return httpx.Rejection("版本目标目录已存在，请管理员检查后处理，禁止覆盖")
 	}
 	return nil
 }

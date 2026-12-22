@@ -185,7 +185,7 @@ func (a *agent) runRegisteredOperation(ctx context.Context, w *agentproto.Operat
 		}
 		valid, e := regexp.Compile("^(?:" + expression + ")$")
 		if e != nil || !valid.MatchString(value) {
-			return "", nil, basicFileError("参数值不符合已登记格式")
+			return "", nil, basicFileError("参数 " + key + " 的值不符合已登记格式")
 		}
 		env = append(env, key+"="+value)
 	}

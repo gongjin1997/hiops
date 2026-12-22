@@ -286,7 +286,15 @@ spec:
 	var pv version.ProductVersion
 	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": rel}, http.StatusCreated, &pv)
 
-	// Reject 5 distinct cluster-scoped kinds at save time (422).
+	// Reject 5 distinct cluster-scoped kinds at save time (422), and say which one or which line.
+	refuse := func(content, reason string) {
+		t.Helper()
+		r, b := doJSON(t, h, http.MethodPost, fmt.Sprintf("/api/v1/environments/%s/k8s/manifests/all12/revisions", envID), map[string]any{"content": content})
+		if r.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(string(b), reason) {
+			t.Fatalf("P5-20 #4b: expected 422 %q, got %d: %s", reason, r.StatusCode, b)
+		}
+	}
+	refuse("kind: ConfigMap\nmetadata:\n\tname: tab\n", "容器清单第 3 行附近不是有效的 YAML")
 	for _, tc := range []struct{ apiVer, kind string }{
 		{"rbac.authorization.k8s.io/v1", "ClusterRole"},
 		{"rbac.authorization.k8s.io/v1", "ClusterRoleBinding"},
@@ -295,10 +303,7 @@ spec:
 		{"apiextensions.k8s.io/v1", "CustomResourceDefinition"},
 	} {
 		bad := fmt.Sprintf("apiVersion: %s\nkind: %s\nmetadata:\n  name: bad-%s\n", tc.apiVer, tc.kind, strings.ToLower(tc.kind))
-		r, b := doJSON(t, h, http.MethodPost, fmt.Sprintf("/api/v1/environments/%s/k8s/manifests/all12/revisions", envID), map[string]any{"content": bad})
-		if r.StatusCode != http.StatusUnprocessableEntity {
-			t.Fatalf("P5-20 #4b: expected 422 rejecting cluster-scoped %s, got %d: %s", tc.kind, r.StatusCode, b)
-		}
+		refuse(bad, "不允许使用资源类型 "+tc.kind)
 	}
 
 	h.API(http.MethodPut, fmt.Sprintf("/api/v1/environments/%s/site/plan", envID), map[string]any{

@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"os"
@@ -29,6 +30,10 @@ import (
 )
 
 const maxVersionFileBytes = 8 << 20 // 8 MiB cap per SQL / rollback SQL / container manifest file (B16)
+
+const noManifestFile = "交付齐套源目录（delivery.kit_root）里没有这个文件"
+
+var versionFileLabels = map[string]string{"sql": " SQL 文件", "sql_rollback": "回退 SQL 文件", "container_manifest": "容器清单"}
 
 // Options configures the Product Version service (P5-16).
 type Options struct {
@@ -168,13 +173,17 @@ func (s *Service) ImportManifestV2(ctx context.Context, req ImportRequest, actor
 
 	kitRoot, err := os.OpenRoot(s.KitRoot)
 	if err != nil {
-		return ProductVersion{}, fmt.Errorf("无法打开交付源目录: %w", err)
+		return ProductVersion{}, unreadableFile("交付齐套源目录（delivery.kit_root）", err)
 	}
 	defer kitRoot.Close()
 
 	rawManifest, err := kitRoot.ReadFile(filepath.FromSlash(relManifest))
+	if errors.Is(err, fs.ErrNotExist) {
+		fe.Add("manifestRelPath", noManifestFile)
+		return ProductVersion{}, fe.Err()
+	}
 	if err != nil {
-		return ProductVersion{}, fmt.Errorf("读取清单文件 %s 失败: %w", relManifest, err)
+		return ProductVersion{}, unreadableFile("清单文件 "+relManifest+" ", err)
 	}
 
 	pubKey := s.DefaultPublicKey
@@ -192,7 +201,7 @@ func (s *Service) ImportManifestV2(ctx context.Context, req ImportRequest, actor
 	prodFullDir := filepath.Join(s.KitRoot, filepath.FromSlash(prodRelDir))
 	prodRoot, err := os.OpenRoot(prodFullDir)
 	if err != nil {
-		return ProductVersion{}, fmt.Errorf("无法打开产品版本目录: %w", err)
+		return ProductVersion{}, unreadableFile("产品版本目录 "+prodRelDir+" ", err)
 	}
 	defer prodRoot.Close()
 
@@ -203,34 +212,35 @@ func (s *Service) ImportManifestV2(ctx context.Context, req ImportRequest, actor
 		rel := strings.TrimPrefix(filepath.ToSlash(sc.Path), "/")
 		data, rerr := prodRoot.ReadFile(filepath.FromSlash(rel))
 		if rerr != nil {
-			return ProductVersion{}, fmt.Errorf("读取版本脚本 %s 失败: %w", sc.Name, rerr)
+			return ProductVersion{}, unreadableFile("脚本 "+sc.Name+" 的文件 "+rel+" ", rerr)
 		}
 		sum := sha256.Sum256(data)
 		gotSHA := hex.EncodeToString(sum[:])
 		if gotSHA != sc.SHA256 {
-			return ProductVersion{}, fmt.Errorf("脚本 %s SHA-256 校验失败（期望 %s，实际 %s）", sc.Name, sc.SHA256, gotSHA)
+			return ProductVersion{}, httpx.Rejectf("脚本 %s SHA-256 校验失败（期望 %s，实际 %s）", sc.Name, sc.SHA256, gotSHA)
 		}
 		sc.Content = string(data)
 	}
 
 	readVersionFile := func(svcName, kind, relPath string) (VersionFile, error) {
+		what := fmt.Sprintf("服务 %s 的%s %s ", svcName, versionFileLabels[kind], relPath)
 		rel := strings.TrimPrefix(filepath.ToSlash(strings.TrimSpace(relPath)), "/")
 		if rel == "" || strings.Contains(rel, "..") || strings.ContainsAny(rel, "\x00\\") {
-			return VersionFile{}, fmt.Errorf("服务 %s 的 %s 文件路径无效: %q", svcName, kind, relPath)
+			return VersionFile{}, httpx.Rejectf("%s路径无效", what)
 		}
 		info, serr := prodRoot.Stat(filepath.FromSlash(rel))
 		if serr != nil {
-			return VersionFile{}, fmt.Errorf("读取服务 %s 的 %s 文件 %s 失败: %w", svcName, kind, relPath, serr)
+			return VersionFile{}, unreadableFile(what, serr)
 		}
 		if info.IsDir() {
-			return VersionFile{}, fmt.Errorf("服务 %s 的 %s 路径 %s 是目录而非文件", svcName, kind, relPath)
+			return VersionFile{}, httpx.Rejectf("%s是目录，不是文件", what)
 		}
 		if info.Size() > maxVersionFileBytes {
-			return VersionFile{}, fmt.Errorf("服务 %s 的 %s 文件 %s 超过 8 MiB 上限", svcName, kind, relPath)
+			return VersionFile{}, httpx.Rejectf("%s超过 8 MiB 上限", what)
 		}
 		data, rerr := prodRoot.ReadFile(filepath.FromSlash(rel))
 		if rerr != nil {
-			return VersionFile{}, fmt.Errorf("读取服务 %s 的 %s 文件 %s 失败: %w", svcName, kind, relPath, rerr)
+			return VersionFile{}, unreadableFile(what, rerr)
 		}
 		sum := sha256.Sum256(data)
 		return VersionFile{
@@ -339,7 +349,7 @@ func (s *Service) ImportManifestV2(ctx context.Context, req ImportRequest, actor
 		}
 	}()
 	if err := lock.stage(verID); err != nil {
-		return ProductVersion{}, err
+		return ProductVersion{}, storeError(err)
 	}
 
 	// B16 #1.2: Stream-verify & copy all artifacts into stagingDir (O(1) RAM, rejects 1-byte tamper!).
@@ -355,7 +365,7 @@ func (s *Service) ImportManifestV2(ctx context.Context, req ImportRequest, actor
 		stagedPath := filepath.Join(stagingDir, a.ID+"-"+filepath.Base(a.Path))
 		sz, verr := StreamVerifyAndCopyFile(prodRoot, a.Path, stagedPath, a.ChecksumSHA256, maxBytes)
 		if verr != nil {
-			return ProductVersion{}, verr
+			return ProductVersion{}, storeError(verr)
 		}
 		a.Size = sz
 		a.StorageLocation = stagedPath
@@ -375,14 +385,14 @@ func (s *Service) ImportManifestV2(ctx context.Context, req ImportRequest, actor
 			tplArtID := "art-" + svc.TemplateRef
 			art, ok := artByID[tplArtID]
 			if !ok || art.StorageLocation == "" {
-				return ProductVersion{}, fmt.Errorf("服务 %s 按模板部署但缺少模板制品 %s", svc.Name, tplArtID)
+				return ProductVersion{}, httpx.Rejectf("服务 %s 按模板部署但缺少模板制品 %s", svc.Name, tplArtID)
 			}
 			rawTpl, rerr := os.ReadFile(art.StorageLocation)
 			if rerr != nil {
 				return ProductVersion{}, fmt.Errorf("读取服务 %s 模板 %s 失败: %w", svc.Name, svc.TemplateRef, rerr)
 			}
-			if err := ValidateTemplateParamRefs(rawTpl, definedParams); err != nil {
-				return ProductVersion{}, fmt.Errorf("服务 %s %w", svc.Name, err)
+			if err := validateTemplateParamRefs(svc.Name, rawTpl, definedParams); err != nil {
+				return ProductVersion{}, err
 			}
 			svc.TemplateDoc = rawTpl
 		}
@@ -560,12 +570,16 @@ func (s *Service) ImportEnvLocalV1(ctx context.Context, envID string, req Import
 	}
 	kitRoot, err := os.OpenRoot(s.KitRoot)
 	if err != nil {
-		return ProductVersion{}, err
+		return ProductVersion{}, unreadableFile("交付齐套源目录（delivery.kit_root）", err)
 	}
 	defer kitRoot.Close()
 	raw, err := kitRoot.ReadFile(filepath.FromSlash(rel))
+	if errors.Is(err, fs.ErrNotExist) {
+		fe.Add("manifestRelPath", noManifestFile)
+		return ProductVersion{}, fe.Err()
+	}
 	if err != nil {
-		return ProductVersion{}, fmt.Errorf("读取 v1 清单失败: %w", err)
+		return ProductVersion{}, unreadableFile("清单文件 "+rel+" ", err)
 	}
 	var v1 struct {
 		ID          string          `json:"id"`
@@ -652,7 +666,10 @@ FROM delivery_services ORDER BY service_level, service_name`)
 ) VALUES($1,$2,$3,$4,1,$5,$6,$7,$8,$9,$10,$11)`,
 		verID, product, v1.Name, v1.Version, ScopeEnvLocal, envID, v1.Description, manifestDigest, raw, filepath.ToSlash(filepath.Dir(rel)), actorID,
 	); err != nil {
-		return ProductVersion{}, fmt.Errorf("环境本地版本 %s@%s 已存在或保存失败: %w", product, v1.Version, err)
+		if pqErr, ok := errors.AsType[*pq.Error](err); ok && pqErr.Code == "23505" {
+			return ProductVersion{}, httpx.Rejectf("环境本地版本 %s@%s 已存在", product, v1.Version)
+		}
+		return ProductVersion{}, err
 	}
 	for pos, svc := range services {
 		if _, err := tx.ExecContext(ctx, `INSERT INTO delivery_version_services(

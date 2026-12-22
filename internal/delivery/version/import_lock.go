@@ -61,9 +61,22 @@ func (s *Service) lockImport(ctx context.Context, base, product, ver string) (*i
 	}
 	if err = l.lockStore(base); err != nil {
 		l.close()
-		return nil, err
+		return nil, storeError(err)
 	}
 	return l, nil
+}
+
+// storeError explains a failure to write the artifact store. A reason already
+// written for the user stays as it is.
+func storeError(err error) error {
+	if _, ok := errors.AsType[httpx.Rejection](err); ok {
+		return err
+	}
+	reason := httpx.Rejection("版本制品库目录（software.package_root）写入失败，请确认平台进程有权限写入")
+	if errors.Is(err, syscall.ENOSPC) || errors.Is(err, syscall.EDQUOT) {
+		reason = "版本制品库目录（software.package_root）所在磁盘空间不足"
+	}
+	return fmt.Errorf("%w: %w", reason, err)
 }
 
 func discardSession(conn *sql.Conn) {
@@ -126,7 +139,7 @@ func ensureStoreDir(root *os.Root, path string) error {
 		return err
 	}
 	if !fi.IsDir() {
-		return fmt.Errorf("版本库路径 %s 不是普通目录", path)
+		return httpx.Rejectf("版本制品库里的 %s 不是普通目录，请管理员检查", path)
 	}
 	return nil
 }
@@ -151,7 +164,7 @@ func (l *importLock) checkStore() error {
 		return errImportLockLost
 	}
 	if err != nil {
-		return errors.New("无法核实版本引入锁，请管理员检查制品库后再试。")
+		return httpx.Rejection("无法核实版本引入锁，请管理员检查制品库后再试。")
 	}
 	if !info.Mode().IsRegular() || !os.SameFile(info, current) || info.Sys().(*syscall.Stat_t).Nlink != 1 {
 		return errImportLockLost

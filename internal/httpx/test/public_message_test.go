@@ -30,6 +30,7 @@ func TestPublicMessageKeepsDiagnosticsPrivate(t *testing.T) {
 		{"formatter", privateError{}, 400, fallback},
 		{"wrapped", fmt.Errorf("/private/details: %w", httpx.Rejection(safe)), 422, safe},
 		{"business", httpx.Rejection(safe), 409, safe},
+		{"with cause", fmt.Errorf("%w: %w", httpx.Rejectf("服务 %s 缺少脚本", "es"), errors.New("open /private/kit: denied")), 422, "服务 es 缺少脚本"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			w := httptest.NewRecorder()

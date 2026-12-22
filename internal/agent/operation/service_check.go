@@ -407,7 +407,7 @@ func (a *agent) runNodeScriptCheck(ctx context.Context, w *agentproto.OperationW
 		valid, compErr := regexp.Compile("^(?:" + expression + ")$")
 		if compErr != nil || !valid.MatchString(value) {
 			res.Verdict = agentproto.CheckVerdictFailed
-			res.Message = "检查脚本参数值不符合已登记格式"
+			res.Message = "检查脚本参数 " + key + " 的值不符合已登记格式"
 			return
 		}
 		env = append(env, key+"="+value)

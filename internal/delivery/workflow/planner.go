@@ -1,8 +1,10 @@
 package workflow
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -100,8 +102,11 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 	var err error
 	if explicitTarget {
 		targetPV, err = s.VersionService.GetVersionForEnv(ctx, proj.EnvID, proj.TargetVersionID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, version.ProductVersion{}, httpx.Rejection("目标产品版本不存在")
+		}
 		if err != nil {
-			return nil, version.ProductVersion{}, fmt.Errorf("目标产品版本不存在: %w", err)
+			return nil, version.ProductVersion{}, fmt.Errorf("读取目标产品版本失败: %w", err)
 		}
 	}
 
@@ -470,7 +475,7 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 							item.Reason = databaseSkipPrefix + "上一版本不存在或无法唯一确定"
 							break
 						}
-						return nil, version.ProductVersion{}, fmt.Errorf("服务 %s 的上一版本 %s（%s）不存在或无法唯一确定，无法生成回滚计划", svc.Name, live.PreviousVersion, live.PreviousVersionID)
+						return nil, version.ProductVersion{}, httpx.Rejectf("服务 %s 的上一版本 %s 不存在或无法唯一确定，无法生成回滚计划", svc.Name, cmp.Or(live.PreviousVersion, live.PreviousVersionID))
 					}
 					rbTargetPV = prevPV
 				}
@@ -584,7 +589,7 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 	}
 
 	if len(items) == 0 {
-		return nil, targetPV, errors.New("未生成任何计划项，请检查目标版本服务与现场部署规划")
+		return nil, targetPV, httpx.Rejection("没有可以部署的服务，请在部署规划里给服务选目标主机")
 	}
 
 	// B02 第 1 步 + B03: Validate every executable plan item has a real deploy mechanism

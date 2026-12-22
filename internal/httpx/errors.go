@@ -309,6 +309,12 @@ type Rejection string
 
 func (r Rejection) Error() string { return string(r) }
 
+// Rejectf formats a Rejection from names and values the caller already knows.
+// To keep the cause for diagnosis, wrap both: fmt.Errorf("%w: %w", Rejectf(…), err).
+func Rejectf(format string, args ...any) Rejection {
+	return Rejection(fmt.Sprintf(format, args...))
+}
+
 // PublicMessage preserves the safe reason but never exposes its diagnostic
 // wrapper. Keep the request identifier and concrete error type for correlation,
 // following the same logging rule as InternalError.

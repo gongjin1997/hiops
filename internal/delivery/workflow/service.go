@@ -103,7 +103,7 @@ func (s *Service) CreateProject(ctx context.Context, envID string, req CreatePro
 			if errors.Is(err, sql.ErrNoRows) {
 				fe.Add("targetVersionId", "目标产品版本不存在")
 			} else {
-				return Project{}, fmt.Errorf("目标产品版本不存在: %w", err)
+				return Project{}, fmt.Errorf("读取目标产品版本失败: %w", err)
 			}
 		} else {
 			if pv.DisabledAt != nil {
@@ -1191,7 +1191,7 @@ func (s *Service) dispatchKernelRunTx(ctx context.Context, tx *sql.Tx, proj Proj
 func buildStepSpecForItem(proj Project, it PlanItem, pv version.ProductVersion, svcSpec version.ServiceSpec, chain []SQLRollbackStep, paramSnapshotID string) (string, map[string]any, error) {
 	if it.TargetKind == "container" || svcSpec.DeployMode == "container" || svcSpec.ContainerManifest != "" {
 		if strings.TrimSpace(it.ManifestRevisionID) == "" {
-			return "", nil, fmt.Errorf("容器服务 %s 缺少已绑定的环境容器清单修订（manifestRevisionId）", it.ServiceName)
+			return "", nil, httpx.Rejectf("容器服务 %s 还没有采用的容器清单修订", it.ServiceName)
 		}
 		timeoutSec := svcSpec.DeployTimeoutSeconds
 		if timeoutSec <= 0 {
@@ -1220,7 +1220,7 @@ func buildStepSpecForItem(proj Project, it PlanItem, pv version.ProductVersion, 
 		}
 		if it.Action == ActionRollback {
 			if len(chain) == 0 {
-				return "", nil, fmt.Errorf("服务 %s 缺少已校验的数据库回退链", it.ServiceName)
+				return "", nil, httpx.Rejectf("服务 %s 缺少已校验的数据库回退链", it.ServiceName)
 			}
 			return "sqlTool", rollbackStepInput(proj, it, chain, paramSnapshotID), nil
 		}
@@ -1270,7 +1270,7 @@ func buildStepSpecForItem(proj Project, it PlanItem, pv version.ProductVersion, 
 			"paramSnapshotId": paramSnapshotID,
 		}, nil
 	}
-	return "", nil, fmt.Errorf("服务 %s 没有可执行的部署方式：版本里没有该服务的部署脚本、SQL 或容器清单", it.ServiceName)
+	return "", nil, httpx.Rejectf("服务 %s 没有可执行的部署方式：版本里没有该服务的部署脚本、SQL 或容器清单", it.ServiceName)
 }
 
 // SyncExecution reconciles the active kernel run's persisted state into delivery_v2_plan_items

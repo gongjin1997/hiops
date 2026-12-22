@@ -240,8 +240,11 @@ func (s *Service) RunProjectPrecheck(ctx context.Context, envID, versionID, proj
 		return PrecheckRun{}, httpx.Rejection("未挂载产品版本服务")
 	}
 	pv, err := s.VersionService.GetVersion(ctx, versionID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return PrecheckRun{}, httpx.Rejection("产品版本不存在")
+	}
 	if err != nil {
-		return PrecheckRun{}, fmt.Errorf("产品版本不存在: %w", err)
+		return PrecheckRun{}, fmt.Errorf("读取产品版本失败: %w", err)
 	}
 	plan, err := s.GetSitePlan(ctx, envID, pv.Product, versionID)
 	if err != nil {

@@ -11,6 +11,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"hiops/internal/execution"
 	"hiops/internal/httpx"
 	"hiops/internal/iam/perm"
 	"hiops/internal/openapi"
@@ -306,7 +307,7 @@ func (s *Service) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if isUniqueViolation(err) {
-			httpx.Fail(w, http.StatusConflict, "创建交付工程失败（名称可能已存在）")
+			httpx.Fail(w, http.StatusConflict, "本环境已有同名的交付工程，请换一个名称")
 			return
 		}
 		msg := "创建交付工程未能确认，请核对目标版本和工程列表"
@@ -801,6 +802,10 @@ func writeWorkflowErr(w http.ResponseWriter, err error) {
 			return
 		}
 		httpx.Fail(w, status, ge.Message)
+		return
+	}
+	if errors.Is(err, execution.ErrTargetLocked) {
+		httpx.Fail(w, http.StatusConflict, execution.AdmissionMessage(err))
 		return
 	}
 	if errors.Is(err, sql.ErrNoRows) {

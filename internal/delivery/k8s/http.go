@@ -272,7 +272,7 @@ func (a API) handleCreateRevision(w http.ResponseWriter, r *http.Request) {
 		case errors.Is(err, errManifestService):
 			httpx.FailField(w, "service", errManifestService.Error())
 		case errors.Is(err, errManifestContent):
-			httpx.FailField(w, "content", errManifestContent.Error())
+			httpx.FailField(w, "content", httpx.PublicMessage(w, err, errManifestContent.Error()))
 		default:
 			httpx.Fail(w, http.StatusInternalServerError, "保存清单失败，请稍后重试")
 		}

@@ -217,7 +217,7 @@ func (s *Service) SaveSitePlan(ctx context.Context, envID string, req SavePlanRe
 			if errors.Is(err, sql.ErrNoRows) {
 				fe.Add("versionId", "指定的产品版本不存在")
 			} else {
-				return SitePlanView{}, fmt.Errorf("指定的产品版本不存在: %w", err)
+				return SitePlanView{}, fmt.Errorf("读取产品版本失败: %w", err)
 			}
 		} else {
 			pv = &loaded
