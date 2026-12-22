@@ -1,9 +1,9 @@
 // 环境审计日志（docs/design/页面设计.md 7.10、7.16，P1）：环境内全部业务写操作审计，游标翻页、只读、敏感字段服务端脱敏、展示签名校验状态。
-import { startTransition, useMemo, useState } from "react";
-import { Button, Flex } from "antd";
+import { startTransition, useState } from "react";
+import { App, Button, Flex } from "antd";
 import { useMe, useNavigation, useSiteTimezone } from "@/lib/auth";
 import { isApiError } from "@/lib/request/errors";
-import { MoreFilters } from "../MoreFilters";
+import { dropdowns, textFields } from "../filters";
 import { ExportButton } from "../ExportButton";
 import L from "../messages.json";
 import { msg } from "@/i18n";
@@ -13,7 +13,7 @@ import { useCursorPager, useListState, useWindowQuery } from "@/lib/list";
 import { labelOf } from "@/lib/status";
 import { formatAuditAction, formatAuditActor, formatAuditObject, formatAuditResourceType, isLongAuditId } from "@/lib/audit/format";
 import { identity, useEnvAuditLogs, type EnvAuditEntry, type Scope } from "../api";
-import { type Column, CopyText, DataTable, DescriptionList, ForbiddenState, FormDrawer, Mono, NameLink, Notice, PageLoading, Person, rangeToQuery, SectionTitle, Status, StatusBadge, Time, TIME_WIDTH, TimeRangeFilter } from "@/foundation";
+import { type Column, CopyText, DataTable, DescriptionList, ForbiddenState, FormDrawer, Hint, Mono, NameLink, Notice, PageLoading, Person, rangeToQuery, SectionTitle, Status, StatusBadge, Time, TIME_WIDTH, TimeRangeFilter } from "@/foundation";
 
 const T = msg.audit;
 
@@ -30,79 +30,88 @@ export function AuditPage() {
 const filterKeys = ["actor", "actorType", "action", "object", "resourceType", "outcome", "range", "from", "to"];
 
 function AuditScope({ scope }: { scope: Scope }) {
-  const list = useListState({ filterKeys });
-  const zone = useSiteTimezone();
-  const [generation, refresh] = useState(0);
   const [revoked, revoke] = useState(false);
-  const { range, from, to, ...fields } = list.filters;
-  const fixed = range === "custom" || !range && !!(from || to);
-  const key = JSON.stringify([list.q, fields, range ?? (fixed ? "custom" : "7d"), fixed && from, fixed && to, zone, generation]);
   if (revoked) return <ForbiddenState description={L.denied} />;
-  return <Results key={key} list={list} scope={scope} zone={zone} generation={generation} reload={() => refresh(n => n + 1)} revoke={() => revoke(true)} />;
+  return <Results scope={scope} revoke={() => revoke(true)} />;
 }
 
-type Props = { scope: Scope; zone: string; generation: number; list: ReturnType<typeof useListState>; reload: () => void; revoke: () => void };
+interface View {
+  key: string;
+  /** 首次读取时冻结的时间范围：翻页、导出都用它，刷新和换条件才重算 */
+  window: { from?: string; to?: string };
+  first?: string;
+  detail?: { row: EnvAuditEntry; page: string };
+  exportStatus: string;
+}
 
-function Results({ list, scope, zone, generation, reload, revoke }: Props) {
+function Results({ scope, revoke }: { scope: Scope; revoke: () => void }) {
+  const { message } = App.useApp();
+  const list = useListState({ filterKeys });
+  const zone = useSiteTimezone();
+  const [generation, setGeneration] = useState(0);
   const { range, from, to, ...fields } = list.filters;
   const relative = range !== "custom" && (!!range || !(from || to));
-  // 首次读取冻结相对时间。游标链接同时记录边界，刷新和换条件再建立新范围。
-  const [window] = useState(() => {
-    if (!relative || (list.before && from && to)) return rangeToQuery("custom", from, to, "7d", zone);
-    if (range === "all") return {};
+  const key = JSON.stringify([list.q, fields, range ?? (relative ? "7d" : "custom"), !relative && from, !relative && to, zone, generation]);
+
+  const fresh = (): View => {
+    if (!relative || (list.before && from && to)) return { key, window: rangeToQuery("custom", from, to, "7d", zone), exportStatus: "" };
+    if (range === "all") return { key, window: {}, exportStatus: "" };
     const start = rangeToQuery(range, undefined, undefined, "7d", zone).from;
-    return { from: start, to: new Date().toJSON() };
-  });
+    return { key, window: { from: start, to: new Date().toJSON() }, exportStatus: "" };
+  };
+  // 换条件或刷新时在渲染期重置这一组状态，不重建整页：重建会让正在输入的搜索框失去焦点、把“更多筛选”关掉。
+  const [stored, setView] = useState(fresh);
+  let view = stored;
+  if (view.key !== key) {
+    view = fresh();
+    setView(view);
+  }
+  const patch = (next: Partial<View>) => setView((v) => v.key === key ? { ...v, ...next } : v);
+  const setExportStatus = (exportStatus: string) => patch({ exportStatus });
+  const { window, first, detail, exportStatus } = view;
+
   const query = { q: list.q || undefined, ...fields, ...window };
   const change = useWindowQuery(relative);
-  const [exportStatus, setExportStatus] = useState("");
-  const [first, setFirst] = useState<string>();
   const logs = useEnvAuditLogs(scope, query, list.before, generation, list.before ? undefined : first);
   const data = logs.error || logs.isFetching ? undefined : logs.data;
   const next = data?.next;
   const pager = useCursorPager({ ...list, setBefore: before => {
-    setExportStatus("");
-    if (!before) setFirst(data?.first);
+    patch({ exportStatus: "", ...(before ? {} : { first: data?.first }) });
     change({ before, ...window, range: range ?? (relative ? "7d" : "custom") }, true);
   } }, next);
-  const [detail, setDetail] = useState<{ row: EnvAuditEntry; page: string }>();
   const open = detail && detail.page === list.before && data?.items.includes(detail.row) ? detail.row : null;
 
-  const columns: Column<EnvAuditEntry>[] = useMemo(
-    () => [
-      { key: "time", title: T.cols.time, width: TIME_WIDTH, keepWidth: true, render: (_, r) => <Time value={r.occurredAt} /> },
-      {
-        key: "actor",
-        title: T.cols.actor,
-        width: 140,
-        render: (_, r) => <Person name={formatAuditActor(r.actorName, r.actorId)} username={r.actorType !== "user" ? labelOf(T.actorType, r.actorType, "audit.actorType") : undefined} />,
+  const columns: Column<EnvAuditEntry>[] = [
+    { key: "time", title: T.cols.time, width: TIME_WIDTH, render: (_, r) => <Time value={r.occurredAt} /> },
+    {
+      key: "actor",
+      title: T.cols.actor,
+      width: 140,
+      render: (_, r) => <Person name={formatAuditActor(r.actorName, r.actorId)} username={r.actorType !== "user" ? labelOf(T.actorType, r.actorType, "audit.actorType") : undefined} />,
+    },
+    {
+      key: "eventAction",
+      title: T.cols.action,
+      width: 180,
+      render: (_, r) => <NameLink onClick={() => patch({ detail: { row: r, page: list.before } })}><span title={r.action}>{formatAuditAction(r.action)}</span></NameLink>,
+    },
+    {
+      key: "object",
+      title: T.cols.object,
+      render: (_, r) => {
+        const obj = formatAuditObject(r.resourceType, r.resourceId);
+        return obj.title ? <span title={obj.title}>{obj.text}</span> : msg.common.empty;
       },
-      {
-        key: "eventAction",
-        title: T.cols.action,
-        width: 180,
-        render: (_, r) => <NameLink onClick={() => setDetail({ row: r, page: list.before })}><span title={r.action}>{formatAuditAction(r.action)}</span></NameLink>,
-      },
-      {
-        key: "object",
-        title: T.cols.object,
-        width: 180,
-        render: (_, r) => {
-          const obj = formatAuditObject(r.resourceType, r.resourceId);
-          return obj.title ? <span title={obj.title}>{obj.text}</span> : msg.common.empty;
-        },
-      },
-      { key: "outcome", title: T.cols.outcome, width: 96, render: (_, r) => <Status domain="auditOutcome" value={r.outcome} /> },
-      { key: "source", title: T.cols.source, width: 136, defaultHidden: true, render: (_, r) => <Mono>{r.sourceIp || msg.common.empty}</Mono> },
-    ],
-    [list.before],
-  );
+    },
+    { key: "outcome", title: T.cols.outcome, width: 96, render: (_, r) => <Status domain="auditOutcome" value={r.outcome} /> },
+    { key: "source", title: T.cols.source, width: 136, defaultHidden: true, render: (_, r) => <Mono>{r.sourceIp || msg.common.empty}</Mono> },
+  ];
 
   const denied = isApiError(logs.error) && [401, 403, 404].includes(logs.error.status);
   const incomplete = data?.hasMore && !next;
   const canRestart = typeof data?.first === "string" && !!data.first.trim();
   // 清游标和重建时间范围应同时生效，避免先重读一次旧页。
-  const refresh = () => startTransition(() => { change({}); reload(); });
+  const refresh = () => startTransition(() => { change({}); setGeneration(n => n + 1); });
   if (denied) return <ForbiddenState description={L.denied} />;
   return (
     <>
@@ -110,9 +119,10 @@ function Results({ list, scope, zone, generation, reload, revoke }: Props) {
         id="audit.logs"
         toolbar={{
           search: { value: list.q, onChange: q => change({ q: q.trim() }), placeholder: T.search },
-          moreFilters: <MoreFilters values={fields} change={change} />,
-          actions: <ExportButton key={list.before} scope={scope} query={query} first={canRestart ? data?.first : undefined}
-            setStatus={setExportStatus} revoke={revoke}
+          filters: dropdowns(fields, change),
+          moreFields: textFields(fields, change),
+          actions: <ExportButton key={key + list.before} scope={scope} query={query} first={canRestart ? data?.first : undefined}
+            setStatus={setExportStatus} saved={text => { setExportStatus(""); void message.success(text); }} revoke={revoke}
             disabled={!data?.items.length || !!incomplete} />,
           filtered: list.filtered,
           onReset: list.reset,
@@ -145,7 +155,7 @@ function Results({ list, scope, zone, generation, reload, revoke }: Props) {
         noMatch={list.filtered && { title: T.noMatch, onClear: list.reset }}
         ariaLabel={msg.shell.nav.audit}
       />
-      <FormDrawer open={!!open} title={open ? T.drawerTitle(formatAuditAction(open.action)) : ""} onClose={() => setDetail(undefined)} onSubmit={() => setDetail(undefined)} readOnly>
+      <FormDrawer open={!!open} title={open ? T.drawerTitle(formatAuditAction(open.action)) : ""} onClose={() => patch({ detail: undefined })} onSubmit={() => patch({ detail: undefined })} readOnly>
         {open && (
           <Flex vertical gap={24}>
             <DescriptionList
@@ -194,8 +204,10 @@ function Results({ list, scope, zone, generation, reload, revoke }: Props) {
             />
             <Flex vertical gap={12}>
               <SectionTitle>{T.data}</SectionTitle>
-              <Notice type="info">{T.redactedNote}</Notice>
-              <CodeViewer value={JSON.stringify(open.detail ?? {}, null, 2)} language="json" ariaLabel={T.data} minHeight={160} />
+              {Object.keys(open.detail ?? {}).length ? <>
+                <Hint>{T.redactedNote}</Hint>
+                <CodeViewer value={JSON.stringify(open.detail, null, 2)} language="json" ariaLabel={T.data} minHeight={160} />
+              </> : <Hint>{T.noData}</Hint>}
             </Flex>
           </Flex>
         )}

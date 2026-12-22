@@ -22,6 +22,11 @@ export function lonePoints(data: (number | null)[]): boolean[] {
   return data.map((v, i) => v !== null && (data[i - 1] ?? null) === null && (data[i + 1] ?? null) === null);
 }
 
+/** 横轴只写“月-日 时:分”或“月-日”，放得下更多刻度；完整时间在提示框里。 */
+export function axisTime(x: string): string {
+  return x.replace(/^\d{4}-(\d{2}-\d{2})(?: (\d{2}:\d{2})(?::\d{2})?)?$/, (_, day: string, time?: string) => time ? `${day} ${time}` : day);
+}
+
 export default function TimeSeriesImpl({ x, series, kind, unit, ariaLabel }: { x: string[]; series: Series[]; kind: "line" | "bar"; unit?: string; ariaLabel: string }) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -35,7 +40,7 @@ export default function TimeSeriesImpl({ x, series, kind, unit, ariaLabel }: { x
       grid: { left: 8, right: 16, top: series.length > 1 ? 36 : 16, bottom: 8, containLabel: true },
       legend: series.length > 1 ? { top: 0, left: 0, icon: "roundRect", itemWidth: 10, itemHeight: 10, itemGap: 20, textStyle: { ...axisText, color: t["color-text-secondary"] } } : undefined,
       tooltip: { trigger: "axis", backgroundColor: t["color-bg-container"], borderColor: t["color-border"], textStyle: { ...axisText, color: t["color-text"] } },
-      xAxis: { type: "category", data: x, axisLine: { lineStyle: { color: t["chart-axis"] } }, axisTick: { show: false }, axisLabel: axisText },
+      xAxis: { type: "category", data: x, axisLine: { lineStyle: { color: t["chart-axis"] } }, axisTick: { show: false }, axisLabel: { ...axisText, formatter: axisTime } },
       yAxis: { type: "value", splitNumber: 3, splitLine: { lineStyle: { color: t["chart-grid"] } }, axisLabel: { ...axisText, formatter: unit ? `{value} ${unit}` : "{value}" } },
       series: series.slice(0, 8).map((sr) => {
         const lone = kind === "line" ? lonePoints(sr.data) : [];

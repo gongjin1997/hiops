@@ -14,6 +14,8 @@ const route = "GET /api/v1/environments/{project}/checks";
 it("处置时长截至故障实际恢复，检查名称和编号分别编码", () => {
   expect(episodeDuration(event)).toBe("2 分 5 秒");
   expect(incidentHref("lab", event, () => true)).toBe("/console/env/lab/monitor/checks?check=check%2F2%2B3");
+  expect(incidentName({ ...event, name: "服务检查连续失败：订单中心" })).toBe("订单中心");
+  expect(incidentName({ ...event, kind: "job", name: "服务检查连续失败：订单中心" })).toBe("服务检查连续失败：订单中心");
   expect(incidentName({ ...event, kind: "api", sourceId: route })).toBe("查询 · 服务检查");
   expect(incidentName({ ...event, kind: "api", sourceId: "POST /api/v1/hidden/unknown" })).toBe("提交 · 平台接口");
 });

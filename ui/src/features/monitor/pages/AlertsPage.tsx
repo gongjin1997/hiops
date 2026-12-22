@@ -39,7 +39,6 @@ function EnvironmentAlerts({ env, canHandle }: { env: string; canHandle: boolean
   const { state, checkId } = list.filters;
   const incidents = useIncidents(env, state, checkId);
   const limited = !incidents.error && (incidents.data?.length ?? 0) >= 300;
-  const scoped = state === "active" || !!checkId;
   const [detailId, setDetailId] = useState<number | null>(null);
   const [acting, setActing] = useState<{ item: Incident; action: IncidentAction } | null>(null);
 
@@ -85,9 +84,9 @@ function EnvironmentAlerts({ env, canHandle }: { env: string; canHandle: boolean
     <>
       <DataTable<Incident>
         id="monitor.alerts"
-        notice={(scoped || limited) && <Notice type={limited ? "warning" : "info"}
-          action={scoped && <Button size="small" onClick={list.reset}>{T.allAlerts}</Button>}>
-          {[state === "active" && T.activeScope, checkId && `${T.checkFilter} ${checkId}`, limited && T.recentLimit].filter(Boolean).join(" · ")}
+        notice={(checkId || limited) && <Notice type={limited ? "warning" : "info"}
+          action={checkId && <Button size="small" onClick={list.reset}>{T.allAlerts}</Button>}>
+          {[checkId && T.checkOnly, limited && T.recentLimit].filter(Boolean).join(" · ")}
         </Notice>}
         columns={columns}
         rowKey={(r) => String(r.id)}
@@ -165,15 +164,14 @@ function IncidentDrawer({ env, id, onClose }: { env: string; id: number; onClose
           <DescriptionList
             columns={2}
             items={[
-              { label: A.cols.name, value: incidentName(inc), span: 2 },
               { label: T.source, value: <IncidentSource env={env} item={inc} />, span: 2 },
-              { label: T.duration, value: episodeDuration(inc) },
-              { label: T.handler, value: inc.handler ? formatActorName(inc.handler) : msg.common.empty },
               { label: A.cols.kind, value: labelOf(A.kinds, inc.kind, "monitor.alertKind") },
               { label: A.cols.state, value: <Status domain="alert" value={inc.state} /> },
               { label: A.cols.firstSeen, value: <Time value={inc.firstSeen} /> },
               { label: A.cols.lastSeen, value: <Time value={inc.lastSeen} /> },
               { label: A.cols.resolvedAt, value: <Time value={inc.sourceResolvedAt} /> },
+              { label: T.duration, value: episodeDuration(inc) },
+              { label: T.handler, value: inc.handler ? formatActorName(inc.handler) : msg.common.empty },
             ]}
           />
           {inc.kind === "service_check" && <Flex vertical gap={8}>

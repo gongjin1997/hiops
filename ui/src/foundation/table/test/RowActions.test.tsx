@@ -191,3 +191,18 @@ describe("RowActions 行内更多菜单键盘回焦与不抢焦回归", () => {
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "目标页首按钮" }));
   });
 });
+
+it("写 to 的操作是链接：可见的和“更多”里的都能复制地址，点了在本页跳转", async () => {
+  const router = createMemoryRouter([{ path: "*", element: <RowActions max={2} actions={[
+    { key: "a", label: "告警历史", to: "/alerts?checkId=1" },
+    { key: "b", label: "编辑", onClick: () => {} },
+    { key: "c", label: "执行记录", to: "/runs" },
+  ]} /> }], { initialEntries: ["/checks"] });
+  render(<RouterProvider router={router} />);
+  const link = screen.getByRole("link", { name: "告警历史" });
+  expect(link.getAttribute("href")).toBe("/alerts?checkId=1");
+  fireEvent.click(screen.getByRole("button", { name: "更多" }));
+  expect((await screen.findByRole("link", { name: "执行记录" })).getAttribute("href")).toBe("/runs");
+  fireEvent.click(link);
+  await waitFor(() => expect(router.state.location.pathname + router.state.location.search).toBe("/alerts?checkId=1"));
+});

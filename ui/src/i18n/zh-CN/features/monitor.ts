@@ -71,7 +71,8 @@ export const monitor = {
     statQueue: "执行队列",
     statAttention: "待人工处理",
     statAlerts: "活跃告警",
-    queueSub: (pending: number, maxSec: number) => `待推进 ${pending} · 最长 ${maxSec} 秒`,
+    queueSub: (running: number, pending: number, maxSec: number) =>
+      [running && `执行中 ${running}`, pending && `待推进 ${pending}，最长等 ${maxSec} 秒`].filter(Boolean).join(" · ") || "没有排队的执行",
     attentionSub: (u: number, m: number, f: number) =>
       [u && `待核对 ${u}`, m && `人工 ${m}`, f && `预检 ${f}`].filter(Boolean).join(" · ") || "没有要处理的",
     onlineSub: (a: number, c: number) => `制品 ${a} · 配置文件 ${c}`,
@@ -223,6 +224,9 @@ export const monitor = {
       host: "目标主机地址",
       hostPlaceholder: "如 10.0.0.12",
       hostRequired: "请输入目标地址",
+      secBasic: "基本信息",
+      secTarget: "检查内容",
+      secRun: "运行与告警",
       port: "目标端口",
       processName: "进程名称",
       processPattern: "命令行匹配规则",

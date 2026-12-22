@@ -1,4 +1,4 @@
-import { DataTable, NameLink, type Column } from "@/foundation";
+import { DataTable, NameLink, RowActions, type Column } from "@/foundation";
 import { msg } from "@/i18n";
 import { envHref } from "@/lib/env";
 import { formatNumber } from "@/lib/format";
@@ -19,7 +19,7 @@ export function CheckMetrics({ env, hours, report, query }: {
     { key: "timeout", title: T.checkTimeout, width: 64, align: "right", defaultHidden: true, render: (_, r) => formatNumber(r.timedOut) },
     { key: "rate", title: T.checkRate, width: 84, align: "right", render: (_, r) => formatNumber(r.passRate) + "%" },
     { key: "alerts", title: C.cols.actions, width: 94, render: (_, r) =>
-      <NameLink to={envHref(env, "monitor/alerts") + "?checkId=" + enc(r.checkId)}>{T.checkHistory}</NameLink> },
+      <RowActions actions={[{ key: "alerts", label: T.checkHistory, to: envHref(env, "monitor/alerts") + "?checkId=" + enc(r.checkId) }]} /> },
   ];
   return <DataTable<CheckMetric>
     id="monitor.metrics.checks" panel={{ title: T.checkStats, subtitle: K.hoursOptions[String(hours)] }}

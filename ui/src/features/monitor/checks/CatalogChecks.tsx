@@ -1,9 +1,10 @@
 import { useState } from "react";
 import { Button, Flex, Skeleton } from "antd";
+import { Link } from "react-router";
 import { useQuery } from "@tanstack/react-query";
 import type { ProductVersionCandidate, ProductVersionCandidates, ProductVersionListItem } from "@/api/schema";
 import { api, enc } from "@/lib/request/client";
-import { DataTable, RemoteSelect, ErrorState, FormDrawer, NameLink, Notice, type Column } from "@/foundation";
+import { DataTable, EmptyState, RemoteSelect, ErrorState, Field, FormDrawer, Notice, type Column } from "@/foundation";
 import { msg } from "@/i18n";
 import { envApi, envHref } from "@/lib/env";
 import { labelOf } from "@/lib/status";
@@ -41,19 +42,21 @@ function CatalogTable({ env }: { env: string }) {
     item.product === current.product && item.version === current.version;
   const rows = matches ? (item.services ?? []).flatMap((service, i) =>
     (service.checks ?? []).map((check, j) => ({ ...check, key: `${i}-${j}`, service: service.name }))) : [];
-  return <>
-    <RemoteSelect<ProductVersionCandidate> aria-label={C.version} placeholder={C.version} value={current?.id}
-      queryKey={[env, "monitor", "catalog-versions"]}
-      fetchPage={(q, cursor, signal) => api.get<ProductVersionCandidates>(envApi(env, "/product-versions/candidates"),
-        { query: { q, cursor, limit: 50 }, signal })}
-      itemLabel={v => `${v.product} · ${v.version} (${v.name || v.id})`}
-      onChange={(_, next) => setCurrent(next)} onLoad={({ error }) => { if (error) setCurrent(undefined); }} />
-    {current && (detail.isFetching ? <Skeleton active /> : detail.error ?
+  return <Flex vertical gap={24}>
+    <Field label={C.version} help={<Link to={envHref(env, "delivery/service-catalog")}>{T.catalogLink}</Link>}>
+      <RemoteSelect<ProductVersionCandidate> aria-label={C.version} placeholder={C.version} value={current?.id}
+        queryKey={[env, "monitor", "catalog-versions"]}
+        fetchPage={(q, cursor, signal) => api.get<ProductVersionCandidates>(envApi(env, "/product-versions/candidates"),
+          { query: { q, cursor, limit: 50 }, signal })}
+        itemLabel={v => `${v.product} · ${v.version} (${v.name || v.id})`}
+        onChange={(_, next) => setCurrent(next)} onLoad={({ error }) => { if (error) setCurrent(undefined); }} />
+    </Field>
+    {!current ? <EmptyState compact title={T.pickVersion} /> : (detail.isFetching ? <Skeleton active /> : detail.error ?
       <ErrorState compact error={detail.error} onRetry={() => void detail.refetch()} /> :
       !matches ? <Notice type="warning">{T.catalogChanged}</Notice> :
       <DataTable<Row> variant="inset" noFoot query={detail} rowKey={r => r.key} columns={columns} data={rows}
         empty={{ title: T.noChecks }} ariaLabel={T.delivery} />)}
-  </>;
+  </Flex>;
 }
 
 // Version checks belong to an immutable delivery model. They never share the
@@ -64,10 +67,7 @@ export function CatalogChecks({ env }: { env: string }) {
   return <>
     <Button onClick={() => setOpen(true)}>{T.delivery}</Button>
     {open && <FormDrawer open readOnly size={720} title={T.delivery} onClose={close} onSubmit={close}>
-      <Flex vertical gap={16}>
-        <NameLink to={envHref(env, "delivery/service-catalog")}>{T.catalog}</NameLink>
-        <CatalogTable env={env} />
-      </Flex>
+      <CatalogTable env={env} />
     </FormDrawer>}
   </>;
 }

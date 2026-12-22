@@ -60,7 +60,9 @@ it("活跃数点击后只含待处理和处理中，完整历史保留关闭及�
   expect(screen.queryByText("恢复样例")).toBeNull();
   expect(screen.queryByText("关闭样例")).toBeNull();
   expect(reads.at(-1)?.searchParams.get("state")).toBe("active");
-  fireEvent.click(screen.getByText("全部告警"));
+  // 筛选框已经写着“活跃告警”，不再另放一条说明
+  expect(screen.queryByText("全部告警")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "重置" }));
   expect(await screen.findByText("恢复样例")).toBeTruthy();
   expect(screen.getByText("关闭样例")).toBeTruthy();
   expect(router.state.location.search).toBe("");
