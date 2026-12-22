@@ -570,12 +570,12 @@ func (a *agent) receiveStageArtifact(ctx context.Context, w *agentproto.Operatio
 		return out
 	}
 	if err := os.MkdirAll(stageRoot, 0o755); err != nil {
-		out.Message = "创建制品暂存目录失败"
+		out.Message = StageFailure("创建制品暂存目录失败", stageRoot, err)
 		return out
 	}
 	root, err := os.OpenRoot(stageRoot)
 	if err != nil {
-		out.Message = "打开制品暂存目录失败"
+		out.Message = StageFailure("打开制品暂存目录失败", stageRoot, err)
 		return out
 	}
 	defer root.Close()
@@ -612,14 +612,14 @@ func (a *agent) receiveStageArtifact(ctx context.Context, w *agentproto.Operatio
 	dir := filepath.Dir(cleanRel)
 	if dir != "" && dir != "." {
 		if err := root.MkdirAll(dir, 0o755); err != nil {
-			out.Message = "创建制品服务目录失败"
+			out.Message = StageFailure("创建制品服务目录失败", stageRoot, err)
 			return out
 		}
 	}
 	tmp := filepath.Join(dir, ".hiops-stage-"+rand.Text())
 	f, err := root.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
-		out.Message = "创建制品临时文件失败"
+		out.Message = StageFailure("创建制品临时文件失败", stageRoot, err)
 		return out
 	}
 	defer root.Remove(tmp)
@@ -630,7 +630,7 @@ func (a *agent) receiveStageArtifact(ctx context.Context, w *agentproto.Operatio
 	gotSHA := hex.EncodeToString(h.Sum(nil))
 	if copyErr != nil {
 		_ = f.Close()
-		out.Message = "下载制品传输中断"
+		out.Message = StageFailure("下载制品传输中断", stageRoot, copyErr)
 		return out
 	}
 	if n != w.Size || !strings.EqualFold(gotSHA, w.SHA256) {
@@ -645,7 +645,7 @@ func (a *agent) receiveStageArtifact(ctx context.Context, w *agentproto.Operatio
 	}
 	if err := f.Sync(); err != nil {
 		_ = f.Close()
-		out.Message = "刷新制品文件落盘失败"
+		out.Message = StageFailure("刷新制品文件落盘失败", stageRoot, err)
 		return out
 	}
 	if err := f.Close(); err != nil {
@@ -661,4 +661,18 @@ func (a *agent) receiveStageArtifact(ctx context.Context, w *agentproto.Operatio
 		SHA256:  w.SHA256,
 		Message: filepath.Join(stageRoot, cleanRel),
 	}
+}
+
+// StageFailure says which directory failed, for which account, and what to do
+// next. A node program run by an ordinary user cannot create the default root,
+// so the first deployment stops here (主路-7). The root is an environment
+// setting, not a private path of this installation, and may be shown.
+func StageFailure(step, stageRoot string, err error) string {
+	switch {
+	case errors.Is(err, os.ErrPermission), errors.Is(err, syscall.EROFS):
+		return fmt.Sprintf("节点程序账号 %s 不能写制品暂存目录 %s。请在这台主机上建好这个目录并授权给该账号，或到“系统管理 › 环境管理”把“制品暂存根目录”改成它能写的目录，再重试", nodeAccount(), stageRoot)
+	case errors.Is(err, syscall.ENOSPC), errors.Is(err, syscall.EDQUOT):
+		return fmt.Sprintf("节点磁盘空间不足，制品写不进暂存目录 %s。请清理空间后重试", stageRoot)
+	}
+	return step
 }

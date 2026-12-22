@@ -101,11 +101,16 @@ func openDeliveryDir(parent *os.Root, part string) (*os.Root, error) {
 
 func deliveryError(err error) error {
 	if errors.Is(err, os.ErrPermission) || errors.Is(err, syscall.EROFS) {
-		name := strconv.Itoa(os.Geteuid())
-		if u, e := user.LookupId(name); e == nil {
-			name = u.Username
-		}
-		return basicFileError("节点程序账号 " + name + " 没有写权限")
+		return basicFileError("节点程序账号 " + nodeAccount() + " 没有写权限")
 	}
 	return err
+}
+
+// nodeAccount names the account this program runs as.
+func nodeAccount() string {
+	name := strconv.Itoa(os.Geteuid())
+	if u, e := user.LookupId(name); e == nil {
+		name = u.Username
+	}
+	return name
 }

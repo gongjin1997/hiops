@@ -967,11 +967,7 @@ func (s *Service) dispatchKernelRunTx(ctx context.Context, tx *sql.Tx, proj Proj
 	// sequential M1/M2 fail-fast, parallel M3 with intra-tier dependency skipping only.
 	d4StepDeps := BuildMergedStepDAGDeps(groups, proj.Scenario == ScenarioRollback)
 
-	stageRoot := "/var/lib/hiops/stage"
-	var envStageRoot string
-	if tx.QueryRowContext(ctx, `SELECT coalesce(nullif(stage_root,''),'') FROM env_environments WHERE id=$1`, proj.EnvID).Scan(&envStageRoot) == nil && strings.TrimSpace(envStageRoot) != "" {
-		stageRoot = strings.TrimRight(strings.TrimSpace(envStageRoot), "/")
-	}
+	stageRoot := environmentStageRoot(ctx, tx, proj.EnvID)
 
 	ovBatch := 0
 	if ov.BatchSize != nil && *ov.BatchSize > 0 {
@@ -2304,6 +2300,16 @@ func (s *Service) RetryFailed(ctx context.Context, envID, projectID string, useL
 	if len(preToRetry) == 0 {
 		return Project{}, &GateError{Status: http.StatusUnprocessableEntity, Message: "当前没有可重试的失败或已取消计划项"}
 	}
+	// The original run keeps the staging directory it was built with. When that
+	// setting was changed because the node could not write there, retrying the
+	// same run would fail the same way, so a new run takes the new one (主路-7).
+	if canReuseRun {
+		if err := s.DB.QueryRowContext(ctx, `SELECT NOT EXISTS(SELECT 1 FROM exec_steps
+ WHERE run_id=$1 AND executor_type='sendArtifact' AND input_json->>'stageRoot'<>$2)`,
+			preProj.ExecutionRunID, environmentStageRoot(ctx, s.DB, envID)).Scan(&canReuseRun); err != nil {
+			return Project{}, err
+		}
+	}
 	// D-06: a retry dispatches to hosts again, so it passes the same precheck
 	// gate as a start, scoped to the items being retried; waivers still apply.
 	// It runs after the parameter checks, just before anything is dispatched.
@@ -2442,6 +2448,18 @@ func (s *Service) RetryFailed(ctx context.Context, envID, projectID string, useL
 		return Project{}, planWriteError()
 	}
 	return s.GetProject(ctx, envID, projectID)
+}
+
+// environmentStageRoot is the directory where nodes of the environment keep
+// the artifacts of a deployment before its scripts run.
+func environmentStageRoot(ctx context.Context, q interface {
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}, envID string) string {
+	var root string
+	if q.QueryRowContext(ctx, `SELECT coalesce(stage_root,'') FROM env_environments WHERE id=$1`, envID).Scan(&root) == nil && strings.TrimSpace(root) != "" {
+		return strings.TrimRight(strings.TrimSpace(root), "/")
+	}
+	return "/var/lib/hiops/stage"
 }
 
 func retryUncertain(runID string) error {
