@@ -15,6 +15,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"hiops/internal/agent/software"
 )
 
 func TestReadServicePolicies(t *testing.T) {
@@ -486,5 +488,36 @@ func TestFileAlreadyInstalledDoesNotProveActivation(t *testing.T) {
 	api.terminal(t, "failed", "缺少服务激活确认")
 	if unit.restarts != 0 {
 		t.Fatal("an installed-only task unexpectedly restarted a service")
+	}
+}
+
+// N-06: a changed services file takes effect without restarting the agent; a
+// broken edit leaves the previous policies in force.
+func TestServicePoliciesReloadWithoutRestart(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "services.json")
+	one := `{"services":[{"application":"catalog","environment":"staging","unit":"catalog@staging.service","healthURL":"http://[::1]:8080/readyz"}]}`
+	two := `{"services":[{"application":"catalog","environment":"staging","unit":"catalog@staging.service","healthURL":"http://[::1]:8080/readyz"},` +
+		`{"application":"orders","environment":"staging","unit":"orders@staging.service","healthURL":"http://10.0.0.5:9000/readyz"}]}`
+	if err := os.WriteFile(path, []byte(one), 0600); err != nil {
+		t.Fatal(err)
+	}
+	m := software.NewManagerForTest(Options{}, "http://127.0.0.1:1", nil, nil, nil, nil)
+	m.WatchServicesFileForTest(path)
+	if got := m.PoliciesForTest(); len(got) != 1 {
+		t.Fatalf("first read %d policies", len(got))
+	}
+	if err := os.WriteFile(path, []byte(two), 0600); err != nil {
+		t.Fatal(err)
+	}
+	m.WatchServicesFileForTest(path)
+	if _, ok := m.PoliciesForTest()[serviceKey{Application: "orders", Environment: "staging"}]; !ok {
+		t.Fatal("added service not picked up without restart")
+	}
+	if err := os.WriteFile(path, []byte(`{"services":[{"application":"broken"`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	m.WatchServicesFileForTest(path)
+	if got := m.PoliciesForTest(); len(got) != 2 {
+		t.Fatalf("broken edit replaced the policies in force: %d", len(got))
 	}
 }

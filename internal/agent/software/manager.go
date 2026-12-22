@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"sync"
 	"time"
 
 	"hiops/internal/agent/transport"
@@ -46,9 +47,63 @@ type agent struct {
 	Units               unitController
 	Health              *http.Client
 	ActivationHeartbeat time.Duration
+
+	// N-06: the services file is read again when it changes, without a restart.
+	servicesFile  string
+	policyMu      sync.RWMutex
+	policyChecked time.Time
+	policyStamp   policyFileStamp
+}
+
+type policyFileStamp struct {
+	mod  time.Time
+	size int64
+}
+
+// policyRecheck bounds how often the services file is looked at.
+const policyRecheck = 10 * time.Second
+
+// policies returns the current service policies. When the services file has
+// changed since it was last read, it is read again; a file that no longer
+// parses leaves the previous policies in force, as a restart would refuse it.
+func (a *agent) policies() map[serviceKey]servicePolicy {
+	if a.servicesFile == "" {
+		return a.Services
+	}
+	now := time.Now()
+	a.policyMu.RLock()
+	current, fresh := a.Services, now.Sub(a.policyChecked) < policyRecheck
+	a.policyMu.RUnlock()
+	if fresh {
+		return current
+	}
+	a.policyMu.Lock()
+	defer a.policyMu.Unlock()
+	if now.Sub(a.policyChecked) < policyRecheck {
+		return a.Services
+	}
+	a.policyChecked = now
+	info, err := os.Stat(a.servicesFile)
+	if err != nil {
+		return a.Services
+	}
+	stamp := policyFileStamp{mod: info.ModTime(), size: info.Size()}
+	if stamp == a.policyStamp {
+		return a.Services
+	}
+	next, err := ReadServicePolicies(a.servicesFile)
+	if err != nil {
+		return a.Services
+	}
+	a.Services, a.policyStamp = next, stamp
+	return next
 }
 
 func NewManager(client *transport.Client, servicesFile string) (*Manager, error) {
+	var stamp policyFileStamp
+	if info, err := os.Stat(servicesFile); err == nil {
+		stamp = policyFileStamp{mod: info.ModTime(), size: info.Size()}
+	}
 	services, err := ReadServicePolicies(servicesFile)
 	if err != nil {
 		return nil, err
@@ -58,10 +113,13 @@ func NewManager(client *transport.Client, servicesFile string) (*Manager, error)
 		return nil, err
 	}
 	return &agent{
-		Client:   client,
-		Services: services,
-		Units:    units,
-		Health:   LocalHealthClient(),
+		Client:        client,
+		Services:      services,
+		Units:         units,
+		Health:        LocalHealthClient(),
+		servicesFile:  servicesFile,
+		policyChecked: time.Now(),
+		policyStamp:   stamp,
 	}, nil
 }
 
@@ -76,6 +134,17 @@ func NewManagerForTest(opts transport.Options, base string, httpClient *http.Cli
 		Health:   health,
 	}
 }
+
+// WatchServicesFileForTest makes a test manager read path again when it
+// changes, and makes the next read look at the file at once.
+func (a *agent) WatchServicesFileForTest(path string) {
+	a.policyMu.Lock()
+	a.servicesFile, a.policyChecked = path, time.Time{}
+	a.policyMu.Unlock()
+}
+
+// PoliciesForTest returns the policies in force, reading the services file again if it changed.
+func (a *agent) PoliciesForTest() map[ServiceKey]ServicePolicy { return a.policies() }
 
 func NewSystemdController(scope string, run func(context.Context, ...string) ([]byte, error)) SystemdController {
 	return systemdController{scope: scope, run: run}
@@ -93,7 +162,7 @@ func (a *agent) Handle(ctx context.Context, w *transport.Work) {
 		a.Terminal(ctx, w, "failed", 0, "本地安装状态无法验证")
 		return
 	}
-	policy, activeService := a.Services[serviceKey{w.Application, w.Environment}]
+	policy, activeService := a.policies()[serviceKey{w.Application, w.Environment}]
 	if a.ReflectActivation(ctx, w, current) {
 		return
 	}
