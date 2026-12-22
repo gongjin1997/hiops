@@ -103,7 +103,7 @@ export function EnvApiCallSection({ envId }: { envId: string }) {
           ),
         }}
         notice={<Notice type="info">{A.desc}</Notice>}
-        variant="inset"
+        variant="bare"
         rowKey={(r) => r.id}
         columns={columns}
         data={rules.data?.items ?? []}

@@ -18,12 +18,15 @@ import {
   disableNode,
   provisionNode,
   rotateNode,
+  rotateScriptKey,
   useAgentNodes,
   useManagedNodeFiles,
   type AgentNode,
   type ManagedNodeFile,
 } from "../api";
 import { EnrollDrawer } from "../sections/EnrollDrawer";
+import { NodeServiceDrawer } from "../sections/NodeServiceDrawer";
+import { PeerChecksDrawer } from "../sections/PeerChecksDrawer";
 import { canInspect } from "../sections/inspection";
 import { NodesInspectionSection, NodesSaltSection, SALT_SECTIONS, useNodeView, type SaltSection } from "../sections/NodesSaltInspectSection";
 import s from "../assets.module.css";
@@ -58,6 +61,8 @@ function AgentsTab({ env }: { env: string }) {
   const [rotated, setRotated] = useState<{ name: string; token: string } | null>(null);
   const [maintainNode, setMaintainNode] = useState<AgentNode | null>(null);
   const [filesNode, setFilesNode] = useState<AgentNode | null>(null);
+  const [peerNode, setPeerNode] = useState<AgentNode | null>(null);
+  const [serviceNode, setServiceNode] = useState<AgentNode | null>(null);
 
   const rows = useMemo(() => {
     const kw = list.q.toLowerCase();
@@ -105,6 +110,10 @@ function AgentsTab({ env }: { env: string }) {
     onSuccess: (res) => setRotated({ name: res.name, token: res.token }),
   });
 
+  const rotateKey = useAction((id: string) => rotateScriptKey(env, id), {
+    success: (res) => AG.scriptKeyDone(res.keyVersion),
+  });
+
   const disable = useAction((id: string) => disableNode(env, id), {
     invalidate: [assetKeys.nodes(env)],
     success: AG.disabled,
@@ -130,6 +139,8 @@ function AgentsTab({ env }: { env: string }) {
           actions={[
             { key: "files", label: AG.files, onClick: () => setFilesNode(r) },
             canWrite && !r.disabledAt && { key: "maint", label: AG.maintain, onClick: () => setMaintainNode(r) },
+            { key: "svc", label: msg.assets.nodes.service.action, onClick: () => setServiceNode(r) },
+            { key: "peer", label: msg.assets.nodes.peer.action, onClick: () => setPeerNode(r) },
             canWrite && !r.disabledAt && {
               key: "rot",
               label: AG.rotate,
@@ -140,6 +151,18 @@ function AgentsTab({ env }: { env: string }) {
                   okText: AG.rotateOk,
                   warning: true,
                   onOk: () => rotate.mutateAsync(r.id),
+                }),
+            },
+            canWrite && !r.disabledAt && {
+              key: "skey",
+              label: AG.scriptKey,
+              onClick: () =>
+                void confirm({
+                  title: AG.scriptKeyTitle(r.name),
+                  content: AG.scriptKeyBody,
+                  okText: AG.scriptKeyOk,
+                  warning: true,
+                  onOk: () => rotateKey.mutateAsync(r.id),
                 }),
             },
             canWrite && !r.disabledAt && {
@@ -248,6 +271,10 @@ function AgentsTab({ env }: { env: string }) {
       </Modal>
       {maintainNode && <MaintainModal env={env} node={maintainNode} onClose={() => setMaintainNode(null)} />}
       {filesNode && <NodeFilesDrawer env={env} node={filesNode} onClose={() => setFilesNode(null)} />}
+      {serviceNode && <NodeServiceDrawer env={env} node={serviceNode} canControl={canWrite && perms.has("node.service:control")}
+        onClose={() => setServiceNode(null)} />}
+      {peerNode && <PeerChecksDrawer env={env} node={peerNode} nodes={(nodes.data ?? []).filter(n => n.projectId === env)} canWrite={canWrite}
+        onClose={() => setPeerNode(null)} />}
     </>
   );
 }
@@ -297,7 +324,8 @@ function NodeFilesDrawer({ env, node, onClose }: { env: string; node: AgentNode;
       : [];
   return (
     <FormDrawer open size={720} title={AG.filesTitle(node.name)} readOnly onClose={onClose} onSubmit={onClose}>
-      <DataTable<ManagedNodeFile>
+      {/* 读到了、一个文件都没有：抽屉里只放空态，撑满抽屉居中（DESIGN.md 5.13），不贴在表头下面 */}
+      {files.isSuccess && !items.length ? <EmptyState title={AG.filesEmpty} /> : <DataTable<ManagedNodeFile>
         variant="inset"
         noFoot
         rowKey={(r) => String(r.destination ?? r.path ?? Math.random())}
@@ -308,7 +336,7 @@ function NodeFilesDrawer({ env, node, onClose }: { env: string; node: AgentNode;
         data={items}
         query={files}
         empty={{ title: AG.filesEmpty }}
-      />
+      />}
     </FormDrawer>
   );
 }

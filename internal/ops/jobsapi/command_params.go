@@ -53,17 +53,24 @@ func (s *Service) commandParamsRoute(reg func(httpx.RouteSpec, http.HandlerFunc)
 var credentialParam = regexp.MustCompile(`(?i)password|passwd|passphrase|secret|privatekey|accesskey|apikey|authorization|credential|token|kubeconfig|^pwd$`)
 var credentialText = regexp.MustCompile(`(?i)-----BEGIN [A-Z ]*PRIVATE KEY-----|^\s*Bearer\s+\S+|://[^\s/:]+:[^\s/@]+@`)
 
-func checkScriptParams(w http.ResponseWriter, raw []byte, params map[string]string) bool {
+// checkScriptParams returns the parameters to send. A declared parameter left
+// out is sent empty when its declared rule accepts an empty value (A-11), so a
+// script's optional parameters no longer have to be typed in every time.
+func checkScriptParams(w http.ResponseWriter, raw []byte, given map[string]string) (map[string]string, bool) {
 	var rules map[string]string
-	if json.Unmarshal(raw, &rules) != nil || len(rules) == 0 || len(rules) > 64 || len(params) == 0 || len(params) > 64 {
+	params := make(map[string]string, len(given))
+	for k, v := range given {
+		params[k] = v
+	}
+	if json.Unmarshal(raw, &rules) != nil || len(rules) == 0 || len(rules) > 64 || len(params) > 64 {
 		httpx.FailField(w, "params", "请选择含有效用户参数声明的脚本并提供全部参数")
-		return false
+		return nil, false
 	}
 	// Never reflect an undeclared, client-controlled name in an error.
 	for k := range params {
 		if _, ok := rules[k]; !ok || slices.Contains(version.PlatformScriptEnvKeys, k) {
 			httpx.FailField(w, "params", "仅可填写脚本声明的用户参数")
-			return false
+			return nil, false
 		}
 	}
 	var fe httpx.FieldErrors
@@ -71,18 +78,21 @@ func checkScriptParams(w http.ResponseWriter, raw []byte, params map[string]stri
 		expr := rules[k]
 		if !version.ValidScriptParamKey(k) || len(expr) == 0 || len(expr) > 256 {
 			httpx.FailField(w, "params", "脚本参数声明不可用")
-			return false
+			return nil, false
 		}
 		rule, err := regexp.Compile("^(?:" + expr + ")$")
 		if err != nil {
 			httpx.FailField(w, "params", "脚本参数声明不可用")
-			return false
+			return nil, false
 		}
 		// Values for these declarations are supplied by the adapter per target.
 		if slices.Contains(version.PlatformScriptEnvKeys, k) {
 			continue
 		}
 		value, ok := params[k]
+		if !ok && rule.MatchString("") {
+			params[k], value, ok = "", "", true
+		}
 		switch {
 		case !ok:
 			fe.Add("params."+k, "请提供该声明的参数")
@@ -97,9 +107,9 @@ func checkScriptParams(w http.ResponseWriter, raw []byte, params map[string]stri
 	}
 	if fe.Any() {
 		httpx.FailFields(w, fe.List())
-		return false
+		return nil, false
 	}
-	return true
+	return params, true
 }
 
 func (s *Service) admitCommand(w http.ResponseWriter, r *http.Request, tx *sql.Tx, src jobSource) {
@@ -131,18 +141,13 @@ func (s *Service) admitCommand(w http.ResponseWriter, r *http.Request, tx *sql.T
 	if !src.authorizeWrite(w, r, tx, req.ConfirmEnvironment) || !src.bound(w, ctx, tx, "ops_scripts") {
 		return
 	}
-	var id, name, kind, user, content string
-	var rules []byte
 	digest := strings.ToLower(req.ScriptDigest)
-	err := tx.QueryRowContext(ctx, `SELECT id,coalesce(script_name,''),coalesce(type,'shell'),
-        coalesce(execute_user,''),coalesce(content,''),param_rules
-        FROM ops_scripts WHERE appid=$1 AND lower(sha256)=$2 AND script_status='approved'
-        ORDER BY registry_revision DESC,created_date DESC,id DESC LIMIT 1 FOR SHARE`, src.app, digest).Scan(&id, &name, &kind, &user, &content, &rules)
+	script, err := ResolveCommandRegistration(ctx, tx, src.app, digest, req.ScriptID, req.ScriptName, req.ScriptType, req.ExecuteUser)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		httpx.InternalError(w, err)
 		return
 	}
-	kind = agentproto.CanonicalScriptType(kind)
+	id, name, kind, user, content, rules := script.ID, script.Name, script.Kind, script.User, script.Content, script.Rules
 	if err != nil || req.ScriptID != id || req.ScriptName != name || kind != agentproto.CanonicalScriptType(req.ScriptType) ||
 		(kind != "shell" && kind != "python") || strings.TrimSpace(content) == "" || agentproto.ScriptContentDigest(content) != digest ||
 		(user != "" && user != req.ExecuteUser) {
@@ -156,7 +161,8 @@ func (s *Service) admitCommand(w http.ResponseWriter, r *http.Request, tx *sql.T
 	if user == "" && !src.checkAccount(w, ctx, tx, req.ExecuteUser) {
 		return
 	}
-	if !checkScriptParams(w, rules, req.Params) {
+	params, ok := checkScriptParams(w, rules, req.Params)
+	if !ok {
 		return
 	}
 	title := strings.TrimSpace(req.Name)
@@ -165,7 +171,7 @@ func (s *Service) admitCommand(w http.ResponseWriter, r *http.Request, tx *sql.T
 	}
 	input, err := json.Marshal(map[string]any{
 		"hosts": req.Hosts, "scriptId": id, "scriptName": name, "scriptDigest": digest, "scriptType": kind,
-		"executeUser": req.ExecuteUser, "timeout": req.Timeout, "params": req.Params,
+		"executeUser": req.ExecuteUser, "timeout": req.Timeout, "params": params,
 	})
 	if err != nil {
 		httpx.InternalError(w, err)

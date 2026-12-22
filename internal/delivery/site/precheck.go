@@ -28,10 +28,11 @@ import (
 const defaultPrecheckMaxAge = 24 * time.Hour
 
 // IsWaivablePrecheckCategory reports whether a failed precheck category is allowed to be waived (B15 #4).
-// Only certificate_expiry, connectivity_db, and port_check may be waived; all other categories return 422.
+// certificate_expiry, connectivity_db, port_check and node_online may be waived (D-05: one
+// offline node must not hold a whole delivery); all other categories return 422.
 func IsWaivablePrecheckCategory(category string) bool {
 	switch strings.TrimSpace(category) {
-	case "certificate_expiry", "connectivity_db", "port_check":
+	case "certificate_expiry", "connectivity_db", "port_check", "node_online":
 		return true
 	default:
 		return false
@@ -49,11 +50,17 @@ func (s *Service) EffectivePrecheckMaxAge() time.Duration {
 // ComputePrecheckInputDigest computes a deterministic SHA-256 digest of all inputs that affect
 // precheck validity for (envID, versionID) (B15 #1):
 //   - versionID
-//   - sorted service bindings (service, sorted hosts, port, replicas)
+//   - sorted service bindings, resource specifications and relevant certificate states
 //   - all environment & service parameter values (decrypted secrets included)
 //   - involved node IDs & lifecycle state
 //   - Kubernetes cluster integration revision
 func (s *Service) ComputePrecheckInputDigest(ctx context.Context, envID, versionID string) (string, error) {
+	return s.computePrecheckInputDigest(ctx, envID, versionID, nil)
+}
+
+// computePrecheckInputDigest adds the checked service scope (D-05). An empty
+// scope covers the whole version.
+func (s *Service) computePrecheckInputDigest(ctx context.Context, envID, versionID string, scope []string) (string, error) {
 	if s.VersionService == nil {
 		return "", errors.New("未挂载产品版本服务")
 	}
@@ -65,6 +72,13 @@ func (s *Service) ComputePrecheckInputDigest(ctx context.Context, envID, version
 	if err != nil {
 		return "", err
 	}
+	return s.precheckDigest(ctx, envID, pv, plan, scope)
+}
+
+// Use the same planning and certificate snapshot for checks and for the
+// stored digest. A later edit must invalidate, not bless, an older result.
+func (s *Service) precheckDigest(ctx context.Context, envID string, pv version.ProductVersion, plan SitePlanView, scope []string) (string, error) {
+	versionID := pv.ID
 	plainParams, _, err := s.LoadPlainParamValues(ctx, envID, pv.Product)
 	if err != nil {
 		return "", err
@@ -72,6 +86,9 @@ func (s *Service) ComputePrecheckInputDigest(ctx context.Context, envID, version
 
 	h := sha256.New()
 	_, _ = h.Write([]byte("ver:" + strings.TrimSpace(versionID) + "\n"))
+	if len(scope) > 0 {
+		_, _ = h.Write([]byte("scope:" + strings.Join(scope, ",") + "\n"))
+	}
 
 	// Sorted bindings (service, hosts, port, replicas) + involved host set
 	bindings := append([]ServiceBinding(nil), plan.Bindings...)
@@ -88,6 +105,25 @@ func (s *Service) ComputePrecheckInputDigest(ctx context.Context, envID, version
 		}
 		slices.Sort(hosts)
 		_, _ = fmt.Fprintf(h, "bind:%s|hosts=%s|port=%d|replicas=%d\n", b.ServiceName, strings.Join(hosts, ","), b.Port, b.Replicas)
+	}
+
+	// JSON keeps extension keys unambiguous and map ordering deterministic.
+	// Exclude countdowns and timestamps: a repeated save is not a new input.
+	enc := json.NewEncoder(h)
+	for _, b := range bindings {
+		if len(b.Spec) > 0 && (len(scope) == 0 || slices.Contains(scope, b.ServiceName)) {
+			if err := enc.Encode([]any{"resources", b.ServiceName, b.Spec}); err != nil {
+				return "", err
+			}
+		}
+	}
+	for _, c := range plan.Certificates {
+		if c.ServiceName != "" && len(scope) > 0 && !slices.Contains(scope, c.ServiceName) {
+			continue
+		}
+		if err := enc.Encode([]any{"cert", c.ID, c.Name, c.ServiceName, c.Subject, c.ExpiresAt.UTC(), c.ExpiryStatus}); err != nil {
+			return "", err
+		}
 	}
 
 	// Sorted parameter values (plaintext including secrets)
@@ -192,6 +228,13 @@ ORDER BY service_name, revision`, envID)
 // (node online & version, exec channel, OS/disk/clock, port conflicts, DB/store connectivity,
 // version script approval readiness, and parameter completeness) (问题 41 / P5-17).
 func (s *Service) RunPrecheck(ctx context.Context, envID, versionID, actorID, actorName, actorType string) (PrecheckRun, error) {
+	return s.RunProjectPrecheck(ctx, envID, versionID, "", actorID, actorName, actorType)
+}
+
+// RunProjectPrecheck checks only the services that projectID deploys from
+// versionID (D-05). Without a project, or when the project deploys nothing
+// from this version, the whole version is checked as before.
+func (s *Service) RunProjectPrecheck(ctx context.Context, envID, versionID, projectID, actorID, actorName, actorType string) (PrecheckRun, error) {
 	if s.VersionService == nil {
 		return PrecheckRun{}, httpx.Rejection("未挂载产品版本服务")
 	}
@@ -202,6 +245,19 @@ func (s *Service) RunPrecheck(ctx context.Context, envID, versionID, actorID, ac
 	plan, err := s.GetSitePlan(ctx, envID, pv.Product, versionID)
 	if err != nil {
 		return PrecheckRun{}, err
+	}
+	var scope []string
+	if projectID = strings.TrimSpace(projectID); projectID != "" {
+		if scope, err = s.ProjectPrecheckServices(ctx, envID, projectID, versionID); err != nil {
+			return PrecheckRun{}, err
+		}
+	}
+	inScope := func(svc string) bool { return len(scope) == 0 || slices.Contains(scope, svc) }
+	if len(scope) > 0 {
+		pv.Services = slices.DeleteFunc(slices.Clone(pv.Services), func(sv version.ServiceSpec) bool { return !inScope(sv.Name) })
+		plan.Certificates = slices.DeleteFunc(slices.Clone(plan.Certificates), func(c SiteCertificate) bool {
+			return c.ServiceName != "" && !inScope(c.ServiceName)
+		})
 	}
 
 	runID := store.UID()
@@ -312,10 +368,13 @@ func (s *Service) RunPrecheck(ctx context.Context, envID, versionID, actorID, ac
 			if host == "" {
 				continue
 			}
-			hostServices[host] = append(hostServices[host], b.ServiceName)
+			if inScope(b.ServiceName) {
+				hostServices[host] = append(hostServices[host], b.ServiceName)
+			}
 			if b.Port > 0 {
 				pk := fmt.Sprintf("%s:%d", host, b.Port)
-				if prev, dup := portOwners[pk]; dup && prev != b.ServiceName {
+				// A clash with a service outside the scope still blocks this one.
+				if prev, dup := portOwners[pk]; dup && prev != b.ServiceName && (inScope(prev) || inScope(b.ServiceName)) {
 					addItem("port_check", host, b.ServiceName, "端口冲突检查", PrecheckFailed,
 						fmt.Sprintf("主机 %s 端口 %d 同时被 %s 与 %s 规划占用", host, b.Port, prev, b.ServiceName), nil)
 				} else {
@@ -457,17 +516,21 @@ FROM node_agents WHERE project_id=$1`, envID)
 
 	// 5. Certificate expiry warning/failure check.
 	for _, cert := range plan.Certificates {
+		details := map[string]any{"certificateId": cert.ID, "expiresAt": cert.ExpiresAt.UTC(), "updatedAt": cert.UpdatedAt.UTC(), "expiryStatus": cert.ExpiryStatus}
 		switch cert.ExpiryStatus {
 		case "expired":
 			addItem("certificate_expiry", "", cert.ServiceName, "证书有效期检查", PrecheckFailed,
-				fmt.Sprintf("证书 %s 已于 %s 过期", cert.Name, cert.ExpiresAt.Format(time.RFC3339)), nil)
+				fmt.Sprintf("证书 %s 已于 %s 过期", cert.Name, cert.ExpiresAt.Format(time.RFC3339)), details)
 		case "expiring_soon":
 			addItem("certificate_expiry", "", cert.ServiceName, "证书有效期检查", PrecheckWarning,
-				fmt.Sprintf("证书 %s 将在 %d 天内到期", cert.Name, cert.DaysRemaining), nil)
+				fmt.Sprintf("证书 %s 将在 %d 天内到期", cert.Name, cert.DaysRemaining), details)
+		case "ok":
+			addItem("certificate_expiry", "", cert.ServiceName, "证书有效期检查", PrecheckPassed,
+				fmt.Sprintf("证书 %s 有效期至 %s", cert.Name, cert.ExpiresAt.Format(time.RFC3339)), details)
 		}
 	}
 
-	inputDigest, err := s.ComputePrecheckInputDigest(ctx, envID, versionID)
+	inputDigest, err := s.precheckDigest(ctx, envID, pv, plan, scope)
 	if err != nil {
 		return PrecheckRun{}, fmt.Errorf("计算预检输入摘要失败: %w", err)
 	}
@@ -489,6 +552,8 @@ FROM node_agents WHERE project_id=$1`, envID)
 		Product:     pv.Product,
 		VersionID:   versionID,
 		InputDigest: inputDigest,
+		ProjectID:   projectID,
+		Services:    scope,
 		Actor:       actorID,
 		CreatedAt:   now,
 		Items:       items,
@@ -501,11 +566,14 @@ FROM node_agents WHERE project_id=$1`, envID)
 	}
 	defer tx.Rollback()
 
+	scopeJSON, _ := json.Marshal(scopeOrEmpty(run.Services))
 	if _, err := tx.ExecContext(ctx, `INSERT INTO delivery_precheck_runs(
- id, env_id, product, version_id, input_digest, status, gate_satisfied, passed_count, warning_count, failed_count, waived_count, actor, created_at
-) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
+ id, env_id, product, version_id, input_digest, status, gate_satisfied, passed_count, warning_count, failed_count, waived_count, actor, created_at,
+ project_id, services
+) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
 		run.ID, run.EnvID, run.Product, run.VersionID, run.InputDigest, run.Status, run.GateSatisfied,
 		run.PassedCount, run.WarningCount, run.FailedCount, run.WaivedCount, run.Actor, run.CreatedAt,
+		run.ProjectID, scopeJSON,
 	); err != nil {
 		return PrecheckRun{}, err
 	}
@@ -523,6 +591,8 @@ FROM node_agents WHERE project_id=$1`, envID)
 	}
 	s.recordEnvAudit(ctx, envID, actorID, actorName, actorType, "site.precheck.run", run.ID, map[string]any{
 		"versionId":     versionID,
+		"projectId":     projectID,
+		"services":      scopeOrEmpty(scope),
 		"status":        run.Status,
 		"gateSatisfied": run.GateSatisfied,
 		"failedCount":   run.FailedCount,
@@ -556,7 +626,7 @@ func recomputePrecheckRun(run *PrecheckRun) {
 	}
 }
 
-// WaivePrecheckItem waives one failed precheck item with mandatory rationale and recomputes the gate.
+// WaivePrecheckItem waives one failed precheck item with an optional rationale and recomputes the gate.
 func (s *Service) WaivePrecheckItem(ctx context.Context, envID, runID, itemID, reason, actorID, actorName, actorType string) (PrecheckRun, error) {
 	// The reason is optional, like every other waive: an empty one is recorded as the default.
 	if reason = strings.TrimSpace(reason); reason == "" {
@@ -630,9 +700,115 @@ func (s *Service) GetLatestPrecheck(ctx context.Context, envID, versionID string
 	return s.loadPrecheckRunTx(ctx, tx, id)
 }
 
+// ProjectPrecheckServices lists the services that projectID deploys from
+// versionID, sorted (D-05). Skipped and check-only items need no precheck.
+func (s *Service) ProjectPrecheckServices(ctx context.Context, envID, projectID, versionID string) ([]string, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT DISTINCT service_name FROM delivery_v2_plan_items
+ WHERE env_id=$1 AND project_id=$2 AND to_version_id=$3 AND action NOT IN ('skip','check') ORDER BY service_name`,
+		envID, projectID, versionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, err
+		}
+		out = append(out, name)
+	}
+	return out, rows.Err()
+}
+
+// coversScope reports whether a run that checked runScope also checked every
+// service in need. An empty runScope checked the whole version; an empty need
+// asks for the whole version, which only such a run covers.
+func coversScope(runScope, need []string) bool {
+	if len(runScope) == 0 {
+		return true
+	}
+	if len(need) == 0 {
+		return false
+	}
+	for _, svc := range need {
+		if !slices.Contains(runScope, svc) {
+			return false
+		}
+	}
+	return true
+}
+
+func scopeOrEmpty(scope []string) []string {
+	if scope == nil {
+		return []string{}
+	}
+	return scope
+}
+
+// GetLatestProjectPrecheck returns the newest run for (envID, versionID) that
+// covers the services projectID deploys: a run for this project or for the
+// whole version. Without a project it behaves like GetLatestPrecheck.
+func (s *Service) GetLatestProjectPrecheck(ctx context.Context, envID, versionID, projectID string) (PrecheckRun, error) {
+	projectID = strings.TrimSpace(projectID)
+	if projectID == "" {
+		return s.GetLatestPrecheck(ctx, envID, versionID)
+	}
+	need, err := s.ProjectPrecheckServices(ctx, envID, projectID, versionID)
+	if err != nil {
+		return PrecheckRun{}, err
+	}
+	return s.latestCoveringPrecheck(ctx, envID, versionID, need)
+}
+
+func (s *Service) latestCoveringPrecheck(ctx context.Context, envID, versionID string, need []string) (PrecheckRun, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT id, services FROM delivery_precheck_runs
+ WHERE env_id=$1 AND version_id=$2 ORDER BY created_at DESC,id DESC LIMIT 50`, envID, versionID)
+	if err != nil {
+		return PrecheckRun{}, err
+	}
+	var id string
+	for rows.Next() {
+		var runID string
+		var raw []byte
+		if err := rows.Scan(&runID, &raw); err != nil {
+			rows.Close()
+			return PrecheckRun{}, err
+		}
+		var scope []string
+		_ = json.Unmarshal(raw, &scope)
+		if coversScope(scope, need) {
+			id = runID
+			break
+		}
+	}
+	if err := rows.Close(); err != nil {
+		return PrecheckRun{}, err
+	}
+	if err := rows.Err(); err != nil {
+		return PrecheckRun{}, err
+	}
+	if id == "" {
+		return PrecheckRun{}, sql.ErrNoRows
+	}
+	tx, err := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return PrecheckRun{}, err
+	}
+	defer tx.Rollback()
+	return s.loadPrecheckRunTx(ctx, tx, id)
+}
+
 // CheckPrecheckGate evaluates whether envID has a satisfied precheck run for versionID.
 func (s *Service) CheckPrecheckGate(ctx context.Context, envID, versionID string) (bool, []httpx.GateViolation) {
-	run, err := s.GetLatestPrecheck(ctx, envID, versionID)
+	return s.CheckServicesPrecheckGate(ctx, envID, versionID, nil)
+}
+
+// CheckServicesPrecheckGate accepts the newest run that checked at least the
+// given services (D-05): a delivery that touches two services is not held by
+// an offline host of a third. Empty services means the whole version.
+func (s *Service) CheckServicesPrecheckGate(ctx context.Context, envID, versionID string, services []string) (bool, []httpx.GateViolation) {
+	run, err := s.latestCoveringPrecheck(ctx, envID, versionID, services)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, []httpx.GateViolation{{
 			Gate:    "precheck",
@@ -657,7 +833,7 @@ func (s *Service) CheckPrecheckGate(ctx context.Context, envID, versionID string
 	}
 	// B15 #1: Verify precheck input_digest matches current version/plan/params/nodes/cluster state.
 	// Fail closed if the current digest cannot be computed.
-	curDigest, derr := s.ComputePrecheckInputDigest(ctx, envID, versionID)
+	curDigest, derr := s.computePrecheckInputDigest(ctx, envID, versionID, run.Services)
 	if perr, ok := errors.AsType[*paramReadError](derr); ok {
 		return false, []httpx.GateViolation{{
 			Gate:    "params",
@@ -710,14 +886,18 @@ func (s *Service) CheckPrecheckGate(ctx context.Context, envID, versionID string
 
 func (s *Service) loadPrecheckRunTx(ctx context.Context, tx *sql.Tx, runID string) (PrecheckRun, error) {
 	var run PrecheckRun
-	err := tx.QueryRowContext(ctx, `SELECT id, env_id, product, version_id, coalesce(input_digest,''), status, gate_satisfied, passed_count, warning_count, failed_count, waived_count, actor, created_at
+	var scopeRaw []byte
+	err := tx.QueryRowContext(ctx, `SELECT id, env_id, product, version_id, coalesce(input_digest,''), status, gate_satisfied, passed_count, warning_count, failed_count, waived_count, actor, created_at,
+ project_id, services
 FROM delivery_precheck_runs WHERE id=$1`, runID).Scan(
 		&run.ID, &run.EnvID, &run.Product, &run.VersionID, &run.InputDigest, &run.Status, &run.GateSatisfied,
 		&run.PassedCount, &run.WarningCount, &run.FailedCount, &run.WaivedCount, &run.Actor, &run.CreatedAt,
+		&run.ProjectID, &scopeRaw,
 	)
 	if err != nil {
 		return PrecheckRun{}, err
 	}
+	_ = json.Unmarshal(scopeRaw, &run.Services)
 	rows, err := tx.QueryContext(ctx, `SELECT id, run_id, category, target_host, service_name, check_name, status, message, details, waived_by, waive_reason, waived_at, checked_at
 FROM delivery_precheck_items WHERE run_id=$1 ORDER BY checked_at ASC, id ASC`, runID)
 	if err != nil {

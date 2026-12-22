@@ -137,6 +137,18 @@ func TestB18StopExecutionRetirePauseResumeAndMigratePausedPostgres(t *testing.T)
 	if err := os.WriteFile(flagFile, []byte("ok"), 0600); err != nil {
 		t.Fatal(err)
 	}
+	// D-06: a retry passes the same precheck gate as a start. With the
+	// precheck withdrawn it is refused and nothing is dispatched.
+	if _, err := h.DB.ExecContext(ctx, `UPDATE delivery_precheck_runs SET status='failed', gate_satisfied=false WHERE env_id=$1 AND version_id=$2`, h.EnvID, ver.ID); err != nil {
+		t.Fatal(err)
+	}
+	gateResp := h.DoRaw(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj.ID+"/actions/retry", map[string]any{}, nil)
+	gateBody, _ := io.ReadAll(gateResp.Body)
+	_ = gateResp.Body.Close()
+	if gateResp.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(string(gateBody), "重试前门控校验未通过") {
+		t.Fatalf("D-06: retry without a passing precheck got %d: %s", gateResp.StatusCode, gateBody)
+	}
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/prechecks", map[string]any{"versionId": ver.ID}, http.StatusCreated, nil)
 	var retried workflow.Project
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj.ID+"/actions/retry", map[string]any{}, http.StatusAccepted, &retried)
 	finalProj := waitProjectSettled(t, h, proj.ID, 30*time.Second)

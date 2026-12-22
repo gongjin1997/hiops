@@ -10,6 +10,8 @@ import (
 
 	delivparam "hiops/internal/delivery/parameter"
 	"hiops/internal/delivery/wire"
+	"hiops/internal/environment"
+	"hiops/internal/flow"
 	"hiops/internal/httpx"
 	"hiops/internal/objectstore"
 	"hiops/internal/store"
@@ -196,6 +198,159 @@ func TestSystemEnvironmentsSelectAndManage(t *testing.T) {
 	if err != nil || events != 4 {
 		t.Fatalf("expected all four settings and grant operations to be audited: %d, %v", events, err)
 	}
+}
+
+// P6-15: deleting an environment only marks the row. The environment leaves
+// every list and route, frees its name and gets no more background work, while
+// its members, schedules and audit stay in the database.
+func TestSystemEnvironmentSoftDeletePostgres(t *testing.T) {
+	s, h := projectionServer(t, Options{})
+	ctx := t.Context()
+	request := func(method, path string, body any, cookie *http.Cookie, status int, out any) {
+		t.Helper()
+		identityRequest(t, h, method, path, body, cookie, status, out)
+	}
+	exec := func(query string, args ...any) {
+		t.Helper()
+		if _, err := s.DB.ExecContext(ctx, query, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	admin := loginProjectionUser(t, h, "admin")
+	var env systemEnvironmentView
+	request("POST", testSystemEnvironments, map[string]string{"name": "待删环境", "class": "staging"}, admin, 201, &env)
+	if _, err := s.OpenEnvironment(ctx, env.ID); err != nil {
+		t.Fatal(err)
+	}
+	account := grantProjectionUser(t, h, admin, env.ID, "delete-operator", "operator")
+	member := loginProjectionUser(t, h, account.Username)
+	request("POST", testNativeAPI+"/session/environment", map[string]string{"environmentId": env.ID}, member, 200, nil)
+	envPath := testSystemEnvironments + "/" + env.ID
+	dictionaries := testNativeAPI + "/environments/" + env.ID + "/dictionaries"
+	request("GET", dictionaries, nil, admin, 200, nil)
+	request("GET", dictionaries, nil, member, 200, nil)
+	var listed []systemEnvironmentView
+	request("GET", testSystemEnvironments, nil, admin, 200, &listed)
+	builtin := map[string]bool{}
+	for _, v := range listed {
+		builtin[v.ID] = v.Builtin
+	}
+	if len(listed) != 2 || !builtin["main"] || builtin[env.ID] {
+		t.Fatalf("only the installed environment is builtin: %+v", listed)
+	}
+	// A due schedule in the environment, used below to show deletion stops it.
+	exec(`INSERT INTO flow_templates(project_id,id,name,revision) VALUES($1,'review','复核',1)`, env.ID)
+	exec(`INSERT INTO flow_versions(project_id,template,revision,spec) VALUES($1,'review',1,
+ '{"name":"复核","steps":[{"key":"check","kind":"checkpoint","after":[]}]}')`, env.ID)
+	exec(`WITH slot AS (SELECT date_trunc('minute',clock_timestamp())-interval '2 minutes' AS at)
+INSERT INTO flow_schedules(project_id,id,name,owner_id,template_id,revision,bindings,execution_spec,kind,
+ timezone,local_start,missed_policy,state,next_run_at,fingerprint)
+SELECT $1,'due','到期任务','initial-admin','review',1,'{}',v.spec,'once',
+ 'UTC',to_char(slot.at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI'),'latest','active',slot.at,'fixture'
+FROM flow_versions v CROSS JOIN slot WHERE v.project_id=$1 AND v.template='review' AND v.revision=1`, env.ID)
+
+	request("DELETE", testSystemEnvironments+"/main", nil, admin, 409, nil)
+	request("DELETE", envPath, nil, member, 403, nil)
+	request("DELETE", envPath+"?revision=99", nil, admin, 409, nil)
+	request("DELETE", envPath+"?revision=x", nil, admin, 422, nil)
+	exec(`INSERT INTO exec_runs(id,env_id,kind,status) VALUES('delete-guard',$1,'job','running')`, env.ID)
+	request("DELETE", envPath, nil, admin, 409, nil)
+	exec(`UPDATE exec_runs SET status='succeeded',finished_at=clock_timestamp() WHERE id='delete-guard'`)
+	var deleted map[string]any
+	request("DELETE", envPath+"?revision="+fmt.Sprint(env.Revision), nil, admin, 200, &deleted)
+	if deleted["deleted"] != true || deleted["id"] != env.ID {
+		t.Fatalf("unexpected delete response: %v", deleted)
+	}
+
+	request("GET", testSystemEnvironments, nil, admin, 200, &listed)
+	if len(listed) != 1 || listed[0].ID != "main" {
+		t.Fatalf("deleted environment still listed: %+v", listed)
+	}
+	var accessible []environmentView
+	request("GET", testNativeAPI+"/environments", nil, member, 200, &accessible)
+	if len(accessible) != 0 {
+		t.Fatalf("deleted environment still open to its member: %+v", accessible)
+	}
+	for _, c := range []struct {
+		method, path string
+		cookie       *http.Cookie
+		body         any
+	}{
+		{"GET", envPath, admin, nil},
+		{"PATCH", envPath, admin, map[string]any{"description": "删后修改"}},
+		{"DELETE", envPath, admin, nil},
+		{"GET", envPath + "/members", admin, nil},
+		{"GET", dictionaries, admin, nil},
+		{"GET", dictionaries, member, nil},
+		{"POST", testNativeAPI + "/session/environment", member, map[string]string{"environmentId": env.ID}},
+	} {
+		request(c.method, c.path, c.body, c.cookie, 404, nil)
+	}
+	var selected sql.NullString
+	if err := s.DB.QueryRow("SELECT environment_id FROM iam_sessions WHERE token_hash=$1", tokenDigest(member.Value)).Scan(&selected); err != nil || selected.Valid {
+		t.Fatalf("sessions keep the deleted environment selected: %v, %v", selected, err)
+	}
+	var deletedBy string
+	var members, audits int
+	err := s.DB.QueryRow(`SELECT e.deleted_by,
+ (SELECT count(*) FROM iam_memberships WHERE project_id=e.id),
+ (SELECT count(*) FROM audit_platform_logs WHERE (detail->>'projectId'=e.id OR resource_id=e.id) AND action='environment.delete')
+ FROM env_environments e WHERE e.id=$1 AND e.deleted_at IS NOT NULL`, env.ID).Scan(&deletedBy, &members, &audits)
+	if err != nil || deletedBy != "initial-admin" || members != 2 || audits != 1 {
+		t.Fatalf("deleted environment row: by=%q members=%d audits=%d err=%v", deletedBy, members, audits, err)
+	}
+
+	// Background work: the due schedule does not fire and per-environment queues skip the environment.
+	runner := s.SchedulerRunner()
+	if worked, err := runner.ProcessKindOnce(ctx, flow.KindFlowSchedule); err != nil || worked {
+		t.Fatalf("deleted environment's schedule fired: worked=%t err=%v", worked, err)
+	}
+	seen := make(chan string, 8)
+	queueCtx, stop := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		s.RunEnvironmentQueues(queueCtx, app.NewEnvironmentQueue(time.Hour, func(scope *Server, _ context.Context) (bool, error) {
+			seen <- scope.LegacyProject()
+			return false, nil
+		}))
+	}()
+	ticked := map[string]bool{}
+	for wait := time.After(4 * time.Second); !ticked["main"]; {
+		select {
+		case id := <-seen:
+			ticked[id] = true
+		case <-wait:
+			t.Fatal("the installed environment got no queue tick")
+		}
+	}
+	for grace := time.After(500 * time.Millisecond); ; {
+		select {
+		case id := <-seen:
+			ticked[id] = true
+			continue
+		case <-grace:
+		}
+		break
+	}
+	stop()
+	<-done
+	if ticked[env.ID] {
+		t.Fatalf("deleted environment got a queue tick: %v", ticked)
+	}
+	// Control: the same schedule fires once the mark is taken away.
+	exec(`UPDATE env_environments SET deleted_at=NULL WHERE id=$1`, env.ID)
+	if worked, err := runner.ProcessKindOnce(ctx, flow.KindFlowSchedule); err != nil || !worked {
+		t.Fatalf("restored environment's schedule did not fire: worked=%t err=%v", worked, err)
+	}
+	exec(`UPDATE env_environments SET deleted_at=clock_timestamp() WHERE id=$1`, env.ID)
+
+	// The name is free again; replaying the migration keeps the partial unique index.
+	var again systemEnvironmentView
+	request("POST", testSystemEnvironments, map[string]string{"name": "待删环境", "class": "staging"}, admin, 201, &again)
+	request("POST", testSystemEnvironments, map[string]string{"name": "待删环境", "class": "staging"}, admin, 409, nil)
+	exec(environment.SoftDeleteSchema)
+	request("POST", testSystemEnvironments, map[string]string{"name": "待删环境", "class": "staging"}, admin, 409, nil)
 }
 
 func TestConcurrentEnvironmentDemotionsKeepOneAdministrator(t *testing.T) {
@@ -940,7 +1095,7 @@ func TestDeploymentBackgroundResumesAfterProcessRestart(t *testing.T) {
 		runDeploymentSchedulerProcess(t, schema)
 		return
 	}
-	server, h := projectionServer(t, Options{})
+	server, h := previousProjection(t, Options{})
 	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
 	defer cancel()
 	admin := loginProjectionUser(t, h, "admin")
@@ -1112,12 +1267,20 @@ func runDeploymentSchedulerProcess(t *testing.T, schema string) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The production runner must not write the retired first-track progress.
+	for _, kind := range server.SchedulerRunner().Kinds() {
+		if kind.Name == "engineering.template" || kind.Name == "delivery.param_import" {
+			t.Fatalf("retired progress writer still registered: %s", kind.Name)
+		}
+	}
+	// Only this pre-upgrade fixture replays the historical validation lease.
+	go server.RunEnvironmentQueues(ctx, app.NewEnvironmentQueue(time.Second, (*Server).ProcessEngineeringTemplates))
 	server.RunSchedulers(ctx)
 }
 
 // --- from parameter_import_worker_test.go ---
 func TestParameterImportUsesTheAcceptedEnvironment(t *testing.T) {
-	s, handler := projectionServer(t, Options{LegacyAppID: "installed-app"})
+	s, handler := previousProjection(t, Options{LegacyAppID: "installed-app"})
 	admin := loginProjectionUser(t, handler, "admin")
 	mainScope, err := s.OpenEnvironment(t.Context(), "main")
 	if err != nil {
@@ -1178,7 +1341,7 @@ func TestParameterImportRechecksApplicationGrantAndRoute(t *testing.T) {
 		io.WriteString(w, `[{"mapping":"fixture","name":"allowed","value":"fixture","appid":"bound-app"}]`)
 	}))
 	defer store.Close()
-	s, handler := projectionServer(t, Options{LegacyAppID: "bound-app", Delivery: wire.Options{
+	s, handler := previousProjection(t, Options{LegacyAppID: "bound-app", Delivery: wire.Options{
 		VersionSourceBucket: "versions", Storage: objectstore.ObjectStore{Endpoint: store.URL, AccessKey: "fixture", SecretKey: "fixture"},
 	}})
 	admin := loginProjectionUser(t, handler, "admin")

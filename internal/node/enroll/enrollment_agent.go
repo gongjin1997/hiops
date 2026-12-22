@@ -334,6 +334,7 @@ func (s *Service) activateEnrollment(ctx context.Context, tx *sql.Tx, record sto
 		}
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE node_agents SET token_hash=$2,last_seen=clock_timestamp(),
+ reported_version=NULL,reported_revision=NULL,poll_protocol=NULL,poll_observed_at=NULL,
  host_asset_id=CASE WHEN $3<>'' THEN $3 ELSE host_asset_id END WHERE id=$1`, node.id, record.credential, record.binding.asset); err != nil {
 		return err
 	}

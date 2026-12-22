@@ -1,12 +1,13 @@
 // 执行节点的两个子页（docs/design/页面设计.md 7.15，D54）：Salt 通道（P3：左栏摘要和分区导航，右栏主控、Minion 归属、受管文件）
 // 与巡检（统计卡一行 + 结果卡片，登记概况在抽屉里）。不分页签，卡片里不再套卡片。
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { useSearchParams } from "react-router";
 import { Button, Flex, Form, Input, Segmented, Select, Switch, Tooltip, Typography } from "antd";
 import { Download, Plus } from "lucide-react";
 import { msg } from "@/i18n";
 import { hexSizeFor, type HexItem } from "@/components/Hex/HexGrid";
-import { useMe, useNavigation, usePermissions } from "@/lib/auth";
+import { authKeys, useMe, useNavigation, type Navigation } from "@/lib/auth";
 import { envHref } from "@/lib/env";
 import { formatTime } from "@/lib/format";
 import { usePageCrumbs } from "@/lib/page/meta";
@@ -29,9 +30,13 @@ import {
   type SaltFileRule,
   type SaltMaster,
 } from "../api";
-import { downloadCsv, isValidIpAddress, isValidSha256 } from "../util";
-import { canInspect, masterLimit, nodeLimit, useInspection } from "./inspection";
+import { downloadCsv, isValidIpAddress, isValidSaltFilePath, isValidSha256 } from "../util";
+import { canInspect, canInspectHosts, hasNodeAccess, masterLimit, nodeLimit, useInspection } from "./inspection";
 import I from "./inspection.json";
+import { MasterActions, type MasterAction } from "../salt/MasterActions";
+import { SaltAccess } from "../salt/access";
+import { ReplyDrawer, useFileActions } from "../salt/Operations";
+import MESSAGES from "../salt/messages.json";
 import { HostInspection } from "../inspection/HostInspection";
 import H from "../inspection/messages.json";
 import s from "../assets.module.css";
@@ -52,13 +57,37 @@ function inspectNodeStatus(status: string) {
   };
 }
 
+// 权限可能在表单校验或二次确认期间变化。提交时再查当前环境的权限，离开页面后不执行旧操作。
+function useSaltWrite(env: string) {
+  const nav = useNavigation(env);
+  const client = useQueryClient();
+  const mounted = useRef(false);
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+  const canWrite = hasNodeAccess(nav.data, env, "node.salt:write");
+  const allowed = (...extra: string[]) => {
+    const current = client.getQueryState<Navigation>(authKeys.navigation(env));
+    return mounted.current && current?.status === "success" &&
+      hasNodeAccess(current.data, env, "node.salt:write", ...extra);
+  };
+  return { canWrite, allowed, canInspect: canInspectHosts(nav.data, env), canReadHosts: hasNodeAccess(nav.data, env, "cmdb.asset:read") };
+}
+
 /** Salt 通道子页：分区写进地址 nodes/salt/{masters|bindings|files}，左栏分区后面是条数。 */
 export function NodesSaltSection({ env, section }: { env: string; section: SaltSection }) {
-  const masters = useSaltMasters(env);
-  const bindings = useSaltBindings(env);
-  const files = useSaltFiles(env);
+  const nav = useNavigation(env);
+  const canRead = !nav.error && hasNodeAccess(nav.data, env);
+  const masters = useSaltMasters(env, canRead);
+  const bindings = useSaltBindings(env, canRead);
+  const files = useSaltFiles(env, canRead);
   const base = envHref(env, "assets/nodes/salt");
+  const scope = JSON.stringify([env, hasNodeAccess(nav.data, env, "node.salt:write"),
+    hasNodeAccess(nav.data, env, "cmdb.asset:read"), canInspectHosts(nav.data, env)]);
   usePageCrumbs([{ label: N.pages.salt, to: `${base}/masters` }, { label: S.sections[section] }]);
+  if (nav.isLoading) return <PageLoading />;
+  if (!canRead) return <Panel><ForbiddenState /></Panel>;
   const counts: Record<SaltSection, number | undefined> = {
     masters: masters.data?.length,
     bindings: bindings.data?.length,
@@ -75,21 +104,28 @@ export function NodesSaltSection({ env, section }: { env: string; section: SaltS
         />
       </>}
     >
-      {section === "masters" && <SaltMastersTab env={env} />}
-      {section === "bindings" && <SaltBindingsTab env={env} />}
-      {section === "files" && <SaltFilesTab env={env} />}
+      {section === "masters" && <SaltMastersTab key={scope} env={env} />}
+      {section === "bindings" && <SaltBindingsTab key={scope} env={env} />}
+      {section === "files" && <SaltFilesTab key={scope} env={env} />}
     </SplitPanel>
   );
 }
 
 function SaltMastersTab({ env }: { env: string }) {
   const M = S.masters;
-  const perms = usePermissions(env);
+  const [action, choose] = useState<MasterAction>();
   const confirm = useConfirm();
-  const canWrite = perms.has("node.agent:write") || perms.has("cmdb.asset:write");
+  const { canWrite, allowed } = useSaltWrite(env);
   const masters = useSaltMasters(env);
   const [open, setOpen] = useState(false);
   const [form] = Form.useForm<{ endpoint: string; address: string; username: string; password: string }>();
+
+  useEffect(() => {
+    if (!canWrite && open) {
+      form.resetFields();
+      setOpen(false);
+    }
+  }, [canWrite, form, open]);
 
   const add = useAction((v: { endpoint: string; address: string; username: string; password: string }) => createSaltMaster(env, v), {
     invalidate: [assetKeys.saltMasters(env)],
@@ -103,24 +139,26 @@ function SaltMastersTab({ env }: { env: string }) {
   });
 
   const del = useAction((id: number) => deleteSaltMaster(env, id), {
-    invalidate: [assetKeys.saltMasters(env), assetKeys.saltBindings(env)],
+    invalidate: [assetKeys.saltMasters(env), assetKeys.saltBindings(env), assetKeys.saltFiles(env), assetKeys.hosts(env)],
     success: M.removed,
   });
 
   // 1280 宽时右栏约 730：账号默认收起
   const cols: Column<SaltMaster>[] = [
     { key: "ep", title: M.cols.endpoint, ellipsis: true, render: (_, r) => <Mono>{r.endpoint}</Mono> },
-    { key: "addr", title: M.cols.address, width: 132, render: (_, r) => <Mono>{r.address}</Mono> },
+    { key: "addr", title: M.cols.address, width: 120, render: (_, r) => <Mono>{r.address}</Mono> },
     { key: "user", title: M.cols.user, width: 120, defaultHidden: true, render: (_, r) => r.username },
-    { key: "st", title: M.cols.status, width: 112, render: (_, r) => <Status domain="saltMaster" value={r.running || r.status} /> },
+    { key: "st", title: M.cols.status, width: 96, render: (_, r) => <Status domain="saltMaster" value={r.running || r.status} /> },
     { key: "upd", title: M.cols.updated, width: TIME_WIDTH, render: (_, r) => <Time value={r.updatedAt} /> },
     {
       key: "ops",
       title: M.cols.actions,
-      width: 88,
+      width: 160,
       render: (_, r) => (
           <RowActions
             actions={[
+              { key: "edit", label: MESSAGES.edit, onClick: () => choose({ item: r, mode: "edit" }) },
+              { key: "scan", label: MESSAGES.scan, onClick: () => choose({ item: r, mode: "scan" }) },
               {
                 key: "del",
                 label: M.remove,
@@ -131,7 +169,7 @@ function SaltMastersTab({ env }: { env: string }) {
                     content: M.removeBody,
                     okText: M.remove,
                     danger: true,
-                    onOk: () => del.mutateAsync(r.id),
+                    onOk: async () => { if (allowed()) await del.mutateAsync(r.id); },
                   }),
               },
             ]}
@@ -161,8 +199,10 @@ function SaltMastersTab({ env }: { env: string }) {
         query={masters}
         empty={{ title: M.empty, description: M.emptyDesc }}
       />
-      <FormDrawer open={open} size={480} title={M.addTitle} submitText={M.add} submitting={add.isPending} onClose={() => setOpen(false)} onSubmit={() => void form.validateFields().then((v) => add.mutate(v))}>
-        <Form form={form} layout="vertical">
+      {action && canWrite && <SaltAccess env={env} need="manage">{access =>
+        <MasterActions action={action} access={access} close={() => choose(undefined)} />}</SaltAccess>}
+      <FormDrawer open={open && canWrite} size={480} title={M.addTitle} submitText={M.add} submitting={add.isPending} onClose={() => setOpen(false)} onSubmit={() => form.submit()}>
+        <Form form={form} layout="vertical" onFinish={(v) => { if (allowed()) add.mutate(v); }}>
           {!!add.error && <Notice type="error">{errorText(add.error)}</Notice>}
           <Form.Item name="endpoint" label={M.endpoint} extra={M.endpointHelp} rules={[{ required: true }]}>
             <Input />
@@ -184,15 +224,23 @@ function SaltMastersTab({ env }: { env: string }) {
 
 function SaltBindingsTab({ env }: { env: string }) {
   const B = S.bindings;
-  const perms = usePermissions(env);
   const confirm = useConfirm();
-  const canWrite = perms.has("node.agent:write") || perms.has("cmdb.asset:write");
+  const { canWrite, allowed, canReadHosts, canInspect: inspect } = useSaltWrite(env);
+  const canBind = canWrite && canReadHosts;
+  const [reply, showReply] = useState(false);
   const bindings = useSaltBindings(env);
   const masters = useSaltMasters(env);
-  const hosts = useHosts(env);
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<SaltBinding | null>(null);
+  const hosts = useHosts(env, canBind && open);
   const [form] = Form.useForm<{ assetId: string; masterId: number; minionId: string }>();
+
+  useEffect(() => {
+    if (!canBind && open) {
+      setOpen(false);
+      setEditing(null);
+    }
+  }, [canBind, open]);
 
   useEffect(() => {
     if (!open) return;
@@ -211,7 +259,7 @@ function SaltBindingsTab({ env }: { env: string }) {
       });
     },
     {
-      invalidate: [assetKeys.saltBindings(env), assetKeys.hosts(env)],
+      invalidate: [assetKeys.saltBindings(env), assetKeys.saltFiles(env), assetKeys.hosts(env)],
       success: B.saved,
       form,
       errorToast: false,
@@ -223,7 +271,7 @@ function SaltBindingsTab({ env }: { env: string }) {
   );
 
   const del = useAction((assetId: string) => deleteSaltBinding(env, assetId), {
-    invalidate: [assetKeys.saltBindings(env), assetKeys.hosts(env)],
+    invalidate: [assetKeys.saltBindings(env), assetKeys.saltFiles(env), assetKeys.hosts(env)],
     success: B.removed,
   });
 
@@ -245,7 +293,7 @@ function SaltBindingsTab({ env }: { env: string }) {
       render: (_, r) => (
           <RowActions
             actions={[
-              { key: "edit", label: B.edit, onClick: () => { setEditing(r); setOpen(true); } },
+              canBind && { key: "edit", label: B.edit, onClick: () => { setEditing(r); setOpen(true); } },
               {
                 key: "del",
                 label: B.remove,
@@ -256,7 +304,7 @@ function SaltBindingsTab({ env }: { env: string }) {
                     content: B.removeBody,
                     okText: B.remove,
                     danger: true,
-                    onOk: () => del.mutateAsync(r.assetId),
+                    onOk: async () => { if (allowed()) await del.mutateAsync(r.assetId); },
                   }),
               },
             ]}
@@ -275,13 +323,15 @@ function SaltBindingsTab({ env }: { env: string }) {
           updatedAt: bindings.dataUpdatedAt || undefined,
           onRefresh: () => void bindings.refetch(),
           refreshing: bindings.isFetching,
-          actions: canWrite && (
+          actions: <Flex gap={8}>
+            {inspect && <Button disabled={!bindings.data?.length || !!bindings.error} onClick={() => showReply(true)}>{MESSAGES.reply}</Button>}
+            {canBind && (
             <Tooltip title={noMasters ? B.noMasters : undefined}>
               <Button type="primary" icon={<Plus size={16} aria-hidden />} disabled={noMasters} onClick={() => { setEditing(null); setOpen(true); }}>
                 {B.add}
               </Button>
-            </Tooltip>
-          ),
+            </Tooltip>)}
+          </Flex>,
         }}
         rowKey={(r) => r.assetId}
         columns={canWrite ? cols : cols.filter((c) => c.key !== "ops")}
@@ -289,16 +339,17 @@ function SaltBindingsTab({ env }: { env: string }) {
         query={bindings}
         empty={{ title: B.empty, description: B.emptyDesc }}
       />
-      <FormDrawer open={open} size={480} title={editing ? B.editTitle : B.addTitle} submitText={msg.common.save} submitting={save.isPending} onClose={() => { setOpen(false); setEditing(null); }} onSubmit={() => void form.validateFields().then((v) => save.mutate(v))}>
-        <Form form={form} layout="vertical">
+      {reply && inspect && <ReplyDrawer env={env} bindings={bindings.error ? [] : bindings.data ?? []} close={() => showReply(false)} />}
+      <FormDrawer open={open && canBind} size={480} title={editing ? B.editTitle : B.addTitle} submitText={msg.common.save} submitting={save.isPending} onClose={() => { setOpen(false); setEditing(null); }} onSubmit={() => form.submit()}>
+        <Form form={form} layout="vertical" onFinish={(v) => { if (allowed("cmdb.asset:read")) save.mutate(v); }}>
           {!!save.error && <Notice type="error">{errorText(save.error)}</Notice>}
           <Form.Item name="assetId" label={B.host} rules={[{ required: true }]}>
-            <Select showSearch optionFilterProp="label" disabled={!!editing} options={(hosts.data ?? []).filter((h) => h.lifecycleStatus !== "retired").map((h) => ({ value: h.id, label: `${h.hostName} (${h.address})` }))} />
+            <Select showSearch optionFilterProp="label" disabled={!!editing} options={(hosts.data ?? []).filter((h) => h.lifecycleStatus !== "retired" && !h.retiredAt && !h.goNodeId && h.channelType !== "agent").map((h) => ({ value: h.id, label: `${h.hostName} (${h.address})` }))} />
           </Form.Item>
           <Form.Item name="masterId" label={B.master} rules={[{ required: true }]}>
             <Select options={(masters.data ?? []).map((m) => ({ value: m.id, label: `${m.endpoint} (${m.address})` }))} />
           </Form.Item>
-          <Form.Item name="minionId" label={B.minion} extra={B.minionHelp} rules={[{ required: true }]}>
+          <Form.Item name="minionId" label={B.minion} extra={B.minionHelp} rules={[{ required: true }, { pattern: /^[A-Za-z0-9._-]{1,128}$/, message: I.invalidMinion }]}>
             <Input />
           </Form.Item>
         </Form>
@@ -309,26 +360,43 @@ function SaltBindingsTab({ env }: { env: string }) {
 
 function SaltFilesTab({ env }: { env: string }) {
   const F = S.files;
-  const perms = usePermissions(env);
   const confirm = useConfirm();
-  const canWrite = perms.has("node.agent:write") || perms.has("cmdb.asset:write");
+  const { canWrite, allowed, canReadHosts, canInspect: inspect } = useSaltWrite(env);
   const files = useSaltFiles(env);
   const bindings = useSaltBindings(env);
   const [open, setOpen] = useState(false);
   const [form] = Form.useForm<{ assetId: string; source: string; destination: string; sha256: string }>();
 
-  const hostByAsset = new Map((bindings.data ?? []).map((b) => [b.assetId, b.hostName]));
-
-  const save = useAction((v: { assetId: string; source: string; destination: string; sha256: string }) => saveSaltFile(env, v), {
-    invalidate: [assetKeys.saltFiles(env)],
-    success: F.saved,
-    form,
-    errorToast: false,
-    onSuccess: () => {
+  useEffect(() => {
+    if (!canWrite && open) {
       form.resetFields();
       setOpen(false);
+    }
+  }, [canWrite, form, open]);
+
+  const manage = canWrite && canReadHosts;
+  const actions = useFileActions(env, files.error ? [] : files.data ?? [], bindings.error ? [] : bindings.data ?? [], manage, inspect);
+  const hostByAsset = new Map((bindings.data ?? []).map((b) => [b.assetId, b.hostName]));
+
+  const save = useAction(
+    (v: { assetId: string; source: string; destination: string; sha256: string }) =>
+      saveSaltFile(env, {
+        assetId: v.assetId,
+        source: v.source.trim(),
+        destination: v.destination.trim(),
+        sha256: v.sha256.trim().toLowerCase(),
+      }),
+    {
+      invalidate: [assetKeys.saltFiles(env)],
+      success: F.saved,
+      form,
+      errorToast: false,
+      onSuccess: () => {
+        form.resetFields();
+        setOpen(false);
+      },
     },
-  });
+  );
 
   const del = useAction((r: SaltFileRule) => deleteSaltFile(env, r.assetId, r.ruleVersion), {
     invalidate: [assetKeys.saltFiles(env)],
@@ -337,19 +405,30 @@ function SaltFilesTab({ env }: { env: string }) {
 
   // 规则版本默认收起（1280 宽时右栏约 730）；路径单行省略，悬停看全文
   const cols: Column<SaltFileRule>[] = [
-    { key: "host", title: F.cols.host, width: 140, ellipsis: true, render: (_, r) => <span className={s.strong}>{hostByAsset.get(r.assetId) ?? r.assetId}</span> },
+    {
+      key: "host",
+      title: F.cols.host,
+      width: 116,
+      ellipsis: true,
+      render: (_, r) => {
+        const hostName = hostByAsset.get(r.assetId);
+        return <span className={s.strong} title={hostName ? undefined : r.assetId}>{hostName ?? I.unmatchedHost}</span>;
+      },
+    },
     { key: "src", title: F.cols.source, ellipsis: true, render: (_, r) => <span title={r.source}><Mono>{r.source}</Mono></span> },
     { key: "dst", title: F.cols.destination, ellipsis: true, render: (_, r) => <span title={r.destination}><Mono>{r.destination}</Mono></span> },
-    { key: "sha", title: F.cols.sha256, width: 120, render: (_, r) => <span title={r.sha256}><Mono>{r.sha256.slice(0, 12)}</Mono></span> },
+    { key: "sha", title: F.cols.sha256, width: 114, defaultHidden: true, render: (_, r) => <span title={r.sha256}><Mono>{r.sha256.slice(0, 12)}</Mono></span> },
     { key: "ver", title: F.cols.version, width: 100, defaultHidden: true, render: (_, r) => r.ruleVersion },
     {
       key: "ops",
       title: F.cols.actions,
-      width: 80,
+      width: manage && inspect ? 232 : inspect || manage ? 140 : 80,
       render: (_, r) => (
           <RowActions
             actions={[
-              {
+              manage && { key: "dispatch", label: MESSAGES.dispatch, onClick: () => actions.dispatch(r) },
+              inspect && { key: "check", label: MESSAGES.check, onClick: () => actions.check(r) },
+              canWrite && {
                 key: "del",
                 label: F.remove,
                 danger: true,
@@ -359,7 +438,7 @@ function SaltFilesTab({ env }: { env: string }) {
                     content: F.removeBody,
                     okText: F.remove,
                     danger: true,
-                    onOk: () => del.mutateAsync(r),
+                    onOk: async () => { if (allowed()) await del.mutateAsync(r); },
                   }),
               },
             ]}
@@ -378,34 +457,41 @@ function SaltFilesTab({ env }: { env: string }) {
           updatedAt: files.dataUpdatedAt || undefined,
           onRefresh: () => void files.refetch(),
           refreshing: files.isFetching,
-          actions: canWrite && (
+          actions: <Flex gap={8}>
+            {actions.lookup}
+            {canWrite && (
             <Tooltip title={noBindings ? S.bindings.empty : undefined}>
               <Button type="primary" icon={<Plus size={16} aria-hidden />} disabled={noBindings} onClick={() => setOpen(true)}>
                 {F.add}
               </Button>
-            </Tooltip>
-          ),
+            </Tooltip>)}
+          </Flex>,
         }}
         rowKey={(r) => `${r.assetId}:${r.ruleVersion}`}
-        columns={canWrite ? cols : cols.filter((c) => c.key !== "ops")}
-        data={files.data ?? []}
+        columns={canWrite || inspect ? cols : cols.filter((c) => c.key !== "ops")}
+        data={files.error ? [] : files.data ?? []}
         query={files}
         empty={{ title: F.empty, description: F.hostHelp }}
       />
-      <FormDrawer open={open} size={480} title={F.addTitle} submitText={msg.common.save} submitting={save.isPending} onClose={() => setOpen(false)} onSubmit={() => void form.validateFields().then((v) => save.mutate(v))}>
-        <Form form={form} layout="vertical">
+      {actions.panels}
+      <FormDrawer open={open && canWrite} size={480} title={F.addTitle} submitText={msg.common.save} submitting={save.isPending} onClose={() => setOpen(false)} onSubmit={() => form.submit()}>
+        <Form form={form} layout="vertical" onFinish={(v) => { if (allowed()) save.mutate(v); }}>
           {!!save.error && <Notice type="error">{errorText(save.error)}</Notice>}
           <Form.Item name="assetId" label={F.host} extra={F.hostHelp} rules={[{ required: true }]}>
             <Select showSearch optionFilterProp="label" options={(bindings.data ?? []).map((b) => ({ value: b.assetId, label: `${b.hostName} (${b.minionId})` }))} />
           </Form.Item>
-          <Form.Item name="source" label={F.source} rules={[{ required: true }]}>
-            <Input />
+          <Form.Item
+            name="source"
+            label={F.source}
+            rules={[{ required: true, validator: (_, v: string) => (isValidSaltFilePath(v ?? "", "salt://file/") ? Promise.resolve() : Promise.reject(new Error(I.invalidSource))) }]}
+          >
+            <Input placeholder="salt://file/" />
           </Form.Item>
           <Form.Item
             name="destination"
             label={F.destination}
             extra={F.pathHelp}
-            rules={[{ required: true, validator: (_, v: string) => ((v ?? "").startsWith("/opt/hiops/files/") ? Promise.resolve() : Promise.reject(new Error(F.invalidPath))) }]}
+            rules={[{ required: true, validator: (_, v: string) => (isValidSaltFilePath(v ?? "", "/opt/hiops/files/") ? Promise.resolve() : Promise.reject(new Error(I.invalidManagedPath))) }]}
           >
             <Input placeholder="/opt/hiops/files/" />
           </Form.Item>
@@ -482,11 +568,14 @@ export function NodesInspectionSection({ env }: { env: string }) {
 }
 
 function InspectionPage({ env, actor, subject }: { env: string; actor: string; subject?: string }) {
+  const nav = useNavigation(env);
   const inspect = useInspection(env, actor, subject);
   const [open, setOpen] = useState(false);
+  const canStartHosts = canInspectHosts(nav.data, env);
   return (
     <>
-      <HostInspection env={env} allowed={inspect.allowed} overview={<Button onClick={() => setOpen(true)}>{H.overview}</Button>} />
+      <HostInspection env={env} allowed={inspect.hostAllowed} canStart={canStartHosts} canDispatch={hasNodeAccess(nav.data, env, "node.salt:write")}
+        overview={<Button onClick={() => setOpen(true)}>{H.overview}</Button>} />
       <FormDrawer open={open} readOnly size={720} title={H.overview} onClose={() => setOpen(false)} onSubmit={() => setOpen(false)}>
         <Overview inspect={inspect} />
       </FormDrawer>

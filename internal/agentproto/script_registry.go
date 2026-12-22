@@ -371,3 +371,20 @@ func canonicalScriptRegistryPayload(reg SignedScriptRegistry) ([]byte, error) {
 	}
 	return json.Marshal(reg)
 }
+
+// ScriptRegistryETag names a registry's content for conditional fetches (N-04):
+// the same scripts, revocations, revision and key version give the same tag,
+// whatever time the bundle was signed.
+func ScriptRegistryETag(b *SignedScriptRegistry) string {
+	if b == nil {
+		return ""
+	}
+	c := *b
+	c.IssuedAt, c.Signature = time.Time{}, ""
+	raw, err := json.Marshal(c)
+	if err != nil {
+		return ""
+	}
+	sum := sha256.Sum256(raw)
+	return `"` + hex.EncodeToString(sum[:16]) + `"`
+}

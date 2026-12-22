@@ -173,14 +173,14 @@ func isReleaseFeedRevokedError(err error) bool {
 }
 
 // An authorization check and its event batch share one snapshot; a stream revalidates its credential on every batch.
-func (s *Service) ReleaseFeed(ctx context.Context, project, release, session string, after int64) ([]releaseEvent, int64, error) {
+func (s *Service) ReleaseFeed(ctx context.Context, project, release, session string, after int64) ([]ReleaseEvent, int64, error) {
 	return s.releaseFeed(ctx, project, release, releaseEventCredential{
 		Kind:   releaseEventAuthSession,
 		Digest: session,
 	}, after)
 }
 
-func (s *Service) releaseFeed(ctx context.Context, project, release string, cred releaseEventCredential, after int64) ([]releaseEvent, int64, error) {
+func (s *Service) releaseFeed(ctx context.Context, project, release string, cred releaseEventCredential, after int64) ([]ReleaseEvent, int64, error) {
 	tx, e := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if e != nil {
 		return nil, 0, e
@@ -210,9 +210,9 @@ func (s *Service) releaseFeed(ctx context.Context, project, release string, cred
 	if e != nil {
 		return nil, 0, e
 	}
-	out := []releaseEvent{}
+	out := []ReleaseEvent{}
 	for rows.Next() {
-		var v releaseEvent
+		var v ReleaseEvent
 		if e = rows.Scan(&v.Seq, &v.TaskID, &v.NodeID, &v.Kind, &v.Status, &v.Progress, &v.Message, &v.CreatedAt); e != nil {
 			break
 		}

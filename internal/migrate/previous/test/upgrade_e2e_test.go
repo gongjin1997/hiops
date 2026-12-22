@@ -357,18 +357,60 @@ VALUES ('1.0.0', 'init.sql', 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 		t.Fatalf("expected legacy target table sql_version removed, exists=%t err=%v", oldTargetExists, err)
 	}
 
-	// Verify JSON & HTML report files exist and parse cleanly.
-	if rawJSON, err := os.ReadFile(rep.JSONReportPath); err != nil || !json.Valid(rawJSON) {
-		t.Fatalf("invalid JSON report %s: %v", rep.JSONReportPath, err)
+	// The persisted reports must contain the verification step, not just the preceding seven.
+	checkReports := func(got *previous.Report) {
+		t.Helper()
+		raw, err := os.ReadFile(got.JSONReportPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var disk previous.Report
+		if err := json.Unmarshal(raw, &disk); err != nil {
+			t.Fatal(err)
+		}
+		if len(disk.Steps) != 8 || len(got.Steps) != 8 || disk.RunID != got.RunID || !disk.FinishedAt.Equal(got.FinishedAt) || !disk.Verification.Passed {
+			t.Fatalf("persisted report: steps=%d, want 8 with matching run and finish time", len(disk.Steps))
+		}
+		html, err := os.ReadFile(got.HTMLReportPath)
+		if err != nil || !strings.Contains(string(html), got.RunID) {
+			t.Fatalf("invalid HTML report: %v", err)
+		}
+		for i, step := range got.Steps {
+			summary, err := json.Marshal(step.Summary)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var matches bool
+			err = db.QueryRowContext(ctx, `SELECT EXISTS (
+ SELECT 1 FROM upgrade_migration_checkpoints WHERE run_id=$1 AND step=$2
+ AND status='completed' AND duration_ms=$3 AND summary=$4::jsonb)`,
+				got.RunID, step.Step, step.DurationMs, string(summary)).Scan(&matches)
+			if err != nil || !matches {
+				t.Fatalf("database checkpoint %s does not match the report: %v", step.Step, err)
+			}
+			saved := disk.Steps[i]
+			row := fmt.Sprintf("<tr><td>%s</td><td>completed</td><td>%d</td><td>%t</td></tr>", step.Step, step.DurationMs, step.Resumed)
+			if saved.Step != step.Step || saved.Status != "completed" || saved.DurationMs != step.DurationMs || saved.Resumed != step.Resumed || strings.Count(string(html), row) != 1 {
+				t.Fatalf("step %d differs in persisted reports", i+1)
+			}
+		}
+		last := disk.Steps[7]
+		if last.Step != "8_verify_and_report" || last.Resumed || last.Summary["passed"] != true {
+			t.Fatal("verification is missing or stale")
+		}
 	}
-	if rawHTML, err := os.ReadFile(rep.HTMLReportPath); err != nil || !strings.Contains(string(rawHTML), rep.RunID) {
-		t.Fatalf("invalid HTML report %s: %v", rep.HTMLReportPath, err)
-	}
+	checkReports(rep)
 
 	// Verify platform audit event recorded.
 	var auditCnt int
 	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM audit_platform_logs WHERE action='system.upgrade.from_previous' AND resource_id=$1`, rep.RunID).Scan(&auditCnt); err != nil || auditCnt != 1 {
 		t.Fatalf("expected signed platform audit for upgrade run, got cnt=%d err=%v", auditCnt, err)
+	}
+
+	// Previous builds had no database record for the export. A resume must
+	// restore it from the file without exporting already removed data again.
+	if _, err := db.ExecContext(ctx, `DELETE FROM upgrade_migration_checkpoints WHERE run_id=$1 AND step=$2`, rep.RunID, rep.Steps[0].Step); err != nil {
+		t.Fatal(err)
 	}
 
 	// Phase C: Idempotent re-run must succeed cleanly.
@@ -383,6 +425,8 @@ VALUES ('1.0.0', 'init.sql', 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 	if err != nil || !rep2.Verification.Passed {
 		t.Fatalf("idempotent re-run failed: err=%v verification=%+v", err, rep2.Verification)
 	}
+
+	checkReports(rep2)
 
 	// Phase D: Boot full app.Server on the upgraded DB and verify /api/v1/system/upgrade-leftovers!
 	srv, err := app.New(ctx, db, app.Options{
@@ -430,7 +474,7 @@ VALUES ('1.0.0', 'init.sql', 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 		return ""
 	}
 	chBody, _ := json.Marshal(map[string]string{"current": resetPass, "new": "UpgradedAdmin-NewPass!2026"})
-	chReq, err := http.NewRequest(http.MethodPost, ts.URL+"/api/v1/account/password", strings.NewReader(string(chBody)))
+	chReq, err := http.NewRequest(http.MethodPost, ts.URL+"/api/v1/me/password", strings.NewReader(string(chBody)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -442,7 +486,7 @@ VALUES ('1.0.0', 'init.sql', 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 	}
 	chResp.Body.Close()
 	if chResp.StatusCode != http.StatusOK {
-		t.Fatalf("POST /api/v1/account/password status=%d", chResp.StatusCode)
+		t.Fatalf("POST /api/v1/me/password status=%d", chResp.StatusCode)
 	}
 	// Password change revokes prior sessions (P4-02); log in again with the new password.
 	loginBody2, _ := json.Marshal(map[string]string{"username": "sample_admin", "password": "UpgradedAdmin-NewPass!2026"})

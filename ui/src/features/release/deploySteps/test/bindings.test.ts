@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 import type { FlowTemplateRow, ScheduleInput, ScheduleRecord } from "../../api";
-import { effective, graphOK, receipt, sameSteps, schedulable, type Binding } from "../model";
+import { effective, graphOK, issue, receipt, sameSteps, schedulable, type Binding } from "../model";
 import { inputs, sources, validRelease } from "../catalog";
 
 const release = { name: "发布示例", application: "demo", environment: "staging", artifactId: "pkg",
@@ -22,6 +22,11 @@ it("按原步骤键覆盖，其他字段及另一个步骤继承。仅在模板�
 it.each([{ nodeIds: [] }, { nodeIds: ids(1001) }, { nodeIds: ["n1", "n1"] }, { artifactId: " " }, { configVersionId: "" },
   { packageFormat: "executable" }, { maxConcurrentDownloads: 3 }, { params: {} }, {}])("拒绝空值、重复、超限和未声明覆盖 %#", bad => {
   expect(() => effective(template, { first: bad as Binding })).toThrow();
+});
+it("发布名称和配置版本选填（R-10），留空的模板步骤也能进入定时", () => {
+  expect(issue({ ...release, name: "", configVersionId: "" })).toBeUndefined();
+  const loose = { ...template, spec: { name: "示例", steps: steps.map(s => s.release ? { ...s, release: { ...release, name: "", configVersionId: "" } } : s) } };
+  expect(effective(loose, {}).map(r => r.release.configVersionId)).toEqual(["", ""]);
 });
 it.each(["missing", "gate"])("非部署步骤 %s 不接受绑定", key => {
   expect(() => effective(template, { [key]: { artifactId: "new" } })).toThrow();

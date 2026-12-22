@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"hiops/internal/environment"
 	"hiops/internal/execution"
 	"hiops/internal/flow"
 	"hiops/internal/httpx"
@@ -21,10 +22,10 @@ import (
 
 // Service provides unified execution record listing and detail views across all five execution engines (方案 6.7).
 type Service struct {
-	Trends                TrendService
-	DB                    *sql.DB
-	Routes                *httpx.RouteRegistry
-	LegacyAPIV1Prefix     string
+	Trends TrendService
+	DB     *sql.DB
+	Routes *httpx.RouteRegistry
+
 	ProjectAuth           func(w http.ResponseWriter, r *http.Request, minRole string) (httpx.Actor, bool)
 	ReadJobDetail         func(context.Context, *sql.Tx, string) (execution.RecordDetail, error)
 	ReadStackDetail       func(context.Context, *sql.Tx, string) (execution.RecordDetail, error)
@@ -129,6 +130,66 @@ type ExecutionRecordView struct {
 	FinishedAt  *time.Time `json:"finishedAt,omitempty"`
 }
 
+func isBareDate(raw string) bool {
+	return len(raw) == len("2006-01-02") && raw[4] == '-' && raw[7] == '-'
+}
+
+func resolveExecutionTimezone(ctx context.Context, db *sql.DB, raw string) (*time.Location, bool, error) {
+	raw = strings.TrimSpace(raw)
+	if raw != "" {
+		if len(raw) > 128 {
+			return nil, true, nil
+		}
+		loc, err := time.LoadLocation(raw)
+		if err != nil {
+			return nil, true, nil
+		}
+		return loc, false, nil
+	}
+	if db != nil {
+		site, err := environment.LoadSiteSettings(ctx, db)
+		if err != nil {
+			return nil, false, err
+		}
+		zone := strings.TrimSpace(site.Timezone)
+		if zone != "" && len(zone) <= 128 {
+			if loc, loadErr := time.LoadLocation(zone); loadErr == nil {
+				return loc, false, nil
+			}
+		}
+	}
+	loc, err := time.LoadLocation(environment.DefaultSiteTimezone)
+	if err != nil {
+		return nil, false, err
+	}
+	return loc, false, nil
+}
+
+// parseExecutionQueryTime parses HTTP query bounds (from/to). Bare YYYY-MM-DD
+// dates align to the resolved site (or explicit timezone) calendar day,
+// including 23h/25h DST transitions; RFC3339 with offset and legacy timestamps
+// keep their exact parsing behavior.
+func parseExecutionQueryTime(raw string, endOfDay bool, loc *time.Location) (time.Time, bool) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return time.Time{}, false
+	}
+	if isBareDate(raw) {
+		d, err := time.Parse("2006-01-02", raw)
+		if err != nil {
+			return time.Time{}, false
+		}
+		if loc == nil {
+			loc = time.UTC
+		}
+		if endOfDay {
+			return time.Date(d.Year(), d.Month(), d.Day()+1, 0, 0, 0, 0, loc).Add(-time.Nanosecond).UTC(), true
+		}
+		return time.Date(d.Year(), d.Month(), d.Day(), 0, 0, 0, 0, loc).UTC(), true
+	}
+	return parseExecutionTime(raw)
+}
+
 func parseExecutionTime(raw string) (time.Time, bool) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
@@ -148,7 +209,7 @@ func parseExecutionTime(raw string) (time.Time, bool) {
 }
 
 func (s Service) RegisterRoutes(m *http.ServeMux) {
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
 		Method:     http.MethodGet,
 		Pattern:    "/environments/{project}/executions",
 		Permission: perm.PermOpsRecordRead,
@@ -157,7 +218,7 @@ func (s Service) RegisterRoutes(m *http.ServeMux) {
 		Tag:        "ops",
 		Summary:    "查询统一执行记录列表",
 	}, s.listUnifiedExecutions)
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
 		Method:     http.MethodGet,
 		Pattern:    "/environments/{project}/executions/{type}/{id}",
 		Permission: perm.PermOpsRecordRead,
@@ -234,23 +295,37 @@ func (s Service) listUnifiedExecutions(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	rawFrom := strings.TrimSpace(q.Get("from"))
+	rawTo := strings.TrimSpace(q.Get("to"))
+	rawZone := strings.TrimSpace(q.Get("timezone"))
+	var dateLoc *time.Location
+	if rawZone != "" || isBareDate(rawFrom) || isBareDate(rawTo) {
+		loc, invalidZone, err := resolveExecutionTimezone(ctx, s.DB, rawZone)
+		if invalidZone {
+			httpx.Fail(w, http.StatusBadRequest, "时区无效")
+			return
+		}
+		if err != nil {
+			httpx.InternalError(w, err)
+			return
+		}
+		dateLoc = loc
+	}
+
 	var fromTime, toTime *time.Time
-	if rawFrom := strings.TrimSpace(q.Get("from")); rawFrom != "" {
-		t, ok := parseExecutionTime(rawFrom)
+	if rawFrom != "" {
+		t, ok := parseExecutionQueryTime(rawFrom, false, dateLoc)
 		if !ok {
 			httpx.Fail(w, http.StatusBadRequest, "开始时间格式无效")
 			return
 		}
 		fromTime = &t
 	}
-	if rawTo := strings.TrimSpace(q.Get("to")); rawTo != "" {
-		t, ok := parseExecutionTime(rawTo)
+	if rawTo != "" {
+		t, ok := parseExecutionQueryTime(rawTo, true, dateLoc)
 		if !ok {
 			httpx.Fail(w, http.StatusBadRequest, "结束时间格式无效")
 			return
-		}
-		if len(rawTo) == len("2006-01-02") {
-			t = t.Add(24*time.Hour - time.Nanosecond)
 		}
 		toTime = &t
 	}

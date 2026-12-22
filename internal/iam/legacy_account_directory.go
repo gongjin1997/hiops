@@ -21,12 +21,6 @@ CREATE FUNCTION ` + store.LegacyTablePrefix + `account_number() RETURNS trigger 
  INSERT INTO ` + store.LegacyTablePrefix + `account_directory(user_id) VALUES(NEW.id); RETURN NEW; END $$;
 CREATE TRIGGER give_` + store.LegacyTablePrefix + `account_number AFTER INSERT ON users FOR EACH ROW EXECUTE FUNCTION ` + store.LegacyTablePrefix + `account_number();`
 
-func (s *Service) RegisterAccountDirectory(mux *http.ServeMux) {
-	for _, method := range []string{"GET", "POST", "PUT", "DELETE"} {
-		mux.HandleFunc(method+" "+s.OriginalSystemPrefix+"/usermanager", s.AccountDirectory)
-	}
-}
-
 const directoryProjection = `jsonb_build_object('userInfoId',u.account_number,'userUuid',u.id,'userId',u.id,'userRoleId',u.account_number,'w3Account',u.username,'name',u.name,'enabled',u.account_status<>'disabled',
  'department',u.department,'description',u.description,'status',u.account_status,'createdDate',to_char(u.created_at,'YYYY-MM-DD HH24:MI:SS'),'lastUpdatedDate',to_char(u.updated_at,'YYYY-MM-DD HH24:MI:SS'))`
 const directorySource = " FROM iam_users u WHERE u.id<>'demo-user'"

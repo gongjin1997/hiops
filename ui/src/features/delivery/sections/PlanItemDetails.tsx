@@ -1,6 +1,8 @@
 import { msg } from "@/i18n";
 import type { PlanRow } from "../util";
 import M from "./planItemMessages.json";
+import L from "../planMessages.json";
+import { resourceSummary } from "../specFields";
 import { CopyText, DescriptionList, Mono, rowExpansion, type DataTableProps, type DescItem } from "@/foundation";
 
 const valueOf = (v?: string) => (typeof v === "string" ? v.trim() : "");
@@ -37,6 +39,10 @@ function PlanItemDetails({ row, extra = [] }: { row: PlanRow; extra?: DescItem[]
             label: M.renderDigest,
             value: nonContainer ? missing(false) : render ? <CopyText value={render} /> : missing(),
           },
+          { label: L.productVersion, value: row.toVersion || missing() },
+          { label: L.snapshotReplicas, value: row.replicas || missing() },
+          { label: L.snapshot, value: resourceSummary(row.spec) || missing() },
+          { label: L.total, value: resourceSummary(row.spec, row.replicas) || missing() },
           ...extra,
         ]}
       />

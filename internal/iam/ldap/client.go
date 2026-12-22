@@ -22,11 +22,13 @@ import (
 
 // Identity carries normalized user attributes from an external identity provider.
 type Identity struct {
-	Subject  string
-	Username string
-	Name     string
-	Email    string
-	Groups   []string
+	Subject          string
+	Username         string
+	ExplicitUsername bool
+	Name             string
+	Email            string
+	EmailVerified    bool
+	Groups           []string
 }
 
 type releaseError = httpx.ReleaseError
@@ -188,11 +190,13 @@ func AuthenticateLDAP(ctx context.Context, cfg LDAPConfig, username, password st
 	}
 	resolvedUser := firstAttr(uAttr, username)
 	return Identity{
-		Subject:  userDN,
-		Username: resolvedUser,
-		Name:     firstAttr(nAttr, resolvedUser),
-		Email:    firstAttr(eAttr, ""),
-		Groups:   allAttr(gAttr),
+		Subject:          userDN,
+		Username:         resolvedUser,
+		ExplicitUsername: true,
+		Name:             firstAttr(nAttr, resolvedUser),
+		Email:            firstAttr(eAttr, ""),
+		EmailVerified:    true,
+		Groups:           allAttr(gAttr),
 	}, nil
 }
 

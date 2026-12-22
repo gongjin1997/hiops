@@ -47,7 +47,13 @@ type auditCursor struct {
 	Scope   string    `json:"scope"`
 }
 
-func (f auditFilter) next(project string, actor httpx.Actor, at time.Time, id int64) string {
+// A first-page cursor carries the same upper bound and scope as a continuation,
+// but no row anchor. Reusing it for export also recomputes the bounded total.
+func (c auditCursor) valid() bool {
+	return c.UpperID > 0 && c.ID >= 0 && c.ID <= c.UpperID && (c.ID == 0) == c.At.IsZero()
+}
+
+func (f auditFilter) cursor(project string, actor httpx.Actor, at time.Time, id int64) string {
 	c := auditCursor{At: at.UTC(), ID: id, UpperID: f.UpperID}
 	raw, _ := json.Marshal([]any{"audit-logs", project, actor.SubjectType, actor.ID, f.Actor, f.ActorType, f.ResourceType, f.ResourceID, f.Object, f.Action, f.Outcome, f.Query, f.From, f.To, c})
 	c.Scope = store.TokenDigest(string(raw))
@@ -124,18 +130,39 @@ func parseAuditFilter(w http.ResponseWriter, r *http.Request, project string, ac
 			f.Before = n
 		} else {
 			var c auditCursor
-			if project == "" || len(raw) > 1024 || httpx.DecodeCursor(raw, &c) != nil || c.At.IsZero() || c.ID <= 0 || c.ID > c.UpperID {
+			if project == "" || len(raw) > 1024 || httpx.DecodeCursor(raw, &c) != nil || !c.valid() {
 				httpx.Fail(w, 400, "审计游标无效")
 				return auditFilter{}, false
 			}
 			f.Before, f.BeforeAt, f.UpperID = c.ID, c.At, c.UpperID
-			if f.next(project, actor, c.At, c.ID) != raw {
+			if f.cursor(project, actor, c.At, c.ID) != raw {
 				httpx.Fail(w, 400, "审计游标无效")
 				return auditFilter{}, false
 			}
 		}
 	}
 	return f, true
+}
+
+// Some imported events predate write-side redaction. Only mutate the
+// decoded response, after verifying the original signed event.
+var auditKeySeparators = strings.NewReplacer("_", "", "-", "", ".", "", " ", "")
+
+func maskEnvDetail(value any) {
+	switch v := value.(type) {
+	case map[string]any:
+		for k, child := range v {
+			if isSensitiveLogKey(auditKeySeparators.Replace(k)) {
+				v[k] = "******"
+			} else {
+				maskEnvDetail(child)
+			}
+		}
+	case []any:
+		for _, child := range v {
+			maskEnvDetail(child)
+		}
+	}
 }
 
 func queryAuditTable(ctx context.Context, db *sql.DB, scope, projectID string, f auditFilter) ([]UnifiedAuditEntry, bool, int64, bool, error) {
@@ -191,7 +218,13 @@ func queryAuditTable(ctx context.Context, db *sql.DB, scope, projectID string, f
 		add("e.occurred_at <= ?", *f.To)
 	}
 	if f.Query != "" {
-		add("strpos(lower(e.action||' '||e.resource_type||' '||e.resource_id||' '||e.actor_id||' '||coalesce(e.actor_name,'')||' '||coalesce(u.name,'')||' '||e.detail::text), lower(?))>0", f.Query)
+		// Match the environment search box (actor, action, object). Counting
+		// matches against raw historical detail would reveal masked values.
+		fields := "e.action||' '||e.resource_type||' '||e.resource_id||' '||e.actor_id||' '||coalesce(e.actor_name,'')||' '||coalesce(u.name,'')"
+		if scope == "platform" {
+			fields += "||' '||e.detail::text"
+		}
+		add("strpos(lower("+fields+"), lower(?))>0", f.Query)
 	}
 
 	whereSQL := strings.Join(conds, " AND ")
@@ -244,6 +277,9 @@ func queryAuditTable(ctx context.Context, db *sql.DB, scope, projectID string, f
 		}
 		e.VerificationStatus = VerifyEntryStatus(scope, e)
 		e.Verified = e.VerificationStatus == VerifyStatusVerified
+		if scope == "environment" {
+			maskEnvDetail(e.Detail)
+		}
 		items = append(items, e)
 	}
 	if err = rows.Err(); err != nil {
@@ -318,9 +354,12 @@ func (s SearchService) ListEnvAuditLogs(w http.ResponseWriter, r *http.Request) 
 		"hasMore": hasMore,
 		"total":   total,
 	}
+	if f.UpperID > 0 {
+		resp["first"] = f.cursor(project, actor, time.Time{}, 0)
+	}
 	if hasMore && len(items) > 0 {
 		last := items[len(items)-1]
-		resp["next"] = f.next(project, actor, last.OccurredAt, last.ID)
+		resp["next"] = f.cursor(project, actor, last.OccurredAt, last.ID)
 	}
 	w.Header().Set("Cache-Control", "private, no-store")
 	if totalCapped {

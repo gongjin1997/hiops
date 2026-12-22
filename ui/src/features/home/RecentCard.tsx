@@ -5,6 +5,7 @@ import { Info } from "lucide-react";
 import { msg } from "@/i18n";
 import { useNavigation } from "@/lib/auth";
 import { envHref, useCurrentEnvironment } from "@/lib/env";
+import { useMedia } from "@/lib/compat/useMedia";
 import { isApiError } from "@/lib/request/errors";
 import { useRecentDeployments } from "./recentDeployments";
 import M from "./deploymentMessages.json";
@@ -42,6 +43,7 @@ export function RecentCard(props: Props) {
 
 function WithDeployments({ env, actor, canDelivery, children, all }: Props & { all: ReactNode }) {
   const [tab, setTab] = useState("projects");
+  const narrow = useMedia("(max-width: 1359px)");
   const active = !canDelivery || tab === "deployments";
   const current = useCurrentEnvironment();
   const query = useRecentDeployments(env, actor, current.env?.appId, active && !current.loading);
@@ -91,13 +93,19 @@ function WithDeployments({ env, actor, canDelivery, children, all }: Props & { a
           query={query}
           data={query.error ? undefined : query.data?.rows}
           columns={[
-            { key: "name", title: cols.name, render: (_, r) => <NameLink to={r.to}>{r.title}</NameLink> },
-            { key: "kind", title: M.kind, width: 120, dataIndex: "kind" },
-            { key: "service", title: cols.service, width: 120, dataIndex: "service" },
+            {
+              key: "name",
+              title: cols.name,
+              // 1280 宽下左栏内宽约 635，收窄前四列以完整保留开始时间并消除横向滚动；1366 及以上首列弹性占满余宽
+              ...(narrow ? { width: 128 } : {}),
+              render: (_, r) => <NameLink to={r.to}>{r.title}</NameLink>,
+            },
+            { key: "kind", title: M.kind, width: narrow ? 96 : 104, dataIndex: "kind" },
+            { key: "service", title: cols.service, width: narrow ? 92 : 116, ellipsis: true, dataIndex: "service" },
             {
               key: "status",
               title: cols.status,
-              width: 136,
+              width: narrow ? 100 : 116,
               render: (_, r) => <StatusDot tone={r.tone}>{r.label}</StatusDot>,
             },
             {

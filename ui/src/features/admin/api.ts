@@ -1,6 +1,7 @@
 // 系统管理分组的接口（只调用 /api/v1；类型逐项对照后端 Go 处理函数编写）。
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { api, apiUrl, enc, newIdempotencyKey, request, type Query } from "@/lib/request/client";
+import type { UpgradeLeftoverItem as Leftover, BusinessMetricsReport, EnvQueueBreakdown, PermissionCatalog, StatusReport } from "@/api/schema";
+import { api, apiUrl, enc, request, type Query } from "@/lib/request/client";
 import { directory } from "./deliveryFiles/model";
 import { envRoleToLevel, normalizeEnvRole } from "./util";
 import { rangeToQuery } from "@/foundation";
@@ -52,6 +53,8 @@ export interface SystemEnvironment {
   changeApprovalRequired: boolean;
   description: string;
   revision: number;
+  /** 安装时创建的环境，不能删除（P6-15）。旧服务不返回。 */
+  builtin?: boolean;
 }
 
 export interface SystemEnvironmentInput {
@@ -361,6 +364,7 @@ export interface SSOProviderView {
 type UpgradeVersionSource = "release" | "installation" | "runtime" | "unrecorded";
 
 interface UpgradeMetadata {
+  canceled?: boolean;
   recordKind?: "installation" | "upgrade";
   eventType?: "first_install" | "install" | "upgrade" | "rollback";
   productVersion?: string;
@@ -372,6 +376,8 @@ interface UpgradeMetadata {
 }
 
 export interface UpgradeHistoryItem extends UpgradeMetadata {
+  canCancel?: boolean;
+  canRetry?: boolean;
   id: string;
   version: string;
   status: string;
@@ -392,6 +398,10 @@ export interface UpgradeListResponse {
   currentDigest: string;
   candidateAvailable: boolean;
   candidateVersion: string;
+  candidateSchemaVersion?: number;
+  candidateBinaryDigest?: string;
+  candidateBundleDigest?: string;
+  candidateETag?: string;
   candidateMessage: string;
   unresolvedLeftovers: number;
   history: UpgradeHistoryItem[];
@@ -426,18 +436,9 @@ export interface UpgradeDetailResponse {
   }[];
 }
 
-export interface UpgradeLeftoverItem {
-  id: number;
-  migration: number;
-  category: string;
-  environmentId?: string;
-  source: string;
-  itemKey: string;
-  reason: string;
+export interface UpgradeLeftoverItem extends Leftover {
   recordedAt: string;
   resolvedAt?: string | null;
-  resolvedBy?: string;
-  resolutionNote?: string;
 }
 
 export interface UpgradeLeftoverListResponse {
@@ -451,6 +452,9 @@ export interface UpgradeLeftoverListResponse {
 export const adminKeys = {
   opLogs: (q: Query) => ["platform", "audit-logs", q] as const,
   envs: ["platform", "environments"] as const,
+  businessMetrics: ["platform", "metrics", "business"] as const,
+  scheduler: ["platform", "scheduler", "status"] as const,
+  permissionCatalog: ["platform", "permissions"] as const,
   env: (id: string) => ["platform", "environments", id] as const,
   envMembers: (id: string) => ["platform", "environments", id, "members"] as const,
   envSettings: (id: string) => ["platform", "environments", id, "settings"] as const,
@@ -470,7 +474,7 @@ export const adminKeys = {
   sso: ["platform", "sso"] as const,
   upgrades: ["platform", "upgrades"] as const,
   upgradeDetail: (id: string) => ["platform", "upgrades", id] as const,
-  leftovers: (includeResolved: boolean) => ["platform", "upgrade-leftovers", includeResolved] as const,
+  leftovers: (actorId: string) => ["platform", "upgrade-leftovers", actorId] as const,
 };
 
 /**
@@ -492,6 +496,39 @@ export function useSystemEnvironments() {
     queryKey: adminKeys.envs,
     queryFn: () => api.get<SystemEnvironment[]>("/system/environments"),
     placeholderData: keepPreviousData,
+  });
+}
+
+export type { BusinessMetricsReport, EnvQueueBreakdown };
+
+/** 各环境运行情况（P6-15）：平台跨环境业务指标，环境列表按环境标识取每行的队列计数。 */
+export function usePlatformBusinessMetrics(enabled: boolean) {
+  return useQuery({
+    queryKey: adminKeys.businessMetrics,
+    queryFn: ({ signal }) => api.get<BusinessMetricsReport>("/system/metrics/business", { signal }),
+    enabled,
+    staleTime: 15_000,
+    refetchInterval: 30_000,
+  });
+}
+
+/** 后台任务（P6-15）：每类调度任务的排队、执行中、待核对和最近失败，30 秒刷新。 */
+export function useSchedulerStatus() {
+  return useQuery({
+    queryKey: adminKeys.scheduler,
+    queryFn: ({ signal }) => api.get<StatusReport>("/system/scheduler/status", { signal }),
+    staleTime: 15_000,
+    refetchInterval: 30_000,
+  });
+}
+
+/** 级别说明（P6-15）：权限目录，每项带最低成员级别；目录随版本固定，不重复读。 */
+export function usePermissionCatalog(enabled: boolean) {
+  return useQuery({
+    queryKey: adminKeys.permissionCatalog,
+    queryFn: ({ signal }) => api.get<PermissionCatalog>("/system/permissions", { signal }),
+    enabled,
+    staleTime: Infinity,
   });
 }
 
@@ -521,11 +558,13 @@ export function useEnvMembers(id: string, owner: string, allowed: () => boolean)
   });
 }
 
-export function useEnvSettings(id: string) {
+export function useEnvSettings(id: string, scope?: string) {
+  const key = adminKeys.envSettings(id);
   return useQuery({
-    queryKey: adminKeys.envSettings(id),
-    queryFn: () => api.get<EnvSettingsView>(`/environments/${enc(id)}/settings`),
+    queryKey: scope ? [...key, scope] : key,
+    queryFn: ({ signal }) => api.get<EnvSettingsView>(`/environments/${enc(id)}/settings`, { signal }),
     enabled: !!id,
+    ...(scope && { staleTime: 0, gcTime: 0, retry: false, refetchOnMount: "always" as const }),
   });
 }
 
@@ -590,8 +629,10 @@ export function useAccountSessions(id: string) {
 export function useAdminTokens(ownerId?: string) {
   return useQuery({
     queryKey: adminKeys.tokens(ownerId),
-    queryFn: () => api.get<{ items: AdminTokenView[] }>("/system/tokens", { query: ownerId ? { ownerId } : undefined }),
-    placeholderData: keepPreviousData,
+    queryFn: ({ signal }) => api.get<{ items: AdminTokenView[] }>("/system/tokens", { query: ownerId ? { ownerId } : undefined, signal }),
+    // 治理页与用户详情都能吊销。切换所有者或重开时不能保留上次的行和操作。
+    staleTime: 0,
+    gcTime: 0,
   });
 }
 
@@ -669,14 +710,13 @@ export function useUpgradeDetail(id: string | null) {
   });
 }
 
-export function useUpgradeLeftovers(includeResolved: boolean) {
+export function useUpgradeLeftovers(actorId: string, includeResolved: boolean, category?: string, before?: number) {
   return useQuery({
-    queryKey: adminKeys.leftovers(includeResolved),
-    queryFn: () =>
-      api.get<UpgradeLeftoverListResponse>("/system/upgrade-leftovers", {
-        query: { includeResolved: includeResolved ? "true" : "false", limit: 100 },
-      }),
-    placeholderData: keepPreviousData,
+    queryKey: [...adminKeys.leftovers(actorId), includeResolved, category, before],
+    queryFn: ({ signal }) => api.get<UpgradeLeftoverListResponse>("/system/upgrade-leftovers", {
+      query: { includeResolved: String(includeResolved), limit: 10, category, before }, signal,
+    }),
+    retry: false,
   });
 }
 
@@ -689,6 +729,9 @@ export const adminApi = {
   createEnvironment: (body: SystemEnvironmentInput) => api.post<SystemEnvironment>("/system/environments", body),
   updateEnvironment: (id: string, body: SystemEnvironmentInput) =>
     api.patch<SystemEnvironment>(`/system/environments/${enc(id)}`, body),
+  /** 删除环境（P6-15，标记删除）：带修订号，别人刚改过时返回 409。 */
+  deleteEnvironment: (env: Pick<SystemEnvironment, "id" | "revision">) =>
+    api.delete<{ deleted: boolean; id: string }>(`/system/environments/${enc(env.id)}`, { query: { revision: env.revision } }),
   lookupEnvMember: (envId: string, username: string, signal: AbortSignal) =>
     api.get<EnvironmentMember>(`/system/environments/${enc(envId)}/members/lookup`, memberOptions(signal, { query: { username } })),
   setEnvMember: (envId: string, userId: string, role: string, signal: AbortSignal) => {
@@ -702,7 +745,7 @@ export const adminApi = {
     envId: string,
     body: { action: "environment" | "app"; slug: string; name: string; description?: string; archived?: boolean; protected?: boolean; revision: number },
   ) =>
-    api.post<{ id: string }>(`/environments/${enc(envId)}/settings/commands`, body, { idempotencyKey: newIdempotencyKey() }),
+    api.post<{ id: string }>(`/environments/${enc(envId)}/settings/commands`, body, { idempotent: true }),
   saveEnvRegistry: (envId: string, body: RegistrySettingsInput) =>
     api.put<RegistrySettingsView>(`/system/environments/${enc(envId)}/registry`, body),
   saveEnvIntegration: (envId: string, kind: string, body: { enabled: boolean; config: Record<string, unknown>; credentials?: Record<string, unknown> }, signal?: AbortSignal) =>
@@ -779,15 +822,20 @@ export const adminApi = {
       groupMapping: Record<string, string>;
     },
   ) => api.put<SSOProviderView>(`/system/sso/${enc(kind)}`, body),
-  startUpgrade: () =>
-    api.post<{ id: string; version: string; status: string; stage: string }>("/system/upgrades/actions/start", {}, {
-      idempotencyKey: newIdempotencyKey(),
+  startUpgrade: (ifMatch?: string, retryId?: string) =>
+    api.post<{ id: string; version: string; status: string; stage: string }>(
+      retryId ? `/system/upgrades/${enc(retryId)}/actions/retry` : "/system/upgrades/actions/start",
+      {}, { ifMatch, idempotent: true },
+    ),
+  cancelUpgrade: (id: string) =>
+    api.post<{ id: string; stage: string; status: string }>(`/system/upgrades/${enc(id)}/actions/cancel`, {}, {
+      idempotent: true,
     }),
   confirmUpgrade: (id: string) =>
     api.post<{ id: string; stage: string; status: string }>(`/system/upgrades/${enc(id)}/actions/confirm`, {}, {
-      idempotencyKey: newIdempotencyKey(),
+      idempotent: true,
     }),
   clearUpgrade: (id: string) => api.delete<unknown>(`/system/upgrades/${enc(id)}`),
   resolveLeftover: (id: number, note: string) =>
-    api.post<UpgradeLeftoverItem>(`/system/upgrade-leftovers/${id}/resolve`, { note }),
+    api.post<UpgradeLeftoverItem>(`/system/upgrade-leftovers/${id}/resolve`, { note }, { idempotent: true }),
 };

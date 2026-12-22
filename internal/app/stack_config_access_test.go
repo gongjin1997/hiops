@@ -24,7 +24,7 @@ import (
 func TestStackConfigRealPoliciesAndRiskPostgres(t *testing.T) {
 	const env, app, host, address = "main", "main", "stack-access-fixture", "192.0.2.95"
 	const dir, name = "/opt/hiops/files/access-fixture", "settings.yml"
-	const selector = contract.StackPrefix + "/querAppConfig"
+	const selector = contract.StackPrefix + "/queryAppConfig"
 	const deploy = contract.StackStatusDeployPath
 	const source = configcenter.ConfigPrefix + "queryAppConfig"
 	const writeSource = configcenter.ConfigPrefix + "manAppConfig"

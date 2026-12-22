@@ -179,7 +179,7 @@ func checkActor(ctx context.Context, tx *sql.Tx, s Scope, tokenID, confirm strin
 // one second. Never put credentials or that digest into public receipts.
 func ruleStamp(ctx context.Context, tx *sql.Tx, r MatchedRuleInfo, lock bool) (string, error) {
 	q := `SELECT updated_at,encode(sha256(convert_to(credentials_encrypted,'UTF8')),'hex') FROM env_api_call_rules
- WHERE app_id=$1 AND id=$2 AND https_prefix=$3 AND auth_type=$4 AND (credentials_encrypted<>'')=$5`
+ WHERE app_id=$1 AND id=$2 AND https_prefix=$3 AND auth_type=$4 AND (credentials_encrypted<>'')=$5 AND deleted_at IS NULL`
 	if lock {
 		q += " FOR SHARE NOWAIT"
 	}

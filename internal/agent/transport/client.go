@@ -17,6 +17,8 @@ import (
 )
 
 type Options struct {
+	BuildVersion      string
+	BuildRevision     string
 	EnrollmentDir     string
 	ServerURL         string
 	NodeID            string
@@ -30,6 +32,9 @@ type Options struct {
 	StackStatusFile   string
 	PeerChecksFile    string
 	PollInterval      time.Duration
+	// HeartbeatInterval is how long the node may go without polling before it sends a
+	// heartbeat (default 30 seconds).
+	HeartbeatInterval time.Duration
 	InventoryInterval time.Duration
 	ReportInventory   *bool
 	AllowInsecureHTTP bool
@@ -76,6 +81,10 @@ type Client struct {
 	Opts       Options
 	HTTP       *http.Client
 	Operations bool
+	// N-03: what the last idle claim answer said waits for this node.
+	// PendingKnown is false when the server sent no list (an older server).
+	PendingKnown bool
+	Pending      map[string]bool
 }
 
 func NewClient(opts Options) (*Client, error) {
@@ -138,8 +147,14 @@ func (c *Client) RequestHeaders(ctx context.Context, method, path, lease string,
 			r.ContentLength = part.Size()
 		}
 	}
-	if path == "/agent/v1/claim" {
+	if path == agentproto.ReleaseClaimPath || path == agentproto.HeartbeatPath {
 		r.Header.Set("X-HiOPS-Software-Install", "1")
+		if v := c.Opts.BuildVersion; len(v) <= 96 && agentproto.ValidAgentVersion(v) {
+			r.Header.Set(agentproto.AgentVersionHeader, v)
+		}
+		if rev := c.Opts.BuildRevision; agentproto.ValidAgentRevision(rev) {
+			r.Header.Set(agentproto.AgentRevisionHeader, rev)
+		}
 	}
 	res, err := c.HTTP.Do(r)
 	if err != nil {
@@ -152,22 +167,46 @@ func (c *Client) RequestHeaders(ctx context.Context, method, path, lease string,
 	return res, nil
 }
 
+// Heartbeat tells the server the node is online. A server without the heartbeat route
+// answers 404, which is not an error: the node is then seen only when it polls.
+func (c *Client) Heartbeat(ctx context.Context) error {
+	call, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	res, err := c.Request(call, http.MethodPost, agentproto.HeartbeatPath, "", nil)
+	if err != nil {
+		var result *ResponseError
+		if errors.As(err, &result) && result.Code == http.StatusNotFound {
+			return nil
+		}
+		return err
+	}
+	return res.Body.Close()
+}
+
 func (c *Client) Claim(ctx context.Context) (*Work, error) {
 	call, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
-	res, err := c.Request(call, http.MethodPost, "/agent/v1/claim", "", nil)
+	res, err := c.Request(call, http.MethodPost, agentproto.ReleaseClaimPath, "", nil)
 	if err != nil {
 		return nil, err
 	}
 	defer res.Body.Close()
 	var result struct {
-		Work       *Work `json:"work"`
-		Operations bool  `json:"operations"`
+		Work       *Work     `json:"work"`
+		Operations bool      `json:"operations"`
+		Pending    *[]string `json:"pending"`
 	}
 	if err := json.NewDecoder(io.LimitReader(res.Body, 2<<20)).Decode(&result); err != nil {
 		return nil, err
 	}
 	c.Operations = result.Operations
+	c.PendingKnown = result.Pending != nil
+	c.Pending = map[string]bool{}
+	if result.Pending != nil {
+		for _, kind := range *result.Pending {
+			c.Pending[kind] = true
+		}
+	}
 	return result.Work, nil
 }
 
@@ -185,7 +224,7 @@ func (c *Client) Report(ctx context.Context, w *Work, status string, progress in
 	}
 	call, stop := context.WithTimeout(ctx, 10*time.Second)
 	defer stop()
-	res, err := c.Request(call, http.MethodPost, "/agent/v1/tasks/"+url.PathEscape(w.TaskID)+"/report", "", bytes.NewReader(raw))
+	res, err := c.Request(call, http.MethodPost, agentproto.TaskPath(w.TaskID)+agentproto.TaskReport, "", bytes.NewReader(raw))
 	if err != nil {
 		return answer, err
 	}

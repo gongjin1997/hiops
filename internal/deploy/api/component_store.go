@@ -113,8 +113,10 @@ func componentBody(w http.ResponseWriter, r *http.Request, op string) (Component
 	if err := json.Unmarshal(raw, &in); err != nil {
 		var typeErr *json.UnmarshalTypeError
 		field := "component"
-		if errors.As(err, &typeErr) && typeErr.Field != "" {
-			field = strings.TrimPrefix(strings.TrimPrefix(typeErr.Field, "ComponentInput."), "ComponentVersion.")
+		if errors.As(err, &typeErr) {
+			if path := httpx.JSONTypeField(&in, typeErr); path != "" {
+				field = strings.TrimPrefix(strings.TrimPrefix(path, "ComponentInput."), "ComponentVersion.")
+			}
 		}
 		httpx.FailField(w, field, "请检查组件字段的类型")
 		return in, false
@@ -276,7 +278,15 @@ func (s *Service) handleDeleteComponent(w http.ResponseWriter, r *http.Request) 
 	if !ok {
 		return
 	}
-	_, err := tx.ExecContext(r.Context(), `DELETE FROM deploy_templates WHERE family=$1 AND id=$2`, row.family, row.id)
+	// D61: the row stays; a deleted family hides it from lists, pickers and the
+	// code/name uniqueness check, and the payload says who removed it when.
+	mark, err := contract.DeletedMark(scope.actor.ID, time.Now())
+	if err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
+	_, err = tx.ExecContext(r.Context(), `UPDATE deploy_templates SET family=$3, payload=payload||$4::jsonb WHERE family=$1 AND id=$2`,
+		row.family, row.id, contract.DeletedComponentFamilyOf(row.family), string(mark))
 	if err != nil {
 		httpx.InternalError(w, err)
 		return

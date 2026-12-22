@@ -1,5 +1,5 @@
 // 环境审计日志（docs/design/页面设计.md 7.10、7.16，P1）：环境内全部业务写操作审计，游标翻页、只读、敏感字段服务端脱敏、展示签名校验状态。
-import { useMemo, useState } from "react";
+import { startTransition, useMemo, useState } from "react";
 import { Button, Flex } from "antd";
 import { useMe, useNavigation, useSiteTimezone } from "@/lib/auth";
 import { isApiError } from "@/lib/request/errors";
@@ -10,13 +10,12 @@ import { msg } from "@/i18n";
 import { CodeViewer } from "@/components/Code/Code";
 import { useRequiredEnvId } from "@/lib/env";
 import { useCursorPager, useListState, useWindowQuery } from "@/lib/list";
-import { labelOf, statusOptions } from "@/lib/status";
+import { labelOf } from "@/lib/status";
 import { formatAuditAction, formatAuditActor, formatAuditObject, formatAuditResourceType, isLongAuditId } from "@/lib/audit/format";
 import { identity, useEnvAuditLogs, type EnvAuditEntry, type Scope } from "../api";
 import { type Column, CopyText, DataTable, DescriptionList, ForbiddenState, FormDrawer, Mono, Notice, PageLoading, Person, rangeToQuery, RowActions, SectionTitle, Status, StatusBadge, Time, TIME_WIDTH, TimeRangeFilter } from "@/foundation";
 
 const T = msg.audit;
-const OUTCOME_OPTIONS = statusOptions("auditOutcome", ["success", "failure", "denied"]);
 
 export function AuditPage() {
   const env = useRequiredEnvId();
@@ -56,10 +55,14 @@ function Results({ list, scope, zone, generation, reload, revoke }: Props) {
   });
   const query = { q: list.q || undefined, ...fields, ...window };
   const change = useWindowQuery(relative);
-  const logs = useEnvAuditLogs(scope, query, list.before, generation);
+  const [exportStatus, setExportStatus] = useState("");
+  const [first, setFirst] = useState<string>();
+  const logs = useEnvAuditLogs(scope, query, list.before, generation, list.before ? undefined : first);
   const data = logs.error || logs.isFetching ? undefined : logs.data;
   const next = data?.next;
   const pager = useCursorPager({ ...list, setBefore: before => {
+    setExportStatus("");
+    if (!before) setFirst(data?.first);
     change({ before, ...window, range: range ?? (relative ? "7d" : "custom") }, true);
   } }, next);
   const [detail, setDetail] = useState<{ row: EnvAuditEntry; page: string }>();
@@ -98,7 +101,9 @@ function Results({ list, scope, zone, generation, reload, revoke }: Props) {
 
   const denied = isApiError(logs.error) && [401, 403, 404].includes(logs.error.status);
   const incomplete = data?.hasMore && !next;
-  const refresh = () => { change({}); reload(); };
+  const canRestart = typeof data?.first === "string" && !!data.first.trim();
+  // 清游标和重建时间范围应同时生效，避免先重读一次旧页。
+  const refresh = () => startTransition(() => { change({}); reload(); });
   if (denied) return <ForbiddenState description={L.denied} />;
   return (
     <>
@@ -106,15 +111,9 @@ function Results({ list, scope, zone, generation, reload, revoke }: Props) {
         id="audit.logs"
         toolbar={{
           search: { value: list.q, onChange: q => change({ q: q.trim() }), placeholder: T.search },
-          filters: [{
-            key: "outcome",
-            label: T.outcome,
-            value: list.filters.outcome,
-            onChange: outcome => change({ outcome }),
-            options: OUTCOME_OPTIONS,
-          }],
           moreFilters: <MoreFilters values={fields} change={change} />,
-          actions: <ExportButton key={list.before} scope={scope} query={query} revoke={revoke}
+          actions: <ExportButton key={list.before} scope={scope} query={query} first={canRestart ? data?.first : undefined}
+            setStatus={setExportStatus} revoke={revoke}
             disabled={!data?.items.length || !!incomplete} />,
           filtered: list.filtered,
           onReset: list.reset,
@@ -132,6 +131,8 @@ function Results({ list, scope, zone, generation, reload, revoke }: Props) {
         }}
         notice={
           <>
+            {exportStatus && <Notice type={exportStatus === L.failed ? "error" : "info"}>{exportStatus}</Notice>}
+            {!!data?.items.length && !canRestart && !incomplete && <Notice type="warning">{L.noExport}</Notice>}
             {incomplete && <Notice type="warning">{L.legacy}</Notice>}
             {logs.error && list.before && <Button onClick={refresh}>{L.firstPage}</Button>}
           </>
@@ -187,6 +188,7 @@ function Results({ list, scope, zone, generation, reload, revoke }: Props) {
                   ) : msg.common.empty,
                 },
                 { label: T.cols.source, value: <Mono>{open.sourceIp}</Mono> },
+                { label: L.count, value: <CopyText value={String(open.id)} /> },
                 { label: T.requestId, value: open.requestId ? <CopyText value={open.requestId} head={isLongAuditId(open.requestId) ? 8 : undefined} /> : msg.common.empty },
                 { label: T.sign, value: <StatusBadge domain="auditSign" value={open.verificationStatus} /> },
               ]}

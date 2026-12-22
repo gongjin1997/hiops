@@ -1,5 +1,6 @@
 // 服务检查（docs/design/页面设计.md 7.16，P1）：周期性 HTTP/TCP/进程/脚本检查列表、720 抽屉结构化表单（R1 无 JSON）、试运行与运行记录。
 import { useMemo, useState } from "react";
+import T from "../incidentMessages.json";
 import { useLocation } from "react-router";
 import { App, Button, Form, Input, InputNumber, Select, Tag, Row, Col } from "antd";
 import { Plus } from "lucide-react";
@@ -11,6 +12,7 @@ import { useListState } from "@/lib/list";
 import { useAction } from "@/lib/query/action";
 import { labelOf } from "@/lib/status";
 import { monitorApi, monitorKeys, useChecks, type CheckDefinition } from "../api";
+import { CatalogChecks } from "../checks/CatalogChecks";
 import { CheckDetail } from "../checks/CheckDetail";
 import { checkSelection, indexChecks, useCheckLink } from "../checks/checkLink";
 import { useCheckNotifications } from "../CheckNotifications";
@@ -26,8 +28,8 @@ const C = M.checks;
 
 function targetSummary(d: CheckDefinition): string {
   const c = d.config ?? {};
-  if (d.checkType === "http") return `${c.method || "GET"} ${c.url || ""}`.trim();
-  if (d.checkType === "tcp") return `${c.host || ""}:${c.port ?? ""}`;
+  if (d.checkType === "http" && c.url) return `${c.method || "GET"} ${c.url || ""}`.trim();
+  if (d.checkType === "tcp" && c.host && c.port) return `${c.host || ""}:${c.port ?? ""}`;
   if (d.checkType === "process") return c.processName || c.processPattern || "";
   if (d.checkType === "script") return c.scriptName || "";
   return "";
@@ -55,9 +57,12 @@ function EnvironmentChecks({ env, canWrite, canRead, canReadOps }: { env: string
   const checks = useChecks(env);
   const [drawer, setDrawer] = useState<{ item?: CheckDefinition } | null>(null);
   const link = useCheckLink();
-  const editable = canWrite && !link.open;
+  const editable = canWrite && !link.open && !checks.error;
+  const nav = useNavigation(env);
+  const catalog = canRead && !link.open && nav.data?.permissions.includes("delivery.project:read");
   // Resolve a link against the environment's full list, before filtering and pagination.
   const items = checks.error || checks.isPlaceholderData ? undefined : checks.data?.items;
+  const emptyList = Array.isArray(items) && !items.length && !list.filtered;
   const { rows: definitions, byId } = useMemo(() => indexChecks(env, items), [env, items]);
 
   const notifications = useCheckNotifications(env, canRead && !link.open, definitions, () => editable);
@@ -80,7 +85,7 @@ function EnvironmentChecks({ env, canWrite, canRead, canReadOps }: { env: string
     errorToast: false,
   });
   const runNow = useAction((id: string) => monitorApi.runCheck(env, id), {
-    invalidate: [monitorKeys.checks(env)],
+    invalidate: [monitorKeys.checks(env), [env, "monitor", "check-runs"], monitorKeys.incidents(env)],
     onSuccess: (r) => void message.success(C.runTriggered(r.summary)),
   });
 
@@ -147,7 +152,10 @@ function EnvironmentChecks({ env, canWrite, canRead, canReadOps }: { env: string
           updatedAt: checks.dataUpdatedAt,
           onRefresh: () => { void checks.refetch(); notifications.refresh(); },
           refreshing: checks.isFetching,
-          actions: editable && <Button type="primary" icon={<Plus size={16} aria-hidden />} onClick={() => setDrawer({})}>{C.create}</Button>,
+          actions: <>
+            {catalog && <CatalogChecks env={env} />}
+            {editable && !emptyList && <Button type="primary" icon={<Plus size={16} aria-hidden />} onClick={() => setDrawer({})}>{C.create}</Button>}
+          </>,
         }}
         notice={notifications.feedback}
         columns={columns}
@@ -158,7 +166,7 @@ function EnvironmentChecks({ env, canWrite, canRead, canReadOps }: { env: string
         page={list.page}
         pageSize={list.pageSize}
         onPageChange={(p, ps) => list.setPage(p, ps)}
-        empty={{ title: C.emptyTitle, description: C.emptyDesc, action: editable ? <Button type="primary" onClick={() => setDrawer({})}>{C.create}</Button> : undefined }}
+        empty={{ title: C.emptyTitle, description: C.emptyDesc, action: editable && emptyList ? <Button type="primary" onClick={() => setDrawer({})}>{C.create}</Button> : undefined }}
         noMatch={list.filtered && { title: C.noMatch, onClear: list.reset }}
         ariaLabel={msg.shell.nav["monitor.checks"]}
       />
@@ -174,6 +182,7 @@ function EnvironmentChecks({ env, canWrite, canRead, canReadOps }: { env: string
 function CheckDrawer({ env, item, canReadOps, onClose }: { env: string; item?: CheckDefinition; canReadOps: boolean; onClose: () => void }) {
   const { formProps, panel } = useCheckEditor({ env, item, onClose });
   const initial = initialCheck(item);
+  const executor = Form.useWatch("executor", formProps.form) ?? initial.executor;
   const checkType = Form.useWatch("checkType", formProps.form) ?? initial.checkType;
   const pendingConfig = (Form.useWatch("status", formProps.form) ?? initial.status) === "pending_config";
   const processPattern = Form.useWatch("processPattern", formProps.form) ?? initial.processPattern;
@@ -202,6 +211,12 @@ function CheckDrawer({ env, item, canReadOps, onClose }: { env: string; item?: C
             />
           </Form.Item></Col>
         </Row>
+
+        {(executor === "node" || checkType === "process" || checkType === "script") && (
+          <Form.Item name="targetHosts" label={T.targetHosts} extra={T.targetHint}>
+            <Select mode="tags" open={false} tokenSeparators={[",", T.inputSeparator]} />
+          </Form.Item>
+        )}
 
         {checkType === "http" && (
           <>

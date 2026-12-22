@@ -22,7 +22,15 @@ same_restore(){
  return 1
 }
 prepared=""
-trap 'if [[ -n "$prepared" ]];then rm -rf -- "$prepared";fi' EXIT
+meta_ready=""
+meta_importing=""
+meta_release=""
+rewrite_sql=""
+cleanup(){
+ rm -f -- "${meta_ready:-}" "${meta_importing:-}" "${meta_release:-}" "${rewrite_sql:-}"
+ if [[ -n "$prepared" ]];then rm -rf -- "$prepared";fi
+}
+trap 'cleanup' EXIT
 if [[ -e "$dest" ]];then
  if ! same_restore;then echo '目标须为新目录，或同一备份、凭据和端口的未完成恢复目录' >&2;exit 2;fi
  work="$dest";resume=1
@@ -69,7 +77,7 @@ if 'HIOPS_CREDENTIAL_KEY' in v:
 import runpy
 restore=runpy.run_path(sys.argv[5])
 restore['node_content'](src/'node.tar',dest/'node')
-if 'software.tar' in files:restore['package_content'](src/'software.tar',dest/'software-packages')
+if 'software.tar' in files:restore['package_content'](src/'software.tar',dest/'software-packages',defer_db_content=True)
 PY
 if [[ "$resume" == 0 ]];then
  printf '%s\n' "$signature" > "$prepared/.restore-pending"
@@ -117,6 +125,163 @@ if [[ "$(sql postgres "SELECT EXISTS(SELECT FROM public.hiops_restore_receipts W
    sql hiops_restore_candidate "TRUNCATE public.$optional_table"
   fi
  done
+ # Verify and stage ready product version artifacts and local release artifacts
+ # against the candidate DB before promoting the database to hiops.
+ meta_ready="$(mktemp)"
+ meta_importing="$(mktemp)"
+ meta_release="$(mktemp)"
+ rewrite_sql="$(mktemp)"
+ version_schema="$(sql hiops_restore_candidate "SELECT CASE
+  WHEN to_regclass('public.delivery_product_versions') IS NULL OR to_regclass('public.delivery_version_artifacts') IS NULL THEN 'none'
+  WHEN EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='delivery_product_versions' AND column_name='status') THEN 'with_status'
+  ELSE 'legacy_no_status'
+ END")"
+ if [[ "$version_schema" == with_status ]];then
+  sql hiops_restore_candidate "SELECT coalesce(json_agg(json_build_object(
+   'product', v.product, 'version', v.version, 'artifactId', a.artifact_id,
+   'relPath', a.rel_path, 'sha256', lower(a.sha256), 'sizeBytes', a.size_bytes,
+   'storageLocation', a.storage_location
+  ) ORDER BY v.product, v.version, a.artifact_id), '[]'::json)
+  FROM delivery_product_versions v
+  JOIN delivery_version_artifacts a ON a.version_id = v.id
+  WHERE v.scope='platform' AND v.env_id='' AND v.format_version=2 AND v.status='ready' AND a.transferred=true" > "$meta_ready"
+  sql hiops_restore_candidate "SELECT coalesce(json_agg(json_build_object(
+   'product', product, 'version', version
+  ) ORDER BY product, version), '[]'::json)
+  FROM delivery_product_versions
+  WHERE scope='platform' AND env_id='' AND format_version=2 AND status='importing'" > "$meta_importing"
+ elif [[ "$version_schema" == legacy_no_status ]];then
+  sql hiops_restore_candidate "SELECT coalesce(json_agg(json_build_object(
+   'product', v.product, 'version', v.version, 'artifactId', a.artifact_id,
+   'relPath', a.rel_path, 'sha256', lower(a.sha256), 'sizeBytes', a.size_bytes,
+   'storageLocation', a.storage_location
+  ) ORDER BY v.product, v.version, a.artifact_id), '[]'::json)
+  FROM delivery_product_versions v
+  JOIN delivery_version_artifacts a ON a.version_id = v.id
+  WHERE v.scope='platform' AND v.env_id='' AND v.format_version=2 AND a.transferred=true" > "$meta_ready"
+  printf '[]\n' > "$meta_importing"
+ else
+  printf '[]\n' > "$meta_ready"
+  printf '[]\n' > "$meta_importing"
+ fi
+ docker exec -i "$db" psql -X -Atq -v ON_ERROR_STOP=1 -U hiops -d hiops_restore_candidate <<'SQL' > "$meta_release"
+CREATE TEMP TABLE _hiops_rel_art (
+  schema_name text NOT NULL,
+  env_id text NOT NULL,
+  project_id text NOT NULL,
+  id text NOT NULL,
+  digest text NOT NULL,
+  size_bytes bigint NOT NULL,
+  storage_location text NOT NULL,
+  has_body boolean NOT NULL
+);
+DO $$
+DECLARE
+  rec record;
+BEGIN
+  IF to_regclass('public.env_storages') IS NOT NULL THEN
+    FOR rec IN
+      SELECT e.environment_id, e.namespace
+      FROM public.env_storages e
+      JOIN pg_namespace n ON n.nspname = e.namespace
+      ORDER BY e.environment_id
+    LOOP
+      IF to_regclass(format('%I.software_artifacts', rec.namespace)) IS NOT NULL
+         AND EXISTS (
+           SELECT 1 FROM information_schema.columns
+           WHERE table_schema = rec.namespace
+             AND table_name = 'software_artifacts'
+             AND column_name = 'storage_kind'
+         ) THEN
+        EXECUTE format($q$
+          INSERT INTO _hiops_rel_art(schema_name, env_id, project_id, id, digest, size_bytes, storage_location, has_body)
+          SELECT %L, %L, coalesce(project_id, ''), id, lower(coalesce(digest, '')),
+                 coalesce(size_bytes, -1), coalesce(storage_location, ''), (body IS NOT NULL)
+          FROM %I.software_artifacts
+          WHERE artifact_type = 'release' AND storage_kind = 'local'
+        $q$, rec.namespace, rec.environment_id, rec.namespace);
+      END IF;
+    END LOOP;
+  END IF;
+  IF to_regclass('public.software_artifacts') IS NOT NULL
+     AND (to_regclass('public.env_storages') IS NULL
+          OR NOT EXISTS (SELECT 1 FROM public.env_storages WHERE namespace = 'public'))
+     AND EXISTS (
+       SELECT 1 FROM information_schema.columns
+       WHERE table_schema = 'public'
+         AND table_name = 'software_artifacts'
+         AND column_name = 'storage_kind'
+     ) THEN
+    INSERT INTO _hiops_rel_art(schema_name, env_id, project_id, id, digest, size_bytes, storage_location, has_body)
+    SELECT 'public', coalesce(project_id, ''), coalesce(project_id, ''), id, lower(coalesce(digest, '')),
+           coalesce(size_bytes, -1), coalesce(storage_location, ''), (body IS NOT NULL)
+    FROM public.software_artifacts
+    WHERE artifact_type = 'release' AND storage_kind = 'local';
+  END IF;
+END $$;
+SELECT coalesce(json_agg(json_build_object(
+  'schema', schema_name,
+  'envId', env_id,
+  'projectId', project_id,
+  'id', id,
+  'digest', digest,
+  'sizeBytes', size_bytes,
+  'storageLocation', storage_location,
+  'hasBody', has_body
+) ORDER BY env_id, id), '[]'::json)
+FROM _hiops_rel_art;
+SQL
+ software_archive=""
+ if grep -Eq '^[0-9a-f]{64}  software\.tar$' "$backup/SHA256SUMS";then
+  software_archive="$backup/software.tar"
+ fi
+ if ! python3 - "$meta_ready" "$meta_importing" "$meta_release" "$rewrite_sql" "$root/scripts/restore-host-content" <<'PY'
+import pathlib, runpy, sys
+ready_file, importing_file, release_file, rewrite_file, helper = sys.argv[1:6]
+mod = runpy.run_path(helper)
+_, _, releases = mod['parse_version_manifest_json'](
+    pathlib.Path(ready_file).read_text(encoding='utf-8'),
+    pathlib.Path(importing_file).read_text(encoding='utf-8'),
+    pathlib.Path(release_file).read_text(encoding='utf-8'),
+)
+sql_text = mod['build_release_location_rewrite_sql'](releases, target_root='/host-software')
+pathlib.Path(rewrite_file).write_text(sql_text, encoding='utf-8')
+PY
+ then
+  docker exec "$db" dropdb --if-exists -U hiops hiops_restore_candidate >/dev/null 2>&1 || true
+  exit 1
+ fi
+ if [[ -s "$rewrite_sql" ]];then
+  if ! docker exec -i "$db" psql -Xq -v ON_ERROR_STOP=1 -U hiops -d hiops_restore_candidate < "$rewrite_sql";then
+   docker exec "$db" dropdb --if-exists -U hiops hiops_restore_candidate >/dev/null 2>&1 || true
+   exit 1
+  fi
+ fi
+ if ! python3 - "$software_archive" "$dest/software-packages" "$meta_ready" "$meta_importing" "$meta_release" "$resume" "$root/scripts/restore-host-content" <<'PY'
+import pathlib, runpy, sys
+archive_arg, pkg_dir, ready_file, importing_file, release_file, resume_flag, helper = sys.argv[1:8]
+mod = runpy.run_path(helper)
+ready, importing, releases = mod['parse_version_manifest_json'](
+    pathlib.Path(ready_file).read_text(encoding='utf-8'),
+    pathlib.Path(importing_file).read_text(encoding='utf-8'),
+    pathlib.Path(release_file).read_text(encoding='utf-8'),
+)
+archive = pathlib.Path(archive_arg) if archive_arg else None
+mod['db_verified_software_content'](
+    archive,
+    pkg_dir,
+    version_artifacts=ready,
+    importing_versions=importing,
+    release_artifacts=releases,
+    replace_existing=(resume_flag == '1'),
+)
+PY
+ then
+  docker exec "$db" dropdb --if-exists -U hiops hiops_restore_candidate >/dev/null 2>&1 || true
+  exit 1
+ fi
+ rm -f -- "$meta_ready" "$meta_importing" "$meta_release" "$rewrite_sql"
+ meta_ready=""; meta_importing=""; meta_release=""; rewrite_sql=""
  sql postgres "BEGIN; ALTER DATABASE hiops RENAME TO hiops_restore_previous; ALTER DATABASE hiops_restore_candidate RENAME TO hiops; INSERT INTO public.hiops_restore_receipts VALUES ('$signature'); COMMIT"
 fi
 if [[ -f "$marker" ]];then mv -- "$marker" "$ready";fi

@@ -455,3 +455,58 @@ it("整栈逐机结果紧凑列直显主机与成员、状态、退出码和安�
   fireEvent.click(screen.getByRole("button", { name: `${L.hideTarget} · node-b · m-2` }));
   await waitFor(() => expect(screen.queryByRole("group", { name: `${L.targetDetail} · node-b · m-2` })).toBeNull());
 });
+
+it("32 位成员编号在逐机表单元格中段省略且展开详情保留完整复制值，未证明目标保持未知无退出码", async () => {
+  const m1Hex = "046e5b7896ae3c9c9bc1ee6cce85404c";
+  const m2Hex = "9118840c4ff82399d972ec85bbe8e61a";
+  const hexTargets = [
+    { memberId: m1Hex, hostName: "p608-agent-1", channel: "agent" },
+    { memberId: m2Hex, hostName: "p608-agent-2", channel: "agent" },
+  ];
+  mount({
+    ops: () => reply({
+      ...opsView,
+      members: hexTargets.map(({ memberId, hostName }) => ({ memberId, hostName })),
+      commandTargets: hexTargets,
+    }),
+    get: () => reply({
+      jobId,
+      stackId: stack.id,
+      templateId: stack.templateId,
+      templateVersion: stack.templateVersion,
+      commandId: command.id,
+      commandName,
+      status: "unknown",
+      targets: [
+        {
+          memberId: m1Hex,
+          targetId: "tgt-hex-1",
+          hostName: "p608-agent-1",
+          channel: "agent",
+          status: "unknown",
+          diagnostic: "未收到可核验的节点执行回执",
+        },
+        {
+          memberId: m2Hex,
+          targetId: "tgt-hex-2",
+          hostName: "p608-agent-2",
+          channel: "agent",
+          status: "fail",
+          finishedAt: "2026-12-20T13:16:30.738824Z",
+          exitCode: 42,
+          diagnostic: "已登记脚本非零退出",
+        },
+      ],
+    }),
+  });
+  await lookupJob();
+  await screen.findByText("未收到可核验的节点执行回执");
+  expect(screen.getByText("046e5b78…404c")).toBeTruthy();
+  expect(screen.getByText("9118840c…e61a")).toBeTruthy();
+  expect(screen.queryByText(m1Hex)).toBeNull();
+  expect(screen.getByText("42")).toBeTruthy();
+
+  fireEvent.click(screen.getByRole("button", { name: `${L.showTarget} · p608-agent-1 · ${m1Hex}` }));
+  const group = await screen.findByRole("group", { name: `${L.targetDetail} · p608-agent-1 · ${m1Hex}` });
+  expect(within(group).getByText(m1Hex)).toBeTruthy();
+});

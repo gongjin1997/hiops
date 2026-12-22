@@ -1,18 +1,20 @@
 // 配置中心（docs/design/页面设计.md 7.10、F14、R1）：按标签分组的键值配置。
-// 左栏标签列表；右栏是所选标签的键值表格（键等宽、值、敏感值只写不读、说明）。新建和编辑是盖在列表上的对话框
-// （config/items/new、config/items/{id}/edit，DESIGN.md 5.14）；支持“批量粘贴”（每行 键=值 解析进表格，
-// 保存前以 DiffViewer 展示差异），不提供整段代码编辑（D26）。
-import { useMemo, useState } from "react";
+// 左栏标签列表；右栏是所选标签的键值表格（键等宽、值、敏感值只写不读、说明），新建和编辑是盖在列表上的对话框
+// （config/items/new、config/items/{id}/edit，DESIGN.md 5.14）；支持“批量粘贴”（每行 键=值 解析进表格，保存前以 DiffViewer 脱敏展示差异并校验漂移与敏感替换确认），不提供整段代码编辑（D26）。
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation } from "react-router";
-import { Button, Form, Input, Select, Flex, Tag } from "antd";
-import { ClipboardPaste, Eye, EyeOff, Plus } from "lucide-react";
+import { useQueryClient } from "@tanstack/react-query";
+import { App, Button, Form, Input, Select, Flex, Tag } from "antd";
+import { ClipboardPaste, Plus } from "lucide-react";
 import type { ConfigLabelCreateRequest } from "@/api/schema";
 import { msg } from "@/i18n";
 import { DiffViewer } from "@/components/Code/Code";
-import { envHref } from "@/lib/env";
+import { envApi, envHref } from "@/lib/env";
 import { formatActorName } from "@/lib/format";
 import { useListState } from "@/lib/list";
 import { useAction, errorText } from "@/lib/query/action";
+import { api } from "@/lib/request/client";
+import { isApiError } from "@/lib/request/errors";
 import {
   configApi,
   configKeys,
@@ -21,18 +23,31 @@ import {
   useDeployTargets,
   type ConfigItem,
 } from "../api";
+import { savedId, writeItem } from "../itemForm";
 import { labelBody, useCatalogEditor, useCatalogSave } from "../catalogForms";
 import F from "../catalogMessages.json";
+import M from "../itemFormMessages.json";
 import { compact, parseKeyValueLines, useDeleteConfirm, useEnvAccess, type ParsedKV } from "../util";
 import s from "../config.module.css";
-import { ConfirmProvider, DataTable, FormModal, Mono, NameLink, Notice, Person, RowActions, SideList, SplitPanel, Time, TIME_WIDTH, useOpenOverlay, type Column } from "@/foundation";
+import { ConfirmProvider, DataTable, ErrorState, ForbiddenState, PageLoading, FormModal, Mono, NameLink, Notice, Person, RowActions, SideList, SplitPanel, Time, TIME_WIDTH, useConfirm, useOpenOverlay, type Column } from "@/foundation";
 
 const T = msg.config;
 const ALL_LABEL = "__all__";
 const DEFAULT_LABEL = "default";
 
 export function ConfigCenterPage() {
-  const { env, can } = useEnvAccess();
+  const { env, can, loading } = useEnvAccess();
+  if (loading) return <PageLoading />;
+  if (!can("config.item:read")) return <ForbiddenState />;
+  const canWrite = can("config.item:write");
+  return (
+    <ConfirmProvider key={`${env}:${canWrite}`}>
+      <ConfigCenterContent env={env} canWrite={canWrite} />
+    </ConfirmProvider>
+  );
+}
+
+function ConfigCenterContent({ env, canWrite }: { env: string; canWrite: boolean }) {
   const location = useLocation();
   const open = useOpenOverlay();
   const list = useListState({ filterKeys: ["label"] });
@@ -40,23 +55,16 @@ export function ConfigCenterPage() {
   const items = useConfigItems(env);
   const confirmDelete = useDeleteConfirm();
   const label = useCatalogEditor<true>(env, "config.item:write");
-  const [pasteOpen, setPasteOpen] = useState(false);
-  const [revealed, setRevealed] = useState<Record<string, string>>({});
-
-  const canWrite = can("config.item:write");
-  const canReveal = can("config.item:reveal");
+  const paste = useCatalogEditor<true>(env, "config.item:write");
   const selectedLabel = list.filters.label || ALL_LABEL;
-  // 对话框盖在列表上；新建带上列表的查询参数，所选标签就是新配置项的标签
-  const createItem = () => open({ pathname: envHref(env, "config/items/new"), search: location.search });
-  const editItem = (r: ConfigItem) => open(envHref(env, `config/items/${encodeURIComponent(r.id)}/edit`));
 
-  const labelList = useMemo(() => labels.data?.items ?? [], [labels.data]);
-  const allItems = useMemo(() => items.data?.items ?? [], [items.data]);
+  const labelList = useMemo(() => (labels.isError ? [] : labels.data?.items ?? []), [labels.data, labels.isError]);
+  const allItems = useMemo(() => (items.isError ? [] : items.data?.items ?? []), [items.data, items.isError]);
 
   const labelName = useMemo(() => {
     const m = new Map<string, string>();
     for (const l of labelList) m.set(l.id, l.name);
-    return (id: string | undefined) => (!id || id === DEFAULT_LABEL ? T.items.defaultGroup : m.get(id) ?? T.items.defaultGroup);
+    return (id: string | undefined) => (!id || id === DEFAULT_LABEL ? T.items.defaultGroup : m.get(id) ?? M.unknownLabel);
   }, [labelList]);
 
   const countByLabel = useMemo(() => {
@@ -93,11 +101,11 @@ export function ConfigCenterPage() {
       }
     },
   });
-  const reveal = useAction((id: string) => configApi.revealItem(env, id), {
-    onSuccess: (res) => setRevealed((prev) => ({ ...prev, [res.id]: res.value })),
-  });
-
   const activeLabelObj = labelList.find((l) => l.id === selectedLabel);
+  const targetLabelId = selectedLabel !== ALL_LABEL && selectedLabel !== DEFAULT_LABEL ? selectedLabel : "";
+  // 对话框盖在列表上；新建带上列表的查询参数，所选标签就是新配置项的标签
+  const createItem = () => open({ pathname: envHref(env, "config/items/new"), search: location.search });
+  const editItem = (r: ConfigItem) => open(envHref(env, `config/items/${encodeURIComponent(r.id)}/edit`));
 
   const columns = compact<Column<ConfigItem>>([
     {
@@ -126,25 +134,10 @@ export function ConfigCenterPage() {
         if (!r.sensitive) {
           return <span title={r.value}><Mono>{r.value || msg.common.empty}</Mono></span>;
         }
-        const plain = revealed[r.id];
         return (
           <Flex align="center" gap={8}>
             <Tag>{T.items.encrypted}</Tag>
-            {plain !== undefined ? (
-              <span className={s.preview} title={plain}><Mono>{plain}</Mono></span>
-            ) : (
-              <span className={s.muted}>{r.hasValue ? T.items.secretMask : T.items.noValue}</span>
-            )}
-            {canReveal && r.hasValue && (
-              plain === undefined ? (
-                <Button size="small" type="text" icon={<Eye size={14} aria-hidden />} loading={reveal.isPending}
-                  onClick={() => reveal.mutate(r.id)} aria-label={T.itemDetail.reveal} title={T.itemDetail.revealHint} />
-              ) : (
-                <Button size="small" type="text" icon={<EyeOff size={14} aria-hidden />}
-                  onClick={() => setRevealed((p) => { const n = { ...p }; delete n[r.id]; return n; })}
-                  aria-label={T.itemDetail.hide} />
-              )
-            )}
+            <span className={s.muted}>{r.hasValue ? T.items.secretMask : T.items.noValue}</span>
           </Flex>
         );
       },
@@ -179,7 +172,8 @@ export function ConfigCenterPage() {
     },
   ]);
 
-  const targetLabelId = selectedLabel !== ALL_LABEL && selectedLabel !== DEFAULT_LABEL ? selectedLabel : "";
+  if (items.error || labels.error) return <ErrorState error={items.error || labels.error} onRetry={() => { void items.refetch(); void labels.refetch(); }} />;
+  if (items.isLoading || labels.isLoading) return <PageLoading />;
 
   return (
     <>
@@ -225,7 +219,7 @@ export function ConfigCenterPage() {
           variant="bare"
           columns={columns}
           rowKey={(r) => r.id}
-          data={items.data ? paged : undefined}
+          data={items.data && !items.isError ? paged : undefined}
           query={items}
           total={rows.length}
           page={list.page}
@@ -247,7 +241,7 @@ export function ConfigCenterPage() {
             refreshing: items.isFetching,
             actions: canWrite && (
               <Flex align="center" gap={8}>
-                <Button icon={<ClipboardPaste size={16} aria-hidden />} onClick={() => setPasteOpen(true)}>
+                <Button icon={<ClipboardPaste size={16} aria-hidden />} onClick={() => paste.show(true)}>
                   {T.paste.action}
                 </Button>
                 <Button type="primary" icon={<Plus size={16} aria-hidden />} onClick={createItem}>
@@ -261,14 +255,17 @@ export function ConfigCenterPage() {
       {label.current && (
         <ConfirmProvider><CreateLabelModal env={env} onClose={label.close} /></ConfirmProvider>
       )}
-      {canWrite && pasteOpen && (
-        <BatchPasteModal
-          env={env}
-          labelId={targetLabelId}
-          labelName={activeLabelObj?.name ?? T.items.defaultGroup}
-          existing={allItems.filter((it) => (it.labelId || DEFAULT_LABEL) === (targetLabelId || DEFAULT_LABEL))}
-          onClose={() => setPasteOpen(false)}
-        />
+      {paste.current && (
+        <ConfirmProvider>
+          <BatchPasteModal
+            key={targetLabelId}
+            env={env}
+            labelId={targetLabelId}
+            labelName={activeLabelObj?.name ?? T.items.defaultGroup}
+            existing={allItems.filter((it) => (it.labelId || DEFAULT_LABEL) === (targetLabelId || DEFAULT_LABEL))}
+            onClose={paste.close}
+          />
+        </ConfirmProvider>
       )}
     </>
   );
@@ -304,6 +301,10 @@ function CreateLabelModal({ env, onClose }: { env: string; onClose: () => void }
   );
 }
 
+function itemFingerprint(it: ConfigItem) {
+  return JSON.stringify([it.id, it.revision, it.labelId || DEFAULT_LABEL, it.sensitive, it.hasValue, it.sensitive ? "" : it.value, it.description ?? "", it.updatedAt ?? ""]);
+}
+
 function BatchPasteModal({
   env,
   labelId,
@@ -317,100 +318,204 @@ function BatchPasteModal({
   existing: ConfigItem[];
   onClose: () => void;
 }) {
+  const client = useQueryClient();
+  const confirm = useConfirm();
+  const { message } = App.useApp();
+  const [baseline] = useState<ConfigItem[]>(() => existing);
   const [raw, setRaw] = useState("");
   const [step, setStep] = useState<"input" | "diff">("input");
-  const parsed = useMemo(() => parseKeyValueLines(raw), [raw]);
+  const [busy, setBusy] = useState(false);
+  const [submitError, setSubmitError] = useState<string>();
+  const [blocked, setBlocked] = useState(false);
+  const mounted = useRef(true);
+  const controller = useRef<AbortController | null>(null);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      controller.current?.abort();
+    };
+  }, []);
 
-  const byKey = useMemo(() => new Map(existing.map((e) => [e.key, e])), [existing]);
+  const parsed = useMemo(() => parseKeyValueLines(raw), [raw]);
+  const byKey = useMemo(() => new Map(baseline.map((e) => [e.key, e])), [baseline]);
+
   const plan = useMemo(() => {
     const adds: ParsedKV[] = [];
-    const updates: { item: ConfigItem; value: string }[] = [];
+    const updates: { item: ConfigItem; value: string; replacesSecret: boolean }[] = [];
+    const keptSecrets: ConfigItem[] = [];
     for (const e of parsed.entries) {
       const hit = byKey.get(e.key);
-      if (!hit) adds.push(e);
-      else if (hit.sensitive || hit.value !== e.value) updates.push({ item: hit, value: e.value });
+      if (!hit) {
+        adds.push(e);
+      } else if (hit.sensitive) {
+        if (e.value === "") keptSecrets.push(hit);
+        else updates.push({ item: hit, value: e.value, replacesSecret: true });
+      } else if (hit.value !== e.value) {
+        updates.push({ item: hit, value: e.value, replacesSecret: false });
+      }
     }
-    return { adds, updates };
+    const sensitiveCount = updates.filter((u) => u.replacesSecret).length;
+    return { adds, updates, keptSecrets, sensitiveCount };
   }, [parsed.entries, byKey]);
 
   const beforeText = useMemo(() => {
-    const keys = parsed.entries.map((e) => e.key);
-    return keys
-      .map((k) => {
-        const hit = byKey.get(k);
+    return parsed.entries
+      .map((e) => {
+        const hit = byKey.get(e.key);
         if (!hit) return "";
-        return `${k}=${hit.sensitive ? T.items.secretMask : hit.value}`;
+        return `${e.key}=${hit.sensitive ? T.items.secretMask : hit.value}`;
       })
       .filter(Boolean)
       .join("\n");
   }, [parsed.entries, byKey]);
 
+  // 敏感配置项在预览差异中绝不回显明文值。
   const afterText = useMemo(
-    () => parsed.entries.map((e) => `${e.key}=${e.value}`).join("\n"),
-    [parsed.entries],
+    () =>
+      parsed.entries
+        .map((e) => {
+          const hit = byKey.get(e.key);
+          if (hit?.sensitive) {
+            return `${e.key}=${e.value === "" ? T.items.secretMask : T.paste.secretWillReplace}`;
+          }
+          return `${e.key}=${e.value}`;
+        })
+        .join("\n"),
+    [parsed.entries, byKey],
   );
 
-  const apply = useAction(
-    async () => {
+  const canPreview = parsed.entries.length > 0 && parsed.badLines.length === 0;
+  const totalChanges = plan.adds.length + plan.updates.length;
+
+  const applyChanges = async () => {
+    if (blocked || busy || totalChanges === 0) return;
+    if (plan.sensitiveCount > 0) {
+      const ok = await confirm({
+        title: T.paste.sensitiveConfirmTitle(plan.sensitiveCount),
+        content: T.paste.sensitiveConfirmBody,
+        warning: true,
+        okText: T.paste.sensitiveConfirmOk,
+      });
+      if (!ok || !mounted.current) return;
+    }
+
+    const ac = new AbortController();
+    controller.current = ac;
+    setBusy(true);
+    setSubmitError(undefined);
+    let writtenAdds = 0;
+    let writtenUpdates = 0;
+    let writing = false;
+    try {
+      // 写入前核对最新列表，避免用旧快照静默覆盖他人修订。
+      const latest = await api.get<{ items: ConfigItem[] }>(envApi(env, "/config-center/items"), { signal: ac.signal });
+      if (!mounted.current) return;
+      const targetBucket = labelId || DEFAULT_LABEL;
+      if (plan.adds.length && latest.items.length >= 200) {
+        setSubmitError(T.paste.incomplete);
+        return;
+      }
+      const liveByKey = new Map(
+        (latest.items ?? [])
+          .filter((it) => (it.labelId || DEFAULT_LABEL) === targetBucket)
+          .map((it) => [it.key, it]),
+      );
+      const drifted =
+        plan.adds.some((a) => liveByKey.has(a.key)) ||
+        plan.updates.some((u) => {
+          const live = liveByKey.get(u.item.key);
+          return !live || itemFingerprint(live) !== itemFingerprint(u.item);
+        });
+      if (drifted) {
+        void client.invalidateQueries({ queryKey: configKeys.items(env) });
+        setBlocked(true);
+        setSubmitError(T.paste.conflict);
+        return;
+      }
+
       for (const a of plan.adds) {
-        await configApi.createItem(env, {
+        if (ac.signal.aborted) return;
+        const body = {
           labelId,
           key: a.key,
           value: a.value,
           secretValue: "",
           sensitive: false,
           description: "",
-        });
+        };
+        writing = true;
+        const row = await writeItem(env, undefined, body, undefined, ac.signal);
+        if (!savedId(row, body)) throw new Error(M.uncertain);
+        writtenAdds += 1;
       }
       for (const u of plan.updates) {
-        await configApi.updateItem(env, u.item.id, {
+        if (ac.signal.aborted) return;
+        const body = {
           labelId: u.item.labelId ?? labelId,
           key: u.item.key,
           sensitive: u.item.sensitive,
           value: u.item.sensitive ? "" : u.value,
           secretValue: u.item.sensitive ? u.value : "",
           description: u.item.description ?? "",
-        });
+        };
+        writing = true;
+        const row = await writeItem(env, u.item.id, body, u.item.revision, ac.signal);
+        if (!savedId(row, body, u.item.id)) throw new Error(M.uncertain);
+        writtenUpdates += 1;
       }
-    },
-    {
-      success: T.paste.applied(plan.adds.length, plan.updates.length),
-      invalidate: [configKeys.items(env)],
-      errorToast: false,
-      onSuccess: onClose,
-    },
-  );
-
-  const canPreview = parsed.entries.length > 0 && parsed.badLines.length === 0;
-  const totalChanges = plan.adds.length + plan.updates.length;
+      await client.invalidateQueries({ queryKey: configKeys.items(env) });
+      if (!mounted.current) return;
+      void message.success(T.paste.applied(writtenAdds, writtenUpdates));
+      onClose();
+    } catch (err) {
+      if (!mounted.current || ac.signal.aborted) return;
+      if (writing) void client.invalidateQueries({ queryKey: configKeys.items(env) });
+      const partial = writtenAdds + writtenUpdates > 0;
+      const conflict = isApiError(err) && err.status === 409;
+      const denied = isApiError(err) && [401, 403].includes(err.status);
+      const unknown = writing && (!isApiError(err) || err.status >= 500 || err.status < 400);
+      setBlocked(partial || conflict || denied || unknown);
+      const reason = denied ? M.denied : conflict ? T.paste.conflict : unknown ? M.uncertain : errorText(err);
+      setSubmitError(partial ? `${T.paste.partialSaved(writtenAdds, writtenUpdates)} ${reason}` : reason);
+    } finally {
+      if (controller.current === ac) controller.current = null;
+      if (mounted.current) setBusy(false);
+    }
+  };
 
   return (
     <FormModal
       open
       width={800}
       title={T.paste.title(labelName)}
-      onClose={onClose}
+      onClose={() => { if (!busy) onClose(); }}
       onSubmit={() => {
         if (step === "input") {
-          if (canPreview) setStep("diff");
+          if (canPreview) {
+            setSubmitError(undefined);
+            setStep("diff");
+          } else setSubmitError(T.paste.required);
         } else if (totalChanges > 0) {
-          apply.mutate();
+          void applyChanges();
         } else {
           onClose();
         }
       }}
-      submitting={apply.isPending}
+      submitting={busy}
+      readOnly={blocked}
       submitText={step === "input" ? T.paste.preview : T.paste.confirm(totalChanges)}
-      error={apply.error ? errorText(apply.error) : undefined}
-      dirty={raw.trim().length > 0}
+      error={submitError}
+      dirty={!blocked && raw.trim().length > 0}
     >
       <Flex vertical gap={12}>
         {step === "input" ? (
           <>
             <Notice type="info">{T.paste.hint}</Notice>
             <Input.TextArea
+              aria-label={T.paste.action}
               value={raw}
-              onChange={(e) => setRaw(e.target.value)}
+              onChange={(e) => { setRaw(e.target.value); setSubmitError(undefined); }}
               rows={10}
               placeholder={T.paste.placeholder}
               spellCheck={false}
@@ -422,9 +527,15 @@ function BatchPasteModal({
         ) : (
           <>
             <Flex wrap align="center" gap={12}>
-              <Notice type="info">{T.paste.summary(plan.adds.length, plan.updates.length)}</Notice>
-              <Button onClick={() => setStep("input")} disabled={apply.isPending}>{T.paste.backEdit}</Button>
+              <Notice type="info">
+                {totalChanges > 0 ? T.paste.summary(plan.adds.length, plan.updates.length) : T.paste.noChanges}
+                {plan.keptSecrets.length > 0 ? ` ${T.paste.secretKept(plan.keptSecrets.length)}` : ""}
+              </Notice>
+              <Button onClick={() => { setStep("input"); setSubmitError(undefined); }} disabled={busy || blocked}>{T.paste.backEdit}</Button>
             </Flex>
+            {plan.sensitiveCount > 0 && (
+              <Notice type="warning">{T.paste.sensitiveWarn(plan.sensitiveCount)}</Notice>
+            )}
             <DiffViewer before={beforeText} after={afterText} language="text" />
           </>
         )}

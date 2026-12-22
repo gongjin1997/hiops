@@ -2,8 +2,8 @@ package app
 
 import (
 	"context"
-	"hiops/internal/delivery"
 	"hiops/internal/software"
+	delivery "hiops/internal/testkit/trackone"
 	"net/http"
 	"os"
 	"strings"
@@ -24,7 +24,7 @@ func TestSystemDataDictionaryAndOperationHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { closeProjectionScopes(srv) })
-	handler := srv.Handler(nil)
+	handler := historicalHandler(t, srv)
 	admin := identityRequest(t, handler, "POST", testNativeAPI+"/login", map[string]string{"username": "admin", "password": testEnvironmentPassword}, nil, 200, nil).Result().Cookies()[0]
 	call := func(method, path string, body any, cookie *http.Cookie, status int) map[string]any {
 		t.Helper()
@@ -112,7 +112,7 @@ func TestEnvironmentParametersSnapshotAndPermissions(t *testing.T) {
 	}
 	t.Cleanup(func() { closeProjectionScopes(srv) })
 	envDB := mainEnvDB(t, srv)
-	h := srv.Handler(nil)
+	h := historicalHandler(t, srv)
 	admin := identityRequest(t, h, "POST", testNativeAPI+"/login", map[string]string{"username": "admin", "password": testEnvironmentPassword}, nil, 200, nil).Result().Cookies()[0]
 	hit := func(verb, path string, body any, status int) map[string]any {
 		t.Helper()
@@ -187,7 +187,7 @@ func TestBasicScriptLibraryAndJobLogs(t *testing.T) {
 	}
 	t.Cleanup(func() { closeProjectionScopes(s) })
 	envDB := mainEnvDB(t, s)
-	h := s.Handler(nil)
+	h := historicalHandler(t, s)
 	actor := identityRequest(t, h, "POST", testNativeAPI+"/login", map[string]string{"username": "admin", "password": testEnvironmentPassword}, nil, 200, nil).Result().Cookies()[0]
 	call := func(method, path string, body any) map[string]any {
 		t.Helper()
@@ -262,7 +262,7 @@ func TestSoftwareArchitectureAndReleaseRank(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { closeProjectionScopes(srv) })
-	h := srv.Handler(nil)
+	h := historicalHandler(t, srv)
 	cookie := identityRequest(t, h, "POST", testNativeAPI+"/login", map[string]string{"username": "admin", "password": testEnvironmentPassword}, nil, 200, nil).Result().Cookies()[0]
 	req := func(method, path string, body any, status int) map[string]any {
 		t.Helper()
@@ -302,7 +302,7 @@ func TestReleasedSoftwareFileRepository(t *testing.T) {
 	}
 	t.Cleanup(func() { closeProjectionScopes(s) })
 	envDB := mainEnvDB(t, s)
-	h := s.Handler(nil)
+	h := historicalHandler(t, s)
 	cookie := identityRequest(t, h, "POST", testNativeAPI+"/login", map[string]string{"username": "admin", "password": testEnvironmentPassword}, nil, 200, nil).Result().Cookies()[0]
 	hit := func(method, path string, in any, status int) map[string]any {
 		t.Helper()

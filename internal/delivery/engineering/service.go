@@ -25,7 +25,6 @@ const (
 	UnsupportedCheckChannelMessage = unsupportedCheckChannelMessage
 	ValidationInstallationKey      = validationInstallationKey
 	EngineeringTemplateQueueSchema = engineeringTemplateQueueSchema
-	EngineeringTemplateClaimSQL    = engineeringTemplateClaimSQL
 	ValidationSnapshotSchema       = engineeringValidationSnapshotSchema
 	FileApprovalField              = engineeringFileApprovalField
 )
@@ -34,9 +33,8 @@ func RunSchema() string                  { return engineeringRunSchema }
 func TemplateQueueIndexesSchema() string { return engineeringTemplateQueueIndexesSchema }
 
 type (
-	ProjectTemplate    = engineeringProjectTemplate
-	TemplateWork       = engineeringTemplateWork
-	DispatchedCheckJob = dispatchedNodeCheckJob
+	ProjectTemplate = engineeringProjectTemplate
+	TemplateWork    = engineeringTemplateWork
 )
 
 // DeliveryConfig carries the delivery storage and credential settings needed by engineering workflows.
@@ -52,19 +50,19 @@ type DeliveryConfig struct {
 
 // Service owns delivery engineering runs, template validation/import queues, and engineering service checks.
 type Service struct {
-	DB                *sql.DB
-	RootDB            *sql.DB
-	Routes            *httpx.RouteRegistry
-	LegacyAPIV1Prefix string
-	Delivery          DeliveryConfig
-	AppDeploy         *contract.Provider
-	IACScriptRules    contract.IACScriptRegistry
+	DB     *sql.DB
+	RootDB *sql.DB
+	Routes *httpx.RouteRegistry
+
+	Delivery       DeliveryConfig
+	AppDeploy      *contract.Provider
+	IACScriptRules contract.IACScriptRegistry
 
 	LegacyProject func() string
 	LegacyAppID   func() string
-	LegacyAccess  func(http.Handler) http.Handler
-	ProjectAuth   func(w http.ResponseWriter, r *http.Request, minRole string) (httpx.Actor, bool)
-	OpenEnvDB     func(ctx context.Context, project string) (*sql.DB, func(), error)
+
+	ProjectAuth func(w http.ResponseWriter, r *http.Request, minRole string) (httpx.Actor, bool)
+	OpenEnvDB   func(ctx context.Context, project string) (*sql.DB, func(), error)
 
 	ObserveService          func() *observe.Service
 	OpsService              func() *ops.Service
@@ -97,7 +95,7 @@ func (s *Service) controlDB() *sql.DB {
 }
 
 func (s *Service) registerDeclared(m *http.ServeMux, spec httpx.RouteSpec, h http.HandlerFunc) {
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, spec, h)
+	httpx.RegisterAPI(m, s.Routes, spec, h)
 }
 
 func NewProjectTemplate(id, version, description string) ProjectTemplate {
@@ -116,12 +114,8 @@ func NewTemplateWork(project, operation, key, signature, lease, actor string, ro
 	return engineeringTemplateWork{project: project, operation: operation, key: key, signature: signature, lease: lease, actor: actor, row: row, snapshot: snapshot}
 }
 
-func (w TemplateWork) Project() string   { return w.project }
 func (w TemplateWork) Operation() string { return w.operation }
 func (w TemplateWork) Key() string       { return w.key }
-func (w TemplateWork) Actor() string     { return w.actor }
-func (w TemplateWork) Lease() string     { return w.lease }
-func (w TemplateWork) Signature() string { return w.signature }
 func (w TemplateWork) Snapshot() []byte  { return w.snapshot }
 func (w TemplateWork) Stale() bool       { return w.stale }
 

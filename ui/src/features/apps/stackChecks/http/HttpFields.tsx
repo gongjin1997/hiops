@@ -9,10 +9,10 @@ import s from "./http.module.css";
 import { Field, FormDrawer, Hint, Notice, useConfirm } from "@/foundation";
 
 type Config = Draft["config"];
-type Props = { config: Config; locked: boolean; update: (cfg: Config) => void };
+type Props = { config: Config; locked: boolean; quiet?: boolean; update: (cfg: Config) => void };
 const options = methods.map(value => ({value,label:value}));
 
-export function HttpFields({ config, locked, update }: Props) {
+export function HttpFields({ config, locked, quiet, update }: Props) {
   const confirm = useConfirm();
   const [refused,setRefused] = useState(false);
   const live = useRef<Config | undefined>(undefined);
@@ -22,7 +22,8 @@ export function HttpFields({ config, locked, update }: Props) {
   },[config,locked]);
   const method = String(config.method || "GET");
   const body = String(config.expectBodyContains ?? "");
-  const issue = httpErrors(config);
+  // 刚添加、还没填的检查项先不报错（quiet）
+  const issue = quiet ? {} as ReturnType<typeof httpErrors> : httpErrors(config);
   const patch = (values: Config) => {
     if (live.current !== config) return;
     const next = { ...config, ...values };

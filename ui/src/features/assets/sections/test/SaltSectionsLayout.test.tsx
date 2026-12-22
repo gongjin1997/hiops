@@ -24,7 +24,7 @@ afterEach(() => {
 describe("P5-26 执行节点 Salt 通道三个分区布局回归", () => {
   it("主控、Minion 归属、受管文件都是右栏里唯一的 bare 表格，无 inset 负外边距；左栏分区导航切换地址", async () => {
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
-    const perms = ["node.agent:read", "node.agent:write", "cmdb.asset:read", "cmdb.asset:write"];
+    const perms = ["node.agent:read", "node.agent:write", "node.salt:write", "cmdb.asset:read", "cmdb.asset:write"];
     qc.setQueryData(authKeys.navigation("lab"), { environmentId: "lab", permissions: perms, envPermissions: perms });
 
     vi.stubGlobal("fetch", vi.fn(async (input: string) => {
@@ -43,7 +43,7 @@ describe("P5-26 执行节点 Salt 通道三个分区布局回归", () => {
       }
       if (url.pathname.endsWith("/salt/managed-files")) {
         return Response.json({
-          items: [{ assetId: "a1", source: "salt://app.conf", destination: "/opt/hiops/files/app.conf", sha256: "a".repeat(64), ruleVersion: 1 }],
+          items: [{ assetId: "a1", source: "salt://file/app.conf", destination: "/opt/hiops/files/app.conf", sha256: "a".repeat(64), ruleVersion: 1 }],
           total: 1,
         });
       }

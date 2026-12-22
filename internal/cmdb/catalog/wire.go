@@ -22,12 +22,15 @@ import (
 )
 
 const (
-	Prefix         = httpx.LegacyPrefix + "/cmdb/api"
-	HostListPath   = Prefix + "/host/list"
-	HostKind       = "cmdb_host_t"
-	SystemUserKind = "cmdb_system_user_t"
-	SystemUserHost = "cmdb_system_user_host_t"
-	SearchLimit    = 9999
+	Prefix       = httpx.LegacyPrefix + "/cmdb/api"
+	HostListPath = Prefix + "/host/list"
+	HostKind     = "cmdb_host_t"
+	// DeletedHostKind 是标记删除的主机（P6-09，决策 D59）：行和内容都留着，
+	// 按 HostKind 读主机的地方都看不到它，名称和地址可以再用。
+	DeletedHostKind = "cmdb_host_deleted"
+	SystemUserKind  = "cmdb_system_user_t"
+	SystemUserHost  = "cmdb_system_user_host_t"
+	SearchLimit     = 9999
 
 	GroupsKind       = groups
 	ModelsKind       = models
@@ -51,7 +54,6 @@ const (
 	HostChannelSalt  = "salt"
 	HostChannelNone  = "none"
 
-	MasterDataKind  = masterDataKind
 	FieldSourcesKey = fieldSourcesKey
 
 	hostKind       = HostKind
@@ -64,7 +66,6 @@ var (
 	HostNamePattern      = regexp.MustCompile("^[A-Za-z0-9_.-]+$")
 	ProcessAssets        = processAssets
 	UserAssets           = userAssets
-	UserHostAssets       = userHostAssets
 	HostProcessAssets    = hostProcessAssets
 	BusinessAssets       = businessAssets
 	BuiltinInstanceNames = builtinInstanceNames
@@ -79,7 +80,6 @@ type (
 	Rejected     = rejected
 	AuditKey     = auditKey
 	AuditOutcome = auditOutcome
-	AssetCatalog = assetCatalog
 	Service      = service
 )
 
@@ -91,12 +91,12 @@ type service struct {
 
 // NativeConfig holds dependencies shared by native CMDB routes (region rules, host lifecycle, inventory).
 type NativeConfig struct {
-	DB                *sql.DB
-	Routes            *httpx.RouteRegistry
-	LegacyAPIV1Prefix string
-	ProjectAuth       func(w http.ResponseWriter, r *http.Request, minRole string) (httpx.Actor, bool)
-	LegacyAppID       func() string
-	OpenScopedAppDB   func(ctx context.Context, project string) (*sql.DB, string, error)
+	DB     *sql.DB
+	Routes *httpx.RouteRegistry
+
+	ProjectAuth     func(w http.ResponseWriter, r *http.Request, minRole string) (httpx.Actor, bool)
+	LegacyAppID     func() string
+	OpenScopedAppDB func(ctx context.Context, project string) (*sql.DB, string, error)
 }
 
 type NativeService = NativeConfig

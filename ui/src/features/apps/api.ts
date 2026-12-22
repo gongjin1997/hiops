@@ -4,7 +4,7 @@ import type {
   ComponentUpdate, ComponentVersion, TemplateParam as WireParam, TemplateStep as WireStep,
 } from "@/api/schema";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { api, enc, itemsOf, newIdempotencyKey, request } from "@/lib/request/client";
+import { api, enc, itemsOf, request } from "@/lib/request/client";
 import { envApi, envKeys, useCurrentEnvironment, type Environment } from "@/lib/env";
 import { readHostSteps } from "./hostOperations/accounts";
 import V from "./versions/messages.json";
@@ -92,6 +92,10 @@ export interface RunGroup {
   description?: string;
   members: RunGroupMember[];
   updatedAt?: string;
+  /** 当前版本；旧记录读作 v1。修订在修改、另存新版本和删除时回传，内容一变就变 */
+  version?: string;
+  revision?: string;
+  updatedBy?: string;
 }
 
 export interface ExecTarget {
@@ -103,6 +107,8 @@ export interface ExecTarget {
   attemptCount: number;
   maxAttempts: number;
   errorMessage?: string;
+  receipt?: Record<string, unknown>;
+  output?: Record<string, unknown>;
 }
 
 export interface ExecStep {
@@ -145,6 +151,7 @@ export interface DeployStack extends TemplateBinding {
   id: string;
   name: string;
   runGroupId?: string;
+  runGroupVersion?: string;
   serviceName?: string;
   executionRunId: string;
   status: string;
@@ -254,13 +261,6 @@ function useAppKey(env: string, base: readonly string[]) {
   return [...base, current?.id === env ? current.appId : undefined];
 }
 
-export const useTemplates = (env: string) =>
-  useQuery({
-    queryKey: useAppKey(env, appsKeys.templates(env)),
-    queryFn: () => api.get<{ items: DeployTemplate[] }>(envApi(env, "/deploy/templates"), { query: { limit: 200 } }),
-    select: (d) => itemsOf(d),
-  });
-
 export const createTemplate = (env: string, body: Draft, idempotencyKey: string) =>
   api.post<DeployTemplate>(envApi(env, "/deploy/templates"), body, { idempotencyKey });
 
@@ -276,7 +276,7 @@ export const exportTemplate = (env: string, id: string, query: { version: string
   api.get<{ formatVersion: number; template: DeployTemplate }>(envApi(env, `/deploy/templates/${enc(id)}/export`), { query });
 
 export const importTemplate = (env: string, template: DeployTemplate) =>
-  api.post<DeployTemplate>(envApi(env, "/deploy/templates/import"), { template }, { idempotencyKey: newIdempotencyKey() });
+  api.post<DeployTemplate>(envApi(env, "/deploy/templates/import"), { template }, { idempotent: true });
 
 export const useTemplateStackOps = (env: string, templateId: string | undefined, version: string) =>
   useQuery({
@@ -330,13 +330,13 @@ export const useComponent = (env: string, id: string, view = false) =>
   });
 
 export function saveComponent(env: string, body: ComponentInput, original?: ComponentRecord) {
-  if (!original) return api.post<ComponentRecord>(envApi(env, "/deploy/components"), body, { idempotencyKey: newIdempotencyKey() });
+  if (!original) return api.post<ComponentRecord>(envApi(env, "/deploy/components"), body, { idempotent: true });
   const update: ComponentUpdate = { ...body, revision: original.revision };
   return api.put<ComponentRecord>(componentPath(env, original.id), update);
 }
 
 export const importComponent = (env: string, archive: ComponentArchive) =>
-  api.post<ComponentRecord>(envApi(env, "/deploy/components/import"), archive, { idempotencyKey: newIdempotencyKey() });
+  api.post<ComponentRecord>(envApi(env, "/deploy/components/import"), archive, { idempotent: true });
 
 export const exportComponent = (env: string, id: string) =>
   api.get<Blob>(componentPath(env, id) + "/export", { responseType: "blob" });
@@ -359,7 +359,7 @@ export const useRunGroups = (env: string, enabled = true) =>
 export const createRunGroup = (env: string, body: { name: string; description?: string; members: RunGroupMember[] }, idempotencyKey: string) =>
   api.post<RunGroup>(envApi(env, "/deploy/run-groups"), body, { idempotencyKey });
 
-export const executeRunGroup = (env: string, id: string, body: { confirmEnvironment?: string; name?: string; serviceName?: string; parameters?: Record<string, string> }, idempotencyKey: string) =>
+export const executeRunGroup = (env: string, id: string, body: { version?: string; confirmEnvironment?: string; name?: string; serviceName?: string; parameters?: Record<string, string> }, idempotencyKey: string) =>
   api.post<DeployStack>(envApi(env, `/deploy/run-groups/${enc(id)}/execute`), body, { idempotencyKey });
 
 // ───────────── 堆栈与堆栈运维 ─────────────
@@ -390,12 +390,15 @@ export const useStackLogs = (env: string, id: string | undefined, running: boole
 export const createStack = (env: string, body: { name?: string; templateId: string; templateVersion: string; serviceName?: string; parameters?: Record<string, string>; confirmEnvironment?: string }, idempotencyKey: string) =>
   api.post<DeployStack>(envApi(env, "/deploy/stacks"), body, { idempotencyKey });
 
+/** 堆栈命令：终止、重试、续跑，以及待核对结果的核对、确认成功、确认失败（P-08）。 */
+export type StackAction = "cancel" | "retry" | "resume" | "reconcile" | "confirm-succeeded" | "abandon";
+
 export const executeStackAction = (
   env: string,
   id: string,
-  action: "cancel" | "retry" | "resume",
-  body: { stepId?: string; rationale?: string; confirmEnvironment?: string } = {},
-) => api.post<DeployStack>(envApi(env, `/deploy/stacks/${enc(id)}/actions/${action}`), body, { idempotencyKey: newIdempotencyKey() });
+  action: StackAction,
+  body: { stepId?: string; targetId?: string; rationale?: string; confirmEnvironment?: string } = {},
+) => api.post<DeployStack>(envApi(env, `/deploy/stacks/${enc(id)}/actions/${action}`), body, { idempotent: true });
 
 export const readStackOps = (env: string, stackId: string, signal: AbortSignal) =>
   api.get<StackOpsView>(envApi(env, `/deploy/stacks/${enc(stackId)}/ops`),

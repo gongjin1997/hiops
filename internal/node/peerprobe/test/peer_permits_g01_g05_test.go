@@ -442,9 +442,10 @@ func TestPeerPermitsPutDeleteG05CompatAndAuditPG16(t *testing.T) {
 	if view.Port != 1 || !view.Enabled {
 		t.Fatalf("PUT 1 view mismatch: %+v", view)
 	}
-	doPermitJSON(t, h, http.MethodPut, legacyURL, map[string]any{"targetNode": "dst-node-01", "port": 65535}, http.StatusOK, &view)
+	doPermitJSON(t, h, http.MethodPut, legacyURL, map[string]any{"targetNode": "dst-node-01", "port": 65535}, http.StatusNotFound, nil)
+	doPermitJSON(t, h, http.MethodPut, permitURL, map[string]any{"targetNode": "dst-node-01", "port": 65535}, http.StatusOK, &view)
 	if view.Port != 65535 || !view.Enabled {
-		t.Fatalf("PUT legacy 65535 view mismatch: %+v", view)
+		t.Fatalf("PUT 65535 view mismatch: %+v", view)
 	}
 	// Idempotent re-PUT on 443 succeeds without duplicating row.
 	doPermitJSON(t, h, http.MethodPut, permitURL, map[string]any{"targetNode": "dst-node-01", "port": 443}, http.StatusOK, &view)
@@ -579,7 +580,7 @@ func TestPeerPermitsPutDeleteG05CompatAndAuditPG16(t *testing.T) {
 		t.Fatalf("invalid PUT/DELETE mutated permits or audit")
 	}
 
-	// 4. Valid DELETE: removes only targeted port (443), leaves 1 & 65535 intact; repeat DELETE is idempotent; legacy alias works.
+	// 4. Valid DELETE: removes only targeted port (443), leaves 1 & 65535 intact; repeat DELETE is idempotent; legacy alias is gone.
 	var delView peerprobe.PeerProbePermitView
 	doPermitJSON(t, h, http.MethodDelete, permitURL, map[string]any{"targetNode": "dst-node-01", "port": 443}, http.StatusOK, &delView)
 	if delView.SourceNode != "src-node-01" || delView.TargetNode != "dst-node-01" || delView.Port != 443 || delView.Enabled {
@@ -589,7 +590,8 @@ func TestPeerPermitsPutDeleteG05CompatAndAuditPG16(t *testing.T) {
 		t.Fatalf("expected 2 permits remaining after deleting 443, got %d", countPeerPermits(t, h.DB, envID))
 	}
 	// Repeat DELETE on already-deleted permit succeeds idempotently with enabled=false.
-	doPermitJSON(t, h, http.MethodDelete, legacyURL, map[string]any{"targetNode": "dst-node-01", "port": 443}, http.StatusOK, &delView)
+	doPermitJSON(t, h, http.MethodDelete, legacyURL, map[string]any{"targetNode": "dst-node-01", "port": 443}, http.StatusNotFound, nil)
+	doPermitJSON(t, h, http.MethodDelete, permitURL, map[string]any{"targetNode": "dst-node-01", "port": 443}, http.StatusOK, &delView)
 	if delView.Enabled || countPeerPermits(t, h.DB, envID) != 2 {
 		t.Fatalf("idempotent DELETE mismatch: %+v count=%d", delView, countPeerPermits(t, h.DB, envID))
 	}

@@ -357,6 +357,9 @@ func TestB05ParamSnapshotFreezeNoPlaintextAndRetryLatestPostgres(t *testing.T) {
 		checkB05Rejection(t, h, projRetry.ID, "retry", map[string]any{}, "params_unavailable", forbidden...)
 	})
 
+	// D-06: retrying with changed parameters dispatches a new input, so the
+	// precheck has to be run again for it, as for a start.
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/prechecks", map[string]any{"versionId": v100.ID}, http.StatusCreated, nil)
 	var retried workflow.Project
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+projRetry.ID+"/actions/retry", map[string]any{
 		"useLatestParams": true,

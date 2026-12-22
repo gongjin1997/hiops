@@ -120,13 +120,13 @@ func TestFlowScheduleG05FieldErrorsContractOffline(t *testing.T) {
 		{
 			name:       "workflowTemplateDeployStepReleasePathsPrefixed",
 			path:       "/api/v1/environments/main/workflows/templates",
-			body:       `{"expectedRevision":0,"spec":{"name":"wf-g05","steps":[{"key":"deploy","kind":"deploy","after":[],"release":{"name":"","application":"-bad","environment":"a/b","artifactId":"","configVersionId":"","nodeIds":[]}}]}}`,
+			body:       `{"expectedRevision":0,"spec":{"name":"wf-g05","steps":[{"key":"deploy","kind":"deploy","after":[],"release":{"name":"r\u0001","application":"-bad","environment":"a/b","artifactId":"","configVersionId":"c\u0001","nodeIds":[]}}]}}`,
 			wantFields: []string{"spec.steps[0].release.name", "spec.steps[0].release.application", "spec.steps[0].release.environment", "spec.steps[0].release.artifactId", "spec.steps[0].release.configVersionId", "spec.steps[0].release.nodeIds"},
 		},
 		{
 			name:       "workflowTemplateParallelSpecNameStepKeyKindAfterAndRelease",
 			path:       "/api/v1/environments/main/workflows/templates",
-			body:       `{"expectedRevision":0,"spec":{"name":"","steps":[{"key":"-bad","kind":"bogus","after":["ghost"]},{"key":"deploy","kind":"deploy","after":["deploy"],"release":{"name":"","application":"app","environment":"staging","artifactId":"a1","configVersionId":"c1","nodeIds":[]}}]}}`,
+			body:       `{"expectedRevision":0,"spec":{"name":"","steps":[{"key":"-bad","kind":"bogus","after":["ghost"]},{"key":"deploy","kind":"deploy","after":["deploy"],"release":{"name":"r\u0001","application":"app","environment":"staging","artifactId":"a1","configVersionId":"c1","nodeIds":[]}}]}}`,
 			wantFields: []string{"spec.name", "spec.steps[0].key", "spec.steps[0].kind", "spec.steps[0].after", "spec.steps[1].after", "spec.steps[1].release.name", "spec.steps[1].release.nodeIds"},
 		},
 		{

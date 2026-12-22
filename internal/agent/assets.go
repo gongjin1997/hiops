@@ -22,7 +22,7 @@ func (a *agent) reportLocalAssets(ctx context.Context) error {
 	}
 	reportCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	response, err := a.Request(reportCtx, http.MethodPost, "/agent/v1/inventory", "", bytes.NewReader(body))
+	response, err := a.Request(reportCtx, http.MethodPost, agentproto.InventoryPath, "", bytes.NewReader(body))
 	if err != nil {
 		return err
 	}

@@ -155,17 +155,18 @@ type ReleaseConfigUpdateRequest struct {
 
 func (s *Service) RegisterCatalog(mux *http.ServeMux) {
 	const base = "/environments/{project}"
-	httpx.RegisterAPI(mux, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: base + "/nodes", Permission: perm.PermNodeAgentRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "查询环境执行节点列表"}, s.catalogListNodes)
-	httpx.RegisterAPI(mux, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: base + "/nodes", Permission: perm.PermNodeAgentWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "登记环境执行节点", Request: ReleaseNodeCreateRequest{}}, s.catalogCreateNode)
-	httpx.RegisterAPI(mux, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{NoRequestBody: true, Method: "POST", Pattern: base + "/nodes/{node}/offline", Permission: perm.PermNodeAgentWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "停用环境执行节点"}, s.catalogOfflineNode)
-	httpx.RegisterAPI(mux, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{NoRequestBody: true, Method: "POST", Pattern: base + "/nodes/{node}/rotate", Permission: perm.PermNodeAgentWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "轮换执行节点访问密钥"}, s.catalogRotateNode)
-	httpx.RegisterAPI(mux, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: base + "/configs", Permission: perm.PermConfigFileRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "查询发布配置文件列表"}, s.catalogListConfigs)
-	httpx.RegisterAPI(mux, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: base + "/configs", Permission: perm.PermConfigFileWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "新建发布配置文件", Request: ReleaseConfigCreateRequest{}}, s.catalogCreateConfig)
-	httpx.RegisterAPI(mux, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "PUT", Pattern: base + "/configs/{config}", Permission: perm.PermConfigFileWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "更新发布配置文件并生成新修订", Request: ReleaseConfigUpdateRequest{}}, s.catalogUpdateConfig)
-	httpx.RegisterAPI(mux, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: base + "/configs/{config}/versions", Permission: perm.PermConfigFileRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "查询发布配置文件修订历史"}, s.catalogConfigHistory)
-	httpx.RegisterAPI(mux, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: base + "/artifacts", Permission: perm.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "查询发布制品列表"}, s.catalogListArtifacts)
-	httpx.RegisterAPI(mux, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Request: ReleaseArtifactUpload{}, RequestMediaType: "multipart/form-data", Method: "POST", Pattern: base + "/artifacts", Permission: perm.PermOpsSoftwareWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "上传发布软件制品"}, s.catalogUploadArtifact)
-	httpx.RegisterAPI(mux, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: base + "/artifacts/{artifact}/download", Permission: perm.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "下载发布软件制品"}, s.catalogDownloadArtifact)
+	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: base + "/nodes/{node}/runtime", Permission: perm.PermNodeAgentRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "nodes", OperationID: "getNodeRuntimeReport", Summary: "查询节点最近轮询的构建标识和协议，缺报或失效显示未知", Response: AgentRuntimeReport{}}, s.agentRuntimeReport)
+	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: base + "/nodes", Permission: perm.PermNodeAgentRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "查询环境执行节点列表"}, s.catalogListNodes)
+	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Method: "POST", Pattern: base + "/nodes", Permission: perm.PermNodeAgentWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "登记环境执行节点", Request: ReleaseNodeCreateRequest{}}, s.catalogCreateNode)
+	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{NoRequestBody: true, Method: "POST", Pattern: base + "/nodes/{node}/offline", Permission: perm.PermNodeAgentWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "停用环境执行节点"}, s.catalogOfflineNode)
+	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{NoRequestBody: true, Method: "POST", Pattern: base + "/nodes/{node}/rotate", Permission: perm.PermNodeAgentWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "轮换执行节点访问密钥"}, s.catalogRotateNode)
+	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: base + "/configs", Permission: perm.PermConfigFileRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "查询发布配置文件列表"}, s.catalogListConfigs)
+	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Method: "POST", Pattern: base + "/configs", Permission: perm.PermConfigFileWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "新建发布配置文件", Request: ReleaseConfigCreateRequest{}}, s.catalogCreateConfig)
+	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Method: "PUT", Pattern: base + "/configs/{config}", Permission: perm.PermConfigFileWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "更新发布配置文件并生成新修订", Request: ReleaseConfigUpdateRequest{}}, s.catalogUpdateConfig)
+	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: base + "/configs/{config}/versions", Permission: perm.PermConfigFileRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "查询发布配置文件修订历史"}, s.catalogConfigHistory)
+	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: base + "/artifacts", Permission: perm.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "查询发布制品列表"}, s.catalogListArtifacts)
+	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Request: ReleaseArtifactUpload{}, RequestMediaType: "multipart/form-data", Method: "POST", Pattern: base + "/artifacts", Permission: perm.PermOpsSoftwareWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "上传发布软件制品"}, s.catalogUploadArtifact)
+	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: base + "/artifacts/{artifact}/download", Permission: perm.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "下载发布软件制品"}, s.catalogDownloadArtifact)
 }
 
 const CatalogNodeColumns = "id, project_id, name, environment, address, last_seen, disabled_at"
@@ -383,7 +384,8 @@ func (s *Service) catalogRotateNode(w http.ResponseWriter, r *http.Request) {
 		httpx.ChangeHTTP(w, err)
 		return
 	}
-	node, err := scanCatalogNode(tx.QueryRowContext(ctx, `UPDATE node_agents SET token_hash=$3,disabled_at=NULL,last_seen=NULL
+	node, err := scanCatalogNode(tx.QueryRowContext(ctx, `UPDATE node_agents SET token_hash=$3,disabled_at=NULL,last_seen=NULL,
+ reported_version=NULL,reported_revision=NULL,poll_protocol=NULL,poll_observed_at=NULL
 		WHERE project_id=$1 AND id=$2 RETURNING `+CatalogNodeColumns, projectID, id, hash))
 	if errors.Is(err, sql.ErrNoRows) {
 		httpx.Fail(w, http.StatusNotFound, "节点不存在")
@@ -499,13 +501,6 @@ func (s *Service) catalogConfigHistory(w http.ResponseWriter, r *http.Request) {
 func catalogContentValid(content *string) bool {
 	return content != nil && len(*content) <= maxConfigurationBytes && utf8.ValidString(*content) &&
 		!strings.ContainsRune(*content, '\x00')
-}
-
-func insertCatalogConfig(ctx context.Context, tx *sql.Tx, projectID string, config catalogConfig) error {
-	_, err := tx.ExecContext(ctx, `INSERT INTO config_file_revisions
-		(file_id,revision,version_id,contents,content_encoding,created_by)
-		VALUES ($1,$2,$3,$4,'utf8','')`, config.ID, config.Version, config.VersionID, []byte(config.Content))
-	return err
 }
 
 func (s *Service) catalogCreateConfig(w http.ResponseWriter, r *http.Request) {
@@ -646,26 +641,51 @@ func (s *Service) catalogUpdateConfig(w http.ResponseWriter, r *http.Request) {
 	config := catalogConfig{ID: id, VersionID: store.UID(), Content: *input.Content}
 	statusCode := 0
 	statusMsg := ""
+	unchanged := false
 	err = s.withEnvTables(ctx, tx, projectID, true, func() error {
-		err := tx.QueryRowContext(ctx, `UPDATE config_files
-			SET current_version=current_version+1, updated_by=$4, updated_at=now()
-			WHERE file_kind='release' AND project_id=$1 AND id=$2 AND current_version=$3
-			RETURNING file_name,environment,current_version,release_application`, projectID, id, input.ExpectedVersion, actor.ID).Scan(&config.Name, &config.Environment, &config.Version, &config.Application)
+		var current int
+		err := tx.QueryRowContext(ctx, `SELECT file_name, environment, current_version, release_application
+			FROM config_files
+			WHERE file_kind='release' AND project_id=$1 AND id=$2
+			FOR UPDATE`, projectID, id).Scan(&config.Name, &config.Environment, &current, &config.Application)
 		if errors.Is(err, sql.ErrNoRows) {
-			var current int
-			err = tx.QueryRowContext(ctx, "SELECT current_version FROM config_files WHERE file_kind='release' AND project_id=$1 AND id=$2", projectID, id).Scan(&current)
-			if errors.Is(err, sql.ErrNoRows) {
-				statusCode = http.StatusNotFound
-				statusMsg = "配置不存在"
-				return nil
-			}
-			if err != nil {
-				return err
-			}
+			statusCode = http.StatusNotFound
+			statusMsg = "配置不存在"
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if current != input.ExpectedVersion {
 			statusCode = http.StatusConflict
 			statusMsg = "配置已被其他人更新，请查看最新修订"
 			return nil
 		}
+		var curVersionID, curEncoding string
+		var curRaw []byte
+		revErr := tx.QueryRowContext(ctx, `SELECT version_id, contents, content_encoding
+			FROM config_file_revisions
+			WHERE file_id=$1 AND revision=$2`, id, current).Scan(&curVersionID, &curRaw, &curEncoding)
+		if revErr != nil && !errors.Is(revErr, sql.ErrNoRows) {
+			return revErr
+		}
+		if revErr == nil {
+			curContent, decErr := configcenter.DecodeConfigRevisionContent(id, curEncoding, curRaw, s.CredentialKey)
+			if decErr != nil {
+				return decErr
+			}
+			if curContent == *input.Content {
+				unchanged = true
+				config.Version = current
+				config.VersionID = curVersionID
+				config.Content = curContent
+				return nil
+			}
+		}
+		err = tx.QueryRowContext(ctx, `UPDATE config_files
+			SET current_version=current_version+1, updated_by=$4, updated_at=now()
+			WHERE file_kind='release' AND project_id=$1 AND id=$2 AND current_version=$3
+			RETURNING current_version`, projectID, id, input.ExpectedVersion, actor.ID).Scan(&config.Version)
 		if err != nil {
 			return err
 		}
@@ -678,7 +698,15 @@ func (s *Service) catalogUpdateConfig(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, statusCode, statusMsg)
 		return
 	}
-	if err != nil || catalogFinish(ctx, tx, projectID, actor.ID, "config.update", config.ID) != nil {
+	if err != nil {
+		httpx.Fail(w, http.StatusInternalServerError, "配置更新失败")
+		return
+	}
+	if unchanged {
+		httpx.WriteJSON(w, http.StatusOK, config)
+		return
+	}
+	if catalogFinish(ctx, tx, projectID, actor.ID, "config.update", config.ID) != nil {
 		httpx.Fail(w, http.StatusInternalServerError, "配置更新失败")
 		return
 	}

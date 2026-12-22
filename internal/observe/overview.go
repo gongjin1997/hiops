@@ -75,7 +75,7 @@ func (s *Service) ProjectOverview(w http.ResponseWriter, r *http.Request) {
 	defer tx.Rollback()
 	var online, nodes, configs, artifacts int64
 	e = tx.QueryRowContext(ctx, `SELECT
- (SELECT count(*) FROM node_agents WHERE project_id=$1 AND disabled_at IS NULL AND last_seen>=now()-interval '2 minutes'),(SELECT count(*) FROM node_agents WHERE project_id=$1)`, p).Scan(&online, &nodes)
+ (SELECT count(*) FROM node_agents WHERE project_id=$1 AND disabled_at IS NULL AND retired_at IS NULL AND last_seen>=now()-interval '2 minutes'),(SELECT count(*) FROM node_agents WHERE project_id=$1 AND retired_at IS NULL)`, p).Scan(&online, &nodes)
 	if e != nil {
 		httpx.InternalError(w, e)
 		return

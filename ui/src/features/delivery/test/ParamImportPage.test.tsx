@@ -27,6 +27,7 @@ function mount({ tab = "environment", write = true, withVersion = false, post = 
   tab?: string; write?: boolean; withVersion?: boolean; post?: (index: number) => Response | Promise<Response>;
 } = {}) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+  client.setQueryData(authKeys.bootstrap, { site: { timezone: "Asia/Shanghai" } });
   client.setQueryData(envKeys.list, []);
   const version = { id: "v", product: "test", version: "1", services: [{ name: "orders" }], parameters: [] };
   client.setQueryData(deliveryKeys.version("v"), version);

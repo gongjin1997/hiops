@@ -1,12 +1,12 @@
 // 交付管理接口与 React Query 封装（全部直连后端 /api/v1，不编造路径）。
-import type { AccountCandidateListResponse, ImportRequest, OverviewAttention, RegisterVersionScriptsRequest } from "@/api/schema";
+import type { AccountCandidateListResponse, ImportRequest, LiveWorkloadSpec, OverviewAttention, RegisterVersionScriptsRequest, ParamSuggestion } from "@/api/schema";
 import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useProjectIndex } from "@/lib/overview/projects";
 import { authKeys, type Me, type Navigation } from "@/lib/auth";
-import { access, checkedPage, checkedReport, type Access, type Filters, type Page } from "./ledger/model";
+import { access, checkedPage, checkedReport, type Access, type Filters, type NamedEnvironment, type Page } from "./ledger/model";
 import M from "./ledger/messages.json";
 import { msg } from "@/i18n";
-import { api, apiUrl, enc, itemsOf, newIdempotencyKey } from "@/lib/request/client";
+import { api, apiUrl, enc, itemsOf } from "@/lib/request/client";
 import { isApiError } from "@/lib/request/errors";
 import { envApi } from "@/lib/env";
 import R from "./registrationMessages.json";
@@ -196,6 +196,14 @@ export interface DeliveryPlan {
   items: PlanItem[];
 }
 
+export interface ReportArtifact {
+  serviceName: string;
+  name: string;
+  version: string;
+  sha256: string;
+  size: number;
+}
+
 export interface AcceptanceReport {
   id: string;
   projectId: string;
@@ -204,12 +212,21 @@ export interface AcceptanceReport {
   scenario: string;
   versionId: string;
   version?: string;
-  snapshot?: { version?: string; rollbackVersions?: { versionId: string; version: string }[] };
+  snapshot?: {
+    projectName?: string;
+    scenarioLabel?: string;
+    version?: string;
+    manifestDigest?: string;
+    planDigest?: string;
+    items?: PlanItem[];
+    waivers?: StepWaiver[];
+    artifacts?: ReportArtifact[];
+    rollbackVersions?: { versionId: string; version: string }[];
+  };
   manifestDigest: string;
   planDigest: string;
   reportDigest: string;
   executor: string;
-  approver?: string;
   acceptedBy: string;
   acceptedAt: string;
   signedBy?: string;
@@ -282,13 +299,13 @@ export function useRemovalEligibility(env: string, projectId: string, row?: Plan
 export const createProject = (
   env: string,
   body: { name: string; product: string; scenario: string; targetVersionId?: string; description?: string; selectedServices?: string[] },
-) => api.post<DeliveryProject>(envApi(env, "/delivery/projects"), body, { idempotencyKey: newIdempotencyKey() });
+) => api.post<DeliveryProject>(envApi(env, "/delivery/projects"), body, { idempotent: true });
 
 export const updateProjectConfig = (env: string, id: string, body: { selectedServices?: string[]; forceReinstallServices?: string[] }) =>
   api.patch<DeliveryProject>(envApi(env, `/delivery/projects/${enc(id)}`), body);
 
 export const generateProjectPlan = (env: string, id: string, forceReinstall?: string[]) =>
-  api.post<DeliveryPlan>(envApi(env, `/delivery/projects/${enc(id)}/plan`), { forceReinstall }, { idempotencyKey: newIdempotencyKey() });
+  api.post<DeliveryPlan>(envApi(env, `/delivery/projects/${enc(id)}/plan`), { forceReinstall }, { idempotent: true });
 
 export const executeProjectAction = (
   env: string,
@@ -305,7 +322,7 @@ export const executeProjectAction = (
     maxConcurrency?: number;
     failureTolerancePercent?: number;
   } = {},
-) => api.post<DeliveryProject | AcceptanceReport>(envApi(env, `/delivery/projects/${enc(id)}/actions/${enc(action)}`), body, { idempotencyKey: newIdempotencyKey() });
+) => api.post<DeliveryProject | AcceptanceReport>(envApi(env, `/delivery/projects/${enc(id)}/actions/${enc(action)}`), body, { idempotent: true });
 
 async function readReport(env: string, project: string, signal: AbortSignal) {
   const report = await api.get<AcceptanceReport>(envApi(env, "/delivery/projects/" + enc(project) + "/acceptance-report"), { signal });
@@ -325,7 +342,7 @@ export const acceptanceReportUrl = (env: string, id: string, format: "json" | "x
   apiUrl(envApi(env, `/delivery/projects/${enc(id)}/acceptance-report`), { format });
 
 export const signoffAcceptanceReport = (env: string, id: string, body: { signedBy: string; note?: string }) =>
-  api.post<AcceptanceReport>(envApi(env, `/delivery/projects/${enc(id)}/acceptance-report/signoff`), body, { idempotencyKey: newIdempotencyKey() });
+  api.post<AcceptanceReport>(envApi(env, `/delivery/projects/${enc(id)}/acceptance-report/signoff`), body, { idempotent: true });
 
 function currentLedger(client: QueryClient, session: Access, all: boolean) {
   const me = client.getQueryState<Me>(authKeys.me);
@@ -370,6 +387,23 @@ export function useLedgerReport(session: Access, all: boolean, row: LedgerEntry)
       const report = await readReport(envId, projectId, signal);
       if (signal.aborted || !currentLedger(client, session, all)) throw new Error(M.access);
       return checkedReport(row, report);
+    },
+  });
+}
+
+/** 仅在平台台账视图、已核实 system.environment:read 且当前页出现非成员环境时读取平台环境名，撤权即丢弃。 */
+export function useLedgerSystemEnvironments(session: Access, enabled: boolean) {
+  const client = useQueryClient();
+  const allow = enabled && session.platform;
+  return useQuery({
+    ...fresh,
+    queryKey: [...deliveryKeys.platformLedger(), "envs", session.key],
+    enabled: allow,
+    queryFn: async ({ signal }) => {
+      if (!currentLedger(client, session, true)) return [];
+      const data = await api.get<NamedEnvironment[]>("/system/environments", { signal, skipAuthRedirect: true });
+      if (signal.aborted || !currentLedger(client, session, true) || !Array.isArray(data)) return [];
+      return data;
     },
   });
 }
@@ -536,7 +570,7 @@ export const readRegistrationAccounts = (env: string, q: string, cursor: string,
   api.get<AccountCandidateListResponse>(envApi(env, "/ops/accounts/candidates"), { query: { q, cursor, limit: 20 }, signal });
 
 export const importPlatformVersion = (body: ImportRequest) =>
-  api.post<ProductVersion>("/system/product-versions/import", body, { idempotencyKey: newIdempotencyKey() });
+  api.post<ProductVersion>("/system/product-versions/import", body, { idempotent: true });
 
 export const useVersionScripts = (env: string, versionId: string | undefined, enabled = true) =>
   useQuery({
@@ -552,10 +586,10 @@ export const useVersionScripts = (env: string, versionId: string | undefined, en
   });
 
 export const registerVersionScripts = (env: string, versionId: string, body: Pick<RegisterVersionScriptsRequest, "executeUser"> = {}) =>
-  api.post<VersionScriptsView>(envApi(env, `/product-versions/${enc(versionId)}/scripts/register`), body, { idempotencyKey: newIdempotencyKey() });
+  api.post<VersionScriptsView>(envApi(env, `/product-versions/${enc(versionId)}/scripts/register`), body, { idempotent: true });
 
 export const registerVersionArtifacts = (env: string, versionId: string) =>
-  api.post<Record<string, unknown>>(envApi(env, `/product-versions/${enc(versionId)}/register-artifacts`), {}, { idempotencyKey: newIdempotencyKey() });
+  api.post<Record<string, unknown>>(envApi(env, `/product-versions/${enc(versionId)}/register-artifacts`), {}, { idempotent: true });
 
 export const useVersionDiff = (fromId: string | undefined, toId: string | undefined) =>
   useQuery({
@@ -589,6 +623,9 @@ export interface ParamValueView {
   sensitive: boolean;
   hasValue: boolean;
   generated?: boolean;
+  // D-02: true when the value is only a prefill from the environment or
+  // service tab's own parameters and has not been saved to the plan.
+  suggested?: boolean;
   updatedAt?: string;
 }
 
@@ -611,6 +648,7 @@ export interface SitePlanView {
   parameters: ParamValueView[];
   certificates: SiteCertificate[];
   validationErrors?: string[];
+  suggestions?: ParamSuggestion[];
 }
 
 export interface PrecheckItem {
@@ -672,6 +710,7 @@ export interface LiveInventoryEntry {
   paramSnapshotDigest?: string;
   runningReplicas: number;
   runningSpec?: Record<string, string>;
+  lastExecutionId?: string;
   lastCheckStatus?: string;
   lastCheckAt?: string | null;
   sourceStatus: string;
@@ -686,14 +725,6 @@ export interface RunningSpecItem {
   version: string;
   runningReplicas: number;
   runningSpec?: Record<string, string>;
-}
-
-export interface DriftCheckReport {
-  envId: string;
-  checkedCount: number;
-  driftedCount: number;
-  drifted: boolean;
-  checkedAt: string;
 }
 
 export const useSitePlan = (env: string, product: string, versionId: string, enabled = true) =>
@@ -711,7 +742,7 @@ export const saveSitePlan = (
     bindings?: ServiceBinding[];
     parameters?: { key: string; scope: string; service?: string; value: string; sensitive?: boolean }[];
   },
-) => api.put<SitePlanView>(envApi(env, "/site/plan"), body, { idempotencyKey: newIdempotencyKey() });
+) => api.put<SitePlanView>(envApi(env, "/site/plan"), body, { idempotent: true });
 
 export const useSiteCerts = (env: string, enabled = true) =>
   useQuery({
@@ -721,8 +752,8 @@ export const useSiteCerts = (env: string, enabled = true) =>
     enabled,
   });
 
-export const upsertSiteCert = (env: string, body: { name: string; serviceName?: string; subject?: string; expiresAt: string }) =>
-  api.post<SiteCertificate>(envApi(env, "/site/certificates"), body, { idempotencyKey: newIdempotencyKey() });
+export const upsertSiteCert = (env: string, body: { id?: string; name: string; serviceName?: string; subject?: string; expiresAt: string }) =>
+  api.post<SiteCertificate>(envApi(env, "/site/certificates"), body, { idempotent: true });
 
 // ───────────── 工程参数新接口与参数历史（G04 / K02） ─────────────
 
@@ -783,7 +814,7 @@ export const saveDeliveryGlobalParam = (
 ) =>
   id
     ? api.put<GlobalParamItem>(envApi(env, `/delivery/params/global/${enc(id)}`), body)
-    : api.post<GlobalParamItem>(envApi(env, "/delivery/params/global"), body, { idempotencyKey: newIdempotencyKey() });
+    : api.post<GlobalParamItem>(envApi(env, "/delivery/params/global"), body, { idempotent: true });
 
 export const deleteDeliveryGlobalParam = (env: string, id: string) =>
   api.delete<unknown>(envApi(env, `/delivery/params/global/${enc(id)}`));
@@ -806,13 +837,22 @@ export const saveDeliveryServiceParam = (
 ) =>
   id
     ? api.put<ServiceParamItem>(envApi(env, `/delivery/params/services/${enc(id)}`), body)
-    : api.post<ServiceParamItem>(envApi(env, "/delivery/params/services"), body, { idempotencyKey: newIdempotencyKey() });
+    : api.post<ServiceParamItem>(envApi(env, "/delivery/params/services"), body, { idempotent: true });
 
 export const deleteDeliveryServiceParam = (env: string, id: string) =>
   api.delete<unknown>(envApi(env, `/delivery/params/services/${enc(id)}`));
 
 export const revealDeliveryServiceParam = (env: string, id: string, reason = "") =>
   api.post<{ id: string; key: string; value: string }>(envApi(env, `/delivery/params/services/${enc(id)}/reveal`), { reason });
+
+export const useResourceHistory = (env: string, serviceName: string, key: string, enabled: boolean) =>
+  useQuery({
+    queryKey: [env, "delivery", "param-history", "service-spec", serviceName, key],
+    queryFn: ({ signal }) => api.get<{ items: ParamHistoryEntry[]; nextCursor?: string }>(envApi(env, "/delivery/params/history"), {
+      query: { category: "spec", key, serviceName, limit: 100 }, signal,
+    }),
+    enabled,
+  });
 
 export const useDeliveryParamHistory = (env: string, category: string, q: string, enabled = true) =>
   useQuery({
@@ -827,7 +867,7 @@ export const useLatestPrecheck = (env: string, projectId: string, versionId: str
     queryKey: deliveryKeys.precheck(env, projectId, versionId),
     queryFn: async ({ signal }) => {
       try {
-        const run = await api.get<PrecheckRun>(envApi(env, "/site/prechecks/latest"), { query: { versionId }, signal });
+        const run = await api.get<PrecheckRun>(envApi(env, "/site/prechecks/latest"), { query: { versionId, projectId }, signal });
         if (run.envId !== env || run.versionId !== versionId || !run.id) throw new Error(msg.delivery.precheck.wrongRun);
         return run;
       } catch (error) {
@@ -840,11 +880,12 @@ export const useLatestPrecheck = (env: string, projectId: string, versionId: str
     retry: false,
   });
 
-export const runSitePrecheck = (env: string, versionId: string) =>
-  api.post<PrecheckRun>(envApi(env, "/site/prechecks"), { versionId }, { idempotencyKey: newIdempotencyKey() });
+/** projectId 让预检只查这个工程从该版本部署的服务（D-05）。 */
+export const runSitePrecheck = (env: string, versionId: string, projectId?: string) =>
+  api.post<PrecheckRun>(envApi(env, "/site/prechecks"), { versionId, ...(projectId ? { projectId } : {}) }, { idempotent: true });
 
 export const waivePrecheckItem = (env: string, runId: string, itemId: string, reason: string) =>
-  api.post<PrecheckRun>(envApi(env, `/site/prechecks/${enc(runId)}/items/${enc(itemId)}/waive`), { reason }, { idempotencyKey: newIdempotencyKey() });
+  api.post<PrecheckRun>(envApi(env, `/site/prechecks/${enc(runId)}/items/${enc(itemId)}/waive`), { reason }, { idempotent: true });
 
 export const useLiveInventory = (env: string, product = "", serviceName = "", enabled = true) =>
   useQuery({
@@ -862,14 +903,14 @@ export const useRunningSpecs = (env: string, product: string, enabled = true) =>
     enabled: enabled && !!product,
   });
 
-export const bootstrapInferredInventory = (env: string) =>
-  api.post<{ inserted: number }>(envApi(env, "/site/inventory/bootstrap-inferred"), {}, { idempotencyKey: newIdempotencyKey() });
+export const bootstrapInferredInventory = (env: string, product: string) =>
+  api.post<{ inserted: number; skipped: number }>(envApi(env, "/site/inventory/bootstrap-inferred"), { product }, { idempotent: true });
 
 export const confirmInferredInventory = (env: string, serviceName: string, targetKey: string) =>
-  api.post<unknown>(envApi(env, "/site/inventory/confirm"), { serviceName, targetKey }, { idempotencyKey: newIdempotencyKey() });
+  api.post<unknown>(envApi(env, "/site/inventory/confirm"), { serviceName, targetKey }, { idempotent: true });
 
 export const acknowledgeInventoryExternalEvents = (env: string, targetKey: string) =>
-  api.post<{ acknowledged: number }>(envApi(env, "/site/inventory/acknowledge"), { targetKey }, { idempotencyKey: newIdempotencyKey() });
+  api.post<{ acknowledged: number }>(envApi(env, "/site/inventory/acknowledge"), { targetKey }, { idempotent: true });
 
 export interface K8sDriftReport {
   envId: string;
@@ -882,10 +923,13 @@ export interface K8sDriftReport {
 }
 
 export const runK8sDriftCheck = (env: string, serviceName?: string) =>
-  api.post<K8sDriftReport>(envApi(env, "/k8s/drift-check"), serviceName ? { serviceName } : {}, { idempotencyKey: newIdempotencyKey() });
+  api.post<K8sDriftReport>(envApi(env, "/k8s/drift-check"), serviceName ? { serviceName } : {}, { idempotent: true });
 
-export const runInventoryDriftCheck = (env: string) =>
-  api.post<DriftCheckReport>(envApi(env, "/site/inventory/drift-check"), {}, { idempotencyKey: newIdempotencyKey() });
+export type { LiveWorkloadSpec };
+export type WorkloadKind = "Deployment" | "StatefulSet";
+/** 直接从环境登记的容器集群读一个工作负载的运行规格（P6-04）；命名空间留空用集群的默认命名空间。 */
+export const readLiveWorkload = (env: string, name: string, kind: WorkloadKind, namespace?: string) =>
+  api.get<LiveWorkloadSpec>(envApi(env, `/k8s/workloads/${enc(name)}/live-spec`), { query: { kind, namespace: namespace || undefined } });
 
 export const useDynamicGroupOptions = (env: string) =>
   useQuery({
@@ -902,6 +946,14 @@ export interface ArtifactRuleset {
   name: string;
   description: string;
   updatedAt: string;
+}
+
+export interface ArtifactRuleVariable {
+  varname: string;
+  mapfield: string;
+  splitrule?: string;
+  scope?: string;
+  [extra: string]: unknown;
 }
 
 export interface ArtifactRule {
@@ -938,7 +990,7 @@ export const useArtifactRules = (env: string, rulesetId: string | undefined) =>
 export const saveArtifactRule = (
   env: string,
   id: string | undefined,
-  body: { rulesetId: string; name: string; nameCn: string; storageRule: string; registryRule: string; variables: string[] },
+  body: { rulesetId: string; name: string; nameCn: string; storageRule: string; registryRule: string; variables: ArtifactRuleVariable[] },
 ) => (id ? api.put<ArtifactRule>(envApi(env, `/artifact-rules/${enc(id)}`), body) : api.post<ArtifactRule>(envApi(env, "/artifact-rules"), body));
 
 export const deleteArtifactRule = (env: string, id: string) => api.delete<unknown>(envApi(env, `/artifact-rules/${enc(id)}`));

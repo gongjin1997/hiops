@@ -107,7 +107,7 @@ func (s *Service) importTargets(ctx context.Context, actor registrationActor, bi
 		}
 		return []registrationTarget{target}, nil
 	}
-	rows, err := s.DB.QueryContext(ctx, `SELECT id FROM env_environments ORDER BY id`)
+	rows, err := s.DB.QueryContext(ctx, `SELECT id FROM env_environments WHERE deleted_at IS NULL ORDER BY id`)
 	if err != nil {
 		return nil, err
 	}
@@ -217,6 +217,11 @@ func (s *Service) RegisterVersionScriptsForEnv(ctx context.Context, envID, versi
 	}
 	if err := tx.Commit(); err != nil {
 		return VersionScriptsView{}, err
+	}
+	if s.OnVersionEnvSync != nil {
+		if err := s.OnVersionEnvSync(ctx, envID, pv, actorID); err != nil {
+			return VersionScriptsView{}, errors.New("版本脚本已核对，但同步当前环境自带模板失败，请稍后重试")
+		}
 	}
 	return view, nil
 }

@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"hiops/internal/httpx"
 	"io"
 	"net/http"
 	"net/netip"
@@ -18,6 +17,7 @@ import (
 	"github.com/lib/pq"
 
 	cmdbhost "hiops/internal/cmdb/host"
+	"hiops/internal/httpx"
 	"hiops/internal/store"
 )
 
@@ -34,13 +34,14 @@ CREATE INDEX ` + store.LegacyTablePrefix + `salt_minion_bindings_master ON ` + s
 
 const MaxSaltTargets = 32
 
-var exactSaltMinion = regexp.MustCompile(`^[A-Za-z0-9._-]{1,128}$`)
+var saltIdentifier = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
 var ErrSaltTargetAmbiguous = errors.New("主机的 Salt 绑定有歧义")
 
 type SaltMaster struct {
 	ID, Revision               int64
 	endpoint, ip, user, module string
 	credential                 []byte
+	canonicalV1                bool
 }
 
 // NewSaltMaster builds a master binding from its registered fields. Production
@@ -49,6 +50,11 @@ type SaltMaster struct {
 // credential is the sealed password, as stored in the registration.
 func NewSaltMaster(id, revision int64, endpoint, ip, user, module string, credential []byte) SaltMaster {
 	return SaltMaster{ID: id, Revision: revision, endpoint: endpoint, ip: ip, user: user, module: module, credential: credential}
+}
+
+// ValidMinionID reports whether minionID is an exact allowed Salt Minion identifier.
+func ValidMinionID(minionID string) bool {
+	return len(minionID) <= 128 && saltIdentifier.MatchString(minionID)
 }
 
 // Address returns the registered master IP address.
@@ -132,6 +138,8 @@ func (h saltHost) canUse(id int64) bool {
 	return false
 }
 
+// usableSaltEndpoint reports whether endpoint is a strict HTTPS Salt master URL
+// without userinfo, query parameters, or fragments.
 func usableSaltEndpoint(endpoint string) bool {
 	u, err := url.Parse(endpoint)
 	return err == nil && u.Scheme == "https" && u.Hostname() != "" && u.User == nil && u.RawQuery == "" && !u.ForceQuery && u.Fragment == "" && u.Opaque == ""
@@ -158,6 +166,19 @@ func (s saltService) registerSaltBindings(mux *http.ServeMux) {
 	}
 }
 
+func requireSaltManager(ctx context.Context, tx *sql.Tx, v httpx.PortalViewer) error {
+	var isAdmin bool
+	var level, role string
+	err := tx.QueryRowContext(ctx, `SELECT u.is_admin, coalesce(m.level,''), coalesce(m.role,'')
+ FROM iam_users u LEFT JOIN iam_memberships m ON m.project_id=$1 AND m.user_id=u.id
+ WHERE u.id=$2 AND u.account_status='active' FOR SHARE OF u`, v.Environment, v.ID).Scan(&isAdmin, &level, &role)
+	isManage := isAdmin || level == "manage" || (level == "" && role == "admin")
+	if errors.Is(err, sql.ErrNoRows) || err == nil && !isManage {
+		return configError("需要当前环境管理员")
+	}
+	return err
+}
+
 func (s saltService) saltBindingOperation(w http.ResponseWriter, r *http.Request, v httpx.PortalViewer) (httpx.JSONMap, error) {
 	ctx := r.Context()
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -165,15 +186,7 @@ func (s saltService) saltBindingOperation(w http.ResponseWriter, r *http.Request
 		return nil, err
 	}
 	defer tx.Rollback()
-	var isAdmin bool
-	var role string
-	err = tx.QueryRowContext(ctx, `SELECT u.is_admin, coalesce(m.role,'')
- FROM iam_users u LEFT JOIN iam_memberships m ON m.project_id=$1 AND m.user_id=u.id
- WHERE u.id=$2 AND u.account_status='active' FOR SHARE OF u`, v.Environment, v.ID).Scan(&isAdmin, &role)
-	if errors.Is(err, sql.ErrNoRows) || err == nil && !isAdmin && role != "admin" {
-		return nil, configError("需要当前环境管理员")
-	}
-	if err != nil {
+	if err = requireSaltManager(ctx, tx, v); err != nil {
 		return nil, err
 	}
 	var out any
@@ -194,18 +207,11 @@ func (s saltService) saltBindingOperation(w http.ResponseWriter, r *http.Request
 			if in.Bindings != nil || in.AssetID == "" || in.MasterID != 0 || in.MinionID != "" {
 				return nil, configError("解除绑定只接受资产编号")
 			}
-			if err := lockSaltBinding(ctx, tx, v.App, in.AssetID, in.ExpectedVersion); err != nil {
-				return nil, err
-			}
-			var id string
-			err = tx.QueryRowContext(ctx, `DELETE FROM node_salt_minion_bindings WHERE app_id=$1 AND asset_id=$2 RETURNING asset_id`, v.App, in.AssetID).Scan(&id)
+			err = DeleteBindingTx(ctx, tx, v.App, in.AssetID, v.ID, in.ExpectedVersion)
 			if errors.Is(err, sql.ErrNoRows) {
 				return nil, configError("当前应用没有此 Salt 绑定")
 			}
-			if err == nil {
-				err = cmdbhost.SyncHostSaltChannelTx(ctx, tx, v.App, id, 0, "", v.ID)
-			}
-			target = id
+			target = in.AssetID
 		} else {
 			items := in.Bindings
 			if items == nil {
@@ -318,10 +324,31 @@ func readSaltBindingView(ctx context.Context, tx *sql.Tx, v httpx.PortalViewer, 
 	return out, nil
 }
 
+// DeleteBindingTx locks the host before its binding, in the same order as
+// registration and master deletion. A missing binding rolls back both writes.
+func DeleteBindingTx(ctx context.Context, tx *sql.Tx, app, asset, actor string, expected *string) error {
+	if err := lockSaltBinding(ctx, tx, app, asset, expected); err != nil {
+		return err
+	}
+	if err := cmdbhost.SyncHostSaltChannelTx(ctx, tx, app, asset, 0, "", actor); err != nil {
+		return err
+	}
+	var id string
+	return tx.QueryRowContext(ctx, `DELETE FROM node_salt_minion_bindings WHERE app_id=$1 AND asset_id=$2 RETURNING asset_id`, app, asset).Scan(&id)
+}
+
 func writeSaltBinding(ctx context.Context, tx *sql.Tx, v httpx.PortalViewer, in saltBindingInput) (saltBindingView, error) {
 	var out saltBindingView
-	if in.AssetID == "" || len(in.AssetID) > 128 || in.MasterID < 1 || !exactSaltMinion.MatchString(in.MinionID) {
+	if in.AssetID == "" || len(in.AssetID) > 128 || in.MasterID < 1 || !ValidMinionID(in.MinionID) {
 		return out, configError("需指定当前应用资产、主控和精确 Minion 编号")
+	}
+	var endpoint string
+	err := tx.QueryRowContext(ctx, `SELECT endpoint FROM node_salt_masters WHERE id=$1 FOR SHARE`, in.MasterID).Scan(&endpoint)
+	if errors.Is(err, sql.ErrNoRows) || err == nil && !usableSaltEndpoint(endpoint) {
+		return out, configError("当前环境未登记该 HTTPS Salt 主控")
+	}
+	if err != nil {
+		return out, err
 	}
 	if err := lockSaltBinding(ctx, tx, v.App, in.AssetID, in.ExpectedVersion); err != nil {
 		return out, err
@@ -337,7 +364,7 @@ func writeSaltBinding(ctx context.Context, tx *sql.Tx, v httpx.PortalViewer, in 
 		return out, configError("已退役主机不能绑定 Salt Minion")
 	}
 	ip, ipErr := netip.ParseAddr(h.ip)
-	if ipErr != nil || ip.Zone() != "" || ip.IsUnspecified() || ip.IsMulticast() || !exactSaltMinion.MatchString(h.name) || !h.canUse(in.MasterID) {
+	if ipErr != nil || ip.Zone() != "" || ip.IsUnspecified() || ip.IsMulticast() || !ValidMinionID(h.name) || !h.canUse(in.MasterID) {
 		return out, configError("资产身份无效或主控不属于此 CMDB 主机的 pip")
 	}
 	reason, err := saltHostConflict(ctx, tx, v, h)
@@ -346,14 +373,6 @@ func writeSaltBinding(ctx context.Context, tx *sql.Tx, v httpx.PortalViewer, in 
 	}
 	if reason != "" {
 		return out, configError(reason)
-	}
-	var endpoint string
-	err = tx.QueryRowContext(ctx, `SELECT endpoint FROM node_salt_masters WHERE id=$1 FOR SHARE`, in.MasterID).Scan(&endpoint)
-	if errors.Is(err, sql.ErrNoRows) || err == nil && !usableSaltEndpoint(endpoint) {
-		return out, configError("当前环境未登记该 HTTPS Salt 主控")
-	}
-	if err != nil {
-		return out, err
 	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO node_salt_minion_bindings(app_id,asset_id,host_name,host_ip,master_id,minion_id,actor)
  VALUES($1,$2,$3,$4,$5,$6,$7)
@@ -374,6 +393,42 @@ func writeSaltBinding(ctx context.Context, tx *sql.Tx, v httpx.PortalViewer, in 
 	err = tx.QueryRowContext(ctx, "SELECT "+saltBindingColumns+" WHERE b.app_id=$1 AND b.asset_id=$2", v.App, h.id).
 		Scan(&out.AssetID, &out.Name, &out.IP, &out.MasterID, &out.MinionID, &out.BindingVersion, &out.MasterIP)
 	return out, err
+}
+
+// ValidateBindingTx verifies the v1 identity against the current CMDB row.
+// Unlike the legacy editor, v1 also assigns the selected master to the host.
+func ValidateBindingTx(ctx context.Context, tx *sql.Tx, env, app, asset, name, address string, masterID int64) (string, error) {
+	var endpoint string
+	err := tx.QueryRowContext(ctx, `SELECT endpoint FROM node_salt_masters WHERE id=$1 FOR SHARE`, masterID).Scan(&endpoint)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "指定的 Salt 主控不存在或已被删除", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if !usableSaltEndpoint(endpoint) {
+		return "请选择已登记的 HTTPS Salt 主控", nil
+	}
+	if err = LockSaltAsset(ctx, tx, app, asset); err != nil {
+		return "", err
+	}
+	var h saltHost
+	var goNode string
+	err = tx.QueryRowContext(ctx, "SELECT "+saltHostColumns+`,coalesce(payload->>'go_node_id','')`+saltHostScope+" AND id=$2 FOR UPDATE", app, asset).Scan(&h.id, &h.name, &h.ip, &h.pip, &h.retired, &goNode)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "当前环境未找到此主机资产", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	ip, ipErr := netip.ParseAddr(h.ip)
+	if name != h.name || address != h.ip || ipErr != nil || ip.Zone() != "" || ip.IsUnspecified() || ip.IsMulticast() {
+		return "主机身份不匹配，请刷新资产后重试", nil
+	}
+	if goNode != "" {
+		return "此主机已由 Go 节点管理", nil
+	}
+	return saltHostConflict(ctx, tx, httpx.PortalViewer{Environment: env, App: app}, h)
 }
 
 // LockSaltAsset serializes short decisions about a managed asset across API
@@ -425,7 +480,8 @@ func saltHostConflict(ctx context.Context, tx *sql.Tx, v httpx.PortalViewer, h s
 // and pip still agree. An empty selector enumerates the current grants.
 func SaltTargets(ctx context.Context, tx *sql.Tx, controlSchema, project, app, target string) ([]SaltTarget, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT b.asset_id,b.host_name,b.host_ip,b.minion_id,b.grant_id::text,
- m.id,m.revision,m.endpoint,host(m.address),m.username,coalesce(m.properties->>'authmodule','pam'),m.secret
+ m.id,m.revision,m.endpoint,host(m.address),m.username,coalesce(m.properties->>'authmodule','pam'),
+ coalesce(m.properties->>'source'='api_v1',false),m.secret
  FROM node_salt_minion_bindings b
  JOIN cmdb_instances h ON h.kind='cmdb_host_t' AND h.id=b.asset_id AND h.payload->>'appid'=b.app_id
   AND h.payload->>'host_name'=b.host_name AND h.payload->>'host_innerip'=b.host_ip
@@ -447,10 +503,10 @@ func SaltTargets(ctx context.Context, tx *sql.Tx, controlSchema, project, app, t
 	for rows.Next() {
 		var v SaltTarget
 		if err = rows.Scan(&v.AssetID, &v.Name, &v.IP, &v.Minion, &v.Grant, &v.Master.ID, &v.Master.Revision, &v.Master.endpoint, &v.Master.ip,
-			&v.Master.user, &v.Master.module, &v.Master.credential); err != nil {
+			&v.Master.user, &v.Master.module, &v.Master.canonicalV1, &v.Master.credential); err != nil {
 			return nil, err
 		}
-		if usableSaltEndpoint(v.Master.endpoint) && exactSaltMinion.MatchString(v.Minion) {
+		if usableSaltEndpoint(v.Master.endpoint) && ValidMinionID(v.Minion) {
 			result = append(result, v)
 		}
 	}
@@ -458,4 +514,40 @@ func SaltTargets(ctx context.Context, tx *sql.Tx, controlSchema, project, app, t
 		return nil, ErrSaltTargetAmbiguous
 	}
 	return result, rows.Err()
+}
+
+// SaltTargetByAsset reads the explicit, active Salt target registered for a single CMDB host asset.
+func SaltTargetByAsset(ctx context.Context, tx *sql.Tx, controlSchema, project, app, assetID string) (SaltTarget, bool, error) {
+	if strings.TrimSpace(app) == "" || strings.TrimSpace(assetID) == "" {
+		return SaltTarget{}, false, nil
+	}
+	var v SaltTarget
+	err := tx.QueryRowContext(ctx, `SELECT b.asset_id,b.host_name,b.host_ip,b.minion_id,b.grant_id::text,
+ m.id,m.revision,m.endpoint,host(m.address),m.username,coalesce(m.properties->>'authmodule','pam'),
+ coalesce(m.properties->>'source'='api_v1',false),m.secret
+ FROM node_salt_minion_bindings b
+ JOIN cmdb_instances h ON h.kind='cmdb_host_t' AND h.id=b.asset_id AND h.payload->>'appid'=b.app_id
+  AND h.payload->>'host_name'=b.host_name AND h.payload->>'host_innerip'=b.host_ip
+  AND coalesce(h.payload->>'lifecycle_status','')<>'retired' AND coalesce(h.payload->>'retired_at','')=''
+ JOIN node_salt_masters m ON m.id=b.master_id
+ WHERE b.app_id=$1 AND b.asset_id=$2
+ AND m.id::text=ANY(regexp_split_to_array(btrim(coalesce(h.payload->>'pip','')),'\s*,\s*'))
+ AND lower(left(m.endpoint,8))='https://'
+ AND NOT EXISTS(SELECT 1 FROM `+pq.QuoteIdentifier(controlSchema)+`.node_agents n
+  WHERE n.project_id=$3 AND (lower(n.name)=lower(b.host_name) OR n.address=b.host_ip OR n.host_asset_id=h.id OR n.id=h.payload->>'go_node_id'))
+ AND NOT EXISTS(SELECT 1 FROM cmdb_instances x WHERE x.kind='cmdb_host_t' AND x.payload->>'appid'=b.app_id AND x.id<>b.asset_id
+  AND (lower(x.payload->>'host_name')=lower(b.host_name) OR x.payload->>'host_innerip'=b.host_ip))
+ FOR SHARE OF b,h,m`, app, assetID, project).Scan(
+		&v.AssetID, &v.Name, &v.IP, &v.Minion, &v.Grant, &v.Master.ID, &v.Master.Revision, &v.Master.endpoint, &v.Master.ip,
+		&v.Master.user, &v.Master.module, &v.Master.canonicalV1, &v.Master.credential)
+	if errors.Is(err, sql.ErrNoRows) {
+		return SaltTarget{}, false, nil
+	}
+	if err != nil {
+		return SaltTarget{}, false, err
+	}
+	if !usableSaltEndpoint(v.Master.endpoint) || !ValidMinionID(v.Minion) {
+		return SaltTarget{}, false, nil
+	}
+	return v, true, nil
 }

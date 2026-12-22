@@ -23,46 +23,6 @@ type RoleView struct {
 	UpdatedAt   time.Time `json:"updatedAt"`
 }
 
-type GroupView struct {
-	ID             string    `json:"id"`
-	Name           string    `json:"name"`
-	Description    string    `json:"description"`
-	ExternalSource string    `json:"externalSource,omitempty"`
-	ExternalID     string    `json:"externalId,omitempty"`
-	MemberIDs      []string  `json:"memberIds"`
-	CreatedAt      time.Time `json:"createdAt"`
-}
-
-type BindingView struct {
-	ID          string    `json:"id"`
-	SubjectType string    `json:"subjectType"`
-	SubjectID   string    `json:"subjectId"`
-	RoleID      string    `json:"roleId"`
-	RoleCode    string    `json:"roleCode"`
-	RoleName    string    `json:"roleName"`
-	ScopeType   string    `json:"scopeType"`
-	ScopeEnvID  string    `json:"scopeEnvId,omitempty"`
-	ScopeID     string    `json:"scopeId,omitempty"`
-	CreatedBy   string    `json:"createdBy,omitempty"`
-	CreatedAt   time.Time `json:"createdAt"`
-}
-
-type PolicyView struct {
-	ID              string            `json:"id"`
-	Name            string            `json:"name"`
-	ScopeEnvID      string            `json:"scopeEnvId"`
-	SubjectType     string            `json:"subjectType"`
-	SubjectID       string            `json:"subjectId,omitempty"`
-	Conditions      map[string]string `json:"conditions"`
-	DenyPermissions []string          `json:"denyPermissions"`
-	Enabled         bool              `json:"enabled"`
-	Description     string            `json:"description"`
-	CreatedAt       time.Time         `json:"createdAt"`
-	UpdatedAt       time.Time         `json:"updatedAt"`
-}
-
-// RegisterRBAC mounts the simplified IAM self, built-in role catalog,
-// navigation, and menu-management /api/v1 routes (Z7).
 func (s *Service) RegisterRBAC(m *http.ServeMux) {
 	// Self endpoints (authenticated)
 	s.registerDeclared(m, httpx.RouteSpec{
@@ -81,7 +41,8 @@ func (s *Service) RegisterRBAC(m *http.ServeMux) {
 	// Permission catalog & built-in roles (read-only per Z7; custom roles/groups/bindings/policies removed)
 	s.registerDeclared(m, httpx.RouteSpec{
 		Method: "GET", Pattern: "/system/permissions", Permission: perm.PermSystemRoleRead, Scope: httpx.ScopePlatform,
-		Summary: "查询平台全部内置权限项目录",
+		Summary: "查询平台全部内置权限项目录（每项带最低成员级别）", OperationID: "getSystemPermissions",
+		Response: PermissionCatalog{},
 	}, s.handleListPermissions)
 	s.registerDeclared(m, httpx.RouteSpec{
 		Method: "GET", Pattern: "/system/roles", Permission: perm.PermSystemRoleRead, Scope: httpx.ScopePlatform,
@@ -101,6 +62,7 @@ func (s *Service) RegisterRBAC(m *http.ServeMux) {
 }
 
 func (s *Service) handleMeProfile(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
 	actor, ok := s.Actor(w, r)
 	if !ok {
 		return
@@ -127,6 +89,7 @@ func (s *Service) handleMeProfile(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) handleMePermissions(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
 	actor, ok := s.Actor(w, r)
 	if !ok {
 		return
@@ -146,8 +109,27 @@ func (s *Service) handleMePermissions(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// PermissionCatalogItem 是权限目录的一项，带上服务端判权用的最低级别（perm.LevelOf）：
+// read 只读、operate 实施、manage 管理、platform 平台管理员。
+type PermissionCatalogItem struct {
+	perm.PermissionDefinition
+	Level string `json:"level"`
+}
+
+// PermissionCatalog 是 GET /system/permissions 的响应：成员分区的“级别说明”按它列出每个级别能做什么。
+type PermissionCatalog struct {
+	Items []PermissionCatalogItem `json:"items"`
+}
+
 func (s *Service) handleListPermissions(w http.ResponseWriter, _ *http.Request) {
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": perm.AllPermissions()})
+	defs := perm.AllPermissions()
+	out := PermissionCatalog{Items: make([]PermissionCatalogItem, 0, len(defs))}
+	for _, def := range defs {
+		// 启动时 ValidateLevelCatalog 保证每一项都登记了级别
+		level, _ := perm.LevelOf(def.Code)
+		out.Items = append(out.Items, PermissionCatalogItem{PermissionDefinition: def, Level: level.String()})
+	}
+	httpx.WriteJSON(w, http.StatusOK, out)
 }
 
 func (s *Service) handleListRoles(w http.ResponseWriter, r *http.Request) {

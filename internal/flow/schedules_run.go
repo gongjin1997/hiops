@@ -8,8 +8,8 @@ import (
 	"hiops/internal/httpx"
 	"hiops/internal/release"
 	"hiops/internal/store"
-	"log"
 	"net/http"
+	"strings"
 	"time"
 )
 
@@ -51,6 +51,9 @@ func (s *Service) ChangeScheduleState(ctx context.Context, project, id, actor, s
 	if err := authorizeScheduleManager(ctx, tx, schedule, actor); err != nil {
 		return schedule, err
 	}
+	if schedule.State == "cancelled" {
+		return schedule, scheduleCancelled()
+	}
 	if schedule.State == "completed" {
 		return schedule, httpx.ReleaseConflict("一次计划已处理，其手动执行与历史仍可使用")
 	}
@@ -84,7 +87,11 @@ func (s *Service) manuallyRunSchedule(w http.ResponseWriter, r *http.Request) {
 		httpx.InventoryError(w, err)
 		return
 	}
-	x, created, err := s.RunScheduleManually(r.Context(), r.PathValue("project"), r.PathValue("schedule"), actor.ID, key)
+	reason, ok := scheduleTriggerReason(w, r)
+	if !ok {
+		return
+	}
+	x, created, err := s.RunScheduleManually(r.Context(), r.PathValue("project"), r.PathValue("schedule"), actor.ID, key, reason)
 	if err != nil {
 		httpx.InventoryError(w, err)
 		return
@@ -96,7 +103,33 @@ func (s *Service) manuallyRunSchedule(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, status, x)
 }
 
-func (s *Service) RunScheduleManually(ctx context.Context, project, id, actor, requestKey string) (scheduleOccurrence, bool, error) {
+// ScheduleTriggerRequest carries the optional reason for running or replaying
+// a schedule by hand (R-18); it is kept in the started workflow run's history.
+type ScheduleTriggerRequest struct {
+	Reason string `json:"reason,omitempty" label:"触发原因" desc:"选填，记入编排运行的操作记录" maxLength:"2400"`
+}
+
+func scheduleTriggerReason(w http.ResponseWriter, r *http.Request) (string, bool) {
+	var in ScheduleTriggerRequest
+	if r.ContentLength != 0 && !httpx.DecodeLimit(w, r, &in, 16<<10) {
+		return "", false
+	}
+	if !httpx.ChangeReason(in.Reason) {
+		httpx.FailField(w, "reason", "触发原因不能超过 2400 字节，也不能含空字符")
+		return "", false
+	}
+	return strings.TrimSpace(in.Reason), true
+}
+
+// noteTriggerReason records a hand trigger's reason on the run it started.
+func noteTriggerReason(ctx context.Context, tx *sql.Tx, project, run, actor, reason string) error {
+	if run == "" || reason == "" {
+		return nil
+	}
+	return flowEvent(ctx, tx, project, run, "", "trigger", actor, reason)
+}
+
+func (s *Service) RunScheduleManually(ctx context.Context, project, id, actor, requestKey, reason string) (scheduleOccurrence, bool, error) {
 	var empty scheduleOccurrence
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
@@ -121,11 +154,18 @@ WHERE project_id=$1 AND schedule_id=$2 AND requested_by=$3 AND request_key=$4`, 
 	if !errors.Is(err, sql.ErrNoRows) {
 		return empty, false, err
 	}
+	// A request repeated with its old key still gets its earlier result.
+	if schedule.State == "cancelled" {
+		return empty, false, scheduleCancelled()
+	}
 	occurrence := scheduleOccurrence{ID: store.UID(), ScheduleID: id, RequestedBy: actor, Trigger: "manual"}
 	if err := s.launchScheduleOccurrence(ctx, tx, schedule, &occurrence); err != nil {
 		return empty, false, err
 	}
 	if err := insertScheduleOccurrence(ctx, tx, project, &occurrence, requestKey); err != nil {
+		return empty, false, err
+	}
+	if err := noteTriggerReason(ctx, tx, project, occurrence.WorkflowRunID, actor, reason); err != nil {
 		return empty, false, err
 	}
 	return occurrence, true, tx.Commit()
@@ -136,7 +176,11 @@ func (s *Service) replaySchedule(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	x, err := s.ReplayScheduleOccurrence(r.Context(), r.PathValue("project"), r.PathValue("schedule"), r.PathValue("occurrence"), actor.ID)
+	reason, ok := scheduleTriggerReason(w, r)
+	if !ok {
+		return
+	}
+	x, err := s.ReplayScheduleOccurrence(r.Context(), r.PathValue("project"), r.PathValue("schedule"), r.PathValue("occurrence"), actor.ID, reason)
 	if err != nil {
 		httpx.InventoryError(w, err)
 		return
@@ -144,7 +188,7 @@ func (s *Service) replaySchedule(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, x)
 }
 
-func (s *Service) ReplayScheduleOccurrence(ctx context.Context, project, id, occurrence, actor string) (scheduleOccurrence, error) {
+func (s *Service) ReplayScheduleOccurrence(ctx context.Context, project, id, occurrence, actor, reason string) (scheduleOccurrence, error) {
 	var empty scheduleOccurrence
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
@@ -160,6 +204,9 @@ func (s *Service) ReplayScheduleOccurrence(ctx context.Context, project, id, occ
 	}
 	if err := authorizeScheduleManager(ctx, tx, schedule, actor); err != nil {
 		return empty, err
+	}
+	if schedule.State == "cancelled" {
+		return empty, scheduleCancelled()
 	}
 	x, err := scanScheduleOccurrence(tx.QueryRowContext(ctx, `SELECT `+occurrenceFields+` FROM flow_schedule_occurrences WHERE project_id=$1 AND schedule_id=$2 AND id=$3 FOR UPDATE`, project, id, occurrence))
 	if err != nil {
@@ -183,6 +230,9 @@ WHERE project_id=$1 AND id=$2 RETURNING updated_at`, project, x.ID, x.State, x.W
 	if err := audit.Record(ctx, tx, project, actor, "schedule.replay", x.ID); err != nil {
 		return x, err
 	}
+	if err := noteTriggerReason(ctx, tx, project, x.WorkflowRunID, actor, reason); err != nil {
+		return x, err
+	}
 	return x, tx.Commit()
 }
 
@@ -197,6 +247,7 @@ func (s *Service) launchScheduleOccurrence(ctx context.Context, tx *sql.Tx, sche
 		return err
 	}
 	occurrence.State, occurrence.Reason, occurrence.BlockedReason = "blocked", blocked.Message, blocked.Message
+	occurrence.ownerBlocked = blocked.Status == http.StatusForbidden
 	return nil
 }
 
@@ -210,50 +261,10 @@ VALUES($1,$2,$3,$4,$5,$6,$7,NULLIF($8,''),$9,NULLIF($10,''),$11,$12) RETURNING c
 	return audit.Record(ctx, tx, project, x.RequestedBy, "schedule."+x.Trigger+"."+x.State, x.ID)
 }
 
-func (s *Service) RunSchedules(ctx context.Context) {
-	tick := time.NewTicker(time.Second)
-	defer tick.Stop()
-	for ctx.Err() == nil {
-		if err := s.pollSchedules(ctx); err != nil && ctx.Err() == nil {
-			log.Print("schedule worker: ", err)
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-tick.C:
-		}
-	}
-}
-
-func (s *Service) pollSchedules(ctx context.Context) error {
-	rows, err := s.DB.QueryContext(ctx, `SELECT project_id,id FROM flow_schedules
-WHERE state='active' AND next_run_at<=clock_timestamp() ORDER BY next_run_at,project_id,id LIMIT 200`)
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	var batch [][2]string
-	for rows.Next() {
-		var row [2]string
-		if err := rows.Scan(&row[0], &row[1]); err != nil {
-			return err
-		}
-		batch = append(batch, row)
-	}
-	if err := rows.Err(); err != nil {
-		return err
-	}
-	if err := rows.Close(); err != nil {
-		return err
-	}
-	var failures []error
-	for _, row := range batch {
-		if err := s.ExecuteDueSchedule(ctx, row[0], row[1], time.Time{}); err != nil {
-			failures = append(failures, err)
-		}
-	}
-	return errors.Join(failures...)
-}
+// liveScheduleEnvironment keeps the schedules of a deleted environment (P6-15)
+// from firing. They stay as they were; they are just never due again.
+const liveScheduleEnvironment = `
+ AND NOT EXISTS(SELECT 1 FROM env_environments gone WHERE gone.id=flow_schedules.project_id AND gone.deleted_at IS NOT NULL)`
 
 func (s *Service) ExecuteDueSchedule(ctx context.Context, project, id string, now time.Time) error {
 	tx, err := s.DB.BeginTx(ctx, nil)
@@ -293,12 +304,15 @@ func (s *Service) ExecuteDueSchedule(ctx context.Context, project, id string, no
 	}
 	state := "active"
 	if !decision.eligible.IsZero() {
+		// R-09: a blocked slot is kept (it can be replayed) but no longer pauses the
+		// whole plan, so a node that was offline once does not stop every later run.
+		// Only an owner who may no longer run the plan still pauses it, since every
+		// later slot would be blocked the same way.
 		x := scheduledOccurrence(schedule, decision.eligible)
-		stateFound, err := s.saveScheduledSlot(ctx, tx, schedule, &x)
-		if err != nil {
+		if _, err := s.saveScheduledSlot(ctx, tx, schedule, &x); err != nil {
 			return err
 		}
-		if stateFound == "blocked" {
+		if x.ownerBlocked {
 			state = "paused"
 		}
 	}
@@ -326,6 +340,24 @@ func (s *Service) saveScheduledSlot(ctx context.Context, tx *sql.Tx, schedule Sc
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
 		return "", err
+	}
+	if x.State != "skipped" && x.Trigger == "scheduled" {
+		// R-09: while the run this plan started last time is still going, this slot
+		// is skipped instead of starting a second run on the same targets. Runs of
+		// the plans this one replaced by an edit count too (ScheduleLineageSchema).
+		var busy bool
+		if err := tx.QueryRowContext(ctx, `WITH root AS (
+ SELECT COALESCE((SELECT lineage_id FROM flow_schedule_lineage WHERE project_id=$1 AND schedule_id=$2),$2) AS id)
+SELECT EXISTS(SELECT 1 FROM flow_schedule_occurrences o
+ JOIN flow_runs r ON r.project_id=o.project_id AND r.id=o.workflow_run_id
+ LEFT JOIN flow_schedule_lineage l ON l.project_id=o.project_id AND l.schedule_id=o.schedule_id
+ WHERE o.project_id=$1 AND r.state IN ('running','cancelling')
+ AND COALESCE(l.lineage_id,o.schedule_id)=(SELECT id FROM root))`, schedule.ProjectID, schedule.ID).Scan(&busy); err != nil {
+			return "", err
+		}
+		if busy {
+			x.State, x.Reason = "skipped", "上一次运行尚未结束，跳过本次"
+		}
 	}
 	if x.State != "skipped" {
 		if err := s.launchScheduleOccurrence(ctx, tx, schedule, x); err != nil {

@@ -1,20 +1,21 @@
 // 配置项详情（docs/design/页面设计.md 7.10，P3）：左栏对象摘要；右栏上面是当前内容和操作，
 // 下面的修订历史铺满余下的高度，可与当前内容对比。编辑是盖在详情上的对话框（config/items/{id}/edit，DESIGN.md 5.14）。
-// 加密内容默认只显示掩码；有 config.item:reveal 的人可以“显示明文”，服务端记审计，明文不缓存、离开即清除。
+// 敏感值只写不读：详情与修订都只显示设置状态。
 import { useMemo, useState } from "react";
 import { useNavigate, useParams } from "react-router";
 import { Button, Flex, Tag, Typography } from "antd";
-import { Eye, EyeOff } from "lucide-react";
 import { msg } from "@/i18n";
 import { DiffViewer } from "@/components/Code/Code";
 import { envHref } from "@/lib/env";
 import { formatActorName } from "@/lib/format";
 import { usePageCrumbs } from "@/lib/page/meta";
 import { useAction, errorText } from "@/lib/query/action";
+import { isApiError } from "@/lib/request/errors";
 import { configApi, configKeys, useConfigItemHistory, useConfigItems, useConfigLabels, type ConfigItemRevision } from "../api";
+import M from "../itemFormMessages.json";
 import { useDeleteConfirm, useEnvAccess } from "../util";
 import s from "../config.module.css";
-import { type Column, DataTable, DescriptionList, FormModal, Mono, ObjectGone, ObjectSummary, PageState, PaneSection, Person, RowActions, SectionTitle, SplitPanel, Time, TIME_WIDTH, useOpenOverlay } from "@/foundation";
+import { type Column, ConfirmProvider, DataTable, DescriptionList, FormModal, Mono, ObjectGone, ObjectSummary, PageLoading, PageState, PaneSection, Person, RowActions, SectionTitle, SplitPanel, Time, TIME_WIDTH, useOpenOverlay } from "@/foundation";
 
 const T = msg.config;
 const D = T.itemDetail;
@@ -22,18 +23,25 @@ const D = T.itemDetail;
 export function ConfigItemDetailPage() {
   const { id = "" } = useParams();
   const { env, can } = useEnvAccess();
+  const canWrite = can("config.item:write");
+  return (
+    <ConfirmProvider key={`${env}:${id}:${canWrite}`}>
+      <ConfigItemDetailContent id={id} env={env} canWrite={canWrite} />
+    </ConfirmProvider>
+  );
+}
+
+function ConfigItemDetailContent({ id, env, canWrite }: { id: string; env: string; canWrite: boolean }) {
   const navigate = useNavigate();
   const open = useOpenOverlay();
   const items = useConfigItems(env);
   const labels = useConfigLabels(env);
   const history = useConfigItemHistory(env, id);
-  const item = useMemo(() => items.data?.items.find((it) => it.id === id), [items.data, id]);
-  const [plain, setPlain] = useState<string | null>(null);
+  const item = useMemo(() => (items.isError ? undefined : items.data?.items.find((it) => it.id === id)), [items.data, items.isError, id]);
   const [compare, setCompare] = useState<ConfigItemRevision | null>(null);
   const confirmDelete = useDeleteConfirm();
   usePageCrumbs([item && { label: item.key }]);
 
-  const reveal = useAction(() => configApi.revealItem(env, id), { onSuccess: (r) => setPlain(r.value) });
   const remove = useAction(() => configApi.deleteItem(env, id), {
     success: T.items.deleted,
     invalidate: [configKeys.items(env)],
@@ -41,15 +49,16 @@ export function ConfigItemDetailPage() {
     onSuccess: () => navigate(envHref(env, "config/items"), { replace: true }),
   });
 
-  if (items.isLoading) return null;
-  if (items.error) return <PageState kind="error" description={errorText(items.error)} />;
+  if (items.isLoading) return <PageLoading />;
+  if (items.error) {
+    if (isApiError(items.error) && [401, 403].includes(items.error.status)) return <PageState kind="forbidden" />;
+    return <PageState kind="error" description={errorText(items.error)} actions={<Button onClick={() => void items.refetch()}>{msg.common.retry}</Button>} />;
+  }
   if (!item) return <ObjectGone what={D.gone} listLabel={D.backList} listTo={envHref(env, "config/items")} />;
 
-  const canWrite = can("config.item:write");
-  const canReveal = can("config.item:reveal");
-  const label = item.labelId && item.labelId !== "default" ? (labels.data?.items ?? []).find((l) => l.id === item.labelId)?.name ?? item.labelId : T.items.defaultGroup;
-  const shown = item.sensitive ? plain : item.value;
-
+  const label = item.labelId && item.labelId !== "default"
+    ? (labels.data?.items ?? []).find((l) => l.id === item.labelId)?.name ?? M.unknownLabel
+    : T.items.defaultGroup;
   // 最新的修订就是当前内容：标“当前”，不能和自己对比
   const latest = Math.max(0, ...(history.data?.items ?? []).map((r) => r.revision));
   const revColumns: Column<ConfigItemRevision>[] = [
@@ -59,7 +68,7 @@ export function ConfigItemDetailPage() {
     },
     {
       key: "value", title: T.items.cols.value,
-      render: (_, r) => (r.body.sensitive
+      render: (_, r) => (item.sensitive || r.body.sensitive
         ? <Typography.Text type="secondary">{D.secretInRevision}</Typography.Text>
         : <span title={r.body.value}><Mono>{r.body.value || msg.common.empty}</Mono></span>),
     },
@@ -78,10 +87,10 @@ export function ConfigItemDetailPage() {
     },
   ];
 
-  // 值：明文可复制，长的先显示 4 行、可以展开；加密且没显示明文时只显示掩码
-  const value = shown === null || shown === ""
-    ? <Typography.Text type="secondary">{item.sensitive && item.hasValue ? T.items.secretMask : T.items.noValue}</Typography.Text>
-    : <Typography.Paragraph className={s.value} copyable={{ text: shown }} ellipsis={{ rows: 4, expandable: "collapsible" }}>{shown}</Typography.Paragraph>;
+  // 值：明文可复制，长的先显示 4 行、可以展开；敏感值只写设置状态
+  const value = item.sensitive || !item.value
+    ? <Typography.Text type="secondary">{item.sensitive && item.hasValue ? T.items.hasValue : T.items.noValue}</Typography.Text>
+    : <Typography.Paragraph className={s.value} copyable={{ text: item.value }} ellipsis={{ rows: 4, expandable: "collapsible" }}>{item.value}</Typography.Paragraph>;
 
   return (
     <>
@@ -101,11 +110,6 @@ export function ConfigItemDetailPage() {
         <PaneSection>
           <SectionTitle
             extra={<>
-              {item.sensitive && item.hasValue && canReveal && (
-                plain === null
-                  ? <Button icon={<Eye size={14} aria-hidden />} loading={reveal.isPending} onClick={() => reveal.mutate()} title={D.revealHint}>{D.reveal}</Button>
-                  : <Button icon={<EyeOff size={14} aria-hidden />} onClick={() => setPlain(null)}>{D.hide}</Button>
-              )}
               {canWrite && <Button onClick={() => open(envHref(env, `config/items/${encodeURIComponent(item.id)}/edit`))}>{D.edit}</Button>}
               {canWrite && (
                 <Button danger

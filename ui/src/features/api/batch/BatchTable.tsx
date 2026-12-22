@@ -4,6 +4,7 @@ import { Checkbox, Form, Select } from "antd";
 import { productionConfirmMeta, useCurrentEnvironment } from "@/lib/env";
 import { isApiError } from "@/lib/request/errors";
 import { msg } from "@/i18n";
+import { boundCaller } from "../caller";
 import { gatewayKeys, type GatewayRule } from "../api";
 import { applications, current, listKey, readRules, submit, verify, type Session } from "./session";
 import { confirmed, item, matching, mergePage, payload, save, type Action, type Item } from "./model";
@@ -69,12 +70,8 @@ function Selection({ access, matches, revoke, ...table }: Props) {
     try {
       await verify(access, signal);
       if (!same()) return;
-      if (action === "grant") {
-        const valid = new Set((await applications(access, signal)).filter(a => !a.disabled).map(a => a.value));
-        if (apps.some(id => !valid.has(id))) throw new Error(L.expired);
-      }
-      if (!same()) return;
       const before = await readRules(access, signal);
+      if (action === "grant" && (apps.length !== 1 || apps[0] !== boundCaller(access.env, before))) throw new Error(L.expired);
       if (!same()) return;
       const ready = matching(picked, before.items);
       if (action === "export") {

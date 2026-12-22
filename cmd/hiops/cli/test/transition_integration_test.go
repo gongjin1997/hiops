@@ -27,6 +27,7 @@ import (
 
 	"hiops/internal/app"
 	"hiops/internal/conf"
+	"hiops/internal/testkit/previoushttp"
 
 	"hiops/internal/deploy/apicall"
 	"hiops/internal/deploy/contract"
@@ -73,7 +74,7 @@ func openIsolatedTestDB(t *testing.T) (*sql.DB, string) {
 	return db, scopedDSN
 }
 
-func bootFromConfigYAML(t *testing.T, db *sql.DB, scopedDSN, extraYAML string) (*app.Server, *httptest.Server, *http.Client) {
+func bootFromConfigYAML(t *testing.T, db *sql.DB, scopedDSN, extraYAML string, historical bool) (*app.Server, *httptest.Server, *http.Client) {
 	t.Helper()
 	dir := t.TempDir()
 	dbURLFile := writeTempSecret(t, "db.url", scopedDSN)
@@ -105,7 +106,13 @@ security:
 		t.Fatalf("app.New failed: %v", err)
 	}
 	t.Cleanup(func() { _ = srv.Close() })
-	httpSrv := httptest.NewServer(srv.Handler(nil))
+	handler := srv.Handler(nil)
+	if historical {
+		handler = previoushttp.Handler(t, srv, func(*app.Server) previoushttp.Options {
+			return previoushttp.Options{ConfigCenter: opts.ConfigCenter, CMDB: opts.CMDB, Software: opts.Software, SM4WorkKey: opts.SM4WorkKey, EncryptUseSM4: opts.EncryptUseSM4}
+		})
+	}
+	httpSrv := httptest.NewServer(handler)
 	t.Cleanup(httpSrv.Close)
 
 	jar, _ := cookiejar.New(nil)
@@ -213,7 +220,7 @@ func TestDBIntegrationObjectStoreLiveWithoutYAMLTransition(t *testing.T) {
 	defer s3Srv.Close()
 
 	// Boot with clean minimal hiops.yaml (ZERO transition.object_store_* keys).
-	_, httpSrv, client := bootFromConfigYAML(t, db, scopedDSN, "")
+	_, httpSrv, client := bootFromConfigYAML(t, db, scopedDSN, "", true)
 
 	// 1. Before DB configuration, integration status MUST show unconfigured.
 	status0 := doJSON(t, client, http.MethodGet, httpSrv.URL+"/api/v1/system/integrations/status", nil, http.StatusOK)
@@ -357,7 +364,7 @@ func TestDBAPICallRulesSendAPIThroughYAML(t *testing.T) {
 	}))
 	defer apiSrv.Close()
 
-	srv, httpSrv, client := bootFromConfigYAML(t, db, scopedDSN, "")
+	srv, httpSrv, client := bootFromConfigYAML(t, db, scopedDSN, "", true)
 
 	// 1. Saving a sendAPI template before configuring a matching DB rule must fail immediately.
 	unmatchedOut := doJSON(t, client, http.MethodPost, httpSrv.URL+contract.Prefix+"/save", map[string]any{
@@ -490,7 +497,7 @@ func TestDBIntegrationUpstreamsGatewayForwardLiveWithoutYAMLTransition(t *testin
 	defer upstreamB.Close()
 
 	// Boot with clean minimal hiops.yaml (ZERO transition.upstreams).
-	_, httpSrv, client := bootFromConfigYAML(t, db, scopedDSN, "")
+	_, httpSrv, client := bootFromConfigYAML(t, db, scopedDSN, "", false)
 
 	// 1. Register platform default upstream via /api/v1/system/integrations/upstream_defaults & probe it.
 	doJSON(t, client, http.MethodPut, httpSrv.URL+"/api/v1/system/integrations/upstream_defaults", map[string]any{

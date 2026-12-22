@@ -92,7 +92,7 @@ function ProjectWorkspace({ env, id, step, item }: { env: string; id: string; st
       }, 150);
     };
     const close = openStream(envApi(env, `/delivery/projects/${enc(id)}/events`), {
-      events: ["item.updated", "item.removed_confirmed", "execution.terminal", "execution.started", "execution.retried", "verify.started", "verify.completed", "project.stopped", "project.accepted", "project.abandoned", "project.canceled"],
+      events: ["item.updated", "item.removed_confirmed", "execution.terminal", "execution.started", "execution.retried", "verify.started", "verify.completed", "project.stopped", "project.accepted", "project.abandoned"],
       onEvent: scheduleRefresh,
     });
     return () => {

@@ -1,7 +1,9 @@
 import { expect, it } from "vitest";
-import { act, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { msg } from "@/i18n";
 import L from "../messages.json";
+import K from "../../stackChecks/messages.json";
+import H from "../../stackChecks/http/messages.json";
 import V from "../../versions/messages.json";
 import { change, choose, click, command, E, mount, next, ops, path, rights, save, script } from "../testkit/fixture";
 
@@ -75,4 +77,67 @@ it("堆栈运维页签的页脚只有一个主按钮“保存运维配置”，�
   change(E.commandName,"second");
   expect(await screen.findByRole("button",{name:V.discard})).toBeTruthy();
   expect(solid()).toEqual([E.saveOps]);
+});
+it("新加的命令和检查项没输入前不报错，改过一个字段后才提示",async()=>{
+  const {writes}=await mount();await screen.findByText(L.open);
+  await click(E.addCommand);
+  expect(screen.queryByText(L.unavailable)).toBeNull();
+  fireEvent.change(screen.getAllByLabelText(E.commandName)[1],{target:{value:"restart"}});
+  expect(await screen.findByText(L.unavailable)).toBeTruthy();
+  await click(E.addCheck);
+  expect(screen.queryByText(K.nameError)).toBeNull();
+  expect(screen.queryByText(H.urlError)).toBeNull();
+  fireEvent.change(screen.getAllByLabelText(E.checkName)[1],{target:{value:"web"}});
+  expect(await screen.findByText(H.urlError)).toBeTruthy();
+  expect(screen.queryByText(K.nameError)).toBeNull();
+  expect(screen.getByRole("button",{name:E.saveOps}).hasAttribute("disabled")).toBe(true);
+  expect(writes).toHaveLength(0);
+});
+it("新加的映射行没选参数前不报错，点确认映射后才提示",async()=>{
+  const {writes}=await mount();await open();
+  await click(L.add);
+  expect(screen.queryByText(L.missing)).toBeNull();
+  await click(L.apply);
+  expect(await screen.findByText(L.missing)).toBeTruthy();
+  expect(writes).toHaveLength(0);
+});
+
+it("新建运维命令时保留所选脚本的登记账号，保存后可供整栈执行核对", async () => {
+  const { writes } = await mount({
+    data: { ...ops, commands: [] },
+    items: [{ ...script, executeUser: "deploy_user", paramRules: {} }],
+  });
+  await screen.findByText(E.emptyCommands);
+  await click(E.addCommand);
+  change(E.commandName, "probe-check");
+  await waitFor(() => expect(screen.getByRole("combobox", { name: E.script }).hasAttribute("disabled")).toBe(false));
+  await choose(E.script, script.scriptName);
+  await save();
+  await waitFor(() => expect(writes).toHaveLength(1));
+  expect(writes[0]?.commands[0]).toMatchObject({ scriptId: script.id, execUser: "deploy_user" });
+});
+
+it("已有命令保留原账号，显式选择后才绑定脚本登记账号", async () => {
+  const { writes } = await mount({ items: [{ ...script, executeUser: "registered" }] });
+  const bind = L.bindUser.replace("{user}", "registered");
+  await screen.findByRole("button", { name: bind });
+  await open();
+  await click(L.apply);
+  await save();
+  await waitFor(() => expect(writes[0]?.commands[0]?.execUser).toBe(command.execUser));
+  await click(bind);
+  await waitFor(() => expect(screen.queryByRole("button", { name: bind })).toBeNull());
+  await save();
+  await waitFor(() => expect(writes[1]?.commands[0]?.execUser).toBe("registered"));
+});
+
+it("切换已登记脚本时确认使用新脚本的账号", async () => {
+  const { writes } = await mount({ items: [script, { ...next, executeUser: "next_user" }] });
+  await screen.findByText(L.open);
+  await choose(E.script, next.scriptName);
+  await screen.findByText(L.missing);
+  await choose(L.key + " 1", "target");
+  await click(L.apply);
+  await save();
+  await waitFor(() => expect(writes[0]?.commands[0]).toMatchObject({ scriptId: next.id, execUser: "next_user" }));
 });

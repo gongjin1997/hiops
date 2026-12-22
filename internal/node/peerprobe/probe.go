@@ -20,7 +20,7 @@ const peerProbePermitPath = "/nodes/{source}/peer-permits"
 const peerProbeStatusPath = "/peer-probes/{id}"
 
 func (s *Service) RegisterAPI(m *http.ServeMux) {
-	httpx.RegisterEnvAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{
+	httpx.RegisterEnvAPI(m, s.Routes, httpx.RouteSpec{
 		Method:     "PUT",
 		Pattern:    peerProbePermitPath,
 		Permission: perm.PermNodeAgentWrite,
@@ -31,7 +31,7 @@ func (s *Service) RegisterAPI(m *http.ServeMux) {
 		Request:    PeerProbePermitRequest{},
 		Response:   PeerProbePermitView{},
 	}, s.changePeerProbePermit)
-	httpx.RegisterEnvAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{
+	httpx.RegisterEnvAPI(m, s.Routes, httpx.RouteSpec{
 		Method:     "DELETE",
 		Pattern:    peerProbePermitPath,
 		Permission: perm.PermNodeAgentWrite,
@@ -42,7 +42,38 @@ func (s *Service) RegisterAPI(m *http.ServeMux) {
 		Request:    PeerProbePermitRequest{},
 		Response:   PeerProbePermitView{},
 	}, s.changePeerProbePermit)
-	s.registerEnvironmentAlias(m, "GET", peerProbeStatusPath, perm.PermNodeAgentRead, "查询节点间连通性探测结果", s.readPeerProbe)
+	httpx.RegisterEnvAPI(m, s.Routes, httpx.RouteSpec{
+		Method:     "GET",
+		Pattern:    peerProbePermitPath,
+		Permission: perm.PermNodeAgentRead,
+		Scope:      httpx.ScopeEnvironment,
+		EnvParam:   "project",
+		Tag:        "node",
+		Summary:    "列出源节点的连通性探测许可",
+		Response:   PeerProbePermitList{},
+	}, s.listPeerProbePermits)
+	httpx.RegisterEnvAPI(m, s.Routes, httpx.RouteSpec{
+		Method:        "POST",
+		Pattern:       peerProbeStartPath,
+		Permission:    perm.PermNodeAgentWrite,
+		Scope:         httpx.ScopeEnvironment,
+		EnvParam:      "project",
+		Tag:           "node",
+		Summary:       "按许可发起一次节点间连通性检查",
+		AsyncAccepted: true,
+		Request:       PeerProbePermitRequest{},
+		Response:      PeerProbeStatusView{},
+	}, s.startPeerProbe)
+	httpx.RegisterEnvAPI(m, s.Routes, httpx.RouteSpec{
+		Method:     "GET",
+		Pattern:    peerProbeStatusPath,
+		Permission: perm.PermNodeAgentRead,
+		Scope:      httpx.ScopeEnvironment,
+		EnvParam:   "project",
+		Tag:        "node",
+		Summary:    "查询节点间连通性探测结果",
+		Response:   PeerProbeStatusView{},
+	}, s.readPeerProbe)
 	s.handleAgentRoute(m, "POST", agentproto.PeerProbeClaimPath, s.claimPeerProbe)
 	s.handleAgentRoute(m, "POST", agentproto.PeerProbeResultPath+"{id}", s.reportPeerProbe)
 }
@@ -115,17 +146,10 @@ func (s *Service) readPeerProbe(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.IAM.Project(w, r, "viewer"); !ok {
 		return
 	}
-	var result struct {
-		Source string `json:"sourceNode"`
-		Target string `json:"targetNode"`
-		Port   int    `json:"port"`
-		Status string `json:"status"`
-	}
-	err := s.DB.QueryRowContext(r.Context(), `SELECT source_node,target_node,target_port,
- CASE WHEN (status='queued' AND created_at<clock_timestamp()-interval '30 seconds') OR
- (status='leased' AND lease_until<clock_timestamp()) THEN 'expired' ELSE status END
- FROM node_peer_probes WHERE id=$1 AND project_id=$2`, r.PathValue("id"), r.PathValue("project")).
-		Scan(&result.Source, &result.Target, &result.Port, &result.Status)
+	result := PeerProbeStatusView{ID: r.PathValue("id")}
+	err := s.DB.QueryRowContext(r.Context(), `SELECT q.source_node,q.target_node,q.target_port,`+peerProbeStatusExpr+`
+ FROM node_peer_probes q WHERE q.id=$1 AND q.project_id=$2`, result.ID, r.PathValue("project")).
+		Scan(&result.SourceNode, &result.TargetNode, &result.Port, &result.Status)
 	if errors.Is(err, sql.ErrNoRows) {
 		httpx.Fail(w, 404, "当前环境不存在此连接回执")
 		return

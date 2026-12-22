@@ -209,7 +209,7 @@ func e06MountCustomService(s *app.Server, db *sql.DB, src upgrade.Source, runVer
 	}
 	mux := http.NewServeMux()
 	svc.RegisterRoutes(mux)
-	svc.RegisterV1Routes(mux, httpx.NewRouteRegistry(httpx.LegacyPrefix+"/api/v1", s.IAMService().AuthorizeMiddleware), httpx.LegacyPrefix)
+	svc.RegisterV1Routes(mux, httpx.NewRouteRegistry(s.IAMService().AuthorizeMiddleware))
 	return svc, mux
 }
 
@@ -716,7 +716,7 @@ func TestE06PermissionsHiddenRulesAndConcurrencyPostgres(t *testing.T) {
 		t.Fatalf("expected second install 3.2.0 as current: list=%+v item=%+v", list, hist[0])
 	}
 
-	// 1. Permissions: unauthenticated -> 401; non-platform-admin -> 403 on all v1 & legacy endpoints.
+	// 1. Permissions: unauthenticated -> 401; non-platform-admin -> 403 on v1. Retired routes must remain unavailable to all callers.
 	for _, ep := range []struct{ method, path string }{
 		{http.MethodGet, "/api/v1/system/upgrades"},
 		{http.MethodGet, "/api/v1/system/upgrades/" + firstID},
@@ -725,6 +725,20 @@ func TestE06PermissionsHiddenRulesAndConcurrencyPostgres(t *testing.T) {
 		{http.MethodGet, upgrade.InstallationAPI + "/projectLog/" + firstID},
 		{http.MethodDelete, upgrade.InstallationAPI + "/clear/" + firstID},
 	} {
+		if strings.HasPrefix(ep.path, upgrade.InstallationAPI) {
+			for _, cookies := range [][]*http.Cookie{nil, nonAdminCookies, adminCookies} {
+				req := httptest.NewRequest(ep.method, ep.path, nil)
+				if cookies != nil {
+					e06AttachAuth(req, cookies)
+				}
+				result := httptest.NewRecorder()
+				h.ServeHTTP(result, req)
+				if result.Code != http.StatusNotFound {
+					t.Fatalf("retired %s %s: %d", ep.method, ep.path, result.Code)
+				}
+			}
+			continue
+		}
 		reqUnauth := httptest.NewRequest(ep.method, ep.path, nil)
 		recUnauth := httptest.NewRecorder()
 		h.ServeHTTP(recUnauth, reqUnauth)
@@ -752,9 +766,12 @@ func TestE06PermissionsHiddenRulesAndConcurrencyPostgres(t *testing.T) {
 	}
 	e06DoJSON(t, h, http.MethodDelete, "/api/v1/system/upgrades/"+firstID, nil, adminCookies, http.StatusNotFound)
 	e06DoJSON(t, h, http.MethodGet, "/api/v1/system/upgrades/"+firstID, nil, adminCookies, http.StatusNotFound)
-	legacyHidden := e06DoJSON(t, h, http.MethodGet, upgrade.InstallationAPI+"/projectLog/"+firstID, nil, adminCookies, http.StatusOK)
-	if legacyHidden["code"] != "5000" {
-		t.Fatalf("expected legacy projectLog on hidden install to return code 5000: %+v", legacyHidden)
+	retired := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, upgrade.InstallationAPI+"/projectLog/"+firstID, nil)
+	e06AttachAuth(req, adminCookies)
+	h.ServeHTTP(retired, req)
+	if retired.Code != http.StatusNotFound {
+		t.Fatalf("hidden history leaked via retired path: %d", retired.Code)
 	}
 	afterHide := e06DoJSON(t, h, http.MethodGet, "/api/v1/system/upgrades", nil, adminCookies, http.StatusOK)
 	if afterHide["currentVersion"] != "3.2.0" || afterHide["currentDigest"] != otherDigest {
@@ -803,14 +820,14 @@ func TestE06PermissionsHiddenRulesAndConcurrencyPostgres(t *testing.T) {
 		}()
 		go func(idx int) {
 			defer wg.Done()
-			req := httptest.NewRequest(http.MethodGet, upgrade.InstallationAPI+"/updateLog?pageNum=1&pageSize=10", nil)
+			req := httptest.NewRequest(http.MethodGet, "/api/v1/system/upgrades?pageNum=1&pageSize=10", nil)
 			for _, c := range adminCookies {
 				req.AddCookie(c)
 			}
 			rec := httptest.NewRecorder()
 			h.ServeHTTP(rec, req)
 			if rec.Code != http.StatusOK {
-				errCh <- errors.New("concurrent legacy updateLog failed: " + rec.Body.String())
+				errCh <- errors.New("concurrent paginated history failed: " + rec.Body.String())
 			}
 			_ = idx
 		}(i)

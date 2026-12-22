@@ -1167,6 +1167,8 @@ func TestPlanRegistrationStartPostgres(t *testing.T) {
 func TestPlanRegistrationNewRetryPostgres(t *testing.T) {
 	f := newPlanRegistry(t, false)
 	f.plan(t, "/plan")
+	// D-06: a retry passes the same precheck gate as a start.
+	f.stageAdmission(t)
 	f.clearFixtureRegistrations(t)
 	planExec(t, f.h.DB, `UPDATE delivery_v2_projects SET status='failed',plan_frozen=true WHERE id=$1`, f.project.ID)
 	planExec(t, f.h.DB, `UPDATE delivery_v2_plan_items SET execution_status='failed' WHERE project_id=$1`, f.project.ID)

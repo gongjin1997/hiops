@@ -8,8 +8,11 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"hiops/internal/agent"
+	"hiops/internal/agent/transport"
 	"hiops/internal/agentproto"
 	"hiops/internal/app"
+	"hiops/internal/release"
+	"hiops/internal/store"
 
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
@@ -213,24 +216,30 @@ VALUES ('cmdb_host_t','provision-asset','{"id":"provision-asset","appid":"main",
 	viewer := grantProjectionUser(t, router, admin, "main", "provision-viewer", "viewer")
 	observer := loginProjectionUser(t, router, viewer.Username)
 	body := portalInput{"hostName": "provision-node", "hostIp": "127.0.0.8", "pwd": "fixture-not-forwarded"}
+	// Exercise permission, target identity and candidate selection on the current API.
+	const provision = testNativeAPI + "/environments/main/nodes/provision-fixture/provision"
+	input := portalInput{"action": "install", "version": "1.0.0"}
+	identityRequest(t, router, "POST", hostInstall, body, observer, 404, nil)
+	identityRequest(t, router, "POST", hostInstall, body, admin, 404, nil)
+	identityRequest(t, router, "POST", provision, input, observer, 403, nil)
+	identityRequest(t, router, "POST", testNativeAPI+"/environments/main/nodes/unregistered/provision", input, admin, 404, nil)
+	// The historical CMDB adapter also checked the asset address before issuing a request.
+	previous := historicalHandler(t, s)
 	var install agentInstallResponse
-	identityRequest(t, router, "POST", hostInstall, body, observer, 403, nil)
-	identityRequest(t, router, "POST", hostInstall, portalInput{"hostName": "provision-node", "hostIp": "127.0.0.18"}, admin, 200, &install)
+	identityRequest(t, previous, "POST", hostInstall, body, observer, 403, nil)
+	identityRequest(t, previous, "POST", hostInstall, portalInput{"hostName": "provision-node", "hostIp": "127.0.0.18"}, admin, 200, &install)
 	if install.Code != 201 || install.Data.RequestID != "" {
 		t.Fatalf("install outside the registered asset: %+v", install)
 	}
-	identityRequest(t, router, "POST", hostInstall, body, admin, 200, &install)
-	if install.Code != 200 || install.Data.RequestID == "" || install.Data.Status != "queued" {
-		t.Fatalf("CMDB did not queue the enrolled supervisor's trusted binary: %+v", install)
-	}
-	awaitReceipt(install.Data.RequestID, "succeeded", "1.0.0")
+	installedID := submit("install", "1.0.0")
+	awaitReceipt(installedID, "succeeded", "1.0.0")
 	wait("local inventory from installed Go Agent", func() bool {
 		var state string
 		return envDB.QueryRowContext(ctx, `SELECT coalesce(payload->>'agent_status','')
 FROM cmdb_instances WHERE kind='cmdb_host_t' AND id='provision-asset'`).Scan(&state) == nil && state == "true"
 	})
 	var installed agentInstallResponse
-	identityRequest(t, router, "POST", hostInstall, body, admin, 200, &installed)
+	identityRequest(t, previous, "POST", hostInstall, body, admin, 200, &installed)
 	if installed.Code != 200 || installed.Data.Status != "online" || installed.Data.RequestID != "" {
 		t.Fatalf("enrolled Go Agent was queued again: %+v", installed)
 	}
@@ -271,6 +280,22 @@ FROM cmdb_instances WHERE kind='cmdb_host_t' AND id='provision-asset'`).Scan(&st
 
 // --- from node_peer_probe_test.go ---
 func TestNodePeerProbeUsesActualSourceAgentPostgres(t *testing.T) {
+	t.Run("current", func(t *testing.T) { exercisePeerSource(t, checkCurrentPeerSource) })
+	t.Run("originalConnectionAndSalt", func(t *testing.T) { exercisePeerSource(t, checkOriginalPeerSource) })
+}
+
+type peerSample struct {
+	db               *sql.DB
+	request          func(method, path string, data portalInput, want int) portalInput
+	original         func(path string, data portalInput) portalInput
+	permit           func(number int)
+	accepted, denied *atomic.Int32
+	listener         net.Listener
+	port, deniedPort int
+	ctx              context.Context
+}
+
+func exercisePeerSource(t *testing.T, check func(*testing.T, peerSample)) {
 	db := environmentTestDB(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
@@ -288,6 +313,7 @@ func TestNodePeerProbeUsesActualSourceAgentPostgres(t *testing.T) {
  ('peer-target','main','target','staging','127.0.0.1',$2)`, releaseHash([]byte(sourceToken)), releaseHash([]byte(targetToken))); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { closeProjectionScopes(s) })
 	h := s.Handler(nil)
 	admin := loginProjectionUser(t, h, "admin")
 	api := httptest.NewServer(h)
@@ -364,7 +390,7 @@ func TestNodePeerProbeUsesActualSourceAgentPostgres(t *testing.T) {
 		case <-tick.C:
 		}
 	}
-	request := func(method, path string, data portalInput, want int) portalInput {
+	call := func(handler http.Handler, method, path string, data portalInput, want int) portalInput {
 		t.Helper()
 		raw, err := json.Marshal(data)
 		if err != nil {
@@ -374,27 +400,46 @@ func TestNodePeerProbeUsesActualSourceAgentPostgres(t *testing.T) {
 		req.Header.Set("Content-Type", "application/json")
 		req.AddCookie(admin)
 		w := httptest.NewRecorder()
-		h.ServeHTTP(w, req)
+		handler.ServeHTTP(w, req)
 		var result portalInput
 		if w.Code != want || json.Unmarshal(w.Body.Bytes(), &result) != nil {
 			t.Fatalf("%s %s: HTTP %d %s", method, path, w.Code, w.Body)
 		}
 		return result
 	}
+	request := func(method, path string, data portalInput, want int) portalInput {
+		t.Helper()
+		return call(h, method, path, data, want)
+	}
+	permit := func(number int) {
+		t.Helper()
+		request("PUT", httpx.APIV1Prefix+"/environments/main/nodes/peer-source/peer-permits", portalInput{"targetNode": "peer-target", "port": number}, 200)
+	}
+
+	// A separate in-process mux exercises the retained legacy adapter with
+	// its real environment and session checks. It is never served by the web
+	// listener. TestRetiredHTTPEntrypointsPostgres checks the public 404s.
+	compatibility := historicalHandler(t, s)
+	original := func(path string, data portalInput) portalInput {
+		t.Helper()
+		return call(compatibility, "POST", path, data, 200)
+	}
+	check(t, peerSample{db: db, request: request, original: original, permit: permit, accepted: &accepted, denied: &deniedConnections, listener: allowed, port: port, deniedPort: deniedPort, ctx: ctx})
+}
+
+func checkOriginalPeerSource(t *testing.T, f peerSample) {
+	db, request, permit, accepted, deniedConnections := f.db, f.request, f.permit, f.accepted, f.denied
+	allowed, port, deniedPort := f.listener, f.port, f.deniedPort
 	probe := func(number int) map[string]any {
 		t.Helper()
-		got := request("POST", originalConnection, portalInput{
+		got := f.original(originalConnection, portalInput{
 			"sourceIp": []string{"127.0.0.2"},
 			"targetIp": []string{net.JoinHostPort("127.0.0.1", strconv.Itoa(number))},
-		}, 200)
+		})
 		return got["data"].([]any)[0].(map[string]any)
 	}
 	if refused := probe(port); refused["id"] != nil || refused["code"] != float64(3) {
 		t.Fatal(refused)
-	}
-	permit := func(number int) {
-		t.Helper()
-		request("PUT", httpx.LegacyPrefix+"/api/v1/projects/main/nodes/peer-source/peer-permits", portalInput{"targetNode": "peer-target", "port": number}, 200)
 	}
 	permit(deniedPort)
 	refused := probe(deniedPort)
@@ -407,18 +452,18 @@ func TestNodePeerProbeUsesActualSourceAgentPostgres(t *testing.T) {
 		reached["sourceIp"] != "127.0.0.2" || reached["target"] != net.JoinHostPort("127.0.0.1", strconv.Itoa(port)) {
 		t.Fatal(reached, accepted.Load())
 	}
-	tokenReply := request("POST", originalSaltAPI+"/login", portalInput{"hostList": []string{"peer-source"}}, 200)
+	tokenReply := f.original(originalSaltAPI+"/login", portalInput{"hostList": []string{"peer-source"}})
 	token := tokenReply["return"].([]any)[0].(map[string]any)["token"].(string)
-	salt := request("POST", originalSaltAPI, portalInput{"fun": "test.remote", "tgt": []string{"source"}, "token": token,
-		"targetIps": []string{net.JoinHostPort("127.0.0.1", strconv.Itoa(port))}}, 200)
+	salt := f.original(originalSaltAPI, portalInput{"fun": "test.remote", "tgt": []string{"source"}, "token": token,
+		"targetIps": []string{net.JoinHostPort("127.0.0.1", strconv.Itoa(port))}})
 	if salt["data"].([]any)[0].(map[string]any)["code"] != float64(0) || accepted.Load() != 2 {
 		t.Fatal(salt, accepted.Load())
 	}
-	history := request("GET", httpx.LegacyPrefix+"/api/v1/environments/main/peer-probes/"+reached["id"].(string), nil, 200)
+	history := request("GET", httpx.APIV1Prefix+"/environments/main/peer-probes/"+reached["id"].(string), nil, 200)
 	if history["status"] != "reachable" || history["sourceNode"] != "peer-source" || history["targetNode"] != "peer-target" {
 		t.Fatal(history)
 	}
-	if err = allowed.Close(); err != nil {
+	if err := allowed.Close(); err != nil {
 		t.Fatal(err)
 	}
 	unreachable := probe(port)
@@ -426,9 +471,189 @@ func TestNodePeerProbeUsesActualSourceAgentPostgres(t *testing.T) {
 		t.Fatal(unreachable)
 	}
 	var receipts int
-	if err = db.QueryRow(`SELECT count(*) FROM node_peer_probes WHERE project_id='main'
+	if err := db.QueryRow(`SELECT count(*) FROM node_peer_probes WHERE project_id='main'
  AND source_node='peer-source' AND target_node='peer-target' AND finished_at IS NOT NULL`).Scan(&receipts); err != nil || receipts != 4 {
 		t.Fatal(receipts, err)
+	}
+}
+
+// Exercise only the current API. Both agents share a private server. Only
+// the source has the local allowance for this temporary loopback listener.
+func checkCurrentPeerSource(t *testing.T, f peerSample) {
+	const base = httpx.APIV1Prefix + "/environments/main"
+	const start = base + "/nodes/peer-source/peer-probes"
+	input := func(port int) portalInput { return portalInput{"targetNode": "peer-target", "port": port} }
+	if got := f.request("POST", start, input(f.port), 404); got["id"] != nil || f.accepted.Load() != 0 {
+		t.Fatal("unpermitted", got)
+	}
+	seen := map[string]bool{}
+	probe := func(port int, want string) {
+		t.Helper()
+		queued := f.request("POST", start, input(port), 202)
+		id, _ := queued["id"].(string)
+		if id == "" || seen[id] || queued["status"] != "queued" {
+			t.Fatal(queued)
+		}
+		seen[id] = true
+		verify := func(row portalInput) {
+			t.Helper()
+			if row["id"] != id || row["sourceNode"] != "peer-source" || row["targetNode"] != "peer-target" || row["port"] != float64(port) {
+				t.Fatal(row)
+			}
+		}
+		verify(queued)
+		for {
+			row := f.request("GET", base+"/peer-probes/"+id, nil, 200)
+			verify(row)
+			if row["status"] == want {
+				break
+			}
+			if row["status"] != "queued" && row["status"] != "leased" {
+				t.Fatal(row, want)
+			}
+			select {
+			case <-f.ctx.Done():
+				t.Fatal("missing final peer receipt", id)
+			case <-time.After(20 * time.Millisecond):
+			}
+		}
+		var match bool
+		err := f.db.QueryRowContext(f.ctx, `SELECT host(source_address)='127.0.0.2' AND host(target_address)='127.0.0.1'
+   AND source_node='peer-source' AND target_node='peer-target' AND target_port=$2 AND status=$3 AND finished_at IS NOT NULL
+   FROM node_peer_probes WHERE project_id='main' AND id=$1`, id, port, want).Scan(&match)
+		if err != nil || !match {
+			t.Fatal("mismatched source or target", id, err)
+		}
+	}
+	f.permit(f.deniedPort)
+	probe(f.deniedPort, "refused")
+	if f.denied.Load() != 0 {
+		t.Fatal("locally denied connection reached listener")
+	}
+	f.permit(f.port)
+	probe(f.port, "reachable")
+	if f.accepted.Load() != 1 {
+		t.Fatal("missing loopback connection")
+	}
+	if err := f.listener.Close(); err != nil {
+		t.Fatal(err)
+	}
+	probe(f.port, "unreachable")
+	var count int
+	if err := f.db.QueryRow("SELECT count(*) FROM node_peer_probes WHERE project_id='main' AND source_node='peer-source'").Scan(&count); err != nil || count != 3 {
+		t.Fatal(count, err)
+	}
+}
+
+// TestNodeLocalServiceClaimedByAgentLoopPostgres runs two real agents: the one with a services
+// file must claim the local service action queued from the nodes page and report back; the one
+// without never polls for such actions, so its request stays queued.
+func TestNodeLocalServiceClaimedByAgentLoopPostgres(t *testing.T) {
+	db := environmentTestDB(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	s, err := New(ctx, db, Options{
+		AdminPassword: testEnvironmentPassword,
+		Delivery:      wire.Options{CredentialKey: strings.Repeat("8f", 32)},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const serviceToken = "local-service-node-token"
+	const plainToken = "plain-node-token"
+	if _, err = db.Exec(`INSERT INTO node_agents(id,project_id,name,environment,address,token_hash)
+ VALUES ('service-node','main','service','staging','127.0.0.2',$1),
+ ('plain-node','main','plain','staging','127.0.0.3',$2)`, releaseHash([]byte(serviceToken)), releaseHash([]byte(plainToken))); err != nil {
+		t.Fatal(err)
+	}
+	h := s.Handler(nil)
+	admin := loginProjectionUser(t, h, "admin")
+	api := httptest.NewServer(h)
+	defer api.Close()
+	// The unit does not exist, so the status query fails whether or not the machine runs systemd:
+	// the action ends as failed, which shows the node claimed it and sent a receipt.
+	unit := "hiops-lifecycle-fixture-" + strconv.FormatInt(time.Now().UnixNano(), 36) + ".service"
+	policyFile := filepath.Join(t.TempDir(), "services.json")
+	policy, err := json.Marshal(portalInput{"services": []portalInput{{
+		"application": "main", "environment": "staging", "unit": unit, "healthURL": "http://127.0.0.1:9/health",
+	}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(policyFile, policy, 0600); err != nil {
+		t.Fatal(err)
+	}
+	agents, stopAgents := context.WithCancel(ctx)
+	done := make(chan error, 2)
+	for _, options := range []agent.Options{
+		{ServerURL: api.URL, NodeID: "service-node", Token: serviceToken, Root: t.TempDir(), ServicesFile: policyFile, PollInterval: 30 * time.Millisecond},
+		{ServerURL: api.URL, NodeID: "plain-node", Token: plainToken, Root: t.TempDir(), PollInterval: 30 * time.Millisecond},
+	} {
+		go func() { done <- agent.Run(agents, options) }()
+	}
+	defer func() {
+		stopAgents()
+		for range 2 {
+			select {
+			case err := <-done:
+				if err != nil {
+					t.Errorf("agent shutdown: %v", err)
+				}
+			case <-time.After(2 * time.Second):
+				t.Error("agent did not exit")
+			}
+		}
+	}()
+	tick := time.NewTicker(30 * time.Millisecond)
+	defer tick.Stop()
+	wait := func(what string, ready func() bool) {
+		t.Helper()
+		for !ready() {
+			select {
+			case <-ctx.Done():
+				t.Fatal(what)
+			case <-tick.C:
+			}
+		}
+	}
+	wait("two agents did not register heartbeats", func() bool {
+		var alive int
+		if err := db.QueryRowContext(ctx, `SELECT count(*) FROM node_agents WHERE project_id='main' AND id IN ('service-node','plain-node') AND last_seen IS NOT NULL`).Scan(&alive); err != nil {
+			t.Fatal(err)
+		}
+		return alive == 2
+	})
+	submit := func(node string) string {
+		t.Helper()
+		var queued struct {
+			ID string `json:"id"`
+		}
+		identityRequest(t, h, "POST", testNativeAPI+"/environments/main/node-lifecycle", map[string]string{"nodeId": node, "action": "status"}, admin, http.StatusAccepted, &queued)
+		return queued.ID
+	}
+	status := func(id string) (string, bool) {
+		t.Helper()
+		var value string
+		var finished bool
+		if err := db.QueryRowContext(ctx, `SELECT status, finished_at IS NOT NULL FROM node_service_operations WHERE id=$1`, id).Scan(&value, &finished); err != nil {
+			t.Fatal(err)
+		}
+		return value, finished
+	}
+	claimed, idle := submit("service-node"), submit("plain-node")
+	wait("the agent with a services file did not claim the local service action", func() bool {
+		value, finished := status(claimed)
+		if value != "queued" && value != "leased" && value != "failed" {
+			t.Fatalf("local service action for a missing unit ended as %q", value)
+		}
+		return value == "failed" && finished
+	})
+	// Ten more poll intervals: an agent that polled for local service actions would have taken it.
+	for range 10 {
+		<-tick.C
+	}
+	if value, finished := status(idle); value != "queued" || finished {
+		t.Fatalf("an agent without a services file touched a local service action: %q finished=%t", value, finished)
 	}
 }
 
@@ -491,7 +716,7 @@ func TestInstalledServiceOperationsPostgres(t *testing.T) {
 	}
 	installClaim := func(node string) *releaseWork {
 		t.Helper()
-		req := httptest.NewRequest("POST", testNativeAPI+"/agent/claim", nil)
+		req := httptest.NewRequest("POST", agentAPIPrefix+"/claim", nil)
 		req.Header.Set("Authorization", "Bearer "+token)
 		req.Header.Set("X-Node-ID", node)
 		req.Header.Set("X-HiOPS-Software-Install", "1")
@@ -510,7 +735,7 @@ func TestInstalledServiceOperationsPostgres(t *testing.T) {
 			t.Fatalf("unexpected install lease for release %s: %+v", job.ID, work)
 		}
 		report := releaseTaskReport{LeaseToken: work.LeaseToken, Status: "succeeded", Progress: 100, Message: "已确认安装"}
-		expectEnrollmentCode(t, enrollmentAgentCall(t, h, testNativeAPI+"/agent/tasks/"+work.TaskID+"/report", node, token, report), 200)
+		expectEnrollmentCode(t, enrollmentAgentCall(t, h, agentAPIPrefix+"/tasks/"+work.TaskID+"/report", node, token, report), 200)
 	}
 	list := func(path string, cookie *http.Cookie, want int) []installedService {
 		t.Helper()
@@ -850,7 +1075,7 @@ func TestExistingHostNativeEnrollmentPostgres(t *testing.T) {
 	in := enrollmentClaim(record, digest, secret)
 	expectEnrollmentCode(t, enrollmentAgentCall(t, h, agentproto.EnrollClaimPath, "", "wrong-token", in), 401)
 	expectEnrollmentCode(t, enrollmentAgentCall(t, h, agentproto.EnrollObservePath, record.NodeID, secret, enrollmentObservation(record, digest)), 401)
-	expectEnrollmentCode(t, enrollmentAgentCall(t, h, testNativeAPI+"/agent/claim", record.NodeID, record.Token, nil), 401)
+	expectEnrollmentCode(t, enrollmentAgentCall(t, h, agentAPIPrefix+"/claim", record.NodeID, record.Token, nil), 401)
 	in.Address = "192.0.2.82"
 	expectEnrollmentCode(t, enrollmentAgentCall(t, h, agentproto.EnrollClaimPath, "", record.Token, in), 409)
 	in.Address, in.AgentSHA256 = record.Address, strings.Repeat("a", 64)
@@ -874,7 +1099,7 @@ func TestExistingHostNativeEnrollmentPostgres(t *testing.T) {
 		}
 	}
 	assertEnrollmentNodeState(t, s.DB, record.NodeID, "", false)
-	expectEnrollmentCode(t, enrollmentAgentCall(t, h, testNativeAPI+"/agent/claim", record.NodeID, secret, nil), 401)
+	expectEnrollmentCode(t, enrollmentAgentCall(t, h, agentAPIPrefix+"/claim", record.NodeID, secret, nil), 401)
 	expectEnrollmentCode(t, enrollmentAgentCall(t, h, agentproto.EnrollClaimPath, "", record.Token, enrollmentClaim(record, digest, "other-secret")), 409)
 	observation := enrollmentObservation(record, digest)
 	expectEnrollmentCode(t, enrollmentAgentCall(t, h, agentproto.EnrollObservePath, "another-node", secret, observation), 401)
@@ -894,7 +1119,7 @@ func TestExistingHostNativeEnrollmentPostgres(t *testing.T) {
 	if err := json.Unmarshal(state.Body.Bytes(), &recovered); err != nil || recovered.Status != "online" || recovered.NodeID != record.NodeID || recovered.Token != "" {
 		t.Fatalf("invalid online recovery response: %+v %v", recovered, err)
 	}
-	expectEnrollmentCode(t, enrollmentAgentCall(t, h, testNativeAPI+"/agent/claim", record.NodeID, secret, nil), 200)
+	expectEnrollmentCode(t, enrollmentAgentCall(t, h, agentAPIPrefix+"/claim", record.NodeID, secret, nil), 200)
 	identityRequest(t, h, "POST", enrollmentTestPath+"/"+record.ID+"/revoke", nil, admin, 409, nil)
 	identityRequest(t, h, "POST", enrollmentTestPath, nodeEnrollmentInput{Name: input.Name, Address: input.Address, NodeID: record.NodeID,
 		Environment: input.Environment, ReplaceCredential: true}, admin, 409, nil)
@@ -975,7 +1200,8 @@ func TestHostEnrollmentRejectsChangedAuthorityAndTargetPostgres(t *testing.T) {
 }
 
 func TestCMDBExistingHostEnrollmentPostgres(t *testing.T) {
-	s, h, admin, digest := enrollmentFixture(t)
+	s, _, admin, digest := enrollmentFixture(t)
+	h := historicalHandler(t, s)
 	const install = httpx.LegacyPrefix + "/cmdb/api/host/installAgent"
 	const name, address = "cmdb-first-host", "192.0.2.101"
 	var related struct {
@@ -1096,7 +1322,7 @@ func TestEnrollmentKeepsExistingNodeCredentialsAndCandidatePostgres(t *testing.T
 	secret := "new-secret-from-preexisting-target"
 	expectEnrollmentCode(t, enrollmentAgentCall(t, h, agentproto.EnrollClaimPath, "", record.Token, enrollmentClaim(record, digest, secret)), 200)
 	assertEnrollmentNodeState(t, s.DB, oldNode, tokenDigest(oldSecret), false)
-	expectEnrollmentCode(t, enrollmentAgentCall(t, h, testNativeAPI+"/agent/claim", oldNode, oldSecret, nil), 200)
+	expectEnrollmentCode(t, enrollmentAgentCall(t, h, agentAPIPrefix+"/claim", oldNode, oldSecret, nil), 200)
 	expectEnrollmentCode(t, enrollmentAgentCall(t, h, agentproto.EnrollObservePath, oldNode, secret, enrollmentObservation(record, digest)), 409)
 	assertEnrollmentNodeState(t, s.DB, oldNode, tokenDigest(oldSecret), true)
 }
@@ -1256,7 +1482,7 @@ INSERT INTO iam_users(id,username,name,password_hash,is_admin) VALUES('actor','l
 		call(node, agentproto.LifecycleResultPath+id, string(data), want)
 	}
 	checkReleaseGuard(true)
-	if release := call("node-a", httpx.LegacyPrefix+"/api/v1/agent/claim", "", http.StatusOK); !strings.Contains(release.Body.String(), `"work":null`) {
+	if release := call("node-a", agentAPIPrefix+"/claim", "", http.StatusOK); !strings.Contains(release.Body.String(), `"work":null`) {
 		t.Fatalf("release claim during a leased service action %s", release.Body)
 	}
 	finish("node-b", "active", http.StatusConflict)
@@ -1348,7 +1574,7 @@ func TestCatalogRouteRegistration(t *testing.T) {
 		{"GET", "/artifacts"}, {"POST", "/artifacts"},
 		{"GET", "/artifacts/a/download"},
 	} {
-		request := httptest.NewRequest(route.method, httpx.LegacyPrefix+"/api/v1/environments/example"+route.suffix, nil)
+		request := httptest.NewRequest(route.method, httpx.APIV1Prefix+"/environments/example"+route.suffix, nil)
 		if _, pattern := mux.Handler(request); pattern == "" {
 			t.Errorf("missing handler for %s %s", route.method, route.suffix)
 		}
@@ -1394,5 +1620,180 @@ func TestCatalogPostgresConstraints(t *testing.T) {
 	}
 	if _, err := tx.ExecContext(ctx, "INSERT INTO artifacts VALUES ('c','x','same','v1','c.bin','digest',decode('00','hex'))"); !catalogConflict(err) {
 		t.Fatalf("expected same-project artifact conflict, got %v", err)
+	}
+}
+
+// A heartbeat is not evidence of a build unless that authenticated client
+// actually supplied one. Installation records and registration are separate.
+func TestNodeRuntimeReportPostgres(t *testing.T) {
+	s, h := projectionServer(t, Options{})
+	admin := loginProjectionUser(t, h, "admin")
+	other := createProjectionEnvironment(t, h, admin, "runtime-other")
+	var reg struct{ ID, Token string }
+	const base = "/api/v1/environments/main/nodes"
+	identityRequest(t, h, "POST", base, portalInput{"name": "runtime", "address": "192.0.2.213", "environment": "staging"}, admin, 201, &reg)
+	path := base + "/" + reg.ID + "/runtime"
+	identityRequest(t, h, "GET", path, nil, nil, 401, nil)
+	identityRequest(t, h, "GET", strings.Replace(path, "/main/", "/"+other+"/", 1), nil, admin, 404, nil)
+	read := func(status, protocol string) release.AgentRuntimeReport {
+		t.Helper()
+		var report release.AgentRuntimeReport
+		rec := identityRequest(t, h, "GET", path, nil, admin, 200, &report)
+		if report.EnvID != "main" || report.NodeID != reg.ID || report.Status != status || report.Protocol != protocol || strings.Contains(rec.Body.String(), reg.Token) {
+			t.Fatal("invalid runtime projection", report)
+		}
+		if status != "reported" && (report.Revision != "" || report.Version != "") {
+			t.Fatal("unexpected current build", report)
+		}
+		return report
+	}
+	if read("unknown", "").ObservedAt != nil {
+		t.Fatal("registration alone established a build")
+	}
+	ts := httptest.NewServer(h)
+	defer ts.Close()
+	revision := strings.Repeat("ab", 20)
+	c, err := transport.NewClient(transport.Options{ServerURL: ts.URL, NodeID: reg.ID, Token: reg.Token, Root: t.TempDir(), BuildVersion: "1.2.3", BuildRevision: revision})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if work, err := c.Claim(t.Context()); err != nil || work != nil {
+		t.Fatal(work, err)
+	}
+	first := read("reported", "agent-v1")
+	if first.ObservedAt == nil || first.LastLegacyPollAt != nil || first.Revision != revision || first.Version != "1.2.3" {
+		t.Fatal(first)
+	}
+	c.Opts.BuildVersion = ""
+	c.Opts.BuildRevision = revision + "-dirty"
+	if err := c.Heartbeat(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	second := read("reported", "agent-v1")
+	if second.Revision != revision+"-dirty" || second.Version != "" || !second.ObservedAt.After(*first.ObservedAt) {
+		t.Fatal(second)
+	}
+	poll := func(path, token, version string, want int) {
+		t.Helper()
+		r := httptest.NewRequest("POST", path, nil)
+		r.Header.Set("Authorization", "Bearer "+token)
+		r.Header.Set("X-Node-ID", reg.ID)
+		if version != "" {
+			r.Header.Set(agentproto.AgentVersionHeader, version)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, r)
+		if rec.Code != want {
+			t.Fatal(path, rec.Code)
+		}
+	}
+	poll(agentproto.HeartbeatPath, "wrong", "8.9.9", 401)
+	if !read("reported", "agent-v1").ObservedAt.Equal(*second.ObservedAt) {
+		t.Fatal("failed identity changed observation")
+	}
+	if _, err = s.DB.Exec("UPDATE node_agents SET poll_observed_at=now()-interval '3 minutes' WHERE id=$1", reg.ID); err != nil {
+		t.Fatal(err)
+	}
+	read("stale", "agent-v1")
+	poll(agentproto.HeartbeatPath, reg.Token, "private-marker", 204)
+	read("unknown", "agent-v1")
+	// Historical evidence survives retirement. A rejected legacy poll cannot
+	// create or change any node observation.
+	before404 := read("unknown", "agent-v1")
+	poll(legacyAgentPrefix+"/claim", reg.Token, "", 404)
+	rejected := read("unknown", "agent-v1")
+	if rejected.LastLegacyPollAt != nil || !rejected.ObservedAt.Equal(*before404.ObservedAt) {
+		t.Fatal("retired path recorded a poll")
+	}
+	if _, err = s.DB.Exec("UPDATE node_agents SET last_legacy_poll_at=now()-interval '1 day' WHERE id=$1", reg.ID); err != nil {
+		t.Fatal(err)
+	}
+	legacy := read("unknown", "agent-v1")
+	if legacy.LastLegacyPollAt == nil {
+		t.Fatal("previous observation missing")
+	}
+	if err := c.Heartbeat(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if !read("reported", "agent-v1").LastLegacyPollAt.Equal(*legacy.LastLegacyPollAt) {
+		t.Fatal("legacy evidence lost")
+	}
+	poll(agentproto.ReleaseClaimPath, reg.Token, "", 200)
+	read("unknown", "agent-v1")
+	if _, err = s.DB.Exec("UPDATE node_agents SET disabled_at=now() WHERE id=$1", reg.ID); err != nil {
+		t.Fatal(err)
+	}
+	poll(agentproto.HeartbeatPath, reg.Token, "2.0.0", 401)
+	read("disabled", "agent-v1")
+}
+
+func TestCompatibilityTrafficPostgres(t *testing.T) {
+	s, h := projectionServer(t, Options{})
+	admin := loginProjectionUser(t, h, "admin")
+	const endpoint = "/api/v1/system/metrics/compatibility"
+	identityRequest(t, h, "GET", endpoint, nil, nil, 401, nil)
+	var before, after app.CompatibilityTraffic
+	identityRequest(t, h, "GET", endpoint, nil, admin, 200, &before)
+	paths := map[string]string{
+		"agent": legacyAgentPrefix + "/heartbeat", "apiAlias": legacyAPIV1Prefix + "/me", "projectsAlias": "/api/v1/projects/main/nodes", "deliveryTrack1": wire.Prefix + "/progress",
+		"archiveImage": wire.RuleFoundationPrefix + "uploadImage", "saltHistory": wire.FoundationAPI + "basicom/job/log",
+		"connection": originalConnection, "salt": originalSaltAPI + "/login", "portal": "/healthy", "other": httpx.LegacyPrefix + "/private-marker",
+	}
+	for _, p := range paths {
+		r := httptest.NewRequest("GET", p+"?q=private-marker", nil)
+		h.ServeHTTP(httptest.NewRecorder(), r)
+	}
+	identityRequest(t, h, "GET", "/api/v1/environments/main/nodes", nil, admin, 200, nil)
+	rec := identityRequest(t, h, "GET", endpoint, nil, admin, 200, &after)
+	if !after.Since.Equal(before.Since) || after.ObservedAt.Before(after.Since) || len(after.Items) != len(paths) || strings.Contains(rec.Body.String(), "private-marker") {
+		t.Fatal(after)
+	}
+	for i, item := range after.Items {
+		if item.Requests != before.Items[i].Requests+1 || item.LastAt == nil || item.LastAt.After(after.ObservedAt) || paths[item.Family] == "" {
+			t.Fatal(item)
+		}
+	}
+	if _, err := s.DB.Exec(`UPDATE iam_users SET is_admin=false WHERE id='initial-admin';
+ INSERT INTO iam_memberships(project_id,user_id,role,level) VALUES('main','initial-admin','admin','manage')
+ ON CONFLICT(project_id,user_id) DO UPDATE SET role='admin',level='manage'`); err != nil {
+		t.Fatal(err)
+	}
+	identityRequest(t, h, "GET", endpoint, nil, admin, 403, nil)
+}
+
+func TestAgentReportUpgradeFrom196Postgres(t *testing.T) {
+	db := environmentTestDB(t)
+	ctx := t.Context()
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	migrations := app.SchemaMigrations()
+	i := 0
+	for i < len(migrations) && migrations[i].Version < 197 {
+		i++
+	}
+	if i == len(migrations) || migrations[i].Version != 197 || migrations[i-1].Version != 196 {
+		t.Fatal("missing report migration")
+	}
+	if err := store.ApplyMigrations(ctx, tx, migrations[:i]); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO env_environments(id,name) VALUES('main','默认环境') ON CONFLICT DO NOTHING;
+ INSERT INTO node_agents(id,project_id,name,environment,address,token_hash,last_seen)
+ VALUES ('existing','main','existing','staging','192.0.2.20','fixture',now())`); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := store.ApplyMigrations(ctx, tx, migrations[:i+1]); err != nil {
+			t.Fatal(err)
+		}
+		var preserved bool
+		if err := tx.QueryRowContext(ctx, `SELECT last_seen=now() AND token_hash='fixture' AND project_id='main' AND
+    reported_version IS NULL AND reported_revision IS NULL AND poll_observed_at IS NULL AND poll_protocol IS NULL AND last_legacy_poll_at IS NULL
+    FROM node_agents WHERE id='existing'`).Scan(&preserved); err != nil || !preserved {
+			t.Fatal("changed historical node", preserved, err)
+		}
 	}
 }

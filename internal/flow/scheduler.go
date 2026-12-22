@@ -40,7 +40,7 @@ func RegisterScheduledTasks(r *scheduler.Runner, deps ScheduledTasksDeps) error 
 		},
 		Produce: func(ctx context.Context, db *sql.DB) error {
 			rows, err := db.QueryContext(ctx, `SELECT project_id, id FROM flow_schedules
-WHERE state='active' AND next_run_at <= clock_timestamp()
+WHERE state='active' AND next_run_at <= clock_timestamp()`+liveScheduleEnvironment+`
 ORDER BY next_run_at ASC, project_id ASC, id ASC LIMIT 200`)
 			if err != nil {
 				return err
@@ -134,7 +134,13 @@ WHERE state IN ('running', 'cancelling') ORDER BY project_id, id LIMIT 200`)
 			if err := deps.AdvanceFlow(ctx, task.Env, p.RunID); err != nil {
 				return err
 			}
-			return task.CompleteDB(ctx, deps.ControlDB)
+			if err := task.CompleteDB(ctx, deps.ControlDB); err != nil {
+				return err
+			}
+			// R-15: a running flow is re-enqueued every second under one dedupe
+			// key; keep only its latest finished row instead of ~86k rows a day.
+			scheduler.PruneOlderDonePolls(ctx, deps.ControlDB, task)
+			return nil
 		},
 	})
 	return errors.Join(err1, err2)

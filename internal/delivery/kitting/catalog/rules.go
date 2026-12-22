@@ -189,11 +189,14 @@ func selectPlatformRule(item wire.Object, rules map[string]kittingRule) (string,
 	}
 	var category, scheme string
 	for _, label := range strings.Split(wire.Str(item["tagInfo"]), ",") {
-		name, qualifiers, _ := strings.Cut(label, "&")
-		if qualifiers == "" {
-			name, qualifiers, _ = strings.Cut(name, "_")
-		}
+		name, qualifiers, hasAmp := strings.Cut(label, "&")
 		name = strings.TrimSpace(name)
+		if _, ok := rules[name]; !ok && !hasAmp {
+			if base, suffix, hasUnderscore := strings.Cut(name, "_"); hasUnderscore {
+				name = strings.TrimSpace(base)
+				qualifiers = suffix
+			}
+		}
 		if _, ok := rules[name]; !ok {
 			continue
 		}

@@ -166,20 +166,65 @@ func (c *apiConn) QueryContext(_ context.Context, q string, args []driver.NamedV
 	case has("SELECT (SELECT payload FROM deploy_template_versions WHERE id=$1") && has("SELECT payload FROM deploy_templates WHERE family='dp_appmodel_t' AND id=$1"):
 		id := arg(1).(string)
 		return singleAPI(c.docs["versions/"+id], c.docs[id])
+	case has("SELECT EXISTS(SELECT 1 FROM deploy_stacks WHERE family='dp_stack_v1' AND id<>$1 AND payload->>'executionRunId'=$2)"):
+		selfID, wantRun := arg(1).(string), arg(2).(string)
+		shared := false
+		for docID, raw := range c.docs {
+			if docID == selfID || len(raw) == 0 {
+				continue
+			}
+			var doc struct {
+				ExecutionRunID string `json:"executionRunId"`
+			}
+			if json.Unmarshal(raw, &doc) == nil && doc.ExecutionRunID != "" && doc.ExecutionRunID == wantRun {
+				shared = true
+				break
+			}
+		}
+		return singleAPI(shared)
 	case has("SELECT id, payload FROM deploy_stacks WHERE family='dp_stack_v1'"):
 		return singleAPI("stack", c.docs["stack"])
 	case has("SELECT payload FROM deploy_"):
+		if arg(1) == "stack-read-error" {
+			return nil, errors.New(testMarker)
+		}
 		b, ok := c.docs[arg(1).(string)]
 		if !ok {
 			return none, nil
 		}
 		return singleAPI(b)
-	case has("SELECT EXISTS(SELECT 1 FROM exec_targets"):
+	case has("FROM exec_events WHERE run_id="):
+		if arg(1) == "events-read-error" {
+			return nil, errors.New(testMarker)
+		}
+		if arg(1) != r.ID || arg(2) != r.EnvID {
+			return none, nil
+		}
+		rows := &apiRows{}
+		for i, ev := range c.events {
+			rows.data = append(rows.data, []driver.Value{int64(i + 1), r.ID, r.EnvID, "step", "target", ev, r.Status, "事件消息", []byte("{}"), now})
+		}
+		return rows, nil
+	case has("event_type='target.cancel_requested'"):
+		return singleAPI(false)
+	case has("SELECT status FROM exec_targets WHERE id=$1 AND attempt_count=$2 AND external_ref=$3"):
 		if len(r.Steps) == 0 {
-			return singleAPI(false)
+			return none, nil
 		}
 		target := r.Steps[0].Targets[0]
-		return singleAPI(target.ID == arg(1) && int64(target.AttemptCount) == arg(2) && target.Status == execution.StatusRunning)
+		if target.ID != arg(1) || int64(target.AttemptCount) != arg(2) || target.ExternalRef != arg(3) {
+			return none, nil
+		}
+		return singleAPI(target.Status)
+	case has("SELECT status, external_ref FROM exec_targets WHERE id=$1 AND attempt_count=$2"):
+		if len(r.Steps) == 0 {
+			return none, nil
+		}
+		target := r.Steps[0].Targets[0]
+		if target.ID != arg(1) || int64(target.AttemptCount) != arg(2) {
+			return none, nil
+		}
+		return singleAPI(target.Status, target.ExternalRef)
 	case has("SELECT id FROM exec_runs WHERE env_id=$1 AND idempotency_key IN ($2,$3) LIMIT 1"):
 		if arg(1) == r.EnvID && (arg(2) == r.IdempotencyKey || arg(3) == r.IdempotencyKey) {
 			return singleAPI(r.ID)
@@ -199,7 +244,11 @@ func (c *apiConn) QueryContext(_ context.Context, q string, args []driver.NamedV
 		if arg(1) != r.ID {
 			return none, nil
 		}
-		return singleAPI(r.ID, r.EnvID, r.Kind, r.Name, "", r.SourceRef, "", r.Actor, r.ActorType, r.Status, []byte("{}"), []byte("{}"), []byte("{}"), "", int64(0), "", "", nil, now, nil, nil, now)
+		inputs := []byte(r.Inputs)
+		if len(inputs) == 0 {
+			inputs = []byte("{}")
+		}
+		return singleAPI(r.ID, r.EnvID, r.Kind, r.Name, "", r.SourceRef, "", r.Actor, r.ActorType, r.Status, []byte("{}"), inputs, []byte("{}"), "", int64(0), "", "", nil, now, nil, nil, now)
 	case has("FROM exec_steps WHERE run_id="):
 		rows := &apiRows{}
 		for _, s := range r.Steps {
@@ -243,6 +292,9 @@ func (c *apiConn) ExecContext(_ context.Context, q string, args []driver.NamedVa
 	case has("INSERT INTO exec_targets"):
 		s := &r.Steps[len(r.Steps)-1]
 		s.Targets = append(s.Targets, execution.Target{ID: str(1), TargetKind: str(4), TargetKey: str(5), Status: str(9)})
+	case has("UPDATE exec_runs SET error_count=0"):
+		// P-09: a clean pass resets the consecutive internal-error count; the
+		// synthetic run never records errors, so there is nothing to reset.
 	case has("UPDATE exec_runs SET status"):
 		r.Status = str(2)
 	case has("UPDATE exec_steps SET status"):
@@ -258,14 +310,22 @@ func (c *apiConn) ExecContext(_ context.Context, q string, args []driver.NamedVa
 					continue
 				}
 				t := &r.Steps[i].Targets[j]
-				t.Status = str(2)
+				if has("SET status=$2") {
+					t.Status = str(2)
+				}
 				if has("attempt_count=$3") {
 					t.AttemptCount = int(arg(3).(int64))
 				}
 				if has("receipt_json=$4") {
-					t.ExternalRef = str(3)
+					if str(3) != "" || !has("CASE WHEN $3<>''") {
+						t.ExternalRef = str(3)
+					}
 					t.Receipt = arg(4).([]byte)
-					t.Output = arg(5).([]byte)
+					if len(args) >= 5 {
+						if b, ok := arg(5).([]byte); ok {
+							t.Output = b
+						}
+					}
 				}
 			}
 		}

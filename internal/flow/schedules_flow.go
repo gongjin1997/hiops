@@ -57,7 +57,15 @@ VALUES($1,$2,$3,$4,'pending',NULLIF($5,''))`, p, id, n.Key, n.Kind, changes[n.Ke
 	if err := flowEvent(ctx, tx, p, id, "", "submit", owner, reason); err != nil {
 		return "", err
 	}
-	if err := audit.Record(ctx, tx, p, owner, "workflow.run", id); err != nil {
+	if err := audit.RecordEnv(ctx, tx, audit.Event{
+		ProjectID:    p,
+		ActorID:      owner,
+		Action:       "workflow.run",
+		ResourceType: audit.InferResourceType("workflow.run"),
+		ResourceID:   id,
+		Outcome:      "success",
+		Detail:       map[string]any{"template": template, "revision": revision, "name": spec.Name},
+	}); err != nil {
 		return "", err
 	}
 	return id, nil
@@ -136,7 +144,7 @@ func (s *Service) validateScheduledTarget(ctx context.Context, tx *sql.Tx, proje
 		}
 		prefix := "bindings." + node.Key + "."
 		hasEnvErr := false
-		if _, err := release.ReadReleasePayload(ctx, tx, project, input); err != nil {
+		if _, err := release.ReadReleasePayloadWithKey(ctx, tx, project, input, s.credentialKey()); err != nil {
 			var re *httpx.ReleaseError
 			if errors.As(err, &re) && re.Status == http.StatusUnprocessableEntity && re.Details != nil {
 				if list, ok := re.Details["fields"].([]httpx.FieldError); ok && len(list) > 0 {

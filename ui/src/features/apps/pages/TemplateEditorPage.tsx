@@ -6,7 +6,7 @@ import { App as AntdApp, Button, Form, Input, Skeleton, Flex, Row, Col } from "a
 import { Plus } from "lucide-react";
 import { msg } from "@/i18n";
 import { useNavigation, usePermissions } from "@/lib/auth";
-import { envHref, useRequiredEnvId } from "@/lib/env";
+import { envHref, productionConfirmMeta, useCurrentEnvironment, useRequiredEnvId } from "@/lib/env";
 import { formatTime } from "@/lib/format";
 import { errorText, useAction } from "@/lib/query/action";
 import { apiSaveError } from "../apiStep/input";
@@ -47,7 +47,7 @@ import { hasDependencyCycle } from "../util";
 import { ParameterFields } from "../sections/ParameterFields";
 import { parameterError } from "../parameters";
 import P from "../parameterMessages.json";
-import { createVersion, hasCommon as containsCommon, useAppId, useIntent, versionHref } from "../versions/requests";
+import { createVersion, deleteVersion, hasCommon as containsCommon, useAppId, useIntent, versionHref, type TemplateVersion } from "../versions/requests";
 import { useSelection, useTemplate } from "../versions/editor";
 import { ImportVersion } from "../versions/importVersion/ImportVersion";
 import { downloadVersion, VersionDialog, VersionSelect, VersionTable, type VersionFields } from "../versions/VersionControls";
@@ -79,6 +79,7 @@ function TemplateEditor({ env, id, app }: { env: string; id?: string; app?: stri
   const { saveTemplate, saveAsTemplate } = query;
   const E = { ...msg.apps.editor, readonlyNotice: query.readonlyNotice ?? msg.apps.editor.readonlyNotice };
   const confirm = useConfirm();
+  const prod = productionConfirmMeta(useCurrentEnvironment().env, env);
   const stepTypes = useStepTypes(env);
 
   const route = useParams();
@@ -104,6 +105,9 @@ function TemplateEditor({ env, id, app }: { env: string; id?: string; app?: stri
 
   const [opsCommands, setOpsCommands] = useState<StackOpsCommand[]>([]);
   const [opsChecks, setOpsChecks] = useState<CheckDraft[]>([]);
+  // 刚添加、还没改过的命令和检查项先不报错；一改就换成新对象，不在集合里了
+  const [fresh] = useState(() => new WeakSet<object>());
+  const added = <T extends object>(row: T) => { fresh.add(row); return row; };
   const [opsLoaded, setOpsLoaded] = useState(false);
 
   const [opsOriginal, setOpsOriginal] = useState("");
@@ -118,6 +122,7 @@ function TemplateEditor({ env, id, app }: { env: string; id?: string; app?: stri
   const [previousBranch, setPreviousBranch] = useState<VersionFields>();
   const [basicDirty, setBasicDirty] = useState(false);
   const [basicError, setBasicError] = useState("");
+  const [basicFocusTick, setBasicFocusTick] = useState(0);
   const basicBox = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -208,6 +213,9 @@ function TemplateEditor({ env, id, app }: { env: string; id?: string; app?: stri
     invalidate: [appsKeys.templates(env), appsKeys.template(env, id ?? "")], success: L.branchSuccess, errorToast: false,
     onSuccess: () => { setParamsDirty(false); setBranchOpen(false); intent.reset(); },
   });
+  const removeVersion = useAction((row: TemplateVersion) => deleteVersion(env, id ?? "", row), {
+    errorToast: false, success: L.deleted, onSuccess: () => void query.list.refetch(),
+  });
   const switched = branch.isSuccess ? branch.data : undefined;
   useEffect(() => {
     if (switched) navigate(versionHref(env, switched.id, switched.version), { replace: true });
@@ -257,14 +265,18 @@ function TemplateEditor({ env, id, app }: { env: string; id?: string; app?: stri
   };
 
   useEffect(() => {
-    if (tab !== "basic" || save.isPending || !isApiError(save.error) || !basicBox.current) return;
-    const hit = save.error.fieldErrors.find(f => f.field === "name" || f.field === "version" || f.field === "description");
-    if (!hit) return;
+    if (tab !== "basic" || save.isPending || !basicBox.current) return;
+    const hitField = basicError
+      ? "name"
+      : isApiError(save.error)
+        ? save.error.fieldErrors.find(f => f.field === "name" || f.field === "version" || f.field === "description")?.field
+        : undefined;
+    if (!hitField) return;
     const fieldEl = Array.from(basicBox.current.querySelectorAll<HTMLElement>("[data-field]"))
-      .find(el => el.dataset.field === hit.field);
+      .find(el => el.dataset.field === hitField);
     fieldEl?.scrollIntoView?.({ block: "center" });
     fieldEl?.querySelector<HTMLElement>("input:not(:disabled), textarea:not(:disabled)")?.focus({ preventScroll: true });
-  }, [tab, save.isPending, save.error]);
+  }, [tab, save.isPending, save.error, basicError, basicFocusTick]);
 
   if (!isNew && (query.isLoading || (query.data && !initialized))) return <PageLoading />;
   if (!isNew && query.error) {
@@ -282,6 +294,8 @@ function TemplateEditor({ env, id, app }: { env: string; id?: string; app?: stri
     if (readOnly || stepReadOnly || hasCommon || save.isPending) return;
     setStepErrors([]);
     if (!name.trim()) {
+      setBasicError(E.required(E.name));
+      setBasicFocusTick(n => n + 1);
       void message.error(E.required(E.name));
       setTab("basic");
       return;
@@ -326,7 +340,7 @@ function TemplateEditor({ env, id, app }: { env: string; id?: string; app?: stri
   const openBranch = () => {
     if (!query.canBranch || busy || (legacy && stepReadOnly)) return;
     if (opsDirty) { setTab("ops"); void message.error(L.opsDirty); return; }
-    if (!name.trim()) { setTab("basic"); setBasicError(E.required(E.name)); return; }
+    if (!name.trim()) { setTab("basic"); setBasicError(E.required(E.name)); setBasicFocusTick(n => n + 1); return; }
     if (hasDependencyCycle(steps)) { setTab("steps"); void message.error(E.cycleError); return; }
     {
       const errors = stepReadOnly ? issues() : [...configState.validate(params, false), ...apiState.validate(params), ...issues()];
@@ -431,7 +445,11 @@ function TemplateEditor({ env, id, app }: { env: string; id?: string; app?: stri
           <ImportVersion env={env} record={query.data} list={query.list} dirty={dirty} disabled={busy || query.stale}
             reload={() => void reload()} />}
         {id && tab === "versions" && <VersionTable list={query.list} onView={select}
-          onExport={row => void downloadVersion(env, id, row.version, row.revision).catch(err => message.error(errorText(err)))} />}
+          onExport={row => void downloadVersion(env, id, row.version, row.revision).catch(err => message.error(errorText(err)))}
+          onDelete={canWrite ? row => void confirm({
+            title: L.deleteTitle + " " + row.version, content: L.deleteBody, okText: L.delete, danger: true,
+            typeToConfirm: prod.isProd ? row.version : undefined, onOk: () => removeVersion.mutateAsync(row),
+          }) : undefined} />}
         {id && branchOpen && query.canBranch && <VersionDialog list={query.list} description={description}
           previous={previousBranch} onEdit={() => { if (branch.isError) branch.reset(); }}
           pending={branch.isPending} error={branch.error} onClose={() => { setBranchOpen(false); setPreviousBranch(undefined); }}
@@ -554,10 +572,11 @@ function TemplateEditor({ env, id, app }: { env: string; id?: string; app?: stri
               {opsCommands.length === 0 && <Hint>{E.ops.emptyCommands}</Hint>}
               {opsCommands.map((cmd,idx) => <CommandRow key={(cmd.id || idx) + "|" + commands.scope} index={idx} command={cmd}
                 scripts={commands.scripts} locked={opsLocked} unavailable={commands.denied} current={commands.valid}
+                fresh={fresh.has(cmd)}
                 change={next => setOpsCommands(prev => prev.map(item => item === cmd ? next : item))}
                 remove={() => setOpsCommands(prev => prev.filter(item => item !== cmd))} />)}
               {!opsLocked && <Button type="dashed" block icon={<Plus size={16} />}
-                onClick={() => setOpsCommands((prev) => [...prev, { commandName: "", scriptId: "", timeoutSeconds: 300 }])}>
+                onClick={() => setOpsCommands((prev) => [...prev, added({ commandName: "", scriptId: "", timeoutSeconds: 300 })])}>
                 {E.ops.addCommand}
               </Button>}
 
@@ -565,11 +584,11 @@ function TemplateEditor({ env, id, app }: { env: string; id?: string; app?: stri
               {opsChecks.length >= 64 && <Notice>{K.limit}</Notice>}
               {opsChecks.length === 0 && <Hint>{E.ops.emptyChecks}</Hint>}
               {opsChecks.map((check,idx) => <CheckRow key={check.id || idx} index={idx} row={check} rows={opsChecks}
-                access={access} locked={opsLocked || busy}
+                access={access} locked={opsLocked || busy} fresh={fresh.has(check)}
                 change={next => setOpsChecks(prev => prev.map(item => item === check ? next : item))}
                 remove={() => setOpsChecks(prev => prev.filter(item => item !== check))} />)}
               {!opsLocked && <Button type="dashed" block disabled={opsChecks.length >= 64} icon={<Plus size={16} />}
-                onClick={() => setOpsChecks((prev) => [...prev, { name: "", checkType: "http", config: { url: "" }, timeoutSeconds: 10 }])}>
+                onClick={() => setOpsChecks((prev) => [...prev, added({ name: "", checkType: "http", config: { url: "" }, timeoutSeconds: 10 })])}>
                 {E.ops.addCheck}
               </Button>}
 

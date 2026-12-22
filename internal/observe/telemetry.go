@@ -11,7 +11,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lib/pq"
+
 	"hiops/internal/audit"
+	"hiops/internal/execution"
 	"hiops/internal/httpx"
 
 	"hiops/internal/iam/perm"
@@ -39,16 +42,16 @@ CREATE TABLE IF NOT EXISTS incident_history(
 
 // Service owns telemetry, incident tracking, service checks, and environment overview handlers.
 type Service struct {
-	PrecheckMaxAge    func() time.Duration
-	DB                *sql.DB
-	Trends            executions.TrendService
-	OpenEnvDB         func(ctx context.Context, envID string) (*sql.DB, error)
-	Routes            *httpx.RouteRegistry
-	LegacyAPIV1Prefix string
-	ProjectAuth       func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool)
-	ActorAuth         func(http.ResponseWriter, *http.Request) (httpx.Actor, bool)
-	CheckRunner       *PlatformRunner
-	NodeCheckRunner   func(ctx context.Context, project, actor string, def CheckDefinition, targetHosts []string, triggerType, triggerRef string) (CheckRun, error)
+	PrecheckMaxAge func() time.Duration
+	DB             *sql.DB
+	Trends         executions.TrendService
+	OpenEnvDB      func(ctx context.Context, envID string) (*sql.DB, error)
+	Routes         *httpx.RouteRegistry
+
+	ProjectAuth     func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool)
+	ActorAuth       func(http.ResponseWriter, *http.Request) (httpx.Actor, bool)
+	CheckRunner     *PlatformRunner
+	NodeCheckRunner func(ctx context.Context, project, actor string, def CheckDefinition, targetHosts []string, triggerType, triggerRef string) (CheckRun, error)
 }
 
 type observedWriter struct {
@@ -105,7 +108,7 @@ func (s *Service) Instrument(m *http.ServeMux) http.Handler {
 
 func (s *Service) RegisterRoutes(m *http.ServeMux) {
 	p := "/environments/{project}"
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
 		Method:      http.MethodGet,
 		Pattern:     attentionPath,
 		Permission:  perm.PermObserveMetricRead,
@@ -116,13 +119,13 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 		Summary:     "查询可处理的容器清单修订和缩容下线待办",
 		Response:    OverviewAttention{},
 	}, s.overviewAttention)
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p + "/overview", Permission: perm.PermObserveMetricRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "observe", Summary: "获取环境运维总览与业务运行维度"}, s.ProjectOverview)
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p + "/metrics/business", Permission: perm.PermObserveMetricRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "observe", OperationID: "getEnvBusinessMetrics", Summary: "获取环境业务运行指标（待推进队列与等待时长、待核对、需人工处理、失败预检与现网版本分布）"}, s.handleEnvBusinessMetrics)
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: "/system/metrics/business", Permission: perm.PermSystemEnvironmentRead, Scope: httpx.ScopePlatform, Tag: "observe", OperationID: "getPlatformBusinessMetrics", Summary: "获取平台跨环境业务运行指标（各环境待推进队列、待核对、需人工处理、失败预检与版本分布）"}, s.handlePlatformBusinessMetrics)
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p + "/telemetry", Permission: perm.PermObserveMetricRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "observe", Summary: "查询环境接口调用遥测统计"}, s.readTelemetry)
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p + "/incidents", Permission: perm.PermObserveMetricRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "observe", Summary: "查询环境告警事件列表"}, s.readIncidents)
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p + "/incidents/{incident}", Permission: perm.PermObserveMetricRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "observe", Summary: "查询环境告警事件详情"}, s.incidentDetail)
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: p + "/overview", Permission: perm.PermObserveMetricRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "observe", Summary: "获取环境运维总览与业务运行维度"}, s.ProjectOverview)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: p + "/metrics/business", Permission: perm.PermObserveMetricRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "observe", OperationID: "getEnvBusinessMetrics", Summary: "获取环境业务运行指标（待推进队列与等待时长、待核对、需人工处理、失败预检与现网版本分布）"}, s.handleEnvBusinessMetrics)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: "/system/metrics/business", Permission: perm.PermSystemEnvironmentRead, Scope: httpx.ScopePlatform, Tag: "observe", OperationID: "getPlatformBusinessMetrics", Response: BusinessMetricsReport{}, Summary: "获取平台跨环境业务运行指标（各环境待推进队列、待核对、需人工处理、失败预检与版本分布）"}, s.handlePlatformBusinessMetrics)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: p + "/telemetry", Permission: perm.PermObserveMetricRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "observe", Summary: "查询环境接口调用遥测统计"}, s.readTelemetry)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: p + "/incidents", Permission: perm.PermObserveMetricRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "observe", Summary: "查询环境告警事件列表"}, s.readIncidents)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: p + "/incidents/{incident}", Permission: perm.PermObserveMetricRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "observe", Summary: "查询环境告警事件详情"}, s.incidentDetail)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
 		Method:     "POST",
 		Pattern:    p + "/incidents/{incident}/actions",
 		Permission: perm.PermObserveAlertHandle,
@@ -156,12 +159,22 @@ func (s *Service) readTelemetry(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
-	routes, e := store.ProjectRows(ctx, tx, `SELECT route,SUM(calls) AS calls,SUM(client_errors) AS "clientErrors",SUM(server_errors) AS "serverErrors",round(SUM(elapsed_us)::numeric/GREATEST(SUM(calls),1)/1000,2) AS "averageMs",round(MAX(max_us)::numeric/1000,2) AS "maxMs" FROM observe_api_minute_stats WHERE project_id=$1 AND minute>=date_trunc('minute',now())-($2::integer * interval '1 hour') GROUP BY route ORDER BY SUM(calls) DESC,route`, r.PathValue("project"), hours)
+	// Use the same transaction clock, bounds and weighted totals for both views.
+	const totals = `SUM(calls) AS calls,SUM(client_errors) AS "clientErrors",SUM(server_errors) AS "serverErrors",
+ round(SUM(elapsed_us)::numeric/GREATEST(SUM(calls),1)/1000,2) AS "averageMs",round(MAX(max_us)::numeric/1000,2) AS "maxMs"
+ FROM observe_api_minute_stats WHERE project_id=$1 AND minute>date_trunc('minute',now())-($2::integer * interval '1 hour')
+ AND minute<=now() `
+	routes, e := store.ProjectRows(ctx, tx, `SELECT route,`+totals+`GROUP BY route ORDER BY SUM(calls) DESC,route`, r.PathValue("project"), hours)
 	if e != nil {
 		httpx.InternalError(w, e)
 		return
 	}
-	timeline, e := store.ProjectRows(ctx, tx, `SELECT date_trunc('hour',minute) AS hour,SUM(calls) AS calls,SUM(server_errors) AS errors FROM observe_api_minute_stats WHERE project_id=$1 AND minute>=date_trunc('minute',now())-($2::integer * interval '1 hour') GROUP BY 1 ORDER BY 1`, r.PathValue("project"), hours)
+	timeline, e := store.ProjectRows(ctx, tx, `SELECT date_trunc('hour',minute,'UTC') AS hour,SUM(server_errors) AS errors,`+totals+`GROUP BY 1 ORDER BY 1`, r.PathValue("project"), hours)
+	if e != nil {
+		httpx.InternalError(w, e)
+		return
+	}
+	nodes, e := nodeTimeline(ctx, tx, r.PathValue("project"), hours)
 	if e != nil {
 		httpx.InternalError(w, e)
 		return
@@ -170,23 +183,29 @@ func (s *Service) readTelemetry(w http.ResponseWriter, r *http.Request) {
 		httpx.InternalError(w, e)
 		return
 	}
-	httpx.WriteJSON(w, 200, map[string]any{"hours": hours, "routes": routes, "timeline": timeline})
+	httpx.WriteJSON(w, 200, map[string]any{"hours": hours, "routes": routes, "timeline": timeline, "nodeTimeline": nodes})
 }
 
 // The same snapshot determines both newly detected and recovered source episodes.
 const incidentSources = `WITH sources AS MATERIALIZED (
- SELECT 'node' AS kind,id AS source_id,name FROM node_agents WHERE project_id=$1 AND disabled_at IS NULL AND last_seen<now()-interval '2 minutes'
+ SELECT 'node' AS kind,id AS source_id,name FROM node_agents WHERE project_id=$1 AND disabled_at IS NULL AND retired_at IS NULL AND last_seen<now()-interval '2 minutes'
+ UNION ALL SELECT 'job',id,name FROM unnest($2::text[],$3::text[]) AS job(id,name)
  UNION ALL SELECT 'release',id,name FROM release_records WHERE project_id=$1 AND status='failed' AND updated_at>=now()-interval '7 days'
- UNION ALL SELECT 'uncertain',t.id,n.name FROM release_tasks t JOIN release_records r ON r.id=t.release_id JOIN node_agents n ON n.id=t.node_id WHERE r.project_id=$1 AND t.result_uncertain
+ UNION ALL SELECT 'uncertain',t.id,n.name FROM release_tasks t JOIN release_records r ON r.id=t.release_id JOIN node_agents n ON n.id=t.node_id AND n.project_id=r.project_id WHERE r.project_id=$1 AND t.result_uncertain
  UNION ALL SELECT 'workflow',r.id,t.name FROM flow_runs r JOIN flow_templates t ON(t.project_id,t.id)=(r.project_id,r.template) WHERE r.project_id=$1 AND r.state='failed' AND r.ended_at>=now()-interval '7 days'
  UNION ALL SELECT 'api',route,route FROM observe_api_minute_stats WHERE project_id=$1 AND minute>=now()-interval '5 minutes' GROUP BY route HAVING SUM(server_errors)>=3
  UNION ALL SELECT 'service_check',id,'服务检查连续失败：'||name FROM observe_checks WHERE project_id=$1 AND status='active' AND consecutive_failures>=alert_after_failures
  ), detected AS (
  INSERT INTO observe_incidents(project_id,kind,source_id,name) SELECT $1,kind,source_id,name FROM sources
- ON CONFLICT(project_id,kind,source_id) WHERE source_resolved_at IS NULL DO UPDATE SET last_seen=now(),name=EXCLUDED.name
+ ON CONFLICT(project_id,kind,source_id) WHERE source_resolved_at IS NULL DO UPDATE SET
+ -- Service checks advance last_seen in syncCheckIncident on a new failed run.
+ -- Reading the list only observes their stored counter.
+ last_seen=CASE WHEN EXCLUDED.kind='service_check' THEN observe_incidents.last_seen ELSE now() END,
+ name=EXCLUDED.name
  ), recovered AS (
  UPDATE observe_incidents i SET source_resolved_at=now(),state=CASE WHEN i.state='closed' THEN 'closed' ELSE 'resolved' END,revision=i.revision+1
- WHERE i.project_id=$1 AND i.source_resolved_at IS NULL AND NOT EXISTS(SELECT 1 FROM sources s WHERE s.kind=i.kind AND s.source_id=i.source_id)
+ WHERE i.project_id=$1 AND i.source_resolved_at IS NULL AND (i.kind<>'job' OR $4::boolean)
+ AND NOT EXISTS(SELECT 1 FROM sources s WHERE s.kind=i.kind AND s.source_id=i.source_id)
  RETURNING i.id,i.revision)
  INSERT INTO observe_incident_histories(incident,revision,actor,action,reason) SELECT id,revision,'worker','resolve','本轮观测已无该异常' FROM recovered`
 
@@ -199,7 +218,32 @@ func (s *Service) SyncIncidents(ctx context.Context, p string) error {
 	if _, e = tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1,0))", "hiops:incident:"+p); e != nil {
 		return e
 	}
-	if _, e = tx.ExecContext(ctx, incidentSources, p); e != nil {
+	// Use the execution list's scoped job reader so transport jobs do not
+	// become separate alerts. Do not resolve incidents if the read failed.
+	var ids, names []string
+	jobsRead := false
+	if s.Trends.Jobs != nil && s.Trends.InEnvironment != nil {
+		var now time.Time
+		if e = tx.QueryRowContext(ctx, "SELECT now()").Scan(&now); e != nil {
+			return e
+		}
+		window := execution.TrendWindow{EnvID: p, From: now.Add(-7 * 24 * time.Hour), Until: now}
+		e = s.Trends.InEnvironment(ctx, tx, p, func() error {
+			return s.Trends.Jobs(ctx, tx, window, func(r execution.TrendRecord) {
+				if executions.NormalizeExecutionStatus(r.Status) == execution.StatusFailed {
+					ids = append(ids, r.ID)
+					names = append(names, r.Name)
+				}
+			})
+		})
+		if errors.Is(e, sql.ErrNoRows) {
+			ids, names = nil, nil
+		} else if e != nil {
+			return e
+		}
+		jobsRead = e == nil
+	}
+	if _, e = tx.ExecContext(ctx, incidentSources, p, pq.Array(ids), pq.Array(names), jobsRead); e != nil {
 		return e
 	}
 	return tx.Commit()
@@ -212,7 +256,10 @@ func (s *Service) SweepIncidents(ctx context.Context) error {
 }
 
 func (s *Service) sweepIncidents(ctx context.Context) error {
-	rows, e := s.DB.QueryContext(ctx, "SELECT id FROM env_environments ORDER BY id")
+	if err := s.sampleOnlineNodes(ctx); err != nil {
+		return err
+	}
+	rows, e := s.DB.QueryContext(ctx, "SELECT id FROM env_environments WHERE deleted_at IS NULL ORDER BY id")
 	if e != nil {
 		return e
 	}
@@ -282,10 +329,27 @@ func (s *Service) RunObservations(ctx context.Context) {
 	}
 }
 
-const incidentSelect = `SELECT i.id,i.kind,i.source_id AS "sourceId",i.name,i.state,i.first_seen AS "firstSeen",i.last_seen AS "lastSeen",i.source_resolved_at AS "sourceResolvedAt",i.revision FROM observe_incidents i WHERE i.project_id=$1 `
+const incidentSelect = `SELECT i.id,i.kind,i.source_id AS "sourceId",i.name,i.state,i.first_seen AS "firstSeen",i.last_seen AS "lastSeen",i.source_resolved_at AS "sourceResolvedAt",i.revision,
+ (SELECT COALESCE(NULLIF(u.name,''),h.actor) FROM observe_incident_histories h LEFT JOIN iam_users u ON u.id=h.actor
+ WHERE h.incident=i.id AND h.action IN ('ack','close') ORDER BY h.revision DESC LIMIT 1) AS handler,
+ (SELECT t.release_id FROM release_tasks t JOIN release_records r ON r.id=t.release_id
+ WHERE i.kind='uncertain' AND t.id=i.source_id AND r.project_id=i.project_id) AS "releaseId"
+ FROM observe_incidents i WHERE i.project_id=$1 `
 
 func (s *Service) readIncidents(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
+		return
+	}
+	q := r.URL.Query()
+	state, checkID := q.Get("state"), q.Get("checkId")
+	if len(q["state"]) > 1 || len(q["checkId"]) > 1 || strings.ContainsRune(checkID, 0) || len(checkID) > 256 {
+		httpx.Fail(w, http.StatusBadRequest, "告警筛选条件无效")
+		return
+	}
+	switch state {
+	case "", "active", "open", "acknowledged", "closed", "resolved":
+	default:
+		httpx.Fail(w, http.StatusBadRequest, "告警状态无效")
 		return
 	}
 	ctx, p := r.Context(), r.PathValue("project")
@@ -299,7 +363,12 @@ func (s *Service) readIncidents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
-	out, e := store.ProjectRows(ctx, tx, incidentSelect+"ORDER BY i.id DESC LIMIT 300", p)
+	// Apply the metric's scope before the recent-history cap. A later
+	// recovery must not displace an older incident still being handled.
+	out, e := store.ProjectRows(ctx, tx, incidentSelect+`
+ AND ($2='' OR i.state=$2 OR ($2='active' AND i.state IN ('open','acknowledged')))
+ AND ($3='' OR (i.kind='service_check' AND i.source_id=$3))
+ ORDER BY i.id DESC LIMIT 300`, p, state, checkID)
 	if e != nil {
 		httpx.InternalError(w, e)
 		return

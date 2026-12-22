@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { App, ConfigProvider } from "antd";
-import { readSpec, specErrors, writeSpec, type SpecValues } from "../specFields";
+import { readSpec, resourceSummary, revisionLabel, specRevisions, specErrors, writeSpec, type SpecValues } from "../specFields";
 import { SpecEditor } from "../sections/SpecEditor";
 import { parseSpecQuantity } from "../util";
 import L from "../planMessages.json";
@@ -10,6 +10,28 @@ import { ConfirmProvider } from "@/foundation";
 
 const original = { cpuApply: "0.500", cpuLimit: "1", memoryApply: "0.50Gi", memoryLimit: "1024Mi", ext: "keep" };
 const prefix = "bindings[0].spec.";
+it("实例总量按原始单位精确计算，旧申请别名保持优先级，不展示扩展值", () => {
+  const text = resourceSummary({ cpu: "0.100000000000000001", memoryRequest: "0.05Gi", ext: "hidden" }, 3);
+  expect(text).toContain("0.300000000000000003核");
+  expect(text).toContain("0.15Gi");
+  expect(text).not.toContain("hidden");
+  expect(resourceSummary({ cpuApply: "500m", cpu: "4", memoryLimit: "512Mi" }, 4)).toBe("CPU 申请 2000m · 内存限制 2048Mi");
+  expect(resourceSummary({}, 3)).toBe("");
+});
+
+it("规格修订只带入本环境、本产品和本服务的公开资源记录", () => {
+  const row = {
+    id: "abc", envId: "lab", category: "spec", scope: "erp", serviceName: "web", paramKey: L.resourceKey,
+    action: "update", actorId: "user", createdAt: "2026-12-21T08:00:00Z", sensitive: false,
+    newValue: JSON.stringify({ replicas: 3, spec: { cpuApply: "375m" } }),
+  };
+  const revisions = specRevisions([row, { ...row, envId: "different" }, { ...row, serviceName: "api" },
+    { ...row, scope: "etc" }, { ...row, sensitive: true }, { ...row, newValue: "old format" },
+    { ...row, newValue: '{"replicas":1,"spec":{"custom":"ignore"}}' }], "lab", "erp", "web");
+  expect(revisions).toEqual([{ id: row.id, createdAt: row.createdAt, replicas: 3, spec: { cpuApply: "375m" } }]);
+  expect(revisionLabel(row.newValue)).toContain("375m");
+});
+
 const cols = ["cpuApply", "cpuLimit", "memoryApply", "memoryLimit"];
 const draft = { env: "lab", product: "qa", serviceName: "a-view", versionId: "v2" };
 const binding = { serviceName: draft.serviceName, product: draft.product, targetEnvironment: "staging", hosts: ["lab"], port: 9101, replicas: 2 };

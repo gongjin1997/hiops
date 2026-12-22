@@ -44,10 +44,10 @@ export const status = {
     queued: "排队中", running: "执行中", succeeded: "成功", failed: "失败", cancelled: "已取消",
     cancelling: "终止中", pending: "等待中", waiting: "等待放行", skipped: "已跳过", uncertain: "结果待确认",
   },
-  /** 变更与批次（历史只读记录） */
+  /** 变更与批次（历史只读记录，按 DESIGN.md 8.2 / 页面设计 7.12 显示原历史状态） */
   change: {
-    submitted: "已提交", approved: "已就绪", paused: "批次暂停", review: "待核验", running: "执行中", accepted: "已验收",
-    rejected: "已退回", failed: "失败", cancelled: "已取消", ready: "待执行", pending: "未开始", succeeded: "成功",
+    submitted: "待审批", approved: "已批准", paused: "等待下一批", review: "待验收", running: "执行中", accepted: "已验收",
+    rejected: "已驳回", failed: "失败", cancelled: "已取消", ready: "待执行", pending: "未开始", succeeded: "成功",
   },
   /** 编排运行与步骤 */
   workflowRun: {
@@ -59,12 +59,22 @@ export const status = {
     cancelling: "终止中", succeeded: "成功", failed: "失败", cancelled: "已取消",
   },
   /** 定时编排与单次触发记录 */
-  schedule: { active: "启用中", paused: "已暂停", completed: "已完成" },
+  schedule: { active: "启用中", paused: "已暂停", completed: "已完成", cancelled: "已取消" },
   scheduleOccurrence: { started: "已启动", skipped: "已跳过", blocked: "已阻断", pending: "未开始", failed: "失败" },
   /** 节点作业（安装、启停、已安装服务操作） */
   nodeJob: {
     queued: "等待节点领取", leased: "节点执行中", succeeded: "已完成", failed: "失败", unknown: "结果待确认", expired: "未领取已过期",
     rolled_back: "已回退",
+  },
+  /** 节点本地服务单元的状态（节点回执的 systemd 单元状态） */
+  serviceUnit: {
+    active: "运行中", inactive: "已停止", activating: "启动中", deactivating: "停止中", failed: "失败", reloading: "重载中", maintenance: "维护中",
+  },
+  /** 后台任务的最近失败（调度器任务带着错误时的状态） */
+  schedulerFailure: { queued: "等待重试", running: "重试中", done: "后来成功", failed: "重试用完", reconcile: "待核对" },
+  /** 节点间连通检查（源节点连接目标节点的 TCP 端口） */
+  peerProbe: {
+    queued: "等待节点领取", leased: "节点检查中", reachable: "可达", unreachable: "不可达", refused: "节点本地未许可", expired: "超时未回执",
   },
   /** 主机接入凭证 */
   enrollment: { issued: "待接入", claimed: "待启动", online: "已确认", revoked: "已撤销", expired: "已过期" },
@@ -89,7 +99,7 @@ export const status = {
     succeeded: "成功", success: "成功", failed: "失败", fail: "失败",
   },
   /** 主机使用登记 */
-  resourceRequest: { requested: "已提交", assigned: "使用中", returned: "已归还", withdrawn: "已撤回", rejected: "已关闭" },
+  resourceRequest: { requested: "待审批", assigned: "使用中", returned: "已归还", withdrawn: "已撤回", rejected: "已驳回" },
   /** 账号 */
   account: { active: "正常", must_change: "须改密", pending: "须改密", locked: "已锁定", disabled: "已停用" },
   /** 访问令牌健康状态 */

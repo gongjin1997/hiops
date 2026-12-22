@@ -26,8 +26,7 @@ func init() {
 		Name:    "iam_shared_requests",
 		Schemas: schemas,
 		Operations: map[string]openapi.OperationOverride{
-			"POST /account/password": {RequestSchema: "IAMPasswordChangeRequest"},
-			"POST /me/password":      {RequestSchema: "IAMPasswordChangeRequest"},
+			"POST /me/password": {RequestSchema: "IAMPasswordChangeRequest"},
 		},
 	})
 }
@@ -83,7 +82,6 @@ func (s *Service) RegisterIdentity(m *http.ServeMux) {
 	})
 	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: "/login", Scope: httpx.ScopePublic, Summary: "本地账号密码登录", Request: IAMLoginRequest{}}, s.login)
 	s.registerDeclared(m, httpx.RouteSpec{NoRequestBody: true, Method: "POST", Pattern: "/logout", Scope: httpx.ScopePublic, Summary: "退出当前登录会话"}, s.logout)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: "/account/password", Scope: httpx.ScopeAuthenticated, Summary: "修改当前账号登录密码（兼容路径）", Request: IAMPasswordChangeRequest{}}, s.changePassword)
 	s.registerDeclared(m, httpx.RouteSpec{NoRequestBody: true, Method: "POST", Pattern: "/account/revoke", Scope: httpx.ScopeAuthenticated, Summary: "吊销当前账号全部登录会话"}, s.revokeSessions)
 	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/session", Scope: httpx.ScopeAuthenticated, Summary: "查询当前登录会话与密码策略状态"}, func(w http.ResponseWriter, r *http.Request) {
 		a, ok := s.Actor(w, r)
@@ -450,16 +448,16 @@ func (s *Service) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if mfaEnabled && !mfaOK {
-		_ = auditpkg.RecordPlatform(r.Context(), s.DB, auditpkg.Event{
-			ActorID:      id,
-			ActorName:    normUser,
-			Action:       "auth.mfa.verify",
-			ResourceType: "auth",
-			ResourceID:   id,
-			Outcome:      "failure",
-			SourceIP:     ip,
-		})
 		if strings.TrimSpace(in.TOTPCode) != "" || strings.TrimSpace(in.RecoveryCode) != "" {
+			_ = auditpkg.RecordPlatform(r.Context(), s.DB, auditpkg.Event{
+				ActorID:      id,
+				ActorName:    normUser,
+				Action:       "auth.mfa.verify",
+				ResourceType: "auth",
+				ResourceID:   id,
+				Outcome:      "failure",
+				SourceIP:     ip,
+			})
 			locked, lErr := s.checkAndApplyLockout(r.Context(), normUser, ip)
 			if lErr != nil {
 				httpx.InternalError(w, lErr)
@@ -469,9 +467,6 @@ func (s *Service) login(w http.ResponseWriter, r *http.Request) {
 				httpx.Fail(w, http.StatusLocked, "连续验证失败次数过多，账号已锁定 15 分钟")
 				return
 			}
-		} else if rErr := s.recordLoginAttempt(r.Context(), normUser, ip, false); rErr != nil {
-			httpx.InternalError(w, rErr)
-			return
 		}
 		httpx.WriteJSON(w, http.StatusUnauthorized, map[string]any{
 			"error":       "请输入有效的双因素动态验证码或恢复码",
@@ -615,31 +610,7 @@ func (s *Service) listMembers(w http.ResponseWriter, r *http.Request) {
 	}
 	httpx.WriteJSON(w, 200, out)
 }
-func LockMembershipAdmin(r *http.Request, tx *sql.Tx, p, actorID string) (bool, error) {
-	ctx := r.Context()
-	if err := store.LockReleaseProject(ctx, tx, p); err != nil {
-		return false, err
-	}
-	var id string
-	if err := tx.QueryRowContext(ctx, "SELECT id FROM env_environments WHERE id=$1 FOR UPDATE", p).Scan(&id); err != nil {
-		return false, err
-	}
-	_, admin, err := LockLocalSession(r, tx, actorID, false)
-	if err != nil {
-		return false, err
-	}
-	if admin {
-		return true, nil
-	}
-	lv, hasMember, err := UserEnvLevel(ctx, tx, p, actorID)
-	if err != nil {
-		return false, err
-	}
-	if !hasMember || lv < perm.LevelManage {
-		return false, &httpx.ReleaseError{Status: 403, Message: "需要环境管理级别权限"}
-	}
-	return false, nil
-}
+
 func (s *Service) listAudit(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.Project(w, r, "viewer"); !ok {
 		return

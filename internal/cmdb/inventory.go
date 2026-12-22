@@ -21,12 +21,12 @@ import (
 )
 
 type NativeService struct {
-	DB                *sql.DB
-	Routes            *httpx.RouteRegistry
-	LegacyAPIV1Prefix string
-	ProjectAuth       func(w http.ResponseWriter, r *http.Request, minRole string) (httpx.Actor, bool)
-	LegacyAppID       func() string
-	OpenScopedAppDB   func(ctx context.Context, project string) (*sql.DB, string, error)
+	DB     *sql.DB
+	Routes *httpx.RouteRegistry
+
+	ProjectAuth     func(w http.ResponseWriter, r *http.Request, minRole string) (httpx.Actor, bool)
+	LegacyAppID     func() string
+	OpenScopedAppDB func(ctx context.Context, project string) (*sql.DB, string, error)
 }
 
 const InventorySchema = `
@@ -82,7 +82,7 @@ type CMDBInventoryCommandRequest struct {
 	Node        string             `json:"node" label:"关联节点编号" desc:"可选关联的已启用执行节点编号"`
 	Attrs       map[string]any     `json:"attrs" label:"资产自定义属性" desc:"按资产模型字段定义填写的属性键值"`
 	Asset       string             `json:"asset" label:"资产编号" desc:"发起主机使用登记时的目标资产编号"`
-	Reason      string             `json:"reason" label:"操作依据" desc:"操作原因与审计依据" required:"true"`
+	Reason      string             `json:"reason,omitempty" label:"操作依据" desc:"操作原因与审计依据（选填）" maxLength:"2400"`
 }
 
 type invCommand = CMDBInventoryCommandRequest
@@ -136,17 +136,16 @@ func inventoryValues(fields []catalog.InvField, v map[string]any) error {
 }
 func (s *NativeService) RegisterNativeRoutes(m *http.ServeMux) {
 	const p = "/environments/{project}/inventory"
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p, Permission: perm.PermCMDBAssetRead, Scope: httpx.ScopeResource, EnvParam: "project", Tag: "cmdb", Summary: "查询环境资产清单"}, s.inventoryRead)
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: p + "/commands", AnyOf: []string{perm.PermCMDBAssetWrite, perm.PermCMDBModelWrite, perm.PermCMDBRequestCreate}, Scope: httpx.ScopeResource, EnvParam: "project", Tag: "cmdb", Summary: "执行资产清单变更命令", Request: CMDBInventoryCommandRequest{}}, s.inventoryCommand)
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p + "/{object}/history", Permission: perm.PermCMDBAssetRead, Scope: httpx.ScopeResource, EnvParam: "project", ScopeParam: "object", Tag: "cmdb", Summary: "查询资产对象变更历史"}, s.inventoryHistory)
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: "/environments/{project}/operations", Permission: perm.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "查询环境运行异常汇总"}, s.operationsRead)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: p, Permission: perm.PermCMDBAssetRead, Scope: httpx.ScopeResource, EnvParam: "project", Tag: "cmdb", Summary: "查询环境资产清单"}, s.inventoryRead)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "POST", Pattern: p + "/commands", AnyOf: []string{perm.PermCMDBAssetWrite, perm.PermCMDBModelWrite, perm.PermCMDBRequestCreate}, Scope: httpx.ScopeResource, EnvParam: "project", Tag: "cmdb", Summary: "执行资产清单变更命令", Request: CMDBInventoryCommandRequest{}}, s.inventoryCommand)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: p + "/{object}/history", Permission: perm.PermCMDBAssetRead, Scope: httpx.ScopeResource, EnvParam: "project", ScopeParam: "object", Tag: "cmdb", Summary: "查询资产对象变更历史"}, s.inventoryHistory)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: "/environments/{project}/operations", Permission: perm.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "查询环境运行异常汇总"}, s.operationsRead)
 	cfg := &catalog.NativeConfig{
-		DB:                s.DB,
-		Routes:            s.Routes,
-		LegacyAPIV1Prefix: s.LegacyAPIV1Prefix,
-		ProjectAuth:       s.ProjectAuth,
-		LegacyAppID:       s.LegacyAppID,
-		OpenScopedAppDB:   s.OpenScopedAppDB,
+		DB:              s.DB,
+		Routes:          s.Routes,
+		ProjectAuth:     s.ProjectAuth,
+		LegacyAppID:     s.LegacyAppID,
+		OpenScopedAppDB: s.OpenScopedAppDB,
 	}
 	cfg.RegisterRegionRuleRoutes(m)
 	host.RegisterHostAssetRoutes(cfg, m)
@@ -306,7 +305,7 @@ func (s *NativeService) inventoryCommand(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	if !httpx.ChangeReason(c.Reason) {
-		httpx.FailField(w, "reason", "请填写操作依据")
+		httpx.FailField(w, "reason", "操作依据不能超过 2400 字节，也不能含空字符")
 		return
 	}
 	ctx, p := r.Context(), r.PathValue("project")

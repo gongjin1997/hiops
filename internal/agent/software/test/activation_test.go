@@ -31,6 +31,17 @@ func TestReadServicePolicies(t *testing.T) {
 	if p := policies[serviceKey{Application: "catalog", Environment: "staging"}]; err != nil || p.RestartSeconds != 10 || p.HealthSeconds != 15 {
 		t.Fatalf("unexpected policy/default: %+v, %v", p, err)
 	}
+	// N-06: private LAN addresses and longer waits that still fit the lease.
+	for _, relaxed := range []string{
+		strings.Replace(good, "[::1]:8080", "10.1.2.3:8080", 1),
+		strings.Replace(good, "[::1]:8080", "192.168.1.5:8443", 1),
+		strings.Replace(good, `"healthURL":`, `"healthTimeoutSeconds":45,"healthURL":`, 1),
+	} {
+		write(relaxed)
+		if _, err := readServicePolicies(path); err != nil {
+			t.Fatalf("rejected a relaxed policy %s: %v", relaxed, err)
+		}
+	}
 	for _, mutated := range []string{
 		strings.Replace(good, "[::1]:8080", "localhost:8080", 1),
 		strings.Replace(good, "[::1]:8080", "192.0.2.1:8080", 1),
@@ -38,7 +49,8 @@ func TestReadServicePolicies(t *testing.T) {
 		strings.Replace(good, "[::1]:8080/readyz", "[::1]:8080/readyz?key=test", 1),
 		strings.Replace(good, "catalog@staging.service", "--bad.service", 1),
 		strings.Replace(good, `"healthURL":`, `"command":"unsafe","healthURL":`, 1),
-		strings.Replace(good, `"healthURL":`, `"healthTimeoutSeconds":31,"healthURL":`, 1),
+		strings.Replace(good, `"healthURL":`, `"healthTimeoutSeconds":51,"healthURL":`, 1),
+		strings.Replace(good, `"healthURL":`, `"restartTimeoutSeconds":61,"healthTimeoutSeconds":1,"healthURL":`, 1),
 		good + "{}",
 		"{}",
 		"null",
@@ -363,13 +375,22 @@ func TestActivationRecoveryCutAndLeaseDecisions(t *testing.T) {
 	if unit.restarts != 2 {
 		t.Fatal("recovery must restart the previous service exactly once")
 	}
+	// N-05: a re-attempt that never reached activation installs again.
 	missing := fixture("t3", "payload", "ready")
 	missing.Attempt = 2
-	a.Handle(ctx, missing)
-	api.terminal(t, "failed", "未重新安装")
-	missing.Attempt, missing.Cancel = 1, true
+	missing.Cancel = true
 	a.Handle(ctx, missing)
 	api.terminal(t, "cancelled", "安装前收到取消")
+	blocked := fixture("t3b", "payload", "ready")
+	blocked.Attempt = 2
+	if err := os.WriteFile(a.PendingPath(), []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	a.Handle(ctx, blocked)
+	api.terminal(t, "failed", "此前激活记录尚未恢复")
+	if err := os.Remove(a.PendingPath()); err != nil {
+		t.Fatal(err)
+	}
 	for _, check := range []struct {
 		id           string
 		cancel, deny int
@@ -392,6 +413,13 @@ func TestActivationRecoveryCutAndLeaseDecisions(t *testing.T) {
 			t.Fatalf("previous contents not restored: %t, %v", current, err)
 		}
 	}
+	api.mu.Lock()
+	api.cancelFrom, api.denyFrom = 0, 0
+	api.mu.Unlock()
+	retried := fixture("t3c", "payload", "ready")
+	retried.Attempt = 2
+	a.Handle(ctx, retried)
+	api.terminal(t, "succeeded", "业务健康")
 }
 
 func TestActivationRecoveryRetainsJournalWhenPreviousCannotBeVerified(t *testing.T) {

@@ -113,14 +113,14 @@ func TestDurablePackageChecksAndBoundRepositoryCopy(t *testing.T) {
 	call("POST", wire.RuleFoundationPrefix+"check", wire.Object{"pathList": input}, true)
 	stats := func(mode string) wire.Object {
 		t.Helper()
-		return call("GET", wire.RuleModelPrefix+"pacakge/"+mode+"?projectId="+version, nil, true)["data"].(map[string]any)
+		return call("GET", wire.RuleModelPrefix+"package/"+mode+"?projectId="+version, nil, true)["data"].(map[string]any)
 	}
-	if stats("checkstatus")["exist"] != float64(1) || stats("statistatus")["unexist"] != float64(1) {
+	if stats("checkstatus")["exist"] != float64(1) || stats("statistics")["unexist"] != float64(1) {
 		t.Fatal("precheck did not use registered source and target")
 	}
 	call("POST", wire.RuleFoundationPrefix+"copy", wire.Object{"versionId": version, "data": input}, true)
 	call("POST", wire.RuleFoundationPrefix+"copy", wire.Object{"versionId": version, "data": input}, true)
-	if stats("statistatus")["waiting"] != float64(1) {
+	if stats("statistics")["waiting"] != float64(1) {
 		t.Fatal("copy not queued")
 	}
 	call("POST", wire.RuleFoundationPrefix+"delete", wire.Object{"id": version}, false)
@@ -149,7 +149,7 @@ func TestDurablePackageChecksAndBoundRepositoryCopy(t *testing.T) {
 	mu.Lock()
 	copied := bytes.Equal(files["/target/app.bin"], payload) && writes == 1
 	mu.Unlock()
-	if !copied || stats("statistatus")["exist"] != float64(1) {
+	if !copied || stats("statistics")["exist"] != float64(1) {
 		t.Fatal("missing upload receipt")
 	}
 	call("POST", wire.RuleModelPrefix+"manage/check", params, true)

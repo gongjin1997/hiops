@@ -27,14 +27,13 @@ var (
 type NodeEnrollmentInput = NodeEnrollmentRequest
 
 type Service struct {
-	DB                       *sql.DB
-	RootDB                   *sql.DB
-	Root                     *Service
-	IAM                      *iam.Service
-	Routes                   *httpx.RouteRegistry
-	Release                  *release.Service
-	LegacyAPIV1Prefix        string
-	LegacyAgentPrefix        string
+	DB      *sql.DB
+	RootDB  *sql.DB
+	Root    *Service
+	IAM     *iam.Service
+	Routes  *httpx.RouteRegistry
+	Release *release.Service
+
 	EnrollmentAgentBinary    string
 	LegacyProject            func() string
 	LegacyAppID              func() string
@@ -63,15 +62,15 @@ func (s *Service) rootService() *Service {
 }
 
 func (s *Service) registerDeclared(m *http.ServeMux, spec httpx.RouteSpec, h http.HandlerFunc) {
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, spec, h)
+	httpx.RegisterAPI(m, s.Routes, spec, h)
 }
 
 func (s *Service) handleAgentRoute(m *http.ServeMux, method, path string, h http.HandlerFunc) {
-	httpx.HandleAgentRoute(m, s.LegacyAgentPrefix, method, path, h)
+	httpx.HandleAgentRoute(m, method, path, h)
 }
 
 func (s *Service) registerEnvironmentAlias(m *http.ServeMux, method, suffix, perm, summary string, req any, h http.HandlerFunc) {
-	httpx.RegisterEnvAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{
+	httpx.RegisterEnvAPI(m, s.Routes, httpx.RouteSpec{
 		Method:     method,
 		Pattern:    suffix,
 		Permission: perm,

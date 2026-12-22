@@ -3,7 +3,7 @@ import { useMemo, useState } from "react";
 import { Button, Form, Input, InputNumber, Select, Switch, Tag } from "antd";
 import { Plus } from "lucide-react";
 import { msg } from "@/i18n";
-import { usePermissions } from "@/lib/auth";
+import { useMe, useNavigation } from "@/lib/auth";
 import { envHref, normalizeEnvClass, useCurrentEnvironment, useRequiredEnvId } from "@/lib/env";
 import { useListState } from "@/lib/list";
 import { useAction } from "@/lib/query/action";
@@ -19,13 +19,19 @@ import {
   type GatewayUpstreamInput,
 } from "../api";
 import s from "../api.module.css";
-import { DataTable, FormDrawer, Mono, Panel, RowActions, StatusDot, Time, TIME_WIDTH, useConfirm, type Column } from "@/foundation";
+import { DataTable, ForbiddenState, FormDrawer, Mono, Panel, RowActions, StatusDot, Time, TIME_WIDTH, useConfirm, type Column } from "@/foundation";
 
 const A = msg.api;
 const RT = A.routes;
 
 export function RoutesPage({ tab }: { tab: "routers" | "upstreams" }) {
   const env = useRequiredEnvId();
+  const me = useMe(), nav = useNavigation(env);
+  if (me.isFetching || nav.isFetching) return null;
+  if (me.error || nav.error || !me.data?.user.id || nav.data?.environmentId !== env ||
+    !nav.data.permissions.includes("gateway.rule:read")) return <ForbiddenState />;
+  const canWrite = nav.data.permissions.includes(tab === "routers" ? "gateway.rule:write" : "gateway.upstream:write");
+  const scope = JSON.stringify([env, me.data.user.id, me.data.user.subjectType, canWrite]);
   const base = envHref(env, "api/routes");
   return (
     <Panel
@@ -35,25 +41,23 @@ export function RoutesPage({ tab }: { tab: "routers" | "upstreams" }) {
           { key: "upstreams", label: RT.tabs.upstreams, to: `${base}/upstreams` },
         ] }}
     >
-      {tab === "routers" ? <RoutersTab key={env} env={env} /> : <UpstreamsTab key={env} env={env} />}
+      {tab === "routers" ? <RoutersTab key={scope} env={env} canWrite={canWrite} /> : <UpstreamsTab key={scope} env={env} canWrite={canWrite} />}
     </Panel>
   );
 }
 
-function RoutersTab({ env }: { env: string }) {
-  const perms = usePermissions(env);
+function RoutersTab({ env, canWrite }: { env: string; canWrite: boolean }) {
   const { env: envObj } = useCurrentEnvironment();
   const isProd = normalizeEnvClass(envObj?.class) === "production";
   const confirm = useConfirm();
   const list = useListState();
   const routers = useGatewayRouters(env);
   const [drawer, setDrawer] = useState<{ item?: GatewayRouter } | null>(null);
-  const canWrite = perms.has("gateway.rule:write");
 
   const rows = useMemo(() => {
     const q = list.q.toLowerCase();
-    return (routers.data?.items ?? []).filter((r) => !q || r.name.toLowerCase().includes(q) || r.domainName.toLowerCase().includes(q));
-  }, [routers.data, list.q]);
+    return (routers.error ? [] : routers.data?.items ?? []).filter((r) => !q || r.name.toLowerCase().includes(q) || r.domainName.toLowerCase().includes(q));
+  }, [routers.data, routers.error, list.q]);
 
   const remove = useAction((id: string) => gatewayApi.deleteRouter(env, id), {
     success: RT.routers.deleted,
@@ -63,7 +67,7 @@ function RoutersTab({ env }: { env: string }) {
 
   const columns: Column<GatewayRouter>[] = [
     { key: "name", title: RT.routers.cols.name, render: (_, r) => <span className={s.strong}>{r.name}</span> },
-    { key: "urlType", title: RT.routers.cols.urlType, width: 100, render: (_, r) => <Tag variant="outlined"><Mono>{r.urlType}</Mono></Tag> },
+    { key: "urlType", title: RT.routers.cols.urlType, width: 116, render: (_, r) => <Tag variant="outlined"><Mono>{r.urlType}</Mono></Tag> },
     { key: "domain", title: RT.routers.cols.domain, render: (_, r) => <Mono>{r.domainName}</Mono> },
     { key: "isDefault", title: RT.routers.cols.isDefault, width: 96, render: (_, r) => (r.isDefault ? <Tag>{A.common.yes}</Tag> : msg.common.empty) },
     { key: "status", title: RT.routers.cols.status, width: 96, render: (_, r) => <StatusDot tone={r.enabled ? "success" : "neutral"}>{r.enabled ? A.common.enabled : A.common.disabled}</StatusDot> },
@@ -141,7 +145,7 @@ function RouterDrawer({ env, item, onClose }: { env: string; item?: GatewayRoute
     <FormDrawer open {...save.drawerProps} title={item ? RT.routers.edit(item.name) : RT.routers.create}
       submitText={item ? A.common.save : A.common.create}>
       <Form {...save.formProps} layout="vertical"
-        initialValues={{ name: item?.name ?? "", urlType: item?.urlType ?? "https", domainName: item?.domainName ?? "", isDefault: item?.isDefault ?? false }}>
+        initialValues={{ name: item?.name ?? "", urlType: item?.urlType.replace(/:\/\/$/, "") ?? "https", domainName: item?.domainName ?? "", isDefault: item?.isDefault ?? false }}>
         <Form.Item name="name" label={RT.routers.name} rules={[{ required: true, whitespace: true, message: RT.routers.nameRequired }]}>
           <Input maxLength={128} autoFocus={!item} />
         </Form.Item>
@@ -159,20 +163,18 @@ function RouterDrawer({ env, item, onClose }: { env: string; item?: GatewayRoute
   );
 }
 
-function UpstreamsTab({ env }: { env: string }) {
-  const perms = usePermissions(env);
+function UpstreamsTab({ env, canWrite }: { env: string; canWrite: boolean }) {
   const { env: envObj } = useCurrentEnvironment();
   const isProd = normalizeEnvClass(envObj?.class) === "production";
   const confirm = useConfirm();
   const list = useListState();
   const upstreams = useGatewayUpstreams(env);
   const [drawer, setDrawer] = useState<{ item?: GatewayUpstream } | null>(null);
-  const canWrite = perms.has("gateway.upstream:write");
 
   const rows = useMemo(() => {
     const q = list.q.toLowerCase();
-    return (upstreams.data?.items ?? []).filter((u) => !q || u.name.toLowerCase().includes(q) || u.alias.toLowerCase().includes(q) || u.baseUrl.toLowerCase().includes(q));
-  }, [upstreams.data, list.q]);
+    return (upstreams.error ? [] : upstreams.data?.items ?? []).filter((u) => !q || u.name.toLowerCase().includes(q) || u.alias.toLowerCase().includes(q) || u.baseUrl.toLowerCase().includes(q));
+  }, [upstreams.data, upstreams.error, list.q]);
 
   const remove = useAction((id: string) => gatewayApi.deleteUpstream(env, id), {
     success: RT.upstreams.deleted,

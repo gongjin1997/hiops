@@ -18,7 +18,7 @@ afterEach(() => {
 describe("P5-24 G05 Salt 管理抽屉 422 字段定位", () => {
   it("Salt 主控新增遇到 422 时将 endpoint 错误标到输入框下并保留草稿", async () => {
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity }, mutations: { retry: false } } });
-    const perms = ["node.agent:read", "node.agent:write", "cmdb.asset:read", "cmdb.asset:write"];
+    const perms = ["node.agent:read", "node.agent:write", "node.salt:write", "cmdb.asset:read", "cmdb.asset:write"];
     qc.setQueryData(authKeys.me, { user: { id: "u1", isAdmin: true } });
     qc.setQueryData(authKeys.navigation("main"), { environmentId: "main", permissions: perms, platformPermissions: [], envPermissions: perms });
     qc.setQueryData(assetKeys.saltMasters("main"), []);

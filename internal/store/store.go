@@ -62,7 +62,7 @@ func TokenDigest(v string) string {
 // RoleRanks defines the ordered RBAC precedence for environment roles.
 const EnvironmentAdministrationQuery = `SELECT EXISTS(SELECT 1 FROM env_environments p
  LEFT JOIN iam_memberships m ON m.project_id=p.id AND m.user_id=$2
- WHERE p.id=$1 AND ($3 OR m.level='manage'))`
+ WHERE p.id=$1 AND p.deleted_at IS NULL AND ($3 OR m.level='manage'))`
 
 var RoleRanks = map[string]int{"viewer": 1, "auditor": 1, "operator": 2, "admin": 3}
 

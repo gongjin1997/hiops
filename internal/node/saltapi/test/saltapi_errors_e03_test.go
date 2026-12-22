@@ -59,13 +59,32 @@ func (c *e03SaltConn) Connect(context.Context) (driver.Conn, error) { return c, 
 func (*e03SaltConn) Driver() driver.Driver                          { return nil }
 func (*e03SaltConn) Close() error                                   { return nil }
 func (*e03SaltConn) Prepare(string) (driver.Stmt, error)            { return nil, errors.New("unused") }
-func (*e03SaltConn) Begin() (driver.Tx, error)                      { return nil, errors.New("unused") }
+func (c *e03SaltConn) Begin() (driver.Tx, error)                    { return c, nil }
+func (*e03SaltConn) Commit() error                                  { return nil }
+func (*e03SaltConn) Rollback() error                                { return nil }
+func (*e03SaltConn) ExecContext(_ context.Context, q string, _ []driver.NamedValue) (driver.Result, error) {
+	if strings.Contains(q, "pg_advisory_xact_lock") || strings.Contains(q, "INSERT INTO cmdb_instances") {
+		return driver.RowsAffected(1), nil
+	}
+	return nil, errors.New("unexpected write")
+}
 
 func (c *e03SaltConn) QueryContext(_ context.Context, query string, _ []driver.NamedValue) (driver.Rows, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.hits++
 	c.query = query
+	// Supply current master and owner rows so injected constraints still exercise the binding write.
+	switch {
+	case strings.Contains(query, "SELECT endpoint FROM node_salt_masters"):
+		return &e03SaltRows{values: []driver.Value{"https://198.51.100.10:8000"}}, nil
+	case strings.Contains(query, "SELECT id,coalesce(payload"):
+		return &e03SaltRows{values: []driver.Value{"asset-1", "web-01", "192.0.2.11", "", false, ""}}, nil
+	case strings.Contains(query, "SELECT EXISTS(SELECT 1 FROM node_agents"):
+		return &e03SaltRows{values: []driver.Value{false, false}}, nil
+	case strings.Contains(query, "SELECT payload FROM cmdb_instances"):
+		return &e03SaltRows{values: []driver.Value{[]byte(`{"id":"asset-1","appid":"app-demo","host_name":"web-01","host_innerip":"192.0.2.11"}`)}}, nil
+	}
 	if c.err != nil {
 		return nil, c.err
 	}
@@ -127,7 +146,7 @@ func TestSaltAPISafeErrorsAndBusinessRejectionsSynthetic(t *testing.T) {
 	)
 
 	svc := saltapi.NewService(saltapi.Options{
-		Routes:        httpx.NewRouteRegistry("", nil),
+		Routes:        httpx.NewRouteRegistry(nil),
 		CredentialKey: credKey,
 		ProjectAuth: func(w http.ResponseWriter, _ *http.Request, _ string) (httpx.Actor, bool) {
 			if authDenied {
@@ -504,7 +523,7 @@ func TestSaltAPIConstraintFaultsAndNormalPostgres(t *testing.T) {
 	}
 	assertNoSaltLeaks(t, "pg-dup-master", string(dupMasterBody), "", fmt.Sprint(dupMasterResp.Header))
 
-	// 4. Nonexistent masterId on PUT /bindings triggers real PG 23503 FK -> 409 CONFLICT fixed Chinese, no pq/FK leak.
+	// 4. Nonexistent masterId is rejected before the binding write -> 409 CONFLICT fixed Chinese, no pq/FK leak.
 	fkResp := h.DoRaw(http.MethodPut, bindingsURL, map[string]any{
 		"assetId":  "asset-fk-1",
 		"hostName": "host-fk-1",
@@ -524,7 +543,7 @@ func TestSaltAPIConstraintFaultsAndNormalPostgres(t *testing.T) {
 
 	// 5. Normal binding upsert succeeds (200), then conflicting minionId on another asset triggers real PG 23505 -> 409 fixed Chinese.
 	h.API(http.MethodPut, bindingsURL, map[string]any{
-		"assetId":  "asset-bind-1",
+		"assetId":  createSaltAsset(t, h, "host-bind-1", "192.0.2.32"),
 		"hostName": "host-bind-1",
 		"hostIp":   "192.0.2.32",
 		"masterId": master.ID,
@@ -532,7 +551,7 @@ func TestSaltAPIConstraintFaultsAndNormalPostgres(t *testing.T) {
 	}, http.StatusOK, nil)
 
 	dupBindResp := h.DoRaw(http.MethodPut, bindingsURL, map[string]any{
-		"assetId":  "asset-bind-2",
+		"assetId":  createSaltAsset(t, h, "host-bind-2", "192.0.2.33"),
 		"hostName": "host-bind-2",
 		"hostIp":   "192.0.2.33",
 		"masterId": master.ID,

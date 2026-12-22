@@ -1,5 +1,5 @@
 // 主机资产（docs/design/页面设计.md 7.6、5.36，P2）：左栏业务拓扑/资源分组树 + 右栏表格与蜂窝双视图、接入主机、重新归类、生命周期流转。
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { type Key, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { App, Badge, Button, Dropdown, Flex, Form, Input, Popover, Segmented, Select, Skeleton, Space, Switch } from "antd";
@@ -10,7 +10,7 @@ import { ALL } from "../assetTree";
 import { HexGrid, HexLegend, hexSizeFor } from "@/components/Hex/HexGrid";
 import { ChannelTags, splitHostList } from "@/components/HostPicker/HostPicker";
 import { usePermissions } from "@/lib/auth";
-import { envHref, envKeys, normalizeEnvClass, selectSessionEnvironment, sortEnvironments, switchEnvPath,
+import { envHref, envKeys, normalizeEnvClass, productionConfirmMeta, selectSessionEnvironment, sortEnvironments, switchEnvPath,
   useCurrentEnvironment, useEnvironments, useRequiredEnvId } from "@/lib/env";
 import { useListState } from "@/lib/list";
 import { HostActionModal, useHostWrite, useHostWriteAccess, type HostAction } from "../hostForms";
@@ -22,6 +22,7 @@ import { enc } from "@/lib/request/client";
 import {
   assetKeys,
   createHost,
+  deleteHosts,
   masterLevel,
   type Host,
   type HostInput,
@@ -34,7 +35,7 @@ import s from "../assets.module.css";
 
 import { abnormal, labels, PendingHealth, summarize, useHealth } from "@/lib/overview/health";
 import L from "@/lib/overview/summary.json";
-import { type Column, ConfirmProvider, DataTable, EmptyState, ErrorState, FilterSelect, ForbiddenState, FormDrawer, Hint, IconButton, Mono, NameLink, NoMatchState, PaneSection, RowActions, SplitPanel, Status, Toolbar, type ToolbarProps } from "@/foundation";
+import { type Column, ConfirmProvider, DataTable, EmptyState, ErrorState, FilterSelect, ForbiddenState, FormDrawer, Hint, IconButton, Mono, NameLink, NoMatchState, PaneSection, RowActions, SplitPanel, Status, Toolbar, type ToolbarProps, useConfirm } from "@/foundation";
 
 const A = msg.assets;
 const H = A.hosts;
@@ -94,6 +95,9 @@ function EmptyEnvironment({ env, onRetry }: { env: string; onRetry: () => void }
 function EnvironmentHosts({ env }: { env: string }) {
   const { env: envObj } = useCurrentEnvironment();
   const navigate = useNavigate();
+  const client = useQueryClient();
+  const { message } = App.useApp();
+  const confirm = useConfirm();
   const perms = usePermissions(env);
   const list = useListState({ filterKeys: ["channel", "lifecycle", "region", "health"] });
 
@@ -149,12 +153,18 @@ function EnvironmentHosts({ env }: { env: string }) {
   const [enrollOpen, setEnrollOpen] = useState(false);
   const [reclassifyOpen, setReclassifyOpen] = useState(false);
   const [edit, setEdit] = useState<{ host: Host; action: HostAction }>();
+  const [selected, setSelected] = useState<Key[]>([]);
   useEffect(() => {
-    if (!canWrite) { setAddOpen(false); setEdit(undefined); }
+    if (!canWrite) { setAddOpen(false); setEdit(undefined); setSelected([]); }
   }, [canWrite]);
   const latest = edit && hosts.data?.find(h => h.id === edit.host.id);
-  const stale = !!edit && (!latest || latest.hostName !== edit.host.hostName || !!hosts.error
-    || latest.lifecycleStatus === "retired" || (edit.action.kind !== "lifecycle" && !!latest.activeRequest));
+  const restoring = edit?.host.lifecycleStatus === "retired"
+    && edit.action.kind === "lifecycle" && edit.action.to === "active";
+  const stale = !!edit && (!latest || !!hosts.error
+    || latest.hostName !== edit.host.hostName || latest.address !== edit.host.address
+    || latest.revision !== edit.host.revision || latest.lifecycleStatus !== edit.host.lifecycleStatus
+    || (latest.lifecycleStatus === "retired" && !restoring)
+    || (edit.action.kind !== "lifecycle" && !!latest.activeRequest));
 
   const regions = useMemo(
     () => (state.canRead ? masterData.data ?? [] : []).filter((m) => masterLevel(m.sourceType) === "region"),
@@ -179,6 +189,37 @@ function EnvironmentHosts({ env }: { env: string }) {
       return terms.some((t) => h.hostName.toLowerCase().includes(t) || h.address.includes(t));
     });
   }, [scoped, list.q, list.filters, bad, classify]);
+
+  // 批量操作只作用于看得见的勾选行：筛选藏起来的不算，筛选放开后仍是勾选的
+  const picked = useMemo(() => filtered.filter((h) => selected.includes(h.id)), [filtered, selected]);
+  // P6-09：删除只打标记（决策 D59）。一台、非生产是 L2；多台或生产环境是 L3（DESIGN 8.3），
+  // 多台输入环境名称，生产环境的一台输入主机名，和退役一致。失败原因留在确认框里。
+  const askDelete = () => {
+    const rows = picked;
+    if (!rows.length) return;
+    const ids = rows.map((h) => h.id);
+    const prod = productionConfirmMeta(envObj, env);
+    void confirm({
+      title: H.deleteTitle(rows.length, rows[0].hostName),
+      content: <>
+        <p>{H.deleteBody}</p>
+        <p>{H.deleteRule}</p>
+        {rows.length > 1 && <p>{H.deleteNames(rows.map((h) => h.hostName))}</p>}
+      </>,
+      okText: H.deleteOk,
+      danger: true,
+      productionLabel: prod.confirmProps.productionLabel,
+      ...(rows.length > 1 ? { typeToConfirm: envObj?.name || env, typeKind: "environment" as const }
+        : prod.isProd ? { typeToConfirm: rows[0].hostName } : {}),
+      onOk: async () => {
+        await deleteHosts(env, ids);
+        setSelected((prev) => prev.filter((k) => !ids.includes(String(k))));
+        void message.success(H.deleted(ids.length));
+        void client.invalidateQueries({ queryKey: assetKeys.hosts(env) });
+        void client.invalidateQueries({ queryKey: assetKeys.nodes(env) });
+      },
+    });
+  };
 
   const hexData = useMemo(() => summarize(filtered, classify, h =>
     groupBy === "region" ? h.regionName || H.noGroup :
@@ -220,7 +261,7 @@ function EnvironmentHosts({ env }: { env: string }) {
       width: 96,
       render: (_, r) => <Status domain="hostLifecycle" value={r.lifecycleStatus} />,
     },
-    { key: "ch", title: H.cols.channel, width: 148, render: (_, r) => <ChannelTags host={r} /> },
+    { key: "ch", title: H.cols.channel, width: 144, render: (_, r) => <ChannelTags host={r} /> },
     // 名称就是详情链接，不再放“详情”；最常用的“登记使用”在外，生命周期和退役收进“更多”
     {
       key: "ops",
@@ -237,6 +278,12 @@ function EnvironmentHosts({ env }: { env: string }) {
             canWrite && r.lifecycleStatus !== "active" && r.lifecycleStatus !== "retired" && {
               key: "active",
               label: H.setActive,
+              onClick: () => setEdit({ host: r, action: { kind: "lifecycle", to: "active" } }),
+            },
+            // A-01：退役可以撤销，改回使用中即可恢复。
+            canWrite && r.lifecycleStatus === "retired" && {
+              key: "restore",
+              label: H.restore,
               onClick: () => setEdit({ host: r, action: { kind: "lifecycle", to: "active" } }),
             },
             canWrite && r.lifecycleStatus !== "maintenance" && r.lifecycleStatus !== "retired" && {
@@ -439,6 +486,8 @@ function EnvironmentHosts({ env }: { env: string }) {
   };
   const hint = showHealth && !health.loading && (uncertain || health.hint) ? <Hint>{uncertain && L.noHealth} {health.hint}</Hint> : null;
 
+  // A page past the end after filtering shows the last page.
+  const hostPage = Math.min(list.page, Math.max(1, Math.ceil(filtered.length / list.pageSize)));
   return (
     <>
       <SplitPanel
@@ -453,7 +502,19 @@ function EnvironmentHosts({ env }: { env: string }) {
             notice={hint}
             rowKey={(r) => r.id}
             columns={canWrite ? columns : columns.filter((c) => c.key !== "ops")}
-            data={filtered}
+            selection={canWrite ? {
+              selected: picked.map((h) => h.id),
+              onChange: setSelected,
+              unit: H.unit,
+              actions: [{ key: "delete", label: H.deleteSelected, danger: true, disabled: !envObj, onClick: askDelete }],
+            } : undefined}
+            // U-06: render one page of hosts; the tree, health and hex view
+            // still read the whole (at most 1,000) list.
+            data={filtered.slice((hostPage - 1) * list.pageSize, hostPage * list.pageSize)}
+            total={filtered.length}
+            page={hostPage}
+            pageSize={list.pageSize}
+            onPageChange={(p, ps) => list.setPage(p, ps)}
             query={hosts}
             empty={{ title: H.emptyTitle }}
           />
@@ -487,6 +548,7 @@ function EnvironmentHosts({ env }: { env: string }) {
                   toggle={() => setHiddenStates(p => p.includes("unknown") ? p.filter(x => x !== "unknown") : [...p, "unknown"])} />
                 <HexGrid
                   mode="node"
+                  layoutKey={groupBy}
                   groups={hexData.groups}
                   labels={labels}
                   hidden={hiddenStates}

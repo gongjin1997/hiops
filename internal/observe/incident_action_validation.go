@@ -44,7 +44,7 @@ func init() {
 type IncidentActionRequest struct {
 	Action   string `json:"action" label:"处置动作" desc:"告警处置动作，可选 ack（确认接手）或 close（关闭告警）" required:"true" enum:"ack,close"`
 	Revision int    `json:"revision" label:"当前修订版本" desc:"乐观锁期望的告警当前修订版本号（须为 1 至 2147483647 的正整数，版本不匹配返回 409）" required:"true" minimum:"1" maximum:"2147483647"`
-	Reason   string `json:"reason" label:"处置说明" desc:"告警确认或关闭的处置依据（必填，记入告警历史）；按 UTF-8 字节计量：去除首尾空白后不少于 3 字节、原字符串不超过 2400 字节且禁止 NUL 字符（非 Unicode 字符数约束）" required:"true"`
+	Reason   string `json:"reason,omitempty" label:"处置说明" desc:"告警确认或关闭的处置依据（选填，填写后记入告警历史）；按 UTF-8 字节计量：原字符串不超过 2400 字节且禁止 NUL 字符（非 Unicode 字符数约束）"`
 }
 
 // IncidentActionView is the response payload for POST
@@ -203,8 +203,8 @@ func decodeIncidentActionRequest(w http.ResponseWriter, r *http.Request) (Incide
 		fe.Add("reason", "请求包含重复字段")
 		skip["reason"] = true
 	} else if val, exists := raw["reason"]; !exists || isIncidentJSONNull(val) {
-		fe.Add("reason", "请填写处置说明（去首尾空白后 UTF-8 不少于 3 字节、原串不超过 2400 字节且不含 NUL）")
-		skip["reason"] = true
+		// F-13: the disposal note is optional.
+		in.Reason = ""
 	} else {
 		var s string
 		if err := json.Unmarshal(val, &s); err != nil {
@@ -256,7 +256,7 @@ func validateIncidentActionRequest(fe *httpx.FieldErrors, in *IncidentActionRequ
 	}
 	if !skip["reason"] {
 		if !httpx.ChangeReason(in.Reason) {
-			fe.Add("reason", "处置说明须满足去首尾空白后 UTF-8 不少于 3 字节、原串不超过 2400 字节且不含 NUL 字符")
+			fe.Add("reason", "处置说明不能超过 2400 字节，也不能含空字符")
 		}
 	}
 	return next

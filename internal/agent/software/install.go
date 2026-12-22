@@ -6,13 +6,14 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"hiops/internal/agent/transport"
 	"io"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"hiops/internal/agent/transport"
+	"hiops/internal/agentproto"
 )
 
 type manifest struct {
@@ -75,7 +76,7 @@ func (a *agent) Stage(ctx context.Context, w *transport.Work) (string, error) {
 			os.RemoveAll(stage)
 		}
 	}()
-	res, err := a.Request(ctx, http.MethodGet, "/agent/v1/tasks/"+url.PathEscape(w.TaskID)+"/artifact", w.LeaseToken, nil)
+	res, err := a.Request(ctx, http.MethodGet, agentproto.TaskPath(w.TaskID)+agentproto.TaskArtifact, w.LeaseToken, nil)
 	if err != nil {
 		return "", err
 	}

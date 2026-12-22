@@ -12,6 +12,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -21,6 +22,7 @@ import (
 	"hiops/internal/deploy/api/sqlfiles"
 	"hiops/internal/deploy/api/stackparams"
 	"hiops/internal/deploy/api/templateusage"
+	"hiops/internal/deploy/contract"
 	"hiops/internal/deploy/hostaction"
 	"hiops/internal/deploy/stack"
 	"hiops/internal/execution"
@@ -42,6 +44,8 @@ func init() {
 		TemplateSaveAs  DeployTemplateSaveAsRequest
 		TemplateImport  DeployTemplateImportRequest
 		RunGroupCreate  DeployRunGroupCreateRequest
+		RunGroupUpdate  DeployRunGroupUpdateRequest
+		RunGroupBranch  DeployRunGroupVersionCreateRequest
 		RunGroupExecute DeployRunGroupExecuteRequest
 		StackAction     DeployStackActionRequest
 	}{}, schemas)
@@ -92,10 +96,13 @@ func init() {
 		Name:    "deploy_api_v1",
 		Schemas: schemas,
 		Operations: map[string]openapi.OperationOverride{
-			"POST " + stackparams.Route:                                        {Description: "仅预览普通模板的参数来源，不传手填值。需 deploy.template:read 和 deploy.stack:execute。具体标签另需 config.item:read，读取环境全局参数另需 delivery.param:read。"},
-			"POST /environments/{project}/deploy/templates":                    {RequestSchema: "DeployTemplateCreateRequest", SuccessStatus: "201"},
-			"PUT /environments/{project}/deploy/templates/{id}":                {RequestSchema: "DeployTemplateUpdateRequest"},
-			"POST /environments/{project}/deploy/templates/{id}/versions":      {RequestSchema: "DeployTemplateVersionCreateRequest", SuccessStatus: "201"},
+			"POST " + stackparams.Route:                                   {Description: "仅预览普通模板的参数来源，不传手填值。需 deploy.template:read 和 deploy.stack:execute。具体标签另需 config.item:read，读取环境全局参数另需 delivery.param:read。"},
+			"POST /environments/{project}/deploy/templates":               {RequestSchema: "DeployTemplateCreateRequest", SuccessStatus: "201"},
+			"PUT /environments/{project}/deploy/templates/{id}":           {RequestSchema: "DeployTemplateUpdateRequest"},
+			"POST /environments/{project}/deploy/templates/{id}/versions": {RequestSchema: "DeployTemplateVersionCreateRequest", SuccessStatus: "201"},
+			"DELETE /environments/{project}/deploy/templates/{id}/versions/{version}": {QueryParameters: []map[string]any{
+				{"name": "revision", "in": "query", "description": "版本列表里这一行的修订，指定时拒绝删除已变更的版本", "schema": map[string]any{"type": "string"}},
+			}},
 			"POST /environments/{project}/deploy/templates/{id}/save-as":       {RequestSchema: "DeployTemplateSaveAsRequest", SuccessStatus: "201", RequestBodyOptional: true},
 			"POST /environments/{project}/deploy/templates/import":             {RequestSchema: "DeployTemplateImportRequest", SuccessStatus: "201"},
 			"POST /environments/{project}/deploy/run-groups":                   {RequestSchema: "DeployRunGroupCreateRequest", SuccessStatus: "201"},
@@ -118,11 +125,11 @@ type Options struct {
 	ControlDB           *sql.DB
 	ExecutionService    *execution.Service
 	Routes              *httpx.RouteRegistry
-	LegacyAPIV1Prefix   string
-	ProjectAuth         func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool)
-	OpenEnvDB           func(ctx context.Context, envID string) (*sql.DB, string, error)
-	NativeSQLFiles      sqlfiles.Native
-	CheckKittingSQL     sqlfiles.KittingReader
+
+	ProjectAuth     func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool)
+	OpenEnvDB       func(ctx context.Context, envID string) (*sql.DB, string, error)
+	NativeSQLFiles  sqlfiles.Native
+	CheckKittingSQL sqlfiles.KittingReader
 }
 
 // Service serves canonical /api/v1 templates, components, run-groups, stacks, step-types, and graphs.
@@ -264,6 +271,7 @@ type DeployRunGroupCreateRequest struct {
 
 // DeployRunGroupExecuteRequest is the optional request payload for POST /environments/{project}/deploy/run-groups/{id}/execute (G01).
 type DeployRunGroupExecuteRequest struct {
+	Version            string                     `json:"version,omitempty" label:"运行组版本" maxLength:"64" desc:"省略时启动当前版本"`
 	Name               string                     `json:"name,omitempty" label:"堆栈名称" desc:"留空时自动按运行组名称与时间生成"`
 	ServiceName        string                     `json:"serviceName,omitempty" label:"服务名称"`
 	Parameters         map[string]json.RawMessage `json:"parameters,omitempty" label:"部署参数值" desc:"按成员模板声明的参数键提供字符串、布尔或主机列表值"`
@@ -273,6 +281,7 @@ type DeployRunGroupExecuteRequest struct {
 // DeployStackActionRequest is the optional request payload for POST /environments/{project}/deploy/stacks/{id}/actions/{action} (G01).
 type DeployStackActionRequest struct {
 	StepID             string `json:"stepId,omitempty" label:"目标步骤标识" desc:"重试或续跑时可选指定单个失败步骤"`
+	TargetID           string `json:"targetId,omitempty" label:"目标编号" desc:"核对、确认成功、确认失败时可选指定单个待核对目标"`
 	Rationale          string `json:"rationale,omitempty" label:"操作原因"`
 	ConfirmEnvironment string `json:"confirmEnvironment,omitempty" label:"生产环境确认名称" desc:"生产环境执行重试或续跑时须填写当前环境名称"`
 }
@@ -309,6 +318,11 @@ type RunGroupRecord struct {
 	Description string           `json:"description,omitempty" label:"运行组描述"`
 	Members     []RunGroupMember `json:"members" label:"模板成员列表" required:"true"`
 	UpdatedAt   string           `json:"updatedAt,omitempty" label:"更新时间"`
+	// Version is the current version; records saved before run groups had
+	// versions read as v1 (see runGroupDoc.history).
+	Version   string `json:"version,omitempty" label:"运行组版本"`
+	UpdatedBy string `json:"updatedBy,omitempty" label:"更新人"`
+	Revision  string `json:"revision,omitempty" label:"修订" desc:"修改、另存新版本和删除时回传，用于并发编辑校验；不保存"`
 }
 
 // StackRecord represents a deployment stack executed on the P5-15 Execution Kernel.
@@ -322,6 +336,7 @@ type StackRecord struct {
 	SourceVersionID  string            `json:"sourceVersionId,omitempty"`
 	Members          []StackMember     `json:"members,omitempty"`
 	RunGroupID       string            `json:"runGroupId,omitempty"`
+	RunGroupVersion  string            `json:"runGroupVersion,omitempty"`
 	ServiceName      string            `json:"serviceName,omitempty"`
 	ExecutionRunID   string            `json:"executionRunId"`
 	Status           string            `json:"status"`
@@ -337,7 +352,7 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 		return
 	}
 	reg := func(spec httpx.RouteSpec, h http.HandlerFunc) {
-		httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, spec, h)
+		httpx.RegisterAPI(m, s.Routes, spec, h)
 	}
 	base := "/environments/{project}/deploy"
 	listpage.RegisterReferences(reg, s.ProjectAuth, s.OpenEnvDB, visibleScriptVersions)
@@ -384,6 +399,7 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 
 	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/templates/{id}/versions", Permission: perm.PermDeployTemplateRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "deploy", OperationID: "listDeployTemplateVersions", Summary: "查询模板版本、部署次数及运行组引用"}, s.handleTemplateVersions)
 	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/templates/{id}/versions/{version}", Permission: perm.PermDeployTemplateRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "deploy", OperationID: "getDeployTemplateVersion", Summary: "按版本读取模板"}, s.handleGetTemplate)
+	reg(httpx.RouteSpec{Method: "DELETE", Pattern: base + "/templates/{id}/versions/{version}", Permission: perm.PermDeployTemplateWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "deploy", OperationID: "deleteDeployTemplateVersion", Summary: "删除模板的一个历史版本（当前版本和被运行组引用的版本不能删）"}, s.handleDeleteTemplateVersion)
 	reg(httpx.RouteSpec{Method: "POST", Pattern: base + "/templates/{id}/versions", Permission: perm.PermDeployTemplateWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Idempotent: true, Tag: "deploy", OperationID: "createDeployTemplateVersion", Summary: "另存新版本并切换当前版本", Request: DeployTemplateVersionCreateRequest{}}, s.handleUpdateTemplate)
 
 	s.registerComponentRoutes(reg)
@@ -391,6 +407,11 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 	// Run groups (composite kernel execution)
 	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/run-groups", Permission: perm.PermDeployTemplateRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "deploy", OperationID: "listDeployRunGroups", Summary: "查询运行组列表", Response: DeployRunGroupList{}}, s.handleListRunGroups)
 	reg(httpx.RouteSpec{Method: "POST", Pattern: base + "/run-groups", Permission: perm.PermDeployTemplateWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Idempotent: true, Tag: "deploy", OperationID: "createDeployRunGroup", Summary: "新建运行组", Request: DeployRunGroupCreateRequest{}}, s.handleCreateRunGroup)
+	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/run-groups/{id}", Permission: perm.PermDeployTemplateRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "deploy", OperationID: "getDeployRunGroup", Summary: "读取运行组（version 指定版本，省略时为当前版本）"}, s.handleGetRunGroup)
+	reg(httpx.RouteSpec{Method: "PUT", Pattern: base + "/run-groups/{id}", Permission: perm.PermDeployTemplateWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "deploy", OperationID: "updateDeployRunGroup", Summary: "修改运行组（覆盖当前版本）", Request: DeployRunGroupUpdateRequest{}}, s.handleUpdateRunGroup)
+	reg(httpx.RouteSpec{Method: "DELETE", Pattern: base + "/run-groups/{id}", Permission: perm.PermDeployTemplateWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "deploy", OperationID: "deleteDeployRunGroup", Summary: "删除运行组及其全部版本（已创建的堆栈不受影响）"}, s.handleDeleteRunGroup)
+	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/run-groups/{id}/versions", Permission: perm.PermDeployTemplateRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "deploy", OperationID: "listDeployRunGroupVersions", Summary: "查询运行组版本及部署次数", Response: RunGroupVersionList{}}, s.handleRunGroupVersions)
+	reg(httpx.RouteSpec{Method: "POST", Pattern: base + "/run-groups/{id}/versions", Permission: perm.PermDeployTemplateWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Idempotent: true, Tag: "deploy", OperationID: "createDeployRunGroupVersion", Summary: "运行组另存新版本并切换当前版本", Request: DeployRunGroupVersionCreateRequest{}}, s.handleCreateRunGroupVersion)
 	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/run-groups/{id}/graph", Permission: perm.PermDeployTemplateRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "deploy", OperationID: "getDeployRunGroupGraph", Summary: "获取运行组编排图数据"}, s.handleRunGroupGraph)
 	reg(httpx.RouteSpec{Method: "POST", Pattern: base + "/run-groups/{id}/execute", Permission: perm.PermDeployStackExecute, Scope: httpx.ScopeEnvironment, EnvParam: "project", Idempotent: true, Tag: "deploy", OperationID: "executeDeployRunGroup", Summary: "在统一执行内核上作为组合执行启动运行组", Request: DeployRunGroupExecuteRequest{}}, s.handleExecuteRunGroup)
 
@@ -404,7 +425,7 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 	reg(httpx.RouteSpec{Method: "POST", Pattern: base + "/stacks", Permission: perm.PermDeployStackExecute, Scope: httpx.ScopeEnvironment, EnvParam: "project", Idempotent: true, Tag: "deploy", OperationID: "createDeployStack", Summary: "创建并经统一执行内核启动部署堆栈", Request: stackparams.CreateInput{}}, s.handleCreateStack)
 	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/stacks/{id}", Permission: perm.PermDeployStackRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "deploy", OperationID: "getDeployStack", Summary: "获取部署堆栈详情与内核运行状态"}, s.handleGetStack)
 	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/stacks/{id}/logs", Permission: perm.PermDeployStackRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "deploy", OperationID: "getDeployStackLogs", Summary: "查询部署堆栈事件与步骤日志"}, s.handleGetStackLogs)
-	reg(httpx.RouteSpec{Method: "POST", Pattern: base + "/stacks/{id}/actions/{action}", Permission: perm.PermDeployStackExecute, Scope: httpx.ScopeEnvironment, EnvParam: "project", Idempotent: true, Tag: "deploy", OperationID: "executeDeployStackAction", Summary: "执行部署堆栈命令（终止 cancel、重试失败步骤 retry、续跑 resume）", Request: DeployStackActionRequest{}}, s.handleStackAction)
+	reg(httpx.RouteSpec{Method: "POST", Pattern: base + "/stacks/{id}/actions/{action}", Permission: perm.PermDeployStackExecute, Scope: httpx.ScopeEnvironment, EnvParam: "project", Idempotent: true, Tag: "deploy", OperationID: "executeDeployStackAction", Summary: "执行部署堆栈命令（终止 cancel、重试失败或带警告步骤 retry、续跑 resume、核对 reconcile、确认成功 confirm-succeeded、确认失败 abandon）", Request: DeployStackActionRequest{}}, s.handleStackAction)
 }
 
 func (s *Service) handleStepTypes(w http.ResponseWriter, r *http.Request) {
@@ -818,7 +839,10 @@ func (s *Service) handleListRunGroups(w http.ResponseWriter, r *http.Request) {
 		if !page.Include(rec.Name) {
 			continue
 		}
-		rec.ID = id
+		rec.ID, rec.Revision = id, store.TokenDigest(string(raw))
+		if rec.Version == "" {
+			rec.Version = "v1"
+		}
 		items = append(items, rec)
 	}
 	if err := rows.Err(); err != nil {
@@ -869,12 +893,17 @@ func (s *Service) handleCreateRunGroup(w http.ResponseWriter, r *http.Request) {
 	}
 	req.ID = store.UID()
 	req.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
+	req.Version, req.UpdatedBy = "v1", actor.ID
 	raw, err := json.Marshal(struct {
 		RunGroupRecord
-		App string `json:"appId"`
-	}{req, app})
+		App      string            `json:"appId"`
+		Versions []runGroupVersion `json:"versions"`
+	}{req, app, []runGroupVersion{{Version: req.Version, Description: req.Description, Members: req.Members, UpdatedAt: req.UpdatedAt, UpdatedBy: actor.ID}}})
 	if err == nil {
 		_, err = (versionWriter{tx}).ExecContext(r.Context(), `INSERT INTO deploy_run_groups(family,id,payload) VALUES('dp_appgroup_t',$1,$2)`, req.ID, raw)
+	}
+	if err == nil {
+		req.Revision, err = storedRevision(r.Context(), tx, req.ID)
 	}
 	if err != nil {
 		versionFailure(w, err)
@@ -927,19 +956,24 @@ func (s *Service) handleExecuteRunGroup(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	scope := templateScope{envID, appID}
-	rg, groupRaw, err := scope.group(r.Context(), envDB, rgID, false)
+	var in DeployRunGroupExecuteRequest
+	if !deploymentBody(w, r, &in, true) {
+		return
+	}
+	doc, groupRaw, err := scope.groupDoc(r.Context(), envDB, rgID, false)
 	if err != nil {
 		versionFailure(w, err)
+		return
+	}
+	rg, found := doc.at(in.Version)
+	if !found {
+		httpx.FailField(w, "version", "运行组版本不存在，请重新选择")
 		return
 	}
 	var fields httpx.FieldErrors
 	ValidateRunGroupMembers(&fields, rg.Members)
 	if fields.Any() {
 		httpx.FailFields(w, fields.List())
-		return
-	}
-	var in DeployRunGroupExecuteRequest
-	if !deploymentBody(w, r, &in, true) {
 		return
 	}
 
@@ -955,7 +989,7 @@ func (s *Service) handleExecuteRunGroup(w http.ResponseWriter, r *http.Request) 
 	if !ok {
 		return
 	}
-	memberLastStep := map[string]string{}
+	memberLastStep := map[string][]string{}
 	ValidateRunGroupCompositeStepKeys(&fields, rg.Members, memberTemplates)
 	if fields.Any() {
 		httpx.FailFields(w, fields.List())
@@ -982,12 +1016,12 @@ func (s *Service) handleExecuteRunGroup(w http.ResponseWriter, r *http.Request) 
 		mk := RunGroupMemberKey(mem, mi)
 		var baseDeps []string
 		for index, dep := range mem.DependsOn {
-			last, ok := memberLastStep[dep]
+			ends, ok := memberLastStep[dep]
 			if !ok {
 				fields.Add(fmt.Sprintf("members[%d].dependsOn[%d]", mi, index), "前置成员没有可执行步骤，请调整依赖")
 				continue
 			}
-			baseDeps = append(baseDeps, last)
+			baseDeps = append(baseDeps, ends...)
 		}
 		part, err := s.deploymentSpecs(r, builder, &fields, availability, memberTemplates[mi], mi+1, mk+":", baseDeps)
 		if err != nil {
@@ -995,7 +1029,8 @@ func (s *Service) handleExecuteRunGroup(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 		if len(part) > 0 {
-			memberLastStep[mk] = part[len(part)-1].Key
+			// P-05: a dependent member waits for every open end of this one.
+			memberLastStep[mk] = OpenEnds(part)
 		}
 		steps = append(steps, part...)
 	}
@@ -1012,7 +1047,7 @@ func (s *Service) handleExecuteRunGroup(w http.ResponseWriter, r *http.Request) 
 		stackName = rg.Name + "-" + time.Now().UTC().Format("20060102150405")
 	}
 	plan := stackPlan{
-		stack:     StackRecord{Name: stackName, RunGroupID: rgID, ServiceName: strings.TrimSpace(in.ServiceName), Parameters: builder.stackParameters()},
+		stack:     StackRecord{Name: stackName, RunGroupID: rgID, RunGroupVersion: rg.Version, ServiceName: strings.TrimSpace(in.ServiceName), Parameters: builder.stackParameters()},
 		templates: memberTemplates, groupRaw: groupRaw, members: rg.Members, steps: steps,
 	}
 	if requiresConfirm {
@@ -1050,19 +1085,18 @@ func (s *Service) handleListStacks(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		st.ID = id
-		if st.ExecutionRunID != "" && s.ExecutionService != nil {
-			if run, rerr := s.ExecutionService.GetRun(r.Context(), envID, st.ExecutionRunID); rerr == nil {
-				st.Status = run.Status
-				// Older rows may still embed the initial run. Use the same
-				// successful read for both the summary and all nested targets.
-				st.Run = &run
-			}
-		}
 		items = append(items, st)
 	}
 	if err := rows.Err(); err != nil {
 		httpx.InternalError(w, err)
 		return
+	}
+	_ = rows.Close()
+	histories := make(map[string]*templateHistory)
+	scope := templateScope{envID, appID}
+	for i := range items {
+		s.resolveStackRun(r.Context(), envDB, envID, &items[i])
+		scope.filterStackParameters(r.Context(), envDB, &items[i], histories)
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items})
 }
@@ -1169,6 +1203,7 @@ func (s *Service) handleCreateStack(w http.ResponseWriter, r *http.Request) {
 	var tpl TemplateRecord
 	var fields httpx.FieldErrors
 	var selection *stackSelection
+	var protectedKeys map[string]bool
 	if in.WithSources {
 		req := in.Selection()
 		if !req.Validate(w) {
@@ -1204,6 +1239,7 @@ func (s *Service) handleCreateStack(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		tpl = snapshot.TemplateRecord
+		protectedKeys = stackparams.ProtectedKeys(snapshot.doc)
 	}
 	if len(tpl.Steps) == 0 {
 		httpx.FailField(w, "steps", "模板未包含任何步骤，不能创建部署堆栈")
@@ -1215,7 +1251,7 @@ func (s *Service) handleCreateStack(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	resolvedParams := ResolveStackParameters(&fields, tpl.Parameters, in.Parameters)
-	builder := stepContext{ctx: r.Context(), db: envDB, app: appID, actor: actor.ID, confirm: in.ConfirmEnvironment, apiParams: map[string]bool{}, values: resolvedParams}
+	builder := stepContext{ctx: r.Context(), db: envDB, app: appID, actor: actor.ID, confirm: in.ConfirmEnvironment, apiParams: map[string]bool{}, protected: protectedKeys, definitions: tpl.Parameters, values: resolvedParams}
 	steps, err := s.deploymentSpecs(r, builder, &fields, availability, tpl, 0, "", nil)
 	if err != nil {
 		repositoryStepError(w, err)
@@ -1274,13 +1310,221 @@ func (s *Service) handleGetStack(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	st.ID = id
-	if st.ExecutionRunID != "" && s.ExecutionService != nil {
-		if run, rerr := s.ExecutionService.GetRun(r.Context(), envID, st.ExecutionRunID); rerr == nil {
-			st.Status = run.Status
-			st.Run = &run
+	s.resolveStackRun(r.Context(), envDB, envID, &st)
+	(templateScope{envID, appID}).filterStackParameters(r.Context(), envDB, &st, nil)
+	httpx.WriteJSON(w, http.StatusOK, st)
+}
+
+// Older stacks may still contain values that are no longer persisted on
+// admission. Only project keys verified against every pinned member. Never
+// substitute the template's current version for a missing historical revision.
+func (s templateScope) filterStackParameters(ctx context.Context, q componentReader, st *StackRecord, histories map[string]*templateHistory) {
+	if len(st.Parameters) == 0 {
+		return
+	}
+	members := st.Members
+	if st.RunGroupID == "" {
+		members = []StackMember{{TemplateID: st.TemplateID, TemplateVersion: st.TemplateVersion, TemplateRevision: st.TemplateRevision}}
+	}
+	values := st.Parameters
+	st.Parameters = nil
+	if len(members) == 0 {
+		return
+	}
+	public := make(map[string]bool)
+	for _, m := range members {
+		if m.TemplateID == "" || m.TemplateVersion == "" || m.TemplateRevision == "" {
+			return
+		}
+		h, cached := histories[m.TemplateID]
+		if !cached {
+			var err error
+			h, err = s.history(ctx, q, m.TemplateID, false)
+			if err != nil {
+				return
+			}
+			if histories != nil {
+				histories[m.TemplateID] = h
+			}
+		}
+		x, ok := s.pinned(h, m.TemplateID, m.TemplateVersion, m.TemplateRevision)
+		if !ok {
+			return
+		}
+		for _, param := range x.Parameters {
+			key := strings.TrimSpace(param.Key)
+			if allowed, seen := public[key]; !seen || allowed {
+				public[key] = !param.Sensitive && !param.rawSensitiveInvalid
+			}
+		}
+		for key := range stackparams.ProtectedKeys(x.doc) {
+			public[key] = false
 		}
 	}
-	httpx.WriteJSON(w, http.StatusOK, st)
+	for key := range values {
+		if !public[key] {
+			delete(values, key)
+		}
+	}
+	st.Parameters = values
+}
+
+func stackRunSharedWithOther(ctx context.Context, envDB *sql.DB, stackID, runID string) (bool, error) {
+	if envDB == nil || stackID == "" || runID == "" {
+		return false, nil
+	}
+	var shared bool
+	err := envDB.QueryRowContext(ctx,
+		`SELECT EXISTS(SELECT 1 FROM deploy_stacks WHERE family='dp_stack_v1' AND id<>$1 AND payload->>'executionRunId'=$2)`,
+		stackID, runID,
+	).Scan(&shared)
+	return shared, err
+}
+
+// stackRunMatches checks whether a live execution run (or legacy embedded snapshot)
+// provably belongs to this stack's environment, kind, source template/run-group,
+// pinned version/revision, members, and creator.
+func stackRunMatches(envID string, st StackRecord, run *execution.Run, live bool) bool {
+	if st.ExecutionRunID == "" || run == nil || run.ID == "" || run.ID != st.ExecutionRunID {
+		return false
+	}
+	if live {
+		if run.EnvID != envID || run.Kind != execution.KindTemplate {
+			return false
+		}
+	} else {
+		if run.EnvID != "" && run.EnvID != envID {
+			return false
+		}
+		if run.Kind != "" && run.Kind != execution.KindTemplate {
+			return false
+		}
+	}
+	if st.CreatedBy != "" && run.Actor != "" && run.Actor != st.CreatedBy {
+		return false
+	}
+	isRunGroup := st.RunGroupID != ""
+	if isRunGroup && st.TemplateID != "" {
+		return false
+	}
+	expectedRef := st.TemplateID
+	if isRunGroup {
+		expectedRef = st.RunGroupID
+	}
+	if expectedRef != "" {
+		if live {
+			if run.SourceRef != expectedRef {
+				return false
+			}
+		} else if run.SourceRef != "" && run.SourceRef != expectedRef {
+			return false
+		}
+	}
+	rawInputs := bytes.TrimSpace(run.Inputs)
+	var inputs map[string]any
+	if len(rawInputs) > 0 && !bytes.Equal(rawInputs, []byte("null")) {
+		if err := json.Unmarshal(rawInputs, &inputs); err != nil || inputs == nil {
+			return false
+		}
+	}
+	if len(inputs) == 0 {
+		if live && (st.TemplateRevision != "" || st.RunGroupVersion != "" || len(st.Members) > 0) {
+			return false
+		}
+		return true
+	}
+	strField := func(k string) (string, bool) {
+		v, ok := inputs[k]
+		if !ok || v == nil {
+			return "", false
+		}
+		s, ok := v.(string)
+		return s, ok
+	}
+	if isRunGroup {
+		if tid, ok := strField("templateId"); ok && tid != "" {
+			return false
+		}
+		if rgID, ok := strField("runGroupId"); ok && rgID != "" && rgID != st.RunGroupID {
+			return false
+		} else if !ok && live {
+			return false
+		}
+		if st.RunGroupVersion != "" {
+			rgVer, ok := strField("runGroupVersion")
+			if !ok || rgVer != st.RunGroupVersion {
+				return false
+			}
+		}
+		if len(st.Members) > 0 {
+			rawMem, exists := inputs["members"]
+			if !exists {
+				return false
+			}
+			enc, err := json.Marshal(rawMem)
+			if err != nil {
+				return false
+			}
+			var gotMembers []StackMember
+			if json.Unmarshal(enc, &gotMembers) != nil || !slices.Equal(gotMembers, st.Members) {
+				return false
+			}
+		}
+		return true
+	}
+	if rgID, ok := strField("runGroupId"); ok && rgID != "" {
+		return false
+	}
+	if _, hasMembers := inputs["members"]; hasMembers {
+		return false
+	}
+	tplID, hasTplID := strField("templateId")
+	if hasTplID && tplID != "" && st.TemplateID != "" && tplID != st.TemplateID {
+		return false
+	}
+	if live && st.TemplateRevision != "" && (!hasTplID || tplID != st.TemplateID) {
+		return false
+	}
+	if st.TemplateVersion != "" {
+		tplVer, hasTplVer := strField("templateVersion")
+		if (hasTplVer || hasTplID) && tplVer != st.TemplateVersion {
+			return false
+		}
+	}
+	if st.TemplateRevision != "" {
+		tplRev, hasTplRev := strField("templateRevision")
+		if !hasTplRev || tplRev != st.TemplateRevision {
+			return false
+		}
+	}
+	return true
+}
+
+func (s *Service) resolveStackRun(ctx context.Context, envDB *sql.DB, envID string, st *StackRecord) {
+	if !stackRunMatches(envID, *st, st.Run, false) {
+		st.Run = nil
+	}
+	if st.ExecutionRunID == "" || s.ExecutionService == nil {
+		return
+	}
+	shared, err := stackRunSharedWithOther(ctx, envDB, st.ID, st.ExecutionRunID)
+	if err != nil {
+		return
+	}
+	if shared {
+		st.Run = nil
+		return
+	}
+	run, rerr := s.ExecutionService.GetRun(ctx, envID, st.ExecutionRunID)
+	if rerr != nil {
+		return
+	}
+	if !stackRunMatches(envID, *st, &run, true) {
+		st.Run = nil
+		return
+	}
+	st.Status = run.Status
+	st.Run = &run
 }
 
 // Only a missing v1 row reaches this read. The ops snapshot also checks
@@ -1339,7 +1583,11 @@ func (s *Service) handleGetStackLogs(w http.ResponseWriter, r *http.Request) {
 	}
 	var raw []byte
 	if err := envDB.QueryRowContext(r.Context(), `SELECT payload FROM deploy_stacks WHERE family='dp_stack_v1' AND id=$1`, id).Scan(&raw); err != nil {
-		httpx.Fail(w, http.StatusNotFound, "部署堆栈不存在")
+		if errors.Is(err, sql.ErrNoRows) {
+			httpx.Fail(w, http.StatusNotFound, "部署堆栈不存在")
+		} else {
+			httpx.InternalError(w, err)
+		}
 		return
 	}
 	var st StackRecord
@@ -1347,10 +1595,44 @@ func (s *Service) handleGetStackLogs(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, 404, "部署堆栈不存在")
 		return
 	}
-	events, err := s.ExecutionService.ListEventsAfter(r.Context(), envID, st.ExecutionRunID, 0, 200)
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
+	st.ID = id
+	events := make([]execution.Event, 0)
+	if st.ExecutionRunID != "" {
+		if s.ExecutionService == nil {
+			httpx.InternalError(w, errors.New("执行记录读取服务不可用"))
+			return
+		}
+		shared, serr := stackRunSharedWithOther(r.Context(), envDB, st.ID, st.ExecutionRunID)
+		if serr != nil {
+			httpx.InternalError(w, serr)
+			return
+		}
+		if shared {
+			httpx.Fail(w, http.StatusConflict, "堆栈关联的执行记录归属不一致，请核对执行记录")
+			return
+		}
+		run, rerr := s.ExecutionService.GetRun(r.Context(), envID, st.ExecutionRunID)
+		if rerr != nil {
+			if errors.Is(rerr, sql.ErrNoRows) {
+				httpx.WriteJSON(w, http.StatusOK, map[string]any{"stackId": id, "executionRunId": st.ExecutionRunID, "events": events})
+				return
+			}
+			httpx.InternalError(w, rerr)
+			return
+		}
+		if !stackRunMatches(envID, st, &run, true) {
+			httpx.Fail(w, http.StatusConflict, "堆栈关联的执行记录归属不一致，请核对执行记录")
+			return
+		}
+		var lerr error
+		events, lerr = s.ExecutionService.ListEventsAfter(r.Context(), envID, st.ExecutionRunID, 0, 200)
+		if lerr != nil {
+			httpx.InternalError(w, lerr)
+			return
+		}
+		if events == nil {
+			events = make([]execution.Event, 0)
+		}
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"stackId": id, "executionRunId": st.ExecutionRunID, "events": events})
 }
@@ -1456,6 +1738,13 @@ func (s *Service) handleStackAction(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, 404, "部署堆栈不存在")
 		return
 	}
+	st.ID = id
+	switch action {
+	case "cancel", "retry", "resume", "reconcile", "confirm-succeeded", "abandon":
+	default:
+		httpx.Fail(w, http.StatusBadRequest, "不支持的堆栈操作: "+action)
+		return
+	}
 	var body DeployStackActionRequest
 	if !deploymentBody(w, r, &body, true) {
 		return
@@ -1466,8 +1755,41 @@ func (s *Service) handleStackAction(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if st.ExecutionRunID == "" || s.ExecutionService == nil {
+		httpx.Fail(w, http.StatusConflict, "无法读取当前环境的堆栈执行记录")
+		return
+	}
+	shared, serr := stackRunSharedWithOther(r.Context(), envDB, st.ID, st.ExecutionRunID)
+	if serr != nil {
+		reqID := deployAPIRequestID(w, r)
+		log.Printf("request failed id=%s: deploy stack action=%s ownership check (type=%T)", reqID, action, serr)
+		httpx.Fail(w, http.StatusConflict, "无法读取当前环境的堆栈执行记录")
+		return
+	}
+	if shared {
+		httpx.Fail(w, http.StatusConflict, "堆栈关联的执行记录归属不一致，拒绝执行控制操作")
+		return
+	}
+	current, readErr := s.ExecutionService.GetRun(r.Context(), envID, st.ExecutionRunID)
+	if readErr != nil {
+		if action == "cancel" && !errors.Is(readErr, sql.ErrNoRows) {
+			writeStackActionError(w, r, action, readErr)
+			return
+		}
+		if !errors.Is(readErr, sql.ErrNoRows) {
+			reqID := deployAPIRequestID(w, r)
+			log.Printf("request failed id=%s: deploy stack action=%s read run (type=%T)", reqID, action, readErr)
+		}
+		httpx.Fail(w, http.StatusConflict, "无法读取当前环境的堆栈执行记录")
+		return
+	}
+	if !stackRunMatches(envID, st, &current, true) {
+		httpx.Fail(w, http.StatusConflict, "堆栈关联的执行记录归属不一致，拒绝执行控制操作")
+		return
+	}
 	in := execution.ResolutionInput{
 		StepID:    body.StepID,
+		TargetID:  body.TargetID,
 		Rationale: body.Rationale,
 		ActorID:   actor.ID,
 		ActorName: actor.Username,
@@ -1478,15 +1800,6 @@ func (s *Service) handleStackAction(w http.ResponseWriter, r *http.Request) {
 	case "cancel":
 		run, err = s.ExecutionService.CancelRun(r.Context(), envID, st.ExecutionRunID, in)
 	case "retry", "resume":
-		current, readErr := s.ExecutionService.GetRun(r.Context(), envID, st.ExecutionRunID)
-		if readErr != nil {
-			if !errors.Is(readErr, sql.ErrNoRows) {
-				reqID := deployAPIRequestID(w, r)
-				log.Printf("request failed id=%s: deploy stack action=%s read run (type=%T)", reqID, action, readErr)
-			}
-			httpx.Fail(w, http.StatusConflict, "无法读取当前环境的堆栈执行记录")
-			return
-		}
 		availability, checkErr := s.loadStepAvailability(r.Context(), envID, envDB, appID)
 		if checkErr != nil {
 			httpx.InternalError(w, checkErr)
@@ -1501,17 +1814,32 @@ func (s *Service) handleStackAction(w http.ResponseWriter, r *http.Request) {
 			_, _ = s.ExecutionService.AdvanceRun(r.Context(), run.ID)
 			run, _ = s.ExecutionService.GetRun(r.Context(), envID, run.ID)
 		}
-	default:
-		httpx.Fail(w, http.StatusBadRequest, "不支持的堆栈操作: "+action)
-		return
+	// P-08: results that are unconfirmed or wait for a person can be settled from
+	// the stack itself, as on the execution page.
+	case "reconcile":
+		run, err = s.ExecutionService.ReconcileTarget(r.Context(), envID, st.ExecutionRunID, in)
+	case "confirm-succeeded":
+		run, err = s.ExecutionService.ConfirmSucceeded(r.Context(), envID, st.ExecutionRunID, in)
+	case "abandon":
+		run, err = s.ExecutionService.AbandonTarget(r.Context(), envID, st.ExecutionRunID, in)
+	}
+	if err == nil && (action == "reconcile" || action == "confirm-succeeded" || action == "abandon") {
+		_, _ = s.ExecutionService.AdvanceRun(r.Context(), run.ID)
+		run, _ = s.ExecutionService.GetRun(r.Context(), envID, run.ID)
 	}
 	if err != nil {
+		var reason httpx.Rejection
+		if (action == "reconcile" || action == "confirm-succeeded" || action == "abandon") && errors.As(err, &reason) {
+			httpx.Fail(w, http.StatusConflict, string(reason))
+			return
+		}
 		writeStackActionError(w, r, action, err)
 		return
 	}
 	st.Status = run.Status
 	st.Run = &run
 	s.recordEnvAudit(r.Context(), envID, actor, "deploy.stack."+action, id, map[string]any{"executionRunId": run.ID})
+	(templateScope{envID, appID}).filterStackParameters(r.Context(), envDB, &st, nil)
 	httpx.WriteJSON(w, http.StatusOK, st)
 }
 
@@ -1575,7 +1903,58 @@ func decodeTemplatePayload(id string, raw []byte) TemplateRecord {
 		protectLegacyConfig(&tpl.Steps[i])
 		protectLegacyAPI(&tpl.Steps[i])
 	}
+	if tpl.SourceVersionID != "" {
+		projectVersionTemplate(&tpl)
+	}
 	return tpl
+}
+
+func projectVersionTemplate(tpl *TemplateRecord) {
+	hasParam := func(key string) bool {
+		for _, p := range tpl.Parameters {
+			if p.Key == key {
+				return true
+			}
+		}
+		return false
+	}
+	ensureParam := func(p TemplateParam) {
+		if !hasParam(p.Key) {
+			tpl.Parameters = append(tpl.Parameters, p)
+		}
+	}
+	for i := range tpl.Steps {
+		st := &tpl.Steps[i]
+		if st.Config == nil {
+			st.Config = map[string]any{}
+		}
+		switch st.Type {
+		case "sqlTool":
+			delete(st.Config, "connectionUrl")
+			delete(st.Config, "username")
+			delete(st.Config, "password")
+			delete(st.Config, "paramSnapshotId")
+			if ref, _ := st.Config["connectionRef"].(string); strings.TrimSpace(ref) == "" {
+				st.Config["connectionRef"] = "${DB_CONNECTION_REF}"
+				ensureParam(TemplateParam{
+					Key:         "DB_CONNECTION_REF",
+					Type:        ParamTypeString,
+					Required:    true,
+					Description: "本环境已登记数据库连接名称",
+				})
+			}
+		case "script":
+			if _, provided, _ := contract.FormatHostParamValue(st.Config["hosts"]); !provided {
+				st.Config["hosts"] = "${TARGET_HOSTS}"
+				ensureParam(TemplateParam{
+					Key:         "TARGET_HOSTS",
+					Type:        ParamTypeHost,
+					Required:    true,
+					Description: "目标部署主机",
+				})
+			}
+		}
+	}
 }
 
 func (s *Service) recordEnvAudit(ctx context.Context, envID string, actor httpx.Actor, action, resID string, detail map[string]any) {
@@ -1740,6 +2119,17 @@ func (s templateScope) members(w http.ResponseWriter, r *http.Request, q compone
 			continue
 		}
 		templates[i] = selected.TemplateRecord
+		// Typed parameters omit legacy protection flags. Restore them from
+		// the pinned revision before merging same-name group parameters.
+		if protected := stackparams.ProtectedKeys(selected.doc); len(protected) > 0 {
+			params := slices.Clone(selected.Parameters)
+			for j := range params {
+				if protected[strings.TrimSpace(params[j].Key)] {
+					params[j].Sensitive = true
+				}
+			}
+			templates[i].Parameters = params
+		}
 	}
 	if fields.Any() {
 		httpx.FailFields(w, fields.List())
@@ -1824,6 +2214,48 @@ func (s *Service) admitStack(w http.ResponseWriter, r *http.Request, db *sql.DB,
 			})
 		}
 	}
+	versionSQL := map[string]boundVersionSQL{}
+	for i, t := range locked {
+		if !t.ReadOnly || strings.TrimSpace(t.SourceVersionID) == "" {
+			continue
+		}
+		prefix := ""
+		if st.RunGroupID != "" {
+			prefix = RunGroupMemberKey(plan.members[i], i) + ":"
+		}
+		for stepIdx, spec := range plan.steps {
+			if spec.ExecutorType != "sqlTool" {
+				continue
+			}
+			if prefix != "" && !strings.HasPrefix(spec.Key, prefix) {
+				continue
+			}
+			var in struct {
+				SQLFile string `json:"sqlFile"`
+			}
+			if json.Unmarshal(spec.Input, &in) != nil {
+				continue
+			}
+			sqlFile := strings.TrimSpace(in.SQLFile)
+			if sqlFile == "" {
+				continue
+			}
+			digest, msg, err := loadVersionSQLDigest(ctx, s.ControlDB, scope.env, t.SourceVersionID, sqlFile)
+			if err != nil {
+				versionFailure(w, err)
+				return
+			}
+			if msg != "" {
+				field := fmt.Sprintf("steps[%d].config.sqlFile", stepIdx)
+				if st.RunGroupID != "" {
+					field = fmt.Sprintf("members[%d].steps[0].config.sqlFile", i)
+				}
+				httpx.FailField(w, field, msg)
+				return
+			}
+			versionSQL[spec.Key] = boundVersionSQL{VersionID: t.SourceVersionID, SQLFile: sqlFile, SHA256: digest}
+		}
+	}
 	for i, spec := range plan.steps {
 		if spec.PreparedHostAction {
 			if err := hostaction.Recheck(ctx, tx, scope.env, scope.app, actor.ID, spec); err != nil {
@@ -1851,7 +2283,7 @@ func (s *Service) admitStack(w http.ResponseWriter, r *http.Request, db *sql.DB,
 	if st.RunGroupID == "" {
 		detail["templateId"], detail["templateVersion"], detail["templateRevision"] = st.TemplateID, st.TemplateVersion, st.TemplateRevision
 	} else {
-		detail["runGroupId"], detail["members"] = st.RunGroupID, st.Members
+		detail["runGroupId"], detail["runGroupVersion"], detail["members"] = st.RunGroupID, st.RunGroupVersion, st.Members
 	}
 	binding, err := json.Marshal(detail)
 	if err != nil {
@@ -1871,8 +2303,9 @@ func (s *Service) admitStack(w http.ResponseWriter, r *http.Request, db *sql.DB,
 	st.ID, st.ExecutionRunID, st.Status, st.CreatedBy, st.CreatedAt = store.UID(), run.ID, run.Status, actor.ID, time.Now().UTC().Format(time.RFC3339)
 	raw, err := json.Marshal(struct {
 		StackRecord
-		App string `json:"appId"`
-	}{st, scope.app})
+		App        string                     `json:"appId"`
+		VersionSQL map[string]boundVersionSQL `json:"versionSqlBindings,omitempty"`
+	}{st, scope.app, versionSQL})
 	if err == nil {
 		_, err = (versionWriter{tx}).ExecContext(ctx, `INSERT INTO deploy_stacks(family,id,payload) VALUES('dp_stack_v1',$1,$2)`, st.ID, raw)
 	}

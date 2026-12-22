@@ -23,11 +23,11 @@ type EnvScope struct {
 
 // Service serves stack ops configuration/execution APIs and legacy native stack status checks.
 type Service struct {
-	DB                *sql.DB
-	RootDB            *sql.DB
-	Routes            *httpx.RouteRegistry
-	LegacyAPIV1Prefix string
-	StackStatusRules  []StackStatusRegistration
+	DB     *sql.DB
+	RootDB *sql.DB
+	Routes *httpx.RouteRegistry
+
+	StackStatusRules []StackStatusRegistration
 
 	LegacyProject func() string
 	LegacyAppID   func() string
@@ -62,5 +62,5 @@ func (s *Service) controlDB() *sql.DB {
 }
 
 func (s *Service) registerDeclared(m *http.ServeMux, spec httpx.RouteSpec, h http.HandlerFunc) {
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, spec, h)
+	httpx.RegisterAPI(m, s.Routes, spec, h)
 }

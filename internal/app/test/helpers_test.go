@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
+	"hiops/internal/testkit/previoushttp"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -47,9 +48,9 @@ import (
 const (
 	apiV1Prefix                      = httpx.APIV1Prefix
 	legacyAPIV1Prefix                = httpx.LegacyPrefix + "/api/v1"
-	agentAPIPrefix                   = httpx.AgentAPIPrefix
+	agentAPIPrefix                   = "/agent/v1"
 	legacyAgentPrefix                = httpx.LegacyPrefix + "/api/v1/agent"
-	testNativeAPI                    = httpx.LegacyPrefix + "/api/v1"
+	testNativeAPI                    = apiV1Prefix
 	testSystemEnvironments           = testNativeAPI + "/system/environments"
 	testEnvironmentPassword          = "Isolated-Env-Test-Pass-01"
 	sessionCookieName                = httpx.SessionCookieName
@@ -70,9 +71,7 @@ const (
 	originalSaltAPI                  = saltjob.OriginalSaltAPI
 	originalConnection               = node.OriginalConnection
 	installationAPI                  = upgrade.InstallationAPI
-	legacyRiskAPI                    = approval.LegacyRiskAPI
 	riskSendFile                     = approval.RiskSendFile
-	riskLegacyFileMethod             = approval.RiskLegacyFileMethod
 	engineeringAPI                   = engineering.EngineeringAPI
 	engineeringServiceAPI            = engineering.EngineeringServiceAPI
 	engineeringTemplatePrefix        = engineering.EngineeringTemplatePrefix
@@ -650,4 +649,25 @@ func seedSaltHostFixture(t *testing.T, s *Server, key, endpoint, appID, asset, h
 		t.Fatal(err)
 	}
 	return grant
+}
+
+// Historical integration samples are explicitly opted into the previous
+// format fixture. The actual server must reject each old URL before replay.
+func historicalHandler(t testing.TB, s *Server, opt ...Options) http.Handler {
+	var o Options
+	if len(opt) > 0 {
+		o = opt[0]
+	}
+	origins, err := gateway.ParseUpstreams(o.Upstreams)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return previoushttp.Handler(t, s, func(server *Server) previoushttp.Options {
+		return previoushttp.Options{ConfigCenter: o.ConfigCenter, CMDB: o.CMDB, Software: o.Software, SM4WorkKey: o.SM4WorkKey, EncryptUseSM4: o.EncryptUseSM4, Upstreams: origins, GatewayUpstreamTLS: o.GatewayUpstreamTLS}
+	})
+}
+func previousProjection(t *testing.T, opts Options) (*Server, http.Handler) {
+	t.Helper()
+	s, _ := projectionServer(t, opts)
+	return s, historicalHandler(t, s, opts)
 }

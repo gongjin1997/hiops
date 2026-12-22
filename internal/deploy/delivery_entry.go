@@ -3,7 +3,6 @@ package deploy
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"math"
 	"strconv"
@@ -117,13 +116,6 @@ func ResolveDeliveryPlanHosts(ctx context.Context, tx *sql.Tx, app, actor, id st
 	return hosts, hasHostSteps, hasDynamicHosts, nil
 }
 
-// RunDeliveryModel runs the same template interpreter and persists the same
-// job, child tasks and control-step receipts as the application deployment UI.
-// The engineering scheduler owns the transaction that binds this receipt.
-func RunDeliveryModel(ctx context.Context, tx *sql.Tx, app, actor, modelID, name, region string, values []map[string]any) (string, string, error) {
-	return RunDeliveryModelWithRuntime(ctx, tx, app, actor, modelID, name, region, values, DeliveryRuntimeScope{})
-}
-
 func RunDeliveryModelWithRuntime(ctx context.Context, tx *sql.Tx, app, actor, modelID, name, region string, values []map[string]any, scope DeliveryRuntimeScope) (string, string, error) {
 	if app == "" || actor == "" || modelID == "" || strings.TrimSpace(region) == "" {
 		return "", "", contract.ModelError("模板或部署环境无效")
@@ -159,12 +151,6 @@ func RunDeliveryModelWithRuntime(ctx context.Context, tx *sql.Tx, app, actor, mo
 	return plan.Job.String("jobId"), plan.Job.String("status"), nil
 }
 
-// RunDeliveryGroup binds the engineering run to the same persisted template
-// group and member jobs that the application deployment UI displays.
-func RunDeliveryGroup(ctx context.Context, tx *sql.Tx, app, actor, groupID, name string, values []map[string]any) (string, string, error) {
-	return RunDeliveryGroupWithRuntime(ctx, tx, app, actor, groupID, name, values, DeliveryRuntimeScope{})
-}
-
 func RunDeliveryGroupWithRuntime(ctx context.Context, tx *sql.Tx, app, actor, groupID, name string, values []map[string]any, scope DeliveryRuntimeScope) (string, string, error) {
 	if app == "" || actor == "" || groupID == "" || strings.TrimSpace(name) == "" {
 		return "", "", contract.ModelError("运行组或任务名称无效")
@@ -198,91 +184,6 @@ func RunDeliveryGroupWithRuntime(ctx context.Context, tx *sql.Tx, app, actor, gr
 		}
 	}
 	return run.String("id"), run.String("status"), nil
-}
-
-// DeliveryModelFileRevision identifies exactly the engineering template graph
-// covered by a file-risk admission. An empty revision needs no file approval.
-func DeliveryModelFileRevision(ctx context.Context, tx *sql.Tx, app, id string, isGroup bool) (string, error) {
-	var parts []string
-	var usesFile bool
-	seen := make(map[string]bool)
-	budget := 1000
-	var visitModel func(string, int) error
-	var visitSteps func([]contract.Document, int) error
-	visitSteps = func(steps []contract.Document, depth int) error {
-		if depth >= 30 {
-			return nil
-		}
-		for _, step := range steps {
-			if budget == 0 {
-				break
-			}
-			budget--
-			if step["disable"] == true {
-				continue
-			}
-			switch step.String("stepType") {
-			case "sendFile":
-				usesFile = true
-			case "app":
-				if err := visitModel(step.String("amId"), depth+1); err != nil {
-					return err
-				}
-			case "common":
-				children, err := contract.ReadCommonSteps(step)
-				if err == nil {
-					if err := visitSteps(children, depth+1); err != nil {
-						return err
-					}
-				}
-			}
-		}
-		return nil
-	}
-	visitModel = func(id string, depth int) error {
-		if id == "" || seen[id] || budget == 0 || depth >= 30 {
-			return nil
-		}
-		seen[id], budget = true, budget-1
-		row, err := contract.FindDocument(ctx, tx, contract.ModelFamily, id, "amId", app, true)
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		raw, err := json.Marshal(row)
-		if err != nil {
-			return err
-		}
-		parts = append(parts, contract.ResourceNetworkID(id, string(raw)))
-		return visitSteps(row.Objects("steps"), depth)
-	}
-	if isGroup {
-		row, err := contract.FindDocument(ctx, tx, contract.ModelGroupFamily, id, "id", app, false)
-		if errors.Is(err, sql.ErrNoRows) {
-			return "", nil
-		}
-		if err != nil {
-			return "", err
-		}
-		raw, err := json.Marshal(row["amMembers"])
-		if err != nil {
-			return "", err
-		}
-		parts = append(parts, contract.ResourceNetworkID(id, row.String("defaultFlageId"), string(raw)))
-		for _, member := range row.Objects("amMembers") {
-			if err := visitModel(member.String("amId"), 0); err != nil {
-				return "", err
-			}
-		}
-	} else if err := visitModel(id, 0); err != nil {
-		return "", err
-	}
-	if !usesFile {
-		return "", nil
-	}
-	return contract.ResourceNetworkID(append([]string{"engineering-model-file-v1", app, id}, parts...)...), nil
 }
 
 func deliveryInputs(values []map[string]any) map[string]contract.Document {

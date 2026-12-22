@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"hiops/internal/testkit/previoushttp"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -23,7 +24,7 @@ import (
 )
 
 const (
-	testNativeAPI           = httpx.LegacyPrefix + "/api/v1"
+	testNativeAPI           = httpx.APIV1Prefix
 	testSystemEnvironments  = testNativeAPI + "/system/environments"
 	testEnvironmentPassword = "Isolated-Env-Test-Pass-01"
 )
@@ -103,7 +104,7 @@ func projectionServer(t *testing.T, options Options) (*Server, http.Handler) {
 			}
 		}
 	})
-	mux := s.Handler(nil)
+	mux := historicalHandler(t, s)
 	return s, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
 		defer cancel()
@@ -268,4 +269,19 @@ func setTestPlatformAdmin(t *testing.T, db *sql.DB, userID string, isAdmin bool)
 	if err := tx.Commit(); err != nil {
 		t.Fatal(err)
 	}
+}
+
+const originalSystem = httpx.LegacyPrefix + "/system/api"
+const accountDirectoryPath = originalSystem + "/usermanager"
+
+// Only these historical tests submit pre-v1 data. Public /api/v1 and
+// /agent/v1 requests always go to the current handler.
+func historicalHandler(t testing.TB, s *Server) http.Handler {
+	return previoushttp.Handler(t, s, func(server *Server) previoushttp.Options {
+		o := server.options
+		c := o.CMDB
+		c.TransferTarget = server.cmdbTransferTarget
+		c.SaltScanner = server.scanCMDBSaltHosts
+		return previoushttp.Options{ConfigCenter: o.ConfigCenter, CMDB: c, Software: o.Software, SM4WorkKey: o.SM4WorkKey, EncryptUseSM4: o.EncryptUseSM4, Upstreams: server.upstreams, GatewayUpstreamTLS: s.options.GatewayUpstreamTLS}
+	})
 }

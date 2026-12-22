@@ -235,7 +235,7 @@ func TestDeployG01DecodeSemanticsAndG05FieldErrorsOffline(t *testing.T) {
 	mux := http.NewServeMux()
 	sentinel := errors.New("synthetic-envdb-stop")
 	svc := deployapi.NewService(deployapi.Options{
-		Routes: httpx.NewRouteRegistry("", nil),
+		Routes: httpx.NewRouteRegistry(nil),
 		ProjectAuth: func(w http.ResponseWriter, r *http.Request, minRole string) (httpx.Actor, bool) {
 			return httpx.Actor{ID: "synthetic-op", Username: "op"}, true
 		},
@@ -403,6 +403,9 @@ func (c *stackActionFaultConn) ExecContext(context.Context, string, []driver.Nam
 
 func (c *stackActionFaultConn) QueryContext(_ context.Context, q string, _ []driver.NamedValue) (driver.Rows, error) {
 	now := time.Unix(1, 0)
+	if strings.Contains(q, "SELECT EXISTS") && strings.Contains(q, "FROM deploy_stacks") {
+		return &stackActionRows{cols: []string{"exists"}, values: [][]driver.Value{{false}}}, nil
+	}
 	if strings.Contains(q, "FROM deploy_stacks") {
 		raw := []byte(`{"id":"stk-1","appId":"app-main","name":"stack-demo","executionRunId":"run-1","status":"failed"}`)
 		return &stackActionRows{cols: []string{"payload"}, values: [][]driver.Value{{raw}}}, nil
@@ -539,7 +542,7 @@ func TestDeployStackActionSafeErrorsOffline(t *testing.T) {
 			db := sql.OpenDB(conn)
 			defer db.Close()
 
-			routes := httpx.NewRouteRegistry("", nil)
+			routes := httpx.NewRouteRegistry(nil)
 			auth := func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool) {
 				return httpx.Actor{ID: "op-1", Username: "op", SubjectType: "user", IsAdmin: true}, true
 			}
@@ -622,5 +625,16 @@ func TestDeployStackActionBusinessAndNormalPostgres(t *testing.T) {
 	_ = retryResp.Body.Close()
 	if retryResp.StatusCode != http.StatusConflict || !strings.Contains(string(retryBody), "没有可重试的失败步骤") {
 		t.Fatalf("expected 409 no failed steps rejection, got %d %s", retryResp.StatusCode, string(retryBody))
+	}
+
+	// P-08: the stack offers reconcile / confirm-succeeded / abandon; on a finished stack
+	// they are refused with the execution's own reason instead of an unsupported action.
+	for action, want := range map[string]string{"confirm-succeeded": "仅待核对或需人工处理的执行允许确认成功", "abandon": "仅待核对或需人工处理的执行允许放弃"} {
+		resp := h.DoRaw(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/deploy/stacks/"+st.ID+"/actions/"+action, map[string]any{}, nil)
+		body, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusConflict || !strings.Contains(string(body), want) {
+			t.Fatalf("%s on a finished stack: got %d %s", action, resp.StatusCode, string(body))
+		}
 	}
 }

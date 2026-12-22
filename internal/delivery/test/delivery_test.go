@@ -12,17 +12,17 @@ import (
 	"testing"
 	"time"
 
-	"hiops/internal/delivery"
 	"hiops/internal/delivery/preparation"
 	"hiops/internal/delivery/wire"
 	"hiops/internal/httpx"
 	"hiops/internal/objectstore"
 	"hiops/internal/store"
 	"hiops/internal/testkit"
+	delivery "hiops/internal/testkit/trackone"
 )
 
 func TestValidationAndTerminalGuard(t *testing.T) {
-	if !wire.StageFinished("SUCESS") || wire.StageFinished("deploy") {
+	if !wire.StageFinished("success") || !wire.StageFinished("SUCESS") || wire.StageFinished("deploy") {
 		t.Fatal("stage terminal guard")
 	}
 	if got := wire.ValidateProject(wire.Object{"name": "交付", "type": "deploy", "version": "1.0"}, false); got != "" {

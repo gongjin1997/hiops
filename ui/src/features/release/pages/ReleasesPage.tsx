@@ -9,7 +9,7 @@ import { EnvironmentCandidate } from "@/components/EnvironmentCandidate/Environm
 import { useCandidateCheck, type Selection } from "@/components/EnvironmentCandidate/api";
 import { usePermissions } from "@/lib/auth";
 import { envApi, envHref, productionConfirmMeta, useCurrentEnvironment, useRequiredEnvId } from "@/lib/env";
-import { useCursorPager, useListState, type ListStateApi } from "@/lib/list";
+import { useListState, type ListStateApi } from "@/lib/list";
 import { errorText, useAction } from "@/lib/query/action";
 import { api, enc, newIdempotencyKey } from "@/lib/request/client";
 import { labelOf, statusOptions } from "@/lib/status";
@@ -35,12 +35,12 @@ import { MAX_RELEASE_NODES } from "../nodeLimit";
 const R = msg.release.releases;
 
 interface ReleaseFormValues {
-  name: string;
+  name?: string;
   application: Selection;
   environment: Selection;
   artifactId: string;
-  configId: string;
-  configVersionId: string;
+  configId?: string;
+  configVersionId?: string;
   nodeIds: string[];
   maxConcurrentDownloads?: number;
   maxConcurrentInstalls?: number;
@@ -53,7 +53,7 @@ export function ReleasesPage() {
   if (!s) return <ForbiddenState />;
   return <ConfirmProvider key={s.key}>
     <Panel padding="none">
-      <EnvironmentReleases s={s} list={list} key={JSON.stringify([list.q, list.filters])} />
+      <EnvironmentReleases s={s} list={list} key={s.key} />
     </Panel>
   </ConfirmProvider>;
 }
@@ -74,7 +74,24 @@ function EnvironmentReleases({ s, list }: { s: Access; list: ListStateApi }) {
   const pickedConfigId = Form.useWatch("configId", form);
 
   const query = useRecords(s, list);
-  const pager = useCursorPager(list, query.error || query.isFetching ? undefined : query.data?.next);
+  const filterKey = JSON.stringify([list.q, list.filters]);
+  const [cursorHistory, setCursorHistory] = useState<{ identity: string; stack: string[] }>({ identity: filterKey, stack: [] });
+  const stack = cursorHistory.identity === filterKey ? cursorHistory.stack : [];
+  const nextCursor = query.error || query.isFetching ? undefined : query.data?.next;
+  const pager = {
+    hasPrev: !!list.before,
+    hasNext: !!nextCursor,
+    onNext: () => {
+      if (!nextCursor) return;
+      setCursorHistory({ identity: filterKey, stack: [...stack, list.before] });
+      list.setBefore(nextCursor);
+    },
+    onPrev: () => {
+      const prev = stack[stack.length - 1] ?? "";
+      setCursorHistory({ identity: filterKey, stack: stack.slice(0, -1) });
+      list.setBefore(prev || undefined);
+    },
+  };
   const pickedApplication = Form.useWatch("application", form);
   const pickedTarget = Form.useWatch("environment", form);
   const pickedArtifact = Form.useWatch("artifactId", form);
@@ -102,17 +119,18 @@ function EnvironmentReleases({ s, list }: { s: Access; list: ListStateApi }) {
     const signal = request.current?.signal;
     if (!signal || !createOpen || !s.create || !v.nodeIds.length ||
       v.nodeIds.join("\0") !== form.getFieldValue("nodeIds")?.join("\0") || catalog.busy || catalog.failed || v.configId !== catalog.chosen?.id ||
-      !configVersions.data?.some(r => r.versionId === v.configVersionId)) throw new Error(L.invalid);
+      (!!v.configId && !v.configVersionId) ||
+      (!!v.configVersionId && !configVersions.data?.some(r => r.versionId === v.configVersionId))) throw new Error(L.invalid);
     check(s, signal);
     await checkCandidates(v.environment, v.application);
     const selected = artifacts.data?.find(r => r.id === v.artifactId);
     const payload: ReleaseInput = {
       ...(selected?.packageFormat ? { packageFormat: selected.packageFormat } : {}),
-      name: v.name.trim(),
+      ...(v.name?.trim() ? { name: v.name.trim() } : {}),
       application: v.application.id,
       environment: v.environment.id,
       artifactId: v.artifactId,
-      configVersionId: v.configVersionId,
+      ...(v.configVersionId ? { configVersionId: v.configVersionId } : {}),
       nodeIds: v.nodeIds,
       maxConcurrentDownloads: v.maxConcurrentDownloads || undefined,
       maxConcurrentInstalls: v.maxConcurrentInstalls || undefined,
@@ -132,12 +150,16 @@ function EnvironmentReleases({ s, list }: { s: Access; list: ListStateApi }) {
     if (last.current?.body !== body) last.current = { body, key: newIdempotencyKey() };
     const result = await api.post<ReleaseRecord>(envApi(env, "/releases"), payload, { signal, idempotencyKey: last.current.key });
     check(s, signal);
-    if (!valid(result?.id) || result.projectId !== env || result.artifactId !== v.artifactId || result.configVersionId !== v.configVersionId ||
+    if (!valid(result?.id) || result.projectId !== env || result.artifactId !== v.artifactId || (!!v.configVersionId && result.configVersionId !== v.configVersionId) ||
       result.application !== payload.application || result.environment !== payload.environment) throw new Error(L.unknown);
     return result;
   }, {
     form,
-    fieldMap: { packageFormat: "artifactId" },
+    fieldMap: (field) => {
+      if (field === "packageFormat") return "artifactId";
+      if (field === "configVersionId" && !form.getFieldValue("configId")) return "configId";
+      return undefined;
+    },
     errorToast: false,
     invalidate: [releaseKeys.releases(env)],
     success: R.created,
@@ -168,7 +190,7 @@ function EnvironmentReleases({ s, list }: { s: Access; list: ListStateApi }) {
       // 确认框的输入框仍能收到回车。同一次确认只创建一个发布请求，失败后允许重试。
       let pending: Promise<ReleaseRecord> | undefined;
       void confirm({
-        title: R.prodConfirmTitle(values.name.trim()),
+        title: R.prodConfirmTitle(values.name?.trim() || values.application.id),
         content: R.prodConfirmBody,
         okText: R.submit,
         ...prod.confirmProps,
@@ -249,7 +271,7 @@ function EnvironmentReleases({ s, list }: { s: Access; list: ListStateApi }) {
                       });
                       return;
                     }
-                    void act.mutateAsync({ id: r.id, action: "retry" });
+                    act.mutate({ id: r.id, action: "retry" });
                   },
                 }
               : false,
@@ -324,7 +346,7 @@ function EnvironmentReleases({ s, list }: { s: Access; list: ListStateApi }) {
           <>
             {canExec && !s.create && <Notice>{L.access}</Notice>}
             {list.before && (query.isError || (!query.isFetching && !rows.length)) &&
-              <Button onClick={() => list.setBefore(undefined)}>{L.first}</Button>}
+              <Button onClick={() => { setCursorHistory({ identity: filterKey, stack: [] }); list.setBefore(undefined); }}>{L.first}</Button>}
           </>
         }
         cursor={pager}
@@ -349,9 +371,13 @@ function EnvironmentReleases({ s, list }: { s: Access; list: ListStateApi }) {
           if ("application" in changed || "environment" in changed) {
             setOutdated(false);
             setChooser(false);
-            form.setFieldsValue({ configId: undefined, configVersionId: undefined, nodeIds: [] });
+            form.setFields([
+              { name: "configId", value: undefined, errors: [] },
+              { name: "configVersionId", value: undefined, errors: [] },
+              { name: "nodeIds", value: [], errors: [] },
+            ]);
           }
-          if ("artifactId" in changed) form.setFieldValue("nodeIds", []);
+          if ("artifactId" in changed) form.setFields([{ name: "nodeIds", value: [], errors: [] }]);
         }} scrollToFirstError={{ focus: true }}>
           <div className={rs.formNotices}>
           {catalog.failed && <Notice type="error" action={<Button onClick={() => {
@@ -366,8 +392,8 @@ function EnvironmentReleases({ s, list }: { s: Access; list: ListStateApi }) {
           {!catalog.busy && !catalog.failed && (!artifacts.data?.length || (pickedApplication && pickedTarget && (!catalog.visible.length || !nodes.data?.length))) &&
             <Notice type="warning">{L.missing}</Notice>}
           </div>
-          <Form.Item name="name" label={R.name} rules={[{ required: true, whitespace: true }]}>
-            <Input />
+          <Form.Item name="name" label={R.name}>
+            <Input placeholder={R.nameHint} />
           </Form.Item>
           <Row gutter={[24, 16]}>
             <Col xs={24} lg={12}><EnvironmentCandidate env={env} field="application" /></Col>
@@ -383,16 +409,18 @@ function EnvironmentReleases({ s, list }: { s: Access; list: ListStateApi }) {
             />
           </Form.Item>
           <Row gutter={[24, 16]}>
-            <Col xs={24} lg={12}><Form.Item name="configId" label={R.config} rules={[{ required: true }]}>
+            <Col xs={24} lg={12}><Form.Item name="configId" label={R.config} extra={R.configHint}>
               <Select
                 showSearch
                 optionFilterProp="label"
-                onChange={() => form.setFieldValue("configVersionId", undefined)}
+                allowClear
+                onChange={() => form.setFields([{ name: "configVersionId", value: undefined, errors: [] }])}
                 disabled={!pickedTarget || !pickedApplication || submitRelease.isPending || catalog.c.isFetching}
                 options={catalog.visible.map((c) => ({ value: c.id, label: [c.name, ownerLabel(c)].join(" · ") }))}
               />
             </Form.Item></Col>
-            <Col xs={24} lg={12}><Form.Item name="configVersionId" label={R.configVersion} rules={[{ required: true }]}>
+            <Col xs={24} lg={12}><Form.Item name="configVersionId" label={R.configVersion} dependencies={["configId"]}
+              rules={[({ getFieldValue }) => ({ required: !!getFieldValue("configId") })]}>
               <Select
                 disabled={!catalog.chosen || configVersions.isFetching || configVersions.isError || submitRelease.isPending}
                 // 历史接口的 id 是配置文件标识，发布需要该行的修订标识。
@@ -436,7 +464,7 @@ function EnvironmentReleases({ s, list }: { s: Access; list: ListStateApi }) {
         initial={form.getFieldValue("nodeIds") ?? []} cancel={() => setChooser(false)}
         confirm={ids => {
           setChooser(false);
-          if (s.current()) form.setFieldValue("nodeIds", ids);
+          if (s.current()) form.setFields([{ name: "nodeIds", value: ids, errors: [] }]);
         }} />}
     </>
   );

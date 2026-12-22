@@ -53,5 +53,5 @@ func ValidateHistory(in Object) string {
 }
 
 func StageFinished(stage string) bool {
-	return strings.EqualFold(stage, "sucess") || strings.EqualFold(stage, "fail")
+	return strings.EqualFold(stage, "success") || strings.EqualFold(stage, "sucess") || strings.EqualFold(stage, "fail")
 }

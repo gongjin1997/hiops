@@ -1,6 +1,28 @@
-/* 数据显示（DESIGN.md 4.7）：等宽数字、等宽文本、路径换行 */
-.mono { font-family: var(--hi-font-family-code); font-size: var(--hi-font-size-label); }
+/* 数据显示（DESIGN.md 4.7、5.11）：等宽数字、等宽文本、路径换行、状态标签 */
+.mono { font-family: var(--hi-font-family-code); font-size: var(--hi-font-size-label); line-height: var(--hi-line-height-label); }
 .path { font-family: var(--hi-font-family-code); font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm); overflow-wrap: anywhere; }
 .num { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .person { white-space: nowrap; }
 .login { margin-left: var(--hi-space-4); font-family: var(--hi-font-family-code); font-size: var(--hi-font-size-sm); }
+
+/* 状态标签：胶囊形、字重 600、浅底配深一档状态文字色（5 类权重压过 antd 6 的 4 类 filled 状态规则） */
+.statusTag.statusTag.statusTag {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 10px 0 8px;
+  border-radius: var(--hi-radius-full);
+  font-weight: 600;
+}
+.statusTag.statusTag.statusTagPlain { padding: 0 10px; }
+.statusTag.statusTag.statusTag > svg { margin-block-end: 0; flex: none; }
+.statusTag.statusTag.statusTag > svg + span { margin-inline-start: var(--hi-space-4); }
+.statusTag.statusTag.toneSuccess.toneSuccess.toneSuccess { background: var(--hi-color-success-bg); color: var(--hi-color-success); }
+.statusTag.statusTag.toneSuccess > svg { color: var(--hi-color-success-icon); }
+.statusTag.statusTag.toneWarning.toneWarning.toneWarning { background: var(--hi-color-warning-bg); color: var(--hi-color-warning); }
+.statusTag.statusTag.toneWarning > svg { color: var(--hi-color-warning-icon); }
+.statusTag.statusTag.toneError.toneError.toneError { background: var(--hi-color-error-bg); color: var(--hi-color-error); }
+.statusTag.statusTag.toneError > svg { color: var(--hi-color-error); }
+.statusTag.statusTag.toneProcessing.toneProcessing.toneProcessing { background: var(--hi-color-info-bg); color: var(--hi-color-info); }
+.statusTag.statusTag.toneProcessing > svg { color: var(--hi-color-info-icon); }
+.statusTag.statusTag.toneNeutral.toneNeutral.toneNeutral { background: var(--hi-color-fill-2); color: var(--hi-color-text-secondary); }
+.statusTag.statusTag.toneNeutral > svg { color: var(--hi-color-neutral-icon); }

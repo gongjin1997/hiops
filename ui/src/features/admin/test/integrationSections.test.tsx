@@ -71,7 +71,8 @@ afterEach(() => {
 describe("通知分区与权限", () => {
   it("老版没有路由，直达返回对象存储，零渠道请求", async () => {
     const { get } = mount(notify, { routes: false });
-    await screen.findByText(N.closed);
+    // 文件里第一个用例要加载整套路由，CI 忙时首屏会超过默认的 1 秒（CI 50604789432）
+    await screen.findByText(N.closed, {}, { timeout: 3500 });
     expect(screen.queryByText(N.title)).toBeNull();
     expect(get.mock.calls.some(([url]) => url.endsWith("notification-channels"))).toBe(false);
   });

@@ -304,14 +304,6 @@ func DecodeConfigRevisionContent(fileID, encoding string, raw []byte, credential
 	return keyring.OpenCredential(credentialKey, "config/"+fileID, raw)
 }
 
-// ConfigConvergenceMigrationReport summarizes idempotent P4-07 legacy data convergence.
-type ConfigConvergenceMigrationReport struct {
-	ParameterSetsMigrated    int64 `json:"parameterSetsMigrated"`
-	ParameterHistoryMigrated int64 `json:"parameterHistoryMigrated"`
-	ConfigFilesMigrated      int64 `json:"configFilesMigrated"`
-	ConfigRevisionsMigrated  int64 `json:"configRevisionsMigrated"`
-}
-
 // MigrateParameterSetsToConfigCenterTx idempotently migrates legacy parameter_sets & parameter_history
 // from controlTx into legacy_config_center_docs & config_item_histories inside envTx (方案 6.5).
 func MigrateParameterSetsToConfigCenterTx(ctx context.Context, controlTx, envTx *sql.Tx, projectID string) (int64, int64, error) {

@@ -235,7 +235,7 @@ func TestPrecheckGateWaiverAndLiveInventoryDriftDetectionPostgres(t *testing.T) 
 		t.Fatalf("expected CheckPrecheckGate to block deployment, got ok=%v violations=%+v", okGate, violations)
 	}
 
-	// B15: Fake host_resources & exec_channel must be gone; waiving node_online MUST return 422 "该项不能豁免"!
+	// B15: Fake host_resources & exec_channel must be gone; D-05: waiving node_online is allowed.
 	for _, it := range failedRun.Items {
 		if it.Category == "scripts_approved" || it.Category == "host_resources" || it.Category == "exec_channel" {
 			t.Fatalf("B15/Z5: precheck must not include removed category %q: %+v", it.Category, it)
@@ -244,8 +244,8 @@ func TestPrecheckGateWaiverAndLiveInventoryDriftDetectionPostgres(t *testing.T) 
 			wResp := h.DoRaw(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/prechecks/"+failedRun.ID+"/items/"+it.ID+"/waive",
 				map[string]any{"reason": "尝试豁免离线节点"}, nil)
 			_ = wResp.Body.Close()
-			if wResp.StatusCode != http.StatusUnprocessableEntity {
-				t.Fatalf("B15: waiving node_online must return 422, got %d", wResp.StatusCode)
+			if wResp.StatusCode != http.StatusOK {
+				t.Fatalf("D-05: waiving node_online must be allowed, got %d", wResp.StatusCode)
 			}
 		}
 	}
@@ -342,32 +342,66 @@ func TestPrecheckGateWaiverAndLiveInventoryDriftDetectionPostgres(t *testing.T) 
 	}
 
 	// Bootstrap inferred ledger from historical succeeded delivery_service_logs + confirm!
+	// D-03: only services of the chosen product, on the hosts their deploy stack ran on,
+	// with the product version id, so a confirmed entry can feed later plans.
+	var svcName string
+	for _, sv := range pv.Services {
+		if sv.Name != "cfg-core" {
+			svcName = sv.Name
+			break
+		}
+	}
+	if svcName == "" {
+		t.Fatalf("sample version needs a second service, got %+v", pv.Services)
+	}
 	envDB := h.EnvDB()
 	appID := h.EnvServer().LegacyAppID()
-	if _, err := envDB.ExecContext(ctx, `INSERT INTO delivery_projects(id,name,version) VALUES('hist-proj','历史成功工程','0.9.0')`); err != nil {
+	if _, err := envDB.ExecContext(ctx, `INSERT INTO delivery_projects(id,name,version) VALUES('hist-proj','历史成功工程','1.0.0')`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := envDB.ExecContext(ctx, `INSERT INTO delivery_service_logs(id,project_id,service_id,service_name,template_name,app_id,deploy_type,deploy_level,batch_id,status)
- VALUES('hist-log-1','hist-proj','tpl-legacy','legacy-svc','tpl-legacy',$1,'appDeploy','M1',1,'success')`, appID); err != nil {
+	if _, err := envDB.ExecContext(ctx, `INSERT INTO deploy_stacks(family,id,payload) VALUES('dp_appmodel_job_t','hist-job','{"targetHosts":["hist-a","hist-b"]}')`); err != nil {
 		t.Fatal(err)
 	}
-	var bootOut struct {
-		Inserted int `json:"inserted"`
+	for _, row := range [][]string{
+		{"hist-log-1", svcName, `{"jobId":"hist-job"}`},
+		{"hist-log-2", "other-product-svc", `{"jobId":"hist-job"}`},
+		{"hist-log-3", "cfg-core", `{}`},
+	} {
+		if _, err := envDB.ExecContext(ctx, `INSERT INTO delivery_service_logs(id,project_id,service_id,service_name,template_name,app_id,deploy_type,deploy_level,batch_id,status,callback_parameter)
+ VALUES($1,'hist-proj','tpl-legacy',$2,'tpl-legacy',$3,'appDeploy','M1',1,'success',$4)`, row[0], row[1], appID, row[2]); err != nil {
+			t.Fatal(err)
+		}
 	}
-	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/inventory/bootstrap-inferred", nil, http.StatusOK, &bootOut)
-	if bootOut.Inserted != 1 {
-		t.Fatalf("expected 1 inferred ledger entry, got %+v", bootOut)
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/inventory/bootstrap-inferred", map[string]any{}, http.StatusUnprocessableEntity, nil)
+	var bootOut site.BootstrapResult
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/inventory/bootstrap-inferred", map[string]any{"product": sampleproduct.ProductCode}, http.StatusOK, &bootOut)
+	if bootOut.Inserted != 2 || bootOut.Skipped != 1 {
+		t.Fatalf("expected 2 inferred hosts and 1 service without hosts, got %+v", bootOut)
 	}
-	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/inventory/confirm", map[string]any{
-		"serviceName": "legacy-svc",
-		"targetKey":   "inferred-host",
-	}, http.StatusOK, nil)
 	var inv struct {
 		Items []site.LiveInventoryEntry `json:"items"`
 	}
-	h.API(http.MethodGet, "/api/v1/environments/"+h.EnvID+"/site/inventory?serviceName=legacy-svc", nil, http.StatusOK, &inv)
-	if len(inv.Items) != 1 || inv.Items[0].SourceStatus != site.LedgerSourceReconciled || inv.Items[0].ConfirmedBy == "" {
+	h.API(http.MethodGet, "/api/v1/environments/"+h.EnvID+"/site/inventory?product="+sampleproduct.ProductCode+"&serviceName="+svcName, nil, http.StatusOK, &inv)
+	if len(inv.Items) != 2 {
+		t.Fatalf("expected inferred entries on both stack hosts, got %+v", inv.Items)
+	}
+	for _, it := range inv.Items {
+		if it.Product != sampleproduct.ProductCode || it.Version != "1.0.0" || it.VersionID != pv.ID || it.SourceStatus != site.LedgerSourceInferred ||
+			(it.TargetKey != "hist-a" && it.TargetKey != "hist-b") {
+			t.Fatalf("inferred entry lacks product, version or host: %+v", it)
+		}
+	}
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/inventory/confirm", map[string]any{
+		"serviceName": svcName,
+		"targetKey":   "hist-a",
+	}, http.StatusOK, nil)
+	h.API(http.MethodGet, "/api/v1/environments/"+h.EnvID+"/site/inventory?product="+sampleproduct.ProductCode+"&serviceName="+svcName, nil, http.StatusOK, &inv)
+	if len(inv.Items) != 2 || inv.Items[0].TargetKey != "hist-a" || inv.Items[0].SourceStatus != site.LedgerSourceReconciled || inv.Items[0].ConfirmedBy == "" {
 		t.Fatalf("expected confirmed inferred entry -> reconciled, got %+v", inv.Items)
+	}
+	var stray int
+	if err := h.DB.QueryRowContext(ctx, `SELECT count(*) FROM delivery_live_inventory WHERE env_id=$1 AND service_name='other-product-svc'`, h.EnvID).Scan(&stray); err != nil || stray != 0 {
+		t.Fatalf("services outside the product must not be inferred: n=%d err=%v", stray, err)
 	}
 }
 
@@ -456,5 +490,45 @@ func TestB09ExternalOpsJobMarksLiveInventoryAndAcknowledgePostgres(t *testing.T)
 	h.API(http.MethodGet, "/api/v1/environments/"+h.EnvID+"/site/inventory?serviceName=auth-svc", nil, http.StatusOK, &invAfter)
 	if len(invAfter.Items) != 1 || invAfter.Items[0].ExternalChanges != 0 || len(invAfter.Items[0].RecentExternalEvents) != 0 {
 		t.Fatalf("B09: expected externalChanges=0 after acknowledge, got %+v", invAfter.Items)
+	}
+}
+
+// D-03: migration v189 drops only unconfirmed inferred rows that carried no
+// product or the placeholder host; verified and confirmed rows stay.
+func TestMigrationV189DropsUnusableInferredInventoryPostgres(t *testing.T) {
+	ctx := context.Background()
+	h := sampleproduct.NewClusterHarness(t, 0)
+	if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_live_inventory(env_id,service_name,target_key,product,source_status) VALUES
+ ('e','a','inferred-host','','inferred'),
+ ('e','b','host-1','','inferred'),
+ ('e','c','inferred-host','p','inferred'),
+ ('e','d','host-1','p','inferred'),
+ ('e','f','inferred-host','','reconciled'),
+ ('e','g','host-1','','verified')`); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		if _, err := h.DB.ExecContext(ctx, site.InferredCleanupSchema); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rows, err := h.DB.QueryContext(ctx, `SELECT service_name FROM delivery_live_inventory WHERE env_id='e' ORDER BY service_name`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var left []string
+	for rows.Next() {
+		var s string
+		if err := rows.Scan(&s); err != nil {
+			t.Fatal(err)
+		}
+		left = append(left, s)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(left, ",") != "d,f,g" {
+		t.Fatalf("rows left after v189 = %v, want d,f,g", left)
 	}
 }

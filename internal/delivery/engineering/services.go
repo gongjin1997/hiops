@@ -19,9 +19,9 @@ import (
 
 const engineeringServiceAPI = httpx.LegacyPrefix + "/model/api/deploy/project/service"
 
-func (s *Service) registerEngineeringServices(m *http.ServeMux) {
+func (s *Service) registerEngineeringServices(m *http.ServeMux, access func(http.Handler) http.Handler) {
 	for _, name := range []string{"retry", "retry/batch", "dialingstart", "dialingtest", "dialingtest/all", "goon", "start", "schedule"} {
-		m.Handle("POST "+engineeringServiceAPI+"/"+name, s.LegacyAccess(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		m.Handle("POST "+engineeringServiceAPI+"/"+name, access(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			var out any
 			var err error
 			ctx := r.Context()

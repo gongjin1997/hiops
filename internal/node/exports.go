@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"net/http"
 
-	"hiops/internal/node/enroll"
 	"hiops/internal/node/salt"
 	"hiops/internal/node/saltjob"
 )
@@ -13,14 +12,12 @@ import (
 const (
 	InstalledServicesSchema     = installedServicesSchema
 	SaltFileCreateParentsSchema = saltjob.SaltFileCreateParentsSchema
-	ValidProvisionTarget        = enroll.ValidProvisionTarget
 )
 
 type (
 	RegisteredSaltFile        = saltjob.RegisteredSaltFile
 	SaltBackupReceipt         = saltjob.SaltBackupReceipt
 	SaltFileDispatch          = saltjob.SaltFileDispatch
-	SaltFileAdmission         = saltjob.SaltFileAdmission
 	SaltScope                 = saltjob.SaltScope
 	SaltActionInput           = saltjob.SaltActionInput
 	SaltPresenceTarget        = saltjob.SaltPresenceTarget
@@ -43,14 +40,6 @@ func NewSaltFileOutcome(state, reason string) SaltFileOutcome {
 }
 
 func ValidSaltSelector(value string) bool { return saltjob.ValidSaltSelector(value) }
-
-func ReserveSaltBackupRow(ctx context.Context, tx *sql.Tx, app, actor string, file RegisteredSaltFile, original, version, digest, foundationTarget string) (SaltBackupReceipt, error) {
-	return saltjob.ReserveSaltBackupRow(ctx, tx, app, actor, file, original, version, digest, foundationTarget)
-}
-
-func EnqueueSaltFile(ctx context.Context, tx *sql.Tx, app, actor string, in SaltFileDispatch, targets []RegisteredSaltFile) (SaltFileAdmission, error) {
-	return saltjob.EnqueueSaltFile(ctx, tx, app, actor, in, targets)
-}
 
 func (s *Service) QueueAgentProvisionByHost(r *http.Request, action, version, hostname, address string) (string, bool, error) {
 	return s.enrollService().QueueAgentProvisionByHost(r, action, version, hostname, address)

@@ -30,8 +30,9 @@ function Warehouse({ env, canWrite }: { env: string; canWrite: boolean }) {
   const [saved, setSaved] = useState<{ id: string; filter: string }>();
 
   const rows = useMemo(() => {
+    if (query.data === undefined) return undefined;
     const kw = list.q.trim().toLowerCase();
-    return (query.data ?? []).filter(
+    return query.data.filter(
       (r) => !kw || r.name.toLowerCase().includes(kw) || r.version.toLowerCase().includes(kw) || r.filename.toLowerCase().includes(kw),
     );
   }, [query.data, list.q]);
@@ -76,7 +77,7 @@ function Warehouse({ env, canWrite }: { env: string; canWrite: boolean }) {
             </Button>
           ) : undefined,
         }}
-        notice={list.filtered && saved?.filter === list.q && !rows.some(row => row.id === saved.id) &&
+        notice={list.filtered && saved?.filter === list.q && !(rows ?? []).some(row => row.id === saved.id) &&
           <Notice action={<Button type="link" size="small" onClick={list.reset}>{msg.common.clearFilters}</Button>}>
             {t.hidden}
           </Notice>}

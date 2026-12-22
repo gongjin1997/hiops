@@ -86,6 +86,13 @@ func Build(rows []Row) ([]byte, error) {
 			return nil, err
 		}
 	}
+	endCell, err := excelize.CoordinatesToCellName(len(headers), len(rows)+1)
+	if err != nil {
+		return nil, err
+	}
+	if err := f.SetSheetDimension(sheet, "A1:"+endCell); err != nil {
+		return nil, err
+	}
 	b, err := f.WriteToBuffer()
 	if err != nil {
 		return nil, err

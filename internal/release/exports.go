@@ -30,10 +30,6 @@ func CatalogConflict(err error) bool {
 	return catalogConflict(err)
 }
 
-func InsertCatalogConfig(ctx context.Context, tx *sql.Tx, projectID string, config CatalogConfig) error {
-	return insertCatalogConfig(ctx, tx, projectID, config)
-}
-
 func RandomReleaseLease() (string, error) {
 	return randomReleaseLease()
 }
@@ -60,10 +56,6 @@ func UpdateReleaseReport(ctx context.Context, tx *sql.Tx, agent ReleaseAgentIden
 
 func (s *Service) TakeReleaseTask(ctx context.Context, tx *sql.Tx, agent ReleaseAgentIdentity, softwareInstall bool) (*ReleaseWork, error) {
 	return s.takeReleaseTask(ctx, tx, agent, softwareInstall)
-}
-
-func (s *Service) SweepReleases(ctx context.Context) error {
-	return s.sweepReleases(ctx)
 }
 
 func (s *Service) SweepReleaseProject(ctx context.Context, project string) error {

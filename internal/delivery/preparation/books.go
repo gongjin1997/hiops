@@ -88,6 +88,15 @@ func MakeBook(sheet string, columns []wire.Column, records []wire.Object) (*byte
 			}
 		}
 	}
+	if sheet == dictionarySheet && len(columns) > 0 {
+		endCell, err := excelize.CoordinatesToCellName(len(columns), len(records)+1)
+		if err != nil {
+			return nil, err
+		}
+		if err := f.SetSheetDimension(sheet, "A1:"+endCell); err != nil {
+			return nil, err
+		}
+	}
 	return f.WriteToBuffer()
 }
 
@@ -390,6 +399,13 @@ func (s service) registerDictionaryBooks(mux *http.ServeMux, wrap func(http.Hand
 			wire.Write(w, r, wire.Bad("导出数据字典出错：数据字典数据没有数据，不能导出"))
 			return
 		}
+		for _, row := range rows {
+			if protectedDictionaryIdentity(row) {
+				wire.Write(w, r, wire.Bad("导出数据字典出错：标识含受保护内容，无法导出"))
+				return
+			}
+			redactDictionaryRow(row)
+		}
 		SendBook(w, r, dictionarySheet, dictionarySheet, dictionaryColumns, rows)
 	})
 	RegisterImports(mux, s.Service, wrap, opts, ConfigPrefix+"/import", dictionaryColumns, saveDictionaryBook)
@@ -409,6 +425,9 @@ func saveDictionaryBook(tx *sql.Tx, r *http.Request, rows []wire.Object) (wire.R
 				return wire.Bad(f.Key + "不能为空"), nil
 			}
 		}
+		if protectedDictionaryIdentity(row) || protectedDictionaryRow(row) {
+			return wire.Bad("工作簿不支持导入受保护的数据字典项"), nil
+		}
 		id := wire.Str(row["id"])
 		if reason, err := checkDictionaryParent(ctx, tx, id, wire.Str(row["pid"])); reason != "" || err != nil {
 			return wire.Bad(reason), err
@@ -423,6 +442,15 @@ func saveDictionaryBook(tx *sql.Tx, r *http.Request, rows []wire.Object) (wire.R
 		}
 		if reason, err := dictionaryDuplicate(ctx, tx, wire.Str(row["key"]), checkID); reason != "" || err != nil {
 			return wire.Bad(reason), err
+		}
+		if exists {
+			keep, problem, err := protectDictionaryUpdate(ctx, tx, id, row)
+			if err != nil || problem != "" {
+				return wire.Bad(problem), err
+			}
+			if keep {
+				return wire.Bad("工作簿不支持覆盖受保护的数据字典项"), nil
+			}
 		}
 		if err := putDictionary(ctx, tx, id, row, "", exists, true); err != nil {
 			return wire.Result{}, err

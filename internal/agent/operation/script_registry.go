@@ -160,12 +160,15 @@ func (a *agent) SyncScriptRegistry(ctx context.Context) error {
 
 	callCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
-	resp, err := a.RequestHeaders(callCtx, http.MethodGet, agentproto.ScriptRegistryPath, "", nil, http.Header{
-		agentproto.ScriptRegistryHeader: {agentproto.ScriptRegistryVersion},
-	})
+	header := http.Header{agentproto.ScriptRegistryHeader: {agentproto.ScriptRegistryVersion}}
+	if tag, _ := a.registryTag.Load().(string); tag != "" && a.HasSignedScriptCache() {
+		header.Set("If-None-Match", tag)
+	}
+	resp, err := a.RequestHeaders(callCtx, http.MethodGet, agentproto.ScriptRegistryPath, "", nil, header)
 	if err != nil {
 		var statusErr *transport.ResponseError
-		if errors.As(err, &statusErr) && (statusErr.Code == http.StatusNotFound || statusErr.Code == http.StatusMethodNotAllowed) {
+		if errors.As(err, &statusErr) && (statusErr.Code == http.StatusNotFound || statusErr.Code == http.StatusMethodNotAllowed || statusErr.Code == http.StatusNotModified) {
+			// 304: the cached, verified and acknowledged registry is current.
 			return nil
 		}
 		return err
@@ -227,6 +230,11 @@ func (a *agent) SyncScriptRegistry(ctx context.Context) error {
 	ackResp, ackErr := a.Request(ackCtx, http.MethodPost, agentproto.ScriptRegistryAckPath, "", bytes.NewReader(ackBody))
 	if ackErr == nil {
 		ackResp.Body.Close()
+		// Ask for changes only once the platform has this node's receipt;
+		// until then every sync fetches and acknowledges in full.
+		a.registryTag.Store(agentproto.ScriptRegistryETag(&bundle))
+	} else {
+		a.registryTag.Store("")
 	}
 	return nil
 }
@@ -298,7 +306,11 @@ func (a *agent) loadSignedScriptRegistry() (*agentproto.SignedScriptRegistry, er
 
 func findSignedScriptInBundle(reg *agentproto.SignedScriptRegistry, app, env, execUser, scriptType, digest string) (*agentproto.SignedScriptEntry, []byte, error) {
 	wantType := agentproto.CanonicalScriptType(scriptType)
+	// The platform keeps one row per account, type and content, so the same
+	// content can be registered for several accounts, or for one account and
+	// for any account. A row for exactly the requested account wins.
 	var matched *agentproto.SignedScriptEntry
+	exact, tied := false, false
 	for i := range reg.Scripts {
 		row := &reg.Scripts[i]
 		if row.Application != app {
@@ -316,10 +328,16 @@ func findSignedScriptInBundle(reg *agentproto.SignedScriptRegistry, app, env, ex
 		if row.Digest != digest {
 			continue
 		}
-		if matched != nil {
-			return nil, nil, basicFileError("节点签名登记缓存存在重复的脚本摘要")
+		rowExact := row.ExecuteUser == execUser
+		switch {
+		case matched == nil || rowExact && !exact:
+			matched, exact, tied = row, rowExact, false
+		case rowExact == exact:
+			tied = true
 		}
-		matched = row
+	}
+	if tied {
+		return nil, nil, basicFileError("同一脚本内容登记了多个执行账号，请在作业中选择执行账号")
 	}
 	if matched == nil {
 		return nil, nil, nil

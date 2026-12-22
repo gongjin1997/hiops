@@ -18,10 +18,12 @@ export function useBindingScope(env: string) {
   if (!nav.error && !actor.error && !envs.error) return context(env, nav.data, actor.data, envs.data);
 }
 
-export function ScheduleBindings({ session, template, value, update, busy, errors }: {
+export function ScheduleBindings({ session, template, value, update, busy, errors, anyTemplate }: {
   session: Session; template: FlowTemplateRow; value: Bindings; update: (b: Bindings) => void; busy: boolean; errors?: FieldError[];
+  /** 手动启动编排时（R-08）任何模板都可以覆盖部署步骤的参数，不限于能定时的模板 */
+  anyTemplate?: boolean;
 }) {
-  if (!schedulable(template)) return <Notice type="warning">{L.unsupported}</Notice>;
+  if (!anyTemplate && !schedulable(template)) return <Notice type="warning">{L.unsupported}</Notice>;
   const rows = template.spec.steps.filter(st => st.kind === "deploy");
   if (!rows.length) return null;
   if (!session.deploy) return <Notice type="warning">{L.denied}</Notice>;

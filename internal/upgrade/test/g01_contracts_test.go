@@ -63,6 +63,8 @@ func TestUpgradeOpenAPIContractsAndTitlesG01(t *testing.T) {
 	bodylessRoutes := map[string]bool{
 		"POST /system/upgrades/actions/start":        true,
 		"POST /system/upgrades/{id}/actions/confirm": true,
+		"POST /system/upgrades/{id}/actions/cancel":  true,
+		"POST /system/upgrades/{id}/actions/retry":   true,
 	}
 	seenBodyless := 0
 	for _, s := range specs {
@@ -100,14 +102,11 @@ func TestUpgradeOpenAPIContractsAndTitlesG01(t *testing.T) {
 	}
 
 	// 4. Exhaustively verify EVERY route registered by upgrade.Service and upgrade.LeftoverAPI.
-	localRoutes := httpx.NewRouteRegistry("", nil)
+	localRoutes := httpx.NewRouteRegistry(nil)
 	localMux := http.NewServeMux()
-	(&upgrade.Service{}).RegisterV1Routes(localMux, localRoutes, "")
+	(&upgrade.Service{}).RegisterV1Routes(localMux, localRoutes)
 	(upgrade.LeftoverAPI{
 		Routes: localRoutes,
-		RegisterDeclared: func(m *http.ServeMux, spec httpx.RouteSpec, h http.HandlerFunc) {
-			httpx.RegisterAPI(m, localRoutes, "", spec, h)
-		},
 	}).RegisterRoutes(localMux)
 	localKeys := map[string]bool{}
 	for _, ls := range localRoutes.Specs() {
@@ -132,14 +131,11 @@ func TestUpgradeOpenAPIContractsAndTitlesG01(t *testing.T) {
 }
 
 func TestUpgradeLeftoverHandlerValidationG05(t *testing.T) {
-	routes := httpx.NewRouteRegistry("", nil)
+	routes := httpx.NewRouteRegistry(nil)
 	api := upgrade.LeftoverAPI{
 		Routes: routes,
 		Actor: func(http.ResponseWriter, *http.Request) (httpx.Actor, bool) {
 			return httpx.Actor{ID: "u-synth-admin", Username: "synthadmin", Name: "合成管理员", IsAdmin: true}, true
-		},
-		RegisterDeclared: func(m *http.ServeMux, spec httpx.RouteSpec, h http.HandlerFunc) {
-			httpx.RegisterAPI(m, routes, "", spec, h)
 		},
 	}
 	mux := http.NewServeMux()
@@ -182,14 +178,14 @@ func TestUpgradeLeftoverHandlerValidationG05(t *testing.T) {
 	mux.ServeHTTP(recLimit, httptest.NewRequest(http.MethodGet, "/api/v1/system/upgrade-leftovers?limit=999", nil))
 	assertFieldErr(recLimit, "limit")
 
-	// 2. POST /system/upgrade-leftovers/{id}/resolve rejects invalid JSON and >1000-byte note with G05 field error.
+	// 2. POST /system/upgrade-leftovers/{id}/resolve rejects invalid JSON and >1000-character note with G05 field error.
 	recBadJSON := httptest.NewRecorder()
 	mux.ServeHTTP(recBadJSON, httptest.NewRequest(http.MethodPost, "/api/v1/system/upgrade-leftovers/12/resolve", bytes.NewBufferString(`{"note":`)))
 	if recBadJSON.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("malformed JSON status = %d, want 422", recBadJSON.Code)
 	}
 
-	longNote := strings.Repeat("a", 1001)
+	longNote := strings.Repeat("核", 1001)
 	recLongNote := httptest.NewRecorder()
 	mux.ServeHTTP(recLongNote, httptest.NewRequest(http.MethodPost, "/api/v1/system/upgrade-leftovers/12/resolve", bytes.NewBufferString(`{"note":"`+longNote+`"}`)))
 	assertFieldErr(recLongNote, "note")

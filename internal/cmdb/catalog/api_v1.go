@@ -19,7 +19,6 @@ import (
 	"hiops/internal/cmdb/catalog/topologywrite"
 	"hiops/internal/httpx"
 	"hiops/internal/iam/perm"
-	"hiops/internal/keyring"
 	"hiops/internal/openapi"
 	"hiops/internal/store"
 )
@@ -50,36 +49,11 @@ func init() {
 				"matchedHosts": map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
 			},
 		},
-		"CMDBSystemAccount": map[string]any{
-			"type": "object",
-			"properties": map[string]any{
-				"id":            map[string]any{"type": "string"},
-				"username":      map[string]any{"type": "string"},
-				"authType":      map[string]any{"type": "string"},
-				"hasCredential": map[string]any{"type": "boolean"},
-				"password":      map[string]any{"type": "string", "writeOnly": true},
-			},
-		},
 	}
-	openapi.ReflectSchema(CMDBSystemAccountRequest{}, acctSchemas)
-	const sysAcctPath = "/environments/{project}/cmdb/system-accounts"
 	openapi.RegisterFragment(openapi.Fragment{
 		Name:    "cmdb_assets_v1",
 		Schemas: acctSchemas,
-		Operations: map[string]openapi.OperationOverride{
-			"POST " + sysAcctPath:          {RequestSchema: "CMDBSystemAccountRequest", SuccessStatus: "201"},
-			"PUT " + sysAcctPath + "/{id}": {RequestSchema: "CMDBSystemAccountRequest"},
-		},
 	})
-}
-
-// CMDBSystemAccountRequest is the request payload for POST/PUT
-// /environments/{project}/cmdb/system-accounts (P5-24 G01/G05).
-type CMDBSystemAccountRequest struct {
-	Username    string `json:"username" label:"系统账号用户名" desc:"主机系统账号登录名" required:"true" minLength:"1"`
-	AuthType    string `json:"authType,omitempty" label:"认证方式" desc:"账号认证方式，留空默认为 ssh_key"`
-	Password    string `json:"password,omitempty" label:"账号密码或凭据" desc:"系统账号密码或凭据，加密存储且只写不读" writeOnly:"true"`
-	Description string `json:"description,omitempty" label:"说明" desc:"系统账号用途说明"`
 }
 
 // These writes describe assets only. Membership is resolved separately on list.
@@ -158,12 +132,12 @@ func registerDefinitionContracts() {
 
 // V1API exposes canonical /api/v1/environments/{project}/cmdb/* asset catalog routes (P5-07).
 type V1API struct {
-	ControlDB         *sql.DB
-	CredentialKey     string
-	Routes            *httpx.RouteRegistry
-	LegacyAPIV1Prefix string
-	ProjectAuth       func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool)
-	OpenEnvDB         func(context.Context, string) (*sql.DB, string, error)
+	ControlDB     *sql.DB
+	CredentialKey string
+	Routes        *httpx.RouteRegistry
+
+	ProjectAuth func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool)
+	OpenEnvDB   func(context.Context, string) (*sql.DB, string, error)
 }
 
 // RegisterRoutes mounts CMDB models, topology, processes, dynamic groups, and system accounts on /api/v1.
@@ -173,7 +147,7 @@ func (a V1API) RegisterRoutes(m *http.ServeMux) {
 	}
 	p := "/environments/{project}/cmdb"
 	register := func(method, sub, permission, summary string, h http.HandlerFunc, request, response any) {
-		httpx.RegisterAPI(m, a.Routes, a.LegacyAPIV1Prefix, httpx.RouteSpec{
+		httpx.RegisterAPI(m, a.Routes, httpx.RouteSpec{
 			Method:     method,
 			Pattern:    p + sub,
 			Permission: permission,
@@ -213,10 +187,6 @@ func (a V1API) RegisterRoutes(m *http.ServeMux) {
 	reg(http.MethodDelete, "/dynamic-groups/{id}", perm.PermCMDBModelWrite, "删除环境动态分组", a.handleDeleteDynamicGroup)
 
 	// System accounts
-	reg(http.MethodGet, "/system-accounts", perm.PermCMDBAssetRead, "查询环境资产系统账号（凭据脱敏）", a.handleListSystemAccounts)
-	register(http.MethodPost, "/system-accounts", perm.PermCMDBAssetWrite, "新建资产系统账号（凭据加密只写不读）", a.handleUpsertSystemAccount, CMDBSystemAccountRequest{}, nil)
-	register(http.MethodPut, "/system-accounts/{id}", perm.PermCMDBAssetWrite, "更新资产系统账号", a.handleUpsertSystemAccount, CMDBSystemAccountRequest{}, nil)
-	reg(http.MethodDelete, "/system-accounts/{id}", perm.PermCMDBAssetWrite, "删除资产系统账号", a.handleDeleteSystemAccount)
 }
 
 func (a V1API) recordAudit(ctx context.Context, envID string, actor httpx.Actor, action, resourceID string, detail map[string]any) {
@@ -1159,133 +1129,5 @@ func (a V1API) handleDeleteDynamicGroup(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	a.recordAudit(r.Context(), envID, actor, "cmdb.dynamic_group.delete", id, nil)
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"deleted": true, "id": id})
-}
-
-func (a V1API) handleListSystemAccounts(w http.ResponseWriter, r *http.Request) {
-	if _, ok := a.ProjectAuth(w, r, "viewer"); !ok {
-		return
-	}
-	envDB, _, err := a.OpenEnvDB(r.Context(), r.PathValue("project"))
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	rows, err := envDB.QueryContext(r.Context(), `SELECT id, payload FROM cmdb_accounts ORDER BY seq DESC LIMIT 200`)
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	defer rows.Close()
-	items := []map[string]any{}
-	for rows.Next() {
-		var id string
-		var raw []byte
-		if err := rows.Scan(&id, &raw); err != nil {
-			httpx.InternalError(w, err)
-			return
-		}
-		var doc map[string]any
-		_ = json.Unmarshal(raw, &doc)
-		if doc == nil {
-			doc = map[string]any{}
-		}
-		// Never expose encrypted or plaintext credentials on read (writeOnly).
-		_, hasSealed := doc["credentialSealed"]
-		delete(doc, "credentialSealed")
-		delete(doc, "password")
-		delete(doc, "privateKey")
-		doc["id"] = id
-		doc["hasCredential"] = hasSealed
-		items = append(items, doc)
-	}
-	if err := rows.Err(); err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "total": len(items)})
-}
-
-func (a V1API) handleUpsertSystemAccount(w http.ResponseWriter, r *http.Request) {
-	actor, ok := a.ProjectAuth(w, r, "operator")
-	if !ok {
-		return
-	}
-	envID := r.PathValue("project")
-	envDB, appID, err := a.OpenEnvDB(r.Context(), envID)
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	var in CMDBSystemAccountRequest
-	if !httpx.DecodeLimit(w, r, &in, 64<<10) {
-		return
-	}
-	in.Username = strings.TrimSpace(in.Username)
-	if in.Username == "" {
-		httpx.FailField(w, "username", "系统账号用户名必填")
-		return
-	}
-	if strings.TrimSpace(in.AuthType) == "" {
-		in.AuthType = "ssh_key"
-	}
-	id := strings.TrimSpace(r.PathValue("id"))
-	status := http.StatusOK
-	if id == "" {
-		id = store.UID()
-		status = http.StatusCreated
-	}
-	payload := map[string]any{
-		"id":          id,
-		"username":    in.Username,
-		"authType":    strings.TrimSpace(in.AuthType),
-		"description": strings.TrimSpace(in.Description),
-		"appid":       appID,
-		"updatedBy":   actor.ID,
-		"updatedAt":   time.Now().UTC().Format(time.RFC3339),
-	}
-	hasCred := false
-	if strings.TrimSpace(in.Password) != "" {
-		sealed, serr := keyring.SealCredential(a.CredentialKey, "cmdb_account/"+envID+"/"+id, in.Password)
-		if serr != nil {
-			httpx.Fail(w, http.StatusUnprocessableEntity, "加密系统账号凭据失败")
-			return
-		}
-		payload["credentialSealed"] = sealed
-		hasCred = true
-	}
-	raw, _ := json.Marshal(payload)
-	if _, err := envDB.ExecContext(r.Context(), `INSERT INTO cmdb_accounts(id, payload) VALUES($1, $2::jsonb)
-ON CONFLICT(id) DO UPDATE SET payload=EXCLUDED.payload`, id, string(raw)); err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	a.recordAudit(r.Context(), envID, actor, "cmdb.account.save", id, map[string]any{"username": in.Username})
-	delete(payload, "credentialSealed")
-	payload["hasCredential"] = hasCred
-	httpx.WriteJSON(w, status, payload)
-}
-
-func (a V1API) handleDeleteSystemAccount(w http.ResponseWriter, r *http.Request) {
-	actor, ok := a.ProjectAuth(w, r, "operator")
-	if !ok {
-		return
-	}
-	envID, id := r.PathValue("project"), strings.TrimSpace(r.PathValue("id"))
-	envDB, _, err := a.OpenEnvDB(r.Context(), envID)
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	res, err := envDB.ExecContext(r.Context(), `DELETE FROM cmdb_accounts WHERE id=$1`, id)
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		httpx.Fail(w, http.StatusNotFound, "资产系统账号不存在")
-		return
-	}
-	a.recordAudit(r.Context(), envID, actor, "cmdb.account.delete", id, nil)
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"deleted": true, "id": id})
 }

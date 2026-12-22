@@ -128,12 +128,12 @@ type engineeringRunInput struct {
 	services, stops             []string
 }
 
-func (s *Service) RegisterEngineeringRuns(m *http.ServeMux) {
+func (s *Service) RegisterEngineeringRuns(m *http.ServeMux, access func(http.Handler) http.Handler) {
 	route := func(method, path string, fn http.HandlerFunc) {
-		m.Handle(method+" "+engineeringAPI+path, s.LegacyAccess(fn))
+		m.Handle(method+" "+engineeringAPI+path, access(fn))
 	}
 	route("GET", "/taskid/list", s.engineeringRunStatus)
-	s.registerEngineeringServices(m)
+	s.registerEngineeringServices(m, access)
 	for _, kind := range []string{"single", "batch"} {
 		route("GET", "/ifrun/"+kind, s.engineeringRunStatus)
 		route("POST", "/cancel/"+kind, s.manageEngineeringRun)
@@ -794,9 +794,8 @@ func (s *Service) updateDeliveryServiceDeployMode(w http.ResponseWriter, r *http
 	if mode == "release" {
 		if len(in.GoRelease) == 0 ||
 			strings.TrimSpace(httpx.PortalText(in.GoRelease, "artifactId")) == "" ||
-			strings.TrimSpace(httpx.PortalText(in.GoRelease, "configVersionId")) == "" ||
 			strings.TrimSpace(httpx.PortalText(in.GoRelease, "environment")) == "" {
-			httpx.FailField(w, "goRelease", "按发布部署必须提供有效的发布配置（制品、配置版本、部署目标与目标节点）")
+			httpx.FailField(w, "goRelease", "按发布部署必须提供有效的发布配置（制品、部署目标与目标节点；配置版本留空时沿用上次成功发布的配置）")
 			return
 		}
 		if nodes, ok := in.GoRelease["nodeIds"].([]any); !ok || len(nodes) == 0 {

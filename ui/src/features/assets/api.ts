@@ -4,7 +4,11 @@
 // Go Agent 节点 internal/release/catalog.go；接入凭证 internal/node/enroll；Salt internal/node/saltapi；
 // 已安装服务 internal/node/installed_services.go；本地服务与 Agent 维护 internal/node/node_lifecycle.go、enroll/agent_install.go。
 import { useQuery } from "@tanstack/react-query";
-import { api, apiUrl, enc, itemsOf, newIdempotencyKey, request } from "@/lib/request/client";
+import type {
+  DeleteHostsRequest, DeleteHostsResult,
+  NodeLifecycleOperationList, NodeLifecycleOperationRequest, PeerProbePermitList, PeerProbePermitRequest, PeerProbeStatusView,
+} from "@/api/schema";
+import { api, apiUrl, enc, itemsOf, request } from "@/lib/request/client";
 import { envApi } from "@/lib/env";
 import { loadTreePages } from "./treePages";
 import { isApiError } from "@/lib/request/errors";
@@ -93,21 +97,24 @@ export const assetKeys = {
   models: (env: string) => [env, "assets", "models"] as const,
   nodes: (env: string) => [env, "assets", "nodes"] as const,
   enrollments: (env: string) => [env, "assets", "enrollments"] as const,
-  incidents: (env: string) => [env, "assets", "incidents"] as const,
   saltMasters: (env: string) => [env, "assets", "salt", "masters"] as const,
   saltBindings: (env: string) => [env, "assets", "salt", "bindings"] as const,
   saltFiles: (env: string) => [env, "assets", "salt", "files"] as const,
   hostServices: (env: string) => [env, "assets", "host-services"] as const,
   serviceOps: (env: string, node: string, app: string) => [env, "assets", "host-services", node, app] as const,
   managedFiles: (env: string, node: string) => [env, "assets", "nodes", node, "managed-files"] as const,
+  peerPermits: (env: string, node: string) => [env, "assets", "nodes", node, "peer-permits"] as const,
+  peerProbe: (env: string, id: string) => [env, "assets", "peer-probes", id] as const,
+  nodeLifecycle: (env: string, node: string) => [env, "assets", "nodes", node, "lifecycle"] as const,
   executions: (env: string, object: string) => [env, "assets", "executions", object] as const,
 };
 
-export const useHosts = (env: string) =>
+export const useHosts = (env: string, enabled = true) =>
   useQuery({
     queryKey: assetKeys.hosts(env),
     queryFn: ({ signal }) => api.get<{ items: Host[]; total: number }>(envApi(env, "/hosts"), { signal }),
     select: (d) => itemsOf(d),
+    enabled: enabled && !!env,
     staleTime: 15_000,
   });
 
@@ -120,8 +127,12 @@ export const useHost = (env: string, id: string | undefined) =>
 
 export const createHost = (env: string, body: HostInput) => api.post<Host>(envApi(env, "/hosts"), body);
 
-export const setHostLifecycle = (env: string, id: string, status: string, reason: string) =>
-  api.put<Host>(envApi(env, `/hosts/${enc(id)}/lifecycle`), { status, reason });
+export const setHostLifecycle = (env: string, id: string, status: string, reason: string, revision: number) =>
+  api.put<Host>(envApi(env, `/hosts/${enc(id)}/lifecycle`), { status, reason, revision });
+
+/** 批量删除（P6-09，标记删除，数据保留）：有一台不能删时整批都不删，原因写在 409 里。 */
+export const deleteHosts = (env: string, ids: string[]) =>
+  api.post<DeleteHostsResult>(envApi(env, "/hosts/batch-delete"), { ids } satisfies DeleteHostsRequest);
 
 export const useHostRequests = (env: string, id: string) =>
   useQuery({
@@ -132,7 +143,7 @@ export const useHostRequests = (env: string, id: string) =>
 
 /** 登记使用：填写用途（D24 起直接生效；后端还在按申请处理时状态显示为待处理）。 */
 export const registerHostUse = (env: string, id: string, purpose: string) =>
-  api.post<HostRequest>(envApi(env, `/hosts/${enc(id)}/requests`), { purpose, reason: purpose }, { idempotencyKey: newIdempotencyKey() });
+  api.post<HostRequest>(envApi(env, `/hosts/${enc(id)}/requests`), { purpose, reason: purpose }, { idempotent: true });
 
 /** 归还（已生效登记走直接归还接口；历史待处理登记走撤回命令）。 */
 export const closeHostUse = (env: string, hostId: string, req: HostRequest, reason: string) =>
@@ -140,12 +151,12 @@ export const closeHostUse = (env: string, hostId: string, req: HostRequest, reas
     ? api.post<{ id: string }>(
         envApi(env, "/inventory/commands"),
         { action: "request.withdraw", id: req.id, revision: req.revision, reason },
-        { idempotencyKey: newIdempotencyKey() },
+        { idempotent: true },
       )
     : api.post<HostRequest>(
         envApi(env, `/hosts/${enc(hostId)}/requests/${enc(req.id)}/return`),
         { reason },
-        { idempotencyKey: newIdempotencyKey() },
+        { idempotent: true },
       );
 
 /** 资产属性的修改历史（来自审计）；没有历史时服务端返回 404，这里当作空列表。 */
@@ -195,6 +206,10 @@ export const createTopologyNode = (env: string, body: {
 
 export const renameTopologyNode = (env: string, id: string, body: { name: string; expectedName: string }) =>
   api.put<unknown>(envApi(env, `/cmdb/topology/${enc(id)}/name`), body, { expectedStatus: 200, skipAuthRedirect: true });
+
+/** 删除业务拓扑节点：服务端在锁内核对子节点、旧版嵌套数据和主机、业务引用，有的话 409 说明原因。 */
+export const deleteTopologyNode = (env: string, id: string) =>
+  api.delete<{ deleted: boolean; id: string }>(envApi(env, `/cmdb/topology/${enc(id)}`));
 
 /** 基础数据（企业、区域、安全域）：config_master_data 的 payload。 */
 export interface MasterDataItem {
@@ -363,11 +378,6 @@ export const useModels = (env: string) =>
     select: (d) => itemsOf(d),
   });
 
-export const saveModel = (env: string, id: string | undefined, body: AssetModelInput) =>
-  id ? api.put<AssetModel>(envApi(env, `/cmdb/models/${enc(id)}`), body) : api.post<AssetModel>(envApi(env, "/cmdb/models"), body);
-
-export const deleteModel = (env: string, id: string) => api.delete<unknown>(envApi(env, `/cmdb/models/${enc(id)}`));
-
 // ───────────── 执行节点：Go Agent ─────────────
 
 export interface AgentNode {
@@ -398,11 +408,15 @@ export const rotateNode = (env: string, id: string) => api.post<AgentNode & { to
 
 export const disableNode = (env: string, id: string) => api.post<AgentNode>(envApi(env, `/nodes/${enc(id)}/offline`), {});
 
+/** 节点脚本签名密钥轮换的结果（internal/ops/script_signing_key.go 的 NodeScriptKeyRotationResult）。 */
+export interface ScriptKeyRotation { nodeId: string; keyVersion: number; rotatedAt: string }
+
+/** 轮换节点的脚本签名密钥：新密钥由节点下次同步脚本登记时领取一次。接口不收请求体。 */
+export const rotateScriptKey = (env: string, id: string) =>
+  api.post<ScriptKeyRotation>(envApi(env, `/ops/scripts/nodes/${enc(id)}/rotate-key`));
+
 export const provisionNode = (env: string, id: string, action: "install" | "upgrade" | "uninstall", version: string) =>
   api.post<{ id: string; status: string }>(envApi(env, `/nodes/${enc(id)}/provision`), { action, version });
-
-export const readProvision = (env: string, node: string, id: string) =>
-  api.get<{ action: string; status: string; version: string; sha256?: string; observedSha256?: string }>(envApi(env, `/nodes/${enc(node)}/provision/${enc(id)}`));
 
 export interface ManagedNodeFile {
   path?: string;
@@ -417,6 +431,55 @@ export const useManagedNodeFiles = (env: string, node: string | undefined) =>
     queryFn: () => api.get<unknown>(envApi(env, `/nodes/${enc(node ?? "")}/managed-files`)),
     enabled: !!node,
   });
+
+// ───────────── 执行节点：节点间连通检查（internal/node/peerprobe） ─────────────
+
+export type { PeerProbePermitItem, PeerProbePermitList, PeerProbeStatusView } from "@/api/schema";
+
+/** 节点还没做完的活（连通检查、本地服务动作）：排队等节点领取、节点执行中。 */
+export const nodeWorkPending = (status?: string) => status === "queued" || status === "leased";
+
+export const usePeerPermits = (env: string, node: string | undefined) =>
+  useQuery({
+    queryKey: assetKeys.peerPermits(env, node ?? ""),
+    queryFn: () => api.get<PeerProbePermitList>(envApi(env, `/nodes/${enc(node ?? "")}/peer-permits`)),
+    enabled: !!node,
+  });
+
+export const grantPeerPermit = (env: string, node: string, body: PeerProbePermitRequest) =>
+  api.put<unknown>(envApi(env, `/nodes/${enc(node)}/peer-permits`), body);
+
+export const revokePeerPermit = (env: string, node: string, body: PeerProbePermitRequest) =>
+  api.delete<unknown>(envApi(env, `/nodes/${enc(node)}/peer-permits`), { body });
+
+export const startPeerProbe = (env: string, node: string, body: PeerProbePermitRequest) =>
+  api.post<PeerProbeStatusView>(envApi(env, `/nodes/${enc(node)}/peer-probes`), body, { expectedStatus: 202 });
+
+/** 读一次探测，没结束时每秒再读；服务端把排队超过 30 秒或租约过期的报为超时，轮询自然停下。 */
+export const usePeerProbe = (env: string, id: string | undefined) =>
+  useQuery({
+    queryKey: assetKeys.peerProbe(env, id ?? ""),
+    queryFn: () => api.get<PeerProbeStatusView>(envApi(env, `/peer-probes/${enc(id ?? "")}`)),
+    enabled: !!id,
+    refetchInterval: (q) => (nodeWorkPending(q.state.data?.status) ? 1000 : false),
+  });
+
+// ───────────── 执行节点：本地服务（internal/node/node_lifecycle.go） ─────────────
+
+export type { NodeLifecycleOperationList, NodeLifecycleOperationView } from "@/api/schema";
+export type NodeServiceAction = NodeLifecycleOperationRequest["action"];
+
+/** 节点最近 20 次本地服务动作；有没结束的动作时每秒再读，节点回执后自然停下。 */
+export const useNodeLifecycle = (env: string, node: string | undefined) =>
+  useQuery({
+    queryKey: assetKeys.nodeLifecycle(env, node ?? ""),
+    queryFn: () => api.get<NodeLifecycleOperationList>(envApi(env, `/nodes/${enc(node ?? "")}/lifecycle`)),
+    enabled: !!node,
+    refetchInterval: (q) => ((q.state.data?.items ?? []).some((o) => nodeWorkPending(o.status)) ? 1000 : false),
+  });
+
+export const submitNodeLifecycle = (env: string, node: string, action: NodeServiceAction) =>
+  api.post<{ id: string }>(envApi(env, "/node-lifecycle"), { nodeId: node, action } satisfies NodeLifecycleOperationRequest, { expectedStatus: 202 });
 
 // ───────────── 主机接入 ─────────────
 
@@ -448,34 +511,6 @@ export const revokeEnrollment = (env: string, id: string) => api.post<Enrollment
 
 /** Go Agent 发行文件的下载地址（需要登录会话，浏览器直接下载）。 */
 export const agentDownloadUrl = (env: string) => apiUrl(envApi(env, "/node-enrollments/agent"));
-
-// ───────────── 告警（节点健康的“告警”档） ─────────────
-
-export interface Incident {
-  id: number;
-  kind: string;
-  sourceId: string;
-  name: string;
-  state: string;
-  sourceResolvedAt?: string | null;
-}
-
-/** 未恢复的告警事件；没有查看权限时当作没有。 */
-export const useOpenIncidents = (env: string) =>
-  useQuery({
-    queryKey: assetKeys.incidents(env),
-    queryFn: async () => {
-      try {
-        return await api.get<Incident[]>(envApi(env, "/incidents"));
-      } catch (e) {
-        if (isApiError(e) && (e.status === 403 || e.status === 404)) return [];
-        throw e;
-      }
-    },
-    select: (d) => (Array.isArray(d) ? d : []).filter((i) => !i.sourceResolvedAt && i.state !== "closed" && i.state !== "resolved"),
-    staleTime: 30_000,
-    retry: false,
-  });
 
 // ───────────── Salt ─────────────
 
@@ -513,11 +548,12 @@ export interface SaltFileRule {
   ruleVersion: string;
 }
 
-export const useSaltMasters = (env: string) =>
+export const useSaltMasters = (env: string, enabled = true) =>
   useQuery({
     queryKey: assetKeys.saltMasters(env),
-    queryFn: () => api.get<{ items: SaltMaster[] }>(envApi(env, "/salt/masters")),
+    queryFn: ({ signal }) => api.get<{ items: SaltMaster[] }>(envApi(env, "/salt/masters"), { signal }),
     select: (d) => itemsOf(d),
+    enabled: enabled && !!env,
   });
 
 export const createSaltMaster = (env: string, body: { endpoint: string; address: string; username: string; password: string }) =>
@@ -525,11 +561,12 @@ export const createSaltMaster = (env: string, body: { endpoint: string; address:
 
 export const deleteSaltMaster = (env: string, id: number) => api.delete<unknown>(envApi(env, `/salt/masters/${id}`));
 
-export const useSaltBindings = (env: string) =>
+export const useSaltBindings = (env: string, enabled = true) =>
   useQuery({
     queryKey: assetKeys.saltBindings(env),
-    queryFn: () => api.get<{ items: SaltBinding[] }>(envApi(env, "/salt/bindings")),
+    queryFn: ({ signal }) => api.get<{ items: SaltBinding[] }>(envApi(env, "/salt/bindings"), { signal }),
     select: (d) => itemsOf(d),
+    enabled: enabled && !!env,
   });
 
 export const saveSaltBinding = (env: string, body: { assetId: string; hostName: string; hostIp: string; masterId: number; minionId: string }) =>
@@ -537,11 +574,12 @@ export const saveSaltBinding = (env: string, body: { assetId: string; hostName: 
 
 export const deleteSaltBinding = (env: string, assetId: string) => api.delete<unknown>(envApi(env, "/salt/bindings"), { query: { assetId } });
 
-export const useSaltFiles = (env: string) =>
+export const useSaltFiles = (env: string, enabled = true) =>
   useQuery({
     queryKey: assetKeys.saltFiles(env),
-    queryFn: () => api.get<{ items: SaltFileRule[] }>(envApi(env, "/salt/managed-files")),
+    queryFn: ({ signal }) => api.get<{ items: SaltFileRule[] }>(envApi(env, "/salt/managed-files"), { signal }),
     select: (d) => itemsOf(d),
+    enabled: enabled && !!env,
   });
 
 export const saveSaltFile = (env: string, body: { assetId: string; source: string; destination: string; sha256: string }) =>
@@ -622,7 +660,7 @@ export const submitServiceOperation = (env: string, s: InstalledService, action:
   api.post<{ id: string }>(
     envApi(env, `/host-services/${enc(s.nodeId)}/operations`),
     { application: s.application, releaseId: s.releaseId, taskId: s.taskId, action },
-    { idempotencyKey: newIdempotencyKey() },
+    { idempotent: true },
   );
 
 // ───────────── 执行记录（主机详情的“执行记录”页签） ─────────────

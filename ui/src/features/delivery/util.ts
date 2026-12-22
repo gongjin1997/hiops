@@ -1,8 +1,9 @@
 // 交付管理纯辅助函数：状态色板、步骤树转换与导航、层级排序、规格数值单位解析、规则变量校验（零 UI 依赖）。
 import type { StepState, StepTreeItem } from "@/components/StepTree/StepTree";
 import { msg } from "@/i18n";
+import { projectStageProgress as stageFromSummary } from "@/lib/overview/projectStage";
 import { labelOf, statusOf, type Tone } from "@/lib/status";
-import type { AcceptanceReport, DeliveryProject, PlanItem } from "./api";
+import type { AcceptanceReport, ArtifactRuleVariable, DeliveryProject, PlanItem } from "./api";
 
 export interface RawStepNode {
   key: string;
@@ -106,26 +107,11 @@ export function projectStageProgress(
   currentStep: string,
   stepTree?: RawStepNode[],
 ): { total: number; done: number; failed: boolean; allOk: boolean } {
-  const total = Math.max(1, stageCount || stepTree?.length || 4);
-  if (status === "accepted") return { total, done: total, failed: false, allOk: true };
-  if (stepTree && stepTree.length > 0) {
-    const done = stepTree.filter((n) => n.status === "done" || n.status === "skipped").length;
-    const failed = status === "failed" || stepTree.some((n) => n.status === "failed");
-    return { total: stepTree.length, done, failed, allOk: false };
-  }
-  const map: Record<string, number> = {
-    scene_confirm: 0,
-    prepare: 1,
-    version_scripts: 1,
-    site_plan_params: 1,
-    precheck: 1,
-    execute: 2,
-    deploy_run: 2,
-    verify: 2,
-    accept: Math.max(0, total - 1),
-  };
-  const done = Math.min(total - 1, map[currentStep] ?? 0);
-  return { total, done, failed: status === "failed", allOk: false };
+  const summary = stageFromSummary({ stageCount: stageCount || stepTree?.length, status, currentStep });
+  if (!stepTree?.length || summary.allOk) return summary;
+  const done = stepTree.filter((n) => n.status === "done" || n.status === "skipped").length;
+  const failed = summary.failed || stepTree.some((n) => n.status === "failed");
+  return { total: stepTree.length, done, failed, allOk: false };
 }
 
 /**
@@ -171,13 +157,13 @@ export function formatSpecQuantity(amount: number | string | null | undefined, u
   return unit === "core" ? String(amount) : `${amount}${unit}`;
 }
 
-/** 提取路径规则里的占位变量（如 ${var} 或 {{var}}），校验是否存在未声明变量。 */
+/** 提取路径规则里的占位变量（兼容 {var}、${var}、{{var}}），校验是否存在未声明变量。 */
 export function extractRulePlaceholders(pattern: string): string[] {
   const found = new Set<string>();
-  const re = /\$\{([A-Za-z0-9_.-]+)\}|\{\{\s*([A-Za-z0-9_.-]+)\s*\}\}/g;
+  const re = /\$\{([A-Za-z0-9_.-]+)\}|\{\{\s*([A-Za-z0-9_.-]+)\s*\}\}|\{([A-Za-z0-9_.-]+)\}/g;
   let m: RegExpExecArray | null;
   while ((m = re.exec(pattern)) !== null) {
-    const name = m[1] || m[2];
+    const name = m[1] || m[2] || m[3];
     if (name) found.add(name);
   }
   return [...found];
@@ -189,18 +175,116 @@ export function unresolvedRuleVariables(storageRule: string, registryRule: strin
   return [...used].filter((v) => !known.has(v));
 }
 
+export interface ArtifactRuleVariableDraft {
+  varname: string;
+  mapfield: string;
+  splitrule: string;
+  scope?: string;
+  extra?: Record<string, unknown>;
+}
+
+/** 对齐后端 wire.RuleVariable 与 path_rules.go ruleVariables 的字段口径。 */
+export const RULE_VARIABLE_RE = /^[A-Za-z0-9._-]{1,64}$/;
+export const RULE_SPLITRULE_MAX_RUNES = 128;
+export const RULE_VARIABLES_MAX = 200;
+
+function unwrapRuleVariableList(raw: unknown): unknown[] {
+  if (Array.isArray(raw)) return raw;
+  if (typeof raw === "string" && raw.trim().startsWith("[")) {
+    try {
+      const parsed: unknown = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  }
+  return [];
+}
+
 export function parseVariableNames(raw: unknown): string[] {
-  if (!Array.isArray(raw)) return [];
+  const list = unwrapRuleVariableList(raw);
   const out: string[] = [];
-  for (const item of raw) {
+  for (const item of list) {
     if (typeof item === "string" && item.trim()) out.push(item.trim());
-    else if (item && typeof item === "object") {
+    else if (item && typeof item === "object" && !Array.isArray(item)) {
       const rec = item as Record<string, unknown>;
-      const k = rec.name ?? rec.key ?? rec.variable;
+      const k = rec.varname ?? rec.name ?? rec.key ?? rec.variable;
       if (typeof k === "string" && k.trim()) out.push(k.trim());
     }
   }
   return [...new Set(out)];
+}
+
+/** 将后端返回的 variables 列表转为结构化表单项，保留既有 scope 与其他扩展字段不丢失。 */
+export function parseArtifactRuleVariables(raw: unknown): ArtifactRuleVariableDraft[] {
+  const list = unwrapRuleVariableList(raw);
+  const out: ArtifactRuleVariableDraft[] = [];
+  for (const item of list) {
+    if (typeof item === "string" && item.trim()) {
+      out.push({ varname: item.trim(), mapfield: "", splitrule: "" });
+      continue;
+    }
+    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+    const rec = item as Record<string, unknown>;
+    const varname =
+      typeof rec.varname === "string"
+        ? rec.varname
+        : typeof rec.name === "string"
+          ? rec.name
+          : typeof rec.key === "string"
+            ? rec.key
+            : typeof rec.variable === "string"
+              ? rec.variable
+              : "";
+    const mapfield = typeof rec.mapfield === "string" ? rec.mapfield : "";
+    const splitrule = typeof rec.splitrule === "string" ? rec.splitrule : "";
+    const scope = typeof rec.scope === "string" && rec.scope.trim() ? rec.scope.trim() : undefined;
+    const extra: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(rec)) {
+      if (k !== "varname" && k !== "mapfield" && k !== "splitrule" && k !== "scope") {
+        extra[k] = v;
+      }
+    }
+    out.push({
+      varname,
+      mapfield,
+      splitrule,
+      ...(scope ? { scope } : {}),
+      ...(Object.keys(extra).length > 0 ? { extra } : {}),
+    });
+  }
+  return out;
+}
+
+/** 将结构化变量行序列化为后端 ruleVariables 可接受的对象数组，无损保留既有字段与空数组。 */
+export function serializeArtifactRuleVariables(rows: ArtifactRuleVariableDraft[] | undefined): ArtifactRuleVariable[] {
+  if (!Array.isArray(rows) || rows.length === 0) return [];
+  return rows.map((row) => {
+    const out: ArtifactRuleVariable = {
+      ...(row.extra ?? {}),
+      varname: (row.varname ?? "").trim(),
+      mapfield: (row.mapfield ?? "").trim(),
+    };
+    // splitrule 中的空格可能是有效分隔符（如 "/ :,1"），非空时原样保留，清空后移除字段。
+    if (row.splitrule) out.splitrule = row.splitrule;
+    else delete out.splitrule;
+    const scope = (row.scope ?? "").trim();
+    if (scope) out.scope = scope;
+    else delete out.scope;
+    return out;
+  });
+}
+
+/** 按后端 ruleVariables 的逐项顺序定位首个非法变量子字段，用于将 422 variables 精确标红并聚焦。 */
+export function findInvalidRuleVariableField(rows: ArtifactRuleVariableDraft[] | undefined): (string | number)[] | null {
+  if (!Array.isArray(rows) || rows.length === 0 || rows.length > RULE_VARIABLES_MAX) return null;
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i];
+    if (!RULE_VARIABLE_RE.test((row?.varname ?? "").trim())) return ["variables", i, "varname"];
+    if (!RULE_VARIABLE_RE.test((row?.mapfield ?? "").trim())) return ["variables", i, "mapfield"];
+    if (Array.from(row?.splitrule ?? "").length > RULE_SPLITRULE_MAX_RUNES) return ["variables", i, "splitrule"];
+  }
+  return null;
 }
 
 export function projectReadOnly(project: DeliveryProject): boolean {
@@ -338,10 +422,10 @@ export function projectPrechecks(project: DeliveryProject) {
   return { targets: [...targets.values()], missing };
 }
 
-/** 判定预检失败项是否允许豁免（B15）：仅 certificate_expiry、connectivity_db、port_check 三类可豁免。 */
+/** 判定预检失败项是否允许豁免（B15、D-05）：证书、数据库连通、端口和节点在线四类可豁免。 */
 export function isPrecheckWaivable(item: { category?: string; details?: unknown }): boolean {
   const cat = (item.category ?? "").trim();
-  if (cat !== "certificate_expiry" && cat !== "connectivity_db" && cat !== "port_check") {
+  if (cat !== "certificate_expiry" && cat !== "connectivity_db" && cat !== "port_check" && cat !== "node_online") {
     return false;
   }
   if (item.details && typeof item.details === "object") {

@@ -37,7 +37,7 @@ func TestAppModelGroupArchiveRoundTrip(t *testing.T) {
 		m.ServeHTTP(w, r)
 		return w
 	}
-	rangePath := fmt.Sprintf("%s/dwnloadsFIleSlice/%s", contract.GroupPrefix, groupID)
+	rangePath := fmt.Sprintf("%s/downloadFileSlice/%s", contract.GroupPrefix, groupID)
 	if got := request("GET", rangePath+"/0/4", "foreign", "").Code; got != 404 {
 		t.Fatal(got)
 	}

@@ -46,6 +46,7 @@ export const account = {
   recoveryDone: "已保存，关闭",
   mfaDisableTitle: "停用双因素认证",
   mfaDisableDesc: "停用后登录只需要密码。请输入当前密码和验证码（或一个恢复码）确认。",
+  mfaDisableNeedCode: "请输入 6 位验证码或一个恢复码",
   mfaRecoveryCode: "恢复码（没有验证码时填写）",
   mfaDisabled: "双因素认证已停用",
   // 登录设备
@@ -77,7 +78,7 @@ export const account = {
   dayUnit: "天",
   tokenInherit: "令牌继承你的权限：你能在哪些环境做什么，令牌就能做什么。",
   tokenCreated: "令牌已创建",
-  tokenWarn: "令牌只显示这一次，请立即复制保存。丢失后只能吊销并重新创建。",
+  tokenWarn: (expiresAt: string) => `令牌只显示这一次，有效至 ${expiresAt}。请立即保存，丢失后只能吊销并重新创建。`,
   tokenDone: "已保存，关闭",
   revoke: "吊销",
   revokeTitle: (name: string) => `吊销令牌“${name}”？`,

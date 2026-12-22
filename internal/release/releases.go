@@ -32,10 +32,9 @@ import (
 
 // Service owns catalog (nodes, configs, artifacts), releases, changes, SSE events, and host software packages.
 type Service struct {
-	DB                      *sql.DB
-	Routes                  *httpx.RouteRegistry
-	LegacyAPIV1Prefix       string
-	LegacyAgentPrefix       string
+	DB     *sql.DB
+	Routes *httpx.RouteRegistry
+
 	SoftwarePackageRoot     string
 	CredentialKey           string
 	WithEnvTables           func(ctx context.Context, tx *sql.Tx, project string, createIfMissing bool, fn func() error) error
@@ -149,11 +148,11 @@ var ApplicationSlug = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$`)
 
 type ReleaseInput struct {
 	PackageFormat          string   `json:"packageFormat,omitempty" label:"软件包格式" enum:"executable,elasticsearch-tar,generic-tar" desc:"留空按默认格式处理；支持 executable（Linux 可执行文件）、elasticsearch-tar 或 generic-tar"`
-	Name                   string   `json:"name" label:"发布名称" required:"true" minLength:"1" maxLength:"160"`
+	Name                   string   `json:"name,omitempty" label:"发布名称" maxLength:"160" desc:"选填；留空时按“应用标识 制品版本”自动生成"`
 	Application            string   `json:"application" label:"应用标识" required:"true" minLength:"1" maxLength:"64" pattern:"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$"`
 	Environment            string   `json:"environment" label:"目标部署环境" required:"true" minLength:"1" maxLength:"80"`
 	ArtifactID             string   `json:"artifactId" label:"制品编号" required:"true" minLength:"1" maxLength:"128"`
-	ConfigVersionID        string   `json:"configVersionId" label:"配置版本编号" required:"true" minLength:"1" maxLength:"128"`
+	ConfigVersionID        string   `json:"configVersionId,omitempty" label:"配置版本编号" maxLength:"128" desc:"选填；留空时沿用该应用在该环境最近一次成功发布的配置，首次发布须选择"`
 	NodeIDs                []string `json:"nodeIds" label:"目标节点编号列表" required:"true" desc:"选择 1 至 1000 个属于当前环境的执行节点"`
 	MaxConcurrentDownloads int      `json:"maxConcurrentDownloads,omitempty" label:"最大并发下载数" minimum:"0" desc:"0 表示不限制并发下载数"`
 	MaxConcurrentInstalls  int      `json:"maxConcurrentInstalls,omitempty" label:"最大并发安装数" minimum:"0" desc:"0 表示不限制并发安装数"`
@@ -178,13 +177,13 @@ type ReleaseRecord struct {
 	MaxConcurrentDownloads int            `json:"maxConcurrentDownloads,omitempty"`
 	MaxConcurrentInstalls  int            `json:"maxConcurrentInstalls,omitempty"`
 	NodeCount              int            `json:"nodeCount"`
-	Nodes                  []releaseNode  `json:"nodes"`
-	Events                 []releaseEvent `json:"events"`
+	Nodes                  []ReleaseNode  `json:"nodes" present:"true"` // readRelease always fills them
+	Events                 []ReleaseEvent `json:"events" present:"true"`
 	CreatedAt              time.Time      `json:"createdAt"`
 	UpdatedAt              time.Time      `json:"updatedAt"`
 }
 
-type releaseNode struct {
+type ReleaseNode struct {
 	ID              string    `json:"id"`
 	NodeID          string    `json:"nodeId"`
 	NodeName        string    `json:"nodeName"`
@@ -196,7 +195,7 @@ type releaseNode struct {
 	UpdatedAt       time.Time `json:"updatedAt"`
 }
 
-type releaseEvent struct {
+type ReleaseEvent struct {
 	Seq       int64     `json:"seq,string"`
 	TaskID    string    `json:"taskId,omitempty"`
 	NodeID    string    `json:"nodeId,omitempty"`
@@ -227,18 +226,19 @@ type ReleaseTarget struct {
 }
 
 func (s *Service) RegisterRoutes(mux *http.ServeMux) {
-	httpx.RegisterAPI(mux, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Request: []byte{}, RequestMediaType: "application/octet-stream", AdditionalMediaTypes: []string{"application/gzip"}, Method: "PUT", Pattern: "/environments/{project}/software-packages/{sha512}", Permission: perm.PermOpsSoftwareWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "上传主机软件包归档文件"}, s.uploadHostSoftwareArchive)
-	httpx.HandleAgentRoute(mux, s.LegacyAgentPrefix, "GET", "/agent/v1/tasks/{task}/software-package", s.downloadHostSoftwareArchive)
-	httpx.RegisterAPI(mux, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: "/environments/{project}/releases", Permission: perm.PermReleaseRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "查询软件发布列表"}, s.listReleases)
-	httpx.RegisterAPI(mux, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: "/environments/{project}/releases", Permission: perm.PermReleaseExecute, Scope: httpx.ScopeApplication, EnvParam: "project", Summary: "发起软件发布", Request: ReleaseInput{}}, s.createRelease)
-	httpx.RegisterAPI(mux, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: "/environments/{project}/releases/{release}", Permission: perm.PermReleaseRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "获取软件发布详情"}, s.getRelease)
-	httpx.RegisterAPI(mux, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{NoRequestBody: true, Method: "POST", Pattern: "/environments/{project}/releases/{release}/cancel", Permission: perm.PermReleaseExecute, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "取消软件发布"}, s.cancelRelease)
-	httpx.RegisterAPI(mux, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: "/environments/{project}/releases/{release}/retry", Permission: perm.PermReleaseExecute, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "重试软件发布失败或已取消节点", Request: ReleaseActionConfirmRequest{}}, s.retryRelease)
-	httpx.RegisterAPI(mux, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: "/environments/{project}/releases/{release}/rollback", Permission: perm.PermReleaseRollback, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "回滚软件发布到上一安装版本", Request: ReleaseActionConfirmRequest{}}, s.rollbackRelease)
-	httpx.HandleAgentRoute(mux, s.LegacyAgentPrefix, "POST", "/agent/v1/claim", s.claimReleaseTask)
-	httpx.HandleAgentRoute(mux, s.LegacyAgentPrefix, "POST", "/agent/v1/inventory", s.RecordAgentInventory)
-	httpx.HandleAgentRoute(mux, s.LegacyAgentPrefix, "GET", "/agent/v1/tasks/{task}/artifact", s.downloadReleaseArtifact)
-	httpx.HandleAgentRoute(mux, s.LegacyAgentPrefix, "POST", "/agent/v1/tasks/{task}/report", s.reportReleaseTask)
+	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Request: []byte{}, RequestMediaType: "application/octet-stream", AdditionalMediaTypes: []string{"application/gzip"}, Method: "PUT", Pattern: "/environments/{project}/software-packages/{sha512}", Permission: perm.PermOpsSoftwareWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "上传主机软件包归档文件"}, s.uploadHostSoftwareArchive)
+	httpx.HandleAgentRoute(mux, "GET", agentproto.TaskPattern+agentproto.TaskSoftwarePackage, s.downloadHostSoftwareArchive)
+	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: "/environments/{project}/releases", Permission: perm.PermReleaseRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "查询软件发布列表"}, s.listReleases)
+	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Response: ReleaseRecord{}, Method: "POST", Pattern: "/environments/{project}/releases", Permission: perm.PermReleaseExecute, Scope: httpx.ScopeApplication, EnvParam: "project", Summary: "发起软件发布", Request: ReleaseInput{}}, s.createRelease)
+	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Response: ReleaseRecord{}, Method: "GET", Pattern: "/environments/{project}/releases/{release}", Permission: perm.PermReleaseRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "获取软件发布详情"}, s.getRelease)
+	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Response: ReleaseRecord{}, NoRequestBody: true, Method: "POST", Pattern: "/environments/{project}/releases/{release}/cancel", Permission: perm.PermReleaseExecute, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "取消软件发布"}, s.cancelRelease)
+	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Response: ReleaseRecord{}, Method: "POST", Pattern: "/environments/{project}/releases/{release}/retry", Permission: perm.PermReleaseExecute, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "重试软件发布失败或已取消节点", Request: ReleaseActionConfirmRequest{}}, s.retryRelease)
+	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Response: ReleaseRecord{}, Method: "POST", Pattern: "/environments/{project}/releases/{release}/rollback", Permission: perm.PermReleaseRollback, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "回滚软件发布到上一安装版本", Request: ReleaseActionConfirmRequest{}}, s.rollbackRelease)
+	httpx.HandleAgentRoute(mux, "POST", agentproto.ReleaseClaimPath, s.claimReleaseTask)
+	httpx.HandleAgentRoute(mux, "POST", agentproto.HeartbeatPath, s.heartbeatReleaseAgent)
+	httpx.HandleAgentRoute(mux, "POST", agentproto.InventoryPath, s.RecordAgentInventory)
+	httpx.HandleAgentRoute(mux, "GET", agentproto.TaskPattern+agentproto.TaskArtifact, s.downloadReleaseArtifact)
+	httpx.HandleAgentRoute(mux, "POST", agentproto.TaskPattern+agentproto.TaskReport, s.reportReleaseTask)
 }
 
 const releaseColumns = `id,project_id,name,application,environment,artifact_id,artifact_name,artifact_version,
@@ -248,7 +248,7 @@ type ReleaseScanner interface{ Scan(...any) error }
 
 func readRelease(row ReleaseScanner) (ReleaseRecord, error) {
 	var x ReleaseRecord
-	x.Nodes, x.Events = []releaseNode{}, []releaseEvent{}
+	x.Nodes, x.Events = []ReleaseNode{}, []ReleaseEvent{}
 	err := row.Scan(&x.ID, &x.ProjectID, &x.Name, &x.Application, &x.Environment, &x.ArtifactID, &x.ArtifactName,
 		&x.ArtifactVersion, &x.ConfigVersionID, &x.Status, &x.Operation, &x.SourceReleaseID, &x.CancelRequested, &x.CreatedAt, &x.UpdatedAt, &x.PackageFormat, &x.MaxConcurrentDownloads, &x.MaxConcurrentInstalls)
 	return x, err
@@ -271,7 +271,7 @@ WHERE r.project_id=$1 AND t.release_id=ANY($2) ORDER BY t.queue_seq`, releases[0
 	defer rows.Close()
 	for rows.Next() {
 		var id string
-		var n releaseNode
+		var n ReleaseNode
 		if err := rows.Scan(&id, &n.ID, &n.NodeID, &n.NodeName, &n.Status, &n.Attempt, &n.Progress, &n.Message, &n.ResultUncertain, &n.UpdatedAt); err != nil {
 			return err
 		}
@@ -299,7 +299,7 @@ FROM (SELECT * FROM release_events WHERE release_id=$1 ORDER BY seq DESC LIMIT 5
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var e releaseEvent
+		var e ReleaseEvent
 		if err := rows.Scan(&e.Seq, &e.TaskID, &e.NodeID, &e.Kind, &e.Status, &e.Progress, &e.Message, &e.CreatedAt); err != nil {
 			return err
 		}
@@ -475,8 +475,8 @@ func NormalizeReleaseInput(input *ReleaseInput) error {
 	input.Environment = strings.TrimSpace(input.Environment)
 	input.ArtifactID = strings.TrimSpace(input.ArtifactID)
 	input.ConfigVersionID = strings.TrimSpace(input.ConfigVersionID)
-	if !ValidReleaseText(input.Name, 160) {
-		fe.Add("name", "请填写发布名称（不超过 160 字节，不含控制字符）")
+	if input.Name != "" && !ValidReleaseText(input.Name, 160) {
+		fe.Add("name", "发布名称不超过 160 字节，也不能含控制字符")
 	}
 	if !ApplicationSlug.MatchString(input.Application) {
 		fe.Add("application", "应用标识须以字母或数字开头，只含字母、数字、下划线和短横线，最长 64 个字符")
@@ -487,8 +487,8 @@ func NormalizeReleaseInput(input *ReleaseInput) error {
 	if !ValidReleaseText(input.ArtifactID, 128) {
 		fe.Add("artifactId", "请选择要发布的制品")
 	}
-	if !ValidReleaseText(input.ConfigVersionID, 128) {
-		fe.Add("configVersionId", "请选择配置版本")
+	if input.ConfigVersionID != "" && !ValidReleaseText(input.ConfigVersionID, 128) {
+		fe.Add("configVersionId", "配置版本编号无效")
 	}
 	// Blank entries and repeated nodes are dropped rather than rejected: selecting a node twice
 	// means the same thing as selecting it once.
@@ -616,7 +616,18 @@ func ReadReleasePayloadWithKey(ctx context.Context, tx *sql.Tx, project string, 
 			}
 		}
 	}
-	if envValid {
+	if envValid && input.ConfigVersionID == "" {
+		// R-10: no config version chosen -> keep the config of the latest successful
+		// release of this application in this environment.
+		err = tx.QueryRowContext(ctx, `SELECT config_version_id,config_content,config_sha256 FROM release_records
+ WHERE project_id=$1 AND application=$2 AND environment=$3 AND status='succeeded'
+ ORDER BY created_at DESC, id DESC LIMIT 1`, project, input.Application, input.Environment).Scan(&x.ConfigVersionID, &x.Config, &x.ConfigSHA256)
+		if errors.Is(err, sql.ErrNoRows) {
+			fe.Add("configVersionId", "这个应用在该环境还没有成功的发布，首次发布请选择配置版本")
+		} else if err != nil {
+			return x, err
+		}
+	} else if envValid {
 		var fileID, encoding string
 		var rawConfig []byte
 		err = store.WithEnvironmentTablesIfScoped(ctx, tx, project, func() error {
@@ -655,26 +666,36 @@ func ReadReleasePayloadWithKey(ctx context.Context, tx *sql.Tx, project string, 
 // names each of them with the reason instead of a single generic rejection.
 func ReadReleaseTargets(ctx context.Context, tx *sql.Tx, project, environment string, ids []string) ([]ReleaseTarget, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT n.id,n.name,n.environment,n.disabled_at IS NOT NULL,n.retired_at IS NOT NULL,
- EXISTS(SELECT 1 FROM cmdb_inventory_assets a WHERE a.project_id=$1 AND a.node_id=n.id AND a.retired_at IS NOT NULL)
+ EXISTS(SELECT 1 FROM cmdb_inventory_assets a WHERE a.project_id=$1 AND a.node_id=n.id AND a.retired_at IS NOT NULL),
+ COALESCE(n.host_asset_id,'')
  FROM node_agents n WHERE n.project_id=$1 AND n.id=ANY($2)`, project, pq.Array(ids))
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	type nodeState struct {
-		name, environment               string
+		name, environment, hostAsset    string
 		disabled, retired, assetRetired bool
+		maintenance                     bool
 	}
 	found := make(map[string]nodeState, len(ids))
 	for rows.Next() {
 		var id string
 		var st nodeState
-		if err := rows.Scan(&id, &st.name, &st.environment, &st.disabled, &st.retired, &st.assetRetired); err != nil {
+		if err := rows.Scan(&id, &st.name, &st.environment, &st.disabled, &st.retired, &st.assetRetired, &st.hostAsset); err != nil {
 			return nil, err
 		}
 		found[id] = st
 	}
 	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	// A-03: a node whose host asset is in maintenance is not sent new releases.
+	if err := markMaintenanceTargets(ctx, tx, project, found, func(st nodeState) string { return st.hostAsset },
+		func(id string) { st := found[id]; st.maintenance = true; found[id] = st }); err != nil {
 		return nil, err
 	}
 	targets := make([]ReleaseTarget, 0, len(ids))
@@ -692,6 +713,8 @@ func ReadReleaseTargets(ctx context.Context, tx *sql.Tx, project, environment st
 			reason = "已停用"
 		case st.retired || st.assetRetired:
 			reason = "已退役"
+		case st.maintenance:
+			reason = "主机维护中"
 		}
 		if reason != "" {
 			problems = append(problems, st.name+"（"+reason+"）")
@@ -709,7 +732,62 @@ func ReadReleaseTargets(ctx context.Context, tx *sql.Tx, project, environment st
 	return targets, nil
 }
 
+// markMaintenanceTargets looks up, in the environment's CMDB, which of the nodes
+// belong to a host asset whose lifecycle is maintenance, matched by the node's
+// host asset or by the host's linked node, and calls mark for each of them.
+func markMaintenanceTargets[T any](ctx context.Context, tx *sql.Tx, project string, nodes map[string]T, asset func(T) string, mark func(id string)) error {
+	if len(nodes) == 0 {
+		return nil
+	}
+	nodeIDs := make([]string, 0, len(nodes))
+	byAsset := map[string]string{}
+	for id, st := range nodes {
+		nodeIDs = append(nodeIDs, id)
+		if a := asset(st); a != "" {
+			byAsset[a] = id
+		}
+	}
+	assets := make([]string, 0, len(byAsset))
+	for a := range byAsset {
+		assets = append(assets, a)
+	}
+	return store.WithEnvironmentTablesIfScoped(ctx, tx, project, func() error {
+		var ok bool
+		if err := tx.QueryRowContext(ctx, `SELECT to_regclass('cmdb_instances') IS NOT NULL`).Scan(&ok); err != nil || !ok {
+			return err
+		}
+		rows, err := tx.QueryContext(ctx, `SELECT id, coalesce(payload->>'go_node_id','') FROM cmdb_instances
+ WHERE kind='cmdb_host_t' AND lower(coalesce(payload->>'lifecycle_status',''))='maintenance'
+   AND (id=ANY($1) OR payload->>'go_node_id'=ANY($2))`, pq.Array(assets), pq.Array(nodeIDs))
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var id, node string
+			if err := rows.Scan(&id, &node); err != nil {
+				return err
+			}
+			if n, ok := byAsset[id]; ok {
+				mark(n)
+			}
+			if _, ok := nodes[node]; ok && node != "" {
+				mark(node)
+			}
+		}
+		return rows.Err()
+	})
+}
+
 func (s *Service) InsertRelease(ctx context.Context, tx *sql.Tx, project, actor, key, fingerprint, operation, source string, input ReleaseInput, payload ReleasePayload, targets []ReleaseTarget) (string, error) {
+	if input.Name == "" {
+		// R-10: an unnamed release is called after what it installs.
+		input.Name = strings.TrimSpace(input.Application + " " + payload.ArtifactVersion)
+		for len(input.Name) > 160 {
+			_, size := utf8.DecodeLastRuneInString(input.Name)
+			input.Name = input.Name[:len(input.Name)-size]
+		}
+	}
 	if err := httpx.BindApplication(ctx, tx, project, input.Application); err != nil {
 		return "", err
 	}

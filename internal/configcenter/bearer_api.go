@@ -19,15 +19,15 @@ type BearerFetchScope struct {
 
 // BearerFetchAPI serves direct Bearer token config file downloads guarded by config.file:read (方案 7.4).
 type BearerFetchAPI struct {
-	Routes            *httpx.RouteRegistry
-	LegacyAPIV1Prefix string
-	ReadPermission    string
-	ProjectAuth       func(w http.ResponseWriter, r *http.Request, minRole string) (httpx.Actor, bool)
-	OpenEnvScope      func(ctx context.Context, project string) (BearerFetchScope, func(), error)
+	Routes *httpx.RouteRegistry
+
+	ReadPermission string
+	ProjectAuth    func(w http.ResponseWriter, r *http.Request, minRole string) (httpx.Actor, bool)
+	OpenEnvScope   func(ctx context.Context, project string) (BearerFetchScope, func(), error)
 }
 
 func (a BearerFetchAPI) RegisterRoutes(m *http.ServeMux) {
-	httpx.RegisterAPI(m, a.Routes, a.LegacyAPIV1Prefix, httpx.RouteSpec{
+	httpx.RegisterAPI(m, a.Routes, httpx.RouteSpec{
 		Method:     http.MethodGet,
 		Pattern:    "/environments/{project}/config-files/fetch",
 		Permission: a.ReadPermission,

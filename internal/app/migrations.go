@@ -26,6 +26,7 @@ import (
 
 	"hiops/internal/deploy/apicall"
 	"hiops/internal/deploy/contract"
+	"hiops/internal/deploy/hostaction"
 	"hiops/internal/deploy/runconfig"
 	"hiops/internal/deploy/stack"
 	"hiops/internal/environment"
@@ -272,6 +273,17 @@ func SchemaMigrations() []store.Migration {
 		{Version: 184, Name: "文件收集目录不限位置，根目录和一级目录也能登记", DDL: opscollect.DirectoryAnywhereSchema, PerEnvironment: false},
 		{Version: 185, Name: "平台通知渠道支持邮件（SMTP）方式", DDL: notification.SMTPSchema, PerEnvironment: false},
 		{Version: 186, Name: "定时批量部署暂停时记下原因", DDL: wire.SchedulePauseReasonSchema, PerEnvironment: true},
+		{Version: 187, Name: "迁移可无损确定的旧 fileOps 与 userOps 模板步骤为 5.15 具体步骤", DDL: hostaction.LegacyAggregateStepsSchema, PerEnvironment: true},
+		{Version: 188, Name: "定时任务可以取消：取消后不再触发、从列表移除，名称可再用", DDL: flow.ScheduleCancelSchema, PerEnvironment: false},
+		{Version: 189, Name: "清理没有产品或主机的推断存量台账", DDL: site.InferredCleanupSchema, PerEnvironment: false},
+		{Version: 190, Name: "环境可以删除：标记删除时间，数据保留，名称可再用", DDL: environment.SoftDeleteSchema, PerEnvironment: false},
+		{Version: 191, Name: "部署前预检可只检查一个交付工程涉及的服务", DDL: site.PrecheckScopeSchema, PerEnvironment: false},
+		{Version: 192, Name: "修改后的定时任务记下前身，防重叠也看前身还在跑的运行", DDL: flow.ScheduleLineageSchema, PerEnvironment: false},
+		{Version: 193, Name: "接口调用规则删除只打标记：记下删除时间和删除人，清掉凭据，名称可再用", DDL: apicall.APICallRuleSoftDeleteSchema, PerEnvironment: true},
+		{Version: 194, Name: "执行账号删除只打标记：记下删除时间和删除人，清掉凭据，名称可再用", DDL: jobsapi.SoftDeleteSchema, PerEnvironment: false},
+		{Version: 195, Name: "节点在线趋势按环境和分钟记录在线数与总数", DDL: observe.NodeTrendSchema, PerEnvironment: false},
+		{Version: 196, Name: "受管文件分发记录备份选择和逐机备份路径", DDL: saltjob.ManagedFileJobSchema, PerEnvironment: true},
+		{Version: 197, Name: "记录节点正常轮询时报告的构建标识和实际协议", DDL: release.AgentReportSchema, PerEnvironment: false},
 	}
 }
 

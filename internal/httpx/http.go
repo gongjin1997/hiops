@@ -17,7 +17,6 @@ import (
 
 const (
 	APIV1Prefix       = "/api/v1"
-	AgentAPIPrefix    = "/agent/v1"
 	SessionCookieName = "hiops_session"
 	CSRFCookieName    = "hiops_csrf"
 )
@@ -88,24 +87,9 @@ func ReadLimit(w http.ResponseWriter, r *http.Request, fallback, limitMax int) (
 	return n, true
 }
 
-// handleAPI mounts a canonical /api/v1 route and an optional compatibility prefix alias.
-// Unexported so every /api/v1 route must register via RegisterAPI or RegisterEnvAPI with
-// a declared RouteSpec (P5-01, 2026-12-09 审计建议 3).
-func handleAPI(m *http.ServeMux, legacyPrefix, method, suffix string, h http.HandlerFunc) {
-	m.HandleFunc(method+" "+APIV1Prefix+suffix, h)
-	if legacyPrefix != "" {
-		m.HandleFunc(method+" "+legacyPrefix+suffix, h)
-	}
-}
-
-// HandleAgentRoute registers a canonical /agent/v1 route and an optional legacy agent prefix alias.
-func HandleAgentRoute(m *http.ServeMux, legacyAgentPrefix, method, agentPath string, h http.HandlerFunc) {
+// HandleAgentRoute registers the current node protocol path only.
+func HandleAgentRoute(m *http.ServeMux, method, agentPath string, h http.HandlerFunc) {
 	m.HandleFunc(method+" "+agentPath, h)
-	if legacyAgentPrefix != "" {
-		if suffix, ok := strings.CutPrefix(agentPath, AgentAPIPrefix); ok {
-			m.HandleFunc(method+" "+legacyAgentPrefix+suffix, h)
-		}
-	}
 }
 
 type observationKey struct{}
@@ -166,7 +150,9 @@ func BindApplication(ctx context.Context, tx *sql.Tx, p, app string) error {
 
 // ChangeReason validates an audit/change rationale string.
 func ChangeReason(s string) bool {
-	return len(strings.TrimSpace(s)) >= 3 && len(s) <= 2400 && strings.IndexByte(s, 0) < 0
+	// F-13: a reason is optional everywhere. When given it is kept, so it only
+	// has to fit the column and carry no NUL byte.
+	return len(s) <= 2400 && strings.IndexByte(s, 0) < 0
 }
 
 // RespondReleaseError writes a standardized HTTP error for ReleaseError, sql.ErrNoRows, or production change gate errors.
@@ -229,52 +215,6 @@ func PortalText(in PortalInput, key string) string {
 		return fmt.Sprint(val)
 	}
 	return ""
-}
-
-// ReadPortalInput decodes a JSON object from r.Body with json.Number preservation.
-func ReadPortalInput(w http.ResponseWriter, r *http.Request) (PortalInput, bool) {
-	in := PortalInput{}
-	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 2<<20))
-	d.UseNumber()
-	if err := d.Decode(&in); err != nil || in == nil {
-		Fail(w, http.StatusBadRequest, "请求体格式错误")
-		return nil, false
-	}
-	return in, true
-}
-
-// PortalPaging extracts pageNum and pageSize query parameters.
-func PortalPaging(r *http.Request) (int64, int64, error) {
-	number, size := int64(1), int64(10)
-	for k, item := range map[string]*int64{"pageSize": &size, "pageNum": &number} {
-		if raw := r.URL.Query().Get(k); raw != "" {
-			v, err := strconv.ParseInt(raw, 10, 32)
-			if err != nil || v < 1 {
-				return 0, 0, &ReleaseError{Status: http.StatusBadRequest, Message: "分页参数错误"}
-			}
-			*item = v
-		}
-	}
-	return number, size, nil
-}
-
-// PortalBusinessResponse writes a portal status-envelope JSON response.
-func PortalBusinessResponse(w http.ResponseWriter, out any, err error) {
-	w.Header().Set("Cache-Control", "no-store")
-	if err == nil {
-		WriteJSON(w, http.StatusOK, out)
-		return
-	}
-	var app *ReleaseError
-	if errors.As(err, &app) {
-		WriteJSON(w, http.StatusOK, PortalInput{"status": "1001", "message": app.Error()})
-		return
-	}
-	if errors.Is(err, sql.ErrNoRows) {
-		WriteJSON(w, http.StatusOK, PortalInput{"status": "1001", "message": "记录不存在"})
-		return
-	}
-	InternalError(w, err)
 }
 
 // LongTransferTimeout is how long one file upload or download may take. The server's

@@ -98,7 +98,7 @@ func TestKittingSQLReadGatePostgres(t *testing.T) {
 	actor := httpx.Actor{ID: f.role[strings.LastIndex(f.role, "/")+1:]}
 	calls := 0
 	svc := deployapi.NewService(deployapi.Options{
-		Routes: httpx.NewRouteRegistry("", nil),
+		Routes: httpx.NewRouteRegistry(nil),
 		ProjectAuth: func(_ http.ResponseWriter, _ *http.Request, role string) (httpx.Actor, bool) {
 			if role != "operator" {
 				t.Fatal("role")

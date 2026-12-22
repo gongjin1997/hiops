@@ -109,16 +109,19 @@ export function useCatalog(s: Access, open: boolean, application?: string, targe
 }
 
 export async function verifyRelease(s: Access, body: ReleaseInput, file: Revision | undefined, selected: Artifact | undefined, signal: AbortSignal, previous?: Option[]) {
-  if (!s.create || !file || !selected || selected.id !== body.artifactId || !eligible(file, body.application, body.environment) ||
+  // 配置版本选填：不选时服务端沿用上次成功发布的配置，这里就不核对配置文件。
+  const config = body.configVersionId ? file : undefined;
+  if (!s.create || (body.configVersionId && (!file || !eligible(file, body.application, body.environment))) || !selected || selected.id !== body.artifactId ||
     !body.nodeIds.length || body.nodeIds.length > MAX_RELEASE_NODES || new Set(body.nodeIds).size !== body.nodeIds.length) throw new Error(L.invalid);
   const [options, versions, targets, currentFiles] = await Promise.all([
-    artifacts(s, signal), history(s, file, signal), nodes(s, body.environment, signal, body.application), configs(s, signal),
+    artifacts(s, signal), config ? history(s, config, signal) : Promise.resolve([]), nodes(s, body.environment, signal, body.application),
+    config ? configs(s, signal) : Promise.resolve([]),
   ]);
-  if (!currentFiles.some(r => r.id === file.id && r.name === file.name && sameOwner(file, r))) throw new Error(L.invalid);
+  if (config && !currentFiles.some(r => r.id === config.id && r.name === config.name && sameOwner(config, r))) throw new Error(L.invalid);
   if (previous && !stableNodes(body.nodeIds, previous, targets, selected.id)) throw new Error(T.stale);
   const artifact = options.find(a => a.id === body.artifactId);
   if (!artifact || artifact.packageFormat !== selected.packageFormat || artifact.sha256 !== selected.sha256 || artifact.size !== selected.size ||
-    !versions.some(v => v.versionId === body.configVersionId) || body.nodeIds.some(id => !targets.some(n => n.id === id)))
+    (config && !versions.some(v => v.versionId === body.configVersionId)) || body.nodeIds.some(id => !targets.some(n => n.id === id)))
     throw new Error(L.invalid);
   check(s, signal);
 }

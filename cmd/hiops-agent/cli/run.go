@@ -132,7 +132,9 @@ func RunWith(ctx context.Context, args []string, stdin io.Reader, stdout io.Writ
 	}
 
 	reportInventory := cfg.Agent.ReportInventory
+	build := readBuildMetadata()
 	options := agent.Options{
+		BuildVersion: build.Version, BuildRevision: build.ReportRevision,
 		Token:             sec.AgentToken,
 		AllowInsecureHTTP: cfg.Agent.AllowHTTP,
 		ReportInventory:   &reportInventory,

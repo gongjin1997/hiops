@@ -23,18 +23,13 @@ const settings = {
   applications: [{ slug: "orders", name: "订单" }, { slug: "legacy", name: "旧应用", archived: true }],
 };
 
-let files: typeof bound[] = [bound];
-let versions: typeof bound[] = [bound];
-
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
-  files = [bound];
-  versions = [bound];
 });
 
-function mount(reply: (body: Record<string, unknown>) => Response, initial = "/console/env/main/config/files") {
+function mount(reply: (body: Record<string, unknown>) => Response, initial = "/console/env/main/config/files", versions = [bound]) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
   client.setQueryData(authKeys.me, { user: { id: "u", subjectType: "user" } });
   client.setQueryData(envKeys.list, [{ id: "main", appId: "a" }]);
@@ -43,12 +38,12 @@ function mount(reply: (body: Record<string, unknown>) => Response, initial = "/c
   vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
     const path = new URL(url, "http://fixture.invalid").pathname;
     if (init.method === "GET") {
-      if (path === root + "/configs") return Response.json({ items: files });
+      if (path === root + "/configs") return Response.json({ items: [versions[0]] });
       if (path === root + "/settings") return Response.json(settings);
       if (path.startsWith(root + "/configs/")) return Response.json({ items: versions });
       return Response.json({}, { status: 404 });
     }
-    if (init.method === "POST" && path === root + "/configs") {
+    if ((init.method === "POST" && path === root + "/configs") || (init.method === "PUT" && path === root + "/configs/f1")) {
       const body = JSON.parse(String(init.body)) as Record<string, unknown>;
       posts.push(body);
       return reply(body);
@@ -120,9 +115,7 @@ it("没选文件时打开左栏第一个文件，内容直接铺满右栏，不�
 
 it("标题行的修订下拉切换旧修订：只读提示、对比当前、选回此修订；回到当前后才能编辑", async () => {
   const latest = { ...bound, version: 2, versionId: "r2", content: "a: 2\n" };
-  files = [latest];
-  versions = [latest, bound];
-  const { router } = mount(() => Response.json({}, { status: 400 }), "/console/env/main/config/files/f1");
+  const { router } = mount(() => Response.json({}, { status: 400 }), "/console/env/main/config/files/f1", [latest, bound]);
   expect((await screen.findByLabelText("orders.yaml", { selector: "pre" })).textContent).toBe("a: 2\n");
   expect(screen.getByRole("button", { name: F.edit })).toBeTruthy();
   fireEvent.mouseDown(screen.getByRole("combobox", { name: F.revisions }));
@@ -136,4 +129,62 @@ it("标题行的修订下拉切换旧修订：只读提示、对比当前、选�
   fireEvent.click(screen.getByRole("button", { name: F.backCurrent }));
   await waitFor(() => expect(router.state.location.search).toBe(""));
   expect(screen.getByRole("button", { name: F.edit })).toBeTruthy();
+});
+
+const fileUrl = "/console/env/main/config/files/f1";
+const v0 = { ...bound, versionId: "legacy-zero", version: 0, content: "legacy: true" };
+
+it("指定 V0 展示原正文，选回以当前修订提交，保留历史编号", async () => {
+  const { posts } = mount(() => Response.json({ ...bound, version: 2, versionId: "r2", content: v0.content }),
+    fileUrl + "?rev=0", [bound, v0]);
+  await screen.findByText(F.viewing(0));
+  expect(screen.getByLabelText(bound.name).textContent).toBe(v0.content);
+  fireEvent.click(screen.getByRole("button", { name: F.restore }));
+  fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: F.restore }));
+  await waitFor(() => expect(posts).toEqual([{ expectedVersion: 1, content: v0.content }]));
+});
+
+it("省略 rev 显示当前内容，相同正文不可重复恢复，无变化不能提交", async () => {
+  const { posts } = mount(() => Response.json({}), fileUrl, [bound, { ...v0, content: bound.content }]);
+  const edit = await screen.findByRole("button", { name: F.edit });
+  expect(screen.queryByText(F.viewing(0))).toBeNull();
+  expect(screen.queryByRole("button", { name: F.restore })).toBeNull();
+  // 切到内容相同的 V0：可以看，不能选回
+  fireEvent.mouseDown(screen.getByRole("combobox", { name: F.revisions }));
+  fireEvent.click(await screen.findByTitle(F.revision(0)));
+  await screen.findByText(F.viewing(0));
+  expect(screen.getByRole("button", { name: F.restore }).hasAttribute("disabled")).toBe(true);
+  expect(edit.isConnected).toBe(false);
+  fireEvent.click(screen.getByRole("button", { name: F.backCurrent }));
+  fireEvent.click(await screen.findByRole("button", { name: F.edit }));
+  expect(screen.getByRole("button", { name: F.save }).hasAttribute("disabled")).toBe(true);
+  expect(screen.queryByRole("combobox", { name: F.revisions })).toBeNull();
+  expect(posts).toHaveLength(0);
+});
+
+it("409 关闭差异对话框并保留草稿，明确选择新版后才用新编号保存", async () => {
+  const versions = [bound];
+  const later = { ...bound, version: 2, versionId: "r2", content: "other: 2" };
+  const { posts } = mount(() => {
+    if (versions.length === 1) {
+      versions.unshift(later);
+      return Response.json({ error: { message: "版本已变化" } }, { status: 409 });
+    }
+    return Response.json({ ...later, version: 3, versionId: "r3" });
+  }, fileUrl, versions);
+  fireEvent.click(await screen.findByRole("button", { name: F.edit }));
+  const draft = "a: draft";
+  fireEvent.change(screen.getByLabelText(bound.name), { target: { value: draft } });
+  const save = async () => {
+    fireEvent.click(screen.getByRole("button", { name: F.save }));
+    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: F.save }));
+  };
+  await save();
+  const rebase = await screen.findByRole("button", { name: F.rebaseLatest(2) });
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect((screen.getByLabelText(bound.name) as HTMLTextAreaElement).value).toBe(draft);
+  expect(posts).toEqual([{ expectedVersion: 1, content: draft }]);
+  fireEvent.click(rebase);
+  await save();
+  await waitFor(() => expect(posts[1]).toEqual({ expectedVersion: 2, content: draft }));
 });

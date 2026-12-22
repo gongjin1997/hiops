@@ -8,6 +8,7 @@ import { authKeys } from "@/lib/auth";
 import { envKeys } from "@/lib/env";
 import { Component as ReleaseRoutes } from "../../routes";
 import { DeployFields } from "../Fields";
+import type { ReleaseInput } from "../../api";
 import { MAX_RELEASE_NODES } from "../../nodeLimit";
 import { ConfirmProvider } from "@/foundation";
 import { useState } from "react";
@@ -276,6 +277,73 @@ describe("P5-24 G05 新版应用部署与发布管理页面嵌套 422 定位、�
     await waitFor(() => expect(document.activeElement).toBe(tplName));
   });
 
+  it("编排流程 R-08 带参数启动收到 bindings.deploy.nodeIds 422 时在步骤字段下标红、聚焦并保留草稿", async () => {
+    const writes: unknown[] = [];
+    mountRoutes("/console/env/lab/release/workflows", (pathname, body) => {
+      writes.push({ pathname, body });
+      return Response.json(
+        {
+          error: {
+            code: "VALIDATION_FAILED",
+            message: "目标主机已停用",
+            details: {
+              fields: [{ field: "bindings.deploy.nodeIds", message: "覆盖目标节点已停用" }],
+            },
+          },
+        },
+        { status: 422 },
+      );
+    });
+
+    await screen.findByText("发布编排模板");
+    fireEvent.click(screen.getByRole("button", { name: /更多/ }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "带参数启动" }));
+    const dialog = within(await screen.findByRole("dialog"));
+    const deployBox = await dialog.findByRole("group", { name: "deploy" });
+    await waitFor(() => expect(within(deployBox).getByRole("checkbox", { name: /覆盖.*节点/ })).toBeTruthy());
+    fireEvent.click(within(deployBox).getByRole("checkbox", { name: /覆盖.*节点/ }));
+
+    fireEvent.click(dialog.getByRole("button", { name: "启动运行" }));
+    expect(await within(deployBox).findByText("覆盖目标节点已停用")).toBeTruthy();
+    expect(writes).toHaveLength(1);
+    await waitFor(() => {
+      const nodeField = deployBox.querySelector('[data-field="nodeIds"]');
+      expect(nodeField?.contains(document.activeElement)).toBe(true);
+    });
+  });
+
+  it("编排模板编辑器拦截重复步骤标识、缺失前置步骤和循环依赖并聚焦出错字段", async () => {
+    const writes: unknown[] = [];
+    mountRoutes("/console/env/lab/release/workflows", (pathname, body) => {
+      writes.push({ pathname, body });
+      return Response.json({ id: "unexpected", revision: 1 }, { status: 201 });
+    });
+
+    fireEvent.click(await screen.findByRole("button", { name: "新建编排模板" }));
+    const dialog = within(await screen.findByRole("dialog"));
+    fireEvent.change(dialog.getByLabelText("模板名称"), { target: { value: "依赖校验模板" } });
+    fireEvent.click(dialog.getByRole("button", { name: "添加步骤" }));
+
+    // 1. 重复步骤标识：阻止提交并聚焦第二个冲突步骤
+    const keyInputs = dialog.getAllByLabelText("步骤标识") as HTMLInputElement[];
+    fireEvent.change(keyInputs[1], { target: { value: "step-1" } });
+    fireEvent.click(dialog.getByRole("button", { name: "保存" }));
+    expect(await dialog.findByText(/不能重复、缺失或引用自身/)).toBeTruthy();
+    expect(writes).toHaveLength(0);
+    await waitFor(() => expect(document.activeElement).toBe(keyInputs[1]));
+
+    // 2. 修正标识并构造环（step-1 -> step-2 -> step-1）：展示环检测错误且不提交
+    fireEvent.change(keyInputs[1], { target: { value: "step-2" } });
+    const afterCombos = dialog.getAllByRole("combobox", { name: "前置步骤" });
+    fireEvent.mouseDown(afterCombos[0]);
+    fireEvent.click((await screen.findAllByText("step-2")).at(-1)!);
+    fireEvent.mouseDown(afterCombos[1]);
+    fireEvent.click((await screen.findAllByText("step-1")).at(-1)!);
+    expect(await dialog.findByText(/步骤依赖存在循环/)).toBeTruthy();
+    fireEvent.click(dialog.getByRole("button", { name: "保存" }));
+    expect(writes).toHaveLength(0);
+  });
+
   it("DeployFields 节点上限对齐 MAX_RELEASE_NODES（1000），可突破旧 100 节点硬编码并选择第 101 台", async () => {
     expect(MAX_RELEASE_NODES).toBe(1000);
     const manyNodes = Array.from({ length: 101 }, (_, i) => ({
@@ -304,7 +372,7 @@ describe("P5-24 G05 新版应用部署与发布管理页面嵌套 422 定位、�
 
     let latestNodes: string[] = [];
     function Harness() {
-      const [val, setVal] = useState({
+      const [val, setVal] = useState<ReleaseInput>({
         name: "千节点校验",
         application: "app-demo",
         environment: "staging",

@@ -18,14 +18,14 @@ import (
 // starting state against this table under a FOR UPDATE row lock.
 var commandAllowedStatuses = map[string]map[string]bool{
 	"plan":   {StatusDraft: true, StatusPlanned: true},
-	"start":  {StatusPlanned: true, StatusApproved: true, StatusFailed: true, StatusStopped: true},
+	"start":  {StatusPlanned: true, StatusFailed: true, StatusStopped: true},
 	"retry":  {StatusFailed: true, StatusStopped: true, StatusPendingAcceptance: true},
-	"skip":   {StatusPlanned: true, StatusApproved: true, StatusStopped: true, StatusFailed: true, StatusPendingAcceptance: true},
-	"waive":  {StatusPlanned: true, StatusApproved: true, StatusStopped: true, StatusFailed: true, StatusVerifyFailed: true, StatusPendingAcceptance: true},
-	"verify": {StatusPlanned: true, StatusApproved: true, StatusPendingAcceptance: true, StatusVerifyFailed: true, StatusFailed: true, StatusStopped: true},
-	"cancel": {StatusDraft: true, StatusPlanned: true, StatusApproved: true, StatusStopped: true, StatusVerifyFailed: true, StatusPendingAcceptance: true, StatusFailed: true},
-	"accept": {StatusPendingAcceptance: true, StatusVerifyFailed: true, StatusPlanned: true, StatusApproved: true, StatusFailed: true},
-	"replan": {StatusPlanned: true, StatusApproved: true, StatusFailed: true, StatusStopped: true},
+	"skip":   {StatusPlanned: true, StatusStopped: true, StatusFailed: true, StatusPendingAcceptance: true},
+	"waive":  {StatusPlanned: true, StatusStopped: true, StatusFailed: true, StatusVerifyFailed: true, StatusPendingAcceptance: true},
+	"verify": {StatusPlanned: true, StatusPendingAcceptance: true, StatusVerifyFailed: true, StatusFailed: true, StatusStopped: true},
+	"cancel": {StatusDraft: true, StatusPlanned: true, StatusStopped: true, StatusVerifyFailed: true, StatusPendingAcceptance: true, StatusFailed: true},
+	"accept": {StatusPendingAcceptance: true, StatusVerifyFailed: true, StatusPlanned: true, StatusFailed: true},
+	"replan": {StatusPlanned: true, StatusFailed: true, StatusStopped: true},
 	"stop":   {StatusRunning: true, StatusVerifying: true},
 }
 
@@ -416,12 +416,42 @@ func applyStepEvaluation(node *StepNode, ec EvalContext) {
 	execDone := ec.Summary.RunningItems == 0 && ec.Summary.FailedItems == 0 && ec.Summary.UnconfirmedItems == 0 &&
 		(ec.Summary.ExecutableItems == 0 || ec.Summary.SucceededItems+ec.Summary.WaivedItems >= ec.Summary.ExecutableItems)
 	checksDone := ec.Summary.ChecksFailed == 0 && ec.Summary.ChecksPending == 0
-	if ec.Project.Scenario == ScenarioRollback && ec.Project.Status == StatusAccepted {
+	if ec.Project.Status == StatusAccepted {
 		node.Status, node.GateSatisfied = StepStatusDone, true
-		if ec.Summary.SucceededItems == 0 && node.Key != "scene_confirm" && node.Key != "accept" {
+		if ec.Project.Scenario == ScenarioRollback && ec.Summary.SucceededItems == 0 && node.Key != "scene_confirm" && node.Key != "accept" {
+			node.Status = StepStatusSkipped
+		} else if node.Key == "deploy_run" && ec.Summary.ExecutableItems == 0 && hasPlan {
 			node.Status = StepStatusSkipped
 		}
 		return
+	}
+	if ec.Project.Status == StatusAbandoned {
+		switch node.Key {
+		case "scene_confirm":
+			if hasPlan {
+				node.Status, node.GateSatisfied = StepStatusDone, true
+			} else {
+				node.Status, node.GateSatisfied, node.GateReason = StepStatusSkipped, false, "工程已放弃"
+			}
+			return
+		case "version_scripts":
+			if hasPlan {
+				node.Status, node.GateSatisfied = StepStatusDone, true
+			} else {
+				node.Status, node.GateSatisfied, node.GateReason = StepStatusSkipped, false, "工程已放弃"
+			}
+			return
+		case "site_plan_params", "precheck", "prepare":
+			if ec.Project.PlanFrozen {
+				node.Status, node.GateSatisfied = StepStatusDone, true
+			} else {
+				node.Status, node.GateSatisfied, node.GateReason = StepStatusSkipped, false, "工程已放弃"
+			}
+			return
+		case "accept":
+			node.Status, node.GateSatisfied, node.GateReason = StepStatusSkipped, false, "工程已放弃"
+			return
+		}
 	}
 
 	switch node.Key {
@@ -578,5 +608,10 @@ func applyStepEvaluation(node *StepNode, ec EvalContext) {
 				node.GateReason = ec.Summary.AcceptBlocker
 			}
 		}
+	}
+	if ec.Project.Status == StatusAbandoned && (node.Status == StepStatusPending || node.Status == StepStatusActive) {
+		node.Status = StepStatusSkipped
+		node.GateSatisfied = false
+		node.GateReason = "工程已放弃"
 	}
 }

@@ -10,6 +10,7 @@ import { formatActorName } from "@/lib/format";
 import { useAction } from "@/lib/query/action";
 import { executeKernelAction, opsKeys, useExecutionRun, type KernelRunTarget } from "../api";
 import { isRecordType, validRunId } from "@/lib/executions/links";
+import { labelOf } from "@/lib/status";
 import { CheckDetail, RecordDetail } from "./RecordDetail";
 import { collectionRows, isCollection } from "../collection";
 import { CollectionResults } from "../CollectionResults";
@@ -76,6 +77,20 @@ function KernelDetail({ env, id }: { env: string; id: string }) {
   const missing = collecting && ["succeeded", "succeeded_with_warnings"].includes(run.status) &&
     (!rows.length || rows.some(row => !row.file));
   const needsHuman = run.status === "unconfirmed" || run.status === "manual_intervention";
+  const actionable = (r: KernelRunTarget) => canControl && (r.status === "unconfirmed" || r.status === "manual_intervention");
+  // 没有可用的按钮时不给卡片头传内容，否则会空出一条标题栏。
+  const controls = canControl ? [
+    running && (
+      <Button key="cancel" danger loading={act.isPending} onClick={() => setModal({ action: "cancel", label: D.actions.cancel })}>
+        {D.actions.cancel}
+      </Button>
+    ),
+    !collecting && (run.status === "failed" || run.status === "cancelled" || needsHuman) && (
+      <Button key="retry" type="primary" loading={act.isPending} onClick={() => void act.mutateAsync({ action: "retry" })}>
+        {D.actions.retry}
+      </Button>
+    ),
+  ].filter(Boolean) : [];
 
   return (
     <>
@@ -85,7 +100,7 @@ function KernelDetail({ env, id }: { env: string; id: string }) {
           meta={missing ? <StatusDot tone="warning">{T.incomplete}</StatusDot>
             : <Status domain="execution" value={run.status} />}
           facts={[
-            { label: D.facts.kind, value: <Tag>{run.kind}</Tag> },
+            { label: D.facts.kind, value: <Tag>{labelOf(msg.ops.execType, run.kind, "ops.execType")}</Tag> },
             { label: D.facts.actor, value: <Person name={formatActorName(run.actor)} /> },
             { label: D.facts.createdAt, value: <Time value={run.createdAt} /> },
             { label: D.facts.finishedAt, value: <Time value={run.finishedAt} /> },
@@ -94,22 +109,7 @@ function KernelDetail({ env, id }: { env: string; id: string }) {
       >
         <Panel
           variant="plain"
-          extra={
-            canControl ? (
-              <Flex gap={8} wrap align="center">
-                {running && (
-                  <Button danger loading={act.isPending} onClick={() => setModal({ action: "cancel", label: D.actions.cancel })}>
-                    {D.actions.cancel}
-                  </Button>
-                )}
-                {!collecting && (run.status === "failed" || run.status === "cancelled" || needsHuman) && (
-                  <Button type="primary" loading={act.isPending} onClick={() => void act.mutateAsync({ action: "retry" })}>
-                    {D.actions.retry}
-                  </Button>
-                )}
-              </Flex>
-            ) : undefined
-          }
+          extra={controls.length ? <Flex gap={8} wrap align="center">{controls}</Flex> : undefined}
         >
           <Flex vertical gap={20}>
             {!collecting && needsHuman && <Notice type="warning">{D.unconfirmedHint}</Notice>}
@@ -129,7 +129,7 @@ function KernelDetail({ env, id }: { env: string; id: string }) {
             ) : (run.steps ?? []).map((st) => {
               const targetCols: Column<KernelRunTarget>[] = [
                 { key: "tgt", title: D.targetCols.target, render: (_, r) => <Mono>{r.targetKey}</Mono> },
-                { key: "kind", title: D.targetCols.kind, width: 100, render: (_, r) => <Tag>{r.targetKind}</Tag> },
+                { key: "kind", title: D.targetCols.kind, width: 100, render: (_, r) => <Tag>{labelOf(D.targetKinds, r.targetKind, "ops.targetKind")}</Tag> },
                 {
                   key: "st",
                   title: D.targetCols.status,
@@ -138,36 +138,33 @@ function KernelDetail({ env, id }: { env: string; id: string }) {
                 },
                 { key: "att", title: D.targetCols.attempts, width: 88, align: "right", render: (_, r) => `${r.attemptCount}/${r.maxAttempts}` },
                 { key: "msg", title: D.targetCols.message, dataIndex: "errorMessage", ellipsis: true, render: (v) => (v ? String(v) : msg.common.empty) },
+              ];
+              // 操作列只在这一步有待核对的目标时出现，否则把宽度留给“说明”（DESIGN.md 10.2 第 3 条）。
+              if ((st.targets ?? []).some(actionable)) targetCols.push(
                 {
                   key: "ops",
                   title: msg.ops.runs.cols.actions,
                   width: 240,
                   render: (_, r) => (
                     <RowActions
-                      actions={[
-                        canControl && (r.status === "unconfirmed" || r.status === "manual_intervention")
-                          ? { key: "rec", label: D.actions.reconcile, onClick: () => void act.mutateAsync({ action: "reconcile", targetId: r.id, stepId: st.id }) }
-                          : false,
-                        canControl && (r.status === "unconfirmed" || r.status === "manual_intervention")
-                          ? {
-                              key: "ok",
-                              label: D.actions.confirmSucceeded,
-                              onClick: () => setModal({ action: "confirm-succeeded", label: D.actions.confirmSucceeded, targetId: r.id, stepId: st.id }),
-                            }
-                          : false,
-                        canControl && (r.status === "unconfirmed" || r.status === "manual_intervention")
-                          ? {
-                              key: "ab",
-                              label: D.actions.abandon,
-                              danger: true,
-                              onClick: () => setModal({ action: "abandon", label: D.actions.abandon, targetId: r.id, stepId: st.id }),
-                            }
-                          : false,
-                      ]}
+                      actions={actionable(r) ? [
+                        { key: "rec", label: D.actions.reconcile, onClick: () => void act.mutateAsync({ action: "reconcile", targetId: r.id, stepId: st.id }) },
+                        {
+                          key: "ok",
+                          label: D.actions.confirmSucceeded,
+                          onClick: () => setModal({ action: "confirm-succeeded", label: D.actions.confirmSucceeded, targetId: r.id, stepId: st.id }),
+                        },
+                        {
+                          key: "ab",
+                          label: D.actions.abandon,
+                          danger: true,
+                          onClick: () => setModal({ action: "abandon", label: D.actions.abandon, targetId: r.id, stepId: st.id }),
+                        },
+                      ] : []}
                     />
                   ),
                 },
-              ];
+              );
 
               return (
                 <Flex vertical key={st.id} gap={8}>
@@ -193,7 +190,7 @@ function KernelDetail({ env, id }: { env: string; id: string }) {
         label={D.rationaleLabel}
         submitText={modal?.label ?? msg.common.ok}
         danger={modal?.action === "cancel" || modal?.action === "abandon"}
-        min={1}
+        optional
         submitting={act.isPending}
         onClose={() => setModal(null)}
         onSubmit={(text) => modal && act.mutateAsync({ action: modal.action, targetId: modal.targetId, stepId: modal.stepId, text })}

@@ -1,5 +1,5 @@
 import { useQuery, type QueryClient } from "@tanstack/react-query";
-import { readCandidates } from "@/components/EnvironmentCandidate/api";
+import { boundCaller, callerOptions, type CallerBinding } from "../caller";
 import { authKeys, type Me, type Navigation } from "@/lib/auth";
 import { api, type Query } from "@/lib/request/client";
 import { envApi } from "@/lib/env";
@@ -34,8 +34,9 @@ export async function verify(s: Session, signal: AbortSignal) {
 }
 
 export async function readRules(s: Session, signal: AbortSignal, query?: Query) {
-  const result = await api.get<{ items: GatewayRule[]; total: number }>(envApi(s.env, "/gateway/rules"),
+  const result = await api.get<CallerBinding & { items: GatewayRule[]; total: number }>(envApi(s.env, "/gateway/rules"),
     { query, signal, expectedStatus: 200, get skipAuthRedirect() { return signal.aborted; } });
+  if (result?.envId !== undefined && result.envId !== s.env) throw new Error(L.invalid);
   validate(result);
   result.items.forEach(row => labels(row.tags));
   return result;
@@ -48,20 +49,9 @@ export function useRuleList(s: Session) {
 
 export async function applications(s: Session, signal: AbortSignal) {
   if (!s.apps || !s.write) throw new Error(L.revoked);
-  const options = new Map<string, { value: string; label: string; disabled: boolean }>();
-  const seen = new Set<string>();
-  let cursor = "";
-  do {
-    if (seen.has(cursor) || signal.aborted) throw new Error(L.unavailable);
-    seen.add(cursor);
-    const page = await readCandidates(s.env, "application", "", cursor, signal);
-    for (const app of page.items) {
-      if (!app.id || options.has(app.id)) throw new Error(L.unavailable);
-      options.set(app.id, { value: app.id, label: app.name === app.id ? app.id : `${app.name} (${app.id})`, disabled: !!app.disabled });
-    }
-    cursor = page.nextCursor || "";
-  } while (cursor);
-  return [...options.values()];
+  const caller = boundCaller(s.env, await readRules(s, signal));
+  if (!caller) throw new Error(L.unavailable);
+  return callerOptions(caller);
 }
 
 export function submit(s: Session, body: ReturnType<typeof payload>, signal: AbortSignal) {

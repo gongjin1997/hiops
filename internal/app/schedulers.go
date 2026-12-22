@@ -90,7 +90,9 @@ func (c *envDirectoryCache) list(ctx context.Context) []string {
 }
 
 func (s *Server) initializedEnvironmentIDs(ctx context.Context) ([]string, error) {
-	rows, err := s.DB.QueryContext(ctx, "SELECT environment_id FROM env_storages ORDER BY environment_id")
+	// Deleted environments (P6-15) get no more background work; their data stays as it is.
+	rows, err := s.DB.QueryContext(ctx, `SELECT s.environment_id FROM env_storages s
+ JOIN env_environments e ON e.id=s.environment_id AND e.deleted_at IS NULL ORDER BY s.environment_id`)
 	if err != nil {
 		return nil, err
 	}
@@ -172,7 +174,7 @@ func (s *Server) SchedulerRunnerWithOwner(owner string) *scheduler.Runner {
 		ListEnvs:       dir.list,
 		OpenEnvDB:      openEnvDB,
 		RunEngineering: runOnEnv((*Server).ProcessEngineering),
-		RunTemplates:   runOnEnv((*Server).ProcessEngineeringTemplates),
+
 		RunCheckTask: func(ctx context.Context, task *scheduler.Task) error {
 			target, err := s.targetEnvironment(ctx, task.Env)
 			if err != nil {
@@ -185,11 +187,6 @@ func (s *Server) SchedulerRunnerWithOwner(owner string) *scheduler.Runner {
 		ListEnvs:   dir.list,
 		OpenEnvDB:  openEnvDB,
 		RunPackage: runOnEnv((*Server).processPackageWork),
-	}))
-	logReg("parameter", parameter.RegisterScheduledTasks(r, parameter.ScheduledTasksDeps{
-		ListEnvs:       dir.list,
-		OpenEnvDB:      openEnvDB,
-		RunParamImport: runOnEnv((*Server).ProcessParameterImports),
 	}))
 	logReg("saltjob", saltjob.RegisterScheduledTasks(r, saltjob.ScheduledTasksDeps{
 		ListEnvs:      dir.list,
@@ -417,11 +414,13 @@ func (s *Server) RunEnvironmentQueues(ctx context.Context, queues ...Environment
 }
 
 func (s *Server) registerSchedulerRoutes(m *http.ServeMux) {
-	s.registerDeclared(m, httpx.RouteSpec{
+	httpx.RegisterAPI(m, s.routes, httpx.RouteSpec{
 		Method:  "GET",
 		Pattern: "/system/scheduler/status", Summary: "查询调度器运行状态",
-		Permission: perm.PermSystemIntegrationRead,
-		Scope:      httpx.ScopePlatform,
+		Permission:  perm.PermSystemIntegrationRead,
+		Scope:       httpx.ScopePlatform,
+		OperationID: "getSystemSchedulerStatus",
+		Response:    scheduler.StatusReport{},
 	}, s.handleSchedulerStatus)
 }
 

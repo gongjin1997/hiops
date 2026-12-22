@@ -1,7 +1,7 @@
 // 运维作业分组 API 与 React Query 封装（直连 /api/v1/environments/{env}/{ops/*,executions*,artifacts*}）。
 import { useQuery } from "@tanstack/react-query";
-import type { AccountCandidateListResponse } from "@/api/schema";
-import { api, apiUrl, enc, itemsOf, newIdempotencyKey } from "@/lib/request/client";
+import type { AccountCandidateListResponse, ExecutionAccountView } from "@/api/schema";
+import { api, apiUrl, enc, itemsOf } from "@/lib/request/client";
 import { msg } from "@/i18n";
 import { ApiError, isApiError } from "@/lib/request/errors";
 import { envApi } from "@/lib/env";
@@ -62,24 +62,21 @@ export interface KernelRun {
 export const dispatchOpsFile = (
   env: string,
   body: { name?: string; hosts: string[]; path: string; content: string; executeUser?: string; group?: string; mode?: number; confirmEnvironment?: string },
-) => api.post<KernelRun>(envApi(env, "/ops/file-dispatch"), body, { idempotencyKey: newIdempotencyKey() });
+) => api.post<KernelRun>(envApi(env, "/ops/file-dispatch"), body, { idempotent: true });
 
 export const collectOpsFile = (
   env: string,
   body: { name?: string; hosts: string[]; path: string; confirmEnvironment?: string },
   signal: AbortSignal,
-) => api.post<KernelRun>(envApi(env, "/ops/file-collect"), body, { signal, idempotencyKey: newIdempotencyKey() });
+) => api.post<KernelRun>(envApi(env, "/ops/file-collect"), body, { signal, idempotent: true });
 
 export const collectionPath = (env: string, run: string, target: string) =>
   envApi(env, `/ops/file-collect/${enc(run)}/targets/${enc(target)}/download`);
 
-export const getCollectedFile = (env: string, run: string, target: string, signal: AbortSignal) =>
-  api.get<Blob>(collectionPath(env, run, target), { signal, responseType: "blob", headers: { Accept: "application/octet-stream" } });
-
 export const executeOpsCommand = (
   env: string,
   body: { name?: string; hosts: string[]; scriptName: string; scriptDigest: string; scriptType: string; executeUser?: string; timeout?: number; confirmEnvironment?: string },
-) => api.post<KernelRun>(envApi(env, "/ops/commands"), body, { idempotencyKey: newIdempotencyKey() });
+) => api.post<KernelRun>(envApi(env, "/ops/commands"), body, { idempotent: true });
 
 // ───────────── 统一执行记录与内核控制 ─────────────
 
@@ -162,7 +159,7 @@ export const executeKernelAction = (
   id: string,
   action: "cancel" | "retry" | "reconcile" | "confirm-succeeded" | "abandon",
   body: { targetId?: string; stepId?: string; rationale?: string } = {},
-) => api.post<unknown>(envApi(env, `/executions/${enc(id)}/actions/${action}`), body, { idempotencyKey: newIdempotencyKey() });
+) => api.post<unknown>(envApi(env, `/executions/${enc(id)}/actions/${action}`), body, { idempotent: true });
 
 // ───────────── 脚本仓库 ─────────────
 
@@ -202,16 +199,6 @@ export interface ScriptPrecheckResult {
   actionHint?: string;
   missingNodes?: string[];
 }
-
-export const useOpsScripts = (env: string) =>
-  useQuery({
-    queryKey: opsKeys.scripts(env),
-    queryFn: () => api.get<{ items: OpsScript[] }>(envApi(env, "/ops/scripts")),
-    select: (d) => itemsOf(d),
-  });
-
-export const saveOpsScript = (env: string, id: string | undefined, body: OpsScriptInput) =>
-  id ? api.put<OpsScript>(envApi(env, `/ops/scripts/${enc(id)}`), body) : api.post<OpsScript>(envApi(env, "/ops/scripts"), body);
 
 export const revokeOpsScript = (env: string, id: string, comment = "") =>
   api.post<OpsScript>(envApi(env, `/ops/scripts/${enc(id)}/actions/revoke`), { comment });
@@ -256,15 +243,37 @@ export function readAccountCandidates(env: string, q: string, cursor: string, si
   });
 }
 
-export interface ExecutionAccount {
-  id: string;
-  envId: string;
-  name: string;
-  username: string;
-  authKind: "os_user" | "password" | "ssh_key" | string;
-  hasSecret: boolean;
-  description?: string;
-  updatedAt: string;
+export type ExecutionAccount = Required<Pick<ExecutionAccountView,
+  "id" | "envId" | "name" | "username" | "authKind" | "hasSecret" | "updatedAt">> & Pick<ExecutionAccountView, "description">;
+
+// 管理列表、按号详情共用脱敏投影。凭据及未声明字段均不得进入查询缓存。
+function accountView(row: ExecutionAccountView, env: string): ExecutionAccount {
+  if (!row || typeof row.id !== "string" || !row.id.trim() || row.envId !== env ||
+    typeof row.name !== "string" || typeof row.username !== "string" || typeof row.authKind !== "string" ||
+    typeof row.hasSecret !== "boolean" || "secret" in row || "secret_enc" in row || "secretEnc" in row ||
+    typeof row.updatedAt !== "string" || (row.description !== undefined && typeof row.description !== "string"))
+    throw new Error(msg.ops.accountChoice.failed);
+  const { id, envId, name, username, authKind, hasSecret, description, updatedAt } = row;
+  return { id, envId, name, username, authKind, hasSecret, description, updatedAt };
+}
+
+export function useExecutionAccount(env: string, scope: string, id: string) {
+  return useQuery({
+    queryKey: [...opsKeys.accounts(env), "detail", scope, id],
+    gcTime: 0, staleTime: 0, retry: false,
+    queryFn: async ({ signal }) => {
+      const record = await api.get<ExecutionAccountView>(envApi(env, "/ops/accounts/" + enc(id)), {
+        signal, expectedStatus: 200, get skipAuthRedirect() { return signal.aborted; },
+      }).catch(error => {
+        const status = isApiError(error) ? error.status : 0;
+        throw new ApiError(status, status === 404 ? msg.ops.accounts.gone :
+          status === 401 || status === 403 ? msg.ops.accountChoice.denied : msg.ops.accountChoice.failed);
+      });
+      const account = accountView(record, env);
+      if (account.id !== id) throw new Error(msg.ops.accountChoice.failed);
+      return account;
+    },
+  });
 }
 
 type AccountPage = { items: ExecutionAccount[]; total: number; page: number; pageSize: number };
@@ -295,13 +304,10 @@ export function useExecutionAccountPage(env: string, scope: string, page: number
         throw new Error(fail);
       const ids = new Set<string>();
       const items = data.items.map(row => {
-        if (!row || typeof row.id !== "string" || !row.id.trim() || ids.has(row.id) || row.envId !== env ||
-          typeof row.name !== "string" || typeof row.username !== "string" || typeof row.authKind !== "string" ||
-          typeof row.hasSecret !== "boolean" || "secret" in row || typeof row.updatedAt !== "string" ||
-          (row.description !== undefined && typeof row.description !== "string")) throw new Error(fail);
-        ids.add(row.id);
-        const { id, envId, name, username, authKind, hasSecret, description, updatedAt } = row;
-        return { id, envId, name, username, authKind, hasSecret, description, updatedAt };
+        const account = accountView(row, env);
+        if (ids.has(account.id)) throw new Error(fail);
+        ids.add(account.id);
+        return account;
       });
       return { items, page, pageSize, total: data.total };
     },
@@ -311,6 +317,6 @@ export function useExecutionAccountPage(env: string, scope: string, page: number
 export const createExecutionAccount = (
   env: string,
   body: { name: string; username: string; authKind: string; secret?: string; description?: string },
-) => api.post<ExecutionAccount>(envApi(env, "/ops/accounts"), body, { idempotencyKey: newIdempotencyKey() });
+) => api.post<ExecutionAccount>(envApi(env, "/ops/accounts"), body, { idempotent: true });
 
 export const deleteExecutionAccount = (env: string, id: string) => api.delete<unknown>(envApi(env, `/ops/accounts/${enc(id)}`));

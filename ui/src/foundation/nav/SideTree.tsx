@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import { Button, Dropdown, Spin } from "antd";
 import { ChevronDown, ChevronRight, MoreHorizontal, Plus } from "lucide-react";
 import { msg } from "@/i18n";
@@ -6,6 +7,125 @@ import { actionMenuItems, type RowActionDef } from "../table/RowActions";
 import { SearchInput } from "../toolbar/Toolbar";
 import side from "./sideList.module.css";
 import s from "./sideTree.module.css";
+
+/** 树节点项级“更多”菜单：对齐 SideList / RowActions 的键盘可达与 Esc 回焦同一触发按钮（DESIGN.md 5.9、8.8）。 */
+function TreeActionMenu({ label, items, tabIndex, onOpen }: {
+  label: string;
+  items: ReturnType<typeof actionMenuItems>;
+  tabIndex: number;
+  onOpen: (open: boolean) => void;
+}) {
+  const id = useId();
+  const trigger = useRef<HTMLButtonElement>(null);
+  const escFrame = useRef<number | undefined>(undefined);
+  const [open, setOpen] = useState(false);
+
+  const cancelEscFrame = () => {
+    if (escFrame.current !== undefined) {
+      window.cancelAnimationFrame(escFrame.current);
+      escFrame.current = undefined;
+    }
+  };
+
+  useEffect(() => cancelEscFrame, []);
+
+  function move(menu: HTMLElement, key: string) {
+    const enabled = Array.from(menu.querySelectorAll<HTMLElement>('[role="menuitem"]:not([aria-disabled="true"])'));
+    if (!enabled.length || (key !== "ArrowDown" && key !== "ArrowUp")) {
+      menu.focus({ preventScroll: true });
+      return;
+    }
+    const current = enabled.findIndex((item) => item === document.activeElement);
+    const down = key === "ArrowDown";
+    const next = current < 0
+      ? (down ? 0 : enabled.length - 1)
+      : (current + (down ? 1 : -1) + enabled.length) % enabled.length;
+    enabled[next].focus({ preventScroll: true });
+  }
+
+  function keys(e: KeyboardEvent<HTMLElement>) {
+    if (e.nativeEvent.isComposing || e.altKey || e.ctrlKey || e.metaKey) return;
+    const arrow = e.key === "ArrowDown" || e.key === "ArrowUp";
+    const activate = e.key === "Enter" || e.key === " ";
+    if (open && e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      e.nativeEvent.stopPropagation?.();
+      cancelEscFrame();
+      trigger.current?.focus({ preventScroll: true });
+      setOpen(false);
+      onOpen(false);
+      escFrame.current = window.requestAnimationFrame(() => {
+        escFrame.current = undefined;
+        const menu = document.getElementById(id);
+        if (menu?.contains(document.activeElement)) {
+          trigger.current?.focus({ preventScroll: true });
+        }
+      });
+    } else if (activate && e.repeat) {
+      e.preventDefault();
+      e.stopPropagation();
+    } else if (!open && e.currentTarget === trigger.current && (arrow || activate)) {
+      e.preventDefault();
+      e.stopPropagation();
+      cancelEscFrame();
+      flushSync(() => {
+        setOpen(true);
+        onOpen(true);
+      });
+      const menu = document.getElementById(id);
+      if (menu && document.activeElement === trigger.current) move(menu, e.key);
+    } else if (open && arrow) {
+      e.preventDefault();
+      e.stopPropagation();
+      const menu = document.getElementById(id);
+      if (menu) move(menu, e.key);
+    }
+  }
+
+  return (
+    <Dropdown
+      open={open}
+      onOpenChange={(next) => {
+        if (next) cancelEscFrame();
+        setOpen(next);
+        onOpen(next);
+      }}
+      menu={{
+        items,
+        id,
+        tabIndex: -1,
+        "aria-label": label,
+        onKeyDownCapture: keys,
+        onClick: ({ domEvent }) => {
+          if (domEvent.type !== "keydown") return;
+          domEvent.preventDefault();
+          if (document.getElementById(id)?.contains(document.activeElement)) {
+            trigger.current?.focus({ preventScroll: true });
+          }
+        },
+      }}
+      classNames={{ menu: side.menu }}
+      trigger={["click"]}
+      placement="bottomRight"
+    >
+      <button
+        type="button"
+        ref={trigger}
+        className={s.more}
+        tabIndex={tabIndex}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-controls={open ? id : undefined}
+        aria-label={label}
+        onClick={(e) => e.stopPropagation()}
+        onKeyDown={keys}
+      >
+        <MoreHorizontal size={16} aria-hidden />
+      </button>
+    </Dropdown>
+  );
+}
 
 export interface TreeItem {
   key: string;
@@ -173,14 +293,14 @@ export function SideTree({ root, label, placeholder, head, selected, onSelect, m
             </span>
             <span className={s.label}>{node.label}</span>
             {node.count !== undefined && <span className={s.count}>{node.count}</span>}
-            {!!actions.length && <Dropdown menu={{ items: actions }} trigger={["click"]} placement="bottomRight" autoFocus
-              onOpenChange={open => setMenuKey(prev => open ? node.key : prev === node.key ? undefined : prev)}>
-              <button type="button" className={s.more} tabIndex={active ? 0 : -1}
-                aria-haspopup="menu" aria-expanded={menuKey === node.key}
-                aria-label={msg.common.moreOf(node.label)} onClick={e => e.stopPropagation()}>
-                <MoreHorizontal size={16} aria-hidden />
-              </button>
-            </Dropdown>}
+            {!!actions.length && (
+              <TreeActionMenu
+                items={actions}
+                label={msg.common.moreOf(node.label)}
+                tabIndex={active ? 0 : -1}
+                onOpen={(open) => setMenuKey((prev) => (open ? node.key : prev === node.key ? undefined : prev))}
+              />
+            )}
           </div>;
         })}
       </div>

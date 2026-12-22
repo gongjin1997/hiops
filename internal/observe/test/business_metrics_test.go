@@ -110,6 +110,20 @@ VALUES('proj-ov-1',$1,'首页交付记录','sample-erp','deploy','1.1.0','runnin
 	if len(sysRep.EnvironmentQueueBreakdown) == 0 {
 		t.Fatalf("expected environmentQueueBreakdown populated, got empty")
 	}
+	// P6-15：环境列表按环境标识取每行的运行情况，返回顺序固定，本环境的计数与环境接口一致。
+	var mine *observe.EnvQueueBreakdown
+	for i, b := range sysRep.EnvironmentQueueBreakdown {
+		if i > 0 && sysRep.EnvironmentQueueBreakdown[i-1].EnvID >= b.EnvID {
+			t.Fatalf("environmentQueueBreakdown not sorted by envId: %+v", sysRep.EnvironmentQueueBreakdown)
+		}
+		if b.EnvID == envID {
+			mine = &sysRep.EnvironmentQueueBreakdown[i]
+		}
+	}
+	if mine == nil || mine.PendingExecutions != 1 || mine.RunningExecutions != 1 || mine.UnconfirmedCount != 1 ||
+		mine.ManualInterventionCount != 1 || mine.FailedPrecheckCount != 1 || mine.MaxPendingWaitSeconds < 30 {
+		t.Fatalf("unexpected breakdown for %s: %+v", envID, mine)
+	}
 
 	// 3. Environment overview embeds business metrics + recentDeliveries.
 	resp, raw = doReq(t, h, http.MethodGet, fmt.Sprintf("/api/v1/environments/%s/overview", envID), nil)

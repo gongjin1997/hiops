@@ -58,7 +58,7 @@ func TestCMDBDomainG01ContractsAndTitlesOffline(t *testing.T) {
 	}{
 		"POST /environments/{project}/inventory/commands": {
 			schema:   "CMDBInventoryCommandRequest",
-			required: []string{"action", "reason"},
+			required: []string{"action"},
 		},
 		"POST /environments/{project}/region-rules/reclassify/preview": {
 			schema:   "CMDBRegionReclassifyRequest",
@@ -67,14 +67,6 @@ func TestCMDBDomainG01ContractsAndTitlesOffline(t *testing.T) {
 		"POST /environments/{project}/region-rules/reclassify/apply": {
 			schema:   "CMDBRegionReclassifyRequest",
 			optional: true,
-		},
-		"POST /environments/{project}/cmdb/system-accounts": {
-			schema:   "CMDBSystemAccountRequest",
-			required: []string{"username"},
-		},
-		"PUT /environments/{project}/cmdb/system-accounts/{id}": {
-			schema:   "CMDBSystemAccountRequest",
-			required: []string{"username"},
 		},
 	}
 
@@ -87,7 +79,7 @@ func TestCMDBDomainG01ContractsAndTitlesOffline(t *testing.T) {
 	}
 
 	// Ensure no duplicate package-prefixed schemas were emitted for shared POST/PUT structs.
-	for _, dupName := range []string{"CatalogCMDBSystemAccountRequest", "CatalogCMDBRegionReclassifyRequest"} {
+	for _, dupName := range []string{"CatalogCMDBRegionReclassifyRequest"} {
 		if _, dup := doc.Components.Schemas[dupName]; dup {
 			t.Fatalf("unexpected duplicate schema %s", dupName)
 		}
@@ -113,10 +105,6 @@ func TestCMDBDomainG01ContractsAndTitlesOffline(t *testing.T) {
 		{"GET", "/environments/{project}/hosts/{hostId}/requests"},
 		{"POST", "/environments/{project}/hosts/{hostId}/requests"},
 		{"POST", "/environments/{project}/hosts/{hostId}/requests/{requestId}/return"},
-		{"GET", "/environments/{project}/cmdb/system-accounts"},
-		{"POST", "/environments/{project}/cmdb/system-accounts"},
-		{"PUT", "/environments/{project}/cmdb/system-accounts/{id}"},
-		{"DELETE", "/environments/{project}/cmdb/system-accounts/{id}"},
 	}
 
 	for _, rt := range cmdbRoutes {
@@ -147,10 +135,16 @@ func TestCMDBDomainG01ContractsAndTitlesOffline(t *testing.T) {
 		}
 	}
 
-	// Verify writeOnly on CMDBSystemAccountRequest.password.
-	acctProps := doc.Components.Schemas["CMDBSystemAccountRequest"].(map[string]any)["properties"].(map[string]any)
-	if wo, _ := acctProps["password"].(map[string]any)["writeOnly"].(bool); !wo {
-		t.Fatalf("CMDBSystemAccountRequest.password must declare writeOnly=true")
+	// 资产系统账号 4 条接口和“运维作业 › 执行账号”重复，已删除：文档里不再有这组路径和请求结构。
+	for _, path := range []string{"/environments/{project}/cmdb/system-accounts", "/environments/{project}/cmdb/system-accounts/{id}"} {
+		if _, ok := doc.Paths[path]; ok {
+			t.Fatalf("removed path %s still in OpenAPI", path)
+		}
+	}
+	for _, name := range []string{"CMDBSystemAccount", "CMDBSystemAccountRequest"} {
+		if _, ok := doc.Components.Schemas[name]; ok {
+			t.Fatalf("removed schema %s still in OpenAPI", name)
+		}
 	}
 
 	// Verify nested CMDBInventoryField schema is domain-prefixed with Chinese labels.
@@ -168,8 +162,8 @@ func TestCMDBDomainG01ContractsAndTitlesOffline(t *testing.T) {
 	}
 }
 
-func TestCMDBSystemAccountAndInventoryCommandG05Synthetic(t *testing.T) {
-	reg := httpx.NewRouteRegistry("", nil)
+func TestCMDBInventoryCommandG05Synthetic(t *testing.T) {
+	reg := httpx.NewRouteRegistry(nil)
 	mux := http.NewServeMux()
 	allowOp := func(w http.ResponseWriter, r *http.Request, _ string) (httpx.Actor, bool) {
 		return httpx.Actor{ID: "synthetic-op", Username: "synthetic-op", Role: "operator"}, true
@@ -222,19 +216,22 @@ func TestCMDBSystemAccountAndInventoryCommandG05Synthetic(t *testing.T) {
 		}
 	}
 
-	assertField(http.MethodPost, "/api/v1/environments/env-synth/cmdb/system-accounts", catalog.CMDBSystemAccountRequest{
-		Username: "   ",
-		Password: "synthetic-placeholder-not-real",
-	}, "username")
-	assertField(http.MethodPut, "/api/v1/environments/env-synth/cmdb/system-accounts/acct-1", catalog.CMDBSystemAccountRequest{
-		Username: "",
-	}, "username")
+	for _, rt := range [][2]string{{http.MethodGet, "/api/v1/environments/env-synth/cmdb/system-accounts"},
+		{http.MethodPost, "/api/v1/environments/env-synth/cmdb/system-accounts"},
+		{http.MethodPut, "/api/v1/environments/env-synth/cmdb/system-accounts/acct-1"},
+		{http.MethodDelete, "/api/v1/environments/env-synth/cmdb/system-accounts/acct-1"}} {
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, httptest.NewRequest(rt[0], rt[1], strings.NewReader(`{"username":"ops"}`)))
+		if w.Code != http.StatusNotFound && w.Code != http.StatusMethodNotAllowed {
+			t.Fatalf("removed %s %s status = %d", rt[0], rt[1], w.Code)
+		}
+	}
 	assertField(http.MethodPost, "/api/v1/environments/env-synth/inventory/commands", cmdb.CMDBInventoryCommandRequest{
 		Action: "unknown.action",
 		Reason: "synthetic-reason",
 	}, "action")
 	assertField(http.MethodPost, "/api/v1/environments/env-synth/inventory/commands", cmdb.CMDBInventoryCommandRequest{
 		Action: "asset.create",
-		Reason: "",
+		Reason: "含\x00空字符",
 	}, "reason")
 }

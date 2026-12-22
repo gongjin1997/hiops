@@ -11,10 +11,10 @@ import { formatTime } from "@/lib/format";
 import { useAction } from "@/lib/query/action";
 import { api, enc } from "@/lib/request/client";
 import { isApiError } from "@/lib/request/errors";
-import { ParameterValue } from "../sections/ParameterFields";
+import { StackParameterRow, ValueHint } from "../sections/ParameterFields";
+import { ConnectionChoice } from "../sections/StepCandidates";
 import { parameterError, paramKind, stackValues, type Override } from "../parameters";
 import P from "../parameterMessages.json";
-import styles from "../sections/parameters.module.css";
 import { appsKeys, createStack, type DeployStack, type StepTypeDescriptor } from "../api";
 import { authKeys, useNavigation, type Me } from "@/lib/auth";
 import { skipToken, useQuery } from "@tanstack/react-query";
@@ -108,6 +108,16 @@ function StackForm({ env, app, scope, permissions }: { env: string; app: string;
   const registry = stepTypes.isFetchedAfterMount && !stepTypes.error ? stepTypes.data : undefined;
   const typeOf = useMemo(() => new Map((registry ?? []).map(d => [d.type, d])), [registry]);
   const steps = template?.steps ?? [];
+  const connectionParams = useMemo(() => {
+    const keys = new Set<string>();
+    for (const st of template?.steps ?? []) {
+      if (st.type !== "sqlTool" || st.disable) continue;
+      const raw = typeof st.config?.connectionRef === "string" ? st.config.connectionRef.trim() : "";
+      const m = /^\$\{([A-Za-z_][A-Za-z0-9_.-]{0,127})\}$/.exec(raw);
+      if (m) keys.add(m[1]);
+    }
+    return keys;
+  }, [template?.steps]);
   const operations = steps.some(st => hostAction(st.type) && !st.disable);
   const empty = !steps.some(st => !st.disable);
   const unknown = !hasCommon(steps) && missingConditions(steps, registry);
@@ -402,7 +412,6 @@ function StackForm({ env, app, scope, permissions }: { env: string; app: string;
             {missingRequired.length > 0 && !sources.loading && !sources.blocked && <Notice type="warning">{C.missingParams(missingRequired.length)}</Notice>}
             {onlyMissing && !visibleRows.length && <Notice>{P.noneMissing}</Notice>}
             {visibleRows.map(({ param, value, override, missing }) => {
-              const label = param.label || param.key;
               const server = errors.find(e => e.field === "parameters." + param.key)?.message;
               const source = sources.preview?.items.get(param.key);
               const previewError = sources.fields.includes("parameters." + param.key) ? S.field : source?.issue;
@@ -417,24 +426,14 @@ function StackForm({ env, app, scope, permissions }: { env: string; app: string;
                 });
               };
               return (
-                <div className={styles.stackRow} role="group" aria-label={param.key} key={param.key}
-                  onFocus={() => setEditingKey(param.key)}
-                  onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setEditingKey(undefined); }}>
-                  <Field label={<span className={styles.paramLabel}>
-                    {label}
-                    {param.label && param.label !== param.key && <Hint>{param.key}</Hint>}
-                    {sources.enabled ? <Hint>{override ? S.manual : sourceName(source)}</Hint> :
-                      (!missing || paramKind(param) !== "bool") && <Hint>{override === "" && param.defaultValue ? P.clearOverride :
-                      missing ? P.unset : override === undefined ? P.default : P.override}</Hint>}
-                  </span>} required={param.required} error={error}>
-                    <Flex gap={8} align="center">
-                      <ParameterValue env={env} param={param} label={label} value={value} error={!!error} onChange={change} />
-                      {override !== undefined && <Button type="link" className={styles.reset}
-                        onClick={() => change()}>{sources.enabled ? S.clear : param.defaultValue ? msg.common.restoreDefault : P.reset}</Button>}
-                    </Flex>
-                    {param.description && <Hint>{param.description}</Hint>}
-                  </Field>
-                </div>
+                <StackParameterRow key={param.key} env={env} param={param} value={value} error={error} onChange={change}
+                  onFocusChange={inside => setEditingKey(inside ? param.key : undefined)}
+                  hints={sources.enabled ? <Hint>{override ? S.manual : sourceName(source)}</Hint> :
+                    <ValueHint param={param} override={override} missing={missing} />}
+                  control={connectionParams.has(param.key) && paramKind(param) === "string" && !param.sensitive
+                    ? <ConnectionChoice env={env} value={value ?? ""} onSelect={next => change(next)} /> : undefined}
+                  reset={override !== undefined ? { onClick: () => change(),
+                    label: sources.enabled ? S.clear : param.defaultValue ? msg.common.restoreDefault : P.reset } : undefined} />
               );
             })}
           </div>

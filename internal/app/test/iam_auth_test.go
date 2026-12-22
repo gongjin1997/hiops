@@ -14,6 +14,7 @@ import (
 	"fmt"
 	_ "github.com/lib/pq"
 	"golang.org/x/crypto/bcrypt"
+	"hiops/internal/testkit/previoushttp"
 
 	"hiops/internal/app"
 	"hiops/internal/httpx"
@@ -1135,7 +1136,7 @@ func TestSampleProjectRequiresLocalAccount(t *testing.T) {
 	}
 	h := s.Handler(http.NotFoundHandler())
 	var bootstrap map[string]any
-	identityRequest(t, h, "GET", httpx.LegacyPrefix+"/api/v1/bootstrap", nil, nil, 200, &bootstrap)
+	identityRequest(t, h, "GET", httpx.APIV1Prefix+"/bootstrap", nil, nil, 200, &bootstrap)
 	if bootstrap["user"] != nil || bootstrap["version"] == "" {
 		t.Fatalf("unexpected anonymous bootstrap: %v", bootstrap)
 	}
@@ -1154,11 +1155,11 @@ func TestSampleProjectRequiresLocalAccount(t *testing.T) {
 			t.Fatalf("retired endpoint issued a cookie: %s", retired.path)
 		}
 	}
-	identityRequest(t, h, "GET", httpx.LegacyPrefix+"/api/v1/environments/main/nodes", nil, nil, 401, nil)
-	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/api/v1/login", map[string]string{"username": "demo", "password": password}, nil, 401, nil)
-	login := identityRequest(t, h, "POST", httpx.LegacyPrefix+"/api/v1/login", map[string]string{"username": "admin", "password": password}, nil, 200, nil)
-	identityRequest(t, h, "GET", httpx.LegacyPrefix+"/api/v1/environments/main/nodes", nil, login.Result().Cookies()[0], 200, nil)
-	identityRequest(t, h, "GET", httpx.LegacyPrefix+"/api/v1/environments/demo/nodes", nil, login.Result().Cookies()[0], 404, nil)
+	identityRequest(t, h, "GET", httpx.APIV1Prefix+"/environments/main/nodes", nil, nil, 401, nil)
+	identityRequest(t, h, "POST", httpx.APIV1Prefix+"/login", map[string]string{"username": "demo", "password": password}, nil, 401, nil)
+	login := identityRequest(t, h, "POST", httpx.APIV1Prefix+"/login", map[string]string{"username": "admin", "password": password}, nil, 200, nil)
+	identityRequest(t, h, "GET", httpx.APIV1Prefix+"/environments/main/nodes", nil, login.Result().Cookies()[0], 200, nil)
+	identityRequest(t, h, "GET", httpx.APIV1Prefix+"/environments/demo/nodes", nil, login.Result().Cookies()[0], 404, nil)
 	var actorCount, demoCount, nodeCount int
 	err = db.QueryRow("SELECT (SELECT count(*) FROM iam_users WHERE id='demo-user'), (SELECT count(*) FROM env_environments WHERE id='demo' OR name='演示环境'), (SELECT count(*) FROM node_agents WHERE id='demo-local')").
 		Scan(&actorCount, &demoCount, &nodeCount)
@@ -1228,7 +1229,7 @@ func TestLegacyIdentityMigration(t *testing.T) {
 	}
 	h := s.Handler(http.NotFoundHandler())
 	for _, token := range []string{"old-admin-token", "old-external-token", "old-demo-token"} {
-		identityRequest(t, h, "GET", httpx.LegacyPrefix+"/api/v1/session", nil, &http.Cookie{Name: sessionCookieName, Value: token}, 401, nil)
+		identityRequest(t, h, "GET", httpx.APIV1Prefix+"/session", nil, &http.Cookie{Name: sessionCookieName, Value: token}, 401, nil)
 	}
 	for _, table := range []string{"iam_sessions", "iam_oidc_states", "iam_account_credentials"} {
 		var count int
@@ -1254,7 +1255,7 @@ func TestLegacyIdentityMigration(t *testing.T) {
 	}
 	login := func(username, password string) *http.Cookie {
 		t.Helper()
-		r := identityRequest(t, h, "POST", httpx.LegacyPrefix+"/api/v1/login", map[string]string{"username": username, "password": password}, nil, 200, nil)
+		r := identityRequest(t, h, "POST", httpx.APIV1Prefix+"/login", map[string]string{"username": username, "password": password}, nil, 200, nil)
 		cookies := r.Result().Cookies()
 		if len(cookies) != 2 || cookies[0].Name != sessionCookieName || !cookies[0].Secure || !cookies[0].HttpOnly ||
 			cookies[1].Name != httpx.CSRFCookieName || !cookies[1].Secure || cookies[1].HttpOnly {
@@ -1263,9 +1264,9 @@ func TestLegacyIdentityMigration(t *testing.T) {
 		return cookies[0]
 	}
 	admin := login("admin", adminPass)
-	identityRequest(t, h, "GET", httpx.LegacyPrefix+"/api/v1/session", nil, &http.Cookie{Name: "relay_session", Value: admin.Value}, 401, nil)
+	identityRequest(t, h, "GET", httpx.APIV1Prefix+"/session", nil, &http.Cookie{Name: "relay_session", Value: admin.Value}, 401, nil)
 	var credential accountCredential
-	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/api/v1/accounts/external-actor/credential", nil, admin, 200, &credential)
+	identityRequest(t, h, "POST", httpx.APIV1Prefix+"/accounts/external-actor/credential", nil, admin, 200, &credential)
 	if credential.Account.ID != "external-actor" || credential.Account.CredentialType != "local" || credential.Account.Status != "active" || credential.TemporaryPassword == "" {
 		t.Fatalf("unexpected recovery account: %+v", credential.Account)
 	}
@@ -1273,7 +1274,7 @@ func TestLegacyIdentityMigration(t *testing.T) {
 	setFirstPassword(t, h, "sso-old-account", credential.TemporaryPassword, password)
 	local := login("sso-old-account", password)
 	var projects []environmentView
-	identityRequest(t, h, "GET", httpx.LegacyPrefix+"/api/v1/environments", nil, local, 200, &projects)
+	identityRequest(t, h, "GET", httpx.APIV1Prefix+"/environments", nil, local, 200, &projects)
 	if len(projects) != 1 || projects[0].ID != "main" || projects[0].Role != "operator" {
 		t.Fatalf("recovered account lost its project role: %+v", projects)
 	}
@@ -1282,7 +1283,94 @@ func TestLegacyIdentityMigration(t *testing.T) {
 		t.Fatal(err)
 	}
 	h = s.Handler(http.NotFoundHandler())
-	identityRequest(t, h, "GET", httpx.LegacyPrefix+"/api/v1/session", nil, local, 200, nil)
+	identityRequest(t, h, "GET", httpx.APIV1Prefix+"/session", nil, local, 200, nil)
+}
+
+func TestSystemMemberLevelRecoveryPostgres(t *testing.T) {
+	s, h := projectionServer(t, Options{})
+	admin := loginProjectionUser(t, h, "admin")
+	env := createProjectionEnvironment(t, h, admin, "成员级别验收")
+	target := grantProjectionUser(t, h, admin, env, "level-member", "viewer")
+	manager := grantProjectionUser(t, h, admin, env, "level-manager", "admin")
+	editor := loginProjectionUser(t, h, manager.Username)
+	user := loginProjectionUser(t, h, target.Username)
+	members := "/api/v1/system/environments/" + env + "/members"
+	path := members + "/" + target.ID
+	const catalog = "/api/v1/system/permissions"
+	var guide iam.PermissionCatalog
+	identityRequest(t, h, "GET", catalog, nil, admin, 200, &guide)
+	identityRequest(t, h, "GET", catalog, nil, editor, 403, nil)
+	if len(guide.Items) == 0 {
+		t.Fatal("missing level guide")
+	}
+	check := func(level string) {
+		t.Helper()
+		var got struct {
+			Level                               string
+			EnvPermissions, PlatformPermissions []string
+		}
+		identityRequest(t, h, "GET", "/api/v1/me/permissions?environment="+env, nil, user, 200, &got)
+		if got.Level != level || len(got.PlatformPermissions) != 0 {
+			t.Fatalf("wanted %q, got %q", level, got.Level)
+		}
+		order := map[string]int{"read": 1, "operate": 2, "manage": 3}
+		for _, p := range guide.Items {
+			if p.ScopeType != perm.ScopeEnvironment {
+				continue
+			}
+			expected := order[p.Level] > 0 && order[p.Level] <= order[level]
+			if slices.Contains(got.EnvPermissions, p.Code) != expected {
+				t.Fatalf("guide mismatch for %s at %q", p.Code, level)
+			}
+		}
+		status := 404
+		if level == "manage" {
+			status = 200
+		}
+		identityRequest(t, h, "GET", members, nil, user, status, nil)
+		identityRequest(t, h, "GET", catalog, nil, user, 403, nil)
+		var saved []environmentMember
+		identityRequest(t, h, "GET", members, nil, editor, 200, &saved)
+		found := slices.IndexFunc(saved, func(m environmentMember) bool { return m.ID == target.ID })
+		if (found >= 0) != (level != "") || found >= 0 && saved[found].Level != level {
+			t.Fatalf("member list mismatch for %q", level)
+		}
+	}
+	set := func(level string) {
+		t.Helper()
+		var saved environmentMember
+		identityRequest(t, h, "PUT", path, map[string]string{"level": level}, editor, 200, &saved)
+		if saved.ID != target.ID || saved.Level != level {
+			t.Fatal("wrong member or level returned")
+		}
+		check(level)
+	}
+	check("read")
+	set("operate")
+	// An interrupted write must not change the persisted level or leave a success event.
+	req := httptest.NewRequest("PUT", path, strings.NewReader(`{"level":"man`))
+	req.Header.Set("Content-Type", "application/json")
+	req.AddCookie(editor)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("interrupted write returned %d", rec.Code)
+	}
+	check("operate")
+	set("manage")
+	identityRequest(t, h, "PUT", path, map[string]string{"level": "read"}, user, 409, nil)
+	check("manage")
+	set("read")
+	identityRequest(t, h, "DELETE", path, nil, editor, 200, nil)
+	check("")
+	set("operate")
+	set("operate")
+	user = loginProjectionUser(t, h, target.Username)
+	check("operate")
+	var changes int
+	if err := s.DB.QueryRowContext(t.Context(), `SELECT count(*) FROM audit_env_events WHERE project_id=$1 AND actor_id=$2 AND action IN ('environment.member.set','environment.member.remove')`, env, manager.ID).Scan(&changes); err != nil || changes != 5 {
+		t.Fatalf("expected five effective changes, got %d (%v)", changes, err)
+	}
 }
 
 func TestProjectMembershipAndSessions(t *testing.T) {
@@ -1322,7 +1410,7 @@ func TestProjectMembershipAndSessions(t *testing.T) {
 	do := func(c *http.Client, method, path string, body any, want int) map[string]any {
 		t.Helper()
 		raw, _ := json.Marshal(body)
-		req, _ := http.NewRequest(method, srv.URL+httpx.LegacyPrefix+"/api/v1"+path, bytes.NewReader(raw))
+		req, _ := http.NewRequest(method, srv.URL+httpx.APIV1Prefix+path, bytes.NewReader(raw))
 		attachTestCSRF(c, req)
 		res, e := c.Do(req)
 		if e != nil {
@@ -1371,7 +1459,7 @@ func TestProjectMembershipAndSessions(t *testing.T) {
 	do(c, "GET", "/environments/main/configs", nil, 401)
 	do(b, "POST", "/login", map[string]string{"username": "reader", "password": "reader-test-1298374"}, 200)
 	do(c, "POST", "/login", map[string]string{"username": "reader", "password": "reader-test-1298374"}, 200)
-	do(b, "POST", "/account/password", map[string]string{"current": "reader-test-1298374", "new": "Reader-Next-Pass-01"}, 200)
+	do(b, "POST", "/me/password", map[string]string{"current": "reader-test-1298374", "new": "Reader-Next-Pass-01"}, 200)
 	do(c, "GET", "/environments/main/configs", nil, 401)
 	do(b, "POST", "/login", map[string]string{"username": "reader", "password": "reader-test-1298374"}, 401)
 	do(b, "POST", "/login", map[string]string{"username": "reader", "password": "Reader-Next-Pass-01"}, 200)
@@ -1421,7 +1509,7 @@ func TestNativeAccountLifecycle(t *testing.T) {
 		}
 	}
 	login := func(user, password string) *httptest.ResponseRecorder {
-		return do("POST", httpx.LegacyPrefix+"/api/v1/login", map[string]string{"username": user, "password": password}, nil)
+		return do("POST", httpx.APIV1Prefix+"/login", map[string]string{"username": user, "password": password}, nil)
 	}
 	cookieOf := func(w *httptest.ResponseRecorder) *http.Cookie {
 		t.Helper()
@@ -1452,12 +1540,16 @@ func TestNativeAccountLifecycle(t *testing.T) {
 			t.Fatalf("old login accepted: %s", p)
 		}
 	}
-	read(do("GET", httpx.LegacyPrefix+"/api/v1/accounts", nil, nil), 401, nil)
-	read(do("GET", httpx.LegacyPrefix+"/api/v1/ui/header/user", nil, nil), 401, nil)
-	var profile map[string]any
-	read(do("GET", httpx.LegacyPrefix+"/api/v1/ui/header/user", nil, admin), 200, &profile)
-	if profile["userId"] != "initial-admin" {
-		t.Fatal(profile["userId"])
+	read(do("GET", httpx.APIV1Prefix+"/accounts", nil, nil), 401, nil)
+	read(do("GET", httpx.LegacyPrefix+"/api/v1/ui/header/user", nil, nil), 404, nil)
+	read(do("GET", httpx.LegacyPrefix+"/api/v1/ui/header/user", nil, admin), 404, nil)
+	read(do("GET", "/api/v1/me", nil, nil), 401, nil)
+	var profile struct {
+		User httpx.Actor `json:"user"`
+	}
+	read(do("GET", "/api/v1/me", nil, admin), 200, &profile)
+	if profile.User.ID != "initial-admin" {
+		t.Fatal(profile.User.ID)
 	}
 	type credentialResult struct {
 		Account           nativeAccount
@@ -1465,8 +1557,8 @@ func TestNativeAccountLifecycle(t *testing.T) {
 		ExpiresAt         time.Time
 	}
 	var first, next credentialResult
-	read(do("POST", httpx.LegacyPrefix+"/api/v1/accounts", map[string]any{"name": "部署人员", "username": "deployer"}, admin), 201, &first)
-	path := httpx.LegacyPrefix + "/api/v1/accounts/" + first.Account.ID
+	read(do("POST", httpx.APIV1Prefix+"/accounts", map[string]any{"name": "部署人员", "username": "deployer"}, admin), 201, &first)
+	path := httpx.APIV1Prefix + "/accounts/" + first.Account.ID
 	read(do("POST", path+"/credential", nil, admin), 200, &next)
 	if next.TemporaryPassword == "" || next.TemporaryPassword == first.TemporaryPassword || !iam.ValidPasswordPolicy(next.TemporaryPassword) {
 		t.Fatal("new credential")
@@ -1498,7 +1590,7 @@ func TestNativeAccountLifecycle(t *testing.T) {
 		wg.Add(1)
 		go func(c *http.Cookie) {
 			defer wg.Done()
-			ch <- do("POST", httpx.LegacyPrefix+"/api/v1/me/password", map[string]string{"current": next.TemporaryPassword, "new": password}, c).Code
+			ch <- do("POST", httpx.APIV1Prefix+"/me/password", map[string]string{"current": next.TemporaryPassword, "new": password}, c).Code
 		}(c)
 	}
 	wg.Wait()
@@ -1514,13 +1606,13 @@ func TestNativeAccountLifecycle(t *testing.T) {
 	read(l, 200, nil)
 	user := cookieOf(l)
 	var projects []any
-	read(do("GET", httpx.LegacyPrefix+"/api/v1/environments", nil, user), 200, &projects)
+	read(do("GET", httpx.APIV1Prefix+"/environments", nil, user), 200, &projects)
 	if len(projects) != 0 {
 		t.Fatal("automatic project grant")
 	}
-	read(do("GET", httpx.LegacyPrefix+"/api/v1/accounts", nil, user), 403, nil)
+	read(do("GET", httpx.APIV1Prefix+"/accounts", nil, user), 403, nil)
 	read(do("PATCH", path, map[string]bool{"enabled": false}, admin), 200, nil)
-	read(do("GET", httpx.LegacyPrefix+"/api/v1/session", nil, user), 401, nil)
+	read(do("GET", httpx.APIV1Prefix+"/session", nil, user), 401, nil)
 	read(login("deployer", password), 401, nil)
 	read(do("POST", path+"/credential", nil, admin), 409, nil)
 	read(do("PATCH", path, map[string]bool{"enabled": true}, admin), 200, nil)
@@ -1528,13 +1620,13 @@ func TestNativeAccountLifecycle(t *testing.T) {
 	read(l, 200, nil)
 	var reset credentialResult
 	read(do("POST", path+"/credential", nil, admin), 200, &reset)
-	read(do("GET", httpx.LegacyPrefix+"/api/v1/session", nil, cookieOf(l)), 401, nil)
+	read(do("GET", httpx.APIV1Prefix+"/session", nil, cookieOf(l)), 401, nil)
 	read(login("deployer", password), 401, nil)
 	l = login("deployer", reset.TemporaryPassword)
 	read(l, 200, nil)
-	read(do("POST", httpx.LegacyPrefix+"/api/v1/me/password", map[string]string{"current": reset.TemporaryPassword, "new": "DeployEnv-93!" + strings.Repeat("部署环境", 19)}, cookieOf(l)), 200, nil)
-	read(do("PATCH", httpx.LegacyPrefix+"/api/v1/accounts/initial-admin", map[string]bool{"enabled": false}, admin), 409, nil)
-	read(do("PATCH", httpx.LegacyPrefix+"/api/v1/accounts/initial-admin", map[string]bool{"isAdmin": false}, admin), 409, nil)
+	read(do("POST", httpx.APIV1Prefix+"/me/password", map[string]string{"current": reset.TemporaryPassword, "new": "DeployEnv-93!" + strings.Repeat("部署环境", 19)}, cookieOf(l)), 200, nil)
+	read(do("PATCH", httpx.APIV1Prefix+"/accounts/initial-admin", map[string]bool{"enabled": false}, admin), 409, nil)
+	read(do("PATCH", httpx.APIV1Prefix+"/accounts/initial-admin", map[string]bool{"isAdmin": false}, admin), 409, nil)
 	var events int
 	if e := db.QueryRow("SELECT count(*) FROM audit_platform_logs WHERE resource_id=$1 AND (action LIKE 'account.%' OR action LIKE 'credential.%')", first.Account.ID).Scan(&events); e != nil || events < 7 {
 		t.Fatal("account audit", events)
@@ -2098,52 +2190,35 @@ func TestIAMRoutePermissionMatrix(t *testing.T) {
 		}
 	}
 
-	// 2b. Verify declared legacy write/read routes obey the exact same Z3 level matrix.
-	legacySpecs := s.RegisteredLegacyRoutes()
-	if len(legacySpecs) < 4 {
-		t.Fatalf("expected declared legacy routes, got %d", len(legacySpecs))
-	}
-	for _, spec := range legacySpecs {
-		target := substituteMatrixPath(spec.Pattern)
+	// Verify the retired read/write surface cannot be revived by any role.
+	for _, method := range []string{"GET", "POST", "PUT", "DELETE"} {
 		for _, a := range actors {
-			if a.bearer != "" {
-				continue
-			}
-			wantAllow := expectedMatrixAllow(spec, a.isPlatformAdmin, a.memberLevel, a.hasMember, a.authenticated)
-			var body []byte
-			if spec.Method == http.MethodPost || spec.Method == http.MethodPut || spec.Method == http.MethodPatch {
-				body = []byte(`{}`)
-			} else if spec.Method == http.MethodDelete {
-				body = []byte(`[]`)
-			}
-			req := httptest.NewRequest(spec.Method, target, bytes.NewReader(body))
-			if body != nil {
-				req.Header.Set("Content-Type", "application/json")
-			}
+			req := httptest.NewRequest(method, ops.BasicPrefix+"/script", nil)
 			if a.cookie != nil {
 				req.AddCookie(a.cookie)
 			}
+			if a.bearer != "" {
+				req.Header.Set("Authorization", "Bearer "+a.bearer)
+			}
 			rec := httptest.NewRecorder()
 			h.ServeHTTP(rec, req)
-			code := rec.Code
-			if !wantAllow {
-				if !a.authenticated {
-					if code != http.StatusUnauthorized {
-						t.Errorf("LEGACY MATRIX DENY (anonymous) %s %s: got %d, want 401 (body=%s)", spec.Method, spec.Pattern, code, rec.Body.String())
-					}
-					continue
-				}
-				if code != http.StatusForbidden && code != http.StatusNotFound {
-					t.Errorf("LEGACY MATRIX DENY (%s) %s %s: got %d, want 403/404 (body=%s)", a.label, spec.Method, spec.Pattern, code, rec.Body.String())
-				}
-				continue
-			}
-			if code == http.StatusUnauthorized || code == http.StatusForbidden || code >= 500 {
-				t.Errorf("LEGACY MATRIX ALLOW (%s) %s %s: got %d (body=%s)", a.label, spec.Method, spec.Pattern, code, rec.Body.String())
+			if rec.Code != 404 {
+				t.Errorf("retired scripts %s %s got %d", method, a.label, rec.Code)
 			}
 		}
 	}
-
+	// Script removal is a revocation in the current contract.
+	for method, path := range map[string]string{"GET": "/ops/scripts", "POST": "/ops/scripts", "PUT": "/ops/scripts/{scriptId}", "REVOKE": "/ops/scripts/{scriptId}/actions/revoke"} {
+		verb := method
+		if method == "REVOKE" {
+			verb = "POST"
+		}
+		if !slices.ContainsFunc(specs, func(spec httpx.RouteSpec) bool {
+			return spec.Method == verb && spec.Pattern == "/environments/{project}"+path
+		}) {
+			t.Errorf("missing script route in matrix %s %s", verb, path)
+		}
+	}
 	// Verify platform_admin WITHOUT any environment membership CAN access all environment routes (任务书 2.2 / Z3)!
 	for _, envRoute := range []string{
 		"/api/v1/environments/main/overview",
@@ -2253,13 +2328,27 @@ func TestZ3SimplifiedLevelAuthzAndPortalMappingPostgres(t *testing.T) {
 	if mgrPerms.IsPlatformAdmin || mgrPerms.Level != "manage" || len(mgrPerms.PlatformPermissions) != 0 || len(mgrPerms.EnvPermissions) != 61 || !slices.Contains(mgrPerms.EnvPermissions, perm.PermAuditLogRead) {
 		t.Fatalf("unexpected manage /me/permissions: %+v", mgrPerms)
 	}
-	var permCatalog struct {
-		Items []perm.PermissionDefinition `json:"items"`
-	}
+	var permCatalog iam.PermissionCatalog
 	identityRequest(t, h, "GET", "/api/v1/system/permissions", nil, pAdminCookie, 200, &permCatalog)
 	if len(permCatalog.Items) != 73 {
 		t.Fatalf("expected 73 permissions in /api/v1/system/permissions (12 platform + 61 env), got %d", len(permCatalog.Items))
 	}
+	// P6-15 级别说明：每项带服务端判权用的最低级别，与 perm.LevelOf 一致，平台项都是 platform。
+	levelCount := map[string]int{}
+	for _, item := range permCatalog.Items {
+		want, ok := perm.LevelOf(item.Code)
+		if !ok || item.Level != want.String() || item.Label == "" || item.Domain == "" {
+			t.Fatalf("unexpected catalog item %+v (want level %q)", item, want.String())
+		}
+		if item.ScopeType == perm.ScopePlatform && item.Level != "platform" {
+			t.Fatalf("platform permission %s must be platform level, got %q", item.Code, item.Level)
+		}
+		levelCount[item.Level]++
+	}
+	if levelCount["platform"] != 12 || levelCount["manage"] != 12 || levelCount["read"] != 16 || levelCount["operate"] != 33 {
+		t.Fatalf("unexpected level counts in permission catalog: %v", levelCount)
+	}
+	identityRequest(t, h, "GET", "/api/v1/system/permissions", nil, manageCookie, 403, nil)
 	if opPerms.Level != "operate" || !slices.Contains(opPerms.EnvPermissions, perm.PermDeliveryProjectExecute) || slices.Contains(opPerms.EnvPermissions, perm.PermAuditLogRead) {
 		t.Fatalf("unexpected operate /me/permissions: %+v", opPerms)
 	}
@@ -2267,21 +2356,19 @@ func TestZ3SimplifiedLevelAuthzAndPortalMappingPostgres(t *testing.T) {
 		t.Fatalf("unexpected read /me/permissions: %+v", rdPerms)
 	}
 
-	// 2. Legacy portal role mapping (Z3 #6): platform_admin -> admin, manage -> admin, operate/read -> default.
-	var portalPA, portalMgr, portalOp map[string]any
-	identityRequest(t, h, "GET", httpx.LegacyPrefix+"/system/api/login", nil, pAdminCookie, 200, &portalPA)
-	identityRequest(t, h, "GET", httpx.LegacyPrefix+"/system/api/login", nil, manageCookie, 200, &portalMgr)
-	identityRequest(t, h, "GET", httpx.LegacyPrefix+"/system/api/login", nil, operateCookie, 200, &portalOp)
-	if roleMap, _ := portalPA["currentRole"].(map[string]any); roleMap["roleCode"] != "admin" {
-		t.Fatalf("expected platform_admin legacy portal roleCode=admin, got %+v", portalPA["currentRole"])
+	// Check real effective privileges without relying on the old portal labels.
+	for _, test := range []struct {
+		cookie   *http.Cookie
+		level    string
+		platform bool
+	}{{pAdminCookie, "manage", true}, {manageCookie, "manage", false}, {operateCookie, "operate", false}, {readCookie, "read", false}} {
+		identityRequest(t, h, "GET", httpx.LegacyPrefix+"/system/api/login", nil, test.cookie, 404, nil)
+		var current mePermsResp
+		identityRequest(t, h, "GET", "/api/v1/me?environment=main", nil, test.cookie, 200, &current)
+		if current.Level != test.level || current.IsPlatformAdmin != test.platform {
+			t.Fatal("current session role", current)
+		}
 	}
-	if roleMap, _ := portalMgr["currentRole"].(map[string]any); roleMap["roleCode"] != "admin" {
-		t.Fatalf("expected manage legacy portal roleCode=admin, got %+v", portalMgr["currentRole"])
-	}
-	if roleMap, _ := portalOp["currentRole"].(map[string]any); roleMap["roleCode"] != "default" {
-		t.Fatalf("expected operate legacy portal roleCode=default, got %+v", portalOp["currentRole"])
-	}
-
 	// 3. Retired CMDB role endpoint remains 404.
 	identityRequest(t, h, "GET", httpx.LegacyPrefix+"/cmdb/api/authority/role", nil, adminCookie, 404, nil)
 }
@@ -2298,8 +2385,8 @@ func TestIAMNavigationAndMenuManagementNoVisibility(t *testing.T) {
 		"username": "admin", "password": "menu-iam-password-01",
 	}, nil, 200, nil))
 
-	// 1. Legacy menu visibility-options endpoint is retired (ISS-18): 401 unauth, 404 when authenticated.
-	identityRequest(t, h, "GET", httpx.LegacyPrefix+"/system/api/menu/visibility-options", nil, nil, 401, nil)
+	// 1. Legacy menu visibility-options endpoint is retired (ISS-18): 404 regardless of login.
+	identityRequest(t, h, "GET", httpx.LegacyPrefix+"/system/api/menu/visibility-options", nil, nil, 404, nil)
 	identityRequest(t, h, "GET", httpx.LegacyPrefix+"/system/api/menu/visibility-options", nil, adminCookie, 404, nil)
 
 	// 2. GET /api/v1/system/menus returns 55 canonical items (11 top-level + 44 second-level, including delivery.versions), no visibility field.
@@ -2463,9 +2550,9 @@ func TestSingleSourceAuthzAndFailClosedLoginPostgres(t *testing.T) {
 	}, adminCookie, 200, nil)
 	u1Cookie := loginAs("ss-user1", u1Pass)
 	identityRequest(t, h, "GET", "/api/v1/environments/main/overview", nil, u1Cookie, 200, nil)
-	identityRequest(t, h, "POST", ops.BasicPrefix+"/script", map[string]any{
-		"name": "ss-s1", "scriptType": "shell", "content": "echo ok",
-	}, u1Cookie, 200, nil)
+	identityRequest(t, h, "POST", "/api/v1/environments/main/ops/scripts", map[string]any{
+		"scriptName": "ss-s1", "type": "shell", "content": "echo ok",
+	}, u1Cookie, 201, nil)
 
 	identityRequest(t, h, "GET", "/api/v1/environments/main/bindings", nil, adminCookie, 404, nil)
 	identityRequest(t, h, "DELETE", "/api/v1/environments/main/bindings/any", nil, adminCookie, 404, nil)
@@ -2476,9 +2563,9 @@ func TestSingleSourceAuthzAndFailClosedLoginPostgres(t *testing.T) {
 	}
 	u1Cookie = loginAs("ss-user1", u1Pass)
 	identityRequest(t, h, "GET", "/api/v1/environments/main/overview", nil, u1Cookie, http.StatusNotFound, nil)
-	identityRequest(t, h, "POST", ops.BasicPrefix+"/script", map[string]any{
-		"name": "ss-s1-revoked", "scriptType": "shell", "content": "echo no",
-	}, u1Cookie, http.StatusForbidden, nil)
+	identityRequest(t, h, "POST", "/api/v1/environments/main/ops/scripts", map[string]any{
+		"scriptName": "ss-s1-revoked", "type": "shell", "content": "echo no",
+	}, u1Cookie, http.StatusNotFound, nil)
 
 	// Scenario 2 (Z7): Custom roles CRUD, groups CRUD, bindings CRUD, and narrowing policies return 404;
 	// read-only GET /system/roles returns builtin roles only; DELETE /members removes membership & mirrors cleanly.
@@ -2521,9 +2608,9 @@ func TestSingleSourceAuthzAndFailClosedLoginPostgres(t *testing.T) {
 	identityRequest(t, h, "POST", "/api/v1/environments/main/ops/scripts", map[string]any{
 		"scriptName": "ss-s2-v1-custom", "type": "shell", "content": "echo custom-v1",
 	}, u2Cookie, 201, nil)
-	identityRequest(t, h, "POST", ops.BasicPrefix+"/script", map[string]any{
-		"name": "ss-s2-custom", "scriptType": "shell", "content": "echo custom",
-	}, u2Cookie, 200, nil)
+	identityRequest(t, h, "POST", "/api/v1/environments/main/ops/scripts", map[string]any{
+		"scriptName": "ss-s2-custom", "type": "shell", "content": "echo custom",
+	}, u2Cookie, 201, nil)
 
 	var removeResp struct {
 		OK              bool                 `json:"ok"`
@@ -2542,9 +2629,9 @@ func TestSingleSourceAuthzAndFailClosedLoginPostgres(t *testing.T) {
 	identityRequest(t, h, "POST", "/api/v1/environments/main/ops/scripts", map[string]any{
 		"scriptName": "ss-s2-v1-revoked", "type": "shell", "content": "echo no",
 	}, u2Cookie, http.StatusNotFound, nil)
-	identityRequest(t, h, "POST", ops.BasicPrefix+"/script", map[string]any{
-		"name": "ss-s2-revoked", "scriptType": "shell", "content": "echo no",
-	}, u2Cookie, http.StatusForbidden, nil)
+	identityRequest(t, h, "POST", "/api/v1/environments/main/ops/scripts", map[string]any{
+		"scriptName": "ss-s2-revoked", "type": "shell", "content": "echo no",
+	}, u2Cookie, http.StatusNotFound, nil)
 
 	// Scenario 3 (Z7): Grant operate level via /members -> legacy operator endpoints allow and iam_memberships reflects operator/operate.
 	u3ID, u3Pass := provisionUser("ss-user3", false)
@@ -2556,9 +2643,9 @@ func TestSingleSourceAuthzAndFailClosedLoginPostgres(t *testing.T) {
 		t.Fatalf("expected iam_memberships role=operator level=operate, got %q/%q (err=%v)", u3ViewRole, u3ViewLevel, err)
 	}
 	u3Cookie := loginAs("ss-user3", u3Pass)
-	identityRequest(t, h, "POST", ops.BasicPrefix+"/script", map[string]any{
-		"name": "ss-s3-member-operate", "scriptType": "shell", "content": "echo ok",
-	}, u3Cookie, 200, nil)
+	identityRequest(t, h, "POST", "/api/v1/environments/main/ops/scripts", map[string]any{
+		"scriptName": "ss-s3-member-operate", "type": "shell", "content": "echo ok",
+	}, u3Cookie, 201, nil)
 
 	// Scenario 4 (Z7): Verify initial-admin, env creator, platform_admin revocation via PATCH /accounts/{id}
 	// (while retired DELETE /system/bindings/{id} returns 404), and AdminInitAccount.
@@ -3025,11 +3112,17 @@ func TestLegacyWriteRouteGuardAndMultiSubjectTypeMatrixPostgres(t *testing.T) {
 	h := s.Handler(nil)
 
 	// 1. Validate every declared legacy write route has a valid scope and valid code-defined permission.
-	legacySpecs := app.LegacyWriteRouteSpecs()
+	legacySpecs := previoushttp.LegacyWriteRouteSpecs()
 	if len(legacySpecs) < 100 {
 		t.Fatalf("expected comprehensive legacy write route registry (>=100 entries), got %d", len(legacySpecs))
 	}
 	for _, spec := range legacySpecs {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(spec.Method, substituteMatrixPath(spec.Pattern), nil))
+		if rec.Code != 404 {
+			t.Fatalf("retired write %s %s = %d", spec.Method, spec.Pattern, rec.Code)
+		}
+
 		if spec.Method == "" || spec.Pattern == "" || spec.Scope == "" {
 			t.Fatalf("incomplete legacy write spec: %+v", spec)
 		}
@@ -3136,8 +3229,8 @@ func TestLegacyWriteRouteGuardAndMultiSubjectTypeMatrixPostgres(t *testing.T) {
 	}
 	_ = tx.Rollback()
 
-	// 3. Test representative legacy write routes across user cookie, personal_token, and retired SA token.
-	callLegacy := func(method, target, body string, cookie *http.Cookie, bearer string) *httptest.ResponseRecorder {
+	// 3. Test representative current write routes across user cookie, personal_token, and retired SA token.
+	callWrite := func(method, target, body string, cookie *http.Cookie, bearer string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(method, target, strings.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")
 		if cookie != nil {
@@ -3151,24 +3244,24 @@ func TestLegacyWriteRouteGuardAndMultiSubjectTypeMatrixPostgres(t *testing.T) {
 		return rec
 	}
 
-	// Viewer denied on legacy delivery project write; operator PAT allowed past IAM; SA token rejected (401).
-	if rec := callLegacy("POST", httpx.LegacyPrefix+"/model/api/deploy/project", `{}`, viewerCookie, ""); rec.Code != http.StatusForbidden {
-		t.Fatalf("viewer expected 403 on legacy project create, got %d %s", rec.Code, rec.Body.String())
+	// Viewer denied on current delivery project write; operator PAT allowed past IAM; SA token rejected (401).
+	if rec := callWrite("POST", "/api/v1/environments/main/delivery/projects", `{}`, viewerCookie, ""); rec.Code != http.StatusForbidden {
+		t.Fatalf("viewer expected 403 on current project create, got %d %s", rec.Code, rec.Body.String())
 	}
-	if rec := callLegacy("POST", httpx.LegacyPrefix+"/model/api/deploy/project", `{}`, nil, patWrite.Token); rec.Code == http.StatusForbidden || rec.Code == http.StatusUnauthorized {
-		t.Fatalf("operator PAT must pass IAM on legacy project create, got %d %s", rec.Code, rec.Body.String())
+	if rec := callWrite("POST", "/api/v1/environments/main/delivery/projects", `{}`, nil, patWrite.Token); rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("operator PAT must pass IAM on current project create, got %d %s", rec.Code, rec.Body.String())
 	}
-	if rec := callLegacy("POST", httpx.LegacyPrefix+"/model/api/deploy/project", `{}`, nil, retiredSAToken); rec.Code != http.StatusUnauthorized {
-		t.Fatalf("service account token expected 401 on legacy project create, got %d %s", rec.Code, rec.Body.String())
+	if rec := callWrite("POST", "/api/v1/environments/main/delivery/projects", `{}`, nil, retiredSAToken); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("service account token expected 401 on current project create, got %d %s", rec.Code, rec.Body.String())
 	}
 	_ = patNarrow
 
-	// Operator (cookie or PAT) MUST be denied on legacy platform upgrade write (requires system.upgrade:execute).
-	if rec := callLegacy("POST", httpx.LegacyPrefix+"/model/api/platform/start", `{}`, opCookie, ""); rec.Code != http.StatusForbidden {
-		t.Fatalf("operate member expected 403 on legacy platform upgrade start, got %d %s", rec.Code, rec.Body.String())
+	// Operator (cookie or PAT) MUST be denied on current platform upgrade write (requires system.upgrade:execute).
+	if rec := callWrite("POST", "/api/v1/system/upgrades/actions/start", `{}`, opCookie, ""); rec.Code != http.StatusForbidden {
+		t.Fatalf("operate member expected 403 on current platform upgrade start, got %d %s", rec.Code, rec.Body.String())
 	}
-	if rec := callLegacy("POST", httpx.LegacyPrefix+"/model/api/platform/start", `{}`, nil, patWrite.Token); rec.Code != http.StatusForbidden {
-		t.Fatalf("operate PAT expected 403 on legacy platform upgrade start, got %d %s", rec.Code, rec.Body.String())
+	if rec := callWrite("POST", "/api/v1/system/upgrades/actions/start", `{}`, nil, patWrite.Token); rec.Code != http.StatusForbidden {
+		t.Fatalf("operate PAT expected 403 on current platform upgrade start, got %d %s", rec.Code, rec.Body.String())
 	}
 
 	// 4. Write operation via personal_token on /api/v1 must record signed audit with exact subject, object, action.
@@ -3593,7 +3686,7 @@ VALUES ('legacy-pending','legacy-pending','待激活历史账号','pending-activ
 // TestP520Item2PasswordStatusReadFailureFailClosedPostgres verifies P5-20 #2 fail-closed protection
 // across auth_policy.passwordStatus, authz.AuthorizeMiddleware, identity.login / /session, and rbac_api.handleMeProfile
 // in an isolated PostgreSQL schema:
-//   - Necessary forced-change exemptions (/bootstrap, /me, /session, /me/password, /account/password, /logout, /account/revoke) work,
+//   - Necessary forced-change exemptions (/bootstrap, /me, /session, /me/password, /logout, /account/revoke) work,
 //     while non-exempt routes (/environments/main/overview, /me/navigation, /me/permissions, /ui/header/*, /me/tokens, /me/mfa/setup, /me/sessions) return 403;
 //   - On any passwordStatus read error (iam_users.password_updated_at fault, iam_mfa fault, or iam_auth_settings fault),
 //     protected routes, /session, /me, and /login all fail closed (HTTP 500, sanitized, never fake healthy 200);
@@ -3731,7 +3824,10 @@ func TestP520Item2PasswordStatusReadFailureFailClosedPostgres(t *testing.T) {
 		t.Fatalf("expected /session mustChangePassword=true, got %+v (%v)", sessResp, err)
 	}
 
-	// All non-exempt routes (business, nav, permissions, header, tokens, MFA, sessions) are blocked by the password-change gate (403).
+	for _, path := range []string{"/api/v1/ui/header/user", "/api/v1/ui/header/apps"} {
+		reqFrom("198.51.100.10", "GET", path, nil, &firstAuth, 404)
+	}
+	// All non-exempt routes (business, nav, permissions, environments, tokens, MFA, sessions) are blocked by the password-change gate (403).
 	for _, blocked := range []struct {
 		method, path string
 		body         any
@@ -3739,8 +3835,8 @@ func TestP520Item2PasswordStatusReadFailureFailClosedPostgres(t *testing.T) {
 		{"GET", "/api/v1/environments/main/overview", nil},
 		{"GET", "/api/v1/me/navigation?environment=main", nil},
 		{"GET", "/api/v1/me/permissions?environment=main", nil},
-		{"GET", "/api/v1/ui/header/user", nil},
-		{"GET", "/api/v1/ui/header/apps", nil},
+		{"GET", "/api/v1/environments", nil},
+		{"GET", "/api/v1/environments/main/nodes", nil},
 		{"POST", "/api/v1/me/tokens", map[string]any{"name": "blocked-token"}},
 		{"POST", "/api/v1/me/mfa/setup", nil},
 		{"GET", "/api/v1/me/sessions", nil},
@@ -3751,13 +3847,13 @@ func TestP520Item2PasswordStatusReadFailureFailClosedPostgres(t *testing.T) {
 		}
 	}
 
-	// Legacy password change alias (/account/password) is also exempt from the forced-change gate
-	// (wrong current password reaches changePassword handler "当前密码不匹配" rather than the gate message).
-	aliasResp := reqFrom("198.51.100.10", "POST", "/api/v1/account/password", map[string]string{
+	// Only the current password endpoint is exempt from the forced-change gate.
+	reqFrom("198.51.100.10", "POST", "/api/v1/account/password", nil, &firstAuth, 404)
+	changeResp := reqFrom("198.51.100.10", "POST", "/api/v1/me/password", map[string]string{
 		"current": "Wrong-Current-Pass!1", "new": "GateUser-AliasPass!2026",
 	}, &firstAuth, 403)
-	if !strings.Contains(aliasResp.Body.String(), "当前密码不匹配") {
-		t.Fatalf("/account/password expected changePassword handler response, got: %s", aliasResp.Body.String())
+	if !strings.Contains(changeResp.Body.String(), "当前密码不匹配") {
+		t.Fatalf("/me/password expected changePassword handler response, got: %s", changeResp.Body.String())
 	}
 
 	// Sign-out exemptions (/account/revoke and /logout) succeed and invalidate sessions.
@@ -3889,8 +3985,8 @@ func TestP520Item2PasswordStatusReadFailureFailClosedPostgres(t *testing.T) {
 		"/api/v1/environments/main/overview",
 		"/api/v1/me/navigation?environment=main",
 		"/api/v1/me/permissions?environment=main",
-		"/api/v1/ui/header/user",
-		"/api/v1/ui/header/apps",
+		"/api/v1/environments",
+		"/api/v1/environments/main/nodes",
 		"/api/v1/me/sessions",
 	} {
 		reqFrom("198.51.100.21", "GET", p, nil, &okAuth, 200)
@@ -3926,5 +4022,205 @@ func TestReadyzChecksSchemaVersion(t *testing.T) {
 	}
 	if code, body := ready(); code != 200 {
 		t.Fatalf("readyz after restoring the schema = %d %s", code, body)
+	}
+}
+
+func TestP601PermVersionHeaderAndNavigationPaths(t *testing.T) {
+	db := openTestDB(t)
+	s, err := New(context.Background(), db, Options{AdminPassword: "P601-AdminPass!2026"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	h := s.Handler(nil)
+
+	adminCookie := identityCookie(identityRequest(t, h, "POST", "/api/v1/login", map[string]string{
+		"username": "admin", "password": "P601-AdminPass!2026",
+	}, nil, 200, nil))
+
+	// 1. Canonical menu paths match frontend routes (none of the 9 legacy stale paths remain).
+	var menuResp struct {
+		Items []menu.SystemMenuSettingView `json:"items"`
+	}
+	identityRequest(t, h, "GET", "/api/v1/system/menus", nil, adminCookie, 200, &menuResp)
+	wantPaths := map[string]string{
+		"delivery.rules":      "/console/env/{env}/delivery/artifact-rules",
+		"delivery.catalog":    "/console/env/{env}/delivery/service-catalog",
+		"config.masterdata":   "/console/env/{env}/config/master-data",
+		"config.dictionaries": "/console/env/{env}/config/dictionary",
+		"ops.command":         "/console/env/{env}/ops/commands",
+		"ops.records":         "/console/env/{env}/ops/runs",
+		"ops.software":        "/console/env/{env}/ops/packages",
+		"system.menus":        "/console/admin/navigation",
+		"system.oplogs":       "/console/admin/operation-log",
+	}
+	gotPaths := map[string]string{}
+	for _, it := range menuResp.Items {
+		gotPaths[it.Key] = it.Path
+	}
+	for key, want := range wantPaths {
+		if gotPaths[key] != want {
+			t.Fatalf("menu %q path = %q, want %q", key, gotPaths[key], want)
+		}
+	}
+
+	// 2. Provision dedicated member with manage on main and verify X-HiOPS-Perm-Version + Cache-Control.
+	var created struct {
+		Account           struct{ ID string }
+		TemporaryPassword string
+	}
+	identityRequest(t, h, "POST", "/api/v1/accounts", map[string]any{
+		"username": "p601-member", "name": "P601成员", "isAdmin": false,
+	}, adminCookie, 201, &created)
+	memberPass := "P601-MemberPass!2026"
+	setFirstPassword(t, h, "p601-member", created.TemporaryPassword, memberPass)
+	identityRequest(t, h, "PUT", "/api/v1/system/environments/main/members/"+created.Account.ID, map[string]any{
+		"level": "manage",
+	}, adminCookie, 200, nil)
+	memberCookie := identityCookie(identityRequest(t, h, "POST", "/api/v1/login", map[string]string{
+		"username": "p601-member", "password": memberPass,
+	}, nil, 200, nil))
+
+	// Explicitly persist main as session environment, then check explicit empty ?environment= returns environmentId="".
+	identityRequest(t, h, "POST", "/api/v1/session/environment", map[string]any{"environmentId": "main"}, memberCookie, 200, nil)
+	var emptyNav struct {
+		EnvironmentID string `json:"environmentId"`
+	}
+	emptyNavRec := identityRequest(t, h, "GET", "/api/v1/me/navigation?environment=", nil, memberCookie, 200, &emptyNav)
+	if emptyNav.EnvironmentID != "" {
+		t.Fatalf("explicit empty ?environment= returned environmentId=%q, want empty", emptyNav.EnvironmentID)
+	}
+	if emptyNavRec.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("expected Cache-Control=no-store on /me/navigation, got %q", emptyNavRec.Header().Get("Cache-Control"))
+	}
+
+	vManage := emptyNavRec.Header().Get(iam.PermVersionHeader)
+	if vManage == "" {
+		t.Fatalf("expected non-empty %s header", iam.PermVersionHeader)
+	}
+	meRec := identityRequest(t, h, "GET", "/api/v1/me", nil, memberCookie, 200, nil)
+	if meRec.Header().Get(iam.PermVersionHeader) != vManage || meRec.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("/me header mismatch: ver=%q (want %q) cc=%q", meRec.Header().Get(iam.PermVersionHeader), vManage, meRec.Header().Get("Cache-Control"))
+	}
+
+	// 3. Active demotion manage -> read changes X-HiOPS-Perm-Version immediately (including on 403).
+	identityRequest(t, h, "PUT", "/api/v1/system/environments/main/members/"+created.Account.ID, map[string]any{
+		"level": "read",
+	}, adminCookie, 200, nil)
+	audit403 := identityRequest(t, h, "GET", "/api/v1/environments/main/audit-logs", nil, memberCookie, 403, nil)
+	vRead := audit403.Header().Get(iam.PermVersionHeader)
+	if vRead == "" || vRead == vManage {
+		t.Fatalf("expected %s to change after demote manage->read: before=%q after=%q", iam.PermVersionHeader, vManage, vRead)
+	}
+
+	// 4. Active removal from env changes X-HiOPS-Perm-Version immediately (including on 404 anti-enumeration).
+	identityRequest(t, h, "DELETE", "/api/v1/system/environments/main/members/"+created.Account.ID, nil, adminCookie, 200, nil)
+	audit404 := identityRequest(t, h, "GET", "/api/v1/environments/main/audit-logs", nil, memberCookie, 404, nil)
+	vRemoved := audit404.Header().Get(iam.PermVersionHeader)
+	if vRemoved == "" || vRemoved == vRead {
+		t.Fatalf("expected %s to change after removing membership: before=%q after=%q", iam.PermVersionHeader, vRead, vRemoved)
+	}
+	// Omitted ?environment must not fall back to a revoked env.
+	var omittedNav struct {
+		EnvironmentID string `json:"environmentId"`
+	}
+	identityRequest(t, h, "GET", "/api/v1/me/navigation", nil, memberCookie, 200, &omittedNav)
+	if omittedNav.EnvironmentID != "" {
+		t.Fatalf("omitted ?environment after removal returned environmentId=%q, want empty", omittedNav.EnvironmentID)
+	}
+
+	// 5. Scoped isolation:
+	//    - Restoring main membership exposes main metadata & env menu updates in X-HiOPS-Perm-Version;
+	//    - Unrelated environment rename or platform-only menu update must NOT perturb this non-admin member's version;
+	//    - Same-permission different user MUST produce a distinct X-HiOPS-Perm-Version (subject-bound);
+	//    - Normal 200 business route does not pay permVersion header overhead.
+	identityRequest(t, h, "PUT", "/api/v1/system/environments/main/members/"+created.Account.ID, map[string]any{
+		"level": "read",
+	}, adminCookie, 200, nil)
+	vRestoredRead := identityRequest(t, h, "GET", "/api/v1/me", nil, memberCookie, 200, nil).Header().Get(iam.PermVersionHeader)
+	if vRestoredRead == "" || vRestoredRead == vRemoved {
+		t.Fatalf("expected %s to change after restoring read membership: before=%q after=%q", iam.PermVersionHeader, vRemoved, vRestoredRead)
+	}
+	// Normal 200 business endpoint omits permVersion header (narrowed to refresh routes + denials).
+	bizRec := identityRequest(t, h, "GET", "/api/v1/environments/main/delivery/projects", nil, memberCookie, 200, nil)
+	if got := bizRec.Header().Get(iam.PermVersionHeader); got != "" {
+		t.Fatalf("normal 200 business route should not emit %s, got %q", iam.PermVersionHeader, got)
+	}
+
+	// Create an unrelated environment that p601-member cannot access and rename it -> must NOT change member's version.
+	var otherEnv struct{ ID string }
+	identityRequest(t, h, "POST", "/api/v1/system/environments", map[string]any{
+		"name": "无关环境初名", "class": "development",
+	}, adminCookie, 201, &otherEnv)
+	identityRequest(t, h, "PATCH", "/api/v1/system/environments/"+otherEnv.ID, map[string]any{
+		"name": "无关环境新名", "class": "staging",
+	}, adminCookie, 200, nil)
+	if vAfterOther := identityRequest(t, h, "GET", "/api/v1/me", nil, memberCookie, 200, nil).Header().Get(iam.PermVersionHeader); vAfterOther != vRestoredRead {
+		t.Fatalf("unrelated environment change must not alter member %s: before=%q after=%q", iam.PermVersionHeader, vRestoredRead, vAfterOther)
+	}
+
+	// Platform-only menu customization must NOT alter non-admin member's version.
+	identityRequest(t, h, "PUT", "/api/v1/system/menus", map[string]any{
+		"items": []map[string]any{{"key": "system.users", "displayName": "账号管理", "enabled": true, "showOrder": 20}},
+	}, adminCookie, 200, nil)
+	if vAfterPlatMenu := identityRequest(t, h, "GET", "/api/v1/me", nil, memberCookie, 200, nil).Header().Get(iam.PermVersionHeader); vAfterPlatMenu != vRestoredRead {
+		t.Fatalf("platform-only menu update must not alter non-admin %s: before=%q after=%q", iam.PermVersionHeader, vRestoredRead, vAfterPlatMenu)
+	}
+
+	// Environment menu customization & visible environment metadata update DO bump member's version.
+	identityRequest(t, h, "PUT", "/api/v1/system/menus", map[string]any{
+		"items": []map[string]any{{"key": "audit", "displayName": "合规审计", "enabled": true, "showOrder": 5}},
+	}, adminCookie, 200, nil)
+	vMenu := identityRequest(t, h, "GET", "/api/v1/me", nil, memberCookie, 200, nil).Header().Get(iam.PermVersionHeader)
+	if vMenu == "" || vMenu == vRestoredRead {
+		t.Fatalf("expected %s to change after env menu update: before=%q after=%q", iam.PermVersionHeader, vRestoredRead, vMenu)
+	}
+	identityRequest(t, h, "PATCH", "/api/v1/system/environments/main", map[string]any{
+		"name": "生产主环", "class": "production",
+	}, adminCookie, 200, nil)
+	vEnv := identityRequest(t, h, "GET", "/api/v1/me", nil, memberCookie, 200, nil).Header().Get(iam.PermVersionHeader)
+	if vEnv == "" || vEnv == vMenu {
+		t.Fatalf("expected %s to change after visible env metadata update: before=%q after=%q", iam.PermVersionHeader, vMenu, vEnv)
+	}
+
+	// Same-permission second member MUST have a distinct subject-bound X-HiOPS-Perm-Version.
+	var peer struct {
+		Account           struct{ ID string }
+		TemporaryPassword string
+	}
+	identityRequest(t, h, "POST", "/api/v1/accounts", map[string]any{
+		"username": "p601-peer-read", "name": "同权对端", "isAdmin": false,
+	}, adminCookie, 201, &peer)
+	peerPass := "P601-PeerPass!2026"
+	setFirstPassword(t, h, "p601-peer-read", peer.TemporaryPassword, peerPass)
+	identityRequest(t, h, "PUT", "/api/v1/system/environments/main/members/"+peer.Account.ID, map[string]any{
+		"level": "read",
+	}, adminCookie, 200, nil)
+	peerCookie := identityCookie(identityRequest(t, h, "POST", "/api/v1/login", map[string]string{
+		"username": "p601-peer-read", "password": peerPass,
+	}, nil, 200, nil))
+	vPeer := identityRequest(t, h, "GET", "/api/v1/me", nil, peerCookie, 200, nil).Header().Get(iam.PermVersionHeader)
+	if vPeer == "" || vPeer == vEnv {
+		t.Fatalf("same-permission distinct subjects must have distinct %s: member=%q peer=%q", iam.PermVersionHeader, vEnv, vPeer)
+	}
+
+	// 6. Platform admin demotion bumps X-HiOPS-Perm-Version immediately.
+	var pa struct {
+		Account           struct{ ID string }
+		TemporaryPassword string
+	}
+	identityRequest(t, h, "POST", "/api/v1/accounts", map[string]any{
+		"username": "p601-pa", "name": "P601平台", "isAdmin": true,
+	}, adminCookie, 201, &pa)
+	paPass := "P601-PaPass!2026"
+	setFirstPassword(t, h, "p601-pa", pa.TemporaryPassword, paPass)
+	paCookie := identityCookie(identityRequest(t, h, "POST", "/api/v1/login", map[string]string{
+		"username": "p601-pa", "password": paPass,
+	}, nil, 200, nil))
+	vPA := identityRequest(t, h, "GET", "/api/v1/me", nil, paCookie, 200, nil).Header().Get(iam.PermVersionHeader)
+	identityRequest(t, h, "PATCH", "/api/v1/accounts/"+pa.Account.ID, map[string]any{"isAdmin": false}, adminCookie, 200, nil)
+	vPADemoted := identityRequest(t, h, "GET", "/api/v1/me", nil, paCookie, 200, nil).Header().Get(iam.PermVersionHeader)
+	if vPADemoted == "" || vPADemoted == vPA {
+		t.Fatalf("expected %s to change after platform admin demotion: before=%q after=%q", iam.PermVersionHeader, vPA, vPADemoted)
 	}
 }

@@ -3,7 +3,9 @@ package environment
 import (
 	"database/sql"
 	"errors"
+	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/lib/pq"
@@ -68,6 +70,19 @@ ALTER TABLE env_environments
  ADD COLUMN IF NOT EXISTS stage_root text NOT NULL DEFAULT '/var/lib/hiops/stage';
 `
 
+// SoftDeleteSchema (Migration v190, P6-15) lets an administrator delete an
+// environment without removing its rows: deleted_at marks it gone, the entry
+// points (environment lists, the route authorizer, schedulers) skip it, and its
+// members, projects, runs and audit stay for later reference. The name is only
+// unique among live environments, so it can be used again.
+const SoftDeleteSchema = `
+ALTER TABLE env_environments
+ ADD COLUMN IF NOT EXISTS deleted_at timestamptz,
+ ADD COLUMN IF NOT EXISTS deleted_by text NOT NULL DEFAULT '';
+ALTER TABLE env_environments DROP CONSTRAINT IF EXISTS projects_name_key;
+CREATE UNIQUE INDEX IF NOT EXISTS projects_name_key ON env_environments(name) WHERE deleted_at IS NULL;
+`
+
 type systemEnvironmentView struct {
 	environmentView
 	LocalDeploymentParameters bool   `json:"localDeploymentParameters"`
@@ -77,6 +92,8 @@ type systemEnvironmentView struct {
 	Description               string `json:"description"`
 	StageRoot                 string `json:"stageRoot"`
 	Revision                  int    `json:"revision"`
+	// Builtin marks the environment created at install time; it cannot be deleted.
+	Builtin bool `json:"builtin"`
 }
 
 // EnvSessionSelectRequest is the request payload for POST /api/v1/session/environment.
@@ -139,7 +156,7 @@ const accessibleEnvironments = `SELECT ` + environmentColumns + `,CASE WHEN u.is
  LEFT JOIN iam_memberships m ON m.project_id=p.id AND m.user_id=u.id
  LEFT JOIN iam_sessions current_session ON current_session.token_hash=$2
  AND current_session.user_id=$1 AND current_session.expires_at>clock_timestamp()
- WHERE u.is_admin OR m.user_id IS NOT NULL
+ WHERE p.deleted_at IS NULL AND (u.is_admin OR m.user_id IS NOT NULL)
  ORDER BY (p.id=current_session.environment_id) DESC NULLS LAST, (p.id=$3) DESC, p.name,p.id`
 
 const systemEnvironmentColumns = environmentColumns + `,COALESCE(m.role,''),p.environment_description,p.default_target_protected,p.maintenance_readonly,p.change_approval_required,p.environment_revision,p.local_deployment_parameters,COALESCE(NULLIF(p.stage_root,''),'` + DefaultStageRoot + `')`
@@ -158,6 +175,7 @@ func (s *Service) RegisterSystemEnvironments(mux *http.ServeMux) {
 	s.registerDeclared(mux, httpx.RouteSpec{Method: "POST", Pattern: system, Permission: perm.PermSystemEnvironmentWrite, Scope: httpx.ScopePlatform, Summary: "创建系统环境", Request: EnvSystemCreateRequest{}}, s.createSystemEnvironment)
 	s.registerDeclared(mux, httpx.RouteSpec{Method: "GET", Pattern: system + "/{env}", Permission: perm.PermEnvSettingsWrite, PlatformPermission: perm.PermSystemEnvironmentRead, Scope: httpx.ScopeEnvironment, EnvParam: "env", DenyStatus: 404, Summary: "查询指定系统环境详情"}, s.readSystemEnvironments)
 	s.registerDeclared(mux, httpx.RouteSpec{Method: "PATCH", Pattern: system + "/{env}", Permission: perm.PermSystemEnvironmentWrite, Scope: httpx.ScopePlatform, Summary: "更新指定系统环境配置", Request: EnvSystemUpdateRequest{}}, s.updateSystemEnvironment)
+	s.registerDeclared(mux, httpx.RouteSpec{Method: "DELETE", Pattern: system + "/{env}", Permission: perm.PermSystemEnvironmentWrite, Scope: httpx.ScopePlatform, Summary: "删除系统环境（标记删除，数据保留；安装时创建的环境和还有执行没结束的环境不能删）"}, s.deleteSystemEnvironment)
 	s.registerDeclared(mux, httpx.RouteSpec{Method: "GET", Pattern: system + "/{env}/members", Permission: perm.PermEnvMemberWrite, PlatformPermission: perm.PermSystemEnvironmentRead, Scope: httpx.ScopeEnvironment, EnvParam: "env", DenyStatus: 404, Summary: "查询指定系统环境的成员列表"}, s.readSystemEnvironmentMembers)
 	s.registerDeclared(mux, httpx.RouteSpec{Method: "GET", Pattern: system + "/{env}/members/lookup", Permission: perm.PermEnvMemberWrite, PlatformPermission: perm.PermSystemEnvironmentWrite, Scope: httpx.ScopeEnvironment, EnvParam: "env", DenyStatus: 404, Summary: "按登录名查找可授权的环境成员账号"}, s.lookupSystemEnvironmentMember)
 	s.registerDeclared(mux, httpx.RouteSpec{Method: "PUT", Pattern: system + "/{env}/members/{user}", Permission: perm.PermEnvMemberWrite, PlatformPermission: perm.PermSystemEnvironmentWrite, Scope: httpx.ScopeEnvironment, EnvParam: "env", DenyStatus: 404, Summary: "设置指定系统环境的成员权限级别", Request: EnvMemberSetRequest{}}, s.writeSystemEnvironmentMember)
@@ -196,6 +214,7 @@ func (s *Service) scanSystemEnvironment(row interface{ Scan(...any) error }) (sy
 	v.AppID = v.ID
 	if v.ID == s.LegacyProject() {
 		v.AppID = s.LegacyAppID()
+		v.Builtin = true
 	}
 	return v, err
 }
@@ -265,7 +284,7 @@ func (s *Service) selectEnvironment(w http.ResponseWriter, r *http.Request) {
  FROM env_environments p
  JOIN iam_users u ON u.id=$2 AND `+iam.ActiveLocalAccount+`
  LEFT JOIN iam_memberships m ON m.project_id=p.id AND m.user_id=u.id
- WHERE p.id=$1 AND (u.is_admin OR m.user_id IS NOT NULL)`, in.EnvironmentID, actor.ID)
+ WHERE p.id=$1 AND p.deleted_at IS NULL AND (u.is_admin OR m.user_id IS NOT NULL)`, in.EnvironmentID, actor.ID)
 	v, err := s.scanEnvironment(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		httpx.Fail(w, 404, "环境不存在或尚未授权")
@@ -312,7 +331,7 @@ func (s *Service) readSystemEnvironments(w http.ResponseWriter, r *http.Request)
 	}
 	rows, err := s.DB.QueryContext(r.Context(), `SELECT `+systemEnvironmentColumns+` FROM env_environments p
  LEFT JOIN iam_memberships m ON m.project_id=p.id AND m.user_id=$1
- WHERE ($2 OR m.level='manage') AND ($3='' OR p.id=$3) ORDER BY p.name,p.id`, actor.ID, canReadAll, id)
+ WHERE p.deleted_at IS NULL AND ($2 OR m.level='manage') AND ($3='' OR p.id=$3) ORDER BY p.name,p.id`, actor.ID, canReadAll, id)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
@@ -533,7 +552,7 @@ func (s *Service) updateSystemEnvironment(w http.ResponseWriter, r *http.Request
 		return
 	}
 	row := tx.QueryRowContext(ctx, `SELECT `+systemEnvironmentColumns+` FROM env_environments p
- LEFT JOIN iam_memberships m ON m.project_id=p.id AND m.user_id=$1 WHERE p.id=$2 FOR NO KEY UPDATE OF p`, actor.ID, id)
+ LEFT JOIN iam_memberships m ON m.project_id=p.id AND m.user_id=$1 WHERE p.id=$2 AND p.deleted_at IS NULL FOR NO KEY UPDATE OF p`, actor.ID, id)
 	v, err := s.scanSystemEnvironment(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		httpx.Fail(w, 404, "环境不存在")
@@ -580,6 +599,84 @@ func (s *Service) updateSystemEnvironment(w http.ResponseWriter, r *http.Request
 		return
 	}
 	httpx.WriteJSON(w, 200, v)
+}
+
+// deleteSystemEnvironment soft-deletes an environment (P6-15): the row and
+// everything recorded under it stay, deleted_at hides it from the entry points
+// and frees its name. The installed environment cannot be deleted, nor one
+// whose runs have not finished. Sessions that had it selected fall back to the
+// next environment their user can open.
+func (s *Service) deleteSystemEnvironment(w http.ResponseWriter, r *http.Request) {
+	actor, ok := s.IAM.AccountAdmin(w, r)
+	if !ok {
+		return
+	}
+	revision := 0
+	if raw := strings.TrimSpace(r.URL.Query().Get("revision")); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 1 {
+			httpx.FailField(w, "revision", "环境修订号无效")
+			return
+		}
+		revision = n
+	}
+	ctx, id := r.Context(), r.PathValue("env")
+	tx, err := s.IAM.AccountTransaction(r, actor)
+	if err != nil {
+		httpx.ChangeHTTP(w, err)
+		return
+	}
+	defer tx.Rollback()
+	if err = store.LockReleaseProject(ctx, tx, id); err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
+	var name string
+	var current int
+	err = tx.QueryRowContext(ctx, `SELECT name,environment_revision FROM env_environments
+ WHERE id=$1 AND deleted_at IS NULL FOR NO KEY UPDATE`, id).Scan(&name, &current)
+	if errors.Is(err, sql.ErrNoRows) {
+		httpx.Fail(w, 404, "环境不存在")
+		return
+	}
+	if err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
+	if revision != 0 && revision != current {
+		httpx.Fail(w, 409, "环境已更新，请刷新后重试")
+		return
+	}
+	if id == s.LegacyProject() {
+		httpx.Fail(w, 409, "安装时创建的环境不能删除")
+		return
+	}
+	var active int
+	if err = tx.QueryRowContext(ctx, `SELECT count(*) FROM exec_runs
+ WHERE env_id=$1 AND status IN ('pending','running','unconfirmed')`, id).Scan(&active); err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
+	if active > 0 {
+		httpx.Fail(w, 409, fmt.Sprintf("环境里还有 %d 个执行没有结束，等执行结束或终止后再删除", active))
+		return
+	}
+	_, err = tx.ExecContext(ctx, `UPDATE env_environments SET deleted_at=clock_timestamp(),deleted_by=$2,
+ environment_revision=environment_revision+1 WHERE id=$1`, id, actor.ID)
+	if err == nil {
+		_, err = tx.ExecContext(ctx, `UPDATE iam_sessions SET environment_id=NULL WHERE environment_id=$1`, id)
+	}
+	if err == nil {
+		err = auditpkg.Record(ctx, tx, id, actor.ID, "environment.delete", name)
+	}
+	if err == nil {
+		err = tx.Commit()
+	}
+	if err != nil {
+		environmentWriteError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, 200, map[string]any{"deleted": true, "id": id})
 }
 
 func (s *Service) readEnvironmentAdministrator(w http.ResponseWriter, r *http.Request) bool {

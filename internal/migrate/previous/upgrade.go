@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -28,6 +29,9 @@ type Options struct {
 	TargetDBURLFile  string
 	TargetDBURLs     []string
 	RunID            string
+	// SaltHTTPClient optionally overrides the HTTP client used for Salt Minion
+	// file relocation during Step 3 (defaults to the registered-endpoint outbound client).
+	SaltHTTPClient *http.Client
 	// BeforeStepHook and AfterStepHook are optional instrumentation hooks (used by crash-resume tests).
 	BeforeStepHook func(step string) error
 	AfterStepHook  func(step string) error
@@ -110,6 +114,25 @@ type VerificationSummary struct {
 	Passed                    bool           `json:"passed"`
 }
 
+// SaltFileMoveResult captures the outcome of one Salt managed file relocation
+// attempted during Step 3 (方案 10.1 步骤 7).
+type SaltFileMoveResult struct {
+	EnvironmentID     string `json:"environmentId"`
+	AppID             string `json:"appId"`
+	AssetID           string `json:"assetId"`
+	MinionID          string `json:"minionId,omitempty"`
+	SourcePath        string `json:"sourcePath"`
+	DestinationPath   string `json:"destinationPath"`
+	SHA256            string `json:"sha256,omitempty"`
+	Mode              string `json:"mode,omitempty"`
+	Owner             string `json:"owner,omitempty"`
+	Group             string `json:"group,omitempty"`
+	Status            string `json:"status"`
+	AlreadyMigrated   bool   `json:"alreadyMigrated,omitempty"`
+	RemovedLegacyCopy bool   `json:"removedLegacyCopy"`
+	Error             string `json:"error,omitempty"`
+}
+
 // Report is the full structured upgrade report persisted as JSON and HTML.
 type Report struct {
 	RunID                     string                   `json:"runId"`
@@ -129,6 +152,9 @@ type Report struct {
 	SendAPITemplatesFlagged   int                      `json:"sendApiTemplatesFlagged"`
 	SendAPIStepsFlagged       int                      `json:"sendApiStepsFlagged"`
 	SaltFileRulesRewritten    int                      `json:"saltFileRulesRewritten"`
+	SaltFilesMoved            int                      `json:"saltFilesMoved"`
+	SaltFilesMoveFailed       int                      `json:"saltFilesMoveFailed"`
+	SaltFileMoves             []SaltFileMoveResult     `json:"saltFileMoves"`
 	UnsupportedKittingFlagged int                      `json:"unsupportedKittingFlagged"`
 	NativeAssetsMigrated      int                      `json:"nativeAssetsMigrated"`
 	DeletedLegacyBuiltins     int                      `json:"deletedLegacyBuiltins"`
@@ -232,6 +258,7 @@ func Run(ctx context.Context, db *sql.DB, opts Options) (*Report, error) {
 		MigrationTimings:     state.MigrationTimings,
 		V125AuditPartitionMs: state.V125AuditPartitionMs,
 		DroppedRetiredTables: state.DroppedRetiredTables,
+		SaltFileMoves:        []SaltFileMoveResult{},
 		ConfigMigration: ConfigMigrationSummary{
 			ImportedIntegrations:   []string{},
 			ImportedSystemSettings: []string{},
@@ -260,6 +287,11 @@ func Run(ctx context.Context, db *sql.DB, opts Options) (*Report, error) {
 		report.SendAPITemplatesFlagged = state.ReportSnapshot.SendAPITemplatesFlagged
 		report.SendAPIStepsFlagged = state.ReportSnapshot.SendAPIStepsFlagged
 		report.SaltFileRulesRewritten = state.ReportSnapshot.SaltFileRulesRewritten
+		report.SaltFilesMoved = state.ReportSnapshot.SaltFilesMoved
+		report.SaltFilesMoveFailed = state.ReportSnapshot.SaltFilesMoveFailed
+		if len(state.ReportSnapshot.SaltFileMoves) > 0 {
+			report.SaltFileMoves = append([]SaltFileMoveResult(nil), state.ReportSnapshot.SaltFileMoves...)
+		}
 		report.UnsupportedKittingFlagged = state.ReportSnapshot.UnsupportedKittingFlagged
 		report.NativeAssetsMigrated = state.ReportSnapshot.NativeAssetsMigrated
 		report.DeletedLegacyBuiltins = state.ReportSnapshot.DeletedLegacyBuiltins
@@ -288,6 +320,13 @@ func Run(ctx context.Context, db *sql.DB, opts Options) (*Report, error) {
 	}
 
 	for _, stepName := range orderedSteps {
+		// v99 has no checkpoint table until the schema upgrade. Also fill the
+		// missing export on resumes from a build that only kept its file record.
+		if stepName == stepDataTransforms {
+			if err := r.mirrorExportCheckpoint(ctx); err != nil {
+				return r.report, fmt.Errorf("补记数据导出断点失败: %w", err)
+			}
+		}
 		// Step 8 (verify_and_report) always re-runs if invoked on a completed DB to refresh report/checks,
 		// while steps 1..7 skip cleanly when already completed in the checkpoint.
 		if prev, done := r.state.CompletedSteps[stepName]; done && prev.Status == "completed" && stepName != stepVerifyReport {
@@ -311,18 +350,30 @@ func Run(ctx context.Context, db *sql.DB, opts Options) (*Report, error) {
 			Summary:    summary,
 			UpdatedAt:  time.Now().UTC(),
 		}
+		res.Status = "completed"
 		if err != nil {
 			res.Status = "failed"
 			res.Error = err.Error()
-			r.report.Steps = append(r.report.Steps, res)
 			r.report.Errors = append(r.report.Errors, fmt.Sprintf("%s: %v", stepName, err))
+		}
+		r.report.Steps = append(r.report.Steps, res)
+		if stepName == stepVerifyReport && summary != nil {
+			r.report.FinishedAt = res.UpdatedAt
+			if writeErr := r.writeReports(); writeErr != nil {
+				err = errors.Join(err, fmt.Errorf("写入升级报告失败: %w", writeErr))
+				res.Status = "failed"
+				res.Error = err.Error()
+				r.report.Steps[len(r.report.Steps)-1] = res
+				r.report.Errors = append(r.report.Errors, fmt.Sprintf("%s: %v", stepName, writeErr))
+			}
+		}
+		if err != nil {
+			delete(r.state.CompletedSteps, stepName)
 			r.recordDBCheckpoint(ctx, stepName, "failed", summary, durMs, err.Error())
 			_ = r.saveCheckpoint()
 			return r.report, fmt.Errorf("升级步骤 %s 失败: %w", stepName, err)
 		}
-		res.Status = "completed"
 		r.state.CompletedSteps[stepName] = res
-		r.report.Steps = append(r.report.Steps, res)
 		r.syncReportToState()
 		r.recordDBCheckpoint(ctx, stepName, "completed", summary, durMs, "")
 		if err := r.saveCheckpoint(); err != nil {
@@ -335,7 +386,6 @@ func Run(ctx context.Context, db *sql.DB, opts Options) (*Report, error) {
 		}
 	}
 
-	r.report.FinishedAt = time.Now().UTC()
 	return r.report, nil
 }
 
@@ -408,6 +458,18 @@ func (r *runner) saveCheckpoint() error {
 		return err
 	}
 	return os.Rename(tmpPath, cpPath)
+}
+
+func (r *runner) mirrorExportCheckpoint(ctx context.Context) error {
+	export := r.state.CompletedSteps[stepExportDeleted]
+	summary, err := json.Marshal(export.Summary)
+	if err != nil {
+		return err
+	}
+	_, err = r.db.ExecContext(ctx, `INSERT INTO upgrade_migration_checkpoints(run_id, step, status, summary, duration_ms, updated_at)
+ VALUES($1,$2,'completed',$3::jsonb,$4,$5) ON CONFLICT (run_id, step) DO NOTHING`,
+		r.state.RunID, stepExportDeleted, string(summary), export.DurationMs, export.UpdatedAt)
+	return err
 }
 
 func (r *runner) recordDBCheckpoint(ctx context.Context, step, status string, summary map[string]any, durMs int64, errMsg string) {

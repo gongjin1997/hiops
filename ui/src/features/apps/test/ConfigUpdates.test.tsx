@@ -16,8 +16,8 @@ import { ConfirmProvider } from "@/foundation";
 
 const schema: StepTypeDescriptor = { type: "updateConfig", displayName: "更新配置", category: "config",
   targetsHosts: false, available: true, inputFields: [{ key: "configs", required: true, type: "configUpdates" }] };
-const label = { id: "label", name: "当前标签", disabled: false };
-const a: Item = { id: "a", labelId: label.id, labelName: label.name, name: "参数甲", type: "string", key: "first", disabled: false };
+const label = { id: "label", name: "当前标签", description: "", disabled: false, disabledReason: "" };
+const a: Item = { id: "a", labelId: label.id, labelName: label.name, name: "参数甲", type: "string", key: "first", description: "", disabled: false, disabledReason: "" };
 const b = { ...a, id: "b", name: "参数乙", key: "second" };
 const unknown = { ...a, id: "x", name: "未识别", type: "unknown" };
 const ordinary = { key: "flag", label: "已声明", type: "bool" };

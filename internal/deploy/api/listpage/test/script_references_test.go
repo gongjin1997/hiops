@@ -68,7 +68,7 @@ func refSetup(t *testing.T) *refFixture {
       INSERT INTO iam_users VALUES ('reader',false,'active'),('reader2',false,'active'),('admin',true,'active');
       INSERT INTO iam_memberships VALUES ('main','reader','read'),('main','reader2','read'),('foreign','reader','read')`)
 	refSeed(t, f.db)
-	api.NewService(api.Options{ControlDB: f.db, Routes: httpx.NewRouteRegistry("", nil),
+	api.NewService(api.Options{ControlDB: f.db, Routes: httpx.NewRouteRegistry(nil),
 		ProjectAuth: func(w http.ResponseWriter, _ *http.Request, role string) (httpx.Actor, bool) {
 			if role != "viewer" {
 				t.Fatal(role)

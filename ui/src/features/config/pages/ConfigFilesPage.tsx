@@ -5,6 +5,7 @@
 // 地址：config/files、config/files/{id}（查看旧修订用 ?rev=）；config/files/manifests、config/files/manifests/{服务}。
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } from "react-router";
+import { useQueryClient } from "@tanstack/react-query";
 import { App, Button, Flex, Form, Input, Segmented, Select, Tag } from "antd";
 import { FileText } from "lucide-react";
 import { msg } from "@/i18n";
@@ -17,7 +18,7 @@ import { configKeys, fileApi, useConfigFiles, useConfigFileVersions, useDeployTa
 import { useManifestCluster } from "@/lib/env/manifestCluster";
 import { ContainerManifestsPane } from "../sections/ContainerManifestsPane";
 import { languageOf, useEnvAccess } from "../util";
-import { BlockState, EmptyState, ErrorState, FormDrawer, FormModal, Notice, Panel, PaneFill, PaneSection, SectionTitle, SideList, SplitPanel, useConfirm, useUnsavedGuard } from "@/foundation";
+import { BlockState, ConfirmProvider, EmptyState, ErrorState, FormDrawer, FormModal, Notice, PageLoading, Panel, PaneFill, PaneSection, SectionTitle, SideList, SplitPanel, useCloseGuard, useConfirm, useUnsavedGuard } from "@/foundation";
 
 const F = msg.config.files;
 const NAME_RULE = /\.(properties|ya?ml)$/i;
@@ -67,10 +68,10 @@ export function ConfigFilesPage({ section = "files" }: { section?: "files" | "ma
   ) : null;
   // 两个类别是不同的组件：切换时搜索词和新建抽屉随之重置。
   return section === "manifests"
-    ? <ContainerManifestsPane key={env} env={env} canWrite={canWrite} head={head}
+    ? <ContainerManifestsPane key={`${env}:${canWrite}:${can("delivery.project:read")}:${can("delivery.param:read")}`} env={env} canWrite={canWrite} head={head}
         canReadCatalog={can("delivery.project:read")} canReadParams={can("delivery.param:read")}
         namespace={cluster.namespace} failedTest={cluster.failedTest} />
-    : <ConfigFileList env={env} canWrite={canWrite} head={head} />;
+    : <ConfigFileList key={`${env}:${canWrite}`} env={env} canWrite={canWrite} head={head} />;
 }
 
 function ConfigFileList({ env, canWrite, head }: { env: string; canWrite: boolean; head: ReactNode }) {
@@ -81,7 +82,7 @@ function ConfigFileList({ env, canWrite, head }: { env: string; canWrite: boolea
   const targets = useDeployTargets(env);
   const [q, setQ] = useState("");
   const [creating, setCreating] = useState(false);
-  const all = useMemo(() => files.data?.items ?? [], [files.data]);
+  const all = useMemo(() => files.isError ? [] : files.data?.items ?? [], [files.data, files.isError]);
   const selected = all.find((f) => f.id === id);
   usePageCrumbs([selected && { label: selected.name }]);
 
@@ -106,13 +107,17 @@ function ConfigFileList({ env, canWrite, head }: { env: string; canWrite: boolea
 
   let right;
   if (files.error) right = <ErrorState error={files.error} onRetry={() => void files.refetch()} />;
-  else if (files.isLoading) right = null;
+  else if (files.isLoading) right = <PageLoading />;
   else if (!all.length) {
     right = <EmptyState title={F.emptyTitle} description={F.emptyDesc} action={canWrite ? <Button type="primary" onClick={() => setCreating(true)}>{F.create}</Button> : undefined} />;
   } else if (!selected) {
     right = id ? <BlockState icon={<FileText size={40} strokeWidth={1.2} aria-hidden />} title={msg.shell.states.objectGone(F.listLabel)} /> : <BlockState icon={<FileText size={40} strokeWidth={1.2} aria-hidden />} title={F.pick} />;
   } else {
-    right = <FileDetail key={selected.id} env={env} file={selected} targetName={targetName(selected.environment)} appName={selected.application && appName(selected.application)} canWrite={canWrite} />;
+    right = (
+      <ConfirmProvider key={`${env}:${selected.id}:${canWrite ? 1 : 0}`}>
+        <FileDetail key={selected.id} env={env} file={selected} targetName={targetName(selected.environment)} appName={selected.application && appName(selected.application)} canWrite={canWrite} />
+      </ConfirmProvider>
+    );
   }
 
   return (
@@ -141,61 +146,113 @@ function ConfigFileList({ env, canWrite, head }: { env: string; canWrite: boolea
           targets={targets.data?.environments ?? []}
           applications={(targets.data?.applications ?? []).filter((a) => !a.archived)}
           onClose={() => setCreating(false)}
-          onCreated={(f) => { setCreating(false); open(f); }}
+          onCreated={(f) => { setCreating(false); setQ(""); open(f); }}
         />
       )}
     </>
   );
 }
 
+interface EditBase {
+  version: number;
+  versionId: string;
+  content: string;
+}
+
 function FileDetail({ env, file, targetName, appName, canWrite }: { env: string; file: ConfigFile; targetName: string; appName?: string; canWrite: boolean }) {
   const [sp, setSp] = useSearchParams();
+  const client = useQueryClient();
   const versions = useConfigFileVersions(env, file.id);
   const { message } = App.useApp();
   const confirm = useConfirm();
-  const [editing, setEditing] = useState(false);
+  const [editBase, setEditBase] = useState<EditBase | null>(null);
+  const editing = editBase !== null;
   const [draft, setDraft] = useState(file.content);
   const [reviewing, setReviewing] = useState(false);
+  const [conflict, setConflict] = useState(false);
   const [compare, setCompare] = useState<ConfigFile | null>(null);
-  const dirty = editing && draft !== file.content;
+  const [compareDraftLatest, setCompareDraftLatest] = useState(false);
+
+  const dirty = editing && editBase !== null && draft !== editBase.content;
+  const remoteAdvanced = editing && editBase !== null && (file.version !== editBase.version || file.versionId !== editBase.versionId);
   useUnsavedGuard(dirty);
   useEffect(() => {
-    if (!editing) setDraft(file.content);
-  }, [file.content, editing]);
+    if (remoteAdvanced) setReviewing(false);
+  }, [remoteAdvanced]);
 
-  const revParam = Number(sp.get("rev")) || 0;
-  const viewing = revParam && revParam !== file.version ? versions.data?.items.find((v) => v.version === revParam) : undefined;
+  // 严格区分合法 V0（?rev=0）与未传 rev，避免旧版 V0 修订被当作 0 假值忽略。
+  const rawRev = sp.get("rev");
+  const hasRevParam = rawRev !== null && rawRev !== "";
+  const revParam = hasRevParam && /^\d+$/.test(rawRev) ? Number(rawRev) : undefined;
+  const viewing = revParam !== undefined && revParam !== file.version
+    ? versions.data?.items.find((v) => v.version === revParam)
+    : undefined;
+  const revMissing = hasRevParam && revParam !== file.version && versions.isSuccess && !viewing;
   const lang = languageOf(file.name);
 
-  const save = useAction((content: string) => fileApi.update(env, file.id, { expectedVersion: file.version, content }), {
-    invalidate: [configKeys.files(env), configKeys.fileHistory(env, file.id)],
-    errorToast: false,
-    onSuccess: (r) => {
-      void message.success(F.saved(r.version));
-      setEditing(false);
-      setReviewing(false);
-      setSp((p) => { p.delete("rev"); return p; }, { replace: true });
+  const save = useAction(
+    (req: { expectedVersion: number; content: string }) => fileApi.update(env, file.id, req),
+    {
+      invalidate: [configKeys.files(env), configKeys.fileHistory(env, file.id)],
+      errorToast: false,
+      onSuccess: (r) => {
+        void message.success(F.saved(r.version));
+        setEditBase(null);
+        setReviewing(false);
+        setConflict(false);
+        setCompareDraftLatest(false);
+        if (sp.has("rev")) setSp((p) => { p.delete("rev"); return p; }, { replace: true });
+      },
     },
-  });
-  const conflict = isApiError(save.error) && save.error.status === 409;
-  useEffect(() => {
-    if (conflict) void versions.refetch();
-  }, [conflict, versions]);
+  );
 
-  const restore = (v: ConfigFile) =>
+  const onSaveError = (err: unknown) => {
+    if (isApiError(err) && err.status === 409) {
+      setConflict(true);
+      setReviewing(false);
+      void client.invalidateQueries({ queryKey: configKeys.files(env) });
+      void client.invalidateQueries({ queryKey: configKeys.fileHistory(env, file.id) });
+    }
+  };
+
+  const restore = (v: ConfigFile) => {
+    const expectedVersion = file.version;
     void confirm({
       title: F.restoreTitle(v.version),
       content: F.restoreBody,
       okText: F.restore,
-      onOk: () => save.mutateAsync(v.content),
+      onOk: () => save.mutateAsync({ expectedVersion, content: v.content }, { onError: onSaveError }),
     });
+  };
 
-  const list = versions.data?.items ?? [];
+  const exitEdit = () => {
+    setEditBase(null);
+    setDraft(file.content);
+    setConflict(false);
+    setReviewing(false);
+    setCompareDraftLatest(false);
+    save.reset();
+  };
+
+  const rebaseToLatest = () => {
+    setEditBase({ version: file.version, versionId: file.versionId, content: file.content });
+    setConflict(false);
+    setCompareDraftLatest(false);
+    save.reset();
+  };
+
+  const cancelEdit = useCloseGuard(dirty, exitEdit);
+  const canOpenReview = dirty && !conflict && !remoteAdvanced && !save.isPending;
+  const lookingUp = hasRevParam && revParam !== file.version && versions.isLoading;
+  // 修订 0 是合法的旧修订，不能当空值处理
   const setRev = (v?: number) => setSp((p) => {
-    if (v && v !== file.version) p.set("rev", String(v));
+    if (v !== undefined && v !== file.version) p.set("rev", String(v));
     else p.delete("rev");
     return p;
   }, { replace: true });
+  const back = () => setRev();
+  const list = versions.isError ? [] : versions.data?.items ?? [];
+  const sameAsCurrent = !!viewing && viewing.content === file.content;
 
   return (
     <>
@@ -215,14 +272,21 @@ function FileDetail({ env, file, targetName, appName, canWrite }: { env: string;
               />
             )}
             {viewing && <Button onClick={() => setCompare(viewing)}>{F.compare}</Button>}
-            {viewing && canWrite && <Button onClick={() => restore(viewing)}>{F.restore}</Button>}
-            {canWrite && !editing && !viewing && (
-              <Button onClick={() => { setDraft(file.content); setEditing(true); save.reset(); }}>{F.edit}</Button>
+            {viewing && canWrite && (
+              <Button disabled={sameAsCurrent} title={sameAsCurrent ? F.restoreSameContent : undefined} onClick={() => restore(viewing)}>{F.restore}</Button>
+            )}
+            {canWrite && !editing && !hasRevParam && (
+              <Button onClick={() => {
+                setEditBase({ version: file.version, versionId: file.versionId, content: file.content });
+                setDraft(file.content);
+                setConflict(false);
+                save.reset();
+              }}>{F.edit}</Button>
             )}
             {editing && (
               <>
-                <Button onClick={() => { setEditing(false); setDraft(file.content); save.reset(); }} disabled={save.isPending}>{F.cancelEdit}</Button>
-                <Button type="primary" disabled={!dirty} onClick={() => setReviewing(true)}>{F.save}</Button>
+                <Button onClick={() => void cancelEdit()} disabled={save.isPending}>{F.cancelEdit}</Button>
+                <Button type="primary" title={!dirty ? F.noChange : undefined} disabled={!canOpenReview} onClick={() => setReviewing(true)}>{F.save}</Button>
               </>
             )}
           </>}
@@ -233,16 +297,40 @@ function FileDetail({ env, file, targetName, appName, canWrite }: { env: string;
             {appName && <Tag variant="outlined" title={F.application}>{appName}</Tag>}
           </Flex>
         </SectionTitle>
-        {viewing && (
-          <Notice type="info" action={<Button type="link" onClick={() => setRev()}>{F.backCurrent}</Button>}>
-            {F.viewing(viewing.version)}
+        {versions.error && (
+          <Notice type="error" action={<Button onClick={() => void versions.refetch()}>{msg.common.retry}</Button>}>
+            {errorText(versions.error)}
           </Notice>
         )}
-        {conflict && <Notice type="warning">{F.conflict}</Notice>}
+        {(viewing || (hasRevParam && revParam === file.version)) && (
+          <Notice type="info" action={<Button type="link" onClick={back}>{F.backCurrent}</Button>}>
+            {F.viewing(viewing?.version ?? file.version)}
+          </Notice>
+        )}
+        {revMissing && (
+          <Notice type="warning" action={<Button type="link" onClick={back}>{F.backCurrent}</Button>}>
+            {F.revMissing}
+          </Notice>
+        )}
+        {(conflict || remoteAdvanced) && (
+          <Notice
+            type="warning"
+            action={
+              editing && remoteAdvanced ? (
+                <Flex gap={8} wrap align="center">
+                  <Button onClick={() => setCompareDraftLatest(true)}>{F.compareLatest}</Button>
+                  <Button onClick={rebaseToLatest}>{F.rebaseLatest(file.version)}</Button>
+                </Flex>
+              ) : <Button onClick={() => void client.invalidateQueries({ queryKey: configKeys.files(env) })}>{F.retryLatest}</Button>
+            }
+          >
+            {remoteAdvanced && editBase ? F.conflictWithLatest(editBase.version, file.version) : F.conflict}
+          </Notice>
+        )}
       </PaneSection>
       <PaneFill>
-        {editing
-          ? <CodeEditor value={draft} onChange={setDraft} language={lang} ariaLabel={file.name} fill onSave={() => dirty && setReviewing(true)} />
+        {lookingUp ? <PageLoading /> : hasRevParam && versions.error ? null : editing
+          ? <CodeEditor value={draft} onChange={setDraft} language={lang} ariaLabel={file.name} fill onSave={() => canOpenReview && setReviewing(true)} />
           : <CodeViewer value={viewing ? viewing.content : file.content} language={lang} ariaLabel={file.name} fill />}
       </PaneFill>
       <FormModal
@@ -250,16 +338,26 @@ function FileDetail({ env, file, targetName, appName, canWrite }: { env: string;
         title={F.diffTitle}
         width={800}
         onClose={() => setReviewing(false)}
-        onSubmit={() => save.mutate(draft)}
+        onSubmit={() => editBase && canOpenReview && save.mutate({ expectedVersion: editBase.version, content: draft }, { onError: onSaveError })}
         submitting={save.isPending}
         submitText={F.save}
         error={save.error && !conflict ? errorText(save.error) : undefined}
       >
         <Notice type="info">{F.diffBody}</Notice>
-        <DiffViewer before={file.content} after={draft} language={lang} />
+        <DiffViewer before={editBase?.content ?? file.content} after={draft} language={lang} />
       </FormModal>
       <FormModal open={!!compare} title={compare ? `${F.revision(compare.version)} · ${F.revision(file.version)}` : ""} width={800} onClose={() => setCompare(null)} onSubmit={() => setCompare(null)} readOnly>
         {compare && <DiffViewer before={compare.content} after={file.content} language={lang} />}
+      </FormModal>
+      <FormModal
+        open={compareDraftLatest}
+        title={F.compareLatestTitle(file.version)}
+        width={800}
+        onClose={() => setCompareDraftLatest(false)}
+        onSubmit={() => setCompareDraftLatest(false)}
+        readOnly
+      >
+        <DiffViewer before={file.content} after={draft} language={lang} />
       </FormModal>
     </>
   );

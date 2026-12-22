@@ -182,7 +182,7 @@ export function HostActionModal({ env, host, action, stale, onClose }: Props) {
       return U.registered;
     }
     if (action.kind === "lifecycle" || action.kind === "retire") {
-      await setHostLifecycle(env, host.id, action.kind === "retire" ? "retired" : action.to, reason);
+      await setHostLifecycle(env, host.id, action.kind === "retire" ? "retired" : action.to, reason, host.revision);
       return H.lifecycleDone;
     }
     await closeHostUse(env, host.id, action.record, action.kind === "withdraw" ? U.giveBackReason : reason);
@@ -190,8 +190,9 @@ export function HostActionModal({ env, host, action, stale, onClose }: Props) {
   }, onClose, stale);
   const close = useCloseGuard(save.dirty && !danger, save.close);
   const blocked = stale || save.readFailed || (!!production && typed !== host.hostName);
-  const required = kind !== "return";
-  const reasonHint = using ? M.purpose : retiring ? M.retire : required ? M.reason : M.returnError;
+  // 只有使用用途必填；退役等变更的原因选填。
+  const required = using;
+  const reasonHint = using ? M.purpose : retiring ? M.retire : kind !== "return" ? M.reason : M.returnError;
   return (
     <Modal open width={460} title={production ? (
       <><StatusTag tone="error" icon={false}>{msg.common.productionTarget(production)}</StatusTag><div>{title}</div></>
@@ -213,18 +214,18 @@ export function HostActionModal({ env, host, action, stale, onClose }: Props) {
           if (!blocked && (!production || v.confirmName === host.hostName)) void save.formProps.onFinish(v);
         }}>
         {kind !== "withdraw" && (
-          <Form.Item name={using ? "purpose" : "reason"} label={using ? U.purposeLabel : required ? H.reason : M.returnReason}
+          <Form.Item name={using ? "purpose" : "reason"} label={using ? U.purposeLabel : kind !== "return" ? H.reason : M.returnReason}
             required={required} rules={[{
               validator: (_, raw: string = "") => {
                 const value = raw.trim();
                 if (required && !value) return Promise.reject(new Error(using ? U.purposeRequired : H.reasonRequired));
                 const bytes = new TextEncoder().encode(value).length;
-                return bytes > 2400 || ((using || retiring) && bytes < 3) || value.includes("\0")
+                return bytes > 2400 || value.includes("\0")
                   ? Promise.reject(new Error(reasonHint)) : Promise.resolve();
               },
             }]}>
             <Input.TextArea autoFocus={!danger} rows={3}
-              placeholder={using ? U.purposePlaceholder : required ? H.reasonPlaceholder : M.returnHint} />
+              placeholder={using ? U.purposePlaceholder : kind !== "return" ? H.reasonPlaceholder : M.returnHint} />
           </Form.Item>
         )}
         {production && <Form.Item name="confirmName" label={M.confirmName} required>

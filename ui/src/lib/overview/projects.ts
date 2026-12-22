@@ -5,6 +5,35 @@ import { api } from "@/lib/request/client";
 import L from "./summary.json";
 
 export const inProgress = (status: string) => status === "running" || status === "verifying";
+
+export { projectStageProgress, type StageProgress, type StageProgressInput } from "./projectStage";
+
+function updatedTimeParts(value?: string): { ms: number; tail: string } {
+  if (typeof value !== "string" || !value.trim()) return { ms: -Infinity, tail: "" };
+  const ms = Date.parse(value);
+  if (!Number.isFinite(ms)) return { ms: -Infinity, tail: "" };
+  // PostgreSQL 微秒在 Date.parse 中会被截断；毫秒相同时继续比较余下小数秒。
+  const tail = (/\.(\d+)/.exec(value)?.[1] ?? "").padEnd(9, "0").slice(3, 9);
+  return { ms, tail };
+}
+
+/**
+ * 不改变共用缓存数组，按更新时间倒序截取最近工程；
+ * 同一毫秒按小数秒倒序，完全相等时保留原接口顺序（created_at DESC, id DESC）。
+ */
+export function recentProjects<T extends { id: string; updatedAt?: string }>(rows: readonly T[], limit = 8): T[] {
+  return rows
+    .map((row, index) => ({ row, index, time: updatedTimeParts(row.updatedAt) }))
+    .sort((a, b) => {
+      if (a.time.ms !== b.time.ms) return b.time.ms - a.time.ms;
+      const sub = b.time.tail.localeCompare(a.time.tail);
+      if (sub !== 0) return sub;
+      return a.index - b.index;
+    })
+    .slice(0, limit)
+    .map((x) => x.row);
+}
+
 type Project = { id: string; envId: string; status: string };
 type Page<T> = { items: T[]; nextCursor?: string };
 

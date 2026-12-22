@@ -81,7 +81,6 @@ func TestIAMOpenAPIContractsAndTitlesG01(t *testing.T) {
 
 	jsonWriteRoutes := map[string]string{
 		"POST /login":               "IAMLoginRequest",
-		"POST /account/password":    "IAMPasswordChangeRequest",
 		"POST /me/password":         "IAMPasswordChangeRequest",
 		"POST /accounts":            "IAMAccountCreateRequest",
 		"PATCH /accounts/{account}": "IAMAccountUpdateRequest",
@@ -128,11 +127,10 @@ func TestIAMOpenAPIContractsAndTitlesG01(t *testing.T) {
 		"GET /sso/providers",
 		"GET /sso/oidc/start",
 		"GET /sso/oidc/callback",
-		"GET /ui/header/user",
-		"GET /ui/header/apps",
+		"GET /environments",
 	}
 
-	// 1. All 12 JSON body-bearing IAM write routes must pass ValidateDomainWriteContracts cleanly.
+	// 1. All JSON body-bearing IAM write routes must pass ValidateDomainWriteContracts cleanly.
 	matchJSONWrites := func(s httpx.RouteSpec) bool {
 		return jsonWriteRoutes[s.Method+" "+s.Pattern] != ""
 	}
@@ -163,7 +161,7 @@ func TestIAMOpenAPIContractsAndTitlesG01(t *testing.T) {
 					[]string{"username", "password"},
 					[]string{"username", "password", "totpCode", "recoveryCode"},
 					[]string{"password", "recoveryCode"})
-			case "POST /account/password", "POST /me/password":
+			case "POST /me/password":
 				assertSchemaFields(t, doc, ref, wantSchema,
 					[]string{"current", "new"},
 					[]string{"current", "new"},
@@ -239,7 +237,12 @@ func TestIAMOpenAPIContractsAndTitlesG01(t *testing.T) {
 		t.Fatalf("matched %d IAM bodyless routes, want %d", len(seenBodyless), len(bodylessPostRoutes))
 	}
 
-	// 3. All IAM GET/DELETE routes (including /ui/header/user & /ui/header/apps via fragment) must have Chinese summaries.
+	// 3. All IAM GET/DELETE routes must have Chinese summaries.
+	for _, path := range []string{"/ui/header/user", "/ui/header/apps", "/account/password"} {
+		if _, ok := doc.Paths[path]; ok {
+			t.Fatalf("retired route %s is still in OpenAPI", path)
+		}
+	}
 	for _, route := range allTitledRoutes {
 		method, pattern, _ := strings.Cut(route, " ")
 		pathItem, ok := doc.Paths[pattern]
@@ -258,7 +261,7 @@ func TestIAMOpenAPIContractsAndTitlesG01(t *testing.T) {
 
 	// 4. Exhaustively verify EVERY route registered by iam.Service (plus subpackages) has a Chinese summary
 	// and every write route is either a validated JSON contract or in the explicit bodyless allowlist.
-	localRoutes := httpx.NewRouteRegistry("", nil)
+	localRoutes := httpx.NewRouteRegistry(nil)
 	localIAM := &iam.Service{Routes: localRoutes}
 	localMux := http.NewServeMux()
 	localIAM.RegisterIdentity(localMux)
@@ -384,11 +387,11 @@ func TestIAMHandlerDecodeAndValidationG05(t *testing.T) {
 	}
 	defer db.Close()
 
-	svc, err := iam.NewService(db, false, "", "", func() string { return "main" }, func() string { return "app" })
+	svc, err := iam.NewService(db, false, func() string { return "main" })
 	if err != nil {
 		t.Fatalf("new iam service: %v", err)
 	}
-	svc.Routes = httpx.NewRouteRegistry("", nil)
+	svc.Routes = httpx.NewRouteRegistry(nil)
 	mux := http.NewServeMux()
 	svc.RegisterIdentity(mux)
 	svc.RegisterNativeAccounts(mux)
@@ -416,8 +419,12 @@ func TestIAMHandlerDecodeAndValidationG05(t *testing.T) {
 	}
 	assertFieldErrorResponse(t, doReq(http.MethodPatch, "/api/v1/accounts/u-1", `{"name":"  "}`), "name")
 
-	// 3. POST /me/password and POST /account/password both decode lowercase current/new and report G05 field error on new.
-	for _, ep := range []string{"/api/v1/me/password", "/api/v1/account/password"} {
+	// 3. POST /me/password decodes lowercase current/new and report G05 field error on new.
+	if rec := doReq(http.MethodPost, "/api/v1/account/password", "{}"); rec.Code != http.StatusNotFound {
+		t.Fatalf("password alias returned %d", rec.Code)
+	}
+	{
+		ep := "/api/v1/me/password"
 		assertFieldErrorResponse(t, doReq(http.MethodPost, ep, `{"current":"OldSynthetic1!","new":"weak"}`), "new")
 		if rec := doReq(http.MethodPost, ep, `{"currentPassword":"x","newPassword":"y"}`); rec.Code != http.StatusBadRequest {
 			t.Fatalf("POST %s legacy wrong field names status = %d, want 400", ep, rec.Code)
@@ -447,7 +454,7 @@ func TestIAMHandlerDecodeAndValidationG05(t *testing.T) {
 
 	// 6. POST /me/tokens validates name, expiresInDays, and expiresAt with G05 field errors.
 	tokSvc := token.Service{
-		Routes: httpx.NewRouteRegistry("", nil),
+		Routes: httpx.NewRouteRegistry(nil),
 		ActorAuth: func(http.ResponseWriter, *http.Request) (httpx.Actor, bool) {
 			return httpx.Actor{ID: "u-synth-admin", Name: "合成管理员", SubjectType: "user"}, true
 		},
@@ -465,7 +472,7 @@ func TestIAMHandlerDecodeAndValidationG05(t *testing.T) {
 
 	// 7. PUT /system/sso/{kind} validates nested OIDC and LDAP config fields with G05 details.fields.
 	ssoSvc := sso.Service{
-		Routes: httpx.NewRouteRegistry("", nil),
+		Routes: httpx.NewRouteRegistry(nil),
 		ActorAuth: func(http.ResponseWriter, *http.Request) (httpx.Actor, bool) {
 			return httpx.Actor{ID: "u-synth-admin", Name: "合成管理员", IsAdmin: true}, true
 		},

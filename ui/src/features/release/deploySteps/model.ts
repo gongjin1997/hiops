@@ -17,8 +17,9 @@ const nodesOK = (ids: string[]) => Array.isArray(ids) && ids.length >= 1 && ids.
   ids.every(validId) && new Set(ids).size === ids.length;
 const supported = new Set([...Object.keys(blank()), "packageFormat", "maxConcurrentDownloads", "maxConcurrentInstalls"]);
 export function issue(r?: ReleaseInput) {
-  if (!r || !validId(r.name) || !validId(r.application) || !isValidSlug(r.application) ||
-    !validId(r.environment) || !validId(r.artifactId) || !validId(r.configVersionId)) return L.missing;
+  // 名称和配置版本选填（R-10）：不填时发布按应用和版本命名，配置沿用上次成功发布的。
+  if (!r || (r.name && !validId(r.name)) || !validId(r.application) || !isValidSlug(r.application) ||
+    !validId(r.environment) || !validId(r.artifactId) || (r.configVersionId && !validId(r.configVersionId))) return L.missing;
   if (!nodesOK(r.nodeIds)) return L.nodes;
   if ((r.packageFormat && !formats.includes(r.packageFormat)) || Object.keys(r).some(k => !supported.has(k)) ||
     [r.maxConcurrentDownloads, r.maxConcurrentInstalls].some(n => n !== undefined && (!Number.isSafeInteger(n) || n < 0)))
@@ -26,8 +27,8 @@ export function issue(r?: ReleaseInput) {
 }
 
 export function same(a: ReleaseInput, b?: ReleaseInput) {
-  return !!b && a.name === b.name && a.application === b.application && a.environment === b.environment &&
-    a.artifactId === b.artifactId && a.configVersionId === b.configVersionId && equalSet(a.nodeIds, b.nodeIds) &&
+  return !!b && (a.name ?? "") === (b.name ?? "") && a.application === b.application && a.environment === b.environment &&
+    a.artifactId === b.artifactId && (a.configVersionId ?? "") === (b.configVersionId ?? "") && equalSet(a.nodeIds, b.nodeIds) &&
     (a.packageFormat || "") === (b.packageFormat || "") &&
     (a.maxConcurrentDownloads ?? 0) === (b.maxConcurrentDownloads ?? 0) &&
     (a.maxConcurrentInstalls ?? 0) === (b.maxConcurrentInstalls ?? 0);
@@ -50,6 +51,8 @@ export function effective(t: FlowTemplateRow, bindings: Bindings) {
   const result = t.spec.steps.filter(s => s.kind === "deploy").map(s => {
     const patch = Object.hasOwn(bindings, s.key) ? bindings[s.key] : undefined;
     if (Object.hasOwn(bindings, s.key) && (!patch || !Object.keys(patch).length || Object.keys(patch).some(k => !fields.some(f => f === k)))) throw new Error(L.failed);
+    // 覆盖的字段必须有值；想沿用上次成功发布的配置就不要覆盖配置版本。
+    if (patch && Object.values(patch).some(v => typeof v === "string" && !validId(v))) throw new Error(L.missing);
     const release = { ...s.release!, ...patch };
     const problem = issue(release);
     if (problem) throw new Error(problem);

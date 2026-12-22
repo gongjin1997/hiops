@@ -419,10 +419,11 @@ func TestOpsCollectFailedHostPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	h.UseCollectionStore()
 	a, b := newPeer(t, h, "success-host"), newPeer(t, h, "missing-host")
+	c, d := newPeer(t, h, "absent-host"), newPeer(t, h, "denied-host")
 	collectAccount(t, h, a.username)
-	run := peerRun(t, h, a.host, b.host)
-	ok, missing := a.claim(t), b.claim(t)
-	if ok == nil || missing == nil {
+	run := peerRun(t, h, a.host, b.host, c.host, d.host)
+	ok, missing, absent, denied := a.claim(t), b.claim(t), c.claim(t), d.claim(t)
+	if ok == nil || missing == nil || absent == nil || denied == nil {
 		t.Fatal("claim failed")
 	}
 	if got := a.file(t, missing, []byte("private-marker"), false); got != 404 {
@@ -431,9 +432,9 @@ func TestOpsCollectFailedHostPostgres(t *testing.T) {
 	if got := a.file(t, ok, []byte("private-marker"), false); got != 200 {
 		t.Fatalf("expected complete receipt %d", got)
 	}
-	result := func(success bool) int {
-		raw, _ := json.Marshal(agentproto.OperationResult{Success: success, Message: "private-marker"})
-		res, err := b.client.Request(t.Context(), "POST", agentproto.OperationPrefix+missing.ID+"/result", missing.Lease, bytes.NewReader(raw))
+	result := func(p *collectionPeer, w *agentproto.OperationWork, success bool, message string) int {
+		raw, _ := json.Marshal(agentproto.OperationResult{Success: success, Message: message})
+		res, err := p.client.Request(t.Context(), "POST", agentproto.OperationPrefix+w.ID+"/result", w.Lease, bytes.NewReader(raw))
 		if err != nil {
 			var remote *transport.ResponseError
 			if errors.As(err, &remote) {
@@ -444,11 +445,25 @@ func TestOpsCollectFailedHostPostgres(t *testing.T) {
 		res.Body.Close()
 		return res.StatusCode
 	}
-	if got := result(true); got != 422 {
+	if got := result(b, missing, true, "private-marker"); got != 422 {
 		t.Fatalf("missing file reported as success %d", got)
 	}
-	if got := result(false); got != 200 {
-		t.Fatalf("failure not recorded %d", got)
+	// The node's listed reasons reach the execution detail; any other text
+	// from a node, which could name a path, is replaced.
+	failures := map[string]struct {
+		p       *collectionPeer
+		w       *agentproto.OperationWork
+		message string
+		shown   string
+	}{
+		b.host: {b, missing, "private-marker", "受管节点未返回已核验的文件"},
+		c.host: {c, absent, agentproto.CollectionFailMissing, agentproto.CollectionFailMissing},
+		d.host: {d, denied, agentproto.CollectionReadDenied(d.username), agentproto.CollectionReadDenied(d.username)},
+	}
+	for host, f := range failures {
+		if got := result(f.p, f.w, false, f.message); got != 200 {
+			t.Fatalf("failure on %s not recorded %d", host, got)
+		}
 	}
 	run = refreshCollection(t, h, run.ID)
 	if run.Status != execution.StatusFailed {
@@ -461,13 +476,15 @@ func TestOpsCollectFailedHostPostgres(t *testing.T) {
 			}
 		} else if target.Status != execution.StatusFailed || bytes.Contains(target.Output, []byte("download")) {
 			t.Fatal("failed host has a download")
+		} else if want := "未获得当前主机已核验的文件：" + failures[target.TargetKey].shown; target.ErrorMessage != want {
+			t.Fatalf("host %s shows %q, want %q", target.TargetKey, target.ErrorMessage, want)
 		}
 	}
 	collectRequest(t, h, "GET", collectURL(h)+"/"+run.ID+"/targets/"+missing.ID+"/download", nil, nil, 404, nil)
 	if _, err := h.Server.ExecutionService().RetryRun(t.Context(), h.EnvID, run.ID, execution.ResolutionInput{ActorID: run.Actor}); err == nil {
 		t.Fatal("implicit replay bypassed fresh authorization")
 	}
-	t.Log("wrong node 404, missing file success rejected 422, one success and one failure, run failed, no failed-target download")
+	t.Log("wrong node 404, missing file success rejected 422, one success and three failures, node reasons shown, other text replaced, run failed, no failed-target download")
 }
 
 func TestOpsCollectInvalidationPostgres(t *testing.T) {

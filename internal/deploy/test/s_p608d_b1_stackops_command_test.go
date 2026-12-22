@@ -338,19 +338,23 @@ func TestSP608DB1ModernWholeStackCommandDualRealAgentsPostgres(t *testing.T) {
 	// 1. Deploy a real 2-node modern stack via approved script.
 	deployRec := b1RegisterScript(t, h, "b1-deploy-init", "#!/bin/sh\nset -eu\necho deployed\n", execUser, map[string]string{}, true)
 
-	// 2. Register ops command script that uses agent root workdir ($(pwd)) to produce distinct real exit codes on the two nodes:
-	//    sample-node-1 -> exit 0 (with stdout canary), sample-node-2 -> exit 42 (with stderr canary).
+	// D62 starts both shells in the same account's home directory. Match each
+	// direct child to the real agent that launched it, independently of cwd.
+	pid1, pid2 := h.Agents[0].PID(), h.Agents[1].PID()
+	if pid1 <= 0 || pid2 <= 0 || pid1 == pid2 {
+		t.Fatalf("expected distinct agent processes, got %d and %d", pid1, pid2)
+	}
 	cmdScript := fmt.Sprintf(`#!/bin/sh
 set -eu
-wd="$(pwd)"
-case "$wd" in
-  *%s*)
-    printf 'TAG=%%s\nSTACK=%%s\n' "$OPS_TAG" "$STACK_REF" > %s/node1.proof
+proof='%s'
+case "$PPID" in
+  %d)
+    printf 'TAG=%%s\nSTACK=%%s\n' "$OPS_TAG" "$STACK_REF" > "$proof/node1.proof"
     printf 'STDOUT_CANARY_NODE1_NEVER_LEAK\n'
     exit 0
     ;;
-  *%s*)
-    printf 'TAG=%%s\nSTACK=%%s\n' "$OPS_TAG" "$STACK_REF" > %s/node2.proof
+  %d)
+    printf 'TAG=%%s\nSTACK=%%s\n' "$OPS_TAG" "$STACK_REF" > "$proof/node2.proof"
     printf 'STDERR_CANARY_NODE2_NEVER_LEAK\n' >&2
     exit 42
     ;;
@@ -358,7 +362,7 @@ case "$wd" in
     exit 99
     ;;
 esac
-`, hosts[0], proofDir, hosts[1], proofDir)
+`, strings.ReplaceAll(proofDir, "'", "'\\''"), pid1, pid2)
 	cmdRec := b1RegisterScript(t, h, "b1-dual-exit-cmd", cmdScript, execUser, map[string]string{
 		"OPS_TAG":   "^[A-Za-z0-9._-]{1,64}$",
 		"STACK_REF": "^[A-Za-z0-9._-]{1,64}$",

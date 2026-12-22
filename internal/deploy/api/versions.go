@@ -18,6 +18,7 @@ import (
 
 	"hiops/internal/audit"
 	"hiops/internal/deploy/api/listpage"
+	"hiops/internal/deploy/api/stackparams"
 	"hiops/internal/deploy/contract"
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
@@ -142,6 +143,9 @@ func (s templateScope) snapshot(id string, d, parent templateDoc) (templateSnaps
 		tpl.SourceVersionID = parent.text("sourceVersionId")
 	}
 	tpl.ReadOnly = tpl.ReadOnly || tpl.SourceVersionID != "" || d.product() || parent.product()
+	if tpl.SourceVersionID != "" {
+		projectVersionTemplate(&tpl)
+	}
 	identity, err := json.Marshal([]any{s.env, s.app, id, tpl.Version, tpl.Name, tpl.Description, tpl.ReadOnly, tpl.SourceVersionID,
 		d["appId"], d["amType"], d["steps"], d["parameters"], d["declaredVars"], d["stepParams"]})
 	if err != nil {
@@ -308,28 +312,46 @@ func (s templateScope) requested(r *http.Request, h *templateHistory) (templateS
 		v = query.Get("version")
 	}
 	x, err := h.selectVersion(v)
-	if err != nil || !query.Has("revision") {
+	if !query.Has("revision") || (err != nil && v == "") {
 		return x, err
 	}
 	rev := query.Get("revision")
 	if len(query["revision"]) != 1 || rev == "" {
 		return templateSnapshot{}, sql.ErrNoRows
 	}
-	if x.Revision == rev {
+	if err == nil && x.Revision == rev {
 		return x, nil
+	}
+	// A deleted version is archived, so stacks created from it still open.
+	if v == "" {
+		v = x.Version
 	}
 	doc, ok := h.archived[rev].(map[string]any)
 	if !ok {
 		return templateSnapshot{}, sql.ErrNoRows
 	}
-	old, err := s.snapshot(x.ID, doc, h.parent)
+	old, err := s.snapshot(r.PathValue("id"), doc, h.parent)
 	if err != nil {
 		return templateSnapshot{}, err
 	}
-	if old.Version != x.Version || old.Revision != rev {
+	if old.Version != v || old.Revision != rev {
 		return templateSnapshot{}, sql.ErrNoRows
 	}
 	return old, nil
+}
+
+// pinned finds the revision a stack was created from: the version as saved
+// now, or the copy archived when that version was overwritten or deleted.
+func (s templateScope) pinned(h *templateHistory, id, version, revision string) (templateSnapshot, bool) {
+	if x, err := h.selectVersion(version); err == nil && x.Revision == revision {
+		return x, true
+	}
+	doc, ok := h.archived[revision].(map[string]any)
+	if !ok {
+		return templateSnapshot{}, false
+	}
+	x, err := s.snapshot(id, doc, h.parent)
+	return x, err == nil && x.Version == version && x.Revision == revision
 }
 
 func (s *Service) readTemplate(w http.ResponseWriter, r *http.Request) (TemplateRecord, bool) {
@@ -382,6 +404,7 @@ func (s templateScope) versionUsage(ctx context.Context, tx *sql.Tx, id, current
 	groups := map[string][]groupReference{}
 	rows, err := tx.QueryContext(ctx, `SELECT family,id,payload FROM deploy_run_groups WHERE family IN ('dp_appgroup_t','dp_appmodelgroup_t')
  AND (payload->'members' @> jsonb_build_array(jsonb_build_object('templateId',$1::text))
+ OR payload->'versions' @> jsonb_build_array(jsonb_build_object('members',jsonb_build_array(jsonb_build_object('templateId',$1::text))))
  OR payload->'amMembers' @> jsonb_build_array(jsonb_build_object('amId',$1::text)))
  UNION ALL SELECT 'group_versions',id,payload FROM deploy_run_group_versions
  WHERE payload->'versions' @> jsonb_build_array(jsonb_build_object('amMembers',jsonb_build_array(jsonb_build_object('amId',$1::text))))
@@ -421,6 +444,9 @@ func (s templateScope) versionUsage(ctx context.Context, tx *sql.Tx, id, current
 			if !d.matches(groupID, "groupId") {
 				continue
 			}
+			versions = d.children("versions")
+		} else if family == "dp_appgroup_t" && len(d.children("versions")) > 0 {
+			// Every saved run group version can still be started.
 			versions = d.children("versions")
 		}
 		for _, g := range versions {
@@ -526,6 +552,97 @@ func (s *Service) handleTemplateVersions(w http.ResponseWriter, r *http.Request)
 		})
 	}
 	httpx.WriteJSON(w, 200, map[string]any{"templateId": id, "currentVersion": h.current, "revision": h.versions[h.current].Revision, "items": items})
+}
+
+// handleDeleteTemplateVersion removes one saved version. The current version
+// and versions from a product version stay; so does a version that a run group
+// version or a composite template still pins. Stacks keep their runs, and the
+// version is archived under its revision so their stack ops and the creation
+// revision still read it; it can no longer be selected or deployed.
+func (s *Service) handleDeleteTemplateVersion(w http.ResponseWriter, r *http.Request) {
+	actor, ok := s.ProjectAuth(w, r, "operator")
+	if !ok {
+		return
+	}
+	env, id, version := r.PathValue("project"), r.PathValue("id"), r.PathValue("version")
+	db, app, err := s.OpenEnvDB(r.Context(), env)
+	if err != nil {
+		versionFailure(w, err)
+		return
+	}
+	scope := templateScope{env, app}
+	tx := scope.begin(w, r, db, actor, perm.PermDeployTemplateWrite, nil)
+	if tx == nil {
+		return
+	}
+	defer tx.Rollback()
+	h, err := scope.history(r.Context(), tx, id, true)
+	if err != nil {
+		versionFailure(w, err)
+		return
+	}
+	x, found := h.versions[version]
+	if !found {
+		httpx.Fail(w, 404, "模板没有这个版本")
+		return
+	}
+	if revision := strings.TrimSpace(r.URL.Query().Get("revision")); revision != "" && revision != x.Revision {
+		versionFailure(w, errRevision)
+		return
+	}
+	if x.ReadOnly || x.SourceVersionID != "" {
+		versionFailure(w, errReadOnly)
+		return
+	}
+	if version == h.current {
+		httpx.Fail(w, 409, "当前版本不能删除。请先以其他版本为基础另存为新版本")
+		return
+	}
+	_, groups, err := scope.versionUsage(r.Context(), tx, id, h.current)
+	if err != nil {
+		versionFailure(w, err)
+		return
+	}
+	if refs := groups[version]; len(refs) > 0 {
+		names := make([]string, 0, len(refs))
+		for _, g := range refs {
+			names = append(names, strings.TrimSpace(g.Name+" "+g.Version))
+		}
+		httpx.Fail(w, 409, "该版本被运行组引用，不能删除："+strings.Join(names, "、"))
+		return
+	}
+	saved, ok := h.original[version]
+	list, isList := h.parent["versions"].([]any)
+	if !ok || !isList {
+		versionFailure(w, errHistory)
+		return
+	}
+	kept := make([]any, 0, len(list))
+	for _, v := range list {
+		if doc, isDoc := v.(map[string]any); !isDoc || templateDoc(doc).text("amVersion", "version") != version {
+			kept = append(kept, v)
+		}
+	}
+	archived := maps.Clone(saved)
+	if templateDoc(archived).text("amName", "name") == "" {
+		archived["amName"] = x.Name
+	}
+	h.archived[x.Revision] = archived
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	p := h.parent
+	p["versions"], p["v1Revisions"], p["lastUpdateBy"], p["lasteUpadteDate"] = kept, h.archived, actor.ID, now
+	raw, err := json.Marshal(p)
+	if err != nil {
+		versionFailure(w, err)
+		return
+	}
+	if _, err := (versionWriter{tx}).ExecContext(r.Context(), `UPDATE deploy_template_versions SET payload=$2 WHERE id=$1`, id, raw); err != nil {
+		versionFailure(w, err)
+		return
+	}
+	if scope.commit(w, r, tx, actor, "deploy.template.version.delete", id, map[string]any{"name": x.Name, "version": version, "revision": x.Revision}) {
+		httpx.WriteJSON(w, http.StatusOK, map[string]any{"deleted": true, "version": version})
+	}
 }
 
 // Authorization is re-evaluated after acquiring the same lock as the legacy
@@ -1016,19 +1133,12 @@ func StackOpsMemberSteps(ctx context.Context, tx *sql.Tx, env, app, id, version,
 	if err != nil {
 		return "", nil, err
 	}
-	x, err := h.selectVersion(version)
-	if err != nil || revision == "" || version == "" {
+	if revision == "" || version == "" {
 		return "", nil, nil
 	}
-	if x.Revision != revision {
-		doc, ok := h.archived[revision].(map[string]any)
-		if !ok {
-			return "", nil, nil
-		}
-		x, err = scope.snapshot(id, doc, h.parent)
-		if err != nil || x.Version != version || x.Revision != revision {
-			return "", nil, nil
-		}
+	x, ok := scope.pinned(h, id, version, revision)
+	if !ok {
+		return "", nil, nil
 	}
 	if x.storedApp != app || x.ReadOnly || x.SourceVersionID != "" {
 		return "", nil, nil
@@ -1081,26 +1191,20 @@ func StackOpsSharedParams(ctx context.Context, tx *sql.Tx, env, app, stackID, id
 	if err != nil {
 		return nil, err
 	}
-	x, err := h.selectVersion(version)
-	if err != nil || revision == "" || version == "" {
+	if revision == "" || version == "" {
 		return nil, nil
 	}
-	if x.Revision != revision {
-		doc, ok := h.archived[revision].(map[string]any)
-		if !ok {
-			return nil, nil
-		}
-		x, err = scope.snapshot(id, doc, h.parent)
-		if err != nil || x.Version != version || x.Revision != revision {
-			return nil, nil
-		}
+	x, ok := scope.pinned(h, id, version, revision)
+	if !ok {
+		return nil, nil
 	}
 	if x.storedApp != app || x.ReadOnly || x.SourceVersionID != "" {
 		return nil, nil
 	}
 	allowed := map[string]bool{}
+	protected := stackparams.ProtectedKeys(x.doc)
 	for _, p := range x.Parameters {
-		if p.Key == "" || p.Sensitive || p.Type == ParamTypeHost || p.Key == "hostName" || p.Key == "hostIp" || p.Key == "stackId" {
+		if p.Key == "" || p.Sensitive || p.rawSensitiveInvalid || protected[p.Key] || p.Type == ParamTypeHost || p.Key == "hostName" || p.Key == "hostIp" || p.Key == "stackId" {
 			continue
 		}
 		allowed[p.Key] = true

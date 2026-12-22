@@ -28,7 +28,9 @@ import (
 	"hiops/internal/httpx"
 	"hiops/internal/ops"
 	"hiops/internal/outbound"
+	"hiops/internal/software"
 	"hiops/internal/testkit"
+	"hiops/internal/testkit/previoushttp"
 )
 
 var (
@@ -122,6 +124,15 @@ type ClusterHarness struct {
 // NewClusterHarness boots a fresh isolated platform server with a random environment name
 // and enrolls+starts agentCount real hiops-agent OS processes.
 func NewClusterHarness(t testing.TB, agentCount int) *ClusterHarness {
+	return newClusterHarness(t, agentCount, false)
+}
+
+// NewPreviousClusterHarness is only for scenarios creating pre-upgrade data.
+// Every historical request also verifies retirement on the production server.
+func NewPreviousClusterHarness(t testing.TB, agentCount int) *ClusterHarness {
+	return newClusterHarness(t, agentCount, true)
+}
+func newClusterHarness(t testing.TB, agentCount int, historical bool) *ClusterHarness {
 	t.Helper()
 	dsn := testkit.PostgresDSN(t)
 	db, err := sql.Open("postgres", dsn)
@@ -147,6 +158,10 @@ func NewClusterHarness(t testing.TB, agentCount int) *ClusterHarness {
 		t.Fatal(err)
 	}
 
+	// app.New sets a process-wide staging root. Restore it before the
+	// fixture removes its private directory, including on setup failure.
+	previousStage := software.StagingDirectory()
+	t.Cleanup(func() { software.SetStagingDirectory(previousStage) })
 	agentBin := BuildAgentBinary(t)
 	adminPass := "SampleCluster!2026-" + suffix
 	srv, err := app.New(context.Background(), db, app.Options{
@@ -165,7 +180,11 @@ func NewClusterHarness(t testing.TB, agentCount int) *ClusterHarness {
 	}
 	t.Cleanup(func() { srv.Close() })
 
-	ts := httptest.NewServer(srv.Handler(nil))
+	handler := srv.Handler(nil)
+	if historical {
+		handler = previoushttp.Handler(t, srv, func(*app.Server) previoushttp.Options { return previoushttp.Options{} })
+	}
+	ts := httptest.NewServer(handler)
 	t.Cleanup(ts.Close)
 
 	t.Cleanup(func() {
@@ -364,6 +383,16 @@ func (h *ClusterHarness) StartAgent(ma *ManagedAgent) {
 	h.T.Cleanup(func() {
 		h.StopAgent(ma)
 	})
+}
+
+// PID returns this test agent's process ID, or zero when it is stopped.
+func (ma *ManagedAgent) PID() int {
+	ma.mu.Lock()
+	defer ma.mu.Unlock()
+	if ma.cmd == nil || ma.cmd.Process == nil {
+		return 0
+	}
+	return ma.cmd.Process.Pid
 }
 
 // StderrText returns captured stderr logs from this agent subprocess.

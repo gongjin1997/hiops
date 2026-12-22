@@ -52,8 +52,8 @@ func TestFlowG01OpenAPIContractsAndTitles(t *testing.T) {
 			matched = append(matched, spec)
 		}
 	}
-	if len(matched) != 14 {
-		t.Fatalf("expected 14 flow/schedule routes, got %d", len(matched))
+	if len(matched) != 15 {
+		t.Fatalf("expected 15 flow/schedule routes, got %d", len(matched))
 	}
 
 	wantJSONWrite := map[string]string{
@@ -63,13 +63,12 @@ func TestFlowG01OpenAPIContractsAndTitles(t *testing.T) {
 		"POST /environments/{project}/workflows/runs/{run}/actions/retry":  "FlowRunNamedActionRequest",
 		"POST /environments/{project}/workflows/runs/{run}/actions/resume": "FlowRunNamedActionRequest",
 		"POST /environments/{project}/schedules":                           "FlowScheduleCreateRequest",
+		"PUT /environments/{project}/schedules/{schedule}":                 "FlowScheduleCreateRequest",
 	}
 
 	noBodyRoutes := map[string]bool{
-		"POST /environments/{project}/schedules/{schedule}/pause":                    true,
-		"POST /environments/{project}/schedules/{schedule}/resume":                   true,
-		"POST /environments/{project}/schedules/{schedule}/runs":                     true,
-		"POST /environments/{project}/schedules/{schedule}/runs/{occurrence}/replay": true,
+		"POST /environments/{project}/schedules/{schedule}/pause":  true,
+		"POST /environments/{project}/schedules/{schedule}/resume": true,
 	}
 
 	jsonWriteMatch := func(spec httpx.RouteSpec) bool {
@@ -181,9 +180,9 @@ func TestFlowG01DecodeAndG05ActionFieldErrorsOffline(t *testing.T) {
 		path string
 		body string
 	}{
-		{"actionsShortReason", "/api/v1/environments/main/workflows/runs/run-1/actions", `{"action":"cancel","reason":"ok"}`},
-		{"retryBlankReason", "/api/v1/environments/main/workflows/runs/run-1/actions/retry", `{"key":"s1","reason":"  "}`},
-		{"resumeShortReason", "/api/v1/environments/main/workflows/runs/run-1/actions/resume", `{"reason":"no"}`},
+		{"actionsNulReason", "/api/v1/environments/main/workflows/runs/run-1/actions", `{"action":"cancel","reason":"o\u0000k"}`},
+		{"retryOverlongReason", "/api/v1/environments/main/workflows/runs/run-1/actions/retry", `{"key":"s1","reason":"` + strings.Repeat("z", 2401) + `"}`},
+		{"resumeNulReason", "/api/v1/environments/main/workflows/runs/run-1/actions/resume", `{"reason":"n\u0000o"}`},
 	} {
 		t.Run(endpoint.name, func(t *testing.T) {
 			req := httptest.NewRequest(http.MethodPost, endpoint.path, strings.NewReader(endpoint.body))

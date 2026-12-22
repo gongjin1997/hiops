@@ -89,7 +89,7 @@ func hiopsComponent() httpx.PortalInput {
 
 func (s *Service) RegisterRoutes(m *http.ServeMux) {
 	s.registerPlatformUpgrade(m)
-	for _, op := range []struct{ method, path string }{{"GET", "/serviceList"}, {"GET", "/updateLog"}, {"GET", "/getDeoloyServiceList/{projectId}"}, {"GET", "/projectLog/{projectId}"}, {"DELETE", "/clear/{projectId}"}} {
+	for _, op := range []struct{ method, path string }{{"GET", "/serviceList"}, {"GET", "/updateLog"}, {"GET", "/getDeployServiceList/{projectId}"}, {"GET", "/projectLog/{projectId}"}, {"DELETE", "/clear/{projectId}"}} {
 		m.HandleFunc(op.method+" "+InstallationAPI+op.path, func(w http.ResponseWriter, r *http.Request) {
 			a, ok := s.AccountAdmin(w, r)
 			if !ok {
@@ -141,10 +141,10 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 				}
 				rec, lookupErr := loadVisibleInstallByID(r.Context(), tx, r.PathValue("projectId"), false, schemaVer, s.evidencedRunningVersion(), s.evidencedRunningDigest())
 				if errors.Is(lookupErr, sql.ErrNoRows) {
-					data, err = platformUpgradeDetail(tx, r, r.PathValue("projectId"), op.path == "/getDeoloyServiceList/{projectId}")
+					data, err = platformUpgradeDetail(tx, r, r.PathValue("projectId"), op.path == "/getDeployServiceList/{projectId}")
 				} else if lookupErr != nil {
 					err = lookupErr
-				} else if op.path == "/getDeoloyServiceList/{projectId}" {
+				} else if op.path == "/getDeployServiceList/{projectId}" {
 					data = []httpx.PortalInput{hiopsComponent()}
 				} else {
 					data = httpx.PortalInput{

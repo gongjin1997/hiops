@@ -1,34 +1,32 @@
 // 平台升级（docs/design/页面设计.md 7.10，P3/P7）：升级遗留卡片、当前版本与候选包检测、L3 启动升级、详情确认与日志、升级历史。
 import { useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { Button, Flex, Form, Input, Modal, Skeleton, Switch, Tag, Typography } from "antd";
+import { Button, Flex, Modal, Skeleton, Tag } from "antd";
 import { msg } from "@/i18n";
 import { authKeys, useMe, useNavigation, type Me, type Navigation } from "@/lib/auth";
 import { isApiError } from "@/lib/request/errors";
-import { errorText, useAction } from "@/lib/query/action";
+import { useAction } from "@/lib/query/action";
 import { statusOf as libStatusOf } from "@/lib/status";
 import {
   adminApi,
   adminKeys,
   usePlatformUpgrades,
   useUpgradeDetail,
-  useUpgradeLeftovers,
   type UpgradeHistoryItem,
   type UpgradeDetailResponse,
   type UpgradeListResponse,
-  type UpgradeLeftoverItem,
 } from "../api";
+import { UpgradeLeftovers } from "../UpgradeLeftovers";
 import L from "../upgradeMessages.json";
 import s from "../admin.module.css";
-import { type Column, ConfirmProvider, CopyText, DataTable, DescriptionList, FormDrawer, FormModal, Hint, Mono, Notice, PageLoading, Panel, RowActions, SectionTitle, StatusDot, Time, TIME_WIDTH, useConfirm } from "@/foundation";
+import { type Column, ConfirmProvider, CopyText, DataTable, DescriptionList, FormDrawer, Hint, Mono, Notice, PageLoading, Panel, RowActions, SectionTitle, StatusDot, Time, TIME_WIDTH, useConfirm } from "@/foundation";
 
 const UP = msg.admin.upgrade;
-const LF = UP.leftovers;
 const C = msg.admin.common;
 
 type Info = UpgradeDetailResponse["info"];
 type RecordData = UpgradeHistoryItem | Info;
-type Action = "confirm" | "clear";
+type Action = "confirm" | "cancel" | "clear";
 type Review = { row: UpgradeHistoryItem; action: Action };
 const fields = ["recordKind", "eventType", "productVersion", "versionRecorded", "versionSource", "buildVersion", "canConfirm", "canClear"];
 const isLegacy = (r: RecordData) => !fields.some(key => Object.hasOwn(r, key));
@@ -75,7 +73,7 @@ function detailStage(info: Info) {
 
 function eventLabel(row: RecordData, legacy: boolean) {
   if (row.recordKind === "upgrade" || (legacy && isLegacy(row))) {
-    return statusOf(row) === "fail" ? L.failed : L.upgrade;
+    return statusOf(row) === "fail" && !row.canceled ? L.failed : L.upgrade;
   }
   if (row.recordKind !== "installation") return L.unknown;
   switch (row.eventType) {
@@ -117,8 +115,20 @@ function candidate(data: UpgradeListResponse) {
   return data.candidateAvailable === true && releaseNumber(value) > 0 ? value : "";
 }
 
+function hasManifest(data: UpgradeListResponse) {
+  return "candidateETag" in data || "candidateSchemaVersion" in data ||
+    "candidateBinaryDigest" in data || "candidateBundleDigest" in data;
+}
+
 function startBlock(data: UpgradeListResponse) {
   if (!Array.isArray(data.history)) return L.recheck;
+  if (hasManifest(data)) {
+    if (!/^"[0-9a-f]{64}"$/.test(data.candidateETag ?? "") ||
+      !/^[0-9a-f]{64}$/.test(data.candidateBinaryDigest ?? "") || !/^[0-9a-f]{64}$/.test(data.candidateBundleDigest ?? "") ||
+      schema(data.candidateSchemaVersion) === L.unknown || schema(data.schemaVersion) === L.unknown) return L.recheck;
+    if (data.candidateSchemaVersion !== undefined && data.candidateSchemaVersion < data.schemaVersion) return L.olderSchema;
+    if (data.candidateBinaryDigest === data.currentDigest) return L.alreadyInstalled;
+  }
   if (data.history.some(r => ["waiting", "queued", "running"].includes(r.status))) return L.busy;
   const current = evidence(data.currentVersion, data.currentVersionRecorded, data.currentVersionSource);
   if (releaseNumber(current.version) >= releaseNumber(candidate(data))) return L.notNewer;
@@ -129,6 +139,12 @@ function startable(data: UpgradeListResponse) {
   return candidate(data) && !startBlock(data) ? candidate(data) : "";
 }
 
+function retryable(data: UpgradeListResponse, row: UpgradeHistoryItem) {
+  return !row.canceled && row.canRetry === true && row.recordKind === "upgrade" && row.status === "fail" && row.stage === "end" &&
+    row.version === startable(data) && row.schemaVersion === data.candidateSchemaVersion &&
+    row.binaryDigest === data.candidateBinaryDigest && validId(row.id);
+}
+
 // Only a complete pre-E06 response may fall back to the old state machine.
 function permitted(row: UpgradeHistoryItem, action: Action, legacy: boolean) {
   if (!validId(row.id) || legacy !== isLegacy(row) || schema(row.schemaVersion) === L.unknown ||
@@ -136,7 +152,8 @@ function permitted(row: UpgradeHistoryItem, action: Action, legacy: boolean) {
   const { status, stage } = row;
   const old = legacy && releasePattern.test(text(row.version));
   const upgrade = row.recordKind === "upgrade" && row.eventType === "upgrade";
-  if (action === "confirm") {
+  if (action === "cancel" && (legacy || row.canCancel !== true)) return false;
+  if (action !== "clear") {
     const target = recordVersion(row, legacy).version;
     return stage === "manualConfirm" && status === "waiting" && releaseNumber(target) > 0
       && target === row.version && (old || (upgrade && row.versionSource === "release"
@@ -157,7 +174,7 @@ function sameRecord(row: UpgradeHistoryItem, info: Info, legacy: boolean) {
   if (stage === "end" ? info.stage !== "end" :
     ["manualConfirm", "install", "end"].includes(info.stage) && info.stage !== stage) return false;
   if (legacy !== isLegacy(info) || legacy !== isLegacy(row)) return false;
-  return row.id === info.id && row.recordKind === info.recordKind && row.eventType === info.eventType
+  return row.id === info.id && row.canceled === info.canceled && row.recordKind === info.recordKind && row.eventType === info.eventType
     && row.canConfirm === info.canConfirm && row.canClear === info.canClear
     && row.version === info.version && row.schemaVersion === info.schemaVersion
     && row.productVersion === info.productVersion && row.versionRecorded === info.versionRecorded
@@ -173,6 +190,7 @@ function readError(error: unknown) {
 
 function Status({ row }: { row: RecordData }) {
   const status = statusOf(row);
+  if (row.canceled && status === "fail") return <StatusDot tone="neutral">{L.abandoned}</StatusDot>;
   return <StatusDot tone={libStatusOf("upgrade", status).tone}>{Object.hasOwn(UP.statuses, status) ? UP.statuses[status] : L.unknown}</StatusDot>;
 }
 
@@ -197,9 +215,7 @@ export function UpgradePage() {
 function UpgradeWorkspace({ write, actorId }: { write: boolean; actorId: string }) {
   const client = useQueryClient();
   const confirm = useConfirm();
-  const [includeResolved, setIncludeResolved] = useState(false);
   const [detailId, setDetailId] = useState<string | null>(null);
-  const [resolving, setResolving] = useState<UpgradeLeftoverItem | null>(null);
   const [review, setReview] = useState<Review>();
   const [failure, setFailure] = useState("");
   const [checking, setChecking] = useState(false);
@@ -211,14 +227,11 @@ function UpgradeWorkspace({ write, actorId }: { write: boolean; actorId: string 
   }, []);
 
   const upgrades = usePlatformUpgrades();
-  const leftovers = useUpgradeLeftovers(includeResolved);
   const detail = useUpgradeDetail(review?.row.id ?? detailId);
   const data = upgrades.error ? undefined : upgrades.data;
   const legacy = !!data && legacyList(data);
   const current = evidence(data?.currentVersion, data?.currentVersionRecorded, data?.currentVersionSource);
   const history = Array.isArray(data?.history) ? data.history : [];
-  const leftoverData = leftovers.error ? undefined : leftovers.data;
-  const showLeftovers = (leftoverData?.unresolvedCount ?? 0) > 0 || includeResolved;
   const selected = history.find(row => row.id === detailId);
   const info = detail.error ? undefined : detail.data?.info;
   const canWrite = write && !!data && !upgrades.isFetching;
@@ -230,9 +243,9 @@ function UpgradeWorkspace({ write, actorId }: { write: boolean; actorId: string 
       me.data.user.isAdmin === true && (nav?.data?.platformPermissions ?? nav?.data?.permissions ?? []).includes("system.upgrade:execute");
   }
 
-  const startUpgrade = useAction(async (version: string) => {
-    const result = await adminApi.startUpgrade();
-    if (!result || !validId(result.id) || result.version !== version || result.stage !== "manualConfirm" || result.status !== "waiting") {
+  const startUpgrade = useAction(async ({ version, tag, retryId }: { version: string; tag?: string; retryId?: string }) => {
+    const result = await adminApi.startUpgrade(tag, retryId);
+    if (!result || !validId(result.id) || result.id === retryId || result.version !== version || result.stage !== "manualConfirm" || result.status !== "waiting") {
       throw new Error(L.unconfirmed);
     }
     return result;
@@ -244,26 +257,35 @@ function UpgradeWorkspace({ write, actorId }: { write: boolean; actorId: string 
     const result = await adminApi.confirmUpgrade(id);
     if (result?.id !== id || result.status !== "queued" || result.stage !== "install") throw new Error(L.unconfirmed);
   }, { invalidate: [adminKeys.upgrades], success: UP.confirmed, errorToast: false });
+  const cancelUpgrade = useAction(async (id: string) => {
+    const result = await adminApi.cancelUpgrade(id);
+    if (result?.id !== id || result.status !== "fail" || result.stage !== "end") throw new Error(L.unconfirmed);
+  }, { invalidate: [adminKeys.upgrades], success: L.canceled, errorToast: false });
   const clearUpgrade = useAction(async (id: string) => {
     const result = await adminApi.clearUpgrade(id);
     if (!result || typeof result !== "object" || !("deleted" in result) || result.deleted !== true ||
       !("id" in result) || result.id !== id) throw new Error(L.unconfirmed);
   }, { success: UP.cleared, errorToast: false });
-  const busy = checking || startUpgrade.isPending || confirmUpgrade.isPending || clearUpgrade.isPending;
+  const busy = checking || startUpgrade.isPending || confirmUpgrade.isPending || cancelUpgrade.isPending || clearUpgrade.isPending;
 
-  function start(version: string) {
-    if (!canWrite || !version || busy) return;
+  function start(version: string, retryId?: string) {
+    if (!canWrite || !data || !version || busy) return;
+    const tag = data.candidateETag;
     void confirm({
-      title: UP.startTitle(version), content: UP.startBody, okText: UP.start, warning: true, typeToConfirm: version,
+      title: UP.startTitle(version), content: retryId ? L.retryBody : UP.startBody,
+      okText: retryId ? L.retryInstall : UP.start, warning: true, typeToConfirm: version,
       onOk: async () => {
         if (locked.current) throw new Error(L.checking);
         locked.current = true;
         try {
           const latest = await upgrades.refetch();
-          if (!stillAuthorized() || latest.error || !latest.data || startable(latest.data) !== version) {
+          if (!stillAuthorized() || latest.error || !latest.data || startable(latest.data) !== version ||
+            tag !== latest.data.candidateETag || latest.data.candidateSchemaVersion !== data.candidateSchemaVersion ||
+            latest.data.candidateBinaryDigest !== data.candidateBinaryDigest || latest.data.candidateBundleDigest !== data.candidateBundleDigest ||
+            (retryId && !latest.data.history.some(row => row.id === retryId && retryable(latest.data, row)))) {
             throw new Error(L.recheck);
           }
-          try { await startUpgrade.mutateAsync(version); }
+          try { await startUpgrade.mutateAsync({ version, tag, retryId }); }
           catch (error) { void upgrades.refetch(); throw error; }
         } finally {
           locked.current = false;
@@ -307,6 +329,7 @@ function UpgradeWorkspace({ write, actorId }: { write: boolean; actorId: string 
         return;
       }
       if (action === "confirm") await confirmUpgrade.mutateAsync(row.id);
+      else if (action === "cancel") await cancelUpgrade.mutateAsync(row.id);
       else {
         await clearUpgrade.mutateAsync(row.id);
         setDetailId(null);
@@ -351,52 +374,10 @@ function UpgradeWorkspace({ write, actorId }: { write: boolean; actorId: string 
     ) },
   ];
 
-  const leftoverCols: Column<UpgradeLeftoverItem>[] = [
-    { key: "cat", title: LF.cols.category, width: 176, render: (_, r) => <Tag variant="outlined">{LF.categories[r.category] ?? (r.category || LF.categories.general)}</Tag> },
-    { key: "src", title: LF.cols.source, width: 148, render: (_, r) => <Mono>{r.source}</Mono> },
-    { key: "key", title: LF.cols.itemKey, width: 180, render: (_, r) => <Mono>{r.itemKey}</Mono> },
-    { key: "reason", title: LF.cols.reason, render: (_, r) => r.reason },
-    { key: "at", title: LF.cols.recordedAt, width: TIME_WIDTH, render: (_, r) => <Time value={r.recordedAt} /> },
-    {
-      key: "st",
-      title: LF.cols.status,
-      width: 100,
-      render: (_, r) => (
-        <StatusDot tone={r.resolvedAt ? "success" : "warning"}>{r.resolvedAt ? LF.resolved : LF.unresolved}</StatusDot>
-      ),
-    },
-    {
-      key: "ops",
-      title: LF.cols.actions,
-      width: 120,
-      render: (_, r) =>
-        canWrite && !r.resolvedAt ? (
-          <RowActions actions={[{ key: "resolve", label: LF.resolve, onClick: () => setResolving(r) }]} />
-        ) : null,
-    },
-  ];
-
   return (
     <>
-        {showLeftovers && (
-          <DataTable<UpgradeLeftoverItem>
-            panel={{ height: "auto", title: LF.title(leftoverData?.unresolvedCount ?? 0), subtitle: LF.desc, extra: <Flex align="center" gap={8}>
-                <Typography.Text type="secondary">{LF.showResolved}</Typography.Text>
-                <Switch aria-label={LF.showResolved} size="small" checked={includeResolved} onChange={setIncludeResolved} />
-              </Flex> }}
-            noFoot
-            rowKey={(r) => String(r.id)}
-            columns={leftoverCols}
-            data={leftoverData?.items ?? []}
-            query={leftovers}
-            empty={{ title: LF.resolved }}
-          />
-        )}
-
-        {leftovers.error && <Notice type="error" action={<Button onClick={() => void leftovers.refetch()}>{L.retry}</Button>}>
-          {readError(leftovers.error)}
-        </Notice>}
-        <Panel height="auto" title={UP.currentTitle} extra={
+        {data && <UpgradeLeftovers actorId={actorId} canWrite={canWrite} stillAuthorized={stillAuthorized} />}
+        <Panel height="fit" title={UP.currentTitle} extra={
           <Flex align="center" gap={8}>
             <Button loading={upgrades.isFetching} onClick={() => void upgrades.refetch()}>{UP.checkNow}</Button>
             {canWrite && data && startable(data) && (
@@ -421,6 +402,13 @@ function UpgradeWorkspace({ write, actorId }: { write: boolean; actorId: string 
                 ) : <span className={s.muted}>
                   {data.candidateAvailable ? L.badCandidate : text(data.candidateMessage) || L.notFound}
                 </span> },
+                ...(candidate(data) && hasManifest(data) ? [
+                  { label: L.candidateSchema, value: <Mono>{schema(data.candidateSchemaVersion)}</Mono> },
+                  { label: L.candidateBinary, value: data.candidateBinaryDigest
+                    ? <CopyText value={data.candidateBinaryDigest} head={12} tail={8} /> : L.unknown },
+                  { label: L.candidateBundle, value: data.candidateBundleDigest
+                    ? <CopyText value={data.candidateBundleDigest} head={12} tail={8} /> : L.unknown },
+                ] : []),
               ]} />}
         </Panel>
 
@@ -433,6 +421,10 @@ function UpgradeWorkspace({ write, actorId }: { write: boolean; actorId: string 
               <>
                 {allowed(selected, "clear") &&
                   <Button danger onClick={() => openReview(selected, "clear")}>{UP.clear}</Button>}
+                {allowed(selected, "cancel") &&
+                  <Button danger onClick={() => openReview(selected, "cancel")}>{L.cancelUpgrade}</Button>}
+                {canWrite && data && retryable(data, selected) && sameRecord(selected, info, legacy) &&
+                  <Button type="primary" onClick={() => start(selected.version, selected.id)}>{L.retryInstall}</Button>}
                 {allowed(selected, "confirm") &&
                   <Button type="primary" onClick={() => openReview(selected, "confirm")}>{UP.confirmInstall}</Button>}
               </>
@@ -448,13 +440,13 @@ function UpgradeWorkspace({ write, actorId }: { write: boolean; actorId: string 
         )}
 
         {review && (
-          <Modal open destroyOnHidden title={review.action === "clear" ? L.clearTitle : UP.confirmInstallTitle(review.row.version)}
-            okText={review.action === "clear" ? UP.clear : UP.confirmInstall} cancelText={C.cancel}
-            okButtonProps={{ danger: review.action === "clear", disabled: !consistent || detail.isFetching || !!failure || busy }}
+          <Modal open destroyOnHidden title={review.action === "clear" ? L.clearTitle : review.action === "cancel" ? L.cancelTitle : UP.confirmInstallTitle(review.row.version)}
+            okText={review.action === "clear" ? UP.clear : review.action === "cancel" ? L.cancelUpgrade : UP.confirmInstall} cancelText={C.cancel}
+            okButtonProps={{ danger: review.action !== "confirm", disabled: !consistent || detail.isFetching || !!failure || busy }}
             confirmLoading={busy} cancelButtonProps={{ disabled: busy }} keyboard={!busy} closable={!busy} mask={{ closable: !busy }}
             onCancel={() => { if (!locked.current) setReview(undefined); }} onOk={() => void submitReview()}>
             <div className={s.formCard}>
-              <div>{review.action === "clear" ? L.clearBody : UP.confirmInstallBody}</div>
+              <div>{review.action === "clear" ? L.clearBody : review.action === "cancel" ? L.cancelBody : UP.confirmInstallBody}</div>
               <div className={s.inlineRow}>
                 <Tag>{eventLabel(review.row, legacy)}</Tag>
                 <Mono>{recordVersion(review.row, legacy).version}</Mono>
@@ -465,9 +457,6 @@ function UpgradeWorkspace({ write, actorId }: { write: boolean; actorId: string 
                 : !consistent && <Notice type="error">{L.incomplete}</Notice>}
             </div>
           </Modal>
-        )}
-        {resolving && write && data && !leftovers.error && (
-          <ResolveLeftoverModal item={resolving} includeResolved={includeResolved} onClose={() => setResolving(null)} />
         )}
     </>
   );
@@ -502,7 +491,8 @@ function RecordDetails({ info, logs, legacy, mismatch }: UpgradeDetailResponse &
           {logs.map(lg => (
             <div key={lg.id} className={s.logItem}>
               <div className={s.logMeta}>
-                <StatusDot tone={libStatusOf("upgrade", lg.status).tone}>{Object.hasOwn(UP.statuses, lg.status) ? UP.statuses[lg.status] : L.unknown}</StatusDot>
+                {lg.status === "canceled" ? <StatusDot tone="neutral">{L.abandoned}</StatusDot> :
+                  <StatusDot tone={libStatusOf("upgrade", lg.status).tone}>{Object.hasOwn(UP.statuses, lg.status) ? UP.statuses[lg.status] : L.unknown}</StatusDot>}
                 <Time value={lg.createTime} />
               </div>
               <div className={s.channelLabel}>{lg.logText}</div>
@@ -510,42 +500,5 @@ function RecordDetails({ info, logs, legacy, mismatch }: UpgradeDetailResponse &
           ))}
         </div>}
     </div>
-  );
-}
-
-function ResolveLeftoverModal({
-  item,
-  includeResolved,
-  onClose,
-}: {
-  item: UpgradeLeftoverItem;
-  includeResolved: boolean;
-  onClose: () => void;
-}) {
-  const [note, setNote] = useState("");
-  const resolve = useAction(() => adminApi.resolveLeftover(item.id, note.trim()), {
-    invalidate: [adminKeys.leftovers(includeResolved), adminKeys.upgrades],
-    success: LF.resolvedMsg,
-    errorToast: false,
-    onSuccess: onClose,
-  });
-
-  return (
-    <FormModal
-      open
-      width={520}
-      title={LF.resolveTitle}
-      submitText={LF.resolve}
-      submitting={resolve.isPending}
-      onClose={onClose}
-      onSubmit={() => resolve.mutate()}
-    >
-      <Form layout="vertical">
-        {!!resolve.error && <Notice type="error">{errorText(resolve.error)}</Notice>}
-        <Form.Item label={LF.noteLabel}>
-          <Input.TextArea rows={3} value={note} onChange={(e) => setNote(e.target.value)} placeholder={LF.notePlaceholder} maxLength={500} />
-        </Form.Item>
-      </Form>
-    </FormModal>
   );
 }

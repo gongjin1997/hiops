@@ -131,7 +131,7 @@ func init() {
 }
 
 func (a V1API) registerCandidateRoutes(m *http.ServeMux) {
-	httpx.RegisterAPI(m, a.Routes, a.LegacyAPIV1Prefix, httpx.RouteSpec{
+	httpx.RegisterAPI(m, a.Routes, httpx.RouteSpec{
 		Method:      http.MethodGet,
 		Pattern:     configLabelCandidatesPath,
 		Permission:  perm.PermConfigItemRead,
@@ -143,7 +143,7 @@ func (a V1API) registerCandidateRoutes(m *http.ServeMux) {
 		Response:    ConfigLabelCandidateListResponse{},
 	}, a.handleListLabelCandidates)
 
-	httpx.RegisterAPI(m, a.Routes, a.LegacyAPIV1Prefix, httpx.RouteSpec{
+	httpx.RegisterAPI(m, a.Routes, httpx.RouteSpec{
 		Method:      http.MethodGet,
 		Pattern:     configItemCandidatesPath,
 		Permission:  perm.PermConfigItemRead,

@@ -18,5 +18,10 @@
   "nodeScope": "仅含本次返回的节点",
   "masterScope": "登记记录，未探测应答",
   "export": "导出本次节点",
-  "unknown": "未知"
+  "unknown": "未知",
+  "unmatchedHost": "未匹配主机",
+  "invalidMinion": "Minion ID 须为 1 至 128 位英文字母、数字、下划线、点或短横线",
+  "invalidSource": "来源文件必须在 salt://file/ 下，每段仅限英文字母、数字、下划线、点或短横线，且不能以点或短横线开头",
+  "invalidManagedPath": "目标路径必须在 /opt/hiops/files/ 下，每段仅限英文字母、数字、下划线、点或短横线，且不能以点或短横线开头",
+  "hostReadRequired": "按主机巡检需要当前环境的资产查看权限，当前仍可查看登记概况。"
 }

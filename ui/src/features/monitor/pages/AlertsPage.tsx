@@ -1,7 +1,7 @@
 // 告警事件（docs/design/页面设计.md 7.16，P1）：来源、对象、首次/最近发生时间、状态；行操作接手/关闭（带处置说明）；详情抽屉展示时间线。
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { App, Flex, Form, Input, Tag, Timeline, type TimelineItemProps } from "antd";
+import { App, Button, Flex, Form, Input, Tag, Timeline, type TimelineItemProps } from "antd";
 import { msg } from "@/i18n";
 import { useMe, useNavigation } from "@/lib/auth";
 import { useRequiredEnvId } from "@/lib/env";
@@ -13,11 +13,15 @@ import { allowsIncidentAction, incidentProblem, incidentReasonError, type Incide
 import T from "../incidentMessages.json";
 import { monitorApi, monitorKeys, useIncidentDetail, useIncidents, type Incident } from "../api";
 import s from "../monitor.module.css";
-import { ConfirmProvider, DataTable, DescriptionList, FormDrawer, FormModal, Hint, internalError, RowActions, SectionTitle, Status, Time, TIME_WIDTH, type Column } from "@/foundation";
+import { episodeDuration, incidentName, IncidentSource, LatestCheck } from "../incidentSource";
+import { ConfirmProvider, DataTable, DescriptionList, FormDrawer, FormModal, Hint, Notice, internalError, RowActions, SectionTitle, Status, Time, TIME_WIDTH, type Column } from "@/foundation";
 
 const M = msg.monitor;
 const A = M.alerts;
-const ALERT_STATE_OPTIONS = statusOptions("alert", ["open", "acknowledged", "resolved", "closed"]);
+const ALERT_STATE_OPTIONS = [
+  { value: "active", label: M.metrics.statAlerts },
+  ...statusOptions("alert", ["open", "acknowledged", "resolved", "closed"]),
+];
 
 export function AlertsPage() {
   const env = useRequiredEnvId();
@@ -32,29 +36,36 @@ export function AlertsPage() {
 }
 
 function EnvironmentAlerts({ env, canHandle }: { env: string; canHandle: boolean }) {
-  const list = useListState({ filterKeys: ["kind", "state"] });
-  const incidents = useIncidents(env);
+  const list = useListState({ filterKeys: ["kind", "state", "checkId"] });
+  const { state, checkId } = list.filters;
+  const incidents = useIncidents(env, state, checkId);
+  const limited = !incidents.error && (incidents.data?.length ?? 0) >= 300;
+  const scoped = state === "active" || !!checkId;
   const [detailId, setDetailId] = useState<number | null>(null);
   const [acting, setActing] = useState<{ item: Incident; action: IncidentAction } | null>(null);
 
   const rows = useMemo(() => {
     const q = list.q.toLowerCase();
     const kind = list.filters.kind;
-    const st = list.filters.state;
     return (incidents.data ?? []).filter((it) => {
       if (kind && it.kind !== kind) return false;
-      if (st && it.state !== st) return false;
+      if (checkId && (it.kind !== "service_check" || it.sourceId !== checkId)) return false;
+      if (state === "active") {
+        if (it.state !== "open" && it.state !== "acknowledged") return false;
+      } else if (state && it.state !== state) return false;
       if (!q) return true;
-      return it.name.toLowerCase().includes(q) || it.sourceId.toLowerCase().includes(q);
+      return incidentName(it).toLowerCase().includes(q) || it.sourceId.toLowerCase().includes(q);
     });
-  }, [incidents.data, list.q, list.filters.kind, list.filters.state]);
+  }, [incidents.data, list.q, list.filters.kind, state, checkId]);
 
   const columns: Column<Incident>[] = [
-    { key: "name", title: A.cols.name, render: (_, r) => <span className={s.strong}>{r.name}</span> },
+    { key: "name", title: A.cols.name, render: (_, r) => <span className={s.strong}>{incidentName(r)}</span> },
     { key: "kind", title: A.cols.kind, width: 124, render: (_, r) => <Tag variant="outlined">{labelOf(A.kinds, r.kind, "monitor.alertKind")}</Tag> },
     { key: "state", title: A.cols.state, width: 104, render: (_, r) => <Status domain="alert" value={r.state} /> },
     { key: "firstSeen", title: A.cols.firstSeen, width: TIME_WIDTH, defaultHidden: true, render: (_, r) => <Time value={r.firstSeen} /> },
     { key: "lastSeen", title: A.cols.lastSeen, width: TIME_WIDTH, render: (_, r) => <Time value={r.lastSeen} /> },
+    { key: "duration", title: T.duration, width: 136, defaultHidden: true, render: (_, r) => episodeDuration(r) },
+    { key: "handler", title: T.handler, width: 112, defaultHidden: true, render: (_, r) => formatActorName(r.handler ?? "") || msg.common.empty },
     { key: "resolvedAt", title: A.cols.resolvedAt, width: TIME_WIDTH, defaultHidden: true, render: (_, r) => <Time value={r.sourceResolvedAt} /> },
     {
       key: "ops",
@@ -76,9 +87,13 @@ function EnvironmentAlerts({ env, canHandle }: { env: string; canHandle: boolean
     <>
       <DataTable<Incident>
         id="monitor.alerts"
+        notice={(scoped || limited) && <Notice type={limited ? "warning" : "info"}
+          action={scoped && <Button size="small" onClick={list.reset}>{T.allAlerts}</Button>}>
+          {[state === "active" && T.activeScope, checkId && `${T.checkFilter} ${checkId}`, limited && T.recentLimit].filter(Boolean).join(" · ")}
+        </Notice>}
         columns={columns}
         rowKey={(r) => String(r.id)}
-        data={incidents.data ? rows.slice((list.page - 1) * list.pageSize, list.page * list.pageSize) : undefined}
+        data={!incidents.error && incidents.data ? rows.slice((list.page - 1) * list.pageSize, list.page * list.pageSize) : undefined}
         query={incidents}
         total={rows.length}
         page={list.page}
@@ -112,7 +127,7 @@ function EnvironmentAlerts({ env, canHandle }: { env: string; canHandle: boolean
           refreshing: incidents.isFetching,
         }}
       />
-      {detailId !== null && <IncidentDrawer env={env} id={detailId} onClose={() => setDetailId(null)} />}
+      {detailId !== null && !incidents.error && <IncidentDrawer env={env} id={detailId} onClose={() => setDetailId(null)} />}
       {canHandle && acting && (
         <ConfirmProvider key={acting.item.id + acting.action}>
           <IncidentActionModal env={env} {...acting} onClose={() => setActing(null)}
@@ -125,27 +140,37 @@ function EnvironmentAlerts({ env, canHandle }: { env: string; canHandle: boolean
 
 function IncidentDrawer({ env, id, onClose }: { env: string; id: number; onClose: () => void }) {
   const detail = useIncidentDetail(env, id);
-  const inc = detail.data?.incident;
+  const inc = !detail.error && detail.data?.incident?.id === id ? detail.data.incident : undefined;
   const history = detail.data?.history ?? [];
 
   const items: TimelineItemProps[] = history.map((h): TimelineItemProps => ({
     key: String(h.revision),
     // antd 6 的 title 是排在圆点另一侧的标签；记录和时间都放在 content 里。
     content: <Flex vertical gap={4}>
-      <span>{A.historyEntry(labelOf(A.historyActions, h.action, "monitor.alertAction"), formatActorName(h.actor), h.reason)}</span>
+      <span>{A.historyEntry(labelOf(A.historyActions, h.action, "monitor.alertAction"), h.action === "resolve" ? T.system : formatActorName(h.actor), h.reason)}</span>
       <Hint><Time value={h.at} /></Hint>
     </Flex>,
     color: h.action === "resolve" || h.action === "close" ? "green" : "blue",
-  })).reverse();
+  }));
+  if (inc) {
+    items.unshift({ key: "start", content: <Flex vertical gap={4}>{T.start}<Hint><Time value={inc.firstSeen} /></Hint></Flex> });
+    if (inc.sourceResolvedAt && !history.some(h => h.action === "resolve")) {
+      items.push({ key: "recovered", color: "green", content: <Flex vertical gap={4}>{T.recovered}<Hint><Time value={inc.sourceResolvedAt} /></Hint></Flex> });
+    }
+  }
 
   return (
     <FormDrawer open title={A.drawerTitle} onClose={onClose} onSubmit={onClose} readOnly>
+      {!inc && <Hint>{detail.isLoading ? T.reading : T.unknown}</Hint>}
       {inc && (
         <Flex vertical gap={24}>
           <DescriptionList
             columns={2}
             items={[
-              { label: A.cols.name, value: inc.name, span: 2 },
+              { label: A.cols.name, value: incidentName(inc), span: 2 },
+              { label: T.source, value: <IncidentSource env={env} item={inc} />, span: 2 },
+              { label: T.duration, value: episodeDuration(inc) },
+              { label: T.handler, value: inc.handler ? formatActorName(inc.handler) : msg.common.empty },
               { label: A.cols.kind, value: labelOf(A.kinds, inc.kind, "monitor.alertKind") },
               { label: A.cols.state, value: <Status domain="alert" value={inc.state} /> },
               { label: A.cols.firstSeen, value: <Time value={inc.firstSeen} /> },
@@ -153,6 +178,10 @@ function IncidentDrawer({ env, id, onClose }: { env: string; id: number; onClose
               { label: A.cols.resolvedAt, value: <Time value={inc.sourceResolvedAt} /> },
             ]}
           />
+          {inc.kind === "service_check" && <Flex vertical gap={8}>
+            <SectionTitle>{T.result}</SectionTitle>
+            <LatestCheck env={env} id={inc.sourceId} />
+          </Flex>}
           <Flex vertical gap={12}>
             <SectionTitle>{A.timeline}</SectionTitle>
             <Timeline items={items} />
@@ -260,7 +289,7 @@ function IncidentActionModal({ env, item, current, readError, action, onClose }:
   return (
     <FormModal
       open
-      title={action === "ack" ? A.ackTitle(item.name) : A.closeTitle(item.name)}
+      title={action === "ack" ? A.ackTitle(incidentName(item)) : A.closeTitle(incidentName(item))}
       onClose={() => { if (!lock.current && active.current) onClose(); }}
       onSubmit={() => needsRead ? void reread() : form.submit()}
       submitting={busy}
@@ -280,7 +309,7 @@ function IncidentActionModal({ env, item, current, readError, action, onClose }:
     >
       <Form form={form} layout="vertical" disabled={busy} onFinish={submit} scrollToFirstError={{ focus: true }}
         onValuesChange={() => { setDirty(true); if (!issue?.reread) setIssue(undefined); }}>
-        <Form.Item name="reason" label={A.reasonLabel} required extra={T.hint}
+        <Form.Item name="reason" label={A.reasonLabel} extra={T.hint}
           rules={[{ validator: (_, raw = "") => {
             const problem = incidentReasonError(raw);
             return problem ? Promise.reject(new Error(problem)) : Promise.resolve();

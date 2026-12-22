@@ -114,10 +114,10 @@ func basicControlResponse(w http.ResponseWriter, r *http.Request, value any, err
 	httpx.ChangeHTTP(w, err)
 }
 
-func (s *Service) RegisterBasicJobs(m *http.ServeMux) {
-	m.Handle("GET "+httpx.LegacyPrefix+"/opsSalt/api/salt/downLoadMasterFile", s.LegacyAccess(http.HandlerFunc(s.downloadBasicObservation)))
+func (s *Service) RegisterBasicJobs(m *http.ServeMux, access func(http.Handler) http.Handler) {
+	m.Handle("GET "+httpx.LegacyPrefix+"/opsSalt/api/salt/downLoadMasterFile", access(http.HandlerFunc(s.downloadBasicObservation)))
 	for _, kind := range []string{"sendfile", "pushfile", "runscript"} {
-		h := s.LegacyAccess(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := access(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			var input basicJobInput
 			if e := json.NewDecoder(http.MaxBytesReader(w, r.Body, 2<<20)).Decode(&input); e != nil {
 				basicControlResponse(w, r, nil, BasicInvalid("作业请求格式错误"))

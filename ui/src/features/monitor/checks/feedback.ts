@@ -6,14 +6,15 @@ import { internalError } from "@/foundation";
 type Field = keyof CheckFormValues;
 const before = ["name", "status", "checkType", "executor"] as const;
 const after = ["periodSeconds", "timeoutSeconds", "alertAfterFailures", "attempts", "intervalSeconds", "passThresholdPercent"] as const;
-const labels = { ...L.fields, expectStatusMin: L.httpRange, expectStatusMax: L.httpRange };
+const labels = { ...L.fields, targetHosts: L.invalidTargets, expectStatusMin: L.httpRange, expectStatusMax: L.httpRange };
 
-export function checkIssues(kind: CheckKind, error: unknown) {
+export function checkIssues(kind: CheckKind, error: unknown, targetsVisible = false) {
   const fields = new Map<Field, string[]>();
   const hidden = new Set<string>();
   let failure: string | undefined;
   const config = Object.hasOwn(configFields, kind) ? configFields[kind] : [];
   const order: Field[] = [...before, ...config, ...after];
+  if (targetsVisible) order.splice(before.length, 0, "targetHosts");
   const internal = internalError(error);
   if (internal) failure = internal.text;
   else if (isApiError(error) && error.status === 422 && error.code === "VALIDATION_FAILED") {
@@ -22,7 +23,9 @@ export function checkIssues(kind: CheckKind, error: unknown) {
     const entries = error.details.fields;
     for (const entry of Array.isArray(entries) ? entries : []) {
       const path = entry?.field;
-      const field = order.find(key => (config.some(c => c === key) ? "config." + key : key) === path);
+      const field = order.find(key => key === "targetHosts"
+        ? typeof path === "string" && /^config\.targetHosts(?:\[\d+\])?$/.test(path)
+        : (config.some(c => c === key) ? "config." + key : key) === path);
       if (field) {
         const message = entry.message === L.noNul ? L.noNul : labels[field];
         const errors = fields.get(field) ?? [];

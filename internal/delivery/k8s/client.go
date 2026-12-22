@@ -402,18 +402,27 @@ func DeployManifests(ctx context.Context, cluster environment.ResolvedK8sCluster
 	}
 }
 
+// ErrLiveWorkloadNotFound marks a workload that the cluster does not have, so the API can answer 404.
+var ErrLiveWorkloadNotFound = errors.New("集群中未找到工作负载")
+
 // ReadLiveWorkload directly queries the Kubernetes API Server for the actual running
 // replicas, container images, and CPU/memory resource specifications of a Deployment/StatefulSet.
-func ReadLiveWorkload(ctx context.Context, cluster environment.ResolvedK8sCluster, kind, namespace, name string) (LiveWorkloadSpec, error) {
-	if kind == "" {
-		kind = "Deployment"
-	}
+// LiveWorkloadNamespace 是读运行规格实际用的命名空间：没填用集群登记的默认命名空间，再没有用 default。
+func LiveWorkloadNamespace(cluster environment.ResolvedK8sCluster, namespace string) string {
 	if namespace == "" {
 		namespace = cluster.Namespace
 	}
 	if namespace == "" {
 		namespace = "default"
 	}
+	return namespace
+}
+
+func ReadLiveWorkload(ctx context.Context, cluster environment.ResolvedK8sCluster, kind, namespace, name string) (LiveWorkloadSpec, error) {
+	if kind == "" {
+		kind = "Deployment"
+	}
+	namespace = LiveWorkloadNamespace(cluster, namespace)
 	client, err := environment.BuildK8sHTTPClient(cluster, 15*time.Second)
 	if err != nil {
 		return LiveWorkloadSpec{}, err
@@ -423,7 +432,7 @@ func ReadLiveWorkload(ctx context.Context, cluster environment.ResolvedK8sCluste
 		return LiveWorkloadSpec{}, err
 	}
 	if !exists {
-		return LiveWorkloadSpec{}, fmt.Errorf("集群中未找到工作负载 %s/%s/%s", kind, namespace, name)
+		return LiveWorkloadSpec{}, fmt.Errorf("%w %s/%s/%s", ErrLiveWorkloadNotFound, kind, namespace, name)
 	}
 	return extractLiveWorkloadSpec(kind, namespace, name, doc), nil
 }

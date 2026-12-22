@@ -2,7 +2,7 @@
 .strong { font-weight: 600; }
 .muted { color: var(--hi-color-text-tertiary); }
 
-.kvRow { display: grid; grid-template-columns: 1fr 1fr 1fr auto; gap: var(--hi-space-8); align-items: center; }
+.kvRow { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)) var(--hi-space-32); gap: var(--hi-space-8); align-items: center; }
 
 .paramRow {
   display: grid;
@@ -12,7 +12,7 @@
   padding-top: var(--hi-space-12);
   border-top: 1px solid var(--hi-color-split);
 }
-.paramRow > button { margin-top: var(--hi-space-32); }
+.paramRow > button { grid-column: 4; grid-row: 1; margin-top: var(--hi-space-32); }
 .listError { margin-top: var(--hi-space-4); color: var(--hi-color-error); font-size: var(--hi-font-size-sm); }
 @media (max-width: 48rem) {
   .paramRow { grid-template-columns: minmax(0, 1fr) auto; }

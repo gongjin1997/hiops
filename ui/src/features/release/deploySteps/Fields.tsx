@@ -71,8 +71,8 @@ export function DeployFields({ session, value, busy, change, override, fieldErro
         onClick={() => { void base.refetch(); if (known) void catalog.refetch(); }}>{msg.common.refresh}</Button>
     </Flex>
     {!override && <>
-      <Field required label={L.name} data-field="name" error={fe("name")}>
-        <Input aria-label={L.name} maxLength={160} value={value.name} disabled={busy} status={fe("name") ? "error" : undefined} onChange={e => update({ name: e.target.value })} />
+      <Field label={L.name} data-field="name" error={fe("name")}>
+        <Input aria-label={L.name} maxLength={160} value={value.name} placeholder={msg.release.releases.nameHint} disabled={busy} status={fe("name") ? "error" : undefined} onChange={e => update({ name: e.target.value })} />
       </Field>
       <Row gutter={[24, 16]}>
         <Col xs={24} lg={12}><Field required label={L.app} data-field="application" error={fe("application")}>
@@ -94,11 +94,11 @@ export function DeployFields({ session, value, busy, change, override, fieldErro
           options={(baseData?.artifacts ?? []).map(a => ({ value: a.id, label: [a.name, a.version, a.id].join(" · ") }))}
           value={release.artifactId || undefined} onChange={artifactId => mutate({ artifactId })} />
       </Field></Col>
-      <Col xs={24} lg={12}><Field label={label("configVersionId")} required={!override} data-field="configVersionId" error={fe("configVersionId")}>
-        <Select aria-label={L.configVersionId} disabled={blocked || !items || inherited("configVersionId")} showSearch={search} status={fe("configVersionId") ? "error" : undefined}
+      <Col xs={24} lg={12}><Field label={label("configVersionId")} help={override ? undefined : msg.release.releases.configHint} data-field="configVersionId" error={fe("configVersionId")}>
+        <Select aria-label={L.configVersionId} allowClear disabled={blocked || !items || inherited("configVersionId")} showSearch={search} status={fe("configVersionId") ? "error" : undefined}
           loading={catalog.isFetching} options={(items?.history ?? []).map(c => ({
             value: c.versionId, label: [c.name, "v" + c.version, c.versionId, ownerLabel(c)].join(" · "),
-          }))} value={selected?.versionId} onChange={configVersionId => mutate({ configVersionId })} />
+          }))} value={selected?.versionId} onChange={configVersionId => mutate({ configVersionId: configVersionId ?? "" })} />
       </Field></Col>
     </Row>
     <Field label={label("nodeIds")} required={!override} help={L.nodes} data-field="nodeIds" error={fe("nodeIds")}>
@@ -107,7 +107,7 @@ export function DeployFields({ session, value, busy, change, override, fieldErro
         value={release.nodeIds} onChange={nodeIds => mutate({ nodeIds })} />
     </Field>
     {items && (!items.history.length || !items.nodes.length) ? <Notice type="warning">{L.empty}</Notice> :
-      baseData && target && app && (!known || (items && release.artifactId && release.configVersionId && release.nodeIds.length > 0 &&
+      baseData && target && app && (!known || (items && release.artifactId && release.nodeIds.length > 0 &&
         !validRelease(release, baseData, items))) ? <Notice type="warning">{L.invalid}</Notice> : null}
     {!override && <Row gutter={[24, 16]}>
       <Col xs={24} lg={8}><Field label={L.format} data-field="packageFormat" error={fe("packageFormat")}>
@@ -135,7 +135,7 @@ export function EffectiveBindings({ template, row, detail }: {
       {values.map(({ key, release }) => <div key={key}>
         <strong>{key} · {release.application} · {release.environment}</strong>
         {fields.map(field => <div key={field}>{L[field]} · {Object.hasOwn(detail.bindings[key] ?? {}, field) ? L.override : L.inherit}
-          {" · "}{field === "nodeIds" ? release.nodeIds.join(msg.common.listSep) : release[field]}</div>)}
+          {" · "}{field === "nodeIds" ? release.nodeIds.join(msg.common.listSep) : (release[field] || msg.common.empty)}</div>)}
       </div>)}
     </Flex> : null;
 }

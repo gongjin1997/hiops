@@ -21,10 +21,10 @@ const engineeringTemplatePrefix = httpx.LegacyPrefix + "/model/api/deploy/templa
 
 var errTemplateImportUnconfirmed = errors.New("模板提交结果未确认")
 
-func (s *Service) RegisterEngineeringTemplates(m *http.ServeMux) {
+func (s *Service) RegisterEngineeringTemplates(m *http.ServeMux, access func(http.Handler) http.Handler) {
 	for suffix, handler := range map[string]http.HandlerFunc{"/select/" + httpx.LegacyStoreType: s.selectEngineeringTemplates, "/import/" + httpx.LegacyStoreType: s.importEngineeringTemplates, "/import/" + httpx.LegacyStoreType + "/async": s.submitTemplateImport, "/validate/async": s.submitTemplateValidation} {
-		m.Handle("POST "+engineeringTemplatePrefix+suffix, s.LegacyAccess(handler))
-		m.Handle("POST "+engineeringTemplatePrefix+suffix+"/{$}", s.LegacyAccess(handler))
+		m.Handle("POST "+engineeringTemplatePrefix+suffix, access(handler))
+		m.Handle("POST "+engineeringTemplatePrefix+suffix+"/{$}", access(handler))
 	}
 }
 

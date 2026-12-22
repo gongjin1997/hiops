@@ -10,7 +10,6 @@ import (
 	"os"
 	"sort"
 	"strings"
-	"time"
 
 	"github.com/lib/pq"
 
@@ -510,7 +509,6 @@ func (r *runner) stepVerifyAndReport(ctx context.Context) (map[string]any, error
 		return nil, err
 	}
 	r.report.Leftovers = leftoversResp.Items
-	r.report.FinishedAt = time.Now().UTC()
 
 	// Record signed platform audit event for the upgrade run.
 	r.ensureAuditReady(ctx)
@@ -523,29 +521,19 @@ func (r *runner) stepVerifyAndReport(ctx context.Context) (map[string]any, error
 		ResourceID:   r.report.RunID,
 		Outcome:      boolOutcome(r.report.Verification.Passed),
 		Detail: map[string]any{
-			"runId":                r.report.RunID,
-			"installedEnvironment": r.report.InstalledEnvironment,
-			"v125AuditPartitionMs": r.report.V125AuditPartitionMs,
-			"exportedTables":       len(r.report.ExportedTables),
-			"droppedRetiredTables": len(r.report.DroppedRetiredTables),
-			"leftoverCount":        len(r.report.Leftovers),
-			"integrityPassed":      r.report.Verification.Passed,
+			"runId":                  r.report.RunID,
+			"installedEnvironment":   r.report.InstalledEnvironment,
+			"v125AuditPartitionMs":   r.report.V125AuditPartitionMs,
+			"exportedTables":         len(r.report.ExportedTables),
+			"droppedRetiredTables":   len(r.report.DroppedRetiredTables),
+			"saltFileRulesRewritten": r.report.SaltFileRulesRewritten,
+			"saltFilesMoved":         r.report.SaltFilesMoved,
+			"saltFilesMoveFailed":    r.report.SaltFilesMoveFailed,
+			"leftoverCount":          len(r.report.Leftovers),
+			"integrityPassed":        r.report.Verification.Passed,
 		},
 	}); err != nil {
 		return nil, fmt.Errorf("写入升级平台审计失败: %w", err)
-	}
-
-	// Write JSON and HTML upgrade reports.
-	jsonBytes, err := json.MarshalIndent(r.report, "", "  ")
-	if err != nil {
-		return nil, err
-	}
-	if err := os.WriteFile(r.report.JSONReportPath, jsonBytes, 0600); err != nil {
-		return nil, err
-	}
-	htmlBody := renderHTMLReport(r.report)
-	if err := os.WriteFile(r.report.HTMLReportPath, []byte(htmlBody), 0600); err != nil {
-		return nil, err
 	}
 
 	if !r.report.Verification.Passed {
@@ -560,6 +548,19 @@ func (r *runner) stepVerifyAndReport(ctx context.Context) (map[string]any, error
 		"jsonReportPath": r.report.JSONReportPath,
 		"htmlReportPath": r.report.HTMLReportPath,
 	}, nil
+}
+
+// Serialize the completed verification result before marking the step durable.
+// The duration covers verification and audit, excluding publication of the report itself.
+func (r *runner) writeReports() error {
+	data, err := json.MarshalIndent(r.report, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err = os.WriteFile(r.report.JSONReportPath, data, 0600); err != nil {
+		return err
+	}
+	return os.WriteFile(r.report.HTMLReportPath, []byte(renderHTMLReport(r.report)), 0600)
 }
 
 func boolOutcome(ok bool) string {
@@ -626,6 +627,30 @@ func renderHTMLReport(rep *Report) string {
 	b.WriteString("<h2>五、权限迁移汇总</h2>")
 	fmt.Fprintf(&b, "<p>内置角色：%d | 用户数：%d | 角色绑定数：%d | 成员只读视图行数：%d | 演示绑定残留：%d</p>",
 		rep.Permissions.BuiltinRoles, rep.Permissions.Users, rep.Permissions.Bindings, rep.Permissions.MembershipViewRows, rep.Permissions.DemoBindingsLeft)
+
+	if rep.SaltFileRulesRewritten > 0 || len(rep.SaltFileMoves) > 0 {
+		b.WriteString("<h2>五（续）、Salt 受管文件迁移</h2>")
+		fmt.Fprintf(&b, "<p>规则改写：%d | Minion 自动迁移成功：%d | 失败并转入升级遗留：%d</p>",
+			rep.SaltFileRulesRewritten, rep.SaltFilesMoved, rep.SaltFilesMoveFailed)
+		if len(rep.SaltFileMoves) > 0 {
+			b.WriteString("<table><tr><th>环境</th><th>资产</th><th>Minion</th><th>原路径</th><th>新路径</th><th>权限/属主</th><th>SHA-256</th><th>状态</th></tr>")
+			for _, mv := range rep.SaltFileMoves {
+				permOwner := ""
+				if mv.Mode != "" || mv.Owner != "" || mv.Group != "" {
+					permOwner = fmt.Sprintf("%s %s:%s", mv.Mode, mv.Owner, mv.Group)
+				}
+				status := mv.Status
+				if mv.Error != "" {
+					status = status + " (" + mv.Error + ")"
+				}
+				fmt.Fprintf(&b, "<tr><td>%s</td><td>%s</td><td>%s</td><td><code>%s</code></td><td><code>%s</code></td><td>%s</td><td><code>%s</code></td><td>%s</td></tr>",
+					html.EscapeString(mv.EnvironmentID), html.EscapeString(mv.AssetID), html.EscapeString(mv.MinionID),
+					html.EscapeString(mv.SourcePath), html.EscapeString(mv.DestinationPath),
+					html.EscapeString(permOwner), html.EscapeString(mv.SHA256), html.EscapeString(status))
+			}
+			b.WriteString("</table>")
+		}
+	}
 
 	b.WriteString("<h2>六、升级遗留记录（upgrade_leftovers）</h2><table><tr><th>ID</th><th>类别</th><th>环境</th><th>来源</th><th>条目</th><th>说明</th></tr>")
 	for _, lo := range rep.Leftovers {

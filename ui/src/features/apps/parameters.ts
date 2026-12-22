@@ -1,7 +1,7 @@
 import { msg } from "@/i18n";
 import { isApiError } from "@/lib/request/errors";
 import { errorText } from "@/lib/query/action";
-import type { TemplateParam } from "./api";
+import type { DeployTemplate, TemplateParam } from "./api";
 import P from "./parameterMessages.json";
 
 export const paramKind = (p: TemplateParam) =>
@@ -32,7 +32,7 @@ export function parameterError(err: unknown) {
 }
 
 export type Override = { type: string; value: string };
-export function stackValues(defs: TemplateParam[], overrides: ReadonlyMap<string, Override>) {
+export function stackValues<T extends TemplateParam>(defs: T[], overrides: ReadonlyMap<string, Override>) {
   // 只提交手动填写的参数。默认值由当前模板解析，不能把缺省的布尔值补成 false。
   const inputs = new Map<string, string>();
   const rows = defs.map(param => {
@@ -81,4 +81,41 @@ export function previewParameters(text: string, params: TemplateParam[]) {
     if (!issue) next[pos ?? next.length] = withDefault(p, normalized ?? undefined);
   }
   return { lines, next };
+}
+
+export type GroupParam = TemplateParam & { members: string[] };
+
+const hasDefault = (p: TemplateParam) =>
+  paramKind(p) === "bool" ? !!p.defaultValue?.trim() : !!p.defaultValue;
+
+// 运行组启动时的参数表，规则与服务端 mergeRunGroupMemberParams 相同：按去掉首尾空白的键合并，同名只填一次；
+// 类型不同记为冲突（服务端会拒绝）；必填、敏感取并集；默认值取第一个有默认值的成员。members 记下参数来自哪些成员。
+export function mergeGroupParameters(members: { key: string; template?: Pick<DeployTemplate, "parameters"> }[]) {
+  const params: GroupParam[] = [];
+  const index = new Map<string, number>();
+  const conflicts = new Map<string, string[]>();
+  for (const { key: member, template } of members) {
+    for (const p of template?.parameters ?? []) {
+      const key = p.key.trim();
+      if (!key) continue;
+      const at = index.get(key);
+      if (at === undefined) {
+        index.set(key, params.length);
+        params.push({ ...p, key, members: [member] });
+        continue;
+      }
+      const cur = params[at];
+      if (!cur.members.includes(member)) cur.members = [...cur.members, member];
+      if (paramKind(cur) !== paramKind(p)) {
+        const types = conflicts.get(key) ?? [paramKind(cur)];
+        if (!types.includes(paramKind(p))) types.push(paramKind(p));
+        conflicts.set(key, types);
+        continue;
+      }
+      cur.required = cur.required || p.required;
+      cur.sensitive = cur.sensitive || p.sensitive;
+      if (!hasDefault(cur) && hasDefault(p)) cur.defaultValue = p.defaultValue;
+    }
+  }
+  return { params, conflicts };
 }

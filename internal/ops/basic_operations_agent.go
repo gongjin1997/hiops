@@ -89,13 +89,28 @@ func (s *Service) fetchSignedScriptRegistry(w http.ResponseWriter, r *http.Reque
 			httpx.InternalError(w, err)
 			return
 		}
-		httpx.WriteJSON(w, http.StatusOK, bundle)
+		writeScriptRegistry(w, r, &bundle, keyState.PendingDelivery)
 		return
 	}
 	bundle, err := BuildSignedScriptRegistryTx(r.Context(), tx, a.project, a.app, a.id, a.env, keyState.Key, keyState.KeyVersion, keyState.LegacyImported)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
+	}
+	writeScriptRegistry(w, r, &bundle, keyState.PendingDelivery)
+}
+
+// writeScriptRegistry answers 304 when the node already holds this exact
+// registry (N-04), so an unchanged registry is not re-sent, re-verified and
+// rewritten every sync. A pending key delivery always gets the full bundle.
+func writeScriptRegistry(w http.ResponseWriter, r *http.Request, bundle *agentproto.SignedScriptRegistry, keyPending bool) {
+	tag := agentproto.ScriptRegistryETag(bundle)
+	if tag != "" {
+		w.Header().Set("ETag", tag)
+		if !keyPending && r.Header.Get("If-None-Match") == tag {
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
 	}
 	httpx.WriteJSON(w, http.StatusOK, bundle)
 }
@@ -194,11 +209,11 @@ func (s *Service) claimBasicOperation(w http.ResponseWriter, r *http.Request) {
  AND EXISTS(SELECT 1 FROM exec_targets k WHERE k.id=t.id AND k.status='running' AND k.external_ref=j.fingerprint)))
  AND NOT EXISTS(SELECT 1 FROM ops_basic_targets prev WHERE prev.job=t.job AND prev.ordinal<t.ordinal AND prev.status<>'success')
  ORDER BY j.deadline,t.ordinal,t.id LIMIT 1 FOR UPDATE OF j SKIP LOCKED`, a.id, a.env, a.name, a.address, a.hash,
-		httpx.HeaderOrCompat(r.Header, agentproto.FileReceiptHeader, httpx.LegacyFileReceiptHeader) == agentproto.FileReceiptVersion,
-		httpx.HeaderOrCompat(r.Header, agentproto.ScriptReceiptHeader, httpx.LegacyScriptReceiptHeader) == agentproto.ScriptReceiptVersion,
-		stackStatusFingerprint, httpx.HeaderOrCompat(r.Header, agentproto.StackStatusHeader, httpx.LegacyStackStatusHeader) == agentproto.StackStatusVersion,
+		r.Header.Get(agentproto.FileReceiptHeader) == agentproto.FileReceiptVersion,
+		r.Header.Get(agentproto.ScriptReceiptHeader) == agentproto.ScriptReceiptVersion,
+		stackStatusFingerprint, r.Header.Get(agentproto.StackStatusHeader) == agentproto.StackStatusVersion,
 		modelFileFingerprintPrefix, contract.ModelFileTransportPrefix,
-		httpx.HeaderOrCompat(r.Header, agentproto.ModelFileHeader, httpx.LegacyModelFileHeader) == agentproto.ModelFileVersion,
+		r.Header.Get(agentproto.ModelFileHeader) == agentproto.ModelFileVersion,
 		stackConfigFileFingerprintPrefix,
 		serviceCheckFingerprintPrefix, r.Header.Get(agentproto.ServiceCheckHeader) == agentproto.ServiceCheckVersion, collect.Prefix, collectUser, collect.SupportsOptions(r)).
 		Scan(&id, &kind, &job, &task, &encoded, &digest, &size, &fingerprint, &deadline)
@@ -786,7 +801,13 @@ func (s *Service) reportBasicOperation(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if strings.HasPrefix(c.fingerprint, collect.Prefix) {
-		out = agentproto.OperationResult{Canceled: out.Canceled, Message: "受管节点未返回已核验的文件"}
+		// Keep the node's own reason, such as a missing file or no read access
+		// for its account; those texts name no local path. Replace anything else.
+		message := "受管节点未返回已核验的文件"
+		if agentproto.PublicCollectionFailure(out.Message) {
+			message = out.Message
+		}
+		out = agentproto.OperationResult{Canceled: out.Canceled, Message: message}
 	}
 	published := publicStackConfigResult(c.fingerprint, out)
 	if e = completeBasicTarget(r.Context(), tx, c, a.name, published); e != nil {

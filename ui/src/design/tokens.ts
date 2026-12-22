@@ -153,3 +153,18 @@ export function installTokens(doc: Document = document): void {
   }
   el.textContent = tokensCssText();
 }
+
+const FONT_PRELOAD_CJK = String.fromCodePoint(0x8fd0, 0x7ef4, 0x5e73, 0x53f0);
+
+/**
+ * 应用启动时预热 Inter 与思源黑体 Regular（DESIGN.md 4.2）：
+ * - Inter 配合构建期注入的 <link rel="preload">，避免登录页暂无拉丁字母时浏览器报预加载未使用；
+ * - 思源黑体 Regular 走 @font-face 的 local() 优先顺序，本机已装思源黑体 / Noto Sans CJK SC 时零下载，
+ *   未装时在登录页即开始拉取常用字子集，不预拉 Bold 子集。
+ */
+export function preloadSiteFonts(doc: Document = document): void {
+  const fonts = doc.fonts;
+  if (!fonts || typeof fonts.load !== "function") return;
+  void fonts.load('400 14px "Inter"', "HiOPS 0123456789").catch(() => undefined);
+  void fonts.load('400 14px "Noto Sans SC"', doc.title || FONT_PRELOAD_CJK).catch(() => undefined);
+}

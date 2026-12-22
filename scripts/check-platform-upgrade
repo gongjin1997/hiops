@@ -68,7 +68,9 @@ import os
 import pathlib
 import shutil
 import time
+import urllib.error
 import urllib.request
+import uuid
 
 base = "http://" + os.environ["HIOPS_SERVER_LISTEN"]
 drop = pathlib.Path(os.environ["HIOPS_UPGRADE_DIR"])
@@ -83,83 +85,106 @@ release = {
 jar = http.cookiejar.CookieJar()
 client = urllib.request.build_opener(urllib.request.ProxyHandler({}), urllib.request.HTTPCookieProcessor(jar))
 
-def request(path, method="GET", payload=None):
+def request(path, method="GET", payload=None, *, expected=200, headers=None):
     data = json.dumps(payload).encode() if payload is not None else None
-    hdrs = {"Content-Type": "application/json"}
+    hdrs = {"Content-Type": "application/json", **(headers or {})}
     for c in jar:
         if c.name == "hiops_csrf":
             hdrs["X-CSRF-Token"] = c.value
     req = urllib.request.Request(base + path, data, hdrs, method=method)
-    with client.open(req, timeout=5) as response:
-        return json.load(response)
+    try:
+        response = client.open(req, timeout=8)
+    except urllib.error.HTTPError as error:
+        response = error
+    with response:
+        assert response.status == expected, (method, path, response.status, expected)
+        body = json.load(response)
+        if expected >= 400:
+            assert body["error"]["code"], (method, path)
+        return body
+
 
 assert request("/api/v1/login", "POST", {"username": "admin", "password": os.environ["ADMIN_PASS"]})
-prefix = "/liveops/model/api/platform"
+prefix = "/api/v1/system/upgrades"
 
-def api(path, method="GET", payload=None, code="200"):
-    response = request(prefix + path, method, payload)
-    assert str(response["code"]) == code, (path, response)
-    return response.get("data")
+
+def action(path, expected=202, *, tag=None, key=None):
+    headers = {"Idempotency-Key": key or uuid.uuid4().hex}
+    if tag is not None:
+        headers["If-Match"] = tag
+    return request(prefix + path, "POST", expected=expected, headers=headers)
+
 
 def wait(project, target):
     for _ in range(100):
         try:
-            detail = api("/projectLog/" + project)
+            detail = request(prefix + "/" + project)
         except (ConnectionError, OSError):
             time.sleep(.3)
             continue
         actual = detail["info"]["executionStatus"]
         if actual == target:
             return detail
-        assert actual not in ("success", "fail"), detail
+        assert actual not in ("success", "fail"), (project, actual)
         time.sleep(.3)
     raise AssertionError("升级未到达状态 " + target)
 
-def confirm(project, stage="liveopsStart", code="200", stage_status="success"):
-    return api("/manualConfirm", "POST", {"projectId": project, "stage": stage, "stageStatus": stage_status}, code)
 
 def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
-candidate = api("/checkUpdate")
-assert candidate["binarySha256"] == release["binarySha256"]
-selection = candidate
-api("/start", "POST", dict(selection, jsonPath="other.json"), "5000")
-canceled = api("/start", "POST", selection)
-assert confirm(canceled["id"], "deployLiveopsCheck", stage_status="fail") == "success"
-assert wait(canceled["id"], "fail")["info"]["stage"] == "end"
-api("/clear/" + canceled["id"], "DELETE")
-first = api("/start", "POST", selection)
-assert first["executionStatus"] == "waiting" and first["stage"] == "deployLiveopsCheck"
-assert api("/start", "POST", selection)["id"] == first["id"]
-api("/retry/" + first["id"], "POST", {}, "5000")
-confirm(first["id"], "end", "5000")
+
+candidate = request(prefix)
+assert candidate["candidateAvailable"] and candidate["candidateVersion"] == release["version"]
+assert candidate["candidateBinaryDigest"] == release["binarySha256"]
+assert candidate["candidateBundleDigest"] == release["sha256"]
+tag = candidate["candidateETag"]
+assert tag
+action("/actions/start", 412, tag='"stale"')
+canceled = action("/actions/start", tag=tag)["id"]
+assert action("/" + canceled + "/actions/cancel", 200)["status"] == "fail"
+abandoned = wait(canceled, "fail")["info"]
+assert abandoned["stage"] == "end" and abandoned["canceled"]
+action("/" + canceled + "/actions/confirm", 409)
+assert request(prefix + "/" + canceled, "DELETE")["deleted"]
+key = uuid.uuid4().hex
+first = action("/actions/start", tag=tag, key=key)
+assert first["status"] == "waiting" and first["stage"] == "manualConfirm"
+assert action("/actions/start", tag=tag, key=key)["id"] == first["id"]
+action("/actions/start", 409, tag=tag)
+action("/" + first["id"] + "/actions/retry", 409, tag=tag)
 saved = drop / "retained-test-archive"
 shutil.copyfile(archive, saved)
 with archive.open("ab") as corrupt:
     corrupt.write(b"tampered offline test data")
-assert confirm(first["id"]) == "success"
+assert action("/" + first["id"] + "/actions/confirm")["status"] == "queued"
 assert len(wait(first["id"], "fail")["logs"]) == 4
 state = pathlib.Path(os.environ["HIOPS_UPGRADE_STATE_DIR"])
 assert digest(state / "hiops") == os.environ["INITIAL_DIGEST"]
 saved.replace(archive)
 
-second = api("/retry/" + first["id"], "POST", {})
-assert second["id"] != first["id"] and second["executionStatus"] == "waiting"
-assert confirm(second["id"]) == "success"
+second = action("/" + first["id"] + "/actions/retry", tag=tag)
+assert second["id"] != first["id"] and second["status"] == "waiting"
+assert action("/" + second["id"] + "/actions/confirm")["status"] == "queued"
 result = wait(second["id"], "success")
-assert result["info"]["binarySha256"] == release["binarySha256"]
+assert result["info"]["binaryDigest"] == release["binarySha256"]
 assert len(result["logs"]) == 4 and result["logs"][-1]["status"] == "success"
 assert digest(state / "hiops") == release["binarySha256"]
 assert digest(state / "hiops.previous") == os.environ["INITIAL_DIGEST"]
-page = api("/updateLog?status=success")
-assert page["total"] == 2 and page["list"][0]["id"] == second["id"], page
-api("/checkUpdate", code="5000")
-api("/clear/" + first["id"], "DELETE")
-api("/projectLog/" + first["id"], code="5000")
-assert api("/updateLog?status=fail")["total"] == 0
+page = request(prefix)
+# The package can remain on disk. The server must reject installing it twice.
+assert page["currentDigest"] == release["binarySha256"]
+action("/actions/start", 409, tag=tag)
+successful = [item for item in page["history"] if item["status"] == "success"]
+assert len(successful) == 2 and successful[0]["id"] == second["id"]
+assert request(prefix + "/" + first["id"], "DELETE")["deleted"]
+request(prefix + "/" + first["id"], expected=404)
+assert not any(item["status"] == "fail" for item in request(prefix)["history"])
 print("实际离线发行通过校验、启动、人工确认、失败重试和新进程就绪核验")
 PY
-[[ "$(docker exec "$name" psql -X -U hiops -d hiops -Atqc 'SELECT count(*) FROM liveops_platform_installs')" == 2 ]]
-env -u HIOPS_DATABASE_URL_FILE -u HIOPS_SECURITY_INITIAL_ADMIN_PASSWORD_FILE -u HIOPS_SECURITY_CREDENTIAL_KEY_FILE -u HIOPS_SERVER_LISTEN -u HIOPS_UPGRADE_STATE_DIR -u HIOPS_UPGRADE_DIR -u HIOPS_UPGRADE_DIGEST \
- HIOPS_TEST_DATABASE_URL="$db_url" go test -count=1 -v ./internal/app -run '^(TestLegacyRiskApprovalProtectsInstallationHistory|TestInstalledBinaryHistoryAndPublishedPage)$'
+[[ "$(docker exec "$name" psql -X -U hiops -d hiops -Atqc 'SELECT count(*) FROM upgrade_platform_installs')" == 2 ]]
+unset HIOPS_DATABASE_URL_FILE HIOPS_SECURITY_INITIAL_ADMIN_PASSWORD_FILE HIOPS_SECURITY_CREDENTIAL_KEY_FILE
+unset HIOPS_SERVER_LISTEN HIOPS_UPGRADE_STATE_DIR HIOPS_UPGRADE_DIR HIOPS_UPGRADE_DIGEST
+export HIOPS_TEST_DATABASE_URL="$db_url" HIOPS_TEST_CATALOG_DSN="$db_url" HIOPS_TEST_RELEASE_DSN="$db_url"
+go test -p 1 -count=1 -v ./internal/app ./internal/app/test ./internal/upgrade/test \
+ -run '^(TestLegacyRiskApprovalProtectsInstallationHistory|TestInstalledBinaryHistoryAndPublishedPage|TestSystemUpgradeCandidateCancelRetryPostgres)$'

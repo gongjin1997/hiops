@@ -1,11 +1,6 @@
 package release
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
-	"encoding/json"
-	"slices"
-	"strings"
 	"sync"
 
 	"hiops/internal/openapi"
@@ -111,33 +106,6 @@ CREATE TRIGGER release_change_plans_approved_immutable_trg
  BEFORE UPDATE ON release_change_plans
  FOR EACH ROW EXECUTE FUNCTION hiops_change_plan_approved_immutable();
 `
-
-// ComputeReleaseChangeDigest returns the canonical SHA-256 digest of a release change spec.
-func ComputeReleaseChangeDigest(spec changeSpec) string {
-	normBatches := make([][]string, len(spec.Batches))
-	for i, b := range spec.Batches {
-		cp := append([]string(nil), b...)
-		slices.Sort(cp)
-		normBatches[i] = cp
-	}
-	raw, _ := json.Marshal(struct {
-		PackageFormat   string     `json:"packageFormat"`
-		Application     string     `json:"application"`
-		Environment     string     `json:"environment"`
-		ArtifactID      string     `json:"artifactId"`
-		ConfigVersionID string     `json:"configVersionId"`
-		Batches         [][]string `json:"batches"`
-	}{
-		PackageFormat:   strings.TrimSpace(spec.PackageFormat),
-		Application:     strings.TrimSpace(spec.Application),
-		Environment:     strings.TrimSpace(spec.Environment),
-		ArtifactID:      strings.TrimSpace(spec.ArtifactID),
-		ConfigVersionID: strings.TrimSpace(spec.ConfigVersionID),
-		Batches:         normBatches,
-	})
-	sum := sha256.Sum256(raw)
-	return hex.EncodeToString(sum[:])
-}
 
 type downloadConcurrencyTracker struct {
 	mu     sync.Mutex

@@ -14,6 +14,7 @@ import (
 
 	"hiops/internal/cmdb/catalog"
 	"hiops/internal/cmdb/collect"
+	"hiops/internal/httpx"
 )
 
 var managedHosts = catalog.NewAssetCatalog(catalog.HostKind, "host", "appid", "host_name host_innerip group_id", "", nil)
@@ -22,9 +23,12 @@ func HostRecord(ctx context.Context, q catalog.Reader, app, id string) (catalog.
 	return catalog.CatalogRow(ctx, q, managedHosts, app, id)
 }
 
+// FindHostMatch finds the host in use with this name or address. Retired hosts are
+// left out (A-01), so a retired machine's name and address can be registered again.
 func FindHostMatch(ctx context.Context, q catalog.Reader, app, hostname, address string) (catalog.Doc, error) {
 	p := catalog.Where(catalog.HostKind)
 	p.Match("appid", app)
+	p.Conditions = append(p.Conditions, "lower(coalesce(payload->>'lifecycle_status',''))<>'retired' AND coalesce(payload->>'retired_at','')=''")
 	if hostname != "" && address != "" {
 		p.Args = append(p.Args, hostname, address)
 		p.Conditions = append(p.Conditions, fmt.Sprintf("(payload->>'host_name'=$%d OR payload->>'host_innerip'=$%d)", len(p.Args)-1, len(p.Args)))
@@ -133,24 +137,36 @@ func UpdateManagedHost(ctx context.Context, tx *sql.Tx, app, actor string, chang
 	return current, catalog.Persist(ctx, tx, catalog.HostKind, current, true)
 }
 
-func dropManagedHost(ctx context.Context, tx *sql.Tx, app string, row catalog.Doc) error {
-	if row == nil {
-		return catalog.Invalid("invalid params, host is not exists.")
-	}
-	hostname := row.Str("host_name")
-	if hostname != "" {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM cmdb_account_hosts
-			WHERE payload->>'appid'=$1 AND payload->>'host_name'=$2`,
-			app, hostname); err != nil {
-			return err
+// dropManagedHosts 是旧 CMDB 接口（/host 的 DELETE、/host/batchDelete、/host/deleteByIpAndHostname）
+// 删主机的入口。和主机资产页一样只打删除标记（决策 D59），走 DeleteHostsTx：忙碌的主机不能删，
+// 一批里有一台不能删整批不删，关联节点和资产清单标为退役，写审计。主机行、账号关联和进程记录都留在库里。
+// 旧接口的主机和平台表在同一个库（安装时的环境），同一个事务既当平台库也当环境库。
+func dropManagedHosts(ctx context.Context, tx *sql.Tx, r *http.Request, app, actor string, rows []catalog.Doc) error {
+	ids := make([]string, 0, len(rows))
+	seen := make(map[string]bool, len(rows))
+	for _, row := range rows {
+		if row == nil {
+			return catalog.Invalid("invalid params, host is not exists.")
 		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM cmdb_processes
-			WHERE kind=$1 AND payload->>'appid'=$2 AND payload->>'host_name'=$3`,
-			catalog.HostProcessCatalog, app, hostname); err != nil {
-			return err
+		if id := row.Str("id"); id != "" && !seen[id] {
+			seen[id] = true
+			ids = append(ids, id)
 		}
 	}
-	return catalog.Remove(ctx, tx, catalog.HostKind, row.Str("id"))
+	if len(ids) == 0 {
+		return nil
+	}
+	project := r.PathValue("project")
+	if project == "" {
+		project = app
+	}
+	err := DeleteHostsTx(ctx, tx, tx, project, app, actor, ids)
+	// 旧接口的响应只认 catalog 的业务错误，把拒绝原因原样带回去，不变成“存储操作失败”。
+	var refused *httpx.ReleaseError
+	if errors.As(err, &refused) {
+		return catalog.Invalid(refused.Message)
+	}
+	return err
 }
 
 type hostReportFailure struct {
@@ -287,7 +303,7 @@ func (s service) ManagedHost(w http.ResponseWriter, r *http.Request) {
 				if err != nil {
 					return catalog.Result{}, err
 				}
-				return catalog.Success(nil), dropManagedHost(ctx, tx, app, out)
+				return catalog.Success(nil), dropManagedHosts(ctx, tx, r, app, actor, []catalog.Doc{out})
 			}
 		})
 	})
@@ -308,20 +324,19 @@ func (s service) BatchManagedHosts(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out, err := catalog.AssetWriteDB(s.DB, r, func(ctx context.Context, tx *sql.Tx, app, actor string) (catalog.Result, error) {
-		for _, id := range ids {
-			if !catalog.HasText(id) {
-				return catalog.Result{}, catalog.Invalid("required params id is blank.")
-			}
-			row, err := HostRecord(ctx, tx, app, id)
-			if err != nil {
-				return catalog.Result{}, err
-			}
-			if err := dropManagedHost(ctx, tx, app, row); err != nil {
-				return catalog.Result{}, err
-			}
-		}
 		if len(ids) > 0 {
-			return catalog.Success(nil), nil
+			rows := make([]catalog.Doc, 0, len(ids))
+			for _, id := range ids {
+				if !catalog.HasText(id) {
+					return catalog.Result{}, catalog.Invalid("required params id is blank.")
+				}
+				row, err := HostRecord(ctx, tx, app, id)
+				if err != nil {
+					return catalog.Result{}, err
+				}
+				rows = append(rows, row)
+			}
+			return catalog.Success(nil), dropManagedHosts(ctx, tx, r, app, actor, rows)
 		}
 		if len(input) == 0 {
 			return catalog.Result{}, catalog.Invalid("required params id is blank.")
@@ -343,7 +358,7 @@ func (s service) BatchManagedHosts(w http.ResponseWriter, r *http.Request) {
 
 func (s service) RemoveHostByIdentity(w http.ResponseWriter, r *http.Request) {
 	catalog.AssetHandler(w, r, func(in catalog.Doc) (catalog.Result, error) {
-		return catalog.AssetWriteDB(s.DB, r, func(ctx context.Context, tx *sql.Tx, app, _ string) (catalog.Result, error) {
+		return catalog.AssetWriteDB(s.DB, r, func(ctx context.Context, tx *sql.Tx, app, actor string) (catalog.Result, error) {
 			hostname, address := in.Str("host_name"), in.Str("host_innerip")
 			if hostname == "" {
 				hostname = in.Str("hostName")
@@ -363,12 +378,7 @@ func (s service) RemoveHostByIdentity(w http.ResponseWriter, r *http.Request) {
 				return catalog.Result{}, err
 			}
 			// All matching keys refer to the same application, including historic duplicates.
-			for _, row := range rows {
-				if err := dropManagedHost(ctx, tx, app, row); err != nil {
-					return catalog.Result{}, err
-				}
-			}
-			return catalog.Success(nil), nil
+			return catalog.Success(nil), dropManagedHosts(ctx, tx, r, app, actor, rows)
 		})
 	})
 }

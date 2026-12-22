@@ -114,7 +114,7 @@ func TestConfigEnvironmentWorkKeysPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { closeProjectionScopes(api) })
-	h = api.Handler(nil)
+	h = historicalHandler(t, api)
 
 	const label = "ScopedFixture"
 	seen := make([]string, 0, 2)

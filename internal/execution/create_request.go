@@ -78,7 +78,7 @@ func decodeExecution(w http.ResponseWriter, r *http.Request) (CreateRunRequest, 
 // encoding/json omits array indices from UnmarshalTypeError.Field. Recover
 // them only on the failure path, without echoing values or decoder errors.
 func executionTypeField(raw []byte, bad *json.UnmarshalTypeError) string {
-	field := strings.TrimPrefix(bad.Field, "ExecutionCreateRequest.")
+	field := httpx.JSONTypeField(new(ExecutionCreateRequest), &json.UnmarshalTypeError{Field: strings.TrimPrefix(bad.Field, "ExecutionCreateRequest.")})
 	if field == "" {
 		return "body"
 	}
@@ -92,10 +92,11 @@ func executionTypeField(raw []byte, bad *json.UnmarshalTypeError) string {
 		err := json.Unmarshal(row, new(ExecutionCreateStep))
 		if t, ok := errors.AsType[*json.UnmarshalTypeError](err); ok {
 			path := fmt.Sprintf("steps[%d]", j)
-			if t.Field != "" {
-				path += "." + t.Field
+			inner := httpx.JSONTypeField(new(ExecutionCreateStep), t)
+			if inner != "" {
+				path += "." + inner
 			}
-			if t.Field == "dependsOn" {
+			if inner == "dependsOn" {
 				var deps struct {
 					Keys []json.RawMessage `json:"dependsOn"`
 				}

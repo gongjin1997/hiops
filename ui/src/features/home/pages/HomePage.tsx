@@ -13,7 +13,7 @@ import { envHref, useRequiredEnvId } from "@/lib/env";
 import { formatNumber } from "@/lib/format";
 import { useMedia } from "@/lib/compat/useMedia";
 import { enc } from "@/lib/request/client";
-import { inProgress, useProjectIndex } from "@/lib/overview/projects";
+import { inProgress, projectStageProgress, recentProjects, useProjectIndex } from "@/lib/overview/projects";
 import { summarize, useHealth, labels, PendingHealth } from "@/lib/overview/health";
 import { useHomeHosts, type HomeProject } from "../api";
 import L from "@/lib/overview/summary.json";
@@ -22,23 +22,17 @@ import s from "../home.module.css";
 import { type Column, DataTable, EmptyState, ErrorState, ForbiddenState, Hint, NameLink, PageLoading, Panel, PanelColumn, PanelRow, RefreshButton, StageBar, StatRow, StatTile, Status, Time, TIME_WIDTH, Trend } from "@/foundation";
 
 const H = msg.home;
-
-function projectStageDone(p: HomeProject): { done: number; failed: boolean; allOk: boolean } {
-  const total = Math.max(1, p.stageCount || 4);
-  if (p.status === "accepted") return { done: total, failed: false, allOk: true };
-  if (p.status === "pending_acceptance") return { done: Math.max(1, total - 1), failed: false, allOk: false };
-  if (p.status === "verifying") return { done: Math.max(1, total - 2), failed: false, allOk: false };
-  if (p.status === "running") return { done: Math.max(1, Math.floor(total / 2)), failed: false, allOk: false };
-  if (p.status === "failed") return { done: 1, failed: true, allOk: false };
-  return { done: 0, failed: false, allOk: false };
-}
+const MODULE_AGGREGATE_THRESHOLD = 1000;
 
 export function HomePage() {
   const env = useRequiredEnvId();
   const nav = useNavigation(env);
   const me = useMe();
-  if (me.isLoading || nav.isFetching) return <PageLoading />;
-  if (nav.error || me.error || !me.data?.user?.id || nav.data?.environmentId !== env) return <ForbiddenState />;
+  const envMatched = nav.data?.environmentId === env;
+  if (me.isLoading || (nav.isFetching && !envMatched)) return <PageLoading />;
+  const envPerms = nav.data?.envPermissions ?? nav.data?.permissions?.filter((p) => !p.startsWith("system.")) ?? [];
+  const canReadEnv = envPerms.some((p) => p.endsWith(":read"));
+  if (nav.error || me.error || !me.data?.user?.id || !nav.data || !envMatched || !canReadEnv) return <ForbiddenState />;
   const actor = me.data.user.id;
   const scope = JSON.stringify([env, actor, me.data.user.subjectType, nav.data.permissions]);
   return <Summary key={scope} env={env} actor={actor} scope={scope} />;
@@ -64,9 +58,15 @@ function Summary({ env, actor, scope }: { env: string; actor: string; scope: str
   const attention = useAttention(env, actor, perms, health.incidents);
   const trend = executionTrend(canObserve && !overview.error ? overview.data?.days : undefined);
   const rows = canDelivery && !projects.error ? projects.data : undefined;
+  const recentRows = rows ? recentProjects(rows, 8) : undefined;
   const active = rows?.filter(p => inProgress(p.status)).length;
   const stopped = rows?.filter(p => p.status === "stopped").length;
-  const hexSummary = summarize(list ?? [], health.classify);
+  const byModule = (list?.length ?? 0) > MODULE_AGGREGATE_THRESHOLD;
+  const hexSummary = summarize(
+    list ?? [],
+    health.classify,
+    byModule ? (h) => h.topologyNode || h.businessGroup || H.nodes.ungrouped : undefined,
+  );
   const { abnormal, counts, total } = hexSummary;
   const ready = list && !health.loading && !hosts.isFetching;
   const partial = counts.unknown > 0 || total >= 9999;
@@ -85,8 +85,8 @@ function Summary({ env, actor, scope }: { env: string; actor: string; scope: str
       title: H.projects.cols.stage,
       width: 112,
       render: (_, r) => {
-        const st = projectStageDone(r);
-        return <StageBar total={Math.max(1, r.stageCount || 4)} done={st.done} failed={st.failed} allOk={st.allOk} />;
+        const st = projectStageProgress(r);
+        return <StageBar total={st.total} done={st.done} failed={st.failed} allOk={st.allOk} />;
       },
     },
     {
@@ -143,7 +143,7 @@ function Summary({ env, actor, scope }: { env: string; actor: string; scope: str
               noFoot
               rowKey={(r) => r.id}
               columns={projectCols}
-              data={rows?.slice(0, 8)}
+              data={recentRows}
               query={projects}
               empty={{
                 title: H.projects.emptyTitle,
@@ -196,7 +196,9 @@ function Summary({ env, actor, scope }: { env: string; actor: string; scope: str
 
           <Panel
             title={H.nodes.title}
-            subtitle={ready && hexSummary.total > 0 ? H.nodes.sub(hexSummary.total) : undefined}
+            subtitle={ready && hexSummary.total > 0
+              ? (byModule ? H.nodes.subByModule(formatNumber(hexSummary.total)) : H.nodes.sub(formatNumber(hexSummary.total)))
+              : undefined}
             extra={
               canHosts && (
                 <Flex gap={8} wrap align="center">
@@ -237,6 +239,7 @@ function Summary({ env, actor, scope }: { env: string; actor: string; scope: str
                     groups={hexSummary.groups}
                     labels={labels}
                     hidden={hiddenStates}
+                    layoutKey={byModule ? "module" : "business"}
                     size={Math.min(20, hexSizeFor(hexSummary.total))}
                     hint={H.nodes.hint}
                     badLabel={H.nodes.badLabel}

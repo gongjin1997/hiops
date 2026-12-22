@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"io"
+	"io/fs"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"time"
 
@@ -111,9 +113,15 @@ func (a *agent) Handle(ctx context.Context, w *transport.Work) {
 		a.Terminal(ctx, w, "failed", 0, "已核对，未切换至目标版本")
 		return
 	}
+	// N-05: a re-attempt with no activation receipt and no unfinished
+	// activation journal never reached the service switch (download, staging
+	// or the lease itself failed), so it is installed again under the
+	// release's retry policy. Only an unresolved journal still refuses.
 	if activeService && w.Attempt > 1 {
-		a.Terminal(ctx, w, "failed", 0, "此前租约已结束且无成功激活记录，未重新安装")
-		return
+		if _, err := os.Lstat(a.PendingPath()); !errors.Is(err, fs.ErrNotExist) {
+			a.Terminal(ctx, w, "failed", 0, "此前激活记录尚未恢复，未重新安装")
+			return
+		}
 	}
 	reply, err := a.Report(ctx, w, "running", 5, "准备安装")
 	if err != nil {
@@ -169,6 +177,13 @@ func (a *agent) Handle(ctx context.Context, w *transport.Work) {
 	}
 staged:
 	if stage.err != nil {
+		var respErr *transport.ResponseError
+		if errors.As(stage.err, &respErr) && respErr.Code == http.StatusConflict {
+			if beat, berr := a.Report(ctx, w, "running", 15, "核对取消状态"); berr == nil && beat.Cancel {
+				a.Terminal(ctx, w, "cancelled", 15, "安装前收到取消请求")
+				return
+			}
+		}
 		if isTemporaryStageErr(stage.err) {
 			return
 		}
@@ -213,9 +228,22 @@ func isTemporaryStageErr(err error) bool {
 	if errors.As(err, &response) {
 		return response.Temporary() || response.Code == http.StatusConflict || response.Code == http.StatusUnauthorized || response.Code == http.StatusForbidden
 	}
-	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, io.ErrUnexpectedEOF) {
 		return true
 	}
+	// Do not match bare net.Error on filesystem errors: Go's syscall.Errno implements
+	// net.Error (even when Timeout() and Temporary() are both false), which previously
+	// misclassified local EACCES/ENOSPC/EROFS stage failures as transient network errors.
+	var urlErr *url.Error
+	var opErr *net.OpError
+	var dnsErr *net.DNSError
+	if errors.As(err, &urlErr) || errors.As(err, &opErr) || errors.As(err, &dnsErr) {
+		return true
+	}
+	var pathErr *os.PathError
+	if errors.As(err, &pathErr) {
+		return false
+	}
 	var network net.Error
-	return errors.As(err, &network) || errors.Is(err, io.ErrUnexpectedEOF)
+	return errors.As(err, &network) && network.Timeout()
 }

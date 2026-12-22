@@ -9,7 +9,7 @@
 }
 .row:hover { background: var(--hi-color-fill-2); }
 .row[aria-selected="true"] { background: var(--hi-color-fill-selected); font-weight: 600; }
-.row:focus-visible, .more:focus-visible { outline: 2px solid var(--hi-color-primary); outline-offset: -2px; }
+.row:focus-visible, .more:focus-visible { outline: 2px solid var(--hi-color-accent); outline-offset: -2px; }
 .indent { flex: none; max-width: 55%; }
 .arrow {
   display: inline-flex; align-items: center; justify-content: center;

@@ -1,6 +1,7 @@
 package upgrade_test
 
 import (
+	"strings"
 	"testing"
 
 	"hiops/internal/audit"
@@ -106,14 +107,14 @@ VALUES (143, 'iam_memberships', 'main:u-1', '冲突以角色绑定为准', '{"me
 	resolved, err := upgrade.ResolveLeftoverTx(ctx, tx2, list2.Items[0].ID, httpx.Actor{
 		ID:       "admin-1",
 		Username: "admin",
-	}, "已重新配置认证方式")
+	}, strings.Repeat("核", 1000))
 	if err != nil {
 		t.Fatalf("ResolveLeftoverTx: %v", err)
 	}
 	if err := tx2.Commit(); err != nil {
 		t.Fatal(err)
 	}
-	if resolved.ResolvedAt == nil || resolved.ResolvedBy != "admin-1" {
+	if resolved.ResolvedAt == nil || resolved.ResolvedBy != "admin-1" || resolved.ResolutionNote != strings.Repeat("核", 1000) {
 		t.Fatalf("expected resolved metadata, got %+v", resolved)
 	}
 
@@ -132,6 +133,23 @@ VALUES (143, 'iam_memberships', 'main:u-1', '冲突以角色绑定为准', '{"me
 	var auditCnt int
 	if err := stepDB.QueryRowContext(ctx, `SELECT count(*) FROM audit_platform_logs WHERE action='system.upgrade.leftover.resolve'`).Scan(&auditCnt); err != nil || auditCnt != 1 {
 		t.Fatalf("expected 1 resolve platform audit entry, got cnt=%d err=%v", auditCnt, err)
+	}
+	// The count query groups unclassified historical records under "general".
+	// Filtering by that label must page through the same set, including blank categories.
+	if _, err := stepDB.ExecContext(ctx, `INSERT INTO upgrade_leftovers(migration, category, source, item_key, reason, payload)
+ SELECT 144, CASE WHEN i%2=0 THEN '' ELSE 'general' END, 'fixture', i::text, '待核对', '{}'::jsonb FROM generate_series(1,101) i`); err != nil {
+		t.Fatal(err)
+	}
+	f := upgrade.LeftoverFilter{Category: "general", Limit: 100}
+	first, err := upgrade.ListLeftovers(ctx, stepDB, f)
+	if err != nil || len(first.Items) != 100 || first.CategoryCounts["general"] != 101 ||
+		!first.HasMore || first.NextCursor != first.Items[99].ID || first.UnresolvedCount != 102 {
+		t.Fatalf("first general page: %d items, %v", len(first.Items), err)
+	}
+	f.Before = first.NextCursor
+	tail, err := upgrade.ListLeftovers(ctx, stepDB, f)
+	if err != nil || len(tail.Items) != 1 || tail.Items[0].ID >= f.Before || tail.HasMore || tail.NextCursor != 0 {
+		t.Fatalf("last general page: %d items, %v", len(tail.Items), err)
 	}
 	_ = iam.SingleSourceAuthzSchema
 }

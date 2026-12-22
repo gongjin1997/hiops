@@ -232,8 +232,15 @@ func (s *Service) RecordCheckRun(ctx context.Context, run CheckRun, checkDef *Ch
 func syncCheckIncident(ctx context.Context, tx *sql.Tx, def CheckDefinition, verdict string, consecutiveFailures int) error {
 	const kind = "service_check"
 	if verdict == VerdictPassed {
-		_, err := tx.ExecContext(ctx, `UPDATE observe_incidents SET state='resolved',source_resolved_at=now(),last_seen=now(),revision=revision+1
- WHERE project_id=$1 AND kind=$2 AND source_id=$3 AND source_resolved_at IS NULL`, def.ProjectID, kind, def.ID)
+		// A closed incident stays closed. Record technical recovery once, even
+		// if it occurs between sweeps, with the same timestamp and revision.
+		_, err := tx.ExecContext(ctx, `WITH recovered AS (
+ UPDATE observe_incidents SET state=CASE WHEN state='closed' THEN state ELSE 'resolved' END,
+ source_resolved_at=now(),revision=revision+1
+ WHERE project_id=$1 AND kind=$2 AND source_id=$3 AND source_resolved_at IS NULL
+ RETURNING id,revision,source_resolved_at)
+ INSERT INTO observe_incident_histories(incident,revision,actor,action,reason,at)
+ SELECT id,revision,'worker','resolve','服务检查已通过',source_resolved_at FROM recovered`, def.ProjectID, kind, def.ID)
 		return err
 	}
 	if (verdict == VerdictFailed || verdict == VerdictTimeout) && consecutiveFailures >= def.AlertAfterFailures {
@@ -323,22 +330,22 @@ type ObserveCheckRunRequest struct {
 
 func (s *Service) registerCheckRoutes(m *http.ServeMux) {
 	p := "/environments/{project}"
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p + "/checks", Permission: perm.PermObserveMetricRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "observe", Summary: "查询服务检查列表"}, s.handleListChecks)
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: p + "/checks", Permission: perm.PermObserveMetricRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "observe", Summary: "查询服务检查列表"}, s.handleListChecks)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
 		Method: "POST", Pattern: p + "/checks", Permission: perm.PermObserveCheckWrite,
 		Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "observe", Summary: "创建服务检查",
 		Request: CheckDefinition{}, Response: CheckDefinition{},
 	}, s.handleCreateCheck)
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
 		Method: "PUT", Pattern: p + "/checks/{checkId}", Permission: perm.PermObserveCheckWrite,
 		Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "observe", Summary: "更新服务检查",
 		Request: CheckDefinition{}, Response: CheckDefinition{},
 	}, s.handleUpdateCheck)
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "DELETE", Pattern: p + "/checks/{checkId}", Permission: perm.PermObserveCheckWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "observe", Summary: "删除服务检查"}, s.handleDeleteCheck)
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: p + "/checks/{checkId}/run", Permission: perm.PermObserveCheckWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "observe", Summary: "手动执行服务检查", Request: ObserveCheckRunRequest{}}, s.handleRunCheck)
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p + "/check-runs", Permission: perm.PermObserveMetricRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "observe", Summary: "查询服务检查运行记录列表"}, s.handleListCheckRuns)
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p + "/check-runs/{runId}", Permission: perm.PermObserveMetricRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "observe", Summary: "查询服务检查运行记录详情"}, s.handleGetCheckRun)
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p + "/check-metrics", Permission: perm.PermObserveMetricRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "observe", Summary: "查询服务检查运行指标汇总"}, s.handleReadCheckMetrics)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "DELETE", Pattern: p + "/checks/{checkId}", Permission: perm.PermObserveCheckWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "observe", Summary: "删除服务检查"}, s.handleDeleteCheck)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "POST", Pattern: p + "/checks/{checkId}/run", Permission: perm.PermObserveCheckWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "observe", Summary: "手动执行服务检查", Request: ObserveCheckRunRequest{}}, s.handleRunCheck)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: p + "/check-runs", Permission: perm.PermObserveMetricRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "observe", Summary: "查询服务检查运行记录列表"}, s.handleListCheckRuns)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: p + "/check-runs/{runId}", Permission: perm.PermObserveMetricRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "observe", Summary: "查询服务检查运行记录详情"}, s.handleGetCheckRun)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: p + "/check-metrics", Permission: perm.PermObserveMetricRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "observe", Summary: "查询服务检查运行指标汇总"}, s.handleReadCheckMetrics)
 }
 
 func (s *Service) handleListChecks(w http.ResponseWriter, r *http.Request) {

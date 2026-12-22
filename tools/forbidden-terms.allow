@@ -22,7 +22,7 @@ internal/ops/basic_operations.sql 31 # 冻结历史迁移 DDL（v56，校验和�
 internal/ops/dashboard.sql 31 # 冻结历史迁移 DDL（v31，校验和不可变），表已由 v139 更名为 ops_*
 
 # 集中存放的过渡期旧地址前缀、旧请求头与原版契约兼容常量（P8-01 删除）
-internal/httpx/compat_paths.go 1,3,5,6,10,12,14,17,18,19,20,21,25,27,31 # 过渡期旧接口前缀、旧请求头、旧节点兼容头与原版协议契约常量，P8-01 删除
+internal/httpx/compat_paths.go 1,3,5,6,10,12,14,17,18,19,20,21,25,27,31 # 旧流量拒绝与统计、存量密文及记录标识、历史回归样本
 
 # 过渡期旧接口回归验证脚本（P8-01 删除兼容层时同步删除）
 scripts/check-kitting-image 31 # 过渡期验证原版齐套镜像旧地址前缀（数据库表已切为 delivery_package_* 与 env_*），P8-01 删除

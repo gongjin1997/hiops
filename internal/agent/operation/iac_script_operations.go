@@ -192,9 +192,6 @@ func (a *agent) registeredIACOperation(w *agentproto.OperationWork) (*iacRegiste
 			return nil, basicFileError("节点未登记本次申请的公开脚本输出")
 		}
 	}
-	if err := checkBasicFileIdentity(entry.User, ""); err != nil {
-		return nil, err
-	}
 	return entry, nil
 }
 
@@ -240,10 +237,6 @@ func (a *agent) RunIACScriptOperation(ctx context.Context, w *agentproto.Operati
 				result.Message = "节点未登记本次申请的公开脚本输出"
 				return result
 			}
-		}
-		if err := checkBasicFileIdentity(execUser, ""); err != nil {
-			result.Message = err.Error()
-			return result
 		}
 		entry = &iacRegisteredOperation{
 			RegisteredOperation: registeredOperation{
@@ -302,6 +295,10 @@ func executeIACScript(ctx context.Context, entry *iacRegisteredOperation, source
 		source = appendIACScriptEpilogue(source, names, reportToken)
 	}
 	cmd := registeredOperationCommand(ctx, entry.File, source, []string{"PATH=/usr/bin:/bin", "LC_ALL=C"}, "/bin/sh", "-s")
+	if err := setScriptIdentity(cmd, entry.User); err != nil {
+		result.Message = err.Error()
+		return result
+	}
 	if writer != nil {
 		cmd.ExtraFiles = []*os.File{writer}
 	}

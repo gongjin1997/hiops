@@ -33,11 +33,11 @@ INSERT INTO config_label_groups(id,payload) VALUES
 	if len(result) != 1 || result[0].String("confId") != "label-a" || result[0]["configs"] != nil {
 		t.Fatal(result)
 	}
-	legacyList := call("POST", contract.StackPrefix+"/querAppConfig", "owner", `{"labelName1":"部署","attribute":"测试"}`, "200").Objects("data")
+	legacyList := call("POST", contract.StackPrefix+"/queryAppConfig", "owner", `{"labelName1":"部署","attribute":"测试"}`, "200").Objects("data")
 	if len(legacyList) != 1 || legacyList[0].String("confId") != "label-a" || len(legacyList[0].Objects("configs")) != 2 {
 		t.Fatal("existing label-only filter lost the deployment setting")
 	}
-	result = call("POST", contract.StackPrefix+"/querAppConfig", "owner", `{"operationType":"configs","labels":"label-a,label-b"}`, "200").Objects("data")
+	result = call("POST", contract.StackPrefix+"/queryAppConfig", "owner", `{"operationType":"configs","labels":"label-a,label-b"}`, "200").Objects("data")
 	if len(result) != 1 {
 		t.Fatal(result)
 	}

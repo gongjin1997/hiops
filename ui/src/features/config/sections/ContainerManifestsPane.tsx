@@ -27,7 +27,7 @@ import { readServices, useCreateScope, useManifestServices } from "../manifestCa
 import P from "../manifestMessages.json";
 import { ManifestPreviewPane } from "./ManifestPreview";
 import s from "../config.module.css";
-import { BlockState, type Column, DataTable, EmptyState, ErrorState, FormDrawer, FormModal, Notice, PaneFill, PaneSection, RowActions, SectionTitle, SideList, SplitPanel, Status, StatusDot, SubTabs, Time, TIME_WIDTH, useCloseGuard, useConfirm, useUnsavedGuard } from "@/foundation";
+import { BlockState, type Column, ConfirmProvider, DataTable, EmptyState, ErrorState, FormDrawer, FormModal, Notice, PageLoading, PaneFill, PaneSection, RowActions, SectionTitle, SideList, SplitPanel, Status, StatusDot, SubTabs, Time, TIME_WIDTH, useCloseGuard, useConfirm, useUnsavedGuard } from "@/foundation";
 
 const F = msg.config.files;
 const M = F.manifests;
@@ -51,7 +51,7 @@ export function ContainerManifestsPane({ head, ...access }: ManifestAccess & { h
   const accessScope = useCreateScope(env);
   const canCreate = !!accessScope.key && canWrite && canReadCatalog && !!list.data && !list.error;
 
-  const all = useMemo(() => list.data?.items ?? [], [list.data]);
+  const all = useMemo(() => list.isError ? [] : list.data?.items ?? [], [list.data, list.isError]);
   const filtered = useMemo(() => {
     const kw = q.trim().toLowerCase();
     return all.filter((item) => !kw || item.serviceName.toLowerCase().includes(kw));
@@ -69,7 +69,7 @@ export function ContainerManifestsPane({ head, ...access }: ManifestAccess & { h
 
   let right;
   if (list.error) right = <ErrorState error={list.error} onRetry={() => void list.refetch()} />;
-  else if (list.isLoading) right = null;
+  else if (list.isLoading) right = <PageLoading />;
   else if (!all.length) {
     right = (
       <EmptyState
@@ -81,7 +81,7 @@ export function ContainerManifestsPane({ head, ...access }: ManifestAccess & { h
   } else if (!active) {
     right = <BlockState icon={<FileText size={40} strokeWidth={1.2} aria-hidden />} title={service ? msg.shell.states.objectGone(M.listLabel) : M.pick} />;
   } else {
-    right = <ManifestServiceDetail key={active.serviceName} {...access} summary={active} />;
+    right = <ConfirmProvider key={active.serviceName}><ManifestServiceDetail {...access} summary={active} /></ConfirmProvider>;
   }
 
   return (

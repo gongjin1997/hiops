@@ -51,7 +51,15 @@ RETURNING key`, project, runID, stepKey, nextStepState, reason).Scan(&updatedKey
 		project, runID, stepKey, action, actorID, reason); err != nil {
 		return "", "", err
 	}
-	if err := audit.Record(ctx, tx, project, actorID, "workflow."+action, runID+":"+stepKey); err != nil {
+	if err := audit.RecordEnv(ctx, tx, audit.Event{
+		ProjectID:    project,
+		ActorID:      actorID,
+		Action:       "workflow." + action,
+		ResourceType: audit.InferResourceType("workflow." + action),
+		ResourceID:   runID + ":" + stepKey,
+		Outcome:      "success",
+		Detail:       map[string]any{"runId": runID, "step": stepKey, "action": action, "reason": reason},
+	}); err != nil {
 		return "", "", err
 	}
 	statusLabel := "approved"

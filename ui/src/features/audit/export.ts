@@ -20,14 +20,15 @@ export function csvLine(row: EnvAuditEntry) {
     row.resourceType, row.resourceId, row.outcome, row.sourceIp, row.verificationStatus].map(cell).join(",");
 }
 
-export async function collect(client: QueryClient, scope: Scope, query: Query, signal: AbortSignal, progress: (n: number) => void) {
+export async function collect(client: QueryClient, scope: Scope, query: Query, signal: AbortSignal, progress: (n: number) => void, first: string) {
+  if (!first.trim()) throw new Error(L.invalid);
   const lines = [header.map(cell).join(",")];
   const ids = new Set<number>();
   const cursors = new Set<string>();
   let before: string | undefined;
   let total = 0, capped = false;
   do {
-    const page = await readPage(client, scope, query, signal, 300, before);
+    const page = await readPage(client, scope, query, signal, 300, before, first);
     if (!before) { total = page.total; capped = !!page.totalCapped; }
     if (page.hasMore && !page.next) throw new Error(L.legacy);
     if (before && !page.items.length) throw new Error(L.invalid);

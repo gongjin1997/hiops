@@ -54,7 +54,7 @@ func TestScriptRegistrationWordingOffline(t *testing.T) {
 	}
 
 	// 4. Ops jobsapi OpenAPI route summary uses "已登记脚本命令".
-	routes := httpx.NewRouteRegistry("", nil)
+	routes := httpx.NewRouteRegistry(nil)
 	svc := jobsapi.NewService(jobsapi.Options{Routes: routes})
 	svc.RegisterRoutes(http.NewServeMux())
 	var foundCmdRoute bool

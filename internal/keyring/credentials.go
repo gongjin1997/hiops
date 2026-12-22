@@ -2,8 +2,18 @@ package keyring
 
 import (
 	"errors"
+	"strconv"
 	"strings"
 )
+
+// SaltMasterOwner selects the registration's original credential scope.
+// Changing the source must never cause a decryption retry under another owner.
+func SaltMasterOwner(environment string, id int64, address string, canonical bool) string {
+	if canonical {
+		return "salt-master/" + environment + "/" + address
+	}
+	return "master/" + environment + "/" + strconv.FormatInt(id, 10)
+}
 
 var ErrCredentialKey = errors.New("对象存储凭据密钥未配置或不能读取该记录")
 

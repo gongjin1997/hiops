@@ -10,6 +10,7 @@ import (
 	"math/rand/v2"
 	"os"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -80,6 +81,14 @@ func Run(ctx context.Context, opts Options) error {
 	defer cleanup.Stop()
 	failures := 0
 	var receiptPending bool
+	// N-02: one operation (an install, a large file, a script) can keep the loop below from
+	// polling for many minutes. A separate goroutine sends a heartbeat whenever the loop has
+	// not polled for a heartbeat interval, so the node stays online meanwhile.
+	var lastPoll atomic.Int64
+	lastPoll.Store(time.Now().UnixNano())
+	heartbeatCtx, stopHeartbeat := context.WithCancel(ctx)
+	defer stopHeartbeat()
+	go a.keepHeartbeat(heartbeatCtx, &lastPoll)
 	reportInventory := true
 	if opts.ReportInventory != nil {
 		reportInventory = *opts.ReportInventory
@@ -100,8 +109,10 @@ func Run(ctx context.Context, opts Options) error {
 		scriptSyncInterval = 30 * time.Second
 	}
 	installedLifecycle := a.sw.HasInstalledServicePolicies()
+	localLifecycle := a.sw.HasServicePolicies()
 	var nextInventoryReport time.Time
 	var nextScriptSync time.Time
+	idleRounds := 0
 	for {
 		select {
 		case <-ctx.Done():
@@ -122,6 +133,7 @@ func Run(ctx context.Context, opts Options) error {
 				log.Printf("hiops-agent: 资产上报失败: %v", err)
 			}
 		}
+		lastPoll.Store(time.Now().UnixNano())
 		w, err := a.Claim(ctx)
 		if err != nil && ctx.Err() == nil {
 			failures++
@@ -130,12 +142,22 @@ func Run(ctx context.Context, opts Options) error {
 			}
 		} else {
 			failures = 0
-			if w == nil && installedLifecycle {
+			// N-03: ask the other claim paths only for work the server says
+			// is waiting, with a full round now and then for stale leases.
+			idleRounds++
+			full := !a.PendingKnown || idleRounds%agentproto.FullPollEvery == 0
+			wants := func(kind string) bool { return full || a.Pending[kind] }
+			if w == nil && installedLifecycle && wants(agentproto.PendingInstalledServices) {
 				if err := a.sw.ServeInstalledServiceOnce(ctx); err != nil && ctx.Err() == nil {
 					log.Printf("hiops-agent: 已安装服务控制: %v", err)
 				}
 			}
-			if w == nil && len(a.peerEndpoints) > 0 {
+			if w == nil && localLifecycle && wants(agentproto.PendingLifecycle) {
+				if err := a.sw.ServeLifecycleOnce(ctx); err != nil && ctx.Err() == nil {
+					log.Printf("hiops-agent: 本地服务控制: %v", err)
+				}
+			}
+			if w == nil && len(a.peerEndpoints) > 0 && wants(agentproto.PendingPeerProbes) {
 				if err := a.servePeerProbe(ctx); err != nil && ctx.Err() == nil {
 					log.Printf("hiops-agent: 节点连接回执: %v", err)
 				}
@@ -160,6 +182,34 @@ func Run(ctx context.Context, opts Options) error {
 		}
 		delay := PollDelay(a.Opts.PollInterval, failures, rand.Float64())
 		cleanup.Reset(delay)
+	}
+}
+
+func (a *agent) keepHeartbeat(ctx context.Context, lastPoll *atomic.Int64) {
+	interval := a.Opts.HeartbeatInterval
+	if interval <= 0 {
+		interval = 30 * time.Second
+	}
+	ticker := time.NewTicker(interval / 2)
+	defer ticker.Stop()
+	failing := false
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+		if time.Since(time.Unix(0, lastPoll.Load())) < interval {
+			continue
+		}
+		if err := a.Heartbeat(ctx); err != nil && ctx.Err() == nil {
+			if !failing {
+				log.Printf("hiops-agent: 心跳失败: %v", err)
+			}
+			failing = true
+		} else {
+			failing = false
+		}
 	}
 }
 

@@ -32,7 +32,7 @@ func (a scheduleTestHTTP) request(method, path, user, key string, payload any, s
 	if payload != nil {
 		raw, _ = json.Marshal(payload)
 	}
-	r := httptest.NewRequest(method, httpx.LegacyPrefix+"/api/v1/environments/main"+path, bytes.NewReader(raw))
+	r := httptest.NewRequest(method, httpx.APIV1Prefix+"/environments/main"+path, bytes.NewReader(raw))
 	r.AddCookie(&http.Cookie{Name: sessionCookieName, Value: "schedule-fixture-" + user})
 	if key != "" {
 		r.Header.Set("Idempotency-Key", key)
@@ -246,6 +246,106 @@ func TestSchedulePostgres(t *testing.T) {
 		t.Fatal("replayed blocker produced another run")
 	}
 
+	// R-09: while the plan's last run is still going, the next slot is skipped and the
+	// plan stays active; a slot blocked by an unusable node does not pause the plan.
+	in.Name, in.Kind, in.MissedPolicy = "overlap", "daily", "latest"
+	var overlap scheduleRecord
+	a.request("POST", "/schedules", "operator-a", "", in, 201, &overlap)
+	overlapPath := "/schedules/" + overlap.ID
+	if err := s.FlowService().ExecuteDueSchedule(ctx, "main", overlap.ID, start.Add(2*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.FlowService().ExecuteDueSchedule(ctx, "main", overlap.ID, start.AddDate(0, 0, 1).Add(2*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	a.request("GET", overlapPath, "viewer", "", nil, 200, &detail)
+	if detail.Schedule.State != "active" || len(detail.Occurrences) != 2 {
+		t.Fatalf("overlapping slot handling: %+v", detail)
+	}
+	states := map[string]string{}
+	for _, o := range detail.Occurrences {
+		states[o.State] = o.Reason
+	}
+	if _, ok := states["started"]; !ok || !strings.Contains(states["skipped"], "上一次运行尚未结束") {
+		t.Fatalf("second slot should be skipped while the first run is going: %+v", detail.Occurrences)
+	}
+	in.Name = "offline"
+	var offline scheduleRecord
+	a.request("POST", "/schedules", "operator-a", "", in, 201, &offline)
+	exec(`UPDATE node_agents SET disabled_at=now() WHERE id='node-2'`)
+	if err := s.FlowService().ExecuteDueSchedule(ctx, "main", offline.ID, start.Add(2*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	a.request("GET", "/schedules/"+offline.ID, "viewer", "", nil, 200, &detail)
+	if detail.Schedule.State != "active" || len(detail.Occurrences) != 1 || detail.Occurrences[0].State != "blocked" {
+		t.Fatalf("a node problem should block the slot but keep the plan active: %+v", detail)
+	}
+	exec(`UPDATE node_agents SET disabled_at=NULL WHERE id='node-2'`)
+
+	// R-08: a run started by hand can override a deploy step for this run only.
+	var manualRun struct{ ID string }
+	a.request("POST", "/workflows/runs", "operator-a", "manual-bind", map[string]any{"template": "fixture", "revision": 1,
+		"bindings": map[string]any{"deploy": map[string]any{"nodeIds": []string{"node-2"}}}}, 201, &manualRun)
+	var manualFlow struct{ Run struct{ Spec flowSpec } }
+	a.request("GET", "/workflows/runs/"+manualRun.ID, "viewer", "", nil, 200, &manualFlow)
+	if nodes := manualFlow.Run.Spec.Steps[0].Release.NodeIDs; len(nodes) != 1 || nodes[0] != "node-2" {
+		t.Fatalf("manual run did not take the bound nodes: %+v", manualFlow.Run.Spec.Steps[0].Release)
+	}
+	a.request("POST", "/workflows/runs", "operator-a", "manual-bad", map[string]any{"template": "fixture", "revision": 1,
+		"bindings": map[string]any{"review": map[string]any{"nodeIds": []string{"node-2"}}}}, 422, nil)
+
+	// R-08: editing a schedule replaces it under the same name; the old one keeps its history.
+	edit := in
+	edit.Name, edit.MissedPolicy = "overlap", "skip"
+	edit.LocalStart = start.Add(-48 * time.Hour).Format(scheduleLocalLayout)
+	var edited scheduleRecord
+	a.request("PUT", overlapPath, "operator-a", "", edit, 200, &edited)
+	if edited.ID == overlap.ID || edited.Name != "overlap" || edited.State != "active" || edited.NextRunAt == nil {
+		t.Fatalf("edited schedule: %+v", edited)
+	}
+	a.request("GET", overlapPath, "viewer", "", nil, 200, &detail)
+	if detail.Schedule.State != "cancelled" || len(detail.Occurrences) != 2 {
+		t.Fatalf("old schedule after edit: %+v", detail)
+	}
+	a.request("PUT", overlapPath, "operator-a", "", edit, 409, nil)
+
+	// The run the old plan started is still going, so the edited plan's first
+	// slot is skipped too: the overlap guard follows the plan across edits.
+	if err := s.FlowService().ExecuteDueSchedule(ctx, "main", edited.ID, *edited.NextRunAt); err != nil {
+		t.Fatal(err)
+	}
+	editedPath := "/schedules/" + edited.ID
+	a.request("GET", editedPath, "viewer", "", nil, 200, &detail)
+	if detail.Schedule.State != "active" || len(detail.Occurrences) != 1 || detail.Occurrences[0].State != "skipped" ||
+		!strings.Contains(detail.Occurrences[0].Reason, "上一次运行尚未结束") {
+		t.Fatalf("edited plan overlapped the old plan's run: %+v", detail)
+	}
+
+	// Editing a paused plan keeps it paused, and it does not fire until resumed.
+	a.request("POST", editedPath+"/pause", "operator-a", "", nil, 200, nil)
+	var editedPaused scheduleRecord
+	a.request("PUT", editedPath, "operator-a", "", edit, 200, &editedPaused)
+	if editedPaused.ID == edited.ID || editedPaused.State != "paused" || editedPaused.NextRunAt == nil {
+		t.Fatalf("editing a paused plan resumed it: %+v", editedPaused)
+	}
+	pausedPath := "/schedules/" + editedPaused.ID
+	if err := s.FlowService().ExecuteDueSchedule(ctx, "main", editedPaused.ID, *editedPaused.NextRunAt); err != nil {
+		t.Fatal(err)
+	}
+	a.request("GET", pausedPath, "viewer", "", nil, 200, &detail)
+	if detail.Schedule.State != "paused" || len(detail.Occurrences) != 0 {
+		t.Fatalf("paused plan fired after an edit: %+v", detail)
+	}
+	// After two edits the guard still sees the first plan's run once resumed.
+	a.request("POST", pausedPath+"/resume", "operator-a", "", nil, 200, nil)
+	if err := s.FlowService().ExecuteDueSchedule(ctx, "main", editedPaused.ID, *editedPaused.NextRunAt); err != nil {
+		t.Fatal(err)
+	}
+	a.request("GET", pausedPath, "viewer", "", nil, 200, &detail)
+	if len(detail.Occurrences) != 1 || detail.Occurrences[0].State != "skipped" {
+		t.Fatalf("second edit lost the overlap guard: %+v", detail)
+	}
+
 	in.Name, in.Kind = "atomic", "once"
 	var atomic scheduleRecord
 	a.request("POST", "/schedules", "operator-a", "", in, 201, &atomic)
@@ -255,7 +355,7 @@ func TestSchedulePostgres(t *testing.T) {
 		t.Fatal("expected audit transaction failure")
 	}
 	var runCount int
-	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM flow_runs WHERE intent_key LIKE 'schedule:%'`).Scan(&runCount); err != nil || runCount != 3 {
+	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM flow_runs WHERE intent_key LIKE 'schedule:%'`).Scan(&runCount); err != nil || runCount != 4 { // includes the R-09 overlap run
 		t.Fatalf("partial run committed, count=%d err=%v", runCount, err)
 	}
 	a.request("GET", "/schedules/"+atomic.ID, "viewer", "", nil, 200, &detail)
@@ -266,7 +366,7 @@ func TestSchedulePostgres(t *testing.T) {
 	if err := s.FlowService().ExecuteDueSchedule(ctx, "main", atomic.ID, start.Add(time.Second)); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM flow_runs WHERE intent_key LIKE 'schedule:%'`).Scan(&runCount); err != nil || runCount != 4 {
+	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM flow_runs WHERE intent_key LIKE 'schedule:%'`).Scan(&runCount); err != nil || runCount != 5 {
 		t.Fatalf("retry did not initiate one run: count=%d err=%v", runCount, err)
 	}
 
@@ -278,9 +378,23 @@ SELECT project_id,'actual-poller','actual poller',owner_id,template_id,revision,
 FROM flow_schedules WHERE project_id='main' AND id=$1`, atomic.ID, dueSlot.Format(scheduleLocalLayout), dueSlot)
 	pollCtx, stopPoll := context.WithTimeout(ctx, 5*time.Second)
 	defer stopPoll()
+	// Two concurrent scheduler handlers race on the same due slot (R-14: the
+	// unified scheduler is the only trigger path left).
 	for i := 0; i < 2; i++ {
 		wg.Add(1)
-		go func() { defer wg.Done(); s.FlowService().RunSchedules(pollCtx) }()
+		go func() {
+			defer wg.Done()
+			for pollCtx.Err() == nil {
+				if err := s.FlowService().ExecuteDueSchedule(pollCtx, "main", "actual-poller", time.Time{}); err != nil || pollCtx.Err() != nil {
+					return
+				}
+				var state string
+				if db.QueryRowContext(pollCtx, `SELECT state FROM flow_schedules WHERE project_id='main' AND id='actual-poller'`).Scan(&state) != nil || state == "completed" {
+					return
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+		}()
 	}
 	var polled string
 	for pollCtx.Err() == nil {
@@ -374,7 +488,7 @@ func TestSimultaneousReleaseAndConfigWriters(t *testing.T) {
 	client := &http.Client{Jar: jar}
 	send := func(method, p string, v any) (int, error) {
 		raw, _ := json.Marshal(v)
-		r, _ := http.NewRequest(method, api.URL+httpx.LegacyPrefix+"/api/v1"+p, bytes.NewReader(raw))
+		r, _ := http.NewRequest(method, api.URL+httpx.APIV1Prefix+p, bytes.NewReader(raw))
 		r.Header.Set("Content-Type", "application/json")
 		attachTestCSRF(client, r)
 		resp, e := client.Do(r)

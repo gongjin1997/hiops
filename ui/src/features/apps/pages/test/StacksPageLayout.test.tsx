@@ -83,7 +83,7 @@ describe("StacksPage 单行紧凑绑定、默认隐藏次要列、W08 状态与�
     expect(document.body.textContent).not.toContain("initial-admin");
   });
 
-  it("历史失败无版本堆栈的两项操作直接显示，保留权限与生产二次确认行为", async () => {
+  it("历史失败/取消无版本堆栈的两项长操作直接显示且操作列宽防 1280 横溢，保留权限、更多菜单与生产二次确认行为（DEF-P5-26-STACKS-HORIZ-01）", async () => {
     const requests: { method: string; path: string; body?: unknown }[] = [];
     const stackRows = [
       {
@@ -94,6 +94,24 @@ describe("StacksPage 单行紧凑绑定、默认隐藏次要列、W08 状态与�
         status: "failed",
         createdBy: "initial-admin",
         createdAt: "2026-12-14T15:30:00Z",
+      },
+      {
+        id: "stk-hist-cancel",
+        name: "历史取消无版本样例堆栈",
+        templateId: "tpl-pg",
+        templateName: "PostgreSQL 样例模板",
+        status: "cancelled",
+        createdBy: "initial-admin",
+        createdAt: "2026-12-14T15:29:00Z",
+      },
+      {
+        id: "stk-hist-run",
+        name: "历史运行无版本样例堆栈",
+        templateId: "tpl-kafka",
+        templateName: "Kafka 样例模板",
+        status: "running",
+        createdBy: "initial-admin",
+        createdAt: "2026-12-14T15:28:00Z",
       },
       {
         id: "stk-hist-ok",
@@ -123,7 +141,7 @@ describe("StacksPage 单行紧凑绑定、默认隐藏次要列、W08 状态与�
         if (method === "GET" && u.pathname.endsWith("/deploy/stacks")) {
           return Response.json({ items: stackRows });
         }
-        if (method === "POST" && u.pathname.endsWith("/actions/retry")) {
+        if (method === "POST" && (u.pathname.endsWith("/actions/retry") || u.pathname.endsWith("/actions/cancel"))) {
           return Response.json({ ...stackRows[0], status: "running" });
         }
         return Response.json({ items: [] });
@@ -151,19 +169,38 @@ describe("StacksPage 单行紧凑绑定、默认隐藏次要列、W08 状态与�
       };
     }
 
-    // 1. 生产环境：名称就是详情链接，行内不再有“详情”；失败行的“选择版本后部署”“重试失败步骤”两项直接显示，重试要求输入环境名确认
+    // 1. 生产环境：名称就是详情链接，行内不再有“详情”；操作列宽按 244 + 12px 边缘留足空间防 11px 横溢
     const prodView = mountStacks({ envClass: "production" });
     const failRow = (await screen.findByRole("link", { name: "历史失败无版本样例堆栈" })).closest("tr")!;
+    const cancelRow = screen.getByRole("link", { name: "历史取消无版本样例堆栈" }).closest("tr")!;
+    const runRow = screen.getByRole("link", { name: "历史运行无版本样例堆栈" }).closest("tr")!;
     const okRow = screen.getByRole("link", { name: "历史成功无版本样例堆栈" }).closest("tr")!;
+
+    const cols = Array.from(prodView.container.querySelectorAll("colgroup col"));
+    const opsWidth = parseInt(cols[cols.length - 1]?.getAttribute("style")?.match(/width:\s*(\d+)px/)?.[1] ?? "0", 10);
+    expect(opsWidth).toBe(256);
 
     // 成功行只有“选择版本后部署”
     expect(within(okRow).getByRole("button", { name: "选择版本后部署" })).toBeTruthy();
     expect(within(okRow).queryByRole("button", { name: msg.common.more })).toBeNull();
     expect(within(okRow).queryByRole("button", { name: msg.apps.stacks.retry })).toBeNull();
 
-    // 失败行两项操作都在行内，不收进“更多”
-    expect(within(failRow).getByRole("button", { name: "选择版本后部署" })).toBeTruthy();
-    expect(within(failRow).queryByRole("button", { name: msg.common.more })).toBeNull();
+    // 失败行与取消行两项长操作均直接显示，不收进“更多”
+    for (const row of [failRow, cancelRow]) {
+      expect(within(row).getByRole("button", { name: "选择版本后部署" })).toBeTruthy();
+      expect(within(row).getByRole("button", { name: msg.apps.stacks.retry })).toBeTruthy();
+      expect(within(row).queryByRole("button", { name: msg.common.more })).toBeNull();
+    }
+
+    // 运行行：“选择版本后部署”直显，“终止”危险操作收在“更多”菜单且键盘 Esc 可收起回焦
+    expect(within(runRow).getByRole("button", { name: "选择版本后部署" })).toBeTruthy();
+    const moreBtn = within(runRow).getByRole("button", { name: msg.common.more });
+    fireEvent.click(moreBtn);
+    const cancelItem = await screen.findByRole("menuitem", { name: msg.apps.stacks.cancel });
+    expect(cancelItem).toBeTruthy();
+    fireEvent.keyDown(cancelItem, { key: "Escape" });
+    expect(document.activeElement).toBe(moreBtn);
+
     fireEvent.click(within(failRow).getByRole("button", { name: msg.apps.stacks.retry }));
 
     // 生产环境必须弹出输入环境名确认框
@@ -178,16 +215,85 @@ describe("StacksPage 单行紧凑绑定、默认隐藏次要列、W08 状态与�
     expect(retryReq?.body).toEqual({ confirmEnvironment: "华东生产" });
 
     // “选择版本后部署”跳转携带 templateId 与 chooseVersion=1
-    fireEvent.click(within(failRow).getByRole("button", { name: "选择版本后部署" }));
+    fireEvent.click(within(cancelRow).getByRole("button", { name: "选择版本后部署" }));
     expect(await screen.findByText("新建堆栈页")).toBeTruthy();
-    expect(prodView.router.state.location.search).toBe("?templateId=tpl-mysql&chooseVersion=1");
+    expect(prodView.router.state.location.search).toBe("?templateId=tpl-pg&chooseVersion=1");
 
-    // 2. 只读权限：行内没有任何操作，名称链接仍可进详情
+    // 2. 仅有执行权无模板读权：隐藏“选择版本后部署”，保留“重试失败步骤”，操作列按 132 + 12px 渲染
+    cleanup();
+    const execOnlyView = mountStacks({ permissions: ["deploy.stack:read", "deploy.stack:execute"] });
+    const execOnlyFailRow = (await screen.findByRole("link", { name: "历史失败无版本样例堆栈" })).closest("tr")!;
+    expect(within(execOnlyFailRow).queryByRole("button", { name: "选择版本后部署" })).toBeNull();
+    expect(within(execOnlyFailRow).getByRole("button", { name: msg.apps.stacks.retry })).toBeTruthy();
+    const execCols = Array.from(execOnlyView.container.querySelectorAll("colgroup col"));
+    const execOpsWidth = parseInt(execCols[execCols.length - 1]?.getAttribute("style")?.match(/width:\s*(\d+)px/)?.[1] ?? "0", 10);
+    expect(execOpsWidth).toBe(144);
+
+    // 3. 只读权限：不显示空操作列，行内没有任何操作按钮，名称链接仍可进详情
     cleanup();
     mountStacks({ permissions: ["deploy.stack:read"] });
     const roRow = (await screen.findByRole("link", { name: "历史失败无版本样例堆栈" })).closest("tr")!;
+    expect(screen.queryByRole("columnheader", { name: msg.apps.stacks.cols.actions })).toBeNull();
     expect(within(roRow).queryByRole("button", { name: "选择版本后部署" })).toBeNull();
     expect(within(roRow).queryByRole("button", { name: msg.common.more })).toBeNull();
     expect(within(roRow).queryByRole("button", { name: msg.apps.stacks.retry })).toBeNull();
+  });
+
+  it("带警告完成的堆栈在列表页也支持重新执行带警告的步骤（与详情页 P-07 一致）", async () => {
+    const requests: { method: string; path: string; body?: unknown }[] = [];
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+    client.setQueryData(authKeys.me, { user: { id: "u1", name: "平台管理员", isAdmin: true } });
+    client.setQueryData(envKeys.list, [{ id: "lab", appId: "app-lab", name: "实施验证", class: "staging" }]);
+    client.setQueryData(authKeys.navigation("lab"), {
+      environmentId: "lab",
+      permissions: ["deploy.stack:read", "deploy.stack:execute", "deploy.template:read"],
+    });
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      const u = new URL(url, "http://local");
+      const method = init?.method ?? "GET";
+      requests.push({ method, path: u.pathname, body: init?.body ? JSON.parse(String(init.body)) : undefined });
+      if (method === "GET" && u.pathname.endsWith("/deploy/stacks")) {
+        return Response.json({
+          items: [
+            {
+              id: "stk-warn",
+              name: "带警告演练堆栈",
+              templateId: "tpl-1",
+              templateName: "标准模板",
+              templateVersion: "2.0.0",
+              templateRevision: "rev-2",
+              status: "succeeded_with_warnings",
+              createdBy: "initial-admin",
+              createdAt: "2026-12-20T06:00:00Z",
+            },
+          ],
+        });
+      }
+      if (method === "POST" && u.pathname.endsWith("/stk-warn/actions/retry")) {
+        return Response.json({ id: "stk-warn", status: "running" });
+      }
+      return Response.json({ items: [] });
+    });
+
+    const router = createMemoryRouter([{ path: "/console/env/:env/apps/stacks", element: <StacksPage /> }], {
+      initialEntries: ["/console/env/lab/apps/stacks"],
+    });
+    render(
+      <ConfigProvider theme={{ token: { motion: false } }} button={{ autoInsertSpace: false }}>
+        <App>
+          <QueryClientProvider client={client}>
+            <ConfirmProvider>
+              <RouterProvider router={router} />
+            </ConfirmProvider>
+          </QueryClientProvider>
+        </App>
+      </ConfigProvider>,
+    );
+
+    const warnRow = (await screen.findByRole("link", { name: "带警告演练堆栈" })).closest("tr")!;
+    expect(within(warnRow).getByRole("button", { name: msg.apps.stacks.deployAgain })).toBeTruthy();
+    const retryWarnBtn = within(warnRow).getByRole("button", { name: msg.apps.stacks.retryWarned });
+    fireEvent.click(retryWarnBtn);
+    await waitFor(() => expect(requests.some(r => r.method === "POST" && r.path.endsWith("/stk-warn/actions/retry"))).toBe(true));
   });
 });

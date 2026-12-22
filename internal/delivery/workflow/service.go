@@ -39,20 +39,18 @@ type CheckOutcome struct {
 
 // Options configures the Track-2 delivery workflow service.
 type Options struct {
-	DB                *sql.DB
-	CredentialKey     string
-	VersionService    *version.Service
-	SiteService       *site.Service
-	ExecutionService  *execution.Service
-	Routes            *httpx.RouteRegistry
-	LegacyAPIV1Prefix string
-	ProjectAuth       func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool)
-	ActorAuth         func(http.ResponseWriter, *http.Request) (httpx.Actor, bool)
-	// VerifyProtectedTargets validates that any protected target hosts in the plan have
-	// an approved Change bound to planDigest (Issue 38). Optional during bootstrap; enforced when set.
-	VerifyProtectedTargets func(ctx context.Context, envID, projectID, changeID, planDigest string, hosts []string) error
-	// ExecuteServiceCheck runs one configured service check (platform or node side).
-	ExecuteServiceCheck func(ctx context.Context, envID, host string, spec version.CheckSpec, params map[string]string) CheckOutcome
+	DB               *sql.DB
+	CredentialKey    string
+	VersionService   *version.Service
+	SiteService      *site.Service
+	ExecutionService *execution.Service
+	Routes           *httpx.RouteRegistry
+
+	ProjectAuth func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool)
+	ActorAuth   func(http.ResponseWriter, *http.Request) (httpx.Actor, bool)
+	// VerifyProtectedTargets validates that every target host in the plan belongs
+	// to this environment. Optional during bootstrap; enforced when set.
+	VerifyProtectedTargets func(ctx context.Context, envID, projectID, planDigest string, hosts []string) error
 	// BeforeStartCommitTx is an optional hook invoked inside the StartExecution transaction
 	// right after CreateRunTx and before Commit (used by B06 transactional rollback tests).
 	BeforeStartCommitTx func(ctx context.Context, tx *sql.Tx, projectID, runID string) error
@@ -98,21 +96,30 @@ func (s *Service) CreateProject(ctx context.Context, envID string, req CreatePro
 	product := strings.TrimSpace(req.Product)
 	targetVerID := strings.TrimSpace(req.TargetVersionID)
 	targetVer := ""
+	var fe httpx.FieldErrors
 	if targetVerID != "" && s.VersionService != nil {
 		pv, err := s.VersionService.GetVersionForEnv(ctx, envID, targetVerID)
 		if err != nil {
-			return Project{}, fmt.Errorf("目标产品版本不存在: %w", err)
+			if errors.Is(err, sql.ErrNoRows) {
+				fe.Add("targetVersionId", "目标产品版本不存在")
+			} else {
+				return Project{}, fmt.Errorf("目标产品版本不存在: %w", err)
+			}
+		} else {
+			if product == "" {
+				product = pv.Product
+			}
+			targetVer = pv.Version
 		}
-		if product == "" {
-			product = pv.Product
-		}
-		targetVer = pv.Version
 	}
-	if product == "" {
-		return Project{}, projectInputError("产品标识（product）或目标版本编号（targetVersionId）必填")
+	needsVersion := req.Scenario != ScenarioDialingTest && req.Scenario != ScenarioRollback
+	if needsVersion && targetVerID == "" {
+		fe.Add("targetVersionId", "该交付场景必须指定目标产品版本")
+	} else if product == "" && !fe.Any() {
+		fe.Add("product", "请填写产品标识或选择目标产品版本")
 	}
-	if req.Scenario != ScenarioDialingTest && req.Scenario != ScenarioRollback && targetVerID == "" {
-		return Project{}, projectInputError("该交付场景必须指定目标产品版本（targetVersionId）")
+	if fe.Any() {
+		return Project{}, fe.Err()
 	}
 
 	selJSON, _ := json.Marshal(nonNilSlice(normSel))
@@ -146,13 +153,13 @@ func (s *Service) UpdateProjectConfig(ctx context.Context, envID, projectID stri
 	if err != nil {
 		return Project{}, err
 	}
-	if proj.PlanFrozen || proj.Status == StatusApproved || proj.Status == StatusRunning || proj.Status == StatusAccepted || proj.Status == StatusAbandoned {
+	if proj.PlanFrozen || proj.Status == StatusRunning || proj.Status == StatusAccepted || proj.Status == StatusAbandoned {
 		return Project{}, &GateError{
 			Status:  http.StatusConflict,
 			Message: "计划已冻结或工程已进入执行/终态，不可再修改工程配置",
 			Violations: []httpx.GateViolation{{
 				Code:    "plan_frozen",
-				Message: "批准或启动执行后的计划不可修改，请先新建工程或回滚",
+				Message: "启动执行后的计划不可修改，请先新建工程或回滚",
 			}},
 		}
 	}
@@ -218,7 +225,8 @@ func (s *Service) listProjects(ctx context.Context, q projectFilter, after proje
 	if limit <= 0 || limit > httpx.MaxPageSize {
 		limit = projectDefaultLimit
 	}
-	rows, err := s.DB.QueryContext(ctx, `SELECT `+projectColumns+`
+	rows, err := s.DB.QueryContext(ctx, `SELECT `+projectColumns+`,
+ coalesce((SELECT r.id FROM delivery_acceptance_reports r WHERE r.project_id=delivery_v2_projects.id AND r.env_id=delivery_v2_projects.env_id), '')
 FROM delivery_v2_projects
 WHERE env_id=$1
  AND ($2='' OR scenario=$2)
@@ -233,10 +241,12 @@ ORDER BY created_at DESC,id DESC LIMIT $7`, q.env, q.scenario, q.status, q.searc
 	defer rows.Close()
 	page := projectPage{Items: make([]Project, 0, limit)}
 	for rows.Next() {
-		p, err := scanProjectRow(rows)
+		var repID string
+		p, err := scanProjectRow(rows, &repID)
 		if err != nil {
 			return projectPage{}, err
 		}
+		p.AcceptanceReportID = repID
 		if len(page.Items) == limit {
 			last := page.Items[limit-1]
 			page.NextCursor = q.cursor(last.ID, last.CreatedAt)
@@ -281,15 +291,18 @@ func (s *Service) GetProject(ctx context.Context, envID, projectID string) (Proj
 	summary := computeProjectSummary(proj, items)
 	proj.Summary = &summary
 
-	violations := s.projectPrechecks(ctx, proj, items)
+	var violations []httpx.GateViolation
 	var reasons []string
-	for _, v := range violations {
-		reasons = append(reasons, v.Message)
-	}
 	paramsValid := true
-	if proj.Scenario != ScenarioRollback && proj.Scenario != ScenarioDialingTest && s.SiteService != nil {
-		sp, err := s.SiteService.GetSitePlan(ctx, envID, proj.Product, proj.TargetVersionID)
-		paramsValid = err == nil && len(sp.ValidationErrors) == 0
+	if proj.Status != StatusAccepted && proj.Status != StatusAbandoned {
+		violations = s.projectPrechecks(ctx, proj, items)
+		for _, v := range violations {
+			reasons = append(reasons, v.Message)
+		}
+		if proj.Scenario != ScenarioRollback && proj.Scenario != ScenarioDialingTest && s.SiteService != nil {
+			sp, err := s.SiteService.GetSitePlan(ctx, envID, proj.Product, proj.TargetVersionID)
+			paramsValid = err == nil && len(sp.ValidationErrors) == 0
+		}
 	}
 	proj.StepTree = EvaluateStepTree(EvalContext{
 		Project: proj, PlanItems: items, Summary: summary, ParamsValid: paramsValid,
@@ -342,7 +355,6 @@ func (s *Service) GeneratePlan(ctx context.Context, envID, projectID string, for
 		targetVer = pv.Version
 	}
 	digest := ComputePlanDigest(proj.Product, proj.Scenario, targetVerID, items)
-	planJSON, _ := json.Marshal(items)
 	forceJSON, _ := json.Marshal(nonNilSlice(proj.ForceReinstall))
 
 	tx, batch, err := s.beginPlanChange(ctx, before, old, "plan", actorID, actorName, actorType)
@@ -378,9 +390,9 @@ func (s *Service) GeneratePlan(ctx context.Context, envID, projectID string, for
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE delivery_v2_projects
  SET status=$3, current_step=$4, target_version_id=$5, target_version=$6, plan_digest=$7,
-  plan_json=$8, force_reinstall_services=$9, updated_at=now()
+  force_reinstall_services=$8, updated_at=now()
  WHERE env_id=$1 AND id=$2`,
-		envID, projectID, StatusPlanned, nextStep, targetVerID, targetVer, digest, planJSON, forceJSON,
+		envID, projectID, StatusPlanned, nextStep, targetVerID, targetVer, digest, forceJSON,
 	); err != nil {
 		return DeliveryPlan{}, err
 	}
@@ -541,7 +553,6 @@ func (s *Service) ReplanProject(ctx context.Context, envID, projectID string, fo
 		return DeliveryPlan{}, err
 	}
 	digest := ComputePlanDigest(preProj.Product, preProj.Scenario, targetVerID, allItems)
-	planJSON, _ := json.Marshal(allItems)
 	forceJSON, _ := json.Marshal(nonNilSlice(preProj.ForceReinstall))
 	nextStep := "prepare"
 	if preProj.Scenario == ScenarioDialingTest {
@@ -549,9 +560,9 @@ func (s *Service) ReplanProject(ctx context.Context, envID, projectID string, fo
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE delivery_v2_projects
  SET status=$3, plan_frozen=false, current_step=$4, target_version_id=$5, target_version=$6,
-     plan_digest=$7, plan_json=$8, force_reinstall_services=$9, execution_run_id='', updated_at=now()
+     plan_digest=$7, force_reinstall_services=$8, execution_run_id='', updated_at=now()
  WHERE env_id=$1 AND id=$2`,
-		envID, projectID, StatusPlanned, nextStep, targetVerID, targetVer, digest, planJSON, forceJSON,
+		envID, projectID, StatusPlanned, nextStep, targetVerID, targetVer, digest, forceJSON,
 	); err != nil {
 		return DeliveryPlan{}, err
 	}
@@ -598,7 +609,7 @@ func (s *Service) ReplanProject(ctx context.Context, envID, projectID string, fo
 // host-in-environment check, B05 parameter snapshot), auto-registers version scripts into ops_scripts,
 // atomically freezes plan_digest & plan_frozen=true, and creates the P5-15 Execution Kernel run
 // inside the SAME transaction (B06 / Z5).
-func (s *Service) StartExecution(ctx context.Context, envID, projectID, changeID, actorID, actorName, actorType string, opts ...ExecutionOverrides) (Project, error) {
+func (s *Service) StartExecution(ctx context.Context, envID, projectID, actorID, actorName, actorType string, opts ...ExecutionOverrides) (Project, error) {
 	var ov ExecutionOverrides
 	if len(opts) > 0 {
 		ov = opts[0]
@@ -653,13 +664,9 @@ func (s *Service) StartExecution(ctx context.Context, envID, projectID, changeID
 	// Read-only backend gate enforcement for deploy / upgrade / scaleOut / rollback:
 	if preProj.Scenario != ScenarioDialingTest {
 		var violations []httpx.GateViolation
-		effectiveChangeID := strings.TrimSpace(changeID)
-		if effectiveChangeID == "" {
-			effectiveChangeID = preProj.ApprovedChangeID
-		}
 		if s.VerifyProtectedTargets != nil {
 			hosts := extractPlanHosts(toStart)
-			if verr := s.VerifyProtectedTargets(ctx, envID, projectID, effectiveChangeID, preProj.PlanDigest, hosts); verr != nil {
+			if verr := s.VerifyProtectedTargets(ctx, envID, projectID, preProj.PlanDigest, hosts); verr != nil {
 				violations = append(violations, httpx.GateViolation{
 					Code:    "protected_target_approval_required",
 					Message: verr.Error(),
@@ -1531,14 +1538,14 @@ func (s *Service) ApplyTargetResultTx(ctx context.Context, tx *sql.Tx, run execu
 	var it PlanItem
 	var specRaw []byte
 	row := tx.QueryRowContext(ctx, `SELECT id, project_id, env_id, service_name, target_key, target_kind, action,
- from_version, to_version, to_version_id, template_ref, artifact_digest, replicas, spec, execution_status, last_error
+ from_version, to_version, to_version_id, template_ref, coalesce(template_version,''), coalesce(render_digest,''), artifact_digest, replicas, spec, execution_status, last_error
 FROM delivery_v2_plan_items
 WHERE execution_step_id=$1 AND execution_id=$4 AND (target_key=$2 OR $3)
 ORDER BY CASE WHEN target_key=$2 THEN 0 ELSE 1 END, seq ASC LIMIT 1 FOR UPDATE`,
 		step.ID, target.TargetKey, len(step.Targets) <= 1, run.ID)
 	if err := row.Scan(
 		&it.ID, &it.ProjectID, &it.EnvID, &it.ServiceName, &it.TargetKey, &it.TargetKind, &it.Action,
-		&it.FromVersion, &it.ToVersion, &it.ToVersionID, &it.TemplateRef, &it.ArtifactDigest, &it.Replicas, &specRaw,
+		&it.FromVersion, &it.ToVersion, &it.ToVersionID, &it.TemplateRef, &it.TemplateVersion, &it.RenderDigest, &it.ArtifactDigest, &it.Replicas, &specRaw,
 		&it.ExecutionStatus, &it.LastError,
 	); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -1733,6 +1740,7 @@ func (s *Service) recordPlanItemInventoryTx(ctx context.Context, tx *sql.Tx, pro
 		Version:             it.ToVersion,
 		VersionID:           it.ToVersionID,
 		TemplateRef:         it.TemplateRef,
+		TemplateVersion:     it.TemplateVersion,
 		ArtifactDigest:      artifactDigest,
 		ParamSnapshotDigest: paramHash,
 		RunningReplicas:     runningReplicas,
@@ -1857,7 +1865,7 @@ ORDER BY seq ASC LIMIT 1 FOR UPDATE`, projectID, svcName, target.TargetKey).Scan
 	}
 	if checkStatus == "passed" || checkStatus == "failed" {
 		_, _ = tx.ExecContext(ctx, `UPDATE delivery_live_inventory
- SET last_check_status=$3, last_check_at=now()
+ SET last_check_status=$3, last_check_at=now(), updated_at=now()
  WHERE env_id=$1 AND service_name=$2 AND target_key=$4`, run.EnvID, svcName, checkStatus, target.TargetKey)
 	}
 	return s.appendEventTx(ctx, tx, projectID, run.EnvID, "item.updated", "verify", checkStatus,
@@ -2287,6 +2295,15 @@ func (s *Service) RetryFailed(ctx context.Context, envID, projectID string, useL
 	if len(preToRetry) == 0 {
 		return Project{}, &GateError{Status: http.StatusUnprocessableEntity, Message: "当前没有可重试的失败或已取消计划项"}
 	}
+	// D-06: a retry dispatches to hosts again, so it passes the same precheck
+	// gate as a start, scoped to the items being retried; waivers still apply.
+	// It runs after the parameter checks, just before anything is dispatched.
+	precheckGate := func() error {
+		if violations := s.projectPrechecks(ctx, preProj, preToRetry); len(violations) > 0 {
+			return &GateError{Status: http.StatusUnprocessableEntity, Message: "重试前门控校验未通过", Violations: violations}
+		}
+		return nil
+	}
 
 	pvCache, err := s.loadPlanVersions(ctx, preProj, preToRetry)
 	if err != nil {
@@ -2323,6 +2340,9 @@ func (s *Service) RetryFailed(ctx context.Context, envID, projectID string, useL
 			return Project{}, err
 		}
 		if err := s.validateFrozenParams(ctx, tx, proj); err != nil {
+			return Project{}, err
+		}
+		if err := precheckGate(); err != nil {
 			return Project{}, err
 		}
 		// RetryRun checks the live external target state and commits on its
@@ -2371,6 +2391,9 @@ func (s *Service) RetryFailed(ctx context.Context, envID, projectID string, useL
 		newDigest = snap.Digest
 		proj.ParamSnapshotID = snapID
 	} else if err := s.validateFrozenParams(ctx, tx, proj); err != nil {
+		return Project{}, err
+	}
+	if err := precheckGate(); err != nil {
 		return Project{}, err
 	}
 
@@ -2518,13 +2541,18 @@ ORDER BY CASE WHEN target_key=$3 THEN 0 ELSE 1 END LIMIT 1`, execID, stepID, tar
 
 	// Recompute project status if it was stopped/failed and all executable items are now resolved/succeeded.
 	items, lerr := loadPlanItemsWith(ctx, s.DB, envID, projectID)
-	if lerr == nil {
+	current, cerr := s.loadProjectRow(ctx, envID, projectID)
+	if lerr == nil && cerr == nil {
+		proj = current
 		sum := computeProjectSummary(proj, items)
 		if sum.RunningItems == 0 && sum.UnconfirmedItems == 0 && sum.FailedItems == 0 &&
 			sum.ExecutableItems > 0 && sum.SucceededItems+sum.WaivedItems >= sum.ExecutableItems &&
 			proj.Status != StatusAccepted && proj.Status != StatusAbandoned {
-			_, _ = s.DB.ExecContext(ctx, `UPDATE delivery_v2_projects SET status=$3, current_step='verify', updated_at=now() WHERE env_id=$1 AND id=$2`,
-				envID, projectID, StatusPendingAcceptance)
+			// D-10: compare-and-set on the status this request read, so a stop,
+			// cancel or accept that landed meanwhile is never overwritten.
+			_, _ = s.DB.ExecContext(ctx, `UPDATE delivery_v2_projects SET status=$3, current_step='verify', updated_at=now()
+ WHERE env_id=$1 AND id=$2 AND status=$4`,
+				envID, projectID, StatusPendingAcceptance, current.Status)
 		}
 	}
 
@@ -2995,8 +3023,15 @@ func (s *Service) AdvanceNextStep(ctx context.Context, envID, projectID, actorID
 			break
 		}
 	}
-	if _, err := s.DB.ExecContext(ctx, `UPDATE delivery_v2_projects SET current_step=$3, updated_at=now() WHERE env_id=$1 AND id=$2`, envID, projectID, next); err != nil {
+	// D-10: compare-and-set on the step that was read, so two concurrent
+	// "next" requests cannot each move the project one step further.
+	res, err := s.DB.ExecContext(ctx, `UPDATE delivery_v2_projects SET current_step=$3, updated_at=now()
+ WHERE env_id=$1 AND id=$2 AND current_step=$4 AND status NOT IN ('accepted','abandoned')`, envID, projectID, next, proj.CurrentStep)
+	if err != nil {
 		return Project{}, err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return Project{}, &GateError{Status: http.StatusConflict, Message: "工程步骤已被其他操作改变，请刷新后再试"}
 	}
 	s.appendEvent(ctx, projectID, envID, "step.advanced", next, proj.Status, "已进入步骤："+next, actorID, nil)
 	return s.GetProject(ctx, envID, projectID)
@@ -3216,8 +3251,6 @@ func (s *Service) AcceptProject(ctx context.Context, envID, projectID, actorID, 
 		RedactedParams: redactedParams,
 		Artifacts:      artifacts,
 		Executor:       proj.CreatedBy,
-		Approver:       proj.ApprovedBy,
-		ApprovedChange: proj.ApprovedChangeID,
 		AcceptedBy:     actorID,
 		AcceptedAt:     acceptedAt,
 	}
@@ -3251,7 +3284,7 @@ func (s *Service) AcceptProject(ctx context.Context, envID, projectID, actorID, 
 ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
 		reportID, proj.ID, envID, proj.Product, proj.Scenario, snapshot.VersionID, snapshot.Version,
 		snapshot.ManifestDigest, proj.PlanDigest, reportDigest, snapBytes,
-		proj.CreatedBy, proj.ApprovedBy, actorID, acceptedAt,
+		proj.CreatedBy, "", actorID, acceptedAt,
 	); err != nil {
 		return AcceptanceReport{}, err
 	}
@@ -3371,7 +3404,7 @@ func computeAllowedActions(proj Project, sum ProjectSummary, precheckOK bool) []
 	if !proj.PlanFrozen {
 		actions = append(actions, "plan")
 	}
-	if proj.PlanDigest != "" && (proj.Status == StatusPlanned || proj.Status == StatusApproved || proj.Status == StatusFailed || proj.Status == StatusStopped) {
+	if proj.PlanDigest != "" && (proj.Status == StatusPlanned || proj.Status == StatusFailed || proj.Status == StatusStopped) {
 		actions = append(actions, "replan")
 	}
 	if proj.PlanDigest != "" && precheckOK && commandAllowedStatuses["start"][proj.Status] && sum.UnconfirmedItems == 0 && !pendingRemoval(proj.PlanItems) {
@@ -3405,7 +3438,7 @@ func computeAllowedActions(proj Project, sum ProjectSummary, precheckOK bool) []
 // Keep all three project queries in the same order as scanProjectRow.
 const projectColumns = `id, env_id, name, product, scenario, target_version_id, target_version,
  status, current_step, selected_services, force_reinstall_services,
- plan_digest, plan_frozen, approved_change_id, approved_by, approved_at, precheck_run_id, execution_run_id, coalesce(verify_run_id,''), param_snapshot_id,
+ plan_digest, plan_frozen, precheck_run_id, execution_run_id, coalesce(verify_run_id,''), param_snapshot_id,
  description, created_by, created_at, updated_at, finished_at`
 
 func (s *Service) lockProjectRowTx(ctx context.Context, tx *sql.Tx, envID, projectID string) (Project, error) {
@@ -3424,24 +3457,22 @@ type rowScanner interface {
 	Scan(dest ...any) error
 }
 
-func scanProjectRow(r rowScanner) (Project, error) {
+func scanProjectRow(r rowScanner, extra ...any) (Project, error) {
 	var p Project
 	var selRaw, forceRaw []byte
-	var appAt, finAt sql.NullTime
-	if err := r.Scan(
+	var finAt sql.NullTime
+	dest := []any{
 		&p.ID, &p.EnvID, &p.Name, &p.Product, &p.Scenario, &p.TargetVersionID, &p.TargetVersion,
 		&p.Status, &p.CurrentStep, &selRaw, &forceRaw,
-		&p.PlanDigest, &p.PlanFrozen, &p.ApprovedChangeID, &p.ApprovedBy, &appAt,
+		&p.PlanDigest, &p.PlanFrozen,
 		&p.PrecheckRunID, &p.ExecutionRunID, &p.VerifyRunID, &p.ParamSnapshotID, &p.Description, &p.CreatedBy, &p.CreatedAt, &p.UpdatedAt, &finAt,
-	); err != nil {
+	}
+	dest = append(dest, extra...)
+	if err := r.Scan(dest...); err != nil {
 		return Project{}, err
 	}
 	_ = json.Unmarshal(selRaw, &p.SelectedServices)
 	_ = json.Unmarshal(forceRaw, &p.ForceReinstall)
-	if appAt.Valid {
-		t := appAt.Time
-		p.ApprovedAt = &t
-	}
 	if finAt.Valid {
 		t := finAt.Time
 		p.FinishedAt = &t

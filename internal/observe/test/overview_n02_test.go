@@ -64,7 +64,7 @@ func n02Window(t *testing.T, h *sampleproduct.ClusterHarness, env string, days i
 	if n, _, f := u01SumDays(ov.Days); n != total || f != failed {
 		t.Fatalf("overview got %d/%d want %d/%d", n, f, total, failed)
 	}
-	return "from=" + ov.Days[0].Day + "&to=" + ov.Days[days-1].Day
+	return "from=" + ov.Days[0].Day + "&to=" + ov.Days[days-1].Day + "&timezone=UTC"
 }
 
 func TestN02IndependentExecutionListPostgres(t *testing.T) {
@@ -131,7 +131,7 @@ func TestN02IndependentExecutionListPostgres(t *testing.T) {
 		n02IDs(t, n02List(t, h, env, query+"&type=deploy_stack&status=manual_intervention"), "manual-stack")
 		n02IDs(t, n02List(t, h, env, query+"&target=u01-app&q=initial-admin"), "native")
 		n02IDs(t, n02List(t, h, env, n02Window(t, h, env, 7, 4, 2)+"&type=release"))
-		n02IDs(t, n02List(t, h, env, "from="+today.Format(time.DateOnly)+"&to="+today.Format(time.DateOnly)), "last")
+		n02IDs(t, n02List(t, h, env, "from="+today.Format(time.DateOnly)+"&to="+today.Format(time.DateOnly)+"&timezone=UTC"), "last")
 		n02IDs(t, n02List(t, h, env, "to="+url.QueryEscape(first.Format(time.RFC3339))), "outside", "native")
 		for _, q := range []string{"type=unknown", "status=bad", "offset=-1", "limit=201", "from=bad", "to=bad"} {
 			h.API("GET", "/api/v1/environments/"+env+"/executions?"+q, nil, 400, nil)

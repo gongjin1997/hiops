@@ -17,8 +17,6 @@ import (
 const (
 	// KindEngineeringRun is the unified scheduler kind for advancing engineering runs.
 	KindEngineeringRun = "engineering.run"
-	// KindEngineeringTemplate is the unified scheduler kind for engineering template imports and validations.
-	KindEngineeringTemplate = "engineering.template"
 	// KindEngineeringCheck is the unified scheduler kind for running engineering service checks
 	// (startup & test stages) without blocking the engineering queue or falling into reconcile.
 	KindEngineeringCheck = "engineering.check"
@@ -477,11 +475,11 @@ type ScheduledTasksDeps struct {
 	ListEnvs       func(context.Context) []string
 	OpenEnvDB      func(ctx context.Context, envID string) (*sql.DB, error)
 	RunEngineering func(ctx context.Context, envID string) (bool, error)
-	RunTemplates   func(ctx context.Context, envID string) (bool, error)
-	RunCheckTask   func(ctx context.Context, task *scheduler.Task) error
+
+	RunCheckTask func(ctx context.Context, task *scheduler.Task) error
 }
 
-// RegisterScheduledTasks registers engineering run, template, and service-check workers.
+// RegisterScheduledTasks registers engineering run and service-check workers.
 func RegisterScheduledTasks(r *scheduler.Runner, deps ScheduledTasksDeps) error {
 	err1 := scheduler.RegisterEnvPoller(r, scheduler.EnvPollerConfig{
 		Name:         KindEngineeringRun,
@@ -500,22 +498,7 @@ WHERE r.ended IS NULL AND i.state IN ('waiting','dispatch','watch','unconfirmed'
 		},
 		Run: deps.RunEngineering,
 	})
-	err2 := scheduler.RegisterEnvPoller(r, scheduler.EnvPollerConfig{
-		Name:         KindEngineeringTemplate,
-		PollInterval: time.Second,
-		Lease:        60 * time.Second,
-		ListEnvs:     deps.ListEnvs,
-		HasWork: func(ctx context.Context, envID string) bool {
-			db, err := deps.OpenEnvDB(ctx, envID)
-			if err != nil {
-				return false
-			}
-			return scheduler.QueryExists(ctx, db, `SELECT 1 FROM delivery_template_works
-WHERE state IN ('queued','snapshot_queued','running','snapshot_running')`)
-		},
-		Run: deps.RunTemplates,
-	})
-	err3 := r.Register(scheduler.Registration{
+	err2 := r.Register(scheduler.Registration{
 		Kind: scheduler.Kind{
 			Name:               KindEngineeringCheck,
 			PollInterval:       500 * time.Millisecond,
@@ -526,5 +509,5 @@ WHERE state IN ('queued','snapshot_queued','running','snapshot_running')`)
 		},
 		Handle: deps.RunCheckTask,
 	})
-	return errors.Join(err1, err2, err3)
+	return errors.Join(err1, err2)
 }

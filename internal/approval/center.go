@@ -3,14 +3,12 @@ package approval
 import "hiops/internal/store"
 
 const (
-	RiskCollectFile    = "file.collect"
-	RiskTemplateScript = "template.script"
-	RiskStackCommand   = "stack.command"
-
-	ApprovalTypeRisk            = "operation_risk"
-	ApprovalTypeChange          = "change"
-	ApprovalTypeCheckpoint      = "checkpoint"
-	ApprovalTypeResourceRequest = "resource_request"
+	RiskClearInstallation = "platform.installation.clear"
+	RiskSendFile          = "basicom.sendfile"
+	RiskPushFile          = "basicom.pushfile"
+	RiskRunScript         = "basicom.runscript"
+	RiskTemplateScript    = "template.script"
+	RiskStackCommand      = "stack.command"
 )
 
 // AllHighRiskOperations lists the historical high-risk operation catalog retained until Z8 cleanup.

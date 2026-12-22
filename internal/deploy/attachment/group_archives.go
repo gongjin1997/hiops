@@ -22,7 +22,7 @@ import (
 func (s Service) RegisterGroupArchives(m *http.ServeMux, access func(http.Handler) http.Handler) {
 	m.Handle("POST "+contract.GroupPrefix+"/export", access(s.Handle(s.exportGroup)))
 	m.Handle("POST "+contract.GroupPrefix+"/export/json", access(s.exportGroupJSON()))
-	m.Handle("GET "+contract.GroupPrefix+"/dwnloadsFIleSlice/{groupId}/{begin}/{end}", access(http.HandlerFunc(s.groupArchiveRange)))
+	m.Handle("GET "+contract.GroupPrefix+"/downloadFileSlice/{groupId}/{begin}/{end}", access(http.HandlerFunc(s.groupArchiveRange)))
 	m.Handle("POST "+contract.GroupPrefix+"/importPackage/{uuid}/{index}/{last}", access(s.uploadChunk("group")))
 }
 

@@ -2,14 +2,17 @@
 import { useMemo, useState } from "react";
 import { useNavigate, useParams } from "react-router";
 import { App, AutoComplete, Button, DatePicker, Form, Input, InputNumber, Select, Skeleton, Switch, Tag, Typography } from "antd";
-import type { Dayjs } from "dayjs";
+import dayjs, { type Dayjs } from "dayjs";
+import { siteBoundary, wallTime } from "@/lib/format/calendar";
+import { resourceSummary, revisionLabel } from "../specFields";
+import R from "../planMessages.json";
 import { Plus } from "lucide-react";
-import type { EnvironmentCandidateItem } from "@/api/schema";
+import type { CandidateItem } from "@/api/schema";
 import { accessError, readCandidates } from "@/components/EnvironmentCandidate/api";
 import { msg } from "@/i18n";
 import { candidates as C } from "@/i18n/zh-CN/features/candidates";
 import { HostPicker } from "@/components/HostPicker/HostPicker";
-import { usePermissions } from "@/lib/auth";
+import { usePermissions, useSiteTimezone } from "@/lib/auth";
 import { envHref, useRequiredEnvId } from "@/lib/env";
 import { useAction } from "@/lib/query/action";
 import {
@@ -47,8 +50,12 @@ import { type Column, CopyText, DataTable, EmptyState, type FilterDef, FormDrawe
 const P = msg.delivery.params;
 const V = msg.delivery.versions;
 const encryptedValue = <><Tag>{L.savedEncrypted}</Tag> <Mono>{L.mask}</Mono></>;
-const historyValue = (value: string | undefined, sensitive: boolean) =>
-  !value ? msg.common.empty : sensitive ? encryptedValue : <Mono>{value}</Mono>;
+function historyValue(row: ParamHistoryEntry, value?: string) {
+  if (!value) return msg.common.empty;
+  if (row.sensitive) return encryptedValue;
+  const label = row.category === "spec" && row.paramKey === R.resourceKey ? revisionLabel(value) : value;
+  return <span title={label}><Mono>{label ?? msg.common.empty}</Mono></span>;
+}
 
 function TargetEnvironmentField({
   id,
@@ -65,7 +72,7 @@ function TargetEnvironmentField({
 }) {
   const saved = value?.trim();
   return (
-    <RemoteSelect<EnvironmentCandidateItem>
+    <RemoteSelect<CandidateItem>
       key={`${env}:${canReadTargets ? "1" : "0"}`}
       id={id}
       aria-label={P.target}
@@ -143,10 +150,22 @@ function ParamsWorkspace({ env }: { env: string }) {
   const [paramForm] = Form.useForm<{ value: string }>();
 
   const [editSpec, setEditSpec] = useState<SpecDraft | null>(null);
+  const zone = useSiteTimezone();
   const [certOpen, setCertOpen] = useState(false);
+  const [editingCert, setEditingCert] = useState<SiteCertificate>();
   const [certForm] = Form.useForm<{ name: string; serviceName?: string; subject?: string; expiresAt?: Dayjs }>();
 
-  const planInvalidate = [deliveryKeys.sitePlan(env, product, activeVersionId), [env, "delivery", "param-history"]] as const;
+  function openCert(cert?: SiteCertificate) {
+    setEditingCert(cert);
+    certForm.resetFields();
+    if (cert) certForm.setFieldsValue({
+      name: cert.name, subject: cert.subject, serviceName: cert.serviceName,
+      expiresAt: dayjs(wallTime(Date.parse(cert.expiresAt), zone)),
+    });
+    setCertOpen(true);
+  }
+
+  const planInvalidate = [[env, "delivery", "site-plan", product], [env, "delivery", "param-history"]] as const;
 
   const saveBinding = useAction(
     (payload: Parameters<typeof saveSitePlan>[1]) => saveSitePlan(env, payload),
@@ -177,9 +196,9 @@ function ParamsWorkspace({ env }: { env: string }) {
   );
 
   const saveCert = useAction(
-    (v: { name: string; serviceName?: string; subject?: string; expiresAt: string }) => upsertSiteCert(env, v),
+    (v: Parameters<typeof upsertSiteCert>[1]) => upsertSiteCert(env, v),
     {
-      invalidate: [deliveryKeys.certs(env), deliveryKeys.sitePlan(env, product, activeVersionId)],
+      invalidate: [deliveryKeys.certs(env), [env, "delivery", "site-plan"]],
       success: P.certSaved,
       form: certForm,
       onSuccess: () => {
@@ -284,7 +303,7 @@ function ParamsWorkspace({ env }: { env: string }) {
   };
 
   const submitBinding = async () => {
-    if (!editBinding) return;
+    if (!editBinding || !canWrite) return;
     const v = await bindingForm.validateFields();
     const cur = editBinding.current;
     const next: ServiceBinding = {
@@ -308,17 +327,23 @@ function ParamsWorkspace({ env }: { env: string }) {
     for (const p of plan.data?.parameters ?? []) {
       valueMap.set(`${p.scope}:${p.service ?? ""}:${p.key}`, p);
     }
+    const suggestMap = new Map((plan.data?.suggestions ?? []).map((s) => [`${s.scope}:${s.service ?? ""}:${s.key}`, s.value]));
     const defs = (versionDetail.data?.parameters ?? []).filter((d) => d.scope === targetScope);
     const rows = defs.map((d) => {
-      const val = valueMap.get(`${d.scope}:${d.service ?? ""}:${d.key}`);
+      const id = `${d.scope}:${d.service ?? ""}:${d.key}`;
+      const val = valueMap.get(id);
+      // D-02: an unsaved planned parameter is prefilled from this tab's own
+      // parameters (the ones deploy templates use) when one has the same name.
+      const suggestion = val ? undefined : suggestMap.get(id);
       return {
         key: d.key,
         scope: d.scope,
         service: d.service ?? "",
-        value: val?.value ?? d.defaultValue ?? "",
+        value: val?.value ?? suggestion ?? d.defaultValue ?? "",
         sensitive: !!d.sensitive || !!val?.sensitive,
         hasValue: val ? val.hasValue : !!d.defaultValue,
         generated: !!val?.generated,
+        suggested: suggestion !== undefined,
         updatedAt: val?.updatedAt,
       };
     });
@@ -361,7 +386,7 @@ function ParamsWorkspace({ env }: { env: string }) {
       key: "src",
       title: P.paramCols.source,
       width: 132,
-      render: (_, r) => (r.generated ? <Tag>{P.generated}</Tag> : msg.common.empty),
+      render: (_, r) => (r.generated ? <Tag>{P.generated}</Tag> : r.suggested ? <Tag>{P.suggested}</Tag> : msg.common.empty),
     },
     { key: "upd", title: P.paramCols.updatedAt, width: TIME_WIDTH, render: (_, r) => <Time value={r.updatedAt} /> },
     {
@@ -560,15 +585,15 @@ function ParamsWorkspace({ env }: { env: string }) {
     },
     { key: "k", title: P.historyCols.key, render: (_, r) => <Mono>{r.paramKey}</Mono> },
     { key: "act", title: P.historyCols.action, width: 72, render: (_, r) => <Tag>{labelOf(P.historyAction, r.action, "delivery.paramAction")}</Tag> },
-    { key: "old", title: P.historyCols.oldValue, width: 128, render: (_, r) => historyValue(r.oldValue, r.sensitive) },
-    { key: "new", title: P.historyCols.newValue, width: 128, render: (_, r) => historyValue(r.newValue, r.sensitive) },
+    { key: "old", title: P.historyCols.oldValue, width: 128, ellipsis: true, render: (_, r) => historyValue(r, r.oldValue) },
+    { key: "new", title: P.historyCols.newValue, width: 128, ellipsis: true, render: (_, r) => historyValue(r, r.newValue) },
     { key: "actor", title: P.historyCols.actor, width: 104, render: (_, r) => r.actorName || r.actorId || msg.common.empty },
   ];
 
   const certCols: Column<SiteCertificate>[] = [
-    { key: "n", title: P.certCols.name, dataIndex: "name" },
-    { key: "svc", title: P.certCols.service, width: 120, render: (_, r) => r.serviceName || msg.common.empty },
-    { key: "sub", title: P.certCols.subject, render: (_, r) => (r.subject ? <Mono>{r.subject}</Mono> : msg.common.empty) },
+    { key: "n", title: P.certCols.name, ellipsis: true, dataIndex: "name" },
+    { key: "svc", title: P.certCols.service, ellipsis: true, width: 120, render: (_, r) => r.serviceName || msg.common.empty },
+    { key: "sub", title: P.certCols.subject, ellipsis: true, render: (_, r) => (r.subject ? <span title={r.subject}><Mono>{r.subject}</Mono></span> : msg.common.empty) },
     { key: "exp", title: P.certCols.expiresAt, width: TIME_WIDTH, render: (_, r) => <Time value={r.expiresAt} /> },
     { key: "days", title: P.certCols.days, width: 80, align: "right", dataIndex: "daysRemaining" },
     {
@@ -579,6 +604,10 @@ function ParamsWorkspace({ env }: { env: string }) {
     },
     { key: "upd", title: P.certCols.updatedAt, width: TIME_WIDTH, defaultHidden: true, render: (_, r) => <Time value={r.updatedAt} /> },
   ];
+  if (canWrite) certCols.push({
+    key: "ops", title: P.paramCols.actions, width: 88,
+    render: (_, r) => <RowActions actions={[{ key: "edit", label: msg.common.edit, onClick: () => openCert(r) }]} />,
+  });
 
   const validationNotice =
     (plan.data?.validationErrors ?? []).length > 0 ? (
@@ -682,7 +711,7 @@ function ParamsWorkspace({ env }: { env: string }) {
               onRefresh: () => void certs.refetch(),
               refreshing: certs.isFetching,
               actions: canWrite ? (
-                <Button type="primary" icon={<Plus size={15} />} onClick={() => setCertOpen(true)}>
+                <Button type="primary" icon={<Plus size={15} />} onClick={() => openCert()}>
                   {P.addCert}
                 </Button>
               ) : undefined,
@@ -765,19 +794,23 @@ function ParamsWorkspace({ env }: { env: string }) {
           toolbar={sharedToolbar}
           notice={validationNotice}
           columns={[
-            { key: "svc", title: P.specCols.service, dataIndex: "name" },
+            { key: "svc", title: P.specCols.service, dataIndex: "name", ellipsis: true },
+            { key: "replicas", title: P.replicas, width: 88, align: "right",
+              render: (_, r) => bindingBySvc.get(r.name)?.replicas || r.defaultReplicas || 1 },
             {
               key: "plan",
-              title: P.specCols.planned,
+              title: P.specCols.planned, ellipsis: true,
               render: (_, r) => {
-                const sp = bindingBySvc.get(r.name)?.spec ?? r.defaultSpec ?? {};
-                const entries = Object.entries(sp).filter(([, v]) => !!v);
-                return entries.length > 0 ? <Mono>{entries.map(([k, v]) => `${k}=${v}`).join(" · ")}</Mono> : msg.common.empty;
+                const binding = bindingBySvc.get(r.name);
+                const spec = Object.keys(binding?.spec ?? {}).length ? binding?.spec : r.defaultSpec;
+                const summary = resourceSummary(spec);
+                const total = resourceSummary(spec, binding?.replicas || r.defaultReplicas || 1);
+                return summary ? <span title={summary + " · " + R.total + " " + total}>{summary}</span> : msg.common.empty;
               },
             },
             {
               key: "run",
-              title: P.specCols.running,
+              title: P.specCols.running, ellipsis: true,
               render: (_, r) => {
                 const run = runningBySvc.get(r.name)?.runningSpec;
                 const entries = Object.entries(run ?? {}).filter(([, v]) => !!v);
@@ -791,7 +824,7 @@ function ParamsWorkspace({ env }: { env: string }) {
               render: (_, r) => <RowActions actions={[canWrite && !perms.error && plan.data && !plan.error ? {
                 key: "sp", label: P.editSpec, onClick: () => setEditSpec({
                   env, product, versionId: activeVersionId, serviceName: r.name,
-                  current: bindingBySvc.get(r.name), defaults: r.defaultSpec,
+                  current: bindingBySvc.get(r.name), defaults: r.defaultSpec, defaultReplicas: r.defaultReplicas,
                 }),
               } : false]} />,
             },
@@ -805,6 +838,7 @@ function ParamsWorkspace({ env }: { env: string }) {
         <>
           <Toolbar {...sharedToolbar} />
           {validationNotice && <PaneSection>{validationNotice}</PaneSection>}
+          <PaneSection><Notice type="info">{P.twoStoresNote}</Notice></PaneSection>
           <Panel height="auto" variant="plain" padding="none">
             <DataTable<ParamValueView>
               variant="bare"
@@ -871,7 +905,7 @@ function ParamsWorkspace({ env }: { env: string }) {
         />
       )}
       <FormDrawer
-        open={editBinding !== null}
+        open={editBinding !== null && canWrite && tab === "plan"}
         title={editBinding ? P.bindingTitle(editBinding.serviceName) : ""}
         size={720}
         submitting={saveBinding.isPending}
@@ -1000,24 +1034,35 @@ function ParamsWorkspace({ env }: { env: string }) {
         </Form>
       </FormDrawer>
       <FormDrawer
-        open={certOpen}
-        title={P.addCert}
+        open={certOpen && canWrite && tab === "certs"}
+        title={editingCert ? R.editCert : P.addCert}
         size={480}
         submitting={saveCert.isPending}
         onClose={() => setCertOpen(false)}
         onSubmit={async () => {
+          if (!canWrite || saveCert.isPending) return;
           const v = await certForm.validateFields();
+          const existing = certs.data?.find(c => c.name === v.name.trim());
+          if (editingCert ? existing?.id !== editingCert.id || existing.updatedAt !== editingCert.updatedAt : existing) {
+            certForm.setFields([{ name: "name", errors: [editingCert ? R.certConflict : R.duplicateCert] }]);
+            return;
+          }
+          const wall = v.expiresAt?.format("YYYY-MM-DD HH:mm:ss");
+          const expiresAt = siteBoundary(wall, zone, false);
+          if (!expiresAt || !expiresAt.endsWith("Z") || wallTime(Date.parse(expiresAt), zone) !== wall) {
+            certForm.setFields([{ name: "expiresAt", errors: [R.badTime] }]);
+            return;
+          }
           saveCert.mutate({
-            name: v.name,
-            serviceName: v.serviceName,
-            subject: v.subject,
-            expiresAt: v.expiresAt ? v.expiresAt.format("YYYY-MM-DDTHH:mm:ssZ") : "",
+            id: editingCert?.id, name: v.name.trim(), serviceName: v.serviceName?.trim(),
+            subject: v.subject?.trim(), expiresAt,
           });
         }}
       >
         <Form form={certForm} layout="vertical">
-          <Form.Item name="name" label={P.certName} rules={[{ required: true }]}>
-            <Input />
+          <Notice>{R.certNote}</Notice>
+          <Form.Item name="name" label={P.certName} rules={[{ required: true, whitespace: true }]}>
+            <Input disabled={!!editingCert} />
           </Form.Item>
           <Form.Item name="serviceName" label={P.certService}>
             <AutoComplete
@@ -1029,7 +1074,7 @@ function ParamsWorkspace({ env }: { env: string }) {
           <Form.Item name="subject" label={P.certSubject}>
             <Input />
           </Form.Item>
-          <Form.Item name="expiresAt" label={P.certExpires} rules={[{ required: true }]}>
+          <Form.Item name="expiresAt" label={P.certExpires} extra={R.timeZone + msg.common.titleSep + zone} rules={[{ required: true }]}>
             <DatePicker showTime format="YYYY-MM-DD HH:mm:ss" placeholder={P.certExpiresPick} />
           </Form.Item>
         </Form>

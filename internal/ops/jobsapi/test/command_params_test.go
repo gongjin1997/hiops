@@ -53,7 +53,7 @@ func newJobFixture(t *testing.T) *jobFixture {
 	}
 	f.env.SetMaxOpenConns(1)
 	jobSQL(t, f.env, "SET search_path="+local+","+control)
-	jobSQL(t, f.db, execution.Schema+httpx.IdempotencySchema+jobsapi.Schema+`
+	jobSQL(t, f.db, execution.Schema+httpx.IdempotencySchema+jobsapi.Schema+jobsapi.SoftDeleteSchema+`
      CREATE TABLE env_storages(environment_id text,namespace text);
      CREATE TABLE env_environments(id text,name text,environment_class text,maintenance_readonly bool);
      CREATE TABLE iam_users(id text,is_admin bool,account_status text);
@@ -66,7 +66,7 @@ func newJobFixture(t *testing.T) *jobFixture {
      INSERT INTO iam_memberships VALUES ('main','alice','operate'),('main','bob','operate'),('other','alice','operate');
      INSERT INTO ops_execution_accounts(id,env_id,name,username) VALUES ('a','main','local','local'),('b','other','other','away');`)
 	jobSQL(t, f.db, "INSERT INTO env_storages VALUES ('main',$1)", local)
-	routes := httpx.NewRouteRegistry("", nil)
+	routes := httpx.NewRouteRegistry(nil)
 	auth := func(w http.ResponseWriter, _ *http.Request, _ string) (httpx.Actor, bool) {
 		if f.actor == "" {
 			httpx.Fail(w, 401, "请先登录")
@@ -202,12 +202,32 @@ func TestCommandParamsAdmissionPostgres(t *testing.T) {
 	f.expect(t, withParams, "key", string(raw), 202, "")
 	f.counts(t, 2)
 	t.Log("evidence text spaces, empty, false and 0 preserved, fixed variables excluded, 202 detail list SSE audit replay clean, actor isolation, no attempts")
+
+	// A-11: a declared parameter whose rule accepts an empty value may be left
+	// out; it is sent empty. One whose rule needs a value is still required.
+	jobSQL(t, f.env, `UPDATE ops_scripts SET param_rules='{"zone":".+","note":".*"}'`)
+	optional := commandRequest()
+	optional.Params = map[string]string{"zone": "east"}
+	raw, _ = json.Marshal(optional)
+	w = f.expect(t, withParams, "optional", string(raw), 202, "")
+	st = f.inspect(t, w)
+	in = jobsapi.OpsCommandParamsRequest{}
+	if json.Unmarshal(st.Input, &in) != nil || !maps.Equal(in.Params, map[string]string{"zone": "east", "note": ""}) {
+		t.Fatalf("optional parameter not sent empty: %v", in.Params)
+	}
+	optional.Params = map[string]string{"note": "x"}
+	raw, _ = json.Marshal(optional)
+	f.expect(t, withParams, "required", string(raw), 422, "params.zone")
 }
 
 func TestCommandParamsValidationPostgres(t *testing.T) {
 	f := commandFixture(t)
+	// A-11: with no parameters at all, the required one is named.
+	for _, none := range []string{"{}"} {
+		f.expect(t, withParams, "key", strings.Replace(sampleCommand, `{"zone":"east","enabled":"false"}`, none, 1), 422, "params.zone")
+	}
 	for _, bad := range []string{
-		"{}", "null", "[]", `{"enabled":null,"zone":"east"}`, `{"enabled":false,"zone":"east"}`,
+		"null", "[]", `{"enabled":null,"zone":"east"}`, `{"enabled":false,"zone":"east"}`,
 		`{"enabled":"false","zone":0}`, `{"zone":"east","\u007aone":"west","enabled":"true"}`,
 		`{"zone":"east","enabled":"true","PRIVATE_MARK":"unknown"}`,
 	} {
@@ -274,6 +294,31 @@ func TestCommandParamsLimitsPostgres(t *testing.T) {
 	t.Log("evidence 65 keys, 65 declarations and 2049 bytes rejected, 64 keys and UTF-8 2048 bytes accepted")
 }
 
+func TestCommandRegistrationByAccountPostgres(t *testing.T) {
+	f := commandFixture(t)
+	jobSQL(t, f.env, `INSERT INTO ops_scripts SELECT 'second',appid,'demo-second',type,'other',content,sha256,param_rules,script_status,4,now()
+ FROM ops_scripts WHERE id='script-300'`)
+	f.expect(t, withParams, "mismatch", strings.Replace(sampleCommand, "runner", "other", 1), 409, "")
+	f.expect(t, withParams, "first", sampleCommand, 202, "")
+	second := strings.NewReplacer("script-300", "second", "demo-300", "demo-second", "runner", "other").Replace(sampleCommand)
+	f.expect(t, withParams, "second", second, 202, "")
+	f.counts(t, 2)
+	tx, err := f.env.BeginTx(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	for _, tc := range []struct{ user, name string }{{"runner", "demo-300"}, {"other", "demo-second"}} {
+		r, err := jobsapi.ResolveCommandRegistration(t.Context(), tx, f.app, commandRequest().ScriptDigest, "", tc.name, "shell", tc.user)
+		if err != nil || r.User != tc.user {
+			t.Fatal("plain command resolved the wrong account", err)
+		}
+	}
+	if _, err := jobsapi.ResolveCommandRegistration(t.Context(), tx, f.app, commandRequest().ScriptDigest, "", "", "shell", ""); err != sql.ErrNoRows {
+		t.Fatal("ambiguous command should require a selection")
+	}
+}
+
 func TestCommandParamsRegistrationPostgres(t *testing.T) {
 	f := commandFixture(t)
 	for _, s := range []string{"script-300", "demo-300", "shell", commandRequest().ScriptDigest, "runner"} {
@@ -283,7 +328,7 @@ func TestCommandParamsRegistrationPostgres(t *testing.T) {
 	f.expect(t, withParams, "key", sampleCommand, 409, "")
 	f.app = "app-demo"
 	f.expect(t, strings.Replace(withParams, "main", "other", 1), "key", sampleCommand, 403, "")
-	jobSQL(t, f.env, `INSERT INTO ops_scripts SELECT 'newer',appid,'second',type,'other',content,sha256,param_rules,script_status,4,created_date-interval '2 days'
+	jobSQL(t, f.env, `INSERT INTO ops_scripts SELECT 'newer',appid,'second',type,'runner',content,sha256,param_rules,script_status,4,created_date-interval '2 days'
  FROM ops_scripts WHERE id='script-300'`)
 	f.expect(t, withParams, "key", sampleCommand, 409, "")
 	jobSQL(t, f.env, `UPDATE ops_scripts SET registry_revision=3,created_date=now()+interval '1 hour' WHERE id='newer'`)
@@ -299,6 +344,18 @@ func TestCommandParamsRegistrationPostgres(t *testing.T) {
 	f.expect(t, withParams, "second", strings.Replace(sampleCommand, `"executeUser":"runner",`, "", 1), 202, "")
 	f.counts(t, 2)
 	t.Log("evidence same digest ordered by revision then creation, stale registration, foreign app and environment, actual content drift, bound and unbound accounts")
+}
+
+// D61: a deleted execution account no longer admits commands; the row is
+// still in the table, only the admission check skips it.
+func TestCommandDeletedAccountPostgres(t *testing.T) {
+	f := commandFixture(t)
+	jobSQL(t, f.env, `UPDATE ops_scripts SET execute_user='' WHERE id='script-300'`)
+	local := strings.Replace(sampleCommand, "runner", "local", 1)
+	f.expect(t, withParams, "live", local, 202, "")
+	jobSQL(t, f.db, `UPDATE ops_execution_accounts SET deleted_at=now(), deleted_by='admin' WHERE id='a'`)
+	f.expect(t, withParams, "deleted", local, 422, "executeUser")
+	f.counts(t, 1)
 }
 
 func TestCommandParamsAccessPostgres(t *testing.T) {

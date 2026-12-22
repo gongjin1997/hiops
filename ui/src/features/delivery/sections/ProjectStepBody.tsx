@@ -1,8 +1,7 @@
 // 交付工程步骤工作台右侧内容（docs/design/页面设计.md 7.3）：按当前步骤键渲染场景确认、脚本核对、现场规划、部署前检查、分层部署、服务调测和验收报告。
 import { useEffect, useId, useMemo, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
-import { Button, Checkbox, Dropdown, Form, Input, Segmented, Flex, Tag, Typography } from "antd";
-import { ChevronDown } from "lucide-react";
+import { Button, Checkbox, Form, Input, Segmented, Flex, Tag, Typography } from "antd";
 import { msg } from "@/i18n";
 import { HexGrid, HexLegend, hexSizeFor, hexStates, type HexGroup } from "@/components/Hex/HexGrid";
 import { usePermissions } from "@/lib/auth";
@@ -10,12 +9,12 @@ import { envHref } from "@/lib/env";
 import { outsideDependencies, type ProjectScope } from "../projectScope";
 import L from "../planMessages.json";
 import { useProjectAction } from "../projectActions";
+import { AcceptanceReportExportButton, AcceptanceReportSnapshot } from "./AcceptanceReportSnapshot";
 import { VersionScripts } from "./VersionScripts";
 import { planItemExpansion } from "./PlanItemDetails";
 import { VersionPrecheck } from "./VersionPrecheck";
 import { enc } from "@/lib/request/client";
 import {
-  acceptanceReportUrl,
   deliveryKeys,
   executeProjectAction,
   registerVersionArtifacts,
@@ -284,7 +283,7 @@ function SitePlanVerifyStep({ env, project }: { env: string; project: DeliveryPr
       <DataTable variant="inset"
         columns={[
           { key: "svc", title: D.sitePlan.cols.service, dataIndex: "serviceName" },
-          { key: "env", title: D.sitePlan.cols.target, width: 120, render: (_, r) => <Tag>{r.targetEnvironment}</Tag> },
+          { key: "env", title: D.sitePlan.cols.target, width: 120, render: (_, r) => (r.targetEnvironment ? <Tag>{r.targetEnvironment}</Tag> : msg.common.empty) },
           {
             key: "hosts",
             title: D.sitePlan.cols.hosts,
@@ -960,16 +959,14 @@ function AcceptStep({ env, project, canExec, main }: { env: string; project: Del
         <>
           <SectionTitle
             extra={
-              <Flex gap={8} align="center">
-                <Dropdown trigger={["click"]} menu={{
-                  items: (["pdf", "xlsx", "json"] as const).map((format) => ({
-                    key: format,
-                    label: { pdf: D.accept.exportPdf, xlsx: D.accept.exportXlsx, json: D.accept.exportJson }[format],
-                    onClick: () => window.open(acceptanceReportUrl(env, project.id, format), "_blank", "noopener,noreferrer"),
-                  })),
-                }}>
-                  <Button size="small" icon={<ChevronDown size={14} aria-hidden />} iconPlacement="end">{D.accept.export}</Button>
-                </Dropdown>
+              <Flex gap={12} wrap align="center">
+                <Link to={envHref(env, "delivery/ledger")} className="hi-link">
+                  {D.accept.openLedger}
+                </Link>
+                <Link to={envHref(env, "delivery/service-catalog")} className="hi-link">
+                  {D.accept.openCatalog}
+                </Link>
+                <AcceptanceReportExportButton env={env} projectId={project.id} />
                 {canSign && (
                   <Button size="small" type={main} onClick={() => setSignOpen(true)}>
                     {D.accept.signoff}
@@ -982,13 +979,17 @@ function AcceptStep({ env, project, canExec, main }: { env: string; project: Del
           </SectionTitle>
           <DescriptionList
             items={[
-              { label: D.accept.reportVersion, value: <Mono>{acceptanceVersion(report.data)}</Mono>, span: 2 },
+              { label: D.accept.reportVersion, value: <Mono>{acceptanceVersion(report.data)}</Mono>, span: "all" },
+              report.data.manifestDigest ? { label: D.accept.manifestDigest, value: <CopyText value={report.data.manifestDigest} /> } : false,
+              report.data.planDigest ? { label: D.accept.planDigest, value: <CopyText value={report.data.planDigest} /> } : false,
               { label: D.accept.reportDigest, value: <CopyText value={report.data.reportDigest} /> },
               { label: D.accept.acceptedBy, value: <Person name={report.data.acceptedBy} /> },
               { label: D.accept.acceptedAt, value: <Time value={report.data.acceptedAt} /> },
               { label: D.accept.signedBy, value: report.data.signedBy ? <StatusDot tone="success">{report.data.signedBy}</StatusDot> : D.ledger.notSigned },
+              report.data.signoffNote ? { label: D.accept.signoffNote, value: report.data.signoffNote, span: "all" } : false,
             ]}
           />
+          <AcceptanceReportSnapshot env={env} report={report.data} showWaivers={false} />
         </>
       )}
 

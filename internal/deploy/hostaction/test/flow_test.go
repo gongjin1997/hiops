@@ -58,7 +58,7 @@ func setup(t *testing.T, withKey bool) *fixture {
 		t.Fatal(err)
 	}
 	f := &fixture{t: t, server: s, db: env, h: s.Handler(nil)}
-	login := f.http("POST", httpx.LegacyPrefix+"/api/v1/login", doc{"username": "admin", "password": opts.AdminPassword}, nil, 200)
+	login := f.http("POST", httpx.APIV1Prefix+"/login", doc{"username": "admin", "password": opts.AdminPassword}, nil, 200)
 	f.cookie = login.Result().Cookies()[0]
 	return f
 }

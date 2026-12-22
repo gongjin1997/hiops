@@ -21,9 +21,9 @@ import (
 type Actor = httpx.Actor
 
 type Service struct {
-	DB                   *sql.DB
-	Routes               *httpx.RouteRegistry
-	LegacyAPIV1Prefix    string
+	DB     *sql.DB
+	Routes *httpx.RouteRegistry
+
 	ActiveLocalAccount   string
 	LegacyProject        func() string
 	ActorAuth            func(w http.ResponseWriter, r *http.Request) (httpx.Actor, bool)
@@ -31,7 +31,7 @@ type Service struct {
 }
 
 func (s Service) registerDeclared(m *http.ServeMux, spec httpx.RouteSpec, h http.HandlerFunc) {
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, spec, h)
+	httpx.RegisterAPI(m, s.Routes, spec, h)
 }
 func (s Service) actor(w http.ResponseWriter, r *http.Request) (Actor, bool) {
 	return s.ActorAuth(w, r)
@@ -57,7 +57,6 @@ func clientIP(r *http.Request) string {
 }
 
 type TokenCreateInput = IAMTokenCreateRequest
-type BearerTokenIdentity = bearerTokenIdentity
 
 func ParseTokenExpiry(in TokenCreateInput, now time.Time) (time.Time, string) {
 	return parseTokenExpiry(in, now)
@@ -104,16 +103,6 @@ CREATE TABLE IF NOT EXISTS iam_tokens(
 );
 CREATE INDEX IF NOT EXISTS iam_tokens_owner ON iam_tokens(owner_type, owner_id, created_at DESC);
 `
-
-type ServiceAccountView struct {
-	ID          string    `json:"id"`
-	Name        string    `json:"name"`
-	Description string    `json:"description"`
-	Enabled     bool      `json:"enabled"`
-	CreatedBy   string    `json:"createdBy,omitempty"`
-	CreatedAt   time.Time `json:"createdAt"`
-	UpdatedAt   time.Time `json:"updatedAt"`
-}
 
 type TokenView struct {
 	ID               string     `json:"id"`
@@ -293,6 +282,10 @@ func (s Service) handleCreateMyToken(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if actor.SubjectType == store.SubjectTypePersonalToken {
+		fail(w, http.StatusForbidden, "个人访问令牌不能创建或吊销访问令牌，请使用浏览器登录会话操作")
+		return
+	}
 	if strings.HasPrefix(actor.Username, "sa:") {
 		fail(w, http.StatusForbidden, "服务账号不能创建个人访问令牌")
 		return
@@ -330,6 +323,10 @@ func (s Service) handleCreateMyToken(w http.ResponseWriter, r *http.Request) {
 func (s Service) handleRevokeMyToken(w http.ResponseWriter, r *http.Request) {
 	actor, ok := s.actor(w, r)
 	if !ok {
+		return
+	}
+	if actor.SubjectType == store.SubjectTypePersonalToken {
+		fail(w, http.StatusForbidden, "个人访问令牌不能创建或吊销访问令牌，请使用浏览器登录会话操作")
 		return
 	}
 	tokID := strings.TrimSpace(r.PathValue("token"))

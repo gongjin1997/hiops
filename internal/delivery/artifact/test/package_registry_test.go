@@ -64,9 +64,9 @@ func TestPackageCatalogVersionItemsAndStatistics(t *testing.T) {
 	if list["pageInfo"].(map[string]any)["total"] != float64(1) || list["data"].([]any)[0].(map[string]any)["id"] == "foreign" {
 		t.Fatal(list)
 	}
-	model := wire.RuleModelPrefix + "pacakge/"
+	model := wire.RuleModelPrefix + "package/"
 	before := call("GET", model+"checkstatus?projectId="+id, nil, true)["data"].(map[string]any)
-	move := call("GET", model+"statistatus?projectId="+id, nil, true)["data"].(map[string]any)
+	move := call("GET", model+"statistics?projectId="+id, nil, true)["data"].(map[string]any)
 	if before["unexist"] != float64(1) || before["exist"] != float64(1) || move["moving"] != float64(1) || move["waiting"] != float64(1) || move["noPackcate"] != float64(1) {
 		t.Fatal(before, move)
 	}
@@ -91,7 +91,7 @@ func TestPackageCatalogVersionItemsAndStatistics(t *testing.T) {
 		t.Fatal(res)
 	}
 	call("POST", base+"delete", wire.Object{"id": id}, true)
-	if stats := call("GET", model+"statistatus?projectId="+id, nil, true)["data"].(map[string]any); stats["total"] != float64(0) {
+	if stats := call("GET", model+"statistics?projectId="+id, nil, true)["data"].(map[string]any); stats["total"] != float64(0) {
 		t.Fatal(stats)
 	}
 }

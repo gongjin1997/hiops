@@ -96,7 +96,7 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 		return
 	}
 	reg := func(spec httpx.RouteSpec, h http.HandlerFunc) {
-		httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, spec, h)
+		httpx.RegisterAPI(m, s.Routes, spec, h)
 	}
 	// Scenario catalog
 	reg(httpx.RouteSpec{
@@ -271,11 +271,21 @@ func (s *Service) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 	}
 	if strings.TrimSpace(req.Name) == "" {
 		fe.Add("name", "工程名称不能为空")
+	} else if len([]rune(strings.TrimSpace(req.Name))) > 256 {
+		fe.Add("name", "工程名称不能超过 256 个字符")
 	}
-	if strings.TrimSpace(req.Scenario) == "" {
+	scenario := strings.TrimSpace(req.Scenario)
+	if scenario == "" {
 		fe.Add("scenario", "请选择交付场景")
-	} else if !ValidScenario(strings.TrimSpace(req.Scenario)) {
+	} else if !ValidScenario(scenario) {
 		fe.Add("scenario", "不支持的交付场景")
+	} else {
+		needsVersion := scenario != ScenarioDialingTest && scenario != ScenarioRollback
+		if needsVersion && strings.TrimSpace(req.TargetVersionID) == "" {
+			fe.Add("targetVersionId", "该交付场景必须指定目标产品版本")
+		} else if !needsVersion && strings.TrimSpace(req.Product) == "" && strings.TrimSpace(req.TargetVersionID) == "" {
+			fe.Add("product", "请填写产品标识或选择目标产品版本")
+		}
 	}
 	if fe.Any() {
 		httpx.FailFields(w, fe.List())
@@ -437,7 +447,7 @@ func (s *Service) handleProjectAction(w http.ResponseWriter, r *http.Request) {
 			httpx.FailFields(w, fe.List())
 			return
 		}
-		proj, err := s.StartExecution(r.Context(), envID, projectID, req.ApprovedChangeID, actor.ID, actor.Username, actor.SubjectType, ExecutionOverrides{
+		proj, err := s.StartExecution(r.Context(), envID, projectID, actor.ID, actor.Username, actor.SubjectType, ExecutionOverrides{
 			OverallTimeoutSeconds:   req.OverallTimeoutSeconds,
 			BatchSize:               req.BatchSize,
 			MaxConcurrency:          req.MaxConcurrency,
@@ -500,6 +510,10 @@ func (s *Service) handleProjectAction(w http.ResponseWriter, r *http.Request) {
 		}
 		httpx.WriteJSON(w, http.StatusAccepted, proj)
 	case "skip", "waive":
+		if strings.TrimSpace(req.PlanItemID) == "" {
+			httpx.FailField(w, "planItemId", "必须指定要处理的计划项")
+			return
+		}
 		proj, err := s.SkipOrWaiveItem(r.Context(), envID, projectID, action, req.PlanItemID, req.StepKey, req.Reason, actor.ID, actor.Username, actor.SubjectType)
 		if err != nil {
 			writeWorkflowErr(w, err)
@@ -507,6 +521,10 @@ func (s *Service) handleProjectAction(w http.ResponseWriter, r *http.Request) {
 		}
 		httpx.WriteJSON(w, http.StatusOK, proj)
 	case "confirm-removed":
+		if strings.TrimSpace(req.PlanItemID) == "" {
+			httpx.FailField(w, "planItemId", "必须指定要处理的计划项")
+			return
+		}
 		proj, err := s.ConfirmItemRemoved(r.Context(), envID, projectID, req.PlanItemID, req.Reason, actor.ID, actor.Username, actor.SubjectType)
 		if err != nil {
 			writeWorkflowErr(w, err)

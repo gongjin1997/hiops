@@ -88,7 +88,7 @@ func newInspection(t *testing.T) *inspectionFixture {
 	}
 	t.Cleanup(func() { _ = s.Close() })
 	w := httptest.NewRecorder()
-	s.Handler(nil).ServeHTTP(w, httptest.NewRequest("POST", httpx.LegacyPrefix+"/api/v1/login", strings.NewReader(`{"username":"admin","password":"Isolated-Lab-Inspect-27"}`)))
+	s.Handler(nil).ServeHTTP(w, httptest.NewRequest("POST", httpx.APIV1Prefix+"/login", strings.NewReader(`{"username":"admin","password":"Isolated-Lab-Inspect-27"}`)))
 	if w.Code != 200 {
 		t.Fatal("login")
 	}
@@ -103,7 +103,7 @@ func newInspection(t *testing.T) *inspectionFixture {
 	f := &inspectionFixture{t: t, db: db, env: env.DB, h: mux, cookie: w.Result().Cookies()[0], mock: &masterStub{t: t}}
 	iam := s.IAMService()
 	saltapi.NewService(saltapi.Options{
-		ControlDB: db, CredentialKey: strings.Repeat("c", 64), Routes: httpx.NewRouteRegistry("", iam.AuthorizeMiddleware), ProjectAuth: iam.Project,
+		ControlDB: db, CredentialKey: strings.Repeat("c", 64), Routes: httpx.NewRouteRegistry(iam.AuthorizeMiddleware), ProjectAuth: iam.Project,
 		OpenEnvDB: func(ctx context.Context, id string) (*sql.DB, string, error) {
 			srv, err := s.OpenEnvironment(ctx, id)
 			if err != nil {
@@ -310,6 +310,8 @@ func (m *masterStub) RoundTrip(r *http.Request) (*http.Response, error) {
 		case "unregistered":
 			ping = obj{}
 			keys = obj{"minions": []string{}}
+		case "offline30086":
+			ping = obj{id: "Minion did not return. [No response]\nThe minions may not have all finished running."}
 		case "registered":
 			ping = obj{id: "?"}
 		case "denied", "rejected":
@@ -383,9 +385,22 @@ func TestInspectionEvidencePostgres(t *testing.T) {
 	if f.mock.pings != 0 {
 		t.Fatal("probe on invalid scope")
 	}
-	for _, state := range []string{"timeout", "unregistered", "registered", "denied", "rejected", "duplicateReg", "unknown"} {
+	mixed := selections(p, 3)
+	mixed = append(mixed[:1], mixed[2])
+	f.mock.after = func() { f.exec(f.db, "UPDATE node_agents SET last_seen=clock_timestamp() WHERE id='node-003'") }
+	if v := f.call("heartbeatDuringSalt", obj{"mode": "check", "targets": mixed}, 200).Items[1]; v.Channel != "agent" || v.Status != "ok" || v.NodeID != "node-003" {
+		t.Fatalf("fresh heartbeat during mixed batch: %+v", v)
+	}
+	f.exec(f.db, "UPDATE node_agents SET last_seen=now()+interval '5 minutes' WHERE id='node-003'")
+	if v := f.call("futureHeartbeat", obj{"mode": "check", "targets": mixed[1:]}, 200).Items[0]; v.Status != "timeout" {
+		t.Fatal("future heartbeat accepted")
+	}
+	for _, state := range []string{"timeout", "offline30086", "unregistered", "registered", "denied", "rejected", "duplicateReg", "unknown"} {
 		f.mock.state = state
 		v := f.call(state, req, 200).Items[0]
+		if state == "offline30086" {
+			state = "timeout"
+		}
 		if state == "unknown" {
 			state = "unchecked"
 		}

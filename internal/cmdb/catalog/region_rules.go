@@ -621,8 +621,8 @@ func cloneHostDoc(src doc) doc {
 
 func (s *NativeService) registerRegionRuleRoutes(m *http.ServeMux) {
 	const p = "/environments/{project}/region-rules"
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "GET", Pattern: p, Permission: perm.PermCMDBAssetRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "cmdb", Summary: "查询区域自动归类规则列表"}, s.handleListRegionRules)
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: p, Permission: perm.PermCMDBAssetRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "cmdb", Summary: "查询区域自动归类规则列表"}, s.handleListRegionRules)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
 		Method:     "POST",
 		Pattern:    p,
 		Permission: perm.PermCMDBRegionWrite,
@@ -633,7 +633,7 @@ func (s *NativeService) registerRegionRuleRoutes(m *http.ServeMux) {
 		Request:    RegionRuleInput{},
 		Response:   RegionRule{},
 	}, s.handleCreateRegionRule)
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
 		Method:     "PUT",
 		Pattern:    p + "/{ruleId}",
 		Permission: perm.PermCMDBRegionWrite,
@@ -644,9 +644,9 @@ func (s *NativeService) registerRegionRuleRoutes(m *http.ServeMux) {
 		Request:    RegionRuleInput{},
 		Response:   RegionRule{},
 	}, s.handleUpdateRegionRule)
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "DELETE", Pattern: p + "/{ruleId}", Permission: perm.PermCMDBRegionWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "cmdb", Summary: "删除区域自动归类规则"}, s.handleDeleteRegionRule)
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: p + "/reclassify/preview", Permission: perm.PermCMDBRegionWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "cmdb", Summary: "预览区域规则批量重分类", Request: CMDBRegionReclassifyRequest{}}, s.handleReclassifyPreview)
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{Method: "POST", Pattern: p + "/reclassify/apply", Permission: perm.PermCMDBRegionWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "cmdb", Summary: "应用区域规则批量重分类", Request: CMDBRegionReclassifyRequest{}}, s.handleReclassifyApply)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "DELETE", Pattern: p + "/{ruleId}", Permission: perm.PermCMDBRegionWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "cmdb", Summary: "删除区域自动归类规则"}, s.handleDeleteRegionRule)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "POST", Pattern: p + "/reclassify/preview", Permission: perm.PermCMDBRegionWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "cmdb", Summary: "预览区域规则批量重分类", Request: CMDBRegionReclassifyRequest{}}, s.handleReclassifyPreview)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "POST", Pattern: p + "/reclassify/apply", Permission: perm.PermCMDBRegionWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "cmdb", Summary: "应用区域规则批量重分类", Request: CMDBRegionReclassifyRequest{}}, s.handleReclassifyApply)
 }
 
 var allowedRegionRuleFields = map[string]bool{

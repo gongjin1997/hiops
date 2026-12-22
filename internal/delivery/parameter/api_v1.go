@@ -6,8 +6,10 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -168,12 +170,12 @@ type ParamHistoryItem struct {
 
 // API serves canonical /api/v1/environments/{project}/delivery/params/* routes (P5-24 G04 & K02).
 type API struct {
-	ControlDB         *sql.DB
-	CredentialKey     string
-	Routes            *httpx.RouteRegistry
-	LegacyAPIV1Prefix string
-	EnvDB             func(ctx context.Context, project string) (*sql.DB, func(), error)
-	ProjectAuth       func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool)
+	ControlDB     *sql.DB
+	CredentialKey string
+	Routes        *httpx.RouteRegistry
+
+	EnvDB       func(ctx context.Context, project string) (*sql.DB, func(), error)
+	ProjectAuth func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool)
 }
 
 // RegisterRoutes mounts all G04 delivery parameter & history /api/v1 routes.
@@ -182,7 +184,7 @@ func (a API) RegisterRoutes(m *http.ServeMux) {
 		return
 	}
 	reg := func(spec httpx.RouteSpec, h http.HandlerFunc) {
-		httpx.RegisterAPI(m, a.Routes, a.LegacyAPIV1Prefix, spec, h)
+		httpx.RegisterAPI(m, a.Routes, spec, h)
 	}
 
 	// Environment (global) parameters
@@ -301,6 +303,20 @@ func (a API) openEnv(w http.ResponseWriter, r *http.Request, project string) (*s
 	return db, cleanup, true
 }
 
+// D-02: the parameter pages read the whole list and page it in the browser,
+// so the old 500-row cap silently hid rows. The cap is now well above any real
+// environment, and a list that still hits it says so.
+const paramListMax = 5000
+
+var paramListFetch = strconv.Itoa(paramListMax + 1)
+
+func capParamList[T any](items []T) ([]T, bool) {
+	if len(items) > paramListMax {
+		return items[:paramListMax], true
+	}
+	return items, false
+}
+
 func (a API) recordHistory(ctx context.Context, item ParamHistoryItem) {
 	if a.ControlDB == nil {
 		return
@@ -316,11 +332,15 @@ func (a API) recordHistory(ctx context.Context, item ParamHistoryItem) {
 			item.NewValue = redactedSecretLabel
 		}
 	}
-	_, _ = a.ControlDB.ExecContext(ctx, `INSERT INTO delivery_param_history(
+	// D-02: the change itself has committed by now; a lost history row is
+	// logged instead of silently dropped (values never reach the log).
+	if _, err := a.ControlDB.ExecContext(ctx, `INSERT INTO delivery_param_history(
  id, env_id, category, scope, service_name, param_key, action, old_value, new_value, sensitive, description, actor_id, actor_name, created_at
 ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,now())`,
 		item.ID, item.EnvID, item.Category, item.Scope, item.ServiceName, item.ParamKey,
-		item.Action, item.OldValue, item.NewValue, item.Sensitive, item.Description, item.ActorID, item.ActorName)
+		item.Action, item.OldValue, item.NewValue, item.Sensitive, item.Description, item.ActorID, item.ActorName); err != nil {
+		log.Printf("delivery param history not recorded: env=%s category=%s key=%s (type=%T)", item.EnvID, item.Category, item.ParamKey, err)
+	}
 }
 
 func (a API) recordAudit(ctx context.Context, project string, actor httpx.Actor, action, resourceID string, detail map[string]any) {
@@ -405,7 +425,7 @@ func (a API) handleListGlobal(w http.ResponseWriter, r *http.Request) {
 	}
 	rows, err := db.QueryContext(r.Context(), `SELECT id, coalesce(appid,''), key_name, coalesce(key_value,''), coalesce(encrypt_tag,''),
  coalesce(description,''), coalesce(last_updated_by,''), coalesce(last_updated_time, created_time, now())
- FROM delivery_parameter_versions `+where+` ORDER BY appid, key_name, id LIMIT 500`, args...)
+ FROM delivery_parameter_versions `+where+` ORDER BY appid, key_name, id LIMIT `+paramListFetch, args...)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
@@ -430,7 +450,8 @@ func (a API) handleListGlobal(w http.ResponseWriter, r *http.Request) {
 		httpx.InternalError(w, err)
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "total": len(items)})
+	items, truncated := capParamList(items)
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "total": len(items), "truncated": truncated})
 }
 
 func validateGlobalInput(project string, in *GlobalParamInput) *httpx.FieldErrors {
@@ -800,7 +821,7 @@ func (a API) handleListService(w http.ResponseWriter, r *http.Request) {
 	}
 	rows, err := db.QueryContext(r.Context(), `SELECT id, coalesce(appid,''), coalesce(mapping,''), key_name, coalesce(key_value,''), coalesce(encrypt_tag,''),
  coalesce(description,''), coalesce(last_updated_by,''), coalesce(last_updated_time, created_time, now())
- FROM delivery_parameter_versions `+where+` ORDER BY mapping, key_name, id LIMIT 500`, args...)
+ FROM delivery_parameter_versions `+where+` ORDER BY mapping, key_name, id LIMIT `+paramListFetch, args...)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
@@ -825,7 +846,8 @@ func (a API) handleListService(w http.ResponseWriter, r *http.Request) {
 		httpx.InternalError(w, err)
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "total": len(items)})
+	items, truncated := capParamList(items)
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "total": len(items), "truncated": truncated})
 }
 
 func validateServiceInput(project string, in *ServiceParamInput) *httpx.FieldErrors {
@@ -1249,7 +1271,7 @@ func (a API) handleListSpecs(w http.ResponseWriter, r *http.Request) {
 	rows, err := db.QueryContext(r.Context(), `SELECT id, service_name, coalesce(app_id,''), coalesce(template_match,''), coalesce(parameter_name,''),
  coalesce(cpu_apply,''), coalesce(cpu_limit,''), coalesce(memory_apply,''), coalesce(memory_limit,''), coalesce(node_apply,1),
  coalesce(description,''), coalesce(last_updated_by,''), coalesce(last_updated_time, created_time, now())
- FROM `+specification.Table+` `+where+` ORDER BY service_name, parameter_name, id LIMIT 500`, args...)
+ FROM `+specification.Table+` `+where+` ORDER BY service_name, parameter_name, id LIMIT `+paramListFetch, args...)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
@@ -1270,7 +1292,8 @@ func (a API) handleListSpecs(w http.ResponseWriter, r *http.Request) {
 		httpx.InternalError(w, err)
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "total": len(items)})
+	items, truncated := capParamList(items)
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "total": len(items), "truncated": truncated})
 }
 
 func (a API) handleCreateSpec(w http.ResponseWriter, r *http.Request) {

@@ -73,7 +73,7 @@ func init() {
 // Note: GET /environments/{project}/executions and GET /environments/{project}/executions/{type}/{id}
 // (including .../events SSE delegation) are served cooperatively with internal/ops/executions.
 func (s *Service) RegisterRoutes(m *http.ServeMux) {
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
 		Method:  http.MethodPost,
 		Pattern: "/environments/{project}/executions", Request: ExecutionCreateRequest{},
 		Permission: perm.PermDeployStackExecute,
@@ -83,7 +83,7 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 		Summary:    "创建统一执行内核运行实例（异步返回 202）",
 	}, s.handleCreateRun)
 
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
 		Method:     http.MethodGet,
 		Pattern:    "/environments/{project}/executions/step-types",
 		Permission: perm.PermOpsRecordRead,
@@ -92,7 +92,7 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 		Summary:    "列出执行内核已注册的步骤执行器能力清单",
 	}, s.handleListStepTypes)
 
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
 		Method:     http.MethodGet,
 		Pattern:    "/environments/{project}/executions/{id}",
 		Permission: perm.PermOpsRecordRead,
@@ -101,7 +101,7 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 		Summary:    "获取统一执行内核运行详情（含步骤 DAG、目标与尝试记录）",
 	}, s.handleGetRun)
 
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
 		Method:  http.MethodPost,
 		Pattern: "/environments/{project}/executions/{id}/actions/{action}", Request: ResolutionInput{}, RequestOptional: true,
 		Permission: perm.PermDeployStackExecute,

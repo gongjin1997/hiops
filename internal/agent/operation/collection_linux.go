@@ -2,7 +2,6 @@ package operation
 
 import (
 	"errors"
-	"fmt"
 	"os"
 	"os/user"
 
@@ -56,7 +55,7 @@ func openCollectionFile(path, account string, w *agentproto.OperationWork, limit
 func collectionOpenError(err error, account string) error {
 	switch {
 	case errors.Is(err, unix.EACCES), errors.Is(err, unix.EPERM):
-		return basicFileError(fmt.Sprintf("节点程序账号 %s 没有读权限", account))
+		return basicFileError(agentproto.CollectionReadDenied(account))
 	case errors.Is(err, unix.ENOENT), errors.Is(err, unix.ENOTDIR):
 		return errCollectionMissing
 	case errors.Is(err, unix.ELOOP):

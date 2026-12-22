@@ -25,7 +25,7 @@ func TestLocalConfigRevisionsAndOneTimeFetch(t *testing.T) {
 	}
 	t.Cleanup(func() { closeProjectionScopes(s) })
 	envDB := mainEnvDB(t, s)
-	h := s.Handler(nil)
+	h := historicalHandler(t, s)
 	cookie := identityRequest(t, h, "POST", testNativeAPI+"/login", map[string]string{"username": "admin", "password": testEnvironmentPassword}, nil, 200, nil).Result().Cookies()[0]
 	call := func(method, path string, in any, status int) map[string]any {
 		t.Helper()
@@ -140,7 +140,7 @@ func TestPublishedAccountDirectoryUsesLocalLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { closeProjectionScopes(s) })
-	h := s.Handler(nil)
+	h := historicalHandler(t, s)
 	admin := identityRequest(t, h, "POST", testNativeAPI+"/login", map[string]string{"username": "admin", "password": testEnvironmentPassword}, nil, 200, nil).Result().Cookies()[0]
 	call := func(method, path string, body any, status int) map[string]any {
 		t.Helper()

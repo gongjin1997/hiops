@@ -9,7 +9,6 @@ import (
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"os"
-	"strconv"
 	"strings"
 	"testing"
 )
@@ -26,7 +25,7 @@ func TestPublishedConfigEntryAndTrustedContext(t *testing.T) {
 	}
 	t.Cleanup(func() { closeProjectionScopes(s) })
 	envDB := mainEnvDB(t, s)
-	srv := httptest.NewServer(s.Handler(nil))
+	srv := httptest.NewServer(historicalHandler(t, s))
 	defer srv.Close()
 	jar, _ := cookiejar.New(nil)
 	c := &http.Client{Jar: jar}
@@ -53,16 +52,22 @@ func TestPublishedConfigEntryAndTrustedContext(t *testing.T) {
 		}
 		return obj
 	}
-	health := request("GET", "/healthy", "", 200)
-	data, ok := health["data"].(map[string]any)
-	if !ok || health["code"] != "200" || health["message"] != "SUCCESS" || data["pid"] != strconv.Itoa(os.Getpid()) {
-		t.Fatalf("invalid healthy envelope: %v", health)
+	retired, err := c.Get(srv.URL + "/healthy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer retired.Body.Close()
+	if retired.StatusCode != http.StatusNotFound || retired.Header.Get("Location") != "" {
+		t.Fatalf("retired health endpoint returned %d", retired.StatusCode)
+	}
+	if health := request("GET", "/readyz", "", 200); health["ok"] != true || health["pid"] != nil {
+		t.Fatalf("invalid readiness response %v", health)
 	}
 	const proj = httpx.LegacyPrefix + "/model/api/deploy/project"
 	const mon = httpx.LegacyPrefix + "/runtime/limitconfig/queryMonitor"
 	request("GET", proj+"?pageNum=1&pageSize=5", "", 401)
 	request("POST", mon, `{"apiId":"fixture"}`, 401)
-	request("POST", httpx.LegacyPrefix+"/api/v1/login", `{"username":"admin","password":"test-legacy-password"}`, 200)
+	request("POST", httpx.APIV1Prefix+"/login", `{"username":"admin","password":"test-legacy-password"}`, 200)
 	created := request("POST", proj, `{"name":"fixture","version":"1.0","type":"deploy"}`, 200)
 	if created["code"] != "200" {
 		t.Fatalf("create %v", created)
@@ -119,10 +124,10 @@ func TestPublishedConfigEntryAndTrustedContext(t *testing.T) {
 		t.Fatalf("expected legacy_cmdb_push to be dropped in P4-04, exists=%v err=%v", pushTableExists, e)
 	}
 	firstLogin := func(username, temporary, password string) {
-		setFirstPassword(t, s.Handler(nil), username, temporary, password)
+		setFirstPassword(t, historicalHandler(t, s), username, temporary, password)
 	}
 	provisionEnvironmentMember(t, request, firstLogin, "main", "old-viewer", "只读", "Legacy-Viewer-01", "viewer")
-	request("POST", httpx.LegacyPrefix+"/api/v1/login", `{"username":"old-viewer","password":"Legacy-Viewer-01"}`, 200)
+	request("POST", httpx.APIV1Prefix+"/login", `{"username":"old-viewer","password":"Legacy-Viewer-01"}`, 200)
 	request("POST", mon, `{"apiId":"fixture"}`, 200)
 	request("GET", httpx.LegacyPrefix+"/model/api/deploy/project?pageNum=1&pageSize=5", "", 200)
 	request("POST", httpx.LegacyPrefix+"/model/api/deploy/project", `{}`, 403)

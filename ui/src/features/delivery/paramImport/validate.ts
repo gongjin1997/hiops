@@ -1,9 +1,9 @@
-import type { ParameterGlobalParamInput, ParameterServiceParamInput } from "@/api/schema";
+import type { GlobalParamInput, ServiceParamInput } from "@/api/schema";
 import { bodyLimit, FileProblem, isRecord, position, records, type FileFormat } from "./file";
 import L from "./messages.json";
 
 export type ParamKind = "global" | "service";
-type Param = Required<ParameterGlobalParamInput> & Partial<Pick<ParameterServiceParamInput, "mapping">>;
+type Param = Required<GlobalParamInput> & Partial<Pick<ServiceParamInput, "mapping">>;
 export type Existing = Pick<Param, "key" | "mapping" | "sensitive" | "appid">;
 export interface Batch {
   items: Param[];

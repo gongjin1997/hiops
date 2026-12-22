@@ -266,7 +266,7 @@ func (a artifactRules) queryRules(ctx context.Context, tx *sql.Tx, in, out wire.
 	return nil
 }
 
-var ruleEnglish = regexp.MustCompile(`^[A-Za-z0-9 -]{1,64}$`)
+var ruleEnglish = regexp.MustCompile(`^[A-Za-z0-9 _-]{1,64}$`)
 var ruleChinese = regexp.MustCompile(`^[一-龥A-Za-z0-9._-]{1,64}$`)
 var rulePattern = regexp.MustCompile(`^[A-Za-z0-9_:/{}.\-]{1,512}$`)
 
@@ -409,9 +409,9 @@ func (a artifactRules) deleteRule(ctx context.Context, tx *sql.Tx, in, out wire.
 	}
 	if a.family == "foundation" {
 		if a.sets {
-			out["msg"] = "delete path ruleset sucess"
+			out["msg"] = "delete path ruleset success"
 		} else {
-			out["msg"] = "delete path rule sucess"
+			out["msg"] = "delete path rule success"
 		}
 	}
 	return nil

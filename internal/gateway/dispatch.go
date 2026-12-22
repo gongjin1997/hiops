@@ -149,7 +149,6 @@ func (d dispatcher) serve(w http.ResponseWriter, r *http.Request, mode string) {
 	w.Header().Set("Cache-Control", "no-store")
 	start := time.Now()
 	id := uuid()
-	w.Header().Set(httpx.CanonicalCallIDHeader, id)
 	call, err := d.prepare(r, mode)
 	var raw []byte
 	status := 0
@@ -185,6 +184,9 @@ func (d dispatcher) serve(w http.ResponseWriter, r *http.Request, mode string) {
 					return
 				}
 			}
+			// Keep the ID visible if recording the outcome fails after dispatch.
+			w.Header().Set(httpx.CanonicalCallIDHeader, id)
+			req.Header.Set("X-Relay-Call", id)
 			attempted = true
 			res, e := d.client.Do(req)
 			if e != nil {
@@ -236,6 +238,11 @@ func (d dispatcher) serve(w http.ResponseWriter, r *http.Request, mode string) {
 			http.Error(w, "执行结果记录失败，请核对上游执行记录", 500)
 			return
 		}
+		// A rate limit has no upstream attempt but does have a receipt.
+		// Expose it only after commit. Authorization failures have no receipt.
+		if logRequest && call.limit != nil {
+			w.Header().Set(httpx.CanonicalCallIDHeader, id)
+		}
 	}
 	if strings.HasPrefix(strings.ToLower(media), "application/json") {
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
@@ -265,6 +272,7 @@ func (d dispatcher) prepare(r *http.Request, mode string) (dispatchRequest, erro
 	target := ""
 	query := r.URL.Query()
 	var rules []Parameter
+	var upstreamAlias string
 	var isLimit bool
 	var perMin, perHour, perDay int
 	if mode == "checkOut" {
@@ -283,6 +291,7 @@ func (d dispatcher) prepare(r *http.Request, mode string) (dispatchRequest, erro
 			return out, e
 		}
 		out.id = rule.ID
+		upstreamAlias = rule.UpstreamAlias
 		out.ruleName = rule.Name
 		out.method = strings.ToUpper(rule.Method)
 		out.body = raw
@@ -312,7 +321,7 @@ func (d dispatcher) prepare(r *http.Request, mode string) (dispatchRequest, erro
 	if d.defaults != nil {
 		effOrigins = mergeFallbackUpstreams(d.origins, d.defaults(r.Context()))
 	}
-	u, timeout, err := resolveTargetURL(r.Context(), d.db, effOrigins, target)
+	u, timeout, err := resolveTargetURL(r.Context(), d.db, effOrigins, target, upstreamAlias)
 	if err != nil {
 		return out, err
 	}
@@ -592,7 +601,7 @@ func dispatchHeader(h http.Header, name, value string) error {
 	return nil
 }
 
-func resolveTargetURL(ctx context.Context, db database, fallback map[string]*url.URL, raw string) (*url.URL, time.Duration, error) {
+func resolveTargetURL(ctx context.Context, db database, fallback map[string]*url.URL, raw, upstreamAlias string) (*url.URL, time.Duration, error) {
 	parsed, err := url.Parse(raw)
 	if err != nil || raw == "" || parsed.User != nil || parsed.Fragment != "" {
 		return nil, 0, dispatchError{400, "无效的服务地址"}
@@ -605,6 +614,10 @@ func resolveTargetURL(ctx context.Context, db database, fallback map[string]*url
 		return nil, 0, err
 	}
 	for alias, resolved := range origins {
+		// A router may add a prefix, but cannot silently select another upstream.
+		if upstreamAlias != "" && alias != upstreamAlias {
+			continue
+		}
 		base := resolved.URL
 		var endpoint url.URL
 		switch {
@@ -654,18 +667,25 @@ type resolvedRule struct {
 	Enabled             bool
 }
 
+// Keep dynamic default references distinct from pinned router IDs at save and dispatch.
+const routerSelector = "rule_kind='router' AND enabled AND (($1='default' AND is_default) OR ($1<>'default' AND id=$1))"
+
 func resolveRuleAddress(ctx context.Context, db database, rule resolvedRule) (string, error) {
 	address := rule.TargetURL
 	if address == "" {
 		address = rule.FixedPath
 	}
 	if rule.RouterID != "" {
+		// Native saves also materialize svc://alias/path for compatibility. A
+		// router prefixes only the fixed path, never a nested service URL.
+		if rule.UpstreamAlias != "" && address == "svc://"+rule.UpstreamAlias+rule.FixedPath {
+			address = rule.FixedPath
+		}
 		var prefix, domain string
 		err := db.QueryRowContext(ctx, `
 SELECT coalesce(url_type,''), coalesce(domain_name,'')
 FROM gateway_rules
-WHERE rule_kind='router' AND (($1='default' AND is_default) OR id=$1)
-ORDER BY id LIMIT 1`, rule.RouterID).Scan(&prefix, &domain)
+WHERE `+routerSelector+` LIMIT 1`, rule.RouterID).Scan(&prefix, &domain)
 		if err != nil {
 			return "", dispatchError{400, "找不到路由服务"}
 		}
@@ -707,7 +727,6 @@ func (d dispatcher) rule(r *http.Request, key string) (resolvedRule, string, err
 	userID := r.Header.Get("userid")
 	callerType := dispatchCallerType(r)
 	saName := r.Header.Get("X-HiOPS-SA-Name")
-	claimedCallerApp := strings.TrimSpace(r.Header.Get("X-Caller-App"))
 	var row resolvedRule
 	var queryKeysRaw, uriVarsRaw, paramsRaw, authAppsRaw, authSAsRaw []byte
 	const find = `
@@ -743,7 +762,7 @@ ORDER BY (app_id = $2) DESC NULLS LAST, id LIMIT 1`
 	if callerType == perm.SubjectServiceAccount && saName != "" {
 		actor.Username = "sa:" + saName
 	}
-	if err := authorizeExternalCaller(row, callerType, actor, appID, claimedCallerApp); err != nil {
+	if err := authorizeExternalCaller(row, callerType, actor, appID, r.Header.Values("X-Caller-App")); err != nil {
 		var re *httpx.ReleaseError
 		if errors.As(err, &re) {
 			return row, "", dispatchError{re.Status, re.Message}

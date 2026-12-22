@@ -375,7 +375,7 @@ func TestABCDOBSPerRepoProtocolOpLogAESGCMSSRFAndIntegrationsStatusPostgres(t *t
 		t.Fatal("expected file:// scheme to be blocked by CheckOutboundURLPolicy")
 	}
 	var regMetaErr httpx.PortalInput
-	identityRequest(t, h, "PUT", httpx.LegacyPrefix+"/api/v1/system/environments/default/registry", httpx.PortalInput{
+	identityRequest(t, h, "PUT", httpx.APIV1Prefix+"/system/environments/default/registry", httpx.PortalInput{
 		"revision":          0,
 		"url":               "http://169.254.169.254",
 		"namespace":         "library",
@@ -385,12 +385,12 @@ func TestABCDOBSPerRepoProtocolOpLogAESGCMSSRFAndIntegrationsStatusPostgres(t *t
 
 	// 4. B-class Integrations Status API: 401 unauthenticated, 200 authenticated with zero secret leaks.
 	unauthRec := httptest.NewRecorder()
-	h.ServeHTTP(unauthRec, httptest.NewRequest(http.MethodGet, httpx.LegacyPrefix+"/api/v1/system/integrations/status", nil))
+	h.ServeHTTP(unauthRec, httptest.NewRequest(http.MethodGet, httpx.APIV1Prefix+"/system/integrations/status", nil))
 	if unauthRec.Code != http.StatusUnauthorized {
 		t.Fatalf("expected 401 for unauthenticated integrations status, got %d", unauthRec.Code)
 	}
 	var intOut map[string]any
-	identityRequest(t, h, "GET", httpx.LegacyPrefix+"/api/v1/system/integrations/status", nil, admin, 200, &intOut)
+	identityRequest(t, h, "GET", httpx.APIV1Prefix+"/system/integrations/status", nil, admin, 200, &intOut)
 	rawJSON, _ := json.Marshal(intOut)
 	if strings.Contains(string(rawJSON), "miniosecret123") || strings.Contains(string(rawJSON), "minioadmin") {
 		t.Fatalf("integrations status leaked object store credentials: %s", string(rawJSON))

@@ -34,7 +34,7 @@ func TestKittingMigratesProtectedParametersThroughLocalSession(t *testing.T) {
 	}
 	t.Cleanup(func() { closeProjectionScopes(s) })
 	envDB := mainEnvDB(t, s)
-	h := s.Handler(nil)
+	h := historicalHandler(t, s)
 	admin := loginProjectionUser(t, h, "admin")
 	viewer := grantProjectionUser(t, h, admin, "main", "protected-parameter-viewer", "viewer")
 	readOnly := loginProjectionUser(t, h, viewer.Username)

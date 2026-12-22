@@ -81,6 +81,20 @@ type SitePlanView struct {
 	GeneratedHostParam map[string]any    `json:"generatedHostParams"`
 	Certificates       []SiteCertificate `json:"certificates"`
 	ValidationErrors   []string          `json:"validationErrors,omitempty"`
+	// Suggestions are values from the parameter page's environment and
+	// service tabs for planned parameters with no saved value (D-02). They
+	// only prefill the form.
+	Suggestions []ParamSuggestion `json:"suggestions,omitempty"`
+}
+
+// ParamSuggestion is one prefill value for a planned parameter. Source is
+// "environment" or "service": the parameter page tab it came from.
+type ParamSuggestion struct {
+	Key     string `json:"key"`
+	Scope   string `json:"scope"`
+	Service string `json:"service,omitempty"`
+	Value   string `json:"value"`
+	Source  string `json:"source"`
 }
 
 // SavePlanRequest updates service bindings and/or parameter values against a ProductVersion.
@@ -103,6 +117,7 @@ type UpsertCertificateRequest struct {
 // RunPrecheckRequest initiates a pre-deployment site precheck against a product version.
 type RunPrecheckRequest struct {
 	VersionID string `json:"versionId" label:"目标产品版本" required:"true"`
+	ProjectID string `json:"projectId,omitempty" label:"交付工程" desc:"选填；填写时只检查该工程从此版本部署的服务" maxLength:"128"`
 }
 
 // WaivePrecheckRequest records a rationale for waiving a single failed precheck item.
@@ -170,7 +185,9 @@ type PrecheckRun struct {
 	Product       string         `json:"product"`
 	VersionID     string         `json:"versionId"`
 	InputDigest   string         `json:"inputDigest,omitempty"`
-	Status        string         `json:"status"` // passed, failed, waived
+	ProjectID     string         `json:"projectId,omitempty"`
+	Services      []string       `json:"services,omitempty"` // checked services; empty means the whole version
+	Status        string         `json:"status"`             // passed, failed, waived
 	GateSatisfied bool           `json:"gateSatisfied"`
 	PassedCount   int            `json:"passedCount"`
 	WarningCount  int            `json:"warningCount"`

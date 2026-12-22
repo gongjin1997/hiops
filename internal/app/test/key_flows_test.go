@@ -3,17 +3,14 @@ package app_test
 import (
 	"bytes"
 	"encoding/json"
-
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
-)
 
-// --- from key_flows_test.go ---
-func keyFlowBasePrefix() string {
-	return strings.TrimSuffix(testNativeAPI, "/api/v1")
-}
+	"hiops/internal/delivery/wire"
+	"hiops/internal/deploy/contract"
+)
 
 func keyFlowRequest(t *testing.T, h http.Handler, method, path string, body any, cookie *http.Cookie, headers map[string]string, status int, result any) *httptest.ResponseRecorder {
 	t.Helper()
@@ -59,19 +56,19 @@ func keyFlowClaimAndSucceed(t *testing.T, h http.Handler, nodeID, token string) 
 	var claimed struct {
 		Work *releaseWork `json:"work"`
 	}
-	keyFlowRequest(t, h, "POST", testNativeAPI+"/agent/claim", nil, nil, headers, http.StatusOK, &claimed)
+	keyFlowRequest(t, h, "POST", agentAPIPrefix+"/claim", nil, nil, headers, http.StatusOK, &claimed)
 	if claimed.Work == nil {
 		t.Fatalf("node %s expected queued release work, got nil", nodeID)
 	}
 	work := *claimed.Work
 	var ack releaseAgentView
-	keyFlowRequest(t, h, "POST", testNativeAPI+"/agent/tasks/"+work.TaskID+"/report",
+	keyFlowRequest(t, h, "POST", agentAPIPrefix+"/tasks/"+work.TaskID+"/report",
 		releaseTaskReport{LeaseToken: work.LeaseToken, Status: "running", Progress: 50, Message: "installing"},
 		nil, headers, http.StatusOK, &ack)
 	if !ack.Accepted {
 		t.Fatalf("running report not accepted for task %s", work.TaskID)
 	}
-	keyFlowRequest(t, h, "POST", testNativeAPI+"/agent/tasks/"+work.TaskID+"/report",
+	keyFlowRequest(t, h, "POST", agentAPIPrefix+"/tasks/"+work.TaskID+"/report",
 		releaseTaskReport{LeaseToken: work.LeaseToken, Status: "succeeded", Progress: 100, Message: "installed"},
 		nil, headers, http.StatusOK, &ack)
 	if !ack.Accepted {
@@ -82,9 +79,9 @@ func keyFlowClaimAndSucceed(t *testing.T, h http.Handler, nodeID, token string) 
 
 // 关键流程 13：工程的导入导出（建工程与阶段数据 -> 导出 JSON -> 导回新工程并核对）
 func TestKeyFlowDeliveryProjectExportImportPostgres(t *testing.T) {
-	_, h := projectionServer(t, Options{LegacyAppID: "keyflow-export"})
+	_, h := previousProjection(t, Options{LegacyAppID: "keyflow-export"})
 	admin := loginProjectionUser(t, h, "admin")
-	projectAPI := keyFlowBasePrefix() + "/model/api/deploy/project"
+	projectAPI := wire.Prefix
 
 	var created portalInput
 	keyFlowRequest(t, h, "POST", projectAPI, portalInput{
@@ -151,9 +148,9 @@ func TestKeyFlowDeliveryProjectExportImportPostgres(t *testing.T) {
 
 // 关键流程 2：模板部署与堆栈（创建本地模板 -> 发起部署生成堆栈 -> 查日志与状态）
 func TestKeyFlowTemplateDeployAndStackPostgres(t *testing.T) {
-	_, h := projectionServer(t, Options{LegacyAppID: "keyflow-deploy"})
+	_, h := previousProjection(t, Options{LegacyAppID: "keyflow-deploy"})
 	admin := loginProjectionUser(t, h, "admin")
-	appDeployAPI := keyFlowBasePrefix() + "/opsAppDeploy/api"
+	appDeployAPI := contract.ServicePrefix
 
 	var saved portalInput
 	keyFlowRequest(t, h, "POST", appDeployAPI+"/appModel/save", portalInput{
@@ -193,9 +190,9 @@ func TestKeyFlowTemplateDeployAndStackPostgres(t *testing.T) {
 
 // 关键流程 11：运行组同步（两个成员模板通过 startStep/sleepStep 跨成员同步执行）
 func TestKeyFlowRunGroupSyncPostgres(t *testing.T) {
-	_, h := projectionServer(t, Options{LegacyAppID: "keyflow-rungroup"})
+	_, h := previousProjection(t, Options{LegacyAppID: "keyflow-rungroup"})
 	admin := loginProjectionUser(t, h, "admin")
-	appDeployAPI := keyFlowBasePrefix() + "/opsAppDeploy/api"
+	appDeployAPI := contract.ServicePrefix
 
 	// 创建发出信号的模板与等待信号的模板
 	var sigResp portalInput

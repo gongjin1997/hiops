@@ -24,7 +24,9 @@ for (const [c, level, suffix] of [
   [peer, "manage", "ad"],
 ]) {
   const username = "verify-" + tag + "-" + suffix;
-  const { account, temporaryPassword } = await manager("/accounts", "POST", { username, name: username }, null, 201);
+  // P7-03: the workflow owner and event actors use display names, distinct from login and ID.
+  const name = "变更验证-" + tag + "-" + suffix;
+  const { account, temporaryPassword } = await manager("/accounts", "POST", { username, name }, null, 201);
   const member = await manager("/system" + p + "/members/" + account.id, "PUT", { level });
   assert.equal(member.level, level);
   // 首次登录用临时密码，先设置新密码（docs/design/页面设计.md 7.9），再用新密码登录
@@ -67,13 +69,21 @@ const spec = {
 };
 const changes = p + "/changes", releases = p + "/releases";
 const requester = await owner("/session"), reviewer = await peer("/session");
+assert.equal(requester.name, "变更验证-" + tag + "-op");
+assert.equal(reviewer.name, "变更验证-" + tag + "-ad");
 const input = releaseInput(spec, nodes[0], environment);
 assert.deepEqual(await reader(changes), []);
 await reader(changes, "POST", spec, randomUUID(), 404);
 await owner(changes, "POST", spec, randomUUID(), 404);
 await reader(releases, "POST", input, randomUUID(), 403);
 await requireConfirmation(owner, releases, input, environment);
-await owner(releases, "POST", { ...input, nodeIds: [nodes[0].id, nodes[0].id] }, randomUUID(), 400);
+const emptyNodesErr = await owner(releases, "POST", { ...input, nodeIds: [] }, randomUUID(), 422);
+assert.equal(emptyNodesErr?.error?.code, "VALIDATION_FAILED", "empty nodeIds must return VALIDATION_FAILED");
+assert.ok(
+  Array.isArray(emptyNodesErr?.error?.details?.fields) &&
+    emptyNodesErr.error.details.fields.some((f) => f?.field === "nodeIds" && typeof f?.message === "string" && f.message.length > 0),
+  "empty nodeIds must report 422 details.fields entry for nodeIds",
+);
 assert.deepEqual(await reader(releases), []);
 
 async function agent(node, path, body = {}) {
@@ -94,7 +104,10 @@ async function agent(node, path, body = {}) {
 // Synthetic HTTP receipts here. check-rollout independently verifies real processes and disk bytes.
 const jobs = [];
 for (const [i, n] of nodes.entries()) {
-  const batch = await issue(owner, releases, releaseInput(spec, n, environment));
+  const reqBody = releaseInput(spec, n, environment);
+  if (i === 0) reqBody.nodeIds = [n.id, n.id];
+  const batch = await issue(owner, releases, reqBody);
+  assert.equal(batch.nodes.length, 1, "repeated nodeIds must deduplicate to one node task");
   jobs.push(batch.id);
   assert.equal(batch.status, "queued");
   assert.equal((await reader(releases)).length, jobs.length);
@@ -140,7 +153,7 @@ assert.deepEqual(await manager(other + "/changes"), []);
 await manager(other + "/changes/" + id, "GET", undefined, null, 404);
 await reader(other + "/changes", "GET", undefined, null, 404);
 assert.equal((await reader(releases)).length, 2);
-console.log("PASS Z7 writes 404, authorized history unchanged, read-only release 403, production name missing/wrong 422, duplicate nodes 400, replay 200, changed intent 409, two synthetic HTTP receipts");
+console.log("PASS Z7 writes 404, authorized history unchanged, read-only release 403, production name missing/wrong 422, empty nodes 422, duplicate nodes deduped, replay 200, changed intent 409, two synthetic HTTP receipts");
 const inv = p + "/inventory",
   doInv = (cl, b, k = randomUUID(), code = 200) =>
     cl(
@@ -252,7 +265,7 @@ const fmt = {
     { key: "done", kind: "checkpoint", after: ["verify"] },
   ],
 };
-await owner(
+const cycleErr = await owner(
   wf + "/templates",
   "POST",
   {
@@ -265,7 +278,12 @@ await owner(
     },
   },
   null,
-  400,
+  422,
+);
+assert.equal(cycleErr?.error?.code, "VALIDATION_FAILED", "workflow cycle must return VALIDATION_FAILED");
+assert.ok(
+  Array.isArray(cycleErr?.error?.details?.fields) && cycleErr.error.details.fields.length > 0,
+  "workflow cycle must return non-empty 422 details.fields array",
 );
 const def = await owner(wf + "/templates", "POST", { spec: fmt }, null, 201);
 await owner(
@@ -322,7 +340,7 @@ await reader(
 await peer(endpoint + "/actions", "POST", {
   action: "approve",
   key: "start",
-  reason: "审核验收标准与输入",
+  // F-13: an operation reason is optional.
 });
 await peer(endpoint + "/actions", "POST",
   { action: "approve", key: "start", reason: "已确认的步骤不能重放" }, null, 409);
@@ -336,10 +354,10 @@ await peer(endpoint + "/actions", "POST", {
 });
 const terminal = await waitForFlow((d) => d.run.state === "succeeded");
 assert.equal(terminal.run.revision, 1);
-assert.equal(terminal.run.owner, requester.id);
+assert.equal(terminal.run.owner, requester.name);
 assert.equal(terminal.steps.find(s => s.key === "verify").changeId, id);
-assert.deepEqual(terminal.events.filter(e => e.action === "approve").map(e => e.actor),
-  [reviewer.name, reviewer.name]);
+assert.deepEqual(terminal.events.filter(e => e.action === "approve").map(e => [e.actor, e.reason]),
+  [[reviewer.name, ""], [reviewer.name, "完成验收"]]);
 assert.equal(terminal.steps.filter((s) => s.state === "succeeded").length, 3);
 const rejectedId = (
   await owner(
@@ -353,7 +371,11 @@ const rejectedId = (
 // Z4 also permits the operator who started a workflow to decide a checkpoint, with a reason.
 const rejectedPath = wf + "/runs/" + rejectedId;
 await waitForFlow(d => d.steps[0].state === "waiting", rejectedPath);
-await owner(rejectedPath + "/actions", "POST", { action: "reject", key: "replace" }, null, 422);
+// A supplied reason is bounded in UTF-8 bytes. Invalid input must not advance the step.
+const invalidReason = await owner(rejectedPath + "/actions", "POST",
+  { action: "reject", key: "replace", reason: "界".repeat(800) + "!" }, null, 422);
+assert.ok(invalidReason.error.details.fields.some(f => f.field === "reason"));
+assert.equal((await reader(rejectedPath)).steps[0].state, "waiting");
 await owner(rejectedPath + "/actions", "POST", {
   action: "reject",
   key: "replace",
@@ -361,7 +383,7 @@ await owner(rejectedPath + "/actions", "POST", {
 });
 const rejectedFlow = await waitForFlow(d => d.run.state === "failed", rejectedPath);
 assert.equal(rejectedFlow.run.revision, 2);
-assert.equal(rejectedFlow.run.owner, requester.id);
+assert.equal(rejectedFlow.run.owner, requester.name);
 assert.equal(rejectedFlow.steps[0].state, "failed");
 const rejection = rejectedFlow.events.find(e => e.action === "reject");
 assert.equal(rejection.actor, requester.name);

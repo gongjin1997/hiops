@@ -1,7 +1,12 @@
 // 发布与编排分组 API 与 React Query 封装（直连后端 /api/v1/environments/{env}/{releases,changes,workflows,schedules}）。
+import type { ReleaseEvent, ReleaseNode, ReleaseRecord } from "@/api/schema";
 import { useQuery } from "@tanstack/react-query";
 import { api, enc, itemsOf, newIdempotencyKey } from "@/lib/request/client";
 import { envApi } from "@/lib/env";
+
+// U-03: release records use the types generated from the Go structs.
+export type { ReleaseEvent, ReleaseRecord };
+export type ReleaseNodeTask = ReleaseNode;
 
 export const releaseKeys = {
   releases: (env: string) => [env, "release", "releases"] as const,
@@ -12,10 +17,6 @@ export const releaseKeys = {
   workflowRun: (env: string, id: string) => [env, "release", "workflow-run", id] as const,
   schedules: (env: string) => [env, "release", "schedules"] as const,
   schedule: (env: string, id: string) => [env, "release", "schedule", id] as const,
-  nodes: (env: string) => [env, "release", "nodes"] as const,
-  artifacts: (env: string) => [env, "release", "artifacts"] as const,
-  configs: (env: string) => [env, "release", "configs"] as const,
-  configVersions: (env: string, cfgId: string) => [env, "release", "config-versions", cfgId] as const,
   deliveryProjects: (env: string) => [env, "release", "delivery-projects"] as const,
 };
 
@@ -49,39 +50,6 @@ export interface ConfigVersionOpt {
   createdAt?: string;
 }
 
-export const useNodeOptions = (env: string) =>
-  useQuery({
-    queryKey: releaseKeys.nodes(env),
-    queryFn: () => api.get<{ items: NodeOpt[] } | NodeOpt[]>(envApi(env, "/nodes")),
-    select: (d) => itemsOf(d).filter((n) => !n.disabledAt),
-    retry: false,
-  });
-
-export const useArtifactOptions = (env: string) =>
-  useQuery({
-    queryKey: releaseKeys.artifacts(env),
-    queryFn: () => api.get<{ items: ArtifactOpt[] } | ArtifactOpt[]>(envApi(env, "/artifacts")),
-    select: (d) => itemsOf(d),
-    retry: false,
-  });
-
-export const useConfigOptions = (env: string) =>
-  useQuery({
-    queryKey: releaseKeys.configs(env),
-    queryFn: () => api.get<{ items: ConfigOpt[] } | ConfigOpt[]>(envApi(env, "/configs")),
-    select: (d) => itemsOf(d),
-    retry: false,
-  });
-
-export const useConfigVersionOptions = (env: string, configId: string | undefined) =>
-  useQuery({
-    queryKey: releaseKeys.configVersions(env, configId ?? ""),
-    queryFn: () => api.get<{ items: ConfigVersionOpt[] } | ConfigVersionOpt[]>(envApi(env, `/configs/${enc(configId ?? "")}/versions`)),
-    select: (d) => itemsOf(d),
-    enabled: !!configId,
-    retry: false,
-  });
-
 export interface WorkflowProject {
   id: string;
   envId: string;
@@ -100,83 +68,21 @@ export const readWorkflowProjects = (env: string, q: string, cursor: string, sig
 
 export interface ReleaseInput {
   packageFormat?: "generic-tar" | "executable" | "elasticsearch-tar";
-  name: string;
+  /** 选填，留空时服务端按“应用标识 制品版本”命名 */
+  name?: string;
   application: string;
   environment: string;
   artifactId: string;
-  configVersionId: string;
+  /** 选填，留空时沿用上次成功发布的配置 */
+  configVersionId?: string;
   nodeIds: string[];
   maxConcurrentDownloads?: number;
   maxConcurrentInstalls?: number;
   confirmEnvironment?: string;
 }
 
-export interface ReleaseNodeTask {
-  id: string;
-  nodeId: string;
-  nodeName: string;
-  status: string;
-  attempt: number;
-  progress: number;
-  message: string;
-  resultUncertain: boolean;
-  updatedAt: string;
-}
-
-export interface ReleaseEvent {
-  seq: string;
-  taskId?: string;
-  nodeId?: string;
-  kind: string;
-  status: string;
-  progress: number;
-  message: string;
-  createdAt: string;
-}
-
-export interface ReleaseRecord {
-  id: string;
-  projectId: string;
-  name: string;
-  application: string;
-  environment: string;
-  artifactId: string;
-  artifactName: string;
-  artifactVersion: string;
-  configVersionId: string;
-  status: string;
-  operation: string;
-  sourceReleaseId?: string;
-  cancelRequested: boolean;
-  maxConcurrentDownloads?: number;
-  maxConcurrentInstalls?: number;
-  nodeCount: number;
-  nodes: ReleaseNodeTask[];
-  events: ReleaseEvent[];
-  createdAt: string;
-  updatedAt: string;
-}
-
-export const useReleases = (env: string) =>
-  useQuery({
-    queryKey: releaseKeys.releases(env),
-    queryFn: () => api.get<{ items: ReleaseRecord[] } | ReleaseRecord[]>(envApi(env, "/releases")),
-    select: (d) => itemsOf(d),
-  });
-
-export const useRelease = (env: string, id: string | undefined) =>
-  useQuery({
-    queryKey: releaseKeys.release(env, id ?? ""),
-    queryFn: () => api.get<ReleaseRecord>(envApi(env, `/releases/${enc(id ?? "")}`)),
-    enabled: !!id,
-    refetchInterval: (q) => (q.state.data?.status === "queued" || q.state.data?.status === "running" ? 3_000 : false),
-  });
-
-export const createRelease = (env: string, body: ReleaseInput) =>
-  api.post<ReleaseRecord>(envApi(env, "/releases"), body, { idempotencyKey: newIdempotencyKey() });
-
-export const releaseAction = (env: string, id: string, action: "cancel" | "retry" | "rollback", body: { confirmEnvironment?: string } = {}) =>
-  api.post<ReleaseRecord>(envApi(env, `/releases/${enc(id)}/${action}`), body, { idempotencyKey: newIdempotencyKey() });
+export const releaseAction = (env: string, id: string, action: "cancel" | "retry" | "rollback", body: { confirmEnvironment?: string; nodeIds?: string[] } = {}) =>
+  api.post<ReleaseRecord>(envApi(env, `/releases/${enc(id)}/${action}`), body, { idempotent: true });
 
 // ───────────── 分批变更管理 ─────────────
 
@@ -224,21 +130,6 @@ export interface ChangeDetail {
   history: ChangeDecision[];
   batches: ChangeBatch[];
 }
-
-export const useChanges = (env: string) =>
-  useQuery({
-    queryKey: releaseKeys.changes(env),
-    queryFn: () => api.get<ChangePlan[] | { items: ChangePlan[] }>(envApi(env, "/changes")),
-    select: (d) => itemsOf(d),
-  });
-
-export const useChange = (env: string, id: string | undefined) =>
-  useQuery({
-    queryKey: releaseKeys.change(env, id ?? ""),
-    queryFn: () => api.get<ChangeDetail>(envApi(env, `/changes/${enc(id ?? "")}`)),
-    enabled: !!id,
-    refetchInterval: (q) => (q.state.data?.plan.state === "running" ? 3_000 : false),
-  });
 
 // ───────────── 编排流程 ─────────────
 
@@ -322,8 +213,8 @@ export const saveWorkflowTemplate = (env: string, body: { id?: string; expectedR
     signal, expectedStatus: 201, get skipAuthRedirect() { return !!signal?.aborted; },
   });
 
-export const startWorkflowRun = (env: string, body: { template: string; revision: number; changes?: Record<string, string>; confirmEnvironment?: string }) =>
-  api.post<{ id: string }>(envApi(env, "/workflows/runs"), body, { idempotencyKey: newIdempotencyKey() });
+export const startWorkflowRun = (env: string, body: { template: string; revision: number; changes?: Record<string, string>; bindings?: ScheduleInput["bindings"]; confirmEnvironment?: string }) =>
+  api.post<{ id: string }>(envApi(env, "/workflows/runs"), body, { idempotent: true });
 
 export type FlowAction =
   | { action: "approve" | "reject"; key: string; reason: string }
@@ -335,7 +226,7 @@ export function workflowRunAction(env: string, id: string, input: FlowAction, si
   if (input.action === "retry" || input.action === "resume") {
     return api.post<{ id: string }>(path + "/" + input.action, {
       reason: input.reason, confirmEnvironment: input.confirmEnvironment,
-    }, { ...options, idempotencyKey: newIdempotencyKey() });
+    }, { ...options, idempotent: true });
   }
   return api.post<{ id: string }>(path, {
     action: input.action, key: "key" in input ? input.key : "", reason: input.reason,
@@ -401,6 +292,10 @@ export const useScheduleDetail = (env: string, id: string | undefined, scope?: s
     enabled: !!id,
   });
 
+/** 修改定时任务（R-08）：服务端取消原计划并按新定义建立同名计划，原触发记录保留。 */
+export const updateSchedule = (env: string, id: string, body: ScheduleInput, signal?: AbortSignal) =>
+  api.put<ScheduleRecord>(envApi(env, `/schedules/${enc(id)}`), body, { signal, get skipAuthRedirect() { return !!signal?.aborted; } });
+
 export const createSchedule = (env: string, body: ScheduleInput, idempotencyKey: string, signal?: AbortSignal) =>
   api.post<ScheduleRecord>(envApi(env, "/schedules"), body, {
     idempotencyKey, signal, get skipAuthRedirect() { return !!signal?.aborted; },
@@ -408,7 +303,9 @@ export const createSchedule = (env: string, body: ScheduleInput, idempotencyKey:
 
 export const pauseSchedule = (env: string, id: string) => api.post<ScheduleRecord>(envApi(env, `/schedules/${enc(id)}/pause`), {});
 export const resumeSchedule = (env: string, id: string) => api.post<ScheduleRecord>(envApi(env, `/schedules/${enc(id)}/resume`), {});
-export const runScheduleNow = (env: string, id: string, reason: string) =>
-  api.post<ScheduleOccurrence>(envApi(env, `/schedules/${enc(id)}/runs`), { reason }, { idempotencyKey: newIdempotencyKey() });
+/** 取消后不再触发，从列表移除；已触发的运行和记录保留。重复取消返回同一结果。 */
+export const cancelSchedule = (env: string, id: string) => api.post<ScheduleRecord>(envApi(env, `/schedules/${enc(id)}/cancel`), {});
+export const runScheduleNow = (env: string, id: string, reason: string, idempotencyKey = newIdempotencyKey()) =>
+  api.post<ScheduleOccurrence>(envApi(env, `/schedules/${enc(id)}/runs`), { reason }, { idempotencyKey });
 export const replayScheduleOccurrence = (env: string, id: string, occId: string, reason: string) =>
-  api.post<ScheduleOccurrence>(envApi(env, `/schedules/${enc(id)}/runs/${enc(occId)}/replay`), { reason }, { idempotencyKey: newIdempotencyKey() });
+  api.post<ScheduleOccurrence>(envApi(env, `/schedules/${enc(id)}/runs/${enc(occId)}/replay`), { reason }, { idempotent: true });

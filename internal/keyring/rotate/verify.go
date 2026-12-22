@@ -328,6 +328,16 @@ WHERE secret_enc IS NOT NULL AND octet_length(secret_enc) > 0 ORDER BY scope, ki
 			}
 			record("platform", "env_integrations", c, a, l, fails)
 		}
+		for _, st := range textStores {
+			if !st.control {
+				continue
+			}
+			c, a, l, fails, err := verifyTextStore(ctx, tx, envScope{envID: installedEnv, schema: rootSchema}, st, kr)
+			if err != nil {
+				return report, err
+			}
+			record("platform", st.name, c, a, l, fails)
+		}
 		_ = tx.Rollback()
 	}
 
@@ -487,7 +497,7 @@ WHERE key_value IS NOT NULL AND left(key_value, $1) = $2 ORDER BY id`, len(prefi
 		} else if ok {
 			var c, a, l int64
 			var fails []VerifyFailure
-			rows, err := tx.QueryContext(ctx, `SELECT id, secret FROM `+masterTable+` WHERE octet_length(secret) > 0 ORDER BY id`)
+			rows, err := tx.QueryContext(ctx, `SELECT id, secret,host(address),coalesce(properties->>'source'='api_v1',false) FROM `+masterTable+` WHERE octet_length(secret) > 0 ORDER BY id`)
 			if err != nil {
 				_ = tx.Rollback()
 				return report, err
@@ -495,12 +505,14 @@ WHERE key_value IS NOT NULL AND left(key_value, $1) = $2 ORDER BY id`, len(prefi
 			for rows.Next() {
 				var id int64
 				var sealed []byte
-				if err := rows.Scan(&id, &sealed); err != nil {
+				var address string
+				var canonical bool
+				if err := rows.Scan(&id, &sealed, &address, &canonical); err != nil {
 					rows.Close()
 					_ = tx.Rollback()
 					return report, err
 				}
-				owner := "master/" + sc.envID + "/" + strconv.FormatInt(id, 10)
+				owner := keyring.SaltMasterOwner(sc.envID, id, address, canonical)
 				checkOne(scopeName, "master_configs", strconv.FormatInt(id, 10), owner, sealed, false, &c, &a, &l, &fails)
 			}
 			rows.Close()
@@ -615,6 +627,17 @@ WHERE key_value IS NOT NULL AND left(key_value, $1) = $2 ORDER BY id`, len(prefi
 			`SELECT count(*) FROM deploy_stack_config_works WHERE lower(coalesce(payload->>'status', payload->>'state', '')) IN ('create','running','dispatching','unconfirmed')`); err != nil {
 			_ = tx.Rollback()
 			return report, err
+		}
+		for _, st := range textStores {
+			if st.control {
+				continue
+			}
+			c, a, l, fails, err := verifyTextStore(ctx, tx, sc, st, kr)
+			if err != nil {
+				_ = tx.Rollback()
+				return report, err
+			}
+			record(scopeName, st.name, c, a, l, fails)
 		}
 
 		_ = tx.Rollback()

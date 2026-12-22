@@ -72,7 +72,7 @@ type IAMAccountUpdateRequest struct {
 	Enabled *bool   `json:"enabled,omitempty" label:"是否启用"`
 }
 
-// IAMPasswordChangeRequest is the request payload for POST /api/v1/me/password and POST /api/v1/account/password.
+// IAMPasswordChangeRequest is the request payload for POST /api/v1/me/password.
 type IAMPasswordChangeRequest struct {
 	Current string `json:"current" label:"当前密码" required:"true" writeOnly:"true"`
 	New     string `json:"new" label:"新密码" required:"true" minLength:"12" maxLength:"128" writeOnly:"true"`

@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"hiops/internal/agentproto"
 	"hiops/internal/httpx"
 	"hiops/internal/store"
 	"io"
@@ -17,7 +18,6 @@ import (
 	"os"
 	"strconv"
 	"strings"
-	"time"
 )
 
 type ReleaseAgentIdentity struct{ ID, Project, Environment string }
@@ -115,19 +115,51 @@ func randomReleaseLease() (string, error) {
 	return hex.EncodeToString(value), nil
 }
 
+// idleReleasePoll answers a poll from a node that has no queued or running release
+// task without taking the environment lock (R-01): most polls find nothing, and with
+// many nodes the lock made every poll wait for the others. It reports handled=false
+// when the node has work, or when its identity is invalid, so the locked path decides.
+func (s *Service) idleReleasePoll(ctx context.Context, r *http.Request) (bool, error) {
+	id, hash := AgentHeader(r)
+	if id == "" {
+		return false, nil
+	}
+	var expected string
+	var busy bool
+	err := s.DB.QueryRowContext(ctx, `SELECT n.token_hash, EXISTS(
+  SELECT 1 FROM release_tasks t WHERE t.node_id=n.id AND t.status IN ('queued','running'))
+FROM node_agents n WHERE n.id=$1 AND n.disabled_at IS NULL`, id).Scan(&expected, &busy)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil || subtle.ConstantTimeCompare([]byte(expected), []byte(hash)) != 1 || busy {
+		return false, err
+	}
+	// Recheck the same binding in the update in case it was rotated while idle.
+	return recordPoll(ctx, s.DB, r)
+}
+
 func (s *Service) claimReleaseTask(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
+	if idle, err := s.idleReleasePoll(ctx, r); err != nil {
+		httpx.RespondReleaseError(w, err)
+		return
+	} else if idle {
+		w.Header().Set("Cache-Control", "no-store")
+		httpx.WriteJSON(w, http.StatusOK, claimAnswer{Operations: true, Pending: s.pendingAgentWork(ctx, r)})
+		return
+	}
 	tx, agent, err := s.ReleaseAgentTransaction(ctx, r)
 	if err != nil {
 		httpx.RespondReleaseError(w, err)
 		return
 	}
 	defer tx.Rollback()
-	if err := TouchReleaseAgent(ctx, tx, agent); err != nil {
+	if _, err := recordPoll(ctx, tx, r); err != nil {
 		httpx.RespondReleaseError(w, err)
 		return
 	}
-	work, err := s.takeReleaseTask(ctx, tx, agent, httpx.HeaderOrCompat(r.Header, httpx.CanonicalSoftwareInstallHeader, httpx.LegacySoftwareInstallHeader) == "1")
+	work, err := s.takeReleaseTask(ctx, tx, agent, r.Header.Get(httpx.CanonicalSoftwareInstallHeader) == "1")
 	if err == nil {
 		err = tx.Commit()
 	}
@@ -135,11 +167,75 @@ func (s *Service) claimReleaseTask(w http.ResponseWriter, r *http.Request) {
 		httpx.RespondReleaseError(w, err)
 		return
 	}
+	answer := claimAnswer{Work: work, Operations: work == nil}
+	if work == nil {
+		answer.Pending = s.pendingAgentWork(ctx, r)
+	}
 	w.Header().Set("Cache-Control", "no-store")
-	httpx.WriteJSON(w, http.StatusOK, struct {
-		Work       *releaseWork `json:"work"`
-		Operations bool         `json:"operations,omitempty"`
-	}{work, work == nil})
+	httpx.WriteJSON(w, http.StatusOK, answer)
+}
+
+type claimAnswer struct {
+	Work       *releaseWork `json:"work"`
+	Operations bool         `json:"operations,omitempty"`
+	// Pending lists the other kinds of work queued for the node (N-03); nil
+	// when it could not be read, so the agent polls every kind.
+	Pending *[]string `json:"pending,omitempty"`
+}
+
+// pendingAgentWork reports which other claim paths have queued work for the
+// polling node, in one statement instead of one request and transaction per
+// path. Errors only mean the list is left out.
+func (s *Service) pendingAgentWork(ctx context.Context, r *http.Request) *[]string {
+	id, _ := AgentHeader(r)
+	if id == "" {
+		return nil
+	}
+	var lifecycle, installed, probes bool
+	if err := s.DB.QueryRowContext(ctx, `SELECT
+ EXISTS(SELECT 1 FROM node_service_operations d WHERE d.node_id=$1 AND d.status='queued' AND d.installed_task_id IS NULL),
+ EXISTS(SELECT 1 FROM node_service_operations d WHERE d.node_id=$1 AND d.status='queued' AND d.installed_task_id IS NOT NULL),
+ EXISTS(SELECT 1 FROM node_peer_probes q WHERE q.source_node=$1 AND q.status='queued')`, id).Scan(&lifecycle, &installed, &probes); err != nil {
+		return nil
+	}
+	out := []string{}
+	if lifecycle {
+		out = append(out, agentproto.PendingLifecycle)
+	}
+	if installed {
+		out = append(out, agentproto.PendingInstalledServices)
+	}
+	if probes {
+		out = append(out, agentproto.PendingPeerProbes)
+	}
+	return &out
+}
+
+// heartbeatReleaseAgent marks the node online without claiming work (N-02). Like a poll, it
+// keeps the node's queued releases waiting, because the node will take them once its current
+// operation ends.
+func (s *Service) heartbeatReleaseAgent(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	tx, agent, err := s.ReleaseAgentTransaction(ctx, r)
+	if err != nil {
+		httpx.RespondReleaseError(w, err)
+		return
+	}
+	defer tx.Rollback()
+	if _, err := recordPoll(ctx, tx, r); err != nil {
+		httpx.RespondReleaseError(w, err)
+		return
+	}
+	softwareInstall := r.Header.Get(httpx.CanonicalSoftwareInstallHeader) == "1"
+	if err := keepPollingNodeTasksQueued(ctx, tx, agent, softwareInstall); err != nil {
+		httpx.RespondReleaseError(w, err)
+		return
+	}
+	if err := tx.Commit(); err != nil {
+		httpx.RespondReleaseError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (s *Service) takeReleaseTask(ctx context.Context, tx *sql.Tx, agent ReleaseAgentIdentity, softwareInstall bool) (*releaseWork, error) {
@@ -222,6 +318,11 @@ WHERE id=$1`, work.TaskID, work.Attempt, ReleaseHash([]byte(lease)), previous, w
 
 // releaseQueueWait is how long a queued task may wait for a node that has stopped polling.
 const releaseQueueWait = "45 minutes"
+
+// releaseNodeGone is true for a task row whose node has not polled for releaseQueueWait. A queued
+// task with an uncertain result waits for its node to report what it installed, and gives up only
+// when that node has stopped coming (R-02).
+const releaseNodeGone = "COALESCE(n.last_seen,'-infinity'::timestamptz)<=clock_timestamp()-interval '" + releaseQueueWait + "'"
 
 // keepPollingNodeTasksQueued pushes back the expiry of the queued tasks of a node that is
 // polling right now. Such a task is only waiting for its turn: behind an earlier task on the
@@ -527,21 +628,21 @@ SELECT t.id,t.release_id,t.node_id,t.status,t.attempt,t.progress,r.cancel_reques
 FROM release_tasks t JOIN release_records r ON r.id=t.release_id JOIN node_agents n ON n.id=t.node_id
 WHERE r.project_id=$1 AND ($2='' OR t.node_id=$2) AND
 	((t.status='running' AND t.lease_until<=clock_timestamp()) OR
-	 (t.status='queued' AND ((NOT t.result_uncertain AND t.expires_at<=clock_timestamp()) OR n.environment<>r.environment)))
+	 (t.status='queued' AND ((t.expires_at<=clock_timestamp() AND (NOT t.result_uncertain OR `+releaseNodeGone+`)) OR n.environment<>r.environment)))
 ORDER BY t.queue_seq LIMIT 200`, project, node)
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
 	type expiredTask struct {
-		id, release, node, previous       string
+		id, release, node, status         string
 		attempt, progress                 int
 		cancel, uncertain, expired, moved bool
 	}
 	var expired []expiredTask
 	for rows.Next() {
 		var t expiredTask
-		if err := rows.Scan(&t.id, &t.release, &t.node, &t.previous, &t.attempt, &t.progress, &t.cancel, &t.uncertain, &t.expired, &t.moved); err != nil {
+		if err := rows.Scan(&t.id, &t.release, &t.node, &t.status, &t.attempt, &t.progress, &t.cancel, &t.uncertain, &t.expired, &t.moved); err != nil {
 			return err
 		}
 		expired = append(expired, t)
@@ -555,8 +656,14 @@ ORDER BY t.queue_seq LIMIT 200`, project, node)
 	affected := map[string]bool{}
 	for _, t := range expired {
 		state, message := "queued", "节点租约过期，等待重新领取"
+		// A task whose result is uncertain goes back to the queue so that its node can report
+		// what it actually installed. That wait is bounded: a queued uncertain task is only
+		// selected here once its expiry passed and its node has not polled for releaseQueueWait
+		// (releaseNodeGone), so it fails instead of keeping the release, its cancel, retry and
+		// rollback blocked forever (R-02).
+		reconcileWait := t.uncertain && !t.moved && !(t.status == "queued" && t.expired)
 		switch {
-		case t.uncertain && !t.moved:
+		case reconcileWait:
 			message = "待节点核对已安装版本"
 		case t.cancel && !t.uncertain:
 			state, message = "cancelled", "取消意图已生效"
@@ -583,54 +690,6 @@ available_at=clock_timestamp()+interval '3 seconds',updated_at=clock_timestamp()
 		}
 	}
 	return nil
-}
-
-func (s *Service) RunWorker(ctx context.Context) {
-	ticker := time.NewTicker(5 * time.Second)
-	defer ticker.Stop()
-	for ctx.Err() == nil {
-		if err := s.sweepReleases(ctx); err != nil && ctx.Err() == nil {
-			log.Printf("release worker: sweep failed (type=%T)", err)
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-		}
-	}
-}
-
-func (s *Service) sweepReleases(ctx context.Context) error {
-	rows, err := s.DB.QueryContext(ctx, `
-SELECT DISTINCT r.project_id FROM release_tasks t JOIN release_records r ON r.id=t.release_id JOIN node_agents n ON n.id=t.node_id
-WHERE (t.status='running' AND t.lease_until<=clock_timestamp()) OR
-	(t.status='queued' AND ((NOT t.result_uncertain AND t.expires_at<=clock_timestamp()) OR n.environment<>r.environment))
-ORDER BY r.project_id LIMIT 100`)
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	var projects []string
-	for rows.Next() {
-		var project string
-		if err := rows.Scan(&project); err != nil {
-			return err
-		}
-		projects = append(projects, project)
-	}
-	if err := rows.Err(); err != nil {
-		return err
-	}
-	if err := rows.Close(); err != nil {
-		return err
-	}
-	var failures []error
-	for _, project := range projects {
-		if err := s.sweepReleaseProject(ctx, project); err != nil {
-			failures = append(failures, err)
-		}
-	}
-	return errors.Join(failures...)
 }
 
 func (s *Service) sweepReleaseProject(ctx context.Context, project string) error {

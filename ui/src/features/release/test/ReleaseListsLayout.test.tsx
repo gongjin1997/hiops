@@ -60,38 +60,61 @@ afterEach(() => {
 });
 
 describe("DEF-FE-02：发布/制品/配置/变更列表布局与控件统一", () => {
-  it("变更管理页是一张表格卡片，没有常驻提示条，默认隐藏次要列并按状态字典显示状态", async () => {
+  it("变更管理页是一张表格卡片，无常驻提示条，按 7.12 默认展示批次进度、发起人与 8.2 历史状态", async () => {
     const { container } = mountRoute("/console/env/lab/release/changes", <ChangesPage />, (url) => {
       if (url.pathname.endsWith("/changes")) {
         return Response.json({
-          items: [{
-            id: "chg-1234567890abcdef",
-            projectId: "lab",
-            planKind: "release",
-            state: "paused",
-            requester: "alice",
-            requesterName: "张工",
-            createdAt: "2026-12-17T08:00:00Z",
-            revision: 2,
-            spec: { name: "订单灰度发布", application: "orders", environment: "east", artifactId: "a".repeat(32), configVersionId: "c".repeat(32), batches: [{ index: 0, nodeIds: ["n1"] }] },
-          }],
+          items: [
+            {
+              id: "chg-1234567890abcdef",
+              projectId: "lab",
+              planKind: "release",
+              state: "paused",
+              nextBatch: 1,
+              requester: "alice",
+              requesterName: "张工",
+              createdAt: "2026-12-17T08:00:00Z",
+              revision: 2,
+              spec: { name: "订单灰度发布", application: "orders", environment: "east", artifactId: "a".repeat(32), configVersionId: "c".repeat(32), batches: [["n1"], ["n2"]] },
+            },
+            {
+              id: "chg-orphan-no-spec",
+              projectId: "lab",
+              planKind: "release",
+              state: "rejected",
+              nextBatch: 0,
+              requester: "bob",
+              requesterName: "李工",
+              createdAt: "2026-12-17T07:00:00Z",
+              revision: 2,
+              spec: { name: "无计划批次旧单", application: "billing", environment: "east", artifactId: "b".repeat(32), configVersionId: "d".repeat(32), batches: [] },
+            },
+          ],
         });
       }
       return Response.json({ items: [] });
     });
 
     expect(await screen.findByText("订单灰度发布")).toBeTruthy();
-    expect(screen.getByText("批次暂停")).toBeTruthy();
+    expect(screen.getByText("等待下一批")).toBeTruthy();
+    expect(screen.getByText("已驳回")).toBeTruthy();
+    expect(screen.getByText("1 / 2")).toBeTruthy();
+    expect(screen.getByText("张工")).toBeTruthy();
+    expect(screen.getByText("李工")).toBeTruthy();
     // 顶层直接是单张 DataTable 卡片（无外层冗余 Panel 嵌套），不再有常驻的只读提示条
     const cards = container.querySelectorAll(".ant-card");
     expect(cards).toHaveLength(1);
     expect(container.querySelector(".ant-alert")).toBeNull();
-    // 次要列（变更编号/制品编号/配置修订/申请人）默认隐藏，不在默认表头出现
+    // 7.12 默认列（变更名称/应用/部署目标/批次进度/状态/发起人/创建时间）全部可见；变更编号/制品编号/配置修订默认隐藏
     const headers = [...container.querySelectorAll("thead th")].map((th) => th.textContent?.trim());
-    expect(headers).toContain("变更名称");
-    expect(headers).toContain("状态");
+    expect(headers).toEqual(["变更名称", "应用", "部署目标", "批次进度", "状态", "发起人", "创建时间"]);
+    expect(headers).not.toContain("变更编号");
     expect(headers).not.toContain("制品编号");
     expect(headers).not.toContain("配置修订");
+    // 默认列总宽在 1280×720（可用 1026px）下不横向溢出，且严格保持只读无行内操作按钮
+    const table = container.querySelector<HTMLTableElement>(".ant-table-body table, .ant-table-content table");
+    expect(parseFloat(table?.style.width ?? "")).toBeLessThanOrEqual(1014);
+    expect(container.querySelectorAll("tbody button")).toHaveLength(0);
   });
 
   const releaseRows = (url: URL) => {

@@ -207,14 +207,47 @@ func stackRunKeys(r *http.Request, actor string, steps []execution.StepSpec) (pr
 	return stack, api
 }
 
-// The clear stack mirror is visible to readers. Retain unrelated parameters
-// while keeping every value used by the request in the sealed plan only.
+// The clear stack mirror is visible to readers. Retain unrelated non-sensitive
+// parameters while keeping sensitive/protected declarations and values used by
+// sealed API/host requests out of the persisted public stack record.
 func (c stepContext) stackParameters() map[string]string {
-	if len(c.apiParams) == 0 {
+	if len(c.values) == 0 {
+		return c.values
+	}
+	var redact map[string]bool
+	mark := func(k string) {
+		k = strings.TrimSpace(k)
+		if k == "" {
+			return
+		}
+		if redact == nil {
+			redact = map[string]bool{}
+		}
+		redact[k] = true
+	}
+	for k := range c.apiParams {
+		mark(k)
+	}
+	for k, ok := range c.protected {
+		if ok {
+			mark(k)
+		}
+	}
+	for _, def := range c.definitions {
+		if def.Sensitive || def.rawSensitiveInvalid {
+			mark(def.Key)
+		}
+	}
+	for _, def := range c.groupDefs {
+		if def.Sensitive || def.rawSensitiveInvalid {
+			mark(def.Key)
+		}
+	}
+	if len(redact) == 0 {
 		return c.values
 	}
 	result := maps.Clone(c.values)
-	for k := range c.apiParams {
+	for k := range redact {
 		delete(result, k)
 	}
 	return result

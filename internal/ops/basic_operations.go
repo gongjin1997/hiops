@@ -32,36 +32,37 @@ const scriptProjection = `jsonb_strip_nulls(jsonb_build_object('id',id,'appid',a
  'parameters',parameters,'grade',grade,'scriptStatus',coalesce(nullif(script_status,''),'unconfirmed'),'sha256',coalesce(sha256,''),'createdBy',created_by,'createdDate',to_char(created_date,'YYYY-MM-DD HH24:MI:SS'),'lastUpdatedBy',last_updated_by,'lastUpdatedDate',to_char(last_updated_date,'YYYY-MM-DD HH24:MI:SS')))`
 
 type opsService struct {
-	db        *sql.DB
-	authorize httpx.PortalAuthorize
-	routes    *httpx.RouteRegistry
-	configKey string
-	sm4Key    []byte
-	useSM4    bool
+	db             *sql.DB
+	authorize      httpx.PortalAuthorize
+	authorizeRoute httpx.RouteAuthorizer
+	configKey      string
+	sm4Key         []byte
+	useSM4         bool
 }
 
-func RegisterLegacyOps(mux *http.ServeMux, db *sql.DB, authorize httpx.PortalAuthorize, opts httpx.CipherOptions, routes *httpx.RouteRegistry) {
-	s := opsService{db: db, authorize: authorize, routes: routes, configKey: opts.ConfigKey, sm4Key: append([]byte(nil), opts.SM4Key...), useSM4: opts.UseSM4}
+func RegisterLegacyOps(mux *http.ServeMux, db *sql.DB, authorize httpx.PortalAuthorize, opts httpx.CipherOptions, authorizeRoute httpx.RouteAuthorizer) {
+	s := opsService{db: db, authorize: authorize, authorizeRoute: authorizeRoute, configKey: opts.ConfigKey, sm4Key: append([]byte(nil), opts.SM4Key...), useSM4: opts.UseSM4}
 	s.registerBasicOperations(mux)
 	s.registerDashboard(mux)
 	s.registerTextChecks(mux)
 }
 
 func (s opsService) registerBasicOperations(mux *http.ServeMux) {
-	httpx.RegisterLegacy(mux, s.routes, httpx.RouteSpec{
-		Method:          "GET",
-		Pattern:         BasicPrefix + "/script",
-		Permission:      perm.PermOpsRecordRead,
-		Scope:           httpx.ScopeEnvironment,
-		LegacyActiveEnv: true,
+	register := func(spec httpx.RouteSpec, h http.HandlerFunc) {
+		mux.HandleFunc(spec.Method+" "+spec.Pattern, s.authorizeRoute(spec, h))
+	}
+	register(httpx.RouteSpec{
+		Method:     "GET",
+		Pattern:    BasicPrefix + "/script",
+		Permission: perm.PermOpsRecordRead,
+		Scope:      httpx.ScopeEnvironment,
 	}, s.scriptLibrary)
 	for _, method := range []string{"POST", "PUT", "DELETE"} {
-		httpx.RegisterLegacy(mux, s.routes, httpx.RouteSpec{
-			Method:          method,
-			Pattern:         BasicPrefix + "/script",
-			Permission:      perm.PermOpsScriptWrite,
-			Scope:           httpx.ScopeEnvironment,
-			LegacyActiveEnv: true,
+		register(httpx.RouteSpec{
+			Method:     method,
+			Pattern:    BasicPrefix + "/script",
+			Permission: perm.PermOpsScriptWrite,
+			Scope:      httpx.ScopeEnvironment,
 		}, s.scriptLibrary)
 	}
 	mux.HandleFunc("GET "+BasicPrefix+"/job/log", s.jobDetails)

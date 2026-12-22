@@ -376,15 +376,14 @@ func (s *Service) EnforceCSRF(next http.Handler) http.Handler {
 }
 
 func isCSRFExemptPath(p string) bool {
-	if strings.HasPrefix(p, "/agent/") || strings.HasPrefix(p, httpx.LegacyPrefix+"/api/v1/agent/") {
+	if strings.HasPrefix(p, "/agent/v1/") {
 		return true
 	}
-	trimmed := strings.TrimPrefix(p, httpx.LegacyPrefix)
-	switch trimmed {
+	switch p {
 	case "/api/v1/login", "/api/v1/sso/ldap/login":
 		return true
 	}
-	return strings.HasPrefix(trimmed, "/api/v1/sso/")
+	return strings.HasPrefix(p, "/api/v1/sso/")
 }
 
 // RegisterAuthSecurity mounts P4-02 authentication security routes:
@@ -471,15 +470,23 @@ func (s *Service) handleRevokeMySession(w http.ResponseWriter, r *http.Request) 
 	if !ok {
 		return
 	}
+	if actor.SubjectType == store.SubjectTypePersonalToken {
+		httpx.Fail(w, http.StatusForbidden, "个人访问令牌不能注销登录会话，请使用浏览器登录会话操作")
+		return
+	}
 	sid := strings.TrimSpace(r.PathValue("session"))
-	res, err := s.DB.ExecContext(r.Context(), `DELETE FROM iam_sessions WHERE id=$1 AND user_id=$2`, sid, actor.ID)
+	var deletedHash string
+	err := s.DB.QueryRowContext(r.Context(), `DELETE FROM iam_sessions WHERE id=$1 AND user_id=$2 RETURNING token_hash`, sid, actor.ID).Scan(&deletedHash)
+	if errors.Is(err, sql.ErrNoRows) {
+		httpx.Fail(w, http.StatusNotFound, "会话不存在")
+		return
+	}
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
 	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		httpx.Fail(w, http.StatusNotFound, "会话不存在")
-		return
+	if c, cErr := r.Cookie(httpx.SessionCookieName); cErr == nil && store.TokenDigest(c.Value) == deletedHash {
+		s.clearSessionCookies(w)
 	}
 	if aErr := auditpkg.RecordAccountEventDB(r.Context(), s.DB, actor.ID, actor.ID, "session.revoke"); aErr != nil {
 		log.Printf("iam audit session.revoke failed user=%s (type=%T)", actor.ID, aErr)

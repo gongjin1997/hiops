@@ -4,9 +4,17 @@ import type { ReactNode } from "react";
 import { Badge, Tag } from "antd";
 import { CircleCheck, CircleX, Info, LoaderCircle, TriangleAlert } from "lucide-react";
 import { statusOf, type StatusDomain, type Tone } from "@/lib/status";
+import s from "./display.module.css";
 
 const BADGE = { neutral: "default", success: "success", warning: "warning", error: "error", processing: "processing" } as const;
 const TAG = { neutral: "default", success: "success", warning: "warning", error: "error", processing: "processing" } as const;
+const TAG_TONE: Record<Tone, string> = {
+  neutral: s.toneNeutral,
+  success: s.toneSuccess,
+  warning: s.toneWarning,
+  error: s.toneError,
+  processing: s.toneProcessing,
+};
 const ICON: Record<Tone, ReactNode> = {
   neutral: <Info size={12} aria-hidden />,
   success: <CircleCheck size={12} aria-hidden />,
@@ -26,10 +34,15 @@ export function Status({ domain, value }: { domain: StatusDomain; value: string 
   return <StatusDot tone={st.tone}>{st.label}</StatusDot>;
 }
 
-/** 状态标签：对象标题旁、确认框、摘要栏。 */
+/** 状态标签：对象标题旁、确认框、摘要栏。胶囊形、字重 600、浅底配深一档状态文字色（WCAG AA ≥ 4.5:1）。 */
 export function StatusTag({ tone, children, icon = true }: { tone: Tone; children: ReactNode; icon?: boolean }) {
   return (
-    <Tag color={TAG[tone]} variant="filled" icon={icon ? ICON[tone] : undefined}>
+    <Tag
+      color={TAG[tone]}
+      variant="filled"
+      className={[s.statusTag, !icon && s.statusTagPlain, TAG_TONE[tone]].filter(Boolean).join(" ")}
+      icon={icon ? ICON[tone] : undefined}
+    >
       {children}
     </Tag>
   );

@@ -28,9 +28,9 @@ export function DecisionDialog({ data, choice, busy, refreshing, error, onClose,
       <Flex gap={8} wrap align="center"><Hint>{msg.release.workflows.runCols.id}</Hint><CopyText value={data.run.id} /></Flex>
       <Flex gap={8} wrap align="center"><Hint>{L.step}</Hint><Mono>{choice.key}</Mono></Flex>
       <Hint>{choice.action === "approve" ? L.confirm : L.refuse}{L.record}</Hint>
-      <Field label={msg.common.reason} required error={tried ? invalid : undefined}>
+      <Field label={msg.common.reason} error={tried ? invalid : undefined}>
         <Input.TextArea aria-label={msg.common.reason} autoFocus rows={4} value={value}
-          status={tried && invalid ? "error" : undefined} placeholder={msg.common.reasonPlaceholder}
+          status={tried && invalid ? "error" : undefined} placeholder={msg.common.reasonOptionalPlaceholder}
           disabled={busy || stale} onChange={event => setValue(event.target.value)} />
         <Flex gap={8} wrap align="center" justify="space-between"><Hint>{L.reasonHint}</Hint><Hint>{bytes(value)} / 2400 {L.bytes}</Hint></Flex>
       </Field>

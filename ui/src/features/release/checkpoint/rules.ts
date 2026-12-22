@@ -1,4 +1,3 @@
-import { msg } from "@/i18n";
 import type { FlowAction, FlowRunDetail } from "../api";
 import L from "./messages.json";
 
@@ -8,12 +7,9 @@ export type Choice = Omit<Decision, "reason"> & { revision: number; since: numbe
 const encoder = new TextEncoder();
 export const bytes = (value: string) => encoder.encode(value).length;
 
-// 与 httpx.ChangeReason 一致。最短按去除空白后的 UTF-8 字节数，最长按原文。
+// 与 httpx.ChangeReason 一致：理由选填，最长按原文的 UTF-8 字节数。
 export function reasonError(value: string) {
   if (value.includes("\0") || /\p{Cs}/u.test(value)) return L.bad;
-  const content = value.replace(/^\p{White_Space}+|\p{White_Space}+$/gu, "");
-  if (!content) return msg.common.reasonRequired;
-  if (bytes(content) < 3) return L.short;
   if (bytes(value) > 2400) return L.long;
 }
 

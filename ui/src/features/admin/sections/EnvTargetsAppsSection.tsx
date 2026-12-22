@@ -1,5 +1,5 @@
 // 环境详情 · 部署目标与应用分区（docs/design/页面设计.md 7.7）：不暴露已废弃的受保护审批开关（D24）。
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Button, Form, Input } from "antd";
 import { Plus } from "lucide-react";
 import { msg } from "@/i18n";
@@ -7,16 +7,23 @@ import { usePermissions } from "@/lib/auth";
 import { errorText, useAction } from "@/lib/query/action";
 import { adminApi, adminKeys, useEnvSettings, type EnvApp, type EnvTarget } from "../api";
 import s from "../admin.module.css";
-import { DataTable, FormDrawer, Mono, Notice, RowActions, StatusDot, useConfirm, type Column } from "@/foundation";
+import { DataTable, ErrorState, FormDrawer, Mono, Notice, RowActions, StatusDot, useConfirm, type Column } from "@/foundation";
 
 const T = msg.admin.env.targets;
 const AP = msg.admin.env.apps;
 const C = msg.admin.common;
 
-export function EnvTargetsSection({ envId }: { envId: string }) {
+type SectionProps = { envId: string; scope?: string };
+
+function settingsKeys(env: string, field: "environment" | "application") {
+  // 配置文件的 useDeployTargets 与业务选择器各自缓存当前环境的候选。
+  return [adminKeys.envSettings(env), [env, "config", "settings"], [env, "candidates", field]];
+}
+
+export function EnvTargetsSection({ envId, scope }: SectionProps) {
   const perms = usePermissions(envId);
   const canWrite = perms.has("env.settings:write") || perms.has("system.environment:write");
-  const settings = useEnvSettings(envId);
+  const settings = useEnvSettings(envId, scope);
   const [drawer, setDrawer] = useState<{ open: boolean; editing: EnvTarget | null }>({ open: false, editing: null });
 
   const columns: Column<EnvTarget>[] = [
@@ -36,6 +43,7 @@ export function EnvTargetsSection({ envId }: { envId: string }) {
     },
   ];
 
+  if (settings.error) return <ErrorState error={settings.error} onRetry={() => void settings.refetch()} />;
   return (
     <>
       <DataTable<EnvTarget>
@@ -50,40 +58,32 @@ export function EnvTargetsSection({ envId }: { envId: string }) {
             </Button>
           ),
         }}
-        variant="inset"
+        variant="bare"
         rowKey={(r) => r.slug}
         columns={columns}
         data={settings.data?.environments ?? []}
         query={settings}
         empty={{ title: T.emptyTitle }}
       />
-      <TargetDrawer
+      {drawer.open && <TargetDrawer
         envId={envId}
-        open={drawer.open}
         editing={drawer.editing}
         onClose={() => setDrawer({ open: false, editing: null })}
-      />
+      />}
     </>
   );
 }
 
 function TargetDrawer({
   envId,
-  open,
   editing,
   onClose,
 }: {
   envId: string;
-  open: boolean;
   editing: EnvTarget | null;
   onClose: () => void;
 }) {
   const [form] = Form.useForm<{ slug: string; name: string }>();
-  useEffect(() => {
-    if (!open) return;
-    form.setFieldsValue(editing ? { slug: editing.slug, name: editing.name } : { slug: "", name: "" });
-  }, [open, editing, form]);
-
   const save = useAction(
     (vals: { slug: string; name: string }) =>
       adminApi.settingsCommand(envId, {
@@ -94,7 +94,7 @@ function TargetDrawer({
         revision: editing?.revision ?? 0,
       }),
     {
-      invalidate: [adminKeys.envSettings(envId)],
+      invalidate: settingsKeys(envId, "environment"),
       success: T.saved,
       form,
       errorToast: false,
@@ -104,15 +104,16 @@ function TargetDrawer({
 
   return (
     <FormDrawer
-      open={open}
+      open
       size={480}
       title={editing ? T.editTitle(editing.name) : T.add}
       submitText={C.save}
       submitting={save.isPending}
       onClose={onClose}
-      onSubmit={() => void form.validateFields().then((v) => save.mutate(v))}
+      onSubmit={() => form.submit()}
     >
-      <Form form={form} layout="vertical">
+      <Form form={form} layout="vertical" onFinish={values => save.mutate(values)}
+        initialValues={editing ? { slug: editing.slug, name: editing.name } : { slug: "", name: "" }}>
         {!!save.error && <Notice type="error">{errorText(save.error)}</Notice>}
         <Form.Item name="slug" label={T.slugLabel} rules={[{ required: true, message: T.slugRequired }]}>
           <Input placeholder={T.slugPlaceholder} disabled={!!editing} maxLength={64} />
@@ -125,11 +126,11 @@ function TargetDrawer({
   );
 }
 
-export function EnvAppsSection({ envId }: { envId: string }) {
+export function EnvAppsSection({ envId, scope }: SectionProps) {
   const perms = usePermissions(envId);
   const confirm = useConfirm();
   const canWrite = perms.has("env.settings:write") || perms.has("system.environment:write");
-  const settings = useEnvSettings(envId);
+  const settings = useEnvSettings(envId, scope);
   const [drawer, setDrawer] = useState<{ open: boolean; editing: EnvApp | null }>({ open: false, editing: null });
 
   const toggleArchive = useAction(
@@ -143,7 +144,7 @@ export function EnvAppsSection({ envId }: { envId: string }) {
         revision: app.revision,
       }),
     {
-      invalidate: [adminKeys.envSettings(envId)],
+      invalidate: settingsKeys(envId, "application"),
       success: AP.saved,
     },
   );
@@ -188,6 +189,7 @@ export function EnvAppsSection({ envId }: { envId: string }) {
     },
   ];
 
+  if (settings.error) return <ErrorState error={settings.error} onRetry={() => void settings.refetch()} />;
   return (
     <>
       <DataTable<EnvApp>
@@ -202,44 +204,32 @@ export function EnvAppsSection({ envId }: { envId: string }) {
             </Button>
           ),
         }}
-        variant="inset"
+        variant="bare"
         rowKey={(r) => r.slug}
         columns={columns}
         data={settings.data?.applications ?? []}
         query={settings}
         empty={{ title: AP.emptyTitle }}
       />
-      <AppDrawer
+      {drawer.open && <AppDrawer
         envId={envId}
-        open={drawer.open}
         editing={drawer.editing}
         onClose={() => setDrawer({ open: false, editing: null })}
-      />
+      />}
     </>
   );
 }
 
 function AppDrawer({
   envId,
-  open,
   editing,
   onClose,
 }: {
   envId: string;
-  open: boolean;
   editing: EnvApp | null;
   onClose: () => void;
 }) {
   const [form] = Form.useForm<{ slug: string; name: string; description: string }>();
-  useEffect(() => {
-    if (!open) return;
-    form.setFieldsValue(
-      editing
-        ? { slug: editing.slug, name: editing.name, description: editing.description }
-        : { slug: "", name: "", description: "" },
-    );
-  }, [open, editing, form]);
-
   const save = useAction(
     (vals: { slug: string; name: string; description: string }) =>
       adminApi.settingsCommand(envId, {
@@ -251,7 +241,7 @@ function AppDrawer({
         revision: editing?.revision ?? 0,
       }),
     {
-      invalidate: [adminKeys.envSettings(envId)],
+      invalidate: settingsKeys(envId, "application"),
       success: AP.saved,
       form,
       errorToast: false,
@@ -261,15 +251,16 @@ function AppDrawer({
 
   return (
     <FormDrawer
-      open={open}
+      open
       size={480}
       title={editing ? AP.editTitle(editing.name) : AP.add}
       submitText={C.save}
       submitting={save.isPending}
       onClose={onClose}
-      onSubmit={() => void form.validateFields().then((v) => save.mutate(v))}
+      onSubmit={() => form.submit()}
     >
-      <Form form={form} layout="vertical">
+      <Form form={form} layout="vertical" onFinish={values => save.mutate(values)}
+        initialValues={editing ? { slug: editing.slug, name: editing.name, description: editing.description ?? "" } : { slug: "", name: "", description: "" }}>
         {!!save.error && <Notice type="error">{errorText(save.error)}</Notice>}
         <Form.Item name="slug" label={AP.slugLabel} rules={[{ required: true, message: AP.slugRequired }]}>
           <Input placeholder={AP.slugPlaceholder} disabled={!!editing} maxLength={64} />

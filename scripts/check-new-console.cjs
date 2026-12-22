@@ -3,7 +3,6 @@ const assert = require("node:assert/strict");
 const { createHash, randomUUID } = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
-const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright");
 
 const base = process.env.HIOPS_TEST_URL;
 const adminPassword = process.env.HIOPS_ADMIN_PASSWORD;
@@ -24,7 +23,7 @@ const header = (page) => page.getByRole("banner");
 const retired = /审批中心|角色权限|角色管理|切换角色|\/(approvals|roles)(?:[/?#]|$)/;
 
 // DESIGN.md 2.3，internal/iam/menu/navigation.go 与 ui/src/app/nav.ts。
-// 服务端的叶子路径段沿用菜单键，前端部分路径已改名。两份地址分别验，不用返回值推导预期。
+// 服务端和侧栏都使用当前页面地址。菜单键沿用原名，预期路径不从运行时响应推导。
 function expectedMenus(env) {
   const leaf = (key, name, role, marker, options = {}) => ({ key, name, role, marker, ...options });
   const group = (key, name, segment, children) => {
@@ -33,7 +32,7 @@ function expectedMenus(env) {
     return {
       key, name, scope, path: root,
       children: children.map((c) => ({
-        ...c, key: `${key}.${c.key}`, scope, path: `${root}/${c.key}`,
+        ...c, key: `${key}.${c.key}`, scope, path: `${root}/${c.apiPath ?? c.route ?? c.key}`,
         href: `${root}/${c.route ?? c.key}`, crumbs: [name, c.name],
       })),
     };
@@ -54,19 +53,20 @@ function expectedMenus(env) {
     ]),
     group("release", "发布管理", "release", [
       leaf("releases", "发布记录", "columnheader", "发布名称", { shot: "05-releases.png" }),
-      leaf("changes", "变更管理", "columnheader", "计划批次"),
+      leaf("changes", "变更管理", "columnheader", "批次进度"),
       leaf("workflows", "编排流程", "textbox", "搜索编排名称"),
       leaf("schedules", "定时任务", "columnheader", "执行规则"),
     ]),
     group("deploy", "应用部署", "apps", [
       leaf("templates", "部署模板", "columnheader", "模板名称", { shot: "06-apps-templates.png" }),
+      leaf("rungroups", "运行分组", "columnheader", "运行组名称", { apiPath: "run-groups", route: "run-groups" }),
       leaf("components", "组件模板", "columnheader", "组件名称"),
       leaf("stacks", "部署堆栈", "columnheader", "堆栈名称"),
     ]),
     group("assets", "资产管理", "assets", [
       leaf("hosts", "主机资产", "radio", "业务拓扑", { shot: "07-assets-hosts.png" }),
-      leaf("nodes", "执行节点", "tab", "Go Agent", { section: "Go Agent", shot: "08-assets-nodes.png" }),
-      leaf("topology", "业务拓扑", "tab", "业务树", { section: "业务树" }),
+      leaf("nodes", "执行节点", "columnheader", "最近心跳", { shot: "08-assets-nodes.png" }),
+      leaf("topology", "业务拓扑", "radio", "业务拓扑"),
       leaf("processes", "进程管理", "columnheader", "进程名称"),
       leaf("groups", "动态分组", "columnheader", "命中主机"),
       leaf("models", "资产模型", "columnheader", "模型名称"),
@@ -128,7 +128,7 @@ async function assertMenus(page, envId, menus) {
   const { items, environmentId } = await getJSON(page, `/me/navigation?environment=${encodeURIComponent(envId)}`);
   assert.equal(environmentId, envId);
   assert.equal(items.length, 11, "一级菜单数量");
-  assert.equal(items.flatMap((g) => g.children ?? []).length, 43, "二级菜单数量");
+  assert.equal(items.flatMap((g) => g.children ?? []).length, 44, "二级菜单数量");
   const tree = (nodes) => nodes.map(({ key, name, scope, path, children }) => {
     assert.match(name, /^\p{Script=Han}{4}$/u, `${key} must be four Chinese characters`);
     assert.doesNotMatch(name, retired);
@@ -442,11 +442,11 @@ async function measureVisibleInAncestors(locator, stopAtEl) {
 }
 
 async function assertVisibleSectionTitle(root, title, timeout = 30000) {
-  // 必须同时存在具名 region 与卡片头部内真实可见的标题文本（不能只查 aria-label），
-  // 防止 variant="inset" 丢弃 panel.title 或仅设 aria-label 无可见标题的回归。
+  // 必须同时存在具名 region 与可见标题文本（卡片头或 SectionTitle 标题，不能只查 aria-label），
+  // 防止 variant="inset" 丢弃标题或仅设 aria-label 无可见标题的回归。
   const region = named(root, "region", title);
   await region.waitFor({ state: "visible", timeout });
-  const heading = region.locator(".ant-card-head-title").getByText(title, { exact: true });
+  const heading = region.locator(".ant-card-head-title, h2, h3, h4, h5, h6").getByText(title, { exact: true });
   await heading.waitFor({ state: "visible", timeout });
   const regionHandle = await region.elementHandle();
   try {
@@ -459,7 +459,7 @@ async function assertVisibleSectionTitle(root, title, timeout = 30000) {
 }
 
 async function assertVisibleTableBody(region, contentLocator, label, timeout = 30000) {
-  // 同时核验卡片表体与表格包裹区未塌陷（防 height="auto" 卡片内 flex-basis:0 将表体压成 0px 仅余 57px 卡片头），
+  // 同时核验卡片表体（若在卡片内）与表格包裹区未塌陷（防 height="auto" 卡片内 flex-basis:0 将表体压成 0px 仅余 57px 卡片头），
   // 以及表体行或空态在所有滚动/裁剪祖先内具备真实可见几何尺寸。
   await contentLocator.waitFor({ state: "visible", timeout });
   const regionHandle = await region.elementHandle();
@@ -468,16 +468,21 @@ async function assertVisibleTableBody(region, contentLocator, label, timeout = 3
       const cardRect = card.getBoundingClientRect();
       const body = card.querySelector(".ant-card-body");
       const wrap = card.querySelector(".hi-table-card, .hi-table-inset, .ant-table-wrapper");
+      const table = card.querySelector(".ant-table-container, .ant-table");
       const bodyRect = body ? body.getBoundingClientRect() : null;
       const wrapRect = wrap ? wrap.getBoundingClientRect() : null;
+      const tableRect = table ? table.getBoundingClientRect() : null;
       return {
+        hasCardBody: Boolean(body),
         cardHeight: Math.round(cardRect.height),
         bodyHeight: bodyRect ? Math.round(bodyRect.height) : 0,
         wrapHeight: wrapRect ? Math.round(wrapRect.height) : 0,
+        tableHeight: tableRect ? Math.round(tableRect.height) : 0,
       };
     });
+    const bodyOk = frameMetrics.hasCardBody ? frameMetrics.bodyHeight >= 40 : frameMetrics.cardHeight >= 40 && frameMetrics.tableHeight >= 40;
     assert.ok(
-      frameMetrics.bodyHeight >= 40 && frameMetrics.wrapHeight >= 40,
+      bodyOk && frameMetrics.wrapHeight >= 40,
       `expected non-collapsed table body for ${label}, got ${JSON.stringify(frameMetrics)}`,
     );
     const contentMetrics = await measureVisibleInAncestors(contentLocator, regionHandle);
@@ -491,19 +496,90 @@ async function assertVisibleTableBody(region, contentLocator, label, timeout = 3
   }
 }
 
-async function checkInspection(page, nodes, env) {
-  const href = `${nodes.href}/inspection`;
-  await page.goto(base + href);
-  await assertPage(page, { ...nodes, href, menuHref: nodes.href, section: "巡检", marker: "巡检" }, env);
+async function readDescriptionValue(container, label) {
+  return container.evaluate((root, want) => {
+    const pickValue = (cell) => {
+      const content = cell.querySelector(".ant-descriptions-item-content") || cell;
+      const hintWrapVal = content.querySelector(".ant-flex > span");
+      return (hintWrapVal ? hintWrapVal.innerText : content.innerText).trim();
+    };
+    const labelText = (cell) => {
+      const lbl = cell.querySelector(".ant-descriptions-item-label");
+      return (lbl ? lbl.innerText : cell.innerText).trim();
+    };
+    for (const table of root.querySelectorAll(".ant-descriptions table")) {
+      const rows = [...table.querySelectorAll("tr")];
+      for (let i = 0; i < rows.length; i++) {
+        for (const item of rows[i].querySelectorAll(".ant-descriptions-item")) {
+          const lbl = item.querySelector(".ant-descriptions-item-label");
+          const val = item.querySelector(".ant-descriptions-item-content");
+          if (lbl && val && lbl.innerText.trim() === want) return pickValue(val);
+        }
+        const ths = [...rows[i].querySelectorAll("th")];
+        const idx = ths.findIndex((th) => labelText(th) === want);
+        if (idx >= 0) {
+          const nextEl = ths[idx].nextElementSibling;
+          if (nextEl && nextEl.tagName === "TD") return pickValue(nextEl);
+          if (rows[i + 1]) {
+            const tds = [...rows[i + 1].querySelectorAll("td")];
+            if (tds[idx]) return pickValue(tds[idx]);
+          }
+        }
+      }
+    }
+    return null;
+  }, label);
+}
+
+async function checkTopology(page, topology, env) {
+  // D55：业务拓扑去页签，侧栏切换业务拓扑与资源分组（?tree=resource），右侧标题按钮进区域规则子页（topology/rules）。
+  await page.goto(base + topology.href);
+  await assertPage(page, topology, env);
   const main = page.getByRole("main");
-  await main.getByText("还没有登记概况", { exact: true }).waitFor();
-  const res = await submit(page, named(main, "button", "开始巡检"), `/environments/${encodeURIComponent(env.id)}/salt/inspect`, 200);
+  await main.getByText("资源分组", { exact: true }).click();
+  await page.waitForURL((u) => u.pathname === topology.href && u.searchParams.get("tree") === "resource");
+  await main.getByRole("radio", { name: "资源分组", exact: true, checked: true }).waitFor({ state: "attached" });
+  await named(main, "button", "区域规则").click();
+  await assertPage(
+    page,
+    { ...topology, href: `${topology.href}/rules`, menuHref: topology.href, section: "区域规则", role: "columnheader", marker: "归类到" },
+    env,
+  );
+}
+
+async function checkInspection(page, nodes, env) {
+  // D54：执行节点页本身是 Go Agent 表，Salt 通道（nodes/salt/masters）与巡检（nodes/inspection）由工具栏进入。
+  await page.goto(base + nodes.href);
+  await assertPage(page, nodes, env);
+  const main = page.getByRole("main");
+  await named(main, "button", "Salt 通道").click();
+  await assertPage(
+    page,
+    { ...nodes, href: `${nodes.href}/salt/masters`, menuHref: nodes.href, crumbs: [...nodes.crumbs, "Salt 通道"], section: "主控", role: "columnheader", marker: "API 地址" },
+    env,
+  );
+  await named(main, "navigation", "Salt 通道").getByRole("link", { name: /Minion 归属/ }).waitFor();
+
+  await page.goto(base + nodes.href);
+  await assertPage(page, nodes, env);
+  await named(main, "button", "巡检").click();
+  const href = `${nodes.href}/inspection`;
+  await assertPage(page, { ...nodes, href, menuHref: nodes.href, section: "巡检", role: "button", marker: "登记概况" }, env);
+  await main.getByText("还没有巡检结果", { exact: true }).waitFor();
+  await named(main, "button", "按主机巡检").waitFor();
+
+  // D54：登记概况在只读抽屉内，抽屉内发起真实 /salt/inspect 巡检并核对描述列表与两张明细表。
+  await named(main, "button", "登记概况").click();
+  const drawer = named(page, "dialog", "登记概况");
+  await drawer.waitFor();
+  await drawer.getByText("还没有登记概况", { exact: true }).waitFor();
+  const res = await submit(page, named(drawer, "button", "开始巡检"), `/environments/${encodeURIComponent(env.id)}/salt/inspect`, 200);
   const report = await res.json();
   assert.equal(report.envId, env.id);
   assert.ok(Number.isFinite(Date.parse(report.inspectedAt)));
-  await main.getByText(/^巡检于 \d{4}-\d{2}-\d{2} /).waitFor();
-  await assertVisibleSectionTitle(main, "Go Agent 节点");
-  const masters = await assertVisibleSectionTitle(main, "Salt 主控");
+  await drawer.getByText(/^巡检于 \d{4}-\d{2}-\d{2} /).waitFor();
+  await assertVisibleSectionTitle(drawer, "Go Agent 节点");
+  const masters = await assertVisibleSectionTitle(drawer, "Salt 主控");
   const epCol = named(masters, "columnheader", "API 地址");
   const runCol = named(masters, "columnheader", "运行状态");
   await assertVisibleTableBody(masters, epCol, "Salt 主控 列头 API 地址");
@@ -524,12 +600,18 @@ async function checkInspection(page, nodes, env) {
   assert.ok(Number.isInteger(report.onlineNodes) && Number.isInteger(report.totalNodes));
   assert.ok(report.onlineNodes >= 0 && report.totalNodes >= report.onlineNodes);
   const paged = report.nodeTotal !== undefined;
-  const stat = (label) => main.locator(".ant-statistic").filter({ has: page.locator(".ant-statistic-title").getByText(label, { exact: true }) });
-  await stat(paged ? "本页在线节点" : "本次在线节点").locator(".ant-statistic-content-value").getByText(`${report.onlineNodes} / ${report.totalNodes}`, { exact: true }).waitFor();
+  assert.equal(await readDescriptionValue(drawer, paged ? "本页在线节点" : "本次在线节点"), `${report.onlineNodes} / ${report.totalNodes}`, "登记概况在线节点计数");
   for (const [label, count] of [[paged ? "本页主控" : "本次返回主控", report.saltMasters], ["Minion 归属记录", report.saltBindings], ["受管文件记录", report.managedFiles]]) {
     assert.ok(Number.isInteger(count) && count >= 0, label);
-    await stat(label).locator(".ant-statistic-content-value").getByText(String(count), { exact: true }).waitFor();
+    assert.equal(await readDescriptionValue(drawer, label), String(count), `登记概况 ${label}`);
   }
+  const closeBtn = named(drawer, "button", "关闭");
+  if (await closeBtn.isVisible().catch(() => false)) {
+    await closeBtn.click();
+  } else {
+    await page.keyboard.press("Escape");
+  }
+  await drawer.waitFor({ state: "hidden" });
 }
 
 // 凭据只在内存中使用。Playwright 定位失败时的调用记录可能包含 fill 值。
@@ -622,6 +704,7 @@ async function main() {
   if (!base || !adminPassword) {
     throw new Error("HIOPS_TEST_URL and HIOPS_ADMIN_PASSWORD are required");
   }
+  const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright");
   const extraArgs = (process.env.CHROME_ARGS || "").split(/\s+/).filter(Boolean);
   const browser = await chromium.launch({
     executablePath: process.env.CHROME_BIN || undefined,
@@ -653,7 +736,7 @@ async function main() {
     await field(page, "登录名", "username").waitFor();
     await field(page, "密码", "current-password").waitFor();
     await maybeShot(page, "01-login.png");
-    await login(page, "admin", adminPassword);
+    await login(page, process.env.HIOPS_TEST_ADMIN_USERNAME || "admin", adminPassword);
     const env = (await getJSON(page, "/environments")).find((e) => e.selected);
     assert.ok(env?.id, "管理员应有选中的默认环境");
     const root = `/console/env/${encodeURIComponent(env.id)}`;
@@ -666,14 +749,25 @@ async function main() {
     await maybeShot(page, home.shot);
     const toggle = named(header(page), "button", "折叠或展开导航");
     await toggle.click();
-    await sidebar(page).getByRole("button", { name: "交付管理", expanded: false }).waitFor({ state: "hidden" });
-    assert.equal(await sidebar(page).locator("button[aria-expanded]").count(), 0);
+    const collapsedGroup = sidebar(page).getByRole("button", { name: "交付管理", exact: true });
+    await sidebar(page).locator('button[aria-haspopup="menu"]').first().waitFor();
+    assert.equal(await sidebar(page).locator('button[aria-haspopup="menu"][aria-expanded="false"]').count(),
+      menus.filter((item) => item.children).length);
     await assertLayoutInvariants(page, "collapsed", 56);
+    await collapsedGroup.focus();
+    await collapsedGroup.press("Tab");
+    const firstChild = named(page, "link", "交付工程");
+    await firstChild.waitFor();
+    assert.equal(await firstChild.evaluate((el) => el === document.activeElement), true, "Tab 进入首个子菜单");
+    await firstChild.press("Escape");
+    await sidebar(page).getByRole("button", { name: "交付管理", expanded: false }).waitFor();
+    assert.equal(await collapsedGroup.evaluate((el) => el === document.activeElement), true, "Esc 回到分组");
     await toggle.click();
+    await sidebar(page).locator('button[aria-haspopup="menu"]').first().waitFor({ state: "hidden" });
     await sidebar(page).getByRole("button", { name: "交付管理", expanded: false }).waitFor();
     await assertOverview(page, home, env);
     await checkSearch(page, byKey["assets.hosts"], env);
-    console.log("PASS login, overview, 11+43 API and sidebar menus, collapse/expand, Ctrl+K and Esc");
+    console.log("PASS login, overview, 11+44 API and sidebar menus, collapse/expand, Ctrl+K and Esc");
 
     const extras = [
       // 组件总览展示 ErrorState 和 ForbiddenState 两个示例，其余页面不能出现这些状态。
@@ -682,6 +776,7 @@ async function main() {
       { href: "/account/profile", crumbs: ["个人账号", "基本资料"], role: "navigation", marker: "个人账号分区", scope: "platform" },
     ];
     for (const entry of [...pages, ...extras]) {
+      console.log("Check", entry.key || entry.href);
       await page.goto(base + entry.href);
       await assertPage(page, entry, env);
       if (entry.key === "system.menus") {
@@ -706,20 +801,21 @@ async function main() {
     console.log("PASS production tag, 2px red line and global context");
     await checkDelivery(page, byKey["delivery.projects"], byKey["delivery.versions"], env);
     console.log("PASS Track-2 delivery creation and server step tree");
+    await checkTopology(page, byKey["assets.topology"], env);
     await checkInspection(page, byKey["assets.nodes"], env);
-    console.log("PASS Go Agent and Salt inspection");
+    console.log("PASS D54/D55 topology sidebar, Go Agent/Salt subpages and inspection drawer");
     await checkAccount(page, await openPage({ width: 390, height: 844 }), byKey["system.users"]);
     await page.context().close();
     assert.deepEqual(pageErrors, [], "unexpected page errors");
     assert.deepEqual(badRequests, [], "unexpected 5xx responses");
     assert.deepEqual(nonV1ApiCalls, [], "new SPA must ONLY call /api/v1/*");
-    console.log("PASS P6 new console SPA E2E (11+43 menus, temporary password first login, zero default access, logout, zero page errors/5xx/legacy APIs)");
+    console.log("PASS P6 new console SPA E2E (11+44 menus, temporary password first login, zero default access, logout, zero page errors/5xx/legacy APIs)");
   } finally {
     await browser.close();
   }
 }
 
-module.exports = { assertVisibleSectionTitle, assertVisibleTableBody };
+module.exports = { assertVisibleSectionTitle, assertVisibleTableBody, expectedMenus };
 
 if (require.main === module) {
   main().catch((err) => {

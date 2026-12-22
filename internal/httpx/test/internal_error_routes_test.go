@@ -91,7 +91,7 @@ func (c *e03Conn) QueryContext(_ context.Context, q string, _ []driver.NamedValu
 	case "empty":
 		return &e03Rows{n: 1}, nil
 	case "draft", "frozen":
-		return e03Row("p", "lab", "name", "product", "deploy", "", "", "draft", "scene_confirm", []byte("[]"), []byte("[]"), "", c.mode == "frozen", "", "", nil, "", "", "", "", "", "", now, now, nil)
+		return e03Row("p", "lab", "name", "product", "deploy", "", "", "draft", "scene_confirm", []byte("[]"), []byte("[]"), "", c.mode == "frozen", "", "", "", "", "", "", now, now, nil)
 	case "terminal":
 		if strings.Contains(q, "FROM exec_runs ") {
 			b := []byte("{}")
@@ -112,32 +112,33 @@ func TestE03BusinessResponses(t *testing.T) {
 	cases := []struct {
 		label, method, path, body, mode string
 		status                          int
-		code, contains                  string
+		code, contains, field           string
 	}{
-		{"account-conflict", "POST", "ops/accounts", `{"name":"test","username":"runner"}`, "unique", 409, "CONFLICT", ""},
-		{"dispatch-begin", "POST", "ops/file-dispatch", `{"hosts":["host"],"path":"/srv/example"}`, "plain", 409, "CONFLICT", ""},
-		{"command-begin", "POST", "ops/commands", `{"hosts":["host"],"scriptDigest":"fixture"}`, "query", 409, "CONFLICT", ""},
-		{"create-unique", "POST", "delivery/projects", create, "unique", 409, "CONFLICT", ""},
-		{"create-error", "POST", "delivery/projects", create, "query", 422, validation, ""},
-		{"config-read", "PATCH", p, `{}`, "query", 422, validation, ""},
-		{"stream-read", "GET", p + "/events", "", "query", 422, validation, ""},
-		{"report-read", "GET", report, "", "query", 422, validation, ""},
-		{"report-sign", "POST", report + "/signoff", `{"signedBy":"fixture"}`, "query", 422, validation, ""},
-		{"run-create", "POST", "executions", validRun, "query", 400, validation, ""},
-		{"run-cancel", "POST", "executions/run/actions/cancel", `{}`, "query", 409, "GATE_UNSATISFIED", ""},
-		{"missing-input", "POST", "executions", `{}`, "input", 422, validation, "缺少执行类型"},
-		{"empty-steps", "POST", "executions", `{"kind":"template"}`, "input", 422, validation, "执行步骤不能为空"},
-		{"invalid-delay", "POST", "executions", `{"kind":"template","steps":[{"stepKey":"pause","executorType":"sleepStep","input":{"seconds":-1}}]}`, "input", 422, validation, "延时范围"},
-		{"cycle", "POST", "executions", `{"kind":"template","steps":[{"stepKey":"a","executorType":"startStep","dependsOn":["a"]}]}`, "input", 422, validation, "不能依赖自身"},
-		{"locked", "POST", "executions", validRun, "locked", 409, "CONFLICT", "existing"},
-		{"terminal", "POST", "executions/run/actions/cancel", `{}`, "terminal", 409, "GATE_UNSATISFIED", "终态"},
-		{"field", "PATCH", p, `{"selectedServices":[]}`, "draft", 422, validation, `"field":"selectedServices"`},
-		{"gate", "PATCH", p, `{}`, "frozen", 409, "GATE_UNSATISFIED", "plan_frozen"},
-		{"missing-product", "POST", "delivery/projects", `{"name":"test","scenario":"deploy"}`, "input", 422, validation, "产品标识"},
-		{"missing-version", "POST", "delivery/projects", `{"name":"test","product":"fixture","scenario":"deploy"}`, "input", 422, validation, "目标产品版本"},
-		{"signed", "POST", report + "/signoff", `{"signedBy":"ok"}`, "signed", 422, validation, "已完成客户签收"},
-		{"not-found", "GET", report, "", "empty", 404, "NOT_FOUND", "不存在"},
-		{"valid-list", "GET", "ops/accounts", "", "empty", 200, "", `"items":[]`},
+		{"account-conflict", "POST", "ops/accounts", `{"name":"test","username":"runner"}`, "unique", 409, "CONFLICT", "", ""},
+		{"dispatch-begin", "POST", "ops/file-dispatch", `{"hosts":["host"],"path":"/srv/example"}`, "plain", 409, "CONFLICT", "", ""},
+		{"command-begin", "POST", "ops/commands", `{"hosts":["host"],"scriptDigest":"fixture"}`, "query", 409, "CONFLICT", "", ""},
+		{"create-unique", "POST", "delivery/projects", create, "unique", 409, "CONFLICT", "", ""},
+		{"create-error", "POST", "delivery/projects", create, "query", 422, validation, "", ""},
+		{"config-read", "PATCH", p, `{}`, "query", 422, validation, "", ""},
+		{"stream-read", "GET", p + "/events", "", "query", 422, validation, "", ""},
+		{"report-read", "GET", report, "", "query", 422, validation, "", ""},
+		{"report-sign", "POST", report + "/signoff", `{"signedBy":"fixture"}`, "query", 422, validation, "", ""},
+		{"run-create", "POST", "executions", validRun, "query", 400, validation, "", ""},
+		{"run-cancel", "POST", "executions/run/actions/cancel", `{}`, "query", 409, "GATE_UNSATISFIED", "", ""},
+		{"missing-input", "POST", "executions", `{}`, "input", 422, validation, "缺少执行类型", ""},
+		{"empty-steps", "POST", "executions", `{"kind":"template"}`, "input", 422, validation, "执行步骤不能为空", ""},
+		{"invalid-delay", "POST", "executions", `{"kind":"template","steps":[{"stepKey":"pause","executorType":"sleepStep","input":{"seconds":-1}}]}`, "input", 422, validation, "延时范围", ""},
+		{"cycle", "POST", "executions", `{"kind":"template","steps":[{"stepKey":"a","executorType":"startStep","dependsOn":["a"]}]}`, "input", 422, validation, "不能依赖自身", ""},
+		{"locked", "POST", "executions", validRun, "locked", 409, "CONFLICT", "existing", ""},
+		{"terminal", "POST", "executions/run/actions/cancel", `{}`, "terminal", 409, "GATE_UNSATISFIED", "终态", ""},
+		{"field", "PATCH", p, `{"selectedServices":[]}`, "draft", 422, validation, `"field":"selectedServices"`, ""},
+		{"gate", "PATCH", p, `{}`, "frozen", 409, "GATE_UNSATISFIED", "plan_frozen", ""},
+		{"missing-product", "POST", "delivery/projects", `{"name":"test","scenario":"rollback"}`, "input", 422, validation, "产品标识", "product"},
+		{"missing-version-and-product", "POST", "delivery/projects", `{"name":"test","scenario":"deploy"}`, "input", 422, validation, "目标产品版本", "targetVersionId"},
+		{"missing-version", "POST", "delivery/projects", `{"name":"test","product":"fixture","scenario":"deploy"}`, "input", 422, validation, "目标产品版本", "targetVersionId"},
+		{"signed", "POST", report + "/signoff", `{"signedBy":"ok"}`, "signed", 422, validation, "已完成客户签收", ""},
+		{"not-found", "GET", report, "", "empty", 404, "NOT_FOUND", "不存在", ""},
+		{"valid-list", "GET", "ops/accounts", "", "empty", 200, "", `"items":[]`, ""},
 	}
 	for i, tc := range cases {
 		t.Run(tc.label, func(t *testing.T) {
@@ -145,7 +146,7 @@ func TestE03BusinessResponses(t *testing.T) {
 			c := &e03Conn{mode: tc.mode}
 			db := sql.OpenDB(c)
 			defer db.Close()
-			reg := httpx.NewRouteRegistry("", nil)
+			reg := httpx.NewRouteRegistry(nil)
 			auth := func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool) {
 				return httpx.Actor{ID: "tester", SubjectType: "user", IsAdmin: true}, true
 			}
@@ -173,6 +174,26 @@ func TestE03BusinessResponses(t *testing.T) {
 			}
 			if !strings.Contains(rec.Body.String(), tc.contains) {
 				t.Fatal("business message, field or gate lost")
+			}
+			if tc.field != "" {
+				var detailEnv struct {
+					Error struct {
+						Message string `json:"message"`
+						Details struct {
+							Fields []httpx.FieldError `json:"fields"`
+						} `json:"details"`
+					} `json:"error"`
+				}
+				if err := json.Unmarshal(rec.Body.Bytes(), &detailEnv); err != nil {
+					t.Fatalf("decode field error details: %v", err)
+				}
+				if len(detailEnv.Error.Details.Fields) != 1 ||
+					detailEnv.Error.Details.Fields[0].Field != tc.field ||
+					!strings.Contains(detailEnv.Error.Details.Fields[0].Message, tc.contains) ||
+					!strings.Contains(detailEnv.Error.Message, tc.contains) ||
+					c.hits != 0 {
+					t.Fatalf("unexpected field validation envelope: fields=%+v msg=%q hits=%d", detailEnv.Error.Details.Fields, detailEnv.Error.Message, c.hits)
+				}
 			}
 			if strings.Contains(rec.Body.String()+recs.String()+fmt.Sprint(rec.Header()), "SYNTHETIC_") {
 				t.Fatal("private diagnostics escaped")

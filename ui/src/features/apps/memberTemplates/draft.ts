@@ -22,7 +22,9 @@ export function useMemberPreview(env: string, members: DraftMember[]) {
   for (const detail of details) {
     const row = detail.data;
     if (!detail.isSuccess || !hasRevision(row?.revision) || hasCommon(row?.steps)) continue;
-    const conflict = members.some(m => m.templateId === row.id && m.templateVersion === row.version && m.revision !== row.revision);
+    // 还没记下修订的是刚打开编辑的已保存成员，由成员字段补上，不算冲突；保存前仍要求修订齐全。
+    const conflict = members.some(m => m.templateId === row.id && m.templateVersion === row.version &&
+      m.revision !== undefined && m.revision !== row.revision);
     if (conflict) changed = true;
     else records.push(row);
   }

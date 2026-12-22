@@ -14,12 +14,12 @@ import (
 	"testing"
 
 	"hiops/internal/configcenter"
-	"hiops/internal/delivery"
 	"hiops/internal/delivery/parameter"
 	"hiops/internal/delivery/preparation"
 	"hiops/internal/delivery/specification"
 	"hiops/internal/delivery/wire"
 	"hiops/internal/httpx"
+	delivery "hiops/internal/testkit/trackone"
 )
 
 func parameterImportFixtureScope() wire.ParameterImportScope {

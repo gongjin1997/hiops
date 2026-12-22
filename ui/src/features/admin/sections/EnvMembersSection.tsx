@@ -1,4 +1,4 @@
-// 环境详情 · 成员分区（docs/design/页面设计.md 7.7）：管理/实施/只读三档级别、添加成员抽屉、调整级别与气泡移除确认。
+// 环境详情 · 成员分区（docs/design/页面设计.md 7.7）：管理/实施/只读三档级别、添加成员抽屉、调整级别与气泡移除确认、级别说明（P6-15）。
 import { useMemo, useState, type ReactNode } from "react";
 import { useParams } from "react-router";
 import { App, Button, Form, Input, Popconfirm, Radio, Select, Skeleton, Tag } from "antd";
@@ -8,6 +8,8 @@ import { usePageCrumbs } from "@/lib/page/meta";
 import { useMemberAccess, useMemberRequest, type MemberAccess } from "./memberAccess";
 import { labelOf, statusOf } from "@/lib/status";
 import { adminApi, useAdminAccounts, useEnvMembers, type EnvironmentMember } from "../api";
+import { LevelGuideDrawer } from "../levels/LevelGuide";
+import LG from "../levels/messages.json";
 import { envRoleToLevel, normalizeEnvRole, type EnvLevelRole } from "../util";
 import s from "../admin.module.css";
 import { DataTable, ErrorState, ForbiddenState, FormDrawer, FormModal, Notice, Panel, RowActionButton, StatusDot, type Column } from "@/foundation";
@@ -62,6 +64,7 @@ function Members({ access }: { access: MemberAccess }) {
   const [q, setQ] = useState("");
   const [adding, setAdding] = useState(false);
   const [editing, setEditing] = useState<EnvironmentMember | null>(null);
+  const [guide, setGuide] = useState(false);
 
   const rows = useMemo(() => {
     const kw = q.trim().toLowerCase();
@@ -143,27 +146,31 @@ function Members({ access }: { access: MemberAccess }) {
 
   return (
     <>
-      {remove.error && <Notice type="error">{remove.error}</Notice>}
       <DataTable<EnvironmentMember>
         id="admin.members"
+        notice={remove.error && <Notice type="error">{remove.error}</Notice>}
         toolbar={{
           search: { value: q, onChange: setQ, placeholder: M.search },
           updatedAt: members.dataUpdatedAt || undefined,
           onRefresh: () => void members.refetch(),
           refreshing: members.isFetching,
-          actions: canWrite && (
-            <Button type="primary" icon={<Plus size={16} aria-hidden />} onClick={() => setAdding(true)}>
-              {M.add}
-            </Button>
-          ),
+          actions: (access.levels || canWrite) && <>
+            {access.levels && <Button onClick={() => setGuide(true)}>{LG.action}</Button>}
+            {canWrite && (
+              <Button type="primary" icon={<Plus size={16} aria-hidden />} onClick={() => setAdding(true)}>
+                {M.add}
+              </Button>
+            )}
+          </>,
         }}
-        variant="inset"
+        variant="bare"
         rowKey={(r) => r.id}
         columns={columns}
         data={rows}
         query={members}
         empty={{ title: M.emptyTitle, description: M.emptyDesc }}
       />
+      {guide && <LevelGuideDrawer onClose={() => setGuide(false)} />}
       {adding && (
         <AddMemberDrawer
           access={access}

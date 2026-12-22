@@ -74,10 +74,10 @@ function EditItem(props: Context & { id: string }) {
   if (!query.data) return <Placeholder title={title}><Notice type="warning">{M.missing}</Notice></Placeholder>;
   const initial = query.data.draft;
   if (!initial) return <Placeholder title={title}><Notice type="error">{M.original}</Notice></Placeholder>;
-  return <ItemForm {...props} initial={initial} version={query.data.updatedAt} />;
+  return <ItemForm {...props} initial={initial} version={query.data.version} />;
 }
 
-function ItemForm({ env, id, scope, initial, canRead, version }: Context & { initial?: Draft; version?: string }) {
+function ItemForm({ env, id, scope, initial, canRead, version }: Context & { initial?: Draft; version?: string | number }) {
   const navigate = useNavigate();
   const close = useClose();
   const [sp] = useSearchParams();
@@ -103,7 +103,7 @@ function ItemForm({ env, id, scope, initial, canRead, version }: Context & { ini
       );
       return (items[0]?.revision ?? 0) + 1;
     },
-    enabled: !!id,
+    enabled: !!id && typeof version !== "number",
     gcTime: 0,
   });
   const [form] = Form.useForm<Draft>();
@@ -119,7 +119,7 @@ function ItemForm({ env, id, scope, initial, canRead, version }: Context & { ini
     options.push({ value: selectedLabel, label: M.unknownLabel });
   const labelName = (value?: string) =>
     !value ? T.items.defaultGroup : (options.find((o) => o.value === value)?.label ?? M.unknownLabel);
-  const nextRev = history.data;
+  const nextRev = typeof version === "number" ? version + 1 : history.data;
   const keep = sensitive && original?.sensitive;
   const valueHint = keep
     ? F.valueKeep

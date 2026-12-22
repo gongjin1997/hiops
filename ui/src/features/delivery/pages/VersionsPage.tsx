@@ -16,7 +16,7 @@ import { RegistrationAccount, registrationError, useRegistrationCheck } from "..
 import { VersionDeployment } from "../sections/VersionDeployment";
 import R from "../registrationMessages.json";
 import L from "../versionDeployment.json";
-import { DataTable, FormModal, Hint, Mono, NameLink, Notice, Person, StatusDot, Time, TIME_WIDTH, type Column } from "@/foundation";
+import { ConfirmProvider, DataTable, FormModal, Hint, Mono, NameLink, Notice, Person, StatusDot, Time, TIME_WIDTH, type Column } from "@/foundation";
 
 const V = msg.delivery.versions;
 
@@ -34,6 +34,15 @@ function versionServiceCount({ serviceCount, services }: ProductVersionListItem)
   return services.length;
 }
 
+function hasImportDraft(values: Partial<ImportRequest>): boolean {
+  return Boolean(
+    values.manifestRelPath?.length
+    || values.publicKeyBase64?.length
+    || values.requireSignature
+    || values.scriptRegistration !== undefined,
+  );
+}
+
 export function VersionsPage() {
   const env = useRequiredEnvId();
   const perms = usePermissions(env);
@@ -45,6 +54,7 @@ export function VersionsPage() {
 function VersionList({ env, isAdmin, canBind }: { env: string; isAdmin: boolean; canBind: boolean }) {
   const list = useListState();
   const [importOpen, setImportOpen] = useState(false);
+  const [importSession, setImportSession] = useState(0);
   const query = useEnvVersions(env);
 
   const rows = useMemo(() => {
@@ -121,20 +131,42 @@ function VersionList({ env, isAdmin, canBind }: { env: string; isAdmin: boolean;
           onRefresh: () => void query.refetch(),
           refreshing: query.isFetching,
           actions: isAdmin ? (
-            <Button type="primary" icon={<Plus size={15} />} onClick={() => setImportOpen(true)}>
+            <Button
+              type="primary"
+              icon={<Plus size={15} />}
+              onClick={() => {
+                if (importOpen) return;
+                setImportSession((n) => n + 1);
+                setImportOpen(true);
+              }}
+            >
               {V.import}
             </Button>
           ) : undefined,
         }}
       />
-      {importOpen && <ImportDialog env={env} canBind={canBind} onClose={() => setImportOpen(false)} />}
+      {isAdmin && importSession > 0 && (
+        <ConfirmProvider key={importSession}>
+          <ImportDialog
+            open={importOpen}
+            env={env}
+            canBind={canBind}
+            onClose={() => setImportOpen(false)}
+          />
+        </ConfirmProvider>
+      )}
     </>
   );
 }
 
-function ImportDialog({ env, canBind, onClose }: { env: string; canBind: boolean; onClose: () => void }) {
+function ImportDialog({
+  open, env, canBind, onClose,
+}: {
+  open: boolean; env: string; canBind: boolean; onClose: () => void;
+}) {
   const check = useRegistrationCheck(env, "scriptRegistration");
   const [source, setSource] = useState<"store" | "upload">("store");
+  const [dirty, setDirty] = useState(false);
   const [form] = Form.useForm<ImportRequest>();
 
   const doImport = useAction(
@@ -148,7 +180,7 @@ function ImportDialog({ env, canBind, onClose }: { env: string; canBind: boolean
       });
     },
     {
-      invalidate: [deliveryKeys.envVersions(env)],
+      invalidate: [deliveryKeys.envVersions(env), [env, "apps", "templates"], [env, "apps", "step-types"], [env, "ops", "scripts"]],
       form, errorToast: false,
       success: pv => pv.notice ? "" : R.imported,
       onSuccess: (pv) => {
@@ -162,18 +194,28 @@ function ImportDialog({ env, canBind, onClose }: { env: string; canBind: boolean
 
   return (
     <FormModal
-      open
+      open={open}
       width={800}
       title={V.importTitle}
       submitText={V.startImport}
       submitting={doImport.isPending}
       readOnly={source === "upload"}
-      onClose={onClose}
+      dirty={dirty}
+      onClose={() => { if (!doImport.isPending) onClose(); }}
       error={registrationError(doImport.error, "scriptRegistration")}
       onSubmit={() => form.submit()}
     >
-      <Form form={form} layout="vertical" initialValues={{ requireSignature: false }} disabled={doImport.isPending}
-        onValuesChange={() => doImport.reset()} onFinish={v => { if (source === "store" && !doImport.isPending) doImport.mutate(v); }}>
+      <Form
+        form={form}
+        layout="vertical"
+        initialValues={{ requireSignature: false }}
+        disabled={doImport.isPending}
+        onValuesChange={() => {
+          setDirty(hasImportDraft(form.getFieldsValue(true)));
+          doImport.reset();
+        }}
+        onFinish={v => { if (source === "store" && !doImport.isPending) doImport.mutate(v); }}
+      >
         <Form.Item label={V.importSource}>
           <Radio.Group
             value={source}

@@ -1,5 +1,4 @@
 import type { ReactNode } from "react";
-import { msg } from "@/i18n";
 import { isApiError } from "@/lib/request/errors";
 import type { Incident } from "./api";
 import T from "./incidentMessages.json";
@@ -8,13 +7,10 @@ import { internalError } from "@/foundation";
 export type IncidentAction = "ack" | "close";
 const utf8 = new TextEncoder();
 
-// 对齐 Go strings.TrimSpace 的 Unicode White_Space 集合。上限与 NUL 检查使用未改写的原串。
+// 与服务端一致：处置说明选填，只检查上限与 NUL。
 export function incidentReasonError(raw: string): string | undefined {
   if (raw.includes("\0")) return T.nul;
   if (raw.length > 2400 || utf8.encode(raw).length > 2400) return T.long;
-  const content = raw.replace(/^\p{White_Space}+|\p{White_Space}+$/gu, "");
-  if (!content) return msg.monitor.alerts.reasonRequired;
-  if (utf8.encode(content).length < 3) return T.short;
 }
 
 export function allowsIncidentAction(item: Incident, action: IncidentAction) {

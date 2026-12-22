@@ -7,3 +7,6 @@
 .value { margin: 0 !important; font-family: var(--hi-font-family-code); white-space: pre-wrap; word-break: break-all; }
 /* 修订号：等宽加粗 */
 .revName { font-family: var(--hi-font-family-code); font-weight: 600; }
+/* 基础数据的名称：和展开按钮同一行，名称收缩省略，后面的“引用”“父级缺失”标签不收缩 */
+.nodeName { display: inline-flex; align-items: center; gap: var(--hi-space-8); max-width: 100%; vertical-align: middle; }
+.nodeText { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }

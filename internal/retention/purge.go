@@ -119,6 +119,34 @@ func PurgePlatform(ctx context.Context, db *sql.DB, policy Policy, now time.Time
 		report.Records = append(report.Records, rec)
 	}
 
+	// 3b. F-12/P-15: execution and delivery event logs. Events of a kernel run
+	// finished before the execution-log window, and of a delivery project that
+	// was accepted or abandoned before it, go; the runs, plan items and
+	// acceptance reports themselves stay.
+	logCutoff := now.AddDate(0, 0, -policy.ExecutionLogDays)
+	if rec, err := purgeBatchedControl(ctx, db, "exec_events", logCutoff, batchSize,
+		`DELETE FROM exec_events t WHERE seq IN (
+  SELECT e.seq FROM exec_events e JOIN exec_runs r ON r.id=e.run_id
+  WHERE r.finished_at IS NOT NULL AND r.finished_at < $1
+  ORDER BY e.seq ASC
+  LIMIT $2 FOR UPDATE OF e SKIP LOCKED
+) RETURNING row_to_json(t)::text`); err != nil {
+		errs = append(errs, fmt.Errorf("执行事件清理: %w", err))
+	} else if rec.Rows > 0 {
+		report.Records = append(report.Records, rec)
+	}
+	if rec, err := purgeBatchedControl(ctx, db, "delivery_v2_events", logCutoff, batchSize,
+		`DELETE FROM delivery_v2_events t WHERE seq IN (
+  SELECT e.seq FROM delivery_v2_events e JOIN delivery_v2_projects p ON p.id=e.project_id
+  WHERE p.status IN ('accepted','abandoned') AND p.finished_at IS NOT NULL AND p.finished_at < $1
+  ORDER BY e.seq ASC
+  LIMIT $2 FOR UPDATE OF e SKIP LOCKED
+) RETURNING row_to_json(t)::text`); err != nil {
+		errs = append(errs, fmt.Errorf("交付工程事件清理: %w", err))
+	} else if rec.Rows > 0 {
+		report.Records = append(report.Records, rec)
+	}
+
 	// 4. Control-plane in-app notifications.
 	notifCutoff := now.AddDate(0, 0, -policy.NotificationDays)
 	if rec, err := purgeBatchedControl(ctx, db, "approval_notifications", notifCutoff, batchSize,

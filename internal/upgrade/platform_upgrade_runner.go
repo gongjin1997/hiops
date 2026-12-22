@@ -9,6 +9,9 @@ import (
 	"hiops/internal/store"
 )
 
+// ErrPreviousRestored is emitted only after the previous server passes readiness again.
+var ErrPreviousRestored = errors.New("新进程未就绪，已恢复上一发行")
+
 type PlatformUpgradeInstaller func(context.Context, Release) error
 
 type queuedPlatformUpgrade struct {
@@ -55,6 +58,9 @@ func RunQueuedPlatformUpgrade(ctx context.Context, db *sql.DB, install PlatformU
 	if !resumed {
 		if err = install(ctx, job.Release); err != nil {
 			status, message = "fail", "本地安装失败，需检查安装执行器日志"
+			if errors.Is(err, ErrPreviousRestored) {
+				message = ErrPreviousRestored.Error()
+			}
 		}
 	}
 	save, cancel := context.WithTimeout(context.WithoutCancel(ctx), 12*time.Second)

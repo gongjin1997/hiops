@@ -258,7 +258,7 @@ func TestEnvironmentOpenAPIContractsAndTitlesG01(t *testing.T) {
 
 	// 4. Exhaustively verify EVERY route registered by environment.Service (including dbconn & filestore)
 	// has a Chinese summary and every write route passes ValidateDomainWriteContracts unless explicitly non-JSON/bodyless.
-	localRoutes := httpx.NewRouteRegistry("", nil)
+	localRoutes := httpx.NewRouteRegistry(nil)
 	localEnv := &environment.Service{Routes: localRoutes}
 	localMux := http.NewServeMux()
 	localEnv.RegisterEnvironment(localMux)
@@ -376,11 +376,11 @@ func TestEnvironmentHandlerDecodeAndValidationG05(t *testing.T) {
 	}
 	defer db.Close()
 
-	iamSvc, err := iam.NewService(db, false, "", "", func() string { return "main" }, func() string { return "app" })
+	iamSvc, err := iam.NewService(db, false, func() string { return "main" })
 	if err != nil {
 		t.Fatalf("new iam service: %v", err)
 	}
-	routes := httpx.NewRouteRegistry("", nil)
+	routes := httpx.NewRouteRegistry(nil)
 	envSvc := &environment.Service{
 		DB:            db,
 		RootDB:        db,

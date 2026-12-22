@@ -71,10 +71,11 @@ export function itemBody(input: Input, original?: Draft): ConfigItemInput {
 }
 
 // 公共写函数会对迟到的 401 立即跳转。此处先由提交者核对环境和主体，再处理本次会话失效。
-export function writeItem(env: string, id: string | undefined, body: ConfigItemInput) {
+export function writeItem(env: string, id: string | undefined, body: ConfigItemInput, revision?: number, signal?: AbortSignal) {
   const url = envApi(env, "/config-center/items");
   // #197 的可选状态检查先于正文解析，创建与编辑都不接受仅受理的回执。
-  const options: RequestOptions = { skipAuthRedirect: true, expectedStatus: id ? 200 : 201 };
+  const options: RequestOptions = { signal, skipAuthRedirect: true, expectedStatus: id ? 200 : 201 };
+  if (id && revision !== undefined) options.ifMatch = `"${revision}"`;
   return id
     ? api.put<ConfigItemWriteResponse>(url + "/" + enc(id), body, options)
     : api.post<ConfigItemWriteResponse>(url, body, options);
@@ -85,7 +86,7 @@ export async function readItem(env: string, id: string, signal?: AbortSignal) {
   const row = result.items.find((item) => item?.id === id);
   if (!row) return null;
   // 编辑查询缓存中仅保留表单投影，敏感项不保存原值。
-  return { draft: initialItem(row), updatedAt: text(row.updatedAt) };
+  return { draft: initialItem(row), version: row.revision ?? text(row.updatedAt) };
 }
 
 export function fieldFeedback(error: unknown, sensitive: boolean) {

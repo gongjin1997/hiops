@@ -14,7 +14,7 @@ import (
 func (s Service) RegisterConfigQueries(mux *http.ServeMux, access func(http.Handler) http.Handler) {
 	mux.Handle("POST "+contract.DeployPrefix+"/queryConfigs", access(s.Handle(s.queryDeploymentConfigs)))
 	mux.Handle("POST "+contract.DeployPrefix+"/queryGroup", access(s.Handle(s.queryDeploymentConfigGroups)))
-	mux.Handle("POST "+contract.StackPrefix+"/querAppConfig", access(s.Handle(s.queryStackConfigs)))
+	mux.Handle("POST "+contract.StackPrefix+"/queryAppConfig", access(s.Handle(s.queryStackConfigs)))
 }
 
 func (s Service) queryDeploymentConfigs(r *http.Request, in contract.Document) (contract.Reply, error) {

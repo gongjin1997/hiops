@@ -502,8 +502,14 @@ func (s Service) deleteComponentTemplate(r *http.Request, _ contract.Document) (
 	}
 	defer tx.Rollback()
 
+	// D61: the legacy delete keeps the row under the deleted family as well.
+	mark, err := contract.DeletedMark(r.Header.Get("userid"), time.Now())
+	if err != nil {
+		return contract.Reply{}, err
+	}
 	res, err := tx.ExecContext(r.Context(),
-		`DELETE FROM deploy_templates WHERE family=$1 AND id=$2 AND NOT (payload ? 'steps')`, componentTemplateFamily, id)
+		`UPDATE deploy_templates SET family=$3, payload=payload||$4::jsonb WHERE family=$1 AND id=$2 AND NOT (payload ? 'steps')`,
+		componentTemplateFamily, id, contract.DeletedComponentTemplateFamily, string(mark))
 	if err != nil {
 		return contract.Reply{}, err
 	}

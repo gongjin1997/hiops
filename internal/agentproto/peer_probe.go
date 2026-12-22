@@ -2,8 +2,8 @@ package agentproto
 
 import "regexp"
 
-const PeerProbeClaimPath = "/agent/v1/peer-probes/claim"
-const PeerProbeResultPath = "/agent/v1/peer-probes/result/"
+const PeerProbeClaimPath = APIPrefix + "/peer-probes/claim"
+const PeerProbeResultPath = APIPrefix + "/peer-probes/result/"
 
 type PeerProbeWork struct {
 	ID         string `json:"id"`

@@ -20,6 +20,9 @@ import (
 	"hiops/internal/httpx"
 
 	"hiops/internal/delivery/wire"
+	"hiops/internal/deploy/api/sqlfiles"
+	"hiops/internal/deploy/contract"
+	"hiops/internal/execution"
 	"hiops/internal/iam/ldap"
 	iampassword "hiops/internal/iam/password"
 	"hiops/internal/keyring"
@@ -32,6 +35,7 @@ import (
 	"hiops/internal/retention"
 	"hiops/internal/software"
 	"hiops/internal/store"
+	"hiops/internal/testkit/sampleproduct"
 	"hiops/internal/web"
 	"io"
 	"mime/multipart"
@@ -279,7 +283,7 @@ func TestOutboundPolicyFailClosedOnDBReadFailureAndAPICallDNSRebinding(t *testin
 		t.Fatal(err)
 	}
 	var deployOut portalInput
-	identityRequest(t, h, http.MethodPost, httpx.LegacyPrefix+"/opsAppDeploy/api/deploy/deployApp", portalInput{
+	identityRequest(t, historicalHandler(t, s), http.MethodPost, httpx.LegacyPrefix+"/opsAppDeploy/api/deploy/deployApp", portalInput{
 		"jobName": "rebind-job", "amId": "model-rebind-api", "regions": "global", "timeOut": "60",
 	}, admin, http.StatusOK, &deployOut)
 	if deployOut["code"] != "200" {
@@ -402,9 +406,9 @@ func TestCanonicalRoutePrefixesAndLegacyAgentCompatibility(t *testing.T) {
 		if rec.Header().Get("Cache-Control") != "no-store" {
 			t.Fatalf("GET %s: Cache-Control=%q want=no-store", p, rec.Header().Get("Cache-Control"))
 		}
-		// Legacy /api/v1 alias must keep serving identically during transition.
+		// Retired aliases must not fall through to an active API or page.
 		alias := legacyAPIV1Prefix + strings.TrimPrefix(p, apiV1Prefix)
-		identityRequest(t, h, http.MethodGet, alias, nil, cookie, http.StatusOK, nil)
+		identityRequest(t, h, http.MethodGet, alias, nil, cookie, http.StatusNotFound, nil)
 	}
 
 	// Unknown /api/ and /agent/ paths must return JSON 404 with no-store.
@@ -416,7 +420,7 @@ func TestCanonicalRoutePrefixesAndLegacyAgentCompatibility(t *testing.T) {
 		}
 	}
 
-	// 3. Register a node via /api/v1 and verify BOTH /agent/v1/... and legacy node aliases work.
+	// 3. Register a node via /api/v1 and verify canonical and retired aliases separately.
 	var created struct {
 		ID    string `json:"id"`
 		Token string `json:"token"`
@@ -442,7 +446,7 @@ func TestCanonicalRoutePrefixesAndLegacyAgentCompatibility(t *testing.T) {
 		return rec
 	}
 
-	// Every polling endpoint must succeed on both canonical /agent/v1/... and legacy prefix.
+	// The canonical polling endpoints continue to serve agents.
 	agentPollCases := []struct {
 		suffix string
 		body   string
@@ -454,10 +458,16 @@ func TestCanonicalRoutePrefixesAndLegacyAgentCompatibility(t *testing.T) {
 		{"/installed-services/claim", ""},
 		{"/peer-probes/claim", ""},
 	}
+	wantStatus := func(prefix string) int {
+		if prefix == legacyAgentPrefix {
+			return http.StatusNotFound
+		}
+		return http.StatusOK
+	}
 	for _, tc := range agentPollCases {
 		for _, prefix := range []string{agentAPIPrefix, legacyAgentPrefix} {
 			rec := callAgent(http.MethodPost, prefix+tc.suffix, tc.body)
-			if rec.Code != http.StatusOK {
+			if rec.Code != wantStatus(prefix) {
 				t.Fatalf("POST %s%s: status=%d body=%s", prefix, tc.suffix, rec.Code, rec.Body.String())
 			}
 			if rec.Header().Get("Cache-Control") != "no-store" {
@@ -466,16 +476,16 @@ func TestCanonicalRoutePrefixesAndLegacyAgentCompatibility(t *testing.T) {
 		}
 	}
 
-	// Verify inventory submission on both canonical and legacy node paths.
+	// The canonical inventory route is the only active one.
 	invBody := `{"hostname":"prefix-node-01","os":"linux","arch":"amd64","cpuCount":2}`
 	for _, prefix := range []string{agentAPIPrefix, legacyAgentPrefix} {
 		rec := callAgent(http.MethodPost, prefix+"/inventory", invBody)
-		if rec.Code != http.StatusOK {
+		if rec.Code != wantStatus(prefix) {
 			t.Fatalf("POST %s/inventory: status=%d body=%s", prefix, rec.Code, rec.Body.String())
 		}
 	}
 
-	// Verify enrollment and task routes are bound (not generic 404) on both canonical and legacy paths.
+	// Verify enrollment and task routes are bound (not generic 404) only on canonical paths.
 	boundChecks := []struct {
 		method string
 		suffix string
@@ -496,7 +506,11 @@ func TestCanonicalRoutePrefixesAndLegacyAgentCompatibility(t *testing.T) {
 	for _, tc := range boundChecks {
 		for _, prefix := range []string{agentAPIPrefix, legacyAgentPrefix} {
 			rec := callAgent(tc.method, prefix+tc.suffix, `{}`)
-			if rec.Code == http.StatusNotFound && strings.Contains(rec.Body.String(), "接口不存在") {
+			if prefix == legacyAgentPrefix {
+				if rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), "接口不存在") {
+					t.Fatalf("retired route %s %s: %d %s", tc.method, tc.suffix, rec.Code, rec.Body)
+				}
+			} else if rec.Code == http.StatusNotFound && strings.Contains(rec.Body.String(), "接口不存在") {
 				t.Fatalf("%s %s%s fell through to 404 fallback", tc.method, prefix, tc.suffix)
 			}
 		}
@@ -739,12 +753,15 @@ func TestNativeEnvironmentOperationAliases(t *testing.T) {
 		{"POST", "/nodes/node/provision"},
 		{"PUT", "/nodes/node/peer-permits"},
 		{"DELETE", "/nodes/node/peer-permits"},
+		{"POST", "/nodes/node/peer-probes"},
 	}
 	readOperations := []struct{ method, path string }{
 		{"GET", "/node-lifecycle/request"},
+		{"GET", "/nodes/node/lifecycle"},
 		{"GET", "/nodes/node/managed-files"},
 		{"GET", "/nodes/node/provision/request"},
 		{"GET", "/peer-probes/request"},
+		{"GET", "/nodes/node/peer-permits"},
 	}
 	retiredOperations := []struct{ method, path string }{
 		{"GET", "/operation-risk"}, {"POST", "/operation-risk"},
@@ -752,6 +769,17 @@ func TestNativeEnvironmentOperationAliases(t *testing.T) {
 	}
 	for _, scope := range []string{"environments", "projects"} {
 		prefix := testNativeAPI + "/" + scope + "/"
+		if scope == "projects" {
+			for _, ops := range [][]struct{ method, path string }{writeOperations, readOperations, retiredOperations} {
+				for _, op := range ops {
+					for _, cookie := range []*http.Cookie{nil, viewer, admin} {
+						identityRequest(t, h, op.method, prefix+"main"+op.path, nil, cookie, 404, nil)
+						identityRequest(t, h, op.method, prefix+other+op.path, nil, cookie, 404, nil)
+					}
+				}
+			}
+			continue
+		}
 		for _, op := range writeOperations {
 			identityRequest(t, h, op.method, prefix+"main"+op.path, nil, nil, 401, nil)
 			identityRequest(t, h, op.method, prefix+"main"+op.path, nil, viewer, 403, nil)
@@ -769,13 +797,118 @@ func TestNativeEnvironmentOperationAliases(t *testing.T) {
 			identityRequest(t, h, op.method, prefix+"main"+op.path, nil, admin, 404, nil)
 		}
 	}
-	// Verify active environment alias parity between /environments/{id} and /projects/{id}.
-	var envServices, projServices catalogItems[installedService]
+	// Both permitted roles see the same service list on the canonical path.
+	var envServices, visible catalogItems[installedService]
 	identityRequest(t, h, "GET", testNativeAPI+"/environments/main/host-services", nil, admin, 200, &envServices)
-	identityRequest(t, h, "GET", testNativeAPI+"/projects/main/host-services", nil, admin, 200, &projServices)
-	if len(envServices.Items) != len(projServices.Items) {
-		t.Fatalf("environment and legacy project aliases diverged: env=%d proj=%d", len(envServices.Items), len(projServices.Items))
+	identityRequest(t, h, "GET", testNativeAPI+"/environments/main/host-services", nil, viewer, 200, &visible)
+	identityRequest(t, h, "GET", testNativeAPI+"/projects/main/host-services", nil, admin, 404, nil)
+	if len(envServices.Items) != len(visible.Items) {
+		t.Fatalf("host-services admin=%d viewer=%d", len(envServices.Items), len(visible.Items))
 	}
+}
+
+// The standard cluster fixture mounts a kit directory. Leave the environment's
+// native store enabled here so the upload, import and SQL picker share real rows.
+func TestSystemDeliveryImportAndDispatchPostgres(t *testing.T) {
+	s, handler := previousProjection(t, Options{})
+	server := httptest.NewServer(handler)
+	t.Cleanup(server.Close)
+	admin := loginProjectionUser(t, handler, "admin")
+	env := createProjectionEnvironment(t, handler, admin, "交付文件验收")
+	h := &sampleproduct.ClusterHarness{T: t, DB: s.DB, Server: s, HTTP: server, AdminCookie: admin,
+		EnvID: env, AgentBinary: sampleproduct.BuildAgentBinary(t)}
+	h.API("POST", "/api/v1/session/environment", map[string]string{"environmentId": env}, 200, nil)
+	appID := h.EnvServer().LegacyAppID()
+	library := "/api/v1/system/environments/" + env + "/delivery-files/content?key="
+	business := "/api/v1/environments/" + env
+	file := func(key, raw, match string) ([]byte, string) {
+		t.Helper()
+		path := library + url.QueryEscape(key)
+		req, err := http.NewRequestWithContext(t.Context(), "PUT", server.URL+path, bytes.NewBufferString(raw))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.AddCookie(admin)
+		req.Header.Set("Content-Type", "application/octet-stream")
+		if match == "" {
+			req.Header.Set("If-None-Match", "*")
+		} else {
+			req.Header.Set("If-Match", match)
+		}
+		resp, err := server.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != 204 {
+			t.Fatalf("upload status %d", resp.StatusCode)
+		}
+		read := h.DoRaw("GET", path, nil, nil)
+		defer read.Body.Close()
+		data, err := io.ReadAll(read.Body)
+		sum := fmt.Sprintf("%x", sha256.Sum256([]byte(raw)))
+		if err != nil || read.StatusCode != 200 || string(data) != raw || read.Header.Get("ETag") != `"`+sum+`"` {
+			t.Fatalf("file %s did not round trip", key)
+		}
+		return data, sum
+	}
+	key := appID + "/sample.json"
+	file(key, `{"amId":"p615-check","amName":"隔离模板","amType":"app","amVersion":"1","steps":[{"stepType":"startStep","stepName":"开始"}]}`, "")
+	var imported struct{ Code string }
+	h.API("POST", contract.FilePrefix+"/upLoadAppModel/json", map[string]string{"bucket": "delivery", "jsonPath": key}, 200, &imported)
+	var count int
+	if imported.Code != "200" {
+		t.Fatalf("import code %s", imported.Code)
+	}
+	if err := h.EnvDB().QueryRowContext(t.Context(), `SELECT count(*) FROM deploy_templates WHERE payload->>'amName'='隔离模板' AND payload->>'appId'=$1`, appID).Scan(&count); err != nil || count != 1 {
+		t.Fatalf("imported templates %d, error %v", count, err)
+	}
+	const sqlKey = "sample/review.sql"
+	selectSQL := func(sum string) string {
+		t.Helper()
+		var page sqlfiles.SQLFileCandidates
+		h.API("GET", business+"/deploy/sql-files/candidates", nil, 200, &page)
+		if len(page.Items) != 1 || page.Items[0].Path != sqlKey || page.Items[0].SHA256 != sum {
+			t.Fatal("SQL selector returned stale or unrelated data")
+		}
+		return page.Items[0].SQLFile
+	}
+	_, first := file(sqlKey, "-- 第一版\n", "")
+	ref := selectSQL(first)
+	data, latest := file(sqlKey, "-- 第二版，分发后只校验文件\n", `"`+first+`"`)
+	if first == latest || selectSQL(latest) != ref || ref != "s3://delivery/"+sqlKey {
+		t.Fatal("logical reference or replacement digest mismatch")
+	}
+
+	// Send the verified download through the existing text dispatch API. No SQL
+	// runs, and the real test agent maps its exchange prefix into t.TempDir().
+	h.StartRealAgents(1)
+	var run execution.Run
+	h.API("POST", business+"/ops/file-dispatch", map[string]any{
+		"hosts": h.AgentNames(), "path": "/opt/hiops/files/review.sql", "content": string(data), "mode": 0600,
+	}, 202, &run)
+	service := s.ExecutionService()
+	deadline := time.Now().Add(25 * time.Second)
+	for time.Now().Before(deadline) {
+		_, _ = service.AdvanceRun(t.Context(), run.ID)
+		result, err := service.GetRun(t.Context(), env, run.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if execution.IsTerminalStatus(result.Status) {
+			if result.Status != execution.StatusSucceeded {
+				t.Fatalf("file dispatch status %s", result.Status)
+			}
+			agent := h.Agents[0]
+			got, err := os.ReadFile(filepath.Join(agent.ExchangeDir, appID, agent.Environment, "review.sql"))
+			if err != nil || !bytes.Equal(got, data) {
+				t.Fatal("agent did not receive the selected bytes")
+			}
+			return
+		}
+		time.Sleep(150 * time.Millisecond)
+	}
+	t.Fatal("file dispatch did not finish")
 }
 
 // --- from delivery_files_test.go ---
@@ -785,7 +918,7 @@ func TestEnvironmentDeliveryFilesPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	handler := s.Handler(nil)
+	handler := historicalHandler(t, s)
 	admin := loginProjectionUser(t, handler, "admin")
 	adminAdd := func(name string) string {
 		t.Helper()
@@ -877,6 +1010,14 @@ func TestEnvironmentDeliveryFilesPostgres(t *testing.T) {
 	for _, prefix := range []string{"", httpx.LegacyPrefix} {
 		base := prefix + strings.TrimPrefix(firstPath, httpx.LegacyPrefix)
 		for _, session := range []*http.Cookie{operator, viewer} {
+			if prefix != "" {
+				expect("GET", base, session, nil, "", "", 404)
+				target := item(base, key)
+				expect("GET", target, session, nil, "", "", 404)
+				expect("PUT", target, session, initial, firstVersion, "", 404)
+				expect("DELETE", target, session, nil, firstVersion, "", 404)
+				continue
+			}
 			raw, _ := expect("GET", base, session, nil, "", "", 200)
 			if err := json.Unmarshal(raw, &directory); err != nil || directory.CanWrite {
 				t.Fatalf("unexpected write access %s (%v)", raw, err)
@@ -1053,10 +1194,20 @@ func TestInstalledBinaryHistoryAndPublishedPage(t *testing.T) {
 	if e = s.UpgradeService().RecordInstallDigest(ctx, actual); e != nil {
 		t.Fatal(e)
 	}
+	// Compare the historical page projection with the current list and detail.
+	const upgrades = "/api/v1/system/upgrades"
+	var current portalInput
+	identityRequest(t, h, "GET", upgrades, nil, viewer, 403, nil)
+	identityRequest(t, h, "GET", upgrades, nil, admin, 200, &current)
+	history := current["history"].([]any)
+	if len(history) != 3 || history[0].(map[string]any)["binaryDigest"] != actual || history[1].(map[string]any)["binaryDigest"] != other {
+		t.Fatal("current installation ordering")
+	}
+	previous := historicalHandler(t, s)
 	get := func(method, path string, cookie *http.Cookie, status int) portalInput {
 		t.Helper()
 		var out portalInput
-		identityRequest(t, h, method, installationAPI+path, nil, cookie, status, &out)
+		identityRequest(t, previous, method, installationAPI+path, nil, cookie, status, &out)
 		return out
 	}
 	res := get("GET", "/updateLog?pageNum=1&pageSize=2", admin, 200)
@@ -1074,15 +1225,30 @@ func TestInstalledBinaryHistoryAndPublishedPage(t *testing.T) {
 	if v := get("GET", "/projectLog/"+id, admin, 200)["data"].(map[string]any); len(v["logs"].([]any)) != 1 || !strings.Contains(v["logs"].([]any)[0].(map[string]any)["logText"].(string), other) {
 		t.Fatal(v)
 	}
-	for _, path := range []string{"/serviceList", "/getDeoloyServiceList/" + id} {
+	for _, path := range []string{"/serviceList", "/getDeployServiceList/" + id} {
 		list := get("GET", path, admin, 200)["data"].([]any)
 		if len(list) != 1 || list[0].(map[string]any)["healthyUrl"] != "/readyz" {
 			t.Fatal(list)
 		}
 	}
+	if id != history[1].(map[string]any)["id"] {
+		t.Fatal("installation ID changed")
+	}
+	var detail, deleted portalInput
+	identityRequest(t, h, "GET", upgrades+"/"+id, nil, admin, 200, &detail)
+	if logs := detail["logs"].([]any); len(logs) != 1 || !strings.Contains(logs[0].(map[string]any)["logText"].(string), other) {
+		t.Fatal("installation log did not preserve digest")
+	}
 	get("DELETE", "/clear/"+id, viewer, 403)
-	if out := get("DELETE", "/clear/"+id, admin, 200); out["code"] != "200" {
-		t.Fatal(out)
+	identityRequest(t, h, "DELETE", upgrades+"/"+id, nil, viewer, 403, nil)
+	identityRequest(t, h, "DELETE", upgrades+"/"+id, nil, admin, 200, &deleted)
+	if deleted["deleted"] != true || deleted["id"] != id {
+		t.Fatal("wrong installation was hidden")
+	}
+	identityRequest(t, h, "GET", upgrades+"/"+id, nil, admin, 404, nil)
+	identityRequest(t, h, "GET", upgrades, nil, admin, 200, &current)
+	if len(current["history"].([]any)) != 2 {
+		t.Fatal("hidden record in current list")
 	}
 	if out := get("GET", "/projectLog/"+id, admin, 200); out["code"] == "200" {
 		t.Fatal(out)
@@ -1537,7 +1703,7 @@ VALUES('store-legacy-v2','legacy-store','https://s3.example.internal','\x01'::by
 	req.Header.Set("chunkindex", "0")
 	req.AddCookie(admin)
 	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, req)
+	historicalHandler(t, srv).ServeHTTP(rec, req)
 	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"200"`) {
 		t.Fatalf("staged chunk upload failed: code=%d body=%s", rec.Code, rec.Body.String())
 	}
@@ -1612,7 +1778,7 @@ func TestIssue24PlatformOnlyRegisteredOutboundAndCredentialReentryPostgres(t *te
 	caPool := x509.NewCertPool()
 	caPool.AddCert(gwTLS.Certificate())
 
-	s, h := projectionServer(t, Options{
+	s, h := previousProjection(t, Options{
 		Delivery:           wire.Options{CredentialKey: strings.Repeat("6f", 32)},
 		GatewayUpstreamTLS: &tls.Config{RootCAs: caPool, MinVersion: tls.VersionTLS12},
 	})
@@ -2134,7 +2300,7 @@ func TestSiteSettingsBootstrapG06Postgres(t *testing.T) {
 // - creating a new environment seeds its asset catalog in the same transaction;
 // - POST .../cmdb/api/init is idempotent and creates no duplicate records.
 func TestNewEnvironmentSeedsAssetCatalogK01Postgres(t *testing.T) {
-	_, h := projectionServer(t, Options{})
+	_, h := previousProjection(t, Options{})
 	admin := loginProjectionUser(t, h, "admin")
 
 	type modelList struct {
@@ -2223,5 +2389,147 @@ func TestUploadContractsUseActualWireFormat(t *testing.T) {
 		if schema["type"] != "string" || schema["format"] != "binary" {
 			t.Errorf("%s 文件应为二进制 %v", tc.path, schema)
 		}
+	}
+}
+
+// D-02: the parameter page reads the whole list; more than the old 500-row cap
+// comes back in full and the response says it was not cut.
+func TestDeliveryGlobalParamsListBeyondOldCapPostgres(t *testing.T) {
+	s, h := projectionServer(t, Options{})
+	admin := loginProjectionUser(t, h, "admin")
+	mainDB := mainEnvDB(t, s)
+	if _, err := mainDB.Exec(`INSERT INTO delivery_parameter_versions(id,key_name,key_value,parameter_type,version_tag,appid,version_time)
+SELECT 'd02-'||g, 'KEY_'||lpad(g::text,4,'0'), 'v', 'global', 'last', 'main', 1 FROM generate_series(1,620) g`); err != nil {
+		t.Fatal(err)
+	}
+	var out struct {
+		Items     []map[string]any `json:"items"`
+		Total     int              `json:"total"`
+		Truncated bool             `json:"truncated"`
+	}
+	identityRequest(t, h, "GET", "/api/v1/environments/main/delivery/params/global", nil, admin, http.StatusOK, &out)
+	if len(out.Items) < 620 || out.Total != len(out.Items) || out.Truncated {
+		t.Fatalf("list cut at %d (total %d, truncated %v), want all 620 rows", len(out.Items), out.Total, out.Truncated)
+	}
+}
+
+// F-12/P-15: event logs of kernel runs and finished delivery projects older than
+// the execution-log window are purged; the runs, projects and newer events stay.
+func TestRetentionPurgesOldExecutionAndDeliveryEventsPostgres(t *testing.T) {
+	s, _ := projectionServer(t, Options{})
+	db := s.DB
+	old := time.Now().UTC().AddDate(0, 0, -200)
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := db.Exec(q, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`INSERT INTO exec_runs(id, env_id, kind, status, started_at, finished_at) VALUES
+ ('f12-old','main','ops.command','succeeded',$1,$1), ('f12-new','main','ops.command','succeeded',now(),now()),
+ ('f12-live','main','ops.command','running',$1,NULL)`, old)
+	exec(`INSERT INTO exec_events(run_id, env_id, event_type) VALUES
+ ('f12-old','main','run.started'), ('f12-old','main','run.finished'), ('f12-new','main','run.started'), ('f12-live','main','run.started')`)
+	exec(`INSERT INTO delivery_v2_projects(id, env_id, name, product, scenario, status, finished_at) VALUES
+ ('f12-done','main','f12 done','sample-erp','deploy','accepted',$1), ('f12-open','main','f12 open','sample-erp','deploy','planned',NULL)`, old)
+	exec(`INSERT INTO delivery_v2_events(project_id, env_id, event_type) VALUES
+ ('f12-done','main','project.accepted'), ('f12-open','main','plan.generated')`)
+	if _, err := s.RunRetentionPurgeOnce(t.Context(), time.Now(), 50); err != nil {
+		t.Fatal(err)
+	}
+	count := func(q string) int {
+		var n int
+		if err := db.QueryRow(q).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if n := count(`SELECT count(*) FROM exec_events WHERE run_id='f12-old'`); n != 0 {
+		t.Fatalf("old run kept %d events", n)
+	}
+	if n := count(`SELECT count(*) FROM exec_events WHERE run_id IN ('f12-new','f12-live')`); n != 2 {
+		t.Fatalf("newer or unfinished run lost events: %d left", n)
+	}
+	if n := count(`SELECT count(*) FROM delivery_v2_events WHERE project_id='f12-done'`); n != 0 {
+		t.Fatalf("finished project kept %d events", n)
+	}
+	if n := count(`SELECT count(*) FROM delivery_v2_events WHERE project_id='f12-open'`); n != 1 {
+		t.Fatalf("open project lost events")
+	}
+	if n := count(`SELECT count(*) FROM exec_runs WHERE id LIKE 'f12-%'`) + count(`SELECT count(*) FROM delivery_v2_projects WHERE id LIKE 'f12-%'`); n != 5 {
+		t.Fatalf("runs or projects were removed: %d left", n)
+	}
+}
+
+// Verify canonical handlers, rejected HTTP aliases, and preserved historical rows together.
+func TestRetiredHTTPEntrypointsPostgres(t *testing.T) {
+	db := environmentTestDB(t)
+	const password = "p801-local-fixture-only"
+	s, err := New(t.Context(), db, Options{AdminPassword: password})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { closeProjectionScopes(s) })
+	h := s.Handler(web.Handler())
+	login := identityRequest(t, h, "POST", "/api/v1/login", map[string]string{"username": "admin", "password": password}, nil, 200, nil)
+	var session *http.Cookie
+	for _, c := range login.Result().Cookies() {
+		if c.Name == httpx.SessionCookieName {
+			session = c
+		}
+	}
+	if session == nil {
+		t.Fatal("missing test session")
+	}
+	for _, path := range []string{"/console", "/api/v1/me", "/api/v1/environments", "/api/v1/environments/main/nodes", "/api/v1/environments/main/delivery/projects", "/api/v1/system/upgrades"} {
+		identityRequest(t, h, "GET", path, nil, session, 200, nil)
+	}
+
+	var node struct{ ID, Token string }
+	identityRequest(t, h, "POST", "/api/v1/environments/main/nodes", map[string]string{
+		"name": "retire-test", "environment": "development", "address": "192.0.2.10",
+	}, session, 201, &node)
+	for _, suffix := range []string{"/claim", "/heartbeat", "/operations/claim", "/provision/claim", "/lifecycle/claim", "/installed-services/claim", "/peer-probes/claim"} {
+		for _, prefix := range []string{agentAPIPrefix, legacyAgentPrefix} {
+			req := httptest.NewRequest("POST", prefix+suffix, nil)
+			req.Header.Set("X-Node-ID", node.ID)
+			req.Header.Set("Authorization", "Bearer "+node.Token)
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			if (prefix == agentAPIPrefix && rec.Code/100 != 2) || (prefix == legacyAgentPrefix && rec.Code != 404) {
+				t.Errorf("%s%s returned %d", prefix, suffix, rec.Code)
+			}
+		}
+	}
+	envDB := mainEnvDB(t, s)
+	if _, err := envDB.Exec(`INSERT INTO delivery_projects(id,name,version,status) VALUES('historical','previous','1.0','sucess');
+INSERT INTO delivery_project_progresses(id,deploy_preparation,operate_history) VALUES('historical','{"saved":true}','[]')`); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"/healthy", httpx.LegacyPrefix + "/", legacyAPIV1Prefix + "/me",
+		"/api/v1/projects/main/nodes", "/api/v1/ui/header/user", "/api/v1/ui/header/apps",
+		wire.Prefix, wire.Prefix + "/progress", wire.FoundationAPI + "basicom/job/log?jobOid=historical",
+		wire.RuleModelPrefix + "pacakge/statistatus",
+		contract.GroupPrefix + "/dwnloadsFIleSlice/group/0/10",
+		httpx.LegacyPrefix + "/model/api/platform/getDeoloyServiceList/historical",
+	} {
+		identityRequest(t, h, "GET", path, nil, session, 404, nil)
+	}
+	for _, method := range []string{"PUT", "DELETE"} {
+		identityRequest(t, h, method, wire.Prefix+"?id=historical", nil, session, 404, nil)
+	}
+	for _, path := range []string{
+		wire.Prefix, wire.Prefix + "/update/stage/status",
+		wire.Prefix + "/progress/preparation", wire.Prefix + "/progress/preparation/globalparam/from",
+		wire.Prefix + "/progress/preparation/globalparam/to", wire.Prefix + "/progress/deploy", wire.Prefix + "/progress/check",
+		wire.Prefix + "/progress/history", wire.Prefix + "/progress/cancel", wire.Prefix + "/progress/success", wire.Prefix + "/progress/fail",
+		wire.FoundationAPI + "project/uploadImage", contract.StackPrefix + "/querAppConfig",
+		originalConnection, originalSaltAPI + "/login", originalSaltAPI,
+	} {
+		identityRequest(t, h, "POST", path, map[string]string{"id": "historical", "stage": "changed"}, session, 404, nil)
+	}
+	var status, progress string
+	if err := envDB.QueryRow(`SELECT p.status,r.deploy_preparation FROM delivery_projects p JOIN delivery_project_progresses r USING(id) WHERE p.id='historical'`).Scan(&status, &progress); err != nil || status != "sucess" || progress != `{"saved":true}` {
+		t.Fatalf("historical project changed: %v", err)
 	}
 }

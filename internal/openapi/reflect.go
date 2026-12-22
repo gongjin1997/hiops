@@ -27,8 +27,31 @@ func ReflectSchema(val any, schemas map[string]any) map[string]any {
 	if schemas == nil {
 		schemas = map[string]any{}
 	}
-	seen := map[reflect.Type]string{}
-	return reflectType(reflect.TypeOf(val), schemas, seen)
+	return reflectType(reflect.TypeOf(val), schemas, map[reflect.Type]string{})
+}
+
+// Reflector reflects many values into one schemas map and remembers the name
+// it gave each Go type, so a type used by several routes gets one schema
+// instead of a new package-prefixed copy per route (F-14).
+type Reflector struct {
+	schemas map[string]any
+	seen    map[reflect.Type]string
+}
+
+// NewReflector starts a Reflector that registers named types under schemas.
+func NewReflector(schemas map[string]any) *Reflector {
+	if schemas == nil {
+		schemas = map[string]any{}
+	}
+	return &Reflector{schemas: schemas, seen: map[reflect.Type]string{}}
+}
+
+// Schema converts one Go zero-value, as ReflectSchema does.
+func (r *Reflector) Schema(val any) map[string]any {
+	if val == nil {
+		return nil
+	}
+	return reflectType(reflect.TypeOf(val), r.schemas, r.seen)
 }
 
 func schemaNameForType(t reflect.Type, schemas map[string]any, seen map[reflect.Type]string) string {
@@ -102,14 +125,20 @@ func reflectType(t reflect.Type, schemas map[string]any, seen map[reflect.Type]s
 			seen[t] = name
 		}
 		props := map[string]any{}
-		var required []string
-		collectStructFields(t, props, &required, schemas, seen)
+		var required, present []string
+		collectStructFields(t, props, &required, &present, schemas, seen)
 		obj := map[string]any{
 			"type":       "object",
 			"properties": props,
 		}
 		if len(required) > 0 {
 			obj["required"] = required
+		}
+		// F-14: fields without omitempty are always in the JSON this type
+		// encodes to. The TypeScript generator makes them required where the
+		// type is only ever a response.
+		if len(present) > 0 {
+			obj[PresentFieldsKey] = present
 		}
 		if name != "" {
 			schemas[name] = obj
@@ -121,7 +150,11 @@ func reflectType(t reflect.Type, schemas map[string]any, seen map[reflect.Type]s
 	}
 }
 
-func collectStructFields(t reflect.Type, props map[string]any, required *[]string, schemas map[string]any, seen map[reflect.Type]string) {
+// PresentFieldsKey lists, in a reflected struct schema, the properties
+// encoding/json always writes (no omitempty).
+const PresentFieldsKey = "x-hiops-present"
+
+func collectStructFields(t reflect.Type, props map[string]any, required, present *[]string, schemas map[string]any, seen map[reflect.Type]string) {
 	for i := 0; i < t.NumField(); i++ {
 		f := t.Field(i)
 		if !f.IsExported() {
@@ -138,7 +171,7 @@ func collectStructFields(t reflect.Type, props map[string]any, required *[]strin
 				ft = ft.Elem()
 			}
 			if ft.Kind() == reflect.Struct && ft != timeType {
-				collectStructFields(ft, props, required, schemas, seen)
+				collectStructFields(ft, props, required, present, schemas, seen)
 				continue
 			}
 		}
@@ -151,8 +184,28 @@ func collectStructFields(t reflect.Type, props map[string]any, required *[]strin
 		for k, v := range propSchema {
 			propCopy[k] = v
 		}
+		// The ",string" option writes a number or bool as a JSON string.
+		if opts["string"] {
+			if kind, _ := propCopy["type"].(string); kind == "integer" || kind == "number" || kind == "boolean" {
+				propCopy["type"] = "string"
+				delete(propCopy, "format")
+			}
+		}
 		applyFieldTags(f, propCopy, jsonName, opts, required)
 		props[jsonName] = propCopy
+		// A nil pointer, slice or map encodes as null, so only other kinds
+		// count as always present, unless the field says the code always
+		// fills it (present:"true").
+		switch f.Type.Kind() {
+		case reflect.Pointer, reflect.Slice, reflect.Map, reflect.Interface:
+			if f.Tag.Get("present") == "true" && !opts["omitempty"] {
+				*present = append(*present, jsonName)
+			}
+		default:
+			if !opts["omitempty"] && !opts["omitzero"] {
+				*present = append(*present, jsonName)
+			}
+		}
 	}
 }
 

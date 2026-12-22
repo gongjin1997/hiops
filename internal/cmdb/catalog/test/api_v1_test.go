@@ -88,23 +88,13 @@ func TestCMDBAssetsV1ModelsTopologyProcessesDynamicGroupsAndAccountsP507Postgres
 		t.Fatalf("expected dynamic group preview to match host ledger entry %s (%d): %s", h.Agents[0].Name, resp.StatusCode, rawDG)
 	}
 
-	// 5. System accounts CRUD: credential is encrypted & writeOnly (never returned in POST or GET!).
-	const secretPass = "CmdbSysAcctSecret!998"
-	respAcct := h.DoRaw(http.MethodPost, fmt.Sprintf("/api/v1/environments/%s/cmdb/system-accounts", envID), map[string]any{
-		"username": "ops-deploy",
-		"authType": "password",
-		"password": secretPass,
-	}, nil)
-	rawAcct, _ := io.ReadAll(respAcct.Body)
-	_ = respAcct.Body.Close()
-	if respAcct.StatusCode != http.StatusCreated || strings.Contains(string(rawAcct), secretPass) || !strings.Contains(string(rawAcct), `"hasCredential":true`) {
-		t.Fatalf("unexpected system account create response (%d): %s", respAcct.StatusCode, rawAcct)
-	}
-	respAcctList := h.DoRaw(http.MethodGet, fmt.Sprintf("/api/v1/environments/%s/cmdb/system-accounts", envID), nil, nil)
-	rawAcctList, _ := io.ReadAll(respAcctList.Body)
-	_ = respAcctList.Body.Close()
-	if respAcctList.StatusCode != http.StatusOK || strings.Contains(string(rawAcctList), secretPass) {
-		t.Fatalf("system account GET leaked secret or failed (%d): %s", respAcctList.StatusCode, rawAcctList)
+	// 5. 资产系统账号接口已删除（和“运维作业 › 执行账号”重复）：原地址不再提供。
+	for _, method := range []string{http.MethodGet, http.MethodPost} {
+		gone := h.DoRaw(method, fmt.Sprintf("/api/v1/environments/%s/cmdb/system-accounts", envID), map[string]any{"username": "ops-deploy"}, nil)
+		_ = gone.Body.Close()
+		if gone.StatusCode != http.StatusNotFound && gone.StatusCode != http.StatusMethodNotAllowed {
+			t.Fatalf("%s system-accounts should be gone, got %d", method, gone.StatusCode)
+		}
 	}
 
 	// 6. Verify existing hosts & region-rules endpoints respond cleanly and writes produced env audit records.
@@ -112,7 +102,7 @@ func TestCMDBAssetsV1ModelsTopologyProcessesDynamicGroupsAndAccountsP507Postgres
 	h.API(http.MethodGet, fmt.Sprintf("/api/v1/environments/%s/region-rules", envID), nil, http.StatusOK, nil)
 
 	var auditCnt int
-	if err := h.DB.QueryRow(`SELECT count(*) FROM audit_env_events WHERE project_id=$1 AND resource_type='cmdb'`, envID).Scan(&auditCnt); err != nil || auditCnt < 5 {
-		t.Fatalf("expected >=5 cmdb audit events, got %d err=%v", auditCnt, err)
+	if err := h.DB.QueryRow(`SELECT count(*) FROM audit_env_events WHERE project_id=$1 AND resource_type='cmdb'`, envID).Scan(&auditCnt); err != nil || auditCnt < 4 {
+		t.Fatalf("expected >=4 cmdb audit events, got %d err=%v", auditCnt, err)
 	}
 }

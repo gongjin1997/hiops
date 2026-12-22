@@ -489,8 +489,26 @@ func queryPageValidated(ctx context.Context, envDB *sql.DB, req PageQuery, cur p
 	}
 
 	items := make([]map[string]any, 0, len(scanned))
-	for _, r := range scanned {
+	lookupKeys := make([]nodeLookupKey, 0, len(scanned))
+	for i, r := range scanned {
+		idKeys, matchVals := extractNodeKeys(r.id, r.doc)
+		lookupKeys = append(lookupKeys, nodeLookupKey{
+			Idx:       i,
+			ID:        r.id,
+			IDKeys:    idKeys,
+			MatchVals: matchVals,
+		})
 		items = append(items, r.doc)
+	}
+	refCounts, err := batchCountReferences(ctx, envDB, nil, req.EnvID, req.AppID, lookupKeys)
+	if err != nil {
+		return PageResponse{}, err
+	}
+	for i, c := range refCounts {
+		items[i]["childCount"] = c.Children
+		items[i]["hostCount"] = c.Hosts
+		items[i]["ruleCount"] = c.Rules
+		items[i]["referenceCount"] = c.TotalRefs()
 	}
 	return PageResponse{
 		Items:      items,

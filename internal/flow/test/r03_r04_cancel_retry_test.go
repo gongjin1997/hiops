@@ -1,0 +1,151 @@
+package flow_test
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"io"
+	"net/http"
+	"testing"
+
+	"hiops/internal/store"
+	"hiops/internal/testkit/sampleproduct"
+)
+
+// R-03: cancelling a workflow cancels the release its deploy step has in flight.
+// R-04: retrying a workflow re-sends only the nodes that failed.
+func TestFlowCancelStopsReleaseAndRetryOnlyFailedNodesPostgres(t *testing.T) {
+	ctx := context.Background()
+	h := sampleproduct.NewClusterHarness(t, 0)
+	ids := make([]string, 2)
+	toks := make([]string, 2)
+	for i := range ids {
+		var n struct {
+			ID    string `json:"id"`
+			Token string `json:"token"`
+		}
+		h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/nodes", map[string]any{
+			"name": "r04-node-" + string(rune('1'+i)), "environment": "staging", "address": "192.0.2." + string(rune('5'+i)) + "1",
+		}, http.StatusCreated, &n)
+		ids[i], toks[i] = n.ID, n.Token
+	}
+	payload := []byte("r04-payload")
+	sum := sha256.Sum256(payload)
+	artID := store.UID()
+	if _, err := h.EnvDB().ExecContext(ctx, `INSERT INTO software_artifacts(
+ id, project_id, app_id, artifact_type, name, version, filename, storage_kind, digest, size_bytes, body, created_by
+) VALUES($1,$2,$3,'release','r04-svc','1.0.0','r04-svc.bin','inline',$4,$5,$6,'admin')`,
+		artID, h.EnvID, h.EnvServer().LegacyAppID(), hex.EncodeToString(sum[:]), len(payload), payload); err != nil {
+		t.Fatal(err)
+	}
+	var cfg struct {
+		VersionID string `json:"versionId"`
+	}
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/configs", map[string]any{"name": "r04-cfg", "environment": "staging", "content": "A=1\n"}, http.StatusCreated, &cfg)
+	var tpl struct {
+		ID       string `json:"id"`
+		Revision int    `json:"revision"`
+	}
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/workflows/templates", map[string]any{
+		"expectedRevision": 0,
+		"spec": map[string]any{"name": "r04-flow", "steps": []map[string]any{
+			{"key": "d1", "kind": "deploy", "after": []string{}, "release": map[string]any{
+				"name": "r04-deploy", "application": "r04-svc", "environment": "staging",
+				"artifactId": artID, "configVersionId": cfg.VersionID, "nodeIds": ids,
+			}},
+		}},
+	}, http.StatusCreated, &tpl)
+	flowSvc := h.Server.FlowService()
+	start := func() string {
+		resp := h.DoRaw(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/workflows/runs", map[string]any{"template": tpl.ID, "revision": tpl.Revision},
+			map[string]string{"Idempotency-Key": "run-" + store.UID()})
+		raw, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusCreated {
+			t.Fatalf("start workflow (%d): %s", resp.StatusCode, raw)
+		}
+		var out struct {
+			ID string `json:"id"`
+		}
+		_ = json.Unmarshal(raw, &out)
+		if err := flowSvc.AdvanceFlow(ctx, h.EnvID, out.ID); err != nil {
+			t.Fatal(err)
+		}
+		return out.ID
+	}
+	state := func(run string) (string, string, string) {
+		var runState, stepState, rel string
+		if err := h.DB.QueryRowContext(ctx, `SELECT r.state,s.state,COALESCE(s.release_id,'') FROM flow_runs r JOIN flow_steps s ON s.run_id=r.id AND s.project_id=r.project_id
+ WHERE r.project_id=$1 AND r.id=$2 AND s.key='d1'`, h.EnvID, run).Scan(&runState, &stepState, &rel); err != nil {
+			t.Fatal(err)
+		}
+		return runState, stepState, rel
+	}
+
+	// R-04: node 1 succeeds, node 2 fails; the retry only goes to node 2.
+	run := start()
+	w1, w2 := claimNode(t, h, ids[0], toks[0]), claimNode(t, h, ids[1], toks[1])
+	if w1 == nil || w2 == nil {
+		t.Fatal("both nodes should get the first release")
+	}
+	reportNode(t, h, ids[0], toks[0], w1.TaskID, w1.LeaseToken, "succeeded")
+	reportNode(t, h, ids[1], toks[1], w2.TaskID, w2.LeaseToken, "failed")
+	if err := flowSvc.AdvanceFlow(ctx, h.EnvID, run); err != nil {
+		t.Fatal(err)
+	}
+	if rs, ss, _ := state(run); rs != "failed" || ss != "failed" {
+		t.Fatalf("after a failed node: run=%s step=%s", rs, ss)
+	}
+	_, _, firstRelease := state(run)
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/workflows/runs/"+run+"/actions/retry", map[string]any{}, http.StatusOK, nil) // F-13: no reason needed
+	rs, ss, retryRelease := state(run)
+	if rs != "running" || ss != "running" || retryRelease == "" || retryRelease == firstRelease {
+		t.Fatalf("retry should start a new release on the step: run=%s step=%s release=%s", rs, ss, retryRelease)
+	}
+	var targets int
+	var operation, source string
+	if err := h.DB.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM release_tasks WHERE release_id=r.id), r.operation, COALESCE(r.source_release_id,'')
+ FROM release_records r WHERE r.id=$1`, retryRelease).Scan(&targets, &operation, &source); err != nil {
+		t.Fatal(err)
+	}
+	if targets != 1 || operation != "retry" || source != firstRelease {
+		t.Fatalf("retry release = %d targets, %s from %q; want 1 retry from %s", targets, operation, source, firstRelease)
+	}
+	if w := claimNode(t, h, ids[0], toks[0]); w != nil {
+		t.Fatal("the node that already succeeded must not get the retry")
+	}
+	w2 = claimNode(t, h, ids[1], toks[1])
+	if w2 == nil {
+		t.Fatal("the failed node should get the retry")
+	}
+	reportNode(t, h, ids[1], toks[1], w2.TaskID, w2.LeaseToken, "succeeded")
+	if err := flowSvc.AdvanceFlow(ctx, h.EnvID, run); err != nil {
+		t.Fatal(err)
+	}
+	if rs, ss, _ := state(run); rs != "succeeded" || ss != "succeeded" {
+		t.Fatalf("after the retry: run=%s step=%s", rs, ss)
+	}
+
+	// R-03: cancel while the release is still queued; the release is cancelled and the run ends cancelled.
+	run = start()
+	_, _, rel := state(run)
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/workflows/runs/"+run+"/actions", map[string]any{"action": "cancel", "reason": "不发了"}, http.StatusOK, nil)
+	var relStatus string
+	var cancelRequested bool
+	if err := h.DB.QueryRowContext(ctx, `SELECT status,cancel_requested FROM release_records WHERE id=$1`, rel).Scan(&relStatus, &cancelRequested); err != nil {
+		t.Fatal(err)
+	}
+	if !cancelRequested || relStatus != "cancelled" {
+		t.Fatalf("cancelling the workflow should cancel its queued release: status=%s cancelRequested=%v", relStatus, cancelRequested)
+	}
+	if w := claimNode(t, h, ids[0], toks[0]); w != nil {
+		t.Fatal("a node must not receive work from a cancelled workflow")
+	}
+	if err := flowSvc.AdvanceFlow(ctx, h.EnvID, run); err != nil {
+		t.Fatal(err)
+	}
+	if rs, ss, _ := state(run); rs != "cancelled" || ss != "skipped" {
+		t.Fatalf("after cancel: run=%s step=%s, want cancelled/skipped", rs, ss)
+	}
+}

@@ -7,6 +7,7 @@ export interface CheckFormValues {
   checkType: "http" | "tcp" | "process" | "script";
   executor: "platform" | "node";
   status: string;
+  targetHosts?: string[];
   url?: string;
   method?: string;
   expectStatusMin?: number;
@@ -41,6 +42,7 @@ export function initialCheck(item?: CheckDefinition): CheckFormValues {
     checkType: (item?.checkType as CheckFormValues["checkType"]) ?? "http",
     executor: (item?.executor as CheckFormValues["executor"]) ?? "platform",
     status: item?.status ?? "active",
+    targetHosts: Array.isArray(item?.config?.targetHosts) ? item.config.targetHosts.filter(h => typeof h === "string") : [],
     url: item?.config?.url ?? "",
     method: item?.config?.method ?? "GET",
     expectStatusMin: item?.config?.expectStatusMin ?? 200,
@@ -73,7 +75,7 @@ type Result = { body: CheckInput; error?: never } | { error: string; body?: neve
 
 export function checkRequest(v: CheckFormValues, item?: CheckDefinition): Result {
   if (!Object.hasOwn(configFields, v.checkType)) return { error: L.badType };
-  const old: StoredConfig = item?.config ?? {};
+  const old = (item?.config ?? {}) as StoredConfig;
   if ((old.headers !== undefined && !stringMap(old.headers)) ||
     (old.scriptArgs !== undefined && !stringMap(old.scriptArgs))) return { error: L.invalidMap };
   if (old.targetHosts !== undefined && (!Array.isArray(old.targetHosts) ||
@@ -84,6 +86,15 @@ export function checkRequest(v: CheckFormValues, item?: CheckDefinition): Result
   // Never transfer request headers or script arguments to a different type.
   const config: StoredConfig = same ? { ...old } :
     executor === "node" && old.targetHosts ? { targetHosts: old.targetHosts } : {};
+  if (executor === "node" && v.targetHosts !== undefined) {
+    if (!Array.isArray(v.targetHosts) || v.targetHosts.some(h => typeof h !== "string" || !h.trim() || h.includes("\0"))) {
+      return { error: L.invalidTargets };
+    }
+    const targets = [...new Set(v.targetHosts.map(h => h.trim()))];
+    if (targets.length) config.targetHosts = targets;
+    else delete config.targetHosts;
+  }
+  if (executor !== "node" && item?.executor === "node") delete config.targetHosts;
   const initial = initialCheck(item);
   for (const key of configFields[v.checkType]) {
     if (same && v[key] === initial[key]) continue;

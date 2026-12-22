@@ -158,7 +158,7 @@ func TestOpsDomainG01ContractsAndTitlesOffline(t *testing.T) {
 }
 
 func TestOpsScriptMutationFormValidationG05Synthetic(t *testing.T) {
-	reg := httpx.NewRouteRegistry("", nil)
+	reg := httpx.NewRouteRegistry(nil)
 	api := ops.ScriptRegistryAPI{
 		Routes: reg,
 		ProjectAuth: func(w http.ResponseWriter, r *http.Request, _ string) (httpx.Actor, bool) {

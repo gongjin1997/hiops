@@ -80,7 +80,9 @@ func (c *e03HostConn) QueryContext(_ context.Context, query string, _ []driver.N
 	switch {
 	case strings.Contains(query, "pg_advisory_xact_lock"):
 		return &e03HostRows{values: []driver.Value{nil}}, nil
-	case strings.Contains(query, "to_regclass"):
+	case strings.Contains(query, "SELECT u.is_admin"), strings.Contains(query, "FROM iam_sessions"):
+		return &e03HostRows{values: []driver.Value{true}}, nil
+	case strings.Contains(query, "to_regclass"), strings.Contains(query, "SELECT EXISTS(SELECT 1 FROM approval_resource_requests"):
 		return &e03HostRows{values: []driver.Value{false}}, nil
 	case strings.Contains(query, "FROM cmdb_instances") && strings.Contains(query, "host_name"):
 		c.findMatchCalls++
@@ -150,7 +152,7 @@ func TestHostCreateSafeErrorsAndBusinessRejectionsSynthetic(t *testing.T) {
 	var authDenied bool
 	cfg := &catalog.NativeConfig{
 		DB:     db,
-		Routes: httpx.NewRouteRegistry("", nil),
+		Routes: httpx.NewRouteRegistry(nil),
 		ProjectAuth: func(w http.ResponseWriter, _ *http.Request, _ string) (httpx.Actor, bool) {
 			if authDenied {
 				httpx.Fail(w, http.StatusForbidden, "没有维护主机资产的权限")
@@ -171,6 +173,7 @@ func TestHostCreateSafeErrorsAndBusinessRejectionsSynthetic(t *testing.T) {
 		logBuf.Reset()
 		req := httptest.NewRequest(method, "/api/v1/environments/env-demo"+path, strings.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")
+		req.AddCookie(&http.Cookie{Name: httpx.SessionCookieName, Value: "fixture"})
 		req.Header.Set(httpx.RequestIDHeader, reqID)
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, req)

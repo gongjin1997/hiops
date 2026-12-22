@@ -44,7 +44,7 @@ func init() {
 func (s *Service) RegisterRoutes(m *http.ServeMux, routes *httpx.RouteRegistry) {
 	reg := func(spec httpx.RouteSpec, h http.HandlerFunc) {
 		spec.Tag = "notification"
-		httpx.RegisterAPI(m, routes, "", spec, func(w http.ResponseWriter, r *http.Request) {
+		httpx.RegisterAPI(m, routes, spec, func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Cache-Control", "no-store")
 			if !strings.HasPrefix(r.URL.Path, httpx.APIV1Prefix+"/") {
 				http.NotFound(w, r)

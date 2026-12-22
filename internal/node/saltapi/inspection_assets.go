@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/lib/pq"
 
@@ -160,7 +161,9 @@ func (i inspection) agents(ctx context.Context, hosts []*host) error {
 		assets = append(assets, h.Asset)
 		nodes = append(nodes, h.Node)
 	}
-	rows, err := i.ControlDB.QueryContext(ctx, `SELECT a.asset,a.node,n.id,n.host_asset_id,n.last_seen,n.disabled_at,
+	// A heartbeat may advance while the mixed batch waits for Salt. Compare it
+	// to the control DB read that observed it, not the start of the inspection.
+	rows, err := i.ControlDB.QueryContext(ctx, `SELECT statement_timestamp(),a.asset,a.node,n.id,n.host_asset_id,n.last_seen,n.disabled_at,
  n.retired_at IS NOT NULL OR EXISTS(SELECT 1 FROM cmdb_inventory_assets x WHERE x.project_id=$1 AND x.node_id=n.id AND x.retired_at IS NOT NULL)
  FROM unnest($2::text[],$3::text[]) a(asset,node)
  JOIN node_agents n ON n.project_id=$1 AND ((a.node<>'' AND n.id=a.node) OR n.host_asset_id=a.asset)`, i.env, pq.Array(assets), pq.Array(nodes))
@@ -175,16 +178,17 @@ func (i inspection) agents(ctx context.Context, hosts []*host) error {
 	byAsset := map[string]agent{}
 	for rows.Next() {
 		var asset, node, id, linked string
+		var observed time.Time
 		var seen, disabled sql.NullTime
 		var retired bool
-		if err = rows.Scan(&asset, &node, &id, &linked, &seen, &disabled, &retired); err != nil {
+		if err = rows.Scan(&observed, &asset, &node, &id, &linked, &seen, &disabled, &retired); err != nil {
 			return err
 		}
 		_, duplicate := byAsset[asset]
 		v := agent{id: id, status: "timeout", conflict: duplicate || node != "" && node != id || linked != "" && asset != linked || retired}
 		if disabled.Valid {
 			v.status = "rejected"
-		} else if recent(i.now, seen) {
+		} else if recent(observed, seen) {
 			v.status = "ok"
 		}
 		byAsset[asset] = v

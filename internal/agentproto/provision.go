@@ -2,7 +2,7 @@ package agentproto
 
 import "regexp"
 
-const ProvisionBasePath = "/agent/v1/provision/"
+const ProvisionBasePath = APIPrefix + "/provision/"
 const ProvisionCandidatePath = ProvisionBasePath + "candidate"
 const ProvisionClaimPath = ProvisionBasePath + "claim"
 

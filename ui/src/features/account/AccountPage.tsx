@@ -1,26 +1,33 @@
 // 个人账号（docs/design/页面设计.md 7.10 个人账号，P3）：左栏对象面板（姓名、登录名、平台角色）和分区导航；
 // 分区：基本资料；安全（修改密码，双因素认证的开启与恢复码，5.32 只显示一次）；登录设备（退出其他全部设备是 L2）；
 // 访问令牌（名称、有效期、最后使用；新建后只显示一次；吊销 L2；令牌继承本人权限，不单独选范围）。
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useNavigate, useParams } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
-import { App, Button, Form, Input, InputNumber, Popconfirm, Tag } from "antd";
+import { App, Button, Form, Input, InputNumber, Spin, Tag } from "antd";
 import { Plus } from "lucide-react";
 import { msg } from "@/i18n";
 import { PasswordRules, passwordValid } from "@/components/Password/PasswordRules";
 import { authApi, useMe } from "@/lib/auth";
+import { formatTime } from "@/lib/format";
 import { usePageCrumbs } from "@/lib/page/meta";
 import { useEnvironments } from "@/lib/env";
 import { useAction, errorText } from "@/lib/query/action";
+import { broadcastAuthzSync, resetLastPermVersion } from "@/lib/request/client";
 import { isApiError } from "@/lib/request/errors";
 import { labelOf } from "@/lib/status";
 import { accountApi, accountKeys, deviceName, tokenState, useMfa, useSessions, useTokens, type SessionItem, type TokenItem } from "./api";
 import s from "./account.module.css";
-import { CopyText, DataTable, DescriptionList, FormActions, FormModal, Mono, NotFound, Notice, ObjectSummary, OneTimeSecret, RowActions, SectionNav, SectionTitle, SplitPanel, Status, StatusDot, StatusTag, Time, TIME_WIDTH, useConfirm, type Column } from "@/foundation";
+import { CopyText, DataTable, DescriptionList, FormActions, FormModal, internalError, Mono, NotFound, Notice, ObjectSummary, OneTimeSecret, RowActions, SectionNav, SectionTitle, SplitPanel, Status, StatusDot, StatusTag, Time, TIME_WIDTH, useConfirm, type Column } from "@/foundation";
 
 const T = msg.account;
 const SECTIONS = ["profile", "security", "sessions", "tokens"] as const;
 type Section = (typeof SECTIONS)[number];
+
+/** 422/400 已由 useAction 映射到已知表单字段时，不再在表单顶部或底部重复同一条提示条。 */
+function hasFieldErrorsFor(e: unknown, fields: readonly string[]): boolean {
+  return isApiError(e) && !internalError(e) && e.fieldErrors.some((f) => fields.includes(f.field));
+}
 
 export function AccountPage() {
   const { section = "profile" } = useParams();
@@ -47,7 +54,7 @@ export function AccountPage() {
       {section === "profile" && <Profile />}
       {section === "security" && <Security />}
       {section === "sessions" && <Sessions />}
-      {section === "tokens" && <Tokens />}
+      {section === "tokens" && <Tokens key={user?.id} />}
     </SplitPanel>
   );
 }
@@ -56,6 +63,24 @@ function Profile() {
   const me = useMe();
   const envs = useEnvironments();
   const u = me.data?.user;
+  let envValue: ReactNode;
+  if (envs.isLoading) {
+    envValue = <Spin size="small" aria-label={msg.common.loading} />;
+  } else if (envs.isError) {
+    envValue = (
+      <Notice type="error" action={<Button onClick={() => void envs.refetch()}>{msg.common.retry}</Button>}>
+        {errorText(envs.error)}
+      </Notice>
+    );
+  } else if (envs.data?.length) {
+    envValue = (
+      <span className={s.envList}>
+        {envs.data.map((e) => <Tag key={e.id}>{`${e.name}${msg.common.titleSep}${labelOf(T.level, e.role, "account.level")}`}</Tag>)}
+      </span>
+    );
+  } else {
+    envValue = T.noEnvironments;
+  }
   return (
     <div className={s.section}>
       <DescriptionList
@@ -64,14 +89,7 @@ function Profile() {
           { label: T.name, value: u?.name },
           { label: T.username, value: <Mono>{u?.username}</Mono> },
           { label: T.platformRole, value: u?.isAdmin ? T.platformAdmin : T.member },
-          {
-            label: T.environments,
-            value: envs.data?.length ? (
-              <span className={s.envList}>
-                {envs.data.map((e) => <Tag key={e.id}>{`${e.name}${msg.common.titleSep}${labelOf(T.level, e.role, "account.level")}`}</Tag>)}
-              </span>
-            ) : T.noEnvironments,
-          },
+          { label: T.environments, value: envValue },
         ]}
       />
     </div>
@@ -101,7 +119,9 @@ function PasswordBlock({ username }: { username: string }) {
     fieldMap: { new: "next" },
     errorToast: false,
     onSuccess: () => {
+      resetLastPermVersion();
       qc.clear();
+      broadcastAuthzSync("authz-changed");
       navigate("/login", { replace: true });
     },
     success: T.passwordChanged,
@@ -110,8 +130,18 @@ function PasswordBlock({ username }: { username: string }) {
     setError("");
     change.mutate(v, {
       onError: (e) => {
-        if (isApiError(e) && e.status === 403) form.setFields([{ name: "current", errors: [e.message] }]);
-        else setError(errorText(e));
+        if (isApiError(e) && e.status === 403) {
+          form.setFields([{ name: "current", errors: [e.message] }]);
+          if (typeof form.scrollToField === "function") {
+            try {
+              form.scrollToField("current", { focus: true, block: "center" });
+            } catch {
+              // 忽略无布局测试环境中的滚动异常，保留字段错误绑定
+            }
+          }
+        } else if (!hasFieldErrorsFor(e, ["current", "new", "next", "confirm"])) {
+          setError(errorText(e));
+        }
       },
     });
   };
@@ -151,23 +181,37 @@ function MfaBlock() {
   const [setupOpen, setSetupOpen] = useState(false);
   const [disableOpen, setDisableOpen] = useState(false);
   const st = mfa.data;
+  let content: ReactNode;
+  if (mfa.isLoading) {
+    content = <div role="status" aria-label={msg.common.loading}><Spin /></div>;
+  } else if (mfa.isError) {
+    content = isApiError(mfa.error) && mfa.error.status === 403 ? (
+      <Notice type="warning">{mfa.error.message}</Notice>
+    ) : (
+      <Notice type="error" action={<Button onClick={() => void mfa.refetch()}>{msg.common.retry}</Button>}>
+        {errorText(mfa.error)}
+      </Notice>
+    );
+  } else if (st?.enabled) {
+    content = (
+      <>
+        <DescriptionList columns={2} items={[
+          { label: T.mfaVerifiedAt, value: <Time value={st.verifiedAt} /> },
+          { label: T.mfaRecovery, value: T.mfaRecoveryLeft(st.recoveryRemaining) },
+        ]} />
+        <div><Button danger onClick={() => setDisableOpen(true)}>{T.mfaDisable}</Button></div>
+      </>
+    );
+  } else {
+    content = <div><Button type="primary" onClick={() => setSetupOpen(true)} disabled={!st}>{T.mfaEnable}</Button></div>;
+  }
   return (
     <section className={s.block} aria-labelledby="mfa-title">
       <SectionTitle id="mfa-title" extra={st && <StatusDot tone={st.enabled ? "success" : st.required ? "warning" : "neutral"}>{st.enabled ? T.mfaOn : st.required ? T.mfaRequired : T.mfaOff}</StatusDot>}>
         {T.mfa}
       </SectionTitle>
       <p className="hi-muted">{T.mfaDesc}</p>
-      {st?.enabled ? (
-        <>
-          <DescriptionList columns={2} items={[
-            { label: T.mfaVerifiedAt, value: <Time value={st.verifiedAt} /> },
-            { label: T.mfaRecovery, value: T.mfaRecoveryLeft(st.recoveryRemaining) },
-          ]} />
-          <div><Button danger onClick={() => setDisableOpen(true)}>{T.mfaDisable}</Button></div>
-        </>
-      ) : (
-        <div><Button type="primary" onClick={() => setSetupOpen(true)} disabled={!st}>{T.mfaEnable}</Button></div>
-      )}
+      {content}
       {setupOpen && <MfaSetupModal onClose={() => { setSetupOpen(false); void qc.invalidateQueries({ queryKey: accountKeys.mfa }); }} />}
       {disableOpen && <MfaDisableModal onClose={() => setDisableOpen(false)} />}
     </section>
@@ -192,6 +236,17 @@ function MfaSetupModal({ onClose }: { onClose: () => void }) {
     started.current = true;
     begin.mutate();
   }, [begin]);
+  useEffect(() => {
+    if (!setup) return;
+    const raf = window.requestAnimationFrame(() => {
+      try {
+        (form.getFieldInstance("code") as { focus?: () => void } | null)?.focus?.();
+      } catch {
+        // 忽略无布局测试环境中的聚焦异常
+      }
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [setup, form]);
   if (codes) {
     return (
       <FormModal open title={T.recoveryTitle} onClose={onClose} onSubmit={onClose} submitText={T.recoveryDone} cancelText={msg.common.close}>
@@ -201,22 +256,37 @@ function MfaSetupModal({ onClose }: { onClose: () => void }) {
     );
   }
   return (
-    <FormModal open title={T.mfaSetupTitle} onClose={onClose} submitText={T.mfaConfirm} submitting={enable.isPending}
-      error={error || (begin.error ? errorText(begin.error) : "")}
-      onSubmit={() => void form.validateFields().then((v) => { setError(""); enable.mutate(v.code.trim(), { onError: (e) => setError(errorText(e)) }); })}>
-      <p>{T.mfaStep1}</p>
-      {setup && (
-        <DescriptionList columns={1} items={[
-          { label: T.mfaSecret, value: <CopyText value={setup.secret} head={64} tail={0} /> },
-          { label: T.mfaUri, value: <span className={s.uri}><CopyText value={setup.otpauthUri} head={36} tail={8} /></span> },
-        ]} />
+    <FormModal open title={T.mfaSetupTitle} onClose={onClose} readOnly={!setup} submitText={T.mfaConfirm} submitting={enable.isPending}
+      error={error}
+      onSubmit={() => void form.validateFields().then((v) => {
+        setError("");
+        enable.mutate(v.code.trim(), {
+          onError: (e) => {
+            if (!hasFieldErrorsFor(e, ["code"])) setError(errorText(e));
+          },
+        });
+      })}>
+      {begin.isPending && !setup ? (
+        <div role="status" aria-label={msg.common.loading}><Spin /></div>
+      ) : begin.isError && !setup ? (
+        <Notice type="error" action={<Button onClick={() => { setError(""); begin.mutate(); }}>{msg.common.retry}</Button>}>
+          {errorText(begin.error)}
+        </Notice>
+      ) : setup && (
+        <>
+          <p>{T.mfaStep1}</p>
+          <DescriptionList columns={1} items={[
+            { label: T.mfaSecret, value: <CopyText value={setup.secret} head={64} tail={0} /> },
+            { label: T.mfaUri, value: <span className={s.uri}><CopyText value={setup.otpauthUri} head={36} tail={8} /></span> },
+          ]} />
+          <p>{T.mfaStep2}</p>
+          <Form form={form} layout="vertical" requiredMark={false}>
+            <Form.Item name="code" label={T.mfaCode} rules={[{ required: true, pattern: /^\d{6}$/, message: T.mfaCodeInvalid }]}>
+              <Input inputMode="numeric" autoComplete="one-time-code" maxLength={6} autoFocus />
+            </Form.Item>
+          </Form>
+        </>
       )}
-      <p>{T.mfaStep2}</p>
-      <Form form={form} layout="vertical" requiredMark={false}>
-        <Form.Item name="code" label={T.mfaCode} rules={[{ required: true, pattern: /^\d{6}$/, message: T.mfaCodeInvalid }]}>
-          <Input inputMode="numeric" autoComplete="one-time-code" maxLength={6} />
-        </Form.Item>
-      </Form>
     </FormModal>
   );
 }
@@ -231,15 +301,43 @@ function MfaDisableModal({ onClose }: { onClose: () => void }) {
     <FormModal open title={T.mfaDisableTitle} onClose={onClose} danger submitText={T.mfaDisable} submitting={disable.isPending} error={error}
       onSubmit={() => void form.validateFields().then((v) => {
         setError("");
-        const body = { password: v.password, ...(v.code ? { code: v.code.trim() } : {}), ...(v.recoveryCode ? { recoveryCode: v.recoveryCode.trim() } : {}) };
-        disable.mutate(body, { onError: (e) => setError(errorText(e)) });
+        const code = v.code?.trim();
+        const recoveryCode = v.recoveryCode?.trim();
+        if (!code && !recoveryCode) {
+          form.setFields([{ name: "code", errors: [T.mfaDisableNeedCode] }]);
+          if (typeof form.scrollToField === "function") {
+            try {
+              form.scrollToField("code", { focus: true, block: "center" });
+            } catch {
+              // 忽略无布局测试环境中的滚动异常
+            }
+          }
+          return;
+        }
+        const body = { password: v.password, ...(code ? { code } : {}), ...(recoveryCode ? { recoveryCode } : {}) };
+        disable.mutate(body, {
+          onError: (e) => {
+            if (!hasFieldErrorsFor(e, ["password", "code", "recoveryCode"])) setError(errorText(e));
+          },
+        });
       })}>
       <p>{T.mfaDisableDesc}</p>
       <Form form={form} layout="vertical" requiredMark={false}>
         <Form.Item name="password" label={T.currentPassword} rules={[{ required: true, message: msg.auth.currentRequired }]}>
           <Input.Password autoComplete="current-password" />
         </Form.Item>
-        <Form.Item name="code" label={T.mfaCode}><Input inputMode="numeric" autoComplete="one-time-code" maxLength={6} /></Form.Item>
+        <Form.Item
+          name="code"
+          label={T.mfaCode}
+          rules={[{
+            validator: (_, val?: string) => {
+              const trimmed = val?.trim() ?? "";
+              return !trimmed || /^\d{6}$/.test(trimmed) ? Promise.resolve() : Promise.reject(new Error(T.mfaCodeInvalid));
+            },
+          }]}
+        >
+          <Input inputMode="numeric" autoComplete="one-time-code" maxLength={6} />
+        </Form.Item>
         <Form.Item name="recoveryCode" label={T.mfaRecoveryCode}><Input autoComplete="off" /></Form.Item>
       </Form>
     </FormModal>
@@ -258,13 +356,22 @@ function Sessions() {
     { key: "device", title: T.cols.device, width: 220, ellipsis: true, render: (_, r) => <span>{deviceName(r.userAgent) || T.unknownDevice}{r.current && <> <StatusTag tone="success" icon={false}>{T.current}</StatusTag></>}</span> },
     { key: "ip", title: T.cols.ip, width: 132, render: (_, r) => <Mono>{r.ipAddress || msg.common.empty}</Mono> },
     { key: "createdAt", title: T.cols.createdAt, width: TIME_WIDTH, defaultHidden: true, render: (_, r) => <Time value={r.createdAt} /> },
-    { key: "lastSeenAt", title: T.cols.lastSeenAt, width: 136, render: (_, r) => <Time value={r.lastSeenAt} relative /> },
+    { key: "lastSeenAt", title: T.cols.lastSeenAt, width: TIME_WIDTH, render: (_, r) => <Time value={r.lastSeenAt} relative /> },
     { key: "expiresAt", title: T.cols.expiresAt, width: TIME_WIDTH, defaultHidden: true, render: (_, r) => <Time value={r.expiresAt} /> },
     {
-      key: "ops", title: T.cols.actions, width: 96, render: (_, r) => r.current ? null : (
-        <Popconfirm title={T.revokeSessionTitle} description={T.revokeSessionBody} okText={T.revokeSession} okButtonProps={{ danger: true }} onConfirm={() => revoke.mutateAsync(r.id)}>
-          <Button type="link" size="small">{T.revokeSession}</Button>
-        </Popconfirm>
+      key: "ops", title: T.cols.actions, width: 80, render: (_, r) => r.current ? null : (
+        <RowActions actions={[{
+          key: "revoke",
+          label: T.revokeSession,
+          danger: true,
+          onClick: () => void confirm({
+            title: T.revokeSessionTitle,
+            content: T.revokeSessionBody,
+            okText: T.revokeSession,
+            danger: true,
+            onOk: () => revoke.mutateAsync(r.id),
+          }),
+        }]} />
       ),
     },
   ];
@@ -274,9 +381,12 @@ function Sessions() {
     okText: T.revokeOthers,
     danger: true,
     onOk: async () => {
-      for (const o of others) await accountApi.revokeSession(o.id);
-      await qc.invalidateQueries({ queryKey: accountKeys.sessions });
-      void message.success(T.revokedOthers(others.length));
+      try {
+        for (const o of others) await accountApi.revokeSession(o.id);
+        void message.success(T.revokedOthers(others.length));
+      } finally {
+        await qc.invalidateQueries({ queryKey: accountKeys.sessions });
+      }
     },
   });
   return (
@@ -300,14 +410,14 @@ function Tokens() {
   const [createOpen, setCreateOpen] = useState(false);
   const revoke = useAction((id: string) => accountApi.revokeToken(id), { invalidate: [accountKeys.tokens], success: T.revoked });
   const columns: Column<TokenItem>[] = useMemo(() => [
-    { key: "name", title: T.cols.name, width: 152, ellipsis: true, render: (_, r) => <b>{r.name}</b> },
-    { key: "prefix", title: T.cols.prefix, width: 116, render: (_, r) => <Mono>{r.tokenPrefix}</Mono> },
+    { key: "name", title: T.cols.name, width: 144, ellipsis: true, render: (_, r) => <b>{r.name}</b> },
+    { key: "prefix", title: T.cols.prefix, width: 176, defaultHidden: true, render: (_, r) => <Mono>{r.tokenPrefix}</Mono> },
     { key: "created", title: T.cols.tokenCreated, width: TIME_WIDTH, defaultHidden: true, render: (_, r) => <Time value={r.createdAt} /> },
-    { key: "expires", title: T.cols.tokenExpires, width: TIME_WIDTH, defaultHidden: true, render: (_, r) => <Time value={r.expiresAt} /> },
+    { key: "expires", title: T.cols.tokenExpires, width: TIME_WIDTH, render: (_, r) => <Time value={r.expiresAt} /> },
     { key: "used", title: T.cols.lastUsed, width: 176, ellipsis: true, render: (_, r) => r.lastUsedAt ? <span><Time value={r.lastUsedAt} relative />{r.lastUsedIp ? ` ${T.usedFrom(r.lastUsedIp)}` : ""}</span> : <span className="hi-muted">{T.never}</span> },
     { key: "status", title: T.cols.status, width: 96, render: (_, r) => <Status domain="tokenHealth" value={tokenState(r)} /> },
     {
-      key: "ops", title: T.cols.actions, width: 88, render: (_, r) => r.revokedAt ? null : (
+      key: "ops", title: T.cols.actions, width: 80, render: (_, r) => r.revokedAt ? null : (
         <RowActions actions={[{
           key: "revoke", label: T.revoke, danger: true,
           onClick: () => void confirm({ title: T.revokeTitle(r.name), content: T.revokeBody, okText: T.revoke, danger: true, onOk: () => revoke.mutateAsync(r.id) }),
@@ -325,8 +435,8 @@ function Tokens() {
           onRefresh: () => void tokens.refetch(),
           refreshing: tokens.isFetching,
           actions: <Button type="primary" icon={<Plus size={16} aria-hidden />} onClick={() => setCreateOpen(true)}>{T.newToken}</Button>,
-        }} columns={columns} rowKey={(r) => r.id} data={tokens.data?.items} query={tokens}
-        empty={{ title: T.tokensEmpty, description: T.tokensEmptyDesc, action: <Button type="primary" onClick={() => setCreateOpen(true)}>{T.newToken}</Button> }}
+        }} columns={columns} rowKey={(r) => r.id} data={tokens.isError ? undefined : tokens.data?.items} query={tokens}
+        empty={{ title: T.tokensEmpty, description: T.tokensEmptyDesc, action: <Button onClick={() => setCreateOpen(true)}>{T.newToken}</Button> }}
         ariaLabel={T.sections.tokens} />
       {createOpen && <CreateTokenModal onClose={() => setCreateOpen(false)} />}
     </>
@@ -335,23 +445,43 @@ function Tokens() {
 
 function CreateTokenModal({ onClose }: { onClose: () => void }) {
   const [form] = Form.useForm<{ name: string; days: number }>();
-  const [token, setToken] = useState<string | null>(null);
+  const confirm = useConfirm();
+  const [issued, setIssued] = useState<{ token: string; expiresAt: string } | null>(null);
   const [error, setError] = useState("");
-  const create = useAction((v: { name: string; expiresInDays: number }) => accountApi.createToken(v), {
+  const create = useAction(async (v: { name: string; days: number }) => {
+    const { token, item } = await accountApi.createToken({ name: v.name.trim(), expiresInDays: v.days });
+    // 明文只交给当前弹窗，不能作为写请求的结果进入缓存。
+    setIssued({ token, expiresAt: item.expiresAt });
+  }, {
     form, fieldMap: { expiresInDays: "days", expiresAt: "days" },
-    errorToast: false, invalidate: [accountKeys.tokens], onSuccess: (r) => setToken(r.token),
+    errorToast: false, invalidate: [accountKeys.tokens],
   });
-  if (token) {
+  if (issued) {
+    const confirmClose = async () => {
+      if (await confirm({
+        title: msg.common.confirmSavedTitle, content: msg.common.confirmSavedBody,
+        okText: msg.common.confirmSavedOk, warning: true,
+      })) onClose();
+    };
     return (
-      <FormModal open title={T.tokenCreated} onClose={onClose} onSubmit={onClose} submitText={T.tokenDone} cancelText={msg.common.close}>
-        <OneTimeSecret secret={token} warning={T.tokenWarn} />
+      <FormModal open title={T.tokenCreated} onClose={confirmClose} onSubmit={onClose} submitText={T.tokenDone} cancelText={msg.common.close}>
+        <OneTimeSecret secret={issued.token} warning={T.tokenWarn(formatTime(issued.expiresAt))}
+          expiresAt={Date.parse(issued.expiresAt)} filename="access-token.txt" />
       </FormModal>
     );
   }
   return (
-    <FormModal open title={T.newToken} onClose={onClose} submitText={T.newToken} submitting={create.isPending} error={error}
-      onSubmit={() => void form.validateFields().then((v) => { setError(""); create.mutate({ name: v.name.trim(), expiresInDays: v.days }, { onError: (e) => setError(errorText(e)) }); })}>
-      <Form form={form} layout="vertical" requiredMark={false} initialValues={{ days: 90 }}>
+    <FormModal open title={T.newToken} onClose={() => { if (!create.isPending) onClose(); }} submitText={T.newToken}
+      submitting={create.isPending} error={error} onSubmit={() => form.submit()}>
+      <Form form={form} layout="vertical" requiredMark={false} initialValues={{ days: 90 }} onFinish={(values) => {
+        if (create.isPending) return;
+        setError("");
+        create.mutate(values, {
+          onError: (e) => {
+            if (!hasFieldErrorsFor(e, ["name", "expiresInDays", "expiresAt", "days"])) setError(errorText(e));
+          },
+        });
+      }}>
         <Form.Item name="name" label={T.tokenName} extra={T.tokenNameHelp} rules={[{ required: true, whitespace: true, message: T.tokenNameRequired }]}>
           <Input maxLength={150} autoFocus />
         </Form.Item>

@@ -15,7 +15,7 @@ import p from "./envSwitcher.module.css";
 import { StatusTag } from "@/foundation";
 
 const T = msg.shell;
-export const FilesTarget = createContext<string | undefined>(undefined);
+export const SettingsTarget = createContext<string | undefined>(undefined);
 export const MemberTarget = createContext<string | undefined>(undefined);
 
 /** 环境类型标签：只标生产、预发布、开发；“自定义”不带信息，不显示（2026-12-12 改）。 */
@@ -25,9 +25,9 @@ export function EnvClassTag({ cls }: { cls: string }) {
   return <StatusTag tone={ENV_CLASS_TONE[c]} icon={false}>{T.envClass[c]}</StatusTag>;
 }
 
-export function EnvSwitcher({ env, platform, canManage }: { env: string | undefined; platform: boolean; canManage: boolean }) {
+export function EnvSwitcher({ env, platform, canManage, stayWhere, onOpen }: { env: string | undefined; platform: boolean; canManage: boolean; stayWhere?: string; onOpen?: () => void }) {
   const target = useContext(MemberTarget);
-  const files = useContext(FilesTarget);
+  const settings = useContext(SettingsTarget);
   const environments = useEnvironments();
   const data = environments.isSuccess ? environments.data : undefined;
   const [open, setOpen] = useState(false);
@@ -54,7 +54,10 @@ export function EnvSwitcher({ env, platform, canManage }: { env: string | undefi
   function changeOpen(next: boolean) {
     setOpen(next);
     setQ("");
-    if (next) setActive(Math.max(0, all.findIndex((e) => e.id === env)));
+    if (next) {
+      setActive(Math.max(0, all.findIndex((e) => e.id === env)));
+      onOpen?.();
+    }
   }
 
   useEffect(() => {
@@ -99,7 +102,7 @@ export function EnvSwitcher({ env, platform, canManage }: { env: string | undefi
   };
 
   const activeId = list[active] ? `env-opt-${list[active].id}` : undefined;
-  const where = nav ? (nav.item ? `${nav.group.label} › ${nav.item.label}` : nav.group.label) : "";
+  const where = stayWhere ?? (nav ? (nav.item ? `${nav.group.label} › ${nav.item.label}` : nav.group.label) : "");
   const panel = (
     <div className={p.panel} onKeyDown={onKeyDown}>
       {(data?.length ?? 0) > 8 && (
@@ -143,20 +146,16 @@ export function EnvSwitcher({ env, platform, canManage }: { env: string | undefi
       </div>
       <div className={p.foot}>
         <span className={p.footText}>{platform || !where ? T.envPanel.goHome : T.envPanel.stayHere(where)}</span>
-        {!platform && current && files === current.id && !canManage && (
-          <a className="hi-link" href={`/console/admin/environments/${enc(files)}/files`} onClick={ev => {
+        {!platform && current && !canManage && (["targets", "apps", "files", "members"] as const).map(section => {
+          const id = section === "members" ? target : settings;
+          if (id !== current.id) return null;
+          const href = `/console/admin/environments/${enc(id)}/${section}`;
+          return <a key={section} className="hi-link" href={href} onClick={ev => {
             ev.preventDefault();
             dismiss();
-            navigate(`/console/admin/environments/${enc(files)}/files`);
-          }}>{msg.admin.env.sections.files}</a>
-        )}
-        {!platform && current && target === current.id && !canManage && (
-          <a className="hi-link" href={`/console/admin/environments/${enc(target)}/members`} onClick={ev => {
-            ev.preventDefault();
-            dismiss();
-            navigate(`/console/admin/environments/${enc(target)}/members`);
-          }}>{msg.admin.env.membersAction}</a>
-        )}
+            navigate(href);
+          }}>{msg.admin.env.sections[section]}</a>;
+        })}
         {canManage && (
           <a className="hi-link" href="/console/admin/environments" onClick={(ev) => { ev.preventDefault(); setOpen(false); navigate("/console/admin/environments"); }}>
             {T.envPanel.manage}
@@ -201,7 +200,7 @@ export function EnvSwitcher({ env, platform, canManage }: { env: string | undefi
         ) : (
           <>
             {current && <EnvClassTag cls={current.class} />}
-            <span className={p.switchName}>{current?.name ?? env}</span>
+            <span className={p.switchName}>{current?.name || T.envPanel.title}</span>
           </>
         )}
         <ChevronDown size={16} aria-hidden className={p.chev} />

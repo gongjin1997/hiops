@@ -38,16 +38,18 @@ type Options struct {
 	DefaultPublicKey  ed25519.PublicKey
 	RequireSignature  bool
 	Routes            *httpx.RouteRegistry
-	LegacyAPIV1Prefix string
-	AccountAdmin      func(w http.ResponseWriter, r *http.Request) (httpx.Actor, bool)
-	ActorAuth         func(w http.ResponseWriter, r *http.Request) (httpx.Actor, bool)
-	ProjectAuth       func(w http.ResponseWriter, r *http.Request, minRole string) (httpx.Actor, bool)
-	OpenEnvDB         func(ctx context.Context, envID string) (*sql.DB, string, error)
+
+	AccountAdmin func(w http.ResponseWriter, r *http.Request) (httpx.Actor, bool)
+	ActorAuth    func(w http.ResponseWriter, r *http.Request) (httpx.Actor, bool)
+	ProjectAuth  func(w http.ResponseWriter, r *http.Request, minRole string) (httpx.Actor, bool)
+	OpenEnvDB    func(ctx context.Context, envID string) (*sql.DB, string, error)
 
 	// OnBeforeCopyArtifact is an optional test hook invoked before copying each artifact in ImportManifestV2 (B16).
 	OnBeforeCopyArtifact func(index int, a ArtifactEntry) error
 	// OnVersionImported is an optional hook invoked after a Manifest v2 product version finishes importing (P5-20 #4).
 	OnVersionImported func(ctx context.Context, pv ProductVersion, actorID string) error
+	// OnVersionEnvSync is an optional idempotent recovery hook invoked when syncing a ready version into one environment.
+	OnVersionEnvSync func(ctx context.Context, envID string, pv ProductVersion, actorID string) error
 	// StaleImportingTTL applies only to reservations without a known owner (default 1h).
 	StaleImportingTTL time.Duration
 }
@@ -62,16 +64,18 @@ type Service struct {
 	DefaultPublicKey  ed25519.PublicKey
 	RequireSignature  bool
 	Routes            *httpx.RouteRegistry
-	LegacyAPIV1Prefix string
-	AccountAdmin      func(w http.ResponseWriter, r *http.Request) (httpx.Actor, bool)
-	ActorAuth         func(w http.ResponseWriter, r *http.Request) (httpx.Actor, bool)
-	ProjectAuth       func(w http.ResponseWriter, r *http.Request, minRole string) (httpx.Actor, bool)
-	OpenEnvDB         func(ctx context.Context, envID string) (*sql.DB, string, error)
+
+	AccountAdmin func(w http.ResponseWriter, r *http.Request) (httpx.Actor, bool)
+	ActorAuth    func(w http.ResponseWriter, r *http.Request) (httpx.Actor, bool)
+	ProjectAuth  func(w http.ResponseWriter, r *http.Request, minRole string) (httpx.Actor, bool)
+	OpenEnvDB    func(ctx context.Context, envID string) (*sql.DB, string, error)
 
 	// OnBeforeCopyArtifact is an optional test hook invoked before copying each artifact in ImportManifestV2 (B16).
 	OnBeforeCopyArtifact func(index int, a ArtifactEntry) error
 	// OnVersionImported is an optional hook invoked after a Manifest v2 product version finishes importing (P5-20 #4).
 	OnVersionImported func(ctx context.Context, pv ProductVersion, actorID string) error
+	// OnVersionEnvSync is an optional idempotent recovery hook invoked when syncing a ready version into one environment.
+	OnVersionEnvSync func(ctx context.Context, envID string, pv ProductVersion, actorID string) error
 	// StaleImportingTTL applies only to reservations without a known owner (default 1h).
 	StaleImportingTTL time.Duration
 }
@@ -85,13 +89,13 @@ func NewService(opts Options) *Service {
 		DefaultPublicKey:     opts.DefaultPublicKey,
 		RequireSignature:     opts.RequireSignature,
 		Routes:               opts.Routes,
-		LegacyAPIV1Prefix:    opts.LegacyAPIV1Prefix,
 		AccountAdmin:         opts.AccountAdmin,
 		ActorAuth:            opts.ActorAuth,
 		ProjectAuth:          opts.ProjectAuth,
 		OpenEnvDB:            opts.OpenEnvDB,
 		OnBeforeCopyArtifact: opts.OnBeforeCopyArtifact,
 		OnVersionImported:    opts.OnVersionImported,
+		OnVersionEnvSync:     opts.OnVersionEnvSync,
 		StaleImportingTTL:    opts.StaleImportingTTL,
 	}
 }
@@ -101,6 +105,47 @@ func (s *Service) staleImportingTTL() time.Duration {
 		return s.StaleImportingTTL
 	}
 	return time.Hour
+}
+
+func cleanManifestRelPath(raw string) (string, string) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", "请填写产品版本清单相对路径"
+	}
+	rel := strings.TrimPrefix(filepath.ToSlash(trimmed), "/")
+	if rel == "" || strings.HasPrefix(rel, "/") || strings.Contains(rel, "..") || strings.ContainsAny(rel, "\x00\\") {
+		return "", "清单相对路径无效，不能包含上级目录或非法字符"
+	}
+	return rel, ""
+}
+
+func validateImportPlatformRequest(req ImportRequest) (string, ed25519.PublicKey, bool, httpx.FieldErrors) {
+	var fe httpx.FieldErrors
+	rel, pathMsg := cleanManifestRelPath(req.ManifestRelPath)
+	if pathMsg != "" {
+		fe.Add("manifestRelPath", pathMsg)
+	}
+	var pubKey ed25519.PublicKey
+	hasPubKey := false
+	if rawKey := strings.TrimSpace(req.PublicKeyBase64); rawKey != "" {
+		decoded, decErr := base64.StdEncoding.DecodeString(rawKey)
+		if decErr != nil || len(decoded) != ed25519.PublicKeySize {
+			fe.Add("publicKeyBase64", "签名公钥不是有效的 Ed25519 公钥")
+		} else {
+			pubKey = ed25519.PublicKey(decoded)
+			hasPubKey = true
+		}
+	}
+	return rel, pubKey, hasPubKey, fe
+}
+
+func validateImportEnvV1Request(req ImportV1Request) (string, httpx.FieldErrors) {
+	var fe httpx.FieldErrors
+	rel, pathMsg := cleanManifestRelPath(req.ManifestRelPath)
+	if pathMsg != "" {
+		fe.Add("manifestRelPath", pathMsg)
+	}
+	return rel, fe
 }
 
 // ImportManifestV2 imports an immutable platform-level Product Version from KitRoot:
@@ -116,9 +161,9 @@ func (s *Service) ImportManifestV2(ctx context.Context, req ImportRequest, actor
 	if storeBase == "" {
 		return ProductVersion{}, httpx.Rejection("未配置版本制品库目录（software.package_root）")
 	}
-	relManifest := strings.TrimPrefix(filepath.ToSlash(strings.TrimSpace(req.ManifestRelPath)), "/")
-	if relManifest == "" || strings.Contains(relManifest, "..") || strings.ContainsAny(relManifest, "\x00\\") {
-		return ProductVersion{}, httpx.Rejection("manifestRelPath 路径无效")
+	relManifest, parsedKey, hasParsedKey, fe := validateImportPlatformRequest(req)
+	if fe.Any() {
+		return ProductVersion{}, fe.Err()
 	}
 
 	kitRoot, err := os.OpenRoot(s.KitRoot)
@@ -133,12 +178,8 @@ func (s *Service) ImportManifestV2(ctx context.Context, req ImportRequest, actor
 	}
 
 	pubKey := s.DefaultPublicKey
-	if strings.TrimSpace(req.PublicKeyBase64) != "" {
-		decoded, decErr := base64.StdEncoding.DecodeString(strings.TrimSpace(req.PublicKeyBase64))
-		if decErr != nil || len(decoded) != ed25519.PublicKeySize {
-			return ProductVersion{}, httpx.Rejection("publicKeyBase64 不是有效的 Ed25519 公钥")
-		}
-		pubKey = ed25519.PublicKey(decoded)
+	if hasParsedKey {
+		pubKey = parsedKey
 	}
 	requireSig := s.RequireSignature || req.RequireSignature
 	manifest, manifestDigest, signedVerified, err := ParseAndValidateManifestV2(rawManifest, pubKey, requireSig)
@@ -494,7 +535,15 @@ WHERE id=$1 AND status='importing' RETURNING id`, verID).Scan(&verID); err != ni
 		imported.Notice = strings.TrimSpace(imported.Notice + " 版本已引入，未找到可用的环境脚本库，脚本未登记")
 	}
 	if s.OnVersionImported != nil {
-		_ = s.OnVersionImported(ctx, imported, actorID)
+		if hookErr := s.OnVersionImported(ctx, imported, actorID); hookErr != nil {
+			slog.Warn("产品版本已引入，但后续模板或清单同步未全部完成", "id", verID, "product", imported.Product, "version", imported.Version, "error", hookErr)
+			s.recordPlatformAudit(ctx, actorID, actorName, actorType, "product_version.post_import_sync_failed", verID, map[string]any{
+				"product": imported.Product,
+				"version": imported.Version,
+				"stage":   "post_import_sync",
+			})
+			imported.Notice = strings.TrimSpace(imported.Notice + " 版本已引入，但部分环境自带模板或清单同步失败，请稍后在目标环境重试同步或重启服务恢复")
+		}
 	}
 	return imported, nil
 }
@@ -505,9 +554,9 @@ func (s *Service) ImportEnvLocalV1(ctx context.Context, envID string, req Import
 	if strings.TrimSpace(s.KitRoot) == "" {
 		return ProductVersion{}, httpx.Rejection("平台尚未配置交付齐套源目录（delivery.kit_root）")
 	}
-	rel := strings.TrimPrefix(filepath.ToSlash(strings.TrimSpace(req.ManifestRelPath)), "/")
-	if rel == "" || strings.Contains(rel, "..") || strings.ContainsAny(rel, "\x00\\") {
-		return ProductVersion{}, httpx.Rejection("manifestRelPath 路径无效")
+	rel, fe := validateImportEnvV1Request(req)
+	if fe.Any() {
+		return ProductVersion{}, fe.Err()
 	}
 	kitRoot, err := os.OpenRoot(s.KitRoot)
 	if err != nil {
@@ -640,7 +689,16 @@ FROM delivery_services ORDER BY service_level, service_name`)
 		return ProductVersion{}, err
 	}
 	if s.OnVersionImported != nil {
-		_ = s.OnVersionImported(ctx, imported, actorID)
+		if hookErr := s.OnVersionImported(ctx, imported, actorID); hookErr != nil {
+			slog.Warn("环境本地版本已引入，但后续模板或清单同步未全部完成", "id", verID, "envId", envID, "product", imported.Product, "version", imported.Version, "error", hookErr)
+			_ = recordEnvAudit(ctx, s.DB, envID, actorID, actorName, actorType, "product_version.post_import_sync_failed", verID, map[string]any{
+				"product": imported.Product,
+				"version": imported.Version,
+				"scope":   ScopeEnvLocal,
+				"stage":   "post_import_sync",
+			})
+			imported.Notice = strings.TrimSpace(imported.Notice + " 版本已引入，但当前环境自带模板或清单同步失败，请稍后重试同步或重启服务恢复")
+		}
 	}
 	return imported, nil
 }

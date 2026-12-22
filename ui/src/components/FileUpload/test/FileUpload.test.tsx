@@ -1,4 +1,4 @@
-import { StrictMode } from "react";
+import { StrictMode, createRef } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -247,4 +247,27 @@ it("调用方没有返回任务时不显示上传成功", () => {
   expect(screen.getByRole("alert").textContent).toContain("未收到成功回执");
   expect(screen.queryByText("已上传")).toBeNull();
   expect(screen.queryByRole("progressbar")).toBeNull();
+});
+
+it("validate 拒绝的 0 B 空文件标为 invalid、不发起上传也不提供重试，triggerRef 指向触发按钮", () => {
+  const { upload, attempts } = receiver();
+  const ref = createRef<HTMLButtonElement>();
+  render(
+    <FileUpload
+      maxBytes={1024}
+      triggerRef={ref}
+      validate={f => (f.size === 0 ? "文件不能为空，请移除后重新选择。" : undefined)}
+      upload={upload}
+    />,
+  );
+  expect(ref.current).toBe(zone());
+  select(sample("empty.tgz", ""));
+  expect(attempts).toHaveLength(0);
+  expect(rows()).toHaveLength(1);
+  expect(rows()[0].getAttribute("data-state")).toBe("invalid");
+  expect(within(rows()[0]).getByRole("alert").textContent).toBe("文件不能为空，请移除后重新选择。");
+  expect(screen.queryByRole("button", { name: /重试/ })).toBeNull();
+  fireEvent.click(action("移除 empty.tgz"));
+  expect(rows()).toHaveLength(0);
+  expect(document.activeElement).toBe(ref.current);
 });

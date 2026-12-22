@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
+import { useQueryClient } from "@tanstack/react-query";
 import { App, Segmented, Button } from "antd";
 import { msg } from "@/i18n";
 import { useMe, useNavigation, usePermissions } from "@/lib/auth";
 import { envHref, useEnvironments } from "@/lib/env";
-import { useHosts, useMasterData, useTopology, type TopologyNode } from "../api";
+import { assetKeys, deleteTopologyNode, useHosts, useMasterData, useTopology, type TopologyNode } from "../api";
 import { allowsChild, allowsRename, canCreate, nestedIds, targetFor, type Target } from "../topology/create";
 import { NewNode } from "../topology/NewNode";
 import L from "../topology/messages.json";
@@ -12,7 +13,8 @@ import { RenameNode } from "../topology/RenameNode";
 import R from "../topology/rename.json";
 import { ALL, assetTree, type TreeKind } from "../assetTree";
 import M from "../treeMessages.json";
-import { ConfirmProvider, Notice, SideTree } from "@/foundation";
+import { useAction } from "@/lib/query/action";
+import { ConfirmProvider, Notice, SideTree, useConfirm } from "@/foundation";
 
 const T = msg.assets.topology;
 const B = T.business;
@@ -83,6 +85,17 @@ export function AssetSidebar({ state }: { state: TreeState }) {
   const [draft, setDraft] = useState<{ target: Target; parent?: TopologyNode; rename?: TopologyNode }>();
   const nested = useMemo(() => nestedIds(state.topology.data ?? []), [state.topology.data]);
   const [revision, resetSearch] = useState(0);
+  const confirm = useConfirm();
+  const client = useQueryClient();
+  // 删除不在页面上推断能不能删：服务端在锁内核对子节点和引用，拒绝时原因留在确认框里。
+  const remove = useAction((record: TopologyNode) => deleteTopologyNode(env, record.id), {
+    success: L.removed,
+    errorToast: false,
+    onSuccess: (_, record) => {
+      if (key === "biz:" + encodeURIComponent(record.id)) select(ALL);
+      void client.invalidateQueries({ queryKey: assetKeys.topology(env) });
+    },
+  });
   useEffect(() => {
     if (draft && draft.target.key !== target?.key) setDraft(undefined);
   }, [draft, target?.key]);
@@ -114,12 +127,20 @@ export function AssetSidebar({ state }: { state: TreeState }) {
           onClick: () => navigate(envHref(env, "config/master-data?q=" + encodeURIComponent(item.label))),
         }];
         const record = item?.business;
-        // 当前列表不提供完整依赖证明，不能依据可见子项或过滤结果开放删除。
         if (!canWrite || !record) return [];
-        const actions = allowsChild(record, env, target?.appId)
+        const actions: { key: string; label: string; danger?: boolean; onClick: () => void }[] = allowsChild(record, env, target?.appId)
           ? [{ key: "child", label: B.addChild, onClick: () => add(record) }] : [];
+        // 列表不提供完整依赖证明，可见的子项和筛选结果都不能当成能删的依据，删不删由服务端定。
         if (target && allowsRename(record, target, nested)) actions.push({
           key: "rename", label: R.rename, onClick: () => { if (!draft) setDraft({ target, rename: record }); },
+        }, {
+          key: "remove", label: L.remove, danger: true, onClick: () => {
+            if (draft) return;
+            void confirm({
+              title: L.removeTitle.replace("{name}", record.name), content: L.removeBody, okText: L.remove, danger: true,
+              onOk: () => remove.mutateAsync(record),
+            });
+          },
         });
         return actions;
       }} />

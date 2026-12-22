@@ -285,7 +285,7 @@ func TestItemWriteSealErrorPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	db := h.EnvDB()
 	id := itemWrite(t, h, "", document{"key": "DEMO", "sensitive": true}, false)
-	registry := httpx.NewRouteRegistry("", nil)
+	registry := httpx.NewRouteRegistry(nil)
 	svc := configcenter.V1API{
 		Routes: registry, ControlDB: h.DB,
 		OpenEnvDB: func(context.Context, string) (*sql.DB, string, error) { return db, h.EnvServer().LegacyAppID(), nil },

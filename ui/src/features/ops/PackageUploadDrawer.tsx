@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { Form, Input, Flex, Button } from "antd";
 import { FileUpload, type UploadItem, type UploadRequest } from "@/components/FileUpload/FileUpload";
 import { msg } from "@/i18n";
@@ -34,6 +34,12 @@ function matches(item: SoftwareArtifact, attempt: Attempt) {
     item.filename === attempt.file.name && item.size === attempt.file.size;
 }
 
+function validateFile(file: File): string | undefined {
+  if (file.size === 0) return t.empty;
+  if (!valid(file.name, 255) || file.name === "." || file.name === ".." || /[\\/]/.test(file.name)) return t.filename;
+  return undefined;
+}
+
 export function PackageUploadDrawer({ env, read, onClose, onSaved }: Props) {
   const [form] = Form.useForm<Metadata>();
   const [picker, setPicker] = useState(0);
@@ -43,10 +49,19 @@ export function PackageUploadDrawer({ env, read, onClose, onSaved }: Props) {
   const [requestError, setRequestError] = useState<ApiError>();
   const failure = row?.status === "failed" ? internalError(requestError) : undefined;
   const previous = useRef<Attempt | undefined>(undefined);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const restoreFocus = useRef(false);
   const busy = !ready && row?.status === "sending";
+
+  useLayoutEffect(() => {
+    if (ready || !restoreFocus.current) return;
+    restoreFocus.current = false;
+    triggerRef.current?.focus({ preventScroll: true });
+  }, [ready, picker]);
 
   function removeSelection() {
     previous.current = undefined;
+    restoreFocus.current = true;
     setReady(undefined);
     setRow(undefined);
     setPicker(n => n + 1);
@@ -162,7 +177,7 @@ export function PackageUploadDrawer({ env, read, onClose, onSaved }: Props) {
         <Field label={P.file} required error={missing ? P.needFile : undefined} help={t.tip}>
           <div className={s.picker} hidden={!!ready}>
             <FileUpload<SoftwareArtifact> key={picker} multiple={false} maxBytes={128 * 1024 * 1024}
-              upload={upload} onChange={update} />
+              validate={validateFile} triggerRef={triggerRef} upload={upload} onChange={update} />
           </div>
           {ready && <Flex gap={8} wrap align="center" justify="space-between" className={s.packageSelection}>
             <Flex vertical gap={4}>

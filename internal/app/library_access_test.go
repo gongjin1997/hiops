@@ -35,7 +35,7 @@ func TestDeliveryLibraryBusinessPolicy(t *testing.T) {
 	peer := createProjectionEnvironment(t, handler, admin, "权限对照环境")
 	identityRequest(t, handler, "PUT", testSystemEnvironments+"/"+peer+"/members/"+manager.ID, httpx.PortalInput{"role": "admin"}, admin, 200, nil)
 
-	const library = httpx.LegacyPrefix + "/api/v1/system/environments/main/delivery-files"
+	const library = httpx.APIV1Prefix + "/system/environments/main/delivery-files"
 	const name = "main/check.json"
 	const document = `{"amId":"check","amName":"受保护拨测脚本","amType":"app","amVersion":"1","steps":[{"stepType":"startStep","stepName":"开始"}]}`
 	content := library + "/content?key=" + url.QueryEscape(name)

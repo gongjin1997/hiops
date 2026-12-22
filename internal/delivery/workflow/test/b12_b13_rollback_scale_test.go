@@ -1582,8 +1582,8 @@ func TestB12RollbackPrecheckTargetsPostgres(t *testing.T) {
 	// The logical digest is identical but the admitted plan item IDs changed.
 	svc := h.Server.WorkflowService()
 	guard := svc.VerifyProtectedTargets
-	svc.VerifyProtectedTargets = func(ctx context.Context, env, id, change, digest string, targets []string) error {
-		if err := guard(ctx, env, id, change, digest, targets); err != nil {
+	svc.VerifyProtectedTargets = func(ctx context.Context, env, id, digest string, targets []string) error {
+		if err := guard(ctx, env, id, digest, targets); err != nil {
 			return err
 		}
 		_, err := svc.GeneratePlan(ctx, env, id, nil, "initial-admin", "admin", "user")

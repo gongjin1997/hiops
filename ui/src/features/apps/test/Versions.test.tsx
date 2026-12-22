@@ -105,6 +105,11 @@ it("按真实版本列出引用、计数和更新人，历史只读，按版本�
   expect(screen.getByText(/灰度组/).textContent).toContain("g1");
   expect(screen.getAllByText("17")).toHaveLength(2);
   expect(screen.getAllByText("维护员")).toHaveLength(2);
+  await click("展开版本明细 · v1");
+  expect(screen.getAllByText(/灰度组 · g1/)).toHaveLength(2);
+  expect(screen.getByText(original.revision)).toBeTruthy();
+  await click("收起版本明细 · v1");
+  expect(screen.getByRole("button", { name: "展开版本明细 · v1" }).getAttribute("aria-expanded")).toBe("false");
   await choose("选择模板版本", "v1");
   expect((await field(original.name)).disabled).toBe(true);
   expect(screen.queryByText("保存模板")).toBeNull();
@@ -558,4 +563,78 @@ it("同号已改写时强制按冻结修订读取，404 不查当前详情也不
   await screen.findByText("无法读取指定版本");
   expect(read(tpl + "/versions/v2").map(r => r.url.search)).toEqual(["?revision=gone"]);
   expect(read(tpl).length + read(tpl + "/stack-ops").length).toBe(0);
+});
+
+const zero = data("v0", "rev-zero", "零版");
+function mountVersions(refuse: { value: boolean }) {
+  let rows = [zero, original, current];
+  return mount(edit, r => {
+    if (r.method === "GET" && r.path === tpl + "/versions") return json({ templateId: "t", currentVersion: "v2", revision: current.revision,
+      items: rows.map(row => ({ ...row, current: row === current, stepCount: 1, deployCount: 3, updatedBy: "维护员", updatedAt: "2026-12-11T10:00:00Z",
+        runGroups: row === original ? [{ id: "group", name: "灰度组", version: "g1" }] : [] })) });
+    if (r.method !== "DELETE") return undefined;
+    if (refuse.value) return fail(409, "模板或运行组已更改，请刷新后重试");
+    rows = rows.filter(row => row !== zero);
+    return json({ deleted: true, version: "v0" });
+  });
+}
+const versionRow = async (version: string) =>
+  within((await screen.findByRole("button", { name: "展开版本明细 · " + version })).closest("tr") as HTMLElement);
+const openMore = async (version: string) => fireEvent.click((await versionRow(version)).getByRole("button", { name: /更多/ }));
+
+it("版本页签删除：当前版本和被运行组引用的版本禁用并写明原因；历史版本确认后带修订删除，失败留在确认框", async () => {
+  const refuse = { value: true };
+  mountVersions(refuse);
+  await field(current.name);
+  await tab(/^版本/);
+  expect((await versionRow("v0")).queryByRole("button", { name: "删除" })).toBeNull();
+  await openMore("v2");
+  const currentItem = (await screen.findAllByRole("menuitem")).find(i => i.textContent?.includes("当前版本不能删除"));
+  expect(currentItem?.getAttribute("aria-disabled")).toBe("true");
+  await openMore("v1");
+  await waitFor(() => expect(screen.getAllByRole("menuitem").find(i => i.textContent?.includes("被运行组引用：灰度组 g1"))
+    ?.getAttribute("aria-disabled")).toBe("true"));
+  await openMore("v0");
+  fireEvent.click(await screen.findByRole("menuitem", { name: "删除" }));
+  const ask = within(await screen.findByRole("dialog"));
+  expect(ask.getByText("删除模板版本 v0")).toBeTruthy();
+  expect(ask.getByText(/仍能查看创建时的修订/)).toBeTruthy();
+  expect(ask.queryByRole("textbox")).toBeNull();
+  fireEvent.click(ask.getByRole("button", { name: "删除" }));
+  expect(await ask.findByText("模板或运行组已更改，请刷新后重试")).toBeTruthy();
+  refuse.value = false;
+  fireEvent.click(ask.getByRole("button", { name: "删除" }));
+  expect(await screen.findByText("版本已删除")).toBeTruthy();
+  await waitFor(() => expect(screen.queryByRole("button", { name: "展开版本明细 · v0" })).toBeNull());
+  expect(writes().map(w => [w.method, w.path, w.url.search])).toEqual([
+    ["DELETE", tpl + "/versions/v0", "?revision=rev-zero"], ["DELETE", tpl + "/versions/v0", "?revision=rev-zero"],
+  ]);
+});
+
+it("生产环境删除版本要输入版本号", async () => {
+  const { qc } = mountVersions({ value: false });
+  act(() => qc.setQueryData(envKeys.list, [{ id: "a", appId: "service", name: "甲区", class: "production" }]));
+  await field(current.name);
+  await tab(/^版本/);
+  await openMore("v0");
+  fireEvent.click(await screen.findByRole("menuitem", { name: "删除" }));
+  const ask = within(await screen.findByRole("dialog"));
+  expect(ask.getByText("删除模板版本 v0")).toBeTruthy();
+  const ok = ask.getByRole<HTMLButtonElement>("button", { name: "删除" });
+  expect(ok.disabled).toBe(true);
+  change(ask.getByRole("textbox"), "v0");
+  expect(ok.disabled).toBe(false);
+  fireEvent.click(ok);
+  expect(await screen.findByText("版本已删除")).toBeTruthy();
+  expect(writes().map(w => w.url.search)).toEqual(["?revision=rev-zero"]);
+});
+
+it("没有模板写权限时版本行只有查看和导出", async () => {
+  mount(edit, undefined, ["deploy.template:read", "deploy.stack:read"]);
+  await field(current.name);
+  await tab(/^版本/);
+  const row = await versionRow("v1");
+  expect(row.getByRole("button", { name: "查看" })).toBeTruthy();
+  expect(row.getByRole("button", { name: "导出" })).toBeTruthy();
+  expect(row.queryByRole("button", { name: /更多/ })).toBeNull();
 });

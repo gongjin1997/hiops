@@ -2,7 +2,7 @@ package httpx_test
 
 import (
 	"context"
-	"hiops/internal/httpx"
+	"hiops/internal/outbound"
 	"net"
 	"testing"
 )
@@ -35,32 +35,32 @@ func TestValidateOutboundURLSecurityParity(t *testing.T) {
 		"http://loop.example/api",
 		"https://missing.invalid/api",
 	} {
-		if err := httpx.ValidateOutboundURLWithResolver(ctx, bad, nil, false, fakeLookup); err == nil {
+		if err := outbound.ValidateOutboundURLWithResolver(ctx, bad, nil, false, fakeLookup); err == nil {
 			t.Fatalf("expected URL %q to be blocked", bad)
 		}
 	}
 
 	// Strict public mode blocks metadata & private IPs unless whitelisted.
-	if err := httpx.ValidateOutboundURLWithResolver(ctx, "http://meta.example/latest/meta-data", nil, true, fakeLookup); err == nil {
+	if err := outbound.ValidateOutboundURLWithResolver(ctx, "http://meta.example/latest/meta-data", nil, true, fakeLookup); err == nil {
 		t.Fatal("expected AWS metadata link-local address to be blocked in strict mode")
 	}
-	if err := httpx.ValidateOutboundURLWithResolver(ctx, "https://harbor.internal/v2/", nil, true, fakeLookup); err == nil {
+	if err := outbound.ValidateOutboundURLWithResolver(ctx, "https://harbor.internal/v2/", nil, true, fakeLookup); err == nil {
 		t.Fatal("expected RFC1918 private IP to be blocked in strict mode without whitelist")
 	}
 
 	// Whitelist CIDR allows authorized self-hosted MinIO/Harbor LAN hosts, still rejects non-whitelisted private/loopback.
-	if err := httpx.ValidateOutboundURLWithResolver(ctx, "https://harbor.internal/v2/", []string{"192.168.2.0/24"}, true, fakeLookup); err != nil {
+	if err := outbound.ValidateOutboundURLWithResolver(ctx, "https://harbor.internal/v2/", []string{"192.168.2.0/24"}, true, fakeLookup); err != nil {
 		t.Fatalf("expected whitelisted LAN Harbor host to pass, got: %v", err)
 	}
-	if err := httpx.ValidateOutboundURLWithResolver(ctx, "http://meta.example/latest", []string{"192.168.2.0/24"}, false, fakeLookup); err == nil {
+	if err := outbound.ValidateOutboundURLWithResolver(ctx, "http://meta.example/latest", []string{"192.168.2.0/24"}, false, fakeLookup); err == nil {
 		t.Fatal("expected non-whitelisted link-local IP to be blocked when whitelist is set")
 	}
-	if err := httpx.ValidateOutboundURLWithResolver(ctx, "http://127.0.0.1:9000", []string{"127.0.0.0/8"}, false, fakeLookup); err == nil {
+	if err := outbound.ValidateOutboundURLWithResolver(ctx, "http://127.0.0.1:9000", []string{"127.0.0.0/8"}, false, fakeLookup); err == nil {
 		t.Fatal("loopback must always be blocked even if listed in whitelist")
 	}
 
 	// Public HTTPS passes cleanly.
-	if err := httpx.ValidateOutboundURLWithResolver(ctx, "https://public.example/api", nil, true, fakeLookup); err != nil {
+	if err := outbound.ValidateOutboundURLWithResolver(ctx, "https://public.example/api", nil, true, fakeLookup); err != nil {
 		t.Fatalf("expected public HTTPS URL to pass, got: %v", err)
 	}
 }

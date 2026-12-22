@@ -581,6 +581,49 @@ func TestServiceCheckPostgresAndIncidentIntegration(t *testing.T) {
 		t.Fatalf("expected persisted check result detail, got %s", string(rawDetail))
 	}
 
+	// Recovery is part of the same episode. A manual closure must survive it.
+	assertRecovery := func(state string, revision int) {
+		t.Helper()
+		var count int
+		err := db.QueryRow(`SELECT count(*) FROM observe_incidents i JOIN observe_incident_histories h
+ ON i.id=h.incident AND h.revision=i.revision AND h.action='resolve' AND h.at=i.source_resolved_at
+ WHERE i.project_id='env-check' AND i.source_id=$1 AND i.state=$2 AND i.revision=$3`,
+			httpDef.ID, state, revision).Scan(&count)
+		if err != nil || count != 1 {
+			t.Errorf("expected one recovery for %s at revision %d, got %d (%v)", state, revision, count, err)
+		}
+	}
+	assertRecovery("resolved", 2)
+	if detail.StartedBy != "operator-1" {
+		t.Fatalf("unexpected manual check actor %s", detail.StartedBy)
+	}
+	var recorded int
+	if err := db.QueryRow(`SELECT count(*) FROM audit_env_events WHERE project_id='env-check' AND actor_id=$1 AND action='observe.check.run' AND resource_id=$2`, detail.StartedBy, detail.ID).Scan(&recorded); err != nil || recorded != 1 {
+		t.Errorf("manual check audit records=%d err=%v", recorded, err)
+	}
+	healthy.Store(false)
+	runCheck := func() { callAPI("POST", "/api/v1/environments/env-check/checks/"+httpDef.ID+"/run", nil, 200) }
+	runCheck()
+	runCheck()
+	var id int64
+	if err := db.QueryRow("SELECT id FROM observe_incidents WHERE source_id=$1 AND source_resolved_at IS NULL", httpDef.ID).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	// This schema fixture has no IAM session. Seed the closed state as written
+	// by handleIncident; the authenticated transition is tested separately.
+	if _, err := db.Exec("UPDATE observe_incidents SET state='closed',revision=3 WHERE id=$1", id); err != nil {
+		t.Fatal(err)
+	}
+	runCheck()
+	healthy.Store(true)
+	runCheck()
+	runCheck()
+	assertRecovery("closed", 4)
+	var episodes int
+	if err := db.QueryRow("SELECT count(*) FROM observe_incidents WHERE source_id=$1", httpDef.ID).Scan(&episodes); err != nil || episodes != 2 {
+		t.Fatalf("episodes=%d err=%v", episodes, err)
+	}
+
 	// 6. Update & delete check.
 	httpDef.Name = "核心接口探活-已更新"
 	callAPI("PUT", "/api/v1/environments/env-check/checks/"+httpDef.ID, httpDef, 200)

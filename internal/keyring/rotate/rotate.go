@@ -9,7 +9,6 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
-	"strconv"
 	"strings"
 
 	"github.com/lib/pq"
@@ -187,6 +186,17 @@ func RotateAll(ctx context.Context, db *sql.DB, kr *keyring.Keyring, installedEn
 		}
 		addCount("platform", task.name, n)
 	}
+	root := envScope{envID: installedEnv, schema: rootSchema}
+	for _, st := range textStores {
+		if !st.control {
+			continue
+		}
+		n, err := rotateTextStore(ctx, db, root, st, kr, batchSize)
+		if err != nil {
+			return report, err
+		}
+		addCount("platform", st.name, n)
+	}
 
 	// 2. Per-environment credential stores (installed env + every isolated env schema).
 	for _, sc := range scopes {
@@ -208,6 +218,16 @@ func RotateAll(ctx context.Context, db *sql.DB, kr *keyring.Keyring, installedEn
 				return report, err
 			}
 			addCount("env:"+sc.envID, task.name, n)
+		}
+		for _, st := range textStores {
+			if st.control {
+				continue
+			}
+			n, err := rotateTextStore(ctx, db, sc, st, kr, batchSize)
+			if err != nil {
+				return report, err
+			}
+			addCount("env:"+sc.envID, st.name, n)
 		}
 	}
 	return report, nil
@@ -930,20 +950,22 @@ func rotateSaltMasters(ctx context.Context, db *sql.DB, sc envScope, kr *keyring
 		if ok, err := tableExists(ctx, tx, table); err != nil || !ok {
 			return 0, err
 		}
-		rows, err := tx.QueryContext(ctx, `SELECT id, secret FROM `+table+`
+		rows, err := tx.QueryContext(ctx, `SELECT id, secret,host(address),coalesce(properties->>'source'='api_v1',false) FROM `+table+`
 WHERE octet_length(secret) > 0 AND substring(secret FROM 1 FOR $1) IS DISTINCT FROM $2
 ORDER BY id LIMIT $3 FOR UPDATE SKIP LOCKED`, len(hdr), hdr, batch)
 		if err != nil {
 			return 0, err
 		}
 		type item struct {
-			id     int64
-			sealed []byte
+			id        int64
+			sealed    []byte
+			address   string
+			canonical bool
 		}
 		var todo []item
 		for rows.Next() {
 			var it item
-			if err := rows.Scan(&it.id, &it.sealed); err != nil {
+			if err := rows.Scan(&it.id, &it.sealed, &it.address, &it.canonical); err != nil {
 				rows.Close()
 				return 0, err
 			}
@@ -954,7 +976,7 @@ ORDER BY id LIMIT $3 FOR UPDATE SKIP LOCKED`, len(hdr), hdr, batch)
 			return 0, err
 		}
 		for _, it := range todo {
-			owner := "master/" + sc.envID + "/" + strconv.FormatInt(it.id, 10)
+			owner := keyring.SaltMasterOwner(sc.envID, it.id, it.address, it.canonical)
 			plain, err := kr.Open(owner, it.sealed)
 			if err != nil {
 				return 0, fmt.Errorf("表 %s.%s 记录 id=%d（%s）无法解开，轮换已停止: %w", sc.schema, table, it.id, owner, err)

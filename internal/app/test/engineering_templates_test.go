@@ -161,7 +161,7 @@ func TestEngineeringTemplateNativeValidationLifecycle(t *testing.T) {
 	s := newServer()
 	defer s.Close()
 	mainDB := mainEnvDB(t, s)
-	h := s.Handler(nil)
+	h := historicalHandler(t, s)
 	session := loginProjectionUser(t, h, "admin")
 	var other systemEnvironmentView
 	identityRequest(t, h, http.MethodPost, testSystemEnvironments,
@@ -245,7 +245,7 @@ func TestEngineeringTemplateNativeValidationLifecycle(t *testing.T) {
 	 WHERE project='grammar' AND entry_key='model'`)
 	restarted := newServer()
 	defer restarted.Close()
-	h = restarted.Handler(nil)
+	h = historicalHandler(t, restarted)
 	work := func(s *Server, expect bool) {
 		t.Helper()
 		if done, err := s.ProcessEngineeringTemplates(t.Context()); err != nil || done != expect {
@@ -329,7 +329,7 @@ func TestEngineeringTemplatesSelectAndImportVersionedFiles(t *testing.T) {
 	if _, e = envDB.Exec("INSERT INTO delivery_projects(id,name,version,description) VALUES('project-tpl','模板工程','7.0','工程说明')"); e != nil {
 		t.Fatal(e)
 	}
-	h := s.Handler(nil)
+	h := historicalHandler(t, s)
 	session := loginProjectionUser(t, h, "admin")
 	call := func(path string, args any, expected string) portalInput {
 		t.Helper()
@@ -437,7 +437,7 @@ func TestEngineeringTemplateQueueAndStageValidation(t *testing.T) {
 	exec(`INSERT INTO delivery_parameter_versions(id,key_name,key_value,parameter_type,version_tag,appid,version_time) VALUES
  ('c1','configured','confirmed','global','last','main',1),
  ('b1','blank','','global','last','main',1)`)
-	h := s.Handler(nil)
+	h := historicalHandler(t, s)
 	session := loginProjectionUser(t, h, "admin")
 	call := func(op string, body any, ok bool) portalInput {
 		t.Helper()
@@ -643,7 +643,7 @@ func TestEngineeringTemplatePlatformValidationStepsAndScripts(t *testing.T) {
 // --- from engineering_validation_snapshot_test.go ---
 func TestEngineeringValidationApplicationOverlayAndLease(t *testing.T) {
 	key := strings.Repeat("49", 32)
-	s, handler := projectionServer(t, Options{Delivery: delivwire.Options{CredentialKey: key}})
+	s, handler := previousProjection(t, Options{Delivery: delivwire.Options{CredentialKey: key}})
 	mainSrv := mainEnvServer(t, s)
 	envDB := mainSrv.DB
 	admin := loginProjectionUser(t, handler, "admin")
@@ -801,7 +801,7 @@ func TestEngineeringValidationReadsGlobalsAndRechecksPermission(t *testing.T) {
 	defer s.Close()
 	mainSrv := mainEnvServer(t, s)
 	envDB := mainSrv.DB
-	h := s.Handler(nil)
+	h := historicalHandler(t, s)
 	admin := loginProjectionUser(t, h, "admin")
 	operator := grantProjectionUser(t, h, admin, "main", "template-operator", "operator")
 	session := loginProjectionUser(t, h, operator.Username)

@@ -16,8 +16,11 @@ const types = Object.entries(E.checkTypes).map(([value,label]) => ({ value,label
 const text = (v: unknown) => typeof v === "string" || typeof v === "number" ? String(v) : "";
 
 // 一个状态检查项是一组可增删的字段（FormGroup，D46）：标题行右边是删除；类型改不了的（含扩展字段）不能删
-export function CheckRow({ index, row, rows, locked, access, change, remove }: {
-  index: number; row: Draft; rows: Draft[]; access?:Access; locked: boolean; change: (next: Draft) => void; remove: () => void;
+export function CheckRow({ index, row, rows, locked, fresh, access, change, remove }: {
+  index: number; row: Draft; rows: Draft[]; access?:Access; locked: boolean;
+  /** 刚添加、还没改过的检查项：先不显示校验提示（没输入前不报错） */
+  fresh?: boolean;
+  change: (next: Draft) => void; remove: () => void;
 }) {
   const confirm = useConfirm();
   const current = useRef<Draft | undefined>(undefined);
@@ -30,7 +33,7 @@ export function CheckRow({ index, row, rows, locked, access, change, remove }: {
     <Notice type="warning">{row.checkType === "http" ? H.blocked : row.checkType === "script" ? S.protected : L.unknown}</Notice>
   </FormGroup>;
   const canSwitch = replaceable(row);
-  const issue = errors(row,rows);
+  const issue = fresh ? {} as ReturnType<typeof errors> : errors(row,rows);
   const config = row.config;
   const patch = (key: string, value: string | number) => change({ ...row,config:{ ...config,[key]:value } });
   const choose = async (next: string) => {
@@ -79,7 +82,7 @@ export function CheckRow({ index, row, rows, locked, access, change, remove }: {
       </Row>
       {issue.process ? <Notice type="error">{issue.process}</Notice> : <Hint>{L.either}</Hint>}
     </> : row.checkType === "http" ?
-      <HttpFields config={config} locked={locked} update={next=>change({...row,config:next})} /> :
+      <HttpFields config={config} locked={locked} quiet={fresh} update={next=>change({...row,config:next})} /> :
       <ScriptFields config={config} access={access} locked={locked}
         stale={!!row[scriptSession] && row[scriptSession] !== access?.session}
         update={next=>{ if (access?.valid()) change({...row,config:next,[scriptSession]:access.session}); }}/>}

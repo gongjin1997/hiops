@@ -1,9 +1,10 @@
 // 编排流程（docs/design/页面设计.md 7.14，P6-07）：编排模板列表（每行带最近一次运行），运行记录在抽屉里按模板列出；有向无环图依赖编辑器（带客户端环检测 ISS-03）、一键启动编排。
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import { App as AntdApp, Button, Col, Flex, Input, Row, Select, Typography } from "antd";
 import { Plus, Trash2 } from "lucide-react";
 import { msg } from "@/i18n";
+import { formatActorName } from "@/lib/format";
 import { useQueryClient } from "@tanstack/react-query";
 import { useMe, useNavigation, usePermissions } from "@/lib/auth";
 import { isApiError, type FieldError } from "@/lib/request/errors";
@@ -13,10 +14,11 @@ import { ProjectSelect } from "../flowProjects/ProjectSelect";
 import M from "../flowProjects/messages.json";
 import D from "../deploySteps/messages.json";
 import { DeployFields } from "../deploySteps/Fields";
-import { blank, graphOK, issue as releaseIssue, recheck, sameSteps } from "../deploySteps/model";
+import { blank, graphOK, issue as releaseIssue, recheck, sameSteps, type Bindings } from "../deploySteps/model";
+import { ScheduleBindings } from "../deploySteps/ScheduleBindings";
 import { envHref, productionConfirmMeta, useCurrentEnvironment, useRequiredEnvId } from "@/lib/env";
 import { useListState } from "@/lib/list";
-import { useAction } from "@/lib/query/action";
+import { errorText, useAction } from "@/lib/query/action";
 import { enc } from "@/lib/request/client";
 import {
   releaseKeys,
@@ -31,6 +33,38 @@ import { hasWorkflowCycle, isValidSlug } from "../util";
 import { DataTable, Duration, Field, FormDrawer, FormGroup, Hint, IconButton, Mono, NameLink, Notice, Person, RowActions, Status, Time, TIME_WIDTH, useConfirm, type Column } from "@/foundation";
 
 const W = msg.release.workflows;
+
+/** 多修订编排启动前选择目标修订（默认最新，允许回选历史不可变修订）。 */
+function RevisionPick({
+  revisions,
+  defaultRevision,
+  onChange,
+}: {
+  revisions: FlowTemplateRow[];
+  defaultRevision: number;
+  onChange: (revision: number) => void;
+}) {
+  const [value, setValue] = useState(defaultRevision);
+  const latest = revisions[0]?.revision ?? defaultRevision;
+  return (
+    <Flex vertical gap={6}>
+      <Typography.Text strong>{W.selectRevision}</Typography.Text>
+      <Select
+        aria-label={W.selectRevision}
+        value={value}
+        style={{ width: "100%" }}
+        onChange={(next) => {
+          setValue(next);
+          onChange(next);
+        }}
+        options={revisions.map((item) => ({
+          value: item.revision,
+          label: W.revisionOption(item.revision, item.spec?.steps?.length ?? 0, item.revision === latest),
+        }))}
+      />
+    </Flex>
+  );
+}
 
 export function WorkflowsPage() {
   const env = useRequiredEnvId();
@@ -118,26 +152,38 @@ function Workspace({ session }: { session: Session }) {
   const [tplName, setTplName] = useState("");
   const [tried, setTried] = useState(false);
   const [steps, setSteps] = useState<FlowNode[]>([]);
+  const nextStepUid = useRef(1);
+  const [stepUids, setStepUids] = useState<number[]>([]);
+  const boundBox = useRef<HTMLDivElement>(null);
 
   const startRun = useAction(
-    ({ template, revision, confirmEnvironment }: { template: string; revision: number; confirmEnvironment?: string }) =>
-      startWorkflowRun(env, { template, revision, confirmEnvironment }),
+    ({ template, revision, confirmEnvironment, bindings }: { template: string; revision: number; confirmEnvironment?: string; bindings?: Bindings }) =>
+      startWorkflowRun(env, { template, revision, confirmEnvironment, ...(bindings && Object.keys(bindings).length ? { bindings } : {}) }),
     {
       invalidate: [releaseKeys.workflows(env)],
+      errorToast: false,
       success: W.started,
       onSuccess: (res) => navigate(envHref(env, `release/workflows/runs/${enc(res.id)}`)),
     },
   );
 
-  // Deduplicate templates by id keeping highest revision
-  const latestTemplates = useMemo(() => {
-    const map = new Map<string, FlowTemplateRow>();
+  // 按模板归集全部不可变修订（新修订在前），列表行展示最新修订，启动时允许选择指定修订。
+  const revisionsByTemplate = useMemo(() => {
+    const map = new Map<string, FlowTemplateRow[]>();
     for (const row of query.data?.templates ?? []) {
-      const cur = map.get(row.id);
-      if (!cur || row.revision > cur.revision) map.set(row.id, row);
+      const existing = map.get(row.id);
+      if (existing) existing.push(row);
+      else map.set(row.id, [row]);
     }
-    return [...map.values()];
+    for (const rows of map.values()) rows.sort((a, b) => b.revision - a.revision);
+    return map;
   }, [query.data]);
+
+  const latestTemplates = useMemo(
+    () => [...revisionsByTemplate.values()].map((rows) => rows[0]!),
+    [revisionsByTemplate],
+  );
+  const pickedRevision = useRef(1);
 
   const filteredTemplates = useMemo(() => {
     const kw = list.q.trim().toLowerCase();
@@ -154,6 +200,42 @@ function Workspace({ session }: { session: Session }) {
     return map;
   }, [query.data]);
   const [runsOf, setRunsOf] = useState<FlowTemplateRow | null>(null);
+  // R-08：带参数启动，覆盖部署步骤的制品、配置版本或节点，只对这一次运行生效。
+  const [boundOf, setBoundOf] = useState<FlowTemplateRow | null>(null);
+  const [bound, setBound] = useState<Bindings>({});
+  useEffect(() => {
+    if (!boundOf || startRun.isPending || !isApiError(startRun.error) || !boundBox.current) return;
+    const target = startRun.error.fieldErrors.find((f) => f.field.startsWith("bindings."));
+    if (!target) return;
+    const rest = target.field.slice("bindings.".length);
+    const dot = rest.indexOf(".");
+    const stepKey = dot >= 0 ? rest.slice(0, dot) : rest;
+    const subField = dot >= 0 ? rest.slice(dot + 1) : "";
+    const stepEl = Array.from(boundBox.current.querySelectorAll<HTMLElement>("[data-binding-step]"))
+      .find((el) => el.dataset.bindingStep === stepKey);
+    const fieldEl = subField && stepEl
+      ? Array.from(stepEl.querySelectorAll<HTMLElement>("[data-field]")).find((el) => el.dataset.field === subField)
+      : undefined;
+    const container = fieldEl ?? stepEl;
+    if (!container) return;
+    container.scrollIntoView?.({ block: "center" });
+    const control = container.querySelector<HTMLElement>(
+      'input[role="combobox"]:not(:disabled), input:not([type="checkbox"]):not(:disabled), textarea:not(:disabled), input[type="checkbox"]:not(:disabled), button:not(:disabled)',
+    );
+    control?.focus({ preventScroll: true });
+  }, [boundOf, startRun.error, startRun.isPending]);
+  const submitBound = () => {
+    if (!boundOf) return;
+    const run = { template: boundOf.id, revision: boundOf.revision, bindings: bound };
+    if (prod.isProd) {
+      void confirm({
+        title: W.startTitle(boundOf.name, boundOf.revision), content: W.prodStartBody, okText: W.startConfirm, ...prod.confirmProps,
+        onOk: () => startRun.mutateAsync({ ...run, confirmEnvironment: prod.confirmEnvironment }),
+      });
+      return;
+    }
+    void startRun.mutateAsync(run).catch(() => undefined);
+  };
   const templateRuns = useMemo(() => runsOf
     ? (query.data?.runs ?? []).filter((r) => r.template === runsOf.id).sort((a, b) => b.createdAt.localeCompare(a.createdAt))
     : [], [query.data, runsOf]);
@@ -169,6 +251,7 @@ function Workspace({ session }: { session: Session }) {
   const openNew = () => {
     setTplName("");
     setSteps([{ key: "step-1", kind: "checkpoint", after: [] }]);
+    setStepUids([nextStepUid.current++]);
     setTried(false);
     clearValidation();
     setDrawer({ expectedRevision: 0 });
@@ -176,7 +259,9 @@ function Workspace({ session }: { session: Session }) {
 
   const openNewRevision = (tpl: FlowTemplateRow) => {
     setTplName(tpl.name);
-    setSteps((tpl.spec?.steps ?? []).map((st) => ({ ...st, after: [...(st.after ?? [])] })));
+    const nextSteps = (tpl.spec?.steps ?? []).map((st) => ({ ...st, after: [...(st.after ?? [])] }));
+    setSteps(nextSteps);
+    setStepUids(nextSteps.map(() => nextStepUid.current++));
     setTried(false);
     clearValidation();
     setDrawer({ id: tpl.id, expectedRevision: tpl.revision });
@@ -190,14 +275,37 @@ function Workspace({ session }: { session: Session }) {
       return;
     }
     if (steps.length === 0) {
-      void message.error(W.needStep);
+      setIssue({ text: W.needStep });
       return;
     }
-    if (steps.some((st) => !isValidSlug(st.key))) {
-      void message.error(msg.release.releases.invalidSlug);
+    const invalidSlugIdx = steps.findIndex((st) => !isValidSlug(st.key));
+    if (invalidSlugIdx >= 0) {
+      setServerErrors([{ field: `spec.steps[${invalidSlugIdx}].key`, message: msg.release.releases.invalidSlug }]);
       return;
     }
-    if (!hasCycle && !graphOK(steps)) { setIssue({ text: D.graph }); return; }
+    const seenKeys = new Set<string>();
+    const dupIdx = steps.findIndex((st) => {
+      if (seenKeys.has(st.key)) return true;
+      seenKeys.add(st.key);
+      return false;
+    });
+    if (dupIdx >= 0) {
+      setServerErrors([{ field: `spec.steps[${dupIdx}].key`, message: D.graph }]);
+      return;
+    }
+    const badAfterIdx = steps.findIndex((st) =>
+      !Array.isArray(st.after) || new Set(st.after).size !== st.after.length ||
+      st.after.some((dep) => dep === st.key || !seenKeys.has(dep)),
+    );
+    if (badAfterIdx >= 0) {
+      setServerErrors([{ field: `spec.steps[${badAfterIdx}].after`, message: D.graph }]);
+      return;
+    }
+    if (hasCycle) {
+      setIssue({ text: W.cycleError });
+      return;
+    }
+    if (!graphOK(steps)) { setIssue({ text: D.graph }); return; }
     const deployments: { release: NonNullable<FlowNode["release"]> }[] = [];
     for (const [index, step] of steps.entries()) {
       if (step.kind !== "deploy") continue;
@@ -291,7 +399,7 @@ function Workspace({ session }: { session: Session }) {
       width: 112,
       render: (_, r) => <Status domain="workflowRun" value={r.state} />,
     },
-    { key: "own", title: W.runCols.owner, render: (_, r) => <Person name={r.owner} /> },
+    { key: "own", title: W.runCols.owner, render: (_, r) => <Person name={formatActorName(r.owner)} /> },
     {
       key: "dur",
       title: W.runCols.duration,
@@ -307,7 +415,7 @@ function Workspace({ session }: { session: Session }) {
     {
       key: "last",
       title: W.tplCols.lastRun,
-      width: 220,
+      width: 256,
       render: (_, r) => {
         const run = lastRuns.get(r.id);
         return run
@@ -319,29 +427,54 @@ function Workspace({ session }: { session: Session }) {
     {
       key: "ops",
       title: W.tplCols.actions,
-      width: 216,
-      render: (_, r) => (
-        <RowActions
-          actions={[
-            { key: "runs", label: W.runs, onClick: () => setRunsOf(r) },
-            canExec
-              ? {
-                  key: "run",
-                  label: W.startRun,
-                  onClick: () =>
-                    void confirm({
-                      title: W.startTitle(r.name, r.revision),
-                      content: prod.isProd ? W.prodStartBody : undefined,
-                      okText: W.startConfirm,
-                      ...prod.confirmProps,
-                      onOk: () => startRun.mutateAsync({ template: r.id, revision: r.revision, confirmEnvironment: prod.confirmEnvironment }),
-                    }),
-                }
-              : false,
-            canWrite ? { key: "rev", label: W.editTemplate, onClick: () => openNewRevision(r) } : false,
-          ]}
-        />
-      ),
+      width: 224,
+      render: (_, r) => {
+        const revs = revisionsByTemplate.get(r.id) ?? [r];
+        const deployRevs = revs.filter((item) => item.spec?.steps?.some((st) => st.kind === "deploy"));
+        return (
+          <RowActions
+            actions={[
+              { key: "runs", label: W.runs, onClick: () => setRunsOf(r) },
+              canExec
+                ? {
+                    key: "run",
+                    label: W.startRun,
+                    onClick: () => {
+                      pickedRevision.current = r.revision;
+                      const content = revs.length > 1
+                        ? (
+                          <Flex vertical gap={12}>
+                            {prod.isProd && <div>{W.prodStartBody}</div>}
+                            <RevisionPick
+                              revisions={revs}
+                              defaultRevision={r.revision}
+                              onChange={(rev) => { pickedRevision.current = rev; }}
+                            />
+                          </Flex>
+                        )
+                        : prod.isProd ? W.prodStartBody : undefined;
+                      void confirm({
+                        title: revs.length > 1 ? W.startChooseTitle(r.name) : W.startTitle(r.name, r.revision),
+                        content,
+                        okText: W.startConfirm,
+                        ...prod.confirmProps,
+                        onOk: () => startRun.mutateAsync({
+                          template: r.id,
+                          revision: pickedRevision.current,
+                          confirmEnvironment: prod.confirmEnvironment,
+                        }),
+                      });
+                    },
+                  }
+                : false,
+              canExec && session.deploy && deployRevs.length > 0
+                ? { key: "bound", label: W.startBound, onClick: () => { setBound({}); startRun.reset(); setBoundOf(deployRevs[0]!); } }
+                : false,
+              canWrite ? { key: "rev", label: W.editTemplate, onClick: () => openNewRevision(r) } : false,
+            ]}
+          />
+        );
+      },
     },
   ];
 
@@ -372,6 +505,51 @@ function Workspace({ session }: { session: Session }) {
 
   return (
     <>
+      <FormDrawer
+        open={boundOf !== null}
+        size={720}
+        title={boundOf ? W.startBoundTitle(boundOf.name, boundOf.revision) : ""}
+        submitText={W.startConfirm}
+        submitting={startRun.isPending}
+        error={startRun.error && !(isApiError(startRun.error) && startRun.error.fieldErrors.length) ? errorText(startRun.error) : undefined}
+        onClose={() => { if (!startRun.isPending) setBoundOf(null); }}
+        onSubmit={submitBound}
+      >
+        <Flex vertical gap={16} ref={boundBox}>
+          {boundOf && (() => {
+            const deployRevs = (revisionsByTemplate.get(boundOf.id) ?? [boundOf]).filter((item) =>
+              item.spec?.steps?.some((st) => st.kind === "deploy"),
+            );
+            const latestRev = (revisionsByTemplate.get(boundOf.id) ?? [boundOf])[0]?.revision ?? boundOf.revision;
+            if (deployRevs.length <= 1) return null;
+            return (
+              <Field label={W.selectRevision}>
+                <Select
+                  aria-label={W.selectRevision}
+                  value={boundOf.revision}
+                  disabled={startRun.isPending}
+                  onChange={(rev) => {
+                    const next = deployRevs.find((item) => item.revision === rev);
+                    if (next) {
+                      setBound({});
+                      startRun.reset();
+                      setBoundOf(next);
+                    }
+                  }}
+                  options={deployRevs.map((item) => ({
+                    value: item.revision,
+                    label: W.revisionOption(item.revision, item.spec?.steps?.length ?? 0, item.revision === latestRev),
+                  }))}
+                />
+              </Field>
+            );
+          })()}
+          <Hint>{W.startBoundHint}</Hint>
+          {boundOf && <ScheduleBindings anyTemplate session={session} template={boundOf} busy={startRun.isPending}
+            errors={isApiError(startRun.error) ? startRun.error.fieldErrors : undefined}
+            value={bound} update={next => { setBound(next); startRun.reset(); }} />}
+        </Flex>
+      </FormDrawer>
       <DataTable<FlowTemplateRow>
         id="release.workflows"
         toolbar={{
@@ -425,14 +603,18 @@ function Workspace({ session }: { session: Session }) {
           </Field>
           {steps.map((st, idx) => (
             <FormGroup
-              key={idx}
+              key={idx < stepUids.length ? stepUids[idx] : idx}
               title={W.stepTitle(idx + 1, st.key)}
               extra={steps.length > 1 && (
                 <IconButton
                   danger
                   label={W.removeStep(idx + 1, st.key)}
                   icon={<Trash2 size={16} />}
-                  onClick={() => { clearValidation(); setSteps(prev => prev.filter((_, i) => i !== idx)); }}
+                  onClick={() => {
+                    clearValidation();
+                    setSteps(prev => prev.filter((_, i) => i !== idx));
+                    setStepUids(prev => prev.filter((_, i) => i !== idx));
+                  }}
                 />
               )}
             >
@@ -494,7 +676,11 @@ function Workspace({ session }: { session: Session }) {
             type="dashed"
             block
             icon={<Plus size={16} />}
-            onClick={() => { clearValidation(); setSteps((prev) => [...prev, { key: `step-${prev.length + 1}`, kind: "checkpoint", after: [] }]); }}
+            onClick={() => {
+              clearValidation();
+              setSteps((prev) => [...prev, { key: `step-${prev.length + 1}`, kind: "checkpoint", after: [] }]);
+              setStepUids((prev) => [...prev, nextStepUid.current++]);
+            }}
           >
             {W.addStep}
           </Button>

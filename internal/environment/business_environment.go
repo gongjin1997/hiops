@@ -2,7 +2,7 @@ package environment
 
 import (
 	"database/sql"
-	"io"
+
 	"net/http"
 	"net/url"
 	"strings"
@@ -14,8 +14,8 @@ import (
 
 const businessEnvironmentKey = "viewEnvironment"
 
-// IsLegacyDocumentPath reports whether p matches a retired microfrontend document path (retained until P8-01).
-func IsLegacyDocumentPath(p string) bool {
+// isPreviousDocumentPath is only used to interpret recorded same-origin referrers.
+func isPreviousDocumentPath(p string) bool {
 	p = strings.TrimSuffix(p, "index.html")
 	switch p {
 	case httpx.LegacyPrefix + "/",
@@ -35,7 +35,7 @@ func IsLegacyDocumentPath(p string) bool {
 // environment in their URL or in the same-origin referring document.
 func RequestedBusinessEnvironment(r *http.Request) (string, bool) {
 	query, present := pageEnvironmentInQuery(r.URL.RawQuery)
-	if values := httpx.EnvironmentHeaderValues(r.Header); len(values) > 0 {
+	if values := r.Header.Values(httpx.CanonicalEnvHeader); len(values) > 0 {
 		if len(values) != 1 || !ValidPageEnvironment(values[0]) || present && values[0] != query {
 			return "", true
 		}
@@ -48,7 +48,7 @@ func RequestedBusinessEnvironment(r *http.Request) (string, bool) {
 		return "", false
 	}
 	ref, err := url.Parse(r.Referer())
-	if err != nil || ref.User != nil || !strings.EqualFold(ref.Host, r.Host) || ref.Scheme != "http" && ref.Scheme != "https" || r.TLS != nil && ref.Scheme != "https" || !IsLegacyDocumentPath(ref.Path) {
+	if err != nil || ref.User != nil || !strings.EqualFold(ref.Host, r.Host) || ref.Scheme != "http" && ref.Scheme != "https" || r.TLS != nil && ref.Scheme != "https" || !isPreviousDocumentPath(ref.Path) {
 		return "", false
 	}
 	return pageEnvironmentInQuery(ref.RawQuery)
@@ -110,15 +110,6 @@ func (s *Service) BusinessEnvironment(r *http.Request, actor string) (environmen
  FROM env_environments p
  JOIN iam_users u ON u.id=$1 AND `+iam.ActiveLocalAccount+`
  LEFT JOIN iam_memberships m ON m.project_id=p.id AND m.user_id=u.id
- WHERE p.id=$2 AND (u.is_admin OR m.user_id IS NOT NULL)`, actor, id)
+ WHERE p.id=$2 AND p.deleted_at IS NULL AND (u.is_admin OR m.user_id IS NOT NULL)`, actor, id)
 	return s.scanEnvironment(row)
-}
-
-func UnavailableBusinessPage(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Cache-Control", "private, no-store")
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.WriteHeader(http.StatusForbidden)
-	if r.Method != http.MethodHead {
-		_, _ = io.WriteString(w, `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>环境不可访问 · 运维平台</title></head><body><main><h1>此环境已不可访问</h1><p>请选择仍有权限的环境。</p><a href="`+httpx.LegacyPrefix+`/#/platform" rel="noreferrer">返回运维门户</a></main></body></html>`)
-	}
 }

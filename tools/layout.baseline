@@ -50,7 +50,6 @@ test internal/app/v535_appdeploy_test.go
 test internal/app/v535_model_system_test.go
 alias internal/agent 3
 alias internal/agent/software 1
-alias internal/approval 2
 alias internal/cmdb 1
 alias internal/configcenter 1
 alias internal/delivery/engineering 1
@@ -64,7 +63,7 @@ alias internal/iam/ldap 1
 alias internal/iam/menu 1
 alias internal/iam/sso 3
 alias internal/iam/token 1
-alias internal/node 10
+alias internal/node 8
 alias internal/objectstore 1
 alias internal/store 1
 forwarder cmd/hiops/cli 1
@@ -79,7 +78,6 @@ forwarder internal/cmdb/catalog 2
 forwarder internal/cmdb/collect 2
 forwarder internal/cmdb/host 3
 forwarder internal/configcenter 5
-forwarder internal/delivery 1
 forwarder internal/delivery/artifact 1
 forwarder internal/delivery/engineering 2
 forwarder internal/delivery/kitting 4
@@ -94,19 +92,19 @@ forwarder internal/deploy/step 1
 forwarder internal/environment 1
 forwarder internal/exec 2
 forwarder internal/flow 3
-forwarder internal/httpx 5
+forwarder internal/httpx 1
 forwarder internal/iam 4
 forwarder internal/iam/ldap 5
 forwarder internal/iam/sso 17
 forwarder internal/iam/token 11
 forwarder internal/iam/totp 3
 forwarder internal/migrate/previous 1
-forwarder internal/node 26
+forwarder internal/node 24
 forwarder internal/node/enroll 2
 forwarder internal/node/peerprobe 1
 forwarder internal/node/saltjob 1
 forwarder internal/observe 2
 forwarder internal/ops 11
-forwarder internal/release 17
+forwarder internal/release 15
 forwarder internal/software 3
 forwarder internal/store 1

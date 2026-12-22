@@ -37,7 +37,7 @@ func TestHostAssetAggregationMasterDataMigrationAndRetireGuards(t *testing.T) {
 	}
 	defer s.Close()
 	envDB := mainEnvDB(t, s)
-	rawHandler := s.Handler(nil)
+	rawHandler := historicalHandler(t, s)
 	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Content-Type") == "" {
 			r.Header.Set("Content-Type", "application/json")
@@ -387,13 +387,21 @@ INSERT INTO ops_basic_targets(id,job,task,node_id,node_name,address,environment,
 		"status": "retired", "reason": "Salt 主机下线退役",
 	}, admin, 200, nil)
 
-	// Cannot un-retire a retired host or submit a resource request against it.
-	identityRequest(t, h, "PUT", "/api/v1/environments/main/hosts/"+hostView.ID+"/lifecycle", map[string]any{
-		"status": "active",
-	}, admin, 409, nil)
+	// A retired host takes no resource request.
 	identityRequest(t, h, "POST", "/api/v1/environments/main/hosts/"+hostView.ID+"/requests", map[string]any{
 		"purpose": "已退役主机不可申请",
 	}, admin, 409, nil)
+	// A-01: retirement is reversible; retire it again for the target checks below.
+	var restored host.HostAssetView
+	identityRequest(t, h, "PUT", "/api/v1/environments/main/hosts/"+hostView.ID+"/lifecycle", map[string]any{
+		"status": "active",
+	}, admin, 200, &restored)
+	if restored.LifecycleStatus != catalog.HostLifecycleActive || restored.RetiredAt != "" {
+		t.Fatalf("expected restored core-app-01, got %+v", restored)
+	}
+	identityRequest(t, h, "PUT", "/api/v1/environments/main/hosts/"+hostView.ID+"/lifecycle", map[string]any{
+		"status": "retired", "reason": "恢复后再次退役",
+	}, admin, 200, nil)
 
 	// =========================================================================
 	// 4. Retired Hosts Rejected as Release, Ops Job, Exec & Deploy Targets
@@ -414,21 +422,24 @@ INSERT INTO ops_basic_targets(id,job,task,node_id,node_name,address,environment,
 		t.Fatalf("expected retired node release rejection, got %+v", relErr)
 	}
 
-	// 4b. Basic ops job targeting retired Go Agent host -> rejected (code 201, message mentions retired).
-	var opsRes map[string]any
-	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/foundation/api/basicom/runscript/start", map[string]any{
-		"jobName":     "retired_check",
-		"taskExeType": "runscript",
-		"jobType":     0,
-		"timeout":     300,
-		"serverList":  []map[string]any{{"hostName": "core-app-01", "ip1": "10.88.1.10"}},
-		"jobParameters": map[string]any{
-			"scriptType": "shell",
-			"script":     "hostname",
-		},
-	}, admin, 200, &opsRes)
-	if opsRes["code"] == "200" || !containsAll(portalText(opsRes, "message"), "已退役") {
-		t.Fatalf("expected ops job on retired host to be rejected, got %+v", opsRes)
+	// 4b. A retired host must not be admitted by the current command API.
+	current := s.Handler(nil)
+	identityRequest(t, current, "POST", httpx.LegacyPrefix+"/foundation/api/basicom/runscript/start", map[string]any{"jobName": "retired_check"}, admin, 404, nil)
+	var opsRes struct {
+		Status string
+		Steps  []struct {
+			Targets []struct{ Status, TargetKey, ErrorMessage string }
+		}
+	}
+	identityRequest(t, current, "POST", "/api/v1/environments/main/ops/commands", map[string]any{
+		"name": "retired_check", "hosts": []string{"core-app-01"}, "scriptName": "hostname", "scriptDigest": releaseHash([]byte("hostname")), "scriptType": "shell", "timeout": 300,
+	}, admin, http.StatusAccepted, &opsRes)
+	if opsRes.Status != "failed" || len(opsRes.Steps) != 1 || len(opsRes.Steps[0].Targets) != 1 {
+		t.Fatalf("retired host must fail before dispatch: %+v", opsRes)
+	}
+	target := opsRes.Steps[0].Targets[0]
+	if target.TargetKey != "core-app-01" || target.Status != "failed" || !strings.Contains(target.ErrorMessage, "退役") {
+		t.Fatalf("expected rejection for retired host, got %+v", target)
 	}
 
 	// 4c. Unified exec.ResolveHostChannelsTx rejects retired host with exec.ErrHostRetired.
@@ -510,7 +521,7 @@ func TestHostCollectionDefaultOnProvenanceAndRegionRules(t *testing.T) {
 	}
 	defer s.Close()
 	envDB := mainEnvDB(t, s)
-	h := s.Handler(nil)
+	h := historicalHandler(t, s)
 	api := httptest.NewServer(h)
 	defer api.Close()
 
@@ -724,7 +735,7 @@ func TestRegisteredNodeInventoryAndCMDBRescanPostgres(t *testing.T) {
  "processes":["fixture-process"],"accounts":[{"name":"fixture","uid":1200,"gid":1200,"home":"/home/fixture"}]}`
 	report := func(node, token, payload string, status int) {
 		t.Helper()
-		request := httptest.NewRequest(http.MethodPost, httpx.LegacyPrefix+"/api/v1/agent/inventory", strings.NewReader(payload))
+		request := httptest.NewRequest(http.MethodPost, agentAPIPrefix+"/inventory", strings.NewReader(payload))
 		request.Header.Set("X-Node-ID", node)
 		request.Header.Set("Authorization", "Bearer "+token)
 		response := httptest.NewRecorder()

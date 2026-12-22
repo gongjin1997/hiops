@@ -65,7 +65,7 @@ func TestEngineeringRunsClaimsStopsAndExecutionReceipts(t *testing.T) {
 	}
 	defer s.Close()
 	envDB := mainEnvDB(t, s)
-	h := s.Handler(nil)
+	h := historicalHandler(t, s)
 	admin := loginProjectionUser(t, h, "admin")
 	// Explicitly allowlist local test fixture IP for user-supplied HTTP service checks (P4-15).
 	identityRequest(t, h, http.MethodPut, "/api/v1/system/settings/security", map[string]any{
@@ -234,7 +234,7 @@ func TestEngineeringReleaseBindingNamesTheReason(t *testing.T) {
 	}
 	defer s.Close()
 	envDB := mainEnvDB(t, s)
-	h := s.Handler(nil)
+	h := historicalHandler(t, s)
 	admin := loginProjectionUser(t, h, "admin")
 	exec := func(q string, args ...any) {
 		t.Helper()
@@ -324,7 +324,7 @@ func TestEngineeringSchedulerInstallsBoundArtifactOnNode(t *testing.T) {
 	}
 	defer s.Close()
 	envDB := mainEnvDB(t, s)
-	h := s.Handler(nil)
+	h := historicalHandler(t, s)
 	admin := loginProjectionUser(t, h, "admin")
 	exec := func(q string, args ...any) {
 		t.Helper()
@@ -454,6 +454,66 @@ func TestEngineeringSchedulerInstallsBoundArtifactOnNode(t *testing.T) {
 	if e != nil || !installedFile || !installedConfig {
 		t.Fatalf("node bytes %v %v %v", installedFile, installedConfig, e)
 	}
+	// A pre-upgrade engineering release reports releaseId, not a stack jobId.
+	// Check the actual installation above, not just the service's success flag.
+	if _, err := db.Exec(`INSERT INTO delivery_product_versions(id,product,version,format_version,scope,env_id,manifest_sha256)
+VALUES ('old-version','prior-product','1',1,'env_local','main',repeat('a',64));
+INSERT INTO delivery_version_services(id,version_id,service_name,app) VALUES ('old-service','old-version','应用','demo')`); err != nil {
+		t.Fatal(err)
+	}
+	bootstrap := func(wantInserted, wantSkipped int) {
+		t.Helper()
+		var got struct{ Inserted, Skipped int }
+		identityRequest(t, s.Handler(nil), "POST", testNativeAPI+"/environments/main/site/inventory/bootstrap-inferred", portalInput{"product": "prior-product"}, admin, 200, &got)
+		if got.Inserted != wantInserted || got.Skipped != wantSkipped {
+			t.Fatalf("release inference=%+v, want %d/%d", got, wantInserted, wantSkipped)
+		}
+	}
+	// The callback alone is insufficient. Keep the original agent receipt
+	// intact for the positive case and subsequent lifecycle checks.
+	var original string
+	if err := envDB.QueryRow("SELECT callback_parameter FROM delivery_service_logs WHERE id='service'").Scan(&original); err != nil {
+		t.Fatal(err)
+	}
+	for _, invalid := range []string{
+		"malformed",
+		`{"releaseId":"missing"}`,
+		`{"releaseId":"` + cancelledRelease + `"}`,
+		`{"releaseId":"` + release + `","jobId":"other"}`,
+	} {
+		exec("UPDATE delivery_service_logs SET callback_parameter=$1 WHERE id='service'", invalid)
+		bootstrap(0, 1)
+	}
+	exec("UPDATE delivery_service_logs SET callback_parameter=$1 WHERE id='service'", original)
+	// Check the release actually installed, not a stale task or another app.
+	change := func(q string, args ...any) {
+		t.Helper()
+		result, err := db.Exec(q, args...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n, err := result.RowsAffected(); err != nil || n != 1 {
+			t.Fatalf("expected one changed record, got %d: %v", n, err)
+		}
+	}
+	change("UPDATE delivery_version_services SET app='wrong' WHERE id='old-service'")
+	bootstrap(0, 1)
+	change("UPDATE delivery_version_services SET app='demo' WHERE id='old-service'")
+	change("UPDATE release_installations SET queue_seq=queue_seq+1 WHERE release_id=$1", release)
+	bootstrap(0, 1)
+	change("UPDATE release_installations SET queue_seq=queue_seq-1 WHERE release_id=$1", release)
+	change("UPDATE release_receipts SET attempt=attempt+1 WHERE task_id IN (SELECT id FROM release_tasks WHERE release_id=$1)", release)
+	bootstrap(0, 1)
+	change("UPDATE release_receipts SET attempt=attempt-1 WHERE task_id IN (SELECT id FROM release_tasks WHERE release_id=$1)", release)
+	bootstrap(1, 0)
+	bootstrap(0, 0)
+	var matched int
+	if err := db.QueryRow(`SELECT count(*) FROM delivery_live_inventory
+ WHERE env_id='main' AND product='prior-product' AND version_id='old-version' AND version='1'
+ AND service_name='应用' AND target_key=(SELECT name FROM node_agents WHERE id='engineering-node')
+ AND last_execution_id=$1 AND source_status='inferred' AND confirmed_at IS NULL`, release).Scan(&matched); err != nil || matched != 1 {
+		t.Fatalf("inferred matching installations=%d err=%v", matched, err)
+	}
 	call("dialingtest?id=service", nil, true)
 	scheduleAndDrain()
 	call("dialingstart?id=service", nil, true)
@@ -477,7 +537,7 @@ func TestEngineeringImportedGroupDeployAndRetry(t *testing.T) {
 	}
 	defer s.Close()
 	envDB := mainEnvDB(t, s)
-	h := s.Handler(nil)
+	h := historicalHandler(t, s)
 	admin := loginProjectionUser(t, h, "admin")
 	if _, err = envDB.Exec(`INSERT INTO delivery_projects(id,name,version) VALUES ('group-eng','原运行组工程','1');
  INSERT INTO deploy_templates(family,id,payload) VALUES
@@ -529,7 +589,7 @@ func TestEngineeringModelFileApprovalPostgres(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			s, h := projectionServer(t, Options{IACFileRules: rules, Delivery: delivwire.Options{CredentialKey: strings.Repeat("71", 32)}})
+			s, h := previousProjection(t, Options{IACFileRules: rules, Delivery: delivwire.Options{CredentialKey: strings.Repeat("71", 32)}})
 			mainSrv := mainEnvServer(t, s)
 			envDB := mainSrv.DB
 			admin := loginProjectionUser(t, h, "admin")
@@ -691,7 +751,7 @@ func TestEngineeringServiceChecksWithRealAgentNoExternalServices(t *testing.T) {
 	}
 	defer s.Close()
 	envDB := mainEnvDB(t, s)
-	h := s.Handler(nil)
+	h := historicalHandler(t, s)
 	api := httptest.NewServer(h)
 	defer api.Close()
 
@@ -1088,7 +1148,7 @@ func TestEngineeringServiceChecksMixedAgentAndSaltThroughDispatch(t *testing.T) 
 	defer s.Close()
 	mainSrv := mainEnvServer(t, s)
 	envDB := mainSrv.DB
-	h := s.Handler(nil)
+	h := historicalHandler(t, s)
 	api := httptest.NewServer(h)
 	defer api.Close()
 	admin := loginProjectionUser(t, h, "admin")
@@ -1267,7 +1327,7 @@ func TestModelInstallEngineeringOriginPostgres(t *testing.T) {
 	for _, outcome := range []string{"authorized-lease", "revoked-before-node-admission", "revoked-after-node-admission"} {
 		t.Run(outcome, func(t *testing.T) {
 			const project, app = "main", "engineering-minion-app"
-			s, h := projectionServer(t, Options{LegacyAppID: app, Delivery: delivwire.Options{CredentialKey: strings.Repeat("49", 32)}})
+			s, h := previousProjection(t, Options{LegacyAppID: app, Delivery: delivwire.Options{CredentialKey: strings.Repeat("49", 32)}})
 			envDB := mainEnvDB(t, s)
 			admin := loginProjectionUser(t, h, "admin")
 			actor := grantProjectionUser(t, h, admin, project, "minion-engineering-owner", "admin")
@@ -1405,7 +1465,7 @@ func TestModelInstallEngineeringOriginPostgres(t *testing.T) {
 func TestModelStackCatalogEngineeringPermissionPostgres(t *testing.T) {
 	const project, app = "main", "engineering-catalog-app"
 	const action = engineeringAPI + "/start/deploy/single"
-	s, h := projectionServer(t, Options{LegacyAppID: app, Delivery: delivwire.Options{CredentialKey: strings.Repeat("71", 32)}})
+	s, h := previousProjection(t, Options{LegacyAppID: app, Delivery: delivwire.Options{CredentialKey: strings.Repeat("71", 32)}})
 	admin := loginProjectionUser(t, h, "admin")
 	actor := grantProjectionUser(t, h, admin, project, "engineering-catalog-owner", "operator")
 	owner := loginProjectionUser(t, h, actor.Username)
@@ -1580,7 +1640,7 @@ func TestModelUpdateConfigEngineeringPermissionsPostgres(t *testing.T) {
 			t.Run(action[strings.LastIndexByte(action, '/')+1:]+"-"+target, func(t *testing.T) {
 				ctx := t.Context()
 				const app = "main"
-				s, h := projectionServer(t, Options{Delivery: delivwire.Options{CredentialKey: strings.Repeat("71", 32)}})
+				s, h := previousProjection(t, Options{Delivery: delivwire.Options{CredentialKey: strings.Repeat("71", 32)}})
 				envDB := mainEnvDB(t, s)
 				admin := loginProjectionUser(t, h, "admin")
 				actor := grantProjectionUser(t, h, admin, "main", "update-config-fixture-operator", "operator")
@@ -1785,7 +1845,7 @@ func TestAppModelScriptAndSendAPIAndPauseResumePostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	s, h := projectionServer(t, Options{
+	s, h := previousProjection(t, Options{
 		LegacyAppID:    app,
 		Delivery:       delivwire.Options{CredentialKey: credKey},
 		IACScriptRules: scriptRules,
@@ -1978,7 +2038,7 @@ func TestEngineeringDialingScriptAndBatchCancelPropagationPostgres(t *testing.T)
 	const app = "eng-script-cancel-app"
 	credKey := strings.Repeat("93", 32)
 	mockSalt := newMockSaltServer(t)
-	s, h := projectionServer(t, Options{
+	s, h := previousProjection(t, Options{
 		LegacyAppID: app,
 		Delivery:    delivwire.Options{CredentialKey: credKey},
 	})
@@ -2069,7 +2129,7 @@ func TestEngineeringDialingScriptAndBatchCancelPropagationPostgres(t *testing.T)
 // structural host/port/path-segment matching and rejection of dynamic scheme/host or
 // all-variable URLs at template save time.
 func TestSendAPIStepRuleStructuralSaveValidation(t *testing.T) {
-	s, h := projectionServer(t, Options{})
+	s, h := previousProjection(t, Options{})
 	_ = s
 	admin := loginProjectionUser(t, h, "admin")
 
@@ -2133,7 +2193,7 @@ func TestStackConfigNativeTransportPostgres(t *testing.T) {
 	ctx := t.Context()
 	key := strings.Repeat("71", 32)
 	rules := contract.IACFileRegistry{}
-	s, h := projectionServer(t, Options{IACFileRules: rules, Delivery: delivwire.Options{CredentialKey: key}})
+	s, h := previousProjection(t, Options{IACFileRules: rules, Delivery: delivwire.Options{CredentialKey: key}})
 	envDB := mainEnvDB(t, s)
 	admin := loginProjectionUser(t, h, "admin")
 	account := grantProjectionUser(t, h, admin, env, "stack-file-operator", "operator")
@@ -2382,7 +2442,7 @@ func TestStackConfigNativeTransportPostgres(t *testing.T) {
 // - Unified executions API filters "unconfirmed" and exposes unconfirmed/manual_intervention in statusDictionary.
 func TestEngineeringDeployTimeoutUnconfirmedAndLateWritebackPostgres(t *testing.T) {
 	ctx := t.Context()
-	s, h := projectionServer(t, Options{
+	s, h := previousProjection(t, Options{
 		Delivery: delivwire.Options{CredentialKey: strings.Repeat("51", 32)},
 	})
 	envDB := mainEnvDB(t, s)
@@ -2660,7 +2720,7 @@ VALUES('svc-25-stale','proj-25-ab',$1,'svc-stale','Model-25-Ab1','main','appDepl
 // first job finishes, submitting against the original host succeeds again.
 func TestTemplateSameTargetMutualExclusionPostgres(t *testing.T) {
 	ctx := t.Context()
-	s, h := projectionServer(t, Options{
+	s, h := previousProjection(t, Options{
 		Delivery: delivwire.Options{CredentialKey: strings.Repeat("52", 32)},
 	})
 	envDB := mainEnvDB(t, s)

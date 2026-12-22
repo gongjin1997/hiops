@@ -153,7 +153,7 @@ func (a *agent) continueModelFile(ctx context.Context, dir string, record *pendi
 		if err != nil {
 			out = agentproto.OperationResult{Message: "节点未完成登记的模型文件分发"}
 			var rejected basicFileError
-			if errors.As(err, &rejected) {
+			if errors.As(deliveryError(err), &rejected) {
 				out.Message = rejected.Error()
 			}
 		}

@@ -132,7 +132,7 @@ func init() {
 // RegisterRoutes mounts platform-level (Decision D2) and environment-level Product Version routes.
 func (s *Service) RegisterRoutes(m *http.ServeMux) {
 	// Platform-level Product Version library (shared across all environments in the instance).
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
 		Method:   http.MethodGet,
 		Pattern:  "/system/product-versions",
 		Scope:    httpx.ScopeAuthenticated,
@@ -140,7 +140,7 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 		Response: ProductVersionList{},
 	}, s.handleListPlatformVersions)
 
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
 		Method:     http.MethodPost,
 		Pattern:    "/system/product-versions/import",
 		Permission: perm.PermSystemIntegrationWrite,
@@ -151,14 +151,14 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 		Response:   ProductVersion{},
 	}, s.handleImportPlatformVersion)
 
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
 		Method:  http.MethodGet,
 		Pattern: "/system/product-versions/diff",
 		Scope:   httpx.ScopeAuthenticated,
 		Summary: "对比两个产品版本的差异",
 	}, s.handleDiffVersions)
 
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
 		Method:  http.MethodGet,
 		Pattern: "/system/product-versions/{id}",
 		Scope:   httpx.ScopeAuthenticated,
@@ -166,7 +166,7 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 	}, s.handleGetVersion)
 
 	// Environment-level version views, v1 local import, script registration, and artifact registration.
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
 		Method:     http.MethodGet,
 		Pattern:    "/environments/{project}/product-versions",
 		Permission: perm.PermDeliveryProjectRead,
@@ -176,14 +176,14 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 		Response:   ProductVersionList{},
 	}, s.handleListEnvVersions)
 
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
 		Method: http.MethodGet, Pattern: candidatePath, Permission: perm.PermDeliveryProjectRead,
 		Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "delivery",
 		OperationID: "listEnvironmentProductVersionCandidates", Summary: "分页选择本环境齐套文件所属产品版本",
 		Response: ProductVersionCandidates{},
 	}, s.handleVersionCandidates)
 
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
 		Method:      http.MethodGet,
 		Pattern:     versionFilesPath,
 		Permission:  perm.PermDeliveryProjectRead,
@@ -195,7 +195,7 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 		Response:    VersionFileCandidates{},
 	}, s.handleListVersionFiles)
 
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
 		Method:     http.MethodPost,
 		Pattern:    "/environments/{project}/product-versions/import-v1",
 		Permission: perm.PermDeliveryProjectWrite,
@@ -207,7 +207,7 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 		Response:   ProductVersion{},
 	}, s.handleImportEnvV1)
 
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
 		Method:     http.MethodGet,
 		Pattern:    "/environments/{project}/product-versions/{id}/scripts",
 		Permission: perm.PermOpsRecordRead,
@@ -216,7 +216,7 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 		Summary:    "查看产品版本在本环境的脚本登记状态、沿用与差异",
 	}, s.handleGetEnvVersionScripts)
 
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
 		Method:     http.MethodPost,
 		Pattern:    "/environments/{project}/product-versions/{id}/scripts/register",
 		Permission: perm.PermOpsScriptWrite,
@@ -228,7 +228,7 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 		Response:   VersionScriptsView{},
 	}, s.handleRegisterEnvVersionScripts)
 
-	httpx.RegisterAPI(m, s.Routes, s.LegacyAPIV1Prefix, httpx.RouteSpec{
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
 		Method:     http.MethodPost,
 		Pattern:    "/environments/{project}/product-versions/{id}/register-artifacts",
 		Permission: perm.PermOpsSoftwareWrite,
@@ -284,12 +284,16 @@ func (s *Service) handleImportPlatformVersion(w http.ResponseWriter, r *http.Req
 	if !decodeRegistration(w, r, &req, 1<<20) {
 		return
 	}
-	if strings.TrimSpace(req.ManifestRelPath) == "" {
-		httpx.FailField(w, "manifestRelPath", "请填写产品版本清单相对路径")
+	if _, _, _, fe := validateImportPlatformRequest(req); fe.Any() {
+		httpx.FailFields(w, fe.List())
 		return
 	}
 	pv, err := s.ImportManifestV2(r.Context(), req, actor.ID, actor.Name, actorSubjectType(r))
 	if err != nil {
+		if fe, ok := httpx.AsFieldErrors(err); ok {
+			httpx.FailFields(w, fe.List())
+			return
+		}
 		if registrationFailure(w, err, "scriptRegistration") {
 			return
 		}
@@ -365,12 +369,16 @@ func (s *Service) handleImportEnvV1(w http.ResponseWriter, r *http.Request) {
 	if !httpx.DecodeLimit(w, r, &req, 1<<20) {
 		return
 	}
-	if strings.TrimSpace(req.ManifestRelPath) == "" {
-		httpx.FailField(w, "manifestRelPath", "请填写产品版本清单相对路径")
+	if _, fe := validateImportEnvV1Request(req); fe.Any() {
+		httpx.FailFields(w, fe.List())
 		return
 	}
 	pv, err := s.ImportEnvLocalV1(r.Context(), r.PathValue("project"), req, actor.ID, actor.Name, actorSubjectType(r))
 	if err != nil {
+		if fe, ok := httpx.AsFieldErrors(err); ok {
+			httpx.FailFields(w, fe.List())
+			return
+		}
 		httpx.FailCode(w, http.StatusUnprocessableEntity, httpx.ErrCodeValidationFailed, httpx.PublicMessage(w, err, "环境本地版本引入失败，请核对清单及版本是否重复"), nil)
 		return
 	}

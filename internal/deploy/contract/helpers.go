@@ -110,20 +110,6 @@ func ValidIACDirectSource(raw string) bool {
 	return u.Path != "" && u.Path != "/"
 }
 
-func ValidIACScriptOutputNames(names []string) bool {
-	if len(names) > MaxScriptOutputNames {
-		return false
-	}
-	seen := make(map[string]bool, len(names))
-	for _, name := range names {
-		if len(name) > 128 || !SaltVariableRegex.MatchString(name) || seen[name] {
-			return false
-		}
-		seen[name] = true
-	}
-	return true
-}
-
 func IACScriptDigest(content string) string {
 	v := sha256.Sum256([]byte(content))
 	return hex.EncodeToString(v[:])

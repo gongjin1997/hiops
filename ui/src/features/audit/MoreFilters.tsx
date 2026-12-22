@@ -2,10 +2,13 @@ import { useState } from "react";
 import { Badge, Button, Form, Input, Popover, Select } from "antd";
 import { Filter } from "lucide-react";
 import { msg } from "@/i18n";
+import { statusOptions } from "@/lib/status";
 import L from "./messages.json";
 import { IconButton } from "@/foundation";
 
-const fields = ["actor", "actorType", "resourceType", "object", "action"] as const;
+const fields = ["actor", "actorType", "resourceType", "object", "action", "outcome"] as const;
+const outcomeOptions = statusOptions("auditOutcome", ["success", "failure", "denied"]);
+const actorOptions = Object.entries(msg.audit.actorType).map(([value, label]) => ({ value, label }));
 type Filters = Record<string, string | undefined>;
 
 export function MoreFilters({ values, change }: { values: Filters; change: (next: Filters) => void }) {
@@ -17,9 +20,9 @@ export function MoreFilters({ values, change }: { values: Filters; change: (next
         change(Object.fromEntries(fields.map(name => [name, data[name]?.trim()])));
         setOpen(false);
       }}>
-      {fields.map(name => <Form.Item key={name} label={L[name]} name={name}>
-        {name === "actorType" ?
-          <Select allowClear options={Object.entries(msg.audit.actorType).map(([value, label]) => ({ value, label }))} /> :
+      {fields.map(name => <Form.Item key={name} label={name === "outcome" ? msg.audit.outcome : L[name]} name={name}>
+        {name === "actorType" || name === "outcome" ?
+          <Select allowClear options={name === "outcome" ? outcomeOptions : actorOptions} /> :
           <Input allowClear placeholder={L[name]} />}
       </Form.Item>)}
       <Button htmlType="submit" type="primary">{L.apply}</Button>

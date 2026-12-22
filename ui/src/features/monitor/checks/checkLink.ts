@@ -27,7 +27,9 @@ export function checkHref(location: Location, id?: string) {
   const next = new URLSearchParams(location.search);
   if (id === undefined) next.delete("check");
   else next.set("check", id);
-  return location.pathname + (next.size ? "?" + next.toString() : "") + location.hash;
+  // URLSearchParams.size 要 Chrome 113，基线是 92，所以用 toString() 判断是否为空。
+  const qs = next.toString();
+  return location.pathname + (qs ? "?" + qs : "") + location.hash;
 }
 
 // The shell copies list queries when switching environments. Drop only the

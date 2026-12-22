@@ -41,7 +41,7 @@ afterEach(() => {
   expect(unexpected.splice(0)).toEqual([]);
 });
 
-function mount(responses: (Response | Promise<Response>)[] = [], reads: Response[] = [], access = nav("a")) {
+function mount(responses: (Response | Promise<Response>)[] = [], reads: Response[] = [], access = nav("a"), detail?: Response) {
   client.setQueryData(authKeys.me, { user: { id: "demo", subjectType: "user" } });
   client.setQueryData(authKeys.bootstrap, { site: { timezone: "Asia/Shanghai" } });
   client.setQueryData(authKeys.navigation("a"), access);
@@ -49,6 +49,7 @@ function mount(responses: (Response | Promise<Response>)[] = [], reads: Response
   const writes: unknown[] = [];
   const lists: string[] = [];
   vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+    if (init.method === "GET" && url === path + "/7" && detail) return detail;
     if (init.method === "GET" && (url === path || url === "/api/v1/environments/b/incidents")) {
       lists.push(url);
       if (url !== path) return Response.json([{ ...event, name: "新环境告警" }]);
@@ -78,7 +79,7 @@ async function open(label = A.ack) {
 }
 
 it.each([
-  ["空白", "\n\u0085\u3000", A.reasonRequired], ["两字节", "\u0085é ", T.short], ["空字符", "abc\0", T.nul],
+  ["空白选填", "\n\u0085\u3000", undefined], ["两字节", "\u0085é ", undefined], ["空", "", undefined], ["空字符", "abc\0", T.nul],
   ["首尾计入上限", " " + "汉".repeat(800), T.long], ["超过上限", "a".repeat(2401), T.long],
   ["单汉字", " 汉 ", undefined], ["三个字节", "abc", undefined], ["四字节", "😀", undefined],
   ["字节顺序标记", "\ufeff", undefined], ["中文上限", "汉".repeat(800), undefined],
@@ -96,10 +97,10 @@ it("只允许有效编号、修订和状态对应的动作", () => {
   }
 });
 
-it("本地校验拦截短说明、超长和空字符，保留输入", async () => {
+it("本地校验拦截超长和空字符，保留输入", async () => {
   const { writes } = mount();
   const { modal, fill, input, send } = await open();
-  for (const [value, error] of [[" a ", T.short], ["a".repeat(2401), T.long], ["abc\0", T.nul]]) {
+  for (const [value, error] of [["a".repeat(2401), T.long], ["abc\0", T.nul]]) {
     fill(value);
     send();
     await modal.findByText(error);
@@ -277,4 +278,20 @@ it.each(["换环境", "失权", "换人"] as const)("%s 时销毁旧稿，迟到
   expect(screen.queryByText(A.acked)).toBeNull();
   expect(screen.queryByText(T.reason)).toBeNull();
   if (fresh) expect(fresh.input.value).toBe("新说明");
+});
+
+it("抽屉按本次事件展示发生、接手和恢复，不重复补恢复记录", async () => {
+  const resolved = { ...assigned, state: "resolved", revision: 5, handler: "值班员", sourceResolvedAt: "2026-08-05T10:03:01Z" };
+  mount([], [], nav("a", false), Response.json({ incident: resolved, history: [
+    { revision: 4, action: "ack", actor: "值班员", reason: "检查链路", at: event.lastSeen },
+    { revision: 5, action: "resolve", actor: "worker", reason: "心跳恢复", at: resolved.sourceResolvedAt },
+  ] }));
+  fireEvent.click(await screen.findByText(msg.monitor.common.detail));
+  const drawer = within(await screen.findByRole("dialog"));
+  expect(await drawer.findAllByText(T.start)).toHaveLength(2);
+  expect(drawer.getByText(/接手处理.*检查链路/)).toBeTruthy();
+  expect(drawer.getByText(/系统检测到恢复.*心跳恢复/)).toBeTruthy();
+  expect(drawer.getByText("3 分 1 秒")).toBeTruthy();
+  expect(drawer.queryByText(T.recovered)).toBeNull();
+  expect(drawer.queryByRole("link")).toBeNull();
 });

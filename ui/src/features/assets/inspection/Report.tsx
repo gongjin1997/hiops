@@ -12,7 +12,7 @@ import { channels, filterHosts, type Target } from "./scope";
 import { advice, categories, category, channelLabel, fileLabel, groupHosts, statistics, status, tone, type Category, type Row } from "./results";
 import L from "./messages.json";
 import s from "../assets.module.css";
-import { DataTable, DescriptionList, FormDrawer, Hint, LOADED, Mono, NameLink, Panel, StatRow, StatTile, StatusDot, Time, Toolbar, type Column, type ToolbarProps, RowActionButton } from "@/foundation";
+import { CopyText, DataTable, DescriptionList, FormDrawer, Hint, LOADED, Mono, NameLink, Panel, StatRow, StatTile, StatusDot, Time, Toolbar, type Column, type ToolbarProps, RowActionButton } from "@/foundation";
 
 const C = msg.common;
 const labels = { ok: msg.status.check.passed, warn: msg.status.check.warning, err: msg.status.check.failed, idle: msg.status.check.unchecked };
@@ -46,11 +46,12 @@ type ReportProps = {
   rows: Row[]; busy: boolean; recheck: (row: Row) => void;
   /** 工具栏右端的页面级操作（登记概况、导出、主按钮） */
   actions?: ReactNode;
+  dispatch?: (row: Row) => ReactNode;
   /** 工具栏下面的进度和提示 */
   progress?: ReactNode;
   notices?: ReactNode;
 };
-export function Report({ rows, busy, recheck, actions, progress, notices }: ReportProps) {
+export function Report({ rows, busy, recheck, actions, progress, notices, dispatch }: ReportProps) {
   const [term, setTerm] = useState("");
   const [channel, setChannel] = useState<string>();
   const [onlyBad, setOnlyBad] = useState(true);
@@ -64,6 +65,7 @@ export function Report({ rows, busy, recheck, actions, progress, notices }: Repo
   const [size, setSize] = useState(20);
   const [params, setParams] = useSearchParams();
   const hidden = (params.get("hide") ?? "").split(",").filter(Boolean);
+  const effectiveHidden = onlyBad && !hidden.includes("ok") ? [...hidden, "ok"] : hidden;
   function change(key: string, value: string) {
     const next = new URLSearchParams(params);
     if (value) next.set(key, value);
@@ -121,17 +123,20 @@ export function Report({ rows, busy, recheck, actions, progress, notices }: Repo
       key: "name",
       title: L.host,
       ellipsis: true,
-      render: (_, r) => <span title={`${r.name} ${r.address} · ${r.id}`}><NameLink onClick={() => open(r.id)}>{r.name}</NameLink> <Hint><Mono>{r.address}</Mono></Hint></span>,
+      render: (_, r) => <span className={s.inspectionHost} title={`${r.name} ${r.address} · ${r.id}`}>
+        <NameLink onClick={() => open(r.id)}><span className={s.hostLabel}>{r.name}</span></NameLink>{" "}
+        <Hint><Mono>{r.address}</Mono></Hint>
+      </span>,
     },
     { key: "channel", width: 160, ellipsis: true, title: L.channelName, render: (_, r) => <Channel host={r} /> },
     { key: "minion", title: L.minion, width: 124, ellipsis: true, render: (_, r) => r.master?.minion ?? C.empty },
     { key: "status", title: L.status, width: 116, render: (_, r) => <StatusDot tone={tone(r)}>{status(r)}</StatusDot> },
     { key: "file", title: L.file, width: 96, render: (_, r) => fileLabel(r) },
     { key: "tip", title: L.tip, ellipsis: true, render: (_, r) => <span title={advice(r)}>{advice(r)}</span> },
-    { key: "ops", title: L.action, width: 80, render: (_, r) =>
-      <RowActionButton action={busy || !r.binding
+    { key: "ops", title: L.action, width: dispatch ? 132 : 80, render: (_, r) =>
+      <Flex gap={8}><RowActionButton action={busy || !r.binding
         ? { key: "recheck", label: L.recheck, onClick: () => check(r), disabled: true, disabledReason: r.blocked ?? "" }
-        : { key: "recheck", label: L.recheck, onClick: () => check(r) }} /> },
+        : { key: "recheck", label: L.recheck, onClick: () => check(r) }} />{!busy && dispatch?.(r)}</Flex> },
   ];
   const filtered = !!(term || channel || filter || onlyBad || selectedOnly);
   const toolbar: ToolbarProps = {
@@ -151,7 +156,7 @@ export function Report({ rows, busy, recheck, actions, progress, notices }: Repo
   const head = (progress || reviewed || selected.size > 0 || notices) && <Flex vertical gap={8}>
     {progress}
     {reviewed && <Flex gap={8} wrap align="center" role="status">
-      <strong>{L.recheck} · {reviewed.name} · {reviewed.id}</strong>
+      <strong title={reviewed.id}>{L.recheck} · {reviewed.name} · {reviewed.address}</strong>
       <StatusDot tone={tone(reviewed)}>{status(reviewed)}</StatusDot>
       {reviewed.master && <Hint>{L.file} · {fileLabel(reviewed)}</Hint>}
       <Button size="small" onClick={() => open(reviewed.id)}>{L.detail}</Button>
@@ -171,13 +176,21 @@ export function Report({ rows, busy, recheck, actions, progress, notices }: Repo
         <div className={s.hexBody}>
           {head}
           <Flex wrap align="center" gap={4}><Switch size="small" checked={badFirst} aria-label={L.badFirst} onChange={prioritize} />{L.badFirst}</Flex>
-          <HexLegend mode="check" counts={counts} labels={labels} hidden={hidden}
-            onToggle={key => change("hide", (hidden.includes(key) ? hidden.filter(k => k !== key) : [...hidden, key]).join(","))} />
+          <HexLegend mode="check" counts={counts} labels={labels} hidden={effectiveHidden}
+            onToggle={key => {
+              if (key === "ok" && onlyBad) {
+                setOnlyBad(false);
+                if (hidden.includes("ok")) change("hide", hidden.filter(k => k !== "ok").join(","));
+                return;
+              }
+              change("hide", (hidden.includes(key) ? hidden.filter(k => k !== key) : [...hidden, key]).join(","));
+            }} />
           {/* 点击远端格子时不让外框先滚回首格，键盘仍由蜂窝本身接收焦点。 */}
           <div onMouseDown={e => {
             if (e.button === 0 && e.target instanceof Element && e.target.closest('[role="gridcell"]')) e.preventDefault();
           }}>
-            <HexGrid mode="check" badFirst={badFirst} selected={selected} onSelect={mark} hint={C.hexHint} groups={groups} labels={labels} hidden={onlyBad ? [...hidden, "ok"] : hidden}
+            <HexGrid mode="check" badFirst={badFirst} selected={selected} onSelect={mark} hint={C.hexHint} groups={groups} labels={labels} hidden={effectiveHidden}
+              unit={L.count} badLabel={labels.err} warnLabel={labels.warn}
               size={hexSizeFor(candidates.length)} onOpen={item => open(item.id)} ariaLabel={L.allTargets} />
           </div>
           <Hint>{C.totalOf(String(candidates.length), L.count)}</Hint>
@@ -191,8 +204,8 @@ export function Report({ rows, busy, recheck, actions, progress, notices }: Repo
     {detail && <FormDrawer open readOnly title={detail.name} size={480} onClose={() => open(undefined)} onSubmit={() => open(undefined)}
       extraFooter={<Button type="primary" disabled={busy || !detail.binding} onClick={() => check(detail)}>{L.recheck}</Button>}>
       <DescriptionList columns={1} items={[
-        { label: L.asset, value: <Mono>{detail.id}</Mono> },
-        ...(detail.nodeId ? [{ label: L.nodeId, value: <Mono>{detail.nodeId}</Mono> }] : []),
+        { label: L.asset, value: <CopyText value={detail.id} /> },
+        ...(detail.nodeId ? [{ label: L.nodeId, value: <CopyText value={detail.nodeId} /> }] : []),
         { label: L.address, value: <Mono>{detail.address}</Mono> },
         { label: L.channelName, value: <Channel host={detail} /> },
         { label: L.minion, value: detail.master?.minion ?? C.empty },

@@ -26,7 +26,7 @@ func TestCMDBOperationLogPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { closeProjectionScopes(s) })
-	h := s.Handler(nil)
+	h := historicalHandler(t, s)
 	admin := loginProjectionUser(t, h, "admin")
 	var remoteEnv hienvironment.SystemEnvironmentView
 	identityRequest(t, h, "POST", testSystemEnvironments, httpx.PortalInput{"name": "独立日志验收", "class": "custom"}, admin, 201, &remoteEnv)

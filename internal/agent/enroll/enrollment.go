@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -59,7 +60,7 @@ func Enroll(ctx context.Context, opts EnrollmentOptions, input io.Reader, output
 		fmt.Fprintln(output, "已领取主机接入，正在以前台方式启动 Agent。")
 		return runAgent(ctx, agenttr.Options{EnrollmentDir: dir})
 	}
-	if err = installEnrollmentService(ctx, dir, p, opts.System); err != nil {
+	if err = installEnrollmentService(ctx, dir, p, opts.System, output); err != nil {
 		return err
 	}
 	// systemd has exec'd the installed binary; wait for that process to commit
@@ -339,7 +340,7 @@ WantedBy=%s
 	return []byte(content), nil
 }
 
-func installEnrollmentService(ctx context.Context, dir string, p enrollmentProfile, system bool) error {
+func installEnrollmentService(ctx context.Context, dir string, p enrollmentProfile, system bool, output io.Writer) error {
 	binary, err := installEnrollmentExecutable(dir, p.AgentSHA256)
 	if err != nil {
 		return err
@@ -381,7 +382,28 @@ func installEnrollmentService(ctx context.Context, dir string, p enrollmentProfi
 	if err = run("enable", "--now", "--", unit); err != nil {
 		return err
 	}
+	if !system {
+		EnableUserLinger(func(args ...string) error {
+			return exec.CommandContext(ctx, "/usr/bin/loginctl", append([]string{"--no-ask-password"}, args...)...).Run()
+		}, output)
+	}
 	return nil
+}
+
+// EnableUserLinger keeps a user-level agent running after the operator logs
+// out (N-08). Without linger, systemd stops every user unit with the last
+// session. Failure does not undo the installation: the agent already runs, so
+// the operator is told the one command that makes it survive logout.
+func EnableUserLinger(run func(args ...string) error, output io.Writer) {
+	if err := run("enable-linger"); err == nil {
+		fmt.Fprintln(output, "已为当前用户开启 systemd linger，退出登录后 Agent 仍会运行。")
+		return
+	}
+	name := "<用户名>"
+	if current, err := user.Current(); err == nil && current.Username != "" {
+		name = current.Username
+	}
+	fmt.Fprintf(output, "未能开启 systemd linger，退出登录后 Agent 会停止；请由管理员执行：sudo loginctl enable-linger %s\n", name)
 }
 func InstallUnit(dir, name string, contents []byte) error {
 	// Create then link so an interrupted write is never visible to systemd.

@@ -324,7 +324,7 @@ func TestOriginalDAOStorageAtStartup(t *testing.T) {
 			t.Fatalf("upgraded Foundation Salt target table in %s: %v", foundation, err)
 		}
 	}
-	h := restarted.Handler(nil)
+	h := historicalHandler(t, restarted)
 	admin := loginProjectionUser(t, h, "admin")
 	call := func(method, path string, input any) map[string]any {
 		t.Helper()
@@ -451,6 +451,12 @@ func TestOriginalRuntimePersistsRequestInfoPerEnvironment(t *testing.T) {
 	second := call(h, user, "same-rule-confidential-key", 429)
 	upFailure := call(h, user, "upstream-error-confidential-key", 502)
 	wrongKey := call(h, user, "unregistered", 400)
+	if second == "" || second == first {
+		t.Fatal("persisted rate limit must return a distinct receipt")
+	}
+	if wrongKey != "" {
+		t.Fatal("unregistered rule returned a call ID")
+	}
 	if sent.Load() != 2 {
 		t.Fatalf("incorrect number of delivered attempts: %d", sent.Load())
 	}
@@ -528,7 +534,7 @@ func TestOriginalRuntimePersistsRequestInfoPerEnvironment(t *testing.T) {
 	}
 	t.Cleanup(func() { closeProjectionScopes(restarted) })
 	assertControlSchemaHasNoEnvTables(t, s.DB)
-	reopen := restarted.Handler(nil)
+	reopen := historicalHandler(t, restarted)
 	check(reopen, user, first, other, "same-rule", "", 200, 0)
 	check(reopen, admin, main, "main", "same-rule", "", 200, 0)
 	identityRequest(t, reopen, "GET", gateway.Prefix+"/request-info/"+unknown, nil, user, 200, &pending)
