@@ -44,7 +44,3 @@ export function useExecConfirm() {
     [confirm, env],
   );
 }
-
-/** 把确认得到的环境名称放进请求体：非生产不带这个字段（后端严格解码，未知字段会被拒）。 */
-export const withConfirm = <T extends object>(body: T, confirmEnvironment: string | undefined): T & { confirmEnvironment?: string } =>
-  confirmEnvironment ? { ...body, confirmEnvironment } : body;
