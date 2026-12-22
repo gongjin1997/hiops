@@ -17,7 +17,7 @@ import (
 
 func manifest(t *testing.T) []byte {
 	t.Helper()
-	b, err := os.ReadFile("../../../internal/app/test/testdata/migration_digests.txt")
+	b, err := os.ReadFile("../../../internal/app/test/testdata/bootstrap_digests.txt")
 	if err != nil {
 		t.Fatal(err)
 	}

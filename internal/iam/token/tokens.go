@@ -470,13 +470,13 @@ func MigrateConfigClientKeysToServiceAccountsTx(ctx context.Context, tx *sql.Tx,
 	clientTable := "config_client_keys"
 	creditTable := "config_client_credits"
 	var hasClient, hasLegacyClient, hasSA bool
-	if err := tx.QueryRowContext(ctx, `SELECT to_regclass('config_client_keys') IS NOT NULL, to_regclass($1) IS NOT NULL, to_regclass('iam_service_accounts') IS NOT NULL`, store.LegacyTablePrefix+"config_client").
+	if err := tx.QueryRowContext(ctx, `SELECT to_regclass('config_client_keys') IS NOT NULL, to_regclass($1) IS NOT NULL, to_regclass('iam_service_accounts') IS NOT NULL`, store.BootstrapTablePrefix+"config_client").
 		Scan(&hasClient, &hasLegacyClient, &hasSA); err != nil || !hasSA {
 		return nil, err
 	}
 	if !hasClient && hasLegacyClient {
-		clientTable = store.LegacyTablePrefix + "config_client"
-		creditTable = store.LegacyTablePrefix + "config_credit"
+		clientTable = store.BootstrapTablePrefix + "config_client"
+		creditTable = store.BootstrapTablePrefix + "config_credit"
 		hasClient = true
 	}
 	if !hasClient {

@@ -11,10 +11,10 @@ DECLARE
  c record;
 BEGIN
  -- 1. Migrate existing config_sets / config_versions / config_origins into unified config_file / config_revision tables.
- IF to_regclass('` + store.LegacyTablePrefix + `config_file') IS NOT NULL
-    AND to_regclass('` + store.LegacyTablePrefix + `config_revision') IS NOT NULL THEN
+ IF to_regclass('` + store.BootstrapTablePrefix + `config_file') IS NOT NULL
+    AND to_regclass('` + store.BootstrapTablePrefix + `config_revision') IS NOT NULL THEN
   IF to_regclass('config_sets') IS NOT NULL THEN
-   INSERT INTO ` + store.LegacyTablePrefix + `config_file(
+   INSERT INTO ` + store.BootstrapTablePrefix + `config_file(
     id, appid, project_id, group_name, environment, file_name, file_kind, description, current_version, created_by, updated_by
    )
    SELECT id, project_id, project_id, environment, environment, name, 'release', '', current_version, 'migration', 'migration'
@@ -23,7 +23,7 @@ BEGIN
   END IF;
 
   IF to_regclass('config_versions') IS NOT NULL THEN
-   INSERT INTO ` + store.LegacyTablePrefix + `config_file(
+   INSERT INTO ` + store.BootstrapTablePrefix + `config_file(
     id, appid, project_id, group_name, environment, file_name, file_kind, description, current_version, created_by, updated_by
    )
    SELECT DISTINCT ON (config_id) config_id, project_id, project_id, environment, environment, name, 'release', '', version, 'migration', 'migration'
@@ -32,7 +32,7 @@ BEGIN
    ON CONFLICT (id) DO NOTHING;
 
    IF to_regclass('config_origins') IS NOT NULL THEN
-    INSERT INTO ` + store.LegacyTablePrefix + `config_revision(
+    INSERT INTO ` + store.BootstrapTablePrefix + `config_revision(
      file_id, revision, version_id, contents, content_encoding, source_kind, source_ref, created_by
     )
     SELECT v.config_id, v.version, v.id, convert_to(v.content, 'UTF8'), 'utf8',
@@ -41,7 +41,7 @@ BEGIN
     LEFT JOIN config_origins o ON o.version_id = v.id
     ON CONFLICT (file_id, revision) DO NOTHING;
    ELSE
-    INSERT INTO ` + store.LegacyTablePrefix + `config_revision(
+    INSERT INTO ` + store.BootstrapTablePrefix + `config_revision(
      file_id, revision, version_id, contents, content_encoding, created_by
     )
     SELECT v.config_id, v.version, v.id, convert_to(v.content, 'UTF8'), 'utf8', 'migration'

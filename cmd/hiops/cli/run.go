@@ -23,6 +23,7 @@ import (
 	"hiops/internal/environment"
 	"hiops/internal/httpx"
 	"hiops/internal/software"
+	"hiops/internal/store"
 	"hiops/internal/web"
 )
 
@@ -203,6 +204,9 @@ func Run(args []string, stdout io.Writer) error {
 	// deadline has to fit a large database rather than a quick connect.
 	startCtx, cancel := context.WithTimeout(ctx, StartupTimeout)
 	defer cancel()
+	if err = store.CheckUpgradeSource(startCtx, db); err != nil {
+		return err
+	}
 	if mode == "migrate" {
 		if err := app.MigrateSchema(startCtx, db, options.LegacyProject); err != nil {
 			return err

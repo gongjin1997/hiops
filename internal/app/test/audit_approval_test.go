@@ -687,7 +687,7 @@ func TestAuditConsolidationCrossDomainSigningSearchAndMigration(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantMainNS := environmentNamespace(legacyBase, "main")
-	legacySecNS := store.LegacyEnvSchemaPrefix + store.TokenDigest(legacyBase + "\x00sec-env")[:32]
+	legacySecNS := store.BootstrapEnvSchemaPrefix + store.TokenDigest(legacyBase + "\x00sec-env")[:32]
 	wantSecNS := environmentNamespace(legacyBase, "sec-env")
 	t.Cleanup(func() {
 		for _, ns := range []string{wantMainNS, legacySecNS, wantSecNS} {
@@ -718,7 +718,7 @@ func TestAuditConsolidationCrossDomainSigningSearchAndMigration(t *testing.T) {
 		_ = txSec.Rollback()
 		t.Fatal(err)
 	}
-	if _, err := txSec.ExecContext(ctx, `INSERT INTO `+store.LegacyTablePrefix+`environment_storage(environment_id,namespace,schema_version) VALUES('sec-env',$1,133)`, legacySecNS); err != nil {
+	if _, err := txSec.ExecContext(ctx, `INSERT INTO `+store.BootstrapTablePrefix+`environment_storage(environment_id,namespace,schema_version) VALUES('sec-env',$1,133)`, legacySecNS); err != nil {
 		_ = txSec.Rollback()
 		t.Fatal(err)
 	}
@@ -787,8 +787,8 @@ INSERT INTO legacy_cmdb_documents(kind,id,payload) VALUES
  ('cmdb_system_user_t','ac-v137','{"id":"ac-v137","appid":"main","name":"ops"}'),
  ('cmdb_system_user_host_t','ah-v137','{"id":"ah-v137","appid":"main","host_name":"h1"}'),
  ('cmdb_host_t','h-v137','{"id":"h-v137","appid":"main","host_name":"h1","host_innerip":"192.0.2.99"}'),
- ('` + store.LegacyTablePrefix + `node_asset_inventory','inv-v137','{"id":"inv-v137","appid":"main","registeredName":"h1"}');
-INSERT INTO ` + store.LegacyTablePrefix + `deployment_doc(family,id,payload) VALUES
+ ('` + store.BootstrapTablePrefix + `node_asset_inventory','inv-v137','{"id":"inv-v137","appid":"main","registeredName":"h1"}');
+INSERT INTO ` + store.BootstrapTablePrefix + `deployment_doc(family,id,payload) VALUES
  ('dp_appmodel_t','tpl-v138','{"amId":"tpl-v138","appId":"main","amName":"t1","amVersion":"1.0"}'),
  ('dp_appmodel_new_t','tplv-v138','{"id":"tplv-v138","appId":"main","version":"v1"}'),
  ('dp_appmodelgroup_t','rg-v138','{"id":"rg-v138","appId":"main","groupName":"g1"}'),
@@ -799,17 +799,17 @@ INSERT INTO ` + store.LegacyTablePrefix + `deployment_doc(family,id,payload) VAL
  ('dp_appmodel_tasklog_t','tl-v138','{"id":"tl-v138","appId":"main","taskId":"tk-v138"}'),
  ('dp_stack_group_t','sg-v138','{"id":"sg-v138","appId":"main","groupName":"sg1"}'),
  ('dp_stack_data_t','se-v138','{"id":"se-v138","appId":"main","groupId":"sg-v138"}'),
- ('` + store.LegacyTablePrefix + `stack_config_work','cw-v138','{"id":"cw-v138","appId":"main","state":"done"}');
-INSERT INTO ` + store.LegacyTablePrefix + `appmodel_runtime_work(job_id,app_id,actor,binding,action,sealed_inputs)
+ ('` + store.BootstrapTablePrefix + `stack_config_work','cw-v138','{"id":"cw-v138","appId":"main","state":"done"}');
+INSERT INTO ` + store.BootstrapTablePrefix + `appmodel_runtime_work(job_id,app_id,actor,binding,action,sealed_inputs)
  VALUES('st-v138','main','initial-admin','b1','deploy','\x01'::bytea);
-INSERT INTO ` + store.LegacyTablePrefix + `operation_risk_policies(project_id,operation,enabled,updated_by)
+INSERT INTO ` + store.BootstrapTablePrefix + `operation_risk_policies(project_id,operation,enabled,updated_by)
  VALUES('main','ops.basic.sendfile',true,'initial-admin') ON CONFLICT DO NOTHING;
-UPDATE ` + store.LegacyTablePrefix + `account_directory SET department='基础运维部',description='系统管理员' WHERE user_id='initial-admin';
+UPDATE ` + store.BootstrapTablePrefix + `account_directory SET department='基础运维部',description='系统管理员' WHERE user_id='initial-admin';
 INSERT INTO project_apps(project_id,slug,name,restricted) VALUES('main','v140-app','V140应用',true) ON CONFLICT DO NOTHING;
 INSERT INTO app_deploy_grants(project_id,application,user_id) VALUES('main','v140-app','initial-admin') ON CONFLICT DO NOTHING;
-INSERT INTO ` + store.LegacyTableObjectStoreConfig + `(id,name,host,cache_path,access_keyid,secret_accesskey,created_by)
+INSERT INTO ` + store.BootstrapObjectStoreTable + `(id,name,host,cache_path,access_keyid,secret_accesskey,created_by)
  VALUES('store-v139','源存储','https://store.example.invalid','/tmp','\x01'::bytea,'\x02'::bytea,'initial-admin') ON CONFLICT DO NOTHING;
-INSERT INTO ops_project_category_t(projectcode,name,` + store.LegacyColSourceStore + `,` + store.LegacyColTargetStore + `)
+INSERT INTO ops_project_category_t(projectcode,name,` + store.BootstrapSourceStore + `,` + store.BootstrapTargetStore + `)
  VALUES('cat-v139','分类V139','store-v139','store-v139') ON CONFLICT DO NOTHING;
 `); err != nil {
 		t.Fatal(err)
@@ -825,12 +825,12 @@ INSERT INTO ops_project_category_t(projectcode,name,` + store.LegacyColSourceSto
 	// All retired legacy audit, dead historical, pre-split, and merged tables must be dropped after v134..v141.
 	for _, retired := range []string{
 		"audit_events", "sys_operationlog_t", "account_events", "inventory_history",
-		"external_identities", "legacy_portal_identity_key", store.LegacyTablePrefix + "menu_i18n",
+		"external_identities", "legacy_portal_identity_key", store.BootstrapTablePrefix + "menu_i18n",
 		"ops_softversion_release_operarecord_t", "application_architecture_t",
 		"foundation_notify_message", "project_service_config", "project_service_config_history",
 		"project_service_parameter", "project_third_party_dltask", "hiops_sql_versions",
-		"legacy_cmdb_documents", "legacy_config_center_docs", store.LegacyTablePrefix + "deployment_doc",
-		store.LegacyTablePrefix + "operation_risk_policies", store.LegacyTablePrefix + "account_directory",
+		"legacy_cmdb_documents", "legacy_config_center_docs", store.BootstrapTablePrefix + "deployment_doc",
+		store.BootstrapTablePrefix + "operation_risk_policies", store.BootstrapTablePrefix + "account_directory",
 		"app_deploy_grants", "relay_schema_versions",
 	} {
 		var exists bool
@@ -843,12 +843,12 @@ INSERT INTO ops_project_category_t(projectcode,name,` + store.LegacyColSourceSto
 	if err := legacyDB.QueryRow(`SELECT
  (SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
   WHERE n.nspname=current_schema() AND NOT c.relispartition
-    AND (c.relname ~ '^(` + store.LegacyTablePrefix + `|legacy_|relay_)' OR c.relname ~ '_t$'))
+    AND (c.relname ~ '^(` + store.BootstrapTablePrefix + `|legacy_|relay_)' OR c.relname ~ '_t$'))
  + (SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
-    WHERE n.nspname=current_schema() AND p.proname ~ '^(` + store.LegacyTablePrefix + `|legacy_|relay_)')
+    WHERE n.nspname=current_schema() AND p.proname ~ '^(` + store.BootstrapTablePrefix + `|legacy_|relay_)')
  + (SELECT count(*) FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid JOIN pg_namespace n ON n.oid=c.relnamespace
     WHERE n.nspname=current_schema() AND NOT t.tgisinternal AND NOT c.relispartition
-      AND t.tgname ~ '^(` + store.LegacyTablePrefix + `|legacy_|relay_)')`).Scan(&legacyObjCount); err != nil || legacyObjCount != 0 {
+      AND t.tgname ~ '^(` + store.BootstrapTablePrefix + `|legacy_|relay_)')`).Scan(&legacyObjCount); err != nil || legacyObjCount != 0 {
 		t.Fatalf("expected 0 remaining legacy DB objects after v141, got %d err=%v", legacyObjCount, err)
 	}
 

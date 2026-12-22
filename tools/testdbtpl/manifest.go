@@ -6,7 +6,7 @@
 //
 //	go test -tags=testdbtpl -p 1 -parallel 2 -count=1 ./tools/testdbtpl/test
 //
-// Pass internal/app/test/testdata/migration_digests.txt to Start. Request
+// Pass internal/app/test/testdata/bootstrap_digests.txt to Start. Request
 // Pool.Clone for business tests only. Use Pool.Empty for startup, migrations,
 // replay and upgrade cases. Always close auxiliary sessions and the database
 // before closing the pool. There is no default CI or production entry point.
@@ -31,7 +31,7 @@ type Manifest struct {
 }
 
 // CheckManifest recomputes the complete ordered ledger from the linked app and
-// requires an exact match against app/test/testdata/migration_digests.txt.
+// requires an exact match against app/test/testdata/bootstrap_digests.txt.
 func CheckManifest(frozen []byte) (Manifest, error) {
 	var buf bytes.Buffer
 	var m Manifest

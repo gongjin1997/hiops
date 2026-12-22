@@ -945,7 +945,7 @@ func TestMigrationsV130AndV131FreshReplayAndUpgrade(t *testing.T) {
 		uTx.Rollback()
 		t.Fatal(err)
 	}
-	legacyManualTbl := store.LegacyTablePrefix + "manual_upload"
+	legacyManualTbl := store.BootstrapTablePrefix + "manual_upload"
 	manualTbl := retention.ManualUploadTable()
 	if _, err := uTx.ExecContext(ctx, `INSERT INTO `+legacyManualTbl+` (app, actor, token, version, indexed)
 VALUES ('main', 'u1', 'tok-pre-130', '1.0', false)`); err != nil {

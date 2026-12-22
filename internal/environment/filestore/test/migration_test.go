@@ -49,7 +49,7 @@ func TestFileStore178FreshPostgres(t *testing.T) {
 	err := tx.QueryRow(`SELECT (SELECT checksum FROM store_schema_versions WHERE version=178)=$1
  AND (SELECT count(*)=3 FROM pg_tables WHERE schemaname=current_schema()
  AND tablename IN ('env_file_stores','env_storage_bindings','ops_collection_objects'))
- AND NOT EXISTS(SELECT 1 FROM pg_tables WHERE schemaname=current_schema() AND (starts_with(tablename, 'relay_') OR starts_with(tablename, $2)))`, store.TokenDigest(m.DDL), store.LegacyTablePrefix).Scan(&clean)
+ AND NOT EXISTS(SELECT 1 FROM pg_tables WHERE schemaname=current_schema() AND (starts_with(tablename, 'relay_') OR starts_with(tablename, $2)))`, store.TokenDigest(m.DDL), store.BootstrapTablePrefix).Scan(&clean)
 	if err != nil || !clean {
 		t.Fatal("fresh installation check failed", err)
 	}

@@ -17,15 +17,15 @@ import (
 
 const foundationSaltJobSchemaVersion = 94
 
-const foundationSaltJobSchema = `ALTER TABLE ` + store.LegacyTablePrefix + `basic_targets
+const foundationSaltJobSchema = `ALTER TABLE ` + store.BootstrapTablePrefix + `basic_targets
  ADD COLUMN transport text NOT NULL DEFAULT 'agent',
  ALTER COLUMN node_id DROP NOT NULL,
  ALTER COLUMN credential_hash DROP NOT NULL,
- ADD CONSTRAINT ` + store.LegacyTablePrefix + `basic_target_transport_identity CHECK (
+ ADD CONSTRAINT ` + store.BootstrapTablePrefix + `basic_target_transport_identity CHECK (
   (transport='agent' AND node_id IS NOT NULL AND credential_hash IS NOT NULL) OR
   (transport='salt' AND node_id IS NULL AND credential_hash IS NULL AND lease_hash IS NULL));
-CREATE TABLE ` + store.LegacyTablePrefix + `basic_salt_targets (
- target text PRIMARY KEY REFERENCES ` + store.LegacyTablePrefix + `basic_targets(id) ON DELETE CASCADE,
+CREATE TABLE ` + store.BootstrapTablePrefix + `basic_salt_targets (
+ target text PRIMARY KEY REFERENCES ` + store.BootstrapTablePrefix + `basic_targets(id) ON DELETE CASCADE,
  app_id text NOT NULL,
  asset_id text NOT NULL,
  grant_id uuid NOT NULL,
@@ -37,7 +37,7 @@ CREATE TABLE ` + store.LegacyTablePrefix + `basic_salt_targets (
  destination text NOT NULL,
  sha256 text NOT NULL CHECK (sha256 ~ '^[a-f0-9]{64}$'),
  backup_path text,
- salt_job text UNIQUE REFERENCES ` + store.LegacyTablePrefix + `salt_file_jobs(id),
+ salt_job text UNIQUE REFERENCES ` + store.BootstrapTablePrefix + `salt_file_jobs(id),
  phase text NOT NULL DEFAULT 'queued' CHECK (phase IN ('queued','backup','delivery','attributes','finished')),
  attributes_started boolean NOT NULL DEFAULT false,
  attributes_step text NOT NULL DEFAULT 'owner' CHECK (attributes_step IN ('owner','mode')),
@@ -47,9 +47,9 @@ CREATE TABLE ` + store.LegacyTablePrefix + `basic_salt_targets (
  claim_until timestamptz,
  next_attempt timestamptz NOT NULL DEFAULT clock_timestamp()
 );
-CREATE UNIQUE INDEX ` + store.LegacyTablePrefix + `basic_salt_backup_version ON ` + store.LegacyTablePrefix + `basic_salt_targets(app_id,asset_id,backup_path)
+CREATE UNIQUE INDEX ` + store.BootstrapTablePrefix + `basic_salt_backup_version ON ` + store.BootstrapTablePrefix + `basic_salt_targets(app_id,asset_id,backup_path)
  WHERE backup_path IS NOT NULL;
-CREATE INDEX ` + store.LegacyTablePrefix + `basic_salt_due ON ` + store.LegacyTablePrefix + `basic_salt_targets(app_id,next_attempt,target) WHERE phase<>'finished';
+CREATE INDEX ` + store.BootstrapTablePrefix + `basic_salt_due ON ` + store.BootstrapTablePrefix + `basic_salt_targets(app_id,next_attempt,target) WHERE phase<>'finished';
 INSERT INTO sys_data_dictionary_t(dic_code,dic_name,dic_parent_code,dic_order_num,created_by,last_updated_by)
  SELECT mode,label,'filePermission',100,'installation','installation'
  FROM (VALUES('0600','-rw-------'),('0640','-rw-r-----'),('0644','-rw-r--r--')) AS modes(mode,label)

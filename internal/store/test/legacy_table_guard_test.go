@@ -12,11 +12,9 @@ import (
 	"hiops/internal/store"
 )
 
-// TestNoLegacyDBIdentifiersInRuntimeCode enforces that legacy table/column/schema
-// constants defined in internal/store/legacy_tables.go are never referenced by
-// active runtime functions after P4-12 (only frozen historical migration DDLs,
-// rename migrations and explicit
-// Migrate*Tx upgrade helpers may reference them).
+// TestNoLegacyDBIdentifiersInRuntimeCode enforces that bootstrap table/column/schema
+// constants defined in internal/store/bootstrap_names.go are never referenced by
+// active runtime functions (only initialization DDL and explicit conversion helpers may reference them).
 func TestNoLegacyDBIdentifiersInRuntimeCode(t *testing.T) {
 	if store.EnvSchemaPrefix != "env_" {
 		t.Fatalf("expected canonical EnvSchemaPrefix=env_, got %q", store.EnvSchemaPrefix)
@@ -24,17 +22,17 @@ func TestNoLegacyDBIdentifiersInRuntimeCode(t *testing.T) {
 
 	repoRoot := filepath.Join("..", "..", "..")
 	guardedIdents := map[string]bool{
-		"LegacyTablePrefix":            true,
-		"LegacyEnvSchemaPrefix":        true,
-		"LegacyTableObjectStoreConfig": true,
-		"LegacyColSourceStore":         true,
-		"LegacyColTargetStore":         true,
-		"LegacyColStoreRule":           true,
-		"LegacyColRegistryRule":        true,
-		"LegacyColStorePath":           true,
+		"BootstrapTablePrefix":      true,
+		"BootstrapEnvSchemaPrefix":  true,
+		"BootstrapObjectStoreTable": true,
+		"BootstrapSourceStore":      true,
+		"BootstrapTargetStore":      true,
+		"BootstrapStoreRule":        true,
+		"BootstrapRegistryRule":     true,
+		"BootstrapStorePath":        true,
 	}
 	exemptFiles := map[string]bool{
-		"internal/store/legacy_tables.go":     true,
+		"internal/store/bootstrap_names.go":   true,
 		"internal/store/rename_migrations.go": true,
 		"internal/app/migrations.go":          true,
 	}

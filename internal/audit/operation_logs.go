@@ -24,8 +24,8 @@ const OperationLogSchema = `CREATE TABLE sys_operationlog_t (
 );
 CREATE INDEX sys_operationlog_date ON sys_operationlog_t(created_date DESC, id DESC);
 CREATE INDEX sys_operationlog_operation_date ON sys_operationlog_t(operation, created_date DESC);
-CREATE INDEX ` + store.LegacyTablePrefix + `audit_when ON audit_events(created_at DESC,id DESC);
-CREATE INDEX ` + store.LegacyTablePrefix + `account_events_when ON account_events(at DESC,id DESC);`
+CREATE INDEX ` + store.BootstrapTablePrefix + `audit_when ON audit_events(created_at DESC,id DESC);
+CREATE INDEX ` + store.BootstrapTablePrefix + `account_events_when ON account_events(at DESC,id DESC);`
 
 type operationLogService struct {
 	db        *sql.DB

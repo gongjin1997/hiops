@@ -204,7 +204,7 @@ func TestParameterImportHeadAcrossConcurrentAdmissionAndLostCommit(t *testing.T)
 	if _, err := db.Exec(preparation.PreparationSchema + configcenter.UnifiedDictionarySchema + parameter.ParameterImportSchema + `
 INSERT INTO legacy_deploy_project(id,name,version) VALUES('serial','fixture','v1'),('legacy','fixture','v1');
 INSERT INTO legacy_deploy_progress(id,deploy_preparation) VALUES('serial','{}'),('legacy','{}');
-INSERT INTO ` + store.LegacyTablePrefix + `service_parameter_import(project,file_path,version,actor) VALUES
+INSERT INTO ` + store.BootstrapTablePrefix + `service_parameter_import(project,file_path,version,actor) VALUES
  ('legacy','v1/service_config/legacy1.json','v1','old-user'),('legacy','v1/service_config/legacy2.json','v1','old-user');` + parameter.ParameterImportWorkSchema + store.EnvTableRenamesDDL); err != nil {
 		t.Fatal(err)
 	}

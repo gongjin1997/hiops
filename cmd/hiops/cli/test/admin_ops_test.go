@@ -635,11 +635,11 @@ func TestMigrationV127AndV128FreshReplayAndUpgradePostgres(t *testing.T) {
 	}
 	k1 := strings.Repeat("55", 32)
 	revSealed, _ := keyring.SealCredential(k1, "config/up-1", "v126-body")
-	if _, err := db.Exec(`INSERT INTO ` + store.LegacyTablePrefix + `config_file(id,appid,group_name,file_name,current_version,created_by,updated_by)
+	if _, err := db.Exec(`INSERT INTO ` + store.BootstrapTablePrefix + `config_file(id,appid,group_name,file_name,current_version,created_by,updated_by)
  VALUES('up-1','main','default','app.yml',1,'initial-admin','initial-admin')`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(`INSERT INTO `+store.LegacyTablePrefix+`config_revision(file_id,revision,version_id,contents,content_encoding,created_by)
+	if _, err := db.Exec(`INSERT INTO `+store.BootstrapTablePrefix+`config_revision(file_id,revision,version_id,contents,content_encoding,created_by)
  VALUES('up-1',1,'up-1:v1',$1,'sealed','initial-admin')`, revSealed); err != nil {
 		t.Fatal(err)
 	}

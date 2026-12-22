@@ -380,9 +380,9 @@ BEGIN
    SELECT DISTINCT project_id FROM _p410_old_gateway_counts WHERE to_regclass('_p410_old_gateway_counts') IS NOT NULL
   LOOP
    target_schema := NULL;
-   IF to_regclass('` + store.LegacyTablePrefix + `environment_storage') IS NOT NULL THEN
+   IF to_regclass('` + store.BootstrapTablePrefix + `environment_storage') IS NOT NULL THEN
     SELECT namespace INTO target_schema
-    FROM ` + store.LegacyTablePrefix + `environment_storage
+    FROM ` + store.BootstrapTablePrefix + `environment_storage
     WHERE environment_id = rec.project_id;
    END IF;
    IF target_schema IS NULL OR to_regnamespace(target_schema) IS NULL THEN

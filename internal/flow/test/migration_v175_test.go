@@ -97,7 +97,7 @@ func TestMigrationV175FreshInstallPostgres(t *testing.T) {
  WHERE NOT tgisinternal AND relnamespace=current_schema()::regnamespace
 )
 SELECT count(*) FROM objects WHERE name ~ $1 OR name IN ('project_schedules','schedule_occurrences')`,
-		"^("+store.LegacyTablePrefix+"|legacy_|relay_)").Scan(&retired)
+		"^("+store.BootstrapTablePrefix+"|legacy_|relay_)").Scan(&retired)
 	if err != nil || retired != 0 {
 		t.Fatalf("retired objects=%d err=%v", retired, err)
 	}

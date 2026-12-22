@@ -24,7 +24,7 @@ func require176(t *testing.T, db *sql.DB) {
  (SELECT count(*) FROM pg_trigger t JOIN pg_class c ON t.tgrelid=c.oid WHERE c.relnamespace=current_schema()::regnamespace
  AND NOT tgisinternal AND tgenabled='O' AND tgname IN ('notification_incident','notification_run_start','notification_task')),
  (SELECT count(*) FROM pg_class WHERE relnamespace=current_schema()::regnamespace AND relname ~ $1)
- FROM store_schema_versions WHERE version=176`, "^("+store.LegacyTablePrefix+"|legacy_|relay_)").Scan(&sum, &tables, &triggers, &old)
+ FROM store_schema_versions WHERE version=176`, "^("+store.BootstrapTablePrefix+"|legacy_|relay_)").Scan(&sum, &tables, &triggers, &old)
 	if err != nil || sum != store.TokenDigest(notification.Schema) || tables != 4 || triggers != 3 || old != 0 {
 		t.Fatalf("migration 176 tables=%d triggers=%d retired=%d err=%v", tables, triggers, old, err)
 	}

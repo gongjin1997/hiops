@@ -2934,7 +2934,7 @@ func TestMigrationV174FreshInstallPostgres(t *testing.T) {
  UNION ALL SELECT tgname FROM pg_trigger JOIN pg_class ON tgrelid=pg_class.oid
  WHERE NOT tgisinternal AND relnamespace IN (SELECT oid FROM scopes)
 )
-SELECT count(*) FROM objects WHERE name ~ $1`, "^("+store.LegacyTablePrefix+"|legacy_|relay_)").Scan(&retired)
+SELECT count(*) FROM objects WHERE name ~ $1`, "^("+store.BootstrapTablePrefix+"|legacy_|relay_)").Scan(&retired)
 	if err != nil || retired != 0 {
 		t.Fatalf("objects with old prefixes=%d err=%v", retired, err)
 	}
