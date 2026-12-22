@@ -141,7 +141,7 @@ it("参数映射按前序解析，不允许敏感、主机、失效与后向引�
 it("行号对应真实契约，头部大小写去重，禁止受控头，超时不超过请求与策略边界", () => {
   const bad = fields({ header: [{ key: "X-Mode", value: "" }, { key: "x-mode", value: "" }, { key: "Host", value: "" }],
     bodyFormat: "json", bodyFields: [{ key: "a", type: "number", value: null }, { key: "a", type: "string", value: "" }],
-    successTexts: ["x", "x"], successCode: "600", timeoutSeconds: 31 });
+    successTexts: ["x", "x"], successCode: "600", timeoutSeconds: 301 });
   expect(bad).toEqual(expect.arrayContaining(["header[1].key", "header[2].key", "bodyFields[0].value", "bodyFields[1].key",
     "successTexts[1]", "successCode", "timeoutSeconds"]));
   const st = { ...editable(), policy: { retryCount: 1, timeoutSeconds: 10 } };
