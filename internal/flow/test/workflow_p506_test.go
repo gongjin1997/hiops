@@ -301,6 +301,15 @@ func TestFlowP506BranchIsolationRetryResumeProtectedTargetAndDeliveryPlanPostgre
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/workflows/runs/"+runCreated.ID+"/actions/resume", map[string]any{
 		"reason": "修复节点 0 后从失败处续跑",
 	}, http.StatusOK, nil)
+	// R-05: resume is recorded as the one retry action.
+	var resumeEvents, retryEvents int
+	if err := h.DB.QueryRowContext(ctx, `SELECT count(*) FILTER (WHERE action='resume'), count(*) FILTER (WHERE action='retry')
+ FROM flow_events WHERE project_id=$1 AND run_id=$2`, h.EnvID, runCreated.ID).Scan(&resumeEvents, &retryEvents); err != nil {
+		t.Fatal(err)
+	}
+	if resumeEvents != 0 || retryEvents == 0 {
+		t.Fatalf("R-05: resume must be recorded as retry, got resume=%d retry=%d", resumeEvents, retryEvents)
+	}
 	if err := flowSvc.AdvanceFlow(ctx, h.EnvID, runCreated.ID); err != nil {
 		t.Fatalf("AdvanceFlow resume 1: %v", err)
 	}
