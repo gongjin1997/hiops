@@ -252,7 +252,7 @@ func (p *Platform) open(s Scope, raw []byte) (plan, error) {
 	}
 	clear, err := keyring.OpenBytes(p.Key, s.owner(), env.Sealed)
 	var result plan
-	if err != nil || json.Unmarshal(clear, &result) != nil || result.RuleStamp == "" || result.Timeout < 1 || result.Timeout > MaxRequestTimeoutSeconds {
+	if err != nil || json.Unmarshal(clear, &result) != nil || result.RuleStamp == "" || result.Timeout < 1 || result.Timeout > execution.MaxAPICallSeconds {
 		return plan{}, unavailable
 	}
 	return result, nil

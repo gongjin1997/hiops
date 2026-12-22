@@ -11,7 +11,6 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"hiops/internal/execution"
 	"hiops/internal/httpx"
 )
 
@@ -58,7 +57,6 @@ const (
 	MaxStepOutputMappings        = 32
 	MaxStepOutputPathDepth       = 16
 	DefaultRequestTimeoutSeconds = 30
-	MaxRequestTimeoutSeconds     = execution.MaxAPICallSeconds
 )
 
 // StepHeader represents one user-configured HTTP request header row.

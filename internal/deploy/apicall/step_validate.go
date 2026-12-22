@@ -16,6 +16,7 @@ import (
 	"strings"
 
 	"hiops/internal/deploy/urlrule"
+	"hiops/internal/execution"
 	"hiops/internal/httpx"
 	"hiops/internal/outbound"
 )
@@ -682,7 +683,7 @@ func ValidateStepInput(in StepInput, ctx ValidationContext, path, label string, 
 	// 7. receiveParams (key/value limits, dedup, anti-credential).
 	validateReceiveParams(in.ReceiveParams, &norm, add)
 
-	// 8. TimeoutSeconds vs MaxRequestTimeoutSeconds (300s) and PolicyTimeoutSeconds.
+	// 8. TimeoutSeconds vs execution.MaxAPICallSeconds (300s) and PolicyTimeoutSeconds.
 	validateTimeout(in, ctx.PolicyTimeoutSeconds, &norm, add)
 
 	// 9. Response expectations: successCode, successTexts, outParam.
@@ -1163,7 +1164,7 @@ func validateTimeout(in StepInput, policyTimeoutSeconds int, norm *NormalizedSte
 		add("timeoutSeconds", "接口请求超时时间须为 1 至 300 秒")
 		return
 	}
-	if in.TimeoutSeconds < 0 || in.TimeoutSeconds > MaxRequestTimeoutSeconds {
+	if in.TimeoutSeconds < 0 || in.TimeoutSeconds > execution.MaxAPICallSeconds {
 		add("timeoutSeconds", "接口请求超时时间须为 1 至 300 秒")
 		return
 	}
