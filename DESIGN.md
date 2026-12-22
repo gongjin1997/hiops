@@ -827,6 +827,8 @@ flowchart LR
 
 ![组件总览](docs/design/18-components.png)
 
+组件总览页 `/console/components` 不进导航，只给平台管理员看；本地开发（vite dev）不限制。
+
 ### 5.1 按钮
 
 | 类型 | 组件库写法 | 样子 | 用途 | 数量 |

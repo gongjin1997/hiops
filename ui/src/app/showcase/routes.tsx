@@ -12,9 +12,10 @@ import { HexGrid, HexLegend, type HexGroup, type HexMode } from "@/components/He
 import { Sparkline } from "@/components/Chart/MiniCharts";
 import { EnvClassTag } from "../shell/EnvSwitcher";
 import { usePageCrumbs } from "@/lib/page/meta";
+import { useMe } from "@/lib/auth";
 import { ChartShowcase, FeedbackOverlays, FileAndPickDemo, FormatsDemo, HexRefreshDemo, HexTiersDemo, LogoShowcase, SideTreeDemo } from "./ShowcaseExtras";
 import s from "./showcase.module.css";
-import { CheckList, type Column, DataTable, DescriptionList, EmptyState, ErrorState, Field, ForbiddenState, FormGroup, Hint, IconButton, LOADED, NameLink, NoMatchState, Notice, OptionCards, Panel, PaneFill, PaneSection, RemoteSelect, RowActions, rowExpansion, SectionNav, SectionTitle, SegmentBar, SideList, SplitPanel, StageBar, StatRow, StatTile, StatusDot, StatusTag, SubTabs, TimeRangeFilter, Trend } from "@/foundation";
+import { CheckList, type Column, DataTable, DescriptionList, EmptyState, ErrorState, Field, ForbiddenState, FormGroup, Hint, IconButton, LOADED, NameLink, NoMatchState, Notice, OptionCards, PageLoading, Panel, PaneFill, PaneSection, RemoteSelect, RowActions, rowExpansion, SectionNav, SectionTitle, SegmentBar, SideList, SplitPanel, StageBar, StatRow, StatTile, StatusDot, StatusTag, SubTabs, TimeRangeFilter, Trend } from "@/foundation";
 
 const T = msg.showcase;
 const SW: TokenName[] = [
@@ -116,7 +117,17 @@ function TableDemo() {
   );
 }
 
+// U-13：组件总览只给平台管理员看，开发环境（vite dev）不限制
 export function Component() {
+  const me = useMe();
+  if (!import.meta.env.DEV) {
+    if (me.isLoading) return <PageLoading />;
+    if (me.data?.user.isAdmin !== true) return <ForbiddenState />;
+  }
+  return <ShowcaseBody />;
+}
+
+function ShowcaseBody() {
   usePageCrumbs([]);
   const { message } = App.useApp();
   const [searchParams] = useSearchParams();

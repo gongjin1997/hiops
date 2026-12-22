@@ -10,6 +10,7 @@ import { createMemoryRouter, RouterProvider } from "react-router";
 import { drawerConfig, modalConfig, theme } from "@/design/theme";
 import { ConfirmProvider } from "@/foundation";
 import { msg } from "@/i18n";
+import { authKeys } from "@/lib/auth";
 import { Component as Showcase } from "../showcase/routes";
 
 // jsdom 无原生 Canvas 2D 上下文，真实浏览器已验证 ECharts 渲染；局部替身消除 19 条 not implemented 噪音并保留 TimeSeries 的序列、数值表与空态断言。
@@ -27,8 +28,9 @@ vi.mock("@/components/Chart/TimeSeriesImpl", () => ({
 
 const T = msg.showcase;
 
-function mountShowcase() {
+function mountShowcase(me?: { isAdmin: boolean }) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  if (me) qc.setQueryData(authKeys.me, { user: { id: "u1", name: "成员", isAdmin: me.isAdmin, subjectType: "user" } });
   const router = createMemoryRouter([{ path: "/console/components", element: <Showcase /> }], {
     initialEntries: ["/console/components"],
   });
@@ -53,6 +55,21 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+});
+
+describe("U-13 组件总览只给平台管理员", () => {
+  afterEach(() => vi.unstubAllEnvs());
+  it("构建产物里非管理员看到无权访问，管理员照常看到", async () => {
+    vi.stubEnv("DEV", false);
+    mountShowcase({ isAdmin: false });
+    expect(await screen.findByText(msg.shell.states.forbiddenBlockTitle)).toBeTruthy();
+    expect(screen.queryByText(T.sqlSample)).toBeNull();
+    const plain = document.body.textContent?.length ?? 0;
+    cleanup();
+    mountShowcase({ isAdmin: true });
+    // 管理员看到的是完整的组件总览，远比一个无权访问的提示长
+    await waitFor(() => expect(document.body.textContent?.length ?? 0).toBeGreaterThan(plain * 10));
+  });
 });
 
 describe("/console/components 组件总览（P6-02）", () => {
