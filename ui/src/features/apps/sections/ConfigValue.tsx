@@ -4,13 +4,12 @@ import { useQuery } from "@tanstack/react-query";
 import { HostPicker, type PickerHost } from "@/components/HostPicker/HostPicker";
 import { usePermissions } from "@/lib/auth";
 import { msg } from "@/i18n";
-import { envApi } from "@/lib/env";
-import { api } from "@/lib/request/client";
 import type { TemplateParam } from "../api";
 import { scalarParams, type ConfigRow } from "../configUpdates";
 import M from "../configMessages.json";
 import s from "./configUpdates.module.css";
 import { FormModal, Hint, useConfirm } from "@/foundation";
+import { hostListQuery } from "@/lib/query/hosts";
 
 const C = msg.common;
 type Props = { env: string; row: ConfigRow; label: string; params: TemplateParam[]; change: (value: string) => void };
@@ -72,9 +71,8 @@ function HostEditor({ env, original, apply, close }: Editor & { env: string }) {
   });
   const [tried, setTried] = useState(false);
   const hosts = useQuery({
-    queryKey: [env, "assets", "hosts"],
-    queryFn: ({ signal }) => api.get<{ items: PickerHost[] }>(envApi(env, "/hosts"), { signal }),
-    enabled: ids.length > 0, staleTime: 15000, retry: false,
+    ...hostListQuery<PickerHost>(env),
+    enabled: ids.length > 0, retry: false,
   });
   const submit = () => {
     const selected = ids.map(id => (hosts.data?.items ?? []).filter(h => h.hostName === id));

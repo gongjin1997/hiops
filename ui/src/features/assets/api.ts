@@ -12,6 +12,7 @@ import { api, apiUrl, enc, itemsOf, request } from "@/lib/request/client";
 import { envApi } from "@/lib/env";
 import { loadTreePages } from "./treePages";
 import { isApiError } from "@/lib/request/errors";
+import { hostListKey, hostListQuery } from "@/lib/query/hosts";
 
 // ───────────── 主机资产 ─────────────
 
@@ -85,7 +86,7 @@ export interface HistoryEntry {
 }
 
 export const assetKeys = {
-  hosts: (env: string) => [env, "assets", "hosts"] as const,
+  hosts: hostListKey,
   host: (env: string, id: string) => [env, "assets", "hosts", id] as const,
   hostRequests: (env: string, id: string) => [env, "assets", "hosts", id, "requests"] as const,
   history: (env: string, id: string) => [env, "assets", "history", id] as const,
@@ -111,11 +112,9 @@ export const assetKeys = {
 
 export const useHosts = (env: string, enabled = true) =>
   useQuery({
-    queryKey: assetKeys.hosts(env),
-    queryFn: ({ signal }) => api.get<{ items: Host[]; total: number }>(envApi(env, "/hosts"), { signal }),
+    ...hostListQuery<Host>(env),
     select: (d) => itemsOf(d),
     enabled: enabled && !!env,
-    staleTime: 15_000,
   });
 
 export const useHost = (env: string, id: string | undefined) =>
