@@ -1,4 +1,4 @@
-// 接口管理分组的文案（docs/design/页面设计.md 7.10：接口列表、接口路由与上游、调用记录）。
+// 接口管理分组的文案（docs/design/页面设计.md 7.10：接口列表、接口路由、上游服务、调用记录）。
 export const apiMsg = {
   common: {
     edit: "编辑",
@@ -15,7 +15,7 @@ export const apiMsg = {
     allGroups: "全部接口",
     ungrouped: "未分组",
     groupsLabel: "上游分组",
-    search: "搜索接口名称、路由或路径",
+    search: "搜索名称、路由或路径",
     method: "请求方法",
     create: "新建接口",
     edit: (name: string) => `编辑 ${name}`,
@@ -53,7 +53,8 @@ export const apiMsg = {
       appPlaceholder: "选择所属应用",
       upstream: "上游服务",
       upstreamPlaceholder: "选择已登记的上游服务",
-      upstreamEmptyHint: "还没有登记上游服务，请先在“接口路由 › 上游服务”中登记。",
+      upstreamEmptyHint: "接口只能转发到登记过的上游服务，现在一个都没有。",
+      upstreamEmptyLink: "去登记上游服务",
       router: "关联路由",
       routerPlaceholder: "选择路由",
       method: "请求方法",
@@ -125,8 +126,8 @@ export const apiMsg = {
       ms: "ms",
     },
     test: {
-      hint: "通过当前已登录会话向该接口发起一次受控试调；转发到上游的请求会写入调用记录。",
-      paramsTitle: "请求参数（键值对）",
+      hint: "用当前登录的账号向接口真实发起一次请求，转发到上游的会写入调用记录。",
+      paramsTitle: "请求参数",
       addField: "添加字段",
       fieldKey: "字段名",
       fieldValue: "取值",
@@ -145,12 +146,11 @@ export const apiMsg = {
     },
   },
   routes: {
-    tabs: { routers: "路由", upstreams: "上游服务" },
     routers: {
       search: "搜索路由名称或域名",
       create: "新建路由",
       edit: (name: string) => `编辑路由 ${name}`,
-      cols: { name: "路由名称", urlType: "协议类型", domain: "目标地址", isDefault: "默认路由", status: "状态", updatedAt: "更新时间", actions: "操作" },
+      cols: { name: "路由名称", domain: "目标地址", isDefault: "默认路由", status: "状态", updatedAt: "更新时间", actions: "操作" },
       emptyTitle: "还没有接口路由",
       emptyDesc: "路由定义统一的协议和域名地址，供多条接口规则复用。",
       noMatch: "未找到匹配的路由",

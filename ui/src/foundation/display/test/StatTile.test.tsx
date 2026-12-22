@@ -2,7 +2,7 @@ import { cleanup, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { afterEach, expect, it } from "vitest";
 import { msg } from "@/i18n";
-import { StatTile } from "@/foundation";
+import { StatRow, StatTile } from "@/foundation";
 
 afterEach(cleanup);
 
@@ -15,4 +15,17 @@ it("没有数时不写单位；能点的整张卡是链接", () => {
   expect(screen.getByText("次")).toBeTruthy();
   expect(container.querySelectorAll("a")).toHaveLength(1);
   expect(screen.getByRole("link").textContent).toContain("失败执行");
+});
+
+it("卡片里的统计行（bare）：只读的统计项不画框，能点的仍是一张卡", () => {
+  const { container } = render(<MemoryRouter>
+    <StatRow bare>
+      <StatTile label="调用数" value={19} unit="次" />
+      <StatTile label="失败执行" value={3} to="/runs" />
+    </StatRow>
+  </MemoryRouter>);
+  const cards = container.querySelectorAll(".ant-card");
+  expect(cards).toHaveLength(1);
+  expect(cards[0].textContent).toContain("失败执行");
+  expect(screen.getByText("19")).toBeTruthy();
 });

@@ -11,7 +11,7 @@ const permFile = join(repoRoot, "internal/iam/perm/permissions.go");
 const navBackendFile = join(repoRoot, "internal/iam/menu/navigation.go");
 const navFrontendFile = join(repoRoot, "ui/src/app/nav.ts");
 
-// 后端与前端菜单键已完全对齐（11 一级 + 44 二级 = 55 项），无待清理豁免键。
+// 后端与前端菜单键已完全对齐（11 一级 + 45 二级 = 56 项），无待清理豁免键。
 const PENDING_Z7_BACKEND_KEYS = new Set();
 
 // 1. 解析后端权限目录（Perm* = "domain.resource:action"）

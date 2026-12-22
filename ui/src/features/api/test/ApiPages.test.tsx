@@ -518,3 +518,23 @@ it("只读调用权限按状态码和结果筛选，不额外读取接口列表�
   expect(query?.get("status")).toEqual("503");
   expect(query?.get("outcome")).toEqual("fail");
 });
+
+it("概览不重复左栏写过的内容；静态附加写清放在哪、叫什么，不占请求参数名那一列", async () => {
+  const selected = { ...rule, appId: "shop", tags: ["对外"], parameters: [
+    { type: "static", target: "header", name: "X-Channel", value: "ops" },
+    { type: "query", source: "status", target: "orderStatus" },
+    { type: "mapping", source: "body", name: "no", target: "parameter", value: "orderNo" },
+  ] };
+  mount("apis/a1/overview", () => Response.json({ items: [{ id: "u1", alias: "orders", name: "订单中心" }] }), READ, "Asia/Shanghai", selected);
+  const table = await screen.findByRole("table", { name: "参数映射" });
+  const cells = within(table).getAllByRole("row").map(r => within(r).queryAllByRole("cell").map(c => c.textContent)).filter(r => r.length);
+  expect(cells).toEqual([
+    ["静态附加", "—", "请求头 / X-Channel", "ops"],
+    ["查询参数", "status", "orderStatus", "—"],
+    ["位置映射", "请求体 / no", "查询参数 / orderNo", "—"],
+  ]);
+  // 上游服务写名称，不写别名；路径、上游只在左栏出现一次
+  expect(await screen.findByText("订单中心")).toBeTruthy();
+  expect(screen.getAllByText("/orders")).toHaveLength(1);
+  expect(screen.getAllByText("上游服务")).toHaveLength(1);
+});

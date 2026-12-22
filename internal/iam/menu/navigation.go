@@ -60,7 +60,7 @@ type SystemMenuSettingView struct {
 	ShowOrder   int    `json:"showOrder"`
 }
 
-// CanonicalNavigationDefs returns the exact 11 top-level and 44 second-level menus from DESIGN.md §2.3.
+// CanonicalNavigationDefs returns the exact 11 top-level and 45 second-level menus from DESIGN.md §2.3.
 func CanonicalNavigationDefs() []NavigationItemDef {
 	return []NavigationItemDef{
 		// 11 top-level menus (all 4 Chinese chars, paths per DESIGN.md §2.8)
@@ -119,10 +119,11 @@ func CanonicalNavigationDefs() []NavigationItemDef {
 		{Key: "ops.software", ParentKey: "ops", DefaultName: "软件仓库", Scope: perm.ScopeEnvironment, Path: "/console/env/{env}/ops/packages", RequiredAnyOf: []string{perm.PermOpsRecordRead}, DefaultOrder: 60},
 		{Key: "ops.accounts", ParentKey: "ops", DefaultName: "执行账号", Scope: perm.ScopeEnvironment, Path: "/console/env/{env}/ops/accounts", RequiredAnyOf: []string{perm.PermOpsRecordRead}, DefaultOrder: 70},
 
-		// 接口管理 (3)
+		// 接口管理 (4)
 		{Key: "gateway.apis", ParentKey: "gateway", DefaultName: "接口列表", Scope: perm.ScopeEnvironment, Path: "/console/env/{env}/api/apis", RequiredAnyOf: []string{perm.PermGatewayRuleRead}, DefaultOrder: 10},
 		{Key: "gateway.routes", ParentKey: "gateway", DefaultName: "接口路由", Scope: perm.ScopeEnvironment, Path: "/console/env/{env}/api/routes", RequiredAnyOf: []string{perm.PermGatewayRuleRead}, DefaultOrder: 20},
-		{Key: "gateway.calls", ParentKey: "gateway", DefaultName: "调用记录", Scope: perm.ScopeEnvironment, Path: "/console/env/{env}/api/calls", RequiredAnyOf: []string{perm.PermGatewayCallRead}, DefaultOrder: 30},
+		{Key: "gateway.upstreams", ParentKey: "gateway", DefaultName: "上游服务", Scope: perm.ScopeEnvironment, Path: "/console/env/{env}/api/upstreams", RequiredAnyOf: []string{perm.PermGatewayRuleRead}, DefaultOrder: 30},
+		{Key: "gateway.calls", ParentKey: "gateway", DefaultName: "调用记录", Scope: perm.ScopeEnvironment, Path: "/console/env/{env}/api/calls", RequiredAnyOf: []string{perm.PermGatewayCallRead}, DefaultOrder: 40},
 
 		// 监控告警 (3)
 		{Key: "observe.alerts", ParentKey: "observe", DefaultName: "告警事件", Scope: perm.ScopeEnvironment, Path: "/console/env/{env}/monitor/alerts", RequiredAnyOf: []string{perm.PermObserveMetricRead}, DefaultOrder: 10},

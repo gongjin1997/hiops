@@ -85,7 +85,7 @@ async function approve() {
 }
 
 it.each([false, true])("路由编辑=%s，多错按表单顺序聚焦，改一处不清其他错误，保稿重提", async editing => {
-  mount("routes/routers", [invalid(["domainName", "请输入域名与端口"], ["name", "请输入路由名称"], ["name", "请输入路由名称"])]);
+  mount("routes", [invalid(["domainName", "请输入域名与端口"], ["name", "请输入路由名称"], ["name", "请输入路由名称"])]);
   await open(editing ? "编辑" : "新建路由");
   fill("name", "草稿");
   fill("domainName", "new.example.test");
@@ -104,7 +104,7 @@ it.each([false, true])("路由编辑=%s，多错按表单顺序聚焦，改一�
 });
 
 it("新增上游，拒绝原值回显，未知或畸形字段用一条提示，重开无残留", async () => {
-  mount("routes/upstreams", [invalid(["healthCheckPath", "private-value"], ["unknown.private-value", "private-value"], ["__proto__", "private-value"])]);
+  mount("upstreams", [invalid(["healthCheckPath", "private-value"], ["unknown.private-value", "private-value"], ["__proto__", "private-value"])]);
   await open("登记上游");
   fill("alias", "inventory");
   fill("name", "库存查询");
@@ -126,7 +126,7 @@ it("新增上游，拒绝原值回显，未知或畸形字段用一条提示，�
 });
 
 it("上游编辑必经确认，取消不写，确认后跳过锁定别名并聚焦数字控件", async () => {
-  mount("routes/upstreams", [invalid(["alias", "服务别名不能为空白"], ["timeoutMs", "请求超时需在 100 至 300000 毫秒之间"])]);
+  mount("upstreams", [invalid(["alias", "服务别名不能为空白"], ["timeoutMs", "请求超时需在 100 至 300000 毫秒之间"])]);
   await open();
   click("保存");
   const dialog = (await screen.findByText(/确认修改上游/)).closest<HTMLElement>('[role="dialog"]')!;
@@ -224,7 +224,7 @@ it.each([403, 409, 500, 502])("非字段错误 %i 不展示响应原值或伪造
   const original = Object.getOwnPropertyDescriptor(navigator, "clipboard");
   Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
   try {
-    mount("routes/routers", [failed(status, "private-value", { requestId, fields: [{ field: "name", message: "private-value" }] })]);
+    mount("routes", [failed(status, "private-value", { requestId, fields: [{ field: "name", message: "private-value" }] })]);
     await open();
     click("保存");
     const banner = await screen.findByRole("alert");
@@ -245,7 +245,7 @@ it.each([403, 409, 500, 502])("非字段错误 %i 不展示响应原值或伪造
 it.each(["env", "object"])("待提交期间更换 %s，迟回不显示旧错误", async change => {
   let finish!: (response: Response) => void;
   const response = new Promise<Response>(resolve => { finish = resolve; });
-  const { router } = mount(change === "env" ? "routes/routers" : "apis/a1/auth", [response]);
+  const { router } = mount(change === "env" ? "routes" : "apis/a1/auth", [response]);
   if (change === "env") {
     await open();
     click("保存");
@@ -254,7 +254,7 @@ it.each(["env", "object"])("待提交期间更换 %s，迟回不显示旧错误"
     click("保存授权");
   }
   await waitFor(() => expect(writes).toHaveLength(1));
-  await act(() => router.navigate(change === "env" ? "/console/env/b/api/routes/routers" : origin + "apis/b1/auth"));
+  await act(() => router.navigate(change === "env" ? "/console/env/b/api/routes" : origin + "apis/b1/auth"));
   if (change === "env") await open();
   else await screen.findByText("其他接口");
   await act(async () => { finish(invalid([change === "env" ? "name" : "needAuthorize", "请输入路由名称"])); await response; });
@@ -274,11 +274,11 @@ it("只读授权没有保存操作，主动派发表单提交也不写", async (
 });
 
 it("确认修改上游期间切换环境，旧确认不发起写入", async () => {
-  const { router } = mount("routes/upstreams", []);
+  const { router } = mount("upstreams", []);
   await open();
   click("保存");
   await screen.findByText(/确认修改上游/);
-  await act(() => router.navigate("/console/env/b/api/routes/upstreams"));
+  await act(() => router.navigate("/console/env/b/api/upstreams"));
   await approve();
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(writes).toHaveLength(0);
@@ -287,7 +287,7 @@ it("确认修改上游期间切换环境，旧确认不发起写入", async () =
 it("提交中的输入只读且重复提交无效，失败后恢复可编辑", async () => {
   let finish!: (response: Response) => void;
   const response = new Promise<Response>(resolve => { finish = resolve; });
-  mount("routes/routers", [response]);
+  mount("routes", [response]);
   await open();
   click("保存");
   await waitFor(() => expect(field("name").disabled).toBe(true));
@@ -318,7 +318,7 @@ it("整组映射错误定位到添加按钮，可在新增行上修正，再次�
 }, 10000);
 
 it("提交失败后仅有未知路径或无字段详情，聚焦表单提示且不伪造请求编号", async () => {
-  mount("routes/routers", [failed(422, "private-value", { fields: [null, { field: "constructor", message: "private-value" }] }),
+  mount("routes", [failed(422, "private-value", { fields: [null, { field: "constructor", message: "private-value" }] }),
     failed(422, "private-value"), failed(500, "private-value", { requestId: "bad value" })]);
   await open();
   for (const text of [M.unknown, M.badInput, /请求编号格式异常/]) {
@@ -392,7 +392,7 @@ it("旧位置映射与静态附加分开回写，换类型后不夹带隐藏字�
 });
 
 it("同环境撤回上游写权再恢复，旧编辑和确认都不能复用", async () => {
-  const { client } = mount("routes/upstreams", []);
+  const { client } = mount("upstreams", []);
   await open();
   fill("name", "旧稿");
   click("保存");
@@ -432,3 +432,11 @@ it("D14 环境不符拒绝使用响应中的调用应用或旧规则", async () 
   expect(document.body.textContent).not.toContain("wrong-scope");
   expect(writes).toHaveLength(0);
 });
+
+it.each([["routes/routers", "routes", "接口路由"], ["routes/upstreams", "upstreams", "上游服务"]])(
+  "原来的页签地址 %s 转到 %s，页面上不再有页签", async (from, to, label) => {
+    const { router } = mount(from, []);
+    await waitFor(() => expect(router.state.location.pathname).toBe(origin + to));
+    expect((await screen.findAllByRole("table", { name: label })).length).toBeGreaterThan(0);
+    expect(screen.queryByRole("tablist")).toBeNull();
+  });

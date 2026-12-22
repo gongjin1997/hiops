@@ -17,6 +17,11 @@ export interface Series {
   color?: string;
 }
 
+/** 前后都没有值的点连不成线，只画线就看不见：标出这些点的位置，给它们单独画圆点。 */
+export function lonePoints(data: (number | null)[]): boolean[] {
+  return data.map((v, i) => v !== null && (data[i - 1] ?? null) === null && (data[i + 1] ?? null) === null);
+}
+
 export default function TimeSeriesImpl({ x, series, kind, unit, ariaLabel }: { x: string[]; series: Series[]; kind: "line" | "bar"; unit?: string; ariaLabel: string }) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -32,15 +37,20 @@ export default function TimeSeriesImpl({ x, series, kind, unit, ariaLabel }: { x
       tooltip: { trigger: "axis", backgroundColor: t["color-bg-container"], borderColor: t["color-border"], textStyle: { ...axisText, color: t["color-text"] } },
       xAxis: { type: "category", data: x, axisLine: { lineStyle: { color: t["chart-axis"] } }, axisTick: { show: false }, axisLabel: axisText },
       yAxis: { type: "value", splitNumber: 3, splitLine: { lineStyle: { color: t["chart-grid"] } }, axisLabel: { ...axisText, formatter: unit ? `{value} ${unit}` : "{value}" } },
-      series: series.slice(0, 8).map((sr) => ({
-        name: sr.name,
-        type: kind,
-        data: sr.data,
-        showSymbol: false,
-        lineStyle: { width: 1.5 },
-        barMaxWidth: 16,
-        itemStyle: sr.color ? { color: sr.color } : undefined,
-      })),
+      series: series.slice(0, 8).map((sr) => {
+        const lone = kind === "line" ? lonePoints(sr.data) : [];
+        const dots = lone.includes(true);
+        return {
+          name: sr.name,
+          type: kind,
+          data: dots ? sr.data.map((value, i) => ({ value, symbolSize: lone[i] ? 6 : 0 })) : sr.data,
+          showSymbol: dots,
+          symbol: dots ? "circle" : undefined,
+          lineStyle: { width: 1.5 },
+          barMaxWidth: 16,
+          itemStyle: sr.color ? { color: sr.color } : undefined,
+        };
+      }),
     });
     const ro = new ResizeObserver(() => chart.resize());
     ro.observe(ref.current);

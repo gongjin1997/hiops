@@ -26,6 +26,8 @@
   "statusHint": "HTTP 状态码",
   "accounts": "可调用的服务账号",
   "accountHint": "输入服务账号标识后按回车添加。请勿输入令牌。",
+  "accountPlaceholder": "输入服务账号标识",
+  "callerAs": "以本环境调用应用发起：",
   "number": "请填写有效数字。",
   "invalid": "请检查此处的内容后重新提交",
   "unknown": "部分配置无法在此表单中修改，请核对配置或联系管理员。",

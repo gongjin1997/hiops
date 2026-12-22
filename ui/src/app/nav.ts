@@ -112,6 +112,7 @@ export const NAV: NavGroup[] = [
     children: [
       leaf("api.apis", "gateway.apis", "api/apis", ["gateway.rule:read"]),
       leaf("api.routes", "gateway.routes", "api/routes", ["gateway.rule:read"]),
+      leaf("api.upstreams", "gateway.upstreams", "api/upstreams", ["gateway.rule:read"]),
       leaf("api.calls", "gateway.calls", "api/calls", ["gateway.call:read"]),
     ],
   },

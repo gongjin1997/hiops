@@ -1,6 +1,6 @@
 // 信息展示（DESIGN.md 5.10）：描述列表、统计卡、辅助说明、阶段条、分段进度条。
 // 描述列表是组件库 Descriptions 的统一配置（标签在上、空值“—”、按宽度 4/3/2/1 列）；统计卡是 Card 加 Statistic。
-import type { KeyboardEvent, ReactNode } from "react";
+import { createContext, useContext, type KeyboardEvent, type ReactNode } from "react";
 import { Link } from "react-router";
 import { Card, Descriptions, Flex, Progress, Statistic, Typography, type DescriptionsProps } from "antd";
 import { ChevronRight } from "lucide-react";
@@ -99,14 +99,18 @@ function spaceOpens(e: KeyboardEvent<HTMLAnchorElement>) {
   if (!e.repeat) e.currentTarget.click();
 }
 
+/** 统计行放在卡片里时，里面的统计项不画框 */
+const BareStats = createContext(false);
+
 /** 统计卡：整张卡是链接，跳到带筛选条件的列表（Enter 或空格打开）；或者是本页的筛选开关（onClick + pressed）。
  *  数字一律正文色，问题由补充行的文字和颜色来说。 */
 export function StatTile({ label, value, unit, sub, to, spark, onClick, pressed }: {
   label: ReactNode; value: ReactNode; unit?: ReactNode; sub?: ReactNode; to?: string; spark?: ReactNode;
   onClick?: () => void; pressed?: boolean;
 }) {
-  const body = (
-    <Card hoverable={!!to || !!onClick} className={[s.stat, pressed ? s.statOn : ""].join(" ")} styles={{ body: { padding: 16 } }}>
+  const bare = useContext(BareStats) && !to && !onClick;
+  const content = (
+    <>
       <Statistic
         title={<span className={s.statHead}><span className={s.statName}>{label}</span>{to && <ChevronRight size={16} aria-hidden className={s.statGo} />}</span>}
         value={value as string | number}
@@ -115,6 +119,12 @@ export function StatTile({ label, value, unit, sub, to, spark, onClick, pressed 
       />
       {sub && <div className={s.statSub} onMouseEnter={fullOnHover}>{sub}</div>}
       {spark}
+    </>
+  );
+  if (bare) return <div className={s.statBare}>{content}</div>;
+  const body = (
+    <Card hoverable={!!to || !!onClick} className={[s.stat, pressed ? s.statOn : ""].join(" ")} styles={{ body: { padding: 16 } }}>
+      {content}
     </Card>
   );
   if (to) return <Link to={to} className={s.statLink} onKeyDown={spaceOpens}>{body}</Link>;
@@ -128,9 +138,9 @@ function fullOnHover(e: { currentTarget: HTMLElement }) {
   el.title = el.scrollWidth > el.clientWidth ? el.textContent ?? "" : "";
 }
 
-/** 一行统计卡：宽屏 4 列，窄屏 2 列。 */
-export function StatRow({ children }: { children: ReactNode }) {
-  return <div className={s.stats}>{children}</div>;
+/** 一行统计卡：宽屏 4 列，窄屏 2 列。bare：放在卡片里用，只读的统计项不画框（5.10）；能点的仍是一张卡，看得出能点。 */
+export function StatRow({ bare = false, children }: { bare?: boolean; children: ReactNode }) {
+  return <BareStats.Provider value={bare}><div className={s.stats}>{children}</div></BareStats.Provider>;
 }
 
 /**

@@ -1,6 +1,8 @@
 /* 信息展示（DESIGN.md 5.10）。描述列表、统计卡用组件库，这里只补它没有的。 */
 /* 名称紧挨自己的值（4），和下一组隔 16：组件库小号的上下间距都是 8，看不出谁和谁是一组。横排（含手机）时名称在左，不受影响 */
 .desc, .descHorizontal { min-width: 0; }
+/* 各列等宽：组件库的表格只写了最小宽度，固定布局不生效，会按内容分宽度，两列时一宽一窄，上下两组也对不齐 */
+.desc table { width: 100%; }
 .desc tr > th { padding-bottom: var(--hi-space-4) !important; font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm); }
 .desc tr > td { padding-bottom: var(--hi-space-16) !important; }
 .desc tr:last-child > td { padding-bottom: 0 !important; }
@@ -13,6 +15,8 @@
 .stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--hi-space-16); flex: none; }
 @media (max-width: 991px) { .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .stat { height: 100%; }
+/* 卡片里的统计行（StatRow bare）：数字直接排在卡片上，不再套一层框 */
+.statBare { min-width: 0; }
 .statLink { display: block; min-width: 0; color: inherit; }
 /* 名称和右端的箭头各占各的位置：名称放不下时省略，不会和箭头叠在一起 */
 .statHead { display: flex; align-items: center; gap: var(--hi-space-4); }

@@ -2,12 +2,11 @@
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { isApiError } from "@/lib/request/errors";
-import { useSearchParams } from "react-router";
-import { TagFilter } from "../tags/TagFilter";
+import { Link, useSearchParams } from "react-router";
 import { labels, hasTag, tagInput, trimTag, validTag } from "../tags/value";
 import { preserveGrants, useRuleWrite } from "../tags/save";
 import T from "../tags/messages.json";
-import { Button, Form, Input, InputNumber, Select, Switch, Tag, Flex, Row, Col } from "antd";
+import { Button, Form, Input, InputNumber, Select, Switch, Tag, Row, Col } from "antd";
 import { Plus } from "lucide-react";
 import { msg } from "@/i18n";
 import { useMe, useNavigation } from "@/lib/auth";
@@ -32,7 +31,7 @@ import {
   type GatewayRuleInput,
 } from "../api";
 import s from "../api.module.css";
-import { type Column, ForbiddenState, FormDrawer, Mono, NameLink, Notice, PageLoading, RowActions, SectionTitle, SideList, SplitPanel, StatusDot, Time, TIME_WIDTH, useConfirm } from "@/foundation";
+import { type Column, ForbiddenState, FormDrawer, FormSection, Mono, NameLink, Notice, PageLoading, RowActions, SideList, SplitPanel, StatusDot, Time, TIME_WIDTH, useConfirm } from "@/foundation";
 
 const A = msg.api;
 const R = A.rules;
@@ -210,13 +209,15 @@ function Rules({ access }: { access: Session }) {
       >
         <BatchTable
           toolbar={{
-            search: { value: list.q, width: 180, onChange: list.setQ, placeholder: R.search },
-            filters: [{
-              key: "appId", width: 120, label: R.form.app, value: list.filters.appId,
-              onChange: v => list.setFilter("appId", v),
-              options: apps.map(id => ({ value: id, label: id })),
-            }],
-            moreFilters: <TagFilter list={list} tags={tags} methods={METHODS} />,
+            search: { value: list.q, width: 220, onChange: list.setQ, placeholder: R.search },
+            filters: [
+              { key: "appId", label: R.form.app, value: list.filters.appId, onChange: v => list.setFilter("appId", v),
+                options: apps.map(id => ({ value: id, label: id })) },
+              { key: "method", label: R.method, value: list.filters.method, onChange: v => list.setFilter("method", v),
+                options: METHODS.map(value => ({ value, label: value })) },
+              { key: "tag", label: T.tags, value: list.filters.tag, showSearch: true, onChange: v => list.setFilter("tag", v),
+                options: tags.map(value => ({ value, label: value })) },
+            ],
             filtered: list.filtered || badTag,
             onReset: list.reset,
             onRefresh: () => void rules.refetch(),
@@ -356,127 +357,116 @@ function RuleDrawer({ access, rule, onClose, revoke }: {
           needAuthorize: rule?.needAuthorize ?? false,
         }}
       >
-        <Flex vertical gap={20}>
-          <Flex vertical gap={8}>
-            <SectionTitle>{R.form.secBasic}</SectionTitle>
-            {!upstreams.isLoading && upstreamList.length === 0 && (
-              <Notice type="warning">{R.form.upstreamEmptyHint}</Notice>
-            )}
-            <Row gutter={[24, 16]}>
-              <Col xs={24} lg={12}><Form.Item name="name" label={R.form.name} rules={[{ required: true, whitespace: true, message: R.form.nameRequired }]}>
-                <Input maxLength={150} autoFocus={!editing} />
-              </Form.Item></Col>
-              <Col xs={24} lg={12}><Form.Item name="appId" label={R.form.app} extra={M.ownershipHint}>
-                <Select
-                  allowClear
-                  showSearch
-                  optionFilterProp="label"
-                  placeholder={R.form.appPlaceholder}
-                  options={(access.apps && !apps.error ? apps.data?.applications ?? [] : []).map((a) => ({ value: a.slug, label: a.name || a.slug }))}
-                />
-              </Form.Item></Col>
-              <Col xs={24} lg={12}><Form.Item name="service" label={R.form.upstream} dependencies={["routerId"]}
-                rules={[({ getFieldValue }) => ({
-                  validator: (_, value) => value || getFieldValue("routerId")
-                    ? Promise.resolve() : Promise.reject(new Error(R.form.needUpstreamOrRouter)),
-                })]}>
-                <Select
-                  allowClear
-                  showSearch
-                  optionFilterProp="label"
-                  loading={upstreams.isLoading}
-                  placeholder={R.form.upstreamPlaceholder}
-                  options={upstreamList.map((u) => ({ value: u.alias, label: u.name || u.alias, disabled: !u.enabled }))}
-                />
-              </Form.Item></Col>
-              <Col xs={24} lg={12}><Form.Item name="routerId" label={R.form.router}>
-                <Select
-                  allowClear
-                  showSearch
-                  optionFilterProp="label"
-                  loading={routers.isLoading}
-                  placeholder={R.form.routerPlaceholder}
-                  options={[
-                    ...((routers.data?.items ?? []).some(rt => rt.isDefault && rt.enabled) || rule?.routerId === "default"
-                      ? [{ value: "default", label: M.defaultRoute }] : []),
-                    ...(routers.data?.items ?? []).filter(rt => rt.id !== "default").map(rt => ({ value: rt.id, label: rt.name, disabled: !rt.enabled })),
-                  ]}
-                />
-              </Form.Item></Col>
-              <Col xs={24} lg={12}><Form.Item name="method" label={R.form.method} rules={[{ required: true }]}>
-                <Select options={METHODS.map((m) => ({ value: m, label: m }))} />
-              </Form.Item></Col>
-              <Col xs={24} lg={12}><Form.Item name="path" label={R.form.path} rules={[{ required: true, whitespace: true, message: R.form.pathRequired }]}>
-                <Input placeholder={R.form.pathPlaceholder} maxLength={256} spellCheck={false} />
-              </Form.Item></Col>
-            </Row>
-            <Form.Item name="tags" label={T.tags} extra={T.hint}
-              normalize={(v: string[]) => v.every(validTag) ? labels(v) : v}
-              rules={[{ validator: (_, v: string[]) => Array.isArray(v) && v.every(validTag)
-                ? Promise.resolve() : Promise.reject(new Error(T.invalid)) }]}>
-              <Select mode="tags" open={false} allowClear placeholder={T.add} />
-            </Form.Item>
-            <Form.Item name="enabled" label={R.form.enabled} valuePropName="checked">
-              <Switch />
-            </Form.Item>
-            <Form.Item name="description" label={R.form.description}>
-              <Input.TextArea autoSize={{ minRows: 2, maxRows: 4 }} maxLength={512} />
-            </Form.Item>
-          </Flex>
-
-          <Flex vertical gap={8}>
-            <SectionTitle>{R.form.secParams}</SectionTitle>
-            <Form.Item name="queryKeys" label={R.form.queryKeys}>
-              <Select mode="tags" tokenSeparators={[","]} placeholder={R.form.queryKeysPlaceholder} maxCount={32} />
-            </Form.Item>
-            <Form.Item name="strictQueryKeys" label={R.form.strictQuery} valuePropName="checked">
-              <Switch />
-            </Form.Item>
-            <Form.List name="parameters">
-              {(fields, { add, remove: removeRow }, { errors }) => (
-                <Flex vertical gap={8}>
-                  {fields.map(({ key, name }) => (
-                    <ParameterFields key={key} index={name} remove={() => removeRow(name)} />
-                  ))}
-                  <div>
-                    <Button size="small" aria-invalid={!!errors.length} aria-describedby={errors.length ? "mapping-errors" : undefined}
-                      icon={<Plus size={14} aria-hidden />} onClick={() => add({ type: "query", source: "", target: "" })}>
-                      {R.form.addParam}
-                    </Button>
-                    {!!errors.length && <div id="mapping-errors" role="alert" className={s.listError}>{errors}</div>}
-                  </div>
-                </Flex>
-              )}
-            </Form.List>
-          </Flex>
-
-          <Flex vertical gap={8}>
-            <SectionTitle>{R.form.secLimit}</SectionTitle>
-            <Form.Item name="isLimit" label={R.form.isLimit} valuePropName="checked">
-              <Switch />
-            </Form.Item>
-            {isLimit !== false && (
-              <Row gutter={[24, 16]}>
-                <Col xs={24} lg={8}><Form.Item name="perMinute" label={R.form.perMinute} rules={[{ required: true }]}>
-                  <InputNumber controls={false} min={1} max={6000} />
-                </Form.Item></Col>
-                <Col xs={24} lg={8}><Form.Item name="perHour" label={R.form.perHour}>
-                  <InputNumber controls={false} min={0} max={360000} />
-                </Form.Item></Col>
-                <Col xs={24} lg={8}><Form.Item name="perDay" label={R.form.perDay}>
-                  <InputNumber controls={false} min={0} max={8640000} />
-                </Form.Item></Col>
-              </Row>
-            )}
-          </Flex>
-
-          <Flex vertical gap={8}>
-            <SectionTitle>{R.form.secAuth}</SectionTitle>
-            <Form.Item name="needAuthorize" label={R.form.needAuthorize} valuePropName="checked">
-              <Switch />
-            </Form.Item>
-          </Flex>
-        </Flex>
+        <FormSection>{R.form.secBasic}</FormSection>
+        {!upstreams.isLoading && upstreamList.length === 0 && (
+          <Notice type="warning">
+            {R.form.upstreamEmptyHint} <Link to={envHref(env, "api/upstreams")}>{R.form.upstreamEmptyLink}</Link>
+          </Notice>
+        )}
+        <Row gutter={24}>
+          <Col xs={24} lg={12}><Form.Item name="name" label={R.form.name} rules={[{ required: true, whitespace: true, message: R.form.nameRequired }]}>
+            <Input maxLength={150} autoFocus={!editing} />
+          </Form.Item></Col>
+          <Col xs={24} lg={12}><Form.Item name="appId" label={R.form.app} extra={M.ownershipHint}>
+            <Select
+              allowClear
+              showSearch
+              optionFilterProp="label"
+              placeholder={R.form.appPlaceholder}
+              options={(access.apps && !apps.error ? apps.data?.applications ?? [] : []).map((a) => ({ value: a.slug, label: a.name || a.slug }))}
+            />
+          </Form.Item></Col>
+          <Col xs={24} lg={12}><Form.Item name="service" label={R.form.upstream} dependencies={["routerId"]}
+            rules={[({ getFieldValue }) => ({
+              validator: (_, value) => value || getFieldValue("routerId")
+                ? Promise.resolve() : Promise.reject(new Error(R.form.needUpstreamOrRouter)),
+            })]}>
+            <Select
+              allowClear
+              showSearch
+              optionFilterProp="label"
+              loading={upstreams.isLoading}
+              placeholder={R.form.upstreamPlaceholder}
+              options={upstreamList.map((u) => ({ value: u.alias, label: u.name || u.alias, disabled: !u.enabled }))}
+            />
+          </Form.Item></Col>
+          <Col xs={24} lg={12}><Form.Item name="routerId" label={R.form.router}>
+            <Select
+              allowClear
+              showSearch
+              optionFilterProp="label"
+              loading={routers.isLoading}
+              placeholder={R.form.routerPlaceholder}
+              options={[
+                ...((routers.data?.items ?? []).some(rt => rt.isDefault && rt.enabled) || rule?.routerId === "default"
+                  ? [{ value: "default", label: M.defaultRoute }] : []),
+                ...(routers.data?.items ?? []).filter(rt => rt.id !== "default").map(rt => ({ value: rt.id, label: rt.name, disabled: !rt.enabled })),
+              ]}
+            />
+          </Form.Item></Col>
+          <Col xs={24} lg={12}><Form.Item name="method" label={R.form.method} rules={[{ required: true }]}>
+            <Select options={METHODS.map((m) => ({ value: m, label: m }))} />
+          </Form.Item></Col>
+          <Col xs={24} lg={12}><Form.Item name="path" label={R.form.path} rules={[{ required: true, whitespace: true, message: R.form.pathRequired }]}>
+            <Input placeholder={R.form.pathPlaceholder} maxLength={256} spellCheck={false} />
+          </Form.Item></Col>
+        </Row>
+        <Form.Item name="tags" label={T.tags} extra={T.hint}
+          normalize={(v: string[]) => v.every(validTag) ? labels(v) : v}
+          rules={[{ validator: (_, v: string[]) => Array.isArray(v) && v.every(validTag)
+            ? Promise.resolve() : Promise.reject(new Error(T.invalid)) }]}>
+          <Select mode="tags" open={false} suffixIcon={null} allowClear placeholder={T.add} />
+        </Form.Item>
+        <Form.Item name="enabled" label={R.form.enabled} valuePropName="checked">
+          <Switch />
+        </Form.Item>
+        <Form.Item name="description" label={R.form.description}>
+          <Input.TextArea autoSize={{ minRows: 2, maxRows: 4 }} maxLength={512} />
+        </Form.Item>
+        <FormSection>{R.form.secParams}</FormSection>
+        <Form.Item name="queryKeys" label={R.form.queryKeys}>
+          <Select mode="tags" open={false} suffixIcon={null} tokenSeparators={[","]} placeholder={R.form.queryKeysPlaceholder} maxCount={32} />
+        </Form.Item>
+        <Form.Item name="strictQueryKeys" label={R.form.strictQuery} valuePropName="checked">
+          <Switch />
+        </Form.Item>
+        <Form.List name="parameters">
+          {(fields, { add, remove: removeRow }, { errors }) => (
+            <>
+              {fields.map(({ key, name }) => (
+                <ParameterFields key={key} index={name} remove={() => removeRow(name)} />
+              ))}
+              <div>
+                <Button size="small" aria-invalid={!!errors.length} aria-describedby={errors.length ? "mapping-errors" : undefined}
+                  icon={<Plus size={14} aria-hidden />} onClick={() => add({ type: "query", source: "", target: "" })}>
+                  {R.form.addParam}
+                </Button>
+                {!!errors.length && <div id="mapping-errors" role="alert" className={s.listError}>{errors}</div>}
+              </div>
+            </>
+          )}
+        </Form.List>
+        <FormSection>{R.form.secLimit}</FormSection>
+        <Form.Item name="isLimit" label={R.form.isLimit} valuePropName="checked">
+          <Switch />
+        </Form.Item>
+        {isLimit !== false && (
+          <Row gutter={24}>
+            <Col xs={24} lg={8}><Form.Item name="perMinute" label={R.form.perMinute} rules={[{ required: true }]}>
+              <InputNumber controls={false} min={1} max={6000} />
+            </Form.Item></Col>
+            <Col xs={24} lg={8}><Form.Item name="perHour" label={R.form.perHour}>
+              <InputNumber controls={false} min={0} max={360000} />
+            </Form.Item></Col>
+            <Col xs={24} lg={8}><Form.Item name="perDay" label={R.form.perDay}>
+              <InputNumber controls={false} min={0} max={8640000} />
+            </Form.Item></Col>
+          </Row>
+        )}
+        <FormSection>{R.form.secAuth}</FormSection>
+        <Form.Item name="needAuthorize" label={R.form.needAuthorize} valuePropName="checked">
+          <Switch />
+        </Form.Item>
       </Form>
     </FormDrawer>
   );

@@ -80,7 +80,7 @@
     ["assets", "资产管理", "server", [["hosts", "主机资产"], ["nodes", "执行节点"], ["topology", "业务拓扑"], ["processes", "进程管理"], ["groups", "动态分组"], ["models", "资产模型"]]],
     ["config", "配置管理", "sliders", [["items", "配置中心"], ["files", "配置文件"], ["master-data", "基础数据"], ["dictionary", "数据字典"]]],
     ["ops", "运维作业", "terminal", [["dispatch", "文件分发"], ["collect", "文件收集"], ["commands", "命令执行"], ["runs", "执行记录"], ["scripts", "脚本仓库"], ["packages", "软件仓库"], ["accounts", "执行账号"]]],
-    ["api", "接口管理", "link", [["apis", "接口列表"], ["routes", "接口路由"], ["calls", "调用记录"]]],
+    ["api", "接口管理", "link", [["apis", "接口列表"], ["routes", "接口路由"], ["upstreams", "上游服务"], ["calls", "调用记录"]]],
     ["monitor", "监控告警", "activity", [["alerts", "告警事件"], ["metrics", "运行指标"], ["checks", "服务检查"]]],
     ["audit", "审计日志", "shield"],
     "-",

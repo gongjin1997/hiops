@@ -469,6 +469,10 @@ export function Component() {
             <StatTile label={T.statLabel} value="42" unit="/ 45" sub={T.statSub} onClick={() => demo(T.statLabel)} spark={<Sparkline values={[40, 41, 43, 42, 44, 43, 45, 42, 41, 42, 44, 43, 42, 42]} label={T.sparkLabel} />} />
             <StatTile label={T.failLabel} value="5" sub={<Trend bad>{T.failSub}</Trend>} onClick={() => demo(T.failLabel)} />
           </StatRow>
+          <StatRow bare>
+            <StatTile label={T.statLabel} value="42" unit="/ 45" sub={T.statSub} />
+            <StatTile label={T.failLabel} value="5" sub={<Trend bad>{T.failSub}</Trend>} />
+          </StatRow>
           <div className={s.grid2}>
             <div className={s.block}>
               <StageBar total={4} done={2} stage={T.stage} />

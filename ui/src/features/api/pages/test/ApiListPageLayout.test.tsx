@@ -16,57 +16,61 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+function mountList(upstreams: object[] = [{ id: "u1", alias: "orders-svc", name: "订单上游" }]) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+  client.setQueryData(authKeys.me, { user: { id: "u1", name: "平台管理员", isAdmin: true } });
+  client.setQueryData(envKeys.list, [{ id: "lab", appId: "app-lab", name: "实施验证", class: "staging" }]);
+  client.setQueryData(authKeys.navigation("lab"), {
+    environmentId: "lab",
+    permissions: ["gateway.rule:read", "gateway.rule:write"],
+  });
+  vi.stubGlobal("fetch", async (url: string) => {
+    const path = new URL(url, "http://local").pathname;
+    if (path.endsWith("/gateway/rules")) {
+      return Response.json({
+        total: 1,
+        items: [{
+          id: "r1",
+          revision: 1,
+          name: "查询订单状态",
+          appId: "orders-app",
+          method: "GET",
+          path: "/orders/status",
+          upstreamAlias: "orders-svc",
+          enabled: true,
+          default: false,
+          isLimit: true,
+          perMinute: 60,
+          needAuthorize: true,
+          tags: ["core"],
+          updatedAt: "2026-12-17T08:00:00Z",
+        }],
+      });
+    }
+    if (path.endsWith("/gateway/upstreams")) {
+      return Response.json({ items: upstreams });
+    }
+    return Response.json({ items: [] });
+  });
+  const router = createMemoryRouter([{ path: "/console/env/:env/api/apis", element: <ApiListPage /> }], {
+    initialEntries: ["/console/env/lab/api/apis"],
+  });
+  render(
+    <ConfigProvider theme={{ token: { motion: false } }} button={{ autoInsertSpace: false }}>
+      <App>
+        <QueryClientProvider client={client}>
+          <ConfirmProvider>
+            <RouterProvider router={router} />
+          </ConfirmProvider>
+        </QueryClientProvider>
+      </App>
+    </ConfigProvider>,
+  );
+}
+
 describe("ApiListPage 默认列精简与可恢复列（DEF-FE-B2-03）", () => {
   it("默认仅显示核心列适配 1280 分栏右宽，次要列可通过列设置恢复", async () => {
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
-    client.setQueryData(authKeys.me, { user: { id: "u1", name: "平台管理员", isAdmin: true } });
-    client.setQueryData(envKeys.list, [{ id: "lab", appId: "app-lab", name: "实施验证", class: "staging" }]);
-    client.setQueryData(authKeys.navigation("lab"), {
-      environmentId: "lab",
-      permissions: ["gateway.rule:read", "gateway.rule:write"],
-    });
-    vi.stubGlobal("fetch", async (url: string) => {
-      const path = new URL(url, "http://local").pathname;
-      if (path.endsWith("/gateway/rules")) {
-        return Response.json({
-          total: 1,
-          items: [{
-            id: "r1",
-            revision: 1,
-            name: "查询订单状态",
-            appId: "orders-app",
-            method: "GET",
-            path: "/orders/status",
-            upstreamAlias: "orders-svc",
-            enabled: true,
-            default: false,
-            isLimit: true,
-            perMinute: 60,
-            needAuthorize: true,
-            tags: ["core"],
-            updatedAt: "2026-12-17T08:00:00Z",
-          }],
-        });
-      }
-      if (path.endsWith("/gateway/upstreams")) {
-        return Response.json({ items: [{ id: "u1", alias: "orders-svc", name: "订单上游" }] });
-      }
-      return Response.json({ items: [] });
-    });
-    const router = createMemoryRouter([{ path: "/console/env/:env/api/apis", element: <ApiListPage /> }], {
-      initialEntries: ["/console/env/lab/api/apis"],
-    });
-    render(
-      <ConfigProvider theme={{ token: { motion: false } }} button={{ autoInsertSpace: false }}>
-        <App>
-          <QueryClientProvider client={client}>
-            <ConfirmProvider>
-              <RouterProvider router={router} />
-            </ConfirmProvider>
-          </QueryClientProvider>
-        </App>
-      </ConfigProvider>,
-    );
+    mountList();
 
     expect(await screen.findByRole("link", { name: "查询订单状态" })).toBeTruthy();
     // 核心列默认可见
@@ -82,5 +86,13 @@ describe("ApiListPage 默认列精简与可恢复列（DEF-FE-B2-03）", () => {
     const colList = await screen.findByRole("list", { name: msg.common.columnSettings });
     fireEvent.click(within(colList).getByRole("checkbox", { name: msg.api.rules.cols.limit }));
     expect(await screen.findByRole("columnheader", { name: msg.api.rules.cols.limit })).toBeTruthy();
+  });
+
+  it("还没有上游服务时，新建抽屉里给出去登记的链接", async () => {
+    mountList([]);
+    fireEvent.click(await screen.findByRole("button", { name: /新建接口/ }));
+    const drawer = await screen.findByRole("dialog");
+    const link = await within(drawer).findByRole("link", { name: "去登记上游服务" });
+    expect(link.getAttribute("href")).toBe("/console/env/lab/api/upstreams");
   });
 });

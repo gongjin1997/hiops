@@ -1,7 +1,7 @@
 // 接口详情（docs/design/页面设计.md 7.10，P3）：左栏对象面板，右栏四页签“概览”“授权”“监控”“测试”；测试请求用表格式键值输入（R1）。
 import { useEffect, useMemo, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router";
-import { Button, Form, Input, Select, Skeleton, Switch, Flex, Tag } from "antd";
+import { Button, Flex, Form, Input, Select, Skeleton, Switch, Tag } from "antd";
 import { Play, Plus, Trash2 } from "lucide-react";
 import { msg } from "@/i18n";
 import { TimeSeries } from "@/components/Chart/TimeSeries";
@@ -26,6 +26,7 @@ import {
   gatewayKeys,
   useGatewayRule,
   useGatewayRuleMonitor,
+  useGatewayUpstreams,
   type GatewayCallMetrics,
   type GatewayRuleMonitor,
   type GatewayParameter,
@@ -34,7 +35,7 @@ import {
 import { labelOf } from "@/lib/status";
 import { useGatewaySave } from "../useGatewaySave";
 import s from "../api.module.css";
-import { type Column, CopyText, DataTable, DescriptionList, ErrorState, ForbiddenState, FormActions, Hint, Mono, Notice, ObjectGone, ObjectSummary, PageState, Panel, PaneSection, SectionTitle, SplitPanel, StatRow, StatTile, StatusDot, Time, TimeRangeFilter } from "@/foundation";
+import { type Column, CopyText, DataTable, DescriptionList, ErrorState, ForbiddenState, FormActions, Hint, Mono, Notice, ObjectGone, ObjectSummary, PageState, Panel, PaneSection, SectionTitle, SettingsForm, SplitPanel, StatRow, StatTile, StatusDot, Time, TimeRangeFilter } from "@/foundation";
 
 const A = msg.api;
 const D = A.detail;
@@ -58,6 +59,7 @@ function RuleDetail({ env, id, tab, actor }: { env: string; id: string; tab: str
   const mismatch = detail.data?.envId !== undefined && detail.data.envId !== env;
   const rule = invalid || mismatch ? undefined : received;
   const caller = boundCaller(env, detail.data);
+  const upstreams = useGatewayUpstreams(env);
   usePageCrumbs([rule && { label: rule.name }]);
 
   if (detail.isLoading) return null;
@@ -67,6 +69,7 @@ function RuleDetail({ env, id, tab, actor }: { env: string; id: string; tab: str
   if (!rule) return <ObjectGone what={D.gone} listLabel={D.backList} listTo={envHref(env, "api/apis")} />;
 
   const canWrite = perms.has("gateway.rule:write");
+  const alias = rule.upstreamAlias || rule.service;
   const base = envHref(env, `api/apis/${encodeURIComponent(rule.id)}`);
   const active = (["overview", "auth", "monitor", "test"] as const).includes(tab as "overview") ? tab : "overview";
 
@@ -81,7 +84,7 @@ function RuleDetail({ env, id, tab, actor }: { env: string; id: string; tab: str
           </Flex>
         )}
         facts={[
-          { label: D.facts.upstream, value: rule.upstreamAlias || rule.service || msg.common.empty },
+          { label: D.facts.upstream, value: alias ? upstreams.data?.items?.find((u) => u.alias === alias)?.name || alias : msg.common.empty },
           { label: D.facts.path, value: <Mono>{rule.path || rule.targetUrl || msg.common.empty}</Mono> },
           { label: D.facts.router, value: rule.routerId === "default" ? M.defaultRoute : rule.routerUrl || rule.routerId || msg.common.empty },
           { label: D.facts.revision, value: `V${rule.revision}` },
@@ -110,11 +113,26 @@ function RuleDetail({ env, id, tab, actor }: { env: string; id: string; tab: str
   );
 }
 
+const place = (location?: string) => labelOf(M.locations as Record<string, string>, location || "parameter", "api.paramLocation");
+const isStatic = (p: GatewayParameter) => !p.type || p.type === "config" || p.type === "static";
+
+/** 静态附加没有来源参数；位置映射写“位置 / 名称”。 */
+function paramSource(p: GatewayParameter) {
+  if (isStatic(p)) return "";
+  return p.type === "mapping" ? `${place(p.source)} / ${p.name ?? ""}` : p.source;
+}
+
+/** 静态附加、位置映射的目标是“放在哪 / 叫什么”；查询参数、请求头映射的位置由类型说明，只写名称。 */
+function paramTarget(p: GatewayParameter) {
+  if (isStatic(p)) return `${place(p.target)} / ${p.name ?? ""}`;
+  return p.type === "mapping" ? `${place(p.target)} / ${p.value ?? ""}` : p.target;
+}
+
 function OverviewTab({ rule, query }: { rule: GatewayRule; query: { isLoading: boolean; isFetching: boolean; error: unknown; refetch: () => unknown } }) {
   const paramCols: Column<GatewayParameter>[] = [
     { key: "type", title: A.rules.form.paramType, width: 120, render: (_, r) => labelOf(parameterTypes, r.type || "config", "api.paramType") },
-    { key: "source", title: A.rules.form.paramSource, render: (_, r) => <Mono>{r.type === "mapping" ? [r.source, r.name].join(" / ") : r.source || r.name || msg.common.empty}</Mono> },
-    { key: "target", title: A.rules.form.paramTarget, render: (_, r) => <Mono>{r.type === "mapping" ? [r.target, r.value].join(" / ") : r.target || msg.common.empty}</Mono> },
+    { key: "source", title: A.rules.form.paramSource, render: (_, r) => <Mono>{paramSource(r) || msg.common.empty}</Mono> },
+    { key: "target", title: A.rules.form.paramTarget, render: (_, r) => <Mono>{paramTarget(r) || msg.common.empty}</Mono> },
     { key: "value", title: A.rules.form.paramValue, render: (_, r) => (r.type !== "mapping" && r.value ? <Mono>{r.value}</Mono> : msg.common.empty) },
   ];
 
@@ -125,12 +143,10 @@ function OverviewTab({ rule, query }: { rule: GatewayRule; query: { isLoading: b
         <DescriptionList
           columns={2}
           items={[
-            { label: A.rules.form.name, value: rule.name },
-            { label: A.rules.form.method, value: <Mono>{rule.method}</Mono> },
-            { label: A.rules.form.path, value: <Mono>{rule.path || rule.targetUrl || msg.common.empty}</Mono> },
-            { label: A.rules.form.upstream, value: rule.upstreamAlias || rule.service || msg.common.empty },
-            { label: T.tags, value: rule.tags?.length ? <Flex gap={8} wrap align="center">{rule.tags.map(t => <Tag key={t}>{t}</Tag>)}</Flex> : msg.common.empty, span: 2 },
-            { label: D.overview.queryKeys, value: rule.queryKeys?.length ? rule.queryKeys.map((k) => <Tag key={k}><Mono>{k}</Mono></Tag>) : msg.common.empty },
+            { label: A.rules.form.app, value: <Mono>{rule.appId || msg.common.empty}</Mono> },
+            { label: T.tags, value: rule.tags?.length ? <Flex gap={8} wrap align="center">{rule.tags.map(t => <Tag key={t}>{t}</Tag>)}</Flex> : msg.common.empty },
+            { label: D.overview.queryKeys, value: rule.queryKeys?.length
+              ? <Flex gap={8} wrap align="center">{rule.queryKeys.map((k) => <Tag key={k}><Mono>{k}</Mono></Tag>)}</Flex> : msg.common.empty },
             { label: D.overview.strictQuery, value: rule.strictQueryKeys ? A.common.yes : A.common.no },
             { label: A.rules.form.description, value: rule.description || msg.common.empty, span: 2 },
           ]}
@@ -194,12 +210,12 @@ function AuthTab({ env, rule, caller, canWrite }: { env: string; rule: GatewayRu
   const hint = { owner: M.ownerAccess, listed: M.listed, denied: M.notListed, unknown: M.missingCaller }[access];
 
   return (
-    <Flex vertical gap={16}>
+    <Flex vertical gap={24}>
       {caller && <DescriptionList columns={2} items={[
         { label: M.caller, value: <Mono>{caller}</Mono> },
         { label: A.rules.form.app, value: <Mono>{rule.appId || msg.common.empty}</Mono> },
       ]} />}
-      <Form {...save.formProps} layout="vertical" disabled={!canWrite || save.submitting}
+      <SettingsForm {...save.formProps} disabled={!canWrite || save.submitting}
         onFinish={canWrite ? save.formProps.onFinish : undefined}>
         <Form.Item name="needAuthorize" label={D.auth.needAuthorize} valuePropName="checked" extra={M.accessHint}>
           <Switch />
@@ -211,7 +227,7 @@ function AuthTab({ env, rule, caller, canWrite }: { env: string; rule: GatewayRu
         )}
         {needAuth && (
           <Form.Item name="authServiceAccounts" label={M.accounts} extra={canWrite ? M.accountHint : undefined}>
-            <Select mode="tags" maxCount={200} />
+            <Select mode="tags" open={false} suffixIcon={null} maxCount={200} placeholder={M.accountPlaceholder} />
           </Form.Item>
         )}
         {canWrite && save.error}
@@ -220,7 +236,7 @@ function AuthTab({ env, rule, caller, canWrite }: { env: string; rule: GatewayRu
             <Button type="primary" htmlType="submit" loading={save.submitting}>{D.auth.save}</Button>
           </FormActions>
         )}
-      </Form>
+      </SettingsForm>
     </Flex>
   );
 }
@@ -274,9 +290,7 @@ function MonitorTab({ env, rule }: { env: string; rule: GatewayRule }) {
   return (
     <Flex vertical gap={24}>
       <Flex wrap align="center" justify="space-between" gap={12}>
-        <Flex align="center" gap={8}>
-          <TimeRangeFilter allowAll timezone={zone} range={range.range} from={range.from} to={range.to} onChange={change} />
-        </Flex>
+        <TimeRangeFilter allowAll timezone={zone} range={range.range} from={range.from} to={range.to} onChange={change} />
         {data && <Hint>{D.monitor.zone(data.timezone)}</Hint>}
       </Flex>
       {monitor.error ? (
@@ -285,7 +299,7 @@ function MonitorTab({ env, rule }: { env: string; rule: GatewayRule }) {
         <Skeleton active paragraph={{ rows: 4 }} />
       ) : (
         <>
-          <StatRow>
+          <StatRow bare>
             <StatTile label={D.monitor.callCount} value={formatNumber(data.callCount)} unit={D.monitor.unit}
               sub={noResult > 0 ? D.monitor.noResult(formatNumber(noResult)) : undefined} />
             <StatTile label={D.monitor.successCount} value={formatNumber(data.successCount)} unit={D.monitor.unit} />
@@ -400,48 +414,53 @@ function TestTab({ env, rule, caller, canReadCalls, canWrite }: { env: string; r
 
   return (
     <Flex vertical gap={16}>
-      <Notice type="info">{D.test.hint}</Notice>
-      {caller && <Hint>{M.caller} · <Mono>{caller}</Mono></Hint>}
       {rule.needAuthorize && callerAccess(rule, caller) === "denied" && <Notice type="warning">{M.testDenied}</Notice>}
-      <SectionTitle>{D.test.paramsTitle}</SectionTitle>
-      <Flex vertical gap={8}>
-        {!!fields.length && <div className={s.kvRow} aria-hidden>
-          <span>{D.test.fieldKey}</span><span>{D.test.fieldType}</span><span>{D.test.fieldValue}</span>
-        </div>}
-        {fields.map((f, idx) => (
-          <div key={idx} className={s.kvRow}>
-            <Input
-              aria-label={D.test.fieldKey}
-              value={f.key}
-              placeholder={D.test.fieldKey}
-              spellCheck={false}
-              onChange={(e) => setFields((prev) => prev.map((it, i) => (i === idx ? { ...it, key: e.target.value } : it)))}
-            />
-            <Select
-              aria-label={D.test.fieldType}
-              value={f.type}
-              options={Object.entries(D.test.fieldTypes).map(([value, label]) => ({ value, label }))}
-              onChange={(v) => setFields((prev) => prev.map((it, i) => (i === idx ? { ...it, type: v as TestField["type"] } : it)))}
-            />
-            <Input
-              aria-label={D.test.fieldValue}
-              value={f.value}
-              placeholder={D.test.fieldValue}
-              spellCheck={false}
-              onChange={(e) => setFields((prev) => prev.map((it, i) => (i === idx ? { ...it, value: e.target.value } : it)))}
-            />
-            <Button type="text" danger icon={<Trash2 size={14} aria-hidden />} onClick={() => setFields((prev) => prev.filter((_, i) => i !== idx))} aria-label={A.common.delete} />
+      <Flex vertical gap={4}>
+        <SectionTitle>{D.test.paramsTitle}</SectionTitle>
+        <Hint>{D.test.hint}{caller && <>{M.callerAs}<Mono>{caller}</Mono></>}</Hint>
+      </Flex>
+      <div>
+        <Flex vertical gap={8}>
+          {!!fields.length && <div className={s.kvRow} aria-hidden>
+            <span>{D.test.fieldKey}</span><span>{D.test.fieldType}</span><span>{D.test.fieldValue}</span>
+          </div>}
+          {fields.map((f, idx) => (
+            <div key={idx} className={s.kvRow}>
+              <Input
+                aria-label={D.test.fieldKey}
+                value={f.key}
+                placeholder={D.test.fieldKey}
+                spellCheck={false}
+                onChange={(e) => setFields((prev) => prev.map((it, i) => (i === idx ? { ...it, key: e.target.value } : it)))}
+              />
+              <Select
+                aria-label={D.test.fieldType}
+                value={f.type}
+                options={Object.entries(D.test.fieldTypes).map(([value, label]) => ({ value, label }))}
+                onChange={(v) => setFields((prev) => prev.map((it, i) => (i === idx ? { ...it, type: v as TestField["type"] } : it)))}
+              />
+              <Input
+                aria-label={D.test.fieldValue}
+                value={f.value}
+                placeholder={D.test.fieldValue}
+                spellCheck={false}
+                onChange={(e) => setFields((prev) => prev.map((it, i) => (i === idx ? { ...it, value: e.target.value } : it)))}
+              />
+              <Button type="text" danger icon={<Trash2 size={14} aria-hidden />} onClick={() => setFields((prev) => prev.filter((_, i) => i !== idx))} aria-label={A.common.delete} />
+            </div>
+          ))}
+          <div>
+            <Button size="small" icon={<Plus size={14} aria-hidden />} onClick={() => setFields((prev) => [...prev, { key: "", value: "", type: "string" }])}>
+              {D.test.addField}
+            </Button>
           </div>
-        ))}
-        <Flex wrap align="center" gap={8} justify="space-between">
-          <Button size="small" icon={<Plus size={14} aria-hidden />} onClick={() => setFields((prev) => [...prev, { key: "", value: "", type: "string" }])}>
-            {D.test.addField}
-          </Button>
-          <Button type="primary" icon={<Play size={14} aria-hidden />} loading={invoke.isPending} onClick={() => invoke.mutate()}>
+        </Flex>
+        <FormActions>
+          <Button type="primary" icon={<Play size={16} aria-hidden />} loading={invoke.isPending} onClick={() => invoke.mutate()}>
             {D.test.send}
           </Button>
-        </Flex>
-      </Flex>
+        </FormActions>
+      </div>
 
       {!!invoke.error && <Notice type="error" title={lost ? D.test.noResponse : undefined}>{errorText(invoke.error)}</Notice>}
       {result && (
