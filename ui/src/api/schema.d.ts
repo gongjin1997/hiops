@@ -2968,6 +2968,7 @@ export interface Project {
   summary?: ProjectSummary;
   targetVersion: string;
   targetVersionId: string;
+  unplannedServices?: string[];
   updatedAt: string;
   verifyRunId?: string;
   waivers?: StepWaiver[];

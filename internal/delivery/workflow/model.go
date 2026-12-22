@@ -129,7 +129,9 @@ type Project struct {
 	ReinstallItems             []string                `json:"reinstallItems,omitempty"`
 	AffectedDownstreamServices []string                `json:"affectedDownstreamServices,omitempty"`
 	Warnings                   []string                `json:"warnings,omitempty"`
-	Summary                    *ProjectSummary         `json:"summary,omitempty"`
+	// UnplannedServices are the services in this project that still need a target host.
+	UnplannedServices []string        `json:"unplannedServices,omitempty"`
+	Summary           *ProjectSummary `json:"summary,omitempty"`
 }
 
 // ServiceRolloutSummary describes one service's effective rolling batch policy for plan preview (B11).

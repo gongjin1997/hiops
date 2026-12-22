@@ -171,7 +171,8 @@ function ParamsWorkspace({ env }: { env: string }) {
     setCertOpen(true);
   }
 
-  const planInvalidate = [[env, "delivery", "site-plan", product], [env, "delivery", "param-history"]] as const;
+  // 工程详情按当前部署规划算“还没选目标主机”，改了规划就要重读
+  const planInvalidate = [[env, "delivery", "site-plan", product], [env, "delivery", "param-history"], [env, "delivery", "project"]] as const;
 
   const saveBinding = useAction(
     (payload: Parameters<typeof saveSitePlan>[1]) => saveSitePlan(env, payload),

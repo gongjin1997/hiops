@@ -55,7 +55,8 @@ func TestDeliveryRefusalsNameTheReasonPostgres(t *testing.T) {
 	first := create("first", workflow.ScenarioDeploy)
 	refused(projects, map[string]any{"name": "first", "product": "es", "scenario": workflow.ScenarioDeploy, "targetVersionId": pv.ID},
 		http.StatusConflict, "本环境已有同名的交付工程，请换一个名称")
-	refused(projects+"/"+first.ID+"/plan", nil, http.StatusUnprocessableEntity, "没有可以部署的服务，请在部署规划里给服务选目标主机")
+	grow := create("grow", workflow.ScenarioScaleOut)
+	refused(projects+"/"+grow.ID+"/plan", nil, http.StatusUnprocessableEntity, "没有可以部署的服务，请在部署规划里给服务选目标主机")
 
 	host := h.Agents[0].Name
 	h.API(http.MethodPut, base+"/site/plan", map[string]any{"product": "es", "versionId": pv.ID,

@@ -263,7 +263,34 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 		return false
 	}
 
+	// A deployment installs every service in scope. An upgrade or a scale-out works
+	// on what already runs here, so it asks for a host only for a service the user
+	// picked or, in an upgrade, one that no running version contains.
+	inRunningVersion := map[string]bool{}
+	for _, e := range liveEntries {
+		if pv, ok := loadVersionCached(e.VersionID); ok {
+			for _, sv := range pv.Services {
+				inRunningVersion[sv.Name] = true
+			}
+		}
+	}
+	mustHaveHost := func(svc version.ServiceSpec) bool {
+		if !runsOnHost(svc) || len(liveBySvc[svc.Name]) > 0 {
+			return false
+		}
+		switch proj.Scenario {
+		case ScenarioDeploy:
+			return true
+		case ScenarioUpgrade:
+			return hasExplicitSelection || !inRunningVersion[svc.Name]
+		case ScenarioScaleOut:
+			return hasExplicitSelection
+		}
+		return false
+	}
+
 	var items []PlanItem
+	var violations []httpx.GateViolation
 	seq := 0
 	matchedSelectedServices := 0
 	for _, svc := range orderedServices {
@@ -275,6 +302,14 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 		}
 		binding := bindingBySvc[svc.Name]
 		targets := resolvePlannedTargets(svc, binding, liveBySvc[svc.Name], proj.Scenario)
+		if len(targets) == 0 && mustHaveHost(svc) {
+			// Without a row the service would be left out and nobody would notice.
+			targets = []plannedTarget{{kind: "host"}}
+			violations = append(violations, httpx.GateViolation{
+				Gate: "site_plan", Code: "TARGET_HOST_MISSING", Target: svc.Name,
+				Message: fmt.Sprintf("服务 %s 还没选目标主机，请在部署规划里选好，或在场景确认里取消勾选，再重新生成计划", svc.Name),
+			})
+		}
 		svcDigest := serviceArtifactDigest[svc.Name]
 		firstArt := ""
 		if len(svc.ArtifactRefs) > 0 {
@@ -511,8 +546,7 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 		}
 
 		// B13: Scale-in diff (live inventory - planned targets) for host services.
-		if svc.DeployMode != "none" && svc.DeployMode != "container" && svc.ContainerManifest == "" && svc.SQLFile == "" &&
-			(proj.Scenario == ScenarioDeploy || proj.Scenario == ScenarioUpgrade || proj.Scenario == ScenarioScaleOut) {
+		if runsOnHost(svc) && (proj.Scenario == ScenarioDeploy || proj.Scenario == ScenarioUpgrade || proj.Scenario == ScenarioScaleOut) {
 			plannedKeys := make(map[string]bool, len(targets))
 			for _, t := range targets {
 				plannedKeys[t.key] = true
@@ -594,7 +628,6 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 
 	// B02 第 1 步 + B03: Validate every executable plan item has a real deploy mechanism
 	// and resolve the exact action-specific script name onto PlanItem for preview visibility.
-	var violations []httpx.GateViolation
 	seenBadSvc := map[string]bool{}
 	for i := range items {
 		it := &items[i]
@@ -787,6 +820,15 @@ type plannedTarget struct {
 	kind string
 	key  string
 }
+
+// runsOnHost reports whether the service is installed on hosts the user picks.
+// Container and database services have one fixed target.
+func runsOnHost(svc version.ServiceSpec) bool {
+	return svc.DeployMode != "none" && svc.DeployMode != "container" && svc.ContainerManifest == "" && svc.SQLFile == ""
+}
+
+// noHost marks the row of a service that has no target host yet.
+func noHost(it PlanItem) bool { return it.TargetKind == "host" && it.TargetKey == "" }
 
 func resolvePlannedTargets(svc version.ServiceSpec, binding site.ServiceBinding, live []site.LiveInventoryEntry, scenario string) []plannedTarget {
 	if svc.DeployMode == "none" {
@@ -1295,7 +1337,7 @@ func ComputeRolloutPolicies(scenario string, items []PlanItem, svcSpecs map[stri
 	order := []string{}
 	bySvc := map[string]*svcAgg{}
 	for _, it := range items {
-		if it.Action == ActionSkip || it.Action == ActionCheck {
+		if it.Action == ActionSkip || it.Action == ActionCheck || noHost(it) {
 			continue
 		}
 		a, ok := bySvc[it.ServiceName]

@@ -237,6 +237,16 @@ describe("P5-25 W09 工程参数部署规划与服务候选回归", () => {
     expect(screen.queryAllByText("动态分组")).toHaveLength(0);
   });
 
+  it("保存部署规划后工程详情要重读，不留着旧的“还没选目标主机”（D80）", async () => {
+    const { qc, writes } = mount({ tab: "plan", withBinding: true });
+    const project = deliveryKeys.project("lab", "p1");
+    act(() => { qc.setQueryData(project, { id: "p1", unplannedServices: ["order-api"] }); });
+    fireEvent.click((await screen.findAllByRole("button", { name: P.editBinding }))[0]!);
+    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: msg.common.save }));
+    await waitFor(() => expect(writes).toHaveLength(1));
+    await waitFor(() => expect(qc.getQueryState(project)?.isInvalidated).toBe(true));
+  });
+
   it("缺少 env.settings:read 时回显既有目标且零越权请求，403 与切环境清空陈旧候选", async () => {
     const { qc, router, reads, setTargets403 } = mount({
       tab: "plan",

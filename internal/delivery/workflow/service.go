@@ -305,6 +305,7 @@ func (s *Service) GetProject(ctx context.Context, envID, projectID string) (Proj
 		if proj.Scenario != ScenarioRollback && proj.Scenario != ScenarioDialingTest && s.SiteService != nil {
 			sp, err := s.SiteService.GetSitePlan(ctx, envID, proj.Product, proj.TargetVersionID)
 			paramsValid = err == nil && len(sp.ValidationErrors) == 0
+			proj.UnplannedServices = unplannedServices(items, sp.Bindings)
 		}
 	}
 	proj.StepTree = EvaluateStepTree(EvalContext{
@@ -2087,7 +2088,7 @@ func (s *Service) VerifyProject(ctx context.Context, envID, projectID, actorID, 
 	var groups []*svcVerifyGroup
 	groupIdx := map[string]*svcVerifyGroup{}
 	for _, it := range items {
-		if it.Action == ActionSkip {
+		if it.Action == ActionSkip || noHost(it) {
 			continue
 		}
 		if it.Action == ActionRemove {
@@ -3448,7 +3449,7 @@ func computeAllowedActions(proj Project, sum ProjectSummary, precheckOK bool) []
 	if commandAllowedStatuses["retry"][proj.Status] && sum.UnconfirmedItems == 0 && (sum.FailedItems > 0 || proj.Status == StatusStopped && !pendingRemoval(proj.PlanItems)) {
 		actions = append(actions, "retry")
 	}
-	if sum.FailedItems > 0 && commandAllowedStatuses["skip"][proj.Status] {
+	if (sum.FailedItems > 0 || slices.ContainsFunc(proj.PlanItems, openPlanIssue)) && commandAllowedStatuses["skip"][proj.Status] {
 		actions = append(actions, "skip")
 	}
 	if (sum.FailedItems > 0 || sum.ChecksFailed > 0) && commandAllowedStatuses["waive"][proj.Status] {
@@ -3731,13 +3732,35 @@ func reasonOrDefault(reason string) string {
 	return defaultActionReason
 }
 
+// openPlanIssue reports a plan row that cannot be executed and is not skipped.
+func openPlanIssue(it PlanItem) bool {
+	return it.PlanIssue != "" && it.ExecutionStatus != execution.StatusSkipped && it.Action != ActionSkip && !it.Waived
+}
+
+// unplannedServices names the services whose plan row still waits for a target
+// host. It reads the site plan as it is now, so hosts picked after the plan was
+// generated count; the row itself stays marked until the plan is generated again.
+func unplannedServices(items []PlanItem, bindings []site.ServiceBinding) []string {
+	planned := make(map[string]bool, len(bindings))
+	for _, b := range bindings {
+		planned[b.ServiceName] = slices.ContainsFunc(b.Hosts, func(h string) bool { return strings.TrimSpace(h) != "" })
+	}
+	var names []string
+	for _, it := range items {
+		if noHost(it) && openPlanIssue(it) && !planned[it.ServiceName] {
+			names = append(names, it.ServiceName)
+		}
+	}
+	return names
+}
+
 // checkPlanIssues refuses to start while a plan row that cannot be executed is
 // neither fixed by replanning nor skipped (D-11).
 func checkPlanIssues(items []PlanItem) error {
 	var violations []httpx.GateViolation
 	var msgs []string
 	for _, it := range items {
-		if it.PlanIssue == "" || it.ExecutionStatus == execution.StatusSkipped || it.Action == ActionSkip || it.Waived {
+		if !openPlanIssue(it) {
 			continue
 		}
 		violations = append(violations, httpx.GateViolation{Gate: "plan_item", Code: "PLAN_ITEM_ISSUE", Message: it.PlanIssue, Target: it.ServiceName})

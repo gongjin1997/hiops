@@ -61,12 +61,14 @@ function renderProject(data: DeliveryProject, step = "deploy_run", canExec = tru
   );
 }
 
+const noCheck = () => Response.json({ error: { code: "NOT_FOUND", message: "尚未执行部署前预检" } }, { status: 404 });
+
 let events: EventTarget;
 beforeEach(() => {
   // jsdom 不支持组件库测量滚动条所用的伪元素样式。
   const computedStyle = window.getComputedStyle.bind(window);
   vi.spyOn(window, "getComputedStyle").mockImplementation((el) => computedStyle(el));
-  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ error: { code: "NOT_FOUND", message: "尚未执行部署前预检" } }, { status: 404 })));
+  vi.stubGlobal("fetch", vi.fn(async () => noCheck()));
   events = new EventTarget();
   vi.stubGlobal("EventSource", class {
     addEventListener = events.addEventListener.bind(events);
@@ -210,6 +212,48 @@ describe("交付工程计划项", () => {
     expect(cancelled.getAttribute("aria-pressed")).toBe("false");
     expect(screen.getByRole("button", { name: /已跳过\s*2/ }).getAttribute("aria-pressed")).toBe("true");
     expect(screen.getAllByRole("gridcell")).toHaveLength(6);
+  });
+
+  // 没选主机的服务在计划里有自己的一行，不能执行（D80）
+  const noHost = item("kibana", { targetKey: "", action: "install", planIssue: "服务 kibana 还没选目标主机" });
+
+  it.each([
+    ["还没有生成计划", { planDigest: "" }, "还没有生成计划。请先在“场景确认”里生成，再核对每个服务的目标主机。"],
+    ["有服务没选主机", { unplannedServices: ["es", "kibana"] }, "还没选目标主机：es、kibana"],
+    ["都选好了", {}, "部署规划和参数都已就绪"],
+  ])("现场规划这一步不把没规划完的说成已就绪：%s", async (_, overrides, text) => {
+    const params = "必填参数 [ES_HEAP]（堆内存）未填写";
+    const problems = "unplannedServices" in overrides;
+    vi.mocked(fetch).mockImplementation(async () => Response.json({
+      envId: "lab", product: "sample", bindings: [], parameters: [], certificates: [], validationErrors: problems ? [params] : [],
+    }));
+    renderProject(project([noHost], { ...overrides, stepTree: [{
+      key: "site_plan_params", label: "现场规划", stage: "", description: "", dataSource: "", actionHint: "", status: "blocked", gateSatisfied: false,
+    }] }), "site_plan_params");
+    expect(await screen.findByText(text)).toBeTruthy();
+    expect(screen.queryByText("部署规划和参数都已就绪") !== null).toBe(text === "部署规划和参数都已就绪");
+    if (problems) expect(await screen.findByText(params)).toBeTruthy();
+    expect(screen.getByRole("link", { name: "去工程参数修改" }).getAttribute("href")).toBe("/console/env/lab/delivery/params");
+  });
+
+  it("不能执行的行在开始执行前就能跳过，其他行不出现跳过", async () => {
+    const data = project([item("es", { action: "install" }), noHost], { allowedActions: ["plan", "start", "skip"] });
+    const done = { ...data, planItems: [data.planItems![0], { ...noHost, executionStatus: "skipped", checkStatus: "waived", waived: true }] };
+    vi.mocked(fetch).mockResolvedValueOnce(noCheck()).mockResolvedValueOnce(Response.json(done)).mockResolvedValue(Response.json(done));
+    renderProject(data, "prepare");
+    expect(screen.getByRole("alert").textContent).toBe("1 个计划项不能执行。修好后重新生成计划，或到后面的部署步骤里跳过，才能启动。");
+    expect(row(/kibana/).textContent).toContain("不能执行：服务 kibana 还没选目标主机");
+
+    fireEvent.click(screen.getByRole("link", { name: /deploy_run/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "跳过" }));
+    const dialog = within(await screen.findByRole("dialog"));
+    fireEvent.click(dialog.getByRole("button", { name: "跳过" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(fetch).toHaveBeenCalledWith(url + "/actions/skip", expect.objectContaining({
+      method: "POST", body: JSON.stringify({ planItemId: "kibana", reason: "" }),
+    }));
+    expect(row(/kibana/).textContent).toContain("已跳过");
+    expect(screen.queryByRole("button", { name: "跳过" })).toBeNull();
   });
 
   it.each([

@@ -370,6 +370,10 @@ func prefixStopped(ec EvalContext, reason string) string {
 	return reason
 }
 
+func unplannedReason(p Project) string {
+	return "服务 " + strings.Join(p.UnplannedServices, "、") + " 还没选目标主机"
+}
+
 const manualRemovalReason = "下线实例待人工确认，请核实后确认已下线"
 
 func pendingRemoval(items []PlanItem) bool {
@@ -468,13 +472,24 @@ func applyStepEvaluation(node *StepNode, ec EvalContext) {
 		node.Status = StepStatusDone
 		node.GateSatisfied = true
 	case "site_plan_params":
-		if ec.ParamsValid {
+		// The plan decides which services need a host, so there is nothing to confirm before it.
+		var missing []string
+		if len(ec.Project.UnplannedServices) > 0 {
+			missing = append(missing, unplannedReason(ec.Project))
+		}
+		if !ec.ParamsValid {
+			missing = append(missing, "存在必填参数缺失或类型校验不通过")
+		}
+		switch {
+		case !hasPlan:
+			node.Status = StepStatusPending
+			node.GateReason = "需先完成场景确认与计划生成"
+		case len(missing) > 0:
+			node.Status = StepStatusBlocked
+			node.GateReason = strings.Join(missing, "；")
+		default:
 			node.Status = StepStatusDone
 			node.GateSatisfied = true
-		} else {
-			node.Status = StepStatusBlocked
-			node.GateSatisfied = false
-			node.GateReason = "存在必填参数缺失或类型校验不通过"
 		}
 	case "precheck":
 		if precheckOK {
@@ -493,7 +508,7 @@ func applyStepEvaluation(node *StepNode, ec EvalContext) {
 			node.GateReason = fmt.Sprintf("预检存在 %d 项未通过，请修复或带理由豁免", ec.Precheck.FailedCount)
 		}
 	case "prepare":
-		if hasPlan && scriptsOK && ec.ParamsValid && precheckOK {
+		if hasPlan && scriptsOK && ec.ParamsValid && precheckOK && len(ec.Project.UnplannedServices) == 0 {
 			node.Status = StepStatusDone
 			node.GateSatisfied = true
 		} else if !hasPlan {
@@ -504,6 +519,8 @@ func applyStepEvaluation(node *StepNode, ec EvalContext) {
 			node.Status = StepStatusActive
 			node.GateSatisfied = false
 			switch {
+			case len(ec.Project.UnplannedServices) > 0:
+				node.GateReason = unplannedReason(ec.Project)
 			case ec.PrecheckReason != "":
 				node.GateReason = ec.PrecheckReason
 			case !ec.ParamsValid:

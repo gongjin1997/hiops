@@ -268,17 +268,18 @@ function VersionScriptsStep({
 
 function SitePlanVerifyStep({ env, project }: { env: string; project: DeliveryProject }) {
   const plan = useSitePlan(env, project.product, project.targetVersionId, !!project.product || !!project.targetVersionId);
-  const errors = plan.data?.validationErrors ?? [];
+  const unplanned = project.unplannedServices ?? [];
+  const problems = [...(unplanned.length > 0 ? [D.sitePlan.unplanned(unplanned)] : []), ...(plan.data?.validationErrors ?? [])];
 
   return (
     <Flex vertical gap={16}>
-      {/* 问题清单写在提示条里，不另起一个框 */}
+      {/* 问题清单写在提示条里，不另起一个框。哪些服务要选主机由计划决定，没有计划时不能说已就绪 */}
       <Notice
-        type={errors.length > 0 ? "warning" : "success"}
-        title={errors.length > 0 ? D.sitePlan.errors : undefined}
+        type={problems.length > 0 ? "warning" : project.planDigest ? "success" : "info"}
+        title={problems.length > 0 ? D.sitePlan.errors : undefined}
         action={<Link to={envHref(env, "delivery/params")}>{D.sitePlan.openParams}</Link>}
       >
-        {errors.length > 0 ? errors.map((e, i) => <div key={i}>{e}</div>) : D.sitePlan.allGood}
+        {problems.length > 0 ? problems.map((e, i) => <div key={i}>{e}</div>) : project.planDigest ? D.sitePlan.allGood : D.sitePlan.needPlan}
       </Notice>
       <DataTable variant="inset"
         columns={[
@@ -498,8 +499,9 @@ function DeployRunStep({ env, project, canExec, requestedItem, checking }: Pick<
   const canAct = (item: PlanItem, action: ItemAction) => {
     if (!canExec || projectReadOnly(project) || item.waived || item.envId !== env || item.projectId !== project.id) return false;
     switch (action) {
+      // 还没开始执行时，只有不能执行的行才需要跳过
       case "skip":
-        return projectAllows(project, action) && item.action !== "skip" &&
+        return projectAllows(project, action) && item.action !== "skip" && (project.planFrozen || !!item.planIssue) &&
           ["pending", "failed", "cancelled", "canceled"].includes(item.executionStatus);
       case "waive":
         return projectAllows(project, action) && (item.executionStatus === "failed" || item.checkStatus === "failed");

@@ -186,6 +186,8 @@ export const delivery = {
     errors: "下列问题需要先处理",
     cols: { service: "服务", target: "目标", hosts: "目标主机", replicas: "实例数", spec: "规格", port: "端口" },
     noBinding: "未规划",
+    unplanned: (services: string[]) => `还没选目标主机：${services.join("、")}`,
+    needPlan: "还没有生成计划。请先在“场景确认”里生成，再核对每个服务的目标主机。",
     allGood: "部署规划和参数都已就绪",
   },
   precheck: {
@@ -227,7 +229,7 @@ export const delivery = {
     versionChange: (from: string, to: string) => `${from} → ${to}`,
     scriptNote: (name: string) => `执行脚本 ${name}`,
     planIssue: (issue: string) => `不能执行：${issue}`,
-    planIssueNotice: (n: number) => `${n} 个计划项不能执行，修好后重新规划，或跳过这些计划项后才能启动。`,
+    planIssueNotice: (n: number) => `${n} 个计划项不能执行。修好后重新生成计划，或到后面的部署步骤里跳过，才能启动。`,
     rollout: "分批策略",
     planEmpty: "还没有生成计划",
     planEmptyDesc: "执行检查前先生成计划：按场景、目标版本、现网台账和部署规划算出每个服务的动作。",

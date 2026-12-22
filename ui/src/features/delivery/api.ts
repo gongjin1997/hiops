@@ -175,6 +175,8 @@ export interface DeliveryProject {
   reinstallItems?: string[];
   affectedDownstreamServices?: string[];
   warnings?: string[];
+  /** 本工程里还没选目标主机的服务，按当前的部署规划算 */
+  unplannedServices?: string[];
   summary?: ProjectSummary;
 }
 
