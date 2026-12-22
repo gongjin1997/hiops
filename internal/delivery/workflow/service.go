@@ -2956,12 +2956,33 @@ func (s *Service) StopExecution(ctx context.Context, envID, projectID, reason, a
 		stopReason = "操作员停止执行"
 	}
 	if runID != "" && s.ExecutionService != nil {
-		_, _ = s.ExecutionService.CancelRun(ctx, envID, runID, execution.ResolutionInput{
+		_, cerr := s.ExecutionService.CancelRun(ctx, envID, runID, execution.ResolutionInput{
 			ActorID:   actorID,
 			ActorName: actorName,
 			ActorType: actorType,
 			Rationale: stopReason,
 		})
+		// D-15: a run that already finished or no longer exists needs no cancel.
+		// Any other failure means the kernel may still be running, so the project
+		// goes back to its previous status and the operator is told.
+		if cerr != nil && !errors.Is(cerr, execution.ErrTerminalCancel) && !errors.Is(cerr, sql.ErrNoRows) {
+			// The restore must land even when the request context has ended.
+			ctx := context.WithoutCancel(ctx)
+			if _, rerr := s.DB.ExecContext(ctx, `UPDATE delivery_v2_projects SET status=$3, updated_at=now() WHERE env_id=$1 AND id=$2 AND status=$4`,
+				envID, projectID, proj.Status, StatusStopped); rerr != nil {
+				return Project{}, rerr
+			}
+			s.appendEvent(ctx, projectID, envID, "project.stop_failed", proj.CurrentStep, proj.Status,
+				"停止请求没有送达执行内核，工程保持原状态", actorID, map[string]any{"runId": runID, "reason": stopReason})
+			return Project{}, &GateError{
+				Status:  http.StatusConflict,
+				Message: "停止请求没有送达执行内核，执行可能仍在进行，工程保持原状态，请稍后重试",
+				Violations: []httpx.GateViolation{{
+					Code:    "stop_not_delivered",
+					Message: "执行内核没有接受取消请求",
+				}},
+			}
+		}
 	}
 	_ = s.SyncExecution(ctx, envID, projectID)
 	s.appendEvent(ctx, projectID, envID, "project.stopped", proj.CurrentStep, StatusStopped,

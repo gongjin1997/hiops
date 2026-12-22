@@ -264,8 +264,8 @@ func (s *Service) handleRunAction(w http.ResponseWriter, r *http.Request) {
 		}
 		if action == "cancel" {
 			msg := "取消执行未能确认，请核对执行记录"
-			if errors.Is(err, errTerminalCancel) {
-				msg = errTerminalCancel.Error()
+			if errors.Is(err, ErrTerminalCancel) {
+				msg = ErrTerminalCancel.Error()
 			}
 			httpx.FailCode(w, http.StatusConflict, httpx.ErrCodeGateUnsatisfied, msg, nil)
 			return
