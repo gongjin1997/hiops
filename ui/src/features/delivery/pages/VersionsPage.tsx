@@ -114,6 +114,8 @@ function VersionList({ env, isAdmin, canBind }: { env: string; isAdmin: boolean;
       key: "scope",
       title: V.cols.scope,
       width: 104,
+      // 管理员多一列“操作”，来源默认收进列设置，1280 宽（内容区 1028）下放得下
+      defaultHidden: isAdmin,
       render: (_, r) => <Tag>{labelOf(V.scope, r.scope, "delivery.versionScope")}</Tag>,
     },
     { key: "by", title: V.cols.creator, width: 120, defaultHidden: true, render: (_, r) => <Person name={r.createdBy} /> },
@@ -121,7 +123,7 @@ function VersionList({ env, isAdmin, canBind }: { env: string; isAdmin: boolean;
     ...(isAdmin ? [{
       key: "ops",
       title: V.cols.actions,
-      width: 96,
+      width: 88,
       render: (_: unknown, r: ProductVersionListItem) => (
         <RowActions
           actions={[r.disabledAt
