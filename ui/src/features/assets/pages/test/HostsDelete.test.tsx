@@ -25,7 +25,7 @@ const host = (id: string, hostName: string, address: string) => ({
   id, hostName, address, lifecycleStatus: "active", channelType: "agent", revision: 1,
 });
 
-function mount(opts: { envClass?: string; envName?: string; write?: boolean; refuse?: { value: string }; count?: number } = {}) {
+function mount(opts: { envClass?: string; envName?: string; write?: boolean; refuse?: { value: string }; count?: number; refuseRetire?: string } = {}) {
   let hosts = opts.count
     ? Array.from({ length: opts.count }, (_, i) => host(`h${i + 1}`, `bulk-node-${String(i + 1).padStart(2, "0")}`, `10.0.1.${i + 1}`))
     : [host("h1", "app-node-01", "10.0.0.11"), host("h2", "app-node-02", "10.0.0.12"), host("h3", "db-node-03", "10.0.0.13")];
@@ -45,6 +45,14 @@ function mount(opts: { envClass?: string; envName?: string; write?: boolean; ref
       if (opts.refuse?.value) return Response.json({ error: { message: opts.refuse.value } }, { status: 409 });
       hosts = hosts.filter((h) => !body.ids.includes(h.id));
       return Response.json({ deleted: body.ids.length, ids: body.ids });
+    }
+    const life = path.match(/\/hosts\/([^/]+)\/lifecycle$/);
+    if (life && init?.method === "PUT") {
+      const body = JSON.parse(String(init.body)) as { status: string; revision: number };
+      posts.push({ id: life[1], ...body });
+      if (life[1] === opts.refuseRetire) return Response.json({ error: { message: "主机有在途作业" } }, { status: 409 });
+      hosts = hosts.map((h) => (h.id === life[1] ? { ...h, lifecycleStatus: body.status, revision: h.revision + 1 } : h));
+      return Response.json(hosts.find((h) => h.id === life[1]));
     }
     if (path.endsWith("/hosts")) return Response.json({ total: hosts.length, items: hosts });
     return Response.json({ items: [], total: 0 });
@@ -153,5 +161,31 @@ describe("删除主机（P6-09）", () => {
     expect(await screen.findByRole("link", { name: "bulk-node-25" })).toBeTruthy();
     expect(listed("bulk-node-01")).toBe(false);
     delete (HTMLElement.prototype as { scrollTo?: unknown }).scrollTo;
+  });
+});
+
+// 页面设计 7.6：批量退役排在删除前面，可以在单台主机上恢复；逐台退役，个别失败不影响其余。
+describe("批量退役主机", () => {
+  const batchRetire = () => {
+    const buttons = screen.getAllByRole("button", { name: H.retireSelected });
+    const bar = buttons.find((b) => !b.closest("tr"));
+    if (!bar) throw new Error("no batch retire button");
+    fireEvent.click(bar);
+  };
+  it("多台输入环境名称后逐台按修订退役，结果写明没退役的主机", async () => {
+    const posts = mount({ refuseRetire: "h2" });
+    await tick("app-node-01");
+    await tick("app-node-02");
+    batchRetire();
+    const ask = within(await screen.findByRole("dialog"));
+    expect(ask.getByText(H.retireBatchTitle(2, "app-node-01"))).toBeTruthy();
+    expect(ask.getByText(H.retireBatchBody)).toBeTruthy();
+    fireEvent.change(ask.getByRole("textbox"), { target: { value: "实施验证" } });
+    fireEvent.click(ask.getByRole("button", { name: H.retireOk }));
+    expect(await screen.findByText(H.retireBatchPartial(1, ["app-node-02"]))).toBeTruthy();
+    expect(posts).toEqual([
+      { id: "h1", status: "retired", reason: "", revision: 1 },
+      { id: "h2", status: "retired", reason: "", revision: 1 },
+    ]);
   });
 });
