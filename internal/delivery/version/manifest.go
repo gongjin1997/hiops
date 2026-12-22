@@ -505,9 +505,6 @@ func ValidateServiceDeployability(svc ServiceSpec, scripts []ScriptEntry) error 
 	if SelectScriptForAction(scripts, svc.Name, "install") != nil {
 		return nil
 	}
-	if mode == "template" {
-		return fmt.Errorf("服务 %s 按模板部署在交付主线暂不支持，请提供部署脚本", svc.Name)
-	}
 	return fmt.Errorf("服务 %s 没有可执行的部署方式：版本里没有该服务的部署脚本、SQL 或容器清单", svc.Name)
 }
 
