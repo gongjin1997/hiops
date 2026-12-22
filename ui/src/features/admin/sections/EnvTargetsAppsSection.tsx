@@ -165,11 +165,11 @@ export function EnvAppsSection({ envId, scope }: SectionProps) {
 
   const columns: Column<EnvApp>[] = [
     { key: "name", title: AP.cols.name, render: (_, r) => <span className={s.strong}>{r.name}</span> },
-    { key: "slug", title: AP.cols.slug, width: 168, render: (_, r) => <Mono>{r.slug}</Mono> },
+    { key: "slug", title: AP.cols.slug, width: 148, render: (_, r) => <Mono>{r.slug}</Mono> },
     {
       key: "status",
       title: AP.cols.status,
-      width: 108,
+      width: 100,
       render: (_, r) => <StatusDot tone={r.archived ? "neutral" : "success"}>{r.archived ? AP.archived : AP.active}</StatusDot>,
     },
     { key: "desc", title: AP.cols.description, render: (_, r) => r.description || msg.common.empty },

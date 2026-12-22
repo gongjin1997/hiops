@@ -107,7 +107,7 @@ it.each([{ grants: [read] }, { grants: [read, write] }])("直达取完整列表�
   expect(unexpected).toEqual([]);
 });
 
-it("名称可复制链接，键盘回车打开、Esc 回焦，运行记录入口与浏览器前进后退保持一致", async () => {
+it("名称可复制链接，键盘回车打开、Esc 回焦，行里不再另放“运行记录”，浏览器前进后退保持一致", async () => {
   const { location, go, reads, unexpected } = mount("?q=one&tag=1&tag=2#fixed", { grants: [read, write] });
   const link = await screen.findByRole("link", { name: "a-one" });
   expect(link.getAttribute("href")).toBe(path() + "?q=one&tag=1&tag=2&check=one#fixed");
@@ -119,8 +119,7 @@ it("名称可复制链接，键盘回车打开、Esc 回焦，运行记录入口
   await closed();
   expect(document.activeElement).toBe(link);
   expect(location().search).toBe("?q=one&tag=1&tag=2");
-  const button = screen.getByRole("button", { name: C.runsHistory });
-  button.focus();
+  expect(screen.queryByRole("button", { name: C.runsHistory })).toBeNull();
   await user.keyboard("{Enter}");
   await screen.findByText("history-a-one");
   await go(-1);

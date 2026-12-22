@@ -143,8 +143,8 @@ export function EnvDatabaseSection({ env, access: { actor, write }, standalone }
         : attempt?.error && (active || attempt.error === D.conflict)
           ? <Notice type="warning" title={attempt.row.name} action={attempt.error === D.unconfirmed &&
             <Button type="link" onClick={() => void test(attempt.row, true)}>{D.refresh}</Button>}>{attempt.error}</Notice>
-          : <Notice><strong className={s.channelLabel}>{env.name}</strong> · {write ? D.help : D.readOnly}</Notice>} ariaLabel={D.title} columns={columns} query={list} data={rows} rowKey={(r) => r.id}
-      empty={{ title: D.empty, description: write ? D.first : undefined }}
+          : undefined} ariaLabel={D.title} columns={columns} query={list} data={rows} rowKey={(r) => r.id}
+      empty={{ title: D.empty, description: write ? D.first : D.readOnly }}
       noMatch={q ? { title: D.noMatch, onClear: () => reset("") } : false}
       cursor={{ hasPrev: !!cursor, hasNext: !!next, onPrev: () => reset(q, cursors.slice(0, -1)), onNext: () => next && reset(q, [...cursors, next]) }} />
     {panel && !list.error && <ConfirmProvider>

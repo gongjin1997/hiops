@@ -12,7 +12,7 @@ import D from "./directories.json";
 import L from "./messages.json";
 import s from "./directories.module.css";
 import shared from "../admin.module.css";
-import { ConfirmProvider, FormModal, Mono, Notice, SectionTitle, internalError, useConfirm } from "@/foundation";
+import { ConfirmProvider, DataTable, FormModal, Hint, internalError, LOADED, Mono, Notice, RefreshButton, RowActions, SectionTitle, useConfirm, type Column } from "@/foundation";
 
 interface Props { env: string; name: string; production: boolean }
 
@@ -112,36 +112,33 @@ function DirectoryPanel({ env, name, production }: Props) {
   if (forbidden) return <div className={shared.section}><Notice type="error">{D.denied}</Notice></div>;
   const loading = !rows && !readError;
   const locked = remove.busy || adding;
+  const again = () => { setWarning(undefined); refresh(); };
+  const columns: Column<Directory>[] = [
+    { key: "name", title: D.name, width: 200, render: (_, row) => row.name },
+    { key: "path", title: D.path, render: (_, row) => <Mono>{row.path}</Mono> },
+    { key: "revision", title: L.revision, width: 72, render: (_, row) => row.revision },
+    { key: "ops", title: msg.admin.common.actions, width: 100, render: (_, row) => <RowActions actions={[
+      { key: "revoke", label: D.revoke, danger: true, disabled: locked, disabledReason: L.busy, onClick: () => void revoke(row) },
+    ]} /> },
+  ];
   return (
     <section className={s.panel} aria-label={D.title}>
       <SectionTitle extra={<>
         <Flex wrap align="center" gap={8}>
-          <Button disabled={locked} loading={loading} onClick={() => { setWarning(undefined); refresh(); }}>{D.read}</Button>
+          {readError
+            ? <Button disabled={locked} loading={loading} onClick={again}>{D.read}</Button>
+            : <RefreshButton onRefresh={again} refreshing={loading} disabled={locked || loading} />}
           <Button disabled={!rows || locked} icon={<Plus size={16} aria-hidden />}
             onClick={() => { message.destroy(listId); setWarning(undefined); setAdding(true); }}>{D.add}</Button>
         </Flex>
-      </>}>{D.title} · {name}</SectionTitle>
-      <span className={shared.muted}>{D.intro}</span>
+      </>}>{D.title}</SectionTitle>
+      <Hint>{D.intro}</Hint>
       {warning && <Notice type="error">{warning}</Notice>}
       {readError && <Notice type="error">{readError}</Notice>}
       {loading && <Skeleton active paragraph={{ rows: 2 }} />}
-      {rows && !rows.length && <Notice>{D.empty}</Notice>}
-      {!!rows?.length && (
-        <ul>
-          {rows.map((row, index) => (
-            <li className={s.row} key={row.id}>
-              <div className={s.summary}>
-                <Flex wrap align="center" gap={8} id={listId + index}>
-                  <strong>{row.name}</strong>
-                  <span className={shared.muted}>{L.revision} {row.revision}</span>
-                </Flex>
-                <Mono>{row.path}</Mono>
-              </div>
-              <Button danger aria-describedby={listId + index} disabled={locked} onClick={() => void revoke(row)}>{D.revoke}</Button>
-            </li>
-          ))}
-        </ul>
-      )}
+      {/* 行键用名称（环境内唯一）：授权编号不写进页面 */}
+      {rows && <DataTable<Directory> ariaLabel={D.title} variant="inset" noFoot columns={columns} data={rows}
+        query={LOADED} rowKey={row => row.name} empty={{ title: D.empty }} />}
       {adding && <DirectoryEditor env={env} close={() => setAdding(false)} denied={disallow}
         saved={() => { setAdding(false); void message.success({ key: listId, content: D.created }); refresh(); }}
         refresh={refresh} blocked={!rows} readError={readError} />}

@@ -6,7 +6,7 @@ import { useCursorPager, useListState } from "@/lib/list";
 import { labelOf, statusOptions } from "@/lib/status";
 import { formatAuditAction, formatAuditActor, formatAuditObject, formatAuditResourceType, isLongAuditId } from "@/lib/audit/format";
 import { useOperationLogs, type AuditEntry } from "../api";
-import { type Column, CopyText, DataTable, DescriptionList, FormDrawer, Mono, NameLink, Notice, Person, SectionTitle, Status, StatusBadge, Time, TIME_WIDTH } from "@/foundation";
+import { CopyText, DataTable, DescriptionList, FormDrawer, Hint, Mono, NameLink, Person, SectionTitle, Status, StatusBadge, Time, TIME_WIDTH, type Column } from "@/foundation";
 import { Flex } from "antd";
 
 const T = msg.admin.opLog;
@@ -133,8 +133,10 @@ export function OperationLogPage() {
             />
             <Flex vertical gap={12}>
               <SectionTitle>{T.data}</SectionTitle>
-              <Notice type="info">{T.redactedNote}</Notice>
-              <CodeViewer value={JSON.stringify(open.detail ?? {}, null, 2)} language="json" ariaLabel={T.data} minHeight={160} />
+              {Object.keys(open.detail ?? {}).length ? <>
+                <Hint>{T.redactedNote}</Hint>
+                <CodeViewer value={JSON.stringify(open.detail, null, 2)} language="json" ariaLabel={T.data} minHeight={160} />
+              </> : <Hint>{T.noData}</Hint>}
             </Flex>
           </Flex>
         )}

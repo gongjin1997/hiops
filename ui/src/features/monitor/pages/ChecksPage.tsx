@@ -21,7 +21,7 @@ import { CheckAccountField, CheckScriptField } from "../checks/ScriptCheckInputs
 import { initialCheck } from "../checks/definition";
 import L from "../checks/messages.json";
 import s from "../monitor.module.css";
-import { ConfirmProvider, DataTable, Mono, NameLink, PageState, RowActions, Status, Time, TIME_WIDTH, useConfirm, type Column } from "@/foundation";
+import { ConfirmProvider, DataTable, FormSection, Mono, NameLink, PageState, RowActions, Status, Time, TIME_WIDTH, useConfirm, type Column } from "@/foundation";
 
 const M = msg.monitor;
 const C = M.checks;
@@ -104,15 +104,14 @@ function EnvironmentChecks({ env, canWrite, canRead, canReadOps }: { env: string
     },
     { key: "failures", title: C.cols.failures, width: 112, defaultHidden: true, render: (_, r) => <Mono>{C.failurePair(r.consecutiveFailures, r.alertAfterFailures)}</Mono> },
     { key: "lastRun", title: C.cols.lastRun, width: TIME_WIDTH, render: (_, r) => <Time value={r.lastRunAt} /> },
-    {
+    ...(editable || notifications.available ? [{
       key: "ops",
       title: C.cols.actions,
-      width: editable ? 220 : notifications.available ? 148 : 100,
-      render: (_, r) => (
+      width: editable ? 144 : 100,
+      render: (_: unknown, r: CheckDefinition) => (
         <RowActions
           actions={[
             ...(editable ? [{ key: "run", label: C.runNow, onClick: () => runNow.mutate(r.id) }] : []),
-            canRead && { key: "runs", label: C.runsHistory, onClick: () => link.show(r.id) },
             notifications.action(r.id),
             ...(editable ? [
               { key: "edit", label: M.common.edit, onClick: () => setDrawer({ item: r }) },
@@ -133,7 +132,7 @@ function EnvironmentChecks({ env, canWrite, canRead, canReadOps }: { env: string
           ]}
         />
       ),
-    },
+    }] : []),
   ];
 
   return (
@@ -194,7 +193,8 @@ function CheckDrawer({ env, item, canReadOps, onClose }: { env: string; item?: C
   return (
     <CheckEditorPanel {...panel}>
       <Form {...formProps} layout="vertical" initialValues={initial}>
-        <Row gutter={[24, 16]}>
+        <FormSection>{C.form.secBasic}</FormSection>
+        <Row gutter={24}>
           <Col xs={24} lg={12}><Form.Item name="name" label={C.form.name} rules={[{ required: true, whitespace: true, message: C.form.nameRequired }]}>
             <Input maxLength={128} autoFocus={!item} />
           </Form.Item></Col>
@@ -212,15 +212,16 @@ function CheckDrawer({ env, item, canReadOps, onClose }: { env: string; item?: C
           </Form.Item></Col>
         </Row>
 
+        <FormSection>{C.form.secTarget}</FormSection>
         {(executor === "node" || checkType === "process" || checkType === "script") && (
           <Form.Item name="targetHosts" label={T.targetHosts} extra={T.targetHint}>
-            <Select mode="tags" open={false} tokenSeparators={[",", T.inputSeparator]} />
+            <Select mode="tags" open={false} suffixIcon={null} tokenSeparators={[",", T.inputSeparator]} />
           </Form.Item>
         )}
 
         {checkType === "http" && (
           <>
-            <Row gutter={[24, 16]}>
+            <Row gutter={24}>
               <Col xs={24} lg={12}><Form.Item name="method" label={C.form.method}>
                 <Select options={["GET", "HEAD", "POST"].map((m) => ({ value: m, label: m }))} />
               </Form.Item></Col>
@@ -243,7 +244,7 @@ function CheckDrawer({ env, item, canReadOps, onClose }: { env: string; item?: C
         )}
 
         {checkType === "tcp" && (
-          <Row gutter={[24, 16]}>
+          <Row gutter={24}>
             <Col xs={24} lg={12}><Form.Item name="host" label={C.form.host} rules={[{ required: !pendingConfig, whitespace: !pendingConfig, message: C.form.hostRequired }]}>
               <Input placeholder={C.form.hostPlaceholder} maxLength={256} spellCheck={false} />
             </Form.Item></Col>
@@ -255,7 +256,7 @@ function CheckDrawer({ env, item, canReadOps, onClose }: { env: string; item?: C
         )}
 
         {checkType === "process" && (
-          <Row gutter={[24, 16]}>
+          <Row gutter={24}>
             <Col xs={24} lg={8}><Form.Item name="processName" label={C.form.processName} rules={[{ required: needsProcess, whitespace: needsProcess, message: L.fields.processName }]}>
               <Input maxLength={128} spellCheck={false} />
             </Form.Item></Col>
@@ -270,7 +271,7 @@ function CheckDrawer({ env, item, canReadOps, onClose }: { env: string; item?: C
         )}
 
         {checkType === "script" && (
-          <Row gutter={[24, 16]}>
+          <Row gutter={24}>
             <Col xs={24} lg={12}><Form.Item name="scriptName" label={C.form.scriptName} rules={[{ required: needsScript, whitespace: needsScript, message: L.fields.scriptName }]}>
               <CheckScriptField env={env} canReadOps={canReadOps} disabled={panel.pending} />
             </Form.Item></Col>
@@ -280,7 +281,8 @@ function CheckDrawer({ env, item, canReadOps, onClose }: { env: string; item?: C
           </Row>
         )}
 
-        <Row gutter={[24, 16]}>
+        <FormSection>{C.form.secRun}</FormSection>
+        <Row gutter={24}>
           <Col xs={24} lg={8}><Form.Item name="periodSeconds" label={C.form.periodSeconds} validateTrigger="onBlur"
             rules={[{ type: "integer", min: 0, max: 86400, message: L.fields.periodSeconds }]}>
             <InputNumber controls={false} changeOnBlur={false} />

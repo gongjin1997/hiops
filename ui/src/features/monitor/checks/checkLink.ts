@@ -69,7 +69,6 @@ export function useCheckLink() {
   return {
     id, card, open,
     href: (value: string) => checkHref(location, value),
-    show: (value: string) => void navigate(checkHref(location, value), { state: location.state }),
     close: () => void navigate(checkHref(location), { replace: true, state: location.state }),
   };
 }

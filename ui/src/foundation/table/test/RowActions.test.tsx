@@ -114,6 +114,14 @@ afterEach(() => {
 });
 
 describe("RowActions 行内更多菜单键盘回焦与不抢焦回归", () => {
+  it("只有一个操作时直接显示，危险操作也不藏进只有一项的“更多”", () => {
+    const onClick = vi.fn();
+    render(<RowActions actions={[false, { key: "revoke", label: "撤销", danger: true, onClick }]} />);
+    expect(screen.queryByRole("button", { name: msg.common.more })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "撤销" }));
+    expect(onClick).toHaveBeenCalledTimes(1);
+  });
+
   it("多行触发器支持直接 Esc 与进入菜单项后 Esc 均回到同一行触发器", async () => {
     const { onDeploy, onRetry } = mount();
 
@@ -190,4 +198,19 @@ describe("RowActions 行内更多菜单键盘回焦与不抢焦回归", () => {
     expect(router.state.location.pathname).toBe("/deploy/r2");
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "目标页首按钮" }));
   });
+});
+
+it("写 to 的操作是链接：可见的和“更多”里的都能复制地址，点了在本页跳转", async () => {
+  const router = createMemoryRouter([{ path: "*", element: <RowActions max={2} actions={[
+    { key: "a", label: "告警历史", to: "/alerts?checkId=1" },
+    { key: "b", label: "编辑", onClick: () => {} },
+    { key: "c", label: "执行记录", to: "/runs" },
+  ]} /> }], { initialEntries: ["/checks"] });
+  render(<RouterProvider router={router} />);
+  const link = screen.getByRole("link", { name: "告警历史" });
+  expect(link.getAttribute("href")).toBe("/alerts?checkId=1");
+  fireEvent.click(screen.getByRole("button", { name: "更多" }));
+  expect((await screen.findByRole("link", { name: "执行记录" })).getAttribute("href")).toBe("/runs");
+  fireEvent.click(link);
+  await waitFor(() => expect(router.state.location.pathname + router.state.location.search).toBe("/alerts?checkId=1"));
 });

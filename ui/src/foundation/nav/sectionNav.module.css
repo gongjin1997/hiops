@@ -1,6 +1,7 @@
 /* 分区导航（DESIGN.md 5.9）：组件库 Menu，竖排，四边留 16，与侧栏列表对齐 */
 .nav { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: var(--hi-space-16); }
 .menu.menu { border-inline-end: 0; background: transparent; }
+.title.title { padding: var(--hi-space-12) var(--hi-space-12) var(--hi-space-4); }
 .link { display: block; color: inherit; }
 .text { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .count { flex: none; font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm); font-weight: 400; color: var(--hi-color-text-tertiary); font-variant-numeric: tabular-nums; }

@@ -101,7 +101,7 @@ export function IntegrationsPage() {
       {sec === "storage" && state?.notifyClosed && <Notice>{N.closed}</Notice>}
       {notify && (
         denied ? <ForbiddenState description={N.denied} /> :
-        model.list ? <NotificationSection model={model} list={model.list} summary={summary} statusError={!!status.error} /> :
+        model.list ? <NotificationSection model={model} list={model.list} statusError={!!status.error} /> :
         model.error ? <BlockState title={msg.common.errors.readFailed} description={<>{N.unavailable} {requestId && <CopyText value={requestId} />}</>} action={retry} /> :
         <div className={s.section} aria-busy aria-label={msg.common.loading}><Skeleton active paragraph={{ rows: 5 }} /></div>
       )}

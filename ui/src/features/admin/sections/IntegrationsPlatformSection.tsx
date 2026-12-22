@@ -16,7 +16,7 @@ import {
 } from "../api";
 import { parseLineList } from "../util";
 import s from "../admin.module.css";
-import { SettingsForm, DataTable, FormActions, FormDrawer, Mono, Notice, RowActions, SectionTitle, StatusDot, useConfirm, type Column } from "@/foundation";
+import { SettingsForm, DataTable, FormActions, FormDrawer, Hint, Mono, Notice, RowActions, SectionTitle, StatusDot, useConfirm, type Column } from "@/foundation";
 
 const I = msg.admin.integrations;
 const C = msg.admin.common;
@@ -46,7 +46,7 @@ export function IntegrationsSaltSection() {
     <div className={s.section}>
       <div className={s.formCard}>
         <SectionTitle>{I.salt.title}</SectionTitle>
-        <Notice type="info">{I.salt.desc}</Notice>
+        <Hint>{I.salt.desc}</Hint>
         {!!save.error && <Notice type="error">{errorText(save.error)}</Notice>}
         <SettingsForm form={form} disabled={!canWrite} onFinish={(v) => save.mutate(v)}>
           <Form.Item name="errorKeywords" label={I.salt.keywords}>
@@ -93,8 +93,8 @@ export function IntegrationsUpstreamsSection() {
     { key: "alias", title: I.upstreams.cols.alias, width: 148, render: (_, r) => <Mono>{r.alias}</Mono> },
     { key: "name", title: I.upstreams.cols.name, width: 148, render: (_, r) => <span className={s.strong}>{r.name || r.alias}</span> },
     { key: "url", title: I.upstreams.cols.baseUrl, render: (_, r) => <Mono>{r.baseUrl}</Mono> },
-    { key: "timeout", title: I.upstreams.cols.timeout, width: 112, align: "right", render: (_, r) => r.timeoutMs ?? 15000 },
-    { key: "health", title: I.upstreams.cols.health, width: 132, render: (_, r) => <Mono>{r.healthCheckPath || msg.common.empty}</Mono> },
+    { key: "timeout", title: I.upstreams.cols.timeout, width: 112, defaultHidden: true, align: "right", render: (_, r) => r.timeoutMs ?? 15000 },
+    { key: "health", title: I.upstreams.cols.health, width: 132, defaultHidden: true, render: (_, r) => <Mono>{r.healthCheckPath || msg.common.empty}</Mono> },
     {
       key: "enabled",
       title: I.upstreams.cols.enabled,
@@ -143,14 +143,12 @@ export function IntegrationsUpstreamsSection() {
             </Button>
           ),
         }}
-        notice={<Notice type="info">{I.upstreams.desc}</Notice>}
-        variant="inset"
-        noFoot
+        variant="bare"
         rowKey={(r) => r.alias}
         columns={columns}
         data={items}
         query={list}
-        empty={{ title: I.upstreams.emptyTitle }}
+        empty={{ title: I.upstreams.emptyTitle, description: I.upstreams.desc }}
       />
       <UpstreamDrawer
         open={drawer.open}
@@ -212,7 +210,7 @@ function UpstreamDrawer({
         <Form.Item name="name" label={I.upstreams.nameLabel}>
           <Input maxLength={64} />
         </Form.Item>
-        <Form.Item name="baseUrl" label={I.upstreams.baseUrlLabel} rules={[{ required: true, message: I.upstreams.baseUrlRequired }]}>
+        <Form.Item name="baseUrl" label={I.upstreams.baseUrlLabel} extra={I.upstreams.baseUrlHelp} rules={[{ required: true, message: I.upstreams.baseUrlRequired }]}>
           <Input placeholder={I.upstreams.baseUrlPlaceholder} />
         </Form.Item>
         <Form.Item name="timeoutMs" label={I.upstreams.timeoutLabel}>
@@ -243,7 +241,7 @@ export function IntegrationsSSOSection() {
   return (
     <div className={s.section}>
       <SectionTitle>{I.sso.title}</SectionTitle>
-      <Notice type="info">{I.sso.desc}</Notice>
+      <Hint>{I.sso.desc}</Hint>
       <OIDCForm item={oidc} canWrite={canWrite} />
       <div className={s.divider} />
       <LDAPForm item={ldap} canWrite={canWrite} />

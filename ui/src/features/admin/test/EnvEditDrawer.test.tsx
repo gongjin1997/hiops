@@ -99,7 +99,7 @@ async function confirm(name: string) {
 it("标签与提示区分目标节点的安装暂存、平台缓存和交付源，回显原值", () => {
   mount();
   expect(field("stageRoot").value).toBe(env.stageRoot);
-  expect(screen.getByText(M.usage)).toBeTruthy();
+  expect(screen.getByText(M.usage, { exact: false })).toBeTruthy();
   expect(screen.getByText(defaultRoot)).toBeTruthy();
 });
 it.each([
@@ -261,7 +261,7 @@ it.each(["", " /opt/stage// "])("新建路径 %s 按 POST 201 和详情 GET 200 
 it("老服务未返回字段，不把默认目录当作已知值，不写入未改路径或提示成功", async () => {
   const { calls } = mount([ok({ description: "更新", stageRoot: undefined })], { ...env, stageRoot: undefined });
   expect(field("stageRoot").value).toBe("");
-  expect(screen.getByText(M.legacy)).toBeTruthy();
+  expect(screen.getByText(M.legacy, { exact: false })).toBeTruthy();
   change("description", "更新");
   click("保存");
   await screen.findByText(M.oldResponse);

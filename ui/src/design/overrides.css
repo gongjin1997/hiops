@@ -175,6 +175,9 @@
 /* 19. 表单的字段说明和错误提示用 12/20、离控件 4（4.2、5.4）：组件库沿用正文 14/22 且紧贴输入框，没有单独的变量 */
 .ant-form-item .ant-form-item-extra, .ant-form-item .ant-form-item-explain { margin-top: var(--hi-space-4); font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm); }
 
+/* 同上，分组标题（FormSection）上方固定 32：字段行（Row）是弹性布局，行里字段的下边距 24 不和标题的上边距合并，这里只补 8 */
+.ant-form .ant-row + h5.ant-typography.ant-typography { margin-top: var(--hi-space-8); }
+
 /* 20. 设置表单（SettingsForm，5.4）：一栏至少 360，放得下就排两栏，最多两栏；提示条、折叠的高级设置、操作行占满一行。
    字段是组件库 Form 的直接子元素，只能在这里排 */
 .ant-form.hi-settings { display: grid; column-gap: var(--hi-space-24);

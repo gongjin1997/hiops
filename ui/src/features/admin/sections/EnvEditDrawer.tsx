@@ -472,17 +472,10 @@ function Editor({ editing, onClose, scope }: { editing: SystemEnvironment | null
             },
           ]}
           extra={
-            <>
-              <div>{M.usage}</div>
-              <div>
-                {M.default} <code>{defaultRoot}</code>
-              </div>
-              <div>{missing ? M.legacy : original ? M.preserve : M.empty}</div>
-            </>
+            <>{M.usage}{missing ? M.legacy : <>{original ? M.preserve : M.empty} <code>{defaultRoot}</code></>}</>
           }
         >
           <Input
-            className="hi-mono"
             allowClear
             spellCheck={false}
             autoComplete="off"

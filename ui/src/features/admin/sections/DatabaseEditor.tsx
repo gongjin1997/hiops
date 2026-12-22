@@ -135,11 +135,10 @@ export function DatabaseEditor({ env, original, onClose, onSaved, onDenied }: Pr
   }
 
   return (
-    <FormDrawer open title={base ? D.edit : D.add} onClose={() => { if (!busy) onClose(); }}
+    <FormDrawer open title={(base ? D.edit : D.add) + msg.common.titleSep + env.name} onClose={() => { if (!busy) onClose(); }}
       dirty={dirty} submitting={busy} onSubmit={() => form.submit()} submitText={D.save} readOnly={conflict}
       error={error && <>{error} {requestId && <CopyText value={requestId} />}</>}>
       <Flex vertical gap={16}>
-        <Notice><strong>{D.environment} · {env.name}</strong>{base && <> · R{base.revision}</>}</Notice>
         {conflict && <Notice type="warning" action={<Button size="small" disabled={busy} onClick={() => void reread()}>{D.checkLatest}</Button>}>
           {D.conflict}
         </Notice>}
@@ -176,7 +175,7 @@ export function DatabaseEditor({ env, original, onClose, onSaved, onDenied }: Pr
           }]}>
             <Input autoFocus />
           </Form.Item>
-          <Row gutter={[24, 16]}>
+          <Row gutter={24}>
             <Col xs={24} lg={12}><Form.Item name="host" label={D.host} rules={[required, {
               validator: (_, value: string) => check(!value || /^(?:[a-z0-9.-]+|[a-f0-9:.]*:[a-f0-9:.]*:[a-f0-9:.]*)$/i.test(value.trim()), D.hostInvalid),
             }]}>
@@ -186,7 +185,7 @@ export function DatabaseEditor({ env, original, onClose, onSaved, onDenied }: Pr
               <InputNumber controls={false} />
             </Form.Item></Col>
           </Row>
-          <Row gutter={[24, 16]}>
+          <Row gutter={24}>
             <Col xs={24} lg={12}><Form.Item name="dbname" label={D.dbname} rules={[required, { validator: short }, { pattern: /^[^/\\]+$/, message: D.textInvalid }]}>
               <Input spellCheck={false} />
             </Form.Item></Col>
@@ -208,7 +207,7 @@ export function DatabaseEditor({ env, original, onClose, onSaved, onDenied }: Pr
               <Form.Item label={D.sslmode} name="sslmode" extra={sslmode === "disable" ? D.sslWarning : D.settingsHint}>
                 <Select options={sslOptions.map((opt) => ({ ...opt, label: `${opt.label} · ${opt.value}` }))} />
               </Form.Item>
-              <Row gutter={[24, 16]}>
+              <Row gutter={24}>
                 <Col xs={24} lg={12}><Form.Item label={D.timeout} name="connect_timeout" rules={[{
                   validator: (_, v?: number) => check(v == null || integer(v, 30), D.timeoutInvalid),
                 }]}>

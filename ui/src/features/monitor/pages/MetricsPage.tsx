@@ -147,7 +147,7 @@ function MetricsContent({ env, scope }: { env: string; scope: string }) {
           label={K.statQueue}
           value={bm ? formatNumber(queueTotal) : msg.common.empty}
           unit={K.unitCount}
-          sub={bm ? K.queueSub(bm.pendingExecutions, Math.round(bm.maxPendingWaitSeconds)) : msg.common.empty}
+          sub={bm ? K.queueSub(bm.runningExecutions, bm.pendingExecutions, Math.round(bm.maxPendingWaitSeconds)) : msg.common.empty}
         />
         <StatTile
           label={K.statAttention}

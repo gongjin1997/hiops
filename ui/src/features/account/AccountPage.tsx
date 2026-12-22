@@ -4,21 +4,21 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useNavigate, useParams } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
-import { App, Button, Form, Input, InputNumber, Spin, Tag } from "antd";
+import { App, Button, Col, Form, Input, InputNumber, Row, Spin } from "antd";
 import { Plus } from "lucide-react";
 import { msg } from "@/i18n";
 import { PasswordRules, passwordValid } from "@/components/Password/PasswordRules";
 import { authApi, useMe } from "@/lib/auth";
 import { formatTime } from "@/lib/format";
 import { usePageCrumbs } from "@/lib/page/meta";
-import { useEnvironments } from "@/lib/env";
+import { ENV_CLASS_TONE, normalizeEnvClass, useEnvironments, type Environment } from "@/lib/env";
 import { useAction, errorText } from "@/lib/query/action";
 import { broadcastAuthzSync, resetLastPermVersion } from "@/lib/request/client";
 import { isApiError } from "@/lib/request/errors";
 import { labelOf } from "@/lib/status";
 import { accountApi, accountKeys, deviceName, tokenState, useMfa, useSessions, useTokens, type SessionItem, type TokenItem } from "./api";
 import s from "./account.module.css";
-import { CopyText, DataTable, DescriptionList, FormActions, FormModal, internalError, Mono, NotFound, Notice, ObjectSummary, OneTimeSecret, RowActions, SectionNav, SectionTitle, SplitPanel, Status, StatusDot, StatusTag, Time, TIME_WIDTH, useConfirm, type Column } from "@/foundation";
+import { CopyText, DataTable, DescriptionList, FormActions, FormModal, Hint, internalError, Mono, NotFound, Notice, ObjectSummary, OneTimeSecret, RowActions, SectionNav, SectionTitle, SplitPanel, Status, StatusDot, StatusTag, Time, TIME_WIDTH, useConfirm, type Column } from "@/foundation";
 
 const T = msg.account;
 const SECTIONS = ["profile", "security", "sessions", "tokens"] as const;
@@ -59,41 +59,19 @@ export function AccountPage() {
   );
 }
 
+/** 姓名、登录名和平台角色在左栏，这里只列能进入的环境。 */
 function Profile() {
-  const me = useMe();
   const envs = useEnvironments();
-  const u = me.data?.user;
-  let envValue: ReactNode;
-  if (envs.isLoading) {
-    envValue = <Spin size="small" aria-label={msg.common.loading} />;
-  } else if (envs.isError) {
-    envValue = (
-      <Notice type="error" action={<Button onClick={() => void envs.refetch()}>{msg.common.retry}</Button>}>
-        {errorText(envs.error)}
-      </Notice>
-    );
-  } else if (envs.data?.length) {
-    envValue = (
-      <span className={s.envList}>
-        {envs.data.map((e) => <Tag key={e.id}>{`${e.name}${msg.common.titleSep}${labelOf(T.level, e.role, "account.level")}`}</Tag>)}
-      </span>
-    );
-  } else {
-    envValue = T.noEnvironments;
-  }
-  return (
-    <div className={s.section}>
-      <DescriptionList
-        columns={1}
-        items={[
-          { label: T.name, value: u?.name },
-          { label: T.username, value: <Mono>{u?.username}</Mono> },
-          { label: T.platformRole, value: u?.isAdmin ? T.platformAdmin : T.member },
-          { label: T.environments, value: envValue },
-        ]}
-      />
-    </div>
-  );
+  const columns: Column<Environment>[] = [
+    { key: "name", title: T.envName, render: (_, e) => e.name },
+    { key: "class", title: T.envClass, width: 160, render: (_, e) => {
+      const cls = normalizeEnvClass(e.class);
+      return <StatusTag tone={ENV_CLASS_TONE[cls]} icon={false}>{msg.shell.envClass[cls]}</StatusTag>;
+    } },
+    { key: "level", title: T.envLevel, width: 160, render: (_, e) => labelOf(T.level, e.role, "account.level") },
+  ];
+  return <DataTable<Environment> variant="bare" noFoot ariaLabel={T.environments} columns={columns} data={envs.data}
+    query={envs} rowKey={(e) => e.id} empty={{ title: T.noEnvironments }} />;
 }
 
 function Security() {
@@ -102,8 +80,10 @@ function Security() {
   return (
     <div className={s.section}>
       {sec?.passwordExpiringSoon && <Notice type="warning">{T.expiringSoon(sec.passwordExpiresInDays)}</Notice>}
-      <PasswordBlock username={me.data?.user.username ?? ""} />
-      <MfaBlock />
+      <Row gutter={[24, 32]}>
+        <Col xs={24} lg={12}><PasswordBlock username={me.data?.user.username ?? ""} /></Col>
+        <Col xs={24} lg={12}><MfaBlock /></Col>
+      </Row>
     </div>
   );
 }
@@ -150,7 +130,7 @@ function PasswordBlock({ username }: { username: string }) {
       <SectionTitle id="pw-title">{T.password}</SectionTitle>
       <p className="hi-muted">{T.passwordDesc}</p>
       {error && <Notice type="error">{error}</Notice>}
-      <Form form={form} layout="vertical" requiredMark={false} className={s.form} onFinish={submit}>
+      <Form form={form} layout="vertical" requiredMark={false} onFinish={submit}>
         {/* eslint-disable-next-line hiops/no-raw-control -- 给密码管理器识别账号的隐藏字段，不可见也不可聚焦 */}
         <input type="text" name="username" autoComplete="username" value={username} readOnly className="hi-visually-hidden" tabIndex={-1} aria-hidden />
         <Form.Item name="current" label={T.currentPassword} rules={[{ required: true, message: msg.auth.currentRequired }]}>
@@ -195,7 +175,7 @@ function MfaBlock() {
   } else if (st?.enabled) {
     content = (
       <>
-        <DescriptionList columns={2} items={[
+        <DescriptionList columns={1} items={[
           { label: T.mfaVerifiedAt, value: <Time value={st.verifiedAt} /> },
           { label: T.mfaRecovery, value: T.mfaRecoveryLeft(st.recoveryRemaining) },
         ]} />
@@ -203,7 +183,7 @@ function MfaBlock() {
       </>
     );
   } else {
-    content = <div><Button type="primary" onClick={() => setSetupOpen(true)} disabled={!st}>{T.mfaEnable}</Button></div>;
+    content = <div><Button onClick={() => setSetupOpen(true)} disabled={!st}>{T.mfaEnable}</Button></div>;
   }
   return (
     <section className={s.block} aria-labelledby="mfa-title">
@@ -489,7 +469,7 @@ function CreateTokenModal({ onClose }: { onClose: () => void }) {
           <InputNumber controls={false} min={1} max={365} precision={0} suffix={T.dayUnit} />
         </Form.Item>
       </Form>
-      <Notice type="info">{T.tokenInherit}</Notice>
+      <Hint>{T.tokenInherit}</Hint>
     </FormModal>
   );
 }

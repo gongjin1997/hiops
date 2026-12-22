@@ -306,7 +306,7 @@ it("撤销结果未知时先回读，原修订手工重试复用键，返回编�
 it("读取失权后立即清空已有目录，不展示错误信封或缓存路径", async () => {
   const { client, reads } = mount({ load: n => n === 1 ? list(original) : error(403) });
   await screen.findByText(original.path);
-  click(D.read);
+  fireEvent.click(within(screen.getByRole("region", { name: D.title })).getByRole("button", { name: "刷新" }));
   await screen.findByText(D.denied);
   expect(reads.filter(p => p === path("lab"))).toHaveLength(2);
   expect(screen.queryByText(original.path)).toBeNull();

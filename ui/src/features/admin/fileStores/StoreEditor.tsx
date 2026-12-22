@@ -6,7 +6,7 @@ import { isApiError } from "@/lib/request/errors";
 import { fileStores, problem, type SaveStore, type Store } from "./api";
 import { useOperation } from "./useOperation";
 import L from "./messages.json";
-import { FormDrawer, Notice } from "@/foundation";
+import { FormDrawer, Hint } from "@/foundation";
 
 const ST = msg.admin.env.storage;
 const C = msg.admin.common;
@@ -148,7 +148,7 @@ export function StoreEditor({ row, view, stale, options, close, saved, reload }:
             </Form.Item>
           </>
         )}
-        <Notice>{L.signature}</Notice>
+        <Hint>{L.signature}</Hint>
       </Form>
     </FormDrawer>
   );

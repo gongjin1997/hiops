@@ -1,3 +1,4 @@
+import { Flex } from "antd";
 import { usePermissions } from "@/lib/auth";
 import { envHref } from "@/lib/env";
 import { enc } from "@/lib/request/client";
@@ -9,8 +10,10 @@ import { useCheckRuns, type Incident } from "./api";
 import { formatMetricRoute } from "./routeName";
 import T from "./incidentMessages.json";
 
+/** 告警只写对象的名称：发生了什么由“来源”列说明，服务端给服务检查加的前缀去掉。 */
 export function incidentName(item: Incident) {
-  return item.kind === "api" ? formatMetricRoute(item.sourceId) : item.name;
+  if (item.kind === "api") return formatMetricRoute(item.sourceId);
+  return item.kind === "service_check" && item.name.startsWith(T.checkPrefix) ? item.name.slice(T.checkPrefix.length) : item.name;
 }
 
 export function episodeDuration(item: Incident) {
@@ -45,7 +48,7 @@ export function incidentHref(env: string, item: Incident, has: (key: string) => 
 export function IncidentSource({ env, item }: { env: string; item: Incident }) {
   const perms = usePermissions(env);
   const to = !perms.error && incidentHref(env, item, perms.has);
-  const label = item.kind === "api" ? incidentName(item) : item.sourceId;
+  const label = incidentName(item) || item.sourceId;
   return to ? <NameLink to={to}>{label}</NameLink> : <span>{label || msg.common.empty}</span>;
 }
 
@@ -56,5 +59,8 @@ export function LatestCheck({ env, id }: { env: string; id: string }) {
   if (runs.error || !latest || latest.checkId !== id || (latest.projectId && latest.projectId !== env)) {
     return <Hint>{msg.common.empty}</Hint>;
   }
-  return <Hint><Time value={latest.startedAt} /> {latest.summary}</Hint>;
+  return <Flex vertical gap={4}>
+    <span>{latest.summary}</span>
+    <Hint><Time value={latest.startedAt} /></Hint>
+  </Flex>;
 }

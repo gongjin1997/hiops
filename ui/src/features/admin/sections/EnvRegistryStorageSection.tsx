@@ -233,7 +233,6 @@ export function EnvStorageSection({ envId }: { envId: string }) {
           ]}
         />
       )}
-      <Notice type="info">{ST.cacheNote}</Notice>
       {testRes && (
         <Notice type={testRes.ok ? "success" : "error"}>
           {C.testResultLine(testRes.ok, testRes.message, testRes.latencyMs)}

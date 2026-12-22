@@ -107,8 +107,10 @@ it.each(["list", "lookup", "PUT", "DELETE"])("%s 期间撤权，取消请求，�
     await click(C.save);
   }
   if (stage === "DELETE") {
-    await click(C.remove);
-    fireEvent.click(within(await screen.findByRole("tooltip")).getByRole("button", { name: C.remove }));
+    const row = (await screen.findByText(member.name)).closest("tr")!;
+    fireEvent.click(within(row).getByRole("button", { name: msg.common.more }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: C.remove }));
+    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: C.remove }));
   }
   await waitFor(() => expect(calls.some(match)).toBe(true));
   const count = calls.length;

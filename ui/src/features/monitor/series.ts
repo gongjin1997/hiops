@@ -1,6 +1,7 @@
 import { executionTrend, type OverviewDay } from "@/lib/executions/overview";
 import { formatTime } from "@/lib/format";
 import { msg } from "@/i18n";
+import { tokens as t } from "@/design/tokens";
 import type { CheckReport, TelemetryReport } from "./api";
 import T from "./incidentMessages.json";
 
@@ -53,9 +54,9 @@ export function checkSeries(report: CheckReport | undefined, zone: string) {
     x: points.map(p => formatTime(p.hour, zone)),
     series: [
       { name: T.checkRuns, data: points.map(p => p.runs) },
-      { name: K.chartDone, data: points.map(p => p.passed) },
-      { name: K.chartFailed, data: points.map(p => p.failed) },
-      { name: T.checkTimeout, data: points.map(p => p.timedOut) },
+      { name: K.chartDone, color: t["color-success"], data: points.map(p => p.passed) },
+      { name: K.chartFailed, color: t["color-error"], data: points.map(p => p.failed) },
+      { name: T.checkTimeout, color: t["color-warning"], data: points.map(p => p.timedOut) },
     ],
   };
 }

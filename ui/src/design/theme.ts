@@ -220,6 +220,8 @@ export const theme: ThemeConfig = {
       groupTitleFontSize: px(t["font-size-sm"]),
       activeBarBorderWidth: 0,
     },
+    // 折叠面板只用无框的（高级设置）：标题和内容与上下的字段左对齐
+    Collapse: { headerPadding: `${px(t["space-8"])}px 0`, contentPadding: 0 },
     Statistic: { contentFontSize: px(t["font-size-stat"]), titleFontSize: px(t["font-size"]) },
     Tabs: {
       horizontalItemGutter: 32,

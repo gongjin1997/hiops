@@ -1,6 +1,6 @@
 // DEF-FE-02 回归测试：核对发布、变更、编排列表的默认列、更多筛选和单层卡片（制品与配置页签已去掉，D49）。
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { ConfigProvider } from "antd";
@@ -153,10 +153,11 @@ describe("DEF-FE-02：发布/制品/配置/变更列表布局与控件统一", (
     expect(screen.queryByRole("tab")).toBeNull();
     // 额外文本筛选默认收进“更多筛选”气泡
     expect(screen.getByRole("button", { name: /更多筛选/ })).toBeTruthy();
-    // 名称就是详情链接，行内不再放“详情”；成功的发布只剩危险操作“回滚”，按 RowActions 规则收在“更多”里
+    // 名称就是详情链接，行内不再放“详情”；成功的发布只剩“回滚”一个操作，直接显示，不收进“更多”（D74）
     expect(screen.getByRole("link", { name: "核心发布单" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: /^详\s?情$/ })).toBeNull(); // 测试里的 ConfigProvider 会在两个汉字间插空格
-    expect(container.querySelectorAll("tbody button[aria-haspopup='menu']")).toHaveLength(1);
+    expect(container.querySelectorAll("tbody button[aria-haspopup='menu']")).toHaveLength(0);
+    expect(screen.getByRole("button", { name: /^回\s?滚$/ })).toBeTruthy();
     // 默认列总宽放得下 1280×720：卡片里表格可用宽度实测 1014（W14 新装巡检曾在这里横向溢出 18px）
     const table = container.querySelector<HTMLTableElement>(".ant-table-body table, .ant-table-content table");
     expect(parseFloat(table?.style.width ?? "")).toBeLessThanOrEqual(1014);
@@ -242,14 +243,13 @@ describe("DEF-FE-02：发布/制品/配置/变更列表布局与控件统一", (
 
     const runningRow = screen.getByText(/核心支付网关全量灰发/).closest("tr") as HTMLElement;
     expect(within(runningRow).getByRole("link", { name: /核心支付网关全量灰发/ }).getAttribute("href")).toBe(detailHref("rel-running"));
-    fireEvent.click(within(runningRow).getByRole("button", { name: msg.common.more }));
-    expect(within(await screen.findByRole("menu")).getByText(msg.release.releases.cancel)).toBeTruthy();
+    expect(within(runningRow).getByRole("button", { name: msg.release.releases.cancel })).toBeTruthy();
+    expect(within(runningRow).getAllByRole("button")).toHaveLength(1);
 
     const succeededRow = screen.getByText("账务结算主链路成功单").closest("tr") as HTMLElement;
     expect(within(succeededRow).getByRole("link", { name: "账务结算主链路成功单" }).getAttribute("href")).toBe(detailHref("rel-succeeded"));
-    fireEvent.click(within(succeededRow).getByRole("button", { name: msg.common.more }));
-    const menus = await screen.findAllByRole("menu");
-    expect(menus.some((m) => within(m).queryByText(msg.release.releases.rollback))).toBe(true);
+    expect(within(succeededRow).getByRole("button", { name: msg.release.releases.rollback })).toBeTruthy();
+    expect(within(succeededRow).getAllByRole("button")).toHaveLength(1);
 
     // 2. 只读角色（仅 release.release:read）：操作列整列不显示（DESIGN.md 5.6 第 3 条），名称仍是详情链接，没有写入口
     cleanup();

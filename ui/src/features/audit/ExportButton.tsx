@@ -8,9 +8,9 @@ import { current, type Scope } from "./api";
 import { collect, download } from "./export";
 import L from "./messages.json";
 
-type Props = { scope: Scope; query: Query; first?: string; setStatus: (text: string) => void; revoke: () => void; disabled: boolean };
+type Props = { scope: Scope; query: Query; first?: string; setStatus: (text: string) => void; saved: (text: string) => void; revoke: () => void; disabled: boolean };
 
-export function ExportButton({ scope, query, first, setStatus, revoke, disabled }: Props) {
+export function ExportButton({ scope, query, first, setStatus, saved, revoke, disabled }: Props) {
   const client = useQueryClient();
   const request = useRef<AbortController | null>(null);
   const [busy, setBusy] = useState(false);
@@ -28,7 +28,7 @@ export function ExportButton({ scope, query, first, setStatus, revoke, disabled 
       }, first);
       if (!active()) return;
       download(result.csv);
-      setStatus(L.saved.replace("{n}", String(result.count)));
+      saved(L.saved.replace("{n}", String(result.count)));
     } catch (error) {
       if (!active()) return;
       if ((isApiError(error) && [401, 403, 404].includes(error.status)) || (error instanceof Error && error.message === L.denied)) revoke();

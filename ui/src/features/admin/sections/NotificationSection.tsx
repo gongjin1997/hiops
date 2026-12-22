@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router";
-import { App, Button, ConfigProvider, Flex, Tag } from "antd";
+import { App, Button, Flex, Tag } from "antd";
 import { Plus } from "lucide-react";
 import { msg } from "@/i18n";
 import { useMe } from "@/lib/auth";
@@ -12,7 +12,7 @@ import { availableKinds, canTest, notifications, testSummary, type Channel, type
 import type { NotificationModel } from "../useNotificationChannels";
 import { ChannelDetails, NotificationDrawer, purposeText } from "./NotificationDrawer";
 import s from "../admin.module.css";
-import { type Column, ConfirmProvider, CopyText, DataTable, DescriptionList, FormDrawer, LOADED, NameLink, Notice, RowActions, Status, StatusDot, Time, TIME_WIDTH, useConfirm } from "@/foundation";
+import { ConfirmProvider, CopyText, DataTable, DescriptionList, FormDrawer, LOADED, NameLink, Notice, RowActions, StatusDot, Time, TIME_WIDTH, useConfirm, type Column } from "@/foundation";
 
 const C = msg.admin.common;
 
@@ -29,7 +29,6 @@ function testLabel(item: Channel, result: TestResult | undefined | null, pending
 interface Props {
   model: NotificationModel;
   list: ChannelList;
-  summary?: string;
   statusError: boolean;
 }
 
@@ -38,13 +37,11 @@ export function NotificationSection(props: Props) {
   const user = me.data?.user;
   if (!user || me.error || props.model.denied) return null;
   return <ConfirmProvider key={JSON.stringify([user.id, props.model.write])}>
-    <ConfigProvider drawer={{ styles: { wrapper: { maxWidth: "calc(100% - var(--hi-space-16))" } } }}>
-      <ChannelSection {...props} userId={user.id} />
-    </ConfigProvider>
+    <ChannelSection {...props} userId={user.id} />
   </ConfirmProvider>;
 }
 
-function ChannelSection({ model, list, summary, statusError, userId }: Props & { userId: string }) {
+function ChannelSection({ model, list, statusError, userId }: Props & { userId: string }) {
   const { write, attempt, refreshing } = model;
   const kinds = availableKinds(list);
   const address = useQuery({
@@ -126,7 +123,6 @@ function ChannelSection({ model, list, summary, statusError, userId }: Props & {
   const number = attempt?.requestId || result?.requestId;
   const received = !attempt?.message && !attempt?.busy && result?.status === "succeeded";
   const failed = result?.status === "failed";
-  const enabled = list.items.filter((c) => c.enabled).length;
 
   const addressNotice = !address.isFetching && (
     address.data === "missing" ? (
@@ -162,10 +158,6 @@ function ChannelSection({ model, list, summary, statusError, userId }: Props & {
         onRefresh: () => { void model.refresh(); void address.refetch(); },
         refreshing: refreshing || address.isFetching,
         actions: list.items.length > 0 && add,
-        children: <>
-          <span>{N.enabledCount} {enabled}</span>
-          {summary && <Status domain="integration" value={summary} />}
-        </>,
       }}
       notice={notice} data={list.items} columns={columns} query={{ ...LOADED, isFetching: refreshing }}
       rowKey={(c) => c.id} empty={{ title: N.empty, description: write ? F.empty : N.readOnly, action: add }} />

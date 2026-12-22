@@ -70,23 +70,42 @@ it("服务端缺少首屏范围时可以看详情，不能从新范围导出", a
   expect(screen.getByRole("button", { name: "导出全部" })).toHaveProperty("disabled", true);
 });
 
-it("同一个筛选面板可以同时提交主体、对象、动作和结果", async () => {
+it("“更多筛选”里的文字条件逐个生效，气泡不关，条件都带上", async () => {
   const calls = mount();
   await screen.findByText("验收管理");
-  fireEvent.click(screen.getByRole("button", { name: "更多筛选" }));
-  const apply = await screen.findByRole("button", { name: "应用筛选" });
-  const form = apply.closest("form")!;
+  fireEvent.click(screen.getByRole("button", { name: /更多筛选/ }));
   const filters = { actor: "验收管理", object: "audit-host", action: "cmdb.host.create" };
-  for (const [id, value] of Object.entries(filters)) {
-    fireEvent.change(form.querySelector(`#${id}`)!, { target: { value } });
+  const labels = { actor: "主体名称或编号", object: "对象名称或编号", action: "动作" };
+  for (const [key, value] of Object.entries(filters)) {
+    const box = await screen.findByRole("textbox", { name: labels[key as keyof typeof labels] });
+    fireEvent.change(box, { target: { value } });
+    fireEvent.keyDown(box, { key: "Enter", code: "Enter", keyCode: 13 });
+    await waitFor(() => expect(calls.at(-1)?.get(key)).toBe(value));
+    expect(box.isConnected).toBe(true);
   }
-  const outcome = form.querySelector("#outcome");
-  expect(outcome).toBeTruthy();
-  fireEvent.mouseDown(outcome!);
-  fireEvent.click(await screen.findByText("失败"));
-  fireEvent.click(apply);
-  await waitFor(() => expect(calls).toHaveLength(2));
-  expect(Object.fromEntries(calls[1])).toMatchObject({ ...filters, resourceType: "cmdb", outcome: "failure" });
+  expect(Object.fromEntries(calls.at(-1)!)).toMatchObject({ ...filters, resourceType: "cmdb" });
+});
+
+it("搜索生效后输入框还是原来那个，能接着打字", async () => {
+  const calls = mount();
+  await screen.findByText("验收管理");
+  const box = screen.getByPlaceholderText("搜索操作人、动作或对象");
+  box.focus();
+  fireEvent.change(box, { target: { value: "cmdb" } });
+  await waitFor(() => expect(calls.at(-1)?.get("q")).toBe("cmdb"));
+  await screen.findByText("验收管理");
+  expect(document.activeElement).toBe(box);
+});
+
+it("没有附带数据的记录写一句说明，不放空编辑器", async () => {
+  mount();
+  fireEvent.click(await screen.findByRole("button", { name: formatAuditAction(row.action) }));
+  expect(await screen.findByText("这次操作没有附带数据")).toBeTruthy();
+});
+
+it("动作名都带动词", () => {
+  expect(formatAuditAction("observe.check.run")).toBe("试运行服务检查");
+  expect(formatAuditAction("execution.retry")).toBe("执行记录 · 重试");
 });
 
 it("在续页刷新只读新的首页，不用旧游标发起中间请求", async () => {
