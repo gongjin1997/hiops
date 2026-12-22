@@ -5,7 +5,13 @@
 Hand Infra OPS（界面简称“运维平台”）以 Go 提供服务端、后台调度器、独立 Linux 节点程序和平台升级器，使用 PostgreSQL 16 保存业务数据，前端资源已编译并内嵌到 Go 服务端，运行时无需 Node.js。
 
 - 关键文档：[开发指南](docs/开发指南.md) · [配置说明](docs/配置说明.md) · [重构方案](重构方案.md) · [前端设计](DESIGN.md)
-- 规范入口：登录 `/login`、账号激活 `/activate`、账号中心 `/account`、控制台 `/console`、平台接口 `/api/v1/...`、节点协议 `/agent/v1/...`、健康探针 `/healthz` 与 `/readyz`。
+- 规范入口：登录 `/login`、账号中心 `/account`、控制台 `/console`、平台接口 `/api/v1/...`、节点协议 `/agent/v1/...`、健康探针 `/healthz` 与 `/readyz`。
+
+旧链接 `/activate` 和 `/activate/` 只返回 HTTP 303，跳转到 `/login`，不会转发原查询参数。使用初始口令登录后，按提示修改密码。
+
+## 0.9 过渡版
+
+**1.0 只支持从 0.9 及以后的版本升级。** 上一代实例先升 0.9，已迁移的新架构实例只走常规升级。升级前先备份并验证可恢复性。详见 [0.9.0 发行说明](docs/releases/0.9.0.md) 和 [离线运行包使用说明](docs/发行包使用.md)。
 
 ## 三个可执行文件
 
@@ -71,7 +77,7 @@ npm run lint --prefix ui
 npm run build --prefix ui
 ```
 
-- 发行包构建：`./scripts/package /输出目录 0.9.0`（生成 `hiops-0.9.0-linux-amd64.tar.gz` 及 `MANIFEST.sha256` 逐文件校验清单）。
+- 在干净的已提交源码树中安装前端依赖，执行 `./scripts/package /新输出目录 0.9.0`。输出归档 `hiops-0.9.0-linux-amd64.tar.gz`、归档的 `.sha256` 文件、`release.json` 和 `SHA256SUMS`。解包后核对 `hiops/REVISION` 和 `hiops/MANIFEST.sha256`。
 
 ## 备份与恢复
 
