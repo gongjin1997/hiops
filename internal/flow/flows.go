@@ -203,6 +203,11 @@ func (f *flowSpec) normalize() error {
 			if n.Release != nil {
 				fe.Add(stepPrefix+".release", "此步骤不接受部署参数")
 			}
+			// R-06: change plans are read-only history, so a new change step could
+			// never finish. Saved templates keep running; new ones use a checkpoint.
+			if n.Kind == "change" {
+				fe.Add(stepPrefix+".kind", "变更单已改为只读历史，不能再加变更步骤，请改用复核点")
+			}
 		default:
 			fe.Add(stepPrefix+".kind", "步骤类型不受支持")
 		}
