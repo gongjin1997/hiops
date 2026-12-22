@@ -795,7 +795,17 @@ VALUES('cmdb_host_t','asset-b','{"id":"asset-b","appid":"asset-app","host_name":
 		t.Fatal(err)
 	}
 	callRescan("asset-b", -1)
+	// A-05: the host already linked to this node keeps getting its reports after
+	// the node is renamed and readdressed.
+	if _, err := envDB.Exec(`UPDATE cmdb_instances SET payload=payload||'{"memory_size":"1"}' WHERE kind='cmdb_host_t' AND id='asset'`); err != nil {
+		t.Fatal(err)
+	}
 	report("registered-node", "fixture-node-secret", inventory, http.StatusOK)
+	var linkedMemory, linkedNode string
+	if err := envDB.QueryRow("SELECT payload->>'memory_size',payload->>'go_node_id' FROM cmdb_instances WHERE kind='cmdb_host_t' AND id='asset'").
+		Scan(&linkedMemory, &linkedNode); err != nil || linkedMemory != "1048576" || linkedNode != "registered-node" {
+		t.Fatalf("A-05: linked host after rename: memory=%q node=%q (%v)", linkedMemory, linkedNode, err)
+	}
 	callRescan("asset-b", 200)
 
 }

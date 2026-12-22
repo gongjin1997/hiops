@@ -130,42 +130,50 @@ VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7)`,
 // Collected fields are merged by provenance so manual edits are never overwritten,
 // and enabled region rules are applied automatically.
 func ProjectNodeInventory(ctx context.Context, tx *sql.Tx, project, scope, id, name, address string, snapshot agentproto.InventorySnapshot) error {
-	if name == "" || address == "" {
-		return nil
+	lockHosts := func(cond string, args ...any) ([]catalog.Doc, error) {
+		rows, err := tx.QueryContext(ctx, `SELECT payload FROM cmdb_instances
+ WHERE kind=$1 AND payload->>'appid'=$2 AND `+cond+`
+ ORDER BY id FOR UPDATE`, append([]any{catalog.HostKind, scope}, args...)...)
+		if err != nil {
+			return nil, err
+		}
+		defer rows.Close()
+		var hosts []catalog.Doc
+		for rows.Next() {
+			var raw []byte
+			if err = rows.Scan(&raw); err != nil {
+				return nil, err
+			}
+			var h catalog.Doc
+			if err = json.Unmarshal(raw, &h); err != nil {
+				return nil, err
+			}
+			hosts = append(hosts, h)
+		}
+		return hosts, rows.Err()
 	}
-	var uniqueNode bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM node_agents WHERE id=$1 AND project_id=$2 AND disabled_at IS NULL AND name=$3 AND address=$4)
- AND NOT EXISTS(SELECT 1 FROM node_agents WHERE id<>$1 AND project_id=$2 AND disabled_at IS NULL AND name=$3 AND address=$4)`, id, project, name, address).Scan(&uniqueNode); err != nil {
-		return err
-	}
-	if !uniqueNode {
-		return nil
-	}
-	rows, err := tx.QueryContext(ctx, `SELECT payload FROM cmdb_instances
- WHERE kind=$1 AND payload->>'appid'=$2 AND payload->>'host_name'=$3 AND payload->>'host_innerip'=$4
- ORDER BY id FOR UPDATE`, catalog.HostKind, scope, name, address)
+	// A-05: a host already linked to this node is found by the node's id, so a
+	// renamed node or a new address still reaches the same host.
+	hosts, err := lockHosts(`payload->>'go_node_id'=$3`, id)
 	if err != nil {
 		return err
 	}
-	var hosts []catalog.Doc
-	for rows.Next() {
-		var raw []byte
-		if err = rows.Scan(&raw); err != nil {
-			rows.Close()
+	if len(hosts) == 0 {
+		if name == "" || address == "" {
+			return nil
+		}
+		var uniqueNode bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM node_agents WHERE id=$1 AND project_id=$2 AND disabled_at IS NULL AND name=$3 AND address=$4)
+ AND NOT EXISTS(SELECT 1 FROM node_agents WHERE id<>$1 AND project_id=$2 AND disabled_at IS NULL AND name=$3 AND address=$4)`, id, project, name, address).Scan(&uniqueNode); err != nil {
 			return err
 		}
-		var h catalog.Doc
-		if err = json.Unmarshal(raw, &h); err != nil {
-			rows.Close()
+		if !uniqueNode {
+			return nil
+		}
+		if hosts, err = lockHosts(`payload->>'host_name'=$3 AND payload->>'host_innerip'=$4`, name, address); err != nil {
 			return err
 		}
-		hosts = append(hosts, h)
 	}
-	if err = rows.Err(); err != nil {
-		rows.Close()
-		return err
-	}
-	rows.Close()
 	if len(hosts) == 0 {
 		return nil
 	}
