@@ -24,6 +24,7 @@ import {
   createHost,
   deleteHosts,
   masterLevel,
+  setHostLifecycle,
   type Host,
   type HostInput,
 } from "../api";
@@ -215,6 +216,45 @@ function EnvironmentHosts({ env }: { env: string }) {
         await deleteHosts(env, ids);
         setSelected((prev) => prev.filter((k) => !ids.includes(String(k))));
         void message.success(H.deleted(ids.length));
+        void client.invalidateQueries({ queryKey: assetKeys.hosts(env) });
+        void client.invalidateQueries({ queryKey: assetKeys.nodes(env) });
+      },
+    });
+  };
+
+  // 页面设计 7.6：批量退役可以撤销，作为批量操作的首选；删除仍保留在后面。
+  // 逐台按当前修订退役，已退役的跳过，个别失败不影响其余主机。
+  const askRetire = () => {
+    const rows = picked.filter((h) => h.lifecycleStatus !== "retired");
+    const skipped = picked.length - rows.length;
+    if (!rows.length) return;
+    const prod = productionConfirmMeta(envObj, env);
+    void confirm({
+      title: H.retireBatchTitle(rows.length, rows[0].hostName),
+      content: <>
+        <p>{H.retireBatchBody}</p>
+        {skipped > 0 && <p>{H.retireBatchSkip(skipped)}</p>}
+        {rows.length > 1 && <p>{H.deleteNames(rows.map((h) => h.hostName))}</p>}
+      </>,
+      okText: H.retireOk,
+      productionLabel: prod.confirmProps.productionLabel,
+      ...(rows.length > 1 ? { typeToConfirm: envObj?.name || env, typeKind: "environment" as const }
+        : prod.isProd ? { typeToConfirm: rows[0].hostName } : {}),
+      onOk: async () => {
+        const failed: string[] = [];
+        let done = 0;
+        for (const h of rows) {
+          try {
+            await setHostLifecycle(env, h.id, "retired", "", h.revision);
+            done++;
+          } catch {
+            failed.push(h.hostName);
+          }
+        }
+        const ids = rows.map((h) => h.id);
+        setSelected((prev) => prev.filter((k) => !ids.includes(String(k))));
+        if (failed.length) void message.warning(H.retireBatchPartial(done, failed));
+        else void message.success(H.retiredBatch(done));
         void client.invalidateQueries({ queryKey: assetKeys.hosts(env) });
         void client.invalidateQueries({ queryKey: assetKeys.nodes(env) });
       },
@@ -506,7 +546,10 @@ function EnvironmentHosts({ env }: { env: string }) {
               selected: picked.map((h) => h.id),
               onChange: setSelected,
               unit: H.unit,
-              actions: [{ key: "delete", label: H.deleteSelected, danger: true, disabled: !envObj, onClick: askDelete }],
+              actions: [
+                { key: "retire", label: H.retireSelected, disabled: !envObj, onClick: askRetire },
+                { key: "delete", label: H.deleteSelected, danger: true, disabled: !envObj, onClick: askDelete },
+              ],
             } : undefined}
             // U-06: render one page of hosts; the tree, health and hex view
             // still read the whole (at most 1,000) list.
