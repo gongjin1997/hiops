@@ -98,7 +98,6 @@ forwarder internal/iam/ldap 5
 forwarder internal/iam/sso 17
 forwarder internal/iam/token 11
 forwarder internal/iam/totp 3
-forwarder internal/migrate/previous 1
 forwarder internal/node 24
 forwarder internal/node/enroll 2
 forwarder internal/node/peerprobe 1

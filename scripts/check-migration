@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# Exercise the regular migration command twice against one isolated PostgreSQL 16 database.
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")/.."
+for key in "${!HIOPS_@}"; do unset "$key"; done
+work=$(mktemp -d -t hiops-migration.XXXXXXXX)
+pgid=""
+cleanup() {
+  if [[ -n "$pgid" ]]; then docker stop "$pgid" >/dev/null 2>&1 || :; fi
+  rm -rf -- "$work"
+}
+trap cleanup EXIT
+go build -o "$work/hiops" ./cmd/hiops
+password=$(openssl rand -hex 20)
+pgid=$(POSTGRES_PASSWORD="$password" docker run --rm -d -e POSTGRES_PASSWORD \
+  --tmpfs /var/lib/postgresql/data:rw,size=2g -p 127.0.0.1::5432 postgres:16)
+for _ in {1..80}; do
+  if docker exec "$pgid" pg_isready -h 127.0.0.1 -U postgres -d postgres >/dev/null 2>&1; then break; fi
+  sleep .25
+done
+printf 'postgres://postgres:%s@%s/postgres?sslmode=disable\n' "$password" "$(docker port "$pgid" 5432/tcp)" >"$work/db.url"
+openssl rand -hex 32 >"$work/cred.key"
+openssl rand -hex 32 >"$work/audit.key"
+printf 'database:\n  url_file: "%s/db.url"\nsecurity:\n  credential_key_file: "%s/cred.key"\naudit:\n  hmac_key_file: "%s/audit.key"\n' "$work" "$work" "$work" >"$work/config.yaml"
+sql() { docker exec "$pgid" psql -XAtq -v ON_ERROR_STOP=1 -U postgres -d postgres -c "$1"; }
+migrate() {
+  "$work/hiops" migrate --config "$work/config.yaml" >"$work/migrate.log" 2>&1 ||
+    { echo "数据库迁移失败" >&2; exit 1; }
+}
+ledger() { sql 'SELECT version, name, checksum, applied_at FROM store_schema_versions ORDER BY version'; }
+migrate
+expected=$("$work/hiops" version | sed -n 's/^数据库结构版本: v\([0-9]*\)$/\1/p')
+[[ "$expected" =~ ^[1-9][0-9]*$ && $(sql 'SELECT max(version) FROM store_schema_versions') == "$expected" ]]
+[[ $(sql "SELECT count(*) FROM store_schema_versions WHERE checksum !~ '^[0-9a-f]{64}$'") == 0 ]]
+[[ $(sql 'SELECT count(*) FROM iam_sessions') == 0 ]]
+sql 'CREATE TABLE migration_probe(id integer PRIMARY KEY); INSERT INTO migration_probe VALUES(73)'
+ledger >"$work/before"
+migrate
+ledger >"$work/after"
+cmp "$work/before" "$work/after"
+[[ $(sql 'SELECT id FROM migration_probe') == 73 ]]
+echo "PASS PostgreSQL 16 新装与同库重复迁移，版本 v$expected，$(wc -l < "$work/after") 条迁移记录和探针数据均保留"

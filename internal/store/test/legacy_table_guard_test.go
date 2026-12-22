@@ -15,7 +15,7 @@ import (
 // TestNoLegacyDBIdentifiersInRuntimeCode enforces that legacy table/column/schema
 // constants defined in internal/store/legacy_tables.go are never referenced by
 // active runtime functions after P4-12 (only frozen historical migration DDLs,
-// rename migrations, one-time previous-version upgrade package, and explicit
+// rename migrations and explicit
 // Migrate*Tx upgrade helpers may reference them).
 func TestNoLegacyDBIdentifiersInRuntimeCode(t *testing.T) {
 	if store.EnvSchemaPrefix != "env_" {
@@ -54,11 +54,6 @@ func TestNoLegacyDBIdentifiersInRuntimeCode(t *testing.T) {
 				return walkErr
 			}
 			if d.IsDir() {
-				rel, _ := filepath.Rel(repoRoot, path)
-				relSlash := filepath.ToSlash(rel)
-				if strings.HasPrefix(relSlash, "internal/migrate/previous") {
-					return filepath.SkipDir
-				}
 				return nil
 			}
 			if !strings.HasSuffix(d.Name(), ".go") || strings.HasSuffix(d.Name(), "_test.go") {
