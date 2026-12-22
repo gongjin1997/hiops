@@ -437,7 +437,7 @@ it("应用堆栈和运行组堆栈在一张表里按类型筛选，原来的页�
   // 类型筛选交给服务端：带 kind 只回该类型
   const { router } = mount("stacks/run-groups", r => r.path === "/stacks" ? json({ items: [
     { ...stack, id: "a1", name: "应用栈甲" }, { ...stack, id: "g1", name: "组合栈乙", runGroupId: "g" },
-  ].filter((x) => r.url.searchParams.get("kind") !== "run-group" || x.runGroupId) }) : r.path === "/run-groups" ? json({ items: [{ id: "g", name: "灰度组", members: [] }] }) : undefined);
+  ].filter((x) => r.url.searchParams.get("kind") !== "run-group" || "runGroupId" in x) }) : r.path === "/run-groups" ? json({ items: [{ id: "g", name: "灰度组", members: [] }] }) : undefined);
   await screen.findByText("组合栈乙");
   expect(router.state.location.pathname).toBe("/console/env/a/apps/stacks");
   expect(router.state.location.search).toBe("?kind=run-group");
