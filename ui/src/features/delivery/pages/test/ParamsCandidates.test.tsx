@@ -42,7 +42,6 @@ function mount(options: {
       parameters: [],
       certificates: [],
     });
-    qc.setQueryData(deliveryKeys.dynamicGroups(e), []);
     qc.setQueryData(deliveryKeys.globalParams(e), hasCustom ? [{ id: "gp-1", appid: e, key: "SITE_TAG", value: "blue", sensitive: false, hasValue: true, updatedAt: "" }] : []);
     qc.setQueryData(
       deliveryKeys.serviceParams(e),
@@ -228,6 +227,14 @@ describe("P5-25 W09 工程参数部署规划与服务候选回归", () => {
       versionId: "pv-1",
       bindings: [expect.objectContaining({ serviceName: "order-api", targetEnvironment: "east" })],
     });
+  });
+
+  it("部署规划只能直接选目标主机，表格和修改框里都没有没接通的动态分组（D79）", async () => {
+    mount({ tab: "plan", withBinding: true });
+    fireEvent.click((await screen.findAllByRole("button", { name: P.editBinding }))[0]!);
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText(P.hosts)).toBeTruthy();
+    expect(screen.queryAllByText("动态分组")).toHaveLength(0);
   });
 
   it("缺少 env.settings:read 时回显既有目标且零越权请求，403 与切环境清空陈旧候选", async () => {

@@ -151,7 +151,7 @@ const (
 var ApplicationSlug = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$`)
 
 type ReleaseInput struct {
-	PackageFormat          string   `json:"packageFormat,omitempty" label:"软件包格式" enum:"executable,elasticsearch-tar,generic-tar" desc:"留空按默认格式处理；支持 executable（Linux 可执行文件）、elasticsearch-tar 或 generic-tar"`
+	PackageFormat          string   `json:"packageFormat,omitempty" label:"软件包格式" enum:"executable,elasticsearch-tar" desc:"留空按默认格式处理；支持 executable（Linux 可执行文件）和 elasticsearch-tar（Elasticsearch 压缩包）"`
 	Name                   string   `json:"name,omitempty" label:"发布名称" maxLength:"160" desc:"选填；留空时按“应用标识 制品版本”自动生成"`
 	Application            string   `json:"application" label:"应用标识" required:"true" minLength:"1" maxLength:"64" pattern:"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$"`
 	Environment            string   `json:"environment" label:"目标部署环境" required:"true" minLength:"1" maxLength:"80"`
@@ -465,8 +465,8 @@ func appendReleaseErrorFields(dst *httpx.FieldErrors, err error) (bool, bool) {
 
 func NormalizeReleaseInput(input *ReleaseInput) error {
 	var fe httpx.FieldErrors
-	if input.PackageFormat != "" && input.PackageFormat != "executable" && input.PackageFormat != "elasticsearch-tar" && input.PackageFormat != "generic-tar" {
-		fe.Add("packageFormat", "软件包格式须为 Linux 可执行文件、Elasticsearch 压缩包或通用服务包（generic-tar）")
+	if input.PackageFormat != "" && input.PackageFormat != "executable" && input.PackageFormat != "elasticsearch-tar" {
+		fe.Add("packageFormat", "软件包格式须为 Linux 可执行文件或 Elasticsearch 压缩包")
 	}
 	if input.MaxConcurrentDownloads < 0 {
 		fe.Add("maxConcurrentDownloads", "并发下载上限不能为负数")
@@ -580,7 +580,7 @@ func ReadReleasePayloadWithKey(ctx context.Context, tx *sql.Tx, project string, 
 			Scan(&x.ArtifactName, &x.ArtifactVersion, &x.Filename, &x.SHA256, &x.Size, &storageKind, &storageLocation); err != nil {
 			return err
 		}
-		if input.PackageFormat != "" && input.PackageFormat != "generic-tar" {
+		if input.PackageFormat != "" {
 			if storageKind == "local" && storageLocation != "" {
 				f, oerr := os.Open(strings.TrimPrefix(storageLocation, "file://"))
 				if oerr != nil {

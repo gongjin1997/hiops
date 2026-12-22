@@ -69,6 +69,8 @@ func TestReleaseInputNamesTheInvalidField(t *testing.T) {
 		{func(in *release.ReleaseInput) { in.Environment = "a/b" }, "部署目标环境"},
 		{func(in *release.ReleaseInput) { in.ArtifactID = "" }, "制品"},
 		{func(in *release.ReleaseInput) { in.ConfigVersionID = "v\x01" }, "配置版本"},
+		// Agents have no installer for this format (D79).
+		{func(in *release.ReleaseInput) { in.PackageFormat = "generic-tar" }, "软件包格式"},
 	}
 	for _, tc := range cases {
 		input := base

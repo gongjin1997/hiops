@@ -67,7 +67,7 @@ export const readWorkflowProjects = (env: string, q: string, cursor: string, sig
 // ───────────── 发布记录 ─────────────
 
 export interface ReleaseInput {
-  packageFormat?: "generic-tar" | "executable" | "elasticsearch-tar";
+  packageFormat?: "executable" | "elasticsearch-tar";
   /** 选填，留空时服务端按“应用标识 制品版本”命名 */
   name?: string;
   application: string;

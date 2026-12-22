@@ -36,7 +36,6 @@ export const deliveryKeys = {
   runningSpecs: (env: string, product: string) => [env, "delivery", "running-specs", product] as const,
   rulesets: (env: string) => [env, "delivery", "rulesets"] as const,
   rules: (env: string, rulesetId: string) => [env, "delivery", "rules", rulesetId] as const,
-  dynamicGroups: (env: string) => [env, "assets", "groups"] as const,
 };
 
 // ───────────── 场景与交付工程 ─────────────
@@ -615,7 +614,6 @@ export interface ServiceBinding {
   serviceName: string;
   targetEnvironment: string;
   hosts: string[];
-  dynamicGroupId?: string;
   replicas: number;
   spec?: Record<string, string>;
   port?: number;
@@ -938,14 +936,6 @@ export type WorkloadKind = "Deployment" | "StatefulSet";
 /** 直接从环境登记的容器集群读一个工作负载的运行规格（P6-04）；命名空间留空用集群的默认命名空间。 */
 export const readLiveWorkload = (env: string, name: string, kind: WorkloadKind, namespace?: string) =>
   api.get<LiveWorkloadSpec>(envApi(env, `/k8s/workloads/${enc(name)}/live-spec`), { query: { kind, namespace: namespace || undefined } });
-
-export const useDynamicGroupOptions = (env: string) =>
-  useQuery({
-    queryKey: deliveryKeys.dynamicGroups(env),
-    queryFn: () => api.get<{ items: { id: string; name: string }[] }>(envApi(env, "/cmdb/dynamic-groups")),
-    select: (d) => itemsOf(d),
-    retry: false,
-  });
 
 // ───────────── 统一制品规则 ─────────────
 

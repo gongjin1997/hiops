@@ -3091,7 +3091,7 @@ export interface ReleaseInput {
   maxConcurrentInstalls?: number;
   name?: string;
   nodeIds: string[];
-  packageFormat?: "executable" | "elasticsearch-tar" | "generic-tar";
+  packageFormat?: "executable" | "elasticsearch-tar";
 }
 
 export interface ReleaseNode {
@@ -3627,7 +3627,6 @@ export interface Server {
 }
 
 export interface ServiceBinding {
-  dynamicGroupId?: string;
   envId?: string;
   hosts?: string[];
   id?: string;

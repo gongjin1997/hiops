@@ -1,10 +1,11 @@
 import { afterEach, expect, it, vi } from "vitest";
 import type { FlowTemplateRow, ScheduleInput, ScheduleRecord } from "../../api";
-import { effective, graphOK, issue, receipt, sameSteps, schedulable, type Binding } from "../model";
+import L from "../messages.json";
+import { effective, formats, graphOK, issue, receipt, sameSteps, schedulable, type Binding } from "../model";
 import { inputs, sources, validRelease } from "../catalog";
 
 const release = { name: "发布示例", application: "demo", environment: "staging", artifactId: "pkg",
-  configVersionId: "cfg-1", nodeIds: ["n1"], maxConcurrentDownloads: 2, maxConcurrentInstalls: 1, packageFormat: "generic-tar" as const };
+  configVersionId: "cfg-1", nodeIds: ["n1"], maxConcurrentDownloads: 2, maxConcurrentInstalls: 1, packageFormat: "elasticsearch-tar" as const };
 const steps = [{ key: "first", kind: "deploy", after: [], release }, { key: "gate", kind: "checkpoint", after: ["first"] },
   { key: "second", kind: "deploy", after: ["gate"], release }];
 const template = { id: "demo", name: "示例", revision: 1, createdAt: "", spec: { name: "示例", steps } } satisfies FlowTemplateRow;
@@ -22,6 +23,11 @@ it("按原步骤键覆盖，其他字段及另一个步骤继承。仅在模板�
 it.each([{ nodeIds: [] }, { nodeIds: ids(1001) }, { nodeIds: ["n1", "n1"] }, { artifactId: " " }, { configVersionId: "" },
   { packageFormat: "executable" }, { maxConcurrentDownloads: 3 }, { params: {} }, {}])("拒绝空值、重复、超限和未声明覆盖 %#", bad => {
   expect(() => effective(template, { first: bad as Binding })).toThrow();
+});
+it("只有节点程序能安装的软件包格式可选，旧模板里的其他格式要改选后才能用（D79）", () => {
+  expect(formats).toEqual(["executable", "elasticsearch-tar"]);
+  expect(issue(release)).toBeUndefined();
+  expect(issue({ ...release, packageFormat: "generic-tar" as never })).toBe(L.legacy);
 });
 it("发布名称和配置版本选填（R-10），留空的模板步骤也能进入定时", () => {
   expect(issue({ ...release, name: "", configVersionId: "" })).toBeUndefined();

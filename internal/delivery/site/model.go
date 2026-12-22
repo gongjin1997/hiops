@@ -18,8 +18,8 @@ const (
 	LedgerSourceReconciled = "reconciled"
 )
 
-// ServiceBinding maps one service in an environment to hosts (or a dynamic CMDB group),
-// replica count, resource specs, and deployment target.
+// ServiceBinding maps one service in an environment to hosts, replica count,
+// resource specs, and deployment target.
 type ServiceBinding struct {
 	ID                string            `json:"id" label:"绑定编号"`
 	EnvID             string            `json:"envId" label:"环境编号"`
@@ -27,7 +27,6 @@ type ServiceBinding struct {
 	ServiceName       string            `json:"serviceName" label:"服务名称" required:"true"`
 	TargetEnvironment string            `json:"targetEnvironment" label:"部署目标"` // staging / production
 	Hosts             []string          `json:"hosts" label:"目标主机"`
-	DynamicGroupID    string            `json:"dynamicGroupId,omitempty" label:"动态分组"`
 	Replicas          int               `json:"replicas" label:"期望副本数"`
 	Spec              map[string]string `json:"spec,omitempty" label:"资源规格"`
 	Port              int               `json:"port,omitempty" label:"服务端口"`

@@ -3,7 +3,6 @@
   "format": "软件包格式",
   "auto": "按制品识别",
   "binary": "Linux 可执行文件",
-  "generic": "通用服务包",
   "search": "输入名称或编号搜索",
   "target": "部署目标",
   "app": "应用",

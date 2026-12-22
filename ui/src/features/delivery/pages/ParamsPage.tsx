@@ -28,7 +28,6 @@ import {
   useDeliveryGlobalParams,
   useDeliveryParamHistory,
   useDeliveryServiceParams,
-  useDynamicGroupOptions,
   useEnvVersions,
   useProductVersion,
   useRunningSpecs,
@@ -124,7 +123,6 @@ function ParamsWorkspace({ env }: { env: string }) {
   const plan = useSitePlan(env, product, activeVersionId, !!activeVersionId);
   const certs = useSiteCerts(env, tab === "certs");
   const runningSpecs = useRunningSpecs(env, product, tab === "spec" && !!product);
-  const dynamicGroups = useDynamicGroupOptions(env);
   const globalParams = useDeliveryGlobalParams(env, tab === "environment");
   const serviceParams = useDeliveryServiceParams(env, tab === "service");
 
@@ -152,7 +150,7 @@ function ParamsWorkspace({ env }: { env: string }) {
   }>();
   const [editBinding, setEditBinding] = useState<{ serviceName: string; current?: ServiceBinding } | null>(null);
   const [bindingHosts, setBindingHosts] = useState<string[]>([]);
-  const [bindingForm] = Form.useForm<{ targetEnvironment?: string; dynamicGroupId?: string; replicas: number; port?: number; workPath?: string }>();
+  const [bindingForm] = Form.useForm<{ targetEnvironment?: string; replicas: number; port?: number; workPath?: string }>();
 
   const [editParam, setEditParam] = useState<PlannedParam | null>(null);
   const [paramForm] = Form.useForm<{ value: string }>();
@@ -281,7 +279,6 @@ function ParamsWorkspace({ env }: { env: string }) {
 
   const bindingBySvc = useMemo(() => new Map((plan.data?.bindings ?? []).map((b) => [b.serviceName, b])), [plan.data]);
   const runningBySvc = useMemo(() => new Map((runningSpecs.data ?? []).map((r) => [r.serviceName, r])), [runningSpecs.data]);
-  const groupNameById = useMemo(() => new Map((dynamicGroups.data ?? []).map((g) => [g.id, g.name])), [dynamicGroups.data]);
 
   const services = useMemo(() => versionDetail.data?.services ?? [], [versionDetail.data]);
   const serviceOptions = useMemo(() => {
@@ -301,7 +298,6 @@ function ParamsWorkspace({ env }: { env: string }) {
     const cur = bindingBySvc.get(serviceName);
     bindingForm.setFieldsValue({
       targetEnvironment: cur?.targetEnvironment || undefined,
-      dynamicGroupId: cur?.dynamicGroupId || undefined,
       replicas: cur?.replicas || defaultReplicas || 1,
       port: cur?.port || undefined,
       workPath: cur?.workPath || "",
@@ -320,7 +316,6 @@ function ParamsWorkspace({ env }: { env: string }) {
       serviceName: editBinding.serviceName,
       targetEnvironment: (v.targetEnvironment ?? "").trim(),
       hosts: bindingHosts,
-      dynamicGroupId: v.dynamicGroupId || "",
       replicas: Number(v.replicas || 1),
       port: Number(v.port || 0),
       workPath: (v.workPath ?? "").trim(),
@@ -763,15 +758,6 @@ function ParamsWorkspace({ env }: { env: string }) {
               },
             },
             {
-              key: "grp",
-              title: P.planCols.group,
-              width: 140,
-              render: (_, r) => {
-                const gid = bindingBySvc.get(r.name)?.dynamicGroupId;
-                return gid ? groupNameById.get(gid) ?? gid : msg.common.empty;
-              },
-            },
-            {
               key: "rep",
               title: P.planCols.replicas,
               width: 88,
@@ -932,9 +918,6 @@ function ParamsWorkspace({ env }: { env: string }) {
           </Form.Item>
           <Form.Item label={P.hosts}>
             <HostPicker env={env} value={bindingHosts} onChange={setBindingHosts} valueKey="hostName" />
-          </Form.Item>
-          <Form.Item name="dynamicGroupId" label={P.group}>
-            <Select allowClear options={(dynamicGroups.data ?? []).map((g) => ({ value: g.id, label: g.name }))} />
           </Form.Item>
           <Form.Item name="replicas" label={P.replicas}>
             <InputNumber controls={false} min={1} max={256} />

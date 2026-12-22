@@ -1,6 +1,6 @@
 // 产品版本（docs/design/页面设计.md 7.10，P1）：不可变产品版本库，支持从交付对象存储引入清单第 2 版。
 import { useMemo, useState } from "react";
-import { Button, Checkbox, Form, Input, Radio, message, Tag, Row, Col } from "antd";
+import { Button, Checkbox, Form, Input, message, Tag, Row, Col } from "antd";
 import { Plus } from "lucide-react";
 import type { ImportRequest } from "@/api/schema";
 import { msg } from "@/i18n";
@@ -190,7 +190,6 @@ function ImportDialog({
   open: boolean; env: string; canBind: boolean; onClose: () => void;
 }) {
   const check = useRegistrationCheck(env, "scriptRegistration");
-  const [source, setSource] = useState<"store" | "upload">("store");
   const [dirty, setDirty] = useState(false);
   const [form] = Form.useForm<ImportRequest>();
 
@@ -224,7 +223,6 @@ function ImportDialog({
       title={V.importTitle}
       submitText={V.startImport}
       submitting={doImport.isPending}
-      readOnly={source === "upload"}
       dirty={dirty}
       onClose={() => { if (!doImport.isPending) onClose(); }}
       error={registrationError(doImport.error, "scriptRegistration")}
@@ -239,41 +237,25 @@ function ImportDialog({
           setDirty(hasImportDraft(form.getFieldsValue(true)));
           doImport.reset();
         }}
-        onFinish={v => { if (source === "store" && !doImport.isPending) doImport.mutate(v); }}
+        onFinish={v => { if (!doImport.isPending) doImport.mutate(v); }}
       >
-        <Form.Item label={V.importSource}>
-          <Radio.Group
-            value={source}
-            onChange={(e) => setSource(e.target.value as "store" | "upload")}
-            options={[
-              { value: "store", label: V.importFromStore },
-              { value: "upload", label: V.importUpload },
-            ]}
-          />
+        <Row gutter={[24, 16]}>
+          <Col xs={24} lg={12}><Form.Item
+            name="manifestRelPath"
+            label={V.manifestPath}
+            extra={V.manifestPathHelp}
+            rules={[{ required: true, whitespace: true, message: V.manifestRequired }]}
+          >
+            <Input />
+          </Form.Item></Col>
+          <Col xs={24} lg={12}><Form.Item name="publicKeyBase64" label={V.publicKey} extra={V.publicKeyHelp}>
+            <Input />
+          </Form.Item></Col>
+        </Row>
+        <Form.Item name="requireSignature" valuePropName="checked">
+          <Checkbox>{V.requireSignature}</Checkbox>
         </Form.Item>
-        {source === "upload" ? (
-          <Notice type="info">{V.importUploadUnavailable}</Notice>
-        ) : (
-          <>
-            <Row gutter={[24, 16]}>
-              <Col xs={24} lg={12}><Form.Item
-                name="manifestRelPath"
-                label={V.manifestPath}
-                extra={V.manifestPathHelp}
-                rules={[{ required: true, whitespace: true, message: V.manifestRequired }]}
-              >
-                <Input />
-              </Form.Item></Col>
-              <Col xs={24} lg={12}><Form.Item name="publicKeyBase64" label={V.publicKey} extra={V.publicKeyHelp}>
-                <Input />
-              </Form.Item></Col>
-            </Row>
-            <Form.Item name="requireSignature" valuePropName="checked">
-              <Checkbox>{V.requireSignature}</Checkbox>
-            </Form.Item>
-            {canBind ? <RegistrationAccount env={env} field="scriptRegistration" /> : <Notice type="info">{R.importDefaultHelp}</Notice>}
-          </>
-        )}
+        {canBind ? <RegistrationAccount env={env} field="scriptRegistration" /> : <Notice type="info">{R.importDefaultHelp}</Notice>}
       </Form>
     </FormModal>
   );

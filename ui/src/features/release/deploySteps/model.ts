@@ -7,7 +7,7 @@ import { MAX_RELEASE_NODES } from "../nodeLimit";
 export type Bindings = ScheduleInput["bindings"];
 export type Binding = Bindings[string];
 export const fields = ["artifactId", "configVersionId", "nodeIds"] as const;
-export const formats = ["executable", "elasticsearch-tar", "generic-tar"] as const;
+export const formats = ["executable", "elasticsearch-tar"] as const;
 export const blank = (): ReleaseInput => ({
   name: "", application: "", environment: "", artifactId: "", configVersionId: "", nodeIds: [],
 });

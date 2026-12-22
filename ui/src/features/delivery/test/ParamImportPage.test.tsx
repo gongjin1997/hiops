@@ -35,7 +35,6 @@ function mount({ tab = "environment", write = true, withVersion = false, post = 
     client.setQueryData(authKeys.navigation(env), permissions(write));
     client.setQueryData(deliveryKeys.envVersions(env), { items: withVersion ? [version] : [] });
     client.setQueryData(deliveryKeys.sitePlan(env, "test", "v"), { product: "test", bindings: [] });
-    client.setQueryData(deliveryKeys.dynamicGroups(env), { items: [] });
     client.setQueryData(deliveryKeys.globalParams(env), { items: [] });
     client.setQueryData(deliveryKeys.serviceParams(env), { items: [] });
     client.setQueryData(deliveryKeys.paramHistory(env, "", ""), { items: [] });

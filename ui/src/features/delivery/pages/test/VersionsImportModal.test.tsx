@@ -58,10 +58,7 @@ async function openImportDialog() {
   trigger.focus();
   fireEvent.click(trigger);
   const dialog = await screen.findByRole("dialog", { name: V.importTitle });
-  await waitFor(() => {
-    const radio = within(dialog).getByLabelText(V.importFromStore);
-    expect(document.activeElement).toBe(radio);
-  });
+  await waitFor(() => expect(document.activeElement).toBe(within(dialog).getByLabelText(V.manifestPath)));
   return { trigger, dialog };
 }
 
@@ -164,7 +161,7 @@ it("有未保存草稿时按 Esc 触发离开确认：继续编辑保稿、确�
   expect((within(reopened).getByLabelText(V.manifestPath) as HTMLInputElement).value).toBe("draft/esc-stay.json");
 });
 
-it("清空草稿恢复初态后不误弹离开确认；仅切换上传说明关闭也回焦并重置来源", async () => {
+it("清空草稿恢复初态后不误弹离开确认", async () => {
   mount();
   const { trigger, dialog } = await openImportDialog();
   const input = within(dialog).getByLabelText(V.manifestPath);
@@ -174,17 +171,13 @@ it("清空草稿恢复初态后不误弹离开确认；仅切换上传说明关�
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(screen.queryByText(C.leaveTitle)).toBeNull();
   await waitFor(() => expect(document.activeElement).toBe(trigger));
+});
 
-  const { dialog: d2 } = await openImportDialog();
-  fireEvent.click(within(d2).getByLabelText(V.importUpload));
-  expect(within(d2).getByText(V.importUploadUnavailable)).toBeTruthy();
-  const footer = d2.querySelector(".ant-modal-footer") as HTMLElement;
-  fireEvent.click(within(footer).getByRole("button", { name: C.close }));
-  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-  await waitFor(() => expect(document.activeElement).toBe(trigger));
-
-  const { dialog: d3 } = await openImportDialog();
-  expect((within(d3).getByLabelText(V.importFromStore) as HTMLInputElement).checked).toBe(true);
+it("只能按路径引入：不出现平台还不支持的上传选项，并说明版本包先放到哪里（D79）", async () => {
+  mount();
+  const { dialog } = await openImportDialog();
+  expect(within(dialog).queryByText(/上传/)).toBeNull();
+  expect(within(dialog).getByText(V.manifestPathHelp).textContent).toContain("交付齐套源目录");
 });
 
 it("保留 G05 字段 422 标红与首错聚焦、草稿不丢，以及提交成功关闭回焦", async () => {

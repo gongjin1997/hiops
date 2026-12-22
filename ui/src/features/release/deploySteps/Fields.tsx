@@ -10,7 +10,7 @@ import { MAX_RELEASE_NODES } from "../nodeLimit";
 import L from "./messages.json";
 import { Field, Hint, Notice } from "@/foundation";
 
-const labels = [L.binary, "Elasticsearch", L.generic];
+const labels = [L.binary, "Elasticsearch"];
 const search = { optionFilterProp: "label" } as const;
 const fresh = { staleTime: 0, gcTime: 0, retry: false, refetchOnWindowFocus: false };
 const R = msg.release.releases;

@@ -107,4 +107,10 @@ func TestSitePlanG05FieldErrorsPostgres(t *testing.T) {
 	if len(saved.ValidationErrors) != 1 || !strings.Contains(saved.ValidationErrors[0], "DB_PASSWORD") {
 		t.Fatalf("expected DB_PASSWORD to be listed as missing, got %v", saved.ValidationErrors)
 	}
+
+	// 5. Hosts are chosen directly: a dynamic group never became hosts, so it is no longer accepted (D79).
+	decodeG05Fields(t, h.DoRaw(http.MethodPut, url, map[string]any{
+		"product":  sampleproduct.ProductCode,
+		"bindings": []map[string]any{{"serviceName": "order-api", "hosts": []string{}, "dynamicGroupId": "dg-1", "replicas": 1}},
+	}, nil), http.StatusBadRequest)
 }

@@ -329,13 +329,13 @@ func (s *Service) SaveSitePlan(ctx context.Context, envID string, req SavePlanRe
 			specJSON = []byte("{}")
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO delivery_site_service_bindings(
- id, env_id, product, service_name, target_environment, hosts, dynamic_group_id, replicas, spec, port, work_path, updated_by, updated_at
-) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,now())
+ id, env_id, product, service_name, target_environment, hosts, replicas, spec, port, work_path, updated_by, updated_at
+) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,now())
 ON CONFLICT(env_id, product, service_name) DO UPDATE SET
- target_environment=EXCLUDED.target_environment, hosts=EXCLUDED.hosts, dynamic_group_id=EXCLUDED.dynamic_group_id,
+ target_environment=EXCLUDED.target_environment, hosts=EXCLUDED.hosts,
  replicas=EXCLUDED.replicas, spec=EXCLUDED.spec, port=EXCLUDED.port, work_path=EXCLUDED.work_path,
  updated_by=EXCLUDED.updated_by, updated_at=now()`,
-			store.UID(), envID, req.Product, b.ServiceName, b.TargetEnvironment, hostsJSON, strings.TrimSpace(b.DynamicGroupID),
+			store.UID(), envID, req.Product, b.ServiceName, b.TargetEnvironment, hostsJSON,
 			b.Replicas, specJSON, b.Port, strings.TrimSpace(b.WorkPath), actorID,
 		); err != nil {
 			return SitePlanView{}, err
@@ -625,7 +625,7 @@ func (s *Service) GetSitePlan(ctx context.Context, envID, product, versionID str
 		Certificates:       []SiteCertificate{},
 	}
 
-	bRows, err := s.DB.QueryContext(ctx, `SELECT id, env_id, product, service_name, target_environment, hosts, dynamic_group_id, replicas, spec, port, work_path, updated_by, updated_at
+	bRows, err := s.DB.QueryContext(ctx, `SELECT id, env_id, product, service_name, target_environment, hosts, replicas, spec, port, work_path, updated_by, updated_at
 FROM delivery_site_service_bindings WHERE env_id=$1 AND ($2='' OR product=$2) ORDER BY service_name`, envID, product)
 	if err != nil {
 		return SitePlanView{}, err
@@ -633,7 +633,7 @@ FROM delivery_site_service_bindings WHERE env_id=$1 AND ($2='' OR product=$2) OR
 	for bRows.Next() {
 		var b ServiceBinding
 		var hostsRaw, specRaw []byte
-		if err := bRows.Scan(&b.ID, &b.EnvID, &b.Product, &b.ServiceName, &b.TargetEnvironment, &hostsRaw, &b.DynamicGroupID, &b.Replicas, &specRaw, &b.Port, &b.WorkPath, &b.UpdatedBy, &b.UpdatedAt); err != nil {
+		if err := bRows.Scan(&b.ID, &b.EnvID, &b.Product, &b.ServiceName, &b.TargetEnvironment, &hostsRaw, &b.Replicas, &specRaw, &b.Port, &b.WorkPath, &b.UpdatedBy, &b.UpdatedAt); err != nil {
 			bRows.Close()
 			return SitePlanView{}, err
 		}
