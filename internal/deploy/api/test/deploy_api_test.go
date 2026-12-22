@@ -146,6 +146,31 @@ func TestDeployAPIV1TemplatesReadOnlySaveAsRunGroupAndStacksPostgres(t *testing.
 	if len(logs.Events) == 0 {
 		t.Fatalf("expected execution kernel events in stack logs")
 	}
+
+	// P-16: the list pages by creation, and search and kind cover every stack.
+	base := "/api/v1/environments/" + h.EnvID + "/deploy/stacks"
+	var page deployapi.StackPage
+	h.API(http.MethodGet, base+"?limit=1", nil, http.StatusOK, &page)
+	if len(page.Items) != 1 || page.Items[0].ID != st.ID || page.NextCursor == "" {
+		t.Fatalf("first page %+v", page)
+	}
+	var older deployapi.StackPage
+	h.API(http.MethodGet, base+"?limit=1&before="+page.NextCursor, nil, http.StatusOK, &older)
+	if len(older.Items) != 1 || older.Items[0].ID != rgStack.ID {
+		t.Fatalf("second page %+v", older)
+	}
+	var groups deployapi.StackPage
+	h.API(http.MethodGet, base+"?kind=run-group", nil, http.StatusOK, &groups)
+	for _, it := range groups.Items {
+		if it.RunGroupID == "" {
+			t.Fatalf("run-group filter returned %+v", it)
+		}
+	}
+	var found deployapi.StackPage
+	h.API(http.MethodGet, base+"?q=order-SVC&kind=app", nil, http.StatusOK, &found)
+	if len(found.Items) != 1 || found.Items[0].ID != st.ID || found.NextCursor != "" {
+		t.Fatalf("search by service %+v", found)
+	}
 }
 
 func deployHasHan(s string) bool {

@@ -364,11 +364,15 @@ export const executeRunGroup = (env: string, id: string, body: { version?: strin
 
 // ───────────── 堆栈与堆栈运维 ─────────────
 
-export const useStacks = (env: string) =>
+/** 部署堆栈按创建倒序分页；q 和类型在服务端过滤，before 取更早的一页。 */
+export const useStacks = (env: string, filter: { q?: string; kind?: string; before?: string } = {}) =>
   useQuery({
-    queryKey: useAppKey(env, appsKeys.stacks(env)),
-    queryFn: () => api.get<{ items: DeployStack[] }>(envApi(env, "/deploy/stacks")),
-    select: (d) => itemsOf(d),
+    queryKey: useAppKey(env, [...appsKeys.stacks(env), filter.q ?? "", filter.kind ?? "", filter.before ?? ""]),
+    queryFn: () => api.get<{ items: DeployStack[] | null; nextCursor?: string }>(envApi(env, "/deploy/stacks"), {
+      query: { q: filter.q || undefined, kind: filter.kind || undefined, before: filter.before || undefined },
+    }),
+    select: (d) => ({ items: itemsOf(d), nextCursor: d.nextCursor }),
+    placeholderData: (prev) => prev,
   });
 
 export const useStack = (env: string, id: string | undefined) =>

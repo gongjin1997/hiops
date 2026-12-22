@@ -434,9 +434,10 @@ it("栈列表与再次部署均保留原模板号，不能把当前名称和版�
   await waitFor(() => expect(router.state.location.search).toContain("templateVersion=v1"));
 });
 it("应用堆栈和运行组堆栈在一张表里按类型筛选，原来的页签地址带上类型", async () => {
+  // 类型筛选交给服务端：带 kind 只回该类型
   const { router } = mount("stacks/run-groups", r => r.path === "/stacks" ? json({ items: [
     { ...stack, id: "a1", name: "应用栈甲" }, { ...stack, id: "g1", name: "组合栈乙", runGroupId: "g" },
-  ] }) : r.path === "/run-groups" ? json({ items: [{ id: "g", name: "灰度组", members: [] }] }) : undefined);
+  ].filter((x) => r.url.searchParams.get("kind") !== "run-group" || x.runGroupId) }) : r.path === "/run-groups" ? json({ items: [{ id: "g", name: "灰度组", members: [] }] }) : undefined);
   await screen.findByText("组合栈乙");
   expect(router.state.location.pathname).toBe("/console/env/a/apps/stacks");
   expect(router.state.location.search).toBe("?kind=run-group");
