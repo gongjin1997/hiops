@@ -148,58 +148,23 @@ func TestMovedOutboundSettingsAndWarnings(t *testing.T) {
 	}
 }
 
-func TestAllRemovedTransitionKeysFailWithActionableHints(t *testing.T) {
-	dir := t.TempDir()
-
-	// All 31 transition keys (27 from P4-13 + final 4 removed in P4-14) MUST fail with clear guidance.
-	movedYAMLKeys := []struct {
-		key  string
-		val  string
-		hint string
+func TestRetiredSettingsFailBeforeReadingSecrets(t *testing.T) {
+	for _, tc := range []struct {
+		yaml string
+		env  []string
 	}{
-		{"object_store_enabled", "true", "集成配置 › 对象存储"},
-		{"object_store_endpoint", `"http://127.0.0.1:9000"`, "集成配置 › 对象存储"},
-		{"object_store_bucket", `"b"`, "集成配置 › 对象存储"},
-		{"object_store_access_key_file", `"/tmp/ak"`, "集成配置 › 对象存储"},
-		{"object_store_secret_key_file", `"/tmp/sk"`, "集成配置 › 对象存储"},
-		{"object_store_region", `"us-east-1"`, "集成配置 › 对象存储"},
-		{"object_store_signature", `"v4"`, "集成配置 › 对象存储"},
-		{"software_object_store_enabled", "true", "软件仓库"},
-		{"software_object_store_endpoint", `"http://127.0.0.1:9001"`, "软件仓库"},
-		{"software_object_store_bucket", `"sb"`, "软件仓库"},
-		{"software_object_store_access_key_file", `"/tmp/sak"`, "软件仓库"},
-		{"software_object_store_secret_key_file", `"/tmp/ssk"`, "软件仓库"},
-		{"software_object_store_region", `"us-east-1"`, "软件仓库"},
-		{"software_object_store_signature", `"v4"`, "软件仓库"},
-		{"software_sources", `"local"`, "软件仓库"},
-		{"kitting_registry_url", `"http://127.0.0.1:5000"`, "镜像仓库"},
-		{"kitting_registry_namespace", `"ns"`, "镜像仓库"},
-		{"kitting_registries_file", `"/tmp/reg.json"`, "镜像仓库"},
-		{"kitting_registry_ca_cert_file", `"/tmp/ca.pem"`, "镜像仓库"},
-		{"kitting_registry_allow_insecure_http", "true", "镜像仓库"},
-		{"delivery_source_bucket", `"src"`, "交付存储"},
-		{"delivery_template_target_dir", `"/tmp/tpl"`, "交付存储"},
-		{"delivery_template_target_bucket", `"tpl"`, "交付存储"},
-		{"delivery_parameter_source_id", `"p1"`, "交付存储"},
-		{"import_path_keyword", `"kw"`, "交付存储"},
-		{"import_day_count", "7", "交付存储"},
-		{"upstreams", `'{"a":"http://127.0.0.1:8080"}'`, "上游服务"},
-		{"stack_status_registrations", `'[]'`, "hiops migrate --upgrade-from-previous"},
-		{"stack_ops_commands", `'[]'`, "hiops migrate --upgrade-from-previous"},
-		{"installed_environment", `"prod-a"`, "hiops migrate --upgrade-from-previous"},
-		{"installed_app_id", `"app-a"`, "hiops migrate --upgrade-from-previous"},
-	}
-	for _, tc := range movedYAMLKeys {
-		p := filepath.Join(dir, "moved-"+tc.key+".yaml")
-		if err := os.WriteFile(p, []byte("transition:\n  "+tc.key+": "+tc.val+"\n"), 0600); err != nil {
+		{"transition: {}\n", nil},
+		{"transition:\n  installed_environment: private-value\n", nil},
+		{"", []string{"HIOPS_TRANSITION_INSTALLED_ENVIRONMENT=private-value"}},
+		{"", []string{"HIOPS_TRANSITION_UNKNOWN=private-value"}},
+	} {
+		p := filepath.Join(t.TempDir(), "config.yaml")
+		if err := os.WriteFile(p, []byte("database:\n  url_file: /missing\n"+tc.yaml), 0600); err != nil {
 			t.Fatal(err)
 		}
-		if _, _, err := conf.Load(p, nil); err == nil || !strings.Contains(err.Error(), tc.hint) {
-			t.Fatalf("YAML transition.%s: got %v, want hint containing %q", tc.key, err, tc.hint)
-		}
-		envKey := "HIOPS_TRANSITION_" + strings.ToUpper(tc.key)
-		if _, _, err := conf.Load("", []string{envKey + "=1"}); err == nil || !strings.Contains(err.Error(), tc.hint) {
-			t.Fatalf("env %s: got %v, want hint containing %q", envKey, err, tc.hint)
+		_, _, err := conf.Load(p, tc.env)
+		if err == nil || !strings.Contains(err.Error(), "0.9") || strings.Contains(err.Error(), "private-value") {
+			t.Fatalf("want safe upgrade guidance, got %v", err)
 		}
 	}
 }
@@ -298,10 +263,6 @@ func TestLoadRejectsUnknownYAMLKeyAndBadValues(t *testing.T) {
 		{"bad upgrade digest", []string{"HIOPS_UPGRADE_DIGEST=not-hex"}, ""},
 		{"relative upgrade state dir", []string{"HIOPS_UPGRADE_STATE_DIR=relative/state"}, ""},
 		{"missing secret file", []string{"HIOPS_AUDIT_HMAC_KEY_FILE=/nonexistent/hiops/secret"}, ""},
-		{"transition malformed stack status json", []string{"HIOPS_TRANSITION_STACK_STATUS_REGISTRATIONS={}"}, ""},
-		{"transition malformed stack ops json", []string{"HIOPS_TRANSITION_STACK_OPS_COMMANDS={}"}, ""},
-		{"transition invalid installed env", []string{"HIOPS_TRANSITION_INSTALLED_ENVIRONMENT=  padded  "}, ""},
-		{"transition invalid installed app", []string{"HIOPS_TRANSITION_INSTALLED_APP_ID=bad\napp"}, ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

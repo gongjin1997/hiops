@@ -1,14 +1,18 @@
 #!/usr/bin/env bash
 set -euo pipefail
 umask 077
-[[ $# == 1 || $# == 2 ]] || { echo '用法：scripts/check-platform-upgrade <当前源码构建的离线发行包> [已确认的归档 SHA-256]' >&2; exit 2; }
+[[ $# -ge 1 && $# -le 3 ]] || { echo '用法：scripts/check-platform-upgrade <当前源码构建的离线发行包> [已确认的归档 SHA-256 [v0.9.0 归档]]' >&2; exit 2; }
 # Isolated test for an already trusted local build, not a trust bootstrap.
 unset PYTHONOPTIMIZE
 archive="$(realpath "$1")"
+baseline=""
+if [[ $# == 3 ]]; then
+ baseline="$(realpath "$3")"
+fi
 cd "$(dirname "$0")/.."
 for key in "${!HIOPS_@}"; do unset "$key"; done
 digest=$(sha256sum "$archive" | cut -d' ' -f1)
-if [[ $# == 2 && "$digest" != "$2" ]]; then echo '归档与已确认摘要不符' >&2; exit 1; fi
+if [[ $# -ge 2 && "$digest" != "$2" ]]; then echo '归档与已确认摘要不符' >&2; exit 1; fi
 dir=$(dirname "$archive")
 version=$(python3 - "$dir/release.json" "$digest" <<'PY'
 import json,re,sys
@@ -69,29 +73,22 @@ public=$("$work/hiops/bin/hiops" version | sed -n 's/^产品版本: //p')
 for program in hiops-agent hiops-upgrader; do
  "$work/hiops/bin/$program" version | grep -Fx "程序版本: $public"
 done
-# A second database keeps the previous-generation fixture out of the live upgrade path.
-if [[ "$public" == 0.9.0 ]]; then
-  docker exec "$pgid" createdb -U hiops previous
-  docker exec -i "$pgid" psql -qX -v ON_ERROR_STOP=1 -U hiops -d previous \
-    < internal/migrate/previous/test/testdata/previous-sanitized.sql >/dev/null
-  printf '%s' "${db_url%/*}/previous?sslmode=disable" > "$work/secrets/previous.url"
-  HIOPS_DATABASE_URL_FILE="$work/secrets/previous.url" "$work/hiops/bin/hiops" migrate \
-    --upgrade-from-previous --installed-env main --installed-app-id hiops --backup-dir "$work/previous" \
-    > "$work/migration.log" 2>&1 || { echo '样本迁移失败' >&2; exit 1; }
-  test -s "$work/previous/upgrade-report.html"
-  python3 - "$work/previous" <<'PY'
-import json, pathlib, sys
-p = pathlib.Path(sys.argv[1])
-report = json.loads((p / "upgrade-report.json").read_text())
-checkpoint = json.loads((p / "checkpoint.json").read_text())
-assert report["runId"] == checkpoint["runId"] and not report.get("errors")
-assert report["verification"]["passed"] and not report["verification"].get("remainingLegacyTables")
-assert len(report["steps"]) == len(checkpoint["completedSteps"]) == 8
-assert all(s["status"] == "completed" for s in report["steps"] + list(checkpoint["completedSteps"].values()))
-print("发行包上一代迁移报告和断点均完成八步", report["runId"], "遗留", len(report.get("leftovers", [])))
-PY
+# Exercise a fresh installation separately from the supervised upgrade.
+docker exec "$pgid" createdb -U hiops fresh
+printf '%s' "${db_url%/*}/fresh?sslmode=disable" > "$work/secrets/fresh.url"
+HIOPS_DATABASE_URL_FILE="$work/secrets/fresh.url" "$work/hiops/bin/hiops" migrate \
+  > "$work/migration.log" 2>&1 || { echo '空库迁移失败' >&2; exit 1; }
+schema_version=$(docker exec "$pgid" psql -XAtq -U hiops -d fresh -c 'SELECT max(version) FROM store_schema_versions')
+if [[ -n "$baseline" ]]; then
+ # Verify the immutable published archive before extracting its server only.
+ install -m600 "$baseline" "$work/baseline.tar.gz"
+ echo '53b0e5d630e0cb6ff9758497f15b96511a3ba07b86985989285a1d9705c12d87  baseline.tar.gz' | (cd "$work" && sha256sum -c -)
+ tar -xOzf "$work/baseline.tar.gz" hiops/bin/hiops >"$work/state/hiops"
+ chmod 700 "$work/state/hiops"
+ "$work/state/hiops" version | grep -Fx '产品版本: 0.9.0'
+else
+ CGO_ENABLED=0 go build -buildvcs=false -o "$work/state/hiops" ./cmd/hiops
 fi
-CGO_ENABLED=0 go build -buildvcs=false -o "$work/state/hiops" ./cmd/hiops
 initial_digest="$(sha256sum "$work/state/hiops" | cut -d' ' -f1)"
 [[ "$initial_digest" != "$candidate_digest" ]]
 "$work/hiops/bin/hiops-upgrader" > "$work/supervisor.log" 2>&1 &
@@ -101,9 +98,8 @@ for _ in {1..120}; do
  kill -0 "$supervisor" || { echo '升级器未正常启动' >&2; exit 1; }
  sleep .25
 done
-schema_version="$(docker exec "$name" psql -X -U hiops -d hiops -Atqc 'SELECT max(version) FROM store_schema_versions')"
-if [[ "$public" == 0.9.0 ]]; then
-  [[ $(docker exec "$pgid" psql -X -U hiops -d previous -Atqc 'SELECT max(version) FROM store_schema_versions') == "$schema_version" ]]
+if [[ -n "$baseline" ]]; then
+ [[ $(docker exec "$pgid" psql -XAtq -U hiops -d hiops -c 'SELECT max(version) FROM store_schema_versions') == 197 ]]
 fi
 PUBLIC_VERSION="$public" SCHEMA_VERSION="$schema_version" CANDIDATE_DIGEST="$candidate_digest" INITIAL_DIGEST="$initial_digest" python3 - <<'PY'
 import hashlib

@@ -62,7 +62,6 @@
     "hiops/internal/iam/test": 0,
     "hiops/internal/keyring/rotate/test": 0,
     "hiops/internal/keyring/test": 0,
-    "hiops/internal/migrate/previous/test": 8,
     "hiops/internal/node/peerprobe/test": 18,
     "hiops/internal/node/salt/test": 0,
     "hiops/internal/node/saltapi/test": 4,
