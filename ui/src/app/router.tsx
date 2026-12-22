@@ -1,7 +1,6 @@
 // 路由表（DESIGN.md 2.8、9.3）：外壳、认证和 lib 在主包里；每个导航分组是一个懒加载分块。
 import { createBrowserRouter, Navigate } from "react-router";
 import { AppShell } from "./shell/AppShell";
-import { HelpManualPage } from "./shell/HelpManualPage";
 import { AdminIndex, ConsoleIndex, NotFound, RequireSession, RouteError } from "./guards";
 
 // 首屏加载路由分块时的占位：外壳已在，这里不画东西（避免 React Router 的“缺少 HydrateFallback”警告）
@@ -29,7 +28,7 @@ export const router = createBrowserRouter([
       {
         path: "/console/help",
         element: <AppShell scope="platform" />,
-        children: [{ index: true, element: <HelpManualPage /> }],
+        children: [{ index: true, lazy: () => import("./help/routes"), errorElement: <RouteError />, hydrateFallbackElement: hydrate }],
       },
       {
         path: "/console/components",

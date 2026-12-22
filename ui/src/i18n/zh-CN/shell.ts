@@ -208,7 +208,21 @@ export const shell = {
     formerly: (names: string[]) => `：原来叫${names.join("、")}`,
   },
   manual: {
-    intro: "本页汇总控制台外壳、环境切换、导航与权限同步的基础使用说明。",
+    intro: "本页与文档 docs/用户手册.md 共用同一份正文，涵盖全部现行菜单与通用操作，离线可用。",
+    tocLabel: "手册目录",
+    searchPlaceholder: "搜索菜单名、旧菜单名或关键字",
+    emptySearch: "未找到匹配的章节",
+    emptySearchHint: "换个关键字试试，例如“主机”“上游服务”“回滚”“拨测”。",
+    clearSearch: "清除搜索",
+    searchResultSummary: (sections: number, total: number) => `共匹配 ${sections} / ${total} 个章节`,
+    prevSection: (title: string) => `上一章：${title}`,
+    nextSection: (title: string) => `下一章：${title}`,
+    scopeEnv: "环境内",
+    scopePlatform: "平台级",
+    aliasesLine: (names: string[]) => `曾用名：${names.join("、")}`,
+    offlineDocLabel: (file: string) => `配套文档 docs/${file}`,
+    offlineHint: "离线使用手册 · 与 docs/用户手册.md 同源",
+    shortcutsTitle: "常用快捷键",
     sections: [
       {
         title: "环境与平台范围",
@@ -234,7 +248,6 @@ export const shell = {
         ],
       },
     ],
-    shortcutsTitle: "常用快捷键",
   },
   states: {
     forbiddenPageTitle: "没有权限访问此页面",
