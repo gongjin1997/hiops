@@ -82,6 +82,9 @@ audit:
 	if !strings.Contains(summary, "127.0.0.1:19090") || !strings.Contains(summary, "postgres://hiops:xxxxx@127.0.0.1:5432/hiops") {
 		t.Fatalf("unexpected summary output:\n%s", summary)
 	}
+	if strings.Contains(summary, "将无法引入产品版本") {
+		t.Fatalf("both directories are configured, but the summary warns:\n%s", summary)
+	}
 }
 
 func TestMovedOutboundSettingsAndWarnings(t *testing.T) {
@@ -133,7 +136,7 @@ func TestMovedOutboundSettingsAndWarnings(t *testing.T) {
 			t.Fatalf("env moved key %s: got %v, want hint containing %q", tc.kv, err, tc.wantHint)
 		}
 	}
-	// 3. Missing audit HMAC key emits clear warning in summary.
+	// 3. A missing audit HMAC key or product version directory emits a clear warning in the summary.
 	yamlWarn := filepath.Join(dir, "warn.yaml")
 	if err := os.WriteFile(yamlWarn, []byte("server:\n  listen: \"127.0.0.1:17880\"\n"), 0600); err != nil {
 		t.Fatal(err)
@@ -143,8 +146,10 @@ func TestMovedOutboundSettingsAndWarnings(t *testing.T) {
 		t.Fatalf("Load warn yaml failed: %v", err)
 	}
 	summary := cfg.Summary(sec)
-	if !strings.Contains(summary, "audit.hmac_key_file") {
-		t.Fatalf("expected warning for missing audit HMAC key, got:\n%s", summary)
+	for _, want := range []string{"audit.hmac_key_file", "（delivery.kit_root / HIOPS_DELIVERY_KIT_ROOT），将无法引入产品版本", "（software.package_root / HIOPS_SOFTWARE_PACKAGE_ROOT），将无法引入产品版本"} {
+		if !strings.Contains(summary, want) {
+			t.Fatalf("expected a warning with %q, got:\n%s", want, summary)
+		}
 	}
 }
 
