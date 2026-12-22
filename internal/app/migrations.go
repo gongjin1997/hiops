@@ -171,7 +171,7 @@ func SchemaMigrations() []store.Migration {
 		{Version: 75, Name: "工程模板队列有序领取索引", DDL: engineering.TemplateQueueIndexesSchema(), PerEnvironment: true},
 		{Version: 76, Name: "应用部署运行作业输入", DDL: runconfig.RuntimeWorkSchema, PerEnvironment: true},
 		{Version: 77, Name: "环境内的部署全局参数目标", DDL: `ALTER TABLE projects ADD COLUMN IF NOT EXISTS local_deployment_parameters boolean NOT NULL DEFAULT false`, PerEnvironment: false},
-		{Version: 78, Name: "部署模板声明的环境参数索引", DDL: `CREATE INDEX IF NOT EXISTS ` + store.LegacyTablePrefix + `deployment_default_parameter ON legacy_deploy_parameter_version
+		{Version: 78, Name: "部署模板声明的环境参数索引", DDL: `CREATE INDEX IF NOT EXISTS ` + store.BootstrapTablePrefix + `deployment_default_parameter ON legacy_deploy_parameter_version
  (appid,(translate(key_name,'.-','__') COLLATE "C"),(key_name COLLATE "C"),last_updated_time DESC NULLS LAST,id)
  WHERE parameter_type='global' AND version_tag='last' AND key_value IS NOT NULL`, PerEnvironment: true},
 		{Version: 81, Name: "工程第六阶段服务参数导入租约", DDL: parameter.ParameterImportWorkSchema, PerEnvironment: true},
@@ -394,7 +394,7 @@ CREATE TABLE IF NOT EXISTS project_third_party_dltask (
  name text NOT NULL DEFAULT '',
  size text NOT NULL DEFAULT '',
  status text NOT NULL DEFAULT '',
- ` + store.LegacyColStorePath + ` text NOT NULL DEFAULT '',
+ ` + store.BootstrapStorePath + ` text NOT NULL DEFAULT '',
  download_link text NOT NULL DEFAULT '',
  created_by text NOT NULL DEFAULT '',
  last_updated_by text NOT NULL DEFAULT '',
@@ -493,7 +493,7 @@ BEGIN
 END $$;
 
 DROP TABLE IF EXISTS legacy_portal_identity_key CASCADE;
-DROP TABLE IF EXISTS ` + store.LegacyTablePrefix + `menu_i18n CASCADE;
+DROP TABLE IF EXISTS ` + store.BootstrapTablePrefix + `menu_i18n CASCADE;
 `
 
 // dropLegacyEnvDeadTablesSchema migrates any remaining ops_softversion_release_operarecord_t rows

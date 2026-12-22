@@ -5,13 +5,12 @@ import (
 	"testing"
 
 	"hiops/internal/agentproto"
-	"hiops/internal/httpx"
 )
 
 func TestCollectionSelectionContract(t *testing.T) {
 	// Any canonical absolute directory can be registered (2026-12-15).
 	for _, root := range []string{"/", "/etc", "/root", "/home", "/opt", "/var/log", "/var/log/application", "/opt/shop/reports", "/srv/sample", "/tmp/fixture",
-		"/proc/self/fd", "/run/secrets", "/var/lib/hiops/config", "/var/lib/" + httpx.LegacyPathSegment + "/config", "/opt/" + httpx.LegacyPathSegment, "/tmp/.private"} {
+		"/proc/self/fd", "/run/secrets", "/var/lib/hiops/config", "/var/lib/retired/config", "/opt/retired", "/tmp/.private"} {
 		if !agentproto.ValidCollectionDirectory(root) {
 			t.Fatalf("directory %q rejected", root)
 		}

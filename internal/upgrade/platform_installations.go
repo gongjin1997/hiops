@@ -27,7 +27,7 @@ type Service struct {
 }
 
 const InstallationAPI = httpx.LegacyPrefix + "/model/api/platform"
-const InstallationSchema = `CREATE TABLE ` + store.LegacyTablePrefix + `platform_installs(
+const InstallationSchema = `CREATE TABLE ` + store.BootstrapTablePrefix + `platform_installs(
  seq bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,id text NOT NULL UNIQUE,digest text NOT NULL CHECK(length(digest)=64),schema_version integer NOT NULL,
  build_version text NOT NULL,registered timestamptz NOT NULL DEFAULT clock_timestamp(),hidden boolean NOT NULL DEFAULT false);`
 

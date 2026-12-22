@@ -6,7 +6,7 @@ if [[ $# -lt 1 || $# -gt 2 || -z "$1" ]]; then
   echo '用法：scripts/package <新输出目录或 .tar.gz 路径> [版本号]' >&2
   exit 2
 fi
-version="${2:-${HIOPS_VERSION:-0.9.0}}"
+version="${2:-${HIOPS_VERSION:-}}"
 if [[ "$1" == *.tar.gz ]]; then
   target=$(realpath -m -- "$1")
   if [[ $(basename "$target") =~ ^hiops-(.+)-linux-amd64\.tar\.gz$ ]]; then
@@ -19,9 +19,14 @@ else
 fi
 part='(0|[1-9][0-9]{0,2})'
 [[ "$version" =~ ^$part(\.$part){2,3}$ && "$version" != 0.0.0 && "$version" != 0.0.0.0 ]] ||
-  { echo '发行版本必须为非零三段或四段数字，每段 0 至 999，不含前导零' >&2; exit 2; }
+  { echo '请指定发行版本，须为非零三段或四段数字，每段 0 至 999，不含前导零' >&2; exit 2; }
 candidate="$version"
 [[ "$candidate" == *.*.*.* ]] || candidate+=.0
+IFS=. read -r major minor patch rev <<<"$candidate"
+if ((major == 0 && (minor < 9 || (minor == 9 && patch == 0 && rev == 0)))); then
+  echo '不得重建已发布的过渡版或更早的版本，请明确指定更新的版本号' >&2
+  exit 2
+fi
 dir=$(dirname "$target")
 archive=$(basename "$target")
 [[ "$archive" =~ ^[[:alnum:]_.-]+\.tar\.gz$ ]] || { echo '归档文件名无效' >&2; exit 2; }
@@ -67,7 +72,7 @@ done
 clean
 schema=$("$bundle/bin/hiops" version | sed -n 's/^数据库结构版本: v\([0-9]*\)$/\1/p')
 [[ "$schema" =~ ^[1-9][0-9]*$ && "$schema" -le 100000 ]]
-"$bundle/bin/hiops" migrate --help | grep -Fq -- '-upgrade-from-previous'
+"$bundle/bin/hiops" migrate --help | grep -Eq '^  --config[[:space:]]'
 (
   cd "$bundle"
   find . -type f ! -path ./MANIFEST.sha256 -print0 | LC_ALL=C sort -z | xargs -0 sha256sum >MANIFEST.sha256

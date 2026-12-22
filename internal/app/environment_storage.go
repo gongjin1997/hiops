@@ -21,7 +21,7 @@ import (
 	"hiops/internal/store"
 )
 
-const environmentStorageSchema = `CREATE TABLE ` + store.LegacyTablePrefix + `environment_storage (
+const environmentStorageSchema = `CREATE TABLE ` + store.BootstrapTablePrefix + `environment_storage (
  environment_id text PRIMARY KEY REFERENCES projects(id), namespace text NOT NULL UNIQUE, schema_version integer NOT NULL);`
 
 type legacyEnvironment struct {

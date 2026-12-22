@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"errors"
+	"hiops/internal/recordformat"
 	"net/http"
 	"strconv"
 	"strings"
@@ -105,7 +106,7 @@ func (s service) readGlobalParameters(tx *sql.Tx, r *http.Request, in wire.Objec
 		if err = rows.Scan(&k, &value, &app, &desc, &tag, &created, &updated); err != nil {
 			return wire.Result{}, err
 		}
-		protected := tag == "1" || tag == "true" || strings.HasPrefix(value, wire.ProtectedGlobalPrefix)
+		protected := tag == "1" || tag == "true" || recordformat.Protected(value)
 		var problem string
 		value, problem = wire.VisibleParameterValue(value, tag, app+"/"+k, opts.CredentialKey, reveal)
 		if problem != "" {
@@ -197,7 +198,7 @@ func mutateGlobalParameter(ctx context.Context, tx *sql.Tx, method, env, user st
 		}
 		if keepStored {
 			value = prior
-		} else if !deploymentInput && value == wire.MaskedStorageKey && strings.HasPrefix(prior, wire.ProtectedGlobalPrefix) {
+		} else if !deploymentInput && value == wire.MaskedStorageKey && recordformat.Protected(prior) {
 			value = prior
 			protected = true
 		} else if protected {

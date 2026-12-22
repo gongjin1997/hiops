@@ -8,7 +8,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"hiops/internal/httpx"
+	"hiops/internal/recordformat"
+
 	"net/http"
 	"net/http/httptrace"
 	"path"
@@ -91,7 +92,7 @@ func (s *SaltBackend) fileJobProof(target SaltTarget, jid, destination, digest s
 	if err != nil || len(key) != 32 {
 		return ""
 	}
-	scope, _ := json.Marshal([]string{httpx.LegacySaltFileAcceptedDomain, s.environment, target.Grant, target.AssetID,
+	scope, _ := json.Marshal([]string{recordformat.V1().Receipt.File, s.environment, target.Grant, target.AssetID,
 		target.Name, target.IP, target.Minion, strconv.FormatInt(target.Master.ID, 10), strconv.FormatInt(target.Master.Revision, 10),
 		target.Master.endpoint, jid, destination, digest})
 	proof := hmac.New(sha256.New, key)

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"hiops/internal/httpx"
+	"hiops/internal/recordformat"
 	"log"
 	"strings"
 
@@ -621,7 +622,7 @@ func (s *Service) engineeringReceiptForEnv(ctx context.Context, tx *sql.Tx, proj
 			return "run", "等待检查任务完成", nil
 		}
 		return "success", "全部检查已完成", nil
-	case httpx.LegacyWatchProvider:
+	case httpx.LegacyWatchProvider, recordformat.V1().Receipt.Provider:
 		e := tx.QueryRowContext(ctx, "SELECT status FROM release_records WHERE id=$1 AND project_id=$2", httpx.PortalText(receipt, "releaseId"), project).Scan(&status)
 		if e != nil {
 			return "", "", e
@@ -670,11 +671,14 @@ func (s *Service) checkEngineering(ctx context.Context, tx *sql.Tx, i engineerin
 	options := mapField(mapField(i.config, i.stage), "config")
 	receipt := httpx.PortalInput{"provider": "checks", "checks": []any{}, "attempt": Int(i.receipt["attempt"]) + 1}
 	var probe httpx.PortalInput
-	if i.stage == "start" && strings.EqualFold(httpx.PortalText(options, "testType"), httpx.LegacyProbeType) {
+	if i.stage == "start" && (strings.EqualFold(httpx.PortalText(options, "testType"), httpx.LegacyProbeType) || strings.EqualFold(httpx.PortalText(options, "testType"), recordformat.V1().Execution.Probe)) {
 		probe = options
 	}
-	if i.stage == "test" && httpx.PortalText(options, httpx.LegacyProbeTestConfigKey) == "require" {
+	if i.stage == "test" && (httpx.PortalText(options, httpx.LegacyProbeTestConfigKey) == "require" || httpx.PortalText(options, recordformat.V1().Execution.ProbeConfig) == "require") {
 		probe = mapField(options, httpx.LegacyProbeTestKey)
+		if probe == nil {
+			probe = mapField(options, recordformat.V1().Execution.ProbeTest)
+		}
 		if probe == nil {
 			return s.suspendEngineeringPendingChecks(ctx, tx, i, nil, serviceCheckPendingMessage)
 		}

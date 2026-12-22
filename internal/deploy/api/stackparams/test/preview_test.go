@@ -10,6 +10,7 @@ import (
 
 	"hiops/internal/deploy/api/stackparams"
 	"hiops/internal/httpx"
+	"hiops/internal/recordformat"
 	"hiops/internal/testkit/sampleproduct"
 )
 
@@ -204,6 +205,10 @@ func TestStackSourcesProtectedPostgres(t *testing.T) {
 	}
 	item(t, h, "p", "L1", "region", "string", "AESGCM:private-marker")
 	expect(t, read(t, h, in), "region", "conflict", "")
+	for _, prefix := range []string{recordformat.V1().Envelope.Parameter, "hiops:v27:"} {
+		item(t, h, "p", "L1", "region", "string", prefix+"private-marker")
+		expect(t, read(t, h, in), "region", "conflict", "")
+	}
 	in.ConfigLabelIDs = []string{}
 	local(t, h, true)
 	global(t, h, "region", "private-marker", "1")
@@ -211,8 +216,10 @@ func TestStackSourcesProtectedPostgres(t *testing.T) {
 	p := read(t, h, in)
 	expect(t, p, "region", "conflict", "")
 	expect(t, p, "enabled", "conflict", "")
-	global(t, h, "region", httpx.LegacySecretPrefix+"private-marker", "0")
-	expect(t, read(t, h, in), "region", "conflict", "")
+	for _, prefix := range []string{httpx.LegacySecretPrefix, recordformat.V1().Envelope.Parameter, "hiops:v27:"} {
+		global(t, h, "region", prefix+"private-marker", "0")
+		expect(t, read(t, h, in), "region", "conflict", "")
+	}
 	if before != count(t, h) {
 		t.Fatal("protected preview wrote data")
 	}

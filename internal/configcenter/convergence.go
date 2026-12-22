@@ -18,33 +18,33 @@ import (
 // ConfigConvergenceEnvSchema converges native parameter sets/history into Config Center labels + config_item_histories
 // and native config snapshots/origins into config files + config revisions (方案 6.5, 迁移对照 4.1/4.2).
 const ConfigConvergenceEnvSchema = `
-ALTER TABLE ` + store.LegacyTablePrefix + `config_file
+ALTER TABLE ` + store.BootstrapTablePrefix + `config_file
  ADD COLUMN IF NOT EXISTS project_id text NOT NULL DEFAULT '',
  ADD COLUMN IF NOT EXISTS environment text NOT NULL DEFAULT '',
  ADD COLUMN IF NOT EXISTS file_kind text NOT NULL DEFAULT 'appcfg' CHECK (file_kind IN ('appcfg', 'release'));
-CREATE INDEX IF NOT EXISTS hiops_config_file_project_env ON ` + store.LegacyTablePrefix + `config_file(project_id, environment, file_name);
+CREATE INDEX IF NOT EXISTS hiops_config_file_project_env ON ` + store.BootstrapTablePrefix + `config_file(project_id, environment, file_name);
 
-ALTER TABLE ` + store.LegacyTablePrefix + `config_revision
+ALTER TABLE ` + store.BootstrapTablePrefix + `config_revision
  ADD COLUMN IF NOT EXISTS version_id text DEFAULT ('cfgv_' || md5(random()::text || clock_timestamp()::text)),
  ADD COLUMN IF NOT EXISTS content_encoding text NOT NULL DEFAULT 'sealed' CHECK (content_encoding IN ('sealed', 'utf8')),
  ADD COLUMN IF NOT EXISTS source_kind text NOT NULL DEFAULT '',
  ADD COLUMN IF NOT EXISTS source_ref text NOT NULL DEFAULT '',
  ADD COLUMN IF NOT EXISTS created_by text NOT NULL DEFAULT '';
-UPDATE ` + store.LegacyTablePrefix + `config_revision
+UPDATE ` + store.BootstrapTablePrefix + `config_revision
  SET version_id = file_id || ':v' || revision::text
  WHERE version_id IS NULL OR version_id = '';
-ALTER TABLE ` + store.LegacyTablePrefix + `config_revision
+ALTER TABLE ` + store.BootstrapTablePrefix + `config_revision
  ALTER COLUMN version_id SET DEFAULT ('cfgv_' || md5(random()::text || clock_timestamp()::text)),
  ALTER COLUMN version_id SET NOT NULL;
-CREATE UNIQUE INDEX IF NOT EXISTS hiops_config_revision_version_id ON ` + store.LegacyTablePrefix + `config_revision(version_id);
+CREATE UNIQUE INDEX IF NOT EXISTS hiops_config_revision_version_id ON ` + store.BootstrapTablePrefix + `config_revision(version_id);
 
 CREATE OR REPLACE FUNCTION hiops_deny_config_revision_update() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
  RAISE EXCEPTION 'immutable config revision';
 END $$;
-DROP TRIGGER IF EXISTS hiops_config_revision_frozen_update ON ` + store.LegacyTablePrefix + `config_revision;
+DROP TRIGGER IF EXISTS hiops_config_revision_frozen_update ON ` + store.BootstrapTablePrefix + `config_revision;
 CREATE TRIGGER hiops_config_revision_frozen_update
- BEFORE UPDATE ON ` + store.LegacyTablePrefix + `config_revision
+ BEFORE UPDATE ON ` + store.BootstrapTablePrefix + `config_revision
  FOR EACH ROW EXECUTE FUNCTION hiops_deny_config_revision_update();
 
 CREATE TABLE IF NOT EXISTS config_item_histories (

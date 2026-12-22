@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hiops/internal/recordformat"
 	"io"
 	"io/fs"
 	"net/url"
@@ -21,7 +22,6 @@ import (
 	"unicode/utf8"
 
 	"hiops/internal/agentproto"
-	"hiops/internal/httpx"
 )
 
 const (
@@ -89,7 +89,7 @@ func ModelFileSignatureBinding(policy *ModelFileSignaturePolicy) string {
 	// The encoding of this string-only struct is deterministic. Keep the
 	// registered endpoint, key and signature out of the persisted binding.
 	encoded, _ := json.Marshal(policy)
-	digest := sha256.Sum256(append([]byte(httpx.LegacyModelFileSigDomain), encoded...))
+	digest := sha256.Sum256(append([]byte(recordformat.V1().Envelope.ModelFile), encoded...))
 	return hex.EncodeToString(digest[:])
 }
 
@@ -173,7 +173,7 @@ func ParseIACFileRegistry(raw string) (IACFileRegistry, error) {
 				return nil, invalid
 			}
 		case "attachment":
-			id, ok := strings.CutPrefix(rule.Reference, httpx.LegacyFileScheme)
+			id, ok := recordformat.CutFile(rule.Reference)
 			raw, err := hex.DecodeString(id)
 			if !ok || err != nil || len(raw) != 16 && len(raw) != 32 || id != strings.ToLower(id) || rule.LocalFile != "" || rule.Bucket != "" || rule.FileName == "" || len(rule.FileName) > 255 || ArchiveFilename(rule.FileName) != rule.FileName {
 				return nil, invalid

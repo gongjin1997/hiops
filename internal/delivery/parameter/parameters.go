@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"fmt"
+	"hiops/internal/recordformat"
 	"io"
 	"net/http"
 	"strconv"
@@ -96,7 +97,7 @@ func RegisterDeliveryParameters(mux *http.ServeMux, base wire.Service, wrap func
 
 func parameterAliases(rows []wire.Object) []wire.Object {
 	for _, row := range rows {
-		if strings.HasPrefix(wire.Str(row["keyValue"]), wire.ProtectedGlobalPrefix) || wire.Str(row["encryptTag"]) == "1" {
+		if recordformat.Protected(wire.Str(row["keyValue"])) || wire.Str(row["encryptTag"]) == "1" {
 			row["keyValue"] = wire.MaskedStorageKey
 		}
 		row["key"], row["value"] = row["keyName"], row["keyValue"]
@@ -255,7 +256,7 @@ func putParameter(ctx context.Context, tx *sql.Tx, kind, id string, in wire.Obje
 	if batch {
 		batchID, tag = strconv.FormatInt(now, 10), "0"
 	}
-	if strings.HasPrefix(wire.Str(in["keyValue"]), wire.ProtectedGlobalPrefix) {
+	if recordformat.Protected(wire.Str(in["keyValue"])) {
 		tag = "1"
 	}
 	args := []any{id, wire.Str(in["keyName"]), preparation.Text(in["keyValue"]), kind, preparation.Text(in["appid"]), preparation.Text(in["mapping"]),
@@ -356,7 +357,7 @@ func (s service) saveParametersChanged(tx *sql.Tx, r *http.Request, kind string,
 		}
 		if changes != nil {
 			change := wire.Object{"id": id, "mapping": row["mapping"], "keyName": key, "keyValue": row["keyValue"], "description": row["description"], "appid": row["appid"], "parameterType": kind}
-			if strings.HasPrefix(wire.Str(change["keyValue"]), wire.ProtectedGlobalPrefix) {
+			if recordformat.Protected(wire.Str(change["keyValue"])) {
 				change["keyValue"] = wire.MaskedStorageKey
 			}
 			*changes = append(*changes, change)
@@ -527,7 +528,7 @@ func (s service) protectParameter(ctx context.Context, tx *sql.Tx, kind, id, rul
 			return "", err
 		}
 	}
-	known := strings.HasPrefix(prior, wire.ProtectedGlobalPrefix)
+	known := recordformat.Protected(prior)
 	if known {
 		oldScope := parameterCipherScope(kind, wire.Object{"keyName": key, "appid": appid, "mapping": mapping})
 		plain, problem := wire.VisibleParameterValue(prior, "1", oldScope, s.CredentialKey, true)
@@ -542,7 +543,7 @@ func (s service) protectParameter(ctx context.Context, tx *sql.Tx, kind, id, rul
 			return "", nil
 		}
 	}
-	if strings.HasPrefix(incoming, wire.ProtectedGlobalPrefix) {
+	if recordformat.Protected(incoming) {
 		return "参数密文不能由客户端指定", nil
 	}
 	if !known && (!required || incoming == "" || wire.OpaquePreparationValue(incoming)) {

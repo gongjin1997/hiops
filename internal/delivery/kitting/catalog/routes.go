@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"hiops/internal/recordformat"
 	"io"
 	"net/http"
 	"path"
@@ -98,7 +99,7 @@ func structureKitting(tx *sql.Tx, r *http.Request, in wire.Object, opts wire.Opt
 		}
 	}
 	if importType == httpx.LegacyStoreType {
-		manifest, err = source.ReadManifest(ctx, wire.Str(in[httpx.LegacyFieldJSONPathOnStore]))
+		manifest, err = source.ReadManifest(ctx, wire.Str(in[recordformat.V1().Template.Manifest]))
 		if err != nil {
 			return nil, err
 		}
@@ -145,7 +146,7 @@ func structureKitting(tx *sql.Tx, r *http.Request, in wire.Object, opts wire.Opt
 		"status": FirstKittingValue(manifest.Content, "kitting_type", "Type"), "createdBy": wire.Actor(r),
 		"createdDate": time.Now().UnixMilli(), "pathPrefix": prefix, "targetBucket": in["targetBucket"],
 		"operateType": KittingOperateType(manifest.Content), "origVersion": FirstKittingValue(manifest.Content, "origVersion", "version"),
-		"importType": importType, httpx.LegacyFieldJSONPathOnStore: in[httpx.LegacyFieldJSONPathOnStore], "kittingKind": parsed.Kind,
+		"importType": importType, recordformat.V1().Template.Manifest: in[recordformat.V1().Template.Manifest], "kittingKind": parsed.Kind,
 	}
 	var ruleProject wire.Object
 	if err = json.Unmarshal(ruleProjectBytes, &ruleProject); err != nil {
@@ -269,7 +270,7 @@ func (s service) resolveModelKitting(r *http.Request, in wire.Object, opts wire.
 		"origVersion": FirstKittingValue(manifest.Content, "version", "Version"),
 		"status":      wire.Str(manifest.Content["kitting_type"]),
 		"version":     version, "byname": version, "kittingKind": parsed.Kind, "createdBy": wire.Actor(r),
-		"createdDate": time.Now().UnixMilli(), httpx.LegacyFieldJSONPathOnStore: key, "operateType": KittingOperateType(manifest.Content), "projectId": project,
+		"createdDate": time.Now().UnixMilli(), recordformat.V1().Template.Manifest: key, "operateType": KittingOperateType(manifest.Content), "projectId": project,
 	}
 	registry, err := opts.EnvironmentRegistry(ctx, tx)
 	if err != nil {

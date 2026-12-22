@@ -5,7 +5,8 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"hiops/internal/httpx"
+	"hiops/internal/recordformat"
+
 	"net/http"
 	"strings"
 	"time"
@@ -133,7 +134,7 @@ SELECT
  EXISTS (SELECT 1 FROM ancestors a WHERE NOT EXISTS (SELECT 1 FROM related r WHERE r.id=a.id)
    AND lower(coalesce(a.payload->>'status','')) NOT IN ('success','fail','timeout'))
  OR EXISTS (SELECT 1 FROM ancestors a JOIN deploy_stacks o ON o.family='op_service_t' AND o.id=a.payload->>'opsId' AND o.payload->>'appId'=$1
-    WHERE o.payload->>'executor'='`+httpx.LegacyOrderExecutor+`' AND o.payload->>'`+httpx.LegacyOrderDeployTaskID+`'=a.payload->>'`+httpx.LegacyOrderDeployTaskID+`')
+    WHERE o.payload->>'executor'='`+recordformat.V1().Execution.Executor+`' AND o.payload->>'`+recordformat.V1().Execution.TaskID+`'=a.payload->>'`+recordformat.V1().Execution.TaskID+`')
  OR EXISTS (SELECT 1 FROM runtime_runs run
    WHERE lower(coalesce(run.payload->>'status','')) NOT IN ('success','fail','timeout','stop')
       OR (lower(run.payload->>'status')='stop' AND EXISTS (

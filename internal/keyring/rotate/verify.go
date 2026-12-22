@@ -4,10 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"encoding/base64"
+	"hiops/internal/recordformat"
 	"strconv"
-	"strings"
 
-	"hiops/internal/httpx"
 	"hiops/internal/keyring"
 )
 
@@ -342,7 +341,7 @@ WHERE secret_enc IS NOT NULL AND octet_length(secret_enc) > 0 ORDER BY scope, ki
 	}
 
 	// Per-environment checks.
-	prefix := httpx.LegacySecretPrefix
+
 	for _, sc := range scopes {
 		scopeName := "env:" + sc.envID
 		tx, err := beginScopedTx(ctx, db, sc.schema, true)
@@ -460,7 +459,7 @@ WHERE auth_type <> 'none' AND credentials_encrypted <> '' ORDER BY id`)
 			var fails []VerifyFailure
 			rows, err := tx.QueryContext(ctx, `SELECT id, parameter_type, coalesce(appid,''), coalesce(mapping,''), key_name, key_value
 FROM delivery_parameter_versions
-WHERE key_value IS NOT NULL AND left(key_value, $1) = $2 ORDER BY id`, len(prefix), prefix)
+WHERE key_value IS NOT NULL AND key_value ~ $1 ORDER BY id`, recordformat.ProtectedPattern())
 			if err != nil {
 				_ = tx.Rollback()
 				return report, err
@@ -473,7 +472,13 @@ WHERE key_value IS NOT NULL AND left(key_value, $1) = $2 ORDER BY id`, len(prefi
 					return report, err
 				}
 				owner := parameterOwner(ptype, appID, mapping, keyName)
-				raw, decErr := base64.RawStdEncoding.DecodeString(strings.TrimPrefix(val, prefix))
+				encoded, recognized := recordformat.CutParameter(val)
+				if !recognized {
+					c++
+					fails = append(fails, VerifyFailure{Scope: scopeName, Store: "delivery_parameter_versions", RowID: id, Owner: owner, Error: "unknown parameter envelope"})
+					continue
+				}
+				raw, decErr := base64.RawStdEncoding.DecodeString(encoded)
 				if decErr != nil {
 					c++
 					fails = append(fails, VerifyFailure{Scope: scopeName, Store: "delivery_parameter_versions", RowID: id, Owner: owner, Error: "base64 decode failed"})

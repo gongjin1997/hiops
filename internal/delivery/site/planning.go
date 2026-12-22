@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hiops/internal/recordformat"
 	"math"
 	"net/http"
 	"sort"
@@ -755,7 +756,7 @@ func (s *Service) environmentParamSuggestions(ctx context.Context, envID, produc
 		return nil
 	}
 	usable := func(value, tag string) bool {
-		return value != "" && tag != "1" && !strings.EqualFold(tag, "true") && !strings.HasPrefix(value, httpx.LegacySecretPrefix)
+		return value != "" && tag != "1" && !strings.EqualFold(tag, "true") && !recordformat.Protected(value)
 	}
 	var out []ParamSuggestion
 	if len(globalKeys) > 0 {

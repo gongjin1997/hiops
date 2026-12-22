@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-const legacyMaintenanceSchema = `CREATE TABLE ` + store.LegacyTablePrefix + `maintenance_windows (
+const legacyMaintenanceSchema = `CREATE TABLE ` + store.BootstrapTablePrefix + `maintenance_windows (
  environment_id text NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
  job text NOT NULL CHECK(job IN ('operation-log','parameter-archives')),
  last_window date NOT NULL,

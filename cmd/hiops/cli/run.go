@@ -22,8 +22,8 @@ import (
 	"hiops/internal/conf"
 	"hiops/internal/environment"
 	"hiops/internal/httpx"
-	"hiops/internal/migrate/previous"
 	"hiops/internal/software"
+	"hiops/internal/store"
 	"hiops/internal/web"
 )
 
@@ -41,7 +41,7 @@ func writeRootHelp(w io.Writer) error {
   serve     启动一体化服务（HTTP 接口 + 新控制台 + 后台调度器，默认）
   api       仅启动 HTTP 接口与控制台（不运行后台调度器）
   worker    仅启动后台调度与任务执行进程
-  migrate   执行数据库架构迁移或从旧版升级迁移
+  migrate   新装或从 0.9 及以后版本更新数据库结构
   admin     平台管理命令（配置检查、初始化管理员、重置口令、密钥轮换、数据校验）
   version   显示产品版本、构建时间与数据库结构版本
   help      显示本帮助信息
@@ -122,28 +122,19 @@ func Run(args []string, stdout io.Writer) error {
 	fs := flag.NewFlagSet("hiops "+mode, flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	var configPath string
-	var upgradeFromPrevious bool
-	var backupDir, previousEnvFile, previousYAMLFile, installedEnv, installedAppID, targetDBURLFile, runID string
 	fs.StringVar(&configPath, "config", "", "hiops.yaml 配置文件路径")
-	if mode == "migrate" {
-		fs.BoolVar(&upgradeFromPrevious, "upgrade-from-previous", false, "从上一代版本执行一次性升级迁移（方案 10.1）")
-		fs.StringVar(&backupDir, "backup-dir", "", "升级导出与报告输出目录（--upgrade-from-previous 必填）")
-		fs.StringVar(&previousEnvFile, "previous-env-file", "", "旧版本环境变量文件路径（导入连接配置与运行设置）")
-		fs.StringVar(&previousYAMLFile, "previous-config", "", "旧版本配置文件路径（可选，用于导入 transition 项）")
-		fs.StringVar(&installedEnv, "installed-env", "", "旧安装环境标识（未设置时默认为 main）")
-		fs.StringVar(&installedAppID, "installed-app-id", "", "旧安装应用标识（未设置时默认为 hiops）")
-		fs.StringVar(&targetDBURLFile, "target-db-url-file", "", "目标业务数据库连接串文件（每行一个 DSN，改名旧 sql_version 表）")
-		fs.StringVar(&runID, "run-id", "", "指定升级任务编号（用于断点续跑）")
-	}
 	if err := fs.Parse(rest); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			descMap := map[string]string{
 				"serve":   "启动一体化服务（HTTP 接口、新控制台与后台调度器）",
 				"api":     "仅启动 HTTP 接口与控制台进程",
 				"worker":  "仅启动后台调度与异步任务执行进程",
-				"migrate": "执行平台数据库结构迁移或旧版本升级迁移",
+				"migrate": "新装或从 0.9 及以后的版本更新数据库结构",
 			}
 			return writeSubcommandHelp(stdout, "hiops "+mode+" [参数]", descMap[mode], fs, "")
+		}
+		if mode == "migrate" {
+			return errors.New("迁移参数无效，运行 hiops migrate --help 查看用法。早于 0.9 的实例请先使用 0.9 过渡版升级")
 		}
 		return err
 	}
@@ -213,27 +204,10 @@ func Run(args []string, stdout io.Writer) error {
 	// deadline has to fit a large database rather than a quick connect.
 	startCtx, cancel := context.WithTimeout(ctx, StartupTimeout)
 	defer cancel()
+	if err = store.CheckUpgradeSource(startCtx, db); err != nil {
+		return err
+	}
 	if mode == "migrate" {
-		if upgradeFromPrevious {
-			migCtx, migCancel := context.WithTimeout(ctx, 30*time.Minute)
-			defer migCancel()
-			rep, err := previous.Run(migCtx, db, previous.Options{
-				BackupDir:        backupDir,
-				PreviousEnvFile:  previousEnvFile,
-				PreviousYAMLFile: previousYAMLFile,
-				InstalledEnv:     firstString(installedEnv, options.LegacyProject),
-				InstalledAppID:   firstString(installedAppID, options.LegacyAppID),
-				CredentialKey:    sec.CredentialKey,
-				TargetDBURLFile:  targetDBURLFile,
-				RunID:            runID,
-			})
-			if err != nil {
-				return err
-			}
-			_, _ = fmt.Fprintf(stdout, "升级迁移已完成（任务 %s，v125 审计分区耗时 %d ms，升级遗留 %d 条）\n报告 JSON：%s\n报告 HTML：%s\n",
-				rep.RunID, rep.V125AuditPartitionMs, len(rep.Leftovers), rep.JSONReportPath, rep.HTMLReportPath)
-			return nil
-		}
 		if err := app.MigrateSchema(startCtx, db, options.LegacyProject); err != nil {
 			return err
 		}
@@ -300,15 +274,6 @@ func Run(args []string, stdout io.Writer) error {
 		return err
 	}
 	return nil
-}
-
-func firstString(values ...string) string {
-	for _, v := range values {
-		if s := strings.TrimSpace(v); s != "" {
-			return s
-		}
-	}
-	return ""
 }
 
 // Stop every loop before releasing its database and temporary files.

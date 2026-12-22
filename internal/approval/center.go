@@ -70,17 +70,17 @@ DECLARE c record;
 BEGIN
  FOR c IN
   SELECT conname FROM pg_constraint
-  WHERE conrelid = '` + store.LegacyTablePrefix + `operation_risk_orders'::regclass
+  WHERE conrelid = '` + store.BootstrapTablePrefix + `operation_risk_orders'::regclass
     AND contype = 'c'
     AND pg_get_constraintdef(oid) LIKE '%decided_by <> requester%'
  LOOP
-  EXECUTE format('ALTER TABLE ` + store.LegacyTablePrefix + `operation_risk_orders DROP CONSTRAINT %I', c.conname);
+  EXECUTE format('ALTER TABLE ` + store.BootstrapTablePrefix + `operation_risk_orders DROP CONSTRAINT %I', c.conname);
  END LOOP;
 END $$;
 
-ALTER TABLE ` + store.LegacyTablePrefix + `operation_risk_orders
+ALTER TABLE ` + store.BootstrapTablePrefix + `operation_risk_orders
  DROP CONSTRAINT IF EXISTS hiops_risk_orders_sod_check;
-ALTER TABLE ` + store.LegacyTablePrefix + `operation_risk_orders
+ALTER TABLE ` + store.BootstrapTablePrefix + `operation_risk_orders
  ADD CONSTRAINT hiops_risk_orders_sod_check
  CHECK (decided_by IS NULL OR status = 'revoked' OR decided_by <> requester);
 `

@@ -25,12 +25,12 @@ const SaltMinionBindingPath = MasterConfigPath + "/minionBindings"
 
 // Rows are local to an environment schema. Each write creates a new grant
 // identity so an old ticket cannot follow a change or a revoked/readded row.
-const SaltMinionBindingSchema = `CREATE TABLE ` + store.LegacyTablePrefix + `salt_minion_bindings (
+const SaltMinionBindingSchema = `CREATE TABLE ` + store.BootstrapTablePrefix + `salt_minion_bindings (
  app_id text NOT NULL, asset_id text NOT NULL, host_name text NOT NULL, host_ip text NOT NULL,
- master_id bigint NOT NULL REFERENCES ` + store.LegacyTablePrefix + `master_configs(id) ON DELETE CASCADE, minion_id text NOT NULL,
+ master_id bigint NOT NULL REFERENCES ` + store.BootstrapTablePrefix + `master_configs(id) ON DELETE CASCADE, minion_id text NOT NULL,
  grant_id uuid NOT NULL DEFAULT gen_random_uuid(), actor text NOT NULL, updated_at timestamptz NOT NULL DEFAULT clock_timestamp(),
  PRIMARY KEY(app_id,asset_id), UNIQUE(app_id,master_id,minion_id), UNIQUE(grant_id));
-CREATE INDEX ` + store.LegacyTablePrefix + `salt_minion_bindings_master ON ` + store.LegacyTablePrefix + `salt_minion_bindings(master_id);`
+CREATE INDEX ` + store.BootstrapTablePrefix + `salt_minion_bindings_master ON ` + store.BootstrapTablePrefix + `salt_minion_bindings(master_id);`
 
 const MaxSaltTargets = 32
 

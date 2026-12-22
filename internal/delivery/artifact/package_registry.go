@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"hiops/internal/recordformat"
 	"net/http"
 	"path"
 	"strconv"
@@ -13,33 +14,33 @@ import (
 	"unicode/utf8"
 
 	"hiops/internal/delivery/wire"
-	"hiops/internal/httpx"
+
 	"hiops/internal/store"
 )
 
-const PackageSchema = `CREATE TABLE ` + store.LegacyTablePrefix + `package_versions(
+const PackageSchema = `CREATE TABLE ` + store.BootstrapTablePrefix + `package_versions(
  id text PRIMARY KEY DEFAULT replace(gen_random_uuid()::text,'-',''), metadata jsonb NOT NULL CHECK(jsonb_typeof(metadata)='object'),
  created timestamptz NOT NULL DEFAULT now());
-CREATE INDEX ` + store.LegacyTablePrefix + `package_version_key ON ` + store.LegacyTablePrefix + `package_versions((metadata->>'name'),(metadata->>'version'),created DESC);
-CREATE INDEX ` + store.LegacyTablePrefix + `package_version_category ON ` + store.LegacyTablePrefix + `package_versions((metadata->>'projectcode'),created DESC);
-CREATE TABLE ` + store.LegacyTablePrefix + `package_items(
- id text PRIMARY KEY DEFAULT replace(gen_random_uuid()::text,'-',''), version_id text NOT NULL REFERENCES ` + store.LegacyTablePrefix + `package_versions(id) ON DELETE CASCADE,
+CREATE INDEX ` + store.BootstrapTablePrefix + `package_version_key ON ` + store.BootstrapTablePrefix + `package_versions((metadata->>'name'),(metadata->>'version'),created DESC);
+CREATE INDEX ` + store.BootstrapTablePrefix + `package_version_category ON ` + store.BootstrapTablePrefix + `package_versions((metadata->>'projectcode'),created DESC);
+CREATE TABLE ` + store.BootstrapTablePrefix + `package_items(
+ id text PRIMARY KEY DEFAULT replace(gen_random_uuid()::text,'-',''), version_id text NOT NULL REFERENCES ` + store.BootstrapTablePrefix + `package_versions(id) ON DELETE CASCADE,
  metadata jsonb NOT NULL CHECK(jsonb_typeof(metadata)='object'), sequence_no bigint NOT NULL);
-CREATE INDEX ` + store.LegacyTablePrefix + `package_items_version ON ` + store.LegacyTablePrefix + `package_items(version_id,sequence_no DESC);`
+CREATE INDEX ` + store.BootstrapTablePrefix + `package_items_version ON ` + store.BootstrapTablePrefix + `package_items(version_id,sequence_no DESC);`
 
 // PackageWorkSchema defines the package worker queue table referenced by both
 // package registry guards and kitting work processors.
-const PackageWorkSchema = `CREATE TABLE ` + store.LegacyTablePrefix + `package_work (
- item text NOT NULL REFERENCES ` + store.LegacyTablePrefix + `package_items(id) ON DELETE CASCADE,
+const PackageWorkSchema = `CREATE TABLE ` + store.BootstrapTablePrefix + `package_work (
+ item text NOT NULL REFERENCES ` + store.BootstrapTablePrefix + `package_items(id) ON DELETE CASCADE,
  field text NOT NULL CHECK(field IN ('isorigpackexist','iscurrpackexist','ismidpackexist')),
  kind text NOT NULL CHECK(kind IN ('check','copy')), source_path text NOT NULL,target_path text NOT NULL DEFAULT '',
  created timestamptz NOT NULL DEFAULT now(), claim text, expires timestamptz, PRIMARY KEY(item,field));
-CREATE INDEX ` + store.LegacyTablePrefix + `package_work_ready ON ` + store.LegacyTablePrefix + `package_work(created,item);`
+CREATE INDEX ` + store.BootstrapTablePrefix + `package_work_ready ON ` + store.BootstrapTablePrefix + `package_work(created,item);`
 
 const versionDTO = "(metadata || jsonb_build_object('id',id))"
 const itemDTO = "((metadata - '_middleImageCopy') || jsonb_build_object('id',id,'projectid',version_id))"
 
-var versionKeys = append(strings.Fields("origid projectcode name byname version description status createdBy createdDate pathPrefix targetBucket operateType origVersion importType"), httpx.LegacyFieldJSONPathOnStore)
+var versionKeys = append(strings.Fields("origid projectcode name byname version description status createdBy createdDate pathPrefix targetBucket operateType origVersion importType"), recordformat.V1().Template.Manifest)
 var itemKeys = strings.Fields("origpackid type tagInfo checksumSha256 checksumMd5 pathType origdirectory origpath currpath pathname version isorigpackexist iscurrpackexist ismidpackexist packcate schematar serviceName name taskid iszippack fullname mediumpath createdDate ruleVariable serialNumber log signatureFilepath imageType baseImageRepoUrl")
 
 func packageMetadata(input wire.Object, keys []string) wire.Object {

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"hiops/internal/recordformat"
 	"io"
 	"net/http"
 	"sort"
@@ -68,7 +69,7 @@ func isComponentTemplateDisabled(doc contract.Document) bool {
 	if ct != "JSON" && ct != "YAML" {
 		return true
 	}
-	if typ != contract.ComponentTypeGeneral && !strings.EqualFold(typ, "general") && typ != httpx.LegacyComponentType {
+	if typ != contract.ComponentTypeGeneral && !strings.EqualFold(typ, "general") && typ != httpx.LegacyComponentType && typ != recordformat.V1().Template.Component {
 		return true
 	}
 	return false

@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hiops/internal/recordformat"
 	"maps"
 	"net/http"
 	"net/url"
@@ -685,7 +686,7 @@ func selectableAttachmentID(id string) bool {
 	if id == "" || len(id) > 4096 || strings.TrimSpace(id) != id || !utf8.ValidString(id) || sqlstep.HasParentPathSegment(id) {
 		return false
 	}
-	key := strings.TrimPrefix(id, httpx.LegacyFileScheme)
+	key, _ := recordformat.CutFile(id)
 	return key != "" && !strings.ContainsAny(key, "/\\:\x00\r\n?#") && !strings.Contains(key, "${") &&
 		!strings.Contains(key, "[userid]") && !strings.Contains(key, "[appid]")
 }

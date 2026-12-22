@@ -87,10 +87,10 @@ func DeletedComponentFamilyOf(family string) string {
 // Schema runs in the installed schema and in each environment's business schema (historical v38 DDL).
 // Duplicate historical documents can still be inspected and repaired in place.
 const Schema = `
-CREATE INDEX ` + hiopsstore.LegacyTablePrefix + `appmodel_name_version ON ` + hiopsstore.LegacyTablePrefix + `deployment_doc
+CREATE INDEX ` + hiopsstore.BootstrapTablePrefix + `appmodel_name_version ON ` + hiopsstore.BootstrapTablePrefix + `deployment_doc
  ((payload->>'appId'), (payload->>'amName'), (payload->>'amVersion'))
  WHERE family='dp_appmodel_t';
-CREATE INDEX ` + hiopsstore.LegacyTablePrefix + `appmodel_update_date ON ` + hiopsstore.LegacyTablePrefix + `deployment_doc
+CREATE INDEX ` + hiopsstore.BootstrapTablePrefix + `appmodel_update_date ON ` + hiopsstore.BootstrapTablePrefix + `deployment_doc
  ((payload->>'amType'), (payload->>'lasteUpadteDate') DESC, seq DESC)
  WHERE family='dp_appmodel_t';
 `
@@ -194,64 +194,64 @@ CREATE INDEX IF NOT EXISTS deploy_stack_config_works_app_date_idx ON deploy_stac
 
 DO $$
 BEGIN
- IF to_regclass('` + hiopsstore.LegacyTablePrefix + `deployment_doc') IS NOT NULL THEN
+ IF to_regclass('` + hiopsstore.BootstrapTablePrefix + `deployment_doc') IS NOT NULL THEN
   INSERT INTO deploy_templates(family, id, payload, seq)
-  SELECT family, id, payload, seq FROM ` + hiopsstore.LegacyTablePrefix + `deployment_doc
+  SELECT family, id, payload, seq FROM ` + hiopsstore.BootstrapTablePrefix + `deployment_doc
   WHERE family IN ('dp_appmodel_t','ops_component_template_t','appdeploy_upload')
   ON CONFLICT (family, id) DO NOTHING;
 
   INSERT INTO deploy_template_versions(id, payload, seq)
-  SELECT id, payload, seq FROM ` + hiopsstore.LegacyTablePrefix + `deployment_doc
+  SELECT id, payload, seq FROM ` + hiopsstore.BootstrapTablePrefix + `deployment_doc
   WHERE family='dp_appmodel_new_t'
   ON CONFLICT (id) DO NOTHING;
 
   INSERT INTO deploy_run_groups(family, id, payload, seq)
-  SELECT family, id, payload, seq FROM ` + hiopsstore.LegacyTablePrefix + `deployment_doc
+  SELECT family, id, payload, seq FROM ` + hiopsstore.BootstrapTablePrefix + `deployment_doc
   WHERE family IN ('dp_appmodelgroup_t','appdeploy_group_archive')
   ON CONFLICT (family, id) DO NOTHING;
 
   INSERT INTO deploy_run_group_versions(id, payload, seq)
-  SELECT id, payload, seq FROM ` + hiopsstore.LegacyTablePrefix + `deployment_doc
+  SELECT id, payload, seq FROM ` + hiopsstore.BootstrapTablePrefix + `deployment_doc
   WHERE family='dp_appmodelgroup_new_t'
   ON CONFLICT (id) DO NOTHING;
 
   INSERT INTO deploy_stacks(family, id, payload, seq)
-  SELECT family, id, payload, seq FROM ` + hiopsstore.LegacyTablePrefix + `deployment_doc
+  SELECT family, id, payload, seq FROM ` + hiopsstore.BootstrapTablePrefix + `deployment_doc
   WHERE family IN ('dp_appmodel_job_t','iac_job_t','op_service_t')
   ON CONFLICT (family, id) DO NOTHING;
 
   INSERT INTO deploy_run_group_stacks(id, payload, seq)
-  SELECT id, payload, seq FROM ` + hiopsstore.LegacyTablePrefix + `deployment_doc
+  SELECT id, payload, seq FROM ` + hiopsstore.BootstrapTablePrefix + `deployment_doc
   WHERE family='dp_appmodelgroupjob_t'
   ON CONFLICT (id) DO NOTHING;
 
   INSERT INTO deploy_stack_tasks(family, id, payload, seq)
-  SELECT family, id, payload, seq FROM ` + hiopsstore.LegacyTablePrefix + `deployment_doc
+  SELECT family, id, payload, seq FROM ` + hiopsstore.BootstrapTablePrefix + `deployment_doc
   WHERE family IN ('dp_appmodel_task_t','iac_sub_job_t','salt_remote_copy_t')
   ON CONFLICT (family, id) DO NOTHING;
 
   INSERT INTO deploy_stack_logs(family, id, payload, seq)
-  SELECT family, id, payload, seq FROM ` + hiopsstore.LegacyTablePrefix + `deployment_doc
+  SELECT family, id, payload, seq FROM ` + hiopsstore.BootstrapTablePrefix + `deployment_doc
   WHERE family IN ('dp_appmodel_tasklog_t','dp_appmodel_joblog_t','dp_stack_log_t')
   ON CONFLICT (family, id) DO NOTHING;
 
   INSERT INTO deploy_stack_groups(id, payload, seq)
-  SELECT id, payload, seq FROM ` + hiopsstore.LegacyTablePrefix + `deployment_doc
+  SELECT id, payload, seq FROM ` + hiopsstore.BootstrapTablePrefix + `deployment_doc
   WHERE family='dp_stack_group_t'
   ON CONFLICT (id) DO NOTHING;
 
   INSERT INTO deploy_stack_entries(id, payload, seq)
-  SELECT id, payload, seq FROM ` + hiopsstore.LegacyTablePrefix + `deployment_doc
+  SELECT id, payload, seq FROM ` + hiopsstore.BootstrapTablePrefix + `deployment_doc
   WHERE family='dp_stack_data_t'
   ON CONFLICT (id) DO NOTHING;
 
   INSERT INTO deploy_stack_config_works(id, payload, seq)
-  SELECT id, payload, seq FROM ` + hiopsstore.LegacyTablePrefix + `deployment_doc
+  SELECT id, payload, seq FROM ` + hiopsstore.BootstrapTablePrefix + `deployment_doc
   WHERE family='stack_config_work' OR family LIKE '%\_stack\_config\_work' ESCAPE '\'
   ON CONFLICT (id) DO NOTHING;
 
   INSERT INTO deploy_templates(family, id, payload, seq)
-  SELECT family, id, payload, seq FROM ` + hiopsstore.LegacyTablePrefix + `deployment_doc
+  SELECT family, id, payload, seq FROM ` + hiopsstore.BootstrapTablePrefix + `deployment_doc
   WHERE family NOT IN (
    'dp_appmodel_t','ops_component_template_t','appdeploy_upload','dp_appmodel_new_t',
    'dp_appmodelgroup_t','appdeploy_group_archive','dp_appmodelgroup_new_t',
@@ -274,16 +274,16 @@ BEGIN
   PERFORM setval(pg_get_serial_sequence('deploy_stack_entries', 'seq'), COALESCE((SELECT max(seq) FROM deploy_stack_entries), 1), EXISTS (SELECT 1 FROM deploy_stack_entries));
   PERFORM setval(pg_get_serial_sequence('deploy_stack_config_works', 'seq'), COALESCE((SELECT max(seq) FROM deploy_stack_config_works), 1), EXISTS (SELECT 1 FROM deploy_stack_config_works));
 
-  DROP TABLE ` + hiopsstore.LegacyTablePrefix + `deployment_doc CASCADE;
+  DROP TABLE ` + hiopsstore.BootstrapTablePrefix + `deployment_doc CASCADE;
  END IF;
 
- IF to_regclass('` + hiopsstore.LegacyTablePrefix + `appmodel_runtime_work') IS NOT NULL
+ IF to_regclass('` + hiopsstore.BootstrapTablePrefix + `appmodel_runtime_work') IS NOT NULL
     AND NOT EXISTS (
      SELECT 1 FROM pg_constraint
      WHERE conname = 'deploy_runtime_works_stack_fkey'
-       AND conrelid = to_regclass('` + hiopsstore.LegacyTablePrefix + `appmodel_runtime_work')
+       AND conrelid = to_regclass('` + hiopsstore.BootstrapTablePrefix + `appmodel_runtime_work')
     ) THEN
-  ALTER TABLE ` + hiopsstore.LegacyTablePrefix + `appmodel_runtime_work
+  ALTER TABLE ` + hiopsstore.BootstrapTablePrefix + `appmodel_runtime_work
    ADD CONSTRAINT deploy_runtime_works_stack_fkey
    FOREIGN KEY (family, job_id) REFERENCES deploy_stacks(family, id) ON DELETE CASCADE;
  END IF;

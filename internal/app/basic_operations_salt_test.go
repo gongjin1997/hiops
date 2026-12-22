@@ -192,7 +192,7 @@ func TestFoundationSaltSendfileAdmissionPostgres(t *testing.T) {
 			r.AddCookie(method)
 			r.Header.Set("fourNum", input.Reference)
 			r.Header.Set("fourNumType", "2")
-			r.Header.Set(httpx.LegacyRiskTokenHeader, token)
+			r.Header.Set("X-Approval-Token", token)
 		}
 		r.Header.Set("Idempotency-Key", key)
 		r.Header.Set("X-HiOPS-Environment", environment)
@@ -421,10 +421,10 @@ func TestFoundationSaltMigrationPreservesNativeRowsPostgres(t *testing.T) {
  VALUES('0640','existing-mode-label','filePermission',65,'initial-admin','initial-admin');
  INSERT INTO ops_job_t(job_oid,job_name,appid,job_group,status,content,timeout,apply_type,four_name,created_by,last_updated_by,created_date,last_updated_date)
  VALUES('historical-file','历史文件','main','file','running','{}',300,0,'0','initial-admin','initial-admin',clock_timestamp(),clock_timestamp());
- INSERT INTO ` + store.LegacyTablePrefix + `basic_jobs(job,kind,parameters,requester,fingerprint,deadline)
+ INSERT INTO ` + store.BootstrapTablePrefix + `basic_jobs(job,kind,parameters,requester,fingerprint,deadline)
  VALUES('historical-file','sendfile','{}','initial-admin','v93',clock_timestamp()+interval '10 minutes');
  INSERT INTO ops_task_t(id,job_oid,task_type,status) VALUES('historical-task','historical-file','file','running');
- INSERT INTO ` + store.LegacyTablePrefix + `basic_targets(id,job,task,node_id,node_name,address,environment,credential_hash,ordinal,status,lease_hash,receipt)
+ INSERT INTO ` + store.BootstrapTablePrefix + `basic_targets(id,job,task,node_id,node_name,address,environment,credential_hash,ordinal,status,lease_hash,receipt)
  VALUES('historical-target','historical-file','historical-task','known-node','known-host','192.0.2.190','staging','known-hash',1,'running','old-lease','{"message":"keep"}');`)
 	if err != nil {
 		t.Fatal(err)

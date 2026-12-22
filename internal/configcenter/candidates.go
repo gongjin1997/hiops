@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
+	"hiops/internal/recordformat"
 	"io"
 	"net/http"
 	"net/url"
@@ -538,9 +539,9 @@ func ReadStackLabels(ctx context.Context, tx *sql.Tx, app, env string, labels, k
    WHERE p ? f AND jsonb_typeof(p->f)<>'string')
  AND coalesce(p->'encrypted','false'::jsonb)='false'::jsonb AND coalesce(p->'encrypt','false'::jsonb)='false'::jsonb
  THEN CASE WHEN jsonb_typeof(p->'value')='string' AND NOT starts_with(p->>'value',$5)
- AND NOT starts_with(p->>'value',$6) AND NOT starts_with(p->>'value',$7) THEN p->>'value' END END
+ AND NOT starts_with(p->>'value',$6) AND (p->>'value') !~ $7 THEN p->>'value' END END
  FROM chosen ORDER BY k COLLATE "C",id COLLATE "C"`
-	rows, err = tx.QueryContext(ctx, read, app, env, pq.Array(labels), pq.Array(keys), EncryptedPrefix, keyring.SM4ValuePrefix, httpx.LegacySecretPrefix)
+	rows, err = tx.QueryContext(ctx, read, app, env, pq.Array(labels), pq.Array(keys), EncryptedPrefix, keyring.SM4ValuePrefix, recordformat.ProtectedPattern())
 	if err != nil {
 		return nil, nil, err
 	}

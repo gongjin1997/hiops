@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"hiops/internal/httpx"
+	"hiops/internal/recordformat"
 
 	"hiops/internal/deploy/group"
 	"hiops/internal/release"
@@ -14,7 +15,7 @@ import (
 
 func (s *Service) cancelEngineeringNativeReleases(ctx context.Context, tx *sql.Tx, run, actor string) error {
 	rows, err := tx.QueryContext(ctx, `SELECT DISTINCT i.receipt->>'releaseId' FROM delivery_engineering_items i
- WHERE i.run_id=$1 AND i.state IN ('watch','unconfirmed') AND i.receipt->>'provider'='`+httpx.LegacyWatchProvider+`'
+ WHERE i.run_id=$1 AND i.state IN ('watch','unconfirmed') AND i.receipt->>'provider' IN ('`+httpx.LegacyWatchProvider+`','`+recordformat.V1().Receipt.Provider+`')
  AND nullif(i.receipt->>'releaseId','') IS NOT NULL`, run)
 	if err != nil {
 		return err
@@ -176,7 +177,7 @@ func (s *Service) stopSingleEngineeringReceipt(ctx context.Context, tx *sql.Tx, 
 		if id != "" {
 			_, _ = group.StopLocalDeployment(ctx, tx, app, family, id)
 		}
-	case httpx.LegacyWatchProvider:
+	case httpx.LegacyWatchProvider, recordformat.V1().Receipt.Provider:
 		relID := httpx.PortalText(receipt, "releaseId")
 		if relID == "" {
 			return nil

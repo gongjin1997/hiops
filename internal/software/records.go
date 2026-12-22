@@ -5,7 +5,8 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"hiops/internal/store"
+	"hiops/internal/httpx"
+
 	"net/http"
 	"regexp"
 	"sort"
@@ -16,7 +17,7 @@ import (
 	"github.com/lib/pq"
 )
 
-const RecordPrefix = store.LegacyURLPrefix + "/foundation/api/softVersionOperaRecord"
+const RecordPrefix = httpx.LegacyPrefix + "/foundation/api/softVersionOperaRecord"
 
 // RecordSchema is the migration for the operational release history mapper.
 const RecordSchema = `

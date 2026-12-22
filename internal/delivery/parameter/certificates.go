@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hiops/internal/recordformat"
 	"net/http"
 	"strconv"
 	"strings"
@@ -290,8 +291,8 @@ func (c certificates) sync(tx *sql.Tx, r *http.Request, ids []string, check bool
 		e = tx.QueryRowContext(ctx, `SELECT coalesce(key_value,'') FROM delivery_parameter_versions WHERE parameter_type='global' AND version_tag='last' AND key_name=$1 AND appid='ALL' ORDER BY last_updated_time DESC NULLS LAST,id LIMIT 1`, key).Scan(&prior)
 		state := "create"
 		if e == nil {
-			if strings.HasPrefix(prior, wire.ProtectedGlobalPrefix) {
-				raw, err := base64.RawStdEncoding.DecodeString(strings.TrimPrefix(prior, wire.ProtectedGlobalPrefix))
+			if encoded, ok := recordformat.CutParameter(prior); ok {
+				raw, err := base64.RawStdEncoding.DecodeString(encoded)
 				if err != nil {
 					return wire.Result{}, err
 				}
@@ -299,6 +300,8 @@ func (c certificates) sync(tx *sql.Tx, r *http.Request, ids []string, check bool
 				if err != nil {
 					return wire.Result{}, err
 				}
+			} else if recordformat.Protected(prior) {
+				return wire.Bad("参数密文格式无效"), nil
 			}
 			state = "update"
 			if prior == value {

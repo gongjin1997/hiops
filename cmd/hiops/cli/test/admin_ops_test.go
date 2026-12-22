@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"encoding/hex"
+	"hiops/internal/recordformat"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -309,7 +310,7 @@ func TestAdminKeyRotateAndVerifyAllStoresAndAuditRotationPostgres(t *testing.T) 
 	}
 
 	// 2. Environment OCI registry — hk1 k1 ciphertext
-	regOwner := strings.Join([]string{httpx.LegacyRegistryAADPrefix, "main", "https://reg.invalid", "hiops", "", "basic"}, "\x00")
+	regOwner := strings.Join([]string{recordformat.V1().Envelope.Registry, "main", "https://reg.invalid", "hiops", "", "basic"}, "\x00")
 	regSealed, err := keyring.SealCredential(k1, regOwner, `{"username":"u","password":"reg-password"}`)
 	if err != nil {
 		t.Fatal(err)
@@ -347,7 +348,7 @@ func TestAdminKeyRotateAndVerifyAllStoresAndAuditRotationPostgres(t *testing.T) 
  VALUES('cert-1','tls-key',$1,'initial-admin','initial-admin')`, certSealed); err != nil {
 		t.Fatalf("seed cert: %v", err)
 	}
-	gParamSealed := httpx.LegacySecretPrefix + base64.RawStdEncoding.EncodeToString(legacySealWithAAD(t, k1, "main/db.pass", []byte("global-db-pass")))
+	gParamSealed := recordformat.V1().Envelope.Parameter + base64.RawStdEncoding.EncodeToString(legacySealWithAAD(t, k1, "main/db.pass", []byte("global-db-pass")))
 	sParamSealed := httpx.LegacySecretPrefix + base64.RawStdEncoding.EncodeToString(legacySealWithAAD(t, k1, "service/orders/api.key", []byte("svc-api-key")))
 	if _, err := envDB.Exec(`INSERT INTO delivery_parameter_versions(id,key_name,key_value,encrypt_tag,parameter_type,appid,mapping,version_tag,version_time)
  VALUES('gp-1','db.pass',$1,'1','global','main','','last',1),
@@ -635,11 +636,11 @@ func TestMigrationV127AndV128FreshReplayAndUpgradePostgres(t *testing.T) {
 	}
 	k1 := strings.Repeat("55", 32)
 	revSealed, _ := keyring.SealCredential(k1, "config/up-1", "v126-body")
-	if _, err := db.Exec(`INSERT INTO ` + store.LegacyTablePrefix + `config_file(id,appid,group_name,file_name,current_version,created_by,updated_by)
+	if _, err := db.Exec(`INSERT INTO ` + store.BootstrapTablePrefix + `config_file(id,appid,group_name,file_name,current_version,created_by,updated_by)
  VALUES('up-1','main','default','app.yml',1,'initial-admin','initial-admin')`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(`INSERT INTO `+store.LegacyTablePrefix+`config_revision(file_id,revision,version_id,contents,content_encoding,created_by)
+	if _, err := db.Exec(`INSERT INTO `+store.BootstrapTablePrefix+`config_revision(file_id,revision,version_id,contents,content_encoding,created_by)
  VALUES('up-1',1,'up-1:v1',$1,'sealed','initial-admin')`, revSealed); err != nil {
 		t.Fatal(err)
 	}

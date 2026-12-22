@@ -3,6 +3,7 @@ package kitting_test
 import (
 	"database/sql"
 	"encoding/json"
+	"hiops/internal/recordformat"
 	"hiops/internal/store"
 	"io"
 	"net/http"
@@ -17,7 +18,7 @@ import (
 	"hiops/internal/delivery/artifact"
 	"hiops/internal/delivery/kitting"
 	"hiops/internal/delivery/wire"
-	"hiops/internal/httpx"
+
 	"hiops/internal/keyring"
 )
 
@@ -137,7 +138,7 @@ func TestSameStoreCopyEmptyListing(t *testing.T) {
 		t.Fatal(err)
 	}
 	var stored string
-	if err := db.QueryRow("SELECT metadata#>>'{" + httpx.LegacySameStoreCurrentField + ",files}' FROM delivery_package_items WHERE id='empty'").Scan(&stored); err != nil || stored != "[]" {
+	if err := db.QueryRow("SELECT metadata#>>'{" + recordformat.V1().Template.Current + ",files}' FROM delivery_package_items WHERE id='empty'").Scan(&stored); err != nil || stored != "[]" {
 		t.Fatalf("complete empty prefix checkpoint %q: %v", stored, err)
 	}
 	status("empty", "2")

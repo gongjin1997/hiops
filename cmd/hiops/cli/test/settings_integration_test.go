@@ -173,7 +173,7 @@ func doJSON(t *testing.T, client *http.Client, method, endpoint string, body any
 	return out
 }
 
-func TestDBIntegrationObjectStoreLiveWithoutYAMLTransition(t *testing.T) {
+func TestDBIntegrationObjectStoreLiveWithoutFileSettings(t *testing.T) {
 	db, scopedDSN := openIsolatedTestDB(t)
 	const payload = "db-integration-s3-fixture-content"
 	sum := md5.Sum([]byte(payload))
@@ -219,7 +219,7 @@ func TestDBIntegrationObjectStoreLiveWithoutYAMLTransition(t *testing.T) {
 	}))
 	defer s3Srv.Close()
 
-	// Boot with clean minimal hiops.yaml (ZERO transition.object_store_* keys).
+	// Boot with clean minimal hiops.yaml.
 	_, httpSrv, client := bootFromConfigYAML(t, db, scopedDSN, "", true)
 
 	// 1. Before DB configuration, integration status MUST show unconfigured.
@@ -470,7 +470,7 @@ func TestDBAPICallRulesSendAPIThroughYAML(t *testing.T) {
 	}
 }
 
-func TestDBIntegrationUpstreamsGatewayForwardLiveWithoutYAMLTransition(t *testing.T) {
+func TestDBIntegrationUpstreamsGatewayForwardLiveWithoutFileSettings(t *testing.T) {
 	db, scopedDSN := openIsolatedTestDB(t)
 
 	var hitsA, hitsB atomic.Int32
@@ -496,7 +496,7 @@ func TestDBIntegrationUpstreamsGatewayForwardLiveWithoutYAMLTransition(t *testin
 	}))
 	defer upstreamB.Close()
 
-	// Boot with clean minimal hiops.yaml (ZERO transition.upstreams).
+	// Boot with clean minimal hiops.yaml.
 	_, httpSrv, client := bootFromConfigYAML(t, db, scopedDSN, "", false)
 
 	// 1. Register platform default upstream via /api/v1/system/integrations/upstream_defaults & probe it.
@@ -573,53 +573,17 @@ func TestDBIntegrationUpstreamsGatewayForwardLiveWithoutYAMLTransition(t *testin
 	}
 }
 
-func TestRemovedTransitionSectionRejectedAndUpgradeCLIRuns(t *testing.T) {
-	_, scopedDSN := openIsolatedTestDB(t)
-	dir := t.TempDir()
-	dbURLFile := writeTempSecret(t, "db.url", scopedDSN)
-	credKeyFile := writeTempSecret(t, "cred.key", strings.Repeat("5a", 32))
-
-	// 1. Any remaining transition.* YAML key MUST be rejected with guidance to hiops migrate --upgrade-from-previous (P4-14).
-	badYAML := filepath.Join(dir, "bad.yaml")
-	if err := os.WriteFile(badYAML, []byte(fmt.Sprintf(`database:
-  url_file: %q
-security:
-  credential_key_file: %q
-transition:
-  installed_environment: "custom-prod"
-`, dbURLFile, credKeyFile)), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if _, _, err := conf.Load(badYAML, nil); err == nil || !strings.Contains(err.Error(), "hiops migrate --upgrade-from-previous") {
-		t.Fatalf("expected removed transition.installed_environment to fail with upgrade CLI hint, got: %v", err)
-	}
-
-	// 2. Clean hiops.yaml + `hiops migrate --upgrade-from-previous --backup-dir ...` succeeds via CLI.
-	goodYAML := filepath.Join(dir, "hiops.yaml")
-	if err := os.WriteFile(goodYAML, []byte(fmt.Sprintf(`database:
-  url_file: %q
-security:
-  credential_key_file: %q
-`, dbURLFile, credKeyFile)), 0600); err != nil {
-		t.Fatal(err)
-	}
-	backupDir := filepath.Join(dir, "upgrade-backup")
+func TestMigrateOnlyOffersRegularSchemaUpdates(t *testing.T) {
 	var out bytes.Buffer
-	if err := run([]string{
-		"migrate",
-		"--config", goodYAML,
-		"--upgrade-from-previous",
-		"--backup-dir", backupDir,
-	}, &out); err != nil {
-		t.Fatalf("hiops migrate --upgrade-from-previous failed: %v\nout=%s", err, out.String())
+	if err := run([]string{"migrate", "--help"}, &out); err != nil {
+		t.Fatal(err)
 	}
-	if !strings.Contains(out.String(), "升级迁移已完成") {
-		t.Fatalf("unexpected CLI output: %s", out.String())
+	if !strings.Contains(out.String(), "0.9") || !strings.Contains(out.String(), "--config") || strings.Count(out.String(), "\n  --") != 1 {
+		t.Fatalf("unexpected migration help: %s", out.String())
 	}
-	if _, err := os.Stat(filepath.Join(backupDir, "upgrade-report.json")); err != nil {
-		t.Fatalf("missing upgrade-report.json: %v", err)
-	}
-	if _, err := os.Stat(filepath.Join(backupDir, "upgrade-report.html")); err != nil {
-		t.Fatalf("missing upgrade-report.html: %v", err)
+	out.Reset()
+	err := run([]string{"migrate", "--config", "/missing.yaml", "--obsolete=private-value"}, &out)
+	if err == nil || !strings.Contains(err.Error(), "0.9") || strings.Contains(err.Error(), "private-value") || out.Len() != 0 {
+		t.Fatalf("invalid arguments must fail before config is loaded: %v", err)
 	}
 }

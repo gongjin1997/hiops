@@ -27,7 +27,7 @@ const ServiceParameterSelectPath = serviceParameterSelect
 const ServiceParameterImportPath = httpx.LegacyPrefix + "/model/api/deploy/service/param/import/" + httpx.LegacyStoreType
 const integrationParamFiles = httpx.LegacyPrefix + "/model/api/deploy/integration/import/service/param"
 const IntegrationParamFilesPath = integrationParamFiles
-const ParameterImportSchema = `CREATE TABLE ` + store.LegacyTablePrefix + `service_parameter_import (
+const ParameterImportSchema = `CREATE TABLE ` + store.BootstrapTablePrefix + `service_parameter_import (
  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
  project text NOT NULL REFERENCES legacy_deploy_project(id) ON DELETE CASCADE,
  file_path text NOT NULL, version text NOT NULL, actor text NOT NULL, UNIQUE(project,file_path));`

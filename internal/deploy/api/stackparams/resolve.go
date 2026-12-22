@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"hiops/internal/recordformat"
 	"net/http"
 	"strconv"
 	"strings"
@@ -126,7 +127,7 @@ func (b Binding) read(ctx context.Context, tx *sql.Tx, keys []string, lock bool)
 }
 
 func protected(v string) bool {
-	return strings.HasPrefix(v, keyring.AESValuePrefix) || strings.HasPrefix(v, keyring.SM4ValuePrefix) || strings.HasPrefix(v, httpx.LegacySecretPrefix)
+	return strings.HasPrefix(v, keyring.AESValuePrefix) || strings.HasPrefix(v, keyring.SM4ValuePrefix) || recordformat.Protected(v)
 }
 
 func normalize(kind, value string, global bool) (string, bool) {

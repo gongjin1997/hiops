@@ -5,6 +5,7 @@ import (
 	"crypto/md5"
 	"fmt"
 	"hiops/internal/httpx"
+	"hiops/internal/recordformat"
 	"net/http"
 	"path"
 	"sort"
@@ -36,7 +37,7 @@ func (s Service) queryObjectAttachments(r *http.Request, in contract.Document) (
 	if !s.Store.Configured() || s.Store.DefaultBucket == "" {
 		return contract.Reply{}, contract.ModelError("未配置应用部署对象存储")
 	}
-	if strings.EqualFold(source, httpx.LegacyExternalArtifactSource) {
+	if strings.EqualFold(source, httpx.LegacyExternalArtifactSource) || strings.EqualFold(source, recordformat.V1().Reference.ArtifactSource) {
 		return contract.Reply{}, contract.ModelError("已移除外部制品库来源，仅支持对象存储、本地存储与手工上传")
 	}
 	dir := app + "/"

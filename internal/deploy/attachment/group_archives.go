@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"hiops/internal/httpx"
+	"hiops/internal/recordformat"
 	"mime"
 	"net/http"
 	"strconv"
@@ -98,7 +99,7 @@ func (s Service) exportGroup(r *http.Request, in contract.Document) (contract.Re
 	err = tx.QueryRowContext(ctx, `SELECT a.payload->>'name', (a.payload->>'size')::int
 FROM deploy_run_groups a JOIN deploy_run_groups g ON g.id=a.id
 WHERE a.family=$1 AND g.family=$2 AND a.id=$3 AND a.payload->>'appId'=$4 AND g.payload->>'appId'=$4
- AND g.payload->>'packageFile'='`+httpx.LegacyPackageScheme+`'||g.id AND a.payload->>'credentialProjection'='1'`, contract.GroupArchiveFamily, contract.ModelGroupFamily, id, app).Scan(&filename, &size)
+ AND g.payload->>'packageFile' IN ('`+httpx.LegacyPackageScheme+`'||g.id,'`+recordformat.V1().Reference.Package+`'||g.id) AND a.payload->>'credentialProjection'='1'`, contract.GroupArchiveFamily, contract.ModelGroupFamily, id, app).Scan(&filename, &size)
 	if err == nil {
 		return contract.Reply{Code: "200", Data: contract.Document{"fileName": filename, "size": size}}, nil
 	}
@@ -263,7 +264,7 @@ func (s Service) groupArchiveRange(w http.ResponseWriter, r *http.Request) {
 	err := s.DB.QueryRowContext(r.Context(), `SELECT a.payload->>'name',a.payload->>'content'
  FROM deploy_run_groups g JOIN deploy_run_groups a ON a.id=g.id
  WHERE g.family=$1 AND a.family=$2 AND g.id=$3 AND g.payload->>'appId'=$4 AND a.payload->>'appId'=$4
-   AND g.payload->>'packageFile'='`+httpx.LegacyPackageScheme+`'||g.id AND a.payload->>'credentialProjection'='1'`, contract.ModelGroupFamily, contract.GroupArchiveFamily, id, contract.AppID(r)).Scan(&name, &content)
+   AND g.payload->>'packageFile' IN ('`+httpx.LegacyPackageScheme+`'||g.id,'`+recordformat.V1().Reference.Package+`'||g.id) AND a.payload->>'credentialProjection'='1'`, contract.ModelGroupFamily, contract.GroupArchiveFamily, id, contract.AppID(r)).Scan(&name, &content)
 	if errors.Is(err, sql.ErrNoRows) {
 		http.Error(w, "下载文件不存在", http.StatusNotFound)
 		return

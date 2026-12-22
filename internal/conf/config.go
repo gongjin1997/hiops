@@ -144,52 +144,16 @@ var secretDirectHints = map[string]string{
 // movedSystemSettingEnvHints lists environment variables that have been moved to
 // in-system database settings (方案 3.9, P4-13/P4-15) or removed, with actionable guidance.
 var movedSystemSettingEnvHints = map[string]string{
-	"HIOPS_SECURITY_OUTBOUND_ALLOWLIST":                      "配置项 security.outbound_allowlist（HIOPS_SECURITY_OUTBOUND_ALLOWLIST）已迁至系统内配置，请前往“系统管理 › 集成配置 › 安全”维护",
-	"HIOPS_SECURITY_OUTBOUND_STRICT":                         "配置项 security.outbound_strict（HIOPS_SECURITY_OUTBOUND_STRICT）已迁至系统内配置，请前往“系统管理 › 集成配置 › 安全”维护",
-	"HIOPS_SECURITY_SENSITIVE_WORDS":                         "配置项 security.sensitive_words（HIOPS_SECURITY_SENSITIVE_WORDS）已迁至系统内配置，请前往“系统管理 › 集成配置 › 安全”维护",
-	"HIOPS_SECURITY_SESSION_TTL":                             "配置项 security.session_ttl（HIOPS_SECURITY_SESSION_TTL）已移除，会话策略请前往“系统管理 › 集成配置 › 安全”（认证策略）维护",
-	"HIOPS_EXEC_SALT_ERROR_KEYWORDS":                         "配置项 exec.salt_error_keywords（HIOPS_EXEC_SALT_ERROR_KEYWORDS）已迁至系统内配置，请前往“系统管理 › 集成配置 › Salt”维护",
-	"HIOPS_SERVER_EXTERNAL_URL":                              "配置项 server.external_url（HIOPS_SERVER_EXTERNAL_URL）已迁至系统内配置，请前往“系统管理 › 集成配置 › 运行与保留”维护",
-	"HIOPS_DELIVERY_PARAMETER_ARCHIVE_MONTHS":                "配置项 delivery.parameter_archive_months（HIOPS_DELIVERY_PARAMETER_ARCHIVE_MONTHS）已迁至系统内配置，请前往“系统管理 › 集成配置 › 运行与保留”维护",
-	"HIOPS_SOFTWARE_MANUAL_UPLOAD":                           "配置项 software.manual_upload（HIOPS_SOFTWARE_MANUAL_UPLOAD）已迁至系统内配置，请前往“系统管理 › 集成配置 › 运行与保留”维护",
-	"HIOPS_MAINTENANCE_TIMEZONE":                             "配置项 maintenance.timezone（HIOPS_MAINTENANCE_TIMEZONE）已迁至系统内配置，请前往“系统管理 › 集成配置 › 运行与保留”维护",
-	"HIOPS_AUDIT_OPERATION_LOG_DAYS":                         "配置项 audit.operation_log_days（HIOPS_AUDIT_OPERATION_LOG_DAYS）已迁至系统内配置，请前往“系统管理 › 集成配置 › 运行与保留”维护（统一审计保留天数见“安全”页签，下限 180 天）",
-	"HIOPS_TRANSITION_OBJECT_STORE_ENABLED":                  "连接配置 transition.object_store_* 已迁入数据库（P4-13），请前往“系统管理 › 集成配置 › 对象存储”或“环境管理 › 对象存储”维护",
-	"HIOPS_TRANSITION_OBJECT_STORE_ENDPOINT":                 "连接配置 transition.object_store_* 已迁入数据库（P4-13），请前往“系统管理 › 集成配置 › 对象存储”或“环境管理 › 对象存储”维护",
-	"HIOPS_TRANSITION_OBJECT_STORE_BUCKET":                   "连接配置 transition.object_store_* 已迁入数据库（P4-13），请前往“系统管理 › 集成配置 › 对象存储”或“环境管理 › 对象存储”维护",
-	"HIOPS_TRANSITION_OBJECT_STORE_ACCESS_KEY":               "连接配置 transition.object_store_* 已迁入数据库（P4-13），请前往“系统管理 › 集成配置 › 对象存储”或“环境管理 › 对象存储”维护",
-	"HIOPS_TRANSITION_OBJECT_STORE_ACCESS_KEY_FILE":          "连接配置 transition.object_store_* 已迁入数据库（P4-13），请前往“系统管理 › 集成配置 › 对象存储”或“环境管理 › 对象存储”维护",
-	"HIOPS_TRANSITION_OBJECT_STORE_SECRET_KEY":               "连接配置 transition.object_store_* 已迁入数据库（P4-13），请前往“系统管理 › 集成配置 › 对象存储”或“环境管理 › 对象存储”维护",
-	"HIOPS_TRANSITION_OBJECT_STORE_SECRET_KEY_FILE":          "连接配置 transition.object_store_* 已迁入数据库（P4-13），请前往“系统管理 › 集成配置 › 对象存储”或“环境管理 › 对象存储”维护",
-	"HIOPS_TRANSITION_OBJECT_STORE_REGION":                   "连接配置 transition.object_store_* 已迁入数据库（P4-13），请前往“系统管理 › 集成配置 › 对象存储”或“环境管理 › 对象存储”维护",
-	"HIOPS_TRANSITION_OBJECT_STORE_SIGNATURE":                "连接配置 transition.object_store_* 已迁入数据库（P4-13），请前往“系统管理 › 集成配置 › 对象存储”或“环境管理 › 对象存储”维护",
-	"HIOPS_TRANSITION_SOFTWARE_OBJECT_STORE_ENABLED":         "连接配置 transition.software_object_store_* 已迁入数据库（P4-13），请前往“系统管理 › 集成配置 › 对象存储（软件仓库）”维护",
-	"HIOPS_TRANSITION_SOFTWARE_OBJECT_STORE_ENDPOINT":        "连接配置 transition.software_object_store_* 已迁入数据库（P4-13），请前往“系统管理 › 集成配置 › 对象存储（软件仓库）”维护",
-	"HIOPS_TRANSITION_SOFTWARE_OBJECT_STORE_BUCKET":          "连接配置 transition.software_object_store_* 已迁入数据库（P4-13），请前往“系统管理 › 集成配置 › 对象存储（软件仓库）”维护",
-	"HIOPS_TRANSITION_SOFTWARE_OBJECT_STORE_ACCESS_KEY":      "连接配置 transition.software_object_store_* 已迁入数据库（P4-13），请前往“系统管理 › 集成配置 › 对象存储（软件仓库）”维护",
-	"HIOPS_TRANSITION_SOFTWARE_OBJECT_STORE_ACCESS_KEY_FILE": "连接配置 transition.software_object_store_* 已迁入数据库（P4-13），请前往“系统管理 › 集成配置 › 对象存储（软件仓库）”维护",
-	"HIOPS_TRANSITION_SOFTWARE_OBJECT_STORE_SECRET_KEY":      "连接配置 transition.software_object_store_* 已迁入数据库（P4-13），请前往“系统管理 › 集成配置 › 对象存储（软件仓库）”维护",
-	"HIOPS_TRANSITION_SOFTWARE_OBJECT_STORE_SECRET_KEY_FILE": "连接配置 transition.software_object_store_* 已迁入数据库（P4-13），请前往“系统管理 › 集成配置 › 对象存储（软件仓库）”维护",
-	"HIOPS_TRANSITION_SOFTWARE_OBJECT_STORE_REGION":          "连接配置 transition.software_object_store_* 已迁入数据库（P4-13），请前往“系统管理 › 集成配置 › 对象存储（软件仓库）”维护",
-	"HIOPS_TRANSITION_SOFTWARE_OBJECT_STORE_SIGNATURE":       "连接配置 transition.software_object_store_* 已迁入数据库（P4-13），请前往“系统管理 › 集成配置 › 对象存储（软件仓库）”维护",
-	"HIOPS_TRANSITION_SOFTWARE_SOURCES":                      "配置项 transition.software_sources 已迁入数据库（P4-13），请前往“系统管理 › 集成配置 › 对象存储（软件仓库）”维护",
-	"HIOPS_TRANSITION_KITTING_REGISTRY_URL":                  "连接配置 transition.kitting_registry_* 已迁入数据库（P4-13），请前往“系统管理 › 集成配置 › 镜像仓库”或“环境管理 › 镜像仓库”维护",
-	"HIOPS_TRANSITION_KITTING_REGISTRY_NAMESPACE":            "连接配置 transition.kitting_registry_* 已迁入数据库（P4-13），请前往“系统管理 › 集成配置 › 镜像仓库”或“环境管理 › 镜像仓库”维护",
-	"HIOPS_TRANSITION_KITTING_REGISTRIES":                    "连接配置 transition.kitting_registries_file 已迁入数据库（P4-13），请前往“系统管理 › 集成配置 › 镜像仓库”或“环境管理 › 镜像仓库”维护",
-	"HIOPS_TRANSITION_KITTING_REGISTRIES_FILE":               "连接配置 transition.kitting_registries_file 已迁入数据库（P4-13），请前往“系统管理 › 集成配置 › 镜像仓库”或“环境管理 › 镜像仓库”维护",
-	"HIOPS_TRANSITION_KITTING_REGISTRY_CA_CERT_FILE":         "连接配置 transition.kitting_registry_* 已迁入数据库（P4-13），请前往“系统管理 › 集成配置 › 镜像仓库”或“环境管理 › 镜像仓库”维护",
-	"HIOPS_TRANSITION_KITTING_REGISTRY_ALLOW_INSECURE_HTTP":  "连接配置 transition.kitting_registry_* 已迁入数据库（P4-13），请前往“系统管理 › 集成配置 › 镜像仓库”或“环境管理 › 镜像仓库”维护",
-	"HIOPS_TRANSITION_DELIVERY_SOURCE_BUCKET":                "配置项 transition.delivery_source_bucket 已迁入数据库（P4-13），请前往“系统管理 › 集成配置 › 交付存储”维护",
-	"HIOPS_TRANSITION_DELIVERY_TEMPLATE_TARGET_DIR":          "配置项 transition.delivery_template_target_dir 已迁入数据库（P4-13），请前往“系统管理 › 集成配置 › 交付存储”维护",
-	"HIOPS_TRANSITION_DELIVERY_TEMPLATE_TARGET_BUCKET":       "配置项 transition.delivery_template_target_bucket 已迁入数据库（P4-13），请前往“系统管理 › 集成配置 › 交付存储”维护",
-	"HIOPS_TRANSITION_DELIVERY_PARAMETER_SOURCE_ID":          "配置项 transition.delivery_parameter_source_id 已迁入数据库（P4-13），请前往“系统管理 › 集成配置 › 交付存储”维护",
-	"HIOPS_TRANSITION_IMPORT_PATH_KEYWORD":                   "配置项 transition.import_path_keyword 已迁入数据库（P4-13），请前往“系统管理 › 集成配置 › 交付存储”维护",
-	"HIOPS_TRANSITION_IMPORT_DAY_COUNT":                      "配置项 transition.import_day_count 已迁入数据库（P4-13），请前往“系统管理 › 集成配置 › 交付存储”维护",
-	"HIOPS_TRANSITION_UPSTREAMS":                             "连接配置 transition.upstreams 已迁入数据库（P4-13），请前往“接口管理 › 上游服务”或“系统管理 › 集成配置 › 上游服务模板”维护",
-	"HIOPS_TRANSITION_STACK_STATUS_REGISTRATIONS":            "过渡配置 transition.stack_status_registrations 已在 P4-14 移除，请使用 hiops migrate --upgrade-from-previous 导入后在部署模板“堆栈运维”页签维护",
-	"HIOPS_TRANSITION_STACK_OPS_COMMANDS":                    "过渡配置 transition.stack_ops_commands 已在 P4-14 移除，请使用 hiops migrate --upgrade-from-previous 导入后在部署模板“堆栈运维”页签维护",
-	"HIOPS_TRANSITION_INSTALLED_ENVIRONMENT":                 "过渡配置 transition.installed_environment 已在 P4-14 移除；旧实例升级请通过 hiops migrate --upgrade-from-previous --installed-env 指定",
-	"HIOPS_TRANSITION_INSTALLED_APP_ID":                      "过渡配置 transition.installed_app_id 已在 P4-14 移除；旧实例升级请通过 hiops migrate --upgrade-from-previous --installed-app-id 指定",
+	"HIOPS_SECURITY_OUTBOUND_ALLOWLIST":       "配置项 security.outbound_allowlist（HIOPS_SECURITY_OUTBOUND_ALLOWLIST）已迁至系统内配置，请前往“系统管理 › 集成配置 › 安全”维护",
+	"HIOPS_SECURITY_OUTBOUND_STRICT":          "配置项 security.outbound_strict（HIOPS_SECURITY_OUTBOUND_STRICT）已迁至系统内配置，请前往“系统管理 › 集成配置 › 安全”维护",
+	"HIOPS_SECURITY_SENSITIVE_WORDS":          "配置项 security.sensitive_words（HIOPS_SECURITY_SENSITIVE_WORDS）已迁至系统内配置，请前往“系统管理 › 集成配置 › 安全”维护",
+	"HIOPS_SECURITY_SESSION_TTL":              "配置项 security.session_ttl（HIOPS_SECURITY_SESSION_TTL）已移除，会话策略请前往“系统管理 › 集成配置 › 安全”（认证策略）维护",
+	"HIOPS_EXEC_SALT_ERROR_KEYWORDS":          "配置项 exec.salt_error_keywords（HIOPS_EXEC_SALT_ERROR_KEYWORDS）已迁至系统内配置，请前往“系统管理 › 集成配置 › Salt”维护",
+	"HIOPS_SERVER_EXTERNAL_URL":               "配置项 server.external_url（HIOPS_SERVER_EXTERNAL_URL）已迁至系统内配置，请前往“系统管理 › 集成配置 › 运行与保留”维护",
+	"HIOPS_DELIVERY_PARAMETER_ARCHIVE_MONTHS": "配置项 delivery.parameter_archive_months（HIOPS_DELIVERY_PARAMETER_ARCHIVE_MONTHS）已迁至系统内配置，请前往“系统管理 › 集成配置 › 运行与保留”维护",
+	"HIOPS_SOFTWARE_MANUAL_UPLOAD":            "配置项 software.manual_upload（HIOPS_SOFTWARE_MANUAL_UPLOAD）已迁至系统内配置，请前往“系统管理 › 集成配置 › 运行与保留”维护",
+	"HIOPS_MAINTENANCE_TIMEZONE":              "配置项 maintenance.timezone（HIOPS_MAINTENANCE_TIMEZONE）已迁至系统内配置，请前往“系统管理 › 集成配置 › 运行与保留”维护",
+	"HIOPS_AUDIT_OPERATION_LOG_DAYS":          "配置项 audit.operation_log_days（HIOPS_AUDIT_OPERATION_LOG_DAYS）已迁至系统内配置，请前往“系统管理 › 集成配置 › 运行与保留”维护（统一审计保留天数见“安全”页签，下限 180 天）",
 }
 
 var movedSystemSettingYAMLHints = map[string]map[string]string{
@@ -216,39 +180,6 @@ var movedSystemSettingYAMLHints = map[string]map[string]string{
 	},
 	"audit": {
 		"operation_log_days": "配置项 audit.operation_log_days 已迁至系统内配置，请前往“系统管理 › 集成配置 › 运行与保留”维护（统一审计保留天数见“安全”页签，下限 180 天）",
-	},
-	"transition": {
-		"object_store_enabled":                  "连接配置 transition.object_store_enabled 已迁入数据库（P4-13），请前往“系统管理 › 集成配置 › 对象存储”或“环境管理 › 对象存储”维护",
-		"object_store_endpoint":                 "连接配置 transition.object_store_endpoint 已迁入数据库（P4-13），请前往“系统管理 › 集成配置 › 对象存储”或“环境管理 › 对象存储”维护",
-		"object_store_bucket":                   "连接配置 transition.object_store_bucket 已迁入数据库（P4-13），请前往“系统管理 › 集成配置 › 对象存储”或“环境管理 › 对象存储”维护",
-		"object_store_access_key_file":          "连接配置 transition.object_store_access_key_file 已迁入数据库（P4-13），请前往“系统管理 › 集成配置 › 对象存储”或“环境管理 › 对象存储”维护",
-		"object_store_secret_key_file":          "连接配置 transition.object_store_secret_key_file 已迁入数据库（P4-13），请前往“系统管理 › 集成配置 › 对象存储”或“环境管理 › 对象存储”维护",
-		"object_store_region":                   "连接配置 transition.object_store_region 已迁入数据库（P4-13），请前往“系统管理 › 集成配置 › 对象存储”或“环境管理 › 对象存储”维护",
-		"object_store_signature":                "连接配置 transition.object_store_signature 已迁入数据库（P4-13），请前往“系统管理 › 集成配置 › 对象存储”或“环境管理 › 对象存储”维护",
-		"software_object_store_enabled":         "连接配置 transition.software_object_store_enabled 已迁入数据库（P4-13），请前往“系统管理 › 集成配置 › 对象存储（软件仓库）”维护",
-		"software_object_store_endpoint":        "连接配置 transition.software_object_store_endpoint 已迁入数据库（P4-13），请前往“系统管理 › 集成配置 › 对象存储（软件仓库）”维护",
-		"software_object_store_bucket":          "连接配置 transition.software_object_store_bucket 已迁入数据库（P4-13），请前往“系统管理 › 集成配置 › 对象存储（软件仓库）”维护",
-		"software_object_store_access_key_file": "连接配置 transition.software_object_store_access_key_file 已迁入数据库（P4-13），请前往“系统管理 › 集成配置 › 对象存储（软件仓库）”维护",
-		"software_object_store_secret_key_file": "连接配置 transition.software_object_store_secret_key_file 已迁入数据库（P4-13），请前往“系统管理 › 集成配置 › 对象存储（软件仓库）”维护",
-		"software_object_store_region":          "连接配置 transition.software_object_store_region 已迁入数据库（P4-13），请前往“系统管理 › 集成配置 › 对象存储（软件仓库）”维护",
-		"software_object_store_signature":       "连接配置 transition.software_object_store_signature 已迁入数据库（P4-13），请前往“系统管理 › 集成配置 › 对象存储（软件仓库）”维护",
-		"software_sources":                      "配置项 transition.software_sources 已迁入数据库（P4-13），请前往“系统管理 › 集成配置 › 对象存储（软件仓库）”维护",
-		"kitting_registry_url":                  "连接配置 transition.kitting_registry_url 已迁入数据库（P4-13），请前往“系统管理 › 集成配置 › 镜像仓库”或“环境管理 › 镜像仓库”维护",
-		"kitting_registry_namespace":            "连接配置 transition.kitting_registry_namespace 已迁入数据库（P4-13），请前往“系统管理 › 集成配置 › 镜像仓库”或“环境管理 › 镜像仓库”维护",
-		"kitting_registries_file":               "连接配置 transition.kitting_registries_file 已迁入数据库（P4-13），请前往“系统管理 › 集成配置 › 镜像仓库”或“环境管理 › 镜像仓库”维护",
-		"kitting_registry_ca_cert_file":         "连接配置 transition.kitting_registry_ca_cert_file 已迁入数据库（P4-13），请前往“系统管理 › 集成配置 › 镜像仓库”或“环境管理 › 镜像仓库”维护",
-		"kitting_registry_allow_insecure_http":  "连接配置 transition.kitting_registry_allow_insecure_http 已迁入数据库（P4-13），请前往“系统管理 › 集成配置 › 镜像仓库”或“环境管理 › 镜像仓库”维护",
-		"delivery_source_bucket":                "配置项 transition.delivery_source_bucket 已迁入数据库（P4-13），请前往“系统管理 › 集成配置 › 交付存储”维护",
-		"delivery_template_target_dir":          "配置项 transition.delivery_template_target_dir 已迁入数据库（P4-13），请前往“系统管理 › 集成配置 › 交付存储”维护",
-		"delivery_template_target_bucket":       "配置项 transition.delivery_template_target_bucket 已迁入数据库（P4-13），请前往“系统管理 › 集成配置 › 交付存储”维护",
-		"delivery_parameter_source_id":          "配置项 transition.delivery_parameter_source_id 已迁入数据库（P4-13），请前往“系统管理 › 集成配置 › 交付存储”维护",
-		"import_path_keyword":                   "配置项 transition.import_path_keyword 已迁入数据库（P4-13），请前往“系统管理 › 集成配置 › 交付存储”维护",
-		"import_day_count":                      "配置项 transition.import_day_count 已迁入数据库（P4-13），请前往“系统管理 › 集成配置 › 交付存储”维护",
-		"upstreams":                             "连接配置 transition.upstreams 已迁入数据库（P4-13），请前往“接口管理 › 上游服务”或“系统管理 › 集成配置 › 上游服务模板”维护",
-		"stack_status_registrations":            "过渡配置 transition.stack_status_registrations 已在 P4-14 移除，请使用 hiops migrate --upgrade-from-previous 导入后在部署模板“堆栈运维”页签维护",
-		"stack_ops_commands":                    "过渡配置 transition.stack_ops_commands 已在 P4-14 移除，请使用 hiops migrate --upgrade-from-previous 导入后在部署模板“堆栈运维”页签维护",
-		"installed_environment":                 "过渡配置 transition.installed_environment 已在 P4-14 移除；旧实例升级请通过 hiops migrate --upgrade-from-previous --installed-env 指定",
-		"installed_app_id":                      "过渡配置 transition.installed_app_id 已在 P4-14 移除；旧实例升级请通过 hiops migrate --upgrade-from-previous --installed-app-id 指定",
 	},
 }
 
@@ -430,12 +361,17 @@ func LoadWithOptions(configPath string, environ []string, opts LoadOptions) (Con
 	return cfg, secrets, nil
 }
 
+const removedSettingsHint = "过渡配置已停止支持。早于 0.9 的实例请先使用 0.9 过渡版升级，已升级实例请移除旧配置并在平台内管理设置"
+
 func parseEnv(environ []string) (map[string]string, error) {
 	out := make(map[string]string, len(environ))
 	for _, entry := range environ {
 		key, value, ok := strings.Cut(entry, "=")
 		if !ok {
 			continue
+		}
+		if strings.HasPrefix(key, "HIOPS_TRANSITION_") {
+			return nil, errors.New(removedSettingsHint)
 		}
 		if strings.HasPrefix(key, "HIOPS_") {
 			if replacement, isDirectSecret := secretDirectHints[key]; isDirectSecret {
@@ -899,6 +835,9 @@ func checkMovedYAMLKeys(raw []byte) error {
 	var top map[string]any
 	if err := yaml.Unmarshal(raw, &top); err != nil {
 		return nil
+	}
+	if _, present := top["transition"]; present {
+		return errors.New(removedSettingsHint)
 	}
 	for section, keys := range movedSystemSettingYAMLHints {
 		sub, ok := top[section].(map[string]any)

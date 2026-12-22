@@ -55,8 +55,8 @@ func TestArtifactAndRulesConsolidationPostgres(t *testing.T) {
  to_regclass('ops_file_t') IS NOT NULL,
  to_regclass('ops_soft_version_manager_t') IS NOT NULL,
  to_regclass('ops_softversion_package_relations_t') IS NOT NULL,
- to_regclass('`+store.LegacyTablePrefix+`path_ruleset') IS NOT NULL,
- to_regclass('`+store.LegacyTablePrefix+`path_rule') IS NOT NULL`).Scan(
+ to_regclass('`+store.BootstrapTablePrefix+`path_ruleset') IS NOT NULL,
+ to_regclass('`+store.BootstrapTablePrefix+`path_rule') IS NOT NULL`).Scan(
 		&hasUnifiedArtifacts, &hasUnifiedSets, &hasUnifiedRules,
 		&hasOldArt, &hasOldFile, &hasOldVer, &hasOldRel, &hasOldSets, &hasOldRules,
 	); err != nil {
@@ -245,7 +245,7 @@ func TestArtifactAndRulesConsolidationPostgres(t *testing.T) {
 	// 6. Producer 4: Kitting/repository artifact via /api/v1 + software version link delete protection.
 	// Legacy external repo source must be rejected.
 	identityRequest(t, h, "POST", "/api/v1/environments/main/software-artifacts", map[string]any{
-		"artifactType": "repository", "name": "ext.tgz", "storageLocation": "main/ext.tgz", "source": store.LegacyExternalArtifactSource,
+		"artifactType": "repository", "name": "ext.tgz", "storageLocation": "main/ext.tgz", "source": httpx.LegacyExternalArtifactSource,
 	}, admin, 400, nil)
 	identityRequest(t, h, "POST", "/api/v1/environments/main/software-artifacts", map[string]any{
 		"artifactType": "kitting", "name": "kit-pkg.tgz", "version": "3.0.0", "storageLocation": "main/kitting/3.0.0/kit-pkg.tgz", "source": "KittingImport",
@@ -310,19 +310,19 @@ func TestArtifactAndRulesConsolidationPostgres(t *testing.T) {
 	}
 	defer tx.Rollback()
 	if _, err := tx.ExecContext(t.Context(), `
-CREATE TEMP TABLE `+store.LegacyTablePrefix+`path_ruleset (
+CREATE TEMP TABLE `+store.BootstrapTablePrefix+`path_ruleset (
  family text NOT NULL, id text NOT NULL, name text NOT NULL, description text, creator text NOT NULL, updater text NOT NULL,
  created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now()
 );
-CREATE TEMP TABLE `+store.LegacyTablePrefix+`path_rule (
- family text NOT NULL, id text NOT NULL, ruleset_id text NOT NULL, name text NOT NULL, name_cn text, `+store.LegacyColStoreRule+` text, `+store.LegacyColRegistryRule+` text, variables jsonb NOT NULL DEFAULT '[]'::jsonb,
+CREATE TEMP TABLE `+store.BootstrapTablePrefix+`path_rule (
+ family text NOT NULL, id text NOT NULL, ruleset_id text NOT NULL, name text NOT NULL, name_cn text, `+store.BootstrapStoreRule+` text, `+store.BootstrapRegistryRule+` text, variables jsonb NOT NULL DEFAULT '[]'::jsonb,
  creator text NOT NULL, updater text NOT NULL, created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now()
 );
-INSERT INTO `+store.LegacyTablePrefix+`path_ruleset(family,id,name,description,creator,updater) VALUES
+INSERT INTO `+store.BootstrapTablePrefix+`path_ruleset(family,id,name,description,creator,updater) VALUES
  ('model','mig-set-m','迁移冲突集','交付优先','m','m'),
  ('foundation','mig-set-f','迁移冲突集','运维被覆盖','f','f'),
  ('foundation','mig-set-only-f','运维独有集','保留','f','f');
-INSERT INTO `+store.LegacyTablePrefix+`path_rule(family,id,ruleset_id,name,name_cn,`+store.LegacyColStoreRule+`,`+store.LegacyColRegistryRule+`,creator,updater) VALUES
+INSERT INTO `+store.BootstrapTablePrefix+`path_rule(family,id,ruleset_id,name,name_cn,`+store.BootstrapStoreRule+`,`+store.BootstrapRegistryRule+`,creator,updater) VALUES
  ('model','mig-r-m','mig-set-m','ConflictRule','交付规则','model/{ver}/','','m','m'),
  ('foundation','mig-r-f','mig-set-f','ConflictRule','运维规则','ops/{ver}/','','f','f'),
  ('foundation','mig-r-only-f','mig-set-only-f','OpsOnlyRule','运维独有','ops-only/{ver}/','','f','f');

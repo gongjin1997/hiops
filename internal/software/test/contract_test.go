@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"hiops/internal/httpx"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -20,7 +21,6 @@ import (
 	"time"
 
 	_ "github.com/lib/pq"
-	hiopsstore "hiops/internal/store"
 )
 
 func TestSoftwareVersionContract(t *testing.T) {
@@ -146,9 +146,9 @@ func softwareFlow(t *testing.T, root string, verifyRelation func(id, wantFileID 
 	delete(noSource, "source")
 	call("missing-source", "POST", "", noSource, "201")
 	externalSource := body("0.0", "tenant/archive/v1/pkg.zip")
-	externalSource["source"] = hiopsstore.LegacyExternalArtifactSource
+	externalSource["source"] = httpx.LegacyExternalArtifactSource
 	call("external-artifact-source-rejected", "POST", "", externalSource, "201")
-	extQuery := foundationRequest(t, root, "GET", RepositoryPrefix+"/packages?source="+url.QueryEscape(hiopsstore.LegacyExternalArtifactSource), nil)
+	extQuery := foundationRequest(t, root, "GET", RepositoryPrefix+"/packages?source="+url.QueryEscape(httpx.LegacyExternalArtifactSource), nil)
 	if extQuery["code"] != "201" {
 		t.Fatalf("expected external artifact repo query to fail, got %+v", extQuery)
 	}

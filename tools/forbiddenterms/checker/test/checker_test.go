@@ -54,7 +54,7 @@ func loadSamplesFromRuleFile(t *testing.T) ([]checker.Rule, []decodedRuleSample)
 		lit = strings.ReplaceAll(lit, "[ _-]?", "")
 		samples = append(samples, decodedRuleSample{id: id, kind: fields[0], literal: lit})
 	}
-	if len(rules) == 0 || len(samples) != len(rules) {
+	if len(rules) != 31 || len(samples) != len(rules) {
 		t.Fatalf("unexpected rules/samples count: %d vs %d", len(rules), len(samples))
 	}
 	return rules, samples
@@ -74,7 +74,7 @@ func TestSubstringAndCamelCaseWholeWordMatches(t *testing.T) {
 		if sample.kind == "s" {
 			// Substring rules must match inside longer tokens and case-insensitively.
 			line := "prefix" + strings.ToUpper(sample.literal) + "suffix"
-			hits := checker.ScanContent("pkg/example.go", []byte(line), rules, nil)
+			hits := checker.ScanContent("pkg/example.go", []byte(line), rules)
 			found := false
 			for _, h := range hits {
 				if h.RuleID == sample.id && h.Line == 1 {
@@ -102,7 +102,7 @@ func TestSubstringAndCamelCaseWholeWordMatches(t *testing.T) {
 			"node_" + sample.literal + "_url",
 		}
 		for _, v := range variants {
-			hits := checker.ScanContent("pkg/example.go", []byte(v), rules, nil)
+			hits := checker.ScanContent("pkg/example.go", []byte(v), rules)
 			found := false
 			for _, h := range hits {
 				if h.RuleID == sample.id && h.Line == 1 {
@@ -136,7 +136,7 @@ func TestNoFalsePositivesOnCommonIdentifiersAndHexConstants(t *testing.T) {
 		"func splitExamples() { _ = XYZTarget; _ = abcConfig; _ = jobs; _ = apiGroup }",
 	}
 	content := strings.Join(safeLines, "\n") + "\n"
-	hits := checker.ScanContent("internal/sample/clean.go", []byte(content), rules, nil)
+	hits := checker.ScanContent("internal/sample/clean.go", []byte(content), rules)
 	if len(hits) > 0 {
 		for _, h := range hits {
 			t.Errorf("unexpected false positive: %s (line text: %s)", checker.FormatHit(h), safeLines[h.Line-1])
@@ -177,7 +177,7 @@ func TestBinaryFilesSkippedByContent(t *testing.T) {
 	if !checker.IsBinary(pngLike) {
 		t.Fatal("expected PNG-like bytes to be detected as binary")
 	}
-	if hits := checker.ScanContent("docs/fake.txt", pngLike, rules, nil); len(hits) != 0 {
+	if hits := checker.ScanContent("docs/fake.txt", pngLike, rules); len(hits) != 0 {
 		t.Fatalf("expected binary content to be skipped, got %d hits", len(hits))
 	}
 
@@ -186,7 +186,7 @@ func TestBinaryFilesSkippedByContent(t *testing.T) {
 	if !checker.IsBinary(invalidUTF8) {
 		t.Fatal("expected invalid UTF-8 bytes to be detected as binary")
 	}
-	if hits := checker.ScanContent("docs/raw.dat", invalidUTF8, rules, nil); len(hits) != 0 {
+	if hits := checker.ScanContent("docs/raw.dat", invalidUTF8, rules); len(hits) != 0 {
 		t.Fatalf("expected invalid UTF-8 binary content to be skipped, got %d hits", len(hits))
 	}
 
@@ -195,50 +195,8 @@ func TestBinaryFilesSkippedByContent(t *testing.T) {
 	if checker.IsBinary(text) {
 		t.Fatal("expected valid UTF-8 text not to be binary")
 	}
-	if hits := checker.ScanContent("docs/plain.txt", text, rules, nil); len(hits) == 0 {
+	if hits := checker.ScanContent("docs/plain.txt", text, rules); len(hits) == 0 {
 		t.Fatal("expected valid UTF-8 text containing decoded sample to trigger hit")
-	}
-}
-
-func TestAllowlistAndBaselineMode(t *testing.T) {
-	rules, samples := loadSamplesFromRuleFile(t)
-	allow, err := checker.ParseAllowlist([]byte(`
-# comment
-docs/refactor/** * # transition docs
-pkg/special.go 1,3 # specific rules only
-`))
-	if err != nil {
-		t.Fatalf("parse allowlist: %v", err)
-	}
-	sample0 := []byte(samples[0].literal)
-	if hits := checker.ScanContent("docs/refactor/notes.md", sample0, rules, allow); len(hits) != 0 {
-		t.Fatalf("expected docs/refactor/** to be exempted, got %d hits", len(hits))
-	}
-	if hits := checker.ScanContent("pkg/special.go", sample0, rules, allow); len(hits) != 0 {
-		t.Fatalf("expected rule #1 on pkg/special.go to be exempted, got %d hits", len(hits))
-	}
-	// Another rule not listed in pkg/special.go must still trigger.
-	sample1 := []byte(samples[1].literal)
-	if hits := checker.ScanContent("pkg/special.go", sample1, rules, allow); len(hits) == 0 {
-		t.Fatal("expected non-exempted rule #2 on pkg/special.go to trigger")
-	}
-
-	// Verify baseline file write/load round-trip contains no original terms.
-	tmp := t.TempDir()
-	baseFile := filepath.Join(tmp, "baseline")
-	counts := map[checker.BaselineKey]int{
-		{File: "a.go", RuleID: 1}: 2,
-		{File: "b.go", RuleID: 3}: 1,
-	}
-	if err := checker.WriteBaseline(baseFile, counts); err != nil {
-		t.Fatalf("write baseline: %v", err)
-	}
-	loaded, ok, err := checker.LoadBaseline(baseFile)
-	if err != nil || !ok {
-		t.Fatalf("load baseline failed: ok=%v err=%v", ok, err)
-	}
-	if loaded[checker.BaselineKey{File: "a.go", RuleID: 1}] != 2 || loaded[checker.BaselineKey{File: "b.go", RuleID: 3}] != 1 {
-		t.Fatalf("unexpected loaded baseline: %+v", loaded)
 	}
 }
 
@@ -256,111 +214,69 @@ func TestCheckerOwnSourceHasZeroHits(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if hits := checker.ScanContent("tools/forbiddenterms/"+e.Name(), data, rules, nil); len(hits) > 0 {
+		if hits := checker.ScanContent("tools/forbiddenterms/"+e.Name(), data, rules); len(hits) > 0 {
 			t.Fatalf("checker source %s has forbidden term hit: %s", e.Name(), checker.FormatHit(hits[0]))
 		}
 	}
 }
 
-func TestCLIBaselineRegressionAndStdin(t *testing.T) {
+func TestStrictGate(t *testing.T) {
 	_, samples := loadSamplesFromRuleFile(t)
-	sampleLit := samples[0].literal
-
-	tmp := t.TempDir()
-	// Copy rules file into temp repo
-	rawRules, err := os.ReadFile(filepath.Join("..", "..", "..", "forbidden-terms.b64"))
+	bad := samples[0].literal
+	root := t.TempDir()
+	if err := exec.Command("git", "init", "-q", root).Run(); err != nil {
+		t.Fatal(err)
+	}
+	write := func(path, data string) {
+		t.Helper()
+		name := filepath.Join(root, path)
+		if err := os.MkdirAll(filepath.Dir(name), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(name, []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	invoke := func(want int, input string, args ...string) string {
+		t.Helper()
+		var out, log bytes.Buffer
+		code := checker.Run(append([]string{"-root", root}, args...), strings.NewReader(input), &out, &log)
+		if code != want {
+			t.Fatalf("exit %d, want %d: %s", code, want, log.String())
+		}
+		if strings.Contains(strings.ToLower(out.String()+log.String()), strings.ToLower(bad)) {
+			t.Fatal("raw term leaked")
+		}
+		return out.String()
+	}
+	const path = "tools/forbidden-terms.b64"
+	raw, err := os.ReadFile(filepath.Join("../../..", "forbidden-terms.b64"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.MkdirAll(filepath.Join(tmp, "tools"), 0o755); err != nil {
+	write(path, "")
+	invoke(2, "")
+	write(path, string(raw))
+	invoke(0, "")
+	for _, arg := range []string{"--allow=all", "--baseline=clean", "--no-baseline", "--write-baseline", "--rules=empty", "extra"} {
+		invoke(2, "", arg)
+	}
+	invoke(2, "", "-stdin", "-file=other")
+	write("tools/forbidden-terms.allow", "** *\n# "+bad)
+	write("tools/forbidden-terms.baseline", "tracked.go\t1\t999\n# "+bad)
+	write("tracked.go", "// head\n// "+bad+" "+bad)
+	if err := exec.Command("git", "-C", root, "add", "tracked.go").Run(); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(tmp, "tools", "forbidden-terms.b64"), rawRules, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(tmp, "tools", "forbidden-terms.allow"), []byte("exempt/** * # test\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	// Initialize temp git repo so git ls-files works
-	gitInit := func(args ...string) {
-		t.Helper()
-		cmd := exec.Command("git", append([]string{"-C", tmp}, args...)...)
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("git %v failed: %v\n%s", args, err, out)
+	write("untracked.sql", bad)
+	write(path, string(raw)+"\n# "+bad)
+	got := invoke(1, "")
+	for _, part := range []string{"tracked.go:2: rule #1 (x2)", "untracked.sql:1: rule #1", path + ":", ".allow:2:", ".baseline:2:"} {
+		if !strings.Contains(got, part) {
+			t.Errorf("missing %q", part)
 		}
 	}
-	gitInit("init", "-b", "main")
-	if err := os.WriteFile(filepath.Join(tmp, "a.txt"), []byte("line1 "+sampleLit+"\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(filepath.Join(tmp, "exempt"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(tmp, "exempt", "b.txt"), []byte(sampleLit+"\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	// Binary file with NUL bytes + forbidden bytes must be skipped
-	if err := os.WriteFile(filepath.Join(tmp, "image.png"), append([]byte{0x89, 'P', 'N', 'G', 0x00}, []byte(sampleLit)...), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	gitInit("add", "-A")
-
-	var out, errOut bytes.Buffer
-	// 1. Without baseline: must fail (zero tolerance) and not leak original term
-	if code := checker.Run([]string{"-root", tmp}, strings.NewReader(""), &out, &errOut); code != 1 {
-		t.Fatalf("expected exit 1 without baseline, got %d (out=%s err=%s)", code, out.String(), errOut.String())
-	}
-	if strings.Contains(strings.ToLower(out.String()+errOut.String()), strings.ToLower(sampleLit)) {
-		t.Fatalf("CLI output leaked forbidden term")
-	}
-
-	// 2. Write baseline: must succeed
-	out.Reset()
-	errOut.Reset()
-	if code := checker.Run([]string{"-root", tmp, "-write-baseline"}, strings.NewReader(""), &out, &errOut); code != 0 {
-		t.Fatalf("expected exit 0 writing baseline, got %d (%s)", code, errOut.String())
-	}
-
-	// 3. Re-run with baseline: must pass
-	out.Reset()
-	errOut.Reset()
-	if code := checker.Run([]string{"-root", tmp}, strings.NewReader(""), &out, &errOut); code != 0 {
-		t.Fatalf("expected exit 0 matching baseline, got %d (%s)", code, errOut.String())
-	}
-
-	// 4. Add a second occurrence -> regression must fail
-	if err := os.WriteFile(filepath.Join(tmp, "a.txt"), []byte("line1 "+sampleLit+"\nline2 "+sampleLit+"\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	out.Reset()
-	errOut.Reset()
-	if code := checker.Run([]string{"-root", tmp}, strings.NewReader(""), &out, &errOut); code != 1 {
-		t.Fatalf("expected exit 1 on regression, got %d", code)
-	}
-
-	// 5. Reduce occurrences to 0 -> must pass
-	if err := os.WriteFile(filepath.Join(tmp, "a.txt"), []byte("clean text\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	out.Reset()
-	errOut.Reset()
-	if code := checker.Run([]string{"-root", tmp}, strings.NewReader(""), &out, &errOut); code != 0 {
-		t.Fatalf("expected exit 0 after cleanup, got %d (%s)", code, errOut.String())
-	}
-
-	// 6. Stdin check: clean passes, dirty fails without leaking original term
-	out.Reset()
-	errOut.Reset()
-	if code := checker.Run([]string{"-root", tmp, "-stdin"}, strings.NewReader("Hand Infra OPS hiops"), &out, &errOut); code != 0 {
-		t.Fatalf("expected exit 0 for clean stdin, got %d", code)
-	}
-	out.Reset()
-	errOut.Reset()
-	if code := checker.Run([]string{"-root", tmp, "-stdin"}, strings.NewReader("bad "+sampleLit), &out, &errOut); code != 1 {
-		t.Fatalf("expected exit 1 for dirty stdin, got %d", code)
-	}
-	if strings.Contains(strings.ToLower(out.String()+errOut.String()), strings.ToLower(sampleLit)) {
-		t.Fatalf("stdin output leaked forbidden term")
-	}
+	invoke(1, "", "-file", filepath.Join(root, "tracked.go"))
+	invoke(1, bad, "-stdin")
+	invoke(0, "Hand Infra OPS", "-stdin")
 }

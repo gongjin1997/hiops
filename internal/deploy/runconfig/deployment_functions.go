@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"hiops/internal/recordformat"
 	"io"
 	"math/big"
 	"regexp"
@@ -156,7 +157,7 @@ func HasDeploymentFunction(text string) bool {
 
 func isDeploymentFunction(name string) bool {
 	switch name {
-	case "envVal", "randomPass", "randomEcsPwd", httpx.LegacyFnRandomDBPwd, "randomRedisPwd", "getToken":
+	case "envVal", "randomPass", "randomEcsPwd", httpx.LegacyFnRandomDBPwd, recordformat.V1().Template.PasswordFunction, "randomRedisPwd", "getToken":
 		return true
 	default:
 		return false
@@ -223,7 +224,7 @@ func evaluateDeploymentFunction(ctx context.Context, name, arg string, scope Dep
 		return deploymentResourcePassword(ctx, scope, resolver)
 	case "randomEcsPwd":
 		return deploymentRandomPassword(ECSPasswordSpecial)
-	case httpx.LegacyFnRandomDBPwd:
+	case httpx.LegacyFnRandomDBPwd, recordformat.V1().Template.PasswordFunction:
 		return deploymentRandomPassword(DBPasswordSpecial)
 	case "randomRedisPwd":
 		return deploymentRandomPassword(RedisPasswordSpecial)
@@ -262,7 +263,7 @@ func deploymentResourcePassword(ctx context.Context, scope DeploymentFunctionSco
 		key, special = "adminPass", ECSPasswordSpecial
 	case "dnsBind":
 		key, special = "redisPass", RedisPasswordSpecial
-	case httpx.LegacyStepDBOp:
+	case httpx.LegacyStepDBOp, recordformat.V1().Template.DatabaseStep:
 		key, special = "dbPass", DBPasswordSpecial
 	default:
 		return "", ErrDeploymentFunctionArgs

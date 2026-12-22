@@ -9,6 +9,7 @@ import (
 	"hiops/internal/environment/dbconn"
 	"hiops/internal/httpx"
 	"hiops/internal/outbound"
+	"hiops/internal/recordformat"
 	"maps"
 	"net"
 	"path/filepath"
@@ -385,7 +386,7 @@ func (s Service) loadSQLToolSource(ctx context.Context, tx contract.AttachmentQu
 		return "", errors.New("sqlFile 路径包含非法目录跳转")
 	}
 	// 1. S3/object-store reference (s3://bucket/key, legacy scheme, or size:md5:S3File:key)
-	if strings.HasPrefix(sqlFile, "s3://") || strings.HasPrefix(sqlFile, httpx.LegacyStoreScheme) || strings.Contains(sqlFile, ":S3File:") {
+	if strings.HasPrefix(sqlFile, "s3://") || (strings.HasPrefix(sqlFile, httpx.LegacyStoreScheme) || strings.HasPrefix(sqlFile, recordformat.V1().Reference.Object)) || strings.Contains(sqlFile, ":S3File:") {
 		if !s.Store.Configured() {
 			return "", errors.New("对象存储未配置")
 		}
@@ -394,7 +395,7 @@ func (s Service) loadSQLToolSource(ctx context.Context, tx contract.AttachmentQu
 			_, after, _ := strings.Cut(sqlFile, ":S3File:")
 			key = strings.TrimPrefix(after, "/")
 		} else {
-			trimmed := strings.TrimPrefix(strings.TrimPrefix(sqlFile, "s3://"), httpx.LegacyStoreScheme)
+			trimmed := strings.TrimPrefix(strings.TrimPrefix(strings.TrimPrefix(sqlFile, "s3://"), httpx.LegacyStoreScheme), recordformat.V1().Reference.Object)
 			b, k, ok := strings.Cut(trimmed, "/")
 			if !ok || b == "" || k == "" {
 				return "", errors.New("对象存储 SQL 路径格式无效")

@@ -8,7 +8,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"hiops/internal/httpx"
+	"hiops/internal/recordformat"
+
 	"net/http"
 	"path"
 	"strconv"
@@ -35,7 +36,7 @@ func (s *SaltBackend) pushJobProof(target SaltTarget, jid, pathname string) stri
 	if err != nil || len(key) != 32 {
 		return ""
 	}
-	scope, _ := json.Marshal([]string{httpx.LegacySaltPushAcceptedDomain, s.environment, target.Grant, target.AssetID,
+	scope, _ := json.Marshal([]string{recordformat.V1().Receipt.Push, s.environment, target.Grant, target.AssetID,
 		target.Name, target.IP, target.Minion, strconv.FormatInt(target.Master.ID, 10), strconv.FormatInt(target.Master.Revision, 10),
 		target.Master.endpoint, jid, pathname})
 	proof := hmac.New(sha256.New, key)

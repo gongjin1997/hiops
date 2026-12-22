@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hiops/internal/recordformat"
 	"io"
 	"net/http"
 	"net/url"
@@ -584,11 +585,14 @@ var uriField = regexp.MustCompile(`\{[A-Za-z0-9_.-]+\}`)
 
 func forbiddenOutbound(name string) bool {
 	switch strings.ToLower(name) {
-	case "authorization", "proxy-authorization", "cookie", "set-cookie", "host", "connection", "content-length", "transfer-encoding", "appid", "userid", "runtime", "appkey", httpx.LegacyRoleHeader, "x-forwarded-for", "forwarded":
+	case "authorization", "proxy-authorization", "cookie", "set-cookie", "host", "connection", "content-length", "transfer-encoding", "appid", "userid", "runtime", "appkey", "x-forwarded-for", "forwarded":
 		return true
 	}
 	lower := strings.ToLower(name)
-	return strings.HasPrefix(lower, "x-hiops-") || strings.HasPrefix(lower, httpx.LegacyHeaderPrefix)
+	namespace := recordformat.V1().Receipt.Provider
+	owner, role, _ := strings.Cut(lower, "-")
+	field, _, hasSuffix := strings.Cut(strings.TrimPrefix(lower, "x-"), "-")
+	return strings.HasPrefix(lower, "x-hiops-") || owner == namespace && role == "role" || strings.HasPrefix(lower, "x-") && hasSuffix && field == namespace
 }
 func dispatchHeader(h http.Header, name, value string) error {
 	if name == "" {

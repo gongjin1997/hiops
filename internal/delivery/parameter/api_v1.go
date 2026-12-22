@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"hiops/internal/recordformat"
 	"log"
 	"net/http"
 	"regexp"
@@ -394,7 +395,7 @@ func (a API) openValue(owner, stored, encryptTag string) (string, error) {
 }
 
 func isSensitiveStored(stored, encryptTag string) bool {
-	return encryptTag == "1" || encryptTag == "true" || strings.HasPrefix(stored, wire.ProtectedGlobalPrefix)
+	return encryptTag == "1" || encryptTag == "true" || recordformat.Protected(stored)
 }
 
 func (a API) handleListGlobal(w http.ResponseWriter, r *http.Request) {
@@ -710,7 +711,7 @@ func (a API) handleImportGlobal(w http.ResponseWriter, r *http.Request) {
 	}
 	for i := range req.Items {
 		sub := validateGlobalInput(project, &req.Items[i])
-		if strings.HasPrefix(req.Items[i].Value, wire.ProtectedGlobalPrefix) {
+		if recordformat.Protected(req.Items[i].Value) {
 			sub.Add("value", "参数值不能以系统保留的加密前缀开头，请填写原始值")
 		}
 		for _, itemErr := range sub.List() {
@@ -1113,7 +1114,7 @@ func (a API) handleImportService(w http.ResponseWriter, r *http.Request) {
 	}
 	for i := range req.Items {
 		sub := validateServiceInput(project, &req.Items[i])
-		if strings.HasPrefix(req.Items[i].Value, wire.ProtectedGlobalPrefix) {
+		if recordformat.Protected(req.Items[i].Value) {
 			sub.Add("value", "参数值不能以系统保留的加密前缀开头，请填写原始值")
 		}
 		for _, itemErr := range sub.List() {

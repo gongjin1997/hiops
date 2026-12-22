@@ -30,8 +30,8 @@ const (
 	foundationPushFileRoute        = httpx.LegacyPrefix + "/foundation/api/basicom/pushfile/start"
 )
 
-const foundationSaltOpsSchema = `CREATE TABLE ` + store.LegacyTablePrefix + `basic_salt_ops (
- target text PRIMARY KEY REFERENCES ` + store.LegacyTablePrefix + `basic_targets(id) ON DELETE CASCADE,
+const foundationSaltOpsSchema = `CREATE TABLE ` + store.BootstrapTablePrefix + `basic_salt_ops (
+ target text PRIMARY KEY REFERENCES ` + store.BootstrapTablePrefix + `basic_targets(id) ON DELETE CASCADE,
  app_id text NOT NULL,
  kind text NOT NULL CHECK (kind IN ('runscript','pushfile')),
  asset_id text NOT NULL,
@@ -48,8 +48,8 @@ const foundationSaltOpsSchema = `CREATE TABLE ` + store.LegacyTablePrefix + `bas
  claim_until timestamptz,
  next_attempt timestamptz NOT NULL DEFAULT clock_timestamp()
 );
-CREATE INDEX ` + store.LegacyTablePrefix + `basic_salt_ops_due ON ` + store.LegacyTablePrefix + `basic_salt_ops(app_id,next_attempt,target) WHERE phase<>'finished';
-CREATE TABLE ` + store.LegacyTablePrefix + `salt_op_jobs (
+CREATE INDEX ` + store.BootstrapTablePrefix + `basic_salt_ops_due ON ` + store.BootstrapTablePrefix + `basic_salt_ops(app_id,next_attempt,target) WHERE phase<>'finished';
+CREATE TABLE ` + store.BootstrapTablePrefix + `salt_op_jobs (
  id text PRIMARY KEY CHECK (id ~ '^[a-f0-9]{32}$'),
  app_id text NOT NULL,
  actor text NOT NULL,
@@ -63,8 +63,8 @@ CREATE TABLE ` + store.LegacyTablePrefix + `salt_op_jobs (
  deadline timestamptz NOT NULL DEFAULT clock_timestamp()+interval '10 minutes',
  UNIQUE(app_id,actor,request_key)
 );
-CREATE TABLE ` + store.LegacyTablePrefix + `salt_op_targets (
- job text NOT NULL REFERENCES ` + store.LegacyTablePrefix + `salt_op_jobs(id) ON DELETE CASCADE,
+CREATE TABLE ` + store.BootstrapTablePrefix + `salt_op_targets (
+ job text NOT NULL REFERENCES ` + store.BootstrapTablePrefix + `salt_op_jobs(id) ON DELETE CASCADE,
  ordinal integer NOT NULL CHECK (ordinal>=0),
  asset_id text NOT NULL,
  host_name text NOT NULL,
@@ -87,7 +87,7 @@ CREATE TABLE ` + store.LegacyTablePrefix + `salt_op_targets (
  PRIMARY KEY(job,ordinal),
  UNIQUE(job,asset_id)
 );
-CREATE INDEX ` + store.LegacyTablePrefix + `salt_op_targets_due ON ` + store.LegacyTablePrefix + `salt_op_targets(next_attempt,job,ordinal)
+CREATE INDEX ` + store.BootstrapTablePrefix + `salt_op_targets_due ON ` + store.BootstrapTablePrefix + `salt_op_targets(next_attempt,job,ordinal)
  WHERE state IN ('ready','submitting','accepted');`
 
 type basicSaltOpPlan struct {

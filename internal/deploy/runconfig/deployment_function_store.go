@@ -4,9 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"hiops/internal/recordformat"
 	"strings"
-
-	"hiops/internal/httpx"
 )
 
 // DeploymentFunctionReadAllowed checks whether the deployment actor may read
@@ -81,7 +80,7 @@ func deploymentFunctionStoredText(value sql.NullString, tag string, err error) (
 	if err != nil || !value.Valid {
 		return nil, err
 	}
-	if tag == "1" || tag == "true" || strings.HasPrefix(value.String, httpx.LegacySecretPrefix) ||
+	if tag == "1" || tag == "true" || recordformat.Protected(value.String) ||
 		strings.HasPrefix(value.String, "SM4GCM:") || strings.HasPrefix(value.String, "AESGCM:") {
 		return nil, ErrDeploymentFunctionCapability
 	}

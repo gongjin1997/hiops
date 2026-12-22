@@ -8,7 +8,7 @@ import (
 
 func TestHeaderOrCompat(t *testing.T) {
 	h := http.Header{}
-	h.Set(httpx.LegacyHeaderPrefix+"Software-Install", "1")
+	h.Set("x-retired-Software-Install", "1")
 	if got := h.Get(httpx.CanonicalSoftwareInstallHeader); got != "" {
 		t.Fatalf("retired header negotiated a capability: %q", got)
 	}
@@ -29,7 +29,7 @@ func TestEnvironmentHeaderValues(t *testing.T) {
 	})
 	t.Run("legacy only", func(t *testing.T) {
 		h := http.Header{}
-		h.Set(httpx.LegacyHeaderPrefix+"Environment", "env-b")
+		h.Set("x-retired-Environment", "env-b")
 		got := h.Values(httpx.CanonicalEnvHeader)
 		if len(got) != 0 {
 			t.Fatalf("got %v, old selector not accepted", got)
@@ -38,7 +38,7 @@ func TestEnvironmentHeaderValues(t *testing.T) {
 	t.Run("matching canonical and legacy", func(t *testing.T) {
 		h := http.Header{}
 		h.Set(httpx.CanonicalEnvHeader, "env-c")
-		h.Set(httpx.LegacyHeaderPrefix+"Environment", "env-c")
+		h.Set("x-retired-Environment", "env-c")
 		got := h.Values(httpx.CanonicalEnvHeader)
 		if len(got) != 1 || got[0] != "env-c" {
 			t.Fatalf("got %v, want [env-c]", got)
@@ -47,7 +47,7 @@ func TestEnvironmentHeaderValues(t *testing.T) {
 	t.Run("legacy value cannot override the explicit scope", func(t *testing.T) {
 		h := http.Header{}
 		h.Set(httpx.CanonicalEnvHeader, "env-c")
-		h.Set(httpx.LegacyHeaderPrefix+"Environment", "env-d")
+		h.Set("x-retired-Environment", "env-d")
 		got := h.Values(httpx.CanonicalEnvHeader)
 		if len(got) != 1 || got[0] != "env-c" {
 			t.Fatalf("got %v, want only env-c", got)

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hiops/internal/recordformat"
 	"io"
 	"math"
 	"net/http"
@@ -78,7 +79,7 @@ func VisitRunsTx(ctx context.Context, tx *sql.Tx, w execution.TrendWindow, visit
 				id = job
 			}
 			link("group", id.String)
-		case httpx.LegacyWatchProvider:
+		case httpx.LegacyWatchProvider, recordformat.V1().Receipt.Provider:
 			link("release", rel.String)
 		}
 	}
@@ -717,7 +718,7 @@ func isTrackableDeployReceipt(rec httpx.PortalInput) bool {
 		return httpx.PortalText(rec, "jobId") != ""
 	case "appDeployGroup":
 		return historicalText(rec, "id", "jobId") != ""
-	case httpx.LegacyWatchProvider:
+	case httpx.LegacyWatchProvider, recordformat.V1().Receipt.Provider:
 		return httpx.PortalText(rec, "releaseId") != ""
 	default:
 		return false

@@ -196,7 +196,6 @@ func ProjectRows(ctx context.Context, tx *sql.Tx, query string, args ...any) ([]
 	return out, rows.Err()
 }
 
-// ApplyMigrations applies ordered DDL migrations inside tx and verifies recorded checksums.
 // SchemaVersion returns the newest applied migration version, or 0 when no migration
 // has been recorded yet. It reads the same version table ApplyMigrations uses.
 func SchemaVersion(ctx context.Context, db *sql.DB) (int, error) {
@@ -220,6 +219,7 @@ SELECT EXISTS(SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespa
 	return newest, err
 }
 
+// ApplyMigrations applies ordered DDL migrations inside tx and verifies recorded checksums.
 func ApplyMigrations(ctx context.Context, tx *sql.Tx, migrations []Migration) error {
 	versionTable := "store_schema_versions"
 	var hasNew, hasOld bool
@@ -242,6 +242,10 @@ SELECT EXISTS(SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespa
 	}
 	if len(migrations) > 0 && newest > migrations[len(migrations)-1].Version {
 		return fmt.Errorf("数据库版本 %d 高于程序支持的版本", newest)
+	}
+	migrations, err := afterBaseline(ctx, tx, versionTable, newest, migrations)
+	if err != nil {
+		return err
 	}
 	for _, m := range migrations {
 		sum := TokenDigest(m.DDL)
