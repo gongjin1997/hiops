@@ -384,7 +384,7 @@ func Build(specs []httpx.RouteSpec, extraFragments ...Fragment) Document {
 		OpenAPI: "3.1.0",
 		Info: Info{
 			Title:       "Hand Infra OPS API",
-			Version:     "0.9.0",
+			Version:     "1.0.0",
 			Description: "汉得基础架构运维平台（Hand Infra OPS）统一 /api/v1 接口规范",
 		},
 		Servers: []Server{{URL: httpx.APIV1Prefix, Description: "平台统一 API 前缀"}},
