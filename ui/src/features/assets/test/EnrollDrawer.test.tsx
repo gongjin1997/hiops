@@ -228,8 +228,7 @@ it("到期自动清除上层状态，重新渲染不复原，再关闭无需确�
 
 it.each([false, true])("抽屉内撤销，失败为 %s，只有确认成功才清除", async failRevoke => {
   const f = await displayed({ failRevoke });
-  fireEvent.click(screen.getByRole("button", { name: /更多/ }));
-  fireEvent.click(await screen.findByRole("menuitem", { name: "撤销" }));
+  fireEvent.click(screen.getByRole("button", { name: "撤销" }));
   const prompt = await screen.findByText("撤销 sample-a 的接入凭证？");
   fireEvent.click(within(prompt.closest('[role="dialog"]') as HTMLElement).getByRole("button", { name: "撤销" }));
   await waitFor(() => expect(f.result.revoked).toBe(1));

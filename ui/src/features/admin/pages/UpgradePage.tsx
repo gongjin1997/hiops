@@ -194,6 +194,11 @@ function Status({ row }: { row: RecordData }) {
   return <StatusDot tone={libStatusOf("upgrade", status).tone}>{Object.hasOwn(UP.statuses, status) ? UP.statuses[status] : L.unknown}</StatusDot>;
 }
 
+/** 版本、编号用等宽字体；“未记录”是文字，用正文字体。 */
+function Code({ value }: { value: string }) {
+  return value === L.unknown ? value : <Mono>{value}</Mono>;
+}
+
 function Build({ value }: { value?: string }) {
   const build = text(value);
   return build ? <span role="group" aria-label={L.build}><CopyText value={build} display={build} /></span> : L.unknown;
@@ -357,9 +362,9 @@ function UpgradeWorkspace({ write, actorId }: { write: boolean; actorId: string 
     { key: "status", title: L.state, width: 156, render: (_, row) =>
       <Flex align="center" gap={4} wrap={false}>
         <Status row={row} />
-        <Hint>{stageLabel(row.stage)}</Hint>
+        {row.stage !== "end" && <Hint>{stageLabel(row.stage)}</Hint>}
       </Flex> },
-    { key: "schema", title: UP.cols.schema, width: 88, render: (_, row) => <Mono>{schema(row.schemaVersion)}</Mono> },
+    { key: "schema", title: UP.cols.schema, width: 88, render: (_, row) => <Code value={schema(row.schemaVersion)} /> },
     { key: "msg", title: UP.cols.message, render: (_, row) =>
       <span title={description(row, legacy)}>{description(row, legacy)}</span> },
     { key: "created", title: UP.cols.createdAt, width: TIME_WIDTH, 
@@ -388,10 +393,10 @@ function UpgradeWorkspace({ write, actorId }: { write: boolean; actorId: string 
             {upgrades.isLoading ? <Skeleton active paragraph={{ rows: 2 }} /> :
               !data ? <Notice type="error">{readError(upgrades.error)}</Notice> :
               <DescriptionList items={[
-                { label: L.current, value: <Mono>{current.version}</Mono> },
+                { label: L.current, value: <Code value={current.version} /> },
                 { label: L.source, value: current.source },
                 { label: L.build, value: <Build value={data.currentBuild} /> },
-                { label: L.schema, value: <Mono>{schema(data.schemaVersion)}</Mono> },
+                { label: L.schema, value: <Code value={schema(data.schemaVersion)} /> },
                 { label: UP.currentDigest, value: text(data.currentDigest)
                   ? <CopyText value={data.currentDigest} head={20} tail={10} /> : L.unknown, span: 2 },
                 { label: L.candidate, span: 2, value: candidate(data) ? (
@@ -403,7 +408,7 @@ function UpgradeWorkspace({ write, actorId }: { write: boolean; actorId: string 
                   {data.candidateAvailable ? L.badCandidate : text(data.candidateMessage) || L.notFound}
                 </span> },
                 ...(candidate(data) && hasManifest(data) ? [
-                  { label: L.candidateSchema, value: <Mono>{schema(data.candidateSchemaVersion)}</Mono> },
+                  { label: L.candidateSchema, value: <Code value={schema(data.candidateSchemaVersion)} /> },
                   { label: L.candidateBinary, value: data.candidateBinaryDigest
                     ? <CopyText value={data.candidateBinaryDigest} head={12} tail={8} /> : L.unknown },
                   { label: L.candidateBundle, value: data.candidateBundleDigest
@@ -472,10 +477,10 @@ function RecordDetails({ info, logs, legacy, mismatch }: UpgradeDetailResponse &
       <DescriptionList columns={2} items={[
         { label: L.event, value: <Tag>{eventLabel(info, legacy)}</Tag> },
         { label: UP.cols.status, value: <Status row={info} /> },
-        { label: status === "success" && !legacy ? L.product : L.target, value: <Mono>{version}</Mono> },
+        { label: status === "success" && !legacy ? L.product : L.target, value: <Code value={version} /> },
         { label: L.source, value: source },
         { label: L.build, value: <Build value={status === "success" ? info.buildVersion : undefined} /> },
-        { label: L.schema, value: <Mono>{schema(info.schemaVersion)}</Mono> },
+        { label: L.schema, value: <Code value={schema(info.schemaVersion)} /> },
         { label: UP.currentDigest, value: digest ? <CopyText value={digest} head={24} tail={12} /> : L.unknown, span: 2 },
         { label: L.id, value: <Mono>{info.id}</Mono> },
         { label: UP.cols.stage, value: stageLabel(detailStage(info)) },

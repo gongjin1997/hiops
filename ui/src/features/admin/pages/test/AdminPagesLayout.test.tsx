@@ -9,6 +9,7 @@ import { ConfirmProvider } from "@/foundation";
 import { adminKeys, useAdminTokens } from "../../api";
 import { TokensPage } from "../TokensPage";
 import { UserDetailPage } from "../UserDetailPage";
+import { UsersPage } from "../UsersPage";
 
 afterEach(() => {
   cleanup();
@@ -18,6 +19,44 @@ afterEach(() => {
 });
 
 describe("管理列表页默认列精简与统一状态字典（DEF-FE-B2-08 / W08）", () => {
+  it("只有锁定的账号才有“解锁”", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+    client.setQueryData(authKeys.me, { user: { id: "u1", name: "平台管理员", isAdmin: true } });
+    client.setQueryData(authKeys.navigation(""), {
+      permissions: ["system.user:read", "system.user:write"],
+      platformPermissions: ["system.user:read", "system.user:write"],
+    });
+    const account = { credentialType: "local", isAdmin: false, status: "active" };
+    client.setQueryData(adminKeys.accounts, [
+      { ...account, id: "u2", name: "正常账号", username: "normal" },
+      { ...account, id: "u3", name: "锁定账号", username: "locked", lockedUntil: "2099-01-01T00:00:00Z" },
+    ]);
+    vi.stubGlobal("fetch", async () => Response.json([]));
+    const router = createMemoryRouter([{ path: "/console/admin/users", element: <UsersPage /> }], {
+      initialEntries: ["/console/admin/users"],
+    });
+    render(
+      <ConfigProvider theme={{ token: { motion: false } }} button={{ autoInsertSpace: false }}>
+        <App>
+          <QueryClientProvider client={client}>
+            <ConfirmProvider>
+              <RouterProvider router={router} />
+            </ConfirmProvider>
+          </QueryClientProvider>
+        </App>
+      </ConfigProvider>,
+    );
+    for (const [name, count] of [["正常账号", 0], ["锁定账号", 1]] as const) {
+      const row = (await screen.findByText(name)).closest("tr")!;
+      const more = within(row).getByRole("button", { name: msg.common.more });
+      fireEvent.click(more);
+      const menu = await screen.findByRole("menu");
+      expect(within(menu).queryAllByRole("menuitem", { name: msg.admin.users.unlock })).toHaveLength(count);
+      fireEvent.click(more);
+      await waitFor(() => expect(more.getAttribute("aria-expanded")).toBe("false"));
+    }
+  });
+
   it("访问令牌页默认隐藏创建与到期时间避免 1280 横溢，支持按列设置恢复", async () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
     client.setQueryData(authKeys.me, { user: { id: "u1", name: "平台管理员", isAdmin: true } });

@@ -125,7 +125,7 @@ export function UsersPage() {
                     onOk: () => resetCred.mutateAsync(r),
                   }),
               },
-              { key: "unlock", label: U.unlock, onClick: () => unlock.mutate(r.id) },
+              accountDisplayStatus(r, now) === "locked" && { key: "unlock", label: U.unlock, onClick: () => unlock.mutate(r.id) },
               {
                 key: "toggle",
                 label: r.status === "disabled" ? U.enable : U.disable,

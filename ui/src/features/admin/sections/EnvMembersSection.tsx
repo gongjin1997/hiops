@@ -1,7 +1,7 @@
-// 环境详情 · 成员分区（docs/design/页面设计.md 7.7）：管理/实施/只读三档级别、添加成员抽屉、调整级别与气泡移除确认、级别说明（P6-15）。
+// 环境详情 · 成员分区（docs/design/页面设计.md 7.7）：管理/实施/只读三档级别、添加成员抽屉、调整级别与移除确认、级别说明（P6-15）。
 import { useMemo, useState, type ReactNode } from "react";
 import { useParams } from "react-router";
-import { App, Button, Form, Input, Popconfirm, Radio, Select, Skeleton, Tag } from "antd";
+import { App, Button, Form, Input, Radio, Select, Skeleton, Tag } from "antd";
 import { Plus } from "lucide-react";
 import { msg } from "@/i18n";
 import { usePageCrumbs } from "@/lib/page/meta";
@@ -12,7 +12,7 @@ import { LevelGuideDrawer } from "../levels/LevelGuide";
 import LG from "../levels/messages.json";
 import { envRoleToLevel, normalizeEnvRole, type EnvLevelRole } from "../util";
 import s from "../admin.module.css";
-import { DataTable, ErrorState, ForbiddenState, FormDrawer, FormModal, Notice, Panel, RowActionButton, StatusDot, type Column } from "@/foundation";
+import { ConfirmProvider, DataTable, ErrorState, ForbiddenState, FormDrawer, FormModal, Hint, Notice, Panel, Person, RowActions, StatusDot, useConfirm, type Column } from "@/foundation";
 
 const M = msg.admin.env.members;
 const C = msg.admin.common;
@@ -34,7 +34,7 @@ export function MembersEntry({ platform }: { platform: ReactNode }) {
     <ForbiddenState />
   </Panel>;
   if (access.platform) return <>{platform}</>;
-  return <MemberPage name={env.name}><Members key={access.key} access={access} /></MemberPage>;
+  return <MemberPage name={env.name}><MembersScope access={access} /></MemberPage>;
 }
 
 /** 只有环境权限的成员进入的成员页：面包屑写“环境 / 成员”，页面不另放标题。 */
@@ -48,7 +48,12 @@ export function EnvMembersSection({ envId }: { envId: string }) {
   const { access, loading } = useMemberAccess(envId);
   if (loading) return <Skeleton active />;
   if (!access || id !== envId) return <ForbiddenState />;
-  return <Members key={access.key} access={access} />;
+  return <MembersScope access={access} />;
+}
+
+/** 换环境、换用户或失权时连同打开的确认框一起卸载。 */
+function MembersScope({ access }: { access: MemberAccess }) {
+  return <ConfirmProvider key={access.key}><Members access={access} /></ConfirmProvider>;
 }
 
 async function saveLevel(access: MemberAccess, user: string, role: EnvLevelRole, signal: AbortSignal) {
@@ -60,6 +65,7 @@ async function saveLevel(access: MemberAccess, user: string, role: EnvLevelRole,
 
 function Members({ access }: { access: MemberAccess }) {
   const { message } = App.useApp();
+  const confirm = useConfirm();
   const members = useEnvMembers(access.id, access.key, access.allowed);
   const [q, setQ] = useState("");
   const [adding, setAdding] = useState(false);
@@ -89,16 +95,16 @@ function Members({ access }: { access: MemberAccess }) {
   if (!members.isSuccess || members.isFetching) return <Skeleton active />;
   const canWrite = access.write && !remove.busy;
 
+  async function askRemove(member: EnvironmentMember) {
+    const ok = await confirm({ title: M.removeTitle(member.name), content: M.removeDesc, okText: C.remove, danger: true });
+    if (ok) void remove.run(member.id);
+  }
+
   const columns: Column<EnvironmentMember>[] = [
     {
       key: "name",
       title: M.cols.name,
-      render: (_, r) => (
-        <div className={s.nameCell}>
-          <span className={s.strong}>{r.name}</span>
-          <span className={s.subText}>{r.username}</span>
-        </div>
-      ),
+      render: (_, r) => <Person name={r.name} username={r.username} />,
     },
     {
       key: "level",
@@ -115,30 +121,18 @@ function Members({ access }: { access: MemberAccess }) {
     {
       key: "ops",
       title: M.cols.actions,
-      width: canWrite ? 168 : 64,
+      width: canWrite ? 148 : 64,
       render: (_, r) => {
         if (!canWrite) return null;
         const isSelf = access.actor === r.id;
         return (
-          <div className={s.inlineRow}>
-            <RowActionButton action={isSelf
-              ? { key: "level", label: M.adjustLevel, onClick: () => setEditing(r), disabled: true, disabledReason: M.selfBlocked }
-              : { key: "level", label: M.adjustLevel, onClick: () => setEditing(r) }} />
-            {isSelf ? (
-              <RowActionButton action={{ key: "remove", label: C.remove, danger: true, onClick: () => undefined, disabled: true, disabledReason: M.selfBlocked }} />
-            ) : (
-              <Popconfirm
-                title={M.removeTitle(r.name)}
-                description={M.removeDesc}
-                okText={C.remove}
-                cancelText={C.cancel}
-                okButtonProps={{ danger: true }}
-                onConfirm={() => void remove.run(r.id)}
-              >
-                <Button type="link" size="small" danger>{C.remove}</Button>
-              </Popconfirm>
-            )}
-          </div>
+          <RowActions actions={isSelf ? [
+            { key: "level", label: M.adjustLevel, onClick: () => undefined, disabled: true, disabledReason: M.selfBlocked },
+            { key: "remove", label: C.remove, danger: true, onClick: () => undefined, disabled: true, disabledReason: M.selfBlocked },
+          ] : [
+            { key: "level", label: M.adjustLevel, onClick: () => setEditing(r) },
+            { key: "remove", label: C.remove, danger: true, onClick: () => void askRemove(r) },
+          ]} />
         );
       },
     },
@@ -282,19 +276,24 @@ function AddMemberDrawer({
           </Form.Item>
         )}
         <Form.Item label={M.levelLabel} required>
-          <Radio.Group disabled={save.busy} value={role} onChange={(e) => setRole(e.target.value as EnvLevelRole)}>
-            {LEVEL_OPTIONS.map((lv) => (
-              <div key={lv} className={s.radioItem}>
-                <Radio value={lv}>
-                  <span className={s.strong}>{C.levels[lv]}</span>
-                  <div className={s.subText}>{C.levelHints[lv]}</div>
-                </Radio>
-              </div>
-            ))}
-          </Radio.Group>
+          <LevelRadios disabled={save.busy} value={role} onChange={setRole} />
         </Form.Item>
       </Form>
     </FormDrawer>
+  );
+}
+
+/** 环境级别单选：级别名称下面写它能做什么。添加成员和调整级别共用。 */
+function LevelRadios({ value, onChange, disabled }: { value: EnvLevelRole; onChange: (role: EnvLevelRole) => void; disabled: boolean }) {
+  return (
+    <Radio.Group vertical disabled={disabled} value={value} onChange={(e) => onChange(e.target.value as EnvLevelRole)}>
+      {LEVEL_OPTIONS.map((lv) => (
+        <Radio key={lv} value={lv} classNames={{ icon: s.levelDot }}>
+          <span className={s.strong}>{C.levels[lv]}</span>
+          <div><Hint>{C.levelHints[lv]}</Hint></div>
+        </Radio>
+      ))}
+    </Radio.Group>
   );
 }
 
@@ -323,16 +322,7 @@ function AdjustLevelModal({
       onSubmit={() => void save.run()}
     >
       {!!save.error && <Notice type="error">{save.error}</Notice>}
-      <Radio.Group disabled={save.busy} value={role} onChange={(e) => setRole(e.target.value as EnvLevelRole)}>
-        {LEVEL_OPTIONS.map((lv) => (
-          <div key={lv} className={s.radioItem}>
-            <Radio value={lv}>
-              <span className={s.strong}>{C.levels[lv]}</span>
-              <div className={s.subText}>{C.levelHints[lv]}</div>
-            </Radio>
-          </div>
-        ))}
-      </Radio.Group>
+      <LevelRadios disabled={save.busy} value={role} onChange={setRole} />
     </FormModal>
   );
 }

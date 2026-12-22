@@ -8,7 +8,7 @@ import { bindingKey, fileStores, problem, type Binding, type Candidate, type Sel
 import { useOperation } from "./useOperation";
 import L from "./messages.json";
 import s from "../admin.module.css";
-import { ConfirmProvider, FormActions, Notice, RefreshButton, SectionTitle, useConfirm } from "@/foundation";
+import { ConfirmProvider, FormActions, Hint, Notice, RefreshButton, SectionTitle, useConfirm } from "@/foundation";
 
 export interface StorageAccess { actor: string; write: boolean }
 interface Props { env: string; name: string; access: StorageAccess; standalone?: boolean }
@@ -61,8 +61,8 @@ export function CollectionStorage({ env, name, access, standalone }: Props) {
       <div className={s.formCard}>
         <SectionTitle extra={issue
           ? <Button loading={query.isFetching} disabled={operation.busy} onClick={() => void refresh()}>{L.reread}</Button>
-          : <RefreshButton onRefresh={() => void refresh()} refreshing={query.isFetching} disabled={operation.busy} />}>{L.binding} · {name}</SectionTitle>
-        <Notice type={binding && !binding.storeId ? "warning" : "info"}>{L.gate}{L.history}</Notice>
+          : <RefreshButton onRefresh={() => void refresh()} refreshing={query.isFetching} disabled={operation.busy} />}>{L.binding}</SectionTitle>
+        <Hint>{L.gate}{L.history}</Hint>
         {issue && <Notice type="error">{issue}</Notice>}
         {query.isLoading && <Skeleton active paragraph={{ rows: 2 }} />}
         {binding && (
@@ -99,7 +99,7 @@ function BindingForm({ binding, write, locked, saving, save }: {
         <span className={s.muted}>{L.selectionRevision} {binding.revision}</span>
       </Flex>
       {!write && <span className={s.muted}>{L.noWrite}</span>}
-      {!options.length && <Notice>{L.noOptions}</Notice>}
+      {!options.length && <Notice type="warning">{L.noOptions}</Notice>}
       {write && options.length > 0 && (
         <Form layout="vertical" disabled={locked}>
           <Form.Item label={L.choose} required>

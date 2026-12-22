@@ -25,7 +25,7 @@ import { EnvRegistrySection, EnvStorageSection } from "../sections/EnvRegistrySt
 import { EnvAppsSection, EnvTargetsSection } from "../sections/EnvTargetsAppsSection";
 import { normalizeEnvRole } from "../util";
 import s from "../admin.module.css";
-import { DescriptionList, ErrorState, ForbiddenState, NotFound, Notice, ObjectSummary, Panel, SectionNav, SectionTitle, SplitPanel, StatusTag } from "@/foundation";
+import { DescriptionList, ErrorState, ForbiddenState, Mono, NotFound, Notice, ObjectSummary, Panel, PathText, SectionNav, SectionTitle, SplitPanel, StatusTag } from "@/foundation";
 
 const E = msg.admin.env;
 const C = msg.admin.common;
@@ -257,7 +257,7 @@ export function EnvironmentDetailPage({ database, storage, directories, clusterP
           }
           facts={[
             { label: E.facts.myRole, value: env.role ? C.levels[normalizeEnvRole(env.role)] : msg.common.empty },
-            { label: E.facts.paramMode, value: env.localDeploymentParameters ? E.paramLocal : E.paramTemplate },
+            { label: E.facts.id, value: <Mono>{env.id}</Mono> },
           ]}
         />
         <SectionNav
@@ -299,7 +299,7 @@ export function EnvironmentDetailPage({ database, storage, directories, clusterP
         <>
           <CollectionStorage env={id} name={env.name} access={storage} />
           {directories}
-          <Collapse ghost items={[{ key: "legacy", label: L.legacy, children: <EnvStorageSection envId={id} /> }]} />
+          <div className={s.legacy}><Collapse ghost items={[{ key: "legacy", label: L.legacy, children: <EnvStorageSection envId={id} /> }]} /></div>
         </>
       ) : <>{directories}<EnvStorageSection envId={id} /></>)}
       {database && env.id === id && <EnvDatabaseSection env={env} access={database} />}
@@ -320,7 +320,7 @@ function EnvBasicSection({ env }: { env: SystemEnvironment }) {
     <div className={s.section}>
       <SectionTitle extra={<>
         {canWrite && (
-          <Button type="primary" onClick={() => setEditing(true)}>
+          <Button onClick={() => setEditing(true)}>
             {C.edit}
           </Button>
         )}
@@ -329,17 +329,9 @@ function EnvBasicSection({ env }: { env: SystemEnvironment }) {
       <DescriptionList
         columns={2}
         items={[
-          { label: E.basic.name, value: env.name },
-          {
-            label: E.basic.class,
-            value: (
-              <StatusTag tone={ENV_CLASS_TONE[cls]} icon={false}>
-                {labelOf(E.classes, cls, "admin.envClass")}
-              </StatusTag>
-            ),
-          },
           { label: E.basic.paramMode, value: env.localDeploymentParameters ? E.paramLocal : E.paramTemplate },
           { label: E.basic.defaultTarget, value: env.defaultTarget },
+          { label: E.basic.stageRoot, value: <PathText value={env.stageRoot} />, span: 2 },
           { label: E.basic.description, value: env.description, span: 2 },
         ]}
       />

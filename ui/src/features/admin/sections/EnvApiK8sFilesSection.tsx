@@ -30,7 +30,7 @@ import type { FilesAccess } from "../deliveryFiles/access";
 import { ancestors, fingerprint, type Directory, type Position } from "../deliveryFiles/model";
 import { useChange } from "../deliveryFiles/useChange";
 import Files from "../deliveryFiles/messages.json";
-import { SettingsForm, ConfirmProvider, DataTable, DescriptionList, ErrorState, FileButton, FileField, ForbiddenState, FormActions, FormDrawer, FormModal, Mono, NameLink, Notice, RowActions, SectionTitle, StatusDot, Time, TIME_WIDTH, useConfirm, useUnsavedGuard, type Column } from "@/foundation";
+import { SettingsForm, ConfirmProvider, DataTable, DescriptionList, EmptyState, ErrorState, FileButton, FileField, ForbiddenState, FormActions, FormDrawer, FormModal, Hint, Mono, NameLink, Notice, RowActions, SectionTitle, StatusDot, Time, TIME_WIDTH, useConfirm, useUnsavedGuard, type Column } from "@/foundation";
 
 const A = msg.admin.env.apicall;
 const K = msg.admin.env.k8s;
@@ -59,7 +59,7 @@ export function EnvApiCallSection({ envId }: { envId: string }) {
       width: 96,
       render: (_, r) => (r.authType === "none" ? msg.common.empty : r.hasCredentials ? C.configured : C.unconfigured),
     },
-    { key: "updated", title: A.cols.updated, width: TIME_WIDTH, render: (_, r) => <Time value={r.updatedAt} /> },
+    { key: "updated", title: A.cols.updated, width: TIME_WIDTH, defaultHidden: true, render: (_, r) => <Time value={r.updatedAt} /> },
     {
       key: "ops",
       title: A.cols.actions,
@@ -102,7 +102,6 @@ export function EnvApiCallSection({ envId }: { envId: string }) {
             </Button>
           ),
         }}
-        notice={<Notice type="info">{A.desc}</Notice>}
         variant="bare"
         rowKey={(r) => r.id}
         columns={columns}
@@ -198,7 +197,7 @@ function ApiCallRuleDrawer({
         <Form.Item name="name" label={A.nameLabel} rules={[{ required: true, message: A.nameRequired }]}>
           <Input maxLength={64} />
         </Form.Item>
-        <Form.Item name="httpsPrefix" label={A.prefixLabel} rules={[{ required: true, message: A.prefixRequired }]}>
+        <Form.Item name="httpsPrefix" label={A.prefixLabel} extra={A.desc} rules={[{ required: true, message: A.prefixRequired }]}>
           <Input placeholder={A.prefixPlaceholder} />
         </Form.Item>
         <Form.Item name="authType" label={A.authLabel}>
@@ -268,7 +267,7 @@ export function EnvK8sSection({ access, query }: { access: ClusterAccess; query:
   return (
     <div className={s.section}>
       <SectionTitle extra={<StatusDot tone={status.tone}>{status.label}</StatusDot>}>{K.title}</SectionTitle>
-      <Notice>{K.desc}</Notice>
+      <Hint>{K.desc}</Hint>
       {data.source === "environment" ? (
         <DescriptionList columns={2} items={[
           { label: KC.credential, value: data.hasCredentials ? C.configured : C.unconfigured },
@@ -460,12 +459,10 @@ export function EnvDeliveryFilesSection({ access }: { access: FilesAccess }) {
     return <ErrorState error={new Error(Files.failed)} onRetry={refresh} />;
   }
   if (!data) return <Skeleton active />;
-  if (data.mode !== "native") return <div className={s.section}>
-    <SectionTitle>{F.title}</SectionTitle>
-    <Notice action={<Button onClick={refresh}>{msg.common.refresh}</Button>}>
-      {data.mode === "external" ? F.externalMode(data.source) : F.unavailableMode}
-    </Notice>
-  </div>;
+  if (data.mode !== "native") return <EmptyState
+    title={data.mode === "external" ? F.externalTitle : F.unavailableMode}
+    description={data.mode === "external" ? F.externalMode(data.source) : undefined}
+    action={<Button onClick={refresh}>{msg.common.refresh}</Button>} />;
   return <ConfirmProvider key={JSON.stringify([access.key, prefix, page, files.dataUpdatedAt])}>
     <DirectoryTable access={access} view={data} refresh={refresh} updatedAt={files.dataUpdatedAt}
       move={move} home={home} showResult={showResult} />

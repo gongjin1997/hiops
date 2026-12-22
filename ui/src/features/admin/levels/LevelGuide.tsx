@@ -1,12 +1,12 @@
 // 环境成员分区的“级别说明”（docs/design/页面设计.md 7.7，P6-15）：读 GET /system/permissions（每项带服务端判权用的最低级别），
 // 只读抽屉列出每个级别能做什么。三级成员模型见 DESIGN.md 8.7；目录接口要平台的 system.role:read，入口只给有这个权限的人。
 import { useMemo, useState } from "react";
-import { Segmented, Tag } from "antd";
+import { Flex, Segmented, Tag } from "antd";
 import type { PermissionCatalogItem } from "@/api/schema";
 import { labelOf } from "@/lib/status";
 import { usePermissionCatalog } from "../api";
 import L from "./messages.json";
-import { DataTable, FormDrawer, Mono, Notice, type Column } from "@/foundation";
+import { DataTable, FormDrawer, Hint, Mono, type Column } from "@/foundation";
 
 type Level = keyof typeof L.levels;
 const LEVELS: Level[] = ["read", "operate", "manage", "platform"];
@@ -31,7 +31,8 @@ export function LevelGuideDrawer({ onClose }: { onClose: () => void }) {
   const count = (l: Level) => items.filter((p) => p.level === l).length;
   return (
     <FormDrawer open readOnly size={720} title={L.title} onClose={onClose} onSubmit={onClose}>
-      <Notice>{L.rule}</Notice>
+      <Flex vertical align="flex-start" gap={16}>
+      <Hint>{L.rule}</Hint>
       <Segmented<Level | "all">
         aria-label={L.filter}
         value={level}
@@ -41,6 +42,7 @@ export function LevelGuideDrawer({ onClose }: { onClose: () => void }) {
           ...LEVELS.map((l) => ({ value: l, label: `${L.levels[l]} ${count(l)}` })),
         ]}
       />
+      </Flex>
       <DataTable<PermissionCatalogItem>
         variant="inset"
         noFoot

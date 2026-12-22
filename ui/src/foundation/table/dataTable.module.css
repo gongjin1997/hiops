@@ -48,6 +48,9 @@
 /* 一屏几十个行内操作：平时次要色、不带下划线，悬停时变正文色并出现下划线（5.6）。选择器加权，压过 overrides.css 第 2 条 */
 .action.action.action:not(:disabled) { color: var(--hi-color-text-secondary); text-decoration-color: transparent; }
 .action.action.action:not(:disabled):hover { color: var(--hi-color-text); text-decoration-color: currentColor; }
+/* 直接显示的危险操作：平时和其他操作同色，悬停、聚焦时变错误色；一整列红字太吵，确认框里的按钮才是红的 */
+.action.action.actionDanger:not(:disabled):hover,
+.action.action.actionDanger:not(:disabled):focus-visible { color: var(--hi-color-error); }
 .disabledWrap { display: inline-flex; cursor: not-allowed; }
 /* “更多”菜单里不可用的项：名称下面一行写原因 */
 .moreItem { max-width: 240px; white-space: normal; }

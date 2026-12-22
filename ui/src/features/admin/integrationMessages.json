@@ -79,7 +79,6 @@
     "invalid": "请检查此项的内容。",
     "saved": "渠道已保存",
     "saveRefresh": "已保存，暂未能确认列表中的最新版本，请重新读取。",
-    "enabledCount": "已启用",
     "requestError": "无法确认请求结果，请稍后重试。"
   }
 }

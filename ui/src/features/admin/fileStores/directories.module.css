@@ -9,10 +9,3 @@
   border-top: 1px solid var(--hi-color-split);
   overflow-wrap: anywhere;
 }
-.row { display: flex; align-items: center; justify-content: space-between; gap: var(--hi-space-16); padding: var(--hi-space-12) 0; }
-.row + .row { border-top: 1px solid var(--hi-color-split); }
-.summary { display: flex; flex-direction: column; gap: var(--hi-space-4); min-width: 0; }
-.summary > span { color: var(--hi-color-text-secondary); white-space: normal; }
-@media (max-width: 47.99rem), (max-height: 39.99rem) {
-  .row { align-items: start; flex-direction: column; gap: var(--hi-space-8); }
-}

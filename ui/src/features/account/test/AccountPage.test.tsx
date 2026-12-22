@@ -58,6 +58,16 @@ function mountAccount(path: string, handler: FetchHandler) {
 }
 
 describe("AccountPage 交互、异常重试与聚焦回归（P6-03）", () => {
+  it("基本资料列出能进入的环境、类型和我的级别，不重复左栏的姓名和登录名", async () => {
+    mountAccount("/account/profile", () => Response.json([
+      { id: "lab", appId: "app-lab", name: "实施验证", class: "production", role: "operator" },
+    ]));
+    const row = (await screen.findByText("实施验证")).closest("tr")!;
+    expect(within(row).getByText(msg.shell.envClass.production)).toBeTruthy();
+    expect(within(row).getByText(msg.account.level.operator)).toBeTruthy();
+    expect(screen.getAllByText("member_a")).toHaveLength(1);
+  });
+
   it("基本资料页 /environments 503 显示内联错误并支持重试恢复，不冒充无环境", async () => {
     let calls = 0;
     mountAccount("/account/profile", (pathname) => {
@@ -193,10 +203,9 @@ describe("AccountPage 交互、异常重试与聚焦回归（P6-03）", () => {
     });
 
     expect(await screen.findByText("10.0.0.2")).toBeTruthy();
-    // 单条退出经 RowActions“更多”进入并打开 L2 确认框
-    const moreBtns = screen.getAllByRole("button", { name: msg.common.more });
-    fireEvent.click(moreBtns[0]);
-    fireEvent.click(await screen.findByRole("menuitem", { name: msg.account.revokeSession }));
+    // 每行只有一个操作，直接显示；点了打开 L2 确认框
+    expect(screen.queryByRole("button", { name: msg.common.more })).toBeNull();
+    fireEvent.click(screen.getAllByRole("button", { name: msg.account.revokeSession })[0]);
     const singleDialog = await screen.findByRole("dialog", { name: msg.account.revokeSessionTitle });
     expect(within(singleDialog).getByRole("button", { name: msg.common.cancel })).toBeTruthy();
     fireEvent.click(within(singleDialog).getByRole("button", { name: msg.common.cancel }));

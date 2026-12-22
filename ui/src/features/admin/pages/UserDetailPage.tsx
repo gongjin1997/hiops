@@ -1,6 +1,6 @@
 // 用户详情（docs/design/页面设计.md 7.17，P3）：基本资料、活跃会话、访问令牌（不含已下线的用户组/服务账号/角色）。
 import { useParams } from "react-router";
-import { Button, Skeleton, Tag } from "antd";
+import { Button, Skeleton } from "antd";
 import { msg } from "@/i18n";
 import { useMe, usePermissions } from "@/lib/auth";
 import { usePageCrumbs } from "@/lib/page/meta";
@@ -18,9 +18,9 @@ import {
   type AdminTokenView,
 } from "../api";
 import { AccountStatus } from "../sections/AccountStatus";
-import { computeTokenHealth } from "../util";
+import { accountDisplayStatus, computeTokenHealth } from "../util";
 import s from "../admin.module.css";
-import { DataTable, DescriptionList, ErrorState, Mono, NotFound, Notice, ObjectSummary, Panel, RowActions, SectionNav, SectionTitle, SplitPanel, Status, Time, TIME_WIDTH, useConfirm, type Column } from "@/foundation";
+import { DataTable, DescriptionList, ErrorState, Hint, Mono, NotFound, ObjectSummary, Panel, RowActions, SectionNav, SectionTitle, SplitPanel, Status, Time, TIME_WIDTH, useConfirm, type Column } from "@/foundation";
 
 const U = msg.admin.users;
 const TK = msg.admin.tokens;
@@ -63,7 +63,7 @@ export function UserDetailPage() {
           meta={<Mono>{user.username}</Mono>}
           facts={[
             { label: U.cols.status, value: <AccountStatus account={user} /> },
-            { label: U.cols.isAdmin, value: user.isAdmin ? U.platformAdmin : U.member },
+            { label: U.roleFilter, value: user.isAdmin ? U.platformAdmin : U.member },
             { label: U.cols.source, value: labelOf(U.sources, user.credentialType, "admin.userSource") },
           ]}
         />
@@ -109,9 +109,9 @@ function UserProfileSection({ user }: { user: AdminAccount }) {
   return (
     <div className={s.section}>
       <SectionTitle extra={canWrite && <>
-        <Button onClick={() => unlock.mutate()} loading={unlock.isPending}>
+        {accountDisplayStatus(user) === "locked" && <Button onClick={() => unlock.mutate()} loading={unlock.isPending}>
           {U.unlock}
-        </Button>
+        </Button>}
         <Button
           onClick={() =>
             void confirm({
@@ -146,17 +146,12 @@ function UserProfileSection({ user }: { user: AdminAccount }) {
       <DescriptionList
         columns={2}
         items={[
-          { label: U.cols.name, value: user.name },
-          { label: U.cols.username, value: <Mono>{user.username}</Mono> },
-          {
-            label: U.cols.status,
-            value: <AccountStatus account={user} />,
-          },
-          { label: U.cols.source, value: <Tag>{labelOf(U.sources, user.credentialType, "admin.userSource")}</Tag> },
-          { label: U.cols.isAdmin, value: user.isAdmin ? U.platformAdmin : U.member },
+          { label: U.form.email, value: user.email },
+          { label: U.cols.lastLogin, value: <Time value={user.lastLoginAt} /> },
+          { label: U.cols.createdAt, value: <Time value={user.createdAt} /> },
         ]}
       />
-      <Notice type="info">{U.envHint}</Notice>
+      <Hint>{U.envHint}</Hint>
     </div>
   );
 }

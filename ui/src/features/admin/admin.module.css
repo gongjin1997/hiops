@@ -4,17 +4,19 @@
 .section { display: flex; flex-direction: column; gap: var(--hi-space-20); padding: var(--hi-space-24); }
 
 .formCard { display: flex; flex-direction: column; gap: var(--hi-space-16); }
+/* 收起来的旧连接：标题与分区左对齐，展开的表单自己不再留左右边 */
+.legacy { padding: 0 var(--hi-space-24) var(--hi-space-24); }
+.legacy .section { padding: var(--hi-space-8) 0 0; }
 .inlineRow { display: flex; align-items: center; gap: var(--hi-space-8); flex-wrap: wrap; }
-.nameCell { display: flex; flex-direction: column; gap: var(--hi-space-2); }
-.subText { color: var(--hi-color-text-tertiary); font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm); }
 
 .divider { height: 1px; background: var(--hi-color-border); margin: var(--hi-space-8) 0; }
 /* 小号按钮比文字高 2，收回来，不把表格行撑高 */
 .orderBtns { display: flex; align-items: center; gap: var(--hi-space-4); margin-block: -1px; }
+/* 级别单选有两行字，圆点对齐第一行 */
+.levelDot.levelDot { align-self: flex-start; margin-top: var(--hi-space-4); }
 .logItem { display: flex; flex-direction: column; gap: var(--hi-space-4); padding: var(--hi-space-12) 0; border-bottom: 1px solid var(--hi-color-border); }
 .logItem:last-child { border-bottom: 0; }
 .logMeta { display: flex; align-items: center; gap: var(--hi-space-8); font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm); color: var(--hi-color-text-tertiary); }
-.radioItem { margin-bottom: var(--hi-space-8); }
 
 /* 通知渠道名称允许 128 个字符；回执编号和复制按钮保持在一起。 */
 .channelLabel { overflow-wrap: anywhere; }

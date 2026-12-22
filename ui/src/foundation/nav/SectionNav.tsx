@@ -73,7 +73,7 @@ export function SectionNav({ groups, active, label }: { groups: { title?: ReactN
   });
   return (
     <nav aria-label={label} className={s.nav}>
-      <Menu mode="inline" selectedKeys={[active]} items={items} className={s.menu} />
+      <Menu mode="inline" inlineIndent={12} selectedKeys={[active]} items={items} className={s.menu} classNames={{ itemTitle: s.title }} />
     </nav>
   );
 }

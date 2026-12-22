@@ -97,6 +97,7 @@ export function IntegrationsSecuritySection() {
           </div>
         </div>
       )}
+      {posture && <div className={s.divider} />}
       <div className={s.formCard}>
         <SectionTitle>{I.security.outboundTitle}</SectionTitle>
         <SettingsForm form={secForm} disabled={!canWriteSec} onFinish={(v) => saveSec.mutate(v)}>

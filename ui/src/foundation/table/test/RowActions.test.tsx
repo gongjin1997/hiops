@@ -114,6 +114,14 @@ afterEach(() => {
 });
 
 describe("RowActions 行内更多菜单键盘回焦与不抢焦回归", () => {
+  it("只有一个操作时直接显示，危险操作也不藏进只有一项的“更多”", () => {
+    const onClick = vi.fn();
+    render(<RowActions actions={[false, { key: "revoke", label: "撤销", danger: true, onClick }]} />);
+    expect(screen.queryByRole("button", { name: msg.common.more })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "撤销" }));
+    expect(onClick).toHaveBeenCalledTimes(1);
+  });
+
   it("多行触发器支持直接 Esc 与进入菜单项后 Esc 均回到同一行触发器", async () => {
     const { onDeploy, onRetry } = mount();
 

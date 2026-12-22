@@ -48,7 +48,7 @@ function ActionLink({ to, children }: { to: string; children: ReactNode }) {
 export function RowActionButton({ action }: { action: RowActionDef }) {
   if (action.to !== undefined && !action.disabled) return <ActionLink to={action.to}>{action.label}</ActionLink>;
   const button = (
-    <Button type="link" size="small" className={action.danger ? undefined : s.action} danger={action.danger} disabled={action.disabled} onClick={action.onClick}>
+    <Button type="link" size="small" className={action.danger ? `${s.action} ${s.actionDanger}` : s.action} disabled={action.disabled} onClick={action.onClick}>
       {action.label}
     </Button>
   );
@@ -128,6 +128,8 @@ function MoreActions({ actions }: { actions: RowActionDef[] }) {
 /** 行内操作：最常用的在前，最多 3 个可见，其余收进“更多”（横三点）；危险操作在“更多”里的最后。 */
 export function RowActions({ actions, max = 3 }: { actions: (RowActionDef | false | null | undefined)[]; max?: number }) {
   const list = actions.filter(Boolean) as RowActionDef[];
+  // 只有一个操作时直接显示，不藏进只有一项的“更多”
+  if (list.length === 1) return <Flex align="center" className={s.actions}><RowActionButton action={list[0]} /></Flex>;
   const safe = list.filter((a) => !a.danger);
   const danger = list.filter((a) => a.danger);
   const overflow = safe.length + danger.length > max;
