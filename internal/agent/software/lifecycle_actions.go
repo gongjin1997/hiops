@@ -28,13 +28,13 @@ func (s systemdController) reload(ctx context.Context, unit string) error {
 // nodes page: without a policy it could only fail them, and every claim takes the
 // environment's agent lock on the server.
 func (a *agent) HasServicePolicies() bool {
-	return len(a.policies()) > 0
+	return len(a.Policies()) > 0
 }
 
 // applyLifecycle controls a local service selected by its installed policy.
 // Request values cannot select a systemd unit or supply command arguments.
 func (a *agent) ApplyLifecycle(ctx context.Context, application, environment, action string) (string, error) {
-	policy, ok := a.policies()[serviceKey{application, environment}]
+	policy, ok := a.Policies()[serviceKey{application, environment}]
 	if !ok {
 		return "", errors.New("本地未登记该应用和环境的服务策略")
 	}
