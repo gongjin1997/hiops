@@ -15,7 +15,7 @@ import (
 const (
 	BaselineVersion       = 197
 	Release09LedgerDigest = "60b7db2843d68fd9f3946c88862a4569c3f921bf15137269974e90a76af23f3b"
-	bootstrapLedgerDigest = "8a5e9847159179d888e902b87cc9ecf13f85aa9322dfe3d25445ae875cb9a8f3"
+	bootstrapLedgerDigest = "352d6d7a5613e61ae4f2c2cf67fe8513fb1c0525f18f70dab1d9a361eb3b6b52"
 )
 
 // CheckUpgradeSource guards CLI startup before it writes to an older database.

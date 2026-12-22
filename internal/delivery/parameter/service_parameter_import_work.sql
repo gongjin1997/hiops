@@ -38,7 +38,7 @@ BEGIN
  LOOP
    -- Application writers already serialize on the progress row. Also serialize
    -- queue repairs that insert or delete a project head directly.
-   PERFORM pg_advisory_xact_lock(hashtextextended('liveops:parameter-import-head:' || TG_TABLE_SCHEMA || ':' || changed.project, 0));
+   PERFORM pg_advisory_xact_lock(hashtextextended('hiops:parameter-import-head:' || TG_TABLE_SCHEMA || ':' || changed.project, 0));
    SELECT id INTO current_head FROM initial_service_parameter_import_work
    WHERE project=changed.project AND is_head;
    IF TG_OP = 'INSERT' THEN
