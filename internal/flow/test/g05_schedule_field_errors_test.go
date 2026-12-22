@@ -260,14 +260,21 @@ func TestFlowScheduleG05DatabaseFieldValidationPostgres(t *testing.T) {
 			"steps": []map[string]any{{"key": "chg", "kind": "change", "after": []string{}}},
 		},
 	}, admin)
-	if chgRec.Code != http.StatusCreated {
-		t.Fatalf("create change template failed: %d %s", chgRec.Code, chgRec.Body.String())
+	// R-06: change plans are read-only history, so a new change step is refused.
+	if chgCode, chgFields := decodeFlowG05(t, chgRec, http.StatusUnprocessableEntity); chgCode != httpx.ErrCodeValidationFailed || !strings.Contains(chgFields["spec.steps[0].kind"], "复核点") {
+		t.Fatalf("change step template: code=%q fields=%v", chgCode, chgFields)
 	}
-	var chgTpl struct {
-		ID       string `json:"id"`
-		Revision int    `json:"revision"`
+	// A template saved before the change keeps its revision; schedules still refuse it.
+	chgTpl := struct {
+		ID       string
+		Revision int
+	}{"g05-change-old", 1}
+	if _, err := db.ExecContext(ctx, `INSERT INTO flow_templates(project_id,id,name,revision) VALUES('main',$1,'g05-change-tpl',1)`, chgTpl.ID); err != nil {
+		t.Fatal(err)
 	}
-	_ = json.Unmarshal(chgRec.Body.Bytes(), &chgTpl)
+	if _, err := db.ExecContext(ctx, `INSERT INTO flow_versions(project_id,template,revision,spec) VALUES('main',$1,1,$2)`, chgTpl.ID, `{"name":"g05-change-tpl","steps":[{"key":"chg","kind":"change","after":[]}]}`); err != nil {
+		t.Fatal(err)
+	}
 
 	future := time.Now().UTC().Add(2 * time.Hour).Truncate(time.Minute).Format("2006-01-02T15:04")
 	past := time.Now().UTC().Add(-2 * time.Hour).Truncate(time.Minute).Format("2006-01-02T15:04")

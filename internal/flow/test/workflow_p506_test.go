@@ -250,6 +250,27 @@ func TestFlowP506BranchIsolationRetryResumeProtectedTargetAndDeliveryPlanPostgre
 	if err := flowSvc.AdvanceFlow(ctx, h.EnvID, runCreated.ID); err != nil {
 		t.Fatalf("AdvanceFlow 3: %v", err)
 	}
+	// D-14: a failed delivery project can still be retried, so dp keeps waiting.
+	if _, err := h.DB.ExecContext(ctx, `UPDATE delivery_v2_projects SET status='failed' WHERE id=$1`, dpID); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		if err := flowSvc.AdvanceFlow(ctx, h.EnvID, runCreated.ID); err != nil {
+			t.Fatalf("AdvanceFlow failed delivery %d: %v", i, err)
+		}
+	}
+	var dpState, dpReason string
+	var dpEvents int
+	if err := h.DB.QueryRowContext(ctx, `SELECT state,reason,(SELECT count(*) FROM flow_events WHERE project_id=$1 AND run_id=$2 AND step='dp')
+ FROM flow_steps WHERE project_id=$1 AND run_id=$2 AND key='dp'`, h.EnvID, runCreated.ID).Scan(&dpState, &dpReason, &dpEvents); err != nil {
+		t.Fatal(err)
+	}
+	if dpState != "waiting" || !strings.Contains(dpReason, "重试或放弃") {
+		t.Fatalf("failed delivery must keep the step waiting: state=%s reason=%s", dpState, dpReason)
+	}
+	if dpEvents != 2 {
+		t.Fatalf("repeated advances must not repeat the waiting event: %d events", dpEvents)
+	}
 	// Accept referenced Track-2 delivery project -> dp step succeeds!
 	if _, err := h.DB.ExecContext(ctx, `UPDATE delivery_v2_projects SET status='accepted' WHERE id=$1`, dpID); err != nil {
 		t.Fatal(err)
@@ -280,6 +301,15 @@ func TestFlowP506BranchIsolationRetryResumeProtectedTargetAndDeliveryPlanPostgre
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/workflows/runs/"+runCreated.ID+"/actions/resume", map[string]any{
 		"reason": "修复节点 0 后从失败处续跑",
 	}, http.StatusOK, nil)
+	// R-05: resume is recorded as the one retry action.
+	var resumeEvents, retryEvents int
+	if err := h.DB.QueryRowContext(ctx, `SELECT count(*) FILTER (WHERE action='resume'), count(*) FILTER (WHERE action='retry')
+ FROM flow_events WHERE project_id=$1 AND run_id=$2`, h.EnvID, runCreated.ID).Scan(&resumeEvents, &retryEvents); err != nil {
+		t.Fatal(err)
+	}
+	if resumeEvents != 0 || retryEvents == 0 {
+		t.Fatalf("R-05: resume must be recorded as retry, got resume=%d retry=%d", resumeEvents, retryEvents)
+	}
 	if err := flowSvc.AdvanceFlow(ctx, h.EnvID, runCreated.ID); err != nil {
 		t.Fatalf("AdvanceFlow resume 1: %v", err)
 	}

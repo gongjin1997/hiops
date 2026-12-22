@@ -95,11 +95,12 @@ func TestP520Item4aInlineContainerManifestRejectedAndProposalScopedPostgres(t *t
 		t.Fatalf("P5-20 #4a: unrelated product import created spurious pending proposals: count=%d err=%v", pendingAfterBeta, err)
 	}
 
-	// Importing prod-alpha 1.1.0 creates a pending proposal -> precheck fails -> ignoring proposal restores precheck pass & keeps activeA1.
+	// Importing prod-alpha 1.1.0 creates a pending proposal. D-12: with activeA1 adopted the
+	// precheck only warns; ignoring the proposal clears the warning and keeps activeA1.
 	vA2 := importProd("p520-4a-a2", "prod-alpha", "1.1.0", mA2)
-	rPCFail, bPCFail := doJSON(t, h, http.MethodPost, fmt.Sprintf("/api/v1/environments/%s/site/prechecks", envID), map[string]any{"versionId": vA2.ID})
-	if rPCFail.StatusCode != http.StatusCreated || !strings.Contains(string(bPCFail), `"gateSatisfied":false`) {
-		t.Fatalf("expected precheck blocked while 1.1.0 proposal pending, got (%d): %s", rPCFail.StatusCode, bPCFail)
+	rPCWarn, bPCWarn := doJSON(t, h, http.MethodPost, fmt.Sprintf("/api/v1/environments/%s/site/prechecks", envID), map[string]any{"versionId": vA2.ID})
+	if rPCWarn.StatusCode != http.StatusCreated || !strings.Contains(string(bPCWarn), `"gateSatisfied":true`) || !strings.Contains(string(bPCWarn), "待确认的修订提议") {
+		t.Fatalf("expected a passing precheck that warns about the pending 1.1.0 proposal, got (%d): %s", rPCWarn.StatusCode, bPCWarn)
 	}
 	var revList struct {
 		Items []k8s.ManifestRevision `json:"items"`
@@ -125,7 +126,7 @@ func TestP520Item4aInlineContainerManifestRejectedAndProposalScopedPostgres(t *t
 		t.Fatalf("ignoring proposal must keep activeA1 (%s), got %+v err=%v", activeA1.ID, stillActive, err)
 	}
 	rPCPass, bPCPass := doJSON(t, h, http.MethodPost, fmt.Sprintf("/api/v1/environments/%s/site/prechecks", envID), map[string]any{"versionId": vA2.ID})
-	if rPCPass.StatusCode != http.StatusCreated || !strings.Contains(string(bPCPass), `"gateSatisfied":true`) {
+	if rPCPass.StatusCode != http.StatusCreated || !strings.Contains(string(bPCPass), `"gateSatisfied":true`) || strings.Contains(string(bPCPass), "待确认的修订提议") {
 		t.Fatalf("expected precheck passed after ignoring proposal, got (%d): %s", rPCPass.StatusCode, bPCPass)
 	}
 }

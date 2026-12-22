@@ -427,13 +427,17 @@ func TestP522RetryTerminalSyncRaceKeepsSucceededAndVerifyActionPostgres(t *testi
 		t.Fatal("timed out waiting for retried report-worker to enter ApplyTargetResultTx")
 	}
 
-	// Now start concurrent SyncExecution (via GetProject, exact API read path) while kernel tx is uncommitted!
+	// Now start a concurrent SyncExecution while kernel tx is uncommitted. D-08: reading
+	// details no longer waits on the lock, so the race goes through the waiting sync the
+	// background scheduler uses, and the details are read right after it.
 	var raceProj workflow.Project
 	var raceErr error
 	syncDone := make(chan struct{})
 	go func() {
 		defer close(syncDone)
-		raceProj, raceErr = h.Server.WorkflowService().GetProject(ctx, h.EnvID, proj.ID)
+		if raceErr = h.Server.WorkflowService().SyncExecution(ctx, h.EnvID, proj.ID); raceErr == nil {
+			raceProj, raceErr = h.Server.WorkflowService().GetProject(ctx, h.EnvID, proj.ID)
+		}
 	}()
 
 	// Wait deterministically until SyncExecution is blocked on the PostgreSQL row lock held by kernel tx.

@@ -3,6 +3,7 @@ package workflow_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -104,6 +105,46 @@ func TestB18StopExecutionRetirePauseResumeAndMigratePausedPostgres(t *testing.T)
 	_ = cancelResp.Body.Close()
 	if cancelResp.StatusCode != http.StatusConflict || !strings.Contains(string(cancelBody), "先停止执行") {
 		t.Fatalf("B18: expected 409 '先停止执行' when cancelling in-flight project, got %d: %s", cancelResp.StatusCode, string(cancelBody))
+	}
+
+	// D-15: when the kernel cannot take the cancel (here its run lock is held
+	// past the request deadline) the project keeps running and stop reports it.
+	lockTx, err := h.DB.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := execution.LockRunTx(ctx, lockTx, h.EnvID, started.ExecutionRunID); err != nil {
+		t.Fatal(err)
+	}
+	shortCtx, cancelShort := context.WithTimeout(ctx, 2*time.Second)
+	_, stopErr := h.Server.WorkflowService().StopExecution(shortCtx, h.EnvID, proj.ID, "内核忙", "admin", "admin", "user")
+	cancelShort()
+	_ = lockTx.Rollback()
+	var gate *workflow.GateError
+	if !errors.As(stopErr, &gate) || gate.Status != http.StatusConflict || !strings.Contains(gate.Message, "没有送达执行内核") {
+		t.Fatalf("D-15: stop with an unreachable kernel must report it, got %v", stopErr)
+	}
+	var afterFailedStop string
+	if err := h.DB.QueryRowContext(ctx, `SELECT status FROM delivery_v2_projects WHERE id=$1`, proj.ID).Scan(&afterFailedStop); err != nil || afterFailedStop != workflow.StatusRunning {
+		t.Fatalf("D-15: project must stay running after a failed stop, got %q err=%v", afterFailedStop, err)
+	}
+
+	// D-08: reading project details does not wait behind a writer holding the project row.
+	rowTx, err := h.DB.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rowTx.ExecContext(ctx, `SELECT 1 FROM delivery_v2_projects WHERE id=$1 FOR UPDATE`, proj.ID); err != nil {
+		t.Fatal(err)
+	}
+	readCtx, cancelRead := context.WithTimeout(ctx, 5*time.Second)
+	readStart := time.Now()
+	readProj, readErr := h.Server.WorkflowService().GetProject(readCtx, h.EnvID, proj.ID)
+	readTook := time.Since(readStart)
+	cancelRead()
+	_ = rowTx.Rollback()
+	if readErr != nil || readProj.Status != workflow.StatusRunning || readTook > 2*time.Second {
+		t.Fatalf("D-08 (took %s): project details must load while a writer holds the row, got %q err=%v", readTook, readProj.Status, readErr)
 	}
 
 	// 3. Stop execution -> project status becomes stopped, kernel run becomes cancelled after Agent stops process!

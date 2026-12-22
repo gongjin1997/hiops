@@ -626,22 +626,23 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 		if it.TargetKind == "container" || svcSpec.DeployMode == "container" || strings.TrimSpace(svcSpec.ContainerManifest) != "" {
 			// P5-20 #4 / B24: Container services MUST reference an adopted environment manifest revision,
 			// have zero unhandled pending proposals, and compute a deterministic renderDigest bound to the plan.
+			// D-12: a pending proposal no longer blocks the plan. The plan stays on
+			// the adopted revision and the row says a newer proposal is waiting.
 			pendingCnt, _ := k8s.CountPendingProposals(ctx, s.DB, proj.EnvID, it.ServiceName)
+			pendingNote := ""
 			if pendingCnt > 0 {
-				violations = append(violations, httpx.GateViolation{
-					Gate:    "k8s_manifest",
-					Code:    "K8S_MANIFEST_PROPOSAL_PENDING",
-					Message: fmt.Sprintf("容器服务 %s 存在 %d 条待确认的容器清单修订提议，请先采用或忽略后再生成计划", it.ServiceName, pendingCnt),
-					Target:  it.ServiceName,
-				})
-				continue
+				pendingNote = fmt.Sprintf("另有 %d 条待确认的容器清单修订提议，本计划按已采用的修订执行", pendingCnt)
 			}
 			activeRev, hasActive, aerr := k8s.GetActiveRevision(ctx, s.DB, proj.EnvID, it.ServiceName)
 			if aerr != nil || !hasActive {
+				missing := fmt.Sprintf("容器服务 %s 尚未在当前环境建立已采用的容器清单修订", it.ServiceName)
+				if pendingCnt > 0 {
+					missing += fmt.Sprintf("，请先采用 %d 条待确认提议中的一条", pendingCnt)
+				}
 				violations = append(violations, httpx.GateViolation{
 					Gate:    "k8s_manifest",
 					Code:    "K8S_MANIFEST_REVISION_MISSING",
-					Message: fmt.Sprintf("容器服务 %s 尚未在当前环境建立已采用的容器清单修订", it.ServiceName),
+					Message: missing,
 					Target:  it.ServiceName,
 				})
 				continue
@@ -685,6 +686,13 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 			it.ManifestRevisionID = activeRev.ID
 			it.RenderDigest = bundle.RenderDigest
 			it.ArtifactDigest = bundle.RenderDigest
+			if pendingNote != "" {
+				if strings.TrimSpace(it.Reason) == "" {
+					it.Reason = pendingNote
+				} else {
+					it.Reason += "；" + pendingNote
+				}
+			}
 			continue
 		}
 		if it.TargetKind != "container" && it.TargetKind != "database" && strings.TrimSpace(svcSpec.SQLFile) == "" && strings.TrimSpace(svcSpec.ContainerManifest) == "" {

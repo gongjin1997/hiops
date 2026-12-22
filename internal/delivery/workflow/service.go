@@ -269,7 +269,7 @@ func (s *Service) GetProject(ctx context.Context, envID, projectID string) (Proj
 		return Project{}, err
 	}
 	if ((proj.Status == StatusRunning || proj.Status == StatusStopped) && proj.ExecutionRunID != "") || (proj.Status == StatusVerifying && proj.VerifyRunID != "") {
-		_ = s.SyncExecution(ctx, envID, projectID)
+		_ = s.syncExecution(ctx, envID, projectID, false)
 		if refreshed, rerr := s.loadProjectRow(ctx, envID, projectID); rerr == nil {
 			proj = refreshed
 		}
@@ -740,19 +740,6 @@ func (s *Service) StartExecution(ctx context.Context, envID, projectID, actorID,
 					Gate:    "k8s_manifest",
 					Code:    "K8S_MANIFEST_UNBOUND",
 					Message: fmt.Sprintf("服务 %s 未绑定容器清单修订摘要", it.ServiceName),
-					Target:  it.ServiceName,
-				}},
-			}
-		}
-		pendingCnt, _ := k8s.CountPendingProposals(ctx, s.DB, envID, it.ServiceName)
-		if pendingCnt > 0 {
-			return Project{}, &GateError{
-				Status:  http.StatusConflict,
-				Message: fmt.Sprintf("容器服务 %s 存在 %d 条待确认的容器清单修订提议，请先采用或忽略后再重新规划", it.ServiceName, pendingCnt),
-				Violations: []httpx.GateViolation{{
-					Gate:    "k8s_manifest",
-					Code:    "K8S_MANIFEST_PROPOSAL_PENDING",
-					Message: "存在待确认的容器清单提议",
 					Target:  it.ServiceName,
 				}},
 			}
@@ -1286,6 +1273,13 @@ func buildStepSpecForItem(proj Project, it PlanItem, pv version.ProductVersion, 
 // same transaction so stale pre-lock snapshots can never overwrite kernel terminal writes,
 // retries, or stop transitions.
 func (s *Service) SyncExecution(ctx context.Context, envID, projectID string) error {
+	return s.syncExecution(ctx, envID, projectID, true)
+}
+
+// syncExecution with wait=false skips the sync when another writer holds the
+// project row, so reading project details never queues behind a write (D-08).
+// The background scheduler and the writer itself keep the project in step.
+func (s *Service) syncExecution(ctx context.Context, envID, projectID string, wait bool) error {
 	if s.ExecutionService == nil {
 		return nil
 	}
@@ -1295,7 +1289,15 @@ func (s *Service) SyncExecution(ctx context.Context, envID, projectID string) er
 	}
 	defer tx.Rollback()
 
-	proj, err := s.lockProjectRowTx(ctx, tx, envID, projectID)
+	lock := "FOR UPDATE"
+	if !wait {
+		lock = "FOR UPDATE SKIP LOCKED"
+	}
+	proj, err := scanProjectRow(tx.QueryRowContext(ctx, `SELECT `+projectColumns+`
+FROM delivery_v2_projects WHERE env_id=$1 AND id=$2 `+lock, envID, projectID))
+	if !wait && errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
 	if err != nil {
 		return err
 	}
@@ -2956,12 +2958,33 @@ func (s *Service) StopExecution(ctx context.Context, envID, projectID, reason, a
 		stopReason = "操作员停止执行"
 	}
 	if runID != "" && s.ExecutionService != nil {
-		_, _ = s.ExecutionService.CancelRun(ctx, envID, runID, execution.ResolutionInput{
+		_, cerr := s.ExecutionService.CancelRun(ctx, envID, runID, execution.ResolutionInput{
 			ActorID:   actorID,
 			ActorName: actorName,
 			ActorType: actorType,
 			Rationale: stopReason,
 		})
+		// D-15: a run that already finished or no longer exists needs no cancel.
+		// Any other failure means the kernel may still be running, so the project
+		// goes back to its previous status and the operator is told.
+		if cerr != nil && !errors.Is(cerr, execution.ErrTerminalCancel) && !errors.Is(cerr, sql.ErrNoRows) {
+			// The restore must land even when the request context has ended.
+			ctx := context.WithoutCancel(ctx)
+			if _, rerr := s.DB.ExecContext(ctx, `UPDATE delivery_v2_projects SET status=$3, updated_at=now() WHERE env_id=$1 AND id=$2 AND status=$4`,
+				envID, projectID, proj.Status, StatusStopped); rerr != nil {
+				return Project{}, rerr
+			}
+			s.appendEvent(ctx, projectID, envID, "project.stop_failed", proj.CurrentStep, proj.Status,
+				"停止请求没有送达执行内核，工程保持原状态", actorID, map[string]any{"runId": runID, "reason": stopReason})
+			return Project{}, &GateError{
+				Status:  http.StatusConflict,
+				Message: "停止请求没有送达执行内核，执行可能仍在进行，工程保持原状态，请稍后重试",
+				Violations: []httpx.GateViolation{{
+					Code:    "stop_not_delivered",
+					Message: "执行内核没有接受取消请求",
+				}},
+			}
+		}
 	}
 	_ = s.SyncExecution(ctx, envID, projectID)
 	s.appendEvent(ctx, projectID, envID, "project.stopped", proj.CurrentStep, StatusStopped,

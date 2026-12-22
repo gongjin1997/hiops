@@ -402,6 +402,17 @@ INSERT INTO ops_basic_targets(id,job,task,node_id,node_name,address,environment,
 	identityRequest(t, h, "PUT", "/api/v1/environments/main/hosts/"+hostView.ID+"/lifecycle", map[string]any{
 		"status": "retired", "reason": "恢复后再次退役",
 	}, admin, 200, nil)
+	// A-04: if the node part of a retirement did not land, retiring again completes it.
+	if _, err := db.Exec(`UPDATE node_agents SET retired_at=NULL WHERE id='node-p404-host'`); err != nil {
+		t.Fatal(err)
+	}
+	identityRequest(t, h, "PUT", "/api/v1/environments/main/hosts/"+hostView.ID+"/lifecycle", map[string]any{
+		"status": "retired", "reason": "补齐节点退役",
+	}, admin, 200, nil)
+	var nodeRetired bool
+	if err := db.QueryRow(`SELECT retired_at IS NOT NULL FROM node_agents WHERE id='node-p404-host'`).Scan(&nodeRetired); err != nil || !nodeRetired {
+		t.Fatalf("A-04: retiring a retired host again must retire its node, got %v err=%v", nodeRetired, err)
+	}
 
 	// =========================================================================
 	// 4. Retired Hosts Rejected as Release, Ops Job, Exec & Deploy Targets
@@ -784,7 +795,17 @@ VALUES('cmdb_host_t','asset-b','{"id":"asset-b","appid":"asset-app","host_name":
 		t.Fatal(err)
 	}
 	callRescan("asset-b", -1)
+	// A-05: the host already linked to this node keeps getting its reports after
+	// the node is renamed and readdressed.
+	if _, err := envDB.Exec(`UPDATE cmdb_instances SET payload=payload||'{"memory_size":"1"}' WHERE kind='cmdb_host_t' AND id='asset'`); err != nil {
+		t.Fatal(err)
+	}
 	report("registered-node", "fixture-node-secret", inventory, http.StatusOK)
+	var linkedMemory, linkedNode string
+	if err := envDB.QueryRow("SELECT payload->>'memory_size',payload->>'go_node_id' FROM cmdb_instances WHERE kind='cmdb_host_t' AND id='asset'").
+		Scan(&linkedMemory, &linkedNode); err != nil || linkedMemory != "1048576" || linkedNode != "registered-node" {
+		t.Fatalf("A-05: linked host after rename: memory=%q node=%q (%v)", linkedMemory, linkedNode, err)
+	}
 	callRescan("asset-b", 200)
 
 }

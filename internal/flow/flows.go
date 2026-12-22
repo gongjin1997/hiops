@@ -203,6 +203,11 @@ func (f *flowSpec) normalize() error {
 			if n.Release != nil {
 				fe.Add(stepPrefix+".release", "此步骤不接受部署参数")
 			}
+			// R-06: change plans are read-only history, so a new change step could
+			// never finish. Saved templates keep running; new ones use a checkpoint.
+			if n.Kind == "change" {
+				fe.Add(stepPrefix+".kind", "变更单已改为只读历史，不能再加变更步骤，请改用复核点")
+			}
 		default:
 			fe.Add(stepPrefix+".kind", "步骤类型不受支持")
 		}
@@ -721,8 +726,12 @@ func (s *Service) flowNamedAction(w http.ResponseWriter, r *http.Request, action
 
 func (s *Service) executeFlowAction(w http.ResponseWriter, r *http.Request, action, stepKey, reason, confirmEnvironment string) {
 	in := struct{ Action, Key, Reason string }{Action: action, Key: stepKey, Reason: reason}
+	// R-05: resume and retry are one action; both routes stay for existing callers.
+	if in.Action == "resume" {
+		in.Action = "retry"
+	}
 	switch in.Action {
-	case "cancel", "retry", "resume", "approve", "reject":
+	case "cancel", "retry", "approve", "reject":
 	default:
 		httpx.FailField(w, "action", "未知操作")
 		return
@@ -737,7 +746,7 @@ func (s *Service) executeFlowAction(w http.ResponseWriter, r *http.Request, acti
 		return
 	}
 	ctx, p, id := r.Context(), r.PathValue("project"), r.PathValue("run")
-	if in.Action == "retry" || in.Action == "resume" {
+	if in.Action == "retry" {
 		if err := httpx.RequireProductionConfirm(ctx, s.DB, p, confirmEnvironment); err != nil {
 			httpx.RespondReleaseError(w, err)
 			return
@@ -761,7 +770,7 @@ func (s *Service) executeFlowAction(w http.ResponseWriter, r *http.Request, acti
 		return
 	}
 	var restartedSteps []string
-	if in.Action == "retry" || in.Action == "resume" {
+	if in.Action == "retry" {
 		if state != "failed" && state != "running" {
 			httpx.Fail(w, 409, "编排当前状态不允许重试或续跑")
 			return
@@ -1026,7 +1035,12 @@ func (s *Service) retryFlowStepsTx(ctx context.Context, tx *sql.Tx, p, id, key, 
 	return len(steps), restarted, nil
 }
 
-type flowStatus struct{ state, release, change string }
+type flowStatus struct{ state, release, change, reason string }
+
+const (
+	deliveryWaiting       = "等待关联交付计划完成验收"
+	deliveryFailedWaiting = "关联交付计划执行失败，等待在交付工程中重试或放弃"
+)
 
 func (s *Service) AdvanceFlow(ctx context.Context, p, id string) error {
 	tx, e := s.DB.BeginTx(ctx, nil)
@@ -1050,7 +1064,7 @@ func (s *Service) AdvanceFlow(ctx context.Context, p, id string) error {
 	if e = json.Unmarshal(raw, &spec); e != nil {
 		return e
 	}
-	rows, e := tx.QueryContext(ctx, `SELECT s.key,s.state,COALESCE(r.status,''),COALESCE(c.state,'') FROM flow_steps s LEFT JOIN release_records r ON r.id=s.release_id LEFT JOIN release_change_plans c ON c.id=s.change_id WHERE s.project_id=$1 AND s.run_id=$2`, p, id)
+	rows, e := tx.QueryContext(ctx, `SELECT s.key,s.state,COALESCE(r.status,''),COALESCE(c.state,''),s.reason FROM flow_steps s LEFT JOIN release_records r ON r.id=s.release_id LEFT JOIN release_change_plans c ON c.id=s.change_id WHERE s.project_id=$1 AND s.run_id=$2`, p, id)
 	if e != nil {
 		return e
 	}
@@ -1058,7 +1072,7 @@ func (s *Service) AdvanceFlow(ctx context.Context, p, id string) error {
 	for rows.Next() {
 		var key string
 		var v flowStatus
-		if e = rows.Scan(&key, &v.state, &v.release, &v.change); e != nil {
+		if e = rows.Scan(&key, &v.state, &v.release, &v.change, &v.reason); e != nil {
 			break
 		}
 		m[key] = v
@@ -1077,6 +1091,7 @@ func (s *Service) AdvanceFlow(ctx context.Context, p, id string) error {
 		}
 		v := m[k]
 		v.state = newState
+		v.reason = reason
 		m[k] = v
 		return x
 	}
@@ -1110,8 +1125,18 @@ func (s *Service) AdvanceFlow(ctx context.Context, p, id string) error {
 				switch dpStatus {
 				case "accepted":
 					e = set(n.Key, "succeeded", "", "关联交付计划已验收")
-				case "failed", "abandoned":
-					e = set(n.Key, "failed", "", "关联交付计划未通过（"+dpStatus+"）")
+				case "abandoned":
+					e = set(n.Key, "failed", "", "关联交付计划已放弃")
+				case "failed":
+					// D-14: a failed delivery project can still be retried and accepted,
+					// so the step keeps waiting instead of failing the workflow.
+					if m[n.Key].reason != deliveryFailedWaiting {
+						e = set(n.Key, "waiting", "", deliveryFailedWaiting)
+					}
+				default:
+					if m[n.Key].reason == deliveryFailedWaiting {
+						e = set(n.Key, "waiting", "", deliveryWaiting)
+					}
 				}
 			}
 		}
@@ -1174,13 +1199,17 @@ func (s *Service) AdvanceFlow(ctx context.Context, p, id string) error {
 				if e = set(n.Key, "succeeded", "", "关联交付计划已验收"); e != nil {
 					return e
 				}
-			case "failed", "abandoned":
+			case "abandoned":
 				failed = true
-				if e = set(n.Key, "failed", "", "关联交付计划未通过（"+dpStatus+"）"); e != nil {
+				if e = set(n.Key, "failed", "", "关联交付计划已放弃"); e != nil {
+					return e
+				}
+			case "failed":
+				if e = set(n.Key, "waiting", "", deliveryFailedWaiting); e != nil {
 					return e
 				}
 			default:
-				if e = set(n.Key, "waiting", "", "等待关联交付计划完成验收"); e != nil {
+				if e = set(n.Key, "waiting", "", deliveryWaiting); e != nil {
 					return e
 				}
 			}
