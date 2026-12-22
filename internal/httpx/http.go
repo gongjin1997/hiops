@@ -56,18 +56,33 @@ func Decode(w http.ResponseWriter, r *http.Request, dst any) bool {
 	return DecodeLimit(w, r, dst, 2<<20)
 }
 
+// ErrTrailingJSON reports content after the one JSON value a strict decode reads.
+var ErrTrailingJSON = errors.New("请求包含额外内容")
+
+// StrictJSON decodes exactly one JSON value from src into dst, rejecting
+// unknown fields and anything after the value. Every strict request or file
+// decoder uses it, so the rules stay the same everywhere.
+func StrictJSON(src io.Reader, dst any) error {
+	decoder := json.NewDecoder(src)
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(dst); err != nil {
+		return err
+	}
+	if decoder.Decode(new(json.RawMessage)) != io.EOF {
+		return ErrTrailingJSON
+	}
+	return nil
+}
+
 // DecodeLimit decodes a strict JSON request body rejecting unknown fields and trailing data.
 func DecodeLimit(w http.ResponseWriter, r *http.Request, dst any, limit int64) bool {
 	r.Body = http.MaxBytesReader(w, r.Body, limit)
-	decoder := json.NewDecoder(r.Body)
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(dst); err != nil {
-		Fail(w, http.StatusBadRequest, "请求内容无效")
-		return false
-	}
-	var extra any
-	if err := decoder.Decode(&extra); err != io.EOF {
-		Fail(w, http.StatusBadRequest, "请求包含额外内容")
+	if err := StrictJSON(r.Body, dst); err != nil {
+		if errors.Is(err, ErrTrailingJSON) {
+			Fail(w, http.StatusBadRequest, "请求包含额外内容")
+		} else {
+			Fail(w, http.StatusBadRequest, "请求内容无效")
+		}
 		return false
 	}
 	return true

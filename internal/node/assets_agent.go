@@ -3,9 +3,7 @@ package node
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 
 	"hiops/internal/agentproto"
@@ -15,10 +13,8 @@ import (
 )
 
 func (s *Service) RecordReleaseAgentInventory(w http.ResponseWriter, r *http.Request) {
-	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
-	decoder.DisallowUnknownFields()
 	var snapshot agentproto.InventorySnapshot
-	if decoder.Decode(&snapshot) != nil || decoder.Decode(new(any)) != io.EOF {
+	if httpx.StrictJSON(http.MaxBytesReader(w, r.Body, 1<<20), &snapshot) != nil {
 		httpx.Fail(w, http.StatusBadRequest, collect.InvalidInventoryMessage)
 		return
 	}

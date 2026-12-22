@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"net/netip"
 	"strconv"
@@ -41,10 +40,8 @@ func ParseStackStatusRegistrations(raw string) ([]StackStatusRegistration, error
 	if len(raw) > 1<<20 {
 		return nil, bad
 	}
-	decoder := json.NewDecoder(strings.NewReader(raw))
-	decoder.DisallowUnknownFields()
 	var rules []StackStatusRegistration
-	if decoder.Decode(&rules) != nil || decoder.Decode(new(any)) != io.EOF || rules == nil || len(rules) > 512 {
+	if httpx.StrictJSON(strings.NewReader(raw), &rules) != nil || rules == nil || len(rules) > 512 {
 		return nil, bad
 	}
 	type locator struct{ env, app, host, address, selector string }
