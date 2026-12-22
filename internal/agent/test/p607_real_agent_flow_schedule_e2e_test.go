@@ -711,8 +711,9 @@ func TestP607RealAgentWorkflowCheckpointAndScheduleNotificationE2EPostgres(t *te
 		return d.Run.State == "succeeded"
 	})
 	// Verify causal event ordering after resume: resume MUST precede a1_deploy running!
+	// R-05: resume is recorded as the one retry action.
 	postResume := resumedRun1.Events[preResumeEvtCount:]
-	if len(postResume) < 4 || postResume[0].Action != "resume" || postResume[1].Step != "a1_deploy" || postResume[1].Action != "running" || postResume[0].Seq >= postResume[1].Seq {
+	if len(postResume) < 4 || postResume[0].Action != "retry" || postResume[1].Step != "a1_deploy" || postResume[1].Action != "running" || postResume[0].Seq >= postResume[1].Seq {
 		t.Fatalf("post-resume causal event order wrong: %+v", postResume)
 	}
 	// Verify agent-1 disk now holds a2_deploy (v2 + CFG=v2), and agent-2 was NOT re-run (same taskId)!
