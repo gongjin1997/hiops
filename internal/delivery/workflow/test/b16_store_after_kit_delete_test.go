@@ -305,7 +305,9 @@ spec:
 		proposal.EnvID != h.EnvID || proposal.ServiceName != "web-k8s" || proposal.ContentSHA256 != sha256Hex(k8sV2) {
 		t.Fatal("expected the pending web-k8s revision from the 1.0.1 version store")
 	}
-	rejectPlan("K8S_MANIFEST_PROPOSAL_PENDING")
+	// D-12: a pending proposal does not block by itself; with no adopted
+	// revision yet the plan names the missing revision and the proposal.
+	rejectPlan("K8S_MANIFEST_REVISION_MISSING")
 	var adopted k8s.ManifestRevision
 	h.API(http.MethodPost, revisionsPath+"/"+proposal.ID+"/adopt", map[string]any{}, http.StatusOK, &adopted)
 	if adopted.Status != k8s.RevisionStatusActive || adopted.ID != proposal.ID || adopted.Content != k8sV2 {
@@ -316,8 +318,21 @@ spec:
 	if !pre.GateSatisfied {
 		t.Fatalf("expected passing precheck after adoption, got %d failed checks", pre.FailedCount)
 	}
+	// D-12: a newer pending proposal next to the adopted revision does not block the plan.
+	if _, added, err := k8s.CreateVersionProposal(t.Context(), h.DB, h.EnvID, "web-k8s", v2.ID, "1.0.1-next", k8sV2+"\n# next\n", "test"); err != nil || !added {
+		t.Fatalf("seed a second proposal: added=%v err=%v", added, err)
+	}
 	var plan workflow.DeliveryPlan
 	h.API(http.MethodPost, planPath, map[string]any{}, http.StatusOK, &plan)
+	webNoted := false
+	for _, it := range plan.Items {
+		if it.ServiceName == "web-k8s" {
+			webNoted = it.ManifestRevisionID == adopted.ID && strings.Contains(it.Reason, "待确认的容器清单修订提议")
+		}
+	}
+	if !webNoted {
+		t.Fatal("D-12: web-k8s must plan on the adopted revision and note the pending proposal")
+	}
 
 	if len(plan.Items) != 3 || plan.ExecutableCount != 2 || plan.SkippedCount != 1 {
 		t.Fatalf("expected 2 upgrades and 1 skip, got %d executable and %d skipped", plan.ExecutableCount, plan.SkippedCount)
