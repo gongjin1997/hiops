@@ -127,6 +127,23 @@
   --hi-code-function: #3c62a1;
   --hi-code-type: #17726d;
   --hi-code-comment: #6b6961;
+  /* 终端输出的 16 色（日志，xterm-256color 的 0–15 号），在 fill-1 上都不低于 4.5:1 */
+  --hi-term-black: #1f1e1c;
+  --hi-term-red: #b3222b;
+  --hi-term-green: #296e38;
+  --hi-term-yellow: #875806;
+  --hi-term-blue: #255d96;
+  --hi-term-magenta: #8a3d7a;
+  --hi-term-cyan: #17726d;
+  --hi-term-white: #51504a;
+  --hi-term-bright-black: #6b6961;
+  --hi-term-bright-red: #cc343a;
+  --hi-term-bright-green: #2c7d3e;
+  --hi-term-bright-yellow: #8f6500;
+  --hi-term-bright-blue: #2d6cb0;
+  --hi-term-bright-magenta: #a5488f;
+  --hi-term-bright-cyan: #1a7c77;
+  --hi-term-bright-white: #1f1e1c;
 
   /* 字号 / 行高 */
   --hi-font-size-sm: 12px;   --hi-line-height-sm: 20px;    /* 辅助说明、图例、时间 */
