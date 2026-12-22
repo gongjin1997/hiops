@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"time"
 
+	"hiops/internal/agentproto"
 	"hiops/internal/httpx"
 )
 
@@ -55,7 +56,7 @@ func (s *Service) listPeerProbePermits(w http.ResponseWriter, r *http.Request) {
 	project, source := r.PathValue("project"), r.PathValue("source")
 	ctx := r.Context()
 	out := PeerProbePermitList{SourceNode: source, Items: []PeerProbePermitItem{}}
-	err := s.DB.QueryRowContext(ctx, `SELECT disabled_at IS NULL AND coalesce(last_seen>clock_timestamp()-interval '2 minutes',false)
+	err := s.DB.QueryRowContext(ctx, `SELECT disabled_at IS NULL AND coalesce(last_seen>clock_timestamp()-`+agentproto.OnlineWindowSQL+`,false)
  FROM node_agents WHERE project_id=$1 AND id=$2`, project, source).Scan(&out.SourceOnline)
 	if errors.Is(err, sql.ErrNoRows) {
 		httpx.Fail(w, http.StatusNotFound, "当前环境没有这个登记节点")
@@ -120,7 +121,7 @@ func (s *Service) startPeerProbe(w http.ResponseWriter, r *http.Request) {
 	var address, target string
 	var enabled, online bool
 	err := s.DB.QueryRowContext(r.Context(), `SELECT coalesce(s.address,''),s.disabled_at IS NULL,
- coalesce(s.last_seen>clock_timestamp()-interval '2 minutes',false),host(p.target_address)
+ coalesce(s.last_seen>clock_timestamp()-`+agentproto.OnlineWindowSQL+`,false),host(p.target_address)
  FROM node_agents s JOIN node_peer_permits p ON p.project_id=s.project_id AND p.source_node=s.id
  WHERE s.project_id=$1 AND s.id=$2 AND p.target_node=$3 AND p.target_port=$4`, project, source, input.TargetNode, input.Port).
 		Scan(&address, &enabled, &online, &target)

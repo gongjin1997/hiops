@@ -121,7 +121,7 @@ func resolve(ctx context.Context, tx *sql.Tx, p *hoststep.Plan, names []string, 
 		// ops_node_script_sync.synced_at, so NOWAIT causes spurious 55P03 dispatch failures.
 		err := tx.QueryRowContext(ctx, `SELECT coalesce(n.address,'') FROM node_agents n JOIN ops_node_script_sync s
  ON s.project_id=n.project_id AND s.node_id=n.id AND s.node_name=n.name
- WHERE n.project_id=$1 AND n.id=$2 AND n.name=$3 AND n.last_seen>=clock_timestamp()-interval '2 minutes'
+ WHERE n.project_id=$1 AND n.id=$2 AND n.name=$3 AND n.last_seen>=clock_timestamp()-`+agentproto.OnlineWindowSQL+`
  AND n.disabled_at IS NULL AND n.retired_at IS NULL AND s.synced_revision>=$4 AND s.synced_digests @> jsonb_build_array($5::text)
  FOR SHARE OF n,s`, p.Env, n.NodeID, n.HostName, p.Revision, p.Digest).Scan(&nodes[i].Address)
 		if err != nil {

@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"time"
 
+	"hiops/internal/agentproto"
 	"hiops/internal/httpx"
 	"hiops/internal/store"
 )
@@ -52,7 +53,7 @@ func (i inspection) nodes(ctx context.Context, out map[string]any, c *summaryCur
 	var total, online, active int
 	var observed time.Time
 	if err = tx.QueryRowContext(ctx, `SELECT statement_timestamp(), count(*),count(*) FILTER (WHERE disabled_at IS NULL AND retired_at IS NULL
- AND last_seen BETWEEN statement_timestamp() - interval '2 minutes' AND statement_timestamp())
+ AND last_seen BETWEEN statement_timestamp() - `+agentproto.OnlineWindowSQL+` AND statement_timestamp())
  FROM node_agents WHERE project_id=$1`, i.env).Scan(&observed, &total, &online); err != nil {
 		return err
 	}
@@ -99,7 +100,7 @@ func (i inspection) nodes(ctx context.Context, out map[string]any, c *summaryCur
 	return tx.Commit()
 }
 func recent(now time.Time, seen sql.NullTime) bool {
-	return seen.Valid && !seen.Time.After(now) && now.Sub(seen.Time) <= 2*time.Minute
+	return seen.Valid && !seen.Time.After(now) && now.Sub(seen.Time) <= agentproto.OnlineWindow
 }
 
 func (i inspection) masters(ctx context.Context, out map[string]any, c *summaryCursor) error {

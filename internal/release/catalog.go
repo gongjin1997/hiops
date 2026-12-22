@@ -182,7 +182,7 @@ func scanCatalogNode(row CatalogScanner, extra ...any) (CatalogNode, error) {
 	switch {
 	case n.DisabledAt != nil:
 		n.Status = "offline"
-	case n.LastSeen != nil && time.Since(*n.LastSeen) < 2*time.Minute:
+	case n.LastSeen != nil && time.Since(*n.LastSeen) < agentproto.OnlineWindow:
 		n.Status = "online"
 	case n.LastSeen != nil:
 		n.Status = "offline"

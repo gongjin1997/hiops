@@ -16,6 +16,7 @@ import (
 
 	"github.com/lib/pq"
 
+	"hiops/internal/agentproto"
 	"hiops/internal/audit"
 	"hiops/internal/httpx"
 
@@ -1295,7 +1296,7 @@ func (s *NativeService) buildHostAssetViews(ctx context.Context, project, app st
 	nodeByAsset := map[string]nodeLive{}
 	nodeByNameIP := map[[2]string]nodeLive{}
 	if rows, err := s.DB.QueryContext(ctx, `SELECT id, name, coalesce(address,''), environment, coalesce(host_asset_id,''),
-		(disabled_at IS NULL AND retired_at IS NULL AND last_seen IS NOT NULL AND last_seen >= statement_timestamp() - interval '2 minutes'),
+		(disabled_at IS NULL AND retired_at IS NULL AND last_seen IS NOT NULL AND last_seen >= statement_timestamp() - `+agentproto.OnlineWindowSQL+`),
 		(retired_at IS NOT NULL)
 		FROM node_agents WHERE project_id=$1`, project); err == nil {
 		for rows.Next() {

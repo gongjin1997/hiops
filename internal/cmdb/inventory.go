@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"hiops/internal/agentproto"
 	"hiops/internal/audit"
 	"hiops/internal/cmdb/catalog"
 	"hiops/internal/cmdb/host"
@@ -554,7 +555,7 @@ func (s *NativeService) operationsRead(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	rows, e := s.DB.QueryContext(ctx, `
-SELECT 'node',id,name,'stale',last_seen FROM node_agents WHERE project_id=$1 AND disabled_at IS NULL AND last_seen<now()-interval '2 minutes'
+SELECT 'node',id,name,'stale',last_seen FROM node_agents WHERE project_id=$1 AND disabled_at IS NULL AND last_seen<now()-`+agentproto.OnlineWindowSQL+`
 UNION ALL SELECT 'release',id,name,status,updated_at FROM release_records WHERE project_id=$1 AND status='failed' AND updated_at>=now()-interval '7 days'
 UNION ALL SELECT 'task',t.id,n.name,'uncertain',t.updated_at FROM release_tasks t JOIN release_records r ON r.id=t.release_id JOIN node_agents n ON n.id=t.node_id WHERE r.project_id=$1 AND t.result_uncertain
 UNION ALL SELECT 'change',id,spec->>'name',state,updated_at FROM release_change_plans WHERE project_id=$1 AND state IN('failed','review','paused') ORDER BY 5 DESC LIMIT 300`, r.PathValue("project"))

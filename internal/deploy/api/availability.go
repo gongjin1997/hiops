@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"strings"
 
+	"hiops/internal/agentproto"
 	"hiops/internal/deploy/configupdate"
 	"hiops/internal/environment"
 	"hiops/internal/execution"
@@ -37,7 +38,7 @@ func (s *Service) loadStepAvailability(ctx context.Context, envID string, envDB 
 	var agent, salt, script, synced bool
 	var clusterConfig []byte
 	err := s.ControlDB.QueryRowContext(ctx, `SELECT
-		EXISTS(SELECT 1 FROM node_agents WHERE project_id=$1 AND disabled_at IS NULL AND retired_at IS NULL AND last_seen >= now() - interval '2 minutes'),
+		EXISTS(SELECT 1 FROM node_agents WHERE project_id=$1 AND disabled_at IS NULL AND retired_at IS NULL AND last_seen >= now() - `+agentproto.OnlineWindowSQL+`),
 		(SELECT config FROM env_integrations WHERE scope=$1 AND kind='k8s_cluster' AND enabled)`, envID).Scan(&agent, &clusterConfig)
 	if err != nil {
 		return nil, err
@@ -54,7 +55,7 @@ func (s *Service) loadStepAvailability(ctx context.Context, envID string, envDB 
  JOIN ops_node_script_sync a ON a.project_id=$1 AND a.synced_revision>=s.registry_revision AND a.synced_digests @> jsonb_build_array(lower(s.sha256))
  JOIN node_agents n ON n.id=a.node_id AND n.name=a.node_name AND n.project_id=a.project_id
  WHERE s.appid=$2 AND s.script_status='approved' AND s.execute_user<>'' AND lower(s.type) IN ('shell','sh')
- AND n.disabled_at IS NULL AND n.retired_at IS NULL AND n.last_seen>=now()-interval '2 minutes')`, envID, appID).Scan(&synced)
+ AND n.disabled_at IS NULL AND n.retired_at IS NULL AND n.last_seen>=now()-`+agentproto.OnlineWindowSQL+`)`, envID, appID).Scan(&synced)
 		if err != nil {
 			return nil, err
 		}

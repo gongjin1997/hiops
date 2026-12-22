@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"hiops/internal/agentproto"
 	"hiops/internal/cmdb"
 	"hiops/internal/cmdb/catalog"
 	"hiops/internal/delivery/engineering"
@@ -358,7 +359,7 @@ func (s *Service) ObserveIACInstallMinion(ctx context.Context, tx *sql.Tx, order
  SELECT 1 FROM node_agent_boot_observations b JOIN node_agents n ON n.id=b.node_id
  WHERE b.node_id=q.node_id AND b.project_id=q.project_id AND b.token_hash=q.node_token_hash
  AND b.digest=q.digest AND b.observed_at>=q.claimed_at
- AND n.last_seen>=b.observed_at AND n.last_seen<=$4 AND n.last_seen>=clock_timestamp()-interval '2 minutes')
+ AND n.last_seen>=b.observed_at AND n.last_seen<=$4 AND n.last_seen>=clock_timestamp()-`+agentproto.OnlineWindowSQL+`)
  FROM node_agent_installs q WHERE q.id=$1 AND q.project_id=$2 AND q.actor=$3 AND q.node_id=$5
  AND q.action='install'`, target.ID, order.Project, order.Actor, order.Deadline, node).
 		Scan(&state, &current, &expired, &healthy)
