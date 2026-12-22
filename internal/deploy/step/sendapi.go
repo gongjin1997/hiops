@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"hiops/internal/deploy/apicall"
+	"hiops/internal/execution"
 	"hiops/internal/outbound"
 
 	"hiops/internal/deploy/contract"
@@ -262,7 +263,7 @@ func (s Service) AdvanceModelSendAPI(ctx context.Context, tx *sql.Tx, job, task,
 		return finish("fail", "目标接口 URL 未匹配当前环境的接口调用规则")
 	}
 	timeout := step.Timeout
-	if timeout <= 0 || timeout > 30 {
+	if timeout <= 0 || timeout > execution.MaxAPICallSeconds {
 		timeout = 30
 	}
 	req := &contract.PendingModelSendAPI{
@@ -294,7 +295,7 @@ func (s Service) SendModelAPI(ctx context.Context, call contract.DeploymentStepC
 		return err
 	}
 	timeout := time.Duration(reqSpec.Timeout) * time.Second
-	if timeout <= 0 || timeout > 30*time.Second {
+	if timeout <= 0 || timeout > execution.MaxAPICallSeconds*time.Second {
 		timeout = 30 * time.Second
 	}
 	netCtx, cancel := context.WithTimeout(ctx, timeout)

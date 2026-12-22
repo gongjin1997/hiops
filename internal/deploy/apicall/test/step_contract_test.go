@@ -124,6 +124,12 @@ func TestSendAPIStepContractValidModesAndEncoding(t *testing.T) {
 	if norm.TimeoutSeconds != 30 || norm.SuccessCodeMode != apicall.SuccessCodeModeHTTP2xx {
 		t.Fatalf("unexpected defaults: timeout=%d mode=%s", norm.TimeoutSeconds, norm.SuccessCodeMode)
 	}
+	// P-11: a slow endpoint can be given up to 300 seconds.
+	var slowFE httpx.FieldErrors
+	slow, ok := apicall.ParseAndValidateStepInput(json.RawMessage(`{"execMachine":"local","apiUrl":"https://api.example.invalid/v1/health","apiType":"GET","ruleId":"rule-v1-root","authType":"none","timeoutSeconds":300}`), baseCtx, "steps[0].config", "第 1 步", &slowFE)
+	if !ok || slowFE.Any() || slow.TimeoutSeconds != 300 {
+		t.Fatalf("300 second request timeout: %+v %d", slowFE.List(), slow.TimeoutSeconds)
+	}
 	if len(norm.Outputs) != 3 || norm.Outputs[0].Key != "status" || !norm.Outputs[0].HasPath || norm.Outputs[1].Key != "rawBody" || norm.Outputs[1].HasPath {
 		t.Fatalf("unexpected outputs: %+v", norm.Outputs)
 	}
@@ -454,7 +460,7 @@ func TestSendAPIStepContractHeadersBodyParamsOutputsAndZeroSecretEcho(t *testing
 		{"outParam-empty-path", `{"apiUrl":"https://api.example.invalid/v1/a","apiType":"GET","outParam":"res::"}`, "outParam"},
 		{"outParam-dup-key", `{"apiUrl":"https://api.example.invalid/v1/a","apiType":"GET","outParam":"res::data.a, res::data.b"}`, "outParam"},
 		{"outParam-unclosed-quote", `{"apiUrl":"https://api.example.invalid/v1/a","apiType":"GET","outParam":"res::data.'` + sentinel + `"}`, "outParam"},
-		{"timeout-over-30", `{"apiUrl":"https://api.example.invalid/v1/a","apiType":"GET","timeoutSeconds":31}`, "timeoutSeconds"},
+		{"timeout-over-300", `{"apiUrl":"https://api.example.invalid/v1/a","apiType":"GET","timeoutSeconds":301}`, "timeoutSeconds"},
 	} {
 		var fe httpx.FieldErrors
 		if _, ok := apicall.ParseAndValidateStepInput(json.RawMessage(tc.raw), ctx, "", "", &fe); ok || !hasFieldError(&fe, tc.wantField) {
