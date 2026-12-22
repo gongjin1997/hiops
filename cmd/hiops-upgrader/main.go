@@ -21,7 +21,7 @@ import (
 	_ "github.com/lib/pq"
 
 	"hiops/internal/conf"
-
+	"hiops/internal/httpx"
 	"hiops/internal/upgrade"
 )
 
@@ -35,6 +35,17 @@ type supervisor struct {
 }
 
 func main() {
+	if len(os.Args) == 2 && (os.Args[1] == "version" || os.Args[1] == "--version") {
+		version, builtAt := httpx.RuntimeBuildInfo()
+		if builtAt == "" {
+			builtAt = "未记录"
+		}
+		fmt.Printf("Hand Infra OPS 平台升级器（hiops-upgrader）\n程序版本: %s\n构建时间: %s\n", version, builtAt)
+		return
+	}
+	if len(os.Args) > 1 {
+		log.Fatal("用法: hiops-upgrader [version|--version]")
+	}
 	if err := run(); err != nil {
 		log.Fatal(err)
 	}
