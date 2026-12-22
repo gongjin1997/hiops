@@ -144,21 +144,22 @@ type VersionFile struct {
 // ProductVersionListItem contains only the metadata selected by the two list
 // routes. Service details and the import source belong to ProductVersion.
 type ProductVersionListItem struct {
-	ID             string    `json:"id" label:"版本编号" required:"true"`
-	Product        string    `json:"product" label:"产品编码" required:"true"`
-	Name           string    `json:"name" label:"产品名称" required:"true"`
-	Version        string    `json:"version" label:"版本号" required:"true"`
-	FormatVersion  int       `json:"formatVersion" label:"清单格式版本" required:"true"`
-	Scope          string    `json:"scope" label:"作用域" enum:"platform,env_local" required:"true"`
-	EnvID          string    `json:"envId,omitempty" label:"所属环境"`
-	Description    string    `json:"description,omitempty" label:"版本说明"`
-	ManifestSHA256 string    `json:"manifestSha256" label:"清单摘要" required:"true"`
-	UpgradeFrom    []string  `json:"upgradeFrom,omitempty" label:"可升级来源"`
-	SignedVerified bool      `json:"signedVerified" label:"签名已验证" required:"true"`
-	SignatureAlg   string    `json:"signatureAlgorithm,omitempty" label:"签名算法"`
-	CreatedBy      string    `json:"createdBy" label:"创建人" required:"true"`
-	CreatedAt      time.Time `json:"createdAt" label:"创建时间" required:"true"`
-	ServiceCount   int64     `json:"serviceCount" label:"版本服务数" required:"true" minimum:"0"`
+	ID             string     `json:"id" label:"版本编号" required:"true"`
+	Product        string     `json:"product" label:"产品编码" required:"true"`
+	Name           string     `json:"name" label:"产品名称" required:"true"`
+	Version        string     `json:"version" label:"版本号" required:"true"`
+	FormatVersion  int        `json:"formatVersion" label:"清单格式版本" required:"true"`
+	Scope          string     `json:"scope" label:"作用域" enum:"platform,env_local" required:"true"`
+	EnvID          string     `json:"envId,omitempty" label:"所属环境"`
+	Description    string     `json:"description,omitempty" label:"版本说明"`
+	ManifestSHA256 string     `json:"manifestSha256" label:"清单摘要" required:"true"`
+	UpgradeFrom    []string   `json:"upgradeFrom,omitempty" label:"可升级来源"`
+	SignedVerified bool       `json:"signedVerified" label:"签名已验证" required:"true"`
+	SignatureAlg   string     `json:"signatureAlgorithm,omitempty" label:"签名算法"`
+	CreatedBy      string     `json:"createdBy" label:"创建人" required:"true"`
+	CreatedAt      time.Time  `json:"createdAt" label:"创建时间" required:"true"`
+	ServiceCount   int64      `json:"serviceCount" label:"版本服务数" required:"true" minimum:"0"`
+	DisabledAt     *time.Time `json:"disabledAt,omitempty" label:"停用时间" desc:"停用的版本不出现在新建交付工程里，已有工程不受影响"`
 
 	Deployment *VersionDeployment `json:"deployment,omitempty" label:"本环境部署情况" desc:"仅环境列表按可见证据提供，缺失表示未知"`
 }
@@ -192,6 +193,8 @@ type ProductVersion struct {
 	SourceDir      string            `json:"sourceDir,omitempty"`
 	CreatedBy      string            `json:"createdBy"`
 	CreatedAt      time.Time         `json:"createdAt"`
+	DisabledAt     *time.Time        `json:"disabledAt,omitempty"`
+	DisabledBy     string            `json:"disabledBy,omitempty"`
 	Connections    []ConnectionSpec  `json:"connections,omitempty"`
 	Services       []ServiceSpec     `json:"services,omitempty"`
 	Parameters     []ParamDefinition `json:"parameters,omitempty"`
@@ -319,4 +322,9 @@ type NamedDiffItem struct {
 	FromDigest string `json:"fromDigest,omitempty"`
 	ToDigest   string `json:"toDigest,omitempty"`
 	Detail     string `json:"detail,omitempty"`
+}
+
+// VersionDisableRequest switches a version's availability for new projects.
+type VersionDisableRequest struct {
+	Disabled bool `json:"disabled" label:"是否停用" required:"true"`
 }

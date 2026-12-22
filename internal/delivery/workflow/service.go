@@ -106,6 +106,9 @@ func (s *Service) CreateProject(ctx context.Context, envID string, req CreatePro
 				return Project{}, fmt.Errorf("目标产品版本不存在: %w", err)
 			}
 		} else {
+			if pv.DisabledAt != nil {
+				fe.Add("targetVersionId", "目标产品版本 "+pv.Version+" 已停用，请选择其他版本，或先在版本库里恢复")
+			}
 			if product == "" {
 				product = pv.Product
 			}

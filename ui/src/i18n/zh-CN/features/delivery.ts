@@ -314,7 +314,7 @@ export const delivery = {
   versions: {
     search: "搜索版本号或产品",
     import: "引入版本",
-    cols: { version: "版本号", product: "产品", signature: "签名", services: "服务数", upgradeFrom: "可升级来源", creator: "引入人", createdAt: "引入时间", scope: "来源" },
+    cols: { version: "版本号", product: "产品", signature: "签名", services: "服务数", upgradeFrom: "可升级来源", creator: "引入人", createdAt: "引入时间", scope: "来源", actions: "操作" },
     signed: "已签名",
     unsigned: "未签名",
     scope: { platform: "平台版本库", env_local: "本环境" } as Record<string, string>,
@@ -381,6 +381,13 @@ export const delivery = {
     startImport: "开始引入",
     imported: (v: string) => `版本 ${v} 已引入`,
     immutable: "版本引入后不可变，没有编辑。",
+    disabledTag: "已停用",
+    disabledNotice: (by: string) => `这个版本${by ? `已由 ${by} ` : "已"}停用，新建交付工程时不能再选它，已有工程不受影响。`,
+    disable: "停用",
+    enable: "恢复使用",
+    disableConfirm: "停用后，新建交付工程时不能再选这个版本，已有工程照常执行。",
+    disabledDone: "版本已停用",
+    enabledDone: "版本已恢复使用",
     noPermission: "引入版本需要平台管理员",
   },
   params: {

@@ -106,7 +106,7 @@ func TestProductVersionServiceCountLimitAndErrorPostgres(t *testing.T) {
 	execFilesFixture(t, db, `CREATE TABLE delivery_product_versions(
  id text PRIMARY KEY,product text,name text,version text,format_version integer,scope text,env_id text,
  description text,manifest_sha256 text,upgrade_from jsonb,signed_verified boolean,signature_alg text,
- created_by text,created_at timestamptz,status text);
+ created_by text,created_at timestamptz,status text,disabled_at timestamptz);
  CREATE TABLE delivery_version_services(version_id text);
  INSERT INTO delivery_product_versions
  SELECT 'p'||lpad(n::text,3,'0'),'same','product',n::text,2,'platform','','','digest','[]',false,'','',

@@ -68,7 +68,7 @@ export function ProjectCreatePage() {
   const needsVersion = scenario === "deploy" || scenario === "upgrade" || scenario === "scaleOut";
 
   const versionOptions = useMemo(() => {
-    return (versions.data ?? []).map((v) => {
+    return (versions.data ?? []).filter((v) => !v.disabledAt).map((v) => {
       const upgradeBlocked =
         scenario === "upgrade" &&
         liveVersionSet.size > 0 &&

@@ -209,12 +209,12 @@ func TestVersionCandidatesMetadataPostgres(t *testing.T) {
 	db := testkit.Postgres(t)
 	db.SetMaxOpenConns(1)
 	execFilesFixture(t, db, `CREATE TABLE delivery_product_versions(id text PRIMARY KEY,product text,version text,name text,
- created_at timestamptz,scope text,format_version integer,env_id text,status text);
+ created_at timestamptz,scope text,format_version integer,env_id text,status text,disabled_at timestamptz);
  CREATE TABLE iam_users(id text,is_admin boolean,account_status text);
  CREATE TABLE iam_memberships(user_id text,project_id text,level text);
  INSERT INTO iam_users VALUES('reader',false,'active');
  INSERT INTO iam_memberships VALUES('reader','env','read');
- INSERT INTO delivery_product_versions VALUES ('x','test','1','',now(),'platform',2,'','ready');
+ INSERT INTO delivery_product_versions VALUES ('x','test','1','',now(),'platform',2,'','ready',NULL);
  SET default_transaction_read_only=on`)
 	mux := http.NewServeMux()
 	version.NewService(version.Options{DB: db, ProjectAuth: func(_ http.ResponseWriter, r *http.Request, role string) (httpx.Actor, bool) {

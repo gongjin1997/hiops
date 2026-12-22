@@ -165,6 +165,16 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 		Summary: "查看不可变产品版本详情",
 	}, s.handleGetVersion)
 
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
+		Method:     http.MethodPut,
+		Pattern:    "/system/product-versions/{id}/disabled",
+		Permission: perm.PermSystemIntegrationWrite,
+		Scope:      httpx.ScopePlatform,
+		Summary:    "停用或恢复产品版本，停用后不能用于新建交付工程",
+		Request:    VersionDisableRequest{},
+		Response:   ProductVersionListItem{},
+	}, s.handleSetVersionDisabled)
+
 	// Environment-level version views, v1 local import, script registration, and artifact registration.
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
 		Method:     http.MethodGet,
@@ -343,6 +353,27 @@ func (s *Service) handleGetVersion(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, versions[0])
+}
+
+func (s *Service) handleSetVersionDisabled(w http.ResponseWriter, r *http.Request) {
+	actor, ok := s.ActorAuth(w, r)
+	if !ok {
+		return
+	}
+	var req VersionDisableRequest
+	if !httpx.DecodeLimit(w, r, &req, 1<<10) {
+		return
+	}
+	item, err := s.SetVersionDisabled(r.Context(), r.PathValue("id"), req.Disabled, actor.Name)
+	if errors.Is(err, sql.ErrNoRows) {
+		httpx.FailCode(w, http.StatusNotFound, httpx.ErrCodeNotFound, "产品版本不存在", nil)
+		return
+	}
+	if err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, item)
 }
 
 func (s *Service) handleListEnvVersions(w http.ResponseWriter, r *http.Request) {
