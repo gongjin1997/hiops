@@ -236,7 +236,7 @@ describe("W09 服务检查脚本与执行账号候选选择（RemoteSelect 确�
     });
 
     await screen.findByText("既有脚本检查");
-    fireEvent.click(await screen.findByText("更多"));
+    fireEvent.click(await screen.findByRole("button", { name: "更多" }));
     fireEvent.click(await screen.findByText(M.edit));
     const dialog = within(await screen.findByRole("dialog"));
     expect(dialog.getByText("legacy_probe.sh")).toBeTruthy();

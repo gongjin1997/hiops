@@ -7,4 +7,4 @@
 .table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
 .table th, .table td { padding: 6px var(--hi-space-12); border-bottom: 1px solid var(--hi-color-split); text-align: right; white-space: nowrap; }
 .table th:first-child, .table td:first-child { text-align: left; }
-.table th { color: var(--hi-color-text-tertiary); font-size: var(--hi-font-size-label); font-weight: 600; }
+.table th { color: var(--hi-color-text-tertiary); font-size: var(--hi-font-size-label); line-height: var(--hi-line-height-label); font-weight: 600; }

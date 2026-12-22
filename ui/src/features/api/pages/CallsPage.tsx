@@ -12,7 +12,7 @@ import { useCursorPager, useListState, useWindowQuery } from "@/lib/list";
 import { labelOf } from "@/lib/status";
 import { isApiError } from "@/lib/request/errors";
 import { useGatewayCall, useGatewayCalls, useGatewayRules, type GatewayCall } from "../api";
-import { CopyText, DataTable, ForbiddenState, DescriptionList, EmptyState, ErrorState, FormDrawer, Mono, Notice, RowActions, SectionTitle, Status, Time, TIME_WIDTH, TimeRangeFilter, useCloseOverlay, useOpenOverlay, type Column } from "@/foundation";
+import { type Column, CopyText, DataTable, DescriptionList, EmptyState, ErrorState, ForbiddenState, FormDrawer, Mono, NameLink, Notice, SectionTitle, Status, Time, TIME_WIDTH, TimeRangeFilter, useCloseOverlay, useOpenOverlay } from "@/foundation";
 
 const A = msg.api;
 const C = A.calls;
@@ -66,9 +66,9 @@ function CallRecords({ env, readRules }: { env: string; readRules: boolean }) {
 
   const columns: Column<GatewayCall>[] = [
     { key: "time", title: C.cols.time, width: TIME_WIDTH, render: (_, r) => <Time value={r.createdAt} /> },
-    { key: "rule", title: C.cols.rule, render: (_, r) => r.name || ruleNameMap.get(r.ruleId) || msg.common.empty },
+    { key: "rule", title: C.cols.rule, render: (_, r) => <NameLink onClick={() => openCall(r)}>{r.name || ruleNameMap.get(r.ruleId) || r.ruleId || r.id}</NameLink> },
     { key: "caller", title: C.cols.caller, render: (_, r) => <Mono>{r.appId || r.callerId || msg.common.empty}</Mono> },
-    { key: "method", title: C.cols.method, width: 88, render: (_, r) => <Tag variant="outlined"><Mono>{r.method}</Mono></Tag> },
+    { key: "method", title: C.cols.method, width: 88, render: (_, r) => <Tag><Mono>{r.method}</Mono></Tag> },
     { key: "status", title: C.cols.status, width: 96, render: (_, r) => (r.status !== undefined ? <Mono>{r.status}</Mono> : msg.common.empty) },
     { key: "elapsed", title: C.cols.elapsed, width: 100, render: (_, r) => (r.elapsedMs !== undefined ? C.ms(r.elapsedMs) : msg.common.empty) },
     {
@@ -77,7 +77,6 @@ function CallRecords({ env, readRules }: { env: string; readRules: boolean }) {
       width: 112,
       render: (_, r) => <Status domain="gatewayCall" value={r.outcome} />,
     },
-    { key: "ops", title: C.cols.actions, width: 88, render: (_, r) => <RowActions actions={[{ key: "detail", label: A.common.detail, onClick: () => openCall(r) }]} /> },
   ];
 
   return (

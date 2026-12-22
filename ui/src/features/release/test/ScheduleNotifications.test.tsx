@@ -45,7 +45,7 @@ function mount(reply: (method: string) => Response | Promise<Response>, user = "
 async function open() {
   await screen.findByText("每周一 00:15");
   await waitFor(() => expect(screen.queryByText("正在读取通知渠道…")).toBeNull());
-  const more = screen.queryByText("更多");
+  const more = screen.queryByRole("button", { name: "更多" });
   if (more) fireEvent.click(more);
   fireEvent.click(await screen.findByText("通知设置"));
   return within(await screen.findByRole("dialog"));

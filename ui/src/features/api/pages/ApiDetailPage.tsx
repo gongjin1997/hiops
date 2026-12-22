@@ -76,7 +76,7 @@ function RuleDetail({ env, id, tab, actor }: { env: string; id: string; tab: str
         name={rule.name}
         meta={(
           <Flex wrap align="center" gap={8}>
-            <Tag variant="outlined"><Mono>{rule.method}</Mono></Tag>
+            <Tag><Mono>{rule.method}</Mono></Tag>
             <StatusDot tone={rule.enabled ? "success" : "neutral"}>{rule.enabled ? A.common.enabled : A.common.disabled}</StatusDot>
           </Flex>
         )}
@@ -130,7 +130,7 @@ function OverviewTab({ rule, query }: { rule: GatewayRule; query: { isLoading: b
             { label: A.rules.form.path, value: <Mono>{rule.path || rule.targetUrl || msg.common.empty}</Mono> },
             { label: A.rules.form.upstream, value: rule.upstreamAlias || rule.service || msg.common.empty },
             { label: T.tags, value: rule.tags?.length ? <Flex gap={8} wrap align="center">{rule.tags.map(t => <Tag key={t}>{t}</Tag>)}</Flex> : msg.common.empty, span: 2 },
-            { label: D.overview.queryKeys, value: rule.queryKeys?.length ? rule.queryKeys.map((k) => <Tag key={k} variant="outlined"><Mono>{k}</Mono></Tag>) : msg.common.empty },
+            { label: D.overview.queryKeys, value: rule.queryKeys?.length ? rule.queryKeys.map((k) => <Tag key={k}><Mono>{k}</Mono></Tag>) : msg.common.empty },
             { label: D.overview.strictQuery, value: rule.strictQueryKeys ? A.common.yes : A.common.no },
             { label: A.rules.form.description, value: rule.description || msg.common.empty, span: 2 },
           ]}

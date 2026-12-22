@@ -276,7 +276,7 @@ function EnvironmentRunGroups({ env }: { env: string }) {
           actions: canWrite ? (
             <Button
               type="primary"
-              icon={<Plus size={15} />}
+              icon={<Plus size={16} />}
               onClick={() => {
                 resetGroupActions();
                 setEditing(null);

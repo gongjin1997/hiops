@@ -1,6 +1,6 @@
 // 执行记录（docs/design/页面设计.md 7.10，P1）：统一汇聚运维作业、应用堆栈、发布、交付与编排的跨引擎执行记录。
 import { useMemo } from "react";
-import { useNavigate, useSearchParams } from "react-router";
+import { useSearchParams } from "react-router";
 import { Skeleton, Tag } from "antd";
 import { msg } from "@/i18n";
 import { useBootstrapInfo, usePermissions } from "@/lib/auth";
@@ -11,7 +11,7 @@ import { useListState } from "@/lib/list";
 import { executionHref } from "@/lib/executions/links";
 import { labelOf, statusOptions } from "@/lib/status";
 import { useUnifiedExecutions, type UnifiedExecutionRecord } from "../api";
-import { DataTable, ErrorState, Mono, NameLink, Panel, Person, rangeToQuery, RowActions, Status, Time, TIME_WIDTH, TimeRangeFilter, type Column } from "@/foundation";
+import { DataTable, ErrorState, Mono, NameLink, Panel, Person, rangeToQuery, Status, Time, TIME_WIDTH, TimeRangeFilter, type Column } from "@/foundation";
 
 const R = msg.ops.runs;
 const TP = msg.ops.execType;
@@ -40,7 +40,6 @@ export function RunsPage() {
 }
 
 function RunList({ env, zone }: { env: string; zone: string }) {
-  const navigate = useNavigate();
   const { has } = usePermissions(env);
   const [params, setParams] = useSearchParams();
   const list = useListState({ filterKeys: ["type", "status", "range", "from", "to"] });
@@ -83,15 +82,7 @@ function RunList({ env, zone }: { env: string; zone: string }) {
     { key: "actor", title: R.cols.actor, width: 116, render: (_, r) => <Person name={formatActorName(r.actor)} /> },
     { key: "start", title: R.cols.startedAt, width: TIME_WIDTH, render: (_, r) => <Time value={r.startedAt} /> },
     { key: "end", title: R.cols.finishedAt, width: TIME_WIDTH, defaultHidden: true, render: (_, r) => <Time value={r.finishedAt} /> },
-    {
-      key: "ops",
-      title: R.cols.actions,
-      width: 96,
-      render: (_, r) => {
-        const to = targetHref(r);
-        return to ? <RowActions actions={[{ key: "d", label: R.detail, onClick: () => navigate(to) }]} /> : msg.common.empty;
-      },
-    },
+    // 名称就是详情链接，不再另设“详情”行操作（DESIGN.md 5.6）
   ];
 
   return (
@@ -111,7 +102,7 @@ function RunList({ env, zone }: { env: string; zone: string }) {
       empty={{ title: R.empty, description: R.emptyDesc }}
       noMatch={list.filtered && { title: R.noMatch, onClear: reset }}
       toolbar={{
-        search: { value: list.q, width: 172, onChange: (q) => change({ q: q.trim() }), placeholder: R.search },
+        search: { value: list.q, onChange: (q) => change({ q: q.trim() }), placeholder: R.search },
         filters: [
           {
             key: "type",
@@ -143,6 +134,7 @@ function RunList({ env, zone }: { env: string; zone: string }) {
         ),
         filtered: list.filtered,
         onReset: reset,
+        updatedAt: query.dataUpdatedAt,
         onRefresh: () => void query.refetch(),
         refreshing: query.isFetching,
       }}

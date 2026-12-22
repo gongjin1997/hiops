@@ -18,7 +18,8 @@ const days = Array.from({ length: 14 }, (_, i) => ({
 }));
 const list = "/console/env/lab/ops/runs";
 const failed = list + "?from=2024-02-28&to=2024-03-05&status=failed";
-const tile = "近 7 天失败执行";
+// 运行指标一行放六张卡，标签省去“近”
+const tile = /^近? ?7 天失败执行$/;
 
 function Location() {
   const location = useLocation();

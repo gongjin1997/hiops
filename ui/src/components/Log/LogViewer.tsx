@@ -1,8 +1,10 @@
 // 日志（DESIGN.md 5.16）：查找、换行、跟随、复制、下载全部、全屏；错误行、警告行着色；大日志先载入最后 2,000 行。
-import { useMemo, useRef, useState, type ReactNode } from "react";
+// 终端控制码按 xterm-256color 显示（ansi.ts）；查找、复制、下载用的都是去掉控制码后的文字。
+import { useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { App, Button, Input, Switch } from "antd";
 import { Copy, Download, Maximize, Minimize, Search } from "lucide-react";
 import { msg } from "@/i18n";
+import { createAnsiParser, type AnsiLine, type AnsiStyle } from "./ansi";
 import { useLogWindow } from "./useLogWindow";
 import s from "./log.module.css";
 import { copyText } from "@/lib/compat/clipboard";
@@ -17,15 +19,57 @@ export interface LogLine {
 const ERR = /\b(error|fatal|failed|failure|exception|panic)\b|错误|失败|异常/i;
 const WARN = /\b(warn|warning)\b|警告/i;
 
-/** 没有标级别的行按关键字判断错误、警告。 */
+/** 没有标级别的行按关键字判断错误、警告（看去掉控制码后的文字：颜色码会和后面的单词连在一起）。 */
 export function toLogLines(text: string, system?: (line: string) => boolean): LogLine[] {
+  const parse = createAnsiParser();
   return text
     .replace(/\r\n/g, "\n")
     .split("\n")
-    .map((t) => ({
-      text: t,
-      level: system?.(t) ? "system" : ERR.test(t) ? "error" : WARN.test(t) ? "warn" : "info",
-    }));
+    .map((t) => {
+      const plain = parse(t).text;
+      return { text: t, level: system?.(plain) ? "system" : ERR.test(plain) ? "error" : WARN.test(plain) ? "warn" : "info" };
+    });
+}
+
+const spanStyle = (st: AnsiStyle): CSSProperties => ({
+  color: st.color,
+  backgroundColor: st.background,
+  fontWeight: st.bold ? 600 : undefined,
+  fontStyle: st.italic ? "italic" : undefined,
+  textDecorationLine: [st.underline && "underline", st.strike && "line-through"].filter(Boolean).join(" ") || undefined,
+});
+
+/** 一行的内容：先按查找命中切开，再按颜色切开，命中跨过两种颜色时两段都标出来。 */
+function renderLine(line: AnsiLine, pattern: RegExp | null): ReactNode {
+  const marks = (text: string, from: number, hits: [number, number][], key: string): ReactNode[] => {
+    const out: ReactNode[] = [];
+    let at = 0;
+    for (const [a, b] of hits) {
+      const start = Math.max(0, a - from);
+      const end = Math.min(text.length, b - from);
+      if (end <= start) continue;
+      if (start > at) out.push(text.slice(at, start));
+      out.push(<mark key={`${key}-${start}`}>{text.slice(start, end)}</mark>);
+      at = end;
+    }
+    if (at < text.length) out.push(text.slice(at));
+    return out;
+  };
+  const hits: [number, number][] = [];
+  if (pattern) {
+    let at = 0;
+    line.text.split(pattern).forEach((part, i) => {
+      if (i % 2) hits.push([at, at + part.length]);
+      at += part.length;
+    });
+  }
+  if (!line.spans) return hits.length ? marks(line.text, 0, hits, "m") : line.text || " ";
+  let from = 0;
+  return line.spans.map((sp, i) => {
+    const body = hits.length ? marks(sp.text, from, hits, String(i)) : sp.text;
+    from += sp.text.length;
+    return sp.style ? <span key={i} style={spanStyle(sp.style)}>{body}</span> : <span key={i}>{body}</span>;
+  });
 }
 
 export interface LogViewerProps {
@@ -69,14 +113,19 @@ export function LogViewer({
     () => (query ? new RegExp("(" + query.replace(/[.*+?^${}|[\]\\]/g, "\\$&") + ")", "iu") : null),
     [query],
   );
+  // 颜色会延续到后面的行，所以从第一行起按顺序解析；没有控制码的行直接沿用原文字
+  const shown = useMemo(() => {
+    const parse = createAnsiParser();
+    return lines.map((line) => parse(line.text));
+  }, [lines]);
   const hits = useMemo(() => {
     const out: number[] = [];
     if (pattern)
-      lines.forEach((line, i) => {
+      shown.forEach((line, i) => {
         if (pattern.test(line.text)) out.push(i);
       });
     return out;
-  }, [lines, pattern]);
+  }, [shown, pattern]);
   const { scroll, header, rows, view, onScroll, onKeyDown, earlier, follow, next } = useLogWindow(
     lines,
     running,
@@ -86,7 +135,7 @@ export function LogViewer({
   );
   const current = hits[view.cursor];
   const loading = view.first === 0 && !!loadingEarlier;
-  const all = () => lines.map((line) => line.text).join("\n");
+  const all = () => shown.map((line) => line.text).join("\n");
   const copy = async () => {
     if (await copyText(all())) void message.success(msg.common.copied);
     else void message.error(msg.common.errors.operationFailed(0));
@@ -207,8 +256,7 @@ export function LogViewer({
             const i = view.from + index;
             const level =
               line.level === "error" ? s.err : line.level === "warn" ? s.warn : line.level === "system" ? s.sys : "";
-            const parts = pattern ? line.text.split(pattern) : null;
-            const hit = parts && parts.length > 1;
+            const hit = !!pattern?.test(shown[i].text);
             return (
               <div
                 key={i}
@@ -217,9 +265,7 @@ export function LogViewer({
                 className={[s.ln, level, hit ? s.hit : "", i === current ? s.cur : ""].join(" ")}
               >
                 <span className={s.n}>{i + 1}</span>
-                <span className={s.c}>
-                  {hit ? parts.map((part, j) => (j % 2 ? <mark key={j}>{part}</mark> : part)) : line.text || " "}
-                </span>
+                <span className={s.c}>{renderLine(shown[i], hit ? pattern : null)}</span>
               </div>
             );
           })}

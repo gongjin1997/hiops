@@ -1,7 +1,7 @@
-// 底座 PaneSection、PaneFill（DESIGN.md 3.4 卡片的结构）：栏里的一段内容、填满余下高度的一块，都只有一层容器。
+// 底座 PaneSection、PaneFill、LogPane（DESIGN.md 3.4 卡片的结构）：栏里的一段内容、填满余下高度的一块、执行详情的右栏，都只有一层容器。
 import { afterEach, describe, expect, it } from "vitest";
 import { cleanup, render } from "@testing-library/react";
-import { PaneFill, PaneSection } from "@/foundation";
+import { LogPane, PaneFill, PaneSection } from "@/foundation";
 
 afterEach(cleanup);
 
@@ -37,5 +37,21 @@ describe("PaneFill 栏里填满余下高度的一块", () => {
     expect(fill.className).toMatch(/paneFill/);
     expect([...fill.children].map((c) => c.tagName)).toEqual(["PRE"]);
     expect(fill.getAttribute("style")).toBeNull();
+  });
+});
+
+describe("LogPane 执行详情的右栏", () => {
+  it("只包一层，上面是一段内容，下面直接接日志", () => {
+    const { container } = render(
+      <LogPane>
+        <PaneSection><h5>执行进度</h5></PaneSection>
+        <pre>开始执行</pre>
+      </LogPane>,
+    );
+    expect(container.children).toHaveLength(1);
+    const box = container.firstElementChild as HTMLElement;
+    expect(box.className).toMatch(/logPane/);
+    expect(box.children).toHaveLength(2);
+    expect(box.lastElementChild?.tagName).toBe("PRE");
   });
 });

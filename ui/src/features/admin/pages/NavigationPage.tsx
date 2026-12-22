@@ -124,7 +124,7 @@ export function NavigationPage() {
       key: "scope",
       title: N.cols.scope,
       width: 108,
-      render: (_, r) => <Tag variant="outlined">{labelOf(N.scopes, r.scope, "admin.navScope")}</Tag>,
+      render: (_, r) => <Tag>{labelOf(N.scopes, r.scope, "admin.navScope")}</Tag>,
     },
     { key: "path", title: N.cols.path, render: (_, r) => <Mono>{r.path}</Mono> },
     {
@@ -165,7 +165,7 @@ export function NavigationPage() {
       }}
       notice={
         <>
-          <Notice type={invalidName ? "error" : "info"}>{invalidName ? N.nameTooLong : N.desc}</Notice>
+          {invalidName && <Notice type="error">{N.nameTooLong}</Notice>}
           {!!save.error && <Notice type="error">{errorText(save.error)}</Notice>}
         </>
       }

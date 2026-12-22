@@ -1,6 +1,6 @@
-// 执行记录详情（页面设计 7.10）：类型显示中文名称；没有按钮时不留空的卡片头；
-// 只有待核对的目标才有“操作”列，平时把宽度留给“说明”（DESIGN.md 10.2 第 3、6 条）。
-import { cleanup, render, screen } from "@testing-library/react";
+// 执行记录详情（DESIGN.md P7）：左栏是摘要和目标，右栏是进度、所选目标的事实和它的输出；类型显示中文名称。
+// 待核对的处理按钮在右栏的提示条里，左栏的目标表没有操作列。
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { App, ConfigProvider } from "antd";
 import { createMemoryRouter, RouterProvider } from "react-router";
@@ -17,7 +17,7 @@ function run(status: string, targetStatus = status): KernelRun {
   return {
     id: "r", envId: "lab", name: "分发配置", createdAt: new Date().toISOString(), kind: "ops_job",
     actor: "owner", actorType: "user", status,
-    steps: [{ id: "s", stepKey: "dispatch", executorType: "opsFileDispatch", runId: "r", status, name: "分发",
+    steps: [{ id: "s", stepKey: "dispatch", executorType: "sendFile", runId: "r", status, name: "分发",
       input: { hosts: ["node-1"] }, targets: [{ id: "t", runId: "r", stepId: "s", status: targetStatus, targetKind: "host",
         targetKey: "node-1", attemptCount: 1, maxAttempts: 1, errorMessage: targetStatus === "failed" ? "目标路径里的链接指向不存在的位置" : undefined }] }],
   };
@@ -46,26 +46,43 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it("成功的作业：类型写中文，没有空的卡片头，也没有操作列", async () => {
+it("成功的作业：类型写中文，卡片头没有按钮，左栏目标表只有目标和状态", async () => {
   const { container } = mount(run("succeeded"));
-  expect(await screen.findByText("运维作业")).toBeTruthy();
+  expect(await screen.findByText("文件分发", { selector: ".ant-tag" })).toBeTruthy();
   expect(screen.getByText("主机")).toBeTruthy();
   expect(screen.queryByText("ops_job")).toBeNull();
   expect(screen.queryByText("host")).toBeNull();
-  expect(container.querySelector(".ant-card-head")).toBeNull();
-  expect(screen.queryByRole("columnheader", { name: "操作" })).toBeNull();
-  expect(screen.getByRole("columnheader", { name: "说明" })).toBeTruthy();
+  expect(container.querySelector(".ant-card-head")?.textContent).toBe("执行进度");
+  // 右栏的描述列表也有 th，只看左栏的目标表
+  expect([...container.querySelectorAll(".ant-table-thead th")].map((h) => h.textContent)).toEqual(["目标", "状态"]);
 });
 
-it("失败的作业：重试在卡片头，失败原因写在说明里，失败目标没有逐行操作", async () => {
+it("失败的作业：重试在卡片头，默认选中失败目标，右栏写失败原因", async () => {
   mount(run("failed"));
   expect(await screen.findByRole("button", { name: "重试失败项" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "node-1" }).getAttribute("aria-pressed")).toBe("true");
   expect(screen.getByText("目标路径里的链接指向不存在的位置")).toBeTruthy();
+  expect(screen.queryByText("重新核对结果")).toBeNull();
+});
+
+it("待核对的目标：处理按钮在右栏的提示条里", async () => {
+  mount(run("unconfirmed"));
+  expect(await screen.findByRole("button", { name: "重新核对结果" })).toBeTruthy();
   expect(screen.queryByRole("columnheader", { name: "操作" })).toBeNull();
 });
 
-it("待核对的目标才有操作列", async () => {
-  mount(run("unconfirmed"));
-  expect(await screen.findByRole("columnheader", { name: "操作" })).toBeTruthy();
-  expect(screen.getByText("重新核对结果")).toBeTruthy();
+it("点左栏的目标，右栏换成它的事实和输出；输出按终端颜色显示", async () => {
+  const detail = run("succeeded");
+  const [first] = detail.steps![0]!.targets!;
+  detail.steps![0]!.targets = [
+    { ...first!, output: { message: "第一台", exitCode: 0 } },
+    { ...first!, id: "t2", targetKey: "node-2", output: { message: "\u001b[31m第二台\u001b[0m", exitCode: 3 } },
+  ];
+  mount(detail);
+  expect(await screen.findByText("第一台")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "node-2" }));
+  const text = await screen.findByText("第二台");
+  expect(text.style.color).not.toBe("");
+  expect(screen.queryByText("第一台")).toBeNull();
+  expect(screen.getByText("3")).toBeTruthy();
 });

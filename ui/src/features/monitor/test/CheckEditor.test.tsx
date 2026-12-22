@@ -79,7 +79,7 @@ const clean = () => expect(document.body.innerHTML).not.toContain(hidden);
 async function open(edit = true) {
   await screen.findByText(rule.name);
   if (edit) {
-    fireEvent.click(await screen.findByText("更多"));
+    fireEvent.click(await screen.findByRole("button", { name: "更多" }));
     fireEvent.click(await screen.findByText(M.edit));
   } else fireEvent.click(screen.getByText(C.create));
   await screen.findByRole("dialog");

@@ -128,7 +128,7 @@ function Rules({ access }: { access: Session }) {
     { key: "app", title: R.form.app, width: 116, defaultHidden: true, render: (_, r) => <Mono>{r.appId || msg.common.empty}</Mono> },
     { key: "tags", title: T.tags, width: 140, defaultHidden: true,
       render: (_, r) => r.tags?.length ? <span title={r.tags.join(msg.common.listSep)}>{r.tags.join(msg.common.listSep)}</span> : msg.common.empty },
-    { key: "method", title: R.cols.method, width: 80, render: (_, r) => <Tag variant="outlined"><Mono>{r.method}</Mono></Tag> },
+    { key: "method", title: R.cols.method, width: 80, render: (_, r) => <Tag><Mono>{r.method}</Mono></Tag> },
     { key: "path", title: R.cols.path, width: 180, render: (_, r) => <Mono>{(r.path || r.targetUrl?.replace(/^https?:\/\/[^/]+/i, ""))?.split(/[?#]/)[0] || msg.common.empty}</Mono> },
     {
       key: "upstream",
@@ -152,7 +152,7 @@ function Rules({ access }: { access: Session }) {
       title: R.cols.auth,
       width: 96,
       defaultHidden: true,
-      render: (_, r) => (r.needAuthorize ? <Tag>{R.authRequired}</Tag> : <Tag variant="outlined">{R.authOpen}</Tag>),
+      render: (_, r) => (r.needAuthorize ? <Tag>{R.authRequired}</Tag> : <Tag>{R.authOpen}</Tag>),
     },
     {
       key: "status",

@@ -92,7 +92,7 @@ function EnvironmentChecks({ env, canWrite, canRead, canReadOps }: { env: string
   const columns: Column<CheckDefinition>[] = [
     { key: "name", title: C.cols.name, render: (_, r) => canRead
       ? <NameLink to={link.href(r.id)}>{r.name}</NameLink> : <span className={s.strong}>{r.name}</span> },
-    { key: "type", title: C.cols.type, width: 88, render: (_, r) => <Tag variant="outlined">{labelOf(C.types, r.checkType, "monitor.checkType")}</Tag> },
+    { key: "type", title: C.cols.type, width: 88, render: (_, r) => <Tag>{labelOf(C.types, r.checkType, "monitor.checkType")}</Tag> },
     { key: "executor", title: C.cols.executor, width: 92, defaultHidden: true, render: (_, r) => labelOf(C.executors, r.executor, "monitor.executor") },
     { key: "target", title: C.cols.target, render: (_, r) => <Mono>{targetSummary(r) || msg.common.empty}</Mono> },
     { key: "period", title: C.cols.period, width: 96, defaultHidden: true, render: (_, r) => C.periodSec(r.periodSeconds) },

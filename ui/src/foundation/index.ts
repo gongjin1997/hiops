@@ -2,7 +2,7 @@
 // 这里只放组件库没有的组合件，全部由 antd 组件加设计令牌拼成；页面只从 "@/foundation" 引入，不引入子路径。
 
 // 布局：卡片、并排、分栏、页签
-export { Panel, PanelRow, PanelColumn, PaneFill, PaneSection, SplitPanel, SectionTitle, SubTabs, tabItems } from "./layout/Panel";
+export { LogPane, Panel, PanelRow, PanelColumn, PaneFill, PaneSection, SplitPanel, SectionTitle, SubTabs, tabItems } from "./layout/Panel";
 export type { PanelProps, PanelTab, SplitPanelProps } from "./layout/Panel";
 
 // 展示：按钮、状态、文本、描述列表、统计卡、进度
@@ -26,7 +26,7 @@ export type { ExecConfirmOptions } from "./feedback/ExecConfirm";
 export { NotFound, ObjectGone, RequirePerm } from "./feedback/Guard";
 
 // 表单：三种容器、离开确认、一次性凭证、选项卡片、勾选列表
-export { AsideSection, Field, FormActions, FormColumns, FormDrawer, FormLock, FormModal, FormGroup, FormPage, FormSection, NumberedSteps, ReasonModal, useCloseGuard, useUnsavedGuard } from "./form/Forms";
+export { AsideSection, Field, FormActions, FormColumns, FormDrawer, FormLock, FormModal, FormGroup, FormPage, FormSection, NumberedSteps, ReasonModal, SettingsForm, useCloseGuard, useUnsavedGuard } from "./form/Forms";
 export type { FormPageProps } from "./form/Forms";
 export { OneTimeSecret } from "./form/OneTimeSecret";
 export { FileButton, FileField } from "./form/File";

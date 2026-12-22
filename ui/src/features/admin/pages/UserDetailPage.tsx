@@ -152,7 +152,7 @@ function UserProfileSection({ user }: { user: AdminAccount }) {
             label: U.cols.status,
             value: <AccountStatus account={user} />,
           },
-          { label: U.cols.source, value: <Tag variant="outlined">{labelOf(U.sources, user.credentialType, "admin.userSource")}</Tag> },
+          { label: U.cols.source, value: <Tag>{labelOf(U.sources, user.credentialType, "admin.userSource")}</Tag> },
           { label: U.cols.isAdmin, value: user.isAdmin ? U.platformAdmin : U.member },
         ]}
       />

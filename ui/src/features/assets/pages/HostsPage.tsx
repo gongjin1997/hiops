@@ -33,7 +33,7 @@ import { ReclassifyModal } from "../sections/ReclassifyModal";
 import { downloadCsv, isValidIpAddress } from "../util";
 import s from "../assets.module.css";
 
-import { abnormal, labels, PendingHealth, summarize, useHealth } from "@/lib/overview/health";
+import { abnormal, labels, summarize, useHealth } from "@/lib/overview/health";
 import L from "@/lib/overview/summary.json";
 import { type Column, ConfirmProvider, DataTable, EmptyState, ErrorState, FilterSelect, ForbiddenState, FormDrawer, Hint, IconButton, Mono, NameLink, NoMatchState, PaneSection, RowActions, SplitPanel, Status, Toolbar, type ToolbarProps, useConfirm } from "@/foundation";
 
@@ -544,8 +544,6 @@ function EnvironmentHosts({ env }: { env: string }) {
                   onToggle={(st) => setHiddenStates((p) => (p.includes(st) ? p.filter((x) => x !== st) : [...p, st]))}
                   labels={labels}
                 />
-                <PendingHealth count={hexData.counts.unknown} hidden={hiddenStates.includes("unknown")}
-                  toggle={() => setHiddenStates(p => p.includes("unknown") ? p.filter(x => x !== "unknown") : [...p, "unknown"])} />
                 <HexGrid
                   mode="node"
                   layoutKey={groupBy}

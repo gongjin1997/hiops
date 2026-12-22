@@ -48,6 +48,27 @@ export const theme: ThemeConfig = {
     colorBorder: t["color-border-strong"],
     colorBorderSecondary: t["color-border"],
     colorSplit: t["color-split"],
+    // 组件库按黑色透明度推出来的一组灰是冷的，叠在暖白画布上有色差：逐个换成令牌（DESIGN.md 4.1、D65）
+    colorTextHeading: t["color-text"],
+    colorTextLabel: t["color-text-secondary"],
+    colorTextDescription: t["color-text-tertiary"],
+    colorTextQuaternary: t["color-neutral-icon"],
+    colorIcon: t["color-text-tertiary"],
+    colorIconHover: t["color-text"],
+    colorFill: t["color-fill-3"],
+    colorFillSecondary: t["color-fill-2"],
+    colorFillTertiary: t["color-fill-2"],
+    colorFillQuaternary: t["color-fill-1"],
+    colorFillContent: t["color-fill-2"],
+    colorFillContentHover: t["color-fill-3"],
+    colorFillAlter: t["color-fill-1"],
+    colorBgTextHover: t["color-fill-2"],
+    colorBgTextActive: t["color-fill-3"],
+    colorBgContainerDisabled: t["color-fill-2"],
+    colorBorderDisabled: t["color-border"],
+    colorBgSolid: t["color-primary"],
+    colorBgSolidHover: t["color-primary-hover"],
+    colorBgSolidActive: t["color-primary-active"],
     controlItemBgHover: t["color-fill-2"],
     controlItemBgActive: t["color-fill-selected"],
     controlItemBgActiveHover: t["color-fill-3"],
@@ -65,6 +86,10 @@ export const theme: ThemeConfig = {
     fontSizeLG: px(t["font-size-lg"]),
     fontSizeXL: px(t["font-size-xl"]),
     lineHeight: px(t["line-height"]) / px(t["font-size"]),
+    lineHeightSM: px(t["line-height-sm"]) / px(t["font-size-sm"]),
+    lineHeightLG: px(t["line-height-lg"]) / px(t["font-size-lg"]),
+    lineHeightHeading4: px(t["line-height-xl"]) / px(t["font-size-xl"]),
+    lineHeightHeading5: px(t["line-height-lg"]) / px(t["font-size-lg"]),
     fontWeightStrong: 600,
     fontFamily: t["font-family"],
     fontFamilyCode: t["font-family-code"],
@@ -201,6 +226,9 @@ export const theme: ThemeConfig = {
       horizontalItemPadding: "11px 0",
       horizontalMargin: "0",
       titleFontSize: 14,
+      // 卡片头的页签（组件库固定用大号）：字号和二级页签一样是 14，高 56 与卡片头同高
+      titleFontSizeLG: 14,
+      horizontalItemPaddingLG: "17px 0",
       inkBarColor: t["color-accent"],
       itemColor: t["color-text-secondary"],
       itemHoverColor: t["color-text"],
@@ -261,13 +289,13 @@ export const theme: ThemeConfig = {
  * 组件库让整个对话框随遮罩层一起滚动，长一点的表单在 1280 × 720 下，脚被推到视口外面。这里改成：
  * - 对话框最高为视口高度减上下外边距（上 100、下 24），头和脚固定，体在自己里面滚动；
  * - 左右 24 的内边距从外框移到头、体、脚上，滚动条贴着对话框右边，不压住内容；
- * - 体上下各留 4，焦点框不被滚动区域裁掉；头下、脚上的间距相应减 4，不滚动时和组件库默认的样子一样。
+ * - 体上下各留 4，焦点框不被滚动区域裁掉；脚上的间距相应减 4；标题离内容 16，不贴着第一个字段。
  * 组件库的主题变量里体的内边距只能写一个数，做不到左右和上下分开，所以写在这里。手机上的外边距和最高高度见 overrides.css 第 11 条 c。
  */
 export const modalConfig = {
   styles: {
     container: { display: "flex", flexDirection: "column", maxHeight: "calc(100vh - 124px)", padding: "20px 0" },
-    header: { padding: "0 24px", marginBottom: 4 },
+    header: { padding: "0 24px", marginBottom: 12 },
     body: { flex: "1 1 auto", minHeight: 0, overflowY: "auto", padding: "4px 24px" },
     footer: { padding: "0 24px", marginTop: 8 },
   },

@@ -104,7 +104,7 @@ function Members({ access }: { access: MemberAccess }) {
       key: "level",
       title: M.cols.level,
       width: 120,
-      render: (_, r) => <Tag variant="outlined">{labelOf(C.levels, normalizeEnvRole(r.role, r.level), "admin.envLevel")}</Tag>,
+      render: (_, r) => <Tag>{labelOf(C.levels, normalizeEnvRole(r.role, r.level), "admin.envLevel")}</Tag>,
     },
     {
       key: "status",

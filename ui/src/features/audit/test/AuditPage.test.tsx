@@ -5,6 +5,7 @@ import { createMemoryRouter, RouterProvider } from "react-router";
 import { ConfigProvider } from "antd";
 import { authKeys } from "@/lib/auth";
 import { envKeys } from "@/lib/env";
+import { formatAuditAction } from "@/lib/audit/format";
 import { AuditPage } from "../pages/AuditPage";
 
 const row = {
@@ -42,7 +43,7 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 it("详情分别展示源记录编号和请求编号", async () => {
   mount();
-  fireEvent.click(await screen.findByRole("button", { name: "详情" }));
+  fireEvent.click(await screen.findByRole("button", { name: formatAuditAction(row.action) }));
   expect(await screen.findByText("请求编号")).toBeTruthy();
   expect(screen.getByText("req-host")).toBeTruthy();
   expect(screen.getByText("记录编号")).toBeTruthy();

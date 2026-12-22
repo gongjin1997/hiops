@@ -17,7 +17,7 @@
 }
 .label { flex: 1; min-width: 0; text-overflow: ellipsis; white-space: nowrap; overflow: hidden; }
 .count {
-  flex: none; margin-left: var(--hi-space-4); text-align: right; font-size: var(--hi-font-size-sm);
+  flex: none; margin-left: var(--hi-space-4); text-align: right; font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm);
   font-weight: 400; color: var(--hi-color-text-tertiary);
 }
 .more {

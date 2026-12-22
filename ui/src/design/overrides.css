@@ -19,6 +19,7 @@
   text-underline-offset: 3px;
 }
 .ant-btn.ant-btn-variant-link:not(:disabled):hover { text-decoration-color: currentColor; }
+.ant-btn.ant-btn-variant-link:disabled { text-decoration: none; }
 
 /* 3. 表格（5.6）：
       a. 表头 13/20、600，高 40：Table 只有一个 cellFontSize，表头和表体不能分开设；
@@ -141,3 +142,43 @@
 /* 13. 抽屉体里只有空、错、无权限这类区块状态时撑满抽屉、垂直居中（5.13）：组件库的抽屉体不是弹性容器，
        区块状态只有最小高 128，会贴在抽屉顶上 */
 .ant-drawer-body > .hi-state:only-child { min-height: 100%; }
+
+/* 14. 卡片头（3.4）：
+       a. 标题行高 24：组件库的卡片头沿用正文的行高比例，16px 的标题算出来是 25.14，标题和右边的小字对不齐；
+       b. 页签栏自己的底线去掉：卡片头已经有一条贯穿的分隔线，再加一条短一截的就成了双线；
+       c. 标题旁的标签不跟着标题加粗。 */
+.ant-card-head .ant-card-head-title { line-height: var(--hi-line-height-lg); }
+.ant-card-head .ant-tabs-nav::before { border-bottom: 0 !important; }
+.ant-card-head .ant-card-head-title .ant-tag { font-weight: 400; }
+
+/* 15. 分类标签和状态标签在表格里顶对齐：按基线对齐时标签会把行撑高 1px，有标签的表格行高 45、没有的 44（5.6） */
+.ant-table-cell .ant-tag { vertical-align: top; }
+/* 单元格里的小号输入框（菜单管理）高 24，加上下内边距后行高 47；收 3 之后与别的行一样是 44 */
+.ant-table-cell > .ant-input-sm { margin-block: -1.5px; }
+
+/* 16. 统计数字（5.10）：28/36、600，单位用正文字号和次要色；组件库的数字和单位同样大小，行高 44 */
+.ant-statistic .ant-statistic-content { line-height: var(--hi-line-height-stat); font-weight: 600; font-variant-numeric: tabular-nums; }
+.ant-statistic .ant-statistic-content-suffix { margin-inline-start: var(--hi-space-4); font-size: var(--hi-font-size); line-height: var(--hi-line-height); font-weight: 400;
+  color: var(--hi-color-text-secondary); }
+
+/* 17. 快捷键（5.20）：组件库的键帽是冷灰底、字号按 90% 缩放（12.6px）、底边加粗，改成令牌里的取值 */
+.ant-typography kbd { margin: 0; padding: 0 6px; border: 1px solid var(--hi-color-border); border-radius: var(--hi-radius-xs); background: var(--hi-color-fill-1);
+  color: var(--hi-color-text-tertiary); font-size: var(--hi-font-size-sm); line-height: 18px; }
+
+/* 18. 列表（待我处理等）：首项贴着卡片内容区的上边、末项贴着下边，右侧的操作与卡片头右侧的控件对齐；
+       组件库给每一项上下各 12、操作两侧各 8，叠在卡片内边距上就空出一截、错开 8 */
+.ant-list .ant-list-item:first-child { padding-block-start: 0; }
+.ant-list .ant-list-item:last-child { padding-block-end: 0; }
+.ant-list .ant-list-item-action > li:first-child { padding-inline-start: 0; }
+.ant-list .ant-list-item-action > li:last-child { padding-inline-end: 0; }
+
+/* 19. 表单的字段说明和错误提示用 12/20、离控件 4（4.2、5.4）：组件库沿用正文 14/22 且紧贴输入框，没有单独的变量 */
+.ant-form-item .ant-form-item-extra, .ant-form-item .ant-form-item-explain { margin-top: var(--hi-space-4); font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm); }
+
+/* 20. 设置表单（SettingsForm，5.4）：一栏至少 360，放得下就排两栏，最多两栏；提示条、折叠的高级设置、操作行占满一行。
+   字段是组件库 Form 的直接子元素，只能在这里排 */
+.ant-form.hi-settings { display: grid; column-gap: var(--hi-space-24);
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, max(360px, calc(50% - var(--hi-space-12)))), 1fr)); }
+.ant-form.hi-settings > :not(.ant-form-item) { grid-column: 1 / -1; }
+/* 网格里上下边距不合并：操作行离最后一个字段仍是 32 */
+.ant-form.hi-settings > :last-child:not(.ant-form-item) { margin-top: var(--hi-space-8); }

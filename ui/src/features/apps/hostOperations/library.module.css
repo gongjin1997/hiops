@@ -1,7 +1,7 @@
 .popup {
   width: min(30rem, 85vw);
-  background: var(--hi-color-bg-elevated);
-  border-radius: var(--hi-radius-md);
+  background: var(--hi-color-bg-container);
+  border-radius: var(--hi-radius);
   border: 1px solid var(--hi-color-border);
   padding: var(--hi-space-8);
   display: grid;

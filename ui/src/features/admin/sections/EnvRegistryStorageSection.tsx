@@ -14,7 +14,7 @@ import {
   type RegistrySettingsInput,
 } from "../api";
 import s from "../admin.module.css";
-import { DescriptionList, FormActions, Notice, SectionTitle, Status, Time, useConfirm } from "@/foundation";
+import { SettingsForm, DescriptionList, FormActions, Notice, SectionTitle, Status, Time, useConfirm } from "@/foundation";
 
 const R = msg.admin.env.registry;
 const ST = msg.admin.env.storage;
@@ -84,15 +84,13 @@ export function EnvRegistrySection({ envId }: { envId: string }) {
   return (
     <div className={s.section}>
       <SectionTitle extra={reg.data && <>
-        <Tag variant="outlined">{C.sourceTag(R.sourceLabel, labelOf(C.sourceLabels, reg.data.source, "admin.source"))}</Tag>
+        <Tag>{C.sourceTag(R.sourceLabel, labelOf(C.sourceLabels, reg.data.source, "admin.source"))}</Tag>
         {reg.data.hasCredentials && <Tag>{C.configured}</Tag>}
       </>}>{R.title}</SectionTitle>
       {!!save.error && <Notice type="error">{errorText(save.error)}</Notice>}
-      <Form
+      <SettingsForm
         form={form}
-        layout="vertical"
         disabled={!canWrite}
-        className={s.formNarrow}
         onFinish={(v) => save.mutate(v)}
       >
         <Form.Item name="url" label={R.url} rules={[{ required: true, message: R.urlRequired }]}>
@@ -135,7 +133,7 @@ export function EnvRegistrySection({ envId }: { envId: string }) {
             </Button>
           </FormActions>
         )}
-      </Form>
+      </SettingsForm>
     </div>
   );
 }
@@ -223,7 +221,7 @@ export function EnvStorageSection({ envId }: { envId: string }) {
     <div className={s.section}>
       <SectionTitle extra={data && <>
         <Status domain="integration" value={data.status} />
-        <Tag variant="outlined">{labelOf(C.sourceLabels, data.source, "admin.source")}</Tag>
+        <Tag>{labelOf(C.sourceLabels, data.source, "admin.source")}</Tag>
       </>}>{ST.title}</SectionTitle>
       {data && (
         <DescriptionList
@@ -243,11 +241,9 @@ export function EnvStorageSection({ envId }: { envId: string }) {
       )}
       {!!test.error && <Notice type="error">{errorText(test.error)}</Notice>}
       {!!save.error && <Notice type="error">{errorText(save.error)}</Notice>}
-      <Form
+      <SettingsForm
         form={form}
-        layout="vertical"
         disabled={!canWrite}
-        className={s.formNarrow}
         onFinish={(v) => save.mutate(v)}
       >
         <Form.Item name="enabled" label={C.enabled} valuePropName="checked">
@@ -316,7 +312,7 @@ export function EnvStorageSection({ envId }: { envId: string }) {
             </Button>
           </FormActions>
         )}
-      </Form>
+      </SettingsForm>
     </div>
   );
 }

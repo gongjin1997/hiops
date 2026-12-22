@@ -116,12 +116,12 @@ describe("DEF-FE-06：审计与操作日志格式化与表格列宽收口", () =
     const { container } = mountAudit();
     expect(await screen.findByText("执行运维命令")).toBeTruthy();
     const headers = Array.from(container.querySelectorAll("thead th")).map((th) => th.textContent?.trim());
-    expect(headers).toEqual(["时间", "主体", "动作", "对象", "结果", "操作"]);
+    expect(headers).toEqual(["时间", "主体", "动作", "对象", "结果"]);
     expect(headers).not.toContain("来源地址");
     expect(container.textContent).not.toContain(LONG_ID);
     expect(container.textContent).toContain("初始管理员");
 
-    fireEvent.click(screen.getByRole("button", { name: "详情" }));
+    fireEvent.click(screen.getByRole("button", { name: "执行运维命令" }));
     expect(await screen.findByText("签名有效")).toBeTruthy();
     expect(screen.getByText("ops.command.execute")).toBeTruthy();
   });
@@ -130,7 +130,7 @@ describe("DEF-FE-06：审计与操作日志格式化与表格列宽收口", () =
     const { container } = mountOpLog();
     expect(await screen.findByText("登录平台")).toBeTruthy();
     const headers = Array.from(container.querySelectorAll("thead th")).map((th) => th.textContent?.trim());
-    expect(headers).toEqual(["时间", "主体", "动作", "对象", "结果", "操作"]);
+    expect(headers).toEqual(["时间", "主体", "动作", "对象", "结果"]);
     expect(headers).not.toContain("来源地址");
     expect(container.textContent).toContain("账号会话 · 初始管理员");
   });

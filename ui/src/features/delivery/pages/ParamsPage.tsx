@@ -645,7 +645,7 @@ function ParamsWorkspace({ env }: { env: string }) {
             onImported={() => { setSearch(""); setSvcFilter(undefined); }} />
           <Button
             type="primary"
-            icon={<Plus size={15} />}
+            icon={<Plus size={16} />}
             onClick={() => openNewCustomParam(tab === "environment" ? "global" : "service")}
           >
             {P.addParam}
@@ -711,7 +711,7 @@ function ParamsWorkspace({ env }: { env: string }) {
               onRefresh: () => void certs.refetch(),
               refreshing: certs.isFetching,
               actions: canWrite ? (
-                <Button type="primary" icon={<Plus size={15} />} onClick={() => openCert()}>
+                <Button type="primary" icon={<Plus size={16} />} onClick={() => openCert()}>
                   {P.addCert}
                 </Button>
               ) : undefined,

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Badge, Popover, Flex } from "antd";
-import { Filter } from "lucide-react";
+import { ListFilter } from "lucide-react";
 import { msg } from "@/i18n";
 import type { ListStateApi } from "@/lib/list";
 import L from "./messages.json";
@@ -17,6 +17,6 @@ export function TagFilter({ list, tags, methods }: { list: ListStateApi; tags: s
         options={tags.map(value => ({ value, label: value }))} onChange={v => list.setFilter("tag", v)} />
     </Flex>
   }>
-    <Badge count={count}><IconButton label={L.more} active={!!count} icon={<Filter size={16} aria-hidden />} /></Badge>
+    <Badge count={count}><IconButton label={L.more} active={!!count} icon={<ListFilter size={16} aria-hidden />} /></Badge>
   </Popover>;
 }

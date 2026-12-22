@@ -56,8 +56,15 @@ const nav = (environmentId: string, write = true) => ({
 const field = (id: string) => document.getElementById(id) as HTMLInputElement;
 const fill = (id: string, value: string) => fireEvent.change(field(id), { target: { value } });
 const click = (text: string) => fireEvent.click(screen.getByRole("button", { name: text }));
-const confirm = async (label: string) =>
-  fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: label }));
+// 表单本身在对话框里（5 个字段，DESIGN.md 5.11）；确认框是另一个不含表单的对话框。
+const confirmDialogs = () => screen.queryAllByRole("dialog").filter((d) => !d.querySelector("form"));
+const confirmDialog = () =>
+  waitFor(() => {
+    const [d] = confirmDialogs();
+    expect(d).toBeTruthy();
+    return d!;
+  });
+const confirm = async (label: string) => fireEvent.click(within(await confirmDialog()).getByRole("button", { name: label }));
 function deferred() {
   let resolve!: (result: Response) => void;
   const promise = new Promise<Response>((r) => {
@@ -420,11 +427,12 @@ it("确认框内撤回写权限，待确认操作随表单销毁且不发送替�
   await ready();
   fill("secretValue", marker);
   click("保存");
-  await screen.findByRole("dialog");
+  await confirmDialog();
   await act(async () => {
     client.setQueryData(authKeys.navigation("a"), nav("a", false));
   });
-  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  await waitFor(() => expect(screen.queryAllByRole("dialog").filter((d) => d.querySelector("form") || d.textContent?.includes(M.replace))).toHaveLength(0));
+  expect(field("secretValue")).toBeNull();
   expect(writes).toHaveLength(0);
   expect(
     JSON.stringify(
@@ -449,7 +457,7 @@ it("旧请求的 401 不触发新环境退出或未保存确认", async () => {
   await act(async () => slow.resolve(fail(401)));
   expect(expired).not.toHaveBeenCalled();
   expect(field("description").value).toBe("环境乙");
-  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(confirmDialogs()).toHaveLength(0);
 });
 it("当前环境写请求的 401 仍返回登录页，返回地址不含表单内容", async () => {
   const { router } = mount(plain, [fail(401)]);

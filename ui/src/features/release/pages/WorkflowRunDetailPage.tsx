@@ -16,8 +16,7 @@ import { DecisionDialog } from "../checkpoint/DecisionDialog";
 import L from "../checkpoint/messages.json";
 import { flowEventsToLogLines } from "../util";
 import { labelOf } from "@/lib/status";
-import s from "../release.module.css";
-import { type Column, CopyText, DataTable, EmptyState, ErrorState, ForbiddenState, LOADED, Mono, Notice, ObjectSummary, PageLoading, Panel, PaneSection, Person, ReasonModal, SplitPanel, Status, StatusBadge, Time, useConfirm } from "@/foundation";
+import { type Column, CopyText, DataTable, EmptyState, ErrorState, ForbiddenState, LOADED, LogPane, Mono, Notice, ObjectSummary, PageLoading, Panel, PaneSection, Person, ReasonModal, SplitPanel, Status, StatusBadge, Time, useConfirm } from "@/foundation";
 
 const W = msg.release.workflows;
 const D = W.detailPage;
@@ -151,7 +150,7 @@ function RunDetail({ access }: { access: RunAccess }) {
             </Flex>
           }
         >
-          <Flex vertical className={s.logPane}>
+          <LogPane>
             <PaneSection>
               {result && <Notice type={result.type} action={result.uncertain &&
                 <Button size="small" loading={query.isFetching} onClick={() => void act.refresh()}>{L.refresh}</Button>}>
@@ -166,7 +165,7 @@ function RunDetail({ access }: { access: RunAccess }) {
               <LogViewer lines={logLines} running={running} filename={`workflow-${run.id}.log`} ariaLabel={D.eventsTitle}
                 title={<Typography.Text strong>{D.eventsTitle}</Typography.Text>} />
             )}
-          </Flex>
+          </LogPane>
         </Panel>
       </SplitPanel>
       {choice && <DecisionDialog choice={choice} data={data} error={act.error}

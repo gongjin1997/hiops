@@ -133,7 +133,7 @@ function VersionList({ env, isAdmin, canBind }: { env: string; isAdmin: boolean;
           actions: isAdmin ? (
             <Button
               type="primary"
-              icon={<Plus size={15} />}
+              icon={<Plus size={16} />}
               onClick={() => {
                 if (importOpen) return;
                 setImportSession((n) => n + 1);

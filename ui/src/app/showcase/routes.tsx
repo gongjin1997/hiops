@@ -135,6 +135,7 @@ export function Component() {
   const [remoteA, setRemoteA] = useState<string | undefined>("order-service");
   const [remoteB, setRemoteB] = useState<string | undefined>(T.scenes[0]);
   const [hexSelected, setHexSelected] = useState<Set<string>>(() => new Set(["node-0"]));
+  const ansiLines = useMemo(() => toLogLines(T.logAnsiSample), []);
   const logLines = useMemo(() => toLogLines(T.logSample, (l) => l.startsWith("==>")), []);
   const modes: HexMode[] = ["node", "run", "check", "version"];
 
@@ -572,6 +573,10 @@ export function Component() {
               <div className={s.logBox}>
                 <LogViewer lines={logLines} ariaLabel={T.logTitle} bordered endNote={msg.common.logEmpty} />
               </div>
+              <h3 className={s.h3}>{T.logAnsiTitle}</h3>
+              <div className={s.logBox}>
+                <LogViewer lines={ansiLines} ariaLabel={T.logAnsiTitle} bordered />
+              </div>
             </div>
           </div>
         </Panel>
@@ -645,7 +650,7 @@ export function Component() {
               </div>
               <div className={s.line} style={{ marginTop: 16 }}>
                 <Tag>{T.scenes[0]}</Tag>
-                <Tag variant="outlined">{T.scenes[1]}</Tag>
+                <Tag>{T.scenes[1]}</Tag>
                 <Button icon={<Download size={16} aria-hidden />} onClick={() => demo(msg.common.export)}>{msg.common.export}</Button>
               </div>
             </div>

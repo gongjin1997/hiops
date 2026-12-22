@@ -192,11 +192,6 @@ function EnvironmentTemplates({ env }: { env: string }) {
             canExec && r.version && !hasCommon(r.steps) && !blocked(r.steps ?? [])
               ? { key: "dep", label: T.deploy, onClick: () => navigate(deployHref(env, r.id, r.version)) }
               : false,
-            {
-              key: "edit",
-              label: r.readOnly || r.sourceVersionId || !canWrite ? T.view : T.edit,
-              onClick: () => navigate(envHref(env, `apps/templates/${enc(r.id)}/edit`)),
-            },
             canWrite && !!r.version && hasRevision(r.revision) && !hasCommon(r.steps) && !containsCustom(r.steps)
               ? {
                   key: "saveAs",
@@ -227,9 +222,9 @@ function EnvironmentTemplates({ env }: { env: string }) {
           refreshing: templates.query.isFetching,
           actions: canWrite ? (
             <Flex gap={8} wrap align="center">
-              <FileButton icon={<Upload size={15} />} loading={doImport.isPending} accept=".json,application/json"
+              <FileButton icon={<Upload size={16} />} loading={doImport.isPending} accept=".json,application/json"
                 onPick={f => void handleImportFile(f)}>{T.import}</FileButton>
-              <Button type="primary" icon={<Plus size={15} />} onClick={() => navigate(envHref(env, "apps/templates/new"))}>
+              <Button type="primary" icon={<Plus size={16} />} onClick={() => navigate(envHref(env, "apps/templates/new"))}>
                 {T.add}
               </Button>
             </Flex>

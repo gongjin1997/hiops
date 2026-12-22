@@ -116,7 +116,6 @@ export function useGatewaySave<V extends object, R>(
     },
     formProps: {
       form, id, onFinish, disabled: submitting, scrollToFirstError: { focus: true },
-      classNames: { helpItem: s.help, extra: s.extra },
       onValuesChange: (changed: Partial<V>) => {
         setDirty(true);
         clearFields(changed);

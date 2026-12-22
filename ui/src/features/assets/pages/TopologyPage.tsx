@@ -70,8 +70,8 @@ function TreeView({ env }: { env: string }) {
       <PaneSection>
         <SectionTitle extra={<>
           <Button onClick={() => navigate(envHref(env, "assets/topology/rules"))}>{T.tabs.rules}</Button>
-          {!state.denied && <Button icon={<RefreshCw size={14} aria-hidden />} loading={query.isFetching || hosts.isFetching}
-            onClick={() => { void query.refetch(); void hosts.refetch(); }}>{msg.common.refresh}</Button>}
+          {!state.denied && <RefreshButton refreshing={query.isFetching || hosts.isFetching}
+            onRefresh={() => { void query.refetch(); void hosts.refetch(); }} />}
         </>}>{selected?.label || T.tabs[kind]}</SectionTitle>
         {regular && <DescriptionList columns={3} items={[
           { label: B.facts.level, value: levelName(selected) },

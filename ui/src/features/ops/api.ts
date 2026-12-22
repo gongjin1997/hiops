@@ -100,12 +100,16 @@ type ExecutionQuery = {
   from?: string; to?: string; status?: string; type?: string; q?: string; limit: number; offset: number;
 };
 
+// 列表里有进行中的执行时每 15 秒刷新一次，都到终态后停（DESIGN.md 6 P1、8.5）
+const ACTIVE_EXECUTION = new Set(["queued", "pending", "running", "paused", "cancelling"]);
+
 export const useUnifiedExecutions = (env: string, query: ExecutionQuery, zone: string) =>
   useQuery({
     queryKey: [...opsKeys.executions(env, query), zone],
     staleTime: 0,
     queryFn: ({ signal }) =>
       api.get<{ items: UnifiedExecutionRecord[]; total: number }>(envApi(env, "/executions"), { query, signal }),
+    refetchInterval: (q) => (q.state.data?.items?.some((r) => ACTIVE_EXECUTION.has(r.status)) ? 15_000 : false),
   });
 
 interface CheckDetail {

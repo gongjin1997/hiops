@@ -10,7 +10,7 @@ import { databases, initialFields, receiptFor, requestError, sslOptions, type Re
 import D from "../databaseMessages.json";
 import { DatabaseEditor } from "./DatabaseEditor";
 import s from "../admin.module.css";
-import { ConfirmProvider, CopyText, DataTable, DescriptionList, ErrorState, FormDrawer, Notice, RowActions, StatusDot, TIME_WIDTH, Time, type Column } from "@/foundation";
+import { type Column, ConfirmProvider, CopyText, DataTable, DescriptionList, ErrorState, FormDrawer, NameLink, Notice, RowActions, StatusDot, Time, TIME_WIDTH } from "@/foundation";
 
 export interface DatabaseAccess { actor: string; write: boolean }
 export interface DatabaseEnvironment { id: string; name: string; class: string }
@@ -112,7 +112,7 @@ export function EnvDatabaseSection({ env, access: { actor, write }, standalone }
   const active = rows?.find(sameRow);
   const columns: Column<Summary>[] = [
     { key: "name", title: D.name, render: (_, r) =>
-      <Button type="link" className={s.channelName} title={r.name} onClick={() => setPanel({ mode: "view", item: r })}><span>{r.name}</span></Button> },
+      <span title={r.name}><NameLink onClick={() => setPanel({ mode: "view", item: r })}>{r.name}</NameLink></span> },
     { key: "dbname", title: D.dbname, dataIndex: "dbname", width: 130 },
     { key: "status", title: D.recent, width: 116, render: (_, r) =>
       sameRow(r) && busy ? <StatusDot tone="processing">{D.testing}</StatusDot> :
@@ -120,13 +120,11 @@ export function EnvDatabaseSection({ env, access: { actor, write }, standalone }
       <Status result={receiptFor(r)} /> },
     { key: "time", title: D.time, width: TIME_WIDTH, 
       render: (_, r) => <Time value={receiptFor(r)?.time} /> },
-    { key: "ops", title: D.options, width: write ? 132 : 96, render: (_, r) =>
-      <RowActions actions={write ? [
+    ...(write ? [{ key: "ops", title: D.options, width: 132, render: (_: unknown, r: Summary) =>
+      <RowActions actions={[
         { key: "edit", label: msg.admin.common.edit, disabled: busy, disabledReason: D.testing, onClick: () => setPanel({ mode: "edit", item: r }) },
         { key: "test", label: D.test, disabled: busy, disabledReason: D.testing, onClick: () => void test(r) },
-      ] : [
-        { key: "summary", label: D.view, onClick: () => setPanel({ mode: "view", item: r }) },
-      ]} /> },
+      ]} /> }] : []),
   ];
 
   return <>

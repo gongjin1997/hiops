@@ -16,7 +16,7 @@ import {
 } from "../api";
 import { parseLineList } from "../util";
 import s from "../admin.module.css";
-import { DataTable, FormActions, FormDrawer, Mono, Notice, RowActions, SectionTitle, StatusDot, useConfirm, type Column } from "@/foundation";
+import { SettingsForm, DataTable, FormActions, FormDrawer, Mono, Notice, RowActions, SectionTitle, StatusDot, useConfirm, type Column } from "@/foundation";
 
 const I = msg.admin.integrations;
 const C = msg.admin.common;
@@ -48,7 +48,7 @@ export function IntegrationsSaltSection() {
         <SectionTitle>{I.salt.title}</SectionTitle>
         <Notice type="info">{I.salt.desc}</Notice>
         {!!save.error && <Notice type="error">{errorText(save.error)}</Notice>}
-        <Form form={form} layout="vertical" disabled={!canWrite} onFinish={(v) => save.mutate(v)}>
+        <SettingsForm form={form} disabled={!canWrite} onFinish={(v) => save.mutate(v)}>
           <Form.Item name="errorKeywords" label={I.salt.keywords}>
             <Input.TextArea rows={8} placeholder={I.salt.keywordsPlaceholder} />
           </Form.Item>
@@ -59,7 +59,7 @@ export function IntegrationsSaltSection() {
               </Button>
             </FormActions>
           )}
-        </Form>
+        </SettingsForm>
       </div>
     </div>
   );
@@ -316,7 +316,7 @@ function OIDCForm({ item, canWrite }: { item?: SSOProviderView; canWrite: boolea
   return (
     <div className={s.formCard}>
       <SectionTitle>{I.sso.oidc}</SectionTitle>
-      <Form form={form} layout="vertical" disabled={!canWrite} onFinish={(v) => save.mutate(v)}>
+      <SettingsForm form={form} disabled={!canWrite} onFinish={(v) => save.mutate(v)}>
         {!!save.error && <Notice type="error">{errorText(save.error)}</Notice>}
         <Form.Item name="enabled" label={I.sso.enabled} valuePropName="checked">
           <Switch />
@@ -358,7 +358,7 @@ function OIDCForm({ item, canWrite }: { item?: SSOProviderView; canWrite: boolea
             </Button>
           </FormActions>
         )}
-      </Form>
+      </SettingsForm>
     </div>
   );
 }
@@ -422,7 +422,7 @@ function LDAPForm({ item, canWrite }: { item?: SSOProviderView; canWrite: boolea
   return (
     <div className={s.formCard}>
       <SectionTitle>{I.sso.ldap}</SectionTitle>
-      <Form form={form} layout="vertical" disabled={!canWrite} onFinish={(v) => save.mutate(v)}>
+      <SettingsForm form={form} disabled={!canWrite} onFinish={(v) => save.mutate(v)}>
         {!!save.error && <Notice type="error">{errorText(save.error)}</Notice>}
         <Form.Item name="enabled" label={I.sso.enabled} valuePropName="checked">
           <Switch />
@@ -458,7 +458,7 @@ function LDAPForm({ item, canWrite }: { item?: SSOProviderView; canWrite: boolea
             </Button>
           </FormActions>
         )}
-      </Form>
+      </SettingsForm>
     </div>
   );
 }

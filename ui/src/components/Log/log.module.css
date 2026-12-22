@@ -8,8 +8,10 @@
 .bar { display: flex; align-items: center; gap: var(--hi-space-8) var(--hi-space-12); flex-wrap: wrap; min-height: 48px; padding: var(--hi-space-4) var(--hi-space-12) var(--hi-space-4) var(--hi-space-16); flex: none;
   border-bottom: 1px solid var(--hi-color-border); background: var(--hi-color-bg-container); }
 .bar .search { flex: 0 1 200px; min-width: 96px; }
-.count { white-space: nowrap; min-width: 44px; font-size: var(--hi-font-size-sm); color: var(--hi-color-text-tertiary); font-variant-numeric: tabular-nums; }
-.switch { display: inline-flex; align-items: center; gap: var(--hi-space-8); font-size: var(--hi-font-size-sm); color: var(--hi-color-text-secondary); white-space: nowrap; }
+.count { white-space: nowrap; min-width: 44px; font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm); color: var(--hi-color-text-tertiary); font-variant-numeric: tabular-nums; }
+.switch { display: inline-flex; align-items: center; gap: var(--hi-space-8); font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm); color: var(--hi-color-text-secondary); white-space: nowrap; }
+/* 铺满一栏的日志：工具条左右与上面的内容对齐 24 */
+.box:not(.bordered):not(.full) > .bar { padding-inline: var(--hi-space-24) var(--hi-space-20); }
 .right { margin-left: auto; display: flex; align-items: center; gap: 2px; }
 .scroll { flex: 1 1 0; min-height: 0; overflow: auto; overflow-anchor: none; padding-bottom: var(--hi-space-8); font-family: var(--hi-font-family-code); font-size: var(--hi-font-size-label);
   line-height: var(--hi-line-height-label); }
@@ -25,9 +27,10 @@
 .warn .c { color: var(--hi-color-warning); }
 .sys .c { color: var(--hi-color-text-tertiary); }
 .hit { background: var(--hi-color-warning-bg); }
-.hit mark { background: var(--hi-color-highlight); color: inherit; border-radius: 2px; }
+/* 命中的文字一律用正文色：程序自己的颜色叠在查找底色上不一定看得清 */
+.hit mark { background: var(--hi-color-highlight); color: var(--hi-color-text); border-radius: 2px; }
 .cur mark { outline: 1px solid var(--hi-color-warning-icon); }
-.end { padding: var(--hi-space-8) var(--hi-space-16) 0 64px; color: var(--hi-color-text-tertiary); font-family: var(--hi-font-family); font-size: var(--hi-font-size-sm); }
+.end { padding: var(--hi-space-8) var(--hi-space-16) 0 52px; color: var(--hi-color-text-tertiary); font-family: var(--hi-font-family); font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm); }
 .empty { padding: var(--hi-space-24); color: var(--hi-color-text-tertiary); font-family: var(--hi-font-family); }
 
 /* 整页滚动（手机或矮屏，3.6）：填满模式没有可填的高度，改成固定高度，在框里滚动 */

@@ -14,11 +14,11 @@
 .rowLabel b, .rowSub b { font-weight: 600; }
 .rowSub { font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm); color: var(--hi-color-text-tertiary); overflow: hidden;
   text-overflow: ellipsis; white-space: nowrap; }
-.rowTrail { flex: none; font-size: var(--hi-font-size-sm); color: var(--hi-color-text-tertiary); }
+.rowTrail { flex: none; font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm); color: var(--hi-color-text-tertiary); }
 .enter { flex: none; color: var(--hi-color-text-tertiary); }
 .noResult { padding: var(--hi-space-32) var(--hi-space-24); text-align: center; }
 .noResultTitle { font-weight: 600; color: var(--hi-color-text); }
-.noResultHint { margin-top: var(--hi-space-4); font-size: var(--hi-font-size-sm); color: var(--hi-color-text-tertiary); }
+.noResultHint { margin-top: var(--hi-space-4); font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm); color: var(--hi-color-text-tertiary); }
 .foot { display: flex; align-items: center; gap: var(--hi-space-16); height: 40px; padding: 0 var(--hi-space-16); background: var(--hi-color-fill-1);
-  border-top: 1px solid var(--hi-color-split); font-size: var(--hi-font-size-sm); color: var(--hi-color-text-tertiary); }
+  border-top: 1px solid var(--hi-color-split); font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm); color: var(--hi-color-text-tertiary); }
 .footRight { margin-left: auto; }

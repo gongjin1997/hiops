@@ -1,11 +1,10 @@
 /* 环境切换器与环境面板（DESIGN.md 3.2、5.20） */
 .switch { display: inline-flex; align-items: center; gap: var(--hi-space-8); height: var(--hi-size-control); max-width: 280px; flex: none;
-  padding: 0 var(--hi-space-8) 0 var(--hi-space-4); border: 1px solid var(--hi-color-border-strong); border-radius: var(--hi-radius);
+  padding: 0 var(--hi-space-8) 0 11px; border: 1px solid var(--hi-color-border-strong); border-radius: var(--hi-radius);
   background: var(--hi-color-bg-container); color: var(--hi-color-text); cursor: pointer; font: inherit;
   transition: border-color var(--hi-motion-fast), box-shadow var(--hi-motion-fast); }
 .switch:hover { border-color: var(--hi-color-border-hover); }
 .isOpen { border-color: var(--hi-color-text); box-shadow: var(--hi-shadow-focus); }
-.global { padding-left: var(--hi-space-8); }
 .globe { color: var(--hi-color-text-secondary); flex: none; }
 .switchName { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chev { flex: none; color: var(--hi-color-text-tertiary); }
@@ -20,7 +19,7 @@
 .role { flex: none; font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm); font-weight: 400; color: var(--hi-color-text-tertiary); }
 .tick { flex: none; color: var(--hi-color-primary); }
 .empty { padding: var(--hi-space-16) var(--hi-space-12); color: var(--hi-color-text-tertiary); text-align: center; }
-.only { display: flex; align-items: center; gap: var(--hi-space-8); padding: var(--hi-space-8) var(--hi-space-12) var(--hi-space-12); font-size: var(--hi-font-size-sm); color: var(--hi-color-text-tertiary); }
+.only { display: flex; align-items: center; gap: var(--hi-space-8); padding: var(--hi-space-8) var(--hi-space-12) var(--hi-space-12); font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm); color: var(--hi-color-text-tertiary); }
 .foot { display: flex; align-items: center; gap: var(--hi-space-12); min-height: 40px; padding: 0 var(--hi-space-12); border-top: 1px solid var(--hi-color-border);
   font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm); color: var(--hi-color-text-tertiary); }
 .footText { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

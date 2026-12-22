@@ -1,7 +1,9 @@
 /* 运维作业分组样式：仅用设计令牌（DESIGN.md 4.8）。 */
 .strong { font-weight: 600; }
-.muted { color: var(--hi-color-text-tertiary); font-size: var(--hi-font-size-sm); }
+.muted { color: var(--hi-color-text-tertiary); font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm); }
+/* 说明文字里的链接按钮：跟说明同字号 */
+.inlineLink.inlineLink { height: auto; font-size: inherit; line-height: inherit; }
 .selectShort { width: 9rem; }
-.mono { font-family: var(--hi-font-family-code); font-size: var(--hi-font-size-sm); }
+.mono { font-family: var(--hi-font-family-code); font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm); }
 
-.accountError { font-size: var(--hi-font-size-sm); color: var(--hi-color-error); }
+.accountError { font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm); color: var(--hi-color-error); }

@@ -11,6 +11,8 @@
 
 .notice { flex: none; padding: 0 var(--hi-space-24) var(--hi-space-16); }
 .inset > .notice { padding: 0 var(--hi-space-12) var(--hi-space-12); }
+/* 页面传进来的提示组件没有内容时不占位，否则工具栏和表头之间空出 16 */
+.notice:empty { display: none; }
 
 .foot { flex: none; min-height: 56px; padding: var(--hi-space-12) var(--hi-space-24); border-top: 1px solid var(--hi-color-border); }
 .inset > .foot { min-height: 48px; padding: var(--hi-space-8) var(--hi-space-12); }
@@ -34,13 +36,18 @@
 /* 名称列：正文色、600，平时不带下划线，悬停时出现下划线 */
 .name { color: var(--hi-color-text); font-weight: 600; }
 .name:hover { text-decoration: underline; text-decoration-color: var(--hi-color-link-underline); text-underline-offset: 3px; }
-.nameButton.nameButton { height: auto; padding: 0; border: 0; gap: var(--hi-space-4); color: var(--hi-color-text); font-weight: 600; line-height: var(--hi-line-height); text-align: left; white-space: normal; vertical-align: top; }
+.nameButton.nameButton { height: auto; padding: 0; border: 0; gap: var(--hi-space-4); color: var(--hi-color-text); font-weight: 600; line-height: var(--hi-line-height); text-align: left; text-decoration: none; white-space: inherit; max-width: 100%; vertical-align: top; }
+/* 跟着单元格单行显示，放不下时按钮里的文字自己出省略号（单元格的省略号管不到按钮里面） */
+.nameButton.nameButton > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .nameButton.nameButton:hover { color: var(--hi-color-text); text-decoration: underline; text-decoration-color: var(--hi-color-link-underline); text-underline-offset: 3px; }
 .nameButton[aria-pressed="true"] { color: var(--hi-color-primary); }
 /* 展开按钮高 24，上下各收 1 并去除基线空隙，与普通文本行共用 36 / 44 / 52 三档行高 */
 .expand { display: flex; align-items: center; justify-content: center; margin-block: -1px; }
 /* 行内操作：小号链接按钮自带左右 7 的内边距，第一个按钮的文字与列头对齐；按钮高 24，上下各收 1 保持行高不变 */
 .actions { margin-block: -1px; margin-inline-start: -7px; white-space: nowrap; }
+/* 一屏几十个行内操作：平时次要色、不带下划线，悬停时变正文色并出现下划线（5.6）。选择器加权，压过 overrides.css 第 2 条 */
+.action.action.action:not(:disabled) { color: var(--hi-color-text-secondary); text-decoration-color: transparent; }
+.action.action.action:not(:disabled):hover { color: var(--hi-color-text); text-decoration-color: currentColor; }
 .disabledWrap { display: inline-flex; cursor: not-allowed; }
 /* “更多”菜单里不可用的项：名称下面一行写原因 */
 .moreItem { max-width: 240px; white-space: normal; }
@@ -57,5 +64,5 @@
 .columnDragging { opacity: 0.5; }
 .columnGrip { display: inline-flex; color: var(--hi-color-text-tertiary); }
 .columnGripOff { display: inline-flex; visibility: hidden; }
-.columnFixed.columnFixed { margin-left: auto; font-size: var(--hi-font-size-sm); }
+.columnFixed.columnFixed { margin-left: auto; font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm); }
 .columnHint.columnHint { padding-top: var(--hi-space-8); border-top: 1px solid var(--hi-color-split); font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm); }

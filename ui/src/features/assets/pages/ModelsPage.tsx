@@ -90,7 +90,7 @@ function Models({ env, appId, subject, canWrite }: { env: string; appId: string;
           onRefresh: compact ? undefined : refresh,
           refreshing: query.isFetching,
           actions: canWrite && !query.error && <Button type="primary" disabled={blocked}
-            icon={<Plus size={15} aria-hidden />} onClick={() => setOperation({ kind: "create" })}>{M.add}</Button>,
+            icon={<Plus size={16} aria-hidden />} onClick={() => setOperation({ kind: "create" })}>{M.add}</Button>,
         }}
         notice={invalid && <Notice type="error">{L.invalid}</Notice>}
       />

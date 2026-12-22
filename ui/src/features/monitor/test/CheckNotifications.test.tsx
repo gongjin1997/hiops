@@ -36,7 +36,7 @@ function mount(respond: (url: string, init: RequestInit) => Response | Promise<R
 }
 
 async function open() {
-  fireEvent.click(await screen.findByText("更多"));
+  fireEvent.click(await screen.findByRole("button", { name: "更多" }));
   fireEvent.click(await screen.findByText("通知设置"));
   return within(await screen.findByRole("dialog"));
 }
@@ -61,7 +61,7 @@ it("停用、不支持的方式和不可用候选都不显示，候选失败可�
   fireEvent.click(screen.getByRole("button", { name: /刷新/ }));
   await waitFor(() => expect(calls).toBe(3));
   await waitFor(() => expect(screen.queryByText(/没有权限查看/)).toBeNull());
-  fireEvent.click(screen.getByText("更多"));
+  fireEvent.click(screen.getByRole("button", { name: "更多" }));
   await screen.findByText("编辑");
   expect(screen.queryByText("通知设置")).toBeNull();
   expect(requests.mock.calls.filter(([url]) => url === options)).toHaveLength(3);

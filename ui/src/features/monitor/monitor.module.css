@@ -1,13 +1,13 @@
 /* 监控告警分组样式：仅用令牌（DESIGN.md 4.8）。 */
 .strong { font-weight: 600; }
 
-/* 统计卡比例让第五张三项汇总卡在 1280 宽单行显示，不折行撑高。 */
-.stats { display: grid; grid-template-columns: 1fr 1.1fr 1fr 1.15fr 1.6fr 1fr; gap: var(--hi-space-16); flex: none; }
-.bars { position: relative; height: 9rem; }
+/* 六张统计卡一行，等宽；补充行都只有一行（StatTile），卡片等高。 */
+.stats { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: var(--hi-space-16); flex: none; }
+/* 两列的图同高（144），下面两张卡片的上沿才对得齐 */
+.bars { position: relative; height: calc(var(--hi-size-control) * 4.5); }
 .plot { width: 100%; height: 100%; }
-.hoursSelect { width: 7.5rem; }
 .chartBody > div { min-height: 0; }
-.tableBody { max-height: 9rem; overflow: auto; }
+.tableBody { max-height: calc(var(--hi-size-control) * 4.5); overflow: auto; }
 .tableBody th { position: sticky; top: 0; background: var(--hi-color-bg-container); }
 @media (max-width: 74rem) {
   .stats { grid-template-columns: repeat(3, minmax(0, 1fr)); }

@@ -273,5 +273,7 @@ export const showcase = {
   chartEnvs: ["华东生产", "华东预发布", "研发联调"] as [string, string, string],
   sparkLabel: "近 14 天在线节点数走势",
   sqlSample: "-- 初始化订单表\nCREATE TABLE IF NOT EXISTS orders (\n  id bigint PRIMARY KEY,\n  status text NOT NULL DEFAULT 'new'\n);",
+  logAnsiTitle: "终端颜色（xterm-256color）",
+  logAnsiSample: "\u001b[1m$ ./deploy.sh --color\u001b[0m\n\u001b[32m[OK]\u001b[0m 校验制品摘要\n\u001b[33m[WARN]\u001b[0m 磁盘剩余 \u001b[1;33m12%\u001b[0m\n\u001b[38;5;39m>>\u001b[0m 上传 \u001b[38;5;208morder-service\u001b[0m \u001b[2m3.2.0.12\u001b[0m\n\u001b[41;97m 失败 \u001b[0m \u001b[4mconnection refused\u001b[0m\n\u001b[38;2;255;255;0m亮黄在浅底上也看得清\u001b[0m",
   logSample: "==> 开始执行 start-service.sh（超时 1500 秒）\n[10:21:03] 停止旧进程 order-service\n[10:21:05] WARN 端口 8080 仍在 TIME_WAIT\n[10:21:09] 启动 order-service 3.2.0.12\n[10:21:15] ERROR 健康检查失败：connection refused\n[10:21:15] 退出码 1",
 };

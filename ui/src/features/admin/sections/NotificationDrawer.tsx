@@ -216,7 +216,7 @@ export function NotificationDrawer({ original, list, model, onClose, onSaved }: 
       dirty={dirty} submitting={busy} error={error} onClose={() => { if (!lock.current) onClose(); }}
       submitText={conflict === "failed" ? N.retry : conflict ? N.compare : disabling ? msg.common.disable : C.save}
       readOnly={unavailable || conflict === "removed"} danger={!!disabling} onSubmit={() => form.submit()}>
-      <Form form={form} layout="vertical" className={s.formNarrow} initialValues={initial}
+      <Form form={form} layout="vertical" initialValues={initial}
         disabled={busy || unavailable} autoComplete="off" scrollToFirstError={{ focus: true }} onFinish={submit}
         onFieldsChange={(_, all) => setInvalid(all.filter(f => f.errors?.length).map(f => String(f.name[0])))}
         onValuesChange={(values) => {

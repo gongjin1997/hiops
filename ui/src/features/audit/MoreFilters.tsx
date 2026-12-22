@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Badge, Button, Form, Input, Popover, Select } from "antd";
-import { Filter } from "lucide-react";
+import { ListFilter } from "lucide-react";
 import { msg } from "@/i18n";
 import { statusOptions } from "@/lib/status";
 import L from "./messages.json";
@@ -27,6 +27,6 @@ export function MoreFilters({ values, change }: { values: Filters; change: (next
       </Form.Item>)}
       <Button htmlType="submit" type="primary">{L.apply}</Button>
     </Form>}>
-    <Badge count={count}><IconButton label={L.filters} icon={<Filter size={16} aria-hidden />} active={!!count} /></Badge>
+    <Badge count={count}><IconButton label={L.filters} icon={<ListFilter size={16} aria-hidden />} active={!!count} /></Badge>
   </Popover>;
 }

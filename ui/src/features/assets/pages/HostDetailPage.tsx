@@ -292,7 +292,7 @@ function ServicesTab({ env, host }: { env: string; host: Host }) {
       render: (_, r) => <span title={`${r.application} ${r.version}`}><span className={s.strong}>{r.application}</span> <Hint><Mono>{r.version}</Mono></Hint></span>,
     },
     { key: "target", title: SV.cols.target, width: 104, render: (_, r) => r.environment || msg.common.empty },
-    { key: "fmt", title: SV.cols.format, width: 88, render: (_, r) => <Tag variant="outlined">{r.packageFormat}</Tag> },
+    { key: "fmt", title: SV.cols.format, width: 88, render: (_, r) => <Tag>{r.packageFormat}</Tag> },
     {
       key: "last",
       title: SV.cols.last,
@@ -388,7 +388,7 @@ function RunsTab({ env, host }: { env: string; host: Host }) {
   const perms = usePermissions(env);
   const runs = useExecutionsFor(env, host.hostName, perms.has("ops.record:read"));
   const cols: Column<ExecutionRecord>[] = [
-    { key: "type", title: R.cols.type, width: 112, render: (_, r) => <Tag variant="outlined">{r.typeLabel || labelOf(msg.ops.execType, r.type, "ops.execType")}</Tag> },
+    { key: "type", title: R.cols.type, width: 112, render: (_, r) => <Tag>{r.typeLabel || labelOf(msg.ops.execType, r.type, "ops.execType")}</Tag> },
     { key: "name", title: R.cols.name, render: (_, r) => <span className={s.strong}>{r.name}</span> },
     { key: "status", title: R.cols.status, width: 112, render: (_, r) => <Status domain="execution" value={r.status} /> },
     { key: "actor", title: R.cols.actor, width: 120, render: (_, r) => formatActorName(r.actor) || msg.common.empty },

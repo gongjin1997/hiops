@@ -89,7 +89,7 @@ const focus = (id: string) => waitFor(() => {
 });
 async function action(label: string) {
   const row = within((await screen.findByText(host.hostName)).closest("tr")!);
-  fireEvent.click(row.getByText(msg.common.more));
+  fireEvent.click(row.getByRole("button", { name: msg.common.more }));
   const menu = within(await screen.findByRole("menu"));
   fireEvent.click(menu.getByText(label));
   await screen.findByRole("dialog");

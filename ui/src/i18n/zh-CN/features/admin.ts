@@ -140,7 +140,6 @@ export const admin = {
     updated: "环境信息已更新",
     navLabel: "环境配置分区",
     groups: {
-      member: "成员",
       release: "发布",
       resource: "资源",
     },

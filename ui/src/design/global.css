@@ -1,6 +1,8 @@
 /* 全局样式：字体、重置、链接、焦点（DESIGN.md 4.2、4.3）。颜色和尺寸只引用 --hi-* 令牌（tokens.ts 在渲染前写入 :root）。 */
 
 /* Inter 与 JetBrains Mono 只含拉丁字符；unicode-range 去掉 U+2010–2027，中文的引号、破折号、省略号交给中文字体，显示为全角。 */
+/* 相对 Inter 4.001 原版只改了一处：等宽数字（tnum）不再替换连字符。原版把“-”也拉到一个数字宽，日期写成“2026 - 12 - 22”的样子。
+   换新版字体时要重做：用 fontTools 从 GSUB 的 tnum 查找表里去掉 hyphen、hyphen.case。许可见 fonts/LICENSE-Inter.txt（没有保留字体名）。 */
 @font-face {
   font-family: "Inter";
   font-style: normal;
@@ -72,6 +74,8 @@ a.hi-link:hover, .hi-prose a:hover { text-decoration-color: currentColor; }
 .hi-num { font-variant-numeric: tabular-nums; }
 .hi-muted { color: var(--hi-color-text-secondary); }
 .hi-hint { color: var(--hi-color-text-tertiary); font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm); }
+/* 字重只有 400 和 600（4.2）：浏览器给 b、strong 的是 700 */
+b, strong { font-weight: 600; }
 .hi-strong { font-weight: 600; }
 /* 布局工具类（DESIGN.md 3.4）：只有这几个；能用 Panel 的填充和内边距、PaneSection 时不用它们 */
 .hi-fill { flex: 1 1 0; min-height: 0; }

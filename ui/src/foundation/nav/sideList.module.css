@@ -19,7 +19,7 @@
 .label, .hint { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .on .label { font-weight: 600; }
 .hint { font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm); color: var(--hi-color-text-tertiary); }
-.count { flex: none; font-size: var(--hi-font-size-sm); color: var(--hi-color-text-tertiary); }
+.count { flex: none; font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm); color: var(--hi-color-text-tertiary); }
 
 /* 有“更多”菜单的项：悬停、聚焦或选中时，计数的位置换成“更多”按钮 */
 .more {

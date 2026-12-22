@@ -1,8 +1,8 @@
 // 配置中心（docs/design/页面设计.md 7.10、F14、R1）：按标签分组的键值配置。
-// 左栏标签列表；右栏是所选标签的键值表格（键等宽、值、敏感开关只写不读、说明），新建与编辑统一走配置项独立表单页，
-// 支持“批量粘贴”（每行 键=值 解析进表格，保存前以 DiffViewer 脱敏展示差异并校验漂移与敏感替换确认），不提供整段代码编辑（D26）。
+// 左栏标签列表；右栏是所选标签的键值表格（键等宽、值、敏感值只写不读、说明），新建和编辑是盖在列表上的对话框
+// （config/items/new、config/items/{id}/edit，DESIGN.md 5.14）；支持“批量粘贴”（每行 键=值 解析进表格，保存前以 DiffViewer 脱敏展示差异并校验漂移与敏感替换确认），不提供整段代码编辑（D26）。
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useNavigate } from "react-router";
+import { useLocation } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { App, Button, Form, Input, Select, Flex, Tag } from "antd";
 import { ClipboardPaste, Plus } from "lucide-react";
@@ -29,7 +29,7 @@ import F from "../catalogMessages.json";
 import M from "../itemFormMessages.json";
 import { compact, parseKeyValueLines, useDeleteConfirm, useEnvAccess, type ParsedKV } from "../util";
 import s from "../config.module.css";
-import { ConfirmProvider, DataTable, ErrorState, ForbiddenState, PageLoading, FormModal, Mono, NameLink, Notice, Person, RowActions, SideList, SplitPanel, Time, TIME_WIDTH, useConfirm, type Column } from "@/foundation";
+import { ConfirmProvider, DataTable, ErrorState, ForbiddenState, PageLoading, FormModal, Mono, NameLink, Notice, Person, RowActions, SideList, SplitPanel, Time, TIME_WIDTH, useConfirm, useOpenOverlay, type Column } from "@/foundation";
 
 const T = msg.config;
 const ALL_LABEL = "__all__";
@@ -48,7 +48,8 @@ export function ConfigCenterPage() {
 }
 
 function ConfigCenterContent({ env, canWrite }: { env: string; canWrite: boolean }) {
-  const navigate = useNavigate();
+  const location = useLocation();
+  const open = useOpenOverlay();
   const list = useListState({ filterKeys: ["label"] });
   const labels = useConfigLabels(env);
   const items = useConfigItems(env);
@@ -102,8 +103,9 @@ function ConfigCenterContent({ env, canWrite }: { env: string; canWrite: boolean
   });
   const activeLabelObj = labelList.find((l) => l.id === selectedLabel);
   const targetLabelId = selectedLabel !== ALL_LABEL && selectedLabel !== DEFAULT_LABEL ? selectedLabel : "";
-  const openCreateItem = () =>
-    navigate(envHref(env, targetLabelId ? `config/items/new?label=${encodeURIComponent(targetLabelId)}` : "config/items/new"));
+  // 对话框盖在列表上；新建带上列表的查询参数，所选标签就是新配置项的标签
+  const createItem = () => open({ pathname: envHref(env, "config/items/new"), search: location.search });
+  const editItem = (r: ConfigItem) => open(envHref(env, `config/items/${encodeURIComponent(r.id)}/edit`));
 
   const columns = compact<Column<ConfigItem>>([
     {
@@ -125,15 +127,15 @@ function ConfigCenterContent({ env, canWrite }: { env: string; canWrite: boolean
       render: (_, r) => labelName(r.labelId),
     },
     {
+      // 值列不定宽，吃掉剩下的宽度；放不下的省略，悬停看全文（DESIGN.md 5.6）
       key: "value",
       title: T.items.cols.value,
-      width: 240,
       render: (_, r) => {
         if (!r.sensitive) {
-          return <span className={s.preview} title={r.value}><Mono>{r.value || msg.common.empty}</Mono></span>;
+          return <span title={r.value}><Mono>{r.value || msg.common.empty}</Mono></span>;
         }
         return (
-          <Flex align="center" gap={8} className={s.cellInline}>
+          <Flex align="center" gap={8}>
             <Tag>{T.items.encrypted}</Tag>
             <span className={s.muted}>{r.hasValue ? T.items.secretMask : T.items.noValue}</span>
           </Flex>
@@ -143,16 +145,16 @@ function ConfigCenterContent({ env, canWrite }: { env: string; canWrite: boolean
     { key: "description", title: T.groups.cols.description, width: 160, defaultHidden: true, render: (_, r) => r.description || msg.common.empty },
     { key: "updatedBy", title: T.items.cols.updatedBy, width: 116, defaultHidden: true, render: (_, r) => <Person name={formatActorName(r.updatedBy)} /> },
     { key: "updatedAt", title: T.items.cols.updatedAt, width: TIME_WIDTH, defaultHidden: true, render: (_, r) => <Time value={r.updatedAt} /> },
-    {
+    // 修订历史在详情里（键就是详情链接）；没有写权限时整列不显示（DESIGN.md 5.6）
+    canWrite && {
       key: "ops",
       title: T.items.cols.actions,
-      width: canWrite ? 184 : 88,
+      width: 120,
       render: (_, r) => (
         <RowActions
-          actions={compact([
-            { key: "history", label: T.itemDetail.revisions, onClick: () => navigate(envHref(env, `config/items/${encodeURIComponent(r.id)}`)) },
-            canWrite && { key: "edit", label: T.common.edit, onClick: () => navigate(envHref(env, `config/items/${encodeURIComponent(r.id)}/edit`)) },
-            canWrite && {
+          actions={[
+            { key: "edit", label: T.common.edit, onClick: () => editItem(r) },
+            {
               key: "delete",
               label: T.common.delete,
               danger: true,
@@ -164,7 +166,7 @@ function ConfigCenterContent({ env, canWrite }: { env: string; canWrite: boolean
                 onOk: () => removeItem.mutateAsync(r.id),
               }),
             },
-          ])}
+          ]}
         />
       ),
     },
@@ -226,7 +228,7 @@ function ConfigCenterContent({ env, canWrite }: { env: string; canWrite: boolean
           empty={{
             title: T.items.emptyTitle,
             description: T.items.emptyDesc,
-            action: canWrite ? <Button type="primary" onClick={openCreateItem}>{T.items.create}</Button> : undefined,
+            action: canWrite ? <Button type="primary" onClick={createItem}>{T.items.create}</Button> : undefined,
           }}
           noMatch={list.filtered && { title: T.items.noMatch, onClear: list.reset }}
           ariaLabel={msg.shell.nav["config.items"]}
@@ -242,7 +244,7 @@ function ConfigCenterContent({ env, canWrite }: { env: string; canWrite: boolean
                 <Button icon={<ClipboardPaste size={16} aria-hidden />} onClick={() => paste.show(true)}>
                   {T.paste.action}
                 </Button>
-                <Button type="primary" icon={<Plus size={16} aria-hidden />} onClick={openCreateItem}>
+                <Button type="primary" icon={<Plus size={16} aria-hidden />} onClick={createItem}>
                   {T.items.create}
                 </Button>
               </Flex>

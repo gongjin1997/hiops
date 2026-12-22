@@ -102,6 +102,35 @@ it("详情标题写出绑定的应用", async () => {
   expect((await screen.findByTitle(F.application)).textContent).toBe("订单");
 });
 
+it("没选文件时打开左栏第一个文件，内容直接铺满右栏，不套第二层卡片", async () => {
+  const { router } = mount(() => Response.json({}, { status: 400 }));
+  await waitFor(() => expect(router.state.location.pathname).toBe("/console/env/main/config/files/f1"));
+  const content = await screen.findByLabelText("orders.yaml", { selector: "pre" });
+  expect(content.textContent).toBe("a: 1\n");
+  expect(content.parentElement!.className).toMatch(/paneFill/);
+  // 分栏卡片是唯一的卡片：右栏里没有再套一层 Panel，也没有“请选择左侧的文件”
+  expect(document.querySelectorAll(".ant-card")).toHaveLength(1);
+  expect(screen.queryByText(F.pick)).toBeNull();
+});
+
+it("标题行的修订下拉切换旧修订：只读提示、对比当前、选回此修订；回到当前后才能编辑", async () => {
+  const latest = { ...bound, version: 2, versionId: "r2", content: "a: 2\n" };
+  const { router } = mount(() => Response.json({}, { status: 400 }), "/console/env/main/config/files/f1", [latest, bound]);
+  expect((await screen.findByLabelText("orders.yaml", { selector: "pre" })).textContent).toBe("a: 2\n");
+  expect(screen.getByRole("button", { name: F.edit })).toBeTruthy();
+  fireEvent.mouseDown(screen.getByRole("combobox", { name: F.revisions }));
+  fireEvent.click(await screen.findByTitle(F.revision(1)));
+  await waitFor(() => expect(new URLSearchParams(router.state.location.search).get("rev")).toBe("1"));
+  expect((await screen.findByLabelText("orders.yaml", { selector: "pre" })).textContent).toBe("a: 1\n");
+  expect(screen.getByText(F.viewing(1))).toBeTruthy();
+  expect(screen.getByRole("button", { name: F.compare })).toBeTruthy();
+  expect(screen.getByRole("button", { name: F.restore })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: F.edit })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: F.backCurrent }));
+  await waitFor(() => expect(router.state.location.search).toBe(""));
+  expect(screen.getByRole("button", { name: F.edit })).toBeTruthy();
+});
+
 const fileUrl = "/console/env/main/config/files/f1";
 const v0 = { ...bound, versionId: "legacy-zero", version: 0, content: "legacy: true" };
 
@@ -117,12 +146,19 @@ it("指定 V0 展示原正文，选回以当前修订提交，保留历史编号
 
 it("省略 rev 显示当前内容，相同正文不可重复恢复，无变化不能提交", async () => {
   const { posts } = mount(() => Response.json({}), fileUrl, [bound, { ...v0, content: bound.content }]);
-  const restore = await screen.findByRole("button", { name: F.restore });
-  expect(restore.hasAttribute("disabled")).toBe(true);
+  const edit = await screen.findByRole("button", { name: F.edit });
   expect(screen.queryByText(F.viewing(0))).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: F.edit }));
+  expect(screen.queryByRole("button", { name: F.restore })).toBeNull();
+  // 切到内容相同的 V0：可以看，不能选回
+  fireEvent.mouseDown(screen.getByRole("combobox", { name: F.revisions }));
+  fireEvent.click(await screen.findByTitle(F.revision(0)));
+  await screen.findByText(F.viewing(0));
+  expect(screen.getByRole("button", { name: F.restore }).hasAttribute("disabled")).toBe(true);
+  expect(edit.isConnected).toBe(false);
+  fireEvent.click(screen.getByRole("button", { name: F.backCurrent }));
+  fireEvent.click(await screen.findByRole("button", { name: F.edit }));
   expect(screen.getByRole("button", { name: F.save }).hasAttribute("disabled")).toBe(true);
-  expect(screen.getByRole("button", { name: F.viewRevision }).hasAttribute("disabled")).toBe(true);
+  expect(screen.queryByRole("combobox", { name: F.revisions })).toBeNull();
   expect(posts).toHaveLength(0);
 });
 

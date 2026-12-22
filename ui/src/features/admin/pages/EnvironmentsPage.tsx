@@ -1,7 +1,7 @@
 // 环境管理列表（docs/design/页面设计.md 7.7，P1）：环境名称、类型、我的角色、参数来源、运行情况（P6-15）、说明、操作（编辑、成员、详情，更多：设为默认环境、删除）。
 // 删除（P6-15）是 L3：输入环境名称确认；后端只标记删除，安装时创建的环境不能删，还有执行没结束时返回 409，错误留在确认框里。
 import { useEffect, useMemo, useState } from "react";
-import { Link, useNavigate, useSearchParams } from "react-router";
+import { useNavigate, useSearchParams } from "react-router";
 import { Button, Flex, Tag } from "antd";
 import { Plus } from "lucide-react";
 import { msg } from "@/i18n";
@@ -16,7 +16,7 @@ import { adminApi, adminKeys, usePlatformBusinessMetrics, useSystemEnvironments,
 import { EnvEditDrawer } from "../sections/EnvEditDrawer";
 import { normalizeEnvRole } from "../util";
 import s from "../admin.module.css";
-import { DataTable, Hint, RowActions, StatusTag, useConfirm, type Column } from "@/foundation";
+import { type Column, DataTable, Hint, NameLink, RowActions, StatusTag, useConfirm } from "@/foundation";
 
 const E = msg.admin.env;
 const C = msg.admin.common;
@@ -98,9 +98,7 @@ export function EnvironmentsPage() {
       title: E.cols.name,
       render: (_, r) => (
         <div className={s.inlineRow}>
-          <Link to={`/console/admin/environments/${enc(r.id)}/basic`} className={s.strong}>
-            {r.name}
-          </Link>
+          <NameLink to={`/console/admin/environments/${enc(r.id)}/basic`}>{r.name}</NameLink>
           {r.selected && <Tag>{E.currentDefault}</Tag>}
         </div>
       ),
@@ -122,7 +120,7 @@ export function EnvironmentsPage() {
       key: "role",
       title: E.cols.myRole,
       width: 108,
-      render: (_, r) => (r.role ? <Tag variant="outlined">{labelOf(C.levels, normalizeEnvRole(r.role), "admin.envLevel")}</Tag> : msg.common.empty),
+      render: (_, r) => (r.role ? <Tag>{labelOf(C.levels, normalizeEnvRole(r.role), "admin.envLevel")}</Tag> : msg.common.empty),
     },
     {
       key: "params",
@@ -152,7 +150,6 @@ export function EnvironmentsPage() {
           actions={[
             canWrite && { key: "edit", label: C.edit, onClick: () => setDrawer({ open: true, editing: r }) },
             { key: "members", label: E.membersAction, onClick: () => navigate(`/console/admin/environments/${enc(r.id)}/members`) },
-            { key: "detail", label: C.detail, onClick: () => navigate(`/console/admin/environments/${enc(r.id)}/basic`) },
             !r.selected && r.role ? { key: "default", label: E.setDefault, onClick: () => setDefault.mutate(r) } : false,
             canWrite && {
               key: "delete", label: E.deleteAction, danger: true, onClick: () => askDelete(r),

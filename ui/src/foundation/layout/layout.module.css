@@ -20,8 +20,8 @@
 .flushContent { padding: 0; }
 .footer { flex: none; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--hi-space-8); min-height: 56px;
   padding: var(--hi-space-12) var(--hi-space-24); border-top: 1px solid var(--hi-color-border); }
-.footerStatus { margin-right: auto; font-size: var(--hi-font-size-sm); }
-.subtitle { font-weight: 400; font-size: var(--hi-font-size-sm); }
+.footerStatus { margin-right: auto; font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm); }
+.subtitle { font-weight: 400; font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm); }
 
 /* 二级页签：与卡片内容左右对齐（组件库 Tabs 的导航条外边距在 overrides.css 里统一） */
 .subTabs { flex: none; padding-inline: var(--hi-space-24); }
@@ -35,11 +35,17 @@
 
 /* 卡片内分栏：栏间是一条可拖动的竖线，每栏各自滚动 */
 .split { height: 100%; }
+/* 侧栏的内边距是 16（摘要、目录、列表都是），栏里的分节跟着收，不和上面的摘要错开 8 */
+.sidePane .paneSection { padding: var(--hi-space-16); }
 .pane { min-height: 0; overflow: auto; display: flex; flex-direction: column; }
 /* 栏里的一段内容（PaneSection）：高度随内容，后面的 bare 表格、编辑器填满余下高度 */
 .paneSection { flex: none; padding: var(--hi-space-20) var(--hi-space-24); display: flex; flex-direction: column; gap: var(--hi-space-16); }
 /* 栏里填满余下高度的一块（PaneFill）：接在 PaneSection 后面，左右下与它对齐，里面写了 fill 的编辑器、预览撑满 */
 .paneFill { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; padding: 0 var(--hi-space-24) var(--hi-space-24); }
+
+/* 执行详情的右栏（LogPane）：上面一段内容，下面的日志撑满余下高度，中间一条分隔线 */
+.logPane { height: 100%; min-height: 0; display: flex; flex-direction: column; }
+.logPane > :last-child:not(:first-child) { border-top: 1px solid var(--hi-color-border); }
 
 /* 窄于 992：并排的卡片改成上下排，内容区整体滚动 */
 @media (max-width: 991px) {

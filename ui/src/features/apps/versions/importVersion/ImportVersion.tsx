@@ -138,7 +138,7 @@ function ImportAction({ env, record, list, dirty, disabled, reload, actor, app }
   }
 
   return <Flex gap={8} wrap align="center">
-    <Button icon={<Upload size={15} />} disabled={disabled || dirty || !!list.error || list.isFetching}
+    <Button icon={<Upload size={16} />} disabled={disabled || dirty || !!list.error || list.isFetching}
       onClick={() => setOpen(true)}>{L.title}</Button>
     {dirty && <Hint>{L.dirty}</Hint>}
     {open && <FormModal open title={L.title} onClose={close} readOnly={locked} submitting={saving}

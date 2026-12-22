@@ -32,7 +32,7 @@ export default function ExecutionBars({ env, days, canRead, rates = false }: { r
         borderColor: t["color-border"], textStyle: { color: t["color-text"], fontSize: 12 } },
       xAxis: { type: "category", data: days.map((d) => d.day), axisLine: { lineStyle: { color: t["chart-axis"] } },
         axisTick: { show: false }, axisLabel: { ...axisLabel, formatter: (day: string) => day.slice(5) } },
-      yAxis: { type: "value", minInterval: 1, max: rates ? 100 : undefined, axisLabel: { ...axisLabel, formatter: rates ? "{value}%" : `{value} ${K.unitCount}` },
+      yAxis: { type: "value", splitNumber: 3, minInterval: 1, max: rates ? 100 : undefined, axisLabel: { ...axisLabel, formatter: rates ? "{value}%" : `{value} ${K.unitCount}` },
         splitLine: { lineStyle: { color: t["chart-grid"] } } },
       series: (rates ? [{ name: T.jobsPercent, data: jobRates(days) }] : [
         { name: K.chartTotal, data: days.map((d) => d.total) },

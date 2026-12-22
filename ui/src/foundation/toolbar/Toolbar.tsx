@@ -184,12 +184,13 @@ export function UpdatedAt({ at }: { at?: number }) {
   );
 }
 
-export function RefreshButton({ onRefresh, refreshing }: { onRefresh: () => void; refreshing?: boolean }) {
+export function RefreshButton({ onRefresh, refreshing, disabled }: { onRefresh: () => void; refreshing?: boolean; disabled?: boolean }) {
   return (
     <IconButton
       label={msg.common.refresh}
       icon={<RefreshCw size={16} aria-hidden className={refreshing ? "hi-spin" : undefined} />}
       onClick={onRefresh}
+      disabled={disabled}
     />
   );
 }

@@ -195,6 +195,7 @@ function CollectForm({ env, actor, prod, canRead }: {
               { label: T.range, value: rangeLabel },
               { label: C.result, value: T.result },
             ]} />
+            <span className={s.muted}>{T.intro}</span>
           </AsideSection>
           <AsideSection title={C.hosts}>
             <TargetHostList env={env} value={hosts} valueKey="hostName" />
@@ -202,59 +203,53 @@ function CollectForm({ env, actor, prod, canRead }: {
         </>
       }
     >
-      <Flex vertical gap={16}>
-        <Notice>{T.intro}</Notice>
-        <Field label={C.name} error={errors.name}>
-          <Input aria-label={C.name} disabled={disabled} value={name} status={errors.name ? "error" : undefined}
-            onChange={e => { setName(e.target.value); clear("name"); }} />
-        </Field>
-        <Field required label={C.hosts} error={errors.hosts}>
-          <HostPicker env={env} value={hosts} disabled={disabled} status={errors.hosts ? "error" : undefined}
-            onChange={v => { setHosts(v); clear("hosts"); }} valueKey="hostName" requireAgent />
-        </Field>
-        <Field required label={T.directory} error={directoryError}>
-          <Select ref={directoryInput} aria-label={T.directory} aria-invalid={!!directoryError} disabled={!canRead || disabled || directories.isFetching}
-            loading={directories.isFetching} status={directoryError ? "error" : undefined}
-            value={stale || errors.directory ? "invalid" : directory?.id ?? "workspace"}
-            labelRender={() => directoryLabel(directory)}
-            options={[{ value: "workspace", label: T.workspace },
-              ...choices.map(d => ({ value: d.id, label: directoryLabel(d) }))]}
-            onSelect={id => {
-              const next = choices.find(d => d.id === id);
-              if (!next && id !== "workspace") return;
-              if (directory?.id !== next?.id) setPath("");
-              setDirectory(next);
-              setErrors(old => ({ ...old, directory: undefined, path: undefined, form: undefined }));
-            }} />
-          {canRead && <span className={s.muted} role="status">
-            {directories.isError ? scopeFailure(directories.error) : available && !choices.length ? T.empty : null}
-            <Button type="link" disabled={disabled || directories.isFetching}
-              onClick={() => { clear("form"); void directories.refetch(); }}>{T.refresh}</Button>
-          </span>}
-        </Field>
-        <Field required label={pathLabel} error={errors.path}>
-          <Input ref={pathInput} aria-label={pathLabel} aria-invalid={!!errors.path} disabled={disabled} value={path} status={errors.path ? "error" : undefined}
-            onChange={e => { setPath(e.target.value); clear("path"); }}
-            placeholder={directory ? "app/error.log" : "/opt/hiops/files/app/error.log"} />
-          <span className={s.muted}>{directory ? T.relativeHelp : T.pathHelp}</span>
-        </Field>
-        <Row gutter={[24, 16]}>
-          <Col xs={24} lg={12}><Field required label={T.range}>
-            <Radio.Group aria-label={T.range} value={tail} disabled={!canRead || disabled}
-              onChange={e => { setTail(e.target.value); clear("tailBytes"); }}>
-              <Radio value={false}>{T.full}</Radio>
-              <Radio value={true} disabled={!available || directories.isFetching}>{T.tail}</Radio>
-            </Radio.Group>
-            {directory && !tail && <span className={s.muted}>{T.fullHelp}</span>}
-          </Field></Col>
-          <Col xs={24} lg={12}>{tail && <Field required label={T.tailLabel} error={errors.tailBytes}>
-            <Input ref={tailInput} aria-label={T.tailLabel} aria-invalid={!!errors.tailBytes} inputMode="numeric" disabled={disabled} value={bytes}
-              status={errors.tailBytes ? "error" : undefined} placeholder="1 – 1073741824"
-              onChange={e => { setBytes(e.target.value); clear("tailBytes"); }} />
-          </Field>}</Col>
-        </Row>
-        {tail && <span className={s.muted}>{T.tailHelp}</span>}
-      </Flex>
+      <Field label={C.name} error={errors.name}>
+        <Input aria-label={C.name} disabled={disabled} value={name} status={errors.name ? "error" : undefined}
+          onChange={e => { setName(e.target.value); clear("name"); }} />
+      </Field>
+      <Field required label={C.hosts} error={errors.hosts}>
+        <HostPicker env={env} value={hosts} disabled={disabled} status={errors.hosts ? "error" : undefined}
+          onChange={v => { setHosts(v); clear("hosts"); }} valueKey="hostName" requireAgent />
+      </Field>
+      <Field required label={T.directory} error={directoryError}>
+        <Select ref={directoryInput} aria-label={T.directory} aria-invalid={!!directoryError} disabled={!canRead || disabled || directories.isFetching}
+          loading={directories.isFetching} status={directoryError ? "error" : undefined}
+          value={stale || errors.directory ? "invalid" : directory?.id ?? "workspace"}
+          labelRender={() => directoryLabel(directory)}
+          options={[{ value: "workspace", label: T.workspace },
+            ...choices.map(d => ({ value: d.id, label: directoryLabel(d) }))]}
+          onSelect={id => {
+            const next = choices.find(d => d.id === id);
+            if (!next && id !== "workspace") return;
+            if (directory?.id !== next?.id) setPath("");
+            setDirectory(next);
+            setErrors(old => ({ ...old, directory: undefined, path: undefined, form: undefined }));
+          }} />
+        {canRead && <span className={s.muted} role="status">
+          {directories.isError ? scopeFailure(directories.error) : available && !choices.length ? T.empty : null}
+          <Button type="link" size="small" className={s.inlineLink} disabled={disabled || directories.isFetching}
+            onClick={() => { clear("form"); void directories.refetch(); }}>{T.refresh}</Button>
+        </span>}
+      </Field>
+      <Field required label={pathLabel} error={errors.path} help={directory ? T.relativeHelp : T.pathHelp}>
+        <Input ref={pathInput} aria-label={pathLabel} aria-invalid={!!errors.path} disabled={disabled} value={path} status={errors.path ? "error" : undefined}
+          onChange={e => { setPath(e.target.value); clear("path"); }}
+          placeholder={directory ? "app/error.log" : "/opt/hiops/files/app/error.log"} />
+      </Field>
+      <Row gutter={[24, 16]}>
+        <Col xs={24} lg={12}><Field required label={T.range} help={directory && !tail ? T.fullHelp : undefined}>
+          <Radio.Group aria-label={T.range} value={tail} disabled={!canRead || disabled}
+            onChange={e => { setTail(e.target.value); clear("tailBytes"); }}>
+            <Radio value={false}>{T.full}</Radio>
+            <Radio value={true} disabled={!available || directories.isFetching}>{T.tail}</Radio>
+          </Radio.Group>
+        </Field></Col>
+        <Col xs={24} lg={12}>{tail && <Field required label={T.tailLabel} error={errors.tailBytes} help={T.tailHelp}>
+          <Input ref={tailInput} aria-label={T.tailLabel} aria-invalid={!!errors.tailBytes} inputMode="numeric" disabled={disabled} value={bytes}
+            status={errors.tailBytes ? "error" : undefined} placeholder="1 – 1073741824"
+            onChange={e => { setBytes(e.target.value); clear("tailBytes"); }} />
+        </Field>}</Col>
+      </Row>
     </FormPage>
   );
 }

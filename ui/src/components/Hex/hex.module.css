@@ -3,7 +3,7 @@
 .cols2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--hi-space-24) 40px; align-items: start; }
 .groupHead { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--hi-space-8); margin-bottom: 6px; font-size: var(--hi-font-size-sm);
   line-height: var(--hi-line-height-sm); color: var(--hi-color-text-tertiary); white-space: nowrap; }
-.groupHead b { min-width: 0; overflow-wrap: anywhere; white-space: normal; font-size: var(--hi-font-size-label); font-weight: 600; color: var(--hi-color-text); }
+.groupHead b { min-width: 0; overflow-wrap: anywhere; white-space: normal; font-size: var(--hi-font-size-label); line-height: var(--hi-line-height-label); font-weight: 600; color: var(--hi-color-text); }
 .bad { color: var(--hi-color-error); font-weight: 600; }
 .warnText { color: var(--hi-color-warning); font-weight: 600; }
 .svg { display: block; overflow: visible; }
@@ -11,7 +11,8 @@
 .dim { opacity: 0.28; }
 .ring { animation: hi-hex-spin 1.2s linear infinite; transform-box: fill-box; transform-origin: center; }
 @keyframes hi-hex-spin { to { transform: rotate(360deg); } }
-.legend { display: flex; flex-wrap: wrap; align-items: center; gap: var(--hi-space-4); }
+/* 开关自带 8 的内边距，整行左移 8，首项的格子与卡片内容左对齐 */
+.legend { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--hi-space-4); margin-inline-start: calc(-1 * var(--hi-space-8)); }
 .li { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px 0 var(--hi-space-8); border: 0; border-radius: var(--hi-radius-sm);
   background: none; color: var(--hi-color-text-secondary); font: inherit; font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm);
   cursor: pointer; white-space: nowrap; }
@@ -23,7 +24,7 @@
 .tip { position: absolute; z-index: var(--hi-z-popup); width: 248px; padding: 12px 14px; border-radius: var(--hi-radius-lg); background: var(--hi-color-bg-container);
   border: 1px solid var(--hi-color-border); box-shadow: var(--hi-shadow-popup); pointer-events: none; }
 .tipHead { display: flex; align-items: center; gap: var(--hi-space-8); font-weight: 600; }
-.tipIp { margin-left: auto; font-weight: 400; color: var(--hi-color-text-tertiary); font-family: var(--hi-font-family-code); font-size: var(--hi-font-size-sm); }
+.tipIp { margin-left: auto; font-weight: 400; color: var(--hi-color-text-tertiary); font-family: var(--hi-font-family-code); font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm); }
 .tipRow { margin-top: 6px; }
 .tipWhy { margin-top: 2px; font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm); color: var(--hi-color-text); }
 .tipMeta { margin-top: 2px; font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm); color: var(--hi-color-text-tertiary); }
@@ -38,7 +39,7 @@
   align-items: center;
   gap: var(--hi-space-8);
   margin-bottom: var(--hi-space-12);
-  font-size: var(--hi-font-size-label);
+  font-size: var(--hi-font-size-label); line-height: var(--hi-line-height-label);
   color: var(--hi-color-text-secondary);
 }
 .tools button, .tools select {
@@ -59,8 +60,8 @@
   max-width: calc(100vw - 16px);
   overflow-wrap: anywhere;
 }
-.counts { margin-top: var(--hi-space-8); font-size: var(--hi-font-size-label); }
+.counts { margin-top: var(--hi-space-8); font-size: var(--hi-font-size-label); line-height: var(--hi-line-height-label); }
 .counts div { display: flex; gap: var(--hi-space-8); justify-content: space-between; }
 .counts dt { color: var(--hi-color-text-secondary); }
 .counts dd { font-variant-numeric: tabular-nums; white-space: nowrap; }
-.guide { margin-bottom: var(--hi-space-8); color: var(--hi-color-text-tertiary); font-size: var(--hi-font-size-sm); }
+.guide { margin-bottom: var(--hi-space-8); color: var(--hi-color-text-tertiary); font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm); }

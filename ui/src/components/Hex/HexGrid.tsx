@@ -14,7 +14,7 @@ type Kind = "ok" | "run" | "warn" | "err" | "idle" | "skip" | "c1" | "c2" | "c3"
 
 /** 各模式的状态（图例按这个顺序排）：[状态键, 画法, 状态点的类别] */
 const MODES: Record<HexMode, [string, Kind, Tone][]> = {
-  node: [["ok", "ok", "success"], ["warn", "warn", "warning"], ["err", "err", "error"], ["idle", "idle", "neutral"]],
+  node: [["ok", "ok", "success"], ["warn", "warn", "warning"], ["err", "err", "error"], ["idle", "idle", "neutral"], ["unknown", "skip", "neutral"]],
   run: [["ok", "ok", "success"], ["run", "run", "processing"], ["err", "err", "error"], ["wait", "idle", "neutral"], ["skip", "skip", "neutral"]],
   check: [["ok", "ok", "success"], ["warn", "warn", "warning"], ["err", "err", "error"], ["idle", "idle", "neutral"]],
   version: [["v1", "c1", "neutral"], ["v2", "c2", "neutral"], ["v3", "c3", "neutral"], ["idle", "idle", "neutral"]],
@@ -109,11 +109,12 @@ export function hexStates(mode: HexMode) {
 }
 
 /** 图例：每个状态一个开关，带格子样例、名称和台数。关掉的状态在图里变淡（28%），不消失。 */
+/** 健康图例里的“未确认”只在有这种主机时出现，平时不占地方。 */
 /** states：只画这些状态的图例（页面用不到的状态不出现，比如选节点抽屉不推断“上一版本”）；不传时画该模式的全部状态 */
 export function HexLegend({ mode, counts, hidden, onToggle, labels, states }: { mode: HexMode; counts: Record<string, number>; hidden: string[]; onToggle: (state: string) => void; labels: Record<string, string>; states?: string[] }) {
   return (
     <div className={s.legend} role="group" aria-label={msg.common.legend}>
-      {MODES[mode].filter(([key]) => !states || states.includes(key)).map(([key, kind]) => {
+      {MODES[mode].filter(([key]) => states ? states.includes(key) : key !== "unknown" || !!counts[key]).map(([key, kind]) => {
         const off = hidden.includes(key);
         return (
           <button key={key} type="button" className={[s.li, off ? s.off : ""].join(" ")} aria-pressed={!off} onClick={() => onToggle(key)}>

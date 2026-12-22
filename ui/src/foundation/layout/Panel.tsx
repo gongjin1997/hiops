@@ -141,8 +141,6 @@ export function PanelColumn({ children, width, grow }: { children: ReactNode; wi
 export interface SplitPanelProps extends Omit<PanelProps, "padding" | "children"> {
   /** 侧栏内容：对象列表、目录树、步骤树 */
   side: ReactNode;
-  /** 侧栏初始宽度：narrow 280（默认）、wide 480；可以拖动调整 */
-  sideWidth?: "narrow" | "wide";
   /** 侧栏在左（默认）还是在右 */
   sidePosition?: "start" | "end";
   /** 手机上侧栏是筛选用的目录树这类（不是对象摘要）时写：侧栏默认收起成一行“{phoneSideLabel} ▾”，点开再看（3.6）。
@@ -156,7 +154,7 @@ function CollapsedSide({ label, end, children }: { label: string; end: boolean; 
   const [open, setOpen] = useState(false);
   const id = useId();
   return (
-    <div className={cx(s.stackSide, s.stackCollapsible, end && s.stackEnd)} data-split-pane="side">
+    <div className={cx(s.stackSide, s.sidePane, s.stackCollapsible, end && s.stackEnd)} data-split-pane="side">
       <button type="button" className={s.sideToggle} aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}>
         <span>{label}</span>
         {open ? <ChevronUp size={16} aria-hidden /> : <ChevronDown size={16} aria-hidden />}
@@ -167,14 +165,13 @@ function CollapsedSide({ label, end, children }: { label: string; end: boolean; 
 }
 
 /** 一张卡片里左右分栏（主从布局）：栏间是可拖动的分隔线，每栏各自滚动。 */
-export function SplitPanel({ side, sideWidth = "narrow", sidePosition = "start", phoneSideLabel, children, ...panel }: SplitPanelProps) {
+export function SplitPanel({ side, sidePosition = "start", phoneSideLabel, children, ...panel }: SplitPanelProps) {
   const phone = usePhone();
-  const size = sideWidth === "wide" ? 480 : 280;
   // 手机上放不下两栏（主栏至少 320）：改成上下排，侧栏在前、最高半屏，没有拖动线（3.6）
   if (phone) {
     const sideBox = phoneSideLabel
       ? <CollapsedSide key="side" label={phoneSideLabel} end={sidePosition === "end"}>{side}</CollapsedSide>
-      : <div key="side" className={cx(s.stackSide, sidePosition === "end" && s.stackEnd)} data-split-pane="side">{side}</div>;
+      : <div key="side" className={cx(s.stackSide, s.sidePane, sidePosition === "end" && s.stackEnd)} data-split-pane="side">{side}</div>;
     const mainBox = <div key="main" className={s.stackMain} data-split-pane="main">{children}</div>;
     return (
       <Panel {...panel} padding="none">
@@ -183,7 +180,7 @@ export function SplitPanel({ side, sideWidth = "narrow", sidePosition = "start",
     );
   }
   const sidePane = (
-    <Splitter.Panel key="side" defaultSize={size} min={200} max="60%" className={s.pane}>
+    <Splitter.Panel key="side" defaultSize={280} min={200} max="60%" className={cx(s.pane, s.sidePane)}>
       {side}
     </Splitter.Panel>
   );
@@ -234,6 +231,14 @@ export function PaneSection({ children }: { children: ReactNode }) {
  */
 export function PaneFill({ children }: { children: ReactNode }) {
   return <div className={s.paneFill}>{children}</div>;
+}
+
+/**
+ * 执行详情的右栏（P7）：上面一段（PaneSection：进度、所选目标的信息、提示），下面的日志撑满余下的高度，
+ * 中间一条分隔线。放在 padding="none" 的 Panel 里；日志自带工具条和内边距，左右贴边（DESIGN.md 3.4、6）。
+ */
+export function LogPane({ children }: { children: ReactNode }) {
+  return <div className={s.logPane}>{children}</div>;
 }
 
 /**

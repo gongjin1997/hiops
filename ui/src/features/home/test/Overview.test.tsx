@@ -194,16 +194,10 @@ it.each([
     expect(screen.getByText("2026-12-15 16:24:11")).toBeTruthy();
 
     const cols = Array.from(container.querySelectorAll(".ant-table-body colgroup col")).map((c) => (c as HTMLElement).style.width);
-    expect(cols).toHaveLength(5);
-    expect(cols[4]).toBe("200px"); // TIME_WIDTH (188) + bare 末列外边距补偿 (12)
-    expect(cols[1]).toBe("82px");
-    expect(cols[2]).toBe("112px");
-    expect(cols[3]).toBe("94px");
-    if (narrow) {
-      expect(cols[0]).toBe("140px"); // 128 + 首列外边距补偿 12，总宽 628 <= 635 无横滚
-    } else {
-      expect(cols[0]).toBe(""); // 1366/1920 宽栏由工程名称列弹性占满剩余宽度
-    }
+    // 末列 TIME_WIDTH (188) + bare 外边距补偿 (12)；首列在窄栏 210 + 12，总宽 628 <= 635 不横滚，宽栏弹性占满剩余宽度
+    // 窄栏收起“场景”，宽度让给工程名称
+    expect(cols).toEqual(narrow ? ["222px", "112px", "94px", "200px"] : ["", "82px", "112px", "94px", "200px"]);
+    expect(screen.queryByRole("columnheader", { name: "场景" }) === null).toBe(narrow);
     const bodyTable = container.querySelector(".ant-table-body table") as HTMLElement | null;
     expect(bodyTable?.style.width).toBe(narrow ? "628px" : "648px");
   } finally {
