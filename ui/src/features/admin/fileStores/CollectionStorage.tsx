@@ -2,14 +2,13 @@ import { useState } from "react";
 import { App, Button, Form, Select, Skeleton, Flex } from "antd";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { usePageCrumbs } from "@/lib/page/meta";
-import { msg } from "@/i18n";
 import { authKeys } from "@/lib/auth";
 import { newIdempotencyKey } from "@/lib/request/client";
 import { bindingKey, fileStores, problem, type Binding, type Candidate, type Selection } from "./api";
 import { useOperation } from "./useOperation";
 import L from "./messages.json";
 import s from "../admin.module.css";
-import { ConfirmProvider, FormActions, Notice, SectionTitle, useConfirm } from "@/foundation";
+import { ConfirmProvider, FormActions, Notice, RefreshButton, SectionTitle, useConfirm } from "@/foundation";
 
 export interface StorageAccess { actor: string; write: boolean }
 interface Props { env: string; name: string; access: StorageAccess; standalone?: boolean }
@@ -60,9 +59,9 @@ export function CollectionStorage({ env, name, access, standalone }: Props) {
     <div className={s.section}>
       {standalone && <StorageCrumbs name={name} />}
       <div className={s.formCard}>
-        <SectionTitle extra={<Button loading={query.isFetching} disabled={operation.busy} onClick={() => void refresh()}>
-          {issue ? L.reread : msg.admin.common.refresh}
-        </Button>}>{L.binding} · {name}</SectionTitle>
+        <SectionTitle extra={issue
+          ? <Button loading={query.isFetching} disabled={operation.busy} onClick={() => void refresh()}>{L.reread}</Button>
+          : <RefreshButton onRefresh={() => void refresh()} refreshing={query.isFetching} disabled={operation.busy} />}>{L.binding} · {name}</SectionTitle>
         <Notice type={binding && !binding.storeId ? "warning" : "info"}>{L.gate}{L.history}</Notice>
         {issue && <Notice type="error">{issue}</Notice>}
         {query.isLoading && <Skeleton active paragraph={{ rows: 2 }} />}

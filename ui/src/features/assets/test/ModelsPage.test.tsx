@@ -87,7 +87,7 @@ const submit = (method?: Method) => fireEvent.click(save(method));
 const closed = () => waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 async function open(method: Method) {
   if (method === "DELETE") {
-    fireEvent.click(await screen.findByText(msg.common.more));
+    fireEvent.click(await screen.findByRole("button", { name: msg.common.more }));
     fireEvent.click(await screen.findByText(M.remove));
   } else {
     const action = await screen.findByRole<HTMLButtonElement>("button", { name: method === "POST" ? M.add : M.edit });
@@ -107,7 +107,8 @@ it.each([{ permissions: [read] }, { permissions: [read, asset] }])(
   "没有模型写权限时不提供新增、编辑或删除 %#", async opts => {
     const { writes } = mount(opts);
     await screen.findByText("lab-demo");
-    for (const label of [M.add, M.edit, msg.common.more, M.remove]) expect(screen.queryByText(label)).toBeNull();
+    for (const label of [M.add, M.edit, M.remove]) expect(screen.queryByText(label)).toBeNull();
+    expect(screen.queryByRole("button", { name: msg.common.more })).toBeNull();
     expect(writes).toEqual([]);
   });
 
@@ -257,7 +258,7 @@ it.each([{ scope: 0 }, { scope: -0 }, { scope: "0" }, { appid: "cmdb_system" }, 
     const { writes } = mount({ rows: [{ ...row, ...properties }] });
     await screen.findByText(row.name);
     expect(screen.queryByText(M.edit)).toBeNull();
-    expect(screen.queryByText(msg.common.more)).toBeNull();
+    expect(screen.queryByRole("button", { name: msg.common.more })).toBeNull();
     expect(screen.getByText(L.protected)).toBeTruthy();
     expect(writes).toHaveLength(0);
   });
@@ -267,7 +268,7 @@ it.each([[null], [{ ...row, groupName: [] }], [{ ...row, description: {} }], [{ 
   const { writes } = mount({ rows });
   await screen.findByText(L.invalid);
   expect(screen.queryByText(M.edit)).toBeNull();
-  expect(screen.queryByText(msg.common.more)).toBeNull();
+  expect(screen.queryByRole("button", { name: msg.common.more })).toBeNull();
   expect(writes).toHaveLength(0);
 });
 

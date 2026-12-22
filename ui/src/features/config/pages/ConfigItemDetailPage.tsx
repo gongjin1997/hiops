@@ -98,7 +98,7 @@ function ConfigItemDetailContent({ id, env, canWrite }: { id: string; env: strin
         side={
           <ObjectSummary
             name={<Mono>{item.key}</Mono>}
-            meta={item.sensitive ? <Tag>{T.items.encrypted}</Tag> : <Tag variant="outlined">{T.items.plain}</Tag>}
+            meta={item.sensitive ? <Tag>{T.items.encrypted}</Tag> : <Tag>{T.items.plain}</Tag>}
             facts={[
               { label: D.facts.group, value: label },
               { label: D.facts.updatedBy, value: formatActorName(item.updatedBy) || msg.common.empty },

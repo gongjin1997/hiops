@@ -1,6 +1,6 @@
 /* 交付管理分组样式：仅用设计令牌（DESIGN.md 4.8）。 */
 .strong { font-weight: 600; }
-.muted { color: var(--hi-color-text-tertiary); font-size: var(--hi-font-size-sm); }
+.muted { color: var(--hi-color-text-tertiary); font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm); }
 .planFilter[aria-pressed="false"] { opacity: 0.5; }
 .tabTools { margin-bottom: var(--hi-space-12); }
 /* 读集群规格：名称、类型、命名空间排一行 */

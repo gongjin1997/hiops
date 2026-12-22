@@ -11,7 +11,7 @@ import { StoreEditor } from "./StoreEditor";
 import { useOperation } from "./useOperation";
 import L from "./messages.json";
 import s from "../admin.module.css";
-import { ConfirmProvider, DataTable, Hint, LOADED, Notice, RowActions, SectionTitle, StatusDot, useConfirm, type Column } from "@/foundation";
+import { type Column, ConfirmProvider, DataTable, Hint, LOADED, NameLink, Notice, RefreshButton, RowActions, SectionTitle, StatusDot, useConfirm } from "@/foundation";
 
 const C = msg.admin.common;
 type Panel = { row?: Store; view: boolean };
@@ -110,8 +110,7 @@ function Registry({ actor, write }: { actor: string; write: boolean }) {
 
   const columns: Column<Store>[] = [
     { key: "name", title: L.name, width: 136, render: (_, row) => <Flex align="center" gap={4} wrap={false}>
-      <Button type="link" size="small" className={s.channelName} title={row.name} disabled={blocked}
-        onClick={() => setPanel({ row, view: true })}><span>{row.name}</span></Button>
+      <NameLink onClick={() => { if (!operation.busy) setPanel({ row, view: true }); }}>{row.name}</NameLink>
       <Hint>{L.revision} {row.revision}</Hint>
     </Flex> },
     { key: "env", title: L.env, width: 112, render: (_, row) => envLabel(row.envId) },
@@ -137,15 +136,14 @@ function Registry({ actor, write }: { actor: string; write: boolean }) {
     <Flex vertical gap={12}>
       <SectionTitle extra={
         <Flex gap={8} wrap align="center">
-          <Button loading={query.isFetching} disabled={operation.busy} onClick={() => void refresh()}>
-            {issue ? L.reread : C.refresh}
-          </Button>
-          {write && rows && !!options.length && <Button type="primary" icon={<Plus size={15} aria-hidden />}
+          {issue
+            ? <Button loading={query.isFetching} disabled={operation.busy} onClick={() => void refresh()}>{L.reread}</Button>
+            : <RefreshButton onRefresh={() => void refresh()} refreshing={query.isFetching} disabled={operation.busy} />}
+          {write && rows && !!options.length && <Button type="primary" icon={<Plus size={16} aria-hidden />}
             disabled={blocked} onClick={() => setPanel({ view: false })}>{L.add}</Button>}
         </Flex>
       }>{L.registry}</SectionTitle>
-      <span>{L.intro}</span>
-      <Hint>{L.protected}</Hint>
+      <Hint>{L.intro} <span>{L.protected}</span></Hint>
       {write && !envs.isLoading && !options.length && <Notice type="warning">{envs.error ? L.envError : L.envEmpty}</Notice>}
       {issue && <Notice type="error">{issue}</Notice>}
       {query.isLoading && <Skeleton active paragraph={{ rows: 2 }} />}

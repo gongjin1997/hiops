@@ -1,37 +1,23 @@
-/* 主机选择（DESIGN.md 5.3）：字段里的已选标签 + “选择主机”；抽屉里的筛选、粘贴、表格。 */
-.field { display: flex; flex-wrap: wrap; align-items: center; gap: var(--hi-space-8); min-height: 32px; }
-.fieldError .chips { outline: 1px solid var(--hi-color-error); outline-offset: 2px; border-radius: var(--hi-radius); }
-.chips { display: inline-flex; flex-wrap: wrap; gap: var(--hi-space-4); }
-.chip { display: inline-flex; align-items: center; gap: var(--hi-space-4); height: 24px; padding: 0 4px 0 8px; border-radius: var(--hi-radius-sm);
-  background: var(--hi-color-fill-2); color: var(--hi-color-text); font-size: var(--hi-font-size-sm); }
-.chipName { font-weight: 600; }
-.chipX { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; padding: 0; border: 0; border-radius: var(--hi-radius-sm);
-  background: transparent; color: var(--hi-color-text-tertiary); cursor: pointer; }
-.chipX:hover { background: var(--hi-color-fill-3); color: var(--hi-color-text); }
-.more { display: inline-flex; align-items: center; height: 24px; padding: 0 8px; color: var(--hi-color-text-secondary); font-size: var(--hi-font-size-sm); }
-.actions { display: inline-flex; gap: var(--hi-space-12); }
+/* 主机选择（DESIGN.md 5.3）：字段里的已选标签和“选择主机”按钮；抽屉里的筛选、粘贴、表格。 */
+.field { min-height: 32px; }
 
 .drawerBody { display: flex; flex-direction: column; gap: var(--hi-space-12); height: 100%; min-height: 0; }
 .bar { display: flex; align-items: center; gap: var(--hi-space-8); flex-wrap: wrap; }
 .grow { flex: 1 1 auto; }
 .paste { display: flex; flex-direction: column; gap: var(--hi-space-8); padding: var(--hi-space-12); border-radius: var(--hi-radius); background: var(--hi-color-fill-1); }
 .pasteBar { display: flex; align-items: center; gap: var(--hi-space-12); }
-.pasteNote { color: var(--hi-color-text-secondary); font-size: var(--hi-font-size-sm); }
+.pasteNote { color: var(--hi-color-text-secondary); font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm); }
 .rowName { font-weight: 600; }
 .footCount { margin-right: auto; color: var(--hi-color-text-secondary); }
 
-/* 执行通道标签 */
-.tags { display: inline-flex; flex-wrap: wrap; gap: var(--hi-space-4); }
-/* 标签里的圆点不是组件库图标，组件库不给它留间距：这里补上，圆点和文字隔 4 */
-.dot { display: inline-block; width: 6px; height: 6px; margin-inline-end: var(--hi-space-4); border-radius: 50%; background: var(--hi-color-neutral-icon); }
-.on { background: var(--hi-color-success-icon); }
-.off { background: var(--hi-color-error); border-radius: 1px; }
+/* 执行通道：几条通道并排 */
+.tags { display: inline-flex; flex-wrap: wrap; gap: var(--hi-space-4) var(--hi-space-12); }
 .none { color: var(--hi-color-text-tertiary); }
 
 /* 摘要栏里的目标主机清单 */
 .targetList { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
-.targetRow { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: var(--hi-font-size-sm); }
+.targetRow { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm); }
 .targetName { font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .targetTags { margin-left: auto; flex: none; }
-.targetOk { font-size: var(--hi-font-size-sm); color: var(--hi-color-text-secondary); }
-.targetWarn { font-size: var(--hi-font-size-sm); color: var(--hi-color-warning); }
+.targetOk { font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm); color: var(--hi-color-text-secondary); }
+.targetWarn { font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm); color: var(--hi-color-warning); }

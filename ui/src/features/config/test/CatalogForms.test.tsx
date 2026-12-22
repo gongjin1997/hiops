@@ -282,7 +282,7 @@ it.each(["permission", "user"] as const)("编辑时 %s 变更，移除旧确认�
 it("基础数据每行的第一个操作都是编辑；能加下级的行接着是新增下级，最后一级接着是复制，删除在“更多”里", async () => {
   mount("master");
   const actions = (name: string) =>
-    within(screen.getByText(name).closest("tr")!).getAllByRole("button").map(b => b.textContent).filter(Boolean);
+    within(screen.getByText(name).closest("tr")!.lastElementChild as HTMLElement).getAllByRole("button").map(b => b.getAttribute("aria-label") ?? b.textContent);
   await screen.findByText(parent.sourceName);
   expect(actions(parent.sourceName)).toEqual(["编辑", "新增下级", "更多"]);
   expect(actions(node.sourceName)).toEqual(["编辑", "复制", "更多"]);

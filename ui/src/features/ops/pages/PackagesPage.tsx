@@ -72,7 +72,7 @@ function Warehouse({ env, canWrite }: { env: string; canWrite: boolean }) {
           onRefresh: () => void query.refetch(),
           refreshing: query.isFetching,
           actions: canWrite ? (
-            <Button type="primary" icon={<Upload size={15} />} onClick={() => { message.destroy("package-upload"); setUploadOpen(true); }}>
+            <Button type="primary" icon={<Upload size={16} />} onClick={() => { message.destroy("package-upload"); setUploadOpen(true); }}>
               {P.upload}
             </Button>
           ) : undefined,

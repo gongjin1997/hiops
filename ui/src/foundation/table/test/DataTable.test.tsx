@@ -208,3 +208,29 @@ it("variant=inset 空态表格采用紧凑 160px 最小高度，不随容器测�
   const emptyWrap = container.querySelector(`.${s.empty}`) as HTMLElement | null;
   expect(emptyWrap?.style.minHeight).toBe("160px");
 });
+
+it("只有标题、没有工具栏的卡片表格：行高和列设置在卡片头里，不单独占一行", () => {
+  const { container } = render(
+    <ConfigProvider theme={{ token: { motion: false } }}>
+      <DataTable<Host> id="t.head" panel={{ title: "版本分布" }} noFoot columns={COLUMNS} rowKey={(r) => r.id} data={HOSTS} query={LOADED} empty={{ title: "没有主机" }} />
+    </ConfigProvider>,
+  );
+  const head = container.querySelector<HTMLElement>(".ant-card-head")!;
+  expect(within(head).getAllByRole("button")).toHaveLength(2);
+  expect(container.querySelector(".ant-card-body")!.querySelectorAll("button")).toHaveLength(0);
+});
+
+it("游标翻页：左边写本页条数；只有一页时不摆翻页按钮", () => {
+  const table = (hasNext: boolean) => (
+    <ConfigProvider theme={{ token: { motion: false } }} button={{ autoInsertSpace: false }}>
+      <DataTable<Host> columns={COLUMNS} rowKey={(r) => r.id} data={HOSTS} query={LOADED} empty={{ title: "没有主机" }}
+        cursor={{ hasPrev: false, hasNext, onPrev: () => undefined, onNext: () => undefined }} />
+    </ConfigProvider>
+  );
+  const { rerender } = render(table(false));
+  expect(screen.getByText("本页 2 条")).toBeTruthy();
+  expect(screen.queryByText(msg.common.nextPage)).toBeNull();
+  rerender(table(true));
+  expect(screen.getByRole<HTMLButtonElement>("button", { name: msg.common.prevPage }).disabled).toBe(true);
+  expect(screen.getByRole<HTMLButtonElement>("button", { name: msg.common.nextPage }).disabled).toBe(false);
+});

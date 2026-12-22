@@ -264,8 +264,10 @@ export function EnvironmentDetailPage({ database, storage, directories, clusterP
           label={E.navLabel}
           active={sec}
           groups={[
-            { items: [{ key: "basic", label: E.sections.basic, to: `${base}/basic` }] },
-            { title: E.groups.member, items: [{ key: "members", label: E.sections.members, to: `${base}/members` }] },
+            { items: [
+              { key: "basic", label: E.sections.basic, to: `${base}/basic` },
+              { key: "members", label: E.sections.members, to: `${base}/members` },
+            ] },
             {
               title: E.groups.release,
               items: [

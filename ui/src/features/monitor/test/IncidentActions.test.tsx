@@ -238,7 +238,8 @@ it.each([nav("a", false), nav("b")])("只读或权限归属不符不出写入口
   await screen.findByText(event.name);
   expect(screen.queryByText(A.ack)).toBeNull();
   expect(screen.queryByText(A.close)).toBeNull();
-  expect(screen.getByText(msg.monitor.common.detail)).toBeTruthy();
+  expect(screen.getByRole("button", { name: event.name })).toBeTruthy();
+  expect(screen.queryByRole("columnheader", { name: "操作" })).toBeNull();
 });
 
 it.each([403, 404, 200])("拒绝、消失或错误回执 %i 均保稿停写", async status => {
@@ -286,7 +287,7 @@ it("抽屉按本次事件展示发生、接手和恢复，不重复补恢复记�
     { revision: 4, action: "ack", actor: "值班员", reason: "检查链路", at: event.lastSeen },
     { revision: 5, action: "resolve", actor: "worker", reason: "心跳恢复", at: resolved.sourceResolvedAt },
   ] }));
-  fireEvent.click(await screen.findByText(msg.monitor.common.detail));
+  fireEvent.click(await screen.findByRole("button", { name: event.name }));
   const drawer = within(await screen.findByRole("dialog"));
   expect(await drawer.findAllByText(T.start)).toHaveLength(2);
   expect(drawer.getByText(/接手处理.*检查链路/)).toBeTruthy();

@@ -102,7 +102,7 @@ function Components({ env }: { env: string }) {
           actions: <Flex gap={8} wrap align="center">
             {canWrite && <Button onClick={() => setImporting(true)}>{T.import}</Button>}
             <Button onClick={() => setExporting(true)}>{T.export}</Button>
-            {canWrite && <Button type="primary" icon={<Plus size={15} />} onClick={() => setEditor({})}>{C.add}</Button>}
+            {canWrite && <Button type="primary" icon={<Plus size={16} />} onClick={() => setEditor({})}>{C.add}</Button>}
           </Flex>,
         }}
       />

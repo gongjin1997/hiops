@@ -165,7 +165,7 @@ export function StacksPage() {
         onRefresh: () => void stacks.refetch(),
         refreshing: stacks.isFetching,
         actions: canExec ? (
-          <Button type="primary" icon={<Plus size={15} />} onClick={() => navigate(envHref(env, "apps/stacks/new"))}>
+          <Button type="primary" icon={<Plus size={16} />} onClick={() => navigate(envHref(env, "apps/stacks/new"))}>
             {S.create}
           </Button>
         ) : undefined,

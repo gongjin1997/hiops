@@ -293,8 +293,8 @@ function FileDetail({ env, file, targetName, appName, canWrite }: { env: string;
         >
           <Flex component="span" wrap align="center" gap={8}>
             {file.name}
-            <Tag variant="outlined">{targetName}</Tag>
-            {appName && <Tag variant="outlined" title={F.application}>{appName}</Tag>}
+            <Tag>{targetName}</Tag>
+            {appName && <Tag title={F.application}>{appName}</Tag>}
           </Flex>
         </SectionTitle>
         {versions.error && (

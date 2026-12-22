@@ -119,8 +119,12 @@ describe("DEF-FE-03：发布详情终态停 SSE、续读游标、节点标识与
 
     // LogViewer 在 Panel 内不带 bordered 类（去框套框 D39）
     expect(logRegion.parentElement?.className ?? "").not.toContain("bordered");
-    // 左侧分栏采用宽栏（480px）避免节点表横向溢出
-    expect((container.querySelector(".ant-splitter-panel") as HTMLElement | null)?.style.flexBasis).toBe("480px");
+    // 左栏 280：节点表只有节点名和状态两列，都是单行省略，不会横向溢出；日志工具条在 1280 宽下不折行
+    expect((container.querySelector(".ant-splitter-panel") as HTMLElement | null)?.style.flexBasis).toBe("280px");
+    expect([...container.querySelectorAll(".ant-table-thead th")].map((h) => h.textContent)).toEqual(["节点", "状态"]);
+    expect(container.querySelector("tbody td.ant-table-cell-ellipsis")).toBeTruthy();
+    const widths = [...container.querySelectorAll(".ant-table colgroup col")].map((c) => parseFloat((c as HTMLElement).style.width));
+    expect(widths.reduce((sum, w) => sum + w, 0)).toBeLessThanOrEqual(272);
 
     // 节点表格仅显示可读节点名，点节点按节点筛选事件；再点一次高亮的节点回到全部节点
     fireEvent.click(screen.getByRole("button", { name: "impl-ecs-02" }));

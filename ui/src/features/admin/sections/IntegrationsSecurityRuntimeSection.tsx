@@ -18,7 +18,7 @@ import {
 import { SchedulerStatus } from "../scheduler/SchedulerStatus";
 import { parseLineList, TIMEZONE_OPTIONS } from "../util";
 import s from "../admin.module.css";
-import { FormActions, Notice, SectionTitle } from "@/foundation";
+import { SettingsForm, FormActions, Notice, SectionTitle } from "@/foundation";
 
 const tzLabel = (tz: string) => (Object.hasOwn(msg.release.schedules.timezones, tz) ? msg.release.schedules.timezones[tz]! : tz);
 
@@ -99,7 +99,7 @@ export function IntegrationsSecuritySection() {
       )}
       <div className={s.formCard}>
         <SectionTitle>{I.security.outboundTitle}</SectionTitle>
-        <Form form={secForm} layout="vertical" disabled={!canWriteSec} onFinish={(v) => saveSec.mutate(v)}>
+        <SettingsForm form={secForm} disabled={!canWriteSec} onFinish={(v) => saveSec.mutate(v)}>
           {!!saveSec.error && <Notice type="error">{errorText(saveSec.error)}</Notice>}
           <Form.Item name="outboundStrict" label={I.security.outboundStrict} valuePropName="checked" extra={I.security.outboundStrictHelp}>
             <Switch />
@@ -120,7 +120,7 @@ export function IntegrationsSecuritySection() {
               </Button>
             </FormActions>
           )}
-        </Form>
+        </SettingsForm>
       </div>
 
       {canReadAuth && (
@@ -128,7 +128,7 @@ export function IntegrationsSecuritySection() {
           <div className={s.divider} />
           <div className={s.formCard}>
             <SectionTitle>{I.security.authTitle}</SectionTitle>
-            <Form form={authForm} layout="vertical" disabled={!canWriteAuth} onFinish={(v) => saveAuth.mutate(v)}>
+            <SettingsForm form={authForm} disabled={!canWriteAuth} onFinish={(v) => saveAuth.mutate(v)}>
               {!!saveAuth.error && <Notice type="error">{errorText(saveAuth.error)}</Notice>}
               <Form.Item name="enforceAdminMfa" label={I.security.enforceMfa} valuePropName="checked">
                 <Switch />
@@ -155,7 +155,7 @@ export function IntegrationsSecuritySection() {
                   </Button>
                 </FormActions>
               )}
-            </Form>
+            </SettingsForm>
           </div>
         </>
       )}
@@ -225,7 +225,7 @@ export function IntegrationsRuntimeSection() {
     <div className={s.section}>
       <div className={s.formCard}>
         <SectionTitle>{I.runtime.siteTitle}</SectionTitle>
-        <Form form={siteForm} layout="vertical" disabled={!canWrite} onFinish={(v) => saveSite.mutate(v)}>
+        <SettingsForm form={siteForm} disabled={!canWrite} onFinish={(v) => saveSite.mutate(v)}>
           {!!saveSite.error && <Notice type="error">{errorText(saveSite.error)}</Notice>}
           <Form.Item name="name" label={I.runtime.siteName} rules={[{ required: true }]}>
             <Input placeholder={I.runtime.siteNamePlaceholder} />
@@ -240,14 +240,14 @@ export function IntegrationsRuntimeSection() {
               </Button>
             </FormActions>
           )}
-        </Form>
+        </SettingsForm>
       </div>
 
       <div className={s.divider} />
 
       <div className={s.formCard}>
         <SectionTitle>{I.runtime.runtimeTitle}</SectionTitle>
-        <Form form={rtForm} layout="vertical" disabled={!canWrite} onFinish={(v) => saveRt.mutate(v)}>
+        <SettingsForm form={rtForm} disabled={!canWrite} onFinish={(v) => saveRt.mutate(v)}>
           {!!saveRt.error && <Notice type="error">{errorText(saveRt.error)}</Notice>}
           <Form.Item name="externalUrl" label={I.runtime.externalUrl}>
             <Input placeholder={I.runtime.externalUrlPlaceholder} />
@@ -271,14 +271,14 @@ export function IntegrationsRuntimeSection() {
               </Button>
             </FormActions>
           )}
-        </Form>
+        </SettingsForm>
       </div>
 
       <div className={s.divider} />
 
       <div className={s.formCard}>
         <SectionTitle>{I.runtime.retentionTitle}</SectionTitle>
-        <Form form={retForm} layout="vertical" disabled={!canWrite} onFinish={(v) => saveRet.mutate(v)}>
+        <SettingsForm form={retForm} disabled={!canWrite} onFinish={(v) => saveRet.mutate(v)}>
           {!!saveRet.error && <Notice type="error">{errorText(saveRet.error)}</Notice>}
           <Form.Item name="auditRetentionDays" label={I.runtime.auditDays}>
             <InputNumber controls={false} min={180} max={36500} />
@@ -311,7 +311,7 @@ export function IntegrationsRuntimeSection() {
               </Button>
             </FormActions>
           )}
-        </Form>
+        </SettingsForm>
       </div>
 
       {canReadTasks && <>

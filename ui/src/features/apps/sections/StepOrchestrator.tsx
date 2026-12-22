@@ -258,12 +258,12 @@ export function StepOrchestrator({ env, steps, params = [], addHostParam, config
               )}
               <div className={lib.items}>{items}</div>
             </div>}>
-            <Button icon={<Plus size={15} />}>
+            <Button icon={<Plus size={16} />}>
               {S.library}
             </Button>
           </Dropdown>
           {canInsert && (
-            <Button icon={<Boxes size={15} />} onClick={() => setCompOpen(true)}>
+            <Button icon={<Boxes size={16} />} onClick={() => setCompOpen(true)}>
               {S.fromComponent}
             </Button>
           )}

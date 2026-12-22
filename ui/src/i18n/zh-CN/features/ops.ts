@@ -52,7 +52,6 @@ export const ops = {
 
   dispatch: {
     title: "文件分发",
-    intro: "经统一执行通道向所选在线主机分发文件；目标路径按绝对路径填写，生产环境提交需输入环境名称确认。",
     name: "作业名称",
     hosts: "目标主机",
     path: "目标绝对路径",
@@ -101,7 +100,7 @@ export const ops = {
 
   commands: {
     title: "命令执行",
-    intro: "仅允许执行脚本仓库中已登记且摘要一致的脚本，不支持临时手写命令。",
+    intro: "只能执行脚本仓库里已登记的脚本。",
     name: "作业名称",
     script: "已登记脚本",
     scriptPlaceholder: "选择脚本仓库中已登记的脚本",
@@ -147,15 +146,35 @@ export const ops = {
       finishedAt: "结束时间",
       actions: "操作",
     },
-    detail: "详情",
     empty: "还没有执行记录",
     emptyDesc: "运维作业、应用堆栈、发布、交付与编排的所有运行记录统一汇总在这里。",
     noMatch: "未找到匹配的执行记录",
     detailPage: {
-      stepsTitle: "步骤与目标",
-      facts: { kind: "类型", status: "状态", actor: "执行人", createdAt: "创建时间", finishedAt: "结束时间" },
-      targetCols: { target: "目标", kind: "类型", status: "状态", attempts: "尝试", message: "说明" },
+      progressTitle: "执行进度",
+      targetsTitle: "目标",
+      facts: { kind: "类型", status: "状态", actor: "执行人", createdAt: "创建时间", finishedAt: "结束时间", runId: "执行编号" },
+      // 执行内核记下的来源（internal/execution/model.go 的 Kind*）；运维作业再按步骤的执行器细分
+      kinds: {
+        template: "部署堆栈",
+        delivery_plan: "交付工程执行",
+        delivery_verify: "交付验收检查",
+        release: "发布",
+        workflow: "编排运行",
+        ops_job: "运维作业",
+        service_check: "服务检查",
+        container_deploy: "容器部署",
+      } as Record<string, string>,
+      jobKinds: { script: "命令执行", sendFile: "文件分发", opsFileCollect: "文件收集" } as Record<string, string>,
+      targetCols: { target: "目标", kind: "类型", status: "状态", step: "步骤", exitCode: "退出码", attempts: "尝试", message: "说明" },
       targetKinds: { host: "主机", container: "容器", database: "数据库", external: "外部服务" } as Record<string, string>,
+      // 进度条按状态类别计数
+      segments: { success: "成功", processing: "执行中", warning: "待核对", error: "失败", neutral: "未开始或已取消" },
+      outputTitle: "输出",
+      outputRunning: "执行中，还没有输出",
+      noOutput: "这个目标没有输出",
+      noTargets: "这次执行还没有目标",
+      exitCode: (code: number) => `退出码 ${code}`,
+      targetUnconfirmed: "这个目标的结果不确定：先核对实际状态，再决定确认成功或放弃。",
       actions: {
         cancel: "终止",
         retry: "重试失败项",

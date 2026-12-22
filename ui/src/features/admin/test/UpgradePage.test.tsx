@@ -94,6 +94,8 @@ const ready = () => screen.findByText(L.history, {}, { timeout: 3500 });
 const button = (name: string) => screen.getByRole<HTMLButtonElement>("button", { name });
 const click = (name: string) => fireEvent.click(button(name));
 const row = (id: string) => within(document.querySelector('[data-row-key="' + id + '"]') as HTMLElement);
+// 版本号就是进入详情的链接，排在行里第一个
+const detail = (id: string) => fireEvent.click(row(id).getAllByRole("button")[0]!);
 const action = (id: string, name: string) => fireEvent.click(row(id).getByRole("button", { name }));
 const top = () => screen.getAllByRole("dialog").at(-1)!;
 const box = () => within(top());
@@ -101,7 +103,7 @@ const inDialog = (name: string) => box().getByRole<HTMLButtonElement>("button", 
 const field = (label: string) => descValue(label);
 async function open(id: string) {
   await ready();
-  action(id, C.detail);
+  detail(id);
   await screen.findByText(UP.logsTitle);
 }
 beforeEach(() => {
@@ -231,7 +233,7 @@ describe("升级操作与服务端约束", () => {
     const { writes } = mount({ rows: [item] });
     await open(item.id);
     expect(row(item.id).queryByText(UP.confirmInstall)).toBeNull();
-    expect(row(item.id).queryByText(C.more)).toBeNull();
+    expect(row(item.id).queryByRole("button", { name: C.more })).toBeNull();
     expect(box().queryByText(UP.confirmInstall)).toBeNull();
     expect(box().queryByText(UP.clear)).toBeNull();
     expect(writes).toHaveLength(0);
@@ -263,7 +265,7 @@ describe("升级操作与服务端约束", () => {
     const { writes } = mount({ rows: [old, installed] });
     await open(old.id);
     expect(box().queryByText(UP.clear)).toBeNull();
-    expect(row(old.id).queryByText(C.more)).toBeNull();
+    expect(row(old.id).queryByRole("button", { name: C.more })).toBeNull();
     expect(writes).toHaveLength(0);
   });
 
@@ -402,7 +404,7 @@ describe("升级操作与服务端约束", () => {
   it.each([403, 404])("详情读取 %i 错误不能继续使用记录操作", async status => {
     const { writes } = mount({ rows: [waiting], read: path => path === base + "/waiting" ? Response.json({}, { status }) : undefined });
     await ready();
-    action(waiting.id, C.detail);
+    detail(waiting.id);
     await screen.findByText(status === 403 ? L.denied : L.missing);
     expect(box().queryByText(UP.confirmInstall)).toBeNull();
     expect(row(waiting.id).queryByText(UP.confirmInstall)).toBeNull();

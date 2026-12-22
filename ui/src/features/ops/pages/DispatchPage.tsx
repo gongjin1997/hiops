@@ -128,68 +128,57 @@ function DispatchForm({ env, scope }: { env: string; scope?: string }) {
         </>
       }
     >
-      <Flex vertical gap={16}>
-        <Notice type="info">{D.intro}</Notice>
+      <Field label={D.name}>
+        <Input aria-label={D.name} disabled={job.busy} value={name} onChange={e => setName(e.target.value)} />
+      </Field>
 
-        <Field label={D.name}>
-          <Input aria-label={D.name} disabled={job.busy} value={name} onChange={e => setName(e.target.value)} />
-        </Field>
+      <Field label={D.hosts} required error={issues.hosts}>
+        <HostPicker env={env} disabled={job.busy} value={hosts} onChange={v => { setHosts(v); clear("hosts"); }} valueKey="hostName" requireAgent />
+      </Field>
 
-        <Field label={D.hosts} required>
-          <HostPicker env={env} disabled={job.busy} value={hosts} onChange={v => { setHosts(v); clear("hosts"); }} valueKey="hostName" requireAgent />
-          {issues.hosts && <span role="alert" className={s.accountError}>{issues.hosts}</span>}
-        </Field>
+      <Row gutter={[24, 16]}>
+        <Col xs={24} lg={12}><Field label={D.path} required error={issues.path} help={D.pathHelp}>
+          <Input aria-label={D.path} disabled={job.busy} value={path} onChange={e => { setPath(e.target.value); clear("path"); }} placeholder="/etc/app/config.ini" />
+        </Field></Col>
+        <Col xs={24} lg={12}><Field label={D.mode} required error={issues.mode}>
+          <Select
+            aria-label={D.mode} disabled={job.busy}
+            className={s.selectShort}
+            value={mode}
+            onChange={v => { setMode(v); clear("mode"); }}
+            options={["0644", "0600", "0755", "0750"].map((m) => ({ value: m, label: m }))}
+          />
+        </Field></Col>
+      </Row>
 
-        <Row gutter={[24, 16]}>
-          <Col xs={24} lg={12}><Field label={D.path} required>
-            <Input aria-label={D.path} disabled={job.busy} value={path} onChange={e => { setPath(e.target.value); clear("path"); }} placeholder="/etc/app/config.ini" />
-            {issues.path && <span role="alert" className={s.accountError}>{issues.path}</span>}
-            <span className={s.muted}>{D.pathHelp}</span>
-          </Field></Col>
-          <Col xs={24} lg={12}><Field label={D.mode} required>
-            <Select
-              aria-label={D.mode} disabled={job.busy}
-              className={s.selectShort}
-              value={mode}
-              onChange={v => { setMode(v); clear("mode"); }}
-              options={["0644", "0600", "0755", "0750"].map((m) => ({ value: m, label: m }))}
-            />
-            {issues.mode && <span role="alert" className={s.accountError}>{issues.mode}</span>}
-          </Field></Col>
-        </Row>
+      <Row gutter={[24, 16]}>
+        <Col xs={24} lg={12}><Field label={D.account} error={job.username ? undefined : issues.executeUser} help={msg.ops.accountChoice.owner}>
+          {job.field}
+        </Field></Col>
+        <Col xs={24} lg={12}><Field label={D.group} error={issues.group}>
+          <Input aria-label={D.group} disabled={job.busy} value={group} onChange={e => { setGroup(e.target.value); clear("group"); }} />
+        </Field></Col>
+      </Row>
 
-        <Row gutter={[24, 16]}>
-          <Col xs={24} lg={12}><Field label={D.account}>
-            {job.field}
-            {issues.executeUser && !job.username && <span role="alert" className={s.accountError}>{issues.executeUser}</span>}
-            <span className={s.muted}>{msg.ops.accountChoice.owner}</span>
-          </Field></Col>
-          <Col xs={24} lg={12}><Field label={D.group}>
-            <Input aria-label={D.group} disabled={job.busy} value={group} onChange={e => { setGroup(e.target.value); clear("group"); }} />
-            {issues.group && <span role="alert" className={s.accountError}>{issues.group}</span>}
-          </Field></Col>
-        </Row>
-
-        <Flex vertical gap={8}>
-          <Flex gap={8} wrap align="center" justify="space-between">
-            <Typography.Text strong>{file ? L.source : D.content}</Typography.Text>
-            <Flex gap={8} wrap align="center">
-              {file ? <Button size="small" disabled={job.busy} onClick={() => repo.choose()}>{L.back}</Button> :
-                <FileButton size="small" disabled={job.busy} loading={reading} icon={<Upload size={14} />}
-                  onPick={f => void handleLoadFile(f)}>{D.loadFile}</FileButton>}
-              {scope && <Button size="small" disabled={job.busy || reading} icon={<FolderOpen size={14} />}
-                onClick={() => repo.setOpen(true)}>{file ? L.replace : L.open}</Button>}
-            </Flex>
+      <Flex vertical gap={8}>
+        <Flex gap={8} wrap align="center" justify="space-between">
+          <Typography.Text strong>{file ? L.source : D.content}</Typography.Text>
+          <Flex gap={8} wrap align="center">
+            {file ? <Button size="small" disabled={job.busy} onClick={() => repo.choose()}>{L.back}</Button> :
+              <FileButton size="small" disabled={job.busy} loading={reading} icon={<Upload size={16} aria-hidden />}
+                onPick={f => void handleLoadFile(f)}>{D.loadFile}</FileButton>}
+            {scope && <Button size="small" disabled={job.busy || reading} icon={<FolderOpen size={16} aria-hidden />}
+              onClick={() => repo.setOpen(true)}>{file ? L.replace : L.open}</Button>}
           </Flex>
-          {file ? <>
-            {!hidden && <FileSummary file={file} />}
-            {!hidden && content && <span className={s.muted}>{L.draft}</span>}
-          </> : <Input.TextArea aria-label={D.content} disabled={job.busy || reading} rows={14} value={content}
-            onChange={e => setContent(e.target.value)} className={s.mono} />}
-          {(issues.source || issues.form) && <Notice type="error">{issues.source || issues.form}</Notice>}
-          {repo.open && scope && <FilePicker env={env} scope={scope} apply={repo.choose}
-            denied={repo.denied} close={() => repo.setOpen(false)} />}
         </Flex>
+        {file ? <>
+          {!hidden && <FileSummary file={file} />}
+          {!hidden && content && <span className={s.muted}>{L.draft}</span>}
+        </> : <Input.TextArea aria-label={D.content} disabled={job.busy || reading} rows={14} value={content}
+          onChange={e => setContent(e.target.value)} className={s.mono} />}
+        {(issues.source || issues.form) && <Notice type="error">{issues.source || issues.form}</Notice>}
+        {repo.open && scope && <FilePicker env={env} scope={scope} apply={repo.choose}
+          denied={repo.denied} close={() => repo.setOpen(false)} />}
       </Flex>
     </FormPage>
   );

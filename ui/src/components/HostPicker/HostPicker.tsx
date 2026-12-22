@@ -1,16 +1,16 @@
-// 主机选择（DESIGN.md 5.3“大量对象不用下拉”、7.10 文件分发、8.1 选择主机）：字段显示已选主机的标签和“选择主机”链接按钮；
+// 主机选择（DESIGN.md 5.3“大量对象不用下拉”、7.10 文件分发、8.1 选择主机）：字段显示已选主机的标签和“选择主机”按钮，和 ObjectPicker 一个样子；
 // 点开选择抽屉（宽 720）：顶部筛选，中间可分页、可多选的表格，底部“已选 12 台”和“取消、确定”；支持粘贴 IP 列表批量选中，
 // 每台主机显示执行通道。已退役的主机不能选（7.6）。
 // 数据来自 GET /api/v1/environments/{env}/hosts（主机资产，平台里唯一的主机身份）。
 import { useMemo, useState } from "react";
-import { Button, Checkbox, Input, Tag } from "antd";
+import { Button, Checkbox, Flex, Input, Tag, Typography } from "antd";
 import { useQuery } from "@tanstack/react-query";
-import { ClipboardList, X } from "lucide-react";
+import { ClipboardList } from "lucide-react";
 import { msg } from "@/i18n";
 import { api, itemsOf } from "@/lib/request/client";
 import { envApi } from "@/lib/env";
 import s from "./hostPicker.module.css";
-import { DataTable, FilterSelect, FormDrawer, Mono, Notice, SearchInput, type Column } from "@/foundation";
+import { DataTable, FilterSelect, FormDrawer, Mono, Notice, SearchInput, StatusDot, type Column } from "@/foundation";
 
 const T = msg.assets.hostPicker;
 
@@ -26,7 +26,7 @@ export interface PickerHost {
   lifecycleStatus: string;
 }
 
-/** 执行通道标签：每条通道一个小标签，带状态点（在线、离线、状态未知）；都没有时写“未接入”。 */
+/** 执行通道：每条通道一个状态点加名称（在线、离线、状态未知）；都没有时写“未接入”。 */
 export function ChannelTags({ host }: { host: Pick<PickerHost, "channelType" | "goNodeOnline" | "goNodeId" | "saltMinionId"> }) {
   const agent = !!host.goNodeId || host.channelType === "agent";
   const salt = !!host.saltMinionId || host.channelType === "salt";
@@ -35,12 +35,12 @@ export function ChannelTags({ host }: { host: Pick<PickerHost, "channelType" | "
     <span className={s.tags}>
       {agent && (
         <span title={host.goNodeOnline ? T.agentOnline : T.agentOffline}>
-          <Tag icon={<i className={[s.dot, host.goNodeOnline ? s.on : s.off].join(" ")} aria-hidden />}>{T.agent}</Tag>
+          <StatusDot tone={host.goNodeOnline ? "success" : "error"}>{T.agent}</StatusDot>
         </span>
       )}
       {salt && (
         <span title={T.saltUnknown}>
-          <Tag icon={<i className={s.dot} aria-hidden />}>{T.salt}</Tag>
+          <StatusDot tone="neutral">{T.salt}</StatusDot>
         </span>
       )}
     </span>
@@ -115,30 +115,19 @@ export function HostPicker({ env, value, onChange, valueKey = "id", requireAgent
   const rest = value.length - shown.length;
 
   return (
-    <div className={[s.field, status === "error" ? s.fieldError : ""].join(" ")} id={id}>
-      {value.length > 0 && (
-        <span className={s.chips}>
-          {shown.map((v) => {
-            const h = byKey.get(v);
-            return (
-              <span key={v} className={s.chip}>
-                <span className={s.chipName}>{h?.hostName ?? v}</span>
-                {h?.address && <Mono>{h.address}</Mono>}
-                {!disabled && (
-                  <button type="button" className={s.chipX} aria-label={T.removeOne(h?.hostName ?? v)} onClick={() => onChange(value.filter((x) => x !== v))}>
-                    <X size={12} aria-hidden />
-                  </button>
-                )}
-              </span>
-            );
-          })}
-          {rest > 0 && <span className={s.more}>{T.moreCount(rest)}</span>}
-        </span>
-      )}
-      <span className={s.actions}>
-        <Button type="link" onClick={() => setOpen(true)} disabled={disabled}>{value.length ? T.change : T.choose}</Button>
-        {value.length > 1 && !disabled && <Button type="link" onClick={() => onChange([])}>{T.clearAll}</Button>}
-      </span>
+    <Flex align="center" gap={8} wrap id={id} className={s.field}>
+      {shown.map((v) => {
+        const h = byKey.get(v);
+        return (
+          <Tag key={v} title={h?.address} closable={!disabled && { "aria-label": T.removeOne(h?.hostName ?? v) }}
+            onClose={(e) => { e.preventDefault(); onChange(value.filter((x) => x !== v)); }}>
+            {h?.hostName ?? v}
+          </Tag>
+        );
+      })}
+      {rest > 0 && <Typography.Text type="secondary">{T.moreCount(rest)}</Typography.Text>}
+      <Button danger={status === "error"} onClick={() => setOpen(true)} disabled={disabled}>{value.length ? T.change : T.choose}</Button>
+      {value.length > 1 && !disabled && <Button type="text" onClick={() => onChange([])}>{T.clearAll}</Button>}
       {open && (
         <PickerDrawer
           hosts={hosts.data ?? []}
@@ -153,7 +142,7 @@ export function HostPicker({ env, value, onChange, valueKey = "id", requireAgent
           }}
         />
       )}
-    </div>
+    </Flex>
   );
 }
 

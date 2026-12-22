@@ -3,7 +3,7 @@
 .path { font-family: var(--hi-font-family-code); font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm); overflow-wrap: anywhere; }
 .num { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .person { white-space: nowrap; }
-.login { margin-left: var(--hi-space-4); font-family: var(--hi-font-family-code); font-size: var(--hi-font-size-sm); }
+.login { margin-left: var(--hi-space-4); font-family: var(--hi-font-family-code); font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm); }
 
 /* 状态标签：胶囊形、字重 600、浅底配深一档状态文字色（5 类权重压过 antd 6 的 4 类 filled 状态规则） */
 .statusTag.statusTag.statusTag {

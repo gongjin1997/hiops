@@ -128,7 +128,7 @@ it("停用旧件再有写权限也仅查看导出，原文隐藏标志优先", a
   await screen.findByText("原始内容含敏感信息，已隐藏。");
   expect(screen.queryByText("secret-marker")).toBeNull();
   expect(screen.queryByText("编辑")).toBeNull();
-  expect(screen.queryByText("更多")).toBeNull();
+  expect(screen.queryByRole("button", { name: "更多" })).toBeNull();
   expect(screen.getAllByText("导出").length).toBeGreaterThan(0);
 });
 

@@ -13,7 +13,7 @@ import { useCursorPager, useListState, useWindowQuery } from "@/lib/list";
 import { labelOf } from "@/lib/status";
 import { formatAuditAction, formatAuditActor, formatAuditObject, formatAuditResourceType, isLongAuditId } from "@/lib/audit/format";
 import { identity, useEnvAuditLogs, type EnvAuditEntry, type Scope } from "../api";
-import { type Column, CopyText, DataTable, DescriptionList, ForbiddenState, FormDrawer, Mono, Notice, PageLoading, Person, rangeToQuery, RowActions, SectionTitle, Status, StatusBadge, Time, TIME_WIDTH, TimeRangeFilter } from "@/foundation";
+import { type Column, CopyText, DataTable, DescriptionList, ForbiddenState, FormDrawer, Mono, NameLink, Notice, PageLoading, Person, rangeToQuery, SectionTitle, Status, StatusBadge, Time, TIME_WIDTH, TimeRangeFilter } from "@/foundation";
 
 const T = msg.audit;
 
@@ -81,7 +81,7 @@ function Results({ list, scope, zone, generation, reload, revoke }: Props) {
         key: "eventAction",
         title: T.cols.action,
         width: 180,
-        render: (_, r) => <span title={r.action}>{formatAuditAction(r.action)}</span>,
+        render: (_, r) => <NameLink onClick={() => setDetail({ row: r, page: list.before })}><span title={r.action}>{formatAuditAction(r.action)}</span></NameLink>,
       },
       {
         key: "object",
@@ -94,7 +94,6 @@ function Results({ list, scope, zone, generation, reload, revoke }: Props) {
       },
       { key: "outcome", title: T.cols.outcome, width: 96, render: (_, r) => <Status domain="auditOutcome" value={r.outcome} /> },
       { key: "source", title: T.cols.source, width: 136, defaultHidden: true, render: (_, r) => <Mono>{r.sourceIp || msg.common.empty}</Mono> },
-      { key: "ops", title: T.cols.actions, width: 76, render: (_, r) => <RowActions actions={[{ key: "detail", label: T.detail, onClick: () => setDetail({ row: r, page: list.before }) }]} /> },
     ],
     [list.before],
   );

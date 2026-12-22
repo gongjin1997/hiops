@@ -149,6 +149,9 @@ export function statusOptions<D extends StatusDomain>(
   return list.map((value) => ({ value, label: labels[value]! }));
 }
 
+/** 状态的语义色：只用来排序、归并计数；显示状态用 <Status>。 */
+export const statusTone = (domain: StatusDomain, value: string | null | undefined): Tone => statusOf(domain, value).tone;
+
 /** 是否为终态（用于停止轮询、断开事件流，8.5 第 4 条）。 */
 export function isTerminal(domain: StatusDomain, value: string | null | undefined): boolean {
   const t = statusOf(domain, value).tone;

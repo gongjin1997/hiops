@@ -1,7 +1,7 @@
 // 运行指标（docs/design/页面设计.md 7.16，P8）：关键指标卡 + 两列（接口趋势与路由统计、近 14 天执行趋势与现网版本分布）。
 import { lazy, Suspense, useMemo, useState } from "react";
 import { Button, Flex, Segmented, Select, Skeleton, Tag } from "antd";
-import { useSearchParams } from "react-router";
+import { useNavigate, useSearchParams } from "react-router";
 import T from "../incidentMessages.json";
 import { msg } from "@/i18n";
 import { TimeSeries } from "@/components/Chart/TimeSeries";
@@ -21,7 +21,7 @@ import { CheckMetrics } from "./CheckMetrics";
 import { checkSeries, hourly, jobRates, jobTrend } from "../series";
 import { formatMetricRoute } from "../routeName";
 import s from "../monitor.module.css";
-import { DataTable, EmptyState, ErrorState, ForbiddenState, Mono, NameLink, PageLoading, Panel, PanelColumn, PanelRow, RefreshButton, StatTile, Trend, type Column } from "@/foundation";
+import { type Column, DataTable, EmptyState, ErrorState, ForbiddenState, Mono, PageLoading, Panel, PanelColumn, PanelRow, RefreshButton, StatTile, Trend } from "@/foundation";
 
 const ExecutionBars = lazy(() => import("./ExecutionBars"));
 const M = msg.monitor;
@@ -41,6 +41,7 @@ export function MetricsPage() {
 }
 
 function MetricsContent({ env, scope }: { env: string; scope: string }) {
+  const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const route = params.get("route");
   const [chart, setChart] = useState("traffic");
@@ -105,7 +106,7 @@ function MetricsContent({ env, scope }: { env: string; scope: string }) {
       key: "kind",
       title: K.versionCols.kind,
       width: 80,
-      render: (_, r) => <Tag variant="outlined">{labelOf(K.targetKinds, r.targetKind, "monitor.targetKind")}</Tag>,
+      render: (_, r) => <Tag>{labelOf(K.targetKinds, r.targetKind, "monitor.targetKind")}</Tag>,
     },
     { key: "instances", title: K.versionCols.instances, width: 76, align: "right", render: (_, r) => formatNumber(r.instanceCount) },
     { key: "replicas", title: K.versionCols.replicas, width: 76, align: "right", defaultHidden: true, render: (_, r) => formatNumber(r.totalReplicas) },
@@ -130,7 +131,7 @@ function MetricsContent({ env, scope }: { env: string; scope: string }) {
         />
         <StatTile
           {...failed}
-          label={jobs ? T.failedJobs : failed.label}
+          label={jobs ? T.failedJobs : T.failedRuns}
           to={jobs && failed.to ? failed.to + "&type=ops_job" : failed.to}
           sub={delta !== undefined
             ? <Trend bad={delta > 0}>{msg.home.stats.failedCompare(delta)}</Trend>
@@ -154,9 +155,8 @@ function MetricsContent({ env, scope }: { env: string; scope: string }) {
           unit={K.unitCount}
           sub={
             bm ? (
-              <Trend bad={attentionTotal > 0}>
-                {K.attentionSub(bm.unconfirmedCount, bm.manualInterventionCount, bm.failedPrecheckCount)}
-              </Trend>
+              attentionTotal > 0 ? <Trend bad>{K.attentionSub(bm.unconfirmedCount, bm.manualInterventionCount, bm.failedPrecheckCount)}</Trend>
+                : K.attentionSub(bm.unconfirmedCount, bm.manualInterventionCount, bm.failedPrecheckCount)
             ) : (
               msg.common.empty
             )
@@ -166,7 +166,7 @@ function MetricsContent({ env, scope }: { env: string; scope: string }) {
           label={K.statAlerts}
           value={bm ? formatNumber(openAlerts) : msg.common.empty}
           unit={K.unitCount}
-          sub={bm ? <Trend bad={openAlerts > 0}>{openAlerts ? T.activeScope : T.noActive}</Trend> : msg.common.empty}
+          sub={bm ? openAlerts ? <Trend bad>{T.activeScope}</Trend> : T.noActive : msg.common.empty}
           to={envHref(env, "monitor/alerts?state=active")}
         />
       </div>
@@ -175,7 +175,7 @@ function MetricsContent({ env, scope }: { env: string; scope: string }) {
         <PanelColumn>
           <Panel
             height="fit"
-            title={<NameLink to={envHref(env, "monitor/alerts?kind=" + alertKind)}>{T.relatedAlerts}</NameLink>}
+            title={T.hourly}
             extra={
               <Flex gap={8} align="center">
                 <Select aria-label={T.hourly} value={chart} onChange={setChart} options={[
@@ -184,11 +184,12 @@ function MetricsContent({ env, scope }: { env: string; scope: string }) {
                 ]} />
                 <Select
                   aria-label={K.hoursLabel}
-                  className={s.hoursSelect}
+                  popupMatchSelectWidth={false}
                   value={String(hours)}
                   onChange={(v) => setHours(Number(v) || 24)}
                   options={Object.entries(K.hoursOptions).map(([value, label]) => ({ value, label }))}
                 />
+                <Button type="link" onClick={() => navigate(envHref(env, "monitor/alerts?kind=" + alertKind))}>{T.relatedAlerts}</Button>
                 <RefreshButton onRefresh={refreshAll} refreshing={refreshing} />
               </Flex>
             }

@@ -30,11 +30,12 @@ export function NodeProgress({ nodes, active, group, choose }: {
   }));
   // 再点一次高亮的节点回到全部节点；整行可点，点在节点名按钮上时只由按钮处理，避免切两次。
   const toggle = (id: string) => choose(active?.id === id ? "" : id);
-  // 左栏窄：只放节点名和状态两列，单行；节点编号悬停看，进度和说明在选中后的节点信息里。
+  // 左栏 280：只放节点名和状态两列，单行，两列合计不超过 272 才不横向滚动；状态列放得下“结果待确认”；节点编号悬停看，进度和说明在选中后的节点信息里。
   const cols: Column<ReleaseNodeTask>[] = [
     {
       key: "name",
       title: D.nodeCols.node,
+      width: 140,
       ellipsis: true,
       render: (_, n) => (
         <NameLink pressed={active?.id === n.id} onClick={() => toggle(n.id)}>
@@ -45,7 +46,7 @@ export function NodeProgress({ nodes, active, group, choose }: {
     {
       key: "state",
       title: D.nodeCols.status,
-      width: 108,
+      width: 124,
       render: (_, n) => <Status domain="release" value={n.resultUncertain ? "uncertain" : n.status} />,
     },
   ];

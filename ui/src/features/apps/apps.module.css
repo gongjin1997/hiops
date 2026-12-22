@@ -1,6 +1,6 @@
 /* 应用部署分组样式：仅用设计令牌（DESIGN.md 4.8）。 */
 .strong { font-weight: 600; }
-.muted { color: var(--hi-color-text-tertiary); font-size: var(--hi-font-size-sm); }
+.muted { color: var(--hi-color-text-tertiary); font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm); }
 .sidePad { padding: var(--hi-space-16); display: flex; flex-direction: column; gap: var(--hi-space-12); height: 100%; min-height: 0; }
 
 /* 步骤编排：左边步骤列表、右边当前步骤，中间一条分隔线；两边都不画框（DESIGN.md 10.2：卡片里不再套框，D39）。
@@ -9,7 +9,7 @@
 .stepList { display: flex; flex-direction: column; gap: var(--hi-space-2); padding-right: var(--hi-space-16); }
 .stepCard {
   display: flex; align-items: center; justify-content: space-between; gap: var(--hi-space-8);
-  padding: var(--hi-space-8) var(--hi-space-12); border-radius: var(--hi-radius-md);
+  padding: var(--hi-space-8) var(--hi-space-12); border-radius: var(--hi-radius);
   cursor: pointer; text-align: left; width: 100%;
 }
 .stepCard:hover { background: var(--hi-color-fill-1); }
@@ -17,7 +17,7 @@
 .stepIdx {
   display: inline-flex; align-items: center; justify-content: center; width: 1.5rem; height: 1.5rem;
   border-radius: var(--hi-radius-sm); background: var(--hi-color-fill-2);
-  font-size: var(--hi-font-size-xs); font-weight: 600; flex: none;
+  font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm); font-weight: 600; flex: none;
 }
 .stepPanel {
   align-self: stretch; border-left: 1px solid var(--hi-color-split); padding-left: var(--hi-space-24);
@@ -31,11 +31,11 @@
 .libNotes { display: flex; flex-direction: column; gap: var(--hi-space-8); padding: var(--hi-space-4) var(--hi-space-8) var(--hi-space-8); border-bottom: 1px solid var(--hi-color-split); }
 .libNote { display: flex; align-items: center; justify-content: space-between; gap: var(--hi-space-12); }
 .libItem { display: flex; align-items: center; justify-content: space-between; gap: var(--hi-space-12); min-width: 16rem; }
-.libItemReason { font-size: var(--hi-font-size-xs); color: var(--hi-color-warning); margin-top: var(--hi-space-2); }
+.libItemReason { font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm); color: var(--hi-color-warning); margin-top: var(--hi-space-2); }
 .stepText { min-width: 0; }
-.stepWarn { display: flex; align-items: center; gap: var(--hi-space-4); margin-top: var(--hi-space-2); font-size: var(--hi-font-size-xs); color: var(--hi-color-warning); }
+.stepWarn { display: flex; align-items: center; gap: var(--hi-space-4); margin-top: var(--hi-space-2); font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm); color: var(--hi-color-warning); }
 .stepWarn svg { flex: none; color: var(--hi-color-warning-icon); }
-.libFixLink { font-size: var(--hi-font-size-xs); color: var(--hi-color-link); white-space: nowrap; }
+.libFixLink { font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm); color: var(--hi-color-link); white-space: nowrap; }
 
 .code, .source { font-family: var(--hi-font-family-code); }
 .source { white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -47,9 +47,9 @@
   padding-block: var(--hi-space-12); border-bottom: 1px solid var(--hi-color-split);
 }
 .choice > button { flex: none; }
-.origin { color: var(--hi-color-text-secondary); font-size: var(--hi-font-size-sm); }
+.origin { color: var(--hi-color-text-secondary); font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm); }
 .inactive { color: var(--hi-color-text-tertiary); }
-.invalid { color: var(--hi-color-error); font-size: var(--hi-font-size-sm); }
+.invalid { color: var(--hi-color-error); font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm); }
 /* 只读预览（组件详情抽屉）放不下两栏：上下排，分隔线改到上方 */
 .preview .orchGrid { grid-template-columns: minmax(0, 1fr); }
 .preview .stepList { padding-right: 0; }

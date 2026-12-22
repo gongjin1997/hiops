@@ -328,7 +328,7 @@ function EnvironmentReleases({ s, list }: { s: Access; list: ListStateApi }) {
           actions: s.create ? (
             <Button
               type="primary"
-              icon={<Plus size={15} />}
+              icon={<Plus size={16} />}
               onClick={() => {
                 last.current = null;
                 setChooser(false);

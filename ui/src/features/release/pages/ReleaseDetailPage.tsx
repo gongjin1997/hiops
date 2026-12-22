@@ -19,7 +19,7 @@ import L from "../catalog/messages.json";
 import { NodeProgress, TaskFacts } from "../nodeSelection/Progress";
 import { eventsFor, nodeName } from "../nodeSelection/tasks";
 import s from "../release.module.css";
-import { ConfirmProvider, CopyText, ErrorState, ForbiddenState, Hint, Mono, Notice, ObjectSummary, Panel, PaneSection, SegmentBar, SplitPanel, StatusBadge, Time, useConfirm } from "@/foundation";
+import { ConfirmProvider, CopyText, ErrorState, ForbiddenState, Hint, LogPane, Mono, Notice, ObjectSummary, Panel, PaneSection, SegmentBar, SplitPanel, StatusBadge, Time, useConfirm } from "@/foundation";
 
 const R = msg.release.releases;
 const D = R.detailPage;
@@ -138,8 +138,7 @@ function Detail({ access, id }: { access: Access; id: string }) {
   if (query.isLoading) {
     return (
       <SplitPanel
-        sideWidth="wide"
-        side={<PaneSection><Skeleton active /></PaneSection>}
+          side={<PaneSection><Skeleton active /></PaneSection>}
       >
         <PaneSection><Skeleton active paragraph={{ rows: 8 }} /></PaneSection>
       </SplitPanel>
@@ -171,7 +170,6 @@ function Detail({ access, id }: { access: Access; id: string }) {
 
   return (
     <SplitPanel
-      sideWidth="wide"
       side={<>
         <ObjectSummary
           name={rel.name}
@@ -256,7 +254,7 @@ function Detail({ access, id }: { access: Access; id: string }) {
           </Flex>
         }
       >
-        <Flex vertical className={s.logPane}>
+        <LogPane>
           <PaneSection>
             <SegmentBar
               total={nodes.length}
@@ -298,7 +296,7 @@ function Detail({ access, id }: { access: Access; id: string }) {
               </Flex>
             }
           />
-        </Flex>
+        </LogPane>
       </Panel>
     </SplitPanel>
   );

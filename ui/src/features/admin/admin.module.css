@@ -1,25 +1,22 @@
 /* 系统管理分组样式：仅用令牌（DESIGN.md 4.8）。 */
 .strong { font-weight: 600; }
-.muted { color: var(--hi-color-text-tertiary); font-size: var(--hi-font-size-sm); }
+.muted { color: var(--hi-color-text-tertiary); font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm); }
 .section { display: flex; flex-direction: column; gap: var(--hi-space-20); padding: var(--hi-space-24); }
 
-.formCard { max-width: 46rem; display: flex; flex-direction: column; gap: var(--hi-space-16); }
-/* 直接写在表单上的限宽：表单保持普通排布，字段间距只由字段自己的 24 决定（5.7） */
-.formNarrow { max-width: 46rem; }
+.formCard { display: flex; flex-direction: column; gap: var(--hi-space-16); }
 .inlineRow { display: flex; align-items: center; gap: var(--hi-space-8); flex-wrap: wrap; }
 .nameCell { display: flex; flex-direction: column; gap: var(--hi-space-2); }
-.subText { color: var(--hi-color-text-tertiary); font-size: var(--hi-font-size-xs); }
+.subText { color: var(--hi-color-text-tertiary); font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm); }
 
 .divider { height: 1px; background: var(--hi-color-border); margin: var(--hi-space-8) 0; }
-.orderBtns { display: inline-flex; align-items: center; gap: var(--hi-space-4); }
+/* 小号按钮比文字高 2，收回来，不把表格行撑高 */
+.orderBtns { display: flex; align-items: center; gap: var(--hi-space-4); margin-block: -1px; }
 .logItem { display: flex; flex-direction: column; gap: var(--hi-space-4); padding: var(--hi-space-12) 0; border-bottom: 1px solid var(--hi-color-border); }
 .logItem:last-child { border-bottom: 0; }
-.logMeta { display: flex; align-items: center; gap: var(--hi-space-8); font-size: var(--hi-font-size-xs); color: var(--hi-color-text-tertiary); }
+.logMeta { display: flex; align-items: center; gap: var(--hi-space-8); font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm); color: var(--hi-color-text-tertiary); }
 .radioItem { margin-bottom: var(--hi-space-8); }
 
 /* 通知渠道名称允许 128 个字符；回执编号和复制按钮保持在一起。 */
-.channelName { max-width: 100%; font-weight: 600; color: var(--hi-color-text); }
-.channelName > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .channelLabel { overflow-wrap: anywhere; }
 .channelNumber { white-space: nowrap; }
 .clusterSecret { -webkit-text-security: disc; }

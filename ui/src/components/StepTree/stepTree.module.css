@@ -29,7 +29,7 @@
 .l1.fail .node { left: 12px; width: 11px; height: 11px; border: 0; }
 .todo { color: var(--hi-color-text-tertiary); cursor: not-allowed; }
 .todo:hover { background: none; }
-.meta { margin-left: auto; flex: none; font-size: var(--hi-font-size-sm); font-weight: 400; color: var(--hi-color-text-tertiary); font-variant-numeric: tabular-nums; }
+.meta { margin-left: auto; flex: none; font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm); font-weight: 400; color: var(--hi-color-text-tertiary); font-variant-numeric: tabular-nums; }
 .on .meta { color: var(--hi-color-text-secondary); }
 @keyframes hi-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .run .node { animation: none; } }

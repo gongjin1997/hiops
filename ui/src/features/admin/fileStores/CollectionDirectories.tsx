@@ -127,7 +127,7 @@ function DirectoryPanel({ env, name, production }: Props) {
       {loading && <Skeleton active paragraph={{ rows: 2 }} />}
       {rows && !rows.length && <Notice>{D.empty}</Notice>}
       {!!rows?.length && (
-        <ul className={s.rows}>
+        <ul>
           {rows.map((row, index) => (
             <li className={s.row} key={row.id}>
               <div className={s.summary}>
@@ -199,7 +199,7 @@ function DirectoryEditor({ env, close, saved, denied: onDenied, refresh, blocked
   return (
     <FormModal open title={D.add} onClose={close} onSubmit={() => readError ? refresh() : form.submit()} submitText={readError ? D.read : D.create}
       submitting={busy || (blocked && !readError)} dirty={dirty} error={readError || issue}>
-      <Form form={form} layout="vertical" classNames={{ helpItem: s.help, extra: s.help }} disabled={busy || blocked} onFinish={submit} autoComplete="off"
+      <Form form={form} layout="vertical" disabled={busy || blocked} onFinish={submit} autoComplete="off"
         scrollToFirstError={{ focus: true }} onValuesChange={() => {
           setInvalid([]);
           intent.current = "";

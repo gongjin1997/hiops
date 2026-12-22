@@ -30,7 +30,7 @@ import type { FilesAccess } from "../deliveryFiles/access";
 import { ancestors, fingerprint, type Directory, type Position } from "../deliveryFiles/model";
 import { useChange } from "../deliveryFiles/useChange";
 import Files from "../deliveryFiles/messages.json";
-import { ConfirmProvider, DataTable, DescriptionList, ErrorState, FileButton, FileField, ForbiddenState, FormActions, FormDrawer, FormModal, Mono, NameLink, Notice, RowActions, SectionTitle, StatusDot, Time, TIME_WIDTH, useConfirm, useUnsavedGuard, type Column } from "@/foundation";
+import { SettingsForm, ConfirmProvider, DataTable, DescriptionList, ErrorState, FileButton, FileField, ForbiddenState, FormActions, FormDrawer, FormModal, Mono, NameLink, Notice, RowActions, SectionTitle, StatusDot, Time, TIME_WIDTH, useConfirm, useUnsavedGuard, type Column } from "@/foundation";
 
 const A = msg.admin.env.apicall;
 const K = msg.admin.env.k8s;
@@ -52,7 +52,7 @@ export function EnvApiCallSection({ envId }: { envId: string }) {
   const columns: Column<APICallRule>[] = [
     { key: "name", title: A.cols.name, render: (_, r) => <span className={s.strong}>{r.name}</span> },
     { key: "prefix", title: A.cols.prefix, render: (_, r) => <Mono>{r.httpsPrefix}</Mono> },
-    { key: "auth", title: A.cols.auth, width: 148, render: (_, r) => <Tag variant="outlined">{labelOf(A.authTypes, r.authType, "admin.authType")}</Tag> },
+    { key: "auth", title: A.cols.auth, width: 148, render: (_, r) => <Tag>{labelOf(A.authTypes, r.authType, "admin.authType")}</Tag> },
     {
       key: "creds",
       title: A.cols.creds,
@@ -354,12 +354,10 @@ function ClusterForm({ data, action }: { data: IntegrationView; action: ReturnTy
   const test = action.test;
 
   return (
-    <Form
+    <SettingsForm
       form={form}
-      layout="vertical"
       initialValues={initial}
       disabled={busy}
-      className={s.formNarrow}
       onValuesChange={() => setDirty(true)}
       scrollToFirstError={{ focus: true }}
       onFinish={() => { if (!busy) save(); }}
@@ -432,7 +430,7 @@ function ClusterForm({ data, action }: { data: IntegrationView; action: ReturnTy
         {dirty && <Button onClick={reset}>{KC.cancel}</Button>}
         <Button type="primary" htmlType="submit" loading={action.pending === "save"}>{C.save}</Button>
       </FormActions>
-    </Form>
+    </SettingsForm>
   );
 }
 

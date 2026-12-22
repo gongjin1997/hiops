@@ -143,7 +143,6 @@ export function useHostWrite<V extends object>(env: string, form: FormInstance<V
     close: () => { if (active.current && !lock.current) onClose(); },
     formProps: {
       form, id, onFinish: submit, scrollToFirstError: { focus: true }, disabled: busy || readFailed,
-      classNames: { helpItem: s.help, extra: s.hint },
       onValuesChange: (changed: Partial<V>) => { clear(changed); setDirty(true); },
     },
   };

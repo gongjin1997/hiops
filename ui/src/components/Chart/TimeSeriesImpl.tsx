@@ -28,10 +28,10 @@ export default function TimeSeriesImpl({ x, series, kind, unit, ariaLabel }: { x
       aria: { enabled: true, label: { description: ariaLabel } },
       color: PALETTE,
       grid: { left: 8, right: 16, top: series.length > 1 ? 36 : 16, bottom: 8, containLabel: true },
-      legend: series.length > 1 ? { top: 0, left: 0, icon: "roundRect", itemWidth: 10, itemHeight: 10, itemGap: 20, textStyle: { color: t["color-text-secondary"], fontSize: 12 } } : undefined,
-      tooltip: { trigger: "axis", backgroundColor: t["color-bg-container"], borderColor: t["color-border"], textStyle: { color: t["color-text"], fontSize: 12 } },
+      legend: series.length > 1 ? { top: 0, left: 0, icon: "roundRect", itemWidth: 10, itemHeight: 10, itemGap: 20, textStyle: { ...axisText, color: t["color-text-secondary"] } } : undefined,
+      tooltip: { trigger: "axis", backgroundColor: t["color-bg-container"], borderColor: t["color-border"], textStyle: { ...axisText, color: t["color-text"] } },
       xAxis: { type: "category", data: x, axisLine: { lineStyle: { color: t["chart-axis"] } }, axisTick: { show: false }, axisLabel: axisText },
-      yAxis: { type: "value", splitLine: { lineStyle: { color: t["chart-grid"] } }, axisLabel: { ...axisText, formatter: unit ? `{value} ${unit}` : "{value}" } },
+      yAxis: { type: "value", splitNumber: 3, splitLine: { lineStyle: { color: t["chart-grid"] } }, axisLabel: { ...axisText, formatter: unit ? `{value} ${unit}` : "{value}" } },
       series: series.slice(0, 8).map((sr) => ({
         name: sr.name,
         type: kind,

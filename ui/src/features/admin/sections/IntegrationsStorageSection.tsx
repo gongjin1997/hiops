@@ -14,7 +14,7 @@ import {
 import { ObjectStores } from "../fileStores/ObjectStores";
 import { parseLineList } from "../util";
 import s from "../admin.module.css";
-import { FormActions, Notice, SectionTitle, Status } from "@/foundation";
+import { SettingsForm, FormActions, Notice, SectionTitle, Status } from "@/foundation";
 
 const I = msg.admin.integrations;
 const ST = msg.admin.env.storage;
@@ -149,7 +149,7 @@ function ObjectStoreEditor({
         </Notice>
       )}
       {!!test.error && <Notice type="error">{errorText(test.error)}</Notice>}
-      <Form form={form} layout="vertical" disabled={!canWrite} onFinish={(v) => save.mutate(v)}>
+      <SettingsForm form={form} disabled={!canWrite} onFinish={(v) => save.mutate(v)}>
         {!!save.error && <Notice type="error">{errorText(save.error)}</Notice>}
         <Form.Item name="enabled" label={C.enabled} valuePropName="checked">
           <Switch />
@@ -205,7 +205,7 @@ function ObjectStoreEditor({
             </Button>
           </FormActions>
         )}
-      </Form>
+      </SettingsForm>
     </div>
   );
 }
@@ -306,7 +306,7 @@ export function IntegrationsRegistrySection() {
           </Notice>
         )}
         {!!test.error && <Notice type="error">{errorText(test.error)}</Notice>}
-        <Form form={form} layout="vertical" disabled={!canWrite} onFinish={(v) => save.mutate(v)}>
+        <SettingsForm form={form} disabled={!canWrite} onFinish={(v) => save.mutate(v)}>
           {!!save.error && <Notice type="error">{errorText(save.error)}</Notice>}
           <Form.Item name="enabled" label={C.enabled} valuePropName="checked">
             <Switch />
@@ -356,7 +356,7 @@ export function IntegrationsRegistrySection() {
               </Button>
             </FormActions>
           )}
-        </Form>
+        </SettingsForm>
       </div>
     </div>
   );
@@ -435,7 +435,7 @@ export function IntegrationsDeliverySection() {
           </Notice>
         )}
         {!!test.error && <Notice type="error">{errorText(test.error)}</Notice>}
-        <Form form={form} layout="vertical" disabled={!canWrite} onFinish={(v) => save.mutate(v)}>
+        <SettingsForm form={form} disabled={!canWrite} onFinish={(v) => save.mutate(v)}>
           {!!save.error && <Notice type="error">{errorText(save.error)}</Notice>}
           <Form.Item name="enabled" label={C.enabled} valuePropName="checked">
             <Switch />
@@ -470,7 +470,7 @@ export function IntegrationsDeliverySection() {
               </Button>
             </FormActions>
           )}
-        </Form>
+        </SettingsForm>
       </div>
     </div>
   );

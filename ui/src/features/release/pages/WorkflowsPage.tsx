@@ -560,7 +560,7 @@ function Workspace({ session }: { session: Session }) {
           onRefresh: () => void query.refetch(),
           refreshing: query.isFetching,
           actions: canWrite ? (
-            <Button type="primary" icon={<Plus size={15} />} onClick={openNew}>
+            <Button type="primary" icon={<Plus size={16} />} onClick={openNew}>
               {W.createTemplate}
             </Button>
           ) : undefined,

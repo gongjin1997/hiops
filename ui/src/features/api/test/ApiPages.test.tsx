@@ -239,7 +239,7 @@ it("点行打开详情，关闭回到列表并保留筛选；浏览器返回也�
     return id ? Response.json(call(id, { responseInfo: `HTTP 20${id.slice(-1)}` })) : listed(call("c1"), call("c2", { name: "库存查询" }));
   });
   const detail = async (name: string) =>
-    fireEvent.click(within((await screen.findByText(name)).closest("tr")!).getByRole("button", { name: "查看" }));
+    fireEvent.click(within((await screen.findByText(name)).closest("tr")!).getByRole("button", { name }));
   await detail("库存查询");
   await waitFor(() => expect(router.state.location.pathname).toBe("/console/env/a/api/calls/c2"));
   expect(router.state.location.search).toBe("?outcome=success");
@@ -441,7 +441,7 @@ it("调用结果字典区分 fail（失败）与 error（错误）：列表和�
   expect(within(errRow).getByText("错误")).toBeTruthy();
 
   // 打开 fail 记录详情核对中文显示
-  fireEvent.click(within(failRow).getByRole("button", { name: "查看" }));
+  fireEvent.click(within(failRow).getAllByRole("button")[0]!);
   const drawer = await screen.findByRole("dialog");
   await waitFor(() => expect(within(drawer).getByText("cf1")).toBeTruthy());
   expect(within(drawer).getByText("失败")).toBeTruthy();

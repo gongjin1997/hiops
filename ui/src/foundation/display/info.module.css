@@ -1,6 +1,9 @@
 /* 信息展示（DESIGN.md 5.10）。描述列表、统计卡用组件库，这里只补它没有的。 */
-.desc { min-width: 0; }
-.descHorizontal { min-width: 0; }
+/* 名称紧挨自己的值（4），和下一组隔 16：组件库小号的上下间距都是 8，看不出谁和谁是一组。横排（含手机）时名称在左，不受影响 */
+.desc, .descHorizontal { min-width: 0; }
+.desc tr > th { padding-bottom: var(--hi-space-4) !important; font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm); }
+.desc tr > td { padding-bottom: var(--hi-space-16) !important; }
+.desc tr:last-child > td { padding-bottom: 0 !important; }
 /* 对象摘要：侧栏顶部，下面一条分隔线和分区导航隔开 */
 .object { flex: none; padding: var(--hi-space-16) var(--hi-space-16) var(--hi-space-12); border-bottom: 1px solid var(--hi-color-border); }
 .objectName.objectName { margin: 0; overflow-wrap: anywhere; }
@@ -9,15 +12,20 @@
 
 .stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--hi-space-16); flex: none; }
 @media (max-width: 991px) { .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-.stat { position: relative; height: 100%; }
-.statLink { display: block; color: inherit; }
-.statGo { position: absolute; top: var(--hi-space-16); right: var(--hi-space-16); color: var(--hi-color-text-disabled); }
-.statLink:hover .statGo { color: var(--hi-color-text-secondary); }
+.stat { height: 100%; }
+.statLink { display: block; min-width: 0; color: inherit; }
+/* 名称和右端的箭头各占各的位置：名称放不下时省略，不会和箭头叠在一起 */
+.statHead { display: flex; align-items: center; gap: var(--hi-space-4); }
+.statName { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.statGo { flex: none; color: var(--hi-color-neutral-icon); }
+.statLink:hover .statGo { color: var(--hi-color-text); }
 .statButton { display: block; width: 100%; height: 100%; padding: 0; border: 0; border-radius: var(--hi-radius-lg); background: none;
   font: inherit; color: inherit; text-align: left; cursor: pointer; }
 .statOn.statOn { border-color: var(--hi-color-primary); box-shadow: inset 0 0 0 1px var(--hi-color-primary); }
-.statSub { display: flex; align-items: center; gap: 6px; margin-top: 2px; font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm);
-  color: var(--hi-color-text-secondary); }
+/* 补充行始终一行，几张卡因此等高、数字对齐；放不下时省略，悬停看全文 */
+.statSub { margin-top: var(--hi-space-4); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm);
+  color: var(--hi-color-text-tertiary); }
+.trend.trend { font-size: inherit; line-height: inherit; }
 
 .stage { white-space: nowrap; }
 .stageBar { flex: none; display: inline-flex; width: 64px; }

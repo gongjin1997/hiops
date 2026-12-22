@@ -12,9 +12,8 @@ import { labelOf, statusOptions } from "@/lib/status";
 import { allowsIncidentAction, incidentProblem, incidentReasonError, type IncidentAction, type IncidentProblem } from "../incident";
 import T from "../incidentMessages.json";
 import { monitorApi, monitorKeys, useIncidentDetail, useIncidents, type Incident } from "../api";
-import s from "../monitor.module.css";
 import { episodeDuration, incidentName, IncidentSource, LatestCheck } from "../incidentSource";
-import { ConfirmProvider, DataTable, DescriptionList, FormDrawer, FormModal, Hint, Notice, internalError, RowActions, SectionTitle, Status, Time, TIME_WIDTH, type Column } from "@/foundation";
+import { type Column, ConfirmProvider, DataTable, DescriptionList, FormDrawer, FormModal, Hint, internalError, NameLink, Notice, RowActions, SectionTitle, Status, Time, TIME_WIDTH } from "@/foundation";
 
 const M = msg.monitor;
 const A = M.alerts;
@@ -59,28 +58,27 @@ function EnvironmentAlerts({ env, canHandle }: { env: string; canHandle: boolean
   }, [incidents.data, list.q, list.filters.kind, state, checkId]);
 
   const columns: Column<Incident>[] = [
-    { key: "name", title: A.cols.name, render: (_, r) => <span className={s.strong}>{incidentName(r)}</span> },
-    { key: "kind", title: A.cols.kind, width: 124, render: (_, r) => <Tag variant="outlined">{labelOf(A.kinds, r.kind, "monitor.alertKind")}</Tag> },
+    { key: "name", title: A.cols.name, render: (_, r) => <NameLink onClick={() => setDetailId(r.id)}>{incidentName(r)}</NameLink> },
+    { key: "kind", title: A.cols.kind, width: 124, render: (_, r) => <Tag>{labelOf(A.kinds, r.kind, "monitor.alertKind")}</Tag> },
     { key: "state", title: A.cols.state, width: 104, render: (_, r) => <Status domain="alert" value={r.state} /> },
     { key: "firstSeen", title: A.cols.firstSeen, width: TIME_WIDTH, defaultHidden: true, render: (_, r) => <Time value={r.firstSeen} /> },
     { key: "lastSeen", title: A.cols.lastSeen, width: TIME_WIDTH, render: (_, r) => <Time value={r.lastSeen} /> },
     { key: "duration", title: T.duration, width: 136, defaultHidden: true, render: (_, r) => episodeDuration(r) },
     { key: "handler", title: T.handler, width: 112, defaultHidden: true, render: (_, r) => formatActorName(r.handler ?? "") || msg.common.empty },
     { key: "resolvedAt", title: A.cols.resolvedAt, width: TIME_WIDTH, defaultHidden: true, render: (_, r) => <Time value={r.sourceResolvedAt} /> },
-    {
+    ...(canHandle ? [{
       key: "ops",
       title: A.cols.actions,
-      width: canHandle ? 184 : 88,
-      render: (_, r) => (
+      width: 124,
+      render: (_: unknown, r: Incident) => (
         <RowActions
           actions={[
-            { key: "detail", label: M.common.detail, onClick: () => setDetailId(r.id) },
-            ...(canHandle && !incidents.error && allowsIncidentAction(r, "ack") ? [{ key: "ack", label: A.ack, onClick: () => setActing({ item: r, action: "ack" }) }] : []),
-            ...(canHandle && !incidents.error && allowsIncidentAction(r, "close") ? [{ key: "close", label: A.close, onClick: () => setActing({ item: r, action: "close" }) }] : []),
+            ...(!incidents.error && allowsIncidentAction(r, "ack") ? [{ key: "ack", label: A.ack, onClick: () => setActing({ item: r, action: "ack" }) }] : []),
+            ...(!incidents.error && allowsIncidentAction(r, "close") ? [{ key: "close", label: A.close, onClick: () => setActing({ item: r, action: "close" }) }] : []),
           ]}
         />
       ),
-    },
+    }] : []),
   ];
 
   return (

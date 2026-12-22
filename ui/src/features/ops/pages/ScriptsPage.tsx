@@ -84,9 +84,9 @@ function Registry({ env, app, actor, canWrite, canExec, subject, canReadNodes, c
     {
       key: "ops",
       title: S.cols.actions,
-      width: 260,
+      width: 220,
       render: (_, r) => (
-        <RowActions max={4}
+        <RowActions
           actions={[
             canExec && r.status === "approved"
               ? { key: "run", label: S.run, onClick: () => navigate(envHref(env, `ops/commands?scriptId=${enc(r.id)}`)) }
@@ -141,7 +141,7 @@ function Registry({ env, app, actor, canWrite, canExec, subject, canReadNodes, c
           onRefresh: () => void query.refetch(),
           refreshing: query.isFetching,
           actions: canWrite ? (
-            <Button type="primary" icon={<Plus size={15} />} onClick={() => setEditing("new")}>
+            <Button type="primary" icon={<Plus size={16} />} onClick={() => setEditing("new")}>
               {S.add}
             </Button>
           ) : undefined,

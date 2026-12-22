@@ -2,7 +2,7 @@
 // 两栏（D25）：左边选什么脚本、在哪些主机上跑；右边摘要栏写将要执行什么、脚本内容、目标主机在线情况和预检结果。
 import { type ComponentRef, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
-import { Button, Input, InputNumber, Select, Flex, Row, Col } from "antd";
+import { Button, Input, InputNumber, Select, Row, Col } from "antd";
 import { msg } from "@/i18n";
 import { CodeViewer } from "@/components/Code/Code";
 import { HostPicker, TargetHostList } from "@/components/HostPicker/HostPicker";
@@ -200,56 +200,50 @@ function CommandsForm({ scope, scripts, loading, failed, reload, selectedScript,
         </>
       }
     >
-      <Flex vertical gap={16}>
-        <Notice type="info" action={<Link to={envHref(env, "ops/scripts")}>{M.goScripts}</Link>}>
-          {M.intro}
-        </Notice>
+      <Field label={M.name}>
+        <Input aria-label={M.name} value={name} disabled={job.busy} onChange={(e) => setName(e.target.value)} />
+      </Field>
 
-        <Field label={M.name}>
-          <Input aria-label={M.name} value={name} disabled={job.busy} onChange={(e) => setName(e.target.value)} />
-        </Field>
+      <Field label={M.script} required error={scriptIssue && L.scriptIssue}
+        help={<>{M.intro} <Link className="hi-link" to={envHref(env, "ops/scripts")}>{M.goScripts}</Link></>}>
+        <Select
+          ref={scriptSelect}
+          aria-label={M.script}
+          disabled={plain && job.busy}
+          showSearch={{ optionFilterProp: "label" }}
+          placeholder={M.scriptPlaceholder}
+          notFoundContent={M.noScripts}
+          loading={loading}
+          value={scriptId || undefined}
+          onChange={onScript}
+          options={scripts.map((sc) => ({ value: sc.id, label: `${sc.scriptName} (${sc.type || "shell"})` }))}
+        />
+      </Field>
 
-        <Field label={M.script} required error={scriptIssue && L.scriptIssue}>
-          <Select
-            ref={scriptSelect}
-            aria-label={M.script}
-            disabled={plain && job.busy}
-            showSearch={{ optionFilterProp: "label" }}
-            placeholder={M.scriptPlaceholder}
-            notFoundContent={M.noScripts}
-            loading={loading}
-            value={scriptId || undefined}
-            onChange={onScript}
-            options={scripts.map((sc) => ({ value: sc.id, label: `${sc.scriptName} (${sc.type || "shell"})` }))}
-          />
-        </Field>
+      {(failed || rules.error || job.problem.reload) && <Notice type="error" action={
+        <Button size="small" onClick={reload}>{L.retry}</Button>}>
+        <span>{job.problem.message || rules.error || L.invalid}</span>
+      </Notice>}
+      {!job.problem.reload && (rules.fields.length ? <ParameterFields fields={rules.fields} busy={job.busy}
+        problem={job.problem} values={job.values} change={job.change} /> :
+        job.problem.message && <Notice type="error">{job.problem.message}</Notice>)}
 
-        {(failed || rules.error || job.problem.reload) && <Notice type="error" action={
-          <Button size="small" onClick={reload}>{L.retry}</Button>}>
-          <span>{job.problem.message || rules.error || L.invalid}</span>
-        </Notice>}
-        {!job.problem.reload && (rules.fields.length ? <ParameterFields fields={rules.fields} busy={job.busy}
-          problem={job.problem} values={job.values} change={job.change} /> :
-          job.problem.message && <Notice type="error">{job.problem.message}</Notice>)}
+      <Field label={M.hosts} required error={hostIssue ? <span id="command-hosts-error">{L.hostsIssue}</span> : undefined}>
+        <div ref={hostPicker} role="group" aria-label={M.hosts}
+          aria-invalid={hostIssue || undefined} aria-describedby={hostIssue ? "command-hosts-error" : undefined}>
+          <HostPicker env={env} value={hosts} disabled={job.busy} status={hostIssue ? "error" : undefined}
+            onChange={next => { setHostIssue(false); setHosts(next); }} valueKey="hostName" requireAgent />
+        </div>
+      </Field>
 
-        <Field label={M.hosts} required>
-          <div ref={hostPicker} role="group" aria-label={M.hosts}
-            aria-invalid={hostIssue || undefined} aria-describedby={hostIssue ? "command-hosts-error" : undefined}>
-            <HostPicker env={env} value={hosts} disabled={job.busy} status={hostIssue ? "error" : undefined}
-              onChange={next => { setHostIssue(false); setHosts(next); }} valueKey="hostName" requireAgent />
-          </div>
-          {hostIssue && <span role="alert" id="command-hosts-error" className={s.accountError}>{L.hostsIssue}</span>}
-        </Field>
-
-        <Row gutter={[24, 16]}>
-          <Col xs={24} lg={12}><Field label={M.account}>
-            {job.field}
-          </Field></Col>
-          <Col xs={24} lg={12}><Field label={M.timeout} required>
-            <InputNumber controls={false} disabled={job.busy} min={5} max={7200} value={timeout} onChange={(v) => setTimeoutVal(Number(v ?? 300))} />
-          </Field></Col>
-        </Row>
-      </Flex>
+      <Row gutter={[24, 16]}>
+        <Col xs={24} lg={12}><Field label={M.account}>
+          {job.field}
+        </Field></Col>
+        <Col xs={24} lg={12}><Field label={M.timeout} required>
+          <InputNumber controls={false} disabled={job.busy} min={5} max={7200} value={timeout} onChange={(v) => setTimeoutVal(Number(v ?? 300))} />
+        </Field></Col>
+      </Row>
     </FormPage>
   );
 }

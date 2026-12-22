@@ -184,7 +184,7 @@ function MasterDataContent({ env }: { env: string }) {
         );
       },
     },
-    { key: "type", title: M.cols.type, width: 120, render: (_, r) => <Tag variant="outlined">{typeLabel(r.sourceType)}</Tag> },
+    { key: "type", title: M.cols.type, width: 120, render: (_, r) => <Tag>{typeLabel(r.sourceType)}</Tag> },
     { key: "code", title: M.cols.code, width: 160, ellipsis: true, render: (_, r) => (r.code ? <Mono>{r.code}</Mono> : msg.common.empty) },
     { key: "description", title: M.cols.description, width: 164, ellipsis: true, render: (_, r) => r.description || msg.common.empty },
     canWrite && {

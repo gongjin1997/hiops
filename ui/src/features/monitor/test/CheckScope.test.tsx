@@ -81,7 +81,7 @@ it.each([
   { scopeType: "periodic" },
 ] as const)("编辑 $scopeType 检查保留归属和阶段，不写通知绑定", async (scope) => {
   const writes = mount(scope);
-  fireEvent.click(await screen.findByText("更多"));
+  fireEvent.click(await screen.findByRole("button", { name: "更多" }));
   fireEvent.click(await screen.findByText("编辑"));
   const drawer = within(await screen.findByRole("dialog"));
   fireEvent.change(drawer.getByLabelText(/检查名称/), { target: { value: "变更名称" } });

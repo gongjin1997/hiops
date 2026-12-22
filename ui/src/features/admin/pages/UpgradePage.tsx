@@ -19,7 +19,7 @@ import {
 import { UpgradeLeftovers } from "../UpgradeLeftovers";
 import L from "../upgradeMessages.json";
 import s from "../admin.module.css";
-import { type Column, ConfirmProvider, CopyText, DataTable, DescriptionList, FormDrawer, Hint, Mono, Notice, PageLoading, Panel, RowActions, SectionTitle, StatusDot, Time, TIME_WIDTH, useConfirm } from "@/foundation";
+import { type Column, ConfirmProvider, CopyText, DataTable, DescriptionList, FormDrawer, Hint, Mono, NameLink, Notice, PageLoading, Panel, RowActions, SectionTitle, StatusDot, Time, TIME_WIDTH, useConfirm } from "@/foundation";
 
 const UP = msg.admin.upgrade;
 const C = msg.admin.common;
@@ -350,7 +350,8 @@ function UpgradeWorkspace({ write, actorId }: { write: boolean; actorId: string 
   const historyCols: Column<UpgradeHistoryItem>[] = [
     { key: "ver", title: L.version, width: 172, render: (_, row) =>
       <Flex align="center" gap={4} wrap={false}>
-        <Mono>{recordVersion(row, legacy).version}</Mono>
+        {validId(row.id) ? <NameLink onClick={() => setDetailId(row.id)}><Mono>{recordVersion(row, legacy).version}</Mono></NameLink>
+          : <Mono>{recordVersion(row, legacy).version}</Mono>}
         <Hint>{eventLabel(row, legacy)}{statusOf(row) !== "success" && " · " + L.target}</Hint>
       </Flex> },
     { key: "status", title: L.state, width: 156, render: (_, row) =>
@@ -367,7 +368,6 @@ function UpgradeWorkspace({ write, actorId }: { write: boolean; actorId: string 
       render: (_, row) => <Time value={row.finishedAt} /> },
     { key: "ops", title: UP.cols.actions, width: 146, render: (_, row) => validId(row.id) && (
       <RowActions actions={[
-        { key: "detail", label: C.detail, onClick: () => setDetailId(row.id) },
         allowed(row, "confirm") && { key: "confirm", label: UP.confirmInstall, onClick: () => openReview(row, "confirm") },
         allowed(row, "clear") && { key: "clear", label: UP.clear, danger: true, onClick: () => openReview(row, "clear") },
       ]} />

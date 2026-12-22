@@ -99,7 +99,7 @@ it("列表上点编辑：对话框盖在列表上，不换成详情；保存成�
   const { router, writes } = mount("/console/env/lab/config/items");
   const row = (await screen.findByRole("link", { name: item.key })).closest("tr")!;
   // 行内只有编辑和“更多”（删除），修订历史在详情里
-  expect(within(row).getAllByRole("button").map((b) => b.textContent)).toEqual([T.common.edit, msg.common.more]);
+  expect(within(row).getAllByRole("button").map((b) => b.getAttribute("aria-label") ?? b.textContent)).toEqual([T.common.edit, msg.common.more]);
   fireEvent.click(within(row).getByRole("button", { name: T.common.edit }));
   await waitFor(() => expect(router.state.location.pathname).toBe("/console/env/lab/config/items/c1/edit"));
   const dialog = await formDialog();

@@ -271,7 +271,9 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
         },
       }
     : undefined;
-  const head: ReactNode = toolbar || settings || batch || sortField ? (
+  // 只有标题、没有工具栏的卡片表格：行高和列设置放进卡片头右侧，不为两个图标单独占一行
+  const settingsInHead = variant === "panel" && !!panel?.title && !toolbar && !batch && !sortField && !!settings;
+  const head: ReactNode = !settingsInHead && (toolbar || settings || batch || sortField) ? (
     <Toolbar
       {...toolbar}
       moreFields={sortField ? [...(toolbar?.moreFields ?? []), sortField] : toolbar?.moreFields}
@@ -290,10 +292,14 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
   const foot = noFoot ? null : (
     <Flex align="center" gap={16} className={s.foot}>
       {cursor ? (
-        <Flex gap={8} className={s.pager}>
+        <>
+          <Typography.Text type="secondary" className="hi-num">{msg.common.pageRows(formatNumber(rows.length))}</Typography.Text>
+          {/* 只有一页时不摆两个点不了的按钮 */}
+          {(cursor.hasPrev || cursor.hasNext) && <Flex gap={8} className={s.pager}>
           <Button icon={<ChevronLeft size={16} aria-hidden />} disabled={!cursor.hasPrev} onClick={cursor.onPrev}>{msg.common.prevPage}</Button>
           <Button icon={<ChevronRight size={16} aria-hidden />} iconPlacement="end" disabled={!cursor.hasNext} onClick={cursor.onNext}>{msg.common.nextPage}</Button>
-        </Flex>
+          </Flex>}
+        </>
       ) : (
         <>
           <Typography.Text type="secondary" className="hi-num">{msg.common.total(formatNumber(total ?? rows.length))}</Typography.Text>
@@ -331,7 +337,7 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
   );
   if (variant !== "panel") return frame;
   return (
-    <Panel {...panel} padding="none">
+    <Panel {...panel} extra={settingsInHead ? <>{panel?.extra}{settings}</> : panel?.extra} padding="none">
       {frame}
     </Panel>
   );

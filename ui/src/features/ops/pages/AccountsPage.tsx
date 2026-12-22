@@ -233,7 +233,7 @@ function Accounts({ env, scope, canWrite }: { env: string; scope: string; canWri
           actions: canWrite && data ? (
             <Button
               type="primary"
-              icon={<Plus size={15} />}
+              icon={<Plus size={16} />}
               onClick={() => {
                 setBanner("");
                 create.reset();

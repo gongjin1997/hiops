@@ -50,7 +50,7 @@ export function DescriptionList({ items, columns, layout = "vertical", title, ex
   }));
   return (
     <Descriptions
-      className={layout === "horizontal" ? s.descHorizontal : s.desc}
+      className={phone || layout === "horizontal" ? s.descHorizontal : s.desc}
       items={antItems}
       layout={phone ? "horizontal" : layout}
       colon={false}
@@ -89,7 +89,7 @@ export function Hint({ children }: { children: ReactNode }) {
 
 /** 补充行里“变坏的方向”（错误色）与“变好的方向”（成功色）。 */
 export function Trend({ bad, children }: { bad?: boolean; children: ReactNode }) {
-  return <Typography.Text strong type={bad ? "danger" : "success"}>{children}</Typography.Text>;
+  return <Typography.Text className={s.trend} type={bad ? "danger" : "success"}>{children}</Typography.Text>;
 }
 
 /** 整张卡是链接时看上去像按钮：空格和 Enter 一样能打开（不带修饰键、按住不重复）。 */
@@ -106,21 +106,26 @@ export function StatTile({ label, value, unit, sub, to, spark, onClick, pressed 
   onClick?: () => void; pressed?: boolean;
 }) {
   const body = (
-    <Card hoverable={!!to || !!onClick} className={[s.stat, pressed ? s.statOn : ""].join(" ")} styles={{ body: { padding: "16px 20px 16px 24px" } }}>
-      {to && <ChevronRight size={16} aria-hidden className={s.statGo} />}
+    <Card hoverable={!!to || !!onClick} className={[s.stat, pressed ? s.statOn : ""].join(" ")} styles={{ body: { padding: 16 } }}>
       <Statistic
-        title={label}
+        title={<span className={s.statHead}><span className={s.statName}>{label}</span>{to && <ChevronRight size={16} aria-hidden className={s.statGo} />}</span>}
         value={value as string | number}
         formatter={typeof value === "number" || typeof value === "string" ? undefined : () => value}
-        suffix={unit}
+        suffix={value === msg.common.empty ? undefined : unit}
       />
-      {sub && <div className={s.statSub}>{sub}</div>}
+      {sub && <div className={s.statSub} onMouseEnter={fullOnHover}>{sub}</div>}
       {spark}
     </Card>
   );
   if (to) return <Link to={to} className={s.statLink} onKeyDown={spaceOpens}>{body}</Link>;
   if (onClick) return <button type="button" className={s.statButton} aria-pressed={!!pressed} onClick={onClick}>{body}</button>;
   return body;
+}
+
+/** 被省略时悬停显示全文（内容可能是带颜色的片段，拿不到现成的字符串）。 */
+function fullOnHover(e: { currentTarget: HTMLElement }) {
+  const el = e.currentTarget;
+  el.title = el.scrollWidth > el.clientWidth ? el.textContent ?? "" : "";
 }
 
 /** 一行统计卡：宽屏 4 列，窄屏 2 列。 */

@@ -2,7 +2,7 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Link } from "react-router";
 import { Button, Dropdown, Flex, Tooltip, Typography, type MenuProps } from "antd";
-import { ChevronDown } from "lucide-react";
+import { Ellipsis } from "lucide-react";
 import { msg } from "@/i18n";
 import s from "./dataTable.module.css";
 
@@ -41,7 +41,7 @@ export function actionMenuItems(actions: (RowActionDef | false | null | undefine
 /** 一个行内操作按钮：小号链接按钮；禁用时悬停说明原因。 */
 export function RowActionButton({ action }: { action: RowActionDef }) {
   const button = (
-    <Button type="link" size="small" danger={action.danger} disabled={action.disabled} onClick={action.onClick}>
+    <Button type="link" size="small" className={action.danger ? undefined : s.action} danger={action.danger} disabled={action.disabled} onClick={action.onClick}>
       {action.label}
     </Button>
   );
@@ -104,22 +104,21 @@ function MoreActions({ actions }: { actions: RowActionDef[] }) {
     >
       <Button
         ref={triggerRef}
-        type="link"
+        type="text"
         size="small"
+        title={msg.common.more}
+        aria-label={msg.common.more}
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={open ? menuId : undefined}
         onKeyDown={onEscape}
-        icon={<ChevronDown size={14} aria-hidden />}
-        iconPlacement="end"
-      >
-        {msg.common.more}
-      </Button>
+        icon={<Ellipsis size={16} aria-hidden />}
+      />
     </Dropdown>
   );
 }
 
-/** 行内操作：最常用的在前，最多 3 个可见，其余收进“更多 ▾”；危险操作在“更多”里的最后。 */
+/** 行内操作：最常用的在前，最多 3 个可见，其余收进“更多”（横三点）；危险操作在“更多”里的最后。 */
 export function RowActions({ actions, max = 3 }: { actions: (RowActionDef | false | null | undefined)[]; max?: number }) {
   const list = actions.filter(Boolean) as RowActionDef[];
   const safe = list.filter((a) => !a.danger);

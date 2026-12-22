@@ -2,7 +2,7 @@
 // 字段一律用组件库的 Form 和 Form.Item（竖排，标签在字段上方）；这里只放组件库没有的容器和守卫。
 import { cloneElement, isValidElement, useEffect, useId, useRef, type ReactElement, type ReactNode, type Ref } from "react";
 import { useBlocker } from "react-router";
-import { AutoComplete, Button, Cascader, ConfigProvider, DatePicker, Drawer, Flex, Form, Input, InputNumber, Modal, Select, Steps, TimePicker, TreeSelect, Typography } from "antd";
+import { AutoComplete, Button, Cascader, ConfigProvider, DatePicker, Drawer, Flex, Form, Input, InputNumber, Modal, Select, Steps, TimePicker, TreeSelect, Typography, type FormProps } from "antd";
 import { msg } from "@/i18n";
 import { useElementWidth } from "@/lib/compat/useElementWidth";
 import { useConfirm } from "../feedback/Confirm";
@@ -209,6 +209,11 @@ export function Field({ label, required, error, help, htmlFor, children, ...data
       {control}
     </Form.Item>
   );
+}
+
+/** 设置表单：集成配置、环境设置这类排在卡片里的内联表单。宽屏上字段排两栏，不让右半边空着；操作行用 FormActions。 */
+export function SettingsForm<V = unknown>({ className, ...props }: Omit<FormProps<V>, "layout" | "children"> & { children: ReactNode }) {
+  return <Form<V> {...props} layout="vertical" className={["hi-settings", className].filter(Boolean).join(" ")} />;
 }
 
 /** 表单分组标题：16/24、600；上方 32、下方 16，第一个分组上方不留。 */

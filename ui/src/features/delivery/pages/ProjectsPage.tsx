@@ -108,11 +108,10 @@ export function ProjectsPage() {
     {
       key: "ops",
       title: L.cols.actions,
-      width: 140,
+      width: 116,
       render: (_, r) => (
         <RowActions
           actions={[
-            { key: "view", label: L.view, onClick: () => navigate(envHref(env, `delivery/projects/${enc(r.id)}`)) },
             r.acceptanceReportId
               ? {
                   key: "rpt",
@@ -145,7 +144,7 @@ export function ProjectsPage() {
               onRefresh: () => void projects.refetch(),
               refreshing: projects.isFetching,
               actions: canWrite ? (
-                <Button type="primary" icon={<Plus size={15} />} onClick={() => navigate(envHref(env, "delivery/projects/new"))}>
+                <Button type="primary" icon={<Plus size={16} />} onClick={() => navigate(envHref(env, "delivery/projects/new"))}>
                   {L.newProject}
                 </Button>
               ) : undefined,

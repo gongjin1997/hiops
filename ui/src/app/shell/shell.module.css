@@ -17,9 +17,10 @@
   white-space: nowrap; overflow: hidden; }
 .crumb a { color: var(--hi-color-text-tertiary); }
 .crumb a:hover { color: var(--hi-color-text); }
+/* 放不下时先省略最后一项（悬停看全名），留到 96 宽再省略上级。收缩比要悬殊：上级哪怕只少半个像素也会出省略号 */
 .crumbText { min-width: 0; max-width: 180px; overflow: hidden; text-overflow: ellipsis; }
 .crumbSep { color: var(--hi-color-border-hover); flex: none; }
-.crumbCurrent { flex: 0 1 auto; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; color: var(--hi-color-text); font-size: var(--hi-font-size);
+.crumbCurrent { flex: 0 10000 auto; min-width: 96px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; color: var(--hi-color-text); font-size: var(--hi-font-size);
   line-height: var(--hi-line-height); font-weight: 600; }
 .spacer { display: flex; align-items: center; justify-content: flex-end; flex: 1 0 auto; min-width: var(--hi-size-control); }
 .siteButton { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: var(--hi-size-control); min-width: var(--hi-size-control);
@@ -29,7 +30,7 @@
 .siteButton svg { flex: none; }
 .siteAlert { color: var(--hi-color-warning); }
 .siteName, .siteZone { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.siteName { color: var(--hi-color-text); font-weight: 500; max-width: 180px; }
+.siteName { color: var(--hi-color-text); max-width: 180px; }
 .siteZone { flex: none; max-width: 124px; border-left: 1px solid var(--hi-color-border-strong); margin-left: 2px;
   padding-left: var(--hi-space-8); font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm); }
 /* 页头变窄时先收起站点分区，再收起站点名（按视口宽度，不用 Chrome 105 才有的容器查询） */
@@ -54,7 +55,7 @@
   border: 0; border-radius: var(--hi-radius); background: transparent; cursor: pointer; font: inherit; color: var(--hi-color-text); white-space: nowrap; }
 .account:hover { background: var(--hi-color-nav-hover); }
 .avatar { display: inline-grid; place-items: center; width: 28px; height: 28px; flex: none; border-radius: 50%; background: var(--hi-color-primary);
-  color: var(--hi-color-text-inverse); font-size: var(--hi-font-size-label); font-weight: 600; }
+  color: var(--hi-color-text-inverse); font-size: var(--hi-font-size-label); line-height: var(--hi-line-height-label); font-weight: 600; }
 
 /* ---------- 侧栏 ---------- */
 .sidebar { position: fixed; inset: var(--hi-size-header) auto 0 0; z-index: var(--hi-z-sidebar); width: var(--hi-size-sidebar);

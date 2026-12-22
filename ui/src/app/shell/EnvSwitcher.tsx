@@ -183,7 +183,7 @@ export function EnvSwitcher({ env, platform, canManage, stayWhere, onOpen }: { e
         ref={trigger}
         type="button"
         aria-controls={open ? listId : undefined}
-        className={[p.switch, open ? p.isOpen : "", platform ? p.global : ""].join(" ")}
+        className={[p.switch, open ? p.isOpen : ""].join(" ")}
         aria-haspopup="listbox"
         aria-expanded={open}
         title={platform ? T.header.globalHint : undefined}

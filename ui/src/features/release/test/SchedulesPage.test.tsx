@@ -283,9 +283,9 @@ it("已保存任务不产生更新请求，普通实施成员不能管理其他�
   const client = mount();
   await screen.findByText(weekly.name);
   const tr = within(screen.getByText(weekly.name).closest("tr")!);
-  expect(tr.getByText("更多")).toBeTruthy();
+  expect(tr.getByRole("button", { name: "更多" })).toBeTruthy();
   act(() => { client.setQueryData(authKeys.me, { user: { id: "other" } }); });
-  await waitFor(() => expect(within(screen.getByText(weekly.name).closest("tr")!).queryByText("更多")).toBeNull());
+  await waitFor(() => expect(within(screen.getByText(weekly.name).closest("tr")!).queryByRole("button", { name: "更多" })).toBeNull());
   expect(screen.queryByText("立即执行")).toBeNull();
   expect(screen.queryByText("编辑")).toBeNull();
   expect(screen.getByRole("button", { name: "新建定时任务" })).toBeTruthy();

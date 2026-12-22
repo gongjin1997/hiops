@@ -132,7 +132,7 @@ function GroupList({ env, canWrite }: { env: string; canWrite: boolean }) {
           updatedAt: query.dataUpdatedAt,
           onRefresh: () => void query.refetch(),
           refreshing: query.isFetching,
-          actions: canWrite ? <Button type="primary" icon={<Plus size={15} />} onClick={() => setEditing("new")}>{G.add}</Button> : undefined,
+          actions: canWrite ? <Button type="primary" icon={<Plus size={16} />} onClick={() => setEditing("new")}>{G.add}</Button> : undefined,
         }}
       />
       {canWrite && editing && <GroupEditor env={env} record={editing === "new" ? undefined : editing}

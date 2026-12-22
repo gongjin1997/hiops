@@ -161,7 +161,7 @@ export function ParamImport({ env, kind, existing, unavailable, onImported }: Pr
 
   return (
     <>
-      <Button ref={trigger} icon={<Upload size={15} aria-hidden />} onClick={() => setOpen(true)}>{L.open}</Button>
+      <Button ref={trigger} icon={<Upload size={16} aria-hidden />} onClick={() => setOpen(true)}>{L.open}</Button>
       <Modal open={open} width={800} centered title={L[kind]} destroyOnHidden
         keyboard={!pending} mask={{ closable: false }} closable={!pending}
         afterOpenChange={visible => {
@@ -177,7 +177,7 @@ export function ParamImport({ env, kind, existing, unavailable, onImported }: Pr
             <Flex gap={8} wrap align="center">
               <FileButton ref={choose} accept=".csv,.json" inputLabel={L.file} disabled={pending}
                 onPick={file => void select(file)}>{failure?.issues ? L.reselect : L.choose}</FileButton>
-              <Button type="link" icon={<Download size={15} aria-hidden />} download={kind + "-params.csv"}
+              <Button type="link" icon={<Download size={16} aria-hidden />} download={kind + "-params.csv"}
                 href={"data:text/csv;charset=utf-8," + encodeURIComponent(sample(kind))}>{L.sample}</Button>
               {reading && <span role="status">{L.read}</span>}
               {draft && <span><bdi>{draft.name}</bdi> · <Bytes value={draft.size} /></span>}

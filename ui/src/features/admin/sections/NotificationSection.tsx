@@ -12,7 +12,7 @@ import { availableKinds, canTest, notifications, testSummary, type Channel, type
 import type { NotificationModel } from "../useNotificationChannels";
 import { ChannelDetails, NotificationDrawer, purposeText } from "./NotificationDrawer";
 import s from "../admin.module.css";
-import { ConfirmProvider, CopyText, DataTable, DescriptionList, FormDrawer, LOADED, Notice, RowActions, Status, StatusDot, TIME_WIDTH, Time, useConfirm, type Column } from "@/foundation";
+import { type Column, ConfirmProvider, CopyText, DataTable, DescriptionList, FormDrawer, LOADED, NameLink, Notice, RowActions, Status, StatusDot, Time, TIME_WIDTH, useConfirm } from "@/foundation";
 
 const C = msg.admin.common;
 
@@ -92,11 +92,9 @@ function ChannelSection({ model, list, summary, statusError, userId }: Props & {
   };
   const columns: Column<Channel>[] = [
     { key: "name", title: N.name, render: (_, c) => (
-      <Button type="link" size="small" className={s.channelName} title={c.name} onClick={() => show(c, true)}>
-        <span ref={saved === c.id ? row : undefined}>{c.name}</span>
-      </Button>
+      <NameLink onClick={() => show(c, true)}><span ref={saved === c.id ? row : undefined} title={c.name}>{c.name}</span></NameLink>
     ) },
-    { key: "kind", title: N.kind, width: 136, render: (_, c) => <Tag variant="outlined">{F.kinds[c.kind]}</Tag> },
+    { key: "kind", title: N.kind, width: 136, render: (_, c) => <Tag>{F.kinds[c.kind]}</Tag> },
     { key: "purposes", width: 112, title: N.purposes, render: (_, c) => purposeText(c.purposes) },
     { key: "status", width: 152, title: N.test, render: (_, c) => {
       const local = attemptFor(c);

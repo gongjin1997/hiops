@@ -1,6 +1,5 @@
 // 用户管理列表（docs/design/页面设计.md 7.17，P1）：仅用户列表，不显示已下线的用户组、服务账号和角色权限（D24）。
 import { useEffect, useMemo, useState } from "react";
-import { Link, useNavigate } from "react-router";
 import { Button, Form, Input, Modal, Switch, Tag } from "antd";
 import { Plus } from "lucide-react";
 import { msg } from "@/i18n";
@@ -13,8 +12,7 @@ import { formatTime } from "@/lib/format";
 import { adminApi, adminKeys, useAdminAccounts, type AccountCredentialResult, type AdminAccount } from "../api";
 import { AccountStatus } from "../sections/AccountStatus";
 import { accountDisplayStatus } from "../util";
-import s from "../admin.module.css";
-import { DataTable, FormDrawer, Mono, Notice, OneTimeSecret, RowActions, StatusTag, useConfirm, type Column } from "@/foundation";
+import { type Column, DataTable, FormDrawer, Mono, NameLink, Notice, OneTimeSecret, RowActions, useConfirm } from "@/foundation";
 
 const U = msg.admin.users;
 const C = msg.admin.common;
@@ -26,7 +24,6 @@ interface IssuedSecret {
 }
 
 export function UsersPage() {
-  const navigate = useNavigate();
   const me = useMe();
   const perms = usePermissions(undefined);
   const confirm = useConfirm();
@@ -82,9 +79,7 @@ export function UsersPage() {
       key: "name",
       title: U.cols.name,
       render: (_, r) => (
-        <Link to={`/console/admin/users/${enc(r.id)}/profile`} className={s.strong}>
-          {r.name}
-        </Link>
+        <NameLink to={`/console/admin/users/${enc(r.id)}/profile`}>{r.name}</NameLink>
       ),
     },
     { key: "username", title: U.cols.username, width: 168, render: (_, r) => <Mono>{r.username}</Mono> },
@@ -98,26 +93,25 @@ export function UsersPage() {
       key: "source",
       title: U.cols.source,
       width: 108,
-      render: (_, r) => <Tag variant="outlined">{labelOf(U.sources, r.credentialType, "admin.userSource")}</Tag>,
+      render: (_, r) => <Tag>{labelOf(U.sources, r.credentialType, "admin.userSource")}</Tag>,
     },
     {
       key: "isAdmin",
       title: U.cols.isAdmin,
       width: 120,
-      render: (_, r) => (r.isAdmin ? <StatusTag tone="processing" icon={false}>{U.platformAdmin}</StatusTag> : U.member),
+      render: (_, r) => (r.isAdmin ? <Tag>{U.platformAdmin}</Tag> : U.member),
     },
-    {
+    ...(canWrite ? [{
       key: "ops",
       title: U.cols.actions,
-      width: canWrite ? 220 : 88,
-      render: (_, r) => {
+      width: 156,
+      render: (_: unknown, r: AdminAccount) => {
         const isSelf = me.data?.user.id === r.id;
         return (
           <RowActions
             actions={[
-              { key: "detail", label: C.detail, onClick: () => navigate(`/console/admin/users/${enc(r.id)}/profile`) },
-              canWrite && { key: "edit", label: C.edit, onClick: () => setDrawer({ open: true, editing: r }) },
-              canWrite && {
+              { key: "edit", label: C.edit, onClick: () => setDrawer({ open: true, editing: r }) },
+              {
                 key: "reset",
                 label: U.resetPwd,
                 disabled: isSelf || r.status === "disabled",
@@ -131,8 +125,8 @@ export function UsersPage() {
                     onOk: () => resetCred.mutateAsync(r),
                   }),
               },
-              canWrite && { key: "unlock", label: U.unlock, onClick: () => unlock.mutate(r.id) },
-              canWrite && {
+              { key: "unlock", label: U.unlock, onClick: () => unlock.mutate(r.id) },
+              {
                 key: "toggle",
                 label: r.status === "disabled" ? U.enable : U.disable,
                 danger: r.status !== "disabled",
@@ -148,7 +142,7 @@ export function UsersPage() {
                     onOk: () => toggleStatus.mutateAsync(r),
                   }),
               },
-              canWrite && {
+              {
                 key: "revoke",
                 label: U.revokeSessions,
                 danger: true,
@@ -165,7 +159,7 @@ export function UsersPage() {
           />
         );
       },
-    },
+    }] : []),
   ];
 
   return (

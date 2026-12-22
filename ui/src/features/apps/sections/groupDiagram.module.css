@@ -2,7 +2,7 @@
 .root:fullscreen { padding: var(--hi-space-24); overflow: auto; }
 .bar, .tools { display: flex; align-items: center; gap: var(--hi-space-8); flex-wrap: wrap; }
 .bar { padding-bottom: var(--hi-space-8); }
-.tools { margin-left: auto; font-variant-numeric: tabular-nums; font-size: var(--hi-font-size-sm); gap: var(--hi-space-2); }
+.tools { margin-left: auto; font-variant-numeric: tabular-nums; font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm); gap: var(--hi-space-2); }
 .frame { position: relative; min-width: 0; }
 .viewport { min-height: 12rem; max-height: min(55vh, 34rem); overflow: auto; background: var(--hi-color-bg-layout);
   border-radius: var(--hi-radius); border: 1px solid var(--hi-color-border); overscroll-behavior: contain; }
@@ -19,8 +19,8 @@
 @keyframes flow { to { stroke-dashoffset: -18; } }
 .chosen, .edge:hover { stroke-width: 2; stroke: var(--hi-color-text); }
 .header, .start, .node { position: absolute; text-align: center; }
-.header { font-size: var(--hi-font-size-label); }
-.header small { color: var(--hi-color-text-secondary); font-size: var(--hi-font-size-sm); }
+.header { font-size: var(--hi-font-size-label); line-height: var(--hi-line-height-label); }
+.header small { color: var(--hi-color-text-secondary); font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm); }
 .header strong, .header small, .node span { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .start, .node { display: flex; align-items: center; padding-inline: var(--hi-space-12); gap: var(--hi-space-8);
   border: 1px solid var(--hi-color-border-strong); border-radius: var(--hi-radius); color: var(--hi-color-text); font: inherit; }
@@ -33,7 +33,7 @@
 .node[data-status=succeeded] svg { color: var(--hi-color-success); }
 .node[data-status=failed], .node[data-status=timed_out], .header[data-invalid=true], .error { color: var(--hi-color-error); }
 .error { margin-block: var(--hi-space-4); }
-.hint { margin: var(--hi-space-8) 0 0; font-size: var(--hi-font-size-sm); color: var(--hi-color-text-secondary); }
+.hint { margin: var(--hi-space-8) 0 0; font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm); color: var(--hi-color-text-secondary); }
 .fields { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--hi-space-12); overflow-wrap: anywhere; }
 .fields dt { color: var(--hi-color-text-tertiary); }
 .map { width: 8rem; height: 5rem; position: absolute; right: var(--hi-space-16); bottom: var(--hi-space-16);

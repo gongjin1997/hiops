@@ -122,6 +122,7 @@ export const common = {
   fieldRequired: (field: string) => `请填写${field}`,
   refreshEvery: (seconds: number) => `每 ${seconds} 秒刷新`,
   total: (n: string) => `共 ${n} 条`,
+  pageRows: (n: string) => `本页 ${n} 条`,
   totalOf: (n: string, unit: string) => `共 ${n} ${unit}`,
   selected: (n: string, unit = "条") => `已选 ${n} ${unit}`,
   selectedAnnounce: (n: string, unit = "条") => `已选 ${n} ${unit}，可以批量操作`,

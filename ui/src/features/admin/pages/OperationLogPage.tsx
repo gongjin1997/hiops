@@ -6,7 +6,7 @@ import { useCursorPager, useListState } from "@/lib/list";
 import { labelOf, statusOptions } from "@/lib/status";
 import { formatAuditAction, formatAuditActor, formatAuditObject, formatAuditResourceType, isLongAuditId } from "@/lib/audit/format";
 import { useOperationLogs, type AuditEntry } from "../api";
-import { CopyText, DataTable, DescriptionList, FormDrawer, Mono, Notice, Person, RowActions, SectionTitle, Status, StatusBadge, Time, TIME_WIDTH, type Column } from "@/foundation";
+import { type Column, CopyText, DataTable, DescriptionList, FormDrawer, Mono, NameLink, Notice, Person, SectionTitle, Status, StatusBadge, Time, TIME_WIDTH } from "@/foundation";
 import { Flex } from "antd";
 
 const T = msg.admin.opLog;
@@ -41,7 +41,7 @@ export function OperationLogPage() {
         key: "eventAction",
         title: T.cols.action,
         width: 180,
-        render: (_, r) => <span title={r.action}>{formatAuditAction(r.action)}</span>,
+        render: (_, r) => <NameLink onClick={() => setOpen(r)}><span title={r.action}>{formatAuditAction(r.action)}</span></NameLink>,
       },
       {
         key: "object",
@@ -54,7 +54,6 @@ export function OperationLogPage() {
       },
       { key: "outcome", title: T.cols.outcome, width: 96, render: (_, r) => <Status domain="auditOutcome" value={r.outcome} /> },
       { key: "source", title: T.cols.source, width: 136, defaultHidden: true, render: (_, r) => <Mono>{r.sourceIp || msg.common.empty}</Mono> },
-      { key: "ops", title: T.cols.actions, width: 76, render: (_, r) => <RowActions actions={[{ key: "detail", label: T.detail, onClick: () => setOpen(r) }]} /> },
     ],
     [],
   );

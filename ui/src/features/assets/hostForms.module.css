@@ -1,5 +1,3 @@
 .feedback { display: block; overflow-wrap: anywhere; border-radius: var(--hi-radius-xs); }
-.help { font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm); }
-.hint { font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm); }
 .drawerError { flex: 0 0 100%; min-width: 0; }
 .context { margin-bottom: var(--hi-space-16); overflow-wrap: anywhere; }
