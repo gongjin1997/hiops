@@ -19,7 +19,7 @@ import (
 )
 
 // DefaultMaxFiles is how many code files one directory may hold directly.
-const DefaultMaxFiles = 15
+const DefaultMaxFiles = 30
 
 // TestDir is the name of the directory that holds a package's tests.
 const TestDir = "test"
