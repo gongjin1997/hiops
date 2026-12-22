@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"hiops/internal/delivery/site"
 	"hiops/internal/httpx"
 	"hiops/internal/keyring"
 	"hiops/internal/store"
@@ -171,11 +172,29 @@ FROM delivery_v2_param_snapshots WHERE id=$1`, snapshotID).Scan(
 	return snap, nil
 }
 
-func (s *Service) createParamSnapshotTx(ctx context.Context, tx *sql.Tx, proj Project) (ParamSnapshot, error) {
+// paramVersions maps each planned service to the version it runs, whose defaults
+// fill its blank parameters. Like the checks in VerifyProject, a service planned
+// at two versions goes by its first item.
+func paramVersions(proj Project, items []PlanItem) map[string]string {
+	versions := map[string]string{}
+	for _, it := range items {
+		if it.Action != ActionSkip && it.Action != ActionRemove && it.ToVersionID != "" && versions[it.ServiceName] == "" {
+			versions[it.ServiceName] = it.ToVersionID
+		}
+	}
+	if len(versions) == 0 {
+		return site.OneVersion(proj.TargetVersionID)
+	}
+	return versions
+}
+
+// createParamSnapshotTx freezes the parameters for all of the project's items:
+// a retry or verification of any of them reads this snapshot later.
+func (s *Service) createParamSnapshotTx(ctx context.Context, tx *sql.Tx, proj Project, items []PlanItem) (ParamSnapshot, error) {
 	if s.SiteService == nil {
 		return ParamSnapshot{}, paramsUnavailableError(errors.New("未挂载现场参数服务"))
 	}
-	plain, siteRedacted, digest, err := s.SiteService.LoadParamSnapshotDataTx(ctx, tx, proj.EnvID, proj.Product)
+	plain, siteRedacted, digest, err := s.SiteService.LoadParamSnapshotDataTx(ctx, tx, proj.EnvID, proj.Product, paramVersions(proj, items))
 	if err != nil {
 		return ParamSnapshot{}, paramsUnavailableError(err)
 	}

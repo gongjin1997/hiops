@@ -97,7 +97,7 @@ func TestMigrationV148ThreeWayPostgres(t *testing.T) {
 }
 
 // TestSitePlanningValidationAutoHostParamsAndCertificatesPostgres verifies P5-17 planning:
-//   - Required params & type checks (int, jdbc) reject invalid input
+//   - Type checks (int, jdbc) reject invalid input
 //   - Secret params encrypted at rest and writeOnly on GET (hasValue=true, value="")
 //   - Host-class parameters auto-generated from service host bindings
 //   - Certificate expiry alerts (expiring_soon / expired)
@@ -111,21 +111,7 @@ func TestSitePlanningValidationAutoHostParamsAndCertificatesPostgres(t *testing.
 		"manifestRelPath": "1.0.0/" + sampleproduct.ProductCode + "/manifest-v2.json",
 	}, http.StatusCreated, &pv)
 
-	// 1. Missing required DB_PASSWORD -> rejected (422).
-	missingResp := h.DoRaw(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
-		"product":   sampleproduct.ProductCode,
-		"versionId": pv.ID,
-		"parameters": []map[string]any{
-			{"key": "DB_JDBC_URL", "scope": "environment", "value": "jdbc:postgresql://127.0.0.1:5432/demo"},
-			{"key": "DB_USERNAME", "scope": "environment", "value": "hiops"},
-		},
-	}, nil)
-	_ = missingResp.Body.Close()
-	if missingResp.StatusCode != http.StatusUnprocessableEntity {
-		t.Fatalf("expected 422 for missing required DB_PASSWORD, got HTTP %d", missingResp.StatusCode)
-	}
-
-	// 2. Wrong type for SERVICE_PORT_BASE (int) & DB_JDBC_URL (jdbc) -> rejected (422).
+	// 1. Wrong type for SERVICE_PORT_BASE (int) & DB_JDBC_URL (jdbc) -> rejected (422).
 	badTypeResp := h.DoRaw(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
 		"product":   sampleproduct.ProductCode,
 		"versionId": pv.ID,
@@ -141,7 +127,7 @@ func TestSitePlanningValidationAutoHostParamsAndCertificatesPostgres(t *testing.
 		t.Fatalf("expected 422 for type mismatch, got HTTP %d", badTypeResp.StatusCode)
 	}
 
-	// 3. Valid plan with host bindings & secret param -> saved, secret redacted on GET, host params auto-generated!
+	// 2. Valid plan with host bindings & secret param -> saved, secret redacted on GET, host params auto-generated!
 	var saved site.SitePlanView
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
 		"product":   sampleproduct.ProductCode,
@@ -175,7 +161,7 @@ func TestSitePlanningValidationAutoHostParamsAndCertificatesPostgres(t *testing.
 		t.Fatal("missing DB_PASSWORD in saved plan")
 	}
 
-	// 4. Certificates expiry countdown & status.
+	// 3. Certificates expiry countdown & status.
 	var expSoon site.SiteCertificate
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/certificates", map[string]any{
 		"name":        "api-tls",

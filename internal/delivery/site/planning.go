@@ -1,6 +1,7 @@
 package site
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -10,8 +11,10 @@ import (
 	"errors"
 	"fmt"
 	"hiops/internal/recordformat"
+	"maps"
 	"math"
 	"net/http"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -100,7 +103,11 @@ func validateParamValuesFields(defs []version.ParamDefinition, values map[string
 			if strings.TrimSpace(d.DefaultValue) != "" {
 				val = d.DefaultValue
 			} else if d.Required {
-				addErr(k, fmt.Sprintf("缺少必填参数 %s（作用域 %s）", d.Key, d.Scope))
+				place := "环境参数"
+				if d.Scope == "service" {
+					place = "服务 " + strings.TrimSpace(d.Service)
+				}
+				addErr(k, fmt.Sprintf("缺少必填参数 %s（%s）", d.Key, place))
 				continue
 			} else {
 				continue
@@ -357,6 +364,10 @@ ON CONFLICT(env_id, product, service_name) DO UPDATE SET
 			p.Service = strings.TrimSpace(p.Service)
 		}
 		isSens := p.Sensitive || sensitiveByKey[paramLookupKey(scope, p.Service, p.Key)]
+		if isSens && strings.TrimSpace(p.Value) == "" {
+			// The form never shows a secret, so a blank one means "keep it".
+			continue
+		}
 		var priorRaw string
 		var priorSens bool
 		priorErr := tx.QueryRowContext(ctx, `SELECT value_text, sensitive FROM delivery_site_param_values
@@ -408,13 +419,19 @@ ON CONFLICT(env_id, product, scope, service_name, param_key) DO UPDATE SET
 		}
 	}
 
-	// Validate combined stored parameters against Manifest v2 parameter definitions inside tx so invalid values roll back cleanly!
-	if pv != nil {
-		plainMap, _, perr := s.loadPlainParamMapTx(ctx, tx, envID, req.Product)
+	// Check only what this request submitted, inside the tx so invalid values roll
+	// back. Parameters are filled in one at a time: the ones still missing are
+	// listed in validationErrors and stop the precheck, not this save.
+	if pv != nil && len(submittedParamIdx) > 0 {
+		plainMap, _, perr := s.loadPlainParamMapTx(ctx, tx, envID, req.Product, nil)
 		if perr != nil {
 			return SitePlanView{}, perr
 		}
-		if paramFE := validateParamValuesFields(pv.Parameters, plainMap, submittedParamIdx); paramFE.Any() {
+		submitted := slices.DeleteFunc(slices.Clone(pv.Parameters), func(d version.ParamDefinition) bool {
+			_, ok := submittedParamIdx[paramLookupKey(d.Scope, d.Service, d.Key)]
+			return !ok
+		})
+		if paramFE := validateParamValuesFields(submitted, plainMap, submittedParamIdx); paramFE.Any() {
 			return SitePlanView{}, paramFE.Err()
 		}
 	}
@@ -443,7 +460,15 @@ type ParamSnapshotEntry struct {
 	Sensitive   bool   `json:"sensitive"`
 }
 
-func (s *Service) loadPlainParamMapTx(ctx context.Context, tx *sql.Tx, envID, product string) (map[string]string, []ParamSnapshotEntry, error) {
+// OneVersion is the usual versions argument of the loaders below: every service
+// runs versionID.
+func OneVersion(versionID string) map[string]string {
+	return map[string]string{"": versionID}
+}
+
+// loadPlainParamMapTx reads the saved values and fills blank ones with the
+// defaults of the versions the services run (service name -> version ID).
+func (s *Service) loadPlainParamMapTx(ctx context.Context, tx *sql.Tx, envID, product string, versions map[string]string) (map[string]string, []ParamSnapshotEntry, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT scope, service_name, param_key, value_text, sensitive
 FROM delivery_site_param_values WHERE env_id=$1 AND product=$2 ORDER BY scope, service_name, param_key`, envID, product)
 	if err != nil {
@@ -479,10 +504,65 @@ FROM delivery_site_param_values WHERE env_id=$1 AND product=$2 ORDER BY scope, s
 			Sensitive:   sens,
 		})
 	}
+	if err := rows.Close(); err != nil {
+		return nil, nil, err
+	}
 	if err := rows.Err(); err != nil {
 		return nil, nil, err
 	}
-	return out, redacted, nil
+	redacted, err = fillParamDefaults(ctx, tx, versions, out, redacted)
+	return out, redacted, err
+}
+
+// fillParamDefaults gives blank parameters the version's default, the rule
+// ValidateParamValues checks by, so execution runs on the values the precheck
+// accepted. When services run different versions, as a rollback can, defaults
+// are filled per service and each one keeps its own version's value.
+func fillParamDefaults(ctx context.Context, tx *sql.Tx, versions, vals map[string]string, entries []ParamSnapshotEntry) ([]ParamSnapshotEntry, error) {
+	distinct := slices.Compact(slices.Sorted(maps.Values(versions)))
+	if len(distinct) == 1 {
+		versions = OneVersion(distinct[0])
+	}
+	blank := func(key string) bool { return strings.TrimSpace(vals[key]) == "" }
+	for _, svc := range slices.Sorted(maps.Keys(versions)) {
+		// Service parameters come first: they win over an environment one of the same name.
+		rows, err := tx.QueryContext(ctx, `SELECT scope,service_name,param_key,default_value,sensitive OR lower(param_type)='secret'
+ FROM delivery_version_params
+ WHERE version_id=$1 AND btrim(default_value)<>'' AND ($2='' OR scope='environment' OR btrim(service_name)=$2)
+ ORDER BY scope DESC,service_name,param_key`, versions[svc], svc)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var e ParamSnapshotEntry
+			if err := rows.Scan(&e.Scope, &e.ServiceName, &e.Key, &e.Value, &e.Sensitive); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			key := paramLookupKey(e.Scope, e.ServiceName, e.Key)
+			if svc != "" && e.Scope != "service" && blank(key) {
+				e.Scope, e.ServiceName = "service", svc
+				key = paramLookupKey(e.Scope, e.ServiceName, e.Key)
+			}
+			if !blank(key) {
+				continue
+			}
+			vals[key] = e.Value
+			if e.Sensitive {
+				e.Value = "已设置"
+			}
+			entries = append(slices.DeleteFunc(entries, func(old ParamSnapshotEntry) bool {
+				return paramLookupKey(old.Scope, old.ServiceName, old.Key) == key
+			}), e)
+		}
+		if err := errors.Join(rows.Close(), rows.Err()); err != nil {
+			return nil, err
+		}
+	}
+	slices.SortFunc(entries, func(a, b ParamSnapshotEntry) int {
+		return cmp.Or(cmp.Compare(a.Scope, b.Scope), cmp.Compare(a.ServiceName, b.ServiceName), cmp.Compare(a.Key, b.Key))
+	})
+	return entries, nil
 }
 
 func computeParamDigest(vals map[string]string) string {
@@ -498,9 +578,10 @@ func computeParamDigest(vals map[string]string) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
-// LoadPlainParamValues loads decrypted parameter values (for execution/precheck only, never serialized directly to HTTP).
-func (s *Service) LoadPlainParamValues(ctx context.Context, envID, product string) (map[string]string, string, error) {
-	vals, _, digest, err := s.LoadParamSnapshotData(ctx, envID, product)
+// LoadPlainParamValues loads decrypted parameter values, blank ones filled with
+// the versions' defaults (for execution/precheck only, never serialized directly to HTTP).
+func (s *Service) LoadPlainParamValues(ctx context.Context, envID, product string, versions map[string]string) (map[string]string, string, error) {
+	vals, _, digest, err := s.LoadParamSnapshotData(ctx, envID, product, versions)
 	if err != nil {
 		return nil, "", &paramReadError{err}
 	}
@@ -509,22 +590,18 @@ func (s *Service) LoadPlainParamValues(ctx context.Context, envID, product strin
 
 // LoadParamSnapshotData loads decrypted parameter values, redacted entries, and SHA-256 digest
 // over all plaintext values (including secrets) for B05 frozen parameter snapshots.
-func (s *Service) LoadParamSnapshotData(ctx context.Context, envID, product string) (map[string]string, []ParamSnapshotEntry, string, error) {
+func (s *Service) LoadParamSnapshotData(ctx context.Context, envID, product string, versions map[string]string) (map[string]string, []ParamSnapshotEntry, string, error) {
 	tx, err := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return nil, nil, "", err
 	}
 	defer tx.Rollback()
-	vals, redacted, err := s.loadPlainParamMapTx(ctx, tx, envID, product)
-	if err != nil {
-		return nil, nil, "", err
-	}
-	return vals, redacted, computeParamDigest(vals), nil
+	return s.LoadParamSnapshotDataTx(ctx, tx, envID, product, versions)
 }
 
 // LoadParamSnapshotDataTx runs inside an existing transaction (e.g., B06 StartExecution tx).
-func (s *Service) LoadParamSnapshotDataTx(ctx context.Context, tx *sql.Tx, envID, product string) (map[string]string, []ParamSnapshotEntry, string, error) {
-	vals, redacted, err := s.loadPlainParamMapTx(ctx, tx, envID, product)
+func (s *Service) LoadParamSnapshotDataTx(ctx context.Context, tx *sql.Tx, envID, product string, versions map[string]string) (map[string]string, []ParamSnapshotEntry, string, error) {
+	vals, redacted, err := s.loadPlainParamMapTx(ctx, tx, envID, product, versions)
 	if err != nil {
 		return nil, nil, "", err
 	}

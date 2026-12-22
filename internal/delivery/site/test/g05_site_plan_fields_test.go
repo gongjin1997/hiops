@@ -4,8 +4,10 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"strings"
 	"testing"
 
+	"hiops/internal/delivery/site"
 	"hiops/internal/delivery/version"
 	"hiops/internal/httpx"
 	"hiops/internal/testkit/sampleproduct"
@@ -92,16 +94,17 @@ func TestSitePlanG05FieldErrorsPostgres(t *testing.T) {
 		}
 	}
 
-	// 4. Omitted required parameter maps to parameters field.
-	f4 := decodeG05Fields(t, h.DoRaw(http.MethodPut, url, map[string]any{
+	// 4. A required parameter left out does not block saving the others; the plan lists it as missing.
+	var saved site.SitePlanView
+	h.API(http.MethodPut, url, map[string]any{
 		"product":   sampleproduct.ProductCode,
 		"versionId": pv.ID,
 		"parameters": []map[string]any{
 			{"key": "DB_JDBC_URL", "scope": "environment", "value": "jdbc:postgresql://127.0.0.1:5432/demo"},
 			{"key": "DB_USERNAME", "scope": "environment", "value": "hiops"},
 		},
-	}, nil), http.StatusUnprocessableEntity)
-	if f4["parameters"] == "" {
-		t.Fatalf("expected parameters field error for omitted required key, got %+v", f4)
+	}, http.StatusOK, &saved)
+	if len(saved.ValidationErrors) != 1 || !strings.Contains(saved.ValidationErrors[0], "DB_PASSWORD") {
+		t.Fatalf("expected DB_PASSWORD to be listed as missing, got %v", saved.ValidationErrors)
 	}
 }

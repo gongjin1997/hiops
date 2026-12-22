@@ -445,4 +445,42 @@ describe("P5-25 W09 工程参数部署规划与服务候选回归", () => {
     const dialog = await screen.findByRole("dialog");
     expect((within(dialog).getByRole("textbox") as HTMLInputElement).value).toBe("blue");
   });
+
+  it("没填的参数写明用版本默认值，必填又没有默认值的标警告，一次只保存一个", async () => {
+    const { qc, writes } = mount({ tab: "environment", withCustomParams: false });
+    await act(async () => {
+      qc.setQueryData(deliveryKeys.version("pv-1"), {
+        id: "pv-1", product: "erp", version: "1.0.0",
+        services: [{ name: "order-api", tier: "M2", deployMode: "template", defaultReplicas: 2 }],
+        parameters: [
+          { key: "SITE_TAG", scope: "environment", type: "string", required: true },
+          { key: "DB_PASSWORD", scope: "environment", type: "secret", required: true, sensitive: true },
+          { key: "PORT", scope: "environment", type: "int", required: true, defaultValue: "8080" },
+          { key: "LEVEL", scope: "environment", type: "string", required: false, defaultValue: "info" },
+          { key: "NOTE", scope: "environment", type: "string", required: false },
+        ],
+      });
+      qc.setQueryData(deliveryKeys.sitePlan("lab", "erp", "pv-1"), {
+        envId: "lab", product: "erp", versionId: "pv-1", bindings: [], certificates: [],
+        parameters: [{ key: "LEVEL", scope: "environment", sensitive: false, hasValue: false }],
+      });
+    });
+    const row = async (key: string) => within((await screen.findByText(key)).closest("tr") as HTMLElement);
+    expect((await row("SITE_TAG")).getByText(P.requiredNotSet)).toBeTruthy();
+    expect((await row("DB_PASSWORD")).getByText(P.requiredNotSet)).toBeTruthy();
+    expect((await row("NOTE")).getByText(P.notSet)).toBeTruthy();
+    for (const [key, value] of [["PORT", "8080"], ["LEVEL", "info"]]) {
+      const r = await row(key!);
+      expect(r.getByText(value!)).toBeTruthy();
+      expect(r.getByText(P.versionDefault)).toBeTruthy();
+    }
+    fireEvent.click((await row("PORT")).getByRole("button", { name: P.edit }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText(P.defaultHelp("8080"))).toBeTruthy();
+    fireEvent.change(within(dialog).getByRole("textbox"), { target: { value: "9090" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: msg.common.save }));
+    await waitFor(() => expect(writes).toHaveLength(1));
+    expect(writes[0]!.body).toEqual({ product: "erp", versionId: "pv-1",
+      parameters: [{ key: "PORT", scope: "environment", service: "", value: "9090", sensitive: false }] });
+  });
 });

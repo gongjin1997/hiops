@@ -659,7 +659,7 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 			}
 			var flatParams map[string]string
 			if s.SiteService != nil {
-				if plainMap, _, perr := s.SiteService.LoadPlainParamValues(ctx, proj.EnvID, proj.Product); perr == nil {
+				if plainMap, _, perr := s.SiteService.LoadPlainParamValues(ctx, proj.EnvID, proj.Product, site.OneVersion(itemPV.ID)); perr == nil {
 					flatParams = FlattenSnapshotParams(plainMap, it.ServiceName)
 				}
 			}

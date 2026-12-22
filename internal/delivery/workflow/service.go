@@ -726,7 +726,7 @@ func (s *Service) StartExecution(ctx context.Context, envID, projectID, actorID,
 		execItems = append(execItems, it)
 	}
 
-	snap, err := s.createParamSnapshotTx(ctx, tx, proj)
+	snap, err := s.createParamSnapshotTx(ctx, tx, proj, items)
 	if err != nil {
 		return Project{}, err
 	}
@@ -2045,7 +2045,7 @@ func (s *Service) VerifyProject(ctx context.Context, envID, projectID, actorID, 
 	// B17 #8: Reuse frozen B05 parameter snapshot (or capture one for dialingTest) so secrets never enter exec_steps.
 	snapshotID := strings.TrimSpace(proj.ParamSnapshotID)
 	if snapshotID == "" {
-		snap, serr := s.createParamSnapshotTx(ctx, tx, proj)
+		snap, serr := s.createParamSnapshotTx(ctx, tx, proj, items)
 		if serr != nil {
 			return Project{}, serr
 		}
@@ -2391,7 +2391,7 @@ func (s *Service) RetryFailed(ctx context.Context, envID, projectID string, useL
 		if oldSnapID != "" {
 			_ = tx.QueryRowContext(ctx, `SELECT digest FROM delivery_v2_param_snapshots WHERE id=$1`, oldSnapID).Scan(&oldDigest)
 		}
-		snap, serr := s.createParamSnapshotTx(ctx, tx, proj)
+		snap, serr := s.createParamSnapshotTx(ctx, tx, proj, preItems)
 		if serr != nil {
 			return Project{}, serr
 		}

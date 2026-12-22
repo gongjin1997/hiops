@@ -57,6 +57,14 @@ function historyValue(row: ParamHistoryEntry, value?: string) {
   return <span title={label}><Mono>{label ?? msg.common.empty}</Mono></span>;
 }
 
+/** 版本参数表的一行：已保存的值，加上版本定义里的必填和默认值。 */
+interface PlannedParam extends ParamValueView {
+  service: string;
+  required: boolean;
+  defaultValue?: string;
+  fromDefault: boolean;
+}
+
 function TargetEnvironmentField({
   id,
   env,
@@ -146,7 +154,7 @@ function ParamsWorkspace({ env }: { env: string }) {
   const [bindingHosts, setBindingHosts] = useState<string[]>([]);
   const [bindingForm] = Form.useForm<{ targetEnvironment?: string; dynamicGroupId?: string; replicas: number; port?: number; workPath?: string }>();
 
-  const [editParam, setEditParam] = useState<{ key: string; scope: string; service?: string; sensitive: boolean; value?: string } | null>(null);
+  const [editParam, setEditParam] = useState<PlannedParam | null>(null);
   const [paramForm] = Form.useForm<{ value: string }>();
 
   const [editSpec, setEditSpec] = useState<SpecDraft | null>(null);
@@ -329,21 +337,26 @@ function ParamsWorkspace({ env }: { env: string }) {
     }
     const suggestMap = new Map((plan.data?.suggestions ?? []).map((s) => [`${s.scope}:${s.service ?? ""}:${s.key}`, s.value]));
     const defs = (versionDetail.data?.parameters ?? []).filter((d) => d.scope === targetScope);
-    const rows = defs.map((d) => {
+    const rows = defs.map((d): PlannedParam => {
       const id = `${d.scope}:${d.service ?? ""}:${d.key}`;
       const val = valueMap.get(id);
       // D-02: an unsaved planned parameter is prefilled from this tab's own
       // parameters (the ones deploy templates use) when one has the same name.
       const suggestion = val ? undefined : suggestMap.get(id);
+      const saved = !!val?.hasValue;
       return {
         key: d.key,
         scope: d.scope,
         service: d.service ?? "",
-        value: val?.value ?? suggestion ?? d.defaultValue ?? "",
+        // 没填或清空的参数，执行时用版本默认值，这里也显示默认值。
+        value: (saved ? val?.value : suggestion ?? d.defaultValue) ?? "",
         sensitive: !!d.sensitive || !!val?.sensitive,
-        hasValue: val ? val.hasValue : !!d.defaultValue,
+        hasValue: saved || !!d.defaultValue,
         generated: !!val?.generated,
         suggested: suggestion !== undefined,
+        required: d.required,
+        defaultValue: d.sensitive ? undefined : d.defaultValue,
+        fromDefault: !saved && suggestion === undefined && !!d.defaultValue,
         updatedAt: val?.updatedAt,
       };
     });
@@ -367,26 +380,27 @@ function ParamsWorkspace({ env }: { env: string }) {
     options: (versions.data ?? []).map((v) => ({ value: v.id, label: `${v.product} · ${v.version}` })),
   }] : [];
 
-  const paramCols: Column<ParamValueView>[] = [
+  const unset = (required: boolean) => required
+    ? <StatusDot tone="warning">{P.requiredNotSet}</StatusDot>
+    : <Typography.Text type="secondary">{P.notSet}</Typography.Text>;
+  const paramCols: Column<PlannedParam>[] = [
     { key: "k", title: P.paramCols.key, render: (_, r) => <Mono>{r.key}</Mono> },
     ...(tab === "service" ? [{ key: "svc", title: P.paramCols.service, width: 150, dataIndex: "service" as const }] : []),
     {
       key: "val",
       title: P.paramCols.value,
       render: (_, r) =>
-        r.sensitive ? (
-          <StatusDot tone={r.hasValue ? "success" : "neutral"}>{r.hasValue ? P.sensitive : P.notSet}</StatusDot>
-        ) : r.value ? (
+        r.sensitive && r.hasValue ? (
+          <StatusDot tone="success">{P.sensitive}</StatusDot>
+        ) : !r.sensitive && r.value ? (
           <Mono>{r.value}</Mono>
-        ) : (
-          <Typography.Text type="secondary">{P.notSet}</Typography.Text>
-        ),
+        ) : unset(r.required),
     },
     {
       key: "src",
       title: P.paramCols.source,
       width: 132,
-      render: (_, r) => (r.generated ? <Tag>{P.generated}</Tag> : r.suggested ? <Tag>{P.suggested}</Tag> : msg.common.empty),
+      render: (_, r) => (r.generated ? <Tag>{P.generated}</Tag> : r.suggested ? <Tag>{P.suggested}</Tag> : r.fromDefault ? <Tag>{P.versionDefault}</Tag> : msg.common.empty),
     },
     { key: "upd", title: P.paramCols.updatedAt, width: TIME_WIDTH, render: (_, r) => <Time value={r.updatedAt} /> },
     {
@@ -402,7 +416,7 @@ function ParamsWorkspace({ env }: { env: string }) {
                   label: P.edit,
                   onClick: () => {
                     paramForm.setFieldsValue({ value: r.sensitive ? "" : r.value ?? "" });
-                    setEditParam({ key: r.key, scope: r.scope, service: r.service, sensitive: r.sensitive, value: r.value });
+                    setEditParam(r);
                   },
                 }
               : false,
@@ -840,7 +854,7 @@ function ParamsWorkspace({ env }: { env: string }) {
           {validationNotice && <PaneSection>{validationNotice}</PaneSection>}
           <PaneSection><Notice type="info">{P.twoStoresNote}</Notice></PaneSection>
           <Panel height="auto" variant="plain" padding="none">
-            <DataTable<ParamValueView>
+            <DataTable<PlannedParam>
               variant="bare"
               columns={paramCols}
               data={mergedParams}
@@ -871,7 +885,7 @@ function ParamsWorkspace({ env }: { env: string }) {
           </Panel>
         </>
       ) : activeVersionId ? (
-        <DataTable<ParamValueView>
+        <DataTable<PlannedParam>
           variant="bare"
           toolbar={sharedToolbar}
           notice={validationNotice}
@@ -950,7 +964,7 @@ function ParamsWorkspace({ env }: { env: string }) {
         }}
       >
         <Form form={paramForm} layout="vertical">
-          <Form.Item name="value" label={P.value} extra={editParam?.sensitive ? P.sensitiveHelp : undefined}>
+          <Form.Item name="value" label={P.value} extra={editParam?.sensitive ? P.sensitiveHelp : editParam?.defaultValue ? P.defaultHelp(editParam.defaultValue) : undefined}>
             {editParam?.sensitive ? <Input.Password /> : <Input />}
           </Form.Item>
         </Form>
