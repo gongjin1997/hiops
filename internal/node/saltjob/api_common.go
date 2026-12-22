@@ -93,9 +93,7 @@ func LookupOriginalAgent(r *http.Request, tx *sql.Tx, project, target string) (a
 }
 
 func OriginalAgentRequest(w http.ResponseWriter, r *http.Request, value any) bool {
-	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
-	d.DisallowUnknownFields()
-	if err := d.Decode(value); err != nil || d.Decode(new(json.RawMessage)) != io.EOF {
+	if httpx.StrictJSON(http.MaxBytesReader(w, r.Body, 64<<10), value) != nil {
 		OriginalAgentResult(w, 422, nil, "请求字段无效或包含未登记的参数")
 		return false
 	}

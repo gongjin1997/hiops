@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"hiops/internal/openapi"
-	"io"
 	"net/http"
 	"time"
 
@@ -201,10 +200,8 @@ func (s *Service) submitInstalledServiceOperation(w http.ResponseWriter, r *http
 		httpx.Fail(w, http.StatusBadRequest, "请提供有效的 Idempotency-Key")
 		return
 	}
-	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10))
-	decoder.DisallowUnknownFields()
 	var input installedServiceInput
-	if decoder.Decode(&input) != nil || decoder.Decode(new(any)) != io.EOF || !release.ValidReleaseText(node, 128) ||
+	if httpx.StrictJSON(http.MaxBytesReader(w, r.Body, 4<<10), &input) != nil || !release.ValidReleaseText(node, 128) ||
 		!release.ApplicationSlug.MatchString(input.Application) || !release.ValidReleaseText(input.ReleaseID, 128) ||
 		!release.ValidReleaseText(input.TaskID, 128) || !agentproto.ValidInstalledServiceAction(input.Action) {
 		httpx.Fail(w, http.StatusBadRequest, "已安装软件的服务动作无效")

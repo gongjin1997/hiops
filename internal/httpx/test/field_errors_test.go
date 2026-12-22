@@ -2,8 +2,10 @@ package httpx_test
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"hiops/internal/httpx"
@@ -52,5 +54,25 @@ func TestFieldErrorsCollectorAndFailFields(t *testing.T) {
 	}
 	if env.Error.Details.Fields[0].Field != "name" || env.Error.Details.Fields[1].Field != "steps[2].timeout" {
 		t.Fatalf("unexpected field paths: %+v", env.Error.Details.Fields)
+	}
+}
+
+// A-23: one strict decoder for requests and files.
+func TestStrictJSONRejectsUnknownFieldsAndTrailingContent(t *testing.T) {
+	type in struct {
+		Name string `json:"name"`
+	}
+	var v in
+	if err := httpx.StrictJSON(strings.NewReader(`{"name":"a"}`), &v); err != nil || v.Name != "a" {
+		t.Fatalf("plain value: %v %+v", err, v)
+	}
+	if err := httpx.StrictJSON(strings.NewReader(`{"name":"a","extra":1}`), &v); err == nil || errors.Is(err, httpx.ErrTrailingJSON) {
+		t.Fatalf("unknown field: %v", err)
+	}
+	if err := httpx.StrictJSON(strings.NewReader(`{"name":"a"} {}`), &v); !errors.Is(err, httpx.ErrTrailingJSON) {
+		t.Fatalf("trailing value: %v", err)
+	}
+	if err := httpx.StrictJSON(strings.NewReader(`{"name":"a"}  `), &v); err != nil {
+		t.Fatalf("trailing space: %v", err)
 	}
 }

@@ -4,9 +4,7 @@ import (
 	"context"
 	"crypto/subtle"
 	"database/sql"
-	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"time"
 
@@ -259,10 +257,8 @@ func (s *Service) claimNodeLifecycle(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) reportNodeLifecycle(w http.ResponseWriter, r *http.Request) {
-	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10))
-	decoder.DisallowUnknownFields()
 	var report agentproto.LifecycleResult
-	if decoder.Decode(&report) != nil || decoder.Decode(new(any)) != io.EOF ||
+	if httpx.StrictJSON(http.MaxBytesReader(w, r.Body, 4<<10), &report) != nil ||
 		len(report.Lease) != 64 || len(report.State) > 32 || report.Success && report.Uncertain {
 		httpx.Fail(w, http.StatusBadRequest, "本地服务回执无效")
 		return
@@ -346,9 +342,7 @@ func (s *Service) submitNodeLifecycle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var input NodeLifecycleOperationRequest
-	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10))
-	decoder.DisallowUnknownFields()
-	if decoder.Decode(&input) != nil || decoder.Decode(new(any)) != io.EOF ||
+	if httpx.StrictJSON(http.MaxBytesReader(w, r.Body, 4<<10), &input) != nil ||
 		!release.ValidReleaseText(input.NodeID, 128) || !agentproto.ValidLifecycleAction(input.Action) {
 		httpx.Fail(w, http.StatusBadRequest, "本地服务动作无效")
 		return

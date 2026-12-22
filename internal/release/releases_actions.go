@@ -123,15 +123,12 @@ func decodeOptionalReleaseActionRequest(w http.ResponseWriter, r *http.Request) 
 		httpx.Fail(w, http.StatusBadRequest, "请求内容无效")
 		return body, false, false
 	}
-	dec := json.NewDecoder(bytes.NewReader(trimmed))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&body); err != nil {
-		httpx.Fail(w, http.StatusBadRequest, "请求内容无效")
-		return body, false, false
-	}
-	var extra any
-	if err := dec.Decode(&extra); err != io.EOF {
-		httpx.Fail(w, http.StatusBadRequest, "请求包含额外内容")
+	if err := httpx.StrictJSON(bytes.NewReader(trimmed), &body); err != nil {
+		if errors.Is(err, httpx.ErrTrailingJSON) {
+			httpx.Fail(w, http.StatusBadRequest, "请求包含额外内容")
+		} else {
+			httpx.Fail(w, http.StatusBadRequest, "请求内容无效")
+		}
 		return body, false, false
 	}
 	explicitNodes := body.NodeIDs != nil
