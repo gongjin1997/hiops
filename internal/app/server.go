@@ -1046,7 +1046,7 @@ func (s *Server) ExecutionService() *execution.Service {
 				}
 				// B09: record out-of-band host changes (deploy_stack / ops_job) against hosts tracked in delivery_live_inventory.
 				// Releases record theirs when the node reports, through the same site entry point.
-				if run.Kind != execution.KindServiceCheck && target.TargetKind == execution.TargetHost &&
+				if target.TargetKind == execution.TargetHost &&
 					target.Status != execution.StatusSkipped && target.Status != execution.StatusCancelled {
 					sourceKind := "ops_job"
 					if run.Kind == execution.KindTemplate {
