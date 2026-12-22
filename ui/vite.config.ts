@@ -80,6 +80,13 @@ export default defineConfig({
   },
   server: {
     port: 5173,
+    fs: {
+      // 允许离线帮助页直接读取仓库根目录 docs/用户手册.md（单一正文来源）
+      allow: [
+        fileURLToPath(new URL(".", import.meta.url)),
+        fileURLToPath(new URL("../docs", import.meta.url)),
+      ],
+    },
     proxy: {
       "/api": { target: backend, changeOrigin: false },
     },

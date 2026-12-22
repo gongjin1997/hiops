@@ -1,0 +1,172 @@
+/* 离线使用手册页样式（DESIGN.md 第 3、4 节）：仅用设计令牌，兼容 Chrome 92。 */
+.reader {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow: auto;
+}
+
+.banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--hi-space-8);
+  padding-bottom: var(--hi-space-12);
+  border-bottom: 1px solid var(--hi-color-split);
+}
+
+.intro {
+  font-size: var(--hi-font-size-sm);
+  line-height: var(--hi-line-height-sm);
+}
+
+.article {
+  display: flex;
+  flex-direction: column;
+  gap: var(--hi-space-16);
+  max-width: 920px;
+  min-width: 0;
+  outline: none;
+}
+
+.article:focus-visible {
+  outline: 2px solid var(--hi-color-accent);
+  outline-offset: var(--hi-space-4);
+  border-radius: var(--hi-radius-sm);
+}
+
+.articleHead {
+  display: flex;
+  flex-direction: column;
+  gap: var(--hi-space-8);
+  min-width: 0;
+}
+
+.routePath {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.sectionHeading {
+  margin: 0;
+  font-size: var(--hi-font-size-xl);
+  line-height: var(--hi-line-height-xl);
+  font-weight: 600;
+  color: var(--hi-color-text);
+}
+
+.aliases {
+  font-size: var(--hi-font-size-sm);
+  line-height: var(--hi-line-height-sm);
+}
+
+.blocks {
+  display: flex;
+  flex-direction: column;
+  gap: var(--hi-space-12);
+  color: var(--hi-color-text);
+  font-size: var(--hi-font-size);
+  line-height: var(--hi-line-height);
+}
+
+.paragraph {
+  margin: 0;
+}
+
+.subheading {
+  margin: var(--hi-space-8) 0 0;
+  font-size: var(--hi-font-size-lg);
+  line-height: var(--hi-line-height-lg);
+  font-weight: 600;
+  color: var(--hi-color-text);
+}
+
+.unorderedList,
+.orderedList {
+  margin: 0;
+  padding-left: var(--hi-space-20);
+  display: flex;
+  flex-direction: column;
+  gap: var(--hi-space-8);
+}
+
+.unorderedList {
+  list-style: disc;
+}
+
+.orderedList {
+  list-style: decimal;
+}
+
+.subList {
+  margin: var(--hi-space-4) 0 0;
+  padding-left: var(--hi-space-20);
+  list-style: circle;
+  display: flex;
+  flex-direction: column;
+  gap: var(--hi-space-4);
+}
+
+.listItem {
+  line-height: var(--hi-line-height);
+}
+
+.inlineCode {
+  font-family: var(--hi-font-family-code);
+  font-size: var(--hi-font-size-label);
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.docTag {
+  margin-inline: var(--hi-space-2);
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.codeBlock {
+  margin: 0;
+  padding: var(--hi-space-12) var(--hi-space-16);
+  overflow: auto;
+  border: 1px solid var(--hi-color-border);
+  border-radius: var(--hi-radius-sm);
+  background: var(--hi-color-fill-1);
+  font-family: var(--hi-font-family-code);
+  font-size: var(--hi-font-size-label);
+  line-height: var(--hi-line-height-label);
+}
+
+.tableWrap {
+  width: 100%;
+  overflow-x: auto;
+}
+
+.articleFoot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--hi-space-12);
+  margin-top: var(--hi-space-8);
+  padding-top: var(--hi-space-16);
+  border-top: 1px solid var(--hi-color-split);
+}
+
+.offlineHint {
+  font-size: var(--hi-font-size-sm);
+  line-height: var(--hi-line-height-sm);
+}
+
+@media (max-width: 767px) {
+  .reader {
+    flex: none;
+    overflow: visible;
+  }
+
+  .articleFoot {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}
