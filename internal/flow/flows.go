@@ -726,8 +726,12 @@ func (s *Service) flowNamedAction(w http.ResponseWriter, r *http.Request, action
 
 func (s *Service) executeFlowAction(w http.ResponseWriter, r *http.Request, action, stepKey, reason, confirmEnvironment string) {
 	in := struct{ Action, Key, Reason string }{Action: action, Key: stepKey, Reason: reason}
+	// R-05: resume and retry are one action; both routes stay for existing callers.
+	if in.Action == "resume" {
+		in.Action = "retry"
+	}
 	switch in.Action {
-	case "cancel", "retry", "resume", "approve", "reject":
+	case "cancel", "retry", "approve", "reject":
 	default:
 		httpx.FailField(w, "action", "未知操作")
 		return
@@ -742,7 +746,7 @@ func (s *Service) executeFlowAction(w http.ResponseWriter, r *http.Request, acti
 		return
 	}
 	ctx, p, id := r.Context(), r.PathValue("project"), r.PathValue("run")
-	if in.Action == "retry" || in.Action == "resume" {
+	if in.Action == "retry" {
 		if err := httpx.RequireProductionConfirm(ctx, s.DB, p, confirmEnvironment); err != nil {
 			httpx.RespondReleaseError(w, err)
 			return
@@ -766,7 +770,7 @@ func (s *Service) executeFlowAction(w http.ResponseWriter, r *http.Request, acti
 		return
 	}
 	var restartedSteps []string
-	if in.Action == "retry" || in.Action == "resume" {
+	if in.Action == "retry" {
 		if state != "failed" && state != "running" {
 			httpx.Fail(w, 409, "编排当前状态不允许重试或续跑")
 			return
