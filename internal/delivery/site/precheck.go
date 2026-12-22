@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"hiops/internal/agentproto"
 	"hiops/internal/delivery/version"
 	"hiops/internal/deploy/sqlstep"
 	"hiops/internal/environment"
@@ -426,7 +427,7 @@ FROM node_agents WHERE project_id=$1`, envID)
 			addItem("node_online", host, svcLabel, "节点在线与执行通道检查", PrecheckFailed, fmt.Sprintf("主机 %s 节点已停用或退服", host), nil)
 			continue
 		}
-		if !nr.seenAt.Valid || now.Sub(nr.seenAt.Time) > 2*time.Minute {
+		if !nr.seenAt.Valid || now.Sub(nr.seenAt.Time) > agentproto.OnlineWindow {
 			addItem("node_online", host, svcLabel, "节点在线与执行通道检查", PrecheckFailed, fmt.Sprintf("主机 %s 节点当前离线或心跳超时", host), nil)
 		} else {
 			addItem("node_online", host, svcLabel, "节点在线与执行通道检查", PrecheckPassed,

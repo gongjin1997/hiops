@@ -173,7 +173,7 @@ func (p *Plan) Check(ctx context.Context, tx *sql.Tx, env, actor, key string, fi
 		p.Users = make(map[string]string, len(targets))
 		for _, node := range targets {
 			var online bool
-			err := tx.QueryRowContext(ctx, `SELECT coalesce(last_seen>clock_timestamp()-interval '2 minutes',false) FROM node_agents WHERE project_id=$1 AND id=$2`, env, node.NodeID).Scan(&online)
+			err := tx.QueryRowContext(ctx, `SELECT coalesce(last_seen>clock_timestamp()-`+agentproto.OnlineWindowSQL+`,false) FROM node_agents WHERE project_id=$1 AND id=$2`, env, node.NodeID).Scan(&online)
 			if err != nil {
 				return err
 			}

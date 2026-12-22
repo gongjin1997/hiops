@@ -67,7 +67,7 @@ func (s *Service) agentRuntimeReport(w http.ResponseWriter, r *http.Request) {
 	var disabled, fresh bool
 	err := s.DB.QueryRowContext(r.Context(), `SELECT coalesce(reported_version,''),coalesce(reported_revision,''),coalesce(poll_protocol,''),
  poll_observed_at,last_legacy_poll_at,disabled_at IS NOT NULL OR retired_at IS NOT NULL OR token_hash='',
- coalesce(poll_observed_at>statement_timestamp()-interval '2 minutes' AND last_seen>=poll_observed_at,false)
+ coalesce(poll_observed_at>statement_timestamp()-`+agentproto.OnlineWindowSQL+` AND last_seen>=poll_observed_at,false)
  FROM node_agents WHERE project_id=$1 AND id=$2`, out.EnvID, out.NodeID).Scan(&out.Version, &out.Revision, &out.Protocol, &out.ObservedAt, &out.LastLegacyPollAt, &disabled, &fresh)
 	if errors.Is(err, sql.ErrNoRows) {
 		httpx.Fail(w, 404, "当前环境未登记此节点")

@@ -13,6 +13,7 @@ import (
 
 	"github.com/lib/pq"
 
+	"hiops/internal/agentproto"
 	"hiops/internal/audit"
 	"hiops/internal/execution"
 	"hiops/internal/httpx"
@@ -196,7 +197,7 @@ func (s *Service) readTelemetry(w http.ResponseWriter, r *http.Request) {
 
 // The same snapshot determines both newly detected and recovered source episodes.
 const incidentSources = `WITH sources AS MATERIALIZED (
- SELECT 'node' AS kind,id AS source_id,name FROM node_agents WHERE project_id=$1 AND disabled_at IS NULL AND retired_at IS NULL AND last_seen<now()-interval '2 minutes'
+ SELECT 'node' AS kind,id AS source_id,name FROM node_agents WHERE project_id=$1 AND disabled_at IS NULL AND retired_at IS NULL AND last_seen<now()-` + agentproto.OnlineWindowSQL + `
  UNION ALL SELECT 'job',id,name FROM unnest($2::text[],$3::text[]) AS job(id,name)
  UNION ALL SELECT 'release',id,name FROM release_records WHERE project_id=$1 AND status='failed' AND updated_at>=now()-interval '7 days'
  UNION ALL SELECT 'uncertain',t.id,n.name FROM release_tasks t JOIN release_records r ON r.id=t.release_id JOIN node_agents n ON n.id=t.node_id AND n.project_id=r.project_id WHERE r.project_id=$1 AND t.result_uncertain

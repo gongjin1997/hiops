@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/lib/pq"
+	"hiops/internal/agentproto"
 	"hiops/internal/cmdb/catalog"
 )
 
@@ -288,7 +289,7 @@ func projectObservedHostAgents(ctx context.Context, q catalog.Reader, project st
 		addresses = append(addresses, host.Str("host_innerip"))
 	}
 	rows, err := q.QueryContext(ctx, `SELECT n.name,n.address,
- bool_or(n.disabled_at IS NULL AND n.last_seen >= statement_timestamp()-interval '2 minutes')
+ bool_or(n.disabled_at IS NULL AND n.last_seen >= statement_timestamp()-`+agentproto.OnlineWindowSQL+`)
  FROM node_agents n JOIN (SELECT DISTINCT name,address FROM unnest($2::text[],$3::text[]) AS wanted(name,address)) w
  ON w.name=n.name AND w.address=n.address
  WHERE n.project_id=$1 GROUP BY n.name,n.address

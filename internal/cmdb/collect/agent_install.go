@@ -88,7 +88,7 @@ func (s service) PrepareHostAgent(w http.ResponseWriter, r *http.Request) {
 				return catalog.Result{}, catalog.Invalid("master不存在")
 			}
 		}
-		rows, err := tx.QueryContext(ctx, `SELECT id, coalesce(last_seen >= statement_timestamp()-interval '2 minutes',false),
+		rows, err := tx.QueryContext(ctx, `SELECT id, coalesce(last_seen >= statement_timestamp()-`+agentproto.OnlineWindowSQL+`,false),
  n.token_hash=''
  FROM node_agents n WHERE project_id=$1 AND name=$2 AND address=$3 AND disabled_at IS NULL
  ORDER BY id LIMIT 2 FOR SHARE`, project, in.Name, in.IP)
