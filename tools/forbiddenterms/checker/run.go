@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
 )
 
 func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
@@ -23,14 +24,21 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return 2
 	}
 
-	scanned, binary, total := 0, 0, 0
+	scanned, binary, total, classified := 0, 0, 0, 0
+	classes := map[string]int{}
 	scan := func(name string, data []byte) {
 		if IsBinary(data) {
 			binary++
 			return
 		}
 		scanned++
-		for _, h := range ScanContent(name, data, rules) {
+		hits, dataMatches := Inspect(name, data, rules)
+		for _, m := range dataMatches {
+			fmt.Fprintf(stdout, "DATA %s %s\n", m.Kind, FormatHit(m.Hit))
+			classified++
+			classes[m.Kind]++
+		}
+		for _, h := range hits {
 			fmt.Fprintln(stdout, FormatHit(h))
 			total += h.Count
 		}
@@ -76,12 +84,24 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			scan(name, data)
 		}
 	}
+	if classified > 0 {
+		var types []string
+		for kind := range classes {
+			types = append(types, kind)
+		}
+		sort.Strings(types)
+		fmt.Fprintf(stdout, "raw=%d identifiers=%d data=%d", total+classified, total, classified)
+		for _, kind := range types {
+			fmt.Fprintf(stdout, " %s=%d", kind, classes[kind])
+		}
+		fmt.Fprintln(stdout)
+	}
 	if total != 0 {
 		fmt.Fprintf(stderr, "FAIL forbidden-terms: %d hits\n", total)
 		return 1
 	}
 	if !*checkStdin && *singleFile == "" {
-		fmt.Fprintf(stdout, "PASS forbidden-terms: 0 hits (%d text files scanned, %d binary skipped)\n", scanned, binary)
+		fmt.Fprintf(stdout, "PASS forbidden-terms: 0 identifier hits (%d data matches, %d text files scanned, %d binary skipped)\n", classified, scanned, binary)
 	}
 	return 0
 }

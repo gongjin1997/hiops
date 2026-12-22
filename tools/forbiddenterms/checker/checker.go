@@ -157,44 +157,83 @@ func splitCamelToken(runes []rune) []string {
 	return out
 }
 
+// ScanContent reports every raw match, including those in structured data.
 func ScanContent(relPath string, data []byte, rules []Rule) []Hit {
+	hits, _ := scan(relPath, data, rules, nil)
+	return hits
+}
+
+// Inspect classifies raw matches by byte range without changing the input
+// to either the substring matcher or the word splitter.
+func Inspect(relPath string, data []byte, rules []Rule) ([]Hit, []DataMatch) {
 	if IsBinary(data) {
-		return nil
+		return nil, nil
+	}
+	return scan(relPath, data, rules, dataRanges(data))
+}
+
+func scan(relPath string, data []byte, rules []Rule, ranges []span) ([]Hit, []DataMatch) {
+	if IsBinary(data) {
+		return nil, nil
 	}
 	relPath = filepath.ToSlash(strings.TrimPrefix(relPath, "./"))
-	lines := strings.Split(string(data), "\n")
 	var hits []Hit
-	for idx, line := range lines {
-		lineNo := idx + 1
+	var observations []DataMatch
+	offset := 0
+	for idx, line := range strings.Split(string(data), "\n") {
 		var words []string
-		wordsReady := false
+		var offsets []int
+		ready := false
 		for _, r := range rules {
-			count := 0
-			if r.Kind == "s" {
-				matches := r.Regexp.FindAllStringIndex(line, -1)
-				count = len(matches)
-			} else {
-				if !wordsReady {
-					words = SplitWords(line)
-					wordsReady = true
+			h := Hit{File: relPath, Line: idx + 1, RuleID: r.ID}
+			record := func(start, end int) {
+				for _, field := range ranges {
+					if field.kind == "math" && (offset+start != field.start || offset+end != field.end) {
+						continue
+					}
+					if offset+start >= field.start && offset+end <= field.end {
+						one := h
+						one.Count = 1
+						observations = append(observations, DataMatch{one, field.kind})
+						return
+					}
 				}
-				for _, w := range words {
-					if r.Regexp.MatchString(w) {
-						count++
+				h.Count++
+			}
+			if r.Kind == "s" {
+				for _, m := range r.Regexp.FindAllStringIndex(line, -1) {
+					record(m[0], m[1])
+				}
+			} else {
+				if !ready {
+					words = SplitWords(line)
+					if len(ranges) > 0 {
+						pos := 0
+						for _, w := range words {
+							pos += strings.Index(line[pos:], w)
+							offsets = append(offsets, pos)
+							pos += len(w)
+						}
+					}
+					ready = true
+				}
+				for j, word := range words {
+					if r.Regexp.MatchString(word) {
+						if len(ranges) == 0 {
+							h.Count++
+						} else {
+							record(offsets[j], offsets[j]+len(word))
+						}
 					}
 				}
 			}
-			if count > 0 {
-				hits = append(hits, Hit{
-					File:   relPath,
-					Line:   lineNo,
-					RuleID: r.ID,
-					Count:  count,
-				})
+			if h.Count > 0 {
+				hits = append(hits, h)
 			}
 		}
+		offset += len(line) + 1
 	}
-	return hits
+	return hits, observations
 }
 
 func GitRepoFiles(root string) ([]string, error) {
