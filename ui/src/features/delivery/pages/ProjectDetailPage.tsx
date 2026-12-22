@@ -188,6 +188,7 @@ function ProjectWorkspace({ env, id, step, item }: { env: string; id: string; st
   }
 
   const readOnly = projectReadOnly(project);
+  const gateReason = !readOnly && activeNode && !activeNode.gateSatisfied ? activeNode.gateReason : undefined;
   const { missing } = checks;
   const retryBody = retryConfirmMessage(project);
   const formError = !prod.isProd && act.isError && typeof act.variables !== "string" &&
@@ -286,14 +287,13 @@ function ProjectWorkspace({ env, id, step, item }: { env: string; id: string; st
         </>}
       >
         {/* 一个视图一个主按钮（DESIGN.md 5.17）：工程级的“重试失败项”“开始执行”优先，其次是步骤自己的提交动作；上一步、下一步是导航，用默认按钮。
-            工程已结束的只读状态、这一步还没满足的门控写在卡片脚左侧，不在内容顶部再叠提示条 */}
+            工程已结束的只读状态、这一步还没满足的门控写在卡片脚左侧，不在内容顶部再叠提示条；门控没满足时“下一步”不能点（页面设计 7.3） */}
         <Panel
           variant="plain"
           title={activeNode?.label ?? project.name}
           subtitle={activeNode?.description}
           extra={primaryActions}
-          status={readOnly ? DT.readOnlyNote : activeNode?.gateReason && !activeNode.gateSatisfied
-            ? <StatusDot tone="warning">{DT.gate(activeNode.gateReason)}</StatusDot> : undefined}
+          status={readOnly ? DT.readOnlyNote : gateReason ? <StatusDot tone="warning">{DT.gate(gateReason)}</StatusDot> : undefined}
           footer={
             <>
               <Button
@@ -303,7 +303,7 @@ function ProjectWorkspace({ env, id, step, item }: { env: string; id: string; st
                 {DT.prev}
               </Button>
               <Button
-                disabled={!neighbors.next}
+                disabled={!neighbors.next || !!gateReason}
                 onClick={() => neighbors.next && navigate(envHref(env, `delivery/projects/${enc(project.id)}/${enc(neighbors.next)}`))}
               >
                 {DT.next}

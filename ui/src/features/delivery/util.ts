@@ -90,14 +90,13 @@ export function findStepNode(nodes: RawStepNode[], key: string): RawStepNode | u
   return undefined;
 }
 
+/** 上一步、下一步要去的叶子步骤。停在有子步骤的步骤上时，取它全部子步骤的前后。 */
 export function neighborSteps(nodes: RawStepNode[], activeKey: string): { prev?: string; next?: string } {
+  const node = findStepNode(nodes, activeKey);
+  if (!node) return {};
   const leaves = leafStepKeys(nodes);
-  const idx = leaves.indexOf(activeKey);
-  if (idx < 0) return {};
-  return {
-    prev: idx > 0 ? leaves[idx - 1] : undefined,
-    next: idx + 1 < leaves.length ? leaves[idx + 1] : undefined,
-  };
+  const own = leafStepKeys([node]);
+  return { prev: leaves[leaves.indexOf(own[0]) - 1], next: leaves[leaves.indexOf(own[own.length - 1]) + 1] };
 }
 
 /** 计算工程列表阶段条的完成段数、失败状态与标签。 */

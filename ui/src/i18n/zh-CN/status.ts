@@ -113,7 +113,7 @@ export const status = {
   cert: { valid: "有效", ok: "有效", expiring: "即将到期", expiring_soon: "即将到期", expired: "已过期" },
   /** 交付服务检查与调测 */
   check: {
-    passed: "通过", warning: "警告", failed: "不通过", pending: "待配置", unconfigured: "待配置",
+    passed: "通过", warning: "警告", failed: "不通过", pending: "未调测", unconfigured: "待配置",
     unchecked: "未检查", skipped: "未调测", running: "检查中", error: "检查出错", waived: "已豁免",
   },
   /** 监控服务检查结果 */

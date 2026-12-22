@@ -54,6 +54,10 @@ describe("delivery/util", () => {
     expect(leafStepKeys(SAMPLE_TREE)).toEqual(["scene_confirm", "version_scripts", "precheck", "accept"]);
     expect(neighborSteps(SAMPLE_TREE, "precheck")).toEqual({ prev: "version_scripts", next: "accept" });
     expect(neighborSteps(SAMPLE_TREE, "scene_confirm")).toEqual({ prev: undefined, next: "version_scripts" });
+    // 停在有子步骤的“准备”上时，跳到它前后的步骤，不在自己的子步骤里打转（主路-8）。
+    expect(neighborSteps(SAMPLE_TREE, "prepare")).toEqual({ prev: "scene_confirm", next: "accept" });
+    expect(neighborSteps(SAMPLE_TREE, "accept")).toEqual({ prev: "precheck", next: undefined });
+    expect(neighborSteps(SAMPLE_TREE, "unknown")).toEqual({});
   });
 
   it("computes stage progress and sorts tiers M1 < M2 < M3", () => {

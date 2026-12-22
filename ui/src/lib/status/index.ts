@@ -75,7 +75,7 @@ const tones: { [D in StatusDomain]: Record<keyof Labels[D], Tone> } = {
   integration: { configured_tested: S, configured_untested: W, test_failed: E, unconfigured: N },
   cert: { valid: S, ok: S, expiring: W, expiring_soon: W, expired: E },
   check: {
-    passed: S, warning: W, failed: E, pending: W, unconfigured: W,
+    passed: S, warning: W, failed: E, pending: N, unconfigured: W,
     unchecked: N, skipped: N, running: P, error: E, waived: S,
   },
   checkVerdict: {

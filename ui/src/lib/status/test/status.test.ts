@@ -104,6 +104,12 @@ describe("statusOf 与 labelOf（W08 / DESIGN.md 5.11）", () => {
     expect(isTerminal("upgrade", "waiting")).toBe(false);
   });
 
+  it("交付调测：还没调测和没配置检查项是两种状态（主路-8）", () => {
+    expect(statusOf("check", "pending")).toEqual({ tone: "neutral", label: "未调测" });
+    expect(statusOf("check", "unconfigured")).toEqual({ tone: "warning", label: "待配置" });
+    expect(msg.delivery.run.check.pending).toBe(msg.status.check.pending);
+  });
+
   it("新增堆栈命令作业、状态检查和脚本节点同步状态域全部归口 lib/status，环境角色支持三级代码", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     expect(statusOf("stackCommandJob", "timeout")).toEqual({ tone: "warning", label: "超时" });
