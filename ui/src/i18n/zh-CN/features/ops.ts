@@ -245,6 +245,7 @@ export const ops = {
     authKind: "凭据类型",
     secret: "凭据内容（只写不读）",
     secretHelp: "加密存储后不再回显",
+    osUserOnly: "执行时节点代理切换到这个系统用户运行，不需要填写口令或私钥。以前登记的口令和私钥不参与执行。",
     description: "说明",
     hasSecret: "已加密保存",
     noSecret: "无附加凭据",
@@ -254,7 +255,7 @@ export const ops = {
     removeTitle: (name: string) => `删除执行账号“${name}”？`,
     removeBody: "删除后引用该账号的新作业需要重新选择执行账号；保存的凭据会一并清掉。账号记录保留，名称可以再用。",
     empty: "还没有执行账号",
-    emptyDesc: "登记主机上用于执行脚本和分发文件的系统账号，凭据加密保存且不回显。",
+    emptyDesc: "登记主机上用于执行脚本和分发文件的系统账号，执行时节点代理切换到这个用户运行。",
     noMatch: "未找到匹配的执行账号",
   },
 };
