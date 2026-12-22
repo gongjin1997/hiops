@@ -7,10 +7,10 @@ import { Button, Checkbox, Flex, Input, Tag, Typography } from "antd";
 import { useQuery } from "@tanstack/react-query";
 import { ClipboardList } from "lucide-react";
 import { msg } from "@/i18n";
-import { api, itemsOf } from "@/lib/request/client";
-import { envApi } from "@/lib/env";
+import { itemsOf } from "@/lib/request/client";
 import s from "./hostPicker.module.css";
 import { DataTable, FilterSelect, FormDrawer, Mono, Notice, SearchInput, StatusDot, type Column } from "@/foundation";
+import { hostListQuery } from "@/lib/query/hosts";
 
 const T = msg.assets.hostPicker;
 
@@ -47,16 +47,12 @@ export function ChannelTags({ host }: { host: Pick<PickerHost, "channelType" | "
   );
 }
 
-const hostsKey = (env: string) => [env, "assets", "hosts"] as const;
-
 /** 本环境的主机资产（与资产管理的主机列表共用缓存）。 */
 function useEnvHosts(env: string, enabled: boolean) {
   return useQuery({
-    queryKey: hostsKey(env),
-    queryFn: () => api.get<{ items: PickerHost[]; total: number }>(envApi(env, "/hosts")),
+    ...hostListQuery<PickerHost>(env),
     select: (d) => itemsOf(d),
     enabled: enabled && !!env,
-    staleTime: 15_000,
   });
 }
 
