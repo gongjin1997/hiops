@@ -245,7 +245,7 @@ func TestArtifactAndRulesConsolidationPostgres(t *testing.T) {
 	// 6. Producer 4: Kitting/repository artifact via /api/v1 + software version link delete protection.
 	// Legacy external repo source must be rejected.
 	identityRequest(t, h, "POST", "/api/v1/environments/main/software-artifacts", map[string]any{
-		"artifactType": "repository", "name": "ext.tgz", "storageLocation": "main/ext.tgz", "source": store.LegacyExternalArtifactSource,
+		"artifactType": "repository", "name": "ext.tgz", "storageLocation": "main/ext.tgz", "source": httpx.LegacyExternalArtifactSource,
 	}, admin, 400, nil)
 	identityRequest(t, h, "POST", "/api/v1/environments/main/software-artifacts", map[string]any{
 		"artifactType": "kitting", "name": "kit-pkg.tgz", "version": "3.0.0", "storageLocation": "main/kitting/3.0.0/kit-pkg.tgz", "source": "KittingImport",

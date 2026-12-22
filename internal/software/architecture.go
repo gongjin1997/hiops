@@ -3,13 +3,14 @@ package software
 import (
 	"encoding/json"
 	"errors"
-	"hiops/internal/store"
+	"hiops/internal/httpx"
+
 	"io"
 	"net/http"
 	"strings"
 )
 
-const SoftwareRankPath = store.LegacyURLPrefix + "/foundation/api/softwareVersionView/top"
+const SoftwareRankPath = httpx.LegacyPrefix + "/foundation/api/softwareVersionView/top"
 
 // ArchitectureSchema is preserved for historical migration checksum stability;
 // application_architecture_t will be dropped in P4-12.

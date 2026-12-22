@@ -14,7 +14,6 @@ import (
 	"hiops/internal/httpx"
 	"hiops/internal/openapi"
 	"hiops/internal/software"
-	"hiops/internal/store"
 )
 
 func hasHanSoftware(s string) bool {
@@ -118,7 +117,7 @@ func TestSoftwareArtifactCreateValidationCompatSynthetic(t *testing.T) {
 			body: software.SoftwareArtifactCreateRequest{
 				Name:            "demo.tgz",
 				StorageLocation: "env-synth/demo.tgz",
-				Source:          store.LegacyExternalArtifactSource,
+				Source:          httpx.LegacyExternalArtifactSource,
 			},
 		},
 		{

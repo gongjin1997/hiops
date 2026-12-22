@@ -7,7 +7,8 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"hiops/internal/store"
+	"hiops/internal/httpx"
+
 	"mime"
 	"net/http"
 	"regexp"
@@ -17,7 +18,7 @@ import (
 	"unicode/utf16"
 )
 
-const Prefix = store.LegacyURLPrefix + "/foundation/api/software-version"
+const Prefix = httpx.LegacyPrefix + "/foundation/api/software-version"
 
 type Options struct {
 	AllowManualUpload bool
@@ -266,7 +267,7 @@ func validateEntity(row values, create bool) values {
 	if len(messages) > 0 {
 		return fail("对象参数格式不对! " + strings.Join(messages, "||"))
 	}
-	if strings.EqualFold(strings.TrimSpace(stringValue(row["source"])), store.LegacyExternalArtifactSource) {
+	if strings.EqualFold(strings.TrimSpace(stringValue(row["source"])), httpx.LegacyExternalArtifactSource) {
 		return fail("已移除外部制品库来源，仅支持对象存储、本地存储或手工上传")
 	}
 	return nil

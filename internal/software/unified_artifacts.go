@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hiops/internal/httpx"
 	"net/http"
 	"strings"
 	"time"
@@ -608,7 +609,7 @@ func (s UnifiedArtifactService) List(w http.ResponseWriter, r *http.Request) {
 		artifactType = strings.TrimSpace(q.Get("type"))
 	}
 	source := strings.TrimSpace(q.Get("source"))
-	if strings.EqualFold(source, store.LegacyExternalArtifactSource) {
+	if strings.EqualFold(source, httpx.LegacyExternalArtifactSource) {
 		writeUnifiedError(w, http.StatusBadRequest, "已移除外部制品库来源，仅支持对象存储、本地存储、手工上传、齐套导入、发布制品与模板附件")
 		return
 	}
@@ -725,7 +726,7 @@ func (s UnifiedArtifactService) Create(w http.ResponseWriter, r *http.Request) {
 	if in.Filename == "" {
 		in.Filename = in.Name
 	}
-	if strings.EqualFold(in.Source, store.LegacyExternalArtifactSource) {
+	if strings.EqualFold(in.Source, httpx.LegacyExternalArtifactSource) {
 		writeUnifiedError(w, http.StatusBadRequest, "已移除外部制品库来源，仅支持对象存储、本地存储或手工上传")
 		return
 	}
