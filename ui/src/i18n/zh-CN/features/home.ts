@@ -82,7 +82,7 @@ export const home = {
     sub: (total: number | string) => `${total} 台，按业务分组`,
     subByModule: (total: number | string) => `${total} 台，按模块聚合`,
     viewAll: "查看全部",
-    addHost: "添加主机",
+    addHost: "去接入主机",
     ungrouped: "未分组",
     hint: "点击格子查看主机详情",
     badLabel: "失联",
@@ -98,7 +98,7 @@ export const home = {
     whyErr: "执行通道离线或失联",
     whyIdle: "尚未登记执行通道",
     emptyTitle: "还没有纳管主机",
-    emptyDesc: "添加主机并接入执行节点后，此处将以蜂窝图展示全环境节点健康。",
+    emptyDesc: "接入主机后，这里用蜂窝图展示全环境的节点健康。",
     aria: "环境节点健康蜂窝图",
   },
 };

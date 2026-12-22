@@ -189,7 +189,7 @@ describe("离线帮助页交互、搜索与窄屏抽屉显示", () => {
     stubMatchMedia((q) => q.includes("max-width: 767px") || q.includes("max-width: 991px"));
     renderManual(`/console/help?section=${encodeURIComponent("个人账号")}`);
     const first = "第一步：准备环境与基础集成（平台管理员）";
-    const second = "第二步：添加主机并接入执行节点（管理 / 实施）";
+    const second = "第二步：接入主机（管理）";
     fireEvent.click(screen.getByRole("button", { name: `下一章：${first}` }));
     fireEvent.click(screen.getByRole("button", { name: `下一章：${second}` }));
     expect(screen.getByRole("article", { name: second })).toBeTruthy();

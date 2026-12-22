@@ -3,6 +3,7 @@ package host
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -18,7 +19,6 @@ import (
 
 const (
 	maxHostManageBodyBytes  = 2 << 20
-	maxHostNameLen          = 32
 	maxHostAddressLen       = 64
 	maxHostRefLen           = 128
 	maxHostDescUTF16Len     = 500
@@ -86,7 +86,7 @@ func init() {
 
 // CreateHostRequest is the request payload for POST /environments/{project}/hosts (P5-24 G01/G05).
 type CreateHostRequest struct {
-	HostName        string            `json:"hostName" label:"主机名" desc:"环境内唯一主机名，仅支持字母、数字、点、下划线和短横线，长度 1 至 32 个字符" required:"true" minLength:"1" maxLength:"32" pattern:"^[A-Za-z0-9_.-]+$"`
+	HostName        string            `json:"hostName" label:"主机名" desc:"环境内唯一主机名，仅支持字母、数字、点、下划线和短横线，长度 1 至 64 个字符" required:"true" minLength:"1" maxLength:"64" pattern:"^[A-Za-z0-9_.-]+$"`
 	Address         string            `json:"address" label:"IP 地址" desc:"有效的 IPv4 或 IPv6 地址，在当前环境内唯一" required:"true" minLength:"1" maxLength:"64"`
 	LifecycleStatus string            `json:"lifecycleStatus,omitempty" label:"生命周期" desc:"初始生命周期状态，省略时默认 active；新建主机仅支持 planned、active、maintenance" enum:"planned,active,maintenance"`
 	RegionID        string            `json:"regionId,omitempty" label:"区域" desc:"基础数据中的区域标识或编码；省略时按区域规则自动归类" maxLength:"128"`
@@ -366,8 +366,8 @@ func validateCreateHostRequest(fe *httpx.FieldErrors, in *CreateHostRequest, ski
 			fe.Add("hostName", "主机名只能由字母、数字、点、下划线和短横线组成")
 		} else if in.HostName == "" {
 			fe.Add("hostName", "请填写主机名")
-		} else if catalog.JavaLength(in.HostName) > maxHostNameLen {
-			fe.Add("hostName", "主机名长度不能超过 32 个字符")
+		} else if catalog.JavaLength(in.HostName) > catalog.MaxHostNameLen {
+			fe.Add("hostName", fmt.Sprintf("主机名长度不能超过 %d 个字符", catalog.MaxHostNameLen))
 		} else if !catalog.HostNamePattern.MatchString(in.HostName) {
 			fe.Add("hostName", "主机名只能由字母、数字、点、下划线和短横线组成")
 		}

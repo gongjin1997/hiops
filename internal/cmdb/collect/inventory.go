@@ -126,10 +126,10 @@ VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7)`,
 }
 
 // ProjectNodeInventory applies a freshly authenticated inventory report to
-// the matching CMDB host, if the environment already contains that host.
+// the matching CMDB host and reports whether the environment has one.
 // Collected fields are merged by provenance so manual edits are never overwritten,
 // and enabled region rules are applied automatically.
-func ProjectNodeInventory(ctx context.Context, tx *sql.Tx, project, scope, id, name, address string, snapshot agentproto.InventorySnapshot) error {
+func ProjectNodeInventory(ctx context.Context, tx *sql.Tx, project, scope, id, name, address string, snapshot agentproto.InventorySnapshot) (bool, error) {
 	lockHosts := func(cond string, args ...any) ([]catalog.Doc, error) {
 		rows, err := tx.QueryContext(ctx, `SELECT payload FROM cmdb_instances
  WHERE kind=$1 AND payload->>'appid'=$2 AND `+cond+`
@@ -156,26 +156,29 @@ func ProjectNodeInventory(ctx context.Context, tx *sql.Tx, project, scope, id, n
 	// renamed node or a new address still reaches the same host.
 	hosts, err := lockHosts(`payload->>'go_node_id'=$3`, id)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if len(hosts) == 0 {
 		if name == "" || address == "" {
-			return nil
+			return false, nil
 		}
 		var uniqueNode bool
 		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM node_agents WHERE id=$1 AND project_id=$2 AND disabled_at IS NULL AND name=$3 AND address=$4)
  AND NOT EXISTS(SELECT 1 FROM node_agents WHERE id<>$1 AND project_id=$2 AND disabled_at IS NULL AND name=$3 AND address=$4)`, id, project, name, address).Scan(&uniqueNode); err != nil {
-			return err
+			return false, err
 		}
 		if !uniqueNode {
-			return nil
+			return false, nil
 		}
-		if hosts, err = lockHosts(`payload->>'host_name'=$3 AND payload->>'host_innerip'=$4`, name, address); err != nil {
-			return err
+		// A-01: a retired host keeps its name and address on record, but the machine
+		// that reports now is not that host any more.
+		if hosts, err = lockHosts(`payload->>'host_name'=$3 AND payload->>'host_innerip'=$4
+ AND lower(coalesce(payload->>'lifecycle_status',''))<>'retired' AND coalesce(payload->>'retired_at','')=''`, name, address); err != nil {
+			return false, err
 		}
 	}
 	if len(hosts) == 0 {
-		return nil
+		return false, nil
 	}
 	collected := collectedHostFieldsFromSnapshot(snapshot)
 	now := time.Now().UTC()
@@ -201,17 +204,17 @@ func ProjectNodeInventory(ctx context.Context, tx *sql.Tx, project, scope, id, n
 			changed = true
 		}
 		if _, ruleChanged, _, err := catalog.ApplyRegionRulesToHostTx(ctx, tx, project, host, now); err != nil {
-			return err
+			return false, err
 		} else if ruleChanged {
 			changed = true
 		}
 		if changed {
 			if err := catalog.Persist(ctx, tx, catalog.HostKind, host, true); err != nil {
-				return err
+				return false, err
 			}
 		}
 	}
-	return nil
+	return true, nil
 }
 
 func collectedHostFieldsFromSnapshot(snapshot agentproto.InventorySnapshot) map[string]any {

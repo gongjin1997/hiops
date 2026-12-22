@@ -70,7 +70,7 @@ func ReserveDeploymentHosts(ctx context.Context, tx *sql.Tx, environment, app, j
 	names, addresses := map[string]bool{}, map[string]bool{}
 	for i, host := range request {
 		addr, err := netip.ParseAddr(host.Address)
-		if err != nil || addr.Zone() != "" || !catalog.HostNamePattern.MatchString(host.Name) || len(host.Name) > 32 ||
+		if err != nil || addr.Zone() != "" || !catalog.HostNamePattern.MatchString(host.Name) || len(host.Name) > catalog.MaxHostNameLen ||
 			!collect.InventoryText(host.NodeBinding, 1024) || names[host.Name] || addresses[addr.Unmap().String()] {
 			return catalog.Invalid("部署主机标识重复或无效")
 		}

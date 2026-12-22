@@ -34,7 +34,7 @@ func IACInstallAsset(ctx context.Context, tx *sql.Tx, app, name, address string)
 	if err != nil {
 		return "", err
 	}
-	if row == nil && (len(name) > 32 || !catalog.HostNamePattern.MatchString(name)) {
+	if row == nil && (len(name) > catalog.MaxHostNameLen || !catalog.HostNamePattern.MatchString(name)) {
 		return "", catalog.Invalid("主机名称无法用于首次 CMDB 登记")
 	}
 	return row.Str("id"), nil

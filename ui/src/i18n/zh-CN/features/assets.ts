@@ -34,7 +34,7 @@ export const assets = {
     selectedCount: (n: number) => `已选 ${n} 台`,
     unit: "台",
     empty: "本环境还没有主机",
-    emptyDesc: "先在“资产管理 › 主机资产”添加主机。",
+    emptyDesc: "先到“资产管理 › 主机资产”接入主机，机器会自动登记到那里。",
     noMatch: "未找到匹配的主机",
   },
 
@@ -241,7 +241,9 @@ export const assets = {
     revoked: "已撤销接入凭证",
     emptyRecords: "还没有接入记录",
     done: "完成",
-    online: (name: string) => `${name} 已接入`,
+    claimed: (name: string) => `${name} 已领取凭证，正在启动 Go Agent。`,
+    online: (name: string) => `${name} 已接入。可以到主机资产里查看，部署规划从那里选主机。`,
+    nameHint: "和目标机上 hostname 命令显示的一致，最长 64 个字符",
     invalid: "请填写有效的主机名和 IP",
   },
 

@@ -2032,8 +2032,8 @@ func writeCreateHostSaveError(w http.ResponseWriter, r *http.Request, err error)
 		switch msg {
 		case "required param host_innerip is blank or is not valid.":
 			httpx.FailField(w, "address", "请输入有效的 IP 地址")
-		case "required param host_name is blank contains more than 32 characters.":
-			httpx.FailField(w, "hostName", "主机名不能为空且长度不能超过 32 个字符")
+		case "required param host_name is blank contains more than 64 characters.":
+			httpx.FailField(w, "hostName", "主机名不能为空且长度不能超过 64 个字符")
 		case "required param host_name is not valid.":
 			httpx.FailField(w, "hostName", "主机名只能由字母、数字、点、下划线和短横线组成")
 		case "The host(host_name or host_innerip) already exists!":

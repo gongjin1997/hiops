@@ -13,11 +13,11 @@ const other = { id: "b", name: "乙环境", class: "development", role: "viewer"
 const empty = () => Response.json({ items: [], total: 0 });
 const action = () => screen.queryByRole("button", { name: "切换环境" });
 
-function mount({ query = "", environments = [main, other], read = true, hosts = empty }:
-  { query?: string; environments?: typeof main[]; read?: boolean; hosts?: () => Response | Promise<Response> } = {}) {
+function mount({ query = "", environments = [main, other], read = true, enroll = false, hosts = empty }:
+  { query?: string; environments?: typeof main[]; read?: boolean; enroll?: boolean; hosts?: () => Response | Promise<Response> } = {}) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
   client.setQueryData(envKeys.list, environments);
-  for (const id of ["a", "b"]) client.setQueryData(authKeys.navigation(id), { permissions: read ? ["cmdb.asset:read"] : [] });
+  for (const id of ["a", "b"]) client.setQueryData(authKeys.navigation(id), { permissions: [...(read ? ["cmdb.asset:read"] : []), ...(enroll ? ["node.agent:write"] : [])] });
   const requests: string[] = [];
   vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
     const path = new URL(url, "http://local").pathname;
@@ -69,6 +69,15 @@ it("只剩当前环境时撤掉入口，授权范围缺少当前环境也不列�
   await screen.findByText(/这里只显示当前环境的主机/);
   expect(action()).toBeNull();
   expect(requests.some(r => r.includes("/b/") || !r.startsWith("GET "))).toBe(false);
+});
+
+it("能接入主机的人在空态上直接接入，不再先添加主机", async () => {
+  mount({ enroll: true });
+  await screen.findByText(/接入主机后，机器会自动登记到这里/);
+  expect(action()).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "接入主机" }));
+  await screen.findByRole("dialog", { name: "接入主机" });
+  expect(screen.getByLabelText("主机名")).toBeTruthy();
 });
 
 it.each([

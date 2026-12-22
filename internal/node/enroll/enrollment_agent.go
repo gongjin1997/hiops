@@ -328,10 +328,14 @@ func (s *Service) revalidateEnrollment(ctx context.Context, tx *sql.Tx, record s
 func (s *Service) activateEnrollment(ctx context.Context, tx *sql.Tx, record storedNodeEnrollment, node enrollmentNode) error {
 	record.binding.nodeID = node.id
 	record.binding.nodeEnv = node.environment
+	var err error
 	if record.binding.app != "" {
-		if err := s.withEnrollmentAsset(ctx, tx, &record.binding, node.name, node.address, true); err != nil {
-			return err
-		}
+		err = s.withEnrollmentAsset(ctx, tx, &record.binding, node.name, node.address, true)
+	} else {
+		err = s.registerEnrolledHost(ctx, tx, &record.binding, node.name, node.address)
+	}
+	if err != nil {
+		return err
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE node_agents SET token_hash=$2,last_seen=clock_timestamp(),
  reported_version=NULL,reported_revision=NULL,poll_protocol=NULL,poll_observed_at=NULL,

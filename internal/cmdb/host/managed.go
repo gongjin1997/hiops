@@ -51,8 +51,8 @@ func SaveManagedHostWithSource(ctx context.Context, tx *sql.Tx, project, app, ac
 	if net.ParseIP(address) == nil {
 		return nil, catalog.NewRejected(400, "required param host_innerip is blank or is not valid.")
 	}
-	if hostname == "" || catalog.JavaLength(hostname) > 32 {
-		return nil, catalog.NewRejected(400, "required param host_name is blank contains more than 32 characters.")
+	if hostname == "" || catalog.JavaLength(hostname) > catalog.MaxHostNameLen {
+		return nil, catalog.NewRejected(400, "required param host_name is blank contains more than 64 characters.")
 	}
 	if !catalog.HostNamePattern.MatchString(hostname) {
 		return nil, catalog.NewRejected(400, "required param host_name is not valid.")
@@ -263,22 +263,6 @@ func receiveHostReport(ctx context.Context, tx *sql.Tx, project, app, actor stri
 	}
 	row, err := SaveManagedHostWithSource(ctx, tx, project, app, actor, in, catalog.FieldSourceCollected)
 	return row, err == nil, err
-}
-
-// ReceiveAgentHostReport processes the same single-host input as /host/report.
-// The caller commits the asset and the environment's report receipt together.
-func ReceiveAgentHostReport(ctx context.Context, tx *sql.Tx, project, app, actor, name, address string) (bool, error) {
-	if err := catalog.CatalogLock(ctx, tx, app); err != nil {
-		return false, err
-	}
-	_, created, err := receiveHostReport(ctx, tx, project, app, actor, catalog.Doc{"host_name": name, "host_innerip": address}, true)
-	if catalog.IsBusinessError(err) {
-		return false, nil
-	}
-	if err == nil && created {
-		_, err = collect.RefreshAssetHosts(ctx, tx, project, app, actor, []string{name})
-	}
-	return err == nil, err
 }
 
 func (s service) ManagedHost(w http.ResponseWriter, r *http.Request) {

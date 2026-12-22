@@ -17,6 +17,7 @@ import (
 
 	auditpkg "hiops/internal/audit"
 	"hiops/internal/cmdb/collect"
+	"hiops/internal/cmdb/host"
 	"hiops/internal/iam"
 	"hiops/internal/iam/perm"
 	"hiops/internal/release"
@@ -25,12 +26,16 @@ import (
 
 const enrollmentPath = "/environments/{project}/node-enrollments"
 
-var enrollmentHostName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,252}$`)
+// The agent only accepts a ticket for the machine's real host name, which Linux
+// limits to catalog.MaxHostNameLen characters; the host asset has the same limit.
+var enrollmentHostName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$`)
+
+const enrollmentHostNameHint = "主机名须以字母或数字开头，只能由字母、数字、点、下划线和短横线组成，最长 64 个字符"
 
 // NodeEnrollmentRequest is the request payload for POST
 // /environments/{project}/node-enrollments (P5-24 G01/G05).
 type NodeEnrollmentRequest struct {
-	Name              string `json:"name" label:"主机名" desc:"待接入节点的主机名，须以字母或数字开头" required:"true" minLength:"1" maxLength:"253" pattern:"^[A-Za-z0-9][A-Za-z0-9_.-]{0,252}$"`
+	Name              string `json:"name" label:"主机名" desc:"待接入节点的主机名，须以字母或数字开头，和目标机的 hostname 一致" required:"true" minLength:"1" maxLength:"64" pattern:"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"`
 	Address           string `json:"address" label:"主机 IP 地址" desc:"待接入节点的确切 IPv4 或 IPv6 地址" required:"true"`
 	Environment       string `json:"environment" label:"部署目标" desc:"目标部署目标标识；当前环境仅有唯一非受保护部署目标时可省略" maxLength:"80"`
 	NodeID            string `json:"nodeId,omitempty" label:"已有节点编号" desc:"重新签发已有节点接入票据时指定" maxLength:"128"`
@@ -69,7 +74,7 @@ func ValidateNodeEnrollmentRequest(in NodeEnrollmentRequest) *httpx.FieldErrors 
 	address := strings.TrimSpace(in.Address)
 	env := strings.TrimSpace(in.Environment)
 	if !enrollmentHostName.MatchString(name) {
-		fe.Add("name", "请提供有效的主机名")
+		fe.Add("name", enrollmentHostNameHint)
 	}
 	if _, ok := enrollmentIP(address); !ok {
 		fe.Add("address", "请提供确切的主机 IP 地址")
@@ -137,7 +142,7 @@ func (s *Service) issueNodeEnrollment(r *http.Request, actor string, input nodeE
 	ip, validIP := enrollmentIP(input.Address)
 	var fe httpx.FieldErrors
 	if !enrollmentHostName.MatchString(input.Name) {
-		fe.Add("name", "请提供确切的主机名")
+		fe.Add("name", enrollmentHostNameHint)
 	}
 	if !validIP {
 		fe.Add("address", "请提供有效的主机 IP 地址")
@@ -212,6 +217,11 @@ func (s *Service) issueNodeEnrollment(r *http.Request, actor string, input nodeE
 		}
 	} else if input.NodeID != "" {
 		return agentproto.EnrollRecord{}, &httpx.ReleaseError{Status: 404, Message: "当前环境中不存在匹配此主机的节点"}
+	}
+	if cmdbApp == "" {
+		if err = s.checkNodeHost(ctx, tx, binding.project, host.NodeMachine{ID: node.id, Name: input.Name, Address: input.Address}); err != nil {
+			return agentproto.EnrollRecord{}, err
+		}
 	}
 	input.Environment, binding.projectRevision, binding.targetRevision, err =
 		resolveEnrollmentEnvironment(ctx, tx, binding.project, input.Environment)

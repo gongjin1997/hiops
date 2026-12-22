@@ -94,6 +94,10 @@ func (c *e03AgentDBConn) QueryContext(_ context.Context, query string, _ []drive
 		if strings.Contains(query, "SELECT EXISTS(SELECT 1 FROM node_agents") {
 			return &e03AgentRows{values: []driver.Value{false}}, nil
 		}
+		// Another writer holds the catalog lock: the report is accepted and the host waits for the next one.
+		if strings.Contains(query, "pg_try_advisory_xact_lock") {
+			return &e03AgentRows{values: []driver.Value{false}}, nil
+		}
 		return &e03AgentRows{}, nil
 	}
 	switch {
@@ -101,8 +105,8 @@ func (c *e03AgentDBConn) QueryContext(_ context.Context, query string, _ []drive
 		return &e03AgentRows{values: []driver.Value{"env-demo", c.tokenHash}}, nil
 	case strings.Contains(query, "SELECT environment,token_hash FROM node_agents"):
 		return &e03AgentRows{values: []driver.Value{"staging", c.tokenHash}}, nil
-	case strings.Contains(query, "SELECT name,coalesce(address,'') FROM node_agents"):
-		return &e03AgentRows{values: []driver.Value{"host-01", "192.0.2.10"}}, nil
+	case strings.Contains(query, "SELECT name,coalesce(address,''),retired_at IS NOT NULL FROM node_agents"):
+		return &e03AgentRows{values: []driver.Value{"host-01", "192.0.2.10", false}}, nil
 	default:
 		return &e03AgentRows{values: []driver.Value{int64(1)}}, nil
 	}

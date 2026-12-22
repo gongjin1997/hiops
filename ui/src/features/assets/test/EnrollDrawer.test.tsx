@@ -108,7 +108,7 @@ function mount(options: Options = {}) {
   const refresh = (status: string) => act(() => {
     client.setQueryData(assetKeys.enrollments("lab"), { items: [{ ...row, status }] });
   });
-  return { result, change, unmount, clean, shown, refresh };
+  return { result, client, change, unmount, clean, shown, refresh };
 }
 
 async function issue() {
@@ -213,6 +213,34 @@ it.each(["revoked", "claimed", "online", "expired"])("列表刷新为 %s 后父�
   f.refresh(status);
   await screen.findByText("生成接入凭证");
   f.refresh("issued");
+  f.clean();
+});
+
+it("目标机用掉凭证后说明接入到哪一步，上线时刷新主机和节点列表，再次签发后提示收起", async () => {
+  const f = await displayed();
+  const refreshed = vi.spyOn(f.client, "invalidateQueries");
+  f.refresh("claimed");
+  await screen.findByText("sample-a 已领取凭证，正在启动 Go Agent。");
+  expect(refreshed).not.toHaveBeenCalled();
+  f.refresh("online");
+  await screen.findByText("sample-a 已接入。可以到主机资产里查看，部署规划从那里选主机。");
+  expect(screen.queryByText("sample-a 已领取凭证，正在启动 Go Agent。") === null).toBe(true);
+  for (const queryKey of [assetKeys.hosts("lab"), assetKeys.nodes("lab")]) {
+    expect(refreshed).toHaveBeenCalledWith({ queryKey });
+  }
+  f.clean();
+  await issue();
+  await waitFor(() => expect(f.shown()).toBe(true));
+  expect(screen.queryByText(/已接入。/) === null).toBe(true);
+  f.unmount();
+  f.clean();
+});
+
+it("凭证撤销或到期不提示已接入", async () => {
+  const f = await displayed();
+  f.refresh("revoked");
+  await screen.findByText("生成接入凭证");
+  expect(screen.queryByText(/已接入。|已领取凭证/) === null).toBe(true);
   f.clean();
 });
 

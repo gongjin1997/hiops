@@ -59,7 +59,7 @@ export function HostsPage() {
   return <EnvironmentHosts key={env} env={env} />;
 }
 
-function EmptyEnvironment({ env, onRetry }: { env: string; onRetry: () => void }) {
+function EmptyEnvironment({ env, onRetry, onEnroll }: { env: string; onRetry: () => void; onEnroll?: () => void }) {
   const trigger = useRef<HTMLButtonElement>(null);
   const environments = useEnvironments();
   const client = useQueryClient();
@@ -81,6 +81,8 @@ function EmptyEnvironment({ env, onRetry }: { env: string; onRetry: () => void }
     void client.invalidateQueries({ queryKey: envKeys.list });
     void navigate(switchEnvPath(location.pathname, location.search, id, "assets/hosts"));
   };
+  // 能接入主机的人，下一步就是接入（D77）；换环境走顶栏。
+  if (onEnroll) return <EmptyState title={H.emptyTitle} description={description + E.enroll} action={<Button type="primary" onClick={onEnroll}>{H.enroll}</Button>} />;
   return <EmptyState title={H.emptyTitle}
     description={description + (others.length ? E.switch : current ? msg.shell.envPanel.onlyOne : "")}
     action={others.length > 0 && <Dropdown trigger={["click"]} autoFocus classNames={{ root: "hi-env-popup" }}
@@ -355,7 +357,7 @@ function EnvironmentHosts({ env }: { env: string }) {
     if (state.missing) return <EmptyState title={T.missing} action={<Button size="small" onClick={() => state.select(ALL)}>{H.allHosts}</Button>} />;
     if (list.filtered) return <NoMatchState title={H.noMatch} onClear={list.reset} />;
     if (state.key !== ALL) return <EmptyState title={A.topology.business.noHosts} />;
-    return <EmptyEnvironment env={env} onRetry={() => void hosts.refetch()} />;
+    return <EmptyEnvironment env={env} onRetry={() => void hosts.refetch()} onEnroll={canEnroll ? () => setEnrollOpen(true) : undefined} />;
   }
 
   const moreMenu = [
@@ -649,8 +651,8 @@ function AddHostDrawer({
       <Form {...save.formProps} layout="vertical" initialValues={{ lifecycleStatus: "active" }}>
         <Form.Item name="hostName" label={H.form.hostName} extra={save.hasError("hostName") ? undefined : M.nameHint}
           rules={[{ required: true, whitespace: true, message: H.form.required(H.form.hostName) },
-            { max: 32, message: M.nameLength }, { pattern: /^[A-Za-z0-9_.-]+$/, message: M.nameError }]}>
-          <Input maxLength={32} autoFocus spellCheck={false} />
+            { max: 64, message: M.nameLength }, { pattern: /^[A-Za-z0-9_.-]+$/, message: M.nameError }]}>
+          <Input maxLength={64} autoFocus spellCheck={false} />
         </Form.Item>
         <Form.Item
           name="address"

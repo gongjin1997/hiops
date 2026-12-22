@@ -512,7 +512,7 @@ func TestHostCreateAndLifecycleG05AndCompatPG16(t *testing.T) {
 
 	// 5b. Multi-field invalid in one pass (overlong hostName, invalid IP, retired lifecycle, control char businessGroup, overlong desc, bad labels).
 	multiBad := map[string]any{
-		"hostName":        strings.Repeat("a", 33),
+		"hostName":        strings.Repeat("a", 65),
 		"address":         "not-an-ip",
 		"lifecycleStatus": "retired",
 		"businessGroup":   "group\nbad",

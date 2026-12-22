@@ -8,6 +8,7 @@ import (
 
 	"hiops/internal/agentproto"
 	"hiops/internal/cmdb/collect"
+	"hiops/internal/cmdb/host"
 	"hiops/internal/httpx"
 	"hiops/internal/release"
 )
@@ -25,8 +26,10 @@ func (s *Service) RecordReleaseAgentInventory(w http.ResponseWriter, r *http.Req
 		return
 	}
 	defer tx.Rollback()
-	var name, address string
-	if err := tx.QueryRowContext(ctx, "SELECT name,coalesce(address,'') FROM node_agents WHERE id=$1 AND project_id=$2", agent.ID, agent.Project).Scan(&name, &address); err != nil {
+	machine := host.NodeMachine{ID: agent.ID, Environment: agent.Environment}
+	var retired bool
+	if err := tx.QueryRowContext(ctx, "SELECT name,coalesce(address,''),retired_at IS NOT NULL FROM node_agents WHERE id=$1 AND project_id=$2", agent.ID, agent.Project).
+		Scan(&machine.Name, &machine.Address, &retired); err != nil {
 		httpx.RespondReleaseError(w, err)
 		return
 	}
@@ -34,7 +37,7 @@ func (s *Service) RecordReleaseAgentInventory(w http.ResponseWriter, r *http.Req
 		httpx.RespondReleaseError(w, err)
 		return
 	}
-	err = s.storeEnvironmentInventory(ctx, agent, name, address, snapshot)
+	err = s.storeEnvironmentInventory(ctx, agent.Project, machine, retired, snapshot)
 	if err == nil {
 		err = tx.Commit()
 	}
@@ -49,12 +52,12 @@ func (s *Service) RecordReleaseAgentInventory(w http.ResponseWriter, r *http.Req
 	httpx.WriteJSON(w, http.StatusOK, map[string]bool{"accepted": true})
 }
 
-func (s *Service) storeEnvironmentInventory(ctx context.Context, agent release.ReleaseAgentIdentity, name, address string, snapshot agentproto.InventorySnapshot) error {
-	app := agent.Project
-	if agent.Project == s.LegacyProject() {
+func (s *Service) storeEnvironmentInventory(ctx context.Context, project string, machine host.NodeMachine, retired bool, snapshot agentproto.InventorySnapshot) error {
+	app := project
+	if project == s.LegacyProject() {
 		app = s.LegacyAppID()
 	}
-	scopedDB, err := s.OpenScopedDB(ctx, agent.Project)
+	scopedDB, err := s.OpenScopedDB(ctx, project)
 	if err != nil {
 		return err
 	}
@@ -63,11 +66,28 @@ func (s *Service) storeEnvironmentInventory(ctx context.Context, agent release.R
 		return err
 	}
 	defer tx.Rollback()
-	if err := collect.RecordNodeInventory(ctx, tx, app, agent.ID, name, address, snapshot); err != nil {
+	if err := collect.RecordNodeInventory(ctx, tx, app, machine.ID, machine.Name, machine.Address, snapshot); err != nil {
 		return err
 	}
-	if err := collect.ProjectNodeInventory(ctx, tx, agent.Project, app, agent.ID, name, address, snapshot); err != nil {
+	apply := func() (bool, error) {
+		return collect.ProjectNodeInventory(ctx, tx, project, app, machine.ID, machine.Name, machine.Address, snapshot)
+	}
+	found, err := apply()
+	if err != nil {
 		return err
+	}
+	// Deleting or retiring a host retires its node (D59). The agent may still
+	// report, but it must not bring the host back.
+	if !found && !retired {
+		created, err := host.RegisterReportingNodeTx(ctx, tx, project, app, machine)
+		if err != nil {
+			return err
+		}
+		if created {
+			if _, err = apply(); err != nil {
+				return err
+			}
+		}
 	}
 	return tx.Commit()
 }

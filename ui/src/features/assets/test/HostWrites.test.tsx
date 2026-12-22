@@ -102,15 +102,15 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
-it("主机名上限 32，支持下划线，前置校验与服务端错误均可聚焦，按控件顺序保稿重提", async () => {
+it("主机名上限 64，支持下划线，前置校验与服务端错误均可聚焦，按控件顺序保稿重提", async () => {
   const { writes } = mount({ write: i => i === 1 ? invalid("address", "labels.secret", "hostName", "hostName") : Response.json(host) });
   await add();
-  expect(field("hostName").maxLength).toBe(32);
-  type("hostName", "x".repeat(33));
+  expect(field("hostName").maxLength).toBe(64);
+  type("hostName", "x".repeat(65));
   submit(H.add);
   await focus("hostName");
   expect(writes).toHaveLength(0);
-  type("hostName", "x_".repeat(16));
+  type("hostName", "x_".repeat(32));
   type("description", "保留说明");
   submit(H.add);
   await screen.findByText(M.hidden);

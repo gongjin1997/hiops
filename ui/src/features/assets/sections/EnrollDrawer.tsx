@@ -1,6 +1,7 @@
 // 主机接入抽屉（docs/design/页面设计.md 7.13、5.32）：签发一次性接入凭证、提供 Go Agent 下载与目标机命令，并列出接入记录。
-import { useLayoutEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useState } from "react";
 import { App, Button, Form, Input, Steps } from "antd";
+import { useQueryClient } from "@tanstack/react-query";
 import { Copy, Download } from "lucide-react";
 import { msg } from "@/i18n";
 import { EnvironmentCandidate } from "@/components/EnvironmentCandidate/EnvironmentCandidate";
@@ -64,6 +65,9 @@ function EnvironmentEnrollment({ env, open, prefill, onClose }: EnrollProps) {
   const [form] = Form.useForm<EnrollValues>();
   const [issued, setIssued] = useState<{ id: string; expiresAt: string; ticket: string | null } | null>(null);
   const [expired, setExpired] = useState(false);
+  // 凭证被目标机用掉后，抽屉回到第一步；这里记住那条记录，告诉使用者机器接入到哪一步了。
+  const [usedId, setUsedId] = useState<string>();
+  const qc = useQueryClient();
   const enrollments = useEnrollments(env, open);
   const checkCandidates = useCandidateCheck(env, open && perms.all("node.agent:write", "env.settings:read"));
 
@@ -81,6 +85,7 @@ function EnvironmentEnrollment({ env, open, prefill, onClose }: EnrollProps) {
     };
     if (status && status !== "issued") {
       clear(status === "expired");
+      if (status === "claimed" || status === "online") setUsedId(issuedId);
       return;
     }
     if (!Number.isFinite(expiresAt)) return;
@@ -92,6 +97,15 @@ function EnvironmentEnrollment({ env, open, prefill, onClose }: EnrollProps) {
     const timer = window.setTimeout(() => clear(true), remaining);
     return () => window.clearTimeout(timer);
   }, [issuedId, expiresAt, status]);
+
+  const used = enrollments.data?.find(item => item.id === usedId);
+  const online = used?.status === "online";
+  // 机器上线时平台登记主机资产（D77），打开着的主机和节点列表跟着刷新。
+  useEffect(() => {
+    if (!online) return;
+    void qc.invalidateQueries({ queryKey: assetKeys.hosts(env) });
+    void qc.invalidateQueries({ queryKey: assetKeys.nodes(env) });
+  }, [online, env, qc]);
 
   const issue = useAction(
     async (vals: EnrollValues) => {
@@ -105,6 +119,7 @@ function EnvironmentEnrollment({ env, open, prefill, onClose }: EnrollProps) {
       // 票据仅留在当前抽屉，不把签发响应存入共享的 mutation 缓存。
       const bound = record.environment === vals.environment.id && (!prefill?.nodeId || record.nodeId === prefill.nodeId);
       setExpired(false);
+      setUsedId(undefined);
       setIssued({ id: record.id, expiresAt: record.expiresAt, ticket: bound ? buildEnrollTicket(origin, record) : null });
     },
     {
@@ -182,6 +197,8 @@ function EnvironmentEnrollment({ env, open, prefill, onClose }: EnrollProps) {
       <div className={s.stack}>
         <Steps size="small" current={issued ? 1 : 0} items={[{ title: E.step1 }, { title: E.step2 }]} />
         {expired && <Notice type="warning">{msg.common.expired}</Notice>}
+        {used?.status === "claimed" && <Notice type="info">{E.claimed(used.name)}</Notice>}
+        {online && <Notice type="success">{E.online(used.name)}</Notice>}
         {!issued ? (
           <Form
             form={form}
@@ -192,7 +209,7 @@ function EnvironmentEnrollment({ env, open, prefill, onClose }: EnrollProps) {
             onFinish={values => { if (!issue.isPending) issue.mutate(values); }}
             scrollToFirstError={{ focus: true }}
           >
-            <Form.Item name="name" label={E.name} rules={[{ required: true, message: E.invalid }]}>
+            <Form.Item name="name" label={E.name} extra={E.nameHint} rules={[{ required: true, message: E.invalid }]}>
               <Input maxLength={64} />
             </Form.Item>
             <Form.Item

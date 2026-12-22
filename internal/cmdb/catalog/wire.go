@@ -54,6 +54,10 @@ const (
 	HostChannelSalt  = "salt"
 	HostChannelNone  = "none"
 
+	// MaxHostNameLen is the longest host name Linux allows (HOST_NAME_MAX).
+	// An enrolled machine keeps its real name, so the asset must hold it (D77).
+	MaxHostNameLen = 64
+
 	FieldSourcesKey = fieldSourcesKey
 
 	hostKind       = HostKind
