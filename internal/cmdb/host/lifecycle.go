@@ -323,7 +323,10 @@ func transitionHostLifecycle(ctx context.Context, controlTx, envTx *sql.Tx, proj
 	current := catalog.NormalizeHostLifecycle(host.Str("lifecycle_status"))
 	if catalog.IsHostDocRetired(host) {
 		if status == catalog.HostLifecycleRetired {
-			return host, nil
+			// A-04: the host and its channels live in two databases that commit one
+			// after the other. Retiring an already retired host again finishes the
+			// channel part if an earlier attempt stopped half way.
+			return host, retireHostChannelsTx(ctx, controlTx, project, hostID, host)
 		}
 		return unretireHostTx(ctx, controlTx, envTx, project, app, actor, hostID, host, status, reason)
 	}
