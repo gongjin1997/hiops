@@ -174,6 +174,8 @@ it("必填布尔不静默填否，显式 false 满足必填并覆盖 true", asyn
   await start();
   await screen.findByText("请为此必填参数设置值");
   expect(sent).toHaveLength(0);
+  // 提交没通过时焦点落在漏填的那一项（DESIGN.md 5.4）；布尔参数没有输入框，落在它的按钮上
+  expect(row("must").getAllByRole("button")).toContain(document.activeElement);
   fireEvent.click(row("must").getByRole("button", { name: /否/ }));
   fireEvent.click(row("on").getByRole("switch"));
   await start();

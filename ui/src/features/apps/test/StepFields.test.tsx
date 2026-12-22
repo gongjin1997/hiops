@@ -267,11 +267,16 @@ it("缺环境声明时保留旧 SQL 原值，不猜停用或登记入口", async
 it("P-12：主机步骤可设每批主机数、最大并发、容忍比例和取消其余主机，其他步骤不显示", async () => {
   const hostType = { ...descriptor("script", [field("command")]), targetsHosts: true, category: "host" };
   const get = mount(step({ command: "echo" }, "script"), [hostType]);
-  await screen.findByLabelText("每批主机数");
+  // 标签关联到输入框（点标签就聚焦），说明是字段说明，不是输入框旁边的另一段文字
+  const batch = await screen.findByLabelText("每批主机数");
+  expect(document.querySelector<HTMLLabelElement>('[data-field="policy.batchSize"] label')?.htmlFor).toBe(batch.id);
+  for (const [key, hint] of [["batchSize", "填 0 表示不分批"], ["maxConcurrency", "填 0 表示不限"], ["failureTolerancePercent", "失败主机占比不超过这个值时继续，默认 0"]]) {
+    expect(document.querySelector(`[data-field="policy.${key}"] .ant-form-item-explain`)?.textContent).toBe(hint);
+  }
   change("每批主机数", "5");
   change("最大并发主机数", "2");
   change("失败容忍比例（%）", "20");
-  fireEvent.click(screen.getByRole("checkbox", { name: "超过容忍比例后取消其余主机" }));
+  fireEvent.click(screen.getByRole("checkbox", { name: "取消其余主机" }));
   expect(get().policy).toMatchObject({ batchSize: 5, maxConcurrency: 2, failureTolerancePercent: 20, cancelOthersOnFailure: false });
   cleanup();
   mount(step({ sleepSecond: 1 }, "sleepStep"), [descriptor("sleepStep", [field("seconds", "integer")])]);

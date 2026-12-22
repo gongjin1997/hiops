@@ -484,17 +484,15 @@ export function StepOrchestrator({ env, steps, params = [], addHostParam, config
                     onChange={(n) => updatePolicy({ retryIntervalSeconds: Number(n ?? 5) })}
                   />
                 </Field></Col>
-                <Col xs={24} lg={12}><Field label={S.timeout} data-field="policy.timeoutSeconds" error={fieldError(activeIssues, "policy.timeoutSeconds")}>
+                <Col xs={24} lg={12}><Field label={S.timeout} data-field="policy.timeoutSeconds" error={fieldError(activeIssues, "policy.timeoutSeconds")} help={hostActive ? O.timeout : undefined}>
                   <InputNumber controls={false}
                     disabled={locked}
-                    aria-label={S.timeout}
                     status={fieldError(activeIssues, "policy.timeoutSeconds") ? "error" : undefined}
                     min={hostActive ? undefined : 10}
                     max={hostActive ? undefined : 86400}
                     value={activeStep.policy?.timeoutSeconds ?? (hostActive ? 300 : 600)}
                     onChange={(n) => updatePolicy({ timeoutSeconds: Number(n ?? (hostActive ? 300 : 600)) })}
                   />
-                  {hostActive && <span className={s.muted}>{O.timeout}</span>}
                 </Field></Col>
                 <Col xs={24} lg={12}><Field label={S.onFailure}>
                   <Select
@@ -508,46 +506,40 @@ export function StepOrchestrator({ env, steps, params = [], addHostParam, config
                   />
                 </Field></Col>
                 {targetsHosts && <>
-                  <Col xs={24} lg={12}><Field label={S.batchSize} data-field="policy.batchSize" error={fieldError(activeIssues, "policy.batchSize")}>
+                  <Col xs={24} lg={12}><Field label={S.batchSize} data-field="policy.batchSize" error={fieldError(activeIssues, "policy.batchSize")} help={S.batchSizeHint}>
                     <InputNumber controls={false}
                       disabled={locked}
-                      aria-label={S.batchSize}
                       min={0}
                       max={1000}
                       value={activeStep.policy?.batchSize ?? 0}
                       onChange={(n) => updatePolicy({ batchSize: Number(n ?? 0) })}
                     />
-                    <span className={s.muted}>{S.batchSizeHint}</span>
                   </Field></Col>
-                  <Col xs={24} lg={12}><Field label={S.maxConcurrency} data-field="policy.maxConcurrency" error={fieldError(activeIssues, "policy.maxConcurrency")}>
+                  <Col xs={24} lg={12}><Field label={S.maxConcurrency} data-field="policy.maxConcurrency" error={fieldError(activeIssues, "policy.maxConcurrency")} help={S.maxConcurrencyHint}>
                     <InputNumber controls={false}
                       disabled={locked}
-                      aria-label={S.maxConcurrency}
                       min={0}
                       max={1000}
                       value={activeStep.policy?.maxConcurrency ?? 0}
                       onChange={(n) => updatePolicy({ maxConcurrency: Number(n ?? 0) })}
                     />
-                    <span className={s.muted}>{S.maxConcurrencyHint}</span>
                   </Field></Col>
-                  <Col xs={24} lg={12}><Field label={S.failureTolerance} data-field="policy.failureTolerancePercent" error={fieldError(activeIssues, "policy.failureTolerancePercent")}>
+                  <Col xs={24} lg={12}><Field label={S.failureTolerance} data-field="policy.failureTolerancePercent" error={fieldError(activeIssues, "policy.failureTolerancePercent")} help={S.failureToleranceHint}>
                     <InputNumber controls={false}
                       disabled={locked || singleAttempt}
-                      aria-label={S.failureTolerance}
                       min={0}
                       max={100}
                       value={activeStep.policy?.failureTolerancePercent ?? 0}
                       onChange={(n) => updatePolicy({ failureTolerancePercent: Number(n ?? 0) })}
                     />
-                    <span className={s.muted}>{S.failureToleranceHint}</span>
                   </Field></Col>
-                  <Col xs={24} lg={12}>
+                  <Col xs={24} lg={12}><Field label={S.toleranceExceeded}>
                     <Checkbox
                       disabled={locked}
                       checked={activeStep.policy?.cancelOthersOnFailure !== false}
                       onChange={(e) => updatePolicy({ cancelOthersOnFailure: e.target.checked })}
                     >{S.cancelOthers}</Checkbox>
-                  </Col>
+                  </Field></Col>
                 </>}
               </Row>
             </div>

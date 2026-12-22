@@ -809,7 +809,7 @@ flowchart LR
 | 一张撑满的卡片、并排的卡片、左右分栏，栏里的一段内容和填满余下高度的一块 | `Panel`、`PanelRow`、`PanelColumn`、`SplitPanel`、`PaneSection`、`PaneFill`、`LogPane` | 3.4 |
 | 列表（工具栏、表格、分页、批量、四种状态） | `DataTable` 加 `Toolbar` | 5.6、5.7 |
 | 表格行内的名称链接、操作和展开 | `NameLink`、`RowActions`、`rowExpansion` | 5.6 |
-| 页面表单、抽屉表单、对话框表单 | `FormPage`、`FormDrawer`、`FormModal`；卡片里的设置表单 `SettingsForm`；字段用组件库 `Form.Item`，不经 Form 收集的用 `Field`；分组标题 `FormSection`，可增删的一组字段 `FormGroup` | 5.4 |
+| 页面表单、抽屉表单、对话框表单 | `FormPage`、`FormDrawer`、`FormModal`；卡片里的设置表单 `SettingsForm`；字段用组件库 `Form.Item`，不经 Form 收集的用 `Field`，提交没通过时用 `useErrorFocus` 定位；分组标题 `FormSection`，可增删的一组字段 `FormGroup` | 5.4 |
 | 写原因的操作 | `ReasonModal` | 5.14 |
 | 从接口读候选的下拉 | `RemoteSelect` | 5.3 |
 | 从大量对象里挑（主机、成员、组件） | `ObjectPicker`；主机用 `HostPicker` | 5.3 |
@@ -1008,7 +1008,7 @@ flowchart LR
 **行为**
 
 1. **校验时机**：第一次输入时不报错；失焦时校验格式；提交时全部校验；改对后错误立即消失。
-2. **提交失败**：滚动到第一个出错的字段并聚焦。服务端的字段错误（`details.fields`）挂到对应字段；非字段错误（冲突、权限、业务失败）显示在操作行左侧的错误提示条里（`FormPage` 的 `error`、`FormDrawer` 和 `FormModal` 的 `error`），并把焦点移过去；已填内容全部保留。
+2. **提交失败**：滚动到第一个出错的字段并聚焦：经 Form 收集的字段写 `scrollToFirstError={{ focus: true, block: "center" }}`，用 `Field` 的写底座的 `useErrorFocus`，页面不自己找错误文字（错误文字比错误状态晚一次渲染，按文字找会落空）。服务端的字段错误（`details.fields`）挂到对应字段；非字段错误（冲突、权限、业务失败）显示在操作行左侧的错误提示条里（`FormPage` 的 `error`、`FormDrawer` 和 `FormModal` 的 `error`），并把焦点移过去；已填内容全部保留。
 3. **不用禁用提交按钮表示“没填完”**，让用户点了再告诉他哪里不对。唯一例外是“输入名称以确认”（5.14）。
 4. **提交中**：主按钮加载；表单用 `FormLock` 锁住（组件库控件全部禁用），防止重复提交和中途修改。
 5. **依赖字段**：上游没选时，下游禁用并说明“先选择模板”；上游改变后，清空不再兼容的下游值并提示。

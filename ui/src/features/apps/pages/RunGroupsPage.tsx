@@ -3,7 +3,7 @@
 // 运行组有版本：“保存”覆盖当前版本，“另存为新版本”保留原版本并切换；启动执行时可以选历史版本。
 import { useRef, useState } from "react";
 import { useNavigate } from "react-router";
-import { App as AntdApp, Button, Col, Flex, Form, Input, Row, Select } from "antd";
+import { App as AntdApp, Button, Col, Flex, Input, Row, Select } from "antd";
 import { Plus, Trash2 } from "lucide-react";
 import { msg } from "@/i18n";
 import { usePermissions } from "@/lib/auth";
@@ -34,7 +34,7 @@ import { EnvironmentGate } from "./EnvironmentGate";
 import { useTemplateLists } from "./templateLists";
 import P from "./templateListMessages.json";
 import {
-  DataTable, ErrorState, Field, FormDrawer, FormGroup, FormSection, Hint, IconButton, Mono, NameLink, Notice, RowActions, Time, TIME_WIDTH, useConfirm,
+  DataTable, ErrorState, Field, FormDrawer, FormGroup, FormSection, Hint, IconButton, Mono, NameLink, Notice, RowActions, Time, TIME_WIDTH, useConfirm, useErrorFocus,
   type Column,
 } from "@/foundation";
 
@@ -81,7 +81,8 @@ function EnvironmentRunGroups({ env }: { env: string }) {
   const execMembers = execHistory ? execAt.data?.members : execTarget?.members;
   const stored = useGroupPreview(env, canExec ? execMembers ?? [] : [], true);
   const groupLocked = stored.loading || stored.invalid || !execMembers?.length;
-  const [execForm] = Form.useForm<{ name?: string; serviceName?: string }>();
+  const [execName, setExecName] = useState("");
+  const [execService, setExecService] = useState("");
   // 启动参数：合并成员模板声明的参数（与服务端同一规则），只提交手动填写的值。
   const [overrides, setOverrides] = useState(new Map<string, Override>());
   const [execTried, setExecTried] = useState(false);
@@ -164,6 +165,24 @@ function EnvironmentRunGroups({ env }: { env: string }) {
   );
 
   const execErrors = isApiError(doExecGroup.error) ? doExecGroup.error.fieldErrors : [];
+  const execBody = useRef<HTMLDivElement>(null);
+  const showExecErrors = useErrorFocus(execBody, doExecGroup.error);
+  const submitExec = async () => {
+    if (!canExec || groupLocked || doExecGroup.isPending || !execTarget) return;
+    setExecTried(true);
+    showExecErrors();
+    if (conflicts.size) return void message.error(T.execConflicts);
+    if (missingRequired.length) return void message.error(S.missingParams(missingRequired.length));
+    if (paramRows.some(r => r.invalid)) return void message.error(PM.boolInvalid);
+    if (prod.isProd && !await confirm({ title: T.execGroupTitle(execTarget.name),
+      content: V.groupRule, okText: T.execute, ...prod.confirmProps })) return;
+    doExecGroup.mutate({
+      name: execName.trim() || undefined,
+      serviceName: execService.trim() || undefined,
+      ...(Object.keys(inputs).length ? { parameters: inputs } : {}),
+      confirmEnvironment: prod.confirmEnvironment,
+    });
+  };
   const preview = useMemberPreview(env, rgOpen && canWrite ? rgMembers : []);
   const initial = templates.data?.items[0];
   const newMember = (key: string) => ({ key, templateId: initial?.id ?? "", label: initial?.name, dependsOn: [] });
@@ -185,7 +204,8 @@ function EnvironmentRunGroups({ env }: { env: string }) {
   };
   const openExec = (r: RunGroup) => {
     doExecGroup.reset();
-    execForm.resetFields();
+    setExecName("");
+    setExecService("");
     setOverrides(new Map());
     setExecTried(false);
     setExecVersion(r.version);
@@ -378,84 +398,63 @@ function EnvironmentRunGroups({ env }: { env: string }) {
         title={execTarget ? T.execGroupTitle(execTarget.name) : ""}
         submitText={T.execute}
         submitting={doExecGroup.isPending}
-        dirty={overrides.size > 0}
+        dirty={overrides.size > 0 || !!execName || !!execService}
         onClose={() => setExecTarget(null)}
-        onSubmit={() => execForm.submit()}
+        onSubmit={() => void submitExec()}
       >
-        {execTarget && <>
-          <Notice>{V.groupRule}</Notice>
-          {(execVersions.data?.items.length ?? 0) > 1 && <Field label={T.execVersion} help={T.execVersionHint}>
-            <Select aria-label={T.execVersion} className={vs.select} value={execVersion} disabled={doExecGroup.isPending}
-              onChange={value => { if (doExecGroup.isError) doExecGroup.reset(); setExecVersion(value); }}
-              options={execVersions.data?.items.map(v => ({ value: v.version, label: v.version + (v.current ? " · " + V.current : "") }))} />
-          </Field>}
-          {execAt.error ? <ErrorState error={execAt.error} onRetry={() => void execAt.refetch()} />
-            : stored.loading || (execHistory && !execAt.data) ? <Notice>{V.loading}</Notice> : <>
-            {groupLocked && <Notice type="warning">{W.group}</Notice>}
-            <GroupDiagram columns={stored.columns} />
+        {execTarget && <div ref={execBody}>
+          <Flex vertical gap={24}>
+            {(execVersions.data?.items.length ?? 0) > 1 && <Field label={T.execVersion} help={T.execVersionHint}>
+              <Select className={vs.select} value={execVersion}
+                onChange={value => { if (doExecGroup.isError) doExecGroup.reset(); setExecVersion(value); }}
+                options={execVersions.data?.items.map(v => ({ value: v.version, label: v.version + (v.current ? " · " + V.current : "") }))} />
+            </Field>}
+            {execAt.error ? <ErrorState error={execAt.error} onRetry={() => void execAt.refetch()} />
+              : stored.loading || (execHistory && !execAt.data) ? <Notice>{V.loading}</Notice> : <>
+              {groupLocked && <Notice type="warning">{W.group}</Notice>}
+              <GroupDiagram columns={stored.columns} />
+            </>}
+            <Row gutter={[24, 16]}>
+              <Col span={12}>
+                <Field label={T.execStackName}>
+                  <Input value={execName} disabled={groupLocked} onChange={e => setExecName(e.target.value)} />
+                </Field>
+              </Col>
+              <Col span={12}>
+                <Field label={T.execServiceName}>
+                  <Input value={execService} disabled={groupLocked} onChange={e => setExecService(e.target.value)} />
+                </Field>
+              </Col>
+            </Row>
+          </Flex>
+          {!stored.loading && !groupLocked && <>
+            <FormSection>{T.execParams}</FormSection>
+            {!paramRows.length ? <Hint>{T.execParamsEmpty}</Hint> : <>
+              <Hint>{T.execParamsHint}</Hint>
+              {paramRows.map(({ param, value, override, missing }) => {
+                const types = conflicts.get(param.key);
+                const server = execErrors.find(e => e.field === "parameters." + param.key)?.message;
+                const error = server || (types ? T.execParamConflict(types.map(t => labelOf(PT, t, "apps.paramType"))) : undefined) ||
+                  (execTried && param.required && missing ? PM.missingRequired : undefined);
+                const change = (next?: string) => {
+                  if (doExecGroup.isError) doExecGroup.reset();
+                  setOverrides(prev => {
+                    const updated = new Map(prev);
+                    if (next === undefined) updated.delete(param.key);
+                    else updated.set(param.key, { type: paramKind(param), value: next });
+                    return updated;
+                  });
+                };
+                return (
+                  <StackParameterRow key={param.key} env={env} param={param} value={value} error={error} onChange={change}
+                    hints={<><Hint>{T.execParamFrom(param.members)}</Hint><ValueHint param={param} override={override} missing={missing} /></>}
+                    reset={override !== undefined ? { onClick: () => change(),
+                      label: param.defaultValue ? msg.common.restoreDefault : PM.reset } : undefined} />
+                );
+              })}
+            </>}
           </>}
-        </>}
-        <Form form={execForm} layout="vertical" disabled={groupLocked || doExecGroup.isPending} onFinish={async v => {
-          if (!canExec || groupLocked || doExecGroup.isPending || !execTarget) return;
-          setExecTried(true);
-          if (conflicts.size) {
-            void message.error(T.execConflicts);
-            return;
-          }
-          if (missingRequired.length) {
-            void message.error(S.missingParams(missingRequired.length));
-            return;
-          }
-          if (paramRows.some(r => r.invalid)) {
-            void message.error(PM.boolInvalid);
-            return;
-          }
-          if (prod.isProd && !await confirm({ title: T.execGroupTitle(execTarget.name),
-            content: V.groupRule, okText: T.execute, ...prod.confirmProps })) return;
-          doExecGroup.mutate({ ...v, ...(Object.keys(inputs).length ? { parameters: inputs } : {}),
-            confirmEnvironment: prod.confirmEnvironment });
-        }}>
-          <Row gutter={[24, 0]}>
-            <Col span={12}>
-              <Form.Item name="name" label={T.execStackName}>
-                <Input />
-              </Form.Item>
-            </Col>
-            <Col span={12}>
-              <Form.Item name="serviceName" label={T.execServiceName}>
-                <Input />
-              </Form.Item>
-            </Col>
-          </Row>
-        </Form>
-        {execTarget && !stored.loading && !groupLocked && <>
-          <FormSection>{T.execParams}</FormSection>
-          {!paramRows.length ? <Hint>{T.execParamsEmpty}</Hint> : <>
-            <Hint>{T.execParamsHint}</Hint>
-            {execTried && missingRequired.length > 0 && <Notice type="warning">{S.missingParams(missingRequired.length)}</Notice>}
-            {paramRows.map(({ param, value, override, missing }) => {
-              const types = conflicts.get(param.key);
-              const server = execErrors.find(e => e.field === "parameters." + param.key)?.message;
-              const error = server || (types ? T.execParamConflict(types.map(t => labelOf(PT, t, "apps.paramType"))) : undefined) ||
-                (execTried && param.required && missing ? PM.missingRequired : undefined);
-              const change = (next?: string) => {
-                if (doExecGroup.isError) doExecGroup.reset();
-                setOverrides(prev => {
-                  const updated = new Map(prev);
-                  if (next === undefined) updated.delete(param.key);
-                  else updated.set(param.key, { type: paramKind(param), value: next });
-                  return updated;
-                });
-              };
-              return (
-                <StackParameterRow key={param.key} env={env} param={param} value={value} error={error} onChange={change}
-                  hints={<><Hint>{T.execParamFrom(param.members)}</Hint><ValueHint param={param} override={override} missing={missing} /></>}
-                  reset={override !== undefined ? { onClick: () => change(),
-                    label: param.defaultValue ? msg.common.restoreDefault : PM.reset } : undefined} />
-              );
-            })}
-          </>}
-        </>}
+        </div>}
       </FormDrawer>
     </>
   );

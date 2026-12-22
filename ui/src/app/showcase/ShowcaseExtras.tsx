@@ -6,7 +6,7 @@ import { Logo } from "@/components/Logo/Logo";
 import { FileUpload } from "@/components/FileUpload/FileUpload";
 import { HexGrid, type HexGroup, type HexItem } from "@/components/Hex/HexGrid";
 import { TimeSeries, type Series } from "@/components/Chart/TimeSeries";
-import { Bytes, CopyText, DescriptionList, Duration, Field, FileField, FormDrawer, FormModal, ObjectSummary, OneTimeSecret, PathText, Person, PickList, ReasonModal, SideTree, StatusTag, Time, useConfirm, type TreeItem } from "@/foundation";
+import { Bytes, CopyText, DescriptionList, Duration, Field, FileField, FormDrawer, FormModal, ObjectSummary, OneTimeSecret, PathText, Person, PickList, ReasonModal, SideTree, StatusTag, Time, useConfirm, useErrorFocus, type TreeItem } from "@/foundation";
 import s from "./showcase.module.css";
 
 const T = msg.showcase;
@@ -46,6 +46,12 @@ export function FeedbackOverlays() {
   const [dialogOpen, setDialogOpen] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [reasonOpen, setReasonOpen] = useState(false);
+  // 抽屉表单：名称空着点保存，演示滚到出错的字段并聚焦（5.4）
+  const drawerFields = useRef<HTMLDivElement>(null);
+  const [drawerName, setDrawerName] = useState("");
+  const [drawerTried, setDrawerTried] = useState(false);
+  const showDrawerErrors = useErrorFocus(drawerFields);
+  const closeDrawer = () => { setDrawerOpen(false); setDrawerName(""); setDrawerTried(false); };
   const [popOpen, setPopOpen] = useState(false);
   const popCancelId = useId();
   const popTriggerRef = useRef<HTMLButtonElement>(null);
@@ -146,11 +152,19 @@ export function FeedbackOverlays() {
         </Form>
       </FormModal>
 
-      <FormDrawer open={drawerOpen} size={480} title={T.formDrawerTitle} onClose={() => setDrawerOpen(false)} onSubmit={() => { setDrawerOpen(false); void message.success(T.toast); }}>
-        <Form layout="vertical">
-          <Form.Item label={T.name} required><Input defaultValue={T.confirmL3Env} /></Form.Item>
-          <Form.Item label={T.envId} extra={T.readOnlyHint}><Input value="hd-prod" readOnly variant="filled" /></Form.Item>
-        </Form>
+      <FormDrawer open={drawerOpen} size={480} title={T.formDrawerTitle} onClose={closeDrawer} onSubmit={() => {
+        setDrawerTried(true);
+        showDrawerErrors();
+        if (!drawerName.trim()) return;
+        closeDrawer();
+        void message.success(T.toast);
+      }}>
+        <Flex vertical gap={24} ref={drawerFields}>
+          <Field label={T.envId} help={T.readOnlyHint}><Input value="hd-prod" readOnly variant="filled" /></Field>
+          <Field label={T.name} required error={drawerTried && !drawerName.trim() ? msg.common.fieldRequired(T.name) : undefined}>
+            <Input value={drawerName} onChange={(e) => setDrawerName(e.target.value)} />
+          </Field>
+        </Flex>
       </FormDrawer>
 
       <ReasonModal

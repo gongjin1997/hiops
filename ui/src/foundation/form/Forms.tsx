@@ -1,6 +1,6 @@
 // 表单（DESIGN.md 5.4）：页面表单、抽屉表单、对话框表单三种容器，以及未保存修改的离开确认。
 // 字段一律用组件库的 Form 和 Form.Item（竖排，标签在字段上方）；这里只放组件库没有的容器和守卫。
-import { cloneElement, isValidElement, useEffect, useId, useRef, type ReactElement, type ReactNode, type Ref } from "react";
+import { cloneElement, isValidElement, useCallback, useEffect, useId, useRef, useState, type ReactElement, type ReactNode, type Ref, type RefObject } from "react";
 import { useBlocker } from "react-router";
 import { AutoComplete, Button, Cascader, ConfigProvider, DatePicker, Drawer, Flex, Form, Input, InputNumber, Modal, Select, Steps, TimePicker, TreeSelect, Typography, type FormProps } from "antd";
 import { msg } from "@/i18n";
@@ -198,6 +198,7 @@ export function Field({ label, required, error, help, htmlFor, children, ...data
   return (
     <Form.Item
       {...data}
+      data-invalid={error ? "" : undefined}
       layout="vertical"
       className={s.field}
       label={label}
@@ -301,6 +302,33 @@ function focusFirstField(root: HTMLElement | null) {
   if (!body) return;
   if (body.contains(document.activeElement)) return;
   body.querySelector<HTMLElement>(FIELD)?.focus();
+}
+
+/**
+ * 受控字段（Field）的表单：提交没通过时滚到第一个出错的字段并聚焦（DESIGN.md 5.4“提交失败”）。
+ * root 是包住这些字段的元素；error 是服务端返回的错误，变成有值时定位一次；返回的函数在每次点提交时调用，
+ * 错误显示出来以后再定位，连点两次也会重新定位。经 Form 实例收集的字段用 Form 的 scrollToFirstError。
+ */
+export function useErrorFocus(root: RefObject<HTMLElement | null>, error?: unknown) {
+  const [round, setRound] = useState(0);
+  useEffect(() => {
+    if (round && !focusErrorField(root.current)) root.current?.querySelector('[role="alert"]')?.scrollIntoView?.({ block: "center" });
+  }, [round, root]);
+  useEffect(() => {
+    if (error) focusErrorField(root.current);
+  }, [error, root]);
+  return useCallback(() => setRound(n => n + 1), []);
+}
+
+/** 错误文字由组件库晚一次渲染才放进页面，所以认 Field 同步写上的 data-invalid；控件自己显示的错误（值不是“是”或“否”）认 role="alert"。 */
+function focusErrorField(root: HTMLElement | null) {
+  const field = Array.from(root?.getElementsByClassName(s.field) ?? [])
+    .find(item => item.querySelector('[data-invalid], [role="alert"]'));
+  if (!field) return false;
+  field.scrollIntoView?.({ block: "center" });
+  // 有的字段没有输入框，只有按钮（选择主机、是和否），焦点落在按钮上
+  field.querySelector<HTMLElement>(FIELD + ", button:not(:disabled)")?.focus({ preventScroll: true });
+  return true;
 }
 
 /** 对话框表单：不超过 5 个字段的简单输入。宽 520；导入、对比 800。打开后焦点在第一个能填的字段上。 */

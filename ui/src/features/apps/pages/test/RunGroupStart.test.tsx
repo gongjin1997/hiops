@@ -106,6 +106,18 @@ it("同名参数只填一次并注明来源，只提交手动填写的值，成�
   expect(writes()[0].body).toEqual({ parameters: { token: "s3cret" } });
 });
 
+it("堆栈名称和服务名称去掉首尾空白后随请求提交；抽屉里不放固定说明的提示条", async () => {
+  mount(undefined, r => r.method === "POST" ? json({ id: "st1" }, 202) : undefined);
+  const d = await openStart();
+  expect(d.queryByRole("alert")).toBeNull();
+  fireEvent.change(d.getByLabelText("堆栈名称"), { target: { value: " 十二月发布 " } });
+  fireEvent.change(d.getByLabelText("服务名称"), { target: { value: "trade" } });
+  fireEvent.change(row(d, "token").getByLabelText("令牌"), { target: { value: "s3cret" } });
+  submit(d);
+  await waitFor(() => expect(writes()).toHaveLength(1));
+  expect(writes()[0].body).toEqual({ name: "十二月发布", serviceName: "trade", parameters: { token: "s3cret" } });
+});
+
 it("必填参数没填不提交；服务端字段错误挂到对应参数，已填内容保留", async () => {
   mount(undefined, r => r.method === "POST" ? json({ error: { message: "参数校验失败",
     details: { fields: [{ field: "parameters.token", message: "令牌格式不对" }] } } }, 422) : undefined);
@@ -113,10 +125,13 @@ it("必填参数没填不提交；服务端字段错误挂到对应参数，已�
   submit(d);
   expect(await row(d, "token").findByText("请为此必填参数设置值")).toBeTruthy();
   expect(writes()).toHaveLength(0);
+  // 参数在编排图下面，1280×720 下打开时看不到：提交后滚到漏填的那一项并聚焦（DESIGN.md 5.4）
+  await waitFor(() => expect(document.activeElement).toBe(row(d, "token").getByLabelText("令牌")));
   fireEvent.change(row(d, "token").getByLabelText("令牌"), { target: { value: "bad" } });
   fireEvent.change(row(d, "mode").getByDisplayValue("blue"), { target: { value: "green" } });
   submit(d);
   expect(await row(d, "token").findByText("令牌格式不对")).toBeTruthy();
+  await waitFor(() => expect(document.activeElement).toBe(row(d, "token").getByLabelText("令牌")));
   expect(writes()).toHaveLength(1);
   expect(writes()[0].body).toEqual({ parameters: { token: "bad", mode: "green" } });
   expect(row(d, "mode").getByDisplayValue("green")).toBeTruthy();

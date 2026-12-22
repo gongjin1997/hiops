@@ -36,7 +36,7 @@ import { HostActionNotice, HostStackRejectedError } from "../hostOperations/Regi
 import O from "../hostOperations/messages.json";
 import { generateStackName } from "../util";
 import s from "../apps.module.css";
-import { AsideSection, DescriptionList, ErrorState, Field, FormLock, FormPage, Hint, Notice, NumberedSteps, PageLoading, SectionTitle, useConfirm, useUnsavedGuard } from "@/foundation";
+import { AsideSection, DescriptionList, ErrorState, Field, FormLock, FormPage, Hint, Notice, NumberedSteps, PageLoading, SectionTitle, useConfirm, useErrorFocus, useUnsavedGuard } from "@/foundation";
 import { usePageCrumbs } from "@/lib/page/meta";
 
 const C = msg.apps.stacks.createPage;
@@ -235,14 +235,13 @@ function StackForm({ env, app, scope, permissions }: { env: string; app: string;
     }
   };
   const errors = isApiError(submitMutation.error) ? submitMutation.error.fieldErrors : [];
-  useEffect(() => {
-    if (tried || submitMutation.error) fields.current?.querySelector('[role="alert"]')?.scrollIntoView?.({ block: "center" });
-  }, [tried, submitMutation.error]);
+  const showErrors = useErrorFocus(fields, submitMutation.error);
 
   const handleSubmit = async () => {
     if (pending.current) return;
     setTried(true);
     setOnlyMissing(false);
+    showErrors();
     if (!templateId || blocked || stepTypes.isFetching || !conditions.ready(steps, registry)) {
       void message.error(templateId ? P.invalidTemplate : C.selectTemplateFirst);
       return;

@@ -26,7 +26,7 @@ export type { ExecConfirmOptions } from "./feedback/ExecConfirm";
 export { NotFound, ObjectGone, RequirePerm } from "./feedback/Guard";
 
 // 表单：三种容器、离开确认、一次性凭证、选项卡片、勾选列表
-export { AsideSection, Field, FormActions, FormColumns, FormDrawer, FormLock, FormModal, FormGroup, FormPage, FormSection, NumberedSteps, ReasonModal, SettingsForm, useCloseGuard, useUnsavedGuard } from "./form/Forms";
+export { AsideSection, Field, FormActions, FormColumns, FormDrawer, FormLock, FormModal, FormGroup, FormPage, FormSection, NumberedSteps, ReasonModal, SettingsForm, useCloseGuard, useErrorFocus, useUnsavedGuard } from "./form/Forms";
 export type { FormPageProps } from "./form/Forms";
 export { OneTimeSecret } from "./form/OneTimeSecret";
 export { FileButton, FileField } from "./form/File";

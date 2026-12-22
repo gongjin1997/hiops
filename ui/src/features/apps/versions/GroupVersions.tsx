@@ -8,7 +8,7 @@ import { GroupDiagram } from "../sections/GroupDiagram";
 import { hasCommon, hasRevision, templateOptions, useAppId, useVersions } from "./requests";
 import { VersionSelect } from "./VersionControls";
 import L from "./messages.json";
-import { ErrorState, Notice } from "@/foundation";
+import { ErrorState, Hint, Notice } from "@/foundation";
 
 export function MemberVersion({ env, member, onChange }: {
   env: string; member: RunGroupMember; onChange: (value: string) => void;
@@ -49,7 +49,7 @@ export function useGroupPreview(env: string, members: RunGroupMember[], stored =
 export function StoredGroup({ env, members }: { env: string; members: RunGroupMember[] }) {
   const { columns, loading } = useGroupPreview(env, members, true);
   return <>
-    <Notice>{L.groupRule}</Notice>
+    <Hint>{L.groupRule}</Hint>
     {loading ? <Skeleton active /> : <GroupDiagram columns={columns} />}
   </>;
 }
