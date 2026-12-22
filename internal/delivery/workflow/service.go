@@ -744,19 +744,6 @@ func (s *Service) StartExecution(ctx context.Context, envID, projectID, actorID,
 				}},
 			}
 		}
-		pendingCnt, _ := k8s.CountPendingProposals(ctx, s.DB, envID, it.ServiceName)
-		if pendingCnt > 0 {
-			return Project{}, &GateError{
-				Status:  http.StatusConflict,
-				Message: fmt.Sprintf("容器服务 %s 存在 %d 条待确认的容器清单修订提议，请先采用或忽略后再重新规划", it.ServiceName, pendingCnt),
-				Violations: []httpx.GateViolation{{
-					Gate:    "k8s_manifest",
-					Code:    "K8S_MANIFEST_PROPOSAL_PENDING",
-					Message: "存在待确认的容器清单提议",
-					Target:  it.ServiceName,
-				}},
-			}
-		}
 		activeRev, hasActive, aerr := k8s.GetActiveRevision(ctx, s.DB, envID, it.ServiceName)
 		if aerr != nil || !hasActive || activeRev.ID != it.ManifestRevisionID {
 			return Project{}, &GateError{
