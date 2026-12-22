@@ -2,6 +2,7 @@ package artifact_test
 
 import (
 	"encoding/json"
+	"hiops/internal/recordformat"
 	"hiops/internal/store"
 	"net/http"
 	"net/http/httptest"
@@ -23,7 +24,7 @@ func TestArtifactRuleAndRepositoryLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	root := t.TempDir()
-	entry := wire.Object{"name": "remote", "nameCn": "制品", "obsrule": "images/{version}", "swrrule": "repo/{version}", "variable": []any{}}
+	entry := wire.Object{"name": "remote", "nameCn": "制品", "storageRule": "images/{version}", "registryRule": "repo/{version}", "variable": []any{}}
 	raw, _ := json.Marshal(wire.Object{"data": wire.Object{"list": []wire.Object{entry}}})
 	if err := os.WriteFile(filepath.Join(root, "rules.json"), raw, 0600); err != nil {
 		t.Fatal(err)
@@ -130,7 +131,7 @@ func TestArtifactRuleAndRepositoryLifecycle(t *testing.T) {
 		set["id"] = id
 		set["description"] = "新说明"
 		ok(hit("POST", prefix+"ruleset/update", set))
-		rule := wire.Object{"rulesetid": id, "name": "base", "nameCn": "基础", "obsrule": "images/{version}", "swrrule": "repo/{version}", "variable": []wire.Object{{"varname": "version", "mapfield": "tag"}}}
+		rule := wire.Object{"rulesetid": id, "name": "base", "nameCn": "基础", "storageRule": "images/{version}", "registryRule": "repo/{version}", "variable": []wire.Object{{"varname": "version", "mapfield": "tag"}}}
 		ok(hit("POST", prefix+"rules/save", rule))
 		rejected(hit("POST", prefix+"rules/save", rule))
 		rule["nameCn"] = "更新"
@@ -144,8 +145,8 @@ func TestArtifactRuleAndRepositoryLifecycle(t *testing.T) {
 		}
 		rule["id"] = row["id"]
 		ok(hit("POST", prefix+"rules/update", rule))
-		badRule := wire.Object{"name": "", "nameCn": "名称", "obsrule": "x", "swrrule": "y"}
-		goodRule := wire.Object{"name": "extra", "nameCn": "额外", "obsrule": "x", "swrrule": "y"}
+		badRule := wire.Object{"name": "", "nameCn": "名称", "storageRule": "x", "registryRule": "y"}
+		goodRule := wire.Object{"name": "extra", "nameCn": "额外", "storageRule": "x", "registryRule": "y"}
 		rejected(hit("POST", prefix+"rules/import", wire.Object{"rulesetid": id, "importType": "json", "data": []wire.Object{goodRule, badRule}}))
 		if len(list("rules", "rulesetid="+id, nil)) != 1 {
 			t.Fatal("partly saved failed import")
@@ -154,7 +155,7 @@ func TestArtifactRuleAndRepositoryLifecycle(t *testing.T) {
 		if prefix == wire.RuleFoundationPrefix && len(res["repeatRules"].([]any)) != 1 {
 			t.Fatal(res)
 		}
-		local := wire.Object{"rulesetid": id, "importType": httpx.LegacyStoreType, httpx.LegacyFieldJSONPathOnStore: "rules.json", httpx.LegacyFieldStoreConfigID: storeID, "bucketName": "artifacts"}
+		local := wire.Object{"rulesetid": id, "importType": httpx.LegacyStoreType, recordformat.V1().Template.Manifest: "rules.json", httpx.LegacyFieldStoreConfigID: storeID, "bucketName": "artifacts"}
 		ok(hit("POST", prefix+"rules/import", local))
 		if len(list("rules", "rulesetid="+id, nil)) != 3 {
 			t.Fatal("expected three persisted rules")

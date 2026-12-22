@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"hiops/internal/delivery/kitting"
+	"hiops/internal/recordformat"
 	"net/http"
 	"strings"
 	"time"
@@ -14,7 +15,6 @@ import (
 	"hiops/internal/delivery/kitting/catalog"
 	"hiops/internal/delivery/parameter"
 	"hiops/internal/delivery/wire"
-	"hiops/internal/httpx"
 )
 
 func RegisterKittingServicePush(m *http.ServeMux, base wire.Service, wrap func(http.Handler) http.Handler, opts wire.Options) {
@@ -103,7 +103,7 @@ func (s service) pushProductKitting(r *http.Request, input wire.Object, opts wir
 	}
 	meta := wire.Object{
 		"origid": catalog.FirstKittingValue(manifest.Content, "id"), "version": version, "name": name,
-		"byname": version, httpx.LegacyFieldJSONPathOnStore: key, "kittingKind": parsed.Kind, "createdBy": wire.Actor(r),
+		"byname": version, recordformat.V1().Template.Manifest: key, "kittingKind": parsed.Kind, "createdBy": wire.Actor(r),
 		"createdDate": time.Now().UnixMilli(), "operateType": catalog.KittingOperateType(manifest.Content), "projectId": id,
 	}
 	registry, err := opts.EnvironmentRegistry(ctx, tx)

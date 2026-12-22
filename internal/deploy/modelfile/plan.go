@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"hiops/internal/recordformat"
 	"maps"
 	"net/http"
 	"strconv"
@@ -13,7 +14,6 @@ import (
 	"hiops/internal/agentproto"
 	"hiops/internal/deploy/contract"
 	"hiops/internal/deploy/runconfig"
-	"hiops/internal/httpx"
 )
 
 type modelFileRequestKey struct{}
@@ -154,11 +154,11 @@ func (s Service) MatchModelFile(candidates map[string]string, source, destinatio
 		if !ok || r.Source == contract.StackConfigSource || r.Fingerprint() != original || r.App != s.ParameterApp || r.Environment != s.ParameterEnvironment || r.Destination != destination || user != "" && r.User != user || !agentproto.ValidOperationPath(r.ModelTarget()) {
 			continue
 		}
-		if strings.HasPrefix(source, httpx.LegacyFileScheme) && r.Source != "attachment" {
+		if recordformat.IsFile(source) && r.Source != "attachment" {
 			continue
 		}
 		match := source == r.Reference
-		if r.Source == "s3" && !strings.HasPrefix(source, httpx.LegacyFileScheme) && !strings.Contains(source, "://") {
+		if r.Source == "s3" && !recordformat.IsFile(source) && !strings.Contains(source, "://") {
 			match = source[strings.LastIndexByte(source, ':')+1:] == r.Reference
 		} else if r.Source == "local" {
 			match = match || source == r.LocalFile

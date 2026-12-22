@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"hiops/internal/httpx"
+	"hiops/internal/recordformat"
 	"net/http"
 	"path"
 	"strings"
@@ -70,10 +71,10 @@ func appAttachmentKey(app, key string) bool {
 		return true
 	}
 	parts := strings.Split(key, "/")
-	if len(parts) == 5 && parts[0] == httpx.LegacyTemplateReleaseRoot && parts[2] == app && parts[3] == "files" {
+	if len(parts) == 5 && (parts[0] == httpx.LegacyTemplateReleaseRoot || parts[0] == recordformat.V1().Template.ArchiveRoot) && parts[2] == app && parts[3] == "files" {
 		return true
 	}
-	if len(parts) != 5 && len(parts) != 6 || parts[0] != httpx.LegacyTemplateReleaseRoot {
+	if len(parts) != 5 && len(parts) != 6 || (parts[0] != httpx.LegacyTemplateReleaseRoot && parts[0] != recordformat.V1().Template.ArchiveRoot) {
 		return false
 	}
 	return parts[len(parts)-4] == app && parts[len(parts)-3] == "templates" && parts[len(parts)-2] == "files"

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hiops/internal/recordformat"
 	"io"
 	"log"
 	"net"
@@ -1010,7 +1011,7 @@ func validateOCIRegistryIntegration(
 		}
 		cfg.URL, cfg.Namespace, cfg.TokenRealm = target.URL, target.Namespace, realm
 		switch cfg.Mode {
-		case "anonymous", "basic", "bearer", httpx.LegacyRegistryAuthSigned:
+		case "anonymous", "basic", "bearer", recordformat.V1().Reference.RegistryMode:
 		default:
 			return nil, nil, newEnvValidationError("config.mode", "请选择有效的仓库认证方式（anonymous/basic/bearer）")
 		}

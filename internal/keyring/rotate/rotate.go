@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"hiops/internal/recordformat"
 	"strings"
 
 	"github.com/lib/pq"
@@ -119,7 +120,7 @@ func beginScopedTx(ctx context.Context, db *sql.DB, schema string, readOnly bool
 }
 
 func registrySecretBinding(env, regURL, namespace, tokenRealm, authMode, caCertPEM string, allowInsecureHTTP bool) string {
-	parts := []string{httpx.LegacyRegistryAADPrefix, env, regURL, namespace, tokenRealm, authMode}
+	parts := []string{recordformat.V1().Envelope.Registry, env, regURL, namespace, tokenRealm, authMode}
 	if caCertPEM != "" || allowInsecureHTTP {
 		flag := "0"
 		if allowInsecureHTTP {
@@ -877,8 +878,8 @@ func rotateDeployParameters(ctx context.Context, db *sql.DB, sc envScope, kr *ke
 		}
 		rows, err := tx.QueryContext(ctx, `SELECT id, parameter_type, coalesce(appid,''), coalesce(mapping,''), key_name, key_value
 FROM delivery_parameter_versions
-WHERE key_value IS NOT NULL AND left(key_value, $1) = $2 AND id > $3
-ORDER BY id LIMIT $4 FOR UPDATE SKIP LOCKED`, len(prefix), prefix, cursor, batch)
+WHERE key_value IS NOT NULL AND key_value ~ $1 AND id > $2
+ORDER BY id LIMIT $3 FOR UPDATE SKIP LOCKED`, recordformat.ProtectedPattern(), cursor, batch)
 		if err != nil {
 			_ = tx.Rollback()
 			return total, err
@@ -906,7 +907,11 @@ ORDER BY id LIMIT $4 FOR UPDATE SKIP LOCKED`, len(prefix), prefix, cursor, batch
 		var updated int64
 		for _, it := range page {
 			cursor = it.id
-			encoded := strings.TrimPrefix(it.val, prefix)
+			encoded, recognized := recordformat.CutParameter(it.val)
+			if !recognized {
+				_ = tx.Rollback()
+				return total, fmt.Errorf("表 %s.delivery_parameter_versions 记录 id=%s 密文版本未知，轮换已停止", sc.schema, it.id)
+			}
 			raw, err := base64.RawStdEncoding.DecodeString(encoded)
 			if err != nil {
 				_ = tx.Rollback()

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"hiops/internal/recordformat"
 	"net"
 	"net/http"
 	"net/url"
@@ -23,11 +24,11 @@ import (
 	"hiops/internal/store"
 )
 
-const environmentRegistrySchema = `
+var EnvironmentRegistrySchema = `
 CREATE TABLE ` + store.BootstrapTablePrefix + `environment_registry (
  environment_id text PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
  registry_url text NOT NULL, registry_namespace text NOT NULL, token_realm text NOT NULL,
- auth_mode text NOT NULL CHECK (auth_mode IN ('anonymous','basic','bearer','` + httpx.LegacyRegistryAuthSigned + `')),
+ auth_mode text NOT NULL CHECK (auth_mode IN ('anonymous','basic','bearer','` + recordformat.V1().Reference.RegistryMode + `')),
  sealed_credentials bytea,
  revision integer NOT NULL CHECK (revision>0),
  CHECK ((auth_mode='anonymous' AND sealed_credentials IS NULL) OR (auth_mode<>'anonymous' AND sealed_credentials IS NOT NULL))
@@ -88,7 +89,7 @@ const selectEnvironmentRegistry = `SELECT registry_url,registry_namespace,token_
 FROM env_registries WHERE environment_id=$1`
 
 func registrySecretBinding(env string, cfg EnvRegistryConfiguration) string {
-	parts := []string{httpx.LegacyRegistryAADPrefix, env, cfg.URL, cfg.Namespace, cfg.TokenRealm, cfg.Mode}
+	parts := []string{recordformat.V1().Envelope.Registry, env, cfg.URL, cfg.Namespace, cfg.TokenRealm, cfg.Mode}
 	// Preserve exact legacy AAD for existing rows when private Harbor extensions are unset.
 	if cfg.CACertPEM != "" || cfg.AllowInsecureHTTP {
 		flag := "0"
@@ -185,7 +186,7 @@ func (s *Service) writeRegistrySettings(w http.ResponseWriter, r *http.Request) 
 	}
 	in.URL, in.Namespace, in.TokenRealm = target.URL, target.Namespace, realm
 	switch in.Mode {
-	case "anonymous", "basic", "bearer", httpx.LegacyRegistryAuthSigned:
+	case "anonymous", "basic", "bearer", recordformat.V1().Reference.RegistryMode:
 	default:
 		httpx.FailField(w, "mode", "请选择有效的仓库认证方式")
 		return
@@ -318,7 +319,7 @@ func safeRegistryCredentialError(cfg EnvRegistryConfiguration, secret EnvRegistr
 	if rawLen > 64<<10 {
 		return "镜像仓库认证配置超出上限"
 	}
-	if cfg.Mode == httpx.LegacyRegistryAuthSigned && strings.ContainsAny(secret.RegionalProject+secret.AccessKey, "@:/ \t\r\n\x00") {
+	if cfg.Mode == recordformat.V1().Reference.RegistryMode && strings.ContainsAny(secret.RegionalProject+secret.AccessKey, "@:/ \t\r\n\x00") {
 		return "镜像仓库区域项目或访问密钥配置无效"
 	}
 	if strings.Contains(secret.Username, ":") {
@@ -353,7 +354,7 @@ func RegistryCredentialsWire(cfg EnvRegistryConfiguration, secret EnvRegistryCre
 	case "bearer":
 		valid = secret.Token != "" && !strings.ContainsAny(secret.Token, " \t") && secret.Username == "" && secret.Password == "" && secret.RegionalProject == "" && secret.AccessKey == "" && secret.SecretKey == ""
 		fields["token"] = secret.Token
-	case httpx.LegacyRegistryAuthSigned:
+	case recordformat.V1().Reference.RegistryMode:
 		valid = secret.RegionalProject != "" && secret.AccessKey != "" && secret.SecretKey != "" && secret.Username == "" && secret.Password == "" && secret.Token == ""
 		fields["regionalProject"], fields["accessKey"], fields["secretKey"] = secret.RegionalProject, secret.AccessKey, secret.SecretKey
 	}

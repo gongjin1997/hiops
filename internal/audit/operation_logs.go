@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"hiops/internal/recordformat"
 	"io"
 	"net/http"
 	"regexp"
@@ -128,7 +129,7 @@ func operationLogAESKey(raw string) []byte {
 	if decoded, err := hex.DecodeString(k); err == nil && (len(decoded) == 16 || len(decoded) == 24 || len(decoded) == 32) {
 		return decoded
 	}
-	sum := sha256.Sum256([]byte(httpx.LegacyOpLogKeyDomain + k))
+	sum := sha256.Sum256([]byte(recordformat.V1().Envelope.AuditLog + k))
 	return sum[:]
 }
 

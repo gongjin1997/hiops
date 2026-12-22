@@ -1734,6 +1734,11 @@ func (s *Server) buildHandler() http.Handler {
 				}
 			}
 		}
+		if _, retired := retiredPath(r.URL.Path); retired {
+			w.Header().Set("Cache-Control", "no-store")
+			notFoundAPI(w, r)
+			return
+		}
 		handler.ServeHTTP(w, r)
 	})
 }

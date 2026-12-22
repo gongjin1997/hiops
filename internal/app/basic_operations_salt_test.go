@@ -192,7 +192,7 @@ func TestFoundationSaltSendfileAdmissionPostgres(t *testing.T) {
 			r.AddCookie(method)
 			r.Header.Set("fourNum", input.Reference)
 			r.Header.Set("fourNumType", "2")
-			r.Header.Set(httpx.LegacyRiskTokenHeader, token)
+			r.Header.Set("X-Approval-Token", token)
 		}
 		r.Header.Set("Idempotency-Key", key)
 		r.Header.Set("X-HiOPS-Environment", environment)

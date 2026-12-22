@@ -58,7 +58,6 @@ alias internal/delivery/wire 1
 alias internal/deploy/apicall 2
 alias internal/deploy/transport 3
 alias internal/flow 1
-alias internal/httpx 2
 alias internal/iam/ldap 1
 alias internal/iam/menu 1
 alias internal/iam/sso 3

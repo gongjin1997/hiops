@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"hiops/internal/httpx"
+	"hiops/internal/recordformat"
 
 	"mime"
 	"net/http"
@@ -267,7 +268,7 @@ func validateEntity(row values, create bool) values {
 	if len(messages) > 0 {
 		return fail("对象参数格式不对! " + strings.Join(messages, "||"))
 	}
-	if strings.EqualFold(strings.TrimSpace(stringValue(row["source"])), httpx.LegacyExternalArtifactSource) {
+	if strings.EqualFold(strings.TrimSpace(stringValue(row["source"])), httpx.LegacyExternalArtifactSource) || strings.EqualFold(strings.TrimSpace(stringValue(row["source"])), recordformat.V1().Reference.ArtifactSource) {
 		return fail("已移除外部制品库来源，仅支持对象存储、本地存储或手工上传")
 	}
 	return nil

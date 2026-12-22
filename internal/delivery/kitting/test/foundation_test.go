@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"encoding/xml"
 	"fmt"
+	"hiops/internal/recordformat"
 	"hiops/internal/store"
 	"io"
 	"net/http"
@@ -177,7 +178,7 @@ func TestKittingFoundationStructureStagesAndMovesZIP(t *testing.T) {
 		return body
 	}
 	registered := call("structure", wire.Object{
-		"projectcode": "kitting", "version": "1.2.3.4", "importType": httpx.LegacyStoreType, httpx.LegacyFieldJSONPathOnStore: "source/package.json",
+		"projectcode": "kitting", "version": "1.2.3.4", "importType": httpx.LegacyStoreType, recordformat.V1().Template.Manifest: "source/package.json",
 	}, "200")
 	id := registered["id"].(string)
 	call("items-process", wire.Object{"projectCode": "foreign", "projectId": id}, "201")

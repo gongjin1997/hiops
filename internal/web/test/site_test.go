@@ -77,12 +77,12 @@ func TestNewSPAServesCanonicalRoutesAssetsAndLegacyRedirects(t *testing.T) {
 		{httpx.LegacyPrefix + "/config/", "/console/env/main/config/items"},
 		{httpx.LegacyPrefix + "/systemcfg/", "/console/admin/environments"},
 		{httpx.LegacyPrefix + "/nodemanage/", "/console/env/main/assets/nodes?notice="},
-		{httpx.LegacySSOPrefix + "-iam/", "/login"},
+		{"/retired-sso-iam/", "/login"},
 	}
 	for _, tc := range cases {
 		rec = httptest.NewRecorder()
 		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, tc.from, nil))
-		if strings.HasPrefix(tc.from, httpx.LegacyPrefix) || strings.HasPrefix(tc.from, httpx.LegacySSOPrefix) {
+		if strings.HasPrefix(tc.from, httpx.LegacyPrefix) || strings.HasPrefix(tc.from, "/retired-sso") {
 			if rec.Code != 404 || rec.Header().Get("Location") != "" {
 				t.Fatalf("retired route %s returned %d", tc.from, rec.Code)
 			}

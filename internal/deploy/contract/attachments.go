@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
+	"hiops/internal/recordformat"
 	"path"
 	"strings"
 
@@ -101,7 +102,7 @@ func AttachmentField(step Document) string {
 	switch strings.ToLower(step.String("stepType")) {
 	case "sendfile":
 		return "filePath"
-	case httpx.LegacyStepDBOpLower:
+	case httpx.LegacyStepDBOpLower, strings.ToLower(recordformat.V1().Template.DatabaseStep):
 		return "sqlFile"
 	}
 	return ""
@@ -114,7 +115,7 @@ func ExternalAttachment(reference string) bool {
 func PruneFiles(ctx context.Context, tx *sql.Tx, app string, removed []Document) error {
 	for _, step := range removed {
 		ref := step.String(AttachmentField(step))
-		if !strings.HasPrefix(ref, httpx.LegacyFileScheme) {
+		if !recordformat.IsFile(ref) {
 			continue
 		}
 		if err := DeleteUnusedTemplateAttachment(ctx, tx, ref, app); err != nil {
@@ -145,7 +146,7 @@ func ArchiveAttachment(files map[string][]byte, location string) ([]byte, string
 
 func ValidateAttachmentReference(ctx context.Context, tx *sql.Tx, app string, step Document) error {
 	ref := step.String(AttachmentField(step))
-	if !strings.HasPrefix(ref, httpx.LegacyFileScheme) {
+	if !recordformat.IsFile(ref) {
 		return nil
 	}
 	present, err := TemplateAttachmentExists(ctx, tx, ref, app)

@@ -12,10 +12,10 @@ import (
 )
 
 const (
-	EnvironmentSchema                   = environmentSchema
-	SystemEnvironmentSchema             = systemEnvironmentSchema
-	LegacyMaintenanceSchema             = legacyMaintenanceSchema
-	EnvironmentRegistrySchema           = environmentRegistrySchema
+	EnvironmentSchema       = environmentSchema
+	SystemEnvironmentSchema = systemEnvironmentSchema
+	LegacyMaintenanceSchema = legacyMaintenanceSchema
+
 	EnvironmentRegistryPrivateTLSSchema = environmentRegistryPrivateTLSSchema
 	DeliveryFileRoot                    = deliveryFileRoot
 )

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"hiops/internal/recordformat"
 	"strings"
 	"time"
 
@@ -482,7 +483,7 @@ func MigrateLegacyServiceChecksTx(ctx context.Context, tx *sql.Tx, project, acto
 		}
 		var defs []CheckDefinition
 		upper := strings.ToUpper(r.testType)
-		if strings.Contains(upper, httpx.LegacyProbeType) {
+		if strings.Contains(upper, httpx.LegacyProbeType) || strings.Contains(upper, recordformat.V1().Execution.Probe) {
 			defs = append(defs, CheckDefinition{
 				ProjectID:            project,
 				ScopeType:            ScopeService,

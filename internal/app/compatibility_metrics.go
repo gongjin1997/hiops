@@ -1,6 +1,7 @@
 package app
 
 import (
+	"hiops/internal/recordformat"
 	"net/http"
 	"strings"
 	"sync"
@@ -68,7 +69,24 @@ func (w *compatibilityWindow) observe(path string) {
 	}
 }
 
+// retiredPath recognizes the namespace recorded in v1 release receipts.
+// The normalized route is used for metrics only, never for dispatch.
+func retiredPath(path string) (string, bool) {
+	if !strings.HasPrefix(path, "/") {
+		return "", false
+	}
+	segment, suffix, _ := strings.Cut(path[1:], "/")
+	namespace := recordformat.V1().Receipt.Provider
+	if segment == namespace || strings.TrimSuffix(segment, "-dev") == namespace {
+		return suffix, true
+	}
+	return "", false
+}
+
 func compatibilityFamily(path string) string {
+	if suffix, ok := retiredPath(path); ok {
+		path = httpx.LegacyPrefix + "/" + suffix
+	}
 	switch {
 	case strings.HasPrefix(path, legacyAgentPrefix+"/"):
 		return "agent"
@@ -88,7 +106,7 @@ func compatibilityFamily(path string) string {
 		return "salt"
 	case path == httpx.APIV1Prefix+"/ui/header/user" || path == httpx.APIV1Prefix+"/ui/header/apps" || path == "/healthy":
 		return "portal"
-	case path == httpx.LegacyPrefix || strings.HasPrefix(path, httpx.LegacyPrefix+"/") || strings.HasPrefix(path, httpx.LegacyDevPrefix+"/"):
+	case path == httpx.LegacyPrefix || strings.HasPrefix(path, httpx.LegacyPrefix+"/"):
 		return "other"
 	default:
 		return ""

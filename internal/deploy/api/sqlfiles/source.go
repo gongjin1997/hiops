@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"hiops/internal/recordformat"
 	"path"
 	"strings"
 	"unicode"
@@ -46,7 +47,7 @@ type Source struct {
 // ObjectReference recognizes the dispatcher's object forms, including the
 // aliases which otherwise could reinterpret a user-provided string as a key.
 func ObjectReference(file string) bool {
-	return strings.HasPrefix(file, "s3://") || strings.HasPrefix(file, httpx.LegacyStoreScheme) || strings.Contains(file, ":S3File:")
+	return strings.HasPrefix(file, "s3://") || (strings.HasPrefix(file, httpx.LegacyStoreScheme) || strings.HasPrefix(file, recordformat.V1().Reference.Object)) || strings.Contains(file, ":S3File:")
 }
 
 // Relative keys must round-trip literally through loadSQLToolSource. In

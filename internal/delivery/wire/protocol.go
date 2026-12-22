@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"hiops/internal/recordformat"
 	"io"
 	"io/fs"
 	"net/http"
@@ -208,7 +209,7 @@ func TemplateBucketAllowed(opts Options, bucket string) bool {
 }
 
 func ParameterValueSensitive(value, tag string) bool {
-	return tag == "1" || tag == "true" || strings.HasPrefix(value, ProtectedGlobalPrefix)
+	return tag == "1" || tag == "true" || recordformat.Protected(value)
 }
 
 func VisibleParameterValue(value, tag, scope, credential string, reveal bool) (string, string) {
@@ -218,10 +219,11 @@ func VisibleParameterValue(value, tag, scope, credential string, reveal bool) (s
 	if !reveal {
 		return MaskedStorageKey, ""
 	}
-	if !strings.HasPrefix(value, ProtectedGlobalPrefix) {
+	payload, ok := recordformat.CutParameter(value)
+	if !ok {
 		return "", "历史加密参数需先迁入本地密钥"
 	}
-	raw, err := base64.RawStdEncoding.DecodeString(strings.TrimPrefix(value, ProtectedGlobalPrefix))
+	raw, err := base64.RawStdEncoding.DecodeString(payload)
 	if err != nil {
 		return "", "参数密文格式无效"
 	}

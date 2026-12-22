@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"hiops/internal/app"
+	"hiops/internal/recordformat"
 
 	delivparam "hiops/internal/delivery/parameter"
 	"hiops/internal/delivery/wire"
@@ -543,7 +544,7 @@ func TestRegistryCredentialsModes(t *testing.T) {
 		{"anonymous", registrySecret{}},
 		{"basic", registrySecret{Username: "test", Password: "sample"}},
 		{"bearer", registrySecret{Token: "test-token"}},
-		{httpx.LegacyRegistryAuthSigned, registrySecret{RegionalProject: "test-region", AccessKey: "sample-ak", SecretKey: "sample-sk"}},
+		{recordformat.V1().Reference.RegistryMode, registrySecret{RegionalProject: "test-region", AccessKey: "sample-ak", SecretKey: "sample-sk"}},
 	} {
 		t.Run(tc.mode, func(t *testing.T) {
 			if _, err := registryCredentialsWire(registryConfiguration{URL: "https://registry.invalid", Namespace: "release", TokenRealm: "https://auth.invalid/v2/token", Mode: tc.mode}, tc.value); err != nil {

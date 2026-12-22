@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hiops/internal/recordformat"
 	"io"
 	"io/fs"
 	"net/http"
@@ -190,7 +191,7 @@ func (a artifactRules) projection() string {
 	if a.sets {
 		common += `,'description',coalesce(description,'')`
 	} else {
-		common += `,'nameCn',name_cn,'storageRule',storage_rule,'registryRule',coalesce(registry_rule,''),'` + httpx.LegacyFieldStoreRule + `',storage_rule,'` + httpx.LegacyFieldRegistryRule + `',coalesce(registry_rule,''),'rulesetid',ruleset_id,'variable',variables::text,'variableObjects',variables`
+		common += `,'nameCn',name_cn,'storageRule',storage_rule,'registryRule',coalesce(registry_rule,''),'rulesetid',ruleset_id,'variable',variables::text,'variableObjects',variables`
 	}
 	return "jsonb_build_object(" + common + ")"
 }
@@ -215,9 +216,7 @@ func (a artifactRules) queryRules(ctx context.Context, tx *sql.Tx, in, out wire.
 	if a.family == "foundation" && !a.sets {
 		keys = append(keys,
 			wire.PreparationField{Column: "name_cn", Key: "nameCn"},
-			wire.PreparationField{Column: "storage_rule", Key: httpx.LegacyFieldStoreRule},
 			wire.PreparationField{Column: "storage_rule", Key: "storageRule"},
-			wire.PreparationField{Column: "registry_rule", Key: httpx.LegacyFieldRegistryRule},
 			wire.PreparationField{Column: "registry_rule", Key: "registryRule"},
 		)
 	}
@@ -281,16 +280,10 @@ func (a artifactRules) validate(in wire.Object) error {
 		return wire.RuleArgumentError("规则所属规则组、英文名称和中文名称不能为空且须符合命名规则")
 	}
 	storageRule := wire.Str(in["storageRule"])
-	if storageRule == "" {
-		storageRule = wire.Str(in[httpx.LegacyFieldStoreRule])
-	}
 	if !rulePattern.MatchString(storageRule) {
 		return wire.RuleArgumentError("对象存储规则格式错误")
 	}
 	regRule := wire.Str(in["registryRule"])
-	if regRule == "" {
-		regRule = wire.Str(in[httpx.LegacyFieldRegistryRule])
-	}
 	if (regRule != "" || a.family == "foundation") && !rulePattern.MatchString(regRule) {
 		return wire.RuleArgumentError("镜像仓库规则格式错误")
 	}
@@ -363,13 +356,7 @@ func (a artifactRules) storeRule(ctx context.Context, tx *sql.Tx, in, out wire.O
 			return e
 		}
 		storageRule := wire.Str(in["storageRule"])
-		if storageRule == "" {
-			storageRule = wire.Str(in[httpx.LegacyFieldStoreRule])
-		}
 		regRule := wire.Str(in["registryRule"])
-		if regRule == "" {
-			regRule = wire.Str(in[httpx.LegacyFieldRegistryRule])
-		}
 		args = append(args, wire.Str(in["rulesetid"]), wire.Str(in["nameCn"]), storageRule, regRule, string(variables))
 		if update {
 			query = `UPDATE delivery_artifact_rules SET updater=$2,updated_at=now(),name=$3,ruleset_id=$4,name_cn=$5,storage_rule=$6,registry_rule=$7,variables=$8 WHERE id=$1`
@@ -425,7 +412,7 @@ func (a artifactRules) loadRuleImport(r *http.Request, in wire.Object) error {
 	if kind != httpx.LegacyStoreType {
 		return nil
 	}
-	key := wire.Str(in[httpx.LegacyFieldJSONPathOnStore])
+	key := wire.Str(in[recordformat.V1().Template.Manifest])
 	if key == "." || !fs.ValidPath(key) {
 		return wire.RuleArgumentError("规则文件路径无效")
 	}

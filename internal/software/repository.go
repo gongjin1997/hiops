@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"hiops/internal/httpx"
+	"hiops/internal/recordformat"
 
 	"net/http"
 	"strconv"
@@ -49,7 +50,7 @@ func (s service) readPackagePage(r *http.Request) (values, error) {
 		size = 15
 	}
 	sourceFilter := strings.TrimSpace(q.Get("source"))
-	if strings.EqualFold(sourceFilter, httpx.LegacyExternalArtifactSource) {
+	if strings.EqualFold(sourceFilter, httpx.LegacyExternalArtifactSource) || strings.EqualFold(sourceFilter, recordformat.V1().Reference.ArtifactSource) {
 		return values{"code": "201", "msg": "已移除外部制品库来源，仅支持对象存储、本地存储与手工上传"}, nil
 	}
 	src := ` FROM software_artifacts WHERE artifact_type <> 'software_version' AND app_id=$1 AND ($2='' OR strpos(filename,$2)>0) AND ($3='' OR source=$3) AND ($4='' OR file_type=$4)`

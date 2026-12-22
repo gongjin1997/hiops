@@ -3,6 +3,7 @@ package kitting
 import (
 	"context"
 	"hiops/internal/httpx"
+	"hiops/internal/recordformat"
 	"io/fs"
 	"net/http"
 	"path"
@@ -141,10 +142,10 @@ func (s Service) readKitting(ctx context.Context, app, version, storage string) 
 	if err := validateKittingVersion(version); err != nil {
 		return catalog, err
 	}
-	if storage == httpx.LegacyStorageTypeMount {
+	if storage == httpx.LegacyStorageTypeMount || storage == recordformat.V1().Reference.Mount {
 		return s.readKitMount(app, version)
 	}
-	if storage != "" && storage != "s3" && storage != httpx.LegacyStoreType {
+	if storage != "" && storage != "s3" && storage != httpx.LegacyStoreType && storage != recordformat.V1().Reference.Storage {
 		return catalog, contract.ModelError("当前实例未配置所选齐套制品来源")
 	}
 	bucket, err := runconfig.New(s.Service).KittingSourceBucket(ctx)

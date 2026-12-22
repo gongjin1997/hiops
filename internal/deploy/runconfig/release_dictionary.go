@@ -5,10 +5,11 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"errors"
+	"hiops/internal/recordformat"
 	"strings"
 
 	"hiops/internal/deploy/contract"
-	"hiops/internal/httpx"
+
 	"hiops/internal/keyring"
 )
 
@@ -48,8 +49,7 @@ ORDER BY last_updated_time DESC NULLS LAST,id LIMIT 1`, key).Scan(&value, &tag)
 	if err != nil {
 		return "", err
 	}
-	const protected = httpx.LegacySecretPrefix
-	if encoded, ok := strings.CutPrefix(value, protected); ok {
+	if encoded, ok := recordformat.CutParameter(value); ok {
 		raw, err := base64.RawStdEncoding.DecodeString(encoded)
 		if err != nil {
 			return "", contract.ModelError("无法读取发布字典配置")
@@ -60,7 +60,7 @@ ORDER BY last_updated_time DESC NULLS LAST,id LIMIT 1`, key).Scan(&value, &tag)
 		}
 		return strings.TrimSpace(clear), nil
 	}
-	if tag == "1" || tag == "true" || strings.HasPrefix(value, "SM4GCM:") || strings.HasPrefix(value, "AESGCM:") {
+	if recordformat.Protected(value) || tag == "1" || tag == "true" || strings.HasPrefix(value, "SM4GCM:") || strings.HasPrefix(value, "AESGCM:") {
 		return "", contract.ModelError("发布字典引用的历史密文需迁入当前环境密钥")
 	}
 	return strings.TrimSpace(value), nil

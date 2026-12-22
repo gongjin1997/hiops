@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"regexp"
 	"strings"
+
+	"hiops/internal/recordformat"
 )
 
 // DataMatch records the raw rule hit as well as what the matched bytes
@@ -161,8 +163,32 @@ func shaderTerms(data []byte) []span {
 	return out
 }
 
+// Capture only literal values of a canonical versioned format. In particular
+// a Go string, another property, an appended line or an unknown format can
+// never qualify. All matches, including these, remain in the raw report.
+var scalar = regexp.MustCompile(`(?m)^    "[A-Za-z]+": "([^"\\]+)(?:\\u0000)?",?$`)
+
 func dataRanges(data []byte) []span {
 	out := integrityRanges(data)
+	// The application validates the installed ABI at initialization against
+	// independent release vectors. Parse the candidate as untrusted input.
+	// Classification covers individual property values, never a document,
+	// section, path, hash or line. Keys and every extra byte are scanned.
+	if len(data) > 0 && data[0] == '{' && bytes.Contains(data, []byte(`"format"`)) {
+		if spec, ok := recordformat.Decode(data); ok && spec == recordformat.V1() {
+			group := ""
+			pos := 0
+			for _, line := range bytes.Split(data, []byte{'\n'}) {
+				if bytes.HasPrefix(line, []byte(`  "`)) && bytes.HasSuffix(line, []byte(`": {`)) {
+					group = string(line[3 : len(line)-4])
+				}
+				if m := scalar.FindSubmatchIndex(line); m != nil {
+					out = append(out, span{pos + m[2], pos + m[3], "record-" + group})
+				}
+				pos += len(line) + 1
+			}
+		}
+	}
 	if bytes.Contains(data, []byte("stateData:")) {
 		for _, m := range parserTables.FindAllSubmatchIndex(data, -1) {
 			n := tableLength(data[m[2]:m[3]])

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"hiops/internal/httpx"
+	"hiops/internal/recordformat"
 	"io"
 	"io/fs"
 	"os"
@@ -107,7 +108,7 @@ func (s Service) kittingThirdPrefix(version, storage, prefix string) (string, er
 	if prefix == "" {
 		return "", nil
 	}
-	if storage != httpx.LegacyStorageTypeMount || s.KittingKitRoot == "" || strings.ContainsAny(prefix, "\\:\x00\r\n") {
+	if storage != httpx.LegacyStorageTypeMount && storage != recordformat.V1().Reference.Mount || s.KittingKitRoot == "" || strings.ContainsAny(prefix, "\\:\x00\r\n") {
 		return "", contract.ModelError("第三方目录必须位于当前齐套挂载版本")
 	}
 	candidate := prefix
@@ -133,7 +134,7 @@ func (s Service) kittingPackageFiles(ctx context.Context, version, storage, thir
 	if err := validateKittingVersion(version); err != nil {
 		return attachment.TemplateFile{}, err
 	}
-	if storage != httpx.LegacyStorageTypeMount && storage != "s3" && storage != httpx.LegacyStoreType && storage != "" {
+	if storage != httpx.LegacyStorageTypeMount && storage != recordformat.V1().Reference.Mount && storage != "s3" && storage != httpx.LegacyStoreType && storage != recordformat.V1().Reference.Storage && storage != "" {
 		return attachment.TemplateFile{}, contract.ModelError("当前实例未配置所选齐套制品来源")
 	}
 	files := attachment.TemplateFile{Files: map[string][]byte{}}
@@ -192,7 +193,7 @@ func (s Service) kittingPackageFiles(ctx context.Context, version, storage, thir
 				}
 				var raw []byte
 				var err error
-				if storage == httpx.LegacyStorageTypeMount {
+				if storage == httpx.LegacyStorageTypeMount || storage == recordformat.V1().Reference.Mount {
 					if root == nil {
 						root, err = s.openKitMount(version)
 						if err != nil {
@@ -228,7 +229,7 @@ func (s Service) kittingPackageFiles(ctx context.Context, version, storage, thir
 				return attachment.TemplateFile{}, contract.ModelError("齐套附件摘要或长度不一致")
 			}
 			step[field] = entry
-			if field == "sqlFile" && storage == httpx.LegacyStorageTypeMount {
+			if field == "sqlFile" && (storage == httpx.LegacyStorageTypeMount || storage == recordformat.V1().Reference.Mount) {
 				step["storageType"] = httpx.LegacyStorageTypeMount
 			}
 		}

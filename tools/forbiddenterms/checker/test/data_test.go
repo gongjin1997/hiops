@@ -123,3 +123,28 @@ func TestShaderMathRequiresMatchingMetadataAndComment(t *testing.T) {
 		}
 	}
 }
+
+func TestPublishedFormatRejectsExtraFieldsAndCode(t *testing.T) {
+	rules, samples := loadSamplesFromRuleFile(t)
+	raw, err := os.ReadFile("../../../../internal/recordformat/v1.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, notes := checker.Inspect("copy", raw, rules)
+	if len(id) != 0 || len(notes) == 0 {
+		t.Fatalf("format: %d unexpected identifiers, %d observations", len(id), len(notes))
+	}
+	bad := samples[0].literal
+	for _, data := range []string{
+		string(raw) + "// " + bad,
+		strings.Replace(string(raw), "\n}", ",\n    \"note\": \""+bad+"\"\n}", 1),
+		strings.Replace(string(raw), "\"Registry\": \"", "\"Registry\": \""+bad, 1),
+		"package foo\nconst sample = " + string(rune(96)) + string(raw) + string(rune(96)),
+		`{"format":"hiops-records","version":1,"name":"` + bad + `"}`,
+	} {
+		hits, classified := checker.Inspect("internal/recordformat/v1.json", []byte(data), rules)
+		if len(hits) == 0 || len(classified) != 0 {
+			t.Fatal("accepted altered document or source")
+		}
+	}
+}

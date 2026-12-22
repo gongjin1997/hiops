@@ -8,12 +8,13 @@ import (
 	"encoding/json"
 	"errors"
 	"hash/fnv"
+	"hiops/internal/recordformat"
 	"io"
 	"strings"
 	"time"
 
 	"hiops/internal/delivery/wire"
-	"hiops/internal/httpx"
+
 	"hiops/internal/objectstore"
 )
 
@@ -41,9 +42,9 @@ func sameStoreReceiptField(j packageJob) string {
 
 func sameStoreWorkField(field string) string {
 	if field == "ismidpackexist" {
-		return httpx.LegacySameStoreMiddleField
+		return recordformat.V1().Template.Middle
 	}
-	return httpx.LegacySameStoreCurrentField
+	return recordformat.V1().Template.Current
 }
 
 func queueSameStoreCopy(ctx context.Context, tx *sql.Tx, item, field, source, target, binding string) (bool, error) {
