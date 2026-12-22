@@ -35,12 +35,16 @@ type Service struct {
 	DB     *sql.DB
 	Routes *httpx.RouteRegistry
 
-	SoftwarePackageRoot     string
-	CredentialKey           string
-	WithEnvTables           func(ctx context.Context, tx *sql.Tx, project string, createIfMissing bool, fn func() error) error
-	ProjectAuth             func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool)
-	RecordAgentInventory    func(http.ResponseWriter, *http.Request)
-	NodeBusyCheck           func(context.Context, *sql.Tx, string) (bool, error)
+	SoftwarePackageRoot  string
+	CredentialKey        string
+	WithEnvTables        func(ctx context.Context, tx *sql.Tx, project string, createIfMissing bool, fn func() error) error
+	ProjectAuth          func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool)
+	RecordAgentInventory func(http.ResponseWriter, *http.Request)
+	NodeBusyCheck        func(context.Context, *sql.Tx, string) (bool, error)
+	// RecordInventoryChangeTx records a finished release task against a host
+	// tracked in the delivery inventory, through the delivery inventory's
+	// single entry point.
+	RecordInventoryChangeTx inventoryRecorder
 	RequireHosts            func(ctx context.Context, tx *sql.Tx, envID string, hosts []string) error
 	OpenObjectStoreArtifact func(ctx context.Context, envID, location string) (io.ReadCloser, error)
 	downloads               downloadConcurrencyTracker
@@ -929,3 +933,5 @@ func addReleaseEvent(ctx context.Context, tx *sql.Tx, release, task, node, kind,
 VALUES ($1,NULLIF($2,''),NULLIF($3,''),$4,$5,$6,$7)`, release, task, node, kind, status, progress, message)
 	return err
 }
+
+type inventoryRecorder func(ctx context.Context, tx *sql.Tx, envID, targetKey, sourceKind, runID, summary, actor string) error

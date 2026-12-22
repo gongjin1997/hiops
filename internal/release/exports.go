@@ -50,8 +50,8 @@ func RecoverReleaseTasks(ctx context.Context, tx *sql.Tx, project, node string) 
 	return recoverReleaseTasks(ctx, tx, project, node)
 }
 
-func UpdateReleaseReport(ctx context.Context, tx *sql.Tx, agent ReleaseAgentIdentity, task string, report ReleaseTaskReport) (ReleaseAgentView, error) {
-	return updateReleaseReport(ctx, tx, agent, task, report)
+func (s *Service) UpdateReleaseReport(ctx context.Context, tx *sql.Tx, agent ReleaseAgentIdentity, task string, report ReleaseTaskReport) (ReleaseAgentView, error) {
+	return updateReleaseReport(ctx, tx, agent, task, report, s.RecordInventoryChangeTx)
 }
 
 func (s *Service) TakeReleaseTask(ctx context.Context, tx *sql.Tx, agent ReleaseAgentIdentity, softwareInstall bool) (*ReleaseWork, error) {

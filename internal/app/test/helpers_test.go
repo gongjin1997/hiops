@@ -171,7 +171,7 @@ func lockReleaseProject(ctx context.Context, tx *sql.Tx, project string) error {
 	return store.LockReleaseProject(ctx, tx, project)
 }
 func updateReleaseReport(ctx context.Context, tx *sql.Tx, agent releaseAgentIdentity, task string, report releaseTaskReport) (releaseAgentView, error) {
-	return release.UpdateReleaseReport(ctx, tx, agent, task, report)
+	return (&release.Service{}).UpdateReleaseReport(ctx, tx, agent, task, report)
 }
 func registryCredentialsWire(cfg registryConfiguration, secret registrySecret) (string, error) {
 	return environment.RegistryCredentialsWire(cfg, secret)
