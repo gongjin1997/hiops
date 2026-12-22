@@ -172,7 +172,7 @@ export function HelpManualPage() {
                 <Typography.Text type="secondary" className={s.offlineHint}>
                   {M.offlineHint}
                 </Typography.Text>
-                <Flex gap={8} wrap="wrap">
+                <Flex className={s.chapterLinks} gap={8} wrap="wrap">
                   {prevSection ? (
                     <Button
                       icon={<ArrowLeft size={14} aria-hidden />}

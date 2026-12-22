@@ -185,6 +185,18 @@ describe("离线帮助页交互、搜索与窄屏抽屉显示", () => {
     expect(screen.getByRole("heading", { level: 2 }).textContent).toBe("上游服务");
   });
 
+  it("窄屏保留完整的长章节名，并能从页尾翻页和返回", () => {
+    stubMatchMedia((q) => q.includes("max-width: 767px") || q.includes("max-width: 991px"));
+    renderManual(`/console/help?section=${encodeURIComponent("个人账号")}`);
+    const first = "第一步：准备环境与基础集成（平台管理员）";
+    const second = "第二步：添加主机并接入执行节点（管理 / 实施）";
+    fireEvent.click(screen.getByRole("button", { name: `下一章：${first}` }));
+    fireEvent.click(screen.getByRole("button", { name: `下一章：${second}` }));
+    expect(screen.getByRole("article", { name: second })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: `上一章：${first}` }));
+    expect(screen.getByRole("article", { name: first })).toBeTruthy();
+  });
+
   it("手机/窄屏（<= 767px）目录收起为底部抽屉，选章后回到正文且支持空搜索清除", async () => {
     stubMatchMedia((q) => q.includes("max-width: 767px") || q.includes("max-width: 991px"));
     renderManual("/console/help");

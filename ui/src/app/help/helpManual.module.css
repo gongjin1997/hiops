@@ -159,6 +159,21 @@
   line-height: var(--hi-line-height-sm);
 }
 
+.chapterLinks {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.chapterLinks button {
+  max-width: 100%;
+  height: auto;
+  min-height: 32px;
+  padding-block: var(--hi-space-4);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: start;
+}
+
 @media (max-width: 767px) {
   .reader {
     flex: none;
@@ -167,6 +182,11 @@
 
   .articleFoot {
     flex-direction: column;
-    align-items: flex-start;
+    align-items: stretch;
+  }
+
+  .chapterLinks button {
+    width: 100%;
+    min-height: 44px;
   }
 }

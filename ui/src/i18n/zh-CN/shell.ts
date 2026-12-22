@@ -208,7 +208,7 @@ export const shell = {
     formerly: (names: string[]) => `：原来叫${names.join("、")}`,
   },
   manual: {
-    intro: "本页与文档 docs/用户手册.md 共用同一份正文，涵盖全部现行菜单与通用操作，离线可用。",
+    intro: "从目录选择章节，或用菜单名、旧名称和关键词搜索。",
     tocLabel: "手册目录",
     searchPlaceholder: "搜索菜单名、旧菜单名或关键字",
     emptySearch: "未找到匹配的章节",
@@ -221,7 +221,7 @@ export const shell = {
     scopePlatform: "平台级",
     aliasesLine: (names: string[]) => `曾用名：${names.join("、")}`,
     offlineDocLabel: (file: string) => `配套文档 docs/${file}`,
-    offlineHint: "离线使用手册 · 与 docs/用户手册.md 同源",
+    offlineHint: "手册已随平台安装，无需访问外网。",
     shortcutsTitle: "常用快捷键",
     sections: [
       {
