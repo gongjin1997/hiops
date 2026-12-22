@@ -24,13 +24,15 @@ func init() {
 	openapi.ReflectSchema(ConfigDictionaryCreateRequest{}, schemas)
 	openapi.ReflectSchema(ConfigDictionaryUpdateRequest{}, schemas)
 	const base = "/environments/{project}/dictionaries"
+	workbook := []map[string]any{openapi.StringParameter("query", "namespace", "字典空间，platform 或 delivery", true)}
 	openapi.RegisterFragment(openapi.Fragment{
 		Name:    "config_dictionaries_v1",
 		Schemas: schemas,
 		Operations: map[string]openapi.OperationOverride{
+			"GET /environments/{project}/config-files/fetch": {QueryParameters: []map[string]any{openapi.StringParameter("query", "group", "配置分组", true), openapi.StringParameter("query", "file", "文件名", false)}},
 			"GET " + base:              {Tag: "config", Summary: "查询数据字典列表"},
-			"GET " + base + "/export":  {Tag: "config", Summary: "导出数据字典工作簿"},
-			"POST " + base + "/import": {Tag: "config", Summary: "导入数据字典工作簿", SuccessStatus: "201"},
+			"GET " + base + "/export":  {Tag: "config", Summary: "导出数据字典工作簿", QueryParameters: workbook, SuccessMediaTypes: []string{"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}},
+			"POST " + base + "/import": {Tag: "config", Summary: "导入数据字典工作簿", QueryParameters: workbook, SuccessStatus: "201"},
 			"POST " + base:             {Tag: "config", Summary: "新建数据字典项", RequestSchema: "ConfigDictionaryCreateRequest", SuccessStatus: "201"},
 			"PUT " + base + "/{id}":    {Tag: "config", Summary: "更新数据字典项", RequestSchema: "ConfigDictionaryUpdateRequest"},
 			"DELETE " + base + "/{id}": {Tag: "config", Summary: "删除数据字典项"},

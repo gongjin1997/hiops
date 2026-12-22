@@ -207,3 +207,47 @@ func TestISS24NestedSchemasAndRequestParameters(t *testing.T) {
 		}
 	}
 }
+
+func TestResponseRepresentations(t *testing.T) {
+	t.Parallel()
+	type Result struct {
+		ID string `json:"id"`
+	}
+	specs := []httpx.RouteSpec{
+		{Method: "GET", Pattern: "/files", Response: Result{}},
+		{Method: "PUT", Pattern: "/files"},
+		{Method: "GET", Pattern: "/feed", StreamSSE: true},
+		{Method: "POST", Pattern: "/runs", Response: Result{}},
+	}
+	doc := openapi.Build(specs, openapi.Fragment{Operations: map[string]openapi.OperationOverride{
+		"GET /files": {SuccessMediaTypes: []string{"application/json", "application/pdf"}},
+		"PUT /files": {SuccessStatus: "204", ErrorStatuses: map[string]string{"412": "文件已变化"}},
+		"POST /runs": {SuccessStatus: "202", AdditionalSuccess: []string{"200"}},
+	}})
+	type object = map[string]any
+	response := func(path, method, status string) object {
+		t.Helper()
+		op := doc.Paths[path][method].(object)
+		r, ok := op["responses"].(object)[status].(object)
+		if !ok {
+			t.Fatalf("%s %s missing %s", method, path, status)
+		}
+		return r
+	}
+	get := response("/files", "get", "200")["content"].(object)
+	if len(get) != 2 || get["application/pdf"].(object)["schema"].(object)["format"] != "binary" || get["application/json"].(object)["schema"].(object)["$ref"] != "#/components/schemas/Result" {
+		t.Fatal("mixed response lost a representation")
+	}
+	if response("/files", "put", "204")["content"] != nil || response("/files", "put", "412")["content"] == nil {
+		t.Fatal("bodyless success must retain structured errors")
+	}
+	feed := response("/feed", "get", "200")["content"].(object)
+	if len(feed) != 1 || feed["text/event-stream"] == nil {
+		t.Fatal("event feed must not advertise JSON")
+	}
+	for _, code := range []string{"200", "202"} {
+		if response("/runs", "post", code)["content"].(object)["application/json"].(object)["schema"].(object)["$ref"] != "#/components/schemas/Result" {
+			t.Fatalf("incorrect response for %s", code)
+		}
+	}
+}

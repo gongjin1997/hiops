@@ -56,11 +56,11 @@ func init() {
 		Name:    "gateway_manage_v1",
 		Schemas: schemas,
 		Operations: map[string]openapi.OperationOverride{
-			"POST " + base + "/invoke/{rule}": {
+			"POST " + base + "/invoke/{rule}": {PassThrough: true, SuccessMediaTypes: []string{"application/json", "text/plain"}, AdditionalSuccess: []string{"204"},
 				RequestSchema: "GatewayInvokeJSON",
 				Description:   "按规则转发 JSON 请求。成功取得上游响应时返回原状态码和 JSON 或纯文本正文，204 无正文。",
 			},
-			"GET " + base + "/invoke/{rule}": {
+			"GET " + base + "/invoke/{rule}": {PassThrough: true, SuccessMediaTypes: []string{"application/json", "text/plain"}, AdditionalSuccess: []string{"204"},
 				Description: "按规则转发查询参数。成功取得上游响应时返回原状态码和 JSON 或纯文本正文，204 无正文。",
 			},
 			"GET " + base + "/rules/{id}/monitor": {

@@ -122,7 +122,7 @@ type TokenView struct {
 }
 
 type TokenCreateResponse struct {
-	Token string    `json:"token"`
+	Token string    `json:"token" readOnly:"true"`
 	Item  TokenView `json:"item"`
 }
 
@@ -223,13 +223,21 @@ WHERE token_hash=$1 AND revoked_at IS NULL AND expires_at > clock_timestamp()`, 
 // RegisterTokens mounts PAT and platform token administration endpoints (Z7: service accounts hidden / 404).
 func (s Service) RegisterTokens(m *http.ServeMux) {
 	// Personal access tokens (PAT)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/me/tokens", Scope: httpx.ScopeAuthenticated, Summary: "查询当前用户的个人访问令牌列表"}, s.handleListMyTokens)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: "/me/tokens", Scope: httpx.ScopeAuthenticated, Summary: "创建当前用户的个人访问令牌", Request: IAMTokenCreateRequest{}}, s.handleCreateMyToken)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "DELETE", Pattern: "/me/tokens/{token}", Scope: httpx.ScopeAuthenticated, Summary: "吊销当前用户的指定个人访问令牌"}, s.handleRevokeMyToken)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/me/tokens", Response: struct {
+		Items []TokenView `json:"items"`
+	}{}, Scope: httpx.ScopeAuthenticated, Summary: "查询当前用户的个人访问令牌列表"}, s.handleListMyTokens)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: "/me/tokens", Response: TokenCreateResponse{}, Scope: httpx.ScopeAuthenticated, Summary: "创建当前用户的个人访问令牌", Request: IAMTokenCreateRequest{}}, s.handleCreateMyToken)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "DELETE", Pattern: "/me/tokens/{token}", Response: struct {
+		Revoked bool `json:"revoked"`
+	}{}, Scope: httpx.ScopeAuthenticated, Summary: "吊销当前用户的指定个人访问令牌"}, s.handleRevokeMyToken)
 
 	// Platform token administration
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/system/tokens", Permission: perm.PermSystemUserRead, Scope: httpx.ScopePlatform, Summary: "查询全平台访问令牌列表"}, s.handleListAllTokens)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "DELETE", Pattern: "/system/tokens/{token}", Permission: perm.PermSystemUserWrite, Scope: httpx.ScopePlatform, Summary: "管理员吊销指定访问令牌"}, s.handleAdminRevokeToken)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/system/tokens", Response: struct {
+		Items []TokenView `json:"items"`
+	}{}, Permission: perm.PermSystemUserRead, Scope: httpx.ScopePlatform, Summary: "查询全平台访问令牌列表"}, s.handleListAllTokens)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "DELETE", Pattern: "/system/tokens/{token}", Response: struct {
+		Revoked bool `json:"revoked"`
+	}{}, Permission: perm.PermSystemUserWrite, Scope: httpx.ScopePlatform, Summary: "管理员吊销指定访问令牌"}, s.handleAdminRevokeToken)
 }
 
 // IAMTokenCreateRequest is the request payload for POST /api/v1/me/tokens.

@@ -18,6 +18,13 @@ type BearerFetchScope struct {
 }
 
 // BearerFetchAPI serves direct Bearer token config file downloads guarded by config.file:read (方案 7.4).
+type fetchedFile struct {
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	Version int    `json:"version"`
+	Content string `json:"content"`
+}
+
 type BearerFetchAPI struct {
 	Routes *httpx.RouteRegistry
 
@@ -28,8 +35,12 @@ type BearerFetchAPI struct {
 
 func (a BearerFetchAPI) RegisterRoutes(m *http.ServeMux) {
 	httpx.RegisterAPI(m, a.Routes, httpx.RouteSpec{
-		Method:     http.MethodGet,
-		Pattern:    "/environments/{project}/config-files/fetch",
+		Method:  http.MethodGet,
+		Pattern: "/environments/{project}/config-files/fetch", Response: struct {
+			Environment string        `json:"environment"`
+			Group       string        `json:"group"`
+			Items       []fetchedFile `json:"items"`
+		}{},
 		Permission: a.ReadPermission,
 		Scope:      httpx.ScopeEnvironment,
 		EnvParam:   "project",
@@ -80,12 +91,6 @@ ORDER BY f.file_name, f.id`, scoped.AppID, group, fileFilter)
 	}
 	defer rows.Close()
 
-	type fetchedFile struct {
-		ID      string `json:"id"`
-		Name    string `json:"name"`
-		Version int    `json:"version"`
-		Content string `json:"content"`
-	}
 	items := []fetchedFile{}
 	for rows.Next() {
 		var f fetchedFile

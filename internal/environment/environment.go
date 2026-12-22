@@ -91,6 +91,9 @@ func init() {
 	openapi.RegisterFragment(openapi.Fragment{
 		Name: "environment_candidates",
 		Operations: map[string]openapi.OperationOverride{
+			"DELETE /system/environments/{env}":             {QueryParameters: []map[string]any{openapi.StringParameter("query", "revision", "原环境修订号", false)}},
+			"GET /system/environments/{env}/members/lookup": {QueryParameters: []map[string]any{openapi.StringParameter("query", "username", "待授权账号的登录名", true)}},
+			"POST /system/environments":                     {SuccessStatus: "201"},
 			"GET /environments/{project}/applications": {
 				Summary:         "查询本环境应用候选列表",
 				QueryParameters: candidateQueryParams(),
@@ -135,7 +138,7 @@ func (s *Service) RegisterEnvironment(m *http.ServeMux) {
 	p := "/environments/{project}/settings"
 	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: p, Permission: perm.PermEnvSettingsRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "查询当前环境部署目标、应用与参数组设置"}, s.settingsRead)
 	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: p + "/commands", Permission: perm.PermEnvSettingsWrite, AnyOf: []string{perm.PermConfigItemWrite}, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "执行当前环境目标、应用与参数配置命令", Request: EnvSettingsCommandRequest{}}, s.settingsCommand)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: p + "/parameters/{environment}/{tag}", Permission: perm.PermConfigItemRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "查询指定环境参数组的修订历史"}, s.settingsHistory)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: p + "/parameters/{environment}/{tag}", Response: []configcenter.ParameterHistoryEntry{}, Permission: perm.PermConfigItemRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "查询指定环境参数组的修订历史"}, s.settingsHistory)
 	s.registerDeclared(m, httpx.RouteSpec{
 		Method:     http.MethodGet,
 		Pattern:    "/environments/{project}/applications",

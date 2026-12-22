@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hiops/internal/openapi"
 	"net/http"
 	"strings"
 	"time"
@@ -314,6 +315,17 @@ type ArtifactRulesetRecord struct {
 }
 
 // ArtifactRuleRecord represents one unified artifact path rule in /api/v1.
+// ArtifactRuleResponse describes the JSON array stored as raw bytes in
+// ArtifactRuleRecord. Its element fields are validated by ruleVariables.
+type ArtifactRuleResponse struct {
+	ArtifactRuleRecord
+	Variables []struct {
+		Name  string `json:"varname"`
+		Field string `json:"mapfield"`
+		Split string `json:"splitrule,omitempty"`
+	} `json:"variables"`
+}
+
 type ArtifactRuleRecord struct {
 	ID           string          `json:"id"`
 	RulesetID    string          `json:"rulesetId"`
@@ -796,4 +808,11 @@ func (s UnifiedArtifactRulesService) DeleteRule(w http.ResponseWriter, r *http.R
 		})
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"deleted": true, "id": id})
+}
+
+func init() {
+	openapi.RegisterFragment(openapi.Fragment{Name: "artifact_rule_status", Operations: map[string]openapi.OperationOverride{
+		"POST /environments/{project}/artifact-rulesets": {SuccessStatus: "201"},
+		"POST /environments/{project}/artifact-rules":    {SuccessStatus: "201"},
+	}})
 }

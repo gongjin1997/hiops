@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"hiops/internal/httpx"
+	"hiops/internal/openapi"
 	"io"
 	"log"
 	"mime"
@@ -45,12 +46,44 @@ type deliveryFileEntry struct {
 	SHA256   string    `json:"sha256,omitempty"`
 }
 
+type deliveryFilePage struct {
+	Mode     string              `json:"mode"`
+	Source   string              `json:"source"`
+	CanWrite bool                `json:"canWrite"`
+	Prefix   string              `json:"prefix,omitempty"`
+	Entries  []deliveryFileEntry `json:"entries,omitempty"`
+	Page     int                 `json:"page,omitempty"`
+	HasMore  bool                `json:"hasMore,omitempty"`
+	MaxBytes int64               `json:"maxBytes,omitempty"`
+}
+
+const deliveryFilesPath = "/system/environments/{env}/delivery-files"
+
+func init() {
+	const content = deliveryFilesPath + "/content"
+	key := openapi.StringParameter("query", "key", "完整文件键", true)
+	conflicts := map[string]string{"412": "文件版本已变化或创建目标已存在", "428": "缺少文件前置条件"}
+	openapi.RegisterFragment(openapi.Fragment{Name: "delivery_files", Operations: map[string]openapi.OperationOverride{
+		"GET " + deliveryFilesPath: {QueryParameters: []map[string]any{
+			openapi.StringParameter("query", "prefix", "目录前缀", false),
+			{"name": "page", "in": "query", "schema": map[string]any{"type": "integer", "minimum": 1, "maximum": 1000000, "default": 1}},
+		}},
+		"GET " + content: {QueryParameters: []map[string]any{key}, SuccessMediaTypes: []string{"application/octet-stream"}, ResponseHeaders: map[string]any{"ETag": map[string]any{"description": "带引号的文件摘要，替换或删除时原样传回", "schema": map[string]any{"type": "string"}}}},
+		"PUT " + content: {SuccessStatus: "204", ErrorStatuses: conflicts, Description: "新建与替换的前置条件必须且只能选一个。", QueryParameters: []map[string]any{
+			key, openapi.StringParameter("header", "If-None-Match", "新建时传 *", false), openapi.StringParameter("header", "If-Match", "替换时传原 ETag", false),
+		}},
+		"DELETE " + content: {SuccessStatus: "204", ErrorStatuses: conflicts, QueryParameters: []map[string]any{
+			key, openapi.StringParameter("header", "If-Match", "原 ETag", true),
+		}},
+	}})
+}
+
 func (s *Service) registerDeliveryFiles(mux *http.ServeMux) {
-	const endpoint = "/system/environments/{env}/delivery-files"
-	s.registerDeclared(mux, httpx.RouteSpec{Method: "GET", Pattern: endpoint, Permission: perm.PermDeliveryProjectRead, Scope: httpx.ScopeEnvironment, EnvParam: "env", Summary: "查询指定环境内置交付文件目录列表"}, s.listDeliveryFiles)
-	s.registerDeclared(mux, httpx.RouteSpec{Method: "GET", Pattern: endpoint + "/content", Permission: perm.PermDeliveryProjectRead, Scope: httpx.ScopeEnvironment, EnvParam: "env", Summary: "下载指定环境内置交付文件内容"}, s.downloadDeliveryFile)
-	s.registerDeclared(mux, httpx.RouteSpec{Request: []byte{}, RequestMediaType: "application/octet-stream", Method: "PUT", Pattern: endpoint + "/content", Permission: perm.PermEnvSettingsWrite, Scope: httpx.ScopeEnvironment, EnvParam: "env", Summary: "上传或替换指定环境内置交付文件内容"}, s.writeDeliveryFile)
-	s.registerDeclared(mux, httpx.RouteSpec{Method: "DELETE", Pattern: endpoint + "/content", Permission: perm.PermEnvSettingsWrite, Scope: httpx.ScopeEnvironment, EnvParam: "env", Summary: "删除指定环境内置交付文件"}, s.writeDeliveryFile)
+
+	s.registerDeclared(mux, httpx.RouteSpec{Method: "GET", Pattern: deliveryFilesPath, Response: deliveryFilePage{}, Permission: perm.PermDeliveryProjectRead, Scope: httpx.ScopeEnvironment, EnvParam: "env", Summary: "查询指定环境内置交付文件目录列表"}, s.listDeliveryFiles)
+	s.registerDeclared(mux, httpx.RouteSpec{Method: "GET", Pattern: deliveryFilesPath + "/content", Permission: perm.PermDeliveryProjectRead, Scope: httpx.ScopeEnvironment, EnvParam: "env", Summary: "下载指定环境内置交付文件内容"}, s.downloadDeliveryFile)
+	s.registerDeclared(mux, httpx.RouteSpec{Request: []byte{}, RequestMediaType: "application/octet-stream", Method: "PUT", Pattern: deliveryFilesPath + "/content", Permission: perm.PermEnvSettingsWrite, Scope: httpx.ScopeEnvironment, EnvParam: "env", Summary: "上传或替换指定环境内置交付文件内容"}, s.writeDeliveryFile)
+	s.registerDeclared(mux, httpx.RouteSpec{Method: "DELETE", Pattern: deliveryFilesPath + "/content", Permission: perm.PermEnvSettingsWrite, Scope: httpx.ScopeEnvironment, EnvParam: "env", Summary: "删除指定环境内置交付文件"}, s.writeDeliveryFile)
 }
 
 func deliveryMemberRole(ctx context.Context, db interface {

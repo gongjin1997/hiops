@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"hiops/internal/openapi"
 	"hiops/internal/recordformat"
 	"log"
 	"net/http"
@@ -190,7 +191,11 @@ func (a API) RegisterRoutes(m *http.ServeMux) {
 
 	// Environment (global) parameters
 	reg(httpx.RouteSpec{
-		Method: http.MethodGet, Pattern: "/environments/{project}/delivery/params/global",
+		Method: http.MethodGet, Pattern: "/environments/{project}/delivery/params/global", Response: struct {
+			Items     []GlobalParamView `json:"items"`
+			Total     int               `json:"total"`
+			Truncated bool              `json:"truncated"`
+		}{},
 		Permission: perm.PermDeliveryParamRead, Scope: httpx.ScopeEnvironment, EnvParam: "project",
 		Tag: "delivery", OperationID: "listDeliveryGlobalParams", Summary: "查询工程环境参数列表",
 	}, a.handleListGlobal)
@@ -207,12 +212,17 @@ func (a API) RegisterRoutes(m *http.ServeMux) {
 		Request: GlobalParamInput{}, Response: GlobalParamView{},
 	}, a.handleUpdateGlobal)
 	reg(httpx.RouteSpec{
-		Method: http.MethodDelete, Pattern: "/environments/{project}/delivery/params/global/{id}",
+		Method: http.MethodDelete, Pattern: "/environments/{project}/delivery/params/global/{id}", Response: struct {
+			Deleted bool   `json:"deleted"`
+			Id      string `json:"id"`
+		}{},
 		Permission: perm.PermDeliveryParamWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project",
 		Tag: "delivery", OperationID: "deleteDeliveryGlobalParam", Summary: "删除工程环境参数",
 	}, a.handleDeleteGlobal)
 	reg(httpx.RouteSpec{
-		Method: http.MethodPost, Pattern: "/environments/{project}/delivery/params/global/import",
+		Method: http.MethodPost, Pattern: "/environments/{project}/delivery/params/global/import", Response: struct {
+			Imported int `json:"imported"`
+		}{},
 		Permission: perm.PermDeliveryParamWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project",
 		Idempotent: true, Tag: "delivery", OperationID: "importDeliveryGlobalParams", Summary: "批量导入工程环境参数",
 		Request: GlobalParamImportRequest{},
@@ -226,7 +236,11 @@ func (a API) RegisterRoutes(m *http.ServeMux) {
 
 	// Service parameters
 	reg(httpx.RouteSpec{
-		Method: http.MethodGet, Pattern: "/environments/{project}/delivery/params/services",
+		Method: http.MethodGet, Pattern: "/environments/{project}/delivery/params/services", Response: struct {
+			Items     []ServiceParamView `json:"items"`
+			Total     int                `json:"total"`
+			Truncated bool               `json:"truncated"`
+		}{},
 		Permission: perm.PermDeliveryParamRead, Scope: httpx.ScopeEnvironment, EnvParam: "project",
 		Tag: "delivery", OperationID: "listDeliveryServiceParams", Summary: "查询工程服务参数列表",
 	}, a.handleListService)
@@ -243,12 +257,17 @@ func (a API) RegisterRoutes(m *http.ServeMux) {
 		Request: ServiceParamInput{}, Response: ServiceParamView{},
 	}, a.handleUpdateService)
 	reg(httpx.RouteSpec{
-		Method: http.MethodDelete, Pattern: "/environments/{project}/delivery/params/services/{id}",
+		Method: http.MethodDelete, Pattern: "/environments/{project}/delivery/params/services/{id}", Response: struct {
+			Deleted bool   `json:"deleted"`
+			Id      string `json:"id"`
+		}{},
 		Permission: perm.PermDeliveryParamWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project",
 		Tag: "delivery", OperationID: "deleteDeliveryServiceParam", Summary: "删除工程服务参数",
 	}, a.handleDeleteService)
 	reg(httpx.RouteSpec{
-		Method: http.MethodPost, Pattern: "/environments/{project}/delivery/params/services/import",
+		Method: http.MethodPost, Pattern: "/environments/{project}/delivery/params/services/import", Response: struct {
+			Imported int `json:"imported"`
+		}{},
 		Permission: perm.PermDeliveryParamWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project",
 		Idempotent: true, Tag: "delivery", OperationID: "importDeliveryServiceParams", Summary: "批量导入工程服务参数",
 		Request: ServiceParamImportRequest{},
@@ -262,7 +281,11 @@ func (a API) RegisterRoutes(m *http.ServeMux) {
 
 	// Specification parameters
 	reg(httpx.RouteSpec{
-		Method: http.MethodGet, Pattern: "/environments/{project}/delivery/params/specs",
+		Method: http.MethodGet, Pattern: "/environments/{project}/delivery/params/specs", Response: struct {
+			Items     []SpecParamView `json:"items"`
+			Total     int             `json:"total"`
+			Truncated bool            `json:"truncated"`
+		}{},
 		Permission: perm.PermDeliveryParamRead, Scope: httpx.ScopeEnvironment, EnvParam: "project",
 		Tag: "delivery", OperationID: "listDeliverySpecParams", Summary: "查询工程规格参数列表",
 	}, a.handleListSpecs)
@@ -279,14 +302,21 @@ func (a API) RegisterRoutes(m *http.ServeMux) {
 		Request: SpecParamInput{}, Response: SpecParamView{},
 	}, a.handleUpdateSpec)
 	reg(httpx.RouteSpec{
-		Method: http.MethodDelete, Pattern: "/environments/{project}/delivery/params/specs/{id}",
+		Method: http.MethodDelete, Pattern: "/environments/{project}/delivery/params/specs/{id}", Response: struct {
+			Deleted bool   `json:"deleted"`
+			Id      string `json:"id"`
+		}{},
 		Permission: perm.PermDeliveryParamWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project",
 		Tag: "delivery", OperationID: "deleteDeliverySpecParam", Summary: "删除工程规格参数",
 	}, a.handleDeleteSpec)
 
 	// Unified parameter history
 	reg(httpx.RouteSpec{
-		Method: http.MethodGet, Pattern: "/environments/{project}/delivery/params/history",
+		Method: http.MethodGet, Pattern: "/environments/{project}/delivery/params/history", Response: struct {
+			Items []ParamHistoryItem `json:"items"`
+			Next  string             `json:"next"`
+			Total int                `json:"total"`
+		}{},
 		Permission: perm.PermDeliveryParamRead, Scope: httpx.ScopeEnvironment, EnvParam: "project",
 		Tag: "delivery", OperationID: "listDeliveryParamHistory", Summary: "查询工程参数变更历史",
 	}, a.handleListHistory)
@@ -1524,4 +1554,12 @@ func (a API) handleListHistory(w http.ResponseWriter, r *http.Request) {
 		next = httpx.EncodeCursor(histCursor{At: last.CreatedAt, ID: last.ID})
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "next": next, "total": len(items)})
+}
+
+func init() {
+	openapi.RegisterFragment(openapi.Fragment{Name: "delivery_parameter_status", Operations: map[string]openapi.OperationOverride{
+		"POST /environments/{project}/delivery/params/global":   {SuccessStatus: "201"},
+		"POST /environments/{project}/delivery/params/services": {SuccessStatus: "201"},
+		"POST /environments/{project}/delivery/params/specs":    {SuccessStatus: "201"},
+	}})
 }

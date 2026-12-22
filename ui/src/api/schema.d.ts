@@ -97,6 +97,10 @@ export interface AccountCandidateListResponse {
   nextCursor: string;
 }
 
+export interface AccountResult {
+  ok: boolean;
+}
+
 export interface AcknowledgeExternalEventsRequest {
   targetKey: string;
 }
@@ -167,7 +171,7 @@ export interface ArtifactRuleInput {
   variables?: Record<string, unknown>;
 }
 
-export interface ArtifactRuleRecord {
+export interface ArtifactRuleResponse {
   createdAt: string;
   createdBy: string;
   id: string;
@@ -178,7 +182,7 @@ export interface ArtifactRuleRecord {
   storageRule: string;
   updatedAt: string;
   updatedBy: string;
-  variables?: Record<string, unknown>;
+  variables?: Record<string, unknown>[];
 }
 
 export interface ArtifactRulesetInput {
@@ -194,6 +198,21 @@ export interface ArtifactRulesetRecord {
   name: string;
   updatedAt: string;
   updatedBy: string;
+}
+
+export interface Attempt {
+  attemptNo: number;
+  externalRef?: string;
+  finishedAt?: string;
+  id: string;
+  idempotencyKey: string;
+  message?: string;
+  output?: Record<string, unknown>;
+  runId: string;
+  startedAt: string;
+  status: string;
+  stepId: string;
+  targetId: string;
 }
 
 export interface AttentionCounts {
@@ -241,6 +260,15 @@ export interface AuditEntry {
   sourceIp?: string;
 }
 
+export interface AuthSettings {
+  absoluteTimeoutHours: number;
+  enforceAdminMfa: boolean;
+  idleTimeoutMinutes: number;
+  maxConcurrentSessions: number;
+  passwordExpiryDays: number;
+  passwordNoticeDays: number;
+}
+
 export interface BindingRequest {
   channelIds: string[];
   events: string[];
@@ -249,6 +277,13 @@ export interface BindingRequest {
 
 export interface BootstrapInferredRequest {
   product?: string;
+}
+
+export interface BootstrapResponse {
+  buildTime: string;
+  site: Record<string, unknown>;
+  user?: HttpxActor | null;
+  version: string;
 }
 
 export interface BusinessMetricsReport {
@@ -419,6 +454,41 @@ export interface CandidateListResponse {
 export interface Capabilities {
   kinds: string[];
   purposes: string[];
+}
+
+export interface CatalogArtifactList {
+  items?: catalogArtifact[];
+}
+
+export interface CatalogConfigList {
+  items?: catalogConfig[];
+}
+
+export interface CatalogNode {
+  address: string;
+  disabledAt?: string;
+  environment: string;
+  id: string;
+  lastSeen?: string;
+  name: string;
+  projectId: string;
+  status: string;
+}
+
+export interface CatalogNodeCredential {
+  address: string;
+  disabledAt?: string;
+  environment: string;
+  id: string;
+  lastSeen?: string;
+  name: string;
+  projectId: string;
+  status: string;
+  token: string;
+}
+
+export interface CatalogNodeList {
+  items?: CatalogNode[];
 }
 
 export interface ChangePlanEnvelope {
@@ -657,6 +727,11 @@ export interface ComponentUpdate {
 
 export interface ComponentVersion {
   revision: number;
+}
+
+export interface Components {
+  schemas?: Record<string, unknown>;
+  securitySchemes?: Record<string, unknown>;
 }
 
 export interface ConfigCenterItem {
@@ -1228,6 +1303,16 @@ export interface DistributionFile {
   sizeBytes: number;
 }
 
+export interface Document {
+  components: Components;
+  info: Info;
+  openapi: string;
+  paths?: Record<string, unknown>;
+  security?: Record<string, unknown>[];
+  servers?: Server[];
+  tags?: Tag[];
+}
+
 export interface DriftCheckReport {
   checkedAt: string;
   checkedCount: number;
@@ -1249,6 +1334,17 @@ export interface DriftFinding {
   pathOrProcess: string;
   serviceName: string;
   targetKey: string;
+}
+
+export interface EnrollRecord {
+  address: string;
+  environment: string;
+  expiresAt: string;
+  id: string;
+  name: string;
+  nodeId: string;
+  status: string;
+  token?: string;
 }
 
 export interface EnvIntegrationWriteRequest {
@@ -1355,6 +1451,24 @@ export interface EnvSystemUpdateRequest {
   stageRoot?: string;
 }
 
+export interface EnvironmentIntegrationView {
+  config?: Record<string, unknown>;
+  configured: boolean;
+  enabled: boolean;
+  hasCredentials: boolean;
+  kind: string;
+  lastTestMessage?: string;
+  lastTestStatus: string;
+  lastTestedAt?: string;
+  name: string;
+  scope: string;
+  source: string;
+  status: string;
+  statusLabel: string;
+  updatedAt?: string;
+  updatedBy?: string;
+}
+
 export interface ErrorBody {
   code: string;
   details?: Record<string, unknown>;
@@ -1363,6 +1477,19 @@ export interface ErrorBody {
 
 export interface ErrorEnvelope {
   error: ErrorBody;
+}
+
+export interface Event {
+  createdAt: string;
+  envId: string;
+  eventType: string;
+  message?: string;
+  payload?: Record<string, unknown>;
+  runId: string;
+  seq: number;
+  status: string;
+  stepId?: string;
+  targetId?: string;
 }
 
 export interface ExecutionAccountPage {
@@ -1417,6 +1544,22 @@ export interface ExecutionCreateStepPolicy {
   timeoutSeconds?: number;
 }
 
+export interface ExecutionRecordView {
+  actor: string;
+  detailPath: string;
+  environment?: string;
+  finishedAt?: string;
+  id: string;
+  name: string;
+  object: string;
+  rawStatus: string;
+  startedAt: string;
+  status: string;
+  summary?: string;
+  type: string;
+  typeLabel: string;
+}
+
 export interface ExecutionRun {
   actor?: string;
   actorType?: string;
@@ -1432,6 +1575,12 @@ export interface ExecutionRun {
   sourceRef?: string;
   startedAt?: string;
   status: "pending" | "running" | "succeeded" | "succeeded_with_warnings" | "failed" | "unconfirmed" | "manual_intervention" | "skipped" | "cancelled";
+}
+
+export interface ExecutionStatusEntry {
+  code: string;
+  label: string;
+  tone: string;
 }
 
 export interface ExecutorDescriptor {
@@ -1690,6 +1839,15 @@ export interface HostReqView {
   updatedAt: string;
 }
 
+export interface HttpxActor {
+  id: string;
+  isAdmin: boolean;
+  name: string;
+  role?: string;
+  subjectType?: string;
+  username: string;
+}
+
 export interface IAMAccountCreateRequest {
   email?: string;
   isAdmin?: boolean;
@@ -1804,6 +1962,26 @@ export interface IncidentActionView {
   state: "acknowledged" | "closed";
 }
 
+export interface IncidentSummary {
+  firstSeen: string;
+  handler?: string | null;
+  id: string;
+  kind: string;
+  lastSeen: string;
+  name: string;
+  releaseId?: string | null;
+  revision: number;
+  sourceId: string;
+  sourceResolvedAt?: string | null;
+  state: string;
+}
+
+export interface Info {
+  description?: string;
+  title: string;
+  version: string;
+}
+
 export interface IntegrationCredentialInput {
   /** @writeOnly */
   accessKey?: string;
@@ -1819,6 +1997,23 @@ export interface IntegrationCredentialInput {
   token?: string;
 }
 
+export interface IntegrationList {
+  items?: EnvironmentIntegrationView[];
+  scope: string;
+}
+
+export interface IntegrationTestResult {
+  kind: string;
+  latencyMs: number;
+  message: string;
+  ok: boolean;
+  scope: string;
+  status: string;
+  statusLabel: string;
+  testStatus: string;
+  testedAt: string;
+}
+
 export interface IntegrationView {
   config?: Record<string, unknown>;
   configured?: boolean;
@@ -1831,6 +2026,41 @@ export interface IntegrationView {
   source?: string;
   status: string;
   statusLabel?: string;
+}
+
+export interface InventoryExternalEvent {
+  acknowledgedAt?: string;
+  acknowledgedBy?: string;
+  actor?: string;
+  at: string;
+  envId: string;
+  id: string;
+  runId?: string;
+  sourceKind: string;
+  summary?: string;
+  targetKey: string;
+}
+
+export interface InventoryHistoryEntry {
+  action: string;
+  actor: string;
+  actorDisplayName: string;
+  actorId: string;
+  actorName: string;
+  actorUsername: string;
+  at: string;
+  reason: string;
+  revision: number;
+  seq: number;
+}
+
+export interface JobSummary {
+  actor: string;
+  createdAt: string;
+  finishedAt?: string;
+  id: string;
+  name: string;
+  status: string;
 }
 
 export interface K8sDriftCheckRequest {
@@ -1894,6 +2124,12 @@ export interface LedgerEntry {
   signedBy?: string;
   status: string;
   version: string;
+}
+
+export interface LegacyImportResult {
+  imported: number;
+  scripts?: ScriptRecord[];
+  skipped: number;
 }
 
 export interface LiveInventoryEntry {
@@ -2067,6 +2303,15 @@ export interface MasterDataWriteResponse {
   updatedBy: string;
 }
 
+export interface MeResponse {
+  envPermissions?: string[];
+  isPlatformAdmin: boolean;
+  level: string;
+  platformPermissions?: string[];
+  security: PasswordStatus;
+  user: HttpxActor;
+}
+
 export interface NativeRuleInput {
   appId?: string;
   appKey?: string;
@@ -2106,6 +2351,24 @@ export interface NavigationItem {
   name: string;
   order?: number;
   path: string;
+}
+
+export interface NavigationNode {
+  children?: NavigationNode[];
+  defaultName: string;
+  key: string;
+  name: string;
+  path: string;
+  scope: string;
+  showOrder: number;
+}
+
+export interface NavigationResponse {
+  envPermissions?: string[];
+  environmentId: string;
+  items?: NavigationNode[];
+  permissions?: string[];
+  platformPermissions?: string[];
 }
 
 export interface NodeEnrollmentRequest {
@@ -2364,6 +2627,23 @@ export interface ParamDefinition {
   type: string;
 }
 
+export interface ParamHistoryItem {
+  action: string;
+  actorId?: string;
+  actorName?: string;
+  category: string;
+  createdAt: string;
+  description?: string;
+  envId: string;
+  id: string;
+  newValue?: string;
+  oldValue?: string;
+  paramKey: string;
+  scope: string;
+  sensitive: boolean;
+  serviceName?: string;
+}
+
 export interface ParamSuggestion {
   key: string;
   scope: string;
@@ -2400,11 +2680,27 @@ export interface Parameter {
   value?: string;
 }
 
+export interface ParameterHistoryEntry {
+  actor: string;
+  at: string;
+  body?: Record<string, unknown>;
+  revision: number;
+}
+
 export interface PasswordChangeRequest {
   /** @writeOnly */
   currentPassword: string;
   /** @writeOnly */
   newPassword: string;
+}
+
+export interface PasswordStatus {
+  mfaEnabled: boolean;
+  mfaEnrollmentRequired: boolean;
+  mustChangePassword: boolean;
+  passwordExpired: boolean;
+  passwordExpiresInDays: number;
+  passwordExpiringSoon: boolean;
 }
 
 export interface PeerProbePermitItem {
@@ -2455,6 +2751,14 @@ export interface PermissionCatalogItem {
   label: string;
   level: string;
   scopeType: string;
+}
+
+export interface PermissionResponse {
+  envPermissions?: string[];
+  environment: string;
+  isPlatformAdmin: boolean;
+  level: string;
+  platformPermissions?: string[];
 }
 
 export interface PlanItem {
@@ -2830,6 +3134,16 @@ export interface ReleaseRecord {
   updatedAt: string;
 }
 
+export interface RemovedBinding {
+  builtin: boolean;
+  id: string;
+  roleCode: string;
+  roleId: string;
+  roleName: string;
+  scopeId?: string;
+  scopeType: string;
+}
+
 export interface ReportArtifact {
   name: string;
   serviceName: string;
@@ -2856,6 +3170,22 @@ export interface RevealParamResponse {
   id: string;
   key: string;
   value: string;
+}
+
+export interface RevocationResult {
+  revoked: boolean;
+}
+
+export interface RoleView {
+  builtin: boolean;
+  code: string;
+  createdAt: string;
+  description: string;
+  id: string;
+  name: string;
+  permissions?: string[];
+  scopeType: string;
+  updatedAt: string;
 }
 
 export interface RollbackArtifact {
@@ -2934,6 +3264,32 @@ export interface RuleSelection {
   revision: number;
 }
 
+export interface Run {
+  actor: string;
+  actorType: string;
+  createdAt: string;
+  deadline?: string;
+  envId: string;
+  errorCount: number;
+  errorMessage?: string;
+  finishedAt?: string;
+  id: string;
+  idempotencyKey?: string;
+  inputs?: Record<string, unknown>;
+  kind: string;
+  manualReason?: string;
+  name: string;
+  parentRunId?: string;
+  policy: RunPolicy;
+  serviceName?: string;
+  sourceRef?: string;
+  startedAt?: string;
+  status: string;
+  steps?: Step[];
+  summary?: Record<string, unknown>;
+  updatedAt: string;
+}
+
 export interface RunGroupMember {
   dependsOn?: string[];
   key?: string;
@@ -2998,6 +3354,18 @@ export interface SQLFileCandidate {
 export interface SQLFileCandidates {
   items: SQLFileCandidate[];
   nextCursor?: string;
+}
+
+export interface SSOProviderView {
+  autoProvision: boolean;
+  config?: Record<string, unknown>;
+  enabled: boolean;
+  groupMapping?: Record<string, unknown>;
+  hasSecret: boolean;
+  id: string;
+  kind: string;
+  name: string;
+  updatedAt?: string;
 }
 
 export interface SaltHistoryLog {
@@ -3107,6 +3475,33 @@ export interface SavePlanRequest {
   versionId?: string;
 }
 
+export interface ScenarioDefinition {
+  code: string;
+  description: string;
+  label: string;
+  stageCount: number;
+  steps?: StepTemplate[];
+}
+
+export interface ScheduleRecord {
+  bindings?: { [key: string]: FlowScheduleBinding };
+  createdAt: string;
+  id: string;
+  kind: "once" | "daily" | "weekly";
+  localStart: string;
+  missedPolicy: "skip" | "latest";
+  name: string;
+  nextRunAt?: string;
+  ownerId: string;
+  projectId: string;
+  revision: number;
+  state: string;
+  templateId: string;
+  templateName: string;
+  timezone: string;
+  updatedAt: string;
+}
+
 export interface ScheduleTriggerRequest {
   reason?: string;
 }
@@ -3151,6 +3546,57 @@ export interface ScriptNodeStatusPage {
   sha256: string;
 }
 
+export interface ScriptNodeSyncStatus {
+  channel: string;
+  hostName: string;
+  nodeId?: string;
+  reason?: string;
+  registered: boolean;
+}
+
+export interface ScriptPrecheckResult {
+  actionHint?: string;
+  missingNodes?: string[];
+  nodes?: ScriptNodeSyncStatus[];
+  ready: boolean;
+  reason?: string;
+  scriptId?: string;
+  scriptName?: string;
+  scriptStatus: string;
+  sha256?: string;
+}
+
+export interface ScriptRecord {
+  appId: string;
+  approvalComment?: string;
+  approvedAt?: string;
+  approvedBy?: string;
+  approvedSha256?: string;
+  content: string;
+  createdAt?: string;
+  createdBy?: string;
+  digestMismatch?: boolean;
+  executeUser?: string;
+  grade: string;
+  id: string;
+  outputs?: string[];
+  paramRules?: Record<string, unknown>;
+  revision: number;
+  revokedAt?: string;
+  revokedBy?: string;
+  scriptDesc: string;
+  scriptName: string;
+  sha256: string;
+  status: string;
+  statusLabel: string;
+  submittedAt?: string;
+  submittedBy?: string;
+  type: string;
+  updatedAt?: string;
+  updatedBy?: string;
+  warning?: string;
+}
+
 export interface ScriptTemplateReference {
   kinds: string[];
   templateId: string;
@@ -3171,6 +3617,11 @@ export interface SecuritySettingsInput {
   outboundStrict?: boolean;
   sensitiveWords?: string[];
   sensitiveWordsText?: string;
+}
+
+export interface Server {
+  description?: string;
+  url: string;
 }
 
 export interface ServiceBinding {
@@ -3246,6 +3697,31 @@ export interface ServiceSpec {
   tier: string;
 }
 
+export interface SessionResponse {
+  id: string;
+  isAdmin: boolean;
+  mfaEnabled: boolean;
+  mfaEnrollmentRequired: boolean;
+  mustChangePassword: boolean;
+  name: string;
+  passwordExpired: boolean;
+  passwordExpiresInDays: number;
+  passwordExpiringSoon: boolean;
+  role?: string;
+  subjectType?: string;
+  username: string;
+}
+
+export interface SessionView {
+  createdAt: string;
+  current: boolean;
+  expiresAt: string;
+  id: string;
+  ipAddress: string;
+  lastSeenAt: string;
+  userAgent: string;
+}
+
 export interface Setting {
   key: string;
   value: string;
@@ -3267,6 +3743,35 @@ export interface SiteCertificate {
   subject?: string;
   updatedAt: string;
   updatedBy?: string;
+}
+
+export interface SiteLiveInventoryEntry {
+  artifactDigest?: string;
+  confirmedAt?: string;
+  confirmedBy?: string;
+  envId: string;
+  expectedProcess?: string;
+  externalChanges: number;
+  lastCheckAt?: string;
+  lastCheckStatus?: string;
+  lastExecutionId?: string;
+  managedFiles?: Record<string, unknown>;
+  paramSnapshotDigest?: string;
+  previousVersion?: string;
+  previousVersionId?: string;
+  product: string;
+  recentExternalEvents?: InventoryExternalEvent[];
+  runningReplicas: number;
+  runningSpec?: Record<string, unknown>;
+  serviceName: string;
+  sourceStatus: string;
+  targetKey: string;
+  targetKind: string;
+  templateRef?: string;
+  templateVersion?: string;
+  updatedAt: string;
+  version: string;
+  versionId?: string;
 }
 
 export interface SitePlanView {
@@ -3404,6 +3909,15 @@ export interface StackCommandReceipt {
   targetId: string;
 }
 
+export interface StackMember {
+  key: string;
+  sourceVersionId?: string;
+  templateId: string;
+  templateName: string;
+  templateRevision: string;
+  templateVersion: string;
+}
+
 export interface StackOpsCheck {
   checkType: "http" | "tcp" | "process" | "script";
   config?: CheckConfig;
@@ -3454,9 +3968,48 @@ export interface StackParameterPreviewRequest {
   templateVersion: string;
 }
 
+export interface StackRecord {
+  createdAt?: string;
+  createdBy?: string;
+  executionRunId: string;
+  id: string;
+  members?: StackMember[];
+  name: string;
+  parameters?: Record<string, unknown>;
+  run?: Run;
+  runGroupId?: string;
+  runGroupVersion?: string;
+  serviceName?: string;
+  sourceVersionId?: string;
+  status: string;
+  templateId?: string;
+  templateName?: string;
+  templateRevision?: string;
+  templateVersion?: string;
+}
+
 export interface StatusReport {
   generatedAt: string;
   kinds?: KindStatus[];
+}
+
+export interface Step {
+  dependsOn?: string[];
+  errorMessage?: string;
+  executorType: string;
+  finishedAt?: string;
+  id: string;
+  input?: Record<string, unknown>;
+  name: string;
+  policy: StepPolicy;
+  position: number;
+  runId: string;
+  startedAt?: string;
+  status: string;
+  stepKey: string;
+  summary?: Record<string, unknown>;
+  targets?: Target[];
+  updatedAt: string;
 }
 
 export interface StepNode {
@@ -3484,6 +4037,16 @@ export interface StepPolicy {
   timeoutSeconds?: number;
 }
 
+export interface StepTemplate {
+  actionHint: string;
+  children?: StepTemplate[];
+  dataSource: string;
+  description: string;
+  key: string;
+  label: string;
+  stage: string;
+}
+
 export interface StepWaiver {
   actorId: string;
   actorName?: string;
@@ -3494,6 +4057,46 @@ export interface StepWaiver {
   projectId: string;
   reason: string;
   stepKey: string;
+}
+
+export interface SystemMenuSettingView {
+  defaultName: string;
+  displayName: string;
+  enabled: boolean;
+  key: string;
+  parentKey?: string;
+  path: string;
+  scope: string;
+  showOrder: number;
+}
+
+export interface Tag {
+  description?: string;
+  name: string;
+}
+
+export interface Target {
+  attemptCount: number;
+  attempts?: Attempt[];
+  batchIndex: number;
+  deadline?: string;
+  errorMessage?: string;
+  externalRef?: string;
+  finishedAt?: string;
+  id: string;
+  maxAttempts: number;
+  nextRetryAt?: string;
+  ordinal: number;
+  output?: Record<string, unknown>;
+  receipt?: Record<string, unknown>;
+  runId: string;
+  serviceName?: string;
+  startedAt?: string;
+  status: string;
+  stepId: string;
+  targetKey: string;
+  targetKind: string;
+  updatedAt: string;
 }
 
 export interface TemplateAttachmentCandidate {
@@ -3516,6 +4119,20 @@ export interface TemplateParam {
   required?: boolean;
   sensitive?: boolean;
   type: "string" | "host" | "bool";
+}
+
+export interface TemplateRecord {
+  createdBy?: string;
+  description?: string;
+  id: string;
+  name: string;
+  parameters?: TemplateParam[];
+  readOnly: boolean;
+  revision?: string;
+  sourceVersionId?: string;
+  steps?: TemplateStep[];
+  updatedAt?: string;
+  version: string;
 }
 
 export interface TemplateStep {
@@ -3546,6 +4163,74 @@ export interface TestResult {
   revision: number;
   status: "pending" | "succeeded" | "failed" | "unknown";
   testId: string;
+}
+
+export interface TokenCreateResponse {
+  item: TokenView;
+  token: string;
+}
+
+export interface TokenView {
+  createdAt: string;
+  createdBy?: string;
+  expiresAt: string;
+  id: string;
+  lastUsedAt?: string;
+  lastUsedIp?: string;
+  name: string;
+  ownerId: string;
+  ownerType: string;
+  revokedAt?: string;
+  revokedBy?: string;
+  scopeEnvs?: string[];
+  scopePermissions?: string[];
+  tokenPrefix: string;
+}
+
+export interface UnifiedArtifactRecord {
+  appId: string;
+  artifactType: string;
+  createdAt: string;
+  createdBy: string;
+  digest: string;
+  fileType?: string;
+  filename: string;
+  id: string;
+  metadata?: Record<string, unknown>;
+  name: string;
+  projectId: string;
+  releaseNotes?: string;
+  sizeBytes: number;
+  source: string;
+  storageKind: string;
+  storageLocation: string;
+  updatedAt: string;
+  updatedBy: string;
+  version: string;
+}
+
+export interface UnifiedDictionaryItem {
+  code: string;
+  createdAt: string;
+  createdBy?: string;
+  description?: string;
+  dicId: number;
+  encrypted?: boolean;
+  extValue1?: string;
+  extValue2?: string;
+  extValue3?: string;
+  extValue4?: string;
+  id: string;
+  name: string;
+  namespace: string;
+  orderNum?: number;
+  parentCode: string;
+  parentId: string;
+  remark?: string;
+  type?: string;
+  updatedAt: string;
+  updatedBy?: string;
+  value?: string;
 }
 
 export interface UnifiedRouterView {
@@ -3769,6 +4454,255 @@ export interface VersionScriptsView {
 
 export interface WaivePrecheckRequest {
   reason?: string;
+}
+
+export interface WorkflowRunDetail {
+  events?: Record<string, unknown>[];
+  run: Record<string, unknown>;
+  steps?: Record<string, unknown>[];
+}
+
+export interface WorkflowRunID {
+  id: string;
+}
+
+export interface accountCredential {
+  account: nativeAccount;
+  expiresAt: string;
+  temporaryPassword: string;
+}
+
+export interface accountListView {
+  createdAt?: string;
+  credentialType: string;
+  email: string;
+  id: string;
+  isAdmin: boolean;
+  lastLoginAt?: string;
+  lockedUntil?: string;
+  mustChangePassword: boolean;
+  name: string;
+  status: string;
+  tempPasswordExpiresAt?: string;
+  username: string;
+}
+
+export interface catalogArtifact {
+  createdAt?: string;
+  createdBy?: string;
+  filename: string;
+  id: string;
+  name: string;
+  packageFormat?: string;
+  sha256: string;
+  size: number;
+  version: string;
+}
+
+export interface catalogConfig {
+  application?: string;
+  content: string;
+  environment: string;
+  id: string;
+  name: string;
+  version: number;
+  versionId: string;
+}
+
+export interface changeBatch {
+  index: number;
+  releaseId: string;
+  state: string;
+}
+
+export interface changeDecision {
+  action: string;
+  actor: string;
+  at: string;
+  reason: string;
+  revision: number;
+}
+
+export interface changePlan {
+  activeRelease?: string;
+  activeStatus?: string;
+  approvedDigest?: string;
+  createdAt: string;
+  id: string;
+  nextBatch: number;
+  planDigest?: string;
+  planKind: string;
+  planRef?: string;
+  planSummary?: Record<string, unknown>;
+  requester: string;
+  requesterName: string;
+  revision: number;
+  spec: changeSpec;
+  state: string;
+}
+
+export interface changeSpec {
+  acceptance: string;
+  application: string;
+  artifactId: string;
+  batches?: string[][];
+  configVersionId: string;
+  environment: string;
+  name: string;
+  packageFormat?: string;
+  planDigest?: string;
+  planKind?: string;
+  planRef?: string;
+  planSummary?: Record<string, unknown>;
+  rationale: string;
+}
+
+export interface deliveryFileEntry {
+  folder: boolean;
+  key: string;
+  modified?: string;
+  sha256?: string;
+  size: number;
+}
+
+export interface deliveryFilePage {
+  canWrite: boolean;
+  entries?: deliveryFileEntry[];
+  hasMore?: boolean;
+  maxBytes?: number;
+  mode: string;
+  page?: number;
+  prefix?: string;
+  source: string;
+}
+
+export interface environmentMember {
+  id: string;
+  level?: string;
+  name: string;
+  role?: string;
+  status: string;
+  username: string;
+}
+
+export interface environmentView {
+  appId: string;
+  class: string;
+  defaultTarget: string;
+  id: string;
+  legacyDelivery: boolean;
+  name: string;
+  role: string;
+  selected: boolean;
+}
+
+export interface fetchedFile {
+  content: string;
+  id: string;
+  name: string;
+  version: number;
+}
+
+export interface groupReference {
+  id: string;
+  name: string;
+  version?: string;
+}
+
+export interface installedService {
+  application: string;
+  environment: string;
+  nodeId: string;
+  nodeName: string;
+  packageFormat: string;
+  releaseId: string;
+  taskId: string;
+  version: string;
+}
+
+export interface installedServiceOperation {
+  action: string;
+  application: string;
+  createdAt: string;
+  finishedAt?: string;
+  health: string;
+  id: string;
+  nodeId: string;
+  reason: string;
+  releaseId: string;
+  state: string;
+  status: string;
+  taskId: string;
+}
+
+export interface nativeAccount {
+  credentialType: string;
+  id: string;
+  isAdmin: boolean;
+  name: string;
+  status: string;
+  username: string;
+}
+
+export interface opsItem {
+  at: string;
+  id: string;
+  kind: string;
+  name: string;
+  state: string;
+}
+
+export interface releasePage {
+  items?: ReleaseRecord[];
+  next: string;
+}
+
+export interface scheduleOccurrence {
+  blockedReason?: string;
+  createdAt: string;
+  id: string;
+  reason: string;
+  requestedBy: string;
+  scheduleId: string;
+  scheduledAt?: string;
+  skippedThrough?: string;
+  state: string;
+  trigger: string;
+  updatedAt: string;
+  workflowRunId?: string;
+}
+
+export interface systemEnvironmentView {
+  appId: string;
+  builtin: boolean;
+  changeApprovalRequired: boolean;
+  class: string;
+  defaultTarget: string;
+  description: string;
+  id: string;
+  legacyDelivery: boolean;
+  localDeploymentParameters: boolean;
+  maintenanceReadOnly: boolean;
+  name: string;
+  protected: boolean;
+  revision: number;
+  role: string;
+  selected: boolean;
+  stageRoot: string;
+}
+
+export interface templateVersionRow {
+  current: boolean;
+  deployCount: number;
+  description: string;
+  readOnly: boolean;
+  revision: string;
+  runGroups?: groupReference[];
+  sourceVersionId?: string;
+  stepCount: number;
+  updatedAt: string;
+  updatedBy: string;
+  version: string;
 }
 
 export interface APIPaths {

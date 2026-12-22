@@ -16,7 +16,7 @@ type EnrollRecord struct {
 	Environment string    `json:"environment"`
 	Status      string    `json:"status"`
 	ExpiresAt   time.Time `json:"expiresAt"`
-	Token       string    `json:"token,omitempty"`
+	Token       string    `json:"token,omitempty" readOnly:"true"`
 }
 
 type EnrollTicket struct {

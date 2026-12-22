@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/lib/pq"
 
@@ -25,32 +26,37 @@ import (
 
 func init() {
 	schemas := map[string]any{}
-	openapi.ReflectSchema(struct {
+	reflected := openapi.NewReflector(schemas)
+	reflected.Schema(struct {
 		TemplateSave   FlowTemplateSaveRequest
 		RunStart       FlowRunStartRequest
 		RunAction      FlowRunActionRequest
 		RunNamedAction FlowRunNamedActionRequest
 		ScheduleCreate FlowScheduleCreateRequest
-	}{}, schemas)
+	}{})
 	openapi.RegisterFragment(openapi.Fragment{
-		Name:    "flow_api_v1",
+		Name: "flow_api_v1", Reflected: reflected,
 		Schemas: schemas,
 		Operations: map[string]openapi.OperationOverride{
+			"POST /environments/{project}/schedules/{schedule}/runs": {SuccessStatus: "201", AdditionalSuccess: []string{"200"}, QueryParameters: []map[string]any{openapi.RequestKey(true)}},
 			"POST /environments/{project}/workflows/templates": {
 				RequestSchema: "FlowTemplateSaveRequest",
 				SuccessStatus: "201",
 			},
 			"POST /environments/{project}/workflows/runs": {
-				RequestSchema: "FlowRunStartRequest",
+				RequestSchema: "FlowRunStartRequest", AdditionalSuccess: []string{"200"}, QueryParameters: []map[string]any{openapi.RequestKey(true)},
 				SuccessStatus: "201",
 			},
 			"POST /environments/{project}/workflows/runs/{run}/actions": {
+				Description:   "retry 与 resume 是相同重试操作的别名。成功后按原运行编号查询，运行事件记为 retry，环境审计记为 workflow.retry。",
 				RequestSchema: "FlowRunActionRequest",
 			},
 			"POST /environments/{project}/workflows/runs/{run}/actions/retry": {
+				Description:   "retry 与 resume 是相同重试操作的别名。成功后按原运行编号查询，运行事件记为 retry，环境审计记为 workflow.retry。",
 				RequestSchema: "FlowRunNamedActionRequest",
 			},
 			"POST /environments/{project}/workflows/runs/{run}/actions/resume": {
+				Description:   "retry 与 resume 是相同重试操作的别名。成功后按原运行编号查询，运行事件记为 retry，环境审计记为 workflow.retry。",
 				RequestSchema: "FlowRunNamedActionRequest",
 			},
 			"POST /environments/{project}/schedules": {
@@ -127,6 +133,37 @@ type FlowRunStartRequest struct {
 	// artifact, config version or nodes for this run only.
 	Bindings           map[string]FlowScheduleBinding `json:"bindings,omitempty" label:"本次运行的部署参数" desc:"键为部署步骤标识，可覆盖制品、配置版本或目标节点，只对本次运行生效"`
 	ConfirmEnvironment string                         `json:"confirmEnvironment,omitempty" label:"生产环境确认名称" desc:"生产环境启动编排运行时须填写当前环境名称"`
+}
+
+type WorkflowRunID struct {
+	ID string `json:"id"`
+}
+
+type WorkflowRunDetail struct {
+	Run struct {
+		ID        string           `json:"id"`
+		Owner     string           `json:"owner"`
+		State     string           `json:"state"`
+		Revision  int              `json:"revision"`
+		Spec      FlowTemplateSpec `json:"spec"`
+		CreatedAt time.Time        `json:"createdAt"`
+	} `json:"run"`
+	Steps []struct {
+		Key       string `json:"key"`
+		Kind      string `json:"kind"`
+		State     string `json:"state"`
+		ReleaseID string `json:"releaseId"`
+		ChangeID  string `json:"changeId"`
+		Reason    string `json:"reason"`
+	} `json:"steps"`
+	Events []struct {
+		Seq    int64     `json:"seq"`
+		Step   string    `json:"step"`
+		Action string    `json:"action" desc:"重试和从失败处续跑统一记录 retry"`
+		Actor  string    `json:"actor"`
+		Reason string    `json:"reason"`
+		At     time.Time `json:"at"`
+	} `json:"events"`
 }
 
 // FlowRunActionRequest is the request payload for POST /environments/{project}/workflows/runs/{run}/actions (G01).
@@ -265,23 +302,29 @@ func (f *flowSpec) normalize() error {
 }
 func (s *Service) RegisterFlows(m *http.ServeMux) {
 	p := "/environments/{project}/workflows"
-	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: p, Permission: perm.PermFlowWorkflowRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "查询编排模板与运行列表"}, s.listFlows)
-	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "POST", Pattern: p + "/templates", Permission: perm.PermFlowWorkflowWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "保存编排模板及新修订", Request: FlowTemplateSaveRequest{}}, s.saveFlow)
-	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "POST", Pattern: p + "/runs", Permission: perm.PermFlowWorkflowExecute, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "启动编排运行", Request: FlowRunStartRequest{}}, s.startFlow)
-	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: p + "/runs/{run}", Permission: perm.PermFlowWorkflowRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "获取编排运行详情"}, s.readFlow)
-	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "POST", Pattern: p + "/runs/{run}/actions", Permission: perm.PermFlowWorkflowExecute, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "执行编排运行控制或检查点决定", Request: FlowRunActionRequest{}}, s.flowAction)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: p, Response: struct {
+		Templates []map[string]any `json:"templates"`
+		Runs      []map[string]any `json:"runs"`
+	}{}, Permission: perm.PermFlowWorkflowRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "查询编排模板与运行列表"}, s.listFlows)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "POST", Pattern: p + "/templates", Response: struct {
+		Id       string `json:"id"`
+		Revision int    `json:"revision"`
+	}{}, Permission: perm.PermFlowWorkflowWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "保存编排模板及新修订", Request: FlowTemplateSaveRequest{}}, s.saveFlow)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "POST", Pattern: p + "/runs", Response: WorkflowRunID{}, Permission: perm.PermFlowWorkflowExecute, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "启动编排运行", Request: FlowRunStartRequest{}}, s.startFlow)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: p + "/runs/{run}", Response: WorkflowRunDetail{}, Permission: perm.PermFlowWorkflowRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "获取编排运行详情"}, s.readFlow)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "POST", Pattern: p + "/runs/{run}/actions", Response: WorkflowRunID{}, Permission: perm.PermFlowWorkflowExecute, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "执行编排运行控制或检查点决定", Request: FlowRunActionRequest{}}, s.flowAction)
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
-		Method: "POST", Pattern: p + "/runs/{run}/actions/retry",
+		Method: "POST", Pattern: p + "/runs/{run}/actions/retry", Response: WorkflowRunID{},
 		Permission: perm.PermFlowWorkflowExecute, Scope: httpx.ScopeEnvironment, EnvParam: "project",
-		Idempotent: true, Tag: "flow", OperationID: "retryWorkflowRun", Summary: "重试编排失败步骤并恢复依赖它的下游步骤（问题 30b）",
+		Idempotent: true, Tag: "flow", OperationID: "retryWorkflowRun", Summary: "重试编排失败步骤并恢复依赖它的下游步骤，记录 retry 事件",
 		Request: FlowRunNamedActionRequest{},
 	}, func(w http.ResponseWriter, r *http.Request) {
 		s.flowNamedAction(w, r, "retry")
 	})
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
-		Method: "POST", Pattern: p + "/runs/{run}/actions/resume",
+		Method: "POST", Pattern: p + "/runs/{run}/actions/resume", Response: WorkflowRunID{},
 		Permission: perm.PermFlowWorkflowExecute, Scope: httpx.ScopeEnvironment, EnvParam: "project",
-		Idempotent: true, Tag: "flow", OperationID: "resumeWorkflowRun", Summary: "从失败处续跑编排运行（保留已成功步骤，问题 30b）",
+		Idempotent: true, Tag: "flow", OperationID: "resumeWorkflowRun", Summary: "从失败处续跑编排运行，保留已成功步骤，记录 retry 事件",
 		Request: FlowRunNamedActionRequest{},
 	}, func(w http.ResponseWriter, r *http.Request) {
 		s.flowNamedAction(w, r, "resume")

@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"hiops/internal/openapi"
 	"net/http"
 	"sort"
 	"strconv"
@@ -210,8 +211,15 @@ func parseExecutionTime(raw string) (time.Time, bool) {
 
 func (s Service) RegisterRoutes(m *http.ServeMux) {
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
-		Method:     http.MethodGet,
-		Pattern:    "/environments/{project}/executions",
+		Method:  http.MethodGet,
+		Pattern: "/environments/{project}/executions", Response: struct {
+			Items            []ExecutionRecordView  `json:"items"`
+			Total            int                    `json:"total"`
+			Limit            int                    `json:"limit"`
+			Offset           int                    `json:"offset"`
+			CountsByType     map[string]int         `json:"countsByType"`
+			StatusDictionary []ExecutionStatusEntry `json:"statusDictionary"`
+		}{},
 		Permission: perm.PermOpsRecordRead,
 		Scope:      httpx.ScopeEnvironment,
 		EnvParam:   "project",
@@ -219,8 +227,15 @@ func (s Service) RegisterRoutes(m *http.ServeMux) {
 		Summary:    "查询统一执行记录列表",
 	}, s.listUnifiedExecutions)
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
-		Method:     http.MethodGet,
-		Pattern:    "/environments/{project}/executions/{type}/{id}",
+		Method:  http.MethodGet,
+		Pattern: "/environments/{project}/executions/{type}/{id}", Response: struct {
+			Type      string         `json:"type"`
+			Id        string         `json:"id"`
+			Status    string         `json:"status"`
+			RawStatus string         `json:"rawStatus,omitempty"`
+			Family    string         `json:"family,omitempty"`
+			Detail    map[string]any `json:"detail"`
+		}{},
 		Permission: perm.PermOpsRecordRead,
 		Scope:      httpx.ScopeEnvironment,
 		EnvParam:   "project",
@@ -536,4 +551,25 @@ func (s Service) getUnifiedExecutionDetail(w http.ResponseWriter, r *http.Reques
 		out["family"] = detail.Family
 	}
 	httpx.WriteJSON(w, http.StatusOK, out)
+}
+
+func init() {
+	openapi.RegisterFragment(openapi.Fragment{Name: "execution_records", Operations: map[string]openapi.OperationOverride{
+		"GET /environments/{project}/executions/{type}/{id}": {
+			Description:       "按类型和编号查询记录。订阅时改用 /executions/{运行编号}/events，返回事件流。",
+			SuccessMediaTypes: []string{"application/json", "text/event-stream"},
+			QueryParameters: []map[string]any{
+				openapi.StringParameter("header", "Last-Event-ID", "事件流续读编号", false),
+				openapi.StringParameter("query", "afterSeq", "事件流续读序号", false),
+				openapi.StringParameter("query", "follow", "为 false 时读取现有事件后关闭连接", false),
+			},
+		},
+		"GET /environments/{project}/executions": {QueryParameters: []map[string]any{
+			openapi.StringParameter("query", "type", "执行类型", false),
+			openapi.StringParameter("query", "status", "执行状态", false),
+			openapi.StringParameter("query", "q", "检索词", false),
+			openapi.StringParameter("query", "limit", "返回条数", false),
+			openapi.StringParameter("query", "offset", "偏移量", false),
+		}},
+	}})
 }

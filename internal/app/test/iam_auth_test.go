@@ -3089,6 +3089,43 @@ func TestOpenAPIContractISS24AndTypeScriptSyncPostgres(t *testing.T) {
 
 	// 4. Verify generated ui/src/api/schema.d.ts is up-to-date (zero drift).
 	offlineDoc := app.CollectOpenAPIDocument()
+	onlineJSON, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	offlineJSON, err := json.Marshal(offlineDoc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(onlineJSON, offlineJSON) {
+		t.Fatal("authenticated /api/v1/openapi.json differs from offline export")
+	}
+	// Compare the actual top-level fields, including fields promoted by
+	// anonymous structs and the bare array returned by /environments.
+	for _, path := range []string{"/bootstrap", "/session", "/me", "/me/navigation", "/environments", "/system/environments"} {
+		var sample any
+		identityRequest(t, h, "GET", "/api/v1"+path, nil, adminCookie, 200, &sample)
+		op := doc.Paths[path]["get"].(map[string]any)
+		schema := op["responses"].(map[string]any)["200"].(map[string]any)["content"].(map[string]any)["application/json"].(map[string]any)["schema"].(map[string]any)
+		if list, ok := sample.([]any); ok {
+			if schema["type"] != "array" || len(list) == 0 {
+				t.Fatalf("%s expected a declared non-empty sample array", path)
+			}
+			schema = schema["items"].(map[string]any)
+			sample = list[0]
+		}
+		ref, _ := schema["$ref"].(string)
+		model, ok := doc.Components.Schemas[strings.TrimPrefix(ref, "#/components/schemas/")].(map[string]any)
+		if !ok {
+			t.Fatalf("%s missing component %q", path, ref)
+		}
+		props := model["properties"].(map[string]any)
+		for key := range sample.(map[string]any) {
+			if _, declared := props[key]; !declared {
+				t.Errorf("%s missing response field %q", path, key)
+			}
+		}
+	}
 	wantTS := openapi.GenerateTypeScript(offlineDoc)
 	tsPath := filepath.Join("..", "..", "..", "ui", "src", "api", "schema.d.ts")
 	gotBytes, err := os.ReadFile(tsPath)

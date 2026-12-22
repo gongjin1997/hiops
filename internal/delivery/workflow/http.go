@@ -38,6 +38,12 @@ func init() {
 	openapi.RegisterFragment(openapi.Fragment{
 		Name: "delivery_workflow",
 		Operations: map[string]openapi.OperationOverride{
+			"GET /environments/{project}/delivery/projects/{id}/acceptance-report": {SuccessMediaTypes: []string{"application/json", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "application/pdf"}, QueryParameters: []map[string]any{textParam("format", "默认 json，工作簿用 xlsx 或 excel，另可选 pdf")}},
+			"GET /environments/{project}/delivery/projects/{id}/events": {QueryParameters: []map[string]any{
+				textParam("after", "上次收到的事件编号"), textParam("lastEventId", "续读编号，优先于 after"), textParam("once", "传 1 读取一批后关闭连接"),
+			}},
+			"POST /environments/{project}/delivery/projects/{id}/actions/{action}": {AdditionalSuccess: []string{"202"}, ResponseTypes: []any{Project{}, DeliveryPlan{}, AcceptanceReport{}}, Description: "生成或重做计划返回计划，验收返回报告，其他动作返回工程。202 表示已受理，需继续查询工程状态。"},
+			"POST /environments/{project}/delivery/projects":                       {SuccessStatus: "201"},
 			"GET " + projectsPath: {ResponseSchema: "DeliveryProjectPage", QueryParameters: []map[string]any{
 				textParam("q", "按工程编号、名称、产品或目标版本匹配字面子串，忽略大小写"),
 				textParam("scenario", "交付场景"), textParam("status", "工程状态"),
@@ -100,7 +106,9 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 	}
 	// Scenario catalog
 	reg(httpx.RouteSpec{
-		Method: "GET", Pattern: "/environments/{project}/delivery/scenarios",
+		Method: "GET", Pattern: "/environments/{project}/delivery/scenarios", Response: struct {
+			Items []ScenarioDefinition `json:"items"`
+		}{},
 		Permission: perm.PermDeliveryProjectRead, Scope: httpx.ScopeEnvironment, EnvParam: "project",
 		Tag: "delivery", OperationID: "listDeliveryScenarios", Summary: "获取后端定义的交付场景与步骤树模板",
 	}, s.handleListScenarios)
@@ -154,14 +162,14 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 
 	// Append-only SSE event stream with Last-Event-ID resume
 	reg(httpx.RouteSpec{
-		Method: "GET", Pattern: "/environments/{project}/delivery/projects/{id}/events",
+		Method: "GET", Pattern: "/environments/{project}/delivery/projects/{id}/events", StreamSSE: true,
 		Permission: perm.PermDeliveryProjectRead, Scope: httpx.ScopeEnvironment, EnvParam: "project",
 		Tag: "delivery", OperationID: "streamDeliveryProjectEvents", Summary: "订阅交付工程实时事件流（SSE）",
 	}, s.handleStreamEvents)
 
 	// P5-18 Immutable acceptance report (JSON / XLSX / PDF) + Customer Sign-off
 	reg(httpx.RouteSpec{
-		Method: "GET", Pattern: "/environments/{project}/delivery/projects/{id}/acceptance-report",
+		Method: "GET", Pattern: "/environments/{project}/delivery/projects/{id}/acceptance-report", Response: AcceptanceReport{},
 		Permission: perm.PermDeliveryProjectRead, Scope: httpx.ScopeEnvironment, EnvParam: "project",
 		Tag: "delivery", OperationID: "getDeliveryAcceptanceReport", Summary: "获取或导出不可变验收报告（json/xlsx/pdf）",
 	}, s.handleGetAcceptanceReport)

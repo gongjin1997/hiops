@@ -23,7 +23,38 @@ func init() {
 		VersionSourceRuntime,
 		VersionSourceUnrecorded,
 	}
+	prepare := openapi.OperationOverride{
+		SuccessStatus: "202", QueryParameters: []map[string]any{openapi.StringParameter("header", "If-Match", "候选的 candidateETag，保留引号", false)},
+		ErrorStatuses: map[string]string{"412": "候选已变更"},
+		ResponseTypes: []any{struct {
+			Id            string `json:"id"`
+			Version       string `json:"version"`
+			SchemaVersion int    `json:"schemaVersion"`
+			Status        string `json:"status"`
+			Stage         string `json:"stage"`
+		}{}},
+	}
+	progress := []any{struct {
+		Id     string `json:"id"`
+		Stage  string `json:"stage"`
+		Status string `json:"status"`
+	}{}}
 	openapi.RegisterFragment(openapi.Fragment{
+		Operations: map[string]openapi.OperationOverride{
+			"GET /system/upgrades": {ResponseSchema: "PlatformUpgradeStatus"},
+			"GET /system/upgrades/{id}": {ResponseTypes: []any{struct {
+				Info map[string]any   `json:"info"`
+				Logs []map[string]any `json:"logs"`
+			}{}}},
+			"POST /system/upgrades/actions/start":        prepare,
+			"POST /system/upgrades/{id}/actions/retry":   prepare,
+			"POST /system/upgrades/{id}/actions/confirm": {SuccessStatus: "202", ResponseTypes: progress},
+			"POST /system/upgrades/{id}/actions/cancel":  {ResponseTypes: progress},
+			"DELETE /system/upgrades/{id}": {ResponseTypes: []any{struct {
+				Deleted bool   `json:"deleted"`
+				Id      string `json:"id"`
+			}{}}},
+		},
 		Name: "system_upgrades",
 		Schemas: map[string]any{
 			"PlatformUpgradeHistoryItem": map[string]any{

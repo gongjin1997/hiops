@@ -22,13 +22,49 @@ import (
 func init() {
 	schemas := map[string]any{}
 	openapi.ReflectSchema(IAMPasswordChangeRequest{}, schemas)
+	env := []map[string]any{openapi.StringParameter("query", "environment", "环境编号，用于计算当前用户在该环境的权限", false)}
 	openapi.RegisterFragment(openapi.Fragment{
 		Name:    "iam_shared_requests",
 		Schemas: schemas,
 		Operations: map[string]openapi.OperationOverride{
+			"GET /sso/oidc/callback": {AdditionalSuccess: []string{"302", "303"}, Description: "浏览器默认跳转，失败时可回到登录页。指定 format=json 或 Accept: application/json 返回 JSON。", QueryParameters: []map[string]any{openapi.StringParameter("query", "format", "设为 json 获取 JSON 响应", false)}},
+			"GET /sso/oidc/start":    {AdditionalSuccess: []string{"302", "303"}, Description: "浏览器默认跳转，失败时可回到登录页。指定 format=json 返回 JSON。", QueryParameters: []map[string]any{openapi.StringParameter("query", "format", "设为 json 获取 JSON 响应", false)}},
+			"POST /me/tokens":        {SuccessStatus: "201"},
+			"POST /accounts":         {SuccessStatus: "201"},
+			"GET /me/navigation":     {QueryParameters: env},
+			"GET /me/permissions":    {QueryParameters: env},
+			"GET /me":                {QueryParameters: env},
+			"POST /login": {AdditionalErrors: map[string]any{"401": struct {
+				Error       string `json:"error"`
+				MfaRequired bool   `json:"mfaRequired"`
+			}{}}, ErrorStatuses: map[string]string{"423": "账号暂时锁定", "429": "登录尝试过于频繁"}},
 			"POST /me/password": {RequestSchema: "IAMPasswordChangeRequest"},
 		},
 	})
+}
+
+type SessionResponse struct {
+	httpx.Actor
+	PasswordStatus
+}
+
+type BootstrapResponse struct {
+	User      *httpx.Actor `json:"user" nullable:"true"`
+	Version   string       `json:"version"`
+	BuildTime string       `json:"buildTime"`
+	Site      struct {
+		Name     string `json:"name"`
+		Timezone string `json:"timezone"`
+		Version  string `json:"version"`
+	} `json:"site"`
+}
+
+type AccountResult struct {
+	OK bool `json:"ok"`
+}
+
+type RevocationResult struct {
+	Revoked bool `json:"revoked"`
 }
 
 // IAMLoginRequest is the request payload for POST /api/v1/login.
@@ -54,7 +90,7 @@ func ValidPassword(v string) bool { return len(v) >= 12 && len(v) <= 72 }
 func validLabel(v string) bool    { return strings.TrimSpace(v) != "" && len(v) <= 150 }
 
 func (s *Service) RegisterIdentity(m *http.ServeMux) {
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/bootstrap", Scope: httpx.ScopePublic, Summary: "获取平台引导信息、当前会话与现场配置"}, func(w http.ResponseWriter, r *http.Request) {
+	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/bootstrap", Response: BootstrapResponse{}, Scope: httpx.ScopePublic, Summary: "获取平台引导信息、当前会话与现场配置"}, func(w http.ResponseWriter, r *http.Request) {
 		var current *httpx.Actor
 		a, err := s.SessionActor(r)
 		if err == nil {
@@ -80,10 +116,10 @@ func (s *Service) RegisterIdentity(m *http.ServeMux) {
 		}
 		httpx.WriteJSON(w, 200, resp)
 	})
-	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: "/login", Scope: httpx.ScopePublic, Summary: "本地账号密码登录", Request: IAMLoginRequest{}}, s.login)
-	s.registerDeclared(m, httpx.RouteSpec{NoRequestBody: true, Method: "POST", Pattern: "/logout", Scope: httpx.ScopePublic, Summary: "退出当前登录会话"}, s.logout)
-	s.registerDeclared(m, httpx.RouteSpec{NoRequestBody: true, Method: "POST", Pattern: "/account/revoke", Scope: httpx.ScopeAuthenticated, Summary: "吊销当前账号全部登录会话"}, s.revokeSessions)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/session", Scope: httpx.ScopeAuthenticated, Summary: "查询当前登录会话与密码策略状态"}, func(w http.ResponseWriter, r *http.Request) {
+	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: "/login", Response: SessionResponse{}, Scope: httpx.ScopePublic, Summary: "本地账号密码登录", Request: IAMLoginRequest{}}, s.login)
+	s.registerDeclared(m, httpx.RouteSpec{NoRequestBody: true, Method: "POST", Pattern: "/logout", Response: AccountResult{}, Scope: httpx.ScopePublic, Summary: "退出当前登录会话"}, s.logout)
+	s.registerDeclared(m, httpx.RouteSpec{NoRequestBody: true, Method: "POST", Pattern: "/account/revoke", Response: AccountResult{}, Scope: httpx.ScopeAuthenticated, Summary: "吊销当前账号全部登录会话"}, s.revokeSessions)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/session", Response: SessionResponse{}, Scope: httpx.ScopeAuthenticated, Summary: "查询当前登录会话与密码策略状态"}, func(w http.ResponseWriter, r *http.Request) {
 		a, ok := s.Actor(w, r)
 		if !ok {
 			return
@@ -93,13 +129,16 @@ func (s *Service) RegisterIdentity(m *http.ServeMux) {
 			httpx.InternalError(w, err)
 			return
 		}
-		httpx.WriteJSON(w, 200, struct {
-			httpx.Actor
-			PasswordStatus
-		}{Actor: a, PasswordStatus: st})
+		httpx.WriteJSON(w, 200, SessionResponse{Actor: a, PasswordStatus: st})
 	})
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/environments/{project}/audit", Permission: perm.PermAuditLogRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "查询当前环境近期审计记录"}, s.listAudit)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/environments/{project}/members", Permission: perm.PermEnvMemberRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "查询当前环境成员列表"}, s.listMembers)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/environments/{project}/audit", Response: []struct {
+		Id        int64     `json:"id"`
+		Actor     string    `json:"actor"`
+		Action    string    `json:"action"`
+		Target    string    `json:"target"`
+		CreatedAt time.Time `json:"createdAt"`
+	}{}, Permission: perm.PermAuditLogRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "查询当前环境近期审计记录"}, s.listAudit)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/environments/{project}/members", Response: []httpx.Actor{}, Permission: perm.PermEnvMemberRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "查询当前环境成员列表"}, s.listMembers)
 }
 
 func (s *Service) SessionActor(r *http.Request) (httpx.Actor, error) {
@@ -501,10 +540,7 @@ func (s *Service) login(w http.ResponseWriter, r *http.Request) {
 		Outcome:      "success",
 		SourceIP:     ip,
 	})
-	httpx.WriteJSON(w, 200, struct {
-		httpx.Actor
-		PasswordStatus
-	}{Actor: actor, PasswordStatus: st})
+	httpx.WriteJSON(w, 200, SessionResponse{Actor: actor, PasswordStatus: st})
 }
 
 func (s *Service) allowPasswordAttempt(r *http.Request) bool {

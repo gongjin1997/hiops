@@ -35,7 +35,8 @@ import (
 
 func init() {
 	schemas := map[string]any{}
-	openapi.ReflectSchema(struct {
+	reflected := openapi.NewReflector(schemas)
+	reflected.Schema(struct {
 		TemplateList    DeployTemplateList
 		RunGroupList    DeployRunGroupList
 		TemplateCreate  DeployTemplateCreateRequest
@@ -48,7 +49,7 @@ func init() {
 		RunGroupBranch  DeployRunGroupVersionCreateRequest
 		RunGroupExecute DeployRunGroupExecuteRequest
 		StackAction     DeployStackActionRequest
-	}{}, schemas)
+	}{})
 	tplListOp := listpage.Operation("按模板名或当前版本搜索")
 	tplListOp.ResponseSchema = "DeployTemplateList"
 	rgListOp := listpage.Operation("按运行组名搜索")
@@ -93,7 +94,7 @@ func init() {
 		},
 	}
 	openapi.RegisterFragment(openapi.Fragment{
-		Name:    "deploy_api_v1",
+		Name: "deploy_api_v1", Reflected: reflected,
 		Schemas: schemas,
 		Operations: map[string]openapi.OperationOverride{
 			"POST " + stackparams.Route:                                   {Description: "仅预览普通模板的参数来源，不传手填值。需 deploy.template:read 和 deploy.stack:execute。具体标签另需 config.item:read，读取环境全局参数另需 delivery.param:read。"},
@@ -389,31 +390,44 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 
 	// Templates (version-owned templates read-only; save-as creates editable env-local copy)
 	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/templates", Permission: perm.PermDeployTemplateRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "deploy", OperationID: "listDeployTemplates", Summary: "查询部署模板列表", Response: DeployTemplateList{}}, s.handleListTemplates)
-	reg(httpx.RouteSpec{Method: "POST", Pattern: base + "/templates", Permission: perm.PermDeployTemplateWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Idempotent: true, Tag: "deploy", OperationID: "createDeployTemplate", Summary: "新建环境本地部署模板", Request: DeployTemplateCreateRequest{}}, s.handleCreateTemplate)
-	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/templates/{id}", Permission: perm.PermDeployTemplateRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "deploy", OperationID: "getDeployTemplate", Summary: "获取部署模板详情"}, s.handleGetTemplate)
-	reg(httpx.RouteSpec{Method: "PUT", Pattern: base + "/templates/{id}", Permission: perm.PermDeployTemplateWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "deploy", OperationID: "updateDeployTemplate", Summary: "修改环境本地部署模板（版本归属只读模板拒绝修改）", Request: DeployTemplateUpdateRequest{}}, s.handleUpdateTemplate)
-	reg(httpx.RouteSpec{Method: "POST", Pattern: base + "/templates/{id}/save-as", Permission: perm.PermDeployTemplateWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Idempotent: true, Tag: "deploy", OperationID: "saveAsDeployTemplate", Summary: "将只读版本模板另存为可编辑的环境本地模板", Request: DeployTemplateSaveAsRequest{}}, s.handleSaveAsTemplate)
-	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/templates/{id}/export", Permission: perm.PermDeployTemplateRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "deploy", OperationID: "exportDeployTemplate", Summary: "导出部署模板 JSON"}, s.handleExportTemplate)
-	reg(httpx.RouteSpec{Method: "POST", Pattern: base + "/templates/import", Permission: perm.PermDeployTemplateWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Idempotent: true, Tag: "deploy", OperationID: "importDeployTemplate", Summary: "导入部署模板 JSON", Request: DeployTemplateImportRequest{}}, s.handleImportTemplate)
+	reg(httpx.RouteSpec{Method: "POST", Pattern: base + "/templates", Response: TemplateRecord{}, Permission: perm.PermDeployTemplateWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Idempotent: true, Tag: "deploy", OperationID: "createDeployTemplate", Summary: "新建环境本地部署模板", Request: DeployTemplateCreateRequest{}}, s.handleCreateTemplate)
+	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/templates/{id}", Response: TemplateRecord{}, Permission: perm.PermDeployTemplateRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "deploy", OperationID: "getDeployTemplate", Summary: "获取部署模板详情"}, s.handleGetTemplate)
+	reg(httpx.RouteSpec{Method: "PUT", Pattern: base + "/templates/{id}", Response: TemplateRecord{}, Permission: perm.PermDeployTemplateWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "deploy", OperationID: "updateDeployTemplate", Summary: "修改环境本地部署模板（版本归属只读模板拒绝修改）", Request: DeployTemplateUpdateRequest{}}, s.handleUpdateTemplate)
+	reg(httpx.RouteSpec{Method: "POST", Pattern: base + "/templates/{id}/save-as", Response: TemplateRecord{}, Permission: perm.PermDeployTemplateWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Idempotent: true, Tag: "deploy", OperationID: "saveAsDeployTemplate", Summary: "将只读版本模板另存为可编辑的环境本地模板", Request: DeployTemplateSaveAsRequest{}}, s.handleSaveAsTemplate)
+	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/templates/{id}/export", Response: struct {
+		FormatVersion int            `json:"formatVersion"`
+		Template      TemplateRecord `json:"template"`
+	}{}, Permission: perm.PermDeployTemplateRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "deploy", OperationID: "exportDeployTemplate", Summary: "导出部署模板 JSON"}, s.handleExportTemplate)
+	reg(httpx.RouteSpec{Method: "POST", Pattern: base + "/templates/import", Response: TemplateRecord{}, Permission: perm.PermDeployTemplateWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Idempotent: true, Tag: "deploy", OperationID: "importDeployTemplate", Summary: "导入部署模板 JSON", Request: DeployTemplateImportRequest{}}, s.handleImportTemplate)
 	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/templates/{id}/graph", Permission: perm.PermDeployTemplateRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "deploy", OperationID: "getDeployTemplateGraph", Summary: "获取部署模板步骤编排图数据"}, s.handleTemplateGraph)
 
-	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/templates/{id}/versions", Permission: perm.PermDeployTemplateRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "deploy", OperationID: "listDeployTemplateVersions", Summary: "查询模板版本、部署次数及运行组引用"}, s.handleTemplateVersions)
-	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/templates/{id}/versions/{version}", Permission: perm.PermDeployTemplateRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "deploy", OperationID: "getDeployTemplateVersion", Summary: "按版本读取模板"}, s.handleGetTemplate)
-	reg(httpx.RouteSpec{Method: "DELETE", Pattern: base + "/templates/{id}/versions/{version}", Permission: perm.PermDeployTemplateWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "deploy", OperationID: "deleteDeployTemplateVersion", Summary: "删除模板的一个历史版本（当前版本和被运行组引用的版本不能删）"}, s.handleDeleteTemplateVersion)
-	reg(httpx.RouteSpec{Method: "POST", Pattern: base + "/templates/{id}/versions", Permission: perm.PermDeployTemplateWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Idempotent: true, Tag: "deploy", OperationID: "createDeployTemplateVersion", Summary: "另存新版本并切换当前版本", Request: DeployTemplateVersionCreateRequest{}}, s.handleUpdateTemplate)
+	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/templates/{id}/versions", Response: struct {
+		TemplateId     string               `json:"templateId"`
+		CurrentVersion string               `json:"currentVersion"`
+		Revision       string               `json:"revision"`
+		Items          []templateVersionRow `json:"items"`
+	}{}, Permission: perm.PermDeployTemplateRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "deploy", OperationID: "listDeployTemplateVersions", Summary: "查询模板版本、部署次数及运行组引用"}, s.handleTemplateVersions)
+	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/templates/{id}/versions/{version}", Response: TemplateRecord{}, Permission: perm.PermDeployTemplateRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "deploy", OperationID: "getDeployTemplateVersion", Summary: "按版本读取模板"}, s.handleGetTemplate)
+	reg(httpx.RouteSpec{Method: "DELETE", Pattern: base + "/templates/{id}/versions/{version}", Response: struct {
+		Deleted bool   `json:"deleted"`
+		Version string `json:"version"`
+	}{}, Permission: perm.PermDeployTemplateWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "deploy", OperationID: "deleteDeployTemplateVersion", Summary: "删除模板的一个历史版本（当前版本和被运行组引用的版本不能删）"}, s.handleDeleteTemplateVersion)
+	reg(httpx.RouteSpec{Method: "POST", Pattern: base + "/templates/{id}/versions", Response: TemplateRecord{}, Permission: perm.PermDeployTemplateWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Idempotent: true, Tag: "deploy", OperationID: "createDeployTemplateVersion", Summary: "另存新版本并切换当前版本", Request: DeployTemplateVersionCreateRequest{}}, s.handleUpdateTemplate)
 
 	s.registerComponentRoutes(reg)
 
 	// Run groups (composite kernel execution)
 	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/run-groups", Permission: perm.PermDeployTemplateRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "deploy", OperationID: "listDeployRunGroups", Summary: "查询运行组列表", Response: DeployRunGroupList{}}, s.handleListRunGroups)
-	reg(httpx.RouteSpec{Method: "POST", Pattern: base + "/run-groups", Permission: perm.PermDeployTemplateWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Idempotent: true, Tag: "deploy", OperationID: "createDeployRunGroup", Summary: "新建运行组", Request: DeployRunGroupCreateRequest{}}, s.handleCreateRunGroup)
-	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/run-groups/{id}", Permission: perm.PermDeployTemplateRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "deploy", OperationID: "getDeployRunGroup", Summary: "读取运行组（version 指定版本，省略时为当前版本）"}, s.handleGetRunGroup)
-	reg(httpx.RouteSpec{Method: "PUT", Pattern: base + "/run-groups/{id}", Permission: perm.PermDeployTemplateWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "deploy", OperationID: "updateDeployRunGroup", Summary: "修改运行组（覆盖当前版本）", Request: DeployRunGroupUpdateRequest{}}, s.handleUpdateRunGroup)
-	reg(httpx.RouteSpec{Method: "DELETE", Pattern: base + "/run-groups/{id}", Permission: perm.PermDeployTemplateWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "deploy", OperationID: "deleteDeployRunGroup", Summary: "删除运行组及其全部版本（已创建的堆栈不受影响）"}, s.handleDeleteRunGroup)
+	reg(httpx.RouteSpec{Method: "POST", Pattern: base + "/run-groups", Response: RunGroupRecord{}, Permission: perm.PermDeployTemplateWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Idempotent: true, Tag: "deploy", OperationID: "createDeployRunGroup", Summary: "新建运行组", Request: DeployRunGroupCreateRequest{}}, s.handleCreateRunGroup)
+	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/run-groups/{id}", Response: RunGroupRecord{}, Permission: perm.PermDeployTemplateRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "deploy", OperationID: "getDeployRunGroup", Summary: "读取运行组（version 指定版本，省略时为当前版本）"}, s.handleGetRunGroup)
+	reg(httpx.RouteSpec{Method: "PUT", Pattern: base + "/run-groups/{id}", Response: RunGroupRecord{}, Permission: perm.PermDeployTemplateWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "deploy", OperationID: "updateDeployRunGroup", Summary: "修改运行组（覆盖当前版本）", Request: DeployRunGroupUpdateRequest{}}, s.handleUpdateRunGroup)
+	reg(httpx.RouteSpec{Method: "DELETE", Pattern: base + "/run-groups/{id}", Response: struct {
+		Deleted bool `json:"deleted"`
+	}{}, Permission: perm.PermDeployTemplateWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "deploy", OperationID: "deleteDeployRunGroup", Summary: "删除运行组及其全部版本（已创建的堆栈不受影响）"}, s.handleDeleteRunGroup)
 	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/run-groups/{id}/versions", Permission: perm.PermDeployTemplateRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "deploy", OperationID: "listDeployRunGroupVersions", Summary: "查询运行组版本及部署次数", Response: RunGroupVersionList{}}, s.handleRunGroupVersions)
-	reg(httpx.RouteSpec{Method: "POST", Pattern: base + "/run-groups/{id}/versions", Permission: perm.PermDeployTemplateWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Idempotent: true, Tag: "deploy", OperationID: "createDeployRunGroupVersion", Summary: "运行组另存新版本并切换当前版本", Request: DeployRunGroupVersionCreateRequest{}}, s.handleCreateRunGroupVersion)
+	reg(httpx.RouteSpec{Method: "POST", Pattern: base + "/run-groups/{id}/versions", Response: RunGroupRecord{}, Permission: perm.PermDeployTemplateWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Idempotent: true, Tag: "deploy", OperationID: "createDeployRunGroupVersion", Summary: "运行组另存新版本并切换当前版本", Request: DeployRunGroupVersionCreateRequest{}}, s.handleCreateRunGroupVersion)
 	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/run-groups/{id}/graph", Permission: perm.PermDeployTemplateRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "deploy", OperationID: "getDeployRunGroupGraph", Summary: "获取运行组编排图数据"}, s.handleRunGroupGraph)
-	reg(httpx.RouteSpec{Method: "POST", Pattern: base + "/run-groups/{id}/execute", Permission: perm.PermDeployStackExecute, Scope: httpx.ScopeEnvironment, EnvParam: "project", Idempotent: true, Tag: "deploy", OperationID: "executeDeployRunGroup", Summary: "在统一执行内核上作为组合执行启动运行组", Request: DeployRunGroupExecuteRequest{}}, s.handleExecuteRunGroup)
+	reg(httpx.RouteSpec{Method: "POST", Pattern: base + "/run-groups/{id}/execute", Response: StackRecord{}, Permission: perm.PermDeployStackExecute, Scope: httpx.ScopeEnvironment, EnvParam: "project", Idempotent: true, Tag: "deploy", OperationID: "executeDeployRunGroup", Summary: "在统一执行内核上作为组合执行启动运行组", Request: DeployRunGroupExecuteRequest{}}, s.handleExecuteRunGroup)
 
 	reg(httpx.RouteSpec{
 		Method: http.MethodPost, Pattern: stackparams.Route, Permission: perm.PermDeployStackExecute, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "deploy",
@@ -421,11 +435,17 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 	}, s.handleStackParameterPreview)
 
 	// Stacks (backed by Execution Kernel with retry failed steps & logs)
-	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/stacks", Permission: perm.PermDeployStackRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "deploy", OperationID: "listDeployStacks", Summary: "查询部署堆栈列表"}, s.handleListStacks)
-	reg(httpx.RouteSpec{Method: "POST", Pattern: base + "/stacks", Permission: perm.PermDeployStackExecute, Scope: httpx.ScopeEnvironment, EnvParam: "project", Idempotent: true, Tag: "deploy", OperationID: "createDeployStack", Summary: "创建并经统一执行内核启动部署堆栈", Request: stackparams.CreateInput{}}, s.handleCreateStack)
-	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/stacks/{id}", Permission: perm.PermDeployStackRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "deploy", OperationID: "getDeployStack", Summary: "获取部署堆栈详情与内核运行状态"}, s.handleGetStack)
-	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/stacks/{id}/logs", Permission: perm.PermDeployStackRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "deploy", OperationID: "getDeployStackLogs", Summary: "查询部署堆栈事件与步骤日志"}, s.handleGetStackLogs)
-	reg(httpx.RouteSpec{Method: "POST", Pattern: base + "/stacks/{id}/actions/{action}", Permission: perm.PermDeployStackExecute, Scope: httpx.ScopeEnvironment, EnvParam: "project", Idempotent: true, Tag: "deploy", OperationID: "executeDeployStackAction", Summary: "执行部署堆栈命令（终止 cancel、重试失败或带警告步骤 retry、续跑 resume、核对 reconcile、确认成功 confirm-succeeded、确认失败 abandon）", Request: DeployStackActionRequest{}}, s.handleStackAction)
+	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/stacks", Response: struct {
+		Items []StackRecord `json:"items"`
+	}{}, Permission: perm.PermDeployStackRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "deploy", OperationID: "listDeployStacks", Summary: "查询部署堆栈列表"}, s.handleListStacks)
+	reg(httpx.RouteSpec{Method: "POST", Pattern: base + "/stacks", Response: StackRecord{}, Permission: perm.PermDeployStackExecute, Scope: httpx.ScopeEnvironment, EnvParam: "project", Idempotent: true, Tag: "deploy", OperationID: "createDeployStack", Summary: "创建并经统一执行内核启动部署堆栈", Request: stackparams.CreateInput{}}, s.handleCreateStack)
+	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/stacks/{id}", Response: StackRecord{}, Permission: perm.PermDeployStackRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "deploy", OperationID: "getDeployStack", Summary: "获取部署堆栈详情与内核运行状态"}, s.handleGetStack)
+	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/stacks/{id}/logs", Response: struct {
+		StackId        string            `json:"stackId"`
+		ExecutionRunId string            `json:"executionRunId"`
+		Events         []execution.Event `json:"events"`
+	}{}, Permission: perm.PermDeployStackRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "deploy", OperationID: "getDeployStackLogs", Summary: "查询部署堆栈事件与步骤日志"}, s.handleGetStackLogs)
+	reg(httpx.RouteSpec{Method: "POST", Pattern: base + "/stacks/{id}/actions/{action}", Response: StackRecord{}, Permission: perm.PermDeployStackExecute, Scope: httpx.ScopeEnvironment, EnvParam: "project", Idempotent: true, Tag: "deploy", OperationID: "executeDeployStackAction", Summary: "执行部署堆栈命令（终止 cancel、重试失败或带警告步骤 retry、续跑 resume、核对 reconcile、确认成功 confirm-succeeded、确认失败 abandon）", Request: DeployStackActionRequest{}}, s.handleStackAction)
 }
 
 func (s *Service) handleStepTypes(w http.ResponseWriter, r *http.Request) {

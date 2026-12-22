@@ -101,15 +101,18 @@ type scheduleOccurrence struct {
 
 func (s *Service) RegisterSchedules(m *http.ServeMux) {
 	path := "/environments/{project}/schedules"
-	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: path, Permission: perm.PermFlowWorkflowRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "查询定时任务列表"}, s.listSchedules)
-	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "POST", Pattern: path, Permission: perm.PermFlowScheduleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "创建编排定时任务", Request: FlowScheduleCreateRequest{}}, s.createSchedule)
-	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: path + "/{schedule}", Permission: perm.PermFlowWorkflowRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "获取定时任务详情与触发记录"}, s.getSchedule)
-	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "PUT", Pattern: path + "/{schedule}", Permission: perm.PermFlowScheduleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "修改定时任务（取消原计划并按新定义建立同名计划，原触发记录保留）", Request: FlowScheduleCreateRequest{}}, s.updateSchedule)
-	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{NoRequestBody: true, Method: "POST", Pattern: path + "/{schedule}/pause", Permission: perm.PermFlowScheduleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "暂停定时任务"}, s.pauseSchedule)
-	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{NoRequestBody: true, Method: "POST", Pattern: path + "/{schedule}/resume", Permission: perm.PermFlowScheduleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "恢复定时任务"}, s.resumeSchedule)
-	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{NoRequestBody: true, Method: "POST", Pattern: path + "/{schedule}/cancel", Permission: perm.PermFlowScheduleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "取消定时任务（不再触发，已触发的运行和记录保留）"}, s.cancelSchedule)
-	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Request: ScheduleTriggerRequest{}, RequestOptional: true, Method: "POST", Pattern: path + "/{schedule}/runs", Permission: perm.PermFlowWorkflowExecute, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "手动触发一次定时任务"}, s.manuallyRunSchedule)
-	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Request: ScheduleTriggerRequest{}, RequestOptional: true, Method: "POST", Pattern: path + "/{schedule}/runs/{occurrence}/replay", Permission: perm.PermFlowWorkflowExecute, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "重放被阻塞的定时任务触发记录"}, s.replaySchedule)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: path, Response: []ScheduleRecord{}, Permission: perm.PermFlowWorkflowRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "查询定时任务列表"}, s.listSchedules)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "POST", Pattern: path, Response: ScheduleRecord{}, Permission: perm.PermFlowScheduleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "创建编排定时任务", Request: FlowScheduleCreateRequest{}}, s.createSchedule)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: path + "/{schedule}", Response: struct {
+		Schedule    ScheduleRecord       `json:"schedule"`
+		Occurrences []scheduleOccurrence `json:"occurrences"`
+	}{}, Permission: perm.PermFlowWorkflowRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "获取定时任务详情与触发记录"}, s.getSchedule)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "PUT", Pattern: path + "/{schedule}", Response: ScheduleRecord{}, Permission: perm.PermFlowScheduleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "修改定时任务（取消原计划并按新定义建立同名计划，原触发记录保留）", Request: FlowScheduleCreateRequest{}}, s.updateSchedule)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{NoRequestBody: true, Method: "POST", Pattern: path + "/{schedule}/pause", Response: ScheduleRecord{}, Permission: perm.PermFlowScheduleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "暂停定时任务"}, s.pauseSchedule)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{NoRequestBody: true, Method: "POST", Pattern: path + "/{schedule}/resume", Response: ScheduleRecord{}, Permission: perm.PermFlowScheduleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "恢复定时任务"}, s.resumeSchedule)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{NoRequestBody: true, Method: "POST", Pattern: path + "/{schedule}/cancel", Response: ScheduleRecord{}, Permission: perm.PermFlowScheduleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "取消定时任务（不再触发，已触发的运行和记录保留）"}, s.cancelSchedule)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Request: ScheduleTriggerRequest{}, RequestOptional: true, Method: "POST", Pattern: path + "/{schedule}/runs", Response: scheduleOccurrence{}, Permission: perm.PermFlowWorkflowExecute, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "手动触发一次定时任务"}, s.manuallyRunSchedule)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Request: ScheduleTriggerRequest{}, RequestOptional: true, Method: "POST", Pattern: path + "/{schedule}/runs/{occurrence}/replay", Response: scheduleOccurrence{}, Permission: perm.PermFlowWorkflowExecute, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "重放被阻塞的定时任务触发记录"}, s.replaySchedule)
 }
 
 const scheduleFields = `s.id,s.project_id,s.owner_id,s.name,s.template_id,t.name,s.revision,s.kind,s.timezone,s.local_start,s.missed_policy,

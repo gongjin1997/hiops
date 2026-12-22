@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"hiops/internal/openapi"
 	"io"
 	"net/http"
 	"time"
@@ -508,4 +509,21 @@ func validateInstalledServiceResult(action string, report agentproto.LifecycleRe
 		return "unknown", nil
 	}
 	return "failed", nil
+}
+
+func init() {
+	openapi.RegisterFragment(openapi.Fragment{Name: "host_operations", Operations: map[string]openapi.OperationOverride{
+		"GET /environments/{project}/host-services": {ResponseTypes: []any{struct {
+			Items []installedService `json:"items"`
+		}{}}},
+		"GET /environments/{project}/host-services/{node}/operations": {ResponseTypes: []any{struct {
+			Items []installedServiceOperation `json:"items"`
+		}{}}},
+		"POST /environments/{project}/host-services/{node}/operations": {SuccessStatus: "202", QueryParameters: []map[string]any{openapi.RequestKey(true)}, ResponseTypes: []any{struct {
+			Id string `json:"id"`
+		}{}}},
+		"POST /environments/{project}/node-lifecycle": {SuccessStatus: "202", ResponseTypes: []any{struct {
+			Id string `json:"id"`
+		}{}}},
+	}})
 }

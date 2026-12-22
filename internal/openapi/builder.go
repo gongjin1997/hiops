@@ -51,14 +51,21 @@ type Components struct {
 // OperationOverride lets a domain fragment enrich an auto-discovered route with exact
 // request/response schema references, query parameters, and summaries.
 type OperationOverride struct {
-	Summary         string
-	Description     string
-	Tag             string
-	OperationID     string
-	RequestSchema   string // Component schema name (e.g. "LoginRequest")
-	ResponseSchema  string // Component schema name (e.g. "MeResponse")
-	SuccessStatus   string // Defaults to "200" (or "202" if spec.AsyncAccepted)
-	QueryParameters []map[string]any
+	Summary           string
+	Description       string
+	Tag               string
+	OperationID       string
+	RequestSchema     string // Component schema name (e.g. "LoginRequest")
+	ResponseSchema    string // Component schema name (e.g. "MeResponse")
+	SuccessStatus     string // Defaults to "200" (or "202" if spec.AsyncAccepted)
+	QueryParameters   []map[string]any
+	AdditionalErrors  map[string]any // HTTP status to another JSON shape besides ErrorEnvelope
+	PassThrough       bool           // Upstream status and payload may replace a platform response.
+	ResponseTypes     []any          // Alternative JSON results, e.g. a bare list or a page
+	SuccessMediaTypes []string
+	AdditionalSuccess []string
+	ResponseHeaders   map[string]any
+	ErrorStatuses     map[string]string
 
 	// RequestBodyOptional allows omission of a declared body. It neither
 	// creates a request schema nor changes required properties within it.
@@ -68,9 +75,12 @@ type OperationOverride struct {
 // Fragment contributes domain-level component schemas and route operation overrides
 // to the merged /api/v1/openapi.json document.
 type Fragment struct {
-	Name       string
-	Tags       []Tag
-	Schemas    map[string]any
+	Name    string
+	Tags    []Tag
+	Schemas map[string]any
+	// Reflected identifies Go types already emitted into this fragment. The
+	// same types may be nested in a response registered by another route.
+	Reflected  *Reflector
 	Operations map[string]OperationOverride // Key: "METHOD /canonical/pattern"
 }
 
@@ -114,6 +124,16 @@ func Build(specs []httpx.RouteSpec, extraFragments ...Fragment) Document {
 	// One reflector for the whole document, so a Go type shared by several
 	// routes is one schema (F-14).
 	reflector := NewReflector(schemas)
+	for _, f := range frags {
+		if f.Reflected == nil {
+			continue
+		}
+		for typ, name := range f.Reflected.seen {
+			if _, found := f.Schemas[name]; found {
+				reflector.seen[typ] = name
+			}
+		}
+	}
 
 	// Sort specs deterministically by pattern then method.
 	sortedSpecs := make([]httpx.RouteSpec, len(specs))
@@ -251,34 +271,7 @@ func Build(specs []httpx.RouteSpec, extraFragments ...Fragment) Document {
 			}
 		}
 
-		var successResp map[string]any
-		if spec.StreamSSE {
-			successResp = map[string]any{
-				"description": "事件流（Server-Sent Events）",
-				"content": map[string]any{
-					"text/event-stream": map[string]any{
-						"schema": map[string]any{"type": "string"},
-					},
-				},
-			}
-		} else {
-			respSchema := map[string]any{"type": "object"}
-			if ov.ResponseSchema != "" {
-				respSchema = map[string]any{"$ref": "#/components/schemas/" + ov.ResponseSchema}
-			} else if spec.Response != nil {
-				if reflected := reflector.Schema(spec.Response); len(reflected) > 0 {
-					respSchema = reflected
-				}
-			}
-			successResp = map[string]any{
-				"description": "成功",
-				"content": map[string]any{
-					"application/json": map[string]any{
-						"schema": respSchema,
-					},
-				},
-			}
-		}
+		successResp := successResponse(spec, ov, reflector, successStatus)
 
 		errRef := map[string]any{
 			"application/json": map[string]any{
@@ -294,6 +287,33 @@ func Build(specs []httpx.RouteSpec, extraFragments ...Fragment) Document {
 			"409":         map[string]any{"description": "状态冲突、版本过期、门控未满足或幂等键冲突", "content": errRef},
 			"422":         map[string]any{"description": "业务校验失败", "content": errRef},
 			"500":         map[string]any{"description": "服务端内部错误", "content": errRef},
+		}
+
+		for _, code := range ov.AdditionalSuccess {
+			if code == "204" || strings.HasPrefix(code, "3") {
+				responses[code] = successResponse(spec, ov, reflector, code)
+			} else {
+				responses[code] = successResp
+			}
+		}
+		for code, description := range ov.ErrorStatuses {
+			responses[code] = map[string]any{"description": description, "content": errRef}
+		}
+
+		for code, alt := range ov.AdditionalErrors {
+			choices := []any{map[string]any{"$ref": "#/components/schemas/ErrorEnvelope"}, reflector.Schema(alt)}
+			responses[code] = map[string]any{
+				"description": "平台错误或额外的认证要求",
+				"content":     map[string]any{"application/json": map[string]any{"schema": map[string]any{"anyOf": choices}}},
+			}
+		}
+		if ov.PassThrough {
+			responses["default"] = map[string]any{"description": "上游原始状态与正文，平台拒绝时返回 ErrorEnvelope", "content": successResp["content"]}
+			for code, response := range responses {
+				if strings.HasPrefix(code, "4") || strings.HasPrefix(code, "5") {
+					response.(map[string]any)["content"] = successResp["content"]
+				}
+			}
 		}
 
 		op := map[string]any{

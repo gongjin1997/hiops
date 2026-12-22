@@ -14,6 +14,10 @@ import (
 
 func init() {
 	openapi.RegisterFragment(openapi.Fragment{
+		Operations: map[string]openapi.OperationOverride{
+			"POST /environments/{project}/site/certificates": {SuccessStatus: "201"},
+			"POST /environments/{project}/site/prechecks":    {SuccessStatus: "201"},
+		},
 		Name: "delivery_site",
 		Schemas: map[string]any{
 			"SitePlanView": map[string]any{
@@ -66,7 +70,7 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 		Permission: perm.PermDeliveryParamRead,
 		Scope:      httpx.ScopeEnvironment,
 		EnvParam:   "project",
-		Summary:    "获取现场部署规划、脱敏参数值、自动生成主机参数与证书到期状态",
+		Response:   SitePlanView{}, Summary: "获取现场部署规划、脱敏参数值、自动生成主机参数与证书到期状态",
 	}, s.handleGetSitePlan)
 
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
@@ -88,7 +92,10 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 		Permission: perm.PermDeliveryParamRead,
 		Scope:      httpx.ScopeEnvironment,
 		EnvParam:   "project",
-		Summary:    "查询现场证书与到期提醒列表",
+		Summary:    "查询现场证书与到期提醒列表", Response: struct {
+			Items []SiteCertificate `json:"items"`
+			Total int               `json:"total"`
+		}{},
 	}, s.handleListCertificates)
 
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
@@ -145,12 +152,18 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 		Permission: perm.PermDeliveryProjectRead,
 		Scope:      httpx.ScopeEnvironment,
 		EnvParam:   "project",
-		Summary:    "查询现网台账（各服务实例当前版本、制品摘要、运行中规格与检查状态）",
+		Summary:    "查询现网台账（各服务实例当前版本、制品摘要、运行中规格与检查状态）", Response: struct {
+			Items []LiveInventoryEntry `json:"items"`
+			Total int                  `json:"total"`
+		}{},
 	}, s.handleListInventory)
 
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
-		Method:     http.MethodGet,
-		Pattern:    "/environments/{project}/site/inventory/running-specs",
+		Method:  http.MethodGet,
+		Pattern: "/environments/{project}/site/inventory/running-specs", Response: struct {
+			Items []map[string]any `json:"items"`
+			Total int              `json:"total"`
+		}{},
 		Permission: perm.PermDeliveryProjectRead,
 		Scope:      httpx.ScopeEnvironment,
 		EnvParam:   "project",
@@ -169,8 +182,10 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 	}, s.handleBootstrapInferred)
 
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
-		Method:     http.MethodPost,
-		Pattern:    "/environments/{project}/site/inventory/confirm",
+		Method:  http.MethodPost,
+		Pattern: "/environments/{project}/site/inventory/confirm", Response: struct {
+			Confirmed bool `json:"confirmed"`
+		}{},
 		Permission: perm.PermDeliveryProjectWrite,
 		Scope:      httpx.ScopeEnvironment,
 		EnvParam:   "project",
@@ -180,8 +195,10 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 	}, s.handleConfirmInferred)
 
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
-		Method:     http.MethodPost,
-		Pattern:    "/environments/{project}/site/inventory/acknowledge",
+		Method:  http.MethodPost,
+		Pattern: "/environments/{project}/site/inventory/acknowledge", Response: struct {
+			Acknowledged int `json:"acknowledged"`
+		}{},
 		Permission: perm.PermDeliveryProjectExecute,
 		Scope:      httpx.ScopeEnvironment,
 		EnvParam:   "project",

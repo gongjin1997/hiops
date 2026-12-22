@@ -122,9 +122,17 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: p + "/overview", Permission: perm.PermObserveMetricRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "observe", Summary: "获取环境运维总览与业务运行维度"}, s.ProjectOverview)
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: p + "/metrics/business", Permission: perm.PermObserveMetricRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "observe", OperationID: "getEnvBusinessMetrics", Summary: "获取环境业务运行指标（待推进队列与等待时长、待核对、需人工处理、失败预检与现网版本分布）"}, s.handleEnvBusinessMetrics)
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: "/system/metrics/business", Permission: perm.PermSystemEnvironmentRead, Scope: httpx.ScopePlatform, Tag: "observe", OperationID: "getPlatformBusinessMetrics", Response: BusinessMetricsReport{}, Summary: "获取平台跨环境业务运行指标（各环境待推进队列、待核对、需人工处理、失败预检与版本分布）"}, s.handlePlatformBusinessMetrics)
-	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: p + "/telemetry", Permission: perm.PermObserveMetricRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "observe", Summary: "查询环境接口调用遥测统计"}, s.readTelemetry)
-	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: p + "/incidents", Permission: perm.PermObserveMetricRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "observe", Summary: "查询环境告警事件列表"}, s.readIncidents)
-	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: p + "/incidents/{incident}", Permission: perm.PermObserveMetricRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "observe", Summary: "查询环境告警事件详情"}, s.incidentDetail)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: p + "/telemetry", Response: struct {
+		Hours        int              `json:"hours"`
+		Routes       []map[string]any `json:"routes"`
+		Timeline     []map[string]any `json:"timeline"`
+		NodeTimeline []map[string]any `json:"nodeTimeline"`
+	}{}, Permission: perm.PermObserveMetricRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "observe", Summary: "查询环境接口调用遥测统计"}, s.readTelemetry)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: p + "/incidents", Response: []IncidentSummary{}, Permission: perm.PermObserveMetricRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "observe", Summary: "查询环境告警事件列表"}, s.readIncidents)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: p + "/incidents/{incident}", Response: struct {
+		Incident IncidentSummary  `json:"incident"`
+		History  []map[string]any `json:"history"`
+	}{}, Permission: perm.PermObserveMetricRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "observe", Summary: "查询环境告警事件详情"}, s.incidentDetail)
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
 		Method:     "POST",
 		Pattern:    p + "/incidents/{incident}/actions",
@@ -327,6 +335,20 @@ func (s *Service) RunObservations(ctx context.Context) {
 		case <-t.C:
 		}
 	}
+}
+
+type IncidentSummary struct {
+	ID               string     `json:"id"`
+	Name             string     `json:"name"`
+	Kind             string     `json:"kind"`
+	SourceID         string     `json:"sourceId"`
+	State            string     `json:"state"`
+	FirstSeen        time.Time  `json:"firstSeen"`
+	LastSeen         time.Time  `json:"lastSeen"`
+	SourceResolvedAt *time.Time `json:"sourceResolvedAt" nullable:"true"`
+	Revision         int        `json:"revision"`
+	Handler          *string    `json:"handler" nullable:"true"`
+	ReleaseID        *string    `json:"releaseId" nullable:"true"`
 }
 
 const incidentSelect = `SELECT i.id,i.kind,i.source_id AS "sourceId",i.name,i.state,i.first_seen AS "firstSeen",i.last_seen AS "lastSeen",i.source_resolved_at AS "sourceResolvedAt",i.revision,

@@ -139,12 +139,22 @@ type IAMLDAPLoginRequest struct {
 }
 
 func (s Service) registerSSORoutes(m *http.ServeMux) {
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/system/sso", Permission: perm.PermSystemUserRead, Scope: httpx.ScopePlatform, Summary: "查询平台单点登录提供商配置列表"}, s.handleListSSOProviders)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "PUT", Pattern: "/system/sso/{kind}", Permission: perm.PermSystemUserWrite, Scope: httpx.ScopePlatform, Summary: "保存平台单点登录提供商配置", Request: IAMSSOProviderUpsertRequest{}}, s.handleUpsertSSOProvider)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/sso/providers", Scope: httpx.ScopePublic, Summary: "查询当前已启用的单点登录入口"}, s.handlePublicSSOProviders)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/sso/oidc/start", Scope: httpx.ScopePublic, Summary: "发起 OIDC 单点登录认证跳转"}, s.handleOIDCStart)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/sso/oidc/callback", Scope: httpx.ScopePublic, Summary: "处理 OIDC 单点登录认证回调"}, s.handleOIDCCallback)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: "/sso/ldap/login", Scope: httpx.ScopePublic, Summary: "使用 LDAP 账号登录平台", Request: IAMLDAPLoginRequest{}}, s.handleLDAPLogin)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/system/sso", Response: struct {
+		Items []SSOProviderView `json:"items"`
+	}{}, Permission: perm.PermSystemUserRead, Scope: httpx.ScopePlatform, Summary: "查询平台单点登录提供商配置列表"}, s.handleListSSOProviders)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "PUT", Pattern: "/system/sso/{kind}", Response: SSOProviderView{}, Permission: perm.PermSystemUserWrite, Scope: httpx.ScopePlatform, Summary: "保存平台单点登录提供商配置", Request: IAMSSOProviderUpsertRequest{}}, s.handleUpsertSSOProvider)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/sso/providers", Response: struct {
+		Enabled  bool   `json:"enabled"`
+		Kind     string `json:"kind"`
+		Name     string `json:"name"`
+		LoginUrl string `json:"loginUrl,omitempty"`
+	}{}, Scope: httpx.ScopePublic, Summary: "查询当前已启用的单点登录入口"}, s.handlePublicSSOProviders)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/sso/oidc/start", Response: struct {
+		AuthorizeUrl string `json:"authorizeUrl"`
+		State        string `json:"state"`
+	}{}, Scope: httpx.ScopePublic, Summary: "发起 OIDC 单点登录认证跳转"}, s.handleOIDCStart)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/sso/oidc/callback", Response: httpx.Actor{}, Scope: httpx.ScopePublic, Summary: "处理 OIDC 单点登录认证回调"}, s.handleOIDCCallback)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: "/sso/ldap/login", Response: httpx.Actor{}, Scope: httpx.ScopePublic, Summary: "使用 LDAP 账号登录平台", Request: IAMLDAPLoginRequest{}}, s.handleLDAPLogin)
 }
 
 func (s Service) loadSSOProvider(ctx context.Context, kind string) (*ssoProviderRecord, error) {

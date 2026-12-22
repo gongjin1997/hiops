@@ -107,6 +107,9 @@ func reflectType(t reflect.Type, schemas map[string]any, seen map[reflect.Type]s
 		}
 	case reflect.Map:
 		if t.Key().Kind() == reflect.String {
+			if t.Elem().Kind() == reflect.Interface {
+				return map[string]any{"type": "object", "additionalProperties": true}
+			}
 			valSchema := reflectType(t.Elem(), schemas, seen)
 			if valSchema == nil || len(valSchema) == 0 {
 				return map[string]any{"type": "object", "additionalProperties": true}
@@ -157,9 +160,6 @@ const PresentFieldsKey = "x-hiops-present"
 func collectStructFields(t reflect.Type, props map[string]any, required, present *[]string, schemas map[string]any, seen map[reflect.Type]string) {
 	for i := 0; i < t.NumField(); i++ {
 		f := t.Field(i)
-		if !f.IsExported() {
-			continue
-		}
 		jsonTag := f.Tag.Get("json")
 		if jsonTag == "-" {
 			continue
@@ -174,6 +174,10 @@ func collectStructFields(t reflect.Type, props map[string]any, required, present
 				collectStructFields(ft, props, required, present, schemas, seen)
 				continue
 			}
+		}
+		// encoding/json promotes exported fields of unexported embedded structs.
+		if !f.IsExported() {
+			continue
 		}
 		if jsonName == "" {
 			jsonName = f.Name
@@ -270,6 +274,17 @@ func applyFieldTags(f reflect.StructField, prop map[string]any, jsonName string,
 		if len(vals) > 0 {
 			prop["enum"] = vals
 		}
+	}
+	if f.Tag.Get("readOnly") == "true" {
+		prop["readOnly"] = true
+	}
+	if f.Tag.Get("nullable") == "true" {
+		value := map[string]any{}
+		for k, v := range prop {
+			value[k] = v
+			delete(prop, k)
+		}
+		prop["oneOf"] = []any{value, map[string]any{"type": "null"}}
 	}
 	if strings.TrimSpace(f.Tag.Get("writeOnly")) == "true" {
 		prop["writeOnly"] = true
