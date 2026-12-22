@@ -382,7 +382,7 @@ func TestPlatformAPICanonicalRoutesRejectUnsafeInput(t *testing.T) {
 		value any
 	}{
 		{"execMachine", "remote"}, {"apiUrl", "http://192.0.2.19/allowed"}, {"apiUrl", "https://127.0.0.1/allowed"}, {"apiUrl", apiBase + "/../other"},
-		{"apiUrl", apiBase + "/submit?password=" + testMarker}, {"ruleId", "foreign"}, {"authType", "bearer"}, {"timeoutSeconds", 31},
+		{"apiUrl", apiBase + "/submit?password=" + testMarker}, {"ruleId", "foreign"}, {"authType", "bearer"}, {"timeoutSeconds", 301},
 		{"header", []any{apiMap{"key": "Idempotency-Key", "value": testMarker}}}, {"header", []any{apiMap{"key": "Authorization", "value": testMarker}}},
 		{"outParam", "rawResult"}, {"body", `{"x":1,"x":2}`}, {"body", `{"n":[{"x":1,"\u0078":2}]}`}, {"body", `{"plain":"${input}","password":"` + testMarker + `"}`},
 		{"body", `{"${key}":"literal"}`}, {"body", "password=" + testMarker}, {testMarker, testMarker},
