@@ -1,6 +1,6 @@
 // 执行账号（docs/design/页面设计.md 7.10，P1）：管理环境执行账号，凭据加密保存只写不读。
 import { useLayoutEffect, useRef, useState } from "react";
-import { App, Button, Form, Input, Select, Tag } from "antd";
+import { App, Button, Form, Input, Tag } from "antd";
 import { Plus } from "lucide-react";
 import { msg } from "@/i18n";
 import { useQueryClient } from "@tanstack/react-query";
@@ -11,7 +11,7 @@ import { useListState } from "@/lib/list";
 import { useAction, errorText } from "@/lib/query/action";
 import { labelOf } from "@/lib/status";
 import { createExecutionAccount, deleteExecutionAccount, opsKeys, useExecutionAccount, useExecutionAccountPage, type ExecutionAccount } from "../api";
-import { type Column, CopyText, DataTable, DescriptionList, ErrorState, FormDrawer, NameLink, Mono, Notice, PageLoading, RowActions, StatusDot, Time, TIME_WIDTH, useConfirm } from "@/foundation";
+import { type Column, CopyText, DataTable, DescriptionList, ErrorState, FormDrawer, Hint, NameLink, Mono, Notice, PageLoading, RowActions, StatusDot, Time, TIME_WIDTH, useConfirm } from "@/foundation";
 
 const A = msg.ops.accounts;
 
@@ -98,7 +98,6 @@ function Accounts({ env, scope, canWrite }: { env: string; scope: string; canWri
     if (selected && !data?.items.some(row => row.id === selected)) select("");
   }, [data, selected]);
   const [form] = Form.useForm<AccountFormValues>();
-  const authKind = Form.useWatch("authKind", form) ?? "os_user";
   const [banner, setBanner] = useState("");
   const locked = useRef(false);
   useLayoutEffect(() => {
@@ -273,15 +272,9 @@ function Accounts({ env, scope, canWrite }: { env: string; scope: string; canWri
           <Form.Item name="username" label={A.username} rules={[{ required: true, whitespace: true, message: msg.common.fieldRequired(A.username) }]}>
             <Input />
           </Form.Item>
-          <Form.Item name="authKind" label={A.authKind} rules={[{ required: true }]}>
-            <Select options={Object.entries(A.authKinds).map(([value, label]) => ({ value, label }))} />
-          </Form.Item>
-          {authKind !== "os_user" && (
-            <Form.Item key={authKind} name="secret" label={A.secret} extra={A.secretHelp} preserve={false}>
-              {authKind === "ssh_key" ? <Input.TextArea rows={4} autoComplete="off" spellCheck={false} /> :
-                <Input.Password autoComplete="new-password" visibilityToggle={false} />}
-            </Form.Item>
-          )}
+          {/* A-12：执行时节点代理切换到这个系统用户，口令和 SSH 私钥从来没被用到，新建时不再提供 */}
+          <Form.Item name="authKind" hidden><Input /></Form.Item>
+          <Hint>{A.osUserOnly}</Hint>
           <Form.Item name="description" label={A.description}>
             <Input.TextArea rows={2} />
           </Form.Item>

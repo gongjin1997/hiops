@@ -7,6 +7,7 @@ import { authKeys } from "@/lib/auth";
 import { envKeys } from "@/lib/env";
 import { AccountsPage } from "../pages/AccountsPage";
 import { ConfirmProvider } from "@/foundation";
+import { msg } from "@/i18n";
 
 const env = "main";
 const home = "/console/env/main/ops/accounts";
@@ -134,17 +135,22 @@ it("并发点击只提交一次，错环境响应不关闭或重发", async () =
   expect(field("name").value).toBe("维护账号");
   expect(writes).toHaveLength(1);
 });
-it("提交不把凭据放入查询、变更缓存、拒绝文案或持久化，拒绝后清空输入", async () => {
-  const marker = crypto.randomUUID();
-  const { client } = mount(() => failure(["secret"]));
-  await open(); fireEvent.mouseDown(field("authKind")); fireEvent.click(await screen.findByText("口令凭据"));
-  await waitFor(() => expect(!!field("secret")).toBe(true));
-  fill("secret", marker); save();
+it("A-12：新建只登记系统用户，不再提供口令或私钥，提交为系统用户切换且不带凭据", async () => {
+  let body: Record<string, unknown> = {};
+  mount(() => success());
+  const stubbed = globalThis.fetch;
+  vi.stubGlobal("fetch", async (path: string, init: RequestInit) => {
+    if (init.method === "POST") body = JSON.parse(String(init.body)) as Record<string, unknown>;
+    return stubbed(path, init);
+  });
+  await open();
+  expect(dialog().queryByText("凭据类型")).toBeNull();
+  expect(field("secret")).toBeNull();
+  expect(dialog().getByText(msg.ops.accounts.osUserOnly)).toBeTruthy();
+  save();
   await waitFor(() => expect(writes).toHaveLength(1));
-  await waitFor(() => expect(field("secret")?.value === "").toBe(true));
-  const cached = [client.getQueryCache().getAll().map(q => q.state), client.getMutationCache().getAll().map(m => m.state)];
-  expect([JSON.stringify(cached), JSON.stringify(localStorage), JSON.stringify(sessionStorage), document.body.innerHTML]
-    .some(s => s.includes(marker))).toBe(false);
+  expect(body.authKind).toBe("os_user");
+  expect("secret" in body).toBe(false);
 });
 
 it("在筛选后的第二页新建，清除原检索并回到首页按新编号回读", async () => {
