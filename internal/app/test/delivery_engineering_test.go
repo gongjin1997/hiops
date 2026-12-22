@@ -3025,7 +3025,7 @@ CREATE VIEW depends_on_pause AS SELECT pause_after_services FROM delivery_v2_pro
 		var data string
 		err := db.QueryRowContext(ctx, `SELECT jsonb_build_array(
  (SELECT jsonb_agg(to_jsonb(p)-'pause_after_services' ORDER BY id) FROM delivery_v2_projects p),
- (SELECT jsonb_agg(to_jsonb(i)-'template_version' ORDER BY id) FROM delivery_v2_plan_items i),
+ (SELECT jsonb_agg(to_jsonb(i)-'template_version'-'plan_issue' ORDER BY id) FROM delivery_v2_plan_items i),
  (SELECT jsonb_agg(r ORDER BY id) FROM delivery_k8s_manifest_revisions r),
  (SELECT jsonb_agg(e ORDER BY seq) FROM delivery_v2_events e),
  (SELECT jsonb_agg(v ORDER BY version) FROM store_schema_versions v WHERE version<=173))::text`).Scan(&data)
