@@ -220,6 +220,8 @@ export function StepOrchestrator({ env, steps, params = [], addHostParam, config
   const configActive = activeStep?.type === UPDATE;
   const hostActive = activeStep && hostAction(activeStep.type);
   const singleAttempt = configActive || apiActive || hostActive;
+  // P-12: steps that run on hosts can set batches, concurrency and tolerance.
+  const targetsHosts = !!hostActive || !!descriptor?.targetsHosts;
   const locked = readOnly || fields === undefined || (!!activeStep && protectedStep(activeStep));
   const [jump, setJump] = useState<string>();
   useEffect(() => {
@@ -505,6 +507,48 @@ export function StepOrchestrator({ env, steps, params = [], addHostParam, config
                     ]}
                   />
                 </Field></Col>
+                {targetsHosts && <>
+                  <Col xs={24} lg={12}><Field label={S.batchSize} data-field="policy.batchSize" error={fieldError(activeIssues, "policy.batchSize")}>
+                    <InputNumber controls={false}
+                      disabled={locked}
+                      aria-label={S.batchSize}
+                      min={0}
+                      max={1000}
+                      value={activeStep.policy?.batchSize ?? 0}
+                      onChange={(n) => updatePolicy({ batchSize: Number(n ?? 0) })}
+                    />
+                    <span className={s.muted}>{S.batchSizeHint}</span>
+                  </Field></Col>
+                  <Col xs={24} lg={12}><Field label={S.maxConcurrency} data-field="policy.maxConcurrency" error={fieldError(activeIssues, "policy.maxConcurrency")}>
+                    <InputNumber controls={false}
+                      disabled={locked}
+                      aria-label={S.maxConcurrency}
+                      min={0}
+                      max={1000}
+                      value={activeStep.policy?.maxConcurrency ?? 0}
+                      onChange={(n) => updatePolicy({ maxConcurrency: Number(n ?? 0) })}
+                    />
+                    <span className={s.muted}>{S.maxConcurrencyHint}</span>
+                  </Field></Col>
+                  <Col xs={24} lg={12}><Field label={S.failureTolerance} data-field="policy.failureTolerancePercent" error={fieldError(activeIssues, "policy.failureTolerancePercent")}>
+                    <InputNumber controls={false}
+                      disabled={locked || singleAttempt}
+                      aria-label={S.failureTolerance}
+                      min={0}
+                      max={100}
+                      value={activeStep.policy?.failureTolerancePercent ?? 0}
+                      onChange={(n) => updatePolicy({ failureTolerancePercent: Number(n ?? 0) })}
+                    />
+                    <span className={s.muted}>{S.failureToleranceHint}</span>
+                  </Field></Col>
+                  <Col xs={24} lg={12}>
+                    <Checkbox
+                      disabled={locked}
+                      checked={activeStep.policy?.cancelOthersOnFailure !== false}
+                      onChange={(e) => updatePolicy({ cancelOthersOnFailure: e.target.checked })}
+                    >{S.cancelOthers}</Checkbox>
+                  </Col>
+                </>}
               </Row>
             </div>
           )}
