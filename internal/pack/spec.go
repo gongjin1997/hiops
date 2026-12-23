@@ -170,15 +170,6 @@ func (l *List) UnmarshalYAML(n *yaml.Node) error {
 	return nil
 }
 
-func (l List) has(v string) bool {
-	for _, x := range l {
-		if x == v {
-			return true
-		}
-	}
-	return false
-}
-
 func (o *Option) UnmarshalYAML(n *yaml.Node) error {
 	if n.Kind == yaml.ScalarNode {
 		*o = Option{Value: Text(n.Value), Title: n.Value}

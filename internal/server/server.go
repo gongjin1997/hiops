@@ -70,7 +70,7 @@ func New(c *core.Core, o Options) (*Server, error) {
 }
 
 func (s *Server) routes() {
-	s.mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, "ok\n") })
+	s.mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, "hiops ok\n") })
 	s.public("GET /api/meta", s.meta)
 	s.public("POST /api/login", s.login)
 	s.public("POST /api/logout", s.logout)

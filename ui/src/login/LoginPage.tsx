@@ -11,7 +11,7 @@ import { PasswordForm } from "@/app/PasswordDialog";
 import { LoginStage } from "./stage/LoginStage";
 import s from "./login.module.css";
 
-interface Meta { site: string; version: string; passwordFile?: string }
+interface Meta { site: string; passwordFile?: string }
 
 /** 登录后回到原来的页面，只认本站的地址。 */
 export const backTo = (raw: string | null): string => (raw && /^\/(?![/\\])/.test(raw) && !raw.startsWith("/login") ? raw : "/installs");

@@ -78,7 +78,7 @@ func (j *sshJoin) do(ctx context.Context) (string, error) {
 		return "", err
 	}
 	defer f.Close()
-	tmp, err := run(client, `f=$(mktemp /tmp/hiops.XXXXXX) && cat > "$f" && chmod 700 "$f" && echo "$f"`, f)
+	tmp, err := run(client, pickTemp+`cat >"$tmp" && echo "$tmp"`, f)
 	if err != nil {
 		return "", fmt.Errorf("传节点程序失败：%w", err)
 	}

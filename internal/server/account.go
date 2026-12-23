@@ -14,7 +14,7 @@ import (
 func (s *Server) meta(*call) (any, error) {
 	settings, err := s.core.Settings()
 	_, first := os.Stat(s.core.InitialPasswordFile())
-	out := map[string]any{"site": settings.Site, "version": s.opts.Version}
+	out := map[string]any{"site": settings.Site}
 	if first == nil {
 		out["passwordFile"] = s.core.InitialPasswordFile()
 	}

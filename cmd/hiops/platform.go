@@ -8,6 +8,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"net/http"
@@ -103,9 +104,21 @@ func install(args []string) error {
 		return fmt.Errorf("%w。也可以直接运行：hiops serve --data 目录", err)
 	}
 	for _, path := range []*string{f.data, f.cert, f.key} { // 系统服务不在现在这个目录里启动
-		if *path != "" {
-			*path, _ = filepath.Abs(*path)
+		if *path == "" {
+			continue
 		}
+		if *path, _ = filepath.Abs(*path); strings.ContainsAny(*path, " \t%\"'") {
+			return fmt.Errorf("路径里不能有空格、引号和 %%：%s", *path)
+		}
+	}
+	if exec.Command("systemctl", "is-active", "--quiet", filepath.Base(platformUnit)).Run() != nil { // 平台没在运行，端口就该空着
+		l, err := net.Listen("tcp", *f.listen)
+		if errors.Is(err, syscall.EADDRINUSE) {
+			return fmt.Errorf("%s 已经被别的程序占用，换一个端口：hiops install --listen :9090", *f.listen)
+		} else if err != nil {
+			return fmt.Errorf("--listen 不能写成 %s：%w", *f.listen, err)
+		}
+		l.Close()
 	}
 	if err := os.MkdirAll(platformDir, 0o755); err != nil {
 		return err
@@ -153,7 +166,21 @@ func install(args []string) error {
 	if password, err := os.ReadFile(file); err == nil {
 		fmt.Printf("\n用户名 admin，初始密码 %s（登录后要改掉）\n", strings.TrimSpace(string(password)))
 	}
+	if allow := firewall(port); allow != "" {
+		fmt.Printf("\n这台机器开着防火墙。打不开页面、机器接不进来的话，放行端口：\n  %s\n", allow)
+	}
 	return nil
+}
+
+// firewall 在防火墙开着时给出放行端口的命令。只提醒，不替人改。
+func firewall(port string) string {
+	if exec.Command("systemctl", "is-active", "--quiet", "firewalld").Run() == nil {
+		return "firewall-cmd --permanent --add-port=" + port + "/tcp && firewall-cmd --reload"
+	}
+	if out, _ := exec.Command("ufw", "status").Output(); strings.Contains(string(out), "Status: active") {
+		return "ufw allow " + port + "/tcp"
+	}
+	return ""
 }
 
 func remove(args []string) error {
@@ -191,8 +218,12 @@ func waitHealthy(url string) error {
 	for range 30 {
 		var res *http.Response
 		if res, err = client.Get(url); err == nil {
+			body, _ := io.ReadAll(io.LimitReader(res.Body, 100))
 			res.Body.Close()
-			return nil
+			if strings.HasPrefix(string(body), "hiops ") {
+				return nil
+			}
+			err = fmt.Errorf("%s 上是别的程序", url)
 		}
 		time.Sleep(500 * time.Millisecond)
 	}

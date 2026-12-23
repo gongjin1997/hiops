@@ -47,6 +47,18 @@ func (s *Server) joinScript(w http.ResponseWriter, r *http.Request) {
 	io.WriteString(w, strings.NewReplacer("@SERVER@", quote(scheme+"://"+r.Host), "@TOKEN@", quote(token), "@PIN@", s.opts.Pin).Replace(joinShell))
 }
 
+// pickTemp 找个能放临时程序的地方，路径在 $tmp 里：有的机器 /tmp 不让执行程序。
+const pickTemp = `
+  tmp=
+  for dir in "${TMPDIR:-/tmp}" /var/tmp /opt "$HOME"; do
+    tmp=$(mktemp "$dir/hiops.XXXXXX" 2>/dev/null) || continue
+    printf '#!/bin/sh\n' >"$tmp" && chmod 700 "$tmp" && "$tmp" 2>/dev/null && break
+    rm -f "$tmp"
+    tmp=
+  done
+  [ -n "$tmp" ] || { echo "/tmp、/var/tmp、/opt 和主目录都不能放临时程序" >&2; exit 1; }
+`
+
 // 整段放在函数里，最后一行才调用：下载到一半断了也不会执行半截脚本。
 const joinShell = `#!/bin/sh
 # 把这台机器接入运维平台。节点程序装在 /opt/hiops-agent，只往平台连，不开端口。
@@ -62,7 +74,7 @@ join() {
     *) echo "不支持这种机器：$(uname -s) $(uname -m)" >&2; exit 1 ;;
   esac
   umask 077
-  tmp=$(mktemp "${TMPDIR:-/tmp}/hiops.XXXXXX")
+` + pickTemp + `
   trap 'rm -f "$tmp"' EXIT
   echo "下载节点程序……"
   if command -v curl >/dev/null 2>&1; then
@@ -71,7 +83,6 @@ join() {
   else
     wget --no-check-certificate -qO "$tmp" "$server/agent/bin/$arch" || { echo "下载失败：$server/agent/bin/$arch" >&2; exit 1; }
   fi
-  chmod 700 "$tmp"
   printf '%s\n' "$token" | "$tmp" agent join --server "$server" --pin "$pin" --token - "$@"
 }
 

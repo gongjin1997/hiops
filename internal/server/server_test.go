@@ -17,6 +17,7 @@ import (
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -613,6 +614,16 @@ func TestJoinOverSSH(t *testing.T) {
 	s.refused("POST", "/api/hosts/ssh", in, 400, "连不上 127.0.0.1:1")
 	in["server"] = "10.0.0.1"
 	s.refused("POST", "/api/hosts/ssh", in, 400, "http://IP:端口")
+}
+
+// 临时目录用不了时换下一个，机器上 /tmp 不让执行程序也接得进来。
+func TestPickTemp(t *testing.T) {
+	cmd := exec.Command("sh", "-c", "set -eu\n"+pickTemp+`echo "$tmp"; rm -f "$tmp"`)
+	cmd.Env = append(os.Environ(), "TMPDIR=/没有这个目录")
+	out, err := cmd.CombinedOutput()
+	if err != nil || !strings.HasPrefix(string(out), "/var/tmp/hiops.") {
+		t.Fatalf("%v %s", err, out)
+	}
 }
 
 // sshServer 是只会执行命令的最小 SSH 服务。

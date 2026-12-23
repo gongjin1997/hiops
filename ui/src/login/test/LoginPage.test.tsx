@@ -16,7 +16,7 @@ function open(at = "/login") {
     const [status, value] = answers[url](body);
     return new Response(JSON.stringify(value), { status });
   });
-  answers["/api/meta"] = () => [200, { site: "某客户", version: "1.0.0", passwordFile: "/opt/hiops/data/initial-password" }];
+  answers["/api/meta"] = () => [200, { site: "某客户", passwordFile: "/opt/hiops/data/initial-password" }];
   const router = createMemoryRouter([{ path: "/login", element: <LoginPage /> }, { path: "*", element: <p>进来了</p> }], { initialEntries: [at] });
   render(<ConfigProvider button={{ autoInsertSpace: false }}><App><QueryClientProvider client={new QueryClient()}><RouterProvider router={router} /></QueryClientProvider></App></ConfigProvider>);
   return router;
