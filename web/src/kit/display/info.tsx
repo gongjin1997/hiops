@@ -1,0 +1,273 @@
+import { ChevronRight } from 'lucide-react'
+import * as React from 'react'
+import { msg } from '@/i18n'
+import { usePhone } from '@/lib/compat/useMedia'
+import { EMPTY, formatNumber } from '@/lib/format'
+import { Link } from '@/lib/router'
+import type { Tone } from '@/lib/status'
+import { cn } from '@/lib/utils'
+import { SectionTitle } from '../layout/panel'
+import { StatusDot } from './status'
+import { Hint } from './text'
+
+/* 对象的信息怎么排：名称和值、概要、统计数字、进度。空值一律写“—”。 */
+
+const val = (v: React.ReactNode) => (v === null || v === undefined || v === '' ? EMPTY : v)
+
+export interface DescItem {
+  label: React.ReactNode
+  value: React.ReactNode
+  /** 跟在值后面的辅助说明，如“仅含本次返回的节点” */
+  hint?: React.ReactNode
+  /** 占几列：all 占满一行 */
+  span?: 1 | 2 | 'all'
+  key?: string
+}
+
+export interface DescriptionListProps {
+  items: (DescItem | false | null | undefined)[]
+  /** 固定列数；不写则按宽度 1 到 4 列。手机上一律一列、名称在左 */
+  columns?: number
+  /** vertical：名称在值上方（默认）；horizontal：名称在左（侧栏的概要） */
+  layout?: 'vertical' | 'horizontal'
+  title?: React.ReactNode
+  extra?: React.ReactNode
+}
+
+const COLUMNS: Record<number, string> = {
+  1: 'grid-cols-1',
+  2: 'grid-cols-2',
+  3: 'grid-cols-3',
+  4: 'grid-cols-4',
+}
+
+export function DescriptionList({ items, columns, layout = 'vertical', title, extra }: DescriptionListProps) {
+  const phone = usePhone()
+  const list = items.filter(Boolean) as DescItem[]
+  const beside = phone || layout === 'horizontal'
+  const grid = phone
+    ? 'grid-cols-1'
+    : columns
+      ? (COLUMNS[columns] ?? 'grid-cols-4')
+      : layout === 'horizontal'
+        ? 'grid-cols-1'
+        : 'grid-cols-2 lg:grid-cols-3 xl:grid-cols-4'
+  return (
+    <div className="flex min-w-0 flex-col gap-3">
+      {(title || extra) && <SectionTitle extra={extra}>{title}</SectionTitle>}
+      <dl className={cn('grid gap-x-6', beside ? 'gap-y-2.5' : 'gap-y-4', grid)}>
+        {list.map((it, i) => (
+          <div
+            key={it.key ?? i}
+            className={cn(
+              'min-w-0 text-sm',
+              beside && 'flex items-baseline gap-3',
+              !phone && it.span === 'all' && 'col-span-full',
+              !phone && it.span === 2 && columns !== 1 && layout !== 'horizontal' && 'col-span-2',
+            )}
+          >
+            <dt className={cn('text-13 text-muted-foreground', beside ? 'w-[88px] shrink-0' : 'mb-1')}>{it.label}</dt>
+            <dd className="min-w-0 flex-1 break-words">
+              {it.hint ? (
+                <span className="flex flex-wrap items-baseline gap-x-2">
+                  <span className="min-w-0">{val(it.value)}</span>
+                  <Hint>{it.hint}</Hint>
+                </span>
+              ) : (
+                val(it.value)
+              )}
+            </dd>
+          </div>
+        ))}
+      </dl>
+    </div>
+  )
+}
+
+/** 详情页侧栏顶部的对象摘要：名称、一行状态和类型、几项关键属性。 */
+export function ObjectSummary({ name, meta, facts }: { name: React.ReactNode; meta?: React.ReactNode; facts?: { label: React.ReactNode; value: React.ReactNode }[] }) {
+  return (
+    <div className="flex shrink-0 flex-col gap-2 border-b p-4">
+      <h2 className="break-words text-lg font-semibold leading-snug">{name}</h2>
+      {meta && <div className="flex flex-wrap items-center gap-2 text-sm">{meta}</div>}
+      {facts && facts.length > 0 && (
+        <div className="mt-1">
+          <DescriptionList layout="horizontal" items={facts} />
+        </div>
+      )}
+    </div>
+  )
+}
+
+/** 补充行里变坏和变好的数字。 */
+export function Trend({ bad, children }: { bad?: boolean; children: React.ReactNode }) {
+  return <span className={bad ? 'text-destructive' : 'text-success'}>{children}</span>
+}
+
+/** 整块是链接时空格也能打开。 */
+function spaceOpens(e: React.KeyboardEvent<HTMLAnchorElement>) {
+  if (e.key !== ' ' || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return
+  e.preventDefault()
+  if (!e.repeat) e.currentTarget.click()
+}
+
+/** 被省略时悬停看全文（内容可能带颜色，拿不到现成的字符串）。 */
+function fullOnHover(e: { currentTarget: HTMLElement }) {
+  const el = e.currentTarget
+  el.title = el.scrollWidth > el.clientWidth ? (el.textContent ?? '') : ''
+}
+
+/** 一项统计：数字、单位、一行补充。to 跳到带筛选条件的列表；onClick 加 pressed 是本页的筛选开关。 */
+export function StatTile({
+  label,
+  value,
+  unit,
+  sub,
+  to,
+  spark,
+  onClick,
+  pressed,
+}: {
+  label: React.ReactNode
+  value: React.ReactNode
+  unit?: React.ReactNode
+  sub?: React.ReactNode
+  to?: string
+  spark?: React.ReactNode
+  onClick?: () => void
+  pressed?: boolean
+}) {
+  const bare = value === msg.common.empty
+  const content = (
+    <>
+      <span className="flex items-center gap-1 text-13 text-muted-foreground">
+        <span className="min-w-0 truncate">{label}</span>
+        {to && (
+          <ChevronRight aria-hidden className="size-3.5 shrink-0 transition-transform duration-150 group-hover/stat:translate-x-0.5 group-hover/stat:text-foreground" />
+        )}
+      </span>
+      <span className="mt-1 flex items-baseline gap-1">
+        <span className="text-num-sm font-semibold tabular-nums">{typeof value === 'number' ? formatNumber(value) : value}</span>
+        {unit && !bare && <span className="text-13 text-muted-foreground">{unit}</span>}
+      </span>
+      {sub && (
+        <span className="mt-0.5 block truncate text-13 text-muted-foreground" onMouseEnter={fullOnHover}>
+          {sub}
+        </span>
+      )}
+      {spark}
+    </>
+  )
+  const cell = 'group/stat block min-w-0 px-5 py-4 text-left'
+  const live =
+    'outline-none transition-colors hover:bg-accent/60 focus-visible:bg-accent/60 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/50'
+  if (to)
+    return (
+      <Link to={to} className={cn(cell, live)} data-stat="" onKeyDown={spaceOpens}>
+        {content}
+      </Link>
+    )
+  if (onClick)
+    return (
+      <button type="button" data-stat="" aria-pressed={!!pressed} className={cn(cell, live, pressed && 'bg-accent')} onClick={onClick}>
+        {content}
+      </button>
+    )
+  return (
+    <div className={cell} data-stat="">
+      {content}
+    </div>
+  )
+}
+
+/**
+ * 一行统计：几项排在同一个框里，中间用竖线分开，不做成一排独立的卡片。
+ * bare：已经在卡片里时用，不再画外框。
+ */
+export function StatRow({ bare = false, children }: { bare?: boolean; children: React.ReactNode }) {
+  const n = React.Children.toArray(children).filter(Boolean).length
+  return (
+    <div
+      className={cn(
+        // 用 1px 的间隙露出底色当分隔线：换行以后横线竖线都还在
+        'grid shrink-0 gap-px overflow-hidden bg-border [&>*]:bg-card',
+        bare ? 'rounded-lg' : 'rounded-xl border shadow-card',
+        n <= 3 ? 'grid-cols-1 sm:grid-cols-3' : n === 5 ? 'grid-cols-2 lg:grid-cols-5' : 'grid-cols-2 lg:grid-cols-4',
+      )}
+    >
+      {children}
+    </div>
+  )
+}
+
+/**
+ * 阶段条：段数等于阶段数。做完的是主色，停在哪段失败就是红色，全部成功时是绿色。
+ * 条后面写当前阶段的名称，没有名称时写“2/4”。总宽固定，同一列各行的文字从同一处开始。
+ */
+export function StageBar({ total, done, failed, allOk, stage }: { total: number; done: number; failed?: boolean; allOk?: boolean; stage?: string }) {
+  const steps = Math.max(1, total)
+  const current = Math.min(total, failed ? done + 1 : Math.max(1, done + (allOk ? 0 : 1)))
+  return (
+    <span className="inline-flex items-center gap-2 whitespace-nowrap" role="img" aria-label={msg.common.stageOf(current, total, stage)}>
+      <span className="flex w-16 shrink-0 gap-0.5" aria-hidden>
+        {Array.from({ length: steps }, (_, i) => (
+          <span
+            key={i}
+            className={cn(
+              'h-1 flex-1 rounded-full',
+              allOk
+                ? 'bg-[hsl(var(--success-dot))]'
+                : i < done
+                  ? 'bg-foreground/70'
+                  : i === done && failed
+                    ? 'bg-destructive'
+                    : 'bg-foreground/10',
+            )}
+          />
+        ))}
+      </span>
+      <span className={stage ? undefined : 'tabular-nums text-muted-foreground'}>{stage ?? `${current}/${total}`}</span>
+    </span>
+  )
+}
+
+export interface SegmentPart {
+  tone: Tone
+  label: string
+  count: number
+}
+
+const seg: Record<Tone, string> = {
+  success: 'bg-[hsl(var(--success-dot))]',
+  processing: 'bg-[hsl(var(--info-dot))]',
+  warning: 'bg-[hsl(var(--warning-dot))]',
+  error: 'bg-destructive',
+  neutral: '',
+}
+
+/** 一批服务或主机的执行情况：按数量分段，等待的留底色，下面是图例。 */
+export function SegmentBar({ parts, total, legend = true }: { parts: SegmentPart[]; total?: number; legend?: boolean }) {
+  const sum = total ?? parts.reduce((a, p) => a + p.count, 0)
+  const summary = parts.map((p) => `${p.label} ${p.count}`).join(msg.common.listSep)
+  return (
+    <div className="min-w-0">
+      <div role="img" aria-label={summary} className="flex h-1.5 gap-0.5 overflow-hidden rounded-full bg-foreground/10">
+        {parts
+          .filter((p) => p.tone !== 'neutral' && p.count > 0)
+          .map((p) => (
+            <span key={p.label} className={cn('h-full', seg[p.tone])} style={{ width: `${sum ? (p.count / sum) * 100 : 0}%` }} />
+          ))}
+      </div>
+      {legend && (
+        <div className="mt-2 flex flex-wrap gap-x-5 gap-y-1.5 text-13">
+          {parts.map((p) => (
+            <StatusDot key={p.label} tone={p.tone}>
+              {p.label}
+              <b className="ml-1 font-semibold tabular-nums">{p.count}</b>
+            </StatusDot>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}

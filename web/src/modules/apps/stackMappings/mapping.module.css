@@ -1,0 +1,5 @@
+.line { display: grid; grid-template-columns: minmax(0, 1fr) 8rem minmax(0, 1.5fr) auto; gap: 0.5rem; align-items: end; }
+.line > * { min-width: 0; }
+@media (max-width: 40rem) {
+  .line { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+}

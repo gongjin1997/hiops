@@ -1,0 +1,33 @@
+/* 日志（DESIGN.md 5.16）：fill-1 底，13/20 等宽，行号辅助色；不用深色主题 */
+.box { position: relative; min-width: 0; display: flex; flex-direction: column; min-height: 0; flex: 1 1 0; background: hsl(var(--muted)); }
+/* 嵌在详情页分节里（bordered）：高度跟内容走，最高 min(60vh, 560px)，超出在框里滚动。
+   不沿用填满模式的 flex 1 1 0，否则在普通纵向堆叠里会塌成一条边框线。 */
+.bordered { border: 1px solid hsl(var(--border)); border-radius: calc(var(--radius) - 2px); overflow: hidden; flex: none; max-height: min(60vh, 560px); }
+.bordered .scroll { flex: 1 1 auto; }
+.full { position: fixed; inset: 16px; z-index: 40; border-radius: var(--radius); box-shadow: theme(boxShadow.sheet); max-height: none; }
+.bar { display: flex; align-items: center; gap: 0.5rem 0.75rem; flex-wrap: wrap; min-height: 48px; padding: 0.25rem 0.75rem 0.25rem 1rem; flex: none;
+  border-bottom: 1px solid hsl(var(--border)); background: hsl(var(--card)); }
+.bar .search { flex: 0 1 200px; min-width: 96px; }
+/* 铺满一栏的日志：工具条左右与上面的内容对齐 24 */
+.box:not(.bordered):not(.full) > .bar { padding-inline: 1.5rem 1.25rem; }
+.scroll { flex: 1 1 0; min-height: 0; overflow: auto; overflow-anchor: none; padding-bottom: 0.5rem; font-family: theme(fontFamily.mono); font-size: 0.75rem;
+  line-height: 1rem; }
+.ln { display: flex; min-height: 1rem; }
+.c { flex: 1; min-width: 0; white-space: pre; padding-right: 1rem; }
+.wrapOn .c { white-space: pre-wrap; overflow-wrap: anywhere; }
+.err { box-shadow: inset 2px 0 0 hsl(var(--destructive)); background: hsl(var(--destructive-soft) / 0.55); }
+.err .c { color: hsl(var(--destructive)); }
+.warn { box-shadow: inset 2px 0 0 hsl(var(--warning)); }
+.warn .c { color: hsl(var(--warning)); }
+.sys .c { color: hsl(var(--muted-foreground)); }
+.hit { background: hsl(var(--warning-soft)); }
+/* 命中的文字一律用正文色：程序自己的颜色叠在查找底色上不一定看得清 */
+.hit mark { background: hsl(var(--warning-soft)); color: hsl(var(--foreground)); border-radius: 2px; }
+.cur mark { outline: 1px solid hsl(var(--warning)); }
+.end { padding: 0.5rem 1rem 0 52px; color: hsl(var(--muted-foreground)); font-family: theme(fontFamily.sans); font-size: 0.8125rem; line-height: 1.25rem; }
+.empty { padding: 1.5rem; color: hsl(var(--muted-foreground)); font-family: theme(fontFamily.sans); }
+
+/* 整页滚动（手机或矮屏，3.6）：填满模式没有可填的高度，改成固定高度，在框里滚动 */
+@media (max-height: 599px), (max-width: 767px) {
+  .box:not(.bordered):not(.full) { flex: none; height: min(70vh, 560px); }
+}

@@ -1,0 +1,196 @@
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+
+import { TestShell } from "@/testing/shell";
+import { createMemoryRouter, RouterProvider } from "@/lib/router";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { authKeys } from "@/lib/auth";
+import { envKeys } from "@/lib/env";
+import { Component } from "../../routes";
+import { ConfirmProvider } from "@/kit";
+
+// 运行组改、删、有版本（页面设计 7.4，开发清单 P6-08）：编辑覆盖当前版本、另存新版本、删除、按历史版本启动、详情里的版本表。
+const access = ["deploy.template:read", "deploy.template:write", "deploy.stack:read", "deploy.stack:execute"];
+const step = (key: string, name: string) => ({ key, type: "startStep", name, config: { kept: 0 } });
+type Template = { id: string; version: string; revision: string; name: string; readOnly: boolean; steps: unknown[]; parameters: unknown[] };
+const first: Template = { id: "a", version: "v1", revision: "ra", name: "甲模板", readOnly: false, steps: [step("one", "甲启动")],
+  parameters: [{ key: "mode", label: "模式", type: "string", defaultValue: "blue" }] };
+const second: Template = { id: "b", version: "v2", revision: "rb", name: "乙模板", readOnly: false, steps: [step("two", "乙启动")],
+  parameters: [{ key: "token", label: "令牌", type: "string", required: true, sensitive: true }] };
+const members = [
+  { key: "one", templateId: "a", templateVersion: "v1" },
+  { key: "two", templateId: "b", templateVersion: "v2", dependsOn: ["one"] },
+];
+const group = { id: "g", name: "组合发布", description: "两个成员", version: "v2", revision: "r2", members };
+const older = { ...group, description: "只有甲", version: "v1", members: [members[0]] };
+const history = { runGroupId: "g", currentVersion: "v2", revision: "r2", items: [
+  { version: "v2", description: "两个成员", memberCount: 2, deployCount: 1, updatedBy: "tester", updatedAt: "2026-12-01T00:00:00Z", current: true },
+  { version: "v1", description: "只有甲", memberCount: 1, deployCount: 3, updatedBy: "tester", updatedAt: "2026-11-01T00:00:00Z", current: false },
+] };
+const versionsOf = (t: Template) => ({ templateId: t.id, currentVersion: t.version, revision: t.revision, items: [{
+  version: t.version, revision: t.revision, description: "", stepCount: 1, deployCount: 0, runGroups: [],
+  updatedBy: "tester", updatedAt: "2026-11-01T00:00:00Z", current: true, readOnly: false,
+}] });
+type Request = { method: string; path: string; search: string; body: Record<string, unknown> };
+const calls: Request[] = [];
+const writes = () => calls.filter(r => r.method !== "GET");
+const json = (body: unknown, status = 200) => Response.json(body, { status });
+
+function mount(reply?: (r: Request) => Response | undefined, permissions = access) {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+  qc.setQueryData(authKeys.me, { user: { id: "tester", subjectType: "user" } });
+  qc.setQueryData(envKeys.list, [{ id: "e", appId: "svc", name: "测试区", class: "staging" }]);
+  qc.setQueryData(authKeys.navigation("e"), { environmentId: "e", permissions });
+  vi.stubGlobal("fetch", async (input: string, init: RequestInit) => {
+    const url = new URL(input, "http://localhost");
+    const path = url.pathname.replace("/api/v1/environments/e/deploy", "");
+    const request = { method: init.method ?? "GET", path, search: url.search, body: JSON.parse(String(init.body ?? "{}")) };
+    calls.push(request);
+    const handled = reply?.(request);
+    if (handled) return handled;
+    if (request.method !== "GET") return json({ error: { message: "未预期的写入" } }, 500);
+    if (path === "/run-groups") return json({ items: [group] });
+    if (path === "/run-groups/g/versions") return json(history);
+    if (path === "/run-groups/g" && url.searchParams.get("version") === "v1") return json(older);
+    if (path === "/templates") return json({ items: [first, second] });
+    for (const t of [first, second]) {
+      if (path === `/templates/${t.id}/versions`) return json(versionsOf(t));
+      if (path === `/templates/${t.id}/versions/${t.version}`) return json(t);
+    }
+    return json({ items: [] });
+  });
+  const router = createMemoryRouter([{ path: "/console/env/:env/apps/*", element: <Component /> }],
+    { initialEntries: ["/console/env/e/apps/run-groups"] });
+  render(<TestShell>
+    <QueryClientProvider client={qc}><ConfirmProvider><RouterProvider router={router} /></ConfirmProvider></QueryClientProvider>
+  </TestShell>);
+}
+
+const groupRow = async () => within((await screen.findByText("组合发布")).closest("tr")!);
+const dialogOf = async (text: string | RegExp) => within((await screen.findByText(text)).closest<HTMLElement>('[role="dialog"]')!);
+// 打开编辑：成员只存了版本号，等成员字段读到模板名（同时记下修订）后才能保存
+async function openEdit() {
+  fireEvent.click((await groupRow()).getByRole("button", { name: "编辑" }));
+  const d = await dialogOf("编辑运行组 · 组合发布 · v2");
+  await waitFor(() => expect(d.getAllByText("甲模板").length).toBeGreaterThan(0));
+  await waitFor(() => expect(d.getAllByText("乙模板").length).toBeGreaterThan(0));
+  return d;
+}
+const saved = (rest: Record<string, unknown>) => ({ name: "组合发布", description: "两个成员", expectedRevision: "r2", ...rest,
+  members: [{ key: "one", templateId: "a", templateVersion: "v1", dependsOn: [] }, { key: "two", templateId: "b", templateVersion: "v2", dependsOn: ["one"] }] });
+
+beforeEach(() => { calls.length = 0; });
+afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+
+it("列表显示当前版本；行操作是启动执行、编辑，删除收在更多里", async () => {
+  mount();
+  const row = await groupRow();
+  expect(row.getByText("v2")).toBeTruthy();
+  expect(row.getByRole("button", { name: "启动执行" })).toBeTruthy();
+  expect(row.getByRole("button", { name: "编辑" })).toBeTruthy();
+  expect(row.queryByRole("button", { name: "删除" })).toBeNull();
+  fireEvent.click(row.getByRole("button", { name: /更多/ }));
+  expect((await screen.findAllByRole("menuitem")).map(item => item.textContent)).toEqual(["删除"]);
+});
+
+it("编辑带出当前版本，保存前确认覆盖，提交带打开时读到的修订", async () => {
+  mount(r => r.method === "PUT" ? json({ ...group, name: "组合发布 2", revision: "r3" }) : undefined);
+  const d = await openEdit();
+  expect(d.queryByText("模板版本或修订已变化，请重新选择。")).toBeNull();
+  fireEvent.change(d.getByDisplayValue("组合发布"), { target: { value: "组合发布 2" } });
+  fireEvent.click(d.getByRole("button", { name: "保存" }));
+  const ask = await dialogOf("保存运行组“组合发布”的 v2");
+  expect(ask.getByText(/其他版本不变/)).toBeTruthy();
+  fireEvent.click(ask.getByRole("button", { name: "确认保存" }));
+  expect(await screen.findByText("运行组已保存")).toBeTruthy();
+  expect(writes()).toEqual([{ method: "PUT", path: "/run-groups/g", search: "", body: saved({ name: "组合发布 2" }) }]);
+});
+
+it("修订已变时保存被拒，草稿留在抽屉里", async () => {
+  mount(r => r.method === "PUT" ? json({ error: { message: "模板或运行组已更改，请刷新后重试" } }, 409) : undefined);
+  const d = await openEdit();
+  fireEvent.change(d.getByDisplayValue("两个成员"), { target: { value: "改过的说明" } });
+  fireEvent.click(d.getByRole("button", { name: "保存" }));
+  fireEvent.click((await dialogOf("保存运行组“组合发布”的 v2")).getByRole("button", { name: "确认保存" }));
+  expect(await d.findByText("模板或运行组已更改，请刷新后重试")).toBeTruthy();
+  expect(d.getByDisplayValue("改过的说明")).toBeTruthy();
+  expect(writes()).toHaveLength(1);
+});
+
+it("另存为新版本：已有的版本号在对话框里拦下，新版本号带说明和修订提交", async () => {
+  mount(r => r.method === "POST" && r.path === "/run-groups/g/versions" ? json({ ...group, version: "v3", revision: "r4" }, 201) : undefined);
+  const d = await openEdit();
+  fireEvent.click(d.getByRole("button", { name: "另存为新版本" }));
+  const modal = await dialogOf("新版本保存后切为当前版本，原版本保留，启动执行时仍可以选它。");
+  fireEvent.change(modal.getByLabelText("新版本号"), { target: { value: "v1" } });
+  fireEvent.click(modal.getByRole("button", { name: "保存并切换" }));
+  expect(await modal.findByText("版本号已存在，请换一个版本号。")).toBeTruthy();
+  expect(writes()).toHaveLength(0);
+  fireEvent.change(modal.getByLabelText("新版本号"), { target: { value: "v3" } });
+  fireEvent.change(modal.getByDisplayValue("两个成员"), { target: { value: "加了乙" } });
+  fireEvent.click(modal.getByRole("button", { name: "保存并切换" }));
+  expect(await screen.findByText("已另存为新版本，并切换为当前版本")).toBeTruthy();
+  expect(writes()).toHaveLength(1);
+  expect(writes()[0]).toMatchObject({ method: "POST", path: "/run-groups/g/versions", body: saved({ version: "v3", description: "加了乙" }) });
+});
+
+it("删除先写明后果，带列表读到的修订；失败原因留在确认框，成功后提示", async () => {
+  let refuse = true;
+  mount(r => r.method === "DELETE"
+    ? refuse ? json({ error: { message: "模板或运行组已更改，请刷新后重试" } }, 409) : json({ deleted: true })
+    : undefined);
+  fireEvent.click((await groupRow()).getByRole("button", { name: /更多/ }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "删除" }));
+  const ask = await dialogOf("删除运行组“组合发布”");
+  expect(ask.getByText(/已创建的堆栈和执行记录不受影响，运行组记录保留/)).toBeTruthy();
+  fireEvent.click(ask.getByRole("button", { name: "删除" }));
+  expect(await ask.findByText("模板或运行组已更改，请刷新后重试")).toBeTruthy();
+  refuse = false;
+  fireEvent.click(ask.getByRole("button", { name: "删除" }));
+  expect(await screen.findByText("运行组已删除")).toBeTruthy();
+  expect(writes().map(w => [w.method, w.path, w.search])).toEqual([
+    ["DELETE", "/run-groups/g", "?revision=r2"], ["DELETE", "/run-groups/g", "?revision=r2"],
+  ]);
+});
+
+it("启动执行可选历史版本：按那个版本的成员填参数，请求带上版本号", async () => {
+  mount(r => r.method === "POST" ? json({ id: "st1" }, 202) : undefined);
+  fireEvent.click((await groupRow()).getByRole("button", { name: "启动执行" }));
+  const d = await dialogOf("启动运行组“组合发布”");
+  await d.findByText("运行参数");
+  expect(d.getByRole("group", { name: "token" })).toBeTruthy();
+  fireEvent.mouseDown(d.getByRole("combobox", { name: "运行组版本" }));
+  fireEvent.click(await screen.findByText("v1", { selector: "[role='option'] *" }));
+  expect(await d.findByRole("group", { name: "mode" })).toBeTruthy();
+  expect(d.queryByRole("group", { name: "token" })).toBeNull();
+  fireEvent.click(d.getByRole("button", { name: "启动执行" }));
+  await waitFor(() => expect(writes()).toHaveLength(1));
+  expect(writes()[0]).toMatchObject({ method: "POST", path: "/run-groups/g/execute", body: { version: "v1" } });
+  expect(calls.some(c => c.path === "/run-groups/g" && c.search === "?version=v1")).toBe(true);
+});
+
+it("详情抽屉列出版本和部署次数，点查看切到历史版本，只读", async () => {
+  mount();
+  fireEvent.click(await screen.findByRole("button", { name: "组合发布" }));
+  const d = within(await screen.findByRole("dialog"));
+  const v1 = within((await d.findByText("只有甲")).closest("tr")!);
+  expect(within(d.getByText("两个成员").closest("tr")!).getByText("当前")).toBeTruthy();
+  expect(v1.getByText("3")).toBeTruthy();
+  fireEvent.click(v1.getByRole("button", { name: "查看" }));
+  expect(await d.findByText("正在看历史版本 v1，只读；启动执行时可以选它。")).toBeTruthy();
+  expect(calls.some(c => c.path === "/run-groups/g" && c.search === "?version=v1")).toBe(true);
+  expect(writes()).toHaveLength(0);
+});
+
+it("只读权限隐藏空操作列；可写可执行时操作列留足宽度防更多按钮裁切", async () => {
+  mount();
+  await groupRow();
+  const cols = Array.from(document.querySelectorAll("colgroup col"));
+  const opsWidth = parseInt(cols[cols.length - 1]?.getAttribute("style")?.match(/width:\s*(\d+)px/)?.[1] ?? "0", 10);
+  expect(opsWidth).toBe(204);
+
+  cleanup();
+  mount(undefined, ["deploy.template:read"]);
+  await groupRow();
+  expect(screen.queryByRole("columnheader", { name: "操作" })).toBeNull();
+});

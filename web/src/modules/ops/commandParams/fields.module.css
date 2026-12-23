@@ -1,0 +1,6 @@
+.expression {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  color: hsl(var(--muted-foreground));
+  font: 0.8125rem theme(fontFamily.mono);
+}

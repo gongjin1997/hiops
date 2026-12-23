@@ -1,0 +1,58 @@
+// /console/components 组件总览：只给平台管理员；标志四档尺寸；每个输入都有名称；弹层能打开、关上以后焦点回来。
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { TestShell } from "@/testing/shell";
+import { createMemoryRouter, RouterProvider } from "@/lib/router";
+import { msg } from "@/i18n";
+import { authKeys } from "@/lib/auth";
+import { Component as Showcase } from "../showcase/routes";
+
+vi.mock("@/domain/Chart/TimeSeriesImpl", () => ({ default: ({ ariaLabel }: { ariaLabel: string }) => <div role="img" aria-label={ariaLabel} /> }));
+
+const T = msg.showcase;
+
+function mount(isAdmin = true) {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  qc.setQueryData(authKeys.me, { user: { id: "u1", name: "成员", isAdmin, subjectType: "user" } });
+  const router = createMemoryRouter([{ path: "/console/components", element: <Showcase /> }], { initialEntries: ["/console/components"] });
+  return render(<QueryClientProvider client={qc}><TestShell><RouterProvider router={router} /></TestShell></QueryClientProvider>);
+}
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllEnvs();
+});
+
+describe("组件总览", () => {
+  it("构建产物里非管理员看到无权访问，管理员照常看到", () => {
+    vi.stubEnv("DEV", false);
+    mount(false);
+    expect(screen.getByText(msg.shell.states.forbiddenBlockTitle)).toBeTruthy();
+    expect(screen.queryByText(T.intro)).toBeNull();
+    cleanup();
+    mount(true);
+    expect(screen.getByText(T.intro)).toBeTruthy();
+  });
+
+  it("标志有四档尺寸，每个输入都有名称，没有空链接", () => {
+    const { container } = mount();
+    expect([16, 24, 32, 48].map((n) => screen.getByRole("img", { name: `${T.logoTitle} ${n}` }).getAttribute("width"))).toEqual(["16", "24", "32", "48"]);
+    const nameless = [...container.querySelectorAll<HTMLElement>('input:not([type="hidden"]), textarea')].filter((el) =>
+      !el.getAttribute("aria-label") && !el.getAttribute("aria-labelledby") && !el.closest("label") && !(el.id && container.querySelector(`label[for="${CSS.escape(el.id)}"]`)));
+    expect(nameless.map((el) => el.outerHTML)).toEqual([]);
+    expect(container.querySelectorAll('a[href="#"]')).toHaveLength(0);
+  });
+
+  it("危险确认框默认聚焦在取消，按 Esc 关上以后焦点回到按钮", async () => {
+    mount();
+    const open = screen.getByRole("button", { name: T.overlay.confirm });
+    open.focus();
+    fireEvent.click(open);
+    const box = await screen.findByRole("alertdialog");
+    await waitFor(() => expect(document.activeElement).toBe(within(box).getByRole("button", { name: msg.common.cancel })));
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    await waitFor(() => expect(document.activeElement).toBe(open));
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+  });
+});

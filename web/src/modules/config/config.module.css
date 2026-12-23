@@ -1,0 +1,6 @@
+/* 配置管理分组的少量样式：只用令牌（DESIGN.md 4.8）。栏里的内边距和填满由底座 PaneSection、PaneFill 负责。 */
+/* 敏感值揭示后的明文：在一行的标签和按钮之间收缩，放不下省略 */
+/* 配置项详情里的值：等宽、保留换行，长串在任意处折行；去掉组件库段落自带的下边距（同 BlockState 的说明） */
+/* 修订号：等宽加粗 */
+/* 基础数据的名称：和展开按钮同一行，名称收缩省略，后面的“引用”“父级缺失”标签不收缩 */
+.nodeName { display: inline-flex; align-items: center; gap: 0.5rem; max-width: 100%; vertical-align: middle; }

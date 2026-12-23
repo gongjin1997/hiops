@@ -1,0 +1,421 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { MemoryRouter, Route, Routes } from "@/lib/router";
+
+import { TestShell } from "@/testing/shell";
+import { authKeys } from "@/lib/auth";
+import { envKeys } from "@/lib/env";
+import { deliveryKeys, type DeliveryProject, type PlanItem } from "../api";
+import { ProjectDetailPage } from "../pages/ProjectDetailPage";
+import { descValue } from "@/testing/descriptions";
+
+const url = "/api/v1/environments/lab/delivery/projects/p1";
+const noRollback = "数据库不自动回退：版本未提供回退脚本";
+const missing = "新版本已不包含：legacy，需人工下线";
+const prompt = "版本未提供卸载脚本，请在主机手工处理后点击“确认已下线”";
+
+function item(id: string, overrides: Partial<PlanItem>): PlanItem {
+  return {
+    id, projectId: "p1", envId: "lab", seq: 1, tier: "M2", serviceName: id, targetKey: "node-" + id,
+    action: "upgrade", targetKind: "host", deployMode: "template", replicas: 1, checkStatus: "pending",
+    executionStatus: "pending", attemptCount: 0, waived: false, durationMs: 0, ...overrides,
+  };
+}
+
+const skip = { action: "skip", executionStatus: "skipped", checkStatus: "passed" };
+const remove = { serviceName: "web", action: "remove", toVersion: "9.9.9" };
+const manual = item("manual", { ...remove, fromVersion: "1.0.0", executionStatus: "pending_manual_confirm", reason: prompt });
+const removed = { ...manual, executionStatus: "succeeded", checkStatus: "passed", waiveReason: "已核实服务停止" };
+const deletedService = item("legacy", { ...skip, targetKind: "external", targetKey: "service:legacy", reason: missing });
+
+function project(planItems: PlanItem[], overrides: Partial<DeliveryProject> = {}): DeliveryProject {
+  return {
+    id: "p1", envId: "lab", product: "sample", name: "示例交付", scenario: "upgrade", scenarioLabel: "升级",
+    targetVersion: "9.9.9", targetVersionId: "target", stageCount: 4, status: "planned", currentStep: "deploy_run",
+    createdBy: "tester", createdAt: "", updatedAt: "", planFrozen: false, readOnly: false, planDigest: "sample-digest",
+    planItems, allowedActions: ["stop", "next"], stepTree: ["scene_confirm", "prepare", "deploy_run", "verify"].map((key) => ({
+      key, label: key, stage: "", description: "", dataSource: "", actionHint: "", status: "active", gateSatisfied: true,
+    })),
+    ...overrides,
+  };
+}
+
+function renderProject(data: DeliveryProject, step = "deploy_run", canExec = true) {
+  const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false } } });
+  client.setQueryData(envKeys.list, []);
+  client.setQueryData(authKeys.navigation("lab"), { permissions: canExec ? ["delivery.project:execute"] : ["delivery.project:read"] });
+  client.setQueryData(deliveryKeys.project("lab", "p1"), data);
+  client.setQueryData(deliveryKeys.version("target"), { id: "target", version: data.targetVersion });
+  render(
+    <TestShell>
+        <QueryClientProvider client={client}>
+          <MemoryRouter initialEntries={[`/console/env/lab/delivery/projects/p1/${step}`]}>
+            <Routes>
+              <Route path="/console/env/:env/delivery/projects/:id/:step" element={<ProjectDetailPage />} />
+            </Routes>
+          </MemoryRouter>
+        </QueryClientProvider>
+      </TestShell>,
+  );
+}
+
+let events: EventTarget;
+beforeEach(() => {
+  // jsdom 不支持组件库测量滚动条所用的伪元素样式。
+  const computedStyle = window.getComputedStyle.bind(window);
+  vi.spyOn(window, "getComputedStyle").mockImplementation((el) => computedStyle(el));
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ error: { code: "NOT_FOUND", message: "尚未执行部署前预检" } }, { status: 404 })));
+  events = new EventTarget();
+  vi.stubGlobal("EventSource", class {
+    addEventListener = events.addEventListener.bind(events);
+    close() {}
+  });
+});
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+const row = (name: RegExp) => screen.getByRole("row", { name });
+const confirmButton = () => screen.queryByRole("button", { name: "确认已下线" });
+
+describe("交付工程计划项", () => {
+  it("工程展开行直接展示计划中保存的版本、单实例规格与总配额", async () => {
+    renderProject(project([item("demo-plan", { replicas: 3, spec: { cpuApply: "375m", memoryLimit: "2Gi" }, toVersion: "7.11.1" })]));
+    fireEvent.click(await screen.findByRole("button", { name: /展开计划明细/ }));
+    expect(await screen.findByText(/CPU 申请 375m · 内存限制 2Gi/)).toBeTruthy();
+    expect(screen.getByText(/CPU 申请 1125m · 内存限制 6Gi/)).toBeTruthy();
+    expect(screen.getAllByText("7.11.1").length).toBeGreaterThan(0);
+  });
+
+  it.each([
+    { title: "显式目标优先于上一版", target: "1.0", items: [], expected: ["1.0", "1.0"] },
+    { title: "未指定时各自取上一版", target: "", items: [], expected: ["1.1", "1.2"] },
+    {
+      title: "按服务与主机匹配计划，其余实例保留上一版", target: "", expected: ["1.0", "1.2"],
+      items: [
+        item("other", { serviceName: "worker", targetKey: "host-a", action: "rollback", toVersion: "0.8" }),
+        item("first", { serviceName: "web", targetKey: "host-a", action: "rollback", toVersion: "1.0" }),
+      ],
+    },
+  ])("场景确认回滚到一列，$title", async ({ target, items, expected }) => {
+    vi.mocked(fetch).mockResolvedValueOnce(Response.json({ items: [
+      { serviceName: "web", targetKey: "host-a", version: "1.2", previousVersion: "1.1" },
+      { serviceName: "web", targetKey: "host-b", version: "1.3", previousVersion: "1.2" },
+      { serviceName: "web", targetKey: "host-c", version: "1.4" },
+    ] }));
+    renderProject(project(items, { scenario: "rollback", targetVersion: target, targetVersionId: target ? "target" : "" }), "scene_confirm");
+    await screen.findByText("host-a");
+    expect(fetch).toHaveBeenCalledWith("/api/v1/environments/lab/site/inventory?product=sample", expect.objectContaining({ method: "GET" }));
+    const headers = screen.getAllByRole("columnheader").map((th) => th.textContent);
+    const targets = [/host-a/, /host-b/].map((host) => within(row(host)).getAllByRole("cell")[headers.indexOf("回滚到")].textContent);
+    expect(targets).toEqual(expected);
+    expect(screen.queryByText("host-c") !== null).toBe(!!target);
+  });
+
+  it("逐项说明当前版本或跨版本链缺脚本，普通不变、取消和未开始各自计数", async () => {
+    const db = { ...skip, targetKind: "database", fromVersion: "1.2.0", toVersion: "1.0.0" };
+    renderProject(project([
+      item("db-current", { ...db, reason: noRollback }),
+      item("db-middle", { ...db, reason: noRollback + "（1.1.0）" }),
+      item("unchanged", { ...skip, reason: "当前已是目标版本，无需回滚" }),
+      item("stopped", { action: "rollback", executionStatus: "cancelled", toVersionId: "target" }),
+      item("waiting", { action: "rollback", tier: "M3", scriptName: "undo-current.sql", toVersionId: "target" }),
+    ], { scenario: "rollback", skippedRollbackDatabases: ["db-current", "db-middle", "db-current"] }), "prepare");
+
+    expect(screen.getByRole("alert").textContent).toBe("回滚不会回退以下数据库：db-current、db-middle");
+    expect(row(/db-current/).textContent).toContain(noRollback);
+    expect(row(/db-middle/).textContent).toContain(noRollback + "（1.1.0）");
+    expect(row(/db-middle/).textContent).toContain("已跳过");
+    expect(row(/db-middle/).textContent).not.toMatch(/不变|成功|已取消|未开始/);
+    expect(row(/unchanged/).textContent).toContain("不变");
+    expect(row(/waiting/).textContent).toContain("undo-current.sql");
+    expect(descValue("不变")).toBe("1");
+    expect(descValue("已跳过")).toBe("2");
+
+    fireEvent.click(screen.getByRole("link", { name: /deploy_run/ }));
+    const progress = await screen.findByRole("img", { name: /已跳过 2/ });
+    expect(progress.getAttribute("aria-label")).toBe("已跳过 2、不变 1、已取消 1、未开始 1");
+    expect(row(/db-current/).textContent).not.toMatch(/不变|成功|通过|已取消|未开始/);
+    expect(row(/db-middle/).textContent).toContain(noRollback + "（1.1.0）");
+    fireEvent.click(screen.getByText("蜂窝"));
+    const cell = screen.getByRole("gridcell", { name: /db-middle.*，已跳过/ });
+    fireEvent.mouseEnter(cell);
+    expect(screen.getByRole("grid").textContent).toContain(noRollback + "（1.1.0）");
+    expect(screen.getByRole("gridcell", { name: /unchanged.*，不变/ })).toBeTruthy();
+    expect(screen.getByRole("gridcell", { name: /stopped.*，已取消/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /已跳过\s*2/ })).toBeTruthy();
+    fireEvent.click(screen.getByText("M2"));
+    expect(screen.getAllByRole("gridcell")).toHaveLength(4);
+    expect(screen.getByRole("img", { name: /已跳过 2/ }).getAttribute("aria-label")).toBe("已跳过 2、不变 1、已取消 1");
+  });
+
+  it("只按主机展示卸载脚本来源，整服务缺失只显示下线警告及后端跳过记录", async () => {
+    // 分栏卡片在 1280 宽视口的可用宽度，触发 DataTable 收起次要列。
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(700);
+    renderProject(project([
+      item("a", { ...remove, fromVersion: "1.0.0", scriptName: "clean-blue" }),
+      item("b", { ...remove, fromVersion: "1.1.0", scriptName: "clean-green" }),
+      item("c", { ...remove, fromVersion: "1.2.0" }),
+      deletedService,
+    ], { warnings: [missing, missing] }), "prepare");
+    const checkSources = () => {
+      expect(row(/node-a/).textContent).toMatch(/1\.0\.0.*clean-blue/);
+      expect(row(/node-b/).textContent).toMatch(/1\.1\.0.*clean-green/);
+      expect(row(/node-b/).textContent).not.toMatch(/9\.9\.9|clean-blue/);
+      expect(row(/node-c/).textContent).toContain("需手工下线");
+      expect(row(/legacy/).textContent).toContain("已跳过");
+      expect(row(/legacy/).textContent).not.toMatch(/service:legacy|不变|成功|通过/);
+      expect(screen.getAllByRole("status").filter((el) => el.textContent === missing)).toHaveLength(1);
+      expect(confirmButton()).toBeNull();
+    };
+    checkSources();
+    fireEvent.click(screen.getByRole("link", { name: /deploy_run/ }));
+    await screen.findByRole("img", { name: /已跳过 1/ });
+    checkSources();
+    fireEvent.click(screen.getByText("蜂窝"));
+    expect(screen.getByRole("gridcell", { name: /legacy，已跳过/ })).toBeTruthy();
+    for (const [host, source] of [[/node-a/, "现网版本 1.0.0 · 卸载脚本 clean-blue"], [/node-b/, "现网版本 1.1.0 · 卸载脚本 clean-green"]] as const) {
+      fireEvent.mouseEnter(screen.getByRole("gridcell", { name: host }));
+      expect(screen.getByRole("grid").textContent).toContain(source);
+      expect(screen.getByRole("grid").textContent).not.toContain("9.9.9");
+    }
+  });
+
+  it("窄栏仍展示整链跳过理由，按真实状态拆分失败、取消、人工跳过与待核对", () => {
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(700);
+    const reason = noRollback + "（1.1.0）";
+    renderProject(project([
+      item("db", { ...skip, reason, targetKind: "database" }),
+      item("aborted", { executionStatus: "canceled" }),
+      item("failed", { executionStatus: "failed", lastError: "执行异常" }),
+      item("skipped", { executionStatus: "skipped", waived: true, checkStatus: "waived" }),
+      item("unknown", { executionStatus: "unconfirmed" }),
+      manual,
+    ], {
+      summary: {
+        totalItems: 6, executableItems: 5, skippedItems: 1, succeededItems: 0, failedItems: 2, runningItems: 0,
+        unconfirmedItems: 2, waivedItems: 1, checksPassed: 1, checksFailed: 0, checksPending: 4, checksUnconfigured: 0, canAccept: false,
+      },
+    }));
+    expect(row(/node-db/).textContent).toContain(reason);
+    expect(screen.getByRole("img", { name: "已跳过 2、已取消 1、失败 1、待核对 1、待人工确认 1" })).toBeTruthy();
+    fireEvent.click(screen.getByText("蜂窝"));
+    const cancelled = screen.getByRole("button", { name: /已取消\s*1/ });
+    fireEvent.click(cancelled);
+    expect(cancelled.getAttribute("aria-pressed")).toBe("false");
+    expect(screen.getByRole("button", { name: /已跳过\s*2/ }).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getAllByRole("gridcell")).toHaveLength(6);
+  });
+
+  it.each([
+    [false, false, manual],
+    [true, true, manual],
+    [true, false, { ...manual, action: "upgrade" }],
+    [true, false, { ...manual, executionStatus: "pending" }],
+    [true, false, { ...manual, scriptName: "uninstall" }],
+    [true, false, { ...manual, waived: true }],
+  ] as const)("限制确认入口，执行权限 %s，工程只读 %s，计划项 %#", (canExec, readOnly, planItem) => {
+    renderProject(project([planItem], { readOnly }), "deploy_run", canExec);
+    expect(confirmButton()).toBeNull();
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("手工下线的理由选填，确认后重读详情，清除旧提示并保留其他服务的警告", async () => {
+    const data = project([manual], { status: "running", warnings: [missing] });
+    const refreshed = { ...data, status: "pending_acceptance", planItems: [removed] };
+    vi.mocked(fetch).mockResolvedValueOnce(Response.json(refreshed)).mockResolvedValueOnce(Response.json(refreshed));
+    renderProject(data);
+    expect(row(/node-manual/).textContent).toContain("需手工下线");
+    expect(screen.getByRole("img", { name: "待人工确认 1" })).toBeTruthy();
+    fireEvent.click(screen.getByText("蜂窝"));
+    expect(screen.getByRole("gridcell", { name: /web（node-manual），待人工确认/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /待人工确认\s*1/ })).toBeTruthy();
+    fireEvent.click(screen.getByText("表格"));
+    fireEvent.click(screen.getByRole("button", { name: "确认已下线" }));
+    const dialog = within(await screen.findByRole("dialog"));
+    expect(dialog.getByText(/确认 web（node-manual）/)).toBeTruthy();
+    expect(dialog.getByPlaceholderText("可以不填；填了会记进审计日志")).toBeTruthy();
+    expect(fetch).not.toHaveBeenCalled();
+    fireEvent.change(dialog.getByRole("textbox"), { target: { value: " 已核实服务停止 " } });
+    fireEvent.click(dialog.getByRole("button", { name: "确认已下线" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(fetch).toHaveBeenNthCalledWith(1, url + "/actions/confirm-removed", expect.objectContaining({
+      method: "POST", body: JSON.stringify({ planItemId: "manual", reason: "已核实服务停止" }),
+    }));
+    expect(fetch).toHaveBeenNthCalledWith(2, url, expect.objectContaining({ method: "GET" }));
+    expect(confirmButton()).toBeNull();
+    expect(row(/node-manual/).textContent).toContain("已核实服务停止");
+    expect(screen.getByRole("img", { name: "成功 1" })).toBeTruthy();
+    expect(screen.getByText(missing)).toBeTruthy();
+    expect(document.body.textContent).not.toMatch(/确认已下线|需手工下线|待人工确认/);
+    fireEvent.click(screen.getByText("蜂窝"));
+    fireEvent.mouseEnter(screen.getByRole("gridcell", { name: /web（node-manual），成功/ }));
+    expect(screen.getByRole("grid").textContent).not.toContain(prompt);
+    fireEvent.click(screen.getByRole("link", { name: /prepare/ }));
+    await screen.findByText("计划预览");
+    expect(row(/node-manual/).textContent).not.toMatch(/确认已下线|需手工下线|待人工确认/);
+    fireEvent.click(screen.getByRole("link", { name: /verify/ }));
+    await screen.findByText("去服务目录配置");
+    expect(row(/node-manual/).textContent).not.toMatch(/确认已下线|需手工下线|待人工确认|通过/);
+  });
+
+  it("其他人已确认时，事件触发详情重读并收起仍打开的确认框", async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(Response.json(project([removed])));
+    renderProject(project([manual], { status: "running" }));
+    fireEvent.click(screen.getByRole("button", { name: "确认已下线" }));
+    await screen.findByRole("dialog");
+    events.dispatchEvent(new MessageEvent("item.removed_confirmed", { data: "{}" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(confirmButton()).toBeNull();
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(fetch).toHaveBeenCalledWith(url, expect.objectContaining({ method: "GET" }));
+  });
+});
+
+describe("首页人工下线定位", () => {
+  const permissions = ["delivery.project:read", "delivery.project:execute", "observe.metric:read"];
+  const hit = { type: "manual_removal", step: "deploy_run", projectId: "p1", planItemId: manual.id,
+    serviceName: manual.serviceName, targetKey: manual.targetKey };
+  const calls = () => vi.mocked(fetch).mock.calls;
+  const current = () => document.querySelector("tr[aria-current='true']");
+  function open(data: DeliveryProject, opts: { readOnly?: boolean; eligible?: boolean; query?: string } = {}) {
+    vi.mocked(fetch).mockImplementation(async (input) => {
+      const path = String(input);
+      if (path.includes("me/navigation")) {
+        return Response.json({ environmentId: "lab", permissions: opts.readOnly ? ["delivery.project:read"] : permissions });
+      }
+      if (path === url) return Response.json(data);
+      if (path.includes("/overview/attention")) {
+        const cursor = new URL(path, "https://local.invalid").searchParams.get("cursor");
+        if (!cursor) return Response.json({ envId: "lab", items: [{ ...hit, targetKey: "other-host" }], nextCursor: "+p2" });
+        return Response.json({ envId: "lab", items: opts.eligible === false ? [] : [hit], nextCursor: "" });
+      }
+      throw new Error(path);
+    });
+    // 普通工程缓存故意与当前行不同，深链必须重新读取。
+    renderProject(project([removed]), "deploy_run?" + (opts.query ?? "item=manual"));
+  }
+
+  it("按计划项和主机定位，不打开确认框或发命令，翻页保留游标", async () => {
+    open(project([item("other", { ...remove, executionStatus: "pending_manual_confirm" }), manual]));
+    await waitFor(() => expect(current()?.textContent).toContain("node-manual"));
+    expect(document.activeElement).toBe(current());
+    expect(calls().some(([path]) => String(path).includes("cursor=%2Bp2"))).toBe(true);
+    expect(calls().every(([, opts]) => opts?.method === "GET")).toBe(true);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("台账不再匹配时，深链不突出旧行或显示该行的确认操作", async () => {
+    open(project([manual]), { eligible: false });
+    await screen.findByText(/此下线事项已失效/);
+    expect(current()).toBeNull();
+    expect(confirmButton()).toBeNull();
+    expect(calls().every(([, opts]) => opts?.method === "GET")).toBe(true);
+  });
+
+  it.each([
+    ["已完成", project([removed])],
+    ["已豁免", project([{ ...manual, waived: true }])],
+    ["有脚本", project([{ ...manual, scriptName: "uninstall" }])],
+    ["跨环境", project([{ ...manual, envId: "other" }])],
+    ["其他工程", project([{ ...manual, projectId: "p2" }])],
+    ["非主机", project([{ ...manual, targetKind: "container" }])],
+    ["已验收", project([manual], { status: "accepted" })],
+  ] as const)("%s时不按服务名回退", async (_, data) => {
+    open(data);
+    await screen.findByText(/此下线事项已失效/);
+    expect(current()).toBeNull();
+    expect(confirmButton()).toBeNull();
+    expect(calls().some(([path]) => String(path).includes("/overview/attention"))).toBe(false);
+  });
+
+  it("权限重新读取后为只读时不暴露确认操作", async () => {
+    open(project([manual]), { readOnly: true });
+    await screen.findByText(/当前仅可查看工程/);
+    expect(current()).toBeNull();
+    expect(confirmButton()).toBeNull();
+    expect(calls().some(([path]) => String(path).includes("/overview/attention"))).toBe(false);
+  });
+
+  it.each(["item=manual&item=other", "item=", "item=not-found"])("无效标识不选择任意行 %s", async (query) => {
+    open(project([manual]), { query });
+    await screen.findByText(/此下线事项已失效/);
+    expect(current()).toBeNull();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(calls().every(([, opts]) => opts?.method === "GET")).toBe(true);
+  });
+});
+
+describe("验收步骤报告同版本关联回读", () => {
+  it("验收步骤展示台账/现网入口、计划与清单摘要及固化服务部署明细", async () => {
+    vi.mocked(fetch).mockImplementation(async (input) => {
+      const path = String(input);
+      if (path.endsWith("/acceptance-report")) {
+        return Response.json({
+          id: "rep-1",
+          projectId: "p1",
+          envId: "lab",
+          product: "sample",
+          scenario: "upgrade",
+          versionId: "target",
+          version: "9.9.9",
+          manifestDigest: "manifest-sha-88",
+          planDigest: "sample-digest",
+          reportDigest: "report-sha-88",
+          executor: "ops",
+          acceptedBy: "审核人",
+          acceptedAt: "2026-12-20T07:00:00Z",
+          signedBy: "客户甲",
+          signoffNote: "升级验收通过",
+          snapshot: {
+            items: [
+              item("web", {
+                action: "upgrade",
+                fromVersion: "1.0.0",
+                toVersion: "9.9.9",
+                templateRef: "tpl-web",
+                templateVersion: "tpl-v9",
+                artifactDigest: "art-digest-1234567890",
+                executionStatus: "succeeded",
+                checkStatus: "passed",
+                executionId: "exec-run-9",
+              }),
+            ],
+          },
+        });
+      }
+      return Response.json({ items: [] });
+    });
+
+    renderProject(
+      project([], {
+        status: "accepted",
+        readOnly: true,
+        currentStep: "accept",
+        acceptanceReportId: "rep-1",
+        stepTree: ["scene_confirm", "prepare", "deploy_run", "verify", "accept"].map((key) => ({
+          key,
+          label: key,
+          stage: "",
+          description: "",
+          dataSource: "",
+          actionHint: "",
+          status: "done",
+          gateSatisfied: true,
+        })),
+      }),
+      "accept",
+    );
+
+    expect(await screen.findByText("升级验收通过")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "查看交付台账" }).getAttribute("href")).toBe("/console/env/lab/delivery/ledger");
+    expect(screen.getByRole("link", { name: "查看现网实例" }).getAttribute("href")).toBe("/console/env/lab/delivery/service-catalog");
+    expect(screen.getByRole("link", { name: "日志" }).getAttribute("href")).toBe("/console/env/lab/ops/runs/exec-run-9");
+    fireEvent.click(screen.getByRole("button", { name: /展开计划明细/ }));
+    expect(await screen.findByText("tpl-v9 (tpl-web)")).toBeTruthy();
+  });
+});

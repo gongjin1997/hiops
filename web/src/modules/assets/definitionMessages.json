@@ -1,0 +1,31 @@
+{
+  "requiredProcess": "进程名称必填",
+  "requiredGroup": "动态分组名称必填",
+  "port": "端口应在 0 到 65535 之间",
+  "integerPort": "请输入 0 到 65535 之间的整数。",
+  "matchField": "请选择支持的主机台账字段",
+  "unknownField": "未识别的字段",
+  "invalid": "请核对输入内容后重新保存。",
+  "host": "请核对所选主机。",
+  "hostItem": "第 {n} 项",
+  "hostRequired": "主机名必填",
+  "zero": "不能包含空字符",
+  "hostName": "主机名",
+  "groupName": "动态分组名称",
+  "pattern": "匹配值",
+  "other": "部分信息未通过校验，请核对后重新保存。",
+  "denied": "没有保存权限，请核对当前环境和操作权限。",
+  "missing": "当前环境中找不到这条记录，请刷新列表核对。",
+  "conflict": "记录已发生变化，请刷新列表核对后再保存。",
+  "failed": "保存未完成，请核对列表后重试。",
+  "labels": {
+    "hostName": "主机名",
+    "address": "主机 IP",
+    "regionCode": "区域编码",
+    "regionName": "区域名称",
+    "securityZoneName": "安全域",
+    "businessGroup": "业务分组",
+    "topologyNode": "拓扑节点",
+    "lifecycleStatus": "生命周期"
+  }
+}

@@ -1,0 +1,7 @@
+{
+  "title": "本环境部署情况",
+  "unknown": "未知",
+  "active": "部署中",
+  "none": "未部署",
+  "count": "{deployed} / {total} 个服务"
+}

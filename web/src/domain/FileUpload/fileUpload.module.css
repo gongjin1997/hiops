@@ -1,0 +1,69 @@
+/* 按自身宽度换排版：data-width 由 useElementWidth 写入（sm ≤ 560、xs ≤ 320），替代 Chrome 105 才有的容器查询 */
+.root {
+  min-width: 0;
+  color: hsl(var(--foreground));
+}
+
+.picker { min-width: 0; }
+.zone {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.25rem;
+  width: 100%;
+  min-height: 120px;
+  padding: 0.75rem;
+  border: 1px dashed hsl(var(--border-strong));
+  border-radius: calc(var(--radius) - 2px);
+  background: hsl(var(--card));
+  cursor: pointer;
+}
+.zone > svg { color: hsl(var(--muted-foreground)); margin-bottom: 0.25rem; }
+.zone:hover:enabled, .picker[data-dragging] .zone:enabled {
+  border-color: hsl(var(--primary));
+  background: hsl(var(--muted));
+}
+.picker[data-dragging] {
+  outline: 2px solid hsl(var(--primary));
+  outline-offset: 2px;
+  border-radius: calc(var(--radius) - 2px);
+}
+.zone:disabled { background: hsl(var(--muted)); color: hsl(var(--muted-foreground)); cursor: not-allowed; }
+
+.hint, .notice, .issue, .state {
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+  color: hsl(var(--muted-foreground));
+}
+.hint, .notice, .issue { overflow-wrap: anywhere; }
+.picker > .hint, .notice:not(:empty) { margin-top: 0.25rem; }
+.notice { color: hsl(var(--warning)); }
+.file {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  gap: 0.25rem 0.75rem;
+  align-items: center;
+  padding-block: 0.75rem;
+}
+.file + .file { border-top: 1px solid hsl(var(--border)); }
+.meta, .state, .actions { display: flex; align-items: center; gap: 0.5rem; }
+.meta { min-width: 0; flex-wrap: wrap; row-gap: 0; }
+.actions { justify-self: end; gap: 1rem; }
+.state { color: hsl(var(--muted-foreground)); }
+.file[data-state="uploaded"] .state { color: hsl(var(--success)); }
+.issue { grid-column: 2 / -1; }
+.file[data-state="failed"] .state, .file[data-state="invalid"] .state, .issue { color: hsl(var(--destructive)); }
+
+.track { width: clamp(64px, calc(var(--upload-width, 720px) * 0.17), 160px); height: 4px; background: hsl(var(--secondary)); border-radius: 9999px; }
+.track > span { display: block; height: 100%; border-radius: inherit; background: hsl(var(--info)); }
+.file[data-state="failed"] .track > span { background: hsl(var(--destructive)); }
+.spinner { color: hsl(var(--info)); animation: spin 1s linear infinite; }
+@keyframes spin { to { transform: rotate(1turn); } }
+
+.root[data-width] .file { grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 0.5rem; }
+.root[data-width] .meta { grid-column: 2 / -1; }
+.root[data-width] .state { grid-column: 2; flex-wrap: wrap; gap: 0.25rem; }
+.root[data-width] .actions { gap: 0.75rem; }
+.root[data-width="xs"] .actions { grid-column: 2 / -1; justify-self: start; }
+.root[data-width="xs"] .state { grid-column: 2 / -1; }

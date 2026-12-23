@@ -1,0 +1,19 @@
+.controls {
+  display: grid; grid-template-columns: 1fr 1.25fr 1.1fr 1fr auto; gap: 0.75rem; align-items: end;
+  padding: 1rem 1.5rem; flex: none; border-bottom: 1px solid hsl(var(--border));
+}
+.controls label { display: grid; min-width: 0; gap: 0.25rem; grid-template-columns: minmax(0, 1fr); }
+.scroll { flex: 1 1 0; min-height: 0; overflow: auto; padding: 1.25rem 1.5rem; overflow-wrap: anywhere; }
+.scroll > * + * { margin-top: 0.75rem; }
+.digest { display: flex; gap: 0.75rem; align-items: center; }
+.digest { flex: none; border-top: 1px solid hsl(var(--border)); padding: 0.75rem 1.5rem; }
+.digest > button { margin-left: auto; }
+.imageList { min-width: 0; overflow-x: auto; white-space: nowrap; }
+.imageList > * { flex: none; }
+
+/* 整页滚动（手机或矮屏，3.6）：预览按内容撑高；手机上筛选控件两列排，左右留 16 */
+:global([data-hi-flow]) .scroll { flex: none; overflow: visible; }
+:global([data-hi-phone]) .controls { grid-template-columns: repeat(2, minmax(0, 1fr)); padding: 0.75rem 1rem; }
+:global([data-hi-phone]) .controls > :last-child { grid-column: 1 / -1; justify-self: end; }
+:global([data-hi-phone]) .scroll { padding: 1rem; }
+:global([data-hi-phone]) .digest { padding: 0.75rem 1rem; }

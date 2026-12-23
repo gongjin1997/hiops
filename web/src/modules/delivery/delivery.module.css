@@ -1,0 +1,16 @@
+/* 交付管理分组样式：仅用设计令牌（DESIGN.md 4.8）。 */
+.planFilter[aria-pressed="false"] { opacity: 0.5; }
+/* 读集群规格：名称、类型、命名空间排一行 */
+.sidePad { padding: 1rem; display: flex; flex-direction: column; gap: 0.75rem; height: 100%; min-height: 0; }
+.scroll { flex: 1 1 0; min-height: 0; overflow: auto; }
+/* 场景确认里的服务层级：组名一行，下面是勾选项；不画边框（D39） */
+
+.locatedItem > td { background: hsl(var(--accent)); }
+.locatedItem { outline: 2px solid hsl(var(--primary)); outline-offset: -2px; scroll-margin-block: 3rem; }
+.sigText { display: inline-block; max-width: 7.75rem; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; white-space: nowrap; }
+
+/* 整页滚动（手机或矮屏，3.6）：按内容撑高，不在卡片里再滚一层；手机左右留 16 */
+:global([data-hi-flow]) .scroll { flex: none; overflow: visible; }
+:global([data-hi-flow]) .sidePad { height: auto; }
+
+/* D-11：计划项不能执行的原因 */

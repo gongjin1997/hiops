@@ -1,0 +1,54 @@
+/* 蜂窝图（DESIGN.md 5.19） */
+.groupHead { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.5rem; margin-bottom: 6px; font-size: 0.8125rem;
+  line-height: 1.25rem; color: hsl(var(--muted-foreground)); white-space: nowrap; }
+.groupHead b { min-width: 0; overflow-wrap: anywhere; white-space: normal; font-size: 0.75rem; line-height: 1rem; font-weight: 600; color: hsl(var(--foreground)); }
+.svg { display: block; overflow: visible; }
+.cell { cursor: pointer; transition: fill 200ms, opacity 200ms; }
+.ring { animation: hi-hex-spin 1.2s linear infinite; transform-box: fill-box; transform-origin: center; }
+@keyframes hi-hex-spin { to { transform: rotate(360deg); } }
+/* 开关自带 8 的内边距，整行左移 8，首项的格子与卡片内容左对齐 */
+.legend { display: flex; flex-wrap: wrap; align-items: center; gap: 0 0.25rem; margin-inline-start: calc(-1 * 0.5rem); }
+.li { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px 0 0.5rem; border: 0; border-radius: calc(var(--radius) - 4px);
+  background: none; color: hsl(var(--muted-foreground)); font: inherit; font-size: 0.8125rem; line-height: 1.25rem;
+  cursor: pointer; white-space: nowrap; }
+.li:hover { background: hsl(var(--accent)); }
+.li b { font-weight: 600; color: hsl(var(--foreground)); font-variant-numeric: tabular-nums; }
+.off { color: hsl(var(--muted-foreground) / 0.6); }
+.off b { color: hsl(var(--muted-foreground) / 0.6); }
+.off svg { opacity: 0.35; }
+.tip { position: absolute; z-index: 50; width: 248px; padding: 12px 14px; border-radius: var(--radius); background: hsl(var(--card));
+  border: 1px solid hsl(var(--border)); box-shadow: theme(boxShadow.pop); pointer-events: none; }
+@media (prefers-reduced-motion: reduce) { .cell { transition: none; } .ring { animation: none; } }
+
+/* 汇总与组内视图沿用原卡片。长分组名可换行，不能撑开窄栏。 */
+.tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin-bottom: 0.75rem;
+  font-size: 0.75rem; line-height: 1rem;
+  color: hsl(var(--muted-foreground));
+}
+.tools button, .tools select {
+  min-height: 2rem;
+  min-width: 0;
+  max-width: 100%;
+  padding: 0.25rem 0.75rem;
+  border: 1px solid hsl(var(--border-strong));
+  border-radius: calc(var(--radius) - 2px);
+  background: hsl(var(--card));
+  color: hsl(var(--foreground));
+  cursor: pointer;
+}
+.tools button:hover, .tools select:hover { border-color: hsl(var(--border-strong)); }
+.tools select { flex: 1 1 240px; }
+.groupTip {
+  position: fixed;
+  max-width: calc(100vw - 16px);
+  overflow-wrap: anywhere;
+}
+.counts { margin-top: 0.5rem; font-size: 0.75rem; line-height: 1rem; }
+.counts div { display: flex; gap: 0.5rem; justify-content: space-between; }
+.counts dt { color: hsl(var(--muted-foreground)); }
+.counts dd { font-variant-numeric: tabular-nums; white-space: nowrap; }

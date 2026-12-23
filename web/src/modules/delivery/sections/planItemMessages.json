@@ -1,0 +1,11 @@
+{
+  "show": "展开计划明细",
+  "hide": "收起计划明细",
+  "detail": "计划明细",
+  "sequence": "顺序与层级",
+  "template": "模板版本",
+  "renderDigest": "容器渲染摘要",
+  "unknown": "未知",
+  "notApplicable": "不适用",
+  "sameRender": "此项的制品摘要与容器渲染摘要来自同一次渲染。"
+}

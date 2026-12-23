@@ -1,0 +1,13 @@
+/* 系统管理分组样式：仅用令牌（DESIGN.md 4.8）。 */
+.section { display: flex; flex-direction: column; gap: 1.25rem; padding: 1.5rem; }
+/* 收起来的旧连接：标题与分区左对齐，展开的表单自己不再留左右边 */
+.legacy { padding: 0 1.5rem 1.5rem; }
+.legacy .section { padding: 0.5rem 0 0; }
+/* 小号按钮比文字高 2，收回来，不把表格行撑高 */
+.orderBtns { display: flex; align-items: center; gap: 0.25rem; margin-block: -1px; }
+/* 级别单选有两行字，圆点对齐第一行 */
+.levelDot.levelDot { align-self: flex-start; margin-top: 0.25rem; }
+
+/* 通知渠道名称允许 128 个字符；回执编号和复制按钮保持在一起。 */
+.clusterSecret { -webkit-text-security: disc; }
+

@@ -1,0 +1,19 @@
+/* 同一个 9:8 取景框，进度与操作区在画面之外，不遮挡画面里的文字。 */
+.stage {
+  position: sticky; top: 0; display: grid; place-items: center; height: 100vh; overflow: hidden;
+  background: hsl(var(--background));
+}
+.player, .stage > .frame {
+  width: min(100%, calc((100vh - 3rem * 2) * 1.125));
+  min-width: 0;
+}
+.frame { aspect-ratio: 9 / 8; width: 100%; }
+/* 按高度取景：画面左右各放宽一半，台面和阴影铺到左栏边上，不在取景框处切出竖边。近景的下边缘淡出。 */
+.frame > svg {
+  display: block; width: 200%; height: 100%; margin-left: -50%;
+  -webkit-mask-image: linear-gradient(black 98%, transparent);
+  mask-image: linear-gradient(black 98%, transparent);
+}
+.track { height: 0.25rem; border-radius: 9999px; overflow:hidden; flex: 1; background:hsl(var(--border)); }
+.track > span { display:block; height:100%; background:hsl(var(--primary)); transform-origin:left; transform:scaleX(0); }
+@media (max-width: 63.99em) { .stage { display: none; } }

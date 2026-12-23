@@ -1,0 +1,8 @@
+.body { display: grid; align-items: start; gap: 0.5rem; grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr) auto; }
+.body { grid-template-columns: minmax(0, 1fr) 7rem minmax(0, 1.3fr) auto; }
+.header { padding: 0.5rem; color: hsl(var(--muted-foreground)); background: hsl(var(--muted)); border-radius: calc(var(--radius) - 4px); }
+/* 区块宽度不超过 27rem 时（data-narrow 由 useElementWidth 写入，替代容器查询）值列换到第二行 */
+.block { min-width: 0; }
+.block[data-narrow] .body { grid-template-columns: minmax(0, 1fr) 7rem auto; }
+.block[data-narrow] .body > :nth-child(3) { grid-area: 2 / 1 / 3 / 3; }
+.block[data-narrow] .body.header { display: none; }

@@ -1,0 +1,34 @@
+// 手机底部导航：总览、菜单、搜索、我的四个入口放在屏幕底部，单手拇指够得着。手机上顶栏就不再放菜单和搜索按钮。
+import { House, LayoutGrid, Search, UserRound } from 'lucide-react'
+import { msg } from '@/i18n'
+import { Link, useLocation } from '@/lib/router'
+
+const T = msg.shell.header.tabs
+const tab =
+  'flex min-w-0 flex-1 flex-col items-center justify-center gap-0.5 text-2xs text-shell-muted transition-colors hover:text-shell-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/60 aria-[current=page]:font-medium aria-[current=page]:text-shell-primary data-[active]:font-medium data-[active]:text-shell-primary [&_svg]:size-5'
+
+export function TabBar({ homeHref, onMenu, onSearch, menuOpen }: { homeHref: string; onMenu: () => void; onSearch: () => void; menuOpen: boolean }) {
+  const { pathname } = useLocation()
+  const atHome = pathname === homeHref
+  const atAccount = pathname.startsWith('/account')
+  return (
+    <nav aria-label={T.label} className="flex h-[calc(3.5rem+env(safe-area-inset-bottom,0px))] shrink-0 border-t border-shell-border bg-shell pb-[env(safe-area-inset-bottom,0px)]">
+      <Link to={homeHref} className={tab} aria-current={atHome ? 'page' : undefined}>
+        <House aria-hidden />
+        <span>{T.home}</span>
+      </Link>
+      <button type="button" className={tab} onClick={onMenu} aria-expanded={menuOpen} data-active={!atHome && !atAccount ? '' : undefined}>
+        <LayoutGrid aria-hidden />
+        <span>{T.menu}</span>
+      </button>
+      <button type="button" className={tab} onClick={onSearch}>
+        <Search aria-hidden />
+        <span>{T.search}</span>
+      </button>
+      <Link to="/account/profile" className={tab} aria-current={atAccount ? 'page' : undefined}>
+        <UserRound aria-hidden />
+        <span>{T.account}</span>
+      </Link>
+    </nav>
+  )
+}
