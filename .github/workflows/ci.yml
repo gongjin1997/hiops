@@ -1,0 +1,94 @@
+name: CI
+
+# 推送到 main、开合并请求、打 v 开头的标签时自动跑。
+# 别的分支要验：在 Actions 页面选 CI，点 Run workflow，选分支。
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# 同一分支又有新推送时，取消还在跑的旧运行。
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  go:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+      - run: ./scripts/ci go vuln
+
+  ui:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - run: ./scripts/ci ui
+
+  # 主路：按使用手册装成真的系统服务，从头走到尾。走不通就不该合进来。
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - run: ./scripts/ci e2e
+        env:
+          HIOPS_E2E_SYSTEMD: "1"
+          HIOPS_E2E_OUT: ${{ runner.temp }}/shots
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: 页面截图
+          path: ${{ runner.temp }}/shots
+
+  # 出一份发布包，在这次运行的页面下方能下载。打了标签就用标签上的版本号。
+  package:
+    needs: [go, ui, e2e]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - run: npm ci --prefix ui
+      - run: ./scripts/package "$VERSION"
+        env:
+          VERSION: ${{ github.ref_type == 'tag' && github.ref_name || format('0.0.0-{0}', github.sha) }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hiops
+          path: dist
+          compression-level: 0

@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# 推送前的检查，GitHub 上跑的也是它。
+# 用法：./scripts/ci [go|ui|e2e|vuln]……，不写就跑 go、ui、e2e
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+say() { printf '\n== %s\n' "$*"; }
+die() { printf '%s\n' "$*" >&2; exit 1; }
+
+go_checks() {
+  say "Go：格式、依赖、静态检查、名称检查"
+  bad=$(gofmt -l cmd examples internal tools)
+  [ -z "$bad" ] || die "先运行 gofmt -w：$bad"
+  go mod tidy -diff
+  go vet ./...
+  go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./...
+  go run ./tools/forbiddenterms
+  say "Go：测试，带竞争检查"
+  go test -race -count=1 ./...
+}
+
+ui_checks() {
+  [ -d ui/node_modules ] || npm ci --prefix ui
+  say "页面：规范、缺字、浏览器基线"
+  npm run -s lint --prefix ui
+  say "页面：测试"
+  npm run -s test --prefix ui
+  say "页面：构建，和仓库里的产物对一对"
+  # 压缩过的 .gz 不比，它和 Node 自带的压缩库版本有关；内容对不对由 internal/web 的测试看
+  sums() { find internal/web/dist -type f ! -name '*.gz' -exec sha256sum {} + | sort; }
+  before=$(sums)
+  npm run -s build --prefix ui
+  [ "$before" = "$(sums)" ] || die "internal/web/dist 不是最新的。已经重新构建好，把它和源码一起提交"
+}
+
+e2e() {
+  [ -d ui/node_modules/playwright-core ] || npm ci --prefix ui
+  say "主路：用真的浏览器从头走一遍"
+  node scripts/e2e.mjs
+}
+
+vuln() {
+  say "已知漏洞：只报真的调用到的"
+  go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+}
+
+[ $# -gt 0 ] || set -- go ui e2e
+for name in "$@"; do
+  case $name in
+    go) go_checks ;;
+    ui) ui_checks ;;
+    e2e | vuln) $name ;;
+    *) die "没有这项：$name。可以写 go、ui、e2e、vuln" ;;
+  esac
+done
+say "通过：$*"

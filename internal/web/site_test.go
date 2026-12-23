@@ -1,7 +1,9 @@
 package web
 
 import (
+	"compress/gzip"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
@@ -45,5 +47,28 @@ func TestPages(t *testing.T) {
 	}
 	if res, _ := get(t, "POST", "/installs", ""); res.StatusCode != 405 {
 		t.Fatal(res.StatusCode)
+	}
+}
+
+// 压缩过的文件是构建时生成、一起提交的，和原文件对不上的话，用户看到的就是旧页面。
+func TestCompressedFilesMatch(t *testing.T) {
+	names, err := fs.Glob(files, "dist/assets/*.gz")
+	if err != nil || len(names) == 0 {
+		t.Fatal(names, err)
+	}
+	for _, name := range names {
+		f, err := files.Open(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		z, err := gzip.NewReader(f)
+		if err != nil {
+			t.Fatal(name, err)
+		}
+		got, err := io.ReadAll(z)
+		want, missing := files.ReadFile(strings.TrimSuffix(name, ".gz"))
+		if err != nil || missing != nil || string(got) != string(want) {
+			t.Errorf("%s 和原文件对不上：%v %v", name, err, missing)
+		}
 	}
 }

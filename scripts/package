@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+# 出发布包：./scripts/package 1.2.0 [输出目录]，默认放到 dist/
+# 一个压缩包，x86_64 和 ARM 的服务器都能用：解开后 sudo ./hiops install
+set -euo pipefail
+version=${1:-}; version=${version#v}
+[[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || { echo "用法：scripts/package 版本号 [输出目录]，版本号写成 1.2.0" >&2; exit 2; }
+out=$(realpath -m "${2:-$(dirname "$0")/../dist}")
+cd "$(dirname "$0")/.."
+
+name=hiops-$version
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+dir=$work/$name
+mkdir -p "$dir" "$out"
+
+build() { CGO_ENABLED=0 GOOS=linux GOARCH=$1 go build -trimpath -ldflags "-s -w -X main.version=$version" -o "$dir/hiops-linux-$1" ./cmd/hiops; }
+build arm64 & arm=$!
+build amd64
+wait $arm
+cat > "$dir/hiops" <<'RUN'
+#!/bin/sh
+# 按这台机器的架构选程序
+case "$(uname -m)" in
+  x86_64 | amd64) arch=amd64 ;;
+  aarch64 | arm64) arch=arm64 ;;
+  *) echo "不支持这种机器：$(uname -m)" >&2; exit 1 ;;
+esac
+exec "$(dirname "$0")/hiops-linux-$arch" "$@"
+RUN
+chmod 755 "$dir/hiops"
+cp docs/使用手册.md docs/安装包格式.md "$dir/"
+cp -r examples "$dir/示例安装包"
+rm "$dir/示例安装包/examples.go"
+
+# 第三方许可证：程序里用到的 Go 模块、页面里用到的 npm 包和字体
+{
+  part() { printf '\n\n==== %s ====\n\n' "$1"; shift; cat "$@"; }
+  echo "Hand Infra OPS $version 用到的第三方软件和它们的许可证"
+  part "Go $(go env GOVERSION)" "$(go env GOROOT)/LICENSE"
+  go list -deps -f '{{with .Module}}{{if not .Main}}{{.Path}} {{.Version}}|{{.Dir}}{{end}}{{end}}' ./cmd/hiops | sort -u | grep . | while IFS='|' read -r title path; do
+    part "$title" $(find "$path" -maxdepth 1 -type f \( -iname 'LICENSE*' -o -iname 'COPYING*' -o -iname 'NOTICE*' \) | sort)
+  done
+  npm ls --prefix ui --omit=dev --all --parseable --long | tail -n +2 | sort -t: -k2,2 -u | while IFS=: read -r path title _; do
+    files=$(find "$path" -maxdepth 1 -type f \( -iname 'LICEN[SC]E*' -o -iname 'COPYING*' -o -iname 'NOTICE*' \) | sort)
+    if [ -n "$files" ]; then part "$title" $files; else part "$title" <(node -p "const p=require('$path/package.json'); 'License: '+p.license+'\n'+(p.homepage??'')"); fi
+  done
+  for file in ui/src/design/fonts/LICENSE-*.txt; do part "字体 $(basename "$file" .txt | sed s/LICENSE-//)" "$file"; done
+} > "$dir/第三方许可证.txt"
+
+tar --sort=name --owner=0 --group=0 --numeric-owner --mode='u+rwX,go+rX,go-w' --mtime="@$(git log -1 --format=%ct)" -C "$work" -cf - "$name" | gzip -9n > "$out/$name.tar.gz"
+(cd "$out" && sha256sum "$name.tar.gz" > "$name.tar.gz.sha256")
+echo "已生成 $out/$name.tar.gz（$(du -h "$out/$name.tar.gz" | cut -f1)）"
