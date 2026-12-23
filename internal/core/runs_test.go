@@ -797,6 +797,7 @@ hosts: [{role: node, max: 3}]
 params:
   - {name: PORT, title: 端口, type: port, default: 9200}
   - {name: INNER, title: 内部端口, type: port, default: 9300}
+  - {name: DB_PORT, title: 数据库端口, type: port, from: pg.PORT, default: 5432}
 install:
   - {name: 装, run: x}
 `)

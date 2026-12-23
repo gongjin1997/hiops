@@ -689,7 +689,7 @@ func (c *Core) task(q querier, runID string, id int64, host *Host) (*proto.Task,
 		if param.Type == pack.TypePassword && len(value) >= 4 {
 			t.Secrets = append(t.Secrets, value)
 		}
-		if port, err := strconv.Atoi(value); err == nil && param.Type == pack.TypePort && t.Kind == proto.Prepare && !mine[value] && uses(r, param, host.ID) {
+		if port, err := strconv.Atoi(value); err == nil && t.Kind == proto.Prepare && !mine[value] && opens(r, param, host.ID) {
 			t.Ports = append(t.Ports, proto.Port{Title: param.Title, Port: port})
 		}
 	}
@@ -716,7 +716,7 @@ func (c *Core) portsOf(q querier, install, host string, s *pack.Spec) (map[strin
 	out := map[string]bool{}
 	for _, r := range before {
 		for _, param := range s.Params {
-			if param.Type == pack.TypePort && uses(&r, param, host) {
+			if opens(&r, param, host) {
 				out[r.Params[param.Name]] = true
 			}
 		}
@@ -724,7 +724,11 @@ func (c *Core) portsOf(q querier, install, host string, s *pack.Spec) (map[strin
 	return out, err
 }
 
-func uses(r *Run, param pack.Param, host string) bool {
+// opens 报告 param 是不是这套安装自己要在 host 上开的端口。取自别的安装的是别人的端口，那边开着才对。
+func opens(r *Run, param pack.Param, host string) bool {
+	if param.Type != pack.TypePort || param.From != "" {
+		return false
+	}
 	for role, ids := range r.Hosts {
 		if (len(param.On) == 0 || slices.Contains(param.On, role)) && slices.Contains(ids, host) {
 			return true
