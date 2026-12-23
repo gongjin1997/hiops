@@ -1,4 +1,5 @@
 import { cn } from '@/lib/utils'
+import { msg } from '@/i18n'
 
 /*
  * 像素只用在两处：左上角的标志和页面加载时的等待动画（其余图标都是线条）。
@@ -55,7 +56,7 @@ export function LogoMark({ scale = 3, className }: { scale?: 2 | 3 | 4 | 6; clas
  * 和 index.html 里首次打开时的启动动画是同一个，切页面和首次加载看起来一样。
  */
 export function PixelLoader({
-  label = '正在加载',
+  label = msg.common.loading,
   scale = 4,
   className,
 }: {

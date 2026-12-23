@@ -48,12 +48,22 @@ export function Pagination({
     if (next !== page) onChange(next, pageSize)
   }
   const step = (label: string, to: number, icon: React.ReactNode) => (
-    <Button variant="quiet" size="icon-sm" aria-label={label} title={label} disabled={disabled || to < 1 || to > count} onClick={() => go(to)}>
+    <Button
+      variant="quiet"
+      size="icon-sm"
+      aria-label={label}
+      title={label}
+      disabled={disabled || to < 1 || to > count}
+      onClick={() => go(to)}
+    >
       {icon}
     </Button>
   )
   return (
-    <nav aria-label={T.pages} className={cn('flex flex-wrap items-center gap-x-3 gap-y-2 text-13', className)}>
+    <nav
+      aria-label={T.pages}
+      className={cn('flex flex-wrap items-center gap-x-3 gap-y-2 text-13', className)}
+    >
       {sizes && (
         <Select<number>
           size="sm"
@@ -62,7 +72,10 @@ export function Pagination({
           disabled={disabled}
           searchable={false}
           value={pageSize}
-          options={(sizes.includes(pageSize) ? sizes : [...sizes, pageSize].sort((a, b) => a - b)).map((n) => ({ value: n, label: T.pageSize(n) }))}
+          options={(sizes.includes(pageSize)
+            ? sizes
+            : [...sizes, pageSize].sort((a, b) => a - b)
+          ).map((n) => ({ value: n, label: T.pageSize(n) }))}
           onChange={(n) => onChange(1, n)}
         />
       )}
@@ -75,7 +88,11 @@ export function Pagination({
         ) : (
           pageItems(page, count).map((n, i) =>
             n === 'gap' ? (
-              <span key={`gap${i}`} aria-hidden className="flex size-8 items-center justify-center text-muted-foreground">
+              <span
+                key={`gap${i}`}
+                aria-hidden
+                className="flex size-8 items-center justify-center text-muted-foreground"
+              >
                 <Ellipsis className="size-3.5" />
               </span>
             ) : (
@@ -88,7 +105,9 @@ export function Pagination({
                 onClick={() => go(n)}
                 className={cn(
                   'h-8 min-w-8 rounded-md px-1.5 tabular-nums outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring/50',
-                  n === page ? 'bg-accent font-semibold text-foreground' : 'text-muted-foreground hover:bg-accent/70 hover:text-foreground',
+                  n === page
+                    ? 'bg-accent font-semibold text-foreground'
+                    : 'text-muted-foreground hover:bg-accent/70 hover:text-foreground',
                 )}
               >
                 {n}

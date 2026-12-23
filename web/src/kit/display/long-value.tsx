@@ -15,7 +15,13 @@ export function LongValue({ text }: { text: string }) {
   return (
     <div className="flex min-w-0 items-start gap-1">
       <div className="min-w-0 flex-1">
-        <div ref={ref} className={cn('whitespace-pre-wrap break-all font-mono text-code', !open && 'line-clamp-4')}>
+        <div
+          ref={ref}
+          className={cn(
+            'whitespace-pre-wrap break-all font-mono text-code',
+            !open && 'line-clamp-4',
+          )}
+        >
           {text}
         </div>
         {long && (

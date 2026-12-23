@@ -1,13 +1,28 @@
 /* 参数表：和卡片里的表格一样不画框、表头不铺底色，只有行线；窄时横向滚动 */
-.header, .row {
+.header,
+.row {
   display: grid;
-  grid-template-columns: minmax(8rem, 1fr) 7rem minmax(12rem, 1.25fr) minmax(8rem, 1fr) minmax(8rem, 1.2fr) 3rem 3rem 3rem;
+  grid-template-columns: minmax(8rem, 1fr) 7rem minmax(12rem, 1.25fr) minmax(8rem, 1fr) minmax(
+      8rem,
+      1.2fr
+    ) 3rem 3rem 3rem;
   align-items: center;
   gap: 0.75rem;
   min-width: 58rem;
   padding-block: 0.75rem;
 }
-.row > *, .header > * { min-width: 0; }
-.header { color: hsl(var(--muted-foreground)); font-weight: 600; padding-block: 0.5rem; }
-.row { border-top: 1px solid hsl(var(--border)); }
-.paramLabel > span { margin-inline-start: 0.5rem; }
+.row > *,
+.header > * {
+  min-width: 0;
+}
+.header {
+  color: hsl(var(--muted-foreground));
+  font-weight: 600;
+  padding-block: 0.5rem;
+}
+.row {
+  border-top: 1px solid hsl(var(--border));
+}
+.paramLabel > span {
+  margin-inline-start: 0.5rem;
+}

@@ -1,2 +1,9 @@
-.row { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) auto; gap: 0.5rem; align-items: start; }
-.row > * { min-width: 0; }
+.row {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) auto;
+  gap: 0.5rem;
+  align-items: start;
+}
+.row > * {
+  min-width: 0;
+}

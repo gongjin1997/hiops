@@ -19,7 +19,21 @@ export interface FileButtonProps extends Omit<ButtonProps, 'onClick' | 'type' | 
 
 /** 按钮选本地文件：选中就回调，用于“导入”“读取文件”这类选完立刻处理的操作。 */
 export const FileButton = React.forwardRef<HTMLButtonElement, FileButtonProps>(
-  ({ accept, onPick, inputLabel, inputId, disabled: own, loading, children, icon, variant = 'outline', ...button }, ref) => {
+  (
+    {
+      accept,
+      onPick,
+      inputLabel,
+      inputId,
+      disabled: own,
+      loading,
+      children,
+      icon,
+      variant = 'outline',
+      ...button
+    },
+    ref,
+  ) => {
     const input = React.useRef<HTMLInputElement>(null)
     const disabled = useDisabled(own)
     return (
@@ -39,7 +53,14 @@ export const FileButton = React.forwardRef<HTMLButtonElement, FileButtonProps>(
             if (file) onPick(file)
           }}
         />
-        <Button {...button} ref={ref} variant={variant} disabled={disabled} loading={loading} onClick={() => input.current?.click()}>
+        <Button
+          {...button}
+          ref={ref}
+          variant={variant}
+          disabled={disabled}
+          loading={loading}
+          onClick={() => input.current?.click()}
+        >
           {icon === undefined ? <Upload aria-hidden /> : icon}
           {children ?? msg.common.file.choose}
         </Button>
@@ -65,7 +86,15 @@ export interface FileFieldProps {
 export const FileField = React.forwardRef<HTMLButtonElement, FileFieldProps>(
   ({ value, onChange, accept, disabled, id, extra, ...rest }, ref) => (
     <div className="flex flex-wrap items-center gap-2 text-sm">
-      <FileButton ref={ref} accept={accept} disabled={disabled} inputLabel={rest['aria-label']} inputId={id} aria-invalid={rest['aria-invalid']} onPick={(f) => onChange?.(f)}>
+      <FileButton
+        ref={ref}
+        accept={accept}
+        disabled={disabled}
+        inputLabel={rest['aria-label']}
+        inputId={id}
+        aria-invalid={rest['aria-invalid']}
+        onPick={(f) => onChange?.(f)}
+      >
         {value ? msg.common.file.change : msg.common.file.choose}
       </FileButton>
       {value ? (
@@ -73,7 +102,13 @@ export const FileField = React.forwardRef<HTMLButtonElement, FileFieldProps>(
           <span className="min-w-0 truncate" title={value.name}>
             {value.name}
           </span>
-          <IconButton size="sm" label={msg.common.file.remove} icon={<X aria-hidden />} disabled={disabled} onClick={() => onChange?.(undefined)} />
+          <IconButton
+            size="sm"
+            label={msg.common.file.remove}
+            icon={<X aria-hidden />}
+            disabled={disabled}
+            onClick={() => onChange?.(undefined)}
+          />
         </>
       ) : (
         <span className="text-muted-foreground">{msg.common.file.none}</span>

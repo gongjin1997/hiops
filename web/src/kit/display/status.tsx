@@ -31,7 +31,15 @@ const icon: Record<Tone, React.ReactNode> = {
 }
 
 /** 圆点本身；没有文字时要给 label。 */
-export function ToneDot({ tone, label, className }: { tone: Tone; label?: string; className?: string }) {
+export function ToneDot({
+  tone,
+  label,
+  className,
+}: {
+  tone: Tone
+  label?: string
+  className?: string
+}) {
   return (
     <span
       role={label ? 'img' : undefined}
@@ -42,14 +50,27 @@ export function ToneDot({ tone, label, className }: { tone: Tone; label?: string
     >
       {/* 进行中：外圈慢慢扩开，减少动态效果时不动 */}
       {tone === 'processing' && (
-        <span className={cn('absolute inset-0 rounded-full opacity-60 motion-safe:animate-ping motion-reduce:hidden', dot[tone])} />
+        <span
+          className={cn(
+            'absolute inset-0 rounded-full opacity-60 motion-safe:animate-ping motion-reduce:hidden',
+            dot[tone],
+          )}
+        />
       )}
     </span>
   )
 }
 
 /** 状态点加文字：表格单元格、列表项。 */
-export function StatusDot({ tone, children, className }: { tone: Tone; children: React.ReactNode; className?: string }) {
+export function StatusDot({
+  tone,
+  children,
+  className,
+}: {
+  tone: Tone
+  children: React.ReactNode
+  className?: string
+}) {
   return (
     <span className={cn('inline-flex min-w-0 max-w-full items-center gap-2', className)}>
       <ToneDot tone={tone} />
@@ -59,13 +80,27 @@ export function StatusDot({ tone, children, className }: { tone: Tone; children:
 }
 
 /** 按状态字典显示状态点：<Status domain="stack" value="running" /> */
-export function Status({ domain, value }: { domain: StatusDomain; value: string | null | undefined }) {
+export function Status({
+  domain,
+  value,
+}: {
+  domain: StatusDomain
+  value: string | null | undefined
+}) {
   const st = statusOf(domain, value)
   return <StatusDot tone={st.tone}>{st.label}</StatusDot>
 }
 
 /** 状态标签：对象标题旁、确认框、摘要栏。 */
-export function StatusTag({ tone, children, icon: withIcon = true }: { tone: Tone; children: React.ReactNode; icon?: boolean }) {
+export function StatusTag({
+  tone,
+  children,
+  icon: withIcon = true,
+}: {
+  tone: Tone
+  children: React.ReactNode
+  icon?: boolean
+}) {
   return (
     <span
       data-tone={tone}
@@ -81,13 +116,31 @@ export function StatusTag({ tone, children, icon: withIcon = true }: { tone: Ton
 }
 
 /** 按状态字典显示状态标签。 */
-export function StatusBadge({ domain, value }: { domain: StatusDomain; value: string | null | undefined }) {
+export function StatusBadge({
+  domain,
+  value,
+}: {
+  domain: StatusDomain
+  value: string | null | undefined
+}) {
   const st = statusOf(domain, value)
   return <StatusTag tone={st.tone}>{st.label}</StatusTag>
 }
 
 /** 分类标签：没有好坏之分的属性（类型、来源、架构）。可以带一个移除按钮。 */
-export function Tag({ children, onRemove, removeLabel, className, title }: { children: React.ReactNode; onRemove?: () => void; removeLabel?: string; className?: string; title?: string }) {
+export function Tag({
+  children,
+  onRemove,
+  removeLabel,
+  className,
+  title,
+}: {
+  children: React.ReactNode
+  onRemove?: () => void
+  removeLabel?: string
+  className?: string
+  title?: string
+}) {
   return (
     <span
       title={title}
@@ -107,7 +160,12 @@ export function Tag({ children, onRemove, removeLabel, className, title }: { chi
           onClick={onRemove}
         >
           <svg viewBox="0 0 12 12" className="size-2.5" aria-hidden>
-            <path d="M2 2l8 8M10 2l-8 8" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+            <path
+              d="M2 2l8 8M10 2l-8 8"
+              stroke="currentColor"
+              strokeWidth="1.5"
+              strokeLinecap="round"
+            />
           </svg>
         </button>
       )}

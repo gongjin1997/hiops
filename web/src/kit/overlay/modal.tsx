@@ -15,15 +15,26 @@ const overlayClass =
 const closeClass =
   'absolute right-3 top-3 z-10 flex size-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40'
 
-/** 能填的字段：输入框、多行文本、下拉、编辑器；按钮和开关不算，禁用和只读的跳过。 */
+/** 能填的字段：输入框、多行文本、下拉、编辑器、已选中的单选项；按钮和开关不算，禁用和只读的跳过。 */
 const FIELD =
-  'input:not([type="hidden"]):not(:disabled):not([readonly]), input[role="combobox"]:not(:disabled), textarea:not(:disabled):not([readonly]), [contenteditable="true"]'
+  'input:not([type="hidden"]):not([type="file"]):not([aria-hidden="true"]):not(:disabled):not([readonly]), input[role="combobox"]:not(:disabled), textarea:not(:disabled):not([readonly]), [contenteditable="true"], [role="radio"][aria-checked="true"]:not(:disabled)'
 
-function focusFirst(root: HTMLElement | null, body: HTMLElement | null, prefer?: HTMLElement | null) {
+function focusFirst(
+  root: HTMLElement | null,
+  body: HTMLElement | null,
+  prefer?: HTMLElement | null,
+) {
   if (body && body.contains(document.activeElement)) return
   const target = prefer ?? body?.querySelector<HTMLElement>(FIELD)
   if (target) target.focus({ preventScroll: true })
   else root?.focus({ preventScroll: true })
+}
+
+/** 关闭后焦点还给谁：打开前聚焦的元素；从菜单项打开的，菜单已经收起，还给打开菜单的按钮。 */
+function openerOf(el: Element | null): HTMLElement | null {
+  if (!(el instanceof HTMLElement) || el === document.body) return null
+  const menu = el.closest('[role="menu"]')
+  return (menu && document.getElementById(menu.getAttribute('aria-labelledby') ?? '')) || el
 }
 
 interface BaseProps {
@@ -55,20 +66,29 @@ interface BaseProps {
 function useOverlay({ open, onOpened, onClosed, initialFocus }: BaseProps) {
   const panel = React.useRef<HTMLDivElement>(null)
   const body = React.useRef<HTMLDivElement>(null)
-  const was = React.useRef(false)
   const calls = React.useRef({ onOpened, onClosed })
   calls.current = { onOpened, onClosed }
-  React.useEffect(() => {
-    if (open === was.current) return
-    was.current = open
-    if (open) calls.current.onOpened?.()
-    else calls.current.onClosed?.()
-  }, [open])
+  // 在渲染时记下：带 autoFocus 的输入框一挂载就会把焦点拿走，等到副作用里再记就晚了
+  const opener = React.useRef<HTMLElement | null>(null)
+  const seen = React.useRef(false)
+  if (open && !seen.current) opener.current = openerOf(document.activeElement)
+  seen.current = open
   const autoFocus = (e: Event) => {
     e.preventDefault()
     focusFirst(panel.current, body.current, initialFocus?.current)
+    calls.current.onOpened?.()
   }
-  return { panel, body, autoFocus }
+  const returnFocus = (e: Event) => {
+    e.preventDefault()
+    // 焦点已经去了别处（又开了一个对话框、跳到别的页面）就不抢
+    if (!document.activeElement || document.activeElement === document.body) {
+      const back = opener.current?.isConnected ? opener.current : document.getElementById('hi-main')
+      back?.focus({ preventScroll: true })
+    }
+    // 还开着就被整块卸载的（换了页面）不算关闭
+    if (!seen.current) calls.current.onClosed?.()
+  }
+  return { panel, body, autoFocus, returnFocus }
 }
 
 const guard = (locked: boolean | undefined, maskClosable = true) => ({
@@ -90,6 +110,7 @@ export interface ModalProps extends BaseProps {
   cancelText?: React.ReactNode
   onOk?: () => void
   danger?: boolean
+  /** 主操作正在进行：只锁主按钮，仍可取消；取消不了的提交另外写 locked */
   busy?: boolean
   okDisabled?: boolean
   okRef?: React.Ref<HTMLButtonElement>
@@ -99,16 +120,43 @@ export interface ModalProps extends BaseProps {
 }
 
 export function Modal(props: ModalProps) {
-  const { open, title, description, onClose, locked, maskClosable, footer, children, bodyClassName, className, width = 520, okText, cancelText, onOk, danger, busy, okDisabled, okRef, role = 'dialog', bare, ...rest } = props
-  const { panel, body, autoFocus } = useOverlay(props)
-  const stop = locked || busy
+  const {
+    open,
+    title,
+    description,
+    onClose,
+    locked,
+    maskClosable,
+    footer,
+    children,
+    bodyClassName,
+    className,
+    width = 520,
+    okText,
+    cancelText,
+    onOk,
+    danger,
+    busy,
+    okDisabled,
+    okRef,
+    role = 'dialog',
+    bare,
+    ...rest
+  } = props
+  const { panel, body, autoFocus, returnFocus } = useOverlay(props)
   const foot =
     footer === undefined && onOk ? (
       <>
-        <Button variant="outline" onClick={onClose} disabled={stop}>
+        <Button variant="outline" onClick={onClose} disabled={locked}>
           {cancelText ?? msg.common.cancel}
         </Button>
-        <Button ref={okRef} variant={danger ? 'destructive' : 'default'} loading={busy} disabled={okDisabled} onClick={onOk}>
+        <Button
+          ref={okRef}
+          variant={danger ? 'destructive' : 'default'}
+          loading={busy}
+          disabled={okDisabled}
+          onClick={onOk}
+        >
           {okText ?? msg.common.ok}
         </Button>
       </>
@@ -116,7 +164,7 @@ export function Modal(props: ModalProps) {
       footer
     )
   return (
-    <DialogPrimitive.Root open={open} onOpenChange={(v) => !v && !stop && onClose?.()}>
+    <DialogPrimitive.Root open={open} onOpenChange={(v) => !v && !locked && onClose?.()}>
       <DialogPrimitive.Portal container={props.container}>
         <DialogPrimitive.Overlay className={overlayClass} />
         <DialogPrimitive.Content
@@ -127,7 +175,8 @@ export function Modal(props: ModalProps) {
           tabIndex={-1}
           aria-describedby={undefined}
           onOpenAutoFocus={autoFocus}
-          {...guard(stop, maskClosable)}
+          onCloseAutoFocus={returnFocus}
+          {...guard(locked, maskClosable)}
           style={{ '--modal-width': `${width}px` } as React.CSSProperties}
           className={cn(
             'fixed inset-x-0 bottom-0 z-50 flex max-h-[92vh] w-full flex-col rounded-t-xl border bg-card shadow-sheet outline-none data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=open]:slide-in-from-bottom-4',
@@ -141,14 +190,25 @@ export function Modal(props: ModalProps) {
             </DialogPrimitive.Title>
             {description && <div className="mt-1 text-13 text-muted-foreground">{description}</div>}
           </div>
-          <div ref={body} className={cn(bare ? 'flex min-h-0 flex-1 flex-col overflow-hidden' : 'min-h-0 flex-1 overflow-y-auto px-6 pb-2 pt-1', !bare && !foot && 'pb-6', bodyClassName)}>
+          <div
+            ref={body}
+            className={cn(
+              bare
+                ? 'flex min-h-0 flex-1 flex-col overflow-hidden'
+                : 'min-h-0 flex-1 overflow-y-auto px-6 pb-2 pt-1',
+              !bare && !foot && 'pb-6',
+              bodyClassName,
+            )}
+          >
             {children}
           </div>
           {foot && (
-            <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 px-6 pb-5 pt-4">{foot}</div>
+            <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 px-6 pb-5 pt-4">
+              {foot}
+            </div>
           )}
-          {!stop && !bare && onClose && (
-            <DialogPrimitive.Close className={closeClass} aria-label={msg.common.close}>
+          {!locked && !bare && onClose && (
+            <DialogPrimitive.Close className={closeClass} aria-label={msg.common.closeWindow}>
               <X className="size-4" aria-hidden />
             </DialogPrimitive.Close>
           )}
@@ -168,8 +228,23 @@ export interface DrawerProps extends BaseProps {
 }
 
 export function Drawer(props: DrawerProps) {
-  const { open, title, description, onClose, locked, maskClosable, footer, children, bodyClassName, className, size = 480, side = 'right', extra, ...rest } = props
-  const { panel, body, autoFocus } = useOverlay(props)
+  const {
+    open,
+    title,
+    description,
+    onClose,
+    locked,
+    maskClosable,
+    footer,
+    children,
+    bodyClassName,
+    className,
+    size = 480,
+    side = 'right',
+    extra,
+    ...rest
+  } = props
+  const { panel, body, autoFocus, returnFocus } = useOverlay(props)
   return (
     <DialogPrimitive.Root open={open} onOpenChange={(v) => !v && !locked && onClose?.()}>
       <DialogPrimitive.Portal container={props.container}>
@@ -181,12 +256,19 @@ export function Drawer(props: DrawerProps) {
           tabIndex={-1}
           aria-describedby={undefined}
           onOpenAutoFocus={autoFocus}
+          onCloseAutoFocus={returnFocus}
           {...guard(locked, maskClosable)}
-          style={side === 'bottom' ? undefined : { width: size === 'full' ? '100%' : `min(${size}px, 100vw)` }}
+          style={
+            side === 'bottom'
+              ? undefined
+              : { width: size === 'full' ? '100%' : `min(${size}px, 100vw)` }
+          }
           className={cn(
             'fixed z-50 flex flex-col bg-card shadow-sheet outline-none duration-200 data-[state=open]:animate-in data-[state=closed]:animate-out',
-            side === 'right' && 'inset-y-0 right-0 border-l data-[state=closed]:slide-out-to-right data-[state=open]:slide-in-from-right',
-            side === 'left' && 'inset-y-0 left-0 border-r data-[state=closed]:slide-out-to-left data-[state=open]:slide-in-from-left',
+            side === 'right' &&
+              'inset-y-0 right-0 border-l data-[state=closed]:slide-out-to-right data-[state=open]:slide-in-from-right',
+            side === 'left' &&
+              'inset-y-0 left-0 border-r data-[state=closed]:slide-out-to-left data-[state=open]:slide-in-from-left',
             side === 'bottom' &&
               'inset-x-0 bottom-0 max-h-[85vh] rounded-t-xl border-t data-[state=closed]:slide-out-to-bottom data-[state=open]:slide-in-from-bottom',
             className,
@@ -195,7 +277,9 @@ export function Drawer(props: DrawerProps) {
           <div className="flex min-h-14 shrink-0 items-center gap-3 border-b px-6 py-3 pr-14">
             <div className="min-w-0 flex-1">
               <DialogPrimitive.Title asChild>
-                <h2 className="truncate text-base font-semibold leading-6">{title ?? rest['aria-label']}</h2>
+                <h2 className="truncate text-base font-semibold leading-6">
+                  {title ?? rest['aria-label']}
+                </h2>
               </DialogPrimitive.Title>
               {description && <div className="text-13 text-muted-foreground">{description}</div>}
             </div>
@@ -205,10 +289,12 @@ export function Drawer(props: DrawerProps) {
             {children}
           </div>
           {footer && (
-            <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t px-6 py-3">{footer}</div>
+            <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t px-6 py-3">
+              {footer}
+            </div>
           )}
           {!locked && onClose && (
-            <DialogPrimitive.Close className={closeClass} aria-label={msg.common.close}>
+            <DialogPrimitive.Close className={closeClass} aria-label={msg.common.closeWindow}>
               <X className="size-4" aria-hidden />
             </DialogPrimitive.Close>
           )}

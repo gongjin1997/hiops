@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Chrome 88 内核兼容检查（在 pnpm build 之后运行）。
+ * Chrome 88 内核兼容检查（在 npm run build 之后运行）。
  *
  * 1. JS：用 es-check 按 browserslist（chrome >= 87）检查语法和 API。
  *    core-js 能垫的 API 会由 @vitejs/plugin-legacy 的 modernPolyfills 注入，所以忽略。
@@ -12,12 +12,12 @@
  */
 import { execFileSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { join, relative } from 'node:path'
 
 const dir = process.argv[2] || 'dist'
 const assets = join(dir, 'assets')
 if (!existsSync(assets)) {
-  console.error(`找不到 ${assets}，请先运行 pnpm build`)
+  console.error(`找不到 ${assets}，请先运行 npm run build`)
   process.exit(1)
 }
 
@@ -27,19 +27,20 @@ const fail = (msg) => {
   console.error(`✗ ${msg}`)
 }
 
-// 1. JS
+// 1. JS。es-check 只认相对路径
+const glob = './' + relative('.', assets)
 try {
   execFileSync(
     process.platform === 'win32' ? 'npx.cmd' : 'npx',
     [
       'es-check',
       'checkBrowser',
-      `./${assets}/*.js`,
+      `${glob}/*.js`,
       '--module',
       '--checkFeatures',
       '--ignorePolyfillable=core-js',
       '--ignore=ErrorCause,ArrayPrototypeGroup',
-      `--not=./${assets}/polyfills`,
+      `--not=${glob}/polyfills`,
       '--browserslistQuery=chrome >= 87',
       '--quiet',
     ],

@@ -15,6 +15,7 @@ import type {
 import { CircleHelp } from 'lucide-react'
 import * as React from 'react'
 import { Tooltip } from '@/components/ui/tooltip'
+import { msg } from '@/i18n'
 import { cn } from '@/lib/utils'
 import { DisabledContext, useDisabled } from '../controls/disabled'
 import { GROUP_CONTROL } from '../controls/toggles'
@@ -34,13 +35,21 @@ export interface FormInstance<V = unknown> extends RcFormInstance<V> {
 const keyOf = (name: Path) => (Array.isArray(name) ? name : [name]).join('.')
 
 /** 每张表单一个编号：字段的 id 由它和字段名拼成，同一页有几张表单也不重复。 */
-const scopes = new WeakMap<object, { root: HTMLElement | null }>()
+const scopes = new WeakMap<object, { root: HTMLElement | null; id: string }>()
 
 const FOCUSABLE =
-  'input:not([type="hidden"]):not(:disabled), textarea:not(:disabled), [contenteditable="true"], [role="switch"]:not(:disabled), [role="checkbox"]:not(:disabled), [role="radio"]:not(:disabled), button:not(:disabled)'
+  'input:not([type="hidden"]):not([aria-hidden="true"]):not(:disabled), textarea:not(:disabled), [contenteditable="true"], [role="switch"]:not(:disabled), [role="checkbox"]:not(:disabled), [role="radio"]:not(:disabled), button:not(:disabled)'
 
 export function focusInside(item: HTMLElement | null | undefined): boolean {
-  const el = item?.querySelector<HTMLElement>(FOCUSABLE)
+  // 一项里有好几个控件时（可增删的行、输入框加单位），先找标红的那个
+  if (item?.matches(FOCUSABLE)) {
+    item.focus({ preventScroll: true })
+    return document.activeElement === item
+  }
+  const wrong = item?.querySelector<HTMLElement>('[aria-invalid="true"]')
+  const el = wrong?.matches(FOCUSABLE)
+    ? wrong
+    : (wrong ?? item)?.querySelector<HTMLElement>(FOCUSABLE)
   if (!el) return false
   el.focus({ preventScroll: true })
   return document.activeElement === el
@@ -49,12 +58,16 @@ export function focusInside(item: HTMLElement | null | undefined): boolean {
 function enhance<V>(rc: RcFormInstance<V>): FormInstance<V> {
   const known = rc as FormInstance<V>
   if (typeof known.scrollToField === 'function') return known
-  const scope: { root: HTMLElement | null } = { root: null }
+  const scope: { root: HTMLElement | null; id: string } = { root: null, id: '' }
   const find = (name: Path) => {
     const key = keyOf(name)
     const items = scope.root?.querySelectorAll<HTMLElement>('[data-form-field]') ?? []
     for (const el of Array.from(items)) if (el.dataset.formField === key) return el
-    return undefined
+    // 和别的控件共用一个表单项的（noStyle）没有自己的外壳，按控件的 id 找
+    const control = document.getElementById(
+      `${scope.id}${(Array.isArray(name) ? name : [name]).join('_')}`,
+    )
+    return control && scope.root?.contains(control) ? control : undefined
   }
   const wrapped = {
     ...rc,
@@ -97,29 +110,6 @@ export interface FormProps<V = unknown> extends Omit<RcFormProps<V>, 'form' | 'c
   id?: string
 }
 
-/** 规则没写提示时的默认文字 */
-const messages = {
-  default: '${label}填写有误',
-  required: '请填写${label}',
-  whitespace: '${label}不能只有空格',
-  enum: '${label}不在可选范围内',
-  types: { email: '请填写正确的邮箱', url: '请填写正确的地址', number: '${label}要填数字', integer: '${label}要填整数' },
-  string: {
-    len: '${label}要正好 ${len} 个字符',
-    min: '${label}至少 ${min} 个字符',
-    max: '${label}最多 ${max} 个字符',
-    range: '${label}要在 ${min} 到 ${max} 个字符之间',
-  },
-  number: {
-    len: '${label}要等于 ${len}',
-    min: '${label}不能小于 ${min}',
-    max: '${label}不能大于 ${max}',
-    range: '${label}要在 ${min} 到 ${max} 之间',
-  },
-  array: { min: '${label}至少选 ${min} 个', max: '${label}最多选 ${max} 个' },
-  pattern: { mismatch: '${label}格式不正确' },
-}
-
 /** 竖排表单：标签在上、控件在下、错误写在控件下面。 */
 function FormRoot<V = unknown>({
   form: given,
@@ -134,13 +124,16 @@ function FormRoot<V = unknown>({
 }: FormProps<V>) {
   const [form] = useForm<V>(given)
   const auto = React.useId()
+  const formId = rest.id ?? auto
   const disabled = useDisabled(own)
   const attach = (el: HTMLElement | null) => {
     const scope = scopes.get(form)
-    if (scope && (el || !scope.root?.isConnected)) scope.root = el
+    if (!scope || (!el && scope.root?.isConnected)) return
+    scope.root = el
+    scope.id = formId
   }
   const body = (
-    <FormIdContext.Provider value={rest.id ?? auto}>
+    <FormIdContext.Provider value={formId}>
       <FormStyleContext.Provider value={{ requiredMark }}>
         <DisabledContext.Provider value={disabled}>{children}</DisabledContext.Provider>
       </FormStyleContext.Provider>
@@ -152,7 +145,7 @@ function FormRoot<V = unknown>({
       form={form as RcFormInstance<V>}
       component={component}
       className={className}
-      validateMessages={{ ...messages, ...rest.validateMessages }}
+      validateMessages={{ ...msg.common.validate, ...rest.validateMessages }}
       onFinishFailed={(info) => {
         onFinishFailed?.(info)
         const first = info.errorFields[0]?.name
@@ -204,7 +197,11 @@ export interface FormItemProps<V = unknown> {
 const isRequired = (rules: Rule[] | undefined, form: RcFormInstance): boolean =>
   !!rules?.some((r) => {
     const rule = typeof r === 'function' ? r(form) : r
-    return typeof rule === 'object' && rule.required === true && !('warningOnly' in rule && rule.warningOnly)
+    return (
+      typeof rule === 'object' &&
+      rule.required === true &&
+      !('warningOnly' in rule && rule.warningOnly)
+    )
   })
 
 const isGroupControl = (node: React.ReactNode) =>
@@ -240,8 +237,6 @@ function FormItem<V = unknown>(props: FormItemProps<V>) {
   const parentErrors = React.useContext(NestedErrors)
   const hasName = name !== undefined && name !== null
   const path = hasName ? ((Array.isArray(name) ? name : [name]) as (string | number)[]) : []
-  const id = `${formId}${path.join('_')}`
-
   // 没有 name、也不靠别的字段刷新的，只是一层版式
   if (!hasName && !shouldUpdate && !dependencies) {
     const node = typeof children === 'function' ? null : children
@@ -271,17 +266,25 @@ function FormItem<V = unknown>(props: FormItemProps<V>) {
       messageVariables={{ label: textOf(shell.label) || String(path[path.length - 1] ?? '') }}
     >
       {(control: Record<string, unknown>, meta: Meta, form: RcFormInstance) => {
+        // 在 Form.List 里 name 只写行内那一段，完整路径从 meta 取：按路径定位出错的行、id 不重复都靠它
+        const full = hasName ? (meta.name as (string | number)[]) : path
+        const id = `${formId}${full.join('_')}`
         const errors = hasName ? meta.errors : []
         const required = shell.required ?? isRequired(rules, form)
         const render = (link: ControlLink): React.ReactNode => {
           if (typeof children === 'function')
-            return (children as (f: FormInstance<V>) => React.ReactNode)(form as unknown as FormInstance<V>)
+            return (children as (f: FormInstance<V>) => React.ReactNode)(
+              form as unknown as FormInstance<V>,
+            )
           if (!hasName) return children
           if (!React.isValidElement<Record<string, unknown>>(children)) return children
           const own = children.props
           const next: Record<string, unknown> = { ...control }
           // 控件自己的事件也要照常触发
-          for (const event of new Set([trigger, ...triggers(validateTrigger ?? context.validateTrigger)])) {
+          for (const event of new Set([
+            trigger,
+            ...triggers(validateTrigger ?? context.validateTrigger),
+          ])) {
             const wired = control[event] as ((...a: unknown[]) => void) | undefined
             const mine = own[event] as ((...a: unknown[]) => void) | undefined
             if (wired && mine) {
@@ -293,14 +296,20 @@ function FormItem<V = unknown>(props: FormItemProps<V>) {
           }
           if (own.id === undefined) next.id = link.id
           if (errors.length || shell.validateStatus === 'error') next['aria-invalid'] = true
-          if (link.describedBy) next['aria-describedby'] = own['aria-describedby'] ?? link.describedBy
+          if (link.describedBy)
+            next['aria-describedby'] = own['aria-describedby'] ?? link.describedBy
           if (required) next['aria-required'] = own['aria-required'] ?? true
-          if (link.labelledBy && own['aria-label'] === undefined) next['aria-labelledby'] = link.labelledBy
+          if (link.labelledBy && own['aria-label'] === undefined)
+            next['aria-labelledby'] = link.labelledBy
           return React.cloneElement(children, next)
         }
         if (noStyle)
           return (
-            <NestedField report={parentErrors} errors={errors} name={keyOf([...path, list ? 1 : 0])}>
+            <NestedField
+              report={parentErrors}
+              errors={errors}
+              name={keyOf([...path, list ? 1 : 0])}
+            >
               {render({ id })}
             </NestedField>
           )
@@ -309,7 +318,7 @@ function FormItem<V = unknown>(props: FormItemProps<V>) {
             {...shell}
             required={required}
             errors={errors}
-            fieldName={hasName ? keyOf(path) : undefined}
+            fieldName={hasName ? keyOf(full) : undefined}
             controlId={shell.htmlFor ?? (hasName ? id : undefined)}
             group={typeof children !== 'function' && isGroupControl(children)}
           >
@@ -369,6 +378,7 @@ export function ItemShell({
   errors,
   controlId,
   fieldName,
+  live,
   group,
   children,
   htmlFor: _htmlFor,
@@ -385,6 +395,8 @@ export function ItemShell({
   errors: React.ReactNode[]
   controlId?: string
   fieldName?: string
+  /** 错误由服务端或页面给出、焦点不会移过来：让读屏直接念出来 */
+  live?: boolean
   /** 控件是一组（单选、复选、分段）：标签用 aria-labelledby 关联 */
   group?: boolean
   htmlFor?: string
@@ -411,7 +423,8 @@ export function ItemShell({
   const extraId = `${auto}-extra`
   const labelId = `${auto}-label`
   const message = hasHelp ? help : all.length ? all.map((e, i) => <div key={i}>{e}</div>) : null
-  const describedBy = [message ? messageId : '', extra ? extraId : ''].filter(Boolean).join(' ') || undefined
+  const describedBy =
+    [message ? messageId : '', extra ? extraId : ''].filter(Boolean).join(' ') || undefined
   return (
     <div
       {...data}
@@ -437,7 +450,11 @@ export function ItemShell({
           )}
           {tooltip && (
             <Tooltip content={tooltip}>
-              <button type="button" className="inline-flex rounded text-muted-foreground" aria-label={typeof tooltip === 'string' ? tooltip : undefined}>
+              <button
+                type="button"
+                className="inline-flex rounded text-muted-foreground"
+                aria-label={typeof tooltip === 'string' ? tooltip : undefined}
+              >
                 <CircleHelp className="size-3.5" aria-hidden />
               </button>
             </Tooltip>
@@ -450,10 +467,15 @@ export function ItemShell({
       {message && (
         <div
           id={messageId}
-          role={failed ? 'alert' : undefined}
+          role={failed && live ? 'alert' : undefined}
+          data-field-error={failed ? '' : undefined}
           className={cn(
             'mt-1.5 text-13',
-            failed ? 'text-destructive' : validateStatus === 'warning' ? 'text-warning' : 'text-muted-foreground',
+            failed
+              ? 'text-destructive'
+              : validateStatus === 'warning'
+                ? 'text-warning'
+                : 'text-muted-foreground',
           )}
         >
           {message}
@@ -481,9 +503,23 @@ function ErrorList({ errors }: { errors?: React.ReactNode[] }) {
 }
 
 /** 两栏或三栏的字段：窄了自动变一栏。 */
-export function FieldGrid({ children, columns = 2, className }: { children: React.ReactNode; columns?: 2 | 3; className?: string }) {
+export function FieldGrid({
+  children,
+  columns = 2,
+  className,
+}: {
+  children: React.ReactNode
+  columns?: 2 | 3
+  className?: string
+}) {
   return (
-    <div className={cn('grid gap-x-4', columns === 2 ? 'sm:grid-cols-2' : 'sm:grid-cols-2 lg:grid-cols-3', className)}>
+    <div
+      className={cn(
+        'grid gap-x-4',
+        columns === 2 ? 'sm:grid-cols-2' : 'sm:grid-cols-2 lg:grid-cols-3',
+        className,
+      )}
+    >
       {children}
     </div>
   )

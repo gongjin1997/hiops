@@ -3,7 +3,14 @@ import * as React from 'react'
 import { cn } from '@/lib/utils'
 
 /** 收起的一段内容：表单里不常改的“高级设置”、只在需要时看的历史数据。收起时内容也留在页面里，表单照样取值和校验。 */
-export function Disclosure({ label, open, onOpenChange, defaultOpen = false, lazy, children }: {
+export function Disclosure({
+  label,
+  open,
+  onOpenChange,
+  defaultOpen = false,
+  lazy,
+  children,
+}: {
   label: React.ReactNode
   open?: boolean
   onOpenChange?: (open: boolean) => void
@@ -29,7 +36,10 @@ export function Disclosure({ label, open, onOpenChange, defaultOpen = false, laz
         }}
         className="-ml-1.5 inline-flex h-8 items-center gap-1.5 rounded-md px-1.5 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
       >
-        <ChevronRight className={cn('size-4 transition-transform duration-150', shown && 'rotate-90')} aria-hidden />
+        <ChevronRight
+          className={cn('size-4 transition-transform duration-150', shown && 'rotate-90')}
+          aria-hidden
+        />
         {label}
       </button>
       <div id={id} hidden={!shown} className="pt-3">

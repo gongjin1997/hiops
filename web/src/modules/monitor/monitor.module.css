@@ -1,18 +1,48 @@
 /* 监控告警分组样式：仅用令牌（DESIGN.md 4.8）。 */
 
 /* 六张统计卡一行，等宽；补充行都只有一行（StatTile），卡片等高。 */
-.stats { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 1rem; flex: none; }
+.stats {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 1rem;
+  flex: none;
+}
 /* 两列的图同高（144），下面两张卡片的上沿才对得齐 */
-.bars { position: relative; height: calc(2rem * 4.5); }
-.chartBody > div { min-height: 0; }
-.tableBody { max-height: calc(2rem * 4.5); overflow: auto; }
-.tableBody th { position: sticky; top: 0; background: hsl(var(--card)); }
+.bars {
+  position: relative;
+  height: calc(2rem * 4.5);
+}
+.chartBody > div {
+  min-height: 0;
+}
+.tableBody {
+  max-height: calc(2rem * 4.5);
+  overflow: auto;
+}
+.tableBody th {
+  position: sticky;
+  top: 0;
+  background: hsl(var(--card));
+}
 @media (max-width: 74rem) {
-  .stats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .stats {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
 }
 @media (max-width: 48rem) {
-  .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
-.dayLinks { position: absolute; display: flex; }
-.dayLinks > * { flex: 1 1 0; min-width: 0; }
-.dayLinks > a:hover, .dayLinks > a:focus-visible { background: hsl(var(--chart-1) / 0.12); }
+.dayLinks {
+  position: absolute;
+  display: flex;
+}
+.dayLinks > * {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.dayLinks > a:hover,
+.dayLinks > a:focus-visible {
+  background: hsl(var(--chart-1) / 0.12);
+}

@@ -1,35 +1,112 @@
 /* 登录与首次改密（docs/design/页面设计.md 7.9，P9）：没有外壳。
    宽度 ≥ 1024：左侧动画（D31，stage/），右侧白色表单栏，标志和表单左对齐、垂直居中，表单不再套卡片边框；
    更窄：画布上居中一列，宽 400；不到 480 宽时卡片去掉边框和阴影。页面自己滚动（body 不滚动）。 */
-.canvas { height: 100%; overflow: auto; background: hsl(var(--background)); }
-.panel { min-height: 100%; display: flex; justify-content: center; padding: 3rem 1rem; }
-.column { width: 100%; max-width: calc(3rem * 8 + 1rem); display: flex; flex-direction: column; align-items: center; }
-.brand { display: flex; flex-direction: column; align-items: center; margin-top: 3rem; text-align: center; }
-.card {
-  width: 100%; margin-top: 2rem; padding: 2rem; background: hsl(var(--card));
-  border: 1px solid hsl(var(--border)); border-radius: var(--radius); box-shadow: theme(boxShadow.card);
+.canvas {
+  height: 100%;
+  overflow: auto;
+  background: hsl(var(--background));
 }
-.cardDesc { margin: 0.25rem 0 1.5rem; color: hsl(var(--muted-foreground)); }
-.cardDesc b { color: hsl(var(--foreground)); font-weight: 600; }
-.divider { display: flex; align-items: center; gap: 1rem; margin: 1rem 0;
-  color: hsl(var(--muted-foreground)); font-size: 0.8125rem; line-height: 1.25rem; }
-.divider::before, .divider::after { content: ""; flex: 1; border-top: 1px solid hsl(var(--border)); }
-.help { margin: 1.5rem 0 0; text-align: center; color: hsl(var(--muted-foreground)); }
-.help p { margin: 0; }
+.panel {
+  min-height: 100%;
+  display: flex;
+  justify-content: center;
+  padding: 3rem 1rem;
+}
+.column {
+  width: 100%;
+  max-width: calc(3rem * 8 + 1rem);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+.brand {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  margin-top: 3rem;
+  text-align: center;
+}
+.card {
+  width: 100%;
+  margin-top: 2rem;
+  padding: 2rem;
+  background: hsl(var(--card));
+  border: 1px solid hsl(var(--border));
+  border-radius: var(--radius);
+  box-shadow: theme(boxShadow.card);
+}
+.cardDesc {
+  margin: 0.25rem 0 1.5rem;
+  color: hsl(var(--muted-foreground));
+}
+.cardDesc b {
+  color: hsl(var(--foreground));
+  font-weight: 600;
+}
+.divider {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  margin: 1rem 0;
+  color: hsl(var(--muted-foreground));
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+}
+.divider::before,
+.divider::after {
+  content: '';
+  flex: 1;
+  border-top: 1px solid hsl(var(--border));
+}
+.help {
+  margin: 1.5rem 0 0;
+  text-align: center;
+  color: hsl(var(--muted-foreground));
+}
+.help p {
+  margin: 0;
+}
 
 @media (min-width: 64em) {
-  .canvas { display: grid; grid-template-columns: minmax(0, 1fr) clamp(calc(3rem * 10), 36vw, calc(3rem * 12)); }
+  .canvas {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) clamp(calc(3rem * 10), 36vw, calc(3rem * 12));
+  }
   .panel {
-    align-items: flex-start; padding: 2rem 3rem; background: hsl(var(--card));
+    align-items: flex-start;
+    padding: 2rem 3rem;
+    background: hsl(var(--card));
     border-left: 1px solid hsl(var(--border));
   }
   /* margin: auto 0 在内容低于视口时垂直居中，超出视口时顶边贴住内边距不向上裁切（兼容 Chrome 92） */
-  .column { align-items: stretch; margin: auto 0; }
-  .brand { align-items: flex-start; margin-top: 0; text-align: left; }
-  .card { padding: 0; border: 0; border-radius: 0; box-shadow: none; background: transparent; }
-  .help { text-align: left; }
+  .column {
+    align-items: stretch;
+    margin: auto 0;
+  }
+  .brand {
+    align-items: flex-start;
+    margin-top: 0;
+    text-align: left;
+  }
+  .card {
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+    background: transparent;
+  }
+  .help {
+    text-align: left;
+  }
 }
 @media (max-width: 29.99em) {
-  .card { border: 0; box-shadow: none; background: transparent; padding: 1rem 0; }
-  .brand { margin-top: 1rem; }
+  .card {
+    border: 0;
+    box-shadow: none;
+    background: transparent;
+    padding: 1rem 0;
+  }
+  .brand {
+    margin-top: 1rem;
+  }
 }

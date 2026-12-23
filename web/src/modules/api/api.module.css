@@ -1,6 +1,11 @@
 /* 接口管理分组样式：仅用令牌（DESIGN.md 4.8）。 */
 
-.kvRow { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)) 2rem; gap: 0.5rem; align-items: center; }
+.kvRow {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr)) 2rem;
+  gap: 0.5rem;
+  align-items: center;
+}
 
 .paramRow {
   display: grid;
@@ -10,14 +15,31 @@
   padding-top: 0.75rem;
   border-top: 1px solid hsl(var(--border));
 }
-.paramRow > button { grid-column: 4; grid-row: 1; margin-top: 2rem; }
+.paramRow > button {
+  grid-column: 4;
+  grid-row: 1;
+  margin-top: 2rem;
+}
 @media (max-width: 48rem) {
-  .paramRow { grid-template-columns: minmax(0, 1fr) auto; }
-  .paramRow > div { grid-column: 1; }
-  .paramRow > button { grid-area: 1 / 2; }
+  .paramRow {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .paramRow > div {
+    grid-column: 1;
+  }
+  .paramRow > button {
+    grid-area: 1 / 2;
+  }
 }
 
 /* 表单级提示在操作行上方，给编号复制及手动回退留出整行（抽屉页脚允许换行）。 */
 
-.batchTable { display: contents; }
-.targets { max-height: 28vh; overflow: auto; padding-inline-start: 1.5rem; overflow-wrap: anywhere; }
+.batchTable {
+  display: contents;
+}
+.targets {
+  max-height: 28vh;
+  overflow: auto;
+  padding-inline-start: 1.5rem;
+  overflow-wrap: anywhere;
+}

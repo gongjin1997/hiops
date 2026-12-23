@@ -43,7 +43,10 @@ interface CommonProps<V extends string | number> {
   renderOption?: (option: Option<V>) => React.ReactNode
   /** 选中后在框里怎么显示 */
   renderValue?: (option: Option<V>) => React.ReactNode
+  /** 受控的开关；配合 onOpenChange 用 */
   open?: boolean
+  /** false：没有候选可选，只收用户输入的值，不出下拉（配合 creatable） */
+  popup?: boolean
   onOpenChange?: (open: boolean) => void
   /** 下拉底部的固定一行（状态、加载更多） */
   footer?: React.ReactNode
@@ -90,7 +93,8 @@ export interface MultiSelectProps<V extends string | number = string> extends Co
   maxTags?: number
 }
 
-export type SelectProps<V extends string | number = string> = SingleSelectProps<V> | MultiSelectProps<V>
+export type SelectProps<V extends string | number = string> =
+  SingleSelectProps<V> | MultiSelectProps<V>
 
 const isGroup = <V extends string | number>(o: Option<V> | OptionGroup<V>): o is OptionGroup<V> =>
   'options' in o && Array.isArray((o as OptionGroup<V>).options)
@@ -131,6 +135,7 @@ export function Select<V extends string | number = string>(props: SelectProps<V>
     renderOption,
     renderValue,
     open: openProp,
+    popup = true,
     onOpenChange,
     footer,
     onListScroll,
@@ -157,7 +162,7 @@ export function Select<V extends string | number = string>(props: SelectProps<V>
   const searchable = props.searchable ?? (!!controlledSearch || creatable || flat.length > 8)
 
   const [openState, setOpenState] = React.useState(false)
-  const open = (openProp ?? openState) && !disabled
+  const open = popup && (openProp ?? openState) && !disabled
   const [ownText, setOwnText] = React.useState('')
   const text = controlledSearch ? controlledSearch.value : ownText
   const [active, setActive] = React.useState(-1)
@@ -172,7 +177,7 @@ export function Select<V extends string | number = string>(props: SelectProps<V>
   const setText = (v: string) => (controlledSearch ? controlledSearch.onChange(v) : setOwnText(v))
   const setOpen = (next: boolean) => {
     if (next === open) return
-    if (next && disabled) return
+    if (next && (disabled || !popup)) return
     setOpenState(next)
     onOpenChange?.(next)
     if (!next && text) setText('')
@@ -229,9 +234,7 @@ export function Select<V extends string | number = string>(props: SelectProps<V>
   }, [open, q])
   React.useEffect(() => {
     if (!open || active < 0) return
-    list.current
-      ?.querySelector(`[data-index="${active}"]`)
-      ?.scrollIntoView?.({ block: 'nearest' })
+    list.current?.querySelector(`[data-index="${active}"]`)?.scrollIntoView?.({ block: 'nearest' })
   }, [active, open])
 
   const choose = (o: Option<V>) => {
@@ -342,7 +345,6 @@ export function Select<V extends string | number = string>(props: SelectProps<V>
   const singleNode = single && (renderValue ? renderValue(single) : labelOf(single))
   const canClear = clearable && !disabled && (values.length > 0 || (creatable && text !== ''))
   const invalid = aria['aria-invalid']
-  const noPopup = openProp === false
 
   let index = -1
   return (
@@ -360,18 +362,20 @@ export function Select<V extends string | number = string>(props: SelectProps<V>
             multiple && 'h-auto min-h-9 py-1',
             multiple && values.length > 0 && 'pl-1.5',
             multiple && size === 'sm' && 'min-h-8',
-            disabled ? 'cursor-not-allowed bg-muted opacity-70 hover:border-input' : 'cursor-pointer',
+            disabled
+              ? 'cursor-not-allowed bg-muted opacity-70 hover:border-input'
+              : 'cursor-pointer',
             invalid && 'border-destructive hover:border-destructive',
             className,
           )}
           style={style}
-          title={title}
+          title={title ?? (single ? textOf(singleNode) || undefined : undefined)}
           onMouseDown={(e) => {
             if (disabled || e.button !== 0) return
             // 点在框的空白处：焦点交给输入框，展开下拉；点在输入框里允许移动光标
             if (e.target !== input.current) e.preventDefault()
             input.current?.focus({ preventScroll: true })
-            if (noPopup) return
+            if (!popup) return
             if (!open) setOpen(true)
             else if (!searchable || e.target !== input.current) setOpen(false)
           }}
@@ -464,7 +468,7 @@ export function Select<V extends string | number = string>(props: SelectProps<V>
                   return
                 }
                 setText(v)
-                if (!open && !noPopup) setOpen(true)
+                if (!open && popup) setOpen(true)
               }}
               onCompositionStart={() => (composing.current = true)}
               onCompositionEnd={() => (composing.current = false)}
@@ -496,7 +500,7 @@ export function Select<V extends string | number = string>(props: SelectProps<V>
           )}
           {loading ? (
             <Loader2 className="size-4 shrink-0 animate-spin text-muted-foreground" aria-hidden />
-          ) : noPopup ? null : (
+          ) : !popup ? null : (
             <ChevronDown
               aria-hidden
               className="size-4 shrink-0 text-muted-foreground transition-transform duration-200 group-data-[state=open]/select:rotate-180"
@@ -542,7 +546,11 @@ export function Select<V extends string | number = string>(props: SelectProps<V>
             {[...groups, ...(fresh ? [{ items: [fresh], label: undefined }] : [])].map((g, gi) => {
               if (index + 1 >= limit) return null
               return (
-                <div key={gi} role={g.label ? 'group' : undefined} aria-label={g.label ? textOf(g.label) : undefined}>
+                <div
+                  key={gi}
+                  role={g.label ? 'group' : undefined}
+                  aria-label={g.label ? textOf(g.label) : undefined}
+                >
                   {g.label && (
                     <div className="px-2 pb-1 pt-2 text-xs font-medium text-muted-foreground">
                       {g.label}
@@ -598,7 +606,9 @@ export function Select<V extends string | number = string>(props: SelectProps<V>
             })}
             {shown.length === 0 && (
               <div role="status" className="px-3 py-5 text-center text-13 text-muted-foreground">
-                {loading && !emptyText ? msg.common.loading : (emptyText ?? (q ? msg.common.noMatch : msg.common.noOptions))}
+                {loading && !emptyText
+                  ? msg.common.loading
+                  : (emptyText ?? (q ? msg.common.noMatch : msg.common.noOptions))}
               </div>
             )}
           </div>
@@ -691,7 +701,13 @@ export function ComboInput({
                 e.preventDefault()
                 if (!visible) return setOpen(true)
                 const step = e.key === 'ArrowDown' ? 1 : -1
-                setActive((i) => (i < 0 ? (step === 1 ? 0 : shown.length - 1) : (i + step + shown.length) % shown.length))
+                setActive((i) =>
+                  i < 0
+                    ? step === 1
+                      ? 0
+                      : shown.length - 1
+                    : (i + step + shown.length) % shown.length,
+                )
               } else if (e.key === 'Enter' && visible && active >= 0) {
                 e.preventDefault()
                 pick(shown[active])
@@ -715,7 +731,10 @@ export function ComboInput({
               <X className="size-3.5" />
             </button>
           ) : (
-            <ChevronDown aria-hidden className="pointer-events-none absolute right-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+            <ChevronDown
+              aria-hidden
+              className="pointer-events-none absolute right-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
+            />
           )}
         </div>
       </PopoverPrimitive.Anchor>
@@ -739,7 +758,11 @@ export function ComboInput({
                 id={`${listId}-${i}`}
                 role="option"
                 aria-selected={String(o.value) === value}
-                className={cn('flex min-h-8 cursor-pointer items-center rounded-md px-2 text-sm', i === active && 'bg-accent')}
+                title={o.title ?? (textOf(labelOf(o)) || undefined)}
+                className={cn(
+                  'flex min-h-8 cursor-pointer items-center rounded-md px-2 text-sm',
+                  i === active && 'bg-accent',
+                )}
                 onMouseMove={() => setActive(i)}
                 onClick={() => pick(o)}
               >

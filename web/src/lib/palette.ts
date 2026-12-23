@@ -7,7 +7,8 @@ import { useDark } from '@/lib/theme'
  */
 
 /** cssVar('foreground') → hsl(var(--foreground)) */
-export const cssVar = (name: string, alpha?: number) => `hsl(var(--${name})${alpha === undefined ? '' : ` / ${alpha}`})`
+export const cssVar = (name: string, alpha?: number) =>
+  `hsl(var(--${name})${alpha === undefined ? '' : ` / ${alpha}`})`
 
 /** 当前外观下的实际颜色，写成带逗号的 hsl()，画布和图表库都认得。 */
 export function readColor(name: string, alpha = 1): string {
@@ -24,5 +25,7 @@ export function useColors() {
   return useMemo(() => (name: string, alpha?: number) => readColor(name, alpha), [dark])
 }
 
-export const FONT = '"Figtree Variable", "Noto Sans SC Variable", "PingFang SC", "Microsoft YaHei", sans-serif'
-export const FONT_MONO = 'ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace'
+export const FONT =
+  '"Figtree Variable", "Noto Sans SC Variable", "PingFang SC", "Microsoft YaHei", sans-serif'
+export const FONT_MONO =
+  'ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace'

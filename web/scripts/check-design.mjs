@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * 设计规则检查：把容易回潮的几条写成脚本，pnpm verify 时一起跑。
+ * 设计规则检查：把容易回潮的几条写成脚本，npm run lint 时一起跑。
  *   1. 不写零散字号：text-[13px] 这类一律用 tailwind.config.ts 里的字号阶梯
  *   2. 不写死颜色：#rrggbb、rgb()、hsl(数字) 只允许出现在白名单文件里（终端配色、取色器、颜色工具）
  *   3. 橙色（primary）只给主按钮、勾选控件和焦点：业务页面里不用 tone="primary" 的标签、状态点、进度条
@@ -15,23 +15,20 @@ const walk = (d) => {
   for (const f of fs.readdirSync(d, { withFileTypes: true })) {
     const p = path.join(d, f.name)
     if (f.isDirectory()) {
-      if (!['__tests__', 'node_modules'].includes(f.name)) walk(p)
+      if (!['test', 'testing', 'node_modules'].includes(f.name)) walk(p)
     } else if (/\.(tsx?|css)$/.test(f.name) && !/\.test\./.test(f.name)) files.push(p)
   }
 }
 walk(path.join(root, 'src'))
 
 const colorAllow = [
-  'src/components/terminal/',
-  'src/components/common/color-picker.tsx',
+  'src/domain/Log/colors.ts',
   'src/lib/color.ts',
+  'src/lib/palette.ts',
   'src/lib/theme.ts',
-  'src/components/common/watermark.tsx',
   'src/styles/',
-  'src/modules/components-demo/demos/inputs.tsx',
-  'src/modules/components-demo/demos/ops.tsx',
-  // 编程语言的标识色是数据本身，不是界面配色
-  'src/modules/examples/pages/apps-page.tsx',
+  // 登录页的画布动画，颜色跟着场景走
+  'src/modules/auth/stage/scene.ts',
 ]
 
 const problems = []

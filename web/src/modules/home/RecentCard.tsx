@@ -1,53 +1,72 @@
-import { useState, type ReactNode } from "react";
-import { Link } from "@/lib/router";
+import { useState, type ReactNode } from 'react'
+import { Link } from '@/lib/router'
 
-import { Info } from "lucide-react";
-import { msg } from "@/i18n";
-import { useNavigation } from "@/lib/auth";
-import { envHref, useCurrentEnvironment } from "@/lib/env";
-import { useMedia } from "@/lib/compat/useMedia";
-import { isApiError } from "@/lib/request/errors";
-import { useRecentDeployments } from "./recentDeployments";
-import M from "./deploymentMessages.json";
-import { DataTable, ForbiddenState, NameLink, Panel, RefreshButton, StatusDot, Time, TIME_WIDTH, Tooltip, UpdatedAt } from "@/kit";
+import { Info } from 'lucide-react'
+import { msg } from '@/i18n'
+import { useNavigation } from '@/lib/auth'
+import { envHref, useCurrentEnvironment } from '@/lib/env'
+import { useMedia } from '@/lib/compat/useMedia'
+import { isApiError } from '@/lib/request/errors'
+import { useRecentDeployments } from './recentDeployments'
+import M from './deploymentMessages.json'
+import {
+  DataTable,
+  ForbiddenState,
+  NameLink,
+  Panel,
+  RefreshButton,
+  StatusDot,
+  Time,
+  TIME_WIDTH,
+  Tooltip,
+  UpdatedAt,
+} from '@/kit'
 
-const P = msg.home.projects;
-const cols = msg.apps.stacks.cols;
-type Props = { env: string; actor: string; canDelivery: boolean; refresh?: ReactNode; children: ReactNode };
+const P = msg.home.projects
+const cols = msg.apps.stacks.cols
+type Props = {
+  env: string
+  actor: string
+  canDelivery: boolean
+  refresh?: ReactNode
+  children: ReactNode
+}
 
 export function RecentCard(props: Props) {
-  const { env, actor, canDelivery, children } = props;
-  const nav = useNavigation(env);
+  const { env, actor, canDelivery, children } = props
+  const nav = useNavigation(env)
   const authorized =
-    actor && !nav.error && nav.data?.environmentId === env && nav.data.permissions.includes("deploy.stack:read");
+    actor &&
+    !nav.error &&
+    nav.data?.environmentId === env &&
+    nav.data.permissions.includes('deploy.stack:read')
   const all = canDelivery && (
     <>
-    {props.refresh}
-    <Link to={envHref(env, "delivery/projects")} className="underline decoration-foreground/30 underline-offset-4 hover:decoration-foreground">
-      {P.viewAll}
-    </Link>
+      {props.refresh}
+      <Link
+        to={envHref(env, 'delivery/projects')}
+        className="underline decoration-foreground/30 underline-offset-4 hover:decoration-foreground"
+      >
+        {P.viewAll}
+      </Link>
     </>
-  );
+  )
   if (!authorized)
     return (
-      <Panel
-        padding="none"
-        title={P.title}
-        extra={all}
-      >
+      <Panel padding="none" title={P.title} extra={all}>
         {children}
       </Panel>
-    );
-  return <WithDeployments key={JSON.stringify([env, actor])} {...props} all={all} />;
+    )
+  return <WithDeployments key={JSON.stringify([env, actor])} {...props} all={all} />
 }
 
 function WithDeployments({ env, actor, canDelivery, children, all }: Props & { all: ReactNode }) {
-  const [tab, setTab] = useState("projects");
-  const narrow = useMedia("(max-width: 1359px)");
-  const active = !canDelivery || tab === "deployments";
-  const current = useCurrentEnvironment();
-  const query = useRecentDeployments(env, actor, current.env?.appId, active && !current.loading);
-  const denied = isApiError(query.error) && [401, 403].includes(query.error.status);
+  const [tab, setTab] = useState('projects')
+  const narrow = useMedia('(max-width: 1359px)')
+  const active = !canDelivery || tab === 'deployments'
+  const current = useCurrentEnvironment()
+  const query = useRecentDeployments(env, actor, current.env?.appId, active && !current.loading)
+  const denied = isApiError(query.error) && [401, 403].includes(query.error.status)
   const extra = active
     ? !denied && (
         <>
@@ -58,27 +77,34 @@ function WithDeployments({ env, actor, canDelivery, children, all }: Props & { a
           </Tooltip>
           {!query.error && <UpdatedAt at={query.dataUpdatedAt} />}
           <RefreshButton onRefresh={() => void query.refetch()} refreshing={query.isFetching} />
-          <Link to={envHref(env, "apps/stacks")} className="underline decoration-foreground/30 underline-offset-4 hover:decoration-foreground">
+          <Link
+            to={envHref(env, 'apps/stacks')}
+            className="underline decoration-foreground/30 underline-offset-4 hover:decoration-foreground"
+          >
             {M.list}
           </Link>
         </>
       )
-    : all;
+    : all
   return (
     <Panel
       padding="none"
       aria-label={M.recent}
       title={canDelivery ? undefined : M.title}
       extra={canDelivery ? undefined : extra}
-      tabs={canDelivery ? {
-        items: [
-          { key: "projects", label: P.title },
-          { key: "deployments", label: M.title },
-        ],
-        active: tab,
-        onChange: setTab,
-        extra,
-      } : undefined}
+      tabs={
+        canDelivery
+          ? {
+              items: [
+                { key: 'projects', label: P.title },
+                { key: 'deployments', label: M.title },
+              ],
+              active: tab,
+              onChange: setTab,
+              extra,
+            }
+          : undefined
+      }
     >
       {!active ? (
         children
@@ -94,22 +120,28 @@ function WithDeployments({ env, actor, canDelivery, children, all }: Props & { a
           data={query.error ? undefined : query.data?.rows}
           columns={[
             {
-              key: "name",
+              key: 'name',
               title: cols.name,
               // 1280 宽下左栏内宽约 635，收窄前四列以完整保留开始时间并消除横向滚动；1366 及以上首列弹性占满余宽
               ...(narrow ? { width: 128 } : {}),
               render: (_, r) => <NameLink to={r.to}>{r.title}</NameLink>,
             },
-            { key: "kind", title: M.kind, width: narrow ? 96 : 104, dataIndex: "kind" },
-            { key: "service", title: cols.service, width: narrow ? 92 : 116, ellipsis: true, dataIndex: "service" },
+            { key: 'kind', title: M.kind, width: narrow ? 96 : 104, dataIndex: 'kind' },
             {
-              key: "status",
+              key: 'service',
+              title: cols.service,
+              width: narrow ? 92 : 116,
+              ellipsis: true,
+              dataIndex: 'service',
+            },
+            {
+              key: 'status',
               title: cols.status,
               width: narrow ? 100 : 116,
               render: (_, r) => <StatusDot tone={r.tone}>{r.label}</StatusDot>,
             },
             {
-              key: "start",
+              key: 'start',
               title: M.started,
               width: TIME_WIDTH,
               render: (_, r) => <Time value={r.at} />,
@@ -122,5 +154,5 @@ function WithDeployments({ env, actor, canDelivery, children, all }: Props & { a
         />
       )}
     </Panel>
-  );
+  )
 }

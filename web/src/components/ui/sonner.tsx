@@ -1,4 +1,5 @@
 import { Toaster as Sonner } from 'sonner'
+import { msg } from '@/i18n'
 
 /** 全局消息提示容器，用法：import { toast } from 'sonner'; toast.success('已保存') */
 export function Toaster() {
@@ -6,6 +7,7 @@ export function Toaster() {
     <Sonner
       position="top-center"
       closeButton={false}
+      containerAriaLabel={msg.common.toastRegion}
       duration={3000}
       toastOptions={{
         classNames: {

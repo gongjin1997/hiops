@@ -1,3 +1,7 @@
 /* 运维作业分组样式：仅用设计令牌（DESIGN.md 4.8）。 */
 /* 说明文字里的链接按钮：跟说明同字号 */
-.inlineLink.inlineLink { height: auto; font-size: inherit; line-height: inherit; }
+.inlineLink.inlineLink {
+  height: auto;
+  font-size: inherit;
+  line-height: inherit;
+}

@@ -36,14 +36,26 @@ export default {
     extend: {
       colors: {
         border: { DEFAULT: color('border'), strong: color('border-strong') },
-        shell: { DEFAULT: color('shell'), foreground: color('shell-foreground'), muted: color('shell-muted'), accent: color('shell-accent'), border: color('shell-border'), primary: color('shell-primary') },
+        shell: {
+          DEFAULT: color('shell'),
+          foreground: color('shell-foreground'),
+          muted: color('shell-muted'),
+          accent: color('shell-accent'),
+          border: color('shell-border'),
+          primary: color('shell-primary'),
+        },
         input: color('input'),
         /** 弹窗、抽屉后面的遮罩，浅色和深色各一套透明度 */
         overlay: 'hsl(var(--overlay))',
         ring: color('ring'),
         background: color('background'),
         foreground: color('foreground'),
-        primary: { DEFAULT: color('primary'), foreground: color('primary-foreground'), soft: color('primary-soft'), hover: color('primary-hover') },
+        primary: {
+          DEFAULT: color('primary'),
+          foreground: color('primary-foreground'),
+          soft: color('primary-soft'),
+          hover: color('primary-hover'),
+        },
         secondary: { DEFAULT: color('secondary'), foreground: color('secondary-foreground') },
         muted: { DEFAULT: color('muted'), foreground: color('muted-foreground') },
         accent: { DEFAULT: color('accent'), foreground: color('accent-foreground') },
@@ -52,10 +64,27 @@ export default {
         'table-hover': color('table-hover'),
         card: { DEFAULT: color('card'), foreground: color('card-foreground') },
         popover: { DEFAULT: color('popover'), foreground: color('popover-foreground') },
-        destructive: { DEFAULT: color('destructive'), foreground: color('destructive-foreground'), soft: color('destructive-soft'), hover: color('destructive-hover') },
-        success: { DEFAULT: color('success'), foreground: color('success-foreground'), soft: color('success-soft') },
-        warning: { DEFAULT: color('warning'), foreground: color('warning-foreground'), soft: color('warning-soft') },
-        info: { DEFAULT: color('info'), foreground: color('info-foreground'), soft: color('info-soft') },
+        destructive: {
+          DEFAULT: color('destructive'),
+          foreground: color('destructive-foreground'),
+          soft: color('destructive-soft'),
+          hover: color('destructive-hover'),
+        },
+        success: {
+          DEFAULT: color('success'),
+          foreground: color('success-foreground'),
+          soft: color('success-soft'),
+        },
+        warning: {
+          DEFAULT: color('warning'),
+          foreground: color('warning-foreground'),
+          soft: color('warning-soft'),
+        },
+        info: {
+          DEFAULT: color('info'),
+          foreground: color('info-foreground'),
+          soft: color('info-soft'),
+        },
         chart: {
           1: color('chart-1'),
           2: color('chart-2'),
@@ -81,7 +110,14 @@ export default {
         sans: ['"Figtree Variable"', '"Noto Sans SC Variable"', ...cjk],
         /* 大号数字：和正文同一套字体（taste：衬线只在品牌本身或明确要求时用），靠字号和字重区分 */
         display: ['"Figtree Variable"', '"Noto Sans SC Variable"', ...cjk],
-        mono: ['ui-monospace', 'SFMono-Regular', 'Menlo', 'Consolas', '"Liberation Mono"', 'monospace'],
+        mono: [
+          'ui-monospace',
+          'SFMono-Regular',
+          'Menlo',
+          'Consolas',
+          '"Liberation Mono"',
+          'monospace',
+        ],
       },
       /*
        * 产品界面用固定字号阶梯，页面里不写零散的 px：
@@ -124,13 +160,34 @@ export default {
         sheet: '0 16px 48px -12px rgb(60 50 40 / 0.22)',
       },
       keyframes: {
-        'accordion-down': { from: { height: '0' }, to: { height: 'var(--radix-collapsible-content-height)' } },
-        'accordion-up': { from: { height: 'var(--radix-collapsible-content-height)' }, to: { height: '0' } },
-        'acc-down': { from: { height: '0' }, to: { height: 'var(--radix-accordion-content-height)' } },
-        'acc-up': { from: { height: 'var(--radix-accordion-content-height)' }, to: { height: '0' } },
-        'route-progress': { '0%': { transform: 'translateX(-100%)' }, '100%': { transform: 'translateX(250%)' } },
+        'accordion-down': {
+          from: { height: '0' },
+          to: { height: 'var(--radix-collapsible-content-height)' },
+        },
+        'accordion-up': {
+          from: { height: 'var(--radix-collapsible-content-height)' },
+          to: { height: '0' },
+        },
+        'acc-down': {
+          from: { height: '0' },
+          to: { height: 'var(--radix-accordion-content-height)' },
+        },
+        'acc-up': {
+          from: { height: 'var(--radix-accordion-content-height)' },
+          to: { height: '0' },
+        },
+        'route-progress': {
+          '0%': { transform: 'translateX(-100%)' },
+          '100%': { transform: 'translateX(250%)' },
+        },
         // 像素加载动画：格子依次出现，保持一会儿，再依次擦掉（配合 steps 按步跳）
-        'pixel-type': { '0%': { opacity: '0' }, '5%': { opacity: '1' }, '60%': { opacity: '1' }, '62%': { opacity: '0' }, '100%': { opacity: '0' } },
+        'pixel-type': {
+          '0%': { opacity: '0' },
+          '5%': { opacity: '1' },
+          '60%': { opacity: '1' },
+          '62%': { opacity: '0' },
+          '100%': { opacity: '0' },
+        },
         'pixel-blink': { '0%': { opacity: '1' }, '50%': { opacity: '0' } },
       },
       animation: {

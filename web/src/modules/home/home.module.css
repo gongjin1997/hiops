@@ -1,11 +1,37 @@
 /* 运维总览样式：仅用令牌（DESIGN.md 4.8、7.2）。 */
 
-.shortTitle, .fullTitle { display: flex; align-items: center; gap: 0.5rem; }
-.shortTitle b { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.fullTitle b { white-space: normal; overflow-wrap: anywhere; }
-.shortTitle > :last-child, .fullTitle > :last-child { flex: none; }
-.dayLinks { position: absolute; inset: 0 0 auto; display: flex; height: calc(3 * 1.5rem); }
-.dayLinks > * { flex: 1 1 0; min-width: 0; }
-.dayLinks > a:hover, .dayLinks > a:focus-visible { background: hsl(var(--chart-1) / 0.12); }
+.shortTitle,
+.fullTitle {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+.shortTitle b {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.fullTitle b {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.shortTitle > :last-child,
+.fullTitle > :last-child {
+  flex: none;
+}
+.dayLinks {
+  position: absolute;
+  inset: 0 0 auto;
+  display: flex;
+  height: calc(3 * 1.5rem);
+}
+.dayLinks > * {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.dayLinks > a:hover,
+.dayLinks > a:focus-visible {
+  background: hsl(var(--chart-1) / 0.12);
+}
 
 /* 待处理事项：每行一个对象，左侧按状态着色的图标块 */

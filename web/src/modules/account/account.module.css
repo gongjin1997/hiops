@@ -1,6 +1,20 @@
 /* 个人账号（docs/design/页面设计.md 7.10，P3）：右栏的分区内容；安全分区左右两栏，窄屏上下排。 */
-.section { padding: 1.5rem; display: flex; flex-direction: column; gap: 2rem; overflow: auto; flex: 1 1 0; min-height: 0; }
+.section {
+  padding: 1.5rem;
+  display: flex;
+  flex-direction: column;
+  gap: 2rem;
+  overflow: auto;
+  flex: 1 1 0;
+  min-height: 0;
+}
 
 /* 整页滚动（手机或矮屏，3.6）：按内容撑高；手机左右留 16 */
-:global([data-hi-flow]) .section { flex: none; overflow: visible; }
-:global([data-hi-phone]) .section { padding: 1rem; gap: 1.5rem; }
+:global([data-hi-flow]) .section {
+  flex: none;
+  overflow: visible;
+}
+:global([data-hi-phone]) .section {
+  padding: 1rem;
+  gap: 1.5rem;
+}

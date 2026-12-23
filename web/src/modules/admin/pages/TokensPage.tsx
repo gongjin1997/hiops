@@ -1,98 +1,143 @@
 // 访问令牌管理（docs/design/页面设计.md 7.17，P1）：平台视角查看并吊销全部访问令牌，展示用户姓名而非原始 ID。
-import { useMemo } from "react";
-import { Link } from "@/lib/router";
+import { useMemo } from 'react'
+import { Link } from '@/lib/router'
 
-import { msg } from "@/i18n";
-import { usePermissions } from "@/lib/auth";
-import { useListState } from "@/lib/list";
-import { useAction } from "@/lib/query/action";
-import { enc } from "@/lib/request/client";
-import { adminApi, adminKeys, useAdminAccounts, useAdminTokens, type AdminTokenView } from "../api";
-import { computeTokenHealth } from "../util";
-import { Button, type Column, DataTable, Hint, Mono, RowActions, Status, Time, TIME_WIDTH, useConfirm } from "@/kit";
+import { msg } from '@/i18n'
+import { usePermissions } from '@/lib/auth'
+import { useListState } from '@/lib/list'
+import { useAction } from '@/lib/query/action'
+import { enc } from '@/lib/request/client'
+import { adminApi, adminKeys, useAdminAccounts, useAdminTokens, type AdminTokenView } from '../api'
+import { computeTokenHealth } from '../util'
+import {
+  Button,
+  type Column,
+  DataTable,
+  Hint,
+  Mono,
+  RowActions,
+  Status,
+  Time,
+  TIME_WIDTH,
+  useConfirm,
+} from '@/kit'
 
-const TK = msg.admin.tokens;
+const TK = msg.admin.tokens
 
 export function TokensPage() {
-  const perms = usePermissions(undefined);
-  const confirm = useConfirm();
-  const canRevoke = perms.has("system.user:write");
-  const list = useListState({ filterKeys: ["status"] });
+  const perms = usePermissions(undefined)
+  const confirm = useConfirm()
+  const canRevoke = perms.has('system.user:write')
+  const list = useListState({ filterKeys: ['status'] })
 
-  const tokens = useAdminTokens();
-  const accounts = useAdminAccounts(perms.has("system.user:read"));
+  const tokens = useAdminTokens()
+  const accounts = useAdminAccounts(perms.has('system.user:read'))
 
   const ownerMap = useMemo(() => {
-    const m = new Map<string, { name: string; username: string }>();
+    const m = new Map<string, { name: string; username: string }>()
     for (const a of accounts.data ?? []) {
-      m.set(a.id, { name: a.name, username: a.username });
+      m.set(a.id, { name: a.name, username: a.username })
     }
-    return m;
-  }, [accounts.data]);
+    return m
+  }, [accounts.data])
 
   const rows = useMemo(() => {
-    const kw = list.q.toLowerCase();
-    const st = list.filters.status;
+    const kw = list.q.toLowerCase()
+    const st = list.filters.status
     return tokens.data?.items.filter((t) => {
-      const h = computeTokenHealth(t.expiresAt, t.revokedAt);
-      if (st && h !== st) return false;
-      if (!kw) return true;
-      const owner = ownerMap.get(t.ownerId);
+      const h = computeTokenHealth(t.expiresAt, t.revokedAt)
+      if (st && h !== st) return false
+      if (!kw) return true
+      const owner = ownerMap.get(t.ownerId)
       return (
         t.name.toLowerCase().includes(kw) ||
         t.tokenPrefix.toLowerCase().includes(kw) ||
         (owner?.name.toLowerCase().includes(kw) ?? false) ||
         (owner?.username.toLowerCase().includes(kw) ?? false)
-      );
-    });
-  }, [tokens.data, list.q, list.filters.status, ownerMap]);
+      )
+    })
+  }, [tokens.data, list.q, list.filters.status, ownerMap])
 
-  const revoke = useAction(({ id }: Pick<AdminTokenView, "id" | "ownerId">) => adminApi.revokeToken(id), {
-    invalidate: (_, token) => [adminKeys.tokens(), adminKeys.tokens(token.ownerId)],
-    success: TK.revoked,
-  });
+  const revoke = useAction(
+    ({ id }: Pick<AdminTokenView, 'id' | 'ownerId'>) => adminApi.revokeToken(id),
+    {
+      invalidate: (_, token) => [adminKeys.tokens(), adminKeys.tokens(token.ownerId)],
+      success: TK.revoked,
+    },
+  )
 
   const columns: Column<AdminTokenView>[] = [
-    { key: "name", title: TK.cols.name, render: (_, r) => <span className="font-semibold">{r.name}</span> },
     {
-      key: "owner",
+      key: 'name',
+      title: TK.cols.name,
+      render: (_, r) => <span className="font-semibold">{r.name}</span>,
+    },
+    {
+      key: 'owner',
       title: TK.cols.owner,
       width: 164,
       render: (_, r) => {
-        const owner = ownerMap.get(r.ownerId);
-        if (!owner) return msg.common.empty;
+        const owner = ownerMap.get(r.ownerId)
+        if (!owner) return msg.common.empty
         return (
-          <Link to={`/console/admin/users/${enc(r.ownerId)}/tokens`} title={`${owner.name} (${owner.username})`}>
+          <Link
+            to={`/console/admin/users/${enc(r.ownerId)}/tokens`}
+            title={`${owner.name} (${owner.username})`}
+          >
             <span className="font-semibold">{owner.name}</span> <Hint>{owner.username}</Hint>
           </Link>
-        );
+        )
       },
     },
-    { key: "prefix", title: TK.cols.prefix, width: 152, render: (_, r) => <Mono>{r.tokenPrefix}</Mono> },
-    { key: "created", title: TK.cols.createdAt, width: TIME_WIDTH, defaultHidden: true, render: (_, r) => <Time value={r.createdAt} /> },
-    { key: "expires", title: TK.cols.expiresAt, width: TIME_WIDTH, defaultHidden: true, render: (_, r) => <Time value={r.expiresAt} /> },
     {
-      key: "lastUsed",
+      key: 'prefix',
+      title: TK.cols.prefix,
+      width: 152,
+      render: (_, r) => <Mono>{r.tokenPrefix}</Mono>,
+    },
+    {
+      key: 'created',
+      title: TK.cols.createdAt,
+      width: TIME_WIDTH,
+      defaultHidden: true,
+      render: (_, r) => <Time value={r.createdAt} />,
+    },
+    {
+      key: 'expires',
+      title: TK.cols.expiresAt,
+      width: TIME_WIDTH,
+      defaultHidden: true,
+      render: (_, r) => <Time value={r.expiresAt} />,
+    },
+    {
+      key: 'lastUsed',
       title: TK.cols.lastUsed,
       width: 184,
       render: (_, r) =>
         r.lastUsedAt ? (
           <span title={r.lastUsedIp}>
             <Time value={r.lastUsedAt} />
-            {r.lastUsedIp && <> <Hint>{r.lastUsedIp}</Hint></>}
+            {r.lastUsedIp && (
+              <>
+                {' '}
+                <Hint>{r.lastUsedIp}</Hint>
+              </>
+            )}
           </span>
         ) : (
-          <span className="text-muted-foreground text-13">{TK.neverUsed}</span>
+          <span className="text-13 text-muted-foreground">{TK.neverUsed}</span>
         ),
     },
     {
-      key: "status",
+      key: 'status',
       title: TK.cols.status,
       width: 104,
-      render: (_, r) => <Status domain="tokenHealth" value={computeTokenHealth(r.expiresAt, r.revokedAt)} />,
+      render: (_, r) => (
+        <Status domain="tokenHealth" value={computeTokenHealth(r.expiresAt, r.revokedAt)} />
+      ),
     },
     {
-      key: "ops",
+      key: 'ops',
       title: TK.cols.actions,
       width: 88,
       render: (_, r) =>
@@ -100,7 +145,7 @@ export function TokensPage() {
           <RowActions
             actions={[
               {
-                key: "revoke",
+                key: 'revoke',
                 label: TK.revoke,
                 danger: true,
                 onClick: () =>
@@ -116,7 +161,7 @@ export function TokensPage() {
           />
         ) : null,
     },
-  ];
+  ]
 
   return (
     <DataTable<AdminTokenView>
@@ -127,17 +172,24 @@ export function TokensPage() {
       query={tokens}
       empty={
         list.filtered
-          ? { title: TK.noMatch, action: <Button variant="outline" size="sm" onClick={list.reset}>{msg.common.reset}</Button> }
+          ? {
+              title: TK.noMatch,
+              action: (
+                <Button variant="outline" size="sm" onClick={list.reset}>
+                  {msg.common.reset}
+                </Button>
+              ),
+            }
           : { title: TK.emptyTitle, description: TK.emptyDesc }
       }
       toolbar={{
         search: { value: list.q, onChange: list.setQ, placeholder: TK.search },
         filters: [
           {
-            key: "status",
+            key: 'status',
             label: TK.statusFilter,
             value: list.filters.status,
-            onChange: (v) => list.setFilter("status", v),
+            onChange: (v) => list.setFilter('status', v),
             options: Object.entries(TK.statuses).map(([value, label]) => ({ value, label })),
           },
         ],
@@ -148,5 +200,5 @@ export function TokensPage() {
         refreshing: tokens.isFetching,
       }}
     />
-  );
+  )
 }

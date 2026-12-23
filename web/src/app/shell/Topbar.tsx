@@ -28,7 +28,17 @@ export interface TopbarProps {
   onOpenEnvSwitcher?: () => void
 }
 
-export function Topbar({ crumbs, env, platform, production, canManageEnvs, stayWhere, onOpenNav, onOpenSearch, onOpenEnvSwitcher }: TopbarProps) {
+export function Topbar({
+  crumbs,
+  env,
+  platform,
+  production,
+  canManageEnvs,
+  stayWhere,
+  onOpenNav,
+  onOpenSearch,
+  onOpenEnvSwitcher,
+}: TopbarProps) {
   const last = crumbs[crumbs.length - 1]
   const parents = crumbs.slice(0, -1)
   return (
@@ -39,11 +49,27 @@ export function Topbar({ crumbs, env, platform, production, canManageEnvs, stayW
         production && 'shadow-[inset_0_2px_0_hsl(var(--destructive))]',
       )}
     >
-      {onOpenNav && <IconButton label={H.openNav} icon={<PanelLeft aria-hidden />} onClick={onOpenNav} className="max-md:hidden" />}
+      {onOpenNav && (
+        <IconButton
+          label={H.openNav}
+          icon={<PanelLeft aria-hidden />}
+          onClick={onOpenNav}
+          className="max-md:hidden"
+        />
+      )}
       <div className="flex min-w-0 flex-1 items-center gap-1">
-        <EnvSwitcher env={env} platform={platform} canManage={canManageEnvs} stayWhere={stayWhere} onOpen={onOpenEnvSwitcher} />
+        <EnvSwitcher
+          env={env}
+          platform={platform}
+          canManage={canManageEnvs}
+          stayWhere={stayWhere}
+          onOpen={onOpenEnvSwitcher}
+        />
         {last && (
-          <nav aria-label={H.breadcrumb} className="flex min-w-0 items-center gap-1 text-13 text-shell-muted">
+          <nav
+            aria-label={H.breadcrumb}
+            className="flex min-w-0 items-center gap-1 text-13 text-shell-muted"
+          >
             {parents.map((c, i) => (
               <Fragment key={`${c.label}-${i}`}>
                 <Separator className="max-lg:hidden" />
@@ -60,7 +86,10 @@ export function Topbar({ crumbs, env, platform, production, canManageEnvs, stayW
               </Fragment>
             ))}
             <Separator className="max-sm:hidden" />
-            <h1 title={last.label} className="min-w-0 truncate px-1.5 text-sm font-medium text-foreground">
+            <h1
+              title={last.label}
+              className="min-w-0 truncate px-1.5 text-sm font-medium text-foreground"
+            >
               {last.label}
             </h1>
           </nav>
@@ -85,4 +114,6 @@ export function Topbar({ crumbs, env, platform, production, canManageEnvs, stayW
   )
 }
 
-const Separator = ({ className }: { className?: string }) => <ChevronRight aria-hidden className={cn('size-3.5 shrink-0 opacity-50', className)} />
+const Separator = ({ className }: { className?: string }) => (
+  <ChevronRight aria-hidden className={cn('size-3.5 shrink-0 opacity-50', className)} />
+)

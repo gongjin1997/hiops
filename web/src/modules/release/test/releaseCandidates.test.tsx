@@ -1,213 +1,295 @@
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { fieldEl } from "@/testing/field";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { fieldEl } from '@/testing/field'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 
-import { TestShell } from "@/testing/shell";
-import { MemoryRouter, Route, Routes } from "@/lib/router";
-import { authKeys } from "@/lib/auth";
-import { envKeys } from "@/lib/env";
-import { ReleasesPage } from "../pages/ReleasesPage";
-import { ConfirmProvider } from "@/kit";
+import { TestShell } from '@/testing/shell'
+import { MemoryRouter, Route, Routes } from '@/lib/router'
+import { authKeys } from '@/lib/auth'
+import { envKeys } from '@/lib/env'
+import { ReleasesPage } from '../pages/ReleasesPage'
+import { ConfirmProvider } from '@/kit'
 
-const posts: RequestInit[] = [];
-let archived = false;
-let postResponse: () => Response = () => Response.json({ error: { message: "发布未完成" } }, { status: 409 });
-let releasesPages: Record<string, { items: object[]; next?: string }> = {};
+const posts: RequestInit[] = []
+let archived = false
+let postResponse: () => Response = () =>
+  Response.json({ error: { message: '发布未完成' } }, { status: 409 })
+let releasesPages: Record<string, { items: object[]; next?: string }> = {}
 
-function mount(permissions = ["release.release:execute", "env.settings:read"], envClass: "production" | "staging" = "production") {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
-  client.setQueryData(authKeys.me, { user: { id: "tester" } });
-  client.setQueryData(authKeys.navigation("lab"), { environmentId: "lab", permissions: [
-    ...permissions, "release.release:read", "ops.record:read", "config.file:read", "node.agent:read",
-  ] });
-  client.setQueryData(envKeys.list, [{ id: "lab", appId: "shop", name: "南区验证", class: envClass }]);
+function mount(
+  permissions = ['release.release:execute', 'env.settings:read'],
+  envClass: 'production' | 'staging' = 'production',
+) {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+  })
+  client.setQueryData(authKeys.me, { user: { id: 'tester' } })
+  client.setQueryData(authKeys.navigation('lab'), {
+    environmentId: 'lab',
+    permissions: [
+      ...permissions,
+      'release.release:read',
+      'ops.record:read',
+      'config.file:read',
+      'node.agent:read',
+    ],
+  })
+  client.setQueryData(envKeys.list, [
+    { id: 'lab', appId: 'shop', name: '南区验证', class: envClass },
+  ])
   render(
-    <TestShell><QueryClientProvider client={client}><ConfirmProvider>
-        <MemoryRouter initialEntries={["/console/env/lab/release/releases"]}>
-          <Routes>
-            <Route path="/console/env/:env/release/releases" element={<ReleasesPage />} />
-            <Route path="/console/env/:env/release/releases/:id" element={<div data-testid="release-detail">detail</div>} />
-          </Routes>
-        </MemoryRouter>
-      </ConfirmProvider></QueryClientProvider></TestShell>,
-  );
+    <TestShell>
+      <QueryClientProvider client={client}>
+        <ConfirmProvider>
+          <MemoryRouter initialEntries={['/console/env/lab/release/releases']}>
+            <Routes>
+              <Route path="/console/env/:env/release/releases" element={<ReleasesPage />} />
+              <Route
+                path="/console/env/:env/release/releases/:id"
+                element={<div data-testid="release-detail">detail</div>}
+              />
+            </Routes>
+          </MemoryRouter>
+        </ConfirmProvider>
+      </QueryClientProvider>
+    </TestShell>,
+  )
 }
 
 beforeEach(() => {
-  posts.length = 0;
-  archived = false;
-  postResponse = () => Response.json({ error: { message: "发布未完成" } }, { status: 409 });
-  releasesPages = {};
-  const style = window.getComputedStyle.bind(window);
-  vi.spyOn(window, "getComputedStyle").mockImplementation(el => style(el));
-  vi.stubGlobal("fetch", vi.fn(async (path: string, init: RequestInit) => {
-    if (init.method === "POST") {
-      posts.push(init);
-      return postResponse();
-    }
-    const url = new URL(path, "http://localhost");
-    const key = url.pathname.split("/").pop()!;
-    if (key === "releases") {
-      const before = url.searchParams.get("before") ?? "";
-      if (releasesPages[before]) return Response.json(releasesPages[before]);
-      return Response.json({ items: [] });
-    }
-    const lists: Record<string, object[]> = {
-      applications: [{ id: "order-app", name: "订单应用", disabled: archived, disabledReason: archived ? "应用已归档" : "" }],
-      "deployment-targets": [{ id: "east", name: "东区集群", disabled: false, description: "受保护目标" }],
-      artifacts: [{ id: "pkg", name: "订单制品", version: "1.0", filename: "sample", size: 12, sha256: "a".repeat(64) }],
-      nodes: [{ id: "node", projectId: "lab", name: "样例节点", environment: "east", address: "192.0.2.9" }],
-      configs: [{ id: "file", name: "订单配置", environment: "east", version: 2, versionId: "revision" }],
-      versions: [{ id: "file", name: "订单配置", environment: "east", content: "", versionId: "revision", version: 2 }],
-    };
-    return Response.json({ items: lists[key] ?? [] });
-  }));
-});
+  posts.length = 0
+  archived = false
+  postResponse = () => Response.json({ error: { message: '发布未完成' } }, { status: 409 })
+  releasesPages = {}
+  const style = window.getComputedStyle.bind(window)
+  vi.spyOn(window, 'getComputedStyle').mockImplementation((el) => style(el))
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (path: string, init: RequestInit) => {
+      if (init.method === 'POST') {
+        posts.push(init)
+        return postResponse()
+      }
+      const url = new URL(path, 'http://localhost')
+      const key = url.pathname.split('/').pop()!
+      if (key === 'releases') {
+        const before = url.searchParams.get('before') ?? ''
+        if (releasesPages[before]) return Response.json(releasesPages[before])
+        return Response.json({ items: [] })
+      }
+      const lists: Record<string, object[]> = {
+        applications: [
+          {
+            id: 'order-app',
+            name: '订单应用',
+            disabled: archived,
+            disabledReason: archived ? '应用已归档' : '',
+          },
+        ],
+        'deployment-targets': [
+          { id: 'east', name: '东区集群', disabled: false, description: '受保护目标' },
+        ],
+        artifacts: [
+          {
+            id: 'pkg',
+            name: '订单制品',
+            version: '1.0',
+            filename: 'sample',
+            size: 12,
+            sha256: 'a'.repeat(64),
+          },
+        ],
+        nodes: [
+          {
+            id: 'node',
+            projectId: 'lab',
+            name: '样例节点',
+            environment: 'east',
+            address: '192.0.2.9',
+          },
+        ],
+        configs: [
+          { id: 'file', name: '订单配置', environment: 'east', version: 2, versionId: 'revision' },
+        ],
+        versions: [
+          {
+            id: 'file',
+            name: '订单配置',
+            environment: 'east',
+            content: '',
+            versionId: 'revision',
+            version: 2,
+          },
+        ],
+      }
+      return Response.json({ items: lists[key] ?? [] })
+    }),
+  )
+})
 
 afterEach(() => {
-  cleanup();
-  vi.unstubAllGlobals();
-  vi.restoreAllMocks();
-});
+  cleanup()
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
+})
 
 async function choose(name: string, option: string) {
-  await waitFor(() => expect(fieldEl(name)!.hasAttribute("disabled")).toBe(false));
-  fireEvent.mouseDown(fieldEl(name)!);
-  fireEvent.click(await screen.findByText(option));
+  await waitFor(() => expect(fieldEl(name)!.hasAttribute('disabled')).toBe(false))
+  fireEvent.mouseDown(fieldEl(name)!)
+  fireEvent.click(await screen.findByText(option))
 }
 
-it("生产确认后重新核验应用和受保护目标，提交原标识、配置修订与幂等键", async () => {
-  mount();
-  fireEvent.click(screen.getByText("新建发布"));
-  fireEvent.change(fieldEl("name")!, { target: { value: "样例发布" } });
-  await choose("application", "订单应用");
-  await choose("environment", "东区集群");
-  await choose("artifactId", "订单制品 · 1.0");
-  await choose("configId", "订单配置 · 未指定应用");
-  await choose("configVersionId", "v2");
-  await choose("nodeIds", "样例节点 (192.0.2.9 · east)");
-  fireEvent.click(screen.getByText("发起发布"));
-  const input = await screen.findByLabelText(/输入环境名称/);
-  const modal = within(input.closest('[role="dialog"]')! as HTMLElement);
-  const submit = modal.getByRole("button", { name: "发起发布" });
-  expect(submit.hasAttribute("disabled")).toBe(true);
-  fireEvent.change(input, { target: { value: "南区验证" } });
-  archived = true;
-  fireEvent.click(submit);
-  await modal.findByText("应用已归档");
-  expect(posts).toHaveLength(0);
-  archived = false;
+it('生产确认后重新核验应用和受保护目标，提交原标识、配置修订与幂等键', async () => {
+  mount()
+  fireEvent.click(screen.getByText('新建发布'))
+  fireEvent.change(fieldEl('name')!, { target: { value: '样例发布' } })
+  await choose('application', '订单应用')
+  await choose('environment', '东区集群')
+  await choose('artifactId', '订单制品 · 1.0')
+  await choose('configId', '订单配置 · 未指定应用')
+  await choose('configVersionId', 'v2')
+  await choose('nodeIds', '样例节点 (192.0.2.9 · east)')
+  fireEvent.click(screen.getByText('发起发布'))
+  const input = await screen.findByLabelText(/输入环境名称/)
+  const modal = within(input.closest('[role="dialog"]')! as HTMLElement)
+  const submit = modal.getByRole('button', { name: '发起发布' })
+  expect(submit.hasAttribute('disabled')).toBe(true)
+  fireEvent.change(input, { target: { value: '南区验证' } })
+  archived = true
+  fireEvent.click(submit)
+  await modal.findByText('应用已归档')
+  expect(posts).toHaveLength(0)
+  archived = false
   // 确认按钮进入加载时，名称输入框也可能连续收到回车。
-  fireEvent.keyDown(input, { key: "Enter", keyCode: 13 });
-  fireEvent.keyUp(input, { key: "Enter", keyCode: 13 });
-  fireEvent.keyDown(input, { key: "Enter", keyCode: 13 });
-  await modal.findByText("发布未完成");
-  await waitFor(() => expect(posts).toHaveLength(1));
-  expect(new Headers(posts[0].headers).get("Idempotency-Key")).toBeTruthy();
+  fireEvent.keyDown(input, { key: 'Enter', keyCode: 13 })
+  fireEvent.keyUp(input, { key: 'Enter', keyCode: 13 })
+  fireEvent.keyDown(input, { key: 'Enter', keyCode: 13 })
+  await modal.findByText('发布未完成')
+  await waitFor(() => expect(posts).toHaveLength(1))
+  expect(new Headers(posts[0].headers).get('Idempotency-Key')).toBeTruthy()
   expect(JSON.parse(String(posts[0].body))).toEqual({
-    application: "order-app", environment: "east", name: "样例发布", confirmEnvironment: "南区验证",
-    artifactId: "pkg", nodeIds: ["node"], configVersionId: "revision",
-  });
-});
+    application: 'order-app',
+    environment: 'east',
+    name: '样例发布',
+    confirmEnvironment: '南区验证',
+    artifactId: 'pkg',
+    nodeIds: ['node'],
+    configVersionId: 'revision',
+  })
+})
 
-it("缺发布执行权限时不显示新建入口", () => {
-  mount(["env.settings:read"]);
-  expect(screen.queryByText("新建发布")).toBeNull();
-});
+it('缺发布执行权限时不显示新建入口', () => {
+  mount(['env.settings:read'])
+  expect(screen.queryByText('新建发布')).toBeNull()
+})
 
-it("R-10：名称和配置版本留空可直接提交并由服务端自动命名与沿用上次配置", async () => {
-  postResponse = () => Response.json({
-    id: "rel-auto",
-    projectId: "lab",
-    name: "order-app 1.0",
-    application: "order-app",
-    environment: "east",
-    artifactId: "pkg",
-    artifactName: "订单制品",
-    artifactVersion: "1.0",
-    configVersionId: "inherited-rev",
-    status: "queued",
-    operation: "deploy",
-    nodeCount: 1,
-    nodes: [],
-    events: [],
-    createdAt: "2026-12-20T08:00:00Z",
-    updatedAt: "2026-12-20T08:00:00Z",
-  }, { status: 201 });
-  mount(undefined, "staging");
-  fireEvent.click(screen.getByText("新建发布"));
-  await choose("application", "订单应用");
-  await choose("environment", "东区集群");
-  await choose("artifactId", "订单制品 · 1.0");
-  await choose("nodeIds", "样例节点 (192.0.2.9 · east)");
-  fireEvent.click(screen.getByText("发起发布"));
-  expect(await screen.findByTestId("release-detail")).toBeTruthy();
-  expect(posts).toHaveLength(1);
-  expect(JSON.parse(String(posts[0].body))).toEqual({
-    application: "order-app",
-    environment: "east",
-    artifactId: "pkg",
-    nodeIds: ["node"],
-  });
-});
-
-it("R-10：首次发布未选配置返回 422 时将错误绑定并聚焦到可选的配置文件字段", async () => {
-  postResponse = () => Response.json({
-    error: {
-      code: "VALIDATION_FAILED",
-      message: "这个应用在该环境还没有成功的发布，首次发布请选择配置版本",
-      details: {
-        fields: [{ field: "configVersionId", message: "这个应用在该环境还没有成功的发布，首次发布请选择配置版本" }],
+it('R-10：名称和配置版本留空可直接提交并由服务端自动命名与沿用上次配置', async () => {
+  postResponse = () =>
+    Response.json(
+      {
+        id: 'rel-auto',
+        projectId: 'lab',
+        name: 'order-app 1.0',
+        application: 'order-app',
+        environment: 'east',
+        artifactId: 'pkg',
+        artifactName: '订单制品',
+        artifactVersion: '1.0',
+        configVersionId: 'inherited-rev',
+        status: 'queued',
+        operation: 'deploy',
+        nodeCount: 1,
+        nodes: [],
+        events: [],
+        createdAt: '2026-12-20T08:00:00Z',
+        updatedAt: '2026-12-20T08:00:00Z',
       },
-    },
-  }, { status: 422 });
-  mount(undefined, "staging");
-  fireEvent.click(screen.getByText("新建发布"));
-  await choose("application", "订单应用");
-  await choose("environment", "东区集群");
-  await choose("artifactId", "订单制品 · 1.0");
-  await choose("nodeIds", "样例节点 (192.0.2.9 · east)");
-  fireEvent.click(screen.getByText("发起发布"));
-  const errors = await screen.findAllByText("这个应用在该环境还没有成功的发布，首次发布请选择配置版本");
-  expect(errors.length).toBeGreaterThanOrEqual(1);
-  // configVersionId 控件尚未启用，错误映射到已启用的 configId 以便键盘直接聚焦选择
-  const configInput = fieldEl("configId")!;
-  expect(configInput.hasAttribute("disabled")).toBe(false);
-  expect(configInput.getAttribute("aria-invalid")).toBe("true");
-});
+      { status: 201 },
+    )
+  mount(undefined, 'staging')
+  fireEvent.click(screen.getByText('新建发布'))
+  await choose('application', '订单应用')
+  await choose('environment', '东区集群')
+  await choose('artifactId', '订单制品 · 1.0')
+  await choose('nodeIds', '样例节点 (192.0.2.9 · east)')
+  fireEvent.click(screen.getByText('发起发布'))
+  expect(await screen.findByTestId('release-detail')).toBeTruthy()
+  expect(posts).toHaveLength(1)
+  expect(JSON.parse(String(posts[0].body))).toEqual({
+    application: 'order-app',
+    environment: 'east',
+    artifactId: 'pkg',
+    nodeIds: ['node'],
+  })
+})
 
-it("搜索与更多筛选输入后保持组件不重挂、焦点与筛选气泡保留，同时重置游标栈", async () => {
+it('R-10：首次发布未选配置返回 422 时将错误绑定并聚焦到可选的配置文件字段', async () => {
+  postResponse = () =>
+    Response.json(
+      {
+        error: {
+          code: 'VALIDATION_FAILED',
+          message: '这个应用在该环境还没有成功的发布，首次发布请选择配置版本',
+          details: {
+            fields: [
+              {
+                field: 'configVersionId',
+                message: '这个应用在该环境还没有成功的发布，首次发布请选择配置版本',
+              },
+            ],
+          },
+        },
+      },
+      { status: 422 },
+    )
+  mount(undefined, 'staging')
+  fireEvent.click(screen.getByText('新建发布'))
+  await choose('application', '订单应用')
+  await choose('environment', '东区集群')
+  await choose('artifactId', '订单制品 · 1.0')
+  await choose('nodeIds', '样例节点 (192.0.2.9 · east)')
+  fireEvent.click(screen.getByText('发起发布'))
+  const errors = await screen.findAllByText(
+    '这个应用在该环境还没有成功的发布，首次发布请选择配置版本',
+  )
+  expect(errors.length).toBeGreaterThanOrEqual(1)
+  // configVersionId 控件尚未启用，错误映射到已启用的 configId 以便键盘直接聚焦选择
+  const configInput = fieldEl('configId')!
+  expect(configInput.hasAttribute('disabled')).toBe(false)
+  expect(configInput.getAttribute('aria-invalid')).toBe('true')
+})
+
+it('搜索与更多筛选输入后保持组件不重挂、焦点与筛选气泡保留，同时重置游标栈', async () => {
   const row = (id: string, name: string) => ({
     id,
-    projectId: "lab",
+    projectId: 'lab',
     name,
-    application: "order-app",
-    environment: "east",
-    artifactName: "订单制品",
-    artifactVersion: "1.0",
-    configVersionId: "revision",
-    operation: "deploy",
+    application: 'order-app',
+    environment: 'east',
+    artifactName: '订单制品',
+    artifactVersion: '1.0',
+    configVersionId: 'revision',
+    operation: 'deploy',
     nodeCount: 1,
-    status: "succeeded",
-    createdAt: "2026-12-20T08:00:00Z",
-  });
+    status: 'succeeded',
+    createdAt: '2026-12-20T08:00:00Z',
+  })
   releasesPages = {
-    "": { items: [row("r1", "第一页发布")], next: "cur-2" },
-    "cur-2": { items: [row("r2", "第二页发布")] },
-  };
-  mount(undefined, "staging");
-  expect(await screen.findByText("第一页发布")).toBeTruthy();
+    '': { items: [row('r1', '第一页发布')], next: 'cur-2' },
+    'cur-2': { items: [row('r2', '第二页发布')] },
+  }
+  mount(undefined, 'staging')
+  expect(await screen.findByText('第一页发布')).toBeTruthy()
 
   // 先翻到第二页，再修改搜索条件：搜索框元素实例不重挂且不丢焦点，且游标回到第一页
-  fireEvent.click(screen.getByRole("button", { name: "下一页" }));
-  expect(await screen.findByText("第二页发布")).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: '下一页' }))
+  expect(await screen.findByText('第二页发布')).toBeTruthy()
 
-  const search = screen.getByPlaceholderText("搜索发布名称") as HTMLInputElement;
-  search.focus();
-  fireEvent.change(search, { target: { value: "第一页" } });
-  expect(await screen.findByText("第一页发布")).toBeTruthy();
-  expect(screen.getByPlaceholderText("搜索发布名称")).toBe(search);
-  expect(document.activeElement).toBe(search);
-  expect(screen.getByRole("button", { name: "上一页" }).hasAttribute("disabled")).toBe(true);
-});
+  const search = screen.getByPlaceholderText('搜索发布名称') as HTMLInputElement
+  search.focus()
+  fireEvent.change(search, { target: { value: '第一页' } })
+  expect(await screen.findByText('第一页发布')).toBeTruthy()
+  expect(screen.getByPlaceholderText('搜索发布名称')).toBe(search)
+  expect(document.activeElement).toBe(search)
+  expect(screen.getByRole('button', { name: '上一页' }).hasAttribute('disabled')).toBe(true)
+})

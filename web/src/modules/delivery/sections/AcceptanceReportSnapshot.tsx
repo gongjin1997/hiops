@@ -1,46 +1,77 @@
 // 验收报告固化快照展示与导出按钮（供交付台账抽屉与工程验收步骤共用，保证同版本字段一致回读）。
-import { useMemo } from "react";
-import { ChevronDown } from "lucide-react";
-import { msg } from "@/i18n";
-import { envHref } from "@/lib/env";
-import { enc } from "@/lib/request/client";
-import { labelOf } from "@/lib/status";
-import { acceptanceReportUrl, type AcceptanceReport, type PlanItem, type StepWaiver } from "../api";
-import M from "./planItemMessages.json";
-import { ActionMenu, Button, type Column, CopyText, DataTable, DescriptionList, Hint, LOADED, Mono, NameLink, rowExpansion, SectionTitle, Status, Tag, Time, TIME_WIDTH } from "@/kit";
+import { useMemo } from 'react'
+import { ChevronDown } from 'lucide-react'
+import { msg } from '@/i18n'
+import { envHref } from '@/lib/env'
+import { enc } from '@/lib/request/client'
+import { labelOf } from '@/lib/status'
+import { acceptanceReportUrl, type AcceptanceReport, type PlanItem, type StepWaiver } from '../api'
+import M from './planItemMessages.json'
+import {
+  ActionMenu,
+  Button,
+  type Column,
+  CopyText,
+  DataTable,
+  DescriptionList,
+  Hint,
+  LOADED,
+  Mono,
+  NameLink,
+  rowExpansion,
+  SectionTitle,
+  Status,
+  Tag,
+  Time,
+  TIME_WIDTH,
+} from '@/kit'
 
-const D = msg.delivery;
+const D = msg.delivery
 
-export function AcceptanceReportExportButton({ env, projectId }: { env: string; projectId: string }) {
+export function AcceptanceReportExportButton({
+  env,
+  projectId,
+}: {
+  env: string
+  projectId: string
+}) {
   return (
-    <ActionMenu items={(["pdf", "xlsx", "json"] as const).map((format) => ({
-          key: format,
-          label: { pdf: D.accept.exportPdf, xlsx: D.accept.exportXlsx, json: D.accept.exportJson }[format],
-          onClick: () => window.open(acceptanceReportUrl(env, projectId, format), "_blank", "noopener,noreferrer"),
-        }))}>
+    <ActionMenu
+      items={(['pdf', 'xlsx', 'json'] as const).map((format) => ({
+        key: format,
+        label: { pdf: D.accept.exportPdf, xlsx: D.accept.exportXlsx, json: D.accept.exportJson }[
+          format
+        ],
+        onClick: () =>
+          window.open(acceptanceReportUrl(env, projectId, format), '_blank', 'noopener,noreferrer'),
+      }))}
+    >
       <Button variant="outline" size="sm">
         {D.accept.export}
-      <ChevronDown aria-hidden /></Button>
+        <ChevronDown aria-hidden />
+      </Button>
     </ActionMenu>
-  );
+  )
 }
 
 function itemVersion(it: PlanItem): string {
   if (it.fromVersion && it.toVersion && it.fromVersion !== it.toVersion) {
-    return D.precheck.versionChange(it.fromVersion, it.toVersion);
+    return D.precheck.versionChange(it.fromVersion, it.toVersion)
   }
-  return it.toVersion || it.fromVersion || "";
+  return it.toVersion || it.fromVersion || ''
 }
 
 function itemDetail(env: string, it: PlanItem) {
-  const tpl = it.templateVersion?.trim() || "";
-  const tplRef = it.templateRef?.trim() || "";
-  const artifact = it.artifactDigest?.trim() || "";
-  const render = it.renderDigest?.trim() || "";
-  const usesTemplate = !!tplRef || !["container", "release", "none"].includes(it.deployMode);
-  const nonContainer = it.targetKind !== "container" && it.deployMode !== "container";
-  const missing = (applicable = true) => <span className="text-muted-foreground">{applicable ? M.unknown : M.notApplicable}</span>;
-  const note = it.lastError?.trim() || it.waiveReason?.trim() || it.reason?.trim() || "";
+  const tpl = it.templateVersion?.trim() || ''
+  const tplRef = it.templateRef?.trim() || ''
+  const artifact = it.artifactDigest?.trim() || ''
+  const render = it.renderDigest?.trim() || ''
+  const usesTemplate = !!tplRef || !['container', 'release', 'none'].includes(it.deployMode)
+  const nonContainer = it.targetKind !== 'container' && it.deployMode !== 'container'
+  const missing = (applicable = true) => (
+    <span className="text-muted-foreground">{applicable ? M.unknown : M.notApplicable}</span>
+  )
+  const note = it.lastError?.trim() || it.waiveReason?.trim() || it.reason?.trim() || ''
 
   return (
     <DescriptionList
@@ -67,12 +98,18 @@ function itemDetail(env: string, it: PlanItem) {
             msg.common.empty
           ),
         },
-        { label: D.precheck.planCols.artifact, value: artifact ? <CopyText value={artifact} /> : missing() },
-        { label: M.renderDigest, value: nonContainer ? missing(false) : render ? <CopyText value={render} /> : missing() },
-        note ? { label: D.run.cols.remark, value: note, span: "all" } : false,
+        {
+          label: D.precheck.planCols.artifact,
+          value: artifact ? <CopyText value={artifact} /> : missing(),
+        },
+        {
+          label: M.renderDigest,
+          value: nonContainer ? missing(false) : render ? <CopyText value={render} /> : missing(),
+        },
+        note ? { label: D.run.cols.remark, value: note, span: 'all' } : false,
       ]}
     />
-  );
+  )
 }
 
 export function AcceptanceReportSnapshot({
@@ -80,35 +117,35 @@ export function AcceptanceReportSnapshot({
   report,
   showWaivers = true,
 }: {
-  env: string;
-  report: AcceptanceReport;
-  showWaivers?: boolean;
+  env: string
+  report: AcceptanceReport
+  showWaivers?: boolean
 }) {
-  const items = report.snapshot?.items ?? [];
-  const waivers = report.snapshot?.waivers ?? [];
+  const items = report.snapshot?.items ?? []
+  const waivers = report.snapshot?.waivers ?? []
 
   const expansion = useMemo(
     () =>
       rowExpansion<PlanItem>({
         show: M.show,
         hide: M.hide,
-        name: (r) => [r.seq, r.serviceName, r.targetKey].filter(Boolean).join(" · "),
+        name: (r) => [r.seq, r.serviceName, r.targetKey].filter(Boolean).join(' · '),
         render: (r) => itemDetail(env, r),
       }),
     [env],
-  );
+  )
 
   // 窄栏（720 抽屉 / 1280 详情右栏）内不产生横向溢出；模板版本、制品摘要与执行编号在展开行中完整回读
   const itemCols: Column<PlanItem>[] = [
     {
-      key: "svc",
+      key: 'svc',
       title: D.run.cols.serviceTarget,
       render: (_, r) => (
         <span title={r.targetKey ? `${r.serviceName} ${r.targetKey}` : r.serviceName}>
           {r.serviceName}
           {r.targetKey && (
             <>
-              {" "}
+              {' '}
               <Hint>{r.targetKey}</Hint>
             </>
           )}
@@ -116,41 +153,45 @@ export function AcceptanceReportSnapshot({
       ),
     },
     {
-      key: "act",
+      key: 'act',
       title: D.run.cols.action,
       width: 64,
-      render: (_, r) => <Tag>{labelOf(D.run.action, r.action, "delivery.action")}</Tag>,
+      render: (_, r) => <Tag>{labelOf(D.run.action, r.action, 'delivery.action')}</Tag>,
     },
     {
-      key: "ver",
+      key: 'ver',
       title: D.precheck.planCols.version,
       width: 112,
       render: (_, r) => {
-        const ver = itemVersion(r);
+        const ver = itemVersion(r)
         return ver ? (
           <span title={ver}>
             <Mono>{ver}</Mono>
           </span>
         ) : (
           msg.common.empty
-        );
+        )
       },
     },
     {
-      key: "exec",
+      key: 'exec',
       title: D.run.cols.exec,
       width: 84,
       render: (_, r) => <Status domain="execution" value={r.executionStatus} />,
     },
     {
-      key: "chk",
+      key: 'chk',
       title: D.run.cols.check,
       width: 84,
       render: (_, r) =>
-        r.action === "skip" || r.action === "remove" ? msg.common.empty : <Status domain="check" value={r.checkStatus} />,
+        r.action === 'skip' || r.action === 'remove' ? (
+          msg.common.empty
+        ) : (
+          <Status domain="check" value={r.checkStatus} />
+        ),
     },
     {
-      key: "log",
+      key: 'log',
       title: D.run.log,
       width: 64,
       render: (_, r) =>
@@ -160,22 +201,28 @@ export function AcceptanceReportSnapshot({
           msg.common.empty
         ),
     },
-  ];
+  ]
 
   const waiverCols: Column<StepWaiver>[] = [
-    { key: "step", title: D.accept.waiverCols.step, dataIndex: "stepKey", width: 104 },
+    { key: 'step', title: D.accept.waiverCols.step, dataIndex: 'stepKey', width: 104 },
     {
-      key: "item",
+      key: 'item',
       title: D.accept.waiverCols.item,
       width: 108,
-      render: (_, r) => (r.planItemId ? <CopyText value={r.planItemId} head={5} tail={3} /> : msg.common.empty),
+      render: (_, r) =>
+        r.planItemId ? <CopyText value={r.planItemId} head={5} tail={3} /> : msg.common.empty,
     },
-    { key: "reason", title: D.accept.waiverCols.reason, dataIndex: "reason" },
-    { key: "at", title: D.accept.waiverCols.at, width: TIME_WIDTH, render: (_, r) => <Time value={r.createdAt} /> },
-  ];
+    { key: 'reason', title: D.accept.waiverCols.reason, dataIndex: 'reason' },
+    {
+      key: 'at',
+      title: D.accept.waiverCols.at,
+      width: TIME_WIDTH,
+      render: (_, r) => <Time value={r.createdAt} />,
+    },
+  ]
 
   if (!items.length && (!showWaivers || !waivers.length)) {
-    return null;
+    return null
   }
 
   return (
@@ -208,5 +255,5 @@ export function AcceptanceReportSnapshot({
         </>
       )}
     </div>
-  );
+  )
 }

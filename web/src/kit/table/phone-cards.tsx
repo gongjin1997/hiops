@@ -21,14 +21,32 @@ export interface PhoneCardsProps<T> {
   rowKey: (row: T) => string
   loading: boolean
   empty: React.ReactNode
-  selection?: { selected: React.Key[]; onChange: (keys: React.Key[]) => void; disabled?: (row: T) => boolean }
+  selection?: {
+    selected: React.Key[]
+    onChange: (keys: React.Key[]) => void
+    disabled?: (row: T) => boolean
+  }
   expansion?: Expansion<T>
   rowClassName?: (row: T) => string
   onRow?: (row: T, index: number) => React.HTMLAttributes<HTMLElement> & Record<string, unknown>
   ariaLabel?: string
 }
 
-function Card<T>({ row, depth, index, columns, rowKey, selection, expansion, rowClassName, onRow }: Omit<PhoneCardsProps<T>, 'rows' | 'loading' | 'empty' | 'ariaLabel'> & { row: T; depth: number; index: number }) {
+function Card<T>({
+  row,
+  depth,
+  index,
+  columns,
+  rowKey,
+  selection,
+  expansion,
+  rowClassName,
+  onRow,
+}: Omit<PhoneCardsProps<T>, 'rows' | 'loading' | 'empty' | 'ariaLabel'> & {
+  row: T
+  depth: number
+  index: number
+}) {
   const [open, setOpen] = React.useState(false)
   const [detail, setDetail] = React.useState(false)
   const title = columns.find((c) => !isActionColumn(c))
@@ -43,7 +61,11 @@ function Card<T>({ row, depth, index, columns, rowKey, selection, expansion, row
     <li
       {...attrs}
       data-row-key={key}
-      className={cn('border-b px-4 py-3 last:border-b-0', checked && 'bg-primary-soft', rowClassName?.(row))}
+      className={cn(
+        'border-b px-4 py-3 last:border-b-0',
+        checked && 'bg-primary-soft',
+        rowClassName?.(row),
+      )}
       style={depth ? { paddingLeft: 16 + depth * 16 } : undefined}
     >
       <div className="flex items-start gap-2.5">
@@ -53,10 +75,16 @@ function Card<T>({ row, depth, index, columns, rowKey, selection, expansion, row
             checked={checked}
             disabled={selection.disabled?.(row)}
             aria-label={msg.common.selectRow}
-            onChange={(on) => selection.onChange(on ? [...selection.selected, key] : selection.selected.filter((k) => k !== key))}
+            onChange={(on) =>
+              selection.onChange(
+                on ? [...selection.selected, key] : selection.selected.filter((k) => k !== key),
+              )
+            }
           />
         )}
-        <div className="min-w-0 flex-1 text-sm font-medium">{title ? cellOf(title, row, index) : key}</div>
+        <div className="min-w-0 flex-1 text-sm font-medium">
+          {title ? cellOf(title, row, index) : key}
+        </div>
       </div>
       {shown.length > 0 && (
         <dl className="mt-2 space-y-1.5 text-13">
@@ -69,24 +97,42 @@ function Card<T>({ row, depth, index, columns, rowKey, selection, expansion, row
         </dl>
       )}
       {(action || fields.length > FIELDS || canExpand) && (
-        <div className="mt-2 flex flex-wrap items-center justify-between gap-2" onClick={(e) => e.stopPropagation()}>
+        <div
+          className="mt-2 flex flex-wrap items-center justify-between gap-2"
+          onClick={(e) => e.stopPropagation()}
+        >
           {action ? cellOf(action, row, index) : <span />}
           <span className="flex items-center gap-3">
             {fields.length > FIELDS && (
-              <Button variant="quiet" size="row" aria-expanded={open} onClick={() => setOpen(!open)}>
+              <Button
+                variant="quiet"
+                size="row"
+                aria-expanded={open}
+                onClick={() => setOpen(!open)}
+              >
                 {open ? msg.common.collapseFields : msg.common.moreFields(fields.length - FIELDS)}
-                <ChevronDown aria-hidden className={cn('transition-transform', open && 'rotate-180')} />
+                <ChevronDown
+                  aria-hidden
+                  className={cn('transition-transform', open && 'rotate-180')}
+                />
               </Button>
             )}
             {canExpand && (
-              <Button variant="quiet" size="row" aria-expanded={detail} onClick={() => setDetail(!detail)}>
+              <Button
+                variant="quiet"
+                size="row"
+                aria-expanded={detail}
+                onClick={() => setDetail(!detail)}
+              >
                 {detail ? msg.common.collapseDetail : msg.common.expandDetail}
               </Button>
             )}
           </span>
         </div>
       )}
-      {canExpand && detail && <div className="mt-3 rounded-lg bg-muted p-3">{expansion?.render?.(row)}</div>}
+      {canExpand && detail && (
+        <div className="mt-3 rounded-lg bg-muted p-3">{expansion?.render?.(row)}</div>
+      )}
     </li>
   )
 }
@@ -106,7 +152,9 @@ export function PhoneCards<T>(props: PhoneCardsProps<T>) {
       </ul>
     )
   if (rows.length === 0) return <div className="flex min-h-40 flex-1">{empty}</div>
-  const free = selection ? rows.filter((r) => !selection.disabled?.(r.row)).map((r) => rowKey(r.row)) : []
+  const free = selection
+    ? rows.filter((r) => !selection.disabled?.(r.row)).map((r) => rowKey(r.row))
+    : []
   const all = free.length > 0 && free.every((k) => selection!.selected.includes(k))
   return (
     <>
@@ -116,7 +164,11 @@ export function PhoneCards<T>(props: PhoneCardsProps<T>) {
             checked={all}
             indeterminate={!all && free.some((k) => selection.selected.includes(k))}
             onChange={(on) =>
-              selection.onChange(on ? Array.from(new Set([...selection.selected, ...free])) : selection.selected.filter((k) => !free.includes(String(k))))
+              selection.onChange(
+                on
+                  ? Array.from(new Set([...selection.selected, ...free]))
+                  : selection.selected.filter((k) => !free.includes(String(k))),
+              )
             }
           >
             {msg.common.selectPage}

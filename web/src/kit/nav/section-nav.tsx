@@ -23,7 +23,11 @@ interface Group {
 function Extras({ item }: { item: SectionNavItem }) {
   return (
     <>
-      {item.count !== undefined && <span className="shrink-0 text-xs font-normal tabular-nums text-muted-foreground">{item.count}</span>}
+      {item.count !== undefined && (
+        <span className="shrink-0 text-xs font-normal tabular-nums text-muted-foreground">
+          {item.count}
+        </span>
+      )}
       {item.status && (
         <Tooltip content={item.status.label}>
           <span className="inline-flex">
@@ -36,19 +40,32 @@ function Extras({ item }: { item: SectionNavItem }) {
 }
 
 /** 一个对象的分区超过 6 个或需要分组时，用左栏的竖排导航；选中的分区写进地址。手机上改成横向滚动的一行。 */
-export function SectionNav({ groups, active, label }: { groups: Group[]; active: string; label: string }) {
+export function SectionNav({
+  groups,
+  active,
+  label,
+}: {
+  groups: Group[]
+  active: string
+  label: string
+}) {
   const phone = usePhone()
   const strip = React.useRef<HTMLElement>(null)
   React.useLayoutEffect(() => {
     const el = strip.current
     const on = el?.querySelector<HTMLElement>('[aria-current="page"]')
     // 只横向滚动这一行，不用 scrollIntoView（它会带着整个内容区一起滚）
-    if (phone && el && on) el.scrollLeft = Math.max(0, on.offsetLeft - (el.clientWidth - on.offsetWidth) / 2)
+    if (phone && el && on)
+      el.scrollLeft = Math.max(0, on.offsetLeft - (el.clientWidth - on.offsetWidth) / 2)
   }, [active, phone])
   const list = groups.filter((g) => g.items.length > 0)
   if (phone)
     return (
-      <nav ref={strip} aria-label={label} className="scrollbar-none flex items-center gap-1 overflow-x-auto border-b px-3 py-2">
+      <nav
+        ref={strip}
+        aria-label={label}
+        className="scrollbar-none flex items-center gap-1 overflow-x-auto border-b px-3 py-2"
+      >
         {list.map((g, gi) => (
           <React.Fragment key={gi}>
             {gi > 0 && <span aria-hidden className="mx-1 h-4 w-px shrink-0 bg-border" />}
@@ -57,7 +74,10 @@ export function SectionNav({ groups, active, label }: { groups: Group[]; active:
                 key={it.key}
                 to={it.to}
                 aria-current={it.key === active ? 'page' : undefined}
-                className={cn('flex h-8 shrink-0 items-center gap-1.5 rounded-md px-2.5 text-13 text-muted-foreground', it.key === active && 'bg-accent font-medium text-foreground')}
+                className={cn(
+                  'flex h-8 shrink-0 items-center gap-1.5 rounded-md px-2.5 text-13 text-muted-foreground',
+                  it.key === active && 'bg-accent font-medium text-foreground',
+                )}
               >
                 {it.label}
                 <Extras item={it} />
@@ -71,14 +91,22 @@ export function SectionNav({ groups, active, label }: { groups: Group[]; active:
     <nav aria-label={label} className="flex flex-col gap-3 p-2">
       {list.map((g, gi) => (
         <div key={gi}>
-          {g.title && <div className="px-2.5 pb-1 pt-1 text-xs font-medium text-muted-foreground">{g.title}</div>}
+          {g.title && (
+            <div className="px-2.5 pb-1 pt-1 text-xs font-medium text-muted-foreground">
+              {g.title}
+            </div>
+          )}
           <div className="space-y-px">
             {g.items.map((it) => (
               <Link
                 key={it.key}
                 to={it.to}
                 aria-current={it.key === active ? 'page' : undefined}
-                className={cn(sideRow, 'h-9 px-2.5 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/50', it.key === active && sideRowOn)}
+                className={cn(
+                  sideRow,
+                  'h-9 px-2.5 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/50',
+                  it.key === active && sideRowOn,
+                )}
               >
                 <span className="min-w-0 flex-1 truncate">{it.label}</span>
                 <Extras item={it} />

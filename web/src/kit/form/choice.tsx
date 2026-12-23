@@ -15,7 +15,19 @@ export interface OptionCard {
 }
 
 /** 选项卡片：2 到 6 个需要一句解释、决定后面流程的互斥选项。方向键切换。 */
-export function OptionCards({ options, value, onChange, columns = 3, label }: { options: OptionCard[]; value?: string; onChange?: (v: string) => void; columns?: 1 | 2 | 3; label: string }) {
+export function OptionCards({
+  options,
+  value,
+  onChange,
+  columns = 3,
+  label,
+}: {
+  options: OptionCard[]
+  value?: string
+  onChange?: (v: string) => void
+  columns?: 1 | 2 | 3
+  label: string
+}) {
   const disabled = useDisabled(undefined)
   const base = React.useId()
   return (
@@ -24,7 +36,11 @@ export function OptionCards({ options, value, onChange, columns = 3, label }: { 
       onValueChange={onChange}
       aria-label={label}
       disabled={disabled}
-      className={cn('grid gap-3', columns === 2 && 'sm:grid-cols-2', columns === 3 && 'sm:grid-cols-2 lg:grid-cols-3')}
+      className={cn(
+        'grid gap-3',
+        columns === 2 && 'sm:grid-cols-2',
+        columns === 3 && 'sm:grid-cols-2 lg:grid-cols-3',
+      )}
     >
       {options.map((o) => (
         <RadioPrimitive.Item
@@ -35,7 +51,10 @@ export function OptionCards({ options, value, onChange, columns = 3, label }: { 
           aria-describedby={o.description ? `${base}-${o.value}-d` : undefined}
           className="group/card flex items-start gap-2.5 rounded-lg border bg-card p-3.5 text-left outline-none transition-colors hover:border-border-strong focus-visible:ring-2 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-55 data-[state=checked]:border-primary data-[state=checked]:bg-primary-soft"
         >
-          <span aria-hidden className="mt-[3px] flex size-4 shrink-0 items-center justify-center rounded-full border border-input bg-card group-data-[state=checked]/card:border-primary">
+          <span
+            aria-hidden
+            className="mt-[3px] flex size-4 shrink-0 items-center justify-center rounded-full border border-input bg-card group-data-[state=checked]/card:border-primary"
+          >
             <RadioPrimitive.Indicator className="size-2 rounded-full bg-primary" />
           </span>
           <span className="min-w-0">
@@ -43,7 +62,10 @@ export function OptionCards({ options, value, onChange, columns = 3, label }: { 
               {o.title}
             </span>
             {o.description && (
-              <span id={`${base}-${o.value}-d`} className="mt-0.5 block text-13 text-muted-foreground">
+              <span
+                id={`${base}-${o.value}-d`}
+                className="mt-0.5 block text-13 text-muted-foreground"
+              >
                 {o.description}
               </span>
             )}
@@ -83,7 +105,9 @@ export function CheckList({
   const shown = React.useMemo(() => {
     const kw = q.trim().toLowerCase()
     return kw
-      ? options.filter((o) => o.value.toLowerCase().includes(kw) || String(o.label).toLowerCase().includes(kw))
+      ? options.filter(
+          (o) => o.value.toLowerCase().includes(kw) || String(o.label).toLowerCase().includes(kw),
+        )
       : options
   }, [options, q])
   const setMany = (vals: string[], on: boolean) => {
@@ -115,10 +139,20 @@ export function CheckList({
   return (
     <div role="group" aria-label={label} className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center gap-3">
-        <Checkbox {...state(enabled)} onChange={(on) => setMany(enabled.map((o) => o.value), on)}>
+        <Checkbox
+          {...state(enabled)}
+          onChange={(on) =>
+            setMany(
+              enabled.map((o) => o.value),
+              on,
+            )
+          }
+        >
           {msg.common.selectAll}
         </Checkbox>
-        <span className="text-13 tabular-nums text-muted-foreground">{msg.common.selectedOf(value.length, enabled.length)}</span>
+        <span className="text-13 tabular-nums text-muted-foreground">
+          {msg.common.selectedOf(value.length, enabled.length)}
+        </span>
         {(searchable ?? options.length > 20) && (
           <Input
             size="sm"
@@ -139,7 +173,16 @@ export function CheckList({
             const free = list.filter((o) => !o.disabled)
             return (
               <div key={g} className="flex flex-col gap-2">
-                <Checkbox {...state(free)} disabled={!free.length} onChange={(on) => setMany(free.map((o) => o.value), on)}>
+                <Checkbox
+                  {...state(free)}
+                  disabled={!free.length}
+                  onChange={(on) =>
+                    setMany(
+                      free.map((o) => o.value),
+                      on,
+                    )
+                  }
+                >
                   <span className="font-medium">{g}</span>
                 </Checkbox>
                 <div className="pl-6">{items(list)}</div>

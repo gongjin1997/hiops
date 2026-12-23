@@ -1,2 +1,4 @@
 /* 表单全局规则会重新显示带 hidden 的原生文件输入。仅保留共用控件的可见入口。 */
-.picker input[type="file"][hidden] { display: none; }
+.picker input[type='file'][hidden] {
+  display: none;
+}

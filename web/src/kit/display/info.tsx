@@ -41,7 +41,13 @@ const COLUMNS: Record<number, string> = {
   4: 'grid-cols-4',
 }
 
-export function DescriptionList({ items, columns, layout = 'vertical', title, extra }: DescriptionListProps) {
+export function DescriptionList({
+  items,
+  columns,
+  layout = 'vertical',
+  title,
+  extra,
+}: DescriptionListProps) {
   const phone = usePhone()
   const list = items.filter(Boolean) as DescItem[]
   const beside = phone || layout === 'horizontal'
@@ -66,7 +72,11 @@ export function DescriptionList({ items, columns, layout = 'vertical', title, ex
               !phone && it.span === 2 && columns !== 1 && layout !== 'horizontal' && 'col-span-2',
             )}
           >
-            <dt className={cn('text-13 text-muted-foreground', beside ? 'w-[88px] shrink-0' : 'mb-1')}>{it.label}</dt>
+            <dt
+              className={cn('text-13 text-muted-foreground', beside ? 'w-[88px] shrink-0' : 'mb-1')}
+            >
+              {it.label}
+            </dt>
             <dd className="min-w-0 flex-1 break-words">
               {it.hint ? (
                 <span className="flex flex-wrap items-baseline gap-x-2">
@@ -85,7 +95,15 @@ export function DescriptionList({ items, columns, layout = 'vertical', title, ex
 }
 
 /** 详情页侧栏顶部的对象摘要：名称、一行状态和类型、几项关键属性。 */
-export function ObjectSummary({ name, meta, facts }: { name: React.ReactNode; meta?: React.ReactNode; facts?: { label: React.ReactNode; value: React.ReactNode }[] }) {
+export function ObjectSummary({
+  name,
+  meta,
+  facts,
+}: {
+  name: React.ReactNode
+  meta?: React.ReactNode
+  facts?: { label: React.ReactNode; value: React.ReactNode }[]
+}) {
   return (
     <div className="flex shrink-0 flex-col gap-2 border-b p-4">
       <h2 className="break-words text-lg font-semibold leading-snug">{name}</h2>
@@ -143,15 +161,23 @@ export function StatTile({
       <span className="flex items-center gap-1 text-13 text-muted-foreground">
         <span className="min-w-0 truncate">{label}</span>
         {to && (
-          <ChevronRight aria-hidden className="size-3.5 shrink-0 transition-transform duration-150 group-hover/stat:translate-x-0.5 group-hover/stat:text-foreground" />
+          <ChevronRight
+            aria-hidden
+            className="size-3.5 shrink-0 transition-transform duration-150 group-hover/stat:translate-x-0.5 group-hover/stat:text-foreground"
+          />
         )}
       </span>
       <span className="mt-1 flex items-baseline gap-1">
-        <span className="text-num-sm font-semibold tabular-nums">{typeof value === 'number' ? formatNumber(value) : value}</span>
+        <span className="text-num-sm font-semibold tabular-nums">
+          {typeof value === 'number' ? formatNumber(value) : value}
+        </span>
         {unit && !bare && <span className="text-13 text-muted-foreground">{unit}</span>}
       </span>
       {sub && (
-        <span className="mt-0.5 block truncate text-13 text-muted-foreground" onMouseEnter={fullOnHover}>
+        <span
+          className="mt-0.5 block truncate text-13 text-muted-foreground"
+          onMouseEnter={fullOnHover}
+        >
           {sub}
         </span>
       )}
@@ -169,7 +195,13 @@ export function StatTile({
     )
   if (onClick)
     return (
-      <button type="button" data-stat="" aria-pressed={!!pressed} className={cn(cell, live, pressed && 'bg-accent')} onClick={onClick}>
+      <button
+        type="button"
+        data-stat=""
+        aria-pressed={!!pressed}
+        className={cn(cell, live, pressed && 'bg-accent')}
+        onClick={onClick}
+      >
         {content}
       </button>
     )
@@ -192,7 +224,11 @@ export function StatRow({ bare = false, children }: { bare?: boolean; children: 
         // 用 1px 的间隙露出底色当分隔线：换行以后横线竖线都还在
         'grid shrink-0 gap-px overflow-hidden bg-border [&>*]:bg-card',
         bare ? 'rounded-lg' : 'rounded-xl border shadow-card',
-        n <= 3 ? 'grid-cols-1 sm:grid-cols-3' : n === 5 ? 'grid-cols-2 lg:grid-cols-5' : 'grid-cols-2 lg:grid-cols-4',
+        n <= 3
+          ? 'grid-cols-1 sm:grid-cols-3'
+          : n === 5
+            ? 'grid-cols-2 lg:grid-cols-5'
+            : 'grid-cols-2 lg:grid-cols-4',
       )}
     >
       {children}
@@ -204,11 +240,27 @@ export function StatRow({ bare = false, children }: { bare?: boolean; children: 
  * 阶段条：段数等于阶段数。做完的是主色，停在哪段失败就是红色，全部成功时是绿色。
  * 条后面写当前阶段的名称，没有名称时写“2/4”。总宽固定，同一列各行的文字从同一处开始。
  */
-export function StageBar({ total, done, failed, allOk, stage }: { total: number; done: number; failed?: boolean; allOk?: boolean; stage?: string }) {
+export function StageBar({
+  total,
+  done,
+  failed,
+  allOk,
+  stage,
+}: {
+  total: number
+  done: number
+  failed?: boolean
+  allOk?: boolean
+  stage?: string
+}) {
   const steps = Math.max(1, total)
   const current = Math.min(total, failed ? done + 1 : Math.max(1, done + (allOk ? 0 : 1)))
   return (
-    <span className="inline-flex items-center gap-2 whitespace-nowrap" role="img" aria-label={msg.common.stageOf(current, total, stage)}>
+    <span
+      className="inline-flex items-center gap-2 whitespace-nowrap"
+      role="img"
+      aria-label={msg.common.stageOf(current, total, stage)}
+    >
       <span className="flex w-16 shrink-0 gap-0.5" aria-hidden>
         {Array.from({ length: steps }, (_, i) => (
           <span
@@ -226,7 +278,9 @@ export function StageBar({ total, done, failed, allOk, stage }: { total: number;
           />
         ))}
       </span>
-      <span className={stage ? undefined : 'tabular-nums text-muted-foreground'}>{stage ?? `${current}/${total}`}</span>
+      <span className={stage ? undefined : 'tabular-nums text-muted-foreground'}>
+        {stage ?? `${current}/${total}`}
+      </span>
     </span>
   )
 }
@@ -246,16 +300,32 @@ const seg: Record<Tone, string> = {
 }
 
 /** 一批服务或主机的执行情况：按数量分段，等待的留底色，下面是图例。 */
-export function SegmentBar({ parts, total, legend = true }: { parts: SegmentPart[]; total?: number; legend?: boolean }) {
+export function SegmentBar({
+  parts,
+  total,
+  legend = true,
+}: {
+  parts: SegmentPart[]
+  total?: number
+  legend?: boolean
+}) {
   const sum = total ?? parts.reduce((a, p) => a + p.count, 0)
   const summary = parts.map((p) => `${p.label} ${p.count}`).join(msg.common.listSep)
   return (
     <div className="min-w-0">
-      <div role="img" aria-label={summary} className="flex h-1.5 gap-0.5 overflow-hidden rounded-full bg-foreground/10">
+      <div
+        role="img"
+        aria-label={summary}
+        className="flex h-1.5 gap-0.5 overflow-hidden rounded-full bg-foreground/10"
+      >
         {parts
           .filter((p) => p.tone !== 'neutral' && p.count > 0)
           .map((p) => (
-            <span key={p.label} className={cn('h-full', seg[p.tone])} style={{ width: `${sum ? (p.count / sum) * 100 : 0}%` }} />
+            <span
+              key={p.label}
+              className={cn('h-full', seg[p.tone])}
+              style={{ width: `${sum ? (p.count / sum) * 100 : 0}%` }}
+            />
           ))}
       </div>
       {legend && (

@@ -48,7 +48,9 @@ export function ActionMenu({
           const body = a.disabled ? (
             <span className="min-w-0">
               <span className="block">{a.label}</span>
-              <span className="block whitespace-normal text-xs text-muted-foreground">{a.disabledReason}</span>
+              <span className="block whitespace-normal text-xs text-muted-foreground">
+                {a.disabledReason}
+              </span>
             </span>
           ) : (
             a.label
@@ -64,7 +66,11 @@ export function ActionMenu({
                   </Link>
                 </DropdownMenuItem>
               ) : (
-                <DropdownMenuItem disabled={a.disabled} destructive={a.danger} onSelect={() => a.onClick?.()}>
+                <DropdownMenuItem
+                  disabled={a.disabled}
+                  destructive={a.danger}
+                  onSelect={() => a.onClick?.()}
+                >
                   {a.icon}
                   {body}
                 </DropdownMenuItem>

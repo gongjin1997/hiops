@@ -44,12 +44,24 @@ export function TabStrip({
     const el = strip.current
     const on = el?.querySelector<HTMLElement>('[data-state="active"]')
     if (!el || !on) return
-    if (on.offsetLeft < el.scrollLeft || on.offsetLeft + on.offsetWidth > el.scrollLeft + el.clientWidth)
+    if (
+      on.offsetLeft < el.scrollLeft ||
+      on.offsetLeft + on.offsetWidth > el.scrollLeft + el.clientWidth
+    )
       el.scrollLeft = on.offsetLeft - 24
   }, [active])
   return (
-    <TabsPrimitive.Root value={active} onValueChange={(v) => onChange?.(v)} activationMode="manual" className={cn('min-w-0', className)}>
-      <TabsPrimitive.List ref={strip} aria-label={ariaLabel} className="scrollbar-none flex items-stretch gap-5 overflow-x-auto">
+    <TabsPrimitive.Root
+      value={active}
+      onValueChange={(v) => onChange?.(v)}
+      activationMode="manual"
+      className={cn('min-w-0', className)}
+    >
+      <TabsPrimitive.List
+        ref={strip}
+        aria-label={ariaLabel}
+        className="scrollbar-none flex items-stretch gap-5 overflow-x-auto"
+      >
         {items.map((t) => (
           <TabsPrimitive.Trigger
             key={t.key}
@@ -62,11 +74,14 @@ export function TabStrip({
           >
             {t.label}
             {t.count !== undefined && (
-              <span className="min-w-5 rounded-full bg-muted px-1.5 text-center text-2xs font-medium leading-[18px] tabular-nums text-muted-foreground group-data-[state=active]/tab:bg-foreground/10 group-data-[state=active]/tab:text-foreground">
+              <span className="min-w-5 rounded-full bg-muted px-1.5 text-center text-2xs font-medium tabular-nums leading-[18px] text-muted-foreground group-data-[state=active]/tab:bg-foreground/10 group-data-[state=active]/tab:text-foreground">
                 {t.count > 999 ? '999+' : t.count}
               </span>
             )}
-            <span aria-hidden className="absolute inset-x-0 bottom-0 h-0.5 scale-x-0 bg-foreground transition-transform duration-200 group-data-[state=active]/tab:scale-x-100" />
+            <span
+              aria-hidden
+              className="absolute inset-x-0 bottom-0 h-0.5 scale-x-0 bg-foreground transition-transform duration-200 group-data-[state=active]/tab:scale-x-100"
+            />
           </TabsPrimitive.Trigger>
         ))}
       </TabsPrimitive.List>
@@ -81,7 +96,12 @@ export interface PanelProps {
   subtitle?: React.ReactNode
   /** 卡片头右侧的链接或按钮 */
   extra?: React.ReactNode
-  tabs?: { items: PanelTab[]; active: string; onChange?: (key: string) => void; extra?: React.ReactNode }
+  tabs?: {
+    items: PanelTab[]
+    active: string
+    onChange?: (key: string) => void
+    extra?: React.ReactNode
+  }
   /** 贴在卡片底边的操作行，主操作在最右 */
   footer?: React.ReactNode
   /** 操作行左侧的一句状态，如“有未保存的修改” */
@@ -142,7 +162,8 @@ export function Panel({
       className={cn(
         'flex min-w-0 flex-col outline-none',
         card && 'rounded-xl border bg-card shadow-card',
-        height === 'fill' && 'min-h-[240px] flex-1 basis-0 flow:min-h-0 flow:flex-none flow:basis-auto',
+        height === 'fill' &&
+          'min-h-[240px] flex-1 basis-0 flow:min-h-0 flow:flex-none flow:basis-auto',
         height === 'auto' && 'shrink-0 grow-0 basis-auto',
         height === 'fit' && 'min-h-[112px] shrink grow-0 basis-auto flow:shrink-0',
         width === 'side' && 'w-80 flex-none basis-auto max-lg:w-full',
@@ -151,17 +172,30 @@ export function Panel({
       )}
     >
       {(title || extra) && (
-        <header className={cn('flex min-h-12 shrink-0 flex-wrap items-center gap-x-4 gap-y-1 px-5 py-2', tabs ? 'pb-0' : 'border-b')}>
+        <header
+          className={cn(
+            'flex min-h-12 shrink-0 flex-wrap items-center gap-x-4 gap-y-1 px-5 py-2',
+            tabs ? 'pb-0' : 'border-b',
+          )}
+        >
           <div className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-3">
             {title && <h2 className="text-15 font-semibold">{title}</h2>}
-            {subtitle && <span className="min-w-0 truncate text-13 text-muted-foreground">{subtitle}</span>}
+            {subtitle && (
+              <span className="min-w-0 truncate text-13 text-muted-foreground">{subtitle}</span>
+            )}
           </div>
           {extra && <div className="flex shrink-0 flex-wrap items-center gap-2">{extra}</div>}
         </header>
       )}
       {tabs && (
         <div className="flex shrink-0 items-center gap-4 border-b px-5">
-          <TabStrip items={tabs.items} active={tabs.active} onChange={change} className="flex-1" aria-label={rest['aria-label']} />
+          <TabStrip
+            items={tabs.items}
+            active={tabs.active}
+            onChange={change}
+            className="flex-1"
+            aria-label={rest['aria-label']}
+          />
           {tabs.extra && <div className="flex shrink-0 items-center gap-2">{tabs.extra}</div>}
         </div>
       )}
@@ -192,12 +226,20 @@ export function Panel({
 }
 
 /** 一行并排的卡片，等高；窄屏改成上下排。 */
-export function PanelRow({ children, height = 'fill' }: { children: React.ReactNode; height?: 'fill' | 'auto' }) {
+export function PanelRow({
+  children,
+  height = 'fill',
+}: {
+  children: React.ReactNode
+  height?: 'fill' | 'auto'
+}) {
   return (
     <div
       className={cn(
         'flex min-w-0 gap-4 max-lg:flex-col',
-        height === 'fill' ? 'min-h-0 flex-1 basis-0 max-lg:min-h-fit max-lg:flex-none max-lg:basis-auto flow:flex-none flow:basis-auto' : 'shrink-0',
+        height === 'fill'
+          ? 'min-h-0 flex-1 basis-0 flow:flex-none flow:basis-auto max-lg:min-h-fit max-lg:flex-none max-lg:basis-auto'
+          : 'shrink-0',
       )}
     >
       {children}
@@ -206,12 +248,24 @@ export function PanelRow({ children, height = 'fill' }: { children: React.ReactN
 }
 
 /** 并排中的一列卡片；grow 决定几列之间的宽度比例。 */
-export function PanelColumn({ children, width, grow }: { children: React.ReactNode; width?: 'side' | 'wide'; grow?: number }) {
+export function PanelColumn({
+  children,
+  width,
+  grow,
+}: {
+  children: React.ReactNode
+  width?: 'side' | 'wide'
+  grow?: number
+}) {
   return (
     <div
       className={cn(
         'flex min-h-0 min-w-0 flex-col gap-4',
-        width === 'side' ? 'w-80 flex-none max-lg:w-full' : width === 'wide' ? 'w-[480px] flex-none max-lg:w-full' : 'flex-1 basis-0 max-lg:flex-none max-lg:basis-auto',
+        width === 'side'
+          ? 'w-80 flex-none max-lg:w-full'
+          : width === 'wide'
+            ? 'w-[480px] flex-none max-lg:w-full'
+            : 'flex-1 basis-0 max-lg:flex-none max-lg:basis-auto',
       )}
       style={grow && !width ? { flexGrow: grow } : undefined}
     >
@@ -230,9 +284,20 @@ export interface SplitPanelProps extends Omit<PanelProps, 'padding' | 'children'
 }
 
 /** 一张卡片里左右两栏：中间的分隔线可以拖动，每栏各自滚动。手机上改成上下排。 */
-export function SplitPanel({ side, sidePosition = 'start', phoneSideLabel, children, ...panel }: SplitPanelProps) {
+export function SplitPanel({
+  side,
+  sidePosition = 'start',
+  phoneSideLabel,
+  children,
+  ...panel
+}: SplitPanelProps) {
   const phone = usePhone()
-  const { size, handle } = usePaneSize({ initial: 272, min: 200, max: 560, reverse: sidePosition === 'end' })
+  const { size, handle } = usePaneSize({
+    initial: 272,
+    min: 200,
+    max: 560,
+    reverse: sidePosition === 'end',
+  })
   if (phone) {
     const box = phoneSideLabel ? (
       <CollapsedSide key="side" label={phoneSideLabel}>
@@ -255,12 +320,21 @@ export function SplitPanel({ side, sidePosition = 'start', phoneSideLabel, child
     )
   }
   const sidePane = (
-    <div key="side" data-split-pane="side" className="flex min-h-0 min-w-0 shrink-0 flex-col overflow-auto bg-muted/40 dark:bg-background/30" style={{ width: size }}>
+    <div
+      key="side"
+      data-split-pane="side"
+      className="flex min-h-0 min-w-0 shrink-0 flex-col overflow-auto bg-muted/40 dark:bg-background/30"
+      style={{ width: size }}
+    >
       {side}
     </div>
   )
   const mainPane = (
-    <div key="main" data-split-pane="main" className="flex min-h-0 min-w-0 flex-1 flex-col overflow-auto">
+    <div
+      key="main"
+      data-split-pane="main"
+      className="flex min-h-0 min-w-0 flex-1 flex-col overflow-auto"
+    >
       {children}
     </div>
   )
@@ -273,7 +347,12 @@ export function SplitPanel({ side, sidePosition = 'start', phoneSideLabel, child
   )
   return (
     <Panel {...panel} padding="none">
-      <div className={cn('flex min-h-0 flex-1', (panel.variant ?? 'card') === 'card' && 'overflow-hidden rounded-b-xl')}>
+      <div
+        className={cn(
+          'flex min-h-0 flex-1',
+          (panel.variant ?? 'card') === 'card' && 'overflow-hidden rounded-b-xl',
+        )}
+      >
         {sidePosition === 'start' ? [sidePane, bar, mainPane] : [mainPane, bar, sidePane]}
       </div>
     </Panel>
@@ -293,7 +372,10 @@ function CollapsedSide({ label, children }: { label: string; children: React.Rea
         onClick={() => setOpen(!open)}
       >
         {label}
-        <ChevronDown aria-hidden className={cn('size-4 text-muted-foreground transition-transform', open && 'rotate-180')} />
+        <ChevronDown
+          aria-hidden
+          className={cn('size-4 text-muted-foreground transition-transform', open && 'rotate-180')}
+        />
       </button>
       <div id={id} hidden={!open} className="max-h-[50vh] overflow-auto border-t">
         {children}
@@ -303,32 +385,75 @@ function CollapsedSide({ label, children }: { label: string; children: React.Rea
 }
 
 /** 正文里的二级页签。 */
-export function SubTabs({ items, active, onChange, extra, 'aria-label': ariaLabel }: { items: PanelTab[]; active: string; onChange: (key: string) => void; extra?: React.ReactNode; 'aria-label'?: string }) {
+export function SubTabs({
+  items,
+  active,
+  onChange,
+  extra,
+  'aria-label': ariaLabel,
+}: {
+  items: PanelTab[]
+  active: string
+  onChange: (key: string) => void
+  extra?: React.ReactNode
+  'aria-label'?: string
+}) {
   return (
     <div className="flex shrink-0 items-center gap-4 border-b px-5">
-      <TabStrip size="sm" items={items} active={active} onChange={onChange} className="flex-1" aria-label={ariaLabel} />
+      <TabStrip
+        size="sm"
+        items={items}
+        active={active}
+        onChange={onChange}
+        className="flex-1"
+        aria-label={ariaLabel}
+      />
       {extra}
     </div>
   )
 }
 
 /** 栏里的一段内容：自带内边距，里面竖排、间距 16。 */
-export function PaneSection({ children, className }: { children: React.ReactNode; className?: string }) {
+export function PaneSection({
+  children,
+  className,
+}: {
+  children: React.ReactNode
+  className?: string
+}) {
   return <div className={cn('flex shrink-0 flex-col gap-4 p-5', className)}>{children}</div>
 }
 
 /** 栏里填满余下高度的一块：编辑器、预览、日志。 */
 export function PaneFill({ children }: { children: React.ReactNode }) {
-  return <div className="flex min-h-[280px] flex-1 flex-col px-5 pb-5 [&>*]:min-h-0 [&>*]:flex-1 [&:first-child]:pt-5">{children}</div>
+  return (
+    <div className="flex min-h-[280px] flex-1 flex-col px-5 pb-5 [&:first-child]:pt-5 [&>*]:min-h-0 [&>*]:flex-1">
+      {children}
+    </div>
+  )
 }
 
 /** 执行详情的右栏：上面是所选目标的信息，下面的日志填满余下高度。 */
 export function LogPane({ children }: { children: React.ReactNode }) {
-  return <div className="flex min-h-full flex-1 flex-col [&>*:last-child]:min-h-[280px] [&>*:last-child]:flex-1 [&>*+*]:border-t">{children}</div>
+  return (
+    <div className="flex min-h-full flex-1 flex-col [&>*+*]:border-t [&>*:last-child]:min-h-[280px] [&>*:last-child]:flex-1">
+      {children}
+    </div>
+  )
 }
 
 /** 卡片里的分组标题，右侧可带操作。 */
-export function SectionTitle({ children, extra, level = 5, id }: { children: React.ReactNode; extra?: React.ReactNode; level?: 4 | 5; id?: string }) {
+export function SectionTitle({
+  children,
+  extra,
+  level = 5,
+  id,
+}: {
+  children: React.ReactNode
+  extra?: React.ReactNode
+  level?: 4 | 5
+  id?: string
+}) {
   const Tag = level === 4 ? 'h3' : 'h4'
   return (
     <div className="flex min-h-8 flex-wrap items-center justify-between gap-x-4 gap-y-2">

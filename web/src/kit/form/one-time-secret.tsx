@@ -63,7 +63,14 @@ export function OneTimeSecret({
                 </span>
               )}
               <CopyButton value={secret} />
-              {filename && <IconButton size="sm" label={msg.common.download} icon={<Download aria-hidden />} onClick={download} />}
+              {filename && (
+                <IconButton
+                  size="sm"
+                  label={msg.common.download}
+                  icon={<Download aria-hidden />}
+                  onClick={download}
+                />
+              )}
             </span>
           )
         }

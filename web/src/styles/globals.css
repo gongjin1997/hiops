@@ -406,7 +406,7 @@
 }
 
 /* 打印：body 带 .print-sheet-only 时（打印单据页挂载时加上）只打出 .print-sheet，侧栏、顶栏、按钮都不打。
-   不用 :has()，Chrome 88 也能用 */
+   只用普通选择器，Chrome 88 也能用 */
 @media print {
   @page {
     size: A4;

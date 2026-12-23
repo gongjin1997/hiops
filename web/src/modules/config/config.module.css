@@ -3,4 +3,10 @@
 /* 配置项详情里的值：等宽、保留换行，长串在任意处折行；去掉组件库段落自带的下边距（同 BlockState 的说明） */
 /* 修订号：等宽加粗 */
 /* 基础数据的名称：和展开按钮同一行，名称收缩省略，后面的“引用”“父级缺失”标签不收缩 */
-.nodeName { display: inline-flex; align-items: center; gap: 0.5rem; max-width: 100%; vertical-align: middle; }
+.nodeName {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  max-width: 100%;
+  vertical-align: middle;
+}

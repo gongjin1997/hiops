@@ -1,11 +1,29 @@
 /* 资产管理分组样式：仅用令牌（DESIGN.md 4.8）。 */
-.hintPad { padding: 0 1.5rem 0.75rem; }
+.hintPad {
+  padding: 0 1.5rem 0.75rem;
+}
 /* 名称按钮默认可折行。巡检表单行展示，完整名称可从标题和详情查看。 */
-.inspectionHost > button { max-width: 100%; }
-.hexBody { padding: 1.25rem 1.5rem; display: flex; flex-direction: column; gap: 1rem; flex: 1 1 0; min-height: 0; overflow: auto; }
-
+.inspectionHost > button {
+  max-width: 100%;
+}
+.hexBody {
+  padding: 1.25rem 1.5rem;
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  flex: 1 1 0;
+  min-height: 0;
+  overflow: auto;
+}
 
 /* 整页滚动（手机或矮屏，3.6）：蜂窝图按内容撑高，不在卡片里再滚一层（否则 flex 1 1 0 会把它压成只剩内边距）；手机左右留 16 */
-:global([data-hi-flow]) .hexBody { flex: none; overflow: visible; }
-:global([data-hi-phone]) .hexBody { padding: 1rem; }
-:global([data-hi-phone]) .hintPad { padding: 0 1rem 0.75rem; }
+:global([data-hi-flow]) .hexBody {
+  flex: none;
+  overflow: visible;
+}
+:global([data-hi-phone]) .hexBody {
+  padding: 1rem;
+}
+:global([data-hi-phone]) .hintPad {
+  padding: 0 1rem 0.75rem;
+}

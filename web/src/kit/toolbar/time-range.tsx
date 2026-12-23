@@ -59,7 +59,9 @@ export function rangeToQuery(
 ): { from?: string; to?: string } {
   const effective = (!range && (from || to) ? 'custom' : range || fallback) as RangeKey
   const tz = resolveZone(zone)
-  const ago = (days: number) => ({ from: new Date(now.getTime() - days * 86_400_000).toISOString() })
+  const ago = (days: number) => ({
+    from: new Date(now.getTime() - days * 86_400_000).toISOString(),
+  })
   switch (effective) {
     case 'today':
       return { from: executionBoundary(wallTime(now.getTime(), tz).slice(0, 10), tz, false) }
@@ -108,12 +110,21 @@ export function TimeRangeFilter({
     { value: '30d', label: T.d30 },
     { value: '90d', label: T.d90 },
     ...(allowAll ? [{ value: 'all', label: T.all }] : []),
-    { value: 'custom', label: value === 'custom' && (a || b) ? T.customValue(a ?? msg.common.empty, b ?? T.now) : T.custom },
+    {
+      value: 'custom',
+      label:
+        value === 'custom' && (a || b)
+          ? T.customValue(a ?? msg.common.empty, b ?? T.now)
+          : T.custom,
+    },
   ]
   return (
     <Popover open={picking} onOpenChange={setPicking}>
       <PopoverAnchor asChild>
-        <div className="shrink-0" style={{ width: value === 'custom' && (a || b) ? Math.max(width, 200) : width }}>
+        <div
+          className="shrink-0"
+          style={{ width: value === 'custom' && (a || b) ? Math.max(width, 200) : width }}
+        >
           <Select
             size="sm"
             aria-label={T.label}
@@ -122,14 +133,19 @@ export function TimeRangeFilter({
             options={options}
             renderValue={(o) => (
               <>
-                <span className="text-muted-foreground">{T.label}：</span>
+                <span className="text-muted-foreground">{T.label + msg.common.colon}</span>
                 {o.label}
               </>
             )}
             // 选同一项也会触发：已经是自定义时再点一次可以改范围
             onSelect={(v) => {
               if (v === 'custom') setPicking(true)
-              else onChange({ range: v === defaultRange ? undefined : v, from: undefined, to: undefined })
+              else
+                onChange({
+                  range: v === defaultRange ? undefined : v,
+                  from: undefined,
+                  to: undefined,
+                })
             }}
           />
         </div>

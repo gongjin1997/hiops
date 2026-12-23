@@ -46,7 +46,24 @@ const show = (v: number | string | null | undefined, digits?: number) =>
  */
 export const NumberInput = React.forwardRef<HTMLInputElement, NumberInputProps>(
   (
-    { value, onChange, onBlur, min = -Infinity, max = Infinity, step = 1, precision, unit, disabled: own, commitOnBlur, clampOnBlur = true, size = 'default', onEnter, className, style, ...rest },
+    {
+      value,
+      onChange,
+      onBlur,
+      min = -Infinity,
+      max = Infinity,
+      step = 1,
+      precision,
+      unit,
+      disabled: own,
+      commitOnBlur,
+      clampOnBlur = true,
+      size = 'default',
+      onEnter,
+      className,
+      style,
+      ...rest
+    },
     ref,
   ) => {
     const disabled = useDisabled(own)
@@ -76,9 +93,17 @@ export const NumberInput = React.forwardRef<HTMLInputElement, NumberInputProps>(
         setText(show(value, precision))
         return
       }
-      const next = n === null ? null : clampOnBlur ? fix(n) : precision === undefined ? n : Number(n.toFixed(precision))
+      const next =
+        n === null
+          ? null
+          : clampOnBlur
+            ? fix(n)
+            : precision === undefined
+              ? n
+              : Number(n.toFixed(precision))
       setText(show(next, precision))
-      const current = value === undefined || value === '' ? null : value === null ? null : Number(value)
+      const current =
+        value === undefined || value === '' ? null : value === null ? null : Number(value)
       if (next !== current) onChange?.(next)
     }
 
@@ -95,7 +120,12 @@ export const NumberInput = React.forwardRef<HTMLInputElement, NumberInputProps>(
           aria-valuemax={Number.isFinite(max) ? max : undefined}
           disabled={disabled}
           value={text}
-          className={cn(inputBase, size === 'sm' && 'h-8 text-13', 'tabular-nums', unit ? 'pr-12' : undefined)}
+          className={cn(
+            inputBase,
+            size === 'sm' && 'h-8 text-13',
+            'tabular-nums',
+            unit ? 'pr-12' : undefined,
+          )}
           onChange={(e) => {
             const v = e.target.value
             if (!/^\s*-?\d*\.?\d*\s*$/.test(v)) return

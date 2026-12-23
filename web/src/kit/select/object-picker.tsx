@@ -24,18 +24,35 @@ export interface ObjectPickerProps<T> {
 }
 
 /** 要看多列信息才能选、或一次选很多个时：字段显示已选的摘要，点“选择”在抽屉里用表格挑。 */
-export function ObjectPicker<T extends object>({ title, value, onChange, labelOf, table, single, rowDisabled, disabled, maxTags = 6, placeholder, size = 960 }: ObjectPickerProps<T>) {
+export function ObjectPicker<T extends object>({
+  title,
+  value,
+  onChange,
+  labelOf,
+  table,
+  single,
+  rowDisabled,
+  disabled,
+  maxTags = 6,
+  placeholder,
+  size = 960,
+}: ObjectPickerProps<T>) {
   const [open, setOpen] = React.useState(false)
   const [draft, setDraft] = React.useState<React.Key[]>([])
   // 翻过页的行也要记住，确定时一起带回
   const [known, setKnown] = React.useState<Map<string, T>>(new Map())
   const remember = (keys: React.Key[]) => {
     const next = new Map(known)
-    for (const row of table.data ?? []) if (keys.includes(table.rowKey(row))) next.set(table.rowKey(row), row)
+    for (const row of table.data ?? [])
+      if (keys.includes(table.rowKey(row))) next.set(table.rowKey(row), row)
     setKnown(next)
     return next
   }
-  const emit = (ids: string[], from: Map<string, T>) => onChange(ids, ids.map((id) => from.get(id)).filter((r): r is T => !!r))
+  const emit = (ids: string[], from: Map<string, T>) =>
+    onChange(
+      ids,
+      ids.map((id) => from.get(id)).filter((r): r is T => !!r),
+    )
   const shown = value.slice(0, maxTags)
   return (
     <>
@@ -50,13 +67,25 @@ export function ObjectPicker<T extends object>({ title, value, onChange, labelOf
                 <Tag
                   key={id}
                   removeLabel={`${msg.common.remove} ${typeof name === 'string' ? name : id}`}
-                  onRemove={disabled ? undefined : () => emit(value.filter((v) => v !== id), known)}
+                  onRemove={
+                    disabled
+                      ? undefined
+                      : () =>
+                          emit(
+                            value.filter((v) => v !== id),
+                            known,
+                          )
+                  }
                 >
                   {name}
                 </Tag>
               )
             })}
-            {value.length > shown.length && <span className="text-13 text-muted-foreground">{msg.common.select.picked(value.length)}</span>}
+            {value.length > shown.length && (
+              <span className="text-13 text-muted-foreground">
+                {msg.common.select.picked(value.length)}
+              </span>
+            )}
           </>
         )}
         <Button
@@ -79,7 +108,9 @@ export function ObjectPicker<T extends object>({ title, value, onChange, labelOf
         bodyClassName="flex flex-col p-0"
         footer={
           <>
-            <span className="mr-auto text-13 tabular-nums text-muted-foreground">{msg.common.select.picked(draft.length)}</span>
+            <span className="mr-auto text-13 tabular-nums text-muted-foreground">
+              {msg.common.select.picked(draft.length)}
+            </span>
             <Button variant="outline" onClick={() => setOpen(false)}>
               {msg.common.cancel}
             </Button>

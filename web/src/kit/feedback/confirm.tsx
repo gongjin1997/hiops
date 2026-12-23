@@ -31,7 +31,9 @@ export interface ConfirmOptions {
 
 type Pending = ConfirmOptions & { resolve: (ok: boolean) => void }
 
-const Ctx = React.createContext<(o: ConfirmOptions) => Promise<boolean>>(() => Promise.resolve(false))
+const Ctx = React.createContext<(o: ConfirmOptions) => Promise<boolean>>(() =>
+  Promise.resolve(false),
+)
 
 /** 全站的确认框，挂在应用最外层；页面用 useConfirm() 调用，返回是否确认。 */
 export function ConfirmProvider({ children }: { children: React.ReactNode }) {
@@ -118,7 +120,9 @@ export function ConfirmProvider({ children }: { children: React.ReactNode }) {
             {p.typeToConfirm && (
               <div className="text-foreground">
                 <label htmlFor="type-to-confirm" className="mb-1.5 block text-13">
-                  {p.typeKind === 'environment' ? msg.common.typeEnvToConfirmBefore : msg.common.typeToConfirmBefore}{' '}
+                  {p.typeKind === 'environment'
+                    ? msg.common.typeEnvToConfirmBefore
+                    : msg.common.typeToConfirmBefore}{' '}
                   <b className="font-semibold">{p.typeToConfirm}</b> {msg.common.typeToConfirmAfter}
                 </label>
                 <Input
@@ -162,7 +166,12 @@ function ConfirmButtons({
       <Button ref={cancelRef} variant="outline" onClick={onCancel} disabled={busy}>
         {o.cancelText ?? msg.common.cancel}
       </Button>
-      <Button variant={o.danger ? 'destructive' : 'default'} loading={busy} disabled={blocked} onClick={onOk}>
+      <Button
+        variant={o.danger ? 'destructive' : 'default'}
+        loading={busy}
+        disabled={blocked}
+        onClick={onOk}
+      >
         {o.okText}
       </Button>
     </>

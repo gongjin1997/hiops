@@ -1,5 +1,23 @@
 /* 图表（DESIGN.md 5.19） */
-.table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
-.table th, .table td { padding: 6px 0.75rem; border-bottom: 1px solid hsl(var(--border)); text-align: right; white-space: nowrap; }
-.table th:first-child, .table td:first-child { text-align: left; }
-.table th { color: hsl(var(--muted-foreground)); font-size: 0.75rem; line-height: 1rem; font-weight: 600; }
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+.table th,
+.table td {
+  padding: 6px 0.75rem;
+  border-bottom: 1px solid hsl(var(--border));
+  text-align: right;
+  white-space: nowrap;
+}
+.table th:first-child,
+.table td:first-child {
+  text-align: left;
+}
+.table th {
+  color: hsl(var(--muted-foreground));
+  font-size: 0.75rem;
+  line-height: 1rem;
+  font-weight: 600;
+}

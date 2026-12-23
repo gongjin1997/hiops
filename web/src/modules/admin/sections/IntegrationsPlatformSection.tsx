@@ -1,10 +1,10 @@
 // 集成配置 · 执行通道（Salt）、默认上游服务模板与单点登录（OIDC / LDAP）分区（docs/design/页面设计.md 7.10、R1）。
-import { useEffect, useState } from "react";
+import { useEffect, useState } from 'react'
 
-import { Plus } from "lucide-react";
-import { msg } from "@/i18n";
-import { usePermissions } from "@/lib/auth";
-import { errorText, useAction } from "@/lib/query/action";
+import { Plus } from 'lucide-react'
+import { msg } from '@/i18n'
+import { usePermissions } from '@/lib/auth'
+import { errorText, useAction } from '@/lib/query/action'
 import {
   adminApi,
   adminKeys,
@@ -13,34 +13,61 @@ import {
   useSystemSettingsAll,
   type SSOProviderView,
   type UpstreamDefaultItem,
-} from "../api";
-import { parseLineList } from "../util";
-import s from "../admin.module.css";
-import { Button, type Column, DataTable, Form, FormActions, FormDrawer, Hint, Input, Mono, Notice, NumberInput, PasswordInput, RowActions, SectionTitle, Select, SettingsForm, StatusDot, Switch, Textarea, useConfirm } from "@/kit";
+} from '../api'
+import { parseLineList } from '../util'
+import s from '../admin.module.css'
+import {
+  Button,
+  type Column,
+  DataTable,
+  Form,
+  FormActions,
+  FormDrawer,
+  Hint,
+  Input,
+  Mono,
+  Notice,
+  NumberInput,
+  PasswordInput,
+  RowActions,
+  SectionTitle,
+  Select,
+  SettingsForm,
+  StatusDot,
+  Switch,
+  Textarea,
+  useConfirm,
+} from '@/kit'
 
-const I = msg.admin.integrations;
-const C = msg.admin.common;
+const I = msg.admin.integrations
+const C = msg.admin.common
 
 /** 启用后才必填（同对象存储）。 */
-const requiredWhen = (on: boolean, label: string) => [{ required: on, message: msg.common.fieldRequired(label) }];
+const requiredWhen = (on: boolean, label: string) => [
+  { required: on, message: msg.common.fieldRequired(label) },
+]
 
 export function IntegrationsSaltSection() {
-  const perms = usePermissions(undefined);
-  const canWrite = perms.has("system.integration:write");
-  const all = useSystemSettingsAll();
-  const [form] = Form.useForm<{ errorKeywords: string }>();
+  const perms = usePermissions(undefined)
+  const canWrite = perms.has('system.integration:write')
+  const all = useSystemSettingsAll()
+  const [form] = Form.useForm<{ errorKeywords: string }>()
 
   useEffect(() => {
-    if (!all.data?.salt) return;
-    form.setFieldsValue({ errorKeywords: (all.data.salt.errorKeywords ?? []).join("\n") });
-  }, [all.data, form]);
+    if (!all.data?.salt) return
+    form.setFieldsValue({ errorKeywords: (all.data.salt.errorKeywords ?? []).join('\n') })
+  }, [all.data, form])
 
-  const save = useAction((v: { errorKeywords?: string }) => adminApi.saveSaltSettings({ errorKeywords: parseLineList(v.errorKeywords ?? "") }), {
-    invalidate: [adminKeys.settingsAll, adminKeys.integrationsStatus],
-    success: C.saved,
-    form,
-    errorToast: false,
-  });
+  const save = useAction(
+    (v: { errorKeywords?: string }) =>
+      adminApi.saveSaltSettings({ errorKeywords: parseLineList(v.errorKeywords ?? '') }),
+    {
+      invalidate: [adminKeys.settingsAll, adminKeys.integrationsStatus],
+      success: C.saved,
+      form,
+      errorToast: false,
+    },
+  )
 
   return (
     <div className={s.section}>
@@ -62,22 +89,27 @@ export function IntegrationsSaltSection() {
         </SettingsForm>
       </div>
     </div>
-  );
+  )
 }
 
 export function IntegrationsUpstreamsSection() {
-  const perms = usePermissions(undefined);
-  const confirm = useConfirm();
-  const canWrite = perms.has("system.integration:write");
-  const list = usePlatformIntegrations();
-  const item = list.data?.items.find((x) => x.kind === "upstream_defaults");
-  const items: UpstreamDefaultItem[] = Array.isArray(item?.config?.items) ? (item?.config?.items as UpstreamDefaultItem[]) : [];
+  const perms = usePermissions(undefined)
+  const confirm = useConfirm()
+  const canWrite = perms.has('system.integration:write')
+  const list = usePlatformIntegrations()
+  const item = list.data?.items.find((x) => x.kind === 'upstream_defaults')
+  const items: UpstreamDefaultItem[] = Array.isArray(item?.config?.items)
+    ? (item?.config?.items as UpstreamDefaultItem[])
+    : []
 
-  const [drawer, setDrawer] = useState<{ open: boolean; editing: UpstreamDefaultItem | null }>({ open: false, editing: null });
+  const [drawer, setDrawer] = useState<{ open: boolean; editing: UpstreamDefaultItem | null }>({
+    open: false,
+    editing: null,
+  })
 
   const persist = useAction(
     (nextItems: UpstreamDefaultItem[]) =>
-      adminApi.savePlatformIntegration("upstream_defaults", {
+      adminApi.savePlatformIntegration('upstream_defaults', {
         enabled: nextItems.length > 0,
         config: { items: nextItems },
       }),
@@ -87,31 +119,58 @@ export function IntegrationsUpstreamsSection() {
       errorToast: false,
       onSuccess: () => setDrawer({ open: false, editing: null }),
     },
-  );
+  )
 
   const columns: Column<UpstreamDefaultItem>[] = [
-    { key: "alias", title: I.upstreams.cols.alias, width: 148, render: (_, r) => <Mono>{r.alias}</Mono> },
-    { key: "name", title: I.upstreams.cols.name, width: 148, render: (_, r) => <span className="font-semibold">{r.name || r.alias}</span> },
-    { key: "url", title: I.upstreams.cols.baseUrl, render: (_, r) => <Mono>{r.baseUrl}</Mono> },
-    { key: "timeout", title: I.upstreams.cols.timeout, width: 112, defaultHidden: true, align: "right", render: (_, r) => r.timeoutMs ?? 15000 },
-    { key: "health", title: I.upstreams.cols.health, width: 132, defaultHidden: true, render: (_, r) => <Mono>{r.healthCheckPath || msg.common.empty}</Mono> },
     {
-      key: "enabled",
-      title: I.upstreams.cols.enabled,
-      width: 96,
-      render: (_, r) => <StatusDot tone={r.enabled ? "success" : "neutral"}>{r.enabled ? C.enabled : C.disabled}</StatusDot>,
+      key: 'alias',
+      title: I.upstreams.cols.alias,
+      width: 148,
+      render: (_, r) => <Mono>{r.alias}</Mono>,
     },
     {
-      key: "ops",
+      key: 'name',
+      title: I.upstreams.cols.name,
+      width: 148,
+      render: (_, r) => <span className="font-semibold">{r.name || r.alias}</span>,
+    },
+    { key: 'url', title: I.upstreams.cols.baseUrl, render: (_, r) => <Mono>{r.baseUrl}</Mono> },
+    {
+      key: 'timeout',
+      title: I.upstreams.cols.timeout,
+      width: 112,
+      defaultHidden: true,
+      align: 'right',
+      render: (_, r) => r.timeoutMs ?? 15000,
+    },
+    {
+      key: 'health',
+      title: I.upstreams.cols.health,
+      width: 132,
+      defaultHidden: true,
+      render: (_, r) => <Mono>{r.healthCheckPath || msg.common.empty}</Mono>,
+    },
+    {
+      key: 'enabled',
+      title: I.upstreams.cols.enabled,
+      width: 96,
+      render: (_, r) => (
+        <StatusDot tone={r.enabled ? 'success' : 'neutral'}>
+          {r.enabled ? C.enabled : C.disabled}
+        </StatusDot>
+      ),
+    },
+    {
+      key: 'ops',
       title: I.upstreams.cols.actions,
       width: 132,
       render: (_, r) =>
         canWrite ? (
           <RowActions
             actions={[
-              { key: "edit", label: C.edit, onClick: () => setDrawer({ open: true, editing: r }) },
+              { key: 'edit', label: C.edit, onClick: () => setDrawer({ open: true, editing: r }) },
               {
-                key: "del",
+                key: 'del',
                 label: C.delete,
                 danger: true,
                 onClick: () =>
@@ -127,7 +186,7 @@ export function IntegrationsUpstreamsSection() {
           />
         ) : null,
     },
-  ];
+  ]
 
   return (
     <>
@@ -138,7 +197,8 @@ export function IntegrationsUpstreamsSection() {
           onRefresh: () => void list.refetch(),
           refreshing: list.isFetching,
           actions: canWrite && (
-            <Button onClick={() => setDrawer({ open: true, editing: null })}><Plus aria-hidden />
+            <Button onClick={() => setDrawer({ open: true, editing: null })}>
+              <Plus aria-hidden />
               {I.upstreams.add}
             </Button>
           ),
@@ -159,12 +219,12 @@ export function IntegrationsUpstreamsSection() {
         onSave={(val) => {
           const next = drawer.editing
             ? items.map((x) => (x.alias === drawer.editing!.alias ? val : x))
-            : [...items, val];
-          persist.mutate(next);
+            : [...items, val]
+          persist.mutate(next)
         }}
       />
     </>
-  );
+  )
 }
 
 function UpstreamDrawer({
@@ -175,22 +235,30 @@ function UpstreamDrawer({
   onClose,
   onSave,
 }: {
-  open: boolean;
-  editing: UpstreamDefaultItem | null;
-  submitting: boolean;
-  error: unknown;
-  onClose: () => void;
-  onSave: (v: UpstreamDefaultItem) => void;
+  open: boolean
+  editing: UpstreamDefaultItem | null
+  submitting: boolean
+  error: unknown
+  onClose: () => void
+  onSave: (v: UpstreamDefaultItem) => void
 }) {
-  const [form] = Form.useForm<UpstreamDefaultItem>();
+  const [form] = Form.useForm<UpstreamDefaultItem>()
   useEffect(() => {
-    if (!open) return;
+    if (!open) return
     form.setFieldsValue(
       editing
         ? { ...editing }
-        : { alias: "", name: "", baseUrl: "", timeoutMs: 15000, healthCheckPath: "", description: "", enabled: true },
-    );
-  }, [open, editing, form]);
+        : {
+            alias: '',
+            name: '',
+            baseUrl: '',
+            timeoutMs: 15000,
+            healthCheckPath: '',
+            description: '',
+            enabled: true,
+          },
+    )
+  }, [open, editing, form])
 
   return (
     <FormDrawer
@@ -200,17 +268,30 @@ function UpstreamDrawer({
       submitText={C.save}
       submitting={submitting}
       onClose={onClose}
-      onSubmit={() => void form.validateFields().then((v) => onSave({ ...v, alias: v.alias.trim(), baseUrl: v.baseUrl.trim() }))}
+      onSubmit={() =>
+        void form
+          .validateFields()
+          .then((v) => onSave({ ...v, alias: v.alias.trim(), baseUrl: v.baseUrl.trim() }))
+      }
     >
       <Form form={form}>
         {!!error && <Notice type="error">{errorText(error)}</Notice>}
-        <Form.Item name="alias" label={I.upstreams.aliasLabel} rules={[{ required: true, message: I.upstreams.aliasRequired }]}>
+        <Form.Item
+          name="alias"
+          label={I.upstreams.aliasLabel}
+          rules={[{ required: true, message: I.upstreams.aliasRequired }]}
+        >
           <Input placeholder={I.upstreams.aliasPlaceholder} disabled={!!editing} maxLength={64} />
         </Form.Item>
         <Form.Item name="name" label={I.upstreams.nameLabel}>
           <Input maxLength={64} />
         </Form.Item>
-        <Form.Item name="baseUrl" label={I.upstreams.baseUrlLabel} extra={I.upstreams.baseUrlHelp} rules={[{ required: true, message: I.upstreams.baseUrlRequired }]}>
+        <Form.Item
+          name="baseUrl"
+          label={I.upstreams.baseUrlLabel}
+          extra={I.upstreams.baseUrlHelp}
+          rules={[{ required: true, message: I.upstreams.baseUrlRequired }]}
+        >
           <Input placeholder={I.upstreams.baseUrlPlaceholder} />
         </Form.Item>
         <Form.Item name="timeoutMs" label={I.upstreams.timeoutLabel}>
@@ -227,67 +308,67 @@ function UpstreamDrawer({
         </Form.Item>
       </Form>
     </FormDrawer>
-  );
+  )
 }
 
 export function IntegrationsSSOSection() {
-  const perms = usePermissions(undefined);
-  const canRead = perms.has("system.user:read");
-  const canWrite = perms.has("system.user:write");
-  const sso = useSSOProviders(canRead);
-  const oidc = sso.data?.items.find((x) => x.kind === "oidc");
-  const ldap = sso.data?.items.find((x) => x.kind === "ldap");
+  const perms = usePermissions(undefined)
+  const canRead = perms.has('system.user:read')
+  const canWrite = perms.has('system.user:write')
+  const sso = useSSOProviders(canRead)
+  const oidc = sso.data?.items.find((x) => x.kind === 'oidc')
+  const ldap = sso.data?.items.find((x) => x.kind === 'ldap')
 
   return (
     <div className={s.section}>
       <SectionTitle>{I.sso.title}</SectionTitle>
       <Hint>{I.sso.desc}</Hint>
       <OIDCForm item={oidc} canWrite={canWrite} />
-      <div className="h-px bg-border my-2 mx-0" />
+      <div className="mx-0 my-2 h-px bg-border" />
       <LDAPForm item={ldap} canWrite={canWrite} />
     </div>
-  );
+  )
 }
 
 interface OIDCFormVals {
-  enabled: boolean;
-  name: string;
-  autoProvision: boolean;
-  issuer: string;
-  clientId: string;
-  redirectUri: string;
-  authorizationEndpoint: string;
-  tokenEndpoint: string;
-  jwksUri: string;
-  idTokenSigningAlg: string;
-  secret: string;
+  enabled: boolean
+  name: string
+  autoProvision: boolean
+  issuer: string
+  clientId: string
+  redirectUri: string
+  authorizationEndpoint: string
+  tokenEndpoint: string
+  jwksUri: string
+  idTokenSigningAlg: string
+  secret: string
 }
 
 function OIDCForm({ item, canWrite }: { item?: SSOProviderView; canWrite: boolean }) {
-  const [form] = Form.useForm<OIDCFormVals>();
-  const enabled = !!Form.useWatch("enabled", form);
+  const [form] = Form.useForm<OIDCFormVals>()
+  const enabled = !!Form.useWatch('enabled', form)
   useEffect(() => {
-    if (!item) return;
-    const c = item.config ?? {};
+    if (!item) return
+    const c = item.config ?? {}
     form.setFieldsValue({
       enabled: item.enabled,
-      name: item.name || "OIDC",
+      name: item.name || 'OIDC',
       autoProvision: item.autoProvision,
-      issuer: String(c.issuer ?? ""),
-      clientId: String(c.clientId ?? ""),
-      redirectUri: String(c.redirectUri ?? ""),
-      authorizationEndpoint: String(c.authorizationEndpoint ?? ""),
-      tokenEndpoint: String(c.tokenEndpoint ?? ""),
-      jwksUri: String(c.jwksUri ?? ""),
-      idTokenSigningAlg: String(c.idTokenSigningAlg || "RS256"),
-      secret: "",
-    });
-  }, [item, form]);
+      issuer: String(c.issuer ?? ''),
+      clientId: String(c.clientId ?? ''),
+      redirectUri: String(c.redirectUri ?? ''),
+      authorizationEndpoint: String(c.authorizationEndpoint ?? ''),
+      tokenEndpoint: String(c.tokenEndpoint ?? ''),
+      jwksUri: String(c.jwksUri ?? ''),
+      idTokenSigningAlg: String(c.idTokenSigningAlg || 'RS256'),
+      secret: '',
+    })
+  }, [item, form])
 
   const save = useAction(
     (v: OIDCFormVals) =>
-      adminApi.saveSSOProvider("oidc", {
-        name: v.name.trim() || "OIDC",
+      adminApi.saveSSOProvider('oidc', {
+        name: v.name.trim() || 'OIDC',
         enabled: v.enabled,
         autoProvision: v.autoProvision,
         config: {
@@ -297,7 +378,7 @@ function OIDCForm({ item, canWrite }: { item?: SSOProviderView; canWrite: boolea
           authorizationEndpoint: v.authorizationEndpoint.trim(),
           tokenEndpoint: v.tokenEndpoint.trim(),
           jwksUri: v.jwksUri.trim(),
-          idTokenSigningAlg: v.idTokenSigningAlg || "RS256",
+          idTokenSigningAlg: v.idTokenSigningAlg || 'RS256',
         },
         secret: v.secret ? v.secret : undefined,
         groupMapping: item?.groupMapping ?? {},
@@ -306,10 +387,10 @@ function OIDCForm({ item, canWrite }: { item?: SSOProviderView; canWrite: boolea
       invalidate: [adminKeys.sso, adminKeys.integrationsStatus],
       success: I.sso.saved,
       form,
-      fieldMap: (f) => (f.startsWith("config.") ? f.slice("config.".length) : undefined),
+      fieldMap: (f) => (f.startsWith('config.') ? f.slice('config.'.length) : undefined),
       errorToast: false,
     },
-  );
+  )
 
   return (
     <div className="flex flex-col gap-4">
@@ -328,14 +409,18 @@ function OIDCForm({ item, canWrite }: { item?: SSOProviderView; canWrite: boolea
         <Form.Item name="issuer" label={I.sso.issuer} rules={requiredWhen(enabled, I.sso.issuer)}>
           <Input />
         </Form.Item>
-        <Form.Item name="clientId" label={I.sso.clientId} rules={requiredWhen(enabled, I.sso.clientId)}>
+        <Form.Item
+          name="clientId"
+          label={I.sso.clientId}
+          rules={requiredWhen(enabled, I.sso.clientId)}
+        >
           <Input />
         </Form.Item>
         <Form.Item name="redirectUri" label={I.sso.redirectUri}>
           <Input />
         </Form.Item>
         <Form.Item name="idTokenSigningAlg" label={I.sso.signingAlg}>
-          <Select options={["RS256", "ES256", "HS256"].map((value) => ({ value, label: value }))} />
+          <Select options={['RS256', 'ES256', 'HS256'].map((value) => ({ value, label: value }))} />
         </Form.Item>
         <Form.Item name="authorizationEndpoint" label={I.sso.authEndpoint}>
           <Input />
@@ -346,7 +431,11 @@ function OIDCForm({ item, canWrite }: { item?: SSOProviderView; canWrite: boolea
         <Form.Item name="jwksUri" label={I.sso.jwksUri}>
           <Input />
         </Form.Item>
-        <Form.Item name="secret" label={I.sso.clientSecret} extra={item?.hasSecret ? C.secretHint : undefined}>
+        <Form.Item
+          name="secret"
+          label={I.sso.clientSecret}
+          extra={item?.hasSecret ? C.secretHint : undefined}
+        >
           <PasswordInput autoComplete="new-password" />
         </Form.Item>
         {canWrite && (
@@ -358,44 +447,44 @@ function OIDCForm({ item, canWrite }: { item?: SSOProviderView; canWrite: boolea
         )}
       </SettingsForm>
     </div>
-  );
+  )
 }
 
 interface LDAPFormVals {
-  enabled: boolean;
-  name: string;
-  autoProvision: boolean;
-  url: string;
-  baseDn: string;
-  userDnTemplate: string;
-  bindDn: string;
-  userFilter: string;
-  secret: string;
+  enabled: boolean
+  name: string
+  autoProvision: boolean
+  url: string
+  baseDn: string
+  userDnTemplate: string
+  bindDn: string
+  userFilter: string
+  secret: string
 }
 
 function LDAPForm({ item, canWrite }: { item?: SSOProviderView; canWrite: boolean }) {
-  const [form] = Form.useForm<LDAPFormVals>();
-  const enabled = !!Form.useWatch("enabled", form);
+  const [form] = Form.useForm<LDAPFormVals>()
+  const enabled = !!Form.useWatch('enabled', form)
   useEffect(() => {
-    if (!item) return;
-    const c = item.config ?? {};
+    if (!item) return
+    const c = item.config ?? {}
     form.setFieldsValue({
       enabled: item.enabled,
-      name: item.name || "LDAP",
+      name: item.name || 'LDAP',
       autoProvision: item.autoProvision,
-      url: String(c.url ?? ""),
-      baseDn: String(c.baseDn ?? ""),
-      userDnTemplate: String(c.userDnTemplate ?? ""),
-      bindDn: String(c.bindDn ?? ""),
-      userFilter: String(c.userFilter ?? ""),
-      secret: "",
-    });
-  }, [item, form]);
+      url: String(c.url ?? ''),
+      baseDn: String(c.baseDn ?? ''),
+      userDnTemplate: String(c.userDnTemplate ?? ''),
+      bindDn: String(c.bindDn ?? ''),
+      userFilter: String(c.userFilter ?? ''),
+      secret: '',
+    })
+  }, [item, form])
 
   const save = useAction(
     (v: LDAPFormVals) =>
-      adminApi.saveSSOProvider("ldap", {
-        name: v.name.trim() || "LDAP",
+      adminApi.saveSSOProvider('ldap', {
+        name: v.name.trim() || 'LDAP',
         enabled: v.enabled,
         autoProvision: v.autoProvision,
         config: {
@@ -412,10 +501,10 @@ function LDAPForm({ item, canWrite }: { item?: SSOProviderView; canWrite: boolea
       invalidate: [adminKeys.sso, adminKeys.integrationsStatus],
       success: I.sso.saved,
       form,
-      fieldMap: (f) => (f.startsWith("config.") ? f.slice("config.".length) : undefined),
+      fieldMap: (f) => (f.startsWith('config.') ? f.slice('config.'.length) : undefined),
       errorToast: false,
     },
-  );
+  )
 
   return (
     <div className="flex flex-col gap-4">
@@ -443,7 +532,11 @@ function LDAPForm({ item, canWrite }: { item?: SSOProviderView; canWrite: boolea
         <Form.Item name="bindDn" label={I.sso.bindDn}>
           <Input />
         </Form.Item>
-        <Form.Item name="secret" label={I.sso.bindPassword} extra={item?.hasSecret ? C.secretHint : undefined}>
+        <Form.Item
+          name="secret"
+          label={I.sso.bindPassword}
+          extra={item?.hasSecret ? C.secretHint : undefined}
+        >
           <PasswordInput autoComplete="new-password" />
         </Form.Item>
         <Form.Item name="userFilter" label={I.sso.userFilter}>
@@ -458,5 +551,5 @@ function LDAPForm({ item, canWrite }: { item?: SSOProviderView; canWrite: boolea
         )}
       </SettingsForm>
     </div>
-  );
+  )
 }

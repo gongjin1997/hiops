@@ -31,7 +31,20 @@ export interface PickListProps {
 }
 
 /** 在表单里直接列出一批文件或对象，逐项点“选择”。要看编号、大小、校验值才能决定时用它。 */
-export function PickList({ label, items, selected, pending, onPick, loading, error, onRetry, empty, onMore, loadingMore, busy }: PickListProps) {
+export function PickList({
+  label,
+  items,
+  selected,
+  pending,
+  onPick,
+  loading,
+  error,
+  onRetry,
+  empty,
+  onMore,
+  loadingMore,
+  busy,
+}: PickListProps) {
   const S = msg.common.select
   const note = 'px-3 py-2.5 text-13 text-muted-foreground'
   let body: React.ReactNode
@@ -61,7 +74,11 @@ export function PickList({ label, items, selected, pending, onPick, loading, err
     body = items.map((item) => {
       const on = item.key === selected
       return (
-        <div role="listitem" key={item.key} className="flex items-start gap-3 border-b px-3 py-2.5 last:border-b-0">
+        <div
+          role="listitem"
+          key={item.key}
+          className="flex items-start gap-3 border-b px-3 py-2.5 last:border-b-0"
+        >
           <div className="min-w-0 flex-1 text-sm">
             <span className="break-words">{item.title}</span>
             {item.meta?.map((line, i) => (
@@ -70,14 +87,26 @@ export function PickList({ label, items, selected, pending, onPick, loading, err
               </div>
             ))}
           </div>
-          <Button size="xs" variant={on ? 'default' : 'outline'} aria-pressed={on} disabled={busy || item.disabled} loading={pending === item.key} onClick={() => onPick(item.key)}>
+          <Button
+            size="xs"
+            variant={on ? 'default' : 'outline'}
+            aria-pressed={on}
+            disabled={busy || item.disabled}
+            loading={pending === item.key}
+            onClick={() => onPick(item.key)}
+          >
             {on ? S.chosen : S.pick}
           </Button>
         </div>
       )
     })
   return (
-    <div role="list" aria-label={label} aria-busy={loading || loadingMore || undefined} className="max-h-80 overflow-auto rounded-lg border">
+    <div
+      role="list"
+      aria-label={label}
+      aria-busy={loading || loadingMore || undefined}
+      className="max-h-80 overflow-auto rounded-lg border"
+    >
       {body}
       {!loading && !error && onMore && (
         <div className="p-2 text-center">

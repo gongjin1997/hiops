@@ -20,8 +20,8 @@ export const colors = {
   skin: 0xf4af83,
   blush: 0xeb8769,
   sole: 0x4b494a,
-};
+}
 
 export function css(c: number) {
-  return "#" + c.toString(16).padStart(6, "0");
+  return '#' + c.toString(16).padStart(6, '0')
 }

@@ -15,7 +15,10 @@ function backgroundOf(location: Location): Location | undefined {
 export function useOpenOverlay() {
   const navigate = useNavigate()
   const location = useLocation()
-  return React.useCallback((to: To) => void navigate(to, { state: { background: location } }), [navigate, location])
+  return React.useCallback(
+    (to: To) => void navigate(to, { state: { background: location } }),
+    [navigate, location],
+  )
 }
 
 /** 关闭盖层：有来处就后退，没有就换成 fallback。 */

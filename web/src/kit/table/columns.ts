@@ -47,7 +47,10 @@ export function cellOf<T>(c: Column<T>, row: T, index: number): React.ReactNode 
   if (path !== undefined && path !== null) {
     v = row
     for (const k of Array.isArray(path) ? path : [path])
-      v = v === null || v === undefined ? undefined : (v as Record<string | number, unknown>)[k as string | number]
+      v =
+        v === null || v === undefined
+          ? undefined
+          : (v as Record<string | number, unknown>)[k as string | number]
   }
   if (c.render) return c.render(v, row, index)
   return v === null || v === undefined || v === '' ? msg.common.empty : (v as React.ReactNode)
@@ -67,7 +70,8 @@ export function resolveColumns<T>(columns: Column<T>[], prefs: TablePrefs): Reso
   const pinned = new Set<string>()
   if (first && !isActionColumn(first)) pinned.add(first.key)
   for (const c of columns) if (isActionColumn(c)) pinned.add(c.key)
-  const adjustable = (key: string) => !pinned.has(key) && columns.find((c) => c.key === key)?.hideable !== false
+  const adjustable = (key: string) =>
+    !pinned.has(key) && columns.find((c) => c.key === key)?.hideable !== false
 
   // 中间的列按用户的顺序；代码里新加的列插在它前一列之后
   const middle = columns.filter((c) => !pinned.has(c.key))
@@ -83,7 +87,11 @@ export function resolveColumns<T>(columns: Column<T>[], prefs: TablePrefs): Reso
     order.splice(prev ? order.indexOf(prev.key) + 1 : 0, 0, key)
   }
   const head = first && pinned.has(first.key) && !isActionColumn(first) ? [first] : []
-  const ordered = [...head, ...order.map((k) => byKey.get(k) as Column<T>), ...columns.filter(isActionColumn)]
+  const ordered = [
+    ...head,
+    ...order.map((k) => byKey.get(k) as Column<T>),
+    ...columns.filter(isActionColumn),
+  ]
   const isVisible = (key: string) => {
     if (!adjustable(key)) return true
     return prefs.columns?.[key] ?? !columns.find((c) => c.key === key)?.defaultHidden

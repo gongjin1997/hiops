@@ -11,7 +11,10 @@ const look: Record<NoticeType, { box: string; icon: React.ReactNode }> = {
   info: { box: 'bg-muted', icon: <Info className="text-info" aria-hidden /> },
   success: { box: 'bg-success-soft', icon: <CircleCheck className="text-success" aria-hidden /> },
   warning: { box: 'bg-warning-soft', icon: <TriangleAlert className="text-warning" aria-hidden /> },
-  error: { box: 'bg-destructive-soft', icon: <CircleAlert className="text-destructive" aria-hidden /> },
+  error: {
+    box: 'bg-destructive-soft',
+    icon: <CircleAlert className="text-destructive" aria-hidden />,
+  },
 }
 
 export interface NoticeProps {
@@ -27,7 +30,14 @@ export interface NoticeProps {
 }
 
 /** 页面里的一条提示。错误和警告不能关，问题解决后自动消失。 */
-export function Notice({ type = 'info', title, children, action, dismissKey, className }: NoticeProps) {
+export function Notice({
+  type = 'info',
+  title,
+  children,
+  action,
+  dismissKey,
+  className,
+}: NoticeProps) {
   const [hidden, setHidden] = React.useState(() =>
     dismissKey ? readPref<boolean>(`notice.${dismissKey}`, false) : false,
   )
@@ -38,7 +48,11 @@ export function Notice({ type = 'info', title, children, action, dismissKey, cla
     <div
       role={type === 'error' ? 'alert' : 'status'}
       data-notice={type}
-      className={cn('flex flex-wrap items-start gap-x-3 gap-y-2 rounded-lg px-3 py-2.5 text-sm', look[type].box, className)}
+      className={cn(
+        'flex flex-wrap items-start gap-x-3 gap-y-2 rounded-lg px-3 py-2.5 text-sm',
+        look[type].box,
+        className,
+      )}
     >
       <span className="mt-[3px] shrink-0 [&_svg]:size-4">{look[type].icon}</span>
       <div className="min-w-0 flex-1 basis-48 break-words">

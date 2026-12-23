@@ -11,8 +11,21 @@ import { Checkbox } from '../controls/toggles'
 import { EmptyState, ErrorState, ForbiddenState, NoMatchState } from '../feedback/states'
 import { Panel, usePanelHeight, type PanelProps } from '../layout/panel'
 import { Select } from '../select/select'
-import { Toolbar, type BatchAction, type MoreField, type ToolbarBatch, type ToolbarProps } from '../toolbar/toolbar'
-import { cellOf, columnLabel, FALLBACK_WIDTH, isActionColumn, resolveColumns, type Column } from './columns'
+import {
+  Toolbar,
+  type BatchAction,
+  type MoreField,
+  type ToolbarBatch,
+  type ToolbarProps,
+} from '../toolbar/toolbar'
+import {
+  cellOf,
+  columnLabel,
+  FALLBACK_WIDTH,
+  isActionColumn,
+  resolveColumns,
+  type Column,
+} from './columns'
 import { ExpandButton, type Expansion } from './expansion'
 import { Pagination } from './pagination'
 import { PhoneCards } from './phone-cards'
@@ -32,7 +45,12 @@ export interface QueryLike {
 }
 
 /** 数据已经由上层读好（详情里的子表）时传这个。 */
-export const LOADED: QueryLike = { isLoading: false, isFetching: false, error: null, refetch: () => undefined }
+export const LOADED: QueryLike = {
+  isLoading: false,
+  isFetching: false,
+  error: null,
+  refetch: () => undefined,
+}
 
 export type { BatchAction }
 
@@ -53,7 +71,10 @@ export interface DataTableProps<T> {
    * inset：嵌在表单、抽屉、详情分节里的小表格，有外框，按内容高度
    */
   variant?: 'panel' | 'bare' | 'inset'
-  panel?: Pick<PanelProps, 'title' | 'subtitle' | 'extra' | 'tabs' | 'height' | 'aria-label' | 'ref' | 'tabIndex'>
+  panel?: Pick<
+    PanelProps,
+    'title' | 'subtitle' | 'extra' | 'tabs' | 'height' | 'aria-label' | 'ref' | 'tabIndex'
+  >
   total?: number
   page?: number
   pageSize?: number
@@ -99,7 +120,11 @@ function useDelayed(flag: boolean, ms = 300) {
 }
 
 /** 树形数据摊平成一行一行；明细展开的行另外记。 */
-function useExpansion<T>(rows: T[], rowKey: (row: T) => string, expansion: Expansion<T> | undefined) {
+function useExpansion<T>(
+  rows: T[],
+  rowKey: (row: T) => string,
+  expansion: Expansion<T> | undefined,
+) {
   const [own, setOwn] = React.useState<string[]>([])
   const seeded = React.useRef(false)
   const kids = expansion?.children
@@ -136,8 +161,32 @@ function useExpansion<T>(rows: T[], rowKey: (row: T) => string, expansion: Expan
 
 export function DataTable<T extends object>(props: DataTableProps<T>) {
   const {
-    id, columns, rowKey, data, query, toolbar, notice, variant = 'panel', panel, total, page = 1, pageSize = 20, onPageChange, cursor,
-    sort, onSortChange, empty, noMatch, selection, density: defaultDensity = 'default', expansion, noFoot, footExtra, rowClassName, onRow, ariaLabel,
+    id,
+    columns,
+    rowKey,
+    data,
+    query,
+    toolbar,
+    notice,
+    variant = 'panel',
+    panel,
+    total,
+    page = 1,
+    pageSize = 20,
+    onPageChange,
+    cursor,
+    sort,
+    onSortChange,
+    empty,
+    noMatch,
+    selection,
+    density: defaultDensity = 'default',
+    expansion,
+    noFoot,
+    footExtra,
+    rowClassName,
+    onRow,
+    ariaLabel,
   } = props
   const { prefs, update, resetColumns } = useTablePrefs(id)
   const density = prefs.density ?? defaultDensity
@@ -146,7 +195,8 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
   const phone = usePhone()
   const parentHeight = usePanelHeight()
   const inset = variant === 'inset'
-  const byContent = inset || (variant === 'panel' ? panel?.height === 'auto' : parentHeight === 'auto')
+  const byContent =
+    inset || (variant === 'panel' ? panel?.height === 'auto' : parentHeight === 'auto')
   const firstLoad = query.isLoading && !data
   const showSkeleton = useDelayed(firstLoad)
   const rows = data ?? []
@@ -166,11 +216,17 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
         <ErrorState error={query.error} onRetry={() => void query.refetch()} />
       )
   } else if (!firstLoad && rows.length === 0) {
-    state = noMatch ? <NoMatchState title={noMatch.title} onClear={noMatch.onClear} /> : <EmptyState {...empty} />
+    state = noMatch ? (
+      <NoMatchState title={noMatch.title} onClear={noMatch.onClear} />
+    ) : (
+      <EmptyState {...empty} />
+    )
   }
 
   const selected = selection?.selected ?? []
-  const free = selection ? flat.filter((r) => !selection.disabled?.(r.row)).map((r) => rowKey(r.row)) : []
+  const free = selection
+    ? flat.filter((r) => !selection.disabled?.(r.row)).map((r) => rowKey(r.row))
+    : []
   const allOn = free.length > 0 && free.every((k) => selected.includes(k))
   const pad = inset ? 'px-3' : 'px-3 first:pl-5 last:pr-5'
   const extraWidth = (selectable ? SELECT_WIDTH + (inset ? 0 : 8) : 0) + (detail ? EXPAND_WIDTH : 0)
@@ -183,14 +239,21 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
   const scrollWidth = widths.reduce<number>((sum, w) => sum + (w ?? FALLBACK_WIDTH), extraWidth)
   const flexible = widths.some((w) => w === undefined)
   /** 首列、操作列钉在两侧 */
-  const pin = (c: Column<T>, i: number, head: boolean): { className?: string; style?: React.CSSProperties } => {
+  const pin = (
+    c: Column<T>,
+    i: number,
+    head: boolean,
+  ): { className?: string; style?: React.CSSProperties } => {
     const layer = head ? 'z-20' : 'z-[1]'
     if (i === 0 && !isActionColumn(c))
       return { className: cn('sticky', layer, 'table-pin-left'), style: { left: extraWidth } }
     if (isActionColumn(c)) return { className: cn('sticky right-0', layer, 'table-pin-right') }
     return {}
   }
-  const lead = (offset: number, head: boolean) => ({ className: cn('sticky', head ? 'z-20' : 'z-[1]'), style: { left: offset } })
+  const lead = (offset: number, head: boolean) => ({
+    className: cn('sticky', head ? 'z-20' : 'z-[1]'),
+    style: { left: offset },
+  })
 
   const nextSort = (key: string) => {
     if (sort === `-${key}`) return key
@@ -201,26 +264,43 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
     <thead>
       <tr>
         {selectable && (
-          <th scope="col" className={cn(headCell, inset ? 'px-3' : 'pl-5 pr-2', lead(0, true).className)} style={lead(0, true).style}>
+          <th
+            scope="col"
+            className={cn(headCell, inset ? 'px-3' : 'pl-5 pr-2', lead(0, true).className)}
+            style={lead(0, true).style}
+          >
             <Checkbox
               aria-label={msg.common.selectPage}
               checked={allOn}
               indeterminate={!allOn && free.some((k) => selected.includes(k))}
               disabled={!free.length}
               onChange={(on) =>
-                selection.onChange(on ? Array.from(new Set([...selected, ...free])) : selected.filter((k) => !free.includes(String(k))))
+                selection.onChange(
+                  on
+                    ? Array.from(new Set([...selected, ...free]))
+                    : selected.filter((k) => !free.includes(String(k))),
+                )
               }
             />
           </th>
         )}
         {detail && (
-          <th scope="col" className={cn(headCell, 'px-1.5', lead(extraWidth - EXPAND_WIDTH, true).className)} style={lead(extraWidth - EXPAND_WIDTH, true).style}>
+          <th
+            scope="col"
+            className={cn(headCell, 'px-1.5', lead(extraWidth - EXPAND_WIDTH, true).className)}
+            style={lead(extraWidth - EXPAND_WIDTH, true).style}
+          >
             <span className="sr-only">{msg.common.expand}</span>
           </th>
         )}
         {visible.map((c, i) => {
           const p = pin(c, i, true)
-          const dir = c.sortKey && sort === c.sortKey ? 'ascending' : c.sortKey && sort === `-${c.sortKey}` ? 'descending' : undefined
+          const dir =
+            c.sortKey && sort === c.sortKey
+              ? 'ascending'
+              : c.sortKey && sort === `-${c.sortKey}`
+                ? 'descending'
+                : undefined
           const sortable = !!c.sortKey && !!onSortChange
           return (
             <th
@@ -242,7 +322,10 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
                   ) : dir === 'descending' ? (
                     <ArrowDown aria-hidden className="size-3.5 shrink-0 text-foreground" />
                   ) : (
-                    <ChevronsUpDown aria-hidden className="size-3.5 shrink-0 opacity-40 group-hover/sort:opacity-100" />
+                    <ChevronsUpDown
+                      aria-hidden
+                      className="size-3.5 shrink-0 opacity-40 group-hover/sort:opacity-100"
+                    />
                   )}
                 </button>
               ) : (
@@ -262,7 +345,10 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
           <tr key={i} className="border-b">
             {visible.map((c, j) => (
               <td key={c.key} className={cn(rowHeight[density], pad)}>
-                <Skeleton className="h-3.5" style={{ width: `${38 + ((c.key.length * 13 + i * 11 + j * 7) % 45)}%` }} />
+                <Skeleton
+                  className="h-3.5"
+                  style={{ width: `${38 + ((c.key.length * 13 + i * 11 + j * 7) % 45)}%` }}
+                />
               </td>
             ))}
           </tr>
@@ -283,24 +369,49 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
               data-row-key={key}
               aria-selected={selectable ? on : undefined}
               data-selected={on ? '' : undefined}
-              className={cn('group/row outline-none', attrs.onClick && 'cursor-pointer', rowClassName?.(row), attrs.className as string | undefined)}
+              className={cn(
+                'group/row outline-none',
+                attrs.onClick && 'cursor-pointer',
+                rowClassName?.(row),
+                attrs.className as string | undefined,
+              )}
             >
               {selectable && (
-                <td className={cn(bodyCell, rowHeight[density], inset ? 'px-3' : 'pl-5 pr-2', lead(0, false).className)} style={lead(0, false).style}>
+                <td
+                  className={cn(
+                    bodyCell,
+                    rowHeight[density],
+                    inset ? 'px-3' : 'pl-5 pr-2',
+                    lead(0, false).className,
+                  )}
+                  style={lead(0, false).style}
+                >
                   <Checkbox
                     aria-label={msg.common.selectRow}
                     checked={on}
                     disabled={selection.disabled?.(row)}
-                    onChange={(v) => selection.onChange(v ? [...selected, key] : selected.filter((k) => k !== key))}
+                    onChange={(v) =>
+                      selection.onChange(v ? [...selected, key] : selected.filter((k) => k !== key))
+                    }
                   />
                 </td>
               )}
               {detail && (
-                <td className={cn(bodyCell, 'px-1.5', lead(extraWidth - EXPAND_WIDTH, false).className)} style={lead(extraWidth - EXPAND_WIDTH, false).style}>
+                <td
+                  className={cn(
+                    bodyCell,
+                    'px-1.5',
+                    lead(extraWidth - EXPAND_WIDTH, false).className,
+                  )}
+                  style={lead(extraWidth - EXPAND_WIDTH, false).style}
+                >
                   {canDetail && (
                     <ExpandButton
                       expanded={expanded}
-                      label={expansion.label?.(row, expanded) ?? (expanded ? msg.common.collapse : msg.common.expand)}
+                      label={
+                        expansion.label?.(row, expanded) ??
+                        (expanded ? msg.common.collapse : msg.common.expand)
+                      }
                       onClick={() => toggle(key)}
                     />
                   )}
@@ -315,15 +426,29 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
                   <td
                     key={c.key}
                     title={cut && typeof content === 'string' ? content : undefined}
-                    className={cn(bodyCell, rowHeight[density], pad, align(c), cut ? 'truncate' : 'py-2', p.className, c.className)}
+                    className={cn(
+                      bodyCell,
+                      rowHeight[density],
+                      pad,
+                      align(c),
+                      cut ? 'truncate' : 'py-2',
+                      p.className,
+                      c.className,
+                    )}
                     style={p.style}
                   >
                     {tree ? (
-                      <span className="flex min-w-0 items-center gap-1" style={{ paddingLeft: depth * 20 }}>
+                      <span
+                        className="flex min-w-0 items-center gap-1"
+                        style={{ paddingLeft: depth * 20 }}
+                      >
                         {branch ? (
                           <ExpandButton
                             expanded={expanded}
-                            label={expansion.label?.(row, expanded) ?? (expanded ? msg.common.collapse : msg.common.expand)}
+                            label={
+                              expansion.label?.(row, expanded) ??
+                              (expanded ? msg.common.collapse : msg.common.expand)
+                            }
                             onClick={() => toggle(key)}
                           />
                         ) : (
@@ -340,7 +465,10 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
             </tr>
             {canDetail && expanded && (
               <tr data-row-detail={key}>
-                <td colSpan={visible.length + (selectable ? 1 : 0) + 1} className="border-b bg-muted/50 px-5 py-4">
+                <td
+                  colSpan={visible.length + (selectable ? 1 : 0) + 1}
+                  className="border-b bg-muted/50 px-5 py-4"
+                >
                   {expansion.render?.(row)}
                 </td>
               </tr>
@@ -382,7 +510,9 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
         {header}
         {body}
       </table>
-      {state && <div className="sticky left-0 flex min-h-40 w-full flex-1 items-center">{state}</div>}
+      {state && (
+        <div className="sticky left-0 flex min-h-40 w-full flex-1 items-center">{state}</div>
+      )}
     </>
   )
 
@@ -438,7 +568,8 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
         }
       : undefined
   // 只有标题没有工具栏时，行高和列设置放进卡片头，不为两个图标单独占一行
-  const settingsInHead = variant === 'panel' && !!panel?.title && !toolbar && !batch && !sortField && !!settings
+  const settingsInHead =
+    variant === 'panel' && !!panel?.title && !toolbar && !batch && !sortField && !!settings
   const head =
     !settingsInHead && (toolbar || settings || batch || sortField) ? (
       <Toolbar
@@ -460,10 +591,15 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
   const foot = noFoot ? null : (
     <div
       data-table-foot=""
-      className={cn('flex min-h-12 shrink-0 flex-wrap items-center gap-x-4 gap-y-2 border-t py-2 text-13 text-muted-foreground', inset ? 'px-3' : 'px-5 max-md:px-4')}
+      className={cn(
+        'flex min-h-12 shrink-0 flex-wrap items-center gap-x-4 gap-y-2 border-t py-2 text-13 text-muted-foreground',
+        inset ? 'px-3' : 'px-5 max-md:px-4',
+      )}
     >
       <span className="tabular-nums">
-        {cursor ? msg.common.pageRows(formatNumber(rows.length)) : msg.common.total(formatNumber(total ?? rows.length))}
+        {cursor
+          ? msg.common.pageRows(formatNumber(rows.length))
+          : msg.common.total(formatNumber(total ?? rows.length))}
       </span>
       {footExtra}
       {cursor ? (
@@ -506,13 +642,16 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
       )}
     >
       {head}
-      {notice && <div className="empty:hidden space-y-2 px-5 pb-3">{notice}</div>}
+      {notice && <div className="space-y-2 px-5 pb-3 empty:hidden">{notice}</div>}
       <div
         ref={wrap}
         data-table-scroll=""
         data-edge-left={edges.left ? '' : undefined}
         data-edge-right={edges.right ? '' : undefined}
-        className={cn('relative flex min-w-0 flex-col overflow-auto', !byContent && 'min-h-0 flex-1 flow:min-h-fit flow:flex-none')}
+        className={cn(
+          'relative flex min-w-0 flex-col overflow-auto',
+          !byContent && 'min-h-0 flex-1 flow:min-h-fit flow:flex-none',
+        )}
       >
         {table}
       </div>
@@ -540,10 +679,12 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
   )
 }
 
-const headCell = 'sticky top-0 z-10 h-10 border-y bg-table-head text-left text-13 font-medium text-muted-foreground first:border-l-0 [[data-table-frame=inset]_&]:border-t-0'
+const headCell =
+  'sticky top-0 z-10 h-10 border-y bg-table-head text-left text-13 font-medium text-muted-foreground first:border-l-0 [[data-table-frame=inset]_&]:border-t-0'
 const bodyCell =
   'border-b bg-card align-middle transition-colors duration-100 group-hover/row:bg-table-hover group-data-[selected]/row:bg-primary-soft'
-const align = (c: { align?: string }) => (c.align === 'right' ? 'text-right tabular-nums' : c.align === 'center' ? 'text-center' : undefined)
+const align = (c: { align?: string }) =>
+  c.align === 'right' ? 'text-right tabular-nums' : c.align === 'center' ? 'text-center' : undefined
 
 /** 左右还有没滚到的内容：钉住的列在那一侧画一条分界。 */
 function useScrollEdges(ref: React.RefObject<HTMLElement | null>) {

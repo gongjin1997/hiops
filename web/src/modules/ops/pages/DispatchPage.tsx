@@ -1,104 +1,142 @@
 // 文件分发（docs/design/页面设计.md 7.10，P5）：向在线主机下发文本或配置文件，经统一执行内核推进并跳至执行详情。
 // 两栏（D25）：左边填写，右边摘要栏写将要写到哪里、权限和属主、内容大小、目标主机在线情况。
-import { useState } from "react";
-import { useNavigate } from "@/lib/router";
+import { useState } from 'react'
+import { useNavigate } from '@/lib/router'
 
-import { FolderOpen, Upload } from "lucide-react";
-import { msg } from "@/i18n";
-import { HostPicker, TargetHostList } from "@/domain/HostPicker/HostPicker";
-import { useMe } from "@/lib/auth";
-import { FilePicker, FileSummary } from "../repositoryDispatch/FilePicker";
-import { useRepositoryScope } from "../repositoryDispatch/repository";
-import { useRepository } from "../repositoryDispatch/useRepository";
-import L from "../repositoryDispatch/messages.json";
-import { formatNumber } from "@/lib/format";
-import { envHref, productionConfirmMeta, useCurrentEnvironment, useRequiredEnvId } from "@/lib/env";
-import { useAccountJob } from "../JobAccount";
-import { dispatchOpsFile } from "../api";
-import { isValidAbsolutePath, parseOctalMode } from "../util";
-import { AsideSection, Button, ConfirmProvider, DescriptionList, Field, FileButton, FormPage, Input, Mono, Notice, Select, Textarea, toast } from "@/kit";
+import { FolderOpen, Upload } from 'lucide-react'
+import { msg } from '@/i18n'
+import { HostPicker, TargetHostList } from '@/domain/HostPicker/HostPicker'
+import { useMe } from '@/lib/auth'
+import { FilePicker, FileSummary } from '../repositoryDispatch/FilePicker'
+import { useRepositoryScope } from '../repositoryDispatch/repository'
+import { useRepository } from '../repositoryDispatch/useRepository'
+import L from '../repositoryDispatch/messages.json'
+import { formatNumber } from '@/lib/format'
+import { envHref, productionConfirmMeta, useCurrentEnvironment, useRequiredEnvId } from '@/lib/env'
+import { useAccountJob } from '../JobAccount'
+import { dispatchOpsFile } from '../api'
+import { isValidAbsolutePath, parseOctalMode } from '../util'
+import {
+  AsideSection,
+  Button,
+  ConfirmProvider,
+  DescriptionList,
+  Field,
+  FileButton,
+  FormPage,
+  Input,
+  Mono,
+  Notice,
+  Select,
+  Textarea,
+  toast,
+} from '@/kit'
 
-const D = msg.ops.dispatch;
+const D = msg.ops.dispatch
 
 export function DispatchPage() {
-  const env = useRequiredEnvId();
-  const user = useMe().data?.user.id;
-  const scope = useRepositoryScope(env);
-  return <ConfirmProvider key={JSON.stringify([user, env, scope])}>
-    <DispatchForm env={env} scope={scope} />
-  </ConfirmProvider>;
+  const env = useRequiredEnvId()
+  const user = useMe().data?.user.id
+  const scope = useRepositoryScope(env)
+  return (
+    <ConfirmProvider key={JSON.stringify([user, env, scope])}>
+      <DispatchForm env={env} scope={scope} />
+    </ConfirmProvider>
+  )
 }
 
 function DispatchForm({ env, scope }: { env: string; scope?: string }) {
-  const { env: envObj } = useCurrentEnvironment();
-  const prod = productionConfirmMeta(envObj, env);
-  const navigate = useNavigate();
+  const { env: envObj } = useCurrentEnvironment()
+  const prod = productionConfirmMeta(envObj, env)
+  const navigate = useNavigate()
 
-  const [name, setName] = useState("");
-  const [hosts, setHosts] = useState<string[]>([]);
-  const [path, setPath] = useState("");
-  const [group, setGroup] = useState("");
-  const [mode, setMode] = useState("0644");
-  const [content, setContent] = useState("");
+  const [name, setName] = useState('')
+  const [hosts, setHosts] = useState<string[]>([])
+  const [path, setPath] = useState('')
+  const [group, setGroup] = useState('')
+  const [mode, setMode] = useState('0644')
+  const [content, setContent] = useState('')
 
-  const repo = useRepository(env, scope);
-  const { file, issues, clear } = repo;
-  const hidden = issues.source === L.denied;
-  const [reading, setReading] = useState(false);
+  const repo = useRepository(env, scope)
+  const { file, issues, clear } = repo
+  const hidden = issues.source === L.denied
+  const [reading, setReading] = useState(false)
   const job = useAccountJob(env, {
-    dirty: !!name || !!hosts.length || !!path || !!group || mode !== "0644" || !!content || !!file,
+    dirty: !!name || !!hosts.length || !!path || !!group || mode !== '0644' || !!content || !!file,
     success: D.submitted,
     send: (executeUser, confirmEnvironment) => {
-      const target = { name: name.trim() || undefined, hosts, path: path.trim(), executeUser,
-        group: group.trim() || undefined, mode: parseOctalMode(mode), confirmEnvironment };
-      return file ? repo.send(target) : dispatchOpsFile(env, { ...target, content });
+      const target = {
+        name: name.trim() || undefined,
+        hosts,
+        path: path.trim(),
+        executeUser,
+        group: group.trim() || undefined,
+        mode: parseOctalMode(mode),
+        confirmEnvironment,
+      }
+      return file ? repo.send(target) : dispatchOpsFile(env, { ...target, content })
     },
-  });
+  })
 
   const handleLoadFile = async (file: File | undefined) => {
-    if (!file || reading || job.busy || repo.open) return;
-    setReading(true);
+    if (!file || reading || job.busy || repo.open) return
+    setReading(true)
     try {
-      setContent(await file.text());
+      setContent(await file.text())
     } catch {
-      void toast.error(L.localFailed);
+      void toast.error(L.localFailed)
     } finally {
-      setReading(false);
+      setReading(false)
     }
-  };
+  }
 
   const handleSubmit = async () => {
-    if (reading || repo.open || issues.source || (file && !scope)) return;
+    if (reading || repo.open || issues.source || (file && !scope)) return
     if (hosts.length === 0) {
-      void toast.error(D.needHosts);
-      return;
+      void toast.error(D.needHosts)
+      return
     }
     if (!isValidAbsolutePath(path)) {
-      void toast.error(D.needPath);
-      return;
+      void toast.error(D.needPath)
+      return
     }
-    await job.start({
-      title: prod.isProd ? D.prodConfirmTitle(path.trim()) : D.confirmTitle(path.trim()),
-      content: <div className="flex flex-col gap-2">
-        {file && <FileSummary file={file} />}
-        <DescriptionList columns={1} items={[
-          { label: D.owner, value: job.username || D.defaultAccount },
-          { label: D.group, value: group.trim() || D.defaultGroup },
-        ]} />
-        {D.overwriteNote}
-      </div>,
-      okText: D.submit,
-      warning: true,
-      ...prod.confirmProps,
-    }, prod.confirmEnvironment);
-  };
+    await job.start(
+      {
+        title: prod.isProd ? D.prodConfirmTitle(path.trim()) : D.confirmTitle(path.trim()),
+        content: (
+          <div className="flex flex-col gap-2">
+            {file && <FileSummary file={file} />}
+            <DescriptionList
+              columns={1}
+              items={[
+                { label: D.owner, value: job.username || D.defaultAccount },
+                { label: D.group, value: group.trim() || D.defaultGroup },
+              ]}
+            />
+            {D.overwriteNote}
+          </div>
+        ),
+        okText: D.submit,
+        warning: true,
+        ...prod.confirmProps,
+      },
+      prod.confirmEnvironment,
+    )
+  }
 
   return (
     <FormPage
       actions={
         <>
-          <Button variant="outline" onClick={() => navigate(envHref(env, "ops/runs"))}>{msg.common.cancel}</Button>
-          <Button aria-label={D.submit} loading={job.busy} disabled={job.blocked || !!issues.source || reading || repo.open} onClick={() => void handleSubmit()}>
+          <Button variant="outline" onClick={() => navigate(envHref(env, 'ops/runs'))}>
+            {msg.common.cancel}
+          </Button>
+          <Button
+            aria-label={D.submit}
+            loading={job.busy}
+            disabled={job.blocked || !!issues.source || reading || repo.open}
+            onClick={() => void handleSubmit()}
+          >
             {D.submit}
           </Button>
         </>
@@ -109,16 +147,32 @@ function DispatchForm({ env, scope }: { env: string; scope?: string }) {
             <DescriptionList
               columns={2}
               items={[
-                { label: D.path, value: path.trim() ? <Mono>{path.trim()}</Mono> : D.asideNoPath, span: "all" },
+                {
+                  label: D.path,
+                  value: path.trim() ? <Mono>{path.trim()}</Mono> : D.asideNoPath,
+                  span: 'all',
+                },
                 { label: D.mode, value: <Mono>{mode}</Mono> },
                 { label: D.owner, value: job.username || D.defaultAccount },
                 { label: D.group, value: group.trim() || D.defaultGroup },
-                ...(file && !hidden ? [{ label: L.source, value: file.name, span: "all" as const }] : []),
-                ...(!hidden ? [{ label: D.size, value: file ? formatNumber(file.sizeBytes) + " " + L.bytes :
-                  content ? D.sizeValue(content.split("\n").length, new Blob([content]).size) : D.emptyContent }] : []),
+                ...(file && !hidden
+                  ? [{ label: L.source, value: file.name, span: 'all' as const }]
+                  : []),
+                ...(!hidden
+                  ? [
+                      {
+                        label: D.size,
+                        value: file
+                          ? formatNumber(file.sizeBytes) + ' ' + L.bytes
+                          : content
+                            ? D.sizeValue(content.split('\n').length, new Blob([content]).size)
+                            : D.emptyContent,
+                      },
+                    ]
+                  : []),
               ]}
             />
-            <span className="text-muted-foreground text-13">{D.overwriteNote}</span>
+            <span className="text-13 text-muted-foreground">{D.overwriteNote}</span>
           </AsideSection>
           <AsideSection title={D.hosts}>
             <TargetHostList env={env} value={hosts} valueKey="hostName" />
@@ -127,48 +181,145 @@ function DispatchForm({ env, scope }: { env: string; scope?: string }) {
       }
     >
       <Field label={D.name}>
-        <Input aria-label={D.name} disabled={job.busy} value={name} onChange={e => setName(e.target.value)} />
+        <Input
+          aria-label={D.name}
+          disabled={job.busy}
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+        />
       </Field>
 
       <Field label={D.hosts} required error={issues.hosts}>
-        <HostPicker env={env} disabled={job.busy} value={hosts} onChange={v => { setHosts(v); clear("hosts"); }} valueKey="hostName" requireAgent />
+        <HostPicker
+          env={env}
+          disabled={job.busy}
+          value={hosts}
+          onChange={(v) => {
+            setHosts(v)
+            clear('hosts')
+          }}
+          valueKey="hostName"
+          requireAgent
+        />
       </Field>
 
       <div className="grid grid-cols-12 gap-x-6">
-        <div className="col-span-12 lg:col-span-6 min-w-0"><Field label={D.path} required error={issues.path} help={D.pathHelp}>
-          <Input aria-label={D.path} disabled={job.busy} value={path} onChange={e => { setPath(e.target.value); clear("path"); }} placeholder="/etc/app/config.ini" />
-        </Field></div>
-        <div className="col-span-12 lg:col-span-6 min-w-0"><Field label={D.mode} required error={issues.mode}>
-          <Select aria-label={D.mode} disabled={job.busy} className="w-[9rem]" value={mode} onChange={v => { setMode(v); clear("mode"); }} options={["0644", "0600", "0755", "0750"].map((m) => ({ value: m, label: m }))} />
-        </Field></div>
+        <div className="col-span-12 min-w-0 lg:col-span-6">
+          <Field label={D.path} required error={issues.path} help={D.pathHelp}>
+            <Input
+              aria-label={D.path}
+              disabled={job.busy}
+              value={path}
+              onChange={(e) => {
+                setPath(e.target.value)
+                clear('path')
+              }}
+              placeholder="/etc/app/config.ini"
+            />
+          </Field>
+        </div>
+        <div className="col-span-12 min-w-0 lg:col-span-6">
+          <Field label={D.mode} required error={issues.mode}>
+            <Select
+              aria-label={D.mode}
+              disabled={job.busy}
+              className="w-[9rem]"
+              value={mode}
+              onChange={(v) => {
+                setMode(v)
+                clear('mode')
+              }}
+              options={['0644', '0600', '0755', '0750'].map((m) => ({ value: m, label: m }))}
+            />
+          </Field>
+        </div>
       </div>
 
       <div className="grid grid-cols-12 gap-x-6">
-        <div className="col-span-12 lg:col-span-6 min-w-0"><Field label={D.account} error={job.username ? undefined : issues.executeUser} help={msg.ops.accountChoice.owner}>
-          {job.field}
-        </Field></div>
-        <div className="col-span-12 lg:col-span-6 min-w-0"><Field label={D.group} error={issues.group}>
-          <Input aria-label={D.group} disabled={job.busy} value={group} onChange={e => { setGroup(e.target.value); clear("group"); }} />
-        </Field></div>
+        <div className="col-span-12 min-w-0 lg:col-span-6">
+          <Field
+            label={D.account}
+            error={job.username ? undefined : issues.executeUser}
+            help={msg.ops.accountChoice.owner}
+          >
+            {job.field}
+          </Field>
+        </div>
+        <div className="col-span-12 min-w-0 lg:col-span-6">
+          <Field label={D.group} error={issues.group}>
+            <Input
+              aria-label={D.group}
+              disabled={job.busy}
+              value={group}
+              onChange={(e) => {
+                setGroup(e.target.value)
+                clear('group')
+              }}
+            />
+          </Field>
+        </div>
       </div>
 
       <div className="flex flex-col gap-2">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span className="font-medium">{file ? L.source : D.content}</span>
           <div className="flex flex-wrap items-center gap-2">
-            {file ? <Button variant="outline" size="sm" disabled={job.busy} onClick={() => repo.choose()}>{L.back}</Button> :
-              <FileButton size="sm" disabled={job.busy} loading={reading} icon={<Upload aria-hidden />} onPick={f => void handleLoadFile(f)}>{D.loadFile}</FileButton>}
-            {scope && <Button variant="outline" size="sm" disabled={job.busy || reading} onClick={() => repo.setOpen(true)}><FolderOpen aria-hidden />{file ? L.replace : L.open}</Button>}
+            {file ? (
+              <Button variant="outline" size="sm" disabled={job.busy} onClick={() => repo.choose()}>
+                {L.back}
+              </Button>
+            ) : (
+              <FileButton
+                size="sm"
+                disabled={job.busy}
+                loading={reading}
+                icon={<Upload aria-hidden />}
+                onPick={(f) => void handleLoadFile(f)}
+              >
+                {D.loadFile}
+              </FileButton>
+            )}
+            {scope && (
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={job.busy || reading}
+                onClick={() => repo.setOpen(true)}
+              >
+                <FolderOpen aria-hidden />
+                {file ? L.replace : L.open}
+              </Button>
+            )}
           </div>
         </div>
-        {file ? <>
-          {!hidden && <FileSummary file={file} />}
-          {!hidden && content && <span className="text-muted-foreground text-13">{L.draft}</span>}
-        </> : <Textarea aria-label={D.content} disabled={job.busy || reading} rows={14} value={content} onChange={e => setContent(e.target.value)} className="font-mono text-13" />}
-        {(issues.source || issues.form) && <Notice type="error">{issues.source || issues.form}</Notice>}
-        {repo.open && scope && <FilePicker env={env} scope={scope} apply={repo.choose}
-          denied={repo.denied} close={() => repo.setOpen(false)} />}
+        {file ? (
+          <>
+            {!hidden && <FileSummary file={file} />}
+            {!hidden && content && <span className="text-13 text-muted-foreground">{L.draft}</span>}
+          </>
+        ) : (
+          <Textarea
+            aria-label={D.content}
+            disabled={job.busy || reading}
+            rows={14}
+            value={content}
+            onChange={(e) => setContent(e.target.value)}
+            className="font-mono text-13"
+          />
+        )}
+        {(issues.source || issues.form) && (
+          <Notice type="error">{issues.source || issues.form}</Notice>
+        )}
+        {repo.open && scope && (
+          <FilePicker
+            env={env}
+            scope={scope}
+            apply={repo.choose}
+            denied={repo.denied}
+            close={() => repo.setOpen(false)}
+          />
+        )}
       </div>
     </FormPage>
-  );
+  )
 }

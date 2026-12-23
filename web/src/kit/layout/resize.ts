@@ -1,7 +1,17 @@
 import * as React from 'react'
 
 /** 可拖动的栏宽：鼠标拖动或左右方向键调整，双击恢复。只在这次打开的页面里有效。 */
-export function usePaneSize({ initial, min, max, reverse }: { initial: number; min: number; max: number; reverse?: boolean }) {
+export function usePaneSize({
+  initial,
+  min,
+  max,
+  reverse,
+}: {
+  initial: number
+  min: number
+  max: number
+  reverse?: boolean
+}) {
   const [size, setSize] = React.useState(initial)
   const clamp = (n: number) => Math.min(max, Math.max(min, n))
   const start = React.useRef({ x: 0, size: initial })

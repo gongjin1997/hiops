@@ -38,7 +38,11 @@ export function HelpMenu() {
         <DropdownMenuTrigger asChild>
           <IconButton ref={trigger} label={H.help} icon={<CircleHelp aria-hidden />} />
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" className="w-44" onCloseAutoFocus={(e) => opening.current && e.preventDefault()}>
+        <DropdownMenuContent
+          align="end"
+          className="w-44"
+          onCloseAutoFocus={(e) => opening.current && e.preventDefault()}
+        >
           <DropdownMenuItem asChild>
             <a href="/console/help" target="_blank" rel="noopener noreferrer">
               {H.manual}
@@ -50,7 +54,12 @@ export function HelpMenu() {
           <DropdownMenuItem onSelect={() => open('about')}>{H.about}</DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
-      <Modal open={dialog === 'shortcuts'} title={msg.shell.shortcuts.title} onClose={close} width={520}>
+      <Modal
+        open={dialog === 'shortcuts'}
+        title={msg.shell.shortcuts.title}
+        onClose={close}
+        width={520}
+      >
         <dl className="divide-y text-sm">
           {msg.shell.shortcuts.items.map(([keys, does]) => (
             <div key={keys} className="flex items-center gap-4 py-2.5">
@@ -62,7 +71,13 @@ export function HelpMenu() {
           ))}
         </dl>
       </Modal>
-      <Modal open={dialog === 'whatsNew'} title={msg.shell.whatsNew.title} description={msg.shell.whatsNew.intro} onClose={close} width={800}>
+      <Modal
+        open={dialog === 'whatsNew'}
+        title={msg.shell.whatsNew.title}
+        description={msg.shell.whatsNew.intro}
+        onClose={close}
+        width={800}
+      >
         <div className="grid gap-x-8 gap-y-5 pt-2 sm:grid-cols-3">
           {NAV.filter((g) => g.children || g.aliases?.length).map((g) => (
             <div key={g.key}>
@@ -91,7 +106,10 @@ function AboutDialog({ open, onClose }: { open: boolean; onClose: () => void }) 
       <DescriptionList
         columns={1}
         items={[
-          { label: msg.shell.about.version, value: <span className="font-mono text-code">{orEmpty(boot.data?.version)}</span> },
+          {
+            label: msg.shell.about.version,
+            value: <span className="font-mono text-code">{orEmpty(boot.data?.version)}</span>,
+          },
           { label: msg.shell.about.buildTime, value: <Time value={boot.data?.buildTime} /> },
         ]}
       />

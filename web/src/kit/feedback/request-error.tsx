@@ -57,7 +57,12 @@ function RequestError({ id }: { id: string }) {
   return (
     <span className="break-words">
       {shortMessage(id)}{' '}
-      <Button variant="link" aria-disabled={state === 'copying'} onClick={() => void copy()} className="text-[length:inherit]">
+      <Button
+        variant="link"
+        aria-disabled={state === 'copying'}
+        onClick={() => void copy()}
+        className="text-[length:inherit]"
+      >
         {t.copyRequestId}
       </Button>{' '}
       <span role="status">

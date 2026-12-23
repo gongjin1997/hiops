@@ -1,252 +1,289 @@
 // P5-26 产品版本引入对话框焦点与草稿守卫回归（DESIGN.md 5.14、8.6、D57、G05）：
 // 打开后聚焦首个可编辑字段；未修改时点击取消、Esc、右上关闭均直接关闭并回焦到“引入版本”触发按钮；
 // 有未保存草稿时触发离开确认，继续编辑保留输入，确认离开后回焦并清空重开状态；保留 G05 首错聚焦与正常提交。
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { createMemoryRouter, RouterProvider } from "@/lib/router";
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { createMemoryRouter, RouterProvider } from '@/lib/router'
 
-import { TestShell } from "@/testing/shell";
-import { msg } from "@/i18n";
-import { authKeys } from "@/lib/auth";
-import { envKeys } from "@/lib/env";
-import { deliveryKeys } from "../../api";
-import { VersionsPage } from "../VersionsPage";
+import { TestShell } from '@/testing/shell'
+import { msg } from '@/i18n'
+import { authKeys } from '@/lib/auth'
+import { envKeys } from '@/lib/env'
+import { deliveryKeys } from '../../api'
+import { VersionsPage } from '../VersionsPage'
 
-const V = msg.delivery.versions;
-const C = msg.common;
-const root = "/console/env/a/delivery/versions";
-const permissions = ["ops.record:read", "ops.script:write", "system.integration:write"];
+const V = msg.delivery.versions
+const C = msg.common
+const root = '/console/env/a/delivery/versions'
+const permissions = ['ops.record:read', 'ops.script:write', 'system.integration:write']
 
 function mount(write?: (body: Record<string, unknown>) => Response | Promise<Response>) {
-  const posts: Record<string, unknown>[] = [];
-  const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false } } });
-  client.setQueryData(envKeys.list, [{ id: "a", name: "甲区" }]);
-  client.setQueryData(authKeys.navigation("a"), { permissions });
-  client.setQueryData(deliveryKeys.envVersions("a"), []);
-  vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
-    const u = new URL(path, "http://localhost");
-    if (init?.method === "POST" && u.pathname === "/api/v1/system/product-versions/import") {
-      const body = JSON.parse(String(init.body)) as Record<string, unknown>;
-      posts.push(body);
-      return write ? write(body) : Response.json({ id: "v-1", version: "1.0.0" }, { status: 201 });
+  const posts: Record<string, unknown>[] = []
+  const client = new QueryClient({
+    defaultOptions: { queries: { staleTime: Infinity, retry: false } },
+  })
+  client.setQueryData(envKeys.list, [{ id: 'a', name: '甲区' }])
+  client.setQueryData(authKeys.navigation('a'), { permissions })
+  client.setQueryData(deliveryKeys.envVersions('a'), [])
+  vi.stubGlobal('fetch', async (path: string, init?: RequestInit) => {
+    const u = new URL(path, 'http://localhost')
+    if (init?.method === 'POST' && u.pathname === '/api/v1/system/product-versions/import') {
+      const body = JSON.parse(String(init.body)) as Record<string, unknown>
+      posts.push(body)
+      return write ? write(body) : Response.json({ id: 'v-1', version: '1.0.0' }, { status: 201 })
     }
-    if (u.pathname.endsWith("/product-versions")) return Response.json({ items: [] });
-    throw new Error(`unexpected fetch ${path}`);
-  });
+    if (u.pathname.endsWith('/product-versions')) return Response.json({ items: [] })
+    throw new Error(`unexpected fetch ${path}`)
+  })
   const router = createMemoryRouter(
-    [{ path: "/console/env/:env/delivery/versions", element: <VersionsPage /> }],
+    [{ path: '/console/env/:env/delivery/versions', element: <VersionsPage /> }],
     { initialEntries: [root] },
-  );
+  )
   render(
     <TestShell>
-        <QueryClientProvider client={client}>
-          <RouterProvider router={router} />
-        </QueryClientProvider>
-      </TestShell>,
-  );
-  return { posts };
+      <QueryClientProvider client={client}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>
+    </TestShell>,
+  )
+  return { posts }
 }
 
 function getTrigger() {
-  return screen.getByRole("button", { name: V.import });
+  return screen.getByRole('button', { name: V.import })
 }
 
 async function openImportDialog() {
-  const trigger = getTrigger();
-  trigger.focus();
-  fireEvent.click(trigger);
-  const dialog = await screen.findByRole("dialog", { name: V.importTitle });
+  const trigger = getTrigger()
+  trigger.focus()
+  fireEvent.click(trigger)
+  const dialog = await screen.findByRole('dialog', { name: V.importTitle })
   await waitFor(() => {
-    const radio = within(dialog).getByLabelText(V.importFromStore);
-    expect(document.activeElement).toBe(radio);
-  });
-  return { trigger, dialog };
+    const radio = within(dialog).getByLabelText(V.importFromStore)
+    expect(document.activeElement).toBe(radio)
+  })
+  return { trigger, dialog }
 }
 
-function triggerClose(dialog: HTMLElement, via: "cancel" | "esc" | "closeBtn") {
-  if (via === "cancel") {
-    fireEvent.click(within(dialog).getByRole("button", { name: C.cancel }));
-  } else if (via === "esc") {
-    fireEvent.keyDown(document.activeElement ?? dialog, { key: "Escape", code: "Escape", keyCode: 27 });
+function triggerClose(dialog: HTMLElement, via: 'cancel' | 'esc' | 'closeBtn') {
+  if (via === 'cancel') {
+    fireEvent.click(within(dialog).getByRole('button', { name: C.cancel }))
+  } else if (via === 'esc') {
+    fireEvent.keyDown(document.activeElement ?? dialog, {
+      key: 'Escape',
+      code: 'Escape',
+      keyCode: 27,
+    })
   } else {
-    const closeBtn = dialog.querySelector<HTMLButtonElement>("button.ant-modal-close");
-    if (!closeBtn) throw new Error("missing modal close button");
-    fireEvent.click(closeBtn);
+    const closeBtn = dialog.querySelector<HTMLButtonElement>("button[aria-label='关闭窗口']")
+    if (!closeBtn) throw new Error('missing modal close button')
+    fireEvent.click(closeBtn)
   }
 }
 
 beforeEach(() => {
-  const style = window.getComputedStyle.bind(window);
-  vi.spyOn(window, "getComputedStyle").mockImplementation((el) => style(el));
-});
+  const style = window.getComputedStyle.bind(window)
+  vi.spyOn(window, 'getComputedStyle').mockImplementation((el) => style(el))
+})
 
 afterEach(() => {
-  cleanup();
-  vi.restoreAllMocks();
-  vi.unstubAllGlobals();
-});
+  cleanup()
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+})
 
-it.each(["cancel", "esc", "closeBtn"] as const)(
-  "未修改时通过 %s 关闭直接退出并回焦到引入按钮（不弹离开确认）",
+it.each(['cancel', 'esc', 'closeBtn'] as const)(
+  '未修改时通过 %s 关闭直接退出并回焦到引入按钮（不弹离开确认）',
   async (via) => {
-    mount();
-    const { trigger, dialog } = await openImportDialog();
-    triggerClose(dialog, via);
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    expect(screen.queryByText(C.leaveTitle)).toBeNull();
-    await waitFor(() => expect(document.activeElement).toBe(trigger));
+    mount()
+    const { trigger, dialog } = await openImportDialog()
+    triggerClose(dialog, via)
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(screen.queryByText(C.leaveTitle)).toBeNull()
+    await waitFor(() => expect(document.activeElement).toBe(trigger))
   },
-);
+)
 
-it.each(["cancel", "closeBtn"] as const)(
-  "有未保存草稿时通过 %s 触发离开确认：继续编辑保留输入，离开后回焦且重开干净",
+it.each(['cancel', 'closeBtn'] as const)(
+  '有未保存草稿时通过 %s 触发离开确认：继续编辑保留输入，离开后回焦且重开干净',
   async (via) => {
-    mount();
-    const { trigger, dialog } = await openImportDialog();
-    fireEvent.change(within(dialog).getByLabelText(V.manifestPath), { target: { value: "draft/manifest.json" } });
-    fireEvent.change(within(dialog).getByLabelText(V.publicKey), { target: { value: "draft-pub" } });
-    fireEvent.click(within(dialog).getByLabelText(V.requireSignature));
+    mount()
+    const { trigger, dialog } = await openImportDialog()
+    fireEvent.change(within(dialog).getByLabelText(V.manifestPath), {
+      target: { value: 'draft/manifest.json' },
+    })
+    fireEvent.change(within(dialog).getByLabelText(V.publicKey), { target: { value: 'draft-pub' } })
+    fireEvent.click(within(dialog).getByLabelText(V.requireSignature))
 
-    triggerClose(dialog, via);
-    const continueBtn = await screen.findByRole("button", { name: C.continueEditing });
-    const confirmDialog = continueBtn.closest('[role="dialog"]') as HTMLElement;
-    expect(confirmDialog).toBeTruthy();
-    expect(within(confirmDialog).getByText(C.leaveTitle)).toBeTruthy();
-    await waitFor(() => expect(document.activeElement).toBe(continueBtn));
+    triggerClose(dialog, via)
+    const continueBtn = await screen.findByRole('button', { name: C.continueEditing })
+    const confirmDialog = continueBtn.closest('[role="dialog"]') as HTMLElement
+    expect(confirmDialog).toBeTruthy()
+    expect(within(confirmDialog).getByText(C.leaveTitle)).toBeTruthy()
+    await waitFor(() => expect(document.activeElement).toBe(continueBtn))
 
     // 继续编辑保留已填草稿，且焦点回到引入对话框内
-    fireEvent.click(continueBtn);
-    await waitFor(() => expect(screen.queryByRole("button", { name: C.continueEditing })).toBeNull());
-    await waitFor(() => expect(dialog.contains(document.activeElement)).toBe(true));
-    expect(screen.getByRole("dialog", { name: V.importTitle })).toBeTruthy();
-    expect((within(dialog).getByLabelText(V.manifestPath) as HTMLInputElement).value).toBe("draft/manifest.json");
-    expect((within(dialog).getByLabelText(V.publicKey) as HTMLInputElement).value).toBe("draft-pub");
-    expect((within(dialog).getByLabelText(V.requireSignature) as HTMLInputElement).checked).toBe(true);
+    fireEvent.click(continueBtn)
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: C.continueEditing })).toBeNull(),
+    )
+    await waitFor(() => expect(dialog.contains(document.activeElement)).toBe(true))
+    expect(screen.getByRole('dialog', { name: V.importTitle })).toBeTruthy()
+    expect((within(dialog).getByLabelText(V.manifestPath) as HTMLInputElement).value).toBe(
+      'draft/manifest.json',
+    )
+    expect((within(dialog).getByLabelText(V.publicKey) as HTMLInputElement).value).toBe('draft-pub')
+    expect((within(dialog).getByLabelText(V.requireSignature) as HTMLInputElement).checked).toBe(
+      true,
+    )
 
     // 再次尝试关闭并确认离开 -> 回焦到触发按钮
-    triggerClose(dialog, via);
-    const leaveBtn = await screen.findByRole("button", { name: C.leave });
-    fireEvent.click(leaveBtn);
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    await waitFor(() => expect(document.activeElement).toBe(trigger));
+    triggerClose(dialog, via)
+    const leaveBtn = await screen.findByRole('button', { name: C.leave })
+    fireEvent.click(leaveBtn)
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    await waitFor(() => expect(document.activeElement).toBe(trigger))
 
     // 重开后字段与状态均为干净初态
-    const { dialog: reopened } = await openImportDialog();
-    expect((within(reopened).getByLabelText(V.manifestPath) as HTMLInputElement).value).toBe("");
-    expect((within(reopened).getByLabelText(V.publicKey) as HTMLInputElement).value).toBe("");
-    expect((within(reopened).getByLabelText(V.requireSignature) as HTMLInputElement).checked).toBe(false);
+    const { dialog: reopened } = await openImportDialog()
+    expect((within(reopened).getByLabelText(V.manifestPath) as HTMLInputElement).value).toBe('')
+    expect((within(reopened).getByLabelText(V.publicKey) as HTMLInputElement).value).toBe('')
+    expect((within(reopened).getByLabelText(V.requireSignature) as HTMLInputElement).checked).toBe(
+      false,
+    )
   },
-);
+)
 
-it("有未保存草稿时按 Esc 触发离开确认：继续编辑保稿、确认离开回焦且重开干净", async () => {
-  mount();
+it('有未保存草稿时按 Esc 触发离开确认：继续编辑保稿、确认离开回焦且重开干净', async () => {
+  mount()
   // 1) Esc -> 确认离开 -> 回焦到触发按钮 -> 重开干净
-  const { trigger, dialog } = await openImportDialog();
-  fireEvent.change(within(dialog).getByLabelText(V.manifestPath), { target: { value: "draft/esc-leave.json" } });
-  triggerClose(dialog, "esc");
-  const continueBtn = await screen.findByRole("button", { name: C.continueEditing });
-  await waitFor(() => expect(document.activeElement).toBe(continueBtn));
-  fireEvent.click(screen.getByRole("button", { name: C.leave }));
-  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-  await waitFor(() => expect(document.activeElement).toBe(trigger));
+  const { trigger, dialog } = await openImportDialog()
+  fireEvent.change(within(dialog).getByLabelText(V.manifestPath), {
+    target: { value: 'draft/esc-leave.json' },
+  })
+  triggerClose(dialog, 'esc')
+  const continueBtn = await screen.findByRole('button', { name: C.continueEditing })
+  await waitFor(() => expect(document.activeElement).toBe(continueBtn))
+  fireEvent.click(screen.getByRole('button', { name: C.leave }))
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  await waitFor(() => expect(document.activeElement).toBe(trigger))
 
   // 2) 重开干净 -> Esc -> 继续编辑保留输入与弹窗（注：@rc-component/util 在 NODE_ENV=test 下 useId 固定返回 test-id，连续双 Esc 栈切换在真实浏览器验证）
-  const { dialog: reopened } = await openImportDialog();
-  expect((within(reopened).getByLabelText(V.manifestPath) as HTMLInputElement).value).toBe("");
-  fireEvent.change(within(reopened).getByLabelText(V.manifestPath), { target: { value: "draft/esc-stay.json" } });
-  triggerClose(reopened, "esc");
-  const continueBtn2 = await screen.findByRole("button", { name: C.continueEditing });
-  fireEvent.click(continueBtn2);
-  await waitFor(() => expect(screen.queryByRole("button", { name: C.continueEditing })).toBeNull());
-  await waitFor(() => expect(reopened.contains(document.activeElement)).toBe(true));
-  expect((within(reopened).getByLabelText(V.manifestPath) as HTMLInputElement).value).toBe("draft/esc-stay.json");
-});
+  const { dialog: reopened } = await openImportDialog()
+  expect((within(reopened).getByLabelText(V.manifestPath) as HTMLInputElement).value).toBe('')
+  fireEvent.change(within(reopened).getByLabelText(V.manifestPath), {
+    target: { value: 'draft/esc-stay.json' },
+  })
+  triggerClose(reopened, 'esc')
+  const continueBtn2 = await screen.findByRole('button', { name: C.continueEditing })
+  fireEvent.click(continueBtn2)
+  await waitFor(() => expect(screen.queryByRole('button', { name: C.continueEditing })).toBeNull())
+  await waitFor(() => expect(reopened.contains(document.activeElement)).toBe(true))
+  expect((within(reopened).getByLabelText(V.manifestPath) as HTMLInputElement).value).toBe(
+    'draft/esc-stay.json',
+  )
+})
 
-it("清空草稿恢复初态后不误弹离开确认；仅切换上传说明关闭也回焦并重置来源", async () => {
-  mount();
-  const { trigger, dialog } = await openImportDialog();
-  const input = within(dialog).getByLabelText(V.manifestPath);
-  fireEvent.change(input, { target: { value: "temp/path.json" } });
-  fireEvent.change(input, { target: { value: "" } });
-  triggerClose(dialog, "cancel");
-  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-  expect(screen.queryByText(C.leaveTitle)).toBeNull();
-  await waitFor(() => expect(document.activeElement).toBe(trigger));
+it('清空草稿恢复初态后不误弹离开确认；仅切换上传说明关闭也回焦并重置来源', async () => {
+  mount()
+  const { trigger, dialog } = await openImportDialog()
+  const input = within(dialog).getByLabelText(V.manifestPath)
+  fireEvent.change(input, { target: { value: 'temp/path.json' } })
+  fireEvent.change(input, { target: { value: '' } })
+  triggerClose(dialog, 'cancel')
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(screen.queryByText(C.leaveTitle)).toBeNull()
+  await waitFor(() => expect(document.activeElement).toBe(trigger))
 
-  const { dialog: d2 } = await openImportDialog();
-  fireEvent.click(within(d2).getByLabelText(V.importUpload));
-  expect(within(d2).getByText(V.importUploadUnavailable)).toBeTruthy();
-  const footer = d2.querySelector(".ant-modal-footer") as HTMLElement;
-  fireEvent.click(within(footer).getByRole("button", { name: C.close }));
-  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-  await waitFor(() => expect(document.activeElement).toBe(trigger));
+  const { dialog: d2 } = await openImportDialog()
+  fireEvent.click(within(d2).getByLabelText(V.importUpload))
+  expect(within(d2).getByText(V.importUploadUnavailable)).toBeTruthy()
+  fireEvent.click(within(d2).getByRole('button', { name: C.close }))
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  await waitFor(() => expect(document.activeElement).toBe(trigger))
 
-  const { dialog: d3 } = await openImportDialog();
-  expect((within(d3).getByLabelText(V.importFromStore) as HTMLInputElement).checked).toBe(true);
-});
+  const { dialog: d3 } = await openImportDialog()
+  expect((within(d3).getByLabelText(V.importFromStore) as HTMLInputElement).checked).toBe(true)
+})
 
-it("保留 G05 字段 422 标红与首错聚焦、草稿不丢，以及提交成功关闭回焦", async () => {
-  let attempt = 0;
+it('保留 G05 字段 422 标红与首错聚焦、草稿不丢，以及提交成功关闭回焦', async () => {
+  let attempt = 0
   const { posts } = mount(() => {
-    attempt += 1;
+    attempt += 1
     if (attempt === 1) {
       return Response.json(
         {
           error: {
-            code: "VALIDATION_FAILED",
-            message: "校验失败",
+            code: 'VALIDATION_FAILED',
+            message: '校验失败',
             details: {
               fields: [
-                { field: "manifestRelPath", message: "清单路径非法" },
-                { field: "publicKeyBase64", message: "公钥格式无效" },
+                { field: 'manifestRelPath', message: '清单路径非法' },
+                { field: 'publicKeyBase64', message: '公钥格式无效' },
               ],
             },
           },
         },
         { status: 422 },
-      );
+      )
     }
-    return Response.json({ id: "v-ok", version: "1.0.0" }, { status: 201 });
-  });
+    return Response.json({ id: 'v-ok', version: '1.0.0' }, { status: 201 })
+  })
 
-  const { trigger, dialog } = await openImportDialog();
-  const manifest = within(dialog).getByLabelText(V.manifestPath) as HTMLInputElement;
-  const pubKey = within(dialog).getByLabelText(V.publicKey) as HTMLInputElement;
-  fireEvent.change(manifest, { target: { value: "../bad/manifest.json" } });
-  fireEvent.change(pubKey, { target: { value: "bad-key" } });
-  fireEvent.click(within(dialog).getByRole("button", { name: V.startImport }));
+  const { trigger, dialog } = await openImportDialog()
+  const manifest = within(dialog).getByLabelText(V.manifestPath) as HTMLInputElement
+  const pubKey = within(dialog).getByLabelText(V.publicKey) as HTMLInputElement
+  fireEvent.change(manifest, { target: { value: '../bad/manifest.json' } })
+  fireEvent.change(pubKey, { target: { value: 'bad-key' } })
+  fireEvent.click(within(dialog).getByRole('button', { name: V.startImport }))
 
-  await within(dialog).findByText("清单路径非法");
-  await within(dialog).findByText("公钥格式无效");
-  await waitFor(() => expect(document.activeElement).toBe(manifest));
-  expect(manifest.value).toBe("../bad/manifest.json");
-  expect(pubKey.value).toBe("bad-key");
+  await within(dialog).findByText('清单路径非法')
+  await within(dialog).findByText('公钥格式无效')
+  await waitFor(() => expect(document.activeElement).toBe(manifest))
+  expect(manifest.value).toBe('../bad/manifest.json')
+  expect(pubKey.value).toBe('bad-key')
 
   // 修正后提交成功：直接关闭不弹离开确认，且回焦到引入按钮
-  fireEvent.change(manifest, { target: { value: "1.0.0/sample-erp/manifest-v2.json" } });
-  fireEvent.change(pubKey, { target: { value: "" } });
-  fireEvent.click(within(dialog).getByRole("button", { name: V.startImport }));
+  fireEvent.change(manifest, { target: { value: '1.0.0/sample-erp/manifest-v2.json' } })
+  fireEvent.change(pubKey, { target: { value: '' } })
+  fireEvent.click(within(dialog).getByRole('button', { name: V.startImport }))
 
-  await waitFor(() => expect(posts).toHaveLength(2));
-  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-  expect(screen.queryByText(C.leaveTitle)).toBeNull();
-  await waitFor(() => expect(document.activeElement).toBe(trigger));
-});
+  await waitFor(() => expect(posts).toHaveLength(2))
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(screen.queryByText(C.leaveTitle)).toBeNull()
+  await waitFor(() => expect(document.activeElement).toBe(trigger))
+})
 
-it("提交进行中禁止右上角关闭并保持对话框打开", async () => {
-  let finish!: (res: Response) => void;
-  mount(() => new Promise<Response>((resolve) => { finish = resolve; }));
+it('提交进行中禁止右上角关闭并保持对话框打开', async () => {
+  let finish!: (res: Response) => void
+  mount(
+    () =>
+      new Promise<Response>((resolve) => {
+        finish = resolve
+      }),
+  )
 
-  const { trigger, dialog } = await openImportDialog();
-  fireEvent.change(within(dialog).getByLabelText(V.manifestPath), { target: { value: "1.0.0/sample-erp/manifest-v2.json" } });
-  fireEvent.click(within(dialog).getByRole("button", { name: V.startImport }));
+  const { trigger, dialog } = await openImportDialog()
+  fireEvent.change(within(dialog).getByLabelText(V.manifestPath), {
+    target: { value: '1.0.0/sample-erp/manifest-v2.json' },
+  })
+  fireEvent.click(within(dialog).getByRole('button', { name: V.startImport }))
 
-  await waitFor(() => expect((within(dialog).getByRole("button", { name: C.cancel }) as HTMLButtonElement).disabled).toBe(true));
-  triggerClose(dialog, "closeBtn");
-  expect(screen.getByRole("dialog", { name: V.importTitle })).toBeTruthy();
+  await waitFor(() =>
+    expect(
+      (within(dialog).getByRole('button', { name: C.cancel }) as HTMLButtonElement).disabled,
+    ).toBe(true),
+  )
+  expect(within(dialog).queryByRole('button', { name: '关闭窗口' })).toBeNull()
+  fireEvent.keyDown(document.activeElement ?? dialog, {
+    key: 'Escape',
+    code: 'Escape',
+    keyCode: 27,
+  })
+  expect(screen.getByRole('dialog', { name: V.importTitle })).toBeTruthy()
 
-  finish(Response.json({ id: "v-ok", version: "1.0.0" }, { status: 201 }));
-  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-  await waitFor(() => expect(document.activeElement).toBe(trigger));
-});
+  finish(Response.json({ id: 'v-ok', version: '1.0.0' }, { status: 201 }))
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  await waitFor(() => expect(document.activeElement).toBe(trigger))
+})

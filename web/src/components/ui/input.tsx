@@ -2,6 +2,7 @@ import { X } from 'lucide-react'
 import * as React from 'react'
 import { useDisabled } from '@/kit/controls/disabled'
 import { cn } from '@/lib/utils'
+import { msg } from '@/i18n'
 
 export const inputBase =
   'flex h-9 w-full rounded-md border border-input bg-card px-3 text-sm transition-colors placeholder:text-muted-foreground focus-visible:border-ring focus-visible:outline-none hover:border-border-strong focus-visible:ring-[3px] focus-visible:ring-ring/15 disabled:cursor-not-allowed disabled:bg-muted disabled:opacity-70 aria-[invalid=true]:border-destructive aria-[invalid=true]:focus-visible:ring-destructive/20'
@@ -16,7 +17,10 @@ export const controlSizes = {
   lg: 'h-10',
 }
 
-export interface InputProps extends Omit<React.InputHTMLAttributes<HTMLInputElement>, 'size' | 'prefix'> {
+export interface InputProps extends Omit<
+  React.InputHTMLAttributes<HTMLInputElement>,
+  'size' | 'prefix'
+> {
   /** 左侧图标或文字 */
   leading?: React.ReactNode
   /** 右侧图标、单位或按钮 */
@@ -112,7 +116,7 @@ export const Input = React.forwardRef<HTMLInputElement, InputProps>((allProps, r
             <button
               type="button"
               tabIndex={-1}
-              aria-label="清除"
+              aria-label={msg.common.clear}
               className="flex size-6 items-center justify-center rounded hover:bg-accent hover:text-foreground"
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => clearNative(inner.current)}

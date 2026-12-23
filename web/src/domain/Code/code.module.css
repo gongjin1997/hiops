@@ -1,19 +1,67 @@
 /* 代码编辑与只读代码（DESIGN.md 5.16）：浅色，与页面一致；圆角 8；13/20 等宽 */
-.fill { flex: 1 1 0; }
-.tools { position: absolute; top: 4px; right: 4px; z-index: 5; display: flex; align-items: center; gap: 2px; padding: 0 2px 0 0.5rem;
-  border-radius: calc(var(--radius) - 4px); background: hsl(var(--card) / 0.86); }
-.editor { flex: 1 1 auto; min-height: 0; overflow: hidden; }
-.adjustable { flex-shrink: 0; }
-.adjustable .editor { flex: none; }
-.resize { flex: none; height: 1rem; display: grid; place-items: center; cursor: ns-resize;
-  user-select: none; touch-action: none; background: hsl(var(--muted)); }
-.resize::before { content: ""; width: 2rem; height: 0.25rem;
-  background: hsl(var(--muted-foreground)); border-radius: 9999px; }
-.resize:hover::before, .resize:focus-visible::before, .resize:active::before { background: hsl(var(--primary)); }
-.resize:focus-visible { outline: 2px solid hsl(var(--primary)); outline-offset: -2px; }
-.full { position: fixed; inset: 16px; z-index: 40; box-shadow: theme(boxShadow.sheet); }
+.fill {
+  flex: 1 1 0;
+}
+.tools {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 2px 0 0.5rem;
+  border-radius: calc(var(--radius) - 4px);
+  background: hsl(var(--card) / 0.86);
+}
+.editor {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+}
+.adjustable {
+  flex-shrink: 0;
+}
+.adjustable .editor {
+  flex: none;
+}
+.resize {
+  flex: none;
+  height: 1rem;
+  display: grid;
+  place-items: center;
+  cursor: ns-resize;
+  user-select: none;
+  touch-action: none;
+  background: hsl(var(--muted));
+}
+.resize::before {
+  content: '';
+  width: 2rem;
+  height: 0.25rem;
+  background: hsl(var(--muted-foreground));
+  border-radius: 9999px;
+}
+.resize:hover::before,
+.resize:focus-visible::before,
+.resize:active::before {
+  background: hsl(var(--primary));
+}
+.resize:focus-visible {
+  outline: 2px solid hsl(var(--primary));
+  outline-offset: -2px;
+}
+.full {
+  position: fixed;
+  inset: 16px;
+  z-index: 40;
+  box-shadow: theme(boxShadow.sheet);
+}
 
 /* 整页滚动（手机或矮屏，3.6）：填满模式没有可填的高度，改成固定高度，在编辑器里滚动 */
 @media (max-height: 599px), (max-width: 767px) {
-  .fill:not(.full) { flex: none; height: min(70vh, 640px); }
+  .fill:not(.full) {
+    flex: none;
+    height: min(70vh, 640px);
+  }
 }

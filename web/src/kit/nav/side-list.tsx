@@ -48,7 +48,15 @@ export const sideRow =
 export const sideRowOn = 'bg-accent font-medium hover:bg-accent'
 
 /** 项右端的“更多”：平时隐藏，悬停、聚焦或打开菜单时出现。 */
-export function ItemMenu({ items, label, tabIndex }: { items: ActionDef[]; label: string; tabIndex?: number }) {
+export function ItemMenu({
+  items,
+  label,
+  tabIndex,
+}: {
+  items: ActionDef[]
+  label: string
+  tabIndex?: number
+}) {
   const [open, setOpen] = React.useState(false)
   return (
     <ActionMenu items={items} label={label} onOpenChange={setOpen}>
@@ -59,7 +67,9 @@ export function ItemMenu({ items, label, tabIndex }: { items: ActionDef[]; label
         onClick={(e) => e.stopPropagation()}
         className={cn(
           'flex size-7 shrink-0 items-center justify-center rounded text-muted-foreground outline-none hover:bg-foreground/10 hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring/50',
-          open ? 'opacity-100' : 'opacity-0 group-focus-within/item:opacity-100 group-hover/item:opacity-100 max-md:opacity-100',
+          open
+            ? 'opacity-100'
+            : 'opacity-0 group-focus-within/item:opacity-100 group-hover/item:opacity-100 max-md:opacity-100',
         )}
       >
         <MoreHorizontal className="size-4" aria-hidden />
@@ -77,13 +87,28 @@ export function SideList(props: SideListProps) {
   const current = groups.flatMap((g) => g.items).find((it) => it.key === selected)
   return (
     <>
-      <button type="button" aria-haspopup="dialog" onClick={() => setOpen(true)} className="flex h-12 w-full items-center gap-2 px-4 text-left text-sm">
+      <button
+        type="button"
+        aria-haspopup="dialog"
+        onClick={() => setOpen(true)}
+        className="flex h-12 w-full items-center gap-2 px-4 text-left text-sm"
+      >
         <span className="shrink-0 text-muted-foreground">{label}</span>
-        <span className="min-w-0 flex-1 truncate font-medium">{current?.label ?? msg.common.choose}</span>
-        {current?.count !== undefined && <span className="text-13 tabular-nums text-muted-foreground">{current.count}</span>}
+        <span className="min-w-0 flex-1 truncate font-medium">
+          {current?.label ?? msg.common.choose}
+        </span>
+        {current?.count !== undefined && (
+          <span className="text-13 tabular-nums text-muted-foreground">{current.count}</span>
+        )}
         <ChevronDown aria-hidden className="size-4 text-muted-foreground" />
       </button>
-      <Drawer open={open} side="bottom" title={label} onClose={() => setOpen(false)} bodyClassName="p-0">
+      <Drawer
+        open={open}
+        side="bottom"
+        title={label}
+        onClose={() => setOpen(false)}
+        bodyClassName="p-0"
+      >
         <Body
           {...props}
           onSelect={(key) => {
@@ -127,13 +152,25 @@ function Body({ label, head, search, groups, selected, onSelect, empty, create }
             ) : null
           ) : (
             <div key={gi} className="mt-3 first:mt-0">
-              {g.label && <div className="px-2.5 pb-1 text-xs font-medium text-muted-foreground">{g.label}</div>}
+              {g.label && (
+                <div className="px-2.5 pb-1 text-xs font-medium text-muted-foreground">
+                  {g.label}
+                </div>
+              )}
               <ul aria-label={typeof g.label === 'string' ? g.label : label} className="space-y-px">
                 {g.items.map((it) => {
                   const on = it.key === selected
                   const menu = (it.menu ?? []).filter(Boolean) as ActionDef[]
                   return (
-                    <li key={it.key} className={cn('group/item', sideRow, on && sideRowOn, menu.length > 0 && 'pr-1')}>
+                    <li
+                      key={it.key}
+                      className={cn(
+                        'group/item',
+                        sideRow,
+                        on && sideRowOn,
+                        menu.length > 0 && 'pr-1',
+                      )}
+                    >
                       <button
                         type="button"
                         aria-current={on ? 'true' : undefined}
@@ -143,13 +180,26 @@ function Body({ label, head, search, groups, selected, onSelect, empty, create }
                       >
                         <span className="min-w-0 flex-1">
                           <span className="block truncate">{it.label}</span>
-                          {it.hint && <span className="block truncate text-xs font-normal text-muted-foreground">{it.hint}</span>}
+                          {it.hint && (
+                            <span className="block truncate text-xs font-normal text-muted-foreground">
+                              {it.hint}
+                            </span>
+                          )}
                         </span>
                         {it.count !== undefined && (
-                          <span className="shrink-0 text-xs font-normal tabular-nums text-muted-foreground">{it.count}</span>
+                          <span className="shrink-0 text-xs font-normal tabular-nums text-muted-foreground">
+                            {it.count}
+                          </span>
                         )}
                       </button>
-                      {menu.length > 0 && <ItemMenu items={menu} label={msg.common.moreOf(typeof it.label === 'string' ? it.label : it.key)} />}
+                      {menu.length > 0 && (
+                        <ItemMenu
+                          items={menu}
+                          label={msg.common.moreOf(
+                            typeof it.label === 'string' ? it.label : it.key,
+                          )}
+                        />
+                      )}
                     </li>
                   )
                 })}

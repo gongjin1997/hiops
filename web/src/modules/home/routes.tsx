@@ -1,7 +1,7 @@
 // 运维总览分组路由（DESIGN.md 2.8、7.2）。
-import { Route, Routes } from "@/lib/router";
-import { HomePage } from "./pages/HomePage";
-import { NotFound } from "@/kit";
+import { Route, Routes } from '@/lib/router'
+import { HomePage } from './pages/HomePage'
+import { NotFound } from '@/kit'
 
 export function Component() {
   return (
@@ -9,5 +9,5 @@ export function Component() {
       <Route index element={<HomePage />} />
       <Route path="*" element={<NotFound />} />
     </Routes>
-  );
+  )
 }

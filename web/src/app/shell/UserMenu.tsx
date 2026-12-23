@@ -30,7 +30,15 @@ const THEMES: [Theme, typeof Sun][] = [
   ['system', Monitor],
 ]
 
-export function UserMenu({ user, collapsed, onNavigate }: { user: Actor | undefined; collapsed?: boolean; onNavigate?: () => void }) {
+export function UserMenu({
+  user,
+  collapsed,
+  onNavigate,
+}: {
+  user: Actor | undefined
+  collapsed?: boolean
+  onNavigate?: () => void
+}) {
   const navigate = useNavigate()
   const qc = useQueryClient()
   const theme = useTheme()
@@ -65,7 +73,9 @@ export function UserMenu({ user, collapsed, onNavigate }: { user: Actor | undefi
         {!collapsed && (
           <>
             <span className="min-w-0 flex-1 leading-4">
-              <span className="block truncate text-13 font-medium text-shell-foreground">{user?.name}</span>
+              <span className="block truncate text-13 font-medium text-shell-foreground">
+                {user?.name}
+              </span>
               <span className="block truncate text-xs text-shell-muted">{user?.username}</span>
             </span>
             <ChevronsUpDown className="size-4 shrink-0 text-shell-muted" aria-hidden />

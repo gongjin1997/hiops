@@ -1,6 +1,7 @@
 import { Check, X } from 'lucide-react'
 import * as React from 'react'
 import { cn } from '@/lib/utils'
+import { msg } from '@/i18n'
 
 export interface StepItem {
   title: React.ReactNode
@@ -83,8 +84,15 @@ export function Steps({
               onClick={() => clickable && onChange?.(i)}
               aria-label={
                 clickable
-                  ? `回到第 ${i + 1} 步`
-                  : `第 ${i + 1} 步${done ? '，已完成' : error ? '，出错' : active ? '，进行中' : ''}`
+                  ? msg.common.steps.back(i + 1)
+                  : msg.common.steps.at(i + 1) +
+                    (done
+                      ? msg.common.steps.done
+                      : error
+                        ? msg.common.steps.failed
+                        : active
+                          ? msg.common.steps.active
+                          : '')
               }
               className={cn(
                 'relative z-[1] flex shrink-0 items-center justify-center rounded-full border font-medium tabular-nums transition-[background-color,border-color,color,box-shadow] duration-300',

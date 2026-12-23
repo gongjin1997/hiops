@@ -5,7 +5,10 @@ import { cn } from '@/lib/utils'
 const HasProvider = React.createContext(false)
 
 /** 挂在应用最外层：相邻的提示共用一个计时，从一个移到另一个时不用再等。 */
-export function TooltipProvider({ children, ...props }: React.ComponentProps<typeof TooltipPrimitive.Provider>) {
+export function TooltipProvider({
+  children,
+  ...props
+}: React.ComponentProps<typeof TooltipPrimitive.Provider>) {
   return (
     <HasProvider.Provider value>
       <TooltipPrimitive.Provider {...props}>{children}</TooltipPrimitive.Provider>

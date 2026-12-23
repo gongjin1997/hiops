@@ -2,34 +2,101 @@
 
 /* 步骤编排：左边步骤列表、右边当前步骤，中间一条分隔线；两边都不画框（DESIGN.md 10.2：卡片里不再套框，D39）。
    列表项和侧栏列表一样：悬停浅底，选中用选中底色。 */
-.orchGrid { display: grid; grid-template-columns: minmax(18rem, 24rem) minmax(0, 1fr); align-items: start; }
-.stepList { display: flex; flex-direction: column; gap: 0.125rem; padding-right: 1rem; }
-.stepCard {
-  display: flex; align-items: center; justify-content: space-between; gap: 0.5rem;
-  padding: 0.5rem 0.75rem; border-radius: calc(var(--radius) - 2px);
-  cursor: pointer; text-align: left; width: 100%;
+.orchGrid {
+  display: grid;
+  grid-template-columns: minmax(18rem, 24rem) minmax(0, 1fr);
+  align-items: start;
 }
-.stepCard:hover { background: hsl(var(--muted)); }
+.stepList {
+  display: flex;
+  flex-direction: column;
+  gap: 0.125rem;
+  padding-right: 1rem;
+}
+.stepCard {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.5rem 0.75rem;
+  border-radius: calc(var(--radius) - 2px);
+  cursor: pointer;
+  text-align: left;
+  width: 100%;
+}
+.stepCard:hover {
+  background: hsl(var(--muted));
+}
 .stepPanel {
-  align-self: stretch; border-left: 1px solid hsl(var(--border)); padding-left: 1.5rem;
-  display: flex; flex-direction: column; gap: 1rem;
+  align-self: stretch;
+  border-left: 1px solid hsl(var(--border));
+  padding-left: 1.5rem;
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
 }
 /* 通用步骤拆出的子步骤：一行一个，行间一条分隔线，不画框 */
 /* 步骤库里本环境暂不满足条件的类型：可以加，名称下面用警示色写缺什么 */
-.stepWarn { display: flex; align-items: center; gap: 0.25rem; margin-top: 0.125rem; font-size: 0.8125rem; line-height: 1.25rem; color: hsl(var(--warning)); }
-.stepWarn svg { flex: none; color: hsl(var(--warning)); }
-.stepPanel, .stepList, .stepCard > div { min-width: 0; }
-.choice, .stepPanel { overflow-wrap: anywhere; }
+.stepWarn {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  margin-top: 0.125rem;
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+  color: hsl(var(--warning));
+}
+.stepWarn svg {
+  flex: none;
+  color: hsl(var(--warning));
+}
+.stepPanel,
+.stepList,
+.stepCard > div {
+  min-width: 0;
+}
+.choice,
+.stepPanel {
+  overflow-wrap: anywhere;
+}
 /* 组件候选：一行一个，行间分隔线，不画框 */
 .choice {
-  display: flex; align-items: center; justify-content: space-between; gap: 0.75rem;
-  padding-block: 0.75rem; border-bottom: 1px solid hsl(var(--border));
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding-block: 0.75rem;
+  border-bottom: 1px solid hsl(var(--border));
 }
-.choice > button { flex: none; }
+.choice > button {
+  flex: none;
+}
 /* 只读预览（组件详情抽屉）放不下两栏：上下排，分隔线改到上方 */
-.preview .orchGrid { grid-template-columns: minmax(0, 1fr); }
-.preview .stepList { padding-right: 0; }
-.preview .stepPanel { border-left: 0; padding-left: 0; border-top: 1px solid hsl(var(--border)); padding-top: 1rem; margin-top: 1rem; }
-.inputRow { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) auto; align-items: start; gap: 0.5rem; }
-.inputRow > * { min-width: 0; }
-.orchGrid .stepList { position: sticky; top: 0; max-height: 55vh; overflow: auto; }
+.preview .orchGrid {
+  grid-template-columns: minmax(0, 1fr);
+}
+.preview .stepList {
+  padding-right: 0;
+}
+.preview .stepPanel {
+  border-left: 0;
+  padding-left: 0;
+  border-top: 1px solid hsl(var(--border));
+  padding-top: 1rem;
+  margin-top: 1rem;
+}
+.inputRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) auto;
+  align-items: start;
+  gap: 0.5rem;
+}
+.inputRow > * {
+  min-width: 0;
+}
+.orchGrid .stepList {
+  position: sticky;
+  top: 0;
+  max-height: 55vh;
+  overflow: auto;
+}

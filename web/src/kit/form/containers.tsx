@@ -1,17 +1,23 @@
 import * as React from 'react'
 import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { Steps } from '@/components/common/steps'
 import { msg } from '@/i18n'
 import { useElementWidth } from '@/lib/compat/useElementWidth'
 import { useBlocker } from '@/lib/router'
 import { cn } from '@/lib/utils'
+import { DateTimePicker } from '../controls/date-time'
 import { DisabledContext, useDisabled } from '../controls/disabled'
-import { GROUP_CONTROL } from '../controls/toggles'
+import { NumberInput } from '../controls/number-input'
+import { PasswordInput } from '../controls/password-input'
+import { GROUP_CONTROL, Switch } from '../controls/toggles'
 import { useConfirm } from '../feedback/confirm'
 import { Notice } from '../feedback/notice'
 import { Panel, type PanelProps } from '../layout/panel'
 import { Drawer, Modal } from '../overlay/modal'
+import { RemoteSelect } from '../select/remote-select'
+import { ComboInput, Select } from '../select/select'
 import { Form, focusInside, ItemShell, type FormProps } from './form'
 
 /* 表单放在哪里：整页、抽屉、对话框、卡片里；以及没保存就离开时的确认。 */
@@ -34,7 +40,8 @@ const leaveQuestion = {
 export function useUnsavedGuard(dirty: boolean, onLeave?: () => void) {
   const confirm = useConfirm()
   const blocker = useBlocker(
-    ({ currentLocation, nextLocation }) => dirty && currentLocation.pathname !== nextLocation.pathname,
+    ({ currentLocation, nextLocation }) =>
+      dirty && currentLocation.pathname !== nextLocation.pathname,
   )
   // 确认离开时先让页面取消在途的请求：地址切换到页面卸载之间还有一次渲染
   const leave = React.useRef(onLeave)
@@ -73,21 +80,38 @@ export function FormActions({ children }: { children: React.ReactNode }) {
  * 表单两栏：左边填，右边的摘要写“将要做什么”。宽度不到 784 时摘要排到表单下面。
  * fill：撑满所在的卡片，中间的竖线贯穿到底。
  */
-export function FormColumns({ children, aside, fill }: { children: React.ReactNode; aside: React.ReactNode; fill?: boolean }) {
+export function FormColumns({
+  children,
+  aside,
+  fill,
+}: {
+  children: React.ReactNode
+  aside: React.ReactNode
+  fill?: boolean
+}) {
   const host = React.useRef<HTMLDivElement>(null)
   const width = useElementWidth(host)
   const stacked = width > 0 && width < 784
   return (
-    <div ref={host} data-form-columns={stacked ? 'stacked' : 'side'} className={cn('flex min-w-0', stacked && 'flex-col', fill && 'min-h-full')}>
+    <div
+      ref={host}
+      data-form-columns={stacked ? 'stacked' : 'side'}
+      className={cn('flex min-w-0', stacked && 'flex-col', fill && 'min-h-full')}
+    >
       <div className={cn('min-w-0 flex-[2_1_0%]', stacked ? 'pb-6' : 'pr-8')}>{children}</div>
-      <aside className={cn('min-w-0', stacked ? 'border-t pt-6' : 'min-w-[280px] flex-1 border-l pl-8')}>
+      <aside
+        className={cn('min-w-0', stacked ? 'border-t pt-6' : 'min-w-[280px] flex-1 border-l pl-8')}
+      >
         <div className={cn('flex flex-col gap-6', !stacked && 'sticky top-0')}>{aside}</div>
       </aside>
     </div>
   )
 }
 
-export interface FormPageProps extends Pick<PanelProps, 'extra' | 'tabs' | 'status' | 'aria-label'> {
+export interface FormPageProps extends Pick<
+  PanelProps,
+  'extra' | 'tabs' | 'status' | 'aria-label'
+> {
   children: React.ReactNode
   /** 摘要：对象、关键参数、目标主机、预检结果、流程预览 */
   aside: React.ReactNode
@@ -98,11 +122,24 @@ export interface FormPageProps extends Pick<PanelProps, 'extra' | 'tabs' | 'stat
   errorAction?: React.ReactNode
   /** 保存失败后把焦点移到错误上，读屏会念出来 */
   errorRef?: React.Ref<HTMLDivElement>
-  steps?: { current: number; items: { key?: string; title: React.ReactNode; content?: React.ReactNode }[] }
+  steps?: {
+    current: number
+    items: { key?: string; title: React.ReactNode; content?: React.ReactNode }[]
+  }
 }
 
 /** 整页表单：一张填满的卡片，操作贴着底边，内容在卡片里滚动。 */
-export function FormPage({ children, aside, actions, error, errorAction, errorRef, steps, status, ...panel }: FormPageProps) {
+export function FormPage({
+  children,
+  aside,
+  actions,
+  error,
+  errorAction,
+  errorRef,
+  steps,
+  status,
+  ...panel
+}: FormPageProps) {
   return (
     <Panel
       {...panel}
@@ -110,7 +147,11 @@ export function FormPage({ children, aside, actions, error, errorAction, errorRe
       footer={
         <>
           {error && (
-            <div className="mr-auto min-w-0 flex-1 outline-none" ref={errorRef} tabIndex={errorRef ? -1 : undefined}>
+            <div
+              className="mr-auto min-w-0 flex-1 outline-none"
+              ref={errorRef}
+              tabIndex={errorRef ? -1 : undefined}
+            >
               <Notice type="error" action={errorAction}>
                 {error}
               </Notice>
@@ -137,7 +178,15 @@ export function FormPage({ children, aside, actions, error, errorAction, errorRe
 }
 
 /** 摘要里的一节。 */
-export function AsideSection({ title, extra, children }: { title: React.ReactNode; extra?: React.ReactNode; children: React.ReactNode }) {
+export function AsideSection({
+  title,
+  extra,
+  children,
+}: {
+  title: React.ReactNode
+  extra?: React.ReactNode
+  children: React.ReactNode
+}) {
   return (
     <section className="flex min-w-0 flex-col gap-3 text-sm">
       <div className="flex items-center justify-between gap-2">
@@ -150,13 +199,27 @@ export function AsideSection({ title, extra, children }: { title: React.ReactNod
 }
 
 /** 编号步骤（流程预览）：序号、名称、一行说明。只是说明顺序，没有进度。 */
-export function NumberedSteps({ items }: { items: { key: string; title: React.ReactNode; detail?: React.ReactNode; extra?: React.ReactNode }[] }) {
+export function NumberedSteps({
+  items,
+}: {
+  items: {
+    key: string
+    title: React.ReactNode
+    detail?: React.ReactNode
+    extra?: React.ReactNode
+  }[]
+}) {
   return (
     <ol className="flex flex-col">
       {items.map((it, i) => (
         <li key={it.key} className="relative flex gap-3 pb-4 text-sm last:pb-0">
-          {i < items.length - 1 && <span aria-hidden className="absolute bottom-1 left-[11px] top-7 w-px bg-border" />}
-          <span aria-hidden className="flex size-6 shrink-0 items-center justify-center rounded-full bg-muted text-2xs font-medium tabular-nums text-muted-foreground">
+          {i < items.length - 1 && (
+            <span aria-hidden className="absolute bottom-1 left-[11px] top-7 w-px bg-border" />
+          )}
+          <span
+            aria-hidden
+            className="flex size-6 shrink-0 items-center justify-center rounded-full bg-muted text-2xs font-medium tabular-nums text-muted-foreground"
+          >
             {i + 1}
           </span>
           <div className="min-w-0 pt-0.5">
@@ -169,6 +232,19 @@ export function NumberedSteps({ items }: { items: { key: string; title: React.Re
     </ol>
   )
 }
+
+/** 能自动关联标签和错误说明的控件。业务组件不在内：它们的 id 往往是对象编号，不能替换成控件编号。 */
+const LABELABLE = new Set<unknown>([
+  Input,
+  Textarea,
+  PasswordInput,
+  NumberInput,
+  Select,
+  ComboInput,
+  RemoteSelect,
+  DateTimePicker,
+  Switch,
+])
 
 /**
  * 值由页面自己管、不经表单收集的字段。外观和 Form.Item 一样，但没有下边距，间距由外层给。
@@ -198,9 +274,10 @@ export function Field({
 }) {
   const auto = React.useId()
   const kids = React.Children.toArray(children)
-  const only = kids.length === 1 && React.isValidElement<Record<string, unknown>>(kids[0]) ? kids[0] : null
-  const isControl = !!only && typeof only.type !== 'string' && only.type !== React.Fragment
-  const group = isControl && !!(only.type as unknown as Record<symbol, unknown>)[GROUP_CONTROL]
+  const only =
+    kids.length === 1 && React.isValidElement<Record<string, unknown>>(kids[0]) ? kids[0] : null
+  const group = !!only && !!(only.type as unknown as Record<symbol, unknown>)[GROUP_CONTROL]
+  const isControl = !!only && (group || LABELABLE.has(only.type))
   const ownId = isControl && typeof only.props.id === 'string' ? only.props.id : undefined
   const single = isControl && !htmlFor && !ownId && !group
   return (
@@ -215,12 +292,15 @@ export function Field({
       help={error || help || undefined}
       controlId={htmlFor ?? ownId ?? (single ? auto : undefined)}
       group={group}
+      live
     >
       {(link) =>
         isControl && !htmlFor
           ? React.cloneElement(only, {
               ...(single ? { id: auto } : null),
-              ...(link.labelledBy && only.props['aria-label'] === undefined ? { 'aria-labelledby': link.labelledBy } : null),
+              ...(link.labelledBy && only.props['aria-label'] === undefined
+                ? { 'aria-labelledby': link.labelledBy }
+                : null),
               ...(error ? { 'aria-invalid': true } : null),
               ...(link.describedBy ? { 'aria-describedby': link.describedBy } : null),
             })
@@ -231,9 +311,19 @@ export function Field({
 }
 
 /** 设置表单：集成配置、环境设置这类排在卡片里的表单，宽屏上字段排两栏，不让右半边空着。 */
-export function SettingsForm<V = unknown>({ className, children, ...props }: FormProps<V> & { children: React.ReactNode }) {
+export function SettingsForm<V = unknown>({
+  className,
+  children,
+  ...props
+}: FormProps<V> & { children: React.ReactNode }) {
   return (
-    <Form<V> {...props} className={cn('[&>.contents]:grid [&>.contents]:gap-x-6 lg:[&>.contents]:grid-cols-2', className)}>
+    <Form<V>
+      {...props}
+      className={cn(
+        '[&>.contents]:grid [&>.contents]:gap-x-6 lg:[&>.contents]:grid-cols-2',
+        className,
+      )}
+    >
       {children}
     </Form>
   )
@@ -245,10 +335,22 @@ export function FormSection({ children }: { children: React.ReactNode }) {
 }
 
 /** 可以增删的一组字段：标题在左，这一组自己的操作（删除、上移、下移）在右。 */
-export function FormGroup({ title, extra, children }: { title: React.ReactNode; extra?: React.ReactNode; children: React.ReactNode }) {
+export function FormGroup({
+  title,
+  extra,
+  children,
+}: {
+  title: React.ReactNode
+  extra?: React.ReactNode
+  children: React.ReactNode
+}) {
   const id = React.useId()
   return (
-    <section role="group" aria-labelledby={id} className="border-t py-4 first:border-t-0 first:pt-0">
+    <section
+      role="group"
+      aria-labelledby={id}
+      className="border-t py-4 first:border-t-0 first:pt-0"
+    >
       <div className="mb-3 flex min-h-8 items-center justify-between gap-2">
         <span id={id} className="text-sm font-medium">
           {title}
@@ -278,7 +380,19 @@ interface OverlayFormProps {
   extraFooter?: React.ReactNode
 }
 
-function FormButtons({ onClose, onSubmit, submitting, submitText, cancelText, danger, readOnly, extraFooter }: Pick<OverlayFormProps, 'onSubmit' | 'submitting' | 'submitText' | 'cancelText' | 'danger' | 'readOnly' | 'extraFooter'> & { onClose: () => void }) {
+function FormButtons({
+  onClose,
+  onSubmit,
+  submitting,
+  submitText,
+  cancelText,
+  danger,
+  readOnly,
+  extraFooter,
+}: Pick<
+  OverlayFormProps,
+  'onSubmit' | 'submitting' | 'submitText' | 'cancelText' | 'danger' | 'readOnly' | 'extraFooter'
+> & { onClose: () => void }) {
   return (
     <>
       {extraFooter}
@@ -286,7 +400,11 @@ function FormButtons({ onClose, onSubmit, submitting, submitText, cancelText, da
         {cancelText ?? (readOnly ? msg.common.close : msg.common.cancel)}
       </Button>
       {!readOnly && (
-        <Button variant={danger ? 'destructive' : 'default'} loading={submitting} onClick={onSubmit}>
+        <Button
+          variant={danger ? 'destructive' : 'default'}
+          loading={submitting}
+          onClick={onSubmit}
+        >
           {submitText ?? msg.common.save}
         </Button>
       )}
@@ -295,7 +413,16 @@ function FormButtons({ onClose, onSubmit, submitting, submitText, cancelText, da
 }
 
 /** 抽屉表单：6 到 15 个字段。宽 720；简单的 480；带编辑器或表格的 960。 */
-export function FormDrawer({ open, title, onClose, error, dirty, children, size = 720, ...buttons }: OverlayFormProps & { size?: 480 | 720 | 960 }) {
+export function FormDrawer({
+  open,
+  title,
+  onClose,
+  error,
+  dirty,
+  children,
+  size = 720,
+  ...buttons
+}: OverlayFormProps & { size?: 480 | 720 | 960 }) {
   const close = useCloseGuard(!!dirty && !buttons.submitting, onClose)
   return (
     <Drawer
@@ -321,7 +448,16 @@ export function FormDrawer({ open, title, onClose, error, dirty, children, size 
 }
 
 /** 对话框表单：不超过 5 个字段。宽 520；导入、对比 800。 */
-export function FormModal({ open, title, onClose, error, dirty, children, width = 520, ...buttons }: OverlayFormProps & { width?: 520 | 800 }) {
+export function FormModal({
+  open,
+  title,
+  onClose,
+  error,
+  dirty,
+  children,
+  width = 520,
+  ...buttons
+}: OverlayFormProps & { width?: 520 | 800 }) {
   const close = useCloseGuard(!!dirty && !buttons.submitting, onClose)
   return (
     <Modal
@@ -361,7 +497,12 @@ export function useErrorFocus(root: React.RefObject<HTMLElement | null>, error?:
 
 function focusError(root: HTMLElement | null) {
   const items = Array.from(root?.querySelectorAll<HTMLElement>('[data-form-item]') ?? [])
-  const field = items.find((el) => el.hasAttribute('data-invalid') || el.querySelector('[role="alert"]'))
+  const wrong = (el: HTMLElement) =>
+    el.hasAttribute('data-invalid') || !!el.querySelector('[role="alert"]')
+  // 字段可以套字段（一组可增删的行）：取最里面出错的那个，不停在整组的第一个输入框上
+  const field = items.find(
+    (el) => wrong(el) && !items.some((inner) => inner !== el && el.contains(inner) && wrong(inner)),
+  )
   if (!field) return false
   field.scrollIntoView?.({ block: 'center' })
   focusInside(field)
@@ -408,7 +549,15 @@ export function ReasonModal({
       .then((v) => onSubmit((v.reason ?? '').trim()))
       .catch(() => undefined)
   return (
-    <FormModal open={open} title={title} submitText={submitText ?? msg.common.ok} submitting={submitting} danger={danger} onClose={onClose} onSubmit={submit}>
+    <FormModal
+      open={open}
+      title={title}
+      submitText={submitText ?? msg.common.ok}
+      submitting={submitting}
+      danger={danger}
+      onClose={onClose}
+      onSubmit={submit}
+    >
       {children && <div className="mb-4 text-sm">{children}</div>}
       <Form form={form} onFinish={submit}>
         <Form.Item
@@ -418,8 +567,12 @@ export function ReasonModal({
             {
               validator: (_, v: string | undefined) => {
                 const n = (v ?? '').trim().length
-                if (n === 0) return optional ? Promise.resolve() : Promise.reject(new Error(msg.common.reasonRequired))
-                if (!optional && n < min) return Promise.reject(new Error(msg.common.reasonMin(min)))
+                if (n === 0)
+                  return optional
+                    ? Promise.resolve()
+                    : Promise.reject(new Error(msg.common.reasonRequired))
+                if (!optional && n < min)
+                  return Promise.reject(new Error(msg.common.reasonMin(min)))
                 return Promise.resolve()
               },
             },
@@ -428,7 +581,10 @@ export function ReasonModal({
         >
           <Textarea
             rows={3}
-            placeholder={placeholder ?? (optional ? msg.common.reasonOptionalPlaceholder : msg.common.reasonPlaceholder)}
+            placeholder={
+              placeholder ??
+              (optional ? msg.common.reasonOptionalPlaceholder : msg.common.reasonPlaceholder)
+            }
             showCount
             maxLength={500}
           />

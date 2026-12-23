@@ -10,7 +10,10 @@ const T = msg.shell.site
 
 export function SiteInfo() {
   const { data, isPending, isError, isFetching, refetch } = useBootstrapInfo()
-  const site = useMemo(() => describeSite(data?.site, isPending, isError), [data?.site, isPending, isError])
+  const site = useMemo(
+    () => describeSite(data?.site, isPending, isError),
+    [data?.site, isPending, isError],
+  )
   const label = [T.title, site.name, site.zone, site.stale && T.stale].filter(Boolean).join(' · ')
   const wrong = isError || site.invalid
   const Icon = wrong ? CircleAlert : MapPin
@@ -21,7 +24,10 @@ export function SiteInfo() {
         title={label}
         className="flex h-8 max-w-72 items-center gap-1.5 rounded-md px-2 text-13 text-shell-muted transition-colors hover:bg-shell-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 data-[state=open]:bg-shell-accent max-sm:hidden"
       >
-        <Icon className={wrong ? 'size-4 shrink-0 text-destructive' : 'size-4 shrink-0'} aria-hidden />
+        <Icon
+          className={wrong ? 'size-4 shrink-0 text-destructive' : 'size-4 shrink-0'}
+          aria-hidden
+        />
         <span className="truncate max-xl:hidden">{site.name}</span>
         {site.zone && <span className="shrink-0 max-xl:hidden">{site.zone}</span>}
       </PopoverTrigger>
@@ -35,16 +41,31 @@ export function SiteInfo() {
               value: (
                 <>
                   {site.zone || msg.common.empty}
-                  {site.defaulted && <span className="block text-xs text-muted-foreground">{T.defaultZone}</span>}
-                  {site.id && site.id !== site.zone && <span className="block text-xs text-muted-foreground">{site.id}</span>}
+                  {site.defaulted && (
+                    <span className="block text-xs text-muted-foreground">{T.defaultZone}</span>
+                  )}
+                  {site.id && site.id !== site.zone && (
+                    <span className="block text-xs text-muted-foreground">{site.id}</span>
+                  )}
                 </>
               ),
             },
-            { label: T.browser, value: Intl.DateTimeFormat().resolvedOptions().timeZone || msg.common.empty },
+            {
+              label: T.browser,
+              value: Intl.DateTimeFormat().resolvedOptions().timeZone || msg.common.empty,
+            },
           ]}
         />
-        {site.invalid && <p role="status" className="text-13 text-destructive">{T.invalidHint}</p>}
-        {site.stale && <p role="status" className="text-13 text-warning">{T.stale}</p>}
+        {site.invalid && (
+          <p role="status" className="text-13 text-destructive">
+            {T.invalidHint}
+          </p>
+        )}
+        {site.stale && (
+          <p role="status" className="text-13 text-warning">
+            {T.stale}
+          </p>
+        )}
         {!isPending && (isError || !data?.site) && (
           <Button variant="outline" size="sm" loading={isFetching} onClick={() => void refetch()}>
             {msg.common.retry}

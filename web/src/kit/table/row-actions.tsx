@@ -14,7 +14,19 @@ const nameClass =
   'inline-flex min-w-0 max-w-full items-center gap-2 rounded-sm text-left font-medium underline-offset-4 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring/50 [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:text-muted-foreground'
 
 /** 名称列：进详情的链接。只在本页打开详情时传 onClick，pressed 表示当前打开的是这一行。 */
-export function NameLink({ to, onClick, pressed, icon, children }: { to?: string; onClick?: () => void; pressed?: boolean; icon?: React.ReactNode; children: React.ReactNode }) {
+export function NameLink({
+  to,
+  onClick,
+  pressed,
+  icon,
+  children,
+}: {
+  to?: string
+  onClick?: () => void
+  pressed?: boolean
+  icon?: React.ReactNode
+  children: React.ReactNode
+}) {
   const body = (
     <>
       {icon}
@@ -28,7 +40,12 @@ export function NameLink({ to, onClick, pressed, icon, children }: { to?: string
       </Link>
     )
   return (
-    <button type="button" className={cn(nameClass, pressed && 'underline')} aria-pressed={pressed} onClick={onClick}>
+    <button
+      type="button"
+      className={cn(nameClass, pressed && 'underline')}
+      aria-pressed={pressed}
+      onClick={onClick}
+    >
       {body}
     </button>
   )
@@ -39,13 +56,26 @@ export function RowActionButton({ action: a }: { action: RowActionDef }) {
   const look = cn('px-1.5', a.danger && 'hover:bg-destructive-soft hover:text-destructive')
   if (a.to !== undefined && !a.disabled)
     return (
-      <Link to={a.to} className={cn(buttonVariants({ variant: 'quiet', size: 'row' }), 'text-foreground/80', look)}>
+      <Link
+        to={a.to}
+        className={cn(
+          buttonVariants({ variant: 'quiet', size: 'row' }),
+          'text-foreground/80',
+          look,
+        )}
+      >
         {a.icon}
         {a.label}
       </Link>
     )
   const button = (
-    <Button variant="quiet" size="row" className={cn('text-foreground/80', look)} disabled={a.disabled} onClick={a.onClick}>
+    <Button
+      variant="quiet"
+      size="row"
+      className={cn('text-foreground/80', look)}
+      disabled={a.disabled}
+      onClick={a.onClick}
+    >
       {a.icon}
       {a.label}
     </Button>
@@ -61,7 +91,13 @@ export function RowActionButton({ action: a }: { action: RowActionDef }) {
 }
 
 /** 行内操作：常用的在前，最多 max 个，其余收进“更多”；危险操作一律在“更多”的最后。 */
-export function RowActions({ actions, max = 3 }: { actions: (RowActionDef | false | null | undefined)[]; max?: number }) {
+export function RowActions({
+  actions,
+  max = 3,
+}: {
+  actions: (RowActionDef | false | null | undefined)[]
+  max?: number
+}) {
   const list = actions.filter(Boolean) as RowActionDef[]
   const safe = list.filter((a) => !a.danger)
   const danger = list.filter((a) => a.danger)
@@ -76,7 +112,12 @@ export function RowActions({ actions, max = 3 }: { actions: (RowActionDef | fals
       ))}
       {hidden.length > 0 && (
         <ActionMenu items={hidden}>
-          <Button variant="quiet" size="icon-xs" aria-label={msg.common.more} title={msg.common.more}>
+          <Button
+            variant="quiet"
+            size="icon-xs"
+            aria-label={msg.common.more}
+            title={msg.common.more}
+          >
             <Ellipsis aria-hidden />
           </Button>
         </ActionMenu>

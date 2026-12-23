@@ -12,7 +12,14 @@ function show(kind: 'success' | 'error' | 'info' | 'warning', input: Content, se
   const duration = seconds ?? o.duration
   sonner[kind](o.content, {
     id: o.key,
-    duration: duration === undefined ? (kind === 'error' ? 5000 : 3000) : duration === 0 ? Infinity : duration * 1000,
+    duration:
+      duration === undefined
+        ? kind === 'error'
+          ? 5000
+          : 3000
+        : duration === 0
+          ? Infinity
+          : duration * 1000,
   })
 }
 

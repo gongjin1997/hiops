@@ -90,7 +90,17 @@ const MORE_WIDTH = 124
 const GAP = 8
 
 /** 搜索框：回车或停止输入 300 毫秒后生效；输入法还在组字时不触发。 */
-export function SearchInput({ value, onChange, placeholder, width = SEARCH_WIDTH }: { value: string; onChange: (v: string) => void; placeholder: string; width?: number | '100%' }) {
+export function SearchInput({
+  value,
+  onChange,
+  placeholder,
+  width = SEARCH_WIDTH,
+}: {
+  value: string
+  onChange: (v: string) => void
+  placeholder: string
+  width?: number | '100%'
+}) {
   const [text, setText] = React.useState(value)
   const composing = React.useRef(false)
   const timer = React.useRef<number | undefined>(undefined)
@@ -138,7 +148,17 @@ export function SearchInput({ value, onChange, placeholder, width = SEARCH_WIDTH
 }
 
 /** 下拉筛选：没选时写字段名，选中后写“状态：进行中”，选中即生效。 */
-export function FilterSelect({ label, options, value, onChange, width = FILTER_WIDTH, loading, searchable, required, block }: Omit<FilterDef, 'key'> & { block?: boolean }) {
+export function FilterSelect({
+  label,
+  options,
+  value,
+  onChange,
+  width = FILTER_WIDTH,
+  loading,
+  searchable,
+  required,
+  block,
+}: Omit<FilterDef, 'key'> & { block?: boolean }) {
   return (
     <Select
       size={block ? 'default' : 'sm'}
@@ -152,7 +172,7 @@ export function FilterSelect({ label, options, value, onChange, width = FILTER_W
       searchable={searchable ?? options.length > 8}
       renderValue={(o) => (
         <>
-          <span className="text-muted-foreground">{label}：</span>
+          <span className="text-muted-foreground">{label + msg.common.colon}</span>
           {o.label ?? o.value}
         </>
       )}
@@ -164,7 +184,7 @@ export function FilterSelect({ label, options, value, onChange, width = FILTER_W
 function CountDot({ n }: { n: number }) {
   if (!n) return null
   return (
-    <span className="min-w-[18px] rounded-full bg-primary px-1 text-center text-2xs font-semibold leading-[18px] tabular-nums text-primary-foreground">
+    <span className="min-w-[18px] rounded-full bg-primary px-1 text-center text-2xs font-semibold tabular-nums leading-[18px] text-primary-foreground">
       {n}
     </span>
   )
@@ -221,17 +241,30 @@ export function UpdatedAt({ at }: { at?: number }) {
   const zone = useDisplayTimezone()
   if (!at) return null
   return (
-    <span className="whitespace-nowrap text-xs tabular-nums text-muted-foreground" title={timeHint(at, zone)}>
+    <span
+      className="whitespace-nowrap text-xs tabular-nums text-muted-foreground"
+      title={timeHint(at, zone)}
+    >
       {msg.common.updatedAt(formatTime(at, zone).slice(-8))}
     </span>
   )
 }
 
-export function RefreshButton({ onRefresh, refreshing, disabled }: { onRefresh: () => void; refreshing?: boolean; disabled?: boolean }) {
+export function RefreshButton({
+  onRefresh,
+  refreshing,
+  disabled,
+}: {
+  onRefresh: () => void
+  refreshing?: boolean
+  disabled?: boolean
+}) {
   return (
     <IconButton
       label={msg.common.refresh}
-      icon={<RefreshCw aria-hidden className={refreshing ? 'motion-safe:animate-spin' : undefined} />}
+      icon={
+        <RefreshCw aria-hidden className={refreshing ? 'motion-safe:animate-spin' : undefined} />
+      }
       onClick={onRefresh}
       disabled={disabled}
     />
@@ -239,7 +272,13 @@ export function RefreshButton({ onRefresh, refreshing, disabled }: { onRefresh: 
 }
 
 /** 一行放得下几个下拉筛选；量不到宽度（测试环境）时全部显示。 */
-function inlineFilters(width: number, rightWidth: number, filters: FilterDef[], fixed: number, moreShown: boolean): number {
+function inlineFilters(
+  width: number,
+  rightWidth: number,
+  filters: FilterDef[],
+  fixed: number,
+  moreShown: boolean,
+): number {
   if (!width || filters.length === 0) return filters.length
   const available = width - rightWidth - fixed
   const widths = filters.map((f) => (f.width ?? FILTER_WIDTH) + GAP)
@@ -251,10 +290,17 @@ function inlineFilters(width: number, rightWidth: number, filters: FilterDef[], 
   return n
 }
 
-const actionWidth = (a: BatchAction) => 32 + (typeof a.label === 'string' ? a.label.length : 6) * 14 + GAP
+const actionWidth = (a: BatchAction) =>
+  32 + (typeof a.label === 'string' ? a.label.length : 6) * 14 + GAP
 
 /** 批量操作：放不下的按钮收进“更多”，一个都放不下时全部收进“批量操作”；危险的排在最后。 */
-function BatchGroup({ count, unit, actions, onClear, available }: ToolbarBatch & { available: number }) {
+function BatchGroup({
+  count,
+  unit,
+  actions,
+  onClear,
+  available,
+}: ToolbarBatch & { available: number }) {
   const ordered = [...actions.filter((a) => !a.danger), ...actions.filter((a) => a.danger)]
   let inline = ordered.length
   if (available > 0) {
@@ -269,24 +315,40 @@ function BatchGroup({ count, unit, actions, onClear, available }: ToolbarBatch &
   const shown = ordered.slice(0, inline)
   const folded = ordered.slice(inline)
   return (
-    <div role="region" aria-live="polite" aria-label={msg.common.selectedAnnounce(formatNumber(count), unit)} className="flex items-center gap-2 text-sm">
+    <div
+      role="region"
+      aria-live="polite"
+      aria-label={msg.common.selectedAnnounce(formatNumber(count), unit)}
+      className="flex items-center gap-2 text-sm"
+    >
       <span className="whitespace-nowrap">
-        {msg.common.selectedPrefix} <span className="font-semibold tabular-nums">{formatNumber(count)}</span> {unit ?? msg.common.defaultUnit}
+        {msg.common.selectedPrefix}{' '}
+        <span className="font-semibold tabular-nums">{formatNumber(count)}</span>{' '}
+        {unit ?? msg.common.defaultUnit}
       </span>
       <Button variant="quiet" size="row" onClick={onClear}>
         {msg.common.clearSelection}
       </Button>
       {ordered.length > 0 && <span aria-hidden className="mx-1 h-4 w-px bg-border" />}
       {shown.map((a) => (
-        <Button key={a.key} variant={a.danger ? 'destructive-outline' : 'outline'} size="sm" disabled={a.disabled} onClick={a.onClick}>
+        <Button
+          key={a.key}
+          variant={a.danger ? 'destructive-outline' : 'outline'}
+          size="sm"
+          disabled={a.disabled}
+          onClick={a.onClick}
+        >
           {a.label}
         </Button>
       ))}
       {folded.length > 0 && (
-        <ActionMenu align="start" items={folded.map((a): ActionDef => {
+        <ActionMenu
+          align="start"
+          items={folded.map((a): ActionDef => {
             const item = { key: a.key, label: a.label, danger: a.danger, onClick: a.onClick }
             return a.disabled ? { ...item, disabled: true, disabledReason: '' } : item
-          })}>
+          })}
+        >
           <Button variant="outline" size="sm">
             {shown.length ? msg.common.more : msg.common.batchActions}
             <ChevronDown aria-hidden />
@@ -298,7 +360,20 @@ function BatchGroup({ count, unit, actions, onClear, available }: ToolbarBatch &
 }
 
 /** 手机上：一行搜索和“筛选”按钮，条件全部放进从底部升起的面板；页面级操作放到屏幕底部，拇指够得着。 */
-function PhoneToolbar({ search, filters = [], moreFilters, moreFields = [], filtered, onReset, onRefresh, refreshing, tools, actions, children, inset }: ToolbarProps) {
+function PhoneToolbar({
+  search,
+  filters = [],
+  moreFilters,
+  moreFields = [],
+  filtered,
+  onReset,
+  onRefresh,
+  refreshing,
+  tools,
+  actions,
+  children,
+  inset,
+}: ToolbarProps) {
   const [open, setOpen] = React.useState(false)
   const bottom = useBottomBar(!!actions && !inset)
   const hasPanel = filters.length > 0 || moreFields.length > 0 || React.Children.count(children) > 0
@@ -371,10 +446,30 @@ function PhoneToolbar({ search, filters = [], moreFilters, moreFields = [], filt
 
 export function Toolbar(props: ToolbarProps) {
   const phone = usePhone()
-  return phone && !props.batch ? <PhoneToolbar {...props} /> : <WideToolbar {...props} phone={phone} />
+  return phone && !props.batch ? (
+    <PhoneToolbar {...props} />
+  ) : (
+    <WideToolbar {...props} phone={phone} />
+  )
 }
 
-function WideToolbar({ search, filters = [], moreFilters, moreFields = [], filtered, onReset, updatedAt, onRefresh, refreshing, tools, actions, children, batch, inset, phone }: ToolbarProps & { phone: boolean }) {
+function WideToolbar({
+  search,
+  filters = [],
+  moreFilters,
+  moreFields = [],
+  filtered,
+  onReset,
+  updatedAt,
+  onRefresh,
+  refreshing,
+  tools,
+  actions,
+  children,
+  batch,
+  inset,
+  phone,
+}: ToolbarProps & { phone: boolean }) {
   const bar = React.useRef<HTMLDivElement>(null)
   const right = React.useRef<HTMLDivElement>(null)
   const width = useElementWidth(bar)
@@ -399,18 +494,27 @@ function WideToolbar({ search, filters = [], moreFilters, moreFields = [], filte
       ref={bar}
       role="toolbar"
       data-batch={batch ? '' : undefined}
-      className={cn('flex min-h-14 shrink-0 items-center justify-between gap-4 py-2.5', inset ? 'px-3' : 'px-5 max-md:px-4', phone && 'flex-wrap')}
+      className={cn(
+        'flex min-h-14 shrink-0 items-center justify-between gap-4 py-2.5',
+        inset ? 'px-3' : 'px-5 max-md:px-4',
+        phone && 'flex-wrap',
+      )}
     >
       <div className="flex min-w-0 items-center gap-2">
         {batch ? (
-          <BatchGroup {...batch} available={phone ? width - 32 : width ? width - rightWidth - 48 - 16 : 0} />
+          <BatchGroup
+            {...batch}
+            available={phone ? width - 32 : width ? width - rightWidth - 48 - 16 : 0}
+          />
         ) : (
           <>
             {search && <SearchInput {...search} />}
             {filters.slice(0, inline).map(({ key, ...f }) => (
               <FilterSelect key={key} {...f} />
             ))}
-            {(folded.length > 0 || moreFields.length > 0) && <MoreFilters filters={folded} fields={moreFields} />}
+            {(folded.length > 0 || moreFields.length > 0) && (
+              <MoreFilters filters={folded} fields={moreFields} />
+            )}
             {moreFilters}
             {children}
             {filtered && onReset && (
@@ -429,7 +533,11 @@ function WideToolbar({ search, filters = [], moreFilters, moreFields = [], filte
             {tools}
           </span>
         )}
-        {actions && !batch && <span className="flex items-center gap-2 [&>button]:h-8 [&>button]:text-13">{actions}</span>}
+        {actions && !batch && (
+          <span className="flex items-center gap-2 [&>button]:h-8 [&>button]:text-13">
+            {actions}
+          </span>
+        )}
       </div>
     </div>
   )

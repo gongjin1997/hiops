@@ -12,7 +12,10 @@ import { PageState } from './states'
 function BackHome({ env }: { env?: string }) {
   const navigate = useNavigate()
   return (
-    <Button variant="outline" onClick={() => void navigate(env ? `/console/env/${enc(env)}/home` : '/console')}>
+    <Button
+      variant="outline"
+      onClick={() => void navigate(env ? `/console/env/${enc(env)}/home` : '/console')}
+    >
       {msg.shell.states.backHome}
     </Button>
   )
@@ -23,7 +26,8 @@ export function RequirePerm({ any, children }: { any: string[]; children: React.
   const envs = useEnvironments()
   const perms = usePermissions(env ?? envs.data?.[0]?.id)
   if (perms.loading) return null
-  if (any.length && !perms.any(...any)) return <PageState kind="forbidden" actions={<BackHome env={env} />} />
+  if (any.length && !perms.any(...any))
+    return <PageState kind="forbidden" actions={<BackHome env={env} />} />
   return <>{children}</>
 }
 
@@ -33,7 +37,15 @@ export function NotFound() {
 }
 
 /** 对象不存在：“工程不存在或已被删除”，附“返回工程列表”。 */
-export function ObjectGone({ what, listLabel, listTo }: { what: string; listLabel: string; listTo: string }) {
+export function ObjectGone({
+  what,
+  listLabel,
+  listTo,
+}: {
+  what: string
+  listLabel: string
+  listTo: string
+}) {
   const navigate = useNavigate()
   return (
     <PageState

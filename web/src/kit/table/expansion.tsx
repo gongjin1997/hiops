@@ -21,17 +21,42 @@ export interface Expansion<T> {
 }
 
 /** 每行可以展开明细。 */
-export function rowExpansion<T>({ show, hide, name, render, can }: { show: string; hide: string; name: (row: T) => string; render: (row: T) => React.ReactNode; can?: (row: T) => boolean }): Expansion<T> {
+export function rowExpansion<T>({
+  show,
+  hide,
+  name,
+  render,
+  can,
+}: {
+  show: string
+  hide: string
+  name: (row: T) => string
+  render: (row: T) => React.ReactNode
+  can?: (row: T) => boolean
+}): Expansion<T> {
   return { render, can, label: (row, expanded) => `${expanded ? hide : show} · ${name(row)}` }
 }
 
-export function ExpandButton({ expanded, label, onClick }: { expanded: boolean; label: string; onClick: () => void }) {
+export function ExpandButton({
+  expanded,
+  label,
+  onClick,
+}: {
+  expanded: boolean
+  label: string
+  onClick: () => void
+}) {
   return (
     <IconButton
       size="sm"
       label={label}
       aria-expanded={expanded}
-      icon={<ChevronRight aria-hidden className={cn('transition-transform duration-150', expanded && 'rotate-90')} />}
+      icon={
+        <ChevronRight
+          aria-hidden
+          className={cn('transition-transform duration-150', expanded && 'rotate-90')}
+        />
+      }
       onClick={(e) => {
         e.stopPropagation()
         onClick()

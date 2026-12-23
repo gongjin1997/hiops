@@ -52,7 +52,12 @@ export default defineConfig({
   server: {
     port: 5174,
     // 帮助页直接读仓库里的 docs/用户手册.md，正文只有一份
-    fs: { allow: [fileURLToPath(new URL('.', import.meta.url)), fileURLToPath(new URL('../docs', import.meta.url))] },
+    fs: {
+      allow: [
+        fileURLToPath(new URL('.', import.meta.url)),
+        fileURLToPath(new URL('../docs', import.meta.url)),
+      ],
+    },
     proxy: { '/api': { target: backend, changeOrigin: false } },
   },
   build: {
@@ -60,7 +65,26 @@ export default defineConfig({
     cssTarget: 'chrome87',
     sourcemap: false,
     chunkSizeWarningLimit: 1200,
-    rollupOptions: { output: { hashCharacters: 'hex' } },
+    rollupOptions: {
+      output: {
+        hashCharacters: 'hex',
+        // 大的第三方库各自成块：升级业务代码时浏览器不用重新下载它们；图表和编辑器只在用到的页面加载
+        manualChunks(id) {
+          if (/[\\/]src[\\/]i18n[\\/]/.test(id)) return 'i18n'
+          if (!id.includes('node_modules')) return
+          if (/[\\/](react|react-dom|react-router|scheduler)[\\/]/.test(id)) return 'react'
+          if (
+            /[\\/](@radix-ui|@floating-ui|@rc-component|sonner|lucide-react|react-day-picker)[\\/]/.test(
+              id,
+            )
+          )
+            return 'ui'
+          if (/[\\/](@codemirror|@lezer|crelt|style-mod|w3c-keyname)[\\/]/.test(id))
+            return 'codemirror'
+          if (/[\\/](echarts|zrender)[\\/]/.test(id)) return 'echarts'
+        },
+      },
+    },
   },
   test: {
     environment: 'jsdom',

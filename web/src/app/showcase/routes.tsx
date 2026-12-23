@@ -1,89 +1,193 @@
 // /console/components 组件总览：公共组件和它们的状态，改样式以后在这里核对。只给平台管理员看。
-import { useState, type ReactNode } from "react";
-import { Download, MoreHorizontal, Plus } from "lucide-react";
-import { TimeSeries } from "@/domain/Chart/TimeSeries";
-import { HexGrid, type HexItem } from "@/domain/Hex/HexGrid";
-import { Logo } from "@/domain/Logo/Logo";
-import { msg } from "@/i18n";
+import { useState, type ReactNode } from 'react'
+import { Download, MoreHorizontal, Plus } from 'lucide-react'
+import { TimeSeries } from '@/domain/Chart/TimeSeries'
+import { HexGrid, type HexItem } from '@/domain/Hex/HexGrid'
+import { Logo } from '@/domain/Logo/Logo'
+import { msg } from '@/i18n'
 import {
-  ActionMenu, Button, Bytes, Checkbox, type Column, CopyText, DataTable, DateTimePicker, DescriptionList, Drawer, Duration, EmptyState, ErrorState, Field,
-  ForbiddenState, IconButton, Input, LOADED, Loading, Modal, NoMatchState, Notice, NumberInput, Panel, PasswordInput, RowActions, Segmented, Select,
-  StatusDot, StatusTag, Switch, Textarea, Time, toast, useConfirm,
-} from "@/kit";
-import { useMe } from "@/lib/auth";
-import { usePageCrumbs } from "@/lib/page/meta";
+  ActionMenu,
+  Button,
+  Bytes,
+  Checkbox,
+  type Column,
+  CopyText,
+  DataTable,
+  DateTimePicker,
+  DescriptionList,
+  Drawer,
+  Duration,
+  EmptyState,
+  ErrorState,
+  Field,
+  ForbiddenState,
+  IconButton,
+  Input,
+  LOADED,
+  Loading,
+  Modal,
+  NoMatchState,
+  Notice,
+  NumberInput,
+  Panel,
+  PasswordInput,
+  RowActions,
+  Segmented,
+  Select,
+  StatusDot,
+  StatusTag,
+  Switch,
+  Textarea,
+  Time,
+  toast,
+  useConfirm,
+} from '@/kit'
+import { useMe } from '@/lib/auth'
+import { usePageCrumbs } from '@/lib/page/meta'
 
-const T = msg.showcase;
+const T = msg.showcase
 const SWATCH: [string, string][] = [
-  ["background", "bg-background"], ["card", "bg-card"], ["muted", "bg-muted"], ["border", "bg-border"], ["primary", "bg-primary"], ["foreground", "bg-foreground"],
-  ["muted-foreground", "bg-muted-foreground"], ["success", "bg-success"], ["info", "bg-info"], ["warning", "bg-warning"], ["destructive", "bg-destructive"],
-];
-const TONES = Object.entries(T.tones) as [keyof typeof T.tones, string][];
-const AT = "2026-12-01T08:30:00Z";
+  ['background', 'bg-background'],
+  ['card', 'bg-card'],
+  ['muted', 'bg-muted'],
+  ['border', 'bg-border'],
+  ['primary', 'bg-primary'],
+  ['foreground', 'bg-foreground'],
+  ['muted-foreground', 'bg-muted-foreground'],
+  ['success', 'bg-success'],
+  ['info', 'bg-info'],
+  ['warning', 'bg-warning'],
+  ['destructive', 'bg-destructive'],
+]
+const TONES = Object.entries(T.tones) as [keyof typeof T.tones, string][]
+const AT = '2026-12-01T08:30:00Z'
 
-interface Row { id: string; tone: keyof typeof T.tones; owner: string }
-const ROWS: Row[] = TONES.map(([tone], i) => ({ id: `web-0${i + 1}`, tone, owner: i % 2 ? T.table.owner2 : T.table.owner1 }));
+interface Row {
+  id: string
+  tone: keyof typeof T.tones
+  owner: string
+}
+const ROWS: Row[] = TONES.map(([tone], i) => ({
+  id: `web-0${i + 1}`,
+  tone,
+  owner: i % 2 ? T.table.owner2 : T.table.owner1,
+}))
 
-const CRUMBS: never[] = [];
+const CRUMBS: never[] = []
 
-const HOURS = Array.from({ length: 24 }, (_, i) => `${String(i).padStart(2, "0")}:00`);
-const wave = (seed: number) => HOURS.map((_, i) => Math.round(38 + seed * 9 + Math.sin((i + seed * 3) / 3.2) * 16 + (i === 15 ? 18 : 0)));
+const HOURS = Array.from({ length: 24 }, (_, i) => `${String(i).padStart(2, '0')}:00`)
+const wave = (seed: number) =>
+  HOURS.map((_, i) =>
+    Math.round(38 + seed * 9 + Math.sin((i + seed * 3) / 3.2) * 16 + (i === 15 ? 18 : 0)),
+  )
 const HEX = [18, 11, 7].map((count, g) => ({
   key: String(g),
-  name: T.charts.group.replace("{n}", String(g + 1)),
-  items: Array.from({ length: count }, (_, i): HexItem => ({ id: `${g}-${i}`, name: `app${g + 1}-${String(i + 1).padStart(2, "0")}`, state: i === 4 ? "warn" : i === 9 && g === 1 ? "err" : "ok" })),
-}));
+  name: T.charts.group.replace('{n}', String(g + 1)),
+  items: Array.from({ length: count }, (_, i): HexItem => ({
+    id: `${g}-${i}`,
+    name: `app${g + 1}-${String(i + 1).padStart(2, '0')}`,
+    state: i === 4 ? 'warn' : i === 9 && g === 1 ? 'err' : 'ok',
+  })),
+}))
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
-  return <Panel title={title} height="fit"><div className="flex flex-col gap-4 pt-1">{children}</div></Panel>;
+  return (
+    <Panel title={title} height="fit">
+      <div className="flex flex-col gap-4 pt-1">{children}</div>
+    </Panel>
+  )
 }
-const Line = ({ children }: { children: ReactNode }) => <div className="flex flex-wrap items-center gap-2">{children}</div>;
+const Line = ({ children }: { children: ReactNode }) => (
+  <div className="flex flex-wrap items-center gap-2">{children}</div>
+)
 
 function Overlays() {
-  const confirm = useConfirm();
-  const [open, setOpen] = useState<"modal" | "drawer">();
-  const O = T.overlay;
+  const confirm = useConfirm()
+  const [open, setOpen] = useState<'modal' | 'drawer'>()
+  const O = T.overlay
   return (
     <Line>
-      <Button variant="outline" onClick={() => setOpen("modal")}>{O.modal}</Button>
-      <Button variant="outline" onClick={() => setOpen("drawer")}>{O.drawer}</Button>
-      <Button variant="outline" onClick={() => void confirm({ title: O.confirmTitle, content: O.confirmBody, okText: T.buttons.danger, danger: true }).then((ok) => ok && toast.success(O.confirmed))}>{O.confirm}</Button>
-      <Button variant="outline" onClick={() => void toast.success(O.saved)}>{O.toast}</Button>
-      <Modal open={open === "modal"} title={O.modal} onClose={() => setOpen(undefined)} onOk={() => setOpen(undefined)}>{O.body}</Modal>
-      <Drawer open={open === "drawer"} title={O.drawer} onClose={() => setOpen(undefined)}>{O.body}</Drawer>
+      <Button variant="outline" onClick={() => setOpen('modal')}>
+        {O.modal}
+      </Button>
+      <Button variant="outline" onClick={() => setOpen('drawer')}>
+        {O.drawer}
+      </Button>
+      <Button
+        variant="outline"
+        onClick={() =>
+          void confirm({
+            title: O.confirmTitle,
+            content: O.confirmBody,
+            okText: T.buttons.danger,
+            danger: true,
+          }).then((ok) => ok && toast.success(O.confirmed))
+        }
+      >
+        {O.confirm}
+      </Button>
+      <Button variant="outline" onClick={() => void toast.success(O.saved)}>
+        {O.toast}
+      </Button>
+      <Modal
+        open={open === 'modal'}
+        title={O.modal}
+        onClose={() => setOpen(undefined)}
+        onOk={() => setOpen(undefined)}
+      >
+        {O.body}
+      </Modal>
+      <Drawer open={open === 'drawer'} title={O.drawer} onClose={() => setOpen(undefined)}>
+        {O.body}
+      </Drawer>
     </Line>
-  );
+  )
 }
 
 export function Component() {
-  usePageCrumbs(CRUMBS);
-  const me = useMe();
-  const [kind, setKind] = useState<string | number>("once");
-  const [products, setProducts] = useState<(string | number)[]>([T.products[0]]);
-  const [count, setCount] = useState<number | null>(3);
-  const [at, setAt] = useState<string | undefined>("2026-12-24 09:30:00");
-  const [on, setOn] = useState(true);
-  if (!import.meta.env.DEV && !me.data?.user.isAdmin) return <Panel>{me.isLoading ? <Loading /> : <ForbiddenState />}</Panel>;
+  usePageCrumbs(CRUMBS)
+  const me = useMe()
+  const [kind, setKind] = useState<string | number>('once')
+  const [products, setProducts] = useState<(string | number)[]>([T.products[0]])
+  const [count, setCount] = useState<number | null>(3)
+  const [at, setAt] = useState<string | undefined>('2026-12-24 09:30:00')
+  const [on, setOn] = useState(true)
+  if (!import.meta.env.DEV && !me.data?.user.isAdmin)
+    return <Panel>{me.isLoading ? <Loading /> : <ForbiddenState />}</Panel>
 
-  const F = T.fields;
+  const F = T.fields
   const columns: Column<Row>[] = [
-    { key: "host", title: T.table.host, render: (_, r) => <CopyText value={r.id} /> },
-    { key: "status", title: T.table.status, width: 128, render: (_, r) => <StatusTag tone={r.tone}>{T.tones[r.tone]}</StatusTag> },
-    { key: "owner", title: T.table.owner, width: 120, render: (_, r) => r.owner },
-    { key: "updated", title: T.table.updated, width: 176, render: () => <Time value={AT} /> },
+    { key: 'host', title: T.table.host, render: (_, r) => <CopyText value={r.id} /> },
     {
-      key: "ops", title: T.table.actions, width: 128,
+      key: 'status',
+      title: T.table.status,
+      width: 128,
+      render: (_, r) => <StatusTag tone={r.tone}>{T.tones[r.tone]}</StatusTag>,
+    },
+    { key: 'owner', title: T.table.owner, width: 120, render: (_, r) => r.owner },
+    { key: 'updated', title: T.table.updated, width: 176, render: () => <Time value={AT} /> },
+    {
+      key: 'ops',
+      title: T.table.actions,
+      width: 128,
       render: (_, r) => (
         <RowActions
           actions={[
-            { key: "log", label: T.table.log, onClick: () => void toast.info(r.id) },
-            { key: "restart", label: T.table.restart, onClick: () => void toast.info(r.id) },
-            { key: "retire", label: T.table.retire, danger: true, disabled: r.tone === "processing", disabledReason: T.disabledReason, onClick: () => void toast.info(r.id) },
+            { key: 'log', label: T.table.log, onClick: () => void toast.info(r.id) },
+            { key: 'restart', label: T.table.restart, onClick: () => void toast.info(r.id) },
+            {
+              key: 'retire',
+              label: T.table.retire,
+              danger: true,
+              disabled: r.tone === 'processing',
+              disabledReason: T.disabledReason,
+              onClick: () => void toast.info(r.id),
+            },
           ]}
         />
       ),
     },
-  ];
+  ]
 
   return (
     <div className="mx-auto flex w-full max-w-6xl flex-col gap-4">
@@ -109,13 +213,23 @@ export function Component() {
           <p className="text-13 text-muted-foreground">{T.typeSample}</p>
           <p className="font-mono text-code">{T.codeSample}</p>
         </div>
-        <Line>{[16, 24, 32, 48].map((size) => <Logo key={size} size={size} title={`${T.logoTitle} ${size}`} />)}</Line>
+        <Line>
+          {[16, 24, 32, 48].map((size) => (
+            <Logo key={size} size={size} title={`${T.logoTitle} ${size}`} />
+          ))}
+        </Line>
       </Section>
 
       <Section title={T.sections.actions}>
         <Line>
-          <Button><Plus aria-hidden />{T.buttons.primary}</Button>
-          <Button variant="outline"><Download aria-hidden />{T.buttons.outline}</Button>
+          <Button>
+            <Plus aria-hidden />
+            {T.buttons.primary}
+          </Button>
+          <Button variant="outline">
+            <Download aria-hidden />
+            {T.buttons.outline}
+          </Button>
           <Button variant="ghost">{T.buttons.ghost}</Button>
           <Button variant="destructive">{T.buttons.danger}</Button>
           <Button variant="destructive-outline">{T.buttons.danger}</Button>
@@ -124,9 +238,15 @@ export function Component() {
           <Button size="sm">{T.buttons.primary}</Button>
           <ActionMenu
             items={[
-              { key: "log", label: T.table.log, onClick: () => undefined },
-              { key: "restart", label: T.table.restart, disabled: true, disabledReason: T.disabledReason, onClick: () => undefined },
-              { key: "retire", label: T.table.retire, danger: true, onClick: () => undefined },
+              { key: 'log', label: T.table.log, onClick: () => undefined },
+              {
+                key: 'restart',
+                label: T.table.restart,
+                disabled: true,
+                disabledReason: T.disabledReason,
+                onClick: () => undefined,
+              },
+              { key: 'retire', label: T.table.retire, danger: true, onClick: () => undefined },
             ]}
           >
             <IconButton label={T.buttons.more} icon={<MoreHorizontal aria-hidden />} />
@@ -136,25 +256,83 @@ export function Component() {
 
       <Section title={T.sections.fields}>
         <div className="grid gap-x-6 sm:grid-cols-2 lg:grid-cols-3">
-          <Field label={F.name} required><Input aria-label={F.name} placeholder={F.namePlaceholder} /></Field>
-          <Field label={F.name} required error={F.error}><Input aria-label={F.name} aria-invalid /></Field>
-          <Field label={F.name}><Input aria-label={F.name} disabled defaultValue={T.products[0]} /></Field>
-          <Field label={F.product}><Select multiple searchable aria-label={F.product} value={products} onChange={setProducts} options={T.products.map((p) => ({ value: p, label: p }))} /></Field>
-          <Field label={F.count}><NumberInput aria-label={F.count} value={count} onChange={setCount} min={1} max={20} unit={F.countUnit} /></Field>
-          <Field label={F.start}><DateTimePicker minutes aria-label={F.start} value={at} onChange={setAt} /></Field>
-          <Field label={F.kind}><Segmented aria-label={F.kind} value={kind} onChange={setKind} options={Object.entries(T.kinds).map(([value, label]) => ({ value, label }))} /></Field>
-          <Field label={F.secret}><PasswordInput aria-label={F.secret} autoComplete="off" /></Field>
-          <Field label={F.enabled}><Line><Switch aria-label={F.enabled} checked={on} onChange={setOn} /><Checkbox checked={on} onChange={setOn}>{F.notify}</Checkbox></Line></Field>
+          <Field label={F.name} required>
+            <Input aria-label={F.name} placeholder={F.namePlaceholder} />
+          </Field>
+          <Field label={F.name} required error={F.error}>
+            <Input aria-label={F.name} aria-invalid />
+          </Field>
+          <Field label={F.name}>
+            <Input aria-label={F.name} disabled defaultValue={T.products[0]} />
+          </Field>
+          <Field label={F.product}>
+            <Select
+              multiple
+              searchable
+              aria-label={F.product}
+              value={products}
+              onChange={setProducts}
+              options={T.products.map((p) => ({ value: p, label: p }))}
+            />
+          </Field>
+          <Field label={F.count}>
+            <NumberInput
+              aria-label={F.count}
+              value={count}
+              onChange={setCount}
+              min={1}
+              max={20}
+              unit={F.countUnit}
+            />
+          </Field>
+          <Field label={F.start}>
+            <DateTimePicker minutes aria-label={F.start} value={at} onChange={setAt} />
+          </Field>
+          <Field label={F.kind}>
+            <Segmented
+              aria-label={F.kind}
+              value={kind}
+              onChange={setKind}
+              options={Object.entries(T.kinds).map(([value, label]) => ({ value, label }))}
+            />
+          </Field>
+          <Field label={F.secret}>
+            <PasswordInput aria-label={F.secret} autoComplete="off" />
+          </Field>
+          <Field label={F.enabled}>
+            <Line>
+              <Switch aria-label={F.enabled} checked={on} onChange={setOn} />
+              <Checkbox checked={on} onChange={setOn}>
+                {F.notify}
+              </Checkbox>
+            </Line>
+          </Field>
         </div>
-        <Field label={F.remark}><Textarea aria-label={F.remark} rows={2} /></Field>
+        <Field label={F.remark}>
+          <Textarea aria-label={F.remark} rows={2} />
+        </Field>
       </Section>
 
       <Section title={T.sections.status}>
-        <Line>{TONES.map(([tone, text]) => <StatusTag key={tone} tone={tone}>{text}</StatusTag>)}</Line>
-        <Line>{TONES.map(([tone, text]) => <StatusDot key={tone} tone={tone}>{text}</StatusDot>)}</Line>
+        <Line>
+          {TONES.map(([tone, text]) => (
+            <StatusTag key={tone} tone={tone}>
+              {text}
+            </StatusTag>
+          ))}
+        </Line>
+        <Line>
+          {TONES.map(([tone, text]) => (
+            <StatusDot key={tone} tone={tone}>
+              {text}
+            </StatusDot>
+          ))}
+        </Line>
         <Notice>{T.overlay.body}</Notice>
         <Notice type="warning">{T.disabledReason}</Notice>
-        <Notice type="error" title={T.states.error}>{T.overlay.confirmBody}</Notice>
+        <Notice type="error" title={T.states.error}>
+          {T.overlay.confirmBody}
+        </Notice>
       </Section>
 
       <Section title={T.sections.data}>
@@ -162,7 +340,10 @@ export function Component() {
           items={[
             { label: T.table.updated, value: <Time value={AT} /> },
             { label: T.table.updated, value: <Time value={AT} relative /> },
-            { label: T.table.host, value: <CopyText value="b3f1c7e2-9d40-4a55-8d0a-6f0e4d2a9c11" /> },
+            {
+              label: T.table.host,
+              value: <CopyText value="b3f1c7e2-9d40-4a55-8d0a-6f0e4d2a9c11" />,
+            },
             { label: F.count, value: <Bytes value={734003200} /> },
             { label: F.start, value: <Duration seconds={3725} /> },
             { label: F.remark, value: null },
@@ -171,14 +352,28 @@ export function Component() {
       </Section>
 
       <Panel title={T.sections.table} height="fit" padding="none">
-        <DataTable<Row> variant="inset" noFoot columns={columns} data={ROWS} rowKey={(r) => r.id} query={LOADED} empty={{ title: T.table.empty }} />
+        <DataTable<Row>
+          variant="inset"
+          noFoot
+          columns={columns}
+          data={ROWS}
+          rowKey={(r) => r.id}
+          query={LOADED}
+          empty={{ title: T.table.empty }}
+        />
       </Panel>
 
-      <Section title={T.sections.overlay}><Overlays /></Section>
+      <Section title={T.sections.overlay}>
+        <Overlays />
+      </Section>
 
       <Section title={T.sections.states}>
         <div className="grid gap-4 lg:grid-cols-2">
-          <EmptyState title={T.states.empty} description={T.states.emptyDesc} action={<Button>{T.buttons.primary}</Button>} />
+          <EmptyState
+            title={T.states.empty}
+            description={T.states.emptyDesc}
+            action={<Button>{T.buttons.primary}</Button>}
+          />
           <NoMatchState title={T.states.noMatch} onClear={() => undefined} />
           <ErrorState error={new Error(T.states.error)} onRetry={() => undefined} />
           <Loading rows={3} />
@@ -191,10 +386,25 @@ export function Component() {
           height={220}
           x={HOURS}
           unit="%"
-          series={[1, 2, 3].map((n) => ({ name: T.charts.line.replace("{n}", String(n)), data: wave(n) }))}
+          series={[1, 2, 3].map((n) => ({
+            name: T.charts.line.replace('{n}', String(n)),
+            data: wave(n),
+          }))}
         />
-        <HexGrid ariaLabel={T.charts.hosts} mode="node" size={26} groups={HEX} labels={{ ok: T.colors.success, warn: T.colors.warning, err: T.colors.destructive, idle: T.tones.neutral, unknown: T.tones.neutral }} />
+        <HexGrid
+          ariaLabel={T.charts.hosts}
+          mode="node"
+          size={26}
+          groups={HEX}
+          labels={{
+            ok: T.colors.success,
+            warn: T.colors.warning,
+            err: T.colors.destructive,
+            idle: T.tones.neutral,
+            unknown: T.tones.neutral,
+          }}
+        />
       </Section>
     </div>
-  );
+  )
 }

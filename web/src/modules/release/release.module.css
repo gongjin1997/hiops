@@ -1,5 +1,12 @@
 /* 发布与编排分组样式：仅用设计令牌（DESIGN.md 4.8）。 */
 /* 表单顶部的提示条：与第一个字段隔开 16；没有提示时不占位 */
-.formNotices { display: flex; flex-direction: column; gap: 0.5rem; margin-bottom: 1rem; }
-.formNotices:empty { display: none; }
+.formNotices {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin-bottom: 1rem;
+}
+.formNotices:empty {
+  display: none;
+}
 /* 重试与回滚确认框里的节点勾选列表：节点较多时在框内滚动，避免撑破 720 高度视口 */

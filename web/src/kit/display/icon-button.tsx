@@ -3,7 +3,10 @@ import { Button, type ButtonProps } from '@/components/ui/button'
 import { Tooltip } from '@/components/ui/tooltip'
 import { cn } from '@/lib/utils'
 
-export interface IconButtonProps extends Omit<ButtonProps, 'children' | 'size' | 'title' | 'variant'> {
+export interface IconButtonProps extends Omit<
+  ButtonProps,
+  'children' | 'size' | 'title' | 'variant'
+> {
   /** 提示文字，同时是读屏念的名称 */
   label: string
   icon: React.ReactNode

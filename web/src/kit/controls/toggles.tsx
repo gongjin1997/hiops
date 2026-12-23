@@ -26,7 +26,10 @@ export interface CheckboxProps {
 
 /** 复选框，可带文字；点文字也能勾选。 */
 export const Checkbox = React.forwardRef<HTMLButtonElement, CheckboxProps>(
-  ({ checked = false, indeterminate, onChange, disabled: own, children, className, ...rest }, ref) => {
+  (
+    { checked = false, indeterminate, onChange, disabled: own, children, className, ...rest },
+    ref,
+  ) => {
     const disabled = useDisabled(own)
     const box = (
       <Box
@@ -198,7 +201,15 @@ export interface SwitchProps {
   'aria-describedby'?: string
 }
 
-export function Switch({ checked = false, onChange, disabled: own, loading, labels, className, ...rest }: SwitchProps) {
+export function Switch({
+  checked = false,
+  onChange,
+  disabled: own,
+  loading,
+  labels,
+  className,
+  ...rest
+}: SwitchProps) {
   const disabled = useDisabled(own)
   const node = (
     <BaseSwitch
@@ -237,7 +248,9 @@ export function Segmented<V extends string | number = string>({
   block?: boolean
 }) {
   const disabled = useDisabled(own)
-  const list = options.map((o) => (typeof o === 'object' ? o : { value: o, label: String(o), icon: undefined, disabled: false }))
+  const list = options.map((o) =>
+    typeof o === 'object' ? o : { value: o, label: String(o), icon: undefined, disabled: false },
+  )
   return (
     <RadioPrimitive.Root
       {...rest}

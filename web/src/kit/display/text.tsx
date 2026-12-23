@@ -3,7 +3,15 @@ import * as React from 'react'
 import { Tooltip } from '@/components/ui/tooltip'
 import { msg } from '@/i18n'
 import { copyText } from '@/lib/compat/clipboard'
-import { EMPTY, formatBytes, formatDuration, formatRelative, formatTime, middleEllipsis, timeHint } from '@/lib/format'
+import {
+  EMPTY,
+  formatBytes,
+  formatDuration,
+  formatRelative,
+  formatTime,
+  middleEllipsis,
+  timeHint,
+} from '@/lib/format'
 import { useDisplayTimezone } from '@/lib/format/site'
 import { cn } from '@/lib/utils'
 
@@ -57,14 +65,23 @@ export function Mono({ children, secondary }: { children: React.ReactNode; secon
 }
 
 /** 复制按钮：点了变成对勾，1.5 秒后恢复；读屏能听到“已复制”。 */
-export function CopyButton({ value, label = msg.common.copy, className }: { value: string; label?: string; className?: string }) {
+export function CopyButton({
+  value,
+  label = msg.common.copy,
+  className,
+}: {
+  value: string
+  label?: string
+  className?: string
+}) {
   const [state, setState] = React.useState<'idle' | 'ok' | 'fail'>('idle')
   React.useEffect(() => {
     if (state === 'idle') return
     const t = window.setTimeout(() => setState('idle'), 1500)
     return () => window.clearTimeout(t)
   }, [state])
-  const text = state === 'ok' ? msg.common.copied : state === 'fail' ? msg.common.errors.manualCopy : label
+  const text =
+    state === 'ok' ? msg.common.copied : state === 'fail' ? msg.common.errors.manualCopy : label
   return (
     <Tooltip content={text}>
       <button
@@ -90,7 +107,19 @@ export function CopyButton({ value, label = msg.common.copy, className }: { valu
 }
 
 /** 编号、哈希：过长时中间省略，悬停看全文，旁边可以复制。 */
-export function CopyText({ value, head = 12, tail = 4, mono: isMono = true, display }: { value: string | null | undefined; head?: number; tail?: number; mono?: boolean; display?: React.ReactNode }) {
+export function CopyText({
+  value,
+  head = 12,
+  tail = 4,
+  mono: isMono = true,
+  display,
+}: {
+  value: string | null | undefined
+  head?: number
+  tail?: number
+  mono?: boolean
+  display?: React.ReactNode
+}) {
   if (!value) return <span>{EMPTY}</span>
   const shown = display ?? middleEllipsis(value, head, tail)
   const text = <span className={cn('min-w-0 break-words', isMono && mono)}>{shown}</span>
@@ -121,7 +150,19 @@ export function Hint({ children, className }: { children: React.ReactNode; class
 }
 
 /** 句子里的次要文字、强调和错误文字。 */
-export function Text({ tone, strong, truncate, children, className, ...rest }: { tone?: 'muted' | 'danger' | 'success'; strong?: boolean; truncate?: boolean; children?: React.ReactNode } & Omit<React.HTMLAttributes<HTMLSpanElement>, 'children'>) {
+export function Text({
+  tone,
+  strong,
+  truncate,
+  children,
+  className,
+  ...rest
+}: {
+  tone?: 'muted' | 'danger' | 'success'
+  strong?: boolean
+  truncate?: boolean
+  children?: React.ReactNode
+} & Omit<React.HTMLAttributes<HTMLSpanElement>, 'children'>) {
   return (
     <span
       {...rest}
