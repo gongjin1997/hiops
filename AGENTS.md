@@ -10,8 +10,8 @@
 
 - 先找到代码再下结论。写“已实现”要写出文件和函数，写“有问题”要写出根因所在的文件和函数。找不到就写“没找到”。
 - 改行为就改测试。测试要能在 CI 里跑，记录里写测试名。改了安装包格式、表结构或接口字段，先搜出用到它的测试和文档一起改。
-- 推送前在本地跑相关检查：改了 Go 或文档跑 `./scripts/ci go`；改了前端先 `npm run build --prefix ui`，把 `internal/web/dist` 一起提交，再跑 `./scripts/ci ui`；动了主路上的东西再跑 `./scripts/ci e2e`。改了接口字段，`ui/src/lib/types.ts` 跟着改。
-- 前端只用 Ant Design 6，不自写与组件库重复的控件。同一种组合出现第二次就搬进 `ui/src/app`。浏览器基线是 Chrome 92，`check-compat` 要通过。
+- 推送前在本地跑相关检查：改了 Go 或文档跑 `./scripts/ci go`；改了前端先 `pnpm --dir ui build`，把 `internal/web/dist` 一起提交，再跑 `./scripts/ci ui`；动了主路上的东西再跑 `./scripts/ci e2e`。改了接口字段，`ui/src/types/api.ts` 跟着改。
+- 前端的底座是 common-web 脚手架，有的组件不另写一份，要的组件先去那边找。同一种组合出现第二次就搬进 `ui/src/components/common`。浏览器基线是 Chrome 92，`check:compat` 和 `check:design` 要通过。
 - 页面按 DESIGN.md“页面验收”的 7 条验收，记录里逐条写结果；布局在 1280 × 720 和 1920 × 1080 下、现代 Chromium 和 Chromium 92 里都要看过。
 - 提交信息不写 `[skip ci]`。推送 main 后看 GitHub CI，红了先修，再做别的。推送分支不会自动跑 CI，要验分支就在 Actions 页面手动运行。
 - 写“通过”要带提交号、命令和结果，或者 GitHub 的运行编号。只在 Orca 里看得到的编号可以附上，但不能单独当依据。

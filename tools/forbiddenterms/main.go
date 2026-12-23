@@ -96,8 +96,8 @@ func parse(text string) ([]rule, error) {
 	return rules, nil
 }
 
-// integrity 是 package-lock.json 里的校验值，一串随机字母，碰上了不算。
-var integrity = regexp.MustCompile(`"integrity": "sha512-[A-Za-z0-9+/=]+"`)
+// integrity 是锁文件里的校验值，一串随机字母，碰上了不算。
+var integrity = regexp.MustCompile(`integrity: sha512-[A-Za-z0-9+/=]+`)
 
 // scan 返回每一处的行号和规则行号。
 func scan(text string, rules []rule) (hits [][2]int) {

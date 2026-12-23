@@ -33,7 +33,7 @@ func Handler() http.Handler {
 			return
 		}
 		if name == "favicon.ico" {
-			name = "assets/hiops-icon.svg"
+			name = "favicon.svg"
 		} else if strings.HasPrefix(name, "assets/") {
 			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 		}

@@ -1,17 +1,14 @@
-import "@/lib/compat/polyfills"; // 浏览器补丁必须最先执行
-import { StrictMode } from "react";
-import { createRoot } from "react-dom/client";
-import { installTokens, preloadSiteFonts } from "@/design/tokens";
-import "@/design/global.css";
-import "@/design/overrides.css";
-import { App } from "@/app/App";
+import '@/lib/no-eval'
+import { StrictMode } from 'react'
+import { createRoot } from 'react-dom/client'
+import { App } from '@/app/app'
+import { watchSession } from '@/app/start'
+import '@/styles/globals.css'
 
-// 令牌先写成 :root 变量，再预热首屏字体并渲染
-installTokens();
-preloadSiteFonts();
+watchSession()
 
-createRoot(document.getElementById("root") as HTMLElement).render(
+createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <App />
   </StrictMode>,
-);
+)

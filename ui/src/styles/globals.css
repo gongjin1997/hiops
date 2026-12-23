@@ -1,0 +1,394 @@
+@import '@fontsource-variable/figtree/wght.css';
+@import '@fontsource-variable/noto-sans-sc/wght.css';
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/*
+ * 设计令牌（浅色和深色两套）。值是 HSL 三元组，供 Tailwind 以 hsl(var(--x) / alpha) 使用。
+ * 想换品牌色：改 --primary / --primary-soft / --ring 三个即可。
+ */
+@layer base {
+  :root {
+    /*
+     * 暖色简约主题：参考 Claude 自己的界面，暖白底、暖橙主色、柔和的圆角和阴影。
+     * 颜色只用来表达主操作、选中和状态（Impeccable 的产品界面规则），选中靠浅底和字重（Taste 的工作台风格）。
+     * 想换品牌色：改 --primary / --primary-hover / --primary-soft / --ring 四个即可。
+     */
+    --background: 40 14% 95%;
+    --foreground: 35 10% 15%;
+
+    /*
+     * 三层明度（Impeccable：按角色分层，不靠阴影）：
+     *   侧栏和顶栏 --shell 近白，内容画布 --background 低一档的暖灰，面板 --card 纯白浮在画布上。
+     *   面板/画布 1.12:1，侧栏/画布 1.10:1，选中菜单/侧栏 1.16:1（选中靠浅底、字重和主色图标，不用侧边竖条）；正文 16:1 以上，次要文字 6:1 以上。
+     */
+    --shell: 42 25% 98.6%;
+    --shell-foreground: 35 10% 15%;
+    --shell-muted: 38 7% 36%;
+    --shell-accent: 40 18% 92.5%;
+    --shell-border: 40 16% 89.5%;
+    --shell-primary: 15 58% 47%;
+
+    --card: 45 40% 99.6%;
+    --card-foreground: 35 10% 15%;
+    --popover: 45 40% 99.6%;
+    --popover-foreground: 35 10% 15%;
+
+    /* 标志三个面 */
+    --brand-top: 17 74% 73%;
+    --brand-left: 15 63% 60%;
+    --brand-right: 16 59% 45%;
+
+    /* 主色：暖橙，白字对比度 4.6:1 */
+    --primary: 15 58% 47%;
+    --primary-foreground: 0 0% 100%;
+    --primary-soft: 18 70% 95.5%;
+    --primary-hover: 15 60% 41%;
+
+    --secondary: 40 18% 93.5%;
+    --secondary-foreground: 35 10% 15%;
+    --muted: 40 20% 95.5%;
+    --muted-foreground: 38 7% 37%;
+    --accent: 40 18% 92.5%;
+    --accent-foreground: 35 10% 15%;
+    --surface-hover: 40 24% 97.4%;
+
+    /* 状态色：饱和度压低，偏暖，只出现在小面积的点、文字和浅底上 */
+    --destructive: 4 58% 45%;
+    --destructive-foreground: 0 0% 100%;
+    --destructive-soft: 6 60% 96%;
+    --destructive-hover: 4 58% 39%;
+    --success: 145 36% 30%;
+    --success-foreground: 0 0% 100%;
+    --success-soft: 120 24% 94%;
+    --warning: 32 72% 31%;
+    --warning-foreground: 0 0% 100%;
+    --warning-soft: 40 70% 93.5%;
+    --info: 210 42% 40%;
+    --info-foreground: 0 0% 100%;
+    --info-soft: 210 40% 95%;
+    /* 状态圆点：文字色为了对比度压得很深，小圆点用亮一档，和蜂窝图同色系 */
+    --success-dot: 145 34% 44%;
+    --warning-dot: 36 78% 52%;
+    --info-dot: 210 45% 55%;
+
+    --border: 40 16% 88.5%;
+    --border-strong: 40 11% 78%;
+    --input: 40 11% 81%;
+    --ring: 15 58% 50%;
+    --overlay: 30 12% 12% / 0.32;
+
+    /*
+     * 图表：橙色留给主操作，数据不用橙色。第一种钢蓝、第二种暖灰（对比、上一周期）、第三种琥珀，
+     * 这三种在红色弱、绿色弱、蓝色弱模拟下两两色差都在 34 以上；第四、五种只在系列多时出现，要配图例或直接标注。
+     */
+    --chart-1: 213 45% 46%;
+    --chart-2: 40 9% 70%;
+    --chart-3: 36 78% 47%;
+    --chart-4: 172 42% 30%;
+    --chart-5: 345 45% 62%;
+    /*
+     * 图表配色只在这里定义（浅色这 5 行，深色在 .dark 里 5 行），所有图表组件都读这几个变量。
+     * 想换回暖色主调：把 --chart-1 和 --chart-3 换成下面两行（深色同理），改完跑 pnpm audit:colors 看色差。
+     *   --chart-1: 22 60% 50%;   陶土橙
+     *   --chart-3: 213 45% 46%;  钢蓝
+     */
+
+    --table-head: 42 26% 97%;
+    /* 悬停行和卡片的明度差 3 左右：看得出在哪一行，又不抢选中行（primary-soft）的风头 */
+    --table-hover: 42 26% 96%;
+
+    /* 头像统一暖灰 */
+    --avatar-1: 42 18% 90%;
+    --avatar-1-fg: 40 8% 30%;
+    --avatar-2: 42 18% 90%;
+    --avatar-2-fg: 40 8% 30%;
+    --avatar-3: 42 18% 90%;
+    --avatar-3-fg: 40 8% 30%;
+    --avatar-4: 42 18% 90%;
+    --avatar-4-fg: 40 8% 30%;
+    --avatar-5: 42 18% 90%;
+    --avatar-5-fg: 40 8% 30%;
+
+    --radius: 0.625rem;
+    --header-height: 3.5rem;
+    --sidebar-width: 15rem;
+    --sidebar-collapsed: 3.75rem;
+    /* 内容区不限最大宽度，铺满整个屏幕 */
+    --content-max: none;
+
+    /* 动效：只表达状态变化，时长短、减速曲线 */
+    --ease-out: cubic-bezier(0.25, 1, 0.5, 1);
+    --duration-fast: 120ms;
+    --duration: 160ms;
+  }
+
+  /*
+   * 深色主题（偏暖的近黑，参考 Claude 自己的深色界面）。层次反过来：侧栏和顶栏最暗，画布高一档，面板再高一档。
+   * 状态色和主色在深底上提亮，保证文字对比度；终端和日志本来就是黑底，不受影响。
+   */
+  .dark {
+    color-scheme: dark;
+    --background: 36 5% 12.5%;
+    --foreground: 40 16% 90%;
+
+    --shell: 36 5% 9.5%;
+    --shell-foreground: 40 16% 90%;
+    --shell-muted: 40 4% 66%;
+    --shell-accent: 36 5% 16.5%;
+    --shell-border: 36 5% 16%;
+    --shell-primary: 15 65% 62%;
+
+    --card: 36 5% 15.5%;
+    --card-foreground: 40 16% 90%;
+    --popover: 36 5% 17.5%;
+    --popover-foreground: 40 16% 90%;
+
+    --primary: 15 62% 60%;
+    --primary-foreground: 20 25% 8%;
+    --primary-soft: 15 30% 20%;
+    --primary-hover: 15 66% 66%;
+
+    --secondary: 36 5% 19.5%;
+    --secondary-foreground: 40 16% 90%;
+    --muted: 36 5% 18.5%;
+    --muted-foreground: 38 7% 66%;
+    --accent: 36 5% 20.5%;
+    --accent-foreground: 40 16% 90%;
+    --surface-hover: 36 5% 18%;
+
+    --destructive: 2 74% 69%;
+    --destructive-foreground: 0 30% 8%;
+    --destructive-soft: 2 30% 18%;
+    --destructive-hover: 2 76% 72%;
+    --success: 140 32% 60%;
+    --success-foreground: 140 30% 10%;
+    --success-soft: 140 18% 16%;
+    --warning: 38 75% 62%;
+    --warning-foreground: 38 40% 10%;
+    --warning-soft: 38 30% 16%;
+    --info: 210 60% 70%;
+    --info-foreground: 210 40% 10%;
+    --info-soft: 210 25% 17%;
+    --success-dot: 140 38% 50%;
+    --warning-dot: 36 85% 55%;
+    --info-dot: 210 55% 62%;
+
+    --border: 36 5% 21%;
+    --border-strong: 36 5% 30%;
+    --input: 36 5% 27%;
+    --ring: 15 62% 60%;
+    --overlay: 0 0% 0% / 0.62;
+
+    --chart-1: 213 55% 66%;
+    --chart-2: 40 5% 48%;
+    --chart-3: 38 80% 58%;
+    --chart-4: 170 38% 46%;
+    --chart-5: 345 50% 72%;
+    /* 暖色主调：--chart-1: 22 68% 62%;  --chart-3: 213 55% 66%; */
+
+    --table-head: 36 5% 17.5%;
+    --table-hover: 36 5% 18.5%;
+
+    --avatar-1: 40 4% 24%;
+    --avatar-1-fg: 40 8% 78%;
+    --avatar-2: 40 4% 24%;
+    --avatar-2-fg: 40 8% 78%;
+    --avatar-3: 40 4% 24%;
+    --avatar-3-fg: 40 8% 78%;
+    --avatar-4: 40 4% 24%;
+    --avatar-4-fg: 40 8% 78%;
+    --avatar-5: 40 4% 24%;
+    --avatar-5-fg: 40 8% 78%;
+  }
+
+  * {
+    @apply border-border;
+  }
+
+  html {
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+  }
+
+  body {
+    @apply bg-background text-[14px] leading-[1.55] text-foreground antialiased;
+    min-height: 100vh;
+    caret-color: hsl(var(--primary));
+    text-rendering: optimizeLegibility;
+  }
+
+  /* 中文段落：行距放宽一点更好读；界面控件保持紧凑 */
+  p {
+    line-break: strict;
+  }
+
+  h1,
+  h2,
+  h3 {
+    text-wrap: balance;
+  }
+
+  a {
+    text-underline-offset: 3px;
+  }
+
+  /* 图标统一线宽：16px 以上用 1.75，更细致；14px 及以下保持 2，否则发虚；勾选类图标自己指定的粗线保留 */
+  svg.lucide {
+    stroke-width: 1.75;
+  }
+  svg.lucide.size-3,
+  svg.lucide.size-3\.5,
+  svg.lucide.size-2\.5 {
+    stroke-width: 2;
+  }
+  svg.lucide[stroke-width='3'] {
+    stroke-width: 3;
+  }
+
+  ::selection {
+    background-color: hsl(var(--ring) / 0.2);
+  }
+
+  /* 键盘聚焦统一样式；鼠标点击不出框 */
+  :focus-visible {
+    outline: 2px solid hsl(var(--ring) / 0.7);
+    outline-offset: 2px;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
+
+  /* 细一点的滚动条（WebKit 内核） */
+  ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+  ::-webkit-scrollbar-thumb {
+    background-color: hsl(var(--foreground) / 0.15);
+    border-radius: 9999px;
+    border: 2px solid transparent;
+    background-clip: content-box;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background-color: hsl(var(--foreground) / 0.28);
+  }
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+}
+
+@layer utilities {
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+  .scrollbar-none {
+    scrollbar-width: none;
+  }
+  .scrollbar-none::-webkit-scrollbar {
+    display: none;
+  }
+}
+
+/* 终端和日志面板里的滚动条：深色底上用浅色细条 */
+@layer components {
+  /*
+   * 单元格里单独放的勾选框、开关：它们是行内元素，默认按文字基线对齐，会比行中线高 2~3px。
+   * 变成块级后由单元格的 vertical-align: middle 居中，和同一行的文字、标签对齐。
+   */
+  td > button[role='checkbox']:only-child,
+  td > button[role='switch']:only-child,
+  td > div > button[role='switch']:only-child {
+    display: flex;
+  }
+
+  .term-scroll::-webkit-scrollbar-thumb,
+  .term-host .xterm-viewport::-webkit-scrollbar-thumb {
+    background-color: rgb(255 255 255 / 0.16);
+  }
+  .term-scroll::-webkit-scrollbar-thumb:hover,
+  .term-host .xterm-viewport::-webkit-scrollbar-thumb:hover {
+    background-color: rgb(255 255 255 / 0.28);
+  }
+  .term-scroll,
+  .term-host .xterm-viewport {
+    scrollbar-color: rgb(255 255 255 / 0.18) transparent;
+  }
+  .term-host .xterm-viewport {
+    background-color: transparent !important;
+  }
+}
+
+/* 富文本（编辑器和展示共用）：和 Markdown 组件一样的排版，字号、间距、颜色都走变量 */
+@layer components {
+  .prose-cw > * + * {
+    margin-top: 0.75em;
+  }
+  .prose-cw h2 {
+    @apply text-lg font-semibold leading-7;
+  }
+  .prose-cw h3 {
+    @apply text-15 font-semibold;
+  }
+  .prose-cw ul {
+    @apply list-disc pl-5;
+  }
+  .prose-cw ol {
+    @apply list-decimal pl-5;
+  }
+  .prose-cw li + li {
+    margin-top: 0.25em;
+  }
+  .prose-cw blockquote {
+    @apply border-l-2 pl-4 text-muted-foreground;
+  }
+  .prose-cw code {
+    @apply rounded bg-muted px-1 py-0.5 font-mono text-[0.9em];
+  }
+  .prose-cw pre {
+    @apply overflow-x-auto rounded-md bg-muted p-3 font-mono text-code;
+  }
+  .prose-cw a {
+    @apply font-medium text-primary-hover underline decoration-primary/30 underline-offset-2;
+  }
+  .prose-cw img {
+    @apply my-2 max-w-full rounded-md border;
+  }
+  .prose-cw hr {
+    @apply my-5 border-border;
+  }
+}
+
+/* 打印：body 带 .print-sheet-only 时（打印单据页挂载时加上）只打出 .print-sheet，侧栏、顶栏、按钮都不打。
+   不用 :has()，Chrome 88 也能用 */
+@media print {
+  @page {
+    size: A4;
+    margin: 14mm;
+  }
+  body.print-sheet-only * {
+    visibility: hidden;
+  }
+  body.print-sheet-only .print-sheet,
+  body.print-sheet-only .print-sheet * {
+    visibility: visible;
+  }
+  body.print-sheet-only .print-sheet {
+    position: absolute;
+    inset: 0 auto auto 0;
+    width: 100%;
+  }
+  html {
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+}

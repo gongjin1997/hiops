@@ -40,11 +40,14 @@ rm "$dir/示例安装包/examples.go"
   go list -deps -f '{{with .Module}}{{if not .Main}}{{.Path}} {{.Version}}|{{.Dir}}{{end}}{{end}}' ./cmd/hiops | sort -u | grep . | while IFS='|' read -r title path; do
     part "$title" $(find "$path" -maxdepth 1 -type f \( -iname 'LICENSE*' -o -iname 'COPYING*' -o -iname 'NOTICE*' \) | sort)
   done
-  npm ls --prefix ui --omit=dev --all --parseable --long | tail -n +2 | sort -t: -k2,2 -u | while IFS=: read -r path title _; do
+  # 字体也是 npm 包，许可证在同一个地方
+  pnpm --silent --dir ui licenses list --prod --json | node -e '
+    const all = Object.values(JSON.parse(require("fs").readFileSync(0, "utf8"))).flat();
+    for (const p of all) p.paths.forEach((path, i) => console.log(`${path}|${p.name}@${p.versions[i] ?? p.versions[0]}|${p.license}|${p.homepage ?? ""}`));
+  ' | sort -t'|' -k2,2 -u | while IFS='|' read -r path title license home; do
     files=$(find "$path" -maxdepth 1 -type f \( -iname 'LICEN[SC]E*' -o -iname 'COPYING*' -o -iname 'NOTICE*' \) | sort)
-    if [ -n "$files" ]; then part "$title" $files; else part "$title" <(node -p "const p=require('$path/package.json'); 'License: '+p.license+'\n'+(p.homepage??'')"); fi
+    if [ -n "$files" ]; then part "$title" $files; else part "$title" <(printf 'License: %s\n%s\n' "$license" "$home"); fi
   done
-  for file in ui/src/design/fonts/LICENSE-*.txt; do part "字体 $(basename "$file" .txt | sed s/LICENSE-//)" "$file"; done
 } > "$dir/第三方许可证.txt"
 
 tar --sort=name --owner=0 --group=0 --numeric-owner --mode='u+rwX,go+rX,go-w' --mtime="@$(git log -1 --format=%ct)" -C "$work" -cf - "$name" | gzip -9n > "$out/$name.tar.gz"

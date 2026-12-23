@@ -71,7 +71,7 @@ async function look(name) {
     const bad = await page.evaluate(() => {
       const seen = (x) => x.checkVisibility() && x.getBoundingClientRect().width > 0;
       const titles = [...document.querySelectorAll("h1")].filter(seen).length;
-      const cut = [...document.querySelectorAll("button, .ant-tag, th")].filter((x) => seen(x) && x.innerText && x.scrollWidth > x.clientWidth + 1).map((x) => x.innerText);
+      const cut = [...document.querySelectorAll("button, th")].filter((x) => seen(x) && x.innerText && x.scrollWidth > x.clientWidth + 1).map((x) => x.innerText);
       return [titles === 1 ? "" : `有 ${titles} 个 h1`, document.documentElement.scrollWidth > window.innerWidth ? "页面能左右滚动" : "", cut.length ? `字被截掉：${cut.join("、")}` : ""].filter(Boolean);
     });
     check(!bad.length, `${name} 在 ${width}×${height} 下${bad.join("；")}`);
@@ -80,16 +80,22 @@ async function look(name) {
 }
 
 const button = (name) => page.getByRole("button", { name, exact: true });
-const click = (name) => button(name).click();
+/** 去别的页面的按钮其实是链接，看起来一样 */
+const click = (name) => button(name).or(page.getByRole("link", { name, exact: true })).first().click();
 const menu = (name) => page.getByRole("navigation", { name: "主导航" }).getByRole("link", { name }).click();
 const heading = (name) => page.getByRole("heading", { name, level: 1 }).waitFor();
 const text = (value, options) => page.getByText(value, options).first().waitFor();
 const upload = async (file) => { const [chooser] = await Promise.all([page.waitForEvent("filechooser"), click("上传安装包")]); await chooser.setFiles(file); };
 
 async function pick(label, ...names) {
-  await page.getByLabel(label).click();
-  for (const name of names) await page.locator(".ant-select-dropdown:visible").getByTitle(name, { exact: true }).click();
-  await page.keyboard.press("Escape");
+  await page.getByRole("combobox", { name: label }).click();
+  for (const name of names) await page.getByRole("option", { name }).click();
+  if (await page.getByRole("option").count()) await page.keyboard.press("Escape"); // 能选多个的不会自己收起来
+}
+/** 表里这一行收在“更多操作”里的一项 */
+async function more(row, name) {
+  await page.getByRole("row", { name: row }).getByRole("button", { name: "更多操作" }).click();
+  await page.getByRole("menuitem", { name }).click();
 }
 const broken = () => page.getByText("上没做成");
 /** 在安装的详情页等它做完。没做成就不等了，页面上写着原因。 */
@@ -236,7 +242,9 @@ uninstall:
   await step("升级平台：不用重新登录，机器自己跟上，装好的服务不断", async () => {
     await start(v2);
     await page.goto(`${base}/hosts`);
-    await text("版本 1.0.1");
+    await click("账号菜单");
+    await text(/1\.0\.1/);
+    await page.keyboard.press("Escape");
     await until("两台机器都换成新的节点程序", () => agents.every((dir) => asRoot(join(dir, "hiops"), "version").trim() === "1.0.1"));
     await text("2 台在线，共 2 台");
     if (systemd) run("sudo", "systemctl", "restart", "hiops-agent");
@@ -266,10 +274,9 @@ uninstall:
     await look("系统设置");
     await click("新建用户");
     await page.getByLabel("用户名").fill("kan");
-    await page.getByLabel("角色").click();
-    await page.locator(".ant-select-dropdown:visible").getByTitle("只读", { exact: true }).click();
-    await page.getByRole("dialog").getByRole("button", { name: "保存" }).click();
-    const first = await page.getByRole("dialog").locator("b.hi-mono").innerText();
+    await pick("角色", /^只读/);
+    await page.getByRole("dialog").getByRole("button", { name: "新建用户" }).click();
+    const first = await page.getByRole("dialog").locator("code").innerText();
     secrets.push(first);
     await click("知道了");
     const other = await visit();
@@ -297,8 +304,8 @@ uninstall:
     asRoot(join(agents[0], "hiops"), "agent", "remove", "--dir", agents[0]); // 一台自己卸，另一台删掉以后跟着卸
     await menu("主机资产");
     for (const name of ["node-1", "node-2"]) {
-      await page.getByRole("row", { name: new RegExp(name) }).getByRole("button", { name: "删除" }).click();
-      await page.getByRole("dialog").getByRole("button", { name: "删除" }).click();
+      await more(new RegExp(name), "删除");
+      await page.getByRole("alertdialog").getByRole("button", { name: "删除" }).click();
       await page.getByRole("row", { name: new RegExp(name) }).waitFor({ state: "detached" });
     }
     await text("还没有接入机器");

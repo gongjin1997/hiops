@@ -19,22 +19,29 @@ go_checks() {
   go test -race -count=1 ./...
 }
 
+# pnpm 的版本写在 ui/package.json 里
+ui() { pnpm --silent --dir ui "$@"; }
+packages() { [ -d ui/node_modules/playwright-core ] || ui install --frozen-lockfile; }
+
 ui_checks() {
-  [ -d ui/node_modules ] || npm ci --prefix ui
-  say "页面：规范、缺字、浏览器基线"
-  npm run -s lint --prefix ui
+  packages
+  say "页面：代码规范、设计规则"
+  ui lint
+  ui check:design
   say "页面：测试"
-  npm run -s test --prefix ui
+  ui test
   say "页面：构建，和仓库里的产物对一对"
   # 压缩过的 .gz 不比，它和 Node 自带的压缩库版本有关；内容对不对由 internal/web 的测试看
   sums() { find internal/web/dist -type f ! -name '*.gz' -exec sha256sum {} + | sort; }
   before=$(sums)
-  npm run -s build --prefix ui
+  ui build
   [ "$before" = "$(sums)" ] || die "internal/web/dist 不是最新的。已经重新构建好，把它和源码一起提交"
+  say "页面：浏览器基线"
+  ui check:compat
 }
 
 e2e() {
-  [ -d ui/node_modules/playwright-core ] || npm ci --prefix ui
+  packages
   say "主路：用真的浏览器从头走一遍"
   node scripts/e2e.mjs
 }

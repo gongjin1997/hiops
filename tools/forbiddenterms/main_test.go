@@ -12,7 +12,7 @@ func TestScan(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got := scan("好的\nmyBadNames\nfooAbcBar abcd\nHTTPAbc x_abc_y\n  \"integrity\": \"sha512-abc/badname==\"\n", rules)
+	got := scan("好的\nmyBadNames\nfooAbcBar abcd\nHTTPAbc x_abc_y\n  resolution: {integrity: sha512-abc/badname==}\n", rules)
 	if want := [][2]int{{2, 2}, {3, 4}, {4, 4}}; !slices.Equal(got, want) {
 		t.Fatal(got)
 	}

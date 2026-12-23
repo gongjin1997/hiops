@@ -1,5 +1,0 @@
-.jobs { display: flex; flex-direction: column; gap: var(--hi-space-8); }
-.job { display: flex; align-items: center; gap: var(--hi-space-12); }
-.job > :nth-child(2) { flex: 1; }
-.part { margin: var(--hi-space-24) 0 var(--hi-space-8); font-weight: 600; }
-.ellipsis { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
