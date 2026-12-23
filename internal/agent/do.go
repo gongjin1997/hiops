@@ -108,7 +108,7 @@ func (a *Agent) prepare(ctx context.Context, t *proto.Task, l *taskLog) error {
 	}
 	var need int64
 	for _, f := range t.Files {
-		if _, err := os.Stat(a.path("files", f.Sum)); err != nil {
+		if !a.has(f) {
 			need += f.Size
 		}
 	}
@@ -116,7 +116,7 @@ func (a *Agent) prepare(ctx context.Context, t *proto.Task, l *taskLog) error {
 		return fmt.Errorf("磁盘不够：%s 所在的分区还剩 %s，至少要 %s", a.Dir, human(free), human(need+t.Disk))
 	}
 	for i, f := range t.Files {
-		if _, err := os.Stat(a.path("files", f.Sum)); err == nil {
+		if a.has(f) {
 			continue
 		}
 		l.line(fmt.Sprintf("下载 %s（%s，第 %d/%d 个）", f.Path, human(f.Size), i+1, len(t.Files)))
@@ -141,6 +141,12 @@ func (a *Agent) prepare(ctx context.Context, t *proto.Task, l *taskLog) error {
 	a.prune()
 	l.line(fmt.Sprintf("文件已放到 %s，共 %d 个", dir, len(t.Files)))
 	return nil
+}
+
+// has 报告文件是不是已经在这台机器上。大小也要对：大文件和工作目录里的是同一份，脚本可能往里写过东西。
+func (a *Agent) has(f proto.File) bool {
+	info, err := os.Stat(a.path("files", f.Sum))
+	return err == nil && info.Size() == f.Size
 }
 
 // fetch 下载一个文件，断了接着下。

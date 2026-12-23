@@ -1,10 +1,12 @@
 package core
 
 import (
+	"cmp"
 	"crypto/subtle"
 	"database/sql"
 	"errors"
 	"net"
+	"slices"
 	"strings"
 	"time"
 
@@ -84,45 +86,71 @@ func (c *Core) CheckJoin(token string) (env, user string, err error) {
 	return env, user, err
 }
 
-// Join 登记一台机器。同一环境里同名同地址的就是原来那台：沿用编号，换新口令，删过的恢复。
+// Join 登记一台机器。以前接过的沿用原来的记录，装在上面的东西还对得上；口令换新的，删过的恢复。
 func (c *Core) Join(j proto.Join) (*proto.Joined, error) {
 	env, user, err := c.CheckJoin(j.Token)
 	if err != nil {
 		return nil, err
 	}
-	j.Name = strings.TrimSpace(j.Name)
-	if j.Name == "" || len(j.Name) > 100 {
-		return nil, Bad("主机名 1 到 100 个字符")
+	h, err := c.owner(j.Before)
+	if err != nil {
+		return nil, err
 	}
-	if net.ParseIP(j.IP) == nil {
-		return nil, Bad("%q 不是 IP 地址", j.IP)
+	// 只看身份不够：从接过的虚拟机克隆出来的机器，身份和原来那台一样，地址不一样。
+	if h == nil || h.Env != env || !slices.Contains(append(j.Facts.IPs, j.Address), h.IP) {
+		h = &Host{ID: NewID(), Name: j.Hostname, IP: j.Address}
 	}
-	secret := NewSecret()
-	out := &proto.Joined{ID: NewID(), Secret: secret}
+	name, ip, err := hostNamed(cmp.Or(j.Name, h.Name), cmp.Or(j.IP, h.IP))
+	if err != nil {
+		return nil, err
+	}
+	// 没有以前的身份时，同名同地址的就是原来那台，例如重装过系统。
+	out := &proto.Joined{Secret: NewSecret(), Name: name, IP: ip}
 	if err := c.db.QueryRow(`INSERT INTO hosts(id, env, name, ip, secret, facts, last_seen, created_at) VALUES(?,?,?,?,?,?,0,?)
-		ON CONFLICT(env, name, ip) DO UPDATE SET secret = excluded.secret, facts = excluded.facts, deleted_at = NULL RETURNING id`,
-		out.ID, env, j.Name, j.IP, hash(secret), toJSON(j.Facts), now()).Scan(&out.ID); err != nil {
+		ON CONFLICT(env, name, ip) DO UPDATE SET secret = excluded.secret, facts = excluded.facts, deleted_at = NULL
+		ON CONFLICT(id) DO UPDATE SET name = excluded.name, ip = excluded.ip, secret = excluded.secret, facts = excluded.facts, deleted_at = NULL
+		RETURNING id`, h.ID, env, name, ip, hash(out.Secret), toJSON(j.Facts), now()).Scan(&out.ID); err != nil {
 		return nil, err
 	}
 	if e, err := c.env(env); err == nil {
 		out.Env = e.Name
 	}
-	c.Record(user, "接入主机", j.Name, j.IP)
+	c.Record(user, "接入主机", name, ip)
 	return out, nil
+}
+
+func hostNamed(name, ip string) (string, string, error) {
+	name, ip = strings.TrimSpace(name), strings.TrimSpace(ip)
+	if name == "" || len(name) > 100 {
+		return "", "", BadField("name", "主机名 1 到 100 个字符")
+	}
+	if net.ParseIP(ip) == nil {
+		return "", "", BadField("ip", "%q 不是正确的 IP 地址", ip)
+	}
+	return name, ip, nil
+}
+
+// owner 按身份找机器，删掉的也算，对不上返回 nil。
+func (c *Core) owner(credential string) (*Host, error) {
+	id, secret, _ := strings.Cut(credential, ".")
+	var stored string
+	err := c.db.QueryRow("SELECT secret FROM hosts WHERE id = ?", id).Scan(&stored)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil || subtle.ConstantTimeCompare([]byte(stored), []byte(hash(secret))) != 1 {
+		return nil, err
+	}
+	return getHost(c.db, id)
 }
 
 // HostBy 核对节点程序的身份。
 func (c *Core) HostBy(credential string) (*Host, error) {
-	id, secret, _ := strings.Cut(credential, ".")
-	var stored string
-	err := c.db.QueryRow("SELECT secret FROM hosts WHERE id = ? AND deleted_at IS NULL", id).Scan(&stored)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return nil, err
-	}
-	if err != nil || subtle.ConstantTimeCompare([]byte(stored), []byte(hash(secret))) != 1 {
+	h, err := c.owner(credential)
+	if err == nil && (h == nil || h.Deleted) {
 		return nil, &Error{Status: 401, Text: "平台不认识这台机器，可能已在平台上删除，请重新接入"}
 	}
-	return getHost(c.db, id)
+	return h, err
 }
 
 // Seen 记下机器还在线，和它的最新情况。
@@ -140,12 +168,8 @@ func (c *Core) UpdateHost(id, name, ip string) (*Host, error) {
 	if err != nil {
 		return nil, err
 	}
-	name, ip = strings.TrimSpace(name), strings.TrimSpace(ip)
-	if name == "" || len(name) > 100 {
-		return nil, BadField("name", "主机名 1 到 100 个字符")
-	}
-	if net.ParseIP(ip) == nil {
-		return nil, BadField("ip", "不是正确的 IP 地址")
+	if name, ip, err = hostNamed(name, ip); err != nil {
+		return nil, err
 	}
 	res, err := c.db.Exec("UPDATE OR IGNORE hosts SET name = ?, ip = ? WHERE id = ?", name, ip, id)
 	if err != nil {

@@ -134,3 +134,62 @@ func TestHosts(t *testing.T) {
 	_, err = c.DeleteEnv(h.Env)
 	refused(t, err, "不能删")
 }
+
+// 平台换了地址要重新接入：页面上改过名字的机器还是原来那台，装在上面的东西才对得上。
+func TestJoinAgain(t *testing.T) {
+	c := open(t)
+	env := c.firstEnv(t)
+	token, _, _ := c.JoinToken(env, "admin")
+	join := func(j proto.Join) *proto.Joined {
+		t.Helper()
+		j.Token = token
+		out, err := c.Join(j)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	machine := proto.Join{Hostname: "localhost", Address: "10.0.0.1", Facts: proto.Facts{IPs: []string{"10.0.0.1", "192.168.0.1"}}}
+	first := join(machine)
+	if first.Name != "localhost" || first.IP != "10.0.0.1" {
+		t.Fatal(first)
+	}
+	if _, err := c.UpdateHost(first.ID, "db1", "192.168.0.1"); err != nil {
+		t.Fatal(err)
+	}
+	machine.Before = first.ID + "." + first.Secret
+	again := join(machine)
+	if again.ID != first.ID || again.Name != "db1" || again.IP != "192.168.0.1" || again.Secret == first.Secret {
+		t.Fatal("改过名字的机器应该还是原来那台", again)
+	}
+	if _, err := c.HostBy(first.ID + "." + first.Secret); err == nil {
+		t.Fatal("旧口令应该作废")
+	}
+
+	machine.Before, machine.Name = again.ID+"."+again.Secret, "db2"
+	if named := join(machine); named.ID != first.ID || named.Name != "db2" {
+		t.Fatal("指定了名字就改名，不是新机器", named)
+	} else {
+		machine.Before, machine.Name = named.ID+"."+named.Secret, ""
+	}
+	if _, err := c.DeleteHost(first.ID); err != nil {
+		t.Fatal(err)
+	}
+	back := join(machine)
+	if h, err := c.HostBy(back.ID + "." + back.Secret); err != nil || h.ID != first.ID || h.Name != "db2" {
+		t.Fatal("删过的机器接回来应该恢复", h, err)
+	}
+
+	clone := proto.Join{Before: back.ID + "." + back.Secret, Hostname: "clone", Address: "10.0.0.2", Facts: proto.Facts{IPs: []string{"10.0.0.2"}}}
+	if out := join(clone); out.ID == first.ID || out.Name != "clone" {
+		t.Fatal("克隆出来的是另一台", out)
+	}
+	if _, err := c.HostBy(back.ID + "." + back.Secret); err != nil {
+		t.Fatal("原来那台不该受影响", err)
+	}
+	// 已经多出一台的，指定成原来的名字和地址就接回去。
+	lost := proto.Join{Name: "db2", IP: "192.168.0.1", Hostname: "localhost", Address: "10.0.0.1"}
+	if out := join(lost); out.ID != first.ID {
+		t.Fatal(out)
+	}
+}

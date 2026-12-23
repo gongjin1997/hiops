@@ -45,6 +45,22 @@ func newPlatformFlags(name, data string) platformFlags {
 	}
 }
 
+// use 换成系统服务文件里写的设置，没装过时不动。
+func (f platformFlags) use(unit string) platformFlags {
+	for line := range strings.SplitSeq(unit, "\n") {
+		if rest, ok := strings.CutPrefix(line, "ExecStart="); ok {
+			f.Parse(strings.Fields(rest)[2:])
+		}
+	}
+	return f
+}
+
+// installed 是装成系统服务时用的设置，没装过就是默认的。
+func installed(name string) platformFlags {
+	unit, _ := os.ReadFile(platformUnit)
+	return newPlatformFlags(name, filepath.Join(platformDir, "data")).use(string(unit))
+}
+
 func serve(args []string) error {
 	f := newPlatformFlags("serve", "")
 	if err := parse(f.FlagSet, args); err != nil {
@@ -90,15 +106,14 @@ func serve(args []string) error {
 
 // install 把自己装成系统服务。已经装过的沿用原来的设置，只换程序。
 func install(args []string) error {
-	f := newPlatformFlags("install", filepath.Join(platformDir, "data"))
-	old, _ := os.ReadFile(platformUnit)
-	for _, line := range strings.Split(string(old), "\n") {
-		if rest, ok := strings.CutPrefix(line, "ExecStart="); ok {
-			f.Parse(strings.Fields(rest)[2:])
-		}
-	}
+	f := installed("install")
+	_, oldPort, _ := net.SplitHostPort(*f.listen)
 	if err := parse(f.FlagSet, args); err != nil {
 		return err
+	}
+	host, port, err := net.SplitHostPort(*f.listen)
+	if err != nil {
+		return fmt.Errorf("--listen 写成 :8080 或 10.0.0.1:8080，现在是 %q", *f.listen)
 	}
 	if err := needSystemd(); err != nil {
 		return fmt.Errorf("%w。也可以直接运行：hiops serve --data 目录", err)
@@ -111,7 +126,8 @@ func install(args []string) error {
 			return fmt.Errorf("路径里不能有空格、引号和 %%：%s", *path)
 		}
 	}
-	if exec.Command("systemctl", "is-active", "--quiet", filepath.Base(platformUnit)).Run() != nil { // 平台没在运行，端口就该空着
+	// 平台没在运行，或者要换端口，端口就该空着。
+	if port != oldPort || exec.Command("systemctl", "is-active", "--quiet", filepath.Base(platformUnit)).Run() != nil {
 		l, err := net.Listen("tcp", *f.listen)
 		if errors.Is(err, syscall.EADDRINUSE) {
 			return fmt.Errorf("%s 已经被别的程序占用，换一个端口：hiops install --listen :9090", *f.listen)
@@ -151,7 +167,6 @@ func install(args []string) error {
 	if *f.cert != "" {
 		scheme = "https"
 	}
-	host, port, _ := net.SplitHostPort(*f.listen)
 	if host == "" {
 		host = "127.0.0.1"
 	}
@@ -187,15 +202,19 @@ func remove(args []string) error {
 	if err := parse(flag.NewFlagSet("remove", flag.ContinueOnError), args); err != nil {
 		return err
 	}
+	if _, err := os.Stat(platformUnit); err != nil {
+		return errors.New("这台机器上没有装成系统服务的平台")
+	}
+	data := *installed("remove").data
 	if err := removeUnit(platformUnit); err != nil {
 		return err
 	}
-	fmt.Printf("平台已停止，不再开机启动。数据还在 %s，确定不要了再手工删。\n", platformDir)
+	fmt.Printf("平台已停止，不再开机启动。程序还在 %s，数据还在 %s，确定不要了再手工删。\n", platformDir, data)
 	return nil
 }
 
 func resetPassword(args []string) error {
-	f := newPlatformFlags("reset-password", filepath.Join(platformDir, "data"))
+	f := installed("reset-password")
 	var user string
 	if err := parse(f.FlagSet, args, &user); err != nil {
 		return err

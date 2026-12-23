@@ -37,7 +37,6 @@ type Config struct {
 	Pin    string `json:"pin,omitempty"` // 平台证书公钥的 SHA-256，自签证书靠它认
 	ID     string `json:"id"`
 	Secret string `json:"secret"`
-	Name   string `json:"name"`
 }
 
 // Agent 是一个运行中的节点程序。
@@ -114,8 +113,8 @@ func Load(dir string) (*Agent, error) {
 	return a, nil
 }
 
-// Join 登记到平台，写好 agent.json。名字和 ip 为空时自动取。
-func Join(ctx context.Context, dir string, c Config, token, ip string) (*Agent, string, error) {
+// Join 登记到平台，写好 agent.json。name 和 ip 可以不给：以前接过的沿用平台上记的，没接过的自动取。
+func Join(ctx context.Context, dir string, c Config, token, name, ip string) (*Agent, string, error) {
 	c.Server = strings.TrimRight(c.Server, "/")
 	u, err := url.Parse(c.Server)
 	if err != nil || u.Host == "" {
@@ -124,17 +123,19 @@ func Join(ctx context.Context, dir string, c Config, token, ip string) (*Agent, 
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, "", err
 	}
-	if ip == "" {
-		if ip, err = localIP(u); err != nil {
-			return nil, "", fmt.Errorf("连不上平台 %s：%w", c.Server, err)
-		}
+	in := proto.Join{Token: token, Name: name, IP: ip, Facts: Facts(dir)}
+	if in.Address, err = localIP(u); err != nil {
+		return nil, "", fmt.Errorf("连不上平台 %s：%w", c.Server, err)
 	}
-	if c.Name == "" {
-		c.Name, _ = os.Hostname()
-	}
+	in.Hostname, _ = os.Hostname()
 	a := &Agent{Dir: dir, client: client(30*time.Second, c.Pin), Config: c}
+	if old, err := os.ReadFile(a.path("agent.json")); err == nil {
+		var before Config
+		json.Unmarshal(old, &before)
+		in.Before = before.ID + "." + before.Secret
+	}
 	var out proto.Joined
-	if err := a.call(ctx, "/agent/join", proto.Join{Token: token, Name: c.Name, IP: ip, Facts: Facts(dir)}, &out); err != nil {
+	if err := a.call(ctx, "/agent/join", in, &out); err != nil {
 		return nil, "", err
 	}
 	a.Config.ID, a.Config.Secret = out.ID, out.Secret
@@ -144,7 +145,7 @@ func Join(ctx context.Context, dir string, c Config, token, ip string) (*Agent, 
 		return nil, "", err
 	}
 	a, err = Load(dir)
-	return a, fmt.Sprintf("%s（%s），环境：%s", c.Name, ip, out.Env), err
+	return a, fmt.Sprintf("%s（%s），环境：%s", out.Name, out.IP, out.Env), err
 }
 
 // WaitOnline 等后台的节点程序和平台说上话。

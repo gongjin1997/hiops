@@ -59,7 +59,7 @@ func agentJoin(args []string) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	a, who, err := agent.Join(ctx, path, agent.Config{Server: *url, Pin: *pin, Name: *name}, *token, *ip)
+	a, who, err := agent.Join(ctx, path, agent.Config{Server: *url, Pin: *pin}, *token, *name, *ip)
 	if err != nil {
 		return fmt.Errorf("没接上：%w", err)
 	}

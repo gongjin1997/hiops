@@ -143,7 +143,7 @@ func (s *site) node(name string) *node {
 	var token struct{ Token string }
 	s.ok("POST", "/api/hosts/join", map[string]string{"env": s.env}, &token)
 	n := &node{s: s, dir: s.t.TempDir()}
-	a, _, err := agent.Join(context.Background(), n.dir, agent.Config{Server: s.url, Name: name}, token.Token, "")
+	a, _, err := agent.Join(context.Background(), n.dir, agent.Config{Server: s.url}, token.Token, name, "")
 	if err != nil {
 		s.t.Fatal(err)
 	}
@@ -580,7 +580,7 @@ func TestPin(t *testing.T) {
 	var token struct{ Token string }
 	s.ok("POST", "/api/hosts/join", map[string]string{"env": s.env}, &token)
 	join := func(pin string) error {
-		_, _, err := agent.Join(context.Background(), t.TempDir(), agent.Config{Server: secure.URL, Name: "n", Pin: pin}, token.Token, "")
+		_, _, err := agent.Join(context.Background(), t.TempDir(), agent.Config{Server: secure.URL, Pin: pin}, token.Token, "n", "")
 		return err
 	}
 	if err := join(hex.EncodeToString(sum[:])); err != nil {
@@ -614,6 +614,26 @@ func TestJoinOverSSH(t *testing.T) {
 	s.refused("POST", "/api/hosts/ssh", in, 400, "连不上 127.0.0.1:1")
 	in["server"] = "10.0.0.1"
 	s.refused("POST", "/api/hosts/ssh", in, 400, "http://IP:端口")
+}
+
+// 在同一台机器上再执行一次接入命令，页面上改过的名字留着，不会多出一台。
+func TestJoinTwice(t *testing.T) {
+	s := newSite(t)
+	n := s.node("node-1")
+	s.ok("PUT", "/api/hosts/"+n.id, map[string]string{"name": "db1", "ip": "127.0.0.1"}, nil)
+	n.stop()
+	var token struct{ Token string }
+	s.ok("POST", "/api/hosts/join", map[string]string{"env": s.env}, &token)
+	a, who, err := agent.Join(context.Background(), n.dir, agent.Config{Server: s.url}, token.Token, "", "")
+	if err != nil || a.Config.ID != n.id || !strings.HasPrefix(who, "db1（127.0.0.1）") {
+		t.Fatal(who, err)
+	}
+	n.start()
+	var hosts []struct{ Name string }
+	s.ok("GET", "/api/hosts?env="+s.env, nil, &hosts)
+	if len(hosts) != 1 || hosts[0].Name != "db1" {
+		t.Fatal(hosts)
+	}
 }
 
 // 临时目录用不了时换下一个，机器上 /tmp 不让执行程序也接得进来。

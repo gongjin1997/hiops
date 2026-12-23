@@ -19,19 +19,24 @@ type Facts struct {
 	Root      bool     `json:"root"`
 }
 
-// Join 是第一次登记。
+// Join 是登记。Name、IP 是人指定的，没指定就用机器自己的 Hostname、Address。
 type Join struct {
-	Token string `json:"token"`
-	Name  string `json:"name"`
-	IP    string `json:"ip"`
-	Facts Facts  `json:"facts"`
+	Token    string `json:"token"`
+	Before   string `json:"before,omitempty"` // 以前登记过的身份，靠它认出是原来那台
+	Name     string `json:"name,omitempty"`
+	IP       string `json:"ip,omitempty"`
+	Hostname string `json:"hostname"`
+	Address  string `json:"address"`
+	Facts    Facts  `json:"facts"`
 }
 
-// Joined 是登记的结果，Secret 以后每次请求都要带。
+// Joined 是登记的结果，Secret 以后每次请求都要带。Name、IP 是平台上记的。
 type Joined struct {
 	ID     string `json:"id"`
 	Secret string `json:"secret"`
 	Env    string `json:"env"`
+	Name   string `json:"name"`
+	IP     string `json:"ip"`
 }
 
 // Poll 问有没有活。Known 是手上正在做的，平台据此补发丢掉的、通知要停的。
