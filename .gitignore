@@ -1,8 +1,3 @@
-.local/
-bin/
+/dist/
 ui/node_modules/
-logs/
-.env
-local.env
 *.log
-

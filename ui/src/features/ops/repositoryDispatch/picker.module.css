@@ -1,3 +1,0 @@
-.list { max-height: 52vh; overflow-y: auto; }
-.summary { min-width: 0; overflow-wrap: anywhere; flex: 1; }
-.digest { font-family: var(--hi-font-family-code); font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm); overflow-wrap: anywhere; }

@@ -1,6 +1,0 @@
-.binding { display: flex; flex: 1 1 12rem; min-width: 0; align-items: center; gap: var(--hi-space-8); }
-.name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; font-weight: 600; }
-.list { display: flex; flex-direction: column; min-height: 0; height: clamp(13rem, 42vh, 28rem); }
-/* 已选模板：表格下面的一行，名称、版本下拉和核对结果；不铺底色、不画框（D39），和创建堆栈的模板选择一致 */
-.selection { display: flex; gap: var(--hi-space-12); align-items: center; flex-wrap: wrap; min-height: var(--hi-size-control); }
-.selection .name { flex: 1 1 10rem; }
