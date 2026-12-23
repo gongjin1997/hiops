@@ -1,6 +1,7 @@
 // 时间按系统设置的时区显示，大小按 1024 进位。
 import { useMemo } from "react";
 import { useMe } from "./data";
+import type { Facts } from "./types";
 
 export function formatTime(at: number, zone: string, seconds = false): string {
   const parts = new Intl.DateTimeFormat("en-CA", {
@@ -21,6 +22,9 @@ export function size(bytes: number): string {
   while (n >= 1024 && i < units.length - 1) { n /= 1024; i++; }
   return `${i && n < 10 ? n.toFixed(1) : Math.round(n)} ${units[i]}`;
 }
+
+/** 哪个分区剩得最多，数据多半就放在那里。没报上来时返回 undefined。 */
+export const freeDisk = (f: Facts): number | undefined => (f.disks?.length ? Math.max(...f.disks.map((d) => d.free)) : undefined);
 
 export function duration(ms: number): string {
   if (ms < 1000) return "不到 1 秒";

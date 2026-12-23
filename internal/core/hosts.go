@@ -45,9 +45,9 @@ func (c *Core) Hosts(env string) ([]Host, error) {
 	return list(c.db, scanHost, "SELECT "+hostColumns+" FROM hosts WHERE env = ? AND deleted_at IS NULL ORDER BY name, ip", env)
 }
 
-// AllHosts 是一个环境里的全部主机，删掉的也在内，看以前的安装时要用。
-func (c *Core) AllHosts(env string) (map[string]Host, error) {
-	all, err := list(c.db, scanHost, "SELECT "+hostColumns+" FROM hosts WHERE env = ?", env)
+// AllHosts 是全部主机。删掉的、换到别的环境的也在内，看以前的安装时要用。
+func (c *Core) AllHosts() (map[string]Host, error) {
+	all, err := list(c.db, scanHost, "SELECT "+hostColumns+" FROM hosts")
 	out := map[string]Host{}
 	for _, h := range all {
 		out[h.ID] = h
@@ -97,26 +97,72 @@ func (c *Core) Join(j proto.Join) (*proto.Joined, error) {
 		return nil, err
 	}
 	// 只看身份不够：从接过的虚拟机克隆出来的机器，身份和原来那台一样，地址不一样。
-	if h == nil || h.Env != env || !slices.Contains(append(j.Facts.IPs, j.Address), h.IP) {
-		h = &Host{ID: NewID(), Name: j.Hostname, IP: j.Address}
+	if h != nil && !slices.Contains(append(j.Facts.IPs, j.Address), h.IP) {
+		h = nil
 	}
-	name, ip, err := hostNamed(cmp.Or(j.Name, h.Name), cmp.Or(j.IP, h.IP))
+	name, ip := cmp.Or(j.Name, j.Hostname), cmp.Or(j.IP, j.Address)
+	if h != nil {
+		name, ip = cmp.Or(j.Name, h.Name), cmp.Or(j.IP, h.IP)
+	}
+	if name, ip, err = hostNamed(name, ip); err != nil {
+		return nil, err
+	}
+	// 同名同地址的就是原来那台，例如重装过系统，或者人用 --name、--ip 指定接回哪一条。
+	same, err := list(c.db, scanHost, "SELECT "+hostColumns+" FROM hosts WHERE env = ? AND name = ? AND ip = ? ORDER BY deleted_at DESC NULLS FIRST LIMIT 1", env, name, ip)
 	if err != nil {
 		return nil, err
 	}
-	// 没有以前的身份时，同名同地址的就是原来那台，例如重装过系统。
-	out := &proto.Joined{Secret: NewSecret(), Name: name, IP: ip}
-	if err := c.db.QueryRow(`INSERT INTO hosts(id, env, name, ip, secret, facts, last_seen, created_at) VALUES(?,?,?,?,?,?,0,?)
-		ON CONFLICT(env, name, ip) DO UPDATE SET secret = excluded.secret, facts = excluded.facts, deleted_at = NULL
-		ON CONFLICT(id) DO UPDATE SET name = excluded.name, ip = excluded.ip, secret = excluded.secret, facts = excluded.facts, deleted_at = NULL
-		RETURNING id`, h.ID, env, name, ip, hash(out.Secret), toJSON(j.Facts), now()).Scan(&out.ID); err != nil {
+	if len(same) > 0 && (h == nil || !same[0].Deleted) {
+		h = &same[0]
+	}
+	if h == nil {
+		h = &Host{ID: NewID(), Env: env}
+	}
+	e, err := c.move(h, env)
+	if err != nil {
 		return nil, err
 	}
-	if e, err := c.env(env); err == nil {
-		out.Env = e.Name
+	out := &proto.Joined{ID: h.ID, Secret: NewSecret(), Env: e.Name, Name: name, IP: ip}
+	if _, err := c.db.Exec("INSERT OR IGNORE INTO hosts(id, env, name, ip, secret, facts, last_seen, created_at) VALUES(?,?,?,?,'','{}',0,?)", h.ID, env, name, ip, now()); err != nil {
+		return nil, err
+	}
+	if err := c.saveHost("env = ?, name = ?, ip = ?, secret = ?, facts = ?, deleted_at = NULL", env, name, ip, hash(out.Secret), toJSON(j.Facts), h.ID); err != nil {
+		return nil, err
 	}
 	c.Record(user, "接入主机", name, ip)
 	return out, nil
+}
+
+// move 核对一台机器能不能放到另一个环境：上面装着东西的不能，那些安装还在原来的环境里。
+func (c *Core) move(h *Host, env string) (*Env, error) {
+	to, err := c.env(env)
+	if err != nil || h.Env == env || h.Deleted {
+		return to, err
+	}
+	used, err := c.InstallsOn(h.ID)
+	if err != nil {
+		return nil, err
+	}
+	if len(used) > 0 {
+		from, err := c.env(h.Env)
+		if err != nil {
+			return nil, err
+		}
+		return nil, BadField("env", "%s 在环境“%s”里装着 %s，先卸载才能换到别的环境", h.Name, from.Name, names(used))
+	}
+	return to, nil
+}
+
+// saveHost 改一台机器的记录，同一个环境里不能有两台同名同地址的。
+func (c *Core) saveHost(set string, args ...any) error {
+	res, err := c.db.Exec("UPDATE OR IGNORE hosts SET "+set+" WHERE id = ?", args...)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return BadField("name", "已经有同名同地址的主机")
+	}
+	return nil
 }
 
 func hostNamed(name, ip string) (string, string, error) {
@@ -144,13 +190,18 @@ func (c *Core) owner(credential string) (*Host, error) {
 	return getHost(c.db, id)
 }
 
-// HostBy 核对节点程序的身份。
+// HostBy 核对节点程序的身份。删掉的机器会得到 proto.Deleted，节点程序看到就卸掉自己；当时离线的，等连上来再卸。
 func (c *Core) HostBy(credential string) (*Host, error) {
 	h, err := c.owner(credential)
-	if err == nil && (h == nil || h.Deleted) {
-		return nil, &Error{Status: 401, Text: "平台不认识这台机器，可能已在平台上删除，请重新接入"}
+	switch {
+	case err != nil:
+		return nil, err
+	case h == nil:
+		return nil, &Error{Status: 401, Text: "平台不认识这台机器，请重新接入"}
+	case h.Deleted:
+		return nil, &Error{Status: 410, Text: "这台机器已经在平台上删掉", Code: proto.Deleted}
 	}
-	return h, err
+	return h, nil
 }
 
 // Seen 记下机器还在线，和它的最新情况。
@@ -162,24 +213,26 @@ func (c *Core) Seen(h *Host, facts proto.Facts) error {
 	return err
 }
 
-// UpdateHost 改名字和脚本里用的地址，多网卡的机器可能要换一个地址。
-func (c *Core) UpdateHost(id, name, ip string) (*Host, error) {
-	h, err := getHost(c.db, id)
-	if err != nil {
-		return nil, err
+// UpdateHost 改名字、脚本里用的地址（多网卡的机器可能要换一个）和所在的环境。换了环境时返回新环境的名字。
+func (c *Core) UpdateHost(id, env, name, ip string) (h *Host, moved string, err error) {
+	if h, err = getHost(c.db, id); err != nil {
+		return nil, "", err
 	}
 	if name, ip, err = hostNamed(name, ip); err != nil {
-		return nil, err
+		return nil, "", err
 	}
-	res, err := c.db.Exec("UPDATE OR IGNORE hosts SET name = ?, ip = ? WHERE id = ?", name, ip, id)
+	to, err := c.move(h, env)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return nil, BadField("name", "已经有同名同地址的主机，删掉的也算")
+	if err := c.saveHost("env = ?, name = ?, ip = ?", env, name, ip, id); err != nil {
+		return nil, "", err
 	}
-	h.Name, h.IP = name, ip
-	return h, nil
+	if h.Env != env {
+		moved = to.Name
+	}
+	h.Env, h.Name, h.IP = env, name, ip
+	return h, moved, nil
 }
 
 // DeleteHost 不再管这台机器，只打标记，记录都留着。
@@ -193,16 +246,31 @@ func (c *Core) DeleteHost(id string) (*Host, error) {
 		return nil, err
 	}
 	if len(used) > 0 {
-		return nil, Bad("%s 上还装着 %s，先卸载再删", h.Name, strings.Join(used, "、"))
+		return nil, Bad("%s 上还装着 %s，先卸载再删", h.Name, names(used))
 	}
 	_, err = c.db.Exec("UPDATE hosts SET deleted_at = ? WHERE id = ?", now(), id)
 	c.changed()
 	return h, err
 }
 
+// OnHost 是装在一台机器上的一套东西。
+type OnHost struct {
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	Package string `json:"package"`
+}
+
+func names(all []OnHost) string {
+	var out []string
+	for _, i := range all {
+		out = append(out, i.Name)
+	}
+	return strings.Join(out, "、")
+}
+
 // InstallsOn 列出这台机器上装着的，和最近一次改动用到它的（装到一半也算）。
-func (c *Core) InstallsOn(host string) ([]string, error) {
-	return list(c.db, func(scan func(...any) error, s *string) error { return scan(s) }, `
-		SELECT i.name FROM installs i JOIN runs r ON r.id = `+lastChange+`
+func (c *Core) InstallsOn(host string) ([]OnHost, error) {
+	return list(c.db, func(scan func(...any) error, i *OnHost) error { return scan(&i.ID, &i.Name, &i.Package) }, `
+		SELECT i.id, i.name, i.package FROM installs i JOIN runs r ON r.id = `+lastChange+`
 		WHERE i.removed_at IS NULL AND (instr(i.hosts, '"' || ?1 || '"') OR instr(r.hosts, '"' || ?1 || '"')) ORDER BY i.name`, host)
 }

@@ -670,7 +670,7 @@ func TestJoinOverSSH(t *testing.T) {
 	s := newSite(t)
 	s.stop()
 	s.start(Options{Version: "test", Self: bin})
-	addr := sshServer(t, "root", "right")
+	addr := sshServer(t, "right", "")
 	in := map[string]string{"env": s.env, "server": "http://10.0.0.1:8080/", "address": addr, "user": "root", "password": "right"}
 	var out struct{ Output string }
 	s.ok("POST", "/api/hosts/ssh", in, &out)
@@ -683,11 +683,70 @@ func TestJoinOverSSH(t *testing.T) {
 	s.refused("POST", "/api/hosts/ssh", in, 400, "http://IP:端口")
 }
 
+// 不是 root 时用 sudo：要密码的先给密码；不要密码的一行都不能多给，不然密码会被当成口令。
+func TestJoinWithSudo(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "hiops")
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\nread -r token\n[ ${#token} -gt 20 ] || { echo \"口令不对\" >&2; exit 3; }\necho 接上了\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	s := newSite(t)
+	s.stop()
+	s.start(Options{Version: "test", Self: bin})
+	in := map[string]string{"env": s.env, "server": "http://10.0.0.1:8080", "user": "ops", "password": "right"}
+	var out struct{ Output string }
+	for name, script := range map[string]string{
+		"要密码":  "#!/bin/sh\n[ \"$1\" != -n ] || exit 1\nread -r p\n[ \"$p\" = right ] || { echo 密码不对 >&2; exit 1; }\nshift 3\nexec \"$@\"\n",
+		"不要密码": "#!/bin/sh\n[ \"$1\" != -n ] || exit 0\nshift 3\nexec \"$@\"\n",
+	} {
+		path := t.TempDir()
+		if err := os.WriteFile(filepath.Join(path, "sudo"), []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		in["address"] = sshServer(t, "right", path+":"+os.Getenv("PATH"))
+		if s.ok("POST", "/api/hosts/ssh", in, &out); out.Output != "接上了\n" {
+			t.Fatal(name, out.Output)
+		}
+	}
+}
+
+// 在平台上删掉的机器，节点程序会知道；当时离线的，等它连上来就知道。
+func TestDeleteHost(t *testing.T) {
+	s := newSite(t)
+	n, off := s.node("node-1"), s.node("node-2")
+	off.stop()
+	ended := func(n *node) chan error {
+		a, err := agent.Load(n.dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := make(chan error, 1)
+		go func() { out <- a.Run(context.Background()) }()
+		return out
+	}
+	n.stop()
+	left := ended(n)
+	eventually(t, "node-1 又在线", func() bool { h, err := s.core.Hosts(s.env); return err == nil && h[0].Online })
+	s.ok("DELETE", "/api/hosts/"+n.id, nil, nil)
+	s.ok("DELETE", "/api/hosts/"+off.id, nil, nil)
+	for _, c := range []chan error{left, ended(off)} {
+		select {
+		case err := <-c:
+			if !errors.Is(err, agent.ErrDeleted) {
+				t.Fatal(err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("删掉以后节点程序还在跑")
+		}
+	}
+}
+
 // 在同一台机器上再执行一次接入命令，页面上改过的名字留着，不会多出一台。
 func TestJoinTwice(t *testing.T) {
 	s := newSite(t)
 	n := s.node("node-1")
-	s.ok("PUT", "/api/hosts/"+n.id, map[string]string{"name": "db1", "ip": "127.0.0.1"}, nil)
+	s.ok("PUT", "/api/hosts/"+n.id, map[string]string{"env": s.env, "name": "db1", "ip": "127.0.0.1"}, nil)
 	n.stop()
 	var token struct{ Token string }
 	s.ok("POST", "/api/hosts/join", map[string]string{"env": s.env}, &token)
@@ -713,8 +772,8 @@ func TestPickTemp(t *testing.T) {
 	}
 }
 
-// sshServer 是只会执行命令的最小 SSH 服务。
-func sshServer(t *testing.T, user, password string) string {
+// sshServer 是只会执行命令的最小 SSH 服务，什么用户都行，只看密码。path 是执行命令时的 PATH，空着用现在的。
+func sshServer(t *testing.T, password, path string) string {
 	t.Helper()
 	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	signer, err := ssh.NewSignerFromKey(key)
@@ -722,7 +781,7 @@ func sshServer(t *testing.T, user, password string) string {
 		t.Fatal(err)
 	}
 	config := &ssh.ServerConfig{PasswordCallback: func(c ssh.ConnMetadata, p []byte) (*ssh.Permissions, error) {
-		if c.User() == user && string(p) == password {
+		if string(p) == password {
 			return nil, nil
 		}
 		return nil, errors.New("不对")
@@ -739,13 +798,13 @@ func sshServer(t *testing.T, user, password string) string {
 			if err != nil {
 				return
 			}
-			go serveSSH(conn, config)
+			go serveSSH(conn, config, path)
 		}
 	}()
 	return l.Addr().String()
 }
 
-func serveSSH(conn net.Conn, config *ssh.ServerConfig) {
+func serveSSH(conn net.Conn, config *ssh.ServerConfig, path string) {
 	_, chans, reqs, err := ssh.NewServerConn(conn, config)
 	if err != nil {
 		return
@@ -765,7 +824,7 @@ func serveSSH(conn net.Conn, config *ssh.ServerConfig) {
 				}
 				var command struct{ Text string }
 				ssh.Unmarshal(r.Payload, &command)
-				code := runShell(command.Text, ch)
+				code := runShell(command.Text, path, ch)
 				ch.SendRequest("exit-status", false, ssh.Marshal(struct{ Code uint32 }{uint32(code)}))
 				return
 			}

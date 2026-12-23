@@ -4,7 +4,7 @@ import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { Alert, Button, Collapse, Form, Input, InputNumber, Select, Switch } from "antd";
 import { api, errorText } from "@/lib/api";
 import { useEnv, useHosts, useInstall, useInstalls, usePackages, useRefresh } from "@/lib/data";
-import { size } from "@/lib/format";
+import { freeDisk, size } from "@/lib/format";
 import type { Host, HostRole, InstallDetail, InstallRow, Package, Param, Spec } from "@/lib/types";
 import { Facts, Loaded, Panel, SearchBox, State } from "@/app/ui";
 import { markField } from "@/app/form";
@@ -87,7 +87,8 @@ function shortage(spec: Spec, h: Host): string {
   const out: string[] = [], { cpu, memory, disk } = spec.requires, f = h.facts;
   if (cpu && f.cpu < cpu) out.push(`CPU ${f.cpu} 核，要 ${cpu} 核`);
   if (memory && f.memory < memory * 0.9) out.push(`内存 ${size(f.memory)}，要 ${size(memory)}`); // 系统报的总要比标称的少一些
-  if (disk && f.diskFree < disk) out.push(`磁盘剩 ${size(f.diskFree)}，要 ${size(disk)}`);
+  const free = freeDisk(f);
+  if (disk && free !== undefined && free < disk) out.push(`磁盘最多的分区剩 ${size(free)}，要 ${size(disk)}`);
   return out.length ? `${h.name}：${out.join("；")}` : "";
 }
 
@@ -224,7 +225,7 @@ function HostField({ role, spec, hosts, locked }: { role: HostRole; spec: Spec; 
             label: (
               <span className={s.option}>
                 <span>{h.name}</span><span className="hi-hint">{h.ip}</span>
-                <span className="hi-hint">{wrong ? `${h.facts.arch}，装不了` : `${h.online ? "" : "离线 · "}${h.facts.cpu} 核 · ${size(h.facts.memory)}`}{h.installs.length > 0 && ` · 已装 ${h.installs.length} 个`}</span>
+                <span className="hi-hint">{wrong ? `${h.facts.arch}，装不了` : `${h.online ? "" : "离线 · "}${h.facts.cpu} 核 · ${size(h.facts.memory)}`}{h.installs.length > 0 && ` · 装着${h.installs.map((i) => i.name).join("、")}`}</span>
               </span>
             ),
           };

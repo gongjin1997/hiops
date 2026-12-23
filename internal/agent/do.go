@@ -112,8 +112,8 @@ func (a *Agent) prepare(ctx context.Context, t *proto.Task, l *taskLog) error {
 			need += f.Size
 		}
 	}
-	if free := diskFree(a.Dir); free < need+t.Disk {
-		return fmt.Errorf("磁盘不够：%s 所在的分区还剩 %s，至少要 %s", a.Dir, human(free), human(need+t.Disk))
+	if _, free := space(a.Dir); need > 0 && free < need {
+		return fmt.Errorf("磁盘不够：%s 所在的分区还剩 %s，安装包的文件要 %s", a.Dir, human(free), human(need))
 	}
 	for i, f := range t.Files {
 		if a.has(f) {
@@ -211,7 +211,7 @@ func (a *Agent) fetchRest(ctx context.Context, f proto.File, part string, progre
 	}
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusPartialContent {
-		return 0, &refused{res.StatusCode, "平台返回 " + res.Status}
+		return 0, &refused{"平台返回 " + res.Status}
 	}
 	buf := make([]byte, 256<<10)
 	var got int64
@@ -305,7 +305,7 @@ func (a *Agent) script(ctx context.Context, t *proto.Task, l *taskLog) (map[stri
 	if _, err := os.Stat(filepath.Join(dir, ".ready")); err != nil {
 		l.line("工作目录不在，重新下发文件")
 		p := *t
-		p.Ports, p.Disk = nil, 0
+		p.Ports = nil
 		if err := a.prepare(ctx, &p, l); err != nil {
 			return nil, err
 		}

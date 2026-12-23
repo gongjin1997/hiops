@@ -88,7 +88,10 @@ func (j *sshJoin) do(ctx context.Context) (string, error) {
 	input := j.token + "\n"
 	if j.user != "root" {
 		join = "sudo -S -p '' sh -c " + quote(join)
-		input = j.password + "\n" + input
+		// sudo 不要密码的机器不会去读密码，多给一行会被当成口令。
+		if _, err := run(client, "sudo -n true", nil); err != nil {
+			input = j.password + "\n" + input
+		}
 	}
 	return run(client, join, strings.NewReader(input))
 }

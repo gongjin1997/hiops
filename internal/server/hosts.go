@@ -14,7 +14,7 @@ import (
 
 type hostView struct {
 	core.Host
-	Installs []string `json:"installs"` // 装着的东西的名称
+	Installs []core.OnHost `json:"installs"`
 }
 
 func (s *Server) hosts(c *call) (any, error) {
@@ -42,15 +42,19 @@ func (s *Server) joinToken(c *call) (any, error) {
 }
 
 func (s *Server) updateHost(c *call) (any, error) {
-	var in struct{ Name, IP string }
+	var in struct{ Env, Name, IP string }
 	if err := c.read(&in); err != nil {
 		return nil, err
 	}
-	h, err := s.core.UpdateHost(c.PathValue("id"), in.Name, in.IP)
+	h, moved, err := s.core.UpdateHost(c.PathValue("id"), in.Env, in.Name, in.IP)
 	if err != nil {
 		return nil, err
 	}
-	s.core.Record(c.user.Username, "修改主机", h.Name, h.IP)
+	detail := h.IP
+	if moved != "" {
+		detail += "，换到环境“" + moved + "”"
+	}
+	s.core.Record(c.user.Username, "修改主机", h.Name, detail)
 	return h, nil
 }
 

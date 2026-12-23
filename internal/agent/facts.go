@@ -15,16 +15,17 @@ import (
 )
 
 // Facts 收集机器的基本情况，收不到的留空。
-func Facts(dir string) proto.Facts {
+func Facts() proto.Facts {
 	f := proto.Facts{OS: osName(), Arch: runtime.GOARCH, CPU: runtime.NumCPU(), Memory: memory(), Root: os.Geteuid() == 0}
 	if data, err := os.ReadFile("/proc/sys/kernel/osrelease"); err == nil {
 		f.Kernel = strings.TrimSpace(string(data))
 	}
-	var st syscall.Statfs_t
-	if syscall.Statfs(dir, &st) == nil {
-		f.DiskTotal = int64(st.Blocks) * int64(st.Bsize)
+	mounts, _ := os.ReadFile("/proc/self/mounts")
+	for _, path := range partitions(string(mounts)) {
 		// 按 GB 取整：磁盘每时每刻都在变，不值得为几 KB 更新一次记录。
-		f.DiskFree = int64(st.Bavail) * int64(st.Bsize) >> 30 << 30
+		if total, free := space(path); total>>30 > 0 {
+			f.Disks = append(f.Disks, proto.Disk{Path: path, Total: total, Free: free >> 30 << 30})
+		}
 	}
 	addrs, _ := net.InterfaceAddrs()
 	for _, a := range addrs {
@@ -35,12 +36,40 @@ func Facts(dir string) proto.Facts {
 	return f
 }
 
-func diskFree(dir string) int64 {
+// partitions 从挂载表里挑出放得了东西的本机分区。网络盘不看：对面没开机时，查一下就会卡住。
+func partitions(mounts string) []string {
+	var out []string
+	seen := map[string]bool{}
+	for line := range strings.Lines(mounts) {
+		f := strings.Fields(line)
+		if len(f) < 3 {
+			continue
+		}
+		device, path := f[0], strings.NewReplacer(`\040`, " ", `\011`, "\t", `\134`, `\`).Replace(f[1])
+		switch f[2] {
+		case "ext2", "ext3", "ext4", "xfs", "btrfs", "zfs", "f2fs", "jfs", "reiserfs":
+		default:
+			if path != "/" { // 容器里的根目录是叠出来的
+				continue
+			}
+		}
+		// 同一块盘挂在几个地方只算第一个；/boot 不放东西；容器里会把单个文件也挂进来。
+		if st, err := os.Stat(path); seen[device] || strings.HasPrefix(path+"/", "/boot/") || err == nil && !st.IsDir() {
+			continue
+		}
+		seen[device] = true
+		out = append(out, path)
+	}
+	return out
+}
+
+// space 是一个目录所在分区的总量和还能用的。
+func space(dir string) (total, free int64) {
 	var st syscall.Statfs_t
 	if syscall.Statfs(dir, &st) != nil {
-		return 1 << 62
+		return 0, 1 << 62 // 查不到就当够用，真不够时写文件会报错
 	}
-	return int64(st.Bavail) * int64(st.Bsize)
+	return int64(st.Blocks) * int64(st.Bsize), int64(st.Bavail) * int64(st.Bsize)
 }
 
 func osName() string {

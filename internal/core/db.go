@@ -37,11 +37,12 @@ type Core struct {
 	wake   chan struct{}
 }
 
-// Error 是要给用户看的错误。Field 指到表单里的哪一项。
+// Error 是要给用户看的错误。Field 指到表单里的哪一项，Code 给程序认。
 type Error struct {
 	Status int
 	Text   string
 	Field  string
+	Code   string
 }
 
 func (e *Error) Error() string { return e.Text }
@@ -98,6 +99,9 @@ CREATE INDEX tasks_run ON tasks(run_id, step);
 CREATE INDEX tasks_host ON tasks(host_id, status);
 CREATE TABLE events (
   id INTEGER PRIMARY KEY, at INTEGER NOT NULL, user TEXT NOT NULL, action TEXT NOT NULL, target TEXT NOT NULL, detail TEXT NOT NULL) STRICT;
+`, `
+DROP INDEX hosts_identity;
+CREATE UNIQUE INDEX hosts_identity ON hosts(env, name, ip) WHERE deleted_at IS NULL;
 `}
 
 // Open 打开数据目录，第一次用时建好里面的东西。

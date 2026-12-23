@@ -149,8 +149,8 @@ try {
     await click("接入机器");
     const command = await page.getByRole("dialog").locator("code").innerText();
     secrets.push(/join\/(\S+)/.exec(command)[1]);
-    check(command.endsWith("| sudo sh"), `接入命令变了：${command}`);
-    agents.forEach((dir, i) => run("sh", "-c", command.replace("| sudo sh", `| ${systemd ? "sudo sh" : "sh"} -s -- --name node-${i + 1} --dir ${dir}`)));
+    check(command.endsWith(" | sh"), `接入命令变了：${command}`);
+    agents.forEach((dir, i) => run("sh", "-c", `${command} -s -- --name node-${i + 1} --dir ${dir}`));
     await text("接进来了 2 台");
     await look("接入机器");
     await click("去安装软件");
@@ -294,7 +294,7 @@ uninstall:
   });
 
   await step("卸掉节点程序和平台", async () => {
-    for (const dir of agents) asRoot(join(dir, "hiops"), "agent", "remove", "--dir", dir);
+    asRoot(join(agents[0], "hiops"), "agent", "remove", "--dir", agents[0]); // 一台自己卸，另一台删掉以后跟着卸
     await menu("主机资产");
     for (const name of ["node-1", "node-2"]) {
       await page.getByRole("row", { name: new RegExp(name) }).getByRole("button", { name: "删除" }).click();
@@ -302,6 +302,7 @@ uninstall:
       await page.getByRole("row", { name: new RegExp(name) }).waitFor({ state: "detached" });
     }
     await text("还没有接入机器");
+    await until("删掉的机器把节点程序也卸了", () => !agents.some(existsSync));
     if (systemd) {
       run("sudo", "/opt/hiops/hiops", "remove");
       check(!readdirSync("/etc/systemd/system").some((x) => x.startsWith("hiops")), "系统服务没卸干净");

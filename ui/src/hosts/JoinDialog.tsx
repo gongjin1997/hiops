@@ -61,12 +61,13 @@ function JoinCommand({ env, server }: { env: string; server: string }) {
   const token = useQuery({ queryKey: ["join", env], queryFn: () => api.post<{ token: string; expiresAt: number }>("/hosts/join", { env }), staleTime: Infinity, gcTime: 0 });
   if (token.error) return <Alert type="error" showIcon title={errorText(token.error)} />;
   if (!token.data) return null;
-  const secure = server.startsWith("https:");
+  const secure = server.startsWith("https:"), url = `${server}/join/${token.data.token}`;
   return (
     <div style={{ paddingTop: 16 }}>
       <p className={s.lead}>登录要接入的机器，执行下面这条命令。几台机器可以用同一条，{time(token.data.expiresAt)} 前有效。</p>
-      <Command>{`curl -fsSL${secure ? "k" : ""} ${server}/join/${token.data.token} | sudo sh`}</Command>
-      <p className="hi-hint" style={{ marginTop: 8 }}>只装一个节点程序到 /opt/hiops-agent，它主动连平台，机器不用开放端口。机器有多个 IP 时，在命令最后加上 -s -- --ip 地址，指定用哪个。</p>
+      <Command>{`curl --noproxy '*' -fsSL${secure ? "k" : ""} ${url} | sh`}</Command>
+      <p className="hi-hint" style={{ marginTop: 8 }}>只装一个节点程序到 /opt/hiops-agent，它主动连平台，机器不用开放端口。不是 root 时会用 sudo。机器有多个 IP 时，在命令最后加上 -s -- --ip 地址，指定用哪个。</p>
+      <p className="hi-hint">机器上没有 curl 的话，竖线前面换成 wget --no-proxy {secure && "--no-check-certificate "}-qO- 和同一个网址。</p>
     </div>
   );
 }

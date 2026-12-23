@@ -124,10 +124,16 @@ func TestHosts(t *testing.T) {
 			t.Fatalf("%q 不该通过", bad)
 		}
 	}
-	_, err = c.UpdateHost(j.ID, "node-1", "10.0.0.1")
+	_, _, err = c.UpdateHost(j.ID, h.Env, "node-1", "10.0.0.1")
 	refused(t, err, "同名同地址")
-	if h, err := c.UpdateHost(j.ID, "node-3", "10.0.0.3"); err != nil || h.IP != "10.0.0.3" {
-		t.Fatal(h, err)
+	if h, moved, err := c.UpdateHost(j.ID, h.Env, "node-3", "10.0.0.3"); err != nil || h.IP != "10.0.0.3" || moved != "" {
+		t.Fatal(h, moved, err)
+	}
+	if _, err := c.DeleteHost(h.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := c.UpdateHost(j.ID, h.Env, "node-1", "10.0.0.1"); err != nil {
+		t.Fatal("名字和地址只和还在的比，删掉的不占着", err)
 	}
 	_, err = c.Join(proto.Join{Token: "过期的", Name: "x", IP: "10.0.0.9"})
 	refused(t, err, "已过期")
@@ -154,7 +160,7 @@ func TestJoinAgain(t *testing.T) {
 	if first.Name != "localhost" || first.IP != "10.0.0.1" {
 		t.Fatal(first)
 	}
-	if _, err := c.UpdateHost(first.ID, "db1", "192.168.0.1"); err != nil {
+	if _, _, err := c.UpdateHost(first.ID, env, "db1", "192.168.0.1"); err != nil {
 		t.Fatal(err)
 	}
 	machine.Before = first.ID + "." + first.Secret
@@ -191,5 +197,47 @@ func TestJoinAgain(t *testing.T) {
 	lost := proto.Join{Name: "db2", IP: "192.168.0.1", Hostname: "localhost", Address: "10.0.0.1"}
 	if out := join(lost); out.ID != first.ID {
 		t.Fatal(out)
+	}
+}
+
+// 接错了环境能换过去；上面装着东西的不能换，那些安装还在原来的环境里。
+func TestMoveHost(t *testing.T) {
+	c := open(t)
+	h := host(t, c, "node-1", "10.0.0.1")
+	other, err := c.SaveEnv("", "生产")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, moved, err := c.UpdateHost(h.ID, other.ID, "node-1", "10.0.0.1"); err != nil || got.Env != other.ID || moved != "生产" {
+		t.Fatal(got, moved, err)
+	}
+	if all, _ := c.Hosts(h.Env); len(all) != 0 {
+		t.Fatal(all)
+	}
+	// 在机器上用另一个环境的接入命令再接一次，也是换过去，不会两边各有一条
+	token, _, _ := c.JoinToken(h.Env, "admin")
+	secret := func() string {
+		s := NewSecret()
+		c.db.Exec("UPDATE hosts SET secret = ? WHERE id = ?", hash(s), h.ID)
+		return h.ID + "." + s
+	}
+	again := proto.Join{Token: token, Before: secret(), Hostname: "node-1", Address: "10.0.0.1"}
+	if j, err := c.Join(again); err != nil || j.ID != h.ID {
+		t.Fatal(j, err)
+	}
+	if all, _ := c.Hosts(other.ID); len(all) != 0 {
+		t.Fatal(all)
+	}
+
+	addPackage(t, c, "name: es\nversion: 1.0\ninstall:\n  - {name: 装, run: x}\n")
+	i := install(t, c, Request{Env: h.Env, Name: "搜索", Package: "es", Version: "1.0", Hosts: map[string][]string{"node": {h.ID}}})
+	_, _, err = c.UpdateHost(h.ID, other.ID, "node-1", "10.0.0.1")
+	refused(t, err, "装着 搜索，先卸载才能换")
+	again.Before = secret()
+	again.Token, _, _ = c.JoinToken(other.ID, "admin")
+	_, err = c.Join(again)
+	refused(t, err, "装着 搜索")
+	if on, err := c.InstallsOn(h.ID); err != nil || len(on) != 1 || on[0] != (OnHost{i.ID, "搜索", "es"}) {
+		t.Fatal(on, err)
 	}
 }

@@ -6,10 +6,11 @@ export interface Env { id: string; name: string }
 export interface Me { user: User; settings: Settings; envs: Env[]; version: string; addresses: string[]; importDir: string }
 
 export interface Facts {
-  os: string; kernel: string; arch: string; cpu: number; memory: number; diskTotal: number; diskFree: number; ips: string[] | null; root: boolean;
+  os: string; kernel: string; arch: string; cpu: number; memory: number; disks: { path: string; total: number; free: number }[] | null; ips: string[] | null; root: boolean;
 }
 export interface Host {
-  id: string; env: string; name: string; ip: string; facts: Facts; lastSeen: number; createdAt: number; online: boolean; installs: string[];
+  id: string; env: string; name: string; ip: string; facts: Facts; lastSeen: number; createdAt: number; online: boolean;
+  installs: { id: string; name: string; package: string }[];
 }
 
 export type ParamType = "text" | "textarea" | "number" | "port" | "password" | "bool" | "select";

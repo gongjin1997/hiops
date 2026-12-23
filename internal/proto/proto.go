@@ -6,17 +6,26 @@ package proto
 // Header 是节点程序每次请求带的身份：编号.口令。
 const Header = "X-Hiops-Host"
 
+// Deleted 是平台回的错误代号：这台机器已经在平台上删掉，节点程序看到就把自己卸了。
+const Deleted = "host-deleted"
+
 // Facts 是机器的基本情况。
 type Facts struct {
-	OS        string   `json:"os"`
-	Kernel    string   `json:"kernel"`
-	Arch      string   `json:"arch"`
-	CPU       int      `json:"cpu"`
-	Memory    int64    `json:"memory"`
-	DiskTotal int64    `json:"diskTotal"`
-	DiskFree  int64    `json:"diskFree"`
-	IPs       []string `json:"ips"`
-	Root      bool     `json:"root"`
+	OS     string   `json:"os"`
+	Kernel string   `json:"kernel"`
+	Arch   string   `json:"arch"`
+	CPU    int      `json:"cpu"`
+	Memory int64    `json:"memory"`
+	Disks  []Disk   `json:"disks"`
+	IPs    []string `json:"ips"`
+	Root   bool     `json:"root"`
+}
+
+// Disk 是一个分区。数据常常单独放一块盘，只看系统盘会说不准。
+type Disk struct {
+	Path  string `json:"path"`
+	Total int64  `json:"total"`
+	Free  int64  `json:"free"`
 }
 
 // Join 是登记。Name、IP 是人指定的，没指定就用机器自己的 Hostname、Address。
@@ -81,7 +90,6 @@ type Task struct {
 	Timeout    int               `json:"timeout"`        // 秒
 	Ports      []Port            `json:"ports,omitempty"`
 	PortsFatal bool              `json:"portsFatal,omitempty"` // 端口被占就算失败，否则只提醒
-	Disk       int64             `json:"disk,omitempty"`
 }
 
 // File 是要下发的一个文件，按内容的 SHA-256 取。

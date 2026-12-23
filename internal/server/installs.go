@@ -113,7 +113,7 @@ func (s *Server) installs(c *call) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	hosts, err := s.core.AllHosts(q.Get("env"))
+	hosts, err := s.core.AllHosts()
 	if err != nil {
 		return nil, err
 	}
@@ -182,7 +182,7 @@ func (s *Server) detail(id string) (*installDetail, error) {
 	if err != nil {
 		return nil, err
 	}
-	hosts, err := s.core.AllHosts(i.Env)
+	hosts, err := s.core.AllHosts()
 	if err != nil {
 		return nil, err
 	}
@@ -395,7 +395,7 @@ func (s *Server) downloadLog(c *call) (any, error) {
 func (s *Server) export(c *call) (any, error) {
 	env := c.URL.Query().Get("env")
 	all, err1 := s.core.Installs(env, false)
-	hosts, err2 := s.core.AllHosts(env)
+	hosts, err2 := s.core.AllHosts()
 	lib, err3 := s.library()
 	settings, err4 := s.core.Settings()
 	if err := errors.Join(err1, err2, err3, err4); err != nil {

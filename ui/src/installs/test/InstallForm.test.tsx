@@ -25,7 +25,7 @@ function open(path: string, over: Partial<InstallDetail> = {}, upgrade = true) {
     roles: [{ role: "node", title: "机器", hosts: [{ id: "h1", name: "node-1", ip: "10.0.0.1", online: true, deleted: false }] }],
     params: { PORT: "3307", PASSWORD: "" }, sources: [], outputs: [], usedBy: [], versions: ["1.1", "1.0"], last: "r9", removedAt: null, ...over,
   } as unknown as InstallDetail;
-  const hosts = ["h1", "h2"].map((id, i) => ({ id, name: `node-${i + 1}`, ip: `10.0.0.${i + 1}`, online: true, installs: [], facts: { arch: "amd64", cpu: 4, memory: 8e9, diskFree: 1e11 } })) as unknown as Host[];
+  const hosts = ["h1", "h2"].map((id, i) => ({ id, name: `node-${i + 1}`, ip: `10.0.0.${i + 1}`, online: true, installs: [], facts: { arch: "amd64", cpu: 4, memory: 8e9, disks: [{ path: "/", total: 2e11, free: 1e11 }] } })) as unknown as Host[];
   const me = { user: { username: "wang", role: "operator" }, envs: [{ id: "e1", name: "默认环境" }] } as unknown as Me;
   const values: Record<string, unknown> = { "/api/me": me, "/api/packages": [pack("1.1", upgrade), pack("1.0", upgrade)], "/api/hosts?env=e1": hosts, "/api/installs/i1": detail,
     "/api/installs?env=e1": detail.removedAt ? [] : [detail as InstallRow] };

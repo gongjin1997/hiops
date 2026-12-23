@@ -650,7 +650,7 @@ func (c *Core) task(q querier, runID string, id int64, host *Host) (*proto.Task,
 		return nil, err
 	}
 	var step, runs int
-	t := &proto.Task{ID: id, Install: inst.ID, Digest: p.Digest, Files: p.Files, Disk: int64(p.Spec.Requires.Disk)}
+	t := &proto.Task{ID: id, Install: inst.ID, Digest: p.Digest, Files: p.Files}
 	var role string
 	if err := q.QueryRow("SELECT step, role, attempt, (SELECT count(*) FROM runs WHERE install_id = ?) FROM tasks WHERE id = ?", inst.ID, id).
 		Scan(&step, &role, &t.Attempt, &runs); err != nil {

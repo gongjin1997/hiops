@@ -73,17 +73,22 @@ join() {
     Linux-aarch64 | Linux-arm64) arch=arm64 ;;
     *) echo "不支持这种机器：$(uname -s) $(uname -m)" >&2; exit 1 ;;
   esac
+  # 平台在内网，不走机器上设的代理
+  unset http_proxy https_proxy all_proxy HTTP_PROXY HTTPS_PROXY ALL_PROXY
   umask 077
 ` + pickTemp + `
   trap 'rm -f "$tmp"' EXIT
   echo "下载节点程序……"
   if command -v curl >/dev/null 2>&1; then
-    code=$(curl -ksS -o "$tmp" -w '%{http_code}' "$server/agent/bin/$arch")
+    code=$(curl -ksS --noproxy '*' -o "$tmp" -w '%{http_code}' "$server/agent/bin/$arch")
     [ "$code" = 200 ] || { cat "$tmp" >&2; exit 1; }
   else
     wget --no-check-certificate -qO "$tmp" "$server/agent/bin/$arch" || { echo "下载失败：$server/agent/bin/$arch" >&2; exit 1; }
   fi
-  printf '%s\n' "$token" | "$tmp" agent join --server "$server" --pin "$pin" --token - "$@"
+  # 不是 root 就用 sudo，要密码时它自己会问
+  as=
+  if [ "$(id -u)" != 0 ] && command -v sudo >/dev/null 2>&1; then as=sudo; fi
+  printf '%s\n' "$token" | $as "$tmp" agent join --server "$server" --pin "$pin" --token - "$@"
 }
 
 join "$@"

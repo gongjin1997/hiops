@@ -3,6 +3,7 @@ package server
 import (
 	"errors"
 	"io"
+	"os"
 	"os/exec"
 
 	"golang.org/x/crypto/ssh"
@@ -15,8 +16,11 @@ func build(dir string, w io.Writer) error {
 	return err
 }
 
-func runShell(command string, ch ssh.Channel) int {
+func runShell(command, path string, ch ssh.Channel) int {
 	cmd := exec.Command("sh", "-c", command)
+	if path != "" {
+		cmd.Env = append(os.Environ(), "PATH="+path)
+	}
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = ch, ch, ch.Stderr()
 	err := cmd.Run()
 	var exit *exec.ExitError

@@ -123,7 +123,7 @@ func Join(ctx context.Context, dir string, c Config, token, name, ip string) (*A
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, "", err
 	}
-	in := proto.Join{Token: token, Name: name, IP: ip, Facts: Facts(dir)}
+	in := proto.Join{Token: token, Name: name, IP: ip, Facts: Facts()}
 	if in.Address, err = localIP(u); err != nil {
 		return nil, "", fmt.Errorf("连不上平台 %s：%w", c.Server, err)
 	}
@@ -176,11 +176,11 @@ func localIP(u *url.URL) (string, error) {
 	return host, err
 }
 
+// ErrDeleted 是平台上已经删掉这台机器，节点程序该把自己卸了。
+var ErrDeleted = errors.New("这台机器已经在平台上删掉")
+
 // refused 是平台明确拒绝的，重试没有用。
-type refused struct {
-	status int
-	text   string
-}
+type refused struct{ text string }
 
 func (e *refused) Error() string { return e.text }
 
@@ -201,14 +201,17 @@ func (a *Agent) request(ctx context.Context, method, path string, body io.Reader
 	}
 	defer res.Body.Close()
 	data, _ := io.ReadAll(io.LimitReader(res.Body, 4096))
-	var e struct{ Error string }
+	var e struct{ Error, Code string }
 	if json.Unmarshal(data, &e) != nil || e.Error == "" {
 		e.Error = fmt.Sprintf("平台返回 %s", res.Status)
 	}
-	if res.StatusCode >= 500 {
+	switch {
+	case e.Code == proto.Deleted:
+		return nil, ErrDeleted
+	case res.StatusCode >= 500:
 		return nil, errors.New(e.Error)
 	}
-	return nil, &refused{res.StatusCode, e.Error}
+	return nil, &refused{e.Error}
 }
 
 func (a *Agent) call(ctx context.Context, path string, in, out any) error {
@@ -227,7 +230,7 @@ func (a *Agent) call(ctx context.Context, path string, in, out any) error {
 	return json.NewDecoder(res.Body).Decode(out)
 }
 
-// Run 一直领活做活，直到 ctx 结束。
+// Run 一直领活做活，直到 ctx 结束，或者平台上删掉了这台机器（返回 ErrDeleted）。
 func (a *Agent) Run(ctx context.Context) error {
 	if a.Update {
 		a.sum = selfSum()
@@ -238,6 +241,10 @@ func (a *Agent) Run(ctx context.Context) error {
 	for wait := time.Second; ctx.Err() == nil; {
 		reply, err := a.poll(ctx, hello)
 		hello = err != nil
+		if errors.Is(err, ErrDeleted) {
+			a.stop()
+			return err
+		}
 		if err != nil {
 			if ctx.Err() != nil {
 				break
@@ -265,7 +272,7 @@ func (a *Agent) Run(ctx context.Context) error {
 }
 
 func (a *Agent) poll(ctx context.Context, hello bool) (*proto.PollReply, error) {
-	in := proto.Poll{Known: []int64{}, Facts: Facts(a.Dir), Sum: a.sum, Hello: hello}
+	in := proto.Poll{Known: []int64{}, Facts: Facts(), Sum: a.sum, Hello: hello}
 	a.mu.Lock()
 	if a.now != nil {
 		in.Known = append(in.Known, a.now.id)
@@ -348,7 +355,7 @@ func (a *Agent) report(ctx context.Context, id int64, res proto.Result) {
 	for wait := time.Second; ctx.Err() == nil; wait = min(wait*2, 15*time.Second) {
 		err := a.call(ctx, fmt.Sprintf("/agent/tasks/%d/done", id), res, nil)
 		var no *refused
-		if err == nil || errors.As(err, &no) {
+		if err == nil || errors.Is(err, ErrDeleted) || errors.As(err, &no) {
 			return
 		}
 		sleep(ctx, wait)

@@ -3,6 +3,7 @@ package core
 import (
 	"database/sql"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -215,7 +216,7 @@ func TestBackupBeforeMigration(t *testing.T) {
 		t.Fatal(err)
 	}
 	c.Close()
-	db, err := sql.Open("sqlite", filepath.Join(dir, "hiops.db.before-2"))
+	db, err := sql.Open("sqlite", filepath.Join(dir, fmt.Sprintf("hiops.db.before-%d", len(schema))))
 	if err != nil {
 		t.Fatal(err)
 	}

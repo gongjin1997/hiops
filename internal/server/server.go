@@ -219,7 +219,7 @@ func fail(w http.ResponseWriter, err error) {
 	var exists *core.ErrExists
 	switch {
 	case errors.As(err, &e):
-		reply(w, e.Status, map[string]string{"error": e.Text, "field": e.Field})
+		reply(w, e.Status, map[string]string{"error": e.Text, "field": e.Field, "code": e.Code})
 	case errors.As(err, &exists):
 		reply(w, http.StatusConflict, map[string]string{"error": exists.Error(), "code": "exists"})
 	default:

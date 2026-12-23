@@ -6,6 +6,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"log"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -144,16 +145,36 @@ func agentRun(args []string) error {
 	syscall.Umask(0o022) // 安装脚本建的文件按平常的权限，别的用户起的服务也读得到
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if err := a.Run(ctx); !errors.Is(err, context.Canceled) {
+	switch err := a.Run(ctx); {
+	case errors.Is(err, agent.ErrDeleted):
+		left, err := removeFiles(a.Dir)
+		log.Printf("平台上已经删掉这台机器，节点程序也卸掉了%s", left)
+		return errors.Join(err, leaveUnit(agentUnit(a.Dir)))
+	case !errors.Is(err, context.Canceled):
 		return err
 	}
 	return nil
 }
 
+// removeFiles 删掉节点程序的身份、程序和下发的文件。没在平台上卸载的安装，工作目录留着：里面的文件可能正用着。
+func removeFiles(dir string) (note string, err error) {
+	installs := filepath.Join(dir, "installs")
+	left, _ := os.ReadDir(installs)
+	if len(left) == 0 {
+		return "", os.RemoveAll(dir)
+	}
+	all, err := os.ReadDir(dir)
+	for _, f := range all {
+		if f.Name() != "installs" {
+			err = errors.Join(err, os.RemoveAll(filepath.Join(dir, f.Name())))
+		}
+	}
+	return fmt.Sprintf("。有 %d 个安装没在平台上卸载，它们的文件留在 %s", len(left), installs), err
+}
+
 func agentRemove(args []string) error {
 	f := flag.NewFlagSet("agent remove", flag.ContinueOnError)
 	dir := f.String("dir", agentDir(), "节点程序的目录")
-	force := f.Bool("force", false, "还有没卸载的安装也照删")
 	if err := parse(f, args); err != nil {
 		return err
 	}
@@ -164,16 +185,14 @@ func agentRemove(args []string) error {
 	if _, err := os.Stat(filepath.Join(path, "agent.json")); err != nil {
 		return fmt.Errorf("%s 里没有节点程序", path)
 	}
-	if left, _ := os.ReadDir(filepath.Join(path, "installs")); len(left) > 0 && !*force {
-		return fmt.Errorf("这台机器上还有 %d 个安装没有卸载，它们可能正在用 %s 里的文件。先在平台上卸载，或者加 --force", len(left), path)
-	}
 	if err := removeUnit(agentUnit(path)); err != nil {
 		return err
 	}
 	stopBackground(path)
-	if err := os.RemoveAll(path); err != nil {
+	left, err := removeFiles(path)
+	if err != nil {
 		return err
 	}
-	fmt.Println("节点程序已卸掉。平台上的主机记录在“主机资产”里删。")
+	fmt.Printf("节点程序已卸掉%s。平台上的主机记录在“主机资产”里删。\n", left)
 	return nil
 }

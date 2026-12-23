@@ -321,6 +321,22 @@ func removeUnit(unit string) error {
 	return exec.Command("systemctl", "daemon-reload").Run()
 }
 
+// leaveUnit 给正在这个服务里运行的程序卸掉自己用。
+func leaveUnit(unit string) error {
+	if _, err := os.Stat(unit); err != nil {
+		return nil
+	}
+	name := filepath.Base(unit)
+	if out, err := exec.Command("systemctl", "disable", name).CombinedOutput(); err != nil {
+		return fmt.Errorf("停用 %s 失败：%s", name, strings.TrimSpace(string(out)))
+	}
+	if err := os.Remove(unit); err != nil {
+		return err
+	}
+	// 这里不能 daemon-reload：设置一丢，systemd 会在退出时把脚本拉起的服务一起杀掉。不等结果：它要等这个程序退出。
+	return exec.Command("systemctl", "stop", "--no-block", name).Run()
+}
+
 func copySelf(to string) error {
 	self, err := os.Executable()
 	if err != nil {
