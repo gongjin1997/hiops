@@ -51,7 +51,7 @@ export interface InstallDetail extends InstallRow {
   roles: { role: string; title: string; hosts: { id: string; name: string; ip: string; online: boolean; deleted: boolean }[] }[];
   params: Record<string, string>; sources: { package: string; title: string; id: string; name: string; changed: string[] }[]; outputs: Output[];
   usedBy: { id: string; name: string; outdated: boolean }[];
-  versions: string[]; canCheck: boolean; canUninstall: boolean; run: Run; runs: Run[];
+  versions: string[]; canCheck: boolean; canUninstall: boolean; canBack: boolean; last: string; run: Run; runs: Run[];
 }
 export interface Log { text: string; next: number; size: number }
 export interface Event { id: number; at: number; user: string; action: string; target: string; detail: string }

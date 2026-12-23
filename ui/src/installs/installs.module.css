@@ -5,6 +5,7 @@
 .side > :last-child { flex: 1 0 auto; }
 
 .status { display: flex; align-items: center; gap: var(--hi-space-8); }
+.stale { margin-bottom: var(--hi-space-12); }
 .checked { margin-left: var(--hi-space-12); font-weight: 400; }
 
 /* 三步引导 */

@@ -165,6 +165,8 @@ type installDetail struct {
 	Versions     []string          `json:"versions"`
 	CanCheck     bool              `json:"canCheck"`
 	CanUninstall bool              `json:"canUninstall"` // 安装包写了卸载步骤
+	CanBack      bool              `json:"canBack"`      // 上次没做完，能改回装好时的样子
+	Last         string            `json:"last"`         // 最近一次改动，改的时候带回来，免得盖掉别人刚改的
 	Run          *core.Run         `json:"run"`
 	Runs         []core.Run        `json:"runs"`
 }
@@ -232,7 +234,8 @@ func (s *Server) detail(id string) (*installDetail, error) {
 		d.Sources = append(d.Sources, v)
 	}
 	slices.SortFunc(d.Sources, func(a, b sourceView) int { return strings.Compare(a.Package, b.Package) })
-	users, err := s.core.UsedBy(id)
+	d.CanBack, d.Last = i.CanBack() && slices.Contains(d.Versions, i.Version), i.Last.ID
+	users, err := s.core.UsedBy(i)
 	if err != nil {
 		return nil, err
 	}
@@ -287,11 +290,12 @@ func (s *Server) acted(c *call, i *core.Install, err error) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	detail := i.Package + " " + i.Last.Version
-	if i.Last.OldVersion != "" && i.Last.OldVersion != i.Last.Version {
-		detail = fmt.Sprintf("%s %s → %s", i.Package, i.Last.OldVersion, i.Last.Version)
+	r := i.Shown()
+	detail := i.Package + " " + r.Version
+	if r.OldVersion != "" && r.OldVersion != r.Version {
+		detail = fmt.Sprintf("%s %s → %s", i.Package, r.OldVersion, r.Version)
 	}
-	s.core.Record(c.user.Username, core.ActionTitle(i.Last.Action), i.Name, detail)
+	s.core.Record(c.user.Username, core.ActionTitle(r.Action), i.Name, detail)
 	return map[string]string{"id": i.ID}, nil
 }
 

@@ -67,7 +67,9 @@ function Notices({ d }: { d: InstallDetail }) {
   );
   const run = (act: string) => () => api.post(`/runs/${d.run.id}/${act}`);
   // 重试只做没做成的那一步；前面的步骤也要重来（服务起来又退了、手工改过机器）时用这个
-  const again = (step: number) => step > 0 && d.run.action !== "uninstall" && button("again", "从头再做", () => api.put(`/installs/${d.id}`, { version: d.run.version }));
+  const change = (body: object) => () => api.put(`/installs/${d.id}`, { ...body, base: d.last });
+  const again = (step: number) => step > 0 && d.run.action !== "uninstall" && button("again", "从头再做", change({ version: d.run.version }));
+  const back = d.canBack && button("back", d.version === d.run.version ? "改回原来的设置" : `回到 ${d.version}`, change({ back: true }));
   const list: ReactNode[] = [];
   const away = d.status === "offline" ? d.roles.flatMap((r) => r.hosts).filter((h) => !h.online).map((h) => h.name) : [];
   if (away.length) {
@@ -85,7 +87,7 @@ function Notices({ d }: { d: InstallDetail }) {
           {operator && !away.length && (
             <div className={s.choices}>
               {button("check", "重新检查", () => api.post(`/installs/${d.id}/check`), true)}
-              {button("again", "从头再做", () => api.put(`/installs/${d.id}`, { version: d.version }))}
+              {again(1)}
             </div>
           )}
         </>
@@ -93,7 +95,6 @@ function Notices({ d }: { d: InstallDetail }) {
     );
   } else if (d.run.status === "failed" && failed.length) {
     const step = d.run.steps[failed[0].step].name;
-    const back = d.version && d.version !== d.run.version && d.versions.includes(d.version) && d.run.action !== "uninstall";
     list.push(
       <Alert key="failed" type="error" showIcon title={
         <>
@@ -103,7 +104,7 @@ function Notices({ d }: { d: InstallDetail }) {
             <div className={s.choices}>
               {button("retry", "重试", run("retry"), true)}
               {again(failed[0].step)}
-              {back && button("back", `回退到 ${d.version}`, () => api.put(`/installs/${d.id}`, { version: d.version }))}
+              {back}
               <Button size="small" disabled={!!busy} onClick={() => modal.confirm({
                 title: `跳过“${step}”？`, content: "当它已经做好了，接着做后面的。只在你已经手工处理好时用。", okText: "跳过",
                 onOk: () => start(run("skip")),
@@ -116,11 +117,11 @@ function Notices({ d }: { d: InstallDetail }) {
   }
   if (d.run.status === "stopped" && d.run.action !== "check") {
     const step = Math.max(0, ...(d.run.tasks ?? []).filter((t) => t.startedAt).map((t) => t.step));
-    list.push(<Alert key="stopped" type="warning" showIcon title="停在半路，没有做完" action={<div className={s.choices}>{again(step)}{button("retry", "接着做", run("retry"), true)}</div>} />);
+    list.push(<Alert key="stopped" type="warning" showIcon title="停在半路，没有做完" action={<div className={s.choices}>{back}{again(step)}{button("retry", "接着做", run("retry"), true)}</div>} />);
   }
   for (const x of settled(d.status) || d.status === "unhealthy" ? d.sources.filter((x) => x.changed.length) : []) {
     list.push(<Alert key={x.id} type="warning" showIcon title={`“${x.name}”改过，这里的${x.changed.join("、")}还是旧的`}
-      action={button("refresh", "更新", () => api.put(`/installs/${d.id}`, { version: d.version }), true)} />);
+      action={button("refresh", "更新", change({ version: d.version }), true)} />);
   }
   const late = d.status === "running" ? [] : d.usedBy.filter((x) => x.outdated);
   if (late.length) {
@@ -135,7 +136,8 @@ function Actions({ d }: { d: InstallDetail }) {
   const operator = useCan("operator");
   const [dialog, setDialog] = useState<"" | "rename" | "uninstall" | "forget">("");
   const [busy, setBusy] = useState(false);
-  if (!operator || d.removedAt) return null;
+  if (!operator) return null;
+  if (d.removedAt) return d.versions.length > 0 && <Button onClick={() => navigate(`/installs/new?package=${d.package}&like=${d.id}`)}>再装一次</Button>;
   const now = (f: () => Promise<unknown>) => { setBusy(true); void start(f).finally(() => setBusy(false)); };
   if (d.status === "running") {
     const waiting = d.run.status === "stopping";
@@ -205,6 +207,7 @@ function Side({ d }: { d: InstallDetail }) {
   return (
     <>
       {!d.removedAt && <Panel title="访问信息">
+        {d.status === "failed" && d.outputs.length > 0 && <p className={`hi-hint ${s.stale}`}>上次{actionText[d.run.action]}没做完，这是那以前的。</p>}
         {d.outputs.length ? <Facts items={d.outputs.map((o) => [o.title, o.secret ? <Secret install={d.id} name={o.name} /> : <Value text={o.value} />])} />
           : <span className="hi-muted">{d.version ? "这个安装包没有写访问信息。" : "装好以后，地址和账号显示在这里。"}</span>}
       </Panel>}

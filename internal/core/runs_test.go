@@ -2,6 +2,8 @@ package core
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -225,7 +227,7 @@ func TestParams(t *testing.T) {
 		t.Fatal(p)
 	}
 	finish(t, c, a)
-	if used, _ := c.UsedBy(base.ID); len(used) != 1 || used[0].Name != "应用" {
+	if used, _ := c.UsedBy(base); len(used) != 1 || used[0].Name != "应用" {
 		t.Fatal(used)
 	}
 	stale := func() []string {
@@ -335,7 +337,20 @@ func TestUpgradeAndRollback(t *testing.T) {
 	if i = status(t, c, i.ID, StatusFailed); i.Version != "1.1" || i.Current().Version != "1.2" {
 		t.Fatal(i.Version)
 	}
+	change("1.2", ActionUpgrade) // 从头再做还是升级，从原来那个版本来
+	if i.Last.OldVersion != "1.1" {
+		t.Fatal(i.Last.OldVersion)
+	}
+	do(t, c, a, proto.Result{Error: "又坏了"})
 	change("1.1", ActionRollback)
+	if i.Last.OldVersion != "1.2" { // 机器上可能已经升了一半，回退的脚本要知道是从哪个版本退
+		t.Fatal(i.Last.OldVersion)
+	}
+	do(t, c, a, proto.Result{Error: "回退也坏了"})
+	change("1.1", ActionRollback)
+	if i.Last.OldVersion != "1.2" {
+		t.Fatal(i.Last.OldVersion)
+	}
 	finish(t, c, a)
 	if i = status(t, c, i.ID, StatusOK); i.Version != "1.1" {
 		t.Fatal(i.Version)
@@ -351,7 +366,7 @@ func TestUpgradeAndRollback(t *testing.T) {
 	}
 	do(t, c, a, proto.Result{Error: "连不上"})
 	i = status(t, c, i.ID, StatusUnhealthy)
-	if runs, _ := c.Runs(i.ID); len(runs) != 7 || runs[0].Action != ActionCheck {
+	if runs, _ := c.Runs(i.ID); len(runs) != 9 || runs[0].Action != ActionCheck {
 		t.Fatal(len(runs))
 	}
 	change("1.2", ActionUpdate)
@@ -570,6 +585,102 @@ func TestCleanAfterHalfwayChange(t *testing.T) {
 		t.Fatal(got)
 	}
 	status(t, c, i.ID, StatusRemoved)
+}
+
+// 改设置改到一半没成：能改回上次装好的样子。别人已经改过的，不能照着旧页面盖掉。
+func TestBack(t *testing.T) {
+	c := open(t)
+	a, b := host(t, c, "a", "10.0.0.1"), host(t, c, "b", "10.0.0.2")
+	addPackage(t, c, fmt.Sprintf(cluster, "1.0"))
+	addPackage(t, c, fmt.Sprintf(cluster, "1.1"))
+	i := install(t, c, Request{Env: a.Env, Name: "集群", Package: "k8s", Version: "1.0", Hosts: map[string][]string{"master": {a.ID}}})
+	join := proto.Result{Outputs: map[string]string{"JOIN": "abc123"}}
+	for do(t, c, a, join) != nil {
+	}
+	i = status(t, c, i.ID, StatusOK)
+	password, first := i.Params["ADMIN_PASSWORD"], i.Last.ID
+	_, err := c.Change(i.ID, Request{Back: true}, "admin")
+	refused(t, err, "不用改回去")
+	_, err = c.Change(i.ID, Request{Version: "1.1", Hosts: map[string][]string{"master": {a.ID, b.ID}}}, "admin")
+	refused(t, err, "分两次做")
+
+	if i, err = c.Change(i.ID, Request{Params: map[string]string{"PORT": "7443", "ADMIN_PASSWORD": "Changed-1"}, Hosts: map[string][]string{"master": {b.ID}}}, "admin"); err != nil {
+		t.Fatal(err)
+	}
+	do(t, c, b, proto.Result{})
+	do(t, c, b, proto.Result{Error: "装不上"})
+	i = status(t, c, i.ID, StatusFailed)
+	if _, v, err := c.Secret(i.ID, "ADMIN_PASSWORD"); err != nil || v != "Changed-1" || !i.CanBack() {
+		t.Fatal("没做完时，看到的是正在改成的", v, err)
+	}
+	_, err = c.Change(i.ID, Request{Base: first}, "admin")
+	refused(t, err, "有人改过")
+	if i, err = c.Change(i.ID, Request{Back: true, Base: i.Last.ID}, "admin"); err != nil {
+		t.Fatal(err)
+	}
+	if p := i.Last.Params; i.Last.Action != ActionUpdate || p["PORT"] != "6443" || p["ADMIN_PASSWORD"] != password || !slices.Equal(i.Last.Hosts["master"], []string{a.ID}) {
+		t.Fatalf("%+v", i.Last)
+	}
+	got := finish(t, c, a, b)
+	if !slices.Contains(got, "run reset@b") || slices.Contains(got, "run reset@a") {
+		t.Fatal("装到一半的那台要清理", got)
+	}
+	status(t, c, i.ID, StatusOK)
+}
+
+// 卸载以后照原来的再装一次：数据还在，密码不能变。
+func TestInstallAgain(t *testing.T) {
+	c := open(t)
+	a := host(t, c, "a", "10.0.0.1")
+	addPackage(t, c, fmt.Sprintf(cluster, "1.0"))
+	r := Request{Env: a.Env, Name: "集群", Package: "k8s", Version: "1.0", Hosts: map[string][]string{"master": {a.ID}}}
+	old := install(t, c, r)
+	for do(t, c, a, proto.Result{Outputs: map[string]string{"JOIN": "abc123"}}) != nil {
+	}
+	if _, err := c.Uninstall(old.ID, false, "admin"); err != nil {
+		t.Fatal(err)
+	}
+	finish(t, c, a)
+	old = status(t, c, old.ID, StatusRemoved)
+	r.Like, r.Params = old.ID, map[string]string{"PORT": "7443"}
+	i := install(t, c, r)
+	if p := i.Last.Params; p["ADMIN_PASSWORD"] != old.Params["ADMIN_PASSWORD"] || p["PORT"] != "7443" {
+		t.Fatal(p)
+	}
+}
+
+// 重新上传过安装包：重试用新的内容，步骤对不上就说清楚。
+func TestRetryWithNewPackage(t *testing.T) {
+	c := open(t)
+	a := host(t, c, "a", "10.0.0.1")
+	replace := func(yaml string) {
+		t.Helper()
+		dir := t.TempDir()
+		os.WriteFile(filepath.Join(dir, "package.yaml"), []byte(yaml), 0o600)
+		if _, err := c.AddPackage(dir, "admin", true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	replace(service)
+	i := install(t, c, Request{Env: a.Env, Name: "服务", Package: "svc", Version: "1", Hosts: map[string][]string{"node": {a.ID}}})
+	do(t, c, a, proto.Result{})
+	do(t, c, a, proto.Result{Error: "写错了"})
+	replace(strings.Replace(service, "run: install", "run: fixed", 1))
+	if _, _, err := c.Retry(i.Last.ID); err != nil {
+		t.Fatal(err)
+	}
+	if task := do(t, c, a, proto.Result{Error: "还是不对"}); task.Script != "fixed" {
+		t.Fatal(task.Script)
+	}
+	replace(strings.Replace(service, "check:", "  - {name: 多一步, run: more}\ncheck:", 1))
+	_, _, err := c.Retry(i.Last.ID)
+	refused(t, err, "从头再做")
+	if _, err := c.Change(i.ID, Request{}, "admin"); err != nil {
+		t.Fatal(err)
+	}
+	if got := finish(t, c, a); !slices.Contains(got, "run more@a") {
+		t.Fatal(got)
+	}
 }
 
 func TestForgetAndRename(t *testing.T) {

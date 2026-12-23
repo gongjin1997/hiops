@@ -360,6 +360,10 @@ func TestHealth(t *testing.T) {
 	if len(d.Run.Tasks) != 2 || d.Run.Tasks[0].Error == "" || d.Run.Tasks[1].Status != core.TaskSuccess {
 		t.Fatal(s.logs(d))
 	}
+	var events []core.Event
+	if s.ok("GET", "/api/events", nil, &events); events[1].Action != "检查" || events[1].User != "admin" || events[0].Action != "检查没过" {
+		t.Fatalf("%+v", events[:2])
+	}
 	os.WriteFile(alive, nil, 0o600)
 	if err := s.core.Patrol(0); err != nil {
 		t.Fatal(err)

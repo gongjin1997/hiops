@@ -76,14 +76,31 @@ type State struct {
 	Hosts   map[string][]string
 	Params  map[string]string
 	Sources map[string]string
+	Old     string // 要改成这样时，从哪个版本来
+}
+
+// halfway 报告最近一次改动是不是没做完，卸载不算。
+func (i *Install) halfway() bool {
+	return i.Status() == StatusFailed && i.Last.Action != ActionUninstall
+}
+
+func (i *Install) good() State { return State{i.Version, i.Hosts, i.Params, i.Sources, i.Version} }
+func (i *Install) wanted() State {
+	return State{i.Last.Version, i.Last.Hosts, i.Last.Params, i.Last.Sources, i.Version}
 }
 
 // Current 返回机器上现在最可能是的样子：上次没做完时是那次要装成的，否则是装成功的那次。
 func (i *Install) Current() State {
-	if i.Status() == StatusFailed && i.Last.Action != ActionUninstall || i.Version == "" {
-		return State{i.Last.Version, i.Last.Hosts, i.Last.Params, i.Last.Sources}
+	if i.halfway() || i.Version == "" {
+		return i.wanted()
 	}
-	return State{i.Version, i.Hosts, i.Params, i.Sources}
+	return i.good()
+}
+
+// CanBack 报告能不能改回上次装好的样子：装好过，这次改动又没做完，而且真的改了东西。
+func (i *Install) CanBack() bool {
+	g, w := i.good(), i.wanted()
+	return i.halfway() && i.Version != "" && (g.Version != w.Version || !maps.EqualFunc(g.Hosts, w.Hosts, slices.Equal) || !maps.Equal(g.Params, w.Params) || !maps.Equal(g.Sources, w.Sources))
 }
 
 // Machines 列出用到的机器，不重复。
@@ -145,7 +162,12 @@ type Request struct {
 	Hosts   map[string][]string `json:"hosts"`
 	Params  map[string]string   `json:"params"`
 	Sources map[string]string   `json:"sources"`
+	Like    string              `json:"like"` // 新装时照着哪个以前的安装来，没给的参数和密码用它的
+	Back    bool                `json:"back"` // 改回上次装好的样子，别的都不看
+	Base    string              `json:"base"` // 填的时候看到的是哪次改动，之后别人又改过就不做
 }
+
+const changedByOthers = "你打开这一页以后，有人改过它。刷新页面，看看现在的样子再改"
 
 // Create 新装一套，马上开始执行。
 func (c *Core) Create(r Request, user string) (*Install, error) {
@@ -160,6 +182,16 @@ func (c *Core) Create(r Request, user string) (*Install, error) {
 		return nil, err
 	}
 	inst := &Install{ID: NewID(), Env: r.Env, Name: r.Name, Package: p.Name, CreatedBy: user, CreatedAt: now(), UpdatedAt: now()}
+	if r.Like != "" { // 数据目录往往还在，换了密码就打不开了
+		old, err := c.Install(r.Like)
+		if err != nil {
+			return nil, err
+		}
+		if old.Package != p.Name || old.Env != r.Env {
+			return nil, Bad("以前那套是别的软件，或者在别的环境里")
+		}
+		inst.Params = old.Current().Params
+	}
 	want, err := c.resolve(inst, p, r)
 	if err != nil {
 		return nil, err
@@ -184,40 +216,72 @@ func (c *Core) Create(r Request, user string) (*Install, error) {
 	return c.Install(inst.ID)
 }
 
-// Change 换版本、改机器或改参数，马上开始执行。做什么由平台判断：
-// 没装成过就是重新安装，版本更新是升级，更旧或上次升级没成要回来是回退，版本不变是改设置。
+// Change 换版本、改机器或改参数，马上开始执行。算升级、回退还是改设置由平台判断。
 func (c *Core) Change(id string, r Request, user string) (*Install, error) {
 	inst, err := c.Install(id)
 	if err != nil {
 		return nil, err
 	}
-	if r.Version == "" {
-		r.Version = inst.Version
+	from := inst.Current() // 没给的机器和参数，接着上次填的改
+	switch {
+	case r.Base != "" && r.Base != inst.Last.ID:
+		return nil, Bad(changedByOthers)
+	case r.Back && !inst.CanBack():
+		return nil, Bad("现在就是上次装好的样子，不用改回去")
+	case r.Back:
+		r, from = Request{Version: inst.Version}, inst.good()
+	case r.Version == "":
+		r.Version = from.Version
 	}
 	p, err := getPackage(c.db, inst.Package, r.Version)
 	if err != nil {
 		return nil, err
 	}
-	action := ActionUpdate
-	halfway := inst.Status() == StatusFailed && inst.Last.Version != inst.Version
-	switch d := CompareVersions(r.Version, inst.Version); {
-	case inst.Version == "":
-		action = ActionInstall
-	case r.Version == inst.Version && halfway, r.Version != inst.Version && d < 0:
-		action = ActionRollback
-	case r.Version != inst.Version:
-		action = ActionUpgrade
+	action, old := inst.next(p.Version)
+	if action == ActionRollback && p.Version != inst.Last.Version {
+		from = inst.good()
 	}
-	// 上次没做完时接着上次填的改；回退则用装成功那次的。
-	if action != ActionRollback {
-		now := inst.Current()
-		inst.Hosts, inst.Params, inst.Sources = now.Hosts, now.Params, now.Sources
-	}
-	want, err := c.resolve(inst, p, r)
+	base := *inst
+	base.Hosts, base.Params, base.Sources = from.Hosts, from.Params, from.Sources
+	want, err := c.resolve(&base, p, r)
 	if err != nil {
 		return nil, err
 	}
-	return c.act(id, p, action, want, false, user)
+	want.Old = old
+	if (action == ActionUpgrade || action == ActionRollback) && len(p.Spec.Upgrade) > 0 {
+		for role, ids := range want.Hosts {
+			if had, ok := inst.Hosts[role]; ok && !slices.Equal(slices.Sorted(slices.Values(ids)), slices.Sorted(slices.Values(had))) {
+				return nil, BadField("hosts."+role, "换版本和换机器要分两次做：新加的机器上什么都没有，没法执行升级步骤")
+			}
+		}
+	}
+	return c.act(inst, p, action, want, false, user)
+}
+
+// next 判断改成这个版本算做什么、从哪个版本来。没装成过就是重新安装，版本不变是改设置。
+func (i *Install) next(version string) (action, old string) {
+	if i.Version == "" {
+		return ActionInstall, ""
+	}
+	at, low, high := i.Version, i.Version, i.Version
+	if i.halfway() {
+		if version == i.Last.Version {
+			return i.Last.Action, i.Last.OldVersion // 上次没做完的，从头再做
+		}
+		// 停在两个版本中间：往上走从低的算起，往回退从高的算起，脚本才不会漏做
+		if at = i.Last.Version; CompareVersions(at, i.Version) < 0 {
+			low = at
+		} else {
+			high = at
+		}
+	}
+	switch d := CompareVersions(version, at); {
+	case version == at:
+		return ActionUpdate, i.Version
+	case d < 0:
+		return ActionRollback, high
+	}
+	return ActionUpgrade, low
 }
 
 // Check 检查装好的服务。user 为空是平台自动做的。
@@ -236,8 +300,8 @@ func (c *Core) Check(id, user string) (*Install, error) {
 	if len(p.Spec.Check) == 0 {
 		return nil, Bad("这个安装包没有写检查（check），没法检查")
 	}
-	now := inst.Current()
-	return c.act(id, p, ActionCheck, &now, false, user)
+	now := inst.good()
+	return c.act(inst, p, ActionCheck, &now, false, user)
 }
 
 // Uninstall 按安装包里写的步骤卸载。skipOffline 时不管离线的机器。
@@ -251,22 +315,25 @@ func (c *Core) Uninstall(id string, skipOffline bool, user string) (*Install, er
 	if err != nil {
 		return nil, err
 	}
-	return c.act(id, p, ActionUninstall, &now, skipOffline, user)
+	return c.act(inst, p, ActionUninstall, &now, skipOffline, user)
 }
 
-func (c *Core) act(id string, p *Package, action string, want *State, skipOffline bool, user string) (*Install, error) {
+// act 开始一次执行。seen 是作决定时看到的样子，这会儿已经变了就不做。
+func (c *Core) act(seen *Install, p *Package, action string, want *State, skipOffline bool, user string) (*Install, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if err := c.tx(func(tx *sql.Tx) error {
-		inst, err := c.install(tx, id)
+		inst, err := c.install(tx, seen.ID)
 		if err != nil {
 			return err
 		}
-		if inst.RemovedAt != nil {
+		switch {
+		case inst.RemovedAt != nil:
 			return Bad("已经卸载了")
-		}
-		if inst.Last.active() {
+		case inst.Last.active():
 			return Bad("正在%s，等它做完，或者先停止", ActionTitle(inst.Last.Action))
+		case inst.Last.ID != seen.Last.ID:
+			return Bad(changedByOthers)
 		}
 		if err := c.dropCheck(tx, inst); err != nil {
 			return err
@@ -276,7 +343,7 @@ func (c *Core) act(id string, p *Package, action string, want *State, skipOfflin
 		return nil, err
 	}
 	c.changed()
-	return c.Install(id)
+	return c.Install(seen.ID)
 }
 
 // Forget 只删平台上的记录，不动机器。机器已经没了，或者安装包没写卸载步骤时用。
@@ -315,9 +382,13 @@ func (c *Core) Rename(id, name string) error {
 	return nil
 }
 
-// UsedBy 列出参数取自这个安装的其他安装。
-func (c *Core) UsedBy(id string) ([]Install, error) {
-	return list(c.db, c.scanInstall, "SELECT "+installColumns+` FROM installs WHERE removed_at IS NULL AND id <> ?1 AND instr(sources, '"' || ?1 || '"') ORDER BY name`, id)
+// UsedBy 列出参数取自这个安装的其他安装，正在装、没装完的也算。
+func (c *Core) UsedBy(i *Install) ([]Install, error) {
+	all, err := c.Installs(i.Env, false)
+	return slices.DeleteFunc(all, func(o Install) bool {
+		uses := func(m map[string]string) bool { return slices.Contains(slices.Collect(maps.Values(m)), i.ID) }
+		return !uses(o.Sources) && (o.Last.Status == RunSuccess || !uses(o.Last.Sources))
+	}), err
 }
 
 // Changed 列出取自别的安装、而那边后来又变了的参数：包名 → 参数标题。改一次设置就会取到新的。
@@ -507,23 +578,23 @@ func (c *Core) Outputs(i *Install) ([]Output, error) {
 	return out, nil
 }
 
-// Secret 取一个密码的明文，参数和输出里的都行。
+// Secret 取一个密码的明文，输出和参数里的都行。
 func (c *Core) Secret(id, name string) (*Install, string, error) {
 	i, err := c.Install(id)
 	if err != nil {
 		return nil, "", err
 	}
-	if v, ok := i.Params[name]; ok {
-		return i, v, nil
-	}
-	if i.Version != "" {
+	if i.Version != "" { // 装好的那次给出的结果在前，上次改到一半时它才是还在用的
 		values, err := c.outputs(i)
-		if err != nil {
+		if err = notMissing(err); err != nil {
 			return nil, "", err
 		}
 		if v, ok := values[name]; ok {
 			return i, v, nil
 		}
+	}
+	if v, ok := i.Current().Params[name]; ok {
+		return i, v, nil
 	}
 	return nil, "", Bad("没有 %s 这一项", name)
 }

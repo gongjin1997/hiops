@@ -78,16 +78,18 @@ func (r *Run) active() bool { return r.Status == RunRunning || r.Status == RunSt
 // auto 报告是不是平台自动做的检查，这种执行没有发起人。
 func (r *Run) auto() bool { return r.Action == ActionCheck && r.CreatedBy == "" }
 
-// RunStep 是执行里的一步，开始时从安装包抄下来，之后换包也不影响这次。
+// RunStep 是执行里的一步，开始时从安装包抄下来。
 type RunStep struct {
-	Name    string `json:"name"`
-	Kind    string `json:"kind"`
-	Serial  bool   `json:"serial,omitempty"`
-	Script  string `json:"script,omitempty"`
-	Target  string `json:"target,omitempty"`
-	Expect  string `json:"expect,omitempty"`
-	Wait    int    `json:"wait,omitempty"` // 没过就再试，最多试这么多秒
-	Timeout int    `json:"timeout"`
+	Name    string    `json:"name"`
+	Kind    string    `json:"kind"`
+	On      pack.List `json:"on,omitempty"`
+	First   bool      `json:"first,omitempty"`
+	Serial  bool      `json:"serial,omitempty"`
+	Script  string    `json:"script,omitempty"`
+	Target  string    `json:"target,omitempty"`
+	Expect  string    `json:"expect,omitempty"`
+	Wait    int       `json:"wait,omitempty"` // 没过就再试，最多试这么多秒
+	Timeout int       `json:"timeout"`
 }
 
 // Task 是一步在一台机器上的活。
@@ -185,8 +187,6 @@ func tasksOf(q querier, run string) ([]Task, error) {
 // planned 是一步和它要在哪些机器上做。
 type planned struct {
 	RunStep
-	on    pack.List
-	first bool
 	hosts map[string][]string
 }
 
@@ -203,7 +203,7 @@ func plan(s *pack.Spec, action string, hosts, removed map[string][]string) []pla
 	steps := func(steps []pack.Step, hosts map[string][]string, check bool) []planned {
 		var out []planned
 		for _, st := range steps {
-			p := planned{RunStep{Name: st.Name, Kind: proto.Run, Serial: st.Serial, Script: st.Run, Expect: st.Expect, Timeout: int(st.Timeout)}, st.On, st.First, hosts}
+			p := planned{RunStep{Name: st.Name, Kind: proto.Run, On: st.On, First: st.First, Serial: st.Serial, Script: st.Run, Expect: st.Expect, Timeout: int(st.Timeout)}, hosts}
 			switch {
 			case st.HTTP != "":
 				p.Kind, p.Target = proto.HTTP, st.HTTP
@@ -311,12 +311,12 @@ func (c *Core) start(tx *sql.Tx, inst *Install, p *Package, action string, want 
 		r.Steps[i] = st.RunStep
 	}
 	if _, err := tx.Exec("INSERT INTO runs("+runColumns+") VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,NULL)",
-		r.ID, inst.ID, action, p.Version, inst.Version, toJSON(want.Hosts), toJSON(unique(removed)), c.seal(want.Params), toJSON(want.Sources),
+		r.ID, inst.ID, action, p.Version, want.Old, toJSON(want.Hosts), toJSON(unique(removed)), c.seal(want.Params), toJSON(want.Sources),
 		toJSON(r.Steps), RunRunning, user, now()); err != nil {
 		return err
 	}
 	for i, st := range steps {
-		for _, t := range targets(p.Spec, st.hosts, st.on, st.first) {
+		for _, t := range targets(p.Spec, st.hosts, st.On, st.First) {
 			if _, err := tx.Exec("INSERT INTO tasks(run_id, step, host_id, role, status) VALUES(?,?,?,?,?)", r.ID, i, t.host, t.role, TaskWaiting); err != nil {
 				return err
 			}
@@ -786,9 +786,39 @@ func (c *Core) control(id string, change func(*sql.Tx, *Run) error) (*Install, *
 	return inst, r, err
 }
 
-// Retry 从停下的地方接着做：没成功的重做，成功的不动。
+// Retry 从停下的地方接着做：没成功的重做，成功的不动。安装包重新上传过的，没做的步骤用新的内容。
 func (c *Core) Retry(id string) (*Install, *Run, error) {
-	return c.resume(id, func(tx *sql.Tx) error { return nil })
+	return c.resume(id, func(tx *sql.Tx) error {
+		r, err := c.run(tx, id)
+		if err != nil {
+			return err
+		}
+		inst, err := c.install(tx, r.InstallID)
+		if err != nil {
+			return err
+		}
+		p, err := getPackage(tx, inst.Package, r.Version)
+		if err != nil {
+			return err
+		}
+		for _, removed := range []map[string][]string{nil, {"": nil}} { // 有没有去掉机器，步骤不一样多
+			steps := plan(p.Spec, r.Action, nil, removed)
+			if !slices.EqualFunc(steps, r.Steps, func(a planned, b RunStep) bool {
+				return a.Name == b.Name && a.Kind == b.Kind && slices.Equal(a.On, b.On) && a.First == b.First
+			}) {
+				continue
+			}
+			for i, st := range steps {
+				r.Steps[i] = st.RunStep
+			}
+			_, err := tx.Exec("UPDATE runs SET steps = ? WHERE id = ?", toJSON(r.Steps), id)
+			return err
+		}
+		if r.Action == ActionUninstall {
+			return Bad("安装包的步骤改过，和上次接不上了。重新点一次“卸载”")
+		}
+		return Bad("安装包的步骤改过，和上次接不上了。点“从头再做”")
+	})
 }
 
 // Skip 把失败的活当成已经处理好，接着做后面的。

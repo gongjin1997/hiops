@@ -20,7 +20,7 @@ function open(run: Partial<Run>, role: Me["user"]["role"] = "operator", version 
   };
   const detail: InstallDetail = {
     id: "i1", name: "某服务", package: "svc", title: "某服务", kind: "product", version, target: "1.1.0", status: "failed", action: last.action, hosts: ["node-1"], latest: "", updatedAt: 1, checkedAt: null,
-    roles: [], params: {}, sources: [], outputs: [], usedBy: [], versions: ["1.1.0", "1.0.0"], canCheck: true, canUninstall: true, run: last, runs: [last], createdBy: "wang", createdAt: 1, env: "e1", address: "", outdated: false, removedAt: null,
+    roles: [], params: {}, sources: [], outputs: [], usedBy: [], versions: ["1.1.0", "1.0.0"], canCheck: true, canUninstall: true, canBack: version !== "" && last.action !== "uninstall" && last.action !== "check", last: "r1", run: last, runs: [last], createdBy: "wang", createdAt: 1, env: "e1", address: "", outdated: false, removedAt: null,
   };
   const client = new QueryClient();
   const me: Me = { user: { username: "wang", role } as Me["user"], envs: [{ id: "e1", name: "默认环境" }] as Me["envs"], settings: { site: "", timezone: "Asia/Shanghai" }, version: "1", addresses: [], importDir: "" };
@@ -33,22 +33,25 @@ function open(run: Partial<Run>, role: Me["user"]["role"] = "operator", version 
   const router = createMemoryRouter([{ path: "/installs/:id", element: <InstallPage /> }], { initialEntries: ["/installs/i1"] });
   render(<ConfigProvider button={{ autoInsertSpace: false }}><App><QueryClientProvider client={client}><RouterProvider router={router} /></QueryClientProvider></App></ConfigProvider>);
 }
-const names = () => screen.getAllByRole("button").map((b) => b.textContent).filter((x) => ["重试", "从头再做", "跳过", "接着做", "重新检查"].includes(x ?? "") || x?.startsWith("回退到"));
+const names = () => screen.getAllByRole("button").map((b) => b.textContent).filter((x) => ["重试", "从头再做", "跳过", "接着做", "重新检查"].includes(x ?? "") || /^(回到|改回)/.test(x ?? ""));
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 it("升级没做成：说清在哪台、为什么，给重试、从头再做、回退和跳过", async () => {
   open({});
   expect(await screen.findByText("“能打开”在 node-1 上没做成")).toBeTruthy();
-  expect(names()).toEqual(["重试", "从头再做", "回退到 1.0.0", "跳过"]);
+  expect(names()).toEqual(["重试", "从头再做", "回到 1.0.0", "跳过"]);
   fireEvent.click(screen.getByRole("button", { name: "从头再做" }));
-  await waitFor(() => expect(calls).toEqual(['PUT /api/installs/i1 {"version":"1.1.0"}']));
+  await waitFor(() => expect(calls).toEqual(['PUT /api/installs/i1 {"version":"1.1.0","base":"r1"}']));
 });
 
-it("回退用原来的版本，重试接着上次的执行", async () => {
+it("能回到原来的样子，重试接着上次的执行", async () => {
   open({});
-  fireEvent.click(await screen.findByRole("button", { name: "回退到 1.0.0" }));
-  await waitFor(() => expect(calls).toEqual(['PUT /api/installs/i1 {"version":"1.0.0"}']));
+  fireEvent.click(await screen.findByRole("button", { name: "回到 1.0.0" }));
+  await waitFor(() => expect(calls).toEqual(['PUT /api/installs/i1 {"back":true,"base":"r1"}']));
+  cleanup();
+  open({ action: "update", version: "1.0.0" });
+  expect(await screen.findByRole("button", { name: "改回原来的设置" })).toBeTruthy();
   cleanup();
   open({});
   fireEvent.click(await screen.findByRole("button", { name: "重试" }));
@@ -73,7 +76,7 @@ it("检查没过只能重新检查；卸载没做完不能回退；停在半路�
   cleanup();
   open({ status: "stopped", tasks: [task(0, "success"), task(1, "canceled")] });
   await screen.findByText("停在半路，没有做完");
-  expect(names()).toEqual(["从头再做", "接着做"]);
+  expect(names()).toEqual(["回到 1.0.0", "从头再做", "接着做"]);
 });
 
 it("只读的人看得到原因，没有按钮", async () => {

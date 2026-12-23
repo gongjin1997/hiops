@@ -1,5 +1,5 @@
 // 装一套软件，或者改一套装好的：版本、机器、设置。先选软件，再填这一页，右边随时能看到会做什么。
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { Alert, Button, Collapse, Form, Input, InputNumber, Select, Switch } from "antd";
 import { api, errorText } from "@/lib/api";
@@ -15,7 +15,8 @@ export function InstallForm() {
   const { id = "" } = useParams();
   const [search] = useSearchParams();
   const packages = usePackages();
-  const detail = useInstall(id);
+  const like = !id && search.get("like") ? search.get("like")! : ""; // 照着以前卸载掉的那套再装一次
+  const detail = useInstall(id || like);
   const hosts = useHosts();
   const installs = useInstalls();
   const name = id ? detail.data?.package : search.get("package");
@@ -29,9 +30,9 @@ export function InstallForm() {
             <Loaded query={installs}>
               {(i) => {
                 const versions = all.filter((p) => p.name === name);
-                if (id && !detail.data) return <Loaded query={detail}>{() => null}</Loaded>;
+                if ((id || like) && !detail.data) return <Loaded query={detail}>{() => null}</Loaded>;
                 if (!versions.length) return <Panel fill><State title="安装包不在库里">把 {name} 的安装包重新上传到安装包库，再回来操作。</State></Panel>;
-                return <Editor key={id || name} versions={versions} detail={detail.data} hosts={h} installs={i} />;
+                return <Editor key={id || name} versions={versions} detail={id ? detail.data : undefined} like={detail.data} hosts={h} installs={i} />;
               }}
             </Loaded>
           )}
@@ -90,7 +91,8 @@ function shortage(spec: Spec, h: Host): string {
   return out.length ? `${h.name}：${out.join("；")}` : "";
 }
 
-function Editor({ versions, detail, hosts, installs }: { versions: Package[]; detail?: InstallDetail; hosts: Host[]; installs: InstallRow[] }) {
+/** detail 是要改的那套，新装时没有；like 是填的时候照着的那套：改的时候是它自己，再装一次时是以前那套。 */
+function Editor({ versions, detail, like, hosts, installs }: { versions: Package[]; detail?: InstallDetail; like?: InstallDetail; hosts: Host[]; installs: InstallRow[] }) {
   const env = useEnv();
   const navigate = useNavigate();
   const refresh = useRefresh();
@@ -98,17 +100,20 @@ function Editor({ versions, detail, hosts, installs }: { versions: Package[]; de
   const [form] = Form.useForm<Values>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [more, setMore] = useState(() => !!detail || (versions[0].spec.params ?? []).filter((p) => !p.from).length <= 4); // 项数少就直接展开
+  const [base] = useState(detail?.last); // 照着哪次改动填的，中途别人改过的话平台会拦下来
+  const [more, setMore] = useState(() => !!like || (versions[0].spec.params ?? []).filter((p) => !p.from).length <= 4); // 项数少就直接展开
 
   // 只在打开时算一次；后面别处的变化不能冲掉正在填的
   const [initial] = useState<Values>(() => {
     const wanted = search.get("version");
-    const start = versions.find((p) => p.version === (wanted ?? detail?.version ?? "")) ?? versions[0];
+    // 上次没做完的，接着上次要装的版本改
+    const before = like && (like.status === "failed" || !like.version ? like.target : like.version);
+    const start = versions.find((p) => p.version === (wanted ?? before)) ?? versions[0];
     const fit = hosts.filter((h) => h.online && (!start.spec.requires.arch?.length || start.spec.requires.arch.includes(h.facts.arch)));
     return {
-      name: installs.some((i) => i.name === start.spec.title) ? undefined : start.spec.title,
+      name: [like?.name, start.spec.title].find((x) => x && !installs.some((i) => i.name === x)),
       version: start.version,
-      hosts: detail ? Object.fromEntries(detail.roles.map((r) => [r.role, r.hosts.filter((h) => !h.deleted).map((h) => h.id)]))
+      hosts: like ? Object.fromEntries(like.roles.map((r) => [r.role, r.hosts.filter((h) => !h.deleted).map((h) => h.id)]))
         : Object.fromEntries(start.spec.hosts.map((r) => [r.role, r.min > 0 && fit.length === 1 ? [fit[0].id] : []])),
     };
   });
@@ -120,11 +125,22 @@ function Editor({ versions, detail, hosts, installs }: { versions: Package[]; de
   const params = spec.params ?? [];
   const from = [...new Set(params.filter((p) => p.from).map(sourceOf))];
   const plain = params.filter((p) => !p.from);
-  const now = detail?.version ?? "";
+  const failed = detail?.status === "failed";
+  const now = detail?.version ? (failed ? detail.target : detail.version) : ""; // 机器上现在多半是哪个版本，没装成过为空
   const at = (v: string) => versions.findIndex((p) => p.version === v);
-  const verb = !detail || !now ? "安装" : version === now ? "保存并执行" : at(version) < at(now) || at(now) < 0 ? `升级到 ${version}` : `回退到 ${version}`;
+  const down = !!now && version !== now && at(now) >= 0 && at(version) > at(now);
+  const verb = !now ? "安装" : version === now ? "保存并执行" : `${down ? "回退" : "升级"}到 ${version}`;
+  const note = (v: string) => (!detail?.version ? "" : failed && v === detail.target && v !== detail.version ? "（上次没装完的）" : v !== detail.version ? "" : failed && v !== detail.target ? "（原来的）" : "（现在的）");
+  // 这次执行的是不是专门的升级步骤，和平台同一个判断。是的话不能同时换机器：新加的机器上没有旧版本可升
+  const swap = version !== now || (failed && ["upgrade", "rollback"].includes(detail.action));
+  const locked = !!now && swap && (spec.upgrade ?? []).length > 0;
+  useEffect(() => { if (locked) form.setFieldValue("hosts", { ...form.getFieldValue("hosts"), ...initial.hosts }); }, [locked, form, initial]);
   const used = [...new Set(Object.values(chosen).flatMap((ids) => ids ?? []))];
   const short = used.map((id) => hosts.find((h) => h.id === id)).filter((h) => h !== undefined).map((h) => shortage(spec, h)).filter(Boolean);
+  const twice = installs.filter((i) => i.package === spec.name && i.id !== detail?.id).flatMap((i) => {
+    const same = used.map((id) => hosts.find((h) => h.id === id)?.name).filter((x) => x && i.hosts.includes(x));
+    return same.length ? [`${same.join("、")} 上已经装着“${i.name}”`] : [];
+  });
   const offline = used.map((id) => hosts.find((h) => h.id === id)).filter((h) => h && !h.online).map((h) => h!.name);
 
   const save = async (v: Values) => {
@@ -135,6 +151,7 @@ function Editor({ versions, detail, hosts, installs }: { versions: Package[]; de
       hosts: Object.fromEntries(spec.hosts.map((r) => [r.role, v.hosts?.[r.role] ?? []])),
       params: Object.fromEntries(Object.entries(v.params ?? {}).map(([k, x]) => [k, asText(x)])),
       sources: Object.fromEntries(from.map((pkg) => [pkg, v.sources?.[pkg] ?? ""])),
+      ...(detail ? { base } : like ? { like: like.id } : {}),
     };
     try {
       const id = detail ? detail.id : (await api.post<{ id: string }>("/installs", { ...body, env, name: v.name, package: spec.name })).id;
@@ -148,7 +165,7 @@ function Editor({ versions, detail, hosts, installs }: { versions: Package[]; de
     }
   };
 
-  const field = (p: Param) => <ParamField key={p.name} param={p} old={detail?.params[p.name]} change={!!detail} />;
+  const field = (p: Param) => <ParamField key={p.name} param={p} old={like?.params[p.name]} keep={detail ? "空着就是不改" : like ? "空着就用以前的" : ""} />;
   const later = plain.filter((p) => !mustFill(p));
   return (
     <Form<Values> form={form} layout="vertical" requiredMark={false} initialValues={initial} className={s.split} scrollToFirstError={{ block: "center" }}
@@ -157,18 +174,20 @@ function Editor({ versions, detail, hosts, installs }: { versions: Package[]; de
         <div className={s.two}>
           {!detail && <Form.Item name="name" label="名称" extra="在平台上怎么叫它" rules={[{ required: true, whitespace: true, message: "起个名字" }, { max: 50, message: "最多 50 个字" }]}><Input /></Form.Item>}
           <Form.Item name="version" label="版本">
-            <Select options={versions.map((p) => ({ value: p.version, label: p.version === now ? `${p.version}（现在的）` : p.version }))} />
+            <Select options={versions.map((p) => ({ value: p.version, label: p.version + note(p.version) }))} />
           </Form.Item>
         </div>
+        {down && <Alert type="warning" showIcon title="回退只换程序，升级时改过的数据不会还原。先看看这个软件能不能退，数据要先备份。" style={{ marginBottom: 24 }} />}
         {spec.hosts.length > 1 && <h2 className={s.section}>装到哪些机器</h2>}
         {!hosts.length && <Alert type="warning" showIcon title={<>这个环境还没有机器，先<Link className="hi-link" to="/hosts?join=1">接入机器</Link>。</>} style={{ marginBottom: 24 }} />}
-        {spec.hosts.map((r) => <HostField key={r.role} role={r} spec={spec} hosts={hosts} />)}
+        {spec.hosts.map((r) => <HostField key={r.role} role={r} spec={spec} hosts={hosts} locked={locked && !!initial.hosts?.[r.role]} />)}
         {offline.length > 0 && <Alert type="warning" showIcon title={`${offline.join("、")} 离线，现在装不了。先让它恢复连接，或者换一台。`} style={{ marginBottom: 24 }} />}
         {short.length > 0 && <Alert type="warning" showIcon title="机器比要求的小，可能装不上或跑不动" description={short.map((x) => <div key={x}>{x}</div>)} style={{ marginBottom: 24 }} />}
+        {twice.length > 0 && <Alert type="warning" showIcon title={`${twice.join("；")}，是同一个软件，端口和目录可能会撞。`} style={{ marginBottom: 24 }} />}
         <div key={detail ? "" : version}>
           {(from.length > 0 || plain.some(mustFill)) && <h2 className={s.section}>设置</h2>}
           {from.map((pkg) => (
-            <SourceField key={pkg} pkg={pkg} params={params.filter((p) => p.from && sourceOf(p) === pkg)} detail={detail} chosen={sources[pkg]}
+            <SourceField key={pkg} pkg={pkg} params={params.filter((p) => p.from && sourceOf(p) === pkg)} like={like} chosen={sources[pkg]}
               installs={installs.filter((i) => i.package === pkg && i.version && i.id !== detail?.id)} field={field} />
           ))}
           <div className={s.two}>{plain.filter(mustFill).map(field)}</div>
@@ -181,22 +200,22 @@ function Editor({ versions, detail, hosts, installs }: { versions: Package[]; de
       <Panel fill title={detail ? "会改什么" : "会装什么"} foot={
         <><Button type="primary" htmlType="submit" loading={busy} style={{ flex: 1 }}>{verb}</Button><Button onClick={() => navigate(-1)}>取消</Button></>
       }>
-        <Summary spec={spec} detail={detail} values={values} hosts={hosts} installs={installs} />
+        <Summary spec={spec} steps={(locked ? spec.upgrade : spec.install) ?? []} detail={detail} values={values} hosts={hosts} installs={installs} />
         {error && <Alert type="error" showIcon title={error} style={{ marginTop: 16 }} />}
       </Panel>
     </Form>
   );
 }
 
-function HostField({ role, spec, hosts }: { role: HostRole; spec: Spec; hosts: Host[] }) {
+function HostField({ role, spec, hosts, locked }: { role: HostRole; spec: Spec; hosts: Host[]; locked: boolean }) {
   const count = role.min === role.max ? `选 ${role.min} 台` : role.max ? `选 ${role.min} 到 ${role.max} 台` : role.min ? `至少 ${role.min} 台` : "可以不选";
   return (
-    <Form.Item name={["hosts", role.role]} label={role.title} extra={[role.help, count].filter(Boolean).join("。")}
+    <Form.Item name={["hosts", role.role]} label={role.title} extra={locked ? "这次只换版本。要加机器、去掉机器，等做完再改" : [role.help, count].filter(Boolean).join("。")}
       rules={[{ validator: (_, v?: string[]) => {
         const n = v?.length ?? 0;
         return n < role.min || (role.max && n > role.max) ? Promise.reject(new Error(count)) : Promise.resolve();
       } }]}>
-      <Select mode="multiple" placeholder="选机器" optionLabelProp="title" showSearch={{ filterOption: (word, o) => String(o?.search).toLowerCase().includes(word.trim().toLowerCase()) }}
+      <Select mode="multiple" disabled={locked} placeholder="选机器" optionLabelProp="title" showSearch={{ filterOption: (word, o) => String(o?.search).toLowerCase().includes(word.trim().toLowerCase()) }}
         notFoundContent={hosts.length ? "没有找到" : "还没有接入机器"}
         options={hosts.map((h) => {
           const wrong = !!spec.requires.arch?.length && !spec.requires.arch.includes(h.facts.arch);
@@ -214,10 +233,12 @@ function HostField({ role, spec, hosts }: { role: HostRole; spec: Spec; hosts: H
   );
 }
 
-function ParamField({ param: p, old, change }: { param: Param; old?: string; change: boolean }) {
+/** old 是以前填的值，keep 是密码空着时的说明：原来的密码不显示，空着就接着用。 */
+function ParamField({ param: p, old, keep }: { param: Param; old?: string; keep: string }) {
   const start = old ?? p.default ?? "";
-  const need = mustFill(p) && !(change && p.type === "password"); // 原来的密码不显示，空着就是不改
-  const hint = p.type === "password" ? (change ? "空着就是不改" : p.generate ? "空着由平台生成一个" : "") : p.optional ? "可以不填" : "";
+  const kept = p.type === "password" && old !== undefined && keep !== "";
+  const need = mustFill(p) && !kept;
+  const hint = p.type === "password" ? (kept ? keep : p.generate ? "空着由平台生成一个" : "") : p.optional ? "可以不填" : "";
   const common = {
     name: ["params", p.name], label: p.title, extra: p.help || undefined, preserve: false, className: p.type === "textarea" ? s.wide : undefined,
     rules: need ? [{ validator: (_: unknown, v: unknown) => (asText(v as string) ? Promise.resolve() : Promise.reject(new Error(`请填“${p.title}”`))) }] : [],
@@ -229,17 +250,17 @@ function ParamField({ param: p, old, change }: { param: Param; old?: string; cha
     case "number": case "port":
       return <Form.Item {...common} initialValue={start === "" ? undefined : Number(start)}><InputNumber controls={false} placeholder={hint} {...(p.type === "port" ? { min: 1, max: 65535, precision: 0 } : {})} /></Form.Item>;
     case "textarea": return <Form.Item {...common} initialValue={start}><Input.TextArea rows={4} placeholder={hint} spellCheck={false} /></Form.Item>;
-    case "password": return <Form.Item {...common} initialValue={change ? "" : start}><Input.Password placeholder={hint} autoComplete="new-password" /></Form.Item>;
+    case "password": return <Form.Item {...common} initialValue={kept ? "" : start}><Input.Password placeholder={hint} autoComplete="new-password" /></Form.Item>;
     default: return <Form.Item {...common} initialValue={start}><Input placeholder={hint} spellCheck={false} /></Form.Item>;
   }
 }
 
 /** 取自别的安装的一组设置：选了那一套，地址和密码就不用抄；没有就手工填。 */
-function SourceField({ pkg, params, detail, installs, chosen, field }: {
-  pkg: string; params: Param[]; detail?: InstallDetail; installs: InstallRow[]; chosen?: string; field: (p: Param) => React.ReactNode;
+function SourceField({ pkg, params, like, installs, chosen, field }: {
+  pkg: string; params: Param[]; like?: InstallDetail; installs: InstallRow[]; chosen?: string; field: (p: Param) => React.ReactNode;
 }) {
   const names = params.map((p) => p.title).join("、");
-  const before = detail ? (detail.sources.find((x) => x.package === pkg)?.id ?? "") : (installs[0]?.id ?? "");
+  const before = like ? (like.sources.find((x) => x.package === pkg)?.id ?? "") : (installs[0]?.id ?? "");
   const title = usePackages().data?.find((p) => p.name === pkg)?.spec.title ?? installs[0]?.title ?? pkg;
   return (
     <>
@@ -252,15 +273,15 @@ function SourceField({ pkg, params, detail, installs, chosen, field }: {
   );
 }
 
-function Summary({ spec, detail, values, hosts, installs }: { spec: Spec; detail?: InstallDetail; values?: Values; hosts: Host[]; installs: InstallRow[] }) {
+function Summary({ spec, steps, detail, values, hosts, installs }: { spec: Spec; steps: { name: string }[]; detail?: InstallDetail; values?: Values; hosts: Host[]; installs: InstallRow[] }) {
   const nameOf = (id: string) => hosts.find((h) => h.id === id)?.name ?? id;
   const machines = spec.hosts.map((r) => [r.title, values?.hosts?.[r.role] ?? []] as const);
   const sources = Object.values(values?.sources ?? {}).map((id) => installs.find((i) => i.id === id)?.name).filter(Boolean);
-  const steps = (detail?.version && values?.version !== detail.version && spec.upgrade?.length ? spec.upgrade : spec.install) ?? [];
+  const removes = !!detail && spec.hosts.some((r) => detail.roles.find((x) => x.role === r.role)?.hosts.some((h) => !(values?.hosts?.[r.role] ?? []).includes(h.id)));
   const changes = useMemo(() => {
     if (!detail || !values) return [];
     const out: string[] = [];
-    const now = detail.version || detail.target;
+    const now = detail.status === "failed" ? detail.target : detail.version || detail.target;
     if (values.version !== now) out.push(`版本 ${now} → ${values.version}`);
     for (const r of spec.hosts) {
       const before = detail.roles.find((x) => x.role === r.role)?.hosts.map((h) => h.id) ?? [], after = values.hosts?.[r.role] ?? [];
@@ -281,8 +302,8 @@ function Summary({ spec, detail, values, hosts, installs }: { spec: Spec; detail
       ["软件", `${spec.title} ${values?.version ?? ""}`],
       ...machines.map(([title, ids]) => [title, ids.length ? ids.map(nameOf).join("、") : <span className="hi-muted">还没选</span>] as [string, React.ReactNode]),
       ...(sources.length ? [["用到", sources.join("、")] as [string, string]] : []),
-      ...(detail ? [["改动", changes.length ? <ul className={s.list}>{changes.map((c) => <li key={c}>{c}</li>)}</ul> : "没有改动，按原来的设置再执行一遍"] as [string, React.ReactNode]] : []),
-      ["依次执行", <ol key="steps" className={s.steps}>{["检查机器，下发文件", ...steps.map((x) => x.name), ...(spec.check ?? []).map((x) => x.name)].map((x, i) => <li key={i}>{x}</li>)}</ol>],
+      ...(detail ? [["改动", changes.length ? <ul className={s.list}>{changes.map((c) => <li key={c}>{c}</li>)}</ul> : (detail.status === "failed" ? "没有改动，按上次填的从头再做" : "没有改动，按原来的设置再执行一遍")] as [string, React.ReactNode]] : []),
+      ["依次执行", <ol key="steps" className={s.steps}>{["检查机器，下发文件", ...steps.map((x) => x.name), ...(spec.check ?? []).map((x) => x.name), ...(removes ? ["在去掉的机器上执行卸载"] : [])].map((x, i) => <li key={i}>{x}</li>)}</ol>],
     ]} />
   );
 }
