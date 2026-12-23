@@ -1,0 +1,36 @@
+# 示例：基础环境。装一个很小的带密码的网页服务，充当“数据库”这类被产品依赖的东西。
+name: demo-store
+title: 示例基础服务
+version: 1.0.0
+kind: base
+description: 演示用。几秒装完，不下载任何东西，用完可以直接卸载。
+
+params:
+  - name: PORT
+    title: 端口
+    type: port
+    default: 18090
+  - name: PASSWORD
+    title: 访问密码
+    type: password
+    generate: true
+
+install:
+  - name: 启动服务
+    run: ./service.sh start
+
+uninstall:
+  - name: 停止服务
+    run: ./service.sh stop
+
+check:
+  - name: 服务能访问
+    http: http://${HIOPS_IP}:${PORT}/healthz
+
+outputs:
+  - name: URL
+    title: 地址
+    value: http://${HIOPS_FIRST}:${PORT}
+  - name: PASSWORD
+    title: 访问密码
+    value: ${PASSWORD}

@@ -1,0 +1,44 @@
+# 示例：产品。依赖示例基础服务，地址和密码自动从它的安装结果里取，不用人抄。
+name: demo-app
+title: 示例产品
+version: 1.0.0
+kind: product
+description: 演示用。一个网页，能从示例基础服务读到一句话就算装好了。
+
+params:
+  - name: STORE_URL
+    title: 基础服务地址
+    from: demo-store.URL
+  - name: STORE_PASSWORD
+    title: 基础服务密码
+    type: password
+    from: demo-store.PASSWORD
+  - name: TITLE
+    title: 网页标题
+    default: 你好，汉得
+  - name: PORT
+    title: 端口
+    type: port
+    default: 18080
+
+install:
+  - name: 从基础服务取数据
+    run: |
+      DEMO_PASSWORD=$STORE_PASSWORD "$HIOPS_BIN" demo --get "$STORE_URL/hello.txt" > hello.txt
+      echo "MESSAGE=$(cat hello.txt)" >> "$HIOPS_OUTPUT"
+  - name: 启动网页
+    run: ./service.sh start
+
+uninstall:
+  - name: 停止网页
+    run: ./service.sh stop
+
+check:
+  - name: 网页能打开，版本对
+    http: http://${HIOPS_IP}:${PORT}/
+    expect: 版本 ${HIOPS_VERSION}
+
+outputs:
+  - name: URL
+    title: 访问地址
+    value: http://${HIOPS_FIRST}:${PORT}/
