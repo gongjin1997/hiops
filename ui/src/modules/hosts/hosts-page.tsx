@@ -8,7 +8,7 @@ import { Can } from '@/components/common/misc'
 import { Page } from '@/components/common/page'
 import { SearchInput } from '@/components/common/search-input'
 import { EmptyState, NoResults } from '@/components/common/states'
-import { linkClass } from '@/components/common/value'
+import { linkClass, nameClass } from '@/components/common/value'
 import { DataTable, RowActions, useLocalPagination } from '@/components/data-table'
 import { Button } from '@/components/ui/button'
 import { useListParams } from '@/hooks/use-list-params'
@@ -55,9 +55,9 @@ export function HostsPage() {
         header: '主机名',
         meta: { alwaysVisible: true },
         cell: ({ row: { original: h } }) => (
-          <span className="block max-w-[260px] truncate font-medium" title={h.name}>
+          <Link className={nameClass} to="/hosts/$id" params={{ id: h.id }} title={h.name}>
             {h.name}
-          </span>
+          </Link>
         ),
       },
       { accessorKey: 'ip', header: 'IP' },

@@ -48,6 +48,24 @@ export interface Host {
   installs: { id: string; name: string; package: string }[]
 }
 
+/** 在一台机器上做过的一次执行，status 只看这台机器 */
+export interface HostRun {
+  id: string
+  installId: string
+  name: string
+  action: Action
+  version: string
+  oldVersion: string
+  status: RunStatus
+  createdBy: string
+  createdAt: number
+  finishedAt: number | null
+}
+export interface HostDetail extends Host {
+  software: InstallRow[]
+  runs: HostRun[]
+}
+
 export type ParamType = 'text' | 'textarea' | 'number' | 'port' | 'password' | 'bool' | 'select'
 export interface Param {
   name: string

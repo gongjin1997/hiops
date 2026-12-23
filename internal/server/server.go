@@ -78,6 +78,7 @@ func (s *Server) routes() {
 	s.api("POST /api/me/password", core.Viewer, s.changePassword)
 
 	s.api("GET /api/hosts", core.Viewer, s.hosts)
+	s.api("GET /api/hosts/{id}", core.Viewer, s.host)
 	s.api("POST /api/hosts/join", core.Operator, s.joinToken)
 	s.api("POST /api/hosts/ssh", core.Operator, s.joinOverSSH)
 	s.api("PUT /api/hosts/{id}", core.Operator, s.updateHost)

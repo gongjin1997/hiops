@@ -345,6 +345,10 @@ outputs:
 	if len(list) != 1 || list[0].Name != "官网" || len(list[0].Hosts) != 2 {
 		t.Fatalf("%+v", list)
 	}
+	var h hostDetail
+	if s.ok("GET", "/api/hosts/"+b.id, nil, &h); h.Name != "node-b" || len(h.Software) != 0 || len(h.Runs) != 2 || h.Runs[0].Action != core.ActionUninstall || h.Runs[1].InstallID != id {
+		t.Fatalf("%+v", h)
+	}
 }
 
 // 状态说实话：检查没过看得出来，自己好了也看得出来；机器离线、没写检查的不说成正常。
@@ -366,6 +370,10 @@ func TestHealth(t *testing.T) {
 	d = s.wait(id, core.StatusUnhealthy)
 	if len(d.Run.Tasks) != 2 || d.Run.Tasks[0].Error == "" || d.Run.Tasks[1].Status != core.TaskSuccess {
 		t.Fatal(s.logs(d))
+	}
+	var h hostDetail
+	if s.ok("GET", "/api/hosts/"+n.id, nil, &h); len(h.Software) != 1 || h.Software[0].Status != core.StatusUnhealthy || h.Runs[0].Status != core.RunFailed {
+		t.Fatalf("%+v", h)
 	}
 	var events []core.Event
 	if s.ok("GET", "/api/events", nil, &events); events[1].Action != "检查" || events[1].User != "admin" || events[0].Action != "检查没过" {

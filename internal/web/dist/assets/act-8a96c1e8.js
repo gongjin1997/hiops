@@ -1,0 +1,1 @@
+import{aD as t,k as e}from"./index-66a635f1.js";async function c(a,r){try{return await a(),r&&t.success(r),!0}catch(s){return t.error(e(s)),!1}}const n=(a,r)=>async()=>{if(!await c(a,r))throw new Error};export{n as a,c as b};

@@ -1,6 +1,6 @@
 import { queryOptions } from '@tanstack/react-query'
 import { http } from '@/lib/http'
-import type { Facts, Host } from '@/types/api'
+import type { Facts, Host, HostDetail } from '@/types/api'
 import { size } from '@/lib/time'
 
 /** 机器上下线、别人装了东西，几秒内能看到 */
@@ -11,6 +11,13 @@ export const hostsQuery = (env: string) =>
     queryKey: ['hosts', env],
     queryFn: ({ signal }) => http.get<Host[]>('/hosts', { env }, { signal }),
     enabled: !!env,
+    refetchInterval: live,
+  })
+
+export const hostQuery = (id: string) =>
+  queryOptions({
+    queryKey: ['host', id],
+    queryFn: ({ signal }) => http.get<HostDetail>(`/hosts/${id}`, undefined, { signal }),
     refetchInterval: live,
   })
 

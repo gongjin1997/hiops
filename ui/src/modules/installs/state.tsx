@@ -1,15 +1,7 @@
 import { StatusDot } from '@/components/ui/badge'
 import type { Tone } from '@/lib/dict'
+import { actionText } from '@/modules/runs/names'
 import type { Action, InstallStatus } from '@/types/api'
-
-export const actionText: Record<Action, string> = {
-  install: '安装',
-  upgrade: '升级',
-  update: '改设置',
-  rollback: '回退',
-  check: '检查',
-  uninstall: '卸载',
-}
 
 /** 装好了，没在做什么，也没出问题 */
 export const settled = (s: InstallStatus) => s === 'ok' || s === 'installed'

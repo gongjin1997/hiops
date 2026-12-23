@@ -37,6 +37,8 @@ const newRoute = createRoute({
 const detailRoute = createRoute({
   getParentRoute: () => installsRoute,
   path: '$id',
+  /** run：打开就看哪一次执行 */
+  validateSearch: z.object({ run: text }),
   component: lazyRouteComponent(() => import('./install-page'), 'InstallPage'),
 })
 

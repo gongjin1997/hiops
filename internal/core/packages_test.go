@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -280,5 +281,61 @@ func TestJoinToken(t *testing.T) {
 	}
 	if all, _ := c.Envs(); len(all) != 2 {
 		t.Fatal(all)
+	}
+}
+
+// 一台机器上做过的：只看它自己做得怎么样，平台自动做的检查不列。
+func TestRunsOn(t *testing.T) {
+	c := open(t)
+	a, b, w := host(t, c, "a", "10.0.0.1"), host(t, c, "b", "10.0.0.2"), host(t, c, "w", "10.0.0.3")
+	addPackage(t, c, "name: p\nversion: 1\nhosts: [{role: node, max: 0}]\ninstall:\n  - {name: 装, run: go}\n  - {name: 逐台, serial: true, run: go}\ncheck: [{name: 好, run: ok}]\n")
+	i := install(t, c, Request{Env: a.Env, Name: "一套", Package: "p", Version: "1", Hosts: map[string][]string{"node": {a.ID, b.ID, w.ID}}})
+	on := func(h *Host, want ...string) {
+		t.Helper()
+		all, err := c.RunsOn(h.ID, 10)
+		var got []string
+		for _, r := range all {
+			got = append(got, r.Action+" "+r.Status)
+		}
+		if err != nil || !slices.Equal(got, want) {
+			t.Fatal(h.Name, got, err)
+		}
+	}
+	for range 2 {
+		for _, h := range []*Host{a, b, w} {
+			do(t, c, h, proto.Result{})
+		}
+	}
+	on(a, "install running")
+	do(t, c, a, proto.Result{})
+	do(t, c, b, proto.Result{Error: "坏了"})
+	on(b, "install failed")
+	on(w, "install failed") // 还没轮到它就停了
+	if _, _, err := c.Retry(i.Last.ID); err != nil {
+		t.Fatal(err)
+	}
+	for _, h := range []*Host{b, w} {
+		do(t, c, h, proto.Result{})
+	}
+	for _, h := range []*Host{a, b, w} {
+		res := proto.Result{}
+		if h == b {
+			res.Error = "没起来"
+		}
+		do(t, c, h, res)
+	}
+	on(a, "install success") // 它自己的都做好了
+	on(b, "install failed")
+	if _, _, err := c.Skip(i.Last.ID); err != nil {
+		t.Fatal(err)
+	}
+	status(t, c, i.ID, StatusOK)
+	if err := c.Patrol(0); err != nil {
+		t.Fatal(err)
+	}
+	finish(t, c, a, b, w)
+	on(w, "install success")
+	if _, err := c.Host("没有"); err == nil {
+		t.Fatal("没有的主机要报错")
 	}
 }

@@ -6,9 +6,9 @@ import { linkClass, Secret, Value } from '@/components/common/value'
 import { Panel } from '@/components/ui/card'
 import { useTime } from '@/lib/time'
 import { packagesQuery } from '@/modules/packages/api'
+import { actionText } from '@/modules/runs/names'
 import type { InstallDetail, Param } from '@/types/api'
 import { installApi } from './api'
-import { actionText } from './state'
 
 const useSpec = (d: InstallDetail) =>
   useQuery(packagesQuery()).data?.find(

@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { useParams } from '@tanstack/react-router'
+import { useParams, useSearch } from '@tanstack/react-router'
 import { useState } from 'react'
 import { Page } from '@/components/common/page'
 import { QueryBoundary } from '@/components/common/states'
@@ -7,6 +7,7 @@ import { Card } from '@/components/ui/card'
 import { duration, useTime } from '@/lib/time'
 import { cn } from '@/lib/utils'
 import { runActive, runQuery } from '@/modules/runs/api'
+import { runTitle } from '@/modules/runs/names'
 import { RunView } from '@/modules/runs/run-view'
 import { RunState } from '@/modules/runs/state'
 import type { InstallDetail } from '@/types/api'
@@ -14,7 +15,7 @@ import { Actions } from './actions'
 import { installQuery } from './api'
 import { Access, Contents } from './install-info'
 import { Notices } from './notices'
-import { actionText, InstallState } from './state'
+import { InstallState } from './state'
 
 /** 一套安装的详情：左边是正在做或做过的过程，右边是访问信息、装在哪、历史 */
 export function InstallPage() {
@@ -30,7 +31,8 @@ export function InstallPage() {
 
 function Detail({ d }: { d: InstallDetail }) {
   const time = useTime()
-  const [picked, setPicked] = useState('')
+  const { run } = useSearch({ strict: false }) as { run?: string }
+  const [picked, setPicked] = useState(run ?? '')
   const doing = runActive(d.run) ? d.run.id : ''
   const [before, setBefore] = useState(doing)
   if (doing !== before) {
@@ -99,12 +101,7 @@ function History({
             )}
             onClick={() => pick(r.id)}
           >
-            <span className="truncate">
-              {actionText[r.action]}{' '}
-              {r.oldVersion && r.oldVersion !== r.version
-                ? `${r.oldVersion} → ${r.version}`
-                : r.version}
-            </span>
+            <span className="truncate">{runTitle(r)}</span>
             <RunState value={r.status} />
             <span className="col-span-2 text-13 tabular-nums text-muted-foreground">
               {time(r.createdAt)} · {r.createdBy || '平台自动'}

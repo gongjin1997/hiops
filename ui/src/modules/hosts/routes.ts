@@ -23,4 +23,10 @@ const listRoute = createRoute({
   component: lazyRouteComponent(() => import('./hosts-page'), 'HostsPage'),
 })
 
-export const hostRouteTree = hostsRoute.addChildren([listRoute])
+const detailRoute = createRoute({
+  getParentRoute: () => hostsRoute,
+  path: '$id',
+  component: lazyRouteComponent(() => import('./host-page'), 'HostPage'),
+})
+
+export const hostRouteTree = hostsRoute.addChildren([listRoute, detailRoute])

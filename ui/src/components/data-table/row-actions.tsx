@@ -15,7 +15,7 @@ import { cn } from '@/lib/utils'
 export interface RowAction {
   label: string
   icon?: React.ReactNode
-  onClick: () => void
+  onClick: () => unknown
   danger?: boolean
   disabled?: boolean
   hidden?: boolean

@@ -32,6 +32,49 @@ func (s *Server) hosts(c *call) (any, error) {
 	return out, nil
 }
 
+// hostDetail 是主机详情页要的全部内容。
+type hostDetail struct {
+	hostView
+	Software []installRow   `json:"software"` // 装在上面的，带状态
+	Runs     []core.HostRun `json:"runs"`
+}
+
+const hostRuns = 100 // 详情页上列多少次
+
+func (s *Server) host(c *call) (any, error) {
+	h, err := s.core.Host(c.PathValue("id"))
+	if err != nil {
+		return nil, err
+	}
+	d := &hostDetail{hostView: hostView{Host: *h}, Software: []installRow{}}
+	if d.Installs, err = s.core.InstallsOn(h.ID); err != nil {
+		return nil, err
+	}
+	if d.Runs, err = s.core.RunsOn(h.ID, hostRuns); err != nil {
+		return nil, err
+	}
+	lib, err := s.library()
+	if err != nil {
+		return nil, err
+	}
+	hosts, err := s.core.AllHosts()
+	if err != nil {
+		return nil, err
+	}
+	for _, on := range d.Installs {
+		i, err := s.core.Install(on.ID)
+		if err != nil {
+			return nil, err
+		}
+		row, _, err := s.row(i, lib[i.Package], hosts)
+		if err != nil {
+			return nil, err
+		}
+		d.Software = append(d.Software, row)
+	}
+	return d, nil
+}
+
 func (s *Server) joinToken(c *call) (any, error) {
 	var in struct{ Env string }
 	if err := c.read(&in); err != nil {

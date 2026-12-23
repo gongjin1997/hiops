@@ -55,6 +55,15 @@ func (c *Core) AllHosts() (map[string]Host, error) {
 	return out, err
 }
 
+// Host 取一台还在管的主机。
+func (c *Core) Host(id string) (*Host, error) {
+	h, err := getHost(c.db, id)
+	if err == nil && h.Deleted {
+		return nil, missing("主机")
+	}
+	return h, err
+}
+
 func getHost(q querier, id string) (*Host, error) {
 	var h Host
 	err := scanHost(q.QueryRow("SELECT "+hostColumns+" FROM hosts WHERE id = ?", id).Scan, &h)
@@ -276,4 +285,37 @@ func (c *Core) InstallsOn(host string) ([]OnHost, error) {
 	return list(c.db, func(scan func(...any) error, i *OnHost) error { return scan(&i.ID, &i.Name, &i.Package) }, `
 		SELECT i.id, i.name, i.package FROM installs i JOIN runs r ON r.id = `+lastChange+`
 		WHERE i.removed_at IS NULL AND (instr(i.hosts, '"' || ?1 || '"') OR instr(r.hosts, '"' || ?1 || '"')) ORDER BY i.name`, host)
+}
+
+// HostRun 是在一台机器上做过的一次执行。Status 只看这台机器自己做得怎么样。
+type HostRun struct {
+	ID         string `json:"id"`
+	InstallID  string `json:"installId"`
+	Name       string `json:"name"`
+	Action     string `json:"action"`
+	Version    string `json:"version"`
+	OldVersion string `json:"oldVersion"`
+	Status     string `json:"status"`
+	CreatedBy  string `json:"createdBy"`
+	CreatedAt  int64  `json:"createdAt"`
+	FinishedAt *int64 `json:"finishedAt"`
+}
+
+// RunsOn 列出最近在一台机器上做过的，新的在前。平台自动做的检查太多，不列。
+func (c *Core) RunsOn(host string, limit int) ([]HostRun, error) {
+	return list(c.db, func(scan func(...any) error, r *HostRun) error {
+		var states string
+		err := scan(&r.ID, &r.InstallID, &r.Name, &r.Action, &r.Version, &r.OldVersion, &r.Status, &r.CreatedBy, &r.CreatedAt, &r.FinishedAt, &states)
+		has := func(s string) bool { return strings.Contains(states, s) }
+		switch {
+		case has(TaskFailed):
+			r.Status = RunFailed
+		case r.FinishedAt == nil || has(TaskCanceled) || has(TaskWaiting): // 没做完的，和整次执行一样
+		default:
+			r.Status = RunSuccess
+		}
+		return err
+	}, `SELECT r.id, r.install_id, i.name, r.action, r.version, r.old_version, r.status, r.created_by, r.created_at, r.finished_at, group_concat(t.status)
+		FROM tasks t JOIN runs r ON r.id = t.run_id JOIN installs i ON i.id = r.install_id
+		WHERE t.host_id = ? AND (r.action <> 'check' OR r.created_by <> '') GROUP BY r.id ORDER BY r.created_at DESC, r.rowid DESC LIMIT ?`, host, limit)
 }
