@@ -1,0 +1,108 @@
+package server
+
+import (
+	"context"
+	"errors"
+	"net"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+
+	"hiops/internal/core"
+)
+
+type hostView struct {
+	core.Host
+	Installs []string `json:"installs"` // 装着的东西的名称
+}
+
+func (s *Server) hosts(c *call) (any, error) {
+	all, err := s.core.Hosts(c.URL.Query().Get("env"))
+	if err != nil {
+		return nil, err
+	}
+	out := make([]hostView, len(all))
+	for i, h := range all {
+		out[i].Host = h
+		if out[i].Installs, err = s.core.InstallsOn(h.ID); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+func (s *Server) joinToken(c *call) (any, error) {
+	var in struct{ Env string }
+	if err := c.read(&in); err != nil {
+		return nil, err
+	}
+	token, expires, err := s.core.JoinToken(in.Env, c.user.Username)
+	return map[string]any{"token": token, "expiresAt": expires}, err
+}
+
+func (s *Server) updateHost(c *call) (any, error) {
+	var in struct{ Name, IP string }
+	if err := c.read(&in); err != nil {
+		return nil, err
+	}
+	h, err := s.core.UpdateHost(c.PathValue("id"), in.Name, in.IP)
+	if err != nil {
+		return nil, err
+	}
+	s.core.Record(c.user.Username, "修改主机", h.Name, h.IP)
+	return h, nil
+}
+
+func (s *Server) deleteHost(c *call) (any, error) {
+	h, err := s.core.DeleteHost(c.PathValue("id"))
+	if err != nil {
+		return nil, err
+	}
+	s.core.Record(c.user.Username, "删除主机", h.Name, h.IP)
+	return nil, nil
+}
+
+// joinOverSSH 登录一台机器把它接进来。密码只在这一次用，不存。多台时页面一台一台地调。
+func (s *Server) joinOverSSH(c *call) (any, error) {
+	var in struct {
+		Env      string
+		Server   string // 机器访问平台用的地址
+		Address  string // 主机，可以带 :端口
+		User     string
+		Password string
+		Key      string
+	}
+	if err := c.read(&in); err != nil {
+		return nil, err
+	}
+	if u, err := url.Parse(in.Server); err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
+		return nil, core.BadField("server", "平台地址写成 http://IP:端口")
+	}
+	host, port := in.Address, "22"
+	if h, p, err := net.SplitHostPort(in.Address); err == nil {
+		host, port = h, p
+	}
+	if n, err := strconv.Atoi(port); err != nil || n < 1 || n > 65535 || strings.TrimSpace(host) == "" {
+		return nil, core.BadField("address", "机器地址不对：%s", in.Address)
+	}
+	if in.User == "" || in.Password == "" && in.Key == "" {
+		return nil, core.BadField("user", "填用户名，密码和私钥至少填一个")
+	}
+	token, _, err := s.core.JoinToken(in.Env, c.user.Username)
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(c.Context(), 3*time.Minute)
+	defer cancel()
+	j := sshJoin{address: net.JoinHostPort(strings.Trim(host, "[]"), port), user: in.User, password: in.Password, key: in.Key, server: strings.TrimRight(in.Server, "/"), token: token, pin: s.opts.Pin, bins: s.bins}
+	out, err := j.do(ctx)
+	if err != nil {
+		text := err.Error()
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			text = "超过 3 分钟没做完：" + text
+		}
+		return nil, core.Bad("%s", text)
+	}
+	return map[string]string{"output": out}, nil
+}
