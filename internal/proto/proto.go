@@ -77,8 +77,8 @@ type Task struct {
 	Script     string            `json:"script,omitempty"`
 	Target     string            `json:"target,omitempty"`
 	Expect     string            `json:"expect,omitempty"`
-	UntilOK    bool              `json:"untilOk,omitempty"` // 没成功就隔几秒再试，直到超时
-	Timeout    int               `json:"timeout"`           // 秒
+	Wait       int               `json:"wait,omitempty"` // 没成功就隔一会儿再试，最多试这么多秒；0 只做一次
+	Timeout    int               `json:"timeout"`        // 秒
 	Ports      []Port            `json:"ports,omitempty"`
 	PortsFatal bool              `json:"portsFatal,omitempty"` // 端口被占就算失败，否则只提醒
 	Disk       int64             `json:"disk,omitempty"`
@@ -101,5 +101,6 @@ type Port struct {
 // Result 是一件活的结果，Error 为空就是成功。
 type Result struct {
 	Error   string            `json:"error"`
+	Lost    bool              `json:"lost,omitempty"` // 做到一半断了，不知道做没做成
 	Outputs map[string]string `json:"outputs,omitempty"`
 }

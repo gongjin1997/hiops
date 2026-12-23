@@ -26,9 +26,10 @@ type installRow struct {
 	Kind      string   `json:"kind"`
 	Version   string   `json:"version"` // 装好的版本，没装成过为空
 	Status    string   `json:"status"`
-	Action    string   `json:"action"` // 最近一次做的是什么
-	Target    string   `json:"target"` // 最近一次要装的版本
-	Latest    string   `json:"latest"` // 库里更新的版本，没有为空
+	CheckedAt *int64   `json:"checkedAt"` // 最近一次知道好不好是什么时候，没写检查的为空
+	Action    string   `json:"action"`    // 正在做或最近一次做的是什么
+	Target    string   `json:"target"`    // 最近一次要装的版本
+	Latest    string   `json:"latest"`    // 库里更新的版本，没有为空
 	Hosts     []string `json:"hosts"`
 	Address   string   `json:"address"`  // 第一个网址
 	Outdated  bool     `json:"outdated"` // 取自别的安装的参数，那边已经变了
@@ -37,6 +38,12 @@ type installRow struct {
 	UpdatedAt int64    `json:"updatedAt"`
 	RemovedAt *int64   `json:"removedAt"`
 }
+
+// 装好以后，除了核心给的状态，还要看机器在不在、安装包写没写检查，免得把不知道说成正常。
+const (
+	statusOffline   = "offline"   // 有机器离线，上面的服务现在好不好不知道
+	statusInstalled = "installed" // 装好了，安装包没写检查，好不好看不出来
+)
 
 // library 是整理好的安装包库：包名 → 各版本，新的在前。
 func (s *Server) library() (map[string][]core.Package, error) {
@@ -50,7 +57,7 @@ func (s *Server) library() (map[string][]core.Package, error) {
 
 func (s *Server) row(i *core.Install, versions []core.Package, hosts map[string]core.Host) (installRow, []core.Output, error) {
 	r := installRow{ID: i.ID, Env: i.Env, Name: i.Name, Package: i.Package, Title: i.Package, Kind: pack.Product, Version: i.Version, Status: i.Status(),
-		Action: i.Last.Action, Target: i.Last.Version, Hosts: []string{}, CreatedBy: i.CreatedBy, CreatedAt: i.CreatedAt, UpdatedAt: i.UpdatedAt, RemovedAt: i.RemovedAt}
+		Action: i.Shown().Action, Target: i.Last.Version, Hosts: []string{}, CreatedBy: i.CreatedBy, CreatedAt: i.CreatedAt, UpdatedAt: i.UpdatedAt, RemovedAt: i.RemovedAt}
 	if i.Last.CreatedAt > r.UpdatedAt {
 		r.UpdatedAt = i.Last.CreatedAt
 	}
@@ -60,9 +67,26 @@ func (s *Server) row(i *core.Install, versions []core.Package, hosts map[string]
 			r.Latest = versions[0].Version
 		}
 	}
+	offline := false
 	for _, id := range i.Machines() {
 		if name := hosts[id].Name; !slices.Contains(r.Hosts, name) {
 			r.Hosts = append(r.Hosts, name)
+		}
+		offline = offline || !hosts[id].Online
+	}
+	if r.Status == core.StatusOK || r.Status == core.StatusUnhealthy {
+		at := slices.IndexFunc(versions, func(p core.Package) bool { return p.Version == i.Version })
+		checks := at >= 0 && len(versions[at].Spec.Check) > 0
+		if checks {
+			if r.CheckedAt = i.Last.FinishedAt; i.Check != nil {
+				r.CheckedAt = i.Check.FinishedAt
+			}
+		}
+		switch {
+		case offline:
+			r.Status = statusOffline
+		case !checks:
+			r.Status = statusInstalled
 		}
 	}
 	changed, err := s.core.Changed(i)
@@ -219,7 +243,7 @@ func (s *Server) detail(id string) (*installDetail, error) {
 		}
 		d.UsedBy = append(d.UsedBy, userView{users[j].ID, users[j].Name, len(changed) > 0})
 	}
-	if d.Run, err = s.core.Run(i.Last.ID); err != nil {
+	if d.Run, err = s.core.Run(i.Shown().ID); err != nil {
 		return nil, err
 	}
 	d.Runs, err = s.core.Runs(id)
@@ -378,7 +402,8 @@ func (s *Server) export(c *call) (any, error) {
 		return nil, err
 	}
 	rows := [][]string{{"名称", "软件", "版本", "状态", "机器", "访问信息", "安装人", "安装时间"}}
-	status := map[string]string{core.StatusRunning: "执行中", core.StatusOK: "正常", core.StatusUnhealthy: "检查没过", core.StatusFailed: "没做完"}
+	status := map[string]string{core.StatusRunning: "执行中", core.StatusOK: "正常", core.StatusUnhealthy: "检查没过", core.StatusFailed: "没做完",
+		statusOffline: "有机器离线", statusInstalled: "已装好"}
 	for i := range all {
 		r, outputs, err := s.row(&all[i], lib[all[i].Package], hosts)
 		if err != nil {

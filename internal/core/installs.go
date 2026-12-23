@@ -27,31 +27,47 @@ type Install struct {
 	CreatedAt int64
 	UpdatedAt int64
 	RemovedAt *int64
-	Last      *Run // 最近一次执行
+	Last      *Run // 最近一次改动：安装、升级、改设置、回退或卸载
+	Check     *Run // 那以后最近做完的一次检查，没有为 nil
+	Doing     *Run // 正在做的检查，没有为 nil
 }
 
-// 安装的状态，由最近一次执行推出来。
+// 安装的状态，由最近的改动和检查推出来。
 const (
-	StatusRunning   = "running"   // 正在执行
-	StatusOK        = "ok"        // 装好了
+	StatusRunning   = "running"   // 正在改动，或者有人点了检查正在做
+	StatusOK        = "ok"        // 装好了，最近一次检查也过了
 	StatusUnhealthy = "unhealthy" // 装好了，但最近一次检查没过
-	StatusFailed    = "failed"    // 最近一次安装、升级或卸载没做完
+	StatusFailed    = "failed"    // 最近一次改动没做完
 	StatusRemoved   = "removed"   // 已卸载
+	StatusForgotten = "forgotten" // 只删了平台上的记录，机器上的东西没动
 )
 
-// Status 返回现在的状态。
+// Status 返回现在的状态。平台自动做的检查不影响它，做完有了结果才算。
 func (i *Install) Status() string {
-	switch r := i.Last; {
-	case i.RemovedAt != nil:
+	switch {
+	case i.RemovedAt != nil && i.Last.Action == ActionUninstall && i.Last.Status == RunSuccess:
 		return StatusRemoved
-	case r.active():
+	case i.RemovedAt != nil:
+		return StatusForgotten
+	case i.Last.active() || i.Doing != nil && !i.Doing.auto():
 		return StatusRunning
-	case r.Action == ActionCheck && r.Status == RunFailed:
+	case i.Last.Status != RunSuccess:
+		return StatusFailed
+	case i.Check != nil && i.Check.Status == RunFailed:
 		return StatusUnhealthy
-	case r.Action == ActionCheck || r.Status == RunSuccess:
-		return StatusOK
 	}
-	return StatusFailed
+	return StatusOK
+}
+
+// Shown 是最该给人看的那次执行：人点的检查、没过的自动检查，都没有就是最近一次改动。
+func (i *Install) Shown() *Run {
+	switch {
+	case i.Doing != nil && !i.Doing.auto():
+		return i.Doing
+	case i.Check != nil && (!i.Check.auto() || i.Check.Status == RunFailed):
+		return i.Check
+	}
+	return i.Last
 }
 
 // State 是一套安装用的版本、机器和参数。
@@ -98,7 +114,7 @@ func (c *Core) Installs(env string, removed bool) ([]Install, error) {
 		return nil, err
 	}
 	for i := range all {
-		if all[i].Last, err = c.lastRun(c.db, all[i].ID); err != nil {
+		if err := c.recent(c.db, &all[i]); err != nil {
 			return nil, err
 		}
 	}
@@ -117,8 +133,7 @@ func (c *Core) install(q querier, id string) (*Install, error) {
 	if err != nil {
 		return nil, err
 	}
-	i.Last, err = c.lastRun(q, id)
-	return &i, err
+	return &i, c.recent(q, &i)
 }
 
 // Request 是要装成什么样。没给的机器、参数沿用现在的。
@@ -205,7 +220,7 @@ func (c *Core) Change(id string, r Request, user string) (*Install, error) {
 	return c.act(id, p, action, want, false, user)
 }
 
-// Check 重新检查装好的服务。
+// Check 检查装好的服务。user 为空是平台自动做的。
 func (c *Core) Check(id, user string) (*Install, error) {
 	inst, err := c.Install(id)
 	if err != nil {
@@ -253,6 +268,9 @@ func (c *Core) act(id string, p *Package, action string, want *State, skipOfflin
 		if inst.Last.active() {
 			return Bad("正在%s，等它做完，或者先停止", ActionTitle(inst.Last.Action))
 		}
+		if err := c.dropCheck(tx, inst); err != nil {
+			return err
+		}
 		return c.start(tx, inst, p, action, want, skipOffline, user)
 	}); err != nil {
 		return nil, err
@@ -265,14 +283,20 @@ func (c *Core) act(id string, p *Package, action string, want *State, skipOfflin
 func (c *Core) Forget(id string) (*Install, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	inst, err := c.Install(id)
-	if err != nil {
-		return nil, err
-	}
-	if inst.Last.active() {
-		return nil, Bad("正在%s，先停止", ActionTitle(inst.Last.Action))
-	}
-	_, err = c.db.Exec("UPDATE installs SET removed_at = ? WHERE id = ? AND removed_at IS NULL", now(), id)
+	var inst *Install
+	err := c.tx(func(tx *sql.Tx) (err error) {
+		if inst, err = c.install(tx, id); err != nil {
+			return err
+		}
+		if inst.Last.active() {
+			return Bad("正在%s，先停止", ActionTitle(inst.Last.Action))
+		}
+		if err := c.dropCheck(tx, inst); err != nil {
+			return err
+		}
+		_, err = tx.Exec("UPDATE installs SET removed_at = ? WHERE id = ? AND removed_at IS NULL", now(), id)
+		return err
+	})
 	return inst, err
 }
 

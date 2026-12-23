@@ -15,7 +15,7 @@ import (
 
 const (
 	defaultTimeout      = 30 * 60 // 一步默认最多做 30 分钟
-	defaultCheckTimeout = 60      // 检查默认等 60 秒，给服务留启动时间
+	defaultCheckTimeout = 5 * 60  // 检查默认等 5 分钟，给服务留启动时间
 )
 
 var (

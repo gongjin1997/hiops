@@ -209,7 +209,7 @@ func (s *site) wait(id, want string) *installDetail {
 	s.t.Helper()
 	for range 600 {
 		if d := s.get(id); d.Status != core.StatusRunning {
-			if d.Status != want {
+			if d.Status != want && (want != core.StatusOK || d.Status != statusInstalled) {
 				s.t.Fatalf("状态是 %s，应该是 %s\n%s", d.Status, want, s.logs(d))
 			}
 			return d
@@ -340,6 +340,44 @@ outputs:
 	}
 }
 
+// 状态说实话：检查没过看得出来，自己好了也看得出来；机器离线、没写检查的不说成正常。
+func TestHealth(t *testing.T) {
+	t.Parallel()
+	s := newSite(t)
+	n := s.node("n1")
+	alive := filepath.Join(t.TempDir(), "alive")
+	s.pkg(map[string]string{"package.yaml": "name: svc\nversion: 1\nparams: [{name: FILE}]\ninstall:\n  - {name: 装, run: touch $FILE}\ncheck:\n  - {name: 活着, run: cat $FILE}\n  - {name: 别的都好, run: echo}\n"})
+	s.pkg(map[string]string{"package.yaml": "name: plain\nversion: 1\ninstall:\n  - {name: 装, run: echo}\n"})
+	on := map[string][]string{"node": {n.id}}
+	id := s.install(core.Request{Name: "服务", Package: "svc", Version: "1", Hosts: on, Params: map[string]string{"FILE": alive}})
+	d := s.wait(id, core.StatusOK)
+	if d.CheckedAt == nil || d.Status != core.StatusOK {
+		t.Fatalf("%+v", d.installRow)
+	}
+	os.Remove(alive)
+	s.ok("POST", "/api/installs/"+id+"/check", nil, nil)
+	d = s.wait(id, core.StatusUnhealthy)
+	if len(d.Run.Tasks) != 2 || d.Run.Tasks[0].Error == "" || d.Run.Tasks[1].Status != core.TaskSuccess {
+		t.Fatal(s.logs(d))
+	}
+	os.WriteFile(alive, nil, 0o600)
+	if err := s.core.Patrol(0); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "自己恢复正常", func() bool { return s.get(id).Status == core.StatusOK })
+
+	plain := s.get(s.install(core.Request{Name: "没写检查", Package: "plain", Version: "1", Hosts: on}))
+	if d := s.wait(plain.ID, core.StatusOK); d.Status != statusInstalled || d.CheckedAt != nil {
+		t.Fatalf("%+v", d.installRow)
+	}
+	srv := &Server{core: s.core}
+	i, _ := s.core.Install(id)
+	lib, _ := srv.library()
+	if row, _, err := srv.row(i, lib["svc"], map[string]core.Host{n.id: {Name: "n1"}}); err != nil || row.Status != statusOffline {
+		t.Fatal(row, err)
+	}
+}
+
 const script = `
 name: job
 version: %s
@@ -348,7 +386,6 @@ install:
   - {name: 做, run: '%s'}
 `
 
-// 停止要连脚本拉起的子进程一起停；停了能重试。
 // 写安装包的人改好脚本重新上传：重试用新的脚本，从头再做连步骤也用新的。
 func TestFixPackageAndRetry(t *testing.T) {
 	t.Parallel()
@@ -374,6 +411,7 @@ func TestFixPackageAndRetry(t *testing.T) {
 	contains(t, s.logs(s.wait(id, core.StatusOK)), "新加的一步", "多做一步")
 }
 
+// 停止要连脚本拉起的子进程一起停；停了能重试。
 func TestStop(t *testing.T) {
 	t.Parallel()
 	s := newSite(t)

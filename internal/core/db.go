@@ -350,9 +350,16 @@ type Event struct {
 	Detail string `json:"detail"`
 }
 
+// Platform 是平台自己做的事记在谁名下。
+const Platform = "平台"
+
 // Record 记一条操作。记不下来只写日志，不挡住操作本身。
 func (c *Core) Record(user, action, target, detail string) {
-	if _, err := c.db.Exec("INSERT INTO events(at, user, action, target, detail) VALUES(?,?,?,?,?)", now(), user, action, target, detail); err != nil {
+	record(c.db, user, action, target, detail)
+}
+
+func record(q querier, user, action, target, detail string) {
+	if _, err := q.Exec("INSERT INTO events(at, user, action, target, detail) VALUES(?,?,?,?,?)", now(), user, action, target, detail); err != nil {
 		log.Printf("操作记录没存上：%v", err)
 	}
 }

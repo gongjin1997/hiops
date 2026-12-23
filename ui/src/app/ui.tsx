@@ -125,14 +125,18 @@ const badge = <K extends string>(map: Record<K, [Tone, string]>) => function Sta
   return <Badge status={map[value][0]} text={map[value][1]} />;
 };
 export const actionText: Record<Action, string> = { install: "安装", upgrade: "升级", update: "改设置", rollback: "回退", check: "检查", uninstall: "卸载" };
-/** 安装的状态。正在做、没做完时说清楚是在做什么。 */
+/** 安装的状态。正在做、没做完时说清楚是在做什么；好不好看不出来的，不说成正常。 */
 export function InstallState({ status, action }: { status: InstallStatus; action: Action }) {
-  const map: Record<InstallStatus, [Tone, string]> = {
-    running: ["processing", `正在${actionText[action]}`], ok: ["success", "正常"], unhealthy: ["warning", "检查没过"],
-    failed: ["error", `${actionText[action]}没做完`], removed: ["default", "已卸载"],
+  const map: Record<InstallStatus, [Tone, string, string?]> = {
+    running: ["processing", `正在${actionText[action]}`], ok: ["success", "正常", "平台每 10 分钟自动检查一次"], unhealthy: ["error", "检查没过"],
+    installed: ["success", "已装好", "安装包没有写检查，服务好不好平台看不出来"], offline: ["warning", "有机器离线"],
+    failed: ["error", `${actionText[action]}没做完`], removed: ["default", "已卸载"], forgotten: ["default", "不再管理", "只删了平台上的记录，机器上的东西没动"],
   };
-  return <Badge status={map[status][0]} text={map[status][1]} />;
+  const [tone, text, title] = map[status];
+  return <Badge status={tone} text={text} title={title} />;
 }
+/** 装好了，没在做什么，也没出问题。 */
+export const settled = (s: InstallStatus) => s === "ok" || s === "installed";
 export const RunState = badge<RunStatus>({
   running: ["processing", "进行中"], stopping: ["processing", "正在停止"], success: ["success", "成功"], failed: ["error", "失败"], stopped: ["warning", "已停止"],
 });

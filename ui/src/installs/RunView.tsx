@@ -93,7 +93,7 @@ function TaskLog({ task, children }: { task: Task; children: ReactNode }) {
   const empty = () => {
     if (task.status === "waiting") return <State title="还没轮到这一步" />;
     if (task.status === "pending" && !task.online) return <State title={`${task.hostName} 离线了`}>它上线后会自动接着做。要是回不来了，可以停止，再从安装里去掉这台机器。</State>;
-    if (task.status === "pending") return <State title="等机器来领" />;
+    if (task.status === "pending") return <State title={task.busy ? `${task.hostName} 正在忙“${task.busy}”` : "等机器来领"}>{task.busy && "一台机器同一时间只做一件事，做完就轮到这里。"}</State>;
     if (task.status === "canceled") return <State title="没有做，已经停止" />;
     if (running) return <State title="正在执行，还没有输出" />;
     return <State title={query.isFetching ? "正在读日志" : "这一步没有输出"} />;
@@ -101,6 +101,9 @@ function TaskLog({ task, children }: { task: Task; children: ReactNode }) {
   return (
     <div className={s.runLog}>
       <div className={s.runBar}><div className={s.runHost}>{children}</div>{some && <CopyButton text={() => Promise.resolve(plainText(log))} label="复制日志" />}</div>
+      {running && !task.online && (
+        <div className={s.cut}>{task.hostName} 断线了。脚本在机器上照常跑，连上以后日志和结果会补过来。机器回不来了的话，点“停止”，再点一次就不等它了。</div>
+      )}
       {some && log.cut && (
         <div className={s.cut}>前面的日志太长，这里只有最后一段。<a className="hi-link" href={`/api/tasks/${task.id}/log.txt?attempt=${task.attempt}`} download>下载全部</a></div>
       )}

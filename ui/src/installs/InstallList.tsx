@@ -7,7 +7,7 @@ import { api } from "@/lib/api";
 import { useCan, useEnv, useHosts, useInstalls, usePackages, useRefresh } from "@/lib/data";
 import { useTime } from "@/lib/format";
 import type { InstallRow } from "@/lib/types";
-import { InstallState, Loaded, Panel, SearchBox, useAct } from "@/app/ui";
+import { InstallState, Loaded, Panel, SearchBox, settled, useAct } from "@/app/ui";
 import s from "./installs.module.css";
 
 export function InstallList() {
@@ -41,11 +41,11 @@ export function InstallList() {
                 { title: "类型", key: "kind", width: 100, render: (_, r) => (r.kind === "base" ? "基础环境" : "产品"),
                   filters: [{ text: "基础环境", value: "base" }, { text: "产品", value: "product" }], onFilter: (v, r) => r.kind === v },
                 { title: "状态", key: "status", width: 170, render: (_, r) => (
-                  <span className={s.status}><InstallState status={r.status} action={r.action} />{r.status !== "ok" ? null : r.outdated ? <Tag color="gold" title="它用到的安装改过，点进去更新">设置旧了</Tag> : r.latest && <Tag color="gold" title={`可以升级到 ${r.latest}`}>有新版本</Tag>}</span>
+                  <span className={s.status}><InstallState status={r.status} action={r.action} />{!settled(r.status) ? null : r.outdated ? <Tag color="gold" title="它用到的安装改过，点进去更新">设置旧了</Tag> : r.latest && <Tag color="gold" title={`可以升级到 ${r.latest}`}>有新版本</Tag>}</span>
                 ) },
-                { title: "机器", key: "hosts", ellipsis: true, render: (_, r) => (r.hosts.length > 3 ? `${r.hosts.slice(0, 3).join("、")} 等 ${r.hosts.length} 台` : r.hosts.join("、")) },
+                { title: "机器", key: "hosts", ellipsis: true, render: (_, r) => <span title={r.hosts.join("、")}>{r.hosts.length > 1 ? `${r.hosts[0]} 等 ${r.hosts.length} 台` : r.hosts[0]}</span> },
                 { title: "访问地址", key: "address", width: "18%", ellipsis: true, render: (_, r) => (r.address ? <a className="hi-link" href={r.address} target="_blank" rel="noreferrer">{r.address}</a> : "—") },
-                { title: removed ? "卸载时间" : "最近改动", key: "at", width: 160, render: (_, r) => <span className="hi-num">{time(r.removedAt ?? r.updatedAt)}</span> },
+                { title: removed ? "删除时间" : "最近改动", key: "at", width: 160, render: (_, r) => <span className="hi-num">{time(r.removedAt ?? r.updatedAt)}</span> },
               ]} />
           </Panel>
         );

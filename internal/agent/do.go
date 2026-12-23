@@ -42,9 +42,9 @@ func (a *Agent) do(ctx, work context.Context, t *proto.Task) proto.Result {
 	case proto.Run:
 		out, err = a.script(timeout, t, l)
 	case proto.HTTP:
-		err = until(timeout, l, func() error { return checkHTTP(timeout, t) })
+		err = until(timeout, l, t.Wait, func() error { return checkHTTP(timeout, t) })
 	case proto.TCP:
-		err = until(timeout, l, func() error { return checkTCP(timeout, t.Target) })
+		err = until(timeout, l, t.Wait, func() error { return checkTCP(timeout, t.Target) })
 	case proto.Clean:
 		dir := a.path("installs", t.Install)
 		if err = os.RemoveAll(dir); err == nil {
@@ -318,10 +318,10 @@ func (a *Agent) script(ctx context.Context, t *proto.Task, l *taskLog) (map[stri
 		return nil, err
 	}
 	var err error
-	if t.UntilOK {
+	if t.Wait > 0 {
 		// 检查类的命令没过就隔一会儿再试，输出有变化才写进日志。
 		var last []byte
-		err = until(ctx, l, func() error {
+		err = until(ctx, l, t.Wait, func() error {
 			var buf bytes.Buffer
 			err := a.exec(ctx, dir, t, output, &buf)
 			if !bytes.Equal(buf.Bytes(), last) {
@@ -337,11 +337,6 @@ func (a *Agent) script(ctx context.Context, t *proto.Task, l *taskLog) (map[stri
 		return nil, err
 	}
 	return readOutput(output, l)
-}
-
-func deadline(ctx context.Context) time.Time {
-	d, _ := ctx.Deadline()
-	return d
 }
 
 // render 把 *.tpl 里的 ${变量} 换成值，写成去掉 .tpl 的文件。不认识的 ${…} 原样留着。
@@ -515,9 +510,12 @@ func readOutput(file string, l *taskLog) (map[string]string, error) {
 	return out, s.Err()
 }
 
-// until 隔一会儿试一次，直到成功或超时，返回最后一次的错误。间隔从短到长：起得快的服务很快就能看到好了。
-func until(ctx context.Context, l *taskLog, try func() error) error {
-	last := ""
+// until 隔一会儿试一次，直到成功，或者试了 seconds 秒，返回最后一次的错误。间隔从短到长：起得快的服务很快就能看到好了。
+func until(ctx context.Context, l *taskLog, seconds int, try func() error) error {
+	last, end := "", time.Now().Add(time.Duration(seconds)*time.Second)
+	if d, ok := ctx.Deadline(); ok && d.Before(end) {
+		end = d
+	}
 	for wait := 100 * time.Millisecond; ; wait = min(wait*2, retryEvery) {
 		err := try()
 		if err == nil {
@@ -528,7 +526,7 @@ func until(ctx context.Context, l *taskLog, try func() error) error {
 			last = err.Error()
 			l.line("还没好：" + last)
 		}
-		if ctx.Err() == nil && time.Until(deadline(ctx)) > wait {
+		if ctx.Err() == nil && time.Until(end) > wait {
 			sleep(ctx, wait)
 			continue
 		}

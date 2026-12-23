@@ -29,17 +29,17 @@ export interface Spec {
 export interface Package { name: string; version: string; spec: Spec; files: { path: string; size: number }[]; size: number; createdBy: string; createdAt: number }
 export interface Incoming { name: string; size: number; at: number }
 
-export type InstallStatus = "running" | "ok" | "unhealthy" | "failed" | "removed";
+export type InstallStatus = "running" | "ok" | "installed" | "offline" | "unhealthy" | "failed" | "removed" | "forgotten";
 export type Action = "install" | "upgrade" | "update" | "rollback" | "check" | "uninstall";
 export interface InstallRow {
   id: string; env: string; name: string; package: string; title: string; kind: "base" | "product"; version: string; status: InstallStatus;
-  action: Action; target: string; latest: string; hosts: string[]; address: string; outdated: boolean;
+  checkedAt: number | null; action: Action; target: string; latest: string; hosts: string[]; address: string; outdated: boolean;
   createdBy: string; createdAt: number; updatedAt: number; removedAt: number | null;
 }
 export type TaskStatus = "waiting" | "pending" | "running" | "success" | "failed" | "canceled" | "skipped";
 export interface Task {
   id: number; step: number; hostId: string; hostName: string; hostIp: string; online: boolean; role: string; status: TaskStatus; attempt: number;
-  error: string; startedAt: number | null; finishedAt: number | null;
+  error: string; busy?: string; startedAt: number | null; finishedAt: number | null;
 }
 export type RunStatus = "running" | "stopping" | "success" | "failed" | "stopped";
 export interface Run {

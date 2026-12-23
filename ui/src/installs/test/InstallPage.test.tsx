@@ -19,7 +19,7 @@ function open(run: Partial<Run>, role: Me["user"]["role"] = "operator", version 
     status: "failed", createdBy: "wang", createdAt: 1, finishedAt: 2, tasks: [task(0, "success"), task(1, "success"), task(2, "failed", "连不上\n第二行")], ...run,
   };
   const detail: InstallDetail = {
-    id: "i1", name: "某服务", package: "svc", title: "某服务", kind: "product", version, target: "1.1.0", status: "failed", action: last.action, hosts: ["node-1"], latest: "", updatedAt: 1,
+    id: "i1", name: "某服务", package: "svc", title: "某服务", kind: "product", version, target: "1.1.0", status: "failed", action: last.action, hosts: ["node-1"], latest: "", updatedAt: 1, checkedAt: null,
     roles: [], params: {}, sources: [], outputs: [], usedBy: [], versions: ["1.1.0", "1.0.0"], canCheck: true, canUninstall: true, run: last, runs: [last], createdBy: "wang", createdAt: 1, env: "e1", address: "", outdated: false, removedAt: null,
   };
   const client = new QueryClient();
@@ -62,9 +62,10 @@ it("第一次安装没得回退，第一步就失败时没有从头再做", asyn
 });
 
 it("检查没过只能重新检查；卸载没做完不能回退；停在半路可以接着做", async () => {
-  open({ action: "check", version: "1.0.0" });
-  await screen.findByText("“能打开”在 node-1 上没做成");
-  expect(names()).toEqual(["重新检查"]);
+  open({ action: "check", version: "1.0.0", tasks: [task(1, "failed", "进程不在"), task(2, "failed", "连不上")] });
+  await screen.findByText("“能打开”在 node-1 上没过"); // 每一项没过的都说出来
+  expect(screen.getByText("“启动”在 node-1 上没过")).toBeTruthy();
+  expect(names()).toEqual(["重新检查", "从头再做"]);
   cleanup();
   open({ action: "uninstall" });
   await screen.findByText("“能打开”在 node-1 上没做成");

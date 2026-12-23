@@ -246,11 +246,30 @@ func (c *call) id() (int64, error) {
 	return id, nil
 }
 
+const patrolEvery = 10 * time.Minute
+
+// patrol 隔一会儿把装好的服务检查一遍，服务自己挂了页面上也看得到。
+func (s *Server) patrol(ctx context.Context) {
+	tick := time.NewTicker(time.Minute)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+			if err := s.core.Patrol(patrolEvery); err != nil && ctx.Err() == nil {
+				log.Printf("自动检查没做成：%v", err)
+			}
+		}
+	}
+}
+
 // Serve 开始监听，ctx 结束时停下。
 func (s *Server) Serve(ctx context.Context, addr, cert, key string) error {
 	h := &http.Server{Addr: addr, Handler: s, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute}
 	// 不等手上的请求：机器问活的请求会挂着，断了它们自己会重连。
 	defer context.AfterFunc(ctx, func() { h.Close() })()
+	go s.patrol(ctx)
 	var err error
 	if cert != "" {
 		err = h.ListenAndServeTLS(cert, key)

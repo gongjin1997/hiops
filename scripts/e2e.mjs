@@ -230,8 +230,7 @@ uninstall:
     await text("“等放行”在 node-2 上没做成");
     writeFileSync(join(work, "open-node-2"), "");
     await click("重试");
-    await broken().waitFor({ state: "detached" });
-    await healthy();
+    await text("已装好"); // 安装包没写检查，好不好看不出来，不能说正常
   });
 
   await step("升级平台：不用重新登录，机器自己跟上，装好的服务不断", async () => {
@@ -247,6 +246,18 @@ uninstall:
     await click("检查");
     await page.getByText("检查 1.1.0").first().waitFor();
     await healthy();
+  });
+
+  await step("产品自己挂了：检查看得出来，从头再做拉起来", async () => {
+    const id = new URL(page.url()).pathname.split("/").at(-1);
+    asRoot("sh", "-c", `kill $(cat ${systemd ? "/root" : work}/.hiops-demo/${id}/pid)`);
+    await click("检查");
+    await text("“网页能打开，版本对”在 node-2 上没过");
+    await look("检查没过");
+    await click("从头再做");
+    await page.getByText("上没过").first().waitFor({ state: "detached" });
+    await healthy();
+    check((await site(address)).includes("版本 1.1.0"), "从头再做以后，产品的网页还是打不开");
   });
 
   await step("给别人开只读账号，只能看", async () => {

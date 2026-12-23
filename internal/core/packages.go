@@ -248,7 +248,7 @@ func (c *Core) DeletePackage(name, version string) (*Package, error) {
 		return nil, err
 	}
 	used, err := list(c.db, func(scan func(...any) error, s *string) error { return scan(s) }, `
-		SELECT i.name FROM installs i JOIN runs r ON r.id = (SELECT id FROM runs WHERE install_id = i.id ORDER BY created_at DESC, id LIMIT 1)
+		SELECT i.name FROM installs i JOIN runs r ON r.id = `+lastChange+`
 		WHERE i.removed_at IS NULL AND i.package = ?1 AND (i.version = ?2 OR r.version = ?2) ORDER BY i.name`, name, version)
 	if err != nil {
 		return nil, err

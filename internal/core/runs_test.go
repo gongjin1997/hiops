@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"hiops/internal/proto"
 )
@@ -358,6 +359,137 @@ func TestUpgradeAndRollback(t *testing.T) {
 	status(t, c, i.ID, StatusOK)
 }
 
+const service = `
+name: svc
+version: 1
+install:
+  - {name: 装, run: install}
+check:
+  - {name: 进程在, run: alive, timeout: 1h}
+  - {name: 接口通, http: "http://${HIOPS_IP}/", timeout: 20s}
+`
+
+// 检查每一步都做，一次看全哪些不好；服务坏了、好了各记一笔。
+func TestCheck(t *testing.T) {
+	c := open(t)
+	a := host(t, c, "a", "10.0.0.1")
+	addPackage(t, c, service)
+	i := install(t, c, Request{Env: a.Env, Name: "服务", Package: "svc", Version: "1", Hosts: map[string][]string{"node": {a.ID}}})
+	do(t, c, a, proto.Result{})
+	do(t, c, a, proto.Result{})
+	if task := do(t, c, a, proto.Result{}); task.Wait != 3600 || task.Timeout != 3600 {
+		t.Fatal("装的时候等到超时为止", task.Wait, task.Timeout)
+	}
+	do(t, c, a, proto.Result{})
+	status(t, c, i.ID, StatusOK)
+
+	check := func(results ...string) *Install {
+		t.Helper()
+		if _, err := c.Check(i.ID, "admin"); err != nil {
+			t.Fatal(err)
+		}
+		if i = status(t, c, i.ID, StatusRunning); i.Shown().Action != ActionCheck {
+			t.Fatal(i.Shown().Action)
+		}
+		for _, text := range results {
+			if task := do(t, c, a, proto.Result{Error: text}); task == nil || task.Wait != checkWait || task.Timeout > checkTimeout {
+				t.Fatalf("%+v", task)
+			}
+		}
+		i, _ = c.Install(i.ID)
+		return i
+	}
+	i = check("进程不在", "连不上")
+	r, _ := c.Run(i.Shown().ID)
+	if i.Status() != StatusUnhealthy || r.Tasks[0].Error != "进程不在" || r.Tasks[1].Error != "连不上" {
+		t.Fatalf("%s %+v", i.Status(), r.Tasks)
+	}
+	check("进程不在", "")
+	if i = check("", ""); i.Status() != StatusOK {
+		t.Fatal(i.Status())
+	}
+	events, _ := c.Events("检查", 0, 10)
+	if len(events) != 2 || events[1].Action != "检查没过" || events[1].Detail != "进程不在" || events[0].Action != "检查恢复正常" || events[0].User != Platform {
+		t.Fatalf("%+v", events)
+	}
+
+	// 停掉检查，状态回到检查以前。
+	c.Check(i.ID, "admin")
+	i, _ = c.Install(i.ID)
+	if _, _, err := c.Stop(i.Doing.ID); err != nil {
+		t.Fatal(err)
+	}
+	status(t, c, i.ID, StatusOK)
+}
+
+// 平台自己隔一会儿检查一遍，不打扰人，给人点的让路。
+func TestPatrol(t *testing.T) {
+	c := open(t)
+	a := host(t, c, "a", "10.0.0.1")
+	addPackage(t, c, service)
+	on := map[string][]string{"node": {a.ID}}
+	i := install(t, c, Request{Env: a.Env, Name: "服务", Package: "svc", Version: "1", Hosts: on})
+	finish(t, c, a)
+	patrol := func(every time.Duration, results ...string) {
+		t.Helper()
+		if err := c.Patrol(every); err != nil {
+			t.Fatal(err)
+		}
+		for _, text := range results {
+			if task := do(t, c, a, proto.Result{Error: text}); task == nil {
+				t.Fatal("应该在检查")
+			}
+		}
+		if task := do(t, c, a, proto.Result{}); task != nil {
+			t.Fatal("不该再有活", task)
+		}
+	}
+	patrol(time.Hour) // 刚装好，还不用查
+	patrol(0, "", "")
+	patrol(0, "进程不在", "连不上")
+	i = status(t, c, i.ID, StatusUnhealthy)
+	if runs, _ := c.Runs(i.ID); len(runs) != 2 || runs[0].CreatedBy != "" || i.Shown().ID != runs[0].ID {
+		t.Fatalf("自动检查只留最近一次：%+v", runs)
+	}
+
+	// 正在查的时候：状态不变，机器重启了就再查一次，不算服务坏了。
+	patrol(0, "", "")
+	c.Patrol(0)
+	i = status(t, c, i.ID, StatusOK)
+	if runs, _ := c.Runs(i.ID); i.Doing == nil || i.Shown().Action != ActionInstall || len(runs) != 2 {
+		t.Fatal("正在做的自动检查不给人看", i.Doing, len(runs))
+	}
+	do(t, c, a, proto.Result{Lost: true, Error: "重启了"})
+	finish(t, c, a)
+	status(t, c, i.ID, StatusOK)
+
+	// 别的安装先做；等的时候说得出机器在忙谁的事。
+	c.Patrol(0)
+	other := install(t, c, Request{Env: a.Env, Name: "另一套", Package: "svc", Version: "1", Hosts: on})
+	task, _, _ := c.Claim(a, nil)
+	if task == nil || task.Install != other.ID {
+		t.Fatalf("人点的先做：%+v", task)
+	}
+	i, _ = c.Install(i.ID)
+	if r, _ := c.Run(i.Doing.ID); r.Tasks[0].Busy != "另一套" {
+		t.Fatalf("%+v", r.Tasks)
+	}
+	c.Finish(a, task.ID, proto.Result{})
+	c.Stop(other.Last.ID)
+
+	// 改设置时检查让路。
+	if _, err := c.Change(i.ID, Request{}, "admin"); err != nil {
+		t.Fatal(err)
+	}
+	i = status(t, c, i.ID, StatusRunning)
+	if got := finish(t, c, a); i.Doing != nil || !slices.Equal(got, []string{"prepare@a", "run install@a", "run alive@a", "http@a"}) {
+		t.Fatal(got)
+	}
+	online(t, c, a.ID, false)
+	patrol(0) // 离线的查不了，不算错
+	status(t, c, i.ID, StatusOK)
+}
+
 // 从集群里去掉一台：其他机器先改好，再按卸载步骤清理它；它离线就不管，但脚本知道去掉了谁。
 func TestRemoveHost(t *testing.T) {
 	c := open(t)
@@ -452,7 +584,8 @@ func TestForgetAndRename(t *testing.T) {
 	if _, err := c.Forget(i.ID); err != nil {
 		t.Fatal(err)
 	}
-	other := install(t, c, r) // 名字空出来了
+	status(t, c, i.ID, StatusForgotten) // 机器上的东西没动，不能说成已卸载
+	other := install(t, c, r)           // 名字空出来了
 	r.Name = "另一套"
 	install(t, c, r)
 	refused(t, c.Rename(other.ID, "另一套"), "已经有叫")

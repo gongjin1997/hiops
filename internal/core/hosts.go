@@ -200,9 +200,9 @@ func (c *Core) DeleteHost(id string) (*Host, error) {
 	return h, err
 }
 
-// InstallsOn 列出这台机器上装着的，和最近一次执行用到它的（装到一半也算）。
+// InstallsOn 列出这台机器上装着的，和最近一次改动用到它的（装到一半也算）。
 func (c *Core) InstallsOn(host string) ([]string, error) {
 	return list(c.db, func(scan func(...any) error, s *string) error { return scan(s) }, `
-		SELECT i.name FROM installs i JOIN runs r ON r.id = (SELECT id FROM runs WHERE install_id = i.id ORDER BY created_at DESC, id LIMIT 1)
+		SELECT i.name FROM installs i JOIN runs r ON r.id = `+lastChange+`
 		WHERE i.removed_at IS NULL AND (instr(i.hosts, '"' || ?1 || '"') OR instr(r.hosts, '"' || ?1 || '"')) ORDER BY i.name`, host)
 }

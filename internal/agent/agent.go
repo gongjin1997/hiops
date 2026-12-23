@@ -366,7 +366,7 @@ func (a *Agent) reportInterrupted(ctx context.Context) {
 			if n, _ := strconv.Atoi(pid); n > 0 && processID(n) == string(process) {
 				syscall.Kill(-n, syscall.SIGKILL)
 			}
-			a.report(ctx, id, proto.Result{Error: "做到一半时节点程序或机器重启了，点“重试”接着做"})
+			a.report(ctx, id, proto.Result{Lost: true, Error: "做到一半时节点程序或机器重启了，点“重试”接着做"})
 		}
 		if ctx.Err() == nil {
 			os.Remove(mark)

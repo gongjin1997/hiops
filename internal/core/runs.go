@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"hiops/internal/pack"
 	"hiops/internal/proto"
@@ -74,6 +75,9 @@ type Run struct {
 
 func (r *Run) active() bool { return r.Status == RunRunning || r.Status == RunStopping }
 
+// auto 报告是不是平台自动做的检查，这种执行没有发起人。
+func (r *Run) auto() bool { return r.Action == ActionCheck && r.CreatedBy == "" }
+
 // RunStep 是执行里的一步，开始时从安装包抄下来，之后换包也不影响这次。
 type RunStep struct {
 	Name    string `json:"name"`
@@ -82,7 +86,7 @@ type RunStep struct {
 	Script  string `json:"script,omitempty"`
 	Target  string `json:"target,omitempty"`
 	Expect  string `json:"expect,omitempty"`
-	UntilOK bool   `json:"untilOk,omitempty"`
+	Wait    int    `json:"wait,omitempty"` // 没过就再试，最多试这么多秒
 	Timeout int    `json:"timeout"`
 }
 
@@ -98,6 +102,7 @@ type Task struct {
 	Status     string `json:"status"`
 	Attempt    int    `json:"attempt"`
 	Error      string `json:"error"`
+	Busy       string `json:"busy,omitempty"` // 等机器来领时，它正在忙哪个安装的事
 	StartedAt  *int64 `json:"startedAt"`
 	FinishedAt *int64 `json:"finishedAt"`
 }
@@ -116,15 +121,34 @@ func (c *Core) scanRun(scan func(...any) error, r *Run) error {
 	return c.unseal(params, &r.Params)
 }
 
-func (c *Core) lastRun(q querier, install string) (*Run, error) {
-	var r Run
-	err := c.scanRun(q.QueryRow("SELECT "+runColumns+" FROM runs WHERE install_id = ? ORDER BY created_at DESC, id LIMIT 1", install).Scan, &r)
-	return &r, err
+// lastChange 是查询里“这个安装最近一次改动”的编号，检查不算改动。
+const lastChange = "(SELECT id FROM runs WHERE install_id = i.id AND action <> 'check' ORDER BY created_at DESC, rowid DESC LIMIT 1)"
+
+// recent 补上安装最近的改动和检查。
+func (c *Core) recent(q querier, i *Install) error {
+	latest := func(where string, args ...any) (*Run, error) {
+		var r Run
+		err := c.scanRun(q.QueryRow("SELECT "+runColumns+" FROM runs WHERE install_id = ? AND "+where+" ORDER BY created_at DESC, rowid DESC LIMIT 1", append([]any{i.ID}, args...)...).Scan, &r)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, nil
+		}
+		return &r, err
+	}
+	var err error
+	if i.Last, err = latest("action <> 'check'"); err != nil {
+		return err
+	}
+	if i.Check, err = latest("action = 'check' AND status IN ('success', 'failed') AND created_at >= ?", i.Last.CreatedAt); err != nil {
+		return err
+	}
+	i.Doing, err = latest("action = 'check' AND status IN ('running', 'stopping')")
+	return err
 }
 
-// Runs 列出一个安装的全部执行，新的在前。
+// Runs 列出一个安装的全部执行，新的在前。平台自动做的检查只留最近做完的一次。
 func (c *Core) Runs(install string) ([]Run, error) {
-	return list(c.db, c.scanRun, "SELECT "+runColumns+" FROM runs WHERE install_id = ? ORDER BY created_at DESC, id", install)
+	return list(c.db, c.scanRun, "SELECT "+runColumns+` FROM runs WHERE install_id = ? AND (action <> 'check' OR created_by <> '' OR status IN ('success', 'failed'))
+		ORDER BY created_at DESC, rowid DESC`, install)
 }
 
 // Run 取一次执行，连同每台机器上的活。
@@ -149,10 +173,12 @@ func (c *Core) run(q querier, id string) (*Run, error) {
 func tasksOf(q querier, run string) ([]Task, error) {
 	return list(q, func(scan func(...any) error, t *Task) error {
 		var seen int64
-		err := scan(&t.ID, &t.Step, &t.HostID, &t.HostName, &t.HostIP, &seen, &t.Role, &t.Status, &t.Attempt, &t.Error, &t.StartedAt, &t.FinishedAt)
+		err := scan(&t.ID, &t.Step, &t.HostID, &t.HostName, &t.HostIP, &seen, &t.Role, &t.Status, &t.Attempt, &t.Error, &t.Busy, &t.StartedAt, &t.FinishedAt)
 		t.Online = now()-seen < onlineFor.Milliseconds()
 		return err
-	}, `SELECT t.id, step, host_id, h.name, h.ip, h.last_seen, role, status, attempt, error, started_at, finished_at
+	}, `SELECT t.id, step, host_id, h.name, h.ip, h.last_seen, role, status, attempt, error,
+		CASE WHEN status = 'pending' THEN coalesce((SELECT i.name FROM tasks o JOIN runs r ON r.id = o.run_id JOIN installs i ON i.id = r.install_id
+			WHERE o.host_id = t.host_id AND o.status = 'running' AND o.run_id <> t.run_id LIMIT 1), '') ELSE '' END, started_at, finished_at
 		FROM tasks t JOIN hosts h ON h.id = t.host_id WHERE run_id = ? ORDER BY t.id`, run)
 }
 
@@ -164,18 +190,31 @@ type planned struct {
 	hosts map[string][]string
 }
 
+// 安装时服务起来要时间，检查等到超时为止。单独检查时服务应该已经好了：没过只再试几秒，排除一时的抖动；
+// 一步也不许做太久，免得占着机器。
+const (
+	checkWait    = 5
+	checkTimeout = 60
+)
+
 // plan 按执行种类挑出安装包里的步骤，前后加上平台自己的步骤。
 // removed 是从安装里去掉的机器，等其他机器都改好了再按卸载步骤清理它们。
 func plan(s *pack.Spec, action string, hosts, removed map[string][]string) []planned {
 	steps := func(steps []pack.Step, hosts map[string][]string, check bool) []planned {
 		var out []planned
 		for _, st := range steps {
-			p := planned{RunStep{Name: st.Name, Kind: proto.Run, Serial: st.Serial, Script: st.Run, Expect: st.Expect, UntilOK: check, Timeout: int(st.Timeout)}, st.On, st.First, hosts}
-			if st.HTTP != "" {
-				p.Kind, p.Target, p.UntilOK = proto.HTTP, st.HTTP, true
+			p := planned{RunStep{Name: st.Name, Kind: proto.Run, Serial: st.Serial, Script: st.Run, Expect: st.Expect, Timeout: int(st.Timeout)}, st.On, st.First, hosts}
+			switch {
+			case st.HTTP != "":
+				p.Kind, p.Target = proto.HTTP, st.HTTP
+			case st.TCP != "":
+				p.Kind, p.Target = proto.TCP, st.TCP
 			}
-			if st.TCP != "" {
-				p.Kind, p.Target, p.UntilOK = proto.TCP, st.TCP, true
+			switch {
+			case action == ActionCheck:
+				p.Wait, p.Timeout = checkWait, min(p.Timeout, checkTimeout)
+			case check || p.Kind != proto.Run:
+				p.Wait = p.Timeout
 			}
 			out = append(out, p)
 		}
@@ -358,6 +397,25 @@ func (c *Core) advance(tx *sql.Tx, runID string) error {
 		}
 		return c.finish(tx, r, RunStopped)
 	}
+	if r.Action == ActionCheck { // 检查每一步都做，一次看全哪些不好；改动做错一步就停
+		doing, failed := false, false
+		for _, t := range tasks {
+			if t.Status == TaskWaiting {
+				if err := set(t, TaskPending); err != nil {
+					return err
+				}
+			}
+			doing = doing || t.active() || t.Status == TaskWaiting
+			failed = failed || t.Status == TaskFailed
+		}
+		switch {
+		case doing:
+			return nil
+		case failed:
+			return c.finish(tx, r, RunFailed)
+		}
+		return c.finish(tx, r, RunSuccess)
+	}
 	for i := range r.Steps {
 		var waiting []Task
 		failed, active := false, false
@@ -399,17 +457,19 @@ func (c *Core) advance(tx *sql.Tx, runID string) error {
 
 // finish 结束一次执行。成功了才把安装改成新的样子，失败的话记录还是原来的版本和参数。
 func (c *Core) finish(tx *sql.Tx, r *Run, status string) error {
+	inst, err := c.install(tx, r.InstallID)
+	if err != nil {
+		return err
+	}
 	if _, err := tx.Exec("UPDATE runs SET status = ?, finished_at = ? WHERE id = ?", status, now(), r.ID); err != nil {
 		return err
 	}
-	inst, err := c.install(tx, r.InstallID)
-	if err != nil || status != RunSuccess {
-		return err
-	}
-	switch r.Action {
-	case ActionCheck:
+	switch {
+	case r.Action == ActionCheck:
+		return c.checked(tx, inst, r, status)
+	case status != RunSuccess:
 		return nil
-	case ActionUninstall:
+	case r.Action == ActionUninstall:
 		_, err = tx.Exec("UPDATE installs SET removed_at = ?, updated_at = ? WHERE id = ?", now(), now(), inst.ID)
 		return err
 	}
@@ -420,6 +480,83 @@ func (c *Core) finish(tx *sql.Tx, r *Run, status string) error {
 	_, err = tx.Exec("UPDATE installs SET version = ?, hosts = ?, params = ?, sources = ?, vars = ?, updated_at = ? WHERE id = ?",
 		r.Version, toJSON(r.Hosts), c.seal(r.Params), toJSON(r.Sources), c.seal(vars), now(), inst.ID)
 	return err
+}
+
+// checked 在一次检查做完时，把服务坏了、好了记进操作记录。自动检查隔一会儿就有一次，只留最近的。
+func (c *Core) checked(tx *sql.Tx, inst *Install, r *Run, status string) error {
+	wasOK := inst.Check == nil || inst.Check.Status == RunSuccess
+	switch {
+	case status == RunStopped:
+		return nil
+	case status == RunFailed && wasOK:
+		var reason string
+		if err := tx.QueryRow("SELECT error FROM tasks WHERE run_id = ? AND status = ? ORDER BY id LIMIT 1", r.ID, TaskFailed).Scan(&reason); err != nil {
+			return err
+		}
+		record(tx, Platform, "检查没过", inst.Name, reason)
+	case status == RunSuccess && !wasOK:
+		record(tx, Platform, "检查恢复正常", inst.Name, "")
+	}
+	old, err := list(tx, func(scan func(...any) error, id *string) error { return scan(id) },
+		"SELECT id FROM runs WHERE install_id = ? AND action = 'check' AND created_by = '' AND id <> ?", inst.ID, r.ID)
+	if err != nil {
+		return err
+	}
+	for _, id := range old {
+		if _, err := tx.Exec("DELETE FROM tasks WHERE run_id = ?", id); err != nil {
+			return err
+		}
+		if _, err := tx.Exec("DELETE FROM runs WHERE id = ?", id); err != nil {
+			return err
+		}
+		os.RemoveAll(filepath.Join(c.Dir, "logs", id))
+	}
+	return nil
+}
+
+// dropCheck 停掉正在做的检查，给改动或新的检查让路。
+func (c *Core) dropCheck(tx *sql.Tx, inst *Install) error {
+	if inst.Doing == nil {
+		return nil
+	}
+	if _, err := tx.Exec("UPDATE tasks SET status = ?, finished_at = ? WHERE run_id = ? AND status IN (?, ?, ?)", TaskCanceled, now(), inst.Doing.ID,
+		TaskWaiting, TaskPending, TaskRunning); err != nil {
+		return err
+	}
+	_, err := tx.Exec("UPDATE runs SET status = ?, finished_at = ? WHERE id = ?", RunStopped, now(), inst.Doing.ID)
+	return err
+}
+
+// Patrol 把装好的服务检查一遍，查过不到 every 的不查。没写检查的、有机器离线的查不了，跳过。
+func (c *Core) Patrol(every time.Duration) error {
+	envs, err := c.Envs()
+	if err != nil {
+		return err
+	}
+	for _, e := range envs {
+		all, err := c.Installs(e.ID, false)
+		if err != nil {
+			return err
+		}
+		for i := range all {
+			inst := &all[i]
+			at := inst.Last.FinishedAt
+			if inst.Check != nil {
+				at = inst.Check.FinishedAt
+			}
+			if inst.Doing != nil {
+				at = &inst.Doing.CreatedAt // 上一次还没查完，多半是机器中途离线了，过了时间重新来
+			}
+			if s := inst.Status(); s != StatusOK && s != StatusUnhealthy || now()-*at < every.Milliseconds() {
+				continue
+			}
+			var bad *Error
+			if _, err := c.Check(inst.ID, ""); err != nil && !errors.As(err, &bad) {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // vars 是脚本写出来的值：以前装的时候写的，加上这次已经做完的步骤写的。
@@ -442,7 +579,7 @@ func (c *Core) vars(q querier, inst *Install, runID string) (map[string]string, 
 }
 
 // Claim 给来问活的机器派活。known 是它手上正在做的：没在做的补发，已经取消的让它停。
-// 一台机器同一时间只做一件。
+// 一台机器同一时间只做一件，人点的先做，平台自动做的检查往后排。
 func (c *Core) Claim(host *Host, known []int64) (*proto.Task, []int64, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -461,33 +598,37 @@ func (c *Core) Claim(host *Host, known []int64) (*proto.Task, []int64, error) {
 	if len(known) > 0 {
 		return nil, cancel, nil
 	}
-	var id int64
-	var runID string
-	err := c.db.QueryRow("SELECT id, run_id FROM tasks WHERE host_id = ? AND status IN (?, ?) ORDER BY status = ? DESC, id LIMIT 1",
-		host.ID, TaskRunning, TaskPending, TaskRunning).Scan(&id, &runID)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil, nil
-	}
-	if err != nil {
-		return nil, nil, err
-	}
-	var task *proto.Task
-	err = c.tx(func(tx *sql.Tx) error {
-		if _, err := tx.Exec("UPDATE tasks SET status = ?, started_at = coalesce(started_at, ?) WHERE id = ?", TaskRunning, now(), id); err != nil {
-			return err
+	for {
+		var id int64
+		var runID string
+		err := c.db.QueryRow(`SELECT t.id, run_id FROM tasks t JOIN runs r ON r.id = t.run_id WHERE host_id = ? AND t.status IN (?, ?)
+			ORDER BY t.status = ? DESC, r.action = 'check' AND r.created_by = '', t.id LIMIT 1`, host.ID, TaskRunning, TaskPending, TaskRunning).Scan(&id, &runID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, nil, nil
 		}
-		var err error
-		task, err = c.task(tx, runID, id, host)
-		var bad *Error
-		if errors.As(err, &bad) { // 派不出去，多半是地址里用了没有的变量
-			if _, err := tx.Exec("UPDATE tasks SET status = ?, error = ?, finished_at = ? WHERE id = ?", TaskFailed, bad.Text, now(), id); err != nil {
+		if err != nil {
+			return nil, nil, err
+		}
+		var task *proto.Task
+		err = c.tx(func(tx *sql.Tx) error {
+			if _, err := tx.Exec("UPDATE tasks SET status = ?, started_at = coalesce(started_at, ?) WHERE id = ?", TaskRunning, now(), id); err != nil {
 				return err
 			}
-			return c.advance(tx, runID)
+			var err error
+			task, err = c.task(tx, runID, id, host)
+			var bad *Error
+			if errors.As(err, &bad) { // 派不出去，多半是地址里用了没有的变量。算它失败，再看别的
+				if _, err := tx.Exec("UPDATE tasks SET status = ?, error = ?, finished_at = ? WHERE id = ?", TaskFailed, bad.Text, now(), id); err != nil {
+					return err
+				}
+				return c.advance(tx, runID)
+			}
+			return err
+		})
+		if task != nil || err != nil {
+			return task, nil, err
 		}
-		return err
-	})
-	return task, nil, err
+	}
 }
 
 // task 写出一件活要的全部内容。
@@ -516,7 +657,7 @@ func (c *Core) task(q querier, runID string, id int64, host *Host) (*proto.Task,
 		return nil, err
 	}
 	st := r.Steps[step]
-	t.Kind, t.Script, t.Target, t.Expect, t.UntilOK, t.Timeout = st.Kind, st.Script, st.Target, st.Expect, st.UntilOK, st.Timeout
+	t.Kind, t.Script, t.Target, t.Expect, t.Wait, t.Timeout = st.Kind, st.Script, st.Target, st.Expect, st.Wait, st.Timeout
 
 	t.Env = variables(inst, p, r.Hosts, r.Params, hosts)
 	vars, err := c.vars(q, inst, r.ID)
@@ -582,13 +723,17 @@ func (c *Core) Finish(host *Host, id int64, res proto.Result) error {
 	defer c.mu.Unlock()
 	maps.DeleteFunc(res.Outputs, func(k, _ string) bool { return !outputName.MatchString(k) || strings.HasPrefix(k, "HIOPS_") })
 	err := c.tx(func(tx *sql.Tx) error {
-		var runID, status string
-		err := tx.QueryRow("SELECT run_id, r.status FROM tasks t JOIN runs r ON r.id = t.run_id WHERE t.id = ? AND host_id = ? AND t.status = ?",
-			id, host.ID, TaskRunning).Scan(&runID, &status)
+		var runID, status, action string
+		err := tx.QueryRow("SELECT run_id, r.status, r.action FROM tasks t JOIN runs r ON r.id = t.run_id WHERE t.id = ? AND host_id = ? AND t.status = ?",
+			id, host.ID, TaskRunning).Scan(&runID, &status, &action)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil // 已经收过，或者早就不等它了
 		}
 		if err != nil {
+			return err
+		}
+		if res.Lost && action == ActionCheck && status == RunRunning { // 检查做几遍都一样，断了就再做，不能当成服务坏了
+			_, err := tx.Exec("UPDATE tasks SET status = ?, started_at = NULL WHERE id = ?", TaskPending, id)
 			return err
 		}
 		result := TaskSuccess
@@ -615,7 +760,7 @@ func cut(s string, n int) string {
 	return s
 }
 
-// control 改一次执行，只对这个安装最近的那次有效。
+// control 改一次执行，只对这个安装最近的那次改动、正在做的检查有效。
 func (c *Core) control(id string, change func(*sql.Tx, *Run) error) (*Install, *Run, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -629,7 +774,7 @@ func (c *Core) control(id string, change func(*sql.Tx, *Run) error) (*Install, *
 		if inst, err = c.install(tx, r.InstallID); err != nil {
 			return err
 		}
-		if inst.Last.ID != id || inst.RemovedAt != nil {
+		if inst.RemovedAt != nil || id != inst.Last.ID && (inst.Doing == nil || id != inst.Doing.ID) {
 			return Bad("这次执行已经过去了，刷新页面看最新的")
 		}
 		if err := change(tx, r); err != nil {

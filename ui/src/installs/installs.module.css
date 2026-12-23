@@ -5,6 +5,7 @@
 .side > :last-child { flex: 1 0 auto; }
 
 .status { display: flex; align-items: center; gap: var(--hi-space-8); }
+.checked { margin-left: var(--hi-space-12); font-weight: 400; }
 
 /* 三步引导 */
 .guide { width: 100%; max-width: 960px; margin: auto; display: flex; flex-direction: column; gap: var(--hi-space-32); }
@@ -52,7 +53,7 @@
 .alerts { flex: none; display: flex; flex-direction: column; gap: var(--hi-space-8); padding: var(--hi-space-16) var(--hi-space-24); border-bottom: 1px solid var(--hi-color-split); }
 .reason { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 132px; overflow: auto; }
 .choices { display: flex; flex-wrap: wrap; gap: var(--hi-space-8); }
-.reason + .choices { margin-top: var(--hi-space-8); }
+.choices:not(:first-child) { margin-top: var(--hi-space-8); }
 .history { display: flex; flex-direction: column; }
 .record { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 var(--hi-space-8); padding: var(--hi-space-8) var(--hi-space-24); border-bottom: 1px solid var(--hi-color-split); cursor: pointer; }
 .record:hover { background: var(--hi-color-fill-1); }
