@@ -86,6 +86,7 @@
 }
 .ant-badge.ant-badge-status .ant-badge-status-processing::after { display: none !important; }
 @keyframes hi-spin { to { transform: rotate(360deg); } }
+.hi-spin { animation: hi-spin 1s linear infinite; }
 @media (prefers-reduced-motion: reduce) {
-  .ant-badge.ant-badge-status .ant-badge-status-processing { animation: none; }
+  .ant-badge.ant-badge-status .ant-badge-status-processing, .hi-spin { animation: none; }
 }

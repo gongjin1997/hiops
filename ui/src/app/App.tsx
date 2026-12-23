@@ -2,6 +2,7 @@ import { createBrowserRouter, Navigate, RouterProvider } from "react-router";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { App as AntApp, Button, ConfigProvider } from "antd";
 import zhCN from "antd/locale/zh_CN";
+import { LoaderCircle } from "lucide-react";
 import { drawerConfig, modalConfig, theme } from "@/design/theme";
 import { ApiError } from "@/lib/api";
 import { LoginPage } from "@/login/LoginPage";
@@ -25,6 +26,9 @@ const crashed = (
     刷新后再试；还是不行的话，把浏览器控制台里的错误发给开发人员。
   </State>
 );
+
+/** 按钮转圈用自己的图标：组件库自带的要等收起的动画放完才消失，点得快、或者系统关了动画效果时会一直留在那里。 */
+const spinner = <LoaderCircle className="hi-spin" size={14} role="img" aria-label="正在处理" />;
 
 const router = createBrowserRouter([
   { path: "/login", element: <LoginPage />, errorElement: crashed },
@@ -50,7 +54,7 @@ const router = createBrowserRouter([
 
 export function App() {
   return (
-    <ConfigProvider locale={zhCN} theme={theme} modal={modalConfig} drawer={drawerConfig} button={{ autoInsertSpace: false }}>
+    <ConfigProvider locale={zhCN} theme={theme} modal={modalConfig} drawer={drawerConfig} button={{ autoInsertSpace: false, loadingIcon: spinner }}>
       <AntApp style={{ height: "100%" }}>
         <QueryClientProvider client={client}>
           <RouterProvider router={router} />
