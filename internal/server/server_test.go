@@ -279,6 +279,7 @@ install:
       mkdir -p "$WORK/$HIOPS_HOSTNAME"
       cp conf/app.conf "$WORK/$HIOPS_HOSTNAME/"
       ./bin/tool.sh
+      stat -c '%a %n' conf/app.conf conf/app.conf.tpl bin/tool.sh .
       echo "TOKEN=tok-$HIOPS_INDEX" >> "$HIOPS_OUTPUT"
       echo "这行不对" >> "$HIOPS_OUTPUT"
   - name: 起后台服务
@@ -312,7 +313,13 @@ outputs:
 		t.Fatalf("%v\n%s\n应该是\n%s", err, conf, want)
 	}
 	logs := s.logs(d)
-	contains(t, logs, "密码是 ******，第 0 台", "密码是 ******，第 1 台", "工具能执行", "这行不对", "口令 ******", "✓ 正常")
+	contains(t, logs, "密码是 ******，第 0 台", "密码是 ******，第 1 台", "工具能执行", "这行不对", "口令 ******", "✓ 正常",
+		"600 conf/app.conf\n644 conf/app.conf.tpl\n755 bin/tool.sh\n755 .") // 填进了密码的只有 root 能读，其他的别的用户也能用
+	for _, dir := range []string{a.dir, filepath.Join(a.dir, "installs"), filepath.Join(a.dir, "installs", id)} {
+		if info, _ := os.Stat(dir); info.Mode().Perm()&0o011 != 0o011 {
+			t.Fatal("别的用户要能走进工作目录", dir, info.Mode())
+		}
+	}
 	if strings.Contains(logs, secret.Value) || strings.Contains(logs, "tok-") {
 		t.Fatal("日志里漏了密码", logs)
 	}
@@ -608,11 +615,24 @@ func TestSample(t *testing.T) {
 	if len(all) != 2 || all[0].Name != "demo-store" || all[1].Name != "demo-app" {
 		t.Fatal(len(all))
 	}
-	code, data := s.call("GET", "/api/sample.tar.gz?name=demo-app", nil)
-	if code != 200 || !strings.HasPrefix(data, "\x1f\x8b") {
-		t.Fatal(code)
+	// 下载下来再传回去，还是同一个包
+	code, data := s.call("GET", "/api/packages/demo-app/1.0.0/download", nil)
+	if code != 200 {
+		t.Fatal(code, data)
 	}
-	s.refused("GET", "/api/sample.tar.gz?name=../x", nil, 400, "没有这个示例包")
+	var again core.Package
+	s.ok("POST", "/api/packages?replace=1", strings.NewReader(data), &again)
+	if again.Name != "demo-app" || again.Digest != all[1].Digest || len(again.Files) != len(all[1].Files) {
+		t.Fatalf("%+v\n%+v", again, all[1])
+	}
+	s.refused("GET", "/api/packages/demo-app/9/download", nil, 404, "没有 demo-app 9")
+	// 平台上的文件坏了，不能让人以为下完了
+	os.RemoveAll(filepath.Join(s.dir, "blobs"))
+	if res, err := s.client.Get(s.url + "/api/packages/demo-app/1.0.0/download"); err == nil {
+		if _, err := io.ReadAll(res.Body); err == nil {
+			t.Fatal("没下完也要看得出来")
+		}
+	}
 	s.refused("POST", "/api/packages", strings.NewReader("不是压缩包"), 400, "")
 	s.refused("DELETE", "/api/packages/demo-app/9", nil, 404, "没有 demo-app 9")
 }

@@ -70,7 +70,7 @@ func TestOrder(t *testing.T) {
 
 	for _, h := range []*Host{b, w, a} { // 第一步每台都做
 		task := do(t, c, h, proto.Result{})
-		if task.Kind != proto.Prepare || !task.PortsFatal || len(task.Files) != 1 {
+		if task.Kind != proto.Prepare || len(task.Files) != 1 {
 			t.Fatalf("%+v", task)
 		}
 		if wants := h != w; wants != (len(task.Ports) == 1) {
@@ -82,7 +82,8 @@ func TestOrder(t *testing.T) {
 	}
 	task := do(t, c, a, proto.Result{Outputs: map[string]string{"JOIN": "abc123", "HIOPS_IP": "伪造", "bad": "x"}})
 	want := map[string]string{"HIOPS_ACTION": "install", "HIOPS_ROLE": "master", "HIOPS_INDEX": "0", "HIOPS_IP": "10.0.0.1", "HIOPS_HOSTS": "10.0.0.1 10.0.0.2 10.0.0.3",
-		"HIOPS_HOSTS_MASTER": "10.0.0.1 10.0.0.2", "HIOPS_HOSTS_WORKER": "10.0.0.3 10.0.0.1", "HIOPS_FIRST_WORKER": "10.0.0.3", "PORT": "6443", "HIOPS_VERSION": "1.0", "HIOPS_ARCH": "amd64"}
+		"HIOPS_HOSTS_MASTER": "10.0.0.1 10.0.0.2", "HIOPS_HOSTS_WORKER": "10.0.0.3 10.0.0.1", "HIOPS_FIRST_WORKER": "10.0.0.3",
+		"HIOPS_NAMES": "a b w", "HIOPS_NAMES_WORKER": "w a", "PORT": "6443", "HIOPS_VERSION": "1.0", "HIOPS_ARCH": "amd64"}
 	for k, v := range want {
 		if task.Env[k] != v {
 			t.Errorf("%s 是 %q，应该是 %q", k, task.Env[k], v)
@@ -782,5 +783,53 @@ func TestLogs(t *testing.T) {
 	}
 	if s := got.String(); strings.Contains(s, "�") || strings.Count(s, "\n") != 20002 {
 		t.Fatal("分段读不能切坏汉字", strings.Count(s, "\n"))
+	}
+}
+
+// 端口只在头一回用到时查：换了端口、加了机器都要查，已经是自己占着的不查。
+func TestPorts(t *testing.T) {
+	c := open(t)
+	a, b := host(t, c, "a", "10.0.0.1"), host(t, c, "b", "10.0.0.2")
+	addPackage(t, c, `
+name: es
+version: 1.0
+hosts: [{role: node, max: 3}]
+params:
+  - {name: PORT, title: 端口, type: port, default: 9200}
+  - {name: INNER, title: 内部端口, type: port, default: 9300}
+install:
+  - {name: 装, run: x}
+`)
+	ports := func(h *Host, res proto.Result) (out []int) {
+		t.Helper()
+		task := do(t, c, h, res)
+		if task == nil || task.Kind != proto.Prepare {
+			t.Fatalf("%+v", task)
+		}
+		for _, p := range task.Ports {
+			out = append(out, p.Port)
+		}
+		return out
+	}
+	on := func(ids ...string) map[string][]string { return map[string][]string{"node": ids} }
+	i := install(t, c, Request{Env: a.Env, Name: "搜索", Package: "es", Version: "1.0", Hosts: on(a.ID)})
+	if got := ports(a, proto.Result{Error: "9200 被占了"}); !slices.Equal(got, []int{9200, 9300}) {
+		t.Fatal(got)
+	}
+	if _, _, err := c.Retry(i.Last.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := ports(a, proto.Result{}); !slices.Equal(got, []int{9200, 9300}) {
+		t.Fatal("没通过的下次还要查", got)
+	}
+	finish(t, c, a)
+	if _, err := c.Change(i.ID, Request{Hosts: on(a.ID, b.ID), Params: map[string]string{"INNER": "9400"}}, "admin"); err != nil {
+		t.Fatal(err)
+	}
+	if got := ports(a, proto.Result{}); !slices.Equal(got, []int{9400}) {
+		t.Fatal("只查换了的", got)
+	}
+	if got := ports(b, proto.Result{}); !slices.Equal(got, []int{9200, 9400}) {
+		t.Fatal("新加的机器都要查", got)
 	}
 }

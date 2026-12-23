@@ -649,11 +649,10 @@ func (c *Core) task(q querier, runID string, id int64, host *Host) (*proto.Task,
 	if err != nil {
 		return nil, err
 	}
-	var step, runs int
+	var step int
 	t := &proto.Task{ID: id, Install: inst.ID, Digest: p.Digest, Files: p.Files}
 	var role string
-	if err := q.QueryRow("SELECT step, role, attempt, (SELECT count(*) FROM runs WHERE install_id = ?) FROM tasks WHERE id = ?", inst.ID, id).
-		Scan(&step, &role, &t.Attempt, &runs); err != nil {
+	if err := q.QueryRow("SELECT step, role, attempt FROM tasks WHERE id = ?", id).Scan(&step, &role, &t.Attempt); err != nil {
 		return nil, err
 	}
 	st := r.Steps[step]
@@ -679,17 +678,21 @@ func (c *Core) task(q querier, runID string, id int64, host *Host) (*proto.Task,
 		"HIOPS_INDEX": strconv.Itoa(slices.Index(r.Hosts[role], host.ID)),
 		"HIOPS_IP":    host.IP, "HIOPS_HOSTNAME": host.Name, "HIOPS_ARCH": host.Facts.Arch,
 	})
+	var mine map[string]bool
+	if t.Kind == proto.Prepare {
+		if mine, err = c.portsOf(q, inst.ID, host.ID, p.Spec); err != nil {
+			return nil, err
+		}
+	}
 	for _, param := range p.Spec.Params {
 		value := r.Params[param.Name]
 		if param.Type == pack.TypePassword && len(value) >= 4 {
 			t.Secrets = append(t.Secrets, value)
 		}
-		if port, err := strconv.Atoi(value); err == nil && param.Type == pack.TypePort && t.Kind == proto.Prepare && uses(r, param, host.ID) {
+		if port, err := strconv.Atoi(value); err == nil && param.Type == pack.TypePort && t.Kind == proto.Prepare && !mine[value] && uses(r, param, host.ID) {
 			t.Ports = append(t.Ports, proto.Port{Title: param.Title, Port: port})
 		}
 	}
-	// 只有头一次装才因为端口被占而停下；以后占着端口的多半就是它自己。
-	t.PortsFatal = r.Action == ActionInstall && runs == 1
 	for _, o := range p.Spec.Outputs { // 脚本写出来的值，标了保密的也要在日志里遮住
 		for _, name := range pack.Refs(string(o.Value)) {
 			if v := vars[name]; o.Secret && len(v) >= 4 {
@@ -704,6 +707,21 @@ func (c *Core) task(q querier, runID string, id int64, host *Host) (*proto.Task,
 		}
 	}
 	return t, nil
+}
+
+// portsOf 是这套安装在一台机器上用过的端口：以前查过，现在占着它的就是这套安装自己，不用再查。
+func (c *Core) portsOf(q querier, install, host string, s *pack.Spec) (map[string]bool, error) {
+	before, err := list(q, c.scanRun, "SELECT "+runColumns+` FROM runs WHERE install_id = ? AND action NOT IN ('check', 'uninstall')
+		AND id IN (SELECT run_id FROM tasks WHERE host_id = ? AND step = 0 AND status IN ('success', 'skipped'))`, install, host)
+	out := map[string]bool{}
+	for _, r := range before {
+		for _, param := range s.Params {
+			if param.Type == pack.TypePort && uses(&r, param, host) {
+				out[r.Params[param.Name]] = true
+			}
+		}
+	}
+	return out, err
 }
 
 func uses(r *Run, param pack.Param, host string) bool {

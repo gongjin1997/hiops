@@ -100,11 +100,7 @@ func (a *Agent) prepare(ctx context.Context, t *proto.Task, l *taskLog) error {
 		}
 	}
 	if len(busy) > 0 {
-		text := strings.Join(busy, "；")
-		if t.PortsFatal {
-			return errors.New(text + "。换个端口，或者先停掉占用的程序")
-		}
-		l.line("注意：" + text + "（可能就是之前装的）")
+		return errors.New(strings.Join(busy, "；") + "。换个端口，或者先停掉占用的程序")
 	}
 	var need int64
 	for _, f := range t.Files {
@@ -234,12 +230,13 @@ func (a *Agent) fetchRest(ctx context.Context, f proto.File, part string, progre
 }
 
 // place 把文件放进工作目录。小文件复制，脚本改了也不影响存着的那份。
+// 别的用户也读得到：数据库这类软件要用自己的用户执行脚本、读安装文件。
 func (a *Agent) place(f proto.File, to string) error {
-	mode := fs.FileMode(0o600)
+	mode := fs.FileMode(0o644)
 	if f.Exec {
-		mode = 0o700
+		mode = 0o755
 	}
-	if err := os.MkdirAll(filepath.Dir(to), 0o700); err != nil {
+	if err := os.MkdirAll(filepath.Dir(to), 0o755); err != nil {
 		return err
 	}
 	from := a.path("files", f.Sum)
@@ -339,7 +336,7 @@ func (a *Agent) script(ctx context.Context, t *proto.Task, l *taskLog) (map[stri
 	return readOutput(output, l)
 }
 
-// render 把 *.tpl 里的 ${变量} 换成值，写成去掉 .tpl 的文件。不认识的 ${…} 原样留着。
+// render 把 *.tpl 里的 ${变量} 换成值，写成去掉 .tpl 的文件。不认识的 ${…} 原样留着。里面可能有密码，只有 root 能读。
 func render(dir string, t *proto.Task) error {
 	for _, f := range t.Files {
 		name, ok := strings.CutSuffix(f.Path, ".tpl")

@@ -65,6 +65,11 @@ func getPackage(q querier, name, version string) (*Package, error) {
 	return &p, err
 }
 
+// Package 取库里的一个安装包。
+func (c *Core) Package(name, version string) (*Package, error) {
+	return getPackage(c.db, name, version)
+}
+
 // CompareVersions 按段比较版本号，数字段按大小比：1.10 比 1.9 新，1.0-rc1 比 1.0 旧。
 func CompareVersions(a, b string) int {
 	split := func(s string) (main, pre []string) {

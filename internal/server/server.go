@@ -85,11 +85,11 @@ func (s *Server) routes() {
 
 	s.api("GET /api/packages", core.Viewer, s.packages)
 	s.api("POST /api/packages", core.Operator, s.upload)
+	s.api("GET /api/packages/{name}/{version}/download", core.Operator, s.downloadPackage)
 	s.api("DELETE /api/packages/{name}/{version}", core.Operator, s.deletePackage)
 	s.api("GET /api/incoming", core.Operator, s.incoming)
 	s.api("POST /api/incoming", core.Operator, s.importIncoming)
 	s.api("POST /api/sample", core.Operator, s.addSample)
-	s.api("GET /api/sample.tar.gz", core.Viewer, s.downloadSample)
 
 	s.api("GET /api/installs", core.Viewer, s.installs)
 	s.api("POST /api/installs", core.Operator, s.createInstall)
@@ -132,7 +132,11 @@ func (s *Server) routes() {
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer func() {
-		if v := recover(); v != nil && v != http.ErrAbortHandler {
+		switch v := recover(); v {
+		case nil:
+		case http.ErrAbortHandler: // 下载到一半出错，交给下面断开连接，浏览器才知道没下完
+			panic(v)
+		default:
 			log.Printf("%s %s 崩溃：%v\n%s", r.Method, r.URL.Path, v, debug.Stack())
 			fail(w, errors.New("panic"))
 		}

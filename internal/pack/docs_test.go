@@ -32,7 +32,7 @@ func TestDocs(t *testing.T) {
 		known[name] = true
 	}
 	for _, name := range regexp.MustCompile("HIOPS_[A-Z]+(_[A-Z]+)*").FindAllString(doc, -1) {
-		if !known[name] && !strings.HasPrefix(name, "HIOPS_HOSTS") && !strings.HasPrefix(name, "HIOPS_FIRST") {
+		if !known[name] && !regexp.MustCompile("^HIOPS_(HOSTS|NAMES|FIRST)_").MatchString(name) {
 			t.Errorf("文档里的 %s 程序不认识", name)
 		}
 	}

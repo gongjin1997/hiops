@@ -368,10 +368,10 @@ func Builtins(s *Spec) []string {
 	names := []string{
 		"HIOPS_ACTION", "HIOPS_INSTALL", "HIOPS_PACKAGE", "HIOPS_VERSION", "HIOPS_OLD_VERSION",
 		"HIOPS_IP", "HIOPS_HOSTNAME", "HIOPS_ROLE", "HIOPS_INDEX", "HIOPS_ARCH",
-		"HIOPS_HOSTS", "HIOPS_FIRST", "HIOPS_REMOVED", "HIOPS_OUTPUT", "HIOPS_BIN",
+		"HIOPS_HOSTS", "HIOPS_NAMES", "HIOPS_FIRST", "HIOPS_REMOVED", "HIOPS_OUTPUT", "HIOPS_BIN",
 	}
 	for _, r := range s.Hosts {
-		names = append(names, "HIOPS_HOSTS_"+RoleVar(r.Role), "HIOPS_FIRST_"+RoleVar(r.Role))
+		names = append(names, "HIOPS_HOSTS_"+RoleVar(r.Role), "HIOPS_NAMES_"+RoleVar(r.Role), "HIOPS_FIRST_"+RoleVar(r.Role))
 	}
 	return names
 }

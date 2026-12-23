@@ -2,10 +2,12 @@ package server
 
 import (
 	"fmt"
+	"log"
 	"net/http"
 
 	"hiops/examples"
 	"hiops/internal/core"
+	"hiops/internal/pack"
 )
 
 func (s *Server) packages(*call) (any, error) { return s.core.Packages() }
@@ -62,17 +64,23 @@ func (s *Server) addSample(c *call) (any, error) {
 	return nil, nil
 }
 
-// downloadSample 下载示例包，照着改就是自己的包。
-func (s *Server) downloadSample(c *call) (any, error) {
-	name := c.URL.Query().Get("name")
-	data, err := examples.Archive(name)
+// downloadPackage 把库里的一个包打回 tar.gz：拿到另一个现场用，或者照着改出自己的包。
+func (s *Server) downloadPackage(c *call) (any, error) {
+	p, err := s.core.Package(c.PathValue("name"), c.PathValue("version"))
 	if err != nil {
-		return nil, core.Bad("没有这个示例包")
+		return nil, err
+	}
+	files := make([]pack.Entry, len(p.Files))
+	for i, f := range p.Files {
+		files[i] = pack.Entry{Path: f.Path, Size: f.Size, Exec: f.Exec}
 	}
 	c.w.Header().Set("Content-Type", "application/gzip")
-	c.w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s.tar.gz"`, name))
-	c.w.Header().Set("Content-Length", fmt.Sprint(data.Len()))
-	c.w.WriteHeader(http.StatusOK)
-	data.WriteTo(c.w)
+	c.w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s-%s.tar.gz"`, p.Name, p.Version))
+	if err := pack.WriteFiles(c.w, files, func(i int) string { file, _ := s.core.Blob(p.Files[i].Sum); return file }); err != nil {
+		if c.Context().Err() == nil {
+			log.Printf("下载 %s %s 没成功：%v", p.Name, p.Version, err)
+		}
+		panic(http.ErrAbortHandler)
+	}
 	return sent, nil
 }

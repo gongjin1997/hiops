@@ -623,19 +623,19 @@ func variables(i *Install, p *Package, roles map[string][]string, params map[str
 	if env == nil {
 		env = map[string]string{}
 	}
+	put := func(suffix string, ids []string) {
+		var ips, names []string // 顺序一样，写 hosts 文件时一一对得上
+		for _, id := range ids {
+			ips, names = append(ips, hosts[id].IP), append(names, hosts[id].Name)
+		}
+		env["HIOPS_HOSTS"+suffix], env["HIOPS_NAMES"+suffix], env["HIOPS_FIRST"+suffix] = strings.Join(ips, " "), strings.Join(names, " "), first(ips)
+	}
 	var all []string
 	for _, role := range p.Spec.Hosts {
-		var ips []string
-		for _, id := range roles[role.Role] {
-			ips = append(ips, hosts[id].IP)
-			if !slices.Contains(all, hosts[id].IP) {
-				all = append(all, hosts[id].IP)
-			}
-		}
-		name := pack.RoleVar(role.Role)
-		env["HIOPS_HOSTS_"+name], env["HIOPS_FIRST_"+name] = strings.Join(ips, " "), first(ips)
+		put("_"+pack.RoleVar(role.Role), roles[role.Role])
+		all = append(all, roles[role.Role]...)
 	}
-	env["HIOPS_HOSTS"], env["HIOPS_FIRST"] = strings.Join(all, " "), first(all)
+	put("", unique(all))
 	env["HIOPS_INSTALL"], env["HIOPS_PACKAGE"], env["HIOPS_VERSION"] = i.ID, p.Name, p.Version
 	return env
 }

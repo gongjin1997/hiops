@@ -135,6 +135,8 @@ func TestHosts(t *testing.T) {
 	if _, _, err := c.UpdateHost(j.ID, h.Env, "node-1", "10.0.0.1"); err != nil {
 		t.Fatal("名字和地址只和还在的比，删掉的不占着", err)
 	}
+	_, _, err = c.UpdateHost(j.ID, h.Env, "node 1", "10.0.0.1")
+	refused(t, err, "不能有空格")
 	_, err = c.Join(proto.Join{Token: "过期的", Name: "x", IP: "10.0.0.9"})
 	refused(t, err, "已过期")
 	_, err = c.DeleteEnv(h.Env)

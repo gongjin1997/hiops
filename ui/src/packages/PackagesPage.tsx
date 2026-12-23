@@ -43,7 +43,7 @@ export function PackagesPage() {
     }
   };
   const remove = (p: Package) => modal.confirm({
-    title: `删除 ${p.spec.title} ${p.version}？`, okText: "删除", okButtonProps: { danger: true }, content: "已经装好的不受影响，照样运行；只是不能再用这个版本安装、检查和卸载。",
+    title: `删除 ${p.spec.title} ${p.version}？`, okText: "删除", okButtonProps: { danger: true }, content: "库里就没有这个版本了，以后要用得重新上传。",
     onOk: async () => { if (await act(() => api.delete(`/packages/${p.name}/${encodeURIComponent(p.version)}`), "已删除")) await refresh("packages"); },
   });
   const sample = async () => { if (await act(() => api.post("/sample"), "示例包已放入安装包库")) await refresh("packages"); };
@@ -51,12 +51,8 @@ export function PackagesPage() {
   const buttons = operator && (
     <>
       <Dropdown trigger={["click"]} menu={{
-        items: [{ key: "import", label: "从服务器目录导入" }, { key: "sample", label: "放入示例包" }, { type: "divider" }, { key: "store", label: "下载示例：基础服务" }, { key: "app", label: "下载示例：产品" }],
-        onClick: ({ key }) => {
-          if (key === "import") setImporting(true);
-          else if (key === "sample") void sample();
-          else window.location.assign(`/api/sample.tar.gz?name=demo-${key}`);
-        },
+        items: [{ key: "import", label: "从服务器目录导入" }, { key: "sample", label: "放入示例包" }],
+        onClick: ({ key }) => { if (key === "import") setImporting(true); else void sample(); },
       }}>
         <Button>更多<ChevronDown size={14} aria-hidden /></Button>
       </Dropdown>
@@ -111,8 +107,9 @@ export function PackagesPage() {
                   { title: "说明", key: "description", ellipsis: true, render: (_, p) => p.spec.description || "—" },
                   { title: "大小", key: "size", width: 100, render: (_, p) => size(p.size) },
                   { title: "放入时间", key: "at", width: 170, render: (_, p) => <span className="hi-num" title={`${p.createdBy} 放入`}>{time(p.createdAt)}</span> },
-                  ...(operator ? [{ title: "操作", key: "do", width: 130, render: (_: unknown, p: Package) => (
+                  ...(operator ? [{ title: "操作", key: "do", width: 170, render: (_: unknown, p: Package) => (
                     <RowActions><Button type="link" size="small" onClick={() => navigate(`/installs/new?package=${p.name}&version=${encodeURIComponent(p.version)}`)}>安装</Button>
+                      <Button type="link" size="small" href={`/api/packages/${p.name}/${encodeURIComponent(p.version)}/download`} download>下载</Button>
                       <Button type="link" size="small" onClick={() => remove(p)}>删除</Button></RowActions>
                   ) }] : []),
                 ]} />

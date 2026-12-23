@@ -105,8 +105,9 @@ func Load(dir string) (*Agent, error) {
 		return nil, fmt.Errorf("agent.json 内容不对：%w", err)
 	}
 	a.client = client(0, a.Config.Pin)
-	for _, sub := range []string{"files", "installs", "tasks"} {
-		if err := os.MkdirAll(a.path(sub), 0o700); err != nil {
+	// 目录名别的用户列不出来，但知道路径能进去：安装脚本可能换成软件自己的用户来执行。
+	for sub, mode := range map[string]os.FileMode{"": 0o711, "files": 0o700, "installs": 0o711, "tasks": 0o700} {
+		if err := errors.Join(os.MkdirAll(a.path(sub), mode), os.Chmod(a.path(sub), mode)); err != nil {
 			return nil, err
 		}
 	}

@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"hiops/internal/proto"
 )
@@ -167,8 +168,8 @@ func (c *Core) saveHost(set string, args ...any) error {
 
 func hostNamed(name, ip string) (string, string, error) {
 	name, ip = strings.TrimSpace(name), strings.TrimSpace(ip)
-	if name == "" || len(name) > 100 {
-		return "", "", BadField("name", "主机名 1 到 100 个字符")
+	if name == "" || len(name) > 100 || strings.ContainsFunc(name, unicode.IsSpace) { // 脚本里几个名字用空格隔开
+		return "", "", BadField("name", "主机名 1 到 100 个字符，不能有空格")
 	}
 	if net.ParseIP(ip) == nil {
 		return "", "", BadField("ip", "%q 不是正确的 IP 地址", ip)

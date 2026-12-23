@@ -177,6 +177,30 @@ func TestWriteThenRead(t *testing.T) {
 	}
 }
 
+// 链接到文件的打包时换成文件；指向目录的、指空了的说清楚。
+func TestWriteFollowsLinks(t *testing.T) {
+	dir, outside := writeTree(t), filepath.Join(t.TempDir(), "big.rpm")
+	os.WriteFile(outside, []byte("很大的文件"), 0o644)
+	os.Symlink(outside, filepath.Join(dir, "files", "es.rpm"))
+	file := filepath.Join(t.TempDir(), "p.tar.gz")
+	out, _ := os.Create(file)
+	if _, err := Write(dir, out); err != nil {
+		t.Fatal(err)
+	}
+	out.Close()
+	if got, _, err := collect(t, file); err != nil || got["files/es.rpm"].Size != int64(len("很大的文件")) {
+		t.Fatal(got, err)
+	}
+	for to, want := range map[string]string{t.TempDir(): "指向目录的链接", "/没有/这个": "指向的文件不在"} {
+		link := filepath.Join(dir, "files", "bad")
+		os.Symlink(to, link)
+		if _, err := Write(dir, io.Discard); err == nil || !strings.Contains(err.Error(), "files/bad") || !strings.Contains(err.Error(), want) {
+			t.Errorf("要有“%s”，得到 %v", want, err)
+		}
+		os.Remove(link)
+	}
+}
+
 func TestReadZipWithOuterDirectory(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "p.zip")
 	f, _ := os.Create(file)

@@ -80,16 +80,15 @@ type Task struct {
 	Install string `json:"install"` // 安装编号，每个安装在机器上有自己的目录
 	Digest  string `json:"digest"`  // 安装包内容的编号，内容变了重新下发
 
-	Files      []File            `json:"files,omitempty"`
-	Env        map[string]string `json:"env,omitempty"`
-	Secrets    []string          `json:"secrets,omitempty"` // 写日志前要遮住的值
-	Script     string            `json:"script,omitempty"`
-	Target     string            `json:"target,omitempty"`
-	Expect     string            `json:"expect,omitempty"`
-	Wait       int               `json:"wait,omitempty"` // 没成功就隔一会儿再试，最多试这么多秒；0 只做一次
-	Timeout    int               `json:"timeout"`        // 秒
-	Ports      []Port            `json:"ports,omitempty"`
-	PortsFatal bool              `json:"portsFatal,omitempty"` // 端口被占就算失败，否则只提醒
+	Files   []File            `json:"files,omitempty"`
+	Env     map[string]string `json:"env,omitempty"`
+	Secrets []string          `json:"secrets,omitempty"` // 写日志前要遮住的值
+	Script  string            `json:"script,omitempty"`
+	Target  string            `json:"target,omitempty"`
+	Expect  string            `json:"expect,omitempty"`
+	Wait    int               `json:"wait,omitempty"`  // 没成功就隔一会儿再试，最多试这么多秒；0 只做一次
+	Timeout int               `json:"timeout"`         // 秒
+	Ports   []Port            `json:"ports,omitempty"` // 要空着的端口
 }
 
 // File 是要下发的一个文件，按内容的 SHA-256 取。

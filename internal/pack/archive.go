@@ -82,12 +82,14 @@ func readDir(root string, visit func(Entry, io.Reader) error) error {
 			return err
 		}
 		rel = filepath.ToSlash(rel)
-		if !d.Type().IsRegular() {
-			return fmt.Errorf("%s 不是普通文件，链接和设备文件不能放进安装包，请先打成 tar.gz", rel)
-		}
-		info, err := d.Info()
-		if err != nil {
-			return err
+		info, err := os.Stat(p) // 链接到文件的，按那个文件收
+		switch {
+		case err != nil:
+			return fmt.Errorf("%s 指向的文件不在", rel)
+		case info.IsDir():
+			return fmt.Errorf("%s 是指向目录的链接，换成真的目录，或者先打成 tar.gz 再放进来", rel)
+		case !info.Mode().IsRegular():
+			return fmt.Errorf("%s 不是普通文件，不能放进安装包", rel)
 		}
 		f, err := os.Open(p)
 		if err != nil {
@@ -136,7 +138,7 @@ func readTar(r io.Reader, visit func(Entry, io.Reader) error) error {
 			continue
 		case tar.TypeReg:
 		default:
-			return fmt.Errorf("%s 不是普通文件，链接和设备文件不能放进安装包，请先打成 tar.gz", h.Name)
+			return notFile(h.Name)
 		}
 		name, err := clean(h.Name)
 		if err != nil {
@@ -159,7 +161,7 @@ func readZip(file string, visit func(Entry, io.Reader) error) error {
 			continue
 		}
 		if !zf.Mode().IsRegular() {
-			return fmt.Errorf("%s 不是普通文件，链接和设备文件不能放进安装包，请先打成 tar.gz", zf.Name)
+			return notFile(zf.Name)
 		}
 		name, err := clean(zf.Name)
 		if err != nil {
@@ -176,6 +178,10 @@ func readZip(file string, visit func(Entry, io.Reader) error) error {
 		}
 	}
 	return nil
+}
+
+func notFile(name string) error {
+	return fmt.Errorf("%s 是链接，不是普通文件。用 hiops pkg build 打包会自动换成文件；自己打包就写 tar -czhf --hard-dereference", name)
 }
 
 // broken 把“读到一半没了”这类错误说成压缩包不完整，其他错误原样返回。
@@ -222,39 +228,40 @@ func Write(dir string, w io.Writer) (*Spec, error) {
 	if err != nil {
 		return nil, err
 	}
-	var names []string
+	var files []Entry
 	if err := readDir(dir, func(e Entry, _ io.Reader) error {
-		names = append(names, e.Path)
+		files = append(files, e)
 		return nil
 	}); err != nil {
 		return nil, err
 	}
-	sort.Strings(names)
-	gz, _ := gzip.NewWriterLevel(w, gzip.BestSpeed)
-	tw := tar.NewWriter(gz)
-	for _, name := range names {
-		if err := addFile(tw, dir, name); err != nil {
-			return nil, err
-		}
-	}
-	return spec, errors.Join(tw.Close(), gz.Close())
+	sort.Slice(files, func(i, j int) bool { return files[i].Path < files[j].Path })
+	return spec, WriteFiles(w, files, func(i int) string { return filepath.Join(dir, filepath.FromSlash(files[i].Path)) })
 }
 
-func addFile(tw *tar.Writer, dir, name string) error {
-	f, err := os.Open(filepath.Join(dir, filepath.FromSlash(name)))
+// WriteFiles 把一组文件打成 tar.gz，at 说出第几个文件的内容放在哪。
+func WriteFiles(w io.Writer, files []Entry, at func(int) string) error {
+	gz, _ := gzip.NewWriterLevel(w, gzip.BestSpeed)
+	tw := tar.NewWriter(gz)
+	for i, e := range files {
+		if err := addFile(tw, e, at(i)); err != nil {
+			return err
+		}
+	}
+	return errors.Join(tw.Close(), gz.Close())
+}
+
+func addFile(tw *tar.Writer, e Entry, from string) error {
+	f, err := os.Open(from)
 	if err != nil {
 		return err
 	}
 	defer f.Close()
-	info, err := f.Stat()
-	if err != nil {
-		return err
-	}
 	mode := int64(0o644)
-	if entry(name, 0, info.Mode()).Exec {
+	if e.Exec {
 		mode = 0o755
 	}
-	if err := tw.WriteHeader(&tar.Header{Name: name, Mode: mode, Size: info.Size(), Format: tar.FormatPAX}); err != nil {
+	if err := tw.WriteHeader(&tar.Header{Name: e.Path, Mode: mode, Size: e.Size, Format: tar.FormatPAX}); err != nil {
 		return err
 	}
 	_, err = io.Copy(tw, f)
