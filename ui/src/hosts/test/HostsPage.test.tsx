@@ -10,7 +10,7 @@ import { HostsPage } from "../HostsPage";
 const calls: { url: string; method: string; body: string }[] = [];
 
 /** 两个环境；node-1 上装着东西，有两块盘；node-2 是空的，离线。 */
-function open() {
+function open(path = "/hosts") {
   calls.length = 0;
   const facts = { os: "Ubuntu 24.04", arch: "amd64", cpu: 4, memory: 8 * 2 ** 30, ips: ["10.0.0.1"], disks: [{ path: "/", total: 50 * 2 ** 30, free: 10 * 2 ** 30 }, { path: "/data", total: 500 * 2 ** 30, free: 400 * 2 ** 30 }] };
   const hosts = [
@@ -24,7 +24,7 @@ function open() {
   });
   const client = new QueryClient();
   client.setQueryData(["me"], me);
-  const router = createMemoryRouter([{ path: "/hosts", element: <HostsPage /> }], { initialEntries: ["/hosts"] });
+  const router = createMemoryRouter([{ path: "/hosts", element: <HostsPage /> }], { initialEntries: [path] });
   render(<ConfigProvider locale={zhCN} button={{ autoInsertSpace: false }}><App><QueryClientProvider client={client}><RouterProvider router={router} /></QueryClientProvider></App></ConfigProvider>);
 }
 const inRow = (name: string, button: string) => [...screen.getByText(name).closest("tr")!.querySelectorAll("button")].find((b) => b.textContent === button)!;
@@ -64,4 +64,10 @@ it("装着东西的不让删，说清楚怎么办；离线的说明节点程序�
   fireEvent.click(inRow("node-2", "删除"));
   expect(await screen.findByText(/它现在离线，等连得上平台时再卸/)).toBeTruthy();
   expect(calls).toEqual([]);
+});
+
+it("直接打开接入对话框时，原来就有的机器不算刚接进来的", async () => {
+  open("/hosts?join=1");
+  await screen.findByRole("dialog");
+  expect(screen.queryByText(/接进来了/)).toBeNull();
 });

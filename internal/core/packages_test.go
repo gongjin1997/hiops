@@ -111,7 +111,7 @@ func TestHosts(t *testing.T) {
 	if back := host(t, c, "node-1", "10.0.0.1"); back.ID != h.ID || back.Deleted {
 		t.Fatal("删过的机器接回来应该恢复", back)
 	}
-	token, _, _ := c.JoinToken(h.Env, "admin")
+	token, _ := c.JoinToken(h.Env, "admin")
 	j, err := c.Join(proto.Join{Token: token, Name: "node-2", IP: "10.0.0.2"})
 	if err != nil {
 		t.Fatal(err)
@@ -138,16 +138,16 @@ func TestHosts(t *testing.T) {
 	_, _, err = c.UpdateHost(j.ID, h.Env, "node 1", "10.0.0.1")
 	refused(t, err, "不能有空格")
 	_, err = c.Join(proto.Join{Token: "过期的", Name: "x", IP: "10.0.0.9"})
-	refused(t, err, "已过期")
+	refused(t, err, "不能用了")
 	_, err = c.DeleteEnv(h.Env)
-	refused(t, err, "不能删")
+	refused(t, err, "0 套软件、1 台机器")
 }
 
 // 平台换了地址要重新接入：页面上改过名字的机器还是原来那台，装在上面的东西才对得上。
 func TestJoinAgain(t *testing.T) {
 	c := open(t)
 	env := c.firstEnv(t)
-	token, _, _ := c.JoinToken(env, "admin")
+	token, _ := c.JoinToken(env, "admin")
 	join := func(j proto.Join) *proto.Joined {
 		t.Helper()
 		j.Token = token
@@ -217,7 +217,7 @@ func TestMoveHost(t *testing.T) {
 		t.Fatal(all)
 	}
 	// 在机器上用另一个环境的接入命令再接一次，也是换过去，不会两边各有一条
-	token, _, _ := c.JoinToken(h.Env, "admin")
+	token, _ := c.JoinToken(h.Env, "admin")
 	secret := func() string {
 		s := NewSecret()
 		c.db.Exec("UPDATE hosts SET secret = ? WHERE id = ?", hash(s), h.ID)
@@ -236,10 +236,49 @@ func TestMoveHost(t *testing.T) {
 	_, _, err = c.UpdateHost(h.ID, other.ID, "node-1", "10.0.0.1")
 	refused(t, err, "装着 搜索，先卸载才能换")
 	again.Before = secret()
-	again.Token, _, _ = c.JoinToken(other.ID, "admin")
+	again.Token, _ = c.JoinToken(other.ID, "admin")
 	_, err = c.Join(again)
 	refused(t, err, "装着 搜索")
 	if on, err := c.InstallsOn(h.ID); err != nil || len(on) != 1 || on[0] != (OnHost{i.ID, "搜索", "es"}) {
 		t.Fatal(on, err)
+	}
+}
+
+// 接入命令一直是同一条；人停用了、环境删了就不能再用。
+func TestJoinToken(t *testing.T) {
+	c := open(t)
+	env, _ := c.SaveEnv("", "生产")
+	if _, err := c.AddUser("li.si", "", Operator); err != nil {
+		t.Fatal(err)
+	}
+	mine, err := c.JoinToken(env.ID, "admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again, _ := c.JoinToken(env.ID, "admin"); again != mine {
+		t.Fatal("应该还是那一条")
+	}
+	other, _ := c.JoinToken(env.ID, "li.si")
+	if id, user, err := c.CheckJoin(other); err != nil || id != env.ID || user != "li.si" || other == mine {
+		t.Fatal(id, user, err)
+	}
+	users, _ := c.Users()
+	if _, err := c.UpdateUser(users[1].ID, "", Operator, true); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err = c.CheckJoin(other)
+	refused(t, err, "不能用了")
+	if _, err := c.DeleteEnv(env.ID); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err = c.CheckJoin(mine)
+	refused(t, err, "不能用了")
+	_, err = c.JoinToken(env.ID, "admin")
+	refused(t, err, "没有这个环境")
+	if again, err := c.SaveEnv("", "生产"); err != nil || again.ID == env.ID {
+		t.Fatal("名字应该让出来了", err)
+	}
+	if all, _ := c.Envs(); len(all) != 2 {
+		t.Fatal(all)
 	}
 }

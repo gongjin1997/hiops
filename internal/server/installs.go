@@ -1,8 +1,6 @@
 package server
 
 import (
-	"encoding/csv"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -10,7 +8,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	"hiops/internal/core"
 	"hiops/internal/pack"
@@ -388,56 +385,5 @@ func (s *Server) downloadLog(c *call) (any, error) {
 	c.w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	c.w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="log-%d.txt"`, id))
 	c.w.Write(colors.ReplaceAll(data, nil))
-	return sent, nil
-}
-
-// export 导出交付清单：装了什么、在哪、怎么访问。密码不导出。
-func (s *Server) export(c *call) (any, error) {
-	env := c.URL.Query().Get("env")
-	all, err1 := s.core.Installs(env, false)
-	hosts, err2 := s.core.AllHosts()
-	lib, err3 := s.library()
-	settings, err4 := s.core.Settings()
-	if err := errors.Join(err1, err2, err3, err4); err != nil {
-		return nil, err
-	}
-	zone, err := time.LoadLocation(settings.Timezone)
-	if err != nil {
-		return nil, err
-	}
-	rows := [][]string{{"名称", "软件", "版本", "状态", "机器", "访问信息", "安装人", "安装时间"}}
-	status := map[string]string{core.StatusRunning: "执行中", core.StatusOK: "正常", core.StatusUnhealthy: "检查没过", core.StatusFailed: "没做完",
-		statusOffline: "有机器离线", statusInstalled: "已装好"}
-	for i := range all {
-		r, outputs, err := s.row(&all[i], lib[all[i].Package], hosts)
-		if err != nil {
-			return nil, err
-		}
-		var machines, info []string
-		for _, id := range all[i].Machines() {
-			machines = append(machines, hosts[id].Name+" "+hosts[id].IP)
-		}
-		for _, o := range outputs {
-			if o.Secret {
-				o.Value = "（密码，在平台上看）"
-			}
-			info = append(info, o.Title+"："+o.Value)
-		}
-		rows = append(rows, []string{r.Name, r.Title, r.Version, status[r.Status], strings.Join(machines, "\n"), strings.Join(info, "\n"),
-			r.CreatedBy, time.UnixMilli(r.CreatedAt).In(zone).Format("2006-01-02 15:04")})
-	}
-	c.w.Header().Set("Content-Type", "text/csv; charset=utf-8")
-	c.w.Header().Set("Content-Disposition", `attachment; filename="installs.csv"`)
-	io.WriteString(c.w, "\ufeff") // Excel 靠它认出是 UTF-8
-	w := csv.NewWriter(c.w)
-	for _, row := range rows {
-		for i, v := range row {
-			if v != "" && strings.ContainsRune("=+-@\t\r", rune(v[0])) {
-				row[i] = "'" + v // 免得被表格软件当公式执行
-			}
-		}
-		w.Write(row)
-	}
-	w.Flush()
 	return sent, nil
 }

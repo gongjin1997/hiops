@@ -29,7 +29,7 @@ export function InstallList() {
             <>
               <SearchBox hint="搜名称、软件、机器" onChange={setSearch} />
               <label><Switch size="small" checked={removed} onChange={setRemoved} /> 看已卸载的</label>
-              <Button icon={<Download size={14} aria-hidden />} href={`/api/export.csv?env=${env}`}>导出清单</Button>
+              <Button icon={<Download size={14} aria-hidden />} href={`/api/export.csv?env=${env}`}>导出交付清单</Button>
               {operator && <Button type="primary" icon={<Plus size={14} aria-hidden />} onClick={() => navigate("/installs/new")}>安装软件</Button>}
             </>
           }>

@@ -34,7 +34,7 @@ func (s *Server) login(c *call) (any, error) {
 		}
 		return nil, err
 	}
-	s.setCookie(c.w, token, 0)
+	s.setCookie(c.w, token, 365*24*3600) // 关掉浏览器再打开不用重新登录，多久不用算过期由平台定
 	s.core.Record(user.Username, "登录", clientIP(c.Request), "")
 	return user, nil
 }

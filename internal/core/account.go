@@ -12,9 +12,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
-	"sync"
 	"time"
-	"unicode"
 
 	"golang.org/x/crypto/argon2"
 )
@@ -30,10 +28,9 @@ const (
 const InitialUser = "admin"
 
 const (
-	defaultEnv   = "默认环境"
-	sessionAge   = 12 * time.Hour
-	maxFailures  = 5
-	lockDuration = 15 * time.Minute
+	defaultEnv  = "默认环境"
+	sessionAge  = 7 * 24 * time.Hour // 这么久没用过才要重新登录
+	minPassword = 6
 )
 
 // User 是一个登录账号。
@@ -85,34 +82,17 @@ func (c *Core) seed() error {
 // newPassword 生成 16 位密码，去掉容易看错的字符。
 func newPassword() string {
 	const letters = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789"
-	for {
-		b := make([]byte, 16)
-		for i := range b {
-			n, _ := rand.Int(rand.Reader, big.NewInt(int64(len(letters))))
-			b[i] = letters[n.Int64()]
-		}
-		if checkPassword(string(b)) == nil {
-			return string(b)
-		}
+	b := make([]byte, 16)
+	for i := range b {
+		n, _ := rand.Int(rand.Reader, big.NewInt(int64(len(letters))))
+		b[i] = letters[n.Int64()]
 	}
+	return string(b)
 }
 
 func checkPassword(p string) error {
-	var upper, lower, digit, other int
-	for _, r := range p {
-		switch {
-		case unicode.IsUpper(r):
-			upper = 1
-		case unicode.IsLower(r):
-			lower = 1
-		case unicode.IsDigit(r):
-			digit = 1
-		default:
-			other = 1
-		}
-	}
-	if len([]rune(p)) < 10 || len(p) > 200 || upper+lower+digit+other < 3 {
-		return errors.New("密码至少 10 位，大写字母、小写字母、数字、符号里至少有三种")
+	if len([]rune(p)) < minPassword || len(p) > 200 {
+		return fmt.Errorf("密码至少 %d 位", minPassword)
 	}
 	return nil
 }
@@ -135,25 +115,6 @@ func matchPassword(stored, p string) bool {
 		subtle.ConstantTimeCompare(want, argon2.IDKey([]byte(p), s, 2, 19456, 1, 32)) == 1
 }
 
-// failures 记登录失败次数，只放内存，重启清零。键里带着密码的散列，重设密码以后锁定自然解除。
-var failures = struct {
-	sync.Mutex
-	by map[string][]time.Time
-}{by: map[string][]time.Time{}}
-
-func locked(key string) bool {
-	failures.Lock()
-	defer failures.Unlock()
-	recent := failures.by[key][:0]
-	for _, t := range failures.by[key] {
-		if time.Since(t) < lockDuration {
-			recent = append(recent, t)
-		}
-	}
-	failures.by[key] = recent
-	return len(recent) >= maxFailures
-}
-
 const userColumns = "id, username, name, role, must_change, disabled, created_at"
 
 func scanUser(scan func(...any) error, u *User) error {
@@ -170,25 +131,15 @@ func (c *Core) Login(username, password string) (string, *User, error) {
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return "", nil, err
 	}
-	key := username + " " + stored
-	if locked(key) {
-		return "", nil, Bad("密码连续输错 %d 次，这个账号锁定 %d 分钟", maxFailures, int(lockDuration.Minutes()))
-	}
 	if err != nil {
 		hashPassword(password) // 花一样的时间，免得从快慢看出有没有这个账号
 	}
 	if err != nil || !matchPassword(stored, password) {
-		failures.Lock()
-		failures.by[key] = append(failures.by[key], time.Now())
-		failures.Unlock()
 		return "", nil, Bad("用户名或密码不对")
 	}
 	if u.Disabled {
 		return "", nil, Bad("这个账号已停用，请找管理员")
 	}
-	failures.Lock()
-	delete(failures.by, key)
-	failures.Unlock()
 	token := NewSecret()
 	if _, err := c.db.Exec("DELETE FROM sessions WHERE expires_at < ?", now()); err != nil {
 		return "", nil, err
@@ -411,12 +362,12 @@ func (c *Core) SaveSettings(s Settings) error {
 // Envs 列出环境，先建的在前。
 func (c *Core) Envs() ([]Env, error) {
 	return list(c.db, func(scan func(...any) error, e *Env) error { return scan(&e.ID, &e.Name) },
-		"SELECT id, name FROM envs ORDER BY created_at, id")
+		"SELECT id, name FROM envs WHERE deleted_at IS NULL ORDER BY created_at, id")
 }
 
 func (c *Core) env(id string) (*Env, error) {
 	var e Env
-	err := c.db.QueryRow("SELECT id, name FROM envs WHERE id = ?", id).Scan(&e.ID, &e.Name)
+	err := c.db.QueryRow("SELECT id, name FROM envs WHERE id = ? AND deleted_at IS NULL", id).Scan(&e.ID, &e.Name)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, missing("环境")
 	}
@@ -447,19 +398,20 @@ func (c *Core) SaveEnv(id, name string) (*Env, error) {
 	return &Env{id, name}, err
 }
 
-// DeleteEnv 删掉没用过的环境。
+// DeleteEnv 删掉一个空了的环境，只打标记，记录都留着。名字让出来，以后还能用。
 func (c *Core) DeleteEnv(id string) (*Env, error) {
 	e, err := c.env(id)
 	if err != nil {
 		return nil, err
 	}
-	var used, envs int
-	if err := c.db.QueryRow(`SELECT (SELECT count(*) FROM hosts WHERE env = ?1) + (SELECT count(*) FROM installs WHERE env = ?1),
-		(SELECT count(*) FROM envs)`, id).Scan(&used, &envs); err != nil {
+	var hosts, installs, envs int
+	if err := c.db.QueryRow(`SELECT (SELECT count(*) FROM hosts WHERE env = ?1 AND deleted_at IS NULL),
+		(SELECT count(*) FROM installs WHERE env = ?1 AND removed_at IS NULL), (SELECT count(*) FROM envs WHERE deleted_at IS NULL)`, id).
+		Scan(&hosts, &installs, &envs); err != nil {
 		return nil, err
 	}
-	if used > 0 {
-		return nil, Bad("“%s”里有过主机或安装，删掉会丢记录，不能删", e.Name)
+	if hosts+installs > 0 {
+		return nil, Bad("“%s”里还有 %d 套软件、%d 台机器，先卸载软件、删掉机器", e.Name, installs, hosts)
 	}
 	if envs == 1 {
 		return nil, Bad("至少要留一个环境")
@@ -468,7 +420,7 @@ func (c *Core) DeleteEnv(id string) (*Env, error) {
 		if _, err := tx.Exec("DELETE FROM join_tokens WHERE env = ?", id); err != nil {
 			return err
 		}
-		_, err := tx.Exec("DELETE FROM envs WHERE id = ?", id)
+		_, err := tx.Exec("UPDATE envs SET name = name || ' ' || id, deleted_at = ? WHERE id = ?", now(), id)
 		return err
 	})
 }

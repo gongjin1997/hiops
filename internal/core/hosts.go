@@ -15,7 +15,6 @@ import (
 )
 
 const (
-	joinAge    = 24 * time.Hour   // 接入命令有效一天，期间可以接任意多台
 	onlineFor  = 60 * time.Second // 超过这么久没来问活就算离线
 	seenPeriod = 5 * time.Second
 )
@@ -65,24 +64,27 @@ func getHost(q querier, id string) (*Host, error) {
 	return &h, err
 }
 
-// JoinToken 给一个环境发接入口令。
-func (c *Core) JoinToken(env, user string) (string, int64, error) {
+// JoinToken 是一个人接机器到一个环境用的口令，一直是同一个：接入命令抄下来以后还能用。
+func (c *Core) JoinToken(env, user string) (string, error) {
 	if _, err := c.env(env); err != nil {
-		return "", 0, err
+		return "", err
 	}
-	if _, err := c.db.Exec("DELETE FROM join_tokens WHERE expires_at < ?", now()); err != nil {
-		return "", 0, err
+	token := NewSecret()[:32]
+	if _, err := c.db.Exec("INSERT INTO join_tokens(token, env, created_by, sealed) VALUES(?,?,?,?) ON CONFLICT DO NOTHING", hash(token), env, user, c.seal(token)); err != nil {
+		return "", err
 	}
-	token, expires := NewSecret(), now()+joinAge.Milliseconds()
-	_, err := c.db.Exec("INSERT INTO join_tokens(token, env, created_by, expires_at) VALUES(?,?,?,?)", hash(token), env, user, expires)
-	return token, expires, err
+	var sealed []byte
+	if err := c.db.QueryRow("SELECT sealed FROM join_tokens WHERE env = ? AND created_by = ?", env, user).Scan(&sealed); err != nil {
+		return "", err
+	}
+	return token, c.unseal(sealed, &token)
 }
 
-// CheckJoin 报告接入口令还能不能用。
+// CheckJoin 报告接入口令还能不能用：环境删了、给口令的人停用了就不能。
 func (c *Core) CheckJoin(token string) (env, user string, err error) {
-	err = c.db.QueryRow("SELECT env, created_by FROM join_tokens WHERE token = ? AND expires_at > ?", hash(token), now()).Scan(&env, &user)
+	err = c.db.QueryRow("SELECT env, created_by FROM join_tokens JOIN users ON username = created_by WHERE token = ? AND NOT disabled AND role <> ?", hash(token), Viewer).Scan(&env, &user)
 	if errors.Is(err, sql.ErrNoRows) {
-		return "", "", Bad("接入命令已过期，请在“主机资产”页面重新复制")
+		return "", "", Bad("这条接入命令不能用了，请在“主机资产”页面重新复制")
 	}
 	return env, user, err
 }

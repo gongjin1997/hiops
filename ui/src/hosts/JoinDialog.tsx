@@ -4,7 +4,6 @@ import { useQuery } from "@tanstack/react-query";
 import { Alert, Badge, Button, Form, Input, Modal, Radio, Select, Tabs } from "antd";
 import { api, errorText } from "@/lib/api";
 import { useEnv, useHosts, useMe, useRefresh } from "@/lib/data";
-import { useTime } from "@/lib/format";
 import { Command } from "@/app/ui";
 import s from "./hosts.module.css";
 
@@ -57,14 +56,13 @@ export function JoinDialog({ onClose, onInstall }: { onClose: () => void; onInst
 }
 
 function JoinCommand({ env, server }: { env: string; server: string }) {
-  const time = useTime();
-  const token = useQuery({ queryKey: ["join", env], queryFn: () => api.post<{ token: string; expiresAt: number }>("/hosts/join", { env }), staleTime: Infinity, gcTime: 0 });
+  const token = useQuery({ queryKey: ["join", env], queryFn: () => api.post<{ token: string }>("/hosts/join", { env }), staleTime: Infinity, gcTime: 0 });
   if (token.error) return <Alert type="error" showIcon title={errorText(token.error)} />;
   if (!token.data) return null;
   const secure = server.startsWith("https:"), url = `${server}/join/${token.data.token}`;
   return (
     <div style={{ paddingTop: 16 }}>
-      <p className={s.lead}>登录要接入的机器，执行下面这条命令。几台机器可以用同一条，{time(token.data.expiresAt)} 前有效。</p>
+      <p className={s.lead}>登录要接入的机器，执行下面这条命令。几台机器用同一条，以后再接也是它，别发给不相干的人。</p>
       <Command>{`curl --noproxy '*' -fsSL${secure ? "k" : ""} ${url} | sh`}</Command>
       <p className="hi-hint" style={{ marginTop: 8 }}>只装一个节点程序到 /opt/hiops-agent，它主动连平台，机器不用开放端口。不是 root 时会用 sudo。机器有多个 IP 时，在命令最后加上 -s -- --ip 地址，指定用哪个。</p>
       <p className="hi-hint">机器上没有 curl 的话，竖线前面换成 wget --no-proxy {secure && "--no-check-certificate "}-qO- 和同一个网址。</p>

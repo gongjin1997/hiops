@@ -35,7 +35,7 @@ func (c *Core) firstEnv(t *testing.T) string {
 // host 登记一台在线的机器。
 func host(t *testing.T, c *Core, name, ip string) *Host {
 	t.Helper()
-	token, _, err := c.JoinToken(c.firstEnv(t), "admin")
+	token, err := c.JoinToken(c.firstEnv(t), "admin")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -139,7 +139,7 @@ func TestLogin(t *testing.T) {
 	}
 	other, _, _ := c.Login("admin", initial)
 	refused(t, c.ChangePassword(u, "wrong", "Better-pass-1", token), "原密码不对")
-	refused(t, c.ChangePassword(u, initial, "short", token), "至少 10 位")
+	refused(t, c.ChangePassword(u, initial, "short", token), "至少 6 位")
 	if err := c.ChangePassword(u, initial, "Better-pass-1", token); err != nil {
 		t.Fatal(err)
 	}
@@ -152,13 +152,9 @@ func TestLogin(t *testing.T) {
 	if u, _ := c.Session(other); u != nil {
 		t.Fatal("别处的登录应该退出")
 	}
-	for range maxFailures {
-		_, _, err := c.Login("admin", "nope")
-		refused(t, err, "用户名或密码不对")
-	}
-	_, _, err = c.Login("admin", "Better-pass-1")
-	refused(t, err, "锁定")
-	// 平台开着的时候在命令行重设，锁定跟着解除。
+	_, _, err = c.Login("admin", "nope")
+	refused(t, err, "用户名或密码不对")
+	// 平台开着的时候在命令行重设。
 	password, err := ResetOffline(c.Dir, "ADMIN")
 	if err != nil {
 		t.Fatal(err)

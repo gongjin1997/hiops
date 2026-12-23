@@ -97,7 +97,7 @@ install:
 	text := ps.Error()
 	for _, want := range []string{
 		"第 1 行：name 必填", "第 3 行：kind 写", "第 7 行：参数的 name", "第 7 行：默认值不对：端口是",
-		"第 8 行：密码不要写默认值", "第 9 行：参数不能叫 PATH", "第 10 行：from 写成", "第 11 行：不认识的字段 instal",
+		"第 9 行：参数不能叫 PATH", "第 10 行：from 写成", "第 11 行：不认识的字段 instal",
 		"第 14 行：没有角色 nodes", "第 14 行：每一步写 run、http、tcp 里的一个", "第 15 行：每一步都要有 name",
 	} {
 		if !strings.Contains(text, want) {

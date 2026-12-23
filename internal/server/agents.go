@@ -136,7 +136,10 @@ func (s *Server) agentPoll(w http.ResponseWriter, r *http.Request) error {
 	timeout := time.NewTimer(pollWait)
 	defer timeout.Stop()
 	for {
-		wake := s.core.Wait() // 先拿到信号再查，中间来的活不会漏
+		wake := s.core.Wait() // 先拿到信号再查，中间来的活不会漏，中间被删了也马上知道
+		if _, err := s.core.HostBy(r.Header.Get(proto.Header)); err != nil {
+			return err
+		}
 		if bin := s.bins[in.Facts.Arch]; len(in.Known) == 0 && in.Sum != "" && bin.sum != "" && in.Sum != bin.sum {
 			reply(w, http.StatusOK, proto.PollReply{Update: bin.sum})
 			return nil
@@ -151,10 +154,6 @@ func (s *Server) agentPoll(w http.ResponseWriter, r *http.Request) error {
 		}
 		select {
 		case <-wake:
-			// 等的时候可能被删了，别再给它派活。
-			if _, err := s.core.HostBy(r.Header.Get(proto.Header)); err != nil {
-				return err
-			}
 		case <-timeout.C:
 			reply(w, http.StatusOK, proto.PollReply{})
 			return nil

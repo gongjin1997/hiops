@@ -139,7 +139,7 @@ function Detail({ p }: { p: Package }) {
       ]} />
       {!!spec.params?.length && <><h3 className={s.part}>安装时要填的</h3><Table size="small" rowKey="name" pagination={false} dataSource={spec.params} columns={[
         { title: "名称", dataIndex: "title" }, { title: "变量", dataIndex: "name", render: (v: string) => <span className="hi-mono">{v}</span> },
-        { title: "默认", key: "default", render: (_, x) => (x.from ? `取自 ${x.from}` : x.generate ? "自动生成" : x.type === "password" && x.default ? "••••••••" : x.default ?? (x.optional ? "可以不填" : "必须填")) },
+        { title: "默认", key: "default", render: (_, x) => (x.from ? `取自 ${x.from}` : x.type === "password" && x.default !== null ? "有，不显示" : x.generate ? "自动生成" : x.default ?? (x.optional ? "可以不填" : "必须填")) },
       ]} /></>}
       {steps.map(([title, list]) => !!list?.length && (
         <div key={title}><h3 className={s.part}>{title}</h3><Table size="small" rowKey={(x) => `${x.name}${x.run}${x.http}${x.tcp}`} showHeader={false} pagination={false} dataSource={list} columns={[

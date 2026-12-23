@@ -61,7 +61,7 @@ function Envs() {
   const { modal } = App.useApp();
   const [editing, setEditing] = useState<Env | null>(null);
   const remove = (e: Env) => modal.confirm({
-    title: `删除环境“${e.name}”？`, okText: "删除", okButtonProps: { danger: true }, content: "只能删没有用过的环境。",
+    title: `删除环境“${e.name}”？`, okText: "删除", okButtonProps: { danger: true }, content: "里面的软件都卸载了、机器都删了才能删。以前的操作记录会留着。",
     onOk: async () => { if (await act(() => api.delete(`/envs/${e.id}`), "已删除")) await refresh("me"); },
   });
   return (

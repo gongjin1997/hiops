@@ -102,6 +102,11 @@ CREATE TABLE events (
 `, `
 DROP INDEX hosts_identity;
 CREATE UNIQUE INDEX hosts_identity ON hosts(env, name, ip) WHERE deleted_at IS NULL;
+`, `
+ALTER TABLE envs ADD COLUMN deleted_at INTEGER;
+DROP TABLE join_tokens;
+CREATE TABLE join_tokens (
+  token TEXT PRIMARY KEY, env TEXT NOT NULL REFERENCES envs(id), created_by TEXT NOT NULL, sealed BLOB NOT NULL, UNIQUE (env, created_by)) STRICT;
 `}
 
 // Open 打开数据目录，第一次用时建好里面的东西。

@@ -239,7 +239,7 @@ function ParamField({ param: p, old, keep }: { param: Param; old?: string; keep:
   const start = old ?? p.default ?? "";
   const kept = p.type === "password" && old !== undefined && keep !== "";
   const need = mustFill(p) && !kept;
-  const hint = p.type === "password" ? (kept ? keep : p.generate ? "空着由平台生成一个" : "") : p.optional ? "可以不填" : "";
+  const hint = p.type === "password" ? (kept ? keep : p.default !== null ? "空着就用安装包里的默认密码" : p.generate ? "空着由平台生成一个" : "") : p.optional ? "可以不填" : "";
   const common = {
     name: ["params", p.name], label: p.title, extra: p.help || undefined, preserve: false, className: p.type === "textarea" ? s.wide : undefined,
     rules: need ? [{ validator: (_: unknown, v: unknown) => (asText(v as string) ? Promise.resolve() : Promise.reject(new Error(`请填“${p.title}”`))) }] : [],

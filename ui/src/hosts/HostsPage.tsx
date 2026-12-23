@@ -89,7 +89,7 @@ export function HostsPage() {
           )}
         </FormDialog>
       )}
-      {joining && <JoinDialog onClose={() => join(false)} onInstall={() => navigate("/installs")} />}
+      {joining && query.data && <JoinDialog onClose={() => join(false)} onInstall={() => navigate("/installs")} />}
     </>
   );
 }

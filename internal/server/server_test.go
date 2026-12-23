@@ -332,7 +332,7 @@ outputs:
 	eventually(t, "后台服务还在写", func() bool { return size() > before+10 })
 
 	code, csv := s.call("GET", "/api/export.csv?env="+s.env, nil)
-	if contains(t, csv, "\ufeff名称", "官网,网站,1.0.0,正常", "地址：http://127.0.0.1/", "密码：（密码，在平台上看）"); code != 200 || strings.Contains(csv, secret.Value) {
+	if contains(t, csv, "\ufeff交付清单\n", "环境,默认环境\n", "官网,网站,1.0.0,正常", "地址：http://127.0.0.1/", "密码：（密码，在平台上看）", "\nnode-a,127.0.0.1,", "分区 "); code != 200 || strings.Contains(csv, secret.Value) {
 		t.Fatal(csv)
 	}
 	s.ok("POST", "/api/installs/"+id+"/uninstall", nil, nil)
@@ -647,7 +647,7 @@ func TestJoinScript(t *testing.T) {
 	if contains(t, text, "#!/bin/sh", "server='"+s.url+"'", "token='"+token.Token+"'"); code != 200 {
 		t.Fatal(code)
 	}
-	if _, text := s.call("GET", "/join/x", nil); !strings.Contains(text, "已过期") || !strings.Contains(text, "exit 1") {
+	if _, text := s.call("GET", "/join/x", nil); !strings.Contains(text, "不能用了") || !strings.Contains(text, "exit 1") {
 		t.Fatal(text)
 	}
 	s.refused("GET", "/agent/bin/arm64", nil, 404, "hiops-linux-arm64")

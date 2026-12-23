@@ -251,9 +251,7 @@ func (c *checker) params(s *Spec) map[string]bool {
 		}
 		c.on(s, p.On, where("on")...)
 		if p.Default != nil {
-			if p.Type == TypePassword {
-				c.at("密码不要写默认值，用 generate: true 让平台生成", where("default")...)
-			} else if err := p.Valid(string(*p.Default)); err != nil {
+			if err := p.Valid(string(*p.Default)); err != nil {
 				c.at("默认值不对："+err.Error(), where("default")...)
 			}
 		}

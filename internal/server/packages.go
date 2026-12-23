@@ -10,7 +10,18 @@ import (
 	"hiops/internal/pack"
 )
 
-func (s *Server) packages(*call) (any, error) { return s.core.Packages() }
+// packages 列出安装包。密码的默认值不给，只让页面知道有。
+func (s *Server) packages(*call) (any, error) {
+	all, err := s.core.Packages()
+	for _, p := range all {
+		for i, param := range p.Spec.Params {
+			if param.Type == pack.TypePassword && param.Default != nil {
+				p.Spec.Params[i].Default = new(pack.Text)
+			}
+		}
+	}
+	return all, err
+}
 
 // upload 收一个安装包，请求体就是压缩包本身，边收边写磁盘。
 func (s *Server) upload(c *call) (any, error) {

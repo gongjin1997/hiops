@@ -58,7 +58,7 @@ it("第一次登录直接改密码，不用再输一遍初始密码，改完就�
   type("新密码", "short");
   type("再输一遍", "short");
   fireEvent.click(save);
-  expect(await screen.findByText("新密码不满足下面的规则")).toBeTruthy();
+  expect(await screen.findByText("新密码不到 6 位")).toBeTruthy();
   type("新密码", "Longer-pass-1");
   type("再输一遍", "Longer-pass-1");
   fireEvent.click(save);

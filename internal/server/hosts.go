@@ -37,8 +37,8 @@ func (s *Server) joinToken(c *call) (any, error) {
 	if err := c.read(&in); err != nil {
 		return nil, err
 	}
-	token, expires, err := s.core.JoinToken(in.Env, c.user.Username)
-	return map[string]any{"token": token, "expiresAt": expires}, err
+	token, err := s.core.JoinToken(in.Env, c.user.Username)
+	return map[string]string{"token": token}, err
 }
 
 func (s *Server) updateHost(c *call) (any, error) {
@@ -93,7 +93,7 @@ func (s *Server) joinOverSSH(c *call) (any, error) {
 	if in.User == "" || in.Password == "" && in.Key == "" {
 		return nil, core.BadField("user", "填用户名，密码和私钥至少填一个")
 	}
-	token, _, err := s.core.JoinToken(in.Env, c.user.Username)
+	token, err := s.core.JoinToken(in.Env, c.user.Username)
 	if err != nil {
 		return nil, err
 	}
