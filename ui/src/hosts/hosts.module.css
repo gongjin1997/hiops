@@ -1,0 +1,6 @@
+.new { display: flex; flex-direction: column; gap: var(--hi-space-8); margin-top: var(--hi-space-20); }
+.row { display: flex; align-items: baseline; gap: var(--hi-space-12); }
+.row > :last-child { margin-left: auto; text-align: right; overflow-wrap: anywhere; }
+.server { display: flex; align-items: center; gap: var(--hi-space-8); margin-bottom: var(--hi-space-8); color: var(--hi-color-text-secondary); }
+.two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: var(--hi-space-24); }
+.lead { margin-bottom: var(--hi-space-12); }

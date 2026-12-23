@@ -1,7 +1,5 @@
-// 缺字检查（DESIGN.md 4.2）：界面文案用到的每个非 ASCII 字符（汉字、标点、符号）都要在思源黑体子集的字表里。
-// 文案来源：src/i18n、src/lib/status 的 .ts/.tsx，以及各分组的 messages.json（DESIGN.md 9.6）。
+// 缺字检查：界面上用到的每个非 ASCII 字符（汉字、标点、符号）都要在思源黑体子集的字表里，不然会用系统字体顶上，粗细和高低都不一样。
 // 缺字时列出缺的字；补字的办法是重新生成子集：npm run fonts:subset（需要 fontTools，见 scripts/subset-fonts.py）。
-// 字表只列子集字体里真有字形的字符，所以字体本身没有的符号（例如 ✗）也会在这里报出来，要换一个字符。
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -12,19 +10,15 @@ const charset = new Set(readFileSync(join(src, "design/fonts/noto-sans-sc-subset
 const needsGlyph = (ch) => ch.codePointAt(0) > 0x7f;
 
 const files = [];
-const walk = (dir, accept) => {
+const walk = (dir) => {
   for (const name of readdirSync(dir)) {
     const p = join(dir, name);
     if (statSync(p).isDirectory()) {
-      if (name !== "test" && name !== "node_modules") walk(p, accept);
-    } else if (accept(name)) files.push(p);
+      if (name !== "test") walk(p);
+    } else if (/\.tsx?$/.test(name)) files.push(p);
   }
 };
-const isMessageCode = (name) => /\.(ts|tsx)$/.test(name) && !/\.test\.tsx?$/.test(name);
-for (const dir of ["i18n", "lib/status"]) {
-  try { walk(join(src, dir), isMessageCode); } catch { /* 目录不存在时跳过 */ }
-}
-walk(src, (name) => name === "messages.json");
+walk(src);
 
 const missing = new Map();
 for (const file of files) {
@@ -40,4 +34,4 @@ if (missing.size) {
   console.error("请运行 npm run fonts:subset 重新生成子集（见 scripts/subset-fonts.py）。");
   process.exit(1);
 }
-console.log(`缺字检查通过：${files.length} 个文案文件，字表 ${charset.size} 个字`);
+console.log(`缺字检查通过：${files.length} 个文件，字表 ${charset.size} 个字`);

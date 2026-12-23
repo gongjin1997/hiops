@@ -1,4 +1,4 @@
-/* 全局样式：字体、重置、链接、焦点（DESIGN.md 4.2、4.3）。颜色和尺寸只引用 --hi-* 令牌（tokens.ts 在渲染前写入 :root）。 */
+/* 全局样式：字体、重置、链接、焦点和少量通用的文字样式。颜色和尺寸只引用 --hi-* 令牌（tokens.ts 在渲染前写入 :root）。 */
 
 /* Inter 与 JetBrains Mono 只含拉丁字符；unicode-range 去掉 U+2010–2027，中文的引号、破折号、省略号交给中文字体，显示为全角。 */
 /* 相对 Inter 4.001 原版只改了一处：等宽数字（tnum）不再替换连字符。原版把“-”也拉到一个数字宽，日期写成“2026 - 12 - 22”的样子。
@@ -55,47 +55,35 @@ ul, ol { list-style: none; }
 button, input, select, textarea { font: inherit; color: inherit; }
 img, svg { vertical-align: middle; }
 
-/* 链接：墨色文字加 1px 浅色下划线，悬停时下划线变成文字色（4.1） */
+/* 链接：墨色文字加 1px 浅色下划线，悬停时下划线变成文字色 */
 a { color: var(--hi-color-text); text-decoration: none; }
-a.hi-link, .hi-prose a {
+a.hi-link {
   text-decoration: underline;
   text-decoration-color: var(--hi-color-link-underline);
   text-decoration-thickness: 1px;
   text-underline-offset: 3px;
   cursor: pointer;
 }
-a.hi-link:hover, .hi-prose a:hover { text-decoration-color: currentColor; }
+a.hi-link:hover { text-decoration-color: currentColor; }
+/* 列表里的名称：点进详情的入口。平时和文字一样，加粗，悬停才有下划线 */
+a.hi-name { font-weight: 600; cursor: pointer; }
+a.hi-name:hover { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
 
-/* 焦点环：2px 陶土色实线，外偏移 2px；任何地方都不得移除（4.3、WCAG 2.4.11） */
+/* 焦点环：任何地方都不得移除 */
 :focus-visible { outline: 2px solid var(--hi-color-accent); outline-offset: 2px; }
 
-/* 少量通用的文字样式 */
 .hi-mono { font-family: var(--hi-font-family-code); font-size: var(--hi-font-size-label); line-height: var(--hi-line-height-label); }
-.hi-num { font-variant-numeric: tabular-nums; }
+.hi-num { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .hi-muted { color: var(--hi-color-text-secondary); }
 .hi-hint { color: var(--hi-color-text-tertiary); font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm); }
-/* 字重只有 400 和 600（4.2）：浏览器给 b、strong 的是 700 */
+/* 字重只有 400 和 600：浏览器给 b、strong 的是 700 */
 b, strong { font-weight: 600; }
-.hi-strong { font-weight: 600; }
-/* 布局工具类（DESIGN.md 3.4）：只有这几个；能用 Panel 的填充和内边距、PaneSection 时不用它们 */
-.hi-fill { flex: 1 1 0; min-height: 0; }
-/* 页面直接返回的空、错、无权限（区块状态不在任何卡片里）：显示成一张填满内容区的卡片（DESIGN.md 5.13） */
-#hi-main > .hi-state { background: var(--hi-color-bg-container); border: 1px solid var(--hi-color-border); border-radius: var(--hi-radius-lg); }
-.hi-scroll { overflow: auto; min-height: 0; }
 .hi-visually-hidden {
   position: absolute !important; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden;
   clip: rect(0 0 0 0); white-space: nowrap; border: 0;
 }
 
-.hi-env-popup [role="listbox"]:focus-visible { outline: 2px solid var(--hi-color-accent); outline-offset: -2px; }
-
+/* 非零时长会让原本没有过渡的弹层在同步测量位置时读到旧坐标，所以是 none 而不是很短 */
 @media (prefers-reduced-motion: reduce) {
-  /* 非零时长会让原本没有过渡的弹层在同步测量位置时读到旧坐标。 */
   *, *::before, *::after { transition: none !important; scroll-behavior: auto !important; }
-  /* 环境面板和空态菜单仅保留淡入淡出。 */
-  .hi-env-popup { transform: none !important; }
 }
-/* 转圈（加载中、进行中状态的图标） */
-.hi-spin { animation: hi-spin 1s linear infinite; }
-@keyframes hi-spin { to { transform: rotate(360deg); } }
-@media (prefers-reduced-motion: reduce) { .hi-spin { animation: none; } }

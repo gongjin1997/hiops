@@ -1,4 +1,4 @@
-// 浏览器基线补丁（DESIGN.md 1.3）：在缺接口的环境里补上，行为与原生一致；复制在没有剪贴板接口时退回旧接口。
+// 浏览器基线补丁：在缺接口的环境里补上，行为与原生一致；复制在没有剪贴板接口时退回旧接口。
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 type Saved = { target: object; key: PropertyKey; desc?: PropertyDescriptor };

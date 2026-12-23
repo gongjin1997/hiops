@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
-"""生成思源黑体（Noto Sans SC）常用字子集（DESIGN.md 4.2）。
+"""生成思源黑体（Noto Sans SC）常用字子集。
 
-字表 = GB2312 一级字（3,755 个）+ 界面文案用到的全部非 ASCII 字符 + 设计文档用到的汉字和符号 + 中文标点。
-界面文案指 src/i18n、src/lib/status 和各分组的 messages.json，与 scripts/check-glyphs.mjs 检查的范围相同。
+字表 = GB2312 一级字（3,755 个）+ 界面代码里用到的全部非 ASCII 字符（和 scripts/check-glyphs.mjs 查的范围相同）+ 中文标点。
 输出两个字重的 woff2 和字表文件 noto-sans-sc-subset.txt；三者都提交进仓库，构建时不重新生成，
 所以离线构建不需要字体工具。字表只写两个字重的子集里都有字形的字符，源字体没有的字符会打印出来、不进字表，
 这样 scripts/check-glyphs.mjs 在 CI 里能查出界面文案里字体显示不了的字。
@@ -23,7 +22,6 @@ from fontTools import subset
 from fontTools.ttLib import TTCollection
 
 UI = pathlib.Path(__file__).resolve().parent.parent
-REPO = UI.parent
 FONTS = UI / "src" / "design" / "fonts"
 
 # 中文标点与常用符号：全角标点、引号、破折号、省略号、间隔号、方括号、单位与箭头
@@ -41,32 +39,11 @@ def gb2312_level1() -> set[str]:
     return chars
 
 
-def is_cjk(ch: str) -> bool:
-    o = ord(ch)
-    return (0x3000 <= o <= 0x303F or 0x3400 <= o <= 0x4DBF or 0x4E00 <= o <= 0x9FFF
-            or 0xF900 <= o <= 0xFAFF or 0xFF00 <= o <= 0xFFEF or 0x2000 <= o <= 0x206F
-            or 0x2190 <= o <= 0x21FF or 0x25A0 <= o <= 0x25FF or 0x2600 <= o <= 0x27BF)
-
-
-def ui_text_files() -> list[pathlib.Path]:
-    """界面文案文件，范围与 scripts/check-glyphs.mjs 相同。"""
-    files: list[pathlib.Path] = []
-    for sub in ("i18n", "lib/status"):
-        root = UI / "src" / sub
-        if root.exists():
-            files += sorted(p for p in root.rglob("*") if p.suffix in (".ts", ".tsx")
-                            and not re.search(r"\.test\.tsx?$", p.name) and "test" not in p.relative_to(root).parts[:-1])
-    files += sorted(p for p in (UI / "src").rglob("messages.json") if "test" not in p.parts)
-    return files
-
-
-def collect_text_chars() -> set[str]:
-    # 界面文案：全部非 ASCII 字符（汉字、标点、⌘ 这类符号）；设计文档：只收汉字和常用符号段。
+def ui_text_chars() -> set[str]:
     chars: set[str] = set()
-    for path in ui_text_files():
-        chars.update(ch for ch in path.read_text(encoding="utf-8") if ord(ch) > 0x7F)
-    for path in (REPO / "DESIGN.md", REPO / "docs" / "design" / "页面设计.md", REPO / "docs" / "design" / "决策记录.md"):
-        chars.update(ch for ch in path.read_text(encoding="utf-8") if is_cjk(ch))
+    for path in (UI / "src").rglob("*.ts*"):
+        if path.suffix in (".ts", ".tsx") and "test" not in path.relative_to(UI).parts:
+            chars.update(ch for ch in path.read_text(encoding="utf-8") if ord(ch) > 0x7F)
     return chars
 
 
@@ -78,7 +55,7 @@ def main() -> int:
     args = ap.parse_args()
 
     level1 = gb2312_level1()
-    extra = collect_text_chars()
+    extra = ui_text_chars()
     charset = level1 | extra | set(PUNCT)
     FONTS.mkdir(parents=True, exist_ok=True)
     text = "".join(sorted(charset))

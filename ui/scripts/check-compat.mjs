@@ -1,4 +1,4 @@
-// 浏览器基线检查（DESIGN.md 1.3）：Chrome、Edge 92 及以上为主，Firefox 尝试支持。
+// 浏览器基线检查：Chrome、Edge 92 及以上为主，Firefox 尝试支持。
 // 构建会降级语法和部分 CSS，但运行时接口、选择器和新单位降不了级，这里按清单拦截：
 // 1. 源码（src/**/*.ts、*.tsx，测试除外）：基线以上的接口，除非已在 src/lib/compat/polyfills.ts 补齐；
 //    navigator.clipboard 只能在 src/lib/compat/clipboard.ts 里用；JSX 不写 inert。
@@ -76,7 +76,7 @@ const JS_APIS = [
 // 样式：选择器、@ 规则和取值里的新特性。
 const CSS_RULES = [
   [/:has\(/, ":has()（Chrome 105）：改用状态类名或 data-* 属性"],
-  [/@container\b|\bcontainer(-type|-name)?\s*:/, "容器查询（Chrome 105）：改用 useElementWidth 写 data-* 属性"],
+  [/@container\b|\bcontainer(-type|-name)?\s*:/, "容器查询（Chrome 105）"],
   [/@layer\b/, "@layer（Chrome 99）"],
   [/@scope\b|@starting-style\b/, "@scope / @starting-style（Chrome 117 以上）"],
   [/(^|[{;,]\s*)&/m, "样式嵌套（Chrome 112）"],
@@ -100,7 +100,7 @@ function checkSource(problems) {
       const at = `src/${name}:${i + 1}`;
       for (const [rx, what] of JS_APIS) if (rx.test(line)) problems.push(`${at} ${what}：换写法，或在 src/lib/compat/polyfills.ts 里补齐`);
       if (/\bnavigator\.clipboard\b/.test(line)) problems.push(`${at} 复制用 @/lib/compat/clipboard 的 copyText（HTTP 访问时 navigator.clipboard 不存在）`);
-      if (name.endsWith(".tsx") && /\sinert(\s*=|\s*\/?>|\s+[a-zA-Z{])/.test(line)) problems.push(`${at} inert（Chrome 102）：保存中锁定表单用 FormLock`);
+      if (name.endsWith(".tsx") && /\sinert(\s*=|\s*\/?>|\s+[a-zA-Z{])/.test(line)) problems.push(`${at} inert（Chrome 102）`);
     });
   }
   return files.length;
@@ -176,7 +176,7 @@ if (distAt >= 0) {
 }
 if (problems.length) {
   console.error(problems.join("\n"));
-  console.error(`浏览器基线检查未通过：${problems.length} 处（基线 Chrome 92，见 DESIGN.md 1.3）`);
+  console.error(`浏览器基线检查未通过：${problems.length} 处（基线 Chrome 92）`);
   process.exit(1);
 }
 console.log(`浏览器基线检查通过（Chrome 92）：${summary}`);

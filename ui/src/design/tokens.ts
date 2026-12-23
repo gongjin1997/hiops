@@ -1,5 +1,4 @@
-// 设计令牌（DESIGN.md 第 4 节）：唯一来源。运行时写成 :root 上的 --hi-* 变量（自写组件用），
-// 同时生成 Ant Design 的主题（theme.ts）。取值与设计稿 docs/design/mockups/tokens.css 一致，由 tokens.test.ts 核对。
+// 设计令牌：颜色、字号、间距的唯一来源。运行时写成 :root 上的 --hi-* 变量给样式用，同时生成 Ant Design 的主题（theme.ts）。
 export const tokens = {
   "font-family": "\"Inter\", \"Noto Sans SC\", \"Source Han Sans SC\", \"Noto Sans CJK SC\", -apple-system, BlinkMacSystemFont, \"Segoe UI\", \"PingFang SC\", \"Hiragino Sans GB\", \"Microsoft YaHei\", sans-serif",
   "font-family-code": "\"JetBrains Mono\", ui-monospace, SFMono-Regular, Menlo, Consolas, \"Noto Sans SC\", \"Source Han Sans SC\", \"Noto Sans CJK SC\", \"PingFang SC\", \"Microsoft YaHei\", monospace",
@@ -9,9 +8,6 @@ export const tokens = {
   "color-primary-bg": "#ebe9e4",
   "color-primary-border": "#afaca1",
   "color-accent": "#c6613f",
-  "color-accent-hover": "#b85734",
-  "color-accent-bg": "#fbf0ea",
-  "color-accent-border": "#f1c6b4",
   "color-brand": "#d97757",
   "color-brand-light": "#eda488",
   "color-brand-dark": "#b4532f",
@@ -20,7 +16,6 @@ export const tokens = {
   "color-text-tertiary": "#6b6961",
   "color-text-disabled": "#b5b3aa",
   "color-text-inverse": "#faf9f5",
-  "color-link": "#1f1e1c",
   "color-link-underline": "#afaca1",
   "color-bg-layout": "#f5f4ef",
   "color-bg-container": "#ffffff",
@@ -36,7 +31,6 @@ export const tokens = {
   "color-split": "#eeede8",
   "color-mask": "rgb(20 20 19 / 40%)",
   "color-neutral-icon": "#8e8c84",
-  "color-highlight": "#f6dca6",
   "color-success": "#296e38",
   "color-success-icon": "#37914b",
   "color-success-bg": "#ebf8ec",
@@ -57,30 +51,6 @@ export const tokens = {
   "color-info-on-dark": "#79b0e8",
   "color-warning-on-dark": "#d5a13c",
   "color-error-on-dark": "#f7857d",
-  "hex-ok": "#b9debd",
-  "hex-run": "#3377be",
-  "hex-warn": "#ba8900",
-  "hex-err": "#b3222b",
-  "hex-idle": "#ffffff",
-  "hex-idle-border": "#8e8c84",
-  "chart-1": "#4068aa",
-  "chart-2": "#cd6e4c",
-  "chart-3": "#2baea1",
-  "chart-4": "#7761b0",
-  "chart-5": "#59863d",
-  "chart-6": "#bb6690",
-  "chart-7": "#d0a643",
-  "chart-8": "#b23f43",
-  "chart-1-tint": "#bbcbe9",
-  "chart-1-hover": "rgba(64, 104, 170, 0.1)",
-  "chart-grid": "#eeede8",
-  "chart-axis": "#d3d0c6",
-  "code-keyword": "#6953a0",
-  "code-string": "#497032",
-  "code-number": "#9a4729",
-  "code-function": "#3c62a1",
-  "code-type": "#17726d",
-  "code-comment": "#6b6961",
   "term-black": "#1f1e1c",
   "term-red": "#b3222b",
   "term-green": "#296e38",
@@ -131,21 +101,10 @@ export const tokens = {
   "shadow-focus-error": "0 0 0 3px rgb(179 34 43 / 16%)",
   "size-header": "48px",
   "size-sidebar": "220px",
-  "size-sidebar-collapsed": "56px",
   "size-control": "32px",
   "size-control-sm": "24px",
   "size-control-lg": "40px",
-  "size-row": "44px",
-  "size-row-compact": "36px",
-  "z-sticky": "10",
-  "z-sidebar": "90",
-  "z-header": "100",
   "z-overlay": "1000",
-  "z-popup": "1050",
-  "z-message": "1100",
-  "z-tooltip": "1200",
-  "motion-fast": "100ms",
-  "motion-base": "200ms",
   "motion-ease": "cubic-bezier(0.2, 0, 0, 1)",
 } as const;
 
@@ -173,7 +132,7 @@ export function installTokens(doc: Document = document): void {
 const FONT_PRELOAD_CJK = String.fromCodePoint(0x8fd0, 0x7ef4, 0x5e73, 0x53f0);
 
 /**
- * 应用启动时预热 Inter 与思源黑体 Regular（DESIGN.md 4.2）：
+ * 应用启动时预热 Inter 与思源黑体 Regular：
  * - Inter 配合构建期注入的 <link rel="preload">，避免登录页暂无拉丁字母时浏览器报预加载未使用；
  * - 思源黑体 Regular 走 @font-face 的 local() 优先顺序，本机已装思源黑体 / Noto Sans CJK SC 时零下载，
  *   未装时在登录页即开始拉取常用字子集，不预拉 Bold 子集。

@@ -1,17 +1,15 @@
-/* 组件库主题变量做不到的覆盖，集中在这里（DESIGN.md 4.8）。每条注明原因；业务代码不得再写 .ant-* 选择器。
+/* 组件库主题变量做不到的覆盖，全部集中在这里，别处不写 .ant-* 选择器（scripts/check-styles.mjs 检查）。
    组件库在运行时注入样式，注入顺序不固定，所以这里的几条用 !important 保证生效。 */
 
-/* 1. 焦点环：组件库用 colorPrimaryBorder（灰色）画外框；统一改成 2px 陶土色、外偏移 2px（4.3）。
-      输入类控件靠边框和光晕表示聚焦，不加外框。 */
+/* 焦点环：组件库用灰色画外框，统一改成 2px 陶土色、外偏移 2px。输入类控件靠边框和光晕表示聚焦，不加外框。 */
 :is([class^="ant-"], [class*=" ant-"]):not(input):not(textarea):focus-visible,
 .ant-checkbox-input:focus-visible + .ant-checkbox-inner,
-.ant-radio-input:focus-visible + .ant-radio-inner,
-.ant-segmented-item-input:focus-visible + .ant-segmented-item-label {
+.ant-radio-input:focus-visible + .ant-radio-inner {
   outline: 2px solid var(--hi-color-accent) !important;
   outline-offset: 2px !important;
 }
 
-/* 2. 链接按钮的下划线：colorLink 只能给颜色（4.1） */
+/* 链接按钮的下划线：主题变量只能给颜色 */
 .ant-btn.ant-btn-variant-link {
   text-decoration: underline;
   text-decoration-color: var(--hi-color-link-underline);
@@ -21,52 +19,40 @@
 .ant-btn.ant-btn-variant-link:not(:disabled):hover { text-decoration-color: currentColor; }
 .ant-btn.ant-btn-variant-link:disabled { text-decoration: none; }
 
-/* 3. 表格（5.6）：
-      a. 表头 13/20、600，高 40：Table 只有一个 cellFontSize，表头和表体不能分开设；
-      b. 表头下方是深一档的 color-border 线，行线是更浅的 color-split：Table 只有一个 borderColor；
-      c. 填满卡片的表格首末列外侧内边距 24（与卡片内边距对齐）：Table 只能统一设单元格内边距。
-      嵌在卡片内容里的表格（inset）用默认的 12，整张表左右伸出 12，文字仍与周围内容对齐。
-      hi-table-card 是 DataTable 加在外层的钩子类。
-      空态行（ant-table-placeholder）只有一个单元格，既是首列也是末列；组件库按默认内边距给它算宽度，
-      再加 24 就多出横向滚动条，所以空态行不加。
-      空态行的高度由 DataTable 按表格外壳的高度算好（减去表头），单元格再带上下内边距和底线，
-      每个空表格就多出约 21px，出现一个不该有的竖向滚动条；所以空态单元格不留上下内边距和底线。 */
-.ant-table-wrapper .ant-table-tbody > tr.ant-table-placeholder > td {
-  padding-block: 0;
-  border-bottom: 0;
-}
+/* 主按钮、危险按钮字重 600：Button 的 fontWeight 对所有按钮生效，默认按钮要 400 */
+.ant-btn.ant-btn-variant-solid { font-weight: 600; }
+.ant-btn.ant-btn-variant-solid:disabled { font-weight: 400; }
+
+/* 表格：
+   a. 表头 13/20、600，高 40：Table 只有一个 cellFontSize，表头和表体不能分开设；
+   b. 表头下方是深一档的 color-border 线，行线是更浅的 color-split：Table 只有一个 borderColor；
+   c. 铺满面板的表格（hi-table-card）首末列外侧内边距 24，和面板的内边距对齐。空态行只有一格，再加 24 就多出横向滚动条，所以不加；
+   d. 标签在单元格里顶对齐：按基线对齐会把行撑高 1px。 */
 .ant-table-wrapper .ant-table-thead > tr > th,
 .ant-table-wrapper .ant-table-thead > tr > td {
   font-size: var(--hi-font-size-label);
   line-height: var(--hi-line-height-label);
   font-weight: 600;
-  padding-block: 9.5px !important; /* 高 40 含 1px 底线，不随三档密度变化 */
+  padding-block: 9.5px !important; /* 高 40 含 1px 底线 */
   white-space: nowrap;
   border-bottom-color: var(--hi-color-border);
 }
-/* 表头全选框与表头文字共用 20px 行高，避免把表头撑到 42px */
-.ant-table-wrapper .ant-table-thead .ant-checkbox-wrapper { line-height: var(--hi-line-height-label); }
-/* 紧凑密度（size=small）的内边距规则选择器更长，所以这里用 !important */
 .hi-table-card .ant-table-thead > tr > :first-child,
 .hi-table-card .ant-table-tbody > tr:not(.ant-table-placeholder) > :first-child { padding-inline-start: 24px !important; }
 .hi-table-card .ant-table-thead > tr > :last-child,
 .hi-table-card .ant-table-tbody > tr:not(.ant-table-placeholder) > :last-child { padding-inline-end: 24px !important; }
+.ant-table-cell .ant-tag { vertical-align: top; }
 
-/* 4. 主按钮、危险按钮字重 600：Button 的 fontWeight 对所有按钮生效，默认按钮要 400（5.1）；禁用时回到 400 */
-.ant-btn.ant-btn-variant-solid { font-weight: 600; }
-.ant-btn.ant-btn-variant-solid:disabled { font-weight: 400; }
-
-/* 5. 表单标签字重 600：Form 没有标签字重的变量（5.4） */
+/* 表单：标签字重 600；说明和错误用 12/20、离控件 4；出错时只显示错误，不和说明挤在一起；数字框和别的输入框一样撑满所在的列 */
 .ant-form-item .ant-form-item-label > label { font-weight: 600; }
+.ant-form-item .ant-form-item-extra, .ant-form-item .ant-form-item-explain { margin-top: var(--hi-space-4); font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm); }
+.ant-form-item-has-error .ant-form-item-extra { display: none; }
+.ant-form-item-control-input-content > .ant-input-number { width: 100%; }
 
-/* 6. 页签选中项字重 600：组件库的选中只换颜色，没有字重变量（5.9） */
+/* 页签选中项字重 600：组件库的选中只换颜色 */
 .ant-tabs .ant-tabs-tab.ant-tabs-tab-active .ant-tabs-tab-btn { font-weight: 600; }
 
-/* 7. 字段出错时只显示错误，隐藏下方的说明文字，免得两行提示挤在一起（5.4）。用组件库的出错类名，不靠父选择器，Chrome 92 也生效。 */
-.ant-form-item-has-error .ant-form-item-extra { display: none; }
-
-/* 8. 浮层提示（5.12）：深色底上的字用象牙白、图标用深色表面上的状态色（4.1）。
-   组件库 6 把提示文字放进单独的标题元素，Message 的 colorText 管不到它，结果是深色底上的深色字。 */
+/* 浮层提示：深色底上的字用象牙白、图标用深色底上的状态色。组件库把提示文字放进单独的标题元素，Message 的 colorText 管不到它 */
 .ant-message .ant-message-notice-title { color: var(--hi-color-text-inverse); }
 .ant-message .ant-message-notice-icon.ant-message-notice-icon-success { color: var(--hi-color-success-on-dark); }
 .ant-message .ant-message-notice-icon.ant-message-notice-icon-info,
@@ -74,114 +60,29 @@
 .ant-message .ant-message-notice-icon.ant-message-notice-icon-warning { color: var(--hi-color-warning-on-dark); }
 .ant-message .ant-message-notice-icon.ant-message-notice-icon-error { color: var(--hi-color-error-on-dark); }
 
-/* 9. 弹性布局（Flex）默认可以收缩到比内容窄：组件库的 Flex 不写 min-width，长文字会把一行撑出卡片，省略号也不生效（3.2） */
-.ant-flex { min-width: 0; }
+/* 确认框：theme.ts 里给对话框“体”的内边距，组件库只用在说明文字上，图标和按钮就贴着边。改成整个框左右留 24 */
+.ant-modal-confirm .ant-modal-container { padding: 20px 24px !important; }
+.ant-modal-confirm .ant-modal-header { margin: 0 !important; padding: 0 !important; }
+.ant-modal-confirm .ant-modal-confirm-content { padding: 4px 0 !important; }
 
-/* 表单里的数字框、日期框和输入框、下拉一样撑满所在的列（5.2）：组件库默认按内容定宽，长短改由栅格决定，页面不再逐个写 width: 100%。
-   只管 Form.Item 的直接子元素；和单位下拉拼在一起（Space.Compact）的数字框不受影响。 */
-.ant-form-item-control-input-content > .ant-input-number,
-.ant-form-item-control-input-content > .ant-picker { width: 100%; }
-
-/* 10. 卡片头右侧、页签栏右侧放几个控件时统一隔 8、垂直居中（5.1）：组件库只给一个容器，各页自己包 Flex 就会有的贴在一起、有的隔开 */
-.ant-card-extra, .ant-tabs-extra-content { display: flex; align-items: center; gap: var(--hi-space-8); }
-
-/* 11. 手机（窄于 768，3.6）：
-       a. 填满卡片的表格首末列外侧内边距从 24 收到 16，与手机上卡片的内边距对齐（见第 3 条 c）；
-       b. 抽屉的宽度是写死的（480、720、960），手机上会伸出屏幕：组件库的 Drawer 不按视口收窄，这里限制为不超过视口宽；
-       c. 对话框四周留 12：组件库默认留 16 而且顶部还有 100px 的外边距，长对话框在手机上看不全；最高高度相应改成视口高度减 24
-          （桌面上是减 124，写在 theme.ts 的 modalConfig 里，是行内样式，所以这里也用 !important）；
-       d. 带操作的提示条（Notice 的 action）：组件库把操作钉在文字右边，手机上把文字挤成一列窄条，改为换到文字下面，与文字左对齐（图标 16 + 间距 8）。 */
-@media (max-width: 767px) {
-  .hi-table-card .ant-table-thead > tr > :first-child,
-  .hi-table-card .ant-table-tbody > tr:not(.ant-table-placeholder) > :first-child { padding-inline-start: 16px !important; }
-  .hi-table-card .ant-table-thead > tr > :last-child,
-  .hi-table-card .ant-table-tbody > tr:not(.ant-table-placeholder) > :last-child { padding-inline-end: 16px !important; }
-  .ant-drawer-left > .ant-drawer-content-wrapper,
-  .ant-drawer-right > .ant-drawer-content-wrapper { max-width: 100vw; }
-  .ant-modal { max-width: calc(100vw - 24px) !important; top: 12px !important; padding-bottom: 12px !important; }
-  .ant-modal .ant-modal-container { max-height: calc(100vh - 24px) !important; }
-  .ant-alert { flex-wrap: wrap; }
-  .ant-alert > .ant-alert-actions { order: 3; flex-basis: 100%; margin-inline-start: 24px; margin-top: 8px; }
-}
-
-/* 12. 状态点（5.11）：8px 形状在颜色之外区分五种状态，减少红绿色觉障碍误读；
-       成功与中性用圆、警告用菱形、错误用方块、进行中用 1 秒旋转的缺口圆环（去掉默认脉冲光晕）。 */
-.ant-badge.ant-badge-status .ant-badge-status-dot {
-  width: 8px !important;
-  height: 8px !important;
-  border-radius: 50% !important;
-}
-.ant-badge.ant-badge-status .ant-badge-status-default {
-  background-color: var(--hi-color-neutral-icon) !important;
-}
-.ant-badge.ant-badge-status .ant-badge-status-success {
-  background-color: var(--hi-color-success-icon) !important;
-}
+/* 状态点：颜色之外再用形状区分，色觉障碍的人也分得清。成功与中性是圆、警告是菱形、错误是方块、进行中是转动的缺口圆环 */
+.ant-badge.ant-badge-status .ant-badge-status-dot { width: 8px !important; height: 8px !important; border-radius: 50% !important; }
+.ant-badge.ant-badge-status .ant-badge-status-default { background-color: var(--hi-color-neutral-icon) !important; }
+.ant-badge.ant-badge-status .ant-badge-status-success { background-color: var(--hi-color-success-icon) !important; }
 .ant-badge.ant-badge-status .ant-badge-status-warning {
   background-color: var(--hi-color-warning-icon) !important;
   border-radius: 1px !important;
   transform: rotate(45deg) scale(0.9);
 }
-.ant-badge.ant-badge-status .ant-badge-status-error {
-  background-color: var(--hi-color-error) !important;
-  border-radius: 1px !important;
-}
+.ant-badge.ant-badge-status .ant-badge-status-error { background-color: var(--hi-color-error) !important; border-radius: 1px !important; }
 .ant-badge.ant-badge-status .ant-badge-status-processing {
   background-color: transparent !important;
   border: 2px solid var(--hi-color-info-icon);
   border-right-color: transparent;
   animation: hi-spin 1s linear infinite;
 }
-.ant-badge.ant-badge-status .ant-badge-status-processing::after {
-  display: none !important;
-}
+.ant-badge.ant-badge-status .ant-badge-status-processing::after { display: none !important; }
+@keyframes hi-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) {
   .ant-badge.ant-badge-status .ant-badge-status-processing { animation: none; }
 }
-
-/* 13. 抽屉体里只有空、错、无权限这类区块状态时撑满抽屉、垂直居中（5.13）：组件库的抽屉体不是弹性容器，
-       区块状态只有最小高 128，会贴在抽屉顶上 */
-.ant-drawer-body > .hi-state:only-child { min-height: 100%; }
-
-/* 14. 卡片头（3.4）：
-       a. 标题行高 24：组件库的卡片头沿用正文的行高比例，16px 的标题算出来是 25.14，标题和右边的小字对不齐；
-       b. 页签栏自己的底线去掉：卡片头已经有一条贯穿的分隔线，再加一条短一截的就成了双线；
-       c. 标题旁的标签不跟着标题加粗。 */
-.ant-card-head .ant-card-head-title { line-height: var(--hi-line-height-lg); }
-.ant-card-head .ant-tabs-nav::before { border-bottom: 0 !important; }
-.ant-card-head .ant-card-head-title .ant-tag { font-weight: 400; }
-
-/* 15. 分类标签和状态标签在表格里顶对齐：按基线对齐时标签会把行撑高 1px，有标签的表格行高 45、没有的 44（5.6） */
-.ant-table-cell .ant-tag { vertical-align: top; }
-/* 单元格里的小号输入框（菜单管理）高 24，加上下内边距后行高 47；收 3 之后与别的行一样是 44 */
-.ant-table-cell > .ant-input-sm { margin-block: -1.5px; }
-
-/* 16. 统计数字（5.10）：28/36、600，单位用正文字号和次要色；组件库的数字和单位同样大小，行高 44 */
-.ant-statistic .ant-statistic-content { line-height: var(--hi-line-height-stat); font-weight: 600; font-variant-numeric: tabular-nums; }
-.ant-statistic .ant-statistic-content-suffix { margin-inline-start: var(--hi-space-4); font-size: var(--hi-font-size); line-height: var(--hi-line-height); font-weight: 400;
-  color: var(--hi-color-text-secondary); }
-
-/* 17. 快捷键（5.20）：组件库的键帽是冷灰底、字号按 90% 缩放（12.6px）、底边加粗，改成令牌里的取值 */
-.ant-typography kbd { margin: 0; padding: 0 6px; border: 1px solid var(--hi-color-border); border-radius: var(--hi-radius-xs); background: var(--hi-color-fill-1);
-  color: var(--hi-color-text-tertiary); font-size: var(--hi-font-size-sm); line-height: 18px; }
-
-/* 18. 列表（待我处理等）：首项贴着卡片内容区的上边、末项贴着下边，右侧的操作与卡片头右侧的控件对齐；
-       组件库给每一项上下各 12、操作两侧各 8，叠在卡片内边距上就空出一截、错开 8 */
-.ant-list .ant-list-item:first-child { padding-block-start: 0; }
-.ant-list .ant-list-item:last-child { padding-block-end: 0; }
-.ant-list .ant-list-item-action > li:first-child { padding-inline-start: 0; }
-.ant-list .ant-list-item-action > li:last-child { padding-inline-end: 0; }
-
-/* 19. 表单的字段说明和错误提示用 12/20、离控件 4（4.2、5.4）：组件库沿用正文 14/22 且紧贴输入框，没有单独的变量 */
-.ant-form-item .ant-form-item-extra, .ant-form-item .ant-form-item-explain { margin-top: var(--hi-space-4); font-size: var(--hi-font-size-sm); line-height: var(--hi-line-height-sm); }
-
-/* 同上，分组标题（FormSection）上方固定 32：字段行（Row）是弹性布局，行里字段的下边距 24 不和标题的上边距合并，这里只补 8 */
-.ant-form .ant-row + h5.ant-typography.ant-typography { margin-top: var(--hi-space-8); }
-
-/* 20. 设置表单（SettingsForm，5.4）：一栏至少 360，放得下就排两栏，最多两栏；提示条、折叠的高级设置、操作行占满一行。
-   字段是组件库 Form 的直接子元素，只能在这里排 */
-.ant-form.hi-settings { display: grid; column-gap: var(--hi-space-24);
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, max(360px, calc(50% - var(--hi-space-12)))), 1fr)); }
-.ant-form.hi-settings > :not(.ant-form-item) { grid-column: 1 / -1; }
-/* 网格里上下边距不合并：操作行离最后一个字段仍是 32 */
-.ant-form.hi-settings > :last-child:not(.ant-form-item) { margin-top: var(--hi-space-8); }

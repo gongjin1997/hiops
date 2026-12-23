@@ -1,33 +1,59 @@
-// 全局 Provider（DESIGN.md 9.1、4.8、9.6）：组件库主题与中文语言包、服务端状态、图标默认描边。
-import { App as AntApp, ConfigProvider } from "antd";
+import { createBrowserRouter, Navigate, RouterProvider } from "react-router";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { App as AntApp, Button, ConfigProvider } from "antd";
 import zhCN from "antd/locale/zh_CN";
-import dayjs from "dayjs";
-import "dayjs/locale/zh-cn";
-import { CalendarDays, ChevronDown, LucideProvider } from "lucide-react";
-import { QueryClientProvider } from "@tanstack/react-query";
-import { RouterProvider } from "react-router";
 import { drawerConfig, modalConfig, theme } from "@/design/theme";
-import { appQueryClient } from "@/lib/query";
-import { router } from "./router";
-import { ConfirmProvider } from "@/foundation";
+import { ApiError } from "@/lib/api";
+import { LoginPage } from "@/login/LoginPage";
+import { InstallList } from "@/installs/InstallList";
+import { InstallForm } from "@/installs/InstallForm";
+import { InstallPage } from "@/installs/InstallPage";
+import { HostsPage } from "@/hosts/HostsPage";
+import { PackagesPage } from "@/packages/PackagesPage";
+import { EventsPage } from "@/events/EventsPage";
+import { SettingsPage } from "@/settings/SettingsPage";
+import { Shell } from "./Shell";
+import { State } from "./ui";
 
-dayjs.locale("zh-cn");
+const client = new QueryClient({
+  defaultOptions: { queries: { retry: (n, e) => n < 2 && !(e instanceof ApiError && e.status >= 400), staleTime: 1000 } },
+});
 
-/** 下拉箭头、日历图标与页头、菜单用同一套线性图标（DESIGN.md 4.4）：组件库自带的更细更小，摆在一起像两套东西 */
-const selectIcon = <ChevronDown size={16} aria-hidden />;
-const dateIcon = <CalendarDays size={16} aria-hidden />;
+/** 页面自己出错时不白屏，给个刷新的出口。左边的菜单还在，也可以去别的页面。 */
+const crashed = (
+  <State title="页面出错了" action={<Button onClick={() => window.location.reload()}>刷新页面</Button>}>
+    刷新后再试；还是不行的话，把浏览器控制台里的错误发给开发人员。
+  </State>
+);
+
+const router = createBrowserRouter([
+  { path: "/login", element: <LoginPage />, errorElement: crashed },
+  {
+    element: <Shell />,
+    errorElement: crashed,
+    children: [{
+      errorElement: crashed,
+      children: [
+        { path: "/installs", element: <InstallList /> },
+        { path: "/installs/new", element: <InstallForm /> },
+        { path: "/installs/:id", element: <InstallPage /> },
+        { path: "/installs/:id/change", element: <InstallForm /> },
+        { path: "/hosts", element: <HostsPage /> },
+        { path: "/packages", element: <PackagesPage /> },
+        { path: "/events", element: <EventsPage /> },
+        { path: "/settings", element: <SettingsPage /> },
+        { path: "*", element: <Navigate to="/installs" replace /> },
+      ],
+    }],
+  },
+]);
 
 export function App() {
   return (
-    <ConfigProvider theme={theme} locale={zhCN} button={{ autoInsertSpace: false }} modal={modalConfig} drawer={drawerConfig}
-      select={{ suffix: selectIcon }} datePicker={{ suffix: dateIcon }}>
-      <AntApp component={false} message={{ top: 64, maxCount: 3 }} notification={{ placement: "topRight", top: 64 }}>
-        <QueryClientProvider client={appQueryClient}>
-          <LucideProvider strokeWidth={1.6} size={16}>
-            <ConfirmProvider>
-              <RouterProvider router={router} />
-            </ConfirmProvider>
-          </LucideProvider>
+    <ConfigProvider locale={zhCN} theme={theme} modal={modalConfig} drawer={drawerConfig} button={{ autoInsertSpace: false }}>
+      <AntApp style={{ height: "100%" }}>
+        <QueryClientProvider client={client}>
+          <RouterProvider router={router} />
         </QueryClientProvider>
       </AntApp>
     </ConfigProvider>

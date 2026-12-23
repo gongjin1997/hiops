@@ -1,0 +1,37 @@
+/* 全站共用的几个小零件的样式。颜色和间距只用令牌。 */
+
+/* 面板：画布上的白色卡片，头固定，体自己滚动 */
+.panel { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--hi-color-bg-container); border: 1px solid var(--hi-color-border);
+  border-radius: var(--hi-radius-lg); overflow: hidden; }
+.fill { flex: 1 1 0; }
+.head { display: flex; align-items: center; gap: var(--hi-space-12); flex: none; min-height: 56px; padding: var(--hi-space-8) var(--hi-space-24);
+  border-bottom: 1px solid var(--hi-color-split); }
+.title { flex: none; font-size: var(--hi-font-size-lg); line-height: var(--hi-line-height-lg); font-weight: 600; }
+.extra { display: flex; align-items: center; justify-content: flex-end; gap: var(--hi-space-8); flex: 1; min-width: 0; }
+.rowActions { display: flex; gap: var(--hi-space-4); margin: -1px 0 -1px calc(var(--hi-space-8) * -1); } /* 小按钮比文字行高 2，收回来行高才一样 */
+.search { width: 260px; margin-right: auto; }
+.body { flex: 1 1 auto; min-height: 0; overflow: auto; padding: var(--hi-space-24); }
+.flush { padding: 0; }
+.foot { flex: none; display: flex; align-items: center; gap: var(--hi-space-8); padding: var(--hi-space-12) var(--hi-space-24); border-top: 1px solid var(--hi-color-split); }
+
+/* 居中的空、错、加载 */
+.state { flex: 1 1 auto; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--hi-space-8); min-height: 160px;
+  padding: var(--hi-space-24); text-align: center; }
+.body > .state { min-height: 100%; }
+.stateTitle { font-size: var(--hi-font-size-lg); line-height: var(--hi-line-height-lg); font-weight: 600; }
+.stateText { max-width: 560px; color: var(--hi-color-text-secondary); }
+.stateAction { margin-top: var(--hi-space-8); display: flex; gap: var(--hi-space-8); }
+
+/* 名称在左、值在右的说明项 */
+.facts { display: flex; flex-direction: column; gap: var(--hi-space-12); }
+.facts > div { display: grid; grid-template-columns: 88px minmax(0, 1fr); gap: var(--hi-space-12); }
+.facts dt { color: var(--hi-color-text-tertiary); }
+.facts dd { min-width: 0; overflow-wrap: anywhere; }
+
+/* 可复制的一行 */
+.copy { display: inline-flex; align-items: center; gap: var(--hi-space-4); max-width: 100%; min-width: 0; }
+.copy > :first-child { min-width: 0; overflow-wrap: anywhere; }
+
+/* 命令 */
+.command { display: flex; align-items: flex-start; gap: var(--hi-space-8); padding: var(--hi-space-12); border-radius: var(--hi-radius); background: var(--hi-color-fill-2); }
+.command code { flex: 1; min-width: 0; overflow-wrap: anywhere; font-family: var(--hi-font-family-code); font-size: var(--hi-font-size-label); line-height: var(--hi-line-height); }

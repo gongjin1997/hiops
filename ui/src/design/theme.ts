@@ -1,5 +1,4 @@
-// Ant Design 主题（DESIGN.md 4.8）。所有取值来自 tokens.ts，变量名对照 antd 6 的类型定义。
-// 主题变量做不到的写在 overrides.css；对话框版式与抽屉关闭按钮位置是全局配置，见文件末尾的 modalConfig、drawerConfig。
+// Ant Design 主题。取值全部来自 tokens.ts；主题变量做不到的写在 overrides.css，对话框和抽屉的版式见文件末尾。
 import type { ConfigProviderProps, ThemeConfig } from "antd";
 import { tokens as t } from "./tokens";
 
@@ -48,7 +47,7 @@ export const theme: ThemeConfig = {
     colorBorder: t["color-border-strong"],
     colorBorderSecondary: t["color-border"],
     colorSplit: t["color-split"],
-    // 组件库按黑色透明度推出来的一组灰是冷的，叠在暖白画布上有色差：逐个换成令牌（DESIGN.md 4.1、D65）
+    // 组件库按黑色透明度推出来的一组灰是冷的，叠在暖白画布上有色差：逐个换成令牌
     colorTextHeading: t["color-text"],
     colorTextLabel: t["color-text-secondary"],
     colorTextDescription: t["color-text-tertiary"],
@@ -118,7 +117,7 @@ export const theme: ThemeConfig = {
       paddingInline: 15,
       paddingInlineSM: 7,
       paddingInlineLG: 19,
-      // 大号按钮仍用 8px 圆角，不随卡片的 borderRadiusLG 变成 12px（DESIGN.md 4.3、5.1）
+      // 大号按钮仍用 8px 圆角，不随卡片的 borderRadiusLG 变成 12px
       borderRadiusLG: px(t.radius),
       contentFontSizeLG: px(t["font-size-lg"]),
     },
@@ -158,12 +157,6 @@ export const theme: ThemeConfig = {
       optionSelectedFontWeight: 600,
       borderRadiusLG: px(t.radius),
     },
-    DatePicker: {
-      hoverBorderColor: t["color-border-hover"],
-      activeBorderColor: t["color-text"],
-      activeShadow: t["shadow-focus"],
-      borderRadiusLG: px(t.radius),
-    },
     Table: {
       headerBg: t["color-bg-container"],
       headerColor: t["color-text-tertiary"],
@@ -174,10 +167,7 @@ export const theme: ThemeConfig = {
       rowHoverBg: t["color-fill-1"],
       rowSelectedBg: t["color-fill-selected"],
       rowSelectedHoverBg: t["color-fill-3"],
-      // 三档行高（含 1px 行线，正文行高 22）：宽松 52 =（52 - 22 - 1）/ 2 = 14.5；标准 44 → 10.5；紧凑 36 → 6.5。
-      // 数据表格按用户选的行高传 size：large / middle / small（DESIGN.md 5.6）
-      cellPaddingInline: 12,
-      cellPaddingBlock: 14.5,
+      // 行高含 1px 行线、正文行高 22：列表用 middle，44 → 10.5；对话框和抽屉里用 small，36 → 6.5
       cellPaddingInlineMD: 12,
       cellPaddingBlockMD: 10.5,
       cellPaddingInlineSM: 12,
@@ -187,50 +177,13 @@ export const theme: ThemeConfig = {
       bodySortBg: "transparent",
       fixedHeaderSortActiveBg: t["color-bg-container"],
     },
-    // 卡片（DESIGN.md 3.4）：头高 56、标题 16/600，内边距 24；卡片头的页签与头同高
-    Card: {
-      headerHeight: 56,
-      headerFontSize: px(t["font-size-lg"]),
-      headerPadding: 24,
-      bodyPadding: 24,
-      headerHeightSM: 48,
-      headerPaddingSM: 16,
-      bodyPaddingSM: 16,
-      tabsMarginBottom: 0,
-      extraColor: t["color-text-secondary"],
-    },
-    Descriptions: {
-      labelColor: t["color-text-tertiary"],
-      contentColor: t["color-text"],
-      titleColor: t["color-text"],
-      titleMarginBottom: 12,
-      itemPaddingBottom: 16,
-      itemPaddingEnd: 24,
-    },
-    Typography: { titleMarginTop: 0, titleMarginBottom: 0 },
-    Menu: {
-      itemHeight: 32,
-      itemBorderRadius: px(t.radius),
-      itemMarginInline: 0,
-      itemSelectedBg: t["color-fill-selected"],
-      itemSelectedColor: t["color-text"],
-      itemHoverBg: t["color-fill-2"],
-      itemActiveBg: t["color-fill-2"],
-      groupTitleColor: t["color-text-tertiary"],
-      groupTitleFontSize: px(t["font-size-sm"]),
-      activeBarBorderWidth: 0,
-    },
     // 折叠面板只用无框的（高级设置）：标题和内容与上下的字段左对齐
     Collapse: { headerPadding: `${px(t["space-8"])}px 0`, contentPadding: 0 },
-    Statistic: { contentFontSize: px(t["font-size-stat"]), titleFontSize: px(t["font-size"]) },
     Tabs: {
       horizontalItemGutter: 32,
       horizontalItemPadding: "11px 0",
       horizontalMargin: "0",
       titleFontSize: 14,
-      // 卡片头的页签（组件库固定用大号）：字号和二级页签一样是 14，高 56 与卡片头同高
-      titleFontSizeLG: 14,
-      horizontalItemPaddingLG: "17px 0",
       inkBarColor: t["color-accent"],
       itemColor: t["color-text-secondary"],
       itemHoverColor: t["color-text"],
@@ -242,16 +195,6 @@ export const theme: ThemeConfig = {
       itemActiveBg: t["color-bg-container"],
       itemActiveColor: t["color-text"],
     },
-    Segmented: {
-      trackBg: t["color-fill-2"],
-      trackPadding: 2,
-      itemColor: t["color-text-secondary"],
-      itemHoverColor: t["color-text"],
-      itemHoverBg: "transparent",
-      itemSelectedBg: t["color-bg-container"],
-      itemSelectedColor: t["color-text"],
-      boxShadowTertiary: `0 0 0 1px ${t["color-border"]}, ${t["shadow-raised"]}`,
-    },
     Tag: { defaultBg: t["color-fill-2"], defaultColor: t["color-text-secondary"] },
     Progress: { defaultColor: t["color-info-icon"], remainingColor: t["color-fill-3"] },
     Form: {
@@ -260,7 +203,7 @@ export const theme: ThemeConfig = {
       itemMarginBottom: 24,
       labelRequiredMarkColor: t["color-error"],
     },
-    // 内边距和最高高度不在这里，见文件末尾的 modalStyles
+    // 内边距和最高高度见文件末尾的 modalConfig
     Modal: {
       titleFontSize: 16,
       headerBg: t["color-bg-container"],
@@ -272,8 +215,7 @@ export const theme: ThemeConfig = {
     Message: { contentBg: t["color-bg-spotlight"], contentPadding: "8px 16px 8px 12px", colorText: t["color-text-inverse"] },
     Tooltip: { maxWidth: 320 },
     Dropdown: { paddingBlock: 6 },
-    Tree: { nodeSelectedBg: t["color-fill-selected"], nodeHoverBg: t["color-fill-2"], titleHeight: 32 },
-    // 提示条只用状态色浅底，不画边框、圆角 8（比卡片小一档）：放在卡片里不像又套了一层框（DESIGN.md 5.12、D39）
+    // 提示条只用状态色浅底，不画边框、圆角 8（比卡片小一档）：放在卡片里不像又套了一层框
     Alert: {
       withDescriptionPadding: "8px 12px",
       defaultPadding: "8px 12px",
@@ -287,12 +229,10 @@ export const theme: ThemeConfig = {
 };
 
 /**
- * 对话框的版式（DESIGN.md 5.14），在 App.tsx 的 ConfigProvider 里对所有对话框生效；单个对话框传 styles 时按项覆盖。
- * 组件库让整个对话框随遮罩层一起滚动，长一点的表单在 1280 × 720 下，脚被推到视口外面。这里改成：
- * - 对话框最高为视口高度减上下外边距（上 100、下 24），头和脚固定，体在自己里面滚动；
+ * 对话框的版式。组件库让整个对话框随遮罩层一起滚动，长一点的表单在 1280 × 720 下，脚被推到视口外面。这里改成：
+ * - 最高为视口高度减上下外边距（上 100、下 24），头和脚固定，体在自己里面滚动；
  * - 左右 24 的内边距从外框移到头、体、脚上，滚动条贴着对话框右边，不压住内容；
- * - 体上下各留 4，焦点框不被滚动区域裁掉；脚上的间距相应减 4；标题离内容 16，不贴着第一个字段。
- * 组件库的主题变量里体的内边距只能写一个数，做不到左右和上下分开，所以写在这里。手机上的外边距和最高高度见 overrides.css 第 11 条 c。
+ * - 体上下各留 4，焦点框不被滚动区域裁掉。
  */
 export const modalConfig = {
   styles: {
@@ -303,7 +243,5 @@ export const modalConfig = {
   },
 } satisfies ConfigProviderProps["modal"];
 
-/** 抽屉头部关闭按钮放在最右侧（DESIGN.md 5.14：标题在左，关闭按钮在最右）。 */
-export const drawerConfig = {
-  closable: { placement: "end" },
-} satisfies ConfigProviderProps["drawer"];
+/** 抽屉的关闭按钮放在最右边。 */
+export const drawerConfig = { closable: { placement: "end" } } satisfies ConfigProviderProps["drawer"];
