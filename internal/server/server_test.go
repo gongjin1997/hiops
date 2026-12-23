@@ -171,7 +171,7 @@ func (n *node) start() {
 	}
 }
 
-// pkg 把几个文件写成安装包，走上传接口加进库里。
+// pkg 把几个文件写成安装包，走上传接口加进库里，已经有的替换掉。
 func (s *site) pkg(files map[string]string) {
 	s.t.Helper()
 	dir := s.t.TempDir()
@@ -186,7 +186,7 @@ func (s *site) pkg(files map[string]string) {
 	if err := build(dir, &buf); err != nil {
 		s.t.Fatal(err)
 	}
-	s.ok("POST", "/api/packages", &buf, nil)
+	s.ok("POST", "/api/packages?replace=1", &buf, nil)
 }
 
 func (s *site) install(r core.Request) string {
@@ -349,6 +349,31 @@ install:
 `
 
 // 停止要连脚本拉起的子进程一起停；停了能重试。
+// 写安装包的人改好脚本重新上传：重试用新的脚本，从头再做连步骤也用新的。
+func TestFixPackageAndRetry(t *testing.T) {
+	t.Parallel()
+	s := newSite(t)
+	n := s.node("n1")
+	files := map[string]string{
+		"package.yaml": "name: app\nversion: 1\ninstall:\n  - {name: 装, run: ./do.sh}\n",
+		"do.sh":        "echo 旧脚本; exit 1\n",
+	}
+	s.pkg(files)
+	id := s.install(core.Request{Name: "应用", Package: "app", Version: "1", Hosts: map[string][]string{"node": {n.id}}})
+	d := s.wait(id, core.StatusFailed)
+	contains(t, s.logs(d), "旧脚本")
+
+	files["do.sh"] = "echo 新脚本\n"
+	s.pkg(files)
+	s.ok("POST", "/api/runs/"+d.Run.ID+"/retry", nil, nil)
+	contains(t, s.logs(s.wait(id, core.StatusOK)), "新脚本")
+
+	files["package.yaml"] += "  - {name: 新加的一步, run: echo 多做一步}\n"
+	s.pkg(files)
+	s.ok("PUT", "/api/installs/"+id, core.Request{Version: "1"}, nil)
+	contains(t, s.logs(s.wait(id, core.StatusOK)), "新加的一步", "多做一步")
+}
+
 func TestStop(t *testing.T) {
 	t.Parallel()
 	s := newSite(t)
