@@ -1,6 +1,6 @@
 name: Docs
 
-# 每次推送都跑，约一分钟：禁用词和 DESIGN.md 接口核对。只改文档的推送靠它把关，主 CI 不跑。
+# 每次推送都跑，约一分钟：禁用词、文档里的接口路径、章节引用和相对链接。只改文档的推送靠它把关，主 CI 不跑。
 # 推送被 [skip ci] 跳过时，ci-catchup.yml 会补跑；也可以在 Actions 页面手动跑。
 on:
   workflow_dispatch:

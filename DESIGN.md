@@ -721,10 +721,11 @@ Chrome 88。语法由构建降级，运行时缺的接口按用到的补。这�
 
 | 命令 | 查什么 |
 |---|---|
-| `npm run lint --prefix web` | ESLint 自定义规则、`check-design`（零散字号、写死的颜色、乱用主色）、`check-rules`（R1、R5、已下线接口、规范引用）、`check-contract`（权限和菜单与服务端一致） |
+| `npm run lint --prefix web` | ESLint 自定义规则、`check-design`（零散字号、写死的颜色、乱用主色）、`check-rules`（R1、R5、已下线接口）、`check-contract`（权限和菜单与服务端一致） |
 | `npm test --prefix web` | 单元和组件测试 |
 | `npm run build --prefix web` | 类型、导航、构建、产物的兼容性 |
 | `./scripts/ci --only frontend` | 以上全部，加产物和源码一致 |
+| `go run ./tools/designapicheck` | 文档里的接口路径都存在；代码和文档引用的章节名、相对链接都对得上 |
 
 确实要例外时，在那一行写 `// design-ok: 原因`。
 

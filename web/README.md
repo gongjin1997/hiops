@@ -30,4 +30,4 @@ npm run build --prefix web                                          # 类型检�
 - 底座的 `data-panel`、`data-split-pane`、`data-table-frame`、`data-side-label` 等标记给 `scripts/w14` 和 `scripts/check-new-console.cjs` 定位用，改名要一起改。
 - 浏览器基线是 Chrome 88：不用 `:has()`、容器查询、`color-mix()`、`dvh`、独立的 `translate` 和 `scale` 属性。
 - 分包规则在 `vite.config.ts`。两块互相引用时构建直接报错：这种产物能构建出来，但页面打不开。
-- 设计规则见根目录 `DESIGN.md`，先看 0.1。
+- 设计规则见 [DESIGN.md](../DESIGN.md)，每一页见[页面设计](../docs/design/页面设计.md)，加页面和改底座的步骤见[开发指南](../docs/开发指南.md#加一个页面)。

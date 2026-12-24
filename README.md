@@ -10,9 +10,11 @@ Hand Infra OPS（界面简称“运维平台”）以 Go 提供服务端、后�
 | 学习菜单与操作 | [用户手册](docs/用户手册.md) · 登录后打开“帮助 → 使用手册” `/console/help`，按菜单和关键字检索 |
 | 新装、升级和故障恢复 | [运维手册](docs/运维手册.md) · [配置说明](docs/配置说明.md) |
 | 调用平台接口 | [接口文档](docs/接口文档.md) · 认证后读取 `GET /api/v1/openapi.json` |
+| 弄清系统怎么搭起来的 | [系统架构](docs/架构.md)，带五张图 |
 | 构建、测试与贡献 | [开发指南](docs/开发指南.md) |
+| 改界面 | [界面设计](DESIGN.md) · [页面设计](docs/design/页面设计.md) · [决策记录](docs/design/决策记录.md) |
 
-从源码根目录执行 `go run ./tools/genapitypes -openapi` 可将同一份 OpenAPI 3.1 规范输出到标准输出。离线发行包中可直接打开 `docs/openapi.json`。更多设计资料见[重构方案](重构方案.md)和[前端设计](DESIGN.md)。
+从源码根目录执行 `go run ./tools/genapitypes -openapi` 可将同一份 OpenAPI 3.1 规范输出到标准输出。离线发行包中可直接打开 `docs/openapi.json`。
 
 - 规范入口包括登录 `/login`、账号中心 `/account`、控制台 `/console`、平台接口 `/api/v1/...`、节点协议 `/agent/v1/...`、健康探针 `/healthz` 与 `/readyz`。旧链接 `/activate` 和 `/activate/` 仅以 HTTP 303 跳转至 `/login`，不转发原查询参数。
 
