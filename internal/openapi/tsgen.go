@@ -6,7 +6,7 @@ import (
 	"strings"
 )
 
-// GenerateTypeScript emits deterministic TypeScript API declarations (ui/src/api/schema.d.ts)
+// GenerateTypeScript emits deterministic TypeScript API declarations (web/src/api/schema.d.ts)
 // from an assembled OpenAPI 3.1.0 Document (方案 3.4, P5-01).
 func GenerateTypeScript(doc Document) string {
 	var b strings.Builder

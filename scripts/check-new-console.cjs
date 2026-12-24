@@ -20,9 +20,11 @@ const named = (root, role, name) => root.getByRole(role, { name, exact: true });
 const formText = (root, label) => root.getByRole("textbox", { name: new RegExp(`^\\*?\\s*${label}$`) });
 const sidebar = (page) => named(page, "navigation", "主导航");
 const header = (page) => page.getByRole("banner");
+// 卡片标题：Panel 的卡片头写成 h2（web/src/kit/layout/panel.tsx）。
+const cardTitle = (root, title) => root.locator("[data-panel]").getByRole("heading", { name: title, exact: true, level: 2 });
 const retired = /审批中心|角色权限|角色管理|切换角色|\/(approvals|roles)(?:[/?#]|$)/;
 
-// DESIGN.md 2.3，internal/iam/menu/navigation.go 与 ui/src/app/nav.ts。
+// DESIGN.md 2.3，internal/iam/menu/navigation.go 与 web/src/app/nav.ts。
 // 服务端和侧栏都使用当前页面地址。菜单键沿用原名，预期路径不从运行时响应推导。
 function expectedMenus(env) {
   const leaf = (key, name, role, marker, options = {}) => ({ key, name, role, marker, ...options });
@@ -48,13 +50,13 @@ function expectedMenus(env) {
       leaf("ledger", "交付台账", "columnheader", "验收时间"),
       leaf("versions", "产品版本", "columnheader", "版本号", { shot: "04-delivery-versions.png" }),
       leaf("params", "工程参数", "tab", "部署规划"),
-      leaf("rules", "制品规则", "textbox", "搜索规则组", { route: "artifact-rules" }),
+      leaf("rules", "制品规则", "searchbox", "搜索规则组", { route: "artifact-rules" }),
       leaf("catalog", "服务目录", "combobox", "产品版本", { route: "service-catalog", altRole: "button", altMarker: "去导入产品版本" }),
     ]),
     group("release", "发布管理", "release", [
       leaf("releases", "发布记录", "columnheader", "发布名称", { shot: "05-releases.png" }),
       leaf("changes", "变更管理", "columnheader", "批次进度"),
-      leaf("workflows", "编排流程", "textbox", "搜索编排名称"),
+      leaf("workflows", "编排流程", "searchbox", "搜索编排名称"),
       leaf("schedules", "定时任务", "columnheader", "执行规则"),
     ]),
     group("deploy", "应用部署", "apps", [
@@ -72,8 +74,8 @@ function expectedMenus(env) {
       leaf("models", "资产模型", "columnheader", "模型名称"),
     ]),
     group("config", "配置管理", "config", [
-      leaf("items", "配置中心", "textbox", "搜索数据 ID 或说明", { shot: "09-config-center.png" }),
-      leaf("files", "配置文件", "textbox", "搜索文件名"),
+      leaf("items", "配置中心", "searchbox", "搜索键或说明", { shot: "09-config-center.png" }),
+      leaf("files", "配置文件", "searchbox", "搜索文件名"),
       leaf("masterdata", "基础数据", "combobox", "层级", { route: "master-data" }),
       leaf("dictionaries", "数据字典", "radio", "平台空间", { route: "dictionary" }),
     ]),
@@ -97,14 +99,14 @@ function expectedMenus(env) {
       leaf("metrics", "运行指标", "panel", "接口路由统计", { shot: "12-monitor-metrics.png" }),
       leaf("checks", "服务检查", "columnheader", "检查目标"),
     ]),
-    direct("audit", "审计日志", "audit", "textbox", "搜索操作人、动作或对象", "13-audit.png"),
+    direct("audit", "审计日志", "audit", "searchbox", "搜索操作人、动作或对象", "13-audit.png"),
     group("system", "系统管理", "admin", [
       leaf("environments", "环境管理", "columnheader", "环境名称", { shot: "14-admin-environments.png" }),
       leaf("users", "用户管理", "columnheader", "登录名"),
       leaf("tokens", "访问令牌", "columnheader", "令牌前缀"),
       leaf("menus", "菜单管理", "columnheader", "页面地址", { route: "navigation" }),
       leaf("integrations", "集成配置", "heading", "文件收集对象存储", { section: "对象存储", shot: "15-admin-integrations.png" }),
-      leaf("oplogs", "操作日志", "textbox", "搜索动作、对象或操作人", { route: "operation-log" }),
+      leaf("oplogs", "操作日志", "searchbox", "搜索动作、对象或操作人", { route: "operation-log" }),
       leaf("upgrade", "平台升级", "panel", "安装与升级记录"),
     ]),
   ];
@@ -160,14 +162,16 @@ async function assertMenus(page, envId, menus) {
   await nav.getByRole("button", { expanded: true }).waitFor({ state: "hidden" });
 }
 
-async function assertLayoutInvariants(page, label, width = 220) {
+async function assertLayoutInvariants(page, label, width = 240) {
   const viewport = page.viewportSize();
   const metrics = await page.evaluate(() => {
     const se = document.scrollingElement || document.documentElement;
     return { scrollHeight: se.scrollHeight, scrollWidth: se.scrollWidth };
   });
-  assert.equal(await header(page).evaluate((el) => el.getBoundingClientRect().height), 48, `${label}: header height`);
-  assert.equal(await sidebar(page).evaluate((el) => el.getBoundingClientRect().width), width, `${label}: sidebar width`);
+  assert.equal(await header(page).evaluate((el) => el.getBoundingClientRect().height), 56, `${label}: header height`);
+  // 折叠有 200 毫秒的宽度过渡，等它到位再量。
+  await page.waitForFunction((want) => document.querySelector("[data-shell] > aside")?.getBoundingClientRect().width === want, width)
+    .catch(() => assert.fail(`${label}: sidebar width is not ${width}`));
   assert.equal(await page.locator("h1").count(), 1, `${label}: must have exactly one h1`);
   await named(header(page), "navigation", "当前位置").locator("h1").waitFor();
   assert.ok(
@@ -189,7 +193,7 @@ async function assertPage(page, entry, environment) {
     await main.getByText(marker, { exact: true }).waitFor();
     assert.ok(await named(main, role, marker).isChecked(), marker);
   } else if (role === "panel") {
-    await main.locator(".ant-card-head-title").getByText(marker, { exact: true }).waitFor();
+    await cardTitle(main, marker).waitFor();
   } else if (altRole && altMarker) {
     await main.getByRole(role, { name: marker, exact: true, selected: role === "tab" ? true : undefined })
       .or(main.getByRole(altRole, { name: altMarker, exact: true })).waitFor();
@@ -199,7 +203,7 @@ async function assertPage(page, entry, environment) {
   const trail = section ? [...crumbs, section] : crumbs;
   const crumb = named(header(page), "navigation", "当前位置");
   await crumb.getByRole("heading", { name: trail.at(-1), exact: true, level: 1 }).waitFor();
-  assert.deepEqual((await crumb.innerText()).split(/\s*\/\s*/), trail, `${href}: breadcrumb`);
+  assert.deepEqual((await crumb.innerText()).trim().split(/\s*\n\s*/), trail, `${href}: breadcrumb`);
   const nav = sidebar(page);
   await named(nav, "button", "系统管理").waitFor();
   const current = nav.locator('a[aria-current="page"]');
@@ -219,8 +223,9 @@ async function assertPage(page, entry, environment) {
   await envButton.getByText(global ? "全局" : environment.name, { exact: true }).waitFor();
   const production = !global && environment.class === "production";
   const shadow = await header(page).evaluate((el) => getComputedStyle(el).boxShadow);
-  // DESIGN.md 2.9、3.2、4.1：底边实测 2px 错误色 #b3222b，平台页和非生产环境无红线。
-  assert.equal(shadow, production ? "rgb(179, 34, 43) 0px -2px 0px 0px inset" : "none", `${href}: production line`);
+  // DESIGN.md 2.9、3.2、4.1：生产环境顶栏顶边 2px 红线，平台页和非生产环境没有。
+  if (production) assert.match(shadow, /rgb\((1[6-9]\d|2\d\d), \d{1,2}, \d{1,2}\) 0px 2px 0px 0px inset/, `${href}: production line`);
+  else assert.doesNotMatch(shadow, /inset/, `${href}: production line`);
   assert.equal(await envButton.getByText("生产", { exact: true }).isVisible(), production, `${href}: production tag`);
   assert.equal(new URL(page.url()).pathname, href, "page changed during render");
   const states = main.getByText(/^(页面不存在|没有权限访问此页面|没有权限查看|页面出错了|读取失败|此环境已不可访问)$/);
@@ -252,7 +257,7 @@ async function assertOverview(page, entry, environment) {
     check(await stat.getAttribute("href"));
   }
   for (const title of ["待我处理", "近 14 天执行次数", "节点健康"]) {
-    await main.locator(".ant-card-head-title").getByText(title, { exact: true }).waitFor();
+    await cardTitle(main, title).waitFor();
   }
   await main.getByRole("tab", { name: "最近的工程", exact: true, selected: true }).waitFor();
 }
@@ -291,11 +296,9 @@ async function checkNotFound(page, pathname) {
   assert.doesNotMatch(await page.getByRole("main").innerText(), retired);
 }
 
-// 虚拟列表中 role=option 只覆盖活动项附近的读屏副本，点击同一个弹层内可见的选项。
 async function selectOption(page, combo, label) {
   await combo.click();
-  const list = page.getByRole("listbox");
-  await list.locator("..").getByTitle(label, { exact: true }).click();
+  await page.getByRole("listbox").getByRole("option", { name: label }).first().click();
   await combo.and(page.locator('[aria-expanded="false"]')).waitFor();
   await page.locator("form").getByText(label, { exact: true }).filter({ visible: true }).waitFor();
 }
@@ -395,7 +398,7 @@ async function checkDelivery(page, projects, versions, env) {
   const current = tree.locator('a[aria-current="step"]');
   await current.getByText("场景确认", { exact: true }).waitFor();
   assert.equal(await current.getAttribute("href"), `${href}/${project.currentStep}`);
-  await main.locator(".ant-card-head-title").getByText("场景确认", { exact: true }).waitFor();
+  await cardTitle(main, "场景确认").waitFor();
   await maybeShot(page, "18-delivery-project-detail.png");
   await page.goto(base + projects.href);
   await named(main, "link", projName).waitFor();
@@ -447,7 +450,7 @@ async function assertVisibleSectionTitle(root, title, timeout = 30000) {
   // 防止 variant="inset" 丢弃标题或仅设 aria-label 无可见标题的回归。
   const region = named(root, "region", title);
   await region.waitFor({ state: "visible", timeout });
-  const heading = region.locator(".ant-card-head-title, h2, h3, h4, h5, h6").getByText(title, { exact: true });
+  const heading = region.getByRole("heading").getByText(title, { exact: true });
   await heading.waitFor({ state: "visible", timeout });
   const regionHandle = await region.elementHandle();
   try {
@@ -467,9 +470,9 @@ async function assertVisibleTableBody(region, contentLocator, label, timeout = 3
   try {
     const frameMetrics = await region.evaluate((card) => {
       const cardRect = card.getBoundingClientRect();
-      const body = card.querySelector(".ant-card-body");
-      const wrap = card.querySelector(".hi-table-card, .hi-table-inset, .ant-table-wrapper");
-      const table = card.querySelector(".ant-table-container, .ant-table");
+      const body = card.querySelector("[data-panel-body]");
+      const wrap = card.querySelector("[data-table-frame]");
+      const table = card.querySelector("table");
       const bodyRect = body ? body.getBoundingClientRect() : null;
       const wrapRect = wrap ? wrap.getBoundingClientRect() : null;
       const tableRect = table ? table.getBoundingClientRect() : null;
@@ -499,34 +502,11 @@ async function assertVisibleTableBody(region, contentLocator, label, timeout = 3
 
 async function readDescriptionValue(container, label) {
   return container.evaluate((root, want) => {
-    const pickValue = (cell) => {
-      const content = cell.querySelector(".ant-descriptions-item-content") || cell;
-      const hintWrapVal = content.querySelector(".ant-flex > span");
-      return (hintWrapVal ? hintWrapVal.innerText : content.innerText).trim();
-    };
-    const labelText = (cell) => {
-      const lbl = cell.querySelector(".ant-descriptions-item-label");
-      return (lbl ? lbl.innerText : cell.innerText).trim();
-    };
-    for (const table of root.querySelectorAll(".ant-descriptions table")) {
-      const rows = [...table.querySelectorAll("tr")];
-      for (let i = 0; i < rows.length; i++) {
-        for (const item of rows[i].querySelectorAll(".ant-descriptions-item")) {
-          const lbl = item.querySelector(".ant-descriptions-item-label");
-          const val = item.querySelector(".ant-descriptions-item-content");
-          if (lbl && val && lbl.innerText.trim() === want) return pickValue(val);
-        }
-        const ths = [...rows[i].querySelectorAll("th")];
-        const idx = ths.findIndex((th) => labelText(th) === want);
-        if (idx >= 0) {
-          const nextEl = ths[idx].nextElementSibling;
-          if (nextEl && nextEl.tagName === "TD") return pickValue(nextEl);
-          if (rows[i + 1]) {
-            const tds = [...rows[i + 1].querySelectorAll("td")];
-            if (tds[idx]) return pickValue(tds[idx]);
-          }
-        }
-      }
+    for (const dt of root.querySelectorAll("dl dt")) {
+      if (dt.innerText.trim() !== want) continue;
+      // 带说明的值：第一个 span 是值，后面跟着灰字说明。
+      const dd = dt.nextElementSibling;
+      return (dd.querySelector(":scope > span > span") ?? dd).innerText.trim();
     }
     return null;
   }, label);
@@ -594,7 +574,7 @@ async function checkInspection(page, nodes, env) {
   } else {
     await assertVisibleTableBody(
       masters,
-      masters.locator(".ant-table-tbody tr").first(),
+      masters.locator("tbody tr").first(),
       "Salt 主控 数据行",
     );
   }
@@ -691,8 +671,8 @@ async function checkAccount(page, userPage, users) {
   assert.deepEqual(await getJSON(userPage, "/environments"), [], "新账号无默认环境权限");
   await userPage.context().close();
 
-  await named(header(page), "button", "账号").click();
-  const menu = page.locator(".ant-dropdown-menu");
+  await named(page, "button", "账号").click();
+  const menu = page.getByRole("menu");
   await named(menu, "menuitem", "基本资料").waitFor();
   assert.equal(await menu.getByRole("menuitem", { name: retired }).count(), 0);
   await submit(page, named(menu, "menuitem", "退出登录"), "/logout", 200);
@@ -748,13 +728,14 @@ async function main() {
     await assertOverview(page, home, env);
     await assertMenus(page, env.id, menus);
     await maybeShot(page, home.shot);
-    const toggle = named(header(page), "button", "折叠或展开导航");
+    const toggle = named(page, "button", "折叠或展开导航");
     await toggle.click();
     const collapsedGroup = sidebar(page).getByRole("button", { name: "交付管理", exact: true });
-    await sidebar(page).locator('button[aria-haspopup="menu"]').first().waitFor();
-    assert.equal(await sidebar(page).locator('button[aria-haspopup="menu"][aria-expanded="false"]').count(),
+    // 折叠后的分组弹出的是一组链接，不是 role=menu，所以按钮只有 aria-expanded。
+    await page.locator('[data-shell="collapsed"]').waitFor();
+    assert.equal(await sidebar(page).locator('button[aria-expanded="false"]').count(),
       menus.filter((item) => item.children).length);
-    await assertLayoutInvariants(page, "collapsed", 56);
+    await assertLayoutInvariants(page, "collapsed", 60);
     await collapsedGroup.focus();
     await collapsedGroup.press("Tab");
     const firstChild = named(page, "link", "交付工程");
@@ -764,7 +745,7 @@ async function main() {
     await sidebar(page).getByRole("button", { name: "交付管理", expanded: false }).waitFor();
     assert.equal(await collapsedGroup.evaluate((el) => el === document.activeElement), true, "Esc 回到分组");
     await toggle.click();
-    await sidebar(page).locator('button[aria-haspopup="menu"]').first().waitFor({ state: "hidden" });
+    await page.locator('[data-shell="expanded"]').waitFor();
     await sidebar(page).getByRole("button", { name: "交付管理", expanded: false }).waitFor();
     await assertOverview(page, home, env);
     await checkSearch(page, byKey["assets.hosts"], env);

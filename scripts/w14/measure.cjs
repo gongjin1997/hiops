@@ -33,6 +33,16 @@ module.exports = function measure() {
       dy: el.scrollHeight - el.clientHeight,
     }
   }
+  // Layout markers written by web/src/kit. They are the contract between the kit and this check.
+  const marks = [
+    'data-panel',
+    'data-panel-body',
+    'data-panel-row',
+    'data-panel-column',
+    'data-split-pane',
+    'data-table-frame',
+    'data-table-scroll',
+  ]
   const label = (e) => {
     if (e === main) return 'main'
     if (e === doc) return 'document'
@@ -43,7 +53,13 @@ module.exports = function measure() {
         .slice(0, 2)
         .map((x) => x.replace(/^_([^_]+)_.+$/, '$1'))
         .join('.')
-      nodes.push(n.localName + (cls ? '.' + cls : '') + ':' + (1 + [...n.parentElement.children].indexOf(n)))
+      const mark = marks.find((k) => n.hasAttribute(k))
+      nodes.push(
+        n.localName +
+          (mark ? '[' + mark.slice(5) + ']' : cls ? '.' + cls : '') +
+          ':' +
+          (1 + [...n.parentElement.children].indexOf(n)),
+      )
     }
     return nodes.reverse().join('>')
   }
@@ -53,17 +69,19 @@ module.exports = function measure() {
     : []
   const isClass = (e, keys) => [...e.classList].some((x) => keys.includes(x.replace(/^_([^_]+)_.+$/, '$1')))
   const isLegacyCard = (e) => isClass(e, ['card']) && (e.localName === 'section' || isClass(e, ['split', 'fill']))
-  const isPanel = (e) => e.classList.contains('ant-card') && isClass(e, ['panel']) && !isClass(e, ['plain'])
-  const isPanelRow = (e) => e.classList.contains('ant-flex') && isClass(e, ['row']) && !isClass(e, ['auto'])
-  const isPanelBody = (e) => e.classList.contains('ant-card-body') && isClass(e, ['body'])
+  const isPanel = (e) => e.dataset.panel === 'card'
+  const isPanelRow = (e) => e.dataset.panelRow === 'fill'
+  const isPanelBody = (e) => e.hasAttribute('data-panel-body')
+  const isSplitPane = (e) => e.hasAttribute('data-split-pane')
   const card = (e) => isLegacyCard(e) || isPanel(e)
   const cards = items.filter(
-    (e) => card(e) || isClass(e, ['pane', 'rowFill', 'paneSide', 'paneFill', 'paneWide']),
+    (e) => card(e) || isSplitPane(e) || isClass(e, ['pane', 'rowFill', 'paneSide', 'paneFill', 'paneWide']),
   )
   const nodes = cards.map((e) => ({
     element: label(e),
     ...size(e),
-    kind: isClass(e, ['pane', 'paneFill', 'paneSide', 'paneWide'])
+    kind:
+      isSplitPane(e) || isClass(e, ['pane', 'paneFill', 'paneSide', 'paneWide'])
       ? 'pane'
       : isClass(e, ['split'])
         ? 'split'
@@ -114,7 +132,9 @@ module.exports = function measure() {
   })
   const clipTargets = items.filter(
     (e) =>
-      (card(e) && isClass(e, ['split', 'fill', 'fit', 'panel'])) ||
+      isPanel(e) ||
+      isSplitPane(e) ||
+      (card(e) && isClass(e, ['split', 'fill', 'fit'])) ||
       isClass(e, ['split', 'pane', 'paneSide', 'paneFill', 'paneWide']) ||
       isPanelBody(e),
   )
@@ -196,7 +216,7 @@ module.exports = function measure() {
     .map((e) => e.placeholder)
     .filter(Boolean)
   const hints = Array.from(
-    document.querySelectorAll('[role="alert"],[role="status"],.ant-message-notice,.ant-notification-notice'),
+    document.querySelectorAll('[role="alert"],[role="status"],[data-sonner-toast]'),
   )
     .filter(visible)
     .map((n) => n.innerText.trim())
@@ -217,7 +237,6 @@ module.exports = function measure() {
       })
       if (!cols.length) return
       for (const tr of tbody.querySelectorAll('tr')) {
-        if (tr.classList.contains('ant-table-measure-row') || tr.classList.contains('ant-table-placeholder')) continue
         if (!visible(tr)) continue
         const tds = [...tr.children].filter((c) => c.tagName === 'TD' || c.tagName === 'TH')
         for (const idx of cols) {
@@ -228,22 +247,8 @@ module.exports = function measure() {
         }
       }
     }
-    const handled = new Set()
-    for (const box of main.querySelectorAll('.ant-table-container')) {
-      const thead = box.querySelector('.ant-table-header thead')
-      const tbody = box.querySelector('.ant-table-body tbody')
-      if (thead && tbody) {
-        handled.add(thead)
-        handled.add(tbody)
-        collectPair(thead, tbody)
-      }
-    }
     for (const table of main.querySelectorAll('table')) {
-      const thead = table.tHead
-      if (!thead || handled.has(thead)) continue
-      for (const tbody of table.tBodies) {
-        if (!handled.has(tbody)) collectPair(thead, tbody)
-      }
+      for (const tbody of table.tBodies) collectPair(table.tHead, tbody)
     }
     return out
   }
@@ -252,8 +257,8 @@ module.exports = function measure() {
     for (const li of main.querySelectorAll('ul li')) {
       if (!visible(li)) continue
       const spans = [...li.querySelectorAll('span')].filter(visible)
-      const labelEl = spans.find((el) => isClass(el, ['label']))
-      const hintEl = spans.find((el) => isClass(el, ['hint']) && labelEl && el.parentElement === labelEl.parentElement)
+      const labelEl = spans.find((el) => el.hasAttribute('data-side-label'))
+      const hintEl = spans.find((el) => el.hasAttribute('data-side-hint'))
       if (!labelEl || !hintEl) continue
       const labelText = (labelEl.innerText || '').trim()
       const hintText = (hintEl.innerText || '').trim()
@@ -282,7 +287,7 @@ module.exports = function measure() {
     doc: size(doc),
     main: main ? size(main) : null,
     header: header ? size(header) : null,
-    sidebar: nav ? size(nav) : null,
+    sidebar: nav ? size(nav.closest('aside') || nav) : null,
     cards: nodes,
     outerBottoms: bottoms,
     unaligned,
@@ -295,7 +300,7 @@ module.exports = function measure() {
     visibleChars: glyphs,
     bodyChars: text.length,
     loading: !!document.querySelector(
-      'main [aria-busy="true"],main .ant-skeleton,main .ant-spin-spinning,main [role="progressbar"]',
+      'main [aria-busy="true"],main [data-skeleton],main [role="progressbar"]',
     ),
     crumb: header?.querySelector('nav[aria-label="当前位置"]')?.innerText?.replace(/\s*\/\s*/g, '/') || '',
     heading: header?.querySelector('h1')?.innerText || '',

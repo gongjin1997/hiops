@@ -1,23 +1,25 @@
 <!doctype html>
 <html lang="zh-CN">
   <head>
+    <script type="module" crossorigin src="/assets/polyfills-4d9f4b4d.js"></script>
+
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="theme-color" content="#f5f4ef" />
+    <meta name="renderer" content="webkit" />
+    <meta name="theme-color" content="#fcfcfa" />
     <title>运维平台</title>
     <link rel="icon" href="/assets/hiops-icon.svg" type="image/svg+xml" />
-    <script type="module" crossorigin src="/assets/index-fd15152f.js"></script>
-    <link rel="modulepreload" crossorigin href="/assets/rolldown-runtime-4b5d0e2e.js">
-    <link rel="modulepreload" crossorigin href="/assets/react-b3770663.js">
-    <link rel="modulepreload" crossorigin href="/assets/antd-849018d8.js">
-    <link rel="modulepreload" crossorigin href="/assets/i18n-b070d06a.js">
-    <link rel="modulepreload" crossorigin href="/assets/format-e2c8d737.js">
-    <link rel="modulepreload" crossorigin href="/assets/foundation-14f1b879.js">
-    <link rel="stylesheet" crossorigin href="/assets/foundation-fac6d188.css">
-    <link rel="stylesheet" crossorigin href="/assets/index-9c361fbc.css">
-    <link rel="preload" href="/assets/inter-latin-wght-normal-b6f6e66f.woff2" as="font" type="font/woff2" crossorigin="">
+    <!-- 渲染前按保存的外观加上 dark，深色模式刷新时不闪白。服务端的内容安全策略不允许行内脚本，所以是单独的文件；
+         文件按一年缓存，改内容时要换文件名 -->
+    <script src="/assets/boot-v1.js"></script>
+    <script type="module" crossorigin src="/assets/index-2ebad172.js"></script>
+    <link rel="modulepreload" crossorigin href="/assets/react-7bb0a266.js">
+    <link rel="modulepreload" crossorigin href="/assets/ui-56ea04a5.js">
+    <link rel="modulepreload" crossorigin href="/assets/i18n-bd51367a.js">
+    <link rel="stylesheet" crossorigin href="/assets/index-98cd1a55.css">
   </head>
   <body>
     <div id="root"></div>
+    <noscript>请启用 JavaScript 后再访问。</noscript>
   </body>
 </html>

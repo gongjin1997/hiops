@@ -75,9 +75,9 @@ HIOPS_DB_PORT=16452 \
 - 前端单独构建：
 
 ```sh
-npm ci --prefix ui
-npm run lint --prefix ui
-npm run build --prefix ui
+npm ci --prefix web
+npm run lint --prefix web
+npm run build --prefix web
 ```
 
 ## 构建与升级验证
@@ -89,7 +89,7 @@ npm run build --prefix ui
 在 Linux amd64 的干净 Git 仓中使用当前提交和锁定依赖，准备仓外空目录。将 `VERSION` 设为高于已发布 `1.0.0` 的新三段或四段候选号（如 `1.0.1` 或 `1.0.0.1`，切勿重用已发布的 `0.9.0` 或 `1.0.0`）。打包不会创建标签或发布版本。构建会检查前端产物与已提交内容是否一致。程序以提交时间标记构建时间，包内 `REVISION` 和三个程序的 Go VCS 信息指向同一份源码。
 
 ```sh
-npm ci --prefix ui
+npm ci --prefix web
 OUT=$(mktemp -d)
 ./scripts/package "$OUT" "${VERSION:?请指定高于 1.0.0 的新候选号}"
 (cd "$OUT" && sha256sum -c SHA256SUMS && sha256sum -c "hiops-$VERSION-linux-amd64.tar.gz.sha256")

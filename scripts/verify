@@ -51,9 +51,9 @@ print(*(s.getsockname()[1] for s in sockets))
 PY
 )
 export HIOPS_STATE_DIR="$verify_dir/source" HIOPS_PORT="$port" HIOPS_DB_PORT="$dbport"
-npm run lint --prefix ui
+npm run lint --prefix web
 if [[ "$browser" == 1 ]]; then
- npm run build --prefix ui
+ npm run build --prefix web
  export HIOPS_DELIVERY_KIT_ROOT="$verify_dir/delivery-source" HIOPS_UI_CATALOG_VERSION=2.4.6.8
  mkdir -p "$HIOPS_DELIVERY_KIT_ROOT/$HIOPS_UI_CATALOG_VERSION"
 fi

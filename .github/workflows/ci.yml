@@ -64,9 +64,9 @@ jobs:
         with:
           node-version: "22"
           cache: npm
-          cache-dependency-path: ui/package-lock.json
+          cache-dependency-path: web/package-lock.json
       - name: Install UI dependencies
-        run: npm ci --prefix ui
+        run: npm ci --prefix web
       - name: Frontend lint, tests, build and embedded dist check
         run: ./scripts/ci --only frontend --shard ${{ matrix.shard }}/2
 

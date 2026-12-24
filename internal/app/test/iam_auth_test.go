@@ -3087,7 +3087,7 @@ func TestOpenAPIContractISS24AndTypeScriptSyncPostgres(t *testing.T) {
 		}
 	}
 
-	// 4. Verify generated ui/src/api/schema.d.ts is up-to-date (zero drift).
+	// 4. Verify generated web/src/api/schema.d.ts is up-to-date (zero drift).
 	offlineDoc := app.CollectOpenAPIDocument()
 	onlineJSON, err := json.Marshal(doc)
 	if err != nil {
@@ -3127,7 +3127,7 @@ func TestOpenAPIContractISS24AndTypeScriptSyncPostgres(t *testing.T) {
 		}
 	}
 	wantTS := openapi.GenerateTypeScript(offlineDoc)
-	tsPath := filepath.Join("..", "..", "..", "ui", "src", "api", "schema.d.ts")
+	tsPath := filepath.Join("..", "..", "..", "web", "src", "api", "schema.d.ts")
 	gotBytes, err := os.ReadFile(tsPath)
 	if err != nil {
 		t.Fatalf("read %s: %v (run: go run ./tools/genapitypes)", tsPath, err)

@@ -171,7 +171,7 @@ function monitor(page, initial, env, config = cfg) {
             !el ||
             !el.innerText.trim() ||
             document.querySelector(
-              'main [aria-busy="true"],.ant-spin-spinning,main .ant-skeleton,main [role="progressbar"]',
+              'main [aria-busy="true"],main [data-skeleton],main [role="progressbar"]',
             )
           )
             return ''

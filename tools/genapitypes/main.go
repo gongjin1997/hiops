@@ -14,7 +14,7 @@ import (
 
 func main() {
 	jsonOutput := flag.Bool("openapi", false, "write OpenAPI 3.1 JSON to stdout instead of generating TypeScript")
-	outPath := flag.String("out", "", "output TypeScript declaration path (default ui/src/api/schema.d.ts)")
+	outPath := flag.String("out", "", "output TypeScript declaration path (default web/src/api/schema.d.ts)")
 	checkOnly := flag.Bool("check", false, "verify output file matches generated types without modifying it")
 	flag.Parse()
 	if flag.NArg() != 0 || (*jsonOutput && (*checkOnly || *outPath != "")) {
@@ -22,7 +22,7 @@ func main() {
 		os.Exit(2)
 	}
 	if *outPath == "" {
-		*outPath = "ui/src/api/schema.d.ts"
+		*outPath = "web/src/api/schema.d.ts"
 	}
 
 	doc := app.CollectOpenAPIDocument()

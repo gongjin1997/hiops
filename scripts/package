@@ -43,8 +43,8 @@ clean(){
     { echo '发行构建需要同一份干净的已提交源码，含已提交的前端产物' >&2; exit 1; }
 }
 clean
-npm run lint --prefix ui
-npm run build --prefix ui
+npm run lint --prefix web
+npm run build --prefix web
 clean
 mkdir -p -- "$dir"
 work=$(mktemp -d "$dir/.hiops-package.XXXXXXXX")

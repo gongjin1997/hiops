@@ -144,11 +144,11 @@ async function create(scenario, ver, title) {
     .getByRole('radio', { name: new RegExp('^' + scenario) })
     .first()
     .click()
-  await page.locator('#name').fill(title)
+  await page.locator('[data-form-field="name"] input').fill(title)
   if (ver) {
-    await page.locator('#targetVersionId').click()
+    await page.locator('[data-form-field="targetVersionId"]').getByRole('combobox').click()
     await page
-      .locator('.ant-select-item-option:visible')
+      .locator('[role="option"]:visible')
       .filter({ hasText: 'sample-erp · ' + ver })
       .first()
       .click()
@@ -178,8 +178,8 @@ async function create(scenario, ver, title) {
       'disconnect: reused exact original executionRunId with cancelled->succeeded attempt history and reconcile/retry events',
     )
   } else {
-    await page.locator('#product').click()
-    await page.locator('.ant-select-item-option:visible').filter({ hasText: 'sample-erp' }).first().click()
+    await page.locator('[data-form-field="product"]').getByRole('combobox').click()
+    await page.locator('[role="option"]:visible').filter({ hasText: 'sample-erp' }).first().click()
   }
   const p = await pageAct('POST', /\/delivery\/projects$/, () => button('创建工程').click())
   project = p.id
@@ -260,7 +260,7 @@ async function hosts(add) {
   await go('params/plan')
   await button('编辑规划', row('order-api')).click()
   await dlg()
-    .locator('#replicas')
+    .locator('[data-form-field="replicas"] input')
     .fill(add ? '3' : '2')
   await button('更改', dlg()).click()
   await delay(550)
@@ -607,11 +607,9 @@ async function layout() {
     const res = await page.evaluate(() => {
       const doc = document.scrollingElement,
         main = document.querySelector('main'),
-        card = main?.querySelector('section') || main?.querySelector('.ant-card') || main?.firstElementChild,
+        card = main?.querySelector('[data-panel="card"]') || main?.firstElementChild,
         body =
-          main?.querySelector('.ant-splitter-panel:last-of-type .ant-card-body > div') ||
-          card?.lastElementChild?.children[1] ||
-          card
+          main?.querySelector('[data-split-pane="main"]') || card?.querySelector('[data-panel-body]') || card
       const x = [...(main?.querySelectorAll('*') || [])].filter(
         (el) =>
           ['auto', 'scroll'].includes(getComputedStyle(el).overflowX) &&

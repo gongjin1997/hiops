@@ -109,7 +109,7 @@ end_step "openapi & ts schema check"
 begin_step "go build & vet & static checks"
 go build ./...
 go vet ./...
-unformatted="$(find . -path './ui/node_modules' -prune -o -name '*.go' -print0 | xargs -0 gofmt -l)"
+unformatted="$(find . -name node_modules -prune -o -name '*.go' -print0 | xargs -0 gofmt -l)"
 if [[ -n "$unformatted" ]]; then
   echo "以下文件未通过 gofmt 检查：" >&2
   echo "$unformatted" >&2
@@ -153,10 +153,10 @@ if [[ -n "$shard" ]]; then
 fi
 begin_step "$frontend_label"
 if [[ "$frontend_checks" == 1 ]]; then
-  npm run lint --prefix ui
+  npm run lint --prefix web
 fi
-if node -e 'const p = require("./ui/package.json"); process.exit(p.scripts && p.scripts.test ? 0 : 1)'; then
-  npm test --prefix ui ${vitest_args[@]+"${vitest_args[@]}"}
+if node -e 'const p = require("./web/package.json"); process.exit(p.scripts && p.scripts.test ? 0 : 1)'; then
+  npm test --prefix web ${vitest_args[@]+"${vitest_args[@]}"}
 fi
 if [[ "$frontend_checks" == 1 ]]; then
 dist_before="$(mktemp)"
@@ -164,16 +164,16 @@ dist_after="$(mktemp)"
 if [[ -d internal/web/dist ]]; then
   (cd internal/web/dist && find . -type f | LC_ALL=C sort | xargs -r sha256sum) > "$dist_before"
 fi
-npm run build --prefix ui
+npm run build --prefix web
 (cd internal/web/dist && find . -type f | LC_ALL=C sort | xargs -r sha256sum) > "$dist_after"
 if ! diff -u "$dist_before" "$dist_after"; then
   rm -f "$dist_before" "$dist_after"
-  echo "FAIL: internal/web/dist 与当前前端源码构建产物不一致，请先执行 npm run build --prefix ui 并提交产物（W11/W14）" >&2
+  echo "FAIL: internal/web/dist 与当前前端源码构建产物不一致，请先执行 npm run build --prefix web 并提交产物（W11/W14）" >&2
   exit 1
 fi
 rm -f "$dist_before" "$dist_after"
 if command -v git >/dev/null 2>&1 && git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-  if [[ -z "$(git status --porcelain -- ui/)" ]]; then
+  if [[ -z "$(git status --porcelain -- web/)" ]]; then
     if ! git diff --exit-code -- internal/web/dist >/dev/null || [[ -n "$(git ls-files --others --exclude-standard -- internal/web/dist)" ]]; then
       echo "FAIL: internal/web/dist 相对 HEAD 存在未提交差异（W11/W14）" >&2
       git status --short -- internal/web/dist >&2

@@ -63,7 +63,7 @@ func TestEnvironmentCandidatesOpenAPIAndSchemaSync(t *testing.T) {
 		t.Fatalf("ISS-24 typos found: %v", typos)
 	}
 	wantTS := openapi.GenerateTypeScript(doc)
-	tsPath := filepath.Join("..", "..", "..", "ui", "src", "api", "schema.d.ts")
+	tsPath := filepath.Join("..", "..", "..", "web", "src", "api", "schema.d.ts")
 	gotBytes, err := os.ReadFile(tsPath)
 	if err != nil {
 		t.Fatalf("read %s: %v", tsPath, err)

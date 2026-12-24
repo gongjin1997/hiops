@@ -155,7 +155,7 @@ function layout(m) {
   else if (Math.abs(Math.min(...m.outerBottoms) - 16) > 1) issues.push('cardBottom')
   if (m.clipped.length) issues.push('clipped')
   if (m.unaligned?.length) issues.push('columnBottom')
-  if (m.header?.height !== 48 || m.sidebar?.width !== 220) issues.push('shell')
+  if (m.header?.height !== 56 || m.sidebar?.width !== 240) issues.push('shell')
   return issues
 }
 

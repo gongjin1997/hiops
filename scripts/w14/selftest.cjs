@@ -100,7 +100,7 @@ async function main() {
     await p.route('**/*', (route) => route.abort())
     const probeRaw = async (markup, css = '') => {
       await p.setContent(
-        '<html lang="zh-CN"><style>*{box-sizing:border-box}body{margin:0}header{height:48px}nav{position:fixed;width:220px}main{position:fixed;inset:48px 0 0 220px;padding:16px;display:flex;overflow:auto}.card{flex:1;display:flex;min-height:0;overflow:hidden}.pane{overflow:auto;flex:1;min-width:0}' +
+        '<html lang="zh-CN"><style>*{box-sizing:border-box}body{margin:0}header{height:56px}nav{position:fixed;width:240px}main{position:fixed;inset:56px 0 0 240px;padding:16px;display:flex;overflow:auto}.card{flex:1;display:flex;min-height:0;overflow:hidden}.pane{overflow:auto;flex:1;min-width:0}' +
           css +
           '</style><header>标题</header><nav aria-label="主导航">分组</nav><main>' +
           markup +
@@ -186,7 +186,7 @@ async function main() {
     expect(
       (
         await probe(
-          '<div class="ant-card _panel_abc_3 _fill_abc_5"><div class="ant-card-body _body_abc_13"><div style="height:960px">底座卡片滚动</div></div></div>',
+          '<div data-panel="card" class="_panel_abc_3 _fill_abc_5"><div data-panel-body="" class="_body_abc_13"><div style="height:960px">底座卡片滚动</div></div></div>',
           foundationCss,
         )
       ).length === 0,
@@ -195,7 +195,7 @@ async function main() {
     expect(
       (
         await probe(
-          '<div class="ant-card _panel_abc_3 _fill_abc_5"><div class="ant-card-body _body_abc_13 _withFooter_abc_18"><div class="_content_abc_19"><div style="height:900px">表单内容</div></div><div class="_footer_abc_21"><button>保存</button></div></div></div>',
+          '<div data-panel="card" class="_panel_abc_3 _fill_abc_5"><div data-panel-body="" class="_body_abc_13 _withFooter_abc_18"><div class="_content_abc_19"><div style="height:900px">表单内容</div></div><div class="_footer_abc_21"><button>保存</button></div></div></div>',
           foundationCss,
         )
       ).length === 0,
@@ -204,7 +204,7 @@ async function main() {
     expect(
       (
         await probe(
-          '<div class="ant-card _panel_abc_3 _fill_abc_5"><div class="ant-card-body _body_abc_13"><div class="ant-splitter _split_abc_37"><div class="ant-splitter-panel _pane_abc_38"><div style="height:920px">左侧</div></div><div class="ant-splitter-panel _pane_abc_38"><div style="height:960px">右侧</div></div></div></div></div>',
+          '<div data-panel="card" class="_panel_abc_3 _fill_abc_5"><div data-panel-body="" class="_body_abc_13"><div class="_split_abc_37"><div data-split-pane="side" class="_pane_abc_38"><div style="height:920px">左侧</div></div><div data-split-pane="side" class="_pane_abc_38"><div style="height:960px">右侧</div></div></div></div></div>',
           foundationCss,
         )
       ).length === 0,
@@ -213,7 +213,7 @@ async function main() {
     expect(
       (
         await probe(
-          '<div class="ant-flex _row_abc_30"><div class="ant-flex _column_abc_33"><div class="ant-card _panel_abc_3 _auto_abc_6" style="height:160px"><div class="ant-card-body _body_abc_13">上卡</div></div><div class="ant-card _panel_abc_3 _fill_abc_5"><div class="ant-card-body _body_abc_13">下卡</div></div></div><div class="ant-card _panel_abc_3 _fill_abc_5" style="flex:1"><div class="ant-card-body _body_abc_13">右卡</div></div></div>',
+          '<div data-panel-row="fill" class="_row_abc_30"><div data-panel-column="" class="_column_abc_33"><div data-panel="card" class="_panel_abc_3 _auto_abc_6" style="height:160px"><div data-panel-body="" class="_body_abc_13">上卡</div></div><div data-panel="card" class="_panel_abc_3 _fill_abc_5"><div data-panel-body="" class="_body_abc_13">下卡</div></div></div><div data-panel="card" class="_panel_abc_3 _fill_abc_5" style="flex:1"><div data-panel-body="" class="_body_abc_13">右卡</div></div></div>',
           foundationCss,
         )
       ).length === 0,
@@ -222,7 +222,7 @@ async function main() {
     expect(
       (
         await probe(
-          '<div class="ant-card _panel_abc_3 _plain_abc_4 _fill_abc_5"><div class="ant-card-body _body_abc_13">无外框卡片</div></div>',
+          '<div data-panel="plain" class="_panel_abc_3 _plain_abc_4 _fill_abc_5"><div data-panel-body="" class="_body_abc_13">无外框卡片</div></div>',
           foundationCss,
         )
       ).includes('cardMissing'),
@@ -235,7 +235,7 @@ async function main() {
     expect(
       (
         await probe(
-          '<div class="ant-card _panel_abc_3 _auto_abc_6" style="height:370px"><div class="ant-card-body _body_abc_13">短卡片</div></div>',
+          '<div data-panel="card" class="_panel_abc_3 _auto_abc_6" style="height:370px"><div data-panel-body="" class="_body_abc_13">短卡片</div></div>',
           foundationCss,
         )
       ).includes('cardBottom'),
@@ -244,7 +244,7 @@ async function main() {
     expect(
       (
         await probe(
-          '<div class="ant-card _panel_abc_3 _fill_abc_5" style="min-height:0;height:0;flex:none"><div class="ant-card-body _body_abc_13">零高面板</div></div>',
+          '<div data-panel="card" class="_panel_abc_3 _fill_abc_5" style="min-height:0;height:0;flex:none"><div data-panel-body="" class="_body_abc_13">零高面板</div></div>',
           foundationCss,
         )
       ).includes('collapsed'),
@@ -253,7 +253,7 @@ async function main() {
     expect(
       (
         await probe(
-          '<div class="ant-card _panel_abc_3 _fill_abc_5"><div class="ant-card-body _body_abc_13"><div class="ant-splitter _split_abc_37"><div class="ant-splitter-panel _pane_abc_38">左</div><div class="ant-splitter-panel _pane_abc_38" style="height:0;flex:none">右</div></div></div></div>',
+          '<div data-panel="card" class="_panel_abc_3 _fill_abc_5"><div data-panel-body="" class="_body_abc_13"><div class="_split_abc_37"><div data-split-pane="side" class="_pane_abc_38">左</div><div data-split-pane="side" class="_pane_abc_38" style="height:0;flex:none">右</div></div></div></div>',
           foundationCss,
         )
       ).includes('collapsed'),
@@ -262,14 +262,14 @@ async function main() {
     expect(
       (
         await probe(
-          '<div class="ant-flex _row_abc_30"><div class="ant-flex _column_abc_33"><div class="ant-card _panel_abc_3 _auto_abc_6" style="height:260px"><div class="ant-card-body _body_abc_13">左短卡</div></div></div><div class="ant-card _panel_abc_3 _fill_abc_5" style="flex:1"><div class="ant-card-body _body_abc_13">右满卡</div></div></div>',
+          '<div data-panel-row="fill" class="_row_abc_30"><div data-panel-column="" class="_column_abc_33"><div data-panel="card" class="_panel_abc_3 _auto_abc_6" style="height:260px"><div data-panel-body="" class="_body_abc_13">左短卡</div></div></div><div data-panel="card" class="_panel_abc_3 _fill_abc_5" style="flex:1"><div data-panel-body="" class="_body_abc_13">右满卡</div></div></div>',
           foundationCss,
         )
       ).includes('columnBottom'),
       'unaligned foundation PanelRow fails columnBottom',
     )
     const clippedPanel = await probeRaw(
-      '<div class="ant-card _panel_abc_3 _fill_abc_5"><div class="ant-card-body _body_abc_13 _withFooter_abc_18"><div style="flex:none;height:900px">过长内容</div><div class="_footer_abc_21"><button>保存</button></div></div></div>',
+      '<div data-panel="card" class="_panel_abc_3 _fill_abc_5"><div data-panel-body="" class="_body_abc_13 _withFooter_abc_18"><div style="flex:none;height:900px">过长内容</div><div class="_footer_abc_21"><button>保存</button></div></div></div>',
       foundationCss,
     )
     expect(
@@ -339,11 +339,11 @@ async function main() {
     expect(
       !(
         await probeWording(
-          '<section class="card fill"><div class="ant-table-container"><div class="ant-table-header"><table><thead><tr><th>模型名称</th><th>编码</th></tr></thead></table></div><div class="ant-table-body"><table><tbody><tr class="ant-table-measure-row"><td></td><td></td></tr><tr><td>主机</td><td>m_host</td></tr></tbody></table></div></div></section>',
+          '<section class="card fill"><div data-table-frame="panel"><div data-table-scroll="" style="overflow:auto"><table><colgroup><col><col></colgroup><thead><tr><th>模型名称</th><th>编码</th></tr></thead><tbody><tr><td>主机</td><td>m_host</td></tr></tbody></table></div></div></section>',
           'assets.models',
         )
       ).hits.length,
-      'assets.models split ant-table code column allowed',
+      'assets.models kit table code column allowed',
     )
     expect(
       (
@@ -380,7 +380,7 @@ async function main() {
     expect(
       !(
         await probeWording(
-          '<section class="card fill"><ul><li><button type="button"><span><span class="_label_a_1" style="display:block">文件权限编码</span><span class="_hint_a_2" style="display:block">filePermission</span></span></button></li><li><button type="button"><span><span class="_label_a_1" style="display:block">任务</span><span class="_hint_a_2" style="display:block">task</span></span></button></li></ul></section>',
+          '<section class="card fill"><ul><li><button type="button"><span><span data-side-label="" style="display:block">文件权限编码</span><span data-side-hint="" style="display:block">filePermission</span></span></button></li><li><button type="button"><span><span data-side-label="" style="display:block">任务</span><span data-side-hint="" style="display:block">task</span></span></button></li></ul></section>',
           'config.dictionaries',
         )
       ).hits.length,
@@ -389,7 +389,7 @@ async function main() {
     expect(
       (
         await probeWording(
-          '<section class="card fill"><ul><li><button type="button"><span><span class="_label_a_1" style="display:block">File Permission</span><span class="_hint_a_2" style="display:block">filePermission</span></span></button></li></ul></section>',
+          '<section class="card fill"><ul><li><button type="button"><span><span data-side-label="" style="display:block">File Permission</span><span data-side-hint="" style="display:block">filePermission</span></span></button></li></ul></section>',
           'config.dictionaries',
         )
       ).hits.some((x) => x.type === 'internalCode' && x.token === 'filePermission'),
@@ -407,7 +407,7 @@ async function main() {
     expect(
       (
         await probeWording(
-          '<section class="card fill"><ul><li><button type="button"><span><span class="_label_a_1" style="display:block">文件权限编码</span><span class="_hint_a_2" style="display:block">filePermission failed</span></span></button></li></ul></section>',
+          '<section class="card fill"><ul><li><button type="button"><span><span data-side-label="" style="display:block">文件权限编码</span><span data-side-hint="" style="display:block">filePermission failed</span></span></button></li></ul></section>',
           'config.dictionaries',
         )
       ).hits.some((x) => x.token === 'failed'),
