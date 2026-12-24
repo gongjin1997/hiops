@@ -43,7 +43,7 @@
 <text class="t" x="364" y="118.5">一个事务写完</text>
 <text class="s" x="364" y="138.5">运行、步骤、目标</text>
 <text class="s" x="364" y="157.5">第一条事件</text>
-<text class="s" x="364" y="176.5">目标锁在推进时才占</text>
+<text class="s" x="364" y="176.5">占住目标，冲突返回 409</text>
 <rect class="box" x="348" y="226" width="214" height="100" rx="10"/>
 <text class="t" x="364" y="262.0">幂等键</text>
 <text class="s" x="364" y="282.0">同一个键重发</text>
@@ -62,7 +62,7 @@
 <rect class="box" x="646" y="226" width="214" height="100" rx="10"/>
 <text class="t" x="662" y="262.0">执行内核</text>
 <text class="s" x="662" y="282.0">按依赖推进步骤图</text>
-<text class="s" x="662" y="301.0">占住目标，防止并行</text>
+<text class="s" x="662" y="301.0">结束时释放目标</text>
 <rect class="box" x="646" y="352" width="214" height="100" rx="10"/>
 <text class="t" x="662" y="388.0">派发路由</text>
 <text class="s" x="662" y="408.0">每台主机选一条通道</text>
