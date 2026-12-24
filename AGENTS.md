@@ -10,10 +10,10 @@
 
 - 先找到代码再下结论。写“已实现”要写出文件和函数，写“有问题”要写出根因所在的文件和函数。找不到就写“没找到”。
 - 改行为就改测试。测试要能在 CI 里跑，记录里写测试名。改了步骤类型、表结构或接口字段，先搜出用到它的测试一起改。
-- 推送前在本地跑相关检查：只改文档跑 `./scripts/ci --only docs`；改了 Go 跑 `./scripts/ci --only docs,checks`，再对改动的包和对应的 `test` 目录跑 `go test`，改了接口结构还要运行 `go run ./tools/genapitypes`；改了前端先 `npm run build --prefix ui`，把 `internal/web/dist` 一起提交，再跑 `./scripts/ci --only frontend`。
+- 推送前在本地跑相关检查：只改文档跑 `./scripts/ci --only docs`；改了 Go 跑 `./scripts/ci --only docs,checks`，再对改动的包和对应的 `test` 目录跑 `go test`，改了接口结构还要运行 `go run ./tools/genapitypes`；改了前端先 `npm run build --prefix web`，把 `internal/web/dist` 一起提交，再跑 `./scripts/ci --only frontend`。
 - Go 测试要连数据库：起一个临时的 PostgreSQL 16，设好 `HIOPS_TEST_DATABASE_URL`、`HIOPS_TEST_CATALOG_DSN`、`HIOPS_TEST_RELEASE_DSN`；有 docker 就直接跑 `./scripts/ci --only go-test`。没设时数据库测试直接跳过，`go test` 照样显示 ok，不能算通过。
-- 前端只用 Ant Design 6 和 `@/foundation`，不自写与组件库重复的控件。同一种组合出现第二次就下沉到底座；改底座时同时改 DESIGN.md 对应的小节、组件总览页和测试（DESIGN.md 10.3）。浏览器基线是 Chrome 92，`check-compat` 要通过。
-- 页面按 DESIGN.md 10.2 的 7 条验收，记录里逐条写结果；布局在 1280 × 720 和 1920 × 1080 下、现代 Chromium 和 Chromium 92 里都要看过。
+- 前端源码在 `web/`（`ui/` 是重写前的旧版，只作对照，不再改）。页面只用底座 `@/kit`，不直接用 Radix 和原生控件。同一种组合出现第二次就下沉到底座；改底座时同时改 DESIGN.md 对应的小节、组件总览页和测试（DESIGN.md 10.3）。浏览器基线是 Chrome 88，`check-compat` 要通过。
+- 页面按 DESIGN.md 10.2 的 7 条验收，记录里逐条写结果；布局在 1280 × 720 和 1920 × 1080 下、现代 Chromium 和 Chromium 88 里都要看过。
 - 提交信息不写 `[skip ci]`。推送 main 后看 GitHub CI，红了先修，再做别的。推送分支不会自动跑 CI，要验分支就在 Actions 页面手动运行。
 - 写“通过”要带提交号、命令和结果，或者 GitHub 的运行编号；Go 测试写明连没连数据库。只在 Orca 里看得到的编号可以附上，但不能单独当依据。
 - 用合成数据、模拟回执或拦截器验的，写“合成验证”，状态最多到“待验证”。
