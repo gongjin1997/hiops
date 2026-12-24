@@ -274,12 +274,15 @@ export function SideTree({
                     {node.count}
                   </span>
                 )}
-                {actions.length > 0 && (
+                {actions.length > 0 ? (
                   <ItemMenu
                     items={actions}
                     label={msg.common.moreOf(node.label)}
                     tabIndex={active ? 0 : -1}
                   />
+                ) : (
+                  // 没有菜单的行也留出宽度，计数才和别的行对齐
+                  menu && <span aria-hidden className="w-7 shrink-0" />
                 )}
               </div>
             )

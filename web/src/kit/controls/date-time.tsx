@@ -219,6 +219,8 @@ export function DateTimeRange({
         mode="range"
         selected={{ from: days.from, to: days.to }}
         defaultMonth={days.from ?? days.to}
+        // “今天”按现场时区，不按浏览器时区
+        today={dateOf(max)}
         disabled={max ? { after: dateOf(max) as Date } : undefined}
         onSelect={(r) => setDays({ from: r?.from, to: r?.to })}
       />

@@ -189,6 +189,8 @@ export interface FormItemProps<V = unknown> {
   preserve?: boolean
   /** 标签指向的控件 id；字段没有 name、控件自带 id 时用 */
   htmlFor?: string
+  /** 一项里并排几个字段（noStyle）时，标签指向其中哪一个 */
+  forField?: string
   className?: string
   children?: React.ReactNode | ((form: FormInstance<V>) => React.ReactNode)
   [data: `data-${string}`]: string | undefined
@@ -227,6 +229,7 @@ function FormItem<V = unknown>(props: FormItemProps<V>) {
     getValueProps,
     validateFirst,
     preserve,
+    forField,
     ...shell
   } = props
   const context = React.useContext(FieldContext) as unknown as {
@@ -242,7 +245,12 @@ function FormItem<V = unknown>(props: FormItemProps<V>) {
     const node = typeof children === 'function' ? null : children
     if (noStyle) return <>{node}</>
     return (
-      <ItemShell {...shell} errors={[]} controlId={shell.htmlFor} group={isGroupControl(node)}>
+      <ItemShell
+        {...shell}
+        errors={[]}
+        controlId={forField ? `${formId}${forField}` : shell.htmlFor}
+        group={isGroupControl(node)}
+      >
         {(link) => attachStatic(node, link)}
       </ItemShell>
     )

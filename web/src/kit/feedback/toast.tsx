@@ -10,7 +10,8 @@ function show(kind: 'success' | 'error' | 'info' | 'warning', input: Content, se
       ? input
       : { content: input as React.ReactNode, key: undefined, duration: undefined }
   const duration = seconds ?? o.duration
-  sonner[kind](o.content, {
+  // 容器是“空闲时再读”，出错要让读屏软件马上读出来
+  sonner[kind](kind === 'error' ? <span role="alert">{o.content}</span> : o.content, {
     id: o.key,
     duration:
       duration === undefined

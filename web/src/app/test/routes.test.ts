@@ -45,9 +45,11 @@ describe('导航清单', () => {
     for (const p of allPages()) {
       const first = (p.item?.path ?? p.group.path ?? '').split('/')[0] ?? ''
       if (p.group.scope === 'platform') {
-        expect(routerSource).toContain('path: "/console/admin"')
+        expect(routerSource).toMatch(/path: ['"]\/console\/admin['"]/)
       } else {
-        expect(routerSource, `${p.key} 的分组 ${first} 没有路由`).toContain(`group("${first}/*"`)
+        expect(routerSource, `${p.key} 的分组 ${first} 没有路由`).toMatch(
+          new RegExp(`group\\(\\s*['"]${first}/\\*['"]`),
+        )
       }
     }
   })

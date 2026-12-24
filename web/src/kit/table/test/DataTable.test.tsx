@@ -1,0 +1,299 @@
+import {
+  cleanup,
+  fireEvent,
+  render as mount,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react'
+import { afterEach, expect, it, vi } from 'vitest'
+import { useState, type Key, type ReactElement } from 'react'
+import { MemoryRouter } from '@/lib/router'
+import { Button } from '@/kit'
+import { msg } from '@/i18n'
+import { DataTable, LOADED, Panel, type BatchAction, type Column } from '@/kit'
+import { isActionColumn, resolveColumns } from '../columns'
+
+interface Host {
+  id: string
+  name: string
+  ip: string
+  os: string
+}
+
+const render = (ui: ReactElement) => mount(ui, { wrapper: MemoryRouter })
+
+const HOSTS: Host[] = [
+  { id: 'h1', name: 'web-01', ip: '10.0.0.1', os: 'linux' },
+  { id: 'h2', name: 'web-02', ip: '10.0.0.2', os: 'linux' },
+]
+
+const COLUMNS: Column<Host>[] = [
+  { key: 'name', title: '主机名', dataIndex: 'name' },
+  { key: 'ip', title: '地址', dataIndex: 'ip' },
+  { key: 'os', title: '系统', dataIndex: 'os', defaultHidden: true },
+]
+
+const SEARCH = '搜索主机'
+
+function Hosts({
+  id,
+  actions = [],
+  onRefresh,
+}: {
+  id?: string
+  actions?: BatchAction[]
+  onRefresh?: () => void
+}) {
+  const [selected, setSelected] = useState<Key[]>([])
+  return (
+    <>
+      <DataTable<Host>
+        id={id}
+        columns={COLUMNS}
+        rowKey={(r) => r.id}
+        data={HOSTS}
+        query={LOADED}
+        variant="inset"
+        empty={{ title: '没有主机' }}
+        toolbar={{
+          search: { value: '', onChange: () => undefined, placeholder: SEARCH },
+          onRefresh,
+          actions: <Button>接入主机</Button>,
+        }}
+        selection={{ selected, onChange: setSelected, actions, unit: '台' }}
+        ariaLabel="主机"
+      />
+    </>
+  )
+}
+
+const header = (name: string) => screen.queryByRole('columnheader', { name })
+const rowBox = (name: string) =>
+  within(screen.getByRole('row', { name: new RegExp(name) })).getByRole('checkbox')
+const allBox = () => document.querySelector('thead [role=checkbox]')
+
+afterEach(() => {
+  cleanup()
+  window.localStorage.clear()
+})
+
+it('勾选后工具栏左边换成批量操作（危险的在最后），刷新留着；取消选择后搜索回来，焦点落在全选框', () => {
+  const exportRows = vi.fn()
+  const remove = vi.fn()
+  const refresh = vi.fn()
+  render(
+    <Hosts
+      onRefresh={refresh}
+      actions={[
+        { key: 'remove', label: '删除', danger: true, onClick: remove },
+        { key: 'export', label: '导出', onClick: exportRows },
+      ]}
+    />,
+  )
+  expect(screen.getByPlaceholderText(SEARCH)).toBeTruthy()
+  expect(screen.getByRole('button', { name: '接入主机' })).toBeTruthy()
+  expect(screen.queryByRole('region', { name: msg.common.selectedAnnounce('1', '台') })).toBeNull()
+
+  fireEvent.click(rowBox('web-01'))
+  const toolbar = screen.getByRole('toolbar')
+  const bar = within(toolbar).getByRole('region', { name: msg.common.selectedAnnounce('1', '台') })
+  // 还是工具栏这一行：搜索和页面级操作让位，刷新留着，表格不往下挪
+  expect(screen.getAllByRole('toolbar')).toHaveLength(1)
+  expect(screen.queryByPlaceholderText(SEARCH)).toBeNull()
+  expect(screen.queryByRole('button', { name: '接入主机' })).toBeNull()
+  fireEvent.click(within(toolbar).getByRole('button', { name: msg.common.refresh }))
+  expect(refresh).toHaveBeenCalledTimes(1)
+  const buttons = within(bar)
+    .getAllByRole('button')
+    .map((b) => b.textContent)
+  expect(buttons).toEqual([msg.common.clearSelection, '导出', '删除'])
+  fireEvent.click(within(bar).getByRole('button', { name: '导出' }))
+  expect(exportRows).toHaveBeenCalledTimes(1)
+
+  fireEvent.click(within(bar).getByRole('button', { name: msg.common.clearSelection }))
+  expect(screen.queryByRole('region', { name: msg.common.selectedAnnounce('1', '台') })).toBeNull()
+  expect(screen.getByPlaceholderText(SEARCH)).toBeTruthy()
+  expect(screen.getByRole('button', { name: '接入主机' })).toBeTruthy()
+  expect(rowBox('web-01').getAttribute('aria-checked')).toBe('false')
+  expect(document.activeElement).toBe(allBox())
+  expect(remove).not.toHaveBeenCalled()
+})
+
+it('列设置：首列固定，次要列默认隐藏；隐藏和打开的选择按表格 id 存在本机', async () => {
+  const view = render(<Hosts id="test.hosts" />)
+  expect(header('地址')).toBeTruthy()
+  expect(header('系统')).toBeNull()
+
+  fireEvent.click(screen.getByRole('button', { name: msg.common.columnSettings }))
+  const list = await screen.findByRole('list', { name: msg.common.columnSettings })
+  expect(within(list).getByRole('checkbox', { name: '主机名' })).toHaveProperty('disabled', true)
+  fireEvent.click(within(list).getByRole('checkbox', { name: '地址' }))
+  fireEvent.click(within(list).getByRole('checkbox', { name: '系统' }))
+  await waitFor(() => expect(header('地址')).toBeNull())
+  expect(header('系统')).toBeTruthy()
+
+  view.unmount()
+  render(<Hosts id="test.hosts" />)
+  expect(header('地址')).toBeNull()
+  expect(header('系统')).toBeTruthy()
+  expect(header('主机名')).toBeTruthy()
+})
+
+it('行高：三档是一组单选，当前一档是选中状态，并按表格 id 记住', async () => {
+  const view = render(<Hosts id="test.density" />)
+  fireEvent.click(screen.getByRole('button', { name: msg.common.rowHeight }))
+  const group = await screen.findByRole('radiogroup', { name: msg.common.rowHeight })
+  expect(within(group).getByRole('radio', { name: msg.common.densityStandard })).toHaveProperty(
+    'checked',
+    true,
+  )
+  fireEvent.click(within(group).getByRole('radio', { name: msg.common.densityCompact }))
+  expect(within(group).getByRole('radio', { name: msg.common.densityCompact })).toHaveProperty(
+    'checked',
+    true,
+  )
+  view.unmount()
+
+  render(<Hosts id="test.density" />)
+  fireEvent.click(screen.getByRole('button', { name: msg.common.rowHeight }))
+  const again = await screen.findByRole('radiogroup', { name: msg.common.rowHeight })
+  expect(within(again).getByRole('radio', { name: msg.common.densityCompact })).toHaveProperty(
+    'checked',
+    true,
+  )
+  expect(within(again).getByRole('radio', { name: msg.common.densityStandard })).toHaveProperty(
+    'checked',
+    false,
+  )
+})
+
+it('没有 id 的表格不出现行高和列设置', () => {
+  render(<Hosts />)
+  expect(screen.queryByRole('button', { name: msg.common.rowHeight })).toBeNull()
+  expect(screen.queryByRole('button', { name: msg.common.columnSettings })).toBeNull()
+})
+
+it('只有 ops、actions 是操作列；叫 action、op 的数据列照常排序、默认隐藏、能在列设置里调整', () => {
+  const cols = [
+    { key: 'name', title: '名称' },
+    { key: 'action', title: '动作' },
+    { key: 'op', title: '类型', defaultHidden: true },
+    { key: 'ops', title: '操作' },
+  ]
+  const r = resolveColumns(cols, {})
+  expect(r.ordered.map((c) => c.key)).toEqual(['name', 'action', 'op', 'ops'])
+  expect(r.visible.map((c) => c.key)).toEqual(['name', 'action', 'ops'])
+  expect(['action', 'op'].every(r.adjustable)).toBe(true)
+  expect(r.adjustable('ops')).toBe(false)
+  expect(isActionColumn({ key: 'actions' })).toBe(true)
+  expect(isActionColumn({ key: 'action' })).toBe(false)
+})
+
+it('height=auto 卡片内的 panel 与 bare 表格按内容展开不加 fill 塌陷类，默认 fill 表格保持填充', () => {
+  const { container } = render(
+    <>
+      <DataTable<Host>
+        noFoot
+        columns={COLUMNS}
+        rowKey={(r) => r.id}
+        data={HOSTS}
+        query={LOADED}
+        empty={{ title: '没有主机' }}
+        panel={{ height: 'auto', title: '自动高度面板表', 'aria-label': '自动高度面板表' }}
+      />
+      <Panel height="auto" padding="none" title="自动高度外层卡片" aria-label="自动高度外层卡片">
+        <DataTable<Host>
+          variant="bare"
+          noFoot
+          columns={COLUMNS}
+          rowKey={(r) => r.id}
+          data={HOSTS}
+          query={LOADED}
+          empty={{ title: '没有主机' }}
+        />
+      </Panel>
+      <DataTable<Host>
+        noFoot
+        columns={COLUMNS}
+        rowKey={(r) => r.id}
+        data={HOSTS}
+        query={LOADED}
+        empty={{ title: '没有主机' }}
+        panel={{ title: '默认填充面板表', 'aria-label': '默认填充面板表' }}
+      />
+    </>,
+  )
+  const frameOf = (el: HTMLElement) => el.querySelector('[data-table-frame]')!.className.split(' ')
+  const autoPanel = screen.getByRole('region', { name: '自动高度面板表' })
+  const autoBare = screen.getByRole('region', { name: '自动高度外层卡片' })
+  const fillPanel = screen.getByRole('region', { name: '默认填充面板表' })
+  expect(frameOf(autoPanel)).not.toContain('flex-1')
+  expect(frameOf(autoBare)).not.toContain('flex-1')
+  expect(frameOf(fillPanel)).toContain('flex-1')
+  expect(container.querySelectorAll('[data-table-frame]')).toHaveLength(3)
+})
+
+it('variant=inset 空态表格采用紧凑 160px 最小高度，不随容器测量高度反复撑高', () => {
+  const { container } = render(
+    <>
+      <DataTable<Host>
+        variant="inset"
+        noFoot
+        columns={COLUMNS}
+        rowKey={(r) => r.id}
+        data={[]}
+        query={LOADED}
+        empty={{ title: '暂无登记记录' }}
+        ariaLabel="内嵌空表"
+      />
+    </>,
+  )
+  expect(screen.getByText('暂无登记记录')).toBeTruthy()
+  expect(container.querySelector('[data-block-state]')!.closest('.min-h-40')).not.toBeNull()
+})
+
+it('只有标题、没有工具栏的卡片表格：行高和列设置在卡片头里，不单独占一行', () => {
+  const { container } = render(
+    <>
+      <DataTable<Host>
+        id="t.head"
+        panel={{ title: '版本分布' }}
+        noFoot
+        columns={COLUMNS}
+        rowKey={(r) => r.id}
+        data={HOSTS}
+        query={LOADED}
+        empty={{ title: '没有主机' }}
+      />
+    </>,
+  )
+  const head = container.querySelector<HTMLElement>('[data-panel] > header')!
+  expect(within(head).getAllByRole('button')).toHaveLength(2)
+  expect(container.querySelector('[data-panel-body]')!.querySelectorAll('button')).toHaveLength(0)
+})
+
+it('游标翻页：左边写本页条数；只有一页时不摆翻页按钮', () => {
+  const table = (hasNext: boolean) => (
+    <>
+      <DataTable<Host>
+        columns={COLUMNS}
+        rowKey={(r) => r.id}
+        data={HOSTS}
+        query={LOADED}
+        empty={{ title: '没有主机' }}
+        cursor={{ hasPrev: false, hasNext, onPrev: () => undefined, onNext: () => undefined }}
+      />
+    </>
+  )
+  const { rerender } = render(table(false))
+  expect(screen.getByText('本页 2 条')).toBeTruthy()
+  expect(screen.queryByText(msg.common.nextPage)).toBeNull()
+  rerender(table(true))
+  expect(
+    screen.getByRole<HTMLButtonElement>('button', { name: msg.common.prevPage }).disabled,
+  ).toBe(true)
+  expect(
+    screen.getByRole<HTMLButtonElement>('button', { name: msg.common.nextPage }).disabled,
+  ).toBe(false)
+})

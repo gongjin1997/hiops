@@ -149,8 +149,11 @@ export function Select<V extends string | number = string>(props: SelectProps<V>
     popupClassName,
     ref,
     title,
-    ...aria
   } = props
+  // 只把 aria-* 和 data-* 交给输入框，下拉自己的属性不落到 DOM 上
+  const aria = Object.fromEntries(
+    Object.entries(props).filter(([k]) => /^(aria|data)-/.test(k)),
+  ) as React.AriaAttributes
   const disabled = useDisabled(ownDisabled)
   const multiple = props.multiple === true
   const creatable = multiple && props.creatable === true
@@ -185,7 +188,10 @@ export function Select<V extends string | number = string>(props: SelectProps<V>
 
   const values: V[] = multiple
     ? ((props.value as V[] | null | undefined) ?? [])
-    : props.value === undefined || props.value === null || props.value === ''
+    : props.value === undefined ||
+        props.value === null ||
+        // 空字符串通常表示没选；选项里有它（“全部”这类）时就是选中了那一项
+        (props.value === '' && !flat.some((o) => o.value === ''))
       ? []
       : [props.value as V]
   // 选中过的选项：远程搜索换了词以后，已选项可能不在当前选项里
@@ -343,7 +349,8 @@ export function Select<V extends string | number = string>(props: SelectProps<V>
   const maxTags = props.multiple ? (props.maxTags ?? 20) : 0
   const single = !multiple && values.length ? optionOf(values[0]) : undefined
   const singleNode = single && (renderValue ? renderValue(single) : labelOf(single))
-  const canClear = clearable && !disabled && (values.length > 0 || (creatable && text !== ''))
+  const canClear =
+    clearable && !disabled && (values.some((v) => v !== '') || (creatable && text !== ''))
   const invalid = aria['aria-invalid']
 
   let index = -1
@@ -431,7 +438,7 @@ export function Select<V extends string | number = string>(props: SelectProps<V>
               </span>
             )}
             <input
-              {...(aria as React.AriaAttributes)}
+              {...aria}
               ref={(el) => {
                 input.current = el
                 if (typeof ref === 'function') ref(el)

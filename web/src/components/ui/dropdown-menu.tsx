@@ -43,6 +43,11 @@ export const DropdownMenuContent = React.forwardRef<
       ref={ref}
       sideOffset={sideOffset}
       className={cn(contentBase, className)}
+      loop
+      // 按住回车打开菜单时，长按产生的重复按键不能接着执行第一项（它可能就是“删除”）
+      onKeyDownCapture={(e) => {
+        if (e.repeat && (e.key === 'Enter' || e.key === ' ')) e.preventDefault()
+      }}
       {...props}
     />
   </DropdownMenuPrimitive.Portal>

@@ -40,12 +40,13 @@
   background: hsl(var(--card));
 }
 .bar .search {
-  flex: 0 1 200px;
-  min-width: 96px;
+  width: auto;
+  flex: 1 1 140px;
+  max-width: 240px;
 }
-/* 铺满一栏的日志：工具条左右与上面的内容对齐 24 */
+/* 铺满一栏的日志：工具条左右与上面的内容对齐 20 */
 .box:not(.bordered):not(.full) > .bar {
-  padding-inline: 1.5rem 1.25rem;
+  padding-inline: 1.25rem;
 }
 .scroll {
   flex: 1 1 0;

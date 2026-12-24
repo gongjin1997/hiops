@@ -184,7 +184,7 @@ export function StatTile({
       {spark}
     </>
   )
-  const cell = 'group/stat block min-w-0 px-5 py-4 text-left'
+  const cell = 'group/stat block min-w-0 px-5 py-4 text-left max-md:px-4'
   const live =
     'outline-none transition-colors hover:bg-accent/60 focus-visible:bg-accent/60 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/50'
   if (to)
@@ -228,7 +228,9 @@ export function StatRow({ bare = false, children }: { bare?: boolean; children: 
           ? 'grid-cols-1 sm:grid-cols-3'
           : n === 5
             ? 'grid-cols-2 lg:grid-cols-5'
-            : 'grid-cols-2 lg:grid-cols-4',
+            : n === 6
+              ? 'grid-cols-2 md:grid-cols-3 xl:grid-cols-6'
+              : 'grid-cols-2 lg:grid-cols-4',
       )}
     >
       {children}

@@ -70,12 +70,12 @@ it('全站可聚焦的元素都有看得见的焦点环，外壳里自己画焦�
   // 去掉默认轮廓的地方必须同时给出替代的焦点样式；用 aria-activedescendant 的列表由高亮的当前项表示焦点
   for (const file of ['Sidebar', 'Topbar', 'TabBar', 'UserMenu', 'HelpMenu', 'EnvSwitcher']) {
     const source = readFileSync(`src/app/shell/${file}.tsx`, 'utf8')
-    for (const line of source
-      .split('\n')
+    for (const tag of source
+      .split(/<(?=[a-zA-Z])/)
       .filter(
-        (l) => l.includes('focus-visible:outline-none') && !l.includes('aria-activedescendant'),
+        (t) => t.includes('focus-visible:outline-none') && !t.includes('aria-activedescendant'),
       )) {
-      expect(line, file).toMatch(/focus-visible:(ring|bg|border)/)
+      expect(tag, file).toMatch(/focus-visible:(ring|bg|border)/)
     }
   }
 })

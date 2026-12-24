@@ -186,7 +186,7 @@ export function LogViewer({
         {title}
         <Input
           size="sm"
-          className={s.search}
+          wrapperClassName={s.search}
           leading={<Search aria-hidden />}
           placeholder={msg.common.logSearch}
           aria-label={msg.common.logSearch}

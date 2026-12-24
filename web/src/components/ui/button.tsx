@@ -58,12 +58,18 @@ export interface ButtonProps
   loading?: boolean
 }
 
+/**
+ * 按钮尺寸由位置决定（DESIGN.md 5.1）：卡片头、分区标题、提示条、小卡片的空态里统一用小号，由底座给，
+ * 页面不写 size；写了的以写的为准。盖层里重新从默认尺寸开始。
+ */
+export const ButtonSizeContext = React.createContext<ButtonProps['size']>(undefined)
+
 export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
   (
     {
       className,
       variant,
-      size,
+      size: ownSize,
       asChild = false,
       loading,
       disabled: ownDisabled,
@@ -75,6 +81,8 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
   ) => {
     // 放在提交中的表单里时跟着一起不可用；自己写了 disabled 的以自己为准
     const disabled = useDisabled(ownDisabled)
+    const placed = React.useContext(ButtonSizeContext)
+    const size = ownSize ?? placed
     const Comp = asChild ? Slot : 'button'
     return (
       <Comp

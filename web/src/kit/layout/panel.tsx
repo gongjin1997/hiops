@@ -1,6 +1,7 @@
 import * as TabsPrimitive from '@radix-ui/react-tabs'
 import { ChevronDown } from 'lucide-react'
 import * as React from 'react'
+import { ButtonSizeContext } from '@/components/ui/button'
 import { usePhone } from '@/lib/compat/useMedia'
 import { useNavigate } from '@/lib/router'
 import { cn } from '@/lib/utils'
@@ -174,7 +175,7 @@ export function Panel({
       {(title || extra) && (
         <header
           className={cn(
-            'flex min-h-12 shrink-0 flex-wrap items-center gap-x-4 gap-y-1 px-5 py-2',
+            'flex min-h-12 shrink-0 flex-wrap items-center gap-x-4 gap-y-1 px-5 py-2 max-md:px-4',
             tabs ? 'pb-0' : 'border-b',
           )}
         >
@@ -184,19 +185,28 @@ export function Panel({
               <span className="min-w-0 truncate text-13 text-muted-foreground">{subtitle}</span>
             )}
           </div>
-          {extra && <div className="flex shrink-0 flex-wrap items-center gap-2">{extra}</div>}
+          {extra && (
+            <div className="flex max-w-full shrink-0 flex-wrap items-center gap-2">
+              <ButtonSizeContext.Provider value="sm">{extra}</ButtonSizeContext.Provider>
+            </div>
+          )}
         </header>
       )}
       {tabs && (
-        <div className="flex shrink-0 items-center gap-4 border-b px-5">
+        // 手机上页签和操作放不进一行时，操作换到页签下面，不把页签挤没
+        <div className="flex shrink-0 items-center gap-x-4 border-b px-5 max-md:flex-wrap max-md:px-4">
           <TabStrip
             items={tabs.items}
             active={tabs.active}
             onChange={change}
-            className="flex-1"
+            className="flex-1 max-md:max-w-full max-md:basis-auto"
             aria-label={rest['aria-label']}
           />
-          {tabs.extra && <div className="flex shrink-0 items-center gap-2">{tabs.extra}</div>}
+          {tabs.extra && (
+            <div className="flex shrink-0 items-center gap-2 max-md:ml-auto max-md:max-w-full max-md:flex-wrap max-md:py-2">
+              <ButtonSizeContext.Provider value="sm">{tabs.extra}</ButtonSizeContext.Provider>
+            </div>
+          )}
         </div>
       )}
       <PanelHeight.Provider value={height}>
@@ -205,7 +215,7 @@ export function Panel({
           className={cn(
             'flex min-w-0 flex-col',
             height !== 'auto' && 'min-h-0 flex-1 overflow-auto flow:overflow-visible',
-            padding === 'default' && 'p-5',
+            padding === 'default' && 'p-5 max-md:p-4',
           )}
         >
           {loading ? (
@@ -216,7 +226,7 @@ export function Panel({
         </div>
       </PanelHeight.Provider>
       {footer && (
-        <footer className="flex min-h-14 shrink-0 flex-wrap items-center justify-end gap-2 border-t px-5 py-2.5">
+        <footer className="flex min-h-14 shrink-0 flex-wrap items-center justify-end gap-2 border-t px-5 py-2.5 max-md:px-4">
           {status && <span className="mr-auto text-13 text-muted-foreground">{status}</span>}
           {footer}
         </footer>
@@ -235,6 +245,7 @@ export function PanelRow({
 }) {
   return (
     <div
+      data-panel-row={height}
       className={cn(
         'flex min-w-0 gap-4 max-lg:flex-col',
         height === 'fill'
@@ -259,6 +270,7 @@ export function PanelColumn({
 }) {
   return (
     <div
+      data-panel-column=""
       className={cn(
         'flex min-h-0 min-w-0 flex-col gap-4',
         width === 'side'
@@ -399,7 +411,7 @@ export function SubTabs({
   'aria-label'?: string
 }) {
   return (
-    <div className="flex shrink-0 items-center gap-4 border-b px-5">
+    <div className="flex shrink-0 items-center gap-4 border-b px-5 max-md:px-4">
       <TabStrip
         size="sm"
         items={items}
@@ -421,13 +433,15 @@ export function PaneSection({
   children: React.ReactNode
   className?: string
 }) {
-  return <div className={cn('flex shrink-0 flex-col gap-4 p-5', className)}>{children}</div>
+  return (
+    <div className={cn('flex shrink-0 flex-col gap-4 p-5 max-md:p-4', className)}>{children}</div>
+  )
 }
 
 /** 栏里填满余下高度的一块：编辑器、预览、日志。 */
 export function PaneFill({ children }: { children: React.ReactNode }) {
   return (
-    <div className="flex min-h-[280px] flex-1 flex-col px-5 pb-5 [&:first-child]:pt-5 [&>*]:min-h-0 [&>*]:flex-1">
+    <div className="flex min-h-[280px] flex-1 flex-col px-5 pb-5 max-md:px-4 [&:first-child]:pt-5 [&>*]:min-h-0 [&>*]:flex-1">
       {children}
     </div>
   )
@@ -460,7 +474,11 @@ export function SectionTitle({
       <Tag id={id} className={cn('font-semibold', level === 4 ? 'text-base' : 'text-15')}>
         {children}
       </Tag>
-      {extra && <div className="flex flex-wrap items-center gap-2">{extra}</div>}
+      {extra && (
+        <div className="flex flex-wrap items-center gap-2">
+          <ButtonSizeContext.Provider value="sm">{extra}</ButtonSizeContext.Provider>
+        </div>
+      )}
     </div>
   )
 }

@@ -73,7 +73,11 @@ export function useCloseGuard(dirty: boolean, onClose: () => void) {
 
 /** 卡片里内联表单的操作行：靠右，主操作在最右。 */
 export function FormActions({ children }: { children: React.ReactNode }) {
-  return <div className="mt-6 flex flex-wrap items-center justify-end gap-2">{children}</div>
+  return (
+    <div className="col-span-full mt-6 flex flex-wrap items-center justify-end gap-2">
+      {children}
+    </div>
+  )
 }
 
 /**
@@ -98,7 +102,9 @@ export function FormColumns({
       data-form-columns={stacked ? 'stacked' : 'side'}
       className={cn('flex min-w-0', stacked && 'flex-col', fill && 'min-h-full')}
     >
-      <div className={cn('min-w-0 flex-[2_1_0%]', stacked ? 'pb-6' : 'pr-8')}>{children}</div>
+      <div className={cn('flex min-w-0 flex-[2_1_0%] flex-col gap-5', stacked ? 'pb-6' : 'pr-8')}>
+        {children}
+      </div>
       <aside
         className={cn('min-w-0', stacked ? 'border-t pt-6' : 'min-w-[280px] flex-1 border-l pl-8')}
       >

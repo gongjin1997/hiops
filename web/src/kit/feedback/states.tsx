@@ -10,7 +10,7 @@ import {
 } from 'lucide-react'
 import * as React from 'react'
 import { PixelLoader } from '@/components/common/pixel-mark'
-import { Button } from '@/components/ui/button'
+import { Button, ButtonSizeContext } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/misc'
 import { msg } from '@/i18n'
 import { isApiError } from '@/lib/request/errors'
@@ -64,7 +64,11 @@ export function BlockState({
         <div className="max-w-md break-words text-13 text-muted-foreground">{description}</div>
       )}
       {action && (
-        <div className="mt-3 flex flex-wrap items-center justify-center gap-2">{action}</div>
+        <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
+          <ButtonSizeContext.Provider value={compact ? 'sm' : undefined}>
+            {action}
+          </ButtonSizeContext.Provider>
+        </div>
       )}
     </div>
   )
@@ -83,7 +87,7 @@ export function NoMatchState({ title, onClear }: { title: React.ReactNode; onCle
       title={title}
       action={
         onClear && (
-          <Button variant="outline" size="sm" onClick={onClear}>
+          <Button variant="outline" onClick={onClear}>
             {msg.common.clearFilters}
           </Button>
         )
@@ -127,7 +131,7 @@ export function ErrorState({
       description={desc}
       action={
         onRetry && (
-          <Button variant="outline" size="sm" onClick={onRetry}>
+          <Button variant="outline" onClick={onRetry}>
             <RotateCw aria-hidden />
             {msg.common.retry}
           </Button>

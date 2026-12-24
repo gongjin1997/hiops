@@ -82,7 +82,7 @@ function Card<T>({
             }
           />
         )}
-        <div className="min-w-0 flex-1 text-sm font-medium">
+        <div className="min-w-0 flex-1 text-sm font-medium [&_a]:inline-flex [&_a]:min-h-6 [&_a]:items-center [&_button]:min-h-6">
           {title ? cellOf(title, row, index) : key}
         </div>
       </div>
@@ -98,7 +98,7 @@ function Card<T>({
       )}
       {(action || fields.length > FIELDS || canExpand) && (
         <div
-          className="mt-2 flex flex-wrap items-center justify-between gap-2"
+          className="-mb-1.5 mt-1 flex flex-wrap items-center justify-between gap-2 [&_a]:min-h-9 [&_button]:min-h-9 [&_button]:min-w-9"
           onClick={(e) => e.stopPropagation()}
         >
           {action ? cellOf(action, row, index) : <span />}

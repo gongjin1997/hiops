@@ -16,6 +16,9 @@
      * 颜色只用来表达主操作、选中和状态（Impeccable 的产品界面规则），选中靠浅底和字重（Taste 的工作台风格）。
      * 想换品牌色：改 --primary / --primary-hover / --primary-soft / --ring 四个即可。
      */
+    /* 手机底部导航的高度；只在手机宽度有值，吸底的操作栏排在它上面（DESIGN.md 3.6） */
+    --shell-bottom: 0px;
+
     --background: 40 14% 95%;
     --foreground: 35 10% 15%;
 
@@ -142,6 +145,12 @@
     --ease-out: cubic-bezier(0.25, 1, 0.5, 1);
     --duration-fast: 120ms;
     --duration: 160ms;
+  }
+
+  @media (max-width: 767px) {
+    :root {
+      --shell-bottom: calc(3.5rem + env(safe-area-inset-bottom, 0px));
+    }
   }
 
   /*

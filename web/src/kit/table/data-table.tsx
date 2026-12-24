@@ -83,7 +83,13 @@ export interface DataTableProps<T> {
   cursor?: { hasPrev: boolean; hasNext: boolean; onPrev: () => void; onNext: () => void }
   sort?: string
   onSortChange?: (sort: string) => void
-  empty: { title: React.ReactNode; description?: React.ReactNode; action?: React.ReactNode }
+  empty: {
+    title: React.ReactNode
+    description?: React.ReactNode
+    action?: React.ReactNode
+    /** 表格只有几行高时用：不带图标，间距收紧 */
+    compact?: boolean
+  }
   noMatch?: { title: React.ReactNode; onClear: () => void } | false
   selection?: {
     selected: React.Key[]
@@ -642,7 +648,7 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
       )}
     >
       {head}
-      {notice && <div className="space-y-2 px-5 pb-3 empty:hidden">{notice}</div>}
+      {notice && <div className="space-y-2 px-5 pb-3 empty:hidden max-md:px-4">{notice}</div>}
       <div
         ref={wrap}
         data-table-scroll=""

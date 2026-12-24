@@ -24,7 +24,7 @@ export function TabBar({
   return (
     <nav
       aria-label={T.label}
-      className="flex h-[calc(3.5rem+env(safe-area-inset-bottom,0px))] shrink-0 border-t border-shell-border bg-shell pb-[env(safe-area-inset-bottom,0px)]"
+      className="flex h-[var(--shell-bottom)] shrink-0 border-t border-shell-border bg-shell pb-[env(safe-area-inset-bottom,0px)]"
     >
       <Link to={homeHref} className={tab} aria-current={atHome ? 'page' : undefined}>
         <House aria-hidden />

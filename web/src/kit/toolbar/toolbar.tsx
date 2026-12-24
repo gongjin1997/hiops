@@ -410,7 +410,7 @@ function PhoneToolbar({
           <div
             role="group"
             aria-label={msg.common.pageActions}
-            className="fixed inset-x-0 bottom-0 z-30 flex gap-2 border-t bg-card px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-sheet [&>*]:flex-1"
+            className="fixed inset-x-0 bottom-[var(--shell-bottom)] z-30 flex gap-2 border-t bg-card px-4 py-2 [&>*]:h-11 [&>*]:flex-1 [&>div>*]:h-11 [&>div>*]:flex-1 [&>div>[aria-label]]:w-11 [&>div>[aria-label]]:flex-none [&>div>span>button]:h-11 [&>div>span>button]:flex-1"
           >
             {actions}
           </div>,

@@ -132,6 +132,8 @@ export function SideList(props: SideListProps) {
 
 function Body({ label, head, search, groups, selected, onSelect, empty, create }: SideListProps) {
   const total = groups.reduce((n, g) => n + g.items.length, 0)
+  // 有的行带菜单、有的不带时，不带的也留出菜单的宽度，计数才对得齐
+  const menus = groups.some((g) => g.items.some((it) => it.menu?.some(Boolean)))
   const note = 'px-2.5 py-2 text-13 text-muted-foreground'
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -141,7 +143,9 @@ function Body({ label, head, search, groups, selected, onSelect, empty, create }
           {search && <SearchInput {...search} width="100%" />}
         </div>
       )}
-      <div className="min-h-0 flex-1 overflow-auto px-2 pb-2 pt-1">
+      <div
+        className={cn('min-h-0 flex-1 overflow-auto px-2 pb-2', head || search ? 'pt-1' : 'pt-3')}
+      >
         {total === 0 && empty ? <p className={note}>{empty}</p> : null}
         {groups.map((g, gi) =>
           g.items.length === 0 ? (
@@ -164,12 +168,7 @@ function Body({ label, head, search, groups, selected, onSelect, empty, create }
                   return (
                     <li
                       key={it.key}
-                      className={cn(
-                        'group/item',
-                        sideRow,
-                        on && sideRowOn,
-                        menu.length > 0 && 'pr-1',
-                      )}
+                      className={cn('group/item', sideRow, on && sideRowOn, menus && 'pr-1')}
                     >
                       <button
                         type="button"
@@ -179,9 +178,14 @@ function Body({ label, head, search, groups, selected, onSelect, empty, create }
                         className="flex min-h-9 min-w-0 flex-1 items-center gap-2 rounded-md px-2.5 py-1.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/50"
                       >
                         <span className="min-w-0 flex-1">
-                          <span className="block truncate">{it.label}</span>
+                          <span data-side-label="" className="block truncate">
+                            {it.label}
+                          </span>
                           {it.hint && (
-                            <span className="block truncate text-xs font-normal text-muted-foreground">
+                            <span
+                              data-side-hint=""
+                              className="block truncate text-xs font-normal text-muted-foreground"
+                            >
                               {it.hint}
                             </span>
                           )}
@@ -192,13 +196,15 @@ function Body({ label, head, search, groups, selected, onSelect, empty, create }
                           </span>
                         )}
                       </button>
-                      {menu.length > 0 && (
+                      {menu.length > 0 ? (
                         <ItemMenu
                           items={menu}
                           label={msg.common.moreOf(
                             typeof it.label === 'string' ? it.label : it.key,
                           )}
                         />
+                      ) : (
+                        menus && <span aria-hidden className="w-7 shrink-0" />
                       )}
                     </li>
                   )

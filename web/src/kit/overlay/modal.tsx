@@ -1,7 +1,7 @@
 import * as DialogPrimitive from '@radix-ui/react-dialog'
 import { X } from 'lucide-react'
 import * as React from 'react'
-import { Button } from '@/components/ui/button'
+import { Button, ButtonSizeContext } from '@/components/ui/button'
 import { msg } from '@/i18n'
 import { cn } from '@/lib/utils'
 
@@ -164,57 +164,61 @@ export function Modal(props: ModalProps) {
       footer
     )
   return (
-    <DialogPrimitive.Root open={open} onOpenChange={(v) => !v && !locked && onClose?.()}>
-      <DialogPrimitive.Portal container={props.container}>
-        <DialogPrimitive.Overlay className={overlayClass} />
-        <DialogPrimitive.Content
-          ref={panel}
-          role={role}
-          id={rest.id}
-          aria-label={rest['aria-label']}
-          tabIndex={-1}
-          aria-describedby={undefined}
-          onOpenAutoFocus={autoFocus}
-          onCloseAutoFocus={returnFocus}
-          {...guard(locked, maskClosable)}
-          style={{ '--modal-width': `${width}px` } as React.CSSProperties}
-          className={cn(
-            'fixed inset-x-0 bottom-0 z-50 flex max-h-[92vh] w-full flex-col rounded-t-xl border bg-card shadow-sheet outline-none data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=open]:slide-in-from-bottom-4',
-            'sm:inset-x-auto sm:bottom-auto sm:left-1/2 sm:top-[10vh] sm:max-h-[80vh] sm:w-[min(var(--modal-width),calc(100vw-48px))] sm:-translate-x-1/2 sm:rounded-xl sm:data-[state=closed]:zoom-out-[0.98] sm:data-[state=open]:zoom-in-[0.98] sm:data-[state=open]:slide-in-from-bottom-0',
-            className,
-          )}
-        >
-          <div className={bare ? 'sr-only' : 'shrink-0 px-6 pb-3 pr-14 pt-5'}>
-            <DialogPrimitive.Title asChild>
-              <h2 className="text-base font-semibold leading-6">{title ?? rest['aria-label']}</h2>
-            </DialogPrimitive.Title>
-            {description && <div className="mt-1 text-13 text-muted-foreground">{description}</div>}
-          </div>
-          <div
-            ref={body}
+    <ButtonSizeContext.Provider value={undefined}>
+      <DialogPrimitive.Root open={open} onOpenChange={(v) => !v && !locked && onClose?.()}>
+        <DialogPrimitive.Portal container={props.container}>
+          <DialogPrimitive.Overlay className={overlayClass} />
+          <DialogPrimitive.Content
+            ref={panel}
+            role={role}
+            id={rest.id}
+            aria-label={rest['aria-label']}
+            tabIndex={-1}
+            aria-describedby={undefined}
+            onOpenAutoFocus={autoFocus}
+            onCloseAutoFocus={returnFocus}
+            {...guard(locked, maskClosable)}
+            style={{ '--modal-width': `${width}px` } as React.CSSProperties}
             className={cn(
-              bare
-                ? 'flex min-h-0 flex-1 flex-col overflow-hidden'
-                : 'min-h-0 flex-1 overflow-y-auto px-6 pb-2 pt-1',
-              !bare && !foot && 'pb-6',
-              bodyClassName,
+              'fixed inset-x-0 bottom-0 z-50 flex max-h-[92vh] w-full flex-col rounded-t-xl border bg-card shadow-sheet outline-none data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=open]:slide-in-from-bottom-4',
+              'sm:inset-x-auto sm:bottom-auto sm:left-1/2 sm:top-[10vh] sm:max-h-[80vh] sm:w-[min(var(--modal-width),calc(100vw-48px))] sm:-translate-x-1/2 sm:rounded-xl sm:data-[state=closed]:zoom-out-[0.98] sm:data-[state=open]:zoom-in-[0.98] sm:data-[state=open]:slide-in-from-bottom-0',
+              className,
             )}
           >
-            {children}
-          </div>
-          {foot && (
-            <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 px-6 pb-5 pt-4">
-              {foot}
+            <div className={bare ? 'sr-only' : 'shrink-0 px-6 pb-3 pr-14 pt-5'}>
+              <DialogPrimitive.Title asChild>
+                <h2 className="text-base font-semibold leading-6">{title ?? rest['aria-label']}</h2>
+              </DialogPrimitive.Title>
+              {description && (
+                <div className="mt-1 text-13 text-muted-foreground">{description}</div>
+              )}
             </div>
-          )}
-          {!locked && !bare && onClose && (
-            <DialogPrimitive.Close className={closeClass} aria-label={msg.common.closeWindow}>
-              <X className="size-4" aria-hidden />
-            </DialogPrimitive.Close>
-          )}
-        </DialogPrimitive.Content>
-      </DialogPrimitive.Portal>
-    </DialogPrimitive.Root>
+            <div
+              ref={body}
+              className={cn(
+                bare
+                  ? 'flex min-h-0 flex-1 flex-col overflow-hidden'
+                  : 'min-h-0 flex-1 overflow-y-auto px-6 pb-2 pt-1',
+                !bare && !foot && 'pb-6',
+                bodyClassName,
+              )}
+            >
+              {children}
+            </div>
+            {foot && (
+              <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 px-6 pb-5 pt-4">
+                {foot}
+              </div>
+            )}
+            {!locked && !bare && onClose && (
+              <DialogPrimitive.Close className={closeClass} aria-label={msg.common.closeWindow}>
+                <X className="size-4" aria-hidden />
+              </DialogPrimitive.Close>
+            )}
+          </DialogPrimitive.Content>
+        </DialogPrimitive.Portal>
+      </DialogPrimitive.Root>
+    </ButtonSizeContext.Provider>
   )
 }
 
@@ -246,60 +250,65 @@ export function Drawer(props: DrawerProps) {
   } = props
   const { panel, body, autoFocus, returnFocus } = useOverlay(props)
   return (
-    <DialogPrimitive.Root open={open} onOpenChange={(v) => !v && !locked && onClose?.()}>
-      <DialogPrimitive.Portal container={props.container}>
-        <DialogPrimitive.Overlay className={overlayClass} />
-        <DialogPrimitive.Content
-          ref={panel}
-          id={rest.id}
-          aria-label={rest['aria-label']}
-          tabIndex={-1}
-          aria-describedby={undefined}
-          onOpenAutoFocus={autoFocus}
-          onCloseAutoFocus={returnFocus}
-          {...guard(locked, maskClosable)}
-          style={
-            side === 'bottom'
-              ? undefined
-              : { width: size === 'full' ? '100%' : `min(${size}px, 100vw)` }
-          }
-          className={cn(
-            'fixed z-50 flex flex-col bg-card shadow-sheet outline-none duration-200 data-[state=open]:animate-in data-[state=closed]:animate-out',
-            side === 'right' &&
-              'inset-y-0 right-0 border-l data-[state=closed]:slide-out-to-right data-[state=open]:slide-in-from-right',
-            side === 'left' &&
-              'inset-y-0 left-0 border-r data-[state=closed]:slide-out-to-left data-[state=open]:slide-in-from-left',
-            side === 'bottom' &&
-              'inset-x-0 bottom-0 max-h-[85vh] rounded-t-xl border-t data-[state=closed]:slide-out-to-bottom data-[state=open]:slide-in-from-bottom',
-            className,
-          )}
-        >
-          <div className="flex min-h-14 shrink-0 items-center gap-3 border-b px-6 py-3 pr-14">
-            <div className="min-w-0 flex-1">
-              <DialogPrimitive.Title asChild>
-                <h2 className="truncate text-base font-semibold leading-6">
-                  {title ?? rest['aria-label']}
-                </h2>
-              </DialogPrimitive.Title>
-              {description && <div className="text-13 text-muted-foreground">{description}</div>}
+    <ButtonSizeContext.Provider value={undefined}>
+      <DialogPrimitive.Root open={open} onOpenChange={(v) => !v && !locked && onClose?.()}>
+        <DialogPrimitive.Portal container={props.container}>
+          <DialogPrimitive.Overlay className={overlayClass} />
+          <DialogPrimitive.Content
+            ref={panel}
+            id={rest.id}
+            aria-label={rest['aria-label']}
+            tabIndex={-1}
+            aria-describedby={undefined}
+            onOpenAutoFocus={autoFocus}
+            onCloseAutoFocus={returnFocus}
+            {...guard(locked, maskClosable)}
+            style={
+              side === 'bottom'
+                ? undefined
+                : { width: size === 'full' ? '100%' : `min(${size}px, 100vw)` }
+            }
+            className={cn(
+              'fixed z-50 flex flex-col bg-card shadow-sheet outline-none duration-200 data-[state=open]:animate-in data-[state=closed]:animate-out',
+              side === 'right' &&
+                'inset-y-0 right-0 border-l data-[state=closed]:slide-out-to-right data-[state=open]:slide-in-from-right',
+              side === 'left' &&
+                'inset-y-0 left-0 border-r data-[state=closed]:slide-out-to-left data-[state=open]:slide-in-from-left',
+              side === 'bottom' &&
+                'inset-x-0 bottom-0 max-h-[85vh] rounded-t-xl border-t data-[state=closed]:slide-out-to-bottom data-[state=open]:slide-in-from-bottom',
+              className,
+            )}
+          >
+            <div className="flex min-h-14 shrink-0 items-center gap-3 border-b px-6 py-3 pr-14">
+              <div className="min-w-0 flex-1">
+                <DialogPrimitive.Title asChild>
+                  <h2 className="truncate text-base font-semibold leading-6">
+                    {title ?? rest['aria-label']}
+                  </h2>
+                </DialogPrimitive.Title>
+                {description && <div className="text-13 text-muted-foreground">{description}</div>}
+              </div>
+              {extra && <div className="flex shrink-0 items-center gap-2">{extra}</div>}
             </div>
-            {extra && <div className="flex shrink-0 items-center gap-2">{extra}</div>}
-          </div>
-          <div ref={body} className={cn('min-h-0 flex-1 overflow-y-auto px-6 py-5', bodyClassName)}>
-            {children}
-          </div>
-          {footer && (
-            <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t px-6 py-3">
-              {footer}
+            <div
+              ref={body}
+              className={cn('min-h-0 flex-1 overflow-y-auto px-6 py-5', bodyClassName)}
+            >
+              {children}
             </div>
-          )}
-          {!locked && onClose && (
-            <DialogPrimitive.Close className={closeClass} aria-label={msg.common.closeWindow}>
-              <X className="size-4" aria-hidden />
-            </DialogPrimitive.Close>
-          )}
-        </DialogPrimitive.Content>
-      </DialogPrimitive.Portal>
-    </DialogPrimitive.Root>
+            {footer && (
+              <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t px-6 py-3">
+                {footer}
+              </div>
+            )}
+            {!locked && onClose && (
+              <DialogPrimitive.Close className={closeClass} aria-label={msg.common.closeWindow}>
+                <X className="size-4" aria-hidden />
+              </DialogPrimitive.Close>
+            )}
+          </DialogPrimitive.Content>
+        </DialogPrimitive.Portal>
+      </DialogPrimitive.Root>
+    </ButtonSizeContext.Provider>
   )
 }

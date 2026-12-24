@@ -1,6 +1,7 @@
 import { CircleAlert, CircleCheck, Info, TriangleAlert, X } from 'lucide-react'
 import * as React from 'react'
 import { msg } from '@/i18n'
+import { ButtonSizeContext } from '@/components/ui/button'
 import { readPref, writePref } from '@/lib/prefs'
 import { cn } from '@/lib/utils'
 import { renderErrorText } from './request-error'
@@ -54,13 +55,19 @@ export function Notice({
         className,
       )}
     >
-      <span className="mt-[3px] shrink-0 [&_svg]:size-4">{look[type].icon}</span>
-      <div className="min-w-0 flex-1 basis-48 break-words">
-        {title && <span className="font-medium">{title}</span>}
-        {title && body !== undefined && body !== null && body !== '' && ' '}
-        {body}
+      <div className="flex min-w-0 flex-1 basis-40 items-start gap-2.5">
+        <span className="mt-[3px] shrink-0 [&_svg]:size-4">{look[type].icon}</span>
+        <div className="min-w-0 flex-1 break-words">
+          {title && <span className="font-medium">{title}</span>}
+          {title && body !== undefined && body !== null && body !== '' && ' '}
+          {body}
+        </div>
       </div>
-      {action && <div className="flex shrink-0 items-center gap-2">{action}</div>}
+      {action && (
+        <div className="flex shrink-0 items-center gap-2 [&>a:not([class])]:font-medium [&>a:not([class])]:underline [&>a:not([class])]:decoration-foreground/30 [&>a:not([class])]:underline-offset-4 hover:[&>a:not([class])]:decoration-foreground">
+          <ButtonSizeContext.Provider value="sm">{action}</ButtonSizeContext.Provider>
+        </div>
+      )}
       {closable && (
         <button
           type="button"
