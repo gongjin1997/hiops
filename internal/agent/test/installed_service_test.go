@@ -482,7 +482,7 @@ func TestInstalledServiceEnrollmentPolling(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Any service policy makes the node poll for local service actions from the nodes page
-	// (docs/design/页面设计.md 7.15); only a policy with a package also polls for
+	// (页面设计「执行节点」); only a policy with a package also polls for
 	// installed-service actions. Without a services file the node polls for neither.
 	for _, test := range []struct {
 		name, packageField string

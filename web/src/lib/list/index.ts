@@ -1,4 +1,4 @@
-// 列表状态（DESIGN.md 2.8 第 3 条、5.7、5.8）：关键字、筛选、排序、页码写在查询串里，刷新和分享都能还原。
+// 列表状态（DESIGN.md「地址」「工具栏与筛选」「分页」）：关键字、筛选、排序、页码写在查询串里，刷新和分享都能还原。
 // ?q=&status=&sort=-createdAt&page=2&pageSize=20；按时间增长的列表用游标 ?before=。
 import { useCallback, useMemo, useState } from 'react'
 import { useSearchParams } from '@/lib/router'
@@ -127,7 +127,7 @@ export function useListState(
 }
 
 /**
- * 游标翻页（5.8）：按时间持续增长的数据用“上一页、下一页”，不显示总页数。
+ * 游标翻页（DESIGN.md「分页」）：按时间持续增长的数据用“上一页、下一页”，不显示总页数。
  * 当前游标在地址里（?before=），走过的游标记在内存里，用来回到上一页；从分享的链接打开时“上一页”回到第一页。
  */
 export function useCursorPager(list: ListStateApi, next: string | undefined) {
@@ -149,7 +149,7 @@ export function useCursorPager(list: ListStateApi, next: string | undefined) {
 }
 
 /**
- * 游标翻页与时间窗查询串批量更新（DESIGN.md 5.8）：
+ * 游标翻页与时间窗查询串批量更新（DESIGN.md「分页」）：
  * - 切换筛选条件或回到第一页（paging=false）时清理 before/page；若处于相对时段，一并清理为翻页冻结的 from/to，下次请求重新现算；
  * - 翻到后续页（paging=true）时在同一条 URL 历史里写入冻结后的起止时间与游标，保证刷新与分享链接命中同一时间窗口。
  */

@@ -61,7 +61,7 @@ const nav = (environmentId: string, write = true) => ({
 const field = (id: string) => fieldEl(id) as HTMLInputElement
 const fill = (id: string, value: string) => fireEvent.change(field(id), { target: { value } })
 const click = (text: string) => fireEvent.click(screen.getByRole('button', { name: text }))
-// 表单本身在对话框里（5 个字段，DESIGN.md 5.11）；确认框是另一个不含表单的对话框。
+// 表单本身在对话框里（5 个字段，DESIGN.md「状态与进度」）；确认框是另一个不含表单的对话框。
 const confirmDialogs = () => screen.queryAllByRole('dialog').filter((d) => !d.querySelector('form'))
 const confirmDialog = () =>
   waitFor(() => {

@@ -1,4 +1,4 @@
-// 环境详情 · 成员分区（docs/design/页面设计.md 7.7）：管理/实施/只读三档级别、添加成员抽屉、调整级别与移除确认、级别说明（P6-15）。
+// 环境详情 · 成员分区（页面设计「环境管理」）：管理/实施/只读三档级别、添加成员抽屉、调整级别与移除确认、级别说明（P6-15）。
 import { useMemo, useState, type ReactNode } from 'react'
 import { useParams } from '@/lib/router'
 

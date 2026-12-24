@@ -1,4 +1,4 @@
-// 上游服务（docs/design/页面设计.md 7.10，P1）：接口只能转发到这里登记的地址；写操作要 gateway.upstream:write，修改和删除走 L2 确认。
+// 上游服务（页面设计「上游服务」，列表模式）：接口只能转发到这里登记的地址；写操作要 gateway.upstream:write，修改和删除走普通确认。
 import { useMemo, useState } from 'react'
 
 import { Plus } from 'lucide-react'

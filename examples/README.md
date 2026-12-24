@@ -3,7 +3,7 @@
 这里的每个目录对应 2026-12-09 审计（历史存档见 `be28d717`：[2026-12-09-整改复审与P4-08至P4-10.txt](https://github.com/gongjin1997/hiops/blob/be28d717a4010a598d34a6efaa8c16ce31dea6ad/docs/refactor/审计/2026-12-09-整改复审与P4-08至P4-10.txt)、[2026-12-09-P3平替与P4P5整体评审.txt](https://github.com/gongjin1997/hiops/blob/be28d717a4010a598d34a6efaa8c16ce31dea6ad/docs/refactor/审计/2026-12-09-P3平替与P4P5整体评审.txt)）里的一项整改，用最小的可运行代码说明“应该怎么写”。
 
 - **能编译、有测试**：`go build ./...`、`go vet ./...`、`go test ./...` 和 `scripts/ci` 都会带上它们，gofmt 也在 CI 的强制范围里，所以样例不会和规则脱节。
-- **按新目录规范组织**：一个样例一个目录，源文件不超过 30 个；测试放在同级的 `test/` 目录，包名是 `<包名>_test`，只用导出的接口（黑盒测试）；数据库测试用 `internal/testkit.Postgres`，每个测试一个独立 schema，没设 `HIOPS_TEST_DATABASE_URL` 时跳过。规则见《docs/开发指南.md》第 5 节。
+- **按新目录规范组织**：一个样例一个目录，源文件不超过 30 个；测试放在同级的 `test/` 目录，包名是 `<包名>_test`，只用导出的接口（黑盒测试）；数据库测试用 `internal/testkit.Postgres`，每个测试一个独立 schema，没设 `HIOPS_TEST_DATABASE_URL` 时跳过。规则见《docs/开发指南.md》「目录规则」。
 - **不要直接引用**：产品代码不能 import `hiops/examples/...`。整改时把做法搬进对应的领域包，放在按业务拆分的子目录里（例如 `internal/deploy/sqlstep/`；出站防护放新的基础包 `internal/outbound/`，见《重构方案.md》3.2 节），测试照样放 `test/`。
 - **用完即删**：对应整改通过复审后，删除该样例目录和下表中的一行，避免和正式实现两套并存。
 

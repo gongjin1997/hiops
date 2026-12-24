@@ -1,4 +1,4 @@
-// Hand Infra OPS 新前端（P6）全量端到端与视觉布局门禁验收脚本（DESIGN.md 9.9）。
+// Hand Infra OPS 新前端（编排器模式）全量端到端与视觉布局门禁验收脚本（DESIGN.md「检查」）。
 const assert = require("node:assert/strict");
 const { createHash, randomUUID } = require("node:crypto");
 const fs = require("node:fs");
@@ -24,7 +24,7 @@ const header = (page) => page.getByRole("banner");
 const cardTitle = (root, title) => root.locator("[data-panel]").getByRole("heading", { name: title, exact: true, level: 2 });
 const retired = /审批中心|角色权限|角色管理|切换角色|\/(approvals|roles)(?:[/?#]|$)/;
 
-// DESIGN.md 2.3，internal/iam/menu/navigation.go 与 web/src/app/nav.ts。
+// DESIGN.md「导航」，internal/iam/menu/navigation.go 与 web/src/app/nav.ts。
 // 服务端和侧栏都使用当前页面地址。菜单键沿用原名，预期路径不从运行时响应推导。
 function expectedMenus(env) {
   const leaf = (key, name, role, marker, options = {}) => ({ key, name, role, marker, ...options });
@@ -223,7 +223,7 @@ async function assertPage(page, entry, environment) {
   await envButton.getByText(global ? "全局" : environment.name, { exact: true }).waitFor();
   const production = !global && environment.class === "production";
   const shadow = await header(page).evaluate((el) => getComputedStyle(el).boxShadow);
-  // DESIGN.md 2.9、3.2、4.1：生产环境顶栏顶边 2px 红线，平台页和非生产环境没有。
+  // DESIGN.md「环境上下文」「外壳」「颜色」：生产环境顶栏顶边 2px 红线，平台页和非生产环境没有。
   if (production) assert.match(shadow, /rgb\((1[6-9]\d|2\d\d), \d{1,2}, \d{1,2}\) 0px 2px 0px 0px inset/, `${href}: production line`);
   else assert.doesNotMatch(shadow, /inset/, `${href}: production line`);
   assert.equal(await envButton.getByText("生产", { exact: true }).isVisible(), production, `${href}: production tag`);
@@ -631,7 +631,7 @@ async function checkAccount(page, userPage, users) {
   passwords.add(temporary);
   assert.ok(temporary.length >= 12 && temporary === issued.temporaryPassword, "must show the issued temporary password once");
   await named(dialog, "button", "已交给本人，关闭").click();
-  // DESIGN.md 5.21：关闭后不可见，列表不回显；离开用户列表后必须清除明文。
+  // DESIGN.md「一次性凭证」：关闭后不可见，列表不回显；离开用户列表后必须清除明文。
   const credential = page.getByLabel("一次性凭证", { exact: true });
   await credential.waitFor({ state: "hidden" });
   await dialog.waitFor({ state: "hidden" });

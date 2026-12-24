@@ -1,4 +1,4 @@
-// 手机布局（DESIGN.md 3.6）：底座按视口宽度改排，业务页面不用各自判断。
+// 手机布局（DESIGN.md「窄屏与手机」）：底座按视口宽度改排，业务页面不用各自判断。
 import { cleanup, fireEvent, render as mount, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { Button } from '@/kit'

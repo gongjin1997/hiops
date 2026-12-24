@@ -209,7 +209,7 @@ func (e *customProbeExecutor) RevokeCleanup(_ context.Context, _ execution.Cance
 }
 
 // TestMigrationV146ThreeWayPostgres verifies Migration v146 across fresh install,
-// idempotent replay, and step upgrade from v145 with existing rows (开发指南 §4.4).
+// idempotent replay, and step upgrade from v145 with existing rows (开发指南「加一张表或改表」).
 func TestMigrationV146ThreeWayPostgres(t *testing.T) {
 	ctx := context.Background()
 

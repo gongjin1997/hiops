@@ -1,4 +1,4 @@
-// 路由表（DESIGN.md 2.8、9.3）：外壳、认证和 lib 在主包里；每个导航分组是一个懒加载分块。
+// 路由表（DESIGN.md「地址」「目录与依赖方向」）：外壳、认证和 lib 在主包里；每个导航分组是一个懒加载分块。
 import { createBrowserRouter, Navigate } from '@/lib/router'
 import { AppShell } from './shell/AppShell'
 import { AdminIndex, ConsoleIndex, NotFound, RequireSession, RouteError } from './guards'

@@ -1,4 +1,4 @@
-// 统一的错误模型（DESIGN.md 9.4）。服务端的错误信封是 {"error":{"code","message","details"}}；
+// 统一的错误模型（DESIGN.md「数据层」）。服务端的错误信封是 {"error":{"code","message","details"}}；
 // 少数旧路径把 error 写成字符串（如登录时 {"error":"…","mfaRequired":true}），这里一并兼容。
 
 export type ErrorKind =

@@ -1,5 +1,5 @@
 // 离线逐菜单使用手册页（/console/help）：与 docs/用户手册.md 共用同一份正文来源。
-// 采用 SplitPanel + SideList 主从布局（DESIGN.md 3.4、3.6、5.9），支持目录分组定位、实时全文与旧菜单别名搜索及手机端抽屉目录。
+// 采用 SplitPanel + SideList 主从布局（DESIGN.md「内容区与卡片」「窄屏与手机」「页签与侧栏」），支持目录分组定位、实时全文与旧菜单别名搜索及手机端抽屉目录。
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useLocation, useSearchParams } from '@/lib/router'
 

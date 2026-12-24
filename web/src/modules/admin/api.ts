@@ -213,7 +213,7 @@ export interface AdminAccount {
   status: 'active' | 'pending' | 'disabled' | string
   credentialType: string
   email?: string
-  /** 还在用临时密码或密码已过期（docs/design/页面设计.md 7.17“须改密”） */
+  /** 还在用临时密码或密码已过期（页面设计「用户管理」“须改密”） */
   mustChangePassword?: boolean
   /** 临时密码的到期时间；改掉临时密码后没有 */
   tempPasswordExpiresAt?: string
@@ -222,7 +222,7 @@ export interface AdminAccount {
   createdAt?: string
 }
 
-/** 新建用户和重设密码的结果：平台生成的临时密码只在这一次返回（DESIGN.md 5.21、7.17）。 */
+/** 新建用户和重设密码的结果：平台生成的临时密码只在这一次返回（DESIGN.md「一次性凭证」、页面设计「用户管理」）。 */
 export interface AccountCredentialResult {
   account: AdminAccount
   temporaryPassword: string

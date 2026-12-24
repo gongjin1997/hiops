@@ -133,7 +133,7 @@ function ShellInner({ scope, memberEnv }: { scope: ShellScope; memberEnv?: strin
   const granted = ready && (!env || envs.data?.some((e) => e.id === env)) ? data : undefined
   const { extra } = usePageMeta()
 
-  // 会话失效（含旧会话 401）：先中止并清空残留缓存再跳登录页（9.4 错误模型）
+  // 会话失效（含旧会话 401）：先中止并清空残留缓存再跳登录页（DESIGN.md「数据层」错误模型）
   useEffect(() => {
     setUnauthenticatedHandler(() => {
       resetLastPermVersion()
@@ -172,7 +172,7 @@ function ShellInner({ scope, memberEnv }: { scope: ShellScope; memberEnv?: strin
   const envGone = !platform && !!env && envs.isSuccess && !currentEnv
   const canSearch = ready && !envGone
 
-  // Ctrl / ⌘ + K 打开搜索面板（DESIGN.md 8.8：输入框内不触发全局快捷键）
+  // Ctrl / ⌘ + K 打开搜索面板（DESIGN.md「键盘与可访问性」：输入框内不触发全局快捷键）
   const [searchOpen, setSearchOpen] = useState(false)
   useEffect(() => {
     if (!canSearch) setSearchOpen(false)
@@ -268,7 +268,7 @@ function ShellInner({ scope, memberEnv }: { scope: ShellScope; memberEnv?: strin
     }
   }, [crumbs, extra.length, location.pathname, location.search, canRecord, owner, navEnv])
 
-  // 须改密（临时密码或密码过期）：前端只放行改密页（7.9）
+  // 须改密（临时密码或密码过期）：前端只放行改密页（页面设计「首次改密」）
   if (me.data && (me.data.security?.mustChangePassword || me.data.security?.passwordExpired)) {
     return <Navigate to="/login" replace />
   }

@@ -463,7 +463,7 @@ func (s *Service) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// A forced-change account signing in with an expired temporary password is refused
-	// (docs/design/页面设计.md 7.9: 临时密码 24 小时内有效，过期后不能登录，请管理员重设).
+	// (页面设计「首次改密」: 临时密码 24 小时内有效，过期后不能登录，请管理员重设).
 	if err := s.checkTemporaryPassword(r.Context(), id); err != nil {
 		if errors.Is(err, errTemporaryPasswordExpired) {
 			_ = auditpkg.RecordPlatform(r.Context(), s.DB, auditpkg.Event{

@@ -37,7 +37,7 @@ function issueMessage(issue?: BatchIssue) {
   return M.unavailable
 }
 
-// 每台节点一行：节点、结果、说明、更新时间；它的事件在展开行里看（DESIGN.md 5.6 展开行），不再一台一个带边框的框。
+// 每台节点一行：节点、结果、说明、更新时间；它的事件在展开行里看（DESIGN.md「表格」展开行），不再一台一个带边框的框。
 function resultColumns(): Column<Result>[] {
   return [
     // 32 位节点编号不整串显示：有节点名写节点名（悬停看编号），没有时短显编号并可复制。

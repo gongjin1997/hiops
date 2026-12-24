@@ -1,4 +1,4 @@
-// 个人账号（docs/design/页面设计.md 7.10 个人账号、5.32）。
+// 个人账号（页面设计「个人账号」、DESIGN.md「一次性凭证」）。
 export const account = {
   sections: { profile: '基本资料', security: '安全', sessions: '登录设备', tokens: '访问令牌' },
   navLabel: '个人账号分区',

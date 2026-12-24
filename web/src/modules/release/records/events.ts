@@ -206,7 +206,7 @@ export function useProgress(s: Access, id: string, enabled: boolean, initialAfte
 
   useEffect(() => {
     if (!enabled) {
-      // 终态停止 SSE 连接并清除进行中状态文案，保留已收事件与历史合并（DESIGN.md 8.5）
+      // 终态停止 SSE 连接并清除进行中状态文案，保留已收事件与历史合并（DESIGN.md「刷新与实时数据」）
       setStatus((prev) => (prev === L.live || prev === L.reconnect ? '' : prev))
       return
     }

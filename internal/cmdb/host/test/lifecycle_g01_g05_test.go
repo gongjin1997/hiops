@@ -720,7 +720,7 @@ func TestHostCreateAndLifecycleG05AndCompatPG16(t *testing.T) {
 	}
 }
 
-// TestHostUsageRegisterAndReturnG05AndCompatPG16 verifies DESIGN 7.6 direct usage registration
+// TestHostUsageRegisterAndReturnG05AndCompatPG16 verifies 页面设计「主机资产」 direct usage registration
 // (state=assigned without approval), optional-body return (explicit reason / empty body / whitespace / {}),
 // G05 multi-field validation, zero DB writes on error, cross-host return rejection, retired-host 409,
 // list/detail read-back, and audit events.
@@ -741,7 +741,7 @@ func TestHostUsageRegisterAndReturnG05AndCompatPG16(t *testing.T) {
 
 	reqURLA := hostsURL + "/" + hostA.ID + "/requests"
 
-	// 1. Valid usage registration (real UI format {purpose, reason: purpose}) -> immediately assigned (DESIGN 7.6, no approval).
+	// 1. Valid usage registration (real UI format {purpose, reason: purpose}) -> immediately assigned (页面设计「主机资产」, no approval).
 	var reqUI host.HostReqView
 	doHostJSON(t, h, http.MethodPost, reqURLA, map[string]any{
 		"purpose": "部署支付网关主节点",

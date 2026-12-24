@@ -390,7 +390,7 @@ it('状态检查表在窄栏收敛为四列单行，保留主机成员、检查�
   expect(screen.getByText('target-2')).toBeTruthy()
   const tcpLabel = msg.apps.editor.ops.checkTypes.tcp
   expect(screen.getAllByText(tcpLabel)).toHaveLength(2)
-  // 表格单元格不使用纵排双行容器（DESIGN.md 5.6）
+  // 表格单元格不使用纵排双行容器（DESIGN.md「表格」）
   expect(document.querySelectorAll('tbody td .ant-flex-vertical')).toHaveLength(0)
 })
 

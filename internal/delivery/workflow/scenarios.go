@@ -86,7 +86,7 @@ func ValidateProjectCommandState(command, status string, planFrozen bool) error 
 }
 
 // scenarioRegistry is the SINGLE backend source of truth for all delivery scenarios,
-// step trees, descriptions, data sources, and action hints (DESIGN.md 5.17 & 7.3 / P5-03).
+// step trees, descriptions, data sources, and action hints (DESIGN.md「步骤树」、页面设计「工程详情」 / P5-03).
 // Adding a new scenario only requires adding one entry here.
 var scenarioRegistry = []ScenarioDefinition{
 	{

@@ -341,7 +341,7 @@ func TestCanonicalRoutePrefixesAndLegacyAgentCompatibility(t *testing.T) {
 			consoleHTML = rec.Body.String()
 		}
 	}
-	// The activation page is gone (docs/design/页面设计.md 7.9): old links land on the login page.
+	// The activation page is gone (页面设计「登录」): old links land on the login page.
 	activate := httptest.NewRecorder()
 	h.ServeHTTP(activate, httptest.NewRequest(http.MethodGet, "/activate?code=old", nil))
 	if activate.Code != http.StatusSeeOther || activate.Header().Get("Location") != "/login" {

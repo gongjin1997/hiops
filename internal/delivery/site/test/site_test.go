@@ -24,7 +24,7 @@ import (
 )
 
 // TestMigrationV148ThreeWayPostgres verifies Migration v148 across fresh install,
-// idempotent replay, and step upgrade from v147 preserving pre-existing data (开发指南 §4.4).
+// idempotent replay, and step upgrade from v147 preserving pre-existing data (开发指南「加一张表或改表」).
 func TestMigrationV148ThreeWayPostgres(t *testing.T) {
 	ctx := context.Background()
 

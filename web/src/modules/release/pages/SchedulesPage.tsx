@@ -162,7 +162,7 @@ function EnvironmentSchedules({ env, session }: { env: string; session?: Session
     invalidate: [releaseKeys.schedules(env)],
     success: S.resumed,
   })
-  // 取消是终态：确认框写明保留什么（DESIGN.md 8.3 L2），失败时错误留在确认框里。
+  // 取消是终态：确认框写明保留什么（DESIGN.md「危险操作与生产确认」的普通确认），失败时错误留在确认框里。
   const confirm = useConfirm()
   const cancel = useAction(
     async (id: string) => {
@@ -273,7 +273,7 @@ function EnvironmentSchedules({ env, session }: { env: string; session?: Session
       render: (_, r) => S.fixedRevision(r.templateName, r.revision),
     },
     {
-      // 时区是规则的补充：辅助色跟在规则后面，不单占一列（DESIGN.md 5.6）。
+      // 时区是规则的补充：辅助色跟在规则后面，不单占一列（DESIGN.md「表格」）。
       key: 'rule',
       title: S.cols.rule,
       width: 220,

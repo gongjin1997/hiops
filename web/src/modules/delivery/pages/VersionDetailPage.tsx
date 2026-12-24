@@ -1,4 +1,4 @@
-// 产品版本详情（docs/design/页面设计.md 7.10，P3）：左栏只读版本摘要，右栏按页签查看服务与依赖、参数定义、脚本登记、制品与版本差异。
+// 产品版本详情（页面设计「产品版本」，对象详情模式）：左栏只读版本摘要，右栏按页签查看服务与依赖、参数定义、脚本登记、制品与版本差异。
 import { useState } from 'react'
 import { useParams } from '@/lib/router'
 
@@ -85,7 +85,7 @@ export function VersionDetailPage() {
   const pv = ver.data
   const base = envHref(env, `delivery/versions/${enc(pv.id)}`)
 
-  // 详情右栏的表没有列设置，列要在 1280 宽（右栏约 720）下全部放得下：列按页面设计 7.10 取，宽度收紧
+  // 详情右栏的表没有列设置，列要在 1280 宽（右栏约 720）下全部放得下：列按页面设计「产品版本」取，宽度收紧
   const serviceCols: Column<ServiceSpec>[] = [
     { key: 'name', title: V.serviceCols.name, dataIndex: 'name' },
     { key: 'tier', title: V.serviceCols.tier, width: 64, render: (_, r) => <Tag>{r.tier}</Tag> },

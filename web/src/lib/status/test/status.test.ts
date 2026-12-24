@@ -9,7 +9,7 @@ afterEach(() => {
   vi.unstubAllEnvs()
 })
 
-describe('statusOf 与 labelOf（W08 / DESIGN.md 5.11）', () => {
+describe('statusOf 与 labelOf（W08 / DESIGN.md「状态与进度」）', () => {
   it('所有状态域的文案键均有明确定义且不触发缺值提示', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     for (const domain of Object.keys(msg.status) as StatusDomain[]) {

@@ -237,7 +237,7 @@ describe('AccountPage 交互、异常重试与聚焦回归（P6-03）', () => {
     expect(disablePosted).toBe(false)
   })
 
-  it('登录设备页单条退出使用 L2 确认框，批量退出中途失败仍刷新会话列表', async () => {
+  it('登录设备页单条退出使用普通确认框，批量退出中途失败仍刷新会话列表', async () => {
     let sessionsList = [
       {
         id: 's-cur',
@@ -287,7 +287,7 @@ describe('AccountPage 交互、异常重试与聚焦回归（P6-03）', () => {
     })
 
     expect(await screen.findByText('10.0.0.2')).toBeTruthy()
-    // 每行只有一个操作，直接显示；点了打开 L2 确认框
+    // 每行只有一个操作，直接显示；点了打开普通确认框
     expect(screen.queryByRole('button', { name: msg.common.more })).toBeNull()
     fireEvent.click(screen.getAllByRole('button', { name: msg.account.revokeSession })[0])
     const singleDialog = await screen.findByRole('dialog', { name: msg.account.revokeSessionTitle })

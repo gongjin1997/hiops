@@ -1,4 +1,4 @@
-// 页面元信息：面包屑的对象与子页，文档标题（DESIGN.md 3.2、8.9 第 8 条）。
+// 页面元信息：面包屑的对象与子页，文档标题（DESIGN.md「外壳」「文案」）。
 // 外壳按导航清单生成“分组 / 页面”，对象详情页再用 usePageCrumbs 补上“对象 / 子页”。
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 

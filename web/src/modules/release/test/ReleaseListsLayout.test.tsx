@@ -91,7 +91,7 @@ afterEach(() => {
 })
 
 describe('DEF-FE-02：发布/制品/配置/变更列表布局与控件统一', () => {
-  it('变更管理页是一张表格卡片，无常驻提示条，按 7.12 默认展示批次进度、发起人与 8.2 历史状态', async () => {
+  it('变更管理页是一张表格卡片，无常驻提示条，按页面设计「变更管理」默认展示批次进度、发起人与 DESIGN.md「状态与进度」历史状态', async () => {
     const { container } = mountRoute('/console/env/lab/release/changes', <ChangesPage />, (url) => {
       if (url.pathname.endsWith('/changes')) {
         return Response.json({
@@ -300,7 +300,7 @@ describe('DEF-FE-02：发布/制品/配置/变更列表布局与控件统一', (
     expect(adminWidth).toBeGreaterThan(0)
     expect(adminWidth).toBeLessThanOrEqual(1004)
 
-    // 名称就是详情链接，行内不放“详情”（DESIGN.md 5.6 第 2 条）；每个状态只有一个操作
+    // 名称就是详情链接，行内不放“详情”（DESIGN.md「表格」）；每个状态只有一个操作
     const detailHref = (id: string) => `/console/env/lab/release/releases/${id}`
     const failedRow = screen.getByText('订单中心回切演练失败单').closest('tr') as HTMLElement
     expect(
@@ -329,7 +329,7 @@ describe('DEF-FE-02：发布/制品/配置/变更列表布局与控件统一', (
     ).toBeTruthy()
     expect(within(succeededRow).getAllByRole('button')).toHaveLength(1)
 
-    // 2. 只读角色（仅 release.release:read）：操作列整列不显示（DESIGN.md 5.6 第 3 条），名称仍是详情链接，没有写入口
+    // 2. 只读角色（仅 release.release:read）：操作列整列不显示（DESIGN.md「表格」），名称仍是详情链接，没有写入口
     cleanup()
     const readView = mountRoute(
       '/console/env/lab/release/releases',

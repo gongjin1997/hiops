@@ -1,6 +1,6 @@
-// 资产管理分组的文案（docs/design/页面设计.md 7.6、7.10、7.13、7.15、5.36、8.9）。
+// 资产管理分组的文案（DESIGN.md「蜂窝图」「文案」、页面设计「资产管理」）。
 export const assets = {
-  /** 主机选择抽屉（components/HostPicker，5.3） */
+  /** 主机选择抽屉（components/HostPicker，DESIGN.md「输入与选择」） */
   hostPicker: {
     title: '选择主机',
     choose: '选择主机',

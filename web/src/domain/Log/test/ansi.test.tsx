@@ -1,4 +1,4 @@
-// 终端输出（DESIGN.md 5.16）：xterm-256color 的颜色和字形、回车覆盖、清行，以及不解释的控制码。
+// 终端输出（DESIGN.md「代码与日志」）：xterm-256color 的颜色和字形、回车覆盖、清行，以及不解释的控制码。
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 
 import { TestShell } from '@/testing/shell'

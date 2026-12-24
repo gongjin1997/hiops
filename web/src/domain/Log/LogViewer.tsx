@@ -1,4 +1,4 @@
-// 日志（DESIGN.md 5.16）：查找、换行、跟随、复制、下载全部、全屏；错误行、警告行着色；大日志先载入最后 2,000 行。
+// 日志（DESIGN.md「代码与日志」）：查找、换行、跟随、复制、下载全部、全屏；错误行、警告行着色；大日志先载入最后 2,000 行。
 // 终端控制码按 xterm-256color 显示（ansi.ts）；查找、复制、下载用的都是去掉控制码后的文字。
 import { useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 

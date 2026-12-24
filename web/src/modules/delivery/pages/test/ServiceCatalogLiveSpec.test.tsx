@@ -8,7 +8,7 @@ import { authKeys } from '@/lib/auth'
 import { ConfirmProvider } from '@/kit'
 import { ServiceCatalogPage } from '../ServiceCatalogPage'
 
-// 服务目录 › 现网实例 › 读集群规格（页面设计 7.10，P6-04）：容器实例按需从集群读运行规格，和台账对照；只读。
+// 服务目录 › 现网实例 › 读集群规格（页面设计「服务目录」，P6-04）：容器实例按需从集群读运行规格，和台账对照；只读。
 const version = {
   id: 'v1',
   product: 'erp',

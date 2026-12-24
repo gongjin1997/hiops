@@ -1,4 +1,4 @@
-// 审计日志的筛选（DESIGN.md 5.7）：固定选项用下拉，名称、编号、动作这类文字条件收进工具栏的“更多筛选”。
+// 审计日志的筛选（DESIGN.md「工具栏与筛选」）：固定选项用下拉，名称、编号、动作这类文字条件收进工具栏的“更多筛选”。
 import { SearchInput, type FilterDef, type MoreField } from '@/kit'
 import { msg } from '@/i18n'
 import { statusOptions } from '@/lib/status'

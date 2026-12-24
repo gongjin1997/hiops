@@ -1,4 +1,4 @@
-// A04 前端代码自动检查（DESIGN.md 8.10 R1/R5/D24、评审文档 A04 第 2 条）：
+// A04 前端代码自动检查（DESIGN.md「硬规则」 R1/R5/D24、评审文档 A04 第 2 条）：
 // 1. R1：业务页面不允许把 <CodeEditor 或 <Input.TextArea 绑定到 JSON/YAML 表单字段（例外清单：脚本、SQL、配置文件/容器清单、kubeconfig、只读 CodeViewer、原始请求体）；
 // 2. R5：业务代码不允许直接调用 toLocaleString / toLocaleDateString / toLocaleTimeString / toISOString 来格式化展示时间；
 // 3. D24 / deprecated：业务代码不得调用已废弃或下线的审批、激活、自定义角色、用户组、服务账号、收窄策略等接口路径；
@@ -106,7 +106,7 @@ for (const file of files) {
 
   const lineAt = (index) => src.slice(0, index).split('\n').length
   // 格式化以后一个标签、一个表达式常常折成几行，这两条在整个文件上匹配
-  // R1：非白名单页面禁止将 CodeEditor 设为 json/yaml 编辑模式。DESIGN 5.15、8.10 R1 的原始请求体（RawJson）例外。
+  // R1：非白名单页面禁止将 CodeEditor 设为 json/yaml 编辑模式。DESIGN.md「步骤编排器」「硬规则」 R1 的原始请求体（RawJson）例外。
   if (
     isModule &&
     moduleRel !== 'apps/apiStep/rawJson/RawJson.tsx' &&

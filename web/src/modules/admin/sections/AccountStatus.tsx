@@ -1,4 +1,4 @@
-// 账号状态（docs/design/页面设计.md 7.17）：圆点写正常、待设密码、已锁定、已停用，后面的标签写须改密或临时密码已过期。用户列表和用户详情共用。
+// 账号状态（页面设计「用户管理」）：圆点写正常、待设密码、已锁定、已停用，后面的标签写须改密或临时密码已过期。用户列表和用户详情共用。
 import { msg } from '@/i18n'
 import { labelOf, statusOf } from '@/lib/status'
 import { accountDisplayStatus, accountPasswordTag, type AccountState } from '../util'

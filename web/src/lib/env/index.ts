@@ -1,4 +1,4 @@
-// 环境上下文（DESIGN.md 2.9）：页面的环境只取自地址；所有业务请求显式带环境；切换后留在原处。
+// 环境上下文（DESIGN.md「环境上下文」）：页面的环境只取自地址；所有业务请求显式带环境；切换后留在原处。
 import { useQuery } from '@tanstack/react-query'
 import { useParams } from '@/lib/router'
 import { api, enc } from '@/lib/request/client'
@@ -59,7 +59,7 @@ export function useCurrentEnvironment(): { env: Environment | undefined; loading
 export const selectSessionEnvironment = (environmentId: string) =>
   api.post<void>('/session/environment', { environmentId })
 
-/** 环境类型的固定视觉：颜色之外必须有文字（2.9 第 6 条）。 */
+/** 环境类型的固定视觉：颜色之外必须有文字（DESIGN.md「环境上下文」）。 */
 export const ENV_CLASS_TONE: Record<EnvClass, Tone> = {
   production: 'error',
   staging: 'warning',
@@ -70,7 +70,7 @@ export const ENV_CLASS_TONE: Record<EnvClass, Tone> = {
 export const normalizeEnvClass = (c: string | undefined): EnvClass =>
   c === 'production' || c === 'staging' || c === 'development' ? c : 'custom'
 
-/** 生产环境 L3 二次确认参数（DESIGN.md 8.3 & Z6）：非生产环境返回空字段，生产环境要求输入环境名称确认。 */
+/** 生产执行的确认参数（DESIGN.md「危险操作与生产确认」、Z6）：非生产环境返回空字段，生产环境要求输入环境名称确认。 */
 export function productionConfirmMeta(
   envObj: Environment | undefined,
   fallbackEnvId: string,

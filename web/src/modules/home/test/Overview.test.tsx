@@ -202,7 +202,7 @@ it.each(['权限', '环境', '身份', '错属'])(
   },
 )
 
-it('运维总览直接是统计卡和两列卡片：没有视图页签，平台管理员也不读跨环境指标（页面设计 7.2）', async () => {
+it('运维总览直接是统计卡和两列卡片：没有视图页签，平台管理员也不读跨环境指标（页面设计「运维总览」）', async () => {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
   })

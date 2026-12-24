@@ -371,7 +371,7 @@ func TestFlowEncryptedConfigRevisionDecryptedDuringSaveAndAdvancePostgres(t *tes
 
 // TestScheduleCompletedRejectsUpdatePostgres verifies that PUT /schedules/{id}
 // rejects a completed one-shot schedule with HTTP 409 and preserves its state,
-// matching 页面设计 7.14 and ChangeScheduleState.
+// matching 页面设计「定时任务」 and ChangeScheduleState.
 func TestScheduleCompletedRejectsUpdatePostgres(t *testing.T) {
 	a := newWeeklyAPI(t)
 	ctx := t.Context()

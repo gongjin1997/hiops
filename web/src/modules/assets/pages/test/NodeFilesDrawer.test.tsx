@@ -8,7 +8,7 @@ import { authKeys } from '@/lib/auth'
 import { ConfirmProvider } from '@/kit'
 import { NodesPage } from '../NodesPage'
 
-// 执行节点 › 受管文件抽屉：没有文件时抽屉里只放空态（撑满抽屉居中，DESIGN.md 5.13），有文件时是表格。
+// 执行节点 › 受管文件抽屉：没有文件时抽屉里只放空态（撑满抽屉居中，DESIGN.md「加载、空、出错、无权限」），有文件时是表格。
 const nodes = [
   {
     id: 'src',

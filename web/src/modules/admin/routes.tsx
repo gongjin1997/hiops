@@ -1,4 +1,4 @@
-// 系统管理分组的路由（DESIGN.md 2.3、2.8、7.7、7.10、7.17）：/console/admin/…，平台级页面。
+// 系统管理分组的路由（DESIGN.md「导航」「地址」、页面设计「系统管理」）：/console/admin/…，平台级页面。
 import { Navigate, Route, Routes, useMatch } from '@/lib/router'
 import {
   EnvironmentClusterPage,

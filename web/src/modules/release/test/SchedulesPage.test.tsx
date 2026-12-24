@@ -690,7 +690,7 @@ it('立即执行无回执重试复用同次幂等键，已受理后新意图换�
   expect(drawer.getByText('run-manual-01')).toBeTruthy()
 })
 
-it('下次执行按现场时区显示，键盘聚焦悬停同时展示计划时区与异区本机时间（7.14 / D30）', async () => {
+it('下次执行按现场时区显示，键盘聚焦悬停同时展示计划时区与异区本机时间（页面设计「定时任务」 / D30）', async () => {
   // 现场 Pacific/Kiritimati (+14)、计划 Asia/Tokyo (+9)、本机 America/Los_Angeles (-8) 三区跨日：
   // 2028-01-30T21:49:00Z -> 现场 2028-01-31 11:49:00，计划 2028-01-31 06:49:00，本机 2028-01-30 13:49:00。
   const RealDTF = Intl.DateTimeFormat

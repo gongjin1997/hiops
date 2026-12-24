@@ -1,4 +1,4 @@
-// 平台升级（docs/design/页面设计.md 7.10，P3/P7）：升级遗留卡片、当前版本与候选包检测、L3 启动升级、详情确认与日志、升级历史。
+// 平台升级（页面设计「平台升级」，对象详情模式、执行详情模式）：升级遗留卡片、当前版本与候选包检测、输入版本号确认后启动升级、详情确认与日志、升级历史。
 import { useEffect, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 

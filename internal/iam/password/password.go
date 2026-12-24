@@ -71,7 +71,7 @@ const (
 
 // Generate returns a random password of the given length (12–128) that contains all
 // four character classes, so it always satisfies ValidPolicy. It backs both the
-// temporary passwords administrators hand out (DESIGN.md 5.21, 7.9) and the passwords
+// temporary passwords administrators hand out (DESIGN.md「一次性凭证」、页面设计「首次改密」) and the passwords
 // printed by "hiops admin init" / "hiops admin reset-password".
 func Generate(length int) (string, error) {
 	if length < 12 || length > 128 {

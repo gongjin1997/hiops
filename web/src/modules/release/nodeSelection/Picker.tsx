@@ -92,7 +92,7 @@ export function NodePicker({
     setSelected(next)
   }
   const toggle = (id: string) => change(toggleSelection(selected, [id], !selected.has(id)))
-  // 720 抽屉内容宽约 672px（含纵滚约 656px）：各列总宽控制在 632px 内，避免抽屉内表格横向溢出（DESIGN.md 5.6）
+  // 720 抽屉内容宽约 672px（含纵滚约 656px）：各列总宽控制在 632px 内，避免抽屉内表格横向溢出（DESIGN.md「表格」）
   const columns: Column<Option>[] = [
     {
       key: 'pick',
@@ -147,7 +147,7 @@ export function NodePicker({
           msg.common.empty
         ),
     },
-    // 上一版本按节点分开标：每台只看它自己的安装记录，不拿别的节点的记录推断（DESIGN.md 5.19）
+    // 上一版本按节点分开标：每台只看它自己的安装记录，不拿别的节点的记录推断（DESIGN.md「蜂窝图」）
     {
       key: 'previous',
       title: T.previous,

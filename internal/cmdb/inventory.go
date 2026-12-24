@@ -187,7 +187,7 @@ func (s *NativeService) inventoryRead(w http.ResponseWriter, r *http.Request) {
 
 // InventoryHistoryEntry describes one asset object history entry returned by
 // GET /api/v1/environments/{project}/inventory/{object}/history with batch-resolved
-// operator name and username (P5-24 E07, DESIGN.md 4.7).
+// operator name and username (P5-24 E07, DESIGN.md「数据格式」).
 type InventoryHistoryEntry struct {
 	Seq              int64     `json:"seq"`
 	Action           string    `json:"action"`

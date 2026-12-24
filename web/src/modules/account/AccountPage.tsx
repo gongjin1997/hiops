@@ -1,6 +1,6 @@
-// 个人账号（docs/design/页面设计.md 7.10 个人账号，P3）：左栏对象面板（姓名、登录名、平台角色）和分区导航；
-// 分区：基本资料；安全（修改密码，双因素认证的开启与恢复码，5.32 只显示一次）；登录设备（退出其他全部设备是 L2）；
-// 访问令牌（名称、有效期、最后使用；新建后只显示一次；吊销 L2；令牌继承本人权限，不单独选范围）。
+// 个人账号（页面设计「个人账号」，对象详情模式）：左栏对象面板（姓名、登录名、平台角色）和分区导航；
+// 分区：基本资料；安全（修改密码，双因素认证的开启与恢复码，DESIGN.md「一次性凭证」只显示一次）；登录设备（退出其他全部设备是普通确认）；
+// 访问令牌（名称、有效期、最后使用；新建后只显示一次；吊销走普通确认；令牌继承本人权限，不单独选范围）。
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useNavigate, useParams } from '@/lib/router'
 import { useQueryClient } from '@tanstack/react-query'

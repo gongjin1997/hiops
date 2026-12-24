@@ -1,4 +1,4 @@
-// 区域规则重新归类预览与确认弹窗（docs/design/页面设计.md 7.10 业务拓扑 › 区域规则）。
+// 区域规则重新归类预览与确认弹窗（页面设计「主机资产」业务拓扑 › 区域规则）。
 import { useEffect, useState } from 'react'
 import { msg } from '@/i18n'
 import { errorText, useAction } from '@/lib/query/action'

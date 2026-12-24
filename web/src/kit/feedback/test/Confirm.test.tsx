@@ -1,6 +1,6 @@
-// 确认框键盘与焦点回归（DESIGN.md 5.14、8.3）：
-// 1. L2 确认框打开后默认焦点落在“取消”，避免误回车触发危险操作；
-// 2. L3 输入确认打开后焦点落在确认输入框，输入完全一致前危险按钮保持禁用，回车不提交。
+// 确认框键盘与焦点回归（DESIGN.md「弹出层」「危险操作与生产确认」）：
+// 1. 普通确认框打开后默认焦点落在“取消”，避免误回车触发危险操作；
+// 2. 输入名称确认打开后焦点落在确认输入框，输入完全一致前危险按钮保持禁用，回车不提交。
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, renderHook, screen, waitFor } from '@testing-library/react'
 import type { ReactNode } from 'react'
@@ -16,8 +16,8 @@ function Wrapper({ children }: { children: ReactNode }) {
   )
 }
 
-describe('ConfirmProvider 焦点与 L2/L3 确认门禁（DESIGN.md 5.14）', () => {
-  it('L2 确认框默认聚焦“取消”，点取消返回 false', async () => {
+describe('ConfirmProvider 焦点，普通确认、输入名称确认的门禁（DESIGN.md「弹出层」）', () => {
+  it('普通确认框默认聚焦“取消”，点取消返回 false', async () => {
     const { result } = renderHook(useConfirm, { wrapper: Wrapper })
     let resolved: boolean | undefined
     act(() => {
@@ -39,7 +39,7 @@ describe('ConfirmProvider 焦点与 L2/L3 确认门禁（DESIGN.md 5.14）', () 
     await waitFor(() => expect(resolved).toBe(false))
   })
 
-  it('L3 输入确认聚焦输入框，完全一致前危险按钮禁用，匹配后提交并返回 true', async () => {
+  it('输入名称确认聚焦输入框，完全一致前危险按钮禁用，匹配后提交并返回 true', async () => {
     const onOk = vi.fn().mockResolvedValue(undefined)
     const { result } = renderHook(useConfirm, { wrapper: Wrapper })
     let resolved: boolean | undefined

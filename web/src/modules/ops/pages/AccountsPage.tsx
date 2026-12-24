@@ -1,4 +1,4 @@
-// 执行账号（docs/design/页面设计.md 7.10，P1）：管理环境执行账号，凭据加密保存只写不读。
+// 执行账号（页面设计「执行账号」，列表模式）：管理环境执行账号，凭据加密保存只写不读。
 import { useLayoutEffect, useRef, useState } from 'react'
 
 import { Plus } from 'lucide-react'

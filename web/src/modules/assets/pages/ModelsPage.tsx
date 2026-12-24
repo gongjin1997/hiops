@@ -1,4 +1,4 @@
-// 资产模型（docs/design/页面设计.md 7.10、5.7）：列表与环境内的模型维护。
+// 资产模型（DESIGN.md「工具栏与筛选」、页面设计「资产模型」）：列表与环境内的模型维护。
 import { useMemo, useState } from 'react'
 import { Plus } from 'lucide-react'
 import { msg } from '@/i18n'

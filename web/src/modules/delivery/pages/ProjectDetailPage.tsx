@@ -1,4 +1,4 @@
-// 交付工程步骤工作台（docs/design/页面设计.md 7.3，P4）：左栏对象面板 + 后端驱动步骤树；右栏当前步骤操作与上一步/下一步导航。
+// 交付工程步骤工作台（页面设计「工程详情」，分阶段流程模式）：左栏对象面板 + 后端驱动步骤树；右栏当前步骤操作与上一步/下一步导航。
 import { useEffect, useMemo, useState } from 'react'
 import { useNavigate, useParams, useSearchParams } from '@/lib/router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
@@ -393,7 +393,7 @@ function ProjectWorkspace({
           </>
         }
       >
-        {/* 一个视图一个主按钮（DESIGN.md 5.17）：工程级的“重试失败项”“开始执行”优先，其次是步骤自己的提交动作；上一步、下一步是导航，用默认按钮。
+        {/* 一个视图一个主按钮（DESIGN.md「步骤树」）：工程级的“重试失败项”“开始执行”优先，其次是步骤自己的提交动作；上一步、下一步是导航，用默认按钮。
             工程已结束的只读状态、这一步还没满足的门控写在卡片脚左侧，不在内容顶部再叠提示条 */}
         <Panel
           variant="plain"

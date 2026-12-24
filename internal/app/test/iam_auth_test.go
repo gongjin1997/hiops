@@ -76,7 +76,7 @@ func TestAuthArgon2idRehashAndPasswordPolicy(t *testing.T) {
 		t.Fatalf("expected transparent rehash to argon2id on login, got %q", upgradedHash)
 	}
 
-	// 2. First login with a platform-issued temporary password (docs/design/页面设计.md 7.9, 7.17; P5-20 item 2):
+	// 2. First login with a platform-issued temporary password (页面设计「首次改密」「用户管理」; P5-20 item 2):
 	// the administrator never chooses the password, the temporary one is returned once and is valid
 	// for 24 hours, and business APIs stay blocked until it is changed. Activation codes are gone.
 	// Activation endpoint is completely absent from OpenAPI as well as runtime routes (P5-20 #2).
@@ -3658,7 +3658,7 @@ func TestZ7G07RetiredRoutesPermissionsMenusAndOpenAPI(t *testing.T) {
 		}
 	}
 
-	// 4. Navigation catalog matches DESIGN.md 2.3 (11 top-level + 45 second-level = 56 items).
+	// 4. Navigation catalog matches DESIGN.md「导航」 (11 top-level + 45 second-level = 56 items).
 	defs := iammenu.CanonicalNavigationDefs()
 	topCount, childCount := 0, 0
 	for _, d := range defs {

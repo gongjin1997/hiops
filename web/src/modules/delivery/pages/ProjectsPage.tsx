@@ -1,4 +1,4 @@
-// 交付工程（docs/design/页面设计.md 7.3，P1）：一张填满的列表卡片。已验收的交付在“交付台账”菜单里。
+// 交付工程（页面设计「交付工程」，列表模式）：一张填满的列表卡片。已验收的交付在“交付台账”菜单里。
 import { useMemo, useState } from 'react'
 import { useNavigate } from '@/lib/router'
 
@@ -38,7 +38,7 @@ import {
   TIME_WIDTH,
 } from '@/kit'
 
-// 1280 宽下默认的列放得下（DESIGN.md 5.6）：名称列不写宽度，拿余下的宽度；创建人默认隐藏，需要时在列设置里打开
+// 1280 宽下默认的列放得下（DESIGN.md「表格」）：名称列不写宽度，拿余下的宽度；创建人默认隐藏，需要时在列设置里打开
 
 const D = msg.delivery
 const L = D.list

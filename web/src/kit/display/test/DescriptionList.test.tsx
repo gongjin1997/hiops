@@ -1,4 +1,4 @@
-// 描述列表（DESIGN.md 5.10）：跟在值后面的说明走 hint，由底座和值隔开；空值写“—”。
+// 描述列表（DESIGN.md「展示」）：跟在值后面的说明走 hint，由底座和值隔开；空值写“—”。
 import { cleanup, render, screen } from '@testing-library/react'
 import { afterEach, expect, it } from 'vitest'
 import { DescriptionList } from '@/kit'

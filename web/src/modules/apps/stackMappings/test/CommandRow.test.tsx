@@ -159,7 +159,7 @@ it('返回其他版本不会接受或自动重发', async () => {
 it('堆栈运维页签的页脚只有一个主按钮“保存运维配置”，放弃修改也在页脚', async () => {
   await mount()
   await screen.findByText(L.open)
-  // 一个视图一个主按钮（DESIGN.md 5.18、D52）：这个页签里不再出现“保存模板”
+  // 一个视图一个主按钮（DESIGN.md「步骤编排器」、D52）：这个页签里不再出现“保存模板”
   expect(screen.queryByRole('button', { name: msg.apps.editor.save })).toBeNull()
   const solid = () => [...document.querySelectorAll('button.bg-primary')].map((b) => b.textContent)
   expect(solid()).toEqual([E.saveOps])

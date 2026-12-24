@@ -1,4 +1,4 @@
-// 环境详情（docs/design/页面设计.md 7.7，P3）：左栏对象面板 + 四组分区导航，右栏按选中分区渲染。
+// 环境详情（页面设计「环境管理」，对象详情模式）：左栏对象面板 + 四组分区导航，右栏按选中分区渲染。
 import { useState, type ReactNode } from 'react'
 import { useParams } from '@/lib/router'
 import { msg } from '@/i18n'

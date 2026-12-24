@@ -1,4 +1,4 @@
-// 执行记录详情（docs/design/页面设计.md 7.10，P7）：左栏对象摘要和目标列表，右栏执行进度、所选目标的信息和输出；
+// 执行记录详情（页面设计「执行记录」，执行详情模式）：左栏对象摘要和目标列表，右栏执行进度、所选目标的信息和输出；
 // 支持终止、重试，以及待核对目标的重新核对、人工确认成功和放弃。文件收集的右栏是逐机回执和下载。
 import { useState } from 'react'
 import { useLocation, useParams, useSearchParams } from '@/lib/router'

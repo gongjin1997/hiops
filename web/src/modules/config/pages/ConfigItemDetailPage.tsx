@@ -1,5 +1,5 @@
-// 配置项详情（docs/design/页面设计.md 7.10，P3）：左栏对象摘要；右栏上面是当前内容和操作，
-// 下面的修订历史铺满余下的高度，可与当前内容对比。编辑是盖在详情上的对话框（config/items/{id}/edit，DESIGN.md 5.14）。
+// 配置项详情（页面设计「配置中心」，对象详情模式）：左栏对象摘要；右栏上面是当前内容和操作，
+// 下面的修订历史铺满余下的高度，可与当前内容对比。编辑是盖在详情上的对话框（config/items/{id}/edit，DESIGN.md「弹出层」）。
 // 敏感值只写不读：详情与修订都只显示设置状态。
 import { useMemo, useState } from 'react'
 import { useNavigate, useParams } from '@/lib/router'

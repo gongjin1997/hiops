@@ -1,4 +1,4 @@
-// 按位置定样子（DESIGN.md 5.1、5.6、5.10、5.13）：页面不写 size，底座在卡片头、提示条、小卡片的空态里统一用小号；
+// 按位置定样子（DESIGN.md「按钮」「表格」「展示」「加载、空、出错、无权限」）：页面不写 size，底座在卡片头、提示条、小卡片的空态里统一用小号；
 // 统计卡空格也能打开；阶段条不重复状态；卡片里的表格首末列补外侧内边距。
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, expect, it } from 'vitest'

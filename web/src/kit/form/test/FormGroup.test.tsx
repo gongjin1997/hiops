@@ -1,4 +1,4 @@
-// 可增删的一组字段与展开行（DESIGN.md 5.4“可增删的组”、5.6 第 7 条）：组以标题命名、操作在标题行；展开按钮的名称写清展开什么和哪一行。
+// 可增删的一组字段与展开行（DESIGN.md「表单」“可增删的组”、DESIGN.md「表格」）：组以标题命名、操作在标题行；展开按钮的名称写清展开什么和哪一行。
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { ReactNode } from 'react'

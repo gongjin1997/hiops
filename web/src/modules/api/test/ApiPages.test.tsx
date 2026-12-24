@@ -1,6 +1,6 @@
-// 接口详情（docs/design/页面设计.md 7.10）：试调页签任何状态码都原样显示，带调用编号，没收到响应单独提示；
+// 接口详情（页面设计「接口列表」）：试调页签任何状态码都原样显示，带调用编号，没收到响应单独提示；
 // 监控页签按顶部选的时段读统计，按现场日期补齐没有调用的日子。调用记录的详情按地址里的编号读取，
-// 列表按游标翻页（DESIGN.md 5.8），翻页时沿用第一页实际用的起止。
+// 列表按游标翻页（DESIGN.md「分页」），翻页时沿用第一页实际用的起止。
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 

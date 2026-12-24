@@ -14,7 +14,7 @@ import (
 )
 
 // AuditActorView is the resolved operator identity attached to CMDB audit and
-// asset history reads (P5-24 E07, DESIGN.md 4.7). Original operator IDs are
+// asset history reads (P5-24 E07, DESIGN.md「数据格式」). Original operator IDs are
 // preserved verbatim alongside these fields; stored audit records are never modified.
 type AuditActorView struct {
 	ActorID          string `json:"actorId"`

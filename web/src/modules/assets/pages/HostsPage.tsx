@@ -1,4 +1,4 @@
-// 主机资产（docs/design/页面设计.md 7.6、5.36，P2）：左栏业务拓扑/资源分组树 + 右栏表格与蜂窝双视图、接入主机、重新归类、生命周期流转。
+// 主机资产（DESIGN.md「蜂窝图」、页面设计「主机资产」，主从模式）：左栏业务拓扑/资源分组树 + 右栏表格与蜂窝双视图、接入主机、重新归类、生命周期流转。
 import { type Key, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useLocation, useNavigate, useSearchParams } from '@/lib/router'
 import { useQueryClient } from '@tanstack/react-query'
@@ -272,7 +272,7 @@ function EnvironmentHosts({ env }: { env: string }) {
     () => filtered.filter((h) => selected.includes(h.id)),
     [filtered, selected],
   )
-  // P6-09：删除只打标记（决策 D59）。一台、非生产是 L2；多台或生产环境是 L3（DESIGN 8.3），
+  // P6-09：删除只打标记（决策 D59）。一台、非生产是普通确认；多台或生产环境要输入名称（DESIGN.md「危险操作与生产确认」），
   // 多台输入环境名称，生产环境的一台输入主机名，和退役一致。失败原因留在确认框里。
   const askDelete = () => {
     const rows = picked
@@ -306,7 +306,7 @@ function EnvironmentHosts({ env }: { env: string }) {
     })
   }
 
-  // 页面设计 7.6：批量退役可以撤销，作为批量操作的首选；删除仍保留在后面。
+  // 页面设计「主机资产」：批量退役可以撤销，作为批量操作的首选；删除仍保留在后面。
   // 逐台按当前修订退役，已退役的跳过，个别失败不影响其余主机。
   const askRetire = () => {
     const rows = picked.filter((h) => h.lifecycleStatus !== 'retired')

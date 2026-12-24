@@ -1,5 +1,5 @@
 // Package api implements the canonical /api/v1 Application Deployment endpoints
-// backed by the P5-15 unified Execution Kernel (P5-04 / 方案 6.7 / docs/design/页面设计.md 7.4 & 7.5).
+// backed by the P5-15 unified Execution Kernel (P5-04 / 方案 6.7 / 页面设计「部署模板」「部署堆栈」).
 package api
 
 import (

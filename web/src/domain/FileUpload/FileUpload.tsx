@@ -46,7 +46,7 @@ function FileState({ item }: { item: UploadItem<unknown> }) {
   )
 }
 
-/** DESIGN 5.6。传输由调用方提供，切换环境、目标或表单时用 key 隔离会话。 */
+/** DESIGN.md「表格」。传输由调用方提供，切换环境、目标或表单时用 key 隔离会话。 */
 export function FileUpload<T = unknown>(props: FileUploadProps<T>) {
   const { items, hint, disabled, notice, add, abort, retry, remove } = useFileUpload(props)
   const picker = useRef<HTMLInputElement>(null)

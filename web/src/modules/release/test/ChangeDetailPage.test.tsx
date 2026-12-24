@@ -209,7 +209,7 @@ afterEach(() => {
 })
 
 describe('DEF-FE-05 / P7-02：历史变更详情只读、孤立批次合并、核实跳转与 404 处理', () => {
-  it('提交阶段中文显示计划类型、按 8.2 显示历史状态、短显 32 位编号且保持严格只读', async () => {
+  it('提交阶段中文显示计划类型、按 DESIGN.md「状态与进度」显示历史状态、短显 32 位编号且保持严格只读', async () => {
     const { container } = mount('', {
       detail: () =>
         Response.json({

@@ -1,4 +1,4 @@
-// 发布记录（docs/design/页面设计.md 7.12，P1）：应用发布列表、受控发布发起抽屉（含并发下载/安装限流与生产二次确认）、终止/重试/回滚。
+// 发布记录（页面设计「发布记录」，列表模式）：应用发布列表、受控发布发起抽屉（含并发下载/安装限流与生产二次确认）、终止/重试/回滚。
 // 制品在“运维作业 › 软件仓库”、发布配置在“配置管理 › 配置文件”维护，这里不再重复列出；发起发布时可以就地上传制品。
 import { useLayoutEffect, useRef, useState } from 'react'
 import { useNavigate } from '@/lib/router'
@@ -277,7 +277,7 @@ function EnvironmentReleases({ s, list }: { s: Access; list: ListStateApi }) {
     submitRelease.mutate(values)
   }
 
-  // 默认列在 1280 宽表体（1026px）下不横溢（DESIGN.md 5.6）：名称就是详情链接，行内不放“详情”；每个状态只有一个操作，操作列 88；没有执行和回滚权限时整列不显示
+  // 默认列在 1280 宽表体（1026px）下不横溢（DESIGN.md「表格」）：名称就是详情链接，行内不放“详情”；每个状态只有一个操作，操作列 88；没有执行和回滚权限时整列不显示
   const cols: Column<ReleaseRecord>[] = [
     {
       key: 'name',

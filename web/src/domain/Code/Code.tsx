@@ -1,4 +1,4 @@
-// 代码编辑、只读代码、对比、代码块（DESIGN.md 5.16）。CodeMirror 按需加载，不进主包。
+// 代码编辑、只读代码、对比、代码块（DESIGN.md「代码与日志」）。CodeMirror 按需加载，不进主包。
 import { lazy, Suspense, useEffect, useId, useRef, useState, type ReactNode } from 'react'
 
 import { Copy, Maximize, Minimize } from 'lucide-react'

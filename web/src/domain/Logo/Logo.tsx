@@ -1,4 +1,4 @@
-// 标志（DESIGN.md 3.2）：等轴测立方体，三面三档陶土色；外轮廓是尖顶六边形，与蜂窝图同一个几何。
+// 标志（DESIGN.md「外壳」）：等轴测立方体，三面三档陶土色；外轮廓是尖顶六边形，与蜂窝图同一个几何。
 import { cssVar } from '@/lib/palette'
 
 export function Logo({ size = 24, title }: { size?: number; title?: string }) {

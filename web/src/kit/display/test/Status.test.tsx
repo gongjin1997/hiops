@@ -1,4 +1,4 @@
-// 状态点与状态标签（DESIGN.md 4.1、5.11）：五种类别都有文字，不只靠颜色；标签文字在浅底上、两套主题里都达到 WCAG AA（≥ 4.5:1）。
+// 状态点与状态标签（DESIGN.md「颜色」「状态与进度」）：五种类别都有文字，不只靠颜色；标签文字在浅底上、两套主题里都达到 WCAG AA（≥ 4.5:1）。
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { cleanup, render, screen } from '@testing-library/react'

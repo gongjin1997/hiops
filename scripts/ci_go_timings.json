@@ -87,6 +87,7 @@
     "hiops/internal/upgrade/test": 11,
     "hiops/internal/web/test": 0,
     "hiops/tools/designapicheck/checker/test": 1,
+    "hiops/tools/designapicheck/docrefs/test": 3,
     "hiops/tools/forbiddenterms/checker/test": 0,
     "hiops/tools/layoutcheck/layout/test": 0
   },

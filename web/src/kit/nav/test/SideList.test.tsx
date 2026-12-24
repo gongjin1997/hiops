@@ -1,4 +1,4 @@
-// 侧栏列表的项级“更多”菜单（DESIGN.md 5.9、8.8）：全程能用键盘；禁用项跳过并写原因；危险项排最后，不会被长按误触发；关闭后焦点回到同一行。
+// 侧栏列表的项级“更多”菜单（DESIGN.md「页签与侧栏」「键盘与可访问性」）：全程能用键盘；禁用项跳过并写原因；危险项排最后，不会被长按误触发；关闭后焦点回到同一行。
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'

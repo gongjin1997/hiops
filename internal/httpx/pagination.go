@@ -31,7 +31,7 @@ func (p PageParams) Offset() int {
 	return (p.Page - 1) * p.PageSize
 }
 
-// PageResponse is the canonical offset-paginated list response envelope (DESIGN.md 9.4).
+// PageResponse is the canonical offset-paginated list response envelope (DESIGN.md「数据层」).
 type PageResponse[T any] struct {
 	Items    []T   `json:"items"`
 	Total    int64 `json:"total"`
@@ -47,7 +47,7 @@ type CursorParams struct {
 	Before string
 }
 
-// CursorResponse is the canonical cursor-paginated list response envelope (DESIGN.md 9.4).
+// CursorResponse is the canonical cursor-paginated list response envelope (DESIGN.md「数据层」).
 type CursorResponse[T any] struct {
 	Items []T    `json:"items"`
 	Next  string `json:"next,omitempty"`

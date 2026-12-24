@@ -1,4 +1,4 @@
-// 变更管理（docs/design/页面设计.md 7.12，P1 / W06）：历史分批发布变更记录的只读查询视图。名称进入详情，没有行内操作；只读说明写在空状态里，不常驻提示条。
+// 变更管理（页面设计「变更管理」，列表模式 / W06）：历史分批发布变更记录的只读查询视图。名称进入详情，没有行内操作；只读说明写在空状态里，不常驻提示条。
 import { useMemo } from 'react'
 import { msg } from '@/i18n'
 import { envHref, useRequiredEnvId } from '@/lib/env'

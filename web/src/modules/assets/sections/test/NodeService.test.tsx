@@ -10,7 +10,7 @@ import { colWidths, DRAWER_TABLE_WIDTH } from '@/testing/columns'
 import { NodesPage } from '../../pages/NodesPage'
 import type { NodeLifecycleOperationView } from '../../api'
 
-// 执行节点 › 本地服务（页面设计 7.15，P6-09）：最近动作、提交查询状态、启动、重载、停止，停止先确认，没结束时不能再提交。
+// 执行节点 › 本地服务（页面设计「执行节点」，P6-09）：最近动作、提交查询状态、启动、重载、停止，停止先确认，没结束时不能再提交。
 const nodes = [
   {
     id: 'src',

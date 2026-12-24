@@ -12,6 +12,7 @@ import (
 	"hiops/internal/app"
 	"hiops/internal/openapi"
 	"hiops/tools/designapicheck/checker"
+	"hiops/tools/designapicheck/docrefs"
 )
 
 func sampleOpenAPIDoc() openapi.Document {
@@ -353,59 +354,56 @@ func TestCLIRunTextJSONAndExitCodes(t *testing.T) {
 	}
 }
 
-func TestRealDesignMDMatchesCollectOpenAPIDocument(t *testing.T) {
-	// Resolve repository root from tools/designapicheck/checker/test.
-	designPath := filepath.Join("..", "..", "..", "..", "DESIGN.md")
-	data, err := os.ReadFile(designPath)
-	if err != nil {
-		t.Fatalf("read DESIGN.md: %v", err)
-	}
-
+func TestLivingDocumentsMatchCollectOpenAPIDocument(t *testing.T) {
 	doc := app.CollectOpenAPIDocument()
-	rep := checker.Check("DESIGN.md", data, doc, checker.Options{})
 
-	if rep.OpenAPIPaths == 0 || rep.OpenAPIOps == 0 {
-		t.Fatalf("expected populated OpenAPI document, got %d paths / %d ops", rep.OpenAPIPaths, rep.OpenAPIOps)
-	}
-	if rep.Summary.TotalFindings != 0 {
-		var buf bytes.Buffer
-		checker.WriteTextReport(&buf, rep, true)
-		t.Fatalf("real DESIGN.md has %d inconsistencies with CollectOpenAPIDocument:\n%s", rep.Summary.TotalFindings, buf.String())
-	}
-	if rep.Summary.ActiveEndpoints < 15 || rep.Summary.PrefixTemplates < 2 || rep.Summary.PrefixOnly < 6 {
-		t.Fatalf("unexpected real DESIGN.md extraction counts: %+v", rep.Summary)
-	}
-
-	// Verify key real references are extracted and normalized accurately (not dropped).
+	// Paths the documents are known to cite: they must be extracted and
+	// normalized, not dropped.
 	mustFind := map[string]bool{
-		"POST /session/environment":              false,
-		"ANY /environments/{}/deploy/step-types": false,
-		"GET /bootstrap":                         false,
-		"POST /login":                            false,
-		"POST /logout":                           false,
-		"GET /me":                                false,
-		"POST /me/password":                      false,
-		"GET /environments":                      false,
-		"GET /me/navigation":                     false,
-		"GET /me/permissions":                    false,
-		"ANY /openapi.json":                      false,
+		"DESIGN.md ANY /me/navigation":                 false,
+		"DESIGN.md ANY /me/permissions":                false,
+		"docs/接口文档.md ANY /openapi.json":               false,
+		"docs/配置说明.md ANY /system/settings/security":   false,
+		"docs/配置说明.md ANY /system/settings/salt":       false,
+		"docs/配置说明.md ANY /system/settings/runtime":    false,
+		"docs/配置说明.md ANY /system/settings/retention":  false,
+		"DESIGN.md prefix_template /environments/{}/…": false,
 	}
-	for _, ue := range rep.UniqueEndpoints {
-		m := ue.Method
-		if m == "" {
-			m = "ANY"
+	for _, name := range docrefs.Documents {
+		// Resolve repository root from tools/designapicheck/checker/test.
+		data, err := os.ReadFile(filepath.Join("..", "..", "..", "..", filepath.FromSlash(name)))
+		if err != nil {
+			t.Fatalf("read %s: %v", name, err)
 		}
-		k := m + " " + ue.NormalizedPath
-		if _, wanted := mustFind[k]; wanted {
-			if !ue.Matched {
-				t.Fatalf("expected %s to match OpenAPI", k)
+		rep := checker.Check(name, data, doc, checker.Options{})
+		if rep.OpenAPIPaths == 0 || rep.OpenAPIOps == 0 {
+			t.Fatalf("expected populated OpenAPI document, got %d paths / %d ops", rep.OpenAPIPaths, rep.OpenAPIOps)
+		}
+		if rep.Summary.TotalFindings != 0 {
+			var buf bytes.Buffer
+			checker.WriteTextReport(&buf, rep, true)
+			t.Errorf("%s has %d inconsistencies with CollectOpenAPIDocument:\n%s", name, rep.Summary.TotalFindings, buf.String())
+		}
+		for _, ue := range rep.UniqueEndpoints {
+			m := ue.Method
+			if m == "" {
+				m = "ANY"
 			}
-			mustFind[k] = true
+			k := name + " " + m + " " + ue.NormalizedPath
+			if _, wanted := mustFind[k]; wanted {
+				mustFind[k] = ue.Matched
+			}
+		}
+		for _, ref := range rep.References {
+			k := name + " " + string(ref.Kind) + " " + ref.NormalizedPath
+			if _, wanted := mustFind[k]; wanted {
+				mustFind[k] = true
+			}
 		}
 	}
 	for k, ok := range mustFind {
 		if !ok {
-			t.Fatalf("missing expected real DESIGN.md endpoint %s in UniqueEndpoints", k)
+			t.Errorf("missing expected documented endpoint %s", k)
 		}
 	}
 }

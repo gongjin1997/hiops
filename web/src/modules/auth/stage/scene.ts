@@ -1,4 +1,4 @@
-// 登录舞台的 SVG 动画（docs/design/页面设计.md 7.9）：基础架构中心和客户确认资源，搭好底层环境，部署汉得产品，用户用上产品。
+// 登录舞台的 SVG 动画（页面设计「登录」）：基础架构中心和客户确认资源，搭好底层环境，部署汉得产品，用户用上产品。
 // 时刻在 timeline.ts，画法在 props.ts、people.ts，这里只管镜头和动作。
 import { colors as C, css } from './palette'
 import { actor, frontArm, LOOKS, person, place, type Role } from './people'

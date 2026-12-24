@@ -1,4 +1,4 @@
-// 接口调用封装（DESIGN.md 9.4）：页面 → features/*/api.ts → 这里 → fetch。
+// 接口调用封装（DESIGN.md「数据层」）：页面 → features/*/api.ts → 这里 → fetch。
 // 只调用 /api/v1；自动带 same-origin Cookie 和 CSRF 请求头；把错误统一成 ApiError。
 import { msg } from '@/i18n'
 import { ApiError, parseErrorBody } from './errors'
@@ -36,7 +36,7 @@ export interface RequestOptions {
   body?: unknown
   headers?: Record<string, string>
   signal?: AbortSignal
-  /** 会产生执行的动作必须带幂等键（9.4 第 7 条）。 */
+  /** 会产生执行的动作必须带幂等键（DESIGN.md「数据层」）。 */
   idempotencyKey?: string
   /**
    * 自动幂等键（U-04）：同一方法、地址和请求体在还没收到任何响应时（断网、超时后用户再点一次）
@@ -149,7 +149,7 @@ export function buildQuery(query?: Query): string {
 export const apiUrl = (path: string, query?: Query): string =>
   `${API_BASE}${path}${buildQuery(query)}`
 
-/** 路径段编码：环境 ID、对象 ID 进出地址时做 URL 编码（2.8 第 5 条）。 */
+/** 路径段编码：环境 ID、对象 ID 进出地址时做 URL 编码（DESIGN.md「地址」）。 */
 export const enc = (segment: string | number): string => encodeURIComponent(String(segment))
 
 /** 新的幂等键：同一次用户意图（包括网络中断后的重试）复用同一个键。 */

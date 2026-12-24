@@ -1,4 +1,4 @@
-// 执行节点 › 节点间连通（docs/design/页面设计.md 7.15）：一台源节点的探测许可和最近结果；授予、撤销许可，按许可发起检查。
+// 执行节点 › 节点间连通（页面设计「执行节点」）：一台源节点的探测许可和最近结果；授予、撤销许可，按许可发起检查。
 // 检查由源节点领取后在本机连接目标端口并回执；页面按探测编号每秒读一次，结束后刷新许可表。
 import { useEffect, useState } from 'react'
 
@@ -101,7 +101,7 @@ export function PeerChecksDrawer({
     .map((n) => ({ value: n.id, label: n.name + ' · ' + n.address }))
   const items = list.data?.items ?? []
   const targetOf = (r: PeerProbePermitItem) => (r.targetName || r.targetNode) + ':' + r.port
-  // 抽屉 720 宽，表格全部列都要放得下（DESIGN.md 5.6）：检查时间和授予时间收进展开行
+  // 抽屉 720 宽，表格全部列都要放得下（DESIGN.md「表格」）：检查时间和授予时间收进展开行
   const cols: Column<PeerProbePermitItem>[] = [
     {
       key: 'target',

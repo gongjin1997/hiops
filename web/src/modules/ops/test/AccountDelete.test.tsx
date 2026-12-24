@@ -1,4 +1,4 @@
-// 删除执行账号（D61，docs/design/页面设计.md 运维作业 › 执行账号）：每行只有删除一个操作，直接显示（D74），确认框写明凭据清掉、记录保留、
+// 删除执行账号（D61，页面设计「执行账号」）：每行只有删除一个操作，直接显示（D74），确认框写明凭据清掉、记录保留、
 // 名称可再用；失败原因留在确认框，成功后这一行消失；只读成员没有删除。
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'

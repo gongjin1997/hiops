@@ -1,4 +1,4 @@
-// 运行组的版本（页面设计 7.4）：读取指定版本、版本表，修改当前版本、另存新版本和删除。
+// 运行组的版本（页面设计「运行分组」）：读取指定版本、版本表，修改当前版本、另存新版本和删除。
 import { useQuery } from '@tanstack/react-query'
 import { msg } from '@/i18n'
 import { envApi } from '@/lib/env'

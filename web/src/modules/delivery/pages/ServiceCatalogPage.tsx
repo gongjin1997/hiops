@@ -1,4 +1,4 @@
-// 服务目录（docs/design/页面设计.md 7.10，P2/P3）：按产品版本展示分层服务清单（M1/M2/M3）、检查项配置及现网实例台账（支持推断、确认、漂移检查）。
+// 服务目录（页面设计「服务目录」，主从模式、对象详情模式）：按产品版本展示分层服务清单（M1/M2/M3）、检查项配置及现网实例台账（支持推断、确认、漂移检查）。
 // 左栏是侧栏列表（版本下拉 + 搜索 + 按层级分组）；没有版本或服务时只在右栏放一个空态，带下一步。
 import { useMemo, useState } from 'react'
 import { useNavigate } from '@/lib/router'
@@ -168,7 +168,7 @@ export function ServiceCatalogPage() {
     },
   ]
 
-  // 1280 宽下服务目录右栏约 722px：默认列放得下（DESIGN.md 5.6），形态、上一版本、制品摘要、参数快照和检查时间可在列设置里打开
+  // 1280 宽下服务目录右栏约 722px：默认列放得下（DESIGN.md「表格」），形态、上一版本、制品摘要、参数快照和检查时间可在列设置里打开
   const instCols: Column<LiveInventoryEntry>[] = [
     {
       key: 'tgt',

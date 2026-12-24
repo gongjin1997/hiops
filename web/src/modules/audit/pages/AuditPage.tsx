@@ -1,4 +1,4 @@
-// 环境审计日志（docs/design/页面设计.md 7.10、7.16，P1）：环境内全部业务写操作审计，游标翻页、只读、敏感字段服务端脱敏、展示签名校验状态。
+// 环境审计日志（页面设计「审计日志」，列表模式）：环境内全部业务写操作审计，游标翻页、只读、敏感字段服务端脱敏、展示签名校验状态。
 import { startTransition, useState } from 'react'
 
 import { useMe, useNavigation, useSiteTimezone } from '@/lib/auth'

@@ -1,4 +1,4 @@
-// 运维总览文案（docs/design/页面设计.md 7.2、A02）。
+// 运维总览文案（页面设计「运维总览」、A02）。
 export const home = {
   stats: {
     runningProjects: '进行中的工程',

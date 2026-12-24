@@ -1,4 +1,4 @@
-// 配置管理分组的路由（DESIGN.md 2.3、7.10）：/console/env/{env}/config/…
+// 配置管理分组的路由（DESIGN.md「导航」、页面设计「配置管理」）：/console/env/{env}/config/…
 import { Navigate, Route, Routes, useLocation } from '@/lib/router'
 import { ConfigCenterPage } from './pages/ConfigCenterPage'
 import { ConfigItemDetailPage } from './pages/ConfigItemDetailPage'
@@ -14,7 +14,7 @@ const READ_FILE = ['config.file:read']
 
 export function Component() {
   const location = useLocation()
-  // 从列表或详情打开的配置项表单盖在来处上，主路由按来处匹配（DESIGN.md 5.14 盖在页面上的地址）
+  // 从列表或详情打开的配置项表单盖在来处上，主路由按来处匹配（DESIGN.md「弹出层」盖在页面上的地址）
   const background = useOverlayBackground()
   return (
     <>
@@ -30,7 +30,7 @@ export function Component() {
         {/* 旧地址：配置中心不分页签，标签在左栏 */}
         <Route path="items/items" element={<Navigate to=".." relative="path" replace />} />
         <Route path="items/groups" element={<Navigate to=".." relative="path" replace />} />
-        {/* 配置项只有 5 个字段，表单是对话框（DESIGN.md 5.14）；直接打开地址时，新建下面是列表，编辑下面是详情 */}
+        {/* 配置项只有 5 个字段，表单是对话框（DESIGN.md「弹出层」）；直接打开地址时，新建下面是列表，编辑下面是详情 */}
         <Route
           path="items/new"
           element={

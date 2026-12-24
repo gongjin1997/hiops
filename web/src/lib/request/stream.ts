@@ -1,4 +1,4 @@
-// 事件流（DESIGN.md 8.5、9.4 第 9 条）：执行类对象的 …/events。
+// 事件流（DESIGN.md「刷新与实时数据」「数据层」）：执行类对象的 …/events。
 // 服务端会定期主动断开，浏览器带 Last-Event-ID 自动重连；页面不可见时断开，回来时带着最后一个事件编号
 // （?lastEventId=）重新打开，不丢、不重。调用方在对象到达终态后调用返回的 close。
 import { apiUrl, type Query } from './client'

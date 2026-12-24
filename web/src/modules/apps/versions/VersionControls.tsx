@@ -85,7 +85,7 @@ export async function downloadVersion(env: string, id: string, version: string, 
   URL.revokeObjectURL(url)
 }
 
-/** 删除禁用的原因：当前版本、产品版本、被运行组引用的版本不能删（页面设计 7.4）。 */
+/** 删除禁用的原因：当前版本、产品版本、被运行组引用的版本不能删（页面设计「部署模板」）。 */
 export function deleteBlocked(r: TemplateVersion) {
   if (r.current) return L.deleteCurrent
   if (product(r)) return L.deleteProduct

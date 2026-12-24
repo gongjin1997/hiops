@@ -1,4 +1,4 @@
-// 环境详情 · 镜像仓库、对象存储与数据库连接分区（docs/design/页面设计.md 7.7、F09、D26）。
+// 环境详情 · 镜像仓库、对象存储与数据库连接分区（页面设计「环境管理」、F09、D26）。
 import { useEffect, useState } from 'react'
 import { msg } from '@/i18n'
 import { usePermissions } from '@/lib/auth'

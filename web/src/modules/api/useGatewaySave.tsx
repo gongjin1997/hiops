@@ -54,7 +54,7 @@ export function useGatewaySave<V extends object, R>(
     if (submitting || !failure) return
     let frame: number
     function locate() {
-      // L2 确认框退场时会恢复触发按钮的焦点，等它退出再聚焦字段。
+      // 普通确认框退场时会恢复触发按钮的焦点，等它退出再聚焦字段。
       if (confirming.current?.getClientRects().length) {
         frame = requestAnimationFrame(locate)
         return

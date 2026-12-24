@@ -1,4 +1,4 @@
-// 执行节点 › 本地服务（docs/design/页面设计.md 7.15）：节点本机按本地服务策略为本环境登记的服务单元，
+// 执行节点 › 本地服务（页面设计「执行节点」）：节点本机按本地服务策略为本环境登记的服务单元，
 // 在这里查询状态、启动、重载、停止。动作由节点领取后在本机执行并回执；页面列出最近 20 次动作，有没结束的就每秒刷新。
 
 import { msg } from '@/i18n'
@@ -64,7 +64,7 @@ export function NodeServiceDrawer({
   const empty = <span className="text-muted-foreground">{msg.common.empty}</span>
   const actionLabel = (r: NodeLifecycleOperationView) =>
     labelOf(SV.actions, r.action, 'assets.nodeServiceAction')
-  // 抽屉 720 宽，表格全部列都要放得下（DESIGN.md 5.6）：发起人和结束时间收进展开行
+  // 抽屉 720 宽，表格全部列都要放得下（DESIGN.md「表格」）：发起人和结束时间收进展开行
   const cols: Column<NodeLifecycleOperationView>[] = [
     { key: 'action', title: SV.cols.action, width: 96, render: (_, r) => actionLabel(r) },
     {

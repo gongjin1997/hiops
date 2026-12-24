@@ -14,8 +14,8 @@ export function useEnvAccess() {
 }
 
 /**
- * 删除确认（DESIGN.md 8.3）：非生产环境的单个对象是 L2（确认框写明对象和后果）；
- * 生产环境里的业务对象是 L3，要输入名称确认。
+ * 删除确认（DESIGN.md「危险操作与生产确认」）：非生产环境的单个对象是普通确认（确认框写明对象和后果）；
+ * 生产环境里的业务对象要输入名称确认。
  */
 export function useDeleteConfirm() {
   const confirm = useConfirm()

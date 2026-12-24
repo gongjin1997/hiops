@@ -1,4 +1,4 @@
-// 部署模板（docs/design/页面设计.md 7.4，P1）：模板导入导出、产品版本只读另存为、一键部署。运行组是“运行分组”菜单（D51）。
+// 部署模板（页面设计「部署模板」，列表模式）：模板导入导出、产品版本只读另存为、一键部署。运行组是“运行分组”菜单（D51）。
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from '@/lib/router'
 

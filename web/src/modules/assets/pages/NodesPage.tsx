@@ -1,4 +1,4 @@
-// 执行节点（docs/design/页面设计.md 7.15，P1）：Go Agent 列表（表格与蜂窝视图、凭据轮换、Agent 维护、受管文件）。
+// 执行节点（页面设计「执行节点」，列表模式）：Go Agent 列表（表格与蜂窝视图、凭据轮换、Agent 维护、受管文件）。
 // Salt 通道和巡检是从工具栏进入的子页，不分页签（D54）：nodes/salt/{masters|bindings|files}、nodes/inspection。
 import { useMemo, useState } from 'react'
 import { Navigate, useLocation, useNavigate, useParams } from '@/lib/router'
@@ -514,7 +514,7 @@ function NodeFilesDrawer({
       onClose={onClose}
       onSubmit={onClose}
     >
-      {/* 读到了、一个文件都没有：抽屉里只放空态，撑满抽屉居中（DESIGN.md 5.13），不贴在表头下面 */}
+      {/* 读到了、一个文件都没有：抽屉里只放空态，撑满抽屉居中（DESIGN.md「加载、空、出错、无权限」），不贴在表头下面 */}
       {files.isSuccess && !items.length ? (
         <EmptyState title={AG.filesEmpty} />
       ) : (

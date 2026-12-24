@@ -247,7 +247,7 @@ it('主动撤权（权限版本变化与失权响应）：已开页立即切无�
   expect(navFetchCount).toBe(countBeforeFocus)
   expect((screen.getByLabelText('草稿输入') as HTMLInputElement).value).toBe('尚未保存的输入')
 
-  // 2. 输入框聚焦时 Ctrl+K 不得误触全局搜索（DESIGN.md 8.8）
+  // 2. 输入框聚焦时 Ctrl+K 不得误触全局搜索（DESIGN.md「键盘与可访问性」）
   input.focus()
   fireEvent.keyDown(input, { key: 'k', ctrlKey: true, bubbles: true })
   expect(screen.queryByRole('combobox', { name: /搜索页面/ })).toBeNull()

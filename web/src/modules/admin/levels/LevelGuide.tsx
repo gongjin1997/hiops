@@ -1,5 +1,5 @@
-// 环境成员分区的“级别说明”（docs/design/页面设计.md 7.7，P6-15）：读 GET /system/permissions（每项带服务端判权用的最低级别），
-// 只读抽屉列出每个级别能做什么。三级成员模型见 DESIGN.md 8.7；目录接口要平台的 system.role:read，入口只给有这个权限的人。
+// 环境成员分区的“级别说明”（页面设计「环境管理」，P6-15）：读 GET /system/permissions（每项带服务端判权用的最低级别），
+// 只读抽屉列出每个级别能做什么。三级成员模型见 DESIGN.md「权限在界面上的表现」；目录接口要平台的 system.role:read，入口只给有这个权限的人。
 import { useMemo, useState } from 'react'
 
 import type { PermissionCatalogItem } from '@/api/schema'

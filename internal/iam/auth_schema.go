@@ -85,7 +85,7 @@ CREATE TABLE IF NOT EXISTS iam_user_identities(
 `
 
 // TempPasswordSchema (migration v172) replaces account activation codes with
-// temporary passwords (docs/design/页面设计.md 7.9、7.17, 决策 D22, 开发清单 P5-20 第 2 条):
+// temporary passwords (页面设计「首次改密」「用户管理」, 决策 D22, 开发清单 P5-20 第 2 条):
 // an administrator creating a user or resetting a password gets a platform-generated
 // temporary password, shown once and valid for 24 hours; the first login with it can
 // only change the password or sign out. Accounts still waiting for activation from

@@ -2804,7 +2804,7 @@ func TestTemplateSameTargetMutualExclusionPostgres(t *testing.T) {
 }
 
 // TestMigrationV142ThreeWayPostgres verifies Migration v142 across fresh install,
-// idempotent replay, and step upgrade from v141 with existing rows (开发指南 §4.4).
+// idempotent replay, and step upgrade from v141 with existing rows (开发指南「加一张表或改表」).
 func TestMigrationV142ThreeWayPostgres(t *testing.T) {
 	ctx := t.Context()
 

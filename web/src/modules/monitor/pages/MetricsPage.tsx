@@ -1,4 +1,4 @@
-// 运行指标（docs/design/页面设计.md 7.16，P8）：关键指标卡 + 两列（接口趋势与路由统计、近 14 天执行趋势与现网版本分布）。
+// 运行指标（页面设计「运行指标」，总览模式）：关键指标卡 + 两列（接口趋势与路由统计、近 14 天执行趋势与现网版本分布）。
 import { lazy, Suspense, useMemo, useState } from 'react'
 
 import { useNavigate, useSearchParams } from '@/lib/router'

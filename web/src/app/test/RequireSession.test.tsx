@@ -57,7 +57,7 @@ function mountAt(initialPath: string, meResponse: unknown) {
   return { router, seenPaths }
 }
 
-describe('RequireSession 强制改密路由守卫（P6-03 / 7.9）', () => {
+describe('RequireSession 强制改密路由守卫（P6-03 / 页面设计「首次改密」）', () => {
   it('mustChangePassword=true 时访问 /console 直接跳 /login 且不请求 /environments', async () => {
     const { router, seenPaths } = mountAt('/console', {
       user: { id: 'u-temp', name: '新成员', username: 'temp_member', isAdmin: false },

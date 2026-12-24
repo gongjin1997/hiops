@@ -1,4 +1,4 @@
-// 运维总览（docs/design/页面设计.md 7.2，P8）：四张统计卡 + 左宽右窄两列（待我处理、最近工程与部署 / 近 14 天趋势、节点健康蜂窝图）。
+// 运维总览（页面设计「运维总览」，总览模式）：四张统计卡 + 左宽右窄两列（待我处理、最近工程与部署 / 近 14 天趋势、节点健康蜂窝图）。
 import { useState } from 'react'
 import { Link, useNavigate } from '@/lib/router'
 

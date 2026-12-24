@@ -45,7 +45,7 @@
   flex: none;
 }
 
-/* 整页滚动（手机或矮屏，3.6）：预览按内容撑高；手机上筛选控件两列排，左右留 16 */
+/* 整页滚动（手机或矮屏，DESIGN.md「窄屏与手机」）：预览按内容撑高；手机上筛选控件两列排，左右留 16 */
 :global([data-hi-flow]) .scroll {
   flex: none;
   overflow: visible;

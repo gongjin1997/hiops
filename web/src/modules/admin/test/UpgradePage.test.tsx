@@ -738,7 +738,7 @@ describe('升级操作与服务端约束', () => {
     },
   )
 
-  it('L3 需输入完整候选版本，确认前候选变更不得启动', async () => {
+  it('启动升级需输入完整候选版本，确认前候选变更不得启动', async () => {
     const { writes, data } = mount()
     await ready()
     click(UP.start)

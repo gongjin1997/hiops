@@ -1,4 +1,4 @@
-// 外壳文案：导航（DESIGN.md 2.3）、页头（3.2、5.31）、整页状态（5.27）。菜单名一律四个字。
+// 外壳文案：导航（DESIGN.md「导航」）、页头（DESIGN.md「外壳」）、整页状态（DESIGN.md「加载、空、出错、无权限」）。菜单名一律四个字。
 export const shell = {
   nav: {
     home: '运维总览',
@@ -60,7 +60,7 @@ export const shell = {
     account: '个人账号',
     components: '组件总览',
   },
-  /** 搜索面板认旧名字（2.10 第 5 条、8.9 改名对照） */
+  /** 搜索面板认旧名字（DESIGN.md「导航」「文案」改名对照） */
   aliases: {
     home: ['运维门户', '工作台', '首页', '各模块首页'],
     'delivery.projects': ['工程列表', '部署交付', '交付首页'],
@@ -133,7 +133,7 @@ export const shell = {
   header: {
     toggleNav: '折叠或展开导航',
     openNav: '打开导航',
-    // 手机底部导航（DESIGN.md 3.6）
+    // 手机底部导航（DESIGN.md「窄屏与手机」）
     tabs: { label: '主导航', home: '总览', menu: '菜单', search: '搜索', account: '我的' },
     home: '回到运维总览',
     breadcrumb: '当前位置',

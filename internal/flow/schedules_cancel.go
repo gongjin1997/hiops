@@ -8,7 +8,7 @@ import (
 	"hiops/internal/httpx"
 )
 
-// ScheduleCancelSchema lets a schedule end for good (页面设计 7.14 “取消”).
+// ScheduleCancelSchema lets a schedule end for good (页面设计「定时任务」“取消”).
 // A cancelled schedule keeps its trigger history, the runs it started and its
 // notification bindings, so runs still in flight report as before. It leaves
 // the list, and its name can be used by a new schedule. The constraint names

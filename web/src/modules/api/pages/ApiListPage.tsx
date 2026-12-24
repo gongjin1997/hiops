@@ -1,4 +1,4 @@
-// 接口列表（docs/design/页面设计.md 7.10，P2）：左栏按上游服务分组，右栏为接口规则表格；新建/编辑用 720 宽抽屉，全表单无 JSON 编辑（R1）。
+// 接口列表（页面设计「接口列表」，主从模式）：左栏按上游服务分组，右栏为接口规则表格；新建/编辑用 720 宽抽屉，全表单无 JSON 编辑（R1）。
 import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { isApiError } from '@/lib/request/errors'

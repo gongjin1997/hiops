@@ -1,4 +1,4 @@
-// 数据格式（DESIGN.md 4.7）：时间、相对时间、时长、数量、百分比、字节、ID 与哈希、空值。
+// 数据格式（DESIGN.md「数据格式」）：时间、相对时间、时长、数量、百分比、字节、ID 与哈希、空值。
 import dayjs from 'dayjs'
 import { msg } from '@/i18n'
 import { calendarDay, dateLabel, wallTime, zoneId } from './calendar'

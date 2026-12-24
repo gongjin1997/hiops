@@ -1,4 +1,4 @@
-/* 步骤树（DESIGN.md 5.17）：节点画状态，当前位置画在整行上。一条 1px border-strong 竖线穿过所有节点。 */
+/* 步骤树（DESIGN.md「步骤树」）：节点画状态，当前位置画在整行上。一条 1px border-strong 竖线穿过所有节点。 */
 .row {
   position: relative;
   display: flex;

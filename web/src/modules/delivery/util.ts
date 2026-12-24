@@ -125,7 +125,7 @@ export function projectStageProgress(
 }
 
 /**
- * 列表里的当前阶段名（7.3“阶段条加当前阶段”）：currentStep 是一级阶段或它的子步骤，取所在一级阶段的名称；
+ * 列表里的当前阶段名（页面设计「工程详情」“阶段条加当前阶段”）：currentStep 是一级阶段或它的子步骤，取所在一级阶段的名称；
  * 已验收的工程停在最后一个阶段。场景定义还没取到时返回 undefined，阶段条退回写“2/4”。
  */
 export function projectStageLabel(

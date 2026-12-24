@@ -9,7 +9,7 @@ import { envKeys } from '@/lib/env'
 import { Component } from '../../routes'
 import { ConfirmProvider } from '@/kit'
 
-// 运行组改、删、有版本（页面设计 7.4，开发清单 P6-08）：编辑覆盖当前版本、另存新版本、删除、按历史版本启动、详情里的版本表。
+// 运行组改、删、有版本（页面设计「运行分组」，开发清单 P6-08）：编辑覆盖当前版本、另存新版本、删除、按历史版本启动、详情里的版本表。
 const access = [
   'deploy.template:read',
   'deploy.template:write',

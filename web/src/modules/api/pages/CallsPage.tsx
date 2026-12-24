@@ -1,4 +1,4 @@
-// 调用记录（docs/design/页面设计.md 7.10，P1）：按时间倒序列出对外接口与试调请求，游标翻页（DESIGN.md 5.8）；敏感字段已脱敏。
+// 调用记录（页面设计「调用记录」，列表模式）：按时间倒序列出对外接口与试调请求，游标翻页（DESIGN.md「分页」）；敏感字段已脱敏。
 // 详情按地址里的编号读取（api/calls/{id}）：刷新、分享、从试调结果点过来都能打开同一条，只读抽屉查看响应摘要。
 import { useId, useMemo } from 'react'
 import { useLocation, useParams } from '@/lib/router'
@@ -127,7 +127,7 @@ function CallRecords({ env, readRules }: { env: string; readRules: boolean }) {
     [ruleOptions],
   )
 
-  // 详情抽屉盖在列表上（DESIGN.md 5.14）：从列表点开的关闭时退回那一条历史，直接打开的地址关闭时换成列表地址
+  // 详情抽屉盖在列表上（DESIGN.md「弹出层」）：从列表点开的关闭时退回那一条历史，直接打开的地址关闭时换成列表地址
   const listPath = envHref(env, 'api/calls')
   const open = useOpenOverlay()
   const openCall = (row: GatewayCall) =>

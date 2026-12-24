@@ -1,4 +1,4 @@
-// 会话、权限与导航（DESIGN.md 9.5、8.7、2.10）。可见性只来自服务端的 /me/navigation 与 /me/permissions，前端不自己推断。
+// 会话、权限与导航（DESIGN.md「权限在界面上的表现」「导航」）。可见性只来自服务端的 /me/navigation 与 /me/permissions，前端不自己推断。
 import { useQuery } from '@tanstack/react-query'
 import { siteTimezone } from '@/lib/format/calendar'
 import { api, enc } from '@/lib/request/client'
@@ -135,7 +135,7 @@ export function usePermissions(env: string | undefined) {
   }
 }
 
-/** 登录后的返回地址只接受同源、在白名单内的路径（9.7 第 6 条）。 */
+/** 登录后的返回地址只接受同源、在白名单内的路径（DESIGN.md「安全约束」）。 */
 export function safeReturnTo(raw: string | null | undefined): string {
   if (!raw) return '/console'
   try {

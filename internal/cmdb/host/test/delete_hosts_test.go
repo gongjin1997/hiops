@@ -15,7 +15,7 @@ import (
 	"hiops/internal/testkit/sampleproduct"
 )
 
-// TestHostBatchDeleteSoftPG16 covers P6-09 host deletion (页面设计 7.6, 决策 D59):
+// TestHostBatchDeleteSoftPG16 covers P6-09 host deletion (页面设计「主机资产」, 决策 D59):
 // the whole batch is refused when one host is busy or missing, deleted hosts keep
 // their row under the deleted kind and drop out of every host read, their Go nodes
 // are retired, and the name and address can be registered again.

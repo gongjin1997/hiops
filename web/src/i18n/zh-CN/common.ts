@@ -1,4 +1,4 @@
-// 通用文案（DESIGN.md 8.9）：中英文、数字之间留半角空格；全角标点；不用感叹号；按钮不加句号。
+// 通用文案（DESIGN.md「文案」）：中英文、数字之间留半角空格；全角标点；不用感叹号；按钮不加句号。
 export const common = {
   product: '运维平台',
   productFull: '汉得基础架构运维平台',
@@ -55,7 +55,7 @@ export const common = {
   collapse: '收起',
   clearFilters: '清除筛选',
   moreFilters: '更多筛选',
-  // 手机上的列表（DESIGN.md 5.6、5.7）
+  // 手机上的列表（DESIGN.md「表格」「工具栏与筛选」）
   filter: '筛选',
   filterDone: '查看结果',
   pageActions: '页面操作',

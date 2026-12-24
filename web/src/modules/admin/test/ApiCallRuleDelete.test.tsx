@@ -1,4 +1,4 @@
-// 删除接口调用规则（D61，docs/design/页面设计.md 7.7）：删除在“更多”里，确认框写明凭据清掉、记录保留、名称可再用；
+// 删除接口调用规则（D61，页面设计「环境管理」）：删除在“更多”里，确认框写明凭据清掉、记录保留、名称可再用；
 // 失败的提示留在确认框里，成功后这一行消失；只读成员没有删除。
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'

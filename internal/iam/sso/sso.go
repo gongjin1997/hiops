@@ -514,7 +514,7 @@ func (s Service) oidcRedirectURI(ctx context.Context, cfg map[string]any) string
 }
 
 // sanitizeOIDCReturnTo enforces the same-origin /console|/account whitelist
-// (docs/design/页面设计.md 7.9, DESIGN.md 2.8 & 9.7 第 6 条). Invalid or
+// (DESIGN.md「地址」「安全约束」、页面设计「登录」). Invalid or
 // off-whitelist targets fall back to "" (so callers redirect to "/").
 func sanitizeOIDCReturnTo(raw string) string {
 	raw = strings.TrimSpace(raw)

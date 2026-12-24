@@ -12,7 +12,7 @@ import { EnvApiCallSection } from '../../sections/EnvApiK8sFilesSection'
 import { EnvMembersSection } from '../../sections/EnvMembersSection'
 import { EnvAppsSection, EnvTargetsSection } from '../../sections/EnvTargetsAppsSection'
 
-// 环境详情页（页面设计 7.7）的表格分区放在分栏的右栏里，栏没有内边距（DESIGN.md 3.4）：
+// 环境详情页（页面设计「环境管理」）的表格分区放在分栏的右栏里，栏没有内边距（DESIGN.md「内容区与卡片」）：
 // 表格用 bare，首末列外侧留 24；不能用 inset（左右各伸出 12，给有内边距的卡片内容用），
 // 否则工具栏和首列贴着分隔线、表格压到分隔线下面。
 afterEach(() => {

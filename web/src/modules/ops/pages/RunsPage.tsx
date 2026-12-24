@@ -1,4 +1,4 @@
-// 执行记录（docs/design/页面设计.md 7.10，P1）：统一汇聚运维作业、应用堆栈、发布、交付与编排的跨引擎执行记录。
+// 执行记录（页面设计「执行记录」，列表模式）：统一汇聚运维作业、应用堆栈、发布、交付与编排的跨引擎执行记录。
 import { useMemo } from 'react'
 import { useSearchParams } from '@/lib/router'
 
@@ -152,7 +152,7 @@ function RunList({ env, zone }: { env: string; zone: string }) {
       defaultHidden: true,
       render: (_, r) => <Time value={r.finishedAt} />,
     },
-    // 名称就是详情链接，不再另设“详情”行操作（DESIGN.md 5.6）
+    // 名称就是详情链接，不再另设“详情”行操作（DESIGN.md「表格」）
   ]
 
   return (

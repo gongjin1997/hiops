@@ -1,4 +1,4 @@
-// 应用部署分组文案（docs/design/页面设计.md 7.4、7.5）。
+// 应用部署分组文案（页面设计「应用部署」）。
 export const apps = {
   status: {
     pending: '等待中',

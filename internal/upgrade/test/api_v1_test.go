@@ -65,7 +65,7 @@ func TestSystemUpgradesAndMeEndpointsP502Postgres(t *testing.T) {
 		}
 	}
 
-	// 4. /me/navigation exposes the 11 top-level menus defined in DESIGN.md §2.3 (Z7).
+	// 4. /me/navigation exposes the 11 top-level menus defined in DESIGN.md「导航」 (Z7).
 	var nav struct {
 		Menus []any `json:"menus"`
 		Items []any `json:"items"`

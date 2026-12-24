@@ -1,4 +1,4 @@
-// 环境详情 · 部署目标与应用分区（docs/design/页面设计.md 7.7）：不暴露已废弃的受保护审批开关（D24）。
+// 环境详情 · 部署目标与应用分区（页面设计「环境管理」）：不暴露已废弃的受保护审批开关（D24）。
 import { useState } from 'react'
 
 import { Plus } from 'lucide-react'

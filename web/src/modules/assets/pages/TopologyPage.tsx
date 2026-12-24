@@ -1,4 +1,4 @@
-// 业务拓扑（docs/design/页面设计.md 7.10，P2）：业务树、资源分组、区域规则与重新归类预览。
+// 业务拓扑（页面设计「业务拓扑」，主从模式）：业务树、资源分组、区域规则与重新归类预览。
 import { useState } from 'react'
 import { Navigate, useLocation, useNavigate, useParams } from '@/lib/router'
 import { Plus, RefreshCw } from 'lucide-react'

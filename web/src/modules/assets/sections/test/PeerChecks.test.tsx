@@ -10,7 +10,7 @@ import { colWidths, DRAWER_TABLE_WIDTH } from '@/testing/columns'
 import { NodesPage } from '../../pages/NodesPage'
 import type { PeerProbePermitItem } from '../../api'
 
-// 执行节点 › 节点间连通（页面设计 7.15，P6-09）：许可表、最近结果、授予与撤销、按许可检查并读结果。
+// 执行节点 › 节点间连通（页面设计「执行节点」，P6-09）：许可表、最近结果、授予与撤销、按许可检查并读结果。
 const nodes = [
   {
     id: 'src',

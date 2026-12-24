@@ -1,4 +1,4 @@
-// 主机详情（docs/design/页面设计.md 7.6、7.13，P3）：左栏对象面板 + 6 分区导航（概览、软件与服务、进程、执行记录、使用登记、变更历史）。
+// 主机详情（页面设计「主机资产」，对象详情模式）：左栏对象面板 + 6 分区导航（概览、软件与服务、进程、执行记录、使用登记、变更历史）。
 // 执行通道并进概览（D53），旧地址 hosts/:id/channels 回到概览。
 import { useMemo, useState } from 'react'
 import { Navigate, useNavigate, useParams } from '@/lib/router'
@@ -237,7 +237,7 @@ function ChannelTable({ env, host }: { env: string; host: Host }) {
     },
   ]
 
-  // 1280 宽时右栏表格只有约 720：所属主控用辅助色跟在标识后面，不单占一列（DESIGN.md 5.6 内容第 4 条）
+  // 1280 宽时右栏表格只有约 720：所属主控用辅助色跟在标识后面，不单占一列（DESIGN.md「表格」）
   const cols: Column<ChannelRow>[] = [
     {
       key: 'ch',
@@ -370,7 +370,7 @@ function ServicesTab({ env, host }: { env: string; host: Host }) {
     },
   )
 
-  // 应用和版本总是一起看，合成一列；1280 宽时右栏表格只有约 720（DESIGN.md 5.6 内容第 4 条）
+  // 应用和版本总是一起看，合成一列；1280 宽时右栏表格只有约 720（DESIGN.md「表格」）
   const cols: Column<InstalledService>[] = [
     {
       key: 'app',

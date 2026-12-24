@@ -1,4 +1,4 @@
-// 部署堆栈列表（docs/design/页面设计.md 7.5，P1）：应用堆栈与运行组堆栈在一张表里，按“类型”筛选（D51）；支持终止、重试失败步骤与再次部署。
+// 部署堆栈列表（页面设计「部署堆栈」，列表模式）：应用堆栈与运行组堆栈在一张表里，按“类型”筛选（D51）；支持终止、重试失败步骤与再次部署。
 import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from '@/lib/router'
 
@@ -76,7 +76,7 @@ export function StacksPage() {
     [allStacks, list.filters.status],
   )
 
-  // 历史失败/取消且无 templateVersion 的行直显“选择版本后部署”与“重试失败步骤”（约 219px）；按权限收窄或隐藏操作列，1280 默认列宽 884px 无横向溢出（DESIGN.md 5.6）
+  // 历史失败/取消且无 templateVersion 的行直显“选择版本后部署”与“重试失败步骤”（约 219px）；按权限收窄或隐藏操作列，1280 默认列宽 884px 无横向溢出（DESIGN.md「表格」）
   const opsColumn: Column<DeployStack> = {
     key: 'ops',
     title: S.cols.actions,

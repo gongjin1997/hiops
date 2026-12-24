@@ -1,4 +1,4 @@
-// 集成配置 · 对象存储、镜像仓库与交付存储分区（docs/design/页面设计.md 7.10、R1）。
+// 集成配置 · 对象存储、镜像仓库与交付存储分区（页面设计「集成配置」、R1）。
 import { useEffect, useState } from 'react'
 import { msg } from '@/i18n'
 import { usePermissions } from '@/lib/auth'

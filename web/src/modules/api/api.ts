@@ -270,7 +270,7 @@ export function useGatewayUpstreams(env: string) {
 }
 
 /**
- * 调用记录按游标翻页（DESIGN.md 5.8）。后端的游标和筛选条件绑定（internal/gateway/call_history.go），
+ * 调用记录按游标翻页（DESIGN.md「分页」）。后端的游标和筛选条件绑定（internal/gateway/call_history.go），
  * 所以第一页按快捷项现算起止，带 before 的页沿用第一页实际用的起止：页面翻页时把它写进地址，这里直接用地址里的 from、to。
  * 返回里带上这一页实际用的起止。
  */

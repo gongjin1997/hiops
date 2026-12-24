@@ -1,4 +1,4 @@
-// 步骤树（DESIGN.md 5.17）：三级步骤始终在左侧可见，用户随时知道自己在哪、前面做完了什么、后面还有什么。
+// 步骤树（DESIGN.md「步骤树」）：三级步骤始终在左侧可见，用户随时知道自己在哪、前面做完了什么、后面还有什么。
 // 步骤树和每一步的状态由后端给出；这里只渲染。语义上是放在 nav 里的有序列表，当前项带 aria-current="step"。
 import { useEffect, useRef, type ReactNode } from 'react'
 import { Link } from '@/lib/router'

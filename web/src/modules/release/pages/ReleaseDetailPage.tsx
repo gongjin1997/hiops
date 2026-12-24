@@ -1,4 +1,4 @@
-// 发布详情（docs/design/页面设计.md 7.12，P7）：展示目标节点进度与不确定回执提示、实时事件日志，支持终止、重试与回滚。
+// 发布详情（页面设计「发布记录」，执行详情模式）：展示目标节点进度与不确定回执提示、实时事件日志，支持终止、重试与回滚。
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useParams } from '@/lib/router'
 
@@ -402,7 +402,7 @@ function Detail({ access, id }: { access: Access; id: string }) {
               </Notice>
             )}
           </PaneSection>
-          {/* 日志区一直在：没有事件时工具条照样能换节点范围、加载早期事件，正文写明原因（DESIGN.md 5.16）。 */}
+          {/* 日志区一直在：没有事件时工具条照样能换节点范围、加载早期事件，正文写明原因（DESIGN.md「代码与日志」）。 */}
           <LogViewer
             key={node}
             lines={logLines}

@@ -136,7 +136,7 @@ func TestCanonicalNavigationAndPermissionComputation(t *testing.T) {
 	topCount, childCount := 0, 0
 	for _, d := range defs {
 		if utf8.RuneCountInString(d.DefaultName) != 4 {
-			t.Fatalf("menu %s default name %q must be exactly 4 Chinese chars (DESIGN.md §2.3)", d.Key, d.DefaultName)
+			t.Fatalf("menu %s default name %q must be exactly 4 Chinese chars (DESIGN.md「导航」)", d.Key, d.DefaultName)
 		}
 		if d.ParentKey == "" {
 			topCount++
@@ -219,7 +219,7 @@ func TestCanonicalNavigationAndPermissionComputation(t *testing.T) {
 		t.Fatalf("expected audit sorted first with renamed display name, got %+v", overridden[0])
 	}
 
-	// 8. Verify canonical route prefixes match DESIGN.md §2.8 (home/apps/api/monitor and /console/admin).
+	// 8. Verify canonical route prefixes match DESIGN.md「地址」 (home/apps/api/monitor and /console/admin).
 	wantPaths := map[string]string{
 		"overview":            "/console/env/{env}/home",
 		"deploy":              "/console/env/{env}/apps",
@@ -236,7 +236,7 @@ func TestCanonicalNavigationAndPermissionComputation(t *testing.T) {
 	for _, d := range defs {
 		byKey[d.Key] = d.Path
 		if strings.HasPrefix(d.Path, "/console/system") {
-			t.Fatalf("menu %s must use /console/admin per DESIGN.md §2.8, got %s", d.Key, d.Path)
+			t.Fatalf("menu %s must use /console/admin per DESIGN.md「地址」, got %s", d.Key, d.Path)
 		}
 	}
 	for k, want := range wantPaths {

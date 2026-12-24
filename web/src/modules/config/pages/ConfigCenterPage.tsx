@@ -1,6 +1,6 @@
-// 配置中心（docs/design/页面设计.md 7.10、F14、R1）：按标签分组的键值配置。
+// 配置中心（页面设计「配置中心」、F14、R1）：按标签分组的键值配置。
 // 左栏标签列表；右栏是所选标签的键值表格（键等宽、值、敏感值只写不读、说明），新建和编辑是盖在列表上的对话框
-// （config/items/new、config/items/{id}/edit，DESIGN.md 5.14）；支持“批量粘贴”（每行 键=值 解析进表格，保存前以 DiffViewer 脱敏展示差异并校验漂移与敏感替换确认），不提供整段代码编辑（D26）。
+// （config/items/new、config/items/{id}/edit，DESIGN.md「弹出层」）；支持“批量粘贴”（每行 键=值 解析进表格，保存前以 DiffViewer 脱敏展示差异并校验漂移与敏感替换确认），不提供整段代码编辑（D26）。
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useLocation } from '@/lib/router'
 import { useQueryClient } from '@tanstack/react-query'
@@ -163,7 +163,7 @@ function ConfigCenterContent({ env, canWrite }: { env: string; canWrite: boolean
       render: (_, r) => labelName(r.labelId),
     },
     {
-      // 值列不定宽，吃掉剩下的宽度；放不下的省略，悬停看全文（DESIGN.md 5.6）
+      // 值列不定宽，吃掉剩下的宽度；放不下的省略，悬停看全文（DESIGN.md「表格」）
       key: 'value',
       title: T.items.cols.value,
       render: (_, r) => {
@@ -205,7 +205,7 @@ function ConfigCenterContent({ env, canWrite }: { env: string; canWrite: boolean
       defaultHidden: true,
       render: (_, r) => <Time value={r.updatedAt} />,
     },
-    // 修订历史在详情里（键就是详情链接）；没有写权限时整列不显示（DESIGN.md 5.6）
+    // 修订历史在详情里（键就是详情链接）；没有写权限时整列不显示（DESIGN.md「表格」）
     canWrite && {
       key: 'ops',
       title: T.items.cols.actions,

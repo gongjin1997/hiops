@@ -1,4 +1,4 @@
-// 路由守卫与整页状态（DESIGN.md 9.3 第 3、5 条）。
+// 路由守卫与整页状态（DESIGN.md「目录与依赖方向」）。
 import { useEffect, useState } from 'react'
 import { Navigate, Outlet, useLocation, useNavigate, useRouteError } from '@/lib/router'
 
@@ -44,7 +44,7 @@ export function RequireSession() {
       </div>
     )
   }
-  // 须改密（临时密码或密码过期）：在路由守卫入口统一拦回登录页的改密步骤，避免 /console 等页提前请求业务接口触发 403（7.9）
+  // 须改密（临时密码或密码过期）：在路由守卫入口统一拦回登录页的改密步骤，避免 /console 等页提前请求业务接口触发 403（页面设计「首次改密」）
   if (me.data && (me.data.security?.mustChangePassword || me.data.security?.passwordExpired)) {
     return <Navigate to="/login" replace />
   }

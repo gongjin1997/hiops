@@ -10,7 +10,7 @@ import { mergeGroupParameters } from '../../parameters'
 import { Component } from '../../routes'
 import { ConfirmProvider } from '@/kit'
 
-// 运行组启动填参数（页面设计 7.4“一键部署”）：合并成员模板版本声明的参数，同名只填一次，注明来自哪些成员。
+// 运行组启动填参数（页面设计「运行分组」“一键部署”）：合并成员模板版本声明的参数，同名只填一次，注明来自哪些成员。
 const access = ['deploy.template:read', 'deploy.stack:read', 'deploy.stack:execute']
 const step = (key: string, name: string) => ({ key, type: 'startStep', name, config: { kept: 0 } })
 type Param = {
@@ -223,7 +223,7 @@ it('必填参数没填不提交；服务端字段错误挂到对应参数，已�
   submit(d)
   expect(await row(d, 'token').findByText('请为此必填参数设置值')).toBeTruthy()
   expect(writes()).toHaveLength(0)
-  // 参数在编排图下面，1280×720 下打开时看不到：提交后滚到漏填的那一项并聚焦（DESIGN.md 5.4）
+  // 参数在编排图下面，1280×720 下打开时看不到：提交后滚到漏填的那一项并聚焦（DESIGN.md「表单」）
   await waitFor(() => expect(document.activeElement).toBe(row(d, 'token').getByLabelText('令牌')))
   fireEvent.change(row(d, 'token').getByLabelText('令牌'), { target: { value: 'bad' } })
   fireEvent.change(row(d, 'mode').getByDisplayValue('blue'), { target: { value: 'green' } })

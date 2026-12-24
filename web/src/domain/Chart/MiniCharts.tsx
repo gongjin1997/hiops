@@ -1,4 +1,4 @@
-// 卡片里的小图（DESIGN.md 5.19 第 9、11 条）：不画坐标轴，但要有 aria-label 和一句文字汇总。
+// 卡片里的小图（DESIGN.md「图表」）：不画坐标轴，但要有 aria-label 和一句文字汇总。
 import { cssVar } from '@/lib/palette'
 
 /** 统计卡里的迷你折线：高 24，线宽 1.5，chart-1，不画坐标轴、网格和数据点，只表达走势。 */

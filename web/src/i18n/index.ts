@@ -1,4 +1,4 @@
-// 消息目录（DESIGN.md 9.6）。本次只提供简体中文；组件里不写中文字面量，一律从这里取。
+// 消息目录（DESIGN.md「文案」）。本次只提供简体中文；组件里不写中文字面量，一律从这里取。
 // 基础文案放在 zh-CN/，各业务分组文案按分组拆分在 zh-CN/features/ 下。
 import { common } from './zh-CN/common'
 import { shell } from './zh-CN/shell'

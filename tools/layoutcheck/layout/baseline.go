@@ -17,7 +17,7 @@ const baselineHeader = `# 目录规范基线：启用目录规则时记录的存
 # testdata <目录>：尚未迁入 test/ 目录的测试数据；迁移后删除该行。
 # alias <目录> <跨包别名数> [# 原因]：跨包别名（type/const/var X = pkg.Y），只能缩减，不可新增。
 # forwarder <目录> <一行转发数> [# 原因]：一行转发函数，只能缩减，不可新增。
-# 更新方式：` + WriteCommand + `（只删除或调低条目）。规则见 docs/开发指南.md 第 5 节。
+# 更新方式：` + WriteCommand + `（只删除或调低条目）。规则见 docs/开发指南.md「目录规则」。
 `
 
 // Baseline records the violations that existed when the rules were adopted.

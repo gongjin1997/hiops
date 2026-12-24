@@ -1,4 +1,4 @@
-// 按主机巡检（docs/design/页面设计.md 7.15，D54）：巡检子页的主体。没有结果时是一张卡片：工具栏（登记概况、按主机巡检）和空态；
+// 按主机巡检（页面设计「巡检」，D54）：巡检子页的主体。没有结果时是一张卡片：工具栏（登记概况、按主机巡检）和空态；
 // 有结果时统计卡一行在上，结果卡片在下（Report）。开始巡检的范围和检查项在对话框里选（Setup）。
 import { useEffect, useState, type ReactNode } from 'react'
 import { Link } from '@/lib/router'

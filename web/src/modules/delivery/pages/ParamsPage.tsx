@@ -1,4 +1,4 @@
-// 工程参数（docs/design/页面设计.md 7.10，P1）：部署规划（使用共享 HostPicker）、环境参数、服务参数、结构化规格参数（D26）、证书到期、参数历史。
+// 工程参数（页面设计「工程参数」，列表模式）：部署规划（使用共享 HostPicker）、环境参数、服务参数、结构化规格参数（D26）、证书到期、参数历史。
 import { useMemo, useState } from 'react'
 import { useNavigate, useParams } from '@/lib/router'
 import { siteBoundary, wallTime } from '@/lib/format/calendar'
@@ -457,7 +457,7 @@ function ParamsWorkspace({ env }: { env: string }) {
 
   const base = envHref(env, 'delivery/params')
 
-  // 产品版本决定整页的服务清单：放在工具栏最左端，不可清空（页面设计 7.4）
+  // 产品版本决定整页的服务清单：放在工具栏最左端，不可清空（页面设计「工程参数」）
   const versionFilter: FilterDef[] = activeVersionId
     ? [
         {
@@ -664,7 +664,7 @@ function ParamsWorkspace({ env }: { env: string }) {
     },
   ]
 
-  // 默认列在 1280 宽下放得下（DESIGN.md 5.6）：操作列按 max={2} 收进“更多”，避免自定义服务参数表横向溢出裁切时间列
+  // 默认列在 1280 宽下放得下（DESIGN.md「表格」）：操作列按 max={2} 收进“更多”，避免自定义服务参数表横向溢出裁切时间列
   const serviceParamCols: Column<ServiceParamItem>[] = [
     { key: 'k', title: P.paramCols.key, render: (_, r) => <Mono>{r.key}</Mono> },
     { key: 'map', title: P.paramMapping, width: 140, dataIndex: 'mapping' },
@@ -743,7 +743,7 @@ function ParamsWorkspace({ env }: { env: string }) {
     },
   ]
 
-  // 默认列在 1280 宽下放得下（DESIGN.md 5.6）：参数名占剩余宽度，变更前后的值定宽省略，悬停看全文
+  // 默认列在 1280 宽下放得下（DESIGN.md「表格」）：参数名占剩余宽度，变更前后的值定宽省略，悬停看全文
   const historyCols: Column<ParamHistoryEntry>[] = [
     {
       key: 'at',

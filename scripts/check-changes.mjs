@@ -29,7 +29,7 @@ for (const [c, level, suffix] of [
   const { account, temporaryPassword } = await manager("/accounts", "POST", { username, name }, null, 201);
   const member = await manager("/system" + p + "/members/" + account.id, "PUT", { level });
   assert.equal(member.level, level);
-  // 首次登录用临时密码，先设置新密码（docs/design/页面设计.md 7.9），再用新密码登录
+  // 首次登录用临时密码，先设置新密码（页面设计「首次改密」），再用新密码登录
   await c("/login", "POST", { username, password: temporaryPassword });
   await c("/me/password", "POST", { current: temporaryPassword, new: userpass });
   await c("/login", "POST", { username, password: userpass });

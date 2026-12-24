@@ -93,7 +93,7 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		return save(stdout, stderr, path, *baselinePath, tight)
 	}
 	if findings := Check(report, b, *max); len(findings) > 0 {
-		return fail(stderr, findings, "目录规则见 docs/开发指南.md 第 5 节，代码样例见 examples/")
+		return fail(stderr, findings, "目录规则见 docs/开发指南.md「目录规则」，代码样例见 examples/")
 	}
 	dirs, tests, testdata := b.Len()
 	aliases, forwarders := b.ShimTotals()

@@ -1,4 +1,4 @@
-// 写操作（DESIGN.md 8.4）：成功给浮层提示并刷新相关列表；失败时表单里的错误显示在表单底部，行内操作的错误用浮层提示。
+// 写操作（DESIGN.md「提示与反馈」）：成功给浮层提示并刷新相关列表；失败时表单里的错误显示在表单底部，行内操作的错误用浮层提示。
 import { useEffect, useId, useRef, useState } from 'react'
 import { useMutation, useQueryClient, type QueryKey } from '@tanstack/react-query'
 import { applyFormFieldErrors, isApiError, type FieldNameMapper } from '@/lib/request/errors'

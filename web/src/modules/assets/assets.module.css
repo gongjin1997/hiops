@@ -1,4 +1,4 @@
-/* 资产管理分组样式：仅用令牌（DESIGN.md 4.8）。 */
+/* 资产管理分组样式：仅用令牌（DESIGN.md「颜色」）。 */
 .hintPad {
   padding: 0 1.5rem 0.75rem;
 }
@@ -16,7 +16,7 @@
   overflow: auto;
 }
 
-/* 整页滚动（手机或矮屏，3.6）：蜂窝图按内容撑高，不在卡片里再滚一层（否则 flex 1 1 0 会把它压成只剩内边距）；手机左右留 16 */
+/* 整页滚动（手机或矮屏，DESIGN.md「窄屏与手机」）：蜂窝图按内容撑高，不在卡片里再滚一层（否则 flex 1 1 0 会把它压成只剩内边距）；手机左右留 16 */
 :global([data-hi-flow]) .hexBody {
   flex: none;
   overflow: visible;

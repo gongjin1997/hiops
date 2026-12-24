@@ -102,7 +102,7 @@ function RegisterButton({ primary, ...props }: Scope & { primary: boolean }) {
 
 type Row = ScriptEntry & { registration?: VersionScriptStatus }
 
-// 单元格单行（DESIGN.md 5.6）：次要信息用辅助色跟在主信息后面，放不下省略，悬停看全文
+// 单元格单行（DESIGN.md「表格」）：次要信息用辅助色跟在主信息后面，放不下省略，悬停看全文
 function identity(row?: VersionScriptStatus) {
   if (!row || row.status !== 'approved') return msg.common.empty
   if (row.executeUserSource === 'registered' && row.executeUser) {

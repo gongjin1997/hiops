@@ -1,4 +1,4 @@
-// 服务检查（docs/design/页面设计.md 7.16，P1）：周期性 HTTP/TCP/进程/脚本检查列表、720 抽屉结构化表单（R1 无 JSON）、试运行与运行记录。
+// 服务检查（页面设计「服务检查」，列表模式）：周期性 HTTP/TCP/进程/脚本检查列表、720 抽屉结构化表单（R1 无 JSON）、试运行与运行记录。
 import { useMemo, useState } from 'react'
 import T from '../incidentMessages.json'
 import { useLocation } from '@/lib/router'

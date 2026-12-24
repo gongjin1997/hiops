@@ -1,4 +1,4 @@
-// 蜂窝图（DESIGN.md 5.19）。超过 5000 个成员时，先按调用方提供的分组汇总，进入组内再逐项展示。
+// 蜂窝图（DESIGN.md「蜂窝图」）。超过 5000 个成员时，先按调用方提供的分组汇总，进入组内再逐项展示。
 import {
   Fragment,
   useId,
@@ -530,7 +530,7 @@ function Cells({ overview, initial, drill, restore, ...props }: CellsProps) {
     return { cx: w / 2 + col * w + (row % 2 ? w / 2 : 0), cy: R + row * pitchY, row, col }
   }
 
-  // 原位槽位管理（DESIGN.md 5.19 行为 1）：仅针对成员层，汇总层（overview）按实时分组紧凑排布、不残留空组。
+  // 原位槽位管理（DESIGN.md「蜂窝图」行为 1）：仅针对成员层，汇总层（overview）按实时分组紧凑排布、不残留空组。
   const nextSlotState = overview
     ? null
     : reconcileSlots(slotStateRef.current, mode, Boolean(badFirst), layoutKey, groups, kindOf)

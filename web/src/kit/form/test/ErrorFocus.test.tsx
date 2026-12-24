@@ -1,4 +1,4 @@
-// 受控字段的表单提交没通过时滚到第一个出错的字段并聚焦（DESIGN.md 5.4）；服务端错误到达时定位一次，错误清掉时不动焦点。
+// 受控字段的表单提交没通过时滚到第一个出错的字段并聚焦（DESIGN.md「表单」）；服务端错误到达时定位一次，错误清掉时不动焦点。
 import { useRef, useState } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'

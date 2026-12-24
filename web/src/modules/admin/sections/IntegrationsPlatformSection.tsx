@@ -1,4 +1,4 @@
-// 集成配置 · 执行通道（Salt）、默认上游服务模板与单点登录（OIDC / LDAP）分区（docs/design/页面设计.md 7.10、R1）。
+// 集成配置 · 执行通道（Salt）、默认上游服务模板与单点登录（OIDC / LDAP）分区（页面设计「集成配置」、R1）。
 import { useEffect, useState } from 'react'
 
 import { Plus } from 'lucide-react'

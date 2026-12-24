@@ -1,4 +1,4 @@
-// 浏览器基线（DESIGN.md 1.3）：Chrome、Edge 92 及以上为主，Firefox 尝试支持。
+// 浏览器基线（DESIGN.md「浏览器基线」）：Chrome、Edge 92 及以上为主，Firefox 尝试支持。
 // 这里只补“缺了会直接报错”的接口，在 main.tsx 第一行引入，先于任何业务代码执行。
 // 新代码用到基线以上的接口时，要么在这里补，要么换写法；scripts/check-compat.mjs 拦截清单外的接口。
 

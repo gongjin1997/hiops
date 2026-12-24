@@ -1,9 +1,9 @@
-// 登录与首次改密（docs/design/页面设计.md 7.9）：
+// 登录与首次改密（页面设计「登录」）：
 // - 布局：宽度 ≥ 1024 时左侧是动画（D31，stage/），右侧是标志和表单；更窄时只有表单一列。动画在切换步骤时不重播。
 // - 登录：登录名、密码（可显示）、撑满的大号主按钮；配置了单点登录时下面是“或”和“使用单点登录”。不写“第一次登录”之类的说明。
 // - 双因素：第二步在同一张卡片里，6 位验证码或恢复码；返回第一步时登录名保留。
 // - 首次改密与密码过期：用临时密码登录后 /me 返回须改密，前端只放行这一页；保存后服务端结束全部会话，回到登录页并提示。
-// 登录成功后按返回地址跳转（2.8，只接受同源白名单路径）。
+// 登录成功后按返回地址跳转（DESIGN.md「地址」，只接受同源白名单路径）。
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useNavigate, useSearchParams } from '@/lib/router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
@@ -40,7 +40,7 @@ function loginError(e: unknown): string {
   if (!isApiError(e)) return msg.common.errors.network
   if (e.status === 423) return T.locked
   if (e.status === 429) return T.rateLimited
-  // 临时密码已过期（24 小时内有效）：用服务端的说明，请管理员重设（docs/design/页面设计.md 7.9）
+  // 临时密码已过期（24 小时内有效）：用服务端的说明，请管理员重设（页面设计「首次改密」）
   if (e.code === 'temporary_password_expired') return T.tempExpired
   if (e.status === 401) {
     const left = Number(e.body.remainingAttempts ?? e.details.remainingAttempts)

@@ -1,4 +1,4 @@
-// 进程管理（docs/design/页面设计.md 7.10，P1）：登记与主机关联的进程定义。
+// 进程管理（页面设计「进程管理」，列表模式）：登记与主机关联的进程定义。
 import { useMemo, useState } from 'react'
 
 import { Plus } from 'lucide-react'

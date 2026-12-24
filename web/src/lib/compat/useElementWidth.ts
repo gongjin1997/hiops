@@ -1,5 +1,5 @@
 // 容器查询（@container）要到 Chrome 105 才有。需要按元素自身宽度换排版的组件，用这个钩子量出宽度，
-// 再写成 data-width 之类的属性交给样式（DESIGN.md 1.3）。量不到时（未挂载、测试环境）返回 0。
+// 再写成 data-width 之类的属性交给样式（DESIGN.md「浏览器基线」）。量不到时（未挂载、测试环境）返回 0。
 import { useLayoutEffect, useState, type RefObject } from 'react'
 
 export interface ElementSize {

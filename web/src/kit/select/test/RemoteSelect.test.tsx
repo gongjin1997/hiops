@@ -1,4 +1,4 @@
-// RemoteSelect 底座单测（DESIGN.md 5.3 / 10.3、DEF-FE-01）：默认适应列宽、最大宽度不溢出容器、点击与键盘选择及清除。
+// RemoteSelect 底座单测（DESIGN.md「输入与选择」「改底座的规则」、DEF-FE-01）：默认适应列宽、最大宽度不溢出容器、点击与键盘选择及清除。
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'

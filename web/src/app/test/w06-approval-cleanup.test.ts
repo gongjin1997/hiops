@@ -25,7 +25,7 @@ function collectTsFiles(dir: string): string[] {
   )
 }
 
-describe('W06 & Z6 前端审批清理、只读变更与生产 L3 确认', () => {
+describe('W06 & Z6 前端审批清理、只读变更与生产执行确认', () => {
   const featuresRoot = resolve(process.cwd(), 'src/modules')
   const featureFiles = collectTsFiles(featuresRoot)
 
@@ -75,7 +75,7 @@ describe('W06 & Z6 前端审批清理、只读变更与生产 L3 确认', () => 
     expect(hits).toEqual([])
   })
 
-  it('productionConfirmMeta 在生产环境返回 L3 确认参数，非生产环境返回空配置', () => {
+  it('productionConfirmMeta 在生产环境返回输入环境名称的确认参数，非生产环境返回空配置', () => {
     const prod = productionConfirmMeta(
       {
         id: 'env-prod',

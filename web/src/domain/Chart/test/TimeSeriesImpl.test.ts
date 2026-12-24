@@ -1,4 +1,4 @@
-// 折线图（DESIGN.md 5.19）：前后都没有值的点单独画圆点，不然只有一天有数据时图是空的。
+// 折线图（DESIGN.md「图表」）：前后都没有值的点单独画圆点，不然只有一天有数据时图是空的。
 import { expect, it } from 'vitest'
 import { axisTime, lonePoints } from '../TimeSeriesImpl'
 

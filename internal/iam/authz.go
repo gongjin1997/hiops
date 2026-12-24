@@ -15,7 +15,7 @@ import (
 )
 
 // PermVersionHeader carries a deterministic opaque fingerprint of the caller's
-// current authorization and menu presentation state (DESIGN.md 9.5).
+// current authorization and menu presentation state (DESIGN.md「权限在界面上的表现」).
 const PermVersionHeader = "X-HiOPS-Perm-Version"
 
 // AuthzRequest describes a single simplified authorization decision request (任务书 Z3).
@@ -324,7 +324,7 @@ func (s *Service) EffectivePermissions(ctx context.Context, userID, envID string
 
 // isPermVersionRefreshRoute lists the shell/auth bootstrap endpoints that carry
 // X-HiOPS-Perm-Version on success; business endpoints emit it only on 403/404 denials
-// to avoid per-request overhead on hot data paths (DESIGN.md 9.5).
+// to avoid per-request overhead on hot data paths (DESIGN.md「权限在界面上的表现」).
 func isPermVersionRefreshRoute(pattern string) bool {
 	switch pattern {
 	case "/me", "/me/navigation", "/me/permissions", "/environments":
@@ -415,7 +415,7 @@ func (s *Service) writePermVersionHeader(w http.ResponseWriter, r *http.Request,
 }
 
 // isSecurityGateExemptRoute lists only the routes strictly required during
-// forced password change (P5-20 #2 / docs/design/页面设计.md 7.9):
+// forced password change (P5-20 #2 / 页面设计「首次改密」):
 // login/logout bootstrap, reading forced-change state (/me, /session),
 // changing password (/me/password), and signing out (/logout, /account/revoke).
 func isSecurityGateExemptRoute(pattern string) bool {

@@ -10,7 +10,7 @@ import { ConfirmProvider } from '@/kit'
 import { Component } from '../../routes'
 import L from '../../topology/messages.json'
 
-// 业务拓扑 › 删除节点（页面设计 7.10，P6-09）：菜单里给能改名的节点加“删除”，L2 确认；能不能删由服务端定，拒绝原因留在确认框里。
+// 业务拓扑 › 删除节点（页面设计「业务拓扑」，P6-09）：菜单里给能改名的节点加“删除”，普通确认；能不能删由服务端定，拒绝原因留在确认框里。
 const read = 'cmdb.asset:read'
 const write = 'cmdb.asset:write'
 const row = { id: 'p/+甲', name: '原业务', appid: 'app-a', level: 'business', hostIds: [] }

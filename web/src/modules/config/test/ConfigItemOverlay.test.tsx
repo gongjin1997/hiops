@@ -1,4 +1,4 @@
-// 配置项的新建和编辑是盖在来处页面上的对话框（DESIGN.md 5.14 盖在页面上的地址，页面设计 7.10）：
+// 配置项的新建和编辑是盖在来处页面上的对话框（DESIGN.md「弹出层」盖在页面上的地址，页面设计「配置中心」）：
 // 在列表上打开，下面还是列表；关闭、保存都回到来处。直接打开地址时，新建下面是列表，编辑下面是详情。
 // 同时核对详情页结构：操作在“当前内容”的标题行，修订历史铺满右栏；只读成员看不到操作。
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
@@ -156,7 +156,7 @@ it('列表上点编辑：对话框盖在列表上，不换成详情；保存成�
   expect(screen.getByRole('link', { name: item.key, hidden: true })).toBeTruthy()
   expect(screen.queryByRole('heading', { name: D.value })).toBeNull()
   await waitFor(() => expect((fieldEl('value') as HTMLInputElement).value).toBe('64'))
-  // 必填的键在最前（DESIGN.md 5.4 字段顺序），表单读完后焦点落在键上（5.14），不停在关闭按钮上
+  // 必填的键在最前（DESIGN.md「表单」字段顺序），表单读完后焦点落在键上（DESIGN.md「弹出层」），不停在关闭按钮上
   const F = T.itemForm
   expect(
     [...dialog.querySelectorAll('[data-form-item] label[for]')].map((l) => l.textContent),

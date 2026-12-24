@@ -1,4 +1,4 @@
-// 基础数据（docs/design/页面设计.md 7.10，P1）：企业 › 区域 › 安全域的树形表格，是这三级数据的唯一来源，主机和区域规则直接引用。
+// 基础数据（页面设计「基础数据」，列表模式）：企业 › 区域 › 安全域的树形表格，是这三级数据的唯一来源，主机和区域规则直接引用。
 // 行操作：编辑在第一位，企业和区域接着是新增下级，其余（复制、删除）在“更多”里；有下级时不能删，说明下级数。
 import { useEffect, useMemo, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'

@@ -1,4 +1,4 @@
-// 制品规则（docs/design/页面设计.md 7.10，P2 主从页）：左栏规则组（侧栏列表，组的编辑、删除在组的“更多”菜单里），
+// 制品规则（页面设计「制品规则」，主从模式）：左栏规则组（侧栏列表，组的编辑、删除在组的“更多”菜单里），
 // 右栏一行工具栏（搜索、刷新、新建规则）和规则表；路径列等宽换行显示全文，不截断。
 import { useEffect, useMemo, useRef, useState, type RefObject } from 'react'
 
@@ -364,7 +364,7 @@ export function ArtifactRulesPage() {
   const openNewRule = () => setEditRule('new')
   const openEditRule = (r: ArtifactRule) => setEditRule(r)
 
-  // 单元格单行（DESIGN.md 5.6）：路径放不下时省略，悬停看全文；有未配置的变量时参数替换列先标出来
+  // 单元格单行（DESIGN.md「表格」）：路径放不下时省略，悬停看全文；有未配置的变量时参数替换列先标出来
   const cols: Column<ArtifactRule>[] = [
     {
       key: 'cn',

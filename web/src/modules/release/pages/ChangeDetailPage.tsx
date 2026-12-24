@@ -1,4 +1,4 @@
-// DESIGN 7.12. Only persisted decisions, batch links and release task results carry evidence.
+// 页面设计「变更管理」. Only persisted decisions, batch links and release task results carry evidence.
 import { useParams, useSearchParams } from '@/lib/router'
 
 import { msg } from '@/i18n'

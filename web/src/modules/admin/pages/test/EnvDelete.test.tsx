@@ -1,4 +1,4 @@
-// 删除环境（P6-15，docs/design/页面设计.md 7.7）：L3 输入环境名称确认；安装时创建的环境禁用并写明原因；失败留在确认框；没有写权限时没有这一项。
+// 删除环境（P6-15，页面设计「环境管理」）：输入环境名称确认；安装时创建的环境禁用并写明原因；失败留在确认框；没有写权限时没有这一项。
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'

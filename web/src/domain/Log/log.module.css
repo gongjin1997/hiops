@@ -1,4 +1,4 @@
-/* 日志（DESIGN.md 5.16）：fill-1 底，13/20 等宽，行号辅助色；不用深色主题 */
+/* 日志（DESIGN.md「代码与日志」）：fill-1 底，13/20 等宽，行号辅助色；不用深色主题 */
 .box {
   position: relative;
   min-width: 0;
@@ -113,7 +113,7 @@
   font-family: theme(fontFamily.sans);
 }
 
-/* 整页滚动（手机或矮屏，3.6）：填满模式没有可填的高度，改成固定高度，在框里滚动 */
+/* 整页滚动（手机或矮屏，DESIGN.md「窄屏与手机」）：填满模式没有可填的高度，改成固定高度，在框里滚动 */
 @media (max-height: 599px), (max-width: 767px) {
   .box:not(.bordered):not(.full) {
     flex: none;

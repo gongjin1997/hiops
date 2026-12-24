@@ -1,4 +1,4 @@
-/* 离线使用手册页样式（DESIGN.md 第 3、4 节）：仅用设计令牌，兼容 Chrome 92。 */
+/* 离线使用手册页样式（DESIGN.md「布局」「视觉」）：仅用设计令牌，兼容 Chrome 92。 */
 .reader {
   flex: 1 1 0;
   min-height: 0;

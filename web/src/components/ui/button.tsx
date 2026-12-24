@@ -59,7 +59,7 @@ export interface ButtonProps
 }
 
 /**
- * 按钮尺寸由位置决定（DESIGN.md 5.1）：卡片头、分区标题、提示条、小卡片的空态里统一用小号，由底座给，
+ * 按钮尺寸由位置决定（DESIGN.md「按钮」）：卡片头、分区标题、提示条、小卡片的空态里统一用小号，由底座给，
  * 页面不写 size；写了的以写的为准。盖层里重新从默认尺寸开始。
  */
 export const ButtonSizeContext = React.createContext<ButtonProps['size']>(undefined)

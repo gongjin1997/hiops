@@ -1,4 +1,4 @@
-// 接口路由（docs/design/页面设计.md 7.10，P1）：统一的协议和域名地址，供接口引用；编辑用抽屉。
+// 接口路由（页面设计「接口路由」，列表模式）：统一的协议和域名地址，供接口引用；编辑用抽屉。
 import { useMemo, useState } from 'react'
 
 import { Plus } from 'lucide-react'

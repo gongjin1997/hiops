@@ -124,7 +124,7 @@ type ExecutionQuery = {
   offset: number
 }
 
-// 列表里有进行中的执行时每 15 秒刷新一次，都到终态后停（DESIGN.md 6 P1、8.5）
+// 列表里有进行中的执行时每 15 秒刷新一次，都到终态后停（DESIGN.md「页面模式」的列表、DESIGN.md「刷新与实时数据」）
 const ACTIVE_EXECUTION = new Set(['queued', 'pending', 'running', 'paused', 'cancelling'])
 
 export const useUnifiedExecutions = (env: string, query: ExecutionQuery, zone: string) =>

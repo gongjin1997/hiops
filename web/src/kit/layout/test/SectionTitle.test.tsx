@@ -1,4 +1,4 @@
-// 分区标题（DESIGN.md 5.1、5.6）：右侧的操作由底座排成一组并给小号，页面不用自己包一层排间距，也不写 size。
+// 分区标题（DESIGN.md「按钮」「表格」）：右侧的操作由底座排成一组并给小号，页面不用自己包一层排间距，也不写 size。
 import { cleanup, render, screen } from '@testing-library/react'
 import { afterEach, expect, it } from 'vitest'
 import { Button } from '@/kit'

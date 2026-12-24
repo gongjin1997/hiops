@@ -1,4 +1,4 @@
-// 交付工程步骤工作台右侧内容（docs/design/页面设计.md 7.3）：按当前步骤键渲染场景确认、脚本核对、现场规划、部署前检查、分层部署、服务调测和验收报告。
+// 交付工程步骤工作台右侧内容（页面设计「工程详情」）：按当前步骤键渲染场景确认、脚本核对、现场规划、部署前检查、分层部署、服务调测和验收报告。
 import { useEffect, useId, useMemo, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from '@/lib/router'
 
@@ -537,7 +537,7 @@ function SitePlanVerifyStep({ env, project }: { env: string; project: DeliveryPr
 
 // ───────────── 4. 部署前检查与计划预览 ─────────────
 
-// 同类的提示合成一条（DESIGN.md 5.12）：几条警告列在同一个警告提示条里，不一条叠一条
+// 同类的提示合成一条（DESIGN.md「提示与反馈」）：几条警告列在同一个警告提示条里，不一条叠一条
 function PlanWarnings({ project }: { project: DeliveryProject }) {
   const databases = [...new Set(project.skippedRollbackDatabases)]
   const warnings = [...new Set(project.warnings)]
@@ -561,7 +561,7 @@ function checkResult(item: PlanItem) {
   return <Status domain="check" value={item.checkStatus} />
 }
 
-/** 单元格单行（DESIGN.md 5.6）：放不下省略，悬停看全文。 */
+/** 单元格单行（DESIGN.md「表格」）：放不下省略，悬停看全文。 */
 function OneLine({ value, mono }: { value?: string; mono?: boolean }) {
   if (!value) return <>{msg.common.empty}</>
   return <span title={value}>{mono ? <Mono>{value}</Mono> : value}</span>
@@ -575,7 +575,7 @@ const targetColumn: Column<PlanRow> = {
   render: (_, r) => <OneLine mono value={r.target} />,
 }
 
-// 服务和目标合在一列：目标用辅助色跟在服务名后面（DESIGN.md 5.6），给“说明”留出宽度
+// 服务和目标合在一列：目标用辅助色跟在服务名后面（DESIGN.md「表格」），给“说明”留出宽度
 const planColumns: Column<PlanRow>[] = [
   {
     key: 'svc',

@@ -1,6 +1,6 @@
 // 系统管理分组纯辅助函数：级别映射、账号状态、令牌健康度、文件大小格式化与文本行解析。
 
-/** 将后端环境角色/级别（admin/manage、operator/operate、viewer/read）归入三档环境级别（DESIGN.md 8.7）。 */
+/** 将后端环境角色/级别（admin/manage、operator/operate、viewer/read）归入三档环境级别（DESIGN.md「权限在界面上的表现」）。 */
 export type EnvLevelRole = 'admin' | 'operator' | 'viewer'
 export type EnvLevelCode = 'manage' | 'operate' | 'read'
 
@@ -25,7 +25,7 @@ export interface AccountState {
   tempPasswordExpiresAt?: string
 }
 
-/** 显示用的账号状态（docs/design/页面设计.md 7.17）：锁定期内为“已锁定”，否则就是账号状态（正常、待设密码、已停用）。 */
+/** 显示用的账号状态（页面设计「用户管理」）：锁定期内为“已锁定”，否则就是账号状态（正常、待设密码、已停用）。 */
 export function accountDisplayStatus(a: AccountState, nowMs = Date.now()): string {
   return a.status !== 'disabled' && !!a.lockedUntil && Date.parse(a.lockedUntil) > nowMs
     ? 'locked'
@@ -84,7 +84,7 @@ export function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GiB`
 }
 
-/** 常用 IANA 维护时区选项（docs/design/页面设计.md 7.10）。 */
+/** 常用 IANA 维护时区选项（页面设计「系统管理」）。 */
 export const TIMEZONE_OPTIONS = [
   'Asia/Shanghai',
   'Asia/Hong_Kong',

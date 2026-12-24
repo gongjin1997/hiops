@@ -1,5 +1,5 @@
-// 删除主机（P6-09，docs/design/页面设计.md 7.6，决策 D59）：勾选后批量操作条里“删除”；只打删除标记。
-// 一台、非生产环境是普通确认；多台输入环境名称，生产环境的一台输入主机名（DESIGN 8.3 的 L3）；
+// 删除主机（P6-09，页面设计「主机资产」，决策 D59）：勾选后批量操作条里“删除”；只打删除标记。
+// 一台、非生产环境是普通确认；多台输入环境名称，生产环境的一台输入主机名（DESIGN.md「危险操作与生产确认」）；
 // 有一台不能删时整批不删，原因留在确认框里；只读成员没有勾选框。
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
@@ -212,7 +212,7 @@ describe('删除主机（P6-09）', () => {
   })
 })
 
-// 页面设计 7.6：批量退役排在删除前面，可以在单台主机上恢复；逐台退役，个别失败不影响其余。
+// 页面设计「主机资产」：批量退役排在删除前面，可以在单台主机上恢复；逐台退役，个别失败不影响其余。
 describe('批量退役主机', () => {
   const batchRetire = () => {
     const buttons = screen.getAllByRole('button', { name: H.retireSelected })

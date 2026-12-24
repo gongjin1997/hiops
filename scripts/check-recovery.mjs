@@ -178,7 +178,7 @@ try {
   await req("/system" + p + "/members/" + account.id, "PUT", {
     role: "operator",
   });
-  // 首次登录用平台生成的临时密码，先设置新密码（docs/design/页面设计.md 7.9），改密后全部会话结束，再用新密码登录
+  // 首次登录用平台生成的临时密码，先设置新密码（页面设计「首次改密」），改密后全部会话结束，再用新密码登录
   await req("/login", "POST", { username: account.username, password: temporaryPassword });
   await req("/me/password", "POST", { current: temporaryPassword, new: operatorPassword });
   await req("/login", "POST", {

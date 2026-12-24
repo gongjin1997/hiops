@@ -1,4 +1,4 @@
-// 部署模板编辑器（docs/design/页面设计.md 7.4，P6）：基础信息、步骤编排器、模板参数（含批量粘贴）、堆栈运维配置（命令 + 状态检查）。
+// 部署模板编辑器（页面设计「部署模板」，编排器模式）：基础信息、步骤编排器、模板参数（含批量粘贴）、堆栈运维配置（命令 + 状态检查）。
 // 基础信息页两栏（D25）：右边是模板概况（步骤、参数、运维的数量，缺执行条件的步骤）和接下来要做的事，点一下就切到对应页签。
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useParams, useSearchParams } from '@/lib/router'
@@ -595,7 +595,7 @@ function TemplateEditor({ env, id, app }: { env: string; id?: string; app?: stri
     isApiError(save.error)
       ? save.error.fieldErrors.find((f) => f.field === key)?.message
       : undefined
-  // 堆栈运维是单独保存的配置：在这个页签里页脚的主操作换成“保存运维配置”，一个视图只有一个主按钮（DESIGN.md 5.1，D45）
+  // 堆栈运维是单独保存的配置：在这个页签里页脚的主操作换成“保存运维配置”，一个视图只有一个主按钮（DESIGN.md「按钮」，D45）
   const opsFooter =
     tab === 'ops' &&
     !converted &&

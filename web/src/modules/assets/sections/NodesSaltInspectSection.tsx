@@ -1,4 +1,4 @@
-// 执行节点的两个子页（docs/design/页面设计.md 7.15，D54）：Salt 通道（P3：左栏摘要和分区导航，右栏主控、Minion 归属、受管文件）
+// 执行节点的两个子页（页面设计「执行节点」，D54）：Salt 通道（对象详情模式：左栏摘要和分区导航，右栏主控、Minion 归属、受管文件）
 // 与巡检（统计卡一行 + 结果卡片，登记概况在抽屉里）。不分页签，卡片里不再套卡片。
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'

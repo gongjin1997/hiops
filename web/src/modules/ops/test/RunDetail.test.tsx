@@ -1,4 +1,4 @@
-// 执行记录详情（DESIGN.md P7）：左栏是摘要和目标，右栏是进度、所选目标的事实和它的输出；类型显示中文名称。
+// 执行记录详情（DESIGN.md「页面模式」的执行详情）：左栏是摘要和目标，右栏是进度、所选目标的事实和它的输出；类型显示中文名称。
 // 待核对的处理按钮在右栏的提示条里，左栏的目标表没有操作列。
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'

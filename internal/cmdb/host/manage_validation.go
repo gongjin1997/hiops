@@ -71,7 +71,7 @@ func init() {
 				SuccessStatus:   "201",
 				RequestSchema:   "CreateHostUsageRequest",
 				ResponseSchema:  "HostReqView",
-				Description:     "按 DESIGN 7.6 直接登记主机使用并即时生效为 assigned（无审批环节），已退役主机不可登记使用。",
+				Description:     "直接登记主机使用并即时生效为 assigned（无审批环节），已退役主机不可登记使用。",
 			},
 			"POST " + base + "/{hostId}/requests/{requestId}/return": {
 				QueryParameters:     usageKey,

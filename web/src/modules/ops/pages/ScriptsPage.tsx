@@ -1,4 +1,4 @@
-// 脚本仓库（docs/design/页面设计.md 7.10，P1）：管理 Shell/Python 运维脚本（使用 CodeEditor，R1 允许范围），保存即按摘要登记并支持停用与跳转执行。
+// 脚本仓库（页面设计「脚本仓库」，列表模式）：管理 Shell/Python 运维脚本（使用 CodeEditor，R1 允许范围），保存即按摘要登记并支持停用与跳转执行。
 import { useMemo, useState } from 'react'
 import { skipToken, useQuery } from '@tanstack/react-query'
 import { useNavigate } from '@/lib/router'

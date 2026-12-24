@@ -1,4 +1,4 @@
-/* 交付管理分组样式：仅用设计令牌（DESIGN.md 4.8）。 */
+/* 交付管理分组样式：仅用设计令牌（DESIGN.md「颜色」）。 */
 .planFilter[aria-pressed='false'] {
   opacity: 0.5;
 }
@@ -35,7 +35,7 @@
   white-space: nowrap;
 }
 
-/* 整页滚动（手机或矮屏，3.6）：按内容撑高，不在卡片里再滚一层；手机左右留 16 */
+/* 整页滚动（手机或矮屏，DESIGN.md「窄屏与手机」）：按内容撑高，不在卡片里再滚一层；手机左右留 16 */
 :global([data-hi-flow]) .scroll {
   flex: none;
   overflow: visible;

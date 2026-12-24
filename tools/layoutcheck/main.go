@@ -1,5 +1,5 @@
 // Command layoutcheck enforces the directory rules in docs/开发指南.md
-// section 5 against the baseline in tools/layout.baseline.
+// 「目录规则」 against the baseline in tools/layout.baseline.
 package main
 
 import (

@@ -113,7 +113,7 @@ func TestNewSPAServesCanonicalRoutesAssetsAndLegacyRedirects(t *testing.T) {
 }
 
 // TestPrecompressedAssets checks the build-time .br/.gz siblings are served for clients that
-// accept them, and that the decoded gzip body is byte-identical to the plain asset (DESIGN.md 9.8).
+// accept them, and that the decoded gzip body is byte-identical to the plain asset.
 func TestPrecompressedAssets(t *testing.T) {
 	h := web.Handler()
 	rec := httptest.NewRecorder()

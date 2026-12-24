@@ -8,7 +8,7 @@ import { authKeys } from '@/lib/auth'
 import { ConfirmProvider } from '@/kit'
 import { NodesPage } from '../NodesPage'
 
-// 执行节点 › 轮换脚本密钥（页面设计 7.15，P6-09）：管理员对启用的节点轮换脚本签名密钥，先确认，结果写明新版本。
+// 执行节点 › 轮换脚本密钥（页面设计「执行节点」，P6-09）：管理员对启用的节点轮换脚本签名密钥，先确认，结果写明新版本。
 const nodes = [
   {
     id: 'src',

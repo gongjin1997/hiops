@@ -1,5 +1,5 @@
-// 集成配置 › 运行与保留的“后台任务”（docs/design/页面设计.md 7.10，P6-15）：读 GET /system/scheduler/status，
-// 每类后台任务一行（排队、执行中、需要关注），展开行看这类任务最近 10 次失败。表格嵌在分区里，全部列在约 700 宽内放得下（DESIGN.md 5.6）。
+// 集成配置 › 运行与保留的“后台任务”（页面设计「集成配置」，P6-15）：读 GET /system/scheduler/status，
+// 每类后台任务一行（排队、执行中、需要关注），展开行看这类任务最近 10 次失败。表格嵌在分区里，全部列在约 700 宽内放得下（DESIGN.md「表格」）。
 import { useMemo } from 'react'
 
 import type { FailureSummary, KindStatus } from '@/api/schema'

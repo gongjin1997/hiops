@@ -1,4 +1,4 @@
-// 环境详情 · 接口调用规则、容器集群与交付文件分区（docs/design/页面设计.md 7.7、D1、R1、R2）。
+// 环境详情 · 接口调用规则、容器集群与交付文件分区（页面设计「环境管理」、D1、R1、R2）。
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { ChevronRight, Folder, Plus, Upload } from 'lucide-react'
 import { msg } from '@/i18n'

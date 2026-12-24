@@ -47,7 +47,7 @@ const options = Object.entries(D.scenario).map(([value, label]) => ({ value, lab
 const denied = (error: unknown) =>
   isApiError(error) && (error.status === 401 || error.status === 403)
 
-/** 交付台账（docs/design/页面设计.md 7.3）：交付管理下单独的菜单项，一张填满的列表卡片。 */
+/** 交付台账（页面设计「交付台账」）：交付管理下单独的菜单项，一张填满的列表卡片。 */
 export function LedgerPage() {
   const env = useRequiredEnvId()
   return (

@@ -1,4 +1,4 @@
-// 产品版本（docs/design/页面设计.md 7.10，P1）：不可变产品版本库，支持从交付对象存储引入清单第 2 版。
+// 产品版本（页面设计「产品版本」，列表模式）：不可变产品版本库，支持从交付对象存储引入清单第 2 版。
 import { useMemo, useState } from 'react'
 import { Plus } from 'lucide-react'
 import type { ImportRequest } from '@/api/schema'
@@ -127,7 +127,7 @@ function VersionList({
     },
   )
 
-  // 1280 宽下默认的列放得下（DESIGN.md 5.6）：可升级来源、引入人默认隐藏，需要时在列设置里打开
+  // 1280 宽下默认的列放得下（DESIGN.md「表格」）：可升级来源、引入人默认隐藏，需要时在列设置里打开
   const cols: Column<ProductVersionListItem>[] = [
     {
       key: 'ver',

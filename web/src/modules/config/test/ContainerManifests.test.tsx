@@ -1,4 +1,4 @@
-// 配置文件 › 容器清单的右栏结构（页面设计 7.10，DESIGN.md 3.4）：没选服务时打开第一个；页签在右栏顶部，
+// 配置文件 › 容器清单的右栏结构（DESIGN.md「内容区与卡片」、页面设计「容器清单」）：没选服务时打开第一个；页签在右栏顶部，
 // 内容直接铺满右栏（PaneFill），不再套一层卡片；修订历史是一张表，待确认的提议可以采用或忽略。
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'

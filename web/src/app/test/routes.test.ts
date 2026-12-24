@@ -1,5 +1,5 @@
 // @vitest-environment node
-// 构建时的导航校验（DESIGN.md 2.10 第 2 条、9.9 导航校验）：校验失败则构建失败。
+// 构建时的导航校验（DESIGN.md「导航」「检查」导航校验）：校验失败则构建失败。
 import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'

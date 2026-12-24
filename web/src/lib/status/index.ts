@@ -1,4 +1,4 @@
-// 状态字典（DESIGN.md 5.11、8.2）：所有状态归入五类，每类有固定的颜色和形状。
+// 状态字典（DESIGN.md「状态与进度」）：所有状态归入五类，每类有固定的颜色和形状。
 // 页面不得自己写状态颜色；字典里没有的值按中性显示原值，不报错、不留空，开发环境在控制台提示缺失。
 import { msg } from '@/i18n'
 
@@ -292,7 +292,7 @@ export function statusOf<D extends StatusDomain>(
 }
 
 /**
- * 查非状态类的业务枚举标签（动作、类型、来源、范围等，W08 / DESIGN.md 5.11）。
+ * 查非状态类的业务枚举标签（动作、类型、来源、范围等，W08 / DESIGN.md「状态与进度」）。
  * 空值显示“—”；字典里没有的值原样返回并在开发环境控制台提示缺失。
  */
 export function labelOf(
@@ -323,7 +323,7 @@ export function statusOptions<D extends StatusDomain>(
 export const statusTone = (domain: StatusDomain, value: string | null | undefined): Tone =>
   statusOf(domain, value).tone
 
-/** 是否为终态（用于停止轮询、断开事件流，8.5 第 4 条）。 */
+/** 是否为终态（用于停止轮询、断开事件流，DESIGN.md「刷新与实时数据」）。 */
 export function isTerminal(domain: StatusDomain, value: string | null | undefined): boolean {
   const t = statusOf(domain, value).tone
   if (t === 'processing') return false

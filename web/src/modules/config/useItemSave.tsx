@@ -123,7 +123,7 @@ export function useItemSave({
   }
 
   // 守卫先随成功状态解除，跳转不使用可能在另一环境触发的计时器。
-  // 从列表或详情打开的回到来处（DESIGN.md 5.14）；直接打开地址的到详情。只跳一次，重渲染不能再后退一步。
+  // 从列表或详情打开的回到来处（DESIGN.md「弹出层」）；直接打开地址的到详情。只跳一次，重渲染不能再后退一步。
   const from = useOverlayBackground()
   const left = useRef(false)
   useEffect(() => {
