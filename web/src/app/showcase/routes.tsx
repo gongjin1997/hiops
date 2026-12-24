@@ -376,6 +376,7 @@ export function Component() {
           />
           <NoMatchState title={T.states.noMatch} onClear={() => undefined} />
           <ErrorState error={new Error(T.states.error)} onRetry={() => undefined} />
+          <ForbiddenState />
           <Loading rows={3} />
         </div>
       </Section>

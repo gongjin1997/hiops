@@ -66,13 +66,29 @@ export default defineConfig({
     sourcemap: false,
     chunkSizeWarningLimit: 1200,
     rollupOptions: {
+      // 分包互相引用成环时，先执行的那块会用到还没初始化的变量，页面整个打不开；
+      // 开发服务器和单元测试都看不出来，所以构建时直接报错
+      onwarn(warning, log) {
+        if (warning.code === 'CIRCULAR_CHUNK' || warning.code === 'CYCLIC_CROSS_CHUNK_REEXPORT')
+          throw new Error(warning.message)
+        log(warning)
+      },
       output: {
         hashCharacters: 'hex',
         // 大的第三方库各自成块：升级业务代码时浏览器不用重新下载它们；图表和编辑器只在用到的页面加载
         manualChunks(id) {
           if (/[\\/]src[\\/]i18n[\\/]/.test(id)) return 'i18n'
+          // 打包器自己的辅助函数和几个库共用的小包跟着最底层的 react 走。留给打包器自己分，它们会落进 ui，
+          // react 反过来引用 ui，两块成环，页面一打开就报“变量还没初始化”
+          if (/commonjsHelpers|vite[\\/]preload-helper/.test(id)) return 'react'
           if (!id.includes('node_modules')) return
-          if (/[\\/](react|react-dom|react-router|scheduler)[\\/]/.test(id)) return 'react'
+          // 从 node_modules 起整段匹配：只写 react-dom 会把 @floating-ui/react-dom 也算进来，又成环
+          if (
+            /node_modules[\\/](react|react-dom|react-router|scheduler|cookie|set-cookie-parser|tslib|use-sync-external-store|@babel)[\\/]/.test(
+              id,
+            )
+          )
+            return 'react'
           if (
             /[\\/](@radix-ui|@floating-ui|@rc-component|sonner|lucide-react|react-day-picker)[\\/]/.test(
               id,

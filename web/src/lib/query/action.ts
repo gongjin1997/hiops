@@ -3,7 +3,10 @@ import { useEffect, useId, useRef, useState } from 'react'
 import { useMutation, useQueryClient, type QueryKey } from '@tanstack/react-query'
 import { applyFormFieldErrors, isApiError, type FieldNameMapper } from '@/lib/request/errors'
 import { msg } from '@/i18n'
-import { type FormInstance, internalError, toast } from '@/kit'
+// 不从 @/kit 总入口引：底座里的表单和确认框也用这个文件，绕回总入口会让分包成环
+import { internalError } from '@/kit/feedback/request-error'
+import { toast } from '@/kit/feedback/toast'
+import type { FormInstance } from '@/kit/form/form'
 
 export interface ActionOptions<V, R, F = unknown> {
   /** 成功提示；不给则不提示 */

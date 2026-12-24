@@ -152,7 +152,7 @@ function Registry({ actor, write }: { actor: string; write: boolean }) {
     {
       key: 'name',
       title: L.name,
-      width: 136,
+      width: 128,
       render: (_, row) => (
         <div className="flex items-center gap-1">
           <NameLink
@@ -168,7 +168,7 @@ function Registry({ actor, write }: { actor: string; write: boolean }) {
         </div>
       ),
     },
-    { key: 'env', title: L.env, width: 112, render: (_, row) => envLabel(row.envId) },
+    { key: 'env', title: L.env, width: 106, render: (_, row) => envLabel(row.envId) },
     {
       key: 'bucket',
       title: msg.admin.env.storage.bucket,
