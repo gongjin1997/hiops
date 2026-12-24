@@ -152,16 +152,14 @@ export function executionGraph(
         steps: [],
       })
     }
-    columns
-      .get(member)!
-      .steps.push({
-        id: step.id,
-        key: step.stepKey,
-        label: step.name || step.stepKey,
-        type: step.executorType,
-        status: step.status,
-        deps: step.dependsOn ?? [],
-      })
+    columns.get(member)!.steps.push({
+      id: step.id,
+      key: step.stepKey,
+      label: step.name || step.stepKey,
+      type: step.executorType,
+      status: step.status,
+      deps: step.dependsOn ?? [],
+    })
   }
   return Array.from(columns.values())
 }

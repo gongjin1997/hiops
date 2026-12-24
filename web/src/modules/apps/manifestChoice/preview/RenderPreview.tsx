@@ -186,7 +186,7 @@ function Action({
         <FormDrawer open readOnly title={L.title} onSubmit={close} onClose={close}>
           <div className="flex flex-col gap-4">
             <Notice>{L.notice}</Notice>
-            <div className="grid grid-cols-12 gap-x-6">
+            <div className="grid grid-cols-12 gap-x-6 gap-y-5">
               <div className="col-span-12 min-w-0 lg:col-span-6">
                 <Field label={M.serviceName}>{target.service}</Field>
               </div>

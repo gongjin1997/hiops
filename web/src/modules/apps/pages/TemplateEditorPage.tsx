@@ -467,7 +467,6 @@ function TemplateEditor({ env, id, app }: { env: string; id?: string; app?: stri
     if (!name.trim()) {
       setBasicError(E.required(E.name))
       setBasicFocusTick((n) => n + 1)
-      void toast.error(E.required(E.name))
       setTab('basic')
       return
     }
@@ -969,8 +968,8 @@ function TemplateEditor({ env, id, app }: { env: string; id?: string; app?: stri
               </>
             }
           >
-            <div ref={basicBox}>
-              <div className="grid grid-cols-12 gap-x-6">
+            <div ref={basicBox} className="flex flex-col gap-5">
+              <div className="grid grid-cols-12 gap-x-6 gap-y-5">
                 <div className="col-span-12 min-w-0 lg:col-span-6">
                   <Field
                     data-field="name"

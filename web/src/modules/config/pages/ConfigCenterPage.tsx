@@ -147,7 +147,7 @@ function ConfigCenterContent({ env, canWrite }: { env: string; canWrite: boolean
     {
       key: 'key',
       title: T.items.cols.key,
-      width: 176,
+      width: 256,
       ellipsis: true,
       render: (_, r) => (
         <NameLink to={envHref(env, `config/items/${encodeURIComponent(r.id)}`)}>

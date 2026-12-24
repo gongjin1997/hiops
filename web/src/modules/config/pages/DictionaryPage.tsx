@@ -604,21 +604,14 @@ function ItemDrawer({
               <NumberInput min={0} max={100000} precision={0} />
             </Form.Item>
           </div>
-          <div className="col-span-12 min-w-0 lg:col-span-6">
-            {!item?.encrypted && (
-              <>
-                <Form.Item name="extValue2" label={D.ext(2)}>
+          {!item?.encrypted &&
+            ([2, 3, 4] as const).map((n) => (
+              <div key={n} className="col-span-12 min-w-0 lg:col-span-6">
+                <Form.Item name={`extValue${n}`} label={D.ext(n)}>
                   <Input />
                 </Form.Item>
-                <Form.Item name="extValue3" label={D.ext(3)}>
-                  <Input />
-                </Form.Item>
-                <Form.Item name="extValue4" label={D.ext(4)}>
-                  <Input />
-                </Form.Item>
-              </>
-            )}
-          </div>
+              </div>
+            ))}
         </div>
       </Form>
     </FormDrawer>

@@ -650,7 +650,7 @@ export function StepOrchestrator({
               >
                 {C.disabledStep}
               </Checkbox>
-              <div className="grid grid-cols-12 gap-x-6">
+              <div className="grid grid-cols-12 gap-x-6 gap-y-5">
                 <div className="col-span-12 min-w-0 lg:col-span-6">
                   <Field label={S.name} data-field="name" error={fieldError(activeIssues, 'name')}>
                     <Input
@@ -792,7 +792,7 @@ export function StepOrchestrator({
                   {apiActive ? L.invalidPolicy : Q.invalidPolicy}
                 </Notice>
               )}
-              <div className="grid grid-cols-12 gap-x-6">
+              <div className="grid grid-cols-12 gap-x-6 gap-y-5">
                 <div className="col-span-12 min-w-0 lg:col-span-6">
                   <Field
                     label={S.retryCount}

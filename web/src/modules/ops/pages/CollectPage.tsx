@@ -405,7 +405,7 @@ function CollectForm({
           placeholder={directory ? 'app/error.log' : '/opt/hiops/files/app/error.log'}
         />
       </Field>
-      <div className="grid grid-cols-12 gap-x-6">
+      <div className="grid grid-cols-12 gap-x-6 gap-y-5">
         <div className="col-span-12 min-w-0 lg:col-span-6">
           <Field required label={T.range} help={directory && !tail ? T.fullHelp : undefined}>
             <RadioGroup

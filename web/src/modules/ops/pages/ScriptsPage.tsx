@@ -128,7 +128,7 @@ function Registry({
     {
       key: 'sha',
       title: S.cols.digest,
-      width: 168,
+      width: 192,
       render: (_, r) => <CopyText value={r.sha256} />,
     },
     {

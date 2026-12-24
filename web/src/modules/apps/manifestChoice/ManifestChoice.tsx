@@ -48,7 +48,7 @@ export function ManifestChoice({ env, config, fields, issues, readOnly, update }
   const id = text(config.manifestRevisionId)
   return (
     <div className="flex flex-col gap-2" role="group" aria-label={L.choose}>
-      <div className="grid grid-cols-12 gap-x-6">
+      <div className="grid grid-cols-12 gap-x-6 gap-y-5">
         <div className="col-span-12 min-w-0 lg:col-span-6">
           <div data-field="serviceName">
             <Field label={M.serviceName} required error={fieldError(issues, 'serviceName')}>

@@ -556,7 +556,7 @@ function StackForm({
     >
       <FormLock locked={checking || submitMutation.isPending}>
         <div className="flex flex-col gap-5">
-          <div className="grid grid-cols-12 gap-x-6">
+          <div className="grid grid-cols-12 gap-x-6 gap-y-5">
             <div className="col-span-12 min-w-0 lg:col-span-6">
               <Field label={C.name} htmlFor="stack-name">
                 <div className="flex gap-2">

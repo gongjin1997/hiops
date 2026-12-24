@@ -1,12 +1,5 @@
 /* 监控告警分组样式：仅用令牌（DESIGN.md 4.8）。 */
 
-/* 六张统计卡一行，等宽；补充行都只有一行（StatTile），卡片等高。 */
-.stats {
-  display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
-  gap: 1rem;
-  flex: none;
-}
 /* 两列的图同高（144），下面两张卡片的上沿才对得齐 */
 .bars {
   position: relative;
@@ -23,16 +16,6 @@
   position: sticky;
   top: 0;
   background: hsl(var(--card));
-}
-@media (max-width: 74rem) {
-  .stats {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-}
-@media (max-width: 48rem) {
-  .stats {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
 }
 .dayLinks {
   position: absolute;

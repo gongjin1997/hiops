@@ -437,21 +437,23 @@ function TargetList({
             >
               {steps.length > 1 ? st.name : `${D.targetsTitle} · ${total}`}
             </SectionTitle>
-            <DataTable<KernelRunTarget>
-              variant="inset"
-              noFoot
-              density="compact"
-              columns={cols}
-              data={st.targets ?? []}
-              query={LOADED}
-              rowKey={(r) => r.id}
-              empty={{ title: msg.common.empty }}
-              onRow={(r) => ({
-                onClick: (e) => {
-                  if (!(e.target as HTMLElement).closest('button, a')) choose(r.id)
-                },
-              })}
-            />
+            <div className="-mx-5 max-md:-mx-4">
+              <DataTable<KernelRunTarget>
+                variant="bare"
+                noFoot
+                density="compact"
+                columns={cols}
+                data={st.targets ?? []}
+                query={LOADED}
+                rowKey={(r) => r.id}
+                empty={{ title: msg.common.empty }}
+                onRow={(r) => ({
+                  onClick: (e) => {
+                    if (!(e.target as HTMLElement).closest('button, a')) choose(r.id)
+                  },
+                })}
+              />
+            </div>
           </div>
         ))}
     </div>

@@ -539,7 +539,7 @@ function EnvironmentRunGroups({ env }: { env: string }) {
                   }
                 />
               )}
-              <div className="grid grid-cols-12 gap-x-6">
+              <div className="grid grid-cols-12 gap-x-6 gap-y-5">
                 <div className="col-span-6 min-w-0">
                   <Field label={T.groupMemberKey} data-member={String(idx)}>
                     <Input
@@ -657,7 +657,7 @@ function EnvironmentRunGroups({ env }: { env: string }) {
                   <GroupDiagram columns={stored.columns} />
                 </>
               )}
-              <div className="grid grid-cols-12 gap-x-6">
+              <div className="grid grid-cols-12 gap-x-6 gap-y-5">
                 <div className="col-span-6 min-w-0">
                   <Field label={T.execStackName}>
                     <Input

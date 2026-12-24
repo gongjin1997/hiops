@@ -75,7 +75,7 @@ export function CheckRow({
         canSwitch && <IconButton danger label={L.remove} icon={<Trash2 />} onClick={remove} />
       }
     >
-      <div className="grid grid-cols-12 gap-x-6">
+      <div className="grid grid-cols-12 gap-x-6 gap-y-5">
         <div className="col-span-12 min-w-0 lg:col-span-4">
           <Field label={E.checkName} required error={issue.name}>
             <Input
@@ -111,7 +111,7 @@ export function CheckRow({
       </div>
       {!canSwitch && <Hint>{L.extra}</Hint>}
       {row.checkType === 'tcp' ? (
-        <div className="grid grid-cols-12 gap-x-6">
+        <div className="grid grid-cols-12 gap-x-6 gap-y-5">
           <div className="col-span-12 min-w-0 lg:col-span-6">
             <Field label={L.host} required error={issue.host}>
               <Input
@@ -136,7 +136,7 @@ export function CheckRow({
         </div>
       ) : row.checkType === 'process' ? (
         <>
-          <div className="grid grid-cols-12 gap-x-6">
+          <div className="grid grid-cols-12 gap-x-6 gap-y-5">
             <div className="col-span-12 min-w-0 lg:col-span-4">
               <Field label={L.process}>
                 <Input

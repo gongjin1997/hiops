@@ -131,7 +131,7 @@ export function ScriptEditor({ env, app, initial, latest, close }: Props) {
       onSubmit={() => void save()}
     >
       <div className="flex flex-col gap-4">
-        <div className="grid grid-cols-12 gap-x-6">
+        <div className="grid grid-cols-12 gap-x-6 gap-y-5">
           <div className="col-span-12 min-w-0 lg:col-span-6">
             <Field
               label={S.name}
@@ -158,7 +158,7 @@ export function ScriptEditor({ env, app, initial, latest, close }: Props) {
             </Field>
           </div>
         </div>
-        <div className="grid grid-cols-12 gap-x-6">
+        <div className="grid grid-cols-12 gap-x-6 gap-y-5">
           <div className="col-span-12 min-w-0 lg:col-span-6">
             <Field label={S.execUser}>
               <AccountSelect

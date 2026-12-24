@@ -83,9 +83,9 @@ export function OperationLogPage() {
         ),
       },
       {
+        // 不写宽度：余下的宽度给对象，不给时间
         key: 'object',
         title: T.cols.object,
-        width: 180,
         render: (_, r) => {
           const obj = formatAuditObject(r.resourceType, r.resourceId)
           return obj.title ? <span title={obj.title}>{obj.text}</span> : msg.common.empty

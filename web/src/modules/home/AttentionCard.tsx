@@ -29,7 +29,6 @@ import {
   Panel,
   RefreshButton,
   StatTile,
-  StatusTag,
   Time,
   Trend,
 } from '@/kit'
@@ -252,7 +251,7 @@ export function AttentionCard({ model: m }: { model: Model }) {
       !m.rows.length && !m.error && !m.hasMore ? (
         <EmptyState compact={!all} title={H.emptyTitle} description={H.emptyDesc} />
       ) : (
-        <ul className="-mx-2 divide-y">
+        <ul className="-my-2 divide-y">
           {m.rows.slice(0, all ? undefined : 5).map((row) => {
             const Icon = row.task
               ? ClipboardCheck
@@ -260,14 +259,24 @@ export function AttentionCard({ model: m }: { model: Model }) {
                 ? ShieldAlert
                 : AlertTriangle
             return (
-              <li key={row.key} className="flex items-center gap-3 px-2 py-2.5">
+              <li key={row.key} className="flex items-center gap-3 py-2">
                 <Icon
                   className={cn('size-4 shrink-0', LEAD[row.tone] ?? 'text-muted-foreground')}
                   aria-hidden
                 />
-                <div className="min-w-0 flex-1">
-                  <div title={row.title} className="flex items-center gap-2 text-sm">
-                    <span className={cn('min-w-0 font-medium', all ? 'break-words' : 'truncate')}>
+                {/* 一条一行：左边是什么事，右边是哪一类、什么时候；手机上右边的换到第二行 */}
+                <div
+                  title={row.title}
+                  className="flex min-w-0 flex-1 items-baseline gap-x-4 text-sm max-sm:flex-col"
+                >
+                  <span className="flex min-w-0 max-w-full flex-1 items-baseline gap-2">
+                    <span
+                      className={cn(
+                        'min-w-0 font-medium',
+                        all ? 'break-words' : 'truncate',
+                        row.source && !all && 'max-w-full shrink-0',
+                      )}
+                    >
                       {!all && row.task?.type === 'manual_removal'
                         ? H.removalTitle(
                             row.task.serviceName ?? '',
@@ -276,16 +285,18 @@ export function AttentionCard({ model: m }: { model: Model }) {
                           )
                         : row.title}
                     </span>
-                    <StatusTag tone={row.tone} icon={false}>
-                      {row.label}
-                    </StatusTag>
-                  </div>
-                  <div className="mt-0.5 flex min-w-0 gap-2 text-13 text-muted-foreground">
-                    {row.source && <span className="truncate">{row.source}</span>}
-                    <span className="shrink-0">
+                    {row.source && (
+                      <span className="min-w-0 truncate text-13 text-muted-foreground">
+                        {row.source}
+                      </span>
+                    )}
+                  </span>
+                  <span className="flex shrink-0 items-baseline gap-3 text-13 text-muted-foreground">
+                    <span>{row.label}</span>
+                    <span className="min-w-[4.5rem] sm:text-right">
                       <Time value={row.at} relative />
                     </span>
-                  </div>
+                  </span>
                 </div>
                 {(row.to || row.check) && (
                   <Button

@@ -112,8 +112,8 @@ function Summary({ env, actor, scope }: { env: string; actor: string; scope: str
     {
       key: 'name',
       title: H.projects.cols.name,
-      // 1280 宽下左栏内宽约 635，收窄首列最小宽以保留五列完整与无横滚；1366 及以上交由首列弹性占满余宽
-      ...(narrowProjects ? { width: 210 } : {}),
+      // 1280 宽下左栏内宽 623（1200 时 572），各列收窄到不横滚；1366 及以上首列弹性占满余宽
+      ...(narrowProjects ? { width: 148 } : {}),
       render: (_, r) => (
         <NameLink to={envHref(env, `delivery/projects/${enc(r.id)}`)}>{r.name}</NameLink>
       ),
@@ -132,7 +132,7 @@ function Summary({ env, actor, scope }: { env: string; actor: string; scope: str
     {
       key: 'stage',
       title: H.projects.cols.stage,
-      width: 112,
+      width: narrowProjects ? 120 : 128,
       render: (_, r) => {
         const st = projectStageProgress(r)
         return <StageBar total={st.total} done={st.done} failed={st.failed} allOk={st.allOk} />
@@ -141,7 +141,7 @@ function Summary({ env, actor, scope }: { env: string; actor: string; scope: str
     {
       key: 'status',
       title: H.projects.cols.status,
-      width: 94,
+      width: narrowProjects ? 100 : 108,
       render: (_, r) => <Status domain="project" value={r.status} />,
     },
     // 总览只看“最近”：今天、昨天写相对时间，更早回退完整时间且采用底座 TIME_WIDTH 防截断，悬停看完整时间
@@ -230,10 +230,14 @@ function Summary({ env, actor, scope }: { env: string; actor: string; scope: str
                 data={recentRows}
                 query={projects}
                 empty={{
+                  compact: true,
                   title: H.projects.emptyTitle,
                   description: H.projects.emptyDesc,
                   action: canDeliveryWrite ? (
-                    <Button onClick={() => navigate(envHref(env, 'delivery/projects/new'))}>
+                    <Button
+                      size="sm"
+                      onClick={() => navigate(envHref(env, 'delivery/projects/new'))}
+                    >
                       <ClipboardCheck aria-hidden />
                       {H.projects.create}
                     </Button>

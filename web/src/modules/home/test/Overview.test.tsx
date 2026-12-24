@@ -332,14 +332,14 @@ it.each([
       const cols = Array.from(container.querySelectorAll('[data-table-scroll] colgroup col')).map(
         (c) => (c as HTMLElement).style.width,
       )
-      // 末列是时间列 188 加外侧留白 8；首列弹性，按 210 计的总宽不超过左栏的 635，不横滚
+      // 末列是时间列 188 加外侧留白 8；首列弹性，最小总宽不超过左栏（1200 宽时 572，1366 宽时 677），不横滚
       // 窄栏收起“场景”，宽度让给工程名称
       expect(cols).toEqual(
-        narrow ? ['', '112px', '94px', '196px'] : ['', '82px', '112px', '94px', '196px'],
+        narrow ? ['', '120px', '100px', '196px'] : ['', '82px', '128px', '108px', '196px'],
       )
       expect(screen.queryByRole('columnheader', { name: '场景' }) === null).toBe(narrow)
       const bodyTable = container.querySelector('[data-table-scroll] table') as HTMLElement | null
-      expect(parseFloat(bodyTable!.style.minWidth)).toBeLessThanOrEqual(narrow ? 635 : 660)
+      expect(parseFloat(bodyTable!.style.minWidth)).toBeLessThanOrEqual(narrow ? 572 : 677)
     } finally {
       window.matchMedia = origMatchMedia
       vi.useRealTimers()

@@ -871,7 +871,7 @@ function Workspace({ session }: { session: Session }) {
                 )
               }
             >
-              <div className="grid grid-cols-12 gap-x-6">
+              <div className="grid grid-cols-12 gap-x-6 gap-y-5">
                 <div className="col-span-12 min-w-0 lg:col-span-6">
                   <Field
                     data-step={String(idx)}

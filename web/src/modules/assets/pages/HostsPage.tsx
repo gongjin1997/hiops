@@ -424,7 +424,7 @@ function EnvironmentHosts({ env }: { env: string }) {
     {
       key: 'lc',
       title: H.cols.lifecycle,
-      width: 96,
+      width: 92,
       render: (_, r) => <Status domain="hostLifecycle" value={r.lifecycleStatus} />,
     },
     { key: 'ch', title: H.cols.channel, width: 144, render: (_, r) => <ChannelTags host={r} /> },
@@ -432,7 +432,7 @@ function EnvironmentHosts({ env }: { env: string }) {
     {
       key: 'ops',
       title: H.cols.actions,
-      width: 152,
+      width: 144,
       render: (_, r) => (
         <RowActions
           max={2}
@@ -775,17 +775,22 @@ function EnvironmentHosts({ env }: { env: string }) {
               emptyState()
             ) : (
               <div className={s.hexBody}>
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
                   <Select
                     size="sm"
+                    className="w-32"
                     value={groupBy}
                     onChange={(v) => setGroupBy(v as typeof groupBy)}
                     options={Object.entries(H.groupBy).map(([value, label]) => ({ value, label }))}
                   />
-                  <span className="text-13 text-muted-foreground">{H.badFirst}</span>
-                  <Switch size="sm" checked={badFirst} onChange={setBadFirst} />
-                  <span className="text-13 text-muted-foreground">{H.onlyBad}</span>
-                  <Switch size="sm" checked={onlyBad} onChange={setOnlyBad} />
+                  <label className="flex items-center gap-2 text-13 text-muted-foreground">
+                    {H.badFirst}
+                    <Switch size="sm" checked={badFirst} onChange={setBadFirst} />
+                  </label>
+                  <label className="flex items-center gap-2 text-13 text-muted-foreground">
+                    {H.onlyBad}
+                    <Switch size="sm" checked={onlyBad} onChange={setOnlyBad} />
+                  </label>
                 </div>
                 <HexLegend
                   mode="node"

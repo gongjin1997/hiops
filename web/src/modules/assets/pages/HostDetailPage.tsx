@@ -242,7 +242,7 @@ function ChannelTable({ env, host }: { env: string; host: Host }) {
     {
       key: 'ch',
       title: CH.cols.channel,
-      width: 120,
+      width: 112,
       render: (_, r) => <span className="font-semibold">{r.channel}</span>,
     },
     {
@@ -256,7 +256,7 @@ function ChannelTable({ env, host }: { env: string; host: Host }) {
         </span>
       ),
     },
-    { key: 'st', title: CH.cols.status, width: 136, render: (_, r) => r.status },
+    { key: 'st', title: CH.cols.status, width: 116, render: (_, r) => r.status },
     {
       key: 'seen',
       title: CH.cols.seen,

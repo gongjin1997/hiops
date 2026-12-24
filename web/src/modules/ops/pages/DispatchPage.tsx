@@ -203,7 +203,7 @@ function DispatchForm({ env, scope }: { env: string; scope?: string }) {
         />
       </Field>
 
-      <div className="grid grid-cols-12 gap-x-6">
+      <div className="grid grid-cols-12 gap-x-6 gap-y-5">
         <div className="col-span-12 min-w-0 lg:col-span-6">
           <Field label={D.path} required error={issues.path} help={D.pathHelp}>
             <Input
@@ -235,7 +235,7 @@ function DispatchForm({ env, scope }: { env: string; scope?: string }) {
         </div>
       </div>
 
-      <div className="grid grid-cols-12 gap-x-6">
+      <div className="grid grid-cols-12 gap-x-6 gap-y-5">
         <div className="col-span-12 min-w-0 lg:col-span-6">
           <Field
             label={D.account}

@@ -27,7 +27,6 @@ import {
   ErrorState,
   Form,
   FormDrawer,
-  Hint,
   Input,
   Mono,
   NameLink,
@@ -420,6 +419,7 @@ function Accounts({ env, scope, canWrite }: { env: string; scope: string; canWri
             rules={[
               { required: true, whitespace: true, message: msg.common.fieldRequired(A.username) },
             ]}
+            extra={A.osUserOnly}
           >
             <Input />
           </Form.Item>
@@ -427,7 +427,6 @@ function Accounts({ env, scope, canWrite }: { env: string; scope: string; canWri
           <Form.Item name="authKind" hidden>
             <Input />
           </Form.Item>
-          <Hint>{A.osUserOnly}</Hint>
           <Form.Item name="description" label={A.description}>
             <Textarea rows={2} />
           </Form.Item>

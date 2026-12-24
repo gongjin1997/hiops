@@ -75,7 +75,7 @@ export function MemberTemplate({ env, member, onChange }: Props) {
 
   return (
     <>
-      <div className="grid grid-cols-12 gap-x-6">
+      <div className="grid grid-cols-12 gap-x-6 gap-y-5">
         <div className="col-span-6 min-w-0">
           <Field label={T.groupMemberTemplate}>
             <div className="flex min-w-0 flex-[1_1_12rem] items-center gap-2">

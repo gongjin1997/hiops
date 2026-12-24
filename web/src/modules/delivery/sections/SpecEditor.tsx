@@ -225,7 +225,7 @@ export function SpecEditor({
           {quantities.map((f) => {
             const mem = f.initial === 'Gi'
             return (
-              <Form.Item key={f.name} label={f.label} htmlFor={f.name}>
+              <Form.Item key={f.name} label={f.label} forField={f.name}>
                 <div className="flex items-center gap-2">
                   <Form.Item name={f.name} noStyle>
                     <Input

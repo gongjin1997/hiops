@@ -37,6 +37,7 @@ import {
   RefreshButton,
   Segmented,
   Select,
+  StatRow,
   StatTile,
   Tag,
   Trend,
@@ -155,7 +156,7 @@ function MetricsContent({ env, scope }: { env: string; scope: string }) {
     {
       key: 'sErr',
       title: K.routeCols.serverErrors,
-      width: 88,
+      width: 104,
       align: 'right',
       render: (_, r) => formatNumber(r.serverErrors),
     },
@@ -231,7 +232,7 @@ function MetricsContent({ env, scope }: { env: string; scope: string }) {
 
   return (
     <>
-      <div className={s.stats}>
+      <StatRow>
         <StatTile
           label={T.online}
           value={
@@ -319,7 +320,7 @@ function MetricsContent({ env, scope }: { env: string; scope: string }) {
           sub={bm ? openAlerts ? <Trend bad>{T.activeScope}</Trend> : T.noActive : msg.common.empty}
           to={envHref(env, 'monitor/alerts?state=active')}
         />
-      </div>
+      </StatRow>
 
       <PanelRow>
         <PanelColumn>
@@ -327,8 +328,9 @@ function MetricsContent({ env, scope }: { env: string; scope: string }) {
             height="fit"
             title={T.hourly}
             extra={
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <Select
+                  className="w-32"
                   aria-label={T.hourly}
                   value={chart}
                   onChange={setChart}
@@ -340,6 +342,7 @@ function MetricsContent({ env, scope }: { env: string; scope: string }) {
                   ]}
                 />
                 <Select
+                  className="w-28"
                   aria-label={K.hoursLabel}
                   value={String(hours)}
                   onChange={(v) => setHours(Number(v) || 24)}
@@ -419,9 +422,10 @@ function MetricsContent({ env, scope }: { env: string; scope: string }) {
             height="fit"
             title={jobs ? T.daily : K.chartReleaseTitle}
             extra={
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 {jobs && (
                   <Select
+                    className="w-32"
                     aria-label={T.daily}
                     value={daily}
                     onChange={setDaily}

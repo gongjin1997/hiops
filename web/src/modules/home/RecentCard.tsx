@@ -122,7 +122,7 @@ function WithDeployments({ env, actor, canDelivery, children, all }: Props & { a
             {
               key: 'name',
               title: cols.name,
-              // 1280 宽下左栏内宽约 635，收窄前四列以完整保留开始时间并消除横向滚动；1366 及以上首列弹性占满余宽
+              // 1280 宽下左栏内宽 623，收窄前四列以完整保留开始时间并消除横向滚动；1366 及以上首列弹性占满余宽
               ...(narrow ? { width: 128 } : {}),
               render: (_, r) => <NameLink to={r.to}>{r.title}</NameLink>,
             },
@@ -148,6 +148,7 @@ function WithDeployments({ env, actor, canDelivery, children, all }: Props & { a
             },
           ]}
           empty={{
+            compact: true,
             title: query.data?.hasStacks ? M.missing : M.empty,
             description: query.data?.hasStacks ? M.scope : undefined,
           }}

@@ -365,7 +365,7 @@ function ProjectWorkspace({
             <ObjectSummary
               name={project.name}
               meta={
-                <div className="flex flex-wrap items-center gap-1">
+                <div className="flex flex-wrap items-center gap-2">
                   <Tag>{D.scenario[project.scenario] ?? project.scenarioLabel}</Tag>
                   <Status domain="project" value={project.status} />
                 </div>

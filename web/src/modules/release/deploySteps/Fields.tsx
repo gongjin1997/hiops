@@ -128,7 +128,7 @@ export function DeployFields({
               onChange={(e) => update({ name: e.target.value })}
             />
           </Field>
-          <div className="grid grid-cols-12 gap-x-6">
+          <div className="grid grid-cols-12 gap-x-6 gap-y-5">
             <div className="col-span-12 min-w-0 lg:col-span-6">
               <Field required label={L.app} data-field="application" error={fe('application')}>
                 <Select
@@ -168,7 +168,7 @@ export function DeployFields({
           </div>
         </>
       )}
-      <div className="grid grid-cols-12 gap-x-6">
+      <div className="grid grid-cols-12 gap-x-6 gap-y-5">
         <div className="col-span-12 min-w-0 lg:col-span-6">
           <Field
             label={label('artifactId')}
@@ -248,7 +248,7 @@ export function DeployFields({
         <Notice type="warning">{L.invalid}</Notice>
       ) : null}
       {!override && (
-        <div className="grid grid-cols-12 gap-x-6">
+        <div className="grid grid-cols-12 gap-x-6 gap-y-5">
           <div className="col-span-12 min-w-0 lg:col-span-4">
             <Field label={L.format} data-field="packageFormat" error={fe('packageFormat')}>
               <Select

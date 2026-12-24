@@ -51,12 +51,12 @@ export function NodeProgress({
   }))
   // 再点一次高亮的节点回到全部节点；整行可点，点在节点名按钮上时只由按钮处理，避免切两次。
   const toggle = (id: string) => choose(active?.id === id ? '' : id)
-  // 左栏 280：只放节点名和状态两列，单行，两列合计不超过 272 才不横向滚动；状态列放得下“结果待确认”；节点编号悬停看，进度和说明在选中后的节点信息里。
+  // 左栏 280：只放节点名和状态两列，单行，两列合计不超过 256 才不横向滚动；状态列放得下“结果待确认”；节点编号悬停看，进度和说明在选中后的节点信息里。
   const cols: Column<ReleaseNodeTask>[] = [
     {
       key: 'name',
       title: D.nodeCols.node,
-      width: 140,
+      width: 128,
       ellipsis: true,
       render: (_, n) => (
         <NameLink pressed={active?.id === n.id} onClick={() => toggle(n.id)}>
@@ -114,21 +114,24 @@ export function NodeProgress({
           />
         </>
       ) : (
-        <DataTable
-          variant="inset"
-          noFoot
-          density="compact"
-          columns={cols}
-          data={nodes}
-          query={LOADED}
-          rowKey={(n) => n.id}
-          onRow={(n) => ({
-            onClick: (e) => {
-              if (!(e.target as HTMLElement).closest('button, a')) toggle(n.id)
-            },
-          })}
-          empty={{ title: msg.common.empty }}
-        />
+        // 左栏里的表格直接铺到两边，不在栏里再套一个框
+        <div className="-mx-5 max-md:-mx-4">
+          <DataTable
+            variant="bare"
+            noFoot
+            density="compact"
+            columns={cols}
+            data={nodes}
+            query={LOADED}
+            rowKey={(n) => n.id}
+            onRow={(n) => ({
+              onClick: (e) => {
+                if (!(e.target as HTMLElement).closest('button, a')) toggle(n.id)
+              },
+            })}
+            empty={{ title: msg.common.empty }}
+          />
+        </div>
       )}
     </div>
   )

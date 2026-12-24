@@ -2,6 +2,7 @@
 import { useState } from 'react'
 import { useParams } from '@/lib/router'
 
+import { usePageCrumbs } from '@/lib/page/meta'
 import { msg } from '@/i18n'
 import { envHref, useRequiredEnvId } from '@/lib/env'
 import { enc } from '@/lib/request/client'
@@ -60,6 +61,8 @@ export function VersionDetailPage() {
       : undefined
   const diff = useVersionDiff(compareId, id)
 
+  usePageCrumbs([ver.data && { label: ver.data.version }])
+
   if (ver.isLoading) {
     return (
       <SplitPanel
@@ -101,7 +104,7 @@ export function VersionDetailPage() {
     {
       key: 'tpl',
       title: V.serviceCols.template,
-      width: 160,
+      width: 152,
       render: (_, r) => (r.templateRef ? <Mono>{r.templateRef}</Mono> : msg.common.empty),
     },
     {
@@ -216,7 +219,7 @@ export function VersionDetailPage() {
           <ObjectSummary
             name={<Mono>{pv.version}</Mono>}
             meta={
-              <div className="flex flex-wrap items-center gap-1">
+              <div className="flex flex-wrap items-center gap-2">
                 <Tag>{pv.product}</Tag>
                 {pv.disabledAt && <Tag>{V.disabledTag}</Tag>}
                 <StatusDot tone={pv.signedVerified ? 'success' : 'neutral'}>

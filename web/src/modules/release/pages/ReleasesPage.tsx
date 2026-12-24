@@ -649,7 +649,7 @@ function EnvironmentReleases({ s, list }: { s: Access; list: ListStateApi }) {
               { required: true, type: 'array', min: 1, max: MAX_RELEASE_NODES, message: T.limit },
             ]}
             extra={
-              <>
+              <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
                 <Button
                   variant="link"
                   disabled={!canPick || submitRelease.isPending}
@@ -673,8 +673,10 @@ function EnvironmentReleases({ s, list }: { s: Access; list: ListStateApi }) {
                 >
                   {T.refetch}
                 </Button>
-                {!pickedApplication || !pickedTarget || !targetArtifact ? T.missing : null}
-              </>
+                {!pickedApplication || !pickedTarget || !targetArtifact ? (
+                  <span>{T.missing}</span>
+                ) : null}
+              </span>
             }
           >
             <Select

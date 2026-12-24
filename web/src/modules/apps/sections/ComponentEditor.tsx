@@ -283,7 +283,7 @@ function EditForm({ env, initial, copy, close }: EditorProps & { initial?: Compo
         <div className="flex flex-col gap-4">
           {copy && <Notice>{C.copyHint}</Notice>}
           {original && !original.code && <Notice>{C.legacyHint}</Notice>}
-          <div className="grid grid-cols-12 gap-x-6">
+          <div className="grid grid-cols-12 gap-x-6 gap-y-5">
             <div className="col-span-12 min-w-0 lg:col-span-4">
               <Field label={C.name} required error={nameError}>
                 <Input

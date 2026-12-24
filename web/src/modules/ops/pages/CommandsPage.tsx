@@ -395,7 +395,7 @@ function CommandsForm({
         </div>
       </Field>
 
-      <div className="grid grid-cols-12 gap-x-6">
+      <div className="grid grid-cols-12 gap-x-6 gap-y-5">
         <div className="col-span-12 min-w-0 lg:col-span-6">
           <Field label={M.account}>{job.field}</Field>
         </div>

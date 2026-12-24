@@ -417,6 +417,7 @@ function FileDetail({
             <>
               {!editing && (
                 <Select
+                  className="w-36"
                   aria-label={F.revisions}
                   value={viewing?.version ?? file.version}
                   onChange={(v: number) => setRev(v)}

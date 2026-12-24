@@ -415,6 +415,7 @@ function Detail({ access, id }: { access: Access; id: string }) {
                 <span className="font-medium">{D.logsTitle}</span>
                 <Select
                   size="sm"
+                  className="w-40"
                   aria-label={L.eventSource}
                   value={node}
                   onChange={setNode}
