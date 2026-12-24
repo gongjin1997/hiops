@@ -288,6 +288,7 @@ function PickerDrawer({
   const columns: Column<PickerHost>[] = [
     {
       key: 'pick',
+      selection: true,
       width: 48,
       title: (
         <Checkbox

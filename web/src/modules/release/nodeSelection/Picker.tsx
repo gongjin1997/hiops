@@ -96,6 +96,7 @@ export function NodePicker({
   const columns: Column<Option>[] = [
     {
       key: 'pick',
+      selection: true,
       title: (
         <Checkbox
           aria-label={T.all}

@@ -49,9 +49,10 @@ function Card<T>({
 }) {
   const [open, setOpen] = React.useState(false)
   const [detail, setDetail] = React.useState(false)
-  const title = columns.find((c) => !isActionColumn(c))
+  const check = columns.find((c) => c.selection)
+  const title = columns.find((c) => c !== check && !isActionColumn(c))
   const action = columns.find(isActionColumn)
-  const fields = columns.filter((c) => c !== title && c !== action)
+  const fields = columns.filter((c) => c !== check && c !== title && c !== action)
   const shown = open ? fields : fields.slice(0, FIELDS)
   const key = rowKey(row)
   const checked = selection?.selected.includes(key) ?? false
@@ -82,6 +83,7 @@ function Card<T>({
             }
           />
         )}
+        {check && <div className="mt-1 flex">{cellOf(check, row, index)}</div>}
         <div className="min-w-0 flex-1 text-sm font-medium [&_a]:inline-flex [&_a]:min-h-6 [&_a]:items-center [&_button]:min-h-6">
           {title ? cellOf(title, row, index) : key}
         </div>

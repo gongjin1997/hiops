@@ -34,6 +34,7 @@ export function selectColumn<T extends Target>(
   const marked = slice.filter((r) => selected.has(r.id))
   return {
     key: 'select',
+    selection: true,
     width: 48,
     title: (
       <Checkbox

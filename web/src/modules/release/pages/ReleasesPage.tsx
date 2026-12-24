@@ -565,7 +565,7 @@ function EnvironmentReleases({ s, list }: { s: Access; list: ListStateApi }) {
           <Form.Item name="name" label={R.name}>
             <Input placeholder={R.nameHint} />
           </Form.Item>
-          <div className="grid grid-cols-12 gap-x-6 gap-y-4">
+          <div className="grid grid-cols-12 gap-x-6">
             <div className="col-span-12 min-w-0 lg:col-span-6">
               <EnvironmentCandidate env={env} field="application" />
             </div>

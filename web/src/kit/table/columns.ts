@@ -22,6 +22,8 @@ export interface Column<T> {
   className?: string
   /** 服务端支持排序的字段名；不写则不能排序 */
   sortKey?: string
+  /** 页面自己写的勾选列：手机卡片把它放在标题左边，不当成标题 */
+  selection?: boolean
   /** 能否在列设置里隐藏 */
   hideable?: boolean
   /** 默认隐藏的次要列 */
