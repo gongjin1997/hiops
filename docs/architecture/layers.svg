@@ -1,0 +1,147 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 840" width="1200" height="840" role="img" aria-labelledby="t d">
+<title id="t">分层与包</title>
+<desc id="d">自上而下五层：程序入口、装配、业务领域、执行与公共能力、基础。上层依赖下层，下层不引用上层</desc>
+<style>
+  text{font-family:Figtree,'Noto Sans SC','Source Han Sans SC','PingFang SC','Microsoft YaHei','Noto Sans CJK SC',sans-serif;fill:#2a2722}
+  .h{font-size:15px;font-weight:600}
+  .t{font-size:14px;font-weight:600}
+  .s{font-size:12.5px;fill:#6a655c}
+  .m{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12px;fill:#6a655c}
+  .n{font-size:13px;fill:#6a655c}
+  .w{fill:#fff}
+  .a{fill:#a94f2b}
+  .box{fill:#fff;stroke:#d9d4c9}
+  .grp{fill:#f3f0ea;stroke:#e2ddd2}
+  .core{fill:#fff8f4;stroke:#c98a6f}
+  .hot{fill:#bd5b32;stroke:#bd5b32}
+  .dash{stroke-dasharray:5 4}
+  .l{fill:none;stroke:#8a8478;stroke-width:1.5}
+  .lh{fill:none;stroke:#bd5b32;stroke-width:1.75}
+</style>
+<defs><marker id="g" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M1 1 L9 5 L1 9" fill="none" stroke="#8a8478" stroke-width="1.6"/></marker><marker id="h" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M1 1 L9 5 L1 9" fill="none" stroke="#bd5b32" stroke-width="1.6"/></marker><marker id="gs" viewBox="0 0 10 10" refX="1.5" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M9 1 L1 5 L9 9" fill="none" stroke="#8a8478" stroke-width="1.6"/></marker><marker id="hs" viewBox="0 0 10 10" refX="1.5" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M9 1 L1 5 L9 9" fill="none" stroke="#bd5b32" stroke-width="1.6"/></marker></defs>
+<rect width="1200" height="840" fill="#faf8f4"/>
+<rect class="grp" x="32" y="32" width="1136" height="90" rx="14"/>
+<text class="h" x="52" y="62">程序入口</text>
+<text class="s" x="52" y="84">cmd/</text>
+<rect class="box" x="232.0" y="48" width="298.7" height="58" rx="10"/>
+<text class="t" x="381.4" y="72.5" text-anchor="middle">hiops</text>
+<text class="s" x="381.4" y="92.5" text-anchor="middle">serve · api · worker · migrate · admin</text>
+<rect class="box" x="540.7" y="48" width="298.7" height="58" rx="10"/>
+<text class="t" x="690.1" y="72.5" text-anchor="middle">hiops-agent</text>
+<text class="s" x="690.1" y="92.5" text-anchor="middle">节点程序</text>
+<rect class="box" x="849.3" y="48" width="298.7" height="58" rx="10"/>
+<text class="t" x="998.6" y="72.5" text-anchor="middle">hiops-upgrader</text>
+<text class="s" x="998.6" y="92.5" text-anchor="middle">单机升级</text>
+<rect class="grp" x="32" y="146" width="1136" height="90" rx="14"/>
+<text class="h" x="52" y="176">装配</text>
+<text class="s" x="52" y="198">只接线，不写业务</text>
+<rect class="core" x="232.0" y="162" width="453.0" height="58" rx="10"/>
+<text class="t" x="458.5" y="186.5" text-anchor="middle">internal/app</text>
+<text class="s" x="458.5" y="206.5" text-anchor="middle">建服务、挂路由、注册任务、列迁移</text>
+<rect class="core" x="695.0" y="162" width="453.0" height="58" rx="10"/>
+<text class="t" x="921.5" y="186.5" text-anchor="middle">internal/web</text>
+<text class="s" x="921.5" y="206.5" text-anchor="middle">内嵌前端产物 web/ → dist</text>
+<rect class="grp" x="32" y="260" width="1136" height="232" rx="14"/>
+<text class="h" x="52" y="290">业务领域</text>
+<text class="s" x="52" y="312">一个目录一个能力</text>
+<text class="s" x="52" y="330">各自带路由、表、</text>
+<text class="s" x="52" y="348">后台任务和测试</text>
+<rect class="box" x="232.0" y="276" width="221.5" height="58" rx="10"/>
+<text class="t" x="342.8" y="300.5" text-anchor="middle">delivery</text>
+<text class="s" x="342.8" y="320.5" text-anchor="middle">工程、产品版本、参数</text>
+<rect class="box" x="463.5" y="276" width="221.5" height="58" rx="10"/>
+<text class="t" x="574.2" y="300.5" text-anchor="middle">deploy</text>
+<text class="s" x="574.2" y="320.5" text-anchor="middle">模板、堆栈、步骤</text>
+<rect class="box" x="695.0" y="276" width="221.5" height="58" rx="10"/>
+<text class="t" x="805.8" y="300.5" text-anchor="middle">release</text>
+<text class="s" x="805.8" y="320.5" text-anchor="middle">发布</text>
+<rect class="box" x="926.5" y="276" width="221.5" height="58" rx="10"/>
+<text class="t" x="1037.2" y="300.5" text-anchor="middle">flow</text>
+<text class="s" x="1037.2" y="320.5" text-anchor="middle">编排、定时</text>
+<rect class="box" x="232.0" y="346" width="221.5" height="58" rx="10"/>
+<text class="t" x="342.8" y="370.5" text-anchor="middle">ops</text>
+<text class="s" x="342.8" y="390.5" text-anchor="middle">作业、脚本、执行记录</text>
+<rect class="box" x="463.5" y="346" width="221.5" height="58" rx="10"/>
+<text class="t" x="574.2" y="370.5" text-anchor="middle">cmdb</text>
+<text class="s" x="574.2" y="390.5" text-anchor="middle">资产、拓扑、采集</text>
+<rect class="box" x="695.0" y="346" width="221.5" height="58" rx="10"/>
+<text class="t" x="805.8" y="370.5" text-anchor="middle">node</text>
+<text class="s" x="805.8" y="390.5" text-anchor="middle">接入、Agent、Salt</text>
+<rect class="box" x="926.5" y="346" width="221.5" height="58" rx="10"/>
+<text class="t" x="1037.2" y="370.5" text-anchor="middle">configcenter</text>
+<text class="s" x="1037.2" y="390.5" text-anchor="middle">配置、字典</text>
+<rect class="box" x="232.0" y="416" width="175.2" height="58" rx="10"/>
+<text class="t" x="319.6" y="440.5" text-anchor="middle">gateway</text>
+<text class="s" x="319.6" y="460.5" text-anchor="middle">接口网关</text>
+<rect class="box" x="417.2" y="416" width="175.2" height="58" rx="10"/>
+<text class="t" x="504.8" y="440.5" text-anchor="middle">observe</text>
+<text class="s" x="504.8" y="460.5" text-anchor="middle">检查、指标、告警</text>
+<rect class="box" x="602.4" y="416" width="175.2" height="58" rx="10"/>
+<text class="t" x="690.0" y="440.5" text-anchor="middle">environment</text>
+<text class="s" x="690.0" y="460.5" text-anchor="middle">环境、连接</text>
+<rect class="box" x="787.6" y="416" width="175.2" height="58" rx="10"/>
+<text class="t" x="875.2" y="440.5" text-anchor="middle">software</text>
+<text class="s" x="875.2" y="460.5" text-anchor="middle">软件仓库</text>
+<rect class="box" x="972.8" y="416" width="175.2" height="58" rx="10"/>
+<text class="t" x="1060.4" y="440.5" text-anchor="middle">upgrade</text>
+<text class="s" x="1060.4" y="460.5" text-anchor="middle">平台升级</text>
+<rect class="grp" x="32" y="516" width="1136" height="90" rx="14"/>
+<text class="h" x="52" y="546">执行与公共能力</text>
+<text class="s" x="52" y="568">被多个领域共用</text>
+<rect class="box" x="232.0" y="532" width="144.3" height="58" rx="10"/>
+<text class="t" x="304.1" y="556.5" text-anchor="middle">execution</text>
+<text class="s" x="304.1" y="576.5" text-anchor="middle">执行内核</text>
+<rect class="box" x="386.3" y="532" width="144.3" height="58" rx="10"/>
+<text class="t" x="458.5" y="556.5" text-anchor="middle">exec</text>
+<text class="s" x="458.5" y="576.5" text-anchor="middle">派发路由</text>
+<rect class="box" x="540.7" y="532" width="144.3" height="58" rx="10"/>
+<text class="t" x="612.9" y="556.5" text-anchor="middle">scheduler</text>
+<text class="s" x="612.9" y="576.5" text-anchor="middle">后台任务</text>
+<rect class="box" x="695.0" y="532" width="144.3" height="58" rx="10"/>
+<text class="t" x="767.1" y="556.5" text-anchor="middle">notification</text>
+<text class="s" x="767.1" y="576.5" text-anchor="middle">通知</text>
+<rect class="box" x="849.3" y="532" width="144.3" height="58" rx="10"/>
+<text class="t" x="921.4" y="556.5" text-anchor="middle">objectstore</text>
+<text class="s" x="921.4" y="576.5" text-anchor="middle">对象存储</text>
+<rect class="box" x="1003.7" y="532" width="144.3" height="58" rx="10"/>
+<text class="t" x="1075.9" y="556.5" text-anchor="middle">retention</text>
+<text class="s" x="1075.9" y="576.5" text-anchor="middle">清理</text>
+<rect class="grp" x="32" y="630" width="1136" height="160" rx="14"/>
+<text class="h" x="52" y="660">基础</text>
+<text class="s" x="52" y="682">不认识任何业务</text>
+<rect class="box" x="232.0" y="646" width="175.2" height="58" rx="10"/>
+<text class="t" x="319.6" y="670.5" text-anchor="middle">httpx</text>
+<text class="s" x="319.6" y="690.5" text-anchor="middle">路由、错误、幂等</text>
+<rect class="box" x="417.2" y="646" width="175.2" height="58" rx="10"/>
+<text class="t" x="504.8" y="670.5" text-anchor="middle">openapi</text>
+<text class="s" x="504.8" y="690.5" text-anchor="middle">契约校验、导出</text>
+<rect class="box" x="602.4" y="646" width="175.2" height="58" rx="10"/>
+<text class="t" x="690.0" y="670.5" text-anchor="middle">iam</text>
+<text class="s" x="690.0" y="690.5" text-anchor="middle">账号、权限</text>
+<rect class="box" x="787.6" y="646" width="175.2" height="58" rx="10"/>
+<text class="t" x="875.2" y="670.5" text-anchor="middle">audit</text>
+<text class="s" x="875.2" y="690.5" text-anchor="middle">签名审计</text>
+<rect class="box" x="972.8" y="646" width="175.2" height="58" rx="10"/>
+<text class="t" x="1060.4" y="670.5" text-anchor="middle">store</text>
+<text class="s" x="1060.4" y="690.5" text-anchor="middle">事务、迁移、环境库</text>
+<rect class="box" x="232.0" y="716" width="175.2" height="58" rx="10"/>
+<text class="t" x="319.6" y="740.5" text-anchor="middle">keyring</text>
+<text class="s" x="319.6" y="760.5" text-anchor="middle">密钥环</text>
+<rect class="box" x="417.2" y="716" width="175.2" height="58" rx="10"/>
+<text class="t" x="504.8" y="740.5" text-anchor="middle">outbound</text>
+<text class="s" x="504.8" y="760.5" text-anchor="middle">出站策略</text>
+<rect class="box" x="602.4" y="716" width="175.2" height="58" rx="10"/>
+<text class="t" x="690.0" y="740.5" text-anchor="middle">agentproto</text>
+<text class="s" x="690.0" y="760.5" text-anchor="middle">节点协议类型</text>
+<rect class="box" x="787.6" y="716" width="175.2" height="58" rx="10"/>
+<text class="t" x="875.2" y="740.5" text-anchor="middle">recordformat</text>
+<text class="s" x="875.2" y="760.5" text-anchor="middle">历史格式</text>
+<rect class="box" x="972.8" y="716" width="175.2" height="58" rx="10"/>
+<text class="t" x="1060.4" y="740.5" text-anchor="middle">conf</text>
+<text class="s" x="1060.4" y="760.5" text-anchor="middle">唯一读配置处</text>
+<path class="l" d="M690 122 L690 146" marker-end="url(#g)"/>
+<path class="l" d="M690 236 L690 260" marker-end="url(#g)"/>
+<path class="l" d="M690 492 L690 516" marker-end="url(#g)"/>
+<path class="l" d="M690 606 L690 630" marker-end="url(#g)"/>
+<text class="n" x="32" y="820">internal/agent 是节点端的实现，只依赖 agentproto，不引用服务端的业务代码。现有的例外写在正文里。</text>
+</svg>

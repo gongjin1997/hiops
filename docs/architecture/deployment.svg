@@ -1,0 +1,97 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 800" width="1200" height="800" role="img" aria-labelledby="t d">
+<title id="t">进程与部署拓扑</title>
+<desc id="d">两种装法：scripts/local 起三个 Docker 容器；原生进程由 systemd 或 hiops-upgrader 托管。两种装法的目标主机相同，都由 hiops-agent 主动连接平台</desc>
+<style>
+  text{font-family:Figtree,'Noto Sans SC','Source Han Sans SC','PingFang SC','Microsoft YaHei','Noto Sans CJK SC',sans-serif;fill:#2a2722}
+  .h{font-size:15px;font-weight:600}
+  .t{font-size:14px;font-weight:600}
+  .s{font-size:12.5px;fill:#6a655c}
+  .m{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12px;fill:#6a655c}
+  .n{font-size:13px;fill:#6a655c}
+  .w{fill:#fff}
+  .a{fill:#a94f2b}
+  .box{fill:#fff;stroke:#d9d4c9}
+  .grp{fill:#f3f0ea;stroke:#e2ddd2}
+  .core{fill:#fff8f4;stroke:#c98a6f}
+  .hot{fill:#bd5b32;stroke:#bd5b32}
+  .dash{stroke-dasharray:5 4}
+  .l{fill:none;stroke:#8a8478;stroke-width:1.5}
+  .lh{fill:none;stroke:#bd5b32;stroke-width:1.75}
+</style>
+<defs><marker id="g" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M1 1 L9 5 L1 9" fill="none" stroke="#8a8478" stroke-width="1.6"/></marker><marker id="h" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M1 1 L9 5 L1 9" fill="none" stroke="#bd5b32" stroke-width="1.6"/></marker><marker id="gs" viewBox="0 0 10 10" refX="1.5" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M9 1 L1 5 L9 9" fill="none" stroke="#8a8478" stroke-width="1.6"/></marker><marker id="hs" viewBox="0 0 10 10" refX="1.5" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M9 1 L1 5 L9 9" fill="none" stroke="#bd5b32" stroke-width="1.6"/></marker></defs>
+<rect width="1200" height="800" fill="#faf8f4"/>
+<rect class="grp" x="32" y="40" width="548" height="430" rx="14"/>
+<text class="h" x="50" y="67">装法一：scripts/local</text>
+<text class="s" x="562" y="67" text-anchor="end">一台机器，三个容器</text>
+<rect class="core" x="56" y="84" width="500" height="120" rx="10"/>
+<text class="t" x="72" y="120.5">hiops-web-&lt;实例&gt;</text>
+<text class="s" x="72" y="140.5">hiops serve：接口、控制台、调度器都在一个进程</text>
+<text class="s" x="72" y="159.5">默认 127.0.0.1:17880，可另加一个局域网监听地址</text>
+<text class="s" x="72" y="178.5">非 root，只读根目录，去掉全部 Linux 能力</text>
+<rect class="box" x="56" y="300" width="236" height="84" rx="10"/>
+<text class="t" x="72" y="328.0">hiops-db-&lt;实例&gt;</text>
+<text class="s" x="72" y="348.0">postgres:16</text>
+<text class="s" x="72" y="367.0">只听 127.0.0.1:15452</text>
+<rect class="box" x="320" y="300" width="236" height="84" rx="10"/>
+<text class="t" x="336" y="328.0">hiops-node-&lt;实例&gt;</text>
+<text class="s" x="336" y="348.0">本机的 hiops-agent</text>
+<text class="s" x="336" y="367.0">把平台所在主机也管起来</text>
+<path class="l" d="M174 204 L174 300" marker-end="url(#g)"/>
+<rect x="112.8" y="243" width="122.5" height="18" fill="#f3f0ea"/>
+<text class="s" x="174" y="256" text-anchor="middle">连接串在密钥文件里</text>
+<path class="lh" d="M438 300 L438 204" marker-end="url(#h)"/>
+<rect x="414.2" y="243" width="47.5" height="18" fill="#f3f0ea"/>
+<text class="s a" x="438" y="256" text-anchor="middle">领任务</text>
+<text class="t" x="56" y="418">状态目录</text>
+<text class="s" x="56" y="438">程序、密钥、节点数据、下载暂存；数据库在独立卷里</text>
+<text class="s" x="56" y="457">密钥以只读方式挂到 /run/secrets，不进环境变量</text>
+<rect class="grp" x="620" y="40" width="548" height="430" rx="14"/>
+<text class="h" x="638" y="67">装法二：原生进程</text>
+<text class="s" x="1150" y="67" text-anchor="end">数据库自备</text>
+<rect class="core" x="644" y="84" width="240" height="120" rx="10"/>
+<text class="t" x="660" y="120.5">hiops serve</text>
+<text class="s" x="660" y="140.5">接口、控制台、调度器</text>
+<text class="s" x="660" y="159.5">也可拆成 hiops api</text>
+<text class="s" x="660" y="178.5">和 hiops worker</text>
+<rect class="box" x="904" y="84" width="240" height="120" rx="10"/>
+<text class="t" x="920" y="120.5">hiops-upgrader</text>
+<text class="s" x="920" y="140.5">可选，只管单机回环实例</text>
+<text class="s" x="920" y="159.5">换程序、等就绪</text>
+<text class="s" x="920" y="178.5">没起来就换回旧程序</text>
+<path class="l" d="M904 144 L884 144" marker-end="url(#g)"/>
+<rect class="box" x="644" y="300" width="240" height="84" rx="10"/>
+<text class="t" x="660" y="337.5">PostgreSQL 16</text>
+<text class="s" x="660" y="357.5">自备，只要这个大版本</text>
+<rect class="box" x="904" y="300" width="240" height="84" rx="10"/>
+<text class="t" x="920" y="328.0">反向代理</text>
+<text class="s" x="920" y="348.0">自备，终止 HTTPS</text>
+<text class="s" x="920" y="367.0">平台只听回环地址</text>
+<path class="l" d="M764 204 L764 300" marker-end="url(#g)"/>
+<path class="l" d="M944 300 L944 252 L844 252 L844 204" marker-end="url(#g)"/>
+<text class="t" x="644" y="418">启动顺序</text>
+<text class="m" x="644" y="440">config check → migrate → admin init → admin verify → serve</text>
+<text class="s" x="644" y="457">配置在 hiops.yaml，密钥一律用 *_FILE 指向文件</text>
+<rect class="grp" x="32" y="560" width="1136" height="190" rx="14"/>
+<text class="h" x="50" y="587">目标主机</text>
+<text class="s" x="1150" y="587" text-anchor="end">两种装法一样</text>
+<rect class="core" x="56" y="606" width="340" height="120" rx="10"/>
+<text class="t" x="72" y="642.5">装了 hiops-agent</text>
+<text class="s" x="72" y="662.5">systemd 服务，出站连接 /agent/v1</text>
+<text class="s" x="72" y="681.5">每 3 秒问一次有没有任务，出错最长退避 30 秒</text>
+<text class="s" x="72" y="700.5">回环以外的地址必须是 HTTPS</text>
+<rect class="box" x="430" y="606" width="340" height="120" rx="10"/>
+<text class="t" x="446" y="652.0">只有 Salt Minion</text>
+<text class="s" x="446" y="672.0">平台调 Salt API，由主控下发</text>
+<text class="s" x="446" y="691.0">主控按环境登记，可以有多个</text>
+<rect class="box" x="804" y="606" width="340" height="120" rx="10"/>
+<text class="t" x="820" y="652.0">容器集群</text>
+<text class="s" x="820" y="672.0">平台用 kubeconfig 直连</text>
+<text class="s" x="820" y="691.0">按环境登记，没登记就不出现容器功能</text>
+<path class="lh" d="M226 606 L226 470" marker-end="url(#h)"/>
+<path class="lh" d="M330 606 L330 510 L720 510 L720 470" marker-end="url(#h)"/>
+<rect x="402.5" y="502" width="235.0" height="18" fill="#faf8f4"/>
+<text class="s a" x="520" y="515" text-anchor="middle">节点只出站，平台侧不用开到主机的端口</text>
+<path class="l" d="M1010 470 L1010 590 L600 590 L600 606" marker-end="url(#g)"/>
+<path class="l" d="M1060 470 L1060 606" marker-end="url(#g)"/>
+<text class="n" x="32" y="784">橙色是节点主动发起的连接，灰色是平台发起的连接。装法一同样可以连 Salt 主控和容器集群，图中省略。</text>
+</svg>
