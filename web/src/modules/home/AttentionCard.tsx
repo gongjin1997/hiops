@@ -11,7 +11,7 @@ import {
   pendingRevision,
   useHomeAttentionExecutions,
   useHomeBusiness,
-  type useHomeIncidents,
+  useHomeIncidents,
   useHomeTasks,
 } from './api'
 import { mergeAttention, taskAccess, type AttentionRow } from './attention'
@@ -41,12 +41,7 @@ const LEAD: Partial<Record<string, string>> = {
 }
 const H = msg.home.attention
 
-export function useAttention(
-  env: string,
-  actor: string,
-  perms: ReturnType<typeof usePermissions>,
-  incidents: ReturnType<typeof useHomeIncidents>,
-) {
+export function useAttention(env: string, actor: string, perms: ReturnType<typeof usePermissions>) {
   const client = useQueryClient()
   const observe = perms.has('observe.metric:read')
   const ops = perms.has('ops.record:read')
@@ -61,6 +56,7 @@ export function useAttention(
   const checks = useHomeBusiness(env, observe, actor)
   const tasks = useHomeTasks(env, observe, scope)
   const runs = useHomeAttentionExecutions(env, ops, actor)
+  const incidents = useHomeIncidents(env, observe, actor)
   const sources = [...(observe ? [checks, tasks, incidents] : []), ...(ops ? [runs] : [])]
   // 分页期间数量改变时，旧页与新页不能拼成同一份结果。
   const first = tasks.data?.pages[0]

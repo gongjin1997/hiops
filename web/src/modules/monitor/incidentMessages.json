@@ -63,7 +63,7 @@
   "catalogChanged": "产品版本已变化，请重新选择。",
   "pickVersion": "选一个产品版本，列出它的各服务在交付时要做的检查",
   "noChecks": "该版本没有交付检查项",
-  "recentLimit": "已读取最近 300 条告警，搜索和筛选只在这些记录中进行。",
+  "recentLimit": "只显示最近 300 条，搜索也只在这里面找。选来源或状态能看到更早的。",
   "relatedAlerts": "查看相关告警",
   "activeScope": "待处理 / 处理中",
   "allAlerts": "全部告警",

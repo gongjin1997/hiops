@@ -154,14 +154,17 @@ export const monitorKeys = {
   checkRuns: (env: string, checkId: string) => [env, 'monitor', 'check-runs', checkId] as const,
 }
 
-export function useIncidents(env: string, state?: string, checkId?: string) {
+/** 按条件筛选由服务端做，筛完再取最近的 300 条；只看没有恢复的时全部返回。 */
+export function useIncidents(
+  env: string,
+  filter: { state?: string; kind?: string; checkId?: string },
+) {
   return useQuery({
-    queryKey:
-      state || checkId
-        ? [...monitorKeys.incidents(env), { state, checkId }]
-        : monitorKeys.incidents(env),
+    queryKey: Object.values(filter).some(Boolean)
+      ? [...monitorKeys.incidents(env), filter]
+      : monitorKeys.incidents(env),
     queryFn: ({ signal }) =>
-      api.get<Incident[]>(envApi(env, '/incidents'), { query: { state, checkId }, signal }),
+      api.get<Incident[]>(envApi(env, '/incidents'), { query: filter, signal }),
     gcTime: 0,
   })
 }

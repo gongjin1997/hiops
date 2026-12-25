@@ -72,15 +72,15 @@ export function AlertsPage() {
 
 function EnvironmentAlerts({ env, canHandle }: { env: string; canHandle: boolean }) {
   const list = useListState({ filterKeys: ['kind', 'state', 'checkId'] })
-  const { state, checkId } = list.filters
-  const incidents = useIncidents(env, state, checkId)
-  const limited = !incidents.error && (incidents.data?.length ?? 0) >= 300
+  const { state, kind, checkId } = list.filters
+  const incidents = useIncidents(env, { state, kind, checkId })
+  const history = !state || state === 'closed' || state === 'resolved'
+  const limited = history && !incidents.error && (incidents.data?.length ?? 0) >= 300
   const [detailId, setDetailId] = useState<number | null>(null)
   const [acting, setActing] = useState<{ item: Incident; action: IncidentAction } | null>(null)
 
   const rows = useMemo(() => {
     const q = list.q.toLowerCase()
-    const kind = list.filters.kind
     return (incidents.data ?? []).filter((it) => {
       if (kind && it.kind !== kind) return false
       if (checkId && (it.kind !== 'service_check' || it.sourceId !== checkId)) return false
@@ -90,7 +90,7 @@ function EnvironmentAlerts({ env, canHandle }: { env: string; canHandle: boolean
       if (!q) return true
       return incidentName(it).toLowerCase().includes(q) || it.sourceId.toLowerCase().includes(q)
     })
-  }, [incidents.data, list.q, list.filters.kind, state, checkId])
+  }, [incidents.data, list.q, kind, state, checkId])
 
   const columns: Column<Incident>[] = [
     {

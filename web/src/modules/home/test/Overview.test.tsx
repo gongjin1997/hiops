@@ -127,11 +127,11 @@ it('双通道未恢复与已恢复、单通道失联、主控曾应答和未接�
   expect(evidence([], new Set([1]))(dual).state).toBe('unknown')
   expect(evidence([])({ ...dual, goNodeOnline: true }).state).toBe('ok')
 })
-it('无权、告警上限与明确未恢复分开', () => {
+it('读不到告警时写未确认；有多少条恢复了的都不影响判断', () => {
   const row = host('online', true)
   const capped = Array.from({ length: 300 }, (_, i) => incident(String(i), 'resolved'))
   expect(evidence()(row).state).toBe('unknown')
-  expect(evidence(capped)(row).state).toBe('unknown')
+  expect(evidence(capped)(row).state).toBe('ok')
   capped[0] = incident('online', 'closed')
   expect(evidence(capped)(row).state).toBe('warn')
 })
@@ -222,7 +222,7 @@ it('运维总览直接是统计卡和两列卡片：没有视图页签，平台�
       return Response.json(
         url.includes('/hosts')
           ? { items: [], total: 0 }
-          : url.endsWith('/incidents')
+          : url.includes('/incidents?')
             ? []
             : { items: [] },
       )
@@ -244,6 +244,10 @@ it('运维总览直接是统计卡和两列卡片：没有视图页签，平台�
     expect(screen.queryByRole('tab', { name })).toBeNull()
   await waitFor(() => expect(requests.length).toBeGreaterThan(0))
   expect(requests.some((url) => url.includes('/system/metrics/business'))).toBe(false)
+  // 健康状态和待处理的数都只要没有恢复的，不和历史告警抢 300 条的名额
+  const feeds = () =>
+    requests.filter((url) => url.includes('/incidents')).map((u) => u.split('?')[1])
+  await waitFor(() => expect(feeds().sort()).toEqual(['state=open', 'state=unresolved&kind=node']))
 })
 
 it.each([
@@ -516,7 +520,7 @@ it('首页最近工程按更新时间排首位、展示真实阶段进度，主�
     vi.fn(async (url: string) => {
       if (url.includes('/delivery/projects')) return Response.json({ items: projects })
       if (url.includes('/hosts')) return Response.json({ items: hosts, total: hosts.length })
-      if (url.endsWith('/incidents')) return Response.json([])
+      if (url.includes('/incidents?')) return Response.json([])
       if (url.includes('/overview/attention'))
         return Response.json({
           envId: 'a',

@@ -7,6 +7,8 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -19,6 +21,7 @@ import (
 	"hiops/internal/httpx"
 
 	"hiops/internal/iam/perm"
+	"hiops/internal/openapi"
 	"hiops/internal/ops/executions"
 	"hiops/internal/store"
 )
@@ -359,21 +362,66 @@ const incidentSelect = `SELECT i.id,i.kind,i.source_id AS "sourceId",i.name,i.st
  WHERE i.kind='uncertain' AND t.id=i.source_id AND r.project_id=i.project_id) AS "releaseId"
  FROM observe_incidents i WHERE i.project_id=$1 `
 
+const (
+	incidentPath = "/api/v1/environments/{project}/incidents"
+	// 已经结束的越积越多，只看最近的；没有恢复的每个来源最多一条，全部给出，主机健康和待处理的数才准。
+	recentIncidents     = 300
+	unresolvedIncidents = 20000
+)
+
+var (
+	incidentStates = []string{"active", "unresolved", "open", "acknowledged", "closed", "resolved"}
+	incidentKinds  = []string{"node", "job", "release", "uncertain", "workflow", "api", "service_check"}
+)
+
+func init() {
+	query := func(name, description string, values []string) map[string]any {
+		schema := map[string]any{"type": "string"}
+		if values != nil {
+			schema["enum"] = values
+		}
+		return map[string]any{"name": name, "in": "query", "description": description, "schema": schema}
+	}
+	openapi.RegisterFragment(openapi.Fragment{
+		Name: "observe_incidents",
+		Operations: map[string]openapi.OperationOverride{
+			"GET " + incidentPath: {
+				Description: "先按条件筛选，再取最近的 300 条。只看没有恢复的（open、acknowledged、active、unresolved）时全部返回；unresolved 包括人工关闭但来源还没有恢复的。",
+				QueryParameters: []map[string]any{
+					query("state", "状态。active 是待处理和处理中；unresolved 是来源还没有恢复的", incidentStates),
+					query("kind", "来源", incidentKinds),
+					query("checkId", "服务检查编号，只看这一项检查的告警", nil),
+				},
+			},
+		},
+	})
+}
+
+// one 取只能写一次的查询参数；写了不认识的值算无效。
+func one(q url.Values, name string, allowed []string) (string, bool) {
+	v := q.Get(name)
+	return v, len(q[name]) <= 1 && (v == "" || slices.Contains(allowed, v))
+}
+
 func (s *Service) readIncidents(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
 		return
 	}
 	q := r.URL.Query()
-	state, checkID := q.Get("state"), q.Get("checkId")
-	if len(q["state"]) > 1 || len(q["checkId"]) > 1 || strings.ContainsRune(checkID, 0) || len(checkID) > 256 {
+	checkID := q.Get("checkId")
+	kind, kindOK := one(q, "kind", incidentKinds)
+	if !kindOK || len(q["checkId"]) > 1 || strings.ContainsRune(checkID, 0) || len(checkID) > 256 {
 		httpx.Fail(w, http.StatusBadRequest, "告警筛选条件无效")
 		return
 	}
-	switch state {
-	case "", "active", "open", "acknowledged", "closed", "resolved":
-	default:
+	state, ok := one(q, "state", incidentStates)
+	if !ok {
 		httpx.Fail(w, http.StatusBadRequest, "告警状态无效")
 		return
+	}
+	limit := recentIncidents
+	if slices.Contains([]string{"open", "acknowledged", "active", "unresolved"}, state) {
+		limit = unresolvedIncidents
 	}
 	ctx, p := r.Context(), r.PathValue("project")
 	if e := s.SyncIncidents(ctx, p); e != nil {
@@ -389,9 +437,10 @@ func (s *Service) readIncidents(w http.ResponseWriter, r *http.Request) {
 	// Apply the metric's scope before the recent-history cap. A later
 	// recovery must not displace an older incident still being handled.
 	out, e := store.ProjectRows(ctx, tx, incidentSelect+`
- AND ($2='' OR i.state=$2 OR ($2='active' AND i.state IN ('open','acknowledged')))
+ AND ($2='' OR i.state=$2 OR ($2='active' AND i.state IN ('open','acknowledged')) OR ($2='unresolved' AND i.source_resolved_at IS NULL))
  AND ($3='' OR (i.kind='service_check' AND i.source_id=$3))
- ORDER BY i.id DESC LIMIT 300`, p, state, checkID)
+ AND ($4='' OR i.kind=$4)
+ ORDER BY i.id DESC LIMIT $5`, p, state, checkID, kind, limit)
 	if e != nil {
 		httpx.InternalError(w, e)
 		return

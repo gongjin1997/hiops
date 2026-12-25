@@ -9,7 +9,7 @@ import { authKeys, usePermissions } from '@/lib/auth'
 import { api } from '@/lib/request/client'
 import { ApiError } from '@/lib/request/errors'
 import { AttentionCard, AttentionTile, useAttention } from '../AttentionCard'
-import { useHomeIncidents, type HomeExecution } from '../api'
+import { type HomeExecution } from '../api'
 import { mergeAttention, taskHref } from '../attention'
 
 const env = 'lab'
@@ -148,8 +148,7 @@ describe('同环境待办合并', () => {
 
 function Tasks() {
   const perms = usePermissions(env)
-  const incidents = useHomeIncidents(env, true, 'reader')
-  const model = useAttention(env, 'reader', perms, incidents)
+  const model = useAttention(env, 'reader', perms)
   return (
     <>
       <AttentionTile model={model} />

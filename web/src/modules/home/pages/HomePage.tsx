@@ -95,7 +95,7 @@ function Summary({ env, actor, scope }: { env: string; actor: string; scope: str
     [canHosts, hosts.error, hosts.data],
   )
   const health = useHealth(env, list)
-  const attention = useAttention(env, actor, perms, health.incidents)
+  const attention = useAttention(env, actor, perms)
   const trend = executionTrend(canObserve && !overview.error ? overview.data?.days : undefined)
   const rows = canDelivery && !projects.error ? projects.data : undefined
   const recentRows = rows ? recentProjects(rows, 8) : undefined

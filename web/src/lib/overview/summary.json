@@ -13,7 +13,6 @@
   "alarmUnknown": "通道有心跳，未能确认告警是否已恢复",
   "incomplete": "尚有主机状态未确认",
   "alarmFailure": "告警读取失败，无法确认全部主机状态。",
-  "alarmLimit": "仅返回最近 300 条告警，未列出的节点无法排除告警。",
   "noAlarm": "没有读取告警的权限，无法确认全部主机状态。",
   "masterFailure": "主控记录读取失败，Salt 应答未确认。",
   "masterNote": "Salt 登记或历史主控应答无法证明当前在线。",

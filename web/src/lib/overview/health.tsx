@@ -34,12 +34,24 @@ export interface HomeIncident {
   sourceResolvedAt?: string | null
 }
 
-export function useHomeIncidents(env: string, enabled: boolean, actor: string) {
+// 都是没有恢复的，服务端全部返回：open 给“待我处理”，nodes 给主机健康状态
+const FEEDS = {
+  open: { state: 'open' },
+  nodes: { state: 'unresolved', kind: 'node' },
+} as const
+
+export function useHomeIncidents(
+  env: string,
+  enabled: boolean,
+  actor: string,
+  feed: keyof typeof FEEDS = 'open',
+) {
   return useQuery({
-    queryKey: [env, 'home', 'incidents', actor],
+    queryKey: [env, 'home', 'incidents', actor, feed],
     gcTime: 0,
     queryFn: async ({ signal }) => {
       const result = await api.get<HomeIncident[]>(envApi(env, '/incidents'), {
+        query: FEEDS[feed],
         signal,
         get skipAuthRedirect() {
           return signal.aborted
@@ -76,12 +88,11 @@ export function evidence(incidents?: HomeIncident[], masters?: Set<number>) {
       )
       .map((i) => i.sourceId),
   )
-  const limited = !!incidents && incidents.length >= 300
   return (h: HomeHost): { state: State; why: string } => {
     if (h.lifecycleStatus === 'retired') return { state: 'unknown', why: L.retired }
     if (h.goNodeId && h.goNodeOnline === true) {
       if (alerts.has(h.goNodeId)) return { state: 'warn', why: H.whyWarn }
-      if (!incidents || limited) return { state: 'unknown', why: L.alarmUnknown }
+      if (!incidents) return { state: 'unknown', why: L.alarmUnknown }
       return { state: 'ok', why: H.whyOk }
     }
     // 主控没有带时刻的应答。双通道中只缺 Go 心跳，也不能推断两路均失联。
@@ -141,7 +152,7 @@ export function useHealth(env: string, hosts: HomeHost[] | undefined, enabled = 
     has('node.agent:read'),
   ])
   const observe = enabled && has('observe.metric:read')
-  const incidents = useHomeIncidents(env, observe, actor)
+  const incidents = useHomeIncidents(env, observe, actor, 'nodes')
   const salt = !!hosts?.some(saltBound)
   const read = enabled && has('node.agent:read') && has('cmdb.asset:read') && salt
   const masters = useQuery({
@@ -171,11 +182,9 @@ export function useHealth(env: string, hosts: HomeHost[] | undefined, enabled = 
   if (hosts?.some((h) => h.goNodeId)) {
     if (!observe) issues.push(L.noAlarm)
     else if (incidents.error) issues.push(L.alarmFailure)
-    else if ((incidents.data?.length ?? 0) >= 300) issues.push(L.alarmLimit)
   }
   if (salt) issues.push(read && masters.error ? L.masterFailure : L.masterNote)
   return {
-    incidents,
     hint: issues.join(' '),
     loading: (observe && incidents.isFetching) || (read && masters.isFetching),
     classify,

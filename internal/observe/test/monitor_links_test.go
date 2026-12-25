@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -210,7 +211,7 @@ func TestMonitorActiveAndCheckDrillDownPostgres(t *testing.T) {
 		h.API("GET", path+"/incidents"+query, nil, 200, &rows)
 		return rows
 	}
-	for _, invalid := range []string{"state=unknown", "state=open&state=active", "checkId=a&checkId=b", "checkId=%00"} {
+	for _, invalid := range []string{"state=unknown", "state=open&state=active", "checkId=a&checkId=b", "checkId=%00", "kind=host", "kind=node&kind=api"} {
 		h.API("GET", path+"/incidents?"+invalid, nil, 400, nil)
 	}
 	if got := get(""); len(got) != 300 || got[0].State != "resolved" {
@@ -226,6 +227,16 @@ func TestMonitorActiveAndCheckDrillDownPostgres(t *testing.T) {
 	}
 	if got := get("?state=active&checkId=case-closed"); len(got) != 0 {
 		t.Errorf("closed incident returned, got %d", len(got))
+	}
+	if got := get("?kind=service_check&state=open"); len(got) != 1 || got[0].Kind != "service_check" {
+		t.Errorf("wrong source scope, got %d", len(got))
+	}
+	if got := get("?kind=node"); len(got) != 1 || got[0].Kind != "node" {
+		t.Errorf("older node incident displaced by other sources, got %d", len(got))
+	}
+	// 主机健康状态靠它判断：恢复了的再多，也不能把没恢复的挤掉；人工关闭的也还没有恢复。
+	if got := get("?state=unresolved"); len(got) != 3 || slices.ContainsFunc(got, func(v incident) bool { return v.State == "resolved" }) {
+		t.Errorf("unresolved incidents = %+v", got)
 	}
 	u01Exec(t, h.DB, `UPDATE observe_checks SET consecutive_failures=0 WHERE project_id=$1 AND id='case-1'`, env)
 	if got := get("?state=active"); len(got) != 1 || got[0].ID != second {
