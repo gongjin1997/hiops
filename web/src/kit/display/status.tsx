@@ -9,7 +9,8 @@ import { cn } from '@/lib/utils'
  */
 
 const dot: Record<Tone, string> = {
-  neutral: 'bg-muted-foreground/50',
+  // 空心：没有结论的状态，和绿、蓝在色弱的人眼里也不会混
+  neutral: 'border-[1.5px] border-muted-foreground/70',
   success: 'bg-[hsl(var(--success-dot))]',
   warning: 'bg-[hsl(var(--warning-dot))]',
   error: 'bg-destructive',

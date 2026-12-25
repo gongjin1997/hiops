@@ -85,13 +85,14 @@ export default {
           foreground: color('info-foreground'),
           soft: color('info-soft'),
         },
-        chart: {
-          1: color('chart-1'),
-          2: color('chart-2'),
-          3: color('chart-3'),
-          4: color('chart-4'),
-          5: color('chart-5'),
-        },
+        chart: Object.fromEntries([1, 2, 3, 4, 5, 6, 7, 8].map((n) => [n, color(`chart-${n}`)])),
+        /** 分类色：标签和对象图标用，页面不直接写，经 Tag 的 hue 和对象种类字典（lib/kind） */
+        hue: Object.fromEntries(
+          ['blue', 'ochre', 'plum', 'teal', 'violet', 'olive', 'indigo', 'rose'].map((h) => [
+            h,
+            { DEFAULT: color(`hue-${h}`), soft: color(`hue-${h}-soft`) },
+          ]),
+        ),
       },
       borderRadius: {
         lg: 'var(--radius)',

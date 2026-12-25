@@ -3,15 +3,19 @@
  * 配色体检：读 src/styles/globals.css 里浅色、深色两套变量，算出
  *   - 各层（侧栏、画布、卡片、表头、悬停、选中、边框）的色号和明度，相邻两层的明度差
  *   - 文字和状态色在各自底色上的对比度（WCAG，正文要 4.5 以上）
- *   - 图表系列色两两之间的色差，以及红色弱、绿色弱、蓝色弱模拟后的色差
- * 输出 Markdown，docs/AUDIT.md 里的颜色表就是它生成的：
+ *   - 图表和分类色的色差，以及红色弱、绿色弱、蓝色弱模拟后的色差（OKLab 距离乘 100）
+ * 输出 Markdown；加 --check 只列不合格的，有就退出 1（npm run lint 会跑）：
  *   node scripts/audit-colors.mjs > /tmp/colors.md
+ *   node scripts/audit-colors.mjs --check
  */
 import fs from 'node:fs'
 import path from 'node:path'
 
 const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..')
-const css = fs.readFileSync(path.join(root, 'src/styles/globals.css'), 'utf8')
+// 去掉注释再读：注释里写着的备选颜色不是现值
+const css = fs
+  .readFileSync(path.join(root, 'src/styles/globals.css'), 'utf8')
+  .replace(/\/\*[\s\S]*?\*\//g, '')
 
 function block(sel) {
   const i = css.indexOf(sel)
@@ -58,7 +62,19 @@ function lab(rgb) {
   const f = (t) => (t > 0.008856 ? Math.cbrt(t) : 7.787 * t + 16 / 116)
   return [116 * f(y) - 16, 500 * (f(x) - f(y)), 200 * (f(y) - f(z))]
 }
-const dE = (a, b) => Math.hypot(...lab(a).map((v, i) => v - lab(b)[i]))
+/** 色差用 OKLab：彩度高低不同的颜色之间也和眼睛看到的一致 */
+function oklab(rgb) {
+  const [r, g, b] = rgb.map(lin)
+  const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b)
+  const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b)
+  const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b)
+  return [
+    0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s,
+    1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s,
+    0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s,
+  ]
+}
+const dE = (a, b) => 100 * Math.hypot(...oklab(a).map((v, i) => v - oklab(b)[i]))
 const hex = (rgb) =>
   '#' +
   rgb
@@ -92,15 +108,18 @@ const sim = (rgb, m) => {
     unlin(Math.max(0, Math.min(1, row[0] * l[0] + row[1] * l[1] + row[2] * l[2]))),
   )
 }
-const minPair = (cols, m, n = cols.length) => {
+/** 一组颜色里最接近的两种。adjacent 只比相邻的（柱、堆叠、多条线按顺序取色），否则两两都比 */
+const closest = (cols, m, adjacent) => {
   let best = [Infinity, '']
-  for (let i = 0; i < n; i++)
-    for (let j = i + 1; j < n; j++) {
+  for (let i = 0; i < cols.length; i++)
+    for (let j = i + 1; j < (adjacent ? Math.min(i + 2, cols.length) : cols.length); j++) {
       const d = m ? dE(sim(cols[i][1], m), sim(cols[j][1], m)) : dE(cols[i][1], cols[j][1])
       if (d < best[0]) best = [d, `${cols[i][0]} / ${cols[j][0]}`]
     }
   return best
 }
+const HUES = ['blue', 'ochre', 'plum', 'teal', 'violet', 'olive', 'indigo', 'rose']
+const bad = []
 
 const out = []
 for (const [theme, V] of [
@@ -156,32 +175,44 @@ for (const [theme, V] of [
     ['warning', 'warning-soft'],
     ['destructive', 'destructive-soft'],
     ['info', 'info-soft'],
-    ['avatar-1-fg', 'avatar-1'],
+    ...HUES.map((h) => [`hue-${h}`, `hue-${h}-soft`]),
+    ...HUES.map((h) => [`hue-${h}`, 'card']),
   ]) {
     const c = contrast(C(a), C(b))
+    if (c < 4.5) bad.push(`${theme} --${a} 压在 --${b} 上对比度只有 ${c.toFixed(2)}，要 4.5 以上`)
     out.push(`| \`--${a}\` | \`--${b}\` | ${c.toFixed(2)}${c >= 4.5 ? '' : ' ⚠'} |`)
   }
-  const ch = [1, 2, 3, 4, 5].map((i) => [`chart-${i}`, C(`chart-${i}`)])
+  const ch = [1, 2, 3, 4, 5, 6, 7, 8].map((i) => [`chart-${i}`, C(`chart-${i}`)])
+  out.push('', '图表系列色：', '', '| 系列 | 色号 | 和卡片的对比度（3 以上） |', '|---|---|---|')
+  for (const [n, rgb] of ch) {
+    const c = contrast(rgb, C('card'))
+    if (c < 3) bad.push(`${theme} --${n} 和卡片的对比度只有 ${c.toFixed(2)}，要 3 以上`)
+    out.push(`| \`--${n}\` | ${hex(rgb)} | ${c.toFixed(2)} |`)
+  }
   out.push(
     '',
-    '图表系列色（色差 20 以上分得开）：',
+    '图表系列色的色差：正常视力 15 以上、红绿色弱 8 以上分得开；蓝色弱很少见，只列出来。',
     '',
-    '| 系列 | 色号 | 和卡片的对比度 |',
-    '|---|---|---|',
-  )
-  for (const [n, rgb] of ch)
-    out.push(`| \`--${n}\` | ${hex(rgb)} | ${contrast(rgb, C('card')).toFixed(2)} |`)
-  out.push(
-    '',
-    '| 看的人 | 前三种最小色差 | 五种最小色差 | 五种里最接近的两种 |',
+    '| 看的人 | 前三种两两 | 八种相邻 | 相邻里最接近的 |',
     '|---|---|---|---|',
   )
-  for (const [k, m] of [['正常', null], ...Object.entries(CVD)]) {
-    const [d3] = minPair(ch, m, 3)
-    const [d5, p] = minPair(ch, m)
-    out.push(
-      `| ${k} | ${d3.toFixed(1)}${d3 >= 20 ? '' : ' ⚠'} | ${d5.toFixed(1)}${d5 >= 20 ? '' : '（要配图例或直接标注）'} | ${p} |`,
-    )
+  for (const [k, m, floor] of [
+    ['正常', null, 15],
+    ['红色弱', CVD.红色弱, 8],
+    ['绿色弱', CVD.绿色弱, 8],
+    ['蓝色弱', CVD.蓝色弱, 0],
+  ]) {
+    const [d3, p3] = closest(ch.slice(0, 3), m, false)
+    const [d8, p8] = closest(ch, m, true)
+    if (d3 < floor) bad.push(`${theme} ${k}：前三种里 ${p3} 色差只有 ${d3.toFixed(1)}，要 ${floor}`)
+    if (d8 < floor) bad.push(`${theme} ${k}：相邻的 ${p8} 色差只有 ${d8.toFixed(1)}，要 ${floor}`)
+    out.push(`| ${k} | ${d3.toFixed(1)} | ${d8.toFixed(1)} | ${p8} |`)
   }
 }
-console.log(out.join('\n'))
+if (process.argv.includes('--check')) {
+  if (bad.length) {
+    console.error(`配色检查发现 ${bad.length} 处：\n${bad.map((b) => `  ${b}`).join('\n')}`)
+    process.exit(1)
+  }
+  console.log('配色检查通过（浅色、深色）')
+} else console.log(out.join('\n'))

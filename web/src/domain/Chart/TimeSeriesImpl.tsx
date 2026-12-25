@@ -8,17 +8,8 @@ import { FONT, useColors } from '@/lib/palette'
 
 echarts.use([LineChart, BarChart, GridComponent, LegendComponent, TooltipComponent, SVGRenderer])
 
-/** 多序列按这个顺序取色，不循环；第 2 号是中性灰，留给对照线，不放在最前面 */
-const PALETTE = [
-  'chart-1',
-  'chart-3',
-  'chart-4',
-  'chart-5',
-  'chart-6',
-  'chart-7',
-  'chart-8',
-  'chart-2',
-]
+/** 多序列按这个顺序取色，不循环 */
+const PALETTE = [1, 2, 3, 4, 5, 6, 7, 8].map((n) => `chart-${n}`)
 
 export interface Series {
   name: string

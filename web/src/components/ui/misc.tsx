@@ -38,12 +38,14 @@ const avatarSizes = {
   lg: 'size-10 text-sm',
   xl: 'size-14 text-lg',
 }
+/** 同一个人处处是同一种颜色，名单里一眼分得出谁是谁 */
 const avatarColors = [
-  'bg-[hsl(var(--avatar-1))] text-[hsl(var(--avatar-1-fg))]',
-  'bg-[hsl(var(--avatar-2))] text-[hsl(var(--avatar-2-fg))]',
-  'bg-[hsl(var(--avatar-3))] text-[hsl(var(--avatar-3-fg))]',
-  'bg-[hsl(var(--avatar-4))] text-[hsl(var(--avatar-4-fg))]',
-  'bg-[hsl(var(--avatar-5))] text-[hsl(var(--avatar-5-fg))]',
+  'bg-hue-blue-soft text-hue-blue',
+  'bg-hue-ochre-soft text-hue-ochre',
+  'bg-hue-teal-soft text-hue-teal',
+  'bg-hue-violet-soft text-hue-violet',
+  'bg-hue-olive-soft text-hue-olive',
+  'bg-hue-rose-soft text-hue-rose',
 ]
 
 export function Avatar({

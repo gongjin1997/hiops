@@ -4,10 +4,12 @@ import { msg } from '@/i18n'
 import { usePhone } from '@/lib/compat/useMedia'
 import { EMPTY, formatNumber } from '@/lib/format'
 import { Link } from '@/lib/router'
+import type { Kind } from '@/lib/kind'
 import type { Tone } from '@/lib/status'
 import { cn } from '@/lib/utils'
 import { SectionTitle } from '../layout/panel'
-import { StatusDot } from './status'
+import { KindIcon } from './kind'
+import { StatusDot, ToneDot } from './status'
 import { Hint } from './text'
 
 /* 对象的信息怎么排：名称和值、概要、统计数字、进度。空值一律写“—”。 */
@@ -97,22 +99,34 @@ export function DescriptionList({
 /** 详情页侧栏顶部的对象摘要：名称、一行状态和类型、几项关键属性。 */
 export function ObjectSummary({
   name,
+  kind,
   meta,
   facts,
+  actions,
 }: {
   name: React.ReactNode
+  /** 对象种类：标题左边放它的图标 */
+  kind?: Kind
   meta?: React.ReactNode
   facts?: { label: React.ReactNode; value: React.ReactNode }[]
+  /** 对这个对象的操作，排在最下面 */
+  actions?: React.ReactNode
 }) {
   return (
     <div className="flex shrink-0 flex-col gap-2 border-b p-4">
-      <h2 className="break-words text-lg font-semibold leading-snug">{name}</h2>
-      {meta && <div className="flex flex-wrap items-center gap-2 text-sm">{meta}</div>}
+      <div className="flex min-w-0 items-start gap-3">
+        {kind && <KindIcon kind={kind} tile="lg" />}
+        <div className="flex min-w-0 flex-1 flex-col gap-1">
+          <h2 className="break-words text-lg font-semibold leading-snug">{name}</h2>
+          {meta && <div className="flex flex-wrap items-center gap-2 text-sm">{meta}</div>}
+        </div>
+      </div>
       {facts && facts.length > 0 && (
         <div className="mt-1">
           <DescriptionList layout="horizontal" items={facts} />
         </div>
       )}
+      {actions && <div className="mt-1 flex flex-wrap items-center gap-2">{actions}</div>}
     </div>
   )
 }
@@ -145,6 +159,8 @@ export function StatTile({
   spark,
   onClick,
   pressed,
+  kind,
+  tone,
 }: {
   label: React.ReactNode
   value: React.ReactNode
@@ -154,11 +170,16 @@ export function StatTile({
   spark?: React.ReactNode
   onClick?: () => void
   pressed?: boolean
+  /** 数的是哪种对象：左边放它的图标 */
+  kind?: Kind
+  /** 数的是哪种状态：名称前面放状态点。数字是 0 时不要给 */
+  tone?: Tone
 }) {
   const bare = value === msg.common.empty
   const content = (
     <>
       <span className="flex items-center gap-1 text-13 text-muted-foreground">
+        {tone && <ToneDot tone={tone} className="mr-1" />}
         <span className="min-w-0 truncate">{label}</span>
         {to && (
           <ChevronRight
@@ -184,13 +205,21 @@ export function StatTile({
       {spark}
     </>
   )
+  const framed = kind ? (
+    <span className="flex items-start gap-3">
+      <KindIcon kind={kind} tile="default" className="mt-0.5" />
+      <span className="min-w-0 flex-1">{content}</span>
+    </span>
+  ) : (
+    content
+  )
   const cell = 'group/stat block min-w-0 px-5 py-4 text-left max-md:px-4'
   const live =
     'outline-none transition-colors hover:bg-accent/60 focus-visible:bg-accent/60 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/50'
   if (to)
     return (
       <Link to={to} className={cn(cell, live)} data-stat="" onKeyDown={spaceOpens}>
-        {content}
+        {framed}
       </Link>
     )
   if (onClick)
@@ -202,12 +231,12 @@ export function StatTile({
         className={cn(cell, live, pressed && 'bg-accent')}
         onClick={onClick}
       >
-        {content}
+        {framed}
       </button>
     )
   return (
     <div className={cell} data-stat="">
-      {content}
+      {framed}
     </div>
   )
 }
@@ -299,6 +328,52 @@ const seg: Record<Tone, string> = {
   warning: 'bg-[hsl(var(--warning-dot))]',
   error: 'bg-destructive',
   neutral: '',
+}
+
+/**
+ * 用量条：磁盘、配额这类“用了多少”。到 80% 变成警示，到 90% 变成危险；数字写在 children 里，不只靠颜色。
+ */
+export function UsageBar({
+  used,
+  total,
+  label,
+  children,
+}: {
+  used: number
+  total: number
+  /** 在说哪一项，如挂载点 */
+  label: string
+  children?: React.ReactNode
+}) {
+  const rate = total > 0 ? Math.min(1, Math.max(0, used / total)) : 0
+  const percent = Math.round(rate * 100)
+  return (
+    <div className="min-w-0">
+      <div className="mb-1 flex items-baseline justify-between gap-3 text-13">
+        <span className="min-w-0 truncate" title={label}>
+          {label}
+        </span>
+        <span className="shrink-0 tabular-nums text-muted-foreground">{children}</span>
+      </div>
+      <div
+        role="meter"
+        aria-label={label}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={percent}
+        className="h-1.5 overflow-hidden rounded-full bg-foreground/10"
+      >
+        <span
+          data-tone={percent >= 90 ? 'error' : percent >= 80 ? 'warning' : undefined}
+          className={cn(
+            'block h-full rounded-full',
+            percent >= 90 ? seg.error : percent >= 80 ? seg.warning : 'bg-chart-1',
+          )}
+          style={{ width: `${percent}%` }}
+        />
+      </div>
+    </div>
+  )
 }
 
 /** 一批服务或主机的执行情况：按数量分段，等待的留底色，下面是图例。 */

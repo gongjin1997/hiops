@@ -1,6 +1,8 @@
 // 消息目录（DESIGN.md「文案」）。本次只提供简体中文；组件里不写中文字面量，一律从这里取。
 // 基础文案放在 zh-CN/，各业务分组文案按分组拆分在 zh-CN/features/ 下。
 import { common } from './zh-CN/common'
+import { kinds } from './zh-CN/kinds'
+import { sheet } from './zh-CN/sheet'
 import { shell } from './zh-CN/shell'
 import { showcase } from './zh-CN/showcase'
 import { status } from './zh-CN/status'
@@ -21,6 +23,8 @@ import { admin } from './zh-CN/features/admin'
 export const msg = {
   common,
   status,
+  kinds,
+  sheet,
   shell,
   showcase,
   home,

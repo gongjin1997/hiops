@@ -7,7 +7,7 @@
   "scripts": {
     "dev": "vite",
     "typecheck": "tsc -b",
-    "lint": "eslint . && node scripts/check-design.mjs && node scripts/check-rules.mjs && node scripts/check-contract.mjs",
+    "lint": "eslint . && node scripts/check-design.mjs && node scripts/check-rules.mjs && node scripts/check-contract.mjs && node scripts/audit-colors.mjs --check",
     "format": "prettier --write \"src/**/*.{ts,tsx,css}\"",
     "test": "vitest run",
     "check:nav": "vitest run src/app/test/routes.test.ts",
