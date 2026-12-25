@@ -60,7 +60,7 @@ export function LocalService({ env, node }: { env: string; node: AgentNode }) {
     {
       key: 'status',
       title: SV.cols.status,
-      width: 136,
+      width: 124,
       render: (_, r) => <Status domain="nodeJob" value={r.status} />,
     },
     {

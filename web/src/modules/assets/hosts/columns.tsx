@@ -89,7 +89,7 @@ export function hostColumns({
       width: 92,
       render: (_, r) => <Status domain="hostLifecycle" value={r.lifecycleStatus} />,
     },
-    { key: 'ch', title: C.channel, width: 168, render: (_, r) => <ChannelTags host={r} /> },
+    { key: 'ch', title: C.channel, width: 128, render: (_, r) => <ChannelTags host={r} /> },
   ]
   if (canWrite)
     columns.push({

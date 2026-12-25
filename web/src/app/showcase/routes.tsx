@@ -44,6 +44,7 @@ import {
 } from '@/kit'
 import { useMe } from '@/lib/auth'
 import { usePageCrumbs } from '@/lib/page/meta'
+import { DropSample, EditorSample, KindSamples, ObjectSamples } from './objects'
 
 const T = msg.showcase
 const SWATCH: [string, string][] = [
@@ -126,6 +127,7 @@ function Overlays() {
       >
         {O.confirm}
       </Button>
+      <EditorSample />
       <Button variant="outline" onClick={() => void toast.success(O.saved)}>
         {O.toast}
       </Button>
@@ -203,6 +205,10 @@ export function Component() {
             </div>
           ))}
         </div>
+      </Section>
+
+      <Section title={T.sections.kinds}>
+        <KindSamples />
       </Section>
 
       <Section title={T.sections.type}>
@@ -349,6 +355,14 @@ export function Component() {
             { label: F.remark, value: null },
           ]}
         />
+      </Section>
+
+      <Section title={T.sections.objects}>
+        <ObjectSamples />
+      </Section>
+
+      <Section title={T.sections.file}>
+        <DropSample />
       </Section>
 
       <Panel title={T.sections.table} height="fit" padding="none">

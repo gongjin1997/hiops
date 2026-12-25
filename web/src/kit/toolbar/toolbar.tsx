@@ -120,7 +120,8 @@ export function SearchInput({
       size="sm"
       type="search"
       style={{ width }}
-      wrapperClassName="shrink-0"
+      // 先折叠筛选；没有可折叠的了，搜索框再缩窄，不压到右边的按钮
+      wrapperClassName={width === '100%' ? 'shrink-0' : 'min-w-28 shrink'}
       className="[&::-webkit-search-cancel-button]:hidden"
       leading={<Search aria-hidden />}
       clearable
@@ -285,13 +286,14 @@ export function RefreshButton({
   )
 }
 
-/** 左边除了下拉筛选以外的控件（搜索、时间范围、重置…）一共多宽，按真实尺寸量。 */
+/** 左边除了下拉筛选以外的控件（搜索、时间范围、重置…）一共多宽，按真实尺寸量；搜索框按没缩窄时算。 */
 function useFixedWidth(ref: React.RefObject<HTMLElement | null>) {
   const [fixed, setFixed] = React.useState(0)
   React.useLayoutEffect(() => {
     let sum = 0
     for (const el of Array.from(ref.current?.children ?? []))
-      if (!el.hasAttribute('data-fold')) sum += el.getBoundingClientRect().width + GAP
+      if (!el.hasAttribute('data-fold'))
+        sum += (Number(el.getAttribute('data-natural')) || el.getBoundingClientRect().width) + GAP
     setFixed(Math.ceil(sum))
   })
   return fixed
@@ -537,7 +539,14 @@ function WideToolbar({
           />
         ) : (
           <>
-            {search && <SearchInput {...search} />}
+            {search && (
+              <span
+                data-natural={search.width ?? SEARCH_WIDTH}
+                className="flex min-w-28 flex-[0_1_auto]"
+              >
+                <SearchInput {...search} />
+              </span>
+            )}
             {filters.slice(0, inline).map(({ key, ...f }) => (
               <span key={key} data-fold="" className="shrink-0">
                 <FilterSelect {...f} />

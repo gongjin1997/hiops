@@ -77,19 +77,19 @@ function NodeList({ env }: { env: string }) {
     {
       key: 'target',
       title: A.cols.target,
-      width: 120,
+      width: 112,
       render: (_, r) => r.environment || msg.common.empty,
     },
     {
       key: 'st',
       title: A.cols.status,
-      width: 128,
+      width: 104,
       render: (_, r) => <Status domain="agent" value={agentStatus(r)} />,
     },
     {
       key: 'version',
       title: A.cols.version,
-      width: 132,
+      width: 112,
       showFrom: 980,
       ellipsis: true,
       render: (_, r) => (r.agentVersion ? <Mono>{r.agentVersion}</Mono> : msg.common.empty),
