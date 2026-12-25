@@ -53,6 +53,12 @@ it('能看节点时写明标识和主控；Salt 有没有应答以巡检为准�
   expect(salt.queryByRole('button', { name: CH.checkSalt })).toBeNull()
 })
 
+it('Go Agent 的标识点进节点详情', async () => {
+  const { at } = mount('overview', [...READ, 'node.agent:read'])
+  fireEvent.click(await (await channel(CH.agent)).findByRole('link', { name: 'api_01' }))
+  await waitFor(() => expect(at()).toBe('assets/nodes/agents/n1'))
+})
+
 it('有巡检权限时可以直接去巡检；旧的“执行通道”地址带到概览', async () => {
   const { at } = mount('channels', [...READ, 'node.agent:read', 'node.inspect:execute'])
   await waitFor(() => expect(at()).toBe('assets/hosts/h1/overview'))

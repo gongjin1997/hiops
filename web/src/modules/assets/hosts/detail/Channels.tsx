@@ -9,6 +9,7 @@ import {
   KindName,
   Modal,
   Mono,
+  NameLink,
   OneTimeSecret,
   RowActions,
   type RowActionDef,
@@ -21,6 +22,7 @@ import {
 import { useNavigation } from '@/lib/auth'
 import { envHref } from '@/lib/env'
 import { useAction } from '@/lib/query/action'
+import { enc } from '@/lib/request/client'
 import { useNavigate } from '@/lib/router'
 import {
   agentStatus,
@@ -39,6 +41,8 @@ const N = msg.assets.nodes.agents
 interface ChannelRow {
   key: 'agent' | 'salt'
   id: string
+  /** 节点详情的地址，Agent 才有 */
+  to?: string
   status: ReactNode
   seen?: string | null
   /** Salt 主控。右栏窄，跟在标识后面，不单占一列 */
@@ -70,6 +74,7 @@ export function ChannelTable({ env, host }: { env: string; host: Host }) {
     {
       key: 'agent',
       id: agent?.name ?? '',
+      to: agent && envHref(env, `assets/nodes/agents/${enc(agent.id)}`),
       status: agent ? (
         <Status domain="agent" value={agentStatus(agent)} />
       ) : (
@@ -131,7 +136,9 @@ export function ChannelTable({ env, host }: { env: string; host: Host }) {
       title: CH.cols.id,
       ellipsis: true,
       render: (_, r) =>
-        r.id ? (
+        r.to ? (
+          <NameLink to={r.to}>{r.id}</NameLink>
+        ) : r.id ? (
           <span title={r.master ? `${r.id} · ${r.master}` : r.id}>
             <Mono>{r.id}</Mono>
             {r.master && <Hint> {r.master}</Hint>}
