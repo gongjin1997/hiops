@@ -196,6 +196,17 @@ export const status = {
     expired: '未领取已过期',
     rolled_back: '已回退',
   },
+  /** Agent 维护（安装、升级、卸载） */
+  nodeMaintenance: {
+    queued: '等待节点领取',
+    leased: '节点执行中',
+    succeeded: '已完成',
+    failed: '失败',
+    rolled_back: '已回退到旧版本',
+    expired: '超时未回执',
+  },
+  /** 平台装在节点上的文件 */
+  managedFile: { present: '文件齐全', absent: '还没有装过', unavailable: '文件不完整' },
   /** 节点本地服务单元的状态（节点回执的 systemd 单元状态） */
   serviceUnit: {
     active: '运行中',
@@ -255,6 +266,8 @@ export const status = {
     stopped: '已停止',
   },
   /** 主机生命周期 */
+  process: { running: '在运行', missing: '没有找到', unknown: '未知' },
+  importRow: { create: '新增', update: '修改', same: '不变', error: '有错' },
   hostLifecycle: { planned: '规划中', active: '使用中', maintenance: '维护中', retired: '已退役' },
   /** 主机逐台巡检结果 */
   inspectionOutcome: {

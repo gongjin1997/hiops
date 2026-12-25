@@ -145,7 +145,7 @@ it('同名同版本各自传入修订，连点一次下载且 ZIP 解包与服�
   const entries = await archiveData(create.mock.calls[0][0] as Blob)
   expect(Object.keys(entries)).toEqual(['001-同名-v1.json', '002-同名-v1.json'])
   Object.values(entries).forEach((bytes, i) => expect(new TextDecoder().decode(bytes)).toBe(raw(i)))
-  expect(revoke).toHaveBeenCalledOnce()
+  await waitFor(() => expect(revoke).toHaveBeenCalledOnce())
 })
 it('仅收录核对过的项，旧修订 404 不回退，后续模板仍可导出', async () => {
   const { create } = mount((i) => (i === 1 ? fail(404) : undefined))

@@ -1,0 +1,38 @@
+// 表格导入、导出（DESIGN.md「导入与导出」），所有模块共用一套说法。
+export const sheet = {
+  importTitle: (label: string) => `导入${label}`,
+  exportAll: '导出',
+  exportPicked: '导出所选',
+  exported: (n: number, unit: string) => `已导出 ${n} ${unit}`,
+  exportEmpty: '没有可以导出的内容',
+  template: '下载模板',
+  templateFile: (label: string) => `${label}导入模板.xlsx`,
+  pick: '选择文件',
+  repick: '换一个文件',
+  drop: '把表格拖到这里，或',
+  dropHere: '松开就读取',
+  accept: '支持 .xlsx 和 .csv，一次最多 2000 行',
+  oneFile: '一次只能导入一个文件',
+  rules: [
+    '导出的表格改完可以直接导入。',
+    '按名称认：平台里没有的新增，已经有的修改。',
+    '空着的格子不改动；要清空就填一个减号“-”。',
+  ],
+  reading: '正在核对每一行…',
+  readFailed: '文件没有读成',
+  ignored: (names: string[]) => `这些列平台不认识，已跳过：${names.join('、')}`,
+  blocked: (n: number) => `有 ${n} 行不对，整份都没有导入。改好后重新选择文件。`,
+  nothing: '表格和平台里的内容一样，没有要导入的。',
+  stale: '核对之后数据又变了，已经重新核对，请再看一遍。',
+  cols: { row: '行', name: '名称', action: '处理', detail: '内容' },
+  change: (column: string, from: string, to: string) =>
+    `${column}：${from || '空'} → ${to || '空'}`,
+  noRows: '没有这一类的行',
+  problems: '下载出错的行',
+  problemFile: (label: string) => `${label}导入问题.csv`,
+  problemHead: ['行', '名称', '列', '问题'],
+  submit: (n: number) => `导入 ${n} 行`,
+  done: (created: number, updated: number) => `导入完成：新增 ${created}，修改 ${updated}`,
+  announce: (created: number, updated: number, same: number, failed: number) =>
+    `核对完：新增 ${created} 行，修改 ${updated} 行，不变 ${same} 行，有错 ${failed} 行`,
+}

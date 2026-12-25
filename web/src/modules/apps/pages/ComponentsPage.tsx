@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from 'react'
 
 import { Plus } from 'lucide-react'
+import { saveFile } from '@/lib/download'
 import type { ComponentArchive, ComponentRecord } from '@/api/schema'
 import { msg } from '@/i18n'
 import { usePermissions } from '@/lib/auth'
@@ -53,13 +54,7 @@ function Components({ env }: { env: string }) {
     errorToast: false,
   })
   const download = useAction(async (row: ComponentRecord) => {
-    const blob = await exportComponent(env, row.id)
-    const href = URL.createObjectURL(blob)
-    const link = document.createElement('a')
-    link.download = `${row.code || row.name}-v${row.revision}.json`
-    link.href = href
-    link.click()
-    setTimeout(() => URL.revokeObjectURL(href), 1000)
+    saveFile(await exportComponent(env, row.id), `${row.code || row.name}-v${row.revision}.json`)
   })
 
   useEffect(() => {

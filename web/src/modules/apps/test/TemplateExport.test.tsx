@@ -121,7 +121,7 @@ it.each(['v1', 'v2'])('模板只读权限导出 %s 严格绑定版本及修订',
   ])
   expect(link.mock.contexts[0]).toMatchObject({ download: '示例模板-' + version + '.json' })
   expect(create).toHaveBeenCalledOnce()
-  expect(revoke).toHaveBeenCalledWith('blob:local')
+  await waitFor(() => expect(revoke).toHaveBeenCalledWith('blob:local'))
 })
 it('取消选择不请求文件', async () => {
   const { link } = mount()

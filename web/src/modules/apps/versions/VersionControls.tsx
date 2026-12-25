@@ -1,5 +1,6 @@
 import { useState } from 'react'
 
+import { saveFile } from '@/lib/download'
 import { msg } from '@/i18n'
 import { formatActorName } from '@/lib/format'
 import { errorText } from '@/lib/query/action'
@@ -76,13 +77,11 @@ export async function downloadVersion(env: string, id: string, version: string, 
     res.template.revision !== revision
   )
     throw new Error(L.unavailable)
-  const blob = new Blob([JSON.stringify(res, null, 2)], { type: 'application/json;charset=utf-8' })
-  const url = URL.createObjectURL(blob)
-  const a = document.createElement('a')
-  a.href = url
-  a.download = res.template.name + '-' + version + '.json'
-  a.click()
-  URL.revokeObjectURL(url)
+  saveFile(
+    JSON.stringify(res, null, 2),
+    res.template.name + '-' + version + '.json',
+    'application/json;charset=utf-8',
+  )
 }
 
 /** 删除禁用的原因：当前版本、产品版本、被运行组引用的版本不能删（页面设计「部署模板」）。 */

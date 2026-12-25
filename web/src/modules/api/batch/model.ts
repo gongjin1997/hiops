@@ -1,4 +1,5 @@
 import { msg } from '@/i18n'
+import { csvOf, saveFile } from '@/lib/download'
 import type { GatewayRule } from '../api'
 import L from './messages.json'
 
@@ -106,16 +107,6 @@ export function confirmed(
 }
 export type { Receipt }
 
-function quote(raw: string) {
-  const text = raw.replace(/[\r\n\t\0]/g, ' ')
-  return (
-    '"' +
-    (/^[\s\u200B-\u200F]*[=+@\-＝＋＠－]/u.test(text) ? "'" : '') +
-    text.replaceAll('"', '""') +
-    '"'
-  )
-}
-
 export function csv(rows: GatewayRule[]) {
   const R = msg.api.rules
   const header = [
@@ -140,19 +131,7 @@ export function csv(rows: GatewayRule[]) {
     String(r.revision),
     r.updatedAt ?? '',
   ])
-  return (
-    '\uFEFF' + [header, ...lines].map((cells) => cells.map(quote).join(',')).join('\r\n') + '\r\n'
-  )
+  return csvOf([header, ...lines])
 }
 
-export function save(rows: GatewayRule[]) {
-  const url = URL.createObjectURL(new Blob([csv(rows)], { type: 'text/csv;charset=utf-8' }))
-  try {
-    const a = document.createElement('a')
-    a.download = L.file
-    a.href = url
-    a.click()
-  } finally {
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000)
-  }
-}
+export const save = (rows: GatewayRule[]) => saveFile(csv(rows), L.file, 'text/csv;charset=utf-8')

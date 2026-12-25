@@ -2,6 +2,7 @@ import { Upload, X } from 'lucide-react'
 import * as React from 'react'
 import { Button, type ButtonProps } from '@/components/ui/button'
 import { msg } from '@/i18n'
+import { cn } from '@/lib/utils'
 import { useDisabled } from '../controls/disabled'
 import { IconButton } from '../display/icon-button'
 
@@ -118,3 +119,50 @@ export const FileField = React.forwardRef<HTMLButtonElement, FileFieldProps>(
   ),
 )
 FileField.displayName = 'FileField'
+
+/** 拖放区：把文件拖进来，或点里面的按钮选。读屏和键盘只走按钮。 */
+export function FileDrop({
+  onPick,
+  busy,
+  over: overText,
+  children,
+}: {
+  onPick: (files: File[]) => void
+  busy?: boolean
+  /** 拖到上面时显示的文字 */
+  over: React.ReactNode
+  children: React.ReactNode
+}) {
+  const [over, setOver] = React.useState(false)
+  const hasFile = (e: React.DragEvent) => Array.from(e.dataTransfer.types).includes('Files')
+  return (
+    <div
+      data-file-drop=""
+      className={cn(
+        'relative rounded-xl border border-dashed border-border-strong bg-muted/50 px-6 py-8 transition-colors',
+        over && 'border-ring bg-primary-soft',
+      )}
+      onDragOver={(e) => {
+        if (busy || !hasFile(e)) return
+        e.preventDefault()
+        setOver(true)
+      }}
+      onDragLeave={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOver(false)
+      }}
+      onDrop={(e) => {
+        if (busy || !hasFile(e)) return
+        e.preventDefault()
+        setOver(false)
+        onPick(Array.from(e.dataTransfer.files))
+      }}
+    >
+      <div className={cn(over && 'invisible')}>{children}</div>
+      {over && (
+        <div className="pointer-events-none absolute inset-0 flex items-center justify-center text-sm font-medium">
+          {overText}
+        </div>
+      )}
+    </div>
+  )
+}

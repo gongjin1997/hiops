@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 
+import { saveFile } from '@/lib/download'
 import { msg } from '@/i18n'
 import { isApiError } from '@/lib/request/errors'
 import { errorText } from '@/lib/query/action'
@@ -76,15 +77,11 @@ export function TemplateExportDialog({ env, template, onClose }: Props) {
       ) {
         throw new Error(M.invalid)
       }
-      const url = URL.createObjectURL(new Blob([bytes], { type: 'application/json;charset=utf-8' }))
-      try {
-        const a = document.createElement('a')
-        a.download = (row.name || template.name) + '-' + version + '.json'
-        a.href = url
-        a.click()
-      } finally {
-        URL.revokeObjectURL(url)
-      }
+      saveFile(
+        bytes,
+        (row.name || template.name) + '-' + version + '.json',
+        'application/json;charset=utf-8',
+      )
       close()
     } catch (err) {
       if (!inFlight.current) return

@@ -3,6 +3,7 @@
 import { useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 
 import { Copy, Download, Maximize, Minimize, Search } from 'lucide-react'
+import { saveFile } from '@/lib/download'
 import { msg } from '@/i18n'
 import { createAnsiParser, type AnsiLine, type AnsiStyle } from './ansi'
 import { useLogWindow } from './useLogWindow'
@@ -163,14 +164,7 @@ export function LogViewer({
     if (await copyText(all())) void toast.success(msg.common.copied)
     else void toast.error(msg.common.errors.operationFailed(0))
   }
-  const download = () => {
-    const url = URL.createObjectURL(new Blob([all()], { type: 'text/plain;charset=utf-8' }))
-    const a = document.createElement('a')
-    a.href = url
-    a.download = filename
-    a.click()
-    URL.revokeObjectURL(url)
-  }
+  const download = () => saveFile(all(), filename, 'text/plain;charset=utf-8')
 
   return (
     <div

@@ -1,4 +1,5 @@
 import type { DeployTemplate } from '../api'
+import { saveFile } from '@/lib/download'
 import { envApi } from '@/lib/env'
 import { api, enc } from '@/lib/request/client'
 import { isApiError } from '@/lib/request/errors'
@@ -76,14 +77,4 @@ export async function prepareArchive(entries: Record<string, Uint8Array>) {
   return new Blob([zipSync(entries, { level: 0 })], { type: 'application/zip' })
 }
 
-export function requestDownload(archive: Blob) {
-  const url = URL.createObjectURL(archive)
-  try {
-    const link = document.createElement('a')
-    link.href = url
-    link.download = 'templates.zip'
-    link.click()
-  } finally {
-    URL.revokeObjectURL(url)
-  }
-}
+export const requestDownload = (archive: Blob) => saveFile(archive, 'templates.zip')

@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
+import { saveFile } from '@/lib/download'
 import { msg } from '@/i18n'
 import { authKeys, useMe, useNavigation, type Me, type Navigation } from '@/lib/auth'
 import { isApiError } from '@/lib/request/errors'
@@ -294,15 +295,8 @@ function Download({
       const blob = await verifyCollection(env, run, target.id, file, op.signal, setPercent)
       if (op.signal.aborted || active.current !== op || Date.now() >= until) return
       if (!stillCurrent()) return setTerminal(T.unavailableFile)
-      const a = document.createElement('a')
-      a.download = 'collection.bin'
-      a.href = URL.createObjectURL(blob)
-      try {
-        a.click()
-        setNotice(T.ready)
-      } finally {
-        setTimeout(() => URL.revokeObjectURL(a.href), 0)
-      }
+      saveFile(blob, 'collection.bin')
+      setNotice(T.ready)
     } catch (error) {
       if (op.signal.aborted) return
       const status = isApiError(error) ? error.status : 0

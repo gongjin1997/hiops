@@ -1,4 +1,5 @@
 import type { QueryClient } from '@tanstack/react-query'
+import { saveFile } from '@/lib/download'
 import { msg } from '@/i18n'
 import { api, type Query } from '@/lib/request/client'
 import type { Me, Navigation } from '@/lib/auth'
@@ -98,14 +99,4 @@ export async function collect(
   return { csv: '\uFEFF' + lines.join('\r\n') + '\r\n', count: ids.size }
 }
 
-export function download(csv: string) {
-  const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }))
-  try {
-    const link = document.createElement('a')
-    link.href = url
-    link.download = L.file + '.csv'
-    link.click()
-  } finally {
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000)
-  }
-}
+export const download = (csv: string) => saveFile(csv, L.file + '.csv', 'text/csv;charset=utf-8')

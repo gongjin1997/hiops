@@ -158,6 +158,8 @@ const tones: { [D in StatusDomain]: Record<keyof Labels[D], Tone> } = {
     expired: N,
     rolled_back: N,
   },
+  nodeMaintenance: { queued: P, leased: P, succeeded: S, failed: E, rolled_back: W, expired: N },
+  managedFile: { present: S, absent: N, unavailable: W },
   peerProbe: { queued: P, leased: P, reachable: S, unreachable: E, refused: W, expired: N },
   serviceUnit: {
     active: S,
@@ -184,6 +186,9 @@ const tones: { [D in StatusDomain]: Record<keyof Labels[D], Tone> } = {
     offline: E,
     stopped: N,
   },
+  // 登记的进程在主机上的情况，来自 Go Agent 最近一次检查
+  process: { running: S, missing: E, unknown: N },
+  importRow: { create: S, update: P, same: N, error: E },
   hostLifecycle: { planned: P, active: S, maintenance: W, retired: N },
   inspectionOutcome: {
     ok: S,

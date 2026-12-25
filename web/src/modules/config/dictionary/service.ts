@@ -1,3 +1,4 @@
+import { saveFile } from '@/lib/download'
 import { envApi } from '@/lib/env'
 import { api, type RequestOptions } from '@/lib/request/client'
 import type { DictItem, DictSpace } from '../api'
@@ -101,9 +102,5 @@ export async function exportBook(s: Access, signal: AbortSignal) {
   )
     throw new Error(L.exportError)
   check(s, signal)
-  const link = document.createElement('a')
-  link.href = URL.createObjectURL(blob)
-  link.download = 'dictionary-' + s.space + '.xlsx'
-  link.click()
-  window.setTimeout(() => URL.revokeObjectURL(link.href), 30000)
+  saveFile(blob, 'dictionary-' + s.space + '.xlsx')
 }
