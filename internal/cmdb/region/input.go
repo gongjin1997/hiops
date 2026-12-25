@@ -42,7 +42,7 @@ func readRule(w http.ResponseWriter, r *http.Request) (RegionRule, bool) {
 		"单条规则最多配置 64 个网段 CIDR", func(text string) (string, string) {
 			prefix, err := netip.ParsePrefix(text)
 			if err != nil {
-				return "", "网段 CIDR 格式无效"
+				return "", "网段格式不对，例如 10.18.0.0/16"
 			}
 			return prefix.Masked().String(), ""
 		})
@@ -52,7 +52,7 @@ func readRule(w http.ResponseWriter, r *http.Request) (RegionRule, bool) {
 				return "", "主机名通配符不能包含换行或空字符"
 			}
 			if len(text) > maxTextBytes {
-				return "", "主机名通配符 UTF-8 长度不能超过 255 字节"
+				return "", "主机名通配符不能超过 255 字节"
 			}
 			return text, ""
 		})
@@ -146,7 +146,7 @@ func readList(body *httpx.JSONObject, field, listMessage, itemMessage, countMess
 		return out
 	}
 	reject := func(i int, message string) {
-		body.RejectAt(field, fmt.Sprintf("%s[%d]", field, i), message)
+		body.RejectAt(field, fmt.Sprintf("%s[%d]", field, i), fmt.Sprintf("第 %d 项%s", i+1, message))
 	}
 	for i, item := range items {
 		var text string
@@ -213,7 +213,7 @@ func readLabels(body *httpx.JSONObject) map[string]string {
 		case key == "":
 			reject("labels", "标签键不能为空")
 		case len(key) > maxLabelKey:
-			reject("labels", "标签键 UTF-8 长度不能超过 64 字节")
+			reject("labels", "标签键不能超过 64 字节")
 		case httpx.JSONNull(members[rawKey]) || json.Unmarshal(members[rawKey], &value) != nil:
 			reject(field, "标签值须为字符串")
 		case strings.ContainsAny(value, "\x00\r\n"):
@@ -221,7 +221,7 @@ func readLabels(body *httpx.JSONObject) map[string]string {
 		case strings.TrimSpace(value) == "":
 			reject(field, "标签值不能为空")
 		case len(strings.TrimSpace(value)) > maxTextBytes:
-			reject(field, "标签值 UTF-8 长度不能超过 255 字节")
+			reject(field, "标签值不能超过 255 字节")
 		default:
 			out[key] = strings.TrimSpace(value)
 		}

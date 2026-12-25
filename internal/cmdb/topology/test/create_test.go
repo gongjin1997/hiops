@@ -171,6 +171,7 @@ func TestTopologyCreateCompatibilityPostgres(t *testing.T) {
 			}
 			var page struct{ Items []topologyDoc }
 			h.API("GET", topoURL(h), nil, 200, &page)
+			want["editable"] = true // 列表多告诉页面这个节点能改
 			matches := 0
 			for _, item := range page.Items {
 				if item["id"] == id {

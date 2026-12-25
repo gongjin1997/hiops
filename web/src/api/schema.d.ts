@@ -500,6 +500,25 @@ export interface CMDBTopologyRenameResult {
   updatedBy: string;
 }
 
+export interface CMDBTopologyUpdateRequest {
+  description?: string;
+  expectedName: string;
+  level?: string;
+  name: string;
+  parentId?: string;
+}
+
+export interface CMDBTopologyUpdateResult {
+  appid: string;
+  description: string;
+  id: string;
+  level: string;
+  name: string;
+  parentId: string;
+  updatedAt: string;
+  updatedBy: string;
+}
+
 export interface CandidateItem {
   description: string;
   disabled: boolean;
@@ -4830,6 +4849,7 @@ export interface groupReference {
 export interface installedService {
   application: string;
   environment: string;
+  lastOperation?: installedServiceOperation;
   nodeId: string;
   nodeName: string;
   packageFormat: string;
@@ -5071,6 +5091,7 @@ export interface APIPaths {
   };
   "/environments/{project}/cmdb/topology/{id}": {
     delete: { operationId: "deleteEnvironmentsProjectCmdbTopologyId"; scope: "environment"; error: ErrorEnvelope };
+    put: { operationId: "putEnvironmentsProjectCmdbTopologyId"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{project}/cmdb/topology/{id}/name": {
     put: { operationId: "putEnvironmentsProjectCmdbTopologyIdName"; scope: "environment"; error: ErrorEnvelope };

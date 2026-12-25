@@ -174,9 +174,10 @@ func (q pageQuery) run(ctx context.Context, db *sql.DB) (page, error) {
 	}
 	// 找不到父节点的照样返回，标成 orphan 并写明原因，由页面放到根下面。
 	parent := `COALESCE(NULLIF(` + textValue("t.payload", "parentId") + `,''),` + textValue("t.payload", "parent_id") + `)`
-	rows, err := db.QueryContext(ctx, `SELECT id,seq,payload,parent,parent='' OR parent<>id AND EXISTS(
+	// editable 告诉页面这个节点能不能改，页面不用自己推断归属。
+	rows, err := db.QueryContext(ctx, `SELECT id,seq,payload,editable,parent,parent='' OR parent<>id AND EXISTS(
   SELECT 1 FROM cmdb_topology_nodes p WHERE `+visible("p")+` AND p.id=n.parent)
- FROM (SELECT t.id,t.seq,t.payload,`+parent+` AS parent FROM cmdb_topology_nodes t WHERE `+where+`
+ FROM (SELECT t.id,t.seq,t.payload,coalesce(`+standalone+`,false) AS editable,`+parent+` AS parent FROM cmdb_topology_nodes t WHERE `+where+`
   ORDER BY t.seq,t.id LIMIT `+param(q.limit+1)+`) n ORDER BY seq,id`, args...)
 	if err != nil {
 		return out, err
@@ -186,8 +187,8 @@ func (q pageQuery) run(ctx context.Context, db *sql.DB) (page, error) {
 		var id, parent string
 		var seq int64
 		var raw []byte
-		var parentFound bool
-		if err := rows.Scan(&id, &seq, &raw, &parent, &parentFound); err != nil {
+		var editable, parentFound bool
+		if err := rows.Scan(&id, &seq, &raw, &editable, &parent, &parentFound); err != nil {
 			return out, err
 		}
 		if len(out.Items) == q.limit {
@@ -195,6 +196,7 @@ func (q pageQuery) run(ctx context.Context, db *sql.DB) (page, error) {
 			break
 		}
 		node := readNode(id, raw)
+		node["editable"] = editable
 		if !parentFound {
 			node["orphan"], node["orphanReason"] = true, "父节点不存在或不在当前环境"
 			if parent == id {

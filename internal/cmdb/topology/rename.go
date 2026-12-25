@@ -4,7 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"errors"
+	"maps"
 	"strings"
 
 	"github.com/lib/pq"
@@ -12,19 +12,10 @@ import (
 	"hiops/internal/cmdb/catalog"
 )
 
-// Rename runs under Run's catalog lock, permission recheck and transaction.
-// The row lock precedes the comparison so a waiting writer sees the committed
-// name. Only standalone records with an unambiguous owner can be addressed.
-func (t tree) rename(ctx context.Context, tx *sql.Tx, id, expected, name, updatedAt string) error {
-	if id == "" || strings.TrimSpace(id) != id || strings.ContainsRune(id, 0) ||
-		id == "all" || id == "unassigned" || strings.HasPrefix(id, "biz:") || strings.HasPrefix(id, "res:") {
-		return sql.ErrNoRows
-	}
-	var current string
-	err := tx.QueryRowContext(ctx, `SELECT payload->>'name' FROM cmdb_topology_nodes
- WHERE id=$3 AND `+owned+`
- AND payload->'id'=to_jsonb($3::text)
- AND jsonb_typeof(payload->'name')='string'
+// standalone 是“这个节点能单独改”的条件：归当前应用，自己占一行，不是旧版内嵌的，也不是内置的。
+var standalone = owned + `
+ AND payload->'id'=to_jsonb(id)
+ AND jsonb_typeof(payload->'name')='string' AND btrim(payload->>'name')<>''
  AND coalesce(payload->'child','null') IN ('null','[]')
  AND coalesce(payload->'children','null') IN ('null','[]')
  AND coalesce(payload->'scope','null') NOT IN ('"0"'::jsonb,'0'::jsonb)
@@ -33,18 +24,24 @@ func (t tree) rename(ctx context.Context, tx *sql.Tx, id, expected, name, update
  AND coalesce(payload->>'builtin','false') IN ('false','0','')
  AND coalesce(payload->>'builtIn','false') IN ('false','0','')
  AND coalesce(payload->>'isBuiltin','false') IN ('false','0','')
- AND coalesce(payload->>'isBuiltIn','false') IN ('false','0','')
- FOR UPDATE`, t.App, t.Env, id).Scan(&current)
-	if err != nil {
-		return err
-	}
-	current = strings.TrimSpace(current)
-	if current == "" {
-		return sql.ErrNoRows
-	}
+ AND coalesce(payload->>'isBuiltIn','false') IN ('false','0','')`
 
-	// A legacy embedded identity can collide with an independent row ID.
-	// Never rename a branch through its synthesized tree address.
+// lock 锁住一个能单独改的节点再核对原名，排队等锁的人读到的是别人改完以后的内容。
+func (t tree) lock(ctx context.Context, tx *sql.Tx, id, expected string) (map[string]any, error) {
+	if id == "" || strings.TrimSpace(id) != id || strings.ContainsRune(id, 0) ||
+		id == "all" || id == "unassigned" || strings.HasPrefix(id, "biz:") || strings.HasPrefix(id, "res:") {
+		return nil, sql.ErrNoRows
+	}
+	var raw []byte
+	err := tx.QueryRowContext(ctx, `SELECT payload FROM cmdb_topology_nodes WHERE id=$3 AND `+standalone+` FOR UPDATE`, t.App, t.Env, id).Scan(&raw)
+	if err != nil {
+		return nil, err
+	}
+	node := readNode(id, raw)
+	if nodeName(node) == "" {
+		return nil, sql.ErrNoRows
+	}
+	// 旧版内嵌节点的编号可能和这一行撞上，说不清要改的是谁，不改。
 	var nested bool
 	err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM cmdb_topology_nodes
  WHERE `+referenceScope+` AND (payload ? 'child' OR payload ? 'children')
@@ -52,40 +49,118 @@ func (t tree) rename(ctx context.Context, tx *sql.Tx, id, expected, name, update
  'strict $.** ? (@.type() == "object")') AS c(item)
  WHERE item->>'id'=$3 OR item->>'instId'=$3 OR item->>'inst_id'=$3))`, t.App, t.Env, id).Scan(&nested)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if nested {
-		return sql.ErrNoRows
+		return nil, sql.ErrNoRows
 	}
-	if current != expected {
-		return conflict("topology_name_changed", "节点名称已变更，请刷新后重试")
+	if nodeName(node) != expected {
+		return nil, conflict("topology_name_changed", "节点名称已变更，请刷新后重试")
 	}
-	detail := map[string]any{"oldName": current, "name": name}
-	if current != name {
-		if detail["relinked"], err = t.relink(ctx, tx, id, current); err != nil {
-			return err
-		}
-		// 剩下的按名称引用换不了编号，改名会让它们对不上；新名称也可能被原来对不上的引用认成这个节点。
-		var source string
-		err = tx.QueryRowContext(ctx, renameReferences, t.App, t.Env, pq.Array([]string{current, name}), trimCharacters).Scan(&source)
-		if err != nil {
-			return err
-		}
-		if source != "" {
-			return conflict("topology_name_referenced", source+"按名称引用了这个节点，请先改掉再重命名")
-		}
+	return node, nil
+}
+
+func nodeName(node map[string]any) string {
+	name, _ := node["name"].(string)
+	return strings.TrimSpace(name)
+}
+
+// takeName 让节点能从 current 改成 name：按名称指向它的引用改成按编号指，返回改了几处。
+func (t tree) takeName(ctx context.Context, tx *sql.Tx, id, current, name string) (relinked int64, err error) {
+	if current == name {
+		return 0, nil
 	}
-	var stored string
-	err = tx.QueryRowContext(ctx, `UPDATE cmdb_topology_nodes
- SET payload=payload||jsonb_build_object('name',$4::text,'updatedBy',$5::text,'updatedAt',$6::text)
- WHERE id=$3 AND `+owned+` RETURNING payload->>'name'`, t.App, t.Env, id, name, t.Actor.ID, updatedAt).Scan(&stored)
+	if relinked, err = t.relink(ctx, tx, id, current); err != nil {
+		return 0, err
+	}
+	// 剩下的按名称引用换不了编号，改名会让它们对不上；新名称也可能被原来对不上的引用认成这个节点。
+	var source string
+	err = tx.QueryRowContext(ctx, renameReferences, t.App, t.Env, pq.Array([]string{current, name}), trimCharacters).Scan(&source)
+	if err == nil && source != "" {
+		err = conflict("topology_name_referenced", source+"按名称引用了这个节点，请先改掉再重命名")
+	}
+	return relinked, err
+}
+
+// set 改一个已经锁住的节点，没写到的字段原样保留。
+func (t tree) set(ctx context.Context, tx *sql.Tx, id, updatedAt string, fields map[string]any) error {
+	fields["updatedBy"], fields["updatedAt"] = t.Actor.ID, updatedAt
+	raw, err := json.Marshal(fields)
 	if err != nil {
 		return err
 	}
-	if stored != name {
-		return errors.New("拓扑名称更新结果不一致")
+	drop := []string{}
+	if _, moved := fields["parentId"]; moved {
+		drop = append(drop, "parent_id")
+	}
+	return tx.QueryRowContext(ctx, `UPDATE cmdb_topology_nodes SET payload=(payload-$5::text[])||$4::jsonb
+ WHERE id=$3 AND `+owned+` RETURNING id`, t.App, t.Env, id, raw, pq.Array(drop)).Scan(&id)
+}
+
+func (t tree) rename(ctx context.Context, tx *sql.Tx, id, expected, name, updatedAt string) error {
+	node, err := t.lock(ctx, tx, id, expected)
+	if err != nil {
+		return err
+	}
+	current := nodeName(node)
+	relinked, err := t.takeName(ctx, tx, id, current, name)
+	if err != nil {
+		return err
+	}
+	if err = t.set(ctx, tx, id, updatedAt, map[string]any{"name": name}); err != nil {
+		return err
+	}
+	detail := map[string]any{"oldName": current, "name": name}
+	if current != name {
+		detail["relinked"] = relinked
 	}
 	return t.Audit(ctx, tx, "cmdb.topology.rename", id, detail)
+}
+
+// update 一次改名称、上级、层级和说明，返回改完的节点。
+func (t tree) update(ctx context.Context, tx *sql.Tx, id string, in CMDBTopologyUpdateRequest, updatedAt string) (map[string]any, error) {
+	node, err := t.lock(ctx, tx, id, in.ExpectedName)
+	if err != nil {
+		return nil, err
+	}
+	nodes, err := Load(ctx, tx, t.Env, t.App)
+	if err != nil {
+		return nil, err
+	}
+	current, above := nodeName(node), catalog.FirstText(node, "parentId", "parent_id")
+	changes, fields := map[string]any{}, map[string]any{}
+	note := func(key, label, from, to string) {
+		if from != to {
+			fields[key], changes[label] = to, map[string]string{"from": from, "to": to}
+		}
+	}
+	note("name", "名称", current, in.Name)
+	if in.Level != nil {
+		note("level", "层级", catalog.FirstText(node, "level"), *in.Level)
+	}
+	if in.Description != nil {
+		note("description", "说明", catalog.FirstText(node, "description"), *in.Description)
+	}
+	if in.ParentID != nil && *in.ParentID != above {
+		if err = t.checkParent(ctx, tx, *in.ParentID, id); err != nil {
+			return nil, err
+		}
+		fields["parentId"] = *in.ParentID
+		changes["上级"] = map[string]string{"from": nodes.Label(above), "to": nodes.Label(*in.ParentID)}
+	}
+	relinked, err := t.takeName(ctx, tx, id, current, in.Name)
+	if err != nil {
+		return nil, err
+	}
+	maps.Copy(node, fields)
+	if err = t.set(ctx, tx, id, updatedAt, fields); err != nil {
+		return nil, err
+	}
+	detail := map[string]any{"name": in.Name, "changes": changes}
+	if relinked > 0 {
+		detail["relinked"] = relinked
+	}
+	return node, t.Audit(ctx, tx, "cmdb.topology.update", id, detail)
 }
 
 // relink 把按名称指向这个节点的主机、动态分组和区域规则改成按编号指，返回改了几处。

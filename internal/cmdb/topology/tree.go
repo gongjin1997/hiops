@@ -48,9 +48,9 @@ func conflict(code, message string) error {
 	return catalog.Blocked{Gate: "topology", Code: code, Message: message}
 }
 
-func badParent() error {
+func badParent(message string) error {
 	var fields httpx.FieldErrors
-	fields.Add("parentId", "请选择当前环境内有效的独立父节点")
+	fields.Add("parentId", message)
 	return &fields
 }
 
@@ -61,11 +61,16 @@ var owned = `(payload->'appid'=to_jsonb($1::text) OR payload->'appId'=to_jsonb($
 
 // Only a real row ID can anchor a child. Stop on missing ancestors, bad
 // links or cycles. Lock each ancestor without editing its JSON document.
-func (t tree) checkParent(ctx context.Context, tx *sql.Tx, parent string) error {
+// self 是正在移动的节点，新建时为空。
+func (t tree) checkParent(ctx context.Context, tx *sql.Tx, parent, self string) error {
+	const invalid = "请选择当前环境内有效的独立父节点"
 	seen := map[string]bool{}
 	for parent != "" {
+		if parent == self {
+			return badParent("不能移到自己或自己的下级节点下面")
+		}
 		if seen[parent] || strings.ContainsRune(parent, 0) {
-			return badParent()
+			return badParent(invalid)
 		}
 		seen[parent] = true
 		var a, b string
@@ -75,14 +80,14 @@ func (t tree) checkParent(ctx context.Context, tx *sql.Tx, parent string) error 
  AND coalesce(jsonb_typeof(payload->'parent_id'),'null') IN ('string','null')
  FOR SHARE`, t.App, t.Env, parent).Scan(&a, &b)
 		if errors.Is(err, sql.ErrNoRows) {
-			return badParent()
+			return badParent(invalid)
 		}
 		if err != nil {
 			return err
 		}
 		a, b = strings.TrimSpace(a), strings.TrimSpace(b)
 		if a != "" && b != "" && a != b {
-			return badParent()
+			return badParent(invalid)
 		}
 		parent = a
 		if parent == "" {
@@ -93,7 +98,7 @@ func (t tree) checkParent(ctx context.Context, tx *sql.Tx, parent string) error 
 }
 
 func (t tree) create(ctx context.Context, tx *sql.Tx, node CMDBTopologyNodeResult) error {
-	if err := t.checkParent(ctx, tx, node.ParentID); err != nil {
+	if err := t.checkParent(ctx, tx, node.ParentID, ""); err != nil {
 		return err
 	}
 	raw, err := json.Marshal(node)
