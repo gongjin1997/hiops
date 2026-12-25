@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query'
 
 import { TestShell } from '@/testing/shell'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { createMemoryRouter, RouterProvider } from '@/lib/router'
 import { afterEach, expect, it, vi } from 'vitest'
 import { authKeys, type Me, type NavNode, type Navigation } from '@/lib/auth'
@@ -115,8 +115,13 @@ function stubMatchMedia(matcher: (query: string) => boolean) {
   })
 }
 
+let draftOpened = 0
+
 function DraftFormPage() {
   const [text, setText] = useState('')
+  useEffect(() => {
+    draftOpened += 1
+  }, [])
   return (
     <div>
       <label htmlFor="draft-input">草稿输入</label>
@@ -239,6 +244,8 @@ it('主动撤权（权限版本变化与失权响应）：已开页立即切无�
   // 1. 合法页面输入草稿：权限版本未变时，focus 探针不触发导航重拉也不卸载输入框
   const input = await screen.findByLabelText('草稿输入')
   fireEvent.change(input, { target: { value: '尚未保存的输入' } })
+  // 身份、环境、导航先后回来，页面也只打开一次，不会装好又重来
+  expect(draftOpened).toBe(1)
   const countBeforeFocus = navFetchCount
   await act(async () => {
     window.dispatchEvent(new Event('focus'))

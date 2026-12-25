@@ -74,12 +74,21 @@ export function AppShell({ scope }: { scope: ShellScope }) {
   const context = JSON.stringify([user?.subjectType, user?.id, user?.isAdmin, memberEnv])
   return (
     <PageMetaProvider key={context}>
-      <ShellInner scope={scope} memberEnv={memberEnv} />
+      <ShellInner scope={scope} memberEnv={memberEnv} identified={!!actorIdentity} />
     </PageMetaProvider>
   )
 }
 
-function ShellInner({ scope, memberEnv }: { scope: ShellScope; memberEnv?: string }) {
+function ShellInner({
+  scope,
+  memberEnv,
+  identified,
+}: {
+  scope: ShellScope
+  memberEnv?: string
+  /** 外层已经知道是谁在用。没定之前不读导航也不打开页面：身份一定，这一份外壳就会整个重建，打开的页面会跟着重来 */
+  identified: boolean
+}) {
   const env = useEnvId()
   const location = useLocation()
   const navigate = useNavigate()
@@ -101,7 +110,7 @@ function ShellInner({ scope, memberEnv }: { scope: ShellScope; memberEnv?: strin
   const [settledScope, setSettledScope] = useState<string>('')
   const navigation = useQuery({
     queryKey: authKeys.navigation(navEnv ?? ''),
-    enabled: !!me.data?.user.id && !me.error && envs.isSuccess,
+    enabled: identified && !!me.data?.user.id && !me.error && envs.isSuccess,
     queryFn: ({ signal }) =>
       api.get<Navigation>('/me/navigation', {
         query: { environment: navEnv ?? '' },
@@ -118,6 +127,7 @@ function ShellInner({ scope, memberEnv }: { scope: ShellScope; memberEnv?: strin
   })
   const data = navigation.data
   const navMatches =
+    identified &&
     !me.error &&
     !!me.data?.user.id &&
     envs.isSuccess &&
