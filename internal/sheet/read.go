@@ -86,19 +86,27 @@ func ReadSelection(w http.ResponseWriter, r *http.Request) (ids []string, all, o
 // Receive 读出上传的表格。返回 false 时响应已经写好。
 func (t Table) Receive(w http.ResponseWriter, r *http.Request) (*Upload, bool) {
 	u, err := t.receive(w, r)
-	if err != nil {
-		httpx.FailField(w, "file", err.Error())
-		return nil, false
+	var bad problem
+	switch {
+	case errors.As(err, &bad):
+		httpx.FailField(w, "file", string(bad))
+	case err != nil:
+		httpx.InternalError(w, err)
 	}
-	return u, true
+	return u, err == nil
 }
 
+// problem 是文件本身的问题，文字直接给使用者看。别的错误是系统故障，不外露。
+type problem string
+
+func (p problem) Error() string { return string(p) }
+
 func (t Table) receive(w http.ResponseWriter, r *http.Request) (*Upload, error) {
-	tooBig := fmt.Errorf("文件超过 %d MiB，请拆成几份导入", maxFile>>20)
+	tooBig := problem(fmt.Sprintf("文件超过 %d MiB，请拆成几份导入", maxFile>>20))
 	r.Body = http.MaxBytesReader(w, r.Body, maxFile+(1<<20))
 	form, err := r.MultipartReader()
 	if err != nil {
-		return nil, errors.New("请选择要导入的表格")
+		return nil, problem("请选择要导入的表格")
 	}
 	u := &Upload{table: t}
 	for {
@@ -111,7 +119,7 @@ func (t Table) receive(w http.ResponseWriter, r *http.Request) (*Upload, error) 
 			if errors.As(err, &large) {
 				return nil, tooBig
 			}
-			return nil, errors.New("文件没有传完整，请重新选择")
+			return nil, problem("文件没有传完整，请重新选择")
 		}
 		if err = u.take(part); err != nil {
 			return nil, err
@@ -121,7 +129,7 @@ func (t Table) receive(w http.ResponseWriter, r *http.Request) (*Upload, error) 
 	case len(u.file) > maxFile:
 		return nil, tooBig
 	case len(u.file) == 0:
-		return nil, errors.New("请选择要导入的表格")
+		return nil, problem("请选择要导入的表格")
 	}
 	return u, u.parse()
 }
@@ -131,17 +139,17 @@ func (u *Upload) take(part *multipart.Part) error {
 	switch part.FormName() {
 	case "file":
 		if u.file != nil {
-			return errors.New("一次只能导入一个文件")
+			return problem("一次只能导入一个文件")
 		}
 		data, err := io.ReadAll(io.LimitReader(part, maxFile+1))
 		if err != nil {
-			return errors.New("文件没有传完整，请重新选择")
+			return problem("文件没有传完整，请重新选择")
 		}
 		u.file = data
 	case "previewId":
 		data, err := io.ReadAll(io.LimitReader(part, maxPreviewID))
 		if err != nil {
-			return errors.New("文件没有传完整，请重新选择")
+			return problem("文件没有传完整，请重新选择")
 		}
 		u.previewID = string(data)
 	}
@@ -160,7 +168,7 @@ func (u *Upload) parse() error {
 	case bytes.HasPrefix(u.file, []byte("PK\x03\x04")):
 		read = readXLSX
 	case bytes.HasPrefix(u.file, []byte("\xD0\xCF\x11\xE0")):
-		return errors.New("这是旧版 .xls，或者加了密码的表格。请另存为 .xlsx 再导入")
+		return problem("这是旧版 .xls，或者加了密码的表格。请另存为 .xlsx 再导入")
 	}
 	var columns []string // 每一列对应的字段名，不认识的是空串
 	err := read(u.file, func(number int, cells []string) error {
@@ -176,7 +184,7 @@ func (u *Upload) parse() error {
 			return err
 		}
 		if len(u.Rows) >= u.table.Limit {
-			return fmt.Errorf("一次最多导入 %d 行，请拆成几份", u.table.Limit)
+			return problem(fmt.Sprintf("一次最多导入 %d 行，请拆成几份", u.table.Limit))
 		}
 		row := Row{Number: number, Values: Values{}}
 		for i, cell := range cells {
@@ -190,7 +198,7 @@ func (u *Upload) parse() error {
 		return nil
 	})
 	if err == nil && len(u.Rows) == 0 {
-		err = errors.New("表格里没有要导入的数据")
+		err = problem("表格里没有要导入的数据")
 	}
 	return err
 }
@@ -207,7 +215,7 @@ func (u *Upload) header(cells []string) ([]string, error) {
 		case found < 0:
 			u.Ignored = append(u.Ignored, cell)
 		case seen[cell]:
-			return nil, fmt.Errorf("表头里有两列“%s”，请删掉一列", cell)
+			return nil, problem(fmt.Sprintf("表头里有两列“%s”，请删掉一列", cell))
 		case !u.table.Columns[found].View:
 			columns[i] = u.table.Columns[found].Key
 		}
@@ -220,13 +228,13 @@ func (u *Upload) header(cells []string) ([]string, error) {
 		}
 	}
 	if len(missing) > 0 {
-		return nil, fmt.Errorf("第一行要是表头，没有找到%s列。请下载模板，按模板的表头填写", strings.Join(missing, "、"))
+		return nil, problem(fmt.Sprintf("第一行要是表头，没有找到%s列。请下载模板，按模板的表头填写", strings.Join(missing, "、")))
 	}
 	return columns, nil
 }
 
 func readXLSX(file []byte, row func(int, []string) error) error {
-	broken := errors.New("表格打不开，文件可能损坏或太大。请用 Excel 或 WPS 重新保存为 .xlsx")
+	broken := problem("表格打不开，文件可能损坏或太大。请用 Excel 或 WPS 重新保存为 .xlsx")
 	f, err := excelize.OpenReader(bytes.NewReader(file), excelize.Options{UnzipSizeLimit: maxUnzip, UnzipXMLSizeLimit: maxUnzip, RawCellValue: true})
 	if err != nil {
 		return broken
@@ -262,12 +270,12 @@ func readCSV(file []byte, row func(int, []string) error) error {
 	if !utf8.Valid(text) {
 		decoded, err := simplifiedchinese.GB18030.NewDecoder().Bytes(text)
 		if err != nil || bytes.ContainsRune(decoded, utf8.RuneError) {
-			return errors.New("只支持 .xlsx 和 .csv 表格")
+			return problem("只支持 .xlsx 和 .csv 表格")
 		}
 		text = decoded
 	}
 	if bytes.IndexByte(text, 0) >= 0 {
-		return errors.New("只支持 .xlsx 和 .csv 表格")
+		return problem("只支持 .xlsx 和 .csv 表格")
 	}
 	r := csv.NewReader(bytes.NewReader(text))
 	r.FieldsPerRecord, r.LazyQuotes = -1, true
@@ -281,7 +289,7 @@ func readCSV(file []byte, row func(int, []string) error) error {
 			return nil
 		}
 		if err != nil {
-			return errors.New("csv 格式有误，请检查引号是否成对")
+			return problem("csv 格式有误，请检查引号是否成对")
 		}
 		number, _ := r.FieldPos(0)
 		if err = row(number, cells); err != nil {
