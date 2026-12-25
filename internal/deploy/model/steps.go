@@ -320,7 +320,8 @@ func validateScriptStepRegistrationTx(ctx context.Context, tx *sql.Tx, app strin
 	var missing []string
 	for _, host := range staticHosts {
 		var nodeID string
-		nerr := tx.QueryRowContext(ctx, `SELECT id FROM node_agents WHERE name=$1 AND disabled_at IS NULL ORDER BY id LIMIT 1`, host).Scan(&nodeID)
+		nerr := tx.QueryRowContext(ctx, `SELECT id FROM node_agents WHERE name=$1 AND disabled_at IS NULL AND retired_at IS NULL
+ AND project_id IN (SELECT environment_id FROM env_storages WHERE namespace=current_schema() UNION SELECT $2) ORDER BY id LIMIT 1`, host, app).Scan(&nodeID)
 		if errors.Is(nerr, sql.ErrNoRows) {
 			continue
 		}

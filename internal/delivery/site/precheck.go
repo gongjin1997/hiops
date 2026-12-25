@@ -96,13 +96,9 @@ func (s *Service) precheckDigest(ctx context.Context, envID string, pv version.P
 	sort.Slice(bindings, func(i, j int) bool { return bindings[i].ServiceName < bindings[j].ServiceName })
 	hostSet := map[string]bool{}
 	for _, b := range bindings {
-		hosts := make([]string, 0, len(b.Hosts))
-		for _, host := range b.Hosts {
-			host = strings.TrimSpace(host)
-			if host != "" {
-				hosts = append(hosts, host)
-				hostSet[host] = true
-			}
+		hosts := b.TargetHosts()
+		for _, host := range hosts {
+			hostSet[host] = true
 		}
 		slices.Sort(hosts)
 		_, _ = fmt.Fprintf(h, "bind:%s|hosts=%s|port=%d|replicas=%d\n", b.ServiceName, strings.Join(hosts, ","), b.Port, b.Replicas)
@@ -368,11 +364,15 @@ func (s *Service) RunProjectPrecheck(ctx context.Context, envID, versionID, proj
 	hostServices := map[string][]string{}
 	portOwners := map[string]string{} // host:port -> serviceName
 	for _, b := range plan.Bindings {
-		for _, host := range b.Hosts {
-			host = strings.TrimSpace(host)
-			if host == "" {
-				continue
+		if b.DynamicGroupID != "" && len(b.GroupHosts) == 0 && inScope(b.ServiceName) {
+			reason := "没有匹配到在用的主机"
+			if b.GroupMissing {
+				reason = "已被删除"
 			}
+			addItem("planning_hosts", "", b.ServiceName, "部署规划主机检查", PrecheckFailed,
+				fmt.Sprintf("服务 %s 选的动态分组%s，请在部署参数里改选", b.ServiceName, reason), nil)
+		}
+		for _, host := range b.TargetHosts() {
 			if inScope(b.ServiceName) {
 				hostServices[host] = append(hostServices[host], b.ServiceName)
 			}

@@ -91,6 +91,7 @@ func TestOpsModelAndCheckScriptRegistrationWordingPostgres(t *testing.T) {
 	ctx := context.Background()
 	db := testkit.Postgres(t)
 	statusSQL(t, db, `
+CREATE TABLE IF NOT EXISTS env_storages (environment_id text PRIMARY KEY, namespace text NOT NULL);
 CREATE TABLE IF NOT EXISTS ops_scripts (
 	id text PRIMARY KEY,
 	appid text NOT NULL DEFAULT '',
@@ -144,6 +145,7 @@ CREATE TABLE IF NOT EXISTS cmdb_inventory_assets (
 	node_id text NOT NULL,
 	retired_at timestamptz
 );
+INSERT INTO env_storages(environment_id,namespace) VALUES('main',current_schema());
 INSERT INTO node_agents(id,project_id,name) VALUES('node-1','main','host-unsynced');
 INSERT INTO ops_scripts(id,appid,script_name,type,content,sha256,execute_user,script_status,approved_at,registry_revision)
 VALUES

@@ -9,13 +9,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"hiops/internal/recordformat"
 	"math"
 	"net/http"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
+
+	"hiops/internal/recordformat"
 
 	"github.com/lib/pq"
 
@@ -38,6 +40,8 @@ type Options struct {
 	OpenEnvDB   func(ctx context.Context, envID string) (*sql.DB, string, error)
 	// Optional hook to inspect live file SHA-256 and process status on a host during drift checks.
 	InspectHostFiles func(ctx context.Context, envID, targetKey string, paths []string) (fileDigests map[string]string, runningProcs []string, err error)
+	// GroupHosts 查出环境里每个动态分组现在匹配到的主机名。
+	GroupHosts func(ctx context.Context, envID string) (map[string][]string, error)
 }
 
 // Service owns environment deployment planning, prechecks, certificates, and live inventory ledger.
@@ -51,6 +55,7 @@ type Service struct {
 	ProjectAuth               func(w http.ResponseWriter, r *http.Request, minRole string) (httpx.Actor, bool)
 	OpenEnvDB                 func(ctx context.Context, envID string) (*sql.DB, string, error)
 	InspectHostFiles          func(ctx context.Context, envID, targetKey string, paths []string) (map[string]string, []string, error)
+	GroupHosts                func(ctx context.Context, envID string) (map[string][]string, error)
 	OnBeforeRecordInventoryTx func(ctx context.Context, tx *sql.Tx, entry LiveInventoryEntry) error
 	OnSitePlanSaved           func(ctx context.Context, envID, product, versionID string, bindings []ServiceBinding, actorID string)
 }
@@ -66,6 +71,7 @@ func NewService(opts Options) *Service {
 		ProjectAuth:      opts.ProjectAuth,
 		OpenEnvDB:        opts.OpenEnvDB,
 		InspectHostFiles: opts.InspectHostFiles,
+		GroupHosts:       opts.GroupHosts,
 	}
 }
 
@@ -532,6 +538,24 @@ func (s *Service) LoadParamSnapshotDataTx(ctx context.Context, tx *sql.Tx, envID
 }
 
 // GetSitePlan reads the current deployment plan (bindings, redacted parameters, auto-generated host params, certificates).
+// expandGroups 给选了动态分组的绑定填上分组现在匹配到的主机。
+func (s *Service) expandGroups(ctx context.Context, envID string, bindings []ServiceBinding) error {
+	if s.GroupHosts == nil || !slices.ContainsFunc(bindings, func(b ServiceBinding) bool { return b.DynamicGroupID != "" }) {
+		return nil
+	}
+	groups, err := s.GroupHosts(ctx, envID)
+	if err != nil {
+		return err
+	}
+	for i := range bindings {
+		if b := &bindings[i]; b.DynamicGroupID != "" {
+			hosts, found := groups[b.DynamicGroupID]
+			b.GroupHosts, b.GroupMissing = hosts, !found
+		}
+	}
+	return nil
+}
+
 func (s *Service) GetSitePlan(ctx context.Context, envID, product, versionID string) (SitePlanView, error) {
 	if product == "" && versionID != "" && s.VersionService != nil {
 		if pv, err := s.VersionService.GetVersion(ctx, versionID); err == nil {
@@ -563,15 +587,20 @@ FROM delivery_site_service_bindings WHERE env_id=$1 AND ($2='' OR product=$2) OR
 		_ = json.Unmarshal(hostsRaw, &b.Hosts)
 		_ = json.Unmarshal(specRaw, &b.Spec)
 		view.Bindings = append(view.Bindings, b)
-		// Auto-generate structured host parameters from planning (方案 6.14 / P5-17).
-		paramName := strings.ToUpper(strings.ReplaceAll(b.ServiceName, "-", "_")) + "_HOSTS"
-		view.GeneratedHostParam[paramName] = b.Hosts
 	}
 	if err := bRows.Close(); err != nil {
 		return SitePlanView{}, err
 	}
 	if err := bRows.Err(); err != nil {
 		return SitePlanView{}, err
+	}
+	if err := s.expandGroups(ctx, envID, view.Bindings); err != nil {
+		return SitePlanView{}, err
+	}
+	for _, b := range view.Bindings {
+		// Auto-generate structured host parameters from planning (方案 6.14 / P5-17).
+		paramName := strings.ToUpper(strings.ReplaceAll(b.ServiceName, "-", "_")) + "_HOSTS"
+		view.GeneratedHostParam[paramName] = b.TargetHosts()
 	}
 
 	pRows, err := s.DB.QueryContext(ctx, `SELECT scope, service_name, param_key, value_text, sensitive, updated_at

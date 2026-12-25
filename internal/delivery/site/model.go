@@ -4,6 +4,8 @@ package site
 
 import (
 	"encoding/json"
+	"slices"
+	"strings"
 	"time"
 )
 
@@ -28,12 +30,25 @@ type ServiceBinding struct {
 	TargetEnvironment string            `json:"targetEnvironment" label:"部署目标"` // staging / production
 	Hosts             []string          `json:"hosts" label:"目标主机"`
 	DynamicGroupID    string            `json:"dynamicGroupId,omitempty" label:"动态分组"`
+	GroupHosts        []string          `json:"groupHosts,omitempty" label:"分组主机" desc:"动态分组现在匹配到的主机名，读取时算出来，保存时忽略"`
+	GroupMissing      bool              `json:"groupMissing,omitempty" label:"分组不存在" desc:"选的动态分组已经被删除"`
 	Replicas          int               `json:"replicas" label:"期望副本数"`
 	Spec              map[string]string `json:"spec,omitempty" label:"资源规格"`
 	Port              int               `json:"port,omitempty" label:"服务端口"`
 	WorkPath          string            `json:"workPath,omitempty" label:"工作目录"`
 	UpdatedBy         string            `json:"updatedBy,omitempty" label:"更新人"`
 	UpdatedAt         time.Time         `json:"updatedAt" label:"更新时间"`
+}
+
+// TargetHosts 是服务实际要装到的主机：直接选的，加上动态分组现在匹配到的。
+func (b ServiceBinding) TargetHosts() []string {
+	hosts := []string{}
+	for _, host := range slices.Concat(b.Hosts, b.GroupHosts) {
+		if host = strings.TrimSpace(host); host != "" && !slices.Contains(hosts, host) {
+			hosts = append(hosts, host)
+		}
+	}
+	return hosts
 }
 
 // ParamValueInput is submitted when saving environment or service parameter values.

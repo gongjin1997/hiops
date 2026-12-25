@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"strings"
 
+	"hiops/internal/cmdb/hostref"
+
 	"hiops/internal/httpx"
 )
 
@@ -43,12 +45,10 @@ func RequireHostsInEnvironment(ctx context.Context, q hostScopeQuerier, envID st
 		var nodeID string
 		var disabled, retired bool
 		err := q.QueryRowContext(ctx, `
-SELECT id, (disabled_at IS NOT NULL), (retired_at IS NOT NULL OR EXISTS(
-  SELECT 1 FROM cmdb_inventory_assets a WHERE a.project_id=$1 AND a.node_id=node_agents.id AND a.retired_at IS NOT NULL
-))
-FROM node_agents
+SELECT id, (disabled_at IS NOT NULL), `+hostref.NodeRetired("n")+` AS retired
+FROM node_agents n
 WHERE project_id=$1 AND (id=$2 OR name=$2 OR address=$2)
-ORDER BY CASE WHEN id=$2 THEN 0 WHEN name=$2 THEN 1 ELSE 2 END, id
+ORDER BY CASE WHEN id=$2 THEN 0 WHEN name=$2 THEN 1 ELSE 2 END, retired, id
 LIMIT 1`, envID, ref).Scan(&nodeID, &disabled, &retired)
 		if err == nil {
 			switch {
@@ -70,7 +70,7 @@ SELECT (retired_at IS NOT NULL)
 FROM cmdb_inventory_assets
 WHERE project_id=$1
   AND (id=$2 OR name=$2 OR external_key=$2 OR node_id=$2 OR coalesce(attrs->>'ip','')=$2 OR coalesce(attrs->>'address','')=$2)
-ORDER BY CASE WHEN id=$2 THEN 0 WHEN name=$2 THEN 1 ELSE 2 END, id
+ORDER BY CASE WHEN id=$2 THEN 0 WHEN name=$2 THEN 1 ELSE 2 END, retired_at IS NOT NULL, id
 LIMIT 1`, envID, ref).Scan(&assetRetired)
 		if err == nil {
 			if assetRetired {
@@ -88,26 +88,29 @@ LIMIT 1`, envID, ref).Scan(&assetRetired)
 			if err := envScoped.QueryRowContext(ctx, `SELECT to_regclass('node_salt_minion_bindings') IS NOT NULL, to_regclass('cmdb_instances') IS NOT NULL`).Scan(&hasSaltTbl, &hasCMDBTbl); err != nil {
 				return err
 			}
-			var foundInEnv bool
-			if hasSaltTbl {
+			// 台账里有这台主机时以台账为准：退役主机就算还留着 Salt 绑定也不能用。
+			var known, usable bool
+			if hasCMDBTbl {
+				if err := envScoped.QueryRowContext(ctx, `
+SELECT count(*)>0, coalesce(bool_or(`+hostref.InUse("h")+`),false) FROM cmdb_instances h
+WHERE kind='cmdb_host_t' AND (id=$1 OR payload->>'host_name'=$1 OR payload->>'host_innerip'=$1)`, ref).Scan(&known, &usable); err != nil {
+					return err
+				}
+			}
+			if known && !usable {
+				problems = append(problems, fmt.Sprintf("%s（已退服）", ref))
+				continue
+			}
+			if !known && hasSaltTbl {
 				if err := envScoped.QueryRowContext(ctx, `
 SELECT EXISTS(
   SELECT 1 FROM node_salt_minion_bindings
   WHERE host_name=$1 OR host_ip=$1 OR asset_id=$1 OR minion_id=$1
-)`, ref).Scan(&foundInEnv); err != nil {
+)`, ref).Scan(&usable); err != nil {
 					return err
 				}
 			}
-			if !foundInEnv && hasCMDBTbl {
-				if err := envScoped.QueryRowContext(ctx, `
-SELECT EXISTS(
-  SELECT 1 FROM cmdb_instances
-  WHERE kind='cmdb_host_t' AND (id=$1 OR coalesce(payload->>'host_name','')=$1 OR coalesce(payload->>'host_innerip','')=$1)
-)`, ref).Scan(&foundInEnv); err != nil {
-					return err
-				}
-			}
-			if foundInEnv {
+			if usable {
 				continue
 			}
 		}

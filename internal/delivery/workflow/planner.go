@@ -807,9 +807,8 @@ func resolvePlannedTargets(svc version.ServiceSpec, binding site.ServiceBinding,
 			}
 		}
 	}
-	for _, h := range binding.Hosts {
-		h = strings.TrimSpace(h)
-		if h != "" && !seen[h] {
+	for _, h := range binding.TargetHosts() {
+		if !seen[h] {
 			seen[h] = true
 			out = append(out, plannedTarget{kind: "host", key: h})
 		}

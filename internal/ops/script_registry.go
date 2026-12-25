@@ -770,7 +770,7 @@ func PrecheckScriptTargetsTx(ctx context.Context, tx *sql.Tx, project, app, scri
 			continue
 		}
 		var nodeID string
-		err := tx.QueryRowContext(ctx, `SELECT id FROM node_agents WHERE project_id=$1 AND name=$2 AND disabled_at IS NULL ORDER BY id LIMIT 1`, project, host).Scan(&nodeID)
+		err := tx.QueryRowContext(ctx, `SELECT id FROM node_agents WHERE project_id=$1 AND name=$2 AND disabled_at IS NULL AND retired_at IS NULL ORDER BY id LIMIT 1`, project, host).Scan(&nodeID)
 		if err == nil {
 			synced := false
 			reason := ""

@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"time"
 
+	"hiops/internal/cmdb/hostref"
+
 	"hiops/internal/agentproto"
 	"hiops/internal/execution"
 	"hiops/internal/keyring"
@@ -41,10 +43,8 @@ func lookup(ctx context.Context, tx *sql.Tx, env, id string) (binding, error) {
  coalesce(t.receipt->'success'='true'::jsonb AND t.receipt->>'sha256'=j.digest AND t.receipt->>'fileUser'=j.parameters->>'user',false),
  EXISTS(SELECT 1 FROM node_agents n WHERE n.project_id=r.env_id AND n.id=t.node_id
  AND n.name=t.node_name AND n.address=t.address AND n.environment=t.environment
- AND n.token_hash=t.credential_hash AND n.disabled_at IS NULL AND n.retired_at IS NULL
- AND NOT EXISTS(SELECT 1 FROM cmdb_inventory_assets a WHERE a.project_id=n.project_id AND a.node_id=n.id AND a.retired_at IS NOT NULL)
- AND NOT EXISTS(SELECT 1 FROM cmdb_instances i WHERE i.kind='cmdb_host_t' AND i.payload->>'host_name'=t.node_name
- AND (i.payload->>'lifecycle_status'='retired' OR coalesce(i.payload->>'retired_at','')<>'')))
+ AND n.token_hash=t.credential_hash AND n.disabled_at IS NULL
+ AND NOT `+hostref.NodeRetired("n")+` AND NOT `+hostref.OnlyRetired("t.node_name", "''")+`)
  FROM ops_basic_targets t JOIN ops_basic_jobs j ON j.job=t.job
  JOIN ops_jobs o ON o.job_oid=j.job JOIN exec_targets k ON k.id=t.id
  JOIN exec_steps s ON s.id=k.step_id AND s.run_id=k.run_id JOIN exec_runs r ON r.id=s.run_id

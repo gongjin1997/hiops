@@ -5,11 +5,13 @@ import (
 	"crypto/subtle"
 	"database/sql"
 	"errors"
-	"hiops/internal/openapi"
 	"net/http"
 	"net/netip"
 	"regexp"
 	"strings"
+
+	"hiops/internal/cmdb/hostref"
+	"hiops/internal/openapi"
 
 	"hiops/internal/agentproto"
 
@@ -40,7 +42,7 @@ type nodeEnrollmentInput = NodeEnrollmentRequest
 
 type enrollmentNode struct {
 	id, name, address, environment, version, credential string
-	disabled, seen                                      bool
+	disabled, retired, seen                             bool
 }
 
 type enrollmentBinding struct {
@@ -177,6 +179,9 @@ func (s *Service) issueNodeEnrollment(r *http.Request, actor string, input nodeE
 		}
 	}
 	nodes, err := matchingEnrollmentNodes(ctx, tx, binding.project, input.Name, input.Address)
+	if err == nil && input.NodeID == "" {
+		nodes, err = releaseRetiredNames(ctx, tx, nodes)
+	}
 	if err != nil {
 		return agentproto.EnrollRecord{}, err
 	}
@@ -187,7 +192,7 @@ func (s *Service) issueNodeEnrollment(r *http.Request, actor string, input nodeE
 	if len(nodes) == 1 {
 		node = nodes[0]
 		if node.name != input.Name || !sameEnrollmentIP(node.address, input.Address) ||
-			(input.NodeID != "" && node.id != input.NodeID) || node.disabled || node.seen {
+			(input.NodeID != "" && node.id != input.NodeID) || node.disabled || node.retired || node.seen {
 			return agentproto.EnrollRecord{}, &httpx.ReleaseError{Status: 409, Message: "主机身份冲突，或节点已纳管、停用或存在历史心跳"}
 		}
 		if input.Environment != "" && input.Environment != node.environment {
@@ -267,8 +272,7 @@ func readEnrollmentAuthority(ctx context.Context, tx *sql.Tx, binding *enrollmen
 
 func matchingEnrollmentNodes(ctx context.Context, tx *sql.Tx, project, name, address string) ([]enrollmentNode, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT id,name,coalesce(address,''),environment,xmin::text,token_hash,
- (n.disabled_at IS NOT NULL OR n.retired_at IS NOT NULL OR EXISTS (SELECT 1 FROM cmdb_inventory_assets a WHERE a.node_id=n.id AND a.retired_at IS NOT NULL)),
- n.last_seen IS NOT NULL FROM node_agents n
+ n.disabled_at IS NOT NULL,`+hostref.NodeRetired("n")+`,n.last_seen IS NOT NULL FROM node_agents n
  WHERE n.project_id=$1 AND (lower(n.name)=lower($2) OR n.address=$3 OR strpos(n.address,':')>0)
  ORDER BY id FOR NO KEY UPDATE`, project, name, address)
 	if err != nil {
@@ -279,7 +283,7 @@ func matchingEnrollmentNodes(ctx context.Context, tx *sql.Tx, project, name, add
 	for rows.Next() {
 		var node enrollmentNode
 		if err := rows.Scan(&node.id, &node.name, &node.address, &node.environment, &node.version,
-			&node.credential, &node.disabled, &node.seen); err != nil {
+			&node.credential, &node.disabled, &node.retired, &node.seen); err != nil {
 			return nil, err
 		}
 		if strings.EqualFold(node.name, name) || sameEnrollmentIP(node.address, address) {
@@ -287,6 +291,22 @@ func matchingEnrollmentNodes(ctx context.Context, tx *sql.Tx, project, name, add
 		}
 	}
 	return nodes, rows.Err()
+}
+
+// releaseRetiredNames 把退役节点占着的名称和地址让给新机器：退役节点改名、清掉地址并停用，
+// 它的记录和历史还在。返回剩下的节点。
+func releaseRetiredNames(ctx context.Context, tx *sql.Tx, nodes []enrollmentNode) ([]enrollmentNode, error) {
+	kept := nodes[:0]
+	for _, node := range nodes {
+		if !node.retired {
+			kept = append(kept, node)
+			continue
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE node_agents SET name=name||'~'||left(id,8),address='',disabled_at=coalesce(disabled_at,now()) WHERE id=$1`, node.id); err != nil {
+			return nil, err
+		}
+	}
+	return kept, nil
 }
 
 func reissueEnrollmentNode(ctx context.Context, tx *sql.Tx, binding enrollmentBinding, node enrollmentNode, in nodeEnrollmentInput) error {

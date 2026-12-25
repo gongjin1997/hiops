@@ -3,11 +3,14 @@ package exec
 import (
 	"context"
 	"database/sql"
+
+	"hiops/internal/cmdb/hostref"
 )
 
 // ResolveHostChannelsTx determines the concrete execution channel (Go Agent vs Salt)
 // for each target in a batch inside an open transaction. Retired host assets or nodes
-// are always rejected with ErrHostRetired (方案 6.1). A host with a unique active
+// are always rejected with ErrHostRetired (方案 6.1); a retired machine whose name was given
+// to a new one does not count. A host with a unique active
 // enrolled Go Agent is routed to ChannelAgent; otherwise, when allowSalt is true,
 // it is routed to ChannelSalt so the Salt backend can validate its binding and master.
 func ResolveHostChannelsTx(ctx context.Context, tx *sql.Tx, project string, targets []Target, allowSalt bool) ([]Target, error) {
@@ -21,13 +24,7 @@ func ResolveHostChannelsTx(ctx context.Context, tx *sql.Tx, project string, targ
 		}
 		if hasCMDB && resolved.HostName != "" {
 			var cmdbRetired bool
-			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(
-				SELECT 1 FROM cmdb_instances
-				WHERE kind='cmdb_host_t'
-				  AND payload->>'host_name'=$1
-				  AND ($2='' OR payload->>'host_innerip'=$2)
-				  AND (coalesce(payload->>'lifecycle_status','')='retired' OR coalesce(payload->>'retired_at','')<>'')
-			)`, resolved.HostName, resolved.Address).Scan(&cmdbRetired); err != nil {
+			if err := tx.QueryRowContext(ctx, `SELECT `+hostref.OnlyRetired("$1::text", "$2::text"), resolved.HostName, resolved.Address).Scan(&cmdbRetired); err != nil {
 				return nil, err
 			}
 			if cmdbRetired {
@@ -35,11 +32,8 @@ func ResolveHostChannelsTx(ctx context.Context, tx *sql.Tx, project string, targ
 			}
 		}
 		var nodeRetired bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(
-			SELECT 1 FROM node_agents n
-			WHERE n.project_id=$1 AND n.name=$2 AND ($3='' OR n.address=$3)
-			  AND (n.retired_at IS NOT NULL OR EXISTS(SELECT 1 FROM cmdb_inventory_assets a WHERE a.project_id=$1 AND a.node_id=n.id AND a.retired_at IS NOT NULL))
-		)`, project, resolved.HostName, resolved.Address).Scan(&nodeRetired); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT coalesce(bool_and(`+hostref.NodeRetired("n")+`),false) FROM node_agents n
+			WHERE n.project_id=$1 AND n.name=$2 AND ($3='' OR n.address=$3)`, project, resolved.HostName, resolved.Address).Scan(&nodeRetired); err != nil {
 			return nil, err
 		}
 		if nodeRetired {
@@ -49,8 +43,8 @@ func ResolveHostChannelsTx(ctx context.Context, tx *sql.Tx, project string, targ
 			out[i] = resolved
 			continue
 		}
-		rows, err := tx.QueryContext(ctx, `SELECT id,environment,token_hash FROM node_agents
- WHERE project_id=$1 AND name=$2 AND ($3='' OR address=$3) AND disabled_at IS NULL AND retired_at IS NULL LIMIT 2 FOR SHARE`, project, resolved.HostName, resolved.Address)
+		rows, err := tx.QueryContext(ctx, `SELECT id,environment,token_hash FROM node_agents n
+ WHERE project_id=$1 AND name=$2 AND ($3='' OR address=$3) AND disabled_at IS NULL AND NOT `+hostref.NodeRetired("n")+` LIMIT 2 FOR SHARE`, project, resolved.HostName, resolved.Address)
 		if err != nil {
 			return nil, err
 		}

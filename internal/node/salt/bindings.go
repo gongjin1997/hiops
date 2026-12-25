@@ -14,6 +14,8 @@ import (
 	"strconv"
 	"strings"
 
+	"hiops/internal/cmdb/hostref"
+
 	"github.com/lib/pq"
 
 	cmdbhost "hiops/internal/cmdb/host"
@@ -99,8 +101,9 @@ type saltBindingView struct {
 const saltBindingColumns = `b.asset_id,b.host_name,b.host_ip,b.master_id,b.minion_id,b.grant_id::text,host(m.address)
  FROM node_salt_minion_bindings b JOIN node_salt_masters m ON m.id=b.master_id`
 
-const saltHostColumns = `id,coalesce(payload->>'host_name',''),coalesce(payload->>'host_innerip',''),coalesce(payload->>'pip',''),
- (coalesce(payload->>'lifecycle_status','')='retired' OR coalesce(payload->>'retired_at','')<>'')`
+var saltHostColumns = `id,coalesce(payload->>'host_name',''),coalesce(payload->>'host_innerip',''),coalesce(payload->>'pip',''),
+ ` + hostref.Retired("cmdb_instances")
+
 const saltHostScope = ` FROM cmdb_instances WHERE kind='cmdb_host_t' AND payload->>'appid'=$1`
 
 func readSaltHost(ctx context.Context, tx *sql.Tx, app, value string, byID bool) (saltHost, error) {
@@ -461,8 +464,8 @@ func saltHostConflict(ctx context.Context, tx *sql.Tx, v httpx.PortalViewer, h s
 		return "此主机已退役", nil
 	}
 	var native, duplicate bool
-	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM node_agents WHERE project_id=$1 AND (lower(name)=lower($2) OR address=$3)),
- EXISTS(SELECT 1 FROM cmdb_instances WHERE kind='cmdb_host_t' AND payload->>'appid'=$4 AND id<>$5
+	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM node_agents n WHERE project_id=$1 AND (lower(name)=lower($2) OR address=$3) AND NOT `+hostref.NodeRetired("n")+`),
+ EXISTS(SELECT 1 FROM cmdb_instances WHERE `+hostref.InUse("cmdb_instances")+` AND payload->>'appid'=$4 AND id<>$5
  AND (lower(payload->>'host_name')=lower($2) OR payload->>'host_innerip'=$3))`, v.Environment, h.name, h.ip, v.App, h.id).Scan(&native, &duplicate)
 	if err != nil {
 		return "", err
@@ -485,14 +488,14 @@ func SaltTargets(ctx context.Context, tx *sql.Tx, controlSchema, project, app, t
  FROM node_salt_minion_bindings b
  JOIN cmdb_instances h ON h.kind='cmdb_host_t' AND h.id=b.asset_id AND h.payload->>'appid'=b.app_id
   AND h.payload->>'host_name'=b.host_name AND h.payload->>'host_innerip'=b.host_ip
-  AND coalesce(h.payload->>'lifecycle_status','')<>'retired' AND coalesce(h.payload->>'retired_at','')=''
+  AND `+hostref.InUse("h")+`
  JOIN node_salt_masters m ON m.id=b.master_id
  WHERE b.app_id=$1 AND ($2='' OR b.host_name=$2 OR b.host_ip=$2)
  AND m.id::text=ANY(regexp_split_to_array(btrim(coalesce(h.payload->>'pip','')),'\s*,\s*'))
  AND lower(left(m.endpoint,8))='https://'
  AND NOT EXISTS(SELECT 1 FROM `+pq.QuoteIdentifier(controlSchema)+`.node_agents n
-  WHERE n.project_id=$3 AND (lower(n.name)=lower(b.host_name) OR n.address=b.host_ip))
- AND NOT EXISTS(SELECT 1 FROM cmdb_instances x WHERE x.kind='cmdb_host_t' AND x.payload->>'appid'=b.app_id AND x.id<>b.asset_id
+  WHERE n.project_id=$3 AND n.retired_at IS NULL AND (lower(n.name)=lower(b.host_name) OR n.address=b.host_ip))
+ AND NOT EXISTS(SELECT 1 FROM cmdb_instances x WHERE `+hostref.InUse("x")+` AND x.payload->>'appid'=b.app_id AND x.id<>b.asset_id
   AND (lower(x.payload->>'host_name')=lower(b.host_name) OR x.payload->>'host_innerip'=b.host_ip))
  ORDER BY b.asset_id LIMIT 33 FOR SHARE OF b,h,m`, app, target, project)
 	if err != nil {

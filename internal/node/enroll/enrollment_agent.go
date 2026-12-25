@@ -305,7 +305,7 @@ func (s *Service) revalidateEnrollment(ctx context.Context, tx *sql.Tx, record s
 	}
 	node := nodes[0]
 	if node.id != record.NodeID || node.name != record.Name || node.address != record.Address ||
-		node.environment != record.Environment || node.disabled {
+		node.environment != record.Environment || node.disabled || node.retired {
 		return enrollmentNode{}, &httpx.ReleaseError{Status: 409, Message: "签发绑定的节点属性或状态已经变更"}
 	}
 	if record.Status == "online" {

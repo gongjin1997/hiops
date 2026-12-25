@@ -86,7 +86,7 @@ func (s *Service) QueueCorrelatedNodeAction(r *http.Request, action, hostname, a
 		return "", false, err
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT id,environment,name,coalesce(address,''),token_hash,
- disabled_at IS NULL FROM node_agents
+ disabled_at IS NULL AND retired_at IS NULL FROM node_agents
  WHERE project_id=$1 AND (($4<>'' AND id=$4) OR
  ($4='' AND (($2<>'' AND name=$2) OR ($3<>'' AND address=$3))))
  ORDER BY id LIMIT 2 FOR NO KEY UPDATE`, project, hostname, address, nodeID)

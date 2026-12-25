@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"net/url"
 
+	"hiops/internal/cmdb/hostref"
+
 	"hiops/internal/iam"
 	"hiops/internal/iam/perm"
 	"hiops/internal/node/salt"
@@ -66,12 +68,12 @@ func (b *OpsBinding) SaltCommandBound(ctx context.Context, tx *sql.Tx, target st
 	rows, err := tx.QueryContext(ctx, `SELECT m.endpoint FROM node_salt_minion_bindings b
     JOIN cmdb_instances h ON h.kind='cmdb_host_t' AND h.id=b.asset_id AND h.payload->>'appid'=b.app_id
       AND h.payload->>'host_name'=b.host_name AND h.payload->>'host_innerip'=b.host_ip
-      AND coalesce(h.payload->>'lifecycle_status','')<>'retired' AND coalesce(h.payload->>'retired_at','')=''
+      AND `+hostref.InUse("h")+`
     JOIN node_salt_masters m ON m.id=b.master_id AND m.id::text=ANY(regexp_split_to_array(btrim(coalesce(h.payload->>'pip','')),'\s*,\s*'))
     WHERE b.app_id=$1 AND b.host_name=$2 AND b.host_ip=$3 AND b.minion_id ~ '^[A-Za-z0-9._-]{1,128}$'
       AND b.grant_id IS NOT NULL AND m.revision IS NOT NULL AND lower(left(m.endpoint,8))='https://'
-      AND NOT EXISTS(SELECT FROM node_agents n WHERE n.project_id=$4 AND (lower(n.name)=lower(b.host_name) OR n.address=b.host_ip))
-      AND NOT EXISTS(SELECT FROM cmdb_instances x WHERE x.kind='cmdb_host_t' AND x.payload->>'appid'=b.app_id AND x.id<>b.asset_id
+      AND NOT EXISTS(SELECT FROM node_agents n WHERE n.project_id=$4 AND n.retired_at IS NULL AND (lower(n.name)=lower(b.host_name) OR n.address=b.host_ip))
+      AND NOT EXISTS(SELECT FROM cmdb_instances x WHERE `+hostref.InUse("x")+` AND x.payload->>'appid'=b.app_id AND x.id<>b.asset_id
         AND (lower(x.payload->>'host_name')=lower(b.host_name) OR x.payload->>'host_innerip'=b.host_ip))
       AND NOT EXISTS(SELECT FROM node_salt_minion_bindings x WHERE x.app_id=b.app_id AND x.asset_id<>b.asset_id
         AND (x.host_name=b.host_name OR x.host_ip IN (b.host_ip,b.host_name)))

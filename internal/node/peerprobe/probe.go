@@ -83,14 +83,9 @@ func (s *Service) changePeerProbePermit(w http.ResponseWriter, r *http.Request) 
 	if !ok {
 		return
 	}
-	input, fe, skip, ok := decodePeerProbePermitRequest(w, r)
-	if !ok {
-		return
-	}
 	source, project := r.PathValue("source"), r.PathValue("project")
-	validatePeerProbePermitRequest(&fe, source, &input, skip)
-	if fe.Any() {
-		httpx.FailFields(w, fe.List())
+	input, ok := readPeerPermit(w, r, source)
+	if !ok {
 		return
 	}
 	ctx := r.Context()
@@ -113,7 +108,7 @@ func (s *Service) changePeerProbePermit(w http.ResponseWriter, r *http.Request) 
 	} else {
 		var address string
 		err = tx.QueryRowContext(ctx, `SELECT coalesce(t.address,'') FROM node_agents s JOIN node_agents t ON t.project_id=s.project_id
- WHERE s.project_id=$1 AND s.id=$2 AND t.id=$3 AND s.disabled_at IS NULL AND t.disabled_at IS NULL FOR SHARE OF s,t`, project, source, input.TargetNode).Scan(&address)
+ WHERE s.project_id=$1 AND s.id=$2 AND t.id=$3 AND s.disabled_at IS NULL AND s.retired_at IS NULL AND t.disabled_at IS NULL AND t.retired_at IS NULL FOR SHARE OF s,t`, project, source, input.TargetNode).Scan(&address)
 		if errors.Is(err, sql.ErrNoRows) || err == nil && net.ParseIP(address) == nil {
 			httpx.Fail(w, 404, "当前环境没有两个已登记且可用的节点")
 			return
@@ -167,7 +162,7 @@ const validPeerProbeTargets = `
  JOIN iam_users u ON u.id=q.actor AND u.account_status='active'
  LEFT JOIN iam_memberships m ON m.project_id=src.project_id AND m.user_id=u.id
  WHERE src.id=q.source_node AND dst.id=q.target_node AND src.project_id=q.project_id
- AND src.disabled_at IS NULL AND dst.disabled_at IS NULL
+ AND src.disabled_at IS NULL AND src.retired_at IS NULL AND dst.disabled_at IS NULL AND dst.retired_at IS NULL
  AND src.token_hash=q.source_token_hash AND src.address=host(q.source_address) AND src.environment=q.source_environment
  AND dst.address=host(q.target_address) AND p.target_address=q.target_address AND p.target_port=q.target_port
  AND (u.is_admin OR m.role='admin'))`
@@ -288,7 +283,7 @@ func (s *Service) QueueOriginalProbe(r *http.Request, sourceID, sourceAddress st
  SELECT $1,src.project_id,$2,src.id,src.token_hash,src.address::inet,src.environment,dst.id,p.target_address,p.target_port,'queued'
  FROM node_agents src JOIN node_peer_permits p ON p.project_id=src.project_id AND p.source_node=src.id
  JOIN node_agents dst ON dst.id=p.target_node AND dst.project_id=p.project_id
- WHERE src.project_id=$3 AND src.id=$4 AND src.disabled_at IS NULL AND dst.disabled_at IS NULL
+ WHERE src.project_id=$3 AND src.id=$4 AND src.disabled_at IS NULL AND src.retired_at IS NULL AND dst.disabled_at IS NULL AND dst.retired_at IS NULL
  AND src.address=$5 AND dst.address=host(p.target_address) AND p.target_address=$6::inet AND p.target_port=$7`, id, actor, project, sourceID, sourceAddress, targetIP, targetPort)
 	if err != nil {
 		return "", err

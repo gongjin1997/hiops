@@ -7,6 +7,8 @@ import (
 	"strings"
 	"time"
 
+	"hiops/internal/cmdb/hostref"
+
 	"github.com/lib/pq"
 
 	"hiops/internal/httpx"
@@ -72,11 +74,10 @@ func (i inspection) candidates(ctx context.Context, out map[string]any) error {
 
 // Do not use the display-oriented /hosts association. Retain an invalid
 // binding as a blocked Salt candidate, never as an unbound Agent host.
-const assetScope = ` FROM cmdb_instances h
+var assetScope = ` FROM cmdb_instances h
  LEFT JOIN node_salt_minion_bindings b ON b.app_id=$1 AND b.asset_id=h.id
  LEFT JOIN node_salt_masters m ON m.id=b.master_id
- WHERE h.kind='cmdb_host_t' AND h.payload->>'appid'=$1
- AND coalesce(h.payload->>'lifecycle_status','')<>'retired' AND coalesce(h.payload->>'retired_at','')=''
+ WHERE ` + hostref.InUse("h") + ` AND h.payload->>'appid'=$1
  AND ($2='' OR ($2='agent' AND b.asset_id IS NULL) OR ($2='salt' AND b.master_id=$3))`
 
 func (i inspection) assets(ctx context.Context, after string, limit int, ids []string) ([]*host, int, error) {
@@ -98,7 +99,7 @@ func (i inspection) assets(ctx context.Context, after string, limit int, ids []s
  coalesce(m.properties->>'source'='api_v1',false),CASE WHEN $6::text[] IS NOT NULL THEN m.secret END,
  coalesce(b.host_name=h.payload->>'host_name' AND b.host_ip=h.payload->>'host_innerip' AND
  m.id::text=ANY(regexp_split_to_array(btrim(coalesce(h.payload->>'pip','')),'\s*,\s*')),false),
- NOT EXISTS(SELECT 1 FROM cmdb_instances x WHERE x.kind=h.kind AND x.id<>h.id AND x.payload->>'appid'=$1 AND
+ NOT EXISTS(SELECT 1 FROM cmdb_instances x WHERE `+hostref.InUse("x")+` AND x.id<>h.id AND x.payload->>'appid'=$1 AND
  (CASE WHEN b.asset_id IS NOT NULL THEN lower(x.payload->>'host_name')=lower(b.host_name) OR x.payload->>'host_innerip'=b.host_ip
  ELSE coalesce(h.payload->>'go_node_id','')<>'' AND x.payload->>'go_node_id'=h.payload->>'go_node_id' END))
  `+assetScope+` AND h.id>$4 AND ($6::text[] IS NULL OR h.id=ANY($6::text[])) ORDER BY h.id LIMIT $5`,

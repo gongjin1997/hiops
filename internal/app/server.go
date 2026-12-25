@@ -1077,6 +1077,13 @@ func (s *Server) SiteService() *site.Service {
 				}
 				return target.DB, target.LegacyAppID(), nil
 			},
+			GroupHosts: func(ctx context.Context, envID string) (map[string][]string, error) {
+				target, err := root.OpenEnvironment(ctx, envID)
+				if err != nil {
+					return nil, err
+				}
+				return definition.GroupHosts(ctx, catalog.Scope{Env: envID, App: target.LegacyAppID(), DB: target.DB})
+			},
 		})
 		root.siteSvc.OnSitePlanSaved = func(ctx context.Context, envID, product, versionID string, bindings []site.ServiceBinding, actorID string) {
 			if len(bindings) == 0 {

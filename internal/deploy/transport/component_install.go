@@ -171,7 +171,7 @@ func iacInstallMaster(ctx context.Context, tx *sql.Tx, address string) (string, 
 }
 
 func iacInstallNode(ctx context.Context, tx *sql.Tx, project string, target deploy.IACInstallTarget) (string, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT id,name,address,token_hash FROM node_agents WHERE project_id=$1 AND disabled_at IS NULL
+	rows, err := tx.QueryContext(ctx, `SELECT id,name,address,token_hash FROM node_agents WHERE project_id=$1 AND disabled_at IS NULL AND retired_at IS NULL
  AND (name=$2 OR address=$3) ORDER BY id LIMIT 2 FOR SHARE`, project, target.Name, target.Address)
 	if err != nil {
 		return "", err

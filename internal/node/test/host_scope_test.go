@@ -53,7 +53,16 @@ CREATE TABLE node_salt_minion_bindings (
   minion_id text NOT NULL
 );
 INSERT INTO node_salt_minion_bindings(host_name, host_ip, asset_id, minion_id) VALUES
-  ('env-salt-host', '10.0.0.20', 'env-salt-asset', 'env-salt-minion');
+  ('env-salt-host', '10.0.0.20', 'env-salt-asset', 'env-salt-minion'),
+  ('env-salt-retired', '10.0.0.21', 'env-salt-gone', 'env-salt-gone');
+CREATE TABLE cmdb_instances (kind text NOT NULL, id text NOT NULL, payload jsonb NOT NULL, PRIMARY KEY (kind, id));
+INSERT INTO cmdb_instances(kind, id, payload) VALUES
+  ('cmdb_host_t', 'env-salt-asset', '{"host_name":"env-salt-host","host_innerip":"10.0.0.20","lifecycle_status":"active"}'),
+  ('cmdb_host_t', 'env-salt-gone', '{"host_name":"env-salt-retired","host_innerip":"10.0.0.21","lifecycle_status":"retired"}'),
+  ('cmdb_host_t', 'replaced-old', '{"host_name":"replaced","host_innerip":"10.0.0.22","lifecycle_status":"retired"}'),
+  ('cmdb_host_t', 'replaced-new', '{"host_name":"replaced","host_innerip":"10.0.0.22","lifecycle_status":"active"}');
+INSERT INTO node_agents(id, project_id, name, address, retired_at) VALUES
+  ('n-1-old', 'env-a', 'reinstalled', '10.0.0.30', now()), ('n-2-new', 'env-a', 'reinstalled', '10.0.0.30', NULL);
 `)
 	if err != nil {
 		t.Fatalf("seed host scope tables: %v", err)
@@ -61,8 +70,13 @@ INSERT INTO node_salt_minion_bindings(host_name, host_ip, asset_id, minion_id) V
 
 	ctx := context.Background()
 	// 1. Active hosts in env-a (by ID, name, IP, CMDB asset, or env-scoped Salt binding) pass.
-	if err := node.RequireHostsInEnvironment(ctx, db, "env-a", []string{"n-ok", "host-ok", "10.0.0.1", "salt-host-ok", "10.0.0.10", "env-salt-host"}, db); err != nil {
+	if err := node.RequireHostsInEnvironment(ctx, db, "env-a", []string{"n-ok", "host-ok", "10.0.0.1", "salt-host-ok", "10.0.0.10", "env-salt-host", "replaced", "reinstalled"}, db); err != nil {
 		t.Fatalf("expected active hosts in env-a to pass, got %v", err)
+	}
+
+	// A retired host stays unusable even while its Salt binding is still there.
+	if err := node.RequireHostsInEnvironment(ctx, db, "env-a", []string{"env-salt-retired"}, db); err == nil || !strings.Contains(err.Error(), "已退服") {
+		t.Fatalf("retired Salt host accepted: %v", err)
 	}
 
 	// 2. Empty host list passes.

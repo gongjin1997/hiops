@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 
+	"hiops/internal/cmdb/hostref"
+
 	"hiops/internal/agentproto"
 	"hiops/internal/deploy"
 	"hiops/internal/deploy/contract"
@@ -541,9 +543,7 @@ func resolveCheckHostAssetTx(ctx context.Context, tx *sql.Tx, project, cand stri
 	if hasCMDB {
 		cmdbRows, err := tx.QueryContext(ctx, `SELECT id, coalesce(payload->>'host_name',''), coalesce(payload->>'host_innerip','')
  FROM cmdb_instances
- WHERE kind='cmdb_host_t'
-   AND coalesce(payload->>'lifecycle_status','')<>'retired'
-   AND coalesce(payload->>'retired_at','')=''
+ WHERE `+hostref.InUse("cmdb_instances")+`
    AND (id=$1 OR payload->>'host_name'=$1 OR payload->>'host_innerip'=$1)
  ORDER BY id ASC LIMIT 2`, cand)
 		if err != nil {
