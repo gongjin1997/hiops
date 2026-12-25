@@ -1,5 +1,6 @@
 import { Download } from 'lucide-react'
 import * as React from 'react'
+import { saveFile } from '@/lib/download'
 import { Input } from '@/components/ui/input'
 import { msg } from '@/i18n'
 import { CopyButton } from '../display/text'
@@ -36,14 +37,7 @@ export function OneTimeSecret({
   const left = expiresAt ? Math.max(0, Math.floor((expiresAt - now) / 1000)) : null
   const expired = left === 0
   const two = (n: number) => String(n).padStart(2, '0')
-  const download = () => {
-    const url = URL.createObjectURL(new Blob([secret], { type: 'text/plain' }))
-    const a = document.createElement('a')
-    a.href = url
-    a.download = filename ?? 'secret.txt'
-    a.click()
-    URL.revokeObjectURL(url)
-  }
+  const download = () => saveFile(secret, filename ?? 'secret.txt', 'text/plain')
   return (
     <div className="flex flex-col gap-3">
       <Notice type="warning">{warning}</Notice>

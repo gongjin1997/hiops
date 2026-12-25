@@ -85,9 +85,10 @@ export interface ToolbarProps {
 
 const SEARCH_WIDTH = 256
 const FILTER_WIDTH = 140
-const CHILD_WIDTH = 152
 const MORE_WIDTH = 124
 const GAP = 8
+/** “更新于 14:32:08”加上它右边的间距 */
+const UPDATED_WIDTH = 104
 
 /** 搜索框：回车或停止输入 300 毫秒后生效；输入法还在组字时不触发。 */
 export function SearchInput({
@@ -236,6 +237,8 @@ function MoreFilters({ filters, fields }: { filters: FilterDef[]; fields: MoreFi
   )
 }
 
+const timeOnly = (at: number, zone: string) => formatTime(at, zone).slice(-8)
+
 /** “更新于 14:32:08”。 */
 export function UpdatedAt({ at }: { at?: number }) {
   const zone = useDisplayTimezone()
@@ -245,7 +248,7 @@ export function UpdatedAt({ at }: { at?: number }) {
       className="whitespace-nowrap text-xs tabular-nums text-muted-foreground"
       title={timeHint(at, zone)}
     >
-      {msg.common.updatedAt(formatTime(at, zone).slice(-8))}
+      {msg.common.updatedAt(timeOnly(at, zone))}
     </span>
   )
 }
@@ -254,14 +257,25 @@ export function RefreshButton({
   onRefresh,
   refreshing,
   disabled,
+  updatedAt,
 }: {
   onRefresh: () => void
   refreshing?: boolean
   disabled?: boolean
+  /** 工具栏放不下“更新于”时，把时间写进提示里 */
+  updatedAt?: number
 }) {
+  const zone = useDisplayTimezone()
   return (
     <IconButton
       label={msg.common.refresh}
+      tip={
+        updatedAt
+          ? msg.common.refresh +
+            msg.common.titleSep +
+            msg.common.updatedAt(timeOnly(updatedAt, zone))
+          : undefined
+      }
       icon={
         <RefreshCw aria-hidden className={refreshing ? 'motion-safe:animate-spin' : undefined} />
       }
@@ -271,22 +285,28 @@ export function RefreshButton({
   )
 }
 
-/** 一行放得下几个下拉筛选；量不到宽度（测试环境）时全部显示。 */
-function inlineFilters(
-  width: number,
-  rightWidth: number,
-  filters: FilterDef[],
-  fixed: number,
-  moreShown: boolean,
-): number {
-  if (!width || filters.length === 0) return filters.length
-  const available = width - rightWidth - fixed
-  const widths = filters.map((f) => (f.width ?? FILTER_WIDTH) + GAP)
-  if (widths.reduce((a, b) => a + b, 0) <= available) return filters.length
-  // “更多筛选”反正要出现时，它的宽度已经算在 fixed 里
-  let used = moreShown ? 0 : MORE_WIDTH + GAP
+/** 左边除了下拉筛选以外的控件（搜索、时间范围、重置…）一共多宽，按真实尺寸量。 */
+function useFixedWidth(ref: React.RefObject<HTMLElement | null>) {
+  const [fixed, setFixed] = React.useState(0)
+  React.useLayoutEffect(() => {
+    let sum = 0
+    for (const el of Array.from(ref.current?.children ?? []))
+      if (!el.hasAttribute('data-fold')) sum += el.getBoundingClientRect().width + GAP
+    setFixed(Math.ceil(sum))
+  })
+  return fixed
+}
+
+const filterWidths = (filters: FilterDef[]) => filters.map((f) => (f.width ?? FILTER_WIDTH) + GAP)
+const total = (widths: number[]) => widths.reduce((a, b) => a + b, 0)
+
+/** 剩下的宽度放得下几个下拉筛选；放不下的连同“更多筛选”按钮一起算。 */
+function inlineFilters(room: number, filters: FilterDef[], moreShown: boolean): number {
+  const widths = filterWidths(filters)
+  if (total(widths) + (moreShown ? MORE_WIDTH + GAP : 0) <= room) return filters.length
+  let used = MORE_WIDTH + GAP
   let n = 0
-  while (n < widths.length && used + widths[n] <= available) used += widths[n++]
+  while (n < widths.length && used + widths[n] <= room) used += widths[n++]
   return n
 }
 
@@ -471,23 +491,32 @@ function WideToolbar({
   phone,
 }: ToolbarProps & { phone: boolean }) {
   const bar = React.useRef<HTMLDivElement>(null)
+  const left = React.useRef<HTMLDivElement>(null)
   const right = React.useRef<HTMLDivElement>(null)
+  const shownTime = React.useRef(false)
   const width = useElementWidth(bar)
   const rightWidth = useElementWidth(right)
-  const fixed =
-    (inset ? 24 : 40) +
-    24 +
-    (search ? (search.width ?? SEARCH_WIDTH) + GAP : 0) +
-    React.Children.count(children) * CHILD_WIDTH +
-    (moreFilters ? 40 : 0) +
-    (moreFields.length ? MORE_WIDTH + GAP : 0) +
-    (filtered && onReset ? 56 : 0)
+  const fixed = useFixedWidth(left)
+  // 右边不算“更新于”的宽度；它是第一个让位的，让位以后时间写在刷新按钮的提示里
+  const rest = rightWidth - (shownTime.current ? UPDATED_WIDTH : 0)
+  const room = width - (inset ? 24 : 40) - 16 - rest - fixed
+  const showTime =
+    !!updatedAt &&
+    !phone &&
+    (!width ||
+      room >=
+        UPDATED_WIDTH + total(filterWidths(filters)) + (moreFields.length ? MORE_WIDTH + GAP : 0))
+  React.useLayoutEffect(() => {
+    shownTime.current = showTime
+  })
   // 只有一个下拉，或页面自带“更多筛选”时不收，收起来只会多出一个按钮
   const inline = phone
     ? filters.length <= 1 || moreFilters
       ? filters.length
       : 0
-    : inlineFilters(width, rightWidth, filters, fixed, moreFields.length > 0)
+    : width
+      ? inlineFilters(room, filters, moreFields.length > 0)
+      : filters.length
   const folded = filters.slice(inline)
   return (
     <div
@@ -500,7 +529,7 @@ function WideToolbar({
         phone && 'flex-wrap',
       )}
     >
-      <div className="flex min-w-0 items-center gap-2">
+      <div ref={left} className="flex min-w-0 items-center gap-2">
         {batch ? (
           <BatchGroup
             {...batch}
@@ -510,10 +539,14 @@ function WideToolbar({
           <>
             {search && <SearchInput {...search} />}
             {filters.slice(0, inline).map(({ key, ...f }) => (
-              <FilterSelect key={key} {...f} />
+              <span key={key} data-fold="" className="shrink-0">
+                <FilterSelect {...f} />
+              </span>
             ))}
             {(folded.length > 0 || moreFields.length > 0) && (
-              <MoreFilters filters={folded} fields={moreFields} />
+              <span data-fold="" className="shrink-0">
+                <MoreFilters filters={folded} fields={moreFields} />
+              </span>
             )}
             {moreFilters}
             {children}
@@ -526,10 +559,16 @@ function WideToolbar({
         )}
       </div>
       <div ref={right} className="flex shrink-0 items-center gap-3">
-        {!phone && <UpdatedAt at={updatedAt} />}
+        {showTime && <UpdatedAt at={updatedAt} />}
         {(onRefresh || tools) && (
           <span className="flex items-center gap-0.5">
-            {onRefresh && <RefreshButton onRefresh={onRefresh} refreshing={refreshing} />}
+            {onRefresh && (
+              <RefreshButton
+                onRefresh={onRefresh}
+                refreshing={refreshing}
+                updatedAt={showTime ? undefined : updatedAt}
+              />
+            )}
             {tools}
           </span>
         )}

@@ -38,6 +38,19 @@ export function internalError(
   return { text: numberedText(id), content: <RequestError key={id} id={id} /> }
 }
 
+/** 一次失败说给人看的话：服务端给了中文就用它，内部错误给请求编号，没收到响应说网络问题。 */
+export function errorContent(error: unknown): React.ReactNode {
+  if (isApiError(error)) {
+    const failure = internalError(error)
+    if (failure) return failure.content ?? failure.text
+    if (error.message) return error.message
+    return error.status >= 500
+      ? t.serviceUnavailable(error.status)
+      : t.operationFailed(error.status)
+  }
+  return error instanceof Error && error.message ? error.message : t.network
+}
+
 export function renderErrorText(text: React.ReactNode): React.ReactNode {
   if (typeof text !== 'string') return text
   const offset = text.indexOf(separator)

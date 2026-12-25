@@ -16,7 +16,7 @@ import { msg } from '@/i18n'
 import { isApiError } from '@/lib/request/errors'
 import { cn } from '@/lib/utils'
 import { Panel } from '../layout/panel'
-import { internalError, renderErrorText } from './request-error'
+import { errorContent, renderErrorText } from './request-error'
 
 /*
  * 空、没搜到、出错、没权限、整页状态。任何时候都不留白页；空状态不拿来报错。
@@ -108,27 +108,15 @@ export function ErrorState({
   title?: React.ReactNode
   compact?: boolean
 }) {
-  let desc: React.ReactNode = msg.common.errors.network
-  if (isApiError(error)) {
-    if (error.status === 403)
-      return <ForbiddenState description={error.message} compact={compact} />
-    const failure = internalError(error)
-    desc =
-      failure?.content ??
-      failure?.text ??
-      (error.status >= 500 && !error.message
-        ? msg.common.errors.serviceUnavailable(error.status)
-        : error.message)
-  } else if (error instanceof Error && error.message) {
-    desc = error.message
-  }
+  if (isApiError(error) && error.status === 403)
+    return <ForbiddenState description={error.message} compact={compact} />
   return (
     <BlockState
       role="alert"
       compact={compact}
       icon={<CircleAlert aria-hidden />}
       title={title ?? msg.common.errors.readFailed}
-      description={desc}
+      description={errorContent(error)}
       action={
         onRetry && (
           <Button variant="outline" onClick={onRetry}>

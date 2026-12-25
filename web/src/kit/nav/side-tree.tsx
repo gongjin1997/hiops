@@ -3,7 +3,9 @@ import { type KeyboardEvent, type ReactNode, useEffect, useMemo, useRef, useStat
 import { Spinner } from '@/components/ui/misc'
 import { Button } from '@/components/ui/button'
 import { msg } from '@/i18n'
+import type { Kind } from '@/lib/kind'
 import { cn } from '@/lib/utils'
+import { KindIcon } from '../display/kind'
 import type { ActionDef } from '../overlay/menu'
 import { SearchInput } from '../toolbar/toolbar'
 import { ItemMenu, sideRow, sideRowOn } from './side-list'
@@ -16,6 +18,8 @@ export interface TreeItem {
   title?: string
   keywords?: string
   count?: number
+  /** 对象种类：名称前面放它的图标，不看层级也分得清业务、集群、模块 */
+  kind?: Kind
   children: TreeItem[]
 }
 
@@ -26,7 +30,7 @@ interface SideTreeProps {
   root: TreeItem
   selected: string
   onSelect: (key: string) => void
-  menu?: (key: string) => ActionDef[]
+  menu?: (key: string) => (ActionDef | false | null | undefined)[]
   create?: { label: string; onClick: () => void }
   busy?: boolean
   hidden?: boolean
@@ -268,6 +272,7 @@ export function SideTree({
                     />
                   )}
                 </span>
+                {node.kind && <KindIcon kind={node.kind} className="mr-1" />}
                 <span className="min-w-0 flex-1 truncate">{node.label}</span>
                 {node.count !== undefined && (
                   <span className="shrink-0 px-1 text-xs font-normal tabular-nums text-muted-foreground">

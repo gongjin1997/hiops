@@ -28,6 +28,8 @@ export interface Column<T> {
   hideable?: boolean
   /** 默认隐藏的次要列 */
   defaultHidden?: boolean
+  /** 表格至少这么宽时才默认显示：宽屏多看几列，窄屏不挤。用户在列设置里选过的优先 */
+  showFrom?: number
 }
 
 /** 操作列的 key。只认这两个：数据列常叫 action、op（审计动作、发布类型），不能被当成操作列。 */
@@ -67,7 +69,12 @@ export interface ResolvedColumns<T> {
   isVisible: (key: string) => boolean
 }
 
-export function resolveColumns<T>(columns: Column<T>[], prefs: TablePrefs): ResolvedColumns<T> {
+export function resolveColumns<T>(
+  columns: Column<T>[],
+  prefs: TablePrefs,
+  /** 表格宽度；0 是量不到（测试环境），按够宽处理 */
+  width = 0,
+): ResolvedColumns<T> {
   const first = columns[0]
   const pinned = new Set<string>()
   if (first && !isActionColumn(first)) pinned.add(first.key)
@@ -96,7 +103,8 @@ export function resolveColumns<T>(columns: Column<T>[], prefs: TablePrefs): Reso
   ]
   const isVisible = (key: string) => {
     if (!adjustable(key)) return true
-    return prefs.columns?.[key] ?? !columns.find((c) => c.key === key)?.defaultHidden
+    const c = columns.find((x) => x.key === key)
+    return prefs.columns?.[key] ?? (!c?.defaultHidden && !(width && width < (c?.showFrom ?? 0)))
   }
   return { ordered, visible: ordered.filter((c) => isVisible(c.key)), adjustable, isVisible }
 }

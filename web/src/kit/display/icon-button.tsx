@@ -9,6 +9,8 @@ export interface IconButtonProps extends Omit<
 > {
   /** 提示文字，同时是读屏念的名称 */
   label: string
+  /** 悬停提示要写得比名称多时用 */
+  tip?: string
   icon: React.ReactNode
   /** sm 用在表格行和紧凑的列表里 */
   size?: 'sm' | 'default'
@@ -21,7 +23,10 @@ export interface IconButtonProps extends Omit<
 
 /** 图标按钮：一定有名称和悬停提示。 */
 export const IconButton = React.forwardRef<HTMLButtonElement, IconButtonProps>(
-  ({ label, icon, size, active, danger, disabledReason, disabled, className, ...rest }, ref) => {
+  (
+    { label, tip, icon, size, active, danger, disabledReason, disabled, className, ...rest },
+    ref,
+  ) => {
     const button = (
       <Button
         {...rest}
@@ -41,7 +46,7 @@ export const IconButton = React.forwardRef<HTMLButtonElement, IconButtonProps>(
       </Button>
     )
     return (
-      <Tooltip content={disabled && disabledReason ? disabledReason : label}>
+      <Tooltip content={disabled && disabledReason ? disabledReason : (tip ?? label)}>
         {disabled ? <span className="inline-flex cursor-not-allowed">{button}</span> : button}
       </Tooltip>
     )

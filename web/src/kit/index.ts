@@ -51,9 +51,11 @@ export {
   useUnsavedGuard,
 } from './form/containers'
 export type { FormPageProps } from './form/containers'
+export { FormEditor } from './form/editor'
+export type { FormEditorProps } from './form/editor'
 export { CheckList, OptionCards } from './form/choice'
 export type { CheckOption, OptionCard } from './form/choice'
-export { FileButton, FileField } from './form/file'
+export { FileButton, FileDrop, FileField } from './form/file'
 export type { FileButtonProps, FileFieldProps } from './form/file'
 export { OneTimeSecret } from './form/one-time-secret'
 
@@ -75,6 +77,7 @@ export type { PanelProps, PanelTab, SplitPanelProps } from './layout/panel'
 // 展示
 export { IconButton } from './display/icon-button'
 export type { IconButtonProps } from './display/icon-button'
+export { KindIcon, KindName, KindTag } from './display/kind'
 export { Status, StatusBadge, StatusDot, StatusTag, Tag, ToneDot } from './display/status'
 export {
   Bytes,
@@ -96,6 +99,7 @@ export {
   StatRow,
   StatTile,
   Trend,
+  UsageBar,
 } from './display/info'
 export type { DescItem, DescriptionListProps, SegmentPart } from './display/info'
 export { Skeleton, Spinner } from '@/components/ui/misc'
@@ -114,7 +118,7 @@ export { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from '@/compon
 export { toast } from './feedback/toast'
 export { Notice } from './feedback/notice'
 export type { NoticeProps, NoticeType } from './feedback/notice'
-export { internalError, renderErrorText } from './feedback/request-error'
+export { errorContent, internalError, renderErrorText } from './feedback/request-error'
 export {
   BlockState,
   EmptyState,

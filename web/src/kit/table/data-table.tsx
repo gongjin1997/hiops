@@ -3,6 +3,7 @@ import * as React from 'react'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/misc'
 import { msg } from '@/i18n'
+import { useElementWidth } from '@/lib/compat/useElementWidth'
 import { usePhone } from '@/lib/compat/useMedia'
 import { formatNumber } from '@/lib/format'
 import { isApiError } from '@/lib/request/errors'
@@ -196,8 +197,12 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
   } = props
   const { prefs, update, resetColumns } = useTablePrefs(id)
   const density = prefs.density ?? defaultDensity
-  const resolved = React.useMemo(() => resolveColumns(columns, prefs), [columns, prefs])
   const wrap = React.useRef<HTMLDivElement>(null)
+  const width = useElementWidth(wrap)
+  const resolved = React.useMemo(
+    () => resolveColumns(columns, prefs, width),
+    [columns, prefs, width],
+  )
   const phone = usePhone()
   const parentHeight = usePanelHeight()
   const inset = variant === 'inset'

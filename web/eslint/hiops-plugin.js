@@ -5,8 +5,7 @@ const HEX = /(^|[^\w&])#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})\b/
 
 const norm = (file) => file.replaceAll('\\', '/')
 const inDir = (file, dir) => norm(file).includes(`/src/${dir}/`)
-const isTest = (file) =>
-  /\.test\.(ts|tsx)$/.test(file) || inDir(file, 'test') || inDir(file, 'testing')
+const isTest = (file) => /\.test\.(ts|tsx)$|\/test(ing)?\//.test(norm(file))
 
 /** 组件里不写中文字面量：文案放在 src/i18n 的消息目录里（9.6）。 */
 const noCjkLiteral = {

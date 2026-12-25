@@ -134,6 +134,7 @@ export const common = {
   stageOf: (n: number, total: number, stage?: string) =>
     `第 ${n} 阶段，共 ${total} 阶段${stage ? '：' + stage : ''}`,
   listSep: '、',
+  itemSep: '；',
   codePlaceholder: '在此输入内容',
   scriptPlaceholder: '在此输入脚本内容',
   logSearch: '查找日志',
