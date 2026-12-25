@@ -350,6 +350,7 @@ func (s Service) listUnifiedExecutions(w http.ResponseWriter, r *http.Request) {
 		objectFilter = strings.ToLower(strings.TrimSpace(q.Get("target")))
 	}
 	keyword := strings.ToLower(strings.TrimSpace(q.Get("q")))
+	host := strings.TrimSpace(q.Get("host"))
 
 	limit := 50
 	if rawLimit := strings.TrimSpace(q.Get("limit")); rawLimit != "" {
@@ -386,6 +387,20 @@ func (s Service) listUnifiedExecutions(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback()
 
+	var onHost map[string]bool
+	if host != "" {
+		var found bool
+		if onHost, found, err = s.Trends.hostRuns(ctx, tx, project, host); err != nil {
+			httpx.InternalError(w, err)
+			return
+		} else if !found {
+			httpx.Fail(w, http.StatusNotFound, "主机不存在或已被删除")
+			return
+		}
+		// 编排里的发布平时并在编排那一条里；按主机查时要列出真正在这台主机上做的那次发布
+		window.KeepChildren = true
+	}
+
 	filtered := make(executionPage, 0, limit)
 	total := 0
 	countsByType := map[string]int{
@@ -396,7 +411,7 @@ func (s Service) listUnifiedExecutions(w http.ResponseWriter, r *http.Request) {
 		ExecTypeWorkflowRun:    0,
 	}
 	_, _, err = s.Trends.visitIndependent(ctx, tx, window, func(it ExecutionRecordView) {
-		if !selectedTypes[it.Type] {
+		if !selectedTypes[it.Type] || (host != "" && !onHost[it.ID]) {
 			return
 		}
 		if len(selectedStatuses) > 0 && !selectedStatuses[it.Status] {
@@ -568,6 +583,7 @@ func init() {
 			openapi.StringParameter("query", "type", "执行类型", false),
 			openapi.StringParameter("query", "status", "执行状态", false),
 			openapi.StringParameter("query", "q", "检索词", false),
+			openapi.StringParameter("query", "host", "主机资产编号，只列在这台主机上执行过的记录", false),
 			openapi.StringParameter("query", "limit", "返回条数", false),
 			openapi.StringParameter("query", "offset", "偏移量", false),
 		}},

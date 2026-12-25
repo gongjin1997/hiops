@@ -775,6 +775,12 @@ func TestInstalledServiceOperationsPostgres(t *testing.T) {
 			item.CreatedAt.IsZero() || (item.FinishedAt == nil) != (status == "queued" || status == "leased") {
 			t.Fatalf("unexpected latest operation: %+v", item)
 		}
+		// 服务列表直接带上最近一次操作，页面不用逐个再查
+		for _, service := range list(testInstalledServices, viewer, 200) {
+			if service.NodeID == host && service.Application == "search" && (service.LastOperation == nil || service.LastOperation.ID != id || service.LastOperation.Status != status) {
+				t.Fatalf("list shows another operation: %+v", service.LastOperation)
+			}
+		}
 	}
 
 	v1 := release(host, "search", "search-v1", "elasticsearch-tar")

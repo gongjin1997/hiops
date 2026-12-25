@@ -125,7 +125,7 @@ func (s TrendService) visitIndependent(ctx context.Context, tx *sql.Tx, w execut
 	}
 	children := map[childRef]bool{}
 	child := func(kind, id string) {
-		if id != "" {
+		if id != "" && !w.KeepChildren {
 			children[childRef{kind, id}] = true
 		}
 	}
@@ -160,7 +160,7 @@ func (s TrendService) visitIndependent(ctx context.Context, tx *sql.Tx, w execut
 	flowKeys := map[string]bool{}
 	if err := flow.VisitRunsTx(ctx, tx, w, func(r execution.TrendRecord) { emit(r, ExecTypeWorkflowRun, "") }, func(id, prefix string) {
 		child("release", id)
-		flowKeys[prefix] = true
+		flowKeys[prefix] = !w.KeepChildren
 	}); err != nil {
 		return 0, 0, err
 	}

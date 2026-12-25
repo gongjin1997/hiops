@@ -59,6 +59,8 @@ type installedService struct {
 	TaskID        string `json:"taskId"`
 	PackageFormat string `json:"packageFormat"`
 	Version       string `json:"version"`
+
+	LastOperation *installedServiceOperation `json:"lastOperation,omitempty"`
 }
 
 type installedServiceOperation struct {
@@ -106,8 +108,48 @@ const installedServiceSources = `
    AND r.package_format IN ('executable','elasticsearch-tar')
 `
 
+// 节点没按时领取或回报的操作，不等后台整理，读的时候就按过期、待核对显示。
+const serviceOperationFields = `id,node_id,application,installed_release_id,installed_task_id,action,
+ CASE WHEN status='leased' AND lease_until<statement_timestamp() THEN 'unknown'
+      WHEN status='queued' AND created_at<statement_timestamp()-interval '5 minutes' THEN 'expired'
+      ELSE status END,coalesce(observed_state,''),
+ CASE WHEN status='leased' AND lease_until<statement_timestamp() THEN 'unknown' ELSE coalesce(observed_health,'') END,
+ CASE WHEN status='leased' AND lease_until<statement_timestamp() THEN 'action-unconfirmed' ELSE coalesce(result_reason,'') END,
+ created_at,CASE WHEN status='leased' AND lease_until<statement_timestamp() THEN lease_until
+     WHEN status='queued' AND created_at<statement_timestamp()-interval '5 minutes' THEN created_at+interval '5 minutes'
+     ELSE finished_at END`
+
+func (o *installedServiceOperation) fields() []any {
+	return []any{&o.ID, &o.NodeID, &o.Application, &o.ReleaseID, &o.TaskID, &o.Action, &o.Status, &o.State, &o.Health, &o.Reason, &o.CreatedAt, &o.FinishedAt}
+}
+
+// 环境里每个服务的最近一次操作
+func (s *Service) latestServiceOperations(ctx context.Context, project string) (map[string]*installedServiceOperation, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT DISTINCT ON (node_id,application) `+serviceOperationFields+`
+ FROM node_service_operations WHERE project_id=$1 AND installed_task_id IS NOT NULL
+ ORDER BY node_id,application,created_at DESC,id DESC`, project)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	latest := map[string]*installedServiceOperation{}
+	for rows.Next() {
+		var item installedServiceOperation
+		if err := rows.Scan(item.fields()...); err != nil {
+			return nil, err
+		}
+		latest[item.NodeID+" "+item.Application] = &item
+	}
+	return latest, rows.Err()
+}
+
 func (s *Service) listInstalledServices(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.IAM.Project(w, r, "viewer"); !ok {
+		return
+	}
+	latest, err := s.latestServiceOperations(r.Context(), r.PathValue("project"))
+	if err != nil {
+		httpx.RespondReleaseError(w, err)
 		return
 	}
 	rows, err := s.DB.QueryContext(r.Context(), `SELECT n.id,n.name,i.application,i.environment,i.release_id,i.task_id,r.package_format,r.artifact_version`+
@@ -124,6 +166,7 @@ func (s *Service) listInstalledServices(w http.ResponseWriter, r *http.Request) 
 			httpx.RespondReleaseError(w, err)
 			return
 		}
+		item.LastOperation = latest[item.NodeID+" "+item.Application]
 		items = append(items, item)
 	}
 	if err := rows.Err(); err != nil {
@@ -154,15 +197,7 @@ func (s *Service) listInstalledServiceOperations(w http.ResponseWriter, r *http.
 		return
 	}
 	rows, err := s.DB.QueryContext(ctx, `
- SELECT id,node_id,application,installed_release_id,installed_task_id,action,
- CASE WHEN status='leased' AND lease_until<statement_timestamp() THEN 'unknown'
-      WHEN status='queued' AND created_at<statement_timestamp()-interval '5 minutes' THEN 'expired'
-      ELSE status END,coalesce(observed_state,''),
- CASE WHEN status='leased' AND lease_until<statement_timestamp() THEN 'unknown' ELSE coalesce(observed_health,'') END,
- CASE WHEN status='leased' AND lease_until<statement_timestamp() THEN 'action-unconfirmed' ELSE coalesce(result_reason,'') END,
- created_at,CASE WHEN status='leased' AND lease_until<statement_timestamp() THEN lease_until
-     WHEN status='queued' AND created_at<statement_timestamp()-interval '5 minutes' THEN created_at+interval '5 minutes'
-     ELSE finished_at END
+ SELECT `+serviceOperationFields+`
  FROM node_service_operations
  WHERE project_id=$1 AND node_id=$2 AND application=$3 AND installed_task_id IS NOT NULL
  ORDER BY created_at DESC,id DESC`, project, node, app)
@@ -174,8 +209,7 @@ func (s *Service) listInstalledServiceOperations(w http.ResponseWriter, r *http.
 	items := []installedServiceOperation{}
 	for rows.Next() {
 		var item installedServiceOperation
-		if err := rows.Scan(&item.ID, &item.NodeID, &item.Application, &item.ReleaseID, &item.TaskID, &item.Action, &item.Status,
-			&item.State, &item.Health, &item.Reason, &item.CreatedAt, &item.FinishedAt); err != nil {
+		if err := rows.Scan(item.fields()...); err != nil {
 			httpx.RespondReleaseError(w, err)
 			return
 		}

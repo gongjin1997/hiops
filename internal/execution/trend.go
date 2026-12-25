@@ -16,6 +16,8 @@ type TrendWindow struct {
 	WithDetails bool
 	// Only an unfiltered historical list can show records without a date.
 	IncludeUndated bool
+	// KeepChildren 时不把子记录并进上层，每一条各自列出
+	KeepChildren bool
 }
 
 // TrendRecord carries identity and timing into the shared selector. Source

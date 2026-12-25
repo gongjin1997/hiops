@@ -1404,6 +1404,26 @@ func TestExecutionRecordsAndUnifiedApprovalPoliciesPostgres(t *testing.T) {
 		t.Fatalf("expected billing-svc release match, got %+v", byObj)
 	}
 
+	// 按主机筛选：看执行目标，不看名称里有没有主机名；名称相近的 web-10 不算进 web-1。
+	execSQL(`INSERT INTO cmdb_instances(kind,id,payload) VALUES
+ ('cmdb_host_t','exec-host-1','{"id":"exec-host-1","host_name":"web-1","host_innerip":"10.9.0.1"}'),
+ ('cmdb_host_t','exec-host-10','{"id":"exec-host-10","host_name":"web-10","host_innerip":"10.9.0.10"}')`)
+	execSQL(`INSERT INTO ops_tasks(id,job_oid,status,task_type,order_by_task,timeout_second,created_date) VALUES('exec-ops-1-t','exec-ops-1','success','runscript',1,60,$1)`, tOld)
+	execSQL(`INSERT INTO ops_task_hosts(task_oid,host_name) VALUES('exec-ops-1-t','web-10')`)
+	execSQL(`INSERT INTO node_agents(id,project_id,name,environment,address,token_hash) VALUES('exec-node-1','main','web-1','staging','10.9.0.1','')`)
+	execSQL(`INSERT INTO release_tasks(id,release_id,node_id,node_name) VALUES('exec-rel-1-t','exec-rel-1','exec-node-1','web-1')`)
+	for host, want := range map[string]string{"exec-host-1": "exec-rel-1", "exec-host-10": "exec-ops-1"} {
+		var onHost struct {
+			Items []executions.ExecutionRecordView `json:"items"`
+			Total int                              `json:"total"`
+		}
+		identityRequest(t, h, "GET", "/api/v1/environments/main/executions?host="+host, nil, viewerCookie, 200, &onHost)
+		if onHost.Total != 1 || onHost.Items[0].ID != want {
+			t.Fatalf("host=%s want only %s, got %+v", host, want, onHost)
+		}
+	}
+	identityRequest(t, h, "GET", "/api/v1/environments/main/executions?host=nobody", nil, viewerCookie, 404, nil)
+
 	// Detail endpoint resolves every single type cleanly.
 	for _, probe := range []struct{ typ, id string }{
 		{executions.ExecTypeOpsJob, "exec-ops-1"},
