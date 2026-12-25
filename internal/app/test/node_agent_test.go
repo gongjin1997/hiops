@@ -12,6 +12,7 @@ import (
 	"hiops/internal/agent/transport"
 	"hiops/internal/agentproto"
 	"hiops/internal/app"
+	"hiops/internal/node/enroll"
 	"hiops/internal/release"
 	"hiops/internal/store"
 	"hiops/internal/testkit"
@@ -25,6 +26,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -255,6 +257,28 @@ FROM cmdb_instances WHERE kind='cmdb_host_t' AND id='provision-asset'`).Scan(&st
 	if err = db.QueryRowContext(ctx, `SELECT count(*) FROM node_agent_boot_observations WHERE node_id='provision-fixture'`).Scan(&observations); err != nil || observations != 4 {
 		t.Fatal("not all four real process starts were observed", observations, err)
 	}
+
+	// The node page picks a verified release and shows what happened before.
+	var kept enroll.NodeAgentMaintenance
+	identityRequest(t, router, "GET", provision, nil, observer, 200, &kept)
+	versions := map[string]string{}
+	for _, c := range kept.Candidates {
+		versions[c.Version] = c.SHA256
+	}
+	if len(versions) != 3 || versions["1.0.0"] != trust["1.0.0"] || versions["3.0.0"] != trust["3.0.0"] {
+		t.Fatalf("candidates %v", versions)
+	}
+	history := []string{}
+	for _, item := range kept.Items {
+		if item.Actor == "" || item.FinishedAt == nil {
+			t.Fatalf("unfinished maintenance %+v", item)
+		}
+		history = append(history, item.Action+" "+item.Version+" "+item.Status)
+	}
+	if want := []string{"install 2.0.0 succeeded", "uninstall  succeeded", "upgrade 3.0.0 rolled_back", "upgrade 2.0.0 succeeded", "install 1.0.0 succeeded"}; !slices.Equal(history, want) {
+		t.Fatalf("maintenance history %q, want %q", history, want)
+	}
+	identityRequest(t, router, "GET", testNativeAPI+"/environments/main/nodes/unregistered/provision", nil, observer, 404, nil)
 }
 
 // --- from node_peer_probe_test.go ---
@@ -1600,6 +1624,11 @@ func TestNodeRuntimeReportPostgres(t *testing.T) {
 	first := read("reported", "agent-v1")
 	if first.ObservedAt == nil || first.LastLegacyPollAt != nil || first.Revision != revision || first.Version != "1.2.3" {
 		t.Fatal(first)
+	}
+	var listed release.CatalogNodeList
+	identityRequest(t, h, "GET", base, nil, admin, 200, &listed)
+	if len(listed.Items) != 1 || listed.Items[0].AgentVersion != "1.2.3" {
+		t.Fatalf("node list %+v", listed.Items)
 	}
 	c.Opts.BuildVersion = ""
 	c.Opts.BuildRevision = revision + "-dirty"

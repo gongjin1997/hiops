@@ -476,6 +476,7 @@ func (s *Service) RegisterNodeLifecycle(mux *http.ServeMux) {
 	}{
 		{"/node-lifecycle/{id}", "查询节点本地服务控制动作状态", NodeLifecycleOperationView{}, s.readNodeLifecycle},
 		{"/nodes/{node}/lifecycle", "列出节点最近的本地服务控制动作", NodeLifecycleOperationList{}, s.listNodeLifecycle},
+		{"/nodes/{node}/managed-files", "查询节点近期受管文件状态", NodeManagedFileList{}, s.readManagedNodeFiles},
 	} {
 		httpx.RegisterEnvAPI(mux, s.Routes, httpx.RouteSpec{
 			Method:     "GET",
@@ -488,5 +489,4 @@ func (s *Service) RegisterNodeLifecycle(mux *http.ServeMux) {
 			Response:   read.response,
 		}, read.handler)
 	}
-	s.registerEnvironmentAlias(mux, "GET", "/nodes/{node}/managed-files", perm.PermNodeAgentRead, "查询节点近期受管文件状态", nil, s.readManagedNodeFiles)
 }

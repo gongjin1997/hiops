@@ -128,6 +128,7 @@ func TestNodeDomainG01ContractsAndTitlesOffline(t *testing.T) {
 		{"POST", "/environments/{project}/node-enrollments/{id}/revoke"},
 		{"GET", "/environments/{project}/node-enrollments/agent"},
 		{"POST", "/environments/{project}/nodes/{node}/provision"},
+		{"GET", "/environments/{project}/nodes/{node}/provision"},
 		{"GET", "/environments/{project}/nodes/{node}/provision/{id}"},
 		{"GET", "/environments/{project}/peer-probes/{id}"},
 		{"GET", "/environments/{project}/nodes/{source}/peer-permits"},

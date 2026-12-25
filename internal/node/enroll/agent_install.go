@@ -26,6 +26,7 @@ type NodeProvisionRequest struct {
 
 func (s *Service) RegisterProvision(m *http.ServeMux) {
 	s.registerEnvironmentAlias(m, "POST", nodeProvisionPath, perm.PermNodeAgentWrite, "提交节点 Agent 安装维护任务", NodeProvisionRequest{}, s.submitNodeProvision)
+	s.registerMaintenance(m)
 	s.registerEnvironmentAlias(m, "GET", nodeProvisionPath+"/{id}", perm.PermNodeAgentRead, "查询节点 Agent 安装维护任务状态", nil, s.readNodeProvision)
 	s.handleAgentRoute(m, "POST", agentproto.ProvisionCandidatePath, s.receiveNodeAgentCandidate)
 	s.handleAgentRoute(m, "POST", agentproto.ProvisionClaimPath, s.claimNodeProvision)

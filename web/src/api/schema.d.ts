@@ -547,6 +547,7 @@ export interface CatalogConfigList {
 
 export interface CatalogNode {
   address: string;
+  agentVersion?: string;
   disabledAt?: string;
   environment: string;
   id: string;
@@ -558,6 +559,7 @@ export interface CatalogNode {
 
 export interface CatalogNodeCredential {
   address: string;
+  agentVersion?: string;
   disabledAt?: string;
   environment: string;
   id: string;
@@ -2496,6 +2498,28 @@ export interface NavigationResponse {
   platformPermissions?: string[];
 }
 
+export interface NodeAgentCandidateView {
+  receivedAt: string;
+  sha256: string;
+  version: string;
+}
+
+export interface NodeAgentMaintenance {
+  candidates: NodeAgentCandidateView[];
+  items: NodeAgentMaintenanceView[];
+  nodeId: string;
+}
+
+export interface NodeAgentMaintenanceView {
+  action: "install" | "upgrade" | "uninstall";
+  actor: string;
+  createdAt: string;
+  finishedAt?: string;
+  id: string;
+  status: "queued" | "leased" | "succeeded" | "failed" | "rolled_back" | "expired";
+  version: string;
+}
+
 export interface NodeEnrollmentRequest {
   address: string;
   environment?: string;
@@ -2531,6 +2555,19 @@ export interface NodeLifecycleOperationView {
   nodeId: string;
   state?: string;
   status: "queued" | "leased" | "succeeded" | "failed" | "unknown" | "expired";
+}
+
+export interface NodeManagedFileList {
+  managedFiles: NodeManagedFileView[];
+  nodeId: string;
+}
+
+export interface NodeManagedFileView {
+  application: string;
+  artifactBytes?: number;
+  configurationBytes?: number;
+  environment: string;
+  status: "present" | "absent" | "unavailable";
 }
 
 export interface NodeProvisionRequest {
@@ -5572,6 +5609,7 @@ export interface APIPaths {
     post: { operationId: "postEnvironmentsProjectNodesNodeOffline"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{project}/nodes/{node}/provision": {
+    get: { operationId: "getEnvironmentsProjectNodesNodeProvision"; scope: "environment"; error: ErrorEnvelope };
     post: { operationId: "postEnvironmentsProjectNodesNodeProvision"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{project}/nodes/{node}/provision/{id}": {

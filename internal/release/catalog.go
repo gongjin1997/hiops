@@ -90,6 +90,8 @@ type CatalogNode struct {
 	Status      string     `json:"status"`
 	LastSeen    *time.Time `json:"lastSeen"`
 	DisabledAt  *time.Time `json:"disabledAt,omitempty"`
+	// AgentVersion is what the node said on its last poll, empty when it said nothing.
+	AgentVersion string `json:"agentVersion,omitempty"`
 }
 
 type CatalogNodeCredential struct {
@@ -173,11 +175,11 @@ func (s *Service) RegisterCatalog(mux *http.ServeMux) {
 	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: base + "/artifacts/{artifact}/download", Permission: perm.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "下载发布软件制品"}, s.catalogDownloadArtifact)
 }
 
-const CatalogNodeColumns = "id, project_id, name, environment, address, last_seen, disabled_at"
+const CatalogNodeColumns = "id, project_id, name, environment, address, last_seen, disabled_at, coalesce(reported_version,'')"
 
 func scanCatalogNode(row CatalogScanner, extra ...any) (CatalogNode, error) {
 	var n CatalogNode
-	cols := []any{&n.ID, &n.ProjectID, &n.Name, &n.Environment, &n.Address, &n.LastSeen, &n.DisabledAt}
+	cols := []any{&n.ID, &n.ProjectID, &n.Name, &n.Environment, &n.Address, &n.LastSeen, &n.DisabledAt, &n.AgentVersion}
 	err := row.Scan(append(cols, extra...)...)
 	switch {
 	case n.DisabledAt != nil:

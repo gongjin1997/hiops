@@ -760,6 +760,7 @@ func TestNativeEnvironmentOperationAliases(t *testing.T) {
 		{"GET", "/node-lifecycle/request"},
 		{"GET", "/nodes/node/lifecycle"},
 		{"GET", "/nodes/node/managed-files"},
+		{"GET", "/nodes/node/provision"},
 		{"GET", "/nodes/node/provision/request"},
 		{"GET", "/peer-probes/request"},
 		{"GET", "/nodes/node/peer-permits"},

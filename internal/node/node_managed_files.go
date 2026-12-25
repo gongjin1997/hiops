@@ -12,6 +12,23 @@ import (
 	"hiops/internal/release"
 )
 
+// NodeManagedFileView is one application a node's local policy installs. The
+// node reports sizes only: neither paths nor contents leave the host.
+type NodeManagedFileView struct {
+	Application        string `json:"application" label:"应用标识" desc:"节点本地策略里登记的应用标识" required:"true"`
+	Environment        string `json:"environment" label:"部署目标" desc:"应用在这台节点上的部署目标" required:"true"`
+	Status             string `json:"status" label:"文件状态" desc:"present 当前版本的文件齐全、absent 还没有安装过、unavailable 目录或文件不符合要求" required:"true" enum:"present,absent,unavailable"`
+	ArtifactBytes      int64  `json:"artifactBytes,omitempty" label:"制品大小" desc:"当前版本制品文件的字节数"`
+	ConfigurationBytes int64  `json:"configurationBytes,omitempty" label:"配置大小" desc:"当前版本配置文件的字节数"`
+}
+
+// NodeManagedFileList is the response of GET
+// /environments/{project}/nodes/{node}/managed-files.
+type NodeManagedFileList struct {
+	NodeID string                `json:"nodeId" label:"节点编号" desc:"所查询的已登记节点编号" required:"true"`
+	Files  []NodeManagedFileView `json:"managedFiles" label:"受管文件" desc:"节点最近 5 分钟内上报的各应用当前版本文件状态" required:"true"`
+}
+
 func (s *Service) readManagedNodeFiles(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.IAM.Project(w, r, "viewer"); !ok {
 		return
@@ -30,8 +47,12 @@ func (s *Service) readManagedNodeFiles(w http.ResponseWriter, r *http.Request) {
 		httpx.InternalError(w, err)
 		return
 	}
+	out := NodeManagedFileList{NodeID: node, Files: make([]NodeManagedFileView, 0, len(files))}
+	for _, file := range files {
+		out.Files = append(out.Files, NodeManagedFileView(file))
+	}
 	w.Header().Set("Cache-Control", "no-store")
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"nodeId": node, "managedFiles": files})
+	httpx.WriteJSON(w, http.StatusOK, out)
 }
 
 func (s *Service) managedNodeFiles(ctx context.Context, project, node string) ([]agentproto.ManagedFiles, error) {
