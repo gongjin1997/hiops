@@ -77,6 +77,7 @@ function mount(reply: () => Response | Promise<Response>) {
           goNodeOnline: true,
         })),
       })
+    if (url.pathname === root + '/cmdb/dynamic-groups') return Response.json({ items: [] })
     if (url.pathname === root + '/executions/' + record.id) return Response.json(record)
     throw Error('unexpected request')
   })
@@ -111,7 +112,9 @@ afterEach(() => {
   expect(document.body.textContent).not.toContain('unsafe-marker')
   expect(
     reads.every((path) =>
-      ['/ops/scripts', '/hosts', '/executions/run-demo'].includes(path.slice(root.length)),
+      ['/ops/scripts', '/hosts', '/cmdb/dynamic-groups', '/executions/run-demo'].includes(
+        path.slice(root.length),
+      ),
     ),
   ).toBe(true)
   cleanup()

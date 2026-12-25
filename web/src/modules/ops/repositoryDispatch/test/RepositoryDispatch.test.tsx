@@ -119,6 +119,8 @@ afterEach(() => {
     calls.every(
       (c) =>
         c.url.pathname.endsWith('/hosts') ||
+        // 选择主机时可以按动态分组筛
+        c.url.pathname.endsWith('/cmdb/dynamic-groups') ||
         c.url.pathname === catalog ||
         c.url.pathname === endpoint,
     ),
