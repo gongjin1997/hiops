@@ -289,6 +289,8 @@ export function RefreshButton({
 /** 左边除了下拉筛选以外的控件（搜索、时间范围、重置…）一共多宽，按真实尺寸量；搜索框按没缩窄时算。 */
 function useFixedWidth(ref: React.RefObject<HTMLElement | null>) {
   const [fixed, setFixed] = React.useState(0)
+  // 控件的宽度随内容变，每次渲染都要重新量；量出来一样时 React 不会再渲染，不会循环
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   React.useLayoutEffect(() => {
     let sum = 0
     for (const el of Array.from(ref.current?.children ?? []))
