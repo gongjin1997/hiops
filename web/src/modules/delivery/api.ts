@@ -24,6 +24,7 @@ import { msg } from '@/i18n'
 import { api, apiUrl, enc, itemsOf } from '@/lib/request/client'
 import { isApiError } from '@/lib/request/errors'
 import { envApi } from '@/lib/env'
+import { groupListKey, groupListQuery } from '@/lib/query/hosts'
 import R from './registrationMessages.json'
 import type { RawStepNode } from './util'
 
@@ -57,7 +58,7 @@ export const deliveryKeys = {
     [env, 'delivery', 'running-specs', product] as const,
   rulesets: (env: string) => [env, 'delivery', 'rulesets'] as const,
   rules: (env: string, rulesetId: string) => [env, 'delivery', 'rules', rulesetId] as const,
-  dynamicGroups: (env: string) => [env, 'assets', 'groups'] as const,
+  dynamicGroups: groupListKey,
 }
 
 // ───────────── 场景与交付工程 ─────────────
@@ -738,6 +739,10 @@ export interface ServiceBinding {
   targetEnvironment: string
   hosts: string[]
   dynamicGroupId?: string
+  /** 动态分组现在匹配到的主机名，读取时算出来 */
+  groupHosts?: string[]
+  /** 选的动态分组已经被删除 */
+  groupMissing?: boolean
   replicas: number
   spec?: Record<string, string>
   port?: number
@@ -1151,13 +1156,7 @@ export const readLiveWorkload = (
   })
 
 export const useDynamicGroupOptions = (env: string) =>
-  useQuery({
-    queryKey: deliveryKeys.dynamicGroups(env),
-    queryFn: () =>
-      api.get<{ items: { id: string; name: string }[] }>(envApi(env, '/cmdb/dynamic-groups')),
-    select: (d) => itemsOf(d),
-    retry: false,
-  })
+  useQuery({ ...groupListQuery(env), select: (d) => itemsOf(d), retry: false })
 
 // ───────────── 统一制品规则 ─────────────
 

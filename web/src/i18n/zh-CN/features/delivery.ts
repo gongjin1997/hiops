@@ -324,6 +324,15 @@ export const delivery = {
       port: '端口',
     },
     noBinding: '未规划',
+    bindingHosts: {
+      more: (n: number) => ` 等 ${n} 台`,
+      group: (name: string, n: number) => `${name} · ${n} 台`,
+      none: '这个分组现在没有命中主机，部署前检查会拦下',
+      missing: '动态分组已被删除，请重新选',
+      help: '分组命中的主机和上面选的主机合在一起，每次部署前按条件重新算',
+      now: (n: number, names: string) =>
+        `现在命中 ${n} 台：${names}。和上面选的主机合在一起，每次部署前按条件重新算`,
+    },
     allGood: '部署规划和参数都已就绪',
   },
   precheck: {
@@ -715,7 +724,6 @@ export const delivery = {
       tier: '层级',
       mode: '部署形态',
       hosts: '目标主机',
-      group: '动态分组',
       replicas: '实例数',
       port: '端口',
       workPath: '工作目录',
@@ -724,7 +732,6 @@ export const delivery = {
     bindingTitle: (svc: string) => `部署规划 · ${svc}`,
     target: '目标环境',
     hosts: '目标主机',
-    hostsHelp: '每行一个主机标识或地址',
     group: '动态分组',
     replicas: '实例数',
     port: '端口',

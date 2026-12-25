@@ -1,5 +1,5 @@
 // 运维总览（页面设计「运维总览」，总览模式）：四张统计卡 + 左宽右窄两列（待我处理、最近工程与部署 / 近 14 天趋势、节点健康蜂窝图）。
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { Link, useNavigate } from '@/lib/router'
 
 import { ClipboardCheck } from 'lucide-react'
@@ -54,7 +54,6 @@ import {
 } from '@/kit'
 
 const H = msg.home
-const MODULE_AGGREGATE_THRESHOLD = 1000
 
 export function HomePage() {
   const env = useRequiredEnvId()
@@ -87,7 +86,14 @@ function Summary({ env, actor, scope }: { env: string; actor: string; scope: str
   const overview = useExecutionOverview(env, canObserve)
   const projects = useProjectIndex<HomeProject>(env, [env, 'delivery', 'projects'])
   const hosts = useHomeHosts(env, canHosts, scope)
-  const list = canHosts && !hosts.error ? hosts.data : undefined
+  // 退役的主机不算在健康状态里
+  const list = useMemo(
+    () =>
+      canHosts && !hosts.error
+        ? hosts.data?.filter((h) => h.lifecycleStatus !== 'retired')
+        : undefined,
+    [canHosts, hosts.error, hosts.data],
+  )
   const health = useHealth(env, list)
   const attention = useAttention(env, actor, perms, health.incidents)
   const trend = executionTrend(canObserve && !overview.error ? overview.data?.days : undefined)
@@ -95,15 +101,10 @@ function Summary({ env, actor, scope }: { env: string; actor: string; scope: str
   const recentRows = rows ? recentProjects(rows, 8) : undefined
   const active = rows?.filter((p) => inProgress(p.status)).length
   const stopped = rows?.filter((p) => p.status === 'stopped').length
-  const byModule = (list?.length ?? 0) > MODULE_AGGREGATE_THRESHOLD
-  const hexSummary = summarize(
-    list ?? [],
-    health.classify,
-    byModule ? (h) => h.topologyNode || h.businessGroup || H.nodes.ungrouped : undefined,
-  )
+  const hexSummary = summarize(list ?? [], health.classify)
   const { abnormal, counts, total } = hexSummary
   const ready = list && !health.loading && !hosts.isFetching
-  const partial = counts.unknown > 0 || total >= 9999
+  const partial = counts.unknown > 0
   const refresh = () => {
     void hosts.refetch()
     health.refresh()
@@ -296,9 +297,7 @@ function Summary({ env, actor, scope }: { env: string; actor: string; scope: str
             title={H.nodes.title}
             subtitle={
               ready && hexSummary.total > 0
-                ? byModule
-                  ? H.nodes.subByModule(formatNumber(hexSummary.total))
-                  : H.nodes.sub(formatNumber(hexSummary.total))
+                ? H.nodes.sub(formatNumber(hexSummary.total))
                 : undefined
             }
             extra={
@@ -351,7 +350,7 @@ function Summary({ env, actor, scope }: { env: string; actor: string; scope: str
                   groups={hexSummary.groups}
                   labels={labels}
                   hidden={hiddenStates}
-                  layoutKey={byModule ? 'module' : 'business'}
+                  layoutKey="module"
                   size={Math.min(20, hexSizeFor(hexSummary.total))}
                   hint={H.nodes.hint}
                   badLabel={H.nodes.badLabel}

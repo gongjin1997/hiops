@@ -17,7 +17,6 @@
   "noAlarm": "没有读取告警的权限，无法确认全部主机状态。",
   "masterFailure": "主控记录读取失败，Salt 应答未确认。",
   "masterNote": "Salt 登记或历史主控应答无法证明当前在线。",
-  "hostLimit": "主机已达列表上限，统计仅含本次返回。",
   "hostsFailure": "主机列表不完整，请重新读取。",
   "alertFailure": "告警列表不完整，请重新读取。",
   "masterInvalid": "主控记录不完整，请重新读取。",

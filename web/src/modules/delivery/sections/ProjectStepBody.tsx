@@ -10,6 +10,7 @@ import { outsideDependencies, type ProjectScope } from '../projectScope'
 import L from '../planMessages.json'
 import { useProjectAction } from '../projectActions'
 import { AcceptanceReportExportButton, AcceptanceReportSnapshot } from './AcceptanceReportSnapshot'
+import { BindingHosts } from './BindingHosts'
 import { VersionScripts } from './VersionScripts'
 import { planItemExpansion } from './PlanItemDetails'
 import { VersionPrecheck } from './VersionPrecheck'
@@ -23,6 +24,7 @@ import {
   useLiveInventory,
   useRemovalEligibility,
   useProductVersion,
+  useDynamicGroupOptions,
   useSitePlan,
   type DeliveryProject,
   type PlanItem,
@@ -478,6 +480,7 @@ function SitePlanVerifyStep({ env, project }: { env: string; project: DeliveryPr
     project.targetVersionId,
     !!project.product || !!project.targetVersionId,
   )
+  const groups = useDynamicGroupOptions(env)
   const errors = plan.data?.validationErrors ?? []
 
   return (
@@ -504,12 +507,12 @@ function SitePlanVerifyStep({ env, project }: { env: string; project: DeliveryPr
           {
             key: 'hosts',
             title: D.sitePlan.cols.hosts,
-            render: (_, r) =>
-              (r.hosts ?? []).length > 0 ? (
-                <OneLine mono value={r.hosts.join(', ')} />
-              ) : (
-                <span className="text-muted-foreground">{D.sitePlan.noBinding}</span>
-              ),
+            render: (_, r) => (
+              <BindingHosts
+                binding={r}
+                groupName={(id) => groups.data?.find((g) => g.id === id)?.name}
+              />
+            ),
           },
           {
             key: 'rep',

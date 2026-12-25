@@ -31,7 +31,7 @@ export function incidentHref(env: string, item: Incident, has: (key: string) => 
     return envHref(env, 'monitor/checks') + '?check=' + enc(id)
   }
   if (item.kind === 'node' && has('node.agent:read')) {
-    return envHref(env, 'assets/nodes') + '?q=' + enc(item.name)
+    return envHref(env, 'assets/nodes/agents/' + enc(id))
   }
   if (!validRunId(id)) return
   if (item.kind === 'job' && has('ops.record:read')) {

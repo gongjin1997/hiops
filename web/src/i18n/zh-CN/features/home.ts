@@ -86,8 +86,7 @@ export const home = {
   },
   nodes: {
     title: '节点健康',
-    sub: (total: number | string) => `${total} 台，按业务分组`,
-    subByModule: (total: number | string) => `${total} 台，按模块聚合`,
+    sub: (total: number | string) => `${total} 台，按业务节点分组`,
     viewAll: '查看全部',
     addHost: '添加主机',
     ungrouped: '未分组',

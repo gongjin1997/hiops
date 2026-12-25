@@ -470,7 +470,7 @@ it('recentProjects 按更新时间倒序取前八，支持微秒排序与等时�
   expect(recentProjects(equal, 8).map((x) => x.id)).toEqual(['first', 'second'])
 })
 
-it('首页最近工程按更新时间排首位、展示真实阶段进度，超过 1000 台主机切换按模块聚合', async () => {
+it('首页最近工程按更新时间排首位、展示真实阶段进度，主机按业务节点分组，退役的不算', async () => {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
   })
@@ -505,10 +505,11 @@ it('首页最近工程按更新时间排首位、展示真实阶段进度，超�
       updatedAt: '2026-12-20T01:00:00Z',
     },
   ]
-  const hosts = Array.from({ length: 1001 }, (_, i) => ({
+  const hosts = Array.from({ length: 1002 }, (_, i) => ({
     ...host(`h-${i}`, true),
+    ...(i === 1001 && { lifecycleStatus: 'retired' }),
     businessGroup: '核心业务',
-    topologyNode: i < 600 ? '交易模块' : '账务模块',
+    topologyNodeName: i < 600 ? '交易模块' : '账务模块',
   }))
   vi.stubGlobal(
     'fetch',
@@ -545,7 +546,7 @@ it('首页最近工程按更新时间排首位、展示真实阶段进度，超�
   const firstLink = await screen.findByRole('link', { name: '最旧创建最新更新工程' })
   expect(firstLink.getAttribute('href')).toBe('/console/env/a/delivery/projects/proj-old-hot')
   expect(screen.getByText('3/4')).toBeTruthy()
-  expect(await screen.findByText('1,001 台，按模块聚合')).toBeTruthy()
+  expect(await screen.findByText('1,001 台，按业务节点分组')).toBeTruthy()
   expect(screen.getByText('交易模块')).toBeTruthy()
   expect(screen.getByText('账务模块')).toBeTruthy()
 })

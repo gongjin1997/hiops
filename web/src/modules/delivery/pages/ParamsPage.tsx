@@ -42,6 +42,7 @@ import {
 import L from '../paramImport/messages.json'
 import { ParamImport } from '../paramImport/ParamImport'
 import { labelOf } from '@/lib/status'
+import { BindingHosts, groupHint } from '../sections/BindingHosts'
 import { SpecEditor, type SpecDraft } from '../sections/SpecEditor'
 import {
   Button,
@@ -360,10 +361,12 @@ function ParamsWorkspace({ env }: { env: string }) {
     () => new Map((runningSpecs.data ?? []).map((r) => [r.serviceName, r])),
     [runningSpecs.data],
   )
-  const groupNameById = useMemo(
-    () => new Map((dynamicGroups.data ?? []).map((g) => [g.id, g.name])),
+  const groupById = useMemo(
+    () => new Map((dynamicGroups.data ?? []).map((g) => [g.id, g])),
     [dynamicGroups.data],
   )
+
+  const pickedGroup = Form.useWatch('dynamicGroupId', bindingForm)
 
   const services = useMemo(() => versionDetail.data?.services ?? [], [versionDetail.data])
   const serviceOptions = useMemo(() => {
@@ -1021,23 +1024,12 @@ function ParamsWorkspace({ env }: { env: string }) {
             {
               key: 'hosts',
               title: P.planCols.hosts,
-              render: (_, r) => {
-                const b = bindingBySvc.get(r.name)
-                return (b?.hosts ?? []).length > 0 ? (
-                  <Mono>{b?.hosts.join(', ')}</Mono>
-                ) : (
-                  <span className="text-muted-foreground">{msg.delivery.sitePlan.noBinding}</span>
-                )
-              },
-            },
-            {
-              key: 'grp',
-              title: P.planCols.group,
-              width: 140,
-              render: (_, r) => {
-                const gid = bindingBySvc.get(r.name)?.dynamicGroupId
-                return gid ? (groupNameById.get(gid) ?? gid) : msg.common.empty
-              },
+              render: (_, r) => (
+                <BindingHosts
+                  binding={bindingBySvc.get(r.name)}
+                  groupName={(id) => groupById.get(id)?.name}
+                />
+              ),
             },
             {
               key: 'rep',
@@ -1249,9 +1241,14 @@ function ParamsWorkspace({ env }: { env: string }) {
               valueKey="hostName"
             />
           </Form.Item>
-          <Form.Item name="dynamicGroupId" label={P.group}>
+          <Form.Item
+            name="dynamicGroupId"
+            label={P.group}
+            extra={groupHint(groupById.get(pickedGroup ?? '')?.matchedHosts)}
+          >
             <Select
               clearable
+              searchable
               options={(dynamicGroups.data ?? []).map((g) => ({ value: g.id, label: g.name }))}
             />
           </Form.Item>

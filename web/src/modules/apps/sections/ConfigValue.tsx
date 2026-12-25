@@ -1,7 +1,8 @@
 import { useState } from 'react'
 
 import { useQuery } from '@tanstack/react-query'
-import { HostPicker, type PickerHost } from '@/domain/HostPicker/HostPicker'
+import { HostPicker } from '@/domain/HostPicker/HostPicker'
+import type { PickerHost } from '@/domain/HostPicker/hosts'
 import { usePermissions } from '@/lib/auth'
 import { msg } from '@/i18n'
 import type { TemplateParam } from '../api'

@@ -18,9 +18,10 @@ export interface HomeHost {
   goNodeOnline: boolean
   saltMasterId?: number
   saltMinionId?: string
-  topologyNode?: string
+  /** 服务端按业务拓扑查出来的名称 */
+  topologyNodeName?: string
+  /** 拓扑里找不到节点时，旧记录里写的名称 */
   businessGroup?: string
-  regionName?: string
 }
 
 export interface HomeIncident {
@@ -110,7 +111,7 @@ export function summarize<T extends HomeHost>(
   for (const h of list) {
     const { state, why } = classify(h)
     counts[state]++
-    const key = group?.(h) || h.businessGroup || h.topologyNode || H.ungrouped
+    const key = group?.(h) || h.topologyNodeName || h.businessGroup || H.ungrouped
     const entry: HexGroup = groups.get(key) ?? { key, name: key, items: [] }
     entry.items.push({ id: h.id, state, name: h.hostName, ip: h.address, why })
     groups.set(key, entry)
@@ -173,7 +174,6 @@ export function useHealth(env: string, hosts: HomeHost[] | undefined, enabled = 
     else if ((incidents.data?.length ?? 0) >= 300) issues.push(L.alarmLimit)
   }
   if (salt) issues.push(read && masters.error ? L.masterFailure : L.masterNote)
-  if (hosts && hosts.length >= 9999) issues.push(L.hostLimit)
   return {
     incidents,
     hint: issues.join(' '),
