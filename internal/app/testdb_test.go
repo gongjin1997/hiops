@@ -7,7 +7,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"hiops/internal/testkit/previoushttp"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -15,9 +14,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lib/pq"
+	"hiops/internal/testkit/previoushttp"
+
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
+
+	"github.com/lib/pq"
 
 	hienvironment "hiops/internal/environment"
 	"hiops/internal/testkit"
@@ -279,9 +281,6 @@ const accountDirectoryPath = originalSystem + "/usermanager"
 func historicalHandler(t testing.TB, s *Server) http.Handler {
 	return previoushttp.Handler(t, s, func(server *Server) previoushttp.Options {
 		o := server.options
-		c := o.CMDB
-		c.TransferTarget = server.cmdbTransferTarget
-		c.SaltScanner = server.scanCMDBSaltHosts
-		return previoushttp.Options{ConfigCenter: o.ConfigCenter, CMDB: c, Software: o.Software, SM4WorkKey: o.SM4WorkKey, EncryptUseSM4: o.EncryptUseSM4, Upstreams: server.upstreams, GatewayUpstreamTLS: s.options.GatewayUpstreamTLS}
+		return previoushttp.Options{ConfigCenter: o.ConfigCenter, Software: o.Software, SM4WorkKey: o.SM4WorkKey, EncryptUseSM4: o.EncryptUseSM4, Upstreams: server.upstreams, GatewayUpstreamTLS: s.options.GatewayUpstreamTLS}
 	})
 }

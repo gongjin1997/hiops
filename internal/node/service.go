@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"net/http"
 
-	"hiops/internal/agentproto"
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
 	"hiops/internal/node/enroll"
@@ -135,9 +134,7 @@ func (s *Service) registerEnvironmentAlias(m *http.ServeMux, method, suffix, per
 func (s *Service) RegisterNodeEnrollment(m *http.ServeMux) { s.enrollService().RegisterEnrollment(m) }
 func (s *Service) RegisterNodeProvision(m *http.ServeMux)  { s.enrollService().RegisterProvision(m) }
 func (s *Service) RegisterPeerProbeAPI(m *http.ServeMux)   { s.peerProbeService().RegisterAPI(m) }
-func (s *Service) IssueLegacyNodeEnrollment(r *http.Request, name, address, environment string) (agentproto.EnrollRecord, error) {
-	return s.enrollService().IssueLegacyEnrollment(r, name, address, environment)
-}
+
 func (s *Service) QueueNodeProvisionTx(ctx context.Context, tx *sql.Tx, project, actor, key, nodeID, version, correlation string) (string, error) {
 	return s.enrollService().QueueProvisionTx(ctx, tx, project, actor, key, nodeID, version, correlation)
 }

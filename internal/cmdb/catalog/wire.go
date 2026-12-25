@@ -1,13 +1,11 @@
 package catalog
 
 import (
-	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log"
 	"net/http"
 	"regexp"
@@ -17,8 +15,9 @@ import (
 	"unicode"
 	"unicode/utf16"
 
-	"github.com/lib/pq"
 	"hiops/internal/httpx"
+
+	"github.com/lib/pq"
 )
 
 const (
@@ -63,12 +62,11 @@ const (
 )
 
 var (
-	HostNamePattern      = regexp.MustCompile("^[A-Za-z0-9_.-]+$")
-	ProcessAssets        = processAssets
-	UserAssets           = userAssets
-	HostProcessAssets    = hostProcessAssets
-	BusinessAssets       = businessAssets
-	BuiltinInstanceNames = builtinInstanceNames
+	HostNamePattern   = regexp.MustCompile("^[A-Za-z0-9_.-]+$")
+	ProcessAssets     = processAssets
+	UserAssets        = userAssets
+	HostProcessAssets = hostProcessAssets
+	BusinessAssets    = businessAssets
 )
 
 type (
@@ -209,180 +207,6 @@ func BusinessErrorMessage(err error) (string, bool) {
 	return "", false
 }
 func Invalid(msg string) error { return rejected{-1, msg} }
-func invalid(msg string) error { return rejected{-1, msg} }
-
-func Failure(err error) result {
-	e := rejected{-1, "CMDB storage operation failed."}
-	_ = errors.As(err, &e)
-	return result{Status: e.status, Ret: -1, Message: e.message}
-}
-
-func Success(data any) result {
-	out := result{Status: 200, Message: "success", Data: data}
-	switch d := data.(type) {
-	case doc:
-		out.Total = 1
-	case []doc:
-		out.Total = int64(len(d))
-	}
-	return out
-}
-
-// SafeAuditMessage returns only fixed, server-owned text for audit entries.
-func SafeAuditMessage(out result) string {
-	switch out.Message {
-	case "success", "required params id is blank", "删除失败", "查找失败",
-		"required param name is blank", "required param process_rule is blank",
-		"invalid params, process is not exists.", "进程id不能为空",
-		"CMDB storage operation failed.", "暂无修改权限!":
-		return out.Message
-	}
-	if out.Status == http.StatusOK {
-		return "success"
-	}
-	return "operation rejected"
-}
-
-func WriteJSON(w http.ResponseWriter, r *http.Request, out result) {
-	var body bytes.Buffer
-	encoder := json.NewEncoder(&body)
-	encoder.SetEscapeHTML(false)
-	if encoder.Encode(out) != nil {
-		w.WriteHeader(http.StatusInternalServerError)
-		return
-	}
-	payload := bytes.TrimSuffix(body.Bytes(), []byte("\n"))
-	reply := func() {
-		w.Header().Set("Content-Type", "application/json")
-		w.Header().Set("Content-Length", strconv.Itoa(len(payload)))
-		if r.Method != http.MethodHead {
-			_, _ = w.Write(payload)
-		}
-	}
-	if outcome, ok := r.Context().Value(auditKey{}).(*auditOutcome); ok {
-		outcome.Status = out.Status
-		outcome.Message = SafeAuditMessage(out)
-		outcome.Reply = reply
-		return
-	}
-	reply()
-}
-
-var fields = map[string]map[string]string{
-	groups: {"uniqueId": "s", "groupName": "s", "appid": "s", "type": "i"},
-	models: {"uniqueId": "s", "modelName": "s", "appid": "s", "type": "i", "modelGroup": "s", "scope": "i", "icon": "s", "positionX": "s", "positionY": "s"},
-	columns: {"uniqueId": "s", "propertyId": "s", "propertyName": "s", "propertyGroup": "a", "fieldType": "i", "unit": "s", "required": "b",
-		"readonly": "b", "display": "b", "appid": "s", "type": "i", "source": "s", "mappingTable": "o", "script": "s", "order": "i"},
-	types:        {"appId": "s", "asstId": "s", "asstName": "s", "supplierAccount": "s", "destDes": "s", "srcDes": "s", "direction": "s", "edit": "b"},
-	associations: {"uniqueId": "s", "modelAssociationDesc": "s", "appId": "s", "asstType": "s", "mapping": "s", "srcModel": "s", "destModel": "s", "edit": "b"},
-}
-
-func properties(kind string) map[string]string {
-	m := map[string]string{"id": "s", "createdBy": "s", "lastUpdatedBy": "s", "createdDate": "s", "lastUpdatedDate": "s"}
-	for k, v := range fields[kind] {
-		m[k] = v
-	}
-	return m
-}
-
-func Bind(kind string, input doc) (doc, error) {
-	out := make(doc)
-	if kind == types || kind == associations {
-		out["edit"] = false
-	}
-	for key, spec := range properties(kind) {
-		v, exists := input[key]
-		if !exists {
-			continue
-		}
-		if v == nil {
-			out[key] = nil
-			continue
-		}
-		var problem error
-		switch spec {
-		case "s":
-			switch value := v.(type) {
-			case string:
-				out[key] = value
-			case json.Number:
-				out[key] = value.String()
-			case bool:
-				out[key] = strconv.FormatBool(value)
-			default:
-				problem = errors.New("字符串无效")
-			}
-		case "i":
-			if v == "" {
-				out[key] = nil
-				continue
-			}
-			var n int64
-			n, problem = strconv.ParseInt(strings.TrimSpace(toString(v)), 10, 32)
-			out[key] = n
-		case "b":
-			var b bool
-			b, problem = strconv.ParseBool(toString(v))
-			out[key] = b
-		case "o":
-			if _, ok := v.(map[string]any); !ok {
-				problem = errors.New("对象格式无效")
-			}
-			out[key] = v
-		case "a":
-			if _, ok := v.([]any); !ok {
-				problem = errors.New("数组格式无效")
-			}
-			out[key] = v
-		}
-		if problem != nil {
-			return nil, problem
-		}
-	}
-	return out, nil
-}
-
-func toString(v any) string {
-	switch value := v.(type) {
-	case string:
-		return value
-	case json.Number:
-		return value.String()
-	case bool:
-		return strconv.FormatBool(value)
-	}
-	return ""
-}
-
-func wire(kind string, d doc) doc {
-	out := make(doc)
-	for key := range properties(kind) {
-		out[key] = d[key]
-	}
-	return out
-}
-
-func queryDoc(kind string, r *http.Request) (doc, error) {
-	in := make(doc)
-	for key, values := range r.URL.Query() {
-		if len(values) > 0 {
-			in[key] = values[0]
-		}
-	}
-	return Bind(kind, in)
-}
-
-func DecodeJSON(w http.ResponseWriter, r *http.Request, out any) error {
-	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<20))
-	decoder.UseNumber()
-	if err := decoder.Decode(out); err != nil {
-		return err
-	}
-	if decoder.Decode(new(any)) != io.EOF {
-		return errors.New("存在多余输入")
-	}
-	return nil
-}
 
 func HasText(value string) bool {
 	for _, char := range value {
@@ -400,14 +224,6 @@ func JavaValue(v any) string {
 	return fmt.Sprint(v)
 }
 
-func RequestApp(r *http.Request) string {
-	for _, name := range []string{"ops-appid", "X-USER-APPID", "appid"} {
-		if v := r.Header.Get(name); v != "" {
-			return v
-		}
-	}
-	return ""
-}
 func Stamp() string { return time.Now().Format("2006-01-02 15:04:05") }
 
 func NormalizeHostLifecycle(raw string) string {
@@ -477,43 +293,4 @@ func TableExistsIn(ctx context.Context, q reader, name string) bool {
 // Exported asset catalog helpers.
 func NewAssetCatalog(kind, label, appKey, queryKeys, fuzzyKeys string, bodyFields map[string]string) assetCatalog {
 	return assetCatalog{kind: kind, label: label, appKey: appKey, queryKeys: queryKeys, fuzzyKeys: fuzzyKeys, bodyFields: bodyFields}
-}
-func AssetWriteDB(db *sql.DB, r *http.Request, call func(context.Context, *sql.Tx, string, string) (result, error)) (result, error) {
-	return assetWrite(service{DB: db}, r, call)
-}
-func AssetHandler(w http.ResponseWriter, r *http.Request, call func(doc) (result, error)) {
-	assetHandler(service{}, w, r, call)
-}
-
-// Exported Service methods.
-func (s service) Serve(kind string, w http.ResponseWriter, r *http.Request) {
-	var d doc
-	var err error
-	if r.Method == http.MethodPost || r.Method == http.MethodPut {
-		var input doc
-		err = DecodeJSON(w, r, &input)
-		if err == nil && input != nil {
-			d, err = Bind(kind, input)
-		}
-		if err != nil || d == nil {
-			w.WriteHeader(http.StatusBadRequest)
-			return
-		}
-	} else {
-		d, err = queryDoc(kind, r)
-		if err != nil {
-			WriteJSON(w, r, Failure(rejected{201, err.Error()}))
-			return
-		}
-	}
-	var out result
-	if r.Method == http.MethodGet || r.Method == http.MethodHead {
-		out, err = s.list(kind, d, r)
-	} else {
-		out, err = s.write(kind, d, r)
-	}
-	if err != nil {
-		out = Failure(err)
-	}
-	WriteJSON(w, r, out)
 }

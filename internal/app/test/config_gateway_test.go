@@ -7,8 +7,8 @@ import (
 	"crypto/x509"
 	"database/sql"
 	"encoding/json"
+
 	auditpkg "hiops/internal/audit"
-	"hiops/internal/cmdb"
 	"hiops/internal/configcenter"
 	"hiops/internal/configcenter/dictionarybook"
 
@@ -16,12 +16,6 @@ import (
 	"hiops/internal/delivery/preparation"
 	"hiops/internal/delivery/wire"
 
-	"hiops/internal/deploy/contract"
-	"hiops/internal/exec"
-	"hiops/internal/gateway"
-	"hiops/internal/httpx"
-	"hiops/internal/software"
-	"hiops/internal/store"
 	"io"
 	"mime/multipart"
 	"net/http"
@@ -31,6 +25,13 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+
+	"hiops/internal/deploy/contract"
+	"hiops/internal/exec"
+	"hiops/internal/gateway"
+	"hiops/internal/httpx"
+	"hiops/internal/software"
+	"hiops/internal/store"
 )
 
 // --- from artifact_and_rules_consolidation_test.go ---
@@ -1444,21 +1445,10 @@ func TestNativeCMDBQueuePreservesEnvironmentAndMemberRights(t *testing.T) {
 	if source.Code != "200" || source.Data == "" {
 		t.Fatalf("could not create scoped metadata: %s", source.Message)
 	}
-	// CMDB reads enterprise/region/security_domain directly from the environment's master data.
-	var blueSources map[string]any
-	identityRequest(t, legacy, "GET", cmdb.Prefix+"/sourcemanager", nil, viewerCookie, 200, &blueSources)
-	if ownMasterDataSources(blueSources) != 1 {
-		t.Fatalf("expected blue sourcemanager to see 1 master-data enterprise directly, got %v", blueSources)
-	}
 	identityRequest(t, legacy, "POST", metadata+"/save", map[string]any{
 		"sourceName": "只读成员不可写入", "sourceType": "enterprise",
 		"sourceObj": map[string]string{"data": "viewer-denied"}, "parentId": "default", "parentCode": "current", "isUsed": "yes",
 	}, viewerCookie, 403, nil)
-	var greenSources map[string]any
-	identityRequest(t, legacy, "GET", cmdb.Prefix+"/sourcemanager", nil, admin, 200, &greenSources)
-	if ownMasterDataSources(greenSources) != 0 {
-		t.Fatalf("expected green sourcemanager to be isolated from blue master data, got %v", greenSources)
-	}
 	_ = mainEnvDB(t, s)
 	mainSchema, blueSchema, greenSchema := projectionSchema(t, s, "main"), projectionSchema(t, s, blue), projectionSchema(t, s, green)
 	var owned bool

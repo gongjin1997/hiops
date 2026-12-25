@@ -49,18 +49,6 @@ func (s *Service) controlDB() *sql.DB {
 	return s.DB
 }
 
-func (s *Service) rootService() *Service {
-	if s.Root != nil {
-		return s.Root
-	}
-	if s.RootDB == nil || s.RootDB == s.DB {
-		return s
-	}
-	cp := *s
-	cp.DB = s.RootDB
-	return &cp
-}
-
 func (s *Service) registerDeclared(m *http.ServeMux, spec httpx.RouteSpec, h http.HandlerFunc) {
 	httpx.RegisterAPI(m, s.Routes, spec, h)
 }

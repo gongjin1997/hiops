@@ -16,7 +16,6 @@ import (
 	"hiops/internal/httpx"
 
 	auditpkg "hiops/internal/audit"
-	"hiops/internal/cmdb/collect"
 	"hiops/internal/iam"
 	"hiops/internal/iam/perm"
 	"hiops/internal/release"
@@ -105,17 +104,6 @@ func (s *Service) createNodeEnrollment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpx.WriteJSON(w, http.StatusCreated, record)
-}
-
-func (s *Service) IssueLegacyEnrollment(r *http.Request, name, address, environment string) (agentproto.EnrollRecord, error) {
-	out, err := s.rootService().issueNodeEnrollment(r, r.Header.Get("userid"), nodeEnrollmentInput{
-		Name: name, Address: address, Environment: environment,
-	}, s.LegacyAppID())
-	var problem *httpx.ReleaseError
-	if errors.As(err, &problem) {
-		return out, collect.RejectHostEnrollment(problem.Message)
-	}
-	return out, err
 }
 
 func enrollmentIP(value string) (netip.Addr, bool) {

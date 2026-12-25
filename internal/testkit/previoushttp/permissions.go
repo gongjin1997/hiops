@@ -5,8 +5,6 @@ import (
 	"strings"
 
 	auditpkg "hiops/internal/audit"
-	"hiops/internal/cmdb"
-	"hiops/internal/cmdb/catalog"
 	"hiops/internal/configcenter"
 	"hiops/internal/delivery/artifact"
 	"hiops/internal/delivery/engineering"
@@ -61,15 +59,6 @@ func platformWriteSpec(method, pattern, permission string) httpx.RouteSpec {
 		Pattern:    pattern,
 		Permission: permission,
 		Scope:      httpx.ScopePlatform,
-	}
-}
-
-func resourceWriteSpec(method, pattern, permission string) httpx.RouteSpec {
-	return httpx.RouteSpec{
-		Method:     method,
-		Pattern:    pattern,
-		Permission: permission,
-		Scope:      httpx.ScopeResource,
 	}
 }
 
@@ -307,58 +296,6 @@ func buildLegacyWriteRouteSpecs() []httpx.RouteSpec {
 		envWriteSpec("POST", contract.SyncPrefix+"/importJson", perm.PermDeployTemplateWrite),
 		envWriteSpec("PUT", contract.SyncPrefix+"/importKitting", perm.PermDeployTemplateWrite),
 
-		// 7. CMDB (assets, models, topology, hosts, processes, groups, migration)
-		resourceWriteSpec("POST", cmdb.Prefix+"/modelinstance", perm.PermCMDBAssetWrite),
-		resourceWriteSpec("PUT", cmdb.Prefix+"/modelinstance", perm.PermCMDBAssetWrite),
-		resourceWriteSpec("DELETE", cmdb.Prefix+"/modelinstance", perm.PermCMDBAssetWrite),
-		resourceWriteSpec("POST", cmdb.Prefix+"/dynamicmenu/save/{model}", perm.PermCMDBAssetWrite),
-		resourceWriteSpec("PUT", cmdb.Prefix+"/dynamicmenu/put/{model}", perm.PermCMDBAssetWrite),
-		resourceWriteSpec("DELETE", cmdb.Prefix+"/dynamicmenu/del/{model}", perm.PermCMDBAssetWrite),
-		{Method: "POST", Pattern: catalog.RolePath, Scope: httpx.ScopeAuthenticated},
-		{Method: "PUT", Pattern: catalog.RolePath, Scope: httpx.ScopeAuthenticated},
-		{Method: "DELETE", Pattern: catalog.RolePath, Scope: httpx.ScopeAuthenticated},
-		{Method: "PUT", Pattern: catalog.RolePath + "/updatePerm", Scope: httpx.ScopeAuthenticated},
-		envWriteSpec("POST", cmdb.Prefix+"/modelcolumns/update/order", perm.PermCMDBModelWrite),
-		envWriteSpec("POST", cmdb.Prefix+"/init", perm.PermCMDBModelWrite),
-		envWriteSpec("POST", cmdb.Prefix+"/host/save-header-rows", perm.PermCMDBModelWrite),
-		envWriteSpec("POST", cmdb.Prefix+"/host/upload", perm.PermCMDBAssetWrite),
-		envWriteSpec("POST", cmdb.Prefix+"/host", perm.PermCMDBAssetWrite),
-		envWriteSpec("PUT", cmdb.Prefix+"/host", perm.PermCMDBAssetWrite),
-		envWriteSpec("DELETE", cmdb.Prefix+"/host", perm.PermCMDBAssetWrite),
-		envWriteSpec("POST", cmdb.Prefix+"/host/report", perm.PermCMDBAssetWrite),
-		envWriteSpec("POST", cmdb.Prefix+"/host/rescan", perm.PermCMDBAssetWrite),
-		envWriteSpec("POST", cmdb.Prefix+"/host/installAgent", perm.PermNodeAgentWrite),
-		envWriteSpec("POST", cmdb.Prefix+"/process/businessScan", perm.PermCMDBAssetWrite),
-		envWriteSpec("POST", cmdb.Prefix+"/migrationhost/receive", perm.PermCMDBAssetWrite),
-		envWriteSpec("POST", cmdb.Prefix+"/migrationhost/push", perm.PermCMDBAssetWrite),
-		envWriteSpec("POST", cmdb.Prefix+"/migrationhost/regionSync", perm.PermCMDBRegionWrite),
-		envWriteSpec("POST", cmdb.Prefix+"/transferhost", perm.PermCMDBAssetWrite),
-		envWriteSpec("POST", cmdb.Prefix+"/host/batchDelete", perm.PermCMDBAssetWrite),
-		envWriteSpec("POST", cmdb.Prefix+"/host/batchUpdate", perm.PermCMDBAssetWrite),
-		envWriteSpec("POST", cmdb.Prefix+"/host/serviceBind", perm.PermCMDBAssetWrite),
-		envWriteSpec("POST", cmdb.Prefix+"/host/deleteByIpAndHostname", perm.PermCMDBAssetWrite),
-		envWriteSpec("POST", cmdb.Prefix+"/bizgroup", perm.PermCMDBAssetWrite),
-		envWriteSpec("PUT", cmdb.Prefix+"/bizgroup", perm.PermCMDBAssetWrite),
-		envWriteSpec("DELETE", cmdb.Prefix+"/bizgroup", perm.PermCMDBAssetWrite),
-		envWriteSpec("POST", cmdb.Prefix+"/dynamicgroup", perm.PermCMDBModelWrite),
-		envWriteSpec("PUT", cmdb.Prefix+"/dynamicgroup", perm.PermCMDBModelWrite),
-		envWriteSpec("DELETE", cmdb.Prefix+"/dynamicgroup", perm.PermCMDBModelWrite),
-		envWriteSpec("POST", cmdb.Prefix+"/businessmodel/add", perm.PermCMDBModelWrite),
-		envWriteSpec("PUT", cmdb.Prefix+"/modeltopology", perm.PermCMDBModelWrite),
-		envWriteSpec("POST", cmdb.Prefix+"/process/bind", perm.PermCMDBAssetWrite),
-		envWriteSpec("POST", cmdb.Prefix+"/process/unbind", perm.PermCMDBAssetWrite),
-		envWriteSpec("DELETE", cmdb.Prefix+"/log", perm.PermEnvSettingsWrite),
-		envWriteSpec("POST", cmdb.Prefix+"/modeltableshow/apply", perm.PermCMDBModelWrite),
-		envWriteSpec("POST", cmdb.Prefix+"/process", perm.PermCMDBAssetWrite),
-		envWriteSpec("PUT", cmdb.Prefix+"/process", perm.PermCMDBAssetWrite),
-		envWriteSpec("DELETE", cmdb.Prefix+"/process", perm.PermCMDBAssetWrite),
-		envWriteSpec("POST", cmdb.Prefix+"/systemuser", perm.PermOpsAccountWrite),
-		envWriteSpec("PUT", cmdb.Prefix+"/systemuser", perm.PermOpsAccountWrite),
-		envWriteSpec("DELETE", cmdb.Prefix+"/systemuser", perm.PermOpsAccountWrite),
-		envWriteSpec("POST", cmdb.Prefix+"/systemuserhost", perm.PermOpsAccountWrite),
-		envWriteSpec("PUT", cmdb.Prefix+"/systemuserhost", perm.PermOpsAccountWrite),
-		envWriteSpec("DELETE", cmdb.Prefix+"/systemuserhost", perm.PermOpsAccountWrite),
-
 		// 8. ConfigCenter (items & master data)
 		envWriteSpec("POST", configcenter.ManagerPrefix+"/addLabelConfig", perm.PermConfigItemWrite),
 		envWriteSpec("POST", configcenter.ManagerPrefix+"/deleteConfigs", perm.PermConfigItemWrite),
@@ -402,13 +339,6 @@ func buildLegacyWriteRouteSpecs() []httpx.RouteSpec {
 		envWriteAnySpec("PUT", gateway.DispatchPrefix+"{resource...}", perm.PermGatewayRuleWrite, perm.PermGatewayRuleRead),
 		envWriteAnySpec("DELETE", gateway.DispatchPrefix+"{resource...}", perm.PermGatewayRuleWrite, perm.PermGatewayRuleRead),
 		envWriteAnySpec("PATCH", gateway.DispatchPrefix+"{resource...}", perm.PermGatewayRuleWrite, perm.PermGatewayRuleRead),
-	}
-
-	// CMDB catalog schema definitions (modelgroups, models, modelcolumns, modeltypes, modelassociations)
-	for _, kind := range []string{catalog.GroupsKind, catalog.ModelsKind, catalog.ColumnsKind, catalog.TypesKind, catalog.AssociationsKind} {
-		for _, method := range []string{"POST", "PUT", "DELETE"} {
-			specs = append(specs, envWriteSpec(method, cmdb.Prefix+"/"+kind, perm.PermCMDBModelWrite))
-		}
 	}
 
 	return specs
@@ -467,13 +397,6 @@ var legacyReadOnlyPOSTPaths = map[string]bool{
 	wire.FoundationAPI + "project/package-json":                                true,
 	wire.FoundationAPI + "project/items-query":                                 true,
 	software.TransferPrefix + "downLoadFile":                                   true,
-	cmdb.Prefix + "/host/list":                                                 true,
-	cmdb.Prefix + "/process/find":                                              true,
-	cmdb.Prefix + "/dynamicgroup/preview":                                      true,
-	cmdb.Prefix + "/business/statistics/chartdata":                             true,
-	cmdb.Prefix + "/host/fine-header-rows":                                     true,
-	cmdb.Prefix + "/host/fine-template-headers":                                true,
-	cmdb.Prefix + "/host/downloadDetail":                                       true,
 	configcenter.ManagerPrefix + "/queryConfigs":                               true,
 	configcenter.ManagerPrefix + "/queryGroup":                                 true,
 	configcenter.ManagerPrefix + "/replaceConfigsByHost":                       true,
@@ -527,7 +450,7 @@ func lookupLegacyWritePolicy(r *http.Request, matchedPattern string) (spec httpx
 	}
 	cleanPattern := normalizeLegacyPath(matchedPattern)
 	if method == http.MethodPost {
-		if legacyReadOnlyPOSTPaths[cleanPattern] || legacyRead(r) || deploy.IsRead(r) || cmdb.IsRead(r) || configcenter.IsRead(r) {
+		if legacyReadOnlyPOSTPaths[cleanPattern] || legacyRead(r) || deploy.IsRead(r) || configcenter.IsRead(r) {
 			return httpx.RouteSpec{}, true, true
 		}
 	}

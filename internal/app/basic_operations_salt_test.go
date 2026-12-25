@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"hiops/internal/agentproto"
+	"hiops/internal/testkit"
 
 	"hiops/internal/approval"
 	"hiops/internal/delivery/wire"
@@ -122,13 +123,11 @@ func TestFoundationSaltSendfileAdmissionPostgres(t *testing.T) {
 	}
 	register := func(environment string, master int64, host ops.BasicServer) registeredHost {
 		t.Helper()
-		out := decode(call(admin, "POST", httpx.LegacyPrefix+"/cmdb/api/host/report", environment, httpx.PortalInput{
-			"host_name": host.HostName, "host_innerip": host.Address, "pip": strconv.FormatInt(master, 10),
-		}, 200))
-		if out["status"] != float64(200) {
-			t.Fatal(out)
+		db, app := envDB, mainApp
+		if environment != "main" {
+			db, app = sibling.db, environment
 		}
-		asset := out["data"].([]any)[0].(map[string]any)["id"].(string)
+		asset := testkit.SeedHost(t, db, app, host.HostName, host.Address, map[string]any{"pip": strconv.FormatInt(master, 10)})
 		reply := decode(call(admin, "PUT", nodesalt.SaltMinionBindingPath, environment,
 			httpx.PortalInput{"assetId": asset, "masterId": master, "minionId": host.HostName + "-minion", "expectedVersion": ""}, 200))
 		if reply["status"] != "0000" {

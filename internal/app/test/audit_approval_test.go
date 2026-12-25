@@ -5,21 +5,15 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+
 	"github.com/lib/pq"
+
 	"hiops/internal/approval"
 	auditpkg "hiops/internal/audit"
-	"hiops/internal/cmdb"
 	"hiops/internal/configcenter"
 
 	"hiops/internal/httpx"
 
-	"hiops/internal/cmdb/host"
-	"hiops/internal/delivery/wire"
-	"hiops/internal/keyring"
-	"hiops/internal/ops"
-	"hiops/internal/outbound"
-	"hiops/internal/software"
-	"hiops/internal/store"
 	"io"
 	"net"
 	"net/http"
@@ -29,6 +23,14 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"hiops/internal/cmdb/host"
+	"hiops/internal/delivery/wire"
+	"hiops/internal/keyring"
+	"hiops/internal/ops"
+	"hiops/internal/outbound"
+	"hiops/internal/software"
+	"hiops/internal/store"
 )
 
 // --- from approval_center_test.go ---
@@ -410,10 +412,6 @@ func TestAuditConsolidationCrossDomainSigningSearchAndMigration(t *testing.T) {
 		"hostName": "audit-web-01", "address": "10.77.1.10",
 	}, admin, 201, &hostResp)
 
-	identityRequest(t, h, "POST", cmdb.Prefix+"/host", map[string]any{
-		"host_name": "audit-legacy-02", "host_innerip": "10.77.1.11",
-	}, admin, 200, nil)
-
 	identityRequest(t, h, "POST", software.RecordPrefix, map[string]any{
 		"appName":       "订单中心",
 		"appid":         "main",
@@ -733,7 +731,7 @@ INSERT INTO memberships(project_id,user_id,role) VALUES('main','initial-admin','
 INSERT INTO sys_operationlog_t(username,operation,method,params,ip,created_by) VALUES('legacy-op','old_export','OldCtrl.export','{"token":"secret123"}','10.0.0.1','legacy-op');
 INSERT INTO account_events(actor,subject,action) VALUES('initial-admin','initial-admin','legacy.account.check');
 INSERT INTO audit_events(project_id,actor,action,target) VALUES('main','initial-admin','legacy.env.action','legacy-obj-1');
-INSERT INTO legacy_cmdb_documents(kind,id,payload) VALUES('cmdb_log','legacy-cmdb-log-1','{"id":"legacy-cmdb-log-1","w3Account":"initial-admin","operationType":"POST","methodName":"saveHost","resourcePath":"` + cmdb.Prefix + `/host","status":"success","createdDate":"2026-01-02 03:04:05"}');
+INSERT INTO legacy_cmdb_documents(kind,id,payload) VALUES('cmdb_log','legacy-cmdb-log-1','{"id":"legacy-cmdb-log-1","w3Account":"initial-admin","operationType":"POST","methodName":"saveHost","resourcePath":"/retired/cmdb/api/host","status":"success","createdDate":"2026-01-02 03:04:05"}');
 INSERT INTO ops_softversion_release_operarecord_t(id,appid,micro_service,version_no,release_status,implementor,change_content,status_update_time) VALUES('legacy-sw-rec-1','main','billing-svc','v1.0.9',1,'a123456','历史发布记录','2026-01-03 04:05:06+00');
 INSERT INTO inventory_history(project_id,object_id,actor,action,reason,revision) VALUES('main','legacy-inv-1','initial-admin','asset.create','历史资产',1);
 INSERT INTO external_identities(issuer,subject,user_id) VALUES('https://legacy-sso.invalid','sub-1','initial-admin');
@@ -773,7 +771,7 @@ INSERT INTO audit_events(project_id,actor,action,target) VALUES('main','initial-
 INSERT INTO sys_operationlog_t(username,operation,method,params,ip,created_by) VALUES('legacy-op','v134_straggler','Straggler.run','{}','10.0.0.2','legacy-op');
 INSERT INTO ops_softversion_release_operarecord_t(id,appid,micro_service,version_no,release_status,implementor,change_content,status_update_time) VALUES('legacy-sw-rec-2','main','order-svc','v2.0.0',1,'a123456','补充记录','2026-01-04 04:05:06+00');
 INSERT INTO legacy_cmdb_documents(kind,id,payload) VALUES
- ('cmdb_log','legacy-cmdb-log-2','{"id":"legacy-cmdb-log-2","opsAppid":"main","w3Account":"initial-admin","operationType":"PUT","methodName":"updateHost","resourcePath":"` + cmdb.Prefix + `/host","status":"success","createdDate":"2026-01-05 06:07:08","data":"secret-body","ipAddress":"10.0.0.9"}'),
+ ('cmdb_log','legacy-cmdb-log-2','{"id":"legacy-cmdb-log-2","opsAppid":"main","w3Account":"initial-admin","operationType":"PUT","methodName":"updateHost","resourcePath":"/retired/cmdb/api/host","status":"success","createdDate":"2026-01-05 06:07:08","data":"secret-body","ipAddress":"10.0.0.9"}'),
  ('model','m-v137','{"id":"m-v137","uniqueId":"m_v137","appid":"main"}'),
  ('modelgroup','mg-v137','{"id":"mg-v137","uniqueId":"g_v137","appid":"main"}'),
  ('modelcolumns','mc-v137','{"id":"mc-v137","uniqueId":"m_v137","propertyId":"p1","appid":"main"}'),

@@ -11,13 +11,29 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+
 	"hiops/internal/app"
 	auditpkg "hiops/internal/audit"
-	"hiops/internal/cmdb"
 
 	"hiops/internal/deploy/apicall"
 	"hiops/internal/environment"
 	"hiops/internal/httpx"
+
+	"io"
+	"mime/multipart"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
 
 	"hiops/internal/delivery/wire"
 	"hiops/internal/deploy/api/sqlfiles"
@@ -37,21 +53,6 @@ import (
 	"hiops/internal/store"
 	"hiops/internal/testkit/sampleproduct"
 	"hiops/internal/web"
-	"io"
-	"mime/multipart"
-	"net"
-	"net/http"
-	"net/http/httptest"
-	"net/url"
-	"os"
-	"path/filepath"
-	"regexp"
-	"strconv"
-	"strings"
-	"sync"
-	"sync/atomic"
-	"testing"
-	"time"
 )
 
 // --- from outbound_policy_live_test.go ---
@@ -2329,24 +2330,6 @@ func TestNewEnvironmentSeedsAssetCatalogK01Postgres(t *testing.T) {
 	identityRequest(t, h, "GET", "/api/v1/environments/"+newEnvID+"/cmdb/models", nil, admin, http.StatusOK, &newModels)
 	if len(newModels.Items) != len(mainModels.Items) {
 		t.Fatalf("expected new env %s to have %d seeded models (same as main), got %d", newEnvID, len(mainModels.Items), len(newModels.Items))
-	}
-
-	// 3. POST .../cmdb/api/init succeeds idempotently and leaves model count unchanged.
-	req, err := http.NewRequest(http.MethodPost, cmdb.Prefix+"/init?appid=main", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	req.Header.Set("appid", "main")
-	req.AddCookie(admin)
-	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, req)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("POST %s/init failed: %d %s", cmdb.Prefix, rec.Code, rec.Body.String())
-	}
-	var afterModels modelList
-	identityRequest(t, h, "GET", "/api/v1/environments/main/cmdb/models", nil, admin, http.StatusOK, &afterModels)
-	if len(afterModels.Items) != len(mainModels.Items) {
-		t.Fatalf("idempotent POST /cmdb/api/init changed model count: %d -> %d", len(mainModels.Items), len(afterModels.Items))
 	}
 }
 

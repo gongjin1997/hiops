@@ -139,7 +139,6 @@ func TestP603AuthHardeningPostgres(t *testing.T) {
 		}
 	}
 	doReq("legacy-login-read", "198.51.100.2", "GET", httpx.LegacyPrefix+"/system/api/login", nil, &u1TempAuth, "", 404)
-	doReq("legacy-cmdb-read", "198.51.100.2", "POST", httpx.LegacyPrefix+"/cmdb/api/host/list", map[string]any{}, &u1TempAuth, "", 404)
 	docRec := doReq("legacy-doc-gate", "198.51.100.2", "GET", httpx.LegacyPrefix+"/systemcfg/", nil, &u1TempAuth, "", http.StatusNotFound)
 	if docRec.Header().Get("Location") != "" {
 		t.Fatalf("stage=legacy-doc-gate status=%d locationMatched=%t", docRec.Code, false)

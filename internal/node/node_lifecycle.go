@@ -59,10 +59,6 @@ func nodeLifecycleRejection(err error) (int, string, bool) {
 	return 0, "", false
 }
 
-func (s *Service) QueueLegacyNodeAction(r *http.Request, action, hostname, address string) (string, bool, error) {
-	return s.QueueNodeAction(r, action, hostname, address, "")
-}
-
 func (s *Service) QueueNodeAction(r *http.Request, action, hostname, address, nodeID string) (string, bool, error) {
 	return s.QueueCorrelatedNodeAction(r, action, hostname, address, nodeID, "")
 }

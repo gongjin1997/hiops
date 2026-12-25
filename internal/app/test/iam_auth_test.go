@@ -12,19 +12,12 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
+
 	_ "github.com/lib/pq"
 	"golang.org/x/crypto/bcrypt"
+
 	"hiops/internal/testkit/previoushttp"
 
-	"hiops/internal/app"
-	"hiops/internal/httpx"
-	"hiops/internal/iam"
-	iammenu "hiops/internal/iam/menu"
-	"hiops/internal/iam/perm"
-	"hiops/internal/keyring"
-	"hiops/internal/openapi"
-	"hiops/internal/ops"
-	"hiops/internal/store"
 	"io"
 	"math/big"
 	"net"
@@ -40,6 +33,16 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"hiops/internal/app"
+	"hiops/internal/httpx"
+	"hiops/internal/iam"
+	iammenu "hiops/internal/iam/menu"
+	"hiops/internal/iam/perm"
+	"hiops/internal/keyring"
+	"hiops/internal/openapi"
+	"hiops/internal/ops"
+	"hiops/internal/store"
 
 	// --- from auth_security_test.go ---
 	"hiops/internal/delivery/wire"
@@ -2369,8 +2372,6 @@ func TestZ3SimplifiedLevelAuthzAndPortalMappingPostgres(t *testing.T) {
 			t.Fatal("current session role", current)
 		}
 	}
-	// 3. Retired CMDB role endpoint remains 404.
-	identityRequest(t, h, "GET", httpx.LegacyPrefix+"/cmdb/api/authority/role", nil, adminCookie, 404, nil)
 }
 
 func TestIAMNavigationAndMenuManagementNoVisibility(t *testing.T) {

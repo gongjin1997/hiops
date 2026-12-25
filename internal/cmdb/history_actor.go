@@ -83,15 +83,6 @@ func extractCMDBActorID(raw catalog.Doc, rowActorID string) string {
 	return strings.TrimSpace(rowActorID)
 }
 
-func extractLogActorHint(raw catalog.Doc, rowActorType, rowActorID, rowActorName string) auditActorHint {
-	return auditActorHint{
-		RawID:        extractCMDBActorID(raw, rowActorID),
-		RowActorID:   strings.TrimSpace(rowActorID),
-		RowActorType: strings.ToLower(strings.TrimSpace(rowActorType)),
-		RowActorName: strings.TrimSpace(rowActorName),
-	}
-}
-
 func isSystemAuditActor(actorType, rawID string) bool {
 	if actorType == "system" {
 		return true
@@ -220,31 +211,4 @@ func lookupAuditActorsBatchTx(ctx context.Context, tx *sql.Tx, rawIDs []string) 
 		return nil, err
 	}
 	return out, nil
-}
-
-func applyAuditActor(doc catalog.Doc, actor AuditActorView) {
-	doc["actorId"] = actor.ActorID
-	doc["actorName"] = actor.ActorName
-	doc["actorUsername"] = actor.ActorUsername
-	doc["actorDisplayName"] = actor.ActorDisplayName
-}
-
-func enrichAuditDocsTx(ctx context.Context, tx *sql.Tx, docs []catalog.Doc, hints []auditActorHint) error {
-	if len(docs) == 0 {
-		return nil
-	}
-	ids := make([]string, 0, len(hints))
-	for _, h := range hints {
-		if h.RawID != "" {
-			ids = append(ids, h.RawID)
-		}
-	}
-	users, err := lookupAuditActorsBatchTx(ctx, tx, ids)
-	if err != nil {
-		return err
-	}
-	for i := range docs {
-		applyAuditActor(docs[i], resolveAuditActor(hints[i], users))
-	}
-	return nil
 }

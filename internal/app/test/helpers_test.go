@@ -10,7 +10,6 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
-	"hiops/internal/testkit/previoushttp"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -21,7 +20,10 @@ import (
 	"testing"
 	"time"
 
+	"hiops/internal/testkit/previoushttp"
+
 	"github.com/lib/pq"
+
 	"hiops/internal/app"
 	"hiops/internal/approval"
 	"hiops/internal/delivery/engineering"
@@ -663,7 +665,7 @@ func historicalHandler(t testing.TB, s *Server, opt ...Options) http.Handler {
 		t.Fatal(err)
 	}
 	return previoushttp.Handler(t, s, func(server *Server) previoushttp.Options {
-		return previoushttp.Options{ConfigCenter: o.ConfigCenter, CMDB: o.CMDB, Software: o.Software, SM4WorkKey: o.SM4WorkKey, EncryptUseSM4: o.EncryptUseSM4, Upstreams: origins, GatewayUpstreamTLS: o.GatewayUpstreamTLS}
+		return previoushttp.Options{ConfigCenter: o.ConfigCenter, Software: o.Software, SM4WorkKey: o.SM4WorkKey, EncryptUseSM4: o.EncryptUseSM4, Upstreams: origins, GatewayUpstreamTLS: o.GatewayUpstreamTLS}
 	})
 }
 func previousProjection(t *testing.T, opts Options) (*Server, http.Handler) {

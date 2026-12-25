@@ -540,6 +540,9 @@ func (a V1API) handleUpsertModel(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, status, payload)
 }
 
+// builtinModelCodes are the models every environment is seeded with; they cannot be deleted.
+var builtinModelCodes = []string{"m_module", "m_set", "m_biz", "m_process", "m_tenant", "m_region", "m_security_area", "m_host"}
+
 func (a V1API) handleDeleteModel(w http.ResponseWriter, r *http.Request) {
 	actor, ok := a.ProjectAuth(w, r, "operator")
 	if !ok {
@@ -577,7 +580,7 @@ func (a V1API) handleDeleteModel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
-	res, err := tx.ExecContext(ctx, stmt, id, appID, envID, strings.Join(modelBuiltins, ","))
+	res, err := tx.ExecContext(ctx, stmt, id, appID, envID, strings.Join(builtinModelCodes, ","))
 	if err != nil {
 		httpx.InternalError(w, err)
 		return

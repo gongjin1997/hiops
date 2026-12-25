@@ -11,7 +11,6 @@ import (
 	"strings"
 
 	auditpkg "hiops/internal/audit"
-	"hiops/internal/cmdb"
 	"hiops/internal/configcenter"
 	"hiops/internal/deploy"
 	"hiops/internal/environment"
@@ -20,7 +19,6 @@ import (
 	"hiops/internal/node"
 	delivery "hiops/internal/testkit/trackone"
 
-	"hiops/internal/cmdb/catalog"
 	"hiops/internal/delivery/artifact"
 	"hiops/internal/delivery/engineering"
 	"hiops/internal/delivery/parameter"
@@ -47,10 +45,6 @@ func (s *scope) legacyAccess(next http.Handler) http.Handler {
 			httpx.Fail(w, 403, "当前角色无此操作权限")
 			return
 		}
-		if strings.HasPrefix(r.URL.Path, catalog.RolePath) && r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodOptions && a.Role != "admin" {
-			httpx.Fail(w, 403, "当前角色无此操作权限")
-			return
-		}
 		if r.URL.Path == parameter.GlobalParameterPath && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
 			reveal, _ := strconv.ParseBool(r.URL.Query().Get("decrypt"))
 			if reveal && a.Role != "admin" {
@@ -60,10 +54,6 @@ func (s *scope) legacyAccess(next http.Handler) http.Handler {
 		}
 		if strings.HasPrefix(r.URL.Path, httpx.LegacyPrefix+"/foundation/api/obsconfig/") && r.URL.Path != httpx.LegacyPrefix+"/foundation/api/obsconfig/query" && a.Role != "admin" {
 			httpx.Fail(w, 403, "需要环境管理员权限")
-			return
-		}
-		if cmdb.RequiresAdmin(r) && a.Role != "admin" {
-			httpx.Fail(w, 403, "当前角色无此操作权限")
 			return
 		}
 		if store.RoleRanks[a.Role] < store.RoleRanks["operator"] && !legacyRead(r) {
@@ -93,9 +83,6 @@ func (s *scope) legacyAccess(next http.Handler) http.Handler {
 	})
 }
 func legacyRead(r *http.Request) bool {
-	if r.Method == http.MethodPost && cmdb.IsRead(r) {
-		return true
-	}
 	switch r.Method {
 	case http.MethodGet, http.MethodHead, http.MethodOptions:
 		return true
@@ -112,7 +99,7 @@ func legacyRead(r *http.Request) bool {
 	switch strings.TrimSuffix(r.URL.Path, "/") {
 	case engineering.EngineeringTemplatePrefix + "/select/" + httpx.LegacyStoreType:
 		return true
-	case httpx.LegacyPrefix + "/model/api/deploy/service/param/select/" + httpx.LegacyStoreType, httpx.LegacyPrefix + "/model/api/project/manage/getjson", httpx.LegacyPrefix + "/foundation/api/project/package-version", httpx.LegacyPrefix + "/foundation/api/project/package-json", httpx.LegacyPrefix + "/foundation/api/project/items-query", software.TransferPrefix + "downLoadFile", httpx.LegacyPrefix + "/foundation/api/obsconfig/query", artifact.ProjectParamsPath, specification.SpecificationPrefix + "/view", artifact.ProjectVersionsPath, cmdb.Prefix + "/host/list", gateway.RouterPrefix + "/list", gateway.Prefix + "/listData", gateway.Prefix + "/queryOne", gateway.Prefix + "/queryData", gateway.Prefix + "/queryMonitor":
+	case httpx.LegacyPrefix + "/model/api/deploy/service/param/select/" + httpx.LegacyStoreType, httpx.LegacyPrefix + "/model/api/project/manage/getjson", httpx.LegacyPrefix + "/foundation/api/project/package-version", httpx.LegacyPrefix + "/foundation/api/project/package-json", httpx.LegacyPrefix + "/foundation/api/project/items-query", software.TransferPrefix + "downLoadFile", httpx.LegacyPrefix + "/foundation/api/obsconfig/query", artifact.ProjectParamsPath, specification.SpecificationPrefix + "/view", artifact.ProjectVersionsPath, gateway.RouterPrefix + "/list", gateway.Prefix + "/listData", gateway.Prefix + "/queryOne", gateway.Prefix + "/queryData", gateway.Prefix + "/queryMonitor":
 		return true
 	}
 	return false
@@ -179,19 +166,6 @@ func (s *scope) registerLegacyRoutes(mux *http.ServeMux) {
 		})
 	})
 	software.RegisterTransfer(mux, s.DB, s.legacyAccess, envSvc.AuthorizeLibraryTransfer)
-	cmdbOptions := s.options.CMDB
-	cmdbOptions.RetireLegacyRoles = true
-	cmdbOptions.DisableInstancePermissions = true
-
-	cmdbOptions.EnrollAgent = nodeSvc.IssueLegacyNodeEnrollment
-	cmdbOptions.ProvisionAgent = func(r *http.Request, hostname, address string) (string, bool, error) {
-		return nodeSvc.QueueAgentProvisionByHost(r, "install", "", hostname, address)
-	}
-
-	cmdbOptions.Audit = func(r *http.Request, status int, _ string) {
-		s.recordLegacyAudit(r, "legacy.cmdb."+r.Method, r.URL.Path+" "+strconv.Itoa(status))
-	}
-	cmdb.Register(mux, s.DB, s.legacyAccess, cmdbOptions)
 	software.Register(mux, s.DB, s.legacyAccess, s.options.Software)
 	deliveryOpts := envSvc.RegistryDeliveryOptions()
 	deliveryOpts.ProjectID = s.LegacyProject()

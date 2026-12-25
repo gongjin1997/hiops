@@ -71,38 +71,6 @@ func (s *Service) submitNodeProvision(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, 202, httpx.PortalInput{"id": id, "status": "queued"})
 }
 
-func (s *Service) QueueAgentProvisionByHost(r *http.Request, action, version, hostname, address string) (string, bool, error) {
-	tx, err := s.controlDB().BeginTx(r.Context(), nil)
-	if err != nil {
-		return "", false, err
-	}
-	defer tx.Rollback()
-	project, actor := r.PathValue("project"), r.Header.Get("userid")
-	if _, err = iam.LockProjectSession(r, tx, actor, project, "admin"); err != nil {
-		return "", true, err
-	}
-	var node string
-	err = tx.QueryRowContext(r.Context(), `SELECT n.id FROM node_agents n WHERE n.project_id=$1 AND n.disabled_at IS NULL
- AND ($2='' OR n.name=$2) AND ($3='' OR n.address=$3) AND ($2<>'' OR $3<>'')
- AND EXISTS(SELECT 1 FROM node_agent_candidates c WHERE c.node_id=n.id AND c.project_id=n.project_id AND c.token_hash=n.token_hash)
- AND (SELECT count(*) FROM node_agents other WHERE other.project_id=n.project_id AND other.disabled_at IS NULL
-  AND ($2='' OR other.name=$2) AND ($3='' OR other.address=$3))=1`, project, hostname, address).Scan(&node)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", false, nil
-	}
-	if err != nil {
-		return "", false, err
-	}
-	if err = tx.Commit(); err != nil {
-		return "", true, err
-	}
-	if action == "uninstall" {
-		version = ""
-	}
-	id, err := s.queueNodeProvision(r, project, actor, node, action, version)
-	return id, true, err
-}
-
 func (s *Service) queueNodeProvision(r *http.Request, project, actor, node, action, version string) (string, error) {
 	if !agentproto.ValidProvisionAction(action) || (action == "uninstall" && version != "") ||
 		(action != "uninstall" && version != "" && !agentproto.ValidProvisionVersion(version)) || !release.ValidReleaseText(node, 128) {

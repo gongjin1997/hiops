@@ -62,14 +62,6 @@ func ExactHostIdentity(ctx context.Context, tx *sql.Tx, app, name, address strin
 	return matched, nil
 }
 
-func MarkHostEnrollmentObserved(ctx context.Context, tx *sql.Tx, app, id, actor string) error {
-	return MarkHostEnrollmentObservedInProject(ctx, tx, app, app, id, actor)
-}
-
-func MarkHostEnrollmentObservedInProject(ctx context.Context, tx *sql.Tx, project, app, id, actor string) error {
-	return MarkHostEnrollmentObservedWithNode(ctx, tx, project, app, id, "", "", actor)
-}
-
 func MarkHostEnrollmentObservedWithNode(ctx context.Context, tx *sql.Tx, project, app, id, nodeID, nodeEnv, actor string) error {
 	var raw []byte
 	err := tx.QueryRowContext(ctx, `SELECT payload FROM cmdb_instances WHERE kind=$1 AND payload->>'appid'=$2 AND id=$3 FOR UPDATE`,

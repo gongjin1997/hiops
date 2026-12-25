@@ -3,9 +3,11 @@ package cmdb
 import (
 	"context"
 	"database/sql"
+	"net/netip"
+	"strings"
+
 	"hiops/internal/cmdb/catalog"
 	"hiops/internal/cmdb/host"
-	"net/netip"
 )
 
 // LockIACInstallCatalog uses the same application lock as managed host
@@ -30,7 +32,7 @@ func IACInstallAsset(ctx context.Context, tx *sql.Tx, app, name, address string)
 	if err != nil || !ip.Is4() {
 		return "", catalog.Invalid("受管主机地址无效")
 	}
-	row, err := matchingDeploymentHost(ctx, tx, app, DeploymentHost{Name: name, Address: address})
+	row, err := matchingManagedHost(ctx, tx, app, name, address)
 	if err != nil {
 		return "", err
 	}
@@ -55,4 +57,51 @@ func ReportIACInstallAsset(ctx context.Context, tx *sql.Tx, app, actor, id, name
 	input["host_name"], input["host_innerip"], input["pip"] = name, address, master
 	_, err := host.SaveManagedHost(ctx, tx, app, actor, input)
 	return err
+}
+
+// matchingManagedHost finds the one host with this name and address. A row that
+// shares only one of them belongs to another host and is a conflict.
+func matchingManagedHost(ctx context.Context, tx *sql.Tx, app string, name, address string) (catalog.Doc, error) {
+	// Managed hosts accept IPv6 text variants. Compare canonical addresses as
+	// well as names while accepting only one exact identity in the application.
+	p := catalog.Where(catalog.HostKind)
+	p.Match("appid", app)
+	p.Add("lower(payload->>'host_name')=?", strings.ToLower(name))
+	matches, err := catalog.Many(ctx, tx, p, "seq", 2, 0)
+	if err != nil {
+		return nil, err
+	}
+	// pg_input_is_valid protects this comparison from malformed legacy rows.
+	rows, err := tx.QueryContext(ctx, `SELECT payload FROM cmdb_instances WHERE kind=$1 AND payload->>'appid'=$2
+		AND lower(payload->>'host_name') IS DISTINCT FROM $3
+		AND CASE WHEN pg_input_is_valid(payload->>'host_innerip','inet')
+			THEN host((payload->>'host_innerip')::inet)::inet IN ($4::inet,$5::inet) ELSE false END
+		ORDER BY seq LIMIT 1`, catalog.HostKind, app, strings.ToLower(name), address, deploymentMappedAddress(address))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	if rows.Next() {
+		return nil, catalog.Invalid("部署主机的名称或地址存在冲突")
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if len(matches) == 0 {
+		return nil, nil
+	}
+	row := matches[0]
+	addr, err := netip.ParseAddr(row.Str("host_innerip"))
+	if len(matches) != 1 || row.Str("host_name") != name || err != nil || addr.Unmap().String() != address {
+		return nil, catalog.Invalid("部署主机的名称或地址存在冲突")
+	}
+	return row, nil
+}
+
+func deploymentMappedAddress(address string) string {
+	ip := netip.MustParseAddr(address)
+	if !ip.Is4() {
+		return address
+	}
+	return netip.AddrFrom16(ip.As16()).String()
 }

@@ -13,6 +13,7 @@ import (
 	"hiops/internal/httpx"
 	"hiops/internal/node/salt"
 	"hiops/internal/node/saltjob"
+	"hiops/internal/testkit"
 )
 
 func TestSaltMinionBindingSeparateControlSchemaPostgres(t *testing.T) {
@@ -55,9 +56,11 @@ func TestSaltMinionBindingSeparateControlSchemaPostgres(t *testing.T) {
 	saved := call("POST", salt.MasterConfigPath+"/saveSaltMaster", child,
 		httpx.PortalInput{"masterApi": fixture.URL, "masterIp": "127.0.0.1", "username": "fixture", "password": "sealed-fixture"}, 200)
 	id := int64(saved["data"].(map[string]any)["id"].(float64))
-	asset := call("POST", httpx.LegacyPrefix+"/cmdb/api/host/report", child,
-		httpx.PortalInput{"host_name": "salt-record", "host_innerip": hostIP, "pip": strconv.FormatInt(id, 10)}, 200)
-	assetID := asset["data"].([]any)[0].(map[string]any)["id"].(string)
+	childDB, err := server.OpenEnvironmentDB(t.Context(), child)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assetID := testkit.SeedHost(t, childDB, child, "salt-record", hostIP, map[string]any{"pip": strconv.FormatInt(id, 10)})
 	bind := call("PUT", salt.SaltMinionBindingPath, child,
 		httpx.PortalInput{"assetId": assetID, "masterId": id, "minionId": "fixture-minion", "expectedVersion": ""}, 200)
 	if bind["status"] != "0000" {

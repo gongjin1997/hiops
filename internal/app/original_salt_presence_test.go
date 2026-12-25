@@ -20,6 +20,7 @@ import (
 	"hiops/internal/httpx"
 	"hiops/internal/node/salt"
 	"hiops/internal/node/saltjob"
+	"hiops/internal/testkit"
 )
 
 func TestSaltFilePresenceHTTPPostgres(t *testing.T) {
@@ -136,8 +137,7 @@ func TestSaltFilePresenceHTTPPostgres(t *testing.T) {
 	versions := map[string]string{}
 	grants := map[string]string{}
 	for i, name := range names {
-		host := save("POST", httpx.LegacyPrefix+"/cmdb/api/host/report", httpx.PortalInput{"host_name": name, "host_innerip": fmt.Sprintf("192.0.2.%d", i+210), "pip": fmt.Sprint(id)})
-		asset := host["data"].([]any)[0].(map[string]any)["id"]
+		asset := testkit.SeedHost(t, envDB, "main", name, fmt.Sprintf("192.0.2.%d", i+210), map[string]any{"pip": fmt.Sprint(id)})
 		bind := save("PUT", salt.SaltMinionBindingPath, httpx.PortalInput{"assetId": asset, "masterId": id, "minionId": "salt-" + name, "expectedVersion": ""})
 		grants[name] = bind["data"].(map[string]any)["bindingVersion"].(string)
 		if name != "no-rule" {

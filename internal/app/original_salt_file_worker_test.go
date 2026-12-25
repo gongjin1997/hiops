@@ -17,6 +17,7 @@ import (
 	"hiops/internal/node"
 	"hiops/internal/node/salt"
 	"hiops/internal/node/saltjob"
+	"hiops/internal/testkit"
 )
 
 func TestSaltFileSubmissionRecoveryAndFencingPostgres(t *testing.T) {
@@ -49,7 +50,7 @@ func TestSaltFileSubmissionRecoveryAndFencingPostgres(t *testing.T) {
 		out := httptest.NewRecorder()
 		handler.ServeHTTP(out, r)
 		var result httpx.PortalInput
-		if out.Code != 200 || json.Unmarshal(out.Body.Bytes(), &result) != nil || !(result["code"] == "200" || path == httpx.LegacyPrefix+"/cmdb/api/host/report" && result["ret"] == float64(0)) {
+		if out.Code != 200 || json.Unmarshal(out.Body.Bytes(), &result) != nil || result["code"] != "200" {
 			t.Fatalf("%s %s %d %s", method, path, out.Code, out.Body)
 		}
 		return result
@@ -57,8 +58,7 @@ func TestSaltFileSubmissionRecoveryAndFencingPostgres(t *testing.T) {
 	master := configure("POST", salt.MasterConfigPath+"/saveSaltMaster", httpx.PortalInput{"masterApi": "https://127.0.0.1:1", "masterIp": "127.0.0.1", "username": "site-proof", "password": "fixture-private"})
 	id := master["data"].(map[string]any)["id"]
 	create := func(name, address string) (string, string) {
-		env := configure("POST", httpx.LegacyPrefix+"/cmdb/api/host/report", httpx.PortalInput{"host_name": name, "host_innerip": address, "pip": "1"})
-		asset := env["data"].([]any)[0].(map[string]any)["id"].(string)
+		asset := testkit.SeedHost(t, mainEnvDB(t, srv), srv.LegacyAppID(), name, address, map[string]any{"pip": "1"})
 		grant := configure("PUT", salt.SaltMinionBindingPath, httpx.PortalInput{"assetId": asset, "masterId": id, "minionId": name, "expectedVersion": ""})
 		return asset, grant["data"].(map[string]any)["bindingVersion"].(string)
 	}

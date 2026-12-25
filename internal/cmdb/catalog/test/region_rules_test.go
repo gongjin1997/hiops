@@ -19,66 +19,13 @@ const (
 )
 
 var (
-	NormalizeAndValidateRegionRule = catalog.NormalizeAndValidateRegionRule
-	MatchHostnamePattern           = catalog.MatchHostnamePattern
-	MatchRegionRules               = catalog.MatchRegionRules
-	RecordHostFieldSources         = catalog.RecordHostFieldSources
-	MergeCollectedHostFields       = catalog.MergeCollectedHostFields
-	HostFieldSources               = catalog.HostFieldSources
-	EvaluateReclassify             = catalog.EvaluateReclassify
+	MatchHostnamePattern     = catalog.MatchHostnamePattern
+	MatchRegionRules         = catalog.MatchRegionRules
+	RecordHostFieldSources   = catalog.RecordHostFieldSources
+	MergeCollectedHostFields = catalog.MergeCollectedHostFields
+	HostFieldSources         = catalog.HostFieldSources
+	EvaluateReclassify       = catalog.EvaluateReclassify
 )
-
-func TestRegionRuleValidation(t *testing.T) {
-	enabled := true
-	cases := []struct {
-		name string
-		rule RegionRule
-		ok   bool
-	}{
-		{
-			name: "valid cidr rule",
-			rule: RegionRule{Name: "东区办公网", Priority: 10, Enabled: &enabled, CIDRs: []string{"10.10.0.0/16"}, TargetRegion: "cn-east-1"},
-			ok:   true,
-		},
-		{
-			name: "valid ipv6 and glob and labels",
-			rule: RegionRule{Name: "核心数据库", Priority: 20, CIDRs: []string{"fd00:10::/64"}, HostnamePatterns: []string{"db-*.prod"}, Labels: map[string]string{"tier": "data"}, TargetSecurityZone: "data-zone", TargetTopologyNode: "topo-db"},
-			ok:   true,
-		},
-		{
-			name: "missing name",
-			rule: RegionRule{CIDRs: []string{"10.0.0.0/8"}, TargetRegion: "cn-east-1"},
-			ok:   false,
-		},
-		{
-			name: "invalid cidr",
-			rule: RegionRule{Name: "坏网段", CIDRs: []string{"10.999.0.0/16"}, TargetRegion: "cn-east-1"},
-			ok:   false,
-		},
-		{
-			name: "no conditions",
-			rule: RegionRule{Name: "无条件", TargetRegion: "cn-east-1"},
-			ok:   false,
-		},
-		{
-			name: "no targets",
-			rule: RegionRule{Name: "无目标", CIDRs: []string{"10.0.0.0/8"}},
-			ok:   false,
-		},
-		{
-			name: "priority out of range",
-			rule: RegionRule{Name: "优先级越界", Priority: 200000, CIDRs: []string{"10.0.0.0/8"}, TargetRegion: "cn-east-1"},
-			ok:   false,
-		},
-	}
-	for _, tc := range cases {
-		r := tc.rule
-		err := NormalizeAndValidateRegionRule(&r)
-		if (err == nil) != tc.ok {
-			t.Errorf("%s: err=%v want ok=%v", tc.name, err, tc.ok)
-		}
-	}
-}
 
 func TestMatchHostnamePattern(t *testing.T) {
 	cases := []struct {

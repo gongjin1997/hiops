@@ -14,9 +14,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/lib/pq"
 	"hiops/internal/audit"
-	"hiops/internal/cmdb"
 	"hiops/internal/configcenter"
 	"hiops/internal/delivery/engineering"
 	"hiops/internal/deploy/stackops"
@@ -27,6 +25,8 @@ import (
 	"hiops/internal/ops"
 	"hiops/internal/software"
 	"hiops/internal/upgrade"
+
+	"github.com/lib/pq"
 )
 
 type Services interface {
@@ -43,7 +43,6 @@ type Services interface {
 
 type Options struct {
 	ConfigCenter       configcenter.Options
-	CMDB               cmdb.Options
 	Software           software.Options
 	SM4WorkKey         []byte
 	EncryptUseSM4      bool

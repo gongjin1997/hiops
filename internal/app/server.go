@@ -18,8 +18,6 @@ import (
 	auditpkg "hiops/internal/audit"
 	"hiops/internal/cmdb"
 	"hiops/internal/cmdb/catalog"
-	"hiops/internal/cmdb/collect"
-	"hiops/internal/cmdb/saltscan"
 	"hiops/internal/configcenter"
 	"hiops/internal/delivery/artifact"
 	"hiops/internal/delivery/engineering"
@@ -72,7 +70,6 @@ type Options struct {
 	Maintenance               environment.MaintenanceOptions
 	Upgrade                   upgrade.Source
 	EnvironmentDSN            string
-	CMDB                      cmdb.Options
 	Software                  software.Options
 	SoftwareRepository        *objectstore.Repository
 	Delivery                  wire.Options
@@ -160,55 +157,6 @@ func (options *Options) bindInstalledConfigWorkKey() error {
 func (s *Server) environmentConfigWorkKey(id string) string {
 	root := s.platformServer()
 	return environment.ConfigWorkKeyForEnvironment(root.LegacyProject(), id, root.options.ConfigCenter.WorkKey, root.options.ConfigEnvironmentWorkKeys)
-}
-
-func (s *Server) scanCMDBSaltHosts(ctx context.Context, project, app, actor string, names []string) ([]collect.SaltHostObservation, error) {
-	root := s.platformServer()
-	scanner := saltscan.Scanner{
-		RootDB:            root.DB,
-		CredentialKey:     root.options.Delivery.CredentialKey,
-		ValidSaltSelector: node.ValidSaltSelector,
-		OpenTargetScope: func(ctx context.Context, project string) (saltscan.TargetScope, error) {
-			targetSrv := root
-			if root.options.EnvironmentDSN != "" || project != root.LegacyProject() {
-				scope, err := root.legacyEnvironment(ctx, project)
-				if err != nil {
-					return saltscan.TargetScope{}, err
-				}
-				targetSrv = scope.server
-			}
-			targetNode := targetSrv.NodeService()
-			return saltscan.TargetScope{
-				AppID:          targetSrv.LegacyAppID(),
-				AgentControlDB: targetSrv.agentControlDB(),
-				WithSaltTables: targetNode.WithSaltFileTables,
-				Backend:        targetNode.RegisteredSalt(),
-			}, nil
-		},
-	}
-	raw, err := scanner.ScanHosts(ctx, project, app, actor, names)
-	if err != nil || len(raw) == 0 {
-		return nil, err
-	}
-	out := make([]collect.SaltHostObservation, len(raw))
-	for i, o := range raw {
-		out[i] = collect.SaltHostObservation{
-			AssetID:     o.AssetID,
-			HostName:    o.HostName,
-			HostIP:      o.HostIP,
-			MinionID:    o.MinionID,
-			MasterID:    o.MasterID,
-			MasterIP:    o.MasterIP,
-			Online:      o.Online,
-			OSInfo:      o.OSInfo,
-			Uname:       o.Uname,
-			Arch:        o.Arch,
-			CPU:         o.CPU,
-			MemoryBytes: o.MemoryBytes,
-			DiskGB:      o.DiskGB,
-		}
-	}
-	return out, nil
 }
 
 func New(ctx context.Context, db *sql.DB, options Options) (*Server, error) {
@@ -432,8 +380,6 @@ func (s *Server) initAPIRoutes(iamSvc *iam.Service) {
 		s.routes = httpx.NewRouteRegistry(iamSvc.AuthorizeMiddleware)
 	})
 }
-
-func (s *Server) agentControlDB() *sql.DB { return s.platformServer().DB }
 
 func (s *Server) NodeService() *node.Service {
 	root := s.platformServer()

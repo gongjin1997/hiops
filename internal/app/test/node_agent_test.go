@@ -7,17 +7,18 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+
 	"hiops/internal/agent"
 	"hiops/internal/agent/transport"
 	"hiops/internal/agentproto"
 	"hiops/internal/app"
 	"hiops/internal/release"
 	"hiops/internal/store"
+	"hiops/internal/testkit"
 
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
 
-	"hiops/internal/delivery/wire"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -31,6 +32,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"hiops/internal/delivery/wire"
 )
 
 // --- from node_agent_install_test.go ---
@@ -205,32 +208,13 @@ VALUES ('cmdb_host_t','provision-asset','{"id":"provision-asset","appid":"main",
 		})
 	}
 	awaitCandidate("1.0.0")
-	const hostInstall = httpx.LegacyPrefix + "/cmdb/api/host/installAgent"
-	type agentInstallResponse struct {
-		Code int `json:"code"`
-		Data struct {
-			RequestID string `json:"requestId"`
-			Status    string `json:"status"`
-		} `json:"data"`
-	}
 	viewer := grantProjectionUser(t, router, admin, "main", "provision-viewer", "viewer")
 	observer := loginProjectionUser(t, router, viewer.Username)
-	body := portalInput{"hostName": "provision-node", "hostIp": "127.0.0.8", "pwd": "fixture-not-forwarded"}
 	// Exercise permission, target identity and candidate selection on the current API.
 	const provision = testNativeAPI + "/environments/main/nodes/provision-fixture/provision"
 	input := portalInput{"action": "install", "version": "1.0.0"}
-	identityRequest(t, router, "POST", hostInstall, body, observer, 404, nil)
-	identityRequest(t, router, "POST", hostInstall, body, admin, 404, nil)
 	identityRequest(t, router, "POST", provision, input, observer, 403, nil)
 	identityRequest(t, router, "POST", testNativeAPI+"/environments/main/nodes/unregistered/provision", input, admin, 404, nil)
-	// The historical CMDB adapter also checked the asset address before issuing a request.
-	previous := historicalHandler(t, s)
-	var install agentInstallResponse
-	identityRequest(t, previous, "POST", hostInstall, body, observer, 403, nil)
-	identityRequest(t, previous, "POST", hostInstall, portalInput{"hostName": "provision-node", "hostIp": "127.0.0.18"}, admin, 200, &install)
-	if install.Code != 201 || install.Data.RequestID != "" {
-		t.Fatalf("install outside the registered asset: %+v", install)
-	}
 	installedID := submit("install", "1.0.0")
 	awaitReceipt(installedID, "succeeded", "1.0.0")
 	wait("local inventory from installed Go Agent", func() bool {
@@ -238,11 +222,6 @@ VALUES ('cmdb_host_t','provision-asset','{"id":"provision-asset","appid":"main",
 		return envDB.QueryRowContext(ctx, `SELECT coalesce(payload->>'agent_status','')
 FROM cmdb_instances WHERE kind='cmdb_host_t' AND id='provision-asset'`).Scan(&state) == nil && state == "true"
 	})
-	var installed agentInstallResponse
-	identityRequest(t, previous, "POST", hostInstall, body, admin, 200, &installed)
-	if installed.Code != 200 || installed.Data.Status != "online" || installed.Data.RequestID != "" {
-		t.Fatalf("enrolled Go Agent was queued again: %+v", installed)
-	}
 	active := filepath.Join(state, "hiops-agent")
 	if digest(active) != trust["1.0.0"] {
 		t.Fatal("first real executable absent")
@@ -1199,102 +1178,6 @@ func TestHostEnrollmentRejectsChangedAuthorityAndTargetPostgres(t *testing.T) {
 	assertEnrollmentNodeState(t, s.DB, paused.NodeID, "", false)
 }
 
-func TestCMDBExistingHostEnrollmentPostgres(t *testing.T) {
-	s, _, admin, digest := enrollmentFixture(t)
-	h := historicalHandler(t, s)
-	const install = httpx.LegacyPrefix + "/cmdb/api/host/installAgent"
-	const name, address = "cmdb-first-host", "192.0.2.101"
-	var related struct {
-		Code int                     `json:"code"`
-		Data agentproto.EnrollRecord `json:"data"`
-	}
-	createAsset := func(db *sql.DB, app, id string) {
-		t.Helper()
-		_, err := db.Exec(`INSERT INTO cmdb_instances(kind,id,payload)
- VALUES('cmdb_host_t',$1,jsonb_build_object('id',$1::text,'appid',$2::text,'host_name',$3::text,'host_innerip',$4::text,
- 'agent',false,'agent_status','false','status',false,'remark','retain manually managed field'))`, id, app, name, address)
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
-	assertAsset := func(db *sql.DB, id, wanted string) {
-		t.Helper()
-		var state, remarks string
-		if err := db.QueryRow(`SELECT payload->>'agent_status',payload->>'remark'
- FROM cmdb_instances WHERE id=$1 AND kind='cmdb_host_t'`, id).Scan(&state, &remarks); err != nil || state != wanted || remarks != "retain manually managed field" {
-			t.Fatalf("wrong CMDB projection for %s: state=%q remark=%q error=%v", id, state, remarks, err)
-		}
-	}
-	mainDB := mainEnvDB(t, s)
-	createAsset(mainDB, "unrelated-app", "foreign-asset")
-	in := map[string]string{"hostName": name, "hostIp": address, "environment": "staging"}
-	identityRequest(t, h, "POST", install, in, admin, 200, &related)
-	if related.Code != 201 || related.Data.Token != "" {
-		t.Fatal("issued a CMDB ticket without an asset in the selected application")
-	}
-	createAsset(mainDB, "enrollment-installed-app", "base-asset")
-	if _, err := mainDB.Exec(`INSERT INTO node_salt_masters(endpoint,address,username,secret,properties,creator,updater) VALUES('https://master.invalid','192.0.2.81','fixture','unused','{}','tester','tester')`); err != nil {
-		t.Fatal(err)
-	}
-	missingMaster := identityRequest(t, h, "POST", install, map[string]any{"hostName": name, "hostIp": address, "environment": "staging", "masterId": 9999, "masterIp": "192.0.2.81"}, admin, 200, &related)
-	if related.Code != 201 || !strings.Contains(missingMaster.Body.String(), "master不存在") {
-		t.Fatal("missing explicit master ID fell back to its IP")
-	}
-
-	first := identityRequest(t, h, "POST", install, map[string]string{
-		"hostName": name, "hostIp": address, "environment": "staging", "user": "legacy-account", "pwd": "private-fixture-credential",
-	}, admin, 200, &related)
-	if strings.Contains(first.Body.String(), "legacy-account") || strings.Contains(first.Body.String(), "private-fixture-credential") {
-		t.Fatal("first-time enrollment echoed an ignored legacy account field")
-	}
-	base := related.Data
-	if related.Code != 200 || base.Status != "issued" || base.Token == "" || !strings.Contains(first.Header().Get("Cache-Control"), "no-store") {
-		t.Fatal("missing CMDB first-time host enrollment")
-	}
-	assertAsset(mainDB, "base-asset", "false")
-	assertAsset(mainDB, "foreign-asset", "false")
-	nextEnv := createProjectionEnvironment(t, h, admin, "CMDB 首次入网第二环境")
-	otherDB, err := s.OpenEnvironmentDB(t.Context(), nextEnv)
-	if err != nil {
-		t.Fatal(err)
-	}
-	createAsset(otherDB, nextEnv, "isolated-asset")
-	identityRequest(t, h, "POST", testNativeAPI+"/session/environment", map[string]string{"environmentId": nextEnv}, admin, 200, nil)
-	// A separately registered environment has a single eligible, nonproduction target.
-	identityRequest(t, h, "POST", install, map[string]string{"hostName": name, "hostIp": address}, admin, 200, &related)
-	isolated := related.Data
-	if related.Code != 200 || isolated.Status != "issued" || isolated.NodeID == base.NodeID || isolated.Environment != "staging" {
-		t.Fatalf("isolated CMDB scope did not issue a separate staging reservation: code=%d state=%q env=%q", related.Code, isolated.Status, isolated.Environment)
-	}
-	const baseSecret = "base-host-credential-generated-locally"
-	expectEnrollmentCode(t, enrollmentAgentCall(t, h, agentproto.EnrollClaimPath, "", base.Token, enrollmentClaim(base, digest, baseSecret)), 200)
-	assertAsset(mainDB, "base-asset", "false")
-	expectEnrollmentCode(t, enrollmentAgentCall(t, h, agentproto.EnrollObservePath, base.NodeID, baseSecret, enrollmentObservation(base, digest)), 200)
-	assertAsset(mainDB, "base-asset", "true")
-	assertAsset(mainDB, "foreign-asset", "false")
-	assertAsset(otherDB, "isolated-asset", "false")
-
-	const otherSecret = "other-host-credential-generated-locally"
-	expectEnrollmentCode(t, enrollmentAgentCall(t, h, agentproto.EnrollClaimPath, "", isolated.Token, enrollmentClaim(isolated, digest, otherSecret)), 200)
-	if _, err := otherDB.Exec("DELETE FROM cmdb_instances WHERE kind='cmdb_host_t' AND id='isolated-asset'"); err != nil {
-		t.Fatal(err)
-	}
-	createAsset(otherDB, nextEnv, "replacement-asset")
-	expectEnrollmentCode(t, enrollmentAgentCall(t, h, agentproto.EnrollObservePath, isolated.NodeID, otherSecret, enrollmentObservation(isolated, digest)), 409)
-	assertAsset(otherDB, "replacement-asset", "false")
-	assertEnrollmentNodeState(t, s.DB, isolated.NodeID, "", false)
-
-	identityRequest(t, h, "POST", testNativeAPI+"/session/environment", map[string]string{"environmentId": "main"}, admin, 200, nil)
-	var status struct {
-		Code int                     `json:"code"`
-		Data agentproto.EnrollRecord `json:"data"`
-	}
-	identityRequest(t, h, "POST", install, in, admin, 200, &status)
-	if status.Code != 200 || status.Data.Status != "online" || status.Data.NodeID != base.NodeID || status.Data.Token != "" {
-		t.Fatal("already-online CMDB branch regressed")
-	}
-}
-
 func TestEnrollmentKeepsExistingNodeCredentialsAndCandidatePostgres(t *testing.T) {
 	s, h, admin, digest := enrollmentFixture(t)
 	const oldNode, oldSecret = "historical-node", "already-configured-agent-credential"
@@ -1325,6 +1208,54 @@ func TestEnrollmentKeepsExistingNodeCredentialsAndCandidatePostgres(t *testing.T
 	expectEnrollmentCode(t, enrollmentAgentCall(t, h, agentAPIPrefix+"/claim", oldNode, oldSecret, nil), 200)
 	expectEnrollmentCode(t, enrollmentAgentCall(t, h, agentproto.EnrollObservePath, oldNode, secret, enrollmentObservation(record, digest)), 409)
 	assertEnrollmentNodeState(t, s.DB, oldNode, tokenDigest(oldSecret), true)
+}
+
+// A ticket issued with a host asset (tickets of earlier versions) marks that host
+// observed on first contact, and is refused once the host was replaced.
+func TestEnrollmentWithHostAssetPostgres(t *testing.T) {
+	s, h, admin, digest := enrollmentFixture(t)
+	env := mainEnvDB(t, s)
+	issue := func(name, address string) (agentproto.EnrollRecord, string) {
+		t.Helper()
+		asset := testkit.SeedHost(t, env, s.LegacyAppID(), name, address, map[string]any{"agent_status": "false", "remark": "手工备注"})
+		record := issueEnrollmentFixture(t, h, enrollmentTestPath, admin, nodeEnrollmentInput{Name: name, Address: address, Environment: "staging"})
+		if _, err := s.DB.Exec(`UPDATE node_enrollments SET cmdb_app=$2,cmdb_asset=$3 WHERE id=$1`, record.ID, s.LegacyAppID(), asset); err != nil {
+			t.Fatal(err)
+		}
+		return record, asset
+	}
+	state := func(asset string) string {
+		t.Helper()
+		var status, remark string
+		if err := env.QueryRow(`SELECT payload->>'agent_status',payload->>'remark' FROM cmdb_instances WHERE kind='cmdb_host_t' AND id=$1`, asset).Scan(&status, &remark); err != nil || remark != "手工备注" {
+			t.Fatalf("host %s: remark=%q err=%v", asset, remark, err)
+		}
+		return status
+	}
+	const secret = "host-credential-generated-locally"
+	record, asset := issue("cmdb-first-host", "192.0.2.101")
+	expectEnrollmentCode(t, enrollmentAgentCall(t, h, agentproto.EnrollClaimPath, "", record.Token, enrollmentClaim(record, digest, secret)), 200)
+	if got := state(asset); got != "false" {
+		t.Fatalf("claiming already marked the host observed: %s", got)
+	}
+	expectEnrollmentCode(t, enrollmentAgentCall(t, h, agentproto.EnrollObservePath, record.NodeID, secret, enrollmentObservation(record, digest)), 200)
+	var linked string
+	if err := s.DB.QueryRow(`SELECT host_asset_id FROM node_agents WHERE id=$1`, record.NodeID).Scan(&linked); err != nil || linked != asset || state(asset) != "true" {
+		t.Fatalf("host not linked: node.host_asset_id=%q status=%s err=%v", linked, state(asset), err)
+	}
+
+	const otherSecret = "other-credential-generated-locally"
+	replaced, old := issue("cmdb-replaced-host", "192.0.2.102")
+	expectEnrollmentCode(t, enrollmentAgentCall(t, h, agentproto.EnrollClaimPath, "", replaced.Token, enrollmentClaim(replaced, digest, otherSecret)), 200)
+	if _, err := env.Exec(`DELETE FROM cmdb_instances WHERE kind='cmdb_host_t' AND id=$1`, old); err != nil {
+		t.Fatal(err)
+	}
+	successor := testkit.SeedHost(t, env, s.LegacyAppID(), "cmdb-replaced-host", "192.0.2.102", map[string]any{"agent_status": "false", "remark": "手工备注"})
+	expectEnrollmentCode(t, enrollmentAgentCall(t, h, agentproto.EnrollObservePath, replaced.NodeID, otherSecret, enrollmentObservation(replaced, digest)), 409)
+	if got := state(successor); got != "false" {
+		t.Fatalf("a ticket for a deleted host changed its successor: %s", got)
+	}
+	assertEnrollmentNodeState(t, s.DB, replaced.NodeID, "", false)
 }
 
 // --- from node_lifecycle_test.go ---
@@ -1387,7 +1318,7 @@ INSERT INTO iam_users(id,username,name,password_hash,is_admin) VALUES('actor','l
 		req.SetPathValue("project", "managed")
 		req.Header.Set("ops-appid", "fixture-application")
 		req.Header.Set("userid", "actor")
-		return s.NodeService().QueueLegacyNodeAction(req, action, "managed-name", "192.0.2.21")
+		return s.NodeService().QueueNodeAction(req, action, "managed-name", "192.0.2.21", "")
 	}
 	queueByID := func(action, node string) (string, bool, error) {
 		req := httptest.NewRequest(http.MethodPost, "/", nil)

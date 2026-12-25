@@ -10,9 +10,6 @@ test internal/app/access_policies_test.go
 test internal/app/basic_operations_salt_test.go
 test internal/app/business_environment_test.go
 test internal/app/certificate_api_test.go
-test internal/app/cmdb_operation_log_test.go
-test internal/app/cmdb_salt_scan_test.go
-test internal/app/cmdb_transfer_test.go
 test internal/app/config_files_test.go
 test internal/app/environment_config_keys_test.go
 test internal/app/environment_write_locks_test.go
@@ -50,7 +47,6 @@ test internal/app/v535_appdeploy_test.go
 test internal/app/v535_model_system_test.go
 alias internal/agent 3
 alias internal/agent/software 1
-alias internal/cmdb 1
 alias internal/configcenter 1
 alias internal/delivery/engineering 1
 alias internal/delivery/kitting 1
@@ -74,8 +70,7 @@ forwarder internal/app 1
 forwarder internal/audit 2
 forwarder internal/cmdb 1
 forwarder internal/cmdb/catalog 2
-forwarder internal/cmdb/collect 2
-forwarder internal/cmdb/host 3
+forwarder internal/cmdb/host 2
 forwarder internal/configcenter 5
 forwarder internal/delivery/artifact 1
 forwarder internal/delivery/engineering 2
@@ -97,7 +92,7 @@ forwarder internal/iam/ldap 5
 forwarder internal/iam/sso 17
 forwarder internal/iam/token 11
 forwarder internal/iam/totp 3
-forwarder internal/node 24
+forwarder internal/node 21
 forwarder internal/node/enroll 2
 forwarder internal/node/peerprobe 1
 forwarder internal/node/saltjob 1

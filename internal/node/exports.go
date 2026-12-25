@@ -39,12 +39,6 @@ func NewSaltFileOutcome(state, reason string) SaltFileOutcome {
 	return saltjob.NewSaltFileOutcome(state, reason)
 }
 
-func ValidSaltSelector(value string) bool { return saltjob.ValidSaltSelector(value) }
-
-func (s *Service) QueueAgentProvisionByHost(r *http.Request, action, version, hostname, address string) (string, bool, error) {
-	return s.enrollService().QueueAgentProvisionByHost(r, action, version, hostname, address)
-}
-
 func (s *Service) RegisteredSaltFile(ctx context.Context, tx *sql.Tx, control, selector, source, destination string) (RegisteredSaltFile, error) {
 	return s.saltJobService().RegisteredSaltFile(ctx, tx, control, selector, source, destination)
 }

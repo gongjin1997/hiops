@@ -7,41 +7,17 @@ import (
 	"encoding/json"
 	"hiops/internal/cmdb/catalog"
 	"hiops/internal/cmdb/collect"
-	"net/http"
 )
 
 const assetMigrationFlag = "cmdb_margation_flag_t"
 const assetScanJobCatalog = "cmdb_job_entity_t"
 
-func (s service) ResetAssetInitialization(w http.ResponseWriter, r *http.Request) {
-	if r.Method == http.MethodHead {
-		catalog.WriteJSON(w, r, catalog.Success(nil))
-		return
-	}
-	out, err := catalog.AssetWriteDB(s.DB, r, func(ctx context.Context, tx *sql.Tx, app, _ string) (catalog.Result, error) {
-		// Keep the published status document and its other fields so the
-		// initialization route can run again with its original identity.
-		if _, err := tx.ExecContext(ctx, `UPDATE cmdb_instances
- SET payload=CASE WHEN jsonb_exists(payload,'syncStatus')
- THEN (payload - 'lastUpdatedDate') || jsonb_build_object('syncStatus',0)
- ELSE payload END || jsonb_build_object('sync_status',0,'last_updated_date',$3::text)
- WHERE kind=$1 AND (payload->>'appid'=$2 OR NOT jsonb_exists(payload,'appid'))`, assetMigrationFlag, app, catalog.Stamp()); err != nil {
-			return catalog.Result{}, err
-		}
-		return catalog.Success(nil), nil
-	})
-	if err != nil {
-		out = catalog.Failure(err)
-	}
-	catalog.WriteJSON(w, r, out)
-}
-
 //go:embed asset_initial_data.json
 var assetInitialData []byte
 
 // SeedAssetCatalog idempotently seeds built-in CMDB models, groups, fields,
-// association types, associations, business models, scan job catalog, table
-// header rows, and idle group into the current environment transaction (K01).
+// association types, associations, business models, scan job catalog, and idle
+// group into the current environment transaction (K01).
 // Returns seeded=true if initialization ran and seeded=false if already done.
 func SeedAssetCatalog(ctx context.Context, tx *sql.Tx, project, app, actor string) (bool, error) {
 	if !catalog.HasText(app) {
@@ -98,18 +74,6 @@ func SeedAssetCatalog(ctx context.Context, tx *sql.Tx, project, app, actor strin
 			}
 		}
 	}
-	header := catalog.Where(headerCatalog)
-	header.Match("appid", catalog.SystemApp)
-	existing, err := catalog.First(ctx, tx, header)
-	if err != nil {
-		return false, err
-	}
-	if existing == nil {
-		row := catalog.Doc{"id": catalog.NewID(true), "appid": catalog.SystemApp, "headerRows": workbookColumns, "header_rows": workbookColumns}
-		if err := catalog.Persist(ctx, tx, headerCatalog, row, true); err != nil {
-			return false, err
-		}
-	}
 	if err := seedIdleAssetGroup(ctx, tx); err != nil {
 		return false, err
 	}
@@ -136,38 +100,6 @@ func SeedAssetCatalog(ctx context.Context, tx *sql.Tx, project, app, actor strin
 		return false, err
 	}
 	return true, nil
-}
-
-func (s service) InitializeAssets(w http.ResponseWriter, r *http.Request) {
-	if r.Method == http.MethodHead {
-		catalog.WriteJSON(w, r, catalog.Success(nil))
-		return
-	}
-	ctx, app := r.Context(), catalog.RequestApp(r)
-	if !catalog.HasText(app) {
-		catalog.WriteJSON(w, r, catalog.Failure(catalog.Invalid("required params appid is blank")))
-		return
-	}
-	scope := assetInitializationScope(app)
-	existing, err := catalog.First(ctx, s.DB, scope)
-	if err != nil {
-		catalog.WriteJSON(w, r, catalog.Failure(err))
-		return
-	}
-	if assetInitialized(existing) {
-		catalog.WriteJSON(w, r, catalog.Success(nil))
-		return
-	}
-	out, err := catalog.AssetWriteDB(s.DB, r, func(ctx context.Context, tx *sql.Tx, app, actor string) (catalog.Result, error) {
-		if _, err := SeedAssetCatalog(ctx, tx, r.PathValue("project"), app, actor); err != nil {
-			return catalog.Result{}, err
-		}
-		return catalog.Success(nil), nil
-	})
-	if err != nil {
-		out = catalog.Failure(err)
-	}
-	catalog.WriteJSON(w, r, out)
 }
 
 func seedIdleAssetGroup(ctx context.Context, tx *sql.Tx) error {

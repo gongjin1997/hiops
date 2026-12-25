@@ -3,7 +3,6 @@ package app
 import (
 	"context"
 	"encoding/json"
-	"hiops/internal/httpx"
 	"io"
 	"net/http"
 	"net/http/cookiejar"
@@ -11,6 +10,8 @@ import (
 	"os"
 	"strings"
 	"testing"
+
+	"hiops/internal/httpx"
 )
 
 func TestPublishedConfigEntryAndTrustedContext(t *testing.T) {
@@ -105,20 +106,6 @@ func TestPublishedConfigEntryAndTrustedContext(t *testing.T) {
 	if pushRes.StatusCode != 404 {
 		t.Fatalf("expected pushCmdb to return 404, got %d", pushRes.StatusCode)
 	}
-	// 新环境自带内置的“空闲分组”企业（K01，appid 为 cmdb_system），只数本用例写入的主数据。
-	for _, k := range []string{"m_tenant", "m_region", "m_security_area"} {
-		out := request("GET", httpx.LegacyPrefix+"/cmdb/api/modelinstance/list?model_id="+k, "", 200)
-		rows, _ := out["data"].([]any)
-		own := 0
-		for _, row := range rows {
-			if m, ok := row.(map[string]any); ok && m["appid"] != "cmdb_system" {
-				own++
-			}
-		}
-		if own != 1 {
-			t.Fatalf("%s: %v", k, out)
-		}
-	}
 	var pushTableExists bool
 	if e := envDB.QueryRow("SELECT to_regclass('legacy_cmdb_push') IS NOT NULL").Scan(&pushTableExists); e != nil || pushTableExists {
 		t.Fatalf("expected legacy_cmdb_push to be dropped in P4-04, exists=%v err=%v", pushTableExists, e)
@@ -131,13 +118,10 @@ func TestPublishedConfigEntryAndTrustedContext(t *testing.T) {
 	request("POST", mon, `{"apiId":"fixture"}`, 200)
 	request("GET", httpx.LegacyPrefix+"/model/api/deploy/project?pageNum=1&pageSize=5", "", 200)
 	request("POST", httpx.LegacyPrefix+"/model/api/deploy/project", `{}`, 403)
-	request("GET", httpx.LegacyPrefix+"/cmdb/api/model/list", "", 200)
-	request("POST", httpx.LegacyPrefix+"/cmdb/api/model", `{}`, 403)
 	request("POST", httpx.LegacyPrefix+"/runtime/routerManage/list", `{}`, 200)
 	request("POST", httpx.LegacyPrefix+"/runtime/routerManage/save", `{}`, 403)
 	request("POST", httpx.LegacyPrefix+"/runtime/limitconfig", `{}`, 403)
 	request("PUT", httpx.LegacyPrefix+"/runtime/limitconfig/batchauth", `{}`, 403)
-	request("PUT", httpx.LegacyPrefix+"/cmdb/api/authority/role/updatePerm", `{}`, 404)
 	request("GET", httpx.LegacyPrefix+"/foundation/api/software-version", "", 200)
 	request("POST", httpx.LegacyPrefix+"/foundation/api/software-version", `{}`, 403)
 	request("POST", httpx.LegacyPrefix+"/config/api/config/queryGroup", `{}`, 200)

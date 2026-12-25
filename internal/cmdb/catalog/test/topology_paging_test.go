@@ -799,38 +799,3 @@ func TestTopologyPagingOwnershipConflictMissingSeqAndPGTextPostgres(t *testing.T
 		}
 	}
 }
-
-func TestQueryTopologyPageDirectEdgeCases(t *testing.T) {
-	resp, err := catalog.QueryTopologyPage(context.Background(), nil, catalog.TopologyPageQuery{EnvID: "main", AppID: "main"})
-	if err != nil {
-		t.Fatalf("nil DB query failed: %v", err)
-	}
-	if resp.Total != 0 || resp.Items == nil || len(resp.Items) != 0 || resp.NextCursor != "" {
-		t.Fatalf("unexpected nil DB response: %#v", resp)
-	}
-	_, err = catalog.QueryTopologyPage(context.Background(), nil, catalog.TopologyPageQuery{Limit: 201})
-	fe, ok := httpx.AsFieldErrors(err)
-	if !ok || len(fe.List()) != 1 || fe.List()[0].Field != "limit" {
-		t.Fatalf("expected limit field error, got err=%v", err)
-	}
-	_, err = catalog.QueryTopologyPage(context.Background(), nil, catalog.TopologyPageQuery{
-		EnvID:   "main\x00",
-		AppID:   string([]byte{0xff}),
-		Subject: "sub\x00",
-		Query:   "q\x00",
-		Cursor:  "c\x00",
-	})
-	fe, ok = httpx.AsFieldErrors(err)
-	if !ok {
-		t.Fatalf("expected FieldErrors for invalid PG text, got %v", err)
-	}
-	gotFields := map[string]bool{}
-	for _, f := range fe.List() {
-		gotFields[f.Field] = true
-	}
-	for _, want := range []string{"envId", "appId", "subject", "q", "cursor"} {
-		if !gotFields[want] {
-			t.Fatalf("missing field %q in direct PG text error: %#v", want, fe.List())
-		}
-	}
-}

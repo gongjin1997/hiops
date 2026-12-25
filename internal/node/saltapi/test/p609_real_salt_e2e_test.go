@@ -27,6 +27,7 @@ import (
 	"hiops/internal/node/saltjob"
 	"hiops/internal/ops"
 	"hiops/internal/release"
+	"hiops/internal/testkit"
 	"hiops/internal/testkit/sampleproduct"
 )
 
@@ -193,12 +194,8 @@ func p609UploadS3File(t *testing.T, h *sampleproduct.ClusterHarness, filename st
 
 func p609ReportCMDBHost(t *testing.T, h *sampleproduct.ClusterHarness, payload map[string]any) string {
 	t.Helper()
-	code, out := p609LegacyJSON(t, h, http.MethodPost, httpx.LegacyPrefix+"/cmdb/api/host/report", payload)
-	if code != http.StatusOK || out["status"] != float64(200) {
-		t.Fatalf("cmdb host report HTTP %d: %+v", code, out)
-	}
-	list := out["data"].([]any)
-	return list[0].(map[string]any)["id"].(string)
+	name, address := payload["host_name"].(string), payload["host_innerip"].(string)
+	return testkit.SeedHost(t, h.EnvDB(), "main", name, address, payload)
 }
 
 // Drive the regular job workers in this isolated harness, respecting the

@@ -288,22 +288,6 @@ func validateTopologyPageQuery(req *TopologyPageQuery, rawLimit string, hasRawLi
 	return cur, hasCursor, nil
 }
 
-// QueryTopologyPage executes a deterministic, keyset-paginated read over
-// cmdb_topology_nodes in envDB.
-//
-// It preserves legacy normalized fields via normalizeTopologyReadDoc, applies
-// unified ownership filtering across list, count, and parent EXISTS checks,
-// computes the true full total across pages, guarantees zero duplicate/missing
-// rows via ORDER BY seq ASC, id ASC, and marks true orphan nodes against the
-// full visible environment set without false positives across pages.
-func QueryTopologyPage(ctx context.Context, envDB *sql.DB, req TopologyPageQuery) (TopologyPageResponse, error) {
-	cur, hasCursor, fe := validateTopologyPageQuery(&req, "", false, false, false, false)
-	if fe != nil {
-		return TopologyPageResponse{}, fe
-	}
-	return queryTopologyPageValidated(ctx, envDB, req, cur, hasCursor)
-}
-
 func queryTopologyPageValidated(ctx context.Context, envDB *sql.DB, req TopologyPageQuery, cur topologyPageCursor, hasCursor bool) (TopologyPageResponse, error) {
 	if envDB == nil || !TableExistsIn(ctx, envDB, "cmdb_topology_nodes") {
 		return TopologyPageResponse{Items: []map[string]any{}, Total: 0}, nil

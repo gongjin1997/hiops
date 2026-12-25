@@ -5,11 +5,9 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"net/http"
 
 	"github.com/lib/pq"
 
-	"hiops/internal/cmdb"
 	"hiops/internal/configcenter"
 
 	"hiops/internal/environment"
@@ -183,7 +181,6 @@ func (s *Server) environmentOptions(id string) Options {
 	opts := s.options
 	opts.LegacyProject = id
 	opts.LegacyAppID = id
-	opts.CMDB = cmdb.Options{DisableInstancePermissions: s.options.CMDB.DisableInstancePermissions}
 	// Environment-local queue and app identity. Cross-environment integration credentials
 	// must be configured explicitly before they are used in another environment.
 	opts.ConfigCenter = configcenter.Options{DefaultAppID: id, WorkKey: s.environmentConfigWorkKey(id)}
@@ -350,43 +347,4 @@ func (s *Server) withEnvTablesTx(ctx context.Context, tx *sql.Tx, project string
 		return err
 	}
 	return store.WithEnvironmentScope(ctx, tx, namespace, fn)
-}
-
-func (s *Server) cmdbTransferTarget(ctx context.Context, r *http.Request, requested string, copyHosts func(*sql.Tx, string, string) error) error {
-	root := s.platformServer()
-	actor := r.Header.Get("userid")
-	if actor == "" {
-		return errors.New("当前账号无权转移主机")
-	}
-	environment, app := requested, requested
-	if requested == root.LegacyProject() || requested == root.LegacyAppID() {
-		environment, app = root.LegacyProject(), root.LegacyAppID()
-	}
-	// Require destination membership (or platform admin) before opening or provisioning its data namespace.
-	var isAdmin bool
-	var role string
-	if err := root.DB.QueryRowContext(ctx, `SELECT u.is_admin, coalesce(m.role,'')
- FROM iam_users u LEFT JOIN iam_memberships m ON m.project_id=$1 AND m.user_id=u.id
- WHERE u.id=$2 AND u.account_status='active'`, environment, actor).Scan(&isAdmin, &role); err != nil || (!isAdmin && role != "admin") {
-		return errors.New("当前账号无权写入目标环境")
-	}
-	scope, err := root.legacyEnvironment(ctx, environment)
-	if err != nil {
-		return err
-	}
-	db := scope.db
-	tx, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	if err := tx.QueryRowContext(ctx, `SELECT u.is_admin, coalesce(m.role,'')
- FROM iam_users u LEFT JOIN iam_memberships m ON m.project_id=$1 AND m.user_id=u.id
- WHERE u.id=$2 AND u.account_status='active' FOR SHARE OF u`, environment, actor).Scan(&isAdmin, &role); err != nil || (!isAdmin && role != "admin") {
-		return errors.New("当前账号无权写入目标环境")
-	}
-	if err := copyHosts(tx, environment, app); err != nil {
-		return err
-	}
-	return tx.Commit()
 }

@@ -109,7 +109,7 @@ security:
 	handler := srv.Handler(nil)
 	if historical {
 		handler = previoushttp.Handler(t, srv, func(*app.Server) previoushttp.Options {
-			return previoushttp.Options{ConfigCenter: opts.ConfigCenter, CMDB: opts.CMDB, Software: opts.Software, SM4WorkKey: opts.SM4WorkKey, EncryptUseSM4: opts.EncryptUseSM4}
+			return previoushttp.Options{ConfigCenter: opts.ConfigCenter, Software: opts.Software, SM4WorkKey: opts.SM4WorkKey, EncryptUseSM4: opts.EncryptUseSM4}
 		})
 	}
 	httpSrv := httptest.NewServer(handler)

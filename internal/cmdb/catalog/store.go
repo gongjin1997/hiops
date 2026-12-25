@@ -358,14 +358,6 @@ func (p *predicate) Optional(key, value string) {
 }
 func (p predicate) SQL() string { return strings.Join(p.Conditions, " AND ") }
 
-func Count(ctx context.Context, q reader, p predicate) (int64, error) {
-	var total int64
-	if err := q.QueryRowContext(ctx, "SELECT count(*) FROM "+p.Table+" WHERE "+p.SQL(), p.Args...).Scan(&total); err != nil {
-		return 0, err
-	}
-	return total, nil
-}
-
 func Many(ctx context.Context, q reader, p predicate, sort string, limit, offset int) ([]doc, error) {
 	p.Args = append(p.Args, limit, offset)
 	statement := fmt.Sprintf("SELECT payload FROM %s WHERE %s ORDER BY %s LIMIT $%d OFFSET $%d",
@@ -435,16 +427,6 @@ ON CONFLICT(kind,id) DO UPDATE SET payload=`+update, kind, d.Str("id"), string(p
 	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO `+table+`(id,payload) VALUES($1,$2)
 ON CONFLICT(id) DO UPDATE SET payload=`+update, d.Str("id"), string(payload))
-	return err
-}
-
-func Remove(ctx context.Context, tx *sql.Tx, kind, id string) error {
-	table, hasKind := TableForKind(kind)
-	if hasKind {
-		_, err := tx.ExecContext(ctx, "DELETE FROM "+table+" WHERE kind=$1 AND id=$2", kind, id)
-		return err
-	}
-	_, err := tx.ExecContext(ctx, "DELETE FROM "+table+" WHERE id=$1", id)
 	return err
 }
 
