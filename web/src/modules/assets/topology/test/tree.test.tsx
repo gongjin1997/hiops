@@ -4,7 +4,7 @@ import { expect, it } from 'vitest'
 import { msg } from '@/i18n'
 import { list, refuse } from '@/testing/env'
 import M from '../../treeMessages.json'
-import { hosts, item, mountTree, READ, seen, WRITE } from './fixture'
+import { hosts, item, mountTree, READ, seen, WRITE } from '../../testing/tree'
 
 const H = msg.assets.hosts
 const B = msg.assets.topology.business

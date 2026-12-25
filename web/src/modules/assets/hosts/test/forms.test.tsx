@@ -4,7 +4,7 @@ import { expect, it } from 'vitest'
 import { msg } from '@/i18n'
 import { list, mountEnv, refuse } from '@/testing/env'
 import { expectFieldFocus, fieldEl } from '@/testing/field'
-import { master, nodes } from '../../topology/test/fixture'
+import { master, nodes } from '../../testing/tree'
 import M from '../../hostMessages.json'
 import { Component } from '../../routes'
 

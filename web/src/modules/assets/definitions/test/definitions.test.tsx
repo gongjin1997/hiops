@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest'
 import { msg } from '@/i18n'
 import { list, mountEnv, refuse } from '@/testing/env'
 import { expectFieldFocus, fieldEl } from '@/testing/field'
-import { hosts, master, nodes } from '../../topology/test/fixture'
+import { hosts, master, nodes } from '../../testing/tree'
 import { Component } from '../../routes'
 
 const G = msg.assets.groups

@@ -1,7 +1,7 @@
 // 业务拓扑测试共用的一小棵树、基础数据和主机
 import { list, mountEnv } from '@/testing/env'
 import { screen } from '@testing-library/react'
-import { Component } from '../../routes'
+import { Component } from '../routes'
 
 export const READ = ['cmdb.asset:read', 'config.item:read']
 export const WRITE = [...READ, 'cmdb.asset:write']

@@ -4,7 +4,7 @@ import { expect, it } from 'vitest'
 import { msg } from '@/i18n'
 import { refuse } from '@/testing/env'
 import { expectFieldFocus, fieldEl } from '@/testing/field'
-import { item, mountTree, READ, seen, WRITE } from './fixture'
+import { item, mountTree, READ, seen, WRITE } from '../../testing/tree'
 
 const B = msg.assets.topology.business
 const main = () => within(document.querySelector<HTMLElement>('[data-split-pane=main]')!)

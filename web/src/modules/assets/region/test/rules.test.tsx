@@ -4,7 +4,7 @@ import { expect, it } from 'vitest'
 import { msg } from '@/i18n'
 import { list, refuse } from '@/testing/env'
 import { expectFieldFocus, fieldEl } from '@/testing/field'
-import { mountTree, READ } from '../../topology/test/fixture'
+import { mountTree, READ } from '../../testing/tree'
 
 const R = msg.assets.topology.rules
 const WRITE = [...READ, 'cmdb.region:write']

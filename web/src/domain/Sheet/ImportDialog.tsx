@@ -20,6 +20,7 @@ import {
 } from '@/kit'
 import { msg } from '@/i18n'
 import { saveCsv } from '@/lib/download'
+import { cn } from '@/lib/utils'
 import { useAction } from '@/lib/query/action'
 import { isApiError } from '@/lib/request/errors'
 import { statusOf } from '@/lib/status'
@@ -58,18 +59,21 @@ const columns: Column<ImportLine>[] = [
   {
     key: 'detail',
     title: T.cols.detail,
-    render: (_, r) =>
-      r.problems?.length ? (
-        <span className="text-destructive">
-          {r.problems
-            .map((p) => (p.column ? p.column + msg.common.colon : '') + p.message)
-            .join(msg.common.itemSep)}
-        </span>
-      ) : r.changes?.length ? (
-        r.changes.map((c) => T.change(c.column, c.from, c.to)).join(msg.common.itemSep)
-      ) : (
-        msg.common.empty
-      ),
+    // 错在哪、改了什么要看全，这一列换行，一条一行
+    ellipsis: false,
+    render: (_, r) => {
+      const lines = r.problems?.length
+        ? r.problems.map((p) => (p.column ? p.column + msg.common.colon : '') + p.message)
+        : (r.changes ?? []).map((c) => T.change(c.column, c.from, c.to))
+      if (!lines.length) return msg.common.empty
+      return (
+        <ul className={cn('break-words py-0.5', r.problems?.length && 'text-destructive')}>
+          {lines.map((line) => (
+            <li key={line}>{line}</li>
+          ))}
+        </ul>
+      )
+    },
   },
 ]
 

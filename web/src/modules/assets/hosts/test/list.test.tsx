@@ -3,7 +3,7 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { expect, it } from 'vitest'
 import { msg } from '@/i18n'
 import { list, mountEnv, refuse } from '@/testing/env'
-import { nodes, master } from '../../topology/test/fixture'
+import { nodes, master } from '../../testing/tree'
 import { Component } from '../../routes'
 
 const H = msg.assets.hosts

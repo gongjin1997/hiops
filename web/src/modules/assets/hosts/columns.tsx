@@ -40,7 +40,7 @@ export function hostColumns({
       key: 'node',
       title: C.node,
       width: 148,
-      showFrom: 900,
+      showFrom: 860,
       render: (_, r) =>
         r.topologyNodeId ? (
           <KindName kind={kindOfNode(r.topologyNodeId)}>
@@ -58,29 +58,29 @@ export function hostColumns({
       key: 'region',
       title: C.region,
       width: 112,
-      showFrom: 1180,
+      showFrom: 1100,
       render: (_, r) => or(r.regionName),
     },
     {
       key: 'zone',
       title: C.zone,
       width: 112,
-      showFrom: 1500,
+      showFrom: 1480,
       render: (_, r) => or(r.securityZoneName),
     },
-    { key: 'os', title: C.os, width: 160, showFrom: 1300, render: (_, r) => or(r.osInfo) },
+    { key: 'os', title: C.os, width: 160, showFrom: 1260, render: (_, r) => or(r.osInfo) },
     {
       key: 'spec',
       title: C.spec,
       width: 124,
-      showFrom: 1040,
+      showFrom: 985,
       render: (_, r) => or(H.spec(r.cpu ?? 0, formatMemoryBytes(r.memoryBytes))),
     },
     {
       key: 'user',
       title: C.user,
       width: 104,
-      showFrom: 1500,
+      showFrom: 1480,
       render: (_, r) => or(r.activeRequest?.requesterName || r.activeRequest?.requester),
     },
     {
