@@ -200,6 +200,13 @@ export interface ArtifactRulesetRecord {
   updatedBy: string;
 }
 
+export interface AssignHostsRequest {
+  ids: string[];
+  regionId?: string;
+  securityZoneId?: string;
+  topologyNodeId?: string;
+}
+
 export interface Attempt {
   attemptNo: number;
   externalRef?: string;
@@ -302,15 +309,22 @@ export interface BusinessMetricsReport {
   versionDistribution?: VersionDistributionItem[];
 }
 
-export interface CMDBDynamicGroup {
-  id?: string;
-  matchField?: string;
-  matchPattern?: string;
-  matchedHosts?: string[];
-  name?: string;
+export interface CMDBDynamicGroupList {
+  items?: CMDBDynamicGroupResult[];
+  total: number;
+}
+
+export interface CMDBDynamicGroupPreview {
+  hostIds?: string[];
+  total: number;
+}
+
+export interface CMDBDynamicGroupPreviewRequest {
+  conditions: CMDBGroupCondition[];
 }
 
 export interface CMDBDynamicGroupRequest {
+  conditions?: CMDBGroupCondition[];
   description?: string;
   matchField?: "" | "hostName" | "host_name" | "address" | "host_innerip" | "regionCode" | "region_code" | "regionName" | "region_name" | "securityZoneName" | "group_name" | "businessGroup" | "business_group" | "topologyNode" | "topology_node" | "lifecycleStatus" | "lifecycle_status";
   matchPattern?: string;
@@ -319,13 +333,21 @@ export interface CMDBDynamicGroupRequest {
 
 export interface CMDBDynamicGroupResult {
   appid: string;
+  conditions: CMDBGroupCondition[];
   description: string;
   id: string;
-  matchField: string;
-  matchPattern: string;
+  matchedHostIds: string[];
+  matchedHosts: string[];
   name: string;
   updatedAt: string;
   updatedBy: string;
+}
+
+export interface CMDBGroupCondition {
+  field: "hostName" | "address" | "region" | "securityZone" | "topologyNode" | "lifecycleStatus" | "channelType" | "label";
+  key?: string;
+  op: "contains" | "equals" | "notEquals";
+  value?: string;
 }
 
 export interface CMDBInventoryCommandRequest {
@@ -353,12 +375,36 @@ export interface CMDBInventoryField {
   type: "text" | "number" | "boolean";
 }
 
+export interface CMDBModelField {
+  description: string;
+  key: string;
+  name: string;
+}
+
 export interface CMDBModelItem {
-  code?: string;
-  description?: string;
-  groupName?: string;
-  id?: string;
-  name?: string;
+  appid: string;
+  builtin: boolean;
+  code: string;
+  description: string;
+  fields?: CMDBModelField[];
+  groupName: string;
+  id: string;
+  instances?: number;
+  name: string;
+  relations?: CMDBModelRelation[];
+  uniqueId: string;
+  updatedAt: string;
+  updatedBy: string;
+}
+
+export interface CMDBModelList {
+  items?: CMDBModelItem[];
+  total: number;
+}
+
+export interface CMDBModelRelation {
+  model: string;
+  name: string;
 }
 
 export interface CMDBModelRequest {
@@ -380,7 +426,22 @@ export interface CMDBModelResult {
   updatedBy: string;
 }
 
+export interface CMDBProcessHost {
+  address: string;
+  hostName: string;
+  id: string;
+  lifecycleStatus: string;
+  observedAt: string;
+  state: "running" | "missing" | "unknown";
+}
+
+export interface CMDBProcessList {
+  items?: CMDBProcessResult[];
+  total: number;
+}
+
 export interface CMDBProcessRequest {
+  hostIds?: string[];
   hostNames?: string[];
   name: string;
   port?: number;
@@ -390,7 +451,8 @@ export interface CMDBProcessRequest {
 
 export interface CMDBProcessResult {
   appid: string;
-  hostNames: unknown;
+  hostNames: string[];
+  hosts: CMDBProcessHost[];
   id: string;
   name: string;
   port: number;
@@ -1794,6 +1856,11 @@ export interface GlobalParamView {
   value?: string;
 }
 
+export interface HistoryChange {
+  from: string;
+  to: string;
+}
+
 export interface HostAssetView {
   activeRequest?: HostReqView;
   address: string;
@@ -1801,6 +1868,9 @@ export interface HostAssetView {
   businessGroup?: string;
   channelType: string;
   cpu?: number;
+  description?: string;
+  diskBytes?: number;
+  disks?: HostDisk[];
   enterpriseId?: string;
   fieldSources?: Record<string, unknown>;
   goNodeEnvironment?: string;
@@ -1808,6 +1878,8 @@ export interface HostAssetView {
   goNodeOnline: boolean;
   hostName: string;
   id: string;
+  interfaces?: HostInterface[];
+  labels?: Record<string, unknown>;
   lifecycleStatus: string;
   memoryBytes?: number;
   nativeAssetId?: string;
@@ -1823,6 +1895,29 @@ export interface HostAssetView {
   securityZoneId?: string;
   securityZoneName?: string;
   topologyNode?: string;
+  topologyNodeId?: string;
+  topologyNodeName?: string;
+}
+
+export interface HostBatchResult {
+  changed: number;
+  ids?: string[];
+}
+
+export interface HostDisk {
+  freeBytes: number;
+  mountPoint: string;
+  totalBytes: number;
+}
+
+export interface HostInterface {
+  addresses?: string[];
+  name: string;
+}
+
+export interface HostListResult {
+  items?: HostAssetView[];
+  total: number;
 }
 
 export interface HostReqView {
@@ -1837,6 +1932,16 @@ export interface HostReqView {
   revision: number;
   state: string;
   updatedAt: string;
+}
+
+export interface HostUsageList {
+  items?: HostReqView[];
+}
+
+export interface HostsLifecycleRequest {
+  ids: string[];
+  reason?: string;
+  status: "planned" | "active" | "maintenance" | "retired";
 }
 
 export interface HttpxActor {
@@ -2049,6 +2154,7 @@ export interface InventoryHistoryEntry {
   actorName: string;
   actorUsername: string;
   at: string;
+  changes?: { [key: string]: HistoryChange };
   reason: string;
   revision: number;
   seq: number;
@@ -2991,6 +3097,28 @@ export interface ProjectSummary {
   waivedItems: number;
 }
 
+export interface ReclassifyHostDiff {
+  address: string;
+  after?: Record<string, unknown>;
+  before?: Record<string, unknown>;
+  changedFields?: string[];
+  hostId: string;
+  hostName: string;
+  matchedRuleId?: string;
+  matchedRuleName?: string;
+  skippedManualFields?: string[];
+  willChange: boolean;
+}
+
+export interface ReclassifyReport {
+  items?: ReclassifyHostDiff[];
+  matchedHosts: number;
+  names?: Record<string, unknown>;
+  preview: boolean;
+  totalHosts: number;
+  updatedHosts: number;
+}
+
 export interface ReconcileServiceRequest {
   abandon?: boolean;
   action?: "check" | "abandon";
@@ -3629,6 +3757,8 @@ export interface Server {
 export interface ServiceBinding {
   dynamicGroupId?: string;
   envId?: string;
+  groupHosts?: string[];
+  groupMissing?: boolean;
   hosts?: string[];
   id?: string;
   port?: number;
@@ -3727,6 +3857,45 @@ export interface SessionView {
 export interface Setting {
   key: string;
   value: string;
+}
+
+export interface SheetExportRequest {
+  ids?: string[];
+}
+
+export interface SheetImportChange {
+  column: string;
+  from: string;
+  to: string;
+}
+
+export interface SheetImportLine {
+  action: "create" | "update" | "same" | "error";
+  changes?: SheetImportChange[];
+  name: string;
+  problems?: SheetImportProblem[];
+  row: number;
+}
+
+export interface SheetImportProblem {
+  column: string;
+  message: string;
+}
+
+export interface SheetImportRequest {
+  file: string;
+  previewId?: string;
+}
+
+export interface SheetImportResult {
+  applied: boolean;
+  created: number;
+  failed: number;
+  ignoredColumns?: string[];
+  previewId: string;
+  rows?: SheetImportLine[];
+  unchanged: number;
+  updated: number;
 }
 
 export interface SignoffRequest {
@@ -4279,6 +4448,17 @@ export interface UpdateHostLifecycleRequest {
   reason?: string;
   revision?: number;
   status: "planned" | "active" | "maintenance" | "retired";
+}
+
+export interface UpdateHostRequest {
+  address?: string;
+  description?: string;
+  hostName?: string;
+  labels?: Record<string, unknown>;
+  regionId?: string;
+  revision: number;
+  securityZoneId?: string;
+  topologyNodeId?: string;
 }
 
 export interface UpdateProjectConfigRequest {
@@ -4853,6 +5033,9 @@ export interface APIPaths {
     get: { operationId: "getEnvironmentsProjectCmdbDynamicGroups"; scope: "environment"; error: ErrorEnvelope };
     post: { operationId: "postEnvironmentsProjectCmdbDynamicGroups"; scope: "environment"; error: ErrorEnvelope };
   };
+  "/environments/{project}/cmdb/dynamic-groups/preview": {
+    post: { operationId: "postEnvironmentsProjectCmdbDynamicGroupsPreview"; scope: "environment"; error: ErrorEnvelope };
+  };
   "/environments/{project}/cmdb/dynamic-groups/{id}": {
     delete: { operationId: "deleteEnvironmentsProjectCmdbDynamicGroupsId"; scope: "environment"; error: ErrorEnvelope };
     put: { operationId: "putEnvironmentsProjectCmdbDynamicGroupsId"; scope: "environment"; error: ErrorEnvelope };
@@ -4868,6 +5051,15 @@ export interface APIPaths {
   "/environments/{project}/cmdb/processes": {
     get: { operationId: "getEnvironmentsProjectCmdbProcesses"; scope: "environment"; error: ErrorEnvelope };
     post: { operationId: "postEnvironmentsProjectCmdbProcesses"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/cmdb/processes/export": {
+    post: { operationId: "postEnvironmentsProjectCmdbProcessesExport"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/cmdb/processes/import": {
+    post: { operationId: "postEnvironmentsProjectCmdbProcessesImport"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/cmdb/processes/import-template": {
+    get: { operationId: "getEnvironmentsProjectCmdbProcessesImportTemplate"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{project}/cmdb/processes/{id}": {
     delete: { operationId: "deleteEnvironmentsProjectCmdbProcessesId"; scope: "environment"; error: ErrorEnvelope };
@@ -5219,11 +5411,27 @@ export interface APIPaths {
     get: { operationId: "getEnvironmentsProjectHosts"; scope: "environment"; error: ErrorEnvelope };
     post: { operationId: "postEnvironmentsProjectHosts"; scope: "environment"; error: ErrorEnvelope };
   };
+  "/environments/{project}/hosts/batch-assign": {
+    post: { operationId: "postEnvironmentsProjectHostsBatchAssign"; scope: "environment"; error: ErrorEnvelope };
+  };
   "/environments/{project}/hosts/batch-delete": {
     post: { operationId: "postEnvironmentsProjectHostsBatchDelete"; scope: "environment"; error: ErrorEnvelope };
   };
+  "/environments/{project}/hosts/batch-lifecycle": {
+    post: { operationId: "postEnvironmentsProjectHostsBatchLifecycle"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/hosts/export": {
+    post: { operationId: "postEnvironmentsProjectHostsExport"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/hosts/import": {
+    post: { operationId: "postEnvironmentsProjectHostsImport"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/hosts/import-template": {
+    get: { operationId: "getEnvironmentsProjectHostsImportTemplate"; scope: "environment"; error: ErrorEnvelope };
+  };
   "/environments/{project}/hosts/{hostId}": {
     get: { operationId: "getEnvironmentsProjectHostsHostId"; scope: "resource"; error: ErrorEnvelope };
+    put: { operationId: "putEnvironmentsProjectHostsHostId"; scope: "resource"; error: ErrorEnvelope };
   };
   "/environments/{project}/hosts/{hostId}/lifecycle": {
     put: { operationId: "putEnvironmentsProjectHostsHostIdLifecycle"; scope: "resource"; error: ErrorEnvelope };

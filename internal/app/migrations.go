@@ -9,6 +9,7 @@ import (
 	"hiops/internal/cmdb/catalog"
 	"hiops/internal/cmdb/collect"
 	"hiops/internal/cmdb/host"
+	"hiops/internal/cmdb/region"
 	"hiops/internal/configcenter"
 	"sync"
 
@@ -187,7 +188,7 @@ func SchemaMigrations() []store.Migration {
 		{Version: 98, Name: "1.9.13.535 部署规格历史、SQL 版本表与三方齐套配置表", DDL: v535BusinessTablesSchema, PerEnvironment: true},
 		{Version: 99, Name: "对象存储单仓库协议/区域与通知表 1.9.13.535 字段对齐", DDL: v99ProtocolAndNotifySchema, PerEnvironment: true},
 		{Version: 100, Name: "自研服务检查定义、运行与结果", DDL: observe.ServiceCheckSchema, PerEnvironment: false},
-		{Version: 101, Name: "主机资产区域规则", DDL: catalog.RegionRuleSchema, PerEnvironment: false},
+		{Version: 101, Name: "主机资产区域规则", DDL: region.Schema, PerEnvironment: false},
 		{Version: 102, Name: "部署模板堆栈运维命令与状态检查配置", DDL: stack.StackOpsSchema, PerEnvironment: true},
 		{Version: 103, Name: "脚本仓库审批流程与节点签名登记同步状态", DDL: ops.ScriptRegistrySchema, PerEnvironment: true},
 		{Version: 104, Name: "环境接口调用规则与加密凭据存储", DDL: apicall.APICallRuleSchema, PerEnvironment: true},

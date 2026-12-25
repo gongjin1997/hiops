@@ -18,6 +18,10 @@ import (
 	auditpkg "hiops/internal/audit"
 	"hiops/internal/cmdb"
 	"hiops/internal/cmdb/catalog"
+	"hiops/internal/cmdb/definition"
+	"hiops/internal/cmdb/host"
+	"hiops/internal/cmdb/region"
+	"hiops/internal/cmdb/topology"
 	"hiops/internal/configcenter"
 	"hiops/internal/delivery/artifact"
 	"hiops/internal/delivery/engineering"
@@ -1437,27 +1441,7 @@ func (s *Server) buildHandler() http.Handler {
 	nodeSvc.RegisterNodeProvision(m)
 	httpx.RegisterAPI(m, s.routes, httpx.RouteSpec{Summary: "续读指定发布的事件流", Method: "GET", Pattern: "/environments/{project}/releases/{release}/events", Permission: perm.PermReleaseRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, relSvc.ReleaseEvents)
 	relSvc.RegisterChanges(m)
-	cmdbSvc := &cmdb.NativeService{
-		DB:          s.DB,
-		Routes:      s.routes,
-		ProjectAuth: iamSvc.Project,
-		LegacyAppID: s.LegacyAppID,
-		OpenScopedAppDB: func(ctx context.Context, project string) (*sql.DB, string, error) {
-			root := s.platformServer()
-			if project == "" {
-				project = root.LegacyProject()
-			}
-			if root.options.EnvironmentDSN == "" && project == root.LegacyProject() {
-				return root.DB, root.LegacyAppID(), nil
-			}
-			scoped, err := root.legacyEnvironment(ctx, project)
-			if err != nil {
-				return nil, "", err
-			}
-			return scoped.db, scoped.server.LegacyAppID(), nil
-		},
-	}
-	cmdbSvc.RegisterNativeRoutes(m)
+	(&cmdb.NativeService{DB: s.DB, Routes: s.routes, ProjectAuth: iamSvc.Project}).RegisterNativeRoutes(m)
 	envSvc.RegisterEnvironment(m)
 	flowSvc := s.FlowService()
 	flowSvc.RegisterFlows(m)
@@ -1480,13 +1464,11 @@ func (s *Server) buildHandler() http.Handler {
 		}
 		return target.DB, target.LegacyAppID(), nil
 	}
-	catalog.V1API{
-		ControlDB:     s.DB,
-		CredentialKey: s.options.Delivery.CredentialKey,
-		Routes:        s.routes,
-		ProjectAuth:   iamSvc.Project,
-		OpenEnvDB:     openEnvDB,
-	}.RegisterRoutes(m)
+	assets := catalog.API{Routes: s.routes, ProjectAuth: iamSvc.Project, OpenEnvDB: openEnvDB}
+	host.API{API: assets}.Register(m)
+	topology.API{API: assets}.Register(m)
+	region.API{API: assets}.Register(m)
+	definition.API{API: assets}.Register(m)
 	configcenter.V1API{
 		ControlDB:     s.DB,
 		CredentialKey: s.options.Delivery.CredentialKey,

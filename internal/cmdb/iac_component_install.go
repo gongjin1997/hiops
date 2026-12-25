@@ -51,7 +51,7 @@ func ReportIACInstallAsset(ctx context.Context, tx *sql.Tx, app, actor, id, name
 			input["pip"] = master
 		}
 		input["id"] = id
-		_, err := host.UpdateManagedHost(ctx, tx, app, actor, input, false)
+		_, err := host.UpdateManagedHost(ctx, tx, app, actor, input)
 		return err
 	}
 	input["host_name"], input["host_innerip"], input["pip"] = name, address, master
@@ -67,7 +67,7 @@ func matchingManagedHost(ctx context.Context, tx *sql.Tx, app string, name, addr
 	p := catalog.Where(catalog.HostKind)
 	p.Match("appid", app)
 	p.Add("lower(payload->>'host_name')=?", strings.ToLower(name))
-	matches, err := catalog.Many(ctx, tx, p, "seq", 2, 0)
+	matches, err := catalog.All(ctx, tx, p, "seq")
 	if err != nil {
 		return nil, err
 	}

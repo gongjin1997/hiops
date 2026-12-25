@@ -5,10 +5,12 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"hiops/internal/cmdb/catalog"
 	"net/netip"
 	"strings"
 	"time"
+
+	"hiops/internal/cmdb/catalog"
+	"hiops/internal/cmdb/region"
 )
 
 var ErrHostEnrollmentAsset = errors.New("当前应用的主机资产不存在、身份不唯一或已经变更")
@@ -90,7 +92,7 @@ func MarkHostEnrollmentObservedWithNode(ctx context.Context, tx *sql.Tx, project
 	if project == "" {
 		project = app
 	}
-	if _, _, _, err = catalog.ApplyRegionRulesToHostTx(ctx, tx, project, host, time.Now().UTC()); err != nil {
+	if _, err = region.ApplyTo(ctx, tx, project, host, time.Now().UTC()); err != nil {
 		return err
 	}
 	catalog.AssetChanges(host, actor, false)

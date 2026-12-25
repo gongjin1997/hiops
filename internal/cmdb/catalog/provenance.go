@@ -109,6 +109,14 @@ func RecordHostFieldSources(host doc, keys []string, source string, now time.Tim
 	}
 }
 
+// ForgetHostFieldSources 忘掉这些字段是怎么来的，之后采集和规则可以改它们。
+func ForgetHostFieldSources(host doc, keys []string) {
+	sources := ensureFieldSourcesMap(host)
+	for _, key := range keys {
+		delete(sources, key)
+	}
+}
+
 // IsManualHostField reports whether key was manually authored on host and currently holds a value.
 func IsManualHostField(host doc, key string) bool {
 	if host == nil || isEmptyHostValue(host[key]) {

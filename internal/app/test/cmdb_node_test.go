@@ -25,6 +25,7 @@ import (
 
 	"hiops/internal/cmdb/catalog"
 	"hiops/internal/cmdb/host"
+	"hiops/internal/cmdb/region"
 	"hiops/internal/delivery/wire"
 )
 
@@ -536,7 +537,7 @@ func TestHostCollectionDefaultOnProvenanceAndRegionRules(t *testing.T) {
 		"targetTopologyNode": "topo-edge-web",
 	}, admin, 200, &updatedRule)
 
-	var preview catalog.ReclassifyReport
+	var preview region.ReclassifyReport
 	identityRequest(t, h, "POST", "/api/v1/environments/main/region-rules/reclassify/preview", map[string]any{}, admin, 200, &preview)
 	if !preview.Preview || preview.MatchedHosts != 1 || preview.UpdatedHosts != 1 || len(preview.Items) != 1 {
 		t.Fatalf("unexpected reclassify preview: %+v", preview)
@@ -551,7 +552,7 @@ func TestHostCollectionDefaultOnProvenanceAndRegionRules(t *testing.T) {
 	}
 
 	// Apply reclassify -> updates non-manual security_area/topology_node, preserves manual region_code!
-	var applied catalog.ReclassifyReport
+	var applied region.ReclassifyReport
 	identityRequest(t, h, "POST", "/api/v1/environments/main/region-rules/reclassify/apply", map[string]any{}, admin, 200, &applied)
 	if applied.Preview || applied.UpdatedHosts != 1 {
 		t.Fatalf("unexpected reclassify apply result: %+v", applied)

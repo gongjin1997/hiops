@@ -337,6 +337,7 @@ type predicate struct {
 	Table      string
 	Conditions []string
 	Args       []any
+	Lock       bool // 读出来要改，锁住这些行
 }
 
 func Where(kind string) predicate {
@@ -358,10 +359,12 @@ func (p *predicate) Optional(key, value string) {
 }
 func (p predicate) SQL() string { return strings.Join(p.Conditions, " AND ") }
 
-func Many(ctx context.Context, q reader, p predicate, sort string, limit, offset int) ([]doc, error) {
-	p.Args = append(p.Args, limit, offset)
-	statement := fmt.Sprintf("SELECT payload FROM %s WHERE %s ORDER BY %s LIMIT $%d OFFSET $%d",
-		p.Table, p.SQL(), sort, len(p.Args)-1, len(p.Args))
+// All 读出全部符合条件的记录，不截断。
+func All(ctx context.Context, q reader, p predicate, sort string) ([]doc, error) {
+	statement := "SELECT payload FROM " + p.Table + " WHERE " + p.SQL() + " ORDER BY " + sort
+	if p.Lock {
+		statement += " FOR UPDATE"
+	}
 	rows, err := q.QueryContext(ctx, statement, p.Args...)
 	if err != nil {
 		return nil, err

@@ -32,6 +32,12 @@ func main() {
 		}
 		os.Exit(1)
 	}
+	if conflicts := openapi.SchemaConflicts(openapi.RegisteredFragments()); len(conflicts) > 0 {
+		for _, c := range conflicts {
+			fmt.Fprintln(os.Stderr, "组件重名，内容不同，给其中一个 Go 类型换个名字:", c)
+		}
+		os.Exit(1)
+	}
 	if *jsonOutput {
 		enc := json.NewEncoder(os.Stdout)
 		enc.SetIndent("", "  ")

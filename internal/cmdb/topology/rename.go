@@ -1,0 +1,185 @@
+package topology
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"strings"
+
+	"github.com/lib/pq"
+
+	"hiops/internal/cmdb/catalog"
+)
+
+// Rename runs under Run's catalog lock, permission recheck and transaction.
+// The row lock precedes the comparison so a waiting writer sees the committed
+// name. Only standalone records with an unambiguous owner can be addressed.
+func (t tree) rename(ctx context.Context, tx *sql.Tx, id, expected, name, updatedAt string) error {
+	if id == "" || strings.TrimSpace(id) != id || strings.ContainsRune(id, 0) ||
+		id == "all" || id == "unassigned" || strings.HasPrefix(id, "biz:") || strings.HasPrefix(id, "res:") {
+		return sql.ErrNoRows
+	}
+	var current string
+	err := tx.QueryRowContext(ctx, `SELECT payload->>'name' FROM cmdb_topology_nodes
+ WHERE id=$3 AND `+owned+`
+ AND payload->'id'=to_jsonb($3::text)
+ AND jsonb_typeof(payload->'name')='string'
+ AND coalesce(payload->'child','null') IN ('null','[]')
+ AND coalesce(payload->'children','null') IN ('null','[]')
+ AND coalesce(payload->'scope','null') NOT IN ('"0"'::jsonb,'0'::jsonb)
+ AND coalesce(payload->>'objId','') <> 'm_tenant'
+ AND coalesce(payload->>'obj_id','') <> 'm_tenant'
+ AND coalesce(payload->>'builtin','false') IN ('false','0','')
+ AND coalesce(payload->>'builtIn','false') IN ('false','0','')
+ AND coalesce(payload->>'isBuiltin','false') IN ('false','0','')
+ AND coalesce(payload->>'isBuiltIn','false') IN ('false','0','')
+ FOR UPDATE`, t.App, t.Env, id).Scan(&current)
+	if err != nil {
+		return err
+	}
+	current = strings.TrimSpace(current)
+	if current == "" {
+		return sql.ErrNoRows
+	}
+
+	// A legacy embedded identity can collide with an independent row ID.
+	// Never rename a branch through its synthesized tree address.
+	var nested bool
+	err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM cmdb_topology_nodes
+ WHERE `+referenceScope+` AND (payload ? 'child' OR payload ? 'children')
+ AND EXISTS(SELECT 1 FROM jsonb_path_query(jsonb_build_array(payload->'child',payload->'children'),
+ 'strict $.** ? (@.type() == "object")') AS c(item)
+ WHERE item->>'id'=$3 OR item->>'instId'=$3 OR item->>'inst_id'=$3))`, t.App, t.Env, id).Scan(&nested)
+	if err != nil {
+		return err
+	}
+	if nested {
+		return sql.ErrNoRows
+	}
+	if current != expected {
+		return conflict("topology_name_changed", "节点名称已变更，请刷新后重试")
+	}
+	detail := map[string]any{"oldName": current, "name": name}
+	if current != name {
+		if detail["relinked"], err = t.relink(ctx, tx, id, current); err != nil {
+			return err
+		}
+		// 剩下的按名称引用换不了编号，改名会让它们对不上；新名称也可能被原来对不上的引用认成这个节点。
+		var source string
+		err = tx.QueryRowContext(ctx, renameReferences, t.App, t.Env, pq.Array([]string{current, name}), trimCharacters).Scan(&source)
+		if err != nil {
+			return err
+		}
+		if source != "" {
+			return conflict("topology_name_referenced", source+"按名称引用了这个节点，请先改掉再重命名")
+		}
+	}
+	var stored string
+	err = tx.QueryRowContext(ctx, `UPDATE cmdb_topology_nodes
+ SET payload=payload||jsonb_build_object('name',$4::text,'updatedBy',$5::text,'updatedAt',$6::text)
+ WHERE id=$3 AND `+owned+` RETURNING payload->>'name'`, t.App, t.Env, id, name, t.Actor.ID, updatedAt).Scan(&stored)
+	if err != nil {
+		return err
+	}
+	if stored != name {
+		return errors.New("拓扑名称更新结果不一致")
+	}
+	return t.Audit(ctx, tx, "cmdb.topology.rename", id, detail)
+}
+
+// relink 把按名称指向这个节点的主机、动态分组和区域规则改成按编号指，返回改了几处。
+// 有重名节点时说不清指的是谁，不改。
+func (t tree) relink(ctx context.Context, tx *sql.Tx, id, name string) (int64, error) {
+	nodes, err := Load(ctx, tx, t.Env, t.App)
+	if err != nil {
+		return 0, err
+	}
+	if same := nodes.byName[name]; len(same) != 1 || same[0].ID != id {
+		return 0, nil
+	}
+	links, err := t.hostsNaming(ctx, tx, nodes, name)
+	if err != nil {
+		return 0, err
+	}
+	var changed int64
+	run := func(query string, args ...any) error {
+		result, err := tx.ExecContext(ctx, query, args...)
+		if err != nil {
+			return err
+		}
+		n, err := result.RowsAffected()
+		changed += n
+		return err
+	}
+	for node, hosts := range links {
+		if err = run(`UPDATE cmdb_instances SET payload=(payload-$3::text[])||jsonb_build_object('topology_node',$2::text)
+ WHERE kind='cmdb_host_t' AND id=ANY($1)`, pq.Array(hosts), node, pq.Array(hostKeys)); err != nil {
+			return changed, err
+		}
+	}
+	if err = run(`UPDATE cmdb_dynamic_groups SET payload=jsonb_set(payload,'{conditions}',(SELECT jsonb_agg(
+  CASE WHEN `+namedCondition+` AND c->>'op' IN ('equals','notEquals') THEN c||jsonb_build_object('value',$5::text) ELSE c END ORDER BY n)
+  FROM jsonb_array_elements(payload->'conditions') WITH ORDINALITY e(c,n)))
+ WHERE `+owned+` AND jsonb_typeof(payload->'conditions')='array'
+ AND EXISTS(SELECT 1 FROM jsonb_array_elements(payload->'conditions') c WHERE `+namedCondition+` AND c->>'op' IN ('equals','notEquals'))`,
+		t.App, t.Env, pq.Array([]string{name}), trimCharacters, id); err != nil {
+		return changed, err
+	}
+	return changed, run(`UPDATE cmdb_region_rules SET target_topology_node=$3 WHERE project_id=$1 AND btrim(target_topology_node,$4)=$2`, t.Env, name, id, trimCharacters)
+}
+
+// hostsNaming 找出写着这个名称的主机，按它们现在挂的节点分好。
+func (t tree) hostsNaming(ctx context.Context, tx *sql.Tx, nodes Directory, name string) (map[string][]string, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT id,payload FROM cmdb_instances WHERE kind='cmdb_host_t' AND `+owned+`
+ AND EXISTS(SELECT 1 FROM unnest($3::text[]) k WHERE btrim(payload->>k,$5)=$4) ORDER BY id FOR UPDATE`, t.App, t.Env, pq.Array(hostKeys), name, trimCharacters)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	links := map[string][]string{}
+	for rows.Next() {
+		var id string
+		var raw []byte
+		var host catalog.Doc
+		if err = rows.Scan(&id, &raw); err != nil {
+			return nil, err
+		}
+		if err = json.Unmarshal(raw, &host); err != nil {
+			return nil, err
+		}
+		if node, ok := nodes.Of(host); ok {
+			links[node.ID] = append(links[node.ID], id)
+		}
+	}
+	return links, rows.Err()
+}
+
+// Include Unicode whitespace used by strings.TrimSpace and the asset tree.
+const trimCharacters = " \t\r\n\v\f\u0085\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff"
+
+// namedCondition 是“动态分组的这个条件 c 写的是节点名称”，namedGroup 是“这个动态分组按名称指着节点”，
+// $3 是名称，$4 是要去掉的空白。
+const (
+	namedCondition = `c->>'field'='topologyNode' AND lower(btrim(c->>'value',$4)) IN (SELECT lower(v) FROM unnest($3::text[]) v)`
+	namedGroup     = `payload->>'matchField' IN ('topologyNode','topology_node','businessGroup','business_group')
+  AND lower(btrim(payload->>'matchPattern',$4)) IN (SELECT lower(v) FROM unnest($3::text[]) v)
+  OR EXISTS(SELECT 1 FROM jsonb_path_query(payload,'$.conditions[*]') AS q(c) WHERE ` + namedCondition + `)`
+)
+
+// Return only the category, never the matching host, rule or another row's contents.
+const renameReferences = `SELECT CASE
+ WHEN EXISTS(SELECT 1 FROM cmdb_instances WHERE kind='cmdb_host_t' AND ` + referenceScope + ` AND (
+    btrim(payload->>'topology_node',$4)=ANY($3::text[]) OR btrim(payload->>'topologyNode',$4)=ANY($3)
+ OR btrim(payload->>'business_group',$4)=ANY($3) OR btrim(payload->>'businessGroup',$4)=ANY($3)
+ OR EXISTS(SELECT 1 FROM jsonb_path_query(payload,'$.service_group[*]') AS g(item)
+     WHERE btrim(item->>'group_name',$4)=ANY($3) OR btrim(item->>'groupName',$4)=ANY($3))))
+ THEN '主机或服务分组'
+ WHEN EXISTS(SELECT 1 FROM cmdb_dynamic_groups WHERE ` + referenceScope + `
+ AND (` + namedGroup + `))
+ THEN '动态分组'
+ WHEN EXISTS(SELECT 1 FROM cmdb_region_rules WHERE project_id=$2 AND btrim(target_topology_node,$4)=ANY($3))
+ THEN '区域规则'
+ WHEN EXISTS(SELECT 1 FROM cmdb_inventory_assets WHERE project_id=$2 AND btrim(business_group,$4)=ANY($3))
+ THEN '资产台账'
+ ELSE '' END`

@@ -5,869 +5,37 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"log"
+	"fmt"
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
 
 	"github.com/lib/pq"
 
-	"hiops/internal/agentproto"
-	"hiops/internal/audit"
-	"hiops/internal/httpx"
-
 	"hiops/internal/cmdb/catalog"
-	"hiops/internal/iam/perm"
+	"hiops/internal/httpx"
 	"hiops/internal/iam/token"
 	"hiops/internal/store"
 )
 
-// HostAggregationControlSchema registers control-plane schema extensions for unified
-// host identity, 1:1 Go node linking, and host-scoped resource requests (方案 6.1).
-const HostAggregationControlSchema = `
-ALTER TABLE nodes ADD COLUMN IF NOT EXISTS host_asset_id text NOT NULL DEFAULT '';
-ALTER TABLE nodes ADD COLUMN IF NOT EXISTS retired_at timestamptz;
-CREATE INDEX IF NOT EXISTS nodes_project_host_asset ON nodes(project_id, host_asset_id) WHERE host_asset_id <> '';
-ALTER TABLE inventory_requests DROP CONSTRAINT IF EXISTS inventory_requests_project_id_asset_id_fkey;
-ALTER TABLE inventory_requests ADD COLUMN IF NOT EXISTS asset_name text NOT NULL DEFAULT '';
-`
-
-// HostAggregationEnvSchema drops the obsolete master-data-to-CMDB push queue (方案 6.13, P4-04).
-const HostAggregationEnvSchema = `
-DROP TABLE IF EXISTS legacy_cmdb_push;
-`
-
-func hostRevision(host catalog.Doc) int {
-	rev := int(catalog.HostInt64(host["revision"]))
-	if rev < 1 {
-		return 1
-	}
-	return rev
-}
-
-func updateSaltPip(host catalog.Doc, masterID int64, remove bool) {
-	master := strconv.FormatInt(masterID, 10)
-	var parts []string
-	seen := map[string]bool{}
-	for raw := range strings.SplitSeq(host.Str("pip"), ",") {
-		item := strings.TrimSpace(raw)
-		if item == "" || seen[item] || remove && item == master {
-			continue
+// change 在一个事务里改主机：先拿锁、复核权限，再执行 do。
+func change(w http.ResponseWriter, r *http.Request, scope catalog.Scope, do func(*sql.Tx) error) bool {
+	return scope.Write(w, r, missingHost, func(tx *sql.Tx) error {
+		if err := admit(r, tx, scope); err != nil {
+			return err
 		}
-		seen[item] = true
-		parts = append(parts, item)
-	}
-	if !remove && !seen[master] {
-		parts = append(parts, master)
-	}
-	if len(parts) > 0 {
-		host["pip"] = strings.Join(parts, ",")
-	} else {
-		delete(host, "pip")
-	}
+		return do(tx)
+	})
 }
 
-// SyncHostSaltChannelTx updates a CMDB host document's Salt execution channel fields
-// when a Salt Minion binding is written (masterID > 0) or removed (masterID == 0).
-// When binding, it also ensures masterID is present in payload.pip while preserving
-// any existing comma-separated master IDs.
-func SyncHostSaltChannelTx(ctx context.Context, envTx *sql.Tx, app, hostID string, masterID int64, minionID, actor string) error {
-	return updateHostSaltTx(ctx, envTx, app, hostID, masterID, minionID, actor, false)
-}
-
-// ClearDeletedSaltMasterTx prunes a deleted master without disturbing another binding.
-func ClearDeletedSaltMasterTx(ctx context.Context, envTx *sql.Tx, app, hostID string, masterID int64, actor string) error {
-	return updateHostSaltTx(ctx, envTx, app, hostID, masterID, "", actor, true)
-}
-
-func updateHostSaltTx(ctx context.Context, envTx *sql.Tx, app, hostID string, masterID int64, minionID, actor string, deleted bool) error {
-	if envTx == nil || hostID == "" {
-		return nil
-	}
-	var raw []byte
-	err := envTx.QueryRowContext(ctx, `SELECT payload FROM cmdb_instances WHERE kind=$1 AND payload->>'appid'=$2 AND id=$3 FOR UPDATE`,
-		catalog.HostKind, app, hostID).Scan(&raw)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil
-	}
-	if err != nil {
+// admit 让改主机的请求排队：发布、退役、删除、登记使用拿的是同一把锁。等到锁以后重新查环境、
+// 成员和登录状态，不用排队之前看到的结果。
+func admit(r *http.Request, tx *sql.Tx, scope catalog.Scope) error {
+	ctx, actor := r.Context(), scope.Actor
+	if err := store.LockReleaseProject(ctx, tx, scope.Env); err != nil {
 		return err
 	}
-	var host catalog.Doc
-	if err = json.Unmarshal(raw, &host); err != nil {
-		return err
-	}
-	if deleted {
-		updateSaltPip(host, masterID, true)
-		if catalog.HostInt64(host["salt_master_id"]) == masterID {
-			delete(host, "salt_master_id")
-			delete(host, "salt_minion_id")
-		}
-	} else if masterID > 0 && strings.TrimSpace(minionID) != "" {
-		host["salt_master_id"] = masterID
-		host["salt_minion_id"] = strings.TrimSpace(minionID)
-		updateSaltPip(host, masterID, false)
-	} else {
-		delete(host, "salt_master_id")
-		delete(host, "salt_minion_id")
-	}
-	host["channel_type"] = catalog.ComputeHostChannelType(host)
-	if host.Str("lifecycle_status") == "" {
-		host["lifecycle_status"] = catalog.HostLifecycleActive
-	}
-	if actor != "" {
-		catalog.AssetChanges(host, actor, false)
-	}
-	return catalog.Persist(ctx, envTx, catalog.HostKind, host, true)
-}
-
-// CheckHostRetirableTx enforces 方案 6.1 retirement guards: a host with pending or
-// assigned resource requests or in-flight release/ops/salt/node tasks cannot be retired.
-func CheckHostRetirableTx(ctx context.Context, controlQ, envQ catalog.Reader, project, app string, host catalog.Doc) (string, error) {
-	return hostBusyReason(ctx, controlQ, envQ, project, app, host, "退役")
-}
-
-// hostBusyReason returns why the host cannot be retired or deleted right now;
-// verb names the refused action in the message (退役 or 删除).
-func hostBusyReason(ctx context.Context, controlQ, envQ catalog.Reader, project, app string, host catalog.Doc, verb string) (string, error) {
-	if host == nil {
-		return "", catalog.Invalid("主机资产不存在")
-	}
-	hostID := host.Str("id")
-	nativeAssetID := host.Str("native_asset_id")
-	hostName := host.Str("host_name")
-	hostIP := host.Str("host_innerip")
-	nodeID := host.Str("go_node_id")
-
-	assetIDs := []string{hostID}
-	if nativeAssetID != "" && nativeAssetID != hostID {
-		assetIDs = append(assetIDs, nativeAssetID)
-	}
-
-	// 1. Check pending or assigned resource requests in control DB.
-	var hasReq bool
-	if err := controlQ.QueryRowContext(ctx, `SELECT EXISTS(
-		SELECT 1 FROM approval_resource_requests
-		WHERE project_id=$1 AND asset_id=ANY($2::text[]) AND state IN ('requested','assigned')
-	)`, project, pq.Array(assetIDs)).Scan(&hasReq); err != nil {
-		return "", err
-	}
-	if hasReq {
-		return "主机仍有未结或已分配的资源申请，无法" + verb, nil
-	}
-
-	// Collect all matching Go node IDs (linked by go_node_id, host_asset_id, or exact name+address).
-	nodeIDs := []string{}
-	seenNode := map[string]bool{}
-	if nodeID != "" {
-		nodeIDs = append(nodeIDs, nodeID)
-		seenNode[nodeID] = true
-	}
-	rows, err := controlQ.QueryContext(ctx, `SELECT id FROM node_agents
-		WHERE project_id=$1 AND (
-			host_asset_id=$2
-			OR ($3<>'' AND name=$3 AND ($4='' OR address=$4))
-		)`, project, hostID, hostName, hostIP)
-	if err != nil {
-		return "", err
-	}
-	for rows.Next() {
-		var nid string
-		if err = rows.Scan(&nid); err != nil {
-			rows.Close()
-			return "", err
-		}
-		if nid != "" && !seenNode[nid] {
-			seenNode[nid] = true
-			nodeIDs = append(nodeIDs, nid)
-		}
-	}
-	if err = rows.Err(); err != nil {
-		rows.Close()
-		return "", err
-	}
-	if err = rows.Close(); err != nil {
-		return "", err
-	}
-
-	// 2. Check in-flight release tasks and node lifecycle/install tasks in control DB.
-	if len(nodeIDs) > 0 {
-		var busyControl bool
-		err := controlQ.QueryRowContext(ctx, `SELECT
-			EXISTS(SELECT 1 FROM release_tasks WHERE node_id=ANY($1::text[]) AND status IN ('queued','running'))
-			OR EXISTS(SELECT 1 FROM node_service_operations WHERE node_id=ANY($1::text[]) AND status IN ('queued','leased'))
-			OR EXISTS(SELECT 1 FROM node_agent_installs WHERE node_id=ANY($1::text[]) AND status IN ('queued','leased'))`, pq.Array(nodeIDs)).Scan(&busyControl)
-		if err != nil {
-			return "", err
-		}
-		if busyControl {
-			return "主机仍有在途发布任务或节点操作，无法" + verb, nil
-		}
-	}
-
-	// 3. Check in-flight basic ops jobs and Salt jobs in env DB.
-	if envQ != nil {
-		basicTable := "ops_basic_targets"
-		if catalog.TableExistsIn(ctx, envQ, basicTable) {
-			var busyBasic bool
-			err := envQ.QueryRowContext(ctx, `SELECT EXISTS(
-				SELECT 1 FROM `+basicTable+`
-				WHERE status IN ('queued','running')
-				  AND (
-					(coalesce(cardinality($1::text[]),0)>0 AND node_id=ANY($1::text[]))
-					OR ($2<>'' AND node_name=$2 AND ($3='' OR address=$3))
-				  )
-			)`, pq.Array(nodeIDs), hostName, hostIP).Scan(&busyBasic)
-			if err != nil {
-				return "", err
-			}
-			if busyBasic {
-				return "主机仍有在途运维作业，无法" + verb, nil
-			}
-		}
-		for _, saltCheck := range []struct {
-			table  string
-			states []string
-		}{
-			{"node_salt_op_targets", []string{"ready", "submitting", "accepted"}},
-			{"node_salt_file_targets", []string{"ready", "submitting", "accepted", "checking"}},
-		} {
-			if !catalog.TableExistsIn(ctx, envQ, saltCheck.table) {
-				continue
-			}
-			var busySalt bool
-			err := envQ.QueryRowContext(ctx, `SELECT EXISTS(
-				SELECT 1 FROM `+saltCheck.table+`
-				WHERE state=ANY($1::text[]) AND (asset_id=$2 OR ($3<>'' AND host_name=$3))
-			)`, pq.Array(saltCheck.states), hostID, hostName).Scan(&busySalt)
-			if err != nil {
-				return "", err
-			}
-			if busySalt {
-				return "主机仍有在途 Salt 作业，无法" + verb, nil
-			}
-		}
-	}
-	return "", nil
-}
-
-func recordLifecycle(ctx context.Context, tx *sql.Tx, project, actor, hostID, action, from, to, reason string, revision int) error {
-	return audit.RecordEnv(ctx, tx, audit.Event{ProjectID: project, ActorID: actor, Action: action,
-		ResourceType: audit.InferResourceType(action), ResourceID: hostID, Outcome: "success",
-		Detail: map[string]any{"reason": strings.TrimSpace(reason), "revision": revision, "from": from, "to": to}})
-}
-
-func transitionHostLifecycle(ctx context.Context, controlTx, envTx *sql.Tx, project, app, actor, hostID, nextStatus, reason string, expected int) (catalog.Doc, error) {
-	status := catalog.NormalizeHostLifecycle(nextStatus)
-	if status == "" {
-		return nil, &httpx.ReleaseError{Status: 422, Message: "无效的主机生命周期状态，可选 planned、active、maintenance 或 retired"}
-	}
-	var raw []byte
-	err := envTx.QueryRowContext(ctx, `SELECT payload FROM cmdb_instances WHERE kind=$1 AND payload->>'appid'=$2 AND id=$3 FOR UPDATE`,
-		catalog.HostKind, app, hostID).Scan(&raw)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, &httpx.ReleaseError{Status: 404, Message: "主机资产不存在"}
-	}
-	if err != nil {
-		return nil, err
-	}
-	var host catalog.Doc
-	if err = json.Unmarshal(raw, &host); err != nil {
-		return nil, err
-	}
-	if expected != 0 && hostRevision(host) != expected {
-		return nil, httpx.ReleaseConflict("主机修订已变化，请刷新后重试")
-	}
-	current := catalog.NormalizeHostLifecycle(host.Str("lifecycle_status"))
-	if catalog.IsHostDocRetired(host) {
-		if status == catalog.HostLifecycleRetired {
-			// A-04: the host and its channels live in two databases that commit one
-			// after the other. Retiring an already retired host again finishes the
-			// channel part if an earlier attempt stopped half way.
-			return host, retireHostChannelsTx(ctx, controlTx, project, hostID, host)
-		}
-		return unretireHostTx(ctx, controlTx, envTx, project, app, actor, hostID, host, status, reason)
-	}
-	if status == catalog.HostLifecycleRetired {
-		reason = strings.TrimSpace(reason)
-		if !httpx.ChangeReason(reason) {
-			return nil, &httpx.ReleaseError{Status: 422, Message: "退役原因不能超过 2400 字节，也不能含空字符"}
-		}
-		blockReason, err := CheckHostRetirableTx(ctx, controlTx, envTx, project, app, host)
-		if err != nil {
-			return nil, err
-		}
-		if blockReason != "" {
-			return nil, httpx.ReleaseConflict(blockReason)
-		}
-		now := time.Now().UTC()
-		host["lifecycle_status"] = catalog.HostLifecycleRetired
-		host["retired_at"] = now.Format(time.RFC3339)
-		host["retired_by"] = actor
-		host["retire_reason"] = reason
-		host["revision"] = hostRevision(host) + 1
-		catalog.AssetChanges(host, actor, false)
-		if err = catalog.Persist(ctx, envTx, catalog.HostKind, host, true); err != nil {
-			return nil, err
-		}
-		if err = retireHostChannelsTx(ctx, controlTx, project, hostID, host); err != nil {
-			return nil, err
-		}
-		if err = recordLifecycle(ctx, controlTx, project, actor, hostID, "cmdb.host.retire", current, status, reason, hostRevision(host)); err != nil {
-			return nil, err
-		}
-		return host, nil
-	}
-	if current == status {
-		return host, nil
-	}
-	host["lifecycle_status"] = status
-	host["revision"] = hostRevision(host) + 1
-	catalog.AssetChanges(host, actor, false)
-	if err = catalog.Persist(ctx, envTx, catalog.HostKind, host, true); err != nil {
-		return nil, err
-	}
-	if err = recordLifecycle(ctx, controlTx, project, actor, hostID, "cmdb.host.lifecycle."+status, current, status, reason, hostRevision(host)); err != nil {
-		return nil, err
-	}
-	return host, nil
-}
-
-// unretireHostTx brings a retired host back to status (A-01). It is refused while
-// another host in use already has the same name or address; the linked node and
-// inventory asset are brought back with it.
-func unretireHostTx(ctx context.Context, controlTx, envTx *sql.Tx, project, app, actor, hostID string, host catalog.Doc, status, reason string) (catalog.Doc, error) {
-	other, err := FindHostMatch(ctx, envTx, app, host.Str("host_name"), host.Str("host_innerip"))
-	if err != nil {
-		return nil, err
-	}
-	if other != nil && other.Str("id") != hostID {
-		return nil, httpx.ReleaseConflict("已有同名或同地址的在用主机，不能恢复这台退役主机")
-	}
-	host["lifecycle_status"] = status
-	delete(host, "retired_at")
-	delete(host, "retired_by")
-	delete(host, "retire_reason")
-	host["revision"] = hostRevision(host) + 1
-	catalog.AssetChanges(host, actor, false)
-	if err = catalog.Persist(ctx, envTx, catalog.HostKind, host, true); err != nil {
-		return nil, err
-	}
-	nodeID := host.Str("go_node_id")
-	// Match the nodes the same way retireHostChannelsTx does. A node found only by
-	// name and address would otherwise stay retired and keep the host shown as retired.
-	if _, err = controlTx.ExecContext(ctx, `UPDATE node_agents SET retired_at=NULL
-		WHERE project_id=$1 AND retired_at IS NOT NULL AND (
-			($2<>'' AND id=$2)
-			OR host_asset_id=$3
-			OR ($4<>'' AND name=$4 AND ($5='' OR address=$5))
-		)`, project, nodeID, hostID, host.Str("host_name"), host.Str("host_innerip")); err != nil {
-		return nil, err
-	}
-	if _, err = controlTx.ExecContext(ctx, `UPDATE cmdb_inventory_assets SET retired_at=NULL, revision=revision+1
-		WHERE project_id=$1 AND retired_at IS NOT NULL AND (id=$2 OR ($3<>'' AND id=$3) OR ($4<>'' AND node_id=$4))`,
-		project, hostID, host.Str("native_asset_id"), nodeID); err != nil {
-		return nil, err
-	}
-	if err = recordLifecycle(ctx, controlTx, project, actor, hostID, "cmdb.host.unretire", catalog.HostLifecycleRetired, status, reason, hostRevision(host)); err != nil {
-		return nil, err
-	}
-	return host, nil
-}
-
-// retireHostChannelsTx marks the host's Go Agent nodes retired, so releases,
-// execution and enrollment block them at once, and keeps a mirrored legacy
-// inventory row in step. Retiring and deleting a host both use it.
-func retireHostChannelsTx(ctx context.Context, controlTx *sql.Tx, project, hostID string, host catalog.Doc) error {
-	nodeID := host.Str("go_node_id")
-	hostName, hostIP := host.Str("host_name"), host.Str("host_innerip")
-	if _, err := controlTx.ExecContext(ctx, `UPDATE node_agents SET retired_at=COALESCE(retired_at, now())
-			WHERE project_id=$1 AND (
-				($2<>'' AND id=$2)
-				OR host_asset_id=$3
-				OR ($4<>'' AND name=$4 AND ($5='' OR address=$5))
-			)`, project, nodeID, hostID, hostName, hostIP); err != nil {
-		return err
-	}
-	_, err := controlTx.ExecContext(ctx, `UPDATE cmdb_inventory_assets SET retired_at=COALESCE(retired_at, now()), revision=revision+1
-			WHERE project_id=$1 AND retired_at IS NULL AND (
-				id=$2 OR ($3<>'' AND id=$3) OR ($4<>'' AND node_id=$4)
-			)`, project, hostID, host.Str("native_asset_id"), nodeID)
-	return err
-}
-
-// HostAssetView is the unified /api/v1 representation of a host asset combining
-// CMDB identity, execution channel (Go Agent / Salt), lifecycle state, and master data.
-type HostAssetView struct {
-	ID                string         `json:"id" label:"主机编号" desc:"主机资产唯一标识"`
-	HostName          string         `json:"hostName" label:"主机名" desc:"环境内唯一主机名"`
-	Address           string         `json:"address" label:"IP 地址" desc:"主机内网或管理 IP 地址"`
-	LifecycleStatus   string         `json:"lifecycleStatus" label:"生命周期" desc:"主机当前生命周期状态（planned、active、maintenance、retired）"`
-	RetiredAt         string         `json:"retiredAt,omitempty" label:"退役时间" desc:"主机退役时间（RFC3339）"`
-	RetireReason      string         `json:"retireReason,omitempty" label:"退役原因" desc:"主机退役原因说明"`
-	Revision          int            `json:"revision" label:"修订版本" desc:"主机资产修订版本号"`
-	ChannelType       string         `json:"channelType" label:"执行通道" desc:"当前有效执行通道类型（agent、salt、none）"`
-	GoNodeID          string         `json:"goNodeId,omitempty" label:"Go Agent 节点编号" desc:"关联的 Go Agent 执行节点唯一编号"`
-	GoNodeEnvironment string         `json:"goNodeEnvironment,omitempty" label:"节点归属目标" desc:"Go Agent 节点登记的部署目标环境"`
-	GoNodeOnline      bool           `json:"goNodeOnline" label:"Go Agent 在线状态" desc:"Go Agent 节点最近两分钟内是否有有效心跳"`
-	SaltMasterID      int64          `json:"saltMasterId,omitempty" label:"Salt 主控编号" desc:"关联的 Salt Master 标识"`
-	SaltMinionID      string         `json:"saltMinionId,omitempty" label:"Salt Minion 标识" desc:"关联的 Salt Minion 名称"`
-	EnterpriseID      string         `json:"enterpriseId,omitempty" label:"企业编号" desc:"基础数据中的所属企业标识"`
-	RegionID          string         `json:"regionId,omitempty" label:"区域编号" desc:"基础数据中的所属区域标识"`
-	RegionCode        string         `json:"regionCode,omitempty" label:"区域编码" desc:"所属区域编码"`
-	RegionName        string         `json:"regionName,omitempty" label:"区域名称" desc:"所属区域展示名称"`
-	SecurityZoneID    string         `json:"securityZoneId,omitempty" label:"安全域编号" desc:"基础数据中的所属安全域标识"`
-	SecurityZoneName  string         `json:"securityZoneName,omitempty" label:"安全域名称" desc:"所属安全域展示名称"`
-	BusinessGroup     string         `json:"businessGroup,omitempty" label:"业务节点" desc:"所属业务分组或模块"`
-	TopologyNode      string         `json:"topologyNode,omitempty" label:"拓扑节点" desc:"关联的业务拓扑节点"`
-	OSInfo            string         `json:"osInfo,omitempty" label:"系统版本" desc:"采集到的操作系统版本信息"`
-	Arch              string         `json:"arch,omitempty" label:"架构" desc:"主机 CPU 架构"`
-	CPU               int64          `json:"cpu,omitempty" label:"CPU 核数" desc:"采集到的逻辑 CPU 核数"`
-	MemoryBytes       int64          `json:"memoryBytes,omitempty" label:"内存字节数" desc:"采集到的物理内存总容量（字节）"`
-	NativeAssetID     string         `json:"nativeAssetId,omitempty" label:"旧资产编号" desc:"兼容迁移前的原生资产编号"`
-	ActiveRequest     *HostReqView   `json:"activeRequest,omitempty" label:"当前使用登记" desc:"当前生效中的主机使用登记记录"`
-	FieldSources      map[string]any `json:"fieldSources,omitempty" label:"字段来源" desc:"各字段值的维护来源（采集、手工、规则）"`
-}
-
-// HostReqView represents a resource request attached to a host asset.
-type HostReqView struct {
-	ID            string    `json:"id" label:"使用登记编号" desc:"主机使用登记记录唯一标识"`
-	AssetID       string    `json:"assetId" label:"主机编号" desc:"关联的主机资产编号"`
-	AssetName     string    `json:"assetName" label:"主机名" desc:"关联的主机名称"`
-	Requester     string    `json:"requester" label:"登记人编号" desc:"发起登记的用户账号编号"`
-	RequesterName string    `json:"requesterName" label:"登记人姓名" desc:"发起登记的用户显示名称"`
-	Purpose       string    `json:"purpose" label:"使用用途" desc:"主机使用用途说明"`
-	State         string    `json:"state" label:"登记状态" desc:"使用登记状态（assigned、returned 及历史兼容状态）"`
-	Revision      int       `json:"revision" label:"修订版本" desc:"使用登记记录版本号"`
-	Reason        string    `json:"reason" label:"说明与审计依据" desc:"使用人、用途、到期时间或归还说明"`
-	CreatedAt     time.Time `json:"createdAt" label:"创建时间" desc:"登记记录创建时间"`
-	UpdatedAt     time.Time `json:"updatedAt" label:"更新时间" desc:"登记记录最近更新时间"`
-}
-
-func (s *NativeService) registerHostAssetRoutes(m *http.ServeMux) {
-	const p = "/environments/{project}/hosts"
-	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: p, Permission: perm.PermCMDBAssetRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "cmdb", Summary: "查询环境主机资产列表"}, s.handleListHosts)
-	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "POST", Pattern: p, Permission: perm.PermCMDBAssetWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "cmdb", Summary: "登记环境主机资产", Request: CreateHostRequest{}, Response: HostAssetView{}}, s.handleCreateHost)
-	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "POST", Pattern: p + "/batch-delete", Permission: perm.PermCMDBAssetWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "cmdb", Summary: "批量删除主机资产（标记删除，数据保留；有一台不能删时整批都不删）", Request: DeleteHostsRequest{}, Response: DeleteHostsResult{}}, s.handleDeleteHosts)
-	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: p + "/{hostId}", Permission: perm.PermCMDBAssetRead, Scope: httpx.ScopeResource, EnvParam: "project", ScopeParam: "hostId", Tag: "cmdb", Summary: "查询环境主机资产详情"}, s.handleGetHost)
-	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "PUT", Pattern: p + "/{hostId}/lifecycle", Permission: perm.PermCMDBAssetWrite, Scope: httpx.ScopeResource, EnvParam: "project", ScopeParam: "hostId", Tag: "cmdb", Summary: "变更主机生命周期状态", Request: UpdateHostLifecycleRequest{}, Response: HostAssetView{}}, s.handleHostLifecycle)
-	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: p + "/{hostId}/requests", Permission: perm.PermCMDBAssetRead, Scope: httpx.ScopeResource, EnvParam: "project", ScopeParam: "hostId", Tag: "cmdb", Summary: "查询主机使用登记记录"}, s.handleListHostRequests)
-	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "POST", Pattern: p + "/{hostId}/requests", Permission: perm.PermCMDBRequestCreate, Scope: httpx.ScopeResource, EnvParam: "project", ScopeParam: "hostId", Tag: "cmdb", Summary: "登记主机使用", Request: CreateHostUsageRequest{}, Response: HostReqView{}}, s.handleCreateHostRequest)
-	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "POST", Pattern: p + "/{hostId}/requests/{requestId}/return", Permission: perm.PermCMDBRequestCreate, Scope: httpx.ScopeResource, EnvParam: "project", ScopeParam: "hostId", Tag: "cmdb", Summary: "归还主机使用登记", Request: ReturnHostUsageRequest{}, Response: HostReqView{}}, s.handleReturnHostRequest)
-}
-
-func (s *NativeService) buildHostAssetViews(ctx context.Context, project, app string, envQ catalog.Reader, hosts []catalog.Doc) ([]HostAssetView, error) {
-	if len(hosts) == 0 {
-		return []HostAssetView{}, nil
-	}
-	// Load live Go node state for project.
-	type nodeLive struct {
-		id, name, address, env, hostAssetID string
-		online                              bool
-		retired                             bool
-	}
-	nodeByID := map[string]nodeLive{}
-	nodeByAsset := map[string]nodeLive{}
-	nodeByNameIP := map[[2]string]nodeLive{}
-	if rows, err := s.DB.QueryContext(ctx, `SELECT id, name, coalesce(address,''), environment, coalesce(host_asset_id,''),
-		(disabled_at IS NULL AND retired_at IS NULL AND last_seen IS NOT NULL AND last_seen >= statement_timestamp() - `+agentproto.OnlineWindowSQL+`),
-		(retired_at IS NOT NULL)
-		FROM node_agents WHERE project_id=$1`, project); err == nil {
-		for rows.Next() {
-			var nl nodeLive
-			if err = rows.Scan(&nl.id, &nl.name, &nl.address, &nl.env, &nl.hostAssetID, &nl.online, &nl.retired); err == nil {
-				nodeByID[nl.id] = nl
-				if nl.hostAssetID != "" {
-					nodeByAsset[nl.hostAssetID] = nl
-				}
-				nodeByNameIP[[2]string{strings.ToLower(nl.name), strings.TrimSpace(nl.address)}] = nl
-			}
-		}
-		_ = rows.Err()
-		rows.Close()
-	}
-
-	// Load live Salt bindings for app.
-	type saltLive struct {
-		masterID int64
-		minionID string
-	}
-	saltByAsset := map[string]saltLive{}
-	saltSynced := false
-	saltTable := "node_salt_minion_bindings"
-	if catalog.TableExistsIn(ctx, envQ, saltTable) {
-		if rows, err := envQ.QueryContext(ctx, `SELECT asset_id, master_id, minion_id FROM `+saltTable+` WHERE app_id=$1`, app); err == nil {
-			for rows.Next() {
-				var aid, mid string
-				var masterID int64
-				if err = rows.Scan(&aid, &masterID, &mid); err == nil {
-					saltByAsset[aid] = saltLive{masterID: masterID, minionID: mid}
-				}
-			}
-			if rows.Err() == nil {
-				saltSynced = true
-			}
-			rows.Close()
-		}
-	}
-
-	// Load master data lookup map.
-	masterByID := map[string]catalog.MasterDataNode{}
-	if nodes, err := catalog.ReadMasterDataNodes(ctx, envQ, app); err == nil {
-		for _, n := range nodes {
-			masterByID[n.SourceID] = n
-		}
-	}
-
-	// Load active (requested/assigned) resource requests for project.
-	reqByAsset := map[string]*HostReqView{}
-	if rows, err := s.DB.QueryContext(ctx, `SELECT r.id, r.asset_id, COALESCE(NULLIF(r.asset_name,''), r.asset_id),
-		r.requester, COALESCE(u.name, r.requester), r.purpose, r.state, r.revision, r.reason, r.created_at, r.updated_at
-		FROM approval_resource_requests r LEFT JOIN iam_users u ON u.id=r.requester
-		WHERE r.project_id=$1 AND r.state IN ('requested','assigned')
-		ORDER BY CASE r.state WHEN 'assigned' THEN 0 ELSE 1 END, r.updated_at DESC`, project); err == nil {
-		for rows.Next() {
-			var rv HostReqView
-			if err = rows.Scan(&rv.ID, &rv.AssetID, &rv.AssetName, &rv.Requester, &rv.RequesterName,
-				&rv.Purpose, &rv.State, &rv.Revision, &rv.Reason, &rv.CreatedAt, &rv.UpdatedAt); err == nil {
-				if _, exists := reqByAsset[rv.AssetID]; !exists {
-					copyRV := rv
-					reqByAsset[rv.AssetID] = &copyRV
-				}
-			}
-		}
-		_ = rows.Err()
-		rows.Close()
-	}
-
-	views := make([]HostAssetView, 0, len(hosts))
-	for _, h := range hosts {
-		id := h.Str("id")
-		v := HostAssetView{
-			ID:                id,
-			HostName:          h.Str("host_name"),
-			Address:           h.Str("host_innerip"),
-			LifecycleStatus:   catalog.NormalizeHostLifecycle(h.Str("lifecycle_status")),
-			RetiredAt:         h.Str("retired_at"),
-			RetireReason:      h.Str("retire_reason"),
-			Revision:          hostRevision(h),
-			GoNodeID:          h.Str("go_node_id"),
-			GoNodeEnvironment: h.Str("go_node_environment"),
-			SaltMasterID:      catalog.HostInt64(h["salt_master_id"]),
-			SaltMinionID:      h.Str("salt_minion_id"),
-			EnterpriseID:      h.Str("enterprise_id"),
-			RegionID:          h.Str("region_id"),
-			RegionCode:        h.Str("region_code"),
-			RegionName:        h.Str("region_name"),
-			SecurityZoneID:    h.Str("security_area_id"),
-			SecurityZoneName:  h.Str("group_name"),
-			BusinessGroup:     h.Str("business_group"),
-			TopologyNode:      h.Str("topology_node"),
-			OSInfo:            h.Str("os_info"),
-			Arch:              h.Str("uname"),
-			CPU:               catalog.HostInt64(h["cpu"]),
-			MemoryBytes:       catalog.HostInt64(h["memory_size"]),
-			NativeAssetID:     h.Str("native_asset_id"),
-		}
-		if v.SecurityZoneID == "" {
-			v.SecurityZoneID = h.Str("group_id")
-		}
-		if v.SecurityZoneID == "" {
-			v.SecurityZoneID = h.Str("security_area")
-		}
-		if src, ok := h[catalog.FieldSourcesKey].(map[string]any); ok {
-			v.FieldSources = src
-		}
-		// Enrich Go node live state.
-		var nl nodeLive
-		var hasNode bool
-		if v.GoNodeID != "" {
-			nl, hasNode = nodeByID[v.GoNodeID]
-		}
-		if !hasNode {
-			nl, hasNode = nodeByAsset[id]
-		}
-		if !hasNode {
-			nl, hasNode = nodeByNameIP[[2]string{strings.ToLower(v.HostName), strings.TrimSpace(v.Address)}]
-		}
-		if hasNode {
-			v.GoNodeID = nl.id
-			v.GoNodeEnvironment = nl.env
-			v.GoNodeOnline = nl.online
-			if nl.retired {
-				v.LifecycleStatus = catalog.HostLifecycleRetired
-			}
-		}
-		// Enrich Salt live state from authoritative node_salt_minion_bindings when available.
-		if sl, ok := saltByAsset[id]; ok {
-			v.SaltMasterID = sl.masterID
-			v.SaltMinionID = sl.minionID
-		} else if saltSynced {
-			v.SaltMasterID = 0
-			v.SaltMinionID = ""
-		}
-		switch {
-		case v.GoNodeID != "":
-			v.ChannelType = catalog.HostChannelAgent
-		case v.SaltMasterID > 0 && v.SaltMinionID != "":
-			v.ChannelType = catalog.HostChannelSalt
-		default:
-			v.ChannelType = catalog.HostChannelNone
-		}
-		// Enrich master-data labels.
-		if zn, ok := masterByID[v.SecurityZoneID]; ok {
-			v.SecurityZoneName = zn.SourceName
-			if v.RegionID == "" && zn.RegionID != "" {
-				v.RegionID = zn.RegionID
-			}
-			if v.EnterpriseID == "" && zn.EnterpriseID != "" {
-				v.EnterpriseID = zn.EnterpriseID
-			}
-		}
-		if rn, ok := masterByID[v.RegionID]; ok {
-			v.RegionName = rn.SourceName
-			if v.RegionCode == "" {
-				v.RegionCode = rn.Code
-			}
-			if v.EnterpriseID == "" && rn.EnterpriseID != "" {
-				v.EnterpriseID = rn.EnterpriseID
-			}
-		}
-		if req := reqByAsset[id]; req != nil {
-			v.ActiveRequest = req
-		} else if v.NativeAssetID != "" {
-			v.ActiveRequest = reqByAsset[v.NativeAssetID]
-		}
-		views = append(views, v)
-	}
-	return views, nil
-}
-
-func (s *NativeService) handleListHosts(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
-		return
-	}
-	ctx, project := r.Context(), r.PathValue("project")
-	hostDB, appID, err := s.ResolveHostDB(ctx, project)
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	p := catalog.Where(catalog.HostKind)
-	p.Match("appid", appID)
-	hosts, err := catalog.Many(ctx, hostDB, p, "(payload->>'last_updated_date') DESC NULLS LAST, seq", catalog.SearchLimit, 0)
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	views, err := s.buildHostAssetViews(ctx, project, appID, hostDB, hosts)
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	lifecycle := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("lifecycle")))
-	channel := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("channel")))
-	regionID := strings.TrimSpace(r.URL.Query().Get("regionId"))
-	zoneID := strings.TrimSpace(r.URL.Query().Get("securityZoneId"))
-	q := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("q")))
-
-	filtered := make([]HostAssetView, 0, len(views))
-	for _, v := range views {
-		if lifecycle != "" && v.LifecycleStatus != lifecycle {
-			continue
-		}
-		if channel != "" && v.ChannelType != channel {
-			continue
-		}
-		if regionID != "" && v.RegionID != regionID && v.RegionCode != regionID {
-			continue
-		}
-		if zoneID != "" && v.SecurityZoneID != zoneID {
-			continue
-		}
-		if q != "" && !strings.Contains(strings.ToLower(v.HostName), q) && !strings.Contains(strings.ToLower(v.Address), q) {
-			continue
-		}
-		filtered = append(filtered, v)
-	}
-	httpx.WriteJSON(w, 200, map[string]any{"items": filtered, "total": len(filtered)})
-}
-
-func (s *NativeService) handleGetHost(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
-		return
-	}
-	ctx, project, hostID := r.Context(), r.PathValue("project"), r.PathValue("hostId")
-	hostDB, appID, err := s.ResolveHostDB(ctx, project)
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	host, err := HostRecord(ctx, hostDB, appID, hostID)
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	if host == nil {
-		httpx.Fail(w, 404, "主机资产不存在")
-		return
-	}
-	views, err := s.buildHostAssetViews(ctx, project, appID, hostDB, []catalog.Doc{host})
-	if err != nil || len(views) == 0 {
-		httpx.InternalError(w, err)
-		return
-	}
-	httpx.WriteJSON(w, 200, views[0])
-}
-
-func (s *NativeService) handleCreateHost(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.ProjectAuth(w, r, "operator")
-	if !ok {
-		return
-	}
-	in, fe, skip, ok := decodeCreateHostRequest(w, r)
-	if !ok {
-		return
-	}
-	lifecycle := validateCreateHostRequest(&fe, &in, skip)
-	if fe.Any() {
-		httpx.FailFields(w, fe.List())
-		return
-	}
-	ctx, project := r.Context(), r.PathValue("project")
-	hostDB, appID, err := s.ResolveHostDB(ctx, project)
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	tx, err := hostDB.BeginTx(ctx, nil)
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	defer tx.Rollback()
-	if err = catalog.CatalogLock(ctx, tx, appID); err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	payload := catalog.Doc{
-		"host_name":        in.HostName,
-		"host_innerip":     in.Address,
-		"lifecycle_status": lifecycle,
-		"channel_type":     catalog.HostChannelNone,
-		"revision":         1,
-	}
-	var refFields httpx.FieldErrors
-	if in.RegionID != "" {
-		node, err := catalog.ResolveMasterDataNode(ctx, tx, appID, "m_region", in.RegionID)
-		if err != nil {
-			httpx.InternalError(w, err)
-			return
-		}
-		if node != nil {
-			payload["region_id"] = node.SourceID
-			payload["region_code"] = node.Code
-			payload["region_name"] = node.SourceName
-			if node.EnterpriseID != "" {
-				payload["enterprise_id"] = node.EnterpriseID
-			}
-		} else {
-			hasRegions, _ := catalog.HasMasterDataLevel(ctx, tx, appID, "m_region")
-			if hasRegions {
-				refFields.Add("regionId", "区域在基础数据中不存在")
-			} else {
-				payload["region_code"] = in.RegionID
-			}
-		}
-	}
-	if in.SecurityZoneID != "" {
-		node, err := catalog.ResolveMasterDataNode(ctx, tx, appID, "m_security_area", in.SecurityZoneID)
-		if err != nil {
-			httpx.InternalError(w, err)
-			return
-		}
-		if node != nil {
-			payload["security_area_id"] = node.SourceID
-			payload["security_area"] = node.SourceID
-			payload["security_area_code"] = node.Code
-			payload["group_id"] = node.SourceID
-			payload["group_name"] = node.SourceName
-			if node.RegionID != "" && payload["region_id"] == nil {
-				if reg, _ := catalog.ResolveMasterDataNode(ctx, tx, appID, "m_region", node.RegionID); reg != nil {
-					payload["region_id"] = reg.SourceID
-					payload["region_code"] = reg.Code
-					payload["region_name"] = reg.SourceName
-				}
-			}
-			if node.EnterpriseID != "" && payload["enterprise_id"] == nil {
-				payload["enterprise_id"] = node.EnterpriseID
-			}
-		} else {
-			hasAreas, _ := catalog.HasMasterDataLevel(ctx, tx, appID, "m_security_area")
-			if hasAreas {
-				refFields.Add("securityZoneId", "安全域在基础数据中不存在")
-			} else {
-				payload["group_id"] = in.SecurityZoneID
-				payload["security_area"] = in.SecurityZoneID
-			}
-		}
-	}
-	if refFields.Any() {
-		httpx.FailFields(w, refFields.List())
-		return
-	}
-	existing, err := FindHostMatch(ctx, tx, appID, in.HostName, in.Address)
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	if existing != nil {
-		httpx.Fail(w, http.StatusConflict, "主机名或 IP 地址在当前环境已存在")
-		return
-	}
-	if in.BusinessGroup != "" {
-		payload["business_group"] = in.BusinessGroup
-	}
-	if in.Description != "" {
-		payload["description"] = in.Description
-	}
-	if len(in.Labels) > 0 {
-		lbls := map[string]any{}
-		for k, v := range in.Labels {
-			lbls[k] = v
-		}
-		payload["labels"] = lbls
-	}
-	created, err := SaveManagedHostWithSource(ctx, tx, project, appID, actor.ID, payload, catalog.FieldSourceManual)
-	if err != nil {
-		writeCreateHostSaveError(w, r, err)
-		return
-	}
-	if err = tx.Commit(); err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	if aTx, err := s.DB.BeginTx(ctx, nil); err == nil {
-		_ = audit.Record(ctx, aTx, project, actor.ID, "cmdb.host.create", created.Str("id"))
-		_ = aTx.Commit()
-	}
-	views, err := s.buildHostAssetViews(ctx, project, appID, hostDB, []catalog.Doc{created})
-	if err != nil || len(views) == 0 {
-		httpx.InternalError(w, err)
-		return
-	}
-	httpx.WriteJSON(w, 201, views[0])
-}
-
-// Serialize admission against retirement and deletion. Re-read membership
-// and the session after the waits, never rely on a role from a cached view.
-func lockHostWrite(r *http.Request, tx *sql.Tx, actor httpx.Actor, project, app string) error {
-	ctx := r.Context()
-	if err := store.LockReleaseProject(ctx, tx, project); err != nil {
-		return err
-	}
-	if err := catalog.CatalogLock(ctx, tx, app); err != nil {
+	if err := catalog.CatalogLock(ctx, tx, scope.App); err != nil {
 		return err
 	}
 	var admin bool
@@ -875,7 +43,7 @@ func lockHostWrite(r *http.Request, tx *sql.Tx, actor httpx.Actor, project, app 
  JOIN env_storages s ON s.environment_id=e.id AND s.namespace=current_schema()
  WHERE u.id=$2 AND u.account_status='active' AND e.deleted_at IS NULL AND NOT e.maintenance_readonly
  AND to_regclass('cmdb_instances')=to_regclass(quote_ident(s.namespace)||'.cmdb_instances')
- FOR SHARE OF u,e,s`, project, actor.ID).Scan(&admin)
+ FOR SHARE OF u,e,s`, scope.Env, actor.ID).Scan(&admin)
 	if errors.Is(err, sql.ErrNoRows) || actor.SubjectType == store.SubjectTypeServiceAccount {
 		return &httpx.ReleaseError{Status: 403, Message: "当前环境或账号不可用"}
 	}
@@ -884,7 +52,7 @@ func lockHostWrite(r *http.Request, tx *sql.Tx, actor httpx.Actor, project, app 
 	}
 	if !admin {
 		var level string
-		err = tx.QueryRowContext(ctx, `SELECT level FROM iam_memberships WHERE project_id=$1 AND user_id=$2 FOR SHARE`, project, actor.ID).Scan(&level)
+		err = tx.QueryRowContext(ctx, `SELECT level FROM iam_memberships WHERE project_id=$1 AND user_id=$2 FOR SHARE`, scope.Env, actor.ID).Scan(&level)
 		if errors.Is(err, sql.ErrNoRows) {
 			return &httpx.ReleaseError{Status: 404, Message: "环境不存在"}
 		}
@@ -913,326 +81,246 @@ func lockHostWrite(r *http.Request, tx *sql.Tx, actor httpx.Actor, project, app 
 	return nil
 }
 
-func (s *NativeService) handleHostLifecycle(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.ProjectAuth(w, r, "operator")
-	if !ok {
-		return
-	}
-	ctx, project, hostID := r.Context(), r.PathValue("project"), strings.TrimSpace(r.PathValue("hostId"))
-	in, fe, skip, ok := decodeUpdateHostLifecycleRequest(w, r)
-	if !ok {
-		return
-	}
-	status := validateUpdateHostLifecycleRequest(&fe, hostID, &in, skip)
-	if fe.Any() {
-		httpx.FailFields(w, fe.List())
-		return
-	}
-	hostDB, appID, err := s.ResolveHostDB(ctx, project)
+// lockHosts 锁住并读出这些主机，顺序和 ids 一样。有一台不存在就整批不做。
+func lockHosts(ctx context.Context, tx *sql.Tx, app string, ids []string) ([]catalog.Doc, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT id,payload FROM cmdb_instances WHERE kind=$1 AND payload->>'appid'=$2 AND id=ANY($3) ORDER BY id FOR UPDATE`,
+		catalog.HostKind, app, pq.Array(ids))
 	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	// The environment pool resolves its own CMDB tables and the control
-	// tables together. The transition, channel updates and audit must commit
-	// in the same transaction.
-	tx, err := hostDB.BeginTx(ctx, nil)
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	defer tx.Rollback()
-	if err = lockHostWrite(r, tx, actor, project, appID); err != nil {
-		httpx.ChangeHTTP(w, err)
-		return
-	}
-	updated, err := transitionHostLifecycle(ctx, tx, tx, project, appID, actor.ID, hostID, status, in.Reason, in.Revision)
-	if err != nil {
-		httpx.ChangeHTTP(w, err)
-		return
-	}
-	if err = tx.Commit(); err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	views, err := s.buildHostAssetViews(ctx, project, appID, hostDB, []catalog.Doc{updated})
-	if err != nil || len(views) == 0 {
-		httpx.InternalError(w, err)
-		return
-	}
-	httpx.WriteJSON(w, 200, views[0])
-}
-
-func (s *NativeService) handleListHostRequests(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
-		return
-	}
-	ctx, project, hostID := r.Context(), r.PathValue("project"), r.PathValue("hostId")
-	hostDB, appID, err := s.ResolveHostDB(ctx, project)
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	host, err := HostRecord(ctx, hostDB, appID, hostID)
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	if host == nil {
-		httpx.Fail(w, 404, "主机资产不存在")
-		return
-	}
-	ids := []string{hostID}
-	if nid := host.Str("native_asset_id"); nid != "" && nid != hostID {
-		ids = append(ids, nid)
-	}
-	rows, err := s.DB.QueryContext(ctx, `SELECT r.id, r.asset_id, COALESCE(NULLIF(r.asset_name,''), $3),
-		r.requester, COALESCE(u.name, r.requester), r.purpose, r.state, r.revision, r.reason, r.created_at, r.updated_at
-		FROM approval_resource_requests r LEFT JOIN iam_users u ON u.id=r.requester
-		WHERE r.project_id=$1 AND r.asset_id=ANY($2::text[])
-		ORDER BY r.updated_at DESC, r.id`, project, pq.Array(ids), host.Str("host_name"))
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
+		return nil, err
 	}
 	defer rows.Close()
-	items := []HostReqView{}
+	found := map[string]catalog.Doc{}
 	for rows.Next() {
-		var rv HostReqView
-		if err = rows.Scan(&rv.ID, &rv.AssetID, &rv.AssetName, &rv.Requester, &rv.RequesterName,
-			&rv.Purpose, &rv.State, &rv.Revision, &rv.Reason, &rv.CreatedAt, &rv.UpdatedAt); err != nil {
-			httpx.InternalError(w, err)
-			return
+		var id string
+		var raw []byte
+		var host catalog.Doc
+		if err = rows.Scan(&id, &raw); err != nil {
+			return nil, err
 		}
-		items = append(items, rv)
+		if err = json.Unmarshal(raw, &host); err != nil {
+			return nil, err
+		}
+		found[id] = host
 	}
 	if err = rows.Err(); err != nil {
-		httpx.InternalError(w, err)
-		return
+		return nil, err
 	}
-	httpx.WriteJSON(w, 200, map[string]any{"items": items})
+	hosts := make([]catalog.Doc, 0, len(ids))
+	for _, id := range ids {
+		if host := found[id]; host != nil {
+			hosts = append(hosts, host)
+		}
+	}
+	if missing := len(ids) - len(hosts); missing > 0 {
+		if len(ids) == 1 {
+			return nil, sql.ErrNoRows
+		}
+		return nil, catalog.NewRejected(http.StatusNotFound, fmt.Sprintf("有 %d 台主机不存在或已删除，请刷新后重试", missing))
+	}
+	return hosts, nil
 }
 
-func (s *NativeService) handleCreateHostRequest(w http.ResponseWriter, r *http.Request) {
-	s.writeHostUsage(w, r, false)
+func checkRevision(host catalog.Doc, expected int) error {
+	if expected != 0 && hostRevision(host) != expected {
+		return httpx.ReleaseConflict("主机修订已变化，请刷新后重试")
+	}
+	return nil
 }
 
-func (s *NativeService) handleReturnHostRequest(w http.ResponseWriter, r *http.Request) {
-	s.writeHostUsage(w, r, true)
+// saveHost 保存改过的主机，修订号加一。
+func saveHost(ctx context.Context, tx *sql.Tx, actor string, host catalog.Doc) error {
+	host["revision"] = hostRevision(host) + 1
+	catalog.AssetChanges(host, actor, false)
+	return catalog.Persist(ctx, tx, catalog.HostKind, host, true)
 }
 
-// Keep legacy keyless callers. When a key is supplied, commit the exact
-// success response, the usage change and its audit together. The normal
-// route response cache wraps an independent transaction, so do not stack it
-// on the atomic wrapper here.
-func (s *NativeService) writeHostUsage(w http.ResponseWriter, r *http.Request, returning bool) {
-	actor, ok := s.ProjectAuth(w, r, "operator")
+// eachHost 对一批主机做同一件事。有主机现在不能做时收齐原因一起报，整批都不改；
+// undone 是“都没有退役”这样的结尾。
+func eachHost(hosts []catalog.Doc, undone string, do func(catalog.Doc) error) error {
+	var blocked []string
+	for _, host := range hosts {
+		err := do(host)
+		var refused *httpx.ReleaseError
+		if errors.As(err, &refused) && refused.Status == http.StatusConflict {
+			blocked = append(blocked, host.Str("host_name")+"："+refused.Message)
+			continue
+		}
+		if err != nil {
+			return err
+		}
+	}
+	if len(blocked) == 0 {
+		return nil
+	}
+	total := len(blocked)
+	text := strings.Join(blocked[:min(total, 5)], "；")
+	if total > 5 {
+		text += fmt.Sprintf("；等 %d 台", total)
+	}
+	return httpx.ReleaseConflict(text + "。这一批" + undone)
+}
+
+// move 把主机改成 status，返回有没有变。已退役改成别的状态就是恢复。
+func move(ctx context.Context, tx *sql.Tx, scope catalog.Scope, host catalog.Doc, status, reason string) (bool, error) {
+	from := catalog.NormalizeHostLifecycle(host.Str("lifecycle_status"))
+	wasRetired, retire := catalog.IsHostDocRetired(host), status == catalog.HostLifecycleRetired
+	if retire && !wasRetired {
+		blocked, err := busyReason(ctx, tx, scope.Env, host, "退役")
+		if err != nil {
+			return false, err
+		}
+		if blocked != "" {
+			return false, httpx.ReleaseConflict(blocked)
+		}
+	}
+	if wasRetired && !retire {
+		from = catalog.HostLifecycleRetired
+		if other, err := otherHost(ctx, tx, scope.App, host.Str("host_name"), host.Str("host_innerip"), host.Str("id")); err != nil {
+			return false, err
+		} else if other != nil {
+			return false, httpx.ReleaseConflict("已有同名或同地址的在用主机，不能恢复这台退役主机")
+		}
+	}
+	// 节点和主机一起退役、一起恢复。上一次只改成了一半的，再做一次就补齐。
+	revived, err := setChannelsRetired(ctx, tx, scope.Env, host, retire)
+	if err != nil {
+		return false, err
+	}
+	if wasRetired == retire && from == status && (retire || !revived) {
+		return false, nil
+	}
+	action := "cmdb.host.lifecycle." + status
+	for _, key := range []string{"retired_at", "retired_by", "retire_reason"} {
+		delete(host, key)
+	}
+	switch {
+	case retire:
+		action = "cmdb.host.retire"
+		host["retired_at"], host["retired_by"], host["retire_reason"] = time.Now().UTC().Format(time.RFC3339), scope.Actor.ID, reason
+	case wasRetired || revived:
+		action, from = "cmdb.host.unretire", catalog.HostLifecycleRetired
+	}
+	host["lifecycle_status"] = status
+	if err = saveHost(ctx, tx, scope.Actor.ID, host); err != nil {
+		return false, err
+	}
+	return true, scope.Audit(ctx, tx, action, host.Str("id"), map[string]any{"reason": reason, "revision": hostRevision(host), "from": from, "to": status})
+}
+
+func (a API) lifecycle(w http.ResponseWriter, r *http.Request) {
+	scope, ok := a.Edit(w, r)
 	if !ok {
 		return
 	}
-	w.Header().Set("Cache-Control", "no-store")
-	project := r.PathValue("project")
-	db, app, err := s.ResolveHostDB(r.Context(), project)
-	if err != nil {
-		httpx.InternalError(w, err)
+	body, ok := httpx.ReadJSONObject(w, r, maxBodyBytes, false)
+	if !ok {
 		return
 	}
-	status := http.StatusCreated
-	if returning {
-		status = http.StatusOK
+	status := readLifecycle(body)
+	reason := readReason(body, status == catalog.HostLifecycleRetired)
+	revision := readRevision(body, false)
+	body.Only("revision", "status", "reason")
+	if !body.OK(w) {
+		return
 	}
-	write := func(w http.ResponseWriter, r *http.Request, tx *sql.Tx, commit bool) {
-		hostID := strings.TrimSpace(r.PathValue("hostId"))
-		reqID := strings.TrimSpace(r.PathValue("requestId"))
-		var in CreateHostUsageRequest
-		var reason string
-		if returning {
-			data, fe, skip, ok := decodeReturnHostUsageRequest(w, r)
-			if !ok {
-				return
-			}
-			reason = validateReturnHostUsageRequest(&fe, hostID, reqID, &data, skip)
-			if fe.Any() {
-				httpx.FailFields(w, fe.List())
-				return
-			}
-		} else {
-			data, fe, skip, ok := decodeCreateHostUsageRequest(w, r)
-			if !ok {
-				return
-			}
-			data.Purpose = validateCreateHostUsageRequest(&fe, hostID, &data, skip)
-			if fe.Any() {
-				httpx.FailFields(w, fe.List())
-				return
-			}
-			in = data
-		}
-		// Do not read eligibility before the same catalog lock used by
-		// retirement and deletion. Both host identifiers can carry a lease.
-		if err := lockHostWrite(r, tx, actor, project, app); err != nil {
-			httpx.ChangeHTTP(w, err)
-			return
-		}
-		rv, err := saveHostUsage(r.Context(), tx, actor, project, app, hostID, reqID, reason, in)
+	var host catalog.Doc
+	if change(w, r, scope, func(tx *sql.Tx) error {
+		hosts, err := lockHosts(r.Context(), tx, scope.App, []string{strings.TrimSpace(r.PathValue("hostId"))})
 		if err != nil {
-			catalog.InventoryError(w, err)
-			return
+			return err
 		}
-		if commit {
-			if err := tx.Commit(); err != nil {
-				httpx.InternalError(w, err)
-				return
+		host = hosts[0]
+		if err = checkRevision(host, revision); err != nil {
+			return err
+		}
+		_, err = move(r.Context(), tx, scope, host, status, reason)
+		return err
+	}) {
+		respond(w, r, scope, http.StatusOK, host)
+	}
+}
+
+func (a API) batchLifecycle(w http.ResponseWriter, r *http.Request) {
+	scope, ok := a.Edit(w, r)
+	if !ok {
+		return
+	}
+	body, ok := httpx.ReadJSONObject(w, r, maxBodyBytes, false)
+	if !ok {
+		return
+	}
+	ids, status := readIDs(body, "变更"), readLifecycle(body)
+	reason := readReason(body, status == catalog.HostLifecycleRetired)
+	body.Only("ids", "status", "reason")
+	if !body.OK(w) {
+		return
+	}
+	result := HostBatchResult{IDs: ids}
+	if change(w, r, scope, func(tx *sql.Tx) error {
+		hosts, err := lockHosts(r.Context(), tx, scope.App, ids)
+		if err != nil {
+			return err
+		}
+		return eachHost(hosts, "都没有变更", func(host catalog.Doc) error {
+			changed, err := move(r.Context(), tx, scope, host, status, reason)
+			if changed {
+				result.Changed++
 			}
-		}
-		httpx.WriteJSON(w, status, rv)
+			return err
+		})
+	}) {
+		httpx.WriteJSON(w, http.StatusOK, result)
 	}
-	if keys := r.Header.Values(httpx.IdempotencyKeyHeader); len(keys) > 0 {
-		if len(keys) != 1 {
-			httpx.Fail(w, 400, "请只提供一个幂等键")
-			return
-		}
-		httpx.AtomicIdempotency(db, func(*http.Request) string { return actor.ID }, func(out http.ResponseWriter, r *http.Request, tx *sql.Tx) {
-			write(out, r, tx, false)
-		})(w, r)
+}
+
+// batchDelete 标记删除一批主机（页面设计「主机资产」批量操作条“删除”，决策 D59）。
+// 主机行留在 cmdb_instances，类型从 cmdb_host_t 改成 cmdb_host_deleted，内容里加删除时间和删除人。
+// 按 cmdb_host_t 读主机的地方（主机列表、业务树、执行目标、Salt、巡检、部署）都不再看到它，
+// 名称和地址可以再登记。能不能删和退役用同一套占用检查；绑定的 Go 节点和旧台账一起标记退役，
+// 免得节点还被当成执行目标。
+func (a API) batchDelete(w http.ResponseWriter, r *http.Request) {
+	scope, ok := a.Edit(w, r)
+	if !ok {
 		return
 	}
-	tx, err := db.BeginTx(r.Context(), nil)
+	body, ok := httpx.ReadJSONObject(w, r, maxBodyBytes, false)
+	if !ok {
+		return
+	}
+	ids := readIDs(body, "删除")
+	body.Only("ids")
+	if !body.OK(w) {
+		return
+	}
+	if change(w, r, scope, func(tx *sql.Tx) error {
+		hosts, err := lockHosts(r.Context(), tx, scope.App, ids)
+		if err != nil {
+			return err
+		}
+		return eachHost(hosts, "都没有删除", func(host catalog.Doc) error { return remove(r.Context(), tx, scope, host) })
+	}) {
+		httpx.WriteJSON(w, http.StatusOK, DeleteHostsResult{Deleted: len(ids), IDs: ids})
+	}
+}
+
+func remove(ctx context.Context, tx *sql.Tx, scope catalog.Scope, host catalog.Doc) error {
+	blocked, err := busyReason(ctx, tx, scope.Env, host, "删除")
 	if err != nil {
-		httpx.InternalError(w, err)
-		return
+		return err
 	}
-	defer tx.Rollback()
-	write(w, r, tx, true)
-}
-
-func saveHostUsage(ctx context.Context, tx *sql.Tx, actor httpx.Actor, project, app, hostID, reqID, reason string, in CreateHostUsageRequest) (HostReqView, error) {
-	var rv HostReqView
-	doc, err := HostRecord(ctx, tx, app, hostID)
-	if err != nil {
-		return rv, err
+	if blocked != "" {
+		return httpx.ReleaseConflict(blocked)
 	}
-	if doc == nil || doc.Str("id") != hostID || doc.Str("appid") != app {
-		if reqID != "" {
-			return rv, httpx.ReleaseConflict("主机使用记录不存在或已归还")
-		}
-		return rv, &httpx.ReleaseError{Status: 404, Message: "主机资产不存在"}
+	id := host.Str("id")
+	host["deleted_at"], host["deleted_by"] = time.Now().UTC().Format(time.RFC3339), scope.Actor.ID
+	if err = saveHost(ctx, tx, scope.Actor.ID, host); err != nil {
+		return err
 	}
-	ids := []string{hostID}
-	if native := doc.Str("native_asset_id"); native != "" && native != hostID {
-		ids = append(ids, native)
+	if _, err = tx.ExecContext(ctx, `UPDATE cmdb_instances SET kind=$1 WHERE kind=$2 AND id=$3`, catalog.DeletedHostKind, catalog.HostKind, id); err != nil {
+		return err
 	}
-	var row *sql.Row
-	var action string
-	detail := map[string]any{"hostId": hostID}
-	if reqID == "" {
-		if catalog.IsHostDocRetired(doc) {
-			return rv, httpx.ReleaseConflict("已退役主机不能登记使用")
-		}
-		var used bool
-		if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM approval_resource_requests
- WHERE project_id=$1 AND asset_id=ANY($2::text[]) AND state IN ('requested','assigned'))`, project, pq.Array(ids)).Scan(&used); err != nil {
-			return rv, err
-		}
-		if used {
-			return rv, httpx.ReleaseConflict("主机仍有未结的使用记录")
-		}
-		reqID = store.UID()
-		reason = in.Purpose
-		if in.User != "" {
-			reason = "使用人：" + in.User + "；用途：" + reason
-		}
-		if in.ExpiresAt != "" {
-			reason += "；到期时间：" + in.ExpiresAt
-		}
-		row = tx.QueryRowContext(ctx, `INSERT INTO approval_resource_requests(project_id,id,asset_id,asset_name,requester,purpose,state,actor,reason)
- VALUES($1,$2,$3,$4,$5,$6,'assigned',$5,$7)
- RETURNING id,asset_id,asset_name,requester,purpose,state,revision,reason,created_at,updated_at`, project, reqID, hostID, doc.Str("host_name"), actor.ID, in.Purpose, reason)
-		action = "cmdb.host.usage.register"
-		detail["user"], detail["purpose"], detail["expiresAt"] = in.User, in.Purpose, in.ExpiresAt
-	} else {
-		row = tx.QueryRowContext(ctx, `UPDATE approval_resource_requests SET state='returned', actor=$3,reason=$4,revision=revision+1,updated_at=now()
- WHERE project_id=$1 AND id=$2 AND asset_id=ANY($5::text[]) AND state='assigned'
- RETURNING id,asset_id,asset_name,requester,purpose,state,revision,reason,created_at,updated_at`, project, reqID, actor.ID, reason, pq.Array(ids))
-		action = "cmdb.host.usage.return"
-		detail["reason"] = reason
+	if _, err = setChannelsRetired(ctx, tx, scope.Env, host, true); err != nil {
+		return err
 	}
-	err = row.Scan(&rv.ID, &rv.AssetID, &rv.AssetName, &rv.Requester, &rv.Purpose, &rv.State, &rv.Revision, &rv.Reason, &rv.CreatedAt, &rv.UpdatedAt)
-	if errors.Is(err, sql.ErrNoRows) {
-		return rv, httpx.ReleaseConflict("主机使用记录不存在或已归还")
-	}
-	if err != nil {
-		return rv, err
-	}
-	// A different operator may have returned the record. The display name
-	// always follows the original requester, as in GET /requests.
-	if err = tx.QueryRowContext(ctx, `SELECT coalesce((SELECT name FROM iam_users WHERE id=$1),$1)`, rv.Requester).Scan(&rv.RequesterName); err != nil {
-		return rv, err
-	}
-	detail["revision"] = rv.Revision
-	err = audit.RecordEnv(ctx, tx, audit.Event{ProjectID: project, ActorID: actor.ID, ActorName: actor.Name, Action: action,
-		ResourceType: "host", ResourceID: reqID, Outcome: "success", Detail: detail})
-	return rv, err
-}
-
-func isStandardHostSQLState(code string) bool {
-	if len(code) != 5 {
-		return false
-	}
-	for i := 0; i < 5; i++ {
-		c := code[i]
-		if !((c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z')) {
-			return false
-		}
-	}
-	return true
-}
-
-func logSafeHostError(w http.ResponseWriter, r *http.Request, op string, status int, err error) {
-	src := w.Header()
-	if src.Get(httpx.RequestIDHeader) == "" && r != nil {
-		src = r.Header
-	}
-	reqID := httpx.SetRequestID(w.Header(), src)
-	var pgErr *pq.Error
-	if errors.As(err, &pgErr) && isStandardHostSQLState(string(pgErr.Code)) {
-		log.Printf("request failed id=%s op=%s status=%d (type=%T sqlstate=%s)", reqID, op, status, err, pgErr.Code)
-		return
-	}
-	log.Printf("request failed id=%s op=%s status=%d (type=%T)", reqID, op, status, err)
-}
-
-func writeCreateHostSaveError(w http.ResponseWriter, r *http.Request, err error) {
-	if msg, ok := catalog.BusinessErrorMessage(err); ok {
-		switch msg {
-		case "required param host_innerip is blank or is not valid.":
-			httpx.FailField(w, "address", "请输入有效的 IP 地址")
-		case "required param host_name is blank contains more than 32 characters.":
-			httpx.FailField(w, "hostName", "主机名不能为空且长度不能超过 32 个字符")
-		case "required param host_name is not valid.":
-			httpx.FailField(w, "hostName", "主机名只能由字母、数字、点、下划线和短横线组成")
-		case "The host(host_name or host_innerip) already exists!":
-			httpx.Fail(w, http.StatusConflict, "主机名或 IP 地址在当前环境已存在")
-		default:
-			if strings.TrimSpace(msg) == "" {
-				msg = "主机资产信息校验未通过"
-			}
-			httpx.Fail(w, http.StatusUnprocessableEntity, msg)
-		}
-		return
-	}
-	var pgErr *pq.Error
-	if errors.As(err, &pgErr) {
-		switch pgErr.Code {
-		case "23505":
-			logSafeHostError(w, r, "cmdb.host.create", http.StatusConflict, err)
-			httpx.Fail(w, http.StatusConflict, "主机名或 IP 地址在当前环境已存在")
-			return
-		case "23503", "23514":
-			logSafeHostError(w, r, "cmdb.host.create", http.StatusUnprocessableEntity, err)
-			httpx.Fail(w, http.StatusUnprocessableEntity, "主机引用的对象或输入参数无效")
-			return
-		}
-	}
-	httpx.InternalError(w, err)
+	return scope.Audit(ctx, tx, "cmdb.host.delete", host.Str("host_name"), map[string]any{"id": id, "address": host.Str("host_innerip")})
 }

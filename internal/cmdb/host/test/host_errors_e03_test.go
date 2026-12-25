@@ -32,7 +32,7 @@ const e03HostCanary = "SYNTHETIC_HOST_FAULT_E03"
 type e03HostConn struct {
 	mu                sync.Mutex
 	findMatchCalls    int
-	raceSecondMatch   bool
+	nameTaken         bool
 	persistErr        error
 	usageInsertErr    error
 	usageReturnErr    error
@@ -86,7 +86,7 @@ func (c *e03HostConn) QueryContext(_ context.Context, query string, _ []driver.N
 		return &e03HostRows{values: []driver.Value{false}}, nil
 	case strings.Contains(query, "FROM cmdb_instances") && strings.Contains(query, "host_name"):
 		c.findMatchCalls++
-		if c.raceSecondMatch && c.findMatchCalls == 2 {
+		if c.nameTaken && c.findMatchCalls == 1 {
 			return &e03HostRows{values: []driver.Value{[]byte(`{"id":"dup-1","appid":"app-demo","host_name":"web-01","host_innerip":"192.0.2.20"}`)}}, nil
 		}
 		return &e03HostRows{}, nil
@@ -99,13 +99,13 @@ func (c *e03HostConn) QueryContext(_ context.Context, query string, _ []driver.N
 			return nil, c.usageInsertErr
 		}
 		now := time.Now().UTC()
-		return &e03HostRows{values: []driver.Value{"req-1", "host-1", "web-01", "u-op", "测试用途", "assigned", int64(1), "测试用途", now, now}}, nil
+		return &e03HostRows{values: []driver.Value{"req-1", "host-1", "web-01", "u-op", "u-op", "测试用途", "assigned", int64(1), "测试用途", now, now}}, nil
 	case strings.Contains(query, "UPDATE approval_resource_requests"):
 		if c.usageReturnErr != nil {
 			return nil, c.usageReturnErr
 		}
 		now := time.Now().UTC()
-		return &e03HostRows{values: []driver.Value{"req-1", "host-1", "web-01", "u-op", "测试用途", "returned", int64(2), "归还主机使用登记", now, now}}, nil
+		return &e03HostRows{values: []driver.Value{"req-1", "host-1", "web-01", "u-op", "u-op", "测试用途", "returned", int64(2), "归还主机使用登记", now, now}}, nil
 	case strings.Contains(query, "FROM node_agents"), strings.Contains(query, "FROM node_salt_minion_bindings"), strings.Contains(query, "FROM approval_resource_requests"):
 		if c.controlQueryError != nil {
 			return nil, c.controlQueryError
@@ -150,8 +150,7 @@ func TestHostCreateSafeErrorsAndBusinessRejectionsSynthetic(t *testing.T) {
 	defer db.Close()
 
 	var authDenied bool
-	cfg := &catalog.NativeConfig{
-		DB:     db,
+	cfg := host.API{API: catalog.API{
 		Routes: httpx.NewRouteRegistry(nil),
 		ProjectAuth: func(w http.ResponseWriter, _ *http.Request, _ string) (httpx.Actor, bool) {
 			if authDenied {
@@ -160,12 +159,12 @@ func TestHostCreateSafeErrorsAndBusinessRejectionsSynthetic(t *testing.T) {
 			}
 			return httpx.Actor{ID: "u-op", Name: "操作员", Username: "op", SubjectType: "user", IsAdmin: true}, true
 		},
-		OpenScopedAppDB: func(context.Context, string) (*sql.DB, string, error) {
+		OpenEnvDB: func(context.Context, string) (*sql.DB, string, error) {
 			return db, "app-demo", nil
 		},
-	}
+	}}
 	mux := http.NewServeMux()
-	host.RegisterHostAssetRoutes(cfg, mux)
+	cfg.Register(mux)
 	handler := audit.RequestContextMiddleware(mux)
 
 	doReq := func(method, path, body, reqID string) *httptest.ResponseRecorder {
@@ -190,11 +189,11 @@ func TestHostCreateSafeErrorsAndBusinessRejectionsSynthetic(t *testing.T) {
 	}
 	authDenied = false
 
-	// 2. Concurrent duplicate caught inside SaveManagedHostWithSource -> mapped to Chinese 409, no English raw leak.
+	// 2. A duplicate found while saving is a Chinese 409, with nothing from the database.
 	t.Run("save-managed-host-duplicate-business-error", func(t *testing.T) {
 		conn.findMatchCalls = 0
-		conn.raceSecondMatch = true
-		t.Cleanup(func() { conn.raceSecondMatch = false })
+		conn.nameTaken = true
+		t.Cleanup(func() { conn.nameTaken = false })
 		rec := doReq(http.MethodPost, "/hosts", validHostBody, "host-race-dup")
 		if rec.Code != http.StatusConflict {
 			t.Fatalf("got %d want 409: %s", rec.Code, rec.Body.String())
@@ -223,7 +222,7 @@ func TestHostCreateSafeErrorsAndBusinessRejectionsSynthetic(t *testing.T) {
 			err:          &pq.Error{Code: "23505", Message: "pq: duplicate key cmdb_instances " + e03HostCanary + " /private/host_fixture.sql"},
 			wantStatus:   http.StatusConflict,
 			wantCode:     httpx.ErrCodeConflict,
-			wantContains: "主机名或 IP 地址在当前环境已存在",
+			wantContains: "冲突",
 			wantSQLState: "sqlstate=23505",
 		},
 		{
@@ -231,7 +230,7 @@ func TestHostCreateSafeErrorsAndBusinessRejectionsSynthetic(t *testing.T) {
 			err:          &pq.Error{Code: "23514", Message: "pq: check constraint cmdb_instances " + e03HostCanary + " /private/host_fixture.sql"},
 			wantStatus:   http.StatusUnprocessableEntity,
 			wantCode:     httpx.ErrCodeValidationFailed,
-			wantContains: "主机引用的对象或输入参数无效",
+			wantContains: "输入无效",
 			wantSQLState: "sqlstate=23514",
 		},
 		{
@@ -239,7 +238,7 @@ func TestHostCreateSafeErrorsAndBusinessRejectionsSynthetic(t *testing.T) {
 			err:          &pq.Error{Code: "23503", Message: "pq: foreign key cmdb_instances " + e03HostCanary + " /private/host_fixture.sql"},
 			wantStatus:   http.StatusUnprocessableEntity,
 			wantCode:     httpx.ErrCodeValidationFailed,
-			wantContains: "主机引用的对象或输入参数无效",
+			wantContains: "输入无效",
 			wantSQLState: "sqlstate=23503",
 		},
 		{

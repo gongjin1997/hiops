@@ -13,9 +13,10 @@ import (
 
 	"hiops/internal/agentproto"
 	"hiops/internal/cmdb/catalog"
+	"hiops/internal/cmdb/region"
 )
 
-const nodeAssetInventory = "node_asset_inventory"
+const NodeInventoryKind = "node_asset_inventory"
 
 // InventoryRetentionSchema creates the deduplicated node asset snapshot history table
 // and the host-lookup expression index for fast inventory projection (Migration v130, PerEnvironment: true).
@@ -100,7 +101,7 @@ func RecordNodeInventory(ctx context.Context, tx *sql.Tx, scope, id, name, addre
 	nowStr := now.Format(time.RFC3339Nano)
 	var prevDigest string
 	prevErr := tx.QueryRowContext(ctx, `SELECT coalesce(payload->>'snapshotDigest', '')
-FROM cmdb_instances WHERE kind=$1 AND id=$2 FOR UPDATE`, nodeAssetInventory, id).Scan(&prevDigest)
+FROM cmdb_instances WHERE kind=$1 AND id=$2 FOR UPDATE`, NodeInventoryKind, id).Scan(&prevDigest)
 	if prevErr != nil && !errors.Is(prevErr, sql.ErrNoRows) {
 		return prevErr
 	}
@@ -109,10 +110,10 @@ FROM cmdb_instances WHERE kind=$1 AND id=$2 FOR UPDATE`, nodeAssetInventory, id)
 		// rewriting the full JSON payload or appending a duplicate history snapshot (P4-17).
 		_, err = tx.ExecContext(ctx, `UPDATE cmdb_instances
 SET payload = jsonb_set(payload, '{observedAt}', to_jsonb($3::text), true)
-WHERE kind=$1 AND id=$2`, nodeAssetInventory, id, nowStr)
+WHERE kind=$1 AND id=$2`, NodeInventoryKind, id, nowStr)
 		return err
 	}
-	if err := catalog.Persist(ctx, tx, nodeAssetInventory, catalog.Doc{
+	if err := catalog.Persist(ctx, tx, NodeInventoryKind, catalog.Doc{
 		"id": id, "appid": scope, "registeredName": name, "registeredAddress": address,
 		"observedAt": nowStr, "snapshotDigest": digest, "snapshot": json.RawMessage(snapshotJSON),
 	}, true); err != nil {
@@ -164,7 +165,7 @@ func ProjectNodeInventory(ctx context.Context, tx *sql.Tx, project, scope, id, n
 		}
 		var uniqueNode bool
 		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM node_agents WHERE id=$1 AND project_id=$2 AND disabled_at IS NULL AND name=$3 AND address=$4)
- AND NOT EXISTS(SELECT 1 FROM node_agents WHERE id<>$1 AND project_id=$2 AND disabled_at IS NULL AND name=$3 AND address=$4)`, id, project, name, address).Scan(&uniqueNode); err != nil {
+ AND NOT EXISTS(SELECT 1 FROM node_agents WHERE id<>$1 AND project_id=$2 AND disabled_at IS NULL AND retired_at IS NULL AND name=$3 AND address=$4)`, id, project, name, address).Scan(&uniqueNode); err != nil {
 			return err
 		}
 		if !uniqueNode {
@@ -200,7 +201,7 @@ func ProjectNodeInventory(ctx context.Context, tx *sql.Tx, project, scope, id, n
 		if merged, _ := catalog.MergeCollectedHostFields(host, collected, now); merged {
 			changed = true
 		}
-		if _, ruleChanged, _, err := catalog.ApplyRegionRulesToHostTx(ctx, tx, project, host, now); err != nil {
+		if ruleChanged, err := region.ApplyTo(ctx, tx, project, host, now); err != nil {
 			return err
 		} else if ruleChanged {
 			changed = true

@@ -15,6 +15,7 @@ import (
 	"hiops/internal/app"
 	"hiops/internal/cmdb"
 	"hiops/internal/cmdb/catalog"
+	"hiops/internal/cmdb/definition"
 	"hiops/internal/httpx"
 	"hiops/internal/openapi"
 )
@@ -168,13 +169,13 @@ func TestCMDBInventoryCommandG05Synthetic(t *testing.T) {
 	allowOp := func(w http.ResponseWriter, r *http.Request, _ string) (httpx.Actor, bool) {
 		return httpx.Actor{ID: "synthetic-op", Username: "synthetic-op", Role: "operator"}, true
 	}
-	catalog.V1API{
+	definition.API{API: catalog.API{
 		Routes:      reg,
 		ProjectAuth: allowOp,
 		OpenEnvDB: func(context.Context, string) (*sql.DB, string, error) {
 			return nil, "synthetic-app", nil
 		},
-	}.RegisterRoutes(mux)
+	}}.Register(mux)
 	(&cmdb.NativeService{
 		Routes:      reg,
 		ProjectAuth: allowOp,

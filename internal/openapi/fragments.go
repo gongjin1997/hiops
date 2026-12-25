@@ -1,6 +1,10 @@
 package openapi
 
-import "sync"
+import (
+	"reflect"
+	"slices"
+	"sync"
+)
 
 var (
 	fragmentMu sync.RWMutex
@@ -183,4 +187,23 @@ func baseSchemas() map[string]any {
 			},
 		},
 	}
+}
+
+// SchemaConflicts 列出几个包用了同一个组件名、内容却不一样的情况。合并时后来的会盖掉先来的，
+// 前一个接口的类型就悄悄变了；生成类型和契约测试时查它。
+func SchemaConflicts(frags []Fragment) []string {
+	owner := map[string]Fragment{}
+	var conflicts []string
+	for _, f := range frags {
+		for name, schema := range f.Schemas {
+			first, taken := owner[name]
+			if !taken {
+				owner[name] = f
+			} else if !reflect.DeepEqual(first.Schemas[name], schema) {
+				conflicts = append(conflicts, name+"（"+first.Name+"、"+f.Name+"）")
+			}
+		}
+	}
+	slices.Sort(conflicts)
+	return conflicts
 }

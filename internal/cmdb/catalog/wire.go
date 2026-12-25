@@ -2,7 +2,6 @@ package catalog
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -21,15 +20,12 @@ import (
 )
 
 const (
-	Prefix       = httpx.LegacyPrefix + "/cmdb/api"
-	HostListPath = Prefix + "/host/list"
-	HostKind     = "cmdb_host_t"
+	HostKind = "cmdb_host_t"
 	// DeletedHostKind 是标记删除的主机（P6-09，决策 D59）：行和内容都留着，
 	// 按 HostKind 读主机的地方都看不到它，名称和地址可以再用。
 	DeletedHostKind = "cmdb_host_deleted"
 	SystemUserKind  = "cmdb_system_user_t"
 	SystemUserHost  = "cmdb_system_user_host_t"
-	SearchLimit     = 9999
 
 	GroupsKind       = groups
 	ModelsKind       = models
@@ -38,11 +34,6 @@ const (
 	AssociationsKind = associations
 	TopologyKind     = topology
 	SystemApp        = systemApp
-
-	ProcessCatalog     = processCatalog
-	HostProcessCatalog = hostProcessCatalog
-	BizCatalog         = bizCatalog
-	TableViewCatalog   = tableViewCatalog
 
 	HostLifecyclePlanned     = "planned"
 	HostLifecycleActive      = "active"
@@ -58,74 +49,17 @@ const (
 	hostKind       = HostKind
 	systemUser     = SystemUserKind
 	systemUserHost = SystemUserHost
-	searchLimit    = SearchLimit
 )
 
 var (
-	HostNamePattern   = regexp.MustCompile("^[A-Za-z0-9_.-]+$")
-	ProcessAssets     = processAssets
-	UserAssets        = userAssets
-	HostProcessAssets = hostProcessAssets
-	BusinessAssets    = businessAssets
+	HostNamePattern = regexp.MustCompile("^[A-Za-z0-9_.-]+$")
 )
 
 type (
-	Doc          = doc
-	Reader       = reader
-	Predicate    = predicate
-	Result       = result
-	PageInfo     = pageInfo
-	Rejected     = rejected
-	AuditKey     = auditKey
-	AuditOutcome = auditOutcome
-	Service      = service
+	Doc       = doc
+	Reader    = reader
+	Predicate = predicate
 )
-
-type service struct {
-	DB                *sql.DB
-	Permissions       bool
-	AuthorizeResource func(ctx context.Context, r *http.Request, resourceID, action string) (bool, error)
-}
-
-// NativeConfig holds dependencies shared by native CMDB routes (region rules, host lifecycle, inventory).
-type NativeConfig struct {
-	DB     *sql.DB
-	Routes *httpx.RouteRegistry
-
-	ProjectAuth     func(w http.ResponseWriter, r *http.Request, minRole string) (httpx.Actor, bool)
-	LegacyAppID     func() string
-	OpenScopedAppDB func(ctx context.Context, project string) (*sql.DB, string, error)
-}
-
-type NativeService = NativeConfig
-
-func (s *NativeConfig) ResolveHostDB(ctx context.Context, project string) (*sql.DB, string, error) {
-	if s.OpenScopedAppDB != nil {
-		return s.OpenScopedAppDB(ctx, project)
-	}
-	app := project
-	if s.LegacyAppID != nil {
-		app = s.LegacyAppID()
-	}
-	return s.DB, app, nil
-}
-
-func (s *NativeConfig) resolveHostDB(ctx context.Context, project string) (*sql.DB, string, error) {
-	return s.ResolveHostDB(ctx, project)
-}
-func (s *NativeConfig) RegisterRegionRuleRoutes(m *http.ServeMux) {
-	s.registerRegionRuleRoutes(m)
-}
-
-// CMDBInventoryField defines one custom attribute field of an inventory model (P5-24 G01).
-type CMDBInventoryField struct {
-	Key      string `json:"key" label:"字段键名" desc:"模型内唯一的字段键名" required:"true" minLength:"1" maxLength:"64" pattern:"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$"`
-	Type     string `json:"type" label:"字段类型" desc:"字段数据类型" required:"true" enum:"text,number,boolean"`
-	Required bool   `json:"required" label:"是否必填" desc:"资产录入时该字段是否必填"`
-}
-
-// InvField preserves backwards compatibility for callers referencing catalog.InvField.
-type InvField = CMDBInventoryField
 
 func isStandardSQLState(code string) bool {
 	if len(code) != 5 {
@@ -161,31 +95,6 @@ func InventoryError(w http.ResponseWriter, e error) {
 		}
 	}
 	httpx.ChangeHTTP(w, e)
-}
-
-type auditKey struct{}
-
-type auditOutcome struct {
-	Status  int
-	Message string
-	Reply   func()
-}
-
-type result struct {
-	Code     int       `json:"code,omitempty"`
-	Status   int       `json:"status"`
-	Ret      int       `json:"ret"`
-	Message  string    `json:"msg"`
-	Data     any       `json:"data"`
-	PageInfo *pageInfo `json:"pageInfo"`
-	Total    int64     `json:"total"`
-}
-
-type pageInfo struct {
-	TotalSize  int64 `json:"totalSize"`
-	PageSize   int   `json:"pageSize"`
-	PageNumber int   `json:"pageNumber"`
-	Start      int   `json:"start"`
 }
 
 type rejected struct {
@@ -282,15 +191,8 @@ func HostInt64(v any) int64 {
 	return 0
 }
 
-func TableExistsIn(ctx context.Context, q reader, name string) bool {
-	var ok bool
-	if err := q.QueryRowContext(ctx, `SELECT to_regclass($1) IS NOT NULL`, name).Scan(&ok); err != nil {
-		return false
-	}
-	return ok
-}
-
-// Exported asset catalog helpers.
-func NewAssetCatalog(kind, label, appKey, queryKeys, fuzzyKeys string, bodyFields map[string]string) assetCatalog {
-	return assetCatalog{kind: kind, label: label, appKey: appKey, queryKeys: queryKeys, fuzzyKeys: fuzzyKeys, bodyFields: bodyFields}
+// TableExists 查一张表在不在。查不了要报错：把“查不了”当成“没有”，会漏掉在途作业的检查。
+func TableExists(ctx context.Context, q reader, name string) (ok bool, err error) {
+	err = q.QueryRowContext(ctx, `SELECT to_regclass($1) IS NOT NULL`, name).Scan(&ok)
+	return ok, err
 }

@@ -69,8 +69,7 @@ forwarder internal/agentproto 8
 forwarder internal/app 1
 forwarder internal/audit 2
 forwarder internal/cmdb 1
-forwarder internal/cmdb/catalog 2
-forwarder internal/cmdb/host 2
+forwarder internal/cmdb/host 1
 forwarder internal/configcenter 5
 forwarder internal/delivery/artifact 1
 forwarder internal/delivery/engineering 2

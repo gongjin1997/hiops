@@ -8,6 +8,7 @@ import (
 
 	"hiops/internal/agentproto"
 	"hiops/internal/cmdb/catalog"
+	"hiops/internal/cmdb/region"
 
 	"github.com/lib/pq"
 )
@@ -29,10 +30,10 @@ func assetScanTargets(ctx context.Context, tx *sql.Tx, project, app string, name
    AND (coalesce(cardinality($5::text[]),0)=0 OR h.payload->>'host_name'=ANY($5::text[]))
    AND n.name=h.payload->>'host_name' AND n.address=h.payload->>'host_innerip'
    AND NOT EXISTS (SELECT 1 FROM node_agents other WHERE other.id<>n.id AND other.project_id=n.project_id
-        AND other.disabled_at IS NULL AND other.name=n.name AND other.address=n.address)
+        AND other.disabled_at IS NULL AND other.retired_at IS NULL AND other.name=n.name AND other.address=n.address)
    AND i.payload->>'registeredName'=n.name AND coalesce(i.payload->>'registeredAddress','')=coalesce(n.address,'')
    AND (i.payload->>'observedAt')::timestamptz >= now() - interval '5 minutes'
- ORDER BY h.id,n.id LIMIT 10001 FOR SHARE OF n`, nodeAssetInventory, app, project, catalog.HostKind, pq.Array(names))
+ ORDER BY h.id,n.id LIMIT 10001 FOR SHARE OF n`, NodeInventoryKind, app, project, catalog.HostKind, pq.Array(names))
 	if err != nil {
 		return nil, err
 	}
@@ -70,7 +71,7 @@ func applyHostSnapshot(ctx context.Context, tx *sql.Tx, project string, target a
 	now := time.Now().UTC()
 	host["status"], host["agent"], host["agent_status"] = true, true, "true"
 	catalog.MergeCollectedHostFields(host, collectedHostFieldsFromSnapshot(target.snapshot), now)
-	if _, _, _, err := catalog.ApplyRegionRulesToHostTx(ctx, tx, project, host, now); err != nil {
+	if _, err := region.ApplyTo(ctx, tx, project, host, now); err != nil {
 		return err
 	}
 	catalog.AssetChanges(host, actor, false)

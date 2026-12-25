@@ -1,0 +1,194 @@
+// Package assettest 是资产管理各组接口测试共用的请求、登录和建环境工具。
+package assettest
+
+import (
+	"bytes"
+	"encoding/json"
+	"io"
+	"net/http"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"hiops/internal/httpx"
+	"hiops/internal/store"
+	"hiops/internal/testkit/sampleproduct"
+)
+
+// Raw 以 h 的身份发一次请求，正文原样发出，返回状态码和响应正文。
+func Raw(t *testing.T, h *sampleproduct.ClusterHarness, method, path string, rawBody []byte, extraHeaders map[string]string) (int, []byte) {
+	t.Helper()
+	var reader io.Reader
+	if rawBody != nil {
+		reader = bytes.NewReader(rawBody)
+	}
+	req, err := http.NewRequest(method, h.HTTP.URL+path, reader)
+	if err != nil {
+		t.Fatalf("NewRequest %s %s: %v", method, path, err)
+	}
+	if rawBody != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if h.AdminCookie != nil {
+		req.AddCookie(h.AdminCookie)
+	}
+	if h.CSRFCookie != nil {
+		req.AddCookie(h.CSRFCookie)
+		if method != http.MethodGet && method != http.MethodHead {
+			req.Header.Set("X-CSRF-Token", h.CSRFCookie.Value)
+		}
+	}
+	for k, v := range extraHeaders {
+		req.Header.Set(k, v)
+	}
+	resp, err := h.HTTP.Client().Do(req)
+	if err != nil {
+		t.Fatalf("HTTP %s %s: %v", method, path, err)
+	}
+	defer resp.Body.Close()
+	out, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("read %s %s: %v", method, path, err)
+	}
+	return resp.StatusCode, out
+}
+
+// JSON 和 Raw 一样，正文是要编码的值；字符串和字节原样发出。
+func JSON(t *testing.T, h *sampleproduct.ClusterHarness, method, path string, payload any) (int, []byte) {
+	t.Helper()
+	var raw []byte
+	if payload != nil {
+		switch v := payload.(type) {
+		case string:
+			raw = []byte(v)
+		case []byte:
+			raw = v
+		default:
+			var err error
+			raw, err = json.Marshal(v)
+			if err != nil {
+				t.Fatalf("marshal %s %s: %v", method, path, err)
+			}
+		}
+	}
+	return Raw(t, h, method, path, raw, nil)
+}
+
+// Login 新建一个账号并登录，返回换成这个身份的 h 和账号编号。
+func Login(t *testing.T, h *sampleproduct.ClusterHarness, username string) (*sampleproduct.ClusterHarness, string) {
+	t.Helper()
+	var person struct {
+		Account           struct{ ID string }
+		TemporaryPassword string
+	}
+	h.API(http.MethodPost, "/api/v1/accounts", map[string]string{"username": username, "name": username}, http.StatusCreated, &person)
+	member := *h
+	member.AdminCookie, member.CSRFCookie = nil, nil
+	doLogin := func(pass string) {
+		member.AdminCookie, member.CSRFCookie = nil, nil
+		res := member.DoRaw(http.MethodPost, "/api/v1/login", map[string]string{"username": username, "password": pass}, nil)
+		defer res.Body.Close()
+		for _, c := range res.Cookies() {
+			switch c.Name {
+			case httpx.SessionCookieName:
+				member.AdminCookie = c
+			case httpx.CSRFCookieName:
+				member.CSRFCookie = c
+			}
+		}
+		if res.StatusCode != http.StatusOK || member.AdminCookie == nil || member.CSRFCookie == nil {
+			t.Fatalf("login %s failed: HTTP %d", username, res.StatusCode)
+		}
+	}
+	doLogin(person.TemporaryPassword)
+	permanent := "MdTest9!" + store.UID()[:16]
+	member.API(http.MethodPost, "/api/v1/me/password", map[string]string{"current": person.TemporaryPassword, "new": permanent}, http.StatusOK, nil)
+	doLogin(permanent)
+	return &member, person.Account.ID
+}
+
+// Environment 再建一个环境，返回它的编号。
+func Environment(t *testing.T, h *sampleproduct.ClusterHarness, name string) string {
+	t.Helper()
+	var envResp struct {
+		ID string `json:"id"`
+	}
+	h.API(http.MethodPost, "/api/v1/system/environments", map[string]any{
+		"name":      name,
+		"class":     "staging",
+		"stageRoot": filepath.Join(t.TempDir(), "stage-"+name),
+	}, http.StatusCreated, &envResp)
+	if envResp.ID == "" {
+		t.Fatalf("expected non-empty environment id for %s", name)
+	}
+	return envResp.ID
+}
+
+// SchemaTypes 取接口文档里一个字段的类型，写成单个和写成数组的都返回数组。
+func SchemaTypes(v any) []string {
+	switch tv := v.(type) {
+	case string:
+		return []string{tv}
+	case []string:
+		return append([]string(nil), tv...)
+	case []any:
+		out := make([]string, 0, len(tv))
+		for _, item := range tv {
+			if s, ok := item.(string); ok {
+				out = append(out, s)
+			}
+		}
+		return out
+	default:
+		return nil
+	}
+}
+
+// FieldsEnvelope 是带逐字段原因的 422 响应。
+type FieldsEnvelope struct {
+	Error struct {
+		Code    string `json:"code"`
+		Message string `json:"message"`
+		Details struct {
+			Fields []httpx.FieldError `json:"fields"`
+		} `json:"details"`
+	} `json:"error"`
+}
+
+// RequireFields 要求响应是 422、逐字段说明了原因，并且没有把 echo 里的内容带回来。
+func RequireFields(t *testing.T, status int, raw []byte, forbiddenEcho []string, wantFields ...string) []httpx.FieldError {
+	t.Helper()
+	if status != http.StatusUnprocessableEntity {
+		t.Fatalf("HTTP status = %d, want 422; body=%s", status, string(raw))
+	}
+	bodyStr := string(raw)
+	for _, secret := range forbiddenEcho {
+		if secret != "" && strings.Contains(bodyStr, secret) {
+			t.Fatalf("422 response echoed sensitive/raw value %q: %s", secret, bodyStr)
+		}
+	}
+	var env FieldsEnvelope
+	if err := json.Unmarshal(raw, &env); err != nil {
+		t.Fatalf("decode 422 body: %v (raw=%s)", err, bodyStr)
+	}
+	if env.Error.Code != httpx.ErrCodeValidationFailed {
+		t.Fatalf("error.code = %q, want %q (raw=%s)", env.Error.Code, httpx.ErrCodeValidationFailed, bodyStr)
+	}
+	if len(env.Error.Details.Fields) == 0 {
+		t.Fatalf("expected non-empty details.fields, got %s", bodyStr)
+	}
+	got := make([]string, 0, len(env.Error.Details.Fields))
+	for _, f := range env.Error.Details.Fields {
+		if strings.TrimSpace(f.Field) == "" || strings.TrimSpace(f.Message) == "" {
+			t.Fatalf("invalid field error entry %+v in %s", f, bodyStr)
+		}
+		got = append(got, f.Field)
+	}
+	for _, wf := range wantFields {
+		if !slices.Contains(got, wf) {
+			t.Fatalf("missing field %q in details.fields=%v (raw=%s)", wf, got, bodyStr)
+		}
+	}
+	return env.Error.Details.Fields
+}

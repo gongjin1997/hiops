@@ -254,3 +254,16 @@ func TestResponseRepresentations(t *testing.T) {
 		}
 	}
 }
+
+// 两个包的类型同名时，合并后只剩后来的那个，前一个接口的类型会悄悄变掉。
+func TestSchemaConflictsAcrossFragments(t *testing.T) {
+	text := map[string]any{"type": "string"}
+	frags := []openapi.Fragment{
+		{Name: "a", Schemas: map[string]any{"Same": text, "Clash": text}},
+		{Name: "b", Schemas: map[string]any{"Same": map[string]any{"type": "string"}, "Clash": map[string]any{"type": "object"}}},
+	}
+	got := openapi.SchemaConflicts(frags)
+	if len(got) != 1 || !strings.Contains(got[0], "Clash") || !strings.Contains(got[0], "a、b") {
+		t.Fatalf("conflicts=%v", got)
+	}
+}
