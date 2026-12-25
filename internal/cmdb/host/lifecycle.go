@@ -397,8 +397,14 @@ func unretireHostTx(ctx context.Context, controlTx, envTx *sql.Tx, project, app,
 		return nil, err
 	}
 	nodeID := host.Str("go_node_id")
+	// Match the nodes the same way retireHostChannelsTx does. A node found only by
+	// name and address would otherwise stay retired and keep the host shown as retired.
 	if _, err = controlTx.ExecContext(ctx, `UPDATE node_agents SET retired_at=NULL
-		WHERE project_id=$1 AND retired_at IS NOT NULL AND (($2<>'' AND id=$2) OR host_asset_id=$3)`, project, nodeID, hostID); err != nil {
+		WHERE project_id=$1 AND retired_at IS NOT NULL AND (
+			($2<>'' AND id=$2)
+			OR host_asset_id=$3
+			OR ($4<>'' AND name=$4 AND ($5='' OR address=$5))
+		)`, project, nodeID, hostID, host.Str("host_name"), host.Str("host_innerip")); err != nil {
 		return nil, err
 	}
 	if _, err = controlTx.ExecContext(ctx, `UPDATE cmdb_inventory_assets SET retired_at=NULL, revision=revision+1
