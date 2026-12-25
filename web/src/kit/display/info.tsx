@@ -253,10 +253,11 @@ export function StatRow({ bare = false, children }: { bare?: boolean; children: 
         // 用 1px 的间隙露出底色当分隔线：换行以后横线竖线都还在
         'grid shrink-0 gap-px overflow-hidden bg-border [&>*]:bg-card',
         bare ? 'rounded-lg' : 'rounded-xl border shadow-card',
+        // 空出来的格子会露出分隔线的底色，所以列数要除得尽；五项排两列时最后一项占一整行
         n <= 3
-          ? 'grid-cols-1 sm:grid-cols-3'
+          ? ['', '', 'sm:grid-cols-2', 'sm:grid-cols-3'][n]
           : n === 5
-            ? 'grid-cols-2 lg:grid-cols-5'
+            ? 'grid-cols-2 lg:grid-cols-5 max-lg:[&>:last-child]:col-span-2'
             : n === 6
               ? 'grid-cols-2 md:grid-cols-3 xl:grid-cols-6'
               : 'grid-cols-2 lg:grid-cols-4',

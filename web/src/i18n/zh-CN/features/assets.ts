@@ -819,7 +819,7 @@ export const assets = {
     hosts: '主机',
     noHosts: '没有选主机',
     required: '请填写进程名称',
-    portRange: '端口是 0 到 65535 之间的整数，0 表示不监听端口',
+    portRange: '端口是 1 到 65535 之间的整数，不监听端口时留空',
     hostsTitle: (n: string) => `${n} 在各台主机上的情况`,
     hostCols: { host: '主机', ip: 'IP 地址', state: '状态', seen: '最近检查' },
     hostsNote: '来自 Go Agent 最近一次检查；没有接入 Go Agent 的主机显示“未知”。',

@@ -23,7 +23,7 @@ export function ProcessEditor({
       initial={{
         name: record?.name ?? '',
         processName: record?.processName ?? '',
-        port: record?.port ?? 0,
+        port: record?.port || undefined,
         workDir: record?.workDir ?? '',
         hostIds: record?.hosts.map((h) => h.id) ?? [],
       }}
@@ -53,7 +53,7 @@ export function ProcessEditor({
       <Form.Item
         name="port"
         label={P.port}
-        rules={[{ type: 'integer', min: 0, max: 65535, message: P.portRange }]}
+        rules={[{ type: 'integer', min: 1, max: 65535, message: P.portRange }]}
       >
         <NumberInput clampOnBlur={false} />
       </Form.Item>
