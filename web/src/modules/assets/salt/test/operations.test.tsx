@@ -3,18 +3,14 @@ import { fieldEl } from '@/testing/field'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 
 import { TestShell } from '@/testing/shell'
-import { createMemoryRouter, RouterProvider, useParams } from '@/lib/router'
+import { createMemoryRouter, RouterProvider } from '@/lib/router'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { authKeys } from '@/lib/auth'
 import { envKeys } from '@/lib/env'
 import { ConfirmProvider } from '@/kit'
 import L from '../../inspection/messages.json'
-import {
-  NodesInspectionSection,
-  NodesSaltSection,
-  type SaltSection,
-} from '../../sections/NodesSaltInspectSection'
-import * as util from '../../util'
+import { Component } from '../../routes'
+import * as files from '@/lib/download'
 import M from '../messages.json'
 
 const rights = ['node.agent:read', 'cmdb.asset:read', 'node.salt:write', 'node.inspect:execute']
@@ -92,11 +88,6 @@ const receipt = 'managed-files/jobs/' + id
 const post = 'managed-files/dispatch'
 type Call = { path: string; method: string; key?: string | null; body?: Record<string, unknown> }
 type Handler = (call: Call) => Response | Promise<Response> | undefined
-function Route() {
-  const { section, env } = useParams()
-  if (section === 'inspection') return <NodesInspectionSection env={env!} />
-  return <NodesSaltSection env={env!} section={section as SaltSection} />
-}
 
 function mount(path: string, reply: Handler = () => undefined, prod = false, grant = rights) {
   const calls: Call[] = []
@@ -137,8 +128,8 @@ function mount(path: string, reply: Handler = () => undefined, prod = false, gra
     }),
   )
   const router = createMemoryRouter(
-    [{ path: '/console/env/:env/assets/nodes/salt/:section', element: <Route /> }],
-    { initialEntries: [base + path] },
+    [{ path: '/console/env/:env/assets/*', element: <Component /> }],
+    { initialEntries: [path.startsWith('/') ? path : base + path] },
   )
   render(
     <TestShell>
@@ -226,7 +217,7 @@ it('两台各用本机版本，生产必须按环境名确认，连续点击仅�
 it('受理响应丢失时选择锁定，用原请求重试，按号核对和导出，复查失权撤下旧结果', async () => {
   let tries = 0,
     checks = 0
-  const exportCsv = vi.spyOn(util, 'downloadCsv').mockImplementation(() => {})
+  const exportCsv = vi.spyOn(files, 'saveCsv').mockImplementation(() => {})
   const { sent, calls } = mount('files', (c) => {
     if (c.path === post && !tries++) throw new Error('offline')
     if (c.path === 'inspect' && c.body?.mode === 'check')
@@ -453,7 +444,7 @@ it('非管理成员按号访问不查作业、不显示分发，独立巡检仍�
 })
 
 it('巡检不一致按原环境、主机和规则进入分发选择，跳转本身不提交', async () => {
-  const { router, sent } = mount('inspection', (c) => {
+  const { router, sent } = mount('/console/env/lab/assets/nodes/inspection', (c) => {
     if (c.path === 'inspect')
       return inspect([
         c.body?.mode === 'check' ? { ...hosts[0], status: 'ok', fileStatus: 'mismatch' } : hosts[0],

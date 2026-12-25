@@ -36,9 +36,11 @@ const hostFields = {
   regionId: M.region,
   securityZoneId: M.zone,
   businessGroup: M.group,
+  topologyNodeId: M.group,
+  labels: M.labels,
   description: M.description,
 }
-type Kind = 'create' | 'lifecycle' | 'retire' | 'use' | 'return' | 'withdraw'
+type Kind = 'create' | 'edit' | 'lifecycle' | 'retire' | 'use' | 'return' | 'withdraw'
 
 // 只认当前操作实际显示的控件。登记时 purpose 和兼容字段 reason 来自同一份输入。
 function feedback(kind: Kind, error: unknown) {
@@ -46,7 +48,7 @@ function feedback(kind: Kind, error: unknown) {
   let notice: ReactNode
   if (isApiError(error) && error.status === 422) {
     const allowed: Record<string, string> =
-      kind === 'create'
+      kind === 'create' || kind === 'edit'
         ? hostFields
         : kind === 'use'
           ? { purpose: M.purpose }
@@ -59,6 +61,7 @@ function feedback(kind: Kind, error: unknown) {
       const name = kind === 'use' && field === 'reason' ? 'purpose' : field
       if (Object.hasOwn(allowed, name)) {
         const fixed =
+          kind === 'edit' ||
           (name === 'hostName' && message === M.nameLength) ||
           (kind === 'return' && message === M.returnType)
         fields.set(name, fixed ? message : allowed[name])
@@ -77,11 +80,13 @@ function feedback(kind: Kind, error: unknown) {
     else if (error.status === 404) notice = M.missing
     else if (error.status === 409)
       notice =
-        kind === 'create'
-          ? M.duplicate
-          : kind === 'return' && error.message === M.returned
-            ? M.returnConflict
-            : M.conflict
+        kind === 'edit'
+          ? error.message
+          : kind === 'create'
+            ? M.duplicate
+            : kind === 'return' && error.message === M.returned
+              ? M.returnConflict
+              : M.conflict
     else notice = error.status === 400 ? M.invalid : M.unknown
   }
   return {
@@ -156,6 +161,11 @@ export function useHostWrite<V extends object>(
   async function refresh() {
     try {
       await client.invalidateQueries({ queryKey: assetKeys.hosts(env) }, { throwOnError: true })
+      // 拓扑计数、分组命中、节点跟着主机变，不用等它们读完
+      void client.invalidateQueries({
+        queryKey: assetKeys.all(env),
+        predicate: (q) => q.queryKey[2] !== assetKeys.hosts(env)[2],
+      })
       if (active.current) setReadFailed(false)
     } catch {
       if (active.current) setReadFailed(true)

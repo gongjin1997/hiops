@@ -13,7 +13,7 @@ import { useHostInspection } from './useHostInspection'
 import type { Access } from './useScope'
 import type { Row } from './results'
 import L from './messages.json'
-import I from '../sections/inspection.json'
+import I from './registry.json'
 import { Button, EmptyState, Hint, Notice, Panel } from '@/kit'
 
 function Progress({ rows }: { rows: Row[] }) {

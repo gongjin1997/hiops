@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, useState } from 'react'
 
 import { Button, type Column, DataTable, Hint, LOADED, Mono, Notice, StatusDot } from '@/kit'
 import type { SaltBinding, SaltFileRule } from '../api'
-import { downloadCsv } from '../util'
+import { saveCsv } from '@/lib/download'
 import { formatTime } from '@/lib/format'
 import { advice, fileLabel, status, tone, type Row } from '../inspection/results'
 import { failure, invalidates } from '../inspection/requests'
@@ -68,7 +68,7 @@ export function Checks({
   const exportCsv = () => {
     if (!current() || request.current || blocked || !rows.length || rows.length !== selected.length)
       return
-    downloadCsv(
+    saveCsv(
       M.exportName,
       [
         M.id,

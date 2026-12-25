@@ -1,109 +1,45 @@
 // 资产管理分组路由（DESIGN.md「导航」、页面设计「资产管理」）：/console/env/{env}/assets/…
-import { Navigate, Route, Routes } from '@/lib/router'
-import { HostsPage } from './pages/HostsPage'
-import { HostDetailPage } from './pages/HostDetailPage'
-import { NodesPage } from './pages/NodesPage'
-import { TopologyPage } from './pages/TopologyPage'
-import { ProcessesPage } from './pages/ProcessesPage'
-import { GroupsPage } from './pages/GroupsPage'
-import { ModelsPage } from './pages/ModelsPage'
+import type { ReactElement } from 'react'
 import { NotFound, RequirePerm } from '@/kit'
+import { Navigate, Route, Routes, useLocation } from '@/lib/router'
+import { GroupsPage } from './pages/GroupsPage'
+import { HostDetailPage } from './pages/HostDetailPage'
+import { HostsPage } from './pages/HostsPage'
+import { InspectionPage } from './pages/InspectionPage'
+import { ModelsPage } from './pages/ModelsPage'
+import { NodePage } from './pages/NodePage'
+import { NodesPage } from './pages/NodesPage'
+import { ProcessesPage } from './pages/ProcessesPage'
+import { SaltPage } from './pages/SaltPage'
+import { TopologyPage } from './pages/TopologyPage'
 
-const READ_ASSET = ['cmdb.asset:read']
-const READ_NODE = ['node.agent:read']
+const asset = (page: ReactElement) => <RequirePerm any={['cmdb.asset:read']}>{page}</RequirePerm>
+const node = (page: ReactElement) => <RequirePerm any={['node.agent:read']}>{page}</RequirePerm>
+
+/** 旧地址：带着筛选和视图转过去 */
+function Moved({ to }: { to: string }) {
+  return <Navigate to={to + useLocation().search} replace />
+}
 
 export function Component() {
   return (
     <Routes>
-      <Route
-        path="hosts"
-        element={
-          <RequirePerm any={READ_ASSET}>
-            <HostsPage />
-          </RequirePerm>
-        }
-      />
-      <Route
-        path="hosts/:id"
-        element={
-          <RequirePerm any={READ_ASSET}>
-            <HostDetailPage />
-          </RequirePerm>
-        }
-      />
-      <Route
-        path="hosts/:id/:section"
-        element={
-          <RequirePerm any={READ_ASSET}>
-            <HostDetailPage />
-          </RequirePerm>
-        }
-      />
-      <Route
-        path="nodes"
-        element={
-          <RequirePerm any={READ_NODE}>
-            <NodesPage />
-          </RequirePerm>
-        }
-      />
-      <Route
-        path="nodes/:tab"
-        element={
-          <RequirePerm any={READ_NODE}>
-            <NodesPage />
-          </RequirePerm>
-        }
-      />
-      <Route
-        path="nodes/:tab/:section"
-        element={
-          <RequirePerm any={READ_NODE}>
-            <NodesPage />
-          </RequirePerm>
-        }
-      />
-      <Route
-        path="topology"
-        element={
-          <RequirePerm any={READ_ASSET}>
-            <TopologyPage />
-          </RequirePerm>
-        }
-      />
-      <Route
-        path="topology/:tab"
-        element={
-          <RequirePerm any={READ_ASSET}>
-            <TopologyPage />
-          </RequirePerm>
-        }
-      />
-      <Route
-        path="processes"
-        element={
-          <RequirePerm any={READ_ASSET}>
-            <ProcessesPage />
-          </RequirePerm>
-        }
-      />
-      <Route
-        path="groups"
-        element={
-          <RequirePerm any={READ_ASSET}>
-            <GroupsPage />
-          </RequirePerm>
-        }
-      />
-      <Route
-        path="models"
-        element={
-          <RequirePerm any={READ_ASSET}>
-            <ModelsPage />
-          </RequirePerm>
-        }
-      />
       <Route index element={<Navigate to="hosts" replace />} />
+      <Route path="hosts" element={asset(<HostsPage />)} />
+      <Route path="hosts/:id" element={asset(<HostDetailPage />)} />
+      <Route path="hosts/:id/:section" element={asset(<HostDetailPage />)} />
+      <Route path="nodes" element={node(<NodesPage />)} />
+      <Route path="nodes/agents" element={<Moved to="../nodes" />} />
+      <Route path="nodes/agents/:id" element={node(<NodePage />)} />
+      <Route path="nodes/agents/:id/:section" element={node(<NodePage />)} />
+      <Route path="nodes/salt" element={<Moved to="masters" />} />
+      <Route path="nodes/salt/:section" element={node(<SaltPage />)} />
+      <Route path="nodes/inspection" element={node(<InspectionPage />)} />
+      <Route path="topology" element={asset(<TopologyPage />)} />
+      <Route path="topology/:tab" element={asset(<TopologyPage />)} />
+      <Route path="processes" element={asset(<ProcessesPage />)} />
+      <Route path="groups" element={asset(<GroupsPage />)} />
+      <Route path="models" element={asset(<ModelsPage />)} />
       <Route path="*" element={<NotFound />} />
     </Routes>
   )

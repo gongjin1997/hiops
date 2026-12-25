@@ -1,0 +1,23 @@
+{
+  "denied": "没有当前环境的巡检权限。请联系环境管理级成员。",
+  "noTime": "未返回巡检时间",
+  "invalid": "无法核对本次巡检的环境或返回数据，请重新巡检。",
+  "failed": "巡检未完成，请稍后重试。",
+  "scope": "本次仅查看 Go Agent 心跳和 Salt 主控登记状态。归属与受管文件仅显示记录数，未探测 Minion 应答或核对文件摘要。",
+  "nodeLimit": "节点已达 200 条上限，按名称升序返回，可能还有未列出的节点。",
+  "masterLimit": "主控已达 100 条上限，按编号升序返回，可能还有未列出的主控。",
+  "emptyNodes": "本次未返回 Go Agent 节点。",
+  "noProblems": "本次返回的节点中未发现异常。",
+  "emptyMasters": "本次未返回 Salt 主控。",
+  "online": "本次在线节点",
+  "masters": "本次返回主控",
+  "bindings": "Minion 归属记录",
+  "files": "受管文件记录",
+  "notProbed": "未探测 Minion 应答",
+  "notVerified": "未核对文件摘要",
+  "nodeScope": "仅含本次返回的节点",
+  "masterScope": "登记记录，未探测应答",
+  "export": "导出本次节点",
+  "unknown": "未知",
+  "hostReadRequired": "按主机巡检需要当前环境的资产查看权限，当前仍可查看登记概况。"
+}

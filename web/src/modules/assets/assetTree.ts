@@ -7,6 +7,7 @@ import {
   type TopologyNode,
 } from './api'
 import M from './treeMessages.json'
+import { levelKind, masterKind } from './places'
 import { type TreeItem } from '@/kit'
 
 export type TreeKind = 'business' | 'resource'
@@ -37,7 +38,9 @@ export function levelName(item: AssetNode) {
     return resource.sourceType === 'account'
       ? M.account
       : T.resource.levels[masterLevel(resource.sourceType)]
-  return T.business.levels[item.level ?? ''] || item.level || msg.common.empty
+  if (!item.level) return T.business.noLevel
+  const kind = levelKind(item.level)
+  return T.business.levels[item.level] || (kind === 'other' ? item.level : msg.kinds[kind])
 }
 
 // 同名的节点不能靠名称确定唯一归属。保留原始记录 ID 和旧 sourceId / instId 的独立索引。
@@ -65,11 +68,9 @@ export function assetTree(
     [UNASSIGNED, loose],
   ])
   const ids = index()
-  const names = index()
   const regions = index()
   const zones = index()
   const parents = new Map<AssetNode, string>()
-  const explicit = new Map<string, Set<AssetNode>>()
   const nodes: AssetNode[] = []
 
   function addBranch(record: TopologyBranch, key: string, parent?: AssetNode) {
@@ -78,18 +79,13 @@ export function assetTree(
     nodes.push(item)
     byKey.set(key, item)
     item.level = str(record.level)
+    item.kind = levelKind(item.level)
     item.description = str(record.description) || undefined
     item.keywords = [record.instName, record.objName].filter(Boolean).join(' ')
     ids.add(record.id, item)
     ids.add(record.instId, item)
-    names.add(label, item)
     if (parent) item.parent = parent.key
     else if (str(record.parentId)) parents.set(item, str(record.parentId))
-    for (const id of Array.isArray(record.hostIds) ? record.hostIds : []) {
-      const set = explicit.get(id) ?? new Set<AssetNode>()
-      set.add(item)
-      explicit.set(id, set)
-    }
     // 内嵌节点的定位符只用于地址，绝不把它提交为可写记录 ID。
     const used = new Set<string>()
     if (Array.isArray(record.child))
@@ -119,6 +115,7 @@ export function assetTree(
         row.id
       const item = node('res:' + encodeURIComponent(row.id), label)
       item.resource = row
+      item.kind = masterKind(row.sourceType)
       item.keywords = [str(row.code), str(row.sourceObj?.data)].join(' ')
       item.description = str(row.description) || undefined
       nodes.push(item)
@@ -180,13 +177,9 @@ export function assetTree(
       if (item === null) conflict = true
     }
     if (kind === 'business') {
-      explicit.get(host.id)?.forEach(attach)
-      for (const ref of [host.topologyNode, host.businessGroup]) {
-        if (ref) {
-          const exact = ids.get(ref)
-          attach(exact === undefined ? names.get(ref) : exact)
-        }
-      }
+      // 归在哪个节点由服务端定；只写了名称又对不上的，算未归入并提示
+      if (host.topologyNodeId) attach(ids.get(host.topologyNodeId))
+      else if (host.businessGroup) conflict = true
     } else {
       if (host.enterpriseId) attach(ids.get(host.enterpriseId))
       attach(host.regionId ? ids.get(host.regionId) : regions.get(host.regionName))
@@ -195,7 +188,7 @@ export function assetTree(
     // 缺少可见节点并不表示主机未归入任何分组。
     const hasReference =
       kind === 'business'
-        ? host.businessGroup || host.topologyNode
+        ? host.topologyNodeId || host.businessGroup
         : host.enterpriseId ||
           host.regionId ||
           host.regionName ||
@@ -216,5 +209,13 @@ export function assetTree(
   }
   root.children.unshift(loose)
   rollup(root)
-  return { root, byKey, nodes, ambiguous, unresolved: nodes.some((x) => x.unresolved) }
+  return {
+    root,
+    byKey,
+    nodes,
+    ambiguous,
+    unresolved: nodes.some((x) => x.unresolved),
+    /** 按记录编号找节点：别的页面只知道编号，不知道树里的地址 */
+    find: (id: string) => ids.get(id) ?? undefined,
+  }
 }

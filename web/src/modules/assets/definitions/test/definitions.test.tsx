@@ -1,0 +1,257 @@
+// 动态分组、进程管理、资产模型（页面设计里的同名小节）：列表、表单、删除、权限
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { describe, expect, it } from 'vitest'
+import { msg } from '@/i18n'
+import { list, mountEnv, refuse } from '@/testing/env'
+import { expectFieldFocus, fieldEl } from '@/testing/field'
+import { hosts, master, nodes } from '../../topology/test/fixture'
+import { Component } from '../../routes'
+
+const G = msg.assets.groups
+const P = msg.assets.processes
+const M = msg.assets.models
+const READ = ['cmdb.asset:read', 'config.item:read']
+
+const mount = (at: string, perms: string[], routes = {}) =>
+  mountEnv({
+    page: Component,
+    at: `assets/${at}`,
+    perms,
+    routes: {
+      '/hosts': list(hosts),
+      '/cmdb/topology': list(nodes),
+      '/master-data': list(master),
+      ...routes,
+    },
+  })
+const type = (name: string, value: string) =>
+  fireEvent.change(fieldEl(name)!, { target: { value } })
+const dialog = async (name: string) => within(await screen.findByRole('dialog', { name }))
+const row = async (name: string) => within((await screen.findByText(name)).closest('tr')!)
+const closed = () => waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+const choose = async (box: HTMLElement, option: string) => {
+  fireEvent.mouseDown(box)
+  fireEvent.click(await screen.findByRole('option', { name: option }))
+}
+
+describe('动态分组', () => {
+  const WRITE = [...READ, 'cmdb.model:write']
+  const group = {
+    id: 'g1',
+    name: '核心库',
+    description: '数据库',
+    conditions: [
+      { field: 'topologyNode', op: 'equals', value: 'l' },
+      { field: 'label', op: 'notEquals', key: 'env', value: 'dev' },
+    ],
+    matchedHostIds: ['one', 'two'],
+  }
+  const at = (perms: string[], routes = {}) =>
+    mount('groups', perms, { '/cmdb/dynamic-groups': list([group]), ...routes })
+
+  it('条件写成一句话，节点写名称不写编号；点名称看命中的主机', async () => {
+    at(READ)
+    const r = await row('核心库')
+    expect(r.getByText(/业务节点 是 .*模块/)).toBeTruthy()
+    expect(r.getByText('标签 env 不是 dev')).toBeTruthy()
+    expect(r.getByText(G.matched(2))).toBeTruthy()
+    expect(screen.queryByRole('button', { name: G.add })).toBeNull()
+    fireEvent.click(r.getByRole('button', { name: '核心库' }))
+    const drawer = await dialog(G.hostsTitle('核心库'))
+    expect((await drawer.findByRole('link', { name: 'host-one' })).getAttribute('href')).toBe(
+      '/console/env/lab/assets/hosts/one',
+    )
+    expect(drawer.queryByText('host-free')).toBeNull()
+  })
+
+  it('填条件时随时看到会圈定哪些主机；条件没填完不查也不能保存', async () => {
+    const { writes } = at(WRITE, {
+      'POST /cmdb/dynamic-groups/preview': { hostIds: ['free'], total: 1 },
+      'POST /cmdb/dynamic-groups': group,
+    })
+    await row('核心库')
+    fireEvent.click(screen.getByRole('button', { name: G.add }))
+    const form = await dialog(G.addTitle)
+    expect(form.getByText(G.previewWait)).toBeTruthy()
+    fireEvent.click(form.getByRole('button', { name: msg.common.save }))
+    expect(await form.findByText(G.required)).toBeTruthy()
+    expect(form.getByText(G.valueRequired)).toBeTruthy()
+    expect(writes()).toEqual([])
+    type('name', ' 新分组 ')
+    fireEvent.change(form.getByRole('textbox', { name: G.pattern }), { target: { value: 'free' } })
+    expect(await form.findByText('host-free')).toBeTruthy()
+    expect(form.getByText(G.previewCount(1))).toBeTruthy()
+    fireEvent.click(form.getByRole('button', { name: msg.common.save }))
+    await closed()
+    const conditions = [{ field: 'hostName', op: 'contains', value: 'free' }]
+    expect(writes()).toEqual([
+      { method: 'POST', path: '/cmdb/dynamic-groups/preview', body: { conditions } },
+      {
+        method: 'POST',
+        path: '/cmdb/dynamic-groups',
+        body: { name: '新分组', description: '', conditions },
+      },
+    ])
+  })
+
+  it('换字段以后原来的值清掉，有固定取值的从列表里选', async () => {
+    at(WRITE, { 'POST /cmdb/dynamic-groups/preview': { hostIds: [], total: 0 } })
+    fireEvent.click((await row('核心库')).getByRole('button', { name: G.edit }))
+    const form = await dialog(G.editTitle)
+    const first = within(
+      form.getByText(G.rowTitle(1)).closest('section,div[data-group],div')!
+        .parentElement as HTMLElement,
+    )
+    await choose(first.getAllByRole('combobox', { name: G.field })[0]!, G.fields.region)
+    const value = form.getAllByRole('combobox', { name: G.pattern })[0]!
+    expect(value.textContent ?? '').not.toContain('模块')
+    await choose(value, '区域甲')
+    expect(await form.findByText(G.previewEmpty)).toBeTruthy()
+  })
+
+  it('正在被引用的分组删不掉，原因留在确认框里', async () => {
+    const why = '部署规划“联调”还在用这个分组'
+    at(WRITE, { 'DELETE /cmdb/dynamic-groups/g1': () => refuse(409, why) })
+    fireEvent.click((await row('核心库')).getByRole('button', { name: /更多/ }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: G.remove }))
+    const ask = await dialog(G.removeTitle('核心库'))
+    fireEvent.click(ask.getByRole('button', { name: G.remove }))
+    expect(await ask.findByText(why)).toBeTruthy()
+  })
+})
+
+describe('进程管理', () => {
+  const WRITE = [...READ, 'cmdb.asset:write']
+  const on = (id: string, state: string) => ({
+    id,
+    hostName: `host-${id}`,
+    address: '192.0.2.1',
+    state,
+  })
+  const processes = [
+    {
+      id: 'p1',
+      name: '网关',
+      processName: 'nginx',
+      port: 80,
+      workDir: '/opt/nginx',
+      hosts: [on('one', 'running'), on('two', 'missing'), on('free', 'unknown')],
+    },
+    { id: 'p2', name: '调度', processName: 'java', port: 0, workDir: '', hosts: [] },
+  ]
+  const at = (perms: string[], routes = {}, query = '') =>
+    mount(`processes${query}`, perms, { '/cmdb/processes': list(processes), ...routes })
+
+  it('写明几台在运行、几台没找到；按运行情况筛选', async () => {
+    const { go } = at(READ)
+    const r = await row('网关')
+    for (const state of ['running', 'missing', 'unknown'] as const)
+      expect(r.getByText(new RegExp(msg.status.process[state])).textContent).toContain('1')
+    expect((await row('调度')).getByText(P.noHosts)).toBeTruthy()
+    await go('assets/processes?state=missing')
+    await waitFor(() => expect(screen.queryByText('调度')).toBeNull())
+    fireEvent.click((await row('网关')).getByRole('button', { name: '网关' }))
+    const drawer = await dialog(P.hostsTitle('网关'))
+    expect(drawer.getByRole('link', { name: 'host-two' }).getAttribute('href')).toBe(
+      '/console/env/lab/assets/hosts/two/processes',
+    )
+  })
+
+  it('编辑时按主机编号提交；端口超范围不提交，填的内容不改', async () => {
+    const { writes } = at(WRITE, { 'PUT /cmdb/processes/p1': processes[0] })
+    fireEvent.click((await row('网关')).getByRole('button', { name: P.edit }))
+    const form = await dialog(P.editTitle)
+    expect(await form.findByText('host-one')).toBeTruthy()
+    type('port', '70000')
+    fireEvent.click(form.getByRole('button', { name: msg.common.save }))
+    expect(await form.findByText(P.portRange)).toBeTruthy()
+    expect(fieldEl('port')!.value).toBe('70000')
+    expect(writes()).toEqual([])
+    type('port', '8080')
+    fireEvent.click(form.getByRole('button', { name: msg.common.save }))
+    await closed()
+    expect(writes()[0]!.body).toEqual({
+      name: '网关',
+      processName: 'nginx',
+      port: 8080,
+      workDir: '/opt/nginx',
+      hostIds: ['one', 'two', 'free'],
+    })
+  })
+
+  it('收回权限时开着的表单一起撤掉', async () => {
+    const { grant } = at(WRITE)
+    fireEvent.click((await row('网关')).getByRole('button', { name: P.edit }))
+    await dialog(P.editTitle)
+    grant(READ)
+    await closed()
+    expect(screen.queryByRole('button', { name: P.add })).toBeNull()
+  })
+})
+
+describe('资产模型', () => {
+  const WRITE = [...READ, 'cmdb.model:write']
+  const models = [
+    {
+      id: 'm_host',
+      code: 'm_host',
+      name: '主机',
+      groupName: '资源',
+      builtin: true,
+      instances: 3,
+      fields: [{ key: 'hostName', name: '主机名', description: '执行时按它寻址' }],
+      relations: [{ model: 'm_module', name: '归属于' }],
+    },
+    { id: 'm_module', code: 'm_module', name: '模块', groupName: '业务', builtin: true },
+    { id: 'x1', code: 'switch', name: '交换机', groupName: '资源', builtin: false },
+  ]
+  const at = (perms: string[], routes = {}) =>
+    mount('models', perms, { '/cmdb/models': list(models), ...routes })
+
+  it('内置模型看得到字段、关系和实例在哪，没有编辑', async () => {
+    at(WRITE)
+    const r = await row('主机')
+    expect(r.getByText(M.builtin)).toBeTruthy()
+    expect(r.queryByRole('button', { name: M.edit })).toBeNull()
+    fireEvent.click(r.getByRole('button', { name: '主机' }))
+    const drawer = await dialog('主机')
+    expect(drawer.getByText('执行时按它寻址')).toBeTruthy()
+    expect(drawer.getByRole('link', { name: M.count(3) }).getAttribute('href')).toBe(
+      '/console/env/lab/assets/hosts',
+    )
+    fireEvent.click(drawer.getByRole('button', { name: '模块' }))
+    expect(await dialog('模块')).toBeTruthy()
+  })
+
+  it('新建：编码写法在页面上先核对，服务端说编码重复时对到字段', async () => {
+    const why = '编码已经被别的模型用了'
+    const { writes } = at(WRITE, {
+      'POST /cmdb/models': () => refuse(422, '不能保存', { code: why }),
+    })
+    await row('交换机')
+    fireEvent.click(screen.getByRole('button', { name: M.add }))
+    const form = await dialog(M.addTitle)
+    type('name', '路由器')
+    type('code', '1-router')
+    fireEvent.click(form.getByRole('button', { name: msg.common.save }))
+    expect(await form.findByText(M.invalidCode)).toBeTruthy()
+    expect(writes()).toEqual([])
+    type('code', 'switch')
+    fireEvent.click(form.getByRole('button', { name: msg.common.save }))
+    expect(await form.findByText(why)).toBeTruthy()
+    await expectFieldFocus('code')
+    expect(writes()[0]!.body).toEqual({
+      name: '路由器',
+      code: 'switch',
+      groupName: '',
+      description: '',
+    })
+  })
+
+  it('只读成员没有新建和操作列', async () => {
+    at(READ)
+    await row('交换机')
+    expect(screen.queryByRole('button', { name: M.add })).toBeNull()
+    expect(screen.queryByRole('columnheader', { name: M.cols.actions })).toBeNull()
+  })
+})

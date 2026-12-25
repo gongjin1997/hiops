@@ -2,7 +2,6 @@
 import { describe, expect, it } from 'vitest'
 import { statusOf } from '@/lib/status'
 import {
-  buildCsv,
   buildEnrollCommand,
   buildEnrollTicket,
   formatMemoryBytes,
@@ -72,20 +71,6 @@ describe('assets/util', () => {
     expect(statusOf('agent', 'online').tone).toBe('success')
     expect(statusOf('agent', 'offline').tone).toBe('error')
     expect(statusOf('enrollment', 'claimed').tone).toBe('processing')
-  })
-
-  it('escapes CSV cells and mitigates spreadsheet formula injection', () => {
-    const csv = buildCsv(
-      ['主机名', '说明'],
-      [
-        ['app-01', 'hello, "world"'],
-        ['=CMD()', '+SUM(A1:A2)'],
-      ],
-    )
-    expect(csv.startsWith('\uFEFF')).toBe(true)
-    expect(csv).toContain('"hello, ""world"""')
-    expect(csv).toContain("'=CMD()")
-    expect(csv).toContain("'+SUM(A1:A2)")
   })
 
   it('splits deduplicated lines and builds file-based enroll command', () => {

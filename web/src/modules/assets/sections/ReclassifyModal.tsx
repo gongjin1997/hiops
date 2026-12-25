@@ -2,9 +2,8 @@
 import { useEffect, useState } from 'react'
 import { msg } from '@/i18n'
 import { errorText, useAction } from '@/lib/query/action'
-import { labelOf } from '@/lib/status'
 import { assetKeys, reclassify, type ReclassifyItem, type ReclassifyReport } from '../api'
-import { DataTable, FormModal, Notice, type Column } from '@/kit'
+import { type Column, DataTable, FormModal, Hint, KindName, Notice } from '@/kit'
 
 const R = msg.assets.topology.rules
 
@@ -25,7 +24,7 @@ export function ReclassifyModal({
   })
 
   const apply = useAction(() => reclassify(env, true), {
-    invalidate: [assetKeys.hosts(env)],
+    invalidate: [assetKeys.all(env)],
     success: (res) => R.applied(res.updatedHosts),
     errorToast: false,
     onSuccess: onClose,
@@ -40,11 +39,20 @@ export function ReclassifyModal({
 
   const changedItems = (report?.items ?? []).filter((it) => it.willChange)
 
-  const formatMap = (m: Record<string, string>) =>
-    Object.entries(m)
-      .filter(([, v]) => !!v)
-      .map(([k, v]) => `${labelOf(R.fields, k, 'assets.reclassifyField')}: ${v}`)
-      .join(msg.common.listSep) || msg.common.empty
+  // 只写会变的几项；服务端给的是编号，名称在 names 里
+  const places = (row: ReclassifyItem, side: 'before' | 'after') => (
+    <span className="flex flex-col gap-1 whitespace-normal py-1">
+      {Object.entries(R.fields).map(([key, { label, kind }]) => {
+        const id = String(row[side]?.[key] ?? '')
+        if (id === String(row[side === 'before' ? 'after' : 'before']?.[key] ?? '')) return null
+        return (
+          <KindName key={key} kind={kind} label={label} title={label}>
+            {String(report?.names?.[id] ?? id) || <Hint>{R.blank}</Hint>}
+          </KindName>
+        )
+      })}
+    </span>
+  )
 
   const cols: Column<ReclassifyItem>[] = [
     {
@@ -58,8 +66,13 @@ export function ReclassifyModal({
       width: 148,
       render: (_, r) => r.matchedRuleName || msg.common.empty,
     },
-    { key: 'before', title: R.previewCols.before, render: (_, r) => formatMap(r.before) },
-    { key: 'after', title: R.previewCols.after, render: (_, r) => formatMap(r.after) },
+    {
+      key: 'before',
+      title: R.previewCols.before,
+      width: 168,
+      render: (_, r) => places(r, 'before'),
+    },
+    { key: 'after', title: R.previewCols.after, width: 168, render: (_, r) => places(r, 'after') },
   ]
 
   return (

@@ -3,7 +3,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { authKeys, useMe, useNavigation, type Me, type Navigation } from '@/lib/auth'
 import { isApiError } from '@/lib/request/errors'
 import { ForbiddenState, PageLoading } from '@/kit'
-import { hasNodeAccess } from '../sections/inspection'
+import { hasNodeAccess } from '../access'
 import M from './messages.json'
 
 export type Access = {

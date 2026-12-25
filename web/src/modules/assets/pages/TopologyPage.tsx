@@ -1,57 +1,42 @@
-// 业务拓扑（页面设计「业务拓扑」，主从模式）：业务树、资源分组、区域规则与重新归类预览。
-import { useState } from 'react'
-import { Navigate, useLocation, useNavigate, useParams } from '@/lib/router'
-import { Plus, RefreshCw } from 'lucide-react'
+// 业务拓扑（页面设计「业务拓扑」，主从模式）：左栏的树选中一个节点，右栏看它的下级节点或主机。
+import { type Key, useMemo, useState } from 'react'
+import { ChevronDown, Plus } from 'lucide-react'
 import { msg } from '@/i18n'
-import { useMedia } from '@/lib/compat/useMedia'
-import { ChannelTags } from '@/domain/HostPicker/HostPicker'
-import { AssetSidebar, useAssetTree } from '../sections/AssetSidebar'
-import { ALL, levelName, UNASSIGNED } from '../assetTree'
-import M from '../treeMessages.json'
-import { useNavigation } from '@/lib/auth'
-import { envHref, useRequiredEnvId } from '@/lib/env'
-import { usePageCrumbs } from '@/lib/page/meta'
-import { useAction } from '@/lib/query/action'
-import { enc } from '@/lib/request/client'
 import {
-  assetKeys,
-  deleteRegionRule,
-  masterLevel,
-  useMasterData,
-  useRegionRules,
-  useTopology,
-  type Host,
-  type RegionRule,
-} from '../api'
-import { ReclassifyModal } from '../sections/ReclassifyModal'
-import { RuleDrawer } from '../region/RuleDrawer'
-import { canManage, ruleDefaults, validRule } from '../region/rules'
-import L from '../region/messages.json'
-import {
+  ActionMenu,
   Button,
   type Column,
-  ConfirmProvider,
   DataTable,
   DescriptionList,
   EmptyState,
+  KindIcon,
   Mono,
   NameLink,
   NotFound,
-  Notice,
-  Panel,
   PaneSection,
-  RefreshButton,
   RowActions,
   SectionTitle,
   SplitPanel,
-  StatusDot,
-  Time,
-  TIME_WIDTH,
-  UpdatedAt,
-  useConfirm,
+  StatRow,
+  StatTile,
+  SubTabs,
 } from '@/kit'
+import { envHref, useRequiredEnvId } from '@/lib/env'
+import { useListState } from '@/lib/list'
+import { usePageCrumbs } from '@/lib/page/meta'
+import { Navigate, useLocation, useNavigate, useParams, useSearchParams } from '@/lib/router'
+import type { Host } from '../api'
+import { ALL, type AssetNode, levelName, UNASSIGNED } from '../assetTree'
+import { AssignModal } from '../hosts/AssignModal'
+import { hostColumns } from '../hosts/columns'
+import { levelKind } from '../places'
+import { AssetSidebar, type TreeState, useAssetTree } from '../sections/AssetSidebar'
+import { type NodeActions, useNodeActions } from '../topology/useNodeActions'
+import M from '../treeMessages.json'
+import { RegionRulesPage } from './RegionRulesPage'
 
 const T = msg.assets.topology
+const B = T.business
 
 /**
  * 业务拓扑不分页签（D55）：侧栏的切换在业务树和资源分组之间换树（?tree=resource），
@@ -75,273 +60,330 @@ export function TopologyPage() {
   return <TreeView key={env} env={env} />
 }
 
+type Shown = 'children' | 'hosts'
+
 function TreeView({ env }: { env: string }) {
   usePageCrumbs([])
   const state = useAssetTree(env)
+  const nodes = useNodeActions(state)
   const navigate = useNavigate()
-  const { hosts, tree, selected, filtered, query, key, kind } = state
-  const B = T.business
-  const R = T.resource
-  const regular = selected && key !== ALL && key !== UNASSIGNED
-  const parent = selected?.parent && tree.byKey.get(selected.parent)
-  const resource = selected?.resource
-  const empty = !tree.nodes.length && !query.isLoading && !query.isError
-  return (
-    <SplitPanel side={<AssetSidebar state={state} />} phoneSideLabel={msg.assets.hosts.treeLabel}>
-      <PaneSection>
-        <SectionTitle
-          extra={
-            <>
-              <Button
-                variant="outline"
-                onClick={() => navigate(envHref(env, 'assets/topology/rules'))}
-              >
-                {T.tabs.rules}
-              </Button>
-              {!state.denied && (
-                <RefreshButton
-                  refreshing={query.isFetching || hosts.isFetching}
-                  onRefresh={() => {
-                    void query.refetch()
-                    void hosts.refetch()
-                  }}
-                />
-              )}
-            </>
-          }
-        >
-          {selected?.label || T.tabs[kind]}
-        </SectionTitle>
-        {regular && (
-          <DescriptionList
-            columns={3}
-            items={[
-              { label: B.facts.level, value: levelName(selected) },
-              {
-                label: B.facts.parent,
-                value: selected.unresolved ? M.unresolved : parent ? parent.label : B.root,
-              },
-              { label: B.facts.hosts, value: B.hostCount(filtered.length) },
-              { label: B.facts.children, value: String(selected.children.length) },
-              ...(resource
-                ? [{ label: R.code, value: <Mono>{resource.code || msg.common.empty}</Mono> }]
-                : []),
-              { label: B.description, value: selected.description },
-            ]}
-          />
-        )}
-      </PaneSection>
-      {state.denied || state.missing || (query.isError && key !== ALL) ? null : empty &&
-        !filtered.length &&
-        !hosts.isLoading &&
-        !hosts.isError ? (
-        <EmptyState title={T[kind].empty} description={T[kind].emptyDesc} />
-      ) : (
-        <DataTable<Host>
-          variant="bare"
-          rowKey={(r) => r.id}
-          columns={[
-            {
-              key: 'name',
-              title: msg.assets.hosts.cols.name,
-              ellipsis: true,
-              render: (_, r) => (
-                <NameLink to={envHref(env, `assets/hosts/${enc(r.id)}`)}>{r.hostName}</NameLink>
-              ),
-            },
-            {
-              key: 'ip',
-              title: msg.assets.hosts.cols.ip,
-              width: 148,
-              render: (_, r) => <Mono>{r.address}</Mono>,
-            },
-            {
-              key: 'ch',
-              title: msg.assets.hosts.cols.channel,
-              width: 160,
-              render: (_, r) => <ChannelTags host={r} />,
-            },
-          ]}
-          data={filtered}
-          query={hosts}
-          empty={{ title: B.noHosts }}
-        />
-      )}
-    </SplitPanel>
-  )
-}
+  const [params, setParams] = useSearchParams()
+  const { hosts, tree, selected, query, key, kind } = state
 
-/** 区域规则子页：面包屑是“业务拓扑 / 区域规则”，规则表撑满一张卡片。 */
-function RegionRulesPage({ env }: { env: string }) {
-  usePageCrumbs([{ label: T.tabs.rules }])
-  const nav = useNavigation(env)
-  const canWrite = !nav.error && canManage(env, nav.data)
-  return (
-    <Panel padding="none">
-      <ConfirmProvider key={JSON.stringify([env, canWrite])}>
-        <RuleList env={env} canWrite={canWrite} />
-      </ConfirmProvider>
-    </Panel>
-  )
-}
-
-function RuleList({ env, canWrite }: { env: string; canWrite: boolean }) {
-  const R = T.rules
-  const confirm = useConfirm()
-  const rules = useRegionRules(env)
-  const compact = useMedia('(max-width: 575px)') && canWrite
-  const refresh = () => void rules.refetch()
-  const master = useMasterData(env)
-  const topo = useTopology(env)
-
-  const rows = (rules.data ?? []).filter((row) => validRule(row, env))
-  const [editing, setEditing] = useState<RegionRule | 'new' | null>(null)
-  const [reclassifyOpen, setReclassifyOpen] = useState(false)
-
-  const del = useAction((id: string) => deleteRegionRule(env, id), {
-    invalidate: [assetKeys.regionRules(env)],
-    success: R.removed,
-  })
-
-  const cols: Column<RegionRule>[] = [
-    {
-      key: 'name',
-      title: R.cols.name,
-      render: (_, r) => <span className="font-semibold">{r.name}</span>,
-    },
-    {
-      key: 'prio',
-      title: R.cols.priority,
-      width: 80,
-      align: 'right',
-      render: (_, r) => ruleDefaults(r)?.priority,
-    },
-    {
-      key: 'match',
-      title: R.cols.match,
-      render: (_, r) => {
-        const parts: string[] = []
-        if (r.cidrs?.length) parts.push(R.matchCidr(r.cidrs.join(', ')))
-        if (r.hostnamePatterns?.length) parts.push(R.matchName(r.hostnamePatterns.join(', ')))
-        const count = Object.keys(r.labels ?? {}).length
-        if (count) parts.push(L.labelCount.replace('{n}', String(count)))
-        return parts.join(msg.common.listSep) || R.none
-      },
-    },
-    {
-      key: 'target',
-      title: R.cols.target,
-      ellipsis: true,
-      // 区域、安全域、拓扑节点写成一行文字，长了省略、悬停看全，不用一排标签把列撑出去
-      render: (_, r) => {
-        const text = [r.targetRegion, r.targetSecurityZone, r.targetTopologyNode]
-          .filter(Boolean)
-          .join(' / ')
-        return <span title={text}>{text || msg.common.empty}</span>
-      },
-    },
-    {
-      key: 'en',
-      title: R.cols.enabled,
-      width: 84,
-      render: (_, r) => (
-        <StatusDot tone={r.enabled !== false ? 'success' : 'neutral'}>
-          {r.enabled !== false ? msg.admin.common.enabled : msg.admin.common.disabled}
-        </StatusDot>
-      ),
-    },
-    {
-      key: 'upd',
-      title: R.cols.updated,
-      width: TIME_WIDTH,
-      render: (_, r) => <Time value={r.updatedAt} />,
-    },
-    {
-      key: 'ops',
-      title: R.cols.actions,
-      width: compact ? 112 : 132,
-      render: (_, r) =>
-        canWrite ? (
-          <RowActions
-            actions={[
-              { key: 'edit', label: R.edit, onClick: () => setEditing(r) },
-              {
-                key: 'del',
-                label: R.remove,
-                danger: true,
-                onClick: () =>
-                  void confirm({
-                    title: R.removeTitle(r.name),
-                    content: R.removeBody,
-                    okText: R.remove,
-                    danger: true,
-                    onOk: () => del.mutateAsync(r.id),
-                  }),
-              },
-            ]}
-          />
-        ) : null,
-    },
-  ]
-
-  const options = (level: 'region' | 'zone') =>
-    (master.data ?? [])
-      .filter((m) => masterLevel(m.sourceType) === level)
-      .map((m) => ({
-        value: m.sourceId || m.sourceName || m.code || m.id,
-        label: m.sourceName || m.code || m.sourceId || m.id,
-      }))
-  const nodes = (topo.data ?? []).map((n) => ({ value: n.name, label: n.name }))
+  const children = (selected?.children ?? []).filter((c) => c.key !== UNASSIGNED)
+  const asked = params.get('show') as Shown | null
+  const show: Shown = children.length ? (asked ?? 'children') : 'hosts'
+  const setShow = (next: Shown) => {
+    const to = new URLSearchParams(params)
+    to.set('show', next)
+    to.delete('page')
+    to.delete('q')
+    setParams(to, { replace: true })
+  }
+  const actions = nodes.of(selected?.business)
+  const empty = !tree.nodes.length && query.isSuccess && !hosts.data?.length
 
   return (
     <>
-      <DataTable<RegionRule>
-        id="assets.topologyRules"
-        toolbar={{
-          updatedAt: compact ? undefined : rules.dataUpdatedAt,
-          onRefresh: compact ? undefined : refresh,
-          refreshing: rules.isFetching,
-          actions: canWrite && (
-            <>
-              <Button variant="outline" onClick={() => setReclassifyOpen(true)}>
-                <RefreshCw aria-hidden />
-                {R.reclassify}
-              </Button>
-              <Button onClick={() => setEditing('new')}>
-                <Plus aria-hidden />
-                {R.add}
-              </Button>
-            </>
-          ),
-          children: compact && (
-            <>
-              <UpdatedAt at={rules.dataUpdatedAt} />
-              <RefreshButton onRefresh={refresh} refreshing={rules.isFetching} />
-            </>
-          ),
-        }}
-        notice={
-          rules.data &&
-          rows.length !== rules.data.length && <Notice type="error">{L.invalidRow}</Notice>
-        }
-        variant="bare"
-        rowKey={(r) => r.id}
-        columns={cols}
-        data={rows}
-        query={rules}
-        empty={{ title: R.empty, description: R.emptyDesc }}
+      <SplitPanel
+        side={<AssetSidebar key={kind} state={state} nodes={nodes} />}
+        phoneSideLabel={msg.assets.hosts.treeLabel}
+      >
+        <PaneSection>
+          <SectionTitle
+            level={4}
+            extra={
+              <>
+                <Button
+                  variant="outline"
+                  onClick={() => navigate(envHref(env, 'assets/topology/rules'))}
+                >
+                  {T.tabs.rules}
+                </Button>
+                {actions.length > 0 && (
+                  <ActionMenu items={actions}>
+                    <Button variant="outline">
+                      {B.manage}
+                      <ChevronDown aria-hidden />
+                    </Button>
+                  </ActionMenu>
+                )}
+                {selected?.business && actions.length > 0 ? (
+                  <Button onClick={() => nodes.addHosts(selected.business!)}>
+                    <Plus aria-hidden />
+                    {B.addHosts}
+                  </Button>
+                ) : (
+                  nodes.canWrite &&
+                  key === ALL && (
+                    <Button onClick={() => nodes.add()}>
+                      <Plus aria-hidden />
+                      {B.add}
+                    </Button>
+                  )
+                )}
+              </>
+            }
+          >
+            <span className="inline-flex items-center gap-2">
+              {selected?.kind && <KindIcon kind={selected.kind} tile="sm" />}
+              {key === ALL ? T.tabs[kind] : selected?.label}
+            </span>
+          </SectionTitle>
+          {key === ALL ? (
+            <Totals state={state} />
+          ) : (
+            selected && <Facts state={state} node={selected} />
+          )}
+        </PaneSection>
+        {state.denied || state.missing || (query.isError && key !== ALL) ? null : empty ? (
+          <EmptyState title={T[kind].empty} description={T[kind].emptyDesc} />
+        ) : (
+          <>
+            {children.length > 0 && (
+              <SubTabs
+                aria-label={B.show}
+                active={show}
+                onChange={(v) => setShow(v as Shown)}
+                items={[
+                  { key: 'children', label: B.facts.children, count: children.length },
+                  { key: 'hosts', label: B.facts.host, count: selected?.count ?? 0 },
+                ]}
+              />
+            )}
+            {show === 'children' ? (
+              <Children key={key} state={state} rows={children} nodes={nodes} />
+            ) : (
+              <NodeHosts key={key} state={state} canWrite={nodes.canWrite} />
+            )}
+          </>
+        )}
+      </SplitPanel>
+      {nodes.dialog}
+    </>
+  )
+}
+
+/** 没选节点时：每一层有多少个，还有多少台主机没归进来。 */
+function Totals({ state }: { state: TreeState }) {
+  const { kind, tree, hosts, select, denied, query } = state
+  if (denied || query.isError || !hosts.isSuccess || !query.isSuccess) return null
+  const counts = new Map<string, { node: AssetNode; count: number }>()
+  for (const node of tree.nodes) {
+    const name = levelName(node)
+    const entry = counts.get(name) ?? { node, count: 0 }
+    entry.count++
+    counts.set(name, entry)
+  }
+  const loose = tree.byKey.get(UNASSIGNED)?.count ?? 0
+  return (
+    <StatRow>
+      {[...counts].slice(0, 3).map(([name, { node, count }]) => (
+        <StatTile key={name} kind={node.kind} label={name} value={count} unit={B.unit} />
+      ))}
+      <StatTile kind="host" label={B.facts.host} value={tree.root.count ?? 0} unit={B.hostUnit} />
+      <StatTile
+        label={msg.assets.hosts.unassigned}
+        value={loose}
+        unit={B.hostUnit}
+        tone={loose && kind === 'business' ? 'warning' : undefined}
+        onClick={loose ? () => select(UNASSIGNED) : undefined}
       />
-      {canWrite && editing && (
-        <RuleDrawer
+    </StatRow>
+  )
+}
+
+function Facts({ state, node }: { state: TreeState; node: AssetNode }) {
+  if (node.key === UNASSIGNED) return null
+  const parent = node.parent && state.tree.byKey.get(node.parent)
+  return (
+    <DescriptionList
+      columns={3}
+      items={[
+        { label: B.facts.level, value: levelName(node) },
+        {
+          label: B.facts.parent,
+          value: node.unresolved ? (
+            M.unresolved
+          ) : parent ? (
+            <NameLink
+              icon={parent.kind && <KindIcon kind={parent.kind} />}
+              onClick={() => state.select(parent.key)}
+            >
+              {parent.label}
+            </NameLink>
+          ) : (
+            B.root
+          ),
+        },
+        ...(node.resource
+          ? [
+              {
+                label: T.resource.code,
+                value: <Mono>{node.resource.code || msg.common.empty}</Mono>,
+              },
+            ]
+          : []),
+        { label: B.description, value: node.description },
+      ]}
+    />
+  )
+}
+
+function Children({
+  state,
+  rows,
+  nodes,
+}: {
+  state: TreeState
+  rows: AssetNode[]
+  nodes: NodeActions
+}) {
+  const list = useListState()
+  const k = list.q.trim().toLowerCase()
+  const found = rows.filter(
+    (r) => !k || r.label.toLowerCase().includes(k) || r.keywords?.toLowerCase().includes(k),
+  )
+  const columns: Column<AssetNode>[] = [
+    {
+      key: 'name',
+      title: B.name,
+      ellipsis: true,
+      render: (_, r) => (
+        <NameLink icon={r.kind && <KindIcon kind={r.kind} />} onClick={() => state.select(r.key)}>
+          {r.label}
+        </NameLink>
+      ),
+    },
+    { key: 'level', title: B.level, width: 96, render: (_, r) => levelName(r) },
+    {
+      key: 'children',
+      title: B.facts.children,
+      width: 96,
+      align: 'right',
+      render: (_, r) => r.children.length,
+    },
+    {
+      key: 'hosts',
+      title: B.facts.host,
+      width: 88,
+      align: 'right',
+      render: (_, r) => r.count ?? 0,
+    },
+    {
+      key: 'description',
+      title: B.description,
+      ellipsis: true,
+      showFrom: 900,
+      render: (_, r) => r.description || msg.common.empty,
+    },
+  ]
+  if (nodes.canWrite)
+    columns.push({
+      key: 'ops',
+      title: msg.assets.hosts.cols.actions,
+      width: 156,
+      render: (_, r) => <RowActions actions={nodes.of(r.business)} />,
+    })
+  return (
+    <DataTable<AssetNode>
+      id="assets.topologyChildren"
+      variant="bare"
+      toolbar={{
+        search: { value: list.q, onChange: list.setQ, placeholder: B.searchChildren },
+        filtered: list.filtered,
+        onReset: list.reset,
+        updatedAt: state.query.dataUpdatedAt,
+        onRefresh: () => {
+          void state.query.refetch()
+          void state.hosts.refetch()
+        },
+        refreshing: state.query.isFetching || state.hosts.isFetching,
+      }}
+      rowKey={(r) => r.key}
+      columns={columns}
+      data={found.slice((list.page - 1) * list.pageSize, list.page * list.pageSize)}
+      total={found.length}
+      page={list.page}
+      pageSize={list.pageSize}
+      onPageChange={list.setPage}
+      query={state.query}
+      empty={{ title: B.noMatch }}
+    />
+  )
+}
+
+function NodeHosts({ state, canWrite }: { state: TreeState; canWrite: boolean }) {
+  const { env, hosts, topology, filtered } = state
+  const list = useListState()
+  const [selected, setSelected] = useState<Key[]>([])
+  const [assigning, setAssigning] = useState<Host[]>()
+  const k = list.q.trim().toLowerCase()
+  const rows = filtered.filter(
+    (h) => !k || h.hostName.toLowerCase().includes(k) || h.address.includes(k),
+  )
+  const picked = rows.filter((h) => selected.includes(h.id) && h.lifecycleStatus !== 'retired')
+  const kinds = useMemo(
+    () => new Map((topology.data ?? []).map((n) => [n.id, levelKind(n.level)])),
+    [topology.data],
+  )
+  const columns = hostColumns({
+    env,
+    canWrite: false,
+    kindOfNode: (id) => kinds.get(id) ?? 'other',
+    start: () => undefined,
+  })
+  return (
+    <>
+      <DataTable<Host>
+        id="assets.topologyHosts"
+        variant="bare"
+        toolbar={{
+          search: { value: list.q, onChange: list.setQ, placeholder: msg.assets.hosts.search },
+          filtered: list.filtered,
+          onReset: list.reset,
+          updatedAt: hosts.dataUpdatedAt || undefined,
+          onRefresh: () => void hosts.refetch(),
+          refreshing: hosts.isFetching,
+        }}
+        rowKey={(r) => r.id}
+        columns={columns}
+        selection={
+          canWrite
+            ? {
+                selected,
+                onChange: setSelected,
+                unit: msg.assets.hosts.unit,
+                actions: [
+                  {
+                    key: 'assign',
+                    label: msg.assets.hosts.assign.action,
+                    disabled: !picked.length,
+                    onClick: () => setAssigning(picked),
+                  },
+                ],
+              }
+            : undefined
+        }
+        data={rows.slice((list.page - 1) * list.pageSize, list.page * list.pageSize)}
+        total={rows.length}
+        page={list.page}
+        pageSize={list.pageSize}
+        onPageChange={list.setPage}
+        query={hosts}
+        empty={{ title: B.noHosts }}
+        noMatch={list.filtered && { title: msg.assets.hosts.noMatch, onClear: list.reset }}
+      />
+      {assigning && (
+        <AssignModal
           env={env}
-          editing={editing === 'new' ? null : editing}
-          regions={options('region')}
-          zones={options('zone')}
-          nodes={nodes}
-          onClose={() => setEditing(null)}
+          hosts={assigning}
+          master={state.canRead ? state.master.data : undefined}
+          topology={topology.data}
+          onClose={() => setAssigning(undefined)}
+          onDone={() => setSelected([])}
         />
       )}
-      <ReclassifyModal env={env} open={reclassifyOpen} onClose={() => setReclassifyOpen(false)} />
     </>
   )
 }

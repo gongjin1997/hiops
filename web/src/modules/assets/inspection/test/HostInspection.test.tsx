@@ -5,9 +5,10 @@ import { TestShell } from '@/testing/shell'
 import { createMemoryRouter, RouterProvider } from '@/lib/router'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { authKeys } from '@/lib/auth'
+import { envKeys } from '@/lib/env'
 import { setUnauthenticatedHandler } from '@/lib/request/client'
-import { NodesInspectionSection } from '../../sections/NodesSaltInspectSection'
-import I from '../../sections/inspection.json'
+import { Component } from '../../routes'
+import I from '../registry.json'
 import L from '../messages.json'
 
 const grants = ['node.agent:read', 'node.inspect:execute', 'cmdb.asset:read']
@@ -44,6 +45,10 @@ function mount(
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
   })
+  client.setQueryData(envKeys.list, [
+    { id: 'a', name: '甲环境' },
+    { id: 'b', name: '乙环境' },
+  ])
   client.setQueryData(authKeys.me, { user: { id: 'first', subjectType: 'user' } })
   client.setQueryData(authKeys.navigation('a'), nav(envPermissions))
   const calls: RequestInit[] = []
@@ -56,10 +61,13 @@ function mount(
     log.push(entry)
     return reply(calls.length, entry)
   })
-  const router = createMemoryRouter([
-    { path: '/', element: <NodesInspectionSection env="a" /> },
-    { path: '/leave', element: <div /> },
-  ])
+  const router = createMemoryRouter(
+    [
+      { path: '/console/env/:env/assets/*', element: <Component /> },
+      { path: '/leave', element: <div /> },
+    ],
+    { initialEntries: ['/console/env/a/assets/nodes/inspection'] },
+  )
   render(
     <TestShell>
       <QueryClientProvider client={client}>
@@ -402,7 +410,7 @@ it('FE-S02/S04/S05/S06/S08：32 台混批拆组、未核对与漂移区分、单
     fireEvent.click(screen.getByRole('button', { name: L.export }))
     await waitFor(() => expect(exportedCsv.length).toBeGreaterThan(0))
     expect(exportedCsv.startsWith('\uFEFF')).toBe(true)
-    const lines = exportedCsv.slice(1).split('\r\n')
+    const lines = exportedCsv.slice(1).trimEnd().split('\r\n')
     expect(lines[0]).toBe(
       [
         L.asset,

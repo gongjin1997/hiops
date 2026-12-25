@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { candidates, check, InvalidReport, rules } from '../requests'
 import { validPath } from '../Setup'
-import { matchesReport } from '../../sections/inspection'
+import { matchesReport } from '../useRegistry'
 import L from '../messages.json'
 
 const ctx = { env: 'a', current: () => true, signal: new AbortController().signal }

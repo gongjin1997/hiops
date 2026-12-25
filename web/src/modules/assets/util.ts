@@ -1,4 +1,4 @@
-// 资产管理纯辅助函数：主机蜂窝状态判定、CSV 导出、校验与字节格式化（零 UI 依赖）。
+// 资产管理纯辅助函数：主机蜂窝状态判定、校验与字节格式化（零 UI 依赖）。
 import type { Enrollment } from './api'
 
 /** 校验简单 IPv4 或 IPv6 地址。 */
@@ -35,35 +35,6 @@ export function formatMemoryBytes(bytes?: number): string {
   const gib = bytes / (1024 * 1024 * 1024)
   if (gib >= 1) return `${gib.toFixed(gib >= 10 ? 0 : 1)} GiB`
   return `${Math.round(bytes / (1024 * 1024))} MiB`
-}
-
-/** 生成带 UTF-8 BOM 的 CSV 文本（自动转义逗号、引号、换行并防公式注入）。 */
-export function buildCsv(
-  headers: string[],
-  rows: (string | number | undefined | null)[][],
-): string {
-  const esc = (v: string | number | undefined | null) => {
-    let s = v === null || v === undefined ? '' : String(v)
-    if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`
-    if (/[",\r\n]/.test(s)) s = `"${s.replaceAll('"', '""')}"`
-    return s
-  }
-  const lines = [headers.map(esc).join(','), ...rows.map((r) => r.map(esc).join(','))]
-  return `\uFEFF${lines.join('\r\n')}`
-}
-
-export function downloadCsv(
-  filename: string,
-  headers: string[],
-  rows: (string | number | undefined | null)[][],
-): void {
-  const blob = new Blob([buildCsv(headers, rows)], { type: 'text/csv;charset=utf-8' })
-  const url = URL.createObjectURL(blob)
-  const a = document.createElement('a')
-  a.href = url
-  a.download = filename
-  a.click()
-  URL.revokeObjectURL(url)
 }
 
 /** 拆分多行非空列表。 */

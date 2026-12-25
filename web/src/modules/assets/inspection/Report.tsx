@@ -6,7 +6,7 @@ import { useSearchParams } from '@/lib/router'
 import { HexGrid, HexLegend, hexSizeFor } from '@/domain/Hex/HexGrid'
 import { msg } from '@/i18n'
 import { formatTime } from '@/lib/format'
-import { downloadCsv } from '../util'
+import { saveCsv } from '@/lib/download'
 import { selectColumn } from './Picker'
 import { channels, filterHosts, type Target } from './scope'
 import {
@@ -57,7 +57,7 @@ const labels = {
 }
 
 export function exportRows(rows: Row[]) {
-  downloadCsv(
+  saveCsv(
     L.filename,
     [L.asset, L.host, L.address, L.channelName, L.minion, L.status, L.file, L.tip, L.checkedAt],
     rows.map((r) => [

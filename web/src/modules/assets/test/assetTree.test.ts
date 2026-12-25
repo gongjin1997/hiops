@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { ALL, assetTree, UNASSIGNED } from '../assetTree'
+import { ALL, assetTree, levelName, UNASSIGNED } from '../assetTree'
 import type { Host, MasterDataItem, TopologyNode } from '../api'
 
 const host = (id: string, extra: Partial<Host> = {}): Host => ({
@@ -20,10 +20,10 @@ const tree: TopologyNode[] = [
   { id: 'd', name: '西区', parentId: 'a' },
 ]
 const ledger = [
-  host('retired', { topologyNode: '记账', lifecycleStatus: 'retired' }),
-  host('two'),
+  host('retired', { topologyNodeId: 'm', lifecycleStatus: 'retired' }),
+  host('two', { topologyNodeId: 'm' }),
   host('free'),
-  host('one', { businessGroup: '记账' }),
+  host('one', { topologyNodeId: 'm', businessGroup: '记账' }),
 ]
 const resource: MasterDataItem[] = [
   {
@@ -71,16 +71,14 @@ describe('assetTree', () => {
         id: 'old',
         name: '旧业务',
         instId: 'old-root',
-        child: [
-          { name: '旧集群', instId: 's', child: [{ name: '模块', instId: 'm', hostIds: ['two'] }] },
-        ],
+        child: [{ name: '旧集群', instId: 's', child: [{ name: '模块', instId: 'm' }] }],
       },
     ]
     const { nodes } = assetTree('business', legacy, [], ledger)
     expect(nodes.map((n) => n.label)).toEqual(['旧业务', '旧集群', '模块'])
     expect(nodes[2].business).toBeUndefined()
     expect(nodes[2].parent).toBe(nodes[1].key)
-    expect(nodes[0].count).toBe(1)
+    expect(nodes[0].count).toBe(3)
   })
 
   it('旧节点缺名、重复或缺少 ID 时仍能逐个定位', () => {
@@ -116,15 +114,15 @@ describe('assetTree', () => {
     expect(t.nodes[0].children[0].key).toBe('biz:c')
   })
 
-  it('仅同名不能推断宿主，明确 hostIds 仍可定位', () => {
+  it('主机归在哪个节点只认编号；只有名称的算未归入，并提示有对不上的', () => {
     const t = assetTree(
       'business',
       [
         { id: 'a', name: 'A' },
-        { id: 'b', name: 'A', hostIds: ['x'] },
+        { id: 'b', name: 'A' },
       ],
       [],
-      [host('x'), host('y', { businessGroup: 'A' })],
+      [host('x', { topologyNodeId: 'b' }), host('y', { businessGroup: 'A' })],
     )
     expect(t.ambiguous).toBe(true)
     expect(t.nodes.map((n) => n.count)).toEqual([0, 1])
@@ -157,25 +155,41 @@ describe('assetTree', () => {
     expect(t.nodes.map((n) => n.count)).toEqual([1, 0])
   })
 
-  it('满一页不等于缺失节点可以当作未归入', () => {
-    const records = Array.from({ length: 200 }, (_, n) => ({
-      id: String(n),
-      name: '模块' + n,
-      level: 'module',
-    }))
+  it('编号指向没有返回的节点时，不当作未归入，也不算进别的节点', () => {
     const t = assetTree(
       'business',
-      records,
+      tree,
       [],
-      [host('named', { businessGroup: '未返回' }), host('no-group')],
+      [host('lost', { topologyNodeId: 'missing' }), host('free')],
     )
-    expect([...t.byKey.get(UNASSIGNED)!.hostIds]).toEqual(['no-group'])
-    expect(t.root.children).toHaveLength(201)
-    expect(t.nodes.every((x) => !x.parent)).toBe(true)
+    expect([...t.byKey.get(UNASSIGNED)!.hostIds]).toEqual(['free'])
+    expect(t.byKey.get(ALL)?.count).toBe(2)
+    expect(t.nodes.every((n) => n.count === 0)).toBe(true)
   })
-  it('保留台账上限 9999 条的原始顺序，首尾同名归属不按主机名去重', () => {
+
+  it('旧数据里按区域、安全域分层的节点也有名称和图标，没写层级的显示“未分层”', () => {
+    const { nodes } = assetTree(
+      'business',
+      [
+        { id: 'r', name: '华东', level: 'region' },
+        { id: 'm', name: '记账', level: 'module' },
+        { id: 'x', name: '其他' },
+        { id: 'y', name: '自定', level: '产品线' },
+      ],
+      [],
+      [],
+    )
+    expect(nodes.map((n) => [levelName(n), n.kind])).toEqual([
+      ['区域', 'region'],
+      ['模块', 'module'],
+      ['未分层', 'other'],
+      ['产品线', 'other'],
+    ])
+  })
+
+  it('主机很多时保留台账的原始顺序，同名主机不合并', () => {
     const list = Array.from({ length: 9999 }, (_, i) =>
-      host(String(9999 - i), { businessGroup: '记账', hostName: '重复名称' }),
+      host(String(9999 - i), { topologyNodeId: 'm', hostName: '重复名称' }),
     )
     const t = assetTree('business', tree, [], list)
     expect(t.byKey.get('biz:a')?.count).toBe(9999)

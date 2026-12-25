@@ -1,144 +1,146 @@
-// 动态分组（页面设计「动态分组」，列表模式）：按规则自动圈定主机并实时预览命中前 20 台。
+// 动态分组（页面设计「动态分组」，列表模式）：按条件圈定主机，成员每次现算。
 import { useMemo, useState } from 'react'
-import { Link } from '@/lib/router'
-
 import { Plus } from 'lucide-react'
+import { ChannelTags } from '@/domain/HostPicker/ChannelTags'
 import { msg } from '@/i18n'
-import {
-  DefinitionDrawer,
-  hostList,
-  useDefinitionForm,
-  useDefinitionWrite,
-} from '../definitionForm'
-import L from '../definitionMessages.json'
-import { envHref, useRequiredEnvId } from '@/lib/env'
-import { useListState } from '@/lib/list'
-import { useAction } from '@/lib/query/action'
-import {
-  assetKeys,
-  deleteDynamicGroup,
-  saveDynamicGroup,
-  useDynamicGroups,
-  useHosts,
-  type Host,
-  type DynamicGroup,
-  type DynamicGroupInput,
-} from '../api'
 import {
   Button,
   type Column,
   ConfirmProvider,
   DataTable,
-  EmptyState,
-  Form,
-  Input,
+  Drawer,
+  KindIcon,
+  KindTag,
   Mono,
+  NameLink,
   RowActions,
-  Select,
+  Status,
   Tag,
-  Textarea,
+  Time,
+  TIME_WIDTH,
   useConfirm,
 } from '@/kit'
+import { usePermissions } from '@/lib/auth'
+import { envHref, useRequiredEnvId } from '@/lib/env'
+import { useListState } from '@/lib/list'
+import { useAction } from '@/lib/query/action'
+import { enc } from '@/lib/request/client'
+import {
+  assetKeys,
+  deleteDynamicGroup,
+  type DynamicGroup,
+  type Host,
+  useDynamicGroups,
+  useHosts,
+  useMasterData,
+  useTopology,
+} from '../api'
+import { conditionChoices, conditionKind, conditionText } from '../definitions/conditions'
+import { GroupEditor } from '../definitions/GroupEditor'
 
 const G = msg.assets.groups
 
-type MatchField = keyof typeof L.labels
-const aliases = new Map<string, MatchField>([
-  ['host_name', 'hostName'],
-  ['host_innerip', 'address'],
-  ['region_code', 'regionCode'],
-  ['region_name', 'regionName'],
-  ['group_name', 'securityZoneName'],
-  ['business_group', 'businessGroup'],
-  ['topology_node', 'topologyNode'],
-  ['lifecycle_status', 'lifecycleStatus'],
-])
-
-function matchField(value?: string): MatchField | undefined {
-  const key = value?.trim() || 'hostName'
-  return Object.hasOwn(L.labels, key) ? (key as MatchField) : aliases.get(key)
-}
-
-function fieldLabel(value?: string) {
-  const field = matchField(value)
-  return field ? L.labels[field] : L.unknownField
-}
-
 export function GroupsPage() {
   const env = useRequiredEnvId()
-  const canWrite = useDefinitionWrite(env, 'groups')
+  const canWrite = usePermissions(env).has('cmdb.model:write')
+  // 换环境或失去权限时重新开始，不留下已经打开的表单
   return (
     <ConfirmProvider key={JSON.stringify([env, canWrite])}>
-      <GroupList env={env} canWrite={canWrite} />
+      <Groups env={env} canWrite={canWrite} />
     </ConfirmProvider>
   )
 }
 
-function GroupList({ env, canWrite }: { env: string; canWrite: boolean }) {
+function Groups({ env, canWrite }: { env: string; canWrite: boolean }) {
   const confirm = useConfirm()
   const list = useListState()
-
-  const [editing, setEditing] = useState<DynamicGroup | 'new' | null>(null)
-  const [viewing, setViewing] = useState<DynamicGroup | null>(null)
-
+  const [editing, setEditing] = useState<DynamicGroup | 'new'>()
+  const [viewing, setViewing] = useState<DynamicGroup>()
   const query = useDynamicGroups(env)
   const hosts = useHosts(env)
-  const matched = hostList(viewing?.matchedHosts)
-
-  const hostByName = useMemo(() => {
-    const m = new Map<string, string>()
-    for (const h of hosts.data ?? []) {
-      m.set(h.hostName, h.id)
-    }
-    return m
-  }, [hosts.data])
-
-  const del = useAction((id: string) => deleteDynamicGroup(env, id), {
+  const master = useMasterData(env)
+  const topology = useTopology(env)
+  const choices = useMemo(
+    () => conditionChoices(master.data, topology.data),
+    [master.data, topology.data],
+  )
+  const remove = useAction((id: string) => deleteDynamicGroup(env, id), {
     invalidate: [assetKeys.groups(env)],
     success: G.removed,
+    errorToast: false,
   })
 
   const rows = useMemo(() => {
     const k = list.q.trim().toLowerCase()
     return (query.data ?? []).filter(
       (r) =>
-        !k || r.name.toLowerCase().includes(k) || (r.matchPattern ?? '').toLowerCase().includes(k),
+        !k ||
+        r.name.toLowerCase().includes(k) ||
+        r.conditions.some((c) => conditionText(c, choices).toLowerCase().includes(k)),
     )
-  }, [query.data, list.q])
+  }, [query.data, list.q, choices])
 
-  const cols: Column<DynamicGroup>[] = [
-    { key: 'name', title: G.cols.name, dataIndex: 'name', ellipsis: true },
+  const columns: Column<DynamicGroup>[] = [
     {
-      key: 'cond',
+      key: 'name',
+      title: G.cols.name,
+      width: 200,
+      ellipsis: true,
+      render: (_, r) => (
+        <NameLink icon={<KindIcon kind="group" />} onClick={() => setViewing(r)}>
+          {r.name}
+        </NameLink>
+      ),
+    },
+    {
+      key: 'conditions',
       title: G.cols.condition,
       render: (_, r) =>
-        r.matchPattern ? G.condition(fieldLabel(r.matchField), r.matchPattern) : G.conditionAll,
+        r.conditions.length ? (
+          <span className="flex flex-wrap gap-1 whitespace-normal py-1">
+            {r.conditions.map((c, i) => (
+              <KindTag key={i} kind={conditionKind(c.field)} title={conditionText(c, choices)}>
+                {conditionText(c, choices)}
+              </KindTag>
+            ))}
+          </span>
+        ) : (
+          <Tag>{G.conditionAll}</Tag>
+        ),
     },
     {
-      key: 'cnt',
+      key: 'matched',
       title: G.cols.matched,
-      width: 120,
+      width: 104,
       align: 'right',
-      render: (_, r) => G.matched(hostList(r.matchedHosts).length),
+      render: (_, r) => G.matched(r.matchedHostIds.length),
     },
     {
-      key: 'desc',
+      key: 'description',
       title: G.cols.description,
-      dataIndex: 'description',
+      showFrom: 1180,
       ellipsis: true,
-      render: (v) => (v ? String(v) : msg.common.empty),
+      render: (_, r) => r.description || msg.common.empty,
     },
     {
+      key: 'updated',
+      title: msg.assets.processes.cols.updated,
+      width: TIME_WIDTH,
+      showFrom: 1000,
+      render: (_, r) => (r.updatedAt ? <Time value={r.updatedAt} /> : msg.common.empty),
+    },
+  ]
+  if (canWrite)
+    columns.push({
       key: 'ops',
       title: G.cols.actions,
-      width: 210,
+      width: 112,
       render: (_, r) => (
         <RowActions
           actions={[
-            { key: 'view', label: G.viewHosts, onClick: () => setViewing(r) },
-            canWrite && { key: 'edit', label: G.edit, onClick: () => setEditing(r) },
-            canWrite && {
-              key: 'del',
+            { key: 'edit', label: G.edit, onClick: () => setEditing(r) },
+            {
+              key: 'remove',
               label: G.remove,
               danger: true,
               onClick: () =>
@@ -147,24 +149,28 @@ function GroupList({ env, canWrite }: { env: string; canWrite: boolean }) {
                   content: G.removeBody,
                   okText: G.remove,
                   danger: true,
-                  onOk: () => del.mutateAsync(r.id),
+                  onOk: () => remove.mutateAsync(r.id),
                 }),
             },
           ]}
         />
       ),
-    },
-  ]
+    })
 
   return (
     <>
       <DataTable<DynamicGroup>
         id="assets.groups"
-        columns={cols}
-        data={rows}
+        columns={columns}
+        data={rows.slice((list.page - 1) * list.pageSize, list.page * list.pageSize)}
+        total={rows.length}
+        page={list.page}
+        pageSize={list.pageSize}
+        onPageChange={list.setPage}
         rowKey={(r) => r.id}
         query={query}
-        empty={list.q.trim() ? { title: G.noMatch } : { title: G.empty, description: G.emptyDesc }}
+        empty={{ title: G.empty, description: G.emptyDesc }}
+        noMatch={!!list.q.trim() && { title: G.noMatch, onClear: list.reset }}
         toolbar={{
           search: { value: list.q, onChange: list.setQ, placeholder: G.search },
           filtered: list.filtered,
@@ -172,12 +178,12 @@ function GroupList({ env, canWrite }: { env: string; canWrite: boolean }) {
           updatedAt: query.dataUpdatedAt,
           onRefresh: () => void query.refetch(),
           refreshing: query.isFetching,
-          actions: canWrite ? (
+          actions: canWrite && (
             <Button onClick={() => setEditing('new')}>
-              <Plus />
+              <Plus aria-hidden />
               {G.add}
             </Button>
-          ) : undefined,
+          ),
         }}
       />
       {canWrite && editing && (
@@ -185,131 +191,54 @@ function GroupList({ env, canWrite }: { env: string; canWrite: boolean }) {
           env={env}
           record={editing === 'new' ? undefined : editing}
           hosts={hosts.data ?? []}
-          close={() => setEditing(null)}
+          choices={choices}
+          onClose={() => setEditing(undefined)}
         />
       )}
-      {viewing && (
-        <DefinitionDrawer
-          open
-          title={G.hostsTitle(viewing.name)}
-          size={480}
-          readOnly
-          onClose={() => setViewing(null)}
-          onSubmit={() => setViewing(null)}
-        >
-          {matched.length === 0 ? (
-            <EmptyState title={G.previewEmpty} />
-          ) : (
-            <div className="flex flex-wrap gap-2">
-              {matched.map((name, index) => {
-                const id = hostByName.get(name)
-                return (
-                  <Tag key={index}>
-                    {id ? (
-                      <Link to={envHref(env, `assets/hosts/${encodeURIComponent(id)}`)}>
-                        <Mono>{name}</Mono>
-                      </Link>
-                    ) : (
-                      <Mono>{name}</Mono>
-                    )}
-                  </Tag>
-                )
-              })}
-            </div>
-          )}
-        </DefinitionDrawer>
-      )}
+      {viewing && <MatchedHosts env={env} group={viewing} onClose={() => setViewing(undefined)} />}
     </>
   )
 }
 
-function GroupEditor({
+function MatchedHosts({
   env,
-  record,
-  hosts,
-  close,
+  group,
+  onClose,
 }: {
   env: string
-  record?: DynamicGroup
-  hosts: Host[]
-  close: () => void
+  group: DynamicGroup
+  onClose: () => void
 }) {
-  const initial: DynamicGroupInput = {
-    name: record?.name ?? '',
-    matchField: record?.matchField?.trim() || 'hostName',
-    matchPattern: record?.matchPattern ?? '',
-    description: record?.description ?? '',
-  }
-  const editor = useDefinitionForm<DynamicGroupInput>(
-    env,
-    'groups',
-    record?.id,
-    (v) =>
-      saveDynamicGroup(env, record?.id, {
-        name: v.name.trim(),
-        matchField: v.matchField || 'hostName',
-        matchPattern: v.matchPattern.trim(),
-        description: v.description.trim(),
-      }),
-    close,
-  )
-  const field = matchField(Form.useWatch('matchField', editor.formProps.form) ?? initial.matchField)
-  const pattern = Form.useWatch('matchPattern', editor.formProps.form) ?? initial.matchPattern
-  const previewHosts = useMemo(() => {
-    const p = pattern.trim().toLowerCase()
-    const matched = hosts.filter(
-      (h) =>
-        field &&
-        h.lifecycleStatus !== 'retired' &&
-        (!p || (h[field] ?? '').toLowerCase().includes(p)),
-    )
-    return { total: matched.length, top: matched.slice(0, 20) }
-  }, [hosts, field, pattern])
-
+  const hosts = useHosts(env)
+  const matched = new Set(group.matchedHostIds)
+  const C = msg.assets.hosts.cols
   return (
-    <DefinitionDrawer {...editor.drawer} title={record ? G.editTitle : G.addTitle} size={480}>
-      <Form {...editor.formProps} initialValues={initial}>
-        <Form.Item
-          name="name"
-          label={G.name}
-          validateTrigger="onBlur"
-          rules={[{ required: true, whitespace: true, message: L.requiredGroup }]}
-        >
-          <Input />
-        </Form.Item>
-        <Form.Item name="matchField" label={G.field}>
-          <Select
-            options={Object.entries(L.labels).map(([value, label]) => ({ value, label }))}
-            renderValue={({ value }) => fieldLabel(String(value))}
-          />
-        </Form.Item>
-        <Form.Item name="matchPattern" label={`${G.op} · ${G.pattern}`} extra={G.patternHelp}>
-          <Input />
-        </Form.Item>
-        <Form.Item name="description" label={G.description}>
-          <Textarea rows={2} />
-        </Form.Item>
-      </Form>
-      <div className="flex flex-col gap-2 rounded-md border bg-muted p-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <span className="font-medium">{G.preview}</span>
-          <span className="text-muted-foreground">
-            {G.previewCount(previewHosts.total)} · {G.previewTop}
-          </span>
-        </div>
-        {previewHosts.top.length === 0 ? (
-          <span className="text-13 text-muted-foreground">{G.previewEmpty}</span>
-        ) : (
-          <div className="flex flex-wrap gap-2">
-            {previewHosts.top.map((h) => (
-              <Tag key={h.id}>
-                <Mono>{h.hostName}</Mono>
-              </Tag>
-            ))}
-          </div>
-        )}
-        <span className="text-13 text-muted-foreground">{G.previewNote}</span>
-      </div>
-    </DefinitionDrawer>
+    <Drawer open size={720} title={G.hostsTitle(group.name)} onClose={onClose}>
+      <DataTable<Host>
+        variant="inset"
+        noFoot
+        rowKey={(r) => r.id}
+        columns={[
+          {
+            key: 'name',
+            title: C.name,
+            render: (_, r) => (
+              <NameLink to={envHref(env, `assets/hosts/${enc(r.id)}`)}>{r.hostName}</NameLink>
+            ),
+          },
+          { key: 'ip', title: C.ip, width: 140, render: (_, r) => <Mono>{r.address}</Mono> },
+          {
+            key: 'lifecycle',
+            title: C.lifecycle,
+            width: 104,
+            render: (_, r) => <Status domain="hostLifecycle" value={r.lifecycleStatus} />,
+          },
+          { key: 'ch', title: C.channel, width: 176, render: (_, r) => <ChannelTags host={r} /> },
+        ]}
+        data={hosts.data?.filter((h) => matched.has(h.id))}
+        query={hosts}
+        empty={{ title: G.previewEmpty }}
+      />
+    </Drawer>
   )
 }

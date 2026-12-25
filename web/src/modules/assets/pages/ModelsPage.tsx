@@ -1,192 +1,295 @@
-// 资产模型（DESIGN.md「工具栏与筛选」、页面设计「资产模型」）：列表与环境内的模型维护。
+// 资产模型（页面设计「资产模型」，列表模式）：平台记录哪几类资产、每类有哪些字段、互相怎么连。
 import { useMemo, useState } from 'react'
 import { Plus } from 'lucide-react'
 import { msg } from '@/i18n'
-import { useMedia } from '@/lib/compat/useMedia'
-import { useMe, useNavigation } from '@/lib/auth'
-import { useEnvironments, useRequiredEnvId } from '@/lib/env'
-import { useListState } from '@/lib/list'
-import { useModels, type AssetModel } from '../api'
-import { access, normalize, subjectKey, writable, type Operation } from '../model/contract'
-import { ModelDialog } from '../model/ModelDialog'
-import L from '../model/messages.json'
 import {
   Button,
   type Column,
   ConfirmProvider,
   DataTable,
+  DescriptionList,
+  Drawer,
+  Hint,
+  KindIcon,
   Mono,
-  Notice,
-  PageState,
+  NameLink,
   RowActions,
+  SectionTitle,
+  Tag,
   Time,
   TIME_WIDTH,
+  useConfirm,
 } from '@/kit'
+import { usePermissions } from '@/lib/auth'
+import { envHref, useRequiredEnvId } from '@/lib/env'
+import { useListState } from '@/lib/list'
+import { useAction } from '@/lib/query/action'
+import { assetKeys, type AssetModel, deleteModel, useModels } from '../api'
+import { ModelEditor } from '../definitions/ModelEditor'
+import { modelKind, modelPage } from '../definitions/modelInfo'
 
 const M = msg.assets.models
+type ModelField = NonNullable<AssetModel['fields']>[number]
 
 export function ModelsPage() {
   const env = useRequiredEnvId()
-  const me = useMe()
-  const subject = subjectKey(me.data)
-  const nav = useNavigation(env)
-  const targets = useEnvironments()
-  const target = targets.data?.find((entry) => entry.id === env)
-  const { read, write } = access(env, nav.data)
-  if (me.isLoading || nav.isLoading || targets.isLoading) return null
-  if (!subject || me.error || !read || nav.error) return <PageState kind="forbidden" />
-  if (targets.error)
-    return (
-      <PageState
-        kind="error"
-        actions={
-          <Button variant="outline" onClick={() => void targets.refetch()}>
-            {msg.common.retry}
-          </Button>
-        }
-      />
-    )
-  if (!target) return <PageState kind="envGone" />
-  const appId = target.appId
-  const canWrite = write && typeof appId === 'string' && !!appId.trim()
+  const canWrite = usePermissions(env).has('cmdb.model:write')
+  // 换环境或失去权限时重新开始，不留下已经打开的表单
   return (
-    <ConfirmProvider key={JSON.stringify([env, appId, subject, canWrite])}>
-      <Models env={env} appId={appId} subject={subject} canWrite={canWrite} />
+    <ConfirmProvider key={JSON.stringify([env, canWrite])}>
+      <Models env={env} canWrite={canWrite} />
     </ConfirmProvider>
   )
 }
 
-function Models({
-  env,
-  appId,
-  subject,
-  canWrite,
-}: {
-  env: string
-  appId: string
-  subject: string
-  canWrite: boolean
-}) {
-  const list = useListState()
+function Models({ env, canWrite }: { env: string; canWrite: boolean }) {
+  const confirm = useConfirm()
+  const list = useListState({ filterKeys: ['group'] })
+  const [editing, setEditing] = useState<AssetModel | 'new'>()
+  const [viewing, setViewing] = useState<string>()
   const query = useModels(env)
-  const compact = useMedia('(max-width: 575px)')
-  const [operation, setOperation] = useState<Operation>()
-  const refresh = () => void query.refetch()
-  const { rows, invalid } = useMemo(() => {
+  const remove = useAction((id: string) => deleteModel(env, id), {
+    invalidate: [assetKeys.models(env)],
+    success: M.removed,
+    errorToast: false,
+  })
+  const groups = useMemo(
+    () => [...new Set((query.data ?? []).map((r) => r.groupName).filter(Boolean))],
+    [query.data],
+  )
+  const { group } = list.filters
+  const rows = useMemo(() => {
     const k = list.q.trim().toLowerCase()
-    const items = Array.isArray(query.data) ? query.data : []
-    const ids = new Set<string>()
-    const duplicates = new Set<string>()
-    for (const item of items) {
-      if (ids.has(item?.id)) duplicates.add(item?.id)
-      ids.add(item?.id)
-    }
-    const models = items
-      .map(normalize)
-      .filter((r): r is AssetModel => r !== undefined && !duplicates.has(r.id))
-    return {
-      rows: models.filter(
-        (r) => !k || r.name.toLowerCase().includes(k) || r.code.toLowerCase().includes(k),
-      ),
-      invalid: models.length !== items.length || (!!query.data && !Array.isArray(query.data)),
-    }
-  }, [query.data, list.q])
+    return (query.data ?? []).filter(
+      (r) =>
+        (!group || r.groupName === group) &&
+        (!k || r.name.toLowerCase().includes(k) || r.code.toLowerCase().includes(k)),
+    )
+  }, [query.data, list.q, group])
 
-  const blocked = !!operation || query.isFetching || !!query.error
-  const disabledReason = operation ? L.busy : msg.common.loading
-  const cols: Column<AssetModel>[] = [
-    { key: 'name', title: M.cols.name, dataIndex: 'name', ellipsis: true },
-    { key: 'code', title: M.cols.code, width: 180, render: (_, r) => <Mono>{r.code}</Mono> },
+  const columns: Column<AssetModel>[] = [
+    {
+      key: 'name',
+      title: M.cols.name,
+      width: 220,
+      render: (_, r) => (
+        <span className="flex min-w-0 items-center gap-2">
+          <NameLink icon={<KindIcon kind={modelKind(r.code)} />} onClick={() => setViewing(r.id)}>
+            {r.name}
+          </NameLink>
+          {r.builtin && <Tag>{M.builtin}</Tag>}
+        </span>
+      ),
+    },
+    { key: 'code', title: M.cols.code, width: 160, render: (_, r) => <Mono>{r.code}</Mono> },
     {
       key: 'grp',
       title: M.cols.group,
-      width: 140,
+      width: 128,
       render: (_, r) => r.groupName || msg.common.empty,
+    },
+    {
+      key: 'instances',
+      title: M.cols.instances,
+      width: 88,
+      align: 'right',
+      render: (_, r) => r.instances ?? msg.common.empty,
     },
     {
       key: 'desc',
       title: M.cols.description,
-      dataIndex: 'description',
       ellipsis: true,
-      render: (v) => v || msg.common.empty,
+      render: (_, r) => r.description || msg.common.empty,
     },
     {
       key: 'upd',
       title: M.cols.updated,
       width: TIME_WIDTH,
-      render: (_, r) => <Time value={r.updatedAt} />,
+      showFrom: 1100,
+      render: (_, r) => (r.updatedAt ? <Time value={r.updatedAt} /> : msg.common.empty),
     },
   ]
   if (canWrite)
-    cols.push({
+    columns.push({
       key: 'ops',
       title: M.cols.actions,
-      width: compact ? 112 : 140,
-      render: (_, row) =>
-        writable(row, env, appId) ? (
+      width: 112,
+      render: (_, r) =>
+        r.builtin ? (
+          <Hint>{M.protected}</Hint>
+        ) : (
           <RowActions
             actions={[
-              {
-                key: 'edit',
-                label: M.edit,
-                disabled: blocked,
-                disabledReason,
-                onClick: () => setOperation({ kind: 'edit', row }),
-              },
+              { key: 'edit', label: M.edit, onClick: () => setEditing(r) },
               {
                 key: 'del',
                 label: M.remove,
                 danger: true,
-                disabled: blocked,
-                disabledReason,
-                onClick: () => setOperation({ kind: 'delete', row }),
+                onClick: () =>
+                  void confirm({
+                    title: M.removeTitle(r.name),
+                    content: M.removeBody,
+                    okText: M.remove,
+                    danger: true,
+                    onOk: () => remove.mutateAsync(r.id),
+                  }),
               },
             ]}
           />
-        ) : (
-          L.protected
         ),
     })
 
+  const shown = query.data?.find((r) => r.id === viewing)
   return (
     <>
       <DataTable<AssetModel>
         id="assets.models"
-        columns={cols}
-        data={query.data && !query.error ? rows : undefined}
+        columns={columns}
+        data={rows.slice((list.page - 1) * list.pageSize, list.page * list.pageSize)}
+        total={rows.length}
+        page={list.page}
+        pageSize={list.pageSize}
+        onPageChange={list.setPage}
         rowKey={(r) => r.id}
         query={query}
-        empty={list.q.trim() ? { title: M.noMatch } : { title: M.empty, description: M.emptyDesc }}
+        empty={{ title: M.empty, description: M.emptyDesc }}
+        noMatch={list.filtered && { title: M.noMatch, onClear: list.reset }}
         toolbar={{
-          search: {
-            value: list.q,
-            onChange: list.setQ,
-            placeholder: M.search,
-            width: compact ? 200 : undefined,
-          },
+          search: { value: list.q, onChange: list.setQ, placeholder: M.search },
+          filters: [
+            {
+              key: 'group',
+              label: M.group,
+              value: group,
+              onChange: (v) => list.setFilter('group', v),
+              options: groups.map((g) => ({ value: g, label: g })),
+            },
+          ],
           filtered: list.filtered,
           onReset: list.reset,
-          updatedAt: compact ? undefined : query.dataUpdatedAt,
-          onRefresh: compact ? undefined : refresh,
+          updatedAt: query.dataUpdatedAt,
+          onRefresh: () => void query.refetch(),
           refreshing: query.isFetching,
-          actions: canWrite && !query.error && (
-            <Button disabled={blocked} onClick={() => setOperation({ kind: 'create' })}>
+          actions: canWrite && (
+            <Button onClick={() => setEditing('new')}>
               <Plus aria-hidden />
               {M.add}
             </Button>
           ),
         }}
-        notice={invalid && <Notice type="error">{L.invalid}</Notice>}
       />
-      {canWrite && operation && (
-        <ModelDialog
+      {canWrite && editing && (
+        <ModelEditor
           env={env}
-          appId={appId}
-          subject={subject}
-          operation={operation}
-          onClose={() => setOperation(undefined)}
+          record={editing === 'new' ? undefined : editing}
+          groups={groups}
+          onClose={() => setEditing(undefined)}
+        />
+      )}
+      {shown && (
+        <ModelDrawer
+          env={env}
+          model={shown}
+          all={query.data ?? []}
+          onOpen={setViewing}
+          onClose={() => setViewing(undefined)}
         />
       )}
     </>
+  )
+}
+
+function ModelDrawer({
+  env,
+  model,
+  all,
+  onOpen,
+  onClose,
+}: {
+  env: string
+  model: AssetModel
+  all: AssetModel[]
+  onOpen: (id: string) => void
+  onClose: () => void
+}) {
+  const query = useModels(env)
+  const page = modelPage(model.code)
+  const relations = model.relations ?? []
+  return (
+    <Drawer open size={720} title={model.name} onClose={onClose}>
+      <div className="flex flex-col gap-6">
+        <DescriptionList
+          columns={2}
+          items={[
+            { label: M.code, value: <Mono>{model.code}</Mono> },
+            { label: M.group, value: model.groupName },
+            {
+              label: M.cols.instances,
+              value:
+                model.instances == null ? (
+                  M.noInstances
+                ) : page ? (
+                  <NameLink to={envHref(env, page)}>{M.count(model.instances)}</NameLink>
+                ) : (
+                  M.count(model.instances)
+                ),
+            },
+            { label: M.description, value: model.description },
+          ]}
+        />
+        {relations.length > 0 && (
+          <section className="flex flex-col gap-2">
+            <SectionTitle>{M.relations}</SectionTitle>
+            <ul className="flex flex-col gap-2">
+              {relations.map((r) => {
+                const other = all.find((m) => m.code === r.model)
+                return (
+                  <li key={r.model + r.name} className="flex min-w-0 items-center gap-2 text-sm">
+                    <span className="text-muted-foreground">{r.name}</span>
+                    {other ? (
+                      <NameLink
+                        icon={<KindIcon kind={modelKind(other.code)} />}
+                        onClick={() => onOpen(other.id)}
+                      >
+                        {other.name}
+                      </NameLink>
+                    ) : (
+                      <Mono>{r.model}</Mono>
+                    )}
+                  </li>
+                )
+              })}
+            </ul>
+          </section>
+        )}
+        <section className="flex flex-col gap-2">
+          <SectionTitle>{M.fields}</SectionTitle>
+          <DataTable<ModelField>
+            variant="inset"
+            noFoot
+            rowKey={(r) => r.key}
+            columns={[
+              { key: 'name', title: M.fieldCols.name, width: 140, render: (_, r) => r.name },
+              {
+                key: 'key',
+                title: M.fieldCols.key,
+                width: 180,
+                render: (_, r) => <Mono>{r.key}</Mono>,
+              },
+              {
+                key: 'description',
+                title: M.description,
+                render: (_, r) => (
+                  <span className="whitespace-normal">{r.description || msg.common.empty}</span>
+                ),
+              },
+            ]}
+            data={model.fields ?? []}
+            query={query}
+            empty={{ title: M.noFields }}
+          />
+        </section>
+      </div>
+    </Drawer>
   )
 }
