@@ -4,7 +4,7 @@ import L from './messages.json'
 
 type Fields = Record<string, unknown>
 type Source = Pick<Context, 'env' | 'app' | 'id' | 'stack'>
-export type Channel = 'agent' | 'salt'
+export type Channel = 'agent'
 export type Status = keyof typeof L.statuses
 export type TargetSpec = { memberId: string; host: string; channel: Channel }
 export type Job = {
@@ -55,7 +55,7 @@ const object = (v: unknown): v is Fields => !!v && typeof v === 'object' && !Arr
 const identifier = (v: unknown): v is string =>
   typeof v === 'string' && v !== '' && v.trim() === v && !/[\p{Cc}\p{Cs}]/u.test(v)
 const same = (value: unknown, want: unknown) => value === undefined || value === want
-const channel = (v: unknown): v is Channel => v === 'agent' || v === 'salt'
+const channel = (v: unknown): v is Channel => v === 'agent'
 const validBinding = (v: unknown): v is string => typeof v === 'string' && /^[a-f0-9]{64}$/.test(v)
 const validTime = (v: unknown): v is string =>
   typeof v === 'string' &&

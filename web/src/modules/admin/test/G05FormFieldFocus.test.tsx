@@ -9,7 +9,6 @@ import { authKeys } from '@/lib/auth'
 import { ApiError } from '@/lib/request/errors'
 import { adminApi, adminKeys } from '../api'
 import { EnvTargetsSection } from '../sections/EnvTargetsAppsSection'
-import { IntegrationsSaltSection } from '../sections/IntegrationsPlatformSection'
 import { IntegrationsSecuritySection } from '../sections/IntegrationsSecurityRuntimeSection'
 import { ConfirmProvider } from '@/kit'
 
@@ -54,7 +53,6 @@ describe('P5-24 G05 非重叠业务表单 422 字段绑定与聚焦', () => {
         sensitiveWords: [],
         auditRetentionDays: 180,
       },
-      salt: { errorKeywords: [] },
     })
     qc.setQueryData(adminKeys.authSettings, {
       enforceAdminMfa: false,
@@ -85,39 +83,6 @@ describe('P5-24 G05 非重叠业务表单 422 字段绑定与聚焦', () => {
       expect(explain?.textContent).toContain('白名单条目包含非法主机')
     })
     expect(allowlist.value).toBe('http://bad-entry.invalid')
-  })
-
-  it('Salt 关键字表单把 422 errorKeywords 标到文本域下方并保留草稿', async () => {
-    const qc = new QueryClient({
-      defaultOptions: {
-        queries: { retry: false, staleTime: Infinity },
-        mutations: { retry: false },
-      },
-    })
-    const perms = ['system.integration:read', 'system.integration:write']
-    qc.setQueryData(authKeys.me, { user: { id: 'u1', isAdmin: true } })
-    qc.setQueryData(authKeys.navigation(''), { permissions: perms, platformPermissions: perms })
-    qc.setQueryData(adminKeys.settingsAll, { salt: { errorKeywords: ['FATAL'] } })
-
-    const saveSalt = vi.spyOn(adminApi, 'saveSaltSettings').mockRejectedValue(
-      new ApiError(422, '关键字超限', 'VALIDATION_FAILED', {
-        fields: [{ field: 'errorKeywords', message: '关键字列表格式无效' }],
-      }),
-    )
-
-    renderWithProviders(<IntegrationsSaltSection />, qc)
-
-    const input = fieldEl('errorKeywords') as HTMLTextAreaElement
-    expect(input).not.toBeNull()
-    fireEvent.change(input, { target: { value: 'FATAL\nBAD_RULE' } })
-    fireEvent.click(screen.getByRole('button', { name: '保存' }))
-
-    await waitFor(() => expect(saveSalt).toHaveBeenCalledTimes(1))
-    await waitFor(() => {
-      const explain = document.querySelector('[data-field-error]')
-      expect(explain?.textContent).toContain('关键字列表格式无效')
-    })
-    expect(input.value).toBe('FATAL\nBAD_RULE')
   })
 
   it('目标环境抽屉在 422 时将 slug 错误标到输入框下、不关闭抽屉且保留输入', async () => {

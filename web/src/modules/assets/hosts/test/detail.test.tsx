@@ -1,12 +1,13 @@
-// 主机详情：执行通道按权限显示，旧地址带到新位置，各分区的空状态
-import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+// 主机详情：hiops-agent 按权限显示，旧地址带到新位置，各分区的空状态
+import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
 import { expect, it } from 'vitest'
 import { msg } from '@/i18n'
+import { statusOf } from '@/lib/status'
 import { list, mountEnv, refuse } from '@/testing/env'
 import { Component } from '../../routes'
 
 const D = msg.assets.hostDetail
-const CH = D.channels
+const P = D.agent
 const READ = ['cmdb.asset:read']
 const host = {
   id: 'h1',
@@ -16,7 +17,6 @@ const host = {
   channelType: 'agent',
   goNodeId: 'n1',
   goNodeOnline: true,
-  saltMinionId: 'm1',
   lifecycleStatus: 'active',
 }
 const mount = (at: string, perms = READ, routes = {}) =>
@@ -29,41 +29,41 @@ const mount = (at: string, perms = READ, routes = {}) =>
       '/nodes': list([
         { id: 'n1', name: 'api_01', state: 'online', lastSeen: new Date().toISOString() },
       ]),
-      '/salt/bindings': list([{ assetId: 'h1', minionId: 'm1', masterIp: '10.0.0.9' }]),
       ...routes,
     },
   })
-const channel = async (name: string) =>
-  within((await screen.findByRole('cell', { name })).closest('tr')!)
+const panel = () => screen.findByRole('heading', { name: P.title })
 
-it('没有节点权限时不去读节点和 Salt，也没有巡检入口', async () => {
+it('没有节点权限时不去读节点，在不在线看主机资料，也没有操作', async () => {
   const { reads } = mount('overview')
-  await channel(CH.agent)
-  expect(reads('/nodes') + reads('/salt/bindings')).toBe(0)
-  expect(screen.queryByRole('button', { name: CH.checkSalt })).toBeNull()
+  await panel()
+  expect(screen.getByText(statusOf('agent', 'online').label)).toBeTruthy()
+  expect(reads('/nodes')).toBe(0)
+  expect(screen.queryByRole('button', { name: P.rotate })).toBeNull()
 })
 
-it('能看节点时写明标识和主控；Salt 有没有应答以巡检为准，不冒充在线', async () => {
-  mount('overview', [...READ, 'node.agent:read'])
-  const salt = await channel(CH.salt)
-  expect(await salt.findByText('m1')).toBeTruthy()
-  expect(salt.getByText(CH.saltMaster('10.0.0.9'))).toBeTruthy()
-  const status = salt.getByText(CH.saltStatus)
-  expect(status.closest('[data-tone]')?.getAttribute('data-tone') ?? 'neutral').toBe('neutral')
-  expect(salt.queryByRole('button', { name: CH.checkSalt })).toBeNull()
-})
-
-it('Go Agent 的标识点进节点详情', async () => {
-  const { at } = mount('overview', [...READ, 'node.agent:read'])
-  fireEvent.click(await (await channel(CH.agent)).findByRole('link', { name: 'api_01' }))
+it('节点名称点进节点详情；能管理节点时可以轮换凭据', async () => {
+  const { at } = mount('overview', [...READ, 'node.agent:read', 'node.agent:write'])
+  expect(await screen.findByRole('button', { name: P.rotate })).toBeTruthy()
+  fireEvent.click(await screen.findByRole('link', { name: 'api_01' }))
   await waitFor(() => expect(at()).toBe('assets/nodes/agents/n1'))
 })
 
-it('有巡检权限时可以直接去巡检；旧的“执行通道”地址带到概览', async () => {
-  const { at } = mount('channels', [...READ, 'node.agent:read', 'node.inspect:execute'])
+it('没接入的主机写明并给接入入口；退役的不给', async () => {
+  const bare = { ...host, goNodeId: undefined, goNodeOnline: false }
+  const perms = [...READ, 'node.agent:read', 'node.agent:write']
+  mount('overview', perms, { '/hosts/h1': bare })
+  expect(await screen.findByRole('button', { name: P.enroll })).toBeTruthy()
+  expect(screen.getByText(P.notEnrolled)).toBeTruthy()
+  cleanup()
+  mount('overview', perms, { '/hosts/h1': { ...bare, lifecycleStatus: 'retired' } })
+  await panel()
+  expect(screen.queryByRole('button', { name: P.enroll })).toBeNull()
+})
+
+it('旧的“执行通道”地址带到概览', async () => {
+  const { at } = mount('channels')
   await waitFor(() => expect(at()).toBe('assets/hosts/h1/overview'))
-  fireEvent.click((await channel(CH.salt)).getByRole('button', { name: CH.checkSalt }))
-  await waitFor(() => expect(at()).toBe('assets/nodes/inspection'))
 })
 
 it('没有采集到配置时说明怎么会有，不写成 0', async () => {

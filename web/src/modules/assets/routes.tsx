@@ -10,7 +10,6 @@ import { ModelsPage } from './pages/ModelsPage'
 import { NodePage } from './pages/NodePage'
 import { NodesPage } from './pages/NodesPage'
 import { ProcessesPage } from './pages/ProcessesPage'
-import { SaltPage } from './pages/SaltPage'
 import { TopologyPage } from './pages/TopologyPage'
 
 const asset = (page: ReactElement) => <RequirePerm any={['cmdb.asset:read']}>{page}</RequirePerm>
@@ -32,8 +31,6 @@ export function Component() {
       <Route path="nodes/agents" element={<Moved to="../nodes" />} />
       <Route path="nodes/agents/:id" element={node(<NodePage />)} />
       <Route path="nodes/agents/:id/:section" element={node(<NodePage />)} />
-      <Route path="nodes/salt" element={<Moved to="masters" />} />
-      <Route path="nodes/salt/:section" element={node(<SaltPage />)} />
       <Route path="nodes/inspection" element={node(<InspectionPage />)} />
       <Route path="topology" element={asset(<TopologyPage />)} />
       <Route path="topology/:tab" element={asset(<TopologyPage />)} />

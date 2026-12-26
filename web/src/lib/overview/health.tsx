@@ -16,8 +16,6 @@ export interface HomeHost {
   channelType: string
   goNodeId?: string
   goNodeOnline: boolean
-  saltMasterId?: number
-  saltMinionId?: string
   /** 服务端按业务拓扑查出来的名称 */
   topologyNodeName?: string
   /** 拓扑里找不到节点时，旧记录里写的名称 */
@@ -74,10 +72,8 @@ const H = msg.home.nodes
 export const labels = { ...H.states, unknown: L.missing }
 type State = 'ok' | 'warn' | 'err' | 'idle' | 'unknown'
 export const abnormal = (key: string) => key === 'err' || key === 'warn'
-export const saltBound = (host: HomeHost) =>
-  !!(host.saltMasterId || host.saltMinionId || host.channelType === 'salt')
 
-export function evidence(incidents?: HomeIncident[], masters?: Set<number>) {
+export function evidence(incidents?: HomeIncident[]) {
   const alerts = new Set(
     incidents
       ?.filter(
@@ -95,17 +91,8 @@ export function evidence(incidents?: HomeIncident[], masters?: Set<number>) {
       if (!incidents) return { state: 'unknown', why: L.alarmUnknown }
       return { state: 'ok', why: H.whyOk }
     }
-    // 主控没有带时刻的应答。双通道中只缺 Go 心跳，也不能推断两路均失联。
-    if (h.goNodeId && alerts.has(h.goNodeId)) {
-      if (!saltBound(h) && h.goNodeOnline === false) return { state: 'err', why: L.lostAlert }
-      return { state: 'warn', why: L.dualAlert }
-    }
-    if (saltBound(h))
-      return {
-        state: 'unknown',
-        why: h.saltMasterId && masters?.has(h.saltMasterId) ? L.saltPast : L.saltUnknown,
-      }
-    if (h.goNodeId && h.goNodeOnline === false) return { state: 'err', why: H.whyErr }
+    if (h.goNodeId && h.goNodeOnline === false)
+      return { state: 'err', why: alerts.has(h.goNodeId) ? L.lostAlert : H.whyErr }
     if (h.goNodeId || h.channelType === 'agent') return { state: 'unknown', why: L.agentUnknown }
     if (h.channelType === 'none') return { state: 'idle', why: H.whyIdle }
     return { state: 'unknown', why: L.channelUnknown }
@@ -149,48 +136,22 @@ export function useHealth(env: string, hosts: HomeHost[] | undefined, enabled = 
     me.data?.user?.id,
     me.data?.user?.subjectType,
     has('observe.metric:read'),
-    has('node.agent:read'),
   ])
   const observe = enabled && has('observe.metric:read')
   const incidents = useHomeIncidents(env, observe, actor, 'nodes')
-  const salt = !!hosts?.some(saltBound)
-  const read = enabled && has('node.agent:read') && has('cmdb.asset:read') && salt
-  const masters = useQuery({
-    queryKey: [env, 'home', 'master-response', actor],
-    enabled: read,
-    retry: false,
-    gcTime: 0,
-    queryFn: async ({ signal }) => {
-      const data = await api.get<{ items: { id: number; running: string }[] }>(
-        envApi(env, '/salt/masters'),
-        {
-          signal,
-          get skipAuthRedirect() {
-            return signal.aborted
-          },
-        },
-      )
-      if (!Array.isArray(data?.items) || data.items.some((m) => !Number.isSafeInteger(m?.id)))
-        throw new Error(L.masterInvalid)
-      return new Set(data.items.filter((m) => m.running === 'ok').map((m) => m.id))
-    },
-  })
   const alarmData = observe && !incidents.error ? incidents.data : undefined
-  const responses = read && !masters.error ? masters.data : undefined
-  const classify = useMemo(() => evidence(alarmData, responses), [alarmData, responses])
+  const classify = useMemo(() => evidence(alarmData), [alarmData])
   const issues = []
   if (hosts?.some((h) => h.goNodeId)) {
     if (!observe) issues.push(L.noAlarm)
     else if (incidents.error) issues.push(L.alarmFailure)
   }
-  if (salt) issues.push(read && masters.error ? L.masterFailure : L.masterNote)
   return {
     hint: issues.join(' '),
-    loading: (observe && incidents.isFetching) || (read && masters.isFetching),
+    loading: observe && incidents.isFetching,
     classify,
     refresh: () => {
       if (observe) void incidents.refetch()
-      if (read) void masters.refetch()
     },
   }
 }

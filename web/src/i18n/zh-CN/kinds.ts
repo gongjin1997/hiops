@@ -2,7 +2,6 @@
 export const kinds = {
   host: '主机',
   agent: 'Go Agent',
-  salt: 'Salt',
   none: '未接入',
   business: '业务',
   set: '集群',

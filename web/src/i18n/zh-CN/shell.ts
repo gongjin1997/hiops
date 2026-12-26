@@ -78,7 +78,7 @@ export const shell = {
     'apps.components': ['组件管理', '组件与模型版本'],
     'apps.stacks': ['我的堆栈', '堆栈运维', '堆栈日志'],
     'assets.hosts': ['资源管理', '资源看板', '主机列表', '接入主机'],
-    'assets.nodes': ['salt管理', 'Salt Minion 归属', '节点巡检', 'Go Agent'],
+    'assets.nodes': ['hiops-agent', '节点巡检'],
     'assets.topology': ['业务管理', '资源分组', '区域规则'],
     'assets.processes': ['进程列表'],
     'assets.groups': ['主机组'],

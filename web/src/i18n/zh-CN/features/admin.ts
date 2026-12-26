@@ -537,7 +537,6 @@ export const admin = {
       storage: '对象存储',
       registry: '镜像仓库',
       delivery: '交付存储',
-      salt: '执行通道',
       upstreams: '上游服务',
       sso: '单点登录',
       security: '安全策略',
@@ -563,12 +562,6 @@ export const admin = {
       parameterSourceId: '工程参数来源标识',
       importPathKeyword: '导入工程路径关键字',
       importDayCount: '导入工程扫描天数',
-    },
-    salt: {
-      title: 'Salt 错误识别关键字',
-      desc: '平台执行 Salt 作业时，当返回输出命中以下关键字即判定为执行失败。Salt 主控按环境在“资产管理 › 执行节点”中维护。',
-      keywords: '错误关键字（每行一个）',
-      keywordsPlaceholder: '每行输入一条关键字，如 Traceback、Permission denied',
     },
     upstreams: {
       title: '平台默认上游服务模板',

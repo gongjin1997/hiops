@@ -7,7 +7,7 @@ type RecordValue = Record<string, unknown>
 type Binding = Pick<Context, 'env' | 'id' | 'app' | 'stack' | 'canLink'> & { execute?: boolean }
 type Check = { id: string; name: string; type: string }
 type Member = { key: string; host: string }
-export type CommandTarget = Member & { channel: 'agent' | 'salt' }
+export type CommandTarget = Member & { channel: 'agent' }
 export type CommandMode = 'legacy' | 'modern' | 'none'
 export type Row = {
   key: string
@@ -105,38 +105,17 @@ function members(data: RecordValue, ctx: Binding): Member[] {
   return targets
 }
 
-// 原 Agent 单成员沿用已验证成员。Salt 只使用服务端单独证明的命令目标，绝不补进检查成员。
-function commandTarget(
-  data: RecordValue,
-  ctx: Binding,
-  targets: Member[],
-): CommandTarget | undefined {
+// 原单成员堆栈沿用已验证成员，服务端没有单独给目标。
+function commandTarget(data: RecordValue, targets: Member[]): CommandTarget | undefined {
   if (
     data.commandExecutionAvailable !== true ||
     data.commandBinding !== undefined ||
-    data.commandTargets !== undefined
+    data.commandTarget !== undefined ||
+    data.commandTargets !== undefined ||
+    targets.length !== 1
   )
     return
-  const single = data.commandTarget
-  if (single === undefined)
-    return targets.length === 1 ? { ...targets[0], channel: 'agent' } : undefined
-  if (
-    !ctx.execute ||
-    isModernStack(ctx.stack) ||
-    ctx.stack.status !== 'unknown' ||
-    data.bindingState !== 'unverified' ||
-    !Array.isArray(data.members) ||
-    data.members.length ||
-    data.checkBinding !== undefined ||
-    !record(single) ||
-    !belongs(single, ctx) ||
-    single.channel !== 'salt' ||
-    single.memberId !== ctx.id ||
-    !text(single.hostName) ||
-    single.hostName !== data.hostName
-  )
-    return
-  return { key: ctx.id, host: single.hostName, channel: 'salt' }
+  return { ...targets[0], channel: 'agent' }
 }
 
 // 现代堆栈运维命令只采信服务端独立证明的整组 Go Agent 目标与 commandBinding，绝不借用检查成员或污染 checkBinding。
@@ -350,7 +329,7 @@ export function project(data: unknown, ctx: Binding): View | undefined {
   const summary = results(items, expectedRows(checks, ready ? targets : []), ctx, stamp, finishedAt)
   const modern = isModernStack(ctx.stack)
   const modernState = modern ? modernCommand(data, ctx, bound) : undefined
-  const target = !modern && bound ? commandTarget(data, ctx, targets) : undefined
+  const target = !modern && bound ? commandTarget(data, targets) : undefined
   const commandMode: CommandMode = modern
     ? (modernState?.mode ?? 'none')
     : target

@@ -306,12 +306,6 @@ export interface SecuritySettings {
   updatedAt?: string | null
 }
 
-export interface SaltSettings {
-  errorKeywords: string[]
-  updatedBy?: string
-  updatedAt?: string | null
-}
-
 export interface RuntimeSettings {
   externalUrl: string
   parameterArchiveMonths: number
@@ -720,7 +714,6 @@ export function useSystemSettingsAll() {
       api.get<{
         site?: SiteSettings
         security: SecuritySettings
-        salt: SaltSettings
         runtime: RuntimeSettings
         retention: RetentionPolicy
       }>('/system/settings'),
@@ -931,8 +924,6 @@ export const adminApi = {
     sensitiveWords: string[]
     auditRetentionDays: number
   }) => api.put<SecuritySettings>('/system/settings/security', body),
-  saveSaltSettings: (body: { errorKeywords: string[] }) =>
-    api.put<SaltSettings>('/system/settings/salt', body),
   saveRuntimeSettings: (body: {
     externalUrl: string
     parameterArchiveMonths: number

@@ -99,33 +99,21 @@ it.each([
   expect(fn).toHaveBeenCalledTimes(2)
 })
 
-it('双通道未恢复与已恢复、单通道失联、主控曾应答和未接入分别判定', () => {
-  const dual = { ...host('dual', false), saltMasterId: 1, saltMinionId: 's' }
-  const salt = { ...dual, id: 'salt', goNodeId: undefined, channelType: 'salt' }
-  const plain = {
-    ...salt,
-    id: 'plain',
-    channelType: 'none',
-    saltMasterId: undefined,
-    saltMinionId: undefined,
-  }
-  const classify = evidence(
-    [
-      incident('dual', 'acknowledged'),
-      incident('online', 'closed'),
-      incident('resolved', 'closed', '2026-12-12T00:00:00Z'),
-    ],
-    new Set([1]),
-  )
+it('在线、有告警、失联和未接入分别判定', () => {
+  const classify = evidence([
+    incident('lost', 'acknowledged'),
+    incident('online', 'closed'),
+    incident('resolved', 'closed', '2026-12-12T00:00:00Z'),
+  ])
+  const plain = { ...host('plain', false), goNodeId: undefined, channelType: 'none' }
   const data = summarize(
-    [host('lost', false), host('online', true), host('resolved', true), dual, salt, plain],
+    [host('lost', false), host('down', false), host('online', true), host('resolved', true), plain],
     classify,
   )
-  expect(data.counts).toEqual({ ok: 1, warn: 2, err: 1, idle: 1, unknown: 1 })
+  expect(data.counts).toEqual({ ok: 1, warn: 1, err: 2, idle: 1, unknown: 0 })
   expect(data.abnormal).toBe(3)
-  expect(classify(salt).why).toContain('曾应答')
-  expect(evidence([], new Set([1]))(dual).state).toBe('unknown')
-  expect(evidence([])({ ...dual, goNodeOnline: true }).state).toBe('ok')
+  expect(classify(host('lost', false)).why).not.toBe(classify(host('down', false)).why)
+  expect(evidence()(host('down', false)).state).toBe('err')
 })
 it('读不到告警时写未确认；有多少条恢复了的都不影响判断', () => {
   const row = host('online', true)

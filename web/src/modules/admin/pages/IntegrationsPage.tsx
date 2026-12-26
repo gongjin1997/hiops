@@ -13,7 +13,6 @@ import { statusOf as libStatusOf } from '@/lib/status'
 import { usePageCrumbs } from '@/lib/page/meta'
 import { useIntegrationsStatus } from '../api'
 import {
-  IntegrationsSaltSection,
   IntegrationsSSOSection,
   IntegrationsUpstreamsSection,
 } from '../sections/IntegrationsPlatformSection'
@@ -43,7 +42,6 @@ const SECTIONS = [
   'storage',
   'registry',
   'delivery',
-  'salt',
   'upstreams',
   'sso',
   'security',
@@ -57,7 +55,6 @@ const STATUS_KEYS: Record<IntegrationSection, string[]> = {
   storage: ['storage', 'softwareStorage'],
   registry: ['registry'],
   delivery: ['delivery'],
-  salt: ['salt'],
   upstreams: ['upstreams'],
   sso: ['sso'],
   security: ['security'],
@@ -142,13 +139,7 @@ export function IntegrationsPage() {
             active={sec}
             groups={[
               {
-                items: [
-                  item('storage'),
-                  item('registry'),
-                  item('delivery'),
-                  item('salt'),
-                  item('upstreams'),
-                ],
+                items: [item('storage'), item('registry'), item('delivery'), item('upstreams')],
               },
               { items: [item('sso'), ...notificationItems, item('security'), item('runtime')] },
             ]}
@@ -185,7 +176,6 @@ export function IntegrationsPage() {
       {sec === 'storage' && <IntegrationsStorageSection />}
       {sec === 'registry' && <IntegrationsRegistrySection />}
       {sec === 'delivery' && <IntegrationsDeliverySection />}
-      {sec === 'salt' && <IntegrationsSaltSection />}
       {sec === 'upstreams' && <IntegrationsUpstreamsSection />}
       {sec === 'sso' && <IntegrationsSSOSection />}
       {sec === 'security' && <IntegrationsSecuritySection />}

@@ -208,7 +208,6 @@ export function PickerDrawer({
             onChange={(v) => filter({ channel: v })}
             options={[
               { value: 'agent', label: T.agent },
-              { value: 'salt', label: T.salt },
               { value: 'none', label: T.channelNone },
             ]}
           />

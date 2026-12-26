@@ -66,7 +66,9 @@ it('保留预填节点，刷新和提交失败后仍保留编辑内容与选中�
   fireEvent.click(screen.getByText('生成接入凭证'))
   await screen.findByText('登记冲突')
   await waitFor(() =>
-    expect(posts).toEqual([{ ...prefill, name: 'sample-new', environment: target.id }]),
+    expect(posts).toEqual([
+      { ...prefill, name: 'sample-new', environment: target.id, arch: 'amd64' },
+    ]),
   )
   expect(screen.getByDisplayValue('sample-new')).toBeTruthy()
   expect(screen.getAllByText(target.name).length).toBeGreaterThan(0)

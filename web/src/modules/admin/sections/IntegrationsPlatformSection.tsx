@@ -1,4 +1,4 @@
-// 集成配置 · 执行通道（Salt）、默认上游服务模板与单点登录（OIDC / LDAP）分区（页面设计「集成配置」、R1）。
+// 集成配置 · 默认上游服务模板与单点登录（OIDC / LDAP）分区（页面设计「集成配置」、R1）。
 import { useEffect, useState } from 'react'
 
 import { Plus } from 'lucide-react'
@@ -10,11 +10,9 @@ import {
   adminKeys,
   usePlatformIntegrations,
   useSSOProviders,
-  useSystemSettingsAll,
   type SSOProviderView,
   type UpstreamDefaultItem,
 } from '../api'
-import { parseLineList } from '../util'
 import s from '../admin.module.css'
 import {
   Button,
@@ -46,51 +44,6 @@ const C = msg.admin.common
 const requiredWhen = (on: boolean, label: string) => [
   { required: on, message: msg.common.fieldRequired(label) },
 ]
-
-export function IntegrationsSaltSection() {
-  const perms = usePermissions(undefined)
-  const canWrite = perms.has('system.integration:write')
-  const all = useSystemSettingsAll()
-  const [form] = Form.useForm<{ errorKeywords: string }>()
-
-  useEffect(() => {
-    if (!all.data?.salt) return
-    form.setFieldsValue({ errorKeywords: (all.data.salt.errorKeywords ?? []).join('\n') })
-  }, [all.data, form])
-
-  const save = useAction(
-    (v: { errorKeywords?: string }) =>
-      adminApi.saveSaltSettings({ errorKeywords: parseLineList(v.errorKeywords ?? '') }),
-    {
-      invalidate: [adminKeys.settingsAll, adminKeys.integrationsStatus],
-      success: C.saved,
-      form,
-      errorToast: false,
-    },
-  )
-
-  return (
-    <div className={s.section}>
-      <div className="flex flex-col gap-4">
-        <SectionTitle>{I.salt.title}</SectionTitle>
-        <Hint>{I.salt.desc}</Hint>
-        {!!save.error && <Notice type="error">{errorText(save.error)}</Notice>}
-        <SettingsForm form={form} disabled={!canWrite} onFinish={(v) => save.mutate(v)}>
-          <Form.Item name="errorKeywords" label={I.salt.keywords}>
-            <Textarea rows={8} placeholder={I.salt.keywordsPlaceholder} />
-          </Form.Item>
-          {canWrite && (
-            <FormActions>
-              <Button type="submit" loading={save.isPending}>
-                {C.save}
-              </Button>
-            </FormActions>
-          )}
-        </SettingsForm>
-      </div>
-    </div>
-  )
-}
 
 export function IntegrationsUpstreamsSection() {
   const perms = usePermissions(undefined)

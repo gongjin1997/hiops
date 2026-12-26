@@ -16,7 +16,6 @@ import {
   Shapes,
   Shield,
   Unplug,
-  Waypoints,
 } from 'lucide-react'
 import { msg } from '@/i18n'
 
@@ -33,7 +32,6 @@ const kinds = {
   host: { icon: Server, hue: 'blue' },
   // 执行通道
   agent: { icon: Bot, hue: 'teal' },
-  salt: { icon: Waypoints, hue: 'violet' },
   none: { icon: Unplug },
   // 业务拓扑的三级
   business: { icon: Building2, hue: 'indigo' },

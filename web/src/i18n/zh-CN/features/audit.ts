@@ -62,6 +62,7 @@ export const audit = {
     'system.auth.settings.update': '更新认证设置',
     'system.menu.update': '更新菜单配置',
     'audit.partition.purge': '清理审计分区',
+    'node.inspect': '主机巡检',
     'node.salt.inspect': '节点 Salt 巡检',
     'cmdb.host.create': '新建主机',
     'cmdb.host.retire': '退役主机',

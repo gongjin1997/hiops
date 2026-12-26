@@ -30,7 +30,7 @@ interface Values {
   description?: string
 }
 
-export const hasChannel = (h: Host) => !!(h.goNodeId || h.saltMinionId)
+export const hasChannel = (h: Host) => !!h.goNodeId
 
 function initialValues(host: Host | undefined, master: MasterDataItem[] | undefined): Values {
   if (!host) return { hostName: '', address: '', lifecycleStatus: 'active' }

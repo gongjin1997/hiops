@@ -15,15 +15,6 @@ export function isValidSha256(raw: string): boolean {
   return /^[0-9a-fA-F]{64}$/.test(raw.trim())
 }
 
-/** 校验 Salt 受管文件来源/目标路径（与服务端 ValidSaltFileRule 同口径）。 */
-export function isValidSaltFilePath(raw: string, prefix: string): boolean {
-  const value = raw.trim()
-  if (!value.startsWith(prefix) || value.length > 512) return false
-  const relative = value.slice(prefix.length)
-  if (!relative) return false
-  return relative.split('/').every((seg) => /^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$/.test(seg))
-}
-
 /** 校验资产模型编码（字母开头，仅字母/数字/下划线）。 */
 export function isValidModelCode(raw: string): boolean {
   return /^[A-Za-z][A-Za-z0-9_]{1,63}$/.test(raw.trim())

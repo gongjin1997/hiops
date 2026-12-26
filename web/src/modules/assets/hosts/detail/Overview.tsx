@@ -18,7 +18,7 @@ import type { Kind } from '@/lib/kind'
 import { envHref } from '@/lib/env'
 import type { Host } from '../../api'
 import { formatMemoryBytes } from '../../util'
-import { ChannelTable } from './Channels'
+import { AgentPanel } from './AgentPanel'
 
 const O = msg.assets.hostDetail.overview
 
@@ -130,8 +130,7 @@ export function Overview({
         ]}
       />
 
-      <SectionTitle>{O.channels}</SectionTitle>
-      <ChannelTable env={env} host={host} />
+      <AgentPanel env={env} host={host} />
 
       {disks.length > 0 && (
         <>

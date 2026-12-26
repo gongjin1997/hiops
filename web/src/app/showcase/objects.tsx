@@ -55,7 +55,6 @@ export function KindSamples() {
       <div className={ROW}>
         <KindTag kind="agent" tone="success" title={O.online} />
         <KindTag kind="agent" tone="error" title={O.offline} />
-        <KindTag kind="salt" tone="neutral" title={O.unknown} />
         <Hint>{O.toneNote}</Hint>
       </div>
       <div className="flex h-8 overflow-hidden rounded-md border">

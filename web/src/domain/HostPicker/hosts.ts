@@ -7,7 +7,6 @@ export interface PickerHost {
   channelType: string
   goNodeOnline: boolean
   goNodeId?: string
-  saltMinionId?: string
   lifecycleStatus: string
   topologyNodeName?: string
 }
@@ -17,7 +16,8 @@ export type ValueKey = 'id' | 'hostName'
 
 export const keyOf = (h: PickerHost, key: ValueKey) => (key === 'id' ? h.id : h.hostName)
 
-export const hasAgent = (h: PickerHost) => !!h.goNodeId || h.channelType === 'agent'
+export const hasAgent = (h: Pick<PickerHost, 'goNodeId' | 'channelType'>) =>
+  !!h.goNodeId || h.channelType === 'agent'
 
 /** 把粘贴的文本拆成主机名或 IP 列表（空白、逗号、分号分隔）。 */
 export function splitHostList(text: string): string[] {
