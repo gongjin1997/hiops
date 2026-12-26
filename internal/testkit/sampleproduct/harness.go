@@ -45,12 +45,26 @@ const agentBinPrefix = "hiops-sample-agent-bin-"
 // removeStaleAgentBuilds deletes the builds of test processes that are gone. A test process has no
 // place to clean up after its last test, so the next one does it.
 func removeStaleAgentBuilds() {
-	dirs, _ := filepath.Glob(filepath.Join(os.TempDir(), agentBinPrefix+"*"))
-	for _, dir := range dirs {
-		owner, _, _ := strings.Cut(strings.TrimPrefix(filepath.Base(dir), agentBinPrefix), "-")
-		if pid, err := strconv.Atoi(owner); err == nil && errors.Is(syscall.Kill(pid, 0), syscall.ESRCH) {
-			_ = os.RemoveAll(dir)
+	root := os.TempDir()
+	entries, _ := os.ReadDir(root)
+	for _, entry := range entries {
+		tag, build := strings.CutPrefix(entry.Name(), agentBinPrefix)
+		if !build || !entry.IsDir() {
+			continue
 		}
+		// Older branches used a random suffix without a PID. Their tests
+		// may still need the binary, even when that number is not a live PID.
+		owner, suffix, tagged := strings.Cut(tag, "-")
+		if _, err := strconv.ParseUint(suffix, 10, 32); !tagged || err != nil {
+			continue
+		}
+		pid, err := strconv.ParseUint(owner, 10, 31)
+		if err != nil || pid == 0 || !errors.Is(syscall.Kill(int(pid), 0), syscall.ESRCH) {
+			continue
+		}
+		dir := filepath.Join(root, entry.Name())
+		_ = os.Remove(filepath.Join(dir, "hiops-agent"))
+		_ = os.Remove(dir)
 	}
 }
 
