@@ -1,0 +1,78 @@
+package workflow_test
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"hiops/internal/delivery/workflow"
+	"hiops/internal/scheduler"
+	"hiops/internal/testkit/sampleproduct"
+)
+
+// A safety-net poll over projects waiting for an external result is a
+// single pass. Unchanged work must neither refresh the project timestamp
+// nor trigger another round in the same poll.
+func TestDeliveryPollerIdlePostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	ctx := t.Context()
+	exec := func(query string, args ...any) {
+		t.Helper()
+		if _, err := h.DB.ExecContext(ctx, query, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`CREATE TABLE sync_probe(project_id text);
+ CREATE FUNCTION track_sync() RETURNS trigger LANGUAGE plpgsql AS $$
+ BEGIN INSERT INTO sync_probe VALUES (NEW.id); RETURN NEW; END $$;
+ CREATE TRIGGER track_projects AFTER UPDATE ON delivery_v2_projects FOR EACH ROW EXECUTE FUNCTION track_sync()`)
+	insert := func(start, end int) {
+		t.Helper()
+		exec(`INSERT INTO exec_runs(id,env_id,kind,source_ref,status)
+    SELECT 'run-'||n,$1,'delivery_plan','project-'||lpad(n::text,3,'0'),'running'
+    FROM generate_series($2::int,$3::int) n`, h.EnvID, start, end)
+		exec(`INSERT INTO delivery_v2_projects(id,env_id,name,product,scenario,status,current_step,execution_run_id,updated_at)
+    SELECT source_ref,env_id,source_ref,'sample','deploy','running','deploy_run',id,'2025-01-01'::timestamptz
+    FROM exec_runs WHERE env_id=$1 AND source_ref<>'' ON CONFLICT DO NOTHING`, h.EnvID)
+	}
+	insert(1, 1)
+	r := scheduler.NewRunner(h.DB, "delivery-poll-test")
+	svc := h.Server.WorkflowService()
+	if err := svc.RegisterScheduledTasks(r); err != nil {
+		t.Fatal(err)
+	}
+	ran, err := r.ProcessKindOnceForTest(ctx, workflow.KindDeliverySync)
+	if err != nil || !ran {
+		t.Fatalf("ran=%v err=%v", ran, err)
+	}
+	var writes, queued int
+	if err := h.DB.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM sync_probe),
+  (SELECT count(*) FROM scheduler_tasks WHERE kind=$1 AND env=$2 AND state='queued')`, workflow.KindDeliverySync, h.EnvID).Scan(&writes, &queued); err != nil {
+		t.Fatal(err)
+	}
+	if writes != 0 || queued != 0 {
+		t.Errorf("one idle project: %d writes and %d extra queued polls", writes, queued)
+	}
+	exec(`UPDATE delivery_v2_projects SET updated_at='2024-01-01' WHERE id='project-001'; TRUNCATE sync_probe`)
+	// Project 65 is ready for a transition even while the first page is
+	// waiting on other writers. Releasing the lock must not be necessary.
+	insert(2, 65)
+	exec(`UPDATE exec_runs SET status='succeeded' WHERE id='run-65'`)
+	tx, err := h.DB.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if _, err = tx.ExecContext(ctx, `SELECT id FROM delivery_v2_projects WHERE id='project-001' FOR UPDATE`); err != nil {
+		t.Fatal(err)
+	}
+	limited, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	if _, err := svc.SyncActiveProjects(limited, h.EnvID); err != nil {
+		t.Fatalf("blocked project stalled poll: %v", err)
+	}
+	var status string
+	if err := h.DB.QueryRowContext(ctx, `SELECT status,(SELECT count(*) FROM sync_probe) FROM delivery_v2_projects WHERE id='project-065'`).Scan(&status, &writes); err != nil || status != workflow.StatusPendingAcceptance || writes != 1 {
+		t.Fatalf("last page status=%s writes=%d err=%v", status, writes, err)
+	}
+}

@@ -25,38 +25,57 @@ func (s *Service) RegisterScheduledTasks(r *scheduler.Runner) error {
 		ReadyQuery: `SELECT env_id FROM delivery_v2_projects
  WHERE status IN ('running','verifying') AND (execution_run_id <> '' OR coalesce(verify_run_id,'') <> '')`,
 		Run: func(ctx context.Context, envID string) (bool, error) {
-			return s.SyncActiveProjects(ctx, envID)
+			// Active does not mean more work is immediately available. A
+			// complete pass waits for the next tick, even if a run is long lived.
+			_, err := s.SyncActiveProjects(ctx, envID)
+			return false, err
 		},
 	})
 }
 
-// SyncActiveProjects reconciles all running/verifying delivery projects in envID without
-// blocking HTTP handlers. Returns true if at least one project was synced.
+// SyncActiveProjects scans the active projects once in stable ID order.
+// Skip a project held by another writer until the next poll. Its presence
+// must not hide later pages. The result reports whether any were found.
 func (s *Service) SyncActiveProjects(ctx context.Context, envID string) (bool, error) {
-	rows, err := s.DB.QueryContext(ctx, `SELECT id FROM delivery_v2_projects
- WHERE env_id=$1 AND status IN ('running','verifying') AND (execution_run_id <> '' OR coalesce(verify_run_id,'') <> '')
- ORDER BY updated_at ASC LIMIT 64`, envID)
-	if err != nil {
-		return false, err
+	const pageSize = 64
+	var cursor string
+	var lastErr error
+	for {
+		ids, err := s.activeProjectPage(ctx, envID, cursor, pageSize)
+		if err != nil {
+			return cursor != "", err
+		}
+		for _, id := range ids {
+			if err := ctx.Err(); err != nil {
+				return cursor != "", err
+			}
+			if err := s.syncExecution(ctx, envID, id, false); err != nil {
+				lastErr = err
+			}
+			cursor = id
+		}
+		if len(ids) < pageSize {
+			return cursor != "", lastErr
+		}
 	}
+}
+
+func (s *Service) activeProjectPage(ctx context.Context, envID, after string, limit int) ([]string, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT id FROM delivery_v2_projects
+ WHERE env_id=$1 AND id>$2 AND status IN ('running','verifying')
+ AND (execution_run_id <> '' OR coalesce(verify_run_id,'') <> '')
+ ORDER BY id LIMIT $3`, envID, after, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
 	var ids []string
 	for rows.Next() {
 		var id string
-		if err := rows.Scan(&id); err == nil && id != "" {
-			ids = append(ids, id)
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
 		}
+		ids = append(ids, id)
 	}
-	if err := rows.Err(); err != nil {
-		_ = rows.Close()
-		return false, err
-	}
-	_ = rows.Close()
-
-	var lastErr error
-	for _, id := range ids {
-		if err := s.SyncExecution(ctx, envID, id); err != nil {
-			lastErr = err
-		}
-	}
-	return len(ids) > 0, lastErr
+	return ids, rows.Err()
 }

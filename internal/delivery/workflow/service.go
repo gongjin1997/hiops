@@ -1402,6 +1402,7 @@ FROM delivery_v2_projects WHERE env_id=$1 AND id=$2 `+lock, envID, projectID))
 		}
 	}
 
+	itemsChanged := false
 	for _, it := range items {
 		if it.ExecutionID != run.ID || it.ExecutionStepID == "" {
 			continue
@@ -1491,6 +1492,7 @@ FROM delivery_v2_projects WHERE env_id=$1 AND id=$2 `+lock, envID, projectID))
 		if n, _ := res.RowsAffected(); n == 0 {
 			continue
 		}
+		itemsChanged = true
 		if (effectiveStatus == execution.StatusSucceeded || effectiveStatus == execution.StatusSucceededWithWarnings) && it.Action != ActionSkip && it.Action != ActionCheck {
 			var targets []execution.Target
 			if matched != nil {
@@ -1505,7 +1507,7 @@ FROM delivery_v2_projects WHERE env_id=$1 AND id=$2 `+lock, envID, projectID))
 	}
 
 	// Derive project status purely from evidence (never direct client override!).
-	if proj.Status != StatusAccepted && proj.Status != StatusAbandoned && proj.Status != StatusStopped {
+	if proj.Status == StatusRunning {
 		nextStatus := proj.Status
 		nextStep := proj.CurrentStep
 		switch run.Status {
@@ -1532,6 +1534,11 @@ FROM delivery_v2_projects WHERE env_id=$1 AND id=$2 `+lock, envID, projectID))
 				nextStatus = StatusRunning
 			}
 			nextStep = "deploy_run"
+		}
+		// The clock on an idle project must reflect a real change, not a
+		// dashboard refresh or the periodic safety-net poll.
+		if !itemsChanged && nextStatus == proj.Status && nextStep == proj.CurrentStep {
+			return tx.Commit()
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE delivery_v2_projects
  SET status=$3, current_step=$4, updated_at=now()
