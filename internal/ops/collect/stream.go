@@ -113,7 +113,7 @@ type conditionalSink struct{ pipe *io.PipeWriter }
 
 func (s conditionalSink) Write(p []byte) (int, error) {
 	n, err := s.pipe.Write(p)
-	if errors.Is(err, objectstore.ErrObjectVersionChanged) {
+	if errors.Is(err, objectstore.ErrObjectExists) {
 		return len(p), nil
 	}
 	return n, err
@@ -132,7 +132,7 @@ func (t *Transfer) Send(ctx context.Context, src io.Reader) error {
 	uploaded := make(chan error, 1)
 	go func() {
 		remote := t.loc.remote
-		err := remote.PutStreamAtVersion(ctx, remote.DefaultBucket, t.loc.Object, io.NopCloser(reader), encoder.Length(), objectstore.ObjectVersion{})
+		err := remote.CreateObject(ctx, remote.DefaultBucket, t.loc.Object, io.NopCloser(reader), encoder.Length())
 		_ = reader.CloseWithError(err)
 		uploaded <- err
 	}()
@@ -142,7 +142,7 @@ func (t *Transfer) Send(ctx context.Context, src io.Reader) error {
 	if errors.Is(sealErr, frames.ErrInvalid) || ctx.Err() != nil {
 		return ErrDenied
 	}
-	if sealErr != nil || putErr != nil && !errors.Is(putErr, objectstore.ErrObjectVersionChanged) {
+	if sealErr != nil || putErr != nil && !errors.Is(putErr, objectstore.ErrObjectExists) {
 		return ErrStreamStore
 	}
 	return t.loc.verifyStream(ctx, t.key, t.file, nil)

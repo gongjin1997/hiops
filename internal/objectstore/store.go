@@ -63,7 +63,7 @@ func (o ObjectStore) Probe(ctx context.Context) error {
 	}
 	bucket := strings.TrimSpace(o.DefaultBucket)
 	if bucket == "" {
-		resp, err := o.do(ctx, http.MethodGet, "/", nil, nil, 0, "", "")
+		resp, err := o.do(ctx, http.MethodGet, "/", nil, nil, 0, false)
 		if err != nil {
 			return err
 		}
@@ -147,11 +147,11 @@ func (o ObjectStore) sendRequest(ctx context.Context, method, bucket, key string
 	if key == "" && len(query) == 0 {
 		return nil, errors.New("缺少对象键")
 	}
-	return o.do(ctx, method, path, query, nil, 0, "", "")
+	return o.do(ctx, method, path, query, nil, 0, false)
 }
 
 // upload writes one object. match and none are the If-Match and If-None-Match conditions.
-func (o ObjectStore) upload(ctx context.Context, bucket, key string, body io.Reader, size int64, match, none string) (*http.Response, error) {
+func (o ObjectStore) upload(ctx context.Context, bucket, key string, body io.Reader, size int64, onlyNew bool) (*http.Response, error) {
 	path, err := o.objectPath(bucket, key)
 	if err != nil {
 		return nil, err
@@ -159,7 +159,7 @@ func (o ObjectStore) upload(ctx context.Context, bucket, key string, body io.Rea
 	if key == "" {
 		return nil, ErrStoreConfiguration
 	}
-	return o.do(ctx, http.MethodPut, path, nil, body, size, match, none)
+	return o.do(ctx, http.MethodPut, path, nil, body, size, onlyNew)
 }
 
 func (o ObjectStore) objectPath(bucket, key string) (string, error) {
@@ -173,7 +173,7 @@ func (o ObjectStore) objectPath(bucket, key string) (string, error) {
 }
 
 // do signs and sends one request. An upload (body set) is always sent as plain bytes.
-func (o ObjectStore) do(ctx context.Context, method, path string, query url.Values, body io.Reader, size int64, match, none string) (*http.Response, error) {
+func (o ObjectStore) do(ctx context.Context, method, path string, query url.Values, body io.Reader, size int64, onlyNew bool) (*http.Response, error) {
 	u, err := o.remoteEndpoint()
 	if err != nil {
 		return nil, err
@@ -201,11 +201,8 @@ func (o ObjectStore) do(ctx context.Context, method, path string, query url.Valu
 			req.ContentLength = size
 		}
 	}
-	if match != "" {
-		req.Header.Set("If-Match", match)
-	}
-	if none != "" {
-		req.Header.Set("If-None-Match", none)
+	if onlyNew {
+		req.Header.Set("If-None-Match", "*")
 	}
 	sigVer, err := o.effectiveSignatureVersion()
 	if err != nil {
@@ -278,7 +275,7 @@ func (o ObjectStore) PutStream(ctx context.Context, bucket, key string, body io.
 	if o.IsNative() {
 		return o.nativePut(ctx, bucket, key, body, size)
 	}
-	res, err := o.upload(ctx, bucket, key, body, size, "", "")
+	res, err := o.upload(ctx, bucket, key, body, size, false)
 	if err != nil {
 		return err
 	}

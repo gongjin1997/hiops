@@ -282,8 +282,8 @@ func TestMinIOSigV4AndSigV2Rejected(t *testing.T) {
 		t.Fatalf("SigV4 GetLimited mismatch: %q err=%v", string(got), err)
 	}
 	// Conditional conflict check
-	if err := v4Store.PutStreamAtVersion(ctx, "hiops-test", "releases/v1/应用包.tar.gz", bytes.NewReader([]byte("x")), 1, objectstore.ObjectVersion{}); !errors.Is(err, objectstore.ErrObjectVersionChanged) {
-		t.Fatalf("expected objectstore.ErrObjectVersionChanged on existing object, got %v", err)
+	if err := v4Store.CreateObject(ctx, "hiops-test", "releases/v1/应用包.tar.gz", bytes.NewReader([]byte("x")), 1); !errors.Is(err, objectstore.ErrObjectExists) {
+		t.Fatalf("expected objectstore.ErrObjectExists on existing object, got %v", err)
 	}
 	entries, err := v4Store.ListDirectory(ctx, "hiops-test", "releases/")
 	if err != nil || len(entries) != 1 || !entries[0].Folder {

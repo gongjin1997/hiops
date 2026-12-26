@@ -57,8 +57,8 @@ func (b binding) upload(ctx context.Context, tx *sql.Tx, key string, sealed []by
 	}
 	ctx, cancel := context.WithTimeout(ctx, 35*time.Second)
 	defer cancel()
-	err = l.remote.PutStreamAtVersion(ctx, l.remote.DefaultBucket, l.Object, bytes.NewReader(sealed), int64(len(sealed)), objectstore.ObjectVersion{})
-	if err != nil && !errors.Is(err, objectstore.ErrObjectVersionChanged) {
+	err = l.remote.CreateObject(ctx, l.remote.DefaultBucket, l.Object, bytes.NewReader(sealed), int64(len(sealed)))
+	if err != nil && !errors.Is(err, objectstore.ErrObjectExists) {
 		return ErrDenied
 	}
 	saved, err := l.fetch(ctx)
