@@ -472,14 +472,6 @@ func (a *atomicInt64) Load() int64 {
 // are never held across network/agent I/O.
 func (s *Service) AdvanceRun(ctx context.Context, runID string) (bool, error) {
 	// Phase 1: Under per-run lock, inspect run/steps/targets and determine actions to execute outside tx.
-	type queryWork struct {
-		step   Step
-		target Target
-		exec   StepExecutor
-		envID  string
-		actor  string
-	}
-
 	var dispatches []dispatchWork
 	var queries []queryWork
 	var runEnvID string
@@ -645,12 +637,12 @@ func (s *Service) AdvanceRun(ctx context.Context, runID string) (bool, error) {
 				// Another worker may still be dispatching. Without a reference
 				// there is no asynchronous job we can safely query.
 				if tgt.ExternalRef != "" {
-					queries = append(queries, queryWork{step: *st, target: *tgt, exec: exec, envID: run.EnvID, actor: run.Actor})
+					queries = append(queries, queryWork{step: st, target: tgt, exec: exec, envID: run.EnvID, actor: run.Actor})
 				}
 
 			case StatusUnconfirmed:
 				if tgt.ExternalRef != "" {
-					queries = append(queries, queryWork{step: *st, target: *tgt, exec: exec, envID: run.EnvID, actor: run.Actor})
+					queries = append(queries, queryWork{step: st, target: tgt, exec: exec, envID: run.EnvID, actor: run.Actor})
 				}
 
 			case StatusPending, StatusFailed:
@@ -713,18 +705,7 @@ func (s *Service) AdvanceRun(ctx context.Context, runID string) (bool, error) {
 	}
 
 	// Phase 2: Perform StepExecutor Dispatch and Query OUTSIDE any DB transaction (no locks held!).
-	type dispatchOutcome struct {
-		work dispatchWork
-		res  DispatchResult
-		err  error
-	}
-	type queryOutcome struct {
-		work queryWork
-		res  QueryResult
-		err  error
-	}
-
-	var dOutcomes []dispatchOutcome
+	dOutcomes := make([]dispatchOutcome, 0, len(dispatches))
 	for _, w := range dispatches {
 		res, err, current := s.dispatchReserved(ctx, w.exec, w.req)
 		if current {
@@ -732,7 +713,7 @@ func (s *Service) AdvanceRun(ctx context.Context, runID string) (bool, error) {
 		}
 	}
 
-	var qOutcomes []queryOutcome
+	qOutcomes := make([]queryOutcome, 0, len(queries))
 	for _, w := range queries {
 		if ctx.Err() != nil {
 			break
@@ -773,7 +754,14 @@ func (s *Service) AdvanceRun(ctx context.Context, runID string) (bool, error) {
 	}
 	now2 := time.Now().UTC()
 	var internalErr error
-	var phase3TerminalTargets []string
+	phase3TerminalTargets, batched, err := writeBatchResultsTx(ctx, tx2, runID, runEnvID, dOutcomes, qOutcomes, now2)
+	if err != nil {
+		return true, err
+	}
+	if batched {
+		dOutcomes = nil
+		qOutcomes = nil
+	}
 
 	// P-04: a cancel can land between phase 1 and phase 3. Every executor type checks that
 	// the target still belongs to this attempt and is still in flight before its outcome is
@@ -932,7 +920,10 @@ func (s *Service) AdvanceRun(ctx context.Context, runID string) (bool, error) {
 	}
 
 	for _, o := range qOutcomes {
-		curStatus, current, err := currentQueryTx(ctx, tx2, &o.work.target, false)
+		if o.err == nil && !o.res.Done {
+			continue
+		}
+		curStatus, current, err := currentQueryTx(ctx, tx2, o.work.target, false)
 		if err != nil {
 			return true, err
 		}
@@ -948,10 +939,7 @@ func (s *Service) AdvanceRun(ctx context.Context, runID string) (bool, error) {
 			internalErr = o.err
 			continue
 		}
-		if !o.res.Done {
-			continue
-		}
-		closed, err := writeResultTx(ctx, tx2, runEnvID, &o.work.step, &o.work.target, curStatus, o.res.observed(o.work.target.ExternalRef), now2, nil)
+		closed, err := writeResultTx(ctx, tx2, runEnvID, o.work.step, o.work.target, curStatus, o.res.observed(o.work.target.ExternalRef), now2, nil)
 		if err != nil {
 			return true, err
 		}
