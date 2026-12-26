@@ -184,17 +184,20 @@ func (e startStepExecutor) Validate(_ context.Context, _ json.RawMessage) error 
 func (e startStepExecutor) ExpandTargets(_ context.Context, req ExpandRequest) ([]TargetSpec, error) {
 	return []TargetSpec{{Kind: TargetExternal, Key: "control:" + req.StepKey, ServiceName: req.ServiceName}}, nil
 }
-func (e startStepExecutor) Dispatch(_ context.Context, req DispatchRequest) (DispatchResult, error) {
-	if legacyCollection(req.StepKey, req.StepInput) {
-		return DispatchResult{Done: true, Status: StatusFailed, Message: "旧收集请求没有可核对的主机文件，请重新提交"}, nil
+
+// Control points are pure local decisions. The scheduler can persist
+// this result in the same transaction as the reservation.
+func controlResult(key string, input json.RawMessage) QueryResult {
+	if legacyCollection(key, input) {
+		return QueryResult{Done: true, Status: StatusFailed, Message: "旧收集请求没有可核对的主机文件，请重新提交"}
 	}
-	return DispatchResult{Done: true, Status: StatusSucceeded, Message: "控制步骤已完成"}, nil
+	return QueryResult{Done: true, Status: StatusSucceeded, Message: "控制步骤已完成"}
+}
+func (e startStepExecutor) Dispatch(_ context.Context, req DispatchRequest) (DispatchResult, error) {
+	return controlResult(req.StepKey, req.StepInput).observed(""), nil
 }
 func (e startStepExecutor) Query(_ context.Context, req QueryRequest) (QueryResult, error) {
-	if legacyCollection(req.StepKey, req.StepInput) {
-		return QueryResult{Done: true, Status: StatusFailed, Message: "旧收集请求没有可核对的主机文件，请重新提交"}, nil
-	}
-	return QueryResult{Done: true, Status: StatusSucceeded, Message: "控制步骤已完成"}, nil
+	return controlResult(req.StepKey, req.StepInput), nil
 }
 func (e startStepExecutor) Cancel(_ context.Context, _ CancelRequest) error { return nil }
 

@@ -669,22 +669,42 @@ func (s *Service) AdvanceRun(ctx context.Context, runID string) (bool, error) {
 		}
 	}
 
-	// Complete local configuration writes before handing external work to phase 2.
+	// Pure control points and transactional configuration writes have
+	// no remote job to reconcile if a callback fails. Commit the attempt
+	// together with its outcome. Registry overrides still run in phase 2.
 	pending := dispatches[:0]
+	localWrites := false
 	for _, d := range dispatches {
-		if cfg, ok := d.exec.(configUpdateExecutor); ok {
-			if err := cfg.apply(ctx, tx, run, *d.step, *d.target, d.req.IdempotencyKey, d.req.AttemptNo, now); err != nil {
+		terminal := true
+		switch exec := d.exec.(type) {
+		case configUpdateExecutor:
+			if err := exec.apply(ctx, tx, run, *d.step, *d.target, d.req.IdempotencyKey, d.req.AttemptNo, now); err != nil {
 				return false, err
 			}
-			phase1TerminalTargets = append(phase1TerminalTargets, d.target.ID)
+		case startStepExecutor:
+			result := controlResult(d.req.StepKey, d.req.StepInput)
+			terminal, err = writeResultTx(ctx, tx, runEnvID, d.step, d.target, StatusRunning, result.observed(""), now, nil)
+			if err != nil {
+				return false, err
+			}
+		default:
+			pending = append(pending, d)
 			continue
 		}
-		pending = append(pending, d)
+		localWrites = true
+		if terminal {
+			phase1TerminalTargets = append(phase1TerminalTargets, d.target.ID)
+		}
 	}
 	dispatches = pending
-	// The reservation phase updates the locked in-memory state together
-	// with its rows. Only local completions need a fresh callback snapshot.
-	if len(phase1TerminalTargets) == 0 {
+	if localWrites && len(dispatches) == 0 && len(queries) == 0 && run.ErrorCount > 0 {
+		if err := resetRunErrorsTx(ctx, tx, runID, now); err != nil {
+			return false, err
+		}
+	}
+	// The reservation phase keeps the locked snapshot current. A local
+	// outcome (including a delayed retry) requires a fresh snapshot.
+	if !localWrites && len(phase1TerminalTargets) == 0 {
 		err = s.recomputeLoadedRunTx(ctx, tx, run, now)
 	} else {
 		err = s.recomputeStepAndRunStatusTx(ctx, tx, runID, now, phase1TerminalTargets)
@@ -960,12 +980,7 @@ func (s *Service) AdvanceRun(ctx context.Context, runID string) (bool, error) {
 			return true, err
 		}
 	} else {
-		// P-09: internal errors count only while they come one after another; a
-		// clean pass starts the count again instead of freezing the run after five
-		// errors spread over its whole life.
-		if _, err := tx2.ExecContext(ctx, `UPDATE exec_runs SET error_count=0,
- error_message=CASE WHEN status='running' THEN '' ELSE error_message END
- WHERE id=$1 AND error_count>0 AND status IN ('running','unconfirmed')`, runID); err != nil {
+		if err := resetRunErrorsTx(ctx, tx2, runID, now2); err != nil {
 			return true, err
 		}
 		if err := s.recomputeStepAndRunStatusTx(ctx, tx2, runID, now2, phase3TerminalTargets); err != nil {
@@ -1000,6 +1015,15 @@ func finishAttemptTx(ctx context.Context, tx *sql.Tx, targetID string, attemptNo
 	_, err := tx.ExecContext(ctx, `UPDATE exec_attempts
  SET status=$3, external_ref=CASE WHEN $4<>'' THEN $4 ELSE external_ref END, message=$5, output_json=$6, finished_at=$7
  WHERE target_id=$1 AND attempt_no=$2`, targetID, attemptNo, status, externalRef, message, output, now)
+	return err
+}
+
+// Only consecutive internal errors count. Do not erase a deadline or
+// cancellation message when a late outcome arrives.
+func resetRunErrorsTx(ctx context.Context, tx *sql.Tx, runID string, now time.Time) error {
+	_, err := tx.ExecContext(ctx, `UPDATE exec_runs SET error_count=0,
+ error_message=CASE WHEN status='running' AND (deadline IS NULL OR deadline>$2) THEN '' ELSE error_message END
+ WHERE id=$1 AND error_count>0 AND status IN ('running','unconfirmed')`, runID, now)
 	return err
 }
 
