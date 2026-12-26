@@ -1,15 +1,16 @@
 package execution
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"errors"
 	"fmt"
-	"hiops/internal/httpx"
 	"strings"
 	"time"
 
 	"hiops/internal/execution/hoststep"
+	"hiops/internal/httpx"
 )
 
 // ResolutionInput carries actor identity and optional target selector + mandatory rationale
@@ -254,6 +255,31 @@ func (s *Service) CancelRun(ctx context.Context, envID, runID string, in Resolut
 	return updated, nil
 }
 
+// Retry probes do not hold the run lock. A completed probe belongs only to
+// the observed attempt. An intervening retry can finish before we take the
+// lock, so checking just the terminal run status is insufficient.
+func sameRetryObservation(before, locked Run) bool {
+	if before.ID != locked.ID || before.EnvID != locked.EnvID || before.Status != locked.Status ||
+		!before.UpdatedAt.Equal(locked.UpdatedAt) || len(before.Steps) != len(locked.Steps) {
+		return false
+	}
+	for i := range before.Steps {
+		a, b := &before.Steps[i], &locked.Steps[i]
+		if a.ID != b.ID || a.Status != b.Status || a.ExecutorType != b.ExecutorType || !a.UpdatedAt.Equal(b.UpdatedAt) ||
+			!bytes.Equal(a.Input, b.Input) || len(a.Targets) != len(b.Targets) {
+			return false
+		}
+		for j := range a.Targets {
+			x, y := &a.Targets[j], &b.Targets[j]
+			if x.ID != y.ID || x.Status != y.Status || x.AttemptCount != y.AttemptCount || x.ExternalRef != y.ExternalRef ||
+				x.TargetKind != y.TargetKind || x.TargetKey != y.TargetKey || !x.UpdatedAt.Equal(y.UpdatedAt) || !bytes.Equal(x.Receipt, y.Receipt) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 // RetryRun resets failed steps/targets (or a specific stepId) to pending for re-execution,
 // ALWAYS checking live external status via StepExecutor.Query BEFORE allowing retry so an
 // in-flight external job is never duplicated (问题 26 / P5-15).
@@ -284,7 +310,10 @@ func (s *Service) RetryRun(ctx context.Context, envID, runID string, in Resoluti
 			if st.ExecutorType == APICallType && tgt.ExternalRef != "" {
 				return Run{}, httpx.Rejection("接口请求已有发送记录，不能重发，请先核对上游结果")
 			}
-			if ok && tgt.ExternalRef != "" {
+			if tgt.ExternalRef != "" {
+				if !ok {
+					return Run{}, httpx.Rejection("无法核对上一次作业，请先确认执行器可用")
+				}
 				qRes, qErr := exec.Query(ctx, QueryRequest{
 					EnvID:       envID,
 					RunID:       runID,
@@ -301,7 +330,10 @@ func (s *Service) RetryRun(ctx context.Context, envID, runID string, in Resoluti
 				if hoststep.Fields(st.ExecutorType) != nil && (qErr != nil || qRes.Status == StatusSucceeded) {
 					return Run{}, httpx.Rejection("请核对主机操作原回执，不能重复执行")
 				}
-				if qErr == nil && !qRes.Done {
+				if qErr != nil {
+					return Run{}, httpx.Rejection("无法核对上一次作业，请确认原作业状态后再重试")
+				}
+				if !qRes.Done {
 					return Run{}, httpx.Rejection(fmt.Sprintf("目标 %s 上一次关联作业（%s）仍在运行中，拒绝重复重试", tgt.TargetKey, tgt.ExternalRef))
 				}
 			}
@@ -322,6 +354,9 @@ func (s *Service) RetryRun(ctx context.Context, envID, runID string, in Resoluti
 		return Run{}, err
 	}
 
+	if !sameRetryObservation(cur, run) {
+		return Run{}, httpx.Rejection("核对期间执行状态已变化，请刷新后再重试")
+	}
 	if err := s.checkAPIRetry(ctx, tx, run, in.StepID); err != nil {
 		return Run{}, err
 	}
