@@ -26,6 +26,8 @@ func (s *Service) dispatchReserved(ctx context.Context, exec StepExecutor, req D
 	now := time.Now()
 	var reason string
 	switch {
+	case ctx.Err() != nil:
+		reason = "调度中断，目标未下发"
 	case err != nil:
 		reason = "无法核对下发状态，目标未下发"
 	case status != StatusRunning || runStatus != StatusRunning:

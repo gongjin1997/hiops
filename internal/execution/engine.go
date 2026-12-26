@@ -771,6 +771,9 @@ func (s *Service) AdvanceRun(ctx context.Context, runID string) (bool, error) {
 
 	var qOutcomes []queryOutcome
 	for _, w := range queries {
+		if ctx.Err() != nil {
+			break
+		}
 		res, err := w.exec.Query(ctx, QueryRequest{
 			EnvID:       w.envID,
 			RunID:       runID,
@@ -788,10 +791,15 @@ func (s *Service) AdvanceRun(ctx context.Context, runID string) (bool, error) {
 	}
 
 	if len(dOutcomes) == 0 && len(qOutcomes) == 0 {
-		return stateChanged, nil
+		return stateChanged, ctx.Err()
 	}
 
-	// Phase 3: Commit executor outcomes under Level-1 per-execution lock & recompute DAG/run status.
+	// Phase 3: results and external references outlive the requesting
+	// client or worker. Bound the writeback independently. Never use this
+	// detached context to dispatch new work.
+	caller := ctx
+	ctx, finish := context.WithTimeout(context.WithoutCancel(caller), 2*time.Minute)
+	defer finish()
 	tx2, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return true, err
@@ -894,6 +902,13 @@ func (s *Service) AdvanceRun(ctx context.Context, runID string) (bool, error) {
 				phase3TerminalTargets = append(phase3TerminalTargets, o.work.target.ID)
 			}
 			continue
+		}
+		if curStatus == StatusRunning && interrupted(o.err) {
+			// An interrupted executor may already have issued its request.
+			// Preserve any evidence and require reconciliation before retry.
+			o.res.Status, o.res.Done = StatusUnconfirmed, true
+			o.res.Message = "下发中断，执行结果待核对"
+			o.err = nil
 		}
 		if o.err != nil {
 			if curStatus == StatusUnconfirmed && !cancelRequested {
@@ -1023,6 +1038,11 @@ func (s *Service) AdvanceRun(ctx context.Context, runID string) (bool, error) {
 			continue
 		}
 		if o.err != nil {
+			// A stopped poller says nothing about the remote job. Let the
+			// next worker poll again without consuming its error budget.
+			if caller.Err() != nil && interrupted(o.err) {
+				continue
+			}
 			internalErr = o.err
 			continue
 		}
@@ -1119,7 +1139,11 @@ func (s *Service) AdvanceRun(ctx context.Context, runID string) (bool, error) {
 	for _, lc := range lateCancels {
 		_ = lc.exec.Cancel(ctx, lc.req)
 	}
-	return true, nil
+	return true, caller.Err()
+}
+
+func interrupted(err error) bool {
+	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
 }
 
 func isRetryableFailure(tgt Target, pol StepPolicy) bool {
