@@ -124,17 +124,16 @@ func (s *Service) CancelRun(ctx context.Context, envID, runID string, in Resolut
 			return Run{}, err
 		}
 	}
-	if err := tx.Commit(); err != nil {
+	detail := map[string]any{"rationale": reason}
+	if len(active) > 0 {
+		detail["inFlightTargets"] = len(active)
+	}
+	if err := in.commitAction(ctx, tx, updated, "execution.cancel", detail); err != nil {
 		return Run{}, err
 	}
 	for _, signal := range signals {
 		_ = signal.exec.Cancel(ctx, signal.req)
 	}
-	detail := map[string]any{"rationale": reason}
-	if len(active) > 0 {
-		detail["inFlightTargets"] = len(active)
-	}
-	s.recordAudit(ctx, envID, in.ActorID, in.ActorName, in.ActorType, "execution.cancel", runID, detail)
 	return updated, nil
 }
 

@@ -12,7 +12,6 @@ import (
 	"sync"
 	"time"
 
-	auditpkg "hiops/internal/audit"
 	"hiops/internal/execution/hoststep"
 	"hiops/internal/httpx"
 	"hiops/internal/store"
@@ -1155,31 +1154,4 @@ FROM exec_events WHERE run_id=$1 AND env_id=$2 AND seq>$3 ORDER BY seq ASC LIMIT
 		out = append(out, e)
 	}
 	return out, rows.Err()
-}
-
-func (s *Service) recordAudit(ctx context.Context, envID, actorID, actorName, actorType, action, runID string, detail map[string]any) {
-	if s.DB == nil {
-		return
-	}
-	if actorType == "" {
-		actorType = "user"
-	}
-	if actorType == store.SubjectTypePersonalToken {
-		actorType = "user"
-		if detail == nil {
-			detail = map[string]any{}
-		}
-		detail["authSubjectType"] = store.SubjectTypePersonalToken
-	}
-	_ = auditpkg.RecordEnv(ctx, s.DB, auditpkg.Event{
-		ProjectID:    envID,
-		ActorType:    actorType,
-		ActorID:      actorID,
-		ActorName:    actorName,
-		Action:       action,
-		ResourceType: "execution",
-		ResourceID:   runID,
-		Outcome:      "success",
-		Detail:       detail,
-	})
 }

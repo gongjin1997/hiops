@@ -269,3 +269,89 @@ func TestActionScopePostgres(t *testing.T) {
 		}
 	}
 }
+
+const suppressActionAudit = `CREATE FUNCTION suppress_audit() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NULL; END $$;
+ CREATE TRIGGER skip_audit BEFORE INSERT ON audit_env_events FOR EACH ROW EXECUTE FUNCTION suppress_audit()`
+
+func TestActionAuditAtomicPostgres(t *testing.T) {
+	for _, name := range []string{"retry", "reconcile", "confirm", "abandon"} {
+		t.Run(name, func(t *testing.T) {
+			ctx := t.Context()
+			var s *execution.Service
+			var run execution.Run
+			var queried []string
+			if name == "retry" {
+				s, run = failedProbeRun(t)
+			} else {
+				s, run = resolutionRun(t, execution.StatusUnconfirmed, &queried)
+			}
+			invoke := s.RetryRun
+			switch name {
+			case "confirm":
+				invoke = s.ConfirmSucceeded
+			case "abandon":
+				invoke = s.AbandonTarget
+			case "reconcile":
+				invoke = s.ReconcileTarget
+			}
+			snapshot := func() execution.Run {
+				t.Helper()
+				current, err := s.GetRun(ctx, run.EnvID, run.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return current
+			}
+			counts := func() [3]int {
+				t.Helper()
+				var n [3]int
+				if err := s.DB.QueryRowContext(ctx, `SELECT
+     (SELECT count(*) FROM exec_events WHERE run_id=$1),
+     (SELECT count(*) FROM exec_target_locks WHERE run_id=$1),
+     (SELECT count(*) FROM audit_env_events WHERE resource_id=$1)`, run.ID).Scan(&n[0], &n[1], &n[2]); err != nil {
+					t.Fatal(err)
+				}
+				return n
+			}
+			in := execution.ResolutionInput{ActorID: "operator", Rationale: "manual check"}
+			before, state := snapshot(), counts()
+			retrySQL(t, s, suppressActionAudit)
+			if _, err := invoke(ctx, run.EnvID, run.ID, in); err == nil || !reflect.DeepEqual(before, snapshot()) || counts() != state {
+				t.Fatalf("missing audit changed %s err=%v", name, err)
+			}
+			retrySQL(t, s, `DROP TRIGGER skip_audit ON audit_env_events`)
+			if _, err := invoke(ctx, run.EnvID, run.ID, in); err != nil || counts()[2] != state[2]+1 {
+				t.Fatalf("recovery failed %s err=%v", name, err)
+			}
+		})
+	}
+}
+
+func TestCreateRunAuditAtomicPostgres(t *testing.T) {
+	s := admissionService(t)
+	s.ProjectAuth = func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool) {
+		return httpx.Actor{ID: "operator", Name: "operator"}, true
+	}
+	mux := http.NewServeMux()
+	s.RegisterRoutes(mux)
+	body := `{"kind":"template","name":"demo","serviceName":"cart","steps":[{"stepKey":"one","executorType":"admissionProbe","input":{"hosts":["node"]}}]}`
+	post := func(want int, count int) {
+		t.Helper()
+		req := httptest.NewRequestWithContext(t.Context(), "POST", "/api/v1/environments/main/executions", strings.NewReader(body))
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, req)
+		var runs, locks, audits int
+		if err := s.DB.QueryRowContext(t.Context(), `SELECT (SELECT count(*) FROM exec_runs),(SELECT count(*) FROM exec_target_locks),
+    (SELECT count(*) FROM audit_env_events a JOIN exec_runs r ON a.resource_id=r.id AND a.project_id=r.env_id
+     WHERE a.action='execution.create' AND a.actor_id='operator' AND a.resource_type='execution')`).Scan(&runs, &locks, &audits); err != nil {
+			t.Fatal(err)
+		}
+		if w.Code != want || runs != count || locks != count || audits != count {
+			t.Fatalf("HTTP %d want %d runs=%d locks=%d audits=%d", w.Code, want, runs, locks, audits)
+		}
+	}
+	retrySQL(t, s, suppressActionAudit)
+	post(500, 0)
+	retrySQL(t, s, `DROP TRIGGER skip_audit ON audit_env_events`)
+	post(202, 1)
+}

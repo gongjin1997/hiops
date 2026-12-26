@@ -317,9 +317,9 @@ func (s *Service) RetryObservedRun(ctx context.Context, cur Run, in ResolutionIn
 	if err != nil {
 		return Run{}, err
 	}
-	if err := tx.Commit(); err != nil {
+	detail := map[string]any{"stepId": in.StepID}
+	if err := in.commitAction(ctx, tx, updated, "execution.retry", detail); err != nil {
 		return Run{}, err
 	}
-	s.recordAudit(ctx, envID, in.ActorID, in.ActorName, in.ActorType, "execution.retry", runID, map[string]any{"stepId": in.StepID})
 	return updated, nil
 }

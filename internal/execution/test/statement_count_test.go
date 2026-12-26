@@ -52,7 +52,7 @@ func countedExecution(t testing.TB) (*execution.Service, *queryCounter) {
 	counter := &queryCounter{Connector: c}
 	db := sql.OpenDB(counter)
 	t.Cleanup(func() { db.Close() })
-	if _, err := db.ExecContext(t.Context(), execution.Schema); err != nil {
+	if _, err := db.ExecContext(t.Context(), executionFixtureSchema); err != nil {
 		t.Fatal(err)
 	}
 	s := execution.NewService(execution.Options{DB: db})

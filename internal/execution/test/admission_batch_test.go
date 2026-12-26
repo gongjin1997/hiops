@@ -10,14 +10,18 @@ import (
 	"testing"
 	"time"
 
+	"hiops/internal/audit"
 	"hiops/internal/execution"
 	"hiops/internal/testkit"
 )
 
+const executionFixtureSchema = execution.Schema + `
+ CREATE FUNCTION deny_frozen_overwrite() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'immutable'; END $$;` + audit.UnifiedAuditSchema + audit.SignKeyIDSchema
+
 func admissionService(t testing.TB) *execution.Service {
 	t.Helper()
 	db := testkit.Postgres(t)
-	if _, err := db.ExecContext(t.Context(), execution.Schema); err != nil {
+	if _, err := db.ExecContext(t.Context(), executionFixtureSchema); err != nil {
 		t.Fatal(err)
 	}
 	s := execution.NewService(execution.Options{DB: db})

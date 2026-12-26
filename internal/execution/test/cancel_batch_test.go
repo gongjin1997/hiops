@@ -42,7 +42,7 @@ func BenchmarkCancelPendingPostgres(b *testing.B) {
 }
 
 func TestCancelBatchPostgres(t *testing.T) {
-	for _, mode := range []string{"pending", "mixed", "omit target", "omit event", "omit step", "omit run", "omit run event", "omit lock"} {
+	for _, mode := range []string{"pending", "mixed", "omit target", "omit event", "omit step", "omit run", "omit run event", "omit lock", "omit audit"} {
 		t.Run(mode, func(t *testing.T) {
 			ctx := t.Context()
 			s := admissionService(t)
@@ -89,6 +89,8 @@ func TestCancelBatchPostgres(t *testing.T) {
 				retrySQL(t, s, `CREATE TRIGGER omit BEFORE UPDATE ON exec_targets FOR EACH ROW WHEN (OLD.target_key='node-040') EXECUTE FUNCTION omit_cancel()`)
 			case "omit event":
 				retrySQL(t, s, `CREATE TRIGGER omit BEFORE INSERT ON exec_events FOR EACH ROW WHEN (NEW.event_type='target.cancel_requested') EXECUTE FUNCTION omit_cancel()`)
+			case "omit audit":
+				retrySQL(t, s, `CREATE TRIGGER omit BEFORE INSERT ON audit_env_events FOR EACH ROW EXECUTE FUNCTION omit_cancel()`)
 			case "omit lock":
 				retrySQL(t, s, `CREATE TRIGGER omit BEFORE DELETE ON exec_target_locks FOR EACH ROW WHEN (OLD.target_key='node-040') EXECUTE FUNCTION omit_cancel()`)
 			case "omit step":

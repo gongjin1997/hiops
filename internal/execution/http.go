@@ -148,7 +148,14 @@ func (s *Service) handleCreateRun(w http.ResponseWriter, r *http.Request) {
 	if req.IdempotencyKey == "" {
 		req.IdempotencyKey = strings.TrimSpace(r.Header.Get(httpx.IdempotencyKeyHeader))
 	}
-	run, err := s.CreateRun(r.Context(), req)
+	ctx := r.Context()
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
+	defer tx.Rollback()
+	run, err := s.CreateRunTx(ctx, tx, req)
 	if err != nil {
 		if errors.Is(err, ErrTargetLocked) {
 			httpx.FailCode(w, http.StatusConflict, httpx.ErrCodeConflict, AdmissionMessage(err), nil)
@@ -163,11 +170,13 @@ func (s *Service) handleCreateRun(w http.ResponseWriter, r *http.Request) {
 		httpx.FailCode(w, http.StatusBadRequest, httpx.ErrCodeValidationFailed, AdmissionMessage(err), nil)
 		return
 	}
-	s.recordAudit(r.Context(), project, actor.ID, actor.Name, req.ActorType, "execution.create", run.ID, map[string]any{
-		"kind":        run.Kind,
-		"name":        run.Name,
-		"serviceName": run.ServiceName,
-	})
+	in := ResolutionInput{ActorID: actor.ID, ActorName: actor.Name, ActorType: req.ActorType}
+	if err := in.commitAction(ctx, tx, run, "execution.create", map[string]any{
+		"kind": run.Kind, "name": run.Name, "serviceName": run.ServiceName,
+	}); err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
 	httpx.WriteJSON(w, http.StatusAccepted, run)
 }
 

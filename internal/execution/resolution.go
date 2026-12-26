@@ -183,12 +183,12 @@ func (s *Service) resolveManually(ctx context.Context, envID, runID string, in R
 	if err != nil {
 		return Run{}, err
 	}
-	if err := tx.Commit(); err != nil {
+	detail := map[string]any{
+		"stepId": in.StepID, "targetId": in.TargetID, "rationale": reason, countKey: len(ids),
+	}
+	if err := in.commitAction(ctx, tx, updated, action, detail); err != nil {
 		return Run{}, err
 	}
-	s.recordAudit(ctx, envID, in.ActorID, in.ActorName, in.ActorType, action, runID, map[string]any{
-		"stepId": in.StepID, "targetId": in.TargetID, "rationale": reason, countKey: len(ids),
-	})
 	return updated, nil
 }
 

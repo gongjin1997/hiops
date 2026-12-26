@@ -2,8 +2,13 @@ package execution
 
 import (
 	"context"
+	"database/sql"
+	"fmt"
 	"strings"
 	"time"
+
+	"hiops/internal/audit"
+	"hiops/internal/store"
 )
 
 // ResolutionInput carries actor identity and optional target selector and rationale
@@ -15,6 +20,30 @@ type ResolutionInput struct {
 	ActorID   string `json:"-"`
 	ActorName string `json:"-"`
 	ActorType string `json:"-"`
+}
+
+// commitAction makes the decision, target locks, events and environment
+// audit visible together. External cancellation waits until this succeeds.
+func (in ResolutionInput) commitAction(ctx context.Context, tx *sql.Tx, run Run, action string, detail map[string]any) error {
+	actorType := in.ActorType
+	if actorType == "" {
+		actorType = "user"
+	}
+	if actorType == store.SubjectTypePersonalToken {
+		actorType = "user"
+		if detail == nil {
+			detail = map[string]any{}
+		}
+		detail["authSubjectType"] = store.SubjectTypePersonalToken
+	}
+	event := audit.Event{
+		ProjectID: run.EnvID, ActorID: in.ActorID, ActorName: in.ActorName, ActorType: actorType,
+		ResourceType: "execution", ResourceID: run.ID, Action: action, Outcome: "success", Detail: detail,
+	}
+	if err := audit.RecordEnv(ctx, tx, event); err != nil {
+		return fmt.Errorf("未能登记执行审计: %w", err)
+	}
+	return tx.Commit()
 }
 
 // ReconcileTarget queries the live external state for unconfirmed/manual_intervention targets
@@ -106,15 +135,15 @@ func (s *Service) ReconcileTarget(ctx context.Context, envID, runID string, in R
 	if err != nil {
 		return Run{}, err
 	}
-	if err := tx.Commit(); err != nil {
-		return Run{}, err
-	}
-	s.recordAudit(ctx, envID, in.ActorID, in.ActorName, in.ActorType, "execution.reconcile", runID, map[string]any{
+	detail := map[string]any{
 		"stepId":     in.StepID,
 		"targetId":   in.TargetID,
 		"rationale":  strings.TrimSpace(in.Rationale),
 		"reconciled": len(reconciledTargets),
-	})
+	}
+	if err := in.commitAction(ctx, tx, updated, "execution.reconcile", detail); err != nil {
+		return Run{}, err
+	}
 	return updated, nil
 }
 
