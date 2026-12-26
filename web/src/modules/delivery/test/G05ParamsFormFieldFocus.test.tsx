@@ -9,6 +9,7 @@ import { authKeys } from '@/lib/auth'
 import { envKeys } from '@/lib/env'
 import { api } from '@/lib/request/client'
 import { ApiError } from '@/lib/request/errors'
+import { groupListKey } from '@/lib/query/hosts'
 import { deliveryKeys } from '../api'
 import { ParamsPage } from '../pages/ParamsPage'
 import { ConfirmProvider } from '@/kit'
@@ -58,7 +59,7 @@ describe('P5-24 G05 工程参数部署规划与参数抽屉 422 字段定位', (
       ],
       parameters: [],
     })
-    qc.setQueryData(deliveryKeys.dynamicGroups(env), [])
+    qc.setQueryData(groupListKey(env), [])
 
     vi.spyOn(api, 'get').mockResolvedValue({ items: [] })
     const put = vi.spyOn(api, 'put').mockRejectedValue(

@@ -1,6 +1,5 @@
 // 蜂窝图（DESIGN.md「蜂窝图」）。超过 5000 个成员时，先按调用方提供的分组汇总，进入组内再逐项展示。
 import {
-  Fragment,
   useId,
   useLayoutEffect,
   useMemo,
@@ -8,7 +7,6 @@ import {
   useState,
   type KeyboardEvent,
   type MouseEvent,
-  type ReactNode,
 } from 'react'
 import { msg } from '@/i18n'
 import { cssVar } from '@/lib/palette'
@@ -868,30 +866,5 @@ function Cells({ overview, initial, drill, restore, ...props }: CellsProps) {
           )
         })()}
     </div>
-  )
-}
-
-/** 卡片脚：总数和各异常状态的台数。 */
-export function hexFootSummary(
-  mode: HexMode,
-  groups: HexGroup[],
-  labels: Record<string, string>,
-  unit: string,
-): ReactNode {
-  const counts: Record<string, number> = {}
-  let total = 0
-  for (const g of groups)
-    for (const it of g.items) {
-      counts[it.state] = (counts[it.state] ?? 0) + 1
-      total += 1
-    }
-  const parts = MODES[mode]
-    .filter(([k, kind]) => kind !== 'ok' && kind !== 'c1' && (counts[k] ?? 0) > 0)
-    .map(([k]) => `${labelOf(labels, k, `hex.${mode}`)} ${counts[k]}`)
-  return (
-    <Fragment>
-      {msg.common.totalOf(String(total), unit)}
-      {parts.length ? `${msg.common.colon}${parts.join(msg.common.listSep)}` : ''}
-    </Fragment>
   )
 }

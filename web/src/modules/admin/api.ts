@@ -464,7 +464,6 @@ export const adminKeys = {
   menus: ['platform', 'menus'] as const,
   integrationsStatus: ['platform', 'integrations', 'status'] as const,
   integrationsList: ['platform', 'integrations', 'list'] as const,
-  integration: (kind: string) => ['platform', 'integrations', kind] as const,
   settingsAll: ['platform', 'settings', 'all'] as const,
   authSettings: ['platform', 'auth', 'settings'] as const,
   sso: ['platform', 'sso'] as const,
@@ -769,10 +768,6 @@ const integrationOptions = (signal?: AbortSignal) =>
   signal ? { signal, expectedStatus: 200, skipAuthRedirect: true } : undefined
 
 export const adminApi = {
-  createEnvironment: (body: SystemEnvironmentInput) =>
-    api.post<SystemEnvironment>('/system/environments', body),
-  updateEnvironment: (id: string, body: SystemEnvironmentInput) =>
-    api.patch<SystemEnvironment>(`/system/environments/${enc(id)}`, body),
   /** 删除环境（P6-15，标记删除）：带修订号，别人刚改过时返回 409。 */
   deleteEnvironment: (env: Pick<SystemEnvironment, 'id' | 'revision'>) =>
     api.delete<{ deleted: boolean; id: string }>(`/system/environments/${enc(env.id)}`, {
@@ -906,8 +901,6 @@ export const adminApi = {
       credentials?: Record<string, unknown>
     },
   ) => api.put<IntegrationView>(`/system/integrations/${enc(kind)}`, body),
-  deletePlatformIntegration: (kind: string) =>
-    api.delete<unknown>(`/system/integrations/${enc(kind)}`),
   testPlatformIntegration: (kind: string) =>
     api.post<IntegrationTestResult>(`/system/integrations/${enc(kind)}/test`, {}),
   saveSiteSettings: (body: { name: string; timezone: string }) =>

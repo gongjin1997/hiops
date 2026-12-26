@@ -22,6 +22,5 @@
     "baseUrl": ".",
     "paths": { "@/*": ["./src/*"] }
   },
-  "include": ["src"],
-  "exclude": ["src/kit-old", "src/design-old"]
+  "include": ["src"]
 }

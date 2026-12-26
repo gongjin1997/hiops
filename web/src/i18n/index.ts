@@ -41,5 +41,3 @@ export const msg = {
   account,
   auth,
 }
-
-export type Messages = typeof msg

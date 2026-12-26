@@ -6,7 +6,6 @@ import {
   generateStackName,
   hasDependencyCycle,
   moveItem,
-  parseBulkParams,
   readTargetReadback,
 } from '../util'
 
@@ -34,16 +33,6 @@ describe('apps/util', () => {
   it('generates deterministic stack name from date', () => {
     const dt = new Date(2026, 11, 12, 9, 5, 3)
     expect(generateStackName(dt)).toBe('job-20261212-090503')
-  })
-
-  it('parses bulk key=value parameters ignoring comments and blank lines', () => {
-    const rows = parseBulkParams(
-      '# comment\n\nAPP_PORT=8080\nENV=prod\nAPP_PORT=9090\ninvalid_line\n',
-    )
-    expect(rows).toEqual([
-      { key: 'APP_PORT', defaultValue: '9090' },
-      { key: 'ENV', defaultValue: 'prod' },
-    ])
   })
 
   it('moves step items safely and detects dependency cycles', () => {

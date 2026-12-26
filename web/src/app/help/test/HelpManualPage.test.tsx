@@ -7,7 +7,7 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/rea
 import { TestShell } from '@/testing/shell'
 import { createMemoryRouter, RouterProvider } from '@/lib/router'
 import { allPages, NAV } from '../../nav'
-import { filterManual, MANUAL_DOC, MANUAL_RAW, parseManualMarkdown } from '../parseManual'
+import { filterManual, MANUAL_DOC, parseManualMarkdown } from '../parseManual'
 import { HelpManualPage } from '../HelpManualPage'
 
 function stubMatchMedia(matcher: (query: string) => boolean) {
@@ -49,7 +49,7 @@ describe('用户手册同源一致性与全菜单覆盖', () => {
   const navGo = readFileSync(resolve(repoRoot, 'internal/iam/menu/navigation.go'), 'utf8')
 
   it('前端帮助页正文与 docs/用户手册.md 完全同源', () => {
-    expect(MANUAL_RAW).toBe(diskManual)
+    expect(MANUAL_DOC).toEqual(parseManualMarkdown(diskManual))
     expect(MANUAL_DOC.title).toContain('用户手册')
     expect(MANUAL_DOC.groups.length).toBeGreaterThanOrEqual(14)
   })
@@ -61,7 +61,7 @@ describe('用户手册同源一致性与全菜单覆盖', () => {
       ),
       (m) => ({ key: m[1], parent: m[2] ?? '', name: m[3] }),
     )
-    expect(backendDefs).toHaveLength(56)
+    expect(backendDefs).toHaveLength(55)
 
     const groupTitles = new Set(MANUAL_DOC.groups.map((g) => g.title))
     const sectionTitles = new Set(MANUAL_DOC.sections.map((s) => s.title))

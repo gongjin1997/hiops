@@ -159,11 +159,6 @@ export function specParts(raw: string | undefined, defaultUnit: string) {
   return { amount: m[1], unit: m[2] || (defaultUnit === 'm' ? 'core' : defaultUnit) }
 }
 
-export function parseSpecQuantity(raw: string | undefined, defaultUnit: string) {
-  const { amount, unit } = specParts(raw, defaultUnit)
-  return { amount: amount == null ? null : Number(amount), unit }
-}
-
 export function formatSpecQuantity(
   amount: number | string | null | undefined,
   unit: string,

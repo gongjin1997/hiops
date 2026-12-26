@@ -1,41 +1,5 @@
 // 发布与编排分组文案（页面设计「发布管理」，P6-06、P6-07）。
 export const release = {
-  status: {
-    queued: '排队中',
-    running: '执行中',
-    succeeded: '成功',
-    failed: '失败',
-    cancelled: '已终止',
-    cancelling: '终止中',
-    pending: '等待中',
-    waiting: '等待放行',
-    skipped: '已跳过',
-  } as Record<string, string>,
-
-  changeState: {
-    submitted: '待审批',
-    approved: '已批准',
-    running: '执行中',
-    paused: '等待下一批',
-    review: '待验收',
-    accepted: '已验收',
-    rejected: '已驳回',
-    cancelled: '已取消',
-    failed: '失败',
-  } as Record<string, string>,
-
-  scheduleState: {
-    active: '启用中',
-    paused: '已暂停',
-    completed: '已完成',
-  } as Record<string, string>,
-
-  occState: {
-    started: '已启动',
-    skipped: '已跳过',
-    blocked: '已阻断',
-  } as Record<string, string>,
-
   eventKinds: {
     deploy: '发布',
     rollback: '回滚',
@@ -54,7 +18,6 @@ export const release = {
   } as Record<string, string>,
 
   releases: {
-    search: '搜索发布名称、应用或制品',
     create: '新建发布',
     createTitle: '发起应用发布',
     cols: {
@@ -70,9 +33,6 @@ export const release = {
     },
     op: { deploy: '部署', retry: '重试', rollback: '回滚' } as Record<string, string>,
     name: '发布名称',
-    app: '应用标识',
-    appHelp: '字母或数字开头，仅含字母、数字、下划线和连字符',
-    targetEnv: '目标部署标识',
     artifact: '软件包制品',
     config: '配置文件',
     configVersion: '配置版本',
@@ -101,14 +61,10 @@ export const release = {
     prodRetryBody: '将基于此次发布创建重试任务，向生产环境节点重新下发软件包。',
     prodRollbackTitle: (name: string) => `在生产环境回滚发布“${name}”？`,
     prodRollbackBody: '将基于此次发布创建回滚任务，把生产环境节点恢复到上一版本。',
-    cancelled: '已发送终止指令',
-    retried: '已创建重试发布',
-    rolledBack: '已创建回滚发布',
     empty: '还没有发布记录',
     emptyDesc: '选择软件包、配置版本与目标执行节点即可发起一次受控发布。',
     noMatch: '未找到匹配的发布记录',
     invalidSlug: '标识需以字母或数字开头，仅含字母、数字、下划线和连字符',
-    needNodes: '请至少选择一个目标执行节点',
     detailPage: {
       nodesTitle: '节点执行明细',
       progressTitle: '发布进度',
@@ -143,16 +99,12 @@ export const release = {
       state: '状态',
       requester: '发起人',
       createdAt: '创建时间',
-      actions: '操作',
     },
     batchLabel: (idx: number) => `第 ${idx + 1} 批节点`,
-    detail: '查看',
     empty: '还没有历史变更记录',
     emptyDesc: '这里只读展示历史分批变更；新的发布请到“发布记录”或“交付工程”。',
     noMatch: '未找到匹配的变更记录',
     detailPage: {
-      batchesTitle: '发布批次',
-      historyTitle: '操作记录',
       facts: {
         app: '应用',
         targetEnv: '部署目标',
@@ -160,11 +112,9 @@ export const release = {
         revision: '修订',
         createdAt: '创建时间',
       },
-      batchCols: { index: '批次', release: '关联发布', state: '状态', actions: '操作' },
       openRelease: '查看发布',
       gone: '变更记录',
       backList: '变更管理',
-      noBatches: '暂无关联发布批次',
       noHistory: '暂无操作记录',
     },
   },
@@ -249,14 +199,13 @@ export const release = {
       eventsTitle: '运行事件日志',
       workflowScope: '编排',
       systemActor: '系统调度',
-      facts: { state: '状态', revision: '模板修订', owner: '发起人', createdAt: '开始时间' },
+      facts: { revision: '模板修订', owner: '发起人', createdAt: '开始时间' },
       stepCols: { key: '步骤标识', kind: '类型', state: '状态', ref: '关联任务', reason: '说明' },
       retry: '重试失败步骤',
       resume: '从失败处续跑',
       cancel: '终止运行',
       prodActionTitle: (label: string, name: string) => `在生产环境执行“${label}”：${name}？`,
       prodActionBody: '该操作将在生产环境继续推进编排步骤执行。',
-      reasonLabel: '操作依据',
       actionDone: '编排操作已提交',
       noEvents: '暂无运行事件',
     },
@@ -363,7 +312,6 @@ export const release = {
       state: '状态',
       run: '编排运行',
       reason: '说明',
-      createdAt: '创建时间',
       actions: '操作',
     },
     triggerKind: { scheduled: '定时触发', manual: '手动触发' } as Record<string, string>,

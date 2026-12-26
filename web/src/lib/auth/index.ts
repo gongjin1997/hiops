@@ -62,7 +62,6 @@ export interface BootstrapInfo {
 export const authKeys = {
   bootstrap: ['auth', 'bootstrap'] as const,
   me: ['auth', 'me'] as const,
-  permissions: (env: string) => ['auth', 'permissions', env] as const,
   navigation: (env: string) => ['auth', 'navigation', env] as const,
 }
 
@@ -70,11 +69,6 @@ export const authApi = {
   me: () => api.get<Me>('/me'),
   navigation: (env: string) =>
     api.get<Navigation>('/me/navigation', { query: { environment: env } }),
-  permissions: (env: string) =>
-    api.get<{ environment: string; platformPermissions: string[]; envPermissions: string[] }>(
-      '/me/permissions',
-      { query: { environment: env } },
-    ),
   login: (body: { username: string; password: string; totpCode?: string; recoveryCode?: string }) =>
     api.post<Actor & SecurityStatus>('/login', body, { skipAuthRedirect: true }),
   logout: () => api.post<void>('/logout', {}, { skipAuthRedirect: true }),

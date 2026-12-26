@@ -63,7 +63,6 @@ type Setup = {
 }
 export const click = async (name: string) =>
   fireEvent.click(await screen.findByRole('button', { name }))
-export const panel = () => within(screen.getByRole('dialog'))
 export const change = (name: string, value: string) =>
   fireEvent.change(screen.getByLabelText(name), { target: { value } })
 export const choose = async (name: string, value: string) => {

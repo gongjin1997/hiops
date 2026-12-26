@@ -245,7 +245,7 @@ it('附件恰为上限仍可选，切换应用后丢弃原选择', async () => {
   const { client, writes } = mount(() => list({ ...file(), sizeBytes: 33554432 }))
   await open()
   await click(M.select)
-  await screen.findByText(L.chosen)
+  await screen.findByText('已选择')
   await act(async () => {
     client.setQueryData(envKeys.list, [{ id: 'a', appId: 'another' }])
   })
@@ -253,7 +253,7 @@ it('附件恰为上限仍可选，切换应用后丢弃原选择', async () => {
   // 原编辑器按应用重新挂载，回到基础信息。重新进入步骤核对保存值。
   await steps()
   await screen.findByText('old')
-  expect(screen.queryByText(L.chosen)).toBeNull()
+  expect(screen.queryByText('已选择')).toBeNull()
   expect(writes).toEqual([])
 })
 

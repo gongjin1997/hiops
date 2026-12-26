@@ -313,9 +313,9 @@
 | 新建、编辑 | 不超过 5 个字段用对话框，6–15 个用抽屉，都写 `FormEditor`；更多，或带表格、分步 `FormPage` |
 | 卡片里的设置 | `SettingsForm` 加 `FormActions` |
 | 从接口搜索着选一个 | `RemoteSelect` |
-| 要看多列才能选，或一次选很多 | `ObjectPicker`；主机用 `HostPicker` |
+| 要看多列才能选，或一次选很多 | 主机用 `HostPicker`；别的在抽屉里放 `DataTable` 勾选 |
 | 2–6 个需要解释的互斥选项 | `OptionCards` |
-| 一批短名字里多选 | `CheckList` |
+| 一批短名字里多选 | `CheckboxGroup` |
 | 左栏的列表、树、分区 | `SideList`、`SideTree`、`SectionNav` |
 | 状态 | 表格里 `Status`，标题旁 `StatusBadge` |
 | 对象是哪一种 | 名称前带图标 `KindName`；当标签用 `KindTag`；只要图标 `KindIcon` |
@@ -323,7 +323,7 @@
 | 选一个文件 | `FileField`；能拖进来的 `FileDrop` |
 | 对象的属性 | `DescriptionList`；左栏顶部 `ObjectSummary` |
 | 提示 | 操作结果 `toast`；要一直看见的 `Notice` |
-| 确认 | `useConfirm`；执行类 `useExecConfirm`；要写原因 `ReasonModal` |
+| 确认 | `useConfirm`；生产执行加上 `productionConfirmMeta` 给的参数；要写原因 `ReasonModal` |
 | 日志、代码、对比 | `LogViewer`、`CodeEditor`、`CodeViewer`、`DiffViewer` |
 
 分四层，只能从上往下用：`modules`（页面）→ `domain`（带业务含义）→ `kit`（底座）→ `components/ui`（Radix 封装）。页面不直接用 Radix、不写原生 `button`、`input`、`select`、`table`，检查会拦。底座里没有的组合，第二次出现时就下沉到底座。
@@ -602,7 +602,7 @@
 | 生产执行 | 在生产环境里开始执行、重试、回滚、发布、执行命令、分发或收集文件 | 确认框顶部标“生产”，输入环境名称 |
 
 1. 标题是“动作加对象”，正文一句话说清影响多少、能不能恢复。按钮写动作本身，默认焦点在“取消”。
-2. 生产执行用 `useExecConfirm`，请求带 `confirmEnvironment`，由服务端核对。这是防手滑，不是审批。
+2. 生产执行用 `productionConfirmMeta` 取确认参数，请求带 `confirmEnvironment`，由服务端核对。这是防手滑，不是审批。
 3. 失败的原因留在确认框里，改了能再试。
 4. 删除业务对象只打标记，确认框写明“记录保留，名称可以再用”。界面上不提供恢复。
 5. 终止、放弃、豁免、跳过这类要留痕的操作用 `ReasonModal` 写原因。

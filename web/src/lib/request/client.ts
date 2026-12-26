@@ -329,20 +329,6 @@ export const api = {
   delete: <T>(path: string, opts?: RequestOptions) => request<T>('DELETE', path, opts),
 }
 
-/** 分页列表 { items, total, page, pageSize }。 */
-export interface Page<T> {
-  items: T[]
-  total: number
-  page: number
-  pageSize: number
-}
-
-/** 游标列表 { items, next }，按时间增长的数据用（审计、执行记录、调用记录）。 */
-export interface CursorPage<T> {
-  items: T[]
-  next?: string
-}
-
 /** 有的接口直接返回数组，有的返回 { items }：统一成数组。 */
 export function itemsOf<T>(data: T[] | { items?: T[] | null } | null | undefined): T[] {
   if (!data) return []

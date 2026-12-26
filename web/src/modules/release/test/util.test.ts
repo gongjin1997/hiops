@@ -4,13 +4,11 @@ import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { statusOf } from '@/lib/status'
 import {
-  defaultLocalStart,
   flowEventsToLogLines,
   formatLocalStartDisplay,
   hasWorkflowCycle,
   isValidSlug,
   releaseEventsToLogLines,
-  timezoneLabel,
 } from '../util'
 
 describe('release/util', () => {
@@ -37,11 +35,6 @@ describe('release/util', () => {
         { key: 'c', after: ['b'] },
       ]),
     ).toBe(true)
-  })
-
-  it('formats local schedule start time without using toISOString', () => {
-    const base = new Date(2026, 11, 12, 8, 15, 0)
-    expect(defaultLocalStart(45, base)).toBe('2026-12-12T09:00')
   })
 
   it('maps status tones and release/workflow events to log lines', () => {
@@ -83,10 +76,7 @@ describe('release/util', () => {
     expect(fLines[3]?.text).toContain('[s3 · 失败] (系统调度)')
   })
 
-  it('W07: maps IANA timezones to Chinese display labels and formats localStart without ISO T', () => {
-    expect(timezoneLabel('Asia/Shanghai')).toContain('北京')
-    expect(timezoneLabel('Asia/Shanghai')).toContain('UTC+8')
-    expect(timezoneLabel('UTC')).toContain('协调世界时')
+  it('W07: formats localStart without ISO T', () => {
     expect(formatLocalStartDisplay('2026-12-31T02:00')).toBe('2026-12-31 02:00')
     const pageSrc = readFileSync(
       resolve(process.cwd(), 'src/modules/release/pages/SchedulesPage.tsx'),

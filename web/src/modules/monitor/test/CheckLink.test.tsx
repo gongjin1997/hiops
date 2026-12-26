@@ -357,9 +357,9 @@ it('运行记录读取失败不暴露服务端原文，重试后空态仍保留�
 })
 
 it.each([
-  ['passed', 'delivery_start', C.verdicts.pass, L.deliveryStart],
-  ['failed', 'delivery_test', C.verdicts.fail, L.deliveryTest],
-  ['timeout', 'stack', L.timeout, L.stack],
+  ['passed', 'delivery_start', '通过', L.deliveryStart],
+  ['failed', 'delivery_test', '失败', L.deliveryTest],
+  ['timeout', 'stack', '超时', L.stack],
   ['pending_config', 'manual', C.statuses.pending_config, C.triggers.manual],
 ])(
   '按检查返回值 %s 与触发来源 %s 显示详情及运行记录',

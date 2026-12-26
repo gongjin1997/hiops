@@ -114,13 +114,6 @@ export function formatNumber(v: number | null | undefined, digits?: number): str
   return Number.isInteger(v) ? intFmt.format(v) : decFmt.format(v)
 }
 
-/** 百分比，最多一位小数。输入 0–1 的比例，或用 isRatio=false 传 0–100。 */
-export function formatPercent(v: number | null | undefined, isRatio = true): string {
-  if (v === null || v === undefined || !Number.isFinite(v)) return EMPTY
-  const p = isRatio ? v * 100 : v
-  return `${Math.round(p * 10) / 10}%`
-}
-
 const UNITS = ['B', 'KiB', 'MiB', 'GiB', 'TiB', 'PiB']
 /** 字节：二进制单位，一位小数。 */
 export function formatBytes(v: number | null | undefined): string {
@@ -147,16 +140,4 @@ export function orEmpty(v: unknown): string {
   if (v === null || v === undefined) return EMPTY
   const s = String(v).trim()
   return s ? s : EMPTY
-}
-
-/** 是否：“是”“否”。 */
-export const formatBool = (v: boolean | null | undefined): string =>
-  v === null || v === undefined ? EMPTY : v ? msg.common.yes : msg.common.no
-
-/** 人：姓名后跟登录名（需要区分时）。 */
-export function formatPerson(name?: string | null, username?: string | null): string {
-  const n = (name ?? '').trim()
-  const u = (username ?? '').trim()
-  if (n && u && n !== u) return `${n} ${u}`
-  return n || u || EMPTY
 }

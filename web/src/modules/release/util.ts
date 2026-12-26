@@ -31,24 +31,9 @@ export function hasWorkflowCycle(steps: { key: string; after?: string[] }[]): bo
   return false
 }
 
-/** 生成满足后端 2006-01-02T15:04 格式的本地时间默认值（不调用 toISOString，符合 R5）。 */
-export function defaultLocalStart(offsetMinutes = 30, base: Date = new Date()): string {
-  const d = new Date(base.getTime() + offsetMinutes * 60_000)
-  const pad = (n: number) => String(n).padStart(2, '0')
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`
-}
-
 /** 界面展示本地计划时间：去掉 ISO 的 T 分隔符（R5）。 */
 export function formatLocalStartDisplay(raw: string): string {
   return (raw ?? '').trim().replace('T', ' ')
-}
-
-/** 时区 IANA 标识转中文显示名（W07 / F08）：IANA 为开放标准集，未收录时区保留标准标识。 */
-export function timezoneLabel(iana: string): string {
-  const tz = (iana ?? '').trim()
-  if (!tz) return ''
-  const map = msg.release.schedules.timezones as Record<string, string>
-  return Object.hasOwn(map, tz) ? map[tz]! : tz
 }
 
 const shortId = (id: string) => (id.length > 12 ? id.slice(0, 8) : id)

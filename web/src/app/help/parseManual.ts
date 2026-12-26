@@ -402,5 +402,4 @@ export function resolveSectionByRef(
   )
 }
 
-export const MANUAL_RAW = manualRaw
 export const MANUAL_DOC: ManualDoc = parseManualMarkdown(manualRaw)

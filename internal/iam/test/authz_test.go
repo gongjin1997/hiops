@@ -12,8 +12,8 @@ import (
 
 func TestPermissionCatalogAndBuiltinRoles(t *testing.T) {
 	perms := perm.AllPermissions()
-	if len(perms) != 71 {
-		t.Fatalf("expected 71 code-defined permissions, got %d", len(perms))
+	if len(perms) != 64 {
+		t.Fatalf("expected 64 code-defined permissions, got %d", len(perms))
 	}
 
 	seen := map[string]bool{}
@@ -38,8 +38,8 @@ func TestPermissionCatalogAndBuiltinRoles(t *testing.T) {
 			t.Fatalf("unexpected scope type %q for permission %s", p.ScopeType, p.Code)
 		}
 	}
-	if platformCount != 12 || envCount != 60 {
-		t.Fatalf("expected 12 platform + 60 environment permissions, got %d + %d", platformCount, envCount)
+	if platformCount != 10 || envCount != 54 {
+		t.Fatalf("expected 10 platform + 54 environment permissions, got %d + %d", platformCount, envCount)
 	}
 	if perm.ValidPermission("custom.fake:write") {
 		t.Fatal("unknown permission must not validate")
@@ -50,9 +50,9 @@ func TestPermissionCatalogAndBuiltinRoles(t *testing.T) {
 		t.Fatalf("expected 6 built-in roles, got %d", len(roles))
 	}
 
-	// platform_admin: all 12 system.*, ZERO environment permissions
+	// platform_admin: all 10 system.*, ZERO environment permissions
 	pa, ok := builtinRole(perm.RolePlatformAdmin)
-	if !ok || pa.ScopeType != perm.ScopePlatform || len(pa.Permissions) != 12 {
+	if !ok || pa.ScopeType != perm.ScopePlatform || len(pa.Permissions) != 10 {
 		t.Fatalf("unexpected platform_admin definition: %+v", pa)
 	}
 	for _, p := range pa.Permissions {
@@ -75,9 +75,9 @@ func TestPermissionCatalogAndBuiltinRoles(t *testing.T) {
 		t.Fatalf("unexpected platform_auditor permissions: %v", paud.Permissions)
 	}
 
-	// env_admin: all 60 environment permissions, ZERO platform permissions
+	// env_admin: all 54 environment permissions, ZERO platform permissions
 	ea, ok := builtinRole(perm.RoleEnvAdmin)
-	if !ok || ea.ScopeType != perm.ScopeEnvironment || len(ea.Permissions) != 60 {
+	if !ok || ea.ScopeType != perm.ScopeEnvironment || len(ea.Permissions) != 54 {
 		t.Fatalf("unexpected env_admin definition: %+v", ea)
 	}
 	for _, p := range ea.Permissions {
@@ -94,7 +94,6 @@ func TestPermissionCatalogAndBuiltinRoles(t *testing.T) {
 	operatorExcluded := []string{
 		perm.PermEnvSettingsWrite,
 		perm.PermEnvMemberWrite,
-		perm.PermEnvPolicyWrite,
 		perm.PermDeliveryParamReveal,
 		perm.PermConfigItemReveal,
 		perm.PermNodeAgentWrite,

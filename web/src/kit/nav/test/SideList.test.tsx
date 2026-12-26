@@ -3,7 +3,8 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
 import { msg } from '@/i18n'
-import { SideList, type SideItem } from '@/kit'
+import { SideList } from '@/kit'
+import type { SideItem } from '../side-list'
 
 const rename = vi.fn()
 const move = vi.fn()

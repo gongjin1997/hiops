@@ -2,19 +2,15 @@
 export const admin = {
   common: {
     save: '保存',
-    saving: '保存中…',
     create: '新建',
     edit: '编辑',
-    detail: '详情',
     delete: '删除',
     remove: '移除',
     cancel: '取消',
     close: '关闭',
-    refresh: '刷新',
     test: '测试连接',
     testing: '测试中…',
     testPassed: '连接测试通过',
-    testFailed: '连接测试失败',
     testResultLine: (ok: boolean, message: string, ms: number) =>
       `${ok ? '连接测试通过' : '连接测试失败'}：${message}（${ms} ms）`,
     sourceTag: (label: string, src: string) => `${label}：${src}`,
@@ -28,13 +24,10 @@ export const admin = {
     secretHint: '留空表示不修改已保存的凭据',
     saved: '保存成功',
     deleted: '已删除',
-    updatedBy: '更新人',
     updatedAt: '更新时间',
     lastTestedAt: '最近测试',
     lastTestMessage: '最近测试结果',
     actions: '操作',
-    more: '更多',
-    all: '全部',
     resetOverride: '恢复平台默认',
     resetOverrideConfirm: '移除本环境的覆盖配置后，将回退使用平台默认连接。',
     sourceLabels: {
@@ -65,7 +58,6 @@ export const admin = {
   opLog: {
     search: '搜索动作、对象或操作人',
     outcome: '结果',
-    outcomes: { success: '成功', failure: '失败', denied: '已拒绝' } as Record<string, string>,
     cols: {
       time: '时间',
       actor: '主体',
@@ -73,20 +65,13 @@ export const admin = {
       object: '对象',
       outcome: '结果',
       source: '来源地址',
-      actions: '操作',
     },
-    detail: '详情',
     drawerTitle: (action: string) => `操作日志 · ${action}`,
     emptyTitle: '暂无操作日志',
     emptyDesc: '平台上的系统操作、登录与账号事件会记录在这里。',
     noMatch: '未找到匹配的操作日志',
     requestId: '请求编号',
     sign: '签名校验',
-    signStatus: { verified: '签名有效', unsigned: '未签名', invalid: '签名无效' } as Record<
-      string,
-      string
-    >,
-    signAlgorithm: '签名算法',
     data: '操作数据',
     redactedNote: '敏感字段已脱敏。',
     noData: '这次操作没有附带数据',
@@ -97,8 +82,6 @@ export const admin = {
       system: '系统',
       node: '节点',
     } as Record<string, string>,
-    totalCapped: (n: string) => `超过 ${n} 条`,
-    export: '导出',
   },
   env: {
     search: '搜索环境名称或说明',
@@ -175,7 +158,6 @@ export const admin = {
       files: '交付文件',
     },
     facts: {
-      class: '类型',
       myRole: '我的级别',
       id: '环境标识',
     },
@@ -216,12 +198,10 @@ export const admin = {
       removeDesc: '移除后该用户将失去本环境内的全部访问权限，活跃会话会被清理。',
       adjustLevel: '调整级别',
       adjustTitle: (name: string) => `调整 ${name} 的环境级别`,
-      selfTip: '不可调整自己的环境级别',
       emptyTitle: '本环境暂无成员',
       emptyDesc: '为成员分配管理、实施或只读级别，控制其在本环境内的操作范围。',
     },
     targets: {
-      title: '部署目标',
       add: '新建部署目标',
       editTitle: (name: string) => `编辑部署目标 · ${name}`,
       cols: { name: '名称', slug: '目标标识', revision: '版本', actions: '操作' },
@@ -234,7 +214,6 @@ export const admin = {
       emptyTitle: '暂无部署目标',
     },
     apps: {
-      title: '应用清单',
       add: '新建应用',
       editTitle: (name: string) => `编辑应用 · ${name}`,
       cols: {
@@ -302,11 +281,7 @@ export const admin = {
       sigHint: '默认使用 SigV4，只有老版本存储才需要改为 SigV2。',
       saved: '对象存储配置已保存',
     },
-    database: {
-      title: '数据库连接',
-    },
     apicall: {
-      title: '接口调用规则',
       add: '新建规则',
       editTitle: (name: string) => `编辑规则 · ${name}`,
       desc: '应用部署的 API 调用步骤只能请求以它开头的地址。',
@@ -351,7 +326,6 @@ export const admin = {
       kubeconfigLabel: 'kubeconfig 内容（只写不读）',
       kubeconfigPlaceholder: '粘贴集群 kubeconfig YAML，保存后只显示已设置状态',
       apiServer: 'API Server 地址',
-      apiServerPlaceholder: '如 https://k8s.internal.example.com:6443',
       namespace: '默认命名空间',
       namespacePlaceholder: '如 default',
       imageRegistryHost: '镜像仓库改写主机',
@@ -365,7 +339,6 @@ export const admin = {
       saved: '容器集群配置已保存',
     },
     files: {
-      title: '交付文件库',
       rootDir: '根目录',
       upload: '上传文件',
       uploadTitle: '上传新交付文件',
@@ -376,7 +349,6 @@ export const admin = {
       deleteBody: '删除后该文件将从内置交付文件库永久移除，请确认没有未完成的交付工程依赖此文件。',
       pathLabel: '文件路径',
       pathPlaceholder: '如 releases/app-1.0.0.tar.gz',
-      pathRequired: '请输入文件路径',
       fileLabel: '选择本地文件',
       fileRequired: '请选择要上传的文件',
       uploaded: '交付文件已上传',
@@ -514,7 +486,6 @@ export const admin = {
   },
   nav: {
     title: '菜单管理',
-    desc: '调整侧栏菜单的显示名称（不超过 4 个汉字）、启用状态和同级顺序。菜单可见性完全由权限模型决定，此处不设权限开关。',
     cols: {
       defaultName: '默认名称',
       displayName: '显示名称',
@@ -550,7 +521,6 @@ export const admin = {
       desc: '未单独配置镜像仓库的环境，默认使用此仓库推送与拉取齐套容器镜像。',
     },
     upstreams: {
-      title: '平台默认上游服务模板',
       desc: '登记常用的上游服务，各环境新建上游时可以直接选用。',
       baseUrlHelp: '只支持固定的 HTTPS 地址，本机回环可以用 HTTP。',
       add: '添加上游模板',
@@ -644,11 +614,7 @@ export const admin = {
   },
   upgrade: {
     currentTitle: '当前平台版本',
-    currentBuild: '当前程序版本',
-    schemaVersion: '数据库结构版本',
     currentDigest: '程序摘要',
-    candidate: '离线升级候选包',
-    candidateReady: (ver: string) => `检测到可用离线升级包：${ver}`,
     checkNow: '重新检测',
     start: '开始升级',
     startTitle: (ver: string) => `启动平台升级至 ${ver}？`,
@@ -659,12 +625,8 @@ export const admin = {
     confirmInstallBody: '确认后将进入安装队列，升级器会替换程序并执行就绪检查。',
     confirmed: '已确认安装，正在排队推进',
     clear: '清理记录',
-    clearTitle: (ver: string) => `清理升级记录 ${ver}？`,
-    clearBody: '仅隐藏已完成的升级记录，不影响平台当前版本和数据库结构。',
     cleared: '升级记录已清理',
-    historyTitle: '升级历史',
     cols: {
-      version: '目标版本',
       stage: '阶段',
       status: '状态',
       schema: '结构版本',
@@ -685,18 +647,14 @@ export const admin = {
       success: '成功',
       fail: '失败',
     } as Record<string, string>,
-    detailTitle: (ver: string) => `升级任务详情 · ${ver}`,
     logsTitle: '阶段日志',
     noLogs: '暂无阶段日志',
-    emptyHistory: '暂无平台升级记录',
     leftovers: {
       title: (n: number) => `升级遗留待处理（${n} 项）`,
       desc: '以下事项来自历史版本升级迁移，需要人工核对或补充配置，处理完成后标记即可。',
       showResolved: '显示已处理',
       cols: {
         category: '分类',
-        source: '来源',
-        itemKey: '对象标识',
         reason: '待处理说明',
         recordedAt: '记录时间',
         status: '状态',

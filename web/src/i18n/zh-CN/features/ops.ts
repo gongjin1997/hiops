@@ -1,33 +1,11 @@
 // 运维作业分组文案（页面设计「运维作业」，P6-11：文件分发、文件收集、命令执行、执行记录、脚本仓库、软件仓库、执行账号）。
 export const ops = {
-  execStatus: {
-    queued: '待执行',
-    pending: '待执行',
-    running: '执行中',
-    paused: '已暂停',
-    unconfirmed: '待核对',
-    manual_intervention: '需人工处理',
-    succeeded: '成功',
-    succeeded_with_warnings: '成功（有警告）',
-    failed: '失败',
-    skipped: '已跳过',
-    cancelled: '已取消',
-  } as Record<string, string>,
-
   execType: {
     ops_job: '运维作业',
     deploy_stack: '部署堆栈',
     release: '发布记录',
     engineering_run: '交付工程执行',
     workflow_run: '编排运行',
-  } as Record<string, string>,
-
-  scriptStatus: {
-    draft: '草稿',
-    unconfirmed: '待核对',
-    pending_approval: '待登记',
-    approved: '已登记',
-    revoked: '已停用',
   } as Record<string, string>,
 
   accountChoice: {
@@ -38,20 +16,16 @@ export const ops = {
     manage: '去登记',
     contact: '请联系管理成员登记',
     noMatch: '未找到匹配的账号',
-    clearSearch: '清除搜索',
     denied: '没有读取本环境执行账号的权限',
     missing: '当前环境无法提供账号候选',
     invalid: '原账号已失效，请重新选择或恢复默认。',
     restore: '恢复默认',
     failed: '无法读取执行账号，请重试',
     expired: '翻页已失效',
-    restart: '从头读取',
     changed: '表单已变更，请重新核对',
-    requestId: '请求编号',
   },
 
   dispatch: {
-    title: '文件分发',
     name: '作业名称',
     hosts: '目标主机',
     path: '目标绝对路径',
@@ -78,30 +52,21 @@ export const ops = {
     needHosts: '请至少选择一台目标主机',
     needPath: '请填写有效的绝对路径（以 / 开头）',
     prodConfirmTitle: (path: string) => `在生产环境分发文件到 ${path}？`,
-    prodConfirmBody: '该操作将写入目标生产主机的指定路径。',
   },
 
   collect: {
-    title: '文件收集',
-    intro: '从多台在线主机反向拉取指定路径的日志或配置文件，结果归档到执行记录中。',
     name: '作业名称',
     hosts: '目标主机',
     path: '待收集绝对路径',
-    pathHelp: '例如 /var/log/app/error.log',
     asideRun: '将要收集',
     asideNoPath: '还没有填写收集路径',
     result: '结果去向',
-    resultValue: '每台主机的文件归档到这次执行记录里，可以逐台下载。',
     submit: '发起收集',
     submitted: '文件收集作业已提交',
-    needHosts: '请至少选择一台目标主机',
-    needPath: '请填写有效的绝对路径（以 / 开头）',
     prodConfirmTitle: (path: string) => `从生产环境收集 ${path}？`,
-    prodConfirmBody: '将从所选生产主机读取并拉取该路径文件。',
   },
 
   commands: {
-    title: '命令执行',
     intro: '只能执行脚本仓库里已登记的脚本。',
     name: '作业名称',
     script: '已登记脚本',
@@ -156,7 +121,6 @@ export const ops = {
       targetsTitle: '目标',
       facts: {
         kind: '类型',
-        status: '状态',
         actor: '执行人',
         createdAt: '创建时间',
         finishedAt: '结束时间',
@@ -269,7 +233,6 @@ export const ops = {
     name: '软件名称',
     version: '版本号',
     file: '软件包文件',
-    pickFile: '选择软件包文件（不超过 128 MiB）',
     needFile: '请选择要上传的软件包文件',
     uploaded: '软件包已上传',
     download: '下载',
@@ -302,7 +265,6 @@ export const ops = {
     username: '系统用户名',
     authKind: '凭据类型',
     secret: '凭据内容（只写不读）',
-    secretHelp: '加密存储后不再回显',
     osUserOnly:
       '执行时节点代理切换到这个系统用户运行，不需要填写口令或私钥。以前登记的口令和私钥不参与执行。',
     description: '说明',

@@ -55,8 +55,6 @@ export const account = {
   mfaDisableNeedCode: '请输入 6 位验证码或一个恢复码',
   mfaRecoveryCode: '恢复码（没有验证码时填写）',
   mfaDisabled: '双因素认证已停用',
-  // 登录设备
-  sessionsSearch: '搜索设备或来源地址',
   cols: {
     device: '设备',
     ip: '来源地址',
@@ -101,12 +99,6 @@ export const account = {
   revokeTitle: (name: string) => `吊销令牌“${name}”？`,
   revokeBody: '使用这个令牌的程序会立即无法访问平台，吊销后不能恢复。',
   revoked: '令牌已吊销',
-  tokenStatus: {
-    active: '有效',
-    expiring: '即将到期',
-    expired: '已过期',
-    revoked: '已吊销',
-  } as Record<string, string>,
   never: '从未使用',
   usedFrom: (ip: string) => `来自 ${ip}`,
 }

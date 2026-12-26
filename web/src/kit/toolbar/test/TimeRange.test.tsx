@@ -4,7 +4,8 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { authKeys } from '@/lib/auth'
 import { siteBoundary } from '@/lib/format/calendar'
 import { findOption } from '@/testing/select'
-import { rangeToQuery, TimeRangeFilter, type RangeKey } from '@/kit'
+import { rangeToQuery, TimeRangeFilter } from '@/kit'
+import type { RangeKey } from '../time-range'
 
 afterEach(() => {
   cleanup()

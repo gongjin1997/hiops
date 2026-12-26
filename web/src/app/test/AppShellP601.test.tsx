@@ -11,7 +11,7 @@ import { PERM_VERSION_HEADER, api, requestRaw, resetLastPermVersion } from '@/li
 import { RequirePerm } from '@/kit'
 import { AdminIndex, ConsoleIndex } from '../guards'
 import { AppShell } from '../shell/AppShell'
-import { HelpManualPage } from '../shell/HelpManualPage'
+import { HelpManualPage } from '../help/HelpManualPage'
 import { recordVisit } from '../shell/SearchPalette'
 
 const ENV_PROD: Environment = {

@@ -15,30 +15,12 @@ export function isValidSha256(raw: string): boolean {
   return /^[0-9a-fA-F]{64}$/.test(raw.trim())
 }
 
-/** 校验资产模型编码（字母开头，仅字母/数字/下划线）。 */
-export function isValidModelCode(raw: string): boolean {
-  return /^[A-Za-z][A-Za-z0-9_]{1,63}$/.test(raw.trim())
-}
-
 /** 将字节数格式化为 GiB / MiB。 */
 export function formatMemoryBytes(bytes?: number): string {
   if (!bytes || bytes <= 0) return ''
   const gib = bytes / (1024 * 1024 * 1024)
   if (gib >= 1) return `${gib.toFixed(gib >= 10 ? 0 : 1)} GiB`
   return `${Math.round(bytes / (1024 * 1024))} MiB`
-}
-
-/** 拆分多行非空列表。 */
-export function splitLines(raw?: string): string[] {
-  if (!raw) return []
-  return [
-    ...new Set(
-      raw
-        .split(/\r?\n/)
-        .map((x) => x.trim())
-        .filter(Boolean),
-    ),
-  ]
 }
 
 export const enrollmentFilename = 'enroll-ticket.json'

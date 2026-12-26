@@ -145,7 +145,7 @@ type RevealParamRequest struct {
 	Reason string `json:"reason,omitempty" label:"查看原因" maxLength:"255"`
 }
 
-// RevealParamResponse returns the decrypted secret value for an authorized operator/admin.
+// RevealParamResponse returns the decrypted secret value to someone who manages the environment.
 type RevealParamResponse struct {
 	ID    string `json:"id" label:"参数编号"`
 	Key   string `json:"key" label:"参数名"`
@@ -229,7 +229,7 @@ func (a API) RegisterRoutes(m *http.ServeMux) {
 	}, a.handleImportGlobal)
 	reg(httpx.RouteSpec{
 		Method: http.MethodPost, Pattern: "/environments/{project}/delivery/params/global/{id}/reveal",
-		Permission: perm.PermDeliveryParamWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project",
+		Permission: perm.PermDeliveryParamReveal, Scope: httpx.ScopeEnvironment, EnvParam: "project",
 		Tag: "delivery", OperationID: "revealDeliveryGlobalParam", Summary: "查看加密环境参数明文并记录审计",
 		Request: RevealParamRequest{}, Response: RevealParamResponse{},
 	}, a.handleRevealGlobal)
@@ -274,7 +274,7 @@ func (a API) RegisterRoutes(m *http.ServeMux) {
 	}, a.handleImportService)
 	reg(httpx.RouteSpec{
 		Method: http.MethodPost, Pattern: "/environments/{project}/delivery/params/services/{id}/reveal",
-		Permission: perm.PermDeliveryParamWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project",
+		Permission: perm.PermDeliveryParamReveal, Scope: httpx.ScopeEnvironment, EnvParam: "project",
 		Tag: "delivery", OperationID: "revealDeliveryServiceParam", Summary: "查看加密服务参数明文并记录审计",
 		Request: RevealParamRequest{}, Response: RevealParamResponse{},
 	}, a.handleRevealService)
@@ -792,7 +792,7 @@ func (a API) handleImportGlobal(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a API) handleRevealGlobal(w http.ResponseWriter, r *http.Request) {
-	actor, ok := a.ProjectAuth(w, r, "operator")
+	actor, ok := a.ProjectAuth(w, r, "admin")
 	if !ok {
 		return
 	}
@@ -1195,7 +1195,7 @@ func (a API) handleImportService(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a API) handleRevealService(w http.ResponseWriter, r *http.Request) {
-	actor, ok := a.ProjectAuth(w, r, "operator")
+	actor, ok := a.ProjectAuth(w, r, "admin")
 	if !ok {
 		return
 	}

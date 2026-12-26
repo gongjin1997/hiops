@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest'
 import { older, project, receipt, stateOf } from '../model'
+import { statusOf } from '@/lib/status'
 import L from '../messages.json'
 
 const stack = {
@@ -52,9 +53,9 @@ it('两成员四项按编号和主机交叉核对，结果顺序不影响显示'
     checks.map((c) => [c.memberId, c.targetHost, c.checkName, c.checkedAt, c.verdict]),
   )
   expect(view.rows.slice(0, 4).map((r) => stateOf(r).label)).toEqual([
-    L.passed,
-    L.failed,
-    L.timeout,
+    statusOf('stackCheck', 'passed').label,
+    statusOf('stackCheck', 'failed').label,
+    statusOf('stackCheck', 'timeout').label,
     L.unknown,
   ])
   expect(view.ready && !view.stale && !view.commandReady).toBe(true)
@@ -124,7 +125,11 @@ it.each([
 )
 it('进行中和未知状态不回显旧轮成功结果', () => {
   const running = project({ ...done, checkState: 'running' }, ctx)!
-  expect(running.rows.every((r) => !r.at && stateOf(r).label === L.running)).toBe(true)
+  expect(
+    running.rows.every(
+      (r) => !r.at && stateOf(r).label === statusOf('stackCheck', 'running').label,
+    ),
+  ).toBe(true)
   expect(
     project({ ...done, checkState: 'unknown' }, ctx)?.rows.every(
       (r) => !r.at && stateOf(r).label === L.unknown,

@@ -13,7 +13,7 @@ import {
   type SpecValues,
 } from '../specFields'
 import { SpecEditor } from '../sections/SpecEditor'
-import { parseSpecQuantity } from '../util'
+import { specParts } from '../util'
 import L from '../planMessages.json'
 import { ConfirmProvider } from '@/kit'
 
@@ -138,8 +138,8 @@ afterEach(() => {
 })
 
 it('无后缀 CPU 申请是核，m 只作空白时初始单位，编辑按原文本保留长小数', () => {
-  expect(parseSpecQuantity('0.5', 'm')).toEqual({ amount: 0.5, unit: 'core' })
-  expect(parseSpecQuantity('', 'm')).toEqual({ amount: null, unit: 'm' })
+  expect(specParts('0.5', 'm')).toEqual({ amount: '0.5', unit: 'core' })
+  expect(specParts('', 'm')).toEqual({ amount: null, unit: 'm' })
   const source = { ...original, cpuApply: '0.123456789012345678901234567890', memoryRequest: '1Gi' }
   expect(readSpec(source).cpuApplyUnit).toBe('core')
   expect(writeSpec(source, readSpec(source)).spec).toEqual(source)

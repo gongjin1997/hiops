@@ -32,8 +32,6 @@
   "runtimeHint": "仅展示本次执行记录中的步骤和依赖。",
   "detail": "步骤属性",
   "single": "未标注成员",
-  "timedOut": "超时",
-  "viewGroup": "查看编排",
   "planned": "未执行",
   "types": {
     "script": "执行脚本",

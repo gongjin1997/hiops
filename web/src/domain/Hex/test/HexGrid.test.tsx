@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { HexGrid, hexFootSummary, hexSizeFor, type HexGroup, type HexMode } from '../HexGrid'
+import { HexGrid, hexSizeFor, type HexGroup, type HexMode } from '../HexGrid'
 import { summarize } from '../aggregate'
 
 afterEach(() => {
@@ -78,12 +78,7 @@ it('组名相同仍按键区分，悬停列出真实合计、各状态和未知�
     make('a', 4996, ['ok'], '同名'),
     make('b', 5, ['ok', 'warn', 'err', 'err', 'other'], '同名'),
   ]
-  const { container } = render(
-    <>
-      <HexGrid {...normal} groups={groups} unit="个" hidden={['err']} onlyBad badFirst />
-      <footer>{hexFootSummary('node', groups, labels, '个')}</footer>
-    </>,
-  )
+  render(<HexGrid {...normal} groups={groups} unit="个" hidden={['err']} onlyBad badFirst />)
   const cell = cells()[0]
   expect(fill(cell)).toBe('hsl(var(--hex-err))')
   expect(fill(cells()[1])).toBe('hsl(var(--hex-ok))')
@@ -98,7 +93,6 @@ it('组名相同仍按键区分，悬停列出真实合计、各状态和未知�
     '0 个',
     '1 个',
   ])
-  expect(container.querySelector('footer')!.textContent).toContain('5001 个')
   expect(screen.getByText('失联 2')).toBeTruthy()
   fireEvent.mouseLeave(cell)
   expect(screen.queryByRole('tooltip')).toBeNull()

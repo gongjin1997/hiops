@@ -1,7 +1,6 @@
 // 监控告警分组的文案（页面设计「监控告警」：告警事件、运行指标、服务检查）。
 export const monitor = {
   common: {
-    detail: '查看',
     edit: '编辑',
     delete: '删除',
     save: '保存',
@@ -43,7 +42,6 @@ export const monitor = {
     closeTitle: (name: string) => `关闭告警：${name}`,
     reasonLabel: '处置说明',
     reasonPlaceholder: '填写接手说明或关闭原因',
-    reasonRequired: '请填写处置说明',
     acked: '已接手告警',
     closed: '告警已关闭',
     drawerTitle: '告警事件详情',
@@ -67,7 +65,6 @@ export const monitor = {
       '72': '近 3 天',
       '168': '近 7 天',
     } as Record<string, string>,
-    statOnline: '在线节点',
     statQueue: '执行队列',
     statAttention: '待人工处理',
     statAlerts: '活跃告警',
@@ -78,13 +75,10 @@ export const monitor = {
     attentionSub: (u: number, m: number, f: number) =>
       [u && `待核对 ${u}`, m && `人工 ${m}`, f && `预检 ${f}`].filter(Boolean).join(' · ') ||
       '没有要处理的',
-    onlineSub: (a: number, c: number) => `制品 ${a} · 配置文件 ${c}`,
     unitCount: '项',
     unitNode: '台',
     unitCall: '次',
-    chartApiTitle: '接口调用量与服务端错误趋势',
     chartCalls: '调用次数',
-    chartErrors: '服务端错误',
     chartReleaseTitle: '近 14 天发布与执行趋势',
     chartTotal: '总次数',
     chartDone: '成功',
@@ -183,10 +177,6 @@ export const monitor = {
     types: { http: 'HTTP', tcp: 'TCP', process: '进程', script: '脚本' } as Record<string, string>,
     executors: { platform: '平台侧', node: '节点侧' } as Record<string, string>,
     statuses: { active: '已启用', disabled: '已停用', pending_config: '待配置' } as Record<
-      string,
-      string
-    >,
-    verdicts: { pass: '通过', fail: '失败', error: '异常', pending: '待运行' } as Record<
       string,
       string
     >,

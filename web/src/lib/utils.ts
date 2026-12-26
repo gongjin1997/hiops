@@ -19,13 +19,6 @@ export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs))
 }
 
-let counter = 0
-/** 生成唯一 id（不依赖 crypto.randomUUID，兼容 Chrome 88） */
-export function uid(prefix = '') {
-  counter = (counter + 1) % 1_000_000
-  return `${prefix}${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}${counter.toString(36)}`
-}
-
 /** 深拷贝纯数据（不依赖 structuredClone） */
 export function deepClone<T>(value: T): T {
   if (value === null || typeof value !== 'object') return value
@@ -36,48 +29,6 @@ export function deepClone<T>(value: T): T {
     out[key] = deepClone((value as Record<string, unknown>)[key])
   }
   return out as T
-}
-
-export function sleep(ms: number) {
-  return new Promise<void>((resolve) => setTimeout(resolve, ms))
-}
-
-export function pick<T extends object, K extends keyof T>(obj: T, keys: readonly K[]): Pick<T, K> {
-  const out = {} as Pick<T, K>
-  for (const k of keys) if (k in obj) out[k] = obj[k]
-  return out
-}
-
-export function omit<T extends object, K extends keyof T>(obj: T, keys: readonly K[]): Omit<T, K> {
-  const out = { ...obj }
-  for (const k of keys) delete out[k]
-  return out
-}
-
-/** 去掉值为 undefined / null / '' 的字段，常用于构造查询参数 */
-export function compact<T extends Record<string, unknown>>(obj: T): Partial<T> {
-  const out: Partial<T> = {}
-  for (const [k, v] of Object.entries(obj)) {
-    if (v === undefined || v === null || v === '') continue
-    if (Array.isArray(v) && v.length === 0) continue
-    out[k as keyof T] = v as T[keyof T]
-  }
-  return out
-}
-
-export function isEmpty(value: unknown) {
-  if (value === null || value === undefined || value === '') return true
-  if (Array.isArray(value)) return value.length === 0
-  if (typeof value === 'object') return Object.keys(value as object).length === 0
-  return false
-}
-
-/** 取对象里按点号分隔的路径，例如 get(row, 'owner.name') */
-export function get(obj: unknown, path: string): unknown {
-  return path.split('.').reduce<unknown>((acc, key) => {
-    if (acc === null || acc === undefined) return undefined
-    return (acc as Record<string, unknown>)[key]
-  }, obj)
 }
 
 /** 取姓名的首字，用于头像占位 */

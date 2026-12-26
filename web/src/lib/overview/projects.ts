@@ -6,7 +6,7 @@ import L from './summary.json'
 
 export const inProgress = (status: string) => status === 'running' || status === 'verifying'
 
-export { projectStageProgress, type StageProgress, type StageProgressInput } from './projectStage'
+export { projectStageProgress } from './projectStage'
 
 function updatedTimeParts(value?: string): { ms: number; tail: string } {
   if (typeof value !== 'string' || !value.trim()) return { ms: -Infinity, tail: '' }

@@ -148,34 +148,3 @@ export function Person({ name, username }: { name?: string | null; username?: st
 export function Hint({ children, className }: { children: React.ReactNode; className?: string }) {
   return <span className={cn('text-13 text-muted-foreground', className)}>{children}</span>
 }
-
-/** 句子里的次要文字、强调和错误文字。 */
-export function Text({
-  tone,
-  strong,
-  truncate,
-  children,
-  className,
-  ...rest
-}: {
-  tone?: 'muted' | 'danger' | 'success'
-  strong?: boolean
-  truncate?: boolean
-  children?: React.ReactNode
-} & Omit<React.HTMLAttributes<HTMLSpanElement>, 'children'>) {
-  return (
-    <span
-      {...rest}
-      className={cn(
-        tone === 'muted' && 'text-muted-foreground',
-        tone === 'danger' && 'text-destructive',
-        tone === 'success' && 'text-success',
-        strong && 'font-medium',
-        truncate && 'min-w-0 truncate',
-        className,
-      )}
-    >
-      {children}
-    </span>
-  )
-}

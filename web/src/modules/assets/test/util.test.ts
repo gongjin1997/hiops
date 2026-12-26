@@ -6,9 +6,7 @@ import {
   buildEnrollTicket,
   formatMemoryBytes,
   isValidIpAddress,
-  isValidModelCode,
   isValidSha256,
-  splitLines,
 } from '../util'
 
 describe('assets/util', () => {
@@ -21,16 +19,11 @@ describe('assets/util', () => {
     expect(isValidIpAddress('')).toBe(false)
   })
 
-  it('validates SHA-256 and model code', () => {
+  it('validates SHA-256', () => {
     expect(isValidSha256('a'.repeat(64))).toBe(true)
     expect(isValidSha256('A1'.repeat(32))).toBe(true)
     expect(isValidSha256('a'.repeat(63))).toBe(false)
     expect(isValidSha256('z'.repeat(64))).toBe(false)
-
-    expect(isValidModelCode('host_server_01')).toBe(true)
-    expect(isValidModelCode('1bad')).toBe(false)
-    expect(isValidModelCode('a')).toBe(false)
-    expect(isValidModelCode('bad-code')).toBe(false)
   })
 
   it('formats memory bytes and status tones', () => {
@@ -49,12 +42,7 @@ describe('assets/util', () => {
     expect(statusOf('enrollment', 'claimed').tone).toBe('processing')
   })
 
-  it('splits deduplicated lines and builds file-based enroll command', () => {
-    expect(splitLines('10.0.0.1/24\n\n 10.0.0.1/24 \r\n10.0.1.0/24')).toEqual([
-      '10.0.0.1/24',
-      '10.0.1.0/24',
-    ])
-
+  it('builds file-based enroll command', () => {
     const httpCmd = buildEnrollCommand('http://10.0.0.5:8080')
     expect(httpCmd).toContain('--allow-http')
     expect(httpCmd).toContain('chmod 600 ./enroll-ticket.json')

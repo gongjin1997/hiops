@@ -10,26 +10,6 @@ export function generateStackName(now: Date = new Date()): string {
   return `job-${d}-${t}`
 }
 
-export interface ParsedParamRow {
-  key: string
-  defaultValue: string
-}
-
-/** 解析批量粘贴的 key=value 文本（忽略空行和 # 注释，按最后一次出现去重）。 */
-export function parseBulkParams(text: string): ParsedParamRow[] {
-  const map = new Map<string, string>()
-  for (const raw of text.split(/\r?\n/)) {
-    const line = raw.trim()
-    if (!line || line.startsWith('#')) continue
-    const eq = line.indexOf('=')
-    if (eq <= 0) continue
-    const key = line.slice(0, eq).trim()
-    const val = line.slice(eq + 1).trim()
-    if (key) map.set(key, val)
-  }
-  return [...map.entries()].map(([key, defaultValue]) => ({ key, defaultValue }))
-}
-
 export function moveItem<T>(list: T[], from: number, to: number): T[] {
   if (from < 0 || to < 0 || from >= list.length || to >= list.length || from === to) return list
   const copy = [...list]

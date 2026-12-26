@@ -8,7 +8,7 @@ import {
   isPrecheckWaivable,
   leafStepKeys,
   neighborSteps,
-  parseSpecQuantity,
+  specParts,
   planItemRemark,
   projectStageProgress,
   tierOrder,
@@ -137,9 +137,9 @@ describe('delivery/util', () => {
   })
 
   it('parses and formats structured CPU/memory quantities', () => {
-    expect(parseSpecQuantity('500m', 'm')).toEqual({ amount: 500, unit: 'm' })
-    expect(parseSpecQuantity('2', 'core')).toEqual({ amount: 2, unit: 'core' })
-    expect(parseSpecQuantity('4Gi', 'Gi')).toEqual({ amount: 4, unit: 'Gi' })
+    expect(specParts('500m', 'm')).toEqual({ amount: '500', unit: 'm' })
+    expect(specParts('2', 'core')).toEqual({ amount: '2', unit: 'core' })
+    expect(specParts('4Gi', 'Gi')).toEqual({ amount: '4', unit: 'Gi' })
     expect(formatSpecQuantity(500, 'm')).toBe('500m')
     expect(formatSpecQuantity(2, 'core')).toBe('2')
     expect(formatSpecQuantity(0, 'Gi')).toBe('')

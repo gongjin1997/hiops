@@ -1940,6 +1940,12 @@ func TestDeliveryParamsG04AndK02Postgres(t *testing.T) {
 	if revealed.Value != "TopSecret!99" {
 		t.Fatalf("expected revealed secret, got %q", revealed.Value)
 	}
+	// Showing a stored secret takes manage level; whoever may only change parameters is refused.
+	operator := grantProjectionUser(t, h, admin, "main", "param-operator", "operator")
+	operatorCookie := loginProjectionUser(t, h, operator.Username)
+	for _, kind := range []string{"global", "services"} {
+		identityRequest(t, h, "POST", "/api/v1/environments/main/delivery/params/"+kind+"/"+createdGlobal.ID+"/reveal", map[string]any{}, operatorCookie, http.StatusForbidden, nil)
+	}
 
 	// 3. Service param create + update + reveal.
 	var createdSvc struct {

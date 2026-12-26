@@ -2,7 +2,6 @@ import * as React from 'react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { msg } from '@/i18n'
-import { normalizeEnvClass, useCurrentEnvironment } from '@/lib/env'
 import { errorText } from '@/lib/query/action'
 import { StatusTag } from '../display/status'
 import { Modal } from '../overlay/modal'
@@ -175,44 +174,5 @@ function ConfirmButtons({
         {o.okText}
       </Button>
     </>
-  )
-}
-
-export interface ExecConfirmOptions {
-  title: React.ReactNode
-  /** 一句话写明目标和数量，如“将在 华东生产 的 6 台主机上执行 start-service.sh” */
-  content?: React.ReactNode
-  okText: React.ReactNode
-  danger?: boolean
-  /** 非生产环境要不要确认，默认要 */
-  level?: 'none' | 'confirm'
-  /** 执行；生产环境传入环境名称，其余传 undefined（不要把字段放进请求体） */
-  run: (confirmEnvironment: string | undefined) => Promise<unknown>
-}
-
-/** 执行类动作的确认：生产环境必须输入环境名称，其余环境按 level 决定。返回是否执行了。 */
-export function useExecConfirm() {
-  const confirm = useConfirm()
-  const { env } = useCurrentEnvironment()
-  return React.useCallback(
-    async (o: ExecConfirmOptions): Promise<boolean> => {
-      const production = !!env && normalizeEnvClass(env.class) === 'production'
-      if (!production && o.level === 'none') {
-        await o.run(undefined)
-        return true
-      }
-      return confirm({
-        title: o.title,
-        content: o.content,
-        okText: o.okText,
-        danger: o.danger,
-        warning: production && !o.danger,
-        typeToConfirm: production ? env.name : undefined,
-        typeKind: production ? 'environment' : undefined,
-        productionLabel: production ? msg.common.productionTarget(env.name) : undefined,
-        onOk: () => o.run(production ? env.name : undefined),
-      })
-    },
-    [confirm, env],
   )
 }

@@ -510,29 +510,6 @@ function ErrorList({ errors }: { errors?: React.ReactNode[] }) {
   )
 }
 
-/** 两栏或三栏的字段：窄了自动变一栏。 */
-export function FieldGrid({
-  children,
-  columns = 2,
-  className,
-}: {
-  children: React.ReactNode
-  columns?: 2 | 3
-  className?: string
-}) {
-  return (
-    <div
-      className={cn(
-        'grid gap-x-4',
-        columns === 2 ? 'sm:grid-cols-2' : 'sm:grid-cols-2 lg:grid-cols-3',
-        className,
-      )}
-    >
-      {children}
-    </div>
-  )
-}
-
 type FormType = typeof FormRoot & {
   Item: typeof FormItem
   List: typeof RcForm.List

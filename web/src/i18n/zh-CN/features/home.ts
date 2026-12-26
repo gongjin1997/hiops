@@ -3,8 +3,6 @@ export const home = {
   stats: {
     runningProjects: '进行中的工程',
     projectsSub: (total: number) => `本环境共 ${total} 个交付工程`,
-    attentionMine: '待我处理',
-    attentionReadOnly: '需要关注',
     attentionSub: (manifest: number, removal: number, other: number) =>
       `清单 ${manifest} · 下线 ${removal} · 其他 ${other}`,
     focusSub: (runs: number, checks: number, alerts: number) =>
@@ -62,19 +60,6 @@ export const home = {
       status: '状态',
       updatedAt: '更新时间',
     },
-    statuses: {
-      draft: '草稿',
-      planning: '规划中',
-      prechecking: '预检中',
-      ready: '就绪',
-      running: '执行中',
-      verifying: '验证中',
-      awaiting_acceptance: '待验收',
-      accepted: '已验收',
-      failed: '失败',
-      abandoned: '已放弃',
-      cancelled: '已取消',
-    } as Record<string, string>,
     emptyTitle: '还没有交付工程',
     emptyDesc: '从产品版本创建全量部署、补丁升级、扩容或调测工程。',
   },

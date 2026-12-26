@@ -32,11 +32,7 @@
   "revisionLimit": "仅列出该服务最近 100 条记录中的可用修订。",
   "versionDefaults": "按所选版本默认值",
   "total": "总配额",
-  "cpu": "CPU",
-  "memory": "内存",
   "cores": "核",
-  "request": "申请",
-  "limit": "限制",
   "countInvalid": "实例数须为 1 至 256 的整数。",
   "editCert": "编辑证书",
   "certNote": "仅登记证书名称、服务、主题与到期时间。请勿填写私钥或证书正文。",
@@ -46,6 +42,5 @@
   "snapshot": "计划规格",
   "snapshotReplicas": "计划实例数",
   "productVersion": "产品版本",
-  "certConflict": "登记信息已变化，请刷新后重新编辑。",
-  "unspecified": "未指定"
+  "certConflict": "登记信息已变化，请刷新后重新编辑。"
 }

@@ -16,8 +16,6 @@ export const colors = {
   green: 0x06836e,
   aqua: 0x68d5e0,
   blue: 0x2578cd,
-  hair: 0x302736,
-  skin: 0xf4af83,
   blush: 0xeb8769,
   sole: 0x4b494a,
 }

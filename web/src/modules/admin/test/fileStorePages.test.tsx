@@ -361,7 +361,7 @@ async function envChoice(label: string) {
   fireEvent.click((await screen.findAllByText(label)).at(-1)!)
 }
 async function menuDelete() {
-  action(C.more)
+  action(msg.common.more)
   fireEvent.click(await screen.findByText(C.delete))
   await screen.findByText(L.confirmRemove)
 }
@@ -561,7 +561,7 @@ describe('按环境登记多个存储', () => {
     fireEvent.click(row(second.name).getByRole('button', { name: C.test }))
     await screen.findByText(L.failed)
     expect(row().getByText(L.passed)).toBeTruthy()
-    click(C.refresh)
+    click(msg.common.refresh)
     await waitFor(() => expect(screen.getAllByText(L.untested)).toHaveLength(2))
   })
 

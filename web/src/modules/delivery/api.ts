@@ -24,7 +24,7 @@ import { msg } from '@/i18n'
 import { api, apiUrl, enc, itemsOf } from '@/lib/request/client'
 import { isApiError } from '@/lib/request/errors'
 import { envApi } from '@/lib/env'
-import { groupListKey, groupListQuery } from '@/lib/query/hosts'
+import { groupListQuery } from '@/lib/query/hosts'
 import R from './registrationMessages.json'
 import type { RawStepNode } from './util'
 
@@ -32,7 +32,6 @@ export const deliveryKeys = {
   scenarios: (env: string) => [env, 'delivery', 'scenarios'] as const,
   projects: (env: string) => [env, 'delivery', 'projects'] as const,
   project: (env: string, id: string) => [env, 'delivery', 'project', id] as const,
-  plan: (env: string, id: string) => [env, 'delivery', 'plan', id] as const,
   report: (env: string, id: string) => [env, 'delivery', 'report', id] as const,
   envLedger: (env: string) => [env, 'delivery', 'ledger'] as const,
   platformLedger: () => ['platform', 'delivery', 'ledger'] as const,
@@ -46,7 +45,6 @@ export const deliveryKeys = {
   certs: (env: string) => [env, 'delivery', 'certs'] as const,
   globalParams: (env: string) => [env, 'delivery', 'global-params'] as const,
   serviceParams: (env: string) => [env, 'delivery', 'service-params'] as const,
-  specParams: (env: string) => [env, 'delivery', 'spec-params'] as const,
   paramHistory: (env: string, category: string, q: string) =>
     [env, 'delivery', 'param-history', category, q] as const,
   prechecks: (env: string, projectId: string) => [env, 'delivery', 'precheck', projectId] as const,
@@ -56,7 +54,6 @@ export const deliveryKeys = {
     [env, 'delivery', 'inventory', product, serviceName] as const,
   runningSpecs: (env: string, product: string) =>
     [env, 'delivery', 'running-specs', product] as const,
-  dynamicGroups: groupListKey,
 }
 
 // ───────────── 场景与交付工程 ─────────────

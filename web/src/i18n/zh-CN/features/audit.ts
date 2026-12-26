@@ -2,18 +2,12 @@
 export const audit = {
   search: '搜索操作人、动作或对象',
   outcome: '结果',
-  actionPlaceholder: '按动作筛选',
-  outcomes: { success: '成功', failure: '失败', denied: '拒绝' } as Record<string, string>,
   actorType: {
     user: '用户',
     personal_token: '访问令牌',
     service_account: '外部应用',
     system: '系统',
   } as Record<string, string>,
-  signStatus: { verified: '已验签', unsigned: '未签名', invalid: '签名无效' } as Record<
-    string,
-    string
-  >,
   cols: {
     time: '时间',
     actor: '主体',
@@ -21,9 +15,7 @@ export const audit = {
     object: '对象',
     outcome: '结果',
     source: '来源地址',
-    actions: '操作',
   },
-  detail: '详情',
   drawerTitle: (action: string) => `审计记录 · ${action}`,
   requestId: '请求编号',
   sign: '签名校验',

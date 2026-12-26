@@ -8,6 +8,7 @@ import { authKeys } from '@/lib/auth'
 import { envKeys } from '@/lib/env'
 import { msg } from '@/i18n'
 import { Component } from '../../routes'
+import { statusOf } from '@/lib/status'
 import L from '../messages.json'
 import { ConfirmProvider } from '@/kit'
 
@@ -188,11 +189,11 @@ it('按需读取，两成员同一次只提交一次，刷新以后仍按 GET �
     expect(posts).toEqual([{ expectedBinding: checkBinding, expectedCheckSequence: 0 }]),
   )
   await act(async () => d.resolve(json({ ...reply, results: [] })))
-  await screen.findByText(L.passed)
-  await screen.findByText(L.timeout)
+  await screen.findByText(statusOf('stackCheck', 'passed').label)
+  await screen.findByText(statusOf('stackCheck', 'timeout').label)
   await click(L.refresh)
   await waitFor(() => expect(reads()).toBe(3))
-  await screen.findByText(L.passed)
+  await screen.findByText(statusOf('stackCheck', 'passed').label)
   expect(posts).toHaveLength(1)
 })
 it('普通部署执行权不能执行运维检查或命令', async () => {
@@ -283,7 +284,7 @@ it('切换期间迟回的检查不能写入新堆栈', async () => {
   await act(async () => d.resolve(json(reply)))
   expect(reads()).toBe(1)
   expect(screen.queryByText('target-1')).toBeNull()
-  expect(screen.queryByText(L.passed)).toBeNull()
+  expect(screen.queryByText(statusOf('stackCheck', 'passed').label)).toBeNull()
 })
 it('撤权后旧列表不得覆盖只读的新回读', async () => {
   const d = delayed()
@@ -293,7 +294,7 @@ it('撤权后旧列表不得覆盖只读的新回读', async () => {
   await grant([rights[0]])
   await screen.findByText('host-1')
   await act(async () => d.resolve(json(done)))
-  expect(screen.queryByText(L.passed)).toBeNull()
+  expect(screen.queryByText(statusOf('stackCheck', 'passed').label)).toBeNull()
   expect(screen.queryByText(D.opsCheckNow)).toBeNull()
 })
 it('生产确认尚未完成时撤权，不能提交', async () => {
@@ -338,12 +339,12 @@ it.each([409, 422, 500, 202])('异常响应 %i 先查结果，不重发', async 
 it('旧序号或同轮倒退不能覆盖新轮结果', async () => {
   const { posts } = mount({ get: (n) => json(n === 2 ? start : done) })
   await enter()
-  await screen.findByText(L.timeout)
+  await screen.findByText(statusOf('stackCheck', 'timeout').label)
   await click(L.refresh)
   await screen.findByText(L.changed)
   expect(screen.queryByText(L.missing)).toBeNull()
   await click(L.refresh)
-  await screen.findByText(L.timeout)
+  await screen.findByText(statusOf('stackCheck', 'timeout').label)
   expect(posts).toHaveLength(0)
 })
 
@@ -365,7 +366,7 @@ it('确认后撤权，已发请求的迟回不得提示成功或触发旧会话�
   await act(async () => d.resolve(json(reply)))
   expect(reads()).toBe(2)
   expect(screen.queryByText(D.opsCheckNow)).toBeNull()
-  expect(screen.queryByText(L.passed)).toBeNull()
+  expect(screen.queryByText(statusOf('stackCheck', 'passed').label)).toBeNull()
 })
 it('失去堆栈读权时不读运维', async () => {
   const { reads } = mount({ permissions: [rights[1]] })
