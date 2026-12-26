@@ -1325,10 +1325,6 @@ ORDER BY registry_revision DESC, created_date DESC, id DESC LIMIT 1`, envTarget.
 		User:         workSpec.ScriptUser,
 		ServiceCheck: workSpec,
 	}
-	paramsJSON, _ := json.Marshal(opWork)
-	jobID, taskID, targetID := store.UID(), store.UID(), store.UID()
-	fp := ops.ServiceCheckFingerprintPrefix + req.RunID + "/" + req.StepID + "/" + req.TargetID + "/" + strconv.Itoa(req.AttemptNo)
-
 	tx, err := envTarget.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return execution.DispatchResult{}, err
@@ -1338,28 +1334,13 @@ ORDER BY registry_revision DESC, created_date DESC, id DESC LIMIT 1`, envTarget.
 	if err != nil {
 		return execution.DispatchResult{Done: true, Status: execution.StatusFailed, Message: err.Error()}, nil
 	}
-	nodeID, nodeEnv, nodeName, nodeAddr, tokenHash := agentTarget.nodeID, agentTarget.nodeEnv, agentTarget.nodeName, agentTarget.nodeAddr, agentTarget.tokenHash
-	if _, err := tx.ExecContext(ctx, `INSERT INTO ops_jobs(job_oid,job_name,appid,job_group,status,content,timeout,apply_type,four_name,created_by,last_updated_by,created_date,last_updated_date,start_time)
- VALUES($1,$2,$3,'runscript','running',$4,$5,1,$6,'execution-kernel','execution-kernel',clock_timestamp(),clock_timestamp(),clock_timestamp())`,
-		jobID, "kernel:serviceCheck:"+spec.Name, envTarget.LegacyAppID(), string(paramsJSON), opTimeout, req.RunID); err != nil {
-		return execution.DispatchResult{}, err
-	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO ops_basic_jobs(job,kind,parameters,requester,request_key,fingerprint,deadline)
- VALUES($1,'runscript',$2,'execution-kernel',NULL,$3,clock_timestamp()+make_interval(secs=>$4))`,
-		jobID, string(paramsJSON), fp, opTimeout+30); err != nil {
-		return execution.DispatchResult{}, err
-	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO ops_tasks(id,job_oid,status,task_type,order_by_task,timeout_second,created_date)
- VALUES($1,$2,'new','runscript',1,$3,clock_timestamp())`,
-		taskID, jobID, opTimeout); err != nil {
-		return execution.DispatchResult{}, err
-	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO ops_task_hosts(task_oid,host_name) VALUES($1,$2)`, taskID, nodeName); err != nil {
-		return execution.DispatchResult{}, err
-	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO ops_basic_targets(id,job,task,node_id,node_name,address,environment,credential_hash,ordinal,status,transport)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8,1,'queued','agent')`,
-		targetID, jobID, taskID, nodeID, nodeName, nodeAddr, nodeEnv, tokenHash); err != nil {
+	targetID, err := ops.QueueNodeCheckTx(ctx, tx, ops.NodeCheck{
+		App: envTarget.LegacyAppID(), Name: "kernel:serviceCheck:" + spec.Name, Actor: "execution-kernel", Parent: req.RunID,
+		Origin: req.RunID + "/" + req.StepID + "/" + req.TargetID + "/" + strconv.Itoa(req.AttemptNo),
+		NodeID: agentTarget.nodeID, HostName: agentTarget.nodeName, Address: agentTarget.nodeAddr, Zone: agentTarget.nodeEnv, KeyHash: agentTarget.tokenHash,
+		Work: opWork, Deadline: time.Duration(opTimeout+30) * time.Second,
+	})
+	if err != nil {
 		return execution.DispatchResult{}, err
 	}
 	if err := tx.Commit(); err != nil {

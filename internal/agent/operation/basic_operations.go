@@ -34,6 +34,7 @@ func (a *agent) ServeBasicOperation(ctx context.Context) error {
 	headers := http.Header{
 		agentproto.FileReceiptHeader:  {agentproto.FileReceiptVersion},
 		agentproto.ServiceCheckHeader: {agentproto.ServiceCheckVersion},
+		agentproto.FileCheckHeader:    {agentproto.FileCheckVersion},
 	}
 	a.advertiseCollection(headers)
 	if fileSlot {
@@ -267,16 +268,31 @@ func checkBasicFileIdentity(account, group string) error {
 	return nil
 }
 
-func (a *agent) basicExchange(w *agentproto.OperationWork) (*os.Root, string, error) {
-	if !transport.SafeComponent(w.Application, 128) || !transport.SafeComponent(w.Environment, 128) || !agentproto.ValidOperationPath(w.Path) {
-		return nil, "", basicFileError("环境或节点文件路径无效")
-	}
-	prefix := a.Opts.ExchangePrefix
+// exchangeLocation 返回文件收发目录对外的路径前缀和它在本机的真实位置。
+func (a *agent) exchangeLocation() (prefix, base string, err error) {
+	prefix, base = a.Opts.ExchangePrefix, a.Opts.ExchangeRoot
 	if prefix == "" {
 		prefix = "/opt/hiops/files"
 	}
 	if !agentproto.ValidOperationPath(prefix) {
-		return nil, "", basicFileError("节点的文件收发目录前缀无效")
+		return "", "", basicFileError("节点的文件收发目录前缀无效")
+	}
+	if base == "" {
+		base = filepath.Join(a.Opts.Root, "exchange")
+	}
+	if !filepath.IsAbs(base) {
+		return "", "", basicFileError("节点的文件收发目录必须为绝对路径")
+	}
+	return prefix, base, nil
+}
+
+func (a *agent) basicExchange(w *agentproto.OperationWork) (*os.Root, string, error) {
+	if !transport.SafeComponent(w.Application, 128) || !transport.SafeComponent(w.Environment, 128) || !agentproto.ValidOperationPath(w.Path) {
+		return nil, "", basicFileError("环境或节点文件路径无效")
+	}
+	prefix, base, err := a.exchangeLocation()
+	if err != nil {
+		return nil, "", err
 	}
 	if !strings.HasPrefix(w.Path, prefix+"/") {
 		// Collection still has its own binding and must never follow this path.
@@ -284,13 +300,6 @@ func (a *agent) basicExchange(w *agentproto.OperationWork) (*os.Root, string, er
 			return openDeliveryParent(w.Path)
 		}
 		return nil, "", basicFileError("路径超出本节点的文件收发目录")
-	}
-	base := a.Opts.ExchangeRoot
-	if base == "" {
-		base = filepath.Join(a.Opts.Root, "exchange")
-	}
-	if !filepath.IsAbs(base) {
-		return nil, "", basicFileError("节点的文件收发目录必须为绝对路径")
 	}
 	if e := os.MkdirAll(base, 0700); e != nil {
 		return nil, "", e

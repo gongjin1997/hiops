@@ -269,9 +269,15 @@ func (s *Service) claimBasicOperation(w http.ResponseWriter, r *http.Request) {
 	serviceCheck := strings.HasPrefix(fingerprint, serviceCheckFingerprintPrefix)
 	modelFile := IsModelFileTransport(job, fingerprint)
 	if serviceCheck {
+		refused := ""
 		if work.ServiceCheck == nil || !work.ServiceCheck.Valid() {
+			refused = "服务检查作业参数无效"
+		} else if work.ServiceCheck.CheckType == "file" && r.Header.Get(agentproto.FileCheckHeader) != agentproto.FileCheckVersion {
+			refused = "节点程序版本过旧，升级后才能核对文件"
+		}
+		if refused != "" {
 			if err := completeBasicTarget(ctx, tx, basicClaim{id: id, job: job, task: task, kind: kind}, a.name,
-				agentproto.OperationResult{Message: "服务检查作业参数无效"}); err != nil {
+				agentproto.OperationResult{Message: refused}); err != nil {
 				httpx.InternalError(w, err)
 				return
 			}

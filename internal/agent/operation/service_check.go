@@ -76,6 +76,8 @@ func (a *agent) RunServiceCheck(ctx context.Context, w *agentproto.OperationWork
 		RunNodeProcessCheck(checkCtx, "/proc", spec, res)
 	case "script":
 		a.runNodeScriptCheck(checkCtx, w, spec, res)
+	case "file":
+		a.runNodeFileCheck(checkCtx, w, spec, res)
 	default:
 		res.Verdict = agentproto.CheckVerdictFailed
 		res.Message = "不支持的节点检查类型"
@@ -477,7 +479,7 @@ func validServiceCheckWireFields(fields map[string]json.RawMessage) bool {
 			"expectStatusMin", "expectStatusMax", "expectBodyContains",
 			"host", "port", "processName", "processPattern", "minInstances",
 			"scriptType", "scriptDigest", "scriptUser", "scriptArgs", "expectExitCode",
-			"timeoutSeconds", "deadline":
+			"filePath", "fileSha256", "timeoutSeconds", "deadline":
 		default:
 			return false
 		}

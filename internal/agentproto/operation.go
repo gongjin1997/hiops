@@ -39,6 +39,19 @@ const (
 	CheckVerdictTimeout = "timeout"
 )
 
+// 文件核对（checkType=file）的结论。空表示没有核对成，原因在 message。
+const (
+	FileStateMatch    = "match"
+	FileStateMismatch = "mismatch"
+	FileStateMissing  = "missing"
+)
+
+// 节点领取任务时用这个头声明会核对文件。旧版节点会领走再丢掉，所以平台不能派给它。
+const (
+	FileCheckHeader  = "X-HiOPS-File-Check"
+	FileCheckVersion = "file-check-v1"
+)
+
 type ServiceCheckWork struct {
 	CheckID            string            `json:"checkId,omitempty"`
 	CheckName          string            `json:"checkName,omitempty"`
@@ -59,6 +72,8 @@ type ServiceCheckWork struct {
 	ScriptUser         string            `json:"scriptUser,omitempty"`
 	ScriptArgs         map[string]string `json:"scriptArgs,omitempty"`
 	ExpectExitCode     *int              `json:"expectExitCode,omitempty"`
+	FilePath           string            `json:"filePath,omitempty"`
+	FileSHA256         string            `json:"fileSha256,omitempty"`
 	TimeoutSeconds     int               `json:"timeoutSeconds,omitempty"`
 	Deadline           time.Time         `json:"deadline,omitzero"`
 }
@@ -71,6 +86,7 @@ type ServiceCheckResult struct {
 	StatusCode       int    `json:"statusCode,omitempty"`
 	ExitCode         *int   `json:"exitCode,omitempty"`
 	MatchedInstances int    `json:"matchedInstances,omitempty"`
+	FileState        string `json:"fileState,omitempty"`
 	Message          string `json:"message,omitempty"`
 }
 
@@ -127,6 +143,9 @@ func (w ServiceCheckWork) Valid() bool {
 			return false
 		}
 		return len(w.ScriptArgs) <= 64
+	case "file":
+		digest, err := hex.DecodeString(w.FileSHA256)
+		return ValidOperationPath(w.FilePath) && err == nil && len(digest) == sha256.Size && strings.ToLower(w.FileSHA256) == w.FileSHA256
 	default:
 		return false
 	}
@@ -143,6 +162,10 @@ func (r *ServiceCheckResult) ValidFor(w *ServiceCheckWork, success bool) bool {
 		return false
 	}
 	if r.ExitCode != nil && (*r.ExitCode < -1 || *r.ExitCode > 255) {
+		return false
+	}
+	if r.FileState != "" && (w.CheckType != "file" || (r.FileState == FileStateMatch) != success ||
+		r.FileState != FileStateMatch && r.FileState != FileStateMismatch && r.FileState != FileStateMissing) {
 		return false
 	}
 	switch r.Verdict {
@@ -327,7 +350,7 @@ func (r OperationResult) Equal(other OperationResult) bool {
 		if leftCheck.CheckID != rightCheck.CheckID || leftCheck.CheckType != rightCheck.CheckType ||
 			leftCheck.Verdict != rightCheck.Verdict || leftCheck.DurationMS != rightCheck.DurationMS ||
 			leftCheck.StatusCode != rightCheck.StatusCode || leftCheck.MatchedInstances != rightCheck.MatchedInstances ||
-			leftCheck.Message != rightCheck.Message {
+			leftCheck.FileState != rightCheck.FileState || leftCheck.Message != rightCheck.Message {
 			return false
 		}
 		if (leftCheck.ExitCode == nil) != (rightCheck.ExitCode == nil) {

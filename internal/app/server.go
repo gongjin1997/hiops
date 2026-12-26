@@ -51,6 +51,7 @@ import (
 	"hiops/internal/iam/perm"
 	"hiops/internal/node"
 	"hiops/internal/node/enroll"
+	"hiops/internal/node/inspect"
 	"hiops/internal/node/saltapi"
 	"hiops/internal/node/saltjob"
 	"hiops/internal/notification"
@@ -1489,6 +1490,13 @@ func (s *Server) buildHandler() http.Handler {
 		Routes:        s.routes,
 		ProjectAuth:   iamSvc.Project,
 		OpenEnvDB:     openEnvDB,
+	}).RegisterRoutes(m)
+	inspect.NewService(inspect.Options{
+		ControlDB:   s.DB,
+		Routes:      s.routes,
+		ProjectAuth: iamSvc.Project,
+		OpenEnvDB:   openEnvDB,
+		CheckFiles:  ops.CheckNodeFiles,
 	}).RegisterRoutes(m)
 	s.StackOpsService().RegisterRoutes(m)
 	execSvc := s.ExecutionService()
