@@ -34,6 +34,7 @@ type NodeEnrollmentRequest struct {
 	Name              string `json:"name" label:"主机名" desc:"待接入节点的主机名，须以字母或数字开头" required:"true" minLength:"1" maxLength:"253" pattern:"^[A-Za-z0-9][A-Za-z0-9_.-]{0,252}$"`
 	Address           string `json:"address" label:"主机 IP 地址" desc:"待接入节点的确切 IPv4 或 IPv6 地址" required:"true"`
 	Environment       string `json:"environment" label:"部署目标" desc:"目标部署目标标识；当前环境仅有唯一非受保护部署目标时可省略" maxLength:"80"`
+	Arch              string `json:"arch,omitempty" label:"主机 CPU 架构" desc:"amd64 即 x86_64，arm64 即 aarch64；省略时用平台自带的主程序" enum:"amd64,arm64"`
 	NodeID            string `json:"nodeId,omitempty" label:"已有节点编号" desc:"重新签发已有节点接入票据时指定" maxLength:"128"`
 	ReplaceCredential bool   `json:"replaceCredential,omitempty" label:"更换节点凭据" desc:"接入已登记节点时明确确认更换节点凭据"`
 }
@@ -58,7 +59,8 @@ func (s *Service) RegisterEnrollment(m *http.ServeMux) {
 	}{}, Permission: perm.PermNodeAgentRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "node", Summary: "查询节点首次接入票据列表"}, s.listNodeEnrollments)
 	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: enrollmentPath + "/{id}", Response: agentproto.EnrollRecord{}, Permission: perm.PermNodeAgentRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "node", Summary: "查询节点首次接入票据详情"}, s.getNodeEnrollment)
 	s.registerDeclared(m, httpx.RouteSpec{NoRequestBody: true, Method: "POST", Pattern: enrollmentPath + "/{id}/revoke", Response: agentproto.EnrollRecord{}, Permission: perm.PermNodeAgentWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "node", Summary: "撤销节点首次接入票据"}, s.revokeNodeEnrollment)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: enrollmentPath + "/agent", Permission: perm.PermNodeAgentRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "node", Summary: "下载节点首次接入 Go Agent 程序"}, s.downloadEnrollmentAgent)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: enrollmentPath + "/agent", Permission: perm.PermNodeAgentRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "node", Summary: "下载节点首次接入的 hiops-agent 程序"}, s.downloadEnrollmentAgent)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: enrollmentPath + "/agent/builds", Response: AgentBuildList{}, Permission: perm.PermNodeAgentRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "node", OperationID: "listEnrollmentAgentBuilds", Summary: "查询可下载的 hiops-agent 程序和 CPU 架构"}, s.listEnrollmentAgents)
 	s.handleAgentRoute(m, "POST", agentproto.EnrollClaimPath, s.claimNodeEnrollment)
 	s.handleAgentRoute(m, "POST", agentproto.EnrollObservePath, s.observeNodeEnrollment)
 }
@@ -77,6 +79,9 @@ func ValidateNodeEnrollmentRequest(in NodeEnrollmentRequest) *httpx.FieldErrors 
 	}
 	if env != "" && !release.ValidReleaseEnvironment(env) {
 		fe.Add("environment", "部署目标格式无效")
+	}
+	if !validEnrollmentArchitecture(in.Arch) {
+		fe.Add("arch", "CPU 架构仅支持 amd64 或 arm64")
 	}
 	if in.NodeID != "" && !release.ValidReleaseText(in.NodeID, 128) {
 		fe.Add("nodeId", "已有节点编号格式无效")
@@ -149,9 +154,12 @@ func (s *Service) issueNodeEnrollment(r *http.Request, actor string, input nodeE
 	if cmdbApp == "" {
 		input.Address = ip.String()
 	}
-	artifactDigest, err := s.enrollmentAgentDigest()
+	build, err := s.enrollmentAgentBuild(input.Arch)
+	if errors.Is(err, errEnrollmentArchitecture) {
+		return agentproto.EnrollRecord{}, &httpx.ReleaseError{Status: 422, Message: "当前安装没有这种 CPU 架构的 hiops-agent"}
+	}
 	if err != nil {
-		return agentproto.EnrollRecord{}, &httpx.ReleaseError{Status: 503, Message: "首次接入的可信 Go Agent 发行文件不可用"}
+		return agentproto.EnrollRecord{}, &httpx.ReleaseError{Status: 503, Message: "首次接入的可信 hiops-agent 发行文件不可用"}
 	}
 	token, err := release.RandomReleaseLease()
 	if err != nil {
@@ -232,7 +240,7 @@ func (s *Service) issueNodeEnrollment(r *http.Request, actor string, input nodeE
  node_name,node_address,node_environment,cmdb_app,cmdb_asset,token_hash,agent_sha256)
  VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16) RETURNING expires_at`, record.ID, binding.project, record.NodeID, binding.actor, binding.actorVersion, binding.membershipVersion,
 		binding.projectRevision, binding.targetRevision, binding.nodeVersion, record.Name, record.Address,
-		record.Environment, binding.app, binding.asset, store.TokenDigest(token), artifactDigest).Scan(&record.ExpiresAt)
+		record.Environment, binding.app, binding.asset, store.TokenDigest(token), build.SHA256).Scan(&record.ExpiresAt)
 	if err == nil {
 		err = auditpkg.Record(ctx, tx, binding.project, actor, "node.enrollment.issue", record.ID)
 	}
@@ -422,8 +430,9 @@ func enrollmentBearer(r *http.Request) string {
 
 func init() {
 	openapi.RegisterFragment(openapi.Fragment{Name: "node_enrollment", Operations: map[string]openapi.OperationOverride{
-		"POST " + enrollmentPath:           {SuccessStatus: "201"},
-		"GET " + enrollmentPath + "/agent": {SuccessMediaTypes: []string{"application/octet-stream"}, ResponseHeaders: map[string]any{"X-HiOPS-Agent-SHA256": map[string]any{"description": "节点程序 SHA-256 摘要", "schema": map[string]any{"type": "string"}}}},
+		"POST " + enrollmentPath: {SuccessStatus: "201"},
+		"GET " + enrollmentPath + "/agent": {QueryParameters: []map[string]any{{"name": "arch", "in": "query", "description": "CPU 架构，省略时下载主程序",
+			"schema": map[string]any{"type": "string", "enum": []string{"amd64", "arm64"}}}}, SuccessMediaTypes: []string{"application/octet-stream"}, ResponseHeaders: map[string]any{"X-HiOPS-Agent-SHA256": map[string]any{"description": "节点程序 SHA-256 摘要", "schema": map[string]any{"type": "string"}}}},
 		"POST /environments/{project}" + nodeProvisionPath: {SuccessStatus: "202", ResponseTypes: []any{struct {
 			Id     string `json:"id"`
 			Status string `json:"status"`

@@ -88,9 +88,15 @@ export function buildEnrollTicket(origin: string, record: Enrollment): string | 
   }
 }
 
+/** 装成当前账号的服务，还是 root 的系统服务。 */
+export type AgentInstall = 'user' | 'system'
+
 /** 命令行只使用固定文件名，不拼接票据、主机名或地址。 */
-export function buildEnrollCommand(origin: string): string {
+export function buildEnrollCommand(origin: string, install: AgentInstall = 'user'): string {
   const httpFlag = origin.startsWith('http://') ? ' --allow-http' : ''
   const ticket = './' + enrollmentFilename
-  return `chmod 600 ${ticket} &&\nchmod u+x ./hiops-agent &&\n./hiops-agent enroll --ticket-file ${ticket}${httpFlag} &&\nrm -f ${ticket}`
+  // 节点程序只读归自己所有的凭证文件。root 安装时，文件可能是别的账号传上去的。
+  const owner = install === 'system' ? `chown 0:0 ${ticket} &&\n` : ''
+  const system = install === 'system' ? ' --system' : ''
+  return `${owner}chmod 600 ${ticket} &&\nchmod u+x ./hiops-agent &&\n./hiops-agent enroll --ticket-file ${ticket}${system}${httpFlag} &&\nrm -f ${ticket}`
 }

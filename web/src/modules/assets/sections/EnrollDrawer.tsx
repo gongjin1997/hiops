@@ -1,4 +1,4 @@
-// 主机接入抽屉（DESIGN.md「一次性凭证」、页面设计「主机接入」）：签发一次性接入凭证、提供 Go Agent 下载与目标机命令，并列出接入记录。
+// 主机接入抽屉（DESIGN.md「一次性凭证」、页面设计「主机接入」）：签发一次性接入凭证、按 CPU 架构提供 hiops-agent 下载和目标机命令，并列出接入记录。
 import { useLayoutEffect, useState } from 'react'
 
 import { Copy, Download } from 'lucide-react'
@@ -13,7 +13,9 @@ import {
   assetKeys,
   issueEnrollment,
   revokeEnrollment,
+  useAgentBuilds,
   useEnrollments,
+  type AgentArch,
   type Enrollment,
 } from '../api'
 import {
@@ -21,6 +23,7 @@ import {
   buildEnrollTicket,
   enrollmentFilename,
   isValidIpAddress,
+  type AgentInstall,
 } from '../util'
 import { copyText } from '@/lib/compat/clipboard'
 import {
@@ -36,6 +39,7 @@ import {
   OneTimeSecret,
   RowActions,
   SectionTitle,
+  Segmented,
   Status,
   Steps,
   Time,
@@ -57,7 +61,10 @@ interface EnrollValues {
   name: string
   address: string
   environment: Selection
+  arch: AgentArch
 }
+
+const ARCHES = ['amd64', 'arm64'] as const
 
 export function EnrollDrawer(props: EnrollProps) {
   const { env, prefill, open } = props
@@ -71,7 +78,8 @@ export function EnrollDrawer(props: EnrollProps) {
 
 // 仅复制原有的固定路径命令。此组件不接收签发记录或票据。
 function TargetCommand() {
-  const command = buildEnrollCommand(window.location.origin)
+  const [install, setInstall] = useState<AgentInstall>('user')
+  const command = buildEnrollCommand(window.location.origin, install)
   const copy = async () => {
     if (await copyText(command)) void toast.success(msg.common.copied)
     else void toast.error(E.copyFailed)
@@ -88,6 +96,21 @@ function TargetCommand() {
       >
         {E.steps}
       </SectionTitle>
+      <div className="flex flex-col gap-1.5">
+        <Segmented<AgentInstall>
+          aria-label={E.install}
+          className="self-start"
+          value={install}
+          onChange={setInstall}
+          options={[
+            { value: 'user', label: E.installUser },
+            { value: 'system', label: E.installSystem },
+          ]}
+        />
+        <p className="text-13 text-muted-foreground">
+          {install === 'user' ? E.installUserHint : E.installSystemHint}
+        </p>
+      </div>
       <pre
         className="whitespace-pre-wrap break-all rounded-md border bg-muted px-4 py-3 font-mono text-13"
         tabIndex={0}
@@ -106,10 +129,13 @@ function EnvironmentEnrollment({ env, open, prefill, onClose }: EnrollProps) {
   const [issued, setIssued] = useState<{
     id: string
     expiresAt: string
+    arch: AgentArch
     ticket: string | null
   } | null>(null)
   const [expired, setExpired] = useState(false)
   const enrollments = useEnrollments(env, open)
+  const builds = useAgentBuilds(env, open)
+  const missing = (arch: AgentArch) => !!builds.data && !builds.data.some((b) => b.arch === arch)
   const checkCandidates = useCandidateCheck(
     env,
     open && perms.all('node.agent:write', 'env.settings:read'),
@@ -148,6 +174,7 @@ function EnvironmentEnrollment({ env, open, prefill, onClose }: EnrollProps) {
         name: vals.name.trim(),
         address: vals.address.trim(),
         environment: vals.environment.id,
+        arch: vals.arch,
         nodeId: prefill?.nodeId,
       })
       // 票据仅留在当前抽屉，不把签发响应存入共享的 mutation 缓存。
@@ -158,6 +185,7 @@ function EnvironmentEnrollment({ env, open, prefill, onClose }: EnrollProps) {
       setIssued({
         id: record.id,
         expiresAt: record.expiresAt,
+        arch: vals.arch,
         ticket: bound ? buildEnrollTicket(origin, record) : null,
       })
     },
@@ -270,7 +298,7 @@ function EnvironmentEnrollment({ env, open, prefill, onClose }: EnrollProps) {
           <Form
             form={form}
             clearOnDestroy
-            initialValues={{ name: prefill?.name, address: prefill?.address }}
+            initialValues={{ name: prefill?.name, address: prefill?.address, arch: 'amd64' }}
             disabled={issue.isPending}
             onFinish={(values) => {
               if (!issue.isPending) issue.mutate(values)
@@ -296,6 +324,16 @@ function EnvironmentEnrollment({ env, open, prefill, onClose }: EnrollProps) {
               <Input maxLength={64} />
             </Form.Item>
             <EnvironmentCandidate env={env} field="environment" />
+            <Form.Item name="arch" label={E.arch} extra={E.archHint}>
+              <Segmented<AgentArch>
+                aria-label={E.arch}
+                options={ARCHES.map((arch) => ({
+                  value: arch,
+                  label: missing(arch) ? E.archMissing(E.arches[arch]) : E.arches[arch],
+                  disabled: missing(arch),
+                }))}
+              />
+            </Form.Item>
           </Form>
         ) : (
           <div className="flex flex-col gap-4">
@@ -308,10 +346,10 @@ function EnvironmentEnrollment({ env, open, prefill, onClose }: EnrollProps) {
                 command={
                   <>
                     <div className="flex flex-wrap items-center gap-2">
-                      <a href={agentDownloadUrl(env)} download>
+                      <a href={agentDownloadUrl(env, issued.arch)} download>
                         <Button variant="outline">
                           <Download aria-hidden />
-                          {E.downloadAgent}
+                          {E.downloadAgent(E.arches[issued.arch])}
                         </Button>
                       </a>
                     </div>

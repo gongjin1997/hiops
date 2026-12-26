@@ -16,6 +16,7 @@ export const assetKeys = {
   models: (env: string) => [env, 'assets', 'models'] as const,
   nodes: (env: string) => [env, 'assets', 'nodes'] as const,
   enrollments: (env: string) => [env, 'assets', 'enrollments'] as const,
+  agentBuilds: (env: string) => [env, 'assets', 'agent-builds'] as const,
   saltMasters: (env: string) => [env, 'assets', 'salt', 'masters'] as const,
   saltBindings: (env: string) => [env, 'assets', 'salt', 'bindings'] as const,
   saltFiles: (env: string) => [env, 'assets', 'salt', 'files'] as const,

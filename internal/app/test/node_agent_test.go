@@ -5,6 +5,8 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
+	"debug/elf"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 
@@ -993,13 +995,13 @@ const enrollmentTestPath = testNativeAPI + "/environments/main/node-enrollments"
 
 func enrollmentFixture(t *testing.T) (*Server, http.Handler, *http.Cookie, string) {
 	t.Helper()
-	const binary = "trusted agent release fixture"
+	const program = "trusted agent release fixture"
 	file := filepath.Join(t.TempDir(), "hiops-agent")
-	if err := os.WriteFile(file, []byte(binary), 0700); err != nil {
+	if err := os.WriteFile(file, []byte(program), 0700); err != nil {
 		t.Fatal(err)
 	}
 	s, h := projectionServer(t, Options{EnrollmentAgentBinary: file, LegacyAppID: "enrollment-installed-app"})
-	return s, h, loginProjectionUser(t, h, "admin"), tokenDigest(binary)
+	return s, h, loginProjectionUser(t, h, "admin"), tokenDigest(program)
 }
 
 func enrollmentAgentCall(t *testing.T, h http.Handler, path, node, token string, in any) *httptest.ResponseRecorder {
@@ -1762,4 +1764,64 @@ func TestAgentReportUpgradeFrom196Postgres(t *testing.T) {
 			t.Fatal("changed historical node", preserved, err)
 		}
 	}
+}
+
+// elfHeader 只有程序文件头，足够平台认出 CPU 架构。
+func elfHeader(machine elf.Machine, note string) []byte {
+	raw := make([]byte, 64)
+	copy(raw, "\x7fELF\x02\x01\x01")
+	binary.LittleEndian.PutUint16(raw[16:], uint16(elf.ET_EXEC))
+	binary.LittleEndian.PutUint16(raw[18:], uint16(machine))
+	binary.LittleEndian.PutUint32(raw[20:], 1)
+	binary.LittleEndian.PutUint16(raw[52:], 64)
+	return append(raw, note...)
+}
+
+func TestEnrollmentServesEachArchitecturePostgres(t *testing.T) {
+	x86, arm := elfHeader(elf.EM_X86_64, "x86"), elfHeader(elf.EM_AARCH64, "arm")
+	file := filepath.Join(t.TempDir(), "hiops-agent")
+	for name, raw := range map[string][]byte{file: x86, file + "-linux-arm64": arm} {
+		if err := os.WriteFile(name, raw, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, h := projectionServer(t, Options{EnrollmentAgentBinary: file, LegacyAppID: "enrollment-installed-app"})
+	admin := loginProjectionUser(t, h, "admin")
+
+	var builds struct {
+		Items []struct {
+			Arch, SHA256 string
+			SizeBytes    int64
+		}
+	}
+	identityRequest(t, h, "GET", enrollmentTestPath+"/agent/builds", nil, admin, 200, &builds)
+	if len(builds.Items) != 2 || builds.Items[0].Arch != "amd64" || builds.Items[0].SHA256 != tokenDigest(string(x86)) ||
+		builds.Items[1].Arch != "arm64" || builds.Items[1].SHA256 != tokenDigest(string(arm)) || builds.Items[1].SizeBytes != int64(len(arm)) {
+		t.Fatalf("可下载的程序不对：%+v", builds.Items)
+	}
+	for query, want := range map[string][]byte{"": x86, "?arch=amd64": x86, "?arch=arm64": arm} {
+		w := identityRequest(t, h, "GET", enrollmentTestPath+"/agent"+query, nil, admin, 200, nil)
+		if !bytes.Equal(w.Body.Bytes(), want) || w.Header().Get("X-HiOPS-Agent-SHA256") != tokenDigest(string(want)) {
+			t.Fatalf("%q 下载到的不是对应架构的程序", query)
+		}
+	}
+	identityRequest(t, h, "GET", enrollmentTestPath+"/agent?arch=loong64", nil, admin, 400, nil)
+	identityRequest(t, h, "POST", enrollmentTestPath, nodeEnrollmentInput{Name: "arch-bad", Address: "192.0.2.90", Environment: "staging", Arch: "loong64"}, admin, 422, nil)
+
+	// ARM 的凭证只认 ARM 程序，拿 x86 程序来领会被拒绝。
+	record := issueEnrollmentFixture(t, h, enrollmentTestPath, admin, nodeEnrollmentInput{Name: "arch-arm", Address: "192.0.2.91", Environment: "staging", Arch: "arm64"})
+	secret := strings.Repeat("7", 64)
+	expectEnrollmentCode(t, enrollmentAgentCall(t, h, agentproto.EnrollClaimPath, "", record.Token, enrollmentClaim(record, tokenDigest(string(x86)), secret)), 409)
+	expectEnrollmentCode(t, enrollmentAgentCall(t, h, agentproto.EnrollClaimPath, "", record.Token, enrollmentClaim(record, tokenDigest(string(arm)), secret)), 200)
+
+	// 没放 ARM 程序的平台：不列出来，也不签发领不了的凭证。
+	if err := os.Remove(file + "-linux-arm64"); err != nil {
+		t.Fatal(err)
+	}
+	identityRequest(t, h, "GET", enrollmentTestPath+"/agent/builds", nil, admin, 200, &builds)
+	if len(builds.Items) != 1 || builds.Items[0].Arch != "amd64" {
+		t.Fatalf("没有的架构不该列出：%+v", builds.Items)
+	}
+	identityRequest(t, h, "GET", enrollmentTestPath+"/agent?arch=arm64", nil, admin, 404, nil)
+	identityRequest(t, h, "POST", enrollmentTestPath, nodeEnrollmentInput{Name: "arch-none", Address: "192.0.2.92", Environment: "staging", Arch: "arm64"}, admin, 422, nil)
 }

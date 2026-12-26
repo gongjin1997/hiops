@@ -347,7 +347,18 @@ export const assets = {
     credential: '接入凭证',
     warning: (time: string) =>
       `接入凭证只显示这一次，${time} 前有效。丢失后撤销这条记录，重新生成。`,
-    downloadAgent: '下载 Go Agent',
+    downloadAgent: (arch: string) => `下载 hiops-agent（${arch}）`,
+    arch: 'CPU 架构',
+    arches: { amd64: 'x86_64', arm64: 'ARM64' },
+    archHint:
+      '在目标机执行 uname -m：显示 x86_64 选 x86_64（英特尔、AMD、海光、兆芯），显示 aarch64 选 ARM64（鲲鹏、飞腾）。',
+    archMissing: (arch: string) => `${arch}（安装包未带）`,
+    install: '安装方式',
+    installUser: '当前账号',
+    installSystem: '系统服务（root）',
+    installUserHint: '用目标机的当前账号执行，装成这个账号的服务。只能用这个账号的权限跑任务。',
+    installSystemHint:
+      '用 root 执行，开机自启，能切换执行账号。CentOS 7 没有用户级服务，只能选这一项。',
     steps: '在目标机上执行',
     copyCommand: '复制命令',
     copyFailed: '未能复制，请手动复制下方命令。',

@@ -129,6 +129,14 @@ if [[ -z "$enrollment_binary" ]];then
 fi
 enrollment_binary="$(realpath "$enrollment_binary")"
 export HIOPS_SERVER_AGENT_BINARY=/enrollment/hiops-agent
+# ARM 主机用的节点程序放在主程序旁边，发行包里有，源码构建默认不带。
+enrollment_arm_mount=()
+if [[ -f "$root/bin/hiops-agent-linux-arm64" && ! -e "$enrollment_binary-linux-arm64" ]];then
+ install -m700 "$root/bin/hiops-agent-linux-arm64" "$enrollment_binary-linux-arm64"
+fi
+if [[ -f "$enrollment_binary-linux-arm64" ]];then
+ enrollment_arm_mount=(--mount "type=bind,src=$enrollment_binary-linux-arm64,dst=/enrollment/hiops-agent-linux-arm64,readonly")
+fi
 
 delivery_mount=()
 kit_src="${HIOPS_DELIVERY_KIT_ROOT:-}"
@@ -193,6 +201,7 @@ container_settings api_env "${api_settings[@]}"
 launch hiops "$api" ./cmd/hiops \
   --mount "type=bind,src=$state/secrets,dst=/run/secrets,readonly" \
   --mount "type=bind,src=$enrollment_binary,dst=/enrollment/hiops-agent,readonly" \
+  "${enrollment_arm_mount[@]}" \
   --mount "type=bind,src=$software_store,dst=/host-software" \
   --mount "type=bind,src=$state/download-stage,dst=/download-stage" \
   "${delivery_mount[@]}" "${site_mount[@]}" "${api_env[@]}"

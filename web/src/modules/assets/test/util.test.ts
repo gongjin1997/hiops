@@ -86,7 +86,11 @@ describe('assets/util', () => {
     expect(httpCmd).not.toMatch(/--(server|name|address|target|token-file)\b/)
     expect(httpCmd).not.toContain('--token ')
 
+    const rootCmd = buildEnrollCommand('https://ops.example.com', 'system')
+    expect(rootCmd).toContain('chown 0:0 ./enroll-ticket.json &&')
+    expect(rootCmd).toContain('--ticket-file ./enroll-ticket.json --system &&')
     const httpsCmd = buildEnrollCommand('https://ops.example.com')
+    expect(httpsCmd).not.toContain('--system')
     expect(httpsCmd).not.toContain('--allow-http')
   })
 })

@@ -51,6 +51,7 @@ type Options = {
   delay?: Promise<void>
   wrongTarget?: boolean
   failRevoke?: boolean
+  arches?: string[]
 }
 
 function mount(options: Options = {}) {
@@ -65,6 +66,7 @@ function mount(options: Options = {}) {
     exact: true,
     closed: 0,
     issues: 0,
+    arch: '',
     revoked: 0,
     cached: false,
     leaked: false,
@@ -99,12 +101,22 @@ function mount(options: Options = {}) {
     const path = new URL(url, 'http://localhost').pathname
     if (init.method === 'GET' && path.endsWith('/deployment-targets'))
       return Response.json({ items: [target, alternate] })
+    if (init.method === 'GET' && path.endsWith('/node-enrollments/agent/builds'))
+      return Response.json({
+        items: (options.arches ?? ['amd64', 'arm64']).map((arch) => ({
+          arch,
+          sha256: '0'.repeat(64),
+          sizeBytes: 1,
+        })),
+      })
     if (init.method === 'GET' && path.endsWith('/node-enrollments')) {
       return Response.json({ items: row.expiresAt && path.includes('/lab/') ? [row] : [] })
     }
     if (init.method === 'POST' && path === '/api/v1/environments/lab/node-enrollments') {
       result.issues++
-      row.environment = JSON.parse(String(init.body)).environment
+      const body = JSON.parse(String(init.body))
+      row.environment = body.environment
+      result.arch = body.arch
       await options.delay
       row.expiresAt = new Date(Date.now() + (options.ttl ?? 900_000)).toISOString()
       return Response.json(
@@ -336,5 +348,36 @@ it('确认框打开期间到期，取消关闭也无法找回已清除的值', a
   confirm('取消')
   await screen.findByText('生成接入凭证')
   expect(f.result.closed).toBe(0)
+  f.clean()
+})
+
+it('按目标机的 CPU 架构签发凭证，并下载同一架构的程序', async () => {
+  const f = mount()
+  fireEvent.click(screen.getByRole('radio', { name: 'ARM64' }))
+  await issue()
+  await waitFor(() => expect(f.shown()).toBe(true))
+  expect(f.result.arch).toBe('arm64')
+  const link = screen.getByRole('button', { name: '下载 hiops-agent（ARM64）' }).closest('a')
+  expect(link?.getAttribute('href')).toContain('/node-enrollments/agent?arch=arm64')
+  f.unmount()
+  f.clean()
+})
+
+it('安装包没带的架构不能选', async () => {
+  const f = mount({ arches: ['amd64'] })
+  const arm = await screen.findByRole('radio', { name: 'ARM64（安装包未带）' })
+  expect((arm as HTMLButtonElement).disabled).toBe(true)
+  f.clean()
+})
+
+it('选系统服务后，命令换成 root 的装法', async () => {
+  const f = await displayed()
+  expect(document.querySelector('pre')?.textContent).not.toContain('--system')
+  fireEvent.click(screen.getByRole('radio', { name: '系统服务（root）' }))
+  expect(document.querySelector('pre')?.textContent).toBe(
+    buildEnrollCommand(window.location.origin, 'system'),
+  )
+  expect(screen.getByText(/CentOS 7 没有用户级服务/)).toBeTruthy()
+  f.unmount()
   f.clean()
 })

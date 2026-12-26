@@ -1,6 +1,8 @@
 // 执行节点（internal/node）：hiops-agent 节点、连通检查、本地服务动作、主机接入。
 import { useQuery } from '@tanstack/react-query'
 import type {
+  AgentBuild,
+  AgentBuildList,
   AgentRuntimeReport,
   CatalogNode,
   CatalogNodeCredential,
@@ -183,6 +185,7 @@ export const issueEnrollment = (
     name: string
     address: string
     environment: string
+    arch?: AgentArch
     nodeId?: string
     replaceCredential?: boolean
   },
@@ -191,5 +194,18 @@ export const issueEnrollment = (
 export const revokeEnrollment = (env: string, id: string) =>
   api.post<Enrollment>(envApi(env, `/node-enrollments/${enc(id)}/revoke`), {})
 
-/** Go Agent 发行文件的下载地址（需要登录会话，浏览器直接下载）。 */
-export const agentDownloadUrl = (env: string) => apiUrl(envApi(env, '/node-enrollments/agent'))
+export type AgentArch = AgentBuild['arch']
+
+/** 平台能下载到的 hiops-agent，每种 CPU 架构一份。 */
+export const useAgentBuilds = (env: string, enabled = true) =>
+  useQuery({
+    queryKey: assetKeys.agentBuilds(env),
+    queryFn: () => api.get<AgentBuildList>(envApi(env, '/node-enrollments/agent/builds')),
+    select: (d) => d.items,
+    enabled,
+    retry: false,
+  })
+
+/** hiops-agent 的下载地址（需要登录会话，浏览器直接下载）。 */
+export const agentDownloadUrl = (env: string, arch: AgentArch) =>
+  apiUrl(envApi(env, `/node-enrollments/agent?arch=${arch}`))

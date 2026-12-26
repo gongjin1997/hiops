@@ -127,6 +127,16 @@ export interface Actor {
   username: string;
 }
 
+export interface AgentBuild {
+  arch: "amd64" | "arm64";
+  sha256: string;
+  sizeBytes: number;
+}
+
+export interface AgentBuildList {
+  items: AgentBuild[];
+}
+
 export interface AgentRuntimeReport {
   envId: string;
   lastLegacyPollAt?: string;
@@ -2522,6 +2532,7 @@ export interface NodeAgentMaintenanceView {
 
 export interface NodeEnrollmentRequest {
   address: string;
+  arch?: "amd64" | "arm64";
   environment?: string;
   name: string;
   nodeId?: string;
@@ -5582,6 +5593,9 @@ export interface APIPaths {
   };
   "/environments/{project}/node-enrollments/agent": {
     get: { operationId: "getEnvironmentsProjectNodeEnrollmentsAgent"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{project}/node-enrollments/agent/builds": {
+    get: { operationId: "listEnrollmentAgentBuilds"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{project}/node-enrollments/{id}": {
     get: { operationId: "getEnvironmentsProjectNodeEnrollmentsId"; scope: "environment"; error: ErrorEnvelope };

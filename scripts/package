@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build a Linux amd64 offline distribution from a clean Git checkout.
+# Build a Linux amd64 offline distribution, with hiops-agent for amd64 and arm64 hosts, from a clean Git checkout.
 set -euo pipefail
 umask 077
 if [[ $# -lt 1 || $# -gt 2 || -z "$1" ]]; then
@@ -73,6 +73,15 @@ for program in hiops hiops-agent hiops-upgrader; do
   grep -Fxq "版本: $version" < <(sed -E 's/^(程序|产品)版本:/版本:/' <<<"$info")
   printf '%s\n' "$info"
 done
+# 平台只在 amd64 上运行，但要给 ARM 主机发节点程序。这里跑不了 ARM 程序，改为核对构建信息。
+arm="$bundle/bin/hiops-agent-linux-arm64"
+CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -mod=readonly -buildvcs=true -trimpath \
+  -ldflags "-s -w -X hiops/internal/httpx.BuildVersion=$version -X hiops/internal/httpx.BuildTime=$built" \
+  -o "$arm" ./cmd/hiops-agent
+for want in "vcs.revision=$commit" vcs.modified=false GOARCH=arm64 CGO_ENABLED=0; do
+  go version -m "$arm" | grep -Fq "$want"
+done
+grep -aFq "$built" "$arm"
 clean
 schema=$("$bundle/bin/hiops" version | sed -n 's/^数据库结构版本: v\([0-9]*\)$/\1/p')
 [[ "$schema" =~ ^[1-9][0-9]*$ && "$schema" -le 100000 ]]
