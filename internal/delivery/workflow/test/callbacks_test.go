@@ -257,6 +257,10 @@ func TestDeliveryAttemptBindingPostgres(t *testing.T) {
 	reject()
 	planExec(t, h.DB, `UPDATE exec_steps SET input_json='{"serviceName":"svc"}'`)
 	read(1)
+	// A second, even unattempted, target makes the SQL alias ambiguous.
+	planExec(t, h.DB, `INSERT INTO exec_targets(id,run_id,step_id,target_kind,target_key) VALUES('extra','r','s','external','sqlTool:another')`)
+	reject()
+	planExec(t, h.DB, `DELETE FROM exec_targets WHERE id='extra'`)
 	if _, err := svc.ResolvePlanItem(ctx, h.EnvID, "p", "abandon-item", "i", "matched", "tester", "Tester", "user"); err != nil {
 		t.Fatal(err)
 	}

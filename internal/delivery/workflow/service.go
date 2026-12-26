@@ -337,7 +337,7 @@ func loadProjectDetails(ctx context.Context, q queryRunner, proj *Project) error
 	if err != nil {
 		return err
 	}
-	if err := populatePlanItemAttempts(ctx, q, items); err != nil {
+	if err := populatePlanItemAttempts(ctx, q, proj.EnvID, proj.ID, items); err != nil {
 		return err
 	}
 	waivers, err := loadWaiversWith(ctx, q, proj.ID)
@@ -2488,11 +2488,14 @@ func (s *Service) ResolvePlanItem(ctx context.Context, envID, projectID, mode, p
 	}
 
 	var targetID string
-	err = s.DB.QueryRowContext(ctx, `SELECT t.id`+planReceiptJoin+`
+	err = s.DB.QueryRowContext(ctx, `WITH targets AS (`+planReceiptTargets+`)
+ SELECT t.id FROM delivery_v2_plan_items i
+ JOIN targets t ON t.run_id=i.execution_id AND t.step_id=i.execution_step_id
+    AND t.target_kind=i.target_kind AND t.target_key=i.target_key
  JOIN delivery_v2_projects p ON p.id=i.project_id AND p.env_id=i.env_id AND p.execution_run_id=i.execution_id
- WHERE i.id=$1 AND i.env_id=$2 AND i.project_id=$3 AND r.id=$4 AND s.id=$5
+ WHERE i.id=$4 AND i.env_id=$2 AND i.project_id=$3 AND t.run_id=$5
  AND i.target_key=$6 AND i.service_name=$7 AND p.status NOT IN ('accepted','abandoned')`,
-		planItemID, envID, projectID, execID, stepID, targetKey, svcName).Scan(&targetID)
+		pq.StringArray{stepID}, envID, projectID, planItemID, execID, targetKey, svcName).Scan(&targetID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Project{}, &GateError{Status: http.StatusConflict, Message: "未找到与计划项匹配的执行目标，请刷新工程后核对"}
 	}
@@ -2564,33 +2567,41 @@ func (s *Service) ResolvePlanItem(ctx context.Context, envID, projectID, mode, p
 	return s.GetProject(ctx, envID, projectID)
 }
 
-func populatePlanItemAttempts(ctx context.Context, q queryRunner, items []PlanItem) error {
-	ids := make([]string, 0, len(items))
-	byID := make(map[string]*PlanItem, len(items))
+func populatePlanItemAttempts(ctx context.Context, q queryRunner, envID, projectID string, items []PlanItem) error {
+	seen := make(map[string]bool)
+	var steps pq.StringArray
+	byTarget := make(map[receiptKey]*PlanItem, len(items))
 	for i := range items {
 		it := &items[i]
-		if it.ExecutionStepID != "" && it.ExecutionID != "" {
-			ids = append(ids, it.ID)
-			byID[it.ID] = it
+		if it.ExecutionStepID == "" || it.ExecutionID == "" {
+			continue
 		}
+		if !seen[it.ExecutionStepID] {
+			seen[it.ExecutionStepID] = true
+			steps = append(steps, it.ExecutionStepID)
+		}
+		byTarget[receiptKey{it.ExecutionStepID, it.TargetKind, it.TargetKey}] = it
 	}
-	if len(ids) == 0 {
+	if len(steps) == 0 {
 		return nil
 	}
-	rows, err := q.QueryContext(ctx, `SELECT i.id,a.attempt_no,a.status,a.external_ref,a.message,a.started_at,a.finished_at`+planReceiptJoin+`
- JOIN exec_attempts a ON a.target_id=t.id AND a.step_id=s.id AND a.run_id=r.id
- WHERE i.id=ANY($1::text[]) ORDER BY a.attempt_no,a.started_at`, pq.StringArray(ids))
+	rows, err := q.QueryContext(ctx, `WITH targets AS MATERIALIZED (`+planReceiptTargets+`)
+ SELECT t.run_id,t.step_id,t.target_kind,t.target_key,
+        a.attempt_no,a.status,a.external_ref,a.message,a.started_at,a.finished_at
+ FROM targets t JOIN exec_attempts a ON a.target_id=t.id AND a.step_id=t.step_id AND a.run_id=t.run_id
+ ORDER BY a.attempt_no,a.started_at`, steps, envID, projectID)
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var id string
+		var key receiptKey
+		var run string
 		var att PlanItemAttempt
-		if err := rows.Scan(&id, &att.AttemptNo, &att.Status, &att.ExternalRef, &att.Message, &att.StartedAt, &att.FinishedAt); err != nil {
+		if err := rows.Scan(&run, &key.owner, &key.kind, &key.key, &att.AttemptNo, &att.Status, &att.ExternalRef, &att.Message, &att.StartedAt, &att.FinishedAt); err != nil {
 			return err
 		}
-		if it := byID[id]; it != nil {
+		if it := byTarget[key]; it != nil && it.ExecutionID == run {
 			it.Attempts = append(it.Attempts, att)
 		}
 	}

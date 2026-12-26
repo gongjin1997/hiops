@@ -135,16 +135,20 @@ func (x planReceipts) lookup(it *PlanItem) (planReceipt, string, string) {
 // History and operator commands must select the same target as planTarget.
 // A one-target step alone is never proof of ownership. Retained successful
 // items can display an earlier run but commands also check the active run.
-const planReceiptJoin = `
- FROM delivery_v2_plan_items i
- JOIN exec_runs r ON r.id=i.execution_id AND r.env_id=i.env_id AND r.kind='delivery_plan' AND r.source_ref=i.project_id
- JOIN exec_steps s ON s.id=i.execution_step_id AND s.run_id=r.id
- JOIN exec_targets t ON t.step_id=s.id AND t.run_id=r.id AND (
-    (s.executor_type<>'sqlTool' AND t.target_kind=i.target_kind AND t.target_key=i.target_key)
-    OR (s.executor_type='sqlTool' AND i.target_kind='database' AND t.target_kind='external'
-        AND i.target_key='database:'||(s.input_json->>'serviceName')
-        AND t.target_key IN (i.target_key,'sqlTool:'||s.step_key)
-        AND NOT EXISTS (SELECT 1 FROM exec_targets other WHERE other.step_id=s.id AND other.id<>t.id)))`
+// Expand each execution step once. Joining items to every target before
+// resolving the SQL alias can produce a quadratic join on rolling steps.
+const planReceiptTargets = `
+ SELECT t.id,t.run_id,t.step_id,
+    CASE WHEN s.executor_type='sqlTool' THEN 'database' ELSE t.target_kind END AS target_kind,
+    CASE WHEN s.executor_type='sqlTool' THEN 'database:'||(s.input_json->>'serviceName') ELSE t.target_key END AS target_key
+ FROM exec_targets t
+ JOIN exec_steps s ON s.id=t.step_id AND s.run_id=t.run_id
+ JOIN exec_runs r ON r.id=t.run_id
+ WHERE t.step_id=ANY($1::text[]) AND r.env_id=$2 AND r.source_ref=$3 AND r.kind='delivery_plan'
+   AND (s.executor_type<>'sqlTool' OR
+     (t.target_kind='external' AND coalesce(s.input_json->>'serviceName','')<>''
+      AND t.target_key IN ('database:'||(s.input_json->>'serviceName'),'sqlTool:'||s.step_key)
+      AND NOT EXISTS (SELECT 1 FROM exec_targets other WHERE other.step_id=s.id AND other.id<>t.id)))`
 
 // syncPlanReceipts uses the items already locked by syncExecution. Rewriting
 // a subset is an error: receipt, inventory and project changes share the
