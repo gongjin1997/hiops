@@ -37,7 +37,8 @@ const panel = () => screen.findByRole('heading', { name: P.title })
 it('没有节点权限时不去读节点，在不在线看主机资料，也没有操作', async () => {
   const { reads } = mount('overview')
   await panel()
-  expect(screen.getByText(statusOf('agent', 'online').label)).toBeTruthy()
+  // 左栏摘要和 hiops-agent 分区各写一次
+  expect(screen.getAllByText(statusOf('agent', 'online').label)).toHaveLength(2)
   expect(reads('/nodes')).toBe(0)
   expect(screen.queryByRole('button', { name: P.rotate })).toBeNull()
 })

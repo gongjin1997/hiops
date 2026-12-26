@@ -52,7 +52,7 @@ const bar = () => within(screen.getByRole('region', { name: /已选/ }))
 const ask = async () => within(await screen.findByRole('dialog'))
 const closed = () => waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
 
-it('名称进详情；业务节点、状态、通道都写明；列可以自己选', async () => {
+it('名称进详情；业务节点、状态、在不在线都写明；列可以自己选', async () => {
   mount()
   const r = await row('app-01')
   expect(r.getByRole('link', { name: 'app-01' }).getAttribute('href')).toBe(
@@ -60,7 +60,7 @@ it('名称进详情；业务节点、状态、通道都写明；列可以自己�
   )
   expect(r.getByText('模块')).toBeTruthy()
   expect(r.getByText(msg.status.hostLifecycle.active)).toBeTruthy()
-  expect(r.getByText('hiops-agent')).toBeTruthy()
+  expect(r.getByText(msg.status.agent.online)).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: msg.common.columnSettings }))
   const columns = await screen.findByRole('list', { name: msg.common.columnSettings })
   const region = within(columns).getByRole('checkbox', { name: H.cols.region })

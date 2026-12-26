@@ -117,7 +117,7 @@ export function KindName({
   )
 }
 
-/** 种类标签：图标加名称，不写文字时用字典里的名称。tone 在名称后面加一个状态点（通道在线、离线）。 */
+/** 种类标签：图标加名称，不写文字时用字典里的名称。tone 在后面加一个状态点（在线、离线）。 */
 export function KindTag({
   kind,
   children,

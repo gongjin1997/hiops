@@ -69,7 +69,7 @@ export const ops = {
     size: '内容大小',
     sizeValue: (lines: number, bytes: number) => `${lines} 行，${bytes} 字节`,
     emptyContent: '空文件',
-    overwriteNote: '目标路径的同名普通文件将被覆盖，请先确认已备份。',
+    overwriteNote: '目标路径的同名文件会被直接覆盖。要留底，勾上“覆盖前备份原文件”。',
     backup: '覆盖前备份原文件',
     backupNote: '目标路径有同名文件时，先在同一目录留一份备份再覆盖。备份文件名见执行结果。',
     confirmTitle: (path: string) => `确认分发到 ${path}？`,
