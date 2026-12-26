@@ -178,7 +178,7 @@ type InventoryExternalEvent struct {
 type PrecheckItem struct {
 	ID          string          `json:"id"`
 	RunID       string          `json:"runId"`
-	Category    string          `json:"category"` // node_online, port_check, connectivity_db, connectivity_store, deploy_mode, params_valid, k8s_cluster, planning_hosts, certificate_expiry
+	Category    string          `json:"category"`
 	TargetHost  string          `json:"targetHost,omitempty"`
 	ServiceName string          `json:"serviceName,omitempty"`
 	CheckName   string          `json:"checkName"`

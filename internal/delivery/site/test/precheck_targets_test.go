@@ -91,3 +91,65 @@ func TestTargetHostsMergeOrder(t *testing.T) {
 		t.Fatal("target list aliases a binding")
 	}
 }
+
+// The maintenance advisory is an observation, not a failure or a waiver.
+// Keep it independent from the current heartbeat and from the gate digest.
+func TestPrecheckMaintenanceWarningPostgres(t *testing.T) {
+	h, pv, _ := scopedPrecheckPlan(t)
+	ctx := t.Context()
+	target := h.Agents[0]
+	check := func() site.PrecheckRun { return runScopedPrecheck(t, h, pv.ID) }
+	before := check()
+	if !before.GateSatisfied {
+		t.Fatalf("initial precheck has %d failed items", before.FailedCount)
+	}
+	if _, err := h.DB.ExecContext(ctx, `INSERT INTO node_agents(id,project_id,name,environment,address,token_hash,last_seen)
+ VALUES('unrelated-agent',$1,'ghost-offline-host','staging','192.0.2.20','test',now())`, h.EnvID); err != nil {
+		t.Fatal(err)
+	}
+	db := h.EnvDB()
+	if _, err := db.ExecContext(ctx, `INSERT INTO cmdb_instances(kind,id,payload) VALUES
+ ('cmdb_host_t','in-scope',jsonb_build_object('id','in-scope','go_node_id',$1::text,'lifecycle_status','maintenance')),
+ ('cmdb_host_t','out-of-scope','{"id":"out-of-scope","go_node_id":"unrelated-agent","lifecycle_status":"maintenance"}')`, target.NodeID); err != nil {
+		t.Fatal(err)
+	}
+	allowed := func() {
+		t.Helper()
+		if ok, issues := h.Server.SiteService().CheckServicesPrecheckGate(ctx, h.EnvID, pv.ID, []string{"cfg-core"}); !ok || len(issues) != 0 {
+			t.Fatalf("maintenance blocked deployment: %+v", issues)
+		}
+	}
+	allowed()
+	during := check()
+	warning := func(it site.PrecheckItem) bool {
+		return it.Category == "node_maintenance" && it.TargetHost == target.Name && it.ServiceName == "cfg-core" &&
+			it.Status == site.PrecheckWarning && strings.Contains(it.Message, "维护") && strings.Contains(string(it.Details), target.NodeID)
+	}
+	if !during.GateSatisfied || during.WarningCount != before.WarningCount+1 || !slices.ContainsFunc(during.Items, warning) {
+		t.Fatalf("expected exactly one maintenance warning, before %d after %d, failures %d", before.WarningCount, during.WarningCount, during.FailedCount)
+	}
+	if slices.ContainsFunc(during.Items, func(it site.PrecheckItem) bool { return it.TargetHost == "ghost-offline-host" }) {
+		t.Fatal("unrelated maintenance leaked into project precheck")
+	}
+	allowed()
+	var latest site.PrecheckRun
+	h.API(http.MethodGet, "/api/v1/environments/"+h.EnvID+"/site/prechecks/latest?versionId="+pv.ID+"&projectId=d05-proj", nil, http.StatusOK, &latest)
+	if latest.ID != during.ID || !slices.ContainsFunc(latest.Items, warning) {
+		t.Fatal("stored precheck lost its maintenance warning")
+	}
+	h.StopAgent(target)
+	if _, err := h.DB.ExecContext(ctx, "UPDATE node_agents SET last_seen=now()-interval '1 hour' WHERE id=$1", target.NodeID); err != nil {
+		t.Fatal(err)
+	}
+	offline := check()
+	if offline.GateSatisfied || !hasFailedNode(offline, target.Name) || !slices.ContainsFunc(offline.Items, warning) {
+		t.Fatal("maintenance must not mask an offline agent")
+	}
+	if _, err := db.ExecContext(ctx, `UPDATE cmdb_instances SET payload=payload || '{"lifecycle_status":"active"}' WHERE id='in-scope'`); err != nil {
+		t.Fatal(err)
+	}
+	after := check()
+	if slices.ContainsFunc(after.Items, warning) || !hasFailedNode(after, target.Name) {
+		t.Fatal("maintenance ended but the agent is still offline")
+	}
+}

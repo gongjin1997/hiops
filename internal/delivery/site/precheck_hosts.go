@@ -28,9 +28,10 @@ type precheckHosts struct {
 	services     map[string][]string
 	environments map[string]string
 	nodes        map[string][]precheckNode
+	maintenance  map[string]bool
 }
 
-func (s *Service) readPrecheckHosts(ctx context.Context, envID string, bindings []ServiceBinding, scope []string) (precheckHosts, error) {
+func (s *Service) readPrecheckHosts(ctx context.Context, envID string, bindings []ServiceBinding, scope []string, includeMaintenance bool) (precheckHosts, error) {
 	h := precheckHosts{services: map[string][]string{}, environments: map[string]string{}, nodes: map[string][]precheckNode{}}
 	for _, b := range bindings {
 		if len(scope) > 0 && !slices.Contains(scope, b.ServiceName) {
@@ -45,13 +46,27 @@ func (s *Service) readPrecheckHosts(ctx context.Context, envID string, bindings 
 	if len(h.names) == 0 {
 		return h, nil
 	}
-	rows, err := s.DB.QueryContext(ctx, `SELECT n.name,n.id,coalesce(n.address,''),coalesce(n.environment,''),
+	// Read lifecycle advisories only when producing a report. They share a
+	// snapshot with the node identities but never invalidate a valid gate.
+	query := s.DB.QueryContext
+	var tx *sql.Tx
+	if includeMaintenance {
+		var err error
+		tx, err = s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
+		if err != nil {
+			return h, err
+		}
+		defer tx.Rollback()
+		query = tx.QueryContext
+	}
+	rows, err := query(ctx, `SELECT n.name,n.id,coalesce(n.address,''),coalesce(n.environment,''),
  n.disabled_at IS NOT NULL,`+hostref.NodeRetired("n")+`,coalesce(n.token_hash,'')<>'',n.last_seen
  FROM node_agents n WHERE n.project_id=$1 AND n.name=ANY($2) ORDER BY n.name,n.id`, envID, pq.Array(h.names))
 	if err != nil {
 		return h, err
 	}
 	defer rows.Close()
+	var ids []string
 	for rows.Next() {
 		var name string
 		var n precheckNode
@@ -59,8 +74,22 @@ func (s *Service) readPrecheckHosts(ctx context.Context, envID string, bindings 
 			return h, err
 		}
 		h.nodes[name] = append(h.nodes[name], n)
+		if includeMaintenance && !n.retired && !n.disabled && n.registered {
+			ids = append(ids, n.id)
+		}
 	}
-	return h, rows.Err()
+	if err = rows.Err(); err != nil || len(ids) == 0 {
+		return h, err
+	}
+	maintenance, err := hostref.MaintenanceNodes(ctx, tx, envID, ids)
+	if err != nil {
+		return h, err
+	}
+	h.maintenance = make(map[string]bool, len(maintenance))
+	for _, id := range maintenance {
+		h.maintenance[id] = true
+	}
+	return h, nil
 }
 
 func (h precheckHosts) check(now time.Time, addItem func(category, host, service, name, status, message string, details any)) {
@@ -96,6 +125,10 @@ func (h precheckHosts) check(now time.Time, addItem func(category, host, service
 				addItem("planning_hosts", host, service, "部署规划主机检查", PrecheckFailed,
 					fmt.Sprintf("主机 %s 属于部署目标 %s，与服务 %s 选择的 %s 不一致，请核对部署参数", host, node.environment, service, env), nil)
 			}
+		}
+		if h.maintenance[node.id] {
+			addItem("node_maintenance", host, label, "主机维护状态", PrecheckWarning,
+				fmt.Sprintf("主机 %s 正在维护，请核对维护安排。这条提醒不阻止部署。", host), map[string]any{"nodeId": node.id})
 		}
 		if !node.seen.Valid || now.Sub(node.seen.Time) > agentproto.OnlineWindow {
 			addItem("node_online", host, label, "主机接入与在线检查", PrecheckFailed, fmt.Sprintf("主机 %s 节点当前离线或心跳超时", host), nil)

@@ -72,7 +72,7 @@ func (s *Service) computePrecheckInputDigest(ctx context.Context, envID, version
 	if err != nil {
 		return "", err
 	}
-	hosts, err := s.readPrecheckHosts(ctx, envID, plan.Bindings, scope)
+	hosts, err := s.readPrecheckHosts(ctx, envID, plan.Bindings, scope, false)
 	if err != nil {
 		return "", err
 	}
@@ -340,7 +340,7 @@ func (s *Service) RunProjectPrecheck(ctx context.Context, envID, versionID, proj
 		}
 	}
 
-	targets, err := s.readPrecheckHosts(ctx, envID, plan.Bindings, scope)
+	targets, err := s.readPrecheckHosts(ctx, envID, plan.Bindings, scope, true)
 	if err != nil {
 		return PrecheckRun{}, fmt.Errorf("查询环境节点失败: %w", err)
 	}
