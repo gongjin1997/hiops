@@ -286,7 +286,7 @@ FROM cmdb_instances WHERE kind='cmdb_host_t' AND id='provision-asset'`).Scan(&st
 // --- from node_peer_probe_test.go ---
 func TestNodePeerProbeUsesActualSourceAgentPostgres(t *testing.T) {
 	t.Run("current", func(t *testing.T) { exercisePeerSource(t, checkCurrentPeerSource) })
-	t.Run("originalConnectionAndSalt", func(t *testing.T) { exercisePeerSource(t, checkOriginalPeerSource) })
+	t.Run("originalConnection", func(t *testing.T) { exercisePeerSource(t, checkOriginalPeerSource) })
 }
 
 type peerSample struct {
@@ -457,13 +457,6 @@ func checkOriginalPeerSource(t *testing.T, f peerSample) {
 		reached["sourceIp"] != "127.0.0.2" || reached["target"] != net.JoinHostPort("127.0.0.1", strconv.Itoa(port)) {
 		t.Fatal(reached, accepted.Load())
 	}
-	tokenReply := f.original(originalSaltAPI+"/login", portalInput{"hostList": []string{"peer-source"}})
-	token := tokenReply["return"].([]any)[0].(map[string]any)["token"].(string)
-	salt := f.original(originalSaltAPI, portalInput{"fun": "test.remote", "tgt": []string{"source"}, "token": token,
-		"targetIps": []string{net.JoinHostPort("127.0.0.1", strconv.Itoa(port))}})
-	if salt["data"].([]any)[0].(map[string]any)["code"] != float64(0) || accepted.Load() != 2 {
-		t.Fatal(salt, accepted.Load())
-	}
 	history := request("GET", httpx.APIV1Prefix+"/environments/main/peer-probes/"+reached["id"].(string), nil, 200)
 	if history["status"] != "reachable" || history["sourceNode"] != "peer-source" || history["targetNode"] != "peer-target" {
 		t.Fatal(history)
@@ -477,7 +470,7 @@ func checkOriginalPeerSource(t *testing.T, f peerSample) {
 	}
 	var receipts int
 	if err := db.QueryRow(`SELECT count(*) FROM node_peer_probes WHERE project_id='main'
- AND source_node='peer-source' AND target_node='peer-target' AND finished_at IS NOT NULL`).Scan(&receipts); err != nil || receipts != 4 {
+ AND source_node='peer-source' AND target_node='peer-target' AND finished_at IS NOT NULL`).Scan(&receipts); err != nil || receipts != 3 {
 		t.Fatal(receipts, err)
 	}
 }
@@ -1705,7 +1698,7 @@ func TestCompatibilityTrafficPostgres(t *testing.T) {
 	paths := map[string]string{
 		"agent": legacyAgentPrefix + "/heartbeat", "apiAlias": legacyAPIV1Prefix + "/me", "projectsAlias": "/api/v1/projects/main/nodes", "deliveryTrack1": wire.Prefix + "/progress",
 		"archiveImage": wire.RuleFoundationPrefix + "uploadImage", "saltHistory": wire.FoundationAPI + "basicom/job/log",
-		"connection": originalConnection, "salt": originalSaltAPI + "/login", "portal": "/healthy", "other": httpx.LegacyPrefix + "/private-marker",
+		"connection": originalConnection, "salt": retiredSaltAPI + "/login", "portal": "/healthy", "other": httpx.LegacyPrefix + "/private-marker",
 	}
 	for _, p := range paths {
 		r := httptest.NewRequest("GET", p+"?q=private-marker", nil)

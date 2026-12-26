@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"strconv"
 	"strings"
 	"time"
 
@@ -83,92 +82,60 @@ func (s *Service) authorizeIACInstallActor(ctx context.Context, tx *sql.Tx, orde
 }
 
 func (s *Service) admitModelIACInstall(ctx context.Context, tx *sql.Tx, order deploy.IACInstallOrder,
-	targets []deploy.IACInstallTarget) (deploy.IACInstallBinding, error) {
-	var binding deploy.IACInstallBinding
+	targets []deploy.IACInstallTarget) (deploy.IACInstallAssets, error) {
 	if order.Project != s.LegacyProject() || order.App != s.LegacyAppID() ||
 		!ValidModelIACInstallAction(order.Action) || order.ModelJob == "" || order.ModelTask == "" {
-		return binding, installMinionDenied
+		return nil, installMinionDenied
 	}
 	if err := cmdb.LockIACInstallCatalog(ctx, tx, order.App); err != nil {
-		return binding, err
+		return nil, err
 	}
 	if err := store.LockReleaseProject(ctx, tx, order.Project); err != nil {
-		return binding, err
+		return nil, err
 	}
 	return s.queueIACInstallMinion(ctx, tx, order, targets)
 }
 
 func (s *Service) queueIACInstallMinion(ctx context.Context, tx *sql.Tx, order deploy.IACInstallOrder,
-	targets []deploy.IACInstallTarget) (deploy.IACInstallBinding, error) {
-	var binding deploy.IACInstallBinding
+	targets []deploy.IACInstallTarget) (deploy.IACInstallAssets, error) {
 	allowed, err := s.authorizeIACInstallActor(ctx, tx, order, true)
 	if err != nil {
-		return binding, err
+		return nil, err
 	}
 	if !allowed {
-		return binding, installMinionDenied
+		return nil, installMinionDenied
 	}
-	master, err := iacInstallMaster(ctx, tx, order.MasterIP)
-	if err != nil {
-		return binding, err
-	}
-	if master == "" {
-		return binding, deploy.IACInstallRejection("masterIp 须对应当前环境唯一登记的主控地址")
-	}
-	binding.Master, binding.Assets = master, make(map[string]string, len(targets))
+	assets := make(deploy.IACInstallAssets, len(targets))
 	for _, target := range targets {
 		if !ValidIACInstallOrigin(order, target.ID) {
-			return binding, installMinionDenied
+			return nil, installMinionDenied
 		}
 		node, err := iacInstallNode(ctx, tx, order.Project, target)
 		if err != nil {
-			return binding, err
+			return nil, err
 		}
 		if node == "" {
-			return binding, deploy.IACInstallRejection("主机名称和地址须对应同一已登记受管节点")
+			return nil, deploy.IACInstallRejection("主机名称和地址须对应同一已登记受管节点")
 		}
-		binding.Assets[target.ID], err = cmdb.IACInstallAsset(ctx, tx, order.App, target.Name, target.Address)
+		assets[target.ID], err = cmdb.IACInstallAsset(ctx, tx, order.App, target.Name, target.Address)
 		if catalog.IsBusinessError(err) {
-			return binding, deploy.IACInstallRejection("本应用主机名称、地址冲突或无法登记")
+			return nil, deploy.IACInstallRejection("本应用主机名称、地址冲突或无法登记")
 		}
 		if err != nil {
-			return binding, err
+			return nil, err
 		}
 		if _, err := s.QueueNodeProvisionTx(ctx, tx, order.Project, order.Actor, node, "install", "", target.ID); err != nil {
 			var rejected *httpx.ReleaseError
 			if errors.As(err, &rejected) {
-				return binding, deploy.IACInstallRejection(rejected.Message)
+				return nil, deploy.IACInstallRejection(rejected.Message)
 			}
-			return binding, err
+			return nil, err
 		}
 	}
-	return binding, nil
+	return assets, nil
 }
 
 const installMinionDenied = deploy.IACInstallRejection("只有本环境应用的有效管理员可创建节点安装")
-
-func iacInstallMaster(ctx context.Context, tx *sql.Tx, address string) (string, error) {
-	if address == "" {
-		return "", nil
-	}
-	rows, err := tx.QueryContext(ctx, `SELECT id,revision FROM node_salt_masters
- WHERE address=$1::inet ORDER BY id LIMIT 2 FOR SHARE`, address)
-	if err != nil {
-		return "", err
-	}
-	defer rows.Close()
-	if !rows.Next() {
-		return "", rows.Err()
-	}
-	var id, revision int64
-	if err := rows.Scan(&id, &revision); err != nil {
-		return "", err
-	}
-	if rows.Next() {
-		return "", nil
-	}
-	return strconv.FormatInt(id, 10) + "/" + strconv.FormatInt(revision, 10), rows.Err()
-}
 
 func iacInstallNode(ctx context.Context, tx *sql.Tx, project string, target deploy.IACInstallTarget) (string, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT id,name,address,token_hash FROM node_agents WHERE project_id=$1 AND disabled_at IS NULL AND retired_at IS NULL
@@ -228,20 +195,20 @@ func (s *Service) AuthorizeIACInstallClaim(ctx context.Context, tx *sql.Tx, agen
 			return errIACInstallClaimBusy
 		}
 		var deadline string
-		err = tx.QueryRowContext(ctx, `SELECT p.payload->>'createdBy',p.payload->>'masterIp',p.payload->>'masterBinding',p.payload->>'deadline',
+		err = tx.QueryRowContext(ctx, `SELECT p.payload->>'createdBy',p.payload->>'deadline',
  c.payload->>'host',c.payload->>'hostIp',c.payload->>'assetId',
  coalesce(p.payload->>'modelAction',''),coalesce(p.payload->>'modelJob',''),coalesce(p.payload->>'modelTask','')
  FROM deploy_stack_tasks c JOIN deploy_stacks p ON p.family='iac_job_t' AND p.id=c.payload->>'parentJobId'
  WHERE c.family='iac_sub_job_t' AND c.id=$1 AND c.payload->>'project'=$2 AND c.payload->>'appid'=$3
  AND c.payload->>'type'='installMinion' AND c.payload->>'status'='running' AND p.payload->>'project'=$2 AND p.payload->>'appid'=$3
  AND p.payload->>'executor'=$4`, id, order.Project, order.App, deploy.IACInstallMinionExecutor).
-			Scan(&order.Actor, &order.MasterIP, &order.MasterBinding, &deadline, &expected.Name, &expected.Address, &expected.AssetID,
+			Scan(&order.Actor, &deadline, &expected.Name, &expected.Address, &expected.AssetID,
 				&order.Action, &order.ModelJob, &order.ModelTask)
 		if err != nil {
 			return err
 		}
 		order.Deadline, err = time.Parse(time.RFC3339Nano, deadline)
-		if err != nil || order.MasterBinding == "" || !ValidIACInstallOrigin(order, id) {
+		if err != nil || !ValidIACInstallOrigin(order, id) {
 			return sql.ErrNoRows
 		}
 		if strings.HasPrefix(id, deploy.ModelInstallIDPrefix) {
@@ -262,13 +229,6 @@ func (s *Service) AuthorizeIACInstallClaim(ctx context.Context, tx *sql.Tx, agen
 			if !allowed {
 				return sql.ErrNoRows
 			}
-		}
-		master, err := iacInstallMaster(ctx, tx, order.MasterIP)
-		if err != nil {
-			return err
-		}
-		if master != order.MasterBinding {
-			return sql.ErrNoRows
 		}
 		asset, err := cmdb.IACInstallAsset(ctx, tx, order.App, expected.Name, expected.Address)
 		if catalog.IsBusinessError(err) {
@@ -329,13 +289,6 @@ func (s *Service) ObserveIACInstallMinion(ctx context.Context, tx *sql.Tx, order
 	if !authorized {
 		return "invalid_binding", expireQueuedIACInstall(ctx, tx, order, target)
 	}
-	master, err := iacInstallMaster(ctx, tx, order.MasterIP)
-	if err != nil {
-		return "", err
-	}
-	if master == "" || master != order.MasterBinding {
-		return "invalid_binding", expireQueuedIACInstall(ctx, tx, order, target)
-	}
 	node, err := iacInstallNode(ctx, tx, order.Project, target)
 	if err != nil {
 		return "", err
@@ -373,13 +326,7 @@ func (s *Service) ObserveIACInstallMinion(ctx context.Context, tx *sql.Tx, order
 	case !current:
 		return "invalid_binding", expireQueuedIACInstall(ctx, tx, order, target)
 	case healthy:
-		// The model report's pip is the registered master ID. The standalone
-		// IaC component retains its original address and existing-asset rules.
-		masterRef, fromModel := order.MasterIP, order.ModelJob != ""
-		if fromModel {
-			masterRef, _, _ = strings.Cut(master, "/")
-		}
-		err := cmdb.ReportIACInstallAsset(ctx, tx, order.App, order.Actor, asset, target.Name, target.Address, masterRef, fromModel)
+		err := cmdb.ReportIACInstallAsset(ctx, tx, order.App, order.Actor, asset, target.Name, target.Address)
 		if catalog.IsBusinessError(err) {
 			return "invalid_binding", nil
 		}

@@ -403,9 +403,9 @@ type kernelAgentTarget struct {
 }
 
 // resolveKernelAgentTargetTx enforces unified host-channel resolution (Go Agent only,
-// fail-closed on Salt-only hosts, retired CMDB/inventory/node assets, or duplicate nodes).
+// fail-closed on hosts without hiops-agent, retired CMDB/inventory/node assets, or duplicate nodes).
 func resolveKernelAgentTargetTx(ctx context.Context, tx *sql.Tx, envID, host string) (kernelAgentTarget, error) {
-	resolved, err := execpkg.ResolveHostChannelsTx(ctx, tx, envID, []execpkg.Target{{HostName: host, Environment: envID}}, false)
+	resolved, err := execpkg.ResolveHostChannelsTx(ctx, tx, envID, []execpkg.Target{{HostName: host, Environment: envID}})
 	if err != nil {
 		if errors.Is(err, execpkg.ErrHostRetired) {
 			return kernelAgentTarget{}, fmt.Errorf("目标主机 %s 已停用或退役，拒绝执行", host)

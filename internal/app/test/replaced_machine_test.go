@@ -42,7 +42,7 @@ func TestReplacedMachinePostgres(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer tx.Rollback()
-		return exec.ResolveHostChannelsTx(t.Context(), tx, "main", []exec.Target{{HostName: name, Address: address}}, false)
+		return exec.ResolveHostChannelsTx(t.Context(), tx, "main", []exec.Target{{HostName: name, Address: address}})
 	}
 	scope := func(ref string) error {
 		return node.RequireHostsInEnvironment(context.Background(), s.DB, "main", []string{ref}, envDB)

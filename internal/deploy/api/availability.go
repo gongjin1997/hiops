@@ -27,6 +27,8 @@ type stepAvailability struct {
 	databases map[string]bool
 }
 
+const noOnlineAgentReason = "本环境还没有在线的 hiops-agent"
+
 func listedStep(d execution.ExecutorDescriptor) bool {
 	return d.Implemented && !d.Deprecated && !d.InternalOnly
 }
@@ -35,7 +37,7 @@ func (s *Service) loadStepAvailability(ctx context.Context, envID string, envDB 
 	if s.ControlDB == nil || envDB == nil || s.ExecutionService == nil || s.ExecutionService.Registry == nil {
 		return nil, errors.New("部署步骤可用性检查未初始化")
 	}
-	var agent, salt, script, synced bool
+	var agent, script, synced bool
 	var clusterConfig []byte
 	err := s.ControlDB.QueryRowContext(ctx, `SELECT
 		EXISTS(SELECT 1 FROM node_agents WHERE project_id=$1 AND disabled_at IS NULL AND retired_at IS NULL AND last_seen >= now() - `+agentproto.OnlineWindowSQL+`),
@@ -43,9 +45,7 @@ func (s *Service) loadStepAvailability(ctx context.Context, envID string, envDB 
 	if err != nil {
 		return nil, err
 	}
-	err = envDB.QueryRowContext(ctx, `SELECT
-		EXISTS(SELECT 1 FROM node_salt_masters),
-		EXISTS(SELECT 1 FROM ops_scripts WHERE appid=$1 AND script_status='approved')`, appID).Scan(&salt, &script)
+	err = envDB.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM ops_scripts WHERE appid=$1 AND script_status='approved')`, appID).Scan(&script)
 	if err != nil {
 		return nil, err
 	}
@@ -101,8 +101,8 @@ func (s *Service) loadStepAvailability(ctx context.Context, envID string, envDB 
 			if d.Type == "script" {
 				d.Requires = append(d.Requires, "registered_script")
 			}
-			if !agent && !salt {
-				d.UnavailableReason = "本环境还没有在线的执行节点或 Salt 主控"
+			if !agent {
+				d.UnavailableReason = noOnlineAgentReason
 				d.FixPath = "/console/env/" + envID + "/assets/nodes"
 			} else if d.Type == "script" && !script {
 				d.UnavailableReason = "本环境还没有可用的已登记脚本"
@@ -128,7 +128,7 @@ func (s *Service) loadStepAvailability(ctx context.Context, envID string, envDB 
 				d.UnavailableReason = hoststep.MissingKey
 				d.FixPath = "/console/admin/environments/" + envID
 			case !agent:
-				d.UnavailableReason = "本环境还没有在线的 Go Agent"
+				d.UnavailableReason = noOnlineAgentReason
 				d.FixPath = "/console/env/" + envID + "/assets/nodes"
 			case !script || !synced:
 				d.UnavailableReason = "请登记执行账号及 Shell 脚本并同步至在线 Go Agent"

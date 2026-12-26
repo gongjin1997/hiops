@@ -222,7 +222,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-it('现代整栈命令仅采信独立 commandBinding 与整组 Go Agent，不依赖 checkBinding 且拒绝 Salt/混合/错属', () => {
+it('现代整栈命令仅采信独立 commandBinding 与整组 Go Agent，不依赖 checkBinding 且拒绝其他通道和错属主机', () => {
   // 独立于 checkBinding 和 members：无状态检查、无 checkBinding、members 为空时仍可按 commandTargets 启用命令
   const view = project(
     { ...opsView, checkBinding: undefined, members: [], bindingState: 'unverified' },
@@ -233,20 +233,20 @@ it('现代整栈命令仅采信独立 commandBinding 与整组 Go Agent，不依
   expect(view.commandBinding).toBe(binding1)
   expect(view.ready).toBe(false)
 
-  // 现代 Salt 或混合组整组不可用，保留闭集原因，拒绝未审核原因文本
-  const saltReason = S.unavailableReasons[0]
-  const saltView = project(
+  // 有成员没有接入时整组不可用，保留闭集原因，拒绝未审核原因文本
+  const reason = S.unavailableReasons[0]
+  const refusedView = project(
     {
       ...opsView,
       commandExecutionAvailable: false,
       commandBinding: undefined,
       commandTargets: [],
-      commandUnavailableReason: saltReason,
+      commandUnavailableReason: reason,
     },
     ctx,
   )!
-  expect(saltView.commandReady).toBe(false)
-  expect(saltView.commandUnavailableReason).toBe(saltReason)
+  expect(refusedView.commandReady).toBe(false)
+  expect(refusedView.commandUnavailableReason).toBe(reason)
 
   const untrusted = project(
     {
@@ -266,11 +266,11 @@ it('现代整栈命令仅采信独立 commandBinding 与整组 Go Agent，不依
     { commandBinding: 'A'.repeat(64) },
     { commandBinding: 'short' },
     { commandTargets: [] },
-    { commandTargets: [commandTargets[0], { ...commandTargets[1], channel: 'salt' }] },
+    { commandTargets: [commandTargets[0], { ...commandTargets[1], channel: 'other' }] },
     { commandTargets: [commandTargets[0], commandTargets[0]] },
     { commandTargets: [commandTargets[0], { ...commandTargets[1], hostName: 'node-a' }] },
     { commandTargets: [{ ...commandTargets[0], appId: 'other' }] },
-    { commandTarget: { memberId: stack.id, hostName: 'node-a', channel: 'salt' } },
+    { commandTarget: { memberId: stack.id, hostName: 'node-a', channel: 'other' } },
   ]) {
     expect(project({ ...opsView, ...bad }, ctx)?.commandReady).toBe(false)
   }
@@ -288,11 +288,11 @@ it('现代受理与逐机投影核对绑定、目标集合、汇总状态、可�
     stillBound(job, ctx, project({ ...opsView, commandTargets: [commandTargets[0]] }, ctx)!),
   ).toBe(false)
 
-  // 受理缺机、错绑定、Salt 通道或混用单机 receipt 一律拒绝
+  // 受理缺机、错绑定、其他通道或混用单机 receipt 一律拒绝
   for (const badAck of [
     { commandBinding: binding2 },
     { receipts: ack.receipts.slice(0, 1) },
-    { receipts: [{ ...ack.receipts[0], channel: 'salt' }, ack.receipts[1]] },
+    { receipts: [{ ...ack.receipts[0], channel: 'other' }, ack.receipts[1]] },
     { receipts: [{ ...ack.receipts[0], targetId: 'tgt-2' }, ack.receipts[1]] },
     { receipt: ack.receipts[0] },
   ]) {
@@ -421,8 +421,8 @@ it('409 绑定漂移不自动重试，刷新后需按新 commandBinding 重新�
   expect(posts).toEqual([{ expectedBinding: binding1 }, { expectedBinding: binding2 }])
 })
 
-it('现代 Salt/混合组不可用时显示闭集原因并禁用命令与查询入口', async () => {
-  const saltReason = S.unavailableReasons[0]
+it('有成员没有接入时显示闭集原因并禁用命令与查询入口', async () => {
+  const reason = S.unavailableReasons[0]
   mount({
     ops: () =>
       reply({
@@ -430,10 +430,10 @@ it('现代 Salt/混合组不可用时显示闭集原因并禁用命令与查询�
         commandExecutionAvailable: false,
         commandBinding: undefined,
         commandTargets: [],
-        commandUnavailableReason: saltReason,
+        commandUnavailableReason: reason,
       }),
   })
-  await screen.findByText(saltReason)
+  await screen.findByText(reason)
   expect(screen.getByRole<HTMLButtonElement>('button', { name: runLabel }).disabled).toBe(true)
   expect(screen.queryByText(L.lookup)).toBeNull()
 })

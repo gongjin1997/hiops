@@ -93,8 +93,7 @@ func (s *Service) readSystemIntegrationsStatus(w http.ResponseWriter, r *http.Re
 	upRow, upFound, _ := loadIntegrationRow(ctx, s.DB, IntegrationScopePlatform, IntegrationKindUpstreamDefaults)
 	upView := rowToIntegrationView(IntegrationScopePlatform, IntegrationKindUpstreamDefaults, "platform", upRow, upFound)
 
-	// Live DB counts for Salt masters, gateway upstreams, SSO providers, notification channels.
-	saltMasterCount := s.countActiveSaltMasters(ctx)
+	// Live DB counts for gateway upstreams, SSO providers, notification channels.
 	envUpstreamCount := s.countActiveGatewayUpstreams(ctx)
 	ssoEnabledCount, ssoKind := s.readSSOIntegrationState(ctx)
 	notifyEnabledCount, notifyLastStatus, notifyLastMsg, notifyLastAt, err := notification.IntegrationState(ctx, s.controlDB())
@@ -104,7 +103,6 @@ func (s *Service) readSystemIntegrationsStatus(w http.ResponseWriter, r *http.Re
 	}
 
 	secView, _ := s.loadSecuritySettingsView(ctx)
-	saltView, _ := s.loadSaltSettingsView(ctx)
 	rtView, _, _ := ReadRuntimeSettings(ctx, s.DB)
 	retView, _ := retention.LoadPolicy(ctx, s.DB)
 
@@ -154,10 +152,6 @@ func (s *Service) readSystemIntegrationsStatus(w http.ResponseWriter, r *http.Re
 	if !regView.Configured && regConfigured {
 		regStatus, regLabel = "configured_untested", "已配置未测试"
 	}
-
-	// Salt status: configured when any Salt master is registered in DB.
-	saltConfigured := saltMasterCount > 0
-	saltStatus, saltLabel := computeIntegrationStatus(saltConfigured, saltConfigured, "untested")
 
 	// Upstreams status: configured when platform upstream_defaults or environment gateway_upstreams exist.
 	upstreamsConfigured := upView.Configured || envUpstreamCount > 0
@@ -240,19 +234,6 @@ func (s *Service) readSystemIntegrationsStatus(w http.ResponseWriter, r *http.Re
 			LastTestMessage: delivView.LastTestMessage,
 			LastTestedAt:    delivView.LastTestedAt,
 			Summary:         delivView.Config,
-		},
-		"salt": {
-			Key:         "salt",
-			Name:        "Salt 主控",
-			Category:    "salt",
-			Configured:  saltConfigured,
-			Enabled:     saltConfigured,
-			Status:      saltStatus,
-			StatusLabel: saltLabel,
-			Summary: map[string]any{
-				"masterCount":        saltMasterCount,
-				"errorKeywordsCount": len(saltView.ErrorKeywords),
-			},
 		},
 		"upstreams": {
 			Key:             IntegrationKindUpstreamDefaults,
@@ -364,12 +345,11 @@ func (s *Service) readSystemIntegrationsStatus(w http.ResponseWriter, r *http.Re
 			"guardWired": []string{
 				"sendAPI", "objectStore", "registry", "serviceCheck",
 				"notificationWebhook", "notificationSMTP", "componentURL", "fileSignature",
-				"saltMaster", "gatewayUpstream", "ssoOIDC", "k8sCluster",
+				"gatewayUpstream", "ssoOIDC", "k8sCluster",
 			},
 		},
 		"systemSettings": map[string]any{
 			"security":  secView,
-			"salt":      saltView,
 			"runtime":   rtView,
 			"retention": retView,
 		},
@@ -389,20 +369,11 @@ func (s *Service) readSystemIntegrationsStatus(w http.ResponseWriter, r *http.Re
 		"securityPosture": map[string]any{
 			"sshPasswordExecDisabled":    true,
 			"basementChannelRetired":     true,
-			"saltCheckReadOnlyKeyList":   true,
-			"saltManagedRoot":            "/opt/hiops/files/",
-			"saltRemoteCopyMaxBytes":     32 << 20,
 			"operationLogParamsRedacted": true,
 			"operationLogAESGCMEnabled":  strings.TrimSpace(s.credentialKey()) != "" || workKeyLen == 16 || workKeyLen == 24 || workKeyLen == 32,
 		},
 		"externalProviders": providers,
 	})
-}
-
-func (s *Service) countActiveSaltMasters(ctx context.Context) int {
-	var count int
-	_ = s.DB.QueryRowContext(ctx, `SELECT count(*) FROM master_configs`).Scan(&count)
-	return count
 }
 
 func (s *Service) countActiveGatewayUpstreams(ctx context.Context) int {

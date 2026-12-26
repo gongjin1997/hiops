@@ -146,7 +146,6 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 	s.commandParamsRoute(reg)
 	s.repositoryRoutes(reg)
 	base := "/environments/{project}/ops"
-	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/salt-jobs/{job}/history", Permission: perm.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "ops", OperationID: "getSaltJobHistory", Summary: "按原 Salt 作业号查询脱敏任务与恢复日志", Response: SaltJobHistory{}}, s.saltJobHistory)
 	if s.ExecutionService != nil && s.ExecutionService.Registry != nil {
 		s.ExecutionService.Registry.MustRegister(collect.Executor{DB: s.ControlDB, Key: s.CredentialKey})
 	}

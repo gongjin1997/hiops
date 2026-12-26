@@ -1112,12 +1112,12 @@ func TestExtractExplicitCheckTargetHostsIgnoresHeuristicParamNames(t *testing.T)
 	}
 
 	// Explicit check targetHosts takes priority.
-	if got := ExtractExplicitCheckTargetHosts([]string{"app-1", "salt-1"}, cfgWithRelease); len(got) != 2 || got[0] != "app-1" || got[1] != "salt-1" {
+	if got := ExtractExplicitCheckTargetHosts([]string{"app-1", "app-2"}, cfgWithRelease); len(got) != 2 || got[0] != "app-1" || got[1] != "app-2" {
 		t.Fatalf("expected explicit targetHosts, got %v", got)
 	}
 }
 
-func TestEngineeringServiceChecksMixedAgentAndSaltThroughDispatch(t *testing.T) {
+func TestEngineeringServiceChecksReportHostsWithoutAgent(t *testing.T) {
 	db := environmentTestDB(t)
 	ctx := context.Background()
 	credKey := strings.Repeat("6d", 32)
@@ -1153,20 +1153,18 @@ func TestEngineeringServiceChecksMixedAgentAndSaltThroughDispatch(t *testing.T) 
 	defer api.Close()
 	admin := loginProjectionUser(t, h, "admin")
 
-	// Seed 1 Go Agent host and 1 Salt-bound host in the same environment.
+	// One host has hiops-agent, the other is only a registered asset.
 	const (
 		agentNodeID = "mix-chk-agent-1"
 		agentHost   = "mix-agent-host"
 		agentToken  = "mix-check-agent-token-0123456789abcdef"
-		saltHost    = "mix-salt-host"
-		saltIP      = "10.33.0.20"
-		saltAssetID = "asset-mix-chk-salt-1"
+		bareHost    = "mix-bare-host"
 	)
 	if _, err := db.Exec(`INSERT INTO node_agents(id,project_id,name,address,environment,token_hash)
  VALUES($1,'main',$2,'127.0.0.1','staging',$3)`, agentNodeID, agentHost, tokenDigest(agentToken)); err != nil {
 		t.Fatal(err)
 	}
-	seedSaltHostFixture(t, s, credKey, "https://127.0.0.1:8000", "main", saltAssetID, saltHost, saltIP, saltHost)
+	seedHostAsset(t, s, "main", "asset-mix-chk-bare", bareHost, "10.33.0.20")
 
 	agentRoot := t.TempDir()
 	if err := os.Chmod(agentRoot, 0700); err != nil {
@@ -1188,11 +1186,10 @@ func TestEngineeringServiceChecksMixedAgentAndSaltThroughDispatch(t *testing.T) 
 		<-agentDone
 	}()
 
-	// 1. Mixed Go Agent + Salt TCP check dispatched via exec.TxRouter.DispatchTx:
-	//    Go Agent host passes, Salt host reports exact unsupported channel message.
+	// 1. The host with an agent runs the TCP check; the other one gets a clear failure.
 	var createdTCP map[string]any
 	identityRequest(t, h, http.MethodPost, "/api/v1/environments/main/checks", map[string]any{
-		"name":           "混合通道TCP检查",
+		"name":           "两台主机的TCP检查",
 		"scopeType":      observe.ScopeService,
 		"scopeId":        "mix-svc-1",
 		"stage":          "start",
@@ -1203,7 +1200,7 @@ func TestEngineeringServiceChecksMixedAgentAndSaltThroughDispatch(t *testing.T) 
 		"config": map[string]any{
 			"host":        "127.0.0.1",
 			"port":        tcpPort,
-			"targetHosts": []string{agentHost, saltHost},
+			"targetHosts": []string{agentHost, bareHost},
 		},
 	}, admin, http.StatusCreated, &createdTCP)
 	tcpCheckID := createdTCP["id"].(string)
@@ -1219,7 +1216,7 @@ func TestEngineeringServiceChecksMixedAgentAndSaltThroughDispatch(t *testing.T) 
 	}
 	identityRequest(t, h, http.MethodPost, "/api/v1/environments/main/checks/"+tcpCheckID+"/run", map[string]any{}, admin, http.StatusOK, &mixedRun)
 	if len(mixedRun.Results) != 2 {
-		t.Fatalf("expected 2 results (1 Go Agent + 1 Salt), got %+v", mixedRun)
+		t.Fatalf("expected 2 results (one per host), got %+v", mixedRun)
 	}
 	gotByHost := map[string]struct{ verdict, msg string }{}
 	for _, r := range mixedRun.Results {
@@ -1228,8 +1225,8 @@ func TestEngineeringServiceChecksMixedAgentAndSaltThroughDispatch(t *testing.T) 
 	if gotByHost[agentHost].verdict != observe.VerdictPassed {
 		t.Fatalf("expected Go Agent host %s to pass via Dispatch, got %+v", agentHost, gotByHost[agentHost])
 	}
-	if gotByHost[saltHost].verdict != observe.VerdictFailed || gotByHost[saltHost].msg != unsupportedCheckChannelMessage {
-		t.Fatalf("expected Salt host %s to report %q, got %+v", saltHost, unsupportedCheckChannelMessage, gotByHost[saltHost])
+	if gotByHost[bareHost].verdict != observe.VerdictFailed || gotByHost[bareHost].msg != engineering.HostWithoutAgentMessage {
+		t.Fatalf("expected host %s to report %q, got %+v", bareHost, engineering.HostWithoutAgentMessage, gotByHost[bareHost])
 	}
 
 	// 2. Node check without explicit targetHosts in an engineering service having
@@ -1278,7 +1275,7 @@ func TestEngineeringServiceChecksMixedAgentAndSaltThroughDispatch(t *testing.T) 
 		t.Fatalf("expected missing targetHosts with description/script/zip params to yield pending_config, got %s", startResultJSON)
 	}
 
-	// 3. Mixed Go Agent + Salt approved script check dispatches BOTH transport='agent' and transport='salt' via DispatchTx!
+	// 3. An approved script check queues the host with an agent and fails the other one at once.
 	scriptBody := "#!/bin/sh\necho mix-script-ok\n"
 	scriptDigest := releaseHash([]byte(scriptBody))
 	if _, err := envDB.Exec(`INSERT INTO ops_scripts(id,appid,script_name,type,content,sha256,execute_user,script_status,approved_by,approved_at)
@@ -1293,32 +1290,29 @@ func TestEngineeringServiceChecksMixedAgentAndSaltThroughDispatch(t *testing.T) 
 	zero := 0
 	scriptDef := observe.CheckDefinition{
 		ID: "chk-mix-script", Name: "混合脚本检查", CheckType: observe.CheckTypeScript, Executor: observe.ExecutorNode, TimeoutSeconds: 15,
-		Config: observe.CheckConfig{ScriptID: "mix-chk-script", ExecuteUser: "root", ExpectExitCode: &zero, TargetHosts: []string{agentHost, saltHost}},
+		Config: observe.CheckConfig{ScriptID: "mix-chk-script", ExecuteUser: "root", ExpectExitCode: &zero, TargetHosts: []string{agentHost, bareHost}},
 	}
 	targets, err := mainSrv.EngineeringService().ResolveNodeCheckTargets(ctx, tx, "main", scriptDef.Config.TargetHosts, nil)
 	if err != nil {
-		t.Fatalf("resolveNodeCheckTargets mixed agent+salt failed: %v", err)
+		t.Fatalf("resolveNodeCheckTargets failed: %v", err)
 	}
-	spec, content, err := mainSrv.EngineeringService().BuildServiceCheckWork(ctx, tx, "main", scriptDef)
+	spec, err := mainSrv.EngineeringService().BuildServiceCheckWork(ctx, tx, "main", scriptDef)
 	if err != nil {
 		t.Fatalf("buildServiceCheckWork failed: %v", err)
 	}
-	dispatched, immediate, err := mainSrv.EngineeringService().DispatchNodeServiceCheckTx(ctx, tx, "main", "main", "initial-admin", "run-mix-script", scriptDef, spec, content, targets, 1)
+	dispatched, immediate, err := mainSrv.EngineeringService().DispatchNodeServiceCheckTx(ctx, tx, "main", "main", "initial-admin", "run-mix-script", scriptDef, spec, targets, 1)
 	if err != nil {
-		t.Fatalf("dispatchNodeServiceCheckTx mixed script failed: %v", err)
+		t.Fatalf("dispatchNodeServiceCheckTx failed: %v", err)
 	}
-	if len(immediate) != 0 || len(dispatched) != 2 {
-		t.Fatalf("expected 2 queued channel jobs (agent + salt) and 0 immediate failures, got dispatched=%+v immediate=%+v", dispatched, immediate)
+	if len(dispatched) != 1 || len(immediate) != 1 || immediate[0].TargetHost != bareHost || immediate[0].Message != engineering.HostWithoutAgentMessage {
+		t.Fatalf("expected 1 queued job and 1 immediate failure, got dispatched=%+v immediate=%+v", dispatched, immediate)
 	}
-	var agentRows, saltRows int
-	if err := tx.QueryRow(`SELECT
- count(*) FILTER (WHERE transport='agent' AND node_name=$1),
- count(*) FILTER (WHERE transport='salt' AND node_name=$2)
- FROM ops_basic_targets WHERE job IN ($3,$4)`, agentHost, saltHost, dispatched[0].JobID, dispatched[1].JobID).Scan(&agentRows, &saltRows); err != nil {
+	var queued string
+	if err := tx.QueryRow(`SELECT string_agg(node_name||'/'||transport,',') FROM ops_basic_targets WHERE job=$1`, dispatched[0].JobID).Scan(&queued); err != nil {
 		t.Fatal(err)
 	}
-	if agentRows != 1 || saltRows != 1 {
-		t.Fatalf("expected 1 agent target and 1 salt target queued via DispatchTx, got agent=%d salt=%d", agentRows, saltRows)
+	if queued != agentHost+"/agent" {
+		t.Fatalf("expected only the agent host to be queued, got %s", queued)
 	}
 }
 
@@ -1332,7 +1326,7 @@ func TestModelInstallEngineeringOriginPostgres(t *testing.T) {
 			admin := loginProjectionUser(t, h, "admin")
 			actor := grantProjectionUser(t, h, admin, project, "minion-engineering-owner", "admin")
 			owner := loginProjectionUser(t, h, actor.Username)
-			const node, host, address, master = "engineering-install-node", "engineering-fixture", "192.0.2.71", "192.0.2.72"
+			const node, host, address = "engineering-install-node", "engineering-fixture", "192.0.2.71"
 			const token = "engineering-install-local-node-fixture"
 			exec := func(command string, args ...any) {
 				t.Helper()
@@ -1341,8 +1335,6 @@ func TestModelInstallEngineeringOriginPostgres(t *testing.T) {
 				}
 			}
 			exec(`INSERT INTO node_agents(id,project_id,name,environment,address,token_hash) VALUES($1,$2,$3,'staging',$4,$5)`, node, project, host, address, releaseHash([]byte(token)))
-			exec(`INSERT INTO node_salt_masters(endpoint,address,username,secret,properties,creator,updater)
- VALUES('https://192.0.2.72',$1,'fixture','unused'::bytea,'{}','fixture','fixture')`, master)
 			postAgent := func(path string, body any) portalInput {
 				t.Helper()
 				raw, err := json.Marshal(body)
@@ -1364,7 +1356,7 @@ func TestModelInstallEngineeringOriginPostgres(t *testing.T) {
 			var model portalInput
 			identityRequest(t, h, http.MethodPost, contract.Prefix+"/save", portalInput{
 				"amName": "工程节点安装", "amVersion": "1", "amType": "app", "share": "N",
-				"steps": []portalInput{{"stepType": "installMinion", "stepName": "安装", "masterIp": master,
+				"steps": []portalInput{{"stepType": "installMinion", "stepName": "安装",
 					"minionIp": address, "minionHostName": host, "outParam": "fixtureHosts", "timeOut": 90},
 					{"stepType": "startStep", "stepName": "后继"}},
 			}, owner, 200, &model)
@@ -1810,12 +1802,11 @@ func TestModelUpdateConfigEngineeringPermissionsPostgres(t *testing.T) {
 
 // --- from appmodel_script_sendapi_cancel_test.go ---
 func TestAppModelScriptAndSendAPIAndPauseResumePostgres(t *testing.T) {
-	if isolateSaltTestCA(t, t.Name()) {
+	if isolateTestCA(t, t.Name()) {
 		return
 	}
 	const app = "model-script-api-app"
 	credKey := strings.Repeat("84", 32)
-	mockSalt := newMockSaltServer(t)
 
 	var apiMu sync.Mutex
 	var apiHits []string
@@ -1834,7 +1825,7 @@ func TestAppModelScriptAndSendAPIAndPauseResumePostgres(t *testing.T) {
 	}))
 	defer apiSrv.Close()
 
-	scriptBody := "RESULT=salt-v96-ok\n"
+	scriptBody := "RESULT=script-ok\n"
 	sum := sha256.Sum256([]byte(scriptBody))
 	scriptDigest := hex.EncodeToString(sum[:])
 	rulesRaw, _ := json.Marshal([]contract.IACScriptRule{{
@@ -1857,7 +1848,11 @@ func TestAppModelScriptAndSendAPIAndPauseResumePostgres(t *testing.T) {
 		"outboundStrict":    true,
 		"outboundAllowlist": []string{"127.0.0.1"},
 	}, admin, http.StatusOK, nil)
-	seedSaltHostFixture(t, s, credKey, mockSalt.server.URL, app, "ms-asset-1", "ms-salt-1", "192.0.2.95", "ms-salt-minion-1")
+	const nodeID, nodeToken = "ms-node-1", "model-script-local-node-fixture"
+	if _, err := envDB.Exec(`INSERT INTO node_agents(id,project_id,name,address,environment,token_hash)
+ VALUES($1,'main','ms-host-1','192.0.2.95','staging',$2)`, nodeID, tokenDigest(nodeToken)); err != nil {
+		t.Fatal(err)
+	}
 
 	// Register a DB-backed HMAC-SHA256 API call rule via /api/v1 (P3-09, 方案 5.7).
 	const ruleSecret = "hiops-sendapi-hmac-secret-key"
@@ -1887,10 +1882,10 @@ func TestAppModelScriptAndSendAPIAndPauseResumePostgres(t *testing.T) {
 		}
 	}
 
-	// Model 1: script (Salt 3008.6 + exportParams) -> sendAPI (HiOPS HMAC-SHA256 + ${SCRIPT_OUT} + outParam)
+	// Model 1: script (hiops-agent + exportParams) -> sendAPI (HiOPS HMAC-SHA256 + ${SCRIPT_OUT} + outParam)
 	saveModel("model-script-api", []portalInput{
 		{
-			"stepName": "run-salt-script", "stepType": "script", "scriptType": "sh",
+			"stepName": "run-script", "stepType": "script", "scriptType": "sh",
 			"execUser": "appuser", "script": scriptBody, "hostInfos": "${hosts}",
 			"exportParams": []portalInput{{"key": "SCRIPT_OUT", "value": "RESULT"}},
 		},
@@ -1926,12 +1921,7 @@ func TestAppModelScriptAndSendAPIAndPauseResumePostgres(t *testing.T) {
 			if err := s.ReconcileLegacyAppDeploy(t.Context()); err != nil {
 				t.Fatal(err)
 			}
-			_, _ = envDB.Exec(`UPDATE node_basic_salt_ops SET next_attempt=clock_timestamp()-interval '1 second' WHERE phase<>'finished'`)
-			for range 3 {
-				if _, err := s.ProcessFoundationSaltOp(t.Context()); err != nil {
-					t.Fatal(err)
-				}
-			}
+			finishAgentScripts(t, h, nodeID, nodeToken, map[string]string{"RESULT": "script-ok"})
 		}
 	}
 
@@ -1939,7 +1929,7 @@ func TestAppModelScriptAndSendAPIAndPauseResumePostgres(t *testing.T) {
 	var deployOut portalInput
 	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsAppDeploy/api/deploy/deployApp", portalInput{
 		"jobName": "script-and-api", "amId": "model-script-api", "regions": "global", "timeOut": "300",
-		"inputParams": []portalInput{{"key": "hosts", "type": "hosts", "value": []portalInput{{"hostName": "ms-salt-1", "ip": "192.0.2.95"}}}},
+		"inputParams": []portalInput{{"key": "hosts", "type": "hosts", "value": []portalInput{{"hostName": "ms-host-1", "ip": "192.0.2.95"}}}},
 	}, admin, 200, &deployOut)
 	if deployOut["code"] != "200" {
 		t.Fatalf("deployApp failed: %+v", deployOut)
@@ -1952,7 +1942,7 @@ func TestAppModelScriptAndSendAPIAndPauseResumePostgres(t *testing.T) {
 		t.Fatalf("model-script-api status=%q err=%v", status, err)
 	}
 	apiMu.Lock()
-	if len(apiHits) != 1 || apiHits[0] != "POST /v1/deploy" || lastBody != `{"result":"salt-v96-ok"}` ||
+	if len(apiHits) != 1 || apiHits[0] != "POST /v1/deploy" || lastBody != `{"result":"script-ok"}` ||
 		len(lastSig) != 64 || lastHiopsDate == "" {
 		t.Fatalf("sendAPI verification failed: hits=%v body=%q sig=%q date=%q", apiHits, lastBody, lastSig, lastHiopsDate)
 	}
@@ -1995,7 +1985,7 @@ func TestAppModelScriptAndSendAPIAndPauseResumePostgres(t *testing.T) {
 	var pauseDeploy portalInput
 	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsAppDeploy/api/deploy/deployApp", portalInput{
 		"jobName": "pause-resume-test", "amId": "model-script-api", "regions": "global", "timeOut": "300",
-		"inputParams": []portalInput{{"key": "hosts", "type": "hosts", "value": []portalInput{{"hostName": "ms-salt-1", "ip": "192.0.2.95"}}}},
+		"inputParams": []portalInput{{"key": "hosts", "type": "hosts", "value": []portalInput{{"hostName": "ms-host-1", "ip": "192.0.2.95"}}}},
 	}, admin, 200, &pauseDeploy)
 	pauseJob := pauseDeploy["jobId"].(string)
 	// Stop immediately before any step executes!
@@ -2032,22 +2022,22 @@ func TestAppModelScriptAndSendAPIAndPauseResumePostgres(t *testing.T) {
 }
 
 func TestEngineeringDialingScriptAndBatchCancelPropagationPostgres(t *testing.T) {
-	if isolateSaltTestCA(t, t.Name()) {
-		return
-	}
 	const app = "eng-script-cancel-app"
 	credKey := strings.Repeat("93", 32)
-	mockSalt := newMockSaltServer(t)
 	s, h := previousProjection(t, Options{
 		LegacyAppID: app,
 		Delivery:    delivwire.Options{CredentialKey: credKey},
 	})
 	envDB := mainEnvDB(t, s)
 	admin := loginProjectionUser(t, h, "admin")
-	seedSaltHostFixture(t, s, credKey, mockSalt.server.URL, app, "eng-asset-1", "eng-salt-1", "192.0.2.96", "eng-salt-minion-1")
+	const nodeID, nodeToken = "eng-node-1", "engineering-script-local-node-fixture"
+	if _, err := envDB.Exec(`INSERT INTO node_agents(id,project_id,name,address,environment,token_hash)
+ VALUES($1,'main','eng-host-1','192.0.2.96','staging',$2)`, nodeID, tokenDigest(nodeToken)); err != nil {
+		t.Fatal(err)
+	}
 
-	// Seed a dialing AppModel with a built-in Salt script check ("uname -s").
-	dialModel := `{"amId":"dial-script-m","amName":"dial-script-m","amVersion":"1.0","amType":"app","appId":"` + app + `","steps":[{"stepName":"check-os","stepType":"script","scriptType":"sh","execUser":"root","script":"uname -s","hosts":["eng-salt-1"]}]}`
+	// Seed a dialing AppModel with a built-in script check ("uname -s").
+	dialModel := `{"amId":"dial-script-m","amName":"dial-script-m","amVersion":"1.0","amType":"app","appId":"` + app + `","steps":[{"stepName":"check-os","stepType":"script","scriptType":"sh","execUser":"root","script":"uname -s","hosts":["eng-host-1"]}]}`
 	if _, err := envDB.Exec(`INSERT INTO deploy_templates(family,id,payload) VALUES('dp_appmodel_t','dial-script-m',$1::jsonb)`, dialModel); err != nil {
 		t.Fatal(err)
 	}
@@ -2061,7 +2051,7 @@ func TestEngineeringDialingScriptAndBatchCancelPropagationPostgres(t *testing.T)
 		t.Fatal(err)
 	}
 
-	// 1. Trigger POST dialingtest and drive to real Salt script completion
+	// 1. Trigger POST dialingtest and drive it to completion
 	var dialOut portalInput
 	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/model/api/deploy/project/service/dialingtest?id=eng-svc-1", nil, admin, 200, &dialOut)
 	if dialOut["code"] != "200" {
@@ -2076,12 +2066,7 @@ func TestEngineeringDialingScriptAndBatchCancelPropagationPostgres(t *testing.T)
 		if err := s.ReconcileLegacyAppDeploy(t.Context()); err != nil {
 			t.Fatal(err)
 		}
-		_, _ = envDB.Exec(`UPDATE node_basic_salt_ops SET next_attempt=clock_timestamp()-interval '1 second' WHERE phase<>'finished'`)
-		for range 3 {
-			if _, err := s.ProcessFoundationSaltOp(t.Context()); err != nil {
-				t.Fatal(err)
-			}
-		}
+		finishAgentScripts(t, h, nodeID, nodeToken, nil)
 	}
 	var svcStage, svcStatus string
 	if err := envDB.QueryRow(`SELECT stage,status FROM delivery_service_logs WHERE id='eng-svc-1'`).Scan(&svcStage, &svcStatus); err != nil || svcStage != "test" || svcStatus != "success" {

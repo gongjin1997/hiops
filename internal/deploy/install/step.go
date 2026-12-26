@@ -27,7 +27,8 @@ func (s Service) CanInstallModelNode(ctx context.Context, tx *sql.Tx, app, actor
 }
 
 func DeploymentInstallSpec(step contract.Document) (contract.ModelInstallSpec, error) {
-	spec := contract.ModelInstallSpec{Master: step.String("masterIp"), Address: step.String("minionIp"), Name: step.String("minionHostName"), Output: step.String("outParam")}
+	// Older templates also carry masterIp. It named the Salt master and is ignored.
+	spec := contract.ModelInstallSpec{Address: step.String("minionIp"), Name: step.String("minionHostName"), Output: step.String("outParam")}
 	if err := ValidateInstallTarget(spec, true); err != nil {
 		return spec, err
 	}
@@ -53,7 +54,7 @@ func ValidateInstallTarget(spec contract.ModelInstallSpec, expressions bool) err
 		name, value string
 		valid       func(string) bool
 	}{
-		{"masterIp", spec.Master, ValidInstallMinionIP}, {"minionIp", spec.Address, ValidInstallMinionIP},
+		{"minionIp", spec.Address, ValidInstallMinionIP},
 		{"minionHostName", spec.Name, func(v string) bool { return len(v) <= 253 && InstallMinionHostName.MatchString(v) }},
 	} {
 		if field.value == "" || len(field.value) > 512 {

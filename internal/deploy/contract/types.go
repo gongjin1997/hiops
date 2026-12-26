@@ -133,20 +133,19 @@ type IACInstallTarget struct {
 }
 
 type IACInstallOrder struct {
-	Project, App, Actor, Agent, MasterIP, MasterBinding string
-	Action, ModelJob, ModelTask                         string
-	Deadline                                            time.Time
+	Project, App, Actor, Agent  string
+	Action, ModelJob, ModelTask string
+	Deadline                    time.Time
 }
 
-type IACInstallBinding struct {
-	Master string
-	Assets map[string]string
-}
+// IACInstallAssets maps an install target ID to its host asset ID, which is
+// empty when the host is registered for the first time.
+type IACInstallAssets map[string]string
 
 type IACInstallMinionBackend struct {
 	ExpireModel    func(context.Context, *sql.Tx, IACInstallOrder, IACInstallTarget) error
 	AuthorizeModel func(context.Context, *sql.Tx, string, string, string, string) (bool, error)
-	AdmitModel     func(context.Context, *sql.Tx, IACInstallOrder, []IACInstallTarget) (IACInstallBinding, error)
+	AdmitModel     func(context.Context, *sql.Tx, IACInstallOrder, []IACInstallTarget) (IACInstallAssets, error)
 	Observe        func(context.Context, *sql.Tx, IACInstallOrder, IACInstallTarget) (string, error)
 }
 

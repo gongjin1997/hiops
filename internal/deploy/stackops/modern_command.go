@@ -395,8 +395,7 @@ func (s *Service) queueMultiCommandTx(ctx context.Context, tx *sql.Tx, req moder
 	if dispatch == nil {
 		dispatch = s.OpsService().DispatchBasicJobTx
 	}
-	// Modern whole-stack commands currently prove Go Agent groups only; never allow silent rerouting to Salt.
-	receipts, err := dispatch(ctx, tx, env, req.App, req.Actor, req.JobID, "runscript", in, work, false)
+	receipts, err := dispatch(ctx, tx, env, req.App, req.Actor, req.JobID, "runscript", in, work)
 	if err != nil {
 		var rejected *httpx.ReleaseError
 		if errors.As(err, &rejected) {
@@ -428,13 +427,12 @@ const multiCommandJobSQL = `SELECT j.fingerprint, t.id, t.node_id, t.node_name, 
  JOIN ops_tasks k ON k.id=t.task AND k.job_oid=j.job AND k.task_type='runscript'
  JOIN ops_scripts x ON x.appid=o.appid AND x.id=$4 AND x.script_status='approved'
    AND lower(x.sha256)=j.digest AND coalesce(x.execute_user,'')=$5 AND x.execute_user<>''
- LEFT JOIN node_basic_salt_ops a ON a.target=t.id
  JOIN node_agents n ON n.project_id=$6 AND n.id=t.node_id AND n.name=t.node_name
    AND coalesce(n.address,'')=t.address AND n.environment=t.environment
    AND n.token_hash=t.credential_hash AND n.disabled_at IS NULL AND n.retired_at IS NULL
  WHERE o.job_oid=$1 AND o.appid=$2 AND o.job_group='runscript' AND o.job_name=$3
    AND j.parameters->>'scriptDigest'=j.digest
-   AND t.transport='agent' AND a.target IS NULL
+   AND t.transport='agent'
    AND (SELECT count(*) FROM ops_basic_targets WHERE job=j.job)=$7
    AND (SELECT count(*) FROM ops_task_hosts WHERE task_oid=t.task)=$7
    AND (SELECT count(DISTINCT host_name) FROM ops_task_hosts WHERE task_oid=t.task)=$7

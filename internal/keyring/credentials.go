@@ -6,7 +6,8 @@ import (
 	"strings"
 )
 
-// SaltMasterOwner selects the registration's original credential scope.
+// SaltMasterOwner selects the registration's original credential scope. Salt is
+// retired; its stored passwords stay rotatable until the table is dropped.
 // Changing the source must never cause a decryption retry under another owner.
 func SaltMasterOwner(environment string, id int64, address string, canonical bool) string {
 	if canonical {

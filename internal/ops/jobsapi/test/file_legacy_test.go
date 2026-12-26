@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	"hiops/internal/keyring"
-	"hiops/internal/ops/jobsapi"
 	"hiops/internal/testkit/sampleproduct"
 )
 
@@ -92,67 +91,4 @@ func TestFileStorePre178ReceiptsPostgres(t *testing.T) {
 		t.Fatal("legacy data rewritten or implicitly redirected")
 	}
 	t.Log("v177-shaped active lease completed, independent legacy ciphertext read unchanged before/after selection, missing v178 pin did not enable SQL write")
-}
-
-// Salt history only follows a qualified parent, even when another kind of job
-// or another application has a target or a log with an identical identifier.
-func TestSaltJobHistoryPostgres(t *testing.T) {
-	h := sampleproduct.NewClusterHarness(t, 0)
-	db := h.EnvDB()
-	exec := func(q string, args ...any) {
-		t.Helper()
-		if _, err := db.Exec(q, args...); err != nil {
-			t.Fatal(err)
-		}
-	}
-	exec(`INSERT INTO ops_jobs(job_oid,appid,status,timeout,apply_type,content) VALUES ('original',$1,'fail',10,0,'private-marker')`, h.EnvID)
-	exec(`INSERT INTO ops_basic_jobs(job,kind,parameters,requester,fingerprint,deadline) VALUES ('original','runscript','{"arg":"private-marker"}','user','fixture',now());
- INSERT INTO ops_tasks(id,job_oid,status,task_type,task_params) VALUES ('task-a','original','running','script','private-marker');
- INSERT INTO ops_basic_targets(id,job,task,transport,node_name,address,environment,ordinal,status)
- VALUES ('target-a','original','task-a','salt','private-marker','192.0.2.14','staging',1,'fail');
- INSERT INTO ops_task_logs(task_oid,type,status,source,salt_job_oid,executed_result,created_date) VALUES
- ('task-a','runscript','running','private-marker','20261221120000000001','private-marker',now()),
- ('task-a','restore','fail','private-marker','20261221120000000001','private-marker',now()),
- ('task-a','private-marker','private-marker','private-marker','unrelated-id','private-marker',now())`)
-	path := "/api/v1/environments/" + h.EnvID + "/ops/salt-jobs/original/history"
-	h.API("GET", path, nil, 404, nil)
-	exec(`INSERT INTO node_basic_salt_ops(target,app_id,kind,asset_id,grant_id,master_id,master_revision,minion_id,phase,salt_jid)
- VALUES ('target-a','other','runscript','fixture','00000000-0000-4000-9000-000000000001',1,1,'private-marker','finished','20261221120000000001')`)
-	h.API("GET", path, nil, 404, nil)
-	exec("UPDATE node_basic_salt_ops SET app_id=$1", h.EnvID)
-	h.API("GET", "/api/v1/environments/main/ops/salt-jobs/original/history", nil, 404, nil)
-	check := func(kind string) {
-		t.Helper()
-		var raw json.RawMessage
-		h.API("GET", path, nil, 200, &raw)
-		for _, marker := range []string{"private-marker", "192.0.2.14", "unrelated-id", "managedBackup"} {
-			if bytes.Contains(raw, []byte(marker)) {
-				t.Fatal("unexpected history field", marker)
-			}
-		}
-		var got jobsapi.SaltJobHistory
-		if err := json.Unmarshal(raw, &got); err != nil || got.Kind != kind || got.Status != "fail" || got.EnvID != h.EnvID || got.JobID != "original" || len(got.Tasks) != 1 {
-			t.Fatal(got, err)
-		}
-		task := got.Tasks[0]
-		if task.ID != "task-a" || task.Status != "fail" || len(task.Logs) != 3 {
-			t.Fatal(task)
-		}
-		a, b, c := task.Logs[0], task.Logs[1], task.Logs[2]
-		if a.ID >= b.ID || b.ID >= c.ID || a.Status != "fail" || b.Type != "restore" || b.Status != "fail" || b.TaskID != task.ID || b.CreatedAt == "" || b.SaltJobID != "20261221120000000001" || c.SaltJobID != "" || c.Type != "record" || c.Status != "unknown" {
-			t.Fatal(task.Logs)
-		}
-	}
-	check("runscript")
-	exec(`UPDATE ops_basic_jobs SET kind='pushfile';UPDATE node_basic_salt_ops SET kind='pushfile'`)
-	exec("UPDATE iam_users SET is_admin=false WHERE id='initial-admin'")
-	exec(`INSERT INTO iam_memberships(project_id,user_id,role,level) VALUES($1,'initial-admin','viewer','read')
- ON CONFLICT(project_id,user_id) DO UPDATE SET role='viewer',level='read'`, h.EnvID)
-	check("pushfile")
-	exec("DELETE FROM iam_memberships WHERE user_id='initial-admin' AND project_id=$1", h.EnvID)
-	h.API("GET", path, nil, 404, nil)
-	var n int
-	if err := db.QueryRow("SELECT count(*) FROM ops_task_logs WHERE task_oid='task-a' AND executed_result='private-marker'").Scan(&n); err != nil || n != 3 {
-		t.Fatal("history mutated", n, err)
-	}
 }

@@ -63,13 +63,13 @@ func (s Service) AdvanceModelInstall(ctx context.Context, tx *sql.Tx, app, id st
 		return record("timeout", "模型节点安装已超时", "TimeOut")
 	}
 	resolved := step.Spec
-	fields := []*string{&resolved.Master, &resolved.Name, &resolved.Address}
+	fields := []*string{&resolved.Name, &resolved.Address}
 	if err = rc.ResolveDeploymentFields(ctx, tx, app, job, run, work.Inputs, fields, 512); err == nil {
 		err = ValidateInstallTarget(resolved, false)
 	}
 	if err != nil {
 		if InstallBusinessFailure(err) {
-			return record("fail", "模型节点安装的名称、地址或主控参数无法解析", "checkInput")
+			return record("fail", "模型节点安装的名称或地址参数无法解析", "checkInput")
 		}
 		return "", err
 	}
@@ -79,12 +79,12 @@ func (s Service) AdvanceModelInstall(ctx context.Context, tx *sql.Tx, app, id st
 	}
 	duration := ModelInstallDuration(step.Spec, job)
 	receipt := modelInstallReceipt{Job: contract.ModelInstallJobPrefix + contract.UUID(),
-		Order:  contract.IACInstallOrder{Project: s.ParameterEnvironment, App: app, Actor: work.Actor, Agent: "go", Action: work.Action, ModelJob: work.JobID, ModelTask: id, MasterIP: resolved.Master, Deadline: start.Add(duration).UTC()},
+		Order:  contract.IACInstallOrder{Project: s.ParameterEnvironment, App: app, Actor: work.Actor, Agent: "go", Action: work.Action, ModelJob: work.JobID, ModelTask: id, Deadline: start.Add(duration).UTC()},
 		Target: contract.IACInstallTarget{ID: contract.ModelInstallIDPrefix + contract.UUID(), Name: resolved.Name, Address: resolved.Address}}
 	if _, err = tx.ExecContext(ctx, "SAVEPOINT model_minion_admission"); err != nil {
 		return "", err
 	}
-	binding, err := s.IACInstallMinion.AdmitModel(ctx, tx, receipt.Order, []contract.IACInstallTarget{receipt.Target})
+	assets, err := s.IACInstallMinion.AdmitModel(ctx, tx, receipt.Order, []contract.IACInstallTarget{receipt.Target})
 	if err != nil {
 		if !InstallBusinessFailure(err) {
 			return "", err
@@ -97,11 +97,11 @@ func (s Service) AdvanceModelInstall(ctx context.Context, tx *sql.Tx, app, id st
 	if _, err = tx.ExecContext(ctx, "RELEASE SAVEPOINT model_minion_admission"); err != nil {
 		return "", err
 	}
-	asset, ok := binding.Assets[receipt.Target.ID]
-	if binding.Master == "" || !ok {
-		return "", errors.New("模型节点安装队列缺少主控或资产登记回执")
+	asset, ok := assets[receipt.Target.ID]
+	if !ok {
+		return "", errors.New("模型节点安装队列缺少资产登记回执")
 	}
-	receipt.Order.MasterBinding, receipt.Target.AssetID = binding.Master, asset
+	receipt.Target.AssetID = asset
 	call := contract.DeploymentStepCall{App: app, Job: work.JobID, Actor: work.Actor, Binding: work.Binding, Task: id, Attempt: receipt.fingerprint()}
 	sealed, err := rc.SealDeploymentRequest(ctx, tx, work, call, receipt)
 	if err != nil {
@@ -112,7 +112,7 @@ func (s Service) AdvanceModelInstall(ctx context.Context, tx *sql.Tx, app, id st
 	if err = runconfig.RequireRuntimeWorkRow(result, err); err != nil {
 		return "", err
 	}
-	if err = SaveIACInstallJobs(ctx, tx, receipt.Job, now.Format(contract.TimeFormat), int(duration/time.Second), receipt.Order, []contract.IACInstallTarget{receipt.Target}, binding); err != nil {
+	if err = SaveIACInstallJobs(ctx, tx, receipt.Job, now.Format(contract.TimeFormat), int(duration/time.Second), receipt.Order, []contract.IACInstallTarget{receipt.Target}, assets); err != nil {
 		return "", err
 	}
 	body := contract.Document{"stepType": "installMinion", "stepName": task["taskName"], "bussinessType": "check_minion", "installJobId": receipt.Job, "installTargetId": receipt.Target.ID, "outParam": step.Spec.Output}

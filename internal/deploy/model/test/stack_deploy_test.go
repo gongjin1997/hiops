@@ -49,7 +49,7 @@ INSERT INTO ops_scripts(id, appid, script_name, type, content, sha256, script_st
 		})
 	}, nil, nil, contract.StorageSources{
 		CheckManagedTargets: func(r *http.Request, hosts []string) (bool, error) {
-			return contract.AppID(r) == "owner" && len(hosts) == 1 && (hosts[0] == "agent-host" || hosts[0] == "salt-host"), nil
+			return contract.AppID(r) == "owner" && len(hosts) == 1 && (hosts[0] == "agent-host" || hosts[0] == "second-host"), nil
 		},
 		StackCommandExec: contract.StackCommandBackend{
 			Queue: func(_ context.Context, _ *sql.Tx, req contract.StackCommandRequest) (exec.Receipt, error) {
@@ -59,9 +59,6 @@ INSERT INTO ops_scripts(id, appid, script_name, type, content, sha256, script_st
 				}
 				receivedParams = req.Parameters
 				ch := exec.ChannelAgent
-				if req.HostName == "salt-host" {
-					ch = exec.ChannelSalt
-				}
 				lastChannel = ch
 				stateMap[req.JobID] = contract.StackCommandStatus{
 					Status:  "success",
@@ -152,8 +149,8 @@ INSERT INTO ops_scripts(id, appid, script_name, type, content, sha256, script_st
 		"groupId": group.String("groupId"), "workPath": "/opt" + httpx.LegacyPrefix,
 		"command": []contract.Document{{"name": "unregistered", "type": "script", "script": "echo nope"}},
 	}), "200").String("data")
-	saltStack := call("POST", contract.StackPrefix+"/addStack", "owner", body(contract.Document{
-		"hostName": "salt-host", "hostIp": "192.0.2.9", "port": "8443", "runUser": "operator",
+	secondStack := call("POST", contract.StackPrefix+"/addStack", "owner", body(contract.Document{
+		"hostName": "second-host", "hostIp": "192.0.2.9", "port": "8443", "runUser": "operator",
 		"groupId": group.String("groupId"), "workPath": "/opt" + httpx.LegacyPrefix,
 		"command": []contract.Document{},
 	}), "200").String("data")
@@ -162,7 +159,7 @@ INSERT INTO ops_scripts(id, appid, script_name, type, content, sha256, script_st
 	var pinned int
 	if err := db.QueryRow(`SELECT count(*) FROM deploy_stack_entries e JOIN deploy_stack_groups g ON g.id=e.payload->>'groupId'
        WHERE e.id IN ($1,$2) AND e.payload->>'amVersion'='1' AND g.payload->>'amVersion'='1'
-       AND e.payload->>'appModelId'=$3 AND g.payload->>'appModelId'=$3`, agentStack, saltStack, model).Scan(&pinned); err != nil || pinned != 2 {
+       AND e.payload->>'appModelId'=$3 AND g.payload->>'appModelId'=$3`, agentStack, secondStack, model).Scan(&pinned); err != nil || pinned != 2 {
 		t.Fatal("missing stored version", err)
 	}
 	// Keep an empty-version command present as a negative control.
@@ -212,20 +209,20 @@ INSERT INTO ops_scripts(id, appid, script_name, type, content, sha256, script_st
 		t.Fatalf("expected refreshed agent stack log, got %+v", agentLogs)
 	}
 
-	// Execute the same DB-configured command on Salt stack host (caller never specifies channel!).
-	saltRun := call("POST", route, "owner", body(contract.Document{"stackId": saltStack, "exceType": "restart"}), "200")
-	saltJobID := saltRun.String("jobId")
-	if saltJobID == "" || lastChannel != exec.ChannelSalt || receivedParams["PORT"] != "8443" {
-		t.Fatalf("unexpected salt stack command run: %+v ch=%s params=%+v", saltRun, lastChannel, receivedParams)
+	// Execute the same DB-configured command on the second stack host.
+	secondRun := call("POST", route, "owner", body(contract.Document{"stackId": secondStack, "exceType": "restart"}), "200")
+	secondJobID := secondRun.String("jobId")
+	if secondJobID == "" || lastChannel != exec.ChannelAgent || receivedParams["PORT"] != "8443" {
+		t.Fatalf("unexpected second stack command run: %+v ch=%s params=%+v", secondRun, lastChannel, receivedParams)
 	}
-	saltLogs := call("POST", contract.StackPrefix+"/queryStackLog", "owner", body(contract.Document{"stackId": saltStack, "stackLogId": saltJobID}), "200").Objects("data")
-	if len(saltLogs) != 1 || saltLogs[0].String("status") != "success" || !strings.Contains(fmtJSON(saltLogs[0]), "unified-exec-ok:salt") {
-		t.Fatalf("expected refreshed salt stack log, got %+v", saltLogs)
+	secondLogs := call("POST", contract.StackPrefix+"/queryStackLog", "owner", body(contract.Document{"stackId": secondStack, "stackLogId": secondJobID}), "200").Objects("data")
+	if len(secondLogs) != 1 || secondLogs[0].String("status") != "success" || !strings.Contains(fmtJSON(secondLogs[0]), "unified-exec-ok:agent") {
+		t.Fatalf("expected refreshed second stack log, got %+v", secondLogs)
 	}
 	if queueCount.Load() != 2 {
 		t.Fatal("unexpected queue count")
 	}
-	t.Log("evidence stack group and both members pinned to 1, empty fallback, missing version and conflict denied, both mapped accounts, Agent and Salt synthetic logs preserved")
+	t.Log("evidence stack group and both members pinned to 1, empty fallback, missing version and conflict denied, both mapped accounts and synthetic logs preserved")
 }
 
 func fmtJSON(v any) string {

@@ -364,7 +364,6 @@ func TestLivingDocumentsMatchCollectOpenAPIDocument(t *testing.T) {
 		"DESIGN.md ANY /me/permissions":                false,
 		"docs/接口文档.md ANY /openapi.json":               false,
 		"docs/配置说明.md ANY /system/settings/security":   false,
-		"docs/配置说明.md ANY /system/settings/salt":       false,
 		"docs/配置说明.md ANY /system/settings/runtime":    false,
 		"docs/配置说明.md ANY /system/settings/retention":  false,
 		"DESIGN.md prefix_template /environments/{}/…": false,

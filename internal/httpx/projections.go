@@ -11,7 +11,6 @@ const (
 
 	LegacyComponentType         = "native"
 	LegacyComponentTypeExternal = "external"
-	LegacySaltEAuth             = "local"
 	LegacyUpgradeFieldUpdate    = "updatePlatform"
 	LegacyUpgradeFieldExternal  = "updateExternal"
 	LegacyUpgradeFieldApps      = "platformApps"

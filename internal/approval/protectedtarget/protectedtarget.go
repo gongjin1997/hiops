@@ -27,7 +27,7 @@ type Target struct {
 type Environment struct {
 	Targets map[string]Target
 	// DefaultTarget applies to hosts without an explicit target of their own
-	// (such as Salt hosts or unlabelled hosts).
+	// (such as unlabelled hosts).
 	DefaultTarget string
 	// DefaultProtected marks DefaultTarget as protected even if Targets[DefaultTarget]
 	// was not individually flagged.

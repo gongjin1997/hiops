@@ -40,14 +40,13 @@ type CheckMember struct {
 type CommandTarget struct {
 	MemberID string `json:"memberId" label:"成员编号"`
 	HostName string `json:"hostName" label:"主机名"`
-	Channel  string `json:"channel" label:"执行通道" enum:"agent,salt"`
+	Channel  string `json:"channel" label:"执行通道" enum:"agent"`
 	NodeID   string `json:"-"`
 	Address  string `json:"-"`
 }
 
 const (
-	modernSaltCommandUnavailableReason    = "现代堆栈暂仅支持全部已验证 Go Agent 成员，当前包含 Salt 通道或混合成员，整组运维命令不可用"
-	modernUnboundCommandUnavailableReason = "无法确认堆栈全部成员与当前环境已绑定 Go Agent 节点及固定模板版本的归属，整组运维命令不可用"
+	modernUnboundCommandUnavailableReason = "无法确认堆栈全部成员都已接入 hiops-agent、属于当前环境并使用固定模板版本，整组运维命令不可用"
 )
 
 type OpsBinding struct {
@@ -238,7 +237,7 @@ func (s CheckScope) Read(ctx context.Context, tx *sql.Tx, lock bool) (*OpsBindin
 }
 
 // An old entry is a member, not a whole group. Its stored host and address
-// must identify one current agent. A Salt-only member can still use commands.
+// must identify one current agent.
 func (b *OpsBinding) legacyMembers(ctx context.Context, tx *sql.Tx) ([]CheckMember, error) {
 	host, addr := b.Doc.String("hostName"), b.Doc.String("hostIp")
 	if host == "" || addr == "" {
@@ -275,19 +274,6 @@ const opsMembersSQL = `SELECT t.id,t.target_key,n.id,coalesce(n.address,'')
  WHERE t.run_id=$3 AND t.step_id=$4 AND t.target_kind='host' AND t.status='succeeded'
   AND NOT EXISTS(SELECT FROM cmdb_inventory_assets i WHERE i.project_id=$1 AND i.node_id=n.id AND i.retired_at IS NOT NULL)
  ORDER BY t.target_key COLLATE "C",t.id`
-
-const opsSaltMemberProbeSQL = `SELECT EXISTS(
- SELECT 1
- FROM exec_targets t JOIN exec_attempts a ON a.target_id=t.id AND a.step_id=t.step_id AND a.run_id=t.run_id
-  AND a.attempt_no=t.attempt_count AND a.external_ref=t.external_ref AND a.status='succeeded'
- JOIN ops_basic_targets b ON t.external_ref='basic:'||$1||':'||b.id AND b.transport='salt'
-  AND b.status='success' AND b.receipt->'success'='true'::jsonb AND b.node_name=t.target_key
- JOIN ops_basic_jobs j ON j.job=b.job AND j.kind='runscript' AND j.requester='execution-kernel'
-  AND j.parameters->>'scriptDigest'=$5 AND a.idempotency_key<>''
-  AND j.fingerprint=encode(sha256(convert_to('kernel:'||t.run_id||':'||t.step_id||':'||t.target_key||':'||a.idempotency_key,'UTF8')),'hex')
- JOIN ops_jobs o ON o.job_oid=b.job AND o.appid=$2 AND o.four_name=$3 AND o.created_by='execution-kernel'
- WHERE t.run_id=$3 AND t.step_id=$4 AND t.target_kind='host' AND t.status='succeeded'
-)`
 
 func (b *OpsBinding) runMembers(ctx context.Context, tx *sql.Tx, tpl, v string) ([]CheckMember, error) {
 	doc := b.Doc
@@ -361,10 +347,6 @@ func (b *OpsBinding) runMembers(ctx context.Context, tx *sql.Tx, tpl, v string) 
 			return nil, err
 		}
 		if len(found) != count || members != nil && len(members) != count {
-			var hasSalt bool
-			if err := tx.QueryRowContext(ctx, opsSaltMemberProbeSQL, b.Env, b.App, run, step, digest).Scan(&hasSalt); err == nil && hasSalt {
-				b.CommandUnavailableReason = modernSaltCommandUnavailableReason
-			}
 			return nil, nil
 		}
 		for i, m := range found {

@@ -220,15 +220,8 @@ func (s *Service) executeNodeEngineeringCheckDef(ctx context.Context, project, a
 	targets, resolveErr := s.ResolveNodeCheckTargets(ctx, tx, project, def.Config.TargetHosts, item.config)
 	var specErr error
 	var specWork *agentproto.ServiceCheckWork
-	var scriptContent string
 	if resolveErr == nil && len(targets) > 0 {
-		work, content, wErr := s.BuildServiceCheckWork(ctx, tx, app, def)
-		if wErr != nil {
-			specErr = wErr
-		} else {
-			specWork = work
-			scriptContent = content
-		}
+		specWork, specErr = s.BuildServiceCheckWork(ctx, tx, app, def)
 	}
 	_ = tx.Rollback()
 
@@ -298,7 +291,7 @@ func (s *Service) executeNodeEngineeringCheckDef(ctx context.Context, project, a
 		if err != nil {
 			return err
 		}
-		dispatchedJobs, immediateResults, qErr := s.DispatchNodeServiceCheckTx(ctx, qTx, project, app, item.actor, checkRunID, def, specWork, scriptContent, targets, attempt)
+		dispatchedJobs, immediateResults, qErr := s.DispatchNodeServiceCheckTx(ctx, qTx, project, app, item.actor, checkRunID, def, specWork, targets, attempt)
 		if qErr != nil {
 			qTx.Rollback()
 			if err := s.appendCheckResultsDedup(ctx, checkRunID, []observe.CheckResult{{

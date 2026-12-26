@@ -761,7 +761,7 @@ func TestScriptApprovalBypassGuardDigestIntegrityAndBlankStatus(t *testing.T) {
 }
 
 // --- from unified_exec_channel_test.go ---
-func TestUnifiedExecMixedAgentAndSaltBatchAndStackOpsPostgres(t *testing.T) {
+func TestExecRejectsHostsWithoutAgentPostgres(t *testing.T) {
 	ctx := t.Context()
 	credKey := strings.Repeat("5a", 32)
 	s, h := previousProjection(t, Options{
@@ -776,9 +776,8 @@ func TestUnifiedExecMixedAgentAndSaltBatchAndStackOpsPostgres(t *testing.T) {
 		agentHost   = "unified-agent-host"
 		agentIP     = "10.22.0.10"
 		agentToken  = "unified-agent-token-0123456789abcdef"
-		saltHost    = "unified-salt-host"
-		saltIP      = "10.22.0.20"
-		saltAssetID = "asset-unified-salt-1"
+		bareHost    = "unified-bare-host"
+		bareIP      = "10.22.0.20"
 		scriptID    = "scr-unified-restart"
 		scriptBody  = "#!/bin/sh\necho unified-ok\n"
 	)
@@ -791,10 +790,10 @@ func TestUnifiedExecMixedAgentAndSaltBatchAndStackOpsPostgres(t *testing.T) {
 		}
 	}
 
-	// 1. Seed one Go Agent host and one Salt-bound host in the same environment.
+	// 1. One host has hiops-agent, the other is only a registered asset.
 	execSQL(`INSERT INTO node_agents(id,project_id,name,address,environment,token_hash)
  VALUES($1,'main',$2,$3,'staging',$4)`, agentNodeID, agentHost, agentIP, tokenDigest(agentToken))
-	seedSaltHostFixture(t, s, credKey, "https://127.0.0.1:8000", "main", saltAssetID, saltHost, saltIP, saltHost)
+	seedHostAsset(t, s, "main", "asset-unified-bare", bareHost, bareIP)
 
 	// Seed an approved script in ops_script_t with matching SHA-256 digest and synced node cache.
 	scriptDigest := releaseHash([]byte(scriptBody))
@@ -803,38 +802,46 @@ func TestUnifiedExecMixedAgentAndSaltBatchAndStackOpsPostgres(t *testing.T) {
 	execSQL(`INSERT INTO ops_node_script_sync(node_id,project_id,node_name,synced_revision,synced_digests)
  VALUES($1,'main',$2,1,jsonb_build_array($3::text))`, agentNodeID, agentHost, scriptDigest)
 
-	// 2. Submit ONE ops runscript job targeting BOTH the Go Agent host AND the Salt host!
-	mode := 0
-	var jobOut portalInput
-	identityRequest(t, h, http.MethodPost, httpx.LegacyPrefix+"/foundation/api/basicom/runscript/start", portalInput{
-		"jobName":     "mixed-channel-batch",
-		"taskExeType": "runscript",
-		"jobType":     mode,
-		"timeout":     300,
-		"executeUser": "root",
-		"agentTag":    0,
-		"serverList": []portalInput{
-			{"hostName": agentHost, "ip1": agentIP},
-			{"hostName": saltHost, "ip1": saltIP},
-		},
-		"jobParameters": portalInput{
-			"scriptType": "shell",
-			"script":     scriptBody,
-		},
-	}, admin, 200, &jobOut)
-	if jobOut["code"] != "200" {
-		t.Fatalf("mixed-channel runscript job failed: %+v", jobOut)
+	// 2. A batch naming a host without hiops-agent is refused as a whole; the enrolled host alone is accepted.
+	submit := func(servers []portalInput) portalInput {
+		t.Helper()
+		var out portalInput
+		identityRequest(t, h, http.MethodPost, httpx.LegacyPrefix+"/foundation/api/basicom/runscript/start", portalInput{
+			"jobName": "agent-batch", "taskExeType": "runscript", "jobType": 0, "timeout": 300, "executeUser": "root", "agentTag": 0,
+			"serverList":    servers,
+			"jobParameters": portalInput{"scriptType": "shell", "script": scriptBody},
+		}, admin, 200, &out)
+		return out
 	}
-	mixedJobID := portalText(jobOut, "data")
-	var agentTargets, saltTargets int
-	if err := envDB.QueryRowContext(ctx, `SELECT
- count(*) FILTER (WHERE transport='agent' AND node_name=$2),
- count(*) FILTER (WHERE transport='salt' AND node_name=$3)
- FROM ops_basic_targets WHERE job=$1`, mixedJobID, agentHost, saltHost).Scan(&agentTargets, &saltTargets); err != nil {
+	enrolled := portalInput{"hostName": agentHost, "ip1": agentIP}
+	refused := submit([]portalInput{enrolled, {"hostName": bareHost, "ip1": bareIP}})
+	if message, _ := refused["message"].(string); refused["code"] == "200" || !strings.Contains(message, "没有接入 hiops-agent") {
+		t.Fatalf("expected the whole batch to be refused, got %+v", refused)
+	}
+	var targets int
+	if err := envDB.QueryRowContext(ctx, `SELECT count(*) FROM ops_basic_targets`).Scan(&targets); err != nil || targets != 0 {
+		t.Fatalf("a refused batch must queue nothing, got %d %v", targets, err)
+	}
+	accepted := submit([]portalInput{enrolled})
+	if err := envDB.QueryRowContext(ctx, `SELECT count(*) FROM ops_basic_targets WHERE job=$1 AND transport='agent' AND node_name=$2`,
+		portalText(accepted, "data"), agentHost).Scan(&targets); err != nil || targets != 1 {
+		t.Fatalf("expected one agent target, got %d %v (%+v)", targets, err, accepted)
+	}
+
+	// A target queued for the retired Salt channel ends as failed once its job is overdue.
+	execSQL(`INSERT INTO ops_jobs(job_oid,job_name,appid,job_group,status,content,timeout,apply_type,created_by,last_updated_by)
+ VALUES('old-salt-job','old','main','runscript','running','{}',300,0,'initial-admin','initial-admin')`)
+	execSQL(`INSERT INTO ops_tasks(id,job_oid,status,task_type,order_by_task,timeout_second) VALUES('old-salt-task','old-salt-job','running','runscript',1,300)`)
+	execSQL(`INSERT INTO ops_basic_jobs(job,kind,parameters,requester,fingerprint,deadline)
+ VALUES('old-salt-job','runscript','{}','initial-admin','old-salt',now()-interval '1 minute')`)
+	execSQL(`INSERT INTO ops_basic_targets(id,job,task,node_name,address,environment,ordinal,status,transport)
+ VALUES('old-salt-target','old-salt-job','old-salt-task',$1,$2,'staging',1,'running','salt')`, bareHost, bareIP)
+	if _, err := s.ExpireBasicJobs(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if agentTargets != 1 || saltTargets != 1 {
-		t.Fatalf("expected 1 agent + 1 salt target in one mixed batch, got agent=%d salt=%d", agentTargets, saltTargets)
+	var oldJob, oldTarget string
+	if err := envDB.QueryRowContext(ctx, `SELECT j.status,t.status FROM ops_jobs j JOIN ops_basic_targets t ON t.job=j.job_oid WHERE j.job_oid='old-salt-job'`).Scan(&oldJob, &oldTarget); err != nil || oldTarget != "fail" || oldJob == "running" {
+		t.Fatalf("an overdue Salt target must be closed, got job=%s target=%s %v", oldJob, oldTarget, err)
 	}
 
 	// 3. Configure deployment template "堆栈运维" tab (commands + observe-typed status checks) via /api/v1.
@@ -889,33 +896,33 @@ func TestUnifiedExecMixedAgentAndSaltBatchAndStackOpsPostgres(t *testing.T) {
 		t.Fatalf("unexpected saved stack ops: %+v", savedOps)
 	}
 
-	// Create stack group + two stack instances (one on Go Agent host, one on Salt host).
+	// Create stack group + two stack instances (one on each host).
 	var grpOut portalInput
 	identityRequest(t, h, http.MethodPost, contract.StackPrefix+"/addGroup", portalInput{
 		"groupName": "统一堆栈组", "appModelId": tplID, "amVersion": "1.0.0", "appStackId": []string{},
 	}, admin, 200, &grpOut)
 	groupID := portalText(mapField(grpOut, "data"), "groupId")
-	var agentStackOut, saltStackOut portalInput
+	var agentStackOut, bareStackOut portalInput
 	identityRequest(t, h, http.MethodPost, contract.StackPrefix+"/addStack", portalInput{
 		"hostName": agentHost, "hostIp": agentIP, "port": fmt.Sprintf("%d", tcpPort), "runUser": "root",
 		"groupId": groupID, "workPath": "/opt/hiops", "appModelId": tplID, "amVersion": "1.0.0", "command": []portalInput{},
 	}, admin, 200, &agentStackOut)
 	identityRequest(t, h, http.MethodPost, contract.StackPrefix+"/addStack", portalInput{
-		"hostName": saltHost, "hostIp": saltIP, "port": "9090", "runUser": "root",
+		"hostName": bareHost, "hostIp": bareIP, "port": "9090", "runUser": "root",
 		"groupId": groupID, "workPath": "/opt/hiops", "appModelId": tplID, "amVersion": "1.0.0", "command": []portalInput{},
-	}, admin, 200, &saltStackOut)
+	}, admin, 200, &bareStackOut)
 	agentStackID := portalText(agentStackOut, "data")
-	saltStackID := portalText(saltStackOut, "data")
+	bareStackID := portalText(bareStackOut, "data")
 
-	// 4. Trigger stack ops command on BOTH Go Agent stack AND Salt stack via unified /api/v1 endpoint!
-	var agentCmdResp, saltCmdResp map[string]any
+	// 4. The stack command runs on the enrolled host and is refused on the other one.
+	var agentCmdResp, bareCmdResp map[string]any
 	identityRequest(t, h, http.MethodPost, fmt.Sprintf("/api/v1/environments/main/deploy/stacks/%s/ops/commands/restart/run", agentStackID), nil, admin, 200, &agentCmdResp)
-	identityRequest(t, h, http.MethodPost, fmt.Sprintf("/api/v1/environments/main/deploy/stacks/%s/ops/commands/restart/run", saltStackID), nil, admin, 200, &saltCmdResp)
+	identityRequest(t, h, http.MethodPost, fmt.Sprintf("/api/v1/environments/main/deploy/stacks/%s/ops/commands/restart/run", bareStackID), nil, admin, http.StatusUnprocessableEntity, &bareCmdResp)
 	if agentCmdResp["receipt"].(map[string]any)["channel"] != "agent" {
 		t.Fatalf("expected agent channel for agent stack, got %+v", agentCmdResp)
 	}
-	if saltCmdResp["receipt"].(map[string]any)["channel"] != "salt" {
-		t.Fatalf("expected salt channel for salt stack, got %+v", saltCmdResp)
+	if message := fmt.Sprint(bareCmdResp); !strings.Contains(message, "hiops-agent") {
+		t.Fatalf("expected the refusal to name hiops-agent, got %+v", bareCmdResp)
 	}
 
 	// 5. Run a real Go Agent and verify DB-configured stack status check executes on the node and updates stack status!

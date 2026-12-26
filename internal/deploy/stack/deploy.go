@@ -123,7 +123,7 @@ func (s Service) deployStackCommandUnified(r *http.Request, app, actor string, s
 	if dbCmd != nil && strings.TrimSpace(dbCmd.ExecUser) != "" {
 		user = strings.TrimSpace(dbCmd.ExecUser)
 	}
-	if !contract.ValidCloudComputeID(host) || (user != "" && (!contract.SaltVariableRegex.MatchString(user) || len(user) > 32)) {
+	if !contract.ValidCloudComputeID(host) || (user != "" && (!contract.VariableRegex.MatchString(user) || len(user) > 32)) {
 		return contract.Reply{}, contract.ModelError("堆栈主机或执行用户无效")
 	}
 	if s.CheckManagedTargets != nil {

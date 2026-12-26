@@ -189,14 +189,14 @@ VALUES
 
 	// 3. delivery/engineering.BuildServiceCheckWork non-approved & digest-mismatch use registration wording.
 	engSvc := &engineering.Service{}
-	_, _, err = engSvc.BuildServiceCheckWork(ctx, tx, "app-demo", observe.CheckDefinition{
+	_, err = engSvc.BuildServiceCheckWork(ctx, tx, "app-demo", observe.CheckDefinition{
 		CheckType: observe.CheckTypeScript,
 		Config:    observe.CheckConfig{ScriptID: "scr-revoked"},
 	})
 	if err == nil || !strings.Contains(err.Error(), "尚未登记为可执行") || strings.Contains(err.Error(), "批准") {
 		t.Fatalf("BuildServiceCheckWork revoked error unexpected: %v", err)
 	}
-	_, _, err = engSvc.BuildServiceCheckWork(ctx, tx, "app-demo", observe.CheckDefinition{
+	_, err = engSvc.BuildServiceCheckWork(ctx, tx, "app-demo", observe.CheckDefinition{
 		CheckType: observe.CheckTypeScript,
 		Config:    observe.CheckConfig{ScriptID: "scr-tampered"},
 	})

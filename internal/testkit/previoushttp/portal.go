@@ -7,7 +7,6 @@ import (
 	"hiops/internal/iam"
 	"hiops/internal/iam/menu"
 	"hiops/internal/iam/perm"
-	"hiops/internal/node/salt"
 	"hiops/internal/ops"
 	"net/http"
 )
@@ -58,7 +57,6 @@ func (s *scope) registerOriginalPortal(mux *http.ServeMux) {
 	configcenter.RegisterSystemConfig(mux, s.DB, s.portalAccess, cipherOpts.ConfigKey)
 	auditpkg.RegisterOperationLogs(mux, s.DB, s.portalAccess, cipherOpts.ConfigKey)
 	ops.RegisterLegacyOps(mux, s.DB, s.portalAccess, cipherOpts, s.root.IAMService().AuthorizeMiddleware)
-	salt.RegisterSalt(mux, s.DB, s.portalAccess, cipherOpts.ConfigKey)
 	for _, method := range []string{"GET", "POST", "PUT", "DELETE"} {
 		mux.HandleFunc(method+" "+accountDirectoryPath, iamSvc.AccountDirectory)
 	}

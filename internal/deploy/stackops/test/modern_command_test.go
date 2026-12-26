@@ -46,9 +46,6 @@ func modernCommandFixture(t *testing.T, timeout int) *fixture {
     CREATE TABLE ops_job_logs(id text,job_oid text,running_log text,created_date timestamp,created_by text);
     CREATE TABLE ops_tasks(id text,job_oid text,task_type text);
     CREATE TABLE ops_task_hosts(task_oid text,host_name text);
-    CREATE TABLE node_basic_salt_ops(target text,app_id text,asset_id text,grant_id text,master_id int,master_revision int,minion_id text,script_digest text,kind text);
-    CREATE TABLE node_salt_masters(id int,revision int,endpoint text);
-    CREATE TABLE node_salt_minion_bindings(app_id text,asset_id text,grant_id text,master_id int,minion_id text,host_name text,host_ip text);
     CREATE TABLE cmdb_instances(kind text,id text,payload jsonb);
     UPDATE deploy_templates SET payload=jsonb_set(payload,'{parameters}','[{"key":"nodes","type":"host","label":"nodes"},{"key":"envTag","type":"string","label":"envTag"},{"key":"secretKey","type":"string","sensitive":true,"label":"secret"}]'::jsonb) WHERE id='tpl-demo';
     UPDATE ops_scripts SET param_rules='{"zone":"[a-z0-9-]+","fixed":"steady","sid":"[a-z0-9-]+"}'::jsonb WHERE id='script-demo';`)
@@ -58,9 +55,9 @@ func modernCommandFixture(t *testing.T, timeout int) *fixture {
 	seed(t, f.db, `UPDATE exec_runs SET inputs_json=jsonb_set(inputs_json,'{templateRevision}',to_jsonb($1::text)) WHERE id='run'`, rev)
 	seed(t, f.db, `UPDATE deploy_stacks SET payload=jsonb_set(jsonb_set(payload,'{templateRevision}',to_jsonb($1::text)),'{parameters}','{"nodes":"host-1,host-2","envTag":"staging-1","secretKey":"PRIVATE_MARK"}'::jsonb) WHERE id='stack-new'`, rev)
 
-	f.svc.DispatchStackTargets = func(ctx context.Context, tx *sql.Tx, env, app, actor, job, kind string, in ops.BasicJobInput, work agentproto.OperationWork, allowSalt bool) ([]exec.Receipt, error) {
-		if env != "main" || app != "app-demo" || kind != "runscript" || allowSalt {
-			return nil, fmt.Errorf("unexpected dispatch args: env=%s app=%s kind=%s allowSalt=%v", env, app, kind, allowSalt)
+	f.svc.DispatchStackTargets = func(ctx context.Context, tx *sql.Tx, env, app, actor, job, kind string, in ops.BasicJobInput, work agentproto.OperationWork) ([]exec.Receipt, error) {
+		if env != "main" || app != "app-demo" || kind != "runscript" {
+			return nil, fmt.Errorf("unexpected dispatch args: env=%s app=%s kind=%s", env, app, kind)
 		}
 		if len(in.Servers) != 2 || in.Servers[0].HostName != "host-1" || in.Servers[1].HostName != "host-2" {
 			return nil, fmt.Errorf("unexpected servers: %+v", in.Servers)
@@ -88,7 +85,6 @@ func modernCommandFixture(t *testing.T, timeout int) *fixture {
 				JobID: job, TargetID: targetID, HostID: nodeID,
 				HostName: srv.HostName, Address: srv.Address,
 				Channel: exec.ChannelAgent, Status: "queued",
-				Message: "PRIVATE_MARK", Outputs: map[string]string{"private": "PRIVATE_MARK"},
 			}
 		}
 		return receipts, nil
@@ -299,7 +295,7 @@ func TestModernStackCommandDualMemberLifecycleAndExitCodesPostgres(t *testing.T)
 
 	// 9. Legacy single-member compatibility: real exitCode returned when present, 11 fields retained when absent,
 	//    and missing/NULL/{}/null-success fail receipts project unknown with no finishedAt and no exitCode.
-	leg := jobFixture301(t, exec.ChannelAgent)
+	leg := jobFixture301(t)
 	legJob := leg.expect(t, "POST", run301, "{}", 200)["jobId"].(string)
 	leg.finish301(t, legJob, "fail", `{"success":false,"exitCode":42,"message":"PRIVATE_MARK"}`)
 	legView := leg.read(t, jobs301+legJob)
@@ -315,7 +311,7 @@ func TestModernStackCommandDualMemberLifecycleAndExitCodesPostgres(t *testing.T)
 	}
 }
 
-func TestModernStackCommandInputValidationSaltAndAuthPostgres(t *testing.T) {
+func TestModernStackCommandInputValidationAndAuthPostgres(t *testing.T) {
 	f := modernCommandFixture(t, 60)
 	binding := f.read(t, newURL)["commandBinding"].(string)
 	validBody := fmt.Sprintf(`{"expectedBinding":%q}`, binding)
@@ -379,20 +375,20 @@ func TestModernStackCommandInputValidationSaltAndAuthPostgres(t *testing.T) {
 	}
 	seed(t, f.db, `UPDATE deploy_template_stack_commands SET param_mappings='{"zone":"${envTag}","fixed":"steady","sid":"${stackId}"}'::jsonb WHERE id='cmd-modern-1'`)
 
-	// 5. Modern Salt-only and mixed Agent+Salt groups: whole group unavailable, zero checkBinding pollution, 409 on run.
+	// 5. Members last deployed over the retired Salt channel: whole group unavailable, zero checkBinding pollution, 409 on run.
 	for _, tc := range []struct {
 		name string
 		sql  string
 	}{
-		{"mixed-agent-and-salt", "UPDATE ops_basic_targets SET transport='salt' WHERE id='t-2'"},
-		{"all-salt", "UPDATE ops_basic_targets SET transport='salt' WHERE id IN ('t-1','t-2')"},
+		{"one-old-salt-member", "UPDATE ops_basic_targets SET transport='salt' WHERE id='t-2'"},
+		{"all-old-salt-members", "UPDATE ops_basic_targets SET transport='salt' WHERE id IN ('t-1','t-2')"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			g := modernCommandFixture(t, 60)
 			seed(t, g.db, tc.sql)
 			v := g.read(t, newURL)
 			reason, _ := v["commandUnavailableReason"].(string)
-			if v["commandExecutionAvailable"] != false || len(v["commandTargets"].([]any)) != 0 || v["commandBinding"] != nil || v["checkBinding"] != nil || !strings.Contains(reason, "Salt") {
+			if v["commandExecutionAvailable"] != false || len(v["commandTargets"].([]any)) != 0 || v["commandBinding"] != nil || v["checkBinding"] != nil || !strings.Contains(reason, "hiops-agent") {
 				t.Fatalf("%s unexpected ops view: %+v", tc.name, v)
 			}
 			g.expect(t, "POST", modernRunURL, fmt.Sprintf(`{"expectedBinding":%q}`, strings.Repeat("a", 64)), 409)
@@ -432,7 +428,7 @@ func TestModernStackCommandOwnershipDriftAndRollbackPostgres(t *testing.T) {
 		{"other-node", `UPDATE ops_basic_targets SET node_id='node-3' WHERE id LIKE 'mtgt-%-2'`},
 		{"missing-target", `DELETE FROM ops_basic_targets WHERE id LIKE 'mtgt-%-2'`},
 		{"extra-target", `INSERT INTO ops_basic_targets(id,job,task,node_id,node_name,address,environment,credential_hash,transport,status,receipt,finished_at) SELECT id||'-x',job,task,node_id,node_name,address,environment,credential_hash,transport,status,receipt,finished_at FROM ops_basic_targets WHERE id LIKE 'mtgt-%-1'`},
-		{"salt-tamper", `UPDATE ops_basic_targets SET transport='salt' WHERE id LIKE 'mtgt-%-2'`},
+		{"transport-changed", `UPDATE ops_basic_targets SET transport='salt' WHERE id LIKE 'mtgt-%-2'`},
 		{"moved-task", `UPDATE ops_tasks SET job_oid='other' WHERE id LIKE 'task-%'`},
 		{"missing-task-host", `DELETE FROM ops_task_hosts WHERE host_name='host-2'`},
 		{"other-mapping", `UPDATE deploy_template_stack_commands SET param_mappings='{"zone":"staging-1","fixed":"steady","sid":"${stackId}"}'::jsonb WHERE id='cmd-modern-1'`},
@@ -467,8 +463,8 @@ func TestModernStackCommandOwnershipDriftAndRollbackPostgres(t *testing.T) {
 	rb := modernCommandFixture(t, 60)
 	rbBind := rb.read(t, newURL)["commandBinding"].(string)
 	prior := rb.svc.DispatchStackTargets
-	rb.svc.DispatchStackTargets = func(ctx context.Context, tx *sql.Tx, env, app, actor, job, kind string, in ops.BasicJobInput, work agentproto.OperationWork, allowSalt bool) ([]exec.Receipt, error) {
-		rows, err := prior(ctx, tx, env, app, actor, job, kind, in, work, allowSalt)
+	rb.svc.DispatchStackTargets = func(ctx context.Context, tx *sql.Tx, env, app, actor, job, kind string, in ops.BasicJobInput, work agentproto.OperationWork) ([]exec.Receipt, error) {
+		rows, err := prior(ctx, tx, env, app, actor, job, kind, in, work)
 		if err == nil && len(rows) == 2 {
 			rows[1].TargetID = "mismatched-target"
 		}
@@ -765,9 +761,9 @@ func TestModernStackCommandSameVersionConfigDriftAndConcurrencyPostgres(t *testi
 		user, zone, digest, scriptType string
 		timeout                        int
 	}
-	f.svc.DispatchStackTargets = func(ctx context.Context, tx *sql.Tx, env, app, actor, job, kind string, in ops.BasicJobInput, work agentproto.OperationWork, allowSalt bool) ([]exec.Receipt, error) {
-		if env != "main" || app != "app-demo" || kind != "runscript" || allowSalt {
-			return nil, fmt.Errorf("unexpected dispatch args: env=%s app=%s kind=%s allowSalt=%v", env, app, kind, allowSalt)
+	f.svc.DispatchStackTargets = func(ctx context.Context, tx *sql.Tx, env, app, actor, job, kind string, in ops.BasicJobInput, work agentproto.OperationWork) ([]exec.Receipt, error) {
+		if env != "main" || app != "app-demo" || kind != "runscript" {
+			return nil, fmt.Errorf("unexpected dispatch args: env=%s app=%s kind=%s", env, app, kind)
 		}
 		if len(in.Servers) != 2 || in.Servers[0].HostName != "host-1" || in.Servers[1].HostName != "host-2" {
 			return nil, fmt.Errorf("unexpected servers: %+v", in.Servers)
@@ -797,7 +793,6 @@ func TestModernStackCommandSameVersionConfigDriftAndConcurrencyPostgres(t *testi
 				JobID: job, TargetID: targetID, HostID: nodeID,
 				HostName: srv.HostName, Address: srv.Address,
 				Channel: exec.ChannelAgent, Status: "queued",
-				Message: "PRIVATE_MARK", Outputs: map[string]string{"private": "PRIVATE_MARK"},
 			}
 		}
 		return receipts, nil

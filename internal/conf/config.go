@@ -148,7 +148,7 @@ var movedSystemSettingEnvHints = map[string]string{
 	"HIOPS_SECURITY_OUTBOUND_STRICT":          "配置项 security.outbound_strict（HIOPS_SECURITY_OUTBOUND_STRICT）已迁至系统内配置，请前往“系统管理 › 集成配置 › 安全”维护",
 	"HIOPS_SECURITY_SENSITIVE_WORDS":          "配置项 security.sensitive_words（HIOPS_SECURITY_SENSITIVE_WORDS）已迁至系统内配置，请前往“系统管理 › 集成配置 › 安全”维护",
 	"HIOPS_SECURITY_SESSION_TTL":              "配置项 security.session_ttl（HIOPS_SECURITY_SESSION_TTL）已移除，会话策略请前往“系统管理 › 集成配置 › 安全”（认证策略）维护",
-	"HIOPS_EXEC_SALT_ERROR_KEYWORDS":          "配置项 exec.salt_error_keywords（HIOPS_EXEC_SALT_ERROR_KEYWORDS）已迁至系统内配置，请前往“系统管理 › 集成配置 › Salt”维护",
+	"HIOPS_EXEC_SALT_ERROR_KEYWORDS":          "配置项 exec.salt_error_keywords（HIOPS_EXEC_SALT_ERROR_KEYWORDS）已移除：平台不再使用 Salt，请删掉这一项",
 	"HIOPS_SERVER_EXTERNAL_URL":               "配置项 server.external_url（HIOPS_SERVER_EXTERNAL_URL）已迁至系统内配置，请前往“系统管理 › 集成配置 › 运行与保留”维护",
 	"HIOPS_DELIVERY_PARAMETER_ARCHIVE_MONTHS": "配置项 delivery.parameter_archive_months（HIOPS_DELIVERY_PARAMETER_ARCHIVE_MONTHS）已迁至系统内配置，请前往“系统管理 › 集成配置 › 运行与保留”维护",
 	"HIOPS_SOFTWARE_MANUAL_UPLOAD":            "配置项 software.manual_upload（HIOPS_SOFTWARE_MANUAL_UPLOAD）已迁至系统内配置，请前往“系统管理 › 集成配置 › 运行与保留”维护",
@@ -164,7 +164,7 @@ var movedSystemSettingYAMLHints = map[string]map[string]string{
 		"session_ttl":        "配置项 security.session_ttl 已移除，会话策略请前往“系统管理 › 集成配置 › 安全”（认证策略）维护",
 	},
 	"exec": {
-		"salt_error_keywords": "配置项 exec.salt_error_keywords 已迁至系统内配置，请前往“系统管理 › 集成配置 › Salt”维护",
+		"salt_error_keywords": "配置项 exec.salt_error_keywords已移除：平台不再使用 Salt，请删掉这一项",
 	},
 	"server": {
 		"external_url": "配置项 server.external_url 已迁至系统内配置，请前往“系统管理 › 集成配置 › 运行与保留”维护",
@@ -271,12 +271,6 @@ var knownEnvVars = map[string]bool{
 	"HIOPS_TEST_OCI_REGISTRY":             true,
 	"HIOPS_TEST_ORPHAN_DOWNLOAD_STAGE":    true,
 	"HIOPS_TEST_RELEASE_DSN":              true,
-	"HIOPS_TEST_SALT_3008_6_ARCHIVE":      true,
-	"HIOPS_TEST_SALT_3008_6_IMAGE":        true,
-	"HIOPS_TEST_SALT_FILE_CONFIG":         true,
-	"HIOPS_TEST_SALT_OPS_CHILD":           true,
-	"HIOPS_TEST_SALT_OPS_CONFIG":          true,
-	"HIOPS_TEST_SALT_PRESENCE_CHILD":      true,
 	"HIOPS_TEST_UNIT_CONFIG":              true,
 }
 

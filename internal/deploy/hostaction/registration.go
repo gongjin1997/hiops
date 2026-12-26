@@ -108,7 +108,7 @@ func resolve(ctx context.Context, tx *sql.Tx, p *hoststep.Plan, names []string, 
 	for i, h := range names {
 		targets[i] = exec.Target{HostName: h, Environment: p.Env}
 	}
-	nodes, err := exec.ResolveHostChannelsTx(ctx, tx, p.Env, targets, false)
+	nodes, err := exec.ResolveHostChannelsTx(ctx, tx, p.Env, targets)
 	if err != nil || len(nodes) == 0 || len(nodes) != len(names) {
 		return nil, errTarget
 	}

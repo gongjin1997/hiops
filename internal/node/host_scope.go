@@ -19,9 +19,9 @@ type hostScopeQuerier interface {
 
 // RequireHostsInEnvironment verifies that every host reference in hosts exists in envID
 // and is neither disabled nor retired (任务书 Z4 第 2 条). When envQ is supplied (the
-// environment-scoped DB/Tx), Salt minion bindings and environment CMDB host records in
-// envQ are also recognized as valid hosts of envID (after checking node_agents and
-// cmdb_inventory_assets in q for disabled/retired state). Any offending hosts are returned
+// environment-scoped DB/Tx), CMDB host records in envQ are also recognized as valid
+// hosts of envID (after checking node_agents and cmdb_inventory_assets in q for
+// disabled/retired state). Any offending hosts are returned
 // together in a 422 ReleaseError so callers reject cross-environment, missing, disabled,
 // or retired targets without any approval workflow.
 func RequireHostsInEnvironment(ctx context.Context, q hostScopeQuerier, envID string, hosts []string, envQ ...hostScopeQuerier) error {
@@ -63,7 +63,7 @@ LIMIT 1`, envID, ref).Scan(&nodeID, &disabled, &retired)
 			return err
 		}
 
-		// Fallback to CMDB inventory assets scoped to envID (for Salt or registered asset refs).
+		// Fallback to CMDB inventory assets scoped to envID (hosts without hiops-agent yet).
 		var assetRetired bool
 		err = q.QueryRowContext(ctx, `
 SELECT (retired_at IS NOT NULL)
@@ -82,15 +82,13 @@ LIMIT 1`, envID, ref).Scan(&assetRetired)
 			return err
 		}
 
-		// Fallback to environment-scoped Salt bindings and CMDB host instances when envQ is provided.
+		// Fallback to environment-scoped CMDB host instances when envQ is provided.
 		if envScoped != nil {
-			var hasSaltTbl, hasCMDBTbl bool
-			if err := envScoped.QueryRowContext(ctx, `SELECT to_regclass('node_salt_minion_bindings') IS NOT NULL, to_regclass('cmdb_instances') IS NOT NULL`).Scan(&hasSaltTbl, &hasCMDBTbl); err != nil {
+			var hasTable, known, usable bool
+			if err := envScoped.QueryRowContext(ctx, `SELECT to_regclass('cmdb_instances') IS NOT NULL`).Scan(&hasTable); err != nil {
 				return err
 			}
-			// 台账里有这台主机时以台账为准：退役主机就算还留着 Salt 绑定也不能用。
-			var known, usable bool
-			if hasCMDBTbl {
+			if hasTable {
 				if err := envScoped.QueryRowContext(ctx, `
 SELECT count(*)>0, coalesce(bool_or(`+hostref.InUse("h")+`),false) FROM cmdb_instances h
 WHERE kind='cmdb_host_t' AND (id=$1 OR payload->>'host_name'=$1 OR payload->>'host_innerip'=$1)`, ref).Scan(&known, &usable); err != nil {
@@ -99,18 +97,8 @@ WHERE kind='cmdb_host_t' AND (id=$1 OR payload->>'host_name'=$1 OR payload->>'ho
 			}
 			if known && !usable {
 				problems = append(problems, fmt.Sprintf("%s（已退服）", ref))
-				continue
 			}
-			if !known && hasSaltTbl {
-				if err := envScoped.QueryRowContext(ctx, `
-SELECT EXISTS(
-  SELECT 1 FROM node_salt_minion_bindings
-  WHERE host_name=$1 OR host_ip=$1 OR asset_id=$1 OR minion_id=$1
-)`, ref).Scan(&usable); err != nil {
-					return err
-				}
-			}
-			if usable {
+			if known {
 				continue
 			}
 		}

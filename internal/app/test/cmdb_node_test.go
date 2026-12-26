@@ -11,7 +11,6 @@ import (
 
 	"hiops/internal/exec"
 	"hiops/internal/httpx"
-	"hiops/internal/node/salt"
 
 	"net/http"
 	"net/http/httptest"
@@ -126,7 +125,7 @@ func TestHostAssetAggregationMasterDataAndRetireGuards(t *testing.T) {
 	}
 
 	// =========================================================================
-	// 2. Go Agent and Salt execution channels (方案 6.1)
+	// 2. hiops-agent enrollment of a host
 	// =========================================================================
 	// Seed a Go Agent node with the host's name and address.
 	goToken := "p404-node-token-0123456789abcdef"
@@ -134,35 +133,34 @@ func TestHostAssetAggregationMasterDataAndRetireGuards(t *testing.T) {
  ('node-p404-host','main','core-app-01','10.88.1.10','staging',$1,now())`, tokenDigest(goToken)); err != nil {
 		t.Fatal(err)
 	}
-	// Seed a Salt master and a Salt-managed host with its binding.
-	var saltHostView host.HostAssetView
+	// A host that only has a Salt binding from an older version counts as not enrolled.
+	var oldHostView host.HostAssetView
 	identityRequest(t, h, "POST", "/api/v1/environments/main/hosts", map[string]any{
-		"hostName": "salt-app-01",
+		"hostName": "old-app-01",
 		"address":  "10.88.3.30",
-	}, admin, 201, &saltHostView)
+	}, admin, 201, &oldHostView)
 	var masterID int64
 	if err := envDB.QueryRow(`INSERT INTO node_salt_masters(address,endpoint,username,secret,properties,creator,updater)
 		VALUES('10.88.3.1'::inet,'https://salt.internal:8000','salt','\x00'::bytea,'{}'::jsonb,'initial-admin','initial-admin') RETURNING id`).Scan(&masterID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := envDB.Exec(`UPDATE cmdb_instances SET payload = payload || jsonb_build_object('pip',$2::text) WHERE kind='cmdb_host_t' AND id=$1`,
-		saltHostView.ID, strconv.FormatInt(masterID, 10)); err != nil {
+		oldHostView.ID, strconv.FormatInt(masterID, 10)); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := envDB.Exec(`INSERT INTO node_salt_minion_bindings(app_id,asset_id,host_name,host_ip,master_id,minion_id,actor)
-		VALUES('main',$1,'salt-app-01','10.88.3.30',$2,'minion-salt-01','initial-admin')`, saltHostView.ID, masterID); err != nil {
+		VALUES('main',$1,'old-app-01','10.88.3.30',$2,'minion-salt-01','initial-admin')`, oldHostView.ID, masterID); err != nil {
 		t.Fatal(err)
 	}
 
-	// Verify 1:1 Go node & Salt execution channel fields on unified /api/v1/environments/main/hosts.
-	var coreView, saltView host.HostAssetView
+	var coreView, oldView host.HostAssetView
 	identityRequest(t, h, "GET", "/api/v1/environments/main/hosts/"+hostView.ID, nil, admin, 200, &coreView)
 	if coreView.ChannelType != catalog.HostChannelAgent || coreView.GoNodeID != "node-p404-host" {
 		t.Fatalf("expected core-app-01 to have agent channel linked to node-p404-host, got %+v", coreView)
 	}
-	identityRequest(t, h, "GET", "/api/v1/environments/main/hosts/"+saltHostView.ID, nil, admin, 200, &saltView)
-	if saltView.ChannelType != catalog.HostChannelSalt || saltView.SaltMasterID != masterID || saltView.SaltMinionID != "minion-salt-01" {
-		t.Fatalf("expected salt-app-01 to have salt channel fields, got %+v", saltView)
+	identityRequest(t, h, "GET", "/api/v1/environments/main/hosts/"+oldHostView.ID, nil, admin, 200, &oldView)
+	if oldView.ChannelType != catalog.HostChannelNone {
+		t.Fatalf("expected old-app-01 to be reported as not enrolled, got %+v", oldView)
 	}
 
 	// =========================================================================
@@ -245,7 +243,7 @@ INSERT INTO ops_basic_targets(id,job,task,node_id,node_name,address,environment,
 		t.Fatal(err)
 	}
 
-	// Now all blockers are cleared -> retiring core-app-01 AND salt-app-01 MUST succeed!
+	// Now all blockers are cleared -> retiring core-app-01 AND old-app-01 MUST succeed!
 	var retiredCore host.HostAssetView
 	identityRequest(t, h, "PUT", "/api/v1/environments/main/hosts/"+hostView.ID+"/lifecycle", map[string]any{
 		"status": "retired", "reason": "服务器硬件下线退役",
@@ -253,8 +251,8 @@ INSERT INTO ops_basic_targets(id,job,task,node_id,node_name,address,environment,
 	if retiredCore.LifecycleStatus != catalog.HostLifecycleRetired || retiredCore.RetiredAt == "" {
 		t.Fatalf("expected retired core-app-01, got %+v", retiredCore)
 	}
-	identityRequest(t, h, "PUT", "/api/v1/environments/main/hosts/"+saltHostView.ID+"/lifecycle", map[string]any{
-		"status": "retired", "reason": "Salt 主机下线退役",
+	identityRequest(t, h, "PUT", "/api/v1/environments/main/hosts/"+oldHostView.ID+"/lifecycle", map[string]any{
+		"status": "retired", "reason": "主机下线退役",
 	}, admin, 200, nil)
 
 	// A retired host takes no resource request.
@@ -331,29 +329,21 @@ INSERT INTO ops_basic_targets(id,job,task,node_id,node_name,address,environment,
 	defer checkTx.Rollback()
 	_, resolveErr := exec.ResolveHostChannelsTx(ctx, checkTx, "main", []exec.Target{
 		{HostName: "core-app-01", Address: "10.88.1.10", Environment: "main"},
-	}, true)
+	})
 	if !errors.Is(resolveErr, exec.ErrHostRetired) {
 		t.Fatalf("expected exec.ErrHostRetired for retired Go host, got %v", resolveErr)
 	}
-	_, resolveSaltErr := exec.ResolveHostChannelsTx(ctx, checkTx, "main", []exec.Target{
-		{HostName: "salt-app-01", Address: "10.88.3.30", Environment: "main"},
-	}, true)
-	if !errors.Is(resolveSaltErr, exec.ErrHostRetired) {
-		t.Fatalf("expected exec.ErrHostRetired for retired Salt host, got %v", resolveSaltErr)
+	_, resolveOldErr := exec.ResolveHostChannelsTx(ctx, checkTx, "main", []exec.Target{
+		{HostName: "old-app-01", Address: "10.88.3.30", Environment: "main"},
+	})
+	if !errors.Is(resolveOldErr, exec.ErrHostRetired) {
+		t.Fatalf("expected exec.ErrHostRetired for a retired host without an agent, got %v", resolveOldErr)
 	}
 
-	// 4d. Deploy template / IAC node resolution excludes retired Go host, and SaltTargets excludes retired Salt host.
+	// 4d. Deploy template / IAC node resolution excludes retired Go host.
 	iacNodes, err := readRegisteredIACNodes(ctx, checkTx, "main", "main", "initial-admin", []string{"core-app-01"}, true)
 	if err != nil || len(iacNodes) != 0 {
 		t.Fatalf("expected retired host to be excluded from deploy IAC nodes, got %+v err=%v", iacNodes, err)
-	}
-	var controlSchema string
-	if err := db.QueryRow(`SELECT current_schema()`).Scan(&controlSchema); err != nil {
-		t.Fatal(err)
-	}
-	saltTargets, err := salt.SaltTargets(ctx, checkTx, controlSchema, "main", "main", "salt-app-01")
-	if err != nil || len(saltTargets) != 0 {
-		t.Fatalf("expected retired host to be excluded from SaltTargets, got %+v err=%v", saltTargets, err)
 	}
 	_ = checkTx.Rollback()
 

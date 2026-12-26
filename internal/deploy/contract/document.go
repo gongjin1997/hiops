@@ -326,7 +326,7 @@ var (
 	ParameterRegex      = regexp.MustCompile(`\$\{([\w-]+(?:\.[\w-]+)?)(\[[^{}]*\])*\}`)
 	QueryParameterRegex = regexp.MustCompile(`\$\{([\w-]+)\}`)
 	HostParameterRegex  = regexp.MustCompile(`^(\$\{(\w+\.)?\w+(\[(\d,)*\d\])?\})+$`)
-	SaltVariableRegex   = regexp.MustCompile("^[A-Za-z_][A-Za-z0-9_]*$")
+	VariableRegex       = regexp.MustCompile("^[A-Za-z_][A-Za-z0-9_]*$")
 	IACFileUserRegex    = regexp.MustCompile(`^([A-Za-z_][A-Za-z0-9_.-]{0,31}|[0-9]{1,10})$`)
 )
 
@@ -346,7 +346,6 @@ type IACAgentOperations struct {
 	ModelScripts ModelScriptTransport
 	Scripts      IACScriptRegistry
 	Nodes        func(context.Context, *sql.Tx, string, string, string, []string) (map[string]IACNode, error)
-	SaltNodes    func(context.Context, *sql.Tx, string, string, string, []string) (map[string]IACNode, error)
 }
 
 // StorageSources contains deployment object storage and its optional read-only

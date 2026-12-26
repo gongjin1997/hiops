@@ -24,7 +24,7 @@ var (
 		"planned": "规划中", "active": "使用中", "maintenance": "维护中", catalog.HostLifecycleRetired: retiredName,
 	}
 	channelNames = map[string]string{
-		catalog.HostChannelAgent: "Go Agent", catalog.HostChannelSalt: "Salt", catalog.HostChannelNone: "未接入",
+		catalog.HostChannelAgent: "已接入", catalog.HostChannelNone: "未接入",
 	}
 )
 
@@ -40,7 +40,7 @@ func hostTable(at places) sheet.Table {
 		{Key: "description", Title: "说明", Width: 32, Note: "不超过 500 个字符。"},
 		{Key: "labels", Title: "标签", Width: 28, Note: "写成“名称=值”，几个标签用分号隔开，比如“用途=压测；机房=A2”。填了就整组替换。"},
 		{Key: "id", Title: "主机编号", Width: 36, Note: "新增时空着。改已有主机的主机名时，靠它认出是哪一台；不改名可以不填。"},
-		{Key: "channel", Title: "执行通道", Width: 14, View: true},
+		{Key: "channel", Title: "接入状态", Width: 14, View: true},
 		{Key: "osInfo", Title: "系统版本", Width: 24, View: true},
 		{Key: "arch", Title: "架构", Width: 12, View: true},
 		{Key: "cpu", Title: "CPU（核）", Width: 12, View: true},

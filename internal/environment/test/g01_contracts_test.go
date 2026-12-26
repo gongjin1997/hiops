@@ -87,7 +87,6 @@ func TestEnvironmentOpenAPIContractsAndTitlesG01(t *testing.T) {
 		"PUT /system/integrations/{kind}":                 "EnvIntegrationWriteRequest",
 		"PUT /environments/{project}/integrations/{kind}": "EnvIntegrationWriteRequest",
 		"PUT /system/settings/security":                   "SecuritySettingsInput",
-		"PUT /system/settings/salt":                       "SaltSettingsInput",
 		"PUT /system/settings/runtime":                    "RuntimeSettingsInput",
 		"PUT /system/settings/retention":                  "EnvRetentionSettingsInput",
 		"PUT /system/settings/site":                       "SiteSettingsInput",
@@ -121,13 +120,12 @@ func TestEnvironmentOpenAPIContractsAndTitlesG01(t *testing.T) {
 		"DELETE /environments/{project}/integrations/{kind}",
 		"GET /system/settings",
 		"GET /system/settings/security",
-		"GET /system/settings/salt",
 		"GET /system/settings/runtime",
 		"GET /system/settings/retention",
 		"GET /system/settings/site",
 	}
 
-	// 1. All 13 JSON body-bearing environment write routes pass ValidateDomainWriteContracts with 0 problems.
+	// 1. All 12 JSON body-bearing environment write routes pass ValidateDomainWriteContracts with 0 problems.
 	matchJSONWrites := func(s httpx.RouteSpec) bool {
 		return jsonWriteRoutes[s.Method+" "+s.Pattern] != ""
 	}
@@ -197,11 +195,6 @@ func TestEnvironmentOpenAPIContractsAndTitlesG01(t *testing.T) {
 				assertEnvSchemaFields(t, doc, ref, wantSchema,
 					nil,
 					[]string{"outboundStrict", "outboundAllowlist", "allowlistText", "sensitiveWords", "sensitiveWordsText", "auditRetentionDays"},
-					nil)
-			case "PUT /system/settings/salt":
-				assertEnvSchemaFields(t, doc, ref, wantSchema,
-					nil,
-					[]string{"errorKeywords", "errorKeywordsText"},
 					nil)
 			case "PUT /system/settings/runtime":
 				assertEnvSchemaFields(t, doc, ref, wantSchema,
@@ -436,11 +429,7 @@ func TestEnvironmentHandlerDecodeAndValidationG05(t *testing.T) {
 	longWord := strings.Repeat("x", 65)
 	assertEnvFieldErrors(t, doReq(http.MethodPut, "/api/v1/system/settings/security", `{"outboundAllowlist":["not a valid host!!"],"sensitiveWords":["`+longWord+`"],"auditRetentionDays":30}`), "outboundAllowlist", "sensitiveWords", "auditRetentionDays")
 
-	// 8. PUT /system/settings/salt validates keyword length.
-	longKW := strings.Repeat("k", 129)
-	assertEnvFieldErrors(t, doReq(http.MethodPut, "/api/v1/system/settings/salt", `{"errorKeywords":["`+longKW+`"]}`), "errorKeywords")
-
-	// 9. PUT /system/settings/runtime validates externalUrl, parameterArchiveMonths, maintenanceTimezone, and operationLogDays.
+	// 8. PUT /system/settings/runtime validates externalUrl, parameterArchiveMonths, maintenanceTimezone, and operationLogDays.
 	assertEnvFieldErrors(t, doReq(http.MethodPut, "/api/v1/system/settings/runtime", `{"externalUrl":"ftp://invalid.local","parameterArchiveMonths":-1,"maintenanceTimezone":"Mars/Olympus","operationLogDays":-2}`), "externalUrl", "parameterArchiveMonths", "maintenanceTimezone", "operationLogDays")
 
 	// 10. PUT /system/settings/retention validates audit floor and every retention range.

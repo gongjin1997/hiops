@@ -102,7 +102,7 @@ func isBuiltinAccountStep(kind string) bool {
 
 // compileBuiltinStepToScript validates and compiles one of the 10 built-in
 // user/group or file steps into a normalized modelScriptSpec document so it
-// executes natively through the platform's Go Agent / Salt 3008.6 pipeline.
+// runs on hiops-agent.
 func CompileBuiltinStepToScript(point contract.Document) (contract.Document, []contract.ModelScriptExport, error) {
 	if point["v1HostCredential"] != nil {
 		return nil, nil, contract.ModelError("受保护的主机口令只允许通过原部署模板发起")
@@ -489,7 +489,7 @@ func IsRemoteSendAPIStep(point contract.Document) bool {
 
 // compileRemoteSendAPIToScript compiles a sendAPI step with execMachine=remote
 // into a controlled POSIX curl script executed on managed target hosts via
-// Go Agent or Salt 3008.6 (model_script.go), preserving method/headers/body/status check.
+// hiops-agent (model_script.go), preserving method/headers/body/status check.
 func CompileRemoteSendAPIToScript(point contract.Document) (contract.Document, []contract.ModelScriptExport, error) {
 	apiURL := strings.TrimSpace(point.String("apiUrl"))
 	if apiURL == "" || len(apiURL) > 2048 || strings.ContainsAny(apiURL, "\x00\r\n") {

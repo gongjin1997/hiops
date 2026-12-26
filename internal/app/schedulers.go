@@ -19,9 +19,7 @@ import (
 	"hiops/internal/flow"
 	"hiops/internal/httpx"
 	"hiops/internal/iam/perm"
-	"hiops/internal/node/saltjob"
 	"hiops/internal/observe"
-	"hiops/internal/ops"
 	"hiops/internal/ops/collect"
 	"hiops/internal/release"
 	"hiops/internal/retention"
@@ -187,25 +185,6 @@ func (s *Server) SchedulerRunnerWithOwner(owner string) *scheduler.Runner {
 		ListEnvs:   dir.list,
 		OpenEnvDB:  openEnvDB,
 		RunPackage: runOnEnv((*Server).processPackageWork),
-	}))
-	logReg("saltjob", saltjob.RegisterScheduledTasks(r, saltjob.ScheduledTasksDeps{
-		ListEnvs:      dir.list,
-		OpenEnvDB:     openEnvDB,
-		RunFileJob:    runOnEnv((*Server).processSaltFileJob),
-		RunOriginalOp: runOnEnv((*Server).processOriginalSaltOp),
-		RunRemoteCopy: func(ctx context.Context, task *scheduler.Task) error {
-			target, err := s.targetEnvironment(ctx, task.Env)
-			if err != nil {
-				return err
-			}
-			return target.NodeService().RunSaltRemoteCopyTask(ctx, task)
-		},
-	}))
-	logReg("ops", ops.RegisterScheduledTasks(r, ops.ScheduledTasksDeps{
-		ListEnvs:   dir.list,
-		OpenEnvDB:  openEnvDB,
-		RunSaltJob: runOnEnv((*Server).processFoundationSaltJob),
-		RunSaltOp:  runOnEnv((*Server).ProcessFoundationSaltOp),
 	}))
 	logReg("deploy", group.RegisterScheduledTasks(r, group.ScheduledTasksDeps{
 		ListEnvs:  dir.list,

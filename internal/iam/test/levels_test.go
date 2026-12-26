@@ -43,7 +43,6 @@ func TestZ1PermissionLevelsCompletenessAndTable(t *testing.T) {
 			perm.PermConfigItemReveal,
 			perm.PermOpsAccountWrite,
 			perm.PermNodeAgentWrite,
-			perm.PermNodeSaltWrite,
 			perm.PermGatewayUpstreamWrite,
 			perm.PermCMDBModelWrite,
 			perm.PermCMDBRegionWrite,

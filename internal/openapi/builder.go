@@ -438,7 +438,7 @@ func inferTag(pattern string) string {
 		return "config"
 	case strings.Contains(p, "/ops"), strings.Contains(p, "/executions"), strings.Contains(p, "/scripts"), strings.Contains(p, "/software"):
 		return "ops"
-	case strings.Contains(p, "/nodes"), strings.Contains(p, "/node-"), strings.Contains(p, "/salt"), strings.Contains(p, "/peer-probe"):
+	case strings.Contains(p, "/nodes"), strings.Contains(p, "/node-"), strings.Contains(p, "/peer-probe"):
 		return "node"
 	case strings.Contains(p, "/gateway"):
 		return "gateway"
@@ -467,7 +467,7 @@ func defaultTagDescriptions() map[string]string {
 		"cmdb":        "资产模型、主机资产、拓扑与区域规则",
 		"config":      "配置中心、配置文件、基础数据与字典",
 		"ops":         "运维作业、脚本仓库、软件仓库与执行记录",
-		"node":        "Go Agent 执行节点与 Salt 通道",
+		"node":        "hiops-agent 执行节点",
 		"gateway":     "接口规则、路由、上游与调用记录",
 		"observe":     "服务检查、运行指标、告警事件与总览",
 		"audit":       "平台与环境签名审计日志",

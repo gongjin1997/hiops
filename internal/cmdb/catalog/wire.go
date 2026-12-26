@@ -41,7 +41,6 @@ const (
 	HostLifecycleRetired     = "retired"
 
 	HostChannelAgent = "agent"
-	HostChannelSalt  = "salt"
 	HostChannelNone  = "none"
 
 	FieldSourcesKey = fieldSourcesKey
@@ -166,9 +165,6 @@ func ComputeHostChannelType(host doc) string {
 	}
 	if strings.TrimSpace(host.Str("go_node_id")) != "" {
 		return HostChannelAgent
-	}
-	if strings.TrimSpace(host.Str("salt_minion_id")) != "" && HostInt64(host["salt_master_id"]) > 0 {
-		return HostChannelSalt
 	}
 	return HostChannelNone
 }

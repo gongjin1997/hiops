@@ -69,17 +69,7 @@ func (s *Service) getStackOpsView(w http.ResponseWriter, r *http.Request) {
 		statusError(w, err)
 		return
 	}
-	out := statusView(b)
-	available, err := b.SaltCommandAvailable(ctx, tx)
-	if err != nil {
-		statusError(w, err)
-		return
-	}
-	if available {
-		out["commandExecutionAvailable"] = true
-		out["commandTarget"] = map[string]string{"memberId": b.ID, "hostName": b.Doc.String("hostName"), "channel": "salt"}
-	}
-	httpx.WriteJSON(w, 200, out)
+	httpx.WriteJSON(w, 200, statusView(b))
 }
 
 func statusView(b *stack.OpsBinding) map[string]any {

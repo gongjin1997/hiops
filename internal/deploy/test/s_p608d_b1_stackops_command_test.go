@@ -615,7 +615,7 @@ esac
 }
 
 // TestSP608DB1AdversarialGuardsUnknownExitAndPartialAtomicityPostgres independently verifies
-// all S-P608D-B1 security, atomicity, projection, cross-scope, authz, Salt/mixed, and legacy invariants on PG16.
+// all S-P608D-B1 security, atomicity, projection, cross-scope, authz, old members, and legacy invariants on PG16.
 func TestSP608DB1AdversarialGuardsUnknownExitAndPartialAtomicityPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	envBase := "/api/v1/environments/" + h.EnvID + "/deploy"
@@ -950,24 +950,24 @@ func TestSP608DB1AdversarialGuardsUnknownExitAndPartialAtomicityPostgres(t *test
 		t.Fatalf("revoked operator PAT GET job4 got HTTP %d body=%s", code, string(raw))
 	}
 
-	// 6. Modern Mixed (Agent + Salt) group rejection without complete verifiable Agent evidence!
+	// 6. One member was last deployed over the retired Salt channel: the whole group is refused.
 	b1ExecSQL(t, envDB, `UPDATE ops_basic_targets b SET transport='salt', node_id=NULL, credential_hash=NULL, lease_hash=NULL
 		FROM exec_targets t WHERE t.run_id=$1 AND t.target_key='node-b' AND t.external_ref='basic:'||$2||':'||b.id`,
 		stack2.ExecutionRunID, h.EnvID)
 	var opsMixed b1OpsView
 	h.API(http.MethodGet, envBase+"/stacks/"+stack2.ID+"/ops", nil, http.StatusOK, &opsMixed)
 	if opsMixed.CommandExecutionAvailable || opsMixed.CommandBinding != "" || len(opsMixed.CommandTargets) != 0 ||
-		!strings.Contains(opsMixed.CommandUnavailableReason, "Salt") {
-		t.Fatalf("mixed Agent+Salt stack must disable whole-group command with Salt reason: %+v", opsMixed)
+		!strings.Contains(opsMixed.CommandUnavailableReason, "hiops-agent") {
+		t.Fatalf("a member without a verified agent must disable the whole-group command: %+v", opsMixed)
 	}
 	beforeMixed := b1OpsJobCounts(t, envDB)
 	if code, _, _ := b1ReadRaw(t, h.DoRaw(http.MethodPost, envBase+"/stacks/"+stack2.ID+"/ops/commands/cmd-main/run", b1Map{
 		"expectedBinding": opsView.CommandBinding,
 	}, nil)); code != http.StatusConflict {
-		t.Fatalf("mixed Agent+Salt POST run got HTTP %d, want 409", code)
+		t.Fatalf("run with an unverified member got HTTP %d, want 409", code)
 	}
 	if b1OpsJobCounts(t, envDB) != beforeMixed {
-		t.Fatal("mixed Salt group rejection must not create jobs")
+		t.Fatal("a refused group must not create jobs")
 	}
 
 	// 7. Legacy single-host stack backward compatibility (flat receipt + flat GET job, rejects expectedBinding with 409).
@@ -1019,7 +1019,7 @@ func TestSP608DB1AdversarialGuardsUnknownExitAndPartialAtomicityPostgres(t *test
 	if code, _, _ := b1ReadRaw(t, h.DoRaw(http.MethodGet, envBase+"/stacks/"+legacyID+"/ops/commands/cmd-main/jobs/"+run1.JobID, nil, nil)); code != http.StatusNotFound {
 		t.Fatalf("modern job read on legacy stack got HTTP %d, want 404", code)
 	}
-	t.Log("S-P608D-B1 adversarial guards, unknown exitCode, partial atomicity, Salt/mixed rejection, dual authz, revocation & legacy compat verified")
+	t.Log("S-P608D-B1 adversarial guards, unknown exitCode, partial atomicity, old member rejection, dual authz, revocation & legacy compat verified")
 }
 
 func b1ReadRawNoHdr(t *testing.T, resp *http.Response) (int, []byte) {

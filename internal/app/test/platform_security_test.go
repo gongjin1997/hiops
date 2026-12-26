@@ -43,7 +43,6 @@ import (
 	iampassword "hiops/internal/iam/password"
 	"hiops/internal/keyring"
 	"hiops/internal/keyring/rotate"
-	"hiops/internal/node/salt"
 	"hiops/internal/objectstore"
 	"hiops/internal/observe"
 	"hiops/internal/openapi"
@@ -631,7 +630,7 @@ func TestBuiltInSeedDataIntegrity(t *testing.T) {
 	if err := dictRows.Err(); err != nil {
 		t.Fatal(err)
 	}
-	// 52 rows from dictionary.sql + 3 filePermission modes (0600, 0640, 0644) from basic Salt migration.
+	// 52 rows from dictionary.sql + 3 filePermission modes (0600, 0640, 0644) from migration 94.
 	if totalDict != 55 {
 		t.Fatalf("expected 55 built-in dictionary rows, got %d", totalDict)
 	}
@@ -1268,16 +1267,15 @@ func TestSystemSettingsAllMovedKeysLiveEffectAndSingleSourceStatusPostgres(t *te
 		outbound.SetOutboundPolicyProvider(nil)
 		outbound.SetDefaultCache(nil)
 		httpx.SetSensitiveLogWords(nil)
-		salt.ConfigureSaltErrorKeywords("")
 	})
 
 	s, h := projectionServer(t, Options{})
 	admin := loginProjectionUser(t, h, "admin")
 
-	// 1. GET /system/settings returns all 4 sections with built-in defaults.
+	// 1. GET /system/settings returns all 3 sections with built-in defaults.
 	var all map[string]any
 	identityRequest(t, h, "GET", testNativeAPI+"/system/settings", nil, admin, 200, &all)
-	for _, section := range []string{"security", "salt", "runtime", "retention"} {
+	for _, section := range []string{"security", "runtime", "retention"} {
 		if _, ok := all[section]; !ok {
 			t.Fatalf("GET /system/settings missing section %q: %+v", section, all)
 		}
@@ -1298,14 +1296,11 @@ func TestSystemSettingsAllMovedKeysLiveEffectAndSingleSourceStatusPostgres(t *te
 		t.Fatalf("live log redactor did not mask updated sensitiveWords: %q", redacted)
 	}
 
-	// 3. Salt tab: errorKeywords takes effect immediately on salt.HasSaltErrorKeyword without restart.
-	var saltResp environment.SaltSettingsView
-	identityRequest(t, h, "PUT", testNativeAPI+"/system/settings/salt", map[string]any{
-		"errorKeywords": []string{"custom-fatal-marker", "error:"},
-	}, admin, 200, &saltResp)
-	if !salt.HasSaltErrorKeyword("job hit CUSTOM-FATAL-MARKER on host") {
-		t.Fatalf("live salt error keywords did not match updated custom keyword: %+v", saltResp.ErrorKeywords)
+	// 3. The retired Salt section is gone.
+	if _, ok := all["salt"]; ok {
+		t.Fatalf("GET /system/settings still has the Salt section: %+v", all)
 	}
+	identityRequest(t, h, "PUT", testNativeAPI+"/system/settings/salt", map[string]any{"errorKeywords": []string{"error:"}}, admin, 404, nil)
 
 	// 4. Runtime tab: validation rejects invalid URL/timezone/ranges with 422, valid save persists and audits.
 	identityRequest(t, h, "PUT", testNativeAPI+"/system/settings/runtime", map[string]any{
@@ -1348,7 +1343,6 @@ func TestSystemSettingsAllMovedKeysLiveEffectAndSingleSourceStatusPostgres(t *te
 		} `json:"outboundSecurity"`
 		SystemSettings struct {
 			Security environment.SecuritySettingsView `json:"security"`
-			Salt     environment.SaltSettingsView     `json:"salt"`
 			Runtime  environment.RuntimeSettingsView  `json:"runtime"`
 		} `json:"systemSettings"`
 	}
@@ -1356,22 +1350,20 @@ func TestSystemSettingsAllMovedKeysLiveEffectAndSingleSourceStatusPostgres(t *te
 	if !integStatus.OutboundSecurity.StrictMode ||
 		integStatus.SystemSettings.Runtime.ExternalURL != "https://ops.company.internal" ||
 		!integStatus.SystemSettings.Runtime.ManualUpload ||
-		integStatus.SystemSettings.Runtime.OperationLogDays != 45 ||
-		len(integStatus.SystemSettings.Salt.ErrorKeywords) != 2 {
+		integStatus.SystemSettings.Runtime.OperationLogDays != 45 {
 		t.Fatalf("integrations/status did not match live DB settings: %+v", integStatus)
 	}
 
-	// 6. Platform audit records all 3 setting updates.
-	var secAud, saltAud, rtAud int
+	// 6. Platform audit records both setting updates.
+	var secAud, rtAud int
 	if err := s.DB.QueryRow(`SELECT
   count(*) FILTER (WHERE action='system.settings.security.update'),
-  count(*) FILTER (WHERE action='system.settings.salt.update'),
   count(*) FILTER (WHERE action='system.settings.runtime.update')
-FROM audit_platform_logs`).Scan(&secAud, &saltAud, &rtAud); err != nil {
+FROM audit_platform_logs`).Scan(&secAud, &rtAud); err != nil {
 		t.Fatal(err)
 	}
-	if secAud < 1 || saltAud < 1 || rtAud < 1 {
-		t.Fatalf("missing platform audit records for settings updates: sec=%d salt=%d rt=%d", secAud, saltAud, rtAud)
+	if secAud < 1 || rtAud < 1 {
+		t.Fatalf("missing platform audit records for settings updates: sec=%d rt=%d", secAud, rtAud)
 	}
 
 	// 7. Purpose-scoped outbound isolation: registered infra target on 127.0.0.1 succeeds ONLY for its own purpose,
@@ -2513,7 +2505,7 @@ INSERT INTO delivery_project_progresses(id,deploy_preparation,operate_history) V
 		wire.Prefix + "/progress/preparation/globalparam/to", wire.Prefix + "/progress/deploy", wire.Prefix + "/progress/check",
 		wire.Prefix + "/progress/history", wire.Prefix + "/progress/cancel", wire.Prefix + "/progress/success", wire.Prefix + "/progress/fail",
 		wire.FoundationAPI + "project/uploadImage", contract.StackPrefix + "/querAppConfig",
-		originalConnection, originalSaltAPI + "/login", originalSaltAPI,
+		originalConnection, retiredSaltAPI + "/login", retiredSaltAPI,
 	} {
 		identityRequest(t, h, "POST", path, map[string]string{"id": "historical", "stage": "changed"}, session, 404, nil)
 	}

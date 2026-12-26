@@ -23,9 +23,8 @@ const (
 	installFlowActor       = "trusted-account"
 	installFlowHost        = "fixture-supervised-host"
 	installFlowIP          = "192.0.2.34"
-	installFlowMaster      = "192.0.2.35"
+	installFlowMaster      = "192.0.2.35" // still sent by older templates, ignored
 	installFlowKey         = "verifiedHosts"
-	installFlowMasterBind  = "fixture-current-master"
 )
 
 type modelInstallFlowFixture struct {
@@ -53,24 +52,24 @@ func newModelInstallFlowFixture(t *testing.T) *modelInstallFlowFixture {
 		return f.allowed && env == installFlowEnvironment && app == installFlowApp && actor == installFlowActor &&
 			(action == contract.DeployPrefix+"/deployApp" || action == contract.GroupPrefix+"/deploy"), nil
 	}
-	backend.AdmitModel = func(_ context.Context, _ *sql.Tx, order contract.IACInstallOrder, targets []contract.IACInstallTarget) (contract.IACInstallBinding, error) {
+	backend.AdmitModel = func(_ context.Context, _ *sql.Tx, order contract.IACInstallOrder, targets []contract.IACInstallTarget) (contract.IACInstallAssets, error) {
 		if order.Project != installFlowEnvironment || order.App != installFlowApp || order.Actor != installFlowActor ||
-			order.Agent != "go" || order.MasterIP != installFlowMaster || order.ModelJob == "" || order.ModelTask == "" || order.Deadline.IsZero() ||
+			order.Agent != "go" || order.ModelJob == "" || order.ModelTask == "" || order.Deadline.IsZero() ||
 			len(targets) != 1 || !strings.HasPrefix(targets[0].ID, contract.ModelInstallIDPrefix) ||
 			targets[0].Name != installFlowHost || targets[0].Address != installFlowIP {
-			return contract.IACInstallBinding{}, fmt.Errorf("unexpected installer order: %+v %v", order, targets)
+			return nil, fmt.Errorf("unexpected installer order: %+v %v", order, targets)
 		}
 		if _, duplicate := f.targets[order.ModelTask]; duplicate {
-			return contract.IACInstallBinding{}, fmt.Errorf("installer dispatched twice for %s", order.ModelTask)
+			return nil, fmt.Errorf("installer dispatched twice for %s", order.ModelTask)
 		}
 		f.admitted[order.ModelTask], f.targets[order.ModelTask] = order, targets[0]
-		return contract.IACInstallBinding{Master: installFlowMasterBind, Assets: map[string]string{targets[0].ID: ""}}, nil
+		return contract.IACInstallAssets{targets[0].ID: ""}, nil
 	}
 	backend.Observe = func(_ context.Context, _ *sql.Tx, order contract.IACInstallOrder, target contract.IACInstallTarget) (string, error) {
 		admitted := f.admitted[order.ModelTask]
 		if admitted.ModelJob != order.ModelJob || admitted.Actor != order.Actor || admitted.Action != order.Action ||
 			admitted.Project != order.Project || !admitted.Deadline.Equal(order.Deadline) ||
-			f.targets[order.ModelTask] != target || order.MasterBinding != installFlowMasterBind {
+			f.targets[order.ModelTask] != target {
 			return "", fmt.Errorf("installer observation changed the original authority or target: %+v %+v", order, target)
 		}
 		f.observations++

@@ -24,6 +24,7 @@ const (
 )
 
 // ControlPlugin reports whether a job plugin type participates in local control reconciliation.
+// saltstack is the name stored by older templates; those jobs run on hiops-agent too.
 func ControlPlugin(plugin string) bool {
 	return plugin == "" || plugin == "local" || plugin == "saltstack" || plugin == "local-environment" ||
 		plugin == "local-work-v2" || plugin == ModelUpdateConfigPlugin || plugin == ModelFilePlugin ||
@@ -169,8 +170,8 @@ type CatalogStep struct {
 }
 
 type ModelInstallSpec struct {
-	Master, Address, Name, Output string
-	Timeout                       int
+	Address, Name, Output string
+	Timeout               int
 }
 
 type AdmittedInstallStep struct {

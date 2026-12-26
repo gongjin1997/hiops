@@ -37,8 +37,7 @@ func (s *Service) bindModelScriptNodes(ctx context.Context, tx *sql.Tx, env, app
 	if err != nil || !allowed {
 		return nil, err
 	}
-	_, _, merged, err := s.resolveModelFileNodes(ctx, tx, env, app, actor, true, hosts)
-	return merged, err
+	return s.modelNodes(ctx, tx, env, app, actor, hosts)
 }
 
 func (s *Service) approveModelScript(r *http.Request, _ *sql.Tx, env, app, actor string) (string, error) {
@@ -175,7 +174,7 @@ func (s *Service) queueModelScript(ctx context.Context, tx *sql.Tx, order deploy
 	if !admitted {
 		return nil, deploy.IACScriptRejection("模型脚本未在本环境脚本库或 IaC 脚本规则中登记")
 	}
-	_, _, current, err := s.resolveModelFileNodes(ctx, tx, order.Environment, order.App, order.Actor, true, order.Hosts)
+	current, err := s.modelNodes(ctx, tx, order.Environment, order.App, order.Actor, order.Hosts)
 	if err != nil {
 		return nil, err
 	}
@@ -214,7 +213,7 @@ func (s *Service) queueModelScript(ctx context.Context, tx *sql.Tx, order deploy
 	for _, host := range order.Hosts {
 		in.Servers = append(in.Servers, ops.BasicServer{HostName: host, Address: order.Nodes[host].Address})
 	}
-	receipts, err := s.OpsService().DispatchBasicJobTx(ctx, tx, order.Environment, order.App, order.Actor, order.ID, "runscript", in, work, true)
+	receipts, err := s.OpsService().DispatchBasicJobTx(ctx, tx, order.Environment, order.App, order.Actor, order.ID, "runscript", in, work)
 	if err != nil {
 		var rejected *httpx.ReleaseError
 		if errors.As(err, &rejected) {
@@ -245,7 +244,7 @@ func (s *Service) observeModelScript(ctx context.Context, tx *sql.Tx, order depl
 	if !allowed {
 		return nil, deploy.IACScriptRejection("模型脚本审批或部署授权已无效")
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT t.id,t.node_name,t.status,t.receipt,t.finished_at,t.transport,coalesce(t.node_id,''),t.address,t.environment,coalesce(t.credential_hash,''),
+	rows, err := tx.QueryContext(ctx, `SELECT t.id,t.node_name,t.status,t.receipt,t.finished_at,coalesce(t.node_id,''),t.address,t.environment,coalesce(t.credential_hash,''),
  EXISTS(SELECT 1 FROM node_agents n WHERE n.id=t.node_id AND n.project_id=$2 AND n.name=t.node_name AND n.address=t.address
  AND n.environment=t.environment AND n.token_hash=t.credential_hash AND n.disabled_at IS NULL)
  FROM ops_basic_targets t WHERE t.job=$1`, order.ID, order.Environment)
@@ -254,17 +253,17 @@ func (s *Service) observeModelScript(ctx context.Context, tx *sql.Tx, order depl
 	}
 	defer rows.Close()
 	type scriptRow struct {
-		id, host, status, transport string
-		node                        ops.BasicNodeIdentity
-		receipt                     []byte
-		finished                    sql.NullTime
-		current                     bool
+		id, host, status string
+		node             ops.BasicNodeIdentity
+		receipt          []byte
+		finished         sql.NullTime
+		current          bool
 	}
 	var scanned []scriptRow
 	for rows.Next() {
 		var r scriptRow
 		var nodeID, nodeAddr, nodeEnv, nodeHash string
-		if err := rows.Scan(&r.id, &r.host, &r.status, &r.receipt, &r.finished, &r.transport, &nodeID, &nodeAddr, &nodeEnv, &nodeHash, &r.current); err != nil {
+		if err := rows.Scan(&r.id, &r.host, &r.status, &r.receipt, &r.finished, &nodeID, &nodeAddr, &nodeEnv, &nodeHash, &r.current); err != nil {
 			return nil, err
 		}
 		r.node = ops.NewBasicNodeIdentity(nodeID, order.Environment, order.App, nodeEnv, r.host, nodeAddr, nodeHash)
@@ -278,22 +277,11 @@ func (s *Service) observeModelScript(ctx context.Context, tx *sql.Tx, order depl
 	}
 	output := make(map[string]deploy.ModelScriptObservation, len(leases))
 	for _, r := range scanned {
-		id, host, status, transport, node, receipt, finished, current := r.id, r.host, r.status, r.transport, r.node, r.receipt, r.finished, r.current
+		id, host, status, node, receipt, finished, current := r.id, r.host, r.status, r.node, r.receipt, r.finished, r.current
 		expected, ok := order.Nodes[host]
-		if transport == "salt" {
-			saltFound, e := s.SaltIACNodes(ctx, tx, order.Environment, order.App, order.Actor, []string{host})
-			if e != nil {
-				return nil, e
-			}
-			if id == "" || leases[host] != id || !ok || expected.Address != node.Address() {
-				return nil, denied
-			}
-			current = len(saltFound) == 1 && saltFound[host] == expected
-		} else {
-			wantBinding := store.TokenDigest(strings.Join([]string{node.Project(), node.App(), node.ID(), node.Name(), node.Address(), node.Env(), node.Hash()}, "\x00"))
-			if id == "" || leases[host] != id || !ok || expected.Address != node.Address() || expected.Binding != wantBinding {
-				return nil, denied
-			}
+		wantBinding := store.TokenDigest(strings.Join([]string{node.Project(), node.App(), node.ID(), node.Name(), node.Address(), node.Env(), node.Hash()}, "\x00"))
+		if id == "" || leases[host] != id || !ok || expected.Address != node.Address() || expected.Binding != wantBinding {
+			return nil, denied
 		}
 		observation := deploy.ModelScriptObservation{State: status}
 		switch {

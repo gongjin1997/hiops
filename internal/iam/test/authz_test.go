@@ -12,8 +12,8 @@ import (
 
 func TestPermissionCatalogAndBuiltinRoles(t *testing.T) {
 	perms := perm.AllPermissions()
-	if len(perms) != 73 {
-		t.Fatalf("expected 73 code-defined permissions (Z7), got %d", len(perms))
+	if len(perms) != 72 {
+		t.Fatalf("expected 72 code-defined permissions, got %d", len(perms))
 	}
 
 	seen := map[string]bool{}
@@ -38,8 +38,8 @@ func TestPermissionCatalogAndBuiltinRoles(t *testing.T) {
 			t.Fatalf("unexpected scope type %q for permission %s", p.ScopeType, p.Code)
 		}
 	}
-	if platformCount != 12 || envCount != 61 {
-		t.Fatalf("expected 12 platform + 61 environment permissions, got %d + %d", platformCount, envCount)
+	if platformCount != 12 || envCount != 60 {
+		t.Fatalf("expected 12 platform + 60 environment permissions, got %d + %d", platformCount, envCount)
 	}
 	if perm.ValidPermission("custom.fake:write") {
 		t.Fatal("unknown permission must not validate")
@@ -75,9 +75,9 @@ func TestPermissionCatalogAndBuiltinRoles(t *testing.T) {
 		t.Fatalf("unexpected platform_auditor permissions: %v", paud.Permissions)
 	}
 
-	// env_admin: all 61 environment permissions, ZERO platform permissions
+	// env_admin: all 60 environment permissions, ZERO platform permissions
 	ea, ok := perm.BuiltinRoleByCode(perm.RoleEnvAdmin)
-	if !ok || ea.ScopeType != perm.ScopeEnvironment || len(ea.Permissions) != 61 {
+	if !ok || ea.ScopeType != perm.ScopeEnvironment || len(ea.Permissions) != 60 {
 		t.Fatalf("unexpected env_admin definition: %+v", ea)
 	}
 	for _, p := range ea.Permissions {

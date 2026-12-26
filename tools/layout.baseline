@@ -7,14 +7,11 @@
 # 更新方式：go run ./tools/layoutcheck -write-baseline（只删除或调低条目）。规则见 docs/开发指南.md「目录规则」。
 test internal/app/abcd_closure_test.go
 test internal/app/access_policies_test.go
-test internal/app/basic_operations_salt_test.go
 test internal/app/business_environment_test.go
 test internal/app/certificate_api_test.go
 test internal/app/config_files_test.go
 test internal/app/environment_config_keys_test.go
 test internal/app/environment_write_locks_test.go
-test internal/app/foundation_salt_ops_test.go
-test internal/app/foundation_salt_worker_test.go
 test internal/app/gateway_original_test.go
 test internal/app/kitting_parameter_migration_test.go
 test internal/app/kitting_resolution_test.go
@@ -24,18 +21,10 @@ test internal/app/legacy_maintenance_test.go
 test internal/app/legacy_routes_test.go
 test internal/app/library_access_test.go
 test internal/app/manual_packages_test.go
-test internal/app/master_config_test.go
 test internal/app/operation_risk_basic_test.go
 test internal/app/operation_risk_test.go
 test internal/app/original_agent_api_test.go
-test internal/app/original_salt_backup_test.go
-test internal/app/original_salt_external_test.go
-test internal/app/original_salt_file_worker_test.go
-test internal/app/original_salt_presence_test.go
-test internal/app/original_salt_v535_test.go
 test internal/app/protected_deployment_defaults_test.go
-test internal/app/salt_file_rules_http_test.go
-test internal/app/salt_fixture_test.go
 test internal/app/service_catalog_library_test.go
 test internal/app/stack_config_access_test.go
 test internal/app/stack_native_status_test.go
@@ -58,7 +47,6 @@ alias internal/iam/ldap 1
 alias internal/iam/menu 1
 alias internal/iam/sso 3
 alias internal/iam/token 1
-alias internal/node 8
 alias internal/objectstore 1
 alias internal/store 1
 forwarder cmd/hiops/cli 1
@@ -91,10 +79,9 @@ forwarder internal/iam/ldap 5
 forwarder internal/iam/sso 17
 forwarder internal/iam/token 11
 forwarder internal/iam/totp 3
-forwarder internal/node 21
+forwarder internal/node 5
 forwarder internal/node/enroll 2
 forwarder internal/node/peerprobe 1
-forwarder internal/node/saltjob 1
 forwarder internal/observe 2
 forwarder internal/ops 11
 forwarder internal/release 15

@@ -227,7 +227,7 @@ func TestD27StepWriteGatesPostgres(t *testing.T) {
 func TestD27LegacyTemplateAndExecutionInputsPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	db := h.EnvDB()
-	registerSaltMaster(t, db)
+	registerOnlineNode(t, h)
 	registerAvailabilityDatabase(t, h, h.EnvID)
 	env := "/api/v1/environments/" + h.EnvID
 	base := env + "/deploy"

@@ -29,10 +29,17 @@ func writeFixture(t *testing.T, db *sql.DB, query string, args ...any) {
 	}
 }
 
-func registerSaltMaster(t *testing.T, db *sql.DB) {
+// registerOnlineNode adds a node that counts as online without a real agent, so
+// nothing claims the work these tests admit.
+func registerOnlineNode(t *testing.T, h *sampleproduct.ClusterHarness) {
 	t.Helper()
-	writeFixture(t, db, `INSERT INTO node_salt_masters(address,endpoint,username,secret,properties,creator,updater)
-		VALUES('127.0.0.1','https://127.0.0.1','fixture',''::bytea,'{}','fixture','fixture')`)
+	writeFixture(t, h.DB, `INSERT INTO node_agents(id,project_id,name,address,environment,token_hash,last_seen)
+		VALUES('idle-node',$1,'idle-node','192.0.2.90','staging','fixture',now()+interval '10 minutes')`, h.EnvID)
+}
+
+func markNodesOffline(t *testing.T, h *sampleproduct.ClusterHarness) {
+	t.Helper()
+	writeFixture(t, h.DB, `UPDATE node_agents SET last_seen=now()-interval '3 minutes' WHERE project_id=$1`, h.EnvID)
 }
 
 // The first step stays pending dispatch. These tests cover admission and cancellation
@@ -58,7 +65,7 @@ func stepLibrary(t *testing.T, h *sampleproduct.ClusterHarness, env string, host
 	for _, d := range resp.Items {
 		got[d.Type] = d
 	}
-	channel, registration, k8s := "在线的执行节点或 Salt 主控", "已登记脚本", "容器集群"
+	channel, registration, k8s := "在线的 hiops-agent", "已登记脚本", "容器集群"
 	nodePath := "/console/env/" + env + "/assets/nodes"
 	scriptPath := "/console/env/" + env + "/ops/scripts"
 	if !host {
@@ -224,7 +231,7 @@ func TestU02RunGroupPrechecksAllMembersPostgres(t *testing.T) {
 	registerAvailabilityDatabase(t, h, h.EnvID)
 	base := "/api/v1/environments/" + h.EnvID + "/deploy"
 	db := h.EnvDB()
-	registerSaltMaster(t, db)
+	registerOnlineNode(t, h)
 	writeFixture(t, db, `INSERT INTO ops_scripts(id,appid,script_name,type,content,sha256,script_status)
 		VALUES('another','other','ready','shell','echo ready',repeat('1',64),'approved')`)
 	var a, b deployapi.TemplateRecord
@@ -252,7 +259,7 @@ func TestU02RunGroupPrechecksAllMembersPostgres(t *testing.T) {
 	var stack deployapi.StackRecord
 	h.API(http.MethodPost, base+"/run-groups/"+group.ID+"/execute", nil, http.StatusAccepted, &stack)
 	actions := base + "/stacks/" + stack.ID + "/actions/"
-	writeFixture(t, db, `DELETE FROM node_salt_masters WHERE address='127.0.0.1'`)
+	markNodesOffline(t, h)
 	d = stepLibrary(t, h, h.EnvID, false, true, true)
 	h.API(http.MethodPost, actions+"cancel", nil, http.StatusOK, nil)
 	// A group stack's positions are those of its original flattened execution.
@@ -293,7 +300,7 @@ func TestU02RetryUsesExecutionStepsAndLiveConditionsPostgres(t *testing.T) {
 		Version: "2", Steps: steps[:1],
 	}, http.StatusOK, nil)
 	h.StopAgent(h.Agents[0])
-	writeFixture(t, h.DB, `UPDATE node_agents SET last_seen=now()-interval '3 minutes' WHERE project_id=$1`, h.EnvID)
+	markNodesOffline(t, h)
 	writeFixture(t, h.DB, `UPDATE env_integrations SET enabled=false WHERE scope=$1 AND kind='k8s_cluster'`, h.EnvID)
 	d := stepLibrary(t, h, h.EnvID, false, true, false)
 	h.API(http.MethodPost, actions+"cancel", nil, http.StatusOK, nil)
@@ -313,7 +320,7 @@ func TestU02RetryUsesExecutionStepsAndLiveConditionsPostgres(t *testing.T) {
 	stepLibrary(t, h, h.EnvID, false, true, false)
 	writeFixture(t, h.DB, `UPDATE node_agents SET disabled_at=NULL,retired_at=now() WHERE project_id=$1`, h.EnvID)
 	stepLibrary(t, h, h.EnvID, false, true, false)
-	registerSaltMaster(t, db)
+	writeFixture(t, h.DB, `UPDATE node_agents SET retired_at=NULL,last_seen=now()+interval '10 minutes' WHERE project_id=$1`, h.EnvID)
 	writeFixture(t, h.DB, `UPDATE env_integrations SET enabled=true WHERE scope=$1 AND kind='k8s_cluster'`, h.EnvID)
 	h.API(http.MethodPost, env+"/ops/scripts/"+script.ID+"/actions/revoke", nil, http.StatusOK, nil)
 	d = stepLibrary(t, h, h.EnvID, true, false, true)
@@ -333,7 +340,7 @@ func TestU02RetryFailedStepPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	base := "/api/v1/environments/" + h.EnvID + "/deploy"
 	db := h.EnvDB()
-	registerSaltMaster(t, db)
+	registerOnlineNode(t, h)
 	// A valid file request to a missing node fails locally before node I/O.
 	var tpl deployapi.TemplateRecord
 	h.API(http.MethodPost, base+"/templates", deployapi.TemplateRecord{
@@ -344,7 +351,7 @@ func TestU02RetryFailedStepPostgres(t *testing.T) {
 	if stack.Status != execution.StatusFailed || stack.Run == nil || len(stack.Run.Steps) != 1 {
 		t.Fatalf("expected a failed single step, got %s", stack.Status)
 	}
-	writeFixture(t, db, `DELETE FROM node_salt_masters WHERE address='127.0.0.1'`)
+	markNodesOffline(t, h)
 	d := stepLibrary(t, h, h.EnvID, false, false, false)
 	rejectDeployment(t, h, db, base+"/stacks/"+stack.ID+"/actions/retry", map[string]string{"stepId": stack.Run.Steps[0].ID},
 		stepIssue{"steps[0].type", 0, d["sendFile"]})

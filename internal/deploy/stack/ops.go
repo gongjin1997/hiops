@@ -261,7 +261,7 @@ func SaveTemplateStackOpsTx(ctx context.Context, tx *sql.Tx, app, templateID, te
 			return contract.StackOpsConfig{}, fe.Err()
 		}
 		execUser := strings.TrimSpace(cmd.ExecUser)
-		if execUser != "" && (!contract.SaltVariableRegex.MatchString(execUser) || len(execUser) > 32) {
+		if execUser != "" && (!contract.VariableRegex.MatchString(execUser) || len(execUser) > 32) {
 			var fe httpx.FieldErrors
 			fe.Add(prefix+".execUser", "命令["+name+"]执行账号格式无效")
 			return contract.StackOpsConfig{}, fe.Err()

@@ -82,45 +82,16 @@ func (s *Service) bindModelFileNodes(ctx context.Context, tx *sql.Tx, env, app, 
 	if err != nil || !allowed {
 		return nil, err
 	}
-	_, _, merged, err := s.resolveModelFileNodes(ctx, tx, env, app, actor, action != stackConfigFileAction, hosts)
-	return merged, err
+	return s.modelNodes(ctx, tx, env, app, actor, hosts)
 }
 
-func (s *Service) resolveModelFileNodes(ctx context.Context, tx *sql.Tx, env, app, actor string, allowSalt bool, hosts []string) (native, salt, merged map[string]deploy.IACNode, err error) {
-	native, err = ReadRegisteredIACNodes(ctx, tx, env, app, actor, hosts, true)
-	if err != nil {
-		return nil, nil, nil, err
+// modelNodes returns the agents of hosts, or nil when any host has none.
+func (s *Service) modelNodes(ctx context.Context, tx *sql.Tx, env, app, actor string, hosts []string) (map[string]deploy.IACNode, error) {
+	nodes, err := ReadRegisteredIACNodes(ctx, tx, env, app, actor, hosts, true)
+	if err != nil || len(nodes) != len(hosts) {
+		return nil, err
 	}
-	if len(native) == len(hosts) {
-		return native, nil, native, nil
-	}
-	if !allowSalt {
-		return nil, nil, nil, nil
-	}
-	merged = make(map[string]deploy.IACNode, len(hosts))
-	native = make(map[string]deploy.IACNode, len(hosts))
-	salt = make(map[string]deploy.IACNode, len(hosts))
-	for _, host := range hosts {
-		one, e := ReadRegisteredIACNodes(ctx, tx, env, app, actor, []string{host}, true)
-		if e != nil {
-			return nil, nil, nil, e
-		}
-		if len(one) == 1 {
-			native[host] = one[host]
-			merged[host] = one[host]
-			continue
-		}
-		sOne, e := s.SaltIACNodes(ctx, tx, env, app, actor, []string{host})
-		if e != nil {
-			return nil, nil, nil, e
-		}
-		if len(sOne) != 1 {
-			return nil, nil, nil, nil
-		}
-		salt[host] = sOne[host]
-		merged[host] = sOne[host]
-	}
-	return native, salt, merged, nil
+	return nodes, nil
 }
 
 func (s *Service) ApproveModelFile(r *http.Request, _ *sql.Tx, env, app, actor string) (string, error) {
@@ -213,7 +184,7 @@ func (s *Service) queueModelFile(ctx context.Context, tx *sql.Tx, order deploy.M
 	if !allowed {
 		return nil, denied
 	}
-	_, _, current, err := s.resolveModelFileNodes(ctx, tx, order.Environment, order.App, order.Actor, order.StackConfig == nil, order.Hosts)
+	current, err := s.modelNodes(ctx, tx, order.Environment, order.App, order.Actor, order.Hosts)
 	if err != nil {
 		return nil, err
 	}
@@ -273,7 +244,7 @@ func (s *Service) queueModelFile(ctx context.Context, tx *sql.Tx, order deploy.M
 	for _, host := range order.Hosts {
 		in.Servers = append(in.Servers, ops.BasicServer{HostName: host, Address: order.Nodes[host].Address})
 	}
-	receipts, err := s.OpsService().DispatchBasicJobTx(ctx, tx, order.Environment, order.App, order.Actor, order.ID, "sendfile", in, work, order.StackConfig == nil)
+	receipts, err := s.OpsService().DispatchBasicJobTx(ctx, tx, order.Environment, order.App, order.Actor, order.ID, "sendfile", in, work)
 	if err != nil {
 		var invalid *httpx.ReleaseError
 		if errors.As(err, &invalid) {
@@ -334,7 +305,7 @@ func (s *Service) observeModelFile(ctx context.Context, tx *sql.Tx, order deploy
 	if !owned {
 		return nil, denied
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT t.id,t.node_name,t.status,t.receipt,t.finished_at,t.transport,coalesce(t.node_id,''),t.address,t.environment,coalesce(t.credential_hash,''),
+	rows, err := tx.QueryContext(ctx, `SELECT t.id,t.node_name,t.status,t.receipt,t.finished_at,coalesce(t.node_id,''),t.address,t.environment,coalesce(t.credential_hash,''),
  EXISTS(SELECT 1 FROM node_agents n WHERE n.id=t.node_id AND n.project_id=$2 AND n.name=t.node_name AND n.address=t.address
  AND n.environment=t.environment AND n.token_hash=t.credential_hash AND n.disabled_at IS NULL)
  FROM ops_basic_targets t WHERE t.job=$1`, order.ID, order.Environment)
@@ -343,17 +314,17 @@ func (s *Service) observeModelFile(ctx context.Context, tx *sql.Tx, order deploy
 	}
 	defer rows.Close()
 	type fileRow struct {
-		id, host, status, transport string
-		node                        ops.BasicNodeIdentity
-		receipt                     []byte
-		finished                    sql.NullTime
-		current                     bool
+		id, host, status string
+		node             ops.BasicNodeIdentity
+		receipt          []byte
+		finished         sql.NullTime
+		current          bool
 	}
 	var scanned []fileRow
 	for rows.Next() {
 		var r fileRow
 		var nodeID, nodeAddr, nodeEnv, nodeHash string
-		if err := rows.Scan(&r.id, &r.host, &r.status, &r.receipt, &r.finished, &r.transport, &nodeID, &nodeAddr, &nodeEnv, &nodeHash, &r.current); err != nil {
+		if err := rows.Scan(&r.id, &r.host, &r.status, &r.receipt, &r.finished, &nodeID, &nodeAddr, &nodeEnv, &nodeHash, &r.current); err != nil {
 			return nil, err
 		}
 		r.node = ops.NewBasicNodeIdentity(nodeID, order.Environment, order.App, nodeEnv, r.host, nodeAddr, nodeHash)
@@ -367,21 +338,9 @@ func (s *Service) observeModelFile(ctx context.Context, tx *sql.Tx, order deploy
 	}
 	output := make(map[string]deploy.ModelFileObservation, len(leases))
 	for _, r := range scanned {
-		id, host, status, transport, node, receipt, finished, current := r.id, r.host, r.status, r.transport, r.node, r.receipt, r.finished, r.current
-		if transport == "salt" {
-			saltFound, e := s.SaltIACNodes(ctx, tx, order.Environment, order.App, order.Actor, []string{host})
-			if e != nil {
-				return nil, e
-			}
-			expected, ok := order.Nodes[host]
-			if id == "" || leases[host] != id || !ok || expected.Address != node.Address() {
-				return nil, denied
-			}
-			current = len(saltFound) == 1 && saltFound[host] == expected
-		} else {
-			if id == "" || leases[host] != id || !modelFileNodeMatches(order, node) {
-				return nil, denied
-			}
+		id, host, status, node, receipt, finished, current := r.id, r.host, r.status, r.node, r.receipt, r.finished, r.current
+		if id == "" || leases[host] != id || !modelFileNodeMatches(order, node) {
+			return nil, denied
 		}
 		observed := deploy.ModelFileObservation{State: status}
 		switch {

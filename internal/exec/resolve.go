@@ -7,13 +7,11 @@ import (
 	"hiops/internal/cmdb/hostref"
 )
 
-// ResolveHostChannelsTx determines the concrete execution channel (Go Agent vs Salt)
-// for each target in a batch inside an open transaction. Retired host assets or nodes
-// are always rejected with ErrHostRetired (方案 6.1); a retired machine whose name was given
-// to a new one does not count. A host with a unique active
-// enrolled Go Agent is routed to ChannelAgent; otherwise, when allowSalt is true,
-// it is routed to ChannelSalt so the Salt backend can validate its binding and master.
-func ResolveHostChannelsTx(ctx context.Context, tx *sql.Tx, project string, targets []Target, allowSalt bool) ([]Target, error) {
+// ResolveHostChannelsTx binds each target in a batch to its enrolled hiops-agent
+// inside an open transaction. Retired host assets or nodes are always rejected
+// with ErrHostRetired (方案 6.1); a retired machine whose name was given to a new
+// one does not count. A host without exactly one active node is ErrHostUnregistered.
+func ResolveHostChannelsTx(ctx context.Context, tx *sql.Tx, project string, targets []Target) ([]Target, error) {
 	var hasCMDB bool
 	_ = tx.QueryRowContext(ctx, `SELECT to_regclass('cmdb_instances') IS NOT NULL`).Scan(&hasCMDB)
 	out := make([]Target, len(targets))
@@ -63,17 +61,12 @@ func ResolveHostChannelsTx(ctx context.Context, tx *sql.Tx, project string, targ
 		if err = rows.Close(); err != nil {
 			return nil, err
 		}
-		switch {
-		case count == 1:
-			resolved.Channel = ChannelAgent
-			if resolved.HostID == "" {
-				resolved.HostID = resolved.NodeID
-			}
-		case count == 0 && allowSalt:
-			resolved.Channel = ChannelSalt
-			resolved.NodeEnvironment = project
-		default:
+		if count != 1 {
 			return nil, ErrHostUnregistered
+		}
+		resolved.Channel = ChannelAgent
+		if resolved.HostID == "" {
+			resolved.HostID = resolved.NodeID
 		}
 		out[i] = resolved
 	}

@@ -162,7 +162,7 @@ func (p *Plan) Check(ctx context.Context, tx *sql.Tx, env, actor, key string, fi
 		for i, host := range p.Hosts {
 			input[i].HostName = host
 		}
-		targets, err := exec.ResolveHostChannelsTx(ctx, tx, env, input, false)
+		targets, err := exec.ResolveHostChannelsTx(ctx, tx, env, input)
 		if errors.Is(err, exec.ErrHostRetired) || errors.Is(err, exec.ErrHostUnregistered) {
 			fields.Add("hosts", "请选择当前环境内已登记、未退役且唯一的受管节点")
 			return nil

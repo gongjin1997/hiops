@@ -20,11 +20,11 @@ func New(base contract.Service) Service {
 
 var InstallMinionHostName = regexp.MustCompile(`^[A-Za-z0-9_.\-\x{4e00}-\x{9fa5}]+$`)
 
-func SaveIACInstallJobs(ctx context.Context, tx *sql.Tx, id, now string, timeout int, order contract.IACInstallOrder, targets []contract.IACInstallTarget, binding contract.IACInstallBinding) error {
+func SaveIACInstallJobs(ctx context.Context, tx *sql.Tx, id, now string, timeout int, order contract.IACInstallOrder, targets []contract.IACInstallTarget, assets contract.IACInstallAssets) error {
 	app, project, actor := order.App, order.Project, order.Actor
 	parent := contract.Document{"id": id, "appid": app, "project": project, "createdBy": actor, "type": "installMinion", "agent": order.Agent,
 		"executor": contract.IACInstallMinionExecutor, "status": "running", "timeout": timeout, "deadline": order.Deadline.UTC().Format(time.RFC3339Nano),
-		"masterIp": order.MasterIP, "masterBinding": binding.Master, "outputs": contract.Document{}, "createdDate": now, "lastUpdatedDate": now,
+		"outputs": contract.Document{}, "createdDate": now, "lastUpdatedDate": now,
 		"jobStatus": contract.Document{"totalNum": len(targets), "runningNum": len(targets), "initNum": 0, "successNum": 0, "failNum": 0}}
 	if order.ModelJob != "" {
 		parent["modelJob"], parent["modelTask"], parent["modelAction"] = order.ModelJob, order.ModelTask, order.Action
@@ -34,7 +34,7 @@ func SaveIACInstallJobs(ctx context.Context, tx *sql.Tx, id, now string, timeout
 	}
 	for _, target := range targets {
 		sub := contract.Document{"id": target.ID, "parentJobId": id, "appid": app, "project": project, "type": "installMinion",
-			"host": target.Name, "hostIp": target.Address, "assetId": binding.Assets[target.ID], "status": "running",
+			"host": target.Name, "hostIp": target.Address, "assetId": assets[target.ID], "status": "running",
 			"step": "queued", "createdDate": now, "lastUpdatedDate": now}
 		SetIACLog(sub, "installMinion", "已受理受管节点安装，等待本地节点监督器领取")
 		if err := contract.SaveDocument(ctx, tx, contract.IACSubJobFamily, target.ID, sub); err != nil {

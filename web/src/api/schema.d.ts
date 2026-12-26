@@ -735,7 +735,7 @@ export interface CommandResult {
 }
 
 export interface CommandTarget {
-  channel: "agent" | "salt";
+  channel: "agent";
   hostName: string;
   memberId: string;
 }
@@ -1719,6 +1719,11 @@ export interface FieldError {
   message: string;
 }
 
+export interface File {
+  path: string;
+  sha256: string;
+}
+
 export interface FileCollectRequest {
   confirmEnvironment?: string;
   directoryId?: string;
@@ -1922,8 +1927,6 @@ export interface HostAssetView {
   retireReason?: string;
   retiredAt?: string;
   revision: number;
-  saltMasterId?: number;
-  saltMinionId?: string;
   securityZoneId?: string;
   securityZoneName?: string;
   topologyNode?: string;
@@ -2300,41 +2303,6 @@ export interface LoginRequest {
   username: string;
 }
 
-export interface ManagedFileJob {
-  backup: boolean;
-  createdAt: string;
-  destination: string;
-  envId: string;
-  items: ManagedFileResult[];
-  jobId: string;
-  source: string;
-  status: "pending" | "succeeded" | "failed" | "unknown";
-}
-
-export interface ManagedFileResult {
-  assetId: string;
-  backupPath?: string;
-  backupSha256?: string;
-  backupStatus: "skipped" | "pending" | "succeeded" | "failed" | "unknown";
-  bindingVersion: string;
-  hostIp: string;
-  hostName: string;
-  masterId: number;
-  masterRevision: number;
-  minionId: string;
-  reason?: string;
-  ruleVersion: string;
-  sha256: string;
-  state: "ready" | "submitting" | "accepted" | "checking" | "succeeded" | "failed" | "unknown";
-}
-
-export interface ManagedFileSelection {
-  assetId: string;
-  bindingVersion: string;
-  masterRevision: number;
-  ruleVersion: string;
-}
-
 export interface ManifestPreview {
   effectiveSpec: Record<string, unknown>;
   objects: ManifestPreviewObject[];
@@ -2540,6 +2508,31 @@ export interface NodeEnrollmentRequest {
   replaceCredential?: boolean;
 }
 
+export interface NodeInspectionFinding {
+  assetId: string;
+  binding?: string;
+  blockedReason?: string;
+  fileStatus?: "match" | "mismatch" | "missing" | "unchecked";
+  hostIp: string;
+  hostName: string;
+  nodeId?: string;
+  reason?: string;
+  status?: "ok" | "timeout" | "disabled" | "unregistered";
+}
+
+export interface NodeInspectionReport {
+  envId?: string;
+  inspectedAt?: string;
+  items?: Finding[];
+  nextCursor?: string;
+  nodeFindings?: Record<string, unknown>[];
+  nodeTotal?: number;
+  onlineNodes?: number;
+  onlineTotal?: number;
+  total?: number;
+  totalNodes?: number;
+}
+
 export interface NodeInstalledServiceOperationRequest {
   action: "start" | "stop" | "restart" | "status";
   application: string;
@@ -2585,68 +2578,6 @@ export interface NodeManagedFileView {
 export interface NodeProvisionRequest {
   action: "install" | "upgrade" | "uninstall";
   version?: string;
-}
-
-export interface NodeSaltBindingUpsertRequest {
-  assetId: string;
-  hostIp: string;
-  hostName: string;
-  masterId: number;
-  minionId: string;
-}
-
-export interface NodeSaltManagedFileDispatchRequest {
-  backup: boolean;
-  confirmEnvironment?: string;
-  targets: ManagedFileSelection[];
-}
-
-export interface NodeSaltManagedFileUpsertRequest {
-  assetId: string;
-  destination: string;
-  sha256: string;
-  source: string;
-}
-
-export interface NodeSaltMasterCreateRequest {
-  address: string;
-  endpoint: string;
-  /** @writeOnly */
-  password: string;
-  username: string;
-}
-
-export interface NodeSaltMasterDetail {
-  address: string;
-  createdAt: string;
-  endpoint: string;
-  hasPassword: boolean;
-  id: number;
-  revision: number;
-  running: string;
-  status: string;
-  updatedAt: string;
-  username: string;
-}
-
-export interface NodeSaltMasterScanRequest {
-  revision: number;
-}
-
-export interface NodeSaltMasterScanResult {
-  id: number;
-  revision: number;
-  running: string;
-  status: string;
-}
-
-export interface NodeSaltMasterUpdateRequest {
-  address: string;
-  endpoint: string;
-  /** @writeOnly */
-  password?: string;
-  revision: number;
-  username: string;
 }
 
 export interface NotificationBinding {
@@ -3351,6 +3282,14 @@ export interface ReportArtifact {
   version: string;
 }
 
+export interface Request {
+  cursor?: string;
+  file?: File;
+  limit?: number;
+  mode?: "candidates" | "check";
+  targets?: Selection[];
+}
+
 export interface ResolutionInput {
   rationale?: string;
   stepId?: string;
@@ -3567,101 +3506,6 @@ export interface SSOProviderView {
   updatedAt?: string;
 }
 
-export interface SaltHistoryLog {
-  createdAt?: string;
-  id: number;
-  saltJobId?: string;
-  status: string;
-  taskId: string;
-  type: string;
-}
-
-export interface SaltHistoryTask {
-  id: string;
-  logs?: SaltHistoryLog[];
-  status: string;
-}
-
-export interface SaltInspectionFile {
-  path?: string;
-  ruleVersion?: string;
-  sha256?: string;
-}
-
-export interface SaltInspectionFinding {
-  assetId: string;
-  binding?: string;
-  blockedReason?: string;
-  channel: string;
-  fileStatus?: string;
-  hostIp: string;
-  hostName: string;
-  masterId?: number;
-  masterIp?: string;
-  minionId?: string;
-  nodeId?: string;
-  reason?: string;
-  status?: string;
-}
-
-export interface SaltInspectionReport {
-  envId?: string;
-  inspectedAt?: string;
-  items?: SaltInspectionFinding[];
-  managedFiles?: number;
-  masterFindings?: Record<string, unknown>[];
-  masterTotal?: number;
-  nextCursor?: string;
-  nodeFindings?: Record<string, unknown>[];
-  nodeTotal?: number;
-  onlineNodes?: number;
-  onlineTotal?: number;
-  saltBindings?: number;
-  saltMasters?: number;
-  total?: number;
-  totalNodes?: number;
-}
-
-export interface SaltInspectionRequest {
-  channel?: "agent" | "salt";
-  cursor?: string;
-  file?: SaltInspectionFile;
-  limit?: number;
-  masterId?: number;
-  mode?: "candidates" | "check";
-  targets?: SaltInspectionSelection[];
-}
-
-export interface SaltInspectionSelection {
-  assetId: string;
-  binding: string;
-}
-
-export interface SaltJobHistory {
-  envId: string;
-  jobId: string;
-  kind: string;
-  status: string;
-  tasks?: SaltHistoryTask[];
-}
-
-export interface SaltMasterView {
-  address?: string;
-  endpoint?: string;
-  hasPassword?: boolean;
-  id?: number;
-  /** @writeOnly */
-  password?: string;
-  running?: string;
-  status?: string;
-  username?: string;
-}
-
-export interface SaltSettingsInput {
-  errorKeywords?: string[];
-  errorKeywordsText?: string;
-}
-
 export interface SaveManifestRevisionRequest {
   content?: string;
   summary?: string;
@@ -3816,6 +3660,11 @@ export interface SecuritySettingsInput {
   outboundStrict?: boolean;
   sensitiveWords?: string[];
   sensitiveWordsText?: string;
+}
+
+export interface Selection {
+  assetId: string;
+  binding: string;
 }
 
 export interface Server {
@@ -4130,7 +3979,7 @@ export interface StackCommandJob {
 }
 
 export interface StackCommandJobTarget {
-  channel: "agent" | "salt";
+  channel: "agent";
   diagnostic?: string;
   exitCode?: number;
   finishedAt?: string;
@@ -4141,7 +3990,7 @@ export interface StackCommandJobTarget {
 }
 
 export interface StackCommandReceipt {
-  channel: "agent" | "salt";
+  channel: "agent";
   hostName: string;
   jobId: string;
   memberId?: string;
@@ -5615,6 +5464,9 @@ export interface APIPaths {
     get: { operationId: "getEnvironmentsProjectNodes"; scope: "environment"; error: ErrorEnvelope };
     post: { operationId: "postEnvironmentsProjectNodes"; scope: "environment"; error: ErrorEnvelope };
   };
+  "/environments/{project}/nodes/inspect": {
+    post: { operationId: "inspectNodes"; scope: "environment"; error: ErrorEnvelope };
+  };
   "/environments/{project}/nodes/{node}/lifecycle": {
     get: { operationId: "getEnvironmentsProjectNodesNodeLifecycle"; scope: "environment"; error: ErrorEnvelope };
   };
@@ -5695,9 +5547,6 @@ export interface APIPaths {
   };
   "/environments/{project}/ops/jobs": {
     get: { operationId: "listOpsJobs"; scope: "environment"; error: ErrorEnvelope };
-  };
-  "/environments/{project}/ops/salt-jobs/{job}/history": {
-    get: { operationId: "getSaltJobHistory"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{project}/ops/scripts": {
     get: { operationId: "getEnvironmentsProjectOpsScripts"; scope: "environment"; error: ErrorEnvelope };
@@ -5790,36 +5639,6 @@ export interface APIPaths {
   };
   "/environments/{project}/releases/{release}/rollback": {
     post: { operationId: "postEnvironmentsProjectReleasesReleaseRollback"; scope: "environment"; error: ErrorEnvelope };
-  };
-  "/environments/{project}/salt/bindings": {
-    delete: { operationId: "deleteEnvironmentsProjectSaltBindings"; scope: "environment"; error: ErrorEnvelope };
-    get: { operationId: "getEnvironmentsProjectSaltBindings"; scope: "environment"; error: ErrorEnvelope };
-    put: { operationId: "putEnvironmentsProjectSaltBindings"; scope: "environment"; error: ErrorEnvelope };
-  };
-  "/environments/{project}/salt/inspect": {
-    post: { operationId: "postEnvironmentsProjectSaltInspect"; scope: "environment"; error: ErrorEnvelope };
-  };
-  "/environments/{project}/salt/managed-files": {
-    delete: { operationId: "deleteEnvironmentsProjectSaltManagedFiles"; scope: "environment"; error: ErrorEnvelope };
-    get: { operationId: "getEnvironmentsProjectSaltManagedFiles"; scope: "environment"; error: ErrorEnvelope };
-    put: { operationId: "putEnvironmentsProjectSaltManagedFiles"; scope: "environment"; error: ErrorEnvelope };
-  };
-  "/environments/{project}/salt/managed-files/dispatch": {
-    post: { operationId: "dispatchSaltManagedFiles"; scope: "environment"; error: ErrorEnvelope };
-  };
-  "/environments/{project}/salt/managed-files/jobs/{jobId}": {
-    get: { operationId: "getSaltManagedFileJob"; scope: "environment"; error: ErrorEnvelope };
-  };
-  "/environments/{project}/salt/masters": {
-    get: { operationId: "getEnvironmentsProjectSaltMasters"; scope: "environment"; error: ErrorEnvelope };
-    post: { operationId: "postEnvironmentsProjectSaltMasters"; scope: "environment"; error: ErrorEnvelope };
-  };
-  "/environments/{project}/salt/masters/{id}": {
-    delete: { operationId: "deleteEnvironmentsProjectSaltMastersId"; scope: "environment"; error: ErrorEnvelope };
-    put: { operationId: "updateSaltMaster"; scope: "environment"; error: ErrorEnvelope };
-  };
-  "/environments/{project}/salt/masters/{id}/scan": {
-    post: { operationId: "scanSaltMaster"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{project}/schedules": {
     get: { operationId: "getEnvironmentsProjectSchedules"; scope: "environment"; error: ErrorEnvelope };
@@ -6114,10 +5933,6 @@ export interface APIPaths {
   "/system/settings/runtime": {
     get: { operationId: "getSystemSettingsRuntime"; scope: "platform"; error: ErrorEnvelope };
     put: { operationId: "putSystemSettingsRuntime"; scope: "platform"; error: ErrorEnvelope };
-  };
-  "/system/settings/salt": {
-    get: { operationId: "getSystemSettingsSalt"; scope: "platform"; error: ErrorEnvelope };
-    put: { operationId: "putSystemSettingsSalt"; scope: "platform"; error: ErrorEnvelope };
   };
   "/system/settings/security": {
     get: { operationId: "getSystemSettingsSecurity"; scope: "platform"; error: ErrorEnvelope };

@@ -129,7 +129,7 @@ it.each([
   { memberId: 'other' },
   { templateId: 'old' },
   { templateVersion: 'v2' },
-  { channel: 'salt' },
+  { channel: 'other' },
   { targetId: undefined },
   { targetId: 'another' },
   { commandId: undefined },

@@ -22,7 +22,7 @@ const (
 	EngineeringAPI                 = engineeringAPI
 	EngineeringServiceAPI          = engineeringServiceAPI
 	EngineeringTemplatePrefix      = engineeringTemplatePrefix
-	UnsupportedCheckChannelMessage = unsupportedCheckChannelMessage
+	HostWithoutAgentMessage        = hostWithoutAgentMessage
 	ValidationInstallationKey      = validationInstallationKey
 	EngineeringTemplateQueueSchema = engineeringTemplateQueueSchema
 	ValidationSnapshotSchema       = engineeringValidationSnapshotSchema

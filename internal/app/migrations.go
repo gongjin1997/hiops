@@ -43,8 +43,7 @@ import (
 	"hiops/internal/node"
 	"hiops/internal/node/enroll"
 	"hiops/internal/node/peerprobe"
-	"hiops/internal/node/salt"
-	"hiops/internal/node/saltjob"
+	"hiops/internal/node/saltschema"
 	"hiops/internal/notification"
 	"hiops/internal/observe"
 	"hiops/internal/ops"
@@ -153,7 +152,7 @@ func SchemaMigrations() []store.Migration {
 		{Version: 54, Name: "工程版本和制品明细", DDL: artifact.PackageSchema, PerEnvironment: true},
 		{Version: 55, Name: "制品检查与传送回执队列", DDL: kitting.PackageWorkSchema, PerEnvironment: true},
 		{Version: 56, Name: "交付工程服务参数文件导入", DDL: parameter.ParameterImportSchema, PerEnvironment: true},
-		{Version: 57, Name: "环境执行主节点连接登记", DDL: salt.MasterConfigSchema, PerEnvironment: true},
+		{Version: 57, Name: "环境执行主节点连接登记", DDL: saltschema.MasterConfig, PerEnvironment: true},
 		{Version: 58, Name: "Go 平台发行与就绪记录", DDL: upgrade.InstallationSchema, PerEnvironment: false},
 		{Version: 60, Name: "工程服务执行队列和人工暂停点", DDL: engineering.RunSchema(), PerEnvironment: true},
 		{Version: 61, Name: "登记节点的托管服务动作与回执", DDL: node.NodeLifecycleSchema, PerEnvironment: false},
@@ -179,11 +178,11 @@ func SchemaMigrations() []store.Migration {
 		{Version: 85, Name: "已有主机的软件安装格式", DDL: `ALTER TABLE relay_releases ADD COLUMN package_format text NOT NULL DEFAULT '' CHECK (package_format IN ('','executable','elasticsearch-tar'))`, PerEnvironment: false},
 		{Version: 86, Name: "已有主机首次接入凭据与回执", DDL: enroll.NodeEnrollmentSchema, PerEnvironment: false},
 		{Version: 87, Name: "已安装主机软件的服务生命周期和回执", DDL: node.InstalledServicesSchema, PerEnvironment: false},
-		{Version: 91, Name: "已登记 Salt 主控和 Minion 的授权范围", DDL: salt.SaltMinionBindingSchema, PerEnvironment: true},
-		{Version: 92, Name: "环境 Salt 文件分发及逐主机作业回执", DDL: saltjob.SaltFileSchema, PerEnvironment: true},
-		{Version: 93, Name: "环境 Salt 文件分发的目录创建和版本备份回执", DDL: node.SaltFileCreateParentsSchema, PerEnvironment: true},
-		{Version: ops.FoundationSaltJobSchemaVersion, Name: "基础文件分发的已登记 Salt 目标与原作业关联", DDL: ops.FoundationSaltJobSchema, PerEnvironment: true},
-		{Version: ops.FoundationSaltOpsSchemaVersion, Name: "基础运维 Salt 脚本执行、反向收集与原 Salt 作业回执", DDL: ops.FoundationSaltOpsSchema, PerEnvironment: true},
+		{Version: 91, Name: "已登记 Salt 主控和 Minion 的授权范围", DDL: saltschema.MinionBinding, PerEnvironment: true},
+		{Version: 92, Name: "环境 Salt 文件分发及逐主机作业回执", DDL: saltschema.File, PerEnvironment: true},
+		{Version: 93, Name: "环境 Salt 文件分发的目录创建和版本备份回执", DDL: saltschema.FileParents, PerEnvironment: true},
+		{Version: 94, Name: "基础文件分发的已登记 Salt 目标与原作业关联", DDL: saltschema.BasicJob, PerEnvironment: true},
+		{Version: 96, Name: "基础运维 Salt 脚本执行、反向收集与原 Salt 作业回执", DDL: saltschema.BasicOps, PerEnvironment: true},
 		{Version: 97, Name: "私有镜像仓库自签证书与局域网 HTTP 开关", DDL: environment.EnvironmentRegistryPrivateTLSSchema, PerEnvironment: false},
 		{Version: 98, Name: "1.9.13.535 部署规格历史、SQL 版本表与三方齐套配置表", DDL: v535BusinessTablesSchema, PerEnvironment: true},
 		{Version: 99, Name: "对象存储单仓库协议/区域与通知表 1.9.13.535 字段对齐", DDL: v99ProtocolAndNotifySchema, PerEnvironment: true},
@@ -283,7 +282,7 @@ func SchemaMigrations() []store.Migration {
 		{Version: 193, Name: "接口调用规则删除只打标记：记下删除时间和删除人，清掉凭据，名称可再用", DDL: apicall.APICallRuleSoftDeleteSchema, PerEnvironment: true},
 		{Version: 194, Name: "执行账号删除只打标记：记下删除时间和删除人，清掉凭据，名称可再用", DDL: jobsapi.SoftDeleteSchema, PerEnvironment: false},
 		{Version: 195, Name: "节点在线趋势按环境和分钟记录在线数与总数", DDL: observe.NodeTrendSchema, PerEnvironment: false},
-		{Version: 196, Name: "受管文件分发记录备份选择和逐机备份路径", DDL: saltjob.ManagedFileJobSchema, PerEnvironment: true},
+		{Version: 196, Name: "受管文件分发记录备份选择和逐机备份路径", DDL: saltschema.ManagedFileJob, PerEnvironment: true},
 		{Version: 197, Name: "记录节点正常轮询时报告的构建标识和实际协议", DDL: release.AgentReportSchema, PerEnvironment: false},
 		{Version: 198, Name: "交付计划项记录不能执行的原因，其余计划项照常生成", DDL: workflow.PlanIssueSchema, PerEnvironment: false},
 		{Version: 199, Name: "交付版本可以停用，停用后不出现在新建交付工程里", DDL: version.VersionDisableSchema, PerEnvironment: false},

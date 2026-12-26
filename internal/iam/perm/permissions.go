@@ -99,10 +99,9 @@ const (
 	PermOpsSoftwareWrite   = "ops.software:write"
 	PermOpsAccountWrite    = "ops.account:write"
 
-	// Node permissions (6)
+	// Node permissions (5)
 	PermNodeAgentRead       = "node.agent:read"
 	PermNodeAgentWrite      = "node.agent:write"
-	PermNodeSaltWrite       = "node.salt:write"
 	PermNodeInspectExecute  = "node.inspect:execute"
 	PermNodeServiceControl  = "node.service:control"
 	PermNodeSoftwareInstall = "node.software:install"
@@ -212,7 +211,6 @@ var permissionCatalog = []PermissionDefinition{
 	// 节点
 	{PermNodeAgentRead, "节点", "查看执行节点", ScopeEnvironment},
 	{PermNodeAgentWrite, "节点", "接入与管理节点凭据", ScopeEnvironment},
-	{PermNodeSaltWrite, "节点", "管理 Salt 与受管文件", ScopeEnvironment},
 	{PermNodeInspectExecute, "节点", "执行节点巡检", ScopeEnvironment},
 	{PermNodeServiceControl, "节点", "控制节点服务启停", ScopeEnvironment},
 	{PermNodeSoftwareInstall, "节点", "节点软件安装", ScopeEnvironment},

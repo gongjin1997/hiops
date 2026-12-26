@@ -165,8 +165,8 @@ it('现代堆栈只采信独立 commandBinding 与整组 Go Agent commandTargets
   expect(modernReady.commandTargets).toEqual(
     members.map((m) => ({ key: m.memberId, host: m.hostName, channel: 'agent' })),
   )
-  // 含 Salt 通道或混合组整组不可用，并保留闭集原因
-  const saltReason = L.unavailableReasons[0]
+  // 有成员不走 hiops-agent 时整组不可用，并保留闭集原因
+  const reason = L.unavailableReasons[0]
   const mixed = project(
     {
       ...one,
@@ -174,14 +174,14 @@ it('现代堆栈只采信独立 commandBinding 与整组 Go Agent commandTargets
       commandBinding: cmdBinding,
       commandTargets: [
         { ...members[0], channel: 'agent' },
-        { ...members[1], channel: 'salt' },
+        { ...members[1], channel: 'other' },
       ],
-      commandUnavailableReason: saltReason,
+      commandUnavailableReason: reason,
     },
     ctx,
   )!
   expect(mixed.commandReady).toBe(false)
-  expect(mixed.commandUnavailableReason).toBe(saltReason)
+  expect(mixed.commandUnavailableReason).toBe(reason)
   expect(
     project({ ...one, commands: [{ ...command, scriptStatus: 'revoked' }] }, ctx)?.commands[0]
       .approved,

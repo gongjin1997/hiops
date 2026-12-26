@@ -157,7 +157,7 @@ func (c *apiConn) QueryContext(_ context.Context, q string, args []driver.NamedV
 			c.run.Steps[0].Targets[0].ExternalRef = arg(1).(string)
 		}
 		return singleAPI("attempt-id")
-	case has("node_agents") || has("node_salt_masters"):
+	case has("node_agents"):
 		return singleAPI(false, false)
 	case has("env_database_connections"):
 		return none, nil

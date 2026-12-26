@@ -49,7 +49,7 @@ type StackCommandReceipt struct {
 	JobID    string `json:"jobId" label:"作业编号"`
 	TargetID string `json:"targetId" label:"目标作业编号"`
 	HostName string `json:"hostName" label:"主机名"`
-	Channel  string `json:"channel" label:"执行通道" enum:"agent,salt"`
+	Channel  string `json:"channel" label:"执行通道" enum:"agent"`
 	Status   string `json:"status" label:"受理状态"`
 }
 
@@ -426,8 +426,7 @@ func (s *Service) StackCommandBackend() deploy.StackCommandBackend {
 	}
 }
 
-// queueStackCommandTx dispatches a stack ops command through internal/exec
-// (via opsService().DispatchBasicJobTx), transparently routing to Go Agent or Salt.
+// queueStackCommandTx enqueues a stack ops command for the member's hiops-agent.
 func (s *Service) queueStackCommandTx(ctx context.Context, tx *sql.Tx, req deploy.StackCommandRequest) (exec.Receipt, error) {
 	return s.queueCommandTx(ctx, tx, req, false)
 }
@@ -485,7 +484,7 @@ func (s *Service) queueCommandTx(ctx context.Context, tx *sql.Tx, req deploy.Sta
 	if !v1 || dispatch == nil {
 		dispatch = s.OpsService().DispatchBasicJobTx
 	}
-	receipts, err := dispatch(ctx, tx, env, req.App, req.Actor, req.JobID, "runscript", in, work, true)
+	receipts, err := dispatch(ctx, tx, env, req.App, req.Actor, req.JobID, "runscript", in, work)
 	if err != nil {
 		var rejected *httpx.ReleaseError
 		if errors.As(err, &rejected) {

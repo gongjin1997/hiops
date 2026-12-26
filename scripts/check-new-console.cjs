@@ -500,18 +500,6 @@ async function assertVisibleTableBody(region, contentLocator, label, timeout = 3
   }
 }
 
-async function readDescriptionValue(container, label) {
-  return container.evaluate((root, want) => {
-    for (const dt of root.querySelectorAll("dl dt")) {
-      if (dt.innerText.trim() !== want) continue;
-      // 带说明的值：第一个 span 是值，后面跟着灰字说明。
-      const dd = dt.nextElementSibling;
-      return (dd.querySelector(":scope > span > span") ?? dd).innerText.trim();
-    }
-    return null;
-  }, label);
-}
-
 async function checkTopology(page, topology, env) {
   // D55：业务拓扑去页签，侧栏切换业务拓扑与资源分组（?tree=resource），右侧标题按钮进区域规则子页（topology/rules）。
   await page.goto(base + topology.href);
@@ -529,63 +517,38 @@ async function checkTopology(page, topology, env) {
 }
 
 async function checkInspection(page, nodes, env) {
-  // D54：执行节点页本身是 Go Agent 表，Salt 通道（nodes/salt/masters）与巡检（nodes/inspection）由工具栏进入。
+  // D54：巡检（nodes/inspection）由执行节点页的工具栏进入。
   await page.goto(base + nodes.href);
   await assertPage(page, nodes, env);
   const main = page.getByRole("main");
-  await named(main, "button", "Salt 通道").click();
-  await assertPage(
-    page,
-    { ...nodes, href: `${nodes.href}/salt/masters`, menuHref: nodes.href, crumbs: [...nodes.crumbs, "Salt 通道"], section: "主控", role: "columnheader", marker: "API 地址" },
-    env,
-  );
-  await named(main, "navigation", "Salt 通道").getByRole("link", { name: /Minion 归属/ }).waitFor();
-
-  await page.goto(base + nodes.href);
-  await assertPage(page, nodes, env);
   await named(main, "button", "巡检").click();
   const href = `${nodes.href}/inspection`;
   await assertPage(page, { ...nodes, href, menuHref: nodes.href, section: "巡检", role: "button", marker: "登记概况" }, env);
   await main.getByText("还没有巡检结果", { exact: true }).waitFor();
   await named(main, "button", "按主机巡检").waitFor();
 
-  // D54：登记概况在只读抽屉内，抽屉内发起真实 /salt/inspect 巡检并核对描述列表与两张明细表。
+  // 登记概况在只读抽屉内，抽屉内读取节点心跳并核对总数和明细表。
   await named(main, "button", "登记概况").click();
   const drawer = named(page, "dialog", "登记概况");
   await drawer.waitFor();
   await drawer.getByText("还没有登记概况", { exact: true }).waitFor();
-  const res = await submit(page, named(drawer, "button", "开始巡检"), `/environments/${encodeURIComponent(env.id)}/salt/inspect`, 200);
+  const res = await submit(page, named(drawer, "button", "开始巡检"), `/environments/${encodeURIComponent(env.id)}/nodes/inspect`, 200);
   const report = await res.json();
   assert.equal(report.envId, env.id);
   assert.ok(Number.isFinite(Date.parse(report.inspectedAt)));
   await drawer.getByText(/^巡检于 \d{4}-\d{2}-\d{2} /).waitFor();
-  await assertVisibleSectionTitle(drawer, "Go Agent 节点");
-  const masters = await assertVisibleSectionTitle(drawer, "Salt 主控");
-  const epCol = named(masters, "columnheader", "API 地址");
-  const runCol = named(masters, "columnheader", "运行状态");
-  await assertVisibleTableBody(masters, epCol, "Salt 主控 列头 API 地址");
-  await assertVisibleTableBody(masters, runCol, "Salt 主控 列头 运行状态");
-  if (report.saltMasters === 0) {
-    await assertVisibleTableBody(
-      masters,
-      masters.getByText("本次未返回 Salt 主控。", { exact: true }),
-      "Salt 主控 空态",
-    );
-  } else {
-    await assertVisibleTableBody(
-      masters,
-      masters.locator("tbody tr").first(),
-      "Salt 主控 数据行",
-    );
-  }
-  assert.ok(Number.isInteger(report.onlineNodes) && Number.isInteger(report.totalNodes));
-  assert.ok(report.onlineNodes >= 0 && report.totalNodes >= report.onlineNodes);
-  const paged = report.nodeTotal !== undefined;
-  assert.equal(await readDescriptionValue(drawer, paged ? "本页在线节点" : "本次在线节点"), `${report.onlineNodes} / ${report.totalNodes}`, "登记概况在线节点计数");
-  for (const [label, count] of [[paged ? "本页主控" : "本次返回主控", report.saltMasters], ["Minion 归属记录", report.saltBindings], ["受管文件记录", report.managedFiles]]) {
-    assert.ok(Number.isInteger(count) && count >= 0, label);
-    assert.equal(await readDescriptionValue(drawer, label), String(count), `登记概况 ${label}`);
-  }
+  assert.ok(Number.isInteger(report.nodeTotal) && Number.isInteger(report.onlineTotal));
+  assert.ok(report.onlineTotal >= 0 && report.nodeTotal >= report.onlineTotal);
+  await drawer.getByText(new RegExp(` ${report.nodeTotal} · .+ ${report.onlineTotal}$`)).waitFor();
+  const agents = await assertVisibleSectionTitle(drawer, "节点心跳");
+  await assertVisibleTableBody(agents, named(agents, "columnheader", "节点名称"), "节点心跳 列头 节点名称");
+  await assertVisibleTableBody(
+    agents,
+    report.nodeFindings.length
+      ? agents.locator("tbody tr").first()
+      : agents.getByText("本环境还没有登记节点。", { exact: true }),
+    "节点心跳 明细",
+  );
   const closeBtn = named(drawer, "button", "关闭");
   if (await closeBtn.isVisible().catch(() => false)) {
     await closeBtn.click();
@@ -785,7 +748,7 @@ async function main() {
     console.log("PASS Track-2 delivery creation and server step tree");
     await checkTopology(page, byKey["assets.topology"], env);
     await checkInspection(page, byKey["assets.nodes"], env);
-    console.log("PASS D54/D55 topology sidebar, Go Agent/Salt subpages and inspection drawer");
+    console.log("PASS D54/D55 topology sidebar and inspection drawer");
     await checkAccount(page, await openPage({ width: 390, height: 844 }), byKey["system.users"]);
     await page.context().close();
     assert.deepEqual(pageErrors, [], "unexpected page errors");

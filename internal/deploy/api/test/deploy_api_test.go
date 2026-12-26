@@ -438,8 +438,8 @@ func (c *stackActionFaultConn) QueryContext(_ context.Context, q string, _ []dri
 	if strings.Contains(q, "FROM node_agents") && strings.Contains(q, "env_integrations") {
 		return &stackActionRows{cols: []string{"agent", "config"}, values: [][]driver.Value{{false, nil}}}, nil
 	}
-	if strings.Contains(q, "FROM node_salt_masters") {
-		return &stackActionRows{cols: []string{"salt", "script"}, values: [][]driver.Value{{false, false}}}, nil
+	if strings.Contains(q, "FROM ops_scripts") {
+		return &stackActionRows{cols: []string{"script"}, values: [][]driver.Value{{false}}}, nil
 	}
 	if strings.Contains(q, "FROM env_integrations") {
 		return &stackActionRows{cols: []string{"name", "config"}}, nil

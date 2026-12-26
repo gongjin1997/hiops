@@ -261,9 +261,9 @@ func (b *OpsBinding) PrepareDispatch(ctx context.Context, tx *sql.Tx, project, a
 	if !matched {
 		return ErrCheckChanged
 	}
-	// Pin a Go channel for every proven node. Losing it cannot silently
-	// change the target to a different node or a Salt binding.
-	resolved, err := exec.ResolveHostChannelsTx(ctx, tx, project, targets, false)
+	// Pin the agent of every proven node. Losing it cannot silently change the
+	// target to a different node.
+	resolved, err := exec.ResolveHostChannelsTx(ctx, tx, project, targets)
 	if err != nil || len(resolved) != len(b.Members) {
 		return ErrCheckUnbound
 	}

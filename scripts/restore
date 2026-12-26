@@ -119,7 +119,6 @@ if [[ "$(sql postgres "SELECT EXISTS(SELECT FROM public.hiops_restore_receipts W
     WHERE installed_task_id IS NOT NULL AND status IN ('queued','leased')"
   fi
  done
- docker exec -i "$db" psql -Xq -v ON_ERROR_STOP=1 -U hiops -d hiops_restore_candidate < "$root/scripts/restore-foundation-salt.sql"
  for optional_table in iam_oidc_states iam_account_credentials oidc_pending account_credentials;do
   if [[ "$(sql hiops_restore_candidate "SELECT to_regclass('public.$optional_table') IS NOT NULL")" == t ]];then
    sql hiops_restore_candidate "TRUNCATE public.$optional_table"

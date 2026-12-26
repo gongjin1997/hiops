@@ -28,7 +28,7 @@ type StackCommandJobTarget struct {
 	MemberID   string `json:"memberId" label:"成员编号"`
 	TargetID   string `json:"targetId" label:"目标作业编号"`
 	HostName   string `json:"hostName" label:"主机名"`
-	Channel    string `json:"channel" label:"执行通道" enum:"agent,salt"`
+	Channel    string `json:"channel" label:"执行通道" enum:"agent"`
 	Status     string `json:"status" label:"执行状态" enum:"queued,running,success,fail,canceled,timeout,unknown"`
 	FinishedAt string `json:"finishedAt,omitempty" label:"完成时间"`
 	ExitCode   *int   `json:"exitCode,omitempty" label:"退出码"`
@@ -157,24 +157,23 @@ func stackCommand(b *stack.OpsBinding, name string) *contract.StackOpsCommand {
 
 // Both the admission and the read path use the same ownership proof. Include
 // immutable transport identity and configuration, never mutable job status.
-// Only a digest of private input leaves PostgreSQL.
+// Only a digest of private input leaves PostgreSQL. The five trailing nulls held
+// Salt fields; they keep the fingerprint of earlier jobs readable.
 const commandJobSQL = `SELECT j.fingerprint,t.id,t.node_name,t.transport,t.status,t.finished_at,t.receipt,j.deadline<=clock_timestamp(),
  encode(sha256(convert_to(jsonb_build_array(j.requester,j.digest,j.parameters,extract(epoch from j.deadline),
     x.registry_revision,x.execute_user,x.type,t.task,t.node_id,t.address,t.environment,t.credential_hash,
-    a.asset_id,a.grant_id,a.master_id,a.master_revision,a.minion_id)::text,'UTF8')),'hex')
+    null::text,null::text,null::text,null::text,null::text)::text,'UTF8')),'hex')
  FROM ops_jobs o JOIN ops_basic_jobs j ON j.job=o.job_oid AND j.kind='runscript' AND j.requester=o.created_by
  JOIN ops_basic_targets t ON t.job=j.job AND t.node_name=$4 AND t.address=$5
  JOIN ops_tasks k ON k.id=t.task AND k.job_oid=j.job AND k.task_type='runscript'
  JOIN ops_scripts x ON x.appid=o.appid AND x.id=$6 AND x.script_status='approved' AND lower(x.sha256)=j.digest
- LEFT JOIN node_basic_salt_ops a ON a.target=t.id
  WHERE o.job_oid=$1 AND o.appid=$2 AND o.job_group='runscript' AND o.job_name=$3
-   AND j.parameters->>'scriptDigest'=j.digest AND ($9='' OR coalesce(t.node_id,a.asset_id)=$9)
+   AND j.parameters->>'scriptDigest'=j.digest AND ($9='' OR t.node_id=$9)
    AND (SELECT count(*) FROM ops_basic_targets WHERE job=j.job)=1
    AND (SELECT count(*)=1 AND bool_and(host_name=t.node_name) FROM ops_task_hosts WHERE task_oid=t.task)
-   AND ((t.transport='agent' AND a.target IS NULL AND t.node_id=$7 AND EXISTS (
+   AND t.transport='agent' AND t.node_id=$7 AND EXISTS (
        SELECT FROM node_agents n WHERE n.project_id=$8 AND n.id=t.node_id AND n.name=t.node_name AND n.address=t.address
-       AND n.environment=t.environment AND n.token_hash=t.credential_hash AND n.disabled_at IS NULL AND n.retired_at IS NULL))
-     OR (t.transport='salt' AND t.node_id IS NULL AND $7='' AND a.kind='runscript' AND a.app_id=$2 AND a.script_digest=j.digest))`
+       AND n.environment=t.environment AND n.token_hash=t.credential_hash AND n.disabled_at IS NULL AND n.retired_at IS NULL)`
 
 func readCommandJob(ctx context.Context, tx *sql.Tx, b *stack.OpsBinding, cmd contract.StackOpsCommand, job, hostID string) (StackCommandJob, string, string, error) {
 	view := StackCommandJob{JobID: job, StackID: b.ID, TemplateID: b.Config.TemplateID, TemplateVersion: b.Config.TemplateVersion, CommandID: cmd.ID, CommandName: cmd.CommandName}
@@ -194,17 +193,8 @@ func readCommandJob(ctx context.Context, tx *sql.Tx, b *stack.OpsBinding, cmd co
 	if err != nil {
 		return view, "", "", err
 	}
-	if view.TargetID == "" || view.Channel == "agent" && node == "" {
+	if view.TargetID == "" || node == "" {
 		return view, "", "", sql.ErrNoRows
-	}
-	if view.Channel == string(exec.ChannelSalt) {
-		valid, err := b.SaltCommandBound(ctx, tx, view.TargetID)
-		if err != nil {
-			return view, "", "", err
-		}
-		if !valid {
-			return view, "", "", sql.ErrNoRows
-		}
 	}
 	// Do not link command jobs to the independently editable status checks.
 	stamp, err := json.Marshal([]any{b.Env, b.App, b.ID, b.Doc.String("groupId"), b.Doc.String("runUser"), b.Doc.String("port"),

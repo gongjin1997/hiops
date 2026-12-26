@@ -26,14 +26,12 @@ type Purpose struct {
 }
 
 type clientOptions struct {
-	tlsConfig           *tls.Config
-	disableCompression  bool
-	disableKeepAlives   bool
-	idleConnTimeout     time.Duration
-	maxIdleConnsPerHost int
-	useLastResponse     bool
-	maxRedirects        int
-	customTransport     http.RoundTripper
+	tlsConfig          *tls.Config
+	disableCompression bool
+	disableKeepAlives  bool
+	useLastResponse    bool
+	maxRedirects       int
+	customTransport    http.RoundTripper
 }
 
 // ClientOption customizes a purpose-scoped outbound HTTP client.
@@ -52,16 +50,6 @@ func WithDisableCompression(v bool) ClientOption {
 // WithDisableKeepAlives disables HTTP keep-alive connection reuse.
 func WithDisableKeepAlives(v bool) ClientOption {
 	return func(o *clientOptions) { o.disableKeepAlives = v }
-}
-
-// WithIdleConnTimeout sets IdleConnTimeout on the transport.
-func WithIdleConnTimeout(d time.Duration) ClientOption {
-	return func(o *clientOptions) { o.idleConnTimeout = d }
-}
-
-// WithMaxIdleConnsPerHost sets MaxIdleConnsPerHost on the transport.
-func WithMaxIdleConnsPerHost(n int) ClientOption {
-	return func(o *clientOptions) { o.maxIdleConnsPerHost = n }
 }
 
 // WithUseLastResponse returns 3xx responses directly without following redirects
@@ -324,12 +312,6 @@ func NewClient(cache *Cache, purpose Purpose, timeout time.Duration, opts ...Cli
 			MaxResponseHeaderBytes: 64 << 10,
 			DisableCompression:     cfg.disableCompression,
 			DisableKeepAlives:      cfg.disableKeepAlives,
-		}
-		if cfg.idleConnTimeout > 0 {
-			tr.IdleConnTimeout = cfg.idleConnTimeout
-		}
-		if cfg.maxIdleConnsPerHost > 0 {
-			tr.MaxIdleConnsPerHost = cfg.maxIdleConnsPerHost
 		}
 		transport = tr
 	}

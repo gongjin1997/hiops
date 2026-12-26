@@ -19,7 +19,7 @@ type modelInstallReceipt struct {
 
 func (r modelInstallReceipt) fingerprint() string {
 	o, h := r.Order, r.Target
-	return contract.ResourceNetworkID("model-install-v1-receipt", r.Job, o.Project, o.App, o.Actor, o.Action, o.ModelJob, o.ModelTask, o.MasterIP, o.MasterBinding,
+	return contract.ResourceNetworkID("model-install-v1-receipt", r.Job, o.Project, o.App, o.Actor, o.Action, o.ModelJob, o.ModelTask,
 		contract.WorkerTimestamp(o.Deadline), h.ID, h.Name, h.Address, h.AssetID)
 }
 
@@ -50,7 +50,7 @@ func readModelInstallProjection(ctx context.Context, tx *sql.Tx, app, targetID s
 		return r, nil, contract.ModelError("模型安装回执归属无效")
 	}
 	r.Order = contract.IACInstallOrder{Project: parent.String("project"), App: app, Actor: parent.String("createdBy"), Agent: "go", Action: parent.String("modelAction"),
-		ModelJob: parent.String("modelJob"), ModelTask: parent.String("modelTask"), MasterIP: parent.String("masterIp"), MasterBinding: parent.String("masterBinding"), Deadline: deadline}
+		ModelJob: parent.String("modelJob"), ModelTask: parent.String("modelTask"), Deadline: deadline}
 	r.Target = contract.IACInstallTarget{ID: targetID, Name: sub.String("host"), Address: sub.String("hostIp"), AssetID: sub.String("assetId")}
 	return r, sub, nil
 }

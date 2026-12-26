@@ -14,7 +14,7 @@ import (
 )
 
 // HostAssetView is the unified /api/v1 representation of a host asset combining
-// CMDB identity, execution channel (Go Agent / Salt), lifecycle state, and master data.
+// CMDB identity, hiops-agent state, lifecycle state, and master data.
 type HostAssetView struct {
 	ID                string            `json:"id" label:"主机编号" desc:"主机资产唯一标识"`
 	HostName          string            `json:"hostName" label:"主机名" desc:"环境内唯一主机名"`
@@ -23,12 +23,10 @@ type HostAssetView struct {
 	RetiredAt         string            `json:"retiredAt,omitempty" label:"退役时间" desc:"主机退役时间（RFC3339）"`
 	RetireReason      string            `json:"retireReason,omitempty" label:"退役原因" desc:"主机退役原因说明"`
 	Revision          int               `json:"revision" label:"修订版本" desc:"主机资产修订版本号"`
-	ChannelType       string            `json:"channelType" label:"执行通道" desc:"当前有效执行通道类型（agent、salt、none）"`
+	ChannelType       string            `json:"channelType" label:"执行通道" desc:"agent 表示已接入 hiops-agent，none 表示未接入"`
 	GoNodeID          string            `json:"goNodeId,omitempty" label:"Go Agent 节点编号" desc:"关联的 Go Agent 执行节点唯一编号"`
 	GoNodeEnvironment string            `json:"goNodeEnvironment,omitempty" label:"节点归属目标" desc:"Go Agent 节点登记的部署目标环境"`
 	GoNodeOnline      bool              `json:"goNodeOnline" label:"Go Agent 在线状态" desc:"Go Agent 节点最近两分钟内是否有有效心跳"`
-	SaltMasterID      int64             `json:"saltMasterId,omitempty" label:"Salt 主控编号" desc:"关联的 Salt Master 标识"`
-	SaltMinionID      string            `json:"saltMinionId,omitempty" label:"Salt Minion 标识" desc:"关联的 Salt Minion 名称"`
 	EnterpriseID      string            `json:"enterpriseId,omitempty" label:"企业编号" desc:"基础数据中的所属企业标识"`
 	RegionID          string            `json:"regionId,omitempty" label:"区域编号" desc:"基础数据中的所属区域标识"`
 	RegionCode        string            `json:"regionCode,omitempty" label:"区域编码" desc:"所属区域编码"`
@@ -72,12 +70,10 @@ type HostListResult struct {
 	Total int             `json:"total" label:"总数" desc:"符合条件的主机数量"`
 }
 
-// facts 是主机以外、要拼到主机上的东西：节点、Salt 绑定、基础数据、业务拓扑和使用登记。
+// facts 是主机以外、要拼到主机上的东西：节点、基础数据、业务拓扑和使用登记。
 // 读一次给一批主机用。任何一样读不出来都算失败，不把读不到当成没有。
 type facts struct {
 	nodes    nodeIndex
-	salt     map[string]saltBinding
-	hasSalt  bool // 没有绑定表的旧库沿用主机上记的绑定
 	master   catalog.MasterData
 	topology topology.Directory
 	usage    map[string]*HostReqView
@@ -93,16 +89,8 @@ type nodeIndex struct {
 	byNameIP      map[[2]string]liveNode
 }
 
-type saltBinding struct {
-	master int64
-	minion string
-}
-
 func loadFacts(ctx context.Context, q catalog.Reader, env, app string) (f facts, err error) {
 	if f.nodes, err = loadNodes(ctx, q, env); err != nil {
-		return f, err
-	}
-	if f.salt, f.hasSalt, err = loadSaltBindings(ctx, q, app); err != nil {
 		return f, err
 	}
 	if f.master, err = catalog.LoadMasterData(ctx, q, app); err != nil {
@@ -158,28 +146,6 @@ func (n nodeIndex) of(host catalog.Doc) (liveNode, bool) {
 	return node, ok && node.retired == catalog.IsHostDocRetired(host)
 }
 
-func loadSaltBindings(ctx context.Context, q catalog.Reader, app string) (map[string]saltBinding, bool, error) {
-	const table = "node_salt_minion_bindings"
-	if ok, err := catalog.TableExists(ctx, q, table); err != nil || !ok {
-		return nil, false, err
-	}
-	rows, err := q.QueryContext(ctx, `SELECT asset_id,master_id,minion_id FROM `+table+` WHERE app_id=$1`, app)
-	if err != nil {
-		return nil, false, err
-	}
-	defer rows.Close()
-	out := map[string]saltBinding{}
-	for rows.Next() {
-		var asset string
-		var binding saltBinding
-		if err = rows.Scan(&asset, &binding.master, &binding.minion); err != nil {
-			return nil, false, err
-		}
-		out[asset] = binding
-	}
-	return out, true, rows.Err()
-}
-
 func (f facts) view(host catalog.Doc) HostAssetView {
 	id := host.Str("id")
 	v := HostAssetView{
@@ -188,7 +154,6 @@ func (f facts) view(host catalog.Doc) HostAssetView {
 		RetiredAt:       host.Str("retired_at"), RetireReason: host.Str("retire_reason"),
 		Revision: hostRevision(host), ChannelType: catalog.HostChannelNone,
 		GoNodeID: host.Str("go_node_id"), GoNodeEnvironment: host.Str("go_node_environment"),
-		SaltMasterID: catalog.HostInt64(host["salt_master_id"]), SaltMinionID: host.Str("salt_minion_id"),
 		EnterpriseID: host.Str("enterprise_id"),
 		RegionID:     host.Str("region_id"), RegionCode: host.Str("region_code"), RegionName: host.Str("region_name"),
 		SecurityZoneID:   cmp.Or(host.Str("security_area_id"), host.Str("group_id"), host.Str("security_area")),
@@ -209,14 +174,8 @@ func (f facts) view(host catalog.Doc) HostAssetView {
 			v.LifecycleStatus = catalog.HostLifecycleRetired
 		}
 	}
-	if f.hasSalt {
-		v.SaltMasterID, v.SaltMinionID = f.salt[id].master, f.salt[id].minion
-	}
-	switch {
-	case v.GoNodeID != "":
+	if v.GoNodeID != "" {
 		v.ChannelType = catalog.HostChannelAgent
-	case v.SaltMasterID > 0 && v.SaltMinionID != "":
-		v.ChannelType = catalog.HostChannelSalt
 	}
 	if zone := f.master.Find(catalog.LevelZone, v.SecurityZoneID); zone != nil {
 		v.SecurityZoneID, v.SecurityZoneName = zone.SourceID, zone.SourceName

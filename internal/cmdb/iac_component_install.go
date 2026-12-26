@@ -44,17 +44,14 @@ func IACInstallAsset(ctx context.Context, tx *sql.Tx, app, name, address string)
 
 // ReportIACInstallAsset writes authenticated installation health while the
 // caller holds the catalog lock and the original node authorization.
-func ReportIACInstallAsset(ctx context.Context, tx *sql.Tx, app, actor, id, name, address, master string, updateMaster bool) error {
+func ReportIACInstallAsset(ctx context.Context, tx *sql.Tx, app, actor, id, name, address string) error {
 	input := catalog.Doc{"status": true, "agent": true, "agent_status": "true"}
 	if id != "" {
-		if updateMaster {
-			input["pip"] = master
-		}
 		input["id"] = id
 		_, err := host.UpdateManagedHost(ctx, tx, app, actor, input)
 		return err
 	}
-	input["host_name"], input["host_innerip"], input["pip"] = name, address, master
+	input["host_name"], input["host_innerip"] = name, address
 	_, err := host.SaveManagedHost(ctx, tx, app, actor, input)
 	return err
 }

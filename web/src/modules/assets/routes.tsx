@@ -29,6 +29,7 @@ export function Component() {
       <Route path="hosts/:id/:section" element={asset(<HostDetailPage />)} />
       <Route path="nodes" element={node(<NodesPage />)} />
       <Route path="nodes/agents" element={<Moved to="../nodes" />} />
+      <Route path="nodes/salt/*" element={<Navigate to="../nodes" replace />} />
       <Route path="nodes/agents/:id" element={node(<NodePage />)} />
       <Route path="nodes/agents/:id/:section" element={node(<NodePage />)} />
       <Route path="nodes/inspection" element={node(<InspectionPage />)} />

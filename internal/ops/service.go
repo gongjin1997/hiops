@@ -17,11 +17,6 @@ import (
 )
 
 const (
-	FoundationSendFileRoute          = foundationSendFileRoute
-	FoundationSaltJobSchemaVersion   = foundationSaltJobSchemaVersion
-	FoundationSaltJobSchema          = foundationSaltJobSchema
-	FoundationSaltOpsSchemaVersion   = foundationSaltOpsSchemaVersion
-	FoundationSaltOpsSchema          = foundationSaltOpsSchema
 	ModelFileFingerprintPrefix       = "model-send-file-v1/"
 	StackConfigFileFingerprintPrefix = "stack-config-file-v1/"
 	ServiceCheckFingerprintPrefix    = "service-check-v1/"
@@ -40,8 +35,6 @@ const BasicTargetCancelSchema = `
 ALTER TABLE ops_basic_targets ADD COLUMN IF NOT EXISTS cancel_requested_at timestamptz;
 `
 
-var ErrFoundationSaltClaimLost = errFoundationSaltClaimLost
-
 type (
 	BasicNodeIdentity    = basicNodeIdentity
 	BasicClaim           = basicClaim
@@ -49,7 +42,6 @@ type (
 	BasicServer          = basicServer
 	BasicParameters      = basicParameters
 	BasicScriptParameter = basicScriptParameter
-	FoundationSaltWork   = foundationSaltWork
 )
 
 func IsModelFileTransport(job, fp string) bool {
@@ -78,13 +70,6 @@ func (c BasicClaim) Size() int64                 { return c.size }
 func (c BasicClaim) Deadline() time.Time         { return c.deadline }
 func (c BasicClaim) Parameters() json.RawMessage { return c.parameters }
 
-func (w FoundationSaltWork) ID() string    { return w.id }
-func (w FoundationSaltWork) Job() string   { return w.job }
-func (w FoundationSaltWork) Phase() string { return w.phase }
-func (w FoundationSaltWork) Child() string { return w.child }
-func (w FoundationSaltWork) Grant() string { return w.grant }
-func (w FoundationSaltWork) Claim() string { return w.claim }
-
 func NewBasicNodeIdentity(id, project, app, env, name, address, hash string) BasicNodeIdentity {
 	return basicNodeIdentity{id: id, project: project, app: app, env: env, name: name, address: address, hash: hash}
 }
@@ -100,7 +85,6 @@ type Service struct {
 	LegacyAppID   func() string
 
 	OpenScopedEnv          func(ctx context.Context, env string) (*sql.DB, string, error)
-	AuthorizeIACRoute      func(ctx context.Context, tx *sql.Tx, actor, route string) (bool, error)
 	AuthorizeIACComponent  func(ctx context.Context, tx *sql.Tx, actor string) (bool, error)
 	AllowModelFileHandoff  func(ctx context.Context, tx *sql.Tx, a BasicNodeIdentity, job, fingerprint, kind, target string, report bool) (contract.ModelFileOrder, bool, bool, error)
 	AllowStackStatus       func(ctx context.Context, tx *sql.Tx, a BasicNodeIdentity, job, fingerprint string, meta *agentproto.StackStatusWork) (bool, error)

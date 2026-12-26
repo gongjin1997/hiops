@@ -413,7 +413,7 @@ func TestABCDOBSPerRepoProtocolOpLogAESGCMSSRFAndIntegrationsStatusPostgres(t *t
 		}
 	}
 
-	// 5. C-class negative checks: opsFile execCommand rejects SSH password payload (HTTP 422 code 201), opsSalt rejects basement.
+	// 5. C-class negative checks: opsFile execCommand rejects SSH password payload (HTTP 422 code 201).
 	var execBad httpx.PortalInput
 	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsFile/api/fileManager/execCommand", httpx.PortalInput{
 		"ip": "10.0.0.1", "user": "root", "pwd": "password123", "command": "id",

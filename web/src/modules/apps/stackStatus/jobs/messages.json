@@ -20,7 +20,6 @@
   "finished": "完成时间",
   "exit": "退出码",
   "agent": "Go Agent",
-  "salt": "Salt",
   "output": "主机输出",
   "noOutput": "此接口未提供可显示的主机输出。",
   "noOutputModern": "完整逐机输出暂未提供安全来源，仅展示可核验状态、可信退出码与安全诊断。",

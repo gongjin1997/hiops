@@ -10,7 +10,7 @@ import (
 	"hiops/internal/ops"
 )
 
-// Service implements Go Agent and Salt execution transports for AppModel files, scripts, and Minion installation.
+// Service runs AppModel files, scripts and agent installation through hiops-agent.
 type Service struct {
 	DB            *sql.DB
 	CredentialKey string

@@ -13,11 +13,9 @@ import (
 	auditpkg "hiops/internal/audit"
 	"hiops/internal/httpx"
 	"hiops/internal/iam/perm"
-	"hiops/internal/node/salt"
 )
 
 const (
-	SettingSaltErrorKeywords      = "exec.salt_error_keywords"
 	SettingExternalURL            = "server.external_url"
 	SettingParameterArchiveMonths = "delivery.parameter_archive_months"
 	SettingManualUpload           = "software.manual_upload"
@@ -30,20 +28,6 @@ const (
 	MaxOperationLogDays           = 36500
 	MaxParameterArchiveMonths     = 1200
 )
-
-// SaltSettingsView describes the live Salt runtime settings maintained in system_settings
-// (系统管理 › 集成配置 › Salt).
-type SaltSettingsView struct {
-	ErrorKeywords []string   `json:"errorKeywords"`
-	UpdatedBy     string     `json:"updatedBy,omitempty"`
-	UpdatedAt     *time.Time `json:"updatedAt,omitempty"`
-}
-
-// SaltSettingsInput is the request payload for PUT /api/v1/system/settings/salt.
-type SaltSettingsInput struct {
-	ErrorKeywords     []string `json:"errorKeywords" label:"Salt 错误关键字列表"`
-	ErrorKeywordsText *string  `json:"errorKeywordsText,omitempty" label:"Salt 错误关键字文本"`
-}
 
 // RuntimeSettingsView describes platform runtime settings maintained in system_settings
 // (系统管理 › 集成配置 › 运行与保留, 页面设计「集成配置」).
@@ -103,26 +87,6 @@ func ReadSensitiveLogWords(ctx context.Context, db *sql.DB) []string {
 		return append([]string(nil), httpx.DefaultSensitiveLogWords...)
 	}
 	return normalizeKeywordList(words, false)
-}
-
-// ReadSaltErrorKeywords loads configured Salt error keywords from system_settings,
-// falling back to salt.DefaultSaltErrorKeywords when unset.
-func ReadSaltErrorKeywords(ctx context.Context, db *sql.DB) []string {
-	if db == nil {
-		return append([]string(nil), salt.DefaultSaltErrorKeywords...)
-	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	var raw []byte
-	if err := db.QueryRowContext(ctx, `SELECT value FROM system_settings WHERE key = $1`, SettingSaltErrorKeywords).Scan(&raw); err != nil {
-		return append([]string(nil), salt.DefaultSaltErrorKeywords...)
-	}
-	var words []string
-	if json.Unmarshal(raw, &words) != nil || len(words) == 0 {
-		return append([]string(nil), salt.DefaultSaltErrorKeywords...)
-	}
-	return normalizeKeywordList(words, true)
 }
 
 // ReadRuntimeSettings loads runtime settings and key presence flags from system_settings.
@@ -241,24 +205,19 @@ func ReadExternalURL(ctx context.Context, db *sql.DB) string {
 	return strings.TrimSpace(ext)
 }
 
-// SyncRuntimeSettingsFromDB synchronizes process-wide live settings (log redaction words
-// and Salt error keywords) from system_settings on startup.
+// SyncRuntimeSettingsFromDB loads the log redaction words from system_settings on startup.
 func SyncRuntimeSettingsFromDB(ctx context.Context, db *sql.DB) {
 	if db == nil {
 		return
 	}
-	words := ReadSensitiveLogWords(ctx, db)
-	httpx.SetSensitiveLogWords(words)
-	saltKeywords := ReadSaltErrorKeywords(ctx, db)
-	salt.ConfigureSaltErrorKeywords(strings.Join(saltKeywords, ","))
+	httpx.SetSensitiveLogWords(ReadSensitiveLogWords(ctx, db))
 }
 
 // RuntimeSettingsRefreshInterval is how often each process re-reads live settings, so a
 // change saved by the API process reaches separately deployed workers and the other way round.
 const RuntimeSettingsRefreshInterval = 30 * time.Second
 
-// RunRuntimeSettingsRefresh re-reads log redaction words and Salt error keywords every
-// interval until ctx ends. A failed read keeps the values already in effect, so a brief
+// RunRuntimeSettingsRefresh re-reads log redaction words every interval until ctx ends. A failed read keeps the values already in effect, so a brief
 // database outage never drops configured words back to the defaults.
 func RunRuntimeSettingsRefresh(ctx context.Context, db *sql.DB, interval time.Duration) {
 	if db == nil {
@@ -279,148 +238,21 @@ func RunRuntimeSettingsRefresh(ctx context.Context, db *sql.DB, interval time.Du
 	}
 }
 
-// RefreshRuntimeSettings applies the stored log redaction words and Salt error keywords to
-// this process. It changes nothing and returns the error when either read fails.
+// RefreshRuntimeSettings applies the stored log redaction words to this process. It
+// changes nothing and returns the error when the read fails.
 func RefreshRuntimeSettings(ctx context.Context, db *sql.DB) error {
-	words, err := readKeywordSetting(ctx, db, SettingSensitiveWords, false, httpx.DefaultSensitiveLogWords)
-	if err != nil {
+	var raw []byte
+	err := db.QueryRowContext(ctx, `SELECT value FROM system_settings WHERE key = $1`, SettingSensitiveWords).Scan(&raw)
+	if err != nil && err != sql.ErrNoRows {
 		return err
 	}
-	saltKeywords, err := readKeywordSetting(ctx, db, SettingSaltErrorKeywords, true, salt.DefaultSaltErrorKeywords)
-	if err != nil {
-		return err
+	words := httpx.DefaultSensitiveLogWords
+	var stored []string
+	if err == nil && json.Unmarshal(raw, &stored) == nil && len(stored) > 0 {
+		words = normalizeKeywordList(stored, false)
 	}
-	httpx.SetSensitiveLogWords(words)
-	salt.ConfigureSaltErrorKeywords(strings.Join(saltKeywords, ","))
+	httpx.SetSensitiveLogWords(append([]string(nil), words...))
 	return nil
-}
-
-func readKeywordSetting(ctx context.Context, db *sql.DB, key string, lower bool, defaults []string) ([]string, error) {
-	var raw []byte
-	err := db.QueryRowContext(ctx, `SELECT value FROM system_settings WHERE key = $1`, key).Scan(&raw)
-	if err == sql.ErrNoRows {
-		return append([]string(nil), defaults...), nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	var words []string
-	if json.Unmarshal(raw, &words) != nil || len(words) == 0 {
-		return append([]string(nil), defaults...), nil
-	}
-	return normalizeKeywordList(words, lower), nil
-}
-
-func (s *Service) loadSaltSettingsView(ctx context.Context) (SaltSettingsView, error) {
-	view := SaltSettingsView{
-		ErrorKeywords: append([]string(nil), salt.DefaultSaltErrorKeywords...),
-	}
-	var raw []byte
-	var by string
-	var at time.Time
-	err := s.DB.QueryRowContext(ctx, `SELECT value, updated_by, updated_at FROM system_settings WHERE key = $1`, SettingSaltErrorKeywords).Scan(&raw, &by, &at)
-	if err == sql.ErrNoRows {
-		return view, nil
-	}
-	if err != nil {
-		return view, err
-	}
-	var words []string
-	if json.Unmarshal(raw, &words) == nil && len(words) > 0 {
-		view.ErrorKeywords = normalizeKeywordList(words, true)
-	}
-	view.UpdatedBy = by
-	t := at
-	view.UpdatedAt = &t
-	return view, nil
-}
-
-func (s *Service) readSaltSettings(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.IAM.Actor(w, r); !ok {
-		return
-	}
-	view, err := s.loadSaltSettingsView(r.Context())
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	httpx.WriteJSON(w, 200, view)
-}
-
-func (s *Service) updateSaltSettings(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.IAM.Actor(w, r)
-	if !ok {
-		return
-	}
-	var in SaltSettingsInput
-	if !httpx.Decode(w, r, &in) {
-		return
-	}
-	var keywords []string
-	keywordField := "errorKeywords"
-	if in.ErrorKeywordsText != nil {
-		keywordField = "errorKeywordsText"
-		keywords = normalizeKeywordList(strings.Split(*in.ErrorKeywordsText, ","), true)
-	} else if in.ErrorKeywords != nil {
-		keywords = normalizeKeywordList(in.ErrorKeywords, true)
-	} else {
-		cur, err := s.loadSaltSettingsView(r.Context())
-		if err != nil {
-			httpx.InternalError(w, err)
-			return
-		}
-		keywords = cur.ErrorKeywords
-	}
-	if len(keywords) == 0 {
-		keywords = append([]string(nil), salt.DefaultSaltErrorKeywords...)
-	}
-	for _, kw := range keywords {
-		if len(kw) > 128 {
-			httpx.FailField(w, keywordField, "单条 Salt 错误关键字长度不能超过 128 个字符")
-			return
-		}
-	}
-	raw, _ := json.Marshal(keywords)
-	tx, err := s.DB.BeginTx(r.Context(), nil)
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	defer tx.Rollback()
-	if _, err := tx.ExecContext(r.Context(), `
-INSERT INTO system_settings (key, category, value, updated_by, updated_at)
-VALUES ($1, 'salt', $2::jsonb, $3, now())
-ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value, updated_by=EXCLUDED.updated_by, updated_at=now()`,
-		SettingSaltErrorKeywords, raw, actor.ID); err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	if err := auditpkg.RecordPlatform(r.Context(), tx, auditpkg.Event{
-		ActorType:    "user",
-		ActorID:      actor.ID,
-		ActorName:    actor.Name,
-		Action:       "system.settings.salt.update",
-		ResourceType: "system_settings",
-		ResourceID:   "salt",
-		Outcome:      "success",
-		Detail: map[string]any{
-			"errorKeywords": keywords,
-		},
-	}); err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	if err := tx.Commit(); err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	salt.ConfigureSaltErrorKeywords(strings.Join(keywords, ","))
-	updated, err := s.loadSaltSettingsView(r.Context())
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	httpx.WriteJSON(w, 200, updated)
 }
 
 func (s *Service) readRuntimeSettings(w http.ResponseWriter, r *http.Request) {

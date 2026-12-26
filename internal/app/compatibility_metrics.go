@@ -11,7 +11,6 @@ import (
 	"hiops/internal/httpx"
 	"hiops/internal/iam/perm"
 	"hiops/internal/node"
-	"hiops/internal/node/saltjob"
 )
 
 // These counters describe attempts at this Web process, including rejected
@@ -83,6 +82,10 @@ func retiredPath(path string) (string, bool) {
 	return "", false
 }
 
+// retiredSaltAPI is gone. Requests to it are still counted, so an operator can
+// find the systems that have to move to the host job API.
+const retiredSaltAPI = httpx.LegacyPrefix + "/opsSalt/api/salt"
+
 func compatibilityFamily(path string) string {
 	if suffix, ok := retiredPath(path); ok {
 		path = httpx.LegacyPrefix + "/" + suffix
@@ -102,7 +105,7 @@ func compatibilityFamily(path string) string {
 		return "saltHistory"
 	case path == node.OriginalConnection:
 		return "connection"
-	case path == saltjob.OriginalSaltAPI || path == saltjob.OriginalSaltAPI+"/login":
+	case path == retiredSaltAPI || path == retiredSaltAPI+"/login":
 		return "salt"
 	case path == httpx.APIV1Prefix+"/ui/header/user" || path == httpx.APIV1Prefix+"/ui/header/apps" || path == "/healthy":
 		return "portal"

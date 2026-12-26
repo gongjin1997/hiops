@@ -5,8 +5,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
-	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
@@ -16,7 +14,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -24,6 +21,7 @@ import (
 
 	"github.com/lib/pq"
 
+	"hiops/internal/agentproto"
 	"hiops/internal/app"
 	"hiops/internal/approval"
 	"hiops/internal/delivery/engineering"
@@ -35,11 +33,9 @@ import (
 	"hiops/internal/gateway"
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
-	"hiops/internal/keyring"
 	"hiops/internal/node"
 	"hiops/internal/node/enroll"
 	"hiops/internal/node/peerprobe"
-	"hiops/internal/node/saltjob"
 	"hiops/internal/ops"
 	"hiops/internal/release"
 	"hiops/internal/store"
@@ -70,7 +66,7 @@ const (
 	nodeProvisionPath                = enroll.NodeProvisionPath
 	peerProbePermitPath              = peerprobe.PermitPath
 	peerProbeStatusPath              = peerprobe.StatusPath
-	originalSaltAPI                  = saltjob.OriginalSaltAPI
+	retiredSaltAPI                   = httpx.LegacyPrefix + "/opsSalt/api/salt"
 	originalConnection               = node.OriginalConnection
 	installationAPI                  = upgrade.InstallationAPI
 	riskSendFile                     = approval.RiskSendFile
@@ -78,7 +74,6 @@ const (
 	engineeringServiceAPI            = engineering.EngineeringServiceAPI
 	engineeringTemplatePrefix        = engineering.EngineeringTemplatePrefix
 	engineeringFileApprovalField     = engineering.FileApprovalField
-	unsupportedCheckChannelMessage   = engineering.UnsupportedCheckChannelMessage
 	validationInstallationKey        = engineering.ValidationInstallationKey
 	stackConfigFileFingerprintPrefix = ops.StackConfigFileFingerprintPrefix
 	scheduleLocalLayout              = flow.ScheduleLocalLayout
@@ -437,9 +432,11 @@ func mapField(m map[string]any, key string) map[string]any {
 	return v
 }
 
-func isolateSaltTestCA(t *testing.T, name string) bool {
+// isolateTestCA reruns one test in a child process that trusts the httptest
+// certificate. It returns true in the parent, where nothing is left to do.
+func isolateTestCA(t *testing.T, name string) bool {
 	t.Helper()
-	const child = "HIOPS_TEST_SALT_OPS_CHILD"
+	const child = "ISOLATED_CA_TEST_CHILD"
 	if os.Getenv(child) == "1" {
 		return false
 	}
@@ -465,192 +462,59 @@ func isolateSaltTestCA(t *testing.T, name string) bool {
 	return true
 }
 
-type mockSaltFileAttr struct {
-	owner, group, mode string
-}
-
-type mockSaltServer struct {
-	server *httptest.Server
-	mu     sync.Mutex
-	jobs   map[string]any
-	files  map[string][]byte
-	attrs  map[string]mockSaltFileAttr
-	hashes map[string]string
-	seq    int
-}
-
-func newMockSaltServer(t *testing.T) *mockSaltServer {
+// seedHostAsset registers a host asset that has no hiops-agent node.
+func seedHostAsset(t *testing.T, s *Server, appID, asset, host, ip string) {
 	t.Helper()
-	m := &mockSaltServer{
-		jobs:   map[string]any{},
-		files:  map[string][]byte{},
-		attrs:  map[string]mockSaltFileAttr{},
-		hashes: map[string]string{},
-	}
-	m.server = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		if r.URL.Path == "/login" {
-			exp := float64(time.Now().Add(time.Hour).Unix())
-			_ = json.NewEncoder(w).Encode(map[string]any{"return": []map[string]any{{"token": "mock-salt-token", "expire": exp}}})
-			return
-		}
-		var calls []struct {
-			Client string         `json:"client"`
-			Fun    string         `json:"fun"`
-			Tgt    []string       `json:"tgt"`
-			Arg    []string       `json:"arg"`
-			Kwarg  map[string]any `json:"kwarg"`
-			JID    string         `json:"jid"`
-		}
-		if err := json.NewDecoder(r.Body).Decode(&calls); err != nil || len(calls) != 1 {
-			w.WriteHeader(400)
-			return
-		}
-		c := calls[0]
-		m.mu.Lock()
-		defer m.mu.Unlock()
-		switch c.Fun {
-		case "test.ping":
-			out := map[string]any{}
-			for _, host := range c.Tgt {
-				out[host] = true
-			}
-			_ = json.NewEncoder(w).Encode(map[string]any{"return": []any{out}})
-		case "cp.hash_file":
-			h := m.hashes[c.Arg[0]]
-			out := map[string]any{}
-			if h != "" {
-				out[c.Tgt[0]] = map[string]any{"hash_type": "sha256", "hsum": h}
-			} else {
-				out[c.Tgt[0]] = map[string]any{}
-			}
-			_ = json.NewEncoder(w).Encode(map[string]any{"return": []any{out}})
-		case "file.stats":
-			targetPath := c.Arg[0]
-			data, ok := m.files[targetPath]
-			out := map[string]any{}
-			if !ok {
-				isDir := false
-				prefix := strings.TrimSuffix(targetPath, "/") + "/"
-				for p := range m.files {
-					if strings.HasPrefix(p, prefix) {
-						isDir = true
-						break
-					}
-				}
-				if isDir {
-					out[c.Tgt[0]] = map[string]any{"type": "dir", "target": targetPath, "mode": "0755"}
-				} else {
-					out[c.Tgt[0]] = "ERROR: Path not found: " + targetPath
-				}
-			} else {
-				sum := sha256.Sum256(data)
-				at, hasAttr := m.attrs[targetPath]
-				if !hasAttr {
-					at = mockSaltFileAttr{owner: "root", group: "root", mode: "0644"}
-				}
-				st := map[string]any{
-					"type": "file", "target": targetPath, "size": len(data),
-					"mode": at.mode, "user": at.owner, "group": at.group,
-				}
-				if c.Kwarg["hash_type"] == "sha256" {
-					st["sum"] = hex.EncodeToString(sum[:])
-				}
-				out[c.Tgt[0]] = st
-			}
-			_ = json.NewEncoder(w).Encode(map[string]any{"return": []any{out}})
-		case "file.is_hardlink":
-			_ = json.NewEncoder(w).Encode(map[string]any{"return": []any{map[string]any{c.Tgt[0]: false}}})
-		case "file.chown":
-			at, hasAttr := m.attrs[c.Arg[0]]
-			if !hasAttr {
-				at = mockSaltFileAttr{owner: "root", group: "root", mode: "0644"}
-			}
-			at.owner, at.group = c.Arg[1], c.Arg[2]
-			m.attrs[c.Arg[0]] = at
-			_ = json.NewEncoder(w).Encode(map[string]any{"return": []any{map[string]any{c.Tgt[0]: nil}}})
-		case "file.set_mode":
-			at, hasAttr := m.attrs[c.Arg[0]]
-			if !hasAttr {
-				at = mockSaltFileAttr{owner: "root", group: "root", mode: "0644"}
-			}
-			at.mode = c.Arg[1]
-			m.attrs[c.Arg[0]] = at
-			_ = json.NewEncoder(w).Encode(map[string]any{"return": []any{map[string]any{c.Tgt[0]: at.mode}}})
-		case "hashutil.base64_encodefile":
-			data := m.files[c.Arg[0]]
-			_ = json.NewEncoder(w).Encode(map[string]any{"return": []any{map[string]any{c.Tgt[0]: base64.StdEncoding.EncodeToString(data) + "\n"}}})
-		case "cp.push":
-			m.seq++
-			jid := fmt.Sprintf("20261205120000%06d", m.seq)
-			m.jobs[jid] = map[string]any{c.Tgt[0]: true}
-			_ = json.NewEncoder(w).Encode(map[string]any{"return": []any{map[string]any{"jid": jid, "minions": c.Tgt}}})
-		case "cmd.run_all", "cmd.script":
-			stdout := "OK"
-			if c.Fun == "cmd.run_all" {
-				if c.Arg[0] == "uname -s" {
-					stdout = "Linux\n"
-				} else if stdin, _ := c.Kwarg["stdin"].(string); strings.Contains(stdin, "@hiops-output:") {
-					idx := strings.Index(stdin, "@hiops-output:")
-					rest := stdin[idx:]
-					marker, _, _ := strings.Cut(rest, " begin")
-					stdout = "iac-log\n" + marker + " begin\nRESULT 11\nsalt-v96-ok\n" + marker + " end\n"
-				} else if env, ok := c.Kwarg["env"].(map[string]any); ok && env["APP_ENV"] != nil {
-					stdout = fmt.Sprintf("ENV=%v\n", env["APP_ENV"])
-				}
-			} else {
-				stdout = "SCRIPT:" + c.Arg[0] + ":" + fmt.Sprint(c.Kwarg["args"]) + "\n"
-			}
-			res := map[string]any{"pid": 4242, "retcode": 0, "stdout": stdout, "stderr": ""}
-			if c.Client == "local" {
-				_ = json.NewEncoder(w).Encode(map[string]any{"return": []any{map[string]any{c.Tgt[0]: res}}})
-				return
-			}
-			m.seq++
-			jid := fmt.Sprintf("20261205120000%06d", m.seq)
-			m.jobs[jid] = map[string]any{c.Tgt[0]: res}
-			_ = json.NewEncoder(w).Encode(map[string]any{"return": []any{map[string]any{"jid": jid, "minions": c.Tgt}}})
-		case "jobs.lookup_jid":
-			if val, ok := m.jobs[c.JID]; ok {
-				_ = json.NewEncoder(w).Encode(map[string]any{"return": []any{val}})
-			} else {
-				_ = json.NewEncoder(w).Encode(map[string]any{"return": []any{map[string]any{}}})
-			}
-		default:
-			w.WriteHeader(400)
-		}
-	}))
-	t.Cleanup(m.server.Close)
-	return m
-}
-
-func seedSaltHostFixture(t *testing.T, s *Server, key, endpoint, appID, asset, host, ip, minion string) string {
-	t.Helper()
-	secret, err := keyring.SealCredential(key, "master/main/701", "salt-pass")
-	if err != nil {
+	if _, err := mainEnvDB(t, s).Exec(`INSERT INTO cmdb_instances(kind,id,payload) VALUES('cmdb_host_t',$1,jsonb_build_object(
+ 'id',$1::text,'appid',$2::text,'host_name',$3::text,'host_innerip',$4::text))`, asset, appID, host, ip); err != nil {
 		t.Fatal(err)
 	}
-	envDB := mainEnvDB(t, s)
-	for _, stmt := range []struct {
-		q    string
-		args []any
-	}{
-		{`INSERT INTO node_salt_masters(id,endpoint,address,username,secret,properties,creator,updater) OVERRIDING SYSTEM VALUE
- VALUES(701,$1,'127.0.0.1','saltuser',$2,'{"eauth":"pam"}','initial-admin','initial-admin')`, []any{endpoint, secret}},
-		{`INSERT INTO cmdb_instances(kind,id,payload) VALUES('cmdb_host_t',$1,jsonb_build_object(
- 'id',$1::text,'appid',$2::text,'host_name',$3::text,'host_innerip',$4::text,'pip','701'))`, []any{asset, appID, host, ip}},
-		{`INSERT INTO node_salt_minion_bindings(app_id,asset_id,host_name,host_ip,master_id,minion_id,actor)
- VALUES($1,$2,$3,$4,701,$5,'initial-admin')`, []any{appID, asset, host, ip, minion}},
-	} {
-		if _, err := envDB.Exec(stmt.q, stmt.args...); err != nil {
+}
+
+// finishAgentScripts plays hiops-agent on one node: it claims every queued
+// script and reports success with the given output variables.
+func finishAgentScripts(t *testing.T, h http.Handler, nodeID, token string, outputs map[string]string) {
+	t.Helper()
+	post := func(path, lease string, body any) []byte {
+		t.Helper()
+		raw, err := json.Marshal(body)
+		if err != nil {
 			t.Fatal(err)
 		}
+		r := httptest.NewRequest(http.MethodPost, agentproto.OperationPrefix+path, bytes.NewReader(raw))
+		r.Header.Set("X-Node-ID", nodeID)
+		r.Header.Set("Authorization", "Bearer "+token)
+		if lease != "" {
+			r.Header.Set("X-Lease-Token", lease)
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != http.StatusOK {
+			t.Fatalf("agent %s: HTTP %d %s", path, w.Code, w.Body)
+		}
+		return w.Body.Bytes()
 	}
-	var grant string
-	if err := envDB.QueryRow(`SELECT grant_id::text FROM node_salt_minion_bindings WHERE app_id=$1 AND asset_id=$2`, appID, asset).Scan(&grant); err != nil {
-		t.Fatal(err)
+	for {
+		var claim struct {
+			Work *agentproto.OperationWork `json:"work"`
+		}
+		if err := json.Unmarshal(post("claim", "", nil), &claim); err != nil {
+			t.Fatal(err)
+		}
+		if claim.Work == nil {
+			return
+		}
+		zero := 0
+		result := agentproto.OperationResult{Success: true, ExitCode: &zero, Message: "OK"}
+		if work := claim.Work; work.IACScript != nil {
+			got := map[string]string{}
+			for _, name := range work.IACScript.Outputs {
+				got[name] = outputs[name]
+			}
+			result.IACScript = &agentproto.IACScriptResult{Digest: work.ScriptDigest, User: work.User, ExitCode: &zero, Outputs: got}
+		}
+		post(claim.Work.ID+"/result", claim.Work.Lease, result)
 	}
-	return grant
 }
 
 // Historical integration samples are explicitly opted into the previous

@@ -278,7 +278,6 @@ INSERT INTO node_service_operations(id,project_id,node_id,application,environmen
  task_id,release_id,artifact_sha256,config_sha256,'executable','restore-test',phase,
  CASE WHEN phase='leased' THEN repeat('0',64) END,CASE WHEN phase='leased' THEN clock_timestamp()+interval '1 hour' END FROM fixture;
 SQL
-"$root/scripts/verify-foundation-salt-restore" seed "$verify_dir/source"
 "$root/scripts/backup" "$verify_dir/backup"
 restore_instance(){
  HIOPS_PORT="$restored_port" HIOPS_DB_PORT="$restored_dbport" "$root/scripts/restore" "$verify_dir/backup" "$HIOPS_STATE_DIR/hiops.env" "$verify_dir/restored"
@@ -333,12 +332,9 @@ restore_instance
 [[ "$(docker exec "$restore_db" psql -XAtq -U hiops -d hiops -c 'SELECT id FROM restore_verification_marker')" == 1 ]]
 docker exec "$restore_db" psql -Xq -U hiops -d hiops -c 'DROP TABLE restore_verification_marker'
 echo 'PASS interrupted restore kept the service database empty; same backup retried and promoted atomically'
-"$root/scripts/verify-foundation-salt-restore" check "$verify_dir/source" "$verify_dir/restored" --origin "http://127.0.0.1:$restored_port"
 HIOPS_STATE_DIR="$verify_dir/restored" "$root/scripts/backup" "$verify_dir/repeated-backup"
 HIOPS_PORT="$repeated_port" HIOPS_DB_PORT="$repeated_dbport" "$root/scripts/restore" \
  "$verify_dir/repeated-backup" "$verify_dir/restored/hiops.env" "$verify_dir/restored-twice"
-"$root/scripts/verify-foundation-salt-restore" check "$verify_dir/restored" "$verify_dir/restored-twice" \
- --mode repeated --origin "http://127.0.0.1:$repeated_port"
 echo 'PASS post-promotion startup retry preserved the database identity and subsequent writes'
 python3 "$root/scripts/verify_restore_versions.py" \
  --verify-dir "$verify_dir" \
@@ -356,7 +352,7 @@ def read(d,sql):
 for table in ['env_environments','env_targets','iam_memberships','env_storages','env_registries','cmdb_inventory_assets','approval_resource_requests','delivery_product_versions','delivery_version_artifacts','release_change_plans','release_change_decisions','release_change_batches','flow_runs','flow_steps','flow_events','release_records','release_tasks','audit_env_events','store_schema_versions']:
  q='select count(*) from '+table
  assert read(src,q)==read(dst,q), table
-# verify-foundation-salt-restore check logs in/out against restored, appending auth.login/auth.logout platform audit rows.
+# The restored-version check logs in/out against restored, appending auth.login/auth.logout platform audit rows.
 q_non_auth="SELECT count(*) FROM audit_platform_logs WHERE action NOT IN ('auth.login','auth.logout','retention.purge','retention.purge.start')"
 assert read(src,q_non_auth)==read(dst,q_non_auth), 'audit_platform_logs(non-auth)'
 assert int(read(dst,'SELECT count(*) FROM audit_platform_logs'))>=int(read(src,'SELECT count(*) FROM audit_platform_logs'))>0, 'audit_platform_logs(total)'

@@ -1041,15 +1041,11 @@ func TestModelInstallPlatformClaimDeniesUnboundJobPostgres(t *testing.T) {
 	}
 	owner := grantProjectionUser(t, handler, admin, environment, "model-install-actor", "admin")
 	operator := grantProjectionUser(t, handler, admin, environment, "model-install-operator", "operator")
-	const node, name, address, master = "model-install-bound-node", "fixture-host", "192.0.2.30", "192.0.2.40"
+	const node, name, address = "model-install-bound-node", "fixture-host", "192.0.2.30"
 	const token = "model-install-platform-fixture-node-token"
 	digest := strings.Repeat("a", 64)
 	if _, err := s.DB.ExecContext(ctx, `INSERT INTO node_agents(id,project_id,name,environment,address,token_hash)
  VALUES($1,$2,$3,'staging',$4,$5)`, node, environment, name, address, releaseHash([]byte(token))); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := scope.DB.ExecContext(ctx, `INSERT INTO node_salt_masters(endpoint,address,username,secret,properties,creator,updater)
- VALUES('https://192.0.2.40',$1,'fixture','fixture'::bytea,'{}','fixture','fixture')`, master); err != nil {
 		t.Fatal(err)
 	}
 	postAgent := func(path, input string) portalInput {
@@ -1071,7 +1067,7 @@ func TestModelInstallPlatformClaimDeniesUnboundJobPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	order := contract.IACInstallOrder{Project: environment, App: environment, Actor: owner.ID,
-		MasterIP: master, Deadline: databaseNow.Add(time.Minute), Action: contract.DeployPrefix + "/deployApp",
+		Deadline: databaseNow.Add(time.Minute), Action: contract.DeployPrefix + "/deployApp",
 		ModelJob: "fixture-model-root", ModelTask: "fixture-model-child"}
 	backend := scope.IACInstallMinionBackend()
 	authorize := func(app, actor, action string, expected bool) {
@@ -1098,12 +1094,12 @@ func TestModelInstallPlatformClaimDeniesUnboundJobPostgres(t *testing.T) {
 			target := contract.IACInstallTarget{ID: targetID, Name: name, Address: address}
 			enqueue := func(tx *sql.Tx) {
 				t.Helper()
-				bind, err := backend.AdmitModel(ctx, tx, order, []contract.IACInstallTarget{target})
-				if err != nil || bind.Master == "" || bind.Assets[targetID] != "" {
-					t.Fatalf("stored-model admission: %+v %v", bind, err)
+				assets, err := backend.AdmitModel(ctx, tx, order, []contract.IACInstallTarget{target})
+				if asset, ok := assets[targetID]; err != nil || !ok || asset != "" {
+					t.Fatalf("stored-model admission: %+v %v", assets, err)
 				}
 				parent := portalInput{"id": parentID, "appid": environment, "project": environment, "createdBy": owner.ID,
-					"masterIp": master, "masterBinding": bind.Master, "deadline": order.Deadline.UTC().Format(time.RFC3339Nano),
+					"deadline": order.Deadline.UTC().Format(time.RFC3339Nano),
 					"executor": contract.IACInstallMinionExecutor, "modelAction": order.Action,
 					"modelJob": order.ModelJob, "modelTask": order.ModelTask}
 				delete(parent, missing)

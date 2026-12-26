@@ -80,7 +80,8 @@ export function IntegrationsPage() {
 
   usePageCrumbs([known ? { label: T[sec] } : notify && visible && { label: N.title }])
 
-  if (section === 'overview') return <Navigate to={`${base}/storage`} replace />
+  if (section === 'overview' || section === 'salt')
+    return <Navigate to={`${base}/storage`} replace />
   if (notify && model.unavailable && !denied)
     return <Navigate to={`${base}/storage`} replace state={{ notifyClosed: true }} />
   if (!known && !notify) return <NotFound />

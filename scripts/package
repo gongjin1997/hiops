@@ -52,7 +52,7 @@ trap 'rm -rf -- "$work"' EXIT
 bundle="$work/hiops"
 mkdir -p "$bundle/bin"
 # Export only the committed runtime files. Do not copy tests, private build files or audit material.
-inputs=(licenses scripts/local scripts/backup scripts/restore scripts/restore-host-content scripts/restore-foundation-salt.sql)
+inputs=(licenses scripts/local scripts/backup scripts/restore scripts/restore-host-content)
 inputs+=(docs/用户手册.md docs/运维手册.md docs/接口文档.md docs/开发指南.md docs/配置说明.md docs/架构.md docs/architecture)
 notes="docs/releases/$version.md"
 if git cat-file -e "$commit:$notes" 2>/dev/null; then inputs+=("$notes"); fi

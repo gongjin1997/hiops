@@ -808,25 +808,11 @@ func PrecheckScriptTargetsTx(ctx context.Context, tx *sql.Tx, project, app, scri
 		if !errors.Is(err, sql.ErrNoRows) {
 			return res, err
 		}
-		var saltBound bool
-		_ = tx.QueryRowContext(ctx, `SELECT EXISTS(
- SELECT 1 FROM node_salt_minion_bindings b
- JOIN cmdb_host_t h ON h.id=b.host_id
- WHERE b.appid=$1 AND h.appid=$1 AND h.host_name=$2
-)`, app, host).Scan(&saltBound)
-		if saltBound {
-			res.Nodes = append(res.Nodes, ScriptNodeSyncStatus{
-				HostName:   host,
-				Channel:    "salt",
-				Registered: true,
-			})
-			continue
-		}
 		res.Nodes = append(res.Nodes, ScriptNodeSyncStatus{
 			HostName:   host,
 			Channel:    "unknown",
 			Registered: false,
-			Reason:     "主机未接入 Go Agent 或 Salt 通道",
+			Reason:     "主机没有接入 hiops-agent",
 		})
 		res.MissingNodes = append(res.MissingNodes, host)
 	}

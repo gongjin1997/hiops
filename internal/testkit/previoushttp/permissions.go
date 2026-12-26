@@ -18,8 +18,6 @@ import (
 	"hiops/internal/httpx"
 	"hiops/internal/iam/menu"
 	"hiops/internal/iam/perm"
-	"hiops/internal/node/salt"
-	"hiops/internal/node/saltjob"
 	"hiops/internal/ops"
 	"hiops/internal/software"
 	delivery "hiops/internal/testkit/trackone"
@@ -107,7 +105,7 @@ func buildLegacyWriteRouteSpecs() []httpx.RouteSpec {
 		{Method: "POST", Pattern: originalSystem + "/projectAuth/save", Permission: perm.PermEnvPolicyWrite, PlatformPermission: perm.PermSystemEnvironmentWrite, Scope: httpx.ScopeEnvironment},
 		{Method: "DELETE", Pattern: originalSystem + "/projectAuth/{id}", Permission: perm.PermEnvPolicyWrite, PlatformPermission: perm.PermSystemEnvironmentWrite, Scope: httpx.ScopeEnvironment},
 
-		// 3. System config files, dictionaries, and Salt master/bindings/file-rules
+		// 3. System config files, and dictionaries
 		envWriteSpec("POST", configcenter.DictionaryPath, perm.PermConfigDictionaryWrite),
 		envWriteSpec("PUT", configcenter.DictionaryPath, perm.PermConfigDictionaryWrite),
 		envWriteSpec("DELETE", configcenter.DictionaryPath, perm.PermConfigDictionaryWrite),
@@ -116,18 +114,7 @@ func buildLegacyWriteRouteSpecs() []httpx.RouteSpec {
 		envWriteSpec("POST", configcenter.SecretPath, perm.PermConfigFileWrite),
 		envWriteSpec("POST", configcenter.CreditPath, perm.PermConfigFileWrite),
 
-		envWriteSpec("POST", salt.MasterConfigPath+"/saveSaltMaster", perm.PermNodeSaltWrite),
-		envWriteSpec("POST", salt.MasterConfigPath+"/scanMaster", perm.PermNodeSaltWrite),
-		envWriteSpec("PUT", salt.MasterConfigPath+"/edit", perm.PermNodeSaltWrite),
-		envWriteSpec("DELETE", salt.MasterConfigPath, perm.PermNodeSaltWrite),
-		envWriteSpec("PUT", salt.SaltMinionBindingPath, perm.PermNodeSaltWrite),
-		envWriteSpec("DELETE", salt.SaltMinionBindingPath, perm.PermNodeSaltWrite),
-		envWriteSpec("PUT", salt.SaltMinionFilesPath, perm.PermNodeSaltWrite),
-		envWriteSpec("DELETE", salt.SaltMinionFilesPath, perm.PermNodeSaltWrite),
-
-		// 4. Legacy node/Salt compat and basic operations
-		envWriteSpec("POST", saltjob.OriginalSaltAPI+"/login", perm.PermNodeInspectExecute),
-		envWriteSpec("POST", saltjob.OriginalSaltAPI, perm.PermNodeInspectExecute),
+		// 4. Legacy node compat and basic operations
 		envWriteSpec("POST", legacyFileCommandPath, perm.PermOpsDispatchExecute),
 		envWriteSpec("POST", legacyConnCheckPath, perm.PermNodeAgentRead),
 		envWriteSpec("POST", legacyBasicOpsPrefix+"/script", perm.PermOpsScriptWrite),
@@ -354,7 +341,6 @@ var legacyReadOnlyPOSTPaths = map[string]bool{
 	originalSystem + "/authManager/query":                    true,
 	originalSystem + "/authManager/findAuthConditions":       true,
 	configcenter.ConfigPrefix + "fetchConfig":                true,
-	salt.MasterConfigPath + "/search":                        true,
 	legacyBasicOpsPrefix + "/job/getProdConfig":              true,
 	httpx.LegacyPrefix + "/foundation/api/file/getFileTypes": true,
 	ops.EncryptPath:                                                            true,

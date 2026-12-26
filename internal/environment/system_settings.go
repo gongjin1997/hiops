@@ -76,8 +76,6 @@ func (s *Service) registerSystemSettings(m *http.ServeMux) {
 	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/system/settings", Permission: perm.PermSystemIntegrationRead, Scope: httpx.ScopePlatform, Summary: "获取平台全部系统设置"}, s.readAllSystemSettings)
 	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/system/settings/security", Permission: perm.PermSystemIntegrationRead, Scope: httpx.ScopePlatform, Summary: "获取平台安全设置"}, s.readSecuritySettings)
 	s.registerDeclared(m, httpx.RouteSpec{Method: "PUT", Pattern: "/system/settings/security", Permission: perm.PermSystemIntegrationWrite, Scope: httpx.ScopePlatform, Summary: "保存平台安全设置", Request: SecuritySettingsInput{}}, s.updateSecuritySettings)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/system/settings/salt", Permission: perm.PermSystemIntegrationRead, Scope: httpx.ScopePlatform, Summary: "获取平台 Salt 执行设置"}, s.readSaltSettings)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "PUT", Pattern: "/system/settings/salt", Permission: perm.PermSystemIntegrationWrite, Scope: httpx.ScopePlatform, Summary: "保存平台 Salt 执行设置", Request: SaltSettingsInput{}}, s.updateSaltSettings)
 	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/system/settings/runtime", Permission: perm.PermSystemIntegrationRead, Scope: httpx.ScopePlatform, Summary: "获取平台运行参数设置"}, s.readRuntimeSettings)
 	s.registerDeclared(m, httpx.RouteSpec{Method: "PUT", Pattern: "/system/settings/runtime", Permission: perm.PermSystemIntegrationWrite, Scope: httpx.ScopePlatform, Summary: "保存平台运行参数设置", Request: RuntimeSettingsInput{}}, s.updateRuntimeSettings)
 	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/system/settings/retention", Permission: perm.PermSystemIntegrationRead, Scope: httpx.ScopePlatform, Summary: "获取平台数据保留策略设置"}, s.readRetentionSettings)
@@ -342,11 +340,6 @@ func (s *Service) readAllSystemSettings(w http.ResponseWriter, r *http.Request) 
 		httpx.InternalError(w, err)
 		return
 	}
-	saltView, err := s.loadSaltSettingsView(r.Context())
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
 	rtView, _, err := ReadRuntimeSettings(r.Context(), s.DB)
 	if err != nil {
 		httpx.InternalError(w, err)
@@ -365,7 +358,6 @@ func (s *Service) readAllSystemSettings(w http.ResponseWriter, r *http.Request) 
 	httpx.WriteJSON(w, 200, map[string]any{
 		"site":      siteView,
 		"security":  sec,
-		"salt":      saltView,
 		"runtime":   rtView,
 		"retention": ret,
 	})

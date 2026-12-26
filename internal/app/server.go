@@ -52,8 +52,6 @@ import (
 	"hiops/internal/node"
 	"hiops/internal/node/enroll"
 	"hiops/internal/node/inspect"
-	"hiops/internal/node/saltapi"
-	"hiops/internal/node/saltjob"
 	"hiops/internal/notification"
 	"hiops/internal/objectstore"
 	"hiops/internal/observe"
@@ -98,7 +96,6 @@ type Options struct {
 }
 
 type Server struct {
-	saltState              saltjob.SaltState
 	legacyRoot             *Server
 	autoBoundDelivery      bool
 	scopeMu                sync.Mutex
@@ -394,19 +391,16 @@ func (s *Server) NodeService() *node.Service {
 	}
 	tr := s.DeployTransport()
 	return &node.Service{
-		DB:        s.DB,
-		RootDB:    root.DB,
-		Root:      rootNode,
-		IAM:       s.IAMService(),
-		Release:   s.ReleaseService(),
-		Routes:    s.routes,
-		SaltState: &s.saltState,
+		DB:      s.DB,
+		RootDB:  root.DB,
+		Root:    rootNode,
+		IAM:     s.IAMService(),
+		Release: s.ReleaseService(),
+		Routes:  s.routes,
 
-		EnrollmentAgentBinary:   s.options.EnrollmentAgentBinary,
-		CredentialKey:           s.options.Delivery.CredentialKey,
-		FoundationSendFileRoute: ops.FoundationSendFileRoute,
-		LegacyProject:           s.LegacyProject,
-		LegacyAppID:             s.LegacyAppID,
+		EnrollmentAgentBinary: s.options.EnrollmentAgentBinary,
+		LegacyProject:         s.LegacyProject,
+		LegacyAppID:           s.LegacyAppID,
 		OpenScopedDB: func(ctx context.Context, env string) (*sql.DB, error) {
 			scoped, err := root.legacyEnvironment(ctx, env)
 			if err != nil {
@@ -414,12 +408,9 @@ func (s *Server) NodeService() *node.Service {
 			}
 			return scoped.db, nil
 		},
-		RoleEnvironmentSQL:       s.roleEnvironmentSQL,
 		RecordLegacyAudit:        s.recordLegacyAudit,
-		AuthorizeIACRoute:        tr.AuthorizeIACRoute,
 		IsIACInstallProvision:    transport.IsIACInstallProvision,
 		AuthorizeIACInstallClaim: tr.AuthorizeIACInstallClaim,
-		CheckBasicScriptRules:    ops.CheckBasicScriptRules,
 	}
 }
 
@@ -446,7 +437,6 @@ func (s *Server) OpsService() *ops.Service {
 			}
 			return scoped.db, scoped.server.LegacyAppID(), nil
 		},
-		AuthorizeIACRoute:     tr.AuthorizeIACRoute,
 		AuthorizeIACComponent: tr.AuthorizeIACComponent,
 		AllowModelFileHandoff: tr.AllowModelFileHandoff,
 		AllowStackStatus:      s.StackOpsService().AllowStackStatus,
@@ -459,94 +449,6 @@ func (s *Server) OpsService() *ops.Service {
 			return s.environmentOptions(project).Delivery.CredentialKey
 		},
 	}
-}
-
-func (s *Server) processSaltFileJob(ctx context.Context) (bool, error) {
-	target, err := s.installedServer(ctx)
-	if err != nil {
-		return false, err
-	}
-	return target.NodeService().ProcessSaltFiles(ctx)
-}
-
-func (s *Server) processOriginalSaltOp(ctx context.Context) (bool, error) {
-	target, err := s.installedServer(ctx)
-	if err != nil {
-		return false, err
-	}
-	return target.NodeService().ProcessOriginalSaltOps(ctx)
-}
-
-func (s *Server) claimSaltFile(ctx context.Context) (saltjob.SaltFileWork, error) {
-	target, err := s.installedServer(ctx)
-	if err != nil {
-		return saltjob.SaltFileWork{}, err
-	}
-	return target.NodeService().ClaimSaltFile(ctx)
-}
-
-func (s *Server) currentSaltFileAuthority(ctx context.Context, w saltjob.SaltFileWork) (node.RegisteredSaltFile, error) {
-	target, err := s.installedServer(ctx)
-	if err != nil {
-		return node.RegisteredSaltFile{}, err
-	}
-	return target.NodeService().CurrentSaltFileAuthority(ctx, w)
-}
-
-func (s *Server) runSaltFileWork(ctx context.Context, w saltjob.SaltFileWork) node.SaltFileOutcome {
-	target, err := s.installedServer(ctx)
-	if err != nil {
-		return s.NodeService().RunSaltFileWork(ctx, w)
-	}
-	return target.NodeService().RunSaltFileWork(ctx, w)
-}
-
-func (s *Server) finishSaltFile(ctx context.Context, w saltjob.SaltFileWork, out node.SaltFileOutcome) error {
-	target, err := s.installedServer(ctx)
-	if err != nil {
-		return err
-	}
-	return target.NodeService().FinishSaltFile(ctx, w, out)
-}
-
-func (s *Server) finishSaltBackup(ctx context.Context, asset, version, claim, state string) error {
-	target, err := s.installedServer(ctx)
-	if err != nil {
-		return err
-	}
-	return target.NodeService().FinishSaltBackup(ctx, asset, version, claim, state)
-}
-
-func (s *Server) processFoundationSaltJob(ctx context.Context) (bool, error) {
-	target, err := s.installedServer(ctx)
-	if err != nil {
-		return false, err
-	}
-	return target.OpsService().ProcessFoundationSalt(ctx)
-}
-
-func (s *Server) ProcessFoundationSaltOp(ctx context.Context) (bool, error) {
-	target, err := s.installedServer(ctx)
-	if err != nil {
-		return false, err
-	}
-	return target.OpsService().ProcessFoundationSaltOp(ctx)
-}
-
-func (s *Server) claimFoundationSalt(ctx context.Context) (ops.FoundationSaltWork, error) {
-	target, err := s.installedServer(ctx)
-	if err != nil {
-		return ops.FoundationSaltWork{}, err
-	}
-	return target.OpsService().ClaimFoundationSalt(ctx)
-}
-
-func (s *Server) foundationSaltDelivery(ctx context.Context, w ops.FoundationSaltWork) error {
-	target, err := s.installedServer(ctx)
-	if err != nil {
-		return err
-	}
-	return target.OpsService().FoundationSaltDelivery(ctx, w)
 }
 
 func (s *Server) ExpireBasicJobs(ctx context.Context) (bool, error) {
@@ -815,7 +717,6 @@ func (s *Server) IACAgentBackend() contract.IACAgentOperations {
 		ModelScripts: t.ModelScriptTransport(),
 		Scripts:      s.options.IACScriptRules,
 		Nodes:        t.NativeIACNodes,
-		SaltNodes:    t.SaltIACNodes,
 	}
 }
 
@@ -1484,13 +1385,6 @@ func (s *Server) buildHandler() http.Handler {
 		ProjectAuth:   iamSvc.Project,
 		OpenEnvDB:     openEnvDB,
 	}.RegisterRoutes(m)
-	saltapi.NewService(saltapi.Options{
-		ControlDB:     s.DB,
-		CredentialKey: s.options.Delivery.CredentialKey,
-		Routes:        s.routes,
-		ProjectAuth:   iamSvc.Project,
-		OpenEnvDB:     openEnvDB,
-	}).RegisterRoutes(m)
 	inspect.NewService(inspect.Options{
 		ControlDB:   s.DB,
 		Routes:      s.routes,

@@ -866,19 +866,7 @@ func completeBasicTargetFrom(ctx context.Context, tx *sql.Tx, c basicClaim, host
 }
 
 func RefreshBasicJob(ctx context.Context, tx *sql.Tx, job string) error {
-	// A failed predecessor or an expired whole job can finish Salt targets
-	// before their own worker is scheduled. Fence stale claims in that same transaction.
-	_, e := tx.ExecContext(ctx, `UPDATE node_basic_salt_targets p SET phase='finished',claim_id=NULL,claim_until=NULL
- FROM ops_basic_targets t WHERE t.job=$1 AND t.id=p.target AND t.status IN ('success','fail','canceled') AND p.phase<>'finished'`, job)
-	if e != nil {
-		return e
-	}
-	_, e = tx.ExecContext(ctx, `UPDATE node_basic_salt_ops p SET phase='finished',claim_id=NULL,claim_until=NULL
- FROM ops_basic_targets t WHERE t.job=$1 AND t.id=p.target AND t.status IN ('success','fail','canceled') AND p.phase<>'finished'`, job)
-	if e != nil {
-		return e
-	}
-	_, e = tx.ExecContext(ctx, `UPDATE ops_tasks o SET status=g.status FROM
+	_, e := tx.ExecContext(ctx, `UPDATE ops_tasks o SET status=g.status FROM
  (SELECT task,CASE WHEN bool_or(status='running') THEN 'running' WHEN bool_or(status='queued') THEN 'new' WHEN bool_and(status='success') THEN 'success' ELSE 'fail' END status
  FROM ops_basic_targets WHERE job=$1 GROUP BY task) g WHERE g.task=o.id`, job)
 	if e != nil {

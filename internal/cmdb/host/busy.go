@@ -19,8 +19,6 @@ var inFlight = []struct{ table, where, message string }{
 	{"node_service_operations", `node_id=ANY($3) AND status IN ('queued','leased')`, "主机仍有在途发布任务或节点操作，无法"},
 	{"node_agent_installs", `node_id=ANY($3) AND status IN ('queued','leased')`, "主机仍有在途发布任务或节点操作，无法"},
 	{"ops_basic_targets", `status IN ('queued','running') AND (node_id=ANY($3) OR ($4<>'' AND node_name=$4 AND ($5='' OR address=$5)))`, "主机仍有在途运维作业，无法"},
-	{"node_salt_op_targets", `state IN ('ready','submitting','accepted') AND (asset_id=ANY($2) OR ($4<>'' AND host_name=$4))`, "主机仍有在途 Salt 作业，无法"},
-	{"node_salt_file_targets", `state IN ('ready','submitting','accepted','checking') AND (asset_id=ANY($2) OR ($4<>'' AND host_name=$4))`, "主机仍有在途 Salt 作业，无法"},
 }
 
 // busyReason 说明主机现在为什么不能退役或删除，空串表示可以。

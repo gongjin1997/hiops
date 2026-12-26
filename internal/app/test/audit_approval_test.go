@@ -384,15 +384,12 @@ func TestAuditConsolidationCrossDomainSigningSearchAndMigration(t *testing.T) {
 	}, nil, 401, nil)
 	admin := loginProjectionUser(t, h, "admin")
 
-	// Z7: custom role write is retired (404); use active platform-audited PUT /api/v1/system/settings/salt instead.
+	// Z7: custom role write is retired (404); use active platform-audited PUT /api/v1/system/settings/runtime instead.
 	identityRequest(t, h, "POST", "/api/v1/system/roles", map[string]any{
 		"code": "audit_test_role", "name": "审计测试角色", "scopeType": "environment",
 		"permissions": []string{"audit.log:read"},
 	}, admin, 404, nil)
-	var updatedSalt map[string]any
-	identityRequest(t, h, "PUT", "/api/v1/system/settings/salt", map[string]any{
-		"errorKeywords": []string{"Traceback", "SaltError"},
-	}, admin, 200, &updatedSalt)
+	identityRequest(t, h, "PUT", "/api/v1/system/settings/runtime", map[string]any{"operationLogDays": 45}, admin, 200, nil)
 
 	var createdPAT map[string]any
 	identityRequest(t, h, "POST", "/api/v1/me/tokens", map[string]any{
@@ -471,10 +468,10 @@ func TestAuditConsolidationCrossDomainSigningSearchAndMigration(t *testing.T) {
 		t.Fatalf("expected 1 failed login audit record, got %+v", failedLogins.Items)
 	}
 
-	var saltSettingsLogs auditSearchResp
-	identityRequest(t, h, "GET", "/api/v1/system/audit-logs?resourceType=system_settings&action=system.settings.salt.update&object=salt", nil, admin, 200, &saltSettingsLogs)
-	if len(saltSettingsLogs.Items) != 1 || !saltSettingsLogs.Items[0].Verified {
-		t.Fatalf("expected 1 platform salt settings update audit record, got %+v", saltSettingsLogs.Items)
+	var runtimeSettingsLogs auditSearchResp
+	identityRequest(t, h, "GET", "/api/v1/system/audit-logs?resourceType=system_settings&action=system.settings.runtime.update&object=runtime", nil, admin, 200, &runtimeSettingsLogs)
+	if len(runtimeSettingsLogs.Items) != 1 || !runtimeSettingsLogs.Items[0].Verified {
+		t.Fatalf("expected 1 platform runtime settings update audit record, got %+v", runtimeSettingsLogs.Items)
 	}
 
 	var opLogs auditSearchResp

@@ -22,10 +22,10 @@ const template301 = `{"templateVersion":"v1","commands":[{"id":"restart-301","co
 
 // Stop at the dispatch boundary. The only target rows are synthetic, in
 // isolated test tables with neither a worker nor a transport attached.
-func jobFixture301(t *testing.T, channel exec.Channel) *fixture {
-	return jobFixtureTimeout301(t, channel, 60)
+func jobFixture301(t *testing.T) *fixture {
+	return jobFixtureTimeout301(t, 60)
 }
-func jobFixtureTimeout301(t *testing.T, channel exec.Channel, timeout int) *fixture {
+func jobFixtureTimeout301(t *testing.T, timeout int) *fixture {
 	t.Helper()
 	f := setup(t)
 	seed(t, f.db, `UPDATE deploy_stack_entries SET payload=payload||'{"port":"8123","runUser":"member"}';
@@ -37,21 +37,12 @@ func jobFixtureTimeout301(t *testing.T, channel exec.Channel, timeout int) *fixt
     CREATE TABLE ops_job_logs(id text,job_oid text,running_log text,created_date timestamp,created_by text);
     CREATE TABLE ops_tasks(id text,job_oid text,task_type text);
     CREATE TABLE ops_task_hosts(task_oid text,host_name text);
-    CREATE TABLE node_basic_salt_ops(target text,app_id text,asset_id text,grant_id text,master_id int,master_revision int,minion_id text,script_digest text,kind text);
-    CREATE TABLE node_salt_masters(id int,revision int,endpoint text);
-    CREATE TABLE node_salt_minion_bindings(app_id text,asset_id text,grant_id text,master_id int,minion_id text,host_name text,host_ip text);
     CREATE TABLE cmdb_instances(kind text,id text,payload jsonb);`)
-	if channel == exec.ChannelSalt {
-		seed(t, f.db, `DELETE FROM node_agents WHERE id='node-1';
-       INSERT INTO node_salt_masters VALUES(4,9,'https://master.invalid');
-       INSERT INTO node_salt_minion_bindings VALUES('app-demo','asset-1','grant',4,'minion','host-1','192.0.2.1');
-       INSERT INTO cmdb_instances VALUES('cmdb_host_t','asset-1','{"appid":"app-demo","host_name":"host-1","host_innerip":"192.0.2.1","pip":"4"}')`)
-	}
 	f.svc.ResolveStackParamMapping = func(doc map[string]any, m map[string]string) map[string]string {
 		return stack.ResolveStackParamMappings(doc, m)
 	}
-	f.svc.DispatchStackTargets = func(ctx context.Context, tx *sql.Tx, env, app, actor, job, kind string, in ops.BasicJobInput, work agentproto.OperationWork, allowSalt bool) ([]exec.Receipt, error) {
-		if env != "main" || app != "app-demo" || actor != "operator" || kind != "runscript" || len(in.Servers) != 1 || in.Servers[0].HostName != "host-1" || in.Servers[0].Address != "192.0.2.1" || !allowSalt || work.User != "runner" || work.Timeout != timeout || work.Parameters["zone"] != "PRIVATE_MARK" || work.Parameters["port"] != "8123" {
+	f.svc.DispatchStackTargets = func(ctx context.Context, tx *sql.Tx, env, app, actor, job, kind string, in ops.BasicJobInput, work agentproto.OperationWork) ([]exec.Receipt, error) {
+		if env != "main" || app != "app-demo" || actor != "operator" || kind != "runscript" || len(in.Servers) != 1 || in.Servers[0].HostName != "host-1" || in.Servers[0].Address != "192.0.2.1" || work.User != "runner" || work.Timeout != timeout || work.Parameters["zone"] != "PRIVATE_MARK" || work.Parameters["port"] != "8123" {
 			return nil, errors.New("unexpected plan")
 		}
 		f.calls.Add(1)
@@ -63,15 +54,10 @@ func jobFixtureTimeout301(t *testing.T, channel exec.Channel, timeout int) *fixt
 			return nil, err
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO ops_basic_targets(id,job,task,node_id,node_name,address,environment,credential_hash,transport,status)
-       VALUES($1,$2,$1,CASE WHEN $3='agent' THEN 'node-1' END,'host-1','192.0.2.1','site','fixture',$3,'queued')`, target, job, string(channel)); err != nil {
+       VALUES($1,$2,$1,'node-1','host-1','192.0.2.1','site','fixture','agent','queued')`, target, job); err != nil {
 			return nil, err
 		}
-		if channel == exec.ChannelSalt {
-			if _, err := tx.ExecContext(ctx, `INSERT INTO node_basic_salt_ops VALUES($1,'app-demo','asset-1','grant',4,9,'minion',$2,'runscript')`, target, work.ScriptDigest); err != nil {
-				return nil, err
-			}
-		}
-		return []exec.Receipt{{JobID: job, TargetID: target, HostID: map[exec.Channel]string{exec.ChannelAgent: "node-1", exec.ChannelSalt: "asset-1"}[channel], HostName: "host-1", Address: "192.0.2.1", Channel: channel, Status: "queued", Message: "PRIVATE_MARK", Outputs: map[string]string{"private": "PRIVATE_MARK"}}}, nil
+		return []exec.Receipt{{JobID: job, TargetID: target, HostID: "node-1", HostName: "host-1", Address: "192.0.2.1", Channel: exec.ChannelAgent, Status: "queued"}}, nil
 	}
 	f.expect(t, "PUT", cfgURL, template301, 200)
 	seed(t, f.db, "UPDATE deploy_template_stack_commands SET timeout_seconds=$1", timeout)
@@ -83,39 +69,35 @@ func (f *fixture) finish301(t *testing.T, job, status, receipt string) {
 	seed(t, f.db, "UPDATE ops_basic_targets SET status=$2,receipt=$3::jsonb,finished_at=clock_timestamp() WHERE job=$1", job, status, receipt)
 }
 func TestStackCommand301ReadPostgres(t *testing.T) {
-	for _, channel := range []exec.Channel{exec.ChannelAgent, exec.ChannelSalt} {
-		t.Run(string(channel), func(t *testing.T) {
-			f := jobFixture301(t, channel)
-			ack := f.expect(t, "POST", run301, "{}", 200)
-			job := ack["jobId"].(string)
-			rec := ack["receipt"].(map[string]any)
-			if len(rec) != 5 || rec["channel"] != string(channel) || rec["jobId"] != job || rec["hostName"] != "host-1" || rec["status"] != "queued" {
-				t.Fatal("unsafe receipt")
-			}
-			var ok bool
-			if err := f.db.QueryRow(`SELECT o.content='{}' AND j.parameters#>>'{parameters,zone}'='PRIVATE_MARK' AND
+	f := jobFixture301(t)
+	ack := f.expect(t, "POST", run301, "{}", 200)
+	job := ack["jobId"].(string)
+	rec := ack["receipt"].(map[string]any)
+	if len(rec) != 5 || rec["channel"] != "agent" || rec["jobId"] != job || rec["hostName"] != "host-1" || rec["status"] != "queued" {
+		t.Fatal("unsafe receipt")
+	}
+	var ok bool
+	if err := f.db.QueryRow(`SELECT o.content='{}' AND j.parameters#>>'{parameters,zone}'='PRIVATE_MARK' AND
         j.parameters#>>'{parameters,port}'='8123' AND j.parameters->>'user'='runner' AND j.payload=convert_to('SYNTHETIC','UTF8')
         AND j.fingerprint LIKE 'stack-cmd-v1/stack-old/'||j.job||'/%'
         FROM ops_jobs o JOIN ops_basic_jobs j ON j.job=o.job_oid WHERE j.job=$1`, job).Scan(&ok); err != nil || !ok {
-				t.Fatal("public or private projection", err)
-			}
-			first := f.read(t, jobs301+job)
-			if first["status"] != "queued" || first["targetId"] != rec["targetId"] || first["commandId"] != "restart-301" || first["finishedAt"] != nil {
-				t.Fatal("queued view")
-			}
-			f.finish301(t, job, "success", `{"success":true,"message":"PRIVATE_MARK"}`)
-			v := f.read(t, jobs301+job)
-			raw, _ := json.Marshal(v)
-			if v["status"] != "success" || v["finishedAt"] == nil || v["stackId"] != "stack-old" || v["templateVersion"] != "v1" || v["hostName"] != "host-1" || v["jobId"] != job || v["channel"] != string(channel) || strings.Contains(string(raw), "message") || len(v) != 11 || f.calls.Load() != 1 {
-				t.Fatal("terminal view")
-			}
-		})
+		t.Fatal("public or private projection", err)
 	}
-	t.Log("evidence command mapping and runner retained for Agent and Salt synthetic targets, public content empty, five receipt keys and matching terminal target, no raw messages")
+	first := f.read(t, jobs301+job)
+	if first["status"] != "queued" || first["targetId"] != rec["targetId"] || first["commandId"] != "restart-301" || first["finishedAt"] != nil {
+		t.Fatal("queued view")
+	}
+	f.finish301(t, job, "success", `{"success":true,"message":"PRIVATE_MARK"}`)
+	v := f.read(t, jobs301+job)
+	raw, _ := json.Marshal(v)
+	if v["status"] != "success" || v["finishedAt"] == nil || v["stackId"] != "stack-old" || v["templateVersion"] != "v1" || v["hostName"] != "host-1" || v["jobId"] != job || v["channel"] != "agent" || strings.Contains(string(raw), "message") || len(v) != 11 || f.calls.Load() != 1 {
+		t.Fatal("terminal view")
+	}
+	t.Log("evidence command mapping and runner retained for synthetic targets, public content empty, five receipt keys and matching terminal target, no raw messages")
 }
 
 func TestStackCommand301ResultsPostgres(t *testing.T) {
-	f := jobFixture301(t, exec.ChannelAgent)
+	f := jobFixture301(t)
 	for _, tc := range []struct{ status, receipt, want string }{
 		{"fail", `{"success":false,"message":"PRIVATE_MARK"}`, "fail"},
 		{"canceled", `{"success":false,"canceled":true,"message":"PRIVATE_MARK"}`, "canceled"},
@@ -129,7 +111,7 @@ func TestStackCommand301ResultsPostgres(t *testing.T) {
 			t.Fatal("unsupported terminal facts", tc.want)
 		}
 	}
-	fast := jobFixtureTimeout301(t, exec.ChannelAgent, 1)
+	fast := jobFixtureTimeout301(t, 1)
 	job := fast.expect(t, "POST", run301, "{}", 200)["jobId"].(string)
 	limit := time.Now().Add(4 * time.Second)
 	for fast.read(t, jobs301+job)["status"] != "timeout" {
@@ -164,7 +146,7 @@ func TestStackCommand301OwnershipPostgres(t *testing.T) {
 		{"binding-gone", `UPDATE deploy_stack_groups SET payload=payload-'amVersion'`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			f := jobFixture301(t, exec.ChannelAgent)
+			f := jobFixture301(t)
 			id := f.expect(t, "POST", run301, "{}", 200)["jobId"].(string)
 			seed(t, f.db, tc.change)
 			f.expect(t, "GET", jobs301+id, "", 404)
@@ -173,7 +155,7 @@ func TestStackCommand301OwnershipPostgres(t *testing.T) {
 			}
 		})
 	}
-	f := jobFixture301(t, exec.ChannelAgent)
+	f := jobFixture301(t)
 	id := f.expect(t, "POST", run301, "{}", 200)["jobId"].(string)
 	// A second member with the very same host and port must not match by name.
 	seed(t, f.db, `INSERT INTO deploy_stack_entries SELECT 'other',payload||'{"stackId":"other"}' FROM deploy_stack_entries;
@@ -203,10 +185,10 @@ func TestStackCommand301OwnershipPostgres(t *testing.T) {
 }
 
 func TestStackCommand301TargetRollbackPostgres(t *testing.T) {
-	f := jobFixture301(t, exec.ChannelAgent)
+	f := jobFixture301(t)
 	prior := f.svc.DispatchStackTargets
-	f.svc.DispatchStackTargets = func(ctx context.Context, tx *sql.Tx, env, app, actor, job, kind string, in ops.BasicJobInput, work agentproto.OperationWork, allowSalt bool) ([]exec.Receipt, error) {
-		rows, err := prior(ctx, tx, env, app, actor, job, kind, in, work, allowSalt)
+	f.svc.DispatchStackTargets = func(ctx context.Context, tx *sql.Tx, env, app, actor, job, kind string, in ops.BasicJobInput, work agentproto.OperationWork) ([]exec.Receipt, error) {
+		rows, err := prior(ctx, tx, env, app, actor, job, kind, in, work)
 		if err == nil {
 			rows[0].TargetID = "different"
 		}
@@ -221,56 +203,4 @@ func TestStackCommand301TargetRollbackPostgres(t *testing.T) {
 		t.Fatal("unowned admission survived rollback", err)
 	}
 	t.Log("evidence mismatched target acknowledgement 409 with all synthetic command inserts rolled back")
-}
-
-func TestStackCommand301SaltOnlyPostgres(t *testing.T) {
-	f := jobFixture301(t, exec.ChannelSalt)
-	f.expect(t, "PUT", cfgURL, strings.TrimSuffix(template301, "}")+","+strings.TrimPrefix(one, "{"), 200)
-	v := f.read(t, oldURL)
-	target := v["commandTarget"].(map[string]any)
-	if v["commandExecutionAvailable"] != true || len(target) != 3 || target["channel"] != "salt" || target["memberId"] != "stack-old" || target["hostName"] != "host-1" ||
-		v["bindingState"] != "unverified" || len(v["members"].([]any)) != 0 || v["checkBinding"] != nil {
-		t.Fatal("Salt target confused with check membership")
-	}
-	d := f.read(t, oldDetail)
-	if len(d) != 6 || d["executionRunId"] != "" || d["templateVersion"] != "v1" {
-		t.Fatal("invented run")
-	}
-	f.expect(t, "POST", oldURL+checkSuffix, "{}", 409)
-	if f.calls.Load() != 0 {
-		t.Fatal("check dispatched")
-	}
-	job := f.expect(t, "POST", run301, "{}", 200)["jobId"].(string)
-	f.actor = "reader"
-	if f.read(t, oldURL)["commandExecutionAvailable"] != false {
-		t.Fatal("viewer granted entry")
-	}
-	f.expect(t, "GET", oldDetail, "", 404)
-	f.expect(t, "POST", run301, "{}", 403)
-	f.actor = "operator"
-	seed(t, f.db, "UPDATE node_salt_minion_bindings SET grant_id='new'")
-	f.expect(t, "GET", jobs301+job, "", 404)
-	for _, tc := range []struct{ name, change string }{
-		{"retired", `UPDATE cmdb_instances SET payload=payload||'{"lifecycle_status":"retired"}'`},
-		{"agent-conflict", `INSERT INTO node_agents VALUES('conflict','main','HOST-1','192.0.2.31','site','fixture',NULL,NULL)`},
-		{"ambiguity", `INSERT INTO cmdb_instances SELECT kind,'other',payload FROM cmdb_instances`},
-		{"master", `UPDATE cmdb_instances SET payload=payload||'{"pip":"44"}'`},
-		{"endpoint", `UPDATE node_salt_masters SET endpoint='https://master.invalid/?bad'`},
-		{"grant", `DELETE FROM node_salt_minion_bindings`},
-		{"registration", `UPDATE ops_scripts SET script_status='revoked'`},
-		{"missing-version", `UPDATE deploy_stack_groups SET payload=payload-'amVersion'`},
-		{"moved", `UPDATE node_salt_minion_bindings SET host_ip='192.0.2.2'`},
-		{"maintenance", `UPDATE env_environments SET maintenance_readonly=true`},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			g := jobFixture301(t, exec.ChannelSalt)
-			seed(t, g.db, tc.change)
-			v := g.read(t, oldURL)
-			if v["commandTarget"] != nil || v["commandExecutionAvailable"] != false || v["checkBinding"] != nil {
-				t.Fatal("unproven Salt member")
-			}
-			g.expect(t, "GET", oldDetail, "", 404)
-		})
-	}
-	t.Log("evidence Salt-only command entry, no Agent or check binding, check 409, read-only and displaced, ambiguous, revoked or retired targets denied")
 }

@@ -275,7 +275,7 @@ func (a API) batchLifecycle(w http.ResponseWriter, r *http.Request) {
 
 // batchDelete 标记删除一批主机（页面设计「主机资产」批量操作条“删除”，决策 D59）。
 // 主机行留在 cmdb_instances，类型从 cmdb_host_t 改成 cmdb_host_deleted，内容里加删除时间和删除人。
-// 按 cmdb_host_t 读主机的地方（主机列表、业务树、执行目标、Salt、巡检、部署）都不再看到它，
+// 按 cmdb_host_t 读主机的地方（主机列表、业务树、执行目标、巡检、部署）都不再看到它，
 // 名称和地址可以再登记。能不能删和退役用同一套占用检查；绑定的 Go 节点和旧台账一起标记退役，
 // 免得节点还被当成执行目标。
 func (a API) batchDelete(w http.ResponseWriter, r *http.Request) {

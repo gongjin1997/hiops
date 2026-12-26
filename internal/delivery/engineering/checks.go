@@ -27,8 +27,8 @@ import (
 )
 
 const (
-	serviceCheckPendingMessage     = "存在待配置的服务检查项，请在服务目录补全检查配置后继续"
-	unsupportedCheckChannelMessage = "该主机的执行通道不支持此检查"
+	serviceCheckPendingMessage = "存在待配置的服务检查项，请在服务目录补全检查配置后继续"
+	hostWithoutAgentMessage    = "主机没有接入 hiops-agent，不能执行检查"
 )
 
 var errCheckTargetsPendingConfig = errors.New("节点侧检查尚未配置目标主机")
@@ -452,18 +452,15 @@ func (s *Service) ResolveNodeCheckTargets(ctx context.Context, tx *sql.Tx, proje
 		return nil, errCheckTargetsPendingConfig
 	}
 
-	var hasCMDB, hasSaltBindings bool
+	var hasCMDB bool
 	if err := tx.QueryRowContext(ctx, `SELECT to_regclass('cmdb_instances') IS NOT NULL`).Scan(&hasCMDB); err != nil {
-		return nil, err
-	}
-	if err := tx.QueryRowContext(ctx, `SELECT to_regclass('node_salt_minion_bindings') IS NOT NULL`).Scan(&hasSaltBindings); err != nil {
 		return nil, err
 	}
 
 	resolved := make([]execpkg.Target, 0, len(candidates))
 	seen := make(map[string]bool, len(candidates))
 	for _, cand := range candidates {
-		tgt, err := resolveCheckHostAssetTx(ctx, tx, project, cand, hasCMDB, hasSaltBindings)
+		tgt, err := resolveCheckHostAssetTx(ctx, tx, project, cand, hasCMDB)
 		if err != nil {
 			return nil, err
 		}
@@ -479,8 +476,8 @@ func (s *Service) ResolveNodeCheckTargets(ctx context.Context, tx *sql.Tx, proje
 	return resolved, nil
 }
 
-func resolveCheckHostAssetTx(ctx context.Context, tx *sql.Tx, project, cand string, hasCMDB, hasSaltBindings bool) (execpkg.Target, error) {
-	// 1. Enrolled Go Agent nodes
+func resolveCheckHostAssetTx(ctx context.Context, tx *sql.Tx, project, cand string, hasCMDB bool) (execpkg.Target, error) {
+	// 1. Hosts with hiops-agent
 	rows, err := tx.QueryContext(ctx, `SELECT id,name,coalesce(address,'') FROM node_agents
  WHERE project_id=$1 AND disabled_at IS NULL AND retired_at IS NULL AND (id=$2 OR name=$2 OR address=$2)
  ORDER BY id ASC LIMIT 2`, project, cand)
@@ -509,7 +506,7 @@ func resolveCheckHostAssetTx(ctx context.Context, tx *sql.Tx, project, cand stri
 		return nodeMatches[0], nil
 	}
 
-	// 2. Native host assets (inventory_assets, covering Salt and un-enrolled managed hosts)
+	// 2. Native host assets (inventory_assets, covering hosts without hiops-agent)
 	assetRows, err := tx.QueryContext(ctx, `SELECT id,name,coalesce(attrs->>'ip', attrs->>'address', '') FROM cmdb_inventory_assets
  WHERE project_id=$1 AND retired_at IS NULL
    AND (id=$2 OR name=$2 OR external_key=$2 OR coalesce(attrs->>'ip','')=$2 OR coalesce(attrs->>'address','')=$2)
@@ -572,25 +569,10 @@ func resolveCheckHostAssetTx(ctx context.Context, tx *sql.Tx, project, cand stri
 		}
 	}
 
-	// 4. Salt minion bindings fallback by minion_id / asset_id / host_name
-	if hasSaltBindings {
-		var t execpkg.Target
-		err := tx.QueryRowContext(ctx, `SELECT asset_id, coalesce(nullif(host_name,''), minion_id), coalesce(host_ip,'')
- FROM node_salt_minion_bindings WHERE (minion_id=$1 OR asset_id=$1 OR host_name=$1) ORDER BY asset_id ASC LIMIT 1`, cand).
-			Scan(&t.HostID, &t.HostName, &t.Address)
-		if err == nil {
-			t.Environment = project
-			return t, nil
-		}
-		if !errors.Is(err, sql.ErrNoRows) {
-			return execpkg.Target{}, err
-		}
-	}
-
 	return execpkg.Target{}, fmt.Errorf("未找到已登记的目标主机资产：%s", cand)
 }
 
-func (s *Service) BuildServiceCheckWork(ctx context.Context, tx *sql.Tx, app string, def observe.CheckDefinition) (*agentproto.ServiceCheckWork, string, error) {
+func (s *Service) BuildServiceCheckWork(ctx context.Context, tx *sql.Tx, app string, def observe.CheckDefinition) (*agentproto.ServiceCheckWork, error) {
 	work := &agentproto.ServiceCheckWork{
 		CheckID:            def.ID,
 		CheckName:          def.Name,
@@ -613,7 +595,6 @@ func (s *Service) BuildServiceCheckWork(ctx context.Context, tx *sql.Tx, app str
 		ExpectExitCode:     def.Config.ExpectExitCode,
 		TimeoutSeconds:     def.TimeoutSeconds,
 	}
-	scriptContent := ""
 	if def.CheckType == observe.CheckTypeScript {
 		var scriptType, content, rawStatus, storedDigest string
 		var err error
@@ -627,188 +608,74 @@ func (s *Service) BuildServiceCheckWork(ctx context.Context, tx *sql.Tx, app str
 			err = sql.ErrNoRows
 		}
 		if errors.Is(err, sql.ErrNoRows) {
-			return nil, "", errors.New("脚本库中未找到指定的检查脚本")
+			return nil, errors.New("脚本库中未找到指定的检查脚本")
 		}
 		if err != nil {
-			return nil, "", err
+			return nil, err
 		}
 		if ops.NormalizeScriptStatus(rawStatus) != ops.ScriptStatusApproved {
-			return nil, "", fmt.Errorf("检查脚本当前状态为「%s」，尚未登记为可执行", ops.ScriptStatusLabel(rawStatus))
+			return nil, fmt.Errorf("检查脚本当前状态为「%s」，尚未登记为可执行", ops.ScriptStatusLabel(rawStatus))
 		}
 		sum := sha256.Sum256([]byte(content))
 		computedDigest := hex.EncodeToString(sum[:])
 		if !strings.EqualFold(strings.TrimSpace(storedDigest), computedDigest) {
-			return nil, "", errors.New("检查脚本内容与登记时不一致")
+			return nil, errors.New("检查脚本内容与登记时不一致")
 		}
 		work.ScriptType = scriptType
 		work.ScriptDigest = computedDigest
-		scriptContent = content
 	}
 	if !work.Valid() {
-		return nil, "", errors.New("节点侧检查参数校验未通过")
+		return nil, errors.New("节点侧检查参数校验未通过")
 	}
-	return work, scriptContent, nil
+	return work, nil
 }
 
-func (s *Service) DispatchNodeServiceCheckTx(ctx context.Context, tx *sql.Tx, project, app, actor, runID string, def observe.CheckDefinition, spec *agentproto.ServiceCheckWork, scriptContent string, targets []execpkg.Target, attempt int) ([]dispatchedNodeCheckJob, []observe.CheckResult, error) {
-	// Acquire the project advisory lock before ResolveHostChannelsTx takes FOR SHARE on
-	// node_agents so lock order matches node/release paths (internal/node/node_lifecycle.go,
-	// internal/release/releases_agent.go: LockReleaseProject -> node_agents) and cannot
-	// deadlock when mixed Agent+Salt checks invoke ResolveBasicSaltOps.
+func (s *Service) DispatchNodeServiceCheckTx(ctx context.Context, tx *sql.Tx, project, app, actor, runID string, def observe.CheckDefinition, spec *agentproto.ServiceCheckWork, targets []execpkg.Target, attempt int) ([]dispatchedNodeCheckJob, []observe.CheckResult, error) {
+	// ResolveHostChannelsTx takes FOR SHARE on node_agents. Node and release paths
+	// lock the project first, so take the same order here to avoid a deadlock.
 	if err := store.LockReleaseProject(ctx, tx, project); err != nil {
 		return nil, nil, err
 	}
-	timeout := def.TimeoutSeconds + 15
-	if timeout < 20 {
-		timeout = 20
+	timeout := min(max(def.TimeoutSeconds+15, 20), 300)
+	jobID := "chkjob-" + store.UID()[:16]
+	plan := contract.IACAgentBatch{ID: jobID, Environment: project, App: app, Actor: actor, Timeout: timeout,
+		Nodes: make(map[string]contract.IACNode, len(targets))}
+	var immediate []observe.CheckResult
+	for _, target := range targets {
+		resolved, err := execpkg.ResolveHostChannelsTx(ctx, tx, project, []execpkg.Target{target})
+		switch {
+		case errors.Is(err, execpkg.ErrHostRetired):
+			return nil, nil, errors.New("目标主机已退役，不能执行服务检查")
+		case errors.Is(err, execpkg.ErrHostUnregistered):
+			immediate = append(immediate, observe.CheckResult{
+				CheckID: def.ID, CheckName: def.Name, CheckType: def.CheckType, Executor: observe.ExecutorNode,
+				TargetHost: target.HostName, Attempt: attempt, Verdict: observe.VerdictFailed,
+				Message: hostWithoutAgentMessage, CheckedAt: time.Now(),
+			})
+			continue
+		case err != nil:
+			return nil, nil, err
+		}
+		plan.Hosts = append(plan.Hosts, resolved[0].HostName)
+		plan.Nodes[resolved[0].HostName] = contract.IACNode{Address: resolved[0].Address}
 	}
-	if timeout > 300 {
-		timeout = 300
+	if len(plan.Hosts) == 0 {
+		return nil, immediate, nil
 	}
-	baseFP := ops.ServiceCheckFingerprintPrefix + runID + "/" + def.ID + "/" + store.UID()[:8]
-
-	router := execpkg.TxRouter{
-		Resolve: func(ctx context.Context, tx *sql.Tx, tgts []execpkg.Target, w execpkg.Work) ([]execpkg.Target, error) {
-			resolved, err := execpkg.ResolveHostChannelsTx(ctx, tx, w.Environment, tgts, w.AllowSalt)
-			if errors.Is(err, execpkg.ErrHostRetired) {
-				return nil, errors.New("目标主机已退役，不能执行服务检查")
-			}
-			if errors.Is(err, execpkg.ErrHostUnregistered) {
-				return nil, errors.New("目标主机未唯一登记在当前环境")
-			}
-			return resolved, err
-		},
-		Agent: func(ctx context.Context, tx *sql.Tx, tgts []execpkg.Target, w execpkg.Work) ([]execpkg.Receipt, error) {
-			agentJobID := "chkjob-" + store.UID()[:16]
-			opWork := agentproto.OperationWork{
-				Timeout:      timeout,
-				User:         spec.ScriptUser,
-				ServiceCheck: spec,
-			}
-			plan := contract.IACAgentBatch{
-				ID:          agentJobID,
-				Environment: project,
-				App:         app,
-				Actor:       actor,
-				Timeout:     timeout,
-				Hosts:       make([]string, 0, len(tgts)),
-				Nodes:       make(map[string]contract.IACNode, len(tgts)),
-			}
-			for _, t := range tgts {
-				plan.Hosts = append(plan.Hosts, t.HostName)
-				plan.Nodes[t.HostName] = contract.IACNode{Address: t.Address}
-			}
-			if _, err := s.QueueIACBasicJob(ctx, tx, plan, opWork, "runscript", "服务检查:"+def.Name, "节点服务检查已登记", baseFP); err != nil {
-				return nil, err
-			}
-			out := make([]execpkg.Receipt, len(tgts))
-			for i, t := range tgts {
-				out[i] = execpkg.Receipt{
-					HostID:   t.NodeID,
-					HostName: t.HostName,
-					Address:  t.Address,
-					Channel:  execpkg.ChannelAgent,
-					JobID:    agentJobID,
-					Status:   "queued",
-				}
-			}
-			return out, nil
-		},
-		Salt: func(ctx context.Context, tx *sql.Tx, tgts []execpkg.Target, w execpkg.Work) ([]execpkg.Receipt, error) {
-			if def.CheckType != observe.CheckTypeScript {
-				out := make([]execpkg.Receipt, len(tgts))
-				for i, t := range tgts {
-					out[i] = execpkg.Receipt{
-						HostID:   t.HostID,
-						HostName: t.HostName,
-						Address:  t.Address,
-						Channel:  execpkg.ChannelSalt,
-						Status:   "unsupported",
-						Message:  unsupportedCheckChannelMessage,
-					}
-				}
-				return out, nil
-			}
-			saltJobID := "chkjob-" + store.UID()[:16]
-			saltWork := agentproto.OperationWork{
-				Timeout:      timeout,
-				User:         spec.ScriptUser,
-				ScriptType:   spec.ScriptType,
-				ScriptDigest: spec.ScriptDigest,
-				Parameters:   spec.ScriptArgs,
-			}
-			return s.OpsService().QueueSaltServiceCheckScriptTx(ctx, tx, project, app, actor, saltJobID, "服务检查:"+def.Name, baseFP+"-salt", saltWork, tgts)
-		},
-	}
-
-	receipts, err := router.DispatchTx(ctx, tx, targets, execpkg.Work{
-		ID:            runID + ":" + def.ID,
-		Environment:   project,
-		App:           app,
-		Actor:         actor,
-		Kind:          execpkg.WorkCheck,
-		JobName:       "服务检查:" + def.Name,
-		AllowSalt:     true,
-		ScriptID:      def.Config.ScriptID,
-		ScriptType:    spec.ScriptType,
-		ScriptContent: scriptContent,
-		ScriptDigest:  spec.ScriptDigest,
-		RunAs:         spec.ScriptUser,
-		TimeoutSec:    timeout,
-		Extra:         spec,
-	})
-	if err != nil {
+	work := agentproto.OperationWork{Timeout: timeout, User: spec.ScriptUser, ServiceCheck: spec}
+	fingerprint := ops.ServiceCheckFingerprintPrefix + runID + "/" + def.ID + "/" + store.UID()[:8]
+	if _, err := s.QueueIACBasicJob(ctx, tx, plan, work, "runscript", "服务检查:"+def.Name, "节点服务检查已登记", fingerprint); err != nil {
 		return nil, nil, err
 	}
-
-	jobIndex := map[string]int{}
-	var dispatched []dispatchedNodeCheckJob
-	var immediate []observe.CheckResult
-	now := time.Now()
-	for _, r := range receipts {
-		if r.Status == "unsupported" {
-			msg := strings.TrimSpace(r.Message)
-			if msg == "" {
-				msg = unsupportedCheckChannelMessage
-			}
-			immediate = append(immediate, observe.CheckResult{
-				CheckID:    def.ID,
-				CheckName:  def.Name,
-				CheckType:  def.CheckType,
-				Executor:   observe.ExecutorNode,
-				TargetHost: r.HostName,
-				Attempt:    attempt,
-				Verdict:    observe.VerdictFailed,
-				Message:    msg,
-				CheckedAt:  now,
-			})
-			continue
-		}
-		if r.JobID == "" {
-			continue
-		}
-		if idx, exists := jobIndex[r.JobID]; exists {
-			dispatched[idx].TargetHosts = append(dispatched[idx].TargetHosts, r.HostName)
-		} else {
-			jobIndex[r.JobID] = len(dispatched)
-			dispatched = append(dispatched, dispatchedNodeCheckJob{
-				JobID:       r.JobID,
-				CheckID:     def.ID,
-				CheckName:   def.Name,
-				CheckType:   def.CheckType,
-				Attempt:     attempt,
-				TargetHosts: []string{r.HostName},
-			})
-		}
-	}
-	return dispatched, immediate, nil
+	return []dispatchedNodeCheckJob{{JobID: jobID, CheckID: def.ID, CheckName: def.Name, CheckType: def.CheckType,
+		Attempt: attempt, TargetHosts: plan.Hosts}}, immediate, nil
 }
 
 func (s *Service) readNodeServiceCheckJob(ctx context.Context, tx *sql.Tx, jobID, checkID, checkName, checkType string, attempt int) (bool, []observe.CheckResult, error) {
 	if attempt < 1 {
 		attempt = 1
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT t.node_name, t.status, coalesce(t.transport,'agent'), coalesce(t.receipt,'{}'::jsonb), j.deadline <= clock_timestamp()
+	rows, err := tx.QueryContext(ctx, `SELECT t.node_name, t.status, coalesce(t.receipt,'{}'::jsonb), j.deadline <= clock_timestamp()
  FROM ops_basic_targets t JOIN ops_basic_jobs j ON j.job=t.job
  WHERE t.job=$1 ORDER BY t.ordinal ASC, t.id ASC`, jobID)
 	if err != nil {
@@ -817,16 +684,15 @@ func (s *Service) readNodeServiceCheckJob(ctx context.Context, tx *sql.Tx, jobID
 	defer rows.Close()
 
 	type targetRow struct {
-		host      string
-		status    string
-		transport string
-		receipt   []byte
-		expired   bool
+		host    string
+		status  string
+		receipt []byte
+		expired bool
 	}
 	var targets []targetRow
 	for rows.Next() {
 		var r targetRow
-		if err = rows.Scan(&r.host, &r.status, &r.transport, &r.receipt, &r.expired); err != nil {
+		if err = rows.Scan(&r.host, &r.status, &r.receipt, &r.expired); err != nil {
 			return false, nil, err
 		}
 		targets = append(targets, r)
@@ -897,32 +763,6 @@ func (s *Service) readNodeServiceCheckJob(ctx context.Context, tx *sql.Tx, jobID
 			})
 			continue
 		}
-		if t.transport == string(execpkg.ChannelSalt) {
-			verdict := observe.VerdictFailed
-			if opRes.Success || t.status == "succeeded" {
-				verdict = observe.VerdictPassed
-			}
-			msg := strings.TrimSpace(opRes.Message)
-			if msg == "" {
-				if verdict == observe.VerdictPassed {
-					msg = "Salt 脚本检查通过"
-				} else {
-					msg = "Salt 脚本检查失败"
-				}
-			}
-			results = append(results, observe.CheckResult{
-				CheckID:    checkID,
-				CheckName:  checkName,
-				CheckType:  checkType,
-				Executor:   observe.ExecutorNode,
-				TargetHost: t.host,
-				Attempt:    attempt,
-				Verdict:    verdict,
-				Message:    msg,
-				CheckedAt:  now,
-			})
-			continue
-		}
 		msg := strings.TrimSpace(opRes.Message)
 		if msg == "" {
 			msg = "节点未返回有效的服务检查回执"
@@ -942,8 +782,8 @@ func (s *Service) readNodeServiceCheckJob(ctx context.Context, tx *sql.Tx, jobID
 	return true, results, nil
 }
 
-// runNodeServiceCheck executes one node-side CheckDefinition via the unified
-// execution channel (Go Agent / Salt) and waits for completion.
+// RunNodeServiceCheck executes one node-side CheckDefinition on hiops-agent and
+// waits for completion.
 func (s *Service) RunNodeServiceCheck(ctx context.Context, project, actor string, def observe.CheckDefinition, targetHosts []string, triggerType, triggerRef string) (observe.CheckRun, error) {
 	if triggerType == "" {
 		triggerType = observe.TriggerManual
@@ -1017,7 +857,7 @@ func (s *Service) RunNodeServiceCheck(ctx context.Context, project, actor string
 			return observe.CheckRun{}, err
 		}
 	}
-	spec, scriptContent, err := s.BuildServiceCheckWork(ctx, tx, s.LegacyAppID(), def)
+	spec, err := s.BuildServiceCheckWork(ctx, tx, s.LegacyAppID(), def)
 	if err != nil {
 		return observe.CheckRun{}, &observe.CheckValidationError{Message: err.Error()}
 	}
@@ -1073,7 +913,7 @@ func (s *Service) RunNodeServiceCheck(ctx context.Context, project, actor string
 				return observe.CheckRun{}, err
 			}
 		}
-		dispatchedJobs, immediateResults, qErr := s.DispatchNodeServiceCheckTx(ctx, qTx, project, s.LegacyAppID(), actor, run.ID, def, spec, scriptContent, targets, attempt)
+		dispatchedJobs, immediateResults, qErr := s.DispatchNodeServiceCheckTx(ctx, qTx, project, s.LegacyAppID(), actor, run.ID, def, spec, targets, attempt)
 		if qErr != nil {
 			qTx.Rollback()
 			return observe.CheckRun{}, qErr

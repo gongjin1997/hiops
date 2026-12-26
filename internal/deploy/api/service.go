@@ -1608,13 +1608,6 @@ func readLegacyStackDetail(w http.ResponseWriter, r *http.Request, db *sql.DB, s
 		return
 	}
 	member := err == nil && b.Legacy && b.Binding != "" && len(b.Members) == 1 && b.Members[0].MemberID == scope.ID
-	if err == nil && !member {
-		member, err = b.SaltCommandAvailable(ctx, tx)
-		if err != nil {
-			httpx.InternalError(w, err)
-			return
-		}
-	}
 	if !member ||
 		b.Config.TemplateID == "" || b.Config.TemplateVersion == "" ||
 		!templateDoc(b.Doc).matches(scope.ID, "id") || !templateDoc(b.Doc).matches(b.Config.TemplateID, "templateId") ||

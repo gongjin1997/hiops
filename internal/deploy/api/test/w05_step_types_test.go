@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os/user"
@@ -26,7 +27,7 @@ import (
 // TestW05StepTypesAvailabilityAndLibraryFilteringPostgres verifies W05 Step 1 / G02:
 //   - GET /deploy/step-types excludes unimplemented step types and deprecated "common"
 //   - Every returned step type carries available, unavailableReason, fixPath, deprecated, requires
-//   - On a fresh environment with no online agent/Salt/scripts/K8s cluster, host/script/container steps
+//   - On a fresh environment with no online hiops-agent, scripts or K8s cluster, host/script/container steps
 //     are marked available=false with Chinese unavailableReason and fixPath pointing to where to configure them.
 func TestW05StepTypesAvailabilityAndLibraryFilteringPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
@@ -240,30 +241,22 @@ func w05CountTable(t *testing.T, db *sql.DB, query string, args ...any) int {
 	return n
 }
 
-func w05AssertZeroSaltRows(t *testing.T, db *sql.DB, label string) {
-	t.Helper()
-	for _, tbl := range []string{"node_basic_salt_ops", "node_basic_salt_targets"} {
-		if n := w05CountTable(t, db, "SELECT count(*) FROM "+tbl); n != 0 {
-			t.Fatalf("%s: expected 0 rows in %s, got %d", label, tbl, n)
-		}
-	}
-}
-
-// TestW05FullStepMatrixContractExecutorReadbackAndSaltProtectionPostgres verifies W05 end-to-end on isolated PG16:
+// TestW05FullStepMatrixContractExecutorReadbackAndHostGuardsPostgres verifies W05 end-to-end on isolated PG16:
 //  1. Complete 18-type step library matrix on a fully configured environment (all 18 executable types available=true,
 //     exact backend<->frontend inputFields contract parity, all 9 excluded/deprecated/internal types absent & 422-rejected).
 //  2. containerDeploy end-to-end execution through /deploy/stacks against a controlled local mock K8s API server
 //     (Server-Side Apply + rollout check + same-run-ID read-back across /stacks/{id}, /stacks, /logs, /executions/{runId},
 //     zero K8s credential leakage).
-//  3. Salt equivalent protection & unified host/script guards:
-//     - Salt-only environment: all 10 host-action steps unavailable + rejected 422 on stack/run-group; script & sendFile
-//     targeting Salt-only host fail closed at dispatch with safe Chinese error and zero ops_jobs/ops_basic_targets/Salt rows.
-//     - Mixed Agent+Salt environment: host-action mixing online agent + Salt-only host rejects entire stack 422;
-//     tampering ops_basic_targets.transport='salt' fails hostaction.Query (never succeeds via Salt spoof).
+//  3. Hosts without hiops-agent & unified host/script guards:
+//     - Environment without an agent: all 10 host-action steps plus script & sendFile unavailable + rejected 422 on
+//     stack/run-group with zero runs and jobs, even while a host still has its old Salt binding.
+//     - Environment with agents: a host-action naming one host without an agent rejects the entire stack 422; script &
+//     sendFile to that host fail at dispatch with a safe Chinese error and zero ops_basic_targets;
+//     a target rewritten to the retired transport='salt' fails hostaction.Query.
 //     - Unified guards in execution_adapter: CMDB-retired host rejected across script/sendFile/hostaction;
 //     duplicate active node_agents rejected fail-closed; script_risk_patterns blocks both hostaction and script;
 //     tampered ops_scripts content/digest mismatch fails closed with zero ops_basic_targets.
-func TestW05FullStepMatrixContractExecutorReadbackAndSaltProtectionPostgres(t *testing.T) {
+func TestW05FullStepMatrixContractExecutorReadbackAndHostGuardsPostgres(t *testing.T) {
 	ctx := context.Background()
 	curUser, err := user.Current()
 	if err != nil {
@@ -504,36 +497,36 @@ spec:
 	t.Logf("W05 Part 2 passed: containerDeploy SSA applied %d objects (fieldManager=%s, replicas=2) and closed same-run-ID readback (runId=%s events=%d)", patchCount, fm, cStack.ExecutionRunID, len(cLogs.Events))
 
 	// =========================================================================
-	// PART 3A: Salt-only environment equivalent protection
+	// PART 3A: an environment without hiops-agent
 	// =========================================================================
-	hSalt := sampleproduct.NewClusterHarness(t, 0)
-	saltDB := hSalt.EnvDB()
-	saltEnvBase := "/api/v1/environments/" + hSalt.EnvID
-	saltBase := saltEnvBase + "/deploy"
-	saltAppID := hSalt.EnvServer().LegacyAppID()
+	hBare := sampleproduct.NewClusterHarness(t, 0)
+	bareDB := hBare.EnvDB()
+	bareEnvBase := "/api/v1/environments/" + hBare.EnvID
+	bareBase := bareEnvBase + "/deploy"
+	bareAppID := hBare.EnvServer().LegacyAppID()
 
-	// Seed Salt master + CMDB host + Salt minion binding + approved shell script + attachment, NO Go Agent.
+	// The host still has a Salt master and binding from an older version. That is not an execution channel.
 	var masterID int64
-	if err := saltDB.QueryRow(`INSERT INTO node_salt_masters(address,endpoint,username,secret,properties,creator,updater)
+	if err := bareDB.QueryRow(`INSERT INTO node_salt_masters(address,endpoint,username,secret,properties,creator,updater)
 		VALUES('192.0.2.50','https://192.0.2.50','saltapi',''::bytea,'{}','w05','w05') RETURNING id`).Scan(&masterID); err != nil {
-		t.Fatalf("insert salt master: %v", err)
+		t.Fatalf("insert old salt master: %v", err)
 	}
-	saltCMDBPayload, _ := json.Marshal(stepMap{"id": "salt-asset-1", "appid": saltAppID, "host_name": "salt-only-node", "host_innerip": "192.0.2.51"})
-	writeFixture(t, saltDB, `INSERT INTO cmdb_instances(kind,id,payload) VALUES('cmdb_host_t','salt-asset-1',$1::jsonb)`, string(saltCMDBPayload))
-	writeFixture(t, saltDB, `INSERT INTO node_salt_minion_bindings(app_id,asset_id,host_name,host_ip,master_id,minion_id,actor)
-		VALUES($1,'salt-asset-1','salt-only-node','192.0.2.51',$2,'salt-only-node','w05')`, saltAppID, masterID)
-	var saltScript ops.ScriptRecord
-	hSalt.API(http.MethodPost, saltEnvBase+"/ops/scripts", stepMap{
-		"scriptName":  "w05-salt-env-script",
+	barePayload, _ := json.Marshal(stepMap{"id": "bare-asset-1", "appid": bareAppID, "host_name": "bare-node", "host_innerip": "192.0.2.51"})
+	writeFixture(t, bareDB, `INSERT INTO cmdb_instances(kind,id,payload) VALUES('cmdb_host_t','bare-asset-1',$1::jsonb)`, string(barePayload))
+	writeFixture(t, bareDB, `INSERT INTO node_salt_minion_bindings(app_id,asset_id,host_name,host_ip,master_id,minion_id,actor)
+		VALUES($1,'bare-asset-1','bare-node','192.0.2.51',$2,'bare-node','w05')`, bareAppID, masterID)
+	var bareScript ops.ScriptRecord
+	hBare.API(http.MethodPost, bareEnvBase+"/ops/scripts", stepMap{
+		"scriptName":  "w05-bare-env-script",
 		"type":        "shell",
-		"content":     "#!/bin/sh\necho SALT_SHOULD_NOT_RUN\n",
+		"content":     "#!/bin/sh\necho SHOULD_NOT_RUN\n",
 		"executeUser": execUser,
-	}, http.StatusCreated, &saltScript)
-	txS, err := saltDB.BeginTx(ctx, nil)
+	}, http.StatusCreated, &bareScript)
+	txS, err := bareDB.BeginTx(ctx, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := contract.SaveTemplateAttachment(ctx, txS, saltAppID, "salt-att.conf", "salt-att.conf", []byte("SALT=NO\n"), "w05"); err != nil {
+	if err := contract.SaveTemplateAttachment(ctx, txS, bareAppID, "bare-att.conf", "bare-att.conf", []byte("SAMPLE=NO\n"), "w05"); err != nil {
 		txS.Rollback()
 		t.Fatal(err)
 	}
@@ -541,116 +534,65 @@ spec:
 		t.Fatal(err)
 	}
 
-	// 1. In Salt-only env, ALL 10 host-action steps must be available=false ("本环境还没有在线的 Go Agent").
-	var saltLib struct {
+	// 1. Every step that needs a host is unavailable.
+	var bareLib struct {
 		Items []execution.ExecutorDescriptor `json:"items"`
 	}
-	hSalt.API(http.MethodGet, saltBase+"/step-types", nil, http.StatusOK, &saltLib)
-	saltByType := map[string]execution.ExecutorDescriptor{}
-	for _, d := range saltLib.Items {
-		saltByType[d.Type] = d
+	hBare.API(http.MethodGet, bareBase+"/step-types", nil, http.StatusOK, &bareLib)
+	bareByType := map[string]execution.ExecutorDescriptor{}
+	for _, d := range bareLib.Items {
+		bareByType[d.Type] = d
 	}
-	for _, ha := range []string{"copyFile", "deleteFile", "sedProfile", "uncompress", "updatePermissions", "addGroup", "delGroup", "addUser", "delUser", "updateUser"} {
-		d, ok := saltByType[ha]
-		if !ok || d.Available || d.UnavailableReason != "本环境还没有在线的 Go Agent" || d.FixPath != "/console/env/"+hSalt.EnvID+"/assets/nodes" {
-			t.Fatalf("Salt-only env host action %q descriptor mismatch: %+v", ha, d)
+	for _, typ := range []string{"script", "sendFile", "copyFile", "deleteFile", "sedProfile", "uncompress", "updatePermissions", "addGroup", "delGroup", "addUser", "delUser", "updateUser"} {
+		d, ok := bareByType[typ]
+		if !ok || d.Available || d.UnavailableReason != "本环境还没有在线的 hiops-agent" || d.FixPath != "/console/env/"+hBare.EnvID+"/assets/nodes" {
+			t.Fatalf("step %q without an agent: %+v", typ, d)
 		}
 	}
 
-	// 2. Host-action template saved in Salt-only env must be blocked 422 on BOTH stack and run-group execution (0 runs/jobs/Salt rows).
-	var saltCopyTpl deployapi.TemplateRecord
-	hSalt.API(http.MethodPost, saltBase+"/templates", stepMap{
-		"name":    "w05-salt-copy",
-		"version": "1.0.0",
-		"steps": []stepMap{{
-			"key": "k-cp", "name": "复制", "type": "copyFile",
-			"config": stepMap{
-				"hosts":      []string{"salt-only-node"},
-				"execUser":   execUser,
-				"fileParams": []stepMap{{"srcPath": "/srv/a", "destPath": "/srv/b"}},
-			},
-		}},
-	}, http.StatusCreated, &saltCopyTpl)
-	badStep(t, hSalt, http.MethodPost, saltBase+"/stacks", stepMap{"templateId": saltCopyTpl.ID}, "steps[0].type")
-	var saltGroup struct {
-		ID string `json:"id"`
+	// 2. A stack or run group with such a step is refused before anything is created.
+	for i, config := range []stepMap{
+		{"type": "copyFile", "config": stepMap{"hosts": []string{"bare-node"}, "execUser": execUser, "fileParams": []stepMap{{"srcPath": "/srv/a", "destPath": "/srv/b"}}}},
+		{"type": "script", "config": stepMap{"scriptId": bareScript.ID, "execUser": execUser, "hosts": []string{"bare-node"}}},
+		{"type": "sendFile", "config": stepMap{"filePath": "bare-att.conf", "targetPath": "/opt/hiops/files/bare-att.conf", "execUser": execUser, "hosts": []string{"bare-node"}}},
+	} {
+		config["key"], config["name"] = "k-1", "步骤"
+		var tpl deployapi.TemplateRecord
+		hBare.API(http.MethodPost, bareBase+"/templates", stepMap{
+			"name": fmt.Sprintf("w05-bare-%d", i), "version": "1.0.0", "steps": []stepMap{config},
+		}, http.StatusCreated, &tpl)
+		badStep(t, hBare, http.MethodPost, bareBase+"/stacks", stepMap{"templateId": tpl.ID}, "steps[0].type")
+		var group struct {
+			ID string `json:"id"`
+		}
+		hBare.API(http.MethodPost, bareBase+"/run-groups", stepMap{
+			"name":    fmt.Sprintf("w05-bare-rg-%d", i),
+			"members": []stepMap{{"key": "m1", "templateId": tpl.ID, "templateVersion": "1.0.0"}},
+		}, http.StatusCreated, &group)
+		badStep(t, hBare, http.MethodPost, bareBase+"/run-groups/"+group.ID+"/execute", stepMap{}, "members[0].steps[0].type")
 	}
-	hSalt.API(http.MethodPost, saltBase+"/run-groups", stepMap{
-		"name":    "w05-salt-rg",
-		"members": []stepMap{{"key": "m1", "templateId": saltCopyTpl.ID, "templateVersion": "1.0.0"}},
-	}, http.StatusCreated, &saltGroup)
-	badStep(t, hSalt, http.MethodPost, saltBase+"/run-groups/"+saltGroup.ID+"/execute", stepMap{}, "members[0].steps[0].type")
-	if n := w05CountTable(t, saltDB, `SELECT count(*) FROM exec_runs`); n != 0 {
-		t.Fatalf("Salt-only host-action rejection created %d exec_runs", n)
-	}
-	w05AssertZeroSaltRows(t, saltDB, "Salt-only host-action rejection")
-
-	// 3. script & sendFile targeting Salt-only host must fail closed at dispatch with safe Chinese error and ZERO ops_jobs/ops_basic_targets/Salt rows.
-	var saltScriptTpl deployapi.TemplateRecord
-	hSalt.API(http.MethodPost, saltBase+"/templates", stepMap{
-		"name": "w05-salt-script-tpl",
-		"steps": []stepMap{{
-			"key": "k-sc", "name": "脚本", "type": "script",
-			"config": stepMap{"scriptId": saltScript.ID, "execUser": execUser, "hosts": []string{"salt-only-node"}},
-		}},
-	}, http.StatusCreated, &saltScriptTpl)
-	var saltScriptStack deployapi.StackRecord
-	hSalt.API(http.MethodPost, saltBase+"/stacks", stepMap{"templateId": saltScriptTpl.ID}, http.StatusAccepted, &saltScriptStack)
-	saltScriptFinal := w05WaitStack(t, hSalt, saltBase, saltScriptStack.ID, 10*time.Second)
-	if saltScriptFinal.Status != execution.StatusFailed {
-		t.Fatalf("Salt-only script stack expected failed, got %s", saltScriptFinal.Status)
-	}
-	var saltFileTpl deployapi.TemplateRecord
-	hSalt.API(http.MethodPost, saltBase+"/templates", stepMap{
-		"name": "w05-salt-file-tpl",
-		"steps": []stepMap{{
-			"key": "k-sf", "name": "分发", "type": "sendFile",
-			"config": stepMap{"filePath": "salt-att.conf", "targetPath": "/opt/hiops/files/salt-att.conf", "execUser": execUser, "hosts": []string{"salt-only-node"}},
-		}},
-	}, http.StatusCreated, &saltFileTpl)
-	var saltFileStack deployapi.StackRecord
-	hSalt.API(http.MethodPost, saltBase+"/stacks", stepMap{"templateId": saltFileTpl.ID}, http.StatusAccepted, &saltFileStack)
-	saltFileFinal := w05WaitStack(t, hSalt, saltBase, saltFileStack.ID, 10*time.Second)
-	if saltFileFinal.Status != execution.StatusFailed {
-		t.Fatalf("Salt-only sendFile stack expected failed, got %s", saltFileFinal.Status)
-	}
-	for _, detail := range []w05StackDetail{saltScriptFinal, saltFileFinal} {
-		raw, _ := json.Marshal(detail)
-		if strings.Contains(string(raw), "sql: no rows") || strings.Contains(string(raw), "pq:") {
-			t.Fatalf("Salt-only dispatch leaked raw SQL/driver error: %s", raw)
+	for _, table := range []string{"exec_runs", "ops_jobs", "ops_basic_targets"} {
+		if n := w05CountTable(t, bareDB, `SELECT count(*) FROM `+table); n != 0 {
+			t.Fatalf("refused stacks created %d rows in %s", n, table)
 		}
 	}
-	if n := w05CountTable(t, saltDB, `SELECT count(*) FROM ops_jobs`); n != 0 {
-		t.Fatalf("Salt-only script/sendFile created %d ops_jobs, want 0", n)
-	}
-	if n := w05CountTable(t, saltDB, `SELECT count(*) FROM ops_basic_targets`); n != 0 {
-		t.Fatalf("Salt-only script/sendFile created %d ops_basic_targets, want 0", n)
-	}
-	w05AssertZeroSaltRows(t, saltDB, "Salt-only script/sendFile dispatch")
-	t.Log("W05 Part 3A passed: Salt-only env blocks all 10 host-actions at admission (422) and fails closed for script/sendFile at dispatch with zero ops/Salt rows and zero raw SQL leakage")
+	t.Log("W05 Part 3A passed: without an agent all host steps are unavailable and refused with 422, zero runs and jobs")
 
 	// =========================================================================
-	// PART 3B: Mixed Agent + Salt environment & Salt transport tamper guard
+	// PART 3B: one host without hiops-agent next to enrolled hosts
 	// =========================================================================
-	var mixedMasterID int64
-	if err := db.QueryRow(`INSERT INTO node_salt_masters(address,endpoint,username,secret,properties,creator,updater)
-		VALUES('192.0.2.60','https://192.0.2.60','saltapi',''::bytea,'{}','w05','w05') RETURNING id`).Scan(&mixedMasterID); err != nil {
-		t.Fatalf("insert mixed salt master: %v", err)
-	}
-	mixedCMDBPayload, _ := json.Marshal(stepMap{"id": "mixed-salt-1", "appid": appID, "host_name": "salt-only-mixed", "host_innerip": "192.0.2.61"})
-	writeFixture(t, db, `INSERT INTO cmdb_instances(kind,id,payload) VALUES('cmdb_host_t','mixed-salt-1',$1::jsonb)`, string(mixedCMDBPayload))
-	writeFixture(t, db, `INSERT INTO node_salt_minion_bindings(app_id,asset_id,host_name,host_ip,master_id,minion_id,actor)
-		VALUES($1,'mixed-salt-1','salt-only-mixed','192.0.2.61',$2,'salt-only-mixed','w05')`, appID, mixedMasterID)
+	mixedPayload, _ := json.Marshal(stepMap{"id": "mixed-bare-1", "appid": appID, "host_name": "bare-mixed", "host_innerip": "192.0.2.61"})
+	writeFixture(t, db, `INSERT INTO cmdb_instances(kind,id,payload) VALUES('cmdb_host_t','mixed-bare-1',$1::jsonb)`, string(mixedPayload))
 
 	// Compile & register a copyFile action script and sync to both real agents.
 	copyInput := stepMap{
-		"hosts":      []string{node1, "salt-only-mixed"},
+		"hosts":      []string{node1, "bare-mixed"},
 		"execUser":   execUser,
 		"fileParams": []stepMap{{"srcPath": "/srv/w05-src", "destPath": "/srv/w05-dst"}},
 	}
 	compiledCopy, err := step.CompileRegisteredAction(contract.Document{
 		"stepType":   "copyFile",
-		"hosts":      []any{node1, "salt-only-mixed"},
+		"hosts":      []any{node1, "bare-mixed"},
 		"execUser":   execUser,
 		"fileParams": []any{map[string]any{"srcPath": "/srv/w05-src", "destPath": "/srv/w05-dst"}},
 	})
@@ -666,7 +608,7 @@ spec:
 	}, http.StatusCreated, &copyActScript)
 	w05WaitSync(t, db, h.EnvID, []string{node1, node2}, []string{copyActScript.Digest})
 
-	// 1. Mixed host-action [online Go Agent + Salt-only host] rejects the ENTIRE stack at admission (422, 0 new exec_runs/targets).
+	// 1. A host-action naming an enrolled host and a host without an agent rejects the ENTIRE stack at admission (422, 0 new exec_runs/targets).
 	var mixedCopyTpl deployapi.TemplateRecord
 	h.API(http.MethodPost, base+"/templates", stepMap{
 		"name": "w05-mixed-copy",
@@ -679,15 +621,38 @@ spec:
 	targetsBefore := w05CountTable(t, db, `SELECT count(*) FROM ops_basic_targets`)
 	status, reply := readFieldErrors(t, h.DoRaw(http.MethodPost, base+"/stacks", stepMap{"templateId": mixedCopyTpl.ID}, nil))
 	if status != http.StatusUnprocessableEntity || reply.Error.Code != httpx.ErrCodeValidationFailed {
-		t.Fatalf("mixed Agent+Salt host-action stack expected 422, got %d %+v", status, reply)
+		t.Fatalf("host-action with one bare host expected 422, got %d %+v", status, reply)
 	}
 	if w05CountTable(t, db, `SELECT count(*) FROM exec_runs`) != runsBefore || w05CountTable(t, db, `SELECT count(*) FROM ops_basic_targets`) != targetsBefore {
-		t.Fatal("mixed Agent+Salt host-action rejection leaked exec_runs or ops_basic_targets")
+		t.Fatal("the refused host-action leaked exec_runs or ops_basic_targets")
 	}
 
-	// 2. Salt transport tamper guard on hostaction.Query:
+	// Script and file steps name their hosts at run time: the step to the bare host fails, nothing is queued.
+	for i, config := range []stepMap{
+		{"type": "script", "config": stepMap{"scriptId": copyActScript.ID, "execUser": execUser, "hosts": []string{"bare-mixed"}}},
+		{"type": "sendFile", "config": stepMap{"content": "sample", "path": "/opt/hiops/files/bare.conf", "execUser": execUser, "hosts": []string{"bare-mixed"}}},
+	} {
+		config["key"], config["name"] = "k-1", "步骤"
+		var tpl deployapi.TemplateRecord
+		h.API(http.MethodPost, base+"/templates", stepMap{"name": fmt.Sprintf("w05-mixed-%d", i), "steps": []stepMap{config}}, http.StatusCreated, &tpl)
+		var stack deployapi.StackRecord
+		h.API(http.MethodPost, base+"/stacks", stepMap{"templateId": tpl.ID}, http.StatusAccepted, &stack)
+		final := w05WaitStack(t, h, base, stack.ID, 10*time.Second)
+		raw, _ := json.Marshal(final)
+		if final.Status != execution.StatusFailed || !strings.Contains(string(raw), "hiops-agent") {
+			t.Fatalf("%v to a host without an agent: got %s", config["type"], raw)
+		}
+		if strings.Contains(string(raw), "sql: no rows") || strings.Contains(string(raw), "pq:") {
+			t.Fatalf("dispatch leaked raw SQL/driver error: %s", raw)
+		}
+	}
+	if w05CountTable(t, db, `SELECT count(*) FROM ops_basic_targets`) != targetsBefore {
+		t.Fatal("steps to a host without an agent queued ops_basic_targets")
+	}
+
+	// 2. A target rewritten to the retired transport='salt' never counts as success:
 	//    Use an isolated 0-agent harness with a synthetic online node_agents row (so no real agent races to claim it),
-	//    admit a copyFile stack, tamper ops_basic_targets.transport='salt' + synthetic success receipt, and verify Query fails it!
+	//    admit a copyFile stack, rewrite its target with a synthetic success receipt, and verify Query fails it.
 	hTamper := sampleproduct.NewClusterHarness(t, 0)
 	tDB := hTamper.EnvDB()
 	tEnvBase := "/api/v1/environments/" + hTamper.EnvID
@@ -728,8 +693,7 @@ spec:
 	if tFinal.Status != execution.StatusFailed {
 		t.Fatalf("tampered transport='salt' host-action expected failed, got %s", tFinal.Status)
 	}
-	w05AssertZeroSaltRows(t, tDB, "tampered transport guard")
-	t.Log("W05 Part 3B passed: mixed Agent+Salt host-action rejected 422; DB CHECK constraint + hostaction.Query both reject transport='salt' spoofing")
+	t.Log("W05 Part 3B passed: a host without an agent is refused; DB CHECK constraint + hostaction.Query both reject a rewritten transport")
 
 	// =========================================================================
 	// PART 3C: Unified execution_adapter guards (CMDB retired, duplicate active
@@ -877,7 +841,5 @@ spec:
 	if w05CountTable(t, db, `SELECT count(*) FROM ops_basic_targets`) != targetsBefore {
 		t.Fatal("tampered ops_scripts dispatched ops_basic_targets")
 	}
-	// Sanity-check: zero Salt rows touched across the entire Part 1–3C run on h!
-	w05AssertZeroSaltRows(t, db, "Part 1-3C full run")
-	t.Log("W05 Part 3C passed: CMDB retired host, duplicate active node_agents, script_risk_patterns, and ops_scripts digest tamper all fail closed across script/sendFile/hostaction with zero ops_basic_targets and zero Salt rows")
+	t.Log("W05 Part 3C passed: CMDB retired host, duplicate active node_agents, script_risk_patterns, and ops_scripts digest tamper all fail closed across script/sendFile/hostaction with zero ops_basic_targets")
 }

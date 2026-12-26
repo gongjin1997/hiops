@@ -316,7 +316,7 @@ func TestDBIntegrationObjectStoreLiveWithoutFileSettings(t *testing.T) {
 
 func isolateHTTPSChild(t *testing.T, testName string) bool {
 	t.Helper()
-	const flagEnv = "HIOPS_TEST_SALT_OPS_CHILD"
+	const flagEnv = "ISOLATED_CA_TEST_CHILD"
 	if os.Getenv(flagEnv) == "1" {
 		return false
 	}
