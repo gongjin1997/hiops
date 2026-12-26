@@ -30,7 +30,6 @@ type Service struct {
 	LegacyAppID   func() string
 	ProjectAuth   func(w http.ResponseWriter, r *http.Request, minRole string) (httpx.Actor, bool)
 	OpenEnvScope  func(ctx context.Context, project string) (EnvScope, func(), error)
-	ScopeForEnv   func(env string) *Service
 
 	OpsService           func() *ops.Service
 	DispatchStackTargets func(context.Context, *sql.Tx, string, string, string, string, string, ops.BasicJobInput, agentproto.OperationWork) ([]exec.Receipt, error)

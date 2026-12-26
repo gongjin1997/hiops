@@ -27,7 +27,6 @@ import (
 // capability is explicitly enabled.
 type ExecutionCapabilities struct {
 	PlatformExecutorReady bool
-	RemoteExecutorReady   bool
 }
 
 // ValidationContext supplies the environment/application ownership scope,

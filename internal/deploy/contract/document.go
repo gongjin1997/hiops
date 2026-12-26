@@ -6,7 +6,6 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
-	"net/http"
 	"regexp"
 	"strconv"
 	"time"
@@ -316,24 +315,6 @@ var (
 	IACFileUserRegex   = regexp.MustCompile(`^([A-Za-z_][A-Za-z0-9_.-]{0,31}|[0-9]{1,10})$`)
 )
 
-// Provider is retained as an empty options placeholder for backward-compatible
-// Register call signatures after deleting cloud gateway script execution.
-type Provider struct{}
-
-// ProtectedTargetAuthorizer checks whether a deployment reaching actual hosts
-// requires an approved change plan and verifies any caller-declared target
-// against those hosts (方案 6.7 / ISS-11).
-type ProtectedTargetAuthorizer func(ctx context.Context, tx *sql.Tx, declaredTarget, changePlanID string, hosts []string, allowEmptyHosts, hasDynamicHosts bool) (resolvedTarget string, verifiedChangeID string, err error)
-
-type IACAgentOperations struct {
-	Authorize    func(context.Context, *sql.Tx, string) (bool, error)
-	Files        IACFileRegistry
-	ModelFiles   ModelFileTransport
-	ModelScripts ModelScriptTransport
-	Scripts      IACScriptRegistry
-	Nodes        func(context.Context, *sql.Tx, string, string, string, []string) (map[string]IACNode, error)
-}
-
 type Document map[string]any
 
 func (d Document) String(key string) string {
@@ -369,32 +350,10 @@ type ModelError string
 func (e ModelError) Error() string { return string(e) }
 
 type Service struct {
-	DB                                  *sql.DB
-	Audit                               func(*http.Request, string, string)
-	Provider                            *Provider
-	Store                               objectstore.ObjectStore
-	CredentialKey                       string
-	ConfigWorkKey                       string
-	KittingKitRoot                      string
-	KittingBucket                       string
-	CheckManagedTargets                 func(*http.Request, []string) (bool, error)
-	IACInstallMinion                    IACInstallMinionBackend
-	ModelFileApproval                   string
-	IACAgent                            IACAgentOperations
-	AuthorizeStackConfigText            func(*http.Request, *sql.Tx) (bool, error)
-	StackStatus                         StackStatusBackend
-	StackCommandExec                    StackCommandBackend
-	StackCheckRunner                    StackCheckRunner
-	AuthorizeWork                       func(context.Context, string) (bool, error)
-	ParameterEnvironment, ParameterApp  string
-	AuthorizeParameterDefaults          func(context.Context, *sql.Tx, string) (bool, error)
-	AuthorizeDeploymentDictionary       func(context.Context, *sql.Tx, string) (bool, error)
-	AuthorizeProtectedParameterDefaults func(context.Context, *sql.Tx, string) (bool, error)
-	AuthorizeStackDeploy                func(context.Context, *sql.Tx, string, string, bool) (bool, error)
-	AuthorizeRuntimeWrite               func(context.Context, *sql.Tx, string, string) (bool, error)
-	AuthorizeLibraryModel               func(*http.Request, *sql.Tx, bool) (bool, error)
-	AuthorizeLibraryRead                func(*http.Request, *sql.Tx) (bool, error)
-	AuthorizeProtectedTarget            ProtectedTargetAuthorizer
+	DB             *sql.DB
+	Store          objectstore.ObjectStore
+	KittingKitRoot string
+	KittingBucket  string
 }
 
 func (s Service) LockWrites(ctx context.Context) (*sql.Tx, error) {

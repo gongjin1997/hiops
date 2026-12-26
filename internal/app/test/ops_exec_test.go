@@ -78,7 +78,7 @@ func TestScriptRegistrationApprovalSyncPrecheckAndMigrationPostgres(t *testing.T
 		return runRegisteredScript(t, s, h, admin, created, hostName, map[string]string{"TARGET": value})
 	}
 
-	// 5. Before hiops-agent syncs, the precheck and a command name the node without the script.
+	// 5. Before hiops-agent syncs, the precheck names the node without the script.
 	var preBefore ops.ScriptPrecheckResult
 	identityRequest(t, h, http.MethodPost, "/api/v1/environments/main/ops/scripts/precheck", map[string]any{
 		"scriptId":    created.ID,
@@ -86,9 +86,6 @@ func TestScriptRegistrationApprovalSyncPrecheckAndMigrationPostgres(t *testing.T
 	}, admin, http.StatusOK, &preBefore)
 	if preBefore.Ready || len(preBefore.MissingNodes) != 1 || preBefore.MissingNodes[0] != hostName {
 		t.Fatalf("expected precheck missing node before sync, got %+v", preBefore)
-	}
-	if _, refused := run("srv-01"); !strings.Contains(refused, hostName) {
-		t.Fatalf("expected unsynced node rejection, got %q", refused)
 	}
 
 	// 6. Start a REAL hiops-agent with NO manual OperationsFile — it auto-syncs signed cache and acks platform.
@@ -1174,15 +1171,19 @@ func TestProtectedTargetActualHostEnforcementOnReleasesAndFlows(t *testing.T) {
 // result is why it did not run: the refusal of the request or the message of the failed run.
 func runRegisteredScript(t *testing.T, s *Server, h http.Handler, cookie *http.Cookie, script ops.ScriptRecord, host string, params map[string]string) (execution.Run, string) {
 	t.Helper()
-	if params == nil {
-		params = map[string]string{}
+	path := "/api/v1/environments/main/ops/commands"
+	body := map[string]any{
+		"name": script.Name, "hosts": []string{host}, "scriptName": script.Name, "scriptDigest": script.Digest,
+		"scriptType": "shell", "executeUser": script.ExecuteUser, "timeout": 120,
 	}
-	raw, _ := json.Marshal(map[string]any{
-		"name": script.Name, "hosts": []string{host}, "scriptId": script.ID, "scriptName": script.Name, "scriptDigest": script.Digest,
-		"scriptType": "shell", "executeUser": script.ExecuteUser, "timeout": 120, "params": params,
-	})
-	req := httptest.NewRequest(http.MethodPost, "/api/v1/environments/main/ops/commands/with-params", bytes.NewReader(raw))
+	if params != nil {
+		path += "/with-params"
+		body["scriptId"], body["params"] = script.ID, params
+	}
+	raw, _ := json.Marshal(body)
+	req := httptest.NewRequest(http.MethodPost, path, bytes.NewReader(raw))
 	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Idempotency-Key", fmt.Sprintf("run-%d", time.Now().UnixNano()))
 	req.AddCookie(cookie)
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)

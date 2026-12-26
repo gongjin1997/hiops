@@ -1,9 +1,5 @@
 package software
 
-import (
-	"time"
-)
-
 const Schema = `
 CREATE TABLE ops_soft_version_manager_t (
  id varchar(50) PRIMARY KEY,
@@ -62,11 +58,4 @@ CREATE INDEX legacy_software_external_reference ON ops_softversion_package_relat
 // File describes the repository metadata joined when an existing package is
 // published as a software version. URL is the repository object key.
 type File struct {
-	ID          string
-	URL         string
-	AppID       string
-	Name        string
-	Version     string
-	Source      string
-	CreatedDate time.Time
 }

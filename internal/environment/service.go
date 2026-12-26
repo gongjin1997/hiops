@@ -14,7 +14,6 @@ import (
 const (
 	EnvironmentSchema       = environmentSchema
 	SystemEnvironmentSchema = systemEnvironmentSchema
-	LegacyMaintenanceSchema = legacyMaintenanceSchema
 
 	EnvironmentRegistryPrivateTLSSchema = environmentRegistryPrivateTLSSchema
 )
@@ -37,12 +36,9 @@ type Service struct {
 
 	EnvironmentDSN      string
 	Delivery            wire.Options
-	Maintenance         MaintenanceOptions
 	ConfigWorkKeyLen    int
-	IsRoot              bool
 	LegacyProject       func() string
 	LegacyAppID         func() string
-	RootLegacyProject   func() string
 	RootDeliveryOptions func() wire.Options
 	OpenScopedDelivery  func(ctx context.Context, env string) (db *sql.DB, appID string, opts wire.Options, err error)
 	WithEnvTables       func(ctx context.Context, tx *sql.Tx, project string, createIfMissing bool, fn func() error) error

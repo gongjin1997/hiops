@@ -27,11 +27,6 @@ func TestValidateRejectsAuditBelow180AndInvalidBounds(t *testing.T) {
 	if err := retention.Validate(badExec); err == nil {
 		t.Fatal("expected executionLogDays=0 to fail")
 	}
-	badUpload := p
-	badUpload.ManualUploadTimeoutHours = 0
-	if err := retention.Validate(badUpload); err == nil {
-		t.Fatal("expected manualUploadTimeoutHours=0 to fail")
-	}
 }
 
 func TestSaveAndLoadPolicyRoundTripPostgres(t *testing.T) {
@@ -51,19 +46,17 @@ func TestSaveAndLoadPolicyRoundTripPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if def.AuditRetentionDays != 180 || def.GatewayCallDays != 30 || def.ManualUploadTimeoutHours != 24 {
+	if def.AuditRetentionDays != 180 || def.GatewayCallDays != 30 {
 		t.Fatalf("unexpected default policy: %+v", def)
 	}
 
 	custom := retention.Policy{
-		AuditRetentionDays:       365,
-		ExecutionLogDays:         60,
-		GatewayCallDays:          14,
-		CheckRunDays:             21,
-		WebhookDeliveryDays:      15,
-		InventorySnapshotDays:    45,
-		ManualUploadTimeoutHours: 12,
-		NotificationDays:         30,
+		AuditRetentionDays:    365,
+		ExecutionLogDays:      60,
+		GatewayCallDays:       14,
+		CheckRunDays:          21,
+		WebhookDeliveryDays:   15,
+		InventorySnapshotDays: 45,
 	}
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
@@ -83,8 +76,7 @@ func TestSaveAndLoadPolicyRoundTripPostgres(t *testing.T) {
 	}
 	if loaded.AuditRetentionDays != 365 || loaded.ExecutionLogDays != 60 ||
 		loaded.GatewayCallDays != 14 || loaded.CheckRunDays != 21 ||
-		loaded.WebhookDeliveryDays != 15 || loaded.InventorySnapshotDays != 45 ||
-		loaded.ManualUploadTimeoutHours != 12 || loaded.NotificationDays != 30 {
+		loaded.WebhookDeliveryDays != 15 || loaded.InventorySnapshotDays != 45 {
 		t.Fatalf("loaded policy mismatch: %+v", loaded)
 	}
 

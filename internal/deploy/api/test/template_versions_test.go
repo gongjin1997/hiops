@@ -307,7 +307,7 @@ func TestTemplateVersionsLegacyPostgres(t *testing.T) {
 		t.Fatal("legacy version changed or count doubled")
 	}
 	var intact bool
-	if err := db.QueryRow(`SELECT v.payload->>'extra'='9007199254740993' AND v.payload#>>'{versions,0,deployNum}'='8'
+	if err := db.QueryRow(`SELECT v.payload->>'extra'='9007199254740993' AND v.payload#>>'{versions,0,deployNum}'='7'
  AND t.payload->>'amType'='app' AND t.payload->>'share'='Y' AND v.payload->>'latestVersion'='next'
  FROM deploy_template_versions v JOIN deploy_templates t USING(id) WHERE v.id=$1`, id).Scan(&intact); err != nil || !intact {
 		t.Fatal("legacy metadata or count rewritten")

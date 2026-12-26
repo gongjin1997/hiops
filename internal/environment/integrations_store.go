@@ -12,18 +12,14 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"os"
 	"regexp"
 	"strings"
 	"time"
-	"unicode"
-	"unicode/utf8"
 
 	auditpkg "hiops/internal/audit"
 
 	"hiops/internal/httpx"
 
-	"hiops/internal/delivery/wire"
 	"hiops/internal/environment/filestore"
 	"hiops/internal/environment/ociregistry"
 	"hiops/internal/iam/perm"
@@ -49,11 +45,9 @@ func init() {
 const (
 	IntegrationScopePlatform = "platform"
 
-	IntegrationKindObjectStore         = "object_store"
-	IntegrationKindSoftwareObjectStore = "software_object_store"
-	IntegrationKindOCIRegistry         = "oci_registry"
-	IntegrationKindDeliveryStorage     = "delivery_storage"
-	IntegrationKindUpstreamDefaults    = "upstream_defaults"
+	IntegrationKindObjectStore      = "object_store"
+	IntegrationKindOCIRegistry      = "oci_registry"
+	IntegrationKindUpstreamDefaults = "upstream_defaults"
 )
 
 // EnvIntegrationsSchema creates the control-plane connection configuration table
@@ -79,19 +73,15 @@ CREATE INDEX IF NOT EXISTS env_integrations_kind_idx ON env_integrations(kind, s
 var (
 	integrationKindsOrdered = []string{
 		IntegrationKindObjectStore,
-		IntegrationKindSoftwareObjectStore,
 		IntegrationKindOCIRegistry,
-		IntegrationKindDeliveryStorage,
 		IntegrationKindUpstreamDefaults,
 		IntegrationKindK8sCluster,
 	}
 	integrationKindNames = map[string]string{
-		IntegrationKindObjectStore:         "默认对象存储",
-		IntegrationKindSoftwareObjectStore: "软件仓库对象存储",
-		IntegrationKindOCIRegistry:         "默认镜像仓库",
-		IntegrationKindDeliveryStorage:     "交付存储与扫描设置",
-		IntegrationKindUpstreamDefaults:    "默认上游服务模板",
-		IntegrationKindK8sCluster:          "Kubernetes 集群",
+		IntegrationKindObjectStore:      "默认对象存储",
+		IntegrationKindOCIRegistry:      "默认镜像仓库",
+		IntegrationKindUpstreamDefaults: "默认上游服务模板",
+		IntegrationKindK8sCluster:       "Kubernetes 集群",
 	}
 	integrationRegionRe        = regexp.MustCompile(`^[A-Za-z0-9-]{0,64}$`)
 	integrationAliasRe         = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
@@ -143,15 +133,13 @@ func safeIntegrationProbeMessage(kind string, err error) string {
 		return "连接测试超时，请检查目标地址与网络连通性"
 	}
 	switch kind {
-	case IntegrationKindObjectStore, IntegrationKindSoftwareObjectStore:
+	case IntegrationKindObjectStore:
 		if errors.Is(err, objectstore.ErrStoreConfiguration) {
 			return "对象存储配置不完整或地址无效"
 		}
 		return "对象存储连接测试失败，请核对端点地址、存储桶、访问凭据和网络"
 	case IntegrationKindOCIRegistry:
 		return "镜像仓库连接测试失败，请核对仓库地址、认证凭据、证书和网络"
-	case IntegrationKindDeliveryStorage:
-		return "交付存储连接测试失败，请核对存储配置与网络"
 	case IntegrationKindUpstreamDefaults:
 		return "上游服务连接测试失败，请核对服务地址、证书和网络"
 	case IntegrationKindK8sCluster:
@@ -229,25 +217,15 @@ type EnvIntegrationWriteRequest struct {
 }
 
 type objectStoreIntegrationConfig struct {
-	Endpoint         string   `json:"endpoint"`
-	Bucket           string   `json:"bucket"`
-	Region           string   `json:"region,omitempty"`
-	SignatureVersion string   `json:"signatureVersion"`
-	Sources          []string `json:"sources,omitempty"`
+	Endpoint         string `json:"endpoint"`
+	Bucket           string `json:"bucket"`
+	Region           string `json:"region,omitempty"`
+	SignatureVersion string `json:"signatureVersion"`
 }
 
 type objectStoreIntegrationSecret struct {
 	AccessKey string `json:"accessKey"`
 	SecretKey string `json:"secretKey"`
-}
-
-type deliveryStorageIntegrationConfig struct {
-	SourceBucket         string `json:"sourceBucket,omitempty"`
-	TemplateTargetDir    string `json:"templateTargetDir,omitempty"`
-	TemplateTargetBucket string `json:"templateTargetBucket,omitempty"`
-	ParameterSourceID    string `json:"parameterSourceId,omitempty"`
-	ImportPathKeyword    string `json:"importPathKeyword,omitempty"`
-	ImportDayCount       int    `json:"importDayCount,omitempty"`
 }
 
 type upstreamDefaultItem struct {
@@ -445,15 +423,12 @@ func integrationConfigNonEmpty(kind string, raw []byte) bool {
 		return false
 	}
 	switch kind {
-	case IntegrationKindObjectStore, IntegrationKindSoftwareObjectStore:
+	case IntegrationKindObjectStore:
 		var c objectStoreIntegrationConfig
 		return json.Unmarshal(raw, &c) == nil && strings.TrimSpace(c.Endpoint) != "" && strings.TrimSpace(c.Bucket) != ""
 	case IntegrationKindOCIRegistry:
 		var c EnvRegistryConfiguration
 		return json.Unmarshal(raw, &c) == nil && strings.TrimSpace(c.URL) != ""
-	case IntegrationKindDeliveryStorage:
-		var c deliveryStorageIntegrationConfig
-		return json.Unmarshal(raw, &c) == nil && (c.SourceBucket != "" || c.TemplateTargetDir != "" || c.TemplateTargetBucket != "" || c.ParameterSourceID != "" || c.ImportPathKeyword != "" || c.ImportDayCount > 0)
 	case IntegrationKindUpstreamDefaults:
 		var c upstreamDefaultsIntegrationConfig
 		if json.Unmarshal(raw, &c) != nil {
@@ -853,12 +828,10 @@ func validateAndSealIntegration(
 	}
 
 	switch kind {
-	case IntegrationKindObjectStore, IntegrationKindSoftwareObjectStore:
+	case IntegrationKindObjectStore:
 		return validateObjectStoreIntegration(ctx, scope, kind, enabled, rawConfig, rawCreds, existingConfig, existingSecret, hasExisting, credKey)
 	case IntegrationKindOCIRegistry:
 		return validateOCIRegistryIntegration(ctx, scope, kind, enabled, rawConfig, rawCreds, existingConfig, existingSecret, hasExisting, credKey)
-	case IntegrationKindDeliveryStorage:
-		return validateDeliveryStorageIntegration(rawConfig)
 	case IntegrationKindUpstreamDefaults:
 		return validateUpstreamDefaultsIntegration(ctx, scope, rawConfig)
 	case IntegrationKindK8sCluster:
@@ -915,25 +888,6 @@ func validateObjectStoreIntegration(
 	if !integrationRegionRe.MatchString(cfg.Region) {
 		return nil, nil, newEnvValidationError("config.region", "对象存储区域格式无效")
 	}
-	if kind == IntegrationKindSoftwareObjectStore && len(cfg.Sources) > 0 {
-		cleaned := make([]string, 0, len(cfg.Sources))
-		seen := map[string]bool{}
-		for _, src := range cfg.Sources {
-			src = strings.TrimSpace(src)
-			if src == "" || seen[src] {
-				continue
-			}
-			if len(src) > 64 || strings.ContainsAny(src, "/\\\r\n\x00") {
-				return nil, nil, newEnvValidationError("config.sources", "软件仓库来源名称无效")
-			}
-			seen[src] = true
-			cleaned = append(cleaned, src)
-		}
-		cfg.Sources = cleaned
-	} else {
-		cfg.Sources = nil
-	}
-
 	if enabled || cfg.Endpoint != "" || cfg.Bucket != "" {
 		u, err := url.Parse(cfg.Endpoint)
 		if err != nil || u.Host == "" || u.User != nil || (u.Scheme != "https" && u.Scheme != "http") || u.RawQuery != "" || u.Fragment != "" {
@@ -1076,43 +1030,6 @@ func validateOCIRegistryIntegration(
 	return outJSON, sealed, err
 }
 
-func validateDeliveryStorageIntegration(rawConfig map[string]any) ([]byte, []byte, error) {
-	b, err := json.Marshal(rawConfig)
-	if err != nil {
-		return nil, nil, newEnvValidationError("config", "交付存储配置格式无效")
-	}
-	var cfg deliveryStorageIntegrationConfig
-	if err := json.Unmarshal(b, &cfg); err != nil {
-		return nil, nil, newEnvValidationError("config", "交付存储配置格式无效")
-	}
-	cfg.SourceBucket = strings.TrimSpace(cfg.SourceBucket)
-	cfg.TemplateTargetDir = strings.TrimSpace(cfg.TemplateTargetDir)
-	cfg.TemplateTargetBucket = strings.TrimSpace(cfg.TemplateTargetBucket)
-	cfg.ParameterSourceID = strings.TrimSpace(cfg.ParameterSourceID)
-	cfg.ImportPathKeyword = strings.TrimSpace(cfg.ImportPathKeyword)
-
-	if cfg.SourceBucket != "" && !validateBucketName(cfg.SourceBucket) {
-		return nil, nil, newEnvValidationError("config.sourceBucket", "齐套来源桶名称无效")
-	}
-	if cfg.TemplateTargetBucket != "" && !validateBucketName(cfg.TemplateTargetBucket) {
-		return nil, nil, newEnvValidationError("config.templateTargetBucket", "模板目标桶名称无效")
-	}
-	if cfg.TemplateTargetDir != "" && (len(cfg.TemplateTargetDir) > 512 || strings.Contains(cfg.TemplateTargetDir, "..") || strings.ContainsFunc(cfg.TemplateTargetDir, unicode.IsControl)) {
-		return nil, nil, newEnvValidationError("config.templateTargetDir", "模板目标目录格式无效")
-	}
-	if cfg.ParameterSourceID != "" && (!utf8.ValidString(cfg.ParameterSourceID) || len(cfg.ParameterSourceID) > 128 || strings.ContainsFunc(cfg.ParameterSourceID, unicode.IsControl)) {
-		return nil, nil, newEnvValidationError("config.parameterSourceId", "工程参数来源标识格式无效")
-	}
-	if cfg.ImportPathKeyword != "" && (!utf8.ValidString(cfg.ImportPathKeyword) || len(cfg.ImportPathKeyword) > 128 || strings.ContainsFunc(cfg.ImportPathKeyword, unicode.IsControl)) {
-		return nil, nil, newEnvValidationError("config.importPathKeyword", "导入工程路径关键字格式无效")
-	}
-	if cfg.ImportDayCount < 0 || cfg.ImportDayCount > 3650 {
-		return nil, nil, newEnvValidationError("config.importDayCount", "导入工程扫描天数须在 0 至 3650 之间")
-	}
-	outJSON, err := json.Marshal(cfg)
-	return outJSON, nil, err
-}
-
 func validateUpstreamDefaultsIntegration(ctx context.Context, scope string, rawConfig map[string]any) ([]byte, []byte, error) {
 	b, err := json.Marshal(rawConfig)
 	if err != nil {
@@ -1208,7 +1125,7 @@ func classifyOCIRegistryProbeError(err error) error {
 func (s *Service) runIntegrationProbe(ctx context.Context, row integrationRow) error {
 	credKey := s.credentialKey()
 	switch row.kind {
-	case IntegrationKindObjectStore, IntegrationKindSoftwareObjectStore:
+	case IntegrationKindObjectStore:
 		st, err := objectStoreFromRow(row, credKey)
 		if err != nil {
 			return err
@@ -1228,42 +1145,6 @@ func (s *Service) runIntegrationProbe(ctx context.Context, row integrationRow) e
 			}
 		}
 		return classifyOCIRegistryProbeError(ociregistry.ProbeRegistry(ctx, cfg.URL, creds, cfg.CACertPEM, cfg.AllowInsecureHTTP))
-	case IntegrationKindDeliveryStorage:
-		var cfg deliveryStorageIntegrationConfig
-		if err := json.Unmarshal(row.configRaw, &cfg); err != nil {
-			return newIntegrationProbeError("交付存储配置损坏")
-		}
-		if cfg.TemplateTargetDir != "" {
-			info, err := os.Stat(cfg.TemplateTargetDir)
-			if err != nil || !info.IsDir() {
-				return newIntegrationProbeError("模板目标目录不存在或不可访问")
-			}
-		}
-		if cfg.SourceBucket != "" || cfg.TemplateTargetBucket != "" {
-			if st, ok := ResolveObjectStore(ctx, s.DB, credKey, row.scope); ok {
-				if cfg.SourceBucket != "" {
-					probeStore := st
-					probeStore.DefaultBucket = cfg.SourceBucket
-					if err := probeStore.Probe(ctx); err != nil {
-						if errors.Is(err, outbound.ErrDenied) || errors.Is(err, context.DeadlineExceeded) {
-							return err
-						}
-						return newIntegrationProbeError("齐套来源桶不可访问，请核对对象存储配置、凭据和网络")
-					}
-				}
-				if cfg.TemplateTargetBucket != "" && cfg.TemplateTargetBucket != cfg.SourceBucket {
-					probeStore := st
-					probeStore.DefaultBucket = cfg.TemplateTargetBucket
-					if err := probeStore.Probe(ctx); err != nil {
-						if errors.Is(err, outbound.ErrDenied) || errors.Is(err, context.DeadlineExceeded) {
-							return err
-						}
-						return newIntegrationProbeError("模板目标桶不可访问，请核对对象存储配置、凭据和网络")
-					}
-				}
-			}
-		}
-		return nil
 	case IntegrationKindUpstreamDefaults:
 		var cfg upstreamDefaultsIntegrationConfig
 		if err := json.Unmarshal(row.configRaw, &cfg); err != nil {
@@ -1370,87 +1251,24 @@ func ResolveObjectStore(ctx context.Context, db IntegrationQuerier, credKey, env
 	return st, true
 }
 
-// ResolveSoftwareRepository reads the live software repository S3/MinIO connection
-// and eligible source prefixes from env_integrations.
-func ResolveSoftwareRepository(ctx context.Context, db IntegrationQuerier, credKey, envID string) (objectstore.Repository, bool) {
-	if isNilIntegrationQuerier(db) || strings.TrimSpace(credKey) == "" {
-		return objectstore.Repository{}, false
-	}
-	row, _, found, err := loadIntegrationWithFallback(ctx, db, envID, IntegrationKindSoftwareObjectStore)
-	if err != nil || !found || !row.enabled {
-		return objectstore.Repository{}, false
-	}
-	st, err := objectStoreFromRow(row, credKey)
-	if err != nil || !st.Configured() {
-		return objectstore.Repository{}, false
-	}
-	var cfg objectStoreIntegrationConfig
-	_ = json.Unmarshal(row.configRaw, &cfg)
-	return objectstore.Repository{
-		Store:   st,
-		Sources: cfg.Sources,
-	}, true
-}
-
 // ResolveOCIRegistry reads the live OCI registry integration (env override -> platform default)
 // from env_integrations for environments without a row in the per-environment registry table.
-func ResolveOCIRegistry(ctx context.Context, db IntegrationQuerier, credKey, envID string) (wire.EnvironmentRegistry, RegistrySettingsView, bool) {
+func ResolveOCIRegistry(ctx context.Context, db IntegrationQuerier, envID string) (RegistrySettingsView, bool) {
 	if isNilIntegrationQuerier(db) {
-		return wire.EnvironmentRegistry{}, RegistrySettingsView{}, false
+		return RegistrySettingsView{}, false
 	}
 	row, source, found, err := loadIntegrationWithFallback(ctx, db, envID, IntegrationKindOCIRegistry)
 	if err != nil || !found || !row.enabled {
-		return wire.EnvironmentRegistry{}, RegistrySettingsView{}, false
+		return RegistrySettingsView{}, false
 	}
 	var cfg EnvRegistryConfiguration
 	if err := json.Unmarshal(row.configRaw, &cfg); err != nil || strings.TrimSpace(cfg.URL) == "" {
-		return wire.EnvironmentRegistry{}, RegistrySettingsView{}, false
+		return RegistrySettingsView{}, false
 	}
-	target := wire.RegistryTarget{URL: cfg.URL, Namespace: cfg.Namespace}
-	view := RegistrySettingsView{
+	return RegistrySettingsView{
 		EnvRegistryConfiguration: cfg,
 		HasCredentials:           len(row.secretEnc) > 0,
 		Source:                   source,
-	}
-	envReg := wire.EnvironmentRegistry{
-		Target:            target,
-		CACertPEM:         cfg.CACertPEM,
-		AllowInsecureHTTP: cfg.AllowInsecureHTTP,
-		Credentials: func(actual wire.RegistryTarget) (string, error) {
-			if target != actual || cfg.Mode == "anonymous" || len(row.secretEnc) == 0 {
-				return "", nil
-			}
-			clear, err := keyring.OpenCredential(credKey, integrationSecretOwner(row.scope, row.kind), row.secretEnc)
-			if err != nil {
-				return "", errors.New("无法解密镜像仓库凭据")
-			}
-			return clear, nil
-		},
-	}
-	return envReg, view, true
-}
-
-// ResolveDeliveryStorage reads live delivery storage & import scan settings
-// (env override -> platform default) from env_integrations.
-func ResolveDeliveryStorage(ctx context.Context, db IntegrationQuerier, envID string) (wire.DeliveryStorageSettings, bool) {
-	if isNilIntegrationQuerier(db) {
-		return wire.DeliveryStorageSettings{}, false
-	}
-	row, _, found, err := loadIntegrationWithFallback(ctx, db, envID, IntegrationKindDeliveryStorage)
-	if err != nil || !found || !row.enabled {
-		return wire.DeliveryStorageSettings{}, false
-	}
-	var cfg deliveryStorageIntegrationConfig
-	if err := json.Unmarshal(row.configRaw, &cfg); err != nil {
-		return wire.DeliveryStorageSettings{}, false
-	}
-	return wire.DeliveryStorageSettings{
-		SourceBucket:         cfg.SourceBucket,
-		TemplateTargetDir:    cfg.TemplateTargetDir,
-		TemplateTargetBucket: cfg.TemplateTargetBucket,
-		ParameterSourceID:    cfg.ParameterSourceID,
-		ImportPathKeyword:    cfg.ImportPathKeyword,
-		ImportDayCount:       cfg.ImportDayCount,
 	}, true
 }
 
@@ -1524,11 +1342,8 @@ func PlatformRegisteredEndpoints(ctx context.Context, db *sql.DB, purpose string
 				out = append(out, registered...)
 			}
 		}
-		for _, kind := range []string{IntegrationKindObjectStore, IntegrationKindSoftwareObjectStore} {
-			row, ok, err := loadIntegrationRow(ctx, db, IntegrationScopePlatform, kind)
-			if err != nil || !ok || !row.enabled {
-				continue
-			}
+		row, ok, err := loadIntegrationRow(ctx, db, IntegrationScopePlatform, IntegrationKindObjectStore)
+		if err == nil && ok && row.enabled {
 			var cfg objectStoreIntegrationConfig
 			if json.Unmarshal(row.configRaw, &cfg) == nil && strings.TrimSpace(cfg.Endpoint) != "" {
 				out = append(out, strings.TrimSpace(cfg.Endpoint))

@@ -206,36 +206,19 @@ func (s *Server) runMaintenanceSweep(ctx context.Context, dir *envDirectoryCache
 	if err := auditpkg.EnsureUpcomingAuditPartitions(ctx, s.DB, now); err != nil {
 		errs = append(errs, fmt.Errorf("审计分区预建: %w", err))
 	}
-	// 2. Run per-environment maintenance windows (operation-log & parameter archives).
-	var envs []string
+	// 2. Enforce configurable data retention policies across control-plane and all environments (方案 3.6, P4-17).
+	envs := []string{s.LegacyProject()}
 	if dir != nil {
 		envs = dir.list(ctx)
-	} else {
-		envs = []string{s.LegacyProject()}
 	}
-	for _, envID := range envs {
-		if ctx.Err() != nil {
-			errs = append(errs, ctx.Err())
-			break
-		}
-		target, err := s.targetEnvironment(ctx, envID)
-		if err != nil {
-			errs = append(errs, err)
-			continue
-		}
-		if _, err := target.EnvironmentService().ProcessLegacyMaintenance(ctx); err != nil {
-			errs = append(errs, err)
-		}
-	}
-	// 3. Enforce configurable data retention policies across control-plane and all environments (方案 3.6, P4-17).
 	if _, err := s.runRetentionPurge(ctx, envs, now, retention.DefaultPurgeBatchSize); err != nil {
 		errs = append(errs, fmt.Errorf("数据保留清理: %w", err))
 	}
-	// 4. Trim old completed scheduler_tasks rows in small batches.
+	// 3. Trim old completed scheduler_tasks rows in small batches.
 	if _, err := scheduler.CleanupDoneTasks(ctx, s.DB, 7*24*time.Hour, 500); err != nil {
 		errs = append(errs, fmt.Errorf("清理已完成调度任务: %w", err))
 	}
-	// 5. Drop expired request keys; each holds a full response body.
+	// 4. Drop expired request keys; each holds a full response body.
 	if _, err := httpx.PurgeExpiredIdempotencyKeys(ctx, s.DB, 500); err != nil {
 		errs = append(errs, fmt.Errorf("清理过期的防重复提交记录: %w", err))
 	}

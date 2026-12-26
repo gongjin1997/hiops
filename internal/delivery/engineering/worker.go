@@ -1,9 +1,5 @@
 package engineering
 
-import (
-	"hiops/internal/httpx"
-)
-
 // ReliabilitySchema adds configurable service deploy timeout, the "unconfirmed"
 // ("待核对") engineering item state, and per-item error isolation columns
 // (Migration v142, Issues 25 & 27).
@@ -57,8 +53,3 @@ CREATE INDEX IF NOT EXISTS delivery_engineering_due
   ON delivery_engineering_items(due, run_id, position)
   WHERE state IN ('waiting','dispatch','watch','unconfirmed');
 `
-
-func mapField(row httpx.PortalInput, key string) httpx.PortalInput {
-	v, _ := row[key].(map[string]any)
-	return v
-}

@@ -17,11 +17,12 @@ import (
 	"testing"
 	"unicode"
 
-	"github.com/lib/pq"
 	"hiops/internal/audit"
 	"hiops/internal/httpx"
 	"hiops/internal/release"
 	"hiops/internal/testkit"
+
+	"github.com/lib/pq"
 )
 
 const (

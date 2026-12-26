@@ -78,22 +78,6 @@ type RequestData struct {
 	BodyType     *string             `json:"bodyType,omitempty"`
 }
 
-type RequestMonitor struct {
-	DataID       string
-	APIID        *string
-	Status       *string
-	ResponseInfo *string
-	CreateDate   *string
-}
-
-type Router struct {
-	ID         string
-	Name       *string
-	IsDefault  *bool
-	URLType    *string
-	DomainName *string
-}
-
 type database interface {
 	ExecContext(context.Context, string, ...any) (sql.Result, error)
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)

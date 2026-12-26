@@ -15,7 +15,6 @@ import (
 	"hiops/internal/httpx"
 
 	auditpkg "hiops/internal/audit"
-	delivwire "hiops/internal/delivery/wire"
 	"hiops/internal/environment/ociregistry"
 	"hiops/internal/iam"
 	"hiops/internal/iam/perm"
@@ -101,24 +100,12 @@ func registrySecretBinding(env string, cfg EnvRegistryConfiguration) string {
 	return strings.Join(parts, "\x00")
 }
 
-func (s *Service) InstalledRegistry(env string) registrySettingsView {
-	if _, view, ok := ResolveOCIRegistry(context.Background(), s.controlDB(), s.credentialKey(), env); ok {
+// inheritedRegistry is what an environment without its own registry uses.
+func (s *Service) inheritedRegistry(ctx context.Context, env string) registrySettingsView {
+	if view, ok := ResolveOCIRegistry(ctx, s.controlDB(), env); ok {
 		return view
 	}
-	view := registrySettingsView{Source: "unset"}
-	if env != s.LegacyProject() || s.Delivery.KittingRegistryURL == "" {
-		return view
-	}
-	target, err := ociregistry.NormalizeRegistryTargetWithOptions(s.Delivery.KittingRegistryURL, s.Delivery.KittingRegistryNamespace, s.Delivery.KittingRegistryAllowInsecureHTTP)
-	if err != nil {
-		return view
-	}
-	view.Source = "installation"
-	view.URL, view.Namespace = target.URL, target.Namespace
-	view.CACertPEM = s.Delivery.KittingRegistryCACertPEM
-	view.AllowInsecureHTTP = s.Delivery.KittingRegistryAllowInsecureHTTP
-	view.HasCredentials = s.Delivery.KittingRegistryAuth != ""
-	return view
+	return registrySettingsView{Source: "unset"}
 }
 
 func (s *Service) registerRegistrySettings(m *http.ServeMux) {
@@ -136,7 +123,7 @@ func (s *Service) readRegistrySettings(w http.ResponseWriter, r *http.Request) {
 	row, err := readRegisteredRegistry(s.DB.QueryRowContext(r.Context(), selectEnvironmentRegistry, env))
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
-		httpx.WriteJSON(w, 200, s.InstalledRegistry(env))
+		httpx.WriteJSON(w, 200, s.inheritedRegistry(r.Context(), env))
 	case err != nil:
 		httpx.InternalError(w, err)
 	default:
@@ -361,7 +348,7 @@ func RegistryCredentialsWire(cfg EnvRegistryConfiguration, secret EnvRegistryCre
 	if !valid {
 		return "", newEnvValidationError("credentials", "请填写所选仓库认证方式所需的凭据")
 	}
-	target := delivwire.RegistryTarget{URL: cfg.URL, Namespace: cfg.Namespace}
+	target := ociregistry.RegistryTarget{URL: cfg.URL, Namespace: cfg.Namespace}
 	u, err := url.Parse(cfg.URL)
 	if err != nil {
 		return "", newEnvValidationError("url", "镜像仓库地址无效")

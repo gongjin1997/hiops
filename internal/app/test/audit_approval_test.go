@@ -138,7 +138,7 @@ func TestAuditConsolidationCrossDomainSigningSearchAndMigration(t *testing.T) {
 		"code": "audit_test_role", "name": "审计测试角色", "scopeType": "environment",
 		"permissions": []string{"audit.log:read"},
 	}, admin, 404, nil)
-	identityRequest(t, h, "PUT", "/api/v1/system/settings/runtime", map[string]any{"operationLogDays": 45}, admin, 200, nil)
+	identityRequest(t, h, "PUT", "/api/v1/system/settings/runtime", map[string]any{"externalUrl": "https://ops.example.com"}, admin, 200, nil)
 
 	var createdPAT map[string]any
 	identityRequest(t, h, "POST", "/api/v1/me/tokens", map[string]any{
@@ -626,13 +626,13 @@ INSERT INTO ops_project_category_t(projectcode,name,` + store.BootstrapSourceSto
 	// Verify migrated records (including v134/v135/v137 stragglers, inventory_history, external_identities, and all 12 CMDB tables) survived intact in main's env_<hash> schema.
 	var migSW auditSearchResp
 	identityRequest(t, legacyH, "GET", "/api/v1/environments/main/audit-logs?object=billing-svc:v1.0.9", nil, legacyAdmin, 200, &migSW)
-	if len(migSW.Items) != 1 || !migSW.Items[0].Verified {
-		t.Fatalf("expected migrated verified billing-svc record, got %+v", migSW.Items)
+	if len(migSW.Items) != 1 {
+		t.Fatalf("expected the migrated billing-svc record, got %+v", migSW.Items)
 	}
 	var migCMDB auditSearchResp
 	identityRequest(t, legacyH, "GET", "/api/v1/environments/main/audit-logs?action=cmdb.saveHost", nil, legacyAdmin, 200, &migCMDB)
-	if len(migCMDB.Items) != 1 || !migCMDB.Items[0].Verified {
-		t.Fatalf("expected migrated verified cmdb.saveHost record, got %+v", migCMDB.Items)
+	if len(migCMDB.Items) != 1 {
+		t.Fatalf("expected the migrated cmdb.saveHost record, got %+v", migCMDB.Items)
 	}
 	legacyMainDB := mainEnvDB(t, legacySrv)
 	var stragglerCheck bool

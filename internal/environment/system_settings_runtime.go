@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/url"
 	"strings"
@@ -15,58 +16,19 @@ import (
 	"hiops/internal/iam/perm"
 )
 
-const (
-	SettingExternalURL            = "server.external_url"
-	SettingParameterArchiveMonths = "delivery.parameter_archive_months"
-	SettingManualUpload           = "software.manual_upload"
-	SettingMaintenanceTimezone    = "maintenance.timezone"
-	SettingOperationLogDays       = "audit.operation_log_days"
-
-	DefaultMaintenanceTimezone    = "Asia/Shanghai"
-	DefaultOperationLogDays       = 90
-	DefaultParameterArchiveMonths = 0
-	MaxOperationLogDays           = 36500
-	MaxParameterArchiveMonths     = 1200
-)
+const SettingExternalURL = "server.external_url"
 
 // RuntimeSettingsView describes platform runtime settings maintained in system_settings
 // (系统管理 › 集成配置 › 运行与保留, 页面设计「集成配置」).
 type RuntimeSettingsView struct {
-	ExternalURL            string     `json:"externalUrl"`
-	ParameterArchiveMonths int        `json:"parameterArchiveMonths"`
-	ManualUpload           bool       `json:"manualUpload"`
-	MaintenanceTimezone    string     `json:"maintenanceTimezone"`
-	OperationLogDays       int        `json:"operationLogDays"`
-	UpdatedBy              string     `json:"updatedBy,omitempty"`
-	UpdatedAt              *time.Time `json:"updatedAt,omitempty"`
+	ExternalURL string     `json:"externalUrl"`
+	UpdatedBy   string     `json:"updatedBy,omitempty"`
+	UpdatedAt   *time.Time `json:"updatedAt,omitempty"`
 }
 
 // RuntimeSettingsInput is the partial-update payload for PUT /api/v1/system/settings/runtime.
 type RuntimeSettingsInput struct {
-	ExternalURL            *string `json:"externalUrl,omitempty" label:"平台对外地址"`
-	ParameterArchiveMonths *int    `json:"parameterArchiveMonths,omitempty" label:"工程参数归档月数" minimum:"0" maximum:"1200"`
-	ManualUpload           *bool   `json:"manualUpload,omitempty" label:"启用软件包手工上传"`
-	MaintenanceTimezone    *string `json:"maintenanceTimezone,omitempty" label:"定时维护时区"`
-	OperationLogDays       *int    `json:"operationLogDays,omitempty" label:"历史操作日志保留天数" minimum:"0" maximum:"36500"`
-}
-
-// RuntimeSettingsPresence tracks which runtime keys have explicit DB rows.
-type RuntimeSettingsPresence struct {
-	ExternalURL            bool
-	ParameterArchiveMonths bool
-	ManualUpload           bool
-	MaintenanceTimezone    bool
-	OperationLogDays       bool
-}
-
-func defaultRuntimeSettings() RuntimeSettingsView {
-	return RuntimeSettingsView{
-		ExternalURL:            "",
-		ParameterArchiveMonths: DefaultParameterArchiveMonths,
-		ManualUpload:           false,
-		MaintenanceTimezone:    DefaultMaintenanceTimezone,
-		OperationLogDays:       DefaultOperationLogDays,
-	}
+	ExternalURL *string `json:"externalUrl,omitempty" label:"平台对外地址"`
 }
 
 // ReadSensitiveLogWords loads configured sensitive log words from system_settings,
@@ -89,101 +51,26 @@ func ReadSensitiveLogWords(ctx context.Context, db *sql.DB) []string {
 	return normalizeKeywordList(words, false)
 }
 
-// ReadRuntimeSettings loads runtime settings and key presence flags from system_settings.
-func ReadRuntimeSettings(ctx context.Context, db *sql.DB) (RuntimeSettingsView, RuntimeSettingsPresence, error) {
-	view := defaultRuntimeSettings()
-	var presence RuntimeSettingsPresence
+// ReadRuntimeSettings loads the runtime settings from system_settings.
+func ReadRuntimeSettings(ctx context.Context, db *sql.DB) (RuntimeSettingsView, error) {
+	var view RuntimeSettingsView
 	if db == nil {
-		return view, presence, nil
-	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	rows, err := db.QueryContext(ctx, `SELECT key, value, updated_by, updated_at
-FROM system_settings
-WHERE key IN ($1,$2,$3,$4,$5)
-ORDER BY key`,
-		SettingExternalURL,
-		SettingParameterArchiveMonths,
-		SettingManualUpload,
-		SettingMaintenanceTimezone,
-		SettingOperationLogDays,
-	)
-	if err != nil {
-		return view, presence, err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var key, by string
-		var raw []byte
-		var at time.Time
-		if err := rows.Scan(&key, &raw, &by, &at); err != nil {
-			return view, presence, err
-		}
-		switch key {
-		case SettingExternalURL:
-			var s string
-			if json.Unmarshal(raw, &s) == nil {
-				view.ExternalURL = strings.TrimSpace(s)
-				presence.ExternalURL = true
-			}
-		case SettingParameterArchiveMonths:
-			var n int
-			if json.Unmarshal(raw, &n) == nil && n >= 0 && n <= MaxParameterArchiveMonths {
-				view.ParameterArchiveMonths = n
-				presence.ParameterArchiveMonths = true
-			}
-		case SettingManualUpload:
-			var b bool
-			if json.Unmarshal(raw, &b) == nil {
-				view.ManualUpload = b
-				presence.ManualUpload = true
-			}
-		case SettingMaintenanceTimezone:
-			var tz string
-			if json.Unmarshal(raw, &tz) == nil {
-				tz = strings.TrimSpace(tz)
-				if tz != "" {
-					if _, err := time.LoadLocation(tz); err == nil {
-						view.MaintenanceTimezone = tz
-						presence.MaintenanceTimezone = true
-					}
-				}
-			}
-		case SettingOperationLogDays:
-			var n int
-			if json.Unmarshal(raw, &n) == nil && n >= 0 && n <= MaxOperationLogDays {
-				view.OperationLogDays = n
-				presence.OperationLogDays = true
-			}
-		}
-		if view.UpdatedAt == nil || at.After(*view.UpdatedAt) {
-			t := at
-			view.UpdatedAt = &t
-			view.UpdatedBy = by
-		}
-	}
-	return view, presence, rows.Err()
-}
-
-// ReadManualUploadEnabled returns the live software.manual_upload setting and whether it was
-// explicitly persisted in system_settings.
-func ReadManualUploadEnabled(ctx context.Context, db *sql.DB) (bool, bool) {
-	if db == nil {
-		return false, false
-	}
-	if ctx == nil {
-		ctx = context.Background()
+		return view, nil
 	}
 	var raw []byte
-	if err := db.QueryRowContext(ctx, `SELECT value FROM system_settings WHERE key = $1`, SettingManualUpload).Scan(&raw); err != nil {
-		return false, false
+	var at time.Time
+	err := db.QueryRowContext(ctx, `SELECT value, updated_by, updated_at FROM system_settings WHERE key = $1`, SettingExternalURL).Scan(&raw, &view.UpdatedBy, &at)
+	if errors.Is(err, sql.ErrNoRows) {
+		return view, nil
 	}
-	var enabled bool
-	if json.Unmarshal(raw, &enabled) != nil {
-		return false, false
+	if err != nil {
+		return view, err
 	}
-	return enabled, true
+	view.UpdatedAt = &at
+	if json.Unmarshal(raw, &view.ExternalURL) == nil {
+		view.ExternalURL = strings.TrimSpace(view.ExternalURL)
+	}
+	return view, nil
 }
 
 // ReadExternalURL returns the live server.external_url setting from system_settings.
@@ -259,7 +146,7 @@ func (s *Service) readRuntimeSettings(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.IAM.Actor(w, r); !ok {
 		return
 	}
-	view, _, err := ReadRuntimeSettings(r.Context(), s.DB)
+	view, err := ReadRuntimeSettings(r.Context(), s.DB)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
@@ -287,46 +174,13 @@ func (s *Service) updateRuntimeSettings(w http.ResponseWriter, r *http.Request) 
 			}
 		}
 	}
-	if in.ParameterArchiveMonths != nil && (*in.ParameterArchiveMonths < 0 || *in.ParameterArchiveMonths > MaxParameterArchiveMonths) {
-		fe.Add("parameterArchiveMonths", "工程参数归档月数须介于 0 与 1200 之间")
-	}
-	var maintTZ string
-	if in.MaintenanceTimezone != nil {
-		maintTZ = strings.TrimSpace(*in.MaintenanceTimezone)
-		if maintTZ == "" {
-			maintTZ = DefaultMaintenanceTimezone
-		}
-		if _, err := time.LoadLocation(maintTZ); err != nil {
-			fe.Add("maintenanceTimezone", "定时维护时区无效")
-		}
-	}
-	if in.OperationLogDays != nil && (*in.OperationLogDays < 0 || *in.OperationLogDays > MaxOperationLogDays) {
-		fe.Add("operationLogDays", "历史操作日志保留天数须介于 0 与 36500 之间")
-	}
 	if fe.Any() {
 		httpx.FailFields(w, fe.List())
 		return
 	}
-	cur, _, err := ReadRuntimeSettings(r.Context(), s.DB)
-	if err != nil {
-		httpx.InternalError(w, err)
+	if in.ExternalURL == nil {
+		s.readRuntimeSettings(w, r)
 		return
-	}
-	next := cur
-	if in.ExternalURL != nil {
-		next.ExternalURL = extURL
-	}
-	if in.ParameterArchiveMonths != nil {
-		next.ParameterArchiveMonths = *in.ParameterArchiveMonths
-	}
-	if in.ManualUpload != nil {
-		next.ManualUpload = *in.ManualUpload
-	}
-	if in.MaintenanceTimezone != nil {
-		next.MaintenanceTimezone = maintTZ
-	}
-	if in.OperationLogDays != nil {
-		next.OperationLogDays = *in.OperationLogDays
 	}
 
 	tx, err := s.DB.BeginTx(r.Context(), nil)
@@ -336,25 +190,14 @@ func (s *Service) updateRuntimeSettings(w http.ResponseWriter, r *http.Request) 
 	}
 	defer tx.Rollback()
 
-	for _, kv := range []struct {
-		key string
-		val any
-	}{
-		{SettingExternalURL, next.ExternalURL},
-		{SettingParameterArchiveMonths, next.ParameterArchiveMonths},
-		{SettingManualUpload, next.ManualUpload},
-		{SettingMaintenanceTimezone, next.MaintenanceTimezone},
-		{SettingOperationLogDays, next.OperationLogDays},
-	} {
-		raw, _ := json.Marshal(kv.val)
-		if _, err := tx.ExecContext(r.Context(), `
+	raw, _ := json.Marshal(extURL)
+	if _, err := tx.ExecContext(r.Context(), `
 INSERT INTO system_settings (key, category, value, updated_by, updated_at)
 VALUES ($1, 'runtime', $2::jsonb, $3, now())
 ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value, updated_by=EXCLUDED.updated_by, updated_at=now()`,
-			kv.key, raw, actor.ID); err != nil {
-			httpx.InternalError(w, err)
-			return
-		}
+		SettingExternalURL, raw, actor.ID); err != nil {
+		httpx.InternalError(w, err)
+		return
 	}
 	if err := auditpkg.RecordPlatform(r.Context(), tx, auditpkg.Event{
 		ActorType:    "user",
@@ -364,13 +207,7 @@ ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value, updated_by=EXCLUDED.update
 		ResourceType: "system_settings",
 		ResourceID:   "runtime",
 		Outcome:      "success",
-		Detail: map[string]any{
-			"externalUrl":            next.ExternalURL,
-			"parameterArchiveMonths": next.ParameterArchiveMonths,
-			"manualUpload":           next.ManualUpload,
-			"maintenanceTimezone":    next.MaintenanceTimezone,
-			"operationLogDays":       next.OperationLogDays,
-		},
+		Detail:       map[string]any{"externalUrl": extURL},
 	}); err != nil {
 		httpx.InternalError(w, err)
 		return
@@ -379,7 +216,7 @@ ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value, updated_by=EXCLUDED.update
 		httpx.InternalError(w, err)
 		return
 	}
-	updated, _, err := ReadRuntimeSettings(r.Context(), s.DB)
+	updated, err := ReadRuntimeSettings(r.Context(), s.DB)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return

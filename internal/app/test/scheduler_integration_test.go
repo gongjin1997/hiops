@@ -336,8 +336,7 @@ func TestRetentionSettingsAndPurgeAllCategoriesPostgres(t *testing.T) {
 	var defPolicy retention.Policy
 	identityRequest(t, h, http.MethodGet, "/api/v1/system/settings/retention", nil, cookies, http.StatusOK, &defPolicy)
 	if defPolicy.AuditRetentionDays != 180 || defPolicy.ExecutionLogDays != 90 || defPolicy.GatewayCallDays != 30 ||
-		defPolicy.CheckRunDays != 30 || defPolicy.WebhookDeliveryDays != 30 || defPolicy.InventorySnapshotDays != 30 ||
-		defPolicy.ManualUploadTimeoutHours != 24 || defPolicy.NotificationDays != 90 {
+		defPolicy.CheckRunDays != 30 || defPolicy.WebhookDeliveryDays != 30 || defPolicy.InventorySnapshotDays != 30 {
 		t.Fatalf("unexpected default retention policy: %+v", defPolicy)
 	}
 	var allSettings map[string]any
@@ -354,17 +353,15 @@ func TestRetentionSettingsAndPurgeAllCategoriesPostgres(t *testing.T) {
 	// 3. Persist custom valid retention policy and confirm platform audit recorded.
 	var saved retention.Policy
 	identityRequest(t, h, http.MethodPut, "/api/v1/system/settings/retention", map[string]any{
-		"auditRetentionDays":       180,
-		"executionLogDays":         14,
-		"gatewayCallDays":          10,
-		"checkRunDays":             7,
-		"webhookDeliveryDays":      5,
-		"inventorySnapshotDays":    15,
-		"manualUploadTimeoutHours": 12,
-		"notificationDays":         20,
+		"auditRetentionDays":    180,
+		"executionLogDays":      14,
+		"gatewayCallDays":       10,
+		"checkRunDays":          7,
+		"webhookDeliveryDays":   5,
+		"inventorySnapshotDays": 15,
 	}, cookies, http.StatusOK, &saved)
 	if saved.ExecutionLogDays != 14 || saved.GatewayCallDays != 10 || saved.CheckRunDays != 7 ||
-		saved.WebhookDeliveryDays != 5 || saved.InventorySnapshotDays != 15 || saved.ManualUploadTimeoutHours != 12 || saved.NotificationDays != 20 {
+		saved.WebhookDeliveryDays != 5 || saved.InventorySnapshotDays != 15 {
 		t.Fatalf("saved policy mismatch: %+v", saved)
 	}
 
@@ -521,34 +518,12 @@ WHERE id = (SELECT max(id) FROM cmdb_inventory_snapshots WHERE node_id='node-a')
 		t.Fatalf("cmdb_instances_host_lookup_idx missing: exists=%v err=%v", hostIdxExists, err)
 	}
 
-	// 4g. Abandoned incomplete manual upload sessions (+ parts cascade).
-	manualTbl := retention.ManualUploadTable()
-	manualPartTbl := "delivery_manual_parts"
-	if _, err := envDB.ExecContext(ctx, `INSERT INTO `+manualTbl+` (app, actor, token, version, indexed, origin, record_id, created_at, updated_at)
-VALUES ('main', 'u1', 'tok-abandoned', '1.0', false, '', NULL, now() - interval '24 hours', now() - interval '24 hours'),
-       ('main', 'u1', 'tok-completed', '1.0', false, 'ok.tar', 'rec-1', now() - interval '24 hours', now() - interval '24 hours'),
-       ('main', 'u1', 'tok-active', '1.0', false, '', NULL, now() - interval '1 hour', now() - interval '1 hour')`); err != nil {
-		t.Fatalf("seed manual_upload: %v", err)
-	}
-	if _, err := envDB.ExecContext(ctx, `INSERT INTO `+manualPartTbl+` (app, actor, token, part_key, sha, contents)
-VALUES ('main', 'u1', 'tok-abandoned', 'p1', decode('00','hex'), decode('01','hex')),
-       ('main', 'u1', 'tok-active', 'p1', decode('00','hex'), decode('02','hex'))`); err != nil {
-		t.Fatalf("seed manual_part: %v", err)
-	}
-
-	// 4h. Notifications: control-plane (approval_notifications); foundation_notify_message was retired & dropped in P4-12.
-	if _, err := db.ExecContext(ctx, `INSERT INTO approval_notifications (id, project_id, approval_type, approval_id, recipient_id, event, title, created_at)
-VALUES ('an-old-1', 'main', 'change', 'ch-1', 'u1', 'created', 'old', now() - interval '40 days'),
-       ('an-fresh-1', 'main', 'change', 'ch-2', 'u1', 'created', 'fresh', now() - interval '2 days')`); err != nil {
-		t.Fatalf("seed approval_notifications: %v", err)
-	}
-
 	// 5. Execute retention purge with small batchSize=2 to exercise non-blocking batched loops.
 	report, err := s.RunRetentionPurgeOnceForTest(ctx, now, 2)
 	if err != nil {
 		t.Fatalf("RunRetentionPurgeOnce failed: %v", err)
 	}
-	if len(report.Records) < 9 {
+	if len(report.Records) < 7 {
 		t.Fatalf("expected purge records across all categories, got %d: %+v", len(report.Records), report.Records)
 	}
 
@@ -583,9 +558,6 @@ VALUES ('an-old-1', 'main', 'change', 'ch-1', 'u1', 'created', 'old', now() - in
 	assertCountDB(db, `SELECT count(*) FROM notification_deliveries WHERE id IN ('queued','fresh','latest')`, 3)
 	assertCountDB(envDB, `SELECT count(*) FROM cmdb_inventory_snapshots WHERE node_id='node-a'`, 1)
 	assertCountDB(envDB, `SELECT count(*) FROM cmdb_inventory_snapshots WHERE node_id='node-b'`, 1)
-	assertCountDB(envDB, `SELECT count(*) FROM `+manualTbl, 2) // completed + active
-	assertCountDB(envDB, `SELECT count(*) FROM `+manualPartTbl, 1)
-	assertCountDB(db, `SELECT count(*) FROM approval_notifications`, 1)
 
 	// 6. Verify signed platform audit entries for retention settings update, audit partition purges, and batched purges.
 	var settingsAudits, partPurgeAudits, batchPurgeAudits int
@@ -702,7 +674,7 @@ func TestMigrationsV130AndV131FreshReplayAndUpgrade(t *testing.T) {
 		t.Fatal(err)
 	}
 	legacyManualTbl := store.BootstrapTablePrefix + "manual_upload"
-	manualTbl := retention.ManualUploadTable()
+	manualTbl := "delivery_manual_uploads"
 	if _, err := uTx.ExecContext(ctx, `INSERT INTO `+legacyManualTbl+` (app, actor, token, version, indexed)
 VALUES ('main', 'u1', 'tok-pre-130', '1.0', false)`); err != nil {
 		uTx.Rollback()

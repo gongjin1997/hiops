@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"hiops/internal/app"
 	"hiops/internal/recordformat"
 
 	"hiops/internal/delivery/wire"
@@ -372,7 +371,7 @@ func TestConcurrentEnvironmentDemotionsKeepOneAdministrator(t *testing.T) {
 func TestEnvironmentRegistrySettingsPostgres(t *testing.T) {
 	db := environmentTestDB(t)
 	const key = "1616161616161616161616161616161616161616161616161616161616161616"
-	s, err := New(t.Context(), db, Options{AdminPassword: testEnvironmentPassword, Delivery: wire.Options{CredentialKey: key, KittingRegistryURL: "https://installation.invalid", KittingRegistryNamespace: "legacy", KittingRegistryAuth: "{}"}})
+	s, err := New(t.Context(), db, Options{AdminPassword: testEnvironmentPassword, Delivery: wire.Options{CredentialKey: key}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -388,12 +387,12 @@ func TestEnvironmentRegistrySettingsPostgres(t *testing.T) {
 	path := func(env string) string { return testSystemEnvironments + "/" + env + "/registry" }
 	var view registrySettingsView
 	identityRequest(t, h, "GET", path("main"), nil, login, 200, &view)
-	if view.Source != "installation" {
-		t.Fatal("installation configuration not preserved")
+	if view.Source != "unset" {
+		t.Fatalf("no registry is configured yet, got %+v", view)
 	}
 	identityRequest(t, h, "GET", path(a), nil, login, 200, &view)
 	if view.Source != "unset" {
-		t.Fatal("new environment reused installation configuration")
+		t.Fatal("a new environment has no registry")
 	}
 	target := map[string]any{"url": "https://registry.invalid", "namespace": "release", "mode": "basic", "revision": 0, "credentials": map[string]string{"username": "fixture-one", "password": "registry-fixture-secret"}}
 	put := func(env string, status int) {
@@ -448,16 +447,6 @@ func TestEnvironmentRegistrySettingsPostgres(t *testing.T) {
 	firstStatus, secondStatus := <-statuses, <-statuses
 	if !(firstStatus == 200 && secondStatus == 409 || firstStatus == 409 && secondStatus == 200) {
 		t.Fatal("concurrent first registration did not reject the stale revision", firstStatus, secondStatus)
-	}
-}
-
-func TestInstalledRegistryOmitsInvalidCredentialBearingURL(t *testing.T) {
-	server := app.NewWithDBForTest(nil, Options{Delivery: wire.Options{
-		KittingRegistryURL:       "https://accidental-user:fixture-secret@invalid.example",
-		KittingRegistryNamespace: "legacy",
-	}})
-	if got := server.EnvironmentService().InstalledRegistry(server.LegacyProject()); got.Source != "unset" || got.URL != "" {
-		t.Fatal("installation settings exposed an invalid credential-bearing URL")
 	}
 }
 

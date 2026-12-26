@@ -47,7 +47,7 @@ func TestHostAssetAggregationMasterDataAndRetireGuards(t *testing.T) {
 	// =========================================================================
 	// 1. Single Master Data Source & Deletion Protection (方案 6.13)
 	// =========================================================================
-	const masterData = "/api/v1/environments/main/config-center/master-data"
+	const masterData = "/api/v1/environments/main/master-data"
 	metaSave := func(name, typ, code, parentID string) string {
 		t.Helper()
 		var out struct{ ID string }
@@ -100,8 +100,8 @@ func TestHostAssetAggregationMasterDataAndRetireGuards(t *testing.T) {
 	// Attempting to delete referenced enterprise/region/security_domain MUST fail and list referencing host & rule!
 	for _, delID := range []string{zoneID, regID, entID} {
 		msg := identityRequest(t, h, "DELETE", masterData+"/"+delID, nil, admin, 409, nil).Body.String()
-		if !containsAll(msg, "core-app-01", "核心生产归类规则") {
-			t.Fatalf("expected deletion block message to list host and region rule, got %q", msg)
+		if !strings.Contains(msg, "1 台主机") || delID != entID && !strings.Contains(msg, "1 条区域规则") {
+			t.Fatalf("expected the refusal to count the host and the region rule, got %q", msg)
 		}
 	}
 

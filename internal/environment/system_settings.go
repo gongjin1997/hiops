@@ -62,14 +62,12 @@ type SecuritySettingsInput struct {
 
 // EnvRetentionSettingsInput is the partial-update request payload for PUT /api/v1/system/settings/retention.
 type EnvRetentionSettingsInput struct {
-	AuditRetentionDays       *int `json:"auditRetentionDays,omitempty" label:"审计日志保留天数" minimum:"180" maximum:"36500"`
-	ExecutionLogDays         *int `json:"executionLogDays,omitempty" label:"执行日志保留天数" minimum:"1" maximum:"36500"`
-	GatewayCallDays          *int `json:"gatewayCallDays,omitempty" label:"接口调用记录保留天数" minimum:"1" maximum:"36500"`
-	CheckRunDays             *int `json:"checkRunDays,omitempty" label:"服务检查运行记录保留天数" minimum:"1" maximum:"36500"`
-	WebhookDeliveryDays      *int `json:"webhookDeliveryDays,omitempty" label:"审批 Webhook 投递记录保留天数" minimum:"1" maximum:"36500"`
-	InventorySnapshotDays    *int `json:"inventorySnapshotDays,omitempty" label:"资产采集快照保留天数" minimum:"1" maximum:"36500"`
-	ManualUploadTimeoutHours *int `json:"manualUploadTimeoutHours,omitempty" label:"手工上传未完成分片超时（小时）" minimum:"1" maximum:"8760"`
-	NotificationDays         *int `json:"notificationDays,omitempty" label:"站内通知保留天数" minimum:"1" maximum:"36500"`
+	AuditRetentionDays    *int `json:"auditRetentionDays,omitempty" label:"审计日志保留天数" minimum:"180" maximum:"36500"`
+	ExecutionLogDays      *int `json:"executionLogDays,omitempty" label:"执行日志保留天数" minimum:"1" maximum:"36500"`
+	GatewayCallDays       *int `json:"gatewayCallDays,omitempty" label:"接口调用记录保留天数" minimum:"1" maximum:"36500"`
+	CheckRunDays          *int `json:"checkRunDays,omitempty" label:"服务检查运行记录保留天数" minimum:"1" maximum:"36500"`
+	WebhookDeliveryDays   *int `json:"webhookDeliveryDays,omitempty" label:"通知投递记录保留天数" minimum:"1" maximum:"36500"`
+	InventorySnapshotDays *int `json:"inventorySnapshotDays,omitempty" label:"资产采集快照保留天数" minimum:"1" maximum:"36500"`
 }
 
 func (s *Service) registerSystemSettings(m *http.ServeMux) {
@@ -265,26 +263,6 @@ func ReadOutboundPolicy(ctx context.Context, db *sql.DB) outbound.OutboundPolicy
 	return outboundPolicyCacheForDB(db).Policy(ctx)
 }
 
-// ReadAuditRetentionDays reads the configured unified audit retention window (in days) from
-// system_settings, always enforcing the compliance minimum (audit.MinAuditRetentionDays = 180).
-func ReadAuditRetentionDays(ctx context.Context, db *sql.DB) int {
-	if db == nil {
-		return auditpkg.DefaultAuditRetentionDays
-	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	var raw []byte
-	if err := db.QueryRowContext(ctx, `SELECT value FROM system_settings WHERE key = $1`, SettingAuditRetentionDays).Scan(&raw); err != nil {
-		return auditpkg.DefaultAuditRetentionDays
-	}
-	var days int
-	if json.Unmarshal(raw, &days) != nil || auditpkg.ValidateAuditRetentionDays(days) != nil {
-		return auditpkg.DefaultAuditRetentionDays
-	}
-	return days
-}
-
 func (s *Service) loadSecuritySettingsView(ctx context.Context) (SecuritySettingsView, error) {
 	view := SecuritySettingsView{
 		OutboundAllowlist:  []string{},
@@ -340,7 +318,7 @@ func (s *Service) readAllSystemSettings(w http.ResponseWriter, r *http.Request) 
 		httpx.InternalError(w, err)
 		return
 	}
-	rtView, _, err := ReadRuntimeSettings(r.Context(), s.DB)
+	rtView, err := ReadRuntimeSettings(r.Context(), s.DB)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
@@ -631,25 +609,19 @@ func (s *Service) updateRetentionSettings(w http.ResponseWriter, r *http.Request
 	checkDays("executionLogDays", "执行日志保留天数", in.ExecutionLogDays)
 	checkDays("gatewayCallDays", "接口调用记录保留天数", in.GatewayCallDays)
 	checkDays("checkRunDays", "服务检查运行记录保留天数", in.CheckRunDays)
-	checkDays("webhookDeliveryDays", "审批 Webhook 投递记录保留天数", in.WebhookDeliveryDays)
+	checkDays("webhookDeliveryDays", "通知投递记录保留天数", in.WebhookDeliveryDays)
 	checkDays("inventorySnapshotDays", "资产采集快照保留天数", in.InventorySnapshotDays)
-	if in.ManualUploadTimeoutHours != nil && (*in.ManualUploadTimeoutHours < retention.MinManualUploadTimeoutHours || *in.ManualUploadTimeoutHours > retention.MaxManualUploadTimeoutHours) {
-		fe.Add("manualUploadTimeoutHours", fmt.Sprintf("手工上传未完成分片超时须介于 %d 与 %d 小时之间", retention.MinManualUploadTimeoutHours, retention.MaxManualUploadTimeoutHours))
-	}
-	checkDays("notificationDays", "站内通知保留天数", in.NotificationDays)
 	if fe.Any() {
 		httpx.FailFields(w, fe.List())
 		return
 	}
 	patch := retention.PolicyPatch{
-		AuditRetentionDays:       in.AuditRetentionDays,
-		ExecutionLogDays:         in.ExecutionLogDays,
-		GatewayCallDays:          in.GatewayCallDays,
-		CheckRunDays:             in.CheckRunDays,
-		WebhookDeliveryDays:      in.WebhookDeliveryDays,
-		InventorySnapshotDays:    in.InventorySnapshotDays,
-		ManualUploadTimeoutHours: in.ManualUploadTimeoutHours,
-		NotificationDays:         in.NotificationDays,
+		AuditRetentionDays:    in.AuditRetentionDays,
+		ExecutionLogDays:      in.ExecutionLogDays,
+		GatewayCallDays:       in.GatewayCallDays,
+		CheckRunDays:          in.CheckRunDays,
+		WebhookDeliveryDays:   in.WebhookDeliveryDays,
+		InventorySnapshotDays: in.InventorySnapshotDays,
 	}
 	cur, err := retention.LoadPolicy(r.Context(), s.DB)
 	if err != nil {

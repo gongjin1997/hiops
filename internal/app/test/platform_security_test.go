@@ -1170,37 +1170,20 @@ func TestSystemSettingsAllMovedKeysLiveEffectAndSingleSourceStatusPostgres(t *te
 	}
 	identityRequest(t, h, "PUT", testNativeAPI+"/system/settings/salt", map[string]any{"errorKeywords": []string{"error:"}}, admin, 404, nil)
 
-	// 4. Runtime tab: validation rejects invalid URL/timezone/ranges with 422, valid save persists and audits.
+	// 4. Runtime tab: validation rejects an invalid URL with 422, valid save persists and audits.
 	identityRequest(t, h, "PUT", testNativeAPI+"/system/settings/runtime", map[string]any{
 		"externalUrl": "ftp://invalid.example",
-	}, admin, 422, nil)
-	identityRequest(t, h, "PUT", testNativeAPI+"/system/settings/runtime", map[string]any{
-		"maintenanceTimezone": "Mars/Olympus",
-	}, admin, 422, nil)
-	identityRequest(t, h, "PUT", testNativeAPI+"/system/settings/runtime", map[string]any{
-		"parameterArchiveMonths": -1,
-	}, admin, 422, nil)
-	identityRequest(t, h, "PUT", testNativeAPI+"/system/settings/runtime", map[string]any{
-		"operationLogDays": -5,
 	}, admin, 422, nil)
 
 	var rtResp environment.RuntimeSettingsView
 	identityRequest(t, h, "PUT", testNativeAPI+"/system/settings/runtime", map[string]any{
-		"externalUrl":            "https://ops.company.internal",
-		"parameterArchiveMonths": 6,
-		"manualUpload":           true,
-		"maintenanceTimezone":    "UTC",
-		"operationLogDays":       45,
+		"externalUrl": "https://ops.company.internal",
 	}, admin, 200, &rtResp)
-	if rtResp.ExternalURL != "https://ops.company.internal" || rtResp.ParameterArchiveMonths != 6 ||
-		!rtResp.ManualUpload || rtResp.MaintenanceTimezone != "UTC" || rtResp.OperationLogDays != 45 {
+	if rtResp.ExternalURL != "https://ops.company.internal" || rtResp.UpdatedAt == nil || rtResp.UpdatedBy == "" {
 		t.Fatalf("unexpected runtime settings response: %+v", rtResp)
 	}
 	if ext := environment.ReadExternalURL(t.Context(), s.DB); ext != "https://ops.company.internal" {
 		t.Fatalf("ReadExternalURL mismatch: got %q", ext)
-	}
-	if enabled, ok := environment.ReadManualUploadEnabled(t.Context(), s.DB); !ok || !enabled {
-		t.Fatalf("ReadManualUploadEnabled mismatch: enabled=%v ok=%v", enabled, ok)
 	}
 
 	// 5. Integrations status page returns live DB settings from the exact same source of truth.
@@ -1216,9 +1199,7 @@ func TestSystemSettingsAllMovedKeysLiveEffectAndSingleSourceStatusPostgres(t *te
 	}
 	identityRequest(t, h, "GET", testNativeAPI+"/system/integrations/status", nil, admin, 200, &integStatus)
 	if !integStatus.OutboundSecurity.StrictMode ||
-		integStatus.SystemSettings.Runtime.ExternalURL != "https://ops.company.internal" ||
-		!integStatus.SystemSettings.Runtime.ManualUpload ||
-		integStatus.SystemSettings.Runtime.OperationLogDays != 45 {
+		integStatus.SystemSettings.Runtime.ExternalURL != "https://ops.company.internal" {
 		t.Fatalf("integrations/status did not match live DB settings: %+v", integStatus)
 	}
 
@@ -1328,7 +1309,7 @@ func TestP413IntegrationsCRUDTestKeyringRotateAndSingleSourceStatusPostgres(t *t
 	}))
 	defer regSrv.Close()
 
-	// 1. Save platform object_store, software_object_store, oci_registry, delivery_storage.
+	// 1. Save platform object_store and oci_registry.
 	var objView environment.IntegrationView
 	identityRequest(t, h, "PUT", testNativeAPI+"/system/integrations/object_store", map[string]any{
 		"enabled": true,
@@ -1395,24 +1376,15 @@ func TestP413IntegrationsCRUDTestKeyringRotateAndSingleSourceStatusPostgres(t *t
 	}
 
 	// 4. Per-environment override & delete.
-	var envDeliv environment.IntegrationView
-	identityRequest(t, h, "PUT", testNativeAPI+"/environments/main/integrations/delivery_storage", map[string]any{
+	var envReg environment.IntegrationView
+	identityRequest(t, h, "PUT", testNativeAPI+"/environments/main/integrations/oci_registry", map[string]any{
 		"enabled": true,
-		"config": map[string]any{
-			"sourceBucket":      "hiops-prod",
-			"importPathKeyword": "kit_manifest",
-			"importDayCount":    14,
-		},
-	}, admin, 200, &envDeliv)
-	if envDeliv.Source != "environment" || !envDeliv.Configured {
-		t.Fatalf("expected environment delivery_storage override, got: %+v", envDeliv)
+		"config":  map[string]any{"url": regSrv.URL, "namespace": "main-env", "mode": "anonymous", "allowInsecureHttp": true},
+	}, admin, 200, &envReg)
+	if envReg.Source != "environment" || !envReg.Configured {
+		t.Fatalf("expected an environment oci_registry override, got: %+v", envReg)
 	}
-	var envTest map[string]any
-	identityRequest(t, h, "POST", testNativeAPI+"/environments/main/integrations/delivery_storage/test", nil, admin, 200, &envTest)
-	if envTest["ok"] != true {
-		t.Fatalf("expected env delivery_storage test pass, got: %+v", envTest)
-	}
-	identityRequest(t, h, "DELETE", testNativeAPI+"/environments/main/integrations/delivery_storage", nil, admin, 200, nil)
+	identityRequest(t, h, "DELETE", testNativeAPI+"/environments/main/integrations/oci_registry", nil, admin, 200, nil)
 
 	// 5. Keyring rotation (P4-18 store #14): rotate env_integrations from k1 -> k2 and verify with k2 only!
 	ringSpec := `{"active":"k2","legacy":"k1","keys":{"k1":"` + k1 + `","k2":"` + k2 + `"}}`

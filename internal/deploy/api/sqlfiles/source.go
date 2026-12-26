@@ -122,8 +122,8 @@ func (s Source) available(ctx context.Context, tx *sql.Tx) error {
 	err := tx.QueryRowContext(ctx, `SELECT EXISTS(
   SELECT FROM env_storages WHERE environment_id=$1 AND namespace=current_schema()
  ) AND NOT EXISTS (
-  SELECT FROM env_integrations WHERE scope IN ($1,$2) AND kind IN ($3,$4) AND enabled
- )`, s.Env, environment.IntegrationScopePlatform, environment.IntegrationKindObjectStore, environment.IntegrationKindDeliveryStorage).Scan(&available)
+  SELECT FROM env_integrations WHERE scope IN ($1,$2) AND kind=$3 AND enabled
+ )`, s.Env, environment.IntegrationScopePlatform, environment.IntegrationKindObjectStore).Scan(&available)
 	if err != nil {
 		return err
 	}

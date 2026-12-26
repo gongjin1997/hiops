@@ -199,12 +199,12 @@ func TestEnvironmentOpenAPIContractsAndTitlesG01(t *testing.T) {
 			case "PUT /system/settings/runtime":
 				assertEnvSchemaFields(t, doc, ref, wantSchema,
 					nil,
-					[]string{"externalUrl", "parameterArchiveMonths", "manualUpload", "maintenanceTimezone", "operationLogDays"},
+					[]string{"externalUrl"},
 					nil)
 			case "PUT /system/settings/retention":
 				assertEnvSchemaFields(t, doc, ref, wantSchema,
 					nil,
-					[]string{"auditRetentionDays", "executionLogDays", "gatewayCallDays", "checkRunDays", "webhookDeliveryDays", "inventorySnapshotDays", "manualUploadTimeoutHours", "notificationDays"},
+					[]string{"auditRetentionDays", "executionLogDays", "gatewayCallDays", "checkRunDays", "webhookDeliveryDays", "inventorySnapshotDays"},
 					nil)
 			case "PUT /system/settings/site":
 				assertEnvSchemaFields(t, doc, ref, wantSchema,
@@ -429,10 +429,10 @@ func TestEnvironmentHandlerDecodeAndValidationG05(t *testing.T) {
 	longWord := strings.Repeat("x", 65)
 	assertEnvFieldErrors(t, doReq(http.MethodPut, "/api/v1/system/settings/security", `{"outboundAllowlist":["not a valid host!!"],"sensitiveWords":["`+longWord+`"],"auditRetentionDays":30}`), "outboundAllowlist", "sensitiveWords", "auditRetentionDays")
 
-	// 8. PUT /system/settings/runtime validates externalUrl, parameterArchiveMonths, maintenanceTimezone, and operationLogDays.
-	assertEnvFieldErrors(t, doReq(http.MethodPut, "/api/v1/system/settings/runtime", `{"externalUrl":"ftp://invalid.local","parameterArchiveMonths":-1,"maintenanceTimezone":"Mars/Olympus","operationLogDays":-2}`), "externalUrl", "parameterArchiveMonths", "maintenanceTimezone", "operationLogDays")
+	// 8. PUT /system/settings/runtime validates externalUrl.
+	assertEnvFieldErrors(t, doReq(http.MethodPut, "/api/v1/system/settings/runtime", `{"externalUrl":"ftp://invalid.local"}`), "externalUrl")
 
 	// 10. PUT /system/settings/retention validates audit floor and every retention range.
-	assertEnvFieldErrors(t, doReq(http.MethodPut, "/api/v1/system/settings/retention", `{"auditRetentionDays":179,"executionLogDays":0,"gatewayCallDays":0,"checkRunDays":0,"webhookDeliveryDays":0,"inventorySnapshotDays":0,"manualUploadTimeoutHours":0,"notificationDays":0}`),
-		"auditRetentionDays", "executionLogDays", "gatewayCallDays", "checkRunDays", "webhookDeliveryDays", "inventorySnapshotDays", "manualUploadTimeoutHours", "notificationDays")
+	assertEnvFieldErrors(t, doReq(http.MethodPut, "/api/v1/system/settings/retention", `{"auditRetentionDays":179,"executionLogDays":0,"gatewayCallDays":0,"checkRunDays":0,"webhookDeliveryDays":0,"inventorySnapshotDays":0}`),
+		"auditRetentionDays", "executionLogDays", "gatewayCallDays", "checkRunDays", "webhookDeliveryDays", "inventorySnapshotDays")
 }

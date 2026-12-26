@@ -65,10 +65,8 @@ type Options struct {
 	EnrollmentAgentBinary     string
 	SoftwarePackageRoot       string
 	SoftwareStageDir          string
-	Maintenance               environment.MaintenanceOptions
 	Upgrade                   upgrade.Source
 	EnvironmentDSN            string
-	Software                  software.Options
 	Delivery                  wire.Options
 	ConfigCenter              configcenter.Options
 	ConfigEnvironmentWorkKeys map[string]string
@@ -122,8 +120,6 @@ func (s *Server) ResetStageArtifactDownloadsForTest() {
 	s.platformServer().stageArtifactDownloads.Store(0)
 }
 
-const ()
-
 func (options *Options) ConfigureConfigEnvironmentWorkKeys(raw string) error {
 	keys, err := environment.ParseConfigEnvironmentWorkKeys(raw)
 	if err != nil {
@@ -152,13 +148,8 @@ func New(ctx context.Context, db *sql.DB, options Options) (*Server, error) {
 	if installed == "" {
 		installed = defaultInstalledEnvironment
 	}
-	options.Delivery.ParameterImportSourceID = wire.ParameterImportSourceID(options.Delivery.VersionSourceDir, options.Delivery.ParameterImportSourceID)
 	if options.AuditSigner != nil {
 		auditpkg.SetActiveAuditSigner(options.AuditSigner)
-	}
-	// Keep each server bound to its own cache root, including the default.
-	if strings.TrimSpace(options.Delivery.ObjectStoreCacheRoot) == "" {
-		options.Delivery.ObjectStoreCacheRoot = wire.ObjectStoreCacheRootFromStageDir(options.SoftwareStageDir)
 	}
 	if strings.TrimSpace(options.SoftwareStageDir) != "" {
 		software.SetStagingDirectory(options.SoftwareStageDir)
@@ -167,26 +158,6 @@ func New(ctx context.Context, db *sql.DB, options Options) (*Server, error) {
 	outbound.SetOutboundPolicyProvider(func(c context.Context) outbound.OutboundPolicy {
 		return environment.ReadOutboundPolicy(c, db)
 	})
-	if options.Software.ManualUploadEnabled == nil {
-		options.Software.ManualUploadEnabled = func(c context.Context) (bool, bool) {
-			return environment.ReadManualUploadEnabled(c, db)
-		}
-	}
-	if options.Software.DeleteObject == nil {
-		credKey := options.Delivery.CredentialKey
-		envID := installed
-		options.Software.DeleteObject = func(c context.Context, app, key string) error {
-			repo, ok := environment.ResolveSoftwareRepository(c, db, credKey, envID)
-			if !ok {
-				return nil
-			}
-			repo.ManualUploadFunc = func(cc context.Context) bool {
-				enabled, _ := environment.ReadManualUploadEnabled(cc, db)
-				return enabled
-			}
-			return repo.DeleteObject(c, app, key)
-		}
-	}
 	s := &Server{DB: db, options: options}
 	iamSvc, err := iam.NewService(db, options.SecureCookie, s.LegacyProject)
 	if err != nil {
@@ -202,9 +173,6 @@ func New(ctx context.Context, db *sql.DB, options Options) (*Server, error) {
 	startupPlatformEndpoints := map[string][]string{}
 	if ep := strings.TrimSpace(options.Delivery.Storage.Endpoint); ep != "" {
 		startupPlatformEndpoints["object_store"] = append(startupPlatformEndpoints["object_store"], ep)
-	}
-	if ep := strings.TrimSpace(options.Delivery.KittingRegistryURL); ep != "" {
-		startupPlatformEndpoints["oci_registry"] = append(startupPlatformEndpoints["oci_registry"], ep)
 	}
 	outbound.SetPlatformRegisteredProvider(func(c context.Context, purpose string) []string {
 		return environment.PlatformRegisteredEndpoints(c, db, purpose, startupPlatformEndpoints)
@@ -318,7 +286,7 @@ func (s *Server) bindDeliveryLibrary() {
 		}
 		return environment.ResolveObjectStore(ctx, root.DB, credKey, envID)
 	}
-	if o.VersionSourceDir != "" || o.VersionSourceBucket != "" || o.TemplateTargetDir != "" || o.TemplateTargetBucket != "" {
+	if o.VersionSourceDir != "" || o.VersionSourceBucket != "" {
 		o.Storage = (objectstore.ObjectStore{}).WithResolver(resolver)
 		return
 	}
@@ -408,18 +376,15 @@ func (s *Server) ExpireBasicJobs(ctx context.Context) (bool, error) {
 func (s *Server) EnvironmentService() *environment.Service {
 	root := s.platformServer()
 	return &environment.Service{
-		DB:                s.DB,
-		RootDB:            root.DB,
-		IAM:               s.IAMService(),
-		Routes:            s.routes,
-		EnvironmentDSN:    s.options.EnvironmentDSN,
-		Delivery:          s.options.Delivery,
-		Maintenance:       s.options.Maintenance,
-		ConfigWorkKeyLen:  len(s.options.ConfigCenter.WorkKey),
-		IsRoot:            s.legacyRoot == nil,
-		LegacyProject:     s.LegacyProject,
-		LegacyAppID:       s.LegacyAppID,
-		RootLegacyProject: func() string { return root.LegacyProject() },
+		DB:               s.DB,
+		RootDB:           root.DB,
+		IAM:              s.IAMService(),
+		Routes:           s.routes,
+		EnvironmentDSN:   s.options.EnvironmentDSN,
+		Delivery:         s.options.Delivery,
+		ConfigWorkKeyLen: len(s.options.ConfigCenter.WorkKey),
+		LegacyProject:    s.LegacyProject,
+		LegacyAppID:      s.LegacyAppID,
 		RootDeliveryOptions: func() wire.Options {
 			return root.options.Delivery
 		},
@@ -501,36 +466,7 @@ func (s *Server) IAMService() *iam.Service {
 }
 
 func (s *Server) EngineeringService() *engineering.Service {
-	root := s.platformServer()
-	iamSvc := s.IAMService()
-	return &engineering.Service{
-		DB:     s.DB,
-		RootDB: root.DB,
-		Routes: s.routes,
-		Delivery: engineering.DeliveryConfig{
-			CredentialKey:        s.options.Delivery.CredentialKey,
-			TemplateTargetDir:    s.options.Delivery.TemplateTargetDir,
-			TemplateTargetBucket: s.options.Delivery.TemplateTargetBucket,
-			VersionSourceDir:     s.options.Delivery.VersionSourceDir,
-			VersionSourceBucket:  s.options.Delivery.VersionSourceBucket,
-			Storage:              s.options.Delivery.Storage,
-			ResolveDeliveryStorage: func(ctx context.Context) (wire.DeliveryStorageSettings, bool) {
-				return environment.ResolveDeliveryStorage(ctx, root.DB, s.LegacyProject())
-			},
-		},
-		LegacyProject: s.LegacyProject,
-		LegacyAppID:   s.LegacyAppID,
-		ProjectAuth:   iamSvc.Project,
-		OpenEnvDB: func(ctx context.Context, project string) (*sql.DB, func(), error) {
-			scoped, cleanup, err := s.openStackOpsScope(ctx, project)
-			if err != nil {
-				return nil, nil, err
-			}
-			return scoped.DB, cleanup, nil
-		},
-		ObserveService: s.ObserveService,
-		OpsService:     s.OpsService,
-	}
+	return &engineering.Service{DB: s.DB, LegacyAppID: s.LegacyAppID, ObserveService: s.ObserveService}
 }
 
 func (s *Server) runNodeServiceCheck(ctx context.Context, project, actor string, def observe.CheckDefinition, targetHosts []string, triggerType, triggerRef string) (observe.CheckRun, error) {
@@ -1237,7 +1173,7 @@ func (s *Server) buildHandler() http.Handler {
 			return target.DB == db && target.LegacyProject() == env && target.LegacyAppID() == app &&
 				target.autoBoundDelivery && o.Storage.IsNative() && o.Storage.Configured() &&
 				o.Storage.DefaultBucket == objectstore.NativeBucket && o.VersionSourceBucket == objectstore.NativeBucket &&
-				o.VersionSourceDir == "" && o.TemplateTargetDir == "" && o.TemplateTargetBucket == ""
+				o.VersionSourceDir == ""
 		},
 		CheckKittingSQL: func(ctx context.Context, env string, db *sql.DB, tx *sql.Tx, app, rel string) (int64, string, error) {
 			root := s.platformServer()

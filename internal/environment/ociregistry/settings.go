@@ -6,16 +6,19 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
-
-	"hiops/internal/delivery/wire"
 )
 
 var registryRepository = regexp.MustCompile(`^[a-z0-9]+([._-][a-z0-9]+)*(/[a-z0-9]+([._-][a-z0-9]+)*)+$`)
 
-func NormalizeRegistryTargetWithOptions(base, namespace string, allowInsecureHTTP bool) (wire.RegistryTarget, error) {
+// RegistryTarget identifies the endpoint and namespace covered by a registration.
+type RegistryTarget struct {
+	URL, Namespace string
+}
+
+func NormalizeRegistryTargetWithOptions(base, namespace string, allowInsecureHTTP bool) (RegistryTarget, error) {
 	base, namespace = strings.TrimSpace(base), strings.TrimSpace(namespace)
 	if base == "" || len(base) > 1024 || len(namespace) > 255 || !registryRepository.MatchString(namespace+"/image") {
-		return wire.RegistryTarget{}, errors.New("镜像仓库地址或命名空间无效")
+		return RegistryTarget{}, errors.New("镜像仓库地址或命名空间无效")
 	}
 	if !strings.Contains(base, "://") {
 		base = "https://" + base
@@ -23,15 +26,15 @@ func NormalizeRegistryTargetWithOptions(base, namespace string, allowInsecureHTT
 	u, err := url.Parse(base)
 	if err != nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.Opaque != "" ||
 		u.RawPath != "" || (u.Path != "" && u.Path != "/") || strings.HasSuffix(u.Host, ":") {
-		return wire.RegistryTarget{}, errors.New("镜像仓库需要有效的根地址")
+		return RegistryTarget{}, errors.New("镜像仓库需要有效的根地址")
 	}
 	ip := net.ParseIP(u.Hostname())
 	u.Host = strings.ToLower(u.Host)
 	if u.Scheme != "https" && !(u.Scheme == "http" && (allowInsecureHTTP || u.Hostname() == "localhost" || ip.IsLoopback())) {
-		return wire.RegistryTarget{}, errors.New("镜像仓库需要 HTTPS 或本机 HTTP")
+		return RegistryTarget{}, errors.New("镜像仓库需要 HTTPS 或本机 HTTP")
 	}
 	u.Path = ""
-	return wire.RegistryTarget{URL: u.String(), Namespace: namespace}, nil
+	return RegistryTarget{URL: u.String(), Namespace: namespace}, nil
 }
 
 func NormalizeRegistryRealmWithOptions(raw string, allowInsecureHTTP bool) (string, error) {
@@ -47,7 +50,7 @@ func NormalizeRegistryRealmWithOptions(raw string, allowInsecureHTTP bool) (stri
 	return u.String(), nil
 }
 
-func ValidRegistryCredential(target wire.RegistryTarget, raw string) error {
+func ValidRegistryCredential(target RegistryTarget, raw string) error {
 	u, err := url.Parse(target.URL)
 	if err != nil {
 		return err

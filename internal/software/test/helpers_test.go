@@ -22,9 +22,8 @@ var (
 )
 
 type (
-	Options = software.Options
-	File    = software.File
-	values  = map[string]any
+	File   = software.File
+	values = map[string]any
 )
 
 func stringValue(v any) string {

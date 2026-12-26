@@ -8,7 +8,6 @@ import (
 	"unicode/utf8"
 
 	"hiops/internal/delivery/site"
-	"hiops/internal/delivery/version"
 	"hiops/internal/execution"
 	"hiops/internal/httpx"
 )
@@ -272,9 +271,7 @@ type EvalContext struct {
 	Precheck       *site.PrecheckRun
 	PrecheckOK     bool
 	PrecheckReason string
-	ScriptsView    *version.VersionScriptsView
 	ParamsValid    bool
-	ParamErrors    []string
 	// StopReason is the reason recorded when an operator stopped the run; shown
 	// on the page so a stopped project says why it stopped.
 	StopReason string

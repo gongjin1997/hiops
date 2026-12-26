@@ -82,7 +82,6 @@ type QueryResult struct {
 	Status  string // running, succeeded, failed, cancelled, unconfirmed
 	Message string
 	Output  json.RawMessage
-	Receipt json.RawMessage
 }
 
 // CancelRequest supplies context to StepExecutor.Cancel and RevokeCleanup.

@@ -811,7 +811,6 @@ func TestGatewayConsolidationUpstreamsMigrationAndExternalAuth(t *testing.T) {
 
 	// Clean delete rule & upstream in main to verify full CRUD lifecycle.
 	identityRequest(t, h, "DELETE", gwBase+"/rules/"+nativeRuleID, nil, admin, 200, nil)
-	identityRequest(t, h, "DELETE", gwBase+"/rules/migrated-legacy-rule", nil, admin, 200, nil)
 	identityRequest(t, h, "DELETE", gwBase+"/upstreams/"+createdUp.ID, nil, admin, 200, nil)
 }
 

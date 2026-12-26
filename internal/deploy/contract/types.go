@@ -1,138 +1,14 @@
 package contract
 
 import (
-	"context"
-	"database/sql"
 	"net/http"
-	"time"
 
-	"hiops/internal/exec"
 	"hiops/internal/observe"
 )
-
-type IACNode struct{ Address, Binding string }
-
-type IACAgentBatch struct {
-	ID, Environment, App, Actor string
-	Timeout                     int
-	Hosts                       []string
-	Nodes                       map[string]IACNode
-}
-
-type IACFileHandoff struct {
-	IACAgentBatch
-	Target, User, SHA256 string
-	Mode                 uint32
-}
 
 type IACScriptRejection string
 
 func (e IACScriptRejection) Error() string { return string(e) }
-
-type IACScriptRule struct {
-	Environment string   `json:"environment"`
-	App         string   `json:"appId"`
-	User        string   `json:"execUser"`
-	Type        string   `json:"scriptType"`
-	Digest      string   `json:"sha256"`
-	Outputs     []string `json:"outputs,omitempty"`
-}
-
-type StackConfigOrigin struct {
-	StackID, LogID, Command, ConfigID, GroupID, Host, Address, WorkPath, RunUser string
-	Revision                                                                     int
-	Size                                                                         int64
-}
-
-type ModelFileOrder struct {
-	IACFileHandoff
-	StackConfig                                                      *StackConfigOrigin `json:"stackConfig,omitempty"`
-	Action, ModelJob, ModelTask, Registration, Binding, RiskApproval string
-	Deadline                                                         time.Time
-	Dictionary, Global, ProtectedDefaults                            bool
-}
-
-type ModelFileReceipt struct {
-	SHA256, Target, User, Mode string
-	OwnerPrimaryGroup          bool
-}
-
-type ModelFileObservation struct {
-	State   string
-	Receipt *ModelFileReceipt
-}
-
-type ModelFileTransport struct {
-	Bind    func(context.Context, *sql.Tx, string, string, string, string, []string) (map[string]IACNode, error)
-	Queue   func(context.Context, *sql.Tx, ModelFileOrder) (map[string]string, error)
-	Observe func(context.Context, *sql.Tx, ModelFileOrder, map[string]string) (map[string]ModelFileObservation, error)
-	Cancel  func(context.Context, *sql.Tx, ModelFileOrder) error
-	Approve func(*http.Request, *sql.Tx, string, string, string) (string, error)
-}
-
-type ModelScriptOrder struct {
-	IACAgentBatch
-	Action            string
-	ModelJob          string
-	ModelTask         string
-	User              string
-	ScriptType        string
-	Script            string
-	Digest            string
-	Parameters        map[string]string `json:"parameters,omitempty"`
-	Outputs           []string
-	RiskApproval      string
-	Deadline          time.Time
-	Dictionary        bool
-	Global            bool
-	ProtectedDefaults bool
-}
-
-type ModelScriptObservation struct {
-	State    string            `json:"state"`
-	ExitCode int               `json:"exitCode,omitempty"`
-	Message  string            `json:"message,omitempty"`
-	Outputs  map[string]string `json:"outputs,omitempty"`
-}
-
-type ModelScriptTransport struct {
-	Bind    func(context.Context, *sql.Tx, string, string, string, string, []string) (map[string]IACNode, error)
-	Approve func(*http.Request, *sql.Tx, string, string, string) (string, error)
-	Queue   func(context.Context, *sql.Tx, ModelScriptOrder) (map[string]string, error)
-	Observe func(context.Context, *sql.Tx, ModelScriptOrder, map[string]string) (map[string]ModelScriptObservation, error)
-	Cancel  func(context.Context, *sql.Tx, ModelScriptOrder) error
-}
-
-type IACInstallTarget struct {
-	ID, Name, Address, AssetID string
-}
-
-type IACInstallOrder struct {
-	Project, App, Actor, Agent  string
-	Action, ModelJob, ModelTask string
-	Deadline                    time.Time
-}
-
-// IACInstallAssets maps an install target ID to its host asset ID, which is
-// empty when the host is registered for the first time.
-type IACInstallAssets map[string]string
-
-type IACInstallMinionBackend struct {
-	ExpireModel    func(context.Context, *sql.Tx, IACInstallOrder, IACInstallTarget) error
-	AuthorizeModel func(context.Context, *sql.Tx, string, string, string, string) (bool, error)
-	AdmitModel     func(context.Context, *sql.Tx, IACInstallOrder, []IACInstallTarget) (IACInstallAssets, error)
-	Observe        func(context.Context, *sql.Tx, IACInstallOrder, IACInstallTarget) (string, error)
-}
-
-type StackStatusRequest struct {
-	ID, App, Actor, Stack, Host, Address, Port, Rule string
-	PendingID                                        string
-}
-
-type StackStatusBackend struct {
-	Queue func(context.Context, *sql.Tx, StackStatusRequest) error
-	State func(context.Context, *sql.Tx, string, string) (string, error)
-}
 
 type StackOpsCommand struct {
 	ID              string            `json:"id" label:"命令编号"`
@@ -184,17 +60,3 @@ type StackCommandRequest struct {
 	TimeoutSec  int
 	Request     *http.Request
 }
-
-type StackCommandStatus struct {
-	Status   string
-	ExitCode *int
-	Message  string
-	Outputs  map[string]string
-}
-
-type StackCommandBackend struct {
-	Queue func(ctx context.Context, tx *sql.Tx, req StackCommandRequest) (exec.Receipt, error)
-	State func(ctx context.Context, tx *sql.Tx, jobID, app string) (StackCommandStatus, error)
-}
-
-type StackCheckRunner func(ctx context.Context, app, actor, stackID, hostName, address string, checks []StackOpsCheck) ([]observe.CheckResult, string, error)
