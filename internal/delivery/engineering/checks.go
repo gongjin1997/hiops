@@ -641,23 +641,26 @@ func (s *Service) DispatchNodeServiceCheckTx(ctx context.Context, tx *sql.Tx, pr
 	plan := contract.IACAgentBatch{ID: jobID, Environment: project, App: app, Actor: actor, Timeout: timeout,
 		Nodes: make(map[string]contract.IACNode, len(targets))}
 	var immediate []observe.CheckResult
-	for _, target := range targets {
-		resolved, err := execpkg.ResolveHostChannelsTx(ctx, tx, project, []execpkg.Target{target})
+	matches, err := execpkg.ResolveHostBatchTx(ctx, tx, project, targets)
+	if err != nil {
+		return nil, nil, err
+	}
+	for i, match := range matches {
 		switch {
-		case errors.Is(err, execpkg.ErrHostRetired):
+		case errors.Is(match.Err, execpkg.ErrHostRetired):
 			return nil, nil, errors.New("目标主机已退役，不能执行服务检查")
-		case errors.Is(err, execpkg.ErrHostUnregistered):
+		case errors.Is(match.Err, execpkg.ErrHostUnregistered):
 			immediate = append(immediate, observe.CheckResult{
 				CheckID: def.ID, CheckName: def.Name, CheckType: def.CheckType, Executor: observe.ExecutorNode,
-				TargetHost: target.HostName, Attempt: attempt, Verdict: observe.VerdictFailed,
+				TargetHost: targets[i].HostName, Attempt: attempt, Verdict: observe.VerdictFailed,
 				Message: hostWithoutAgentMessage, CheckedAt: time.Now(),
 			})
 			continue
-		case err != nil:
-			return nil, nil, err
+		case match.Err != nil:
+			return nil, nil, match.Err
 		}
-		plan.Hosts = append(plan.Hosts, resolved[0].HostName)
-		plan.Nodes[resolved[0].HostName] = contract.IACNode{Address: resolved[0].Address}
+		plan.Hosts = append(plan.Hosts, match.Target.HostName)
+		plan.Nodes[match.Target.HostName] = contract.IACNode{Address: match.Target.Address}
 	}
 	if len(plan.Hosts) == 0 {
 		return nil, immediate, nil
