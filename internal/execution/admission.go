@@ -26,6 +26,28 @@ type preparedTarget struct {
 	ordinal int
 }
 
+// validateDAG trims keys and ignores empty or repeated edges. Persist and
+// schedule the same edges, including runs admitted before this normalization.
+// Do not mutate a slice supplied by the caller.
+func dependencyKeys(in []string) []string {
+	if len(in) == 0 {
+		return []string{}
+	}
+	if len(in) == 1 && in[0] != "" && strings.TrimSpace(in[0]) == in[0] {
+		return in
+	}
+	out := make([]string, 0, len(in))
+	seen := make(map[string]bool, len(in))
+	for _, raw := range in {
+		key := strings.TrimSpace(raw)
+		if key != "" && !seen[key] {
+			seen[key] = true
+			out = append(out, key)
+		}
+	}
+	return out
+}
+
 // Resolve identity exactly once. The lock and the persisted target must refer
 // to the same instance, including when an executor omits a key or service.
 func prepareTargets(targets []TargetSpec, service string) []preparedTarget {
@@ -123,11 +145,7 @@ func insertStepsTx(ctx context.Context, tx *sql.Tx, runID string, steps []prepar
 	dependencies, inputs, policies := make(pq.StringArray, n), make(pq.StringArray, n), make(pq.StringArray, n)
 	for i, step := range steps {
 		spec := step.spec
-		deps := spec.DependsOn
-		if deps == nil {
-			deps = []string{}
-		}
-		depsJSON, err := json.Marshal(deps)
+		depsJSON, err := json.Marshal(dependencyKeys(spec.DependsOn))
 		if err != nil {
 			return nil, err
 		}

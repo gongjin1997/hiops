@@ -63,7 +63,10 @@ func scanSteps(rows *sql.Rows) ([]Step, error) {
 		); err != nil {
 			return nil, err
 		}
-		_ = json.Unmarshal(depsRaw, &st.DependsOn)
+		if err := json.Unmarshal(depsRaw, &st.DependsOn); err != nil {
+			return nil, err
+		}
+		st.DependsOn = dependencyKeys(st.DependsOn)
 		st.Input = inRaw
 		_ = json.Unmarshal(polRaw, &st.Policy)
 		st.Summary = sumRaw
