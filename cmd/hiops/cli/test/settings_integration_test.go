@@ -8,7 +8,6 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
-	"encoding/pem"
 	"fmt"
 	"io"
 	"net/http"
@@ -16,7 +15,6 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -268,34 +266,6 @@ func TestDBIntegrationObjectStoreLiveWithoutFileSettings(t *testing.T) {
 	if status3["integrations"].(map[string]any)["storage"].(map[string]any)["status"] != "test_failed" {
 		t.Fatalf("expected test_failed in status overview, got: %+v", status3["integrations"].(map[string]any)["storage"])
 	}
-}
-
-func isolateHTTPSChild(t *testing.T, testName string) bool {
-	t.Helper()
-	const flagEnv = "ISOLATED_CA_TEST_CHILD"
-	if os.Getenv(flagEnv) == "1" {
-		return false
-	}
-	if strings.TrimSpace(os.Getenv("HIOPS_TEST_DATABASE_URL")) == "" {
-		t.Skip("HIOPS_TEST_DATABASE_URL is not set")
-	}
-	srv := httptest.NewTLSServer(nil)
-	cert := srv.Certificate().Raw
-	srv.Close()
-	caPath := filepath.Join(t.TempDir(), "ca.pem")
-	if err := os.WriteFile(caPath, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert}), 0600); err != nil {
-		t.Fatal(err)
-	}
-	bin, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	cmd := exec.CommandContext(t.Context(), bin, "-test.run=^"+testName+"$")
-	cmd.Env = append(os.Environ(), flagEnv+"=1", "SSL_CERT_FILE="+caPath)
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("isolated TLS child (%s) failed: %v\n%s", testName, err, out)
-	}
-	return true
 }
 
 func TestDBIntegrationUpstreamsGatewayForwardLiveWithoutFileSettings(t *testing.T) {

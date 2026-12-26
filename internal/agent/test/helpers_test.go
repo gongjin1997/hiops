@@ -5,14 +5,11 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
-	"io"
 	"net/http"
-	"os"
 	"testing"
 
 	"hiops/internal/agent"
 	"hiops/internal/agent/enroll"
-	"hiops/internal/agent/operation"
 	"hiops/internal/agent/software"
 	"hiops/internal/agent/transport"
 	"hiops/internal/agentproto"
@@ -24,10 +21,10 @@ const (
 )
 
 type (
-	Options               = transport.Options
-	opAgent               = operation.Runner
-	swAgent               = software.Manager
-	registeredOperation   = operation.RegisteredOperation
+	Options = transport.Options
+
+	swAgent = software.Manager
+
 	manifest              = software.Manifest
 	serviceKey            = software.ServiceKey
 	servicePolicy         = software.ServicePolicy
@@ -40,10 +37,6 @@ type (
 
 func Run(ctx context.Context, opts Options) error { return agent.Run(ctx, opts) }
 
-func newOpAgent(opts Options, base string, httpClient *http.Client) *opAgent {
-	return operation.NewRunnerForTest(opts, base, httpClient)
-}
-
 func newSwAgent(opts Options, base string, httpClient *http.Client, services map[serviceKey]servicePolicy, units software.UnitController, health *http.Client) *swAgent {
 	return software.NewManagerForTest(opts, base, httpClient, services, units, health)
 }
@@ -52,10 +45,6 @@ func newSystemd(scope string, run func(context.Context, ...string) ([]byte, erro
 	return software.NewSystemdControllerForTest(scope, run)
 }
 
-func lockRoot(root string) (*os.File, error) { return transport.LockRoot(root) }
-func decodeBasicOperationClaim(reader io.Reader) (*agentproto.OperationWork, error) {
-	return operation.DecodeBasicOperationClaim(reader)
-}
 func policyHash(p servicePolicy) string { return software.PolicyHash(p) }
 func activationReceiptPath(env, task string, create bool) (string, error) {
 	return software.ActivationReceiptPath(env, task, create)

@@ -4,7 +4,6 @@ package httpx
 // separately from the public API.
 const (
 	LegacySecretPrefix = "hiops:v1:"
-	LegacyFileScheme   = "HiopsFile:"
 
 	LegacyComponentType        = "native"
 	LegacyUpgradeFieldUpdate   = "updatePlatform"

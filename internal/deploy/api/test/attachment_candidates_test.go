@@ -84,7 +84,7 @@ func TestAttachmentCandidatesEligibilityPostgres(t *testing.T) {
 		t.Fatal("expected empty env")
 	}
 	db := h.EnvDB()
-	good := httpx.LegacyFileScheme + "abc123"
+	good := "HiopsFile:abc123"
 	const text = "上线说明\nprivate-marker"
 	seedCandidate(t, h, good, "/private-marker/说明.txt", []byte(text))
 	writeFixture(t, db, `UPDATE software_artifacts SET digest=upper(digest),size_bytes=2,

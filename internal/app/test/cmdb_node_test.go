@@ -313,7 +313,9 @@ INSERT INTO ops_basic_targets(id,job,task,node_id,node_name,address,environment,
 	if _, err := envDB.Exec(`DELETE FROM cmdb_instances WHERE kind='cmdb_host_t'`); err != nil {
 		t.Fatal(err)
 	}
-	identityRequest(t, h, "DELETE", masterData+"/"+entID, nil, admin, 200, nil)
+	for _, id := range []string{zoneID, regID, entID} {
+		identityRequest(t, h, "DELETE", masterData+"/"+id, nil, admin, 200, nil)
+	}
 }
 
 func containsAll(s string, subs ...string) bool {

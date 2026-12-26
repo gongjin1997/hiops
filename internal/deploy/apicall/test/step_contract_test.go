@@ -1,10 +1,8 @@
 package apicall_test
 
 import (
-	"bytes"
 	"encoding/json"
 	"net/http"
-	"net/http/httptest"
 	"net/netip"
 	"reflect"
 	"strings"
@@ -611,36 +609,4 @@ func TestSendAPIStepContractStructuredProtectionAndFixedErrorPaths(t *testing.T)
 			}
 		})
 	}
-}
-
-func doAPICallJSON(t *testing.T, h http.Handler, method, path string, body any, cookie *http.Cookie, wantStatus int, dst any) []byte {
-	t.Helper()
-	var reader *bytes.Reader
-	if body != nil {
-		raw, err := json.Marshal(body)
-		if err != nil {
-			t.Fatal(err)
-		}
-		reader = bytes.NewReader(raw)
-	} else {
-		reader = bytes.NewReader(nil)
-	}
-	req := httptest.NewRequest(method, path, reader)
-	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	if cookie != nil {
-		req.AddCookie(cookie)
-	}
-	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, req)
-	if rec.Code != wantStatus {
-		t.Fatalf("%s %s: HTTP %d want %d; body=%s", method, path, rec.Code, wantStatus, rec.Body.String())
-	}
-	if dst != nil {
-		if err := json.Unmarshal(rec.Body.Bytes(), dst); err != nil {
-			t.Fatalf("decode %s: %v", rec.Body.String(), err)
-		}
-	}
-	return rec.Body.Bytes()
 }

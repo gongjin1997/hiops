@@ -273,7 +273,7 @@ func TestScriptRegistrationApprovalSyncPrecheckAndMigrationPostgres(t *testing.T
 	if revoked.Status != ops.ScriptStatusRevoked {
 		t.Fatalf("expected revoked status, got %+v", revoked)
 	}
-	if _, refused := run("srv-01"); !strings.Contains(refused, "撤销") {
+	if _, refused := run("srv-01"); !strings.Contains(refused, "脚本登记或摘要已变化") {
 		t.Fatalf("expected revoked script rejection, got %q", refused)
 	}
 

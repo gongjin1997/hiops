@@ -262,7 +262,7 @@ func TestLeaseRenewalExpiredTakeoverFencingAndExternalReconcile(t *testing.T) {
 		Scan(&st, &ref, &lastErr); err != nil {
 		t.Fatal(err)
 	}
-	if st != scheduler.StateReconcile || ref != fmt.Sprintf("ext-req-%d", extID) {
+	if st != "reconcile" || ref != fmt.Sprintf("ext-req-%d", extID) {
 		t.Fatalf("ext task state=%q ref=%q err=%q; want reconcile with preserved ref", st, ref, lastErr)
 	}
 
@@ -283,7 +283,7 @@ func TestLeaseRenewalExpiredTakeoverFencingAndExternalReconcile(t *testing.T) {
 	if err := finishTask(ctx, db, retryQuiet, "live-worker"); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.QueryRow(`SELECT state FROM scheduler_tasks WHERE id=$1`, quietID).Scan(&st); err != nil || st != scheduler.StateDone {
+	if err := db.QueryRow(`SELECT state FROM scheduler_tasks WHERE id=$1`, quietID).Scan(&st); err != nil || st != "done" {
 		t.Fatalf("quiet task state=%q err=%v, want done", st, err)
 	}
 }

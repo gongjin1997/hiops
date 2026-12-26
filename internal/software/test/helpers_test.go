@@ -1,39 +1,16 @@
 package software_test
 
 import (
-	"encoding/json"
-	"fmt"
-
 	"hiops/internal/software"
 )
 
 const (
-	Schema       = software.Schema
-	RecordSchema = software.RecordSchema
-	stagePrefix  = software.StagePrefix
-	stageMarker  = software.StageMarker
-	retention    = software.Retention
+	stagePrefix = software.StagePrefix
+	stageMarker = software.StageMarker
+	retention   = software.Retention
 )
 
 var (
-	UnifiedArtifactSchema = software.UnifiedArtifactSchema
-	newStage              = software.NewStageForTest
-	sweep                 = software.SweepStageDir
+	newStage = software.NewStageForTest
+	sweep    = software.SweepStageDir
 )
-
-type (
-	File   = software.File
-	values = map[string]any
-)
-
-func stringValue(v any) string {
-	if v == nil {
-		return ""
-	}
-	return fmt.Sprint(v)
-}
-
-func jsonBytes(v any) []byte {
-	raw, _ := json.Marshal(v)
-	return raw
-}

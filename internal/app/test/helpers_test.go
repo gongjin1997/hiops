@@ -6,20 +6,16 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
-	"encoding/pem"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"os/exec"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/lib/pq"
 
-	"hiops/internal/agentproto"
 	"hiops/internal/app"
 
 	"hiops/internal/environment"
@@ -29,36 +25,25 @@ import (
 	"hiops/internal/iam"
 	"hiops/internal/node"
 	"hiops/internal/node/enroll"
-	"hiops/internal/node/peerprobe"
-	"hiops/internal/ops"
 	"hiops/internal/release"
 	"hiops/internal/store"
 	"hiops/internal/testkit"
 )
 
 const (
-	apiV1Prefix                      = httpx.APIV1Prefix
-	agentAPIPrefix                   = "/agent/v1"
-	testNativeAPI                    = apiV1Prefix
-	testSystemEnvironments           = testNativeAPI + "/system/environments"
-	testEnvironmentPassword          = "Isolated-Env-Test-Pass-01"
-	sessionCookieName                = httpx.SessionCookieName
-	baseSchema                       = store.BaseSchema
-	catalogSchema                    = release.CatalogSchema
-	releaseSchema                    = release.ReleaseSchema
-	environmentSchema                = environment.EnvironmentSchema
-	systemEnvironmentSchema          = environment.SystemEnvironmentSchema
-	nodeEnrollmentSchema             = enroll.NodeEnrollmentSchema
-	nodeLifecycleSchema              = node.NodeLifecycleSchema
-	installedServicesSchema          = node.InstalledServicesSchema
-	nodePeerProbeSchema              = peerprobe.NodePeerProbeSchema
-	nodeAgentInstallSchema           = enroll.NodeAgentInstallSchema
-	enrollmentPath                   = enroll.EnrollmentPath
-	nodeProvisionPath                = enroll.NodeProvisionPath
-	peerProbePermitPath              = peerprobe.PermitPath
-	peerProbeStatusPath              = peerprobe.StatusPath
-	stackConfigFileFingerprintPrefix = ops.StackConfigFileFingerprintPrefix
-	scheduleLocalLayout              = flow.ScheduleLocalLayout
+	apiV1Prefix             = httpx.APIV1Prefix
+	agentAPIPrefix          = "/agent/v1"
+	testNativeAPI           = apiV1Prefix
+	testSystemEnvironments  = testNativeAPI + "/system/environments"
+	testEnvironmentPassword = "Isolated-Env-Test-Pass-01"
+	sessionCookieName       = httpx.SessionCookieName
+	baseSchema              = store.BaseSchema
+	catalogSchema           = release.CatalogSchema
+	releaseSchema           = release.ReleaseSchema
+	environmentSchema       = environment.EnvironmentSchema
+	systemEnvironmentSchema = environment.SystemEnvironmentSchema
+
+	scheduleLocalLayout = flow.ScheduleLocalLayout
 )
 
 type (
@@ -98,12 +83,9 @@ type (
 	installedService          = node.InstalledService
 	installedServiceOperation = node.InstalledServiceOperation
 	installedServiceInput     = node.NodeInstalledServiceOperationRequest
-	basicServer               = ops.BasicServer
-	basicParameters           = ops.BasicParameters
-	basicScriptParameter      = ops.BasicScriptParameter
-	basicJobInput             = ops.BasicJobInput
-	schemaMigration           = store.Migration
-	testJSONRequest           func(method, path, raw string, status int) map[string]any
+
+	schemaMigration = store.Migration
+	testJSONRequest func(method, path, raw string, status int) map[string]any
 )
 
 type catalogItems[T any] = release.CatalogItems[T]
@@ -139,9 +121,6 @@ func applySchema(ctx context.Context, tx *sql.Tx) error {
 func nodeLifecycleInFlight(ctx context.Context, tx *sql.Tx, nodeID string) (bool, error) {
 	return node.NodeLifecycleInFlight(ctx, tx, nodeID)
 }
-
-// portalText reads a string field of a decoded JSON object.
-func portalText(m map[string]any, k string) string { s, _ := m[k].(string); return s }
 
 func uid() string                           { return store.UID() }
 func tokenDigest(v string) string           { return store.TokenDigest(v) }
@@ -395,80 +374,11 @@ func mapField(m map[string]any, key string) map[string]any {
 	return v
 }
 
-// isolateTestCA reruns one test in a child process that trusts the httptest
-// certificate. It returns true in the parent, where nothing is left to do.
-func isolateTestCA(t *testing.T, name string) bool {
-	t.Helper()
-	const child = "ISOLATED_CA_TEST_CHILD"
-	if os.Getenv(child) == "1" {
-		return false
-	}
-	if os.Getenv("HIOPS_TEST_DATABASE_URL") == "" {
-		t.Skip("set HIOPS_TEST_DATABASE_URL")
-	}
-	srv := httptest.NewTLSServer(nil)
-	cert := srv.Certificate().Raw
-	srv.Close()
-	ca := filepath.Join(t.TempDir(), "ca.pem")
-	if err := os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert}), 0600); err != nil {
-		t.Fatal(err)
-	}
-	binary, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	cmd := exec.CommandContext(t.Context(), binary, "-test.run=^"+name+"$")
-	cmd.Env = append(os.Environ(), child+"=1", "SSL_CERT_FILE="+ca)
-	if output, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("isolated HTTPS integration (%s): %v\n%s", name, err, output)
-	}
-	return true
-}
-
 // seedHostAsset registers a host asset that has no hiops-agent node.
 func seedHostAsset(t *testing.T, s *Server, appID, asset, host, ip string) {
 	t.Helper()
 	if _, err := mainEnvDB(t, s).Exec(`INSERT INTO cmdb_instances(kind,id,payload) VALUES('cmdb_host_t',$1,jsonb_build_object(
  'id',$1::text,'appid',$2::text,'host_name',$3::text,'host_innerip',$4::text))`, asset, appID, host, ip); err != nil {
 		t.Fatal(err)
-	}
-}
-
-// finishAgentScripts plays hiops-agent on one node: it claims every queued
-// script and reports success.
-func finishAgentScripts(t *testing.T, h http.Handler, nodeID, token string) {
-	t.Helper()
-	post := func(path, lease string, body any) []byte {
-		t.Helper()
-		raw, err := json.Marshal(body)
-		if err != nil {
-			t.Fatal(err)
-		}
-		r := httptest.NewRequest(http.MethodPost, agentproto.OperationPrefix+path, bytes.NewReader(raw))
-		r.Header.Set("X-Node-ID", nodeID)
-		r.Header.Set("Authorization", "Bearer "+token)
-		if lease != "" {
-			r.Header.Set("X-Lease-Token", lease)
-		}
-		w := httptest.NewRecorder()
-		h.ServeHTTP(w, r)
-		if w.Code != http.StatusOK {
-			t.Fatalf("agent %s: HTTP %d %s", path, w.Code, w.Body)
-		}
-		return w.Body.Bytes()
-	}
-	for {
-		var claim struct {
-			Work *agentproto.OperationWork `json:"work"`
-		}
-		if err := json.Unmarshal(post("claim", "", nil), &claim); err != nil {
-			t.Fatal(err)
-		}
-		if claim.Work == nil {
-			return
-		}
-		zero := 0
-		result := agentproto.OperationResult{Success: true, ExitCode: &zero, Message: "OK"}
-		post(claim.Work.ID+"/result", claim.Work.Lease, result)
 	}
 }

@@ -38,8 +38,6 @@ import (
 	"hiops/internal/testkit"
 )
 
-const iamPrivateFaultMarker = "pq: SELECT private_iam_marker FROM /private/iam_secret.sql"
-
 func assertIAMNoLeak(t *testing.T, body string, forbidden ...string) {
 	t.Helper()
 	for _, tok := range forbidden {

@@ -13,12 +13,6 @@ package scheduler
 // that do not belong to a single business environment.
 const PlatformEnv = "_platform"
 
-const (
-	StateDone = "done"
-
-	StateReconcile = "reconcile"
-)
-
 // Schema defines the control-plane scheduler_tasks table and indexes (Migration v129).
 const Schema = `
 CREATE TABLE IF NOT EXISTS scheduler_tasks (

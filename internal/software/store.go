@@ -54,8 +54,3 @@ CREATE TABLE ops_softversion_package_relations_t (
 CREATE INDEX legacy_software_file_reference ON ops_softversion_package_relations_t(file_id);
 CREATE INDEX legacy_software_external_reference ON ops_softversion_package_relations_t(external_id);
 `
-
-// File describes the repository metadata joined when an existing package is
-// published as a software version. URL is the repository object key.
-type File struct {
-}

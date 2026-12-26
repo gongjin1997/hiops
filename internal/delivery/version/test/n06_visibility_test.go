@@ -221,7 +221,7 @@ func TestN06VersionReadersPostgres(t *testing.T) {
 		admin.hidden(t, n06Scripts(b, left), n06Scripts(b, missing))
 		admin.get(t, n06Detail(right), 200, nil)
 		admin.get(t, n06Diff(left, right), 200, nil)
-		spoof := versionClient{h: reader.h, headers: map[string]string{httpx.CanonicalEnvHeader: b}}
+		spoof := versionClient{h: reader.h, headers: map[string]string{"X-HiOPS-Environment": b}}
 		spoof.hidden(t, n06Detail(right)+"?project="+a, n06Detail(missing)+"?project="+a)
 	})
 	t.Run("dualMembershipAndRevocation", func(t *testing.T) {

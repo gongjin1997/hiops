@@ -33,8 +33,6 @@ import (
 	"github.com/lib/pq"
 )
 
-func recSuccess(r portalInput) bool { return r["code"] == "200" }
-
 // A release-mode service whose bound release cannot be registered fails with the release's own
 // reason, and duplicate or padded node IDs in the binding are tidied instead of breaking it.
 func TestServiceChecksWithRealAgent(t *testing.T) {

@@ -10,9 +10,8 @@ import (
 )
 
 const (
-	ModelFileFingerprintPrefix       = "model-send-file-v1/"
-	StackConfigFileFingerprintPrefix = "stack-config-file-v1/"
-	ServiceCheckFingerprintPrefix    = "service-check-v1/"
+	ModelFileFingerprintPrefix    = "model-send-file-v1/"
+	ServiceCheckFingerprintPrefix = "service-check-v1/"
 )
 
 func BasicNodeOperationsSchema() string { return basicNodeOperationsSchema }
