@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/lib/pq"
+
 	"hiops/internal/store"
 )
 
@@ -108,8 +110,9 @@ func (s *Service) RecordExecutionSuccess(ctx context.Context, entry LiveInventor
 	return tx.Commit()
 }
 
-// ListLiveInventory returns all live inventory ledger entries for an environment (optionally filtered by product/service).
-func (s *Service) ListLiveInventory(ctx context.Context, envID, product, serviceName string) ([]LiveInventoryEntry, error) {
+// ListInventoryInstances reads deployment state without fetching unrelated
+// event history. Planning and running-spec summaries need only these rows.
+func (s *Service) ListInventoryInstances(ctx context.Context, envID, product, serviceName string) ([]LiveInventoryEntry, error) {
 	rows, err := s.DB.QueryContext(ctx, `SELECT
  env_id, service_name, target_key, target_kind, product, version, version_id,
  previous_version, previous_version_id, template_ref, template_version, artifact_digest,
@@ -150,38 +153,65 @@ ORDER BY service_name ASC, target_key ASC`, envID, strings.TrimSpace(product), s
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	if len(out) > 0 {
-		evRows, err := s.DB.QueryContext(ctx, `SELECT id, env_id, target_key, source_kind, run_id, summary, actor, at
-FROM delivery_live_inventory_events
-WHERE env_id=$1 AND acknowledged_at IS NULL
-ORDER BY at DESC, id DESC`, envID)
-		if err != nil {
-			return nil, err
-		}
-		defer evRows.Close()
-		byTarget := map[string][]InventoryExternalEvent{}
-		for evRows.Next() {
-			var ev InventoryExternalEvent
-			if err := evRows.Scan(&ev.ID, &ev.EnvID, &ev.TargetKey, &ev.SourceKind, &ev.RunID, &ev.Summary, &ev.Actor, &ev.At); err != nil {
-				return nil, err
-			}
-			byTarget[ev.TargetKey] = append(byTarget[ev.TargetKey], ev)
-		}
-		if err := evRows.Err(); err != nil {
-			return nil, err
-		}
-		for i := range out {
-			if evs := byTarget[out[i].TargetKey]; len(evs) > 0 {
-				out[i].ExternalChanges = len(evs)
-				if len(evs) > 3 {
-					out[i].RecentExternalEvents = evs[:3]
-				} else {
-					out[i].RecentExternalEvents = evs
-				}
-			}
+	return out, nil
+}
+
+// ListLiveInventory reports every unacknowledged change in the count, but
+// only needs to transfer three events per distinct target to the API.
+func (s *Service) ListLiveInventory(ctx context.Context, envID, product, serviceName string) ([]LiveInventoryEntry, error) {
+	items, err := s.ListInventoryInstances(ctx, envID, product, serviceName)
+	if err != nil || len(items) == 0 {
+		return items, err
+	}
+	targets := make([]string, 0, len(items))
+	type history struct {
+		count  int
+		recent []InventoryExternalEvent
+	}
+	byTarget := make(map[string]*history, len(items))
+	for i := range items {
+		key := items[i].TargetKey
+		if _, ok := byTarget[key]; !ok {
+			targets = append(targets, key)
+			byTarget[key] = &history{}
 		}
 	}
-	return out, nil
+	rows, err := s.DB.QueryContext(ctx, `SELECT counts.total,ev.id,ev.target_key,ev.source_kind,ev.run_id,ev.summary,ev.actor,ev.at
+ FROM (
+    SELECT target_key,count(*) AS total FROM delivery_live_inventory_events
+    WHERE env_id=$1 AND acknowledged_at IS NULL AND target_key=ANY($2::text[])
+    GROUP BY target_key
+ ) counts
+ CROSS JOIN LATERAL (
+    SELECT id,target_key,source_kind,run_id,summary,actor,at FROM delivery_live_inventory_events
+    WHERE env_id=$1 AND acknowledged_at IS NULL AND target_key=counts.target_key
+    ORDER BY at DESC,id DESC LIMIT 3
+ ) ev
+ ORDER BY ev.target_key,ev.at DESC,ev.id DESC`, envID, pq.StringArray(targets))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var ev InventoryExternalEvent
+		var total int
+		if err := rows.Scan(&total, &ev.ID, &ev.TargetKey, &ev.SourceKind, &ev.RunID, &ev.Summary, &ev.Actor, &ev.At); err != nil {
+			return nil, err
+		}
+		ev.EnvID = envID
+		h := byTarget[ev.TargetKey]
+		h.count = total
+		h.recent = append(h.recent, ev)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	for i := range items {
+		h := byTarget[items[i].TargetKey]
+		items[i].ExternalChanges = h.count
+		items[i].RecentExternalEvents = h.recent
+	}
+	return items, nil
 }
 
 // RecordExternalChangeIfTrackedTx inserts an external change event inside tx when targetKey
@@ -299,7 +329,7 @@ WHERE env_id=$1 AND target_key=$2 AND acknowledged_at IS NULL`, envID, targetKey
 // GetRunningSpecs summarizes running replica count & resource specs per service directly
 // from delivery_live_inventory (driving "规格确认" in P5-03 / P5-19 / P6-04!).
 func (s *Service) GetRunningSpecs(ctx context.Context, envID, product string) ([]map[string]any, error) {
-	items, err := s.ListLiveInventory(ctx, envID, product, "")
+	items, err := s.ListInventoryInstances(ctx, envID, product, "")
 	if err != nil {
 		return nil, err
 	}

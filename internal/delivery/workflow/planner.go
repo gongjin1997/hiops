@@ -106,7 +106,7 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 	}
 
 	// Load live inventory for this env & product.
-	liveEntries, err := s.SiteService.ListLiveInventory(ctx, proj.EnvID, proj.Product, "")
+	liveEntries, err := s.SiteService.ListInventoryInstances(ctx, proj.EnvID, proj.Product, "")
 	if err != nil {
 		return nil, version.ProductVersion{}, err
 	}
