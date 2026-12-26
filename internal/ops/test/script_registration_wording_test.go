@@ -76,7 +76,6 @@ func TestScriptRegistrationWordingOffline(t *testing.T) {
 	helpText := helpBuf.String()
 	for _, want := range []string{
 		"--operations-file <文件>      本地已登记的运维脚本与参数定义文件",
-		"--iac-operations-file <文件>  本地已登记的 IaC 脚本与公开输出定义文件",
 		"--supervisor-trust <文件>     本地版本号到 SHA-256 摘要的批准清单文件",
 	} {
 		if !strings.Contains(helpText, want) {

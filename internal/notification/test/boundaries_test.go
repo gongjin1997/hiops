@@ -104,7 +104,7 @@ func TestNotificationBindingFiltersPostgres(t *testing.T) {
 	f.drain(notification.KindWebhook, 0)
 	f.seen("")
 	var list notification.ChannelList
-	f.call("GET", channels+"?page=1&pageSize=1&filter[enabled]=true&sort=name", admin, "", nil, 200, &list)
+	f.call("GET", channels+"?page=1&pageSize=1&filter[enabled]=true", admin, "", nil, 200, &list)
 	if list.Total != 2 || len(list.Items) != 1 {
 		t.Fatal("pagination")
 	}

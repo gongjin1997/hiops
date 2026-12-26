@@ -2,7 +2,6 @@ import * as React from 'react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
-import { Steps } from '@/components/common/steps'
 import { msg } from '@/i18n'
 import { useElementWidth } from '@/lib/compat/useElementWidth'
 import { useBlocker } from '@/lib/router'
@@ -126,12 +125,6 @@ export interface FormPageProps extends Pick<
   /** 服务端返回的、不属于某个字段的错误 */
   error?: React.ReactNode
   errorAction?: React.ReactNode
-  /** 保存失败后把焦点移到错误上，读屏会念出来 */
-  errorRef?: React.Ref<HTMLDivElement>
-  steps?: {
-    current: number
-    items: { key?: string; title: React.ReactNode; content?: React.ReactNode }[]
-  }
 }
 
 /** 整页表单：一张填满的卡片，操作贴着底边，内容在卡片里滚动。 */
@@ -141,8 +134,6 @@ export function FormPage({
   actions,
   error,
   errorAction,
-  errorRef,
-  steps,
   status,
   ...panel
 }: FormPageProps) {
@@ -153,11 +144,7 @@ export function FormPage({
       footer={
         <>
           {error && (
-            <div
-              className="mr-auto min-w-0 flex-1 outline-none"
-              ref={errorRef}
-              tabIndex={errorRef ? -1 : undefined}
-            >
+            <div className="mr-auto min-w-0 flex-1">
               <Notice type="error" action={errorAction}>
                 {error}
               </Notice>
@@ -167,16 +154,7 @@ export function FormPage({
         </>
       }
     >
-      {steps && (
-        <div className="mb-8 max-w-3xl">
-          <Steps
-            size="sm"
-            current={steps.current}
-            items={steps.items.map((s) => ({ title: s.title, description: s.content }))}
-          />
-        </div>
-      )}
-      <FormColumns aside={aside} fill={!steps}>
+      <FormColumns aside={aside} fill>
         {children}
       </FormColumns>
     </Panel>
@@ -263,7 +241,6 @@ export function Field({
   help,
   htmlFor,
   children,
-  className,
   ...data
 }: {
   label?: React.ReactNode
@@ -274,7 +251,6 @@ export function Field({
   help?: React.ReactNode
   /** 子元素是组合（输入框加按钮）时，写在里面那个输入框的 id */
   htmlFor?: string
-  className?: string
   children: React.ReactNode
   [data: `data-${string}`]: string | undefined
 }) {
@@ -290,7 +266,7 @@ export function Field({
     <ItemShell
       {...data}
       data-field={data['data-field'] ?? ''}
-      className={cn('mb-0', className)}
+      className="mb-0"
       label={label}
       required={required}
       errors={[]}
@@ -515,15 +491,15 @@ function focusError(root: HTMLElement | null) {
   return true
 }
 
-/** 填写理由（终止、跳过、豁免、立即执行、回放）：默认必填，至少 min 个字。 */
+const REASON_MIN = 2
+
+/** 填写理由（终止、跳过、豁免、立即执行、回放）：默认必填，至少 2 个字。 */
 export function ReasonModal({
   open,
   title,
   label,
-  placeholder,
   submitText,
   danger,
-  min = 2,
   optional,
   submitting,
   onClose,
@@ -533,10 +509,8 @@ export function ReasonModal({
   open: boolean
   title: React.ReactNode
   label?: string
-  placeholder?: string
   submitText?: React.ReactNode
   danger?: boolean
-  min?: number
   /** 可以不填，空着也能提交 */
   optional?: boolean
   submitting?: boolean
@@ -577,8 +551,8 @@ export function ReasonModal({
                   return optional
                     ? Promise.resolve()
                     : Promise.reject(new Error(msg.common.reasonRequired))
-                if (!optional && n < min)
-                  return Promise.reject(new Error(msg.common.reasonMin(min)))
+                if (!optional && n < REASON_MIN)
+                  return Promise.reject(new Error(msg.common.reasonMin(REASON_MIN)))
                 return Promise.resolve()
               },
             },
@@ -588,8 +562,7 @@ export function ReasonModal({
           <Textarea
             rows={3}
             placeholder={
-              placeholder ??
-              (optional ? msg.common.reasonOptionalPlaceholder : msg.common.reasonPlaceholder)
+              optional ? msg.common.reasonOptionalPlaceholder : msg.common.reasonPlaceholder
             }
             showCount
             maxLength={500}

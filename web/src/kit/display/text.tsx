@@ -65,15 +65,7 @@ export function Mono({ children, secondary }: { children: React.ReactNode; secon
 }
 
 /** 复制按钮：点了变成对勾，1.5 秒后恢复；读屏能听到“已复制”。 */
-export function CopyButton({
-  value,
-  label = msg.common.copy,
-  className,
-}: {
-  value: string
-  label?: string
-  className?: string
-}) {
+export function CopyButton({ value, className }: { value: string; className?: string }) {
   const [state, setState] = React.useState<'idle' | 'ok' | 'fail'>('idle')
   React.useEffect(() => {
     if (state === 'idle') return
@@ -81,12 +73,16 @@ export function CopyButton({
     return () => window.clearTimeout(t)
   }, [state])
   const text =
-    state === 'ok' ? msg.common.copied : state === 'fail' ? msg.common.errors.manualCopy : label
+    state === 'ok'
+      ? msg.common.copied
+      : state === 'fail'
+        ? msg.common.errors.manualCopy
+        : msg.common.copy
   return (
     <Tooltip content={text}>
       <button
         type="button"
-        aria-label={label}
+        aria-label={msg.common.copy}
         data-copy-state={state}
         className={cn(
           'inline-flex size-6 shrink-0 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 [&_svg]:size-3.5',
@@ -111,18 +107,16 @@ export function CopyText({
   value,
   head = 12,
   tail = 4,
-  mono: isMono = true,
   display,
 }: {
   value: string | null | undefined
   head?: number
   tail?: number
-  mono?: boolean
   display?: React.ReactNode
 }) {
   if (!value) return <span>{EMPTY}</span>
   const shown = display ?? middleEllipsis(value, head, tail)
-  const text = <span className={cn('min-w-0 break-words', isMono && mono)}>{shown}</span>
+  const text = <span className={cn('min-w-0 break-words', mono)}>{shown}</span>
   return (
     <span className="inline-flex max-w-full items-center gap-0.5 align-middle">
       {value !== shown ? <Tooltip content={value}>{text}</Tooltip> : text}

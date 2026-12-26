@@ -11,7 +11,6 @@ export interface SectionNavItem {
   key: string
   label: React.ReactNode
   to: string
-  count?: number
   /** 分区的状态，如集成配置的“未配置”“测试通过” */
   status?: { tone: Tone; label: string }
 }
@@ -23,11 +22,6 @@ interface Group {
 function Extras({ item }: { item: SectionNavItem }) {
   return (
     <>
-      {item.count !== undefined && (
-        <span className="shrink-0 text-xs font-normal tabular-nums text-muted-foreground">
-          {item.count}
-        </span>
-      )}
       {item.status && (
         <Tooltip content={item.status.label}>
           <span className="inline-flex">

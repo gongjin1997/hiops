@@ -7,6 +7,7 @@ export const audit = {
     personal_token: '访问令牌',
     service_account: '外部应用',
     system: '系统',
+    node: '节点',
   } as Record<string, string>,
   cols: {
     time: '时间',
@@ -17,6 +18,7 @@ export const audit = {
     source: '来源地址',
   },
   drawerTitle: (action: string) => `审计记录 · ${action}`,
+  recordId: '记录编号',
   requestId: '请求编号',
   sign: '签名校验',
   data: '操作数据',

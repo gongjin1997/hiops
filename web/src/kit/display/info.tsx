@@ -7,7 +7,6 @@ import { Link } from '@/lib/router'
 import type { Kind } from '@/lib/kind'
 import type { Tone } from '@/lib/status'
 import { cn } from '@/lib/utils'
-import { SectionTitle } from '../layout/panel'
 import { KindIcon } from './kind'
 import { StatusDot, ToneDot } from './status'
 import { Hint } from './text'
@@ -32,8 +31,6 @@ export interface DescriptionListProps {
   columns?: number
   /** vertical：名称在值上方（默认）；horizontal：名称在左（侧栏的概要） */
   layout?: 'vertical' | 'horizontal'
-  title?: React.ReactNode
-  extra?: React.ReactNode
 }
 
 const COLUMNS: Record<number, string> = {
@@ -43,13 +40,7 @@ const COLUMNS: Record<number, string> = {
   4: 'grid-cols-4',
 }
 
-export function DescriptionList({
-  items,
-  columns,
-  layout = 'vertical',
-  title,
-  extra,
-}: DescriptionListProps) {
+export function DescriptionList({ items, columns, layout = 'vertical' }: DescriptionListProps) {
   const phone = usePhone()
   const list = items.filter(Boolean) as DescItem[]
   const beside = phone || layout === 'horizontal'
@@ -62,7 +53,6 @@ export function DescriptionList({
         : 'grid-cols-2 lg:grid-cols-3 xl:grid-cols-4'
   return (
     <div className="flex min-w-0 flex-col gap-3">
-      {(title || extra) && <SectionTitle extra={extra}>{title}</SectionTitle>}
       <dl className={cn('grid gap-x-6', beside ? 'gap-y-2.5' : 'gap-y-4', grid)}>
         {list.map((it, i) => (
           <div
@@ -156,7 +146,6 @@ export function StatTile({
   unit,
   sub,
   to,
-  spark,
   onClick,
   pressed,
   kind,
@@ -167,7 +156,6 @@ export function StatTile({
   unit?: React.ReactNode
   sub?: React.ReactNode
   to?: string
-  spark?: React.ReactNode
   onClick?: () => void
   pressed?: boolean
   /** 数的是哪种对象：左边放它的图标 */
@@ -202,7 +190,6 @@ export function StatTile({
           {sub}
         </span>
       )}
-      {spark}
     </>
   )
   const framed = kind ? (

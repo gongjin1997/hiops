@@ -7,20 +7,18 @@ export function Disclosure({
   label,
   open,
   onOpenChange,
-  defaultOpen = false,
   lazy,
   children,
 }: {
   label: React.ReactNode
   open?: boolean
   onOpenChange?: (open: boolean) => void
-  defaultOpen?: boolean
   /** 第一次展开时才渲染（内容要读接口的） */
   lazy?: boolean
   children: React.ReactNode
 }) {
   const id = React.useId()
-  const [own, setOwn] = React.useState(defaultOpen)
+  const [own, setOwn] = React.useState(false)
   const shown = open ?? own
   const seen = React.useRef(shown)
   if (shown) seen.current = true

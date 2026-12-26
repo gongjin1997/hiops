@@ -15,7 +15,7 @@ import { monitorApi, monitorKeys, useChecks, type CheckDefinition } from '../api
 import { CatalogChecks } from '../checks/CatalogChecks'
 import { CheckDetail } from '../checks/CheckDetail'
 import { checkSelection, indexChecks, useCheckLink } from '../checks/checkLink'
-import { useCheckNotifications } from '../CheckNotifications'
+import { useNotificationBinding } from '@/domain/NotificationBinding/NotificationBinding'
 import { CheckEditorPanel, mayEditChecks, useCheckEditor } from '../checks/CheckEditor'
 import { CheckAccountField, CheckScriptField } from '../checks/ScriptCheckInputs'
 import { initialCheck } from '../checks/definition'
@@ -108,8 +108,9 @@ function EnvironmentChecks({
   const emptyList = Array.isArray(items) && !items.length && !list.filtered
   const { rows: definitions, byId } = useMemo(() => indexChecks(env, items), [env, items])
 
-  const notifications = useCheckNotifications(
+  const notifications = useNotificationBinding(
     env,
+    'alert',
     canRead && !link.open,
     definitions,
     () => editable,

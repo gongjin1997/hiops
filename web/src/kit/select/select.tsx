@@ -10,9 +10,9 @@ export interface Option<V extends string | number = string> {
   value: V
   label?: React.ReactNode
   disabled?: boolean
-  /** 名称下面的一行说明 */
+  /** 名称下面的一行小字 */
   description?: React.ReactNode
-  /** 悬停提示 */
+  /** 悬停时的全文，不写就用名称 */
   title?: string
 }
 export interface OptionGroup<V extends string | number = string> {
@@ -35,8 +35,6 @@ interface CommonProps<V extends string | number> {
   /** 能否输入文字筛选；不写时选项多于 8 个自动打开 */
   searchable?: boolean
   search?: ControlledSearch
-  /** 自定义筛选；默认同时匹配名称、说明和值 */
-  filter?: (text: string, option: Option<V>) => boolean
   clearable?: boolean
   /** 没有选项时的说明 */
   emptyText?: React.ReactNode
@@ -58,15 +56,12 @@ interface CommonProps<V extends string | number> {
   id?: string
   className?: string
   style?: React.CSSProperties
-  /** 下拉不跟触发器等宽时的最小宽度 */
-  popupClassName?: string
   ref?: React.Ref<HTMLInputElement>
   'aria-label'?: string
   'aria-invalid'?: boolean
   'aria-describedby'?: string
   'aria-required'?: boolean
   'aria-labelledby'?: string
-  title?: string
 }
 
 export interface SingleSelectProps<V extends string | number = string> extends CommonProps<V> {
@@ -110,7 +105,7 @@ export function textOf(node: React.ReactNode): string {
 
 const labelOf = <V extends string | number>(o: Option<V>) => o.label ?? String(o.value)
 
-const defaultFilter = <V extends string | number>(text: string, o: Option<V>) => {
+const optionMatches = <V extends string | number>(text: string, o: Option<V>) => {
   const q = text.trim().toLowerCase()
   return `${textOf(labelOf(o))}\n${textOf(o.description)}\n${o.value}`.toLowerCase().includes(q)
 }
@@ -129,7 +124,6 @@ export function Select<V extends string | number = string>(props: SelectProps<V>
     disabled: ownDisabled,
     loading,
     search: controlledSearch,
-    filter = defaultFilter,
     clearable,
     emptyText,
     renderOption,
@@ -146,9 +140,7 @@ export function Select<V extends string | number = string>(props: SelectProps<V>
     id,
     className,
     style,
-    popupClassName,
     ref,
-    title,
   } = props
   // 只把 aria-* 和 data-* 交给输入框，下拉自己的属性不落到 DOM 上
   const aria = Object.fromEntries(
@@ -201,7 +193,7 @@ export function Select<V extends string | number = string>(props: SelectProps<V>
 
   const q = controlledSearch ? '' : text.trim()
   const groups = React.useMemo(() => {
-    const keep = (o: Option<V>) => !q || filter(q, o)
+    const keep = (o: Option<V>) => !q || optionMatches(q, o)
     const out: { label?: React.ReactNode; items: Option<V>[] }[] = []
     let loose: Option<V>[] | undefined
     for (const o of options) {
@@ -376,7 +368,7 @@ export function Select<V extends string | number = string>(props: SelectProps<V>
             className,
           )}
           style={style}
-          title={title ?? (single ? textOf(singleNode) || undefined : undefined)}
+          title={single ? textOf(singleNode) || undefined : undefined}
           onMouseDown={(e) => {
             if (disabled || e.button !== 0) return
             // 点在框的空白处：焦点交给输入框，展开下拉；点在输入框里允许移动光标
@@ -532,7 +524,6 @@ export function Select<V extends string | number = string>(props: SelectProps<V>
           onTouchMove={(e) => e.stopPropagation()}
           className={cn(
             'z-50 flex max-h-[min(var(--radix-popover-content-available-height),340px)] w-max min-w-[var(--radix-popover-trigger-width)] max-w-[min(520px,calc(100vw-24px))] flex-col overflow-hidden rounded-lg border bg-popover text-popover-foreground shadow-pop data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[side=bottom]:slide-in-from-top-1 data-[side=top]:slide-in-from-bottom-1',
-            popupClassName,
           )}
         >
           <div
@@ -669,7 +660,7 @@ export function ComboInput({
   const listId = `${id ?? auto}-list`
   const q = value.trim().toLowerCase()
   const exact = options.some((o) => String(o.value).toLowerCase() === q)
-  const shown = exact || !q ? options : options.filter((o) => defaultFilter(q, o))
+  const shown = exact || !q ? options : options.filter((o) => optionMatches(q, o))
   const visible = open && !disabled && shown.length > 0
   const pick = (o: Option) => {
     onChange?.(String(o.value))
@@ -765,7 +756,7 @@ export function ComboInput({
                 id={`${listId}-${i}`}
                 role="option"
                 aria-selected={String(o.value) === value}
-                title={o.title ?? (textOf(labelOf(o)) || undefined)}
+                title={textOf(labelOf(o)) || undefined}
                 className={cn(
                   'flex min-h-8 cursor-pointer items-center rounded-md px-2 text-sm',
                   i === active && 'bg-accent',

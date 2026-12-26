@@ -178,19 +178,6 @@ func (s *Service) list(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	order := "c.updated_at DESC,c.id"
-	switch params.Sort {
-	case "name":
-		order = "c.name_key,c.id"
-	case "-name":
-		order = "c.name_key DESC,c.id"
-	case "updatedAt":
-		order = "c.updated_at,c.id"
-	case "", "-updatedAt":
-	default:
-		httpx.FailField(w, "sort", "请按名称或更新时间排序")
-		return
-	}
 	filter := params.Filters["enabled"]
 	if filter != "" && filter != "true" && filter != "false" {
 		httpx.FailField(w, "filter[enabled]", "请选择启用或停用")
@@ -218,7 +205,7 @@ func (s *Service) list(w http.ResponseWriter, r *http.Request) {
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT c.id,c.revision,c.name,c.kind,c.enabled,c.purposes,c.url_enc,coalesce(octet_length(c.signing_enc),0)>0,c.updated_at,
  coalesce(t.id,''),coalesce(t.status,''),coalesce(t.message,''),coalesce(t.request_id,''),t.created_at,t.finished_at
- FROM notification_channels c`+currentTest+where+" ORDER BY "+order+" LIMIT $3 OFFSET $4", q, filter, params.PageSize, params.Offset())
+ FROM notification_channels c`+currentTest+where+" ORDER BY c.updated_at DESC,c.id LIMIT $3 OFFSET $4", q, filter, params.PageSize, params.Offset())
 	if err != nil {
 		respondError(w, r, err)
 		return

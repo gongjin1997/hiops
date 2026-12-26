@@ -16,17 +16,12 @@ export interface NumberInputProps {
   unit?: React.ReactNode
   placeholder?: string
   disabled?: boolean
-  readOnly?: boolean
-  autoFocus?: boolean
   /** 超出范围时是否在失去焦点时改到范围内（默认改）；表单里要让人看到出错提示的写 false */
   clampOnBlur?: boolean
   size?: 'sm' | 'default'
-  /** 失去焦点或回车时才回调（默认边输边回调） */
-  commitOnBlur?: boolean
   onEnter?: () => void
   id?: string
   className?: string
-  style?: React.CSSProperties
   'aria-invalid'?: boolean
   'aria-label'?: string
   'aria-describedby'?: string
@@ -56,12 +51,10 @@ export const NumberInput = React.forwardRef<HTMLInputElement, NumberInputProps>(
       precision,
       unit,
       disabled: own,
-      commitOnBlur,
       clampOnBlur = true,
       size = 'default',
       onEnter,
       className,
-      style,
       ...rest
     },
     ref,
@@ -108,7 +101,7 @@ export const NumberInput = React.forwardRef<HTMLInputElement, NumberInputProps>(
     }
 
     return (
-      <div className={cn('relative w-full', className)} style={style}>
+      <div className={cn('relative w-full', className)}>
         <input
           {...rest}
           ref={ref}
@@ -131,7 +124,6 @@ export const NumberInput = React.forwardRef<HTMLInputElement, NumberInputProps>(
             if (!/^\s*-?\d*\.?\d*\s*$/.test(v)) return
             typing.current = true
             setText(v)
-            if (commitOnBlur) return
             const n = parse(v)
             if (n === null) onChange?.(null)
             else if (n !== undefined && (!clampOnBlur || (n >= min && n <= max)))
@@ -143,7 +135,6 @@ export const NumberInput = React.forwardRef<HTMLInputElement, NumberInputProps>(
           }}
           onKeyDown={(e) => {
             if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
-              if (rest.readOnly) return
               e.preventDefault()
               const base = parse(text) ?? (Number.isFinite(min) ? min : 0)
               const next = fix(base + (e.key === 'ArrowUp' ? step : -step))

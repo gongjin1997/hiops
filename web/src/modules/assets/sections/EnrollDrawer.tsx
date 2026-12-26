@@ -288,11 +288,7 @@ function EnvironmentEnrollment({ env, open, prefill, onClose }: EnrollProps) {
       onSubmit={() => (issued ? close() : form.submit())}
     >
       <div className="flex flex-col gap-4">
-        <Steps
-          size="sm"
-          current={issued ? 1 : 0}
-          items={[{ title: E.step1 }, { title: E.step2 }]}
-        />
+        <Steps current={issued ? 1 : 0} items={[{ title: E.step1 }, { title: E.step2 }]} />
         {expired && <Notice type="warning">{msg.common.expired}</Notice>}
         {!issued ? (
           <Form

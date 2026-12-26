@@ -19,13 +19,8 @@ export interface Column<T> {
   align?: 'left' | 'center' | 'right'
   /** 单行显示、放不下用省略号；默认是，操作列除外 */
   ellipsis?: boolean
-  className?: string
-  /** 服务端支持排序的字段名；不写则不能排序 */
-  sortKey?: string
   /** 页面自己写的勾选列：手机卡片把它放在标题左边，不当成标题 */
   selection?: boolean
-  /** 能否在列设置里隐藏 */
-  hideable?: boolean
   /** 默认隐藏的次要列 */
   defaultHidden?: boolean
   /** 表格至少这么宽时才默认显示：宽屏多看几列，窄屏不挤。用户在列设置里选过的优先 */
@@ -79,8 +74,7 @@ export function resolveColumns<T>(
   const pinned = new Set<string>()
   if (first && !isActionColumn(first)) pinned.add(first.key)
   for (const c of columns) if (isActionColumn(c)) pinned.add(c.key)
-  const adjustable = (key: string) =>
-    !pinned.has(key) && columns.find((c) => c.key === key)?.hideable !== false
+  const adjustable = (key: string) => !pinned.has(key)
 
   // 中间的列按用户的顺序；代码里新加的列插在它前一列之后
   const middle = columns.filter((c) => !pinned.has(c.key))

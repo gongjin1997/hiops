@@ -47,15 +47,11 @@ const avatarColors = [
 ]
 
 export function Avatar({
-  src,
   name,
   size = 'default',
-  className,
 }: {
-  src?: string | null
   name?: string | null
   size?: keyof typeof avatarSizes
-  className?: string
 }) {
   const color =
     avatarColors[
@@ -63,19 +59,8 @@ export function Avatar({
     ]
   return (
     <AvatarPrimitive.Root
-      className={cn(
-        'relative flex shrink-0 overflow-hidden rounded-full',
-        avatarSizes[size],
-        className,
-      )}
+      className={cn('relative flex shrink-0 overflow-hidden rounded-full', avatarSizes[size])}
     >
-      {src && (
-        <AvatarPrimitive.Image
-          src={src}
-          alt={name ?? ''}
-          className="aspect-square size-full object-cover"
-        />
-      )}
       <AvatarPrimitive.Fallback
         className={cn('flex size-full items-center justify-center font-medium', color)}
       >
@@ -87,11 +72,10 @@ export function Avatar({
 }
 
 /* ---------- Spinner 加载 ---------- */
-export function Spinner({ className, label }: { className?: string; label?: React.ReactNode }) {
+export function Spinner({ className }: { className?: string }) {
   return (
     <span className="inline-flex items-center gap-2 text-sm text-muted-foreground">
       <Loader2 className={cn('size-4 animate-spin', className)} />
-      {label}
     </span>
   )
 }

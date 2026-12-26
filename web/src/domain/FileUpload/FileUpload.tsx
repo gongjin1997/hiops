@@ -48,7 +48,7 @@ function FileState({ item }: { item: UploadItem<unknown> }) {
 
 /** DESIGN.md「表格」。传输由调用方提供，切换环境、目标或表单时用 key 隔离会话。 */
 export function FileUpload<T = unknown>(props: FileUploadProps<T>) {
-  const { items, hint, disabled, notice, add, abort, retry, remove } = useFileUpload(props)
+  const { items, hint, notice, add, abort, retry, remove } = useFileUpload(props)
   const picker = useRef<HTMLInputElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
   const root = useRef<HTMLElement>(null)
@@ -56,13 +56,12 @@ export function FileUpload<T = unknown>(props: FileUploadProps<T>) {
   const hintId = useId()
   const noticeId = useId()
   const [dragging, setDragging] = useState(false)
-  const compact = props.variant === 'button'
 
   function dragOver(event: DragEvent) {
     event.preventDefault()
     if (!event.dataTransfer.types.includes('Files')) return
-    event.dataTransfer.dropEffect = disabled ? 'none' : 'copy'
-    setDragging(!disabled)
+    event.dataTransfer.dropEffect = 'copy'
+    setDragging(true)
   }
 
   function drop(event: DragEvent) {
@@ -81,7 +80,6 @@ export function FileUpload<T = unknown>(props: FileUploadProps<T>) {
 
   const choose = {
     ref: setTrigger,
-    disabled: !!disabled,
     onClick: () => picker.current?.click(),
     'aria-describedby': `${hintId} ${noticeId}`,
   }
@@ -101,9 +99,7 @@ export function FileUpload<T = unknown>(props: FileUploadProps<T>) {
         hidden
         type="file"
         ref={picker}
-        accept={props.accept}
         multiple={props.multiple ?? true}
-        disabled={!!disabled}
         onChange={(event) => {
           const files = Array.from(event.currentTarget.files ?? [])
           event.currentTarget.value = ''
@@ -122,27 +118,16 @@ export function FileUpload<T = unknown>(props: FileUploadProps<T>) {
         }}
         onDrop={drop}
       >
-        {compact ? (
-          <Button variant="outline" type="button" {...choose}>
-            {t.choose}
-          </Button>
-        ) : (
-          <button type="button" className={s.zone} aria-label={t.drop} {...choose}>
-            <Upload size={24} aria-hidden />
-            <span>{t.drop}</span>
-            <span id={hintId} className={s.hint}>
-              {hint}
-            </span>
-          </button>
-        )}
-        {compact && (
-          <p id={hintId} className={s.hint}>
+        <button type="button" className={s.zone} aria-label={t.drop} {...choose}>
+          <Upload size={24} aria-hidden />
+          <span>{t.drop}</span>
+          <span id={hintId} className={s.hint}>
             {hint}
-          </p>
-        )}
+          </span>
+        </button>
       </div>
       <p id={noticeId} role="status" className={s.notice}>
-        {disabled || notice}
+        {notice}
       </p>
       {!!items.length && (
         <ul className="mt-2">
@@ -179,7 +164,6 @@ export function FileUpload<T = unknown>(props: FileUploadProps<T>) {
                         <Button
                           variant="link"
                           aria-label={`${msg.common.retry} ${file.name}`}
-                          disabled={!!disabled}
                           onClick={(event) => {
                             event.currentTarget.closest('li')?.focus()
                             retry(item)

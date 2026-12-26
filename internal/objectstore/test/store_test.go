@@ -14,7 +14,7 @@ import (
 	"testing"
 )
 
-func TestDeleteObjectSignsEveryRequest(t *testing.T) {
+func TestDeleteObjectSignsTheRequest(t *testing.T) {
 	var methods []string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		path := r.URL.EscapedPath()
@@ -36,7 +36,7 @@ func TestDeleteObjectSignsEveryRequest(t *testing.T) {
 	if removed, err := p.DeleteObject(context.Background(), "", "app/ops/v1/a b.zip"); err != nil || !removed {
 		t.Fatal(removed, err)
 	}
-	if !reflect.DeepEqual(methods, []string{"HEAD", "DELETE"}) {
+	if !reflect.DeepEqual(methods, []string{"DELETE"}) {
 		t.Fatal(methods)
 	}
 }

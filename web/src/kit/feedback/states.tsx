@@ -188,10 +188,10 @@ export function Loading({
 }
 
 /** 整页加载：页面还没有任何内容时用。 */
-export function PageLoading({ rows = 8 }: { rows?: number }) {
+export function PageLoading() {
   return (
     <Panel>
-      <Loading rows={rows} />
+      <Loading rows={8} />
     </Panel>
   )
 }

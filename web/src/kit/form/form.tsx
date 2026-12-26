@@ -12,9 +12,7 @@ import type {
   NamePath,
   Rule,
 } from '@rc-component/form'
-import { CircleHelp } from 'lucide-react'
 import * as React from 'react'
-import { Tooltip } from '@/components/ui/tooltip'
 import { msg } from '@/i18n'
 import { cn } from '@/lib/utils'
 import { DisabledContext, useDisabled } from '../controls/disabled'
@@ -164,8 +162,6 @@ function FormRoot<V = unknown>({
 export interface FormItemProps<V = unknown> {
   name?: NamePath<V> | Path
   label?: React.ReactNode
-  /** 标签右侧的问号提示 */
-  tooltip?: React.ReactNode
   /** 控件下方一直显示的说明 */
   extra?: React.ReactNode
   /** 顶替错误文字的说明；配合 validateStatus 由页面自己控制 */
@@ -177,15 +173,11 @@ export interface FormItemProps<V = unknown> {
   noStyle?: boolean
   hidden?: boolean
   valuePropName?: string
-  trigger?: string
   validateTrigger?: string | string[] | false
   dependencies?: (string | number | (string | number)[])[]
   shouldUpdate?: boolean | ((prev: V, next: V) => boolean)
-  initialValue?: unknown
   normalize?: (value: never, prev: never, all: never) => unknown
-  getValueFromEvent?: (...args: never[]) => unknown
   getValueProps?: (value: never) => Record<string, unknown>
-  validateFirst?: boolean
   preserve?: boolean
   /** 标签指向的控件 id；字段没有 name、控件自带 id 时用 */
   htmlFor?: string
@@ -221,20 +213,16 @@ function FormItem<V = unknown>(props: FormItemProps<V>) {
     dependencies,
     shouldUpdate,
     valuePropName = 'value',
-    trigger = 'onChange',
     validateTrigger,
-    initialValue,
     normalize,
-    getValueFromEvent,
     getValueProps,
-    validateFirst,
     preserve,
     forField,
     ...shell
   } = props
-  const context = React.useContext(FieldContext) as unknown as {
+  const context = React.useContext(FieldContext) as unknown as RcFormInstance & {
     validateTrigger?: string | string[] | false
-  } & RcFormInstance
+  }
   const list = React.useContext(ListContext)
   const formId = React.useContext(FormIdContext)
   const parentErrors = React.useContext(NestedErrors)
@@ -263,13 +251,9 @@ function FormItem<V = unknown>(props: FormItemProps<V>) {
       dependencies={dependencies as never}
       shouldUpdate={shouldUpdate as never}
       valuePropName={valuePropName}
-      trigger={trigger}
       validateTrigger={validateTrigger ?? context.validateTrigger}
-      initialValue={initialValue}
       normalize={normalize as never}
-      getValueFromEvent={getValueFromEvent as never}
       getValueProps={getValueProps as never}
-      validateFirst={validateFirst}
       preserve={preserve}
       messageVariables={{ label: textOf(shell.label) || String(path[path.length - 1] ?? '') }}
     >
@@ -290,7 +274,7 @@ function FormItem<V = unknown>(props: FormItemProps<V>) {
           const next: Record<string, unknown> = { ...control }
           // 控件自己的事件也要照常触发
           for (const event of new Set([
-            trigger,
+            'onChange',
             ...triggers(validateTrigger ?? context.validateTrigger),
           ])) {
             const wired = control[event] as ((...a: unknown[]) => void) | undefined
@@ -376,7 +360,6 @@ function attachStatic(node: React.ReactNode, link: ControlLink): React.ReactNode
 
 export function ItemShell({
   label,
-  tooltip,
   extra,
   help,
   validateStatus,
@@ -393,7 +376,6 @@ export function ItemShell({
   ...data
 }: {
   label?: React.ReactNode
-  tooltip?: React.ReactNode
   extra?: React.ReactNode
   help?: React.ReactNode
   validateStatus?: 'error' | 'warning' | ''
@@ -455,17 +437,6 @@ export function ItemShell({
             <span aria-hidden className="text-destructive">
               *
             </span>
-          )}
-          {tooltip && (
-            <Tooltip content={tooltip}>
-              <button
-                type="button"
-                className="inline-flex rounded text-muted-foreground"
-                aria-label={typeof tooltip === 'string' ? tooltip : undefined}
-              >
-                <CircleHelp className="size-3.5" aria-hidden />
-              </button>
-            </Tooltip>
           )}
         </div>
       )}

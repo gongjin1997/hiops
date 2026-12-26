@@ -257,10 +257,7 @@ it('DEF-FE-01：两列并排时自适应列宽不写死 480px，已选应用后�
 
   const selects = container.querySelectorAll<HTMLElement>('[data-select]')
   expect(selects).toHaveLength(2)
-  for (const el of selects) {
-    expect(el.style.width).toBe('100%')
-    expect(el.style.maxWidth).toBe('100%')
-  }
+  for (const el of selects) expect(el.className).toContain('w-full')
 
   // 先选应用（触发清除按钮出现），再直接操作部署目标
   const appBox = screen.getByRole('combobox', { name: /应用/ })

@@ -55,15 +55,13 @@ DropdownMenuContent.displayName = 'DropdownMenuContent'
 export const DropdownMenuItem = React.forwardRef<
   React.ElementRef<typeof DropdownMenuPrimitive.Item>,
   React.ComponentPropsWithoutRef<typeof DropdownMenuPrimitive.Item> & {
-    inset?: boolean
     destructive?: boolean
   }
->(({ className, inset, destructive, ...props }, ref) => (
+>(({ className, destructive, ...props }, ref) => (
   <DropdownMenuPrimitive.Item
     ref={ref}
     className={cn(
       itemBase,
-      inset && 'pl-8',
       destructive &&
         'text-destructive focus:bg-destructive-soft focus:text-destructive [&_svg]:!text-destructive',
       className,
@@ -110,15 +108,11 @@ DropdownMenuRadioItem.displayName = 'DropdownMenuRadioItem'
 
 export const DropdownMenuLabel = React.forwardRef<
   React.ElementRef<typeof DropdownMenuPrimitive.Label>,
-  React.ComponentPropsWithoutRef<typeof DropdownMenuPrimitive.Label> & { inset?: boolean }
->(({ className, inset, ...props }, ref) => (
+  React.ComponentPropsWithoutRef<typeof DropdownMenuPrimitive.Label>
+>(({ className, ...props }, ref) => (
   <DropdownMenuPrimitive.Label
     ref={ref}
-    className={cn(
-      'px-2 py-1.5 text-xs font-medium text-muted-foreground',
-      inset && 'pl-8',
-      className,
-    )}
+    className={cn('px-2 py-1.5 text-xs font-medium text-muted-foreground', className)}
     {...props}
   />
 ))

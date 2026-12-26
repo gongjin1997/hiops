@@ -226,12 +226,10 @@ export function DiffViewer({
   before,
   after,
   language = 'text',
-  fill,
 }: {
   before: string
   after: string
   language?: CodeLanguage
-  fill?: boolean
 }) {
   const [wide, setWide] = useState(() => window.matchMedia('(min-width: 1200px)').matches)
   useEffect(() => {
@@ -245,7 +243,6 @@ export function DiffViewer({
       className={[
         'relative flex min-h-0 flex-col overflow-hidden rounded-md border border-border-strong bg-card',
         'border-border bg-muted',
-        fill ? s.fill : '',
       ].join(' ')}
       style={{ minHeight: 240 }}
     >

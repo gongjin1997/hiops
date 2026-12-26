@@ -1,4 +1,4 @@
-import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, ChevronsUpDown } from 'lucide-react'
+import { ChevronLeft, ChevronRight } from 'lucide-react'
 import * as React from 'react'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/misc'
@@ -11,22 +11,8 @@ import { cn } from '@/lib/utils'
 import { Checkbox } from '../controls/toggles'
 import { EmptyState, ErrorState, ForbiddenState, NoMatchState } from '../feedback/states'
 import { Panel, usePanelHeight, type PanelProps } from '../layout/panel'
-import { Select } from '../select/select'
-import {
-  Toolbar,
-  type BatchAction,
-  type MoreField,
-  type ToolbarBatch,
-  type ToolbarProps,
-} from '../toolbar/toolbar'
-import {
-  cellOf,
-  columnLabel,
-  FALLBACK_WIDTH,
-  isActionColumn,
-  resolveColumns,
-  type Column,
-} from './columns'
+import { Toolbar, type BatchAction, type ToolbarBatch, type ToolbarProps } from '../toolbar/toolbar'
+import { cellOf, FALLBACK_WIDTH, isActionColumn, resolveColumns, type Column } from './columns'
 import { ExpandButton, type Expansion } from './expansion'
 import { Pagination } from './pagination'
 import { PhoneCards } from './phone-cards'
@@ -82,8 +68,6 @@ export interface DataTableProps<T> {
   onPageChange?: (page: number, pageSize: number) => void
   /** 只能前后翻的数据（审计、执行记录），不显示总页数 */
   cursor?: { hasPrev: boolean; hasNext: boolean; onPrev: () => void; onNext: () => void }
-  sort?: string
-  onSortChange?: (sort: string) => void
   empty: {
     title: React.ReactNode
     description?: React.ReactNode
@@ -182,8 +166,6 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
     pageSize = 20,
     onPageChange,
     cursor,
-    sort,
-    onSortChange,
     empty,
     noMatch,
     selection,
@@ -266,11 +248,6 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
     style: { left: offset },
   })
 
-  const nextSort = (key: string) => {
-    if (sort === `-${key}`) return key
-    if (sort === key) return ''
-    return `-${key}`
-  }
   const header = (
     <thead>
       <tr>
@@ -306,42 +283,14 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
         )}
         {visible.map((c, i) => {
           const p = pin(c, i, true)
-          const dir =
-            c.sortKey && sort === c.sortKey
-              ? 'ascending'
-              : c.sortKey && sort === `-${c.sortKey}`
-                ? 'descending'
-                : undefined
-          const sortable = !!c.sortKey && !!onSortChange
           return (
             <th
               key={c.key}
               scope="col"
-              aria-sort={sortable ? (dir ?? 'none') : undefined}
               className={cn(headCell, pad, align(c), p.className)}
               style={p.style}
             >
-              {sortable ? (
-                <button
-                  type="button"
-                  className="group/sort -mx-1 inline-flex max-w-full items-center gap-1 rounded px-1 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
-                  onClick={() => onSortChange(nextSort(c.sortKey as string))}
-                >
-                  <span className="truncate">{c.title}</span>
-                  {dir === 'ascending' ? (
-                    <ArrowUp aria-hidden className="size-3.5 shrink-0 text-foreground" />
-                  ) : dir === 'descending' ? (
-                    <ArrowDown aria-hidden className="size-3.5 shrink-0 text-foreground" />
-                  ) : (
-                    <ChevronsUpDown
-                      aria-hidden
-                      className="size-3.5 shrink-0 opacity-40 group-hover/sort:opacity-100"
-                    />
-                  )}
-                </button>
-              ) : (
-                <span className="block truncate">{c.title}</span>
-              )}
+              <span className="block truncate">{c.title}</span>
             </th>
           )
         })}
@@ -444,7 +393,6 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
                       align(c),
                       cut ? 'truncate' : 'py-2',
                       p.className,
-                      c.className,
                     )}
                     style={p.style}
                   >
@@ -527,30 +475,6 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
     </>
   )
 
-  // 手机上看不到表头，能排序的列放进筛选面板
-  const sortable = phone && onSortChange ? columns.filter((c) => c.sortKey) : []
-  const sortField: MoreField | null = sortable.length
-    ? {
-        key: '__sort',
-        label: msg.common.sortLabel,
-        active: false,
-        node: (
-          <Select
-            aria-label={msg.common.sortLabel}
-            value={sort ?? ''}
-            onChange={(v) => onSortChange?.(v)}
-            options={[
-              { value: '', label: msg.common.sortDefault },
-              ...sortable.flatMap((c) => [
-                { value: `-${c.sortKey}`, label: msg.common.sortOption(columnLabel(c), true) },
-                { value: c.sortKey as string, label: msg.common.sortOption(columnLabel(c), false) },
-              ]),
-            ]}
-          />
-        ),
-      }
-    : null
-
   const settings =
     id && !phone ? (
       <>
@@ -579,13 +503,12 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
         }
       : undefined
   // 只有标题没有工具栏时，行高和列设置放进卡片头，不为两个图标单独占一行
-  const settingsInHead =
-    variant === 'panel' && !!panel?.title && !toolbar && !batch && !sortField && !!settings
+  const settingsInHead = variant === 'panel' && !!panel?.title && !toolbar && !batch && !!settings
   const head =
-    !settingsInHead && (toolbar || settings || batch || sortField) ? (
+    !settingsInHead && (toolbar || settings || batch) ? (
       <Toolbar
         {...toolbar}
-        moreFields={sortField ? [...(toolbar?.moreFields ?? []), sortField] : toolbar?.moreFields}
+        moreFields={toolbar?.moreFields}
         inset={inset}
         batch={batch}
         tools={

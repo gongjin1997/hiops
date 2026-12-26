@@ -9,30 +9,9 @@ import type {
 } from '@/api/schema'
 import { api, apiUrl, enc, request, type Query } from '@/lib/request/client'
 import { directory } from './deliveryFiles/model'
+import type { AuditEntry } from '@/domain/Audit/Audit'
 import { envRoleToLevel, normalizeEnvRole } from './util'
 import { rangeToQuery } from '@/kit'
-
-/** 统一审计记录（internal/audit UnifiedAuditEntry）。操作日志与环境审计共用。 */
-export interface AuditEntry {
-  id: number
-  projectId?: string
-  occurredAt: string
-  actorType: string
-  actorId: string
-  actorName: string
-  action: string
-  resourceType: string
-  resourceId: string
-  outcome: string
-  sourceIp: string
-  requestId: string
-  detail?: Record<string, unknown>
-  signature: string
-  signAlgorithm: string
-  signKeyId?: string
-  verified: boolean
-  verificationStatus: 'verified' | 'unsigned' | 'invalid' | string
-}
 
 export interface AuditPage {
   items: AuditEntry[]

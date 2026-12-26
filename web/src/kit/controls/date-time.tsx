@@ -77,7 +77,6 @@ export interface DateTimePickerProps {
   placeholder?: string
   /** 能选的最早、最晚日期（YYYY-MM-DD） */
   min?: string
-  max?: string
   /** 只到分钟（计划时间）；值仍是完整的秒，秒固定为 00 */
   minutes?: boolean
   disabled?: boolean
@@ -90,7 +89,7 @@ export interface DateTimePickerProps {
 
 /** 日期时间：可以直接输入，也可以点开日历选。 */
 export const DateTimePicker = React.forwardRef<HTMLInputElement, DateTimePickerProps>(
-  ({ value, onChange, placeholder, min, max, minutes, className, ...rest }, ref) => {
+  ({ value, onChange, placeholder, min, minutes, className, ...rest }, ref) => {
     const [open, setOpen] = React.useState(false)
     const show = (v: string | null | undefined) => (minutes ? (v ?? '').slice(0, 16) : (v ?? ''))
     const [text, setText] = React.useState(show(value))
@@ -98,8 +97,7 @@ export const DateTimePicker = React.forwardRef<HTMLInputElement, DateTimePickerP
       () => setText(minutes ? (value ?? '').slice(0, 16) : (value ?? '')),
       [value, minutes],
     )
-    const inRange = (v: string) =>
-      (!min || v.slice(0, 10) >= min) && (!max || v.slice(0, 10) <= max)
+    const inRange = (v: string) => !min || v.slice(0, 10) >= min
     const commit = () => {
       if (!text.trim()) {
         if (value) onChange?.(undefined)
@@ -165,10 +163,7 @@ export const DateTimePicker = React.forwardRef<HTMLInputElement, DateTimePickerP
             mode="single"
             selected={selected}
             defaultMonth={selected}
-            disabled={[
-              ...(min ? [{ before: dateOf(min) as Date }] : []),
-              ...(max ? [{ after: dateOf(max) as Date }] : []),
-            ]}
+            disabled={min ? { before: dateOf(min) as Date } : undefined}
             onSelect={(d) => d && onChange?.(`${dayText(d)} ${value?.slice(11) || '00:00:00'}`)}
           />
           <div className="flex items-center justify-between gap-2 border-t px-3 py-2">

@@ -6,8 +6,7 @@ import { msg } from '@/i18n'
 import { envApi } from '@/lib/env'
 import { api, enc, newIdempotencyKey } from '@/lib/request/client'
 import { isApiError } from '@/lib/request/errors'
-import type { ScheduleRecord } from './api'
-import N from './notificationMessages.json'
+import N from './messages.json'
 import {
   Button,
   CheckboxGroup,
@@ -24,10 +23,28 @@ import {
   useUnsavedGuard,
 } from '@/kit'
 
-const events = [
-  { value: 'succeeded', label: N.succeeded },
-  { value: 'failed', label: N.failed },
-]
+/** 按用途分两种：定时任务的执行结果、服务检查的告警 */
+const PURPOSES = {
+  task: {
+    collection: 'schedules',
+    events: [
+      { value: 'succeeded', label: N.task.succeeded },
+      { value: 'failed', label: N.task.failed },
+    ],
+    words: N.task,
+  },
+  alert: {
+    collection: 'checks',
+    events: [
+      { value: 'triggered', label: N.alert.triggered },
+      { value: 'recovered', label: N.alert.recovered },
+    ],
+    words: N.alert,
+  },
+}
+type Purpose = keyof typeof PURPOSES
+type Row = { id: string; name: string }
+
 const C = msg.common
 const channelTypes = new Map([
   ['webhook', 'Webhook'],
@@ -45,9 +62,9 @@ const sameSelection = (a: Binding, b: Binding) =>
 
 const status = (e: unknown) => (isApiError(e) ? e.status : undefined)
 
-async function channels(env: string, signal: AbortSignal) {
+async function channels(env: string, purpose: Purpose, signal: AbortSignal) {
   const response = await api.get<NotificationOptions>(envApi(env, '/notification-options'), {
-    query: { purpose: 'task' },
+    query: { purpose },
     signal,
   })
   if (!Array.isArray(response?.items)) throw new Error(N.readError)
@@ -71,7 +88,7 @@ async function channels(env: string, signal: AbortSignal) {
     }))
 }
 
-function binding(value: Binding) {
+function binding(value: Binding, events: { value: string }[]) {
   if (
     !Number.isSafeInteger(value?.revision) ||
     value.revision < 0 ||
@@ -114,10 +131,10 @@ function problem(error: unknown, retry?: () => void, text = N.readError) {
 }
 
 // 列表按用途决定是否显示入口。弹窗再次订阅并复核候选，独立等待候选和绑定两个请求。
-function useChannels(env: string, enabled = true) {
+function useChannels(env: string, purpose: Purpose, enabled = true) {
   return useQuery({
-    queryKey: [env, 'notification-options', 'task'],
-    queryFn: ({ signal }) => channels(env, signal),
+    queryKey: [env, 'notification-options', purpose],
+    queryFn: ({ signal }) => channels(env, purpose, signal),
     enabled,
     gcTime: 0,
     retry: false,
@@ -125,16 +142,17 @@ function useChannels(env: string, enabled = true) {
   })
 }
 
-export function useScheduleNotifications(
+export function useNotificationBinding<T extends Row>(
   env: string,
+  purpose: Purpose,
   enabled: boolean,
-  rows: ScheduleRecord[] | undefined,
-  canEdit: (row: ScheduleRecord) => boolean,
+  rows: T[] | undefined,
+  canEdit: (row: T) => boolean,
 ) {
   const [id, select] = useState<string>()
   const row = rows?.find((item) => item.id === id)
   const editable = !!row && canEdit(row)
-  const options = useChannels(env, enabled)
+  const options = useChannels(env, purpose, enabled)
   const refresh = () => {
     if (enabled) void options.refetch()
   }
@@ -160,7 +178,13 @@ export function useScheduleNotifications(
     // A pending overwrite confirmation belongs to this object and edit permission only.
     dialog: enabled && row && (
       <ConfirmProvider key={JSON.stringify([env, row.id, editable])}>
-        <BindingDialog env={env} row={row} editable={editable} close={() => select(undefined)} />
+        <BindingDialog
+          env={env}
+          purpose={purpose}
+          row={row}
+          editable={editable}
+          close={() => select(undefined)}
+        />
       </ConfirmProvider>
     ),
   }
@@ -168,20 +192,23 @@ export function useScheduleNotifications(
 
 function BindingDialog({
   env,
+  purpose,
   row,
   editable,
   close,
 }: {
   env: string
-  row: ScheduleRecord
+  purpose: Purpose
+  row: Row
   editable: boolean
   close: () => void
 }) {
-  const options = useChannels(env)
-  const path = envApi(env, `/schedules/${enc(row.id)}/notification-binding`)
+  const { collection, events, words } = PURPOSES[purpose]
+  const options = useChannels(env, purpose)
+  const path = envApi(env, `/${collection}/${enc(row.id)}/notification-binding`)
   const current = useQuery({
-    queryKey: [env, 'schedules', row.id, 'notification-binding'],
-    queryFn: async ({ signal }) => binding(await api.get<Binding>(path, { signal })),
+    queryKey: [env, collection, row.id, 'notification-binding'],
+    queryFn: async ({ signal }) => binding(await api.get<Binding>(path, { signal }), events),
     retry: false,
     gcTime: 0,
     refetchOnMount: 'always',
@@ -259,6 +286,7 @@ function BindingDialog({
         intent.current = { body: encoded, key: newIdempotencyKey() }
       const result = binding(
         await api.put<Binding>(path, body, { idempotencyKey: intent.current.key, signal }),
+        events,
       )
       if (signal.aborted) return
       if (result.revision !== body.revision + 1 || !sameSelection(result, body))
@@ -331,7 +359,7 @@ function BindingDialog({
     if (!editable)
       return (
         <div className="flex flex-col gap-4">
-          <Notice>{N.readonly}</Notice>
+          <Notice>{words.readonly}</Notice>
           {summary}
         </div>
       )
@@ -407,7 +435,7 @@ function BindingDialog({
                 )
               }
             >
-              {N.hint}
+              {words.hint}
             </Notice>
           )}
         </Form>

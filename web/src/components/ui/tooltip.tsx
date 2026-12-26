@@ -41,17 +41,15 @@ export function Tooltip({
   content,
   children,
   side,
-  delayDuration,
 }: {
   content: React.ReactNode
   children: React.ReactNode
   side?: 'top' | 'right' | 'bottom' | 'left'
-  delayDuration?: number
 }) {
   const provided = React.useContext(HasProvider)
   if (!content) return <>{children}</>
   const node = (
-    <TooltipRoot delayDuration={delayDuration}>
+    <TooltipRoot>
       <TooltipTrigger asChild>{children}</TooltipTrigger>
       <TooltipContent side={side}>{content}</TooltipContent>
     </TooltipRoot>

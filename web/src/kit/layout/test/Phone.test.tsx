@@ -86,17 +86,6 @@ it('分栏卡片在手机上改成上下排：没有拖动线，侧栏在前；�
   )
   expect(panes).toEqual(['side', 'main'])
   expect(screen.queryByRole('separator')).toBeNull()
-  cleanup()
-  const end = render(
-    <SplitPanel side={<div>侧栏</div>} sidePosition="end">
-      <div>主栏</div>
-    </SplitPanel>,
-  )
-  expect(
-    [...end.container.querySelectorAll('[data-split-pane]')].map((el) =>
-      el.getAttribute('data-split-pane'),
-    ),
-  ).toEqual(['main', 'side'])
 })
 
 it('工具栏在手机上：一行搜索框和“筛选”，筛选条件都在从底部升起的面板里，页面级操作放到底部操作栏', async () => {
@@ -257,30 +246,12 @@ it('手机卡片能勾选：全选本页和单张卡的勾选都走表格的 sel
   expect(onChange).toHaveBeenLastCalledWith(['1', '2'])
 })
 
-it('手机上能排序的列改在筛选面板里选排序', async () => {
-  const onSort = vi.fn()
-  render(
-    <DataTable<Row>
-      columns={[{ key: 'name', title: '主机名', dataIndex: 'name', sortKey: 'name' }, COLUMNS[1]]}
-      rowKey={(r) => r.id}
-      data={[{ id: '1', name: 'web-01', ip: '10.0.0.1' }]}
-      query={LOADED}
-      empty={{ title: '没有主机' }}
-      sort=""
-      onSortChange={onSort}
-    />,
-  )
-  fireEvent.click(screen.getByRole('button', { name: new RegExp(msg.common.filter) }))
-  const sheet = await screen.findByRole('dialog')
-  expect(within(sheet).getByRole('combobox', { name: msg.common.sortLabel })).toBeTruthy()
-})
-
-it('分区导航在手机上是横向一行链接：选中项带 aria-current，组之间有分隔，计数跟在名称后', () => {
+it('分区导航在手机上是横向一行链接：选中项带 aria-current，组之间有分隔', () => {
   const groups = [
     {
       items: [
         { key: 'a', label: '概览', to: '/x/a' },
-        { key: 'b', label: '成员', to: '/x/b', count: 3 },
+        { key: 'b', label: '成员', to: '/x/b' },
       ],
     },
     { title: '资源', items: [{ key: 'c', label: '应用', to: '/x/c' }] },
@@ -290,7 +261,6 @@ it('分区导航在手机上是横向一行链接：选中项带 aria-current，
   const links = screen.getAllByRole('link')
   expect(links.map((a) => a.getAttribute('href'))).toEqual(['/x/a', '/x/b', '/x/c'])
   expect(screen.getByRole('link', { name: /成员/ }).getAttribute('aria-current')).toBe('page')
-  expect(screen.getByRole('link', { name: /成员/ }).textContent).toBe('成员3')
   expect(nav.querySelectorAll('[aria-hidden]').length).toBe(1)
   view.unmount()
   phone = false

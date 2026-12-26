@@ -8,7 +8,6 @@ export interface Actor {
   name: string
   username: string
   isAdmin: boolean
-  role?: string
   subjectType?: 'user' | 'personal_token' | 'service_account'
 }
 

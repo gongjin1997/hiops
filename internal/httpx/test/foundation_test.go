@@ -55,13 +55,13 @@ func TestUnifiedErrorEnvelopeAndFailGate(t *testing.T) {
 func TestPaginationAndCursorParsing(t *testing.T) {
 	t.Parallel()
 
-	req := httptest.NewRequest("GET", "/api/v1/items?q=prod&sort=-updatedAt&page=3&pageSize=50&filter[status]=active&filter[env]=main", nil)
+	req := httptest.NewRequest("GET", "/api/v1/items?q=prod&page=3&pageSize=50&filter[status]=active&filter[env]=main", nil)
 	rec := httptest.NewRecorder()
 	p, ok := httpx.ReadPageParams(rec, req, 20, 200)
 	if !ok {
 		t.Fatalf("expected valid page params, got %d %s", rec.Code, rec.Body.String())
 	}
-	if p.Query != "prod" || p.Sort != "-updatedAt" || p.Page != 3 || p.PageSize != 50 || p.Offset() != 100 {
+	if p.Query != "prod" || p.Page != 3 || p.PageSize != 50 || p.Offset() != 100 {
 		t.Fatalf("unexpected page params: %+v", p)
 	}
 	if p.Filters["status"] != "active" || p.Filters["env"] != "main" {

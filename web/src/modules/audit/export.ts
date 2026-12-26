@@ -3,12 +3,13 @@ import { saveFile } from '@/lib/download'
 import { msg } from '@/i18n'
 import { api, type Query } from '@/lib/request/client'
 import type { Me, Navigation } from '@/lib/auth'
-import { current, identity, readPage, type EnvAuditEntry, type Scope } from './api'
+import type { AuditEntry } from '@/domain/Audit/Audit'
+import { current, identity, readPage, type Scope } from './api'
 import L from './messages.json'
 
 const T = msg.audit
 const header = [
-  L.count,
+  msg.audit.recordId,
   T.cols.time,
   L.actorType,
   T.cols.actor,
@@ -27,7 +28,7 @@ function cell(value: string) {
 }
 
 // 仅导出列表字段和校验状态。保留服务端时间的完整精度。
-export function csvLine(row: EnvAuditEntry) {
+export function csvLine(row: AuditEntry) {
   return [
     String(row.id),
     row.occurredAt,
