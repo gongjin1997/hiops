@@ -70,15 +70,6 @@ func TestReplacedMachinePostgres(t *testing.T) {
 	if err = scope(name); err != nil {
 		t.Fatalf("release target check: %v", err)
 	}
-	tx, err := envDB.BeginTx(t.Context(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	nodes, err := readRegisteredIACNodes(t.Context(), tx, "main", s.LegacyAppID(), "initial-admin", []string{name}, true)
-	_ = tx.Rollback()
-	if err != nil || nodes[name].Address != address {
-		t.Fatalf("deployment resolved %+v: %v", nodes, err)
-	}
 	var views struct{ Items []host.HostAssetView }
 	identityRequest(t, h, "GET", hosts, nil, admin, 200, &views)
 	for _, v := range views.Items {

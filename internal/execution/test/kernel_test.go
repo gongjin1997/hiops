@@ -19,7 +19,6 @@ import (
 
 	"hiops/internal/app"
 	delivwire "hiops/internal/delivery/wire"
-	"hiops/internal/deploy/contract"
 	"hiops/internal/execution"
 	"hiops/internal/httpx"
 	"hiops/internal/store"
@@ -396,93 +395,43 @@ func TestStepExecutorExtensibilityAndSSEStreamPostgres(t *testing.T) {
 	}
 }
 
-// TestServiceInstanceTargetLockAcrossDifferentTemplatesPostgres verifies P5-15 target lock:
-// Two DIFFERENT templates targeting the SAME (env, serviceName, host) -> second is REJECTED;
-// disjoint host -> allowed; once first finishes, original host succeeds again!
-func TestServiceInstanceTargetLockAcrossDifferentTemplatesPostgres(t *testing.T) {
+// Two runs may not work on one service instance (environment, service, host) at the same time.
+func TestServiceInstanceTargetLockPostgres(t *testing.T) {
 	ctx := context.Background()
 	th := newHarness(t)
-	envDB, err := th.srv.OpenEnvironmentDB(ctx, th.envID)
+	execSvc := th.srv.ExecutionService()
+	execSvc.Registry.MustRegister(&customProbeExecutor{typ: "lockProbe", hosts: true})
+	start := func(service, host string) (execution.Run, error) {
+		return execSvc.CreateRun(ctx, execution.CreateRunRequest{
+			EnvID: th.envID, Kind: execution.KindTemplate, Name: service + "@" + host, ServiceName: service, Actor: "admin",
+			Steps: []execution.StepSpec{{Key: "s1", Name: "部署", ExecutorType: "lockProbe", Input: json.RawMessage(`{"hosts":["` + host + `"]}`)}},
+		})
+	}
+	first, err := start("order-api", "host-1")
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, hSpec := range [][2]string{{"host-lock-1", "10.99.0.1"}, {"host-lock-2", "10.99.0.2"}} {
-		if _, err := th.db.ExecContext(ctx, `INSERT INTO node_agents(id,project_id,name,environment,address,token_hash) VALUES($1,$2,$3,'staging',$4,$5)`,
-			"node-"+hSpec[0], th.envID, hSpec[0], hSpec[1], "0000000000000000000000000000000000000000000000000000000000000000"); err != nil {
+	if _, err = start("order-api", "host-1"); !errors.Is(err, execution.ErrTargetLocked) {
+		t.Fatalf("second run on the same instance: %v", err)
+	}
+	for _, other := range [][2]string{{"order-api", "host-2"}, {"billing-api", "host-1"}} {
+		if _, err = start(other[0], other[1]); err != nil {
+			t.Fatalf("%s on %s is another instance: %v", other[0], other[1], err)
+		}
+	}
+	for range 10 {
+		if _, err = execSvc.AdvanceRun(ctx, first.ID); err != nil {
 			t.Fatal(err)
 		}
-	}
-
-	saveTpl := func(name string) string {
-		var out map[string]any
-		th.api(http.MethodPost, contract.Prefix+"/save", map[string]any{
-			"amName": name, "amVersion": "1.0.0", "amType": "app", "share": "N",
-			"steps": []map[string]any{
-				{
-					"stepType": "createStack", "stepName": "Catalog", "hostInfos": "${targetHosts}",
-					"groupId": "grp-" + name, "groupName": name, "port": 8089,
-					"processRule": name, "runUser": "ops", "workPath": "/opt/hiops/" + name, "logPath": "/opt/hiops/log",
-					"command": []map[string]any{{"name": "Check", "script": "ok"}},
-				},
-				{"stepType": "startStep", "stepName": "Start"},
-			},
-		}, nil, http.StatusOK, &out)
-		id, _ := out["data"].(string)
-		if id == "" {
-			t.Fatalf("save template %s failed: %+v", name, out)
+		if first, err = execSvc.GetRun(ctx, th.envID, first.ID); err != nil {
+			t.Fatal(err)
 		}
-		return id
+		if execution.IsTerminalStatus(first.Status) {
+			break
+		}
 	}
-	tplA := saveTpl("order-tpl-A")
-	tplB := saveTpl("order-tpl-B")
-
-	deployTpl := func(amID, jobName, svcName, host string) map[string]any {
-		var out map[string]any
-		th.api(http.MethodPost, httpx.LegacyPrefix+"/opsAppDeploy/api/deploy/deployApp", map[string]any{
-			"amId":        amID,
-			"jobName":     jobName,
-			"serviceName": svcName,
-			"regions":     "global",
-			"timeOut":     "600",
-			"inputParams": []map[string]any{
-				{"key": "targetHosts", "type": "hosts", "value": []map[string]any{{"hostName": host, "ip": "10.99.0.1"}}},
-			},
-		}, nil, http.StatusOK, &out)
-		return out
-	}
-
-	// 1. Deploy tplA for service "order-api" on host-1 -> accepted.
-	r1 := deployTpl(tplA, "job-a-1", "order-api", "host-lock-1")
-	job1, _ := r1["jobId"].(string)
-	if fmt.Sprint(r1["code"]) != "200" || job1 == "" {
-		t.Fatalf("first deploy tplA failed: %+v", r1)
-	}
-
-	// 2. Deploy DIFFERENT template tplB for SAME service "order-api" on SAME host-1 -> MUST BE REJECTED!
-	r2 := deployTpl(tplB, "job-b-conflict", "order-api", "host-lock-1")
-	if fmt.Sprint(r2["code"]) == "200" {
-		t.Fatalf("expected DIFFERENT template tplB on same service instance (order-api@host-lock-1) to be rejected, got %+v", r2)
-	}
-
-	// 3. Deploy tplB for SAME service "order-api" on DIFFERENT host-2 -> allowed!
-	r3 := deployTpl(tplB, "job-b-host2", "order-api", "host-lock-2")
-	if fmt.Sprint(r3["code"]) != "200" || fmt.Sprint(r3["jobId"]) == "" {
-		t.Fatalf("expected tplB on disjoint host-lock-2 to succeed, got %+v", r3)
-	}
-
-	// 4. Deploy tplB for DIFFERENT service "billing-api" on SAME host-1 -> allowed!
-	r4 := deployTpl(tplB, "job-b-other-svc", "billing-api", "host-lock-1")
-	if fmt.Sprint(r4["code"]) != "200" || fmt.Sprint(r4["jobId"]) == "" {
-		t.Fatalf("expected different service billing-api on host-lock-1 to succeed, got %+v", r4)
-	}
-
-	// 5. Once job1 finishes, deploying tplB for "order-api" on host-lock-1 succeeds!
-	if _, err := envDB.ExecContext(ctx, `UPDATE deploy_stacks SET payload=jsonb_set(payload,'{status}','"success"') WHERE family='dp_appmodel_job_t' AND id=$1`, job1); err != nil {
-		t.Fatal(err)
-	}
-	r5 := deployTpl(tplB, "job-b-after-done", "order-api", "host-lock-1")
-	if fmt.Sprint(r5["code"]) != "200" || fmt.Sprint(r5["jobId"]) == "" {
-		t.Fatalf("expected tplB on order-api@host-lock-1 after job1 finished to succeed, got %+v", r5)
+	if _, err = start("order-api", "host-1"); err != nil {
+		t.Fatalf("the instance is free after the first run ended with %s: %v", first.Status, err)
 	}
 }
 

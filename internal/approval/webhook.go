@@ -1,11 +1,5 @@
 package approval
 
-const (
-
-	// KindApprovalWebhook is the unified scheduler kind for approval webhook deliveries (P4-16).
-	KindApprovalWebhook = "approval.webhook"
-)
-
 // WebhookReconcileSchema extends approval_webhook_deliveries.status to allow 'reconcile'
 // ("待核对") when a worker crashes after starting an outbound request (方案 3.8, P4-16).
 const WebhookReconcileSchema = `

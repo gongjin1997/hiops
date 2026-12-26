@@ -122,10 +122,7 @@ func (s *Server) ResetStageArtifactDownloadsForTest() {
 	s.platformServer().stageArtifactDownloads.Store(0)
 }
 
-const (
-	legacyAPIV1Prefix = httpx.LegacyPrefix + "/api/v1"
-	legacyAgentPrefix = httpx.LegacyPrefix + "/api/v1/agent"
-)
+const ()
 
 func (options *Options) ConfigureConfigEnvironmentWorkKeys(raw string) error {
 	keys, err := environment.ParseConfigEnvironmentWorkKeys(raw)
@@ -1164,7 +1161,6 @@ func (s *Server) buildHandler() http.Handler {
 	flowSvc.RegisterSchedules(m)
 	observeSvc := s.ObserveService()
 	observeSvc.RegisterRoutes(m)
-	compatibility := s.registerCompatibilityWindow(m)
 	s.NotificationService().RegisterRoutes(m, s.routes)
 	s.registerSchedulerRoutes(m)
 	upgrade.LeftoverAPI{
@@ -1360,7 +1356,6 @@ func (s *Server) buildHandler() http.Handler {
 	notFoundAPI := func(w http.ResponseWriter, r *http.Request) { httpx.Fail(w, 404, "接口不存在") }
 	m.HandleFunc("/api/", notFoundAPI)
 	m.HandleFunc("/agent/", notFoundAPI)
-	m.HandleFunc(httpx.LegacyPrefix+"/", notFoundAPI)
 	m.Handle("/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		site, _ := r.Context().Value(siteHandlerKey{}).(http.Handler)
 		if site == nil {
@@ -1376,12 +1371,11 @@ func (s *Server) buildHandler() http.Handler {
 	}))
 	handler := auditpkg.RequestContextMiddleware(iamSvc.EnforceCSRF(observeSvc.Instrument(m)))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		compatibility.observe(r.URL.Path)
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "same-origin")
 		w.Header().Set("X-Frame-Options", "DENY")
 		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'")
-		if strings.HasPrefix(r.URL.Path, "/api/") || strings.HasPrefix(r.URL.Path, "/agent/") || strings.HasPrefix(r.URL.Path, httpx.LegacyPrefix+"/api/") {
+		if strings.HasPrefix(r.URL.Path, "/api/") || strings.HasPrefix(r.URL.Path, "/agent/") {
 			w.Header().Set("Cache-Control", "no-store")
 		}
 		if r.Method != "GET" && r.Method != "HEAD" {
@@ -1394,11 +1388,6 @@ func (s *Server) buildHandler() http.Handler {
 					return
 				}
 			}
-		}
-		if _, retired := retiredPath(r.URL.Path); retired {
-			w.Header().Set("Cache-Control", "no-store")
-			notFoundAPI(w, r)
-			return
 		}
 		handler.ServeHTTP(w, r)
 	})

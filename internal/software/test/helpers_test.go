@@ -8,15 +8,11 @@ import (
 )
 
 const (
-	Prefix           = software.Prefix
-	RecordPrefix     = software.RecordPrefix
-	RepositoryPrefix = software.RepositoryPrefix
-	TransferPrefix   = software.TransferPrefix
-	Schema           = software.Schema
-	RecordSchema     = software.RecordSchema
-	stagePrefix      = software.StagePrefix
-	stageMarker      = software.StageMarker
-	retention        = software.Retention
+	Schema       = software.Schema
+	RecordSchema = software.RecordSchema
+	stagePrefix  = software.StagePrefix
+	stageMarker  = software.StageMarker
+	retention    = software.Retention
 )
 
 var (

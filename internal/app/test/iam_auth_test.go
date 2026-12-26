@@ -16,8 +16,6 @@ import (
 	_ "github.com/lib/pq"
 	"golang.org/x/crypto/bcrypt"
 
-	"hiops/internal/testkit/previoushttp"
-
 	"io"
 	"math/big"
 	"net"
@@ -42,7 +40,6 @@ import (
 	"hiops/internal/iam/perm"
 	"hiops/internal/keyring"
 	"hiops/internal/openapi"
-	"hiops/internal/ops"
 	"hiops/internal/store"
 
 	// --- from auth_security_test.go ---
@@ -1126,7 +1123,6 @@ func runIntegrationMockLDAP(ln net.Listener) {
 	}
 }
 
-// --- from identity_test.go ---
 func TestSampleProjectRequiresLocalAccount(t *testing.T) {
 	dsn := os.Getenv("HIOPS_TEST_DATABASE_URL")
 	if dsn == "" {
@@ -1146,18 +1142,6 @@ func TestSampleProjectRequiresLocalAccount(t *testing.T) {
 	}
 	if _, ok := bootstrap["buildTime"]; !ok {
 		t.Fatalf("anonymous bootstrap missing buildTime: %v", bootstrap)
-	}
-	for _, retired := range []struct {
-		method, path string
-	}{
-		{"POST", httpx.LegacyPrefix + "/api/v1/demo"},
-		{"GET", httpx.LegacyPrefix + "/api/v1/sso/start"},
-		{"GET", httpx.LegacyPrefix + "/api/v1/sso/callback"},
-	} {
-		res := identityRequest(t, h, retired.method, retired.path, nil, nil, 404, nil)
-		if len(res.Result().Cookies()) != 0 {
-			t.Fatalf("retired endpoint issued a cookie: %s", retired.path)
-		}
 	}
 	identityRequest(t, h, "GET", httpx.APIV1Prefix+"/environments/main/nodes", nil, nil, 401, nil)
 	identityRequest(t, h, "POST", httpx.APIV1Prefix+"/login", map[string]string{"username": "demo", "password": password}, nil, 401, nil)
@@ -1471,7 +1455,6 @@ func TestProjectMembershipAndSessions(t *testing.T) {
 	do(b, "PUT", "/system/environments/main/members/unregistered", map[string]string{"role": "viewer"}, 404)
 }
 
-// --- from legacy_portal_identity_test.go ---
 func TestNativeAccountLifecycle(t *testing.T) {
 	dsn := os.Getenv("HIOPS_TEST_DATABASE_URL")
 	if dsn == "" {
@@ -1538,15 +1521,7 @@ func TestNativeAccountLifecycle(t *testing.T) {
 	adminLogin := login("admin", adminPass)
 	read(adminLogin, 200, nil)
 	admin := cookieOf(adminLogin)
-	for _, p := range []string{"/retired-sso/sso/login", "/retired-sso/sso/updateuser", "/retired-sso/sso/checkcode"} {
-		w := do("POST", p, map[string]string{"username": "admin", "password": adminPass}, nil)
-		if w.Code < 400 || len(w.Result().Cookies()) != 0 {
-			t.Fatalf("old login accepted: %s", p)
-		}
-	}
 	read(do("GET", httpx.APIV1Prefix+"/accounts", nil, nil), 401, nil)
-	read(do("GET", httpx.LegacyPrefix+"/api/v1/ui/header/user", nil, nil), 404, nil)
-	read(do("GET", httpx.LegacyPrefix+"/api/v1/ui/header/user", nil, admin), 404, nil)
 	read(do("GET", "/api/v1/me", nil, nil), 401, nil)
 	var profile struct {
 		User httpx.Actor `json:"user"`
@@ -1572,7 +1547,6 @@ func TestNativeAccountLifecycle(t *testing.T) {
 	if e := db.QueryRow("SELECT count(*) FROM iam_account_credentials WHERE user_id=$1", first.Account.ID).Scan(&codes); e != nil || codes != 0 {
 		t.Fatal("activation code stored", codes, e)
 	}
-	read(do("POST", httpx.LegacyPrefix+"/api/v1/account/activate", map[string]string{"code": strings.Repeat("a", 64), "password": "DeployEnv-91!" + strings.Repeat("部署环境", 19)}, nil), 404, nil)
 	read(login("deployer", first.TemporaryPassword), 401, nil)
 	password := "DeployEnv-92!" + strings.Repeat("部署环境", 19)
 	// Two first sign-ins with the same temporary password race to set the new one: exactly one wins.
@@ -1637,7 +1611,6 @@ func TestNativeAccountLifecycle(t *testing.T) {
 	}
 }
 
-// --- from tokens_service_accounts_test.go ---
 func TestPersonalAccessTokenLifecycleAndCapping(t *testing.T) {
 	db := openTestDB(t)
 	s, err := New(context.Background(), db, Options{
@@ -1789,7 +1762,7 @@ func TestPersonalAccessTokenLifecycleAndCapping(t *testing.T) {
 	callBearer("GET", "/api/v1/environments/main/releases", nil, pat.Token, "10.1.2.4", 401, nil)
 }
 
-func TestServiceAccountsAndConfigReadKeyMigration(t *testing.T) {
+func TestPersonalTokenReadsConfigFiles(t *testing.T) {
 	db := openTestDB(t)
 	credKey := strings.Repeat("42", 32)
 	s, err := New(context.Background(), db, Options{
@@ -1851,20 +1824,6 @@ func TestServiceAccountsAndConfigReadKeyMigration(t *testing.T) {
 		}
 	}
 
-	// 1. Z7: Service account management routes are retired and return 404.
-	doAdmin("GET", "/api/v1/system/service-accounts", nil, 404, nil)
-	doAdmin("POST", "/api/v1/system/service-accounts", map[string]any{
-		"name": "ci-reader", "description": "历史服务账号",
-	}, 404, nil)
-	doAdmin("PATCH", "/api/v1/system/service-accounts/sa-retired", map[string]any{"enabled": false}, 404, nil)
-	doAdmin("DELETE", "/api/v1/system/service-accounts/sa-retired", nil, 404, nil)
-	doAdmin("GET", "/api/v1/system/service-accounts/sa-retired/tokens", nil, 404, nil)
-	doAdmin("POST", "/api/v1/system/service-accounts/sa-retired/tokens", map[string]any{
-		"name": "ci-token", "expiresInDays": 90,
-	}, 404, nil)
-	doAdmin("DELETE", "/api/v1/system/service-accounts/sa-retired/tokens/tok-retired", nil, 404, nil)
-
-	// 2. Personal tokens read configuration files.
 	sealedFile, err := keyring.SealCredential(credKey, "config/cfg-file-1", "db.host=10.0.0.10\ndb.port=5432\n")
 	if err != nil {
 		t.Fatal(err)
@@ -1875,36 +1834,6 @@ func TestServiceAccountsAndConfigReadKeyMigration(t *testing.T) {
 	}
 	if _, err := envDB.Exec(`INSERT INTO config_file_revisions(file_id,revision,contents) VALUES('cfg-file-1',1,$1)`, sealedFile); err != nil {
 		t.Fatal(err)
-	}
-	sealedClient, err := keyring.SealCredential(credKey, "config-client/legacy-reader-1", "old-secret-value")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := envDB.Exec(`INSERT INTO config_client_keys(user_id,api_secret) VALUES('legacy-reader-1',$1)`, sealedClient); err != nil {
-		t.Fatal(err)
-	}
-
-	tx, err := envDB.BeginTx(context.Background(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	migrated, err := iamtoken.MigrateConfigClientKeysToServiceAccountsTx(context.Background(), tx, "main", "system")
-	if err != nil {
-		tx.Rollback()
-		t.Fatal(err)
-	}
-	if err := tx.Commit(); err != nil {
-		t.Fatal(err)
-	}
-	if len(migrated) != 1 || !strings.HasPrefix(migrated[0].Token, iamtoken.ServiceAccountTokenPrefix) {
-		t.Fatalf("expected 1 migrated config-client SA token, got %+v", migrated)
-	}
-	// Historical service-account tokens are rejected on bearer auth (401).
-	doBearer("GET", "/api/v1/environments/main/releases", migrated[0].Token, 401, nil)
-	doBearer("POST", "/api/v1/environments/main/configs", migrated[0].Token, 401, nil)
-	var remainingLegacy int
-	if err := envDB.QueryRow(`SELECT count(*) FROM config_client_keys`).Scan(&remainingLegacy); err != nil || remainingLegacy != 0 {
-		t.Fatalf("expected legacy config_client cleared, got count=%d err=%v", remainingLegacy, err)
 	}
 	// Personal access token of a read member can fetch config files via Bearer auth.
 	var pat iamtoken.TokenCreateResponse
@@ -1940,7 +1869,6 @@ func TestServiceAccountsAndConfigReadKeyMigration(t *testing.T) {
 	doBearer("GET", "/api/v1/environments/main/config-files/fetch?group=order-svc", pat.Token, 401, nil)
 }
 
-// --- from iam_permission_matrix_test.go ---
 var routeParamPattern = regexp.MustCompile(`\{([^}]+)\}`)
 
 func substituteMatrixPath(pattern string) string {
@@ -2194,23 +2122,6 @@ func TestIAMRoutePermissionMatrix(t *testing.T) {
 		}
 	}
 
-	// Verify the retired read/write surface cannot be revived by any role.
-	for _, method := range []string{"GET", "POST", "PUT", "DELETE"} {
-		for _, a := range actors {
-			req := httptest.NewRequest(method, ops.BasicPrefix+"/script", nil)
-			if a.cookie != nil {
-				req.AddCookie(a.cookie)
-			}
-			if a.bearer != "" {
-				req.Header.Set("Authorization", "Bearer "+a.bearer)
-			}
-			rec := httptest.NewRecorder()
-			h.ServeHTTP(rec, req)
-			if rec.Code != 404 {
-				t.Errorf("retired scripts %s %s got %d", method, a.label, rec.Code)
-			}
-		}
-	}
 	// Script removal is a revocation in the current contract.
 	for method, path := range map[string]string{"GET": "/ops/scripts", "POST": "/ops/scripts", "PUT": "/ops/scripts/{scriptId}", "REVOKE": "/ops/scripts/{scriptId}/actions/revoke"} {
 		verb := method
@@ -2366,7 +2277,6 @@ func TestZ3SimplifiedLevelAuthzAndPortalMappingPostgres(t *testing.T) {
 		level    string
 		platform bool
 	}{{pAdminCookie, "manage", true}, {manageCookie, "manage", false}, {operateCookie, "operate", false}, {readCookie, "read", false}} {
-		identityRequest(t, h, "GET", httpx.LegacyPrefix+"/system/api/login", nil, test.cookie, 404, nil)
 		var current mePermsResp
 		identityRequest(t, h, "GET", "/api/v1/me?environment=main", nil, test.cookie, 200, &current)
 		if current.Level != test.level || current.IsPlatformAdmin != test.platform {
@@ -2386,10 +2296,6 @@ func TestIAMNavigationAndMenuManagementNoVisibility(t *testing.T) {
 	adminCookie := identityCookie(identityRequest(t, h, "POST", "/api/v1/login", map[string]string{
 		"username": "admin", "password": "menu-iam-password-01",
 	}, nil, 200, nil))
-
-	// 1. Legacy menu visibility-options endpoint is retired (ISS-18): 404 regardless of login.
-	identityRequest(t, h, "GET", httpx.LegacyPrefix+"/system/api/menu/visibility-options", nil, nil, 404, nil)
-	identityRequest(t, h, "GET", httpx.LegacyPrefix+"/system/api/menu/visibility-options", nil, adminCookie, 404, nil)
 
 	// 2. GET /api/v1/system/menus returns 56 canonical items (11 top-level + 45 second-level, including delivery.versions), no visibility field.
 	var menuResp struct {
@@ -3139,7 +3045,7 @@ func TestOpenAPIContractISS24AndTypeScriptSyncPostgres(t *testing.T) {
 	}
 }
 
-func TestLegacyWriteRouteGuardAndMultiSubjectTypeMatrixPostgres(t *testing.T) {
+func TestWritesByMembersAndTokensPostgres(t *testing.T) {
 	db := openTestDB(t)
 	s, err := New(context.Background(), db, Options{
 		AdminPassword: "Matrix-Subject-Pass!2026",
@@ -3150,39 +3056,11 @@ func TestLegacyWriteRouteGuardAndMultiSubjectTypeMatrixPostgres(t *testing.T) {
 	}
 	h := s.Handler(nil)
 
-	// 1. Validate every declared legacy write route has a valid scope and valid code-defined permission.
-	legacySpecs := previoushttp.LegacyWriteRouteSpecs()
-	if len(legacySpecs) < 100 {
-		t.Fatalf("expected comprehensive legacy write route registry (>=100 entries), got %d", len(legacySpecs))
-	}
-	for _, spec := range legacySpecs {
-		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, httptest.NewRequest(spec.Method, substituteMatrixPath(spec.Pattern), nil))
-		if rec.Code != 404 {
-			t.Fatalf("retired write %s %s = %d", spec.Method, spec.Pattern, rec.Code)
-		}
-
-		if spec.Method == "" || spec.Pattern == "" || spec.Scope == "" {
-			t.Fatalf("incomplete legacy write spec: %+v", spec)
-		}
-		if spec.Scope != httpx.ScopeAuthenticated {
-			perms := spec.EffectivePermissions()
-			if len(perms) == 0 {
-				t.Fatalf("legacy write route %s %s has no declared permission", spec.Method, spec.Pattern)
-			}
-			for _, p := range perms {
-				if !perm.ValidPermission(p) {
-					t.Fatalf("legacy write route %s %s declares unknown permission %q", spec.Method, spec.Pattern, p)
-				}
-			}
-		}
-	}
-
 	adminCookie := identityCookie(identityRequest(t, h, "POST", "/api/v1/login", map[string]string{
 		"username": "admin", "password": "Matrix-Subject-Pass!2026",
 	}, nil, 200, nil))
 
-	// Provision a read user and an operate user (with personal token) via /members; verify retired SA/bindings return 404.
+	// Provision a read user and an operate user (with personal token) via /members.
 	provisionUser := func(username, level string) (string, *http.Cookie) {
 		var created struct {
 			Account           struct{ ID string }
@@ -3205,17 +3083,6 @@ func TestLegacyWriteRouteGuardAndMultiSubjectTypeMatrixPostgres(t *testing.T) {
 	_, viewerCookie := provisionUser("mx-leg-viewer", "read")
 	opID, opCookie := provisionUser("mx-leg-oper", "operate")
 
-	// Issue a personal access token (Z3: PAT inherits owner's operate level).
-	var patNarrow struct {
-		Token string `json:"token"`
-	}
-	identityRequest(t, h, "POST", "/api/v1/me/tokens", map[string]any{
-		"name":             "narrow-read-pat",
-		"expiresInDays":    30,
-		"scopeEnvs":        []string{"main"},
-		"scopePermissions": []string{perm.PermDeliveryProjectRead, perm.PermOpsRecordRead},
-	}, opCookie, 201, &patNarrow)
-
 	// Issue a personal access token for the operator.
 	var patWrite struct {
 		Token string `json:"token"`
@@ -3227,24 +3094,10 @@ func TestLegacyWriteRouteGuardAndMultiSubjectTypeMatrixPostgres(t *testing.T) {
 		"scopePermissions": []string{perm.PermDeliveryProjectWrite, perm.PermOpsRecordRead, perm.PermConfigFileWrite},
 	}, opCookie, 201, &patWrite)
 
-	// Z7: service account and system bindings routes are retired (404).
-	identityRequest(t, h, "POST", "/api/v1/system/service-accounts", map[string]any{
-		"name": "mx-sa-oper", "description": "matrix test service account",
-	}, adminCookie, 404, nil)
-	identityRequest(t, h, "POST", "/api/v1/system/bindings", map[string]any{
-		"subjectType": perm.SubjectServiceAccount,
-		"subjectId":   "sa-retired",
-		"role":        perm.RoleEnvOperator,
-		"scopeType":   perm.ScopeEnvironment,
-		"scopeEnvId":  "main",
-	}, adminCookie, 404, nil)
-	identityRequest(t, h, "POST", "/api/v1/system/service-accounts/sa-retired/tokens", map[string]any{
-		"name": "mx-sa-token", "expiresInDays": 30,
-	}, adminCookie, 404, nil)
 	const retiredSAID = "sa-retired-probe"
 	const retiredSAToken = iamtoken.ServiceAccountTokenPrefix + "retired-disabled-token"
 
-	// 2. Verify store.AuthorizeChange strictly isolates service_account from user memberships.
+	// 1. Verify store.AuthorizeChange strictly isolates service_account from user memberships.
 	tx, err := db.BeginTx(context.Background(), nil)
 	if err != nil {
 		t.Fatal(err)
@@ -3268,7 +3121,7 @@ func TestLegacyWriteRouteGuardAndMultiSubjectTypeMatrixPostgres(t *testing.T) {
 	}
 	_ = tx.Rollback()
 
-	// 3. Test representative current write routes across user cookie, personal_token, and retired SA token.
+	// 2. Test representative write routes across user cookie, personal_token, and retired SA token.
 	callWrite := func(method, target, body string, cookie *http.Cookie, bearer string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(method, target, strings.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")
@@ -3293,7 +3146,6 @@ func TestLegacyWriteRouteGuardAndMultiSubjectTypeMatrixPostgres(t *testing.T) {
 	if rec := callWrite("POST", "/api/v1/environments/main/delivery/projects", `{}`, nil, retiredSAToken); rec.Code != http.StatusUnauthorized {
 		t.Fatalf("service account token expected 401 on current project create, got %d %s", rec.Code, rec.Body.String())
 	}
-	_ = patNarrow
 
 	// Operator (cookie or PAT) MUST be denied on current platform upgrade write (requires system.upgrade:execute).
 	if rec := callWrite("POST", "/api/v1/system/upgrades/actions/start", `{}`, opCookie, ""); rec.Code != http.StatusForbidden {

@@ -1,7 +1,6 @@
 package app_test
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -9,19 +8,16 @@ import (
 	"fmt"
 	"hiops/internal/agent"
 	"hiops/internal/app"
+	"sync/atomic"
 
 	"hiops/internal/delivery/engineering"
-	"hiops/internal/delivery/preparation"
 	"hiops/internal/delivery/workflow"
 
 	"hiops/internal/deploy/apicall"
-	"hiops/internal/httpx"
 	"hiops/internal/observe"
 	"hiops/internal/store"
 
 	delivwire "hiops/internal/delivery/wire"
-	"hiops/internal/deploy/contract"
-	"io/fs"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -41,319 +37,15 @@ func recSuccess(r portalInput) bool { return r["code"] == "200" }
 
 // A release-mode service whose bound release cannot be registered fails with the release's own
 // reason, and duplicate or padded node IDs in the binding are tidied instead of breaking it.
-func TestEngineeringReleaseBindingNamesTheReason(t *testing.T) {
-	db := environmentTestDB(t)
-	ctx := context.Background()
-	opts := Options{AdminPassword: testEnvironmentPassword, EnvironmentDSN: os.Getenv("HIOPS_TEST_DATABASE_URL")}
-	s, e := New(ctx, db, opts)
-	if e != nil {
-		t.Fatal(e)
-	}
-	defer s.Close()
-	envDB := mainEnvDB(t, s)
-	h := s.Handler(nil)
-	admin := loginProjectionUser(t, h, "admin")
-	exec := func(q string, args ...any) {
-		t.Helper()
-		if _, e := envDB.Exec(q, args...); e != nil {
-			t.Fatal(e)
-		}
-	}
-	artifact := []byte("engineering binding artifact\n")
-	exec("INSERT INTO node_agents(id,project_id,name,environment,address,token_hash) VALUES('binding-node','main','绑定节点','staging','fixture',$1)", releaseHash([]byte(strings.Repeat("26", 32))))
-	exec("INSERT INTO node_agents(id,project_id,name,environment,address,token_hash) VALUES('elsewhere-node','main','别处节点','development','fixture',$1)", releaseHash([]byte(strings.Repeat("27", 32))))
-	exec("INSERT INTO config_files(id,appid,project_id,group_name,environment,file_name,file_kind,current_version) VALUES('bind-key','main','main','staging','staging','Binding settings','release',1)")
-	exec("INSERT INTO config_file_revisions(file_id,revision,version_id,contents,content_encoding) VALUES('bind-key',1,'bind-config',convert_to('a=1','UTF8'),'utf8')")
-	exec("INSERT INTO software_artifacts(id,project_id,app_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,storage_location,source,body) VALUES('bind-artifact','main','main','release','binding','1','payload',$1,octet_length($2::bytea),'inline','inline://bind-artifact','Release',$2::bytea)", releaseHash(artifact), artifact)
-	exec("INSERT INTO delivery_projects(id,name,version) VALUES('bind','工程','1'),('bind2','工程二','1')")
-	addService := func(project, id string, nodes []string) {
-		t.Helper()
-		binding := portalInput{"goRelease": portalInput{"name": "rollout " + id, "application": "demo", "environment": "staging", "artifactId": "bind-artifact", "configVersionId": "bind-config", "nodeIds": nodes}}
-		raw, _ := json.Marshal(binding)
-		exec(`INSERT INTO delivery_service_logs(id,project_id,service_id,service_name,template_name,app_id,deploy_type,deploy_level,batch_id,status,deploy_parameter)
- VALUES($1::text,$3,'tpl-'||$1::text,'应用'||$1::text,'应用','demo','iac','M1',1,'suspend',$2)`, id, string(raw), project)
-	}
-	addService("bind", "tidy", []string{"binding-node", " binding-node ", ""})
-	addService("bind2", "elsewhere", []string{"binding-node", "elsewhere-node"})
-	call := func(op string) {
-		t.Helper()
-		var out portalInput
-		identityRequest(t, h, "POST", engineeringServiceAPI+"/"+op, nil, admin, 200, &out)
-		if !recSuccess(out) {
-			t.Fatal(op, out)
-		}
-	}
-	call("start?projectId=bind")
-	call("start?projectId=bind2")
-	for range 3 {
-		call("schedule")
-		if _, err := s.SchedulerRunner().DrainKindForTest(ctx, engineering.KindEngineeringRun, 6); err != nil {
-			t.Fatal(err)
-		}
-	}
-	var release string
-	if e = envDB.QueryRow("SELECT coalesce(callback_parameter::jsonb->>'releaseId','') FROM delivery_service_logs WHERE id='tidy'").Scan(&release); e != nil || release == "" {
-		t.Fatalf("binding with a repeated node did not register a release: %q %v", release, e)
-	}
-	var nodes int
-	if e = db.QueryRow("SELECT count(*) FROM release_tasks WHERE release_id=$1", release).Scan(&nodes); e != nil || nodes != 1 {
-		t.Fatalf("repeated node was not tidied: %d %v", nodes, e)
-	}
-	var status, message string
-	if e = envDB.QueryRow("SELECT status,coalesce(deploy_result::jsonb->>'message','') FROM delivery_service_logs WHERE id='elsewhere'").Scan(&status, &message); e != nil {
-		t.Fatal(e)
-	}
-	if status != "fail" || !strings.Contains(message, "Go 发布未能登记") || !strings.Contains(message, "属于 development 环境") {
-		t.Fatalf("failed binding did not name the reason: %s %q", status, message)
-	}
-	// The failed service paused bind2's schedule; the pause says which service stopped it and why.
-	var runType, pauseReason string
-	if e = envDB.QueryRow("SELECT run_type,pause_reason FROM delivery_project_schedules WHERE project_id='bind2'").Scan(&runType, &pauseReason); e != nil {
-		t.Fatal(e)
-	}
-	if runType != "paused/runBatch" || !strings.Contains(pauseReason, "应用elsewhere") || !strings.Contains(pauseReason, "属于 development 环境") {
-		t.Fatalf("paused schedule did not keep its reason: %s %q", runType, pauseReason)
-	}
-	var logs portalInput
-	identityRequest(t, h, "GET", delivwire.Prefix+"/service/log?projectId=bind2", nil, admin, 200, &logs)
-	if !strings.Contains(fmt.Sprint(logs["data"]), "pauseReason:服务「应用elsewhere」失败") {
-		t.Fatalf("service log list did not show the pause reason: %v", logs)
-	}
-	call("start?projectId=bind2")
-	if e = envDB.QueryRow("SELECT run_type,pause_reason FROM delivery_project_schedules WHERE project_id='bind2'").Scan(&runType, &pauseReason); e != nil || runType != "runBatch" || pauseReason != "" {
-		t.Fatalf("restarting the schedule kept the old pause: %s %q %v", runType, pauseReason, e)
-	}
-	// Cancelling a batch that has already ended is not an error.
-	var cancelled portalInput
-	identityRequest(t, h, "POST", engineeringAPI+"/cancel/batch?projectId=bind2", nil, admin, 200, &cancelled)
-	if !recSuccess(cancelled) {
-		t.Fatal("cancelling an ended batch failed", cancelled)
-	}
-}
-
-func TestEngineeringSchedulerInstallsBoundArtifactOnNode(t *testing.T) {
-	db := environmentTestDB(t)
-	ctx := context.Background()
-	opts := Options{AdminPassword: testEnvironmentPassword, EnvironmentDSN: os.Getenv("HIOPS_TEST_DATABASE_URL")}
-	s, e := New(ctx, db, opts)
-	if e != nil {
-		t.Fatal(e)
-	}
-	defer s.Close()
-	envDB := mainEnvDB(t, s)
-	h := s.Handler(nil)
-	admin := loginProjectionUser(t, h, "admin")
-	exec := func(q string, args ...any) {
-		t.Helper()
-		if _, e := envDB.Exec(q, args...); e != nil {
-			t.Fatal(e)
-		}
-	}
-	artifact := []byte("verified native engineering artifact\n")
-	config := "priority=engineering\n"
-	nodeToken := strings.Repeat("25", 32)
-	exec("INSERT INTO node_agents(id,project_id,name,environment,address,token_hash) VALUES('engineering-node','main','原工程目标','staging','fixture',$1)", releaseHash([]byte(nodeToken)))
-	exec("INSERT INTO config_files(id,appid,project_id,group_name,environment,file_name,file_kind,current_version) VALUES('eng-key','main','main','staging','staging','Engineering settings','release',1)")
-	exec("INSERT INTO config_file_revisions(file_id,revision,version_id,contents,content_encoding) VALUES('eng-key',1,'eng-config',convert_to($1,'UTF8'),'utf8')", config)
-	exec("INSERT INTO software_artifacts(id,project_id,app_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,storage_location,source,body) VALUES('eng-artifact','main','main','release','engineering','1','payload',$1,octet_length($2::bytea),'inline','inline://eng-artifact','Release',$2::bytea)", releaseHash(artifact), artifact)
-	exec("INSERT INTO delivery_projects(id,name,version) VALUES('eng','工程','1')")
-	binding := portalInput{"goRelease": portalInput{"name": "rollout", "application": "demo", "environment": "staging", "artifactId": "eng-artifact", "configVersionId": "eng-config", "nodeIds": []string{"engineering-node"}}}
-	raw, _ := json.Marshal(binding)
-	exec(`INSERT INTO delivery_service_logs(id,project_id,service_id,service_name,template_name,app_id,deploy_type,deploy_level,batch_id,status,deploy_parameter)
- VALUES('service','eng','tpl','应用','应用','demo','iac','M1',1,'suspend',$1)`, string(raw))
-	call := func(op string, body any, wanted bool) portalInput {
-		t.Helper()
-		var out portalInput
-		identityRequest(t, h, "POST", engineeringServiceAPI+"/"+op, body, admin, 200, &out)
-		if recSuccess(out) != wanted {
-			t.Fatal(op, out)
-		}
-		return out
-	}
-	scheduleAndDrain := func() {
-		t.Helper()
-		call("schedule", nil, true)
-		if _, err := s.SchedulerRunner().DrainKindForTest(ctx, engineering.KindEngineeringRun, 4); err != nil {
-			t.Fatalf("drain engineering.run after async schedule: %v", err)
-		}
-	}
-	call("start?projectId=eng", nil, true)
-	scheduleAndDrain()
-	scheduleAndDrain()
-	var release string
-	if e = envDB.QueryRow("SELECT callback_parameter::jsonb->>'releaseId' FROM delivery_service_logs WHERE id='service'").Scan(&release); e != nil || release == "" {
-		t.Fatal(release, e)
-	}
-	call("retry?id=service", nil, false)
-	var cancelled portalInput
-	identityRequest(t, h, "POST", engineeringAPI+"/cancel/batch?projectId=eng", nil, admin, 200, &cancelled)
-	if !recSuccess(cancelled) {
-		t.Fatal(cancelled)
-	}
-	var releaseState string
-	if e = db.QueryRow("SELECT status FROM release_records WHERE id=$1", release).Scan(&releaseState); e != nil || releaseState != "cancelled" {
-		t.Fatal("engineering cancel did not reach the native release", releaseState, e)
-	}
-	call("goon?id=service", nil, true)
-	var serviceState string
-	if e = envDB.QueryRow("SELECT status FROM delivery_service_logs WHERE id='service'").Scan(&serviceState); e != nil || serviceState != "cancel" {
-		t.Fatal("engineering cancel did not preserve the native receipt", serviceState, e)
-	}
-	cancelledRelease := release
-	call("retry?id=service", nil, true)
-	scheduleAndDrain()
-	if e = envDB.QueryRow("SELECT callback_parameter::jsonb->>'releaseId' FROM delivery_service_logs WHERE id='service'").Scan(&release); e != nil ||
-		release == "" || release == cancelledRelease {
-		t.Fatal("permitted retry did not create a distinct deployment", release, e)
-	}
-	if _, err := envDB.Exec("DELETE FROM delivery_service_logs WHERE id='service'"); err == nil {
-		t.Fatal("running engineering evidence was deleted")
-	}
-	api := httptest.NewServer(h)
-	defer api.Close()
-	root := t.TempDir()
-	if err := os.Chmod(root, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	agentCtx, stop := context.WithCancel(ctx)
-	done := make(chan error, 1)
-	go func() {
-		done <- agent.Run(agentCtx, agent.Options{Root: root, ServerURL: api.URL, NodeID: "engineering-node", Token: nodeToken, PollInterval: 30 * time.Millisecond})
-	}()
-	defer func() {
-		stop()
-		select {
-		case e := <-done:
-			if e != nil {
-				t.Error(e)
-			}
-		case <-time.After(3 * time.Second):
-			t.Error("node did not stop")
-		}
-	}()
-	deadline := time.Now().Add(18 * time.Second)
-	state := ""
-	for time.Now().Before(deadline) {
-		if e = db.QueryRow("SELECT status FROM release_records WHERE id=$1", release).Scan(&state); e != nil {
-			t.Fatal(e)
-		}
-		if state == "succeeded" || state == "failed" {
-			break
-		}
-		time.Sleep(40 * time.Millisecond)
-	}
-	if state != "succeeded" {
-		t.Fatalf("native release %s", state)
-	}
-	out := call("goon?id=service", nil, true)
-	if !strings.Contains(fmt.Sprint(out["data"]), "success") {
-		t.Fatal("published receipt did not see successful node install", out)
-	}
-	installedFile, installedConfig := false, false
-	e = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if d.Type().IsRegular() {
-			b, e := os.ReadFile(path)
-			if e != nil {
-				return e
-			}
-			if bytes.Equal(b, artifact) {
-				installedFile = true
-			}
-			if string(b) == config {
-				installedConfig = true
-			}
-		}
-		return nil
-	})
-	if e != nil || !installedFile || !installedConfig {
-		t.Fatalf("node bytes %v %v %v", installedFile, installedConfig, e)
-	}
-	// A pre-upgrade engineering release reports releaseId, not a stack jobId.
-	// Check the actual installation above, not just the service's success flag.
-	if _, err := db.Exec(`INSERT INTO delivery_product_versions(id,product,version,format_version,scope,env_id,manifest_sha256)
-VALUES ('old-version','prior-product','1',1,'env_local','main',repeat('a',64));
-INSERT INTO delivery_version_services(id,version_id,service_name,app) VALUES ('old-service','old-version','应用','demo')`); err != nil {
-		t.Fatal(err)
-	}
-	bootstrap := func(wantInserted, wantSkipped int) {
-		t.Helper()
-		var got struct{ Inserted, Skipped int }
-		identityRequest(t, s.Handler(nil), "POST", testNativeAPI+"/environments/main/site/inventory/bootstrap-inferred", portalInput{"product": "prior-product"}, admin, 200, &got)
-		if got.Inserted != wantInserted || got.Skipped != wantSkipped {
-			t.Fatalf("release inference=%+v, want %d/%d", got, wantInserted, wantSkipped)
-		}
-	}
-	// The callback alone is insufficient. Keep the original agent receipt
-	// intact for the positive case and subsequent lifecycle checks.
-	var original string
-	if err := envDB.QueryRow("SELECT callback_parameter FROM delivery_service_logs WHERE id='service'").Scan(&original); err != nil {
-		t.Fatal(err)
-	}
-	for _, invalid := range []string{
-		"malformed",
-		`{"releaseId":"missing"}`,
-		`{"releaseId":"` + cancelledRelease + `"}`,
-		`{"releaseId":"` + release + `","jobId":"other"}`,
-	} {
-		exec("UPDATE delivery_service_logs SET callback_parameter=$1 WHERE id='service'", invalid)
-		bootstrap(0, 1)
-	}
-	exec("UPDATE delivery_service_logs SET callback_parameter=$1 WHERE id='service'", original)
-	// Check the release actually installed, not a stale task or another app.
-	change := func(q string, args ...any) {
-		t.Helper()
-		result, err := db.Exec(q, args...)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if n, err := result.RowsAffected(); err != nil || n != 1 {
-			t.Fatalf("expected one changed record, got %d: %v", n, err)
-		}
-	}
-	change("UPDATE delivery_version_services SET app='wrong' WHERE id='old-service'")
-	bootstrap(0, 1)
-	change("UPDATE delivery_version_services SET app='demo' WHERE id='old-service'")
-	change("UPDATE release_installations SET queue_seq=queue_seq+1 WHERE release_id=$1", release)
-	bootstrap(0, 1)
-	change("UPDATE release_installations SET queue_seq=queue_seq-1 WHERE release_id=$1", release)
-	change("UPDATE release_receipts SET attempt=attempt+1 WHERE task_id IN (SELECT id FROM release_tasks WHERE release_id=$1)", release)
-	bootstrap(0, 1)
-	change("UPDATE release_receipts SET attempt=attempt-1 WHERE task_id IN (SELECT id FROM release_tasks WHERE release_id=$1)", release)
-	bootstrap(1, 0)
-	bootstrap(0, 0)
-	var matched int
-	if err := db.QueryRow(`SELECT count(*) FROM delivery_live_inventory
- WHERE env_id='main' AND product='prior-product' AND version_id='old-version' AND version='1'
- AND service_name='应用' AND target_key=(SELECT name FROM node_agents WHERE id='engineering-node')
- AND last_execution_id=$1 AND source_status='inferred' AND confirmed_at IS NULL`, release).Scan(&matched); err != nil || matched != 1 {
-		t.Fatalf("inferred matching installations=%d err=%v", matched, err)
-	}
-	call("dialingtest?id=service", nil, true)
-	scheduleAndDrain()
-	call("dialingstart?id=service", nil, true)
-	scheduleAndDrain()
-	call("dialingtest/all?projectId=eng", nil, true)
-	scheduleAndDrain()
-	call("retry/batch", []string{"service", "missing-service"}, false)
-	var n int
-	if e = envDB.QueryRow("SELECT count(*) FROM delivery_engineering_runs WHERE ended IS NULL").Scan(&n); e != nil || n != 1 {
-		t.Fatal("valid retry should be durable", n, e)
-	}
-	call("schedule", nil, true)
-}
-
-// --- from engineering_service_check_test.go ---
-func TestEngineeringServiceChecksWithRealAgentNoExternalServices(t *testing.T) {
+func TestServiceChecksWithRealAgent(t *testing.T) {
 	db := environmentTestDB(t)
 	ctx := context.Background()
 
 	// Start local HTTP health service & TCP listener (zero external services).
-	healthy := true
+	var healthy atomic.Bool
+	healthy.Store(true)
 	healthSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !healthy {
+		if !healthy.Load() {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			_, _ = w.Write([]byte("not-ready"))
 			return
@@ -454,308 +146,64 @@ func TestEngineeringServiceChecksWithRealAgentNoExternalServices(t *testing.T) {
 		<-agentDone
 	}()
 
-	// 1. Create a service catalog entry with legacy external probe testType -> auto-migrates to pending_config checks.
-	var catResp portalInput
-	identityRequest(t, h, "POST", preparation.CatalogPrefix, portalInput{
-		"serviceName":   "checkout",
-		"serviceLevel":  "2",
-		"appId":         "main",
-		"templateMatch": "checkout_app",
-		"deployType":    "ECS",
-		"testType":      httpx.LegacyProbeType,
-		"startDelay":    0,
-		"startInterval": 1,
-		"startTimeout":  30,
-		"testDelay":     0,
-		"testInterval":  1,
-		"testMaxtime":   2,
-	}, admin, 200, &catResp)
-	if !recSuccess(catResp) {
-		t.Fatalf("create catalog service failed: %+v", catResp)
-	}
-	serviceCatalogID, _ := catResp["data"].(string)
-	if serviceCatalogID == "" {
-		t.Fatalf("expected service catalog id, got %+v", catResp)
-	}
-
-	// Verify GET service catalog returns checkItems with pending_config.
-	var listResp portalInput
-	identityRequest(t, h, "GET", preparation.CatalogPrefix+"?pageNum=1&pageSize=10&id="+serviceCatalogID, nil, admin, 200, &listResp)
-	if !recSuccess(listResp) {
-		t.Fatalf("list catalog failed: %+v", listResp)
-	}
-	rows := mapField(listResp, "data")["list"].([]any)
-	if len(rows) != 1 {
-		t.Fatalf("expected 1 catalog row, got %d", len(rows))
-	}
-	rowObj := rows[0].(map[string]any)
-	checkItems, _ := rowObj["checkItems"].([]any)
-	if len(checkItems) != 2 {
-		t.Fatalf("expected 2 migrated pending_config check items (start+test), got %+v", checkItems)
-	}
-	for _, rawItem := range checkItems {
-		item := rawItem.(map[string]any)
-		if item["status"] != observe.CheckStatusPendingConfig {
-			t.Fatalf("expected migrated check status=pending_config, got %+v", item)
-		}
-	}
-
-	// Seed delivery project and service log row.
-	if _, err := envDB.Exec(`INSERT INTO delivery_projects(id,name,version) VALUES('p302-proj','服务检查工程','1.0.0');
- INSERT INTO delivery_service_logs(id,project_id,app_id,service_id,service_name,deploy_type,deploy_level,batch_id,stage,status,start_result,dialing_test)
- VALUES('p302-svc-1','p302-proj','main','checkout-tpl','checkout','appDeploy','M2',1,'deploy','success',
- '{"delay":0,"interval":1,"timeout":30,"config":{}}',
- '{"delay":0,"interval":1,"maxtime":2,"config":{}}')`); err != nil {
-		t.Fatal(err)
-	}
-
-	// 2. Run start stage while check is still pending_config -> must SUSPEND with prompt, NOT fail!
-	var submitResp portalInput
-	identityRequest(t, h, "POST", engineeringAPI+"/start/start/single?projectId=p302-proj&deployLevel=M2&id=p302-svc-1", nil, admin, 200, &submitResp)
-	if !recSuccess(submitResp) {
-		t.Fatalf("submit start stage failed: %+v", submitResp)
-	}
-	if did, err := s.ProcessEngineering(ctx); err != nil || !did {
-		t.Fatalf("processEngineering pending_config: did=%v err=%v", did, err)
-	}
-	var svcStatus, startJSON string
-	if err := envDB.QueryRow(`SELECT status, start_result FROM delivery_service_logs WHERE id='p302-svc-1'`).Scan(&svcStatus, &startJSON); err != nil {
-		t.Fatal(err)
-	}
-	if svcStatus != "suspend" {
-		t.Fatalf("expected status=suspend on pending_config check (not fail), got %q (%s)", svcStatus, startJSON)
-	}
-	if !strings.Contains(startJSON, `"pending_config"`) || !strings.Contains(startJSON, "补全") {
-		t.Fatalf("expected pending_config verdict and completion prompt in start_result, got %s", startJSON)
-	}
-
-	// 3. Complete check configuration in service catalog with BOTH platform and real-agent node checks!
 	// Use the current process's comm for a deterministic live process check on this Linux host.
 	selfCommBytes, err := os.ReadFile("/proc/" + strconv.Itoa(os.Getpid()) + "/comm")
 	if err != nil {
 		t.Fatal(err)
 	}
-	selfComm := strings.TrimSpace(string(selfCommBytes))
-
-	zero := 0
-	// Explicitly allowlist local test fixture IP for platform HTTP/TCP service checks (P4-15).
+	// Platform HTTP and TCP checks reach only allowed addresses.
 	identityRequest(t, h, http.MethodPut, "/api/v1/system/settings/security", map[string]any{
-		"outboundStrict":    true,
-		"outboundAllowlist": []string{"127.0.0.1"},
+		"outboundStrict": true, "outboundAllowlist": []string{"127.0.0.1"},
 	}, admin, http.StatusOK, nil)
-	var updateResp portalInput
-	identityRequest(t, h, "PUT", preparation.CatalogPrefix, portalInput{
-		"id":            serviceCatalogID,
-		"serviceName":   "checkout",
-		"serviceLevel":  "2",
-		"appId":         "main",
-		"templateMatch": "checkout_app",
-		"deployType":    "ECS",
-		"testType":      "CHECK",
-		"checkItems": []observe.CheckDefinition{
-			{
-				Stage:                "start",
-				Name:                 "平台HTTP健康检查",
-				CheckType:            observe.CheckTypeHTTP,
-				Executor:             observe.ExecutorPlatform,
-				Status:               observe.CheckStatusActive,
-				Config:               observe.CheckConfig{Method: "GET", URL: healthSrv.URL + "/healthz", ExpectStatusMin: 200, ExpectStatusMax: 299, ExpectBodyContains: "checkout"},
-				Attempts:             1,
-				TimeoutSeconds:       5,
-				PassThresholdPercent: 100,
-			},
-			{
-				Stage:                "start",
-				Name:                 "节点进程存活检查",
-				CheckType:            observe.CheckTypeProcess,
-				Executor:             observe.ExecutorNode,
-				Status:               observe.CheckStatusActive,
-				Config:               observe.CheckConfig{ProcessName: selfComm, MinInstances: 1, TargetHosts: []string{"app-node-1"}},
-				Attempts:             1,
-				TimeoutSeconds:       5,
-				PassThresholdPercent: 100,
-			},
-			{
-				Stage:                "test",
-				Name:                 "平台TCP端口检查",
-				CheckType:            observe.CheckTypeTCP,
-				Executor:             observe.ExecutorPlatform,
-				Status:               observe.CheckStatusActive,
-				Config:               observe.CheckConfig{Host: "127.0.0.1", Port: tcpPort},
-				Attempts:             1,
-				TimeoutSeconds:       5,
-				PassThresholdPercent: 100,
-			},
-			{
-				Stage:                "test",
-				Name:                 "节点本地HTTP检查",
-				CheckType:            observe.CheckTypeHTTP,
-				Executor:             observe.ExecutorNode,
-				Status:               observe.CheckStatusActive,
-				Config:               observe.CheckConfig{Method: "GET", URL: healthSrv.URL + "/healthz", ExpectStatusMin: 200, ExpectStatusMax: 299, ExpectBodyContains: "ok", TargetHosts: []string{"app-node-1"}},
-				Attempts:             1,
-				TimeoutSeconds:       5,
-				PassThresholdPercent: 100,
-			},
-			{
-				Stage:                "test",
-				Name:                 "节点登记脚本调测",
-				CheckType:            observe.CheckTypeScript,
-				Executor:             observe.ExecutorNode,
-				Status:               observe.CheckStatusActive,
-				Config:               observe.CheckConfig{ScriptID: "chk-script-1", ExecuteUser: curUser.Username, ScriptArgs: map[string]string{"TARGET": "checkout"}, ExpectExitCode: &zero, TargetHosts: []string{"app-node-1"}},
-				Attempts:             1,
-				TimeoutSeconds:       10,
-				PassThresholdPercent: 100,
-			},
-		},
-	}, admin, 200, &updateResp)
-	if !recSuccess(updateResp) {
-		t.Fatalf("update catalog with checkItems failed: %+v", updateResp)
-	}
 
-	driveStage := func(stage string) (string, string) {
+	const checks = "/api/v1/environments/main/checks"
+	node := []string{"app-node-1"}
+	zero := 0
+	ids := map[string]string{}
+	for _, def := range []observe.CheckDefinition{
+		{Name: "平台HTTP", CheckType: observe.CheckTypeHTTP, Executor: observe.ExecutorPlatform,
+			Config: observe.CheckConfig{Method: "GET", URL: healthSrv.URL + "/healthz", ExpectStatusMin: 200, ExpectStatusMax: 299, ExpectBodyContains: "checkout"}},
+		{Name: "平台TCP", CheckType: observe.CheckTypeTCP, Executor: observe.ExecutorPlatform, Config: observe.CheckConfig{Host: "127.0.0.1", Port: tcpPort}},
+		{Name: "节点进程", CheckType: observe.CheckTypeProcess, Executor: observe.ExecutorNode,
+			Config: observe.CheckConfig{ProcessName: strings.TrimSpace(string(selfCommBytes)), MinInstances: 1, TargetHosts: node}},
+		{Name: "节点HTTP", CheckType: observe.CheckTypeHTTP, Executor: observe.ExecutorNode,
+			Config: observe.CheckConfig{Method: "GET", URL: healthSrv.URL + "/healthz", ExpectStatusMin: 200, ExpectStatusMax: 299, ExpectBodyContains: "ok", TargetHosts: node}},
+		{Name: "节点登记脚本", CheckType: observe.CheckTypeScript, Executor: observe.ExecutorNode,
+			Config: observe.CheckConfig{ScriptID: "chk-script-1", ExecuteUser: curUser.Username, ScriptArgs: map[string]string{"TARGET": "checkout"}, ExpectExitCode: &zero, TargetHosts: node}},
+	} {
+		def.ScopeType, def.ScopeID, def.Stage = observe.ScopeService, "checkout", "test"
+		def.Attempts, def.TimeoutSeconds, def.PassThresholdPercent = 1, 10, 100
+		var created struct{ ID string }
+		identityRequest(t, h, http.MethodPost, checks, def, admin, http.StatusCreated, &created)
+		ids[def.Name] = created.ID
+	}
+	run := func(name, want string) observe.CheckRun {
 		t.Helper()
-		var sub portalInput
-		identityRequest(t, h, "POST", engineeringAPI+"/start/"+stage+"/single?projectId=p302-proj&deployLevel=M2&id=p302-svc-1", nil, admin, 200, &sub)
-		if !recSuccess(sub) {
-			t.Fatalf("submit %s failed: %+v", stage, sub)
+		var out observe.CheckRun
+		identityRequest(t, h, http.MethodPost, checks+"/"+ids[name]+"/run", map[string]any{}, admin, http.StatusOK, &out)
+		if out.Status != want || len(out.Results) != 1 {
+			t.Fatalf("%s: got %+v, want %s", name, out, want)
 		}
-		deadline := time.Now().Add(10 * time.Second)
-		for time.Now().Before(deadline) {
-			_, _ = envDB.Exec(`UPDATE delivery_engineering_items SET due=clock_timestamp() WHERE service='p302-svc-1' AND state IN ('waiting','watch')`)
-			_, err := s.ProcessEngineering(ctx)
-			if err != nil {
-				t.Fatalf("processEngineering(%s): %v", stage, err)
-			}
-			if _, cerr := s.ProcessEngineeringCheck(ctx); cerr != nil {
-				t.Fatalf("processEngineeringCheck(%s): %v", stage, cerr)
-			}
-			var st, doc string
-			col := "start_result"
-			if stage == "test" {
-				col = "dialing_test"
-			}
-			if err := envDB.QueryRow(`SELECT status, `+col+` FROM delivery_service_logs WHERE id='p302-svc-1'`).Scan(&st, &doc); err != nil {
-				t.Fatal(err)
-			}
-			if st == "success" || st == "fail" || st == "suspend" {
-				return st, doc
-			}
-			time.Sleep(40 * time.Millisecond)
-		}
-		t.Fatalf("stage %s did not finish before timeout", stage)
-		return "", ""
+		return out
 	}
-
-	// 4. Resume start stage -> platform HTTP + real hiops-agent process check MUST PASS!
-	startStatus, startDoc := driveStage("start")
-	if startStatus != "success" {
-		t.Fatalf("expected start stage success, got %q (%s)", startStatus, startDoc)
-	}
-	var startObj portalInput
-	if err := json.Unmarshal([]byte(startDoc), &startObj); err != nil {
-		t.Fatalf("unmarshal start_result: %v (%s)", err, startDoc)
-	}
-	if engineeringInt(mapField(startObj, "startSummary")["passRate"]) != 100 || !strings.Contains(startDoc, "节点进程存活检查") || !strings.Contains(startDoc, "平台HTTP健康检查") {
-		t.Fatalf("expected startSummary checkItems and passRate=100, got %s", startDoc)
-	}
-
-	// 5. Run test stage -> platform TCP + real hiops-agent local HTTP + real hiops-agent registered script check MUST PASS!
-	testStatus, testDoc := driveStage("test")
-	if testStatus != "success" {
-		t.Fatalf("expected test stage success, got %q (%s)", testStatus, testDoc)
-	}
-	var testObj portalInput
-	if err := json.Unmarshal([]byte(testDoc), &testObj); err != nil {
-		t.Fatalf("unmarshal dialing_test: %v (%s)", err, testDoc)
-	}
-	if engineeringInt(testObj["successPercentage"]) != 100 || !strings.Contains(testDoc, "smoke-passed-checkout") || !strings.Contains(testDoc, "平台TCP端口检查") {
-		t.Fatalf("expected testSummary checkItems, script output, and successPercentage=100, got %s", testDoc)
-	}
-
-	// 6. Verify observe_check_runs and observe_check_results recorded all checks cleanly.
-	var runCount, resultCount int
-	if err := db.QueryRow(`SELECT count(*) FROM observe_check_runs WHERE project_id='main' AND trigger_type IN ('delivery_start','delivery_test')`).Scan(&runCount); err != nil {
-		t.Fatal(err)
-	}
-	if err := db.QueryRow(`SELECT count(*) FROM observe_check_results WHERE verdict='passed'`).Scan(&resultCount); err != nil {
-		t.Fatal(err)
-	}
-	if runCount < 3 || resultCount < 5 {
-		t.Fatalf("expected >=3 runs (pending+start+test) and >=5 passed results, got runs=%d results=%d", runCount, resultCount)
-	}
-
-	// 7. Verify manual execution of a node check via REST API POST /api/v1/environments/main/checks/{id}/run!
-	var checksList map[string]any
-	identityRequest(t, h, "GET", "/api/v1/environments/main/checks?scopeType=service&scopeId="+serviceCatalogID+"&stage=test", nil, admin, 200, &checksList)
-	listed := checksList["items"].([]any)
-	var scriptCheckID string
-	for _, raw := range listed {
-		m := raw.(map[string]any)
-		if m["checkType"] == observe.CheckTypeScript {
-			scriptCheckID = m["id"].(string)
+	for name := range ids {
+		got := run(name, observe.VerdictPassed)
+		if raw, _ := json.Marshal(got); name == "节点登记脚本" && !strings.Contains(string(raw), "smoke-passed-checkout") {
+			t.Fatalf("the script output is missing: %s", raw)
 		}
 	}
-	if scriptCheckID == "" {
-		t.Fatalf("missing script check id in %+v", listed)
-	}
-	var manualRun map[string]any
-	identityRequest(t, h, "POST", "/api/v1/environments/main/checks/"+scriptCheckID+"/run", map[string]any{"targetHosts": []string{"app-node-1"}}, admin, 200, &manualRun)
-	if manualRun["status"] != observe.VerdictPassed || manualRun["passRate"] != float64(100) {
-		t.Fatalf("expected manual node script check pass, got %+v", manualRun)
+	var passed int
+	if err := db.QueryRow(`SELECT count(*) FROM observe_check_results WHERE verdict='passed'`).Scan(&passed); err != nil || passed != len(ids) {
+		t.Fatalf("recorded passed results: %d, want %d: %v", passed, len(ids), err)
 	}
 
-	// 8. Verify unhealthy service causes stage failure with accurate passRate < 100.
-	healthy = false
-	failStatus, failDoc := driveStage("start")
-	if failStatus != "fail" {
-		t.Fatalf("expected start stage fail when HTTP unhealthy, got %q (%s)", failStatus, failDoc)
-	}
-	var failObj portalInput
-	if err := json.Unmarshal([]byte(failDoc), &failObj); err != nil {
-		t.Fatalf("unmarshal fail start_result: %v (%s)", err, failDoc)
-	}
-	failSummary := mapField(failObj, "startSummary")
-	if portalText(failSummary, "verdict") != observe.VerdictFailed || engineeringInt(failSummary["passRate"]) != 50 {
-		t.Fatalf("expected 50%% passRate (1 of 2 passed) and failed verdict, got %s", failDoc)
-	}
+	// The service stops answering: the platform and the node both say so.
+	healthy.Store(false)
+	run("平台HTTP", observe.VerdictFailed)
+	run("节点HTTP", observe.VerdictFailed)
 }
 
-func TestExtractExplicitCheckTargetHostsIgnoresHeuristicParamNames(t *testing.T) {
-	cfg := portalInput{
-		"params": portalInput{
-			"serviceConfig": []any{
-				portalInput{"name": "description", "value": "order-service-desc"},
-				portalInput{"name": "script", "value": "/opt/run.sh"},
-				portalInput{"name": "zip", "value": "bundle.zip"},
-				portalInput{"name": "host_label", "value": "fake-host"},
-				portalInput{"name": "node_note", "value": "fake-node"},
-				portalInput{"name": "ip_comment", "value": "10.0.0.1"},
-			},
-		},
-	}
-	if got := ExtractExplicitCheckTargetHosts(nil, cfg); len(got) != 0 {
-		t.Fatalf("expected description/script/zip/host_label params NOT to be treated as target hosts, got %v", got)
-	}
-
-	// Explicit goRelease.nodeIds is honored.
-	cfgWithRelease := portalInput{
-		"params": portalInput{
-			"goRelease": portalInput{"nodeIds": []any{"node-a", "node-b"}},
-		},
-	}
-	if got := ExtractExplicitCheckTargetHosts(nil, cfgWithRelease); len(got) != 2 || got[0] != "node-a" || got[1] != "node-b" {
-		t.Fatalf("expected explicit goRelease.nodeIds, got %v", got)
-	}
-
-	// Explicit check targetHosts takes priority.
-	if got := ExtractExplicitCheckTargetHosts([]string{"app-1", "app-2"}, cfgWithRelease); len(got) != 2 || got[0] != "app-1" || got[1] != "app-2" {
-		t.Fatalf("expected explicit targetHosts, got %v", got)
-	}
-}
-
-func TestEngineeringServiceChecksReportHostsWithoutAgent(t *testing.T) {
+func TestServiceChecksReportHostsWithoutAgent(t *testing.T) {
 	db := environmentTestDB(t)
 	ctx := context.Background()
 	credKey := strings.Repeat("6d", 32)
@@ -824,6 +272,8 @@ func TestEngineeringServiceChecksReportHostsWithoutAgent(t *testing.T) {
 		<-agentDone
 	}()
 
+	const noAgent = "主机没有接入 hiops-agent，不能执行检查"
+
 	// 1. The host with an agent runs the TCP check; the other one gets a clear failure.
 	var createdTCP map[string]any
 	identityRequest(t, h, http.MethodPost, "/api/v1/environments/main/checks", map[string]any{
@@ -863,54 +313,21 @@ func TestEngineeringServiceChecksReportHostsWithoutAgent(t *testing.T) {
 	if gotByHost[agentHost].verdict != observe.VerdictPassed {
 		t.Fatalf("expected hiops-agent host %s to pass via Dispatch, got %+v", agentHost, gotByHost[agentHost])
 	}
-	if gotByHost[bareHost].verdict != observe.VerdictFailed || gotByHost[bareHost].msg != engineering.HostWithoutAgentMessage {
-		t.Fatalf("expected host %s to report %q, got %+v", bareHost, engineering.HostWithoutAgentMessage, gotByHost[bareHost])
+	if gotByHost[bareHost].verdict != observe.VerdictFailed || gotByHost[bareHost].msg != noAgent {
+		t.Fatalf("expected host %s to report %q, got %+v", bareHost, noAgent, gotByHost[bareHost])
 	}
 
-	// 2. Node check without explicit targetHosts in an engineering service having
-	//    params named "description", "script", "zip" must produce pending_config (NOT failed).
-	if _, err := envDB.Exec(`INSERT INTO delivery_projects(id,name,version,status) VALUES('mix-eng-proj','混合检查工程','1.0','running') ON CONFLICT DO NOTHING`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := envDB.Exec(`INSERT INTO delivery_project_schedules(project_id,run_type) VALUES('mix-eng-proj','runBatch') ON CONFLICT DO NOTHING`); err != nil {
-		t.Fatal(err)
-	}
+	// 2. A node check without hosts does not run; it says that it still needs them.
+	var noHosts struct{ ID string }
 	identityRequest(t, h, http.MethodPost, "/api/v1/environments/main/checks", map[string]any{
-		"name":           "缺少显式主机的节点检查",
-		"scopeType":      observe.ScopeService,
-		"scopeId":        "mix-nohost-svc",
-		"stage":          "start",
-		"checkType":      observe.CheckTypeTCP,
-		"executor":       observe.ExecutorNode,
-		"timeoutSeconds": 5,
-		"attempts":       1,
-		"config":         map[string]any{"host": "127.0.0.1", "port": tcpPort},
-	}, admin, http.StatusCreated, nil)
-	deployParam, _ := json.Marshal(map[string]any{
-		"serviceConfig": []map[string]any{
-			{"name": "description", "value": "should-not-be-host"},
-			{"name": "script", "value": "should-not-be-host"},
-			{"name": "zip", "value": "archive.zip"},
-		},
-	})
-	if _, err := envDB.Exec(`INSERT INTO delivery_service_logs(id,project_id,service_id,service_name,template_name,app_id,deploy_type,deploy_level,batch_id,status,deploy_parameter)
- VALUES('mix-nohost-svc','mix-eng-proj','mix-nohost-svc','mix-nohost-svc','tpl','main','appDeploy','M1',1,'suspend',$1)`, string(deployParam)); err != nil {
-		t.Fatal(err)
-	}
-	identityRequest(t, h, http.MethodPost, engineeringAPI+"/start/start/single?projectId=mix-eng-proj&deployLevel=M1&id=mix-nohost-svc", nil, admin, http.StatusOK, nil)
-	for range 5 {
-		if worked, err := s.ProcessEngineering(ctx); err != nil {
-			t.Fatal(err)
-		} else if !worked {
-			break
-		}
-	}
-	var startResultJSON string
-	if err := envDB.QueryRow(`SELECT coalesce(start_result,'') FROM delivery_service_logs WHERE id='mix-nohost-svc'`).Scan(&startResultJSON); err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(startResultJSON, observe.VerdictPendingConfig) {
-		t.Fatalf("expected missing targetHosts with description/script/zip params to yield pending_config, got %s", startResultJSON)
+		"name": "没有选主机的节点检查", "scopeType": observe.ScopeService, "scopeId": "mix-svc-1", "stage": "start",
+		"checkType": observe.CheckTypeTCP, "executor": observe.ExecutorNode, "timeoutSeconds": 5, "attempts": 1,
+		"config": map[string]any{"host": "127.0.0.1", "port": tcpPort},
+	}, admin, http.StatusCreated, &noHosts)
+	var pending observe.CheckRun
+	identityRequest(t, h, http.MethodPost, "/api/v1/environments/main/checks/"+noHosts.ID+"/run", map[string]any{}, admin, http.StatusOK, &pending)
+	if len(pending.Results) != 1 || pending.Results[0].Verdict != observe.VerdictPendingConfig || pending.Results[0].Message != "节点上的检查还没有选择主机" {
+		t.Fatalf("a node check without hosts: %+v", pending)
 	}
 
 	// 3. An approved script check queues the host with an agent and fails the other one at once.
@@ -930,7 +347,7 @@ func TestEngineeringServiceChecksReportHostsWithoutAgent(t *testing.T) {
 		ID: "chk-mix-script", Name: "混合脚本检查", CheckType: observe.CheckTypeScript, Executor: observe.ExecutorNode, TimeoutSeconds: 15,
 		Config: observe.CheckConfig{ScriptID: "mix-chk-script", ExecuteUser: "root", ExpectExitCode: &zero, TargetHosts: []string{agentHost, bareHost}},
 	}
-	targets, err := mainSrv.EngineeringService().ResolveNodeCheckTargets(ctx, tx, "main", scriptDef.Config.TargetHosts, nil)
+	targets, err := mainSrv.EngineeringService().ResolveNodeCheckTargets(ctx, tx, "main", scriptDef.Config.TargetHosts)
 	if err != nil {
 		t.Fatalf("resolveNodeCheckTargets failed: %v", err)
 	}
@@ -942,7 +359,7 @@ func TestEngineeringServiceChecksReportHostsWithoutAgent(t *testing.T) {
 	if err != nil {
 		t.Fatalf("dispatchNodeServiceCheckTx failed: %v", err)
 	}
-	if len(dispatched) != 1 || len(immediate) != 1 || immediate[0].TargetHost != bareHost || immediate[0].Message != engineering.HostWithoutAgentMessage {
+	if len(dispatched) != 1 || len(immediate) != 1 || immediate[0].TargetHost != bareHost || immediate[0].Message != noAgent {
 		t.Fatalf("expected 1 queued job and 1 immediate failure, got dispatched=%+v immediate=%+v", dispatched, immediate)
 	}
 	var queued string
@@ -954,148 +371,16 @@ func TestEngineeringServiceChecksReportHostsWithoutAgent(t *testing.T) {
 	}
 }
 
-// TestSendAPIStepRuleStructuralSaveValidation covers Audit Issue 8 save-time validation:
-// structural host/port/path-segment matching and rejection of dynamic scheme/host or
-// all-variable URLs at template save time.
-func TestSendAPIStepRuleStructuralSaveValidation(t *testing.T) {
-	s, h := projectionServer(t, Options{})
-	_ = s
+func TestAPICallRuleAddressIsNormalized(t *testing.T) {
+	_, h := projectionServer(t, Options{})
 	admin := loginProjectionUser(t, h, "admin")
-
 	var rule apicall.APICallRule
 	identityRequest(t, h, http.MethodPost, "/api/v1/environments/main/api-call-rules", map[string]any{
-		"name":        "example-host-rule",
-		"httpsPrefix": "HTTPS://API.Example.COM:443/",
-		"authType":    apicall.AuthTypeBearer,
+		"name": "example-host-rule", "httpsPrefix": "HTTPS://API.Example.COM:443/", "authType": apicall.AuthTypeBearer,
 		"credentials": map[string]any{"token": "demo-bearer-token"},
 	}, admin, http.StatusCreated, &rule)
 	if rule.HTTPSPrefix != "https://api.example.com" {
 		t.Fatalf("expected normalized prefix https://api.example.com, got %q", rule.HTTPSPrefix)
-	}
-
-	saveWithURL := func(name, apiURL string) portalInput {
-		t.Helper()
-		var out portalInput
-		identityRequest(t, h, http.MethodPost, contract.Prefix+"/save", portalInput{
-			"amName": name, "amVersion": "1.0.0", "amType": "app", "share": "N",
-			"steps": []portalInput{
-				{"stepType": "startStep", "stepName": "开始"},
-				{"stepType": "sendAPI", "stepName": "调用接口", "execMachine": "local", "apiType": "POST", "apiUrl": apiURL, "successCode": "200", "outParam": "API_RES::code"},
-			},
-		}, admin, http.StatusOK, &out)
-		return out
-	}
-
-	for i, badURL := range []string{
-		"https://${host}/x",
-		"${apiUrl}",
-		"https://api.example.com.attacker.example/steal",
-		"https://api.example.com:8443/other-service",
-		"https://api.example.computer/x",
-	} {
-		resp := saveWithURL("bad-api-"+strings.Repeat("x", i+1), badURL)
-		if resp["code"] != "201" {
-			t.Fatalf("expected save rejection for %q, got %+v", badURL, resp)
-		}
-	}
-
-	for i, goodURL := range []string{
-		"https://api.example.com/v1/orders",
-		"https://api.example.com/${path}",
-	} {
-		resp := saveWithURL("good-api-"+strings.Repeat("g", i+1), goodURL)
-		if resp["code"] != "200" {
-			t.Fatalf("expected save acceptance for %q, got %+v", goodURL, resp)
-		}
-	}
-}
-
-// TestTemplateSameTargetMutualExclusionPostgres verifies Issue 26b:
-// Submitting the same template against an overlapping host while an unfinished
-// job exists is rejected; submitting against a disjoint host succeeds; once the
-// first job finishes, submitting against the original host succeeds again.
-func TestTemplateSameTargetMutualExclusionPostgres(t *testing.T) {
-	ctx := t.Context()
-	s, h := projectionServer(t, Options{
-		Delivery: delivwire.Options{CredentialKey: strings.Repeat("52", 32)},
-	})
-	envDB := mainEnvDB(t, s)
-	admin := loginProjectionUser(t, h, "admin")
-	post := func(path string, body any) portalInput {
-		t.Helper()
-		var out portalInput
-		identityRequest(t, h, http.MethodPost, path, body, admin, 200, &out)
-		return out
-	}
-
-	saveRes := post(contract.Prefix+"/save", portalInput{
-		"amName": "MutexTemplate", "amVersion": "1", "amType": "app", "share": "N",
-		"steps": []portalInput{
-			{
-				"stepType": "createStack", "stepName": "Catalog", "hostInfos": "$" + "{targetHosts}",
-				"groupId": "orig-mutex", "groupName": "mutex-grp", "port": 8082,
-				"processRule": "mutex-proc", "runUser": "ops", "workPath": "/opt/hiops/mutex", "logPath": "/opt/hiops/log",
-				"command": []portalInput{{"name": "Check", "script": "ok"}},
-			},
-			{"stepType": "startStep", "stepName": "Start"},
-		},
-	})
-	modelID := portalText(saveRes, "data")
-	if !recSuccess(saveRes) || modelID == "" {
-		t.Fatalf("save mutex template failed: %+v", saveRes)
-	}
-
-	// Seed target hosts in main environment (Z4 host-scope check).
-	for _, hSpec := range [][2]string{
-		{"host-alpha", "10.26.0.1"}, {"host-beta", "10.26.0.2"}, {"host-gamma", "10.26.0.3"},
-	} {
-		if _, err := s.DB.ExecContext(ctx, `INSERT INTO node_agents(id,project_id,name,environment,address,token_hash) VALUES($1,'main',$2,'staging',$3,$4)`, "node-"+hSpec[0], hSpec[0], hSpec[1], releaseHash([]byte("tok-"+hSpec[0]))); err != nil {
-			t.Fatal(err)
-		}
-	}
-
-	deployHosts := func(jobName string, hosts []portalInput) portalInput {
-		return post(httpx.LegacyPrefix+"/opsAppDeploy/api/deploy/deployApp", portalInput{
-			"amId": modelID, "jobName": jobName, "regions": "global", "timeOut": "600",
-			"inputParams": []portalInput{{"key": "targetHosts", "type": "hosts", "value": hosts}},
-		})
-	}
-
-	// 1. First deployment on host-alpha -> accepted.
-	first := deployHosts("mutex-job-1", []portalInput{{"hostName": "host-alpha", "ip": "10.26.0.1"}})
-	job1ID := portalText(first, "jobId")
-	if !recSuccess(first) || job1ID == "" {
-		t.Fatalf("first deploy on host-alpha failed: %+v", first)
-	}
-
-	// 2. Second deployment of SAME template on SAME host-alpha -> rejected!
-	dup := deployHosts("mutex-job-2", []portalInput{{"hostName": "host-alpha", "ip": "10.26.0.1"}})
-	if recSuccess(dup) {
-		t.Fatalf("expected duplicate template deployment on host-alpha to be rejected, got %+v", dup)
-	}
-
-	// 3. Deployment of SAME template on DIFFERENT host-beta -> allowed!
-	other := deployHosts("mutex-job-3", []portalInput{{"hostName": "host-beta", "ip": "10.26.0.2"}})
-	if !recSuccess(other) || portalText(other, "jobId") == "" {
-		t.Fatalf("expected same template on different host-beta to succeed, got %+v", other)
-	}
-
-	// 4. Deployment of SAME template on [host-gamma, host-alpha] (partial overlap) -> rejected!
-	partial := deployHosts("mutex-job-4", []portalInput{
-		{"hostName": "host-gamma", "ip": "10.26.0.3"},
-		{"hostName": "host-alpha", "ip": "10.26.0.1"},
-	})
-	if recSuccess(partial) {
-		t.Fatalf("expected overlapping host set deployment to be rejected, got %+v", partial)
-	}
-
-	// 5. After job1 reaches terminal 'success', deploying on host-alpha succeeds again.
-	if _, err := envDB.ExecContext(ctx, `UPDATE deploy_stacks SET payload=jsonb_set(payload,'{status}','"success"') WHERE family='dp_appmodel_job_t' AND id=$1`, job1ID); err != nil {
-		t.Fatal(err)
-	}
-	afterDone := deployHosts("mutex-job-5", []portalInput{{"hostName": "host-alpha", "ip": "10.26.0.1"}})
-	if !recSuccess(afterDone) || portalText(afterDone, "jobId") == "" {
-		t.Fatalf("expected deploy on host-alpha after job1 finished to succeed, got %+v", afterDone)
 	}
 }
 

@@ -3,8 +3,8 @@ package cli_test
 import (
 	"bytes"
 	"context"
-	"crypto/md5"
 	"crypto/rand"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
@@ -19,7 +19,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -28,7 +27,6 @@ import (
 	"hiops/internal/app"
 	"hiops/internal/conf"
 
-	"hiops/internal/deploy/contract"
 	"hiops/internal/testkit"
 )
 
@@ -168,17 +166,11 @@ func doJSON(t *testing.T, client *http.Client, method, endpoint string, body any
 func TestDBIntegrationObjectStoreLiveWithoutFileSettings(t *testing.T) {
 	db, scopedDSN := openIsolatedTestDB(t)
 	const payload = "db-integration-s3-fixture-content"
-	sum := md5.Sum([]byte(payload))
-	md5Hex := hex.EncodeToString(sum[:])
+	sum := sha256.Sum256([]byte(payload))
+	digest := hex.EncodeToString(sum[:])
 
-	var mu sync.Mutex
-	var gotRequests []string
-	var putKeys []string
 	var failProbe atomic.Bool
 	s3Srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		mu.Lock()
-		gotRequests = append(gotRequests, r.Method+" "+r.URL.Path)
-		mu.Unlock()
 		if !strings.HasPrefix(r.Header.Get("Authorization"), "AWS test-ak:") {
 			http.Error(w, "missing signature", http.StatusForbidden)
 			return
@@ -199,12 +191,6 @@ func TestDBIntegrationObjectStoreLiveWithoutFileSettings(t *testing.T) {
 				return
 			}
 			http.NotFound(w, r)
-		case http.MethodPut:
-			_, _ = io.ReadAll(r.Body)
-			mu.Lock()
-			putKeys = append(putKeys, r.URL.Path)
-			mu.Unlock()
-			w.WriteHeader(http.StatusOK)
 		default:
 			w.WriteHeader(http.StatusOK)
 		}
@@ -253,45 +239,19 @@ func TestDBIntegrationObjectStoreLiveWithoutFileSettings(t *testing.T) {
 		t.Fatalf("expected configured_tested after test pass, got: %+v", status2["integrations"].(map[string]any)["storage"])
 	}
 
-	// 4. Immediately download attachment & push template WITHOUT restarting server -> hits live S3!
-	sourceSpec := fmt.Sprintf("%d:%s:S3File:main/files/sample.txt", len(payload), md5Hex)
-	dlOut := doJSON(t, client, http.MethodPost, httpSrv.URL+contract.FilePrefix+"/downLoadOpsManFiles", map[string]any{
-		"sourceFilePath": sourceSpec,
-	}, http.StatusOK)
-	if dlOut["code"] != "200" {
-		t.Fatalf("downLoadOpsManFiles failed: %+v", dlOut)
+	// 4. An artifact kept in the object store can be downloaded at once, without restarting the server.
+	if _, err := db.Exec(`INSERT INTO software_artifacts(id,project_id,app_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,storage_location,source)
+ VALUES('sample','main','main','release','sample','1.0','sample.txt',$1,$2,'object_store','deploy-bucket/main/files/sample.txt','Release')`, digest, len(payload)); err != nil {
+		t.Fatal(err)
 	}
-	targetRef, _ := dlOut["targetPath"].(string)
-	if targetRef == "" {
-		t.Fatalf("expected stored attachment ref, got: %+v", dlOut)
+	res, err := client.Get(httpSrv.URL + "/api/v1/environments/main/artifacts/sample/download")
+	if err != nil {
+		t.Fatal(err)
 	}
-	saveOut := doJSON(t, client, http.MethodPost, httpSrv.URL+contract.Prefix+"/save", map[string]any{
-		"amName":    "DBLiveS3Model",
-		"amVersion": "1.0",
-		"amType":    "app",
-		"share":     "N",
-		"steps": []map[string]any{
-			{"stepType": "sendFile", "stepName": "upload-fixture", "filePath": targetRef},
-		},
-	}, http.StatusOK)
-	if saveOut["code"] != "200" {
-		t.Fatalf("save template failed: %+v", saveOut)
-	}
-	modelID, _ := saveOut["data"].(string)
-	pushOut := doJSON(t, client, http.MethodPost, httpSrv.URL+contract.SyncPrefix+"/pushModels", map[string]any{
-		"ids":     []string{modelID},
-		"version": "1.0.0",
-	}, http.StatusOK)
-	if pushOut["code"] != "200" {
-		t.Fatalf("pushModels failed: %+v", pushOut)
-	}
-
-	mu.Lock()
-	gotPuts := len(putKeys)
-	reqs := append([]string(nil), gotRequests...)
-	mu.Unlock()
-	if gotPuts == 0 {
-		t.Fatalf("expected live S3 PUT uploads from pushModels, requests=%v", reqs)
+	defer res.Body.Close()
+	body, err := io.ReadAll(res.Body)
+	if err != nil || res.StatusCode != http.StatusOK || string(body) != payload {
+		t.Fatalf("download from the object store: HTTP %d %q: %v", res.StatusCode, body, err)
 	}
 
 	// 5. Simulate S3 outage -> connectivity test fails and status immediately flips to test_failed.

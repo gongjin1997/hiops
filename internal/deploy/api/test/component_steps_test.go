@@ -441,122 +441,37 @@ func TestD26ComponentPermissionsPostgres(t *testing.T) {
 	t.Log("same codes in separate environments, other ID 404, anonymous 401, read list/detail/export 200, 5 rejected writes 403, operator update and expansion allowed, revocation 404")
 }
 
-func TestD26ComponentLocksAndOldEntryPostgres(t *testing.T) {
+func TestD26ComponentConcurrentWritesPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
-	// The harness selects its generated environment for the legacy session too.
-	db := h.EnvDB()
 	base := componentsPath(h.EnvID)
-	legacy := contract.ComponentTemplatePrefix
-	oldDoc := func(name, code string) stepMap {
-		return stepMap{"name": name, "code": code, "type": contract.ComponentTypeGeneral, "contentType": "JSON", "content": `{"stepType":"startStep","stepName":"old start"}`}
-	}
-	var created struct{ Code, Data string }
-	componentReply(t, h, "POST", legacy+"/save", oldDoc("prior", "prior-code"), 200, &created)
-	if created.Code != "200" {
-		t.Fatal("legacy save rejected")
-	}
-	var list deployapi.ComponentList
-	componentReply(t, h, "GET", base+"?q=prior-code", nil, 200, &list)
-	if list.Total != 1 || len(list.Items) != 1 || list.Items[0].Revision != 1 {
-		t.Fatal("old entry missing in native list")
-	}
-	edit := oldDoc("next", "prior-code")
-	edit["id"] = created.Data
-	var reply struct{ Code string }
-	componentReply(t, h, "POST", legacy+"/update", edit, 200, &reply)
-	if reply.Code != "200" {
-		t.Fatal("legacy edit failed")
-	}
-	path := base + "/" + list.Items[0].ID
-	componentIssue(t, h, "PUT", path, list.Items[0], 409, "revision")
-	var latest deployapi.ComponentRecord
-	componentReply(t, h, "GET", path, nil, 200, &latest)
-	if latest.Revision != 2 || latest.Name != "next" {
-		t.Fatal("legacy edit stale revision")
-	}
-	componentReply(t, h, "PUT", path, latest, 200, &latest)
-	componentReply(t, h, "POST", legacy+"/update", edit, 200, &reply)
-	if reply.Code == "200" {
-		t.Fatal("old update replaced converted component")
-	}
-	componentReply(t, h, "DELETE", legacy+"/delete/"+created.Data, nil, 200, &reply)
-	if reply.Code == "200" {
-		t.Fatal("old delete removed converted component")
-	}
-	// D61: the legacy delete keeps the row under its deleted family too.
-	componentReply(t, h, "POST", legacy+"/save", oldDoc("gone", "gone-code"), 200, &created)
-	componentReply(t, h, "DELETE", legacy+"/delete/"+created.Data, nil, 200, &reply)
-	var family, deletedBy, deletedAt string
-	if err := db.QueryRow(`SELECT family, coalesce(payload->>'deletedBy',''), coalesce(payload->>'deletedAt','') FROM deploy_templates WHERE id=$1`, created.Data).Scan(&family, &deletedBy, &deletedAt); err != nil ||
-		reply.Code != "200" || family != contract.DeletedComponentTemplateFamily || deletedBy == "" || deletedAt == "" {
-		t.Fatalf("legacy soft delete code=%s family=%q by=%q at=%q err=%v", reply.Code, family, deletedBy, deletedAt, err)
-	}
-	componentReply(t, h, "GET", base+"?q=gone-code", nil, 200, &list)
-	componentReply(t, h, "POST", legacy+"/save", oldDoc("gone", "gone-code"), 200, &created)
-	if list.Total != 0 || created.Code != "200" {
-		t.Fatal("deleted legacy component still listed or holds its code")
-	}
-	var newRec deployapi.ComponentRecord
-	componentReply(t, h, "POST", base, exampleComponent("native", "native-code"), 201, &newRec)
-	componentReply(t, h, "POST", legacy+"/save", oldDoc("other", "native-code"), 200, &reply)
-	if reply.Code == "200" {
-		t.Fatal("legacy save reused current code")
-	}
-	var imported struct {
-		Data struct{ Imported, Updated, Failed int }
-	}
-	componentReply(t, h, "POST", legacy+"/import", []stepMap{oldDoc("other", "native-code"), oldDoc("native", "other-code")}, 200, &imported)
-	if imported.Data.Failed != 2 || imported.Data.Imported+imported.Data.Updated != 0 {
-		t.Fatal("legacy import reused code or name")
-	}
-	// Contend for the same namespace from both HTTP protocols.
-	type result struct {
-		status int
-		code   string
-	}
-	both := func(a, b func() result) (result, result) {
-		gate := make(chan struct{})
-		out := make(chan result, 2)
-		for _, f := range []func() result{a, b} {
-			go func() { <-gate; out <- f() }()
+	both := func(method, path string, x, y stepMap) (int, int) {
+		out := make(chan int, 2)
+		for _, body := range []stepMap{x, y} {
+			go func() {
+				resp := h.DoRaw(method, path, body, nil)
+				resp.Body.Close()
+				out <- resp.StatusCode
+			}()
 		}
-		close(gate)
 		return <-out, <-out
 	}
-	post := func(method, path string, data stepMap) func() result {
-		return func() result {
-			resp := h.DoRaw(method, path, data, nil)
-			defer resp.Body.Close()
-			var data struct{ Code string }
-			_ = json.NewDecoder(resp.Body).Decode(&data)
-			return result{resp.StatusCode, data.Code}
-		}
-	}
-	first, second := both(post("POST", base, exampleComponent("one", "concurrent")), post("POST", legacy+"/save", oldDoc("two", "concurrent")))
-	wins := 0
-	for _, r := range []result{first, second} {
-		if r.status == 201 || r.status == 200 && r.code == "200" {
-			wins++
-		} else if r.status != 409 && !(r.status == 200 && r.code == "201") {
-			t.Fatalf("unexpected response %v", r)
-		}
-	}
+	x, y := both("POST", base, exampleComponent("one", "concurrent"), exampleComponent("two", "concurrent"))
 	var n int
-	if err := db.QueryRow(`SELECT count(*) FROM deploy_templates WHERE family IN ('dp_component_t','ops_component_template_t') AND payload->>'code'='concurrent'`).Scan(&n); err != nil || n != 1 || wins != 1 {
-		t.Fatalf("two protocols winners=%d persisted=%d err=%v", wins, n, err)
+	if err := h.EnvDB().QueryRow(`SELECT count(*) FROM deploy_templates WHERE family IN ('dp_component_t','ops_component_template_t') AND payload->>'code'='concurrent'`).Scan(&n); err != nil || n != 1 || min(x, y) != 201 || max(x, y) != 409 {
+		t.Fatalf("two creates with one code: HTTP %d and %d, rows=%d err=%v", x, y, n, err)
 	}
+	var latest deployapi.ComponentRecord
+	componentReply(t, h, "POST", base, exampleComponent("native", "native-code"), 201, &latest)
 	a, b := exampleComponent("same-A", "native-code"), exampleComponent("same-B", "native-code")
 	a["revision"], b["revision"] = 1, 1
-	update := base + "/" + newRec.ID
-	x, y := both(post("PUT", update, a), post("PUT", update, b))
-	if !(x.status == 200 && y.status == 409 || x.status == 409 && y.status == 200) {
-		t.Fatalf("concurrent edits=%v %v", x, y)
+	path := base + "/" + latest.ID
+	if x, y = both("PUT", path, a, b); min(x, y) != 200 || max(x, y) != 409 {
+		t.Fatalf("two edits of one revision: HTTP %d and %d", x, y)
 	}
-	componentReply(t, h, "GET", update, nil, 200, &latest)
+	componentReply(t, h, "GET", path, nil, 200, &latest)
 	if latest.Revision != 2 {
-		t.Fatal("wrong revision after race")
+		t.Fatalf("revision after the race: %d", latest.Revision)
 	}
-	t.Log("legacy write vs current create produces one row; update and import guard new namespace; stale revisions 409; converted source protected; concurrent PUTs 200 and 409")
 }
 
 func TestD26ComponentAuditRollbackAndBindingPostgres(t *testing.T) {

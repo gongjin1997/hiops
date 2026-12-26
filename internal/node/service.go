@@ -14,7 +14,6 @@ import (
 
 const (
 	NodeLifecycleSchema = nodeLifecycleSchema
-	OriginalConnection  = originalConnection
 )
 
 type Service struct {

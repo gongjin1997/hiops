@@ -2,12 +2,9 @@
 package gateway
 
 import (
-	"hiops/internal/httpx"
 	"net/http"
 	"time"
 )
-
-const Prefix = httpx.LegacyPrefix + "/runtime/limitconfig"
 
 type Options struct {
 	// Now uses the legacy service JVM clock and local timezone by default.

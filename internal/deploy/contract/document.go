@@ -16,15 +16,9 @@ import (
 )
 
 const (
-	FilePrefix = ServicePrefix + "/file"
-
-	SyncPrefix              = ServicePrefix + "/appModelSync"
-	ComponentTemplatePrefix = ServicePrefix + "/component/template"
 	ComponentTypeGeneral    = "通用"
 	ComponentStatusActive   = "active"
 	ComponentStatusDisabled = "已停用"
-	VersionedModelPrefix    = Prefix + "/version"
-	AppModelVersionPrefix   = ServicePrefix + "/appModelVersion"
 
 	ModelFamily           = "dp_appmodel_t"
 	ModelGroupFamily      = "dp_appmodelgroup_t"

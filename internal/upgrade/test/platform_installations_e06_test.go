@@ -324,37 +324,8 @@ func TestE06FirstInstallDedupAndNoExecutableActionsPostgres(t *testing.T) {
 		t.Fatalf("install logText still contains dev jargon: %q", logText)
 	}
 
-	// 4. Legacy /updateLog and /projectLog/{id} stay consistent and preserve legacy fields.
-	legacyList := e06DoJSON(t, h, http.MethodGet, upgrade.InstallationAPI+"/updateLog?pageNum=1&pageSize=10", nil, adminCookies, http.StatusOK)
-	legacyPage := legacyList["data"].(map[string]any)
-	if legacyPage["total"] != float64(1) {
-		t.Fatalf("unexpected legacy total: %+v", legacyPage)
-	}
-	legacyRow := legacyPage["list"].([]any)[0].(map[string]any)
-	if legacyRow["id"] != installID || legacyRow["version"] != "2.4.0" || legacyRow["kittingVersion"] != "2.4.0" ||
-		legacyRow["buildVersion"] != wantBuild || legacyRow["binarySha256"] != digest1 || legacyRow["description"] != upgrade.DescFirstInstall {
-		t.Fatalf("unexpected legacy updateLog row: %+v", legacyRow)
-	}
-	legacyDetail := e06DoJSON(t, h, http.MethodGet, upgrade.InstallationAPI+"/projectLog/"+installID, nil, adminCookies, http.StatusOK)["data"].(map[string]any)
-	legacyInfo := legacyDetail["info"].(map[string]any)
-	if legacyInfo["description"] != upgrade.DescFirstInstall || legacyInfo["buildVersion"] != wantBuild || legacyInfo["productVersion"] != "2.4.0" {
-		t.Fatalf("unexpected legacy projectLog info: %+v", legacyInfo)
-	}
-
-	// 5. Installation history row must reject upgrade execution actions (confirm/retry/cancel).
+	// 4. Installation history row must reject upgrade execution actions (confirm/retry/cancel).
 	e06DoJSON(t, h, http.MethodPost, "/api/v1/system/upgrades/"+installID+"/actions/confirm", map[string]any{}, adminCookies, http.StatusConflict)
-	mc := e06DoJSON(t, h, http.MethodPost, upgrade.InstallationAPI+"/manualConfirm", map[string]any{
-		"projectId":   installID,
-		"stage":       httpx.LegacyUpgradeStageStart,
-		"stageStatus": "success",
-	}, adminCookies, http.StatusOK)
-	if mc["code"] != "5000" {
-		t.Fatalf("expected legacy manualConfirm on installation row to fail with code 5000, got %+v", mc)
-	}
-	rt := e06DoJSON(t, h, http.MethodPost, upgrade.InstallationAPI+"/retry/"+installID, map[string]any{}, adminCookies, http.StatusOK)
-	if rt["code"] != "5000" {
-		t.Fatalf("expected legacy retry on installation row to fail with code 5000, got %+v", rt)
-	}
 }
 
 func TestE06UpgradeSuccessFailureCandidateAndRollbackPostgres(t *testing.T) {
@@ -410,9 +381,6 @@ func TestE06UpgradeSuccessFailureCandidateAndRollbackPostgres(t *testing.T) {
 	waitingInfo := waitingDetail["info"].(map[string]any)
 	if waitingInfo["executionStatus"] != "waiting" || waitingInfo["canConfirm"] != true || waitingInfo["canClear"] != false || waitingInfo["buildVersion"] != "" {
 		t.Fatalf("unexpected waiting upgrade detail info: %+v", waitingInfo)
-	}
-	if runningPage := e06DoJSON(t, h, http.MethodGet, upgrade.InstallationAPI+"/updateLog?status=running", nil, adminCookies, http.StatusOK)["data"].(map[string]any); runningPage["total"] != float64(1) {
-		t.Fatalf("expected 1 running legacy upgrade entry, got %+v", runningPage)
 	}
 	e06DoJSON(t, h, http.MethodDelete, "/api/v1/system/upgrades/"+failID, nil, adminCookies, http.StatusNotFound)
 
@@ -715,29 +683,12 @@ func TestE06PermissionsHiddenRulesAndConcurrencyPostgres(t *testing.T) {
 		t.Fatalf("expected second install 3.2.0 as current: list=%+v item=%+v", list, hist[0])
 	}
 
-	// 1. Permissions: unauthenticated -> 401; non-platform-admin -> 403 on v1. Retired routes must remain unavailable to all callers.
+	// 1. Permissions: unauthenticated -> 401; non-platform-admin -> 403.
 	for _, ep := range []struct{ method, path string }{
 		{http.MethodGet, "/api/v1/system/upgrades"},
 		{http.MethodGet, "/api/v1/system/upgrades/" + firstID},
 		{http.MethodDelete, "/api/v1/system/upgrades/" + firstID},
-		{http.MethodGet, upgrade.InstallationAPI + "/updateLog"},
-		{http.MethodGet, upgrade.InstallationAPI + "/projectLog/" + firstID},
-		{http.MethodDelete, upgrade.InstallationAPI + "/clear/" + firstID},
 	} {
-		if strings.HasPrefix(ep.path, upgrade.InstallationAPI) {
-			for _, cookies := range [][]*http.Cookie{nil, nonAdminCookies, adminCookies} {
-				req := httptest.NewRequest(ep.method, ep.path, nil)
-				if cookies != nil {
-					e06AttachAuth(req, cookies)
-				}
-				result := httptest.NewRecorder()
-				h.ServeHTTP(result, req)
-				if result.Code != http.StatusNotFound {
-					t.Fatalf("retired %s %s: %d", ep.method, ep.path, result.Code)
-				}
-			}
-			continue
-		}
 		reqUnauth := httptest.NewRequest(ep.method, ep.path, nil)
 		recUnauth := httptest.NewRecorder()
 		h.ServeHTTP(recUnauth, reqUnauth)
@@ -757,7 +708,7 @@ func TestE06PermissionsHiddenRulesAndConcurrencyPostgres(t *testing.T) {
 		}
 	}
 
-	// 2. Hidden record rule: hiding first install removes it from v1 & legacy list/detail,
+	// 2. Hidden record rule: hiding first install removes it from the list and the detail,
 	// does NOT promote second install to "平台首次安装", and keeps currentVersion intact.
 	cleared := e06DoJSON(t, h, http.MethodDelete, "/api/v1/system/upgrades/"+firstID, nil, adminCookies, http.StatusOK)
 	if cleared["deleted"] != true || cleared["id"] != firstID {
@@ -765,13 +716,6 @@ func TestE06PermissionsHiddenRulesAndConcurrencyPostgres(t *testing.T) {
 	}
 	e06DoJSON(t, h, http.MethodDelete, "/api/v1/system/upgrades/"+firstID, nil, adminCookies, http.StatusNotFound)
 	e06DoJSON(t, h, http.MethodGet, "/api/v1/system/upgrades/"+firstID, nil, adminCookies, http.StatusNotFound)
-	retired := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodGet, upgrade.InstallationAPI+"/projectLog/"+firstID, nil)
-	e06AttachAuth(req, adminCookies)
-	h.ServeHTTP(retired, req)
-	if retired.Code != http.StatusNotFound {
-		t.Fatalf("hidden history leaked via retired path: %d", retired.Code)
-	}
 	afterHide := e06DoJSON(t, h, http.MethodGet, "/api/v1/system/upgrades", nil, adminCookies, http.StatusOK)
 	if afterHide["currentVersion"] != "3.2.0" || afterHide["currentDigest"] != otherDigest {
 		t.Fatalf("hiding first install changed current version: %+v", afterHide)

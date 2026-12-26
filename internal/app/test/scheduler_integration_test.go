@@ -3,29 +3,25 @@ package app_test
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"hiops/internal/agentproto"
 	"hiops/internal/app"
-	"hiops/internal/approval"
 	"hiops/internal/audit"
+	"hiops/internal/notification"
+	"hiops/internal/ops"
 
 	"hiops/internal/cmdb/collect"
 
-	"hiops/internal/delivery/engineering"
 	"hiops/internal/delivery/wire"
 
-	"hiops/internal/deploy/contract"
-	"hiops/internal/httpx"
 	"hiops/internal/observe"
 	"hiops/internal/retention"
 	"hiops/internal/scheduler"
@@ -155,179 +151,6 @@ func TestPeriodicServiceCheckExecutionMetricsAndIncidentAlertPostgres(t *testing
 	}
 }
 
-func TestEngineeringCheckDelayAttemptsIntervalAndNonBlockingQueuePostgres(t *testing.T) {
-	ctx := t.Context()
-	db := openTestDB(t)
-	s, err := New(ctx, db, app.Options{
-		AdminPassword: "Sched-Eng!2026",
-		Delivery:      wire.Options{CredentialKey: strings.Repeat("52", 32)},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
-
-	var slowMu sync.Mutex
-	var slowAttemptTimes []time.Time
-	var fastHits atomic.Int32
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/slow-svc":
-			slowMu.Lock()
-			slowAttemptTimes = append(slowAttemptTimes, time.Now())
-			slowMu.Unlock()
-			w.WriteHeader(http.StatusOK)
-			_, _ = w.Write([]byte("slow-ok"))
-		case "/fast-svc":
-			fastHits.Add(1)
-			w.WriteHeader(http.StatusOK)
-			_, _ = w.Write([]byte("fast-ok"))
-		default:
-			w.WriteHeader(http.StatusNotFound)
-		}
-	}))
-	defer srv.Close()
-
-	h := s.Handler(nil)
-	admin := identityCookie(identityRequest(t, h, http.MethodPost, "/api/v1/login", map[string]string{
-		"username": "admin", "password": "Sched-Eng!2026",
-	}, nil, http.StatusOK, nil))
-	identityRequest(t, h, http.MethodPut, "/api/v1/system/settings/security", map[string]any{
-		"outboundStrict":    true,
-		"outboundAllowlist": []string{"127.0.0.1"},
-	}, admin, http.StatusOK, nil)
-
-	// Seed two separate engineering projects in the SAME environment ("main").
-	envDB := mainEnvDB(t, s)
-	if _, err := envDB.ExecContext(ctx, `
-INSERT INTO delivery_projects(id, name, version) VALUES
- ('eng-slow-p', '慢检查工程', '1.0.0'),
- ('eng-fast-p', '快推进工程', '1.0.0');
-INSERT INTO delivery_service_logs(id, project_id, app_id, service_id, service_name, deploy_type, deploy_level, batch_id, stage, status, start_result, dialing_test) VALUES
- ('svc-slow', 'eng-slow-p', 'main', 'tpl-slow', 'slowsvc', 'appDeploy', 'M2', 1, 'deploy', 'success', '{"delay":0,"interval":1,"timeout":2,"config":{}}', '{"config":{}}'),
- ('svc-fast', 'eng-fast-p', 'main', 'tpl-fast', 'fastsvc', 'appDeploy', 'M2', 1, 'deploy', 'success', '{"delay":0,"interval":1,"timeout":2,"config":{}}', '{"config":{}}');`); err != nil {
-		t.Fatal(err)
-	}
-
-	// Slow check: startupDelay=1s, attempts=3, interval=1s (total >= 3s, exceeding legacy 2s watch timeout!).
-	identityRequest(t, h, http.MethodPost, "/api/v1/environments/main/checks", map[string]any{
-		"scopeType":            observe.ScopeService,
-		"scopeId":              "svc-slow",
-		"stage":                "start",
-		"name":                 "慢预热启动检查",
-		"checkType":            observe.CheckTypeHTTP,
-		"executor":             observe.ExecutorPlatform,
-		"startupDelaySeconds":  1,
-		"attempts":             3,
-		"intervalSeconds":      1,
-		"timeoutSeconds":       5,
-		"passThresholdPercent": 100,
-		"config": map[string]any{
-			"method":             "GET",
-			"url":                srv.URL + "/slow-svc",
-			"expectStatusMin":    200,
-			"expectStatusMax":    299,
-			"expectBodyContains": "slow-ok",
-		},
-	}, admin, http.StatusCreated, nil)
-
-	// Fast check: startupDelay=0, attempts=1, interval=0.
-	identityRequest(t, h, http.MethodPost, "/api/v1/environments/main/checks", map[string]any{
-		"scopeType":            observe.ScopeService,
-		"scopeId":              "svc-fast",
-		"stage":                "start",
-		"name":                 "快服务启动检查",
-		"checkType":            observe.CheckTypeHTTP,
-		"executor":             observe.ExecutorPlatform,
-		"startupDelaySeconds":  0,
-		"attempts":             1,
-		"intervalSeconds":      0,
-		"timeoutSeconds":       5,
-		"passThresholdPercent": 100,
-		"config": map[string]any{
-			"method":             "GET",
-			"url":                srv.URL + "/fast-svc",
-			"expectStatusMin":    200,
-			"expectStatusMax":    299,
-			"expectBodyContains": "fast-ok",
-		},
-	}, admin, http.StatusCreated, nil)
-
-	schedCtx, cancelSched := context.WithCancel(ctx)
-	var schedWG sync.WaitGroup
-	schedWG.Go(func() { s.RunSchedulers(schedCtx) })
-	defer func() {
-		cancelSched()
-		schedWG.Wait()
-	}()
-
-	// Submit slow engineering check first, then immediately submit fast engineering check in the SAME environment.
-	submittedAt := time.Now()
-	var sub1, sub2 portalInput
-	identityRequest(t, h, http.MethodPost, engineeringAPI+"/start/start/single?projectId=eng-slow-p&deployLevel=M2&id=svc-slow", nil, admin, http.StatusOK, &sub1)
-	if !recSuccess(sub1) {
-		t.Fatalf("submit slow check failed: %+v", sub1)
-	}
-	identityRequest(t, h, http.MethodPost, engineeringAPI+"/start/start/single?projectId=eng-fast-p&deployLevel=M2&id=svc-fast", nil, admin, http.StatusOK, &sub2)
-	if !recSuccess(sub2) {
-		t.Fatalf("submit fast check failed: %+v", sub2)
-	}
-
-	// Verify POST .../service/schedule is asynchronous (enqueues without blocking synchronously).
-	var schedResp portalInput
-	identityRequest(t, h, http.MethodPost, engineeringServiceAPI+"/schedule", nil, admin, http.StatusOK, &schedResp)
-	if !recSuccess(schedResp) {
-		t.Fatalf("manual schedule endpoint failed: %+v", schedResp)
-	}
-
-	var fastFinishedAt, slowFinishedAt time.Time
-	deadline := time.Now().Add(15 * time.Second)
-	for time.Now().Before(deadline) {
-		var fastStatus, slowStatus string
-		_ = envDB.QueryRowContext(ctx, `SELECT status FROM delivery_service_logs WHERE id='svc-fast'`).Scan(&fastStatus)
-		_ = envDB.QueryRowContext(ctx, `SELECT status FROM delivery_service_logs WHERE id='svc-slow'`).Scan(&slowStatus)
-		if fastFinishedAt.IsZero() && fastStatus == "success" {
-			fastFinishedAt = time.Now()
-		}
-		if slowFinishedAt.IsZero() && (slowStatus == "success" || slowStatus == "fail") {
-			slowFinishedAt = time.Now()
-		}
-		if !fastFinishedAt.IsZero() && !slowFinishedAt.IsZero() {
-			break
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
-
-	var slowStatus, slowDoc string
-	if err := envDB.QueryRowContext(ctx, `SELECT status, start_result FROM delivery_service_logs WHERE id='svc-slow'`).Scan(&slowStatus, &slowDoc); err != nil {
-		t.Fatal(err)
-	}
-	if slowStatus != "success" {
-		t.Fatalf("expected slow check status=success (never reconcile/fail), got %q (%s)", slowStatus, slowDoc)
-	}
-	if strings.Contains(slowDoc, "待核对") || strings.Contains(slowDoc, `"unconfirmed":true`) {
-		t.Fatalf("platform engineering check must never fall into reconcile/unconfirmed: %s", slowDoc)
-	}
-	if fastFinishedAt.IsZero() || !fastFinishedAt.Before(slowFinishedAt) {
-		t.Fatalf("fast project in same env must complete while slow check is still running: fast=%v slow=%v", fastFinishedAt, slowFinishedAt)
-	}
-
-	slowMu.Lock()
-	times := append([]time.Time(nil), slowAttemptTimes...)
-	slowMu.Unlock()
-	if len(times) != 3 {
-		t.Fatalf("expected 3 attempts for slow check, got %d", len(times))
-	}
-	if times[0].Sub(submittedAt) < 900*time.Millisecond {
-		t.Fatalf("expected >=1s startupDelaySeconds before attempt 1, got %v", times[0].Sub(submittedAt))
-	}
-	for idx := 1; idx < len(times); idx++ {
-		if gap := times[idx].Sub(times[idx-1]); gap < 900*time.Millisecond {
-			t.Fatalf("expected >=1s intervalSeconds between attempt %d and %d, got %v", idx, idx+1, gap)
-		}
-	}
-}
-
 func TestCrashReconcileMaintenancePartitionsAndStatusAPIPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openTestDB(t)
@@ -346,9 +169,10 @@ func TestCrashReconcileMaintenancePartitionsAndStatusAPIPostgres(t *testing.T) {
 		"username": "admin", "password": "Sched-Ops!2026",
 	}, nil, http.StatusOK, nil))
 
-	// A worker died after its external call: the next one must not repeat it but park the task for a person.
-	kind := scheduler.Kind{Name: "test.external", PollInterval: time.Second, Lease: 250 * time.Millisecond, PerEnv: 4}
-	if _, err := db.ExecContext(ctx, `INSERT INTO scheduler_tasks(kind,project_id,dedupe_key,payload) VALUES($1,'main','crash','{}')`, kind.Name); err != nil {
+	// A worker died after its external call: the takeover gets the external reference, does not
+	// repeat the call, and parks the task for a person. The status page shows it.
+	kind := scheduler.Kind{Name: notification.KindWebhook, PollInterval: time.Second, Lease: 250 * time.Millisecond, PerEnv: 2}
+	if _, _, err := scheduler.Enqueue(ctx, db, scheduler.EnqueueInput{Kind: kind.Name, Env: "main", DedupeKey: "crash"}); err != nil {
 		t.Fatal(err)
 	}
 	crashed, err := scheduler.Claim(ctx, db, kind, "crashed-worker")
@@ -361,38 +185,25 @@ func TestCrashReconcileMaintenancePartitionsAndStatusAPIPostgres(t *testing.T) {
 	}
 	time.Sleep(350 * time.Millisecond)
 	next, err := scheduler.Claim(ctx, db, kind, "next-worker")
-	if err != nil {
+	if err != nil || next == nil || next.ExternalRef != extRef {
+		t.Fatalf("takeover lost the external reference: %+v %v", next, err)
+	}
+	if err := next.Reconcile(ctx, db, "上一次调用的结果未知"); err != nil {
 		t.Fatal(err)
 	}
-	if next != nil && next.ExternalRef != extRef {
-		t.Fatalf("takeover lost the external reference: %+v", next)
-	}
-
-	// Verify scheduler observability API exposes queue depth, lag, reconcile count, and recent failures.
 	var statusResp scheduler.StatusReport
 	identityRequest(t, h, http.MethodGet, "/api/v1/system/scheduler/status", nil, admin, http.StatusOK, &statusResp)
-	foundWebhook := false
-	foundPeriodic := false
-	foundEngCheck := false
-	foundMaint := false
+	kinds := map[string]scheduler.KindStatus{}
 	for _, k := range statusResp.Kinds {
-		switch k.Name {
-		case approval.KindApprovalWebhook:
-			foundWebhook = true
-			if k.ReconcileCount < 1 || k.FailedCount24h < 1 || len(k.RecentFailures) == 0 || k.RecentFailures[0].ExternalRef != extRef {
-				t.Fatalf("unexpected webhook kind status: %+v", k)
-			}
-		case observe.KindPeriodicCheck:
-			foundPeriodic = true
-		case engineering.KindEngineeringCheck:
-			foundEngCheck = true
-		case "system.maintenance":
-			foundMaint = true
-		}
+		kinds[k.Name] = k
 	}
-	if !foundWebhook || !foundPeriodic || !foundEngCheck || !foundMaint {
-		t.Fatalf("missing expected scheduler kinds in status API: webhook=%v periodic=%v engCheck=%v maint=%v",
-			foundWebhook, foundPeriodic, foundEngCheck, foundMaint)
+	if k := kinds[notification.KindWebhook]; k.ReconcileCount != 1 || len(k.RecentFailures) != 1 || k.RecentFailures[0].ExternalRef != extRef {
+		t.Fatalf("parked task is not on the status page: %+v", k)
+	}
+	for _, name := range []string{observe.KindPeriodicCheck, ops.KindExpireJobs, "system.maintenance"} {
+		if _, ok := kinds[name]; !ok {
+			t.Errorf("the status page does not list %s", name)
+		}
 	}
 
 	// Verify maintenance worker pre-creates upcoming monthly audit partitions (current + next 2+ months).
@@ -957,137 +768,6 @@ VALUES ('cmdb_host_t', 'h-pre-130', '{"id":"h-pre-130","appid":"main","host_name
 		return nil
 	}); err != nil {
 		t.Fatal(err)
-	}
-}
-
-// TestBadJobIsolatedAndMarkedManualInterventionPostgres verifies Issue 27a/b/c:
-//   - One unreadable/corrupted deployment job does NOT fail the env-wide deploy.reconcile
-//     scheduler task and does NOT delay healthy jobs in the same environment.
-//   - After hitting the per-job error cap (5), the bad job transitions to failed +
-//     manualIntervention=true with its job ID in the reason, appears in /executions
-//     under status=manual_intervention, and is excluded from future polling.
-func TestBadJobIsolatedAndMarkedManualInterventionPostgres(t *testing.T) {
-	ctx := t.Context()
-	s, h := projectionServer(t, Options{
-		Delivery: wire.Options{CredentialKey: strings.Repeat("61", 32)},
-	})
-	envDB := mainEnvDB(t, s)
-	admin := loginProjectionUser(t, h, "admin")
-	post := func(path string, body any) portalInput {
-		t.Helper()
-		var out portalInput
-		identityRequest(t, h, http.MethodPost, path, body, admin, 200, &out)
-		return out
-	}
-
-	saveModel := func(name, grp string) string {
-		res := post(contract.Prefix+"/save", portalInput{
-			"amName": name, "amVersion": "1", "amType": "app", "share": "N",
-			"steps": []portalInput{
-				{
-					"stepType": "createStack", "stepName": "Catalog", "hostInfos": "$" + "{targetHosts}",
-					"groupId": "orig-" + grp, "groupName": grp, "port": 8089,
-					"processRule": "proc-" + grp, "runUser": "ops", "workPath": "/opt/hiops/" + grp, "logPath": "/opt/hiops/log",
-					"command": []portalInput{{"name": "Check", "script": "ok"}},
-				},
-				{"stepType": "startStep", "stepName": "Start"},
-			},
-		})
-		id := portalText(res, "data")
-		if !recSuccess(res) || id == "" {
-			t.Fatalf("save model %s failed: %+v", name, res)
-		}
-		return id
-	}
-
-	modelA := saveModel("BadJobModelA", "grp-bad-a")
-	modelB := saveModel("GoodJobModelB", "grp-good-b")
-
-	deployOne := func(modelID, jobName, host, ip string) string {
-		res := post(httpx.LegacyPrefix+"/opsAppDeploy/api/deploy/deployApp", portalInput{
-			"amId": modelID, "jobName": jobName, "regions": "global", "timeOut": "600",
-			"inputParams": []portalInput{{"key": "targetHosts", "type": "hosts", "value": []portalInput{{"hostName": host, "ip": ip}}}},
-		})
-		jid := portalText(res, "jobId")
-		if !recSuccess(res) || jid == "" {
-			t.Fatalf("deploy %s failed: %+v", jobName, res)
-		}
-		return jid
-	}
-
-	// Z4: register target hosts in node_agents for environment main so RequireHostsInEnvironment admits them.
-	if _, err := s.DB.ExecContext(ctx, `INSERT INTO node_agents(id,project_id,name,environment,address,token_hash)
- VALUES ('node-h27-a','main','h27-a','staging','10.27.0.1',$1),
-        ('node-h27-b','main','h27-b','staging','10.27.0.2',$2)`,
-		store.TokenDigest("h27-a-token"), store.TokenDigest("h27-b-token")); err != nil {
-		t.Fatal(err)
-	}
-	jobA := deployOne(modelA, "bad-job-a", "h27-a", "10.27.0.1")
-	jobB := deployOne(modelB, "good-job-b", "h27-b", "10.27.0.2")
-
-	// Corrupt jobA's sealed runtime work inputs so ReadRuntimeWork fails every time.
-	if _, err := envDB.ExecContext(ctx, `UPDATE deploy_runtime_works SET sealed_inputs=$2 WHERE job_id=$1`, jobA, []byte("corrupted-ciphertext")); err != nil {
-		t.Fatal(err)
-	}
-
-	runner := s.SchedulerRunner()
-	// Round 1: deploy.reconcile scheduler task MUST succeed (state='done', no backoff)
-	// while jobB advances cleanly to 'success' and jobA records errorCount=1 with jobA ID!
-	if worked, err := runner.ProcessKindOnceForTest(ctx, "deploy.reconcile"); err != nil || !worked {
-		t.Fatalf("deploy.reconcile round 1 should succeed with isolated jobA error: worked=%t err=%v", worked, err)
-	}
-	var taskState, taskErr string
-	if err := s.DB.QueryRowContext(ctx, `SELECT state, last_error FROM scheduler_tasks WHERE kind='deploy.reconcile' ORDER BY id DESC LIMIT 1`).Scan(&taskState, &taskErr); err != nil || taskState != "done" || taskErr != "" {
-		t.Fatalf("expected deploy.reconcile task done with empty error (no env backoff), got state=%q err=%q dbErr=%v", taskState, taskErr, err)
-	}
-	var statusB string
-	if err := envDB.QueryRowContext(ctx, `SELECT payload->>'status' FROM deploy_stacks WHERE family='dp_appmodel_job_t' AND id=$1`, jobB).Scan(&statusB); err != nil || statusB != "success" {
-		t.Fatalf("expected healthy jobB to advance to success despite jobA corruption, got %q err=%v", statusB, err)
-	}
-	var errCountA int
-	var lastErrA string
-	if err := envDB.QueryRowContext(ctx, `SELECT COALESCE((payload->>'reconcileErrorCount')::int, 0), COALESCE(payload->>'reconcileLastError', '') FROM deploy_stacks WHERE family='dp_appmodel_job_t' AND id=$1`, jobA).Scan(&errCountA, &lastErrA); err != nil || errCountA != 1 || !strings.Contains(lastErrA, jobA) {
-		t.Fatalf("expected jobA errorCount=1 with jobA ID in lastError, got count=%d err=%q dbErr=%v", errCountA, lastErrA, err)
-	}
-
-	// Simulate 4 more poll rounds for jobA until it hits maxJobReconcileErrors (5).
-	for round := 2; round <= 5; round++ {
-		if _, err := envDB.ExecContext(ctx, `UPDATE deploy_stacks SET payload = payload - 'controlCheckedAt' - 'reconcileNextRetryAt' WHERE family='dp_appmodel_job_t' AND id=$1`, jobA); err != nil {
-			t.Fatal(err)
-		}
-		if worked, err := runner.ProcessKindOnceForTest(ctx, "deploy.reconcile"); err != nil || !worked {
-			t.Fatalf("deploy.reconcile round %d failed: worked=%t err=%v", round, worked, err)
-		}
-	}
-
-	var statusA, reasonA string
-	var manualA bool
-	if err := envDB.QueryRowContext(ctx, `SELECT payload->>'status', COALESCE((payload->>'manualIntervention')::bool, false), COALESCE(payload->>'manualInterventionReason', '')
- FROM deploy_stacks WHERE family='dp_appmodel_job_t' AND id=$1`, jobA).Scan(&statusA, &manualA, &reasonA); err != nil {
-		t.Fatalf("query jobA after cap: %v", err)
-	}
-	if statusA != "fail" || !manualA || !strings.Contains(reasonA, jobA) || !strings.Contains(reasonA, "需人工处理") {
-		t.Fatalf("expected jobA marked fail + manualIntervention with jobA ID, got status=%q manual=%t reason=%q", statusA, manualA, reasonA)
-	}
-
-	// Unified executions endpoint must expose jobA under status=manual_intervention!
-	var execOut map[string]any
-	identityRequest(t, h, http.MethodGet, "/api/v1/environments/main/executions?type=deploy_stack&status=manual_intervention", nil, admin, 200, &execOut)
-	items, _ := execOut["items"].([]any)
-	foundA := false
-	for _, it := range items {
-		row, _ := it.(map[string]any)
-		if row["id"] == jobA {
-			foundA = true
-		}
-	}
-	if !foundA {
-		t.Fatalf("expected jobA in /executions?status=manual_intervention, got %+v", execOut)
-	}
-
-	// Next poll must NOT wake up or pick up jobA again.
-	if worked, err := runner.ProcessKindOnceForTest(ctx, "deploy.reconcile"); err != nil || worked {
-		t.Fatalf("expected no further deploy.reconcile work after jobA parked for manual intervention, got worked=%t err=%v", worked, err)
 	}
 }
 

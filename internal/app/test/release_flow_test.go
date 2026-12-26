@@ -20,7 +20,6 @@ import (
 	"time"
 )
 
-// --- from schedules_test.go ---
 type scheduleTestHTTP struct {
 	t   *testing.T
 	mux http.Handler
@@ -414,7 +413,6 @@ FROM flow_schedules WHERE project_id='main' AND id=$1`, atomic.ID, dueSlot.Forma
 	}
 }
 
-// --- from concurrency_test.go ---
 func TestSimultaneousReleaseAndConfigWriters(t *testing.T) {
 	dsn := os.Getenv("HIOPS_TEST_DATABASE_URL")
 	if dsn == "" {

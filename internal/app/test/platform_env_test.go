@@ -3,7 +3,6 @@ package app_test
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"hiops/internal/app"
@@ -12,13 +11,11 @@ import (
 	"hiops/internal/delivery/wire"
 	"hiops/internal/environment"
 	"hiops/internal/flow"
-	"hiops/internal/httpx"
 	"hiops/internal/store"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
-	"os/exec"
 	"sort"
 	"strings"
 	"sync"
@@ -26,7 +23,6 @@ import (
 	"time"
 )
 
-// --- from system_environments_test.go ---
 func TestSystemEnvironmentMigrationPreservesScopes(t *testing.T) {
 	db := environmentTestDB(t)
 	if _, err := db.Exec(baseSchema + catalogSchema + releaseSchema + environmentSchema); err != nil {
@@ -121,13 +117,13 @@ func TestSystemEnvironmentsSelectAndManage(t *testing.T) {
 	if !selection.Selected || selection.ID != production.ID {
 		t.Fatalf("unexpected selected environment: %+v", selection)
 	}
-	sessionRequest := httptest.NewRequest("GET", httpx.LegacyPrefix+"/", nil)
+	sessionRequest := httptest.NewRequest("GET", "/", nil)
 	sessionRequest.AddCookie(admin)
 	selection, err = s.EnvironmentService().ActiveEnvironment(sessionRequest, "initial-admin")
 	if err != nil || selection.ID != production.ID {
 		t.Fatalf("saved selection: %+v, %v", selection, err)
 	}
-	selection, err = s.EnvironmentService().ActiveEnvironment(httptest.NewRequest("GET", httpx.LegacyPrefix+"/", nil), "initial-admin")
+	selection, err = s.EnvironmentService().ActiveEnvironment(httptest.NewRequest("GET", "/", nil), "initial-admin")
 	if err != nil || selection.ID != "main" || selection.Name != "默认环境" || !selection.LegacyDelivery {
 		t.Fatalf("fallback without a session preference: %+v, %v", selection, err)
 	}
@@ -178,12 +174,12 @@ func TestSystemEnvironmentsSelectAndManage(t *testing.T) {
 	if len(accessible) != 0 || accessible == nil {
 		t.Fatalf("expected an empty environment list: %+v", accessible)
 	}
-	if _, err = s.EnvironmentService().ActiveEnvironment(httptest.NewRequest("GET", httpx.LegacyPrefix+"/", nil), account.Account.ID); !errors.Is(err, sql.ErrNoRows) {
+	if _, err = s.EnvironmentService().ActiveEnvironment(httptest.NewRequest("GET", "/", nil), account.Account.ID); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("no environment should return sql.ErrNoRows: %v", err)
 	}
 	request("PUT", testSystemEnvironments+"/main/members/"+account.Account.ID, map[string]string{"role": "viewer"}, admin, 200, nil)
 	request("PATCH", testNativeAPI+"/accounts/"+account.Account.ID, map[string]bool{"enabled": false}, admin, 200, nil)
-	if _, err = s.EnvironmentService().ActiveEnvironment(httptest.NewRequest("GET", httpx.LegacyPrefix+"/", nil), account.Account.ID); !errors.Is(err, sql.ErrNoRows) {
+	if _, err = s.EnvironmentService().ActiveEnvironment(httptest.NewRequest("GET", "/", nil), account.Account.ID); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("a disabled account with an existing grant has an environment: %v", err)
 	}
 	request("GET", productionPath+"/members/lookup?username=release-operator", nil, admin, 404, nil)
@@ -373,7 +369,6 @@ func TestConcurrentEnvironmentDemotionsKeepOneAdministrator(t *testing.T) {
 	identityRequest(t, handler, "DELETE", grants+lastAdmin, nil, cookie, want, nil)
 }
 
-// --- from system_registry_test.go ---
 func TestEnvironmentRegistrySettingsPostgres(t *testing.T) {
 	db := environmentTestDB(t)
 	const key = "1616161616161616161616161616161616161616161616161616161616161616"
@@ -484,7 +479,6 @@ func TestRegistryCredentialsModes(t *testing.T) {
 	}
 }
 
-// --- from environment_connections_test.go ---
 type environmentSessionProbe struct {
 	scope string
 	path  string
@@ -892,4 +886,3 @@ func TestColdEnvironmentDoesNotExhaustOtherScopeConnections(t *testing.T) {
 		t.Fatal("unrelated scope shared a handler")
 	}
 }
-

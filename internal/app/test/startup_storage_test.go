@@ -1,23 +1,18 @@
-package app
+package app_test
 
 import (
-	"bytes"
 	"database/sql"
 	"encoding/json"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
-	"hiops/internal/configcenter"
-
 	"github.com/lib/pq"
 
+	"hiops/internal/app"
 	"hiops/internal/delivery/wire"
-	"hiops/internal/gateway"
 	"hiops/internal/keyring"
 	"hiops/internal/store"
 )
@@ -136,7 +131,7 @@ func TestOriginalDAOStorageAtStartup(t *testing.T) {
 	// Build a genuine v72 root + sibling environment database (with legacy-prefixed env schema)
 	// and upgrade cleanly through v73..latest (including v141 schema unification) via real New() startup.
 	v72DB := environmentTestDB(t)
-	allMigrations := SchemaMigrations()
+	allMigrations := app.SchemaMigrations()
 	latestVersion := allMigrations[len(allMigrations)-1].Version
 	if latestVersion < 141 {
 		t.Fatalf("expected latest migration version >= 141, got %d", latestVersion)
@@ -228,7 +223,7 @@ func TestOriginalDAOStorageAtStartup(t *testing.T) {
 					return err
 				}
 			}
-			ruleRaw, _ := json.Marshal(gateway.LimitConfig{ID: docID, AppID: &id, Description: &id})
+			ruleRaw, _ := json.Marshal(map[string]any{"id": docID, "appid": id, "desc": id})
 			if _, err := txSeed.Exec(`INSERT INTO legacy_limit_config(id, payload) VALUES($1, $2::jsonb)`, docID, ruleRaw); err != nil {
 				return err
 			}
@@ -304,102 +299,46 @@ func TestOriginalDAOStorageAtStartup(t *testing.T) {
 	if err := v72DB.QueryRow("SELECT max(version) FROM store_schema_versions").Scan(&version); err != nil || version != latestVersion {
 		t.Fatalf("managed file migration version: %d (want %d): %v", version, latestVersion, err)
 	}
-	if _, err := restarted.legacyEnvironment(t.Context(), other); err != nil {
-		t.Fatal(err)
-	}
 	for _, schema := range []string{mainNamespace, namespace} {
 		var salt int
 		if err := v72DB.QueryRow(`SELECT count(*) FROM pg_tables WHERE schemaname=$1 AND tablename LIKE '%salt%'`, schema).Scan(&salt); err != nil || salt != 0 {
 			t.Fatalf("Salt tables left in %s after the upgrade: %d %v", schema, salt, err)
 		}
 	}
-	h := restarted.Handler(nil)
-	admin := loginProjectionUser(t, h, "admin")
-	call := func(method, path string, input any) map[string]any {
-		t.Helper()
-		r := startupStorageJSON(t, h, method, path, input, admin)
-		if r["code"] == "201" || r["status"] == float64(-1) {
-			t.Fatalf("%s rejected authorized request: %v", path, r)
-		}
-		return r
+	otherDB, err := restarted.OpenEnvironmentDB(t.Context(), other)
+	if err != nil {
+		t.Fatal(err)
 	}
-	first := func(rows any) map[string]any {
-		t.Helper()
-		list, ok := rows.([]any)
-		if !ok || len(list) != 1 {
-			t.Fatalf("expected a single document: %v", rows)
+	for id, envDB := range map[string]*sql.DB{"main": mainEnvDB(t, restarted), other: otherDB} {
+		var label, item, group, view, master, rule string
+		if err := envDB.QueryRow(`SELECT (SELECT payload->>'labelName' FROM config_labels WHERE id=$1),
+ (SELECT payload->>'value' FROM config_items WHERE id=$1),
+ (SELECT payload->>'groupName' FROM config_label_groups WHERE id=$1),
+ (SELECT payload->>'mvName' FROM config_monitor_views WHERE id=$1),
+ (SELECT payload->>'sourceName' FROM config_master_data WHERE id=$1),
+ (SELECT description FROM gateway_rules WHERE id=$1)`, docID).Scan(&label, &item, &group, &view, &master, &rule); err != nil {
+			t.Fatalf("read the upgraded rows of %s: %v", id, err)
 		}
-		return list[0].(map[string]any)
-	}
-	for _, id := range []string{"main", other} {
-		identityRequest(t, h, "POST", testNativeAPI+"/session/environment", map[string]string{"environmentId": id}, admin, 200, nil)
-		manager := configcenter.ManagerPrefix
-		conf := call("POST", manager+"/queryConfigs", map[string]string{"operationType": "all", "confId": docID})
-		label := first(conf["data"])
-		if label["labelName"] != id || label["unknownHistoricalField"] != nil || first(label["configs"])["value"] != id {
-			t.Fatalf("label/params or field projection: %+v", label)
+		for name, got := range map[string]string{"label": label, "item": item, "group": group, "monitor view": view, "master data": master, "gateway rule": rule} {
+			if got != id {
+				t.Fatalf("%s of %s after the upgrade: %q", name, id, got)
+			}
 		}
-		if group := call("POST", manager+"/queryGroup", map[string]string{"type": "config"}); first(group["group"])["groupName"] != id {
-			t.Fatal(group)
+		var outcome, fileName string
+		var sealed []byte
+		if err := envDB.QueryRow(`SELECT (SELECT outcome FROM gateway_calls WHERE rule_id=$1),f.file_name,r.contents
+ FROM config_files f JOIN config_file_revisions r ON r.file_id=f.id AND r.revision=f.current_version WHERE f.id=$1`, docID).Scan(&outcome, &fileName, &sealed); err != nil {
+			t.Fatalf("read the upgraded call and file of %s: %v", id, err)
 		}
-		if view := call("POST", configcenter.MonitorPath, map[string]string{"optType": "query", "mvId": docID}); first(view["data"])["mvName"] != id {
-			t.Fatal(view)
-		}
-		meta := call("POST", configcenter.MetadataPrefix+"/query2", map[string]string{"parentId": "default"})
-		raw, _ := json.Marshal(meta)
-		if !strings.Contains(string(raw), "\"sourceName\":\""+id+"\"") {
-			t.Fatalf("metadata not scoped: %s", raw)
-		}
-		rule := call("POST", gateway.Prefix+"/queryOne", map[string]string{"id": docID})
-		if rule["data"].(map[string]any)["desc"] != id {
-			t.Fatal(rule)
-		}
-		monitor := call("POST", gateway.Prefix+"/queryMonitor", map[string]string{"apiId": docID})
-		if monitor["historyCount"] != float64(1) || monitor["historySuccessCount"] != float64(0) {
-			t.Fatal(monitor)
-		}
-		files := call("GET", configcenter.ConfigPrefix+"queryAppConfig?confId="+docID, nil)
-		file := first(files["data"].(map[string]any)["list"])
-		if file["currFileText"] != "environment: "+id || file["currVersion"] != "V0" {
-			t.Fatal(file)
-		}
-		updated := call("POST", configcenter.ConfigPrefix+"manAppConfig", map[string]string{
-			"confId": docID, "currVersion": "V0", "groupName": "revisions", "fileName": "app.yml", "currFileText": "updated: " + id,
-		})
-		if updated["data"].(map[string]any)["currVersion"] != "V1" {
-			t.Fatal(updated)
+		if text, err := keyring.OpenCredential(key, "config/"+docID, sealed); err != nil || text != "environment: "+id || outcome != "fail" || fileName != "app.yml" {
+			t.Fatalf("file or call of %s after the upgrade: %q %q %q %v", id, text, outcome, fileName, err)
 		}
 	}
 	restartedMainDB := mainEnvDB(t, restarted)
 	if err := restartedMainDB.QueryRow("SELECT to_regclass($1) IS NOT NULL AND to_regclass('legacy_config_center_docs') IS NULL AND EXISTS (SELECT 1 FROM config_labels WHERE payload ? 'unknownHistoricalField')", namespace+".gateway_calls").Scan(&clean); err != nil || !clean {
 		t.Fatalf("migration was not replayed or prior fields lost: %v", err)
 	}
-	otherDB, err := restarted.OpenEnvironmentDB(t.Context(), other)
-	if err != nil {
-		t.Fatal(err)
-	}
 	if err := otherDB.QueryRow("SELECT to_regclass('legacy_config_center_docs') IS NULL AND EXISTS (SELECT 1 FROM config_labels WHERE payload ? 'unknownHistoricalField' AND payload->>'labelName'=$1)", other).Scan(&clean); err != nil || !clean {
 		t.Fatalf("renamed sibling environment lost historical rows: %v", err)
 	}
-}
-
-func startupStorageJSON(t *testing.T, h http.Handler, method, path string, body any, cookie *http.Cookie) map[string]any {
-	t.Helper()
-	raw, err := json.Marshal(body)
-	if err != nil {
-		t.Fatal(err)
-	}
-	r := httptest.NewRequest(method, path, bytes.NewReader(raw))
-	r.Header.Set("Content-Type", "application/json")
-	r.AddCookie(cookie)
-	w := httptest.NewRecorder()
-	h.ServeHTTP(w, r)
-	var result map[string]any
-	if w.Code != 200 {
-		t.Fatalf("%s: HTTP %d %s", path, w.Code, w.Body)
-	}
-	if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil {
-		t.Fatalf("%s: decode %q: %v", path, w.Body, err)
-	}
-	return result
 }

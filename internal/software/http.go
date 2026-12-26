@@ -3,10 +3,7 @@ package software
 
 import (
 	"context"
-	"hiops/internal/httpx"
 )
-
-const Prefix = httpx.LegacyPrefix + "/foundation/api/software-version"
 
 type Options struct {
 	AllowManualUpload bool

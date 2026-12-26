@@ -16,18 +16,17 @@ import (
 	"hiops/internal/agentproto"
 	depstack "hiops/internal/deploy/stack"
 	execpkg "hiops/internal/exec"
-	"hiops/internal/httpx"
 	"hiops/internal/observe"
 	"hiops/internal/ops"
 	"hiops/internal/store"
 )
 
 const (
-	serviceCheckPendingMessage = "存在待配置的服务检查项，请在服务目录补全检查配置后继续"
+	serviceCheckPendingMessage = "检查项还没有配置完整，请补全后再运行"
 	hostWithoutAgentMessage    = "主机没有接入 hiops-agent，不能执行检查"
 )
 
-var errCheckTargetsPendingConfig = errors.New("节点侧检查尚未配置目标主机")
+var errCheckTargetsPendingConfig = errors.New("节点上的检查还没有选择主机")
 
 type dispatchedNodeCheckJob struct {
 	JobID       string   `json:"jobId"`
@@ -38,33 +37,19 @@ type dispatchedNodeCheckJob struct {
 	TargetHosts []string `json:"targetHosts"`
 }
 
-// ExtractExplicitCheckTargetHosts returns only explicitly configured target
-// hosts (check definition targetHosts or engineering goRelease.nodeIds).
-// Parameter-name substring heuristics are intentionally not used.
-func ExtractExplicitCheckTargetHosts(targetHosts []string, engineeringConfig httpx.PortalInput) []string {
-	candidates := make([]string, 0, len(targetHosts))
-	for _, h := range targetHosts {
-		if trimmed := strings.TrimSpace(h); trimmed != "" {
-			candidates = append(candidates, trimmed)
+func writtenHosts(names []string) []string {
+	out := make([]string, 0, len(names))
+	for _, name := range names {
+		if name = strings.TrimSpace(name); name != "" {
+			out = append(out, name)
 		}
 	}
-	if len(candidates) == 0 && engineeringConfig != nil {
-		params := mapField(engineeringConfig, "params")
-		if native := mapField(params, "goRelease"); native != nil {
-			if ids, ok := native["nodeIds"].([]any); ok {
-				for _, v := range ids {
-					if id, ok := v.(string); ok && strings.TrimSpace(id) != "" {
-						candidates = append(candidates, strings.TrimSpace(id))
-					}
-				}
-			}
-		}
-	}
-	return candidates
+	return out
 }
 
-func (s *Service) ResolveNodeCheckTargets(ctx context.Context, tx *sql.Tx, project string, targetHosts []string, engineeringConfig httpx.PortalInput) ([]execpkg.Target, error) {
-	candidates := ExtractExplicitCheckTargetHosts(targetHosts, engineeringConfig)
+// ResolveNodeCheckTargets finds the hosts written in the check definition.
+func (s *Service) ResolveNodeCheckTargets(ctx context.Context, tx *sql.Tx, project string, targetHosts []string) ([]execpkg.Target, error) {
+	candidates := writtenHosts(targetHosts)
 	if len(candidates) == 0 {
 		return nil, errCheckTargetsPendingConfig
 	}
@@ -410,7 +395,7 @@ func (s *Service) RunNodeServiceCheck(ctx context.Context, project, actor string
 	if len(hosts) == 0 {
 		hosts = def.Config.TargetHosts
 	}
-	if observe.IsPendingConfig(def) || len(ExtractExplicitCheckTargetHosts(hosts, nil)) == 0 {
+	if observe.IsPendingConfig(def) || len(writtenHosts(hosts)) == 0 {
 		now := time.Now()
 		msg := serviceCheckPendingMessage
 		if !observe.IsPendingConfig(def) {
@@ -466,7 +451,7 @@ func (s *Service) RunNodeServiceCheck(ctx context.Context, project, actor string
 			return observe.CheckRun{}, err
 		}
 	}
-	targets, err := s.ResolveNodeCheckTargets(ctx, tx, project, hosts, nil)
+	targets, err := s.ResolveNodeCheckTargets(ctx, tx, project, hosts)
 	if err != nil {
 		return observe.CheckRun{}, &observe.CheckValidationError{Message: err.Error()}
 	}

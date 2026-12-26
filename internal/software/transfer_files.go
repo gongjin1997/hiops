@@ -1,13 +1,11 @@
 package software
 
 import (
-	"hiops/internal/httpx"
 	"hiops/internal/store"
 	"path"
 	"strings"
 )
 
-const TransferPrefix = httpx.LegacyPrefix + "/opsFile/api/fileManager/"
 const TransferSchema = `CREATE TABLE ` + store.BootstrapTablePrefix + `transfer_batch(
  appid text NOT NULL, file_id text NOT NULL, pathname text NOT NULL, size bigint NOT NULL CHECK(size>0),
  complete boolean NOT NULL DEFAULT false,created_at timestamptz NOT NULL DEFAULT now(),PRIMARY KEY(appid,file_id));

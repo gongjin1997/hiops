@@ -12,13 +12,14 @@ import (
 	"hiops/internal/httpx"
 )
 
-// SeedTemplateAttachment stores a template attachment the way installed data holds it.
+// SeedTemplateAttachment stores a template attachment the way installed data holds it, replacing an earlier one.
 func SeedTemplateAttachment(ctx context.Context, tx *sql.Tx, app, ref, name string, content []byte, actor string) error {
 	sum := sha256.Sum256(content)
 	_, err := tx.ExecContext(ctx, `INSERT INTO software_artifacts(
  id, project_id, app_id, artifact_type, name, filename, digest, size_bytes,
  storage_kind, storage_location, source, body, created_by, updated_by
-) VALUES($1,$2,$2,'template_attachment',$3,$3,$4,$5,'inline',$1,'TemplateAttachment',$6,$7,$7)`,
+) VALUES($1,$2,$2,'template_attachment',$3,$3,$4,$5,'inline',$1,'TemplateAttachment',$6,$7,$7)
+ ON CONFLICT(id) DO UPDATE SET project_id=excluded.project_id, app_id=excluded.app_id, digest=excluded.digest, size_bytes=excluded.size_bytes, body=excluded.body`,
 		ref, app, name, hex.EncodeToString(sum[:]), int64(len(content)), content, actor)
 	return err
 }

@@ -138,12 +138,6 @@ func TestP603AuthHardeningPostgres(t *testing.T) {
 			t.Fatalf("stage=%s case=%d status=%d missing forced-change message", tc.stage, idx, rec.Code)
 		}
 	}
-	doReq("legacy-login-read", "198.51.100.2", "GET", httpx.LegacyPrefix+"/system/api/login", nil, &u1TempAuth, "", 404)
-	docRec := doReq("legacy-doc-gate", "198.51.100.2", "GET", httpx.LegacyPrefix+"/systemcfg/", nil, &u1TempAuth, "", http.StatusNotFound)
-	if docRec.Header().Get("Location") != "" {
-		t.Fatalf("stage=legacy-doc-gate status=%d locationMatched=%t", docRec.Code, false)
-	}
-
 	// Complete first password change -> current read routes now succeed.
 	const u1Pass = "P603LegacyGate!2026"
 	doReq("change-initial-password", "198.51.100.2", "POST", "/api/v1/me/password", map[string]string{
@@ -152,7 +146,6 @@ func TestP603AuthHardeningPostgres(t *testing.T) {
 	u1Auth := extractPair("relogin-after-change", doReq("relogin-after-change", "198.51.100.3", "POST", "/api/v1/login", map[string]string{
 		"username": "p603-legacy-gate", "password": u1Pass,
 	}, nil, "", 200))
-	doReq("legacy-login-after-change", "198.51.100.3", "GET", httpx.LegacyPrefix+"/system/api/login", nil, &u1Auth, "", 404)
 	for _, route := range []string{"overview", "hosts"} {
 		doReq(route+"-after-change", "198.51.100.3", "GET", "/api/v1/environments/main/"+route, nil, &u1Auth, "", 200)
 	}

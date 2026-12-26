@@ -21,11 +21,7 @@ import (
 
 	"hiops/internal/agentproto"
 	"hiops/internal/app"
-	"hiops/internal/approval"
-	"hiops/internal/delivery/engineering"
 
-	"hiops/internal/deploy/contract"
-	"hiops/internal/deploy/transport"
 	"hiops/internal/environment"
 	"hiops/internal/flow"
 	"hiops/internal/gateway"
@@ -38,14 +34,11 @@ import (
 	"hiops/internal/release"
 	"hiops/internal/store"
 	"hiops/internal/testkit"
-	"hiops/internal/upgrade"
 )
 
 const (
 	apiV1Prefix                      = httpx.APIV1Prefix
-	legacyAPIV1Prefix                = httpx.LegacyPrefix + "/api/v1"
 	agentAPIPrefix                   = "/agent/v1"
-	legacyAgentPrefix                = httpx.LegacyPrefix + "/api/v1/agent"
 	testNativeAPI                    = apiV1Prefix
 	testSystemEnvironments           = testNativeAPI + "/system/environments"
 	testEnvironmentPassword          = "Isolated-Env-Test-Pass-01"
@@ -64,15 +57,6 @@ const (
 	nodeProvisionPath                = enroll.NodeProvisionPath
 	peerProbePermitPath              = peerprobe.PermitPath
 	peerProbeStatusPath              = peerprobe.StatusPath
-	retiredSaltAPI                   = httpx.LegacyPrefix + "/opsSalt/api/salt"
-	originalConnection               = node.OriginalConnection
-	installationAPI                  = upgrade.InstallationAPI
-	riskSendFile                     = approval.RiskSendFile
-	engineeringAPI                   = engineering.EngineeringAPI
-	engineeringServiceAPI            = engineering.EngineeringServiceAPI
-	engineeringTemplatePrefix        = engineering.EngineeringTemplatePrefix
-	engineeringFileApprovalField     = engineering.FileApprovalField
-	validationInstallationKey        = engineering.ValidationInstallationKey
 	stackConfigFileFingerprintPrefix = ops.StackConfigFileFingerprintPrefix
 	scheduleLocalLayout              = flow.ScheduleLocalLayout
 )
@@ -156,11 +140,14 @@ func nodeLifecycleInFlight(ctx context.Context, tx *sql.Tx, nodeID string) (bool
 	return node.NodeLifecycleInFlight(ctx, tx, nodeID)
 }
 
-func uid() string                                  { return store.UID() }
-func tokenDigest(v string) string                  { return store.TokenDigest(v) }
-func releaseHash(b []byte) string                  { return release.ReleaseHash(b) }
-func catalogToken() (string, string, error)        { return release.CatalogTokenForTest() }
-func catalogConflict(err error) bool               { return release.CatalogConflict(err) }
+// portalText reads a string field of a decoded JSON object.
+func portalText(m map[string]any, k string) string { s, _ := m[k].(string); return s }
+
+func uid() string                           { return store.UID() }
+func tokenDigest(v string) string           { return store.TokenDigest(v) }
+func releaseHash(b []byte) string           { return release.ReleaseHash(b) }
+func catalogToken() (string, string, error) { return release.CatalogTokenForTest() }
+func catalogConflict(err error) bool        { return release.CatalogConflict(err) }
 func lockReleaseProject(ctx context.Context, tx *sql.Tx, project string) error {
 	return store.LockReleaseProject(ctx, tx, project)
 }
@@ -169,9 +156,6 @@ func updateReleaseReport(ctx context.Context, tx *sql.Tx, agent releaseAgentIden
 }
 func registryCredentialsWire(cfg registryConfiguration, secret registrySecret) (string, error) {
 	return environment.RegistryCredentialsWire(cfg, secret)
-}
-func ExtractExplicitCheckTargetHosts(explicit []string, goRelease map[string]any) []string {
-	return engineering.ExtractExplicitCheckTargetHosts(explicit, goRelease)
 }
 func attachTestCSRF(client *http.Client, req *http.Request) {
 	testkit.AttachCSRF(client, req)
@@ -286,7 +270,7 @@ func identityRequest(t *testing.T, h http.Handler, method, path string, body any
 	if err != nil {
 		t.Fatal(err)
 	}
-	req := httptest.NewRequest(method, "https:/"+httpx.LegacyPrefix+".invalid"+path, bytes.NewReader(raw))
+	req := httptest.NewRequest(method, "https://hiops.invalid"+path, bytes.NewReader(raw))
 	if cookie != nil {
 		req.AddCookie(cookie)
 	}
@@ -321,7 +305,7 @@ func setFirstPassword(t *testing.T, h http.Handler, username, temporary, passwor
 		if err != nil {
 			t.Fatal(err)
 		}
-		req := httptest.NewRequest("POST", "https:/"+httpx.LegacyPrefix+".invalid"+testNativeAPI+path, bytes.NewReader(raw))
+		req := httptest.NewRequest("POST", "https://hiops.invalid"+testNativeAPI+path, bytes.NewReader(raw))
 		req.Header.Set("Content-Type", "application/json")
 		req.RemoteAddr = addr
 		for _, c := range cookies {

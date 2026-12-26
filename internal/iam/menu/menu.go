@@ -2,7 +2,6 @@
 package menu
 
 import (
-	"hiops/internal/httpx"
 	"hiops/internal/store"
 )
 
@@ -14,5 +13,3 @@ const MenuSchema = `CREATE TABLE ` + store.BootstrapTablePrefix + `menu_item (
 );
 CREATE INDEX ` + store.BootstrapTablePrefix + `menu_parent_order ON ` + store.BootstrapTablePrefix + `menu_item(parent_id,show_order,menu_item_id);
 CREATE TABLE ` + store.BootstrapTablePrefix + `menu_i18n(code text NOT NULL, language text NOT NULL, name text NOT NULL, PRIMARY KEY(code,language));`
-
-const MenuPrefix = httpx.LegacyPrefix + "/system/api/menu"

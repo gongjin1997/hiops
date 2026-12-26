@@ -25,7 +25,6 @@ import (
 	"hiops/internal/release"
 )
 
-// --- from host_software_packages_test.go ---
 func TestHostSoftwareDistributionAndLeasePostgres(t *testing.T) {
 	root := t.TempDir()
 	if err := os.Chmod(root, 0700); err != nil {
@@ -145,7 +144,6 @@ func TestHostSoftwareDistributionAndLeasePostgres(t *testing.T) {
 	}
 }
 
-// --- from releases_integration_test.go ---
 // Each run uses an isolated schema in the test database.
 func TestReleaseTransactionsPostgres(t *testing.T) {
 	dsn := os.Getenv("HIOPS_TEST_RELEASE_DSN")

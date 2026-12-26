@@ -11,9 +11,10 @@ import (
 	auditpkg "hiops/internal/audit"
 	"hiops/internal/configcenter"
 	"hiops/internal/configcenter/dictionarybook"
+	"hiops/internal/keyring"
+	"hiops/internal/testkit"
 
 	"hiops/internal/delivery/artifact"
-	"hiops/internal/delivery/preparation"
 	"hiops/internal/delivery/wire"
 
 	"io"
@@ -26,7 +27,6 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"hiops/internal/deploy/contract"
 	"hiops/internal/exec"
 	"hiops/internal/gateway"
 	"hiops/internal/httpx"
@@ -34,12 +34,10 @@ import (
 	"hiops/internal/store"
 )
 
-// --- from artifact_and_rules_consolidation_test.go ---
 func TestArtifactAndRulesConsolidationPostgres(t *testing.T) {
 	s, h := projectionServer(t, Options{
 		Delivery: wire.Options{CredentialKey: strings.Repeat("48", 32)},
 	})
-	db := s.DB
 	envDB := mainEnvDB(t, s)
 	admin := loginProjectionUser(t, h, "admin")
 	viewer := grantProjectionUser(t, h, admin, "main", "p408-viewer", "viewer")
@@ -71,70 +69,24 @@ func TestArtifactAndRulesConsolidationPostgres(t *testing.T) {
 			hasOldArt, hasOldFile, hasOldVer, hasOldRel, hasOldSets, hasOldRules)
 	}
 
-	// 2. Single artifact ruleset shared across delivery (/model), ops (/foundation), and /api/v1.
-	var saveModelSet map[string]any
-	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/model/api/project/ruleset/save", map[string]any{
+	// 2. Rulesets and rules through /api/v1; a viewer reads them but cannot write.
+	var ruleset, rule struct{ ID string }
+	identityRequest(t, h, "POST", "/api/v1/environments/main/artifact-rulesets", map[string]any{
 		"name": "共享制品规则集", "description": "交付侧创建",
-	}, admin, 200, &saveModelSet)
-	if saveModelSet["code"] != "200" {
-		t.Fatalf("model ruleset save failed: %+v", saveModelSet)
-	}
-
-	// Visible immediately on ops (/foundation) endpoint AND /api/v1 endpoint.
-	var foundSets map[string]any
-	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/foundation/api/project/ruleset/query", map[string]any{
-		"name": "共享制品规则集",
-	}, admin, 200, &foundSets)
-	foundList, _ := foundSets["data"].([]any)
-	if len(foundList) != 1 {
-		t.Fatalf("ops/foundation did not see delivery-created ruleset: %+v", foundSets)
-	}
-	sharedSetID := foundList[0].(map[string]any)["id"].(string)
-
-	var v1Sets struct {
-		Items []artifact.ArtifactRulesetRecord `json:"items"`
-	}
-	identityRequest(t, h, "GET", "/api/v1/environments/main/artifact-rulesets?name=共享制品规则集", nil, admin, 200, &v1Sets)
-	if len(v1Sets.Items) != 1 || v1Sets.Items[0].ID != sharedSetID {
-		t.Fatalf("v1 rulesets mismatch: %+v", v1Sets)
-	}
-
-	// Create rule via ops (/foundation) endpoint -> visible on delivery (/model) and /api/v1!
-	var saveOpsRule map[string]any
-	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/foundation/api/project/rules/save", map[string]any{
-		"rulesetid": sharedSetID, "name": "SharedAppPkg", "nameCn": "共享应用包",
+	}, admin, 201, &ruleset)
+	ruleBody := map[string]any{
+		"rulesetId": ruleset.ID, "name": "SharedAppPkg", "nameCn": "共享应用包",
 		"storageRule": "{deploy_version}/apps/{service}/", "registryRule": "{repo}/{orga}/{name}:{ver}",
-		"variable": []map[string]string{{"varname": "deploy_version", "scope": "version", "mapfield": "version"}},
-	}, admin, 200, &saveOpsRule)
-	if saveOpsRule["code"] != "200" {
-		t.Fatalf("foundation rule save failed: %+v", saveOpsRule)
-	}
-
-	var modelRules map[string]any
-	identityRequest(t, h, "GET", httpx.LegacyPrefix+"/model/api/project/rules/query?pageNum=1&pageSize=10&rulesetid="+sharedSetID, nil, admin, 200, &modelRules)
-	modelList := modelRules["data"].(map[string]any)["list"].([]any)
-	if len(modelList) != 1 || modelList[0].(map[string]any)["name"] != "SharedAppPkg" {
-		t.Fatalf("delivery/model did not see ops-created rule: %+v", modelRules)
-	}
-	sharedRuleID := modelList[0].(map[string]any)["id"].(string)
-
-	// Update via /api/v1 -> reflected in both legacy endpoints; viewer denied write.
-	identityRequest(t, h, "GET", "/api/v1/environments/main/artifact-rules?rulesetId="+sharedSetID, nil, viewerCookie, 200, nil)
-	identityRequest(t, h, "POST", "/api/v1/environments/main/artifact-rules", map[string]any{
-		"rulesetId": sharedSetID, "name": "DeniedRule", "nameCn": "越权规则", "storageRule": "x/",
-	}, viewerCookie, 403, nil)
-	identityRequest(t, h, "PUT", "/api/v1/environments/main/artifact-rules/"+sharedRuleID, map[string]any{
-		"rulesetId": sharedSetID, "name": "SharedAppPkg", "nameCn": "统一更新规则",
-		"storageRule": "{deploy_version}/unified/{service}/", "registryRule": "{repo}/{orga}/{name}:{ver}",
 		"variables": []map[string]string{{"varname": "deploy_version", "scope": "version", "mapfield": "version"}},
-	}, admin, 200, nil)
-
-	var foundRuleAfter map[string]any
-	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/foundation/api/project/rules/query", map[string]any{
-		"rulesetid": sharedSetID,
-	}, admin, 200, &foundRuleAfter)
-	if foundRuleAfter["data"].([]any)[0].(map[string]any)["storageRule"] != "{deploy_version}/unified/{service}/" {
-		t.Fatalf("foundation did not observe v1 rule update: %+v", foundRuleAfter)
+	}
+	identityRequest(t, h, "POST", "/api/v1/environments/main/artifact-rules", ruleBody, viewerCookie, 403, nil)
+	identityRequest(t, h, "POST", "/api/v1/environments/main/artifact-rules", ruleBody, admin, 201, &rule)
+	ruleBody["nameCn"], ruleBody["storageRule"] = "统一更新规则", "{deploy_version}/unified/{service}/"
+	identityRequest(t, h, "PUT", "/api/v1/environments/main/artifact-rules/"+rule.ID, ruleBody, admin, 200, nil)
+	var rules struct{ Items []artifact.ArtifactRuleRecord }
+	identityRequest(t, h, "GET", "/api/v1/environments/main/artifact-rules?rulesetId="+ruleset.ID, nil, viewerCookie, 200, &rules)
+	if len(rules.Items) != 1 || rules.Items[0].ID != rule.ID || rules.Items[0].StorageRule != "{deploy_version}/unified/{service}/" {
+		t.Fatalf("rules after the update: %+v", rules)
 	}
 
 	// 3. Producer 1: Release artifact uploaded via /api/v1/environments/main/artifacts -> lands in software_artifacts.
@@ -197,53 +149,20 @@ func TestArtifactAndRulesConsolidationPostgres(t *testing.T) {
 		t.Fatalf("sibling artifact download mismatch: %q", otherDL.Body.String())
 	}
 
-	// 4. Producer 2: Manual upload lands in software_artifacts (artifact_type='manual_upload').
-	var manualBuf bytes.Buffer
-	manualMW := multipart.NewWriter(&manualBuf)
-	manualFW, _ := manualMW.CreateFormFile("file", "1700000000001_patch.tar.gz")
-	_, _ = manualFW.Write([]byte("manual-package-bytes"))
-	_ = manualMW.Close()
-	manualReq := httptest.NewRequest("POST", httpx.LegacyPrefix+"/foundation/api/file/upLoadFileToS3", &manualBuf)
-	manualReq.Header.Set("Content-Type", manualMW.FormDataContentType())
-	manualReq.Header.Set("originname", "patch.tar.gz")
-	manualReq.Header.Set("version", "1.0.1")
-	manualReq.AddCookie(admin)
-	manualRec := httptest.NewRecorder()
-	h.ServeHTTP(manualRec, manualReq)
-	if manualRec.Code != 200 {
-		t.Fatalf("manual upload HTTP %d: %s", manualRec.Code, manualRec.Body.String())
+	// 4. Attachments of a deployment template are rows of the same catalog.
+	attTx, err := envDB.BeginTx(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
 	}
-	var manualOut map[string]any
-	if err := json.Unmarshal(manualRec.Body.Bytes(), &manualOut); err != nil || manualOut["code"] != "200" {
-		t.Fatalf("manual upload failed: %v %s", err, manualRec.Body.String())
+	defer attTx.Rollback()
+	if err := testkit.SeedTemplateAttachment(t.Context(), attTx, "main", "p408att", "init.sql", []byte("SELECT 1;"), "initial-admin"); err != nil {
+		t.Fatal(err)
 	}
-	manualID := manualOut["data"].(map[string]any)["id"].(string)
-
-	// 5. Producer 3: Deploy template attachment lands in software_artifacts (artifact_type='template_attachment') and NOT deployment_doc.
-	var attBuf bytes.Buffer
-	attMW := multipart.NewWriter(&attBuf)
-	attFW, _ := attMW.CreateFormFile("file", "init.sql")
-	_, _ = attFW.Write([]byte("SELECT 1;"))
-	_ = attMW.Close()
-	attReq := httptest.NewRequest("POST", contract.FilePrefix+"/chunkUpLoadFile/p408att/0/1", &attBuf)
-	attReq.Header.Set("Content-Type", attMW.FormDataContentType())
-	attReq.AddCookie(admin)
-	attRec := httptest.NewRecorder()
-	h.ServeHTTP(attRec, attReq)
-	if attRec.Code != 200 {
-		t.Fatalf("template attachment upload HTTP %d: %s", attRec.Code, attRec.Body.String())
-	}
-	var attOut map[string]any
-	if err := json.Unmarshal(attRec.Body.Bytes(), &attOut); err != nil || attOut["code"] != "200" {
-		t.Fatalf("template attachment upload failed: %v %s", err, attRec.Body.String())
-	}
-	attRef := attOut["data"].(string)
-	var docAttCount int
-	if err := envDB.QueryRow(`SELECT count(*) FROM deploy_templates WHERE family='appdeploy_attachment' AND id=$1`, attRef).Scan(&docAttCount); err != nil || docAttCount != 0 {
-		t.Fatalf("template attachment should not be stored in deploy_templates: count=%d err=%v", docAttCount, err)
+	if err := attTx.Commit(); err != nil {
+		t.Fatal(err)
 	}
 
-	// 6. Producer 4: Kitting/repository artifact via /api/v1 + software version link delete protection.
+	// 5. A repository artifact registered through /api/v1; a version record that refers to it protects it from deletion.
 	// Legacy external repo source must be rejected.
 	identityRequest(t, h, "POST", "/api/v1/environments/main/software-artifacts", map[string]any{
 		"artifactType": "repository", "name": "ext.tgz", "storageLocation": "main/ext.tgz", "source": httpx.LegacyExternalArtifactSource,
@@ -259,24 +178,13 @@ func TestArtifactAndRulesConsolidationPostgres(t *testing.T) {
 		"source": "KittingImport", "sizeBytes": 4096, "digest": "abc123",
 	}, admin, 201, &kitArt)
 
-	// Link a software version note referencing kitArt -> prevents deleting kitArt.
-	svBody, _ := json.Marshal(map[string]any{
-		"projectId": "main", "projectName": "默认环境", "microService": "kit-svc",
-		"tag": "stable", "changeContent": "齐套入库版本说明", "fileName": "kit-pkg.tgz",
-		"fileUrl": "main/kitting/3.0.0/kit-pkg.tgz", "versionType": "release", "versionNo": "3.0.0", "source": "KittingImport",
-	})
-	svReq := httptest.NewRequest("POST", software.Prefix, bytes.NewReader(svBody))
-	svReq.Header.Set("Content-Type", "application/json")
-	svReq.AddCookie(admin)
-	svRec := httptest.NewRecorder()
-	h.ServeHTTP(svRec, svReq)
-	var svRes map[string]any
-	if err := json.Unmarshal(svRec.Body.Bytes(), &svRes); err != nil || svRec.Code != 200 || svRes["code"] != "200" {
-		t.Fatalf("software version save failed: HTTP %d err=%v body=%s", svRec.Code, err, svRec.Body.String())
+	if _, err := envDB.Exec(`INSERT INTO software_artifacts(id,project_id,app_id,artifact_type,name,filename,storage_location,version,source,metadata)
+ VALUES('kit-note','main','main','software_version','kit-svc','kit-pkg.tgz','main/kitting/3.0.0/kit-pkg.tgz','3.0.0','KittingImport',jsonb_build_object('linkedArtifactId',$1::text))`, kitArt.ID); err != nil {
+		t.Fatal(err)
 	}
 	identityRequest(t, h, "DELETE", "/api/v1/environments/main/software-artifacts/"+kitArt.ID, nil, admin, 409, nil)
 
-	// Verify ALL 4 artifact categories appear in the single /api/v1/environments/main/software-artifacts endpoint!
+	// Every artifact category appears in the single /api/v1/environments/main/software-artifacts endpoint!
 	var allArts struct {
 		Items []software.UnifiedArtifactRecord `json:"items"`
 	}
@@ -287,8 +195,7 @@ func TestArtifactAndRulesConsolidationPostgres(t *testing.T) {
 	}
 	for id, wantType := range map[string]string{
 		relArtID:  software.ArtifactTypeRelease,
-		manualID:  software.ArtifactTypeManualUpload,
-		attRef:    software.ArtifactTypeTemplateAttachment,
+		"p408att": software.ArtifactTypeTemplateAttachment,
 		kitArt.ID: software.ArtifactTypeKitting,
 	} {
 		if gotIDs[id] != wantType {
@@ -299,13 +206,12 @@ func TestArtifactAndRulesConsolidationPostgres(t *testing.T) {
 	// Overview reads artifact count from unified software_artifacts cleanly.
 	var ov map[string]any
 	identityRequest(t, h, "GET", "/api/v1/environments/main/overview", nil, admin, 200, &ov)
-	if ov["artifacts"].(float64) < 4 {
-		t.Fatalf("expected overview artifacts >= 4, got %+v", ov)
+	if ov["artifacts"].(float64) < 3 {
+		t.Fatalf("expected overview artifacts >= 3, got %+v", ov)
 	}
 
 }
 
-// --- from config_convergence_test.go ---
 func TestConfigConvergenceThreeStoresReleaseAndExplicitSettings(t *testing.T) {
 	ctx := context.Background()
 	db := environmentTestDB(t)
@@ -469,18 +375,17 @@ func TestConfigConvergenceThreeStoresReleaseAndExplicitSettings(t *testing.T) {
 		t.Fatalf("expected created release 1, got %+v", rel1)
 	}
 
-	// 3b. Create an encrypted application config file via appcfg, then create a release referencing its currVersionId!
-	var appCfgRes map[string]any
-	identityRequest(t, h, "POST", configcenter.ConfigPrefix+"manAppConfig", map[string]any{
-		"groupName":    "pay-group",
-		"fileName":     "application.properties",
-		"confDesc":     "支付应用配置",
-		"currFileText": "server.port=9090\npay.mode=live\n",
-	}, admin, 200, &appCfgRes)
-	appCfgData, _ := appCfgRes["data"].(map[string]any)
-	appCfgVersionID, _ := appCfgData["currVersionId"].(string)
-	if appCfgVersionID == "" {
-		t.Fatalf("expected currVersionId from appcfg save, got %+v", appCfgRes)
+	// 3b. A release may also refer to an encrypted application config file kept from an older installation.
+	const appCfgVersionID = "p407-appcfg-v0"
+	sealedCfg, err := keyring.SealCredential(credKey, "config/p407-appcfg", "server.port=9090\npay.mode=live\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := envDB.Exec(`INSERT INTO config_files(id,appid,project_id,group_name,file_name,current_version) VALUES('p407-appcfg','main','main','pay-group','application.properties',0)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := envDB.Exec(`INSERT INTO config_file_revisions(file_id,revision,version_id,contents) VALUES('p407-appcfg',0,$1,$2)`, appCfgVersionID, sealedCfg); err != nil {
+		t.Fatal(err)
 	}
 
 	var rel2 map[string]any
@@ -530,7 +435,6 @@ func TestConfigConvergenceThreeStoresReleaseAndExplicitSettings(t *testing.T) {
 
 }
 
-// --- from dictionary_consolidation_test.go ---
 func TestDictionaryConsolidationNamespacesAndMigration(t *testing.T) {
 	ctx := context.Background()
 	db := environmentTestDB(t)
@@ -588,7 +492,7 @@ func TestDictionaryConsolidationNamespacesAndMigration(t *testing.T) {
 		"name":      "重复编码",
 	}, admin, 409, nil)
 
-	// 3. Namespace-scoped queries via unified API and legacy endpoints stay isolated.
+	// 3. Namespace-scoped queries stay isolated.
 	type dictListResp struct {
 		Items []configcenter.UnifiedDictionaryItem `json:"items"`
 		Total int64                                `json:"total"`
@@ -601,22 +505,6 @@ func TestDictionaryConsolidationNamespacesAndMigration(t *testing.T) {
 	identityRequest(t, h, "GET", "/api/v1/environments/main/dictionaries?namespace=delivery&code=shared_code_key", nil, admin, 200, &delivList)
 	if len(delivList.Items) != 1 || delivList.Items[0].Value != "检查标签:CORE" || delivList.Items[0].Namespace != "delivery" {
 		t.Fatalf("unexpected delivery dictionary lookup: %+v", delivList)
-	}
-
-	// Legacy delivery endpoint only lists delivery rows (never platform built-in 55 rows).
-	var legDeliv map[string]any
-	identityRequest(t, h, "GET", preparation.ConfigPrefix+"?pageNum=1&pageSize=100", nil, admin, 200, &legDeliv)
-	delivData := legDeliv["data"].(map[string]any)
-	if int(delivData["total"].(float64)) != 1 {
-		t.Fatalf("legacy delivery dictionary should only see delivery namespace rows, got total=%v", delivData["total"])
-	}
-
-	// Legacy platform endpoint only lists platform rows.
-	var legPlat map[string]any
-	identityRequest(t, h, "GET", configcenter.DictionaryPath+"?pageNum=1&pageSize=20&dicCode=shared_code_key", nil, admin, 200, &legPlat)
-	platRows, _ := legPlat["list"].([]any)
-	if len(platRows) != 1 || platRows[0].(map[string]any)["dicExtValue1"] != "platform-val" {
-		t.Fatalf("legacy platform dictionary returned unexpected rows: %+v", legPlat)
 	}
 
 	// 4. Platform reader (exec.ReadScriptRules) reads from config_dictionaries platform namespace only.
@@ -676,7 +564,6 @@ func TestDictionaryConsolidationNamespacesAndMigration(t *testing.T) {
 
 }
 
-// --- from gateway_consolidation_test.go ---
 func TestGatewayConsolidationUpstreamsMigrationAndExternalAuth(t *testing.T) {
 	var hitsA, hitsB atomic.Int32
 	upstreamA := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -711,8 +598,8 @@ func TestGatewayConsolidationUpstreamsMigrationAndExternalAuth(t *testing.T) {
 	caPool.AddCert(upstreamA.Certificate())
 	caPool.AddCert(upstreamB.Certificate())
 
-	// Start with ZERO env-var upstreams; all upstreams are registered in DB via API.
-	s, h := projectionServer(t, Options{Upstreams: "", GatewayUpstreamTLS: &tls.Config{RootCAs: caPool, MinVersion: tls.VersionTLS12}})
+	// All upstreams are registered in the database through the API.
+	s, h := projectionServer(t, Options{GatewayUpstreamTLS: &tls.Config{RootCAs: caPool, MinVersion: tls.VersionTLS12}})
 	envDB := mainEnvDB(t, s)
 	admin := loginProjectionUser(t, h, "admin")
 
@@ -737,7 +624,7 @@ func TestGatewayConsolidationUpstreamsMigrationAndExternalAuth(t *testing.T) {
 
 	gwBase := testNativeAPI + "/environments/main/gateway"
 
-	// 2. Upstream CRUD validation & live forwarding update (zero env-var aliases).
+	// 2. Upstream CRUD validation & live forwarding update.
 	identityRequest(t, h, "POST", gwBase+"/upstreams", map[string]any{
 		"alias": "bad url!", "name": "Bad", "baseUrl": upstreamA.URL,
 	}, admin, 422, nil)
@@ -780,23 +667,6 @@ func TestGatewayConsolidationUpstreamsMigrationAndExternalAuth(t *testing.T) {
 	identityRequest(t, h, "GET", gwBase+"/invoke/"+nativeRuleID+"?env=prod", nil, admin, 200, &invokeResp)
 	if invokeResp["backend"] != "A" || invokeResp["path"] != "/v1/status" || invokeResp["query"] != "env=prod" {
 		t.Fatalf("unexpected native invoke response: %v", invokeResp)
-	}
-
-	// Invoke the exact same native rule through legacy /runtime/api dispatch -> identical result!
-	reqLeg := httptest.NewRequest("GET", gateway.DispatchPrefix+"compat/status?env=prod", nil)
-	reqLeg.AddCookie(admin)
-	reqLeg.Header.Set("appkey", nativeRuleID)
-	recLeg := httptest.NewRecorder()
-	h.ServeHTTP(recLeg, reqLeg)
-	if recLeg.Code != 200 {
-		t.Fatalf("legacy dispatch of native rule returned %d: %s", recLeg.Code, recLeg.Body.String())
-	}
-	var legResp map[string]any
-	if err := json.Unmarshal(recLeg.Body.Bytes(), &legResp); err != nil {
-		t.Fatal(err)
-	}
-	if legResp["backend"] != "A" || legResp["path"] != "/v1/status" || legResp["query"] != "env=prod" {
-		t.Fatalf("legacy dispatch response differed from native: %v", legResp)
 	}
 
 	// Update DB upstream to point to upstream B -> takes effect immediately without restart.
@@ -900,14 +770,14 @@ func TestGatewayConsolidationUpstreamsMigrationAndExternalAuth(t *testing.T) {
 		t.Fatalf("viewer PAT must NOT grant platform rule delete (got %d: %s)", rec.Code, rec.Body.String())
 	}
 
-	// 5. Verify unified call log returns calls from BOTH native invoke and legacy dispatch.
+	// 5. The call log has every call.
 	var callsPage struct {
 		Items []gateway.UnifiedCallView `json:"items"`
 		Total int                       `json:"total"`
 	}
 	identityRequest(t, h, "GET", gwBase+"/calls?limit=50", nil, admin, 200, &callsPage)
-	if callsPage.Total < 5 || len(callsPage.Items) < 5 {
-		t.Fatalf("expected unified call log to include native & legacy calls, got total=%d len=%d", callsPage.Total, len(callsPage.Items))
+	if callsPage.Total < 4 || len(callsPage.Items) < 4 {
+		t.Fatalf("expected at least 4 calls in the call log, got total=%d len=%d", callsPage.Total, len(callsPage.Items))
 	}
 	foundUserCall := false
 	for _, c := range callsPage.Items {
@@ -945,7 +815,18 @@ func TestGatewayConsolidationUpstreamsMigrationAndExternalAuth(t *testing.T) {
 	identityRequest(t, h, "DELETE", gwBase+"/upstreams/"+createdUp.ID, nil, admin, 200, nil)
 }
 
-// --- from gateway_test.go ---
+// platformUpstream is the body that registers one upstream service for the whole platform.
+func platformUpstream(t *testing.T, alias, address string) string {
+	t.Helper()
+	body, err := json.Marshal(map[string]any{"enabled": true, "config": map[string]any{
+		"items": []map[string]any{{"alias": alias, "name": alias, "baseUrl": address, "timeoutMs": 5000, "enabled": true}},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(body)
+}
+
 func TestGatewayRulesAndQuota(t *testing.T) {
 	dsn := os.Getenv("HIOPS_TEST_DATABASE_URL")
 	if dsn == "" {
@@ -969,8 +850,7 @@ func TestGatewayRulesAndQuota(t *testing.T) {
 	}))
 	defer upstream.Close()
 	db := freshIntegrationDB(t, dsn)
-	origins, _ := json.Marshal(map[string]string{"fixture": upstream.URL})
-	s, e := New(context.Background(), db, Options{AdminPassword: "gateway-admin-password", Upstreams: string(origins)})
+	s, e := New(context.Background(), db, Options{AdminPassword: "gateway-admin-password"})
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -997,6 +877,7 @@ func TestGatewayRulesAndQuota(t *testing.T) {
 		return v
 	}
 	issue("POST", "/login", `{"username":"admin","password":"gateway-admin-password"}`, 200)
+	issue("PUT", "/system/integrations/upstream_defaults", platformUpstream(t, "fixture", upstream.URL), 200)
 	base := "/environments/main/gateway"
 	body := `{"name":"check","service":"fixture","method":"GET","path":"/health","queryKeys":["region"],"perMinute":1,"enabled":true,"default":true}`
 	id := issue("POST", base+"/rules", body, 200)["id"].(string)
@@ -1029,19 +910,18 @@ func TestGatewayRulesAndQuota(t *testing.T) {
 	}
 }
 
-// --- from legacy_gateway_projection_test.go ---
 func TestGatewayProjectionInAuthorizedEnvironment(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		io.WriteString(w, `{"status":"ready"}`)
 	}))
 	defer upstream.Close()
-	origins, _ := json.Marshal(map[string]string{"fixture": upstream.URL})
-	s, h := projectionServer(t, Options{Upstreams: string(origins), LegacyAppID: "installed-app"})
+	s, h := projectionServer(t, Options{LegacyAppID: "installed-app"})
 	db := s.DB
 	// First use must not need a second connection while the rule transaction holds the first.
 	db.SetMaxOpenConns(1)
 	admin := loginProjectionUser(t, h, "admin")
+	identityRequest(t, h, "PUT", testNativeAPI+"/system/integrations/upstream_defaults", json.RawMessage(platformUpstream(t, "fixture", upstream.URL)), admin, 200, nil)
 	blue := createProjectionEnvironment(t, h, admin, "网关蓝环境")
 	green := createProjectionEnvironment(t, h, admin, "网关绿环境")
 	identityRequest(t, h, "POST", testNativeAPI+"/session/environment", map[string]string{"environmentId": green}, admin, 200, nil)
@@ -1112,7 +992,7 @@ func TestGatewayProjectionInAuthorizedEnvironment(t *testing.T) {
 	}
 }
 
-func TestNativeCMDBQueuePreservesEnvironmentAndMemberRights(t *testing.T) {
+func TestMasterDataStaysInItsEnvironment(t *testing.T) {
 	s, h := projectionServer(t, Options{})
 	admin := loginProjectionUser(t, h, "admin")
 	blue := createProjectionEnvironment(t, h, admin, "CMDB 蓝环境")
@@ -1125,32 +1005,9 @@ func TestNativeCMDBQueuePreservesEnvironmentAndMemberRights(t *testing.T) {
 	identityRequest(t, h, "POST", testNativeAPI+"/session/environment", map[string]string{"environmentId": green}, admin, 200, nil)
 
 	// The legacy API must take its app and actor from the authorized context.
-	legacy := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		r.Header.Set("Content-Type", "application/json")
-		r.Header.Set("X-USER-APPID", green)
-		r.Header.Set("appid", "main")
-		r.Header.Set("ops-appid", "main")
-		r.Header.Set("userid", "initial-admin")
-		h.ServeHTTP(w, r)
-	})
-	const metadata = configcenter.MetadataPrefix
-	type legacyResult struct {
-		Code    string
-		Data    string
-		Message string
-	}
-	var source legacyResult
-	identityRequest(t, legacy, "POST", metadata+"/save", map[string]any{
-		"sourceName": "独立环境验收企业", "sourceType": "enterprise",
-		"sourceObj": map[string]string{"data": "scoped-tenant"}, "parentId": "default", "parentCode": "current", "isUsed": "yes",
-	}, workerCookie, 200, &source)
-	if source.Code != "200" || source.Data == "" {
-		t.Fatalf("could not create scoped metadata: %s", source.Message)
-	}
-	identityRequest(t, legacy, "POST", metadata+"/save", map[string]any{
-		"sourceName": "只读成员不可写入", "sourceType": "enterprise",
-		"sourceObj": map[string]string{"data": "viewer-denied"}, "parentId": "default", "parentCode": "current", "isUsed": "yes",
-	}, viewerCookie, 403, nil)
+	masterData := testNativeAPI + "/environments/" + blue + "/config-center/master-data"
+	identityRequest(t, h, "POST", masterData, map[string]any{"sourceName": "独立环境验收企业", "sourceType": "enterprise", "code": "scoped-tenant"}, workerCookie, 201, nil)
+	identityRequest(t, h, "POST", masterData, map[string]any{"sourceName": "只读成员不可写入", "sourceType": "enterprise", "code": "viewer-denied"}, viewerCookie, 403, nil)
 	_ = mainEnvDB(t, s)
 	mainSchema, blueSchema, greenSchema := projectionSchema(t, s, "main"), projectionSchema(t, s, blue), projectionSchema(t, s, green)
 	var owned bool
@@ -1162,11 +1019,9 @@ func TestNativeCMDBQueuePreservesEnvironmentAndMemberRights(t *testing.T) {
 	if err != nil || !owned {
 		t.Fatalf("master data was not isolated or still created CMDB copy: %v", err)
 	}
-	// Push endpoint is permanently removed.
-	identityRequest(t, legacy, "POST", metadata+"/pushCmdb", map[string]string{"sourceId": source.Data}, workerCookie, 404, nil)
 }
 
-func TestGatewayExternalCallerAuthAndLegacyParityPostgres(t *testing.T) {
+func TestGatewayExternalCallerAuthPostgres(t *testing.T) {
 	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "path": r.URL.Path})
@@ -1246,7 +1101,7 @@ INSERT INTO gateway_rules(
 	saveRule("r-billing-auth-main", "k-billing-auth-main", "billing", true, []string{"main"}, nil)
 	saveRule("r-billing-auth-sa", "k-billing-auth-sa", "billing", true, []string{"partner"}, []string{"sa-retired"})
 
-	invokeNative := func(ruleID string, cookie *http.Cookie, token, callerHeader string) int {
+	invoke := func(ruleID string, cookie *http.Cookie, token, callerHeader string) int {
 		req := httptest.NewRequest("GET", gwBase+"/invoke/"+ruleID, nil)
 		if cookie != nil {
 			req.AddCookie(cookie)
@@ -1261,27 +1116,9 @@ INSERT INTO gateway_rules(
 		h.ServeHTTP(rec, req)
 		return rec.Code
 	}
-	invokeLegacy := func(appKey string, cookie *http.Cookie, token, callerHeader string) int {
-		req := httptest.NewRequest("GET", gateway.DispatchPrefix+"v1/echo", nil)
-		req.Header.Set("appkey", appKey)
-		if cookie != nil {
-			req.AddCookie(cookie)
-		}
-		if token != "" {
-			req.Header.Set("Authorization", "Bearer "+token)
-		}
-		if callerHeader != "" {
-			req.Header.Set("X-Caller-App", callerHeader)
-		}
-		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, req)
-		return rec.Code
-	}
-
 	type testCase struct {
 		name         string
 		ruleID       string
-		appKey       string
 		cookie       *http.Cookie
 		token        string
 		callerHeader string
@@ -1289,68 +1126,61 @@ INSERT INTO gateway_rules(
 	}
 	cases := []testCase{
 		// 1. Open rule (needAuthorize=false): cookie & user PAT allowed without spoofed header, rejected if header mismatches platform app.
-		{"open/user/no-header", "r-open", "k-open", admin, "", "", 200},
-		{"open/user/matching-header", "r-open", "k-open", admin, "", "main", 200},
-		{"open/user/spoofed-header", "r-open", "k-open", admin, "", "billing", 403},
-		{"open/pat/no-header", "r-open", "k-open", nil, opPAT.Token, "", 200},
-		{"open/pat/matching-header", "r-open", "k-open", nil, opPAT.Token, "main", 200},
-		{"open/pat/spoofed-header", "r-open", "k-open", nil, opPAT.Token, "billing", 403},
-		// Revoked PAT and retired SA Bearer tokens are rejected (401) identically across native & legacy routes.
-		{"open/pat-revoked/no-header", "r-open", "k-open", nil, revokedPAT.Token, "", 401},
-		{"open/sa-retired/no-header", "r-open", "k-open", nil, saRetiredTok, "", 401},
-		{"open/sa-retired/spoofed-header", "r-open", "k-open", nil, saRetiredTok, "billing", 401},
+		{"open/user/no-header", "r-open", admin, "", "", 200},
+		{"open/user/matching-header", "r-open", admin, "", "main", 200},
+		{"open/user/spoofed-header", "r-open", admin, "", "billing", 403},
+		{"open/pat/no-header", "r-open", nil, opPAT.Token, "", 200},
+		{"open/pat/matching-header", "r-open", nil, opPAT.Token, "main", 200},
+		{"open/pat/spoofed-header", "r-open", nil, opPAT.Token, "billing", 403},
+		// Revoked PAT and retired SA Bearer tokens are rejected (401).
+		{"open/pat-revoked/no-header", "r-open", nil, revokedPAT.Token, "", 401},
+		{"open/sa-retired/no-header", "r-open", nil, saRetiredTok, "", 401},
+		{"open/sa-retired/spoofed-header", "r-open", nil, saRetiredTok, "billing", 401},
 
 		// 2. needAuthorize=true, owner=main: user cookie & PAT allowed, spoofed header denied (403), retired SA rejected (401).
-		{"main-owner/user/no-header", "r-main-owner", "k-main-owner", admin, "", "", 200},
-		{"main-owner/pat/no-header", "r-main-owner", "k-main-owner", nil, opPAT.Token, "", 200},
-		{"main-owner/pat/spoof-billing", "r-main-owner", "k-main-owner", nil, opPAT.Token, "billing", 403},
-		{"main-owner/sa-retired/no-header", "r-main-owner", "k-main-owner", nil, saRetiredTok, "", 401},
-		{"main-owner/sa-retired/spoof-main", "r-main-owner", "k-main-owner", nil, saRetiredTok, "main", 401},
+		{"main-owner/user/no-header", "r-main-owner", admin, "", "", 200},
+		{"main-owner/pat/no-header", "r-main-owner", nil, opPAT.Token, "", 200},
+		{"main-owner/pat/spoof-billing", "r-main-owner", nil, opPAT.Token, "billing", 403},
+		{"main-owner/sa-retired/no-header", "r-main-owner", nil, saRetiredTok, "", 401},
+		{"main-owner/sa-retired/spoof-main", "r-main-owner", nil, saRetiredTok, "main", 401},
 
 		// 3. needAuthorize=true, owner=billing, authApps=[partner]: user & PAT in env=main MUST be rejected even with spoofed headers!
-		{"billing-only/user/no-header", "r-billing-only", "k-billing-only", admin, "", "", 403},
-		{"billing-only/user/spoof-billing", "r-billing-only", "k-billing-only", admin, "", "billing", 403},
-		{"billing-only/user/spoof-partner", "r-billing-only", "k-billing-only", admin, "", "partner", 403},
-		{"billing-only/pat/no-header", "r-billing-only", "k-billing-only", nil, opPAT.Token, "", 403},
-		{"billing-only/pat/spoof-partner", "r-billing-only", "k-billing-only", nil, opPAT.Token, "partner", 403},
-		{"billing-only/sa-retired/spoof-partner", "r-billing-only", "k-billing-only", nil, saRetiredTok, "partner", 401},
+		{"billing-only/user/no-header", "r-billing-only", admin, "", "", 403},
+		{"billing-only/user/spoof-billing", "r-billing-only", admin, "", "billing", 403},
+		{"billing-only/user/spoof-partner", "r-billing-only", admin, "", "partner", 403},
+		{"billing-only/pat/no-header", "r-billing-only", nil, opPAT.Token, "", 403},
+		{"billing-only/pat/spoof-partner", "r-billing-only", nil, opPAT.Token, "partner", 403},
+		{"billing-only/sa-retired/spoof-partner", "r-billing-only", nil, saRetiredTok, "partner", 401},
 
 		// 4. needAuthorize=true, owner=billing, authApps=[main]: user cookie & PAT in env=main allowed with no header, spoofed header denied!
-		{"billing-auth-main/user/no-header", "r-billing-auth-main", "k-billing-auth-main", admin, "", "", 200},
-		{"billing-auth-main/user/spoof-billing", "r-billing-auth-main", "k-billing-auth-main", admin, "", "billing", 403},
-		{"billing-auth-main/pat/no-header", "r-billing-auth-main", "k-billing-auth-main", nil, opPAT.Token, "", 200},
-		{"billing-auth-main/pat/spoof-billing", "r-billing-auth-main", "k-billing-auth-main", nil, opPAT.Token, "billing", 403},
-		{"billing-auth-main/sa-retired/no-header", "r-billing-auth-main", "k-billing-auth-main", nil, saRetiredTok, "", 401},
+		{"billing-auth-main/user/no-header", "r-billing-auth-main", admin, "", "", 200},
+		{"billing-auth-main/user/spoof-billing", "r-billing-auth-main", admin, "", "billing", 403},
+		{"billing-auth-main/pat/no-header", "r-billing-auth-main", nil, opPAT.Token, "", 200},
+		{"billing-auth-main/pat/spoof-billing", "r-billing-auth-main", nil, opPAT.Token, "billing", 403},
+		{"billing-auth-main/sa-retired/no-header", "r-billing-auth-main", nil, saRetiredTok, "", 401},
 
 		// 5. needAuthorize=true, owner=billing, authSAs=[sa-retired]: user & PAT denied (403), retired SA token rejected (401).
-		{"billing-auth-sa/user/no-header", "r-billing-auth-sa", "k-billing-auth-sa", admin, "", "", 403},
-		{"billing-auth-sa/pat/no-header", "r-billing-auth-sa", "k-billing-auth-sa", nil, opPAT.Token, "", 403},
-		{"billing-auth-sa/sa-retired/no-header", "r-billing-auth-sa", "k-billing-auth-sa", nil, saRetiredTok, "", 401},
-		{"billing-auth-sa/sa-retired/spoof-billing", "r-billing-auth-sa", "k-billing-auth-sa", nil, saRetiredTok, "billing", 401},
+		{"billing-auth-sa/user/no-header", "r-billing-auth-sa", admin, "", "", 403},
+		{"billing-auth-sa/pat/no-header", "r-billing-auth-sa", nil, opPAT.Token, "", 403},
+		{"billing-auth-sa/sa-retired/no-header", "r-billing-auth-sa", nil, saRetiredTok, "", 401},
+		{"billing-auth-sa/sa-retired/spoof-billing", "r-billing-auth-sa", nil, saRetiredTok, "billing", 401},
 	}
 
 	for _, tc := range cases {
-		gotNative := invokeNative(tc.ruleID, tc.cookie, tc.token, tc.callerHeader)
-		gotLegacy := invokeLegacy(tc.appKey, tc.cookie, tc.token, tc.callerHeader)
-		if gotNative != tc.wantStatus {
-			t.Errorf("%s: native invoke got %d, want %d", tc.name, gotNative, tc.wantStatus)
-		}
-		if gotLegacy != tc.wantStatus {
-			t.Errorf("%s: legacy dispatch got %d, want %d", tc.name, gotLegacy, tc.wantStatus)
-		}
-		if gotNative != gotLegacy {
-			t.Errorf("%s: parity mismatch native=%d legacy=%d", tc.name, gotNative, gotLegacy)
+		got := invoke(tc.ruleID, tc.cookie, tc.token, tc.callerHeader)
+		if got != tc.wantStatus {
+			t.Errorf("%s: invoke got %d, want %d", tc.name, got, tc.wantStatus)
 		}
 	}
 
 	// Verify gateway_calls records platform-determined app_id & caller_type (never spoofed header values).
 	var userApp string
 	var userCalls, patCalls, saCalls, badAppCalls int
-	if err := envDB.QueryRow(`SELECT count(*), coalesce(min(app_id),'') FROM gateway_calls WHERE rule_id='r-billing-auth-main' AND caller_type='user'`).Scan(&userCalls, &userApp); err != nil || userCalls != 4 || userApp != "main" {
-		t.Fatalf("expected 4 user calls (cookie+PAT across native+legacy) with app_id='main', got count=%d app=%q err=%v", userCalls, userApp, err)
+	if err := envDB.QueryRow(`SELECT count(*), coalesce(min(app_id),'') FROM gateway_calls WHERE rule_id='r-billing-auth-main' AND caller_type='user'`).Scan(&userCalls, &userApp); err != nil || userCalls != 2 || userApp != "main" {
+		t.Fatalf("expected 2 user calls (cookie+PAT) with app_id='main', got count=%d app=%q err=%v", userCalls, userApp, err)
 	}
-	if err := envDB.QueryRow(`SELECT count(*) FROM gateway_calls WHERE rule_id='r-billing-auth-main' AND caller_type='user' AND caller_id=$1`, opUser.ID).Scan(&patCalls); err != nil || patCalls != 2 {
-		t.Fatalf("expected 2 PAT user calls recorded for %s, got count=%d err=%v", opUser.ID, patCalls, err)
+	if err := envDB.QueryRow(`SELECT count(*) FROM gateway_calls WHERE rule_id='r-billing-auth-main' AND caller_type='user' AND caller_id=$1`, opUser.ID).Scan(&patCalls); err != nil || patCalls != 1 {
+		t.Fatalf("expected 1 PAT user call recorded for %s, got count=%d err=%v", opUser.ID, patCalls, err)
 	}
 	if err := envDB.QueryRow(`SELECT count(*) FROM gateway_calls WHERE caller_type='service_account'`).Scan(&saCalls); err != nil || saCalls != 0 {
 		t.Fatalf("expected 0 service_account calls under Z7, got count=%d err=%v", saCalls, err)
@@ -1480,20 +1310,13 @@ func TestGatewayBoundCallerPostgres(t *testing.T) {
 	if list.CallerAppID != bound || list.EnvID != "main" {
 		t.Error("list must return the same trusted binding")
 	}
-	invoke := func(legacy, token bool, want int, claims ...string) {
+	invoke := func(token bool, want int, claims ...string) {
 		t.Helper()
-		path := base + "/invoke/" + rule.ID
-		if legacy {
-			path = gateway.DispatchPrefix + "echo"
-		}
-		r := httptest.NewRequest(http.MethodGet, path+"?q=private-query", nil)
+		r := httptest.NewRequest(http.MethodGet, base+"/invoke/"+rule.ID+"?q=private-query", nil)
 		if token {
 			r.Header.Set("Authorization", "Bearer "+pat.Token)
 		} else {
 			r.AddCookie(member)
-		}
-		if legacy {
-			r.Header.Set("appkey", rule.ID)
 		}
 		r.Header.Set("appid", slug)
 		for _, claim := range claims {
@@ -1503,13 +1326,13 @@ func TestGatewayBoundCallerPostgres(t *testing.T) {
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, r)
 		if rec.Code != want {
-			t.Errorf("legacy=%v token=%v HTTP %d want %d", legacy, token, rec.Code, want)
+			t.Errorf("token=%v HTTP %d want %d", token, rec.Code, want)
 			return
 		}
 		id := rec.Header().Get(httpx.CanonicalCallIDHeader)
 		if want != 200 {
 			if id != "" || hits.Load() != before {
-				t.Errorf("rejected legacy=%v token=%v: unexpected call ID or upstream hit", legacy, token)
+				t.Errorf("rejected token=%v: unexpected call ID or upstream hit", token)
 			}
 			return
 		}
@@ -1524,31 +1347,24 @@ func TestGatewayBoundCallerPostgres(t *testing.T) {
 			t.Error("unexpected identity or unsanitized detail")
 		}
 	}
-	for _, legacy := range []bool{false, true} {
-		invoke(legacy, false, 403)
-		invoke(legacy, true, 403, slug)
-	}
+	invoke(false, 403)
+	invoke(true, 403, slug)
 	permit(slug, bound)
-	for _, legacy := range []bool{false, true} {
-		invoke(legacy, false, 200)
-		invoke(legacy, true, 200, bound)
-		invoke(legacy, false, 403, slug)
-		invoke(legacy, true, 403, bound, slug)
-	}
+	invoke(false, 200)
+	invoke(true, 200, bound)
+	invoke(false, 403, slug)
+	invoke(true, 403, bound, slug)
 	identityRequest(t, h, "GET", testNativeAPI+"/environments/"+other+"/gateway/invoke/"+rule.ID, nil, member, 404, nil)
 	permit(slug)
-	invoke(false, true, 403)
-	invoke(true, false, 403)
+	invoke(true, 403)
+	invoke(false, 403)
 	permit(bound)
 	identityRequest(t, h, "DELETE", testNativeAPI+"/me/tokens/"+pat.Item.ID, nil, member, 200, nil)
-	invoke(false, true, 401)
-	invoke(true, true, 401)
-	invoke(false, false, 200)
+	invoke(true, 401)
+	invoke(false, 200)
 	identityRequest(t, h, "DELETE", testSystemEnvironments+"/main/members/"+user.ID, nil, admin, 200, nil)
-	invoke(false, false, 404)
-	// The legacy route checks project membership before gateway dispatch.
-	invoke(true, false, 403)
-	if hits.Load() != 5 {
-		t.Errorf("got %d upstream requests, want 5", hits.Load())
+	invoke(false, 404)
+	if hits.Load() != 3 {
+		t.Errorf("got %d upstream requests, want 3", hits.Load())
 	}
 }

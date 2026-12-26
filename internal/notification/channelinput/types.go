@@ -259,6 +259,37 @@ type Existing struct {
 	Revision         int64
 }
 
+// String formats a redacted summary without exposing raw targets or addresses.
+func (e Existing) String() string {
+	masked := MaskTarget(e.Kind, e.URL)
+	if masked == "" && e.SMTP != nil {
+		masked = MaskSMTPTarget(*e.SMTP)
+	}
+	return fmt.Sprintf(
+		"Existing{kind=%q revision=%d hasUrl=%t maskedTarget=%q hasSigningSecret=%t}",
+		strings.TrimSpace(e.Kind),
+		e.Revision,
+		strings.TrimSpace(e.URL) != "" || e.SMTP != nil,
+		masked,
+		e.HasSigningSecret,
+	)
+}
+
+// LogValue emits structured slog attributes without exposing raw targets or addresses.
+func (e Existing) LogValue() slog.Value {
+	masked := MaskTarget(e.Kind, e.URL)
+	if masked == "" && e.SMTP != nil {
+		masked = MaskSMTPTarget(*e.SMTP)
+	}
+	return slog.GroupValue(
+		slog.String("kind", strings.TrimSpace(e.Kind)),
+		slog.Int64("revision", e.Revision),
+		slog.Bool("hasUrl", strings.TrimSpace(e.URL) != "" || e.SMTP != nil),
+		slog.String("maskedTarget", masked),
+		slog.Bool("hasSigningSecret", e.HasSigningSecret),
+	)
+}
+
 // Normalized holds the validated, normalized channel configuration returned by
 // ValidateCreate and ValidateUpdate.
 //
@@ -277,6 +308,54 @@ type Normalized struct {
 	Purposes           []string
 	ClearSigningSecret bool
 	ConnectionChanged  bool
+}
+
+// String formats a redacted summary without exposing raw targets, emails, or secrets.
+func (n Normalized) String() string {
+	masked := MaskTarget(n.Kind, n.URL)
+	recipients := 0
+	if n.SMTP != nil {
+		masked = MaskSMTPTarget(*n.SMTP)
+		recipients = len(n.SMTP.To)
+	}
+	return formatChannelSummary(
+		n.Name,
+		n.Kind,
+		n.Enabled,
+		n.Purposes,
+		masked,
+		n.URL != "",
+		n.Kind != KindSMTP && n.SigningSecret != "",
+		n.Kind == KindSMTP && n.SigningSecret != "",
+		recipients,
+		0,
+		n.ClearSigningSecret,
+		n.ConnectionChanged,
+	)
+}
+
+// LogValue emits structured slog attributes without exposing raw targets, emails, or secrets.
+func (n Normalized) LogValue() slog.Value {
+	masked := MaskTarget(n.Kind, n.URL)
+	recipients := 0
+	if n.SMTP != nil {
+		masked = MaskSMTPTarget(*n.SMTP)
+		recipients = len(n.SMTP.To)
+	}
+	return slog.GroupValue(
+		slog.String("name", n.Name),
+		slog.String("nameKey", n.NameKey),
+		slog.String("kind", n.Kind),
+		slog.Bool("enabled", n.Enabled),
+		slog.Any("purposes", append([]string(nil), n.Purposes...)),
+		slog.Bool("hasUrl", n.URL != ""),
+		slog.String("maskedTarget", masked),
+		slog.Bool("hasSigningSecret", n.Kind != KindSMTP && n.SigningSecret != ""),
+		slog.Bool("hasSmtpPassword", n.Kind == KindSMTP && n.SigningSecret != ""),
+		slog.Int("recipientCount", recipients),
+		slog.Bool("clearSigningSecret", n.ClearSigningSecret),
+		slog.Bool("connectionChanged", n.ConnectionChanged),
+	)
 }
 
 // State describes the persisted channel attributes needed to evaluate

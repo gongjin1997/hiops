@@ -15,12 +15,10 @@ import (
 	"hiops/internal/app"
 	auditpkg "hiops/internal/audit"
 
-	"hiops/internal/deploy/apicall"
 	"hiops/internal/environment"
 	"hiops/internal/httpx"
 
 	"io"
-	"mime/multipart"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -37,7 +35,6 @@ import (
 
 	"hiops/internal/delivery/wire"
 	"hiops/internal/deploy/api/sqlfiles"
-	"hiops/internal/deploy/contract"
 	"hiops/internal/execution"
 	"hiops/internal/iam/ldap"
 	iampassword "hiops/internal/iam/password"
@@ -47,14 +44,11 @@ import (
 	"hiops/internal/observe"
 	"hiops/internal/openapi"
 	"hiops/internal/outbound"
-	"hiops/internal/retention"
-	"hiops/internal/software"
 	"hiops/internal/store"
 	"hiops/internal/testkit/sampleproduct"
 	"hiops/internal/web"
 )
 
-// --- from outbound_policy_live_test.go ---
 func TestOutboundSecuritySettingsLiveToggleWithoutRestart(t *testing.T) {
 	t.Cleanup(func() {
 		outbound.SetOutboundPolicyProvider(nil)
@@ -276,7 +270,6 @@ func TestOutboundPolicyFailClosedOnDBReadFailureAndAPICallDNSRebinding(t *testin
 	}
 }
 
-// --- from routes_prefix_test.go ---
 func TestCanonicalRoutePrefixesAndLegacyAgentCompatibility(t *testing.T) {
 	dsn := os.Getenv("HIOPS_TEST_DATABASE_URL")
 	if dsn == "" {
@@ -367,13 +360,10 @@ func TestCanonicalRoutePrefixesAndLegacyAgentCompatibility(t *testing.T) {
 		if rec.Header().Get("Cache-Control") != "no-store" {
 			t.Fatalf("GET %s: Cache-Control=%q want=no-store", p, rec.Header().Get("Cache-Control"))
 		}
-		// Retired aliases must not fall through to an active API or page.
-		alias := legacyAPIV1Prefix + strings.TrimPrefix(p, apiV1Prefix)
-		identityRequest(t, h, http.MethodGet, alias, nil, cookie, http.StatusNotFound, nil)
 	}
 
 	// Unknown /api/ and /agent/ paths must return JSON 404 with no-store.
-	for _, unknown := range []string{"/api/v1/does-not-exist", "/agent/v1/does-not-exist", legacyAPIV1Prefix + "/does-not-exist"} {
+	for _, unknown := range []string{"/api/v1/does-not-exist", "/agent/v1/does-not-exist"} {
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, unknown, nil))
 		if rec.Code != http.StatusNotFound || rec.Header().Get("Cache-Control") != "no-store" {
@@ -381,7 +371,7 @@ func TestCanonicalRoutePrefixesAndLegacyAgentCompatibility(t *testing.T) {
 		}
 	}
 
-	// 3. Register a node via /api/v1 and verify canonical and retired aliases separately.
+	// 3. Register a node via /api/v1 and call the agent endpoints with its token.
 	var created struct {
 		ID    string `json:"id"`
 		Token string `json:"token"`
@@ -419,34 +409,21 @@ func TestCanonicalRoutePrefixesAndLegacyAgentCompatibility(t *testing.T) {
 		{"/installed-services/claim", ""},
 		{"/peer-probes/claim", ""},
 	}
-	wantStatus := func(prefix string) int {
-		if prefix == legacyAgentPrefix {
-			return http.StatusNotFound
-		}
-		return http.StatusOK
-	}
 	for _, tc := range agentPollCases {
-		for _, prefix := range []string{agentAPIPrefix, legacyAgentPrefix} {
-			rec := callAgent(http.MethodPost, prefix+tc.suffix, tc.body)
-			if rec.Code != wantStatus(prefix) {
-				t.Fatalf("POST %s%s: status=%d body=%s", prefix, tc.suffix, rec.Code, rec.Body.String())
-			}
-			if rec.Header().Get("Cache-Control") != "no-store" {
-				t.Fatalf("POST %s%s: Cache-Control=%q want=no-store", prefix, tc.suffix, rec.Header().Get("Cache-Control"))
-			}
+		rec := callAgent(http.MethodPost, agentAPIPrefix+tc.suffix, tc.body)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("POST %s: status=%d body=%s", tc.suffix, rec.Code, rec.Body.String())
+		}
+		if rec.Header().Get("Cache-Control") != "no-store" {
+			t.Fatalf("POST %s: Cache-Control=%q want=no-store", tc.suffix, rec.Header().Get("Cache-Control"))
 		}
 	}
-
-	// The canonical inventory route is the only active one.
 	invBody := `{"hostname":"prefix-node-01","os":"linux","arch":"amd64","cpuCount":2}`
-	for _, prefix := range []string{agentAPIPrefix, legacyAgentPrefix} {
-		rec := callAgent(http.MethodPost, prefix+"/inventory", invBody)
-		if rec.Code != wantStatus(prefix) {
-			t.Fatalf("POST %s/inventory: status=%d body=%s", prefix, rec.Code, rec.Body.String())
-		}
+	if rec := callAgent(http.MethodPost, agentAPIPrefix+"/inventory", invBody); rec.Code != http.StatusOK {
+		t.Fatalf("POST /inventory: status=%d body=%s", rec.Code, rec.Body.String())
 	}
 
-	// Verify enrollment and task routes are bound (not generic 404) only on canonical paths.
+	// Verify enrollment and task routes are bound (not generic 404).
 	boundChecks := []struct {
 		method string
 		suffix string
@@ -465,20 +442,13 @@ func TestCanonicalRoutePrefixesAndLegacyAgentCompatibility(t *testing.T) {
 		{http.MethodPost, "/tasks/nonexistent/report"},
 	}
 	for _, tc := range boundChecks {
-		for _, prefix := range []string{agentAPIPrefix, legacyAgentPrefix} {
-			rec := callAgent(tc.method, prefix+tc.suffix, `{}`)
-			if prefix == legacyAgentPrefix {
-				if rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), "接口不存在") {
-					t.Fatalf("retired route %s %s: %d %s", tc.method, tc.suffix, rec.Code, rec.Body)
-				}
-			} else if rec.Code == http.StatusNotFound && strings.Contains(rec.Body.String(), "接口不存在") {
-				t.Fatalf("%s %s%s fell through to 404 fallback", tc.method, prefix, tc.suffix)
-			}
+		rec := callAgent(tc.method, agentAPIPrefix+tc.suffix, `{}`)
+		if rec.Code == http.StatusNotFound && strings.Contains(rec.Body.String(), "接口不存在") {
+			t.Fatalf("%s %s fell through to 404 fallback", tc.method, tc.suffix)
 		}
 	}
 }
 
-// --- from migrations_test.go ---
 func TestMigrationsReplayAndFrozenRows(t *testing.T) {
 	dsn := os.Getenv("HIOPS_TEST_DATABASE_URL")
 	if dsn == "" {
@@ -706,7 +676,6 @@ func TestBuiltInSeedDataIntegrity(t *testing.T) {
 	}
 }
 
-// --- from environment_alias_test.go ---
 func TestNativeEnvironmentOperationAliases(t *testing.T) {
 	_, h := projectionServer(t, Options{})
 	admin := loginProjectionUser(t, h, "admin")
@@ -818,17 +787,6 @@ func TestSystemDeliveryImportAndDispatchPostgres(t *testing.T) {
 		}
 		return data, sum
 	}
-	key := appID + "/sample.json"
-	file(key, `{"amId":"p615-check","amName":"隔离模板","amType":"app","amVersion":"1","steps":[{"stepType":"startStep","stepName":"开始"}]}`, "")
-	var imported struct{ Code string }
-	h.API("POST", contract.FilePrefix+"/upLoadAppModel/json", map[string]string{"bucket": "delivery", "jsonPath": key}, 200, &imported)
-	var count int
-	if imported.Code != "200" {
-		t.Fatalf("import code %s", imported.Code)
-	}
-	if err := h.EnvDB().QueryRowContext(t.Context(), `SELECT count(*) FROM deploy_templates WHERE payload->>'amName'='隔离模板' AND payload->>'appId'=$1`, appID).Scan(&count); err != nil || count != 1 {
-		t.Fatalf("imported templates %d, error %v", count, err)
-	}
 	const sqlKey = "sample/review.sql"
 	selectSQL := func(sum string) string {
 		t.Helper()
@@ -877,7 +835,6 @@ func TestSystemDeliveryImportAndDispatchPostgres(t *testing.T) {
 	t.Fatal("file dispatch did not finish")
 }
 
-// --- from delivery_files_test.go ---
 func TestEnvironmentDeliveryFilesPostgres(t *testing.T) {
 	db := environmentTestDB(t)
 	s, err := New(t.Context(), db, Options{AdminPassword: testEnvironmentPassword, EnvironmentDSN: os.Getenv("HIOPS_TEST_DATABASE_URL")})
@@ -973,26 +930,14 @@ func TestEnvironmentDeliveryFilesPostgres(t *testing.T) {
 		directory.Entries[0].SHA256 != strings.Trim(firstVersion, `"`) {
 		t.Fatalf("manager directory %s (%v)", raw, err)
 	}
-	for _, prefix := range []string{"", httpx.LegacyPrefix} {
-		base := prefix + strings.TrimPrefix(firstPath, httpx.LegacyPrefix)
-		for _, session := range []*http.Cookie{operator, viewer} {
-			if prefix != "" {
-				expect("GET", base, session, nil, "", "", 404)
-				target := item(base, key)
-				expect("GET", target, session, nil, "", "", 404)
-				expect("PUT", target, session, initial, firstVersion, "", 404)
-				expect("DELETE", target, session, nil, firstVersion, "", 404)
-				continue
-			}
-			raw, _ := expect("GET", base, session, nil, "", "", 200)
-			if err := json.Unmarshal(raw, &directory); err != nil || directory.CanWrite {
-				t.Fatalf("unexpected write access %s (%v)", raw, err)
-			}
-			target := item(base, key)
-			expect("GET", target, session, nil, "", "", 200)
-			expect("PUT", target, session, initial, firstVersion, "", 403)
-			expect("DELETE", target, session, nil, firstVersion, "", 403)
+	for _, session := range []*http.Cookie{operator, viewer} {
+		raw, _ := expect("GET", firstPath, session, nil, "", "", 200)
+		if err := json.Unmarshal(raw, &directory); err != nil || directory.CanWrite {
+			t.Fatalf("unexpected write access %s (%v)", raw, err)
 		}
+		expect("GET", file, session, nil, "", "", 200)
+		expect("PUT", file, session, initial, firstVersion, "", 403)
+		expect("DELETE", file, session, nil, firstVersion, "", 403)
 	}
 	for _, change := range []struct {
 		role   string
@@ -1107,7 +1052,7 @@ func TestEnvironmentDeliveryFilesDoNotUseNativeForExternalStore(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	if err := objectstore.Native(mainEnvDB(t, s), s.LegacyAppID()).Put(t.Context(), "", "local.txt", "", []byte("local data")); err != nil {
+	if err := objectstore.Native(mainEnvDB(t, s), s.LegacyAppID()).PutStream(t.Context(), "", "local.txt", strings.NewReader("local data"), 10); err != nil {
 		t.Fatal(err)
 	}
 	router := s.Handler(nil)
@@ -1121,8 +1066,7 @@ func TestEnvironmentDeliveryFilesDoNotUseNativeForExternalStore(t *testing.T) {
 	identityRequest(t, router, "GET", target+"/content?key=local.txt", nil, admin, 409, nil)
 }
 
-// --- from platform_installations_test.go ---
-func TestInstalledBinaryHistoryAndPublishedPage(t *testing.T) {
+func TestInstalledBinaryHistoryPostgres(t *testing.T) {
 	ctx := context.Background()
 	db := environmentTestDB(t)
 	s, e := New(ctx, db, Options{AdminPassword: testEnvironmentPassword})
@@ -1160,7 +1104,6 @@ func TestInstalledBinaryHistoryAndPublishedPage(t *testing.T) {
 	if e = s.UpgradeService().RecordInstallDigestForTest(ctx, actual); e != nil {
 		t.Fatal(e)
 	}
-	// Compare the historical page projection with the current list and detail.
 	const upgrades = "/api/v1/system/upgrades"
 	var current portalInput
 	identityRequest(t, h, "GET", upgrades, nil, viewer, 403, nil)
@@ -1169,43 +1112,12 @@ func TestInstalledBinaryHistoryAndPublishedPage(t *testing.T) {
 	if len(history) != 3 || history[0].(map[string]any)["binaryDigest"] != actual || history[1].(map[string]any)["binaryDigest"] != other {
 		t.Fatal("current installation ordering")
 	}
-	previous := s.Handler(nil)
-	get := func(method, path string, cookie *http.Cookie, status int) portalInput {
-		t.Helper()
-		var out portalInput
-		identityRequest(t, previous, method, installationAPI+path, nil, cookie, status, &out)
-		return out
-	}
-	res := get("GET", "/updateLog?pageNum=1&pageSize=2", admin, 200)
-	page := res["data"].(map[string]any)
-	if page["total"] != float64(3) || page["totalPage"] != float64(2) {
-		t.Fatal(page)
-	}
-	rows := page["list"].([]any)
-	latest := rows[0].(map[string]any)
-	prior := rows[1].(map[string]any)
-	if latest["binarySha256"] != actual || prior["binarySha256"] != other {
-		t.Fatal("actual installed images not ordered")
-	}
-	id := prior["id"].(string)
-	if v := get("GET", "/projectLog/"+id, admin, 200)["data"].(map[string]any); len(v["logs"].([]any)) != 1 || !strings.Contains(v["logs"].([]any)[0].(map[string]any)["logText"].(string), other) {
-		t.Fatal(v)
-	}
-	for _, path := range []string{"/serviceList", "/getDeployServiceList/" + id} {
-		list := get("GET", path, admin, 200)["data"].([]any)
-		if len(list) != 1 || list[0].(map[string]any)["healthyUrl"] != "/readyz" {
-			t.Fatal(list)
-		}
-	}
-	if id != history[1].(map[string]any)["id"] {
-		t.Fatal("installation ID changed")
-	}
+	id := history[1].(map[string]any)["id"].(string)
 	var detail, deleted portalInput
 	identityRequest(t, h, "GET", upgrades+"/"+id, nil, admin, 200, &detail)
 	if logs := detail["logs"].([]any); len(logs) != 1 || !strings.Contains(logs[0].(map[string]any)["logText"].(string), other) {
 		t.Fatal("installation log did not preserve digest")
 	}
-	get("DELETE", "/clear/"+id, viewer, 403)
 	identityRequest(t, h, "DELETE", upgrades+"/"+id, nil, viewer, 403, nil)
 	identityRequest(t, h, "DELETE", upgrades+"/"+id, nil, admin, 200, &deleted)
 	if deleted["deleted"] != true || deleted["id"] != id {
@@ -1215,15 +1127,6 @@ func TestInstalledBinaryHistoryAndPublishedPage(t *testing.T) {
 	identityRequest(t, h, "GET", upgrades, nil, admin, 200, &current)
 	if len(current["history"].([]any)) != 2 {
 		t.Fatal("hidden record in current list")
-	}
-	if out := get("GET", "/projectLog/"+id, admin, 200); out["code"] == "200" {
-		t.Fatal(out)
-	}
-	if out := get("GET", "/updateLog?status=failed", admin, 200); out["data"].(map[string]any)["total"] != float64(0) {
-		t.Fatal(out)
-	}
-	if out := get("GET", "/updateLog", admin, 200); out["data"].(map[string]any)["total"] != float64(2) {
-		t.Fatal(out)
 	}
 }
 
@@ -1543,7 +1446,7 @@ func TestP413IntegrationsCRUDTestKeyringRotateAndSingleSourceStatusPostgres(t *t
 	}
 }
 
-func TestP413MigrationsV132AndV133FreshReplayUpgradeAndStagedPurge(t *testing.T) {
+func TestP413MigrationsV132AndV133ReplayAndUpgradePostgres(t *testing.T) {
 	ctx := context.Background()
 	db := environmentTestDB(t)
 	all := app.SchemaMigrations()
@@ -1631,11 +1534,7 @@ VALUES('store-legacy-v2','legacy-store','https://s3.example.internal','\x01'::by
 		t.Fatal(err)
 	}
 
-	// 3. Staged disk manual upload + abandoned upload retention cleanup removes both DB row & disk file!
-	stageDir := t.TempDir()
-	software.SetStagingDirectory(stageDir)
-	t.Cleanup(func() { software.SetStagingDirectory("") })
-
+	// 3. The program upgrades to the latest version and keeps the store.
 	srv, err := New(ctx, db, Options{AdminPassword: testEnvironmentPassword, Delivery: wire.Options{CredentialKey: strings.Repeat("7c", 32)}})
 	if err != nil {
 		t.Fatal(err)
@@ -1644,56 +1543,6 @@ VALUES('store-legacy-v2','legacy-store','https://s3.example.internal','\x01'::by
 	envDB := mainEnvDB(t, srv)
 	if err := envDB.QueryRowContext(ctx, `SELECT signature_version FROM delivery_object_stores WHERE id='store-legacy-v2'`).Scan(&sigVer); err != nil || sigVer != "v2" {
 		t.Fatalf("expected store-legacy-v2 preserved in env schema with signature_version='v2', got %q err=%v", sigVer, err)
-	}
-	h := srv.Handler(nil)
-	admin := loginProjectionUser(t, h, "admin")
-
-	var buf bytes.Buffer
-	mw := multipart.NewWriter(&buf)
-	fw, err := mw.CreateFormFile("file", "1234567890123-part.tar.gz")
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, _ = fw.Write([]byte("staged-chunk-payload"))
-	_ = mw.Close()
-	req := httptest.NewRequest("POST", httpx.LegacyPrefix+"/foundation/api/file/upLoadFileToS3", &buf)
-	req.Header.Set("Content-Type", mw.FormDataContentType())
-	req.Header.Set("version", "1.0")
-	req.Header.Set("chunkindex", "0")
-	req.AddCookie(admin)
-	rec := httptest.NewRecorder()
-	srv.Handler(nil).ServeHTTP(rec, req)
-	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"200"`) {
-		t.Fatalf("staged chunk upload failed: code=%d body=%s", rec.Code, rec.Body.String())
-	}
-
-	var partContentsLen int
-	var stagePath string
-	if err := envDB.QueryRowContext(ctx, `SELECT octet_length(contents), stage_path FROM delivery_manual_parts WHERE token='1234567890123'`).Scan(&partContentsLen, &stagePath); err != nil {
-		t.Fatal(err)
-	}
-	if partContentsLen != 0 || stagePath == "" {
-		t.Fatalf("expected disk-staged part (contents=0, non-empty stage_path), got len=%d path=%q", partContentsLen, stagePath)
-	}
-	diskFile := filepath.Join(stageDir, "manual-uploads", filepath.FromSlash(stagePath))
-	if _, err := os.Stat(diskFile); err != nil {
-		t.Fatalf("expected staged part file on disk at %s: %v", diskFile, err)
-	}
-
-	// Age session past timeout and run retention purge -> removes DB row AND staged disk file!
-	if _, err := envDB.ExecContext(ctx, `UPDATE delivery_manual_uploads SET updated_at = now() - interval '48 hours' WHERE token='1234567890123'`); err != nil {
-		t.Fatal(err)
-	}
-	pol := retention.DefaultPolicy()
-	if _, err := retention.PurgeEnvironment(ctx, db, envDB, "main", pol, time.Now().UTC(), 50); err != nil {
-		t.Fatalf("retention PurgeEnvironment failed: %v", err)
-	}
-	var remaining int
-	if err := envDB.QueryRowContext(ctx, `SELECT count(*) FROM delivery_manual_uploads WHERE token='1234567890123'`).Scan(&remaining); err != nil || remaining != 0 {
-		t.Fatalf("expected abandoned upload purged, remaining=%d err=%v", remaining, err)
-	}
-	if _, err := os.Stat(diskFile); !os.IsNotExist(err) {
-		t.Fatalf("expected staged disk file %s to be cleaned up by retention purge, err=%v", diskFile, err)
 	}
 }
 
@@ -1766,16 +1615,6 @@ func TestIssue24PlatformOnlyRegisteredOutboundAndCredentialReentryPostgres(t *te
 			"credentials": map[string]any{"accessKey": s3AK, "secretKey": s3SK},
 		}, envAdmin, 422, nil)
 	}
-	// Legacy object-store endpoint also rejects private/loopback in strict mode!
-	var legacyStoreResp map[string]any
-	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/foundation/api/obsconfig/save", map[string]any{
-		"name": "非法回环存储", "host": s3Srv.URL, "signatureVersion": "v4",
-		"accessKeyId": s3AK, "secretAccesskey": s3SK,
-	}, envAdmin, 200, &legacyStoreResp)
-	if legacyStoreResp["code"] == "200" {
-		t.Fatalf("expected legacy object-store save to reject loopback in strict mode, got: %+v", legacyStoreResp)
-	}
-
 	// Direct DB injection of env-level loopback object_store MUST STILL be refused at dial time (0 hits)!
 	sealedS3, err := keyring.SealCredential(strings.Repeat("6f", 32), "integration/main/object_store", `{"accessKey":"`+s3AK+`","secretKey":"`+s3SK+`"}`)
 	if err != nil {
@@ -2404,78 +2243,5 @@ func TestRetentionPurgesOldExecutionAndDeliveryEventsPostgres(t *testing.T) {
 	}
 	if n := count(`SELECT count(*) FROM exec_runs WHERE id LIKE 'f12-%'`) + count(`SELECT count(*) FROM delivery_v2_projects WHERE id LIKE 'f12-%'`); n != 5 {
 		t.Fatalf("runs or projects were removed: %d left", n)
-	}
-}
-
-// Verify canonical handlers, rejected HTTP aliases, and preserved historical rows together.
-func TestRetiredHTTPEntrypointsPostgres(t *testing.T) {
-	db := environmentTestDB(t)
-	const password = "p801-local-fixture-only"
-	s, err := New(t.Context(), db, Options{AdminPassword: password})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { closeProjectionScopes(s) })
-	h := s.Handler(web.Handler())
-	login := identityRequest(t, h, "POST", "/api/v1/login", map[string]string{"username": "admin", "password": password}, nil, 200, nil)
-	var session *http.Cookie
-	for _, c := range login.Result().Cookies() {
-		if c.Name == httpx.SessionCookieName {
-			session = c
-		}
-	}
-	if session == nil {
-		t.Fatal("missing test session")
-	}
-	for _, path := range []string{"/console", "/api/v1/me", "/api/v1/environments", "/api/v1/environments/main/nodes", "/api/v1/environments/main/delivery/projects", "/api/v1/system/upgrades"} {
-		identityRequest(t, h, "GET", path, nil, session, 200, nil)
-	}
-
-	var node struct{ ID, Token string }
-	identityRequest(t, h, "POST", "/api/v1/environments/main/nodes", map[string]string{
-		"name": "retire-test", "environment": "development", "address": "192.0.2.10",
-	}, session, 201, &node)
-	for _, suffix := range []string{"/claim", "/heartbeat", "/operations/claim", "/provision/claim", "/lifecycle/claim", "/installed-services/claim", "/peer-probes/claim"} {
-		for _, prefix := range []string{agentAPIPrefix, legacyAgentPrefix} {
-			req := httptest.NewRequest("POST", prefix+suffix, nil)
-			req.Header.Set("X-Node-ID", node.ID)
-			req.Header.Set("Authorization", "Bearer "+node.Token)
-			rec := httptest.NewRecorder()
-			h.ServeHTTP(rec, req)
-			if (prefix == agentAPIPrefix && rec.Code/100 != 2) || (prefix == legacyAgentPrefix && rec.Code != 404) {
-				t.Errorf("%s%s returned %d", prefix, suffix, rec.Code)
-			}
-		}
-	}
-	envDB := mainEnvDB(t, s)
-	if _, err := envDB.Exec(`INSERT INTO delivery_projects(id,name,version,status) VALUES('historical','previous','1.0','sucess');
-INSERT INTO delivery_project_progresses(id,deploy_preparation,operate_history) VALUES('historical','{"saved":true}','[]')`); err != nil {
-		t.Fatal(err)
-	}
-	for _, path := range []string{"/healthy", httpx.LegacyPrefix + "/", legacyAPIV1Prefix + "/me",
-		"/api/v1/projects/main/nodes", "/api/v1/ui/header/user", "/api/v1/ui/header/apps",
-		wire.Prefix, wire.Prefix + "/progress", wire.FoundationAPI + "basicom/job/log?jobOid=historical",
-		wire.RuleModelPrefix + "pacakge/statistatus",
-		contract.GroupPrefix + "/dwnloadsFIleSlice/group/0/10",
-		httpx.LegacyPrefix + "/model/api/platform/getDeoloyServiceList/historical",
-	} {
-		identityRequest(t, h, "GET", path, nil, session, 404, nil)
-	}
-	for _, method := range []string{"PUT", "DELETE"} {
-		identityRequest(t, h, method, wire.Prefix+"?id=historical", nil, session, 404, nil)
-	}
-	for _, path := range []string{
-		wire.Prefix, wire.Prefix + "/update/stage/status",
-		wire.Prefix + "/progress/preparation", wire.Prefix + "/progress/preparation/globalparam/from",
-		wire.Prefix + "/progress/preparation/globalparam/to", wire.Prefix + "/progress/deploy", wire.Prefix + "/progress/check",
-		wire.Prefix + "/progress/history", wire.Prefix + "/progress/cancel", wire.Prefix + "/progress/success", wire.Prefix + "/progress/fail",
-		wire.FoundationAPI + "project/uploadImage", contract.StackPrefix + "/querAppConfig",
-		originalConnection, retiredSaltAPI + "/login", retiredSaltAPI,
-	} {
-		identityRequest(t, h, "POST", path, map[string]string{"id": "historical", "stage": "changed"}, session, 404, nil)
-	}
-	var status, progress string
-	if err := envDB.QueryRow(`SELECT p.status,r.deploy_preparation FROM delivery_projects p JOIN delivery_project_progresses r USING(id) WHERE p.id='historical'`).Scan(&status, &progress); err != nil || status != "sucess" || progress != `{"saved":true}` {
-		t.Fatalf("historical project changed: %v", err)
 	}
 }

@@ -224,7 +224,6 @@ func TestTemplateVersionsIsolationPostgres(t *testing.T) {
 	configHTTP(t, h, "GET", otherBase+"/templates/"+a+"/versions", nil, 404, nil, nil)
 	configHTTP(t, h, "PUT", path, stepMap{"readOnly": false}, 409, nil, nil)
 	configHTTP(t, h, "POST", path+"/versions", stepMap{"version": "new"}, 409, nil, nil)
-	legacyVersionSave(t, h, p, "overwrite", false)
 	unchangedVersions(t, h, before)
 	var cp versionView
 	configHTTP(t, h, "POST", path+"/save-as", stepMap{"name": "editable"}, 201, &cp, nil)
@@ -240,33 +239,38 @@ func TestTemplateVersionsIsolationPostgres(t *testing.T) {
 	unchangedVersions(t, h, before)
 }
 
-func legacyVersionSave(t *testing.T, h *sampleproduct.ClusterHarness, id, v string, ok bool) string {
+// seedOldTemplate stores a template the way older installations hold it; the last version is the current one.
+func seedOldTemplate(t *testing.T, h *sampleproduct.ClusterHarness, id string, versions ...string) {
 	t.Helper()
-	var resp struct {
-		Code string
-		Data json.RawMessage
+	doc := func(v string) stepMap {
+		return stepMap{"amId": id, "appId": h.EnvServer().LegacyAppID(), "amName": "old-model", "amType": "app", "amVersion": v,
+			"descInfo": "legacy-" + v, "createBy": "initial-admin", "createDate": "2026-01-02 15:04:05", "stepParams": nil,
+			"declaredVars": []stepMap{{"key": "flag", "varType": "boolean", "defaultVal": false}},
+			"steps":        []stepMap{{"stepName": "old-" + v, "stepType": "startStep"}}}
 	}
-	in := stepMap{"amId": id, "amName": "old-model", "amType": "app", "amVersion": v, "share": "Y", "descInfo": "legacy-" + v,
-		"declaredVars": []stepMap{{"key": "flag", "varType": "boolean", "defaultVal": false}},
-		"steps":        []stepMap{{"stepName": "old-" + v, "stepType": "startStep"}}}
-	configHTTP(t, h, "POST", httpx.LegacyPrefix+"/opsAppDeploy/api/appModelVersion/save", in, 200, &resp, nil)
-	if (resp.Code == "200") != ok {
-		t.Fatalf("legacy save accepted=%t want %t", resp.Code == "200", ok)
+	latest := versions[len(versions)-1]
+	current, history := doc(latest), doc(latest)
+	current["share"], history["share"] = "Y", "Y"
+	for _, key := range []string{"amVersion", "descInfo", "declaredVars", "steps", "stepParams"} {
+		delete(history, key)
 	}
-	if ok {
-		var obj struct{ AmID string }
-		if json.Unmarshal(resp.Data, &obj) != nil || obj.AmID == "" {
-			t.Fatal("no legacy ID")
-		}
-		return obj.AmID
+	docs := []stepMap{}
+	for _, v := range versions {
+		d := doc(v)
+		d["deployNum"] = 0
+		docs = append(docs, d)
 	}
-	return ""
+	history["latestVersion"], history["versions"], history["deployNum"] = latest, docs, 0
+	currentJSON, _ := json.Marshal(current)
+	historyJSON, _ := json.Marshal(history)
+	writeFixture(t, h.EnvDB(), `INSERT INTO deploy_templates(family,id,payload) VALUES ('dp_appmodel_t',$1,$2)`, id, string(currentJSON))
+	writeFixture(t, h.EnvDB(), `INSERT INTO deploy_template_versions(id,payload) VALUES ($1,$2)`, id, string(historyJSON))
 }
 
 func TestTemplateVersionsLegacyPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
-	id := legacyVersionSave(t, h, "", "old", true)
-	legacyVersionSave(t, h, id, "latest", true)
+	const id = "old-model-1"
+	seedOldTemplate(t, h, id, "old", "latest")
 	db := h.EnvDB()
 	app := h.EnvServer().LegacyAppID()
 	writeFixture(t, db, `UPDATE deploy_template_versions SET payload=jsonb_set(payload,'{versions,0,deployNum}','7')||'{"extra":9007199254740993}'::jsonb WHERE id=$1`, id)
@@ -491,13 +495,6 @@ func TestTemplateVersionsMixedGroupPostgres(t *testing.T) {
 			t.Fatal("mixed references or unknown stack counted")
 		}
 	}
-	before = versionState(t, h)
-	var legacy struct{ Code string }
-	configHTTP(t, h, "POST", httpx.LegacyPrefix+"/opsAppDeploy/api/appModelVersion/delete", stepMap{"amId": id, "amVersion": "one"}, 200, &legacy, nil)
-	if legacy.Code == "200" {
-		t.Fatal("legacy deleted a bound version")
-	}
-	unchangedVersions(t, h, before)
 }
 
 func TestTemplateVersionsSkippedWritesPostgres(t *testing.T) {
@@ -561,46 +558,6 @@ func TestTemplateVersionsControlledAPI(t *testing.T) {
 	if f.sends.Load() != 1 || bytes.Contains(raw, []byte(testMarker)) || bytes.Contains(raw, []byte(apiBase)) {
 		t.Fatal("controlled API response or dispatch mismatch")
 	}
-}
-
-func TestTemplateVersionsLegacyWritersPostgres(t *testing.T) {
-	h := sampleproduct.NewClusterHarness(t, 0)
-	base := configURL(h)
-	product := versionInput("owned")
-	product["readOnly"] = true
-	p := configSave(t, h, product)
-	id := legacyVersionSave(t, h, "", "prior", true)
-	configHTTP(t, h, "POST", base+"/run-groups", stepMap{"name": "pinned", "members": []stepMap{{"templateId": id, "templateVersion": "prior"}}}, 201, nil, nil)
-	before := versionState(t, h)
-	var del struct{ Code string }
-	configHTTP(t, h, "POST", contract.AppModelVersionPrefix+"/delete", stepMap{"amId": id, "amVersion": "prior"}, 200, &del, nil)
-	if del.Code == "200" {
-		t.Fatal("legacy deleted template referenced by V1 group")
-	}
-	unchangedVersions(t, h, before)
-	path := base + "/templates/" + id
-	configHTTP(t, h, "POST", path+"/versions", stepMap{"version": "live"}, 201, nil, nil)
-	stack := configStack(t, h, id)
-	for _, tc := range []struct {
-		route string
-		body  stepMap
-	}{
-		{contract.Prefix + "/update", stepMap{"amId": id, "amName": "overwrite", "steps": []stepMap{{"stepType": "startStep", "stepName": "replaced"}}}},
-		{contract.Prefix + "/delete", stepMap{"amIds": []string{p, id}}},
-		{contract.VersionedModelPrefix + "/delete", stepMap{"amId": p}},
-		{contract.AppModelVersionPrefix + "/delete", stepMap{"amId": id, "amVersion": "live"}},
-	} {
-		t.Run(tc.route, func(t *testing.T) {
-			before := versionState(t, h)
-			var resp struct{ Code string }
-			configHTTP(t, h, "POST", tc.route, tc.body, 200, &resp, nil)
-			if resp.Code == "200" {
-				t.Error("legacy route accepted protected write")
-			}
-			unchangedVersions(t, h, before)
-		})
-	}
-	configHTTP(t, h, "GET", base+"/stacks/"+stack.ID, nil, 200, nil, nil)
 }
 
 // Exercise the two persisted key formats without the middleware cache.
@@ -690,9 +647,6 @@ func TestTemplateVersionsBridgeHistoryPostgres(t *testing.T) {
  'parameters','[{"key":"flag","type":"bool","defaultValue":"false"}]'::jsonb,
  'steps','[{"stepName":"before","stepType":"startStep"}]'::jsonb))`, id, h.EnvServer().LegacyAppID())
 	stack := boundVersionStack(t, h, id)
-	before := versionState(t, h)
-	legacyVersionSave(t, h, id, "next", false)
-	unchangedVersions(t, h, before)
 	path := base + "/templates/" + id
 	configHTTP(t, h, "POST", path+"/versions", stepMap{"version": "next"}, 201, nil, nil)
 	var old versionView
@@ -703,48 +657,31 @@ func TestTemplateVersionsBridgeHistoryPostgres(t *testing.T) {
 
 	// An existing versioned parent can preserve a sibling. Float conversion
 	// anywhere in the parent rewrite must not change the old step or revision.
-	other := legacyVersionSave(t, h, "", "one", true)
+	const other = "old-model-2"
+	seedOldTemplate(t, h, other, "one")
 	writeFixture(t, db, `UPDATE deploy_template_versions SET payload=jsonb_set(payload,'{versions,0,steps,0,ext}','9007199254740993') WHERE id=$1`, other)
 	writeFixture(t, db, `UPDATE deploy_templates SET payload=jsonb_set(payload,'{steps,0,ext}','9007199254740993') WHERE id=$1`, other)
 	original := boundVersionStack(t, h, other)
-	legacyVersionSave(t, h, other, "two", true)
+	configHTTP(t, h, "POST", base+"/templates/"+other+"/versions", stepMap{"version": "two"}, 201, nil, nil)
 	configHTTP(t, h, "GET", base+"/templates/"+other+"/versions/one?revision="+original.TemplateRevision, nil, 200, nil, nil)
 	var intact bool
 	if err := db.QueryRow(`SELECT payload#>>'{versions,0,steps,0,ext}'='9007199254740993' FROM deploy_template_versions WHERE id=$1`, other).Scan(&intact); err != nil || !intact {
-		t.Fatal("legacy sibling changed a large extension")
+		t.Fatal("a new version changed a large number of the old one")
 	}
 }
 
 func TestTemplateVersionsBridgeGroupPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	base := configURL(h)
-	in := stepMap{"amType": "app", "share": "N", "amVersion": "before", "amName": "group-member",
-		"steps": []stepMap{{"stepName": "first", "stepType": "startStep"}}}
-	var model struct{ Code, Data string }
-	configHTTP(t, h, "POST", contract.Prefix+"/save", in, 200, &model, nil)
-	if model.Code != "200" || model.Data == "" {
-		t.Fatal("legacy model not saved")
-	}
-	id := model.Data
-	in["amId"], in["amVersion"] = id, "fixed"
-	var result struct{ Code string }
-	configHTTP(t, h, "POST", contract.Prefix+"/update", in, 200, &result, nil)
-	if result.Code != "200" {
-		t.Fatal("unreferenced update rejected")
-	}
+	const id = "without-versions"
+	writeFixture(t, h.EnvDB(), `INSERT INTO deploy_templates(family,id,payload) VALUES ('dp_appmodel_t',$1,
+ jsonb_build_object('appId',$2::text,'amId',$1::text,'amName','group-member','amType','app','amVersion','fixed',
+ 'steps','[{"stepName":"first","stepType":"startStep"}]'::jsonb))`, id, h.EnvServer().LegacyAppID())
 	var g versionStack
 	configHTTP(t, h, "POST", base+"/run-groups", stepMap{"name": "pinned", "members": []stepMap{{"templateId": id}}}, 201, &g, nil)
 	if len(g.Members) != 1 || g.Members[0].TemplateVersion != "fixed" {
 		t.Fatal("group pin missing")
 	}
-	before := versionState(t, h)
-	in["amVersion"] = "moved"
-	configHTTP(t, h, "POST", contract.Prefix+"/update", in, 200, &result, nil)
-	if result.Code == "200" {
-		t.Fatal("pinned bridge moved")
-	}
-	legacyVersionSave(t, h, id, "another", false)
-	unchangedVersions(t, h, before)
 	var old versionView
 	configHTTP(t, h, "GET", base+"/templates/"+id+"/versions/fixed", nil, 200, &old, nil)
 	var st versionStack
@@ -758,12 +695,10 @@ func TestTemplateVersionsBridgeGroupPostgres(t *testing.T) {
 // bridge can be reconstructed. Earlier model-only updates could drift.
 func TestTemplateVersionsDivergedBridgePostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
-	id := legacyVersionSave(t, h, "", "one", true)
+	const id = "old-model-3"
+	seedOldTemplate(t, h, id, "one")
 	writeFixture(t, h.EnvDB(), `UPDATE deploy_templates SET payload=jsonb_set(payload,'{steps,0,stepName}','"bridge-only"') WHERE family='dp_appmodel_t' AND id=$1`, id)
 	st := boundVersionStack(t, h, id)
-	before := versionState(t, h)
-	legacyVersionSave(t, h, id, "two", false)
-	unchangedVersions(t, h, before)
 	var prior versionView
 	configHTTP(t, h, "GET", configURL(h)+"/templates/"+id+"/versions/one?revision="+st.TemplateRevision, nil, 200, &prior, nil)
 	if len(prior.Steps) != 1 || prior.Steps[0].Name != "bridge-only" {

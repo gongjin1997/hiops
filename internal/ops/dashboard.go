@@ -7,10 +7,7 @@ import (
 	"time"
 
 	"hiops/internal/execution"
-	"hiops/internal/httpx"
 )
-
-const BasicPrefix = httpx.LegacyPrefix + "/foundation/api/basicom"
 
 //go:embed dashboard.sql
 var DashboardSchema string

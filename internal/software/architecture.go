@@ -1,11 +1,5 @@
 package software
 
-import (
-	"hiops/internal/httpx"
-)
-
-const SoftwareRankPath = httpx.LegacyPrefix + "/foundation/api/softwareVersionView/top"
-
 // ArchitectureSchema is preserved for historical migration checksum stability;
 // application_architecture_t will be dropped in P4-12.
 const ArchitectureSchema = `CREATE TABLE application_architecture_t(

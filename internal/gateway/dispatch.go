@@ -11,11 +11,7 @@ import (
 	"regexp"
 	"strings"
 	"time"
-
-	"hiops/internal/httpx"
 )
-
-const DispatchPrefix = httpx.LegacyPrefix + "/runtime/api/"
 
 // DispatchSchema retains Migration v51 DDL for checksum compatibility;
 // Migration v119 consolidates rate counters into gateway_rate_counters.

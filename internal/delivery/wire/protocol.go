@@ -10,11 +10,7 @@ import (
 	"hiops/internal/keyring"
 )
 
-const Prefix = httpx.LegacyPrefix + "/model/api/deploy/project"
-
 const (
-	RuleFoundationPrefix  = httpx.LegacyPrefix + "/foundation/api/project/"
-	RuleModelPrefix       = httpx.LegacyPrefix + "/model/api/project/"
 	MaskedStorageKey      = "********"
 	ProtectedGlobalPrefix = httpx.LegacySecretPrefix
 )

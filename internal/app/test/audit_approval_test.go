@@ -8,9 +8,6 @@ import (
 	"github.com/lib/pq"
 
 	auditpkg "hiops/internal/audit"
-	"hiops/internal/configcenter"
-
-	"hiops/internal/httpx"
 
 	"net/http"
 	"net/url"
@@ -20,7 +17,6 @@ import (
 
 	"hiops/internal/cmdb/host"
 	"hiops/internal/delivery/wire"
-	"hiops/internal/software"
 	"hiops/internal/store"
 )
 
@@ -94,7 +90,6 @@ func TestApprovalCenterAllFourTypesSoDPoliciesAndNotifications(t *testing.T) {
 		{"GET", "/api/v1/projects/main/approval-policies", nil},
 		{"GET", "/api/v1/projects/main/approval-channels", nil},
 		{"PUT", "/api/v1/projects/main/operation-risk/policy/ops.basic.sendfile", map[string]any{"enabled": true}},
-		{"PUT", httpx.LegacyPrefix + "/api/v1/projects/main/operation-risk/policy/ops.basic.sendfile", map[string]any{"enabled": true}},
 	}
 	for _, actorCookie := range []*http.Cookie{admin1, admin2, opCookie} {
 		for _, tc := range retiredRoutes {
@@ -103,7 +98,6 @@ func TestApprovalCenterAllFourTypesSoDPoliciesAndNotifications(t *testing.T) {
 	}
 }
 
-// --- from audit_consolidation_test.go ---
 func TestAuditConsolidationCrossDomainSigningSearchAndMigration(t *testing.T) {
 	ctx := context.Background()
 	db := environmentTestDB(t)
@@ -133,7 +127,7 @@ func TestAuditConsolidationCrossDomainSigningSearchAndMigration(t *testing.T) {
 
 	startTime := time.Now().UTC().Add(-2 * time.Second)
 
-	// 1. Platform writes: failed login, successful login, platform settings update, PAT creation, platform operation log.
+	// 1. Platform writes: failed login, successful login, platform settings update, PAT creation.
 	identityRequest(t, h, "POST", "/api/v1/login", map[string]any{
 		"username": "admin", "password": "Wrong-Password-999!",
 	}, nil, 401, nil)
@@ -151,35 +145,11 @@ func TestAuditConsolidationCrossDomainSigningSearchAndMigration(t *testing.T) {
 		"name": "p405-audit-pat", "expiresInDays": 30,
 	}, admin, 201, &createdPAT)
 
-	identityRequest(t, h, "POST", auditpkg.OperationLogPath+"/add", map[string]any{
-		"operation": "config_export",
-		"method":    "ExportController.run",
-		"params":    `{"env":"main","password":"super-secret-value"}`,
-		"ip":        "198.51.100.42",
-	}, admin, 200, nil)
-
-	// 2. Environment writes across CMDB, software release records, dictionary, region rules.
+	// 2. Environment writes: hosts, dictionary, region rules.
 	var hostResp host.HostAssetView
 	identityRequest(t, h, "POST", "/api/v1/environments/main/hosts", map[string]any{
 		"hostName": "audit-web-01", "address": "10.77.1.10",
 	}, admin, 201, &hostResp)
-
-	identityRequest(t, h, "POST", software.RecordPrefix, map[string]any{
-		"appName":       "订单中心",
-		"appid":         "main",
-		"microService":  "order-api",
-		"versionNo":     "v2.1.0",
-		"changeContent": "生产灰度发布",
-		"fourNumber":    "CHG-2026-001",
-		"changeApp":     "hiops-release",
-		"implementor":   "a123456",
-		"releaseTime":   "2026-06-01 10:00:00",
-		"releaseStatus": 1,
-	}, admin, 200, nil)
-
-	identityRequest(t, h, "POST", configcenter.DictionaryPath, map[string]any{
-		"dicName": "灰度状态", "dicCode": "release_stage_canary", "dicParentCode": "0", "dicOrderNum": 1,
-	}, admin, 200, nil)
 
 	identityRequest(t, h, "POST", "/api/v1/environments/main/dictionaries", map[string]any{
 		"namespace": "delivery", "code": "audit_env_dict_key", "name": "审计字典项", "value": "v1",
@@ -205,8 +175,8 @@ func TestAuditConsolidationCrossDomainSigningSearchAndMigration(t *testing.T) {
 	// 3. Verify platform audit search filters (actor, action, outcome, resourceType, time range) & HMAC verification.
 	var platAll auditSearchResp
 	identityRequest(t, h, "GET", "/api/v1/system/audit-logs?from="+url.QueryEscape(startTime.Format(time.RFC3339))+"&to="+url.QueryEscape(endTime.Format(time.RFC3339)), nil, admin, 200, &platAll)
-	if len(platAll.Items) < 4 {
-		t.Fatalf("expected >=4 platform audit logs, got %d (%+v)", len(platAll.Items), platAll.Items)
+	if len(platAll.Items) < 3 {
+		t.Fatalf("expected >=3 platform audit logs, got %d (%+v)", len(platAll.Items), platAll.Items)
 	}
 	for _, entry := range platAll.Items {
 		if entry.SignAlgorithm != "HmacSHA256" || entry.Signature == "" || !entry.Verified {
@@ -229,31 +199,16 @@ func TestAuditConsolidationCrossDomainSigningSearchAndMigration(t *testing.T) {
 		t.Fatalf("expected 1 platform runtime settings update audit record, got %+v", runtimeSettingsLogs.Items)
 	}
 
-	var opLogs auditSearchResp
-	identityRequest(t, h, "GET", "/api/v1/system/audit-logs?resourceType=oplog&action=config_export", nil, admin, 200, &opLogs)
-	if len(opLogs.Items) != 1 {
-		t.Fatalf("expected 1 platform oplog audit entry, got %+v", opLogs.Items)
-	}
-	if paramsStr, _ := opLogs.Items[0].Detail["params"].(string); containsAll(paramsStr, "super-secret-value") {
-		t.Fatalf("sensitive password was not redacted in audit_platform_logs detail: %q", paramsStr)
-	}
-
-	// 4. Verify environment audit search filters across CMDB, software release, dictionary, region rule.
+	// 4. Verify environment audit search filters.
 	var envAll auditSearchResp
 	identityRequest(t, h, "GET", "/api/v1/environments/main/audit-logs?from="+url.QueryEscape(startTime.Format(time.RFC3339))+"&to="+url.QueryEscape(endTime.Format(time.RFC3339)), nil, admin, 200, &envAll)
-	if len(envAll.Items) < 5 {
-		t.Fatalf("expected >=5 environment audit logs, got %d (%+v)", len(envAll.Items), envAll.Items)
+	if len(envAll.Items) < 3 {
+		t.Fatalf("expected >=3 environment audit logs, got %d (%+v)", len(envAll.Items), envAll.Items)
 	}
 	for _, entry := range envAll.Items {
 		if entry.SignAlgorithm != "HmacSHA256" || entry.Signature == "" || !entry.Verified {
 			t.Fatalf("expected valid HmacSHA256 verified env audit entry, got %+v", entry)
 		}
-	}
-
-	var swLogs auditSearchResp
-	identityRequest(t, h, "GET", "/api/v1/environments/main/audit-logs?resourceType=software.release&object=order-api", nil, admin, 200, &swLogs)
-	if len(swLogs.Items) != 1 || swLogs.Items[0].Action != "software.release.create" {
-		t.Fatalf("expected 1 software release audit record, got %+v", swLogs.Items)
 	}
 
 	var cmdbLogs auditSearchResp

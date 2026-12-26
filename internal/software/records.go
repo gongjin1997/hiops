@@ -1,11 +1,5 @@
 package software
 
-import (
-	"hiops/internal/httpx"
-)
-
-const RecordPrefix = httpx.LegacyPrefix + "/foundation/api/softVersionOperaRecord"
-
 // RecordSchema is the migration for the operational release history mapper.
 const RecordSchema = `
 CREATE TABLE ops_softversion_release_operarecord_t (

@@ -7,16 +7,7 @@ import (
 	"time"
 
 	"hiops/internal/exec"
-	"hiops/internal/httpx"
 	"hiops/internal/observe"
-)
-
-const (
-	ServicePrefix = httpx.LegacyPrefix + "/opsAppDeploy/api"
-	Prefix        = ServicePrefix + "/appModel"
-	DeployPrefix  = ServicePrefix + "/deploy"
-	GroupPrefix   = ServicePrefix + "/appModelGroup"
-	StackPrefix   = ServicePrefix + "/stack"
 )
 
 type IACNode struct{ Address, Binding string }
