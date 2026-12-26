@@ -387,7 +387,7 @@ func (s Service) listUnifiedExecutions(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback()
 
-	var onHost map[string]bool
+	var onHost map[recordRef]bool
 	if host != "" {
 		var found bool
 		if onHost, found, err = s.Trends.hostRuns(ctx, tx, project, host); err != nil {
@@ -410,8 +410,8 @@ func (s Service) listUnifiedExecutions(w http.ResponseWriter, r *http.Request) {
 		ExecTypeEngineeringRun: 0,
 		ExecTypeWorkflowRun:    0,
 	}
-	_, _, err = s.Trends.visitIndependent(ctx, tx, window, func(it ExecutionRecordView) {
-		if !selectedTypes[it.Type] || (host != "" && !onHost[it.ID]) {
+	_, _, err = s.Trends.visitIndependent(ctx, tx, window, onHost, func(it ExecutionRecordView) {
+		if !selectedTypes[it.Type] {
 			return
 		}
 		if len(selectedStatuses) > 0 && !selectedStatuses[it.Status] {
