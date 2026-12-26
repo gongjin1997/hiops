@@ -161,6 +161,17 @@ func insertTargetLocksTx(ctx context.Context, tx *sql.Tx, runID, ownerKind strin
 
 // ReleaseTargetLocksTx deletes all exec_target_locks owned by runID.
 func ReleaseTargetLocksTx(ctx context.Context, tx *sql.Tx, runID string) error {
-	_, err := tx.ExecContext(ctx, `DELETE FROM exec_target_locks WHERE run_id=$1`, strings.TrimSpace(runID))
-	return err
+	// The DELETE and the count see the same statement snapshot, including
+	// previous releases on cancellation. An empty lock set is valid.
+	var complete bool
+	err := tx.QueryRowContext(ctx, `WITH released AS (
+ DELETE FROM exec_target_locks WHERE run_id=$1 RETURNING 1
+ ) SELECT (SELECT count(*) FROM released)=(SELECT count(*) FROM exec_target_locks WHERE run_id=$1)`, strings.TrimSpace(runID)).Scan(&complete)
+	if err != nil {
+		return err
+	}
+	if !complete {
+		return errors.New("未能释放全部执行目标锁")
+	}
+	return nil
 }

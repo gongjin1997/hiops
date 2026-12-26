@@ -509,12 +509,10 @@ func (s *Service) AdvanceRun(ctx context.Context, runID string) (bool, error) {
 		}
 		stateChanged = len(phase1TerminalTargets) > 0
 	} else if run.Status == StatusPending {
-		if _, err := tx.ExecContext(ctx, `UPDATE exec_runs SET status=$2, started_at=COALESCE(started_at, $3), updated_at=$3 WHERE id=$1`, runID, StatusRunning, now); err != nil {
+		if err := run.transitionTx(ctx, tx, StatusRunning, now); err != nil {
 			return false, err
 		}
-		run.Status = StatusRunning
 		stateChanged = true
-		_ = appendEventTx(ctx, tx, runID, run.EnvID, "", "", "run.started", StatusRunning, "执行开始", nil)
 	}
 
 	plan, planErr := s.planAdvance(&run, overallExpired)
@@ -539,16 +537,10 @@ func (s *Service) AdvanceRun(ctx context.Context, runID string) (bool, error) {
 			continue
 		}
 		if st.Status == StatusPending {
-			if _, err := tx.ExecContext(ctx, `UPDATE exec_steps SET status=$2, started_at=COALESCE(started_at,$3), updated_at=$3 WHERE id=$1`, st.ID, StatusRunning, now); err != nil {
+			if err := st.transitionTx(ctx, tx, run.EnvID, StatusRunning, "步骤开始执行: "+st.Name, now); err != nil {
 				return false, err
 			}
-			st.Status = StatusRunning
-			if st.StartedAt == nil {
-				startedCopy := now
-				st.StartedAt = &startedCopy
-			}
 			stateChanged = true
-			_ = appendEventTx(ctx, tx, runID, run.EnvID, st.ID, "", "step.started", StatusRunning, "步骤开始执行: "+st.Name, nil)
 		}
 
 		// B17 #7: StartAfterSeconds delays target dispatch until step.StartedAt + StartAfterSeconds.
@@ -1080,19 +1072,7 @@ func (s *Service) recomputeLoadedRunTx(ctx context.Context, tx *sql.Tx, run Run,
 		if st.Status == status {
 			continue
 		}
-		var finished *time.Time
-		if IsTerminalStatus(status) {
-			finished = &now
-		}
-		res, err := tx.ExecContext(ctx, `UPDATE exec_steps SET status=$2, finished_at=$3, updated_at=$4 WHERE id=$1 AND status=$5`, st.ID, status, finished, now, st.Status)
-		if err != nil {
-			return err
-		}
-		if n, err := res.RowsAffected(); err != nil || n != 1 {
-			return errors.New("未能更新执行步骤状态")
-		}
-		st.Status, st.FinishedAt = status, finished
-		if err := appendEventTx(ctx, tx, runID, run.EnvID, st.ID, "", "step."+status, status, message, nil); err != nil {
+		if err := st.transitionTx(ctx, tx, run.EnvID, status, message, now); err != nil {
 			return err
 		}
 	}
@@ -1150,12 +1130,10 @@ func (s *Service) recomputeLoadedRunTx(ctx context.Context, tx *sql.Tx, run Run,
 		if nextDue != nil {
 			dueVal = *nextDue
 		}
-		_, err := tx.ExecContext(ctx, `UPDATE exec_runs SET status=$2, due=$3, updated_at=$4 WHERE id=$1`, runID, StatusRunning, dueVal, now)
-		return err
+		return run.scheduleTx(ctx, tx, StatusRunning, dueVal, now)
 	}
 	if rManual > 0 {
-		_, err := tx.ExecContext(ctx, `UPDATE exec_runs SET status=$2, due=$3, updated_at=$4 WHERE id=$1`, runID, StatusManualIntervention, now.Add(time.Hour), now)
-		return err
+		return run.scheduleTx(ctx, tx, StatusManualIntervention, now.Add(time.Hour), now)
 	}
 	if rUnconf > 0 {
 		considerDue(now.Add(500 * time.Millisecond))
@@ -1163,8 +1141,7 @@ func (s *Service) recomputeLoadedRunTx(ctx context.Context, tx *sql.Tx, run Run,
 			considerDue(*run.Deadline)
 		}
 		dueVal := *nextDue
-		_, err := tx.ExecContext(ctx, `UPDATE exec_runs SET status=$2, due=$3, updated_at=$4 WHERE id=$1`, runID, StatusUnconfirmed, dueVal, now)
-		return err
+		return run.scheduleTx(ctx, tx, StatusUnconfirmed, dueVal, now)
 	}
 
 	var finalRunStatus string
@@ -1182,14 +1159,10 @@ func (s *Service) recomputeLoadedRunTx(ctx context.Context, tx *sql.Tx, run Run,
 	default:
 		finalRunStatus = StatusSucceeded
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE exec_runs SET status=$2, finished_at=$3, updated_at=$3 WHERE id=$1`, runID, finalRunStatus, now); err != nil {
+	if err := run.transitionTx(ctx, tx, finalRunStatus, now); err != nil {
 		return err
 	}
-	// Release all service-instance target locks atomically on terminal state!
 	if err := ReleaseTargetLocksTx(ctx, tx, runID); err != nil {
-		return err
-	}
-	if err := appendEventTx(ctx, tx, runID, run.EnvID, "", "", "run."+finalRunStatus, finalRunStatus, "执行已结束", nil); err != nil {
 		return err
 	}
 	if s.OnRunTerminal != nil {
