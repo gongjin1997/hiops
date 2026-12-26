@@ -1268,8 +1268,18 @@ func TestPlanRegistrationReusePostgres(t *testing.T) {
 			t.Fatal("kernel refusal left writes")
 		}
 		restore()
+		planExec(t, f.h.DB, `CREATE TABLE retry_writes(n int);
+ CREATE FUNCTION count_retry_writes() RETURNS trigger LANGUAGE plpgsql AS $$
+ BEGIN INSERT INTO retry_writes VALUES(1); RETURN NULL; END $$;
+ CREATE TRIGGER count_writes AFTER UPDATE OF attempt_count ON delivery_v2_plan_items
+ FOR EACH STATEMENT EXECUTE FUNCTION count_retry_writes()`)
 		f.checkReuse(t, id, 202, "running", "running")
 		f.assertAccounts(t, map[int]string{0: "lab-runner", 1: ""})
+		var writes, items int
+		if err := f.h.DB.QueryRow(`SELECT (SELECT count(*) FROM retry_writes),count(*) FROM delivery_v2_plan_items
+ WHERE execution_id=$1 AND attempt_count=2 AND execution_status='pending'`, id).Scan(&writes, &items); err != nil || writes != 1 || items != 2 {
+			t.Fatalf("retry writes=%d items=%d err=%v", writes, items, err)
+		}
 	})
 	t.Run("externalWorkStillRunning", func(t *testing.T) {
 		f := newPlanRegistry(t, false)
@@ -1306,6 +1316,28 @@ func TestPlanRegistrationReusePostgres(t *testing.T) {
 		f.rejected(t, "/actions/retry", 409)
 		f.assertAccounts(t, nil)
 	})
+	for _, tc := range []struct{ name, trigger string }{
+		{"missingRetryProject", `CREATE TRIGGER omit BEFORE UPDATE OF status ON delivery_v2_projects
+ FOR EACH ROW WHEN (NEW.status='running') EXECUTE FUNCTION omit_retry()`},
+		{"missingRetryItem", `CREATE TRIGGER omit BEFORE UPDATE OF attempt_count ON delivery_v2_plan_items
+ FOR EACH ROW WHEN (NEW.execution_status='pending') EXECUTE FUNCTION omit_retry()`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newPlanRegistry(t, false)
+			id := f.failedRun(t)
+			planExec(t, f.h.DB, `CREATE FUNCTION omit_retry() RETURNS trigger LANGUAGE plpgsql AS $$
+ BEGIN RETURN NULL; END $$;`+tc.trigger)
+			f.checkReuse(t, id, 409, "running", "failed")
+			var changed int
+			if err := f.h.DB.QueryRow(`SELECT count(*) FROM delivery_v2_plan_items WHERE execution_id=$1 AND
+ (execution_status<>'failed' OR attempt_count<>1)`, id).Scan(&changed); err != nil || changed != 0 {
+				t.Fatalf("partially updated %d retry items: %v", changed, err)
+			}
+			if countProjectAudit(t, f.h.DB, f.h.EnvID, "delivery.project.retry") != 0 {
+				t.Fatal("false success audit")
+			}
+		})
+	}
 	t.Run("postCommitFailureNamesOriginalRun", func(t *testing.T) {
 		f := newPlanRegistry(t, false)
 		id := f.failedRun(t)

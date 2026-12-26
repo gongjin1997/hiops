@@ -1228,7 +1228,8 @@ func (s *Service) dispatchKernelRunTx(ctx context.Context, tx *sql.Tx, proj Proj
 	return run, overallTimeout, nil
 }
 
-// The new run, project and all plan bindings must be visible together.
+// Update the project and all affected plan bindings together, whether the
+// execution was created locally or retried on a separate connection.
 // PostgreSQL does not report an error when an UPDATE matches fewer rows.
 func updateAdmissionRows(ctx context.Context, tx *sql.Tx, expected int, query string, args ...any) error {
 	result, err := tx.ExecContext(ctx, query, args...)
@@ -2424,13 +2425,22 @@ func (s *Service) RetryFailed(ctx context.Context, envID, projectID string, useL
 		if err != nil || run.ID != proj.ExecutionRunID {
 			return Project{}, retryUncertain(proj.ExecutionRunID)
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE delivery_v2_projects SET status=$3,current_step='deploy_run',updated_at=now() WHERE env_id=$1 AND id=$2`, envID, projectID, StatusRunning); err != nil {
+		// The kernel already committed the retry on its own connection.
+		// If any local binding is missing, never claim success or start over.
+		if err := updateAdmissionRows(ctx, tx, 1, `UPDATE delivery_v2_projects
+ SET status=$3,current_step='deploy_run',updated_at=now()
+ WHERE env_id=$1 AND id=$2 AND execution_run_id=$4`, envID, projectID, StatusRunning, run.ID); err != nil {
 			return Project{}, retryUncertain(run.ID)
 		}
-		for _, it := range toRetry {
-			if _, err := tx.ExecContext(ctx, `UPDATE delivery_v2_plan_items SET execution_status='pending',attempt_count=attempt_count+1,started_at=NULL,finished_at=NULL,last_error='' WHERE id=$1`, it.ID); err != nil {
-				return Project{}, retryUncertain(run.ID)
-			}
+		itemIDs := make([]string, len(toRetry))
+		for i, it := range toRetry {
+			itemIDs[i] = it.ID
+		}
+		if err := updateAdmissionRows(ctx, tx, len(itemIDs), `UPDATE delivery_v2_plan_items
+ SET execution_status='pending',attempt_count=attempt_count+1,started_at=NULL,finished_at=NULL,last_error=''
+ WHERE env_id=$1 AND project_id=$2 AND execution_id=$3 AND id=ANY($4)`,
+			envID, projectID, run.ID, pq.Array(itemIDs)); err != nil {
+			return Project{}, retryUncertain(run.ID)
 		}
 		detail := map[string]any{"retryCount": len(toRetry), "reusedRun": true, "runId": run.ID}
 		if err := s.appendEventTx(ctx, tx, projectID, envID, "execution.retried", "deploy_run", StatusRunning,
