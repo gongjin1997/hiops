@@ -1414,38 +1414,9 @@ FROM delivery_v2_projects WHERE env_id=$1 AND id=$2 `+lock, envID, projectID))
 		return nil
 	}
 
-	receipts := indexPlanReceipts(&run)
-	itemsChanged := false
-	for i := range items {
-		it := &items[i]
-		if it.ExecutionID != run.ID || it.ExecutionStepID == "" || execution.IsTerminalStatus(it.ExecutionStatus) {
-			continue
-		}
-		matched, effectiveStatus, errMsg := receipts.lookup(it)
-		if matched.target == nil {
-			continue
-		}
-		startedAt, finishedAt := matched.target.StartedAt, matched.target.FinishedAt
-		var durMS int64
-		if startedAt != nil && finishedAt != nil {
-			durMS = finishedAt.Sub(*startedAt).Milliseconds()
-		}
-		if effectiveStatus == it.ExecutionStatus && errMsg == it.LastError {
-			continue
-		}
-		if err := writePlanRows(ctx, tx, 1, `UPDATE delivery_v2_plan_items
- SET execution_status=$2, last_error=$3, duration_ms=$4, started_at=coalesce($5,started_at), finished_at=$6
- WHERE id=$1 AND execution_id=$7
-   AND execution_status NOT IN ('succeeded','succeeded_with_warnings','failed','skipped','cancelled')`,
-			it.ID, effectiveStatus, errMsg, durMS, startedAt, finishedAt, run.ID); err != nil {
-			return err
-		}
-		itemsChanged = true
-		if (effectiveStatus == execution.StatusSucceeded || effectiveStatus == execution.StatusSucceededWithWarnings) && it.Action != ActionSkip && it.Action != ActionCheck {
-			if err := s.recordPlanItemInventoryTx(ctx, tx, proj, run.ID, *it, *matched.step, matched.target); err != nil {
-				return err
-			}
-		}
+	itemsChanged, err := s.syncPlanReceipts(ctx, tx, proj, &run, items)
+	if err != nil {
+		return err
 	}
 
 	// Derive project status purely from evidence (never direct client override!).

@@ -1,8 +1,13 @@
 package workflow
 
 import (
+	"context"
+	"database/sql"
 	"encoding/json"
 	"strings"
+	"time"
+
+	"github.com/lib/pq"
 
 	"hiops/internal/execution"
 )
@@ -140,3 +145,72 @@ const planReceiptJoin = `
         AND i.target_key='database:'||(s.input_json->>'serviceName')
         AND t.target_key IN (i.target_key,'sqlTool:'||s.step_key)
         AND NOT EXISTS (SELECT 1 FROM exec_targets other WHERE other.step_id=s.id AND other.id<>t.id)))`
+
+// syncPlanReceipts uses the items already locked by syncExecution. Rewriting
+// a subset is an error: receipt, inventory and project changes share the
+// same transaction. Only newly successful items need inventory work.
+func (s *Service) syncPlanReceipts(ctx context.Context, tx *sql.Tx, proj Project, run *execution.Run, items []PlanItem) (bool, error) {
+	if len(items) == 0 {
+		return false, nil
+	}
+	receipts := indexPlanReceipts(run)
+	var ids, states, messages pq.StringArray
+	var durations pq.Int64Array
+	var starts, ends []*time.Time
+	type success struct {
+		item    *PlanItem
+		receipt planReceipt
+	}
+	var inventory []success
+	for i := range items {
+		it := &items[i]
+		if it.ExecutionID != run.ID || it.ExecutionStepID == "" || execution.IsTerminalStatus(it.ExecutionStatus) {
+			continue
+		}
+		matched, status, message := receipts.lookup(it)
+		t := matched.target
+		if t == nil {
+			continue
+		}
+		var duration int64
+		if t.StartedAt != nil && t.FinishedAt != nil {
+			duration = t.FinishedAt.Sub(*t.StartedAt).Milliseconds()
+		}
+		// Preserve a known start when staging or cancellation has no
+		// timestamp, but repair missing evidence on an otherwise idle row.
+		sameStart := t.StartedAt == nil || it.StartedAt != nil && it.StartedAt.Equal(*t.StartedAt)
+		sameEnd := t.FinishedAt == nil && it.FinishedAt == nil ||
+			t.FinishedAt != nil && it.FinishedAt != nil && it.FinishedAt.Equal(*t.FinishedAt)
+		if it.ExecutionStatus == status && it.LastError == message && it.DurationMS == duration && sameStart && sameEnd {
+			continue
+		}
+		ids = append(ids, it.ID)
+		states = append(states, status)
+		messages = append(messages, message)
+		durations = append(durations, duration)
+		starts = append(starts, t.StartedAt)
+		ends = append(ends, t.FinishedAt)
+		if (status == execution.StatusSucceeded || status == execution.StatusSucceededWithWarnings) && it.Action != ActionSkip && it.Action != ActionCheck {
+			inventory = append(inventory, success{it, matched})
+		}
+	}
+	if len(ids) == 0 {
+		return false, nil
+	}
+	if err := writePlanRows(ctx, tx, len(ids), `UPDATE delivery_v2_plan_items AS item
+ SET execution_status=q.state,last_error=q.msg,duration_ms=q.duration,
+     started_at=coalesce(q.started,item.started_at),finished_at=q.finished
+ FROM unnest($4::text[],$5::text[],$6::text[],$7::bigint[],$8::timestamptz[],$9::timestamptz[])
+   AS q(id,state,msg,duration,started,finished)
+ WHERE item.env_id=$1 AND item.project_id=$2 AND item.execution_id=$3 AND item.id=q.id
+   AND item.execution_status NOT IN ('succeeded','succeeded_with_warnings','failed','skipped','cancelled')`,
+		proj.EnvID, proj.ID, run.ID, ids, states, messages, durations, pq.Array(starts), pq.Array(ends)); err != nil {
+		return false, err
+	}
+	for _, completed := range inventory {
+		if err := s.recordPlanItemInventoryTx(ctx, tx, proj, run.ID, *completed.item, *completed.receipt.step, completed.receipt.target); err != nil {
+			return false, err
+		}
+	}
+	return true, nil
+}
