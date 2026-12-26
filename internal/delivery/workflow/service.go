@@ -267,17 +267,8 @@ ORDER BY created_at DESC,id DESC LIMIT $7`, q.env, q.scenario, q.status, q.searc
 // GetProject loads the full Track-2 project with synced execution state, evaluated backend
 // step tree, plan items, summary, waivers, and allowed commands.
 func (s *Service) GetProject(ctx context.Context, envID, projectID string) (Project, error) {
-	proj, err := s.loadProjectRow(ctx, envID, projectID)
+	proj, stopReason, err := s.projectSnapshot(ctx, envID, projectID, true)
 	if err != nil {
-		return Project{}, err
-	}
-	if ((proj.Status == StatusRunning || proj.Status == StatusStopped) && proj.ExecutionRunID != "") || (proj.Status == StatusVerifying && proj.VerifyRunID != "") {
-		_ = s.syncExecution(ctx, envID, projectID, false)
-		if refreshed, rerr := s.loadProjectRow(ctx, envID, projectID); rerr == nil {
-			proj = refreshed
-		}
-	}
-	if err := loadProjectDetails(ctx, s.DB, &proj); err != nil {
 		return Project{}, err
 	}
 	var violations []httpx.GateViolation
@@ -295,8 +286,48 @@ func (s *Service) GetProject(ctx context.Context, envID, projectID string) (Proj
 	}
 	return projectView(EvalContext{
 		Project: proj, ParamsValid: paramsValid, PrecheckOK: len(violations) == 0,
-		PrecheckReason: strings.Join(reasons, "；"), StopReason: s.lastStopReason(ctx, envID, projectID, proj.Status),
+		PrecheckReason: strings.Join(reasons, "；"), StopReason: stopReason,
 	}, s.loadServiceSpecsForPlan(ctx, proj, proj.PlanItems, nil)), nil
+}
+
+// Read the project, items, attempts, waivers and report at one revision.
+// Active projects get one nonblocking refresh first (D-08). End the
+// original snapshot before acquiring a writer connection, then start
+// a fresh one so both a concurrent retry and our own changes are visible.
+func (s *Service) projectSnapshot(ctx context.Context, envID, projectID string, refresh bool) (Project, string, error) {
+	tx, err := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
+	if err != nil {
+		return Project{}, "", err
+	}
+	defer tx.Rollback()
+	proj, err := scanProjectRow(tx.QueryRowContext(ctx, `SELECT `+projectColumns+`
+ FROM delivery_v2_projects WHERE env_id=$1 AND id=$2`, envID, projectID))
+	if err != nil {
+		return Project{}, "", err
+	}
+	active := ((proj.Status == StatusRunning || proj.Status == StatusStopped) && proj.ExecutionRunID != "") ||
+		(proj.Status == StatusVerifying && proj.VerifyRunID != "")
+	if refresh && active && s.ExecutionService != nil {
+		if err := tx.Rollback(); err != nil {
+			return Project{}, "", err
+		}
+		if err := s.syncExecution(ctx, envID, projectID, false); err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return Project{}, "", err
+		}
+		return s.projectSnapshot(ctx, envID, projectID, false)
+	}
+	if err := loadProjectDetails(ctx, tx, &proj); err != nil {
+		return Project{}, "", err
+	}
+	var reason sql.NullString
+	if proj.Status == StatusStopped {
+		err = tx.QueryRowContext(ctx, `SELECT payload->>'reason' FROM delivery_v2_events
+ WHERE env_id=$1 AND project_id=$2 AND event_type='project.stopped' ORDER BY seq DESC LIMIT 1`, envID, projectID).Scan(&reason)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return Project{}, "", err
+		}
+	}
+	return proj, reason.String, tx.Commit()
 }
 
 // Both the start response and a subsequent GET expose the same plan details.
@@ -2958,19 +2989,6 @@ func (s *Service) StopExecution(ctx context.Context, envID, projectID, reason, a
 		"reason": stopReason,
 	})
 	return s.GetProject(ctx, envID, projectID)
-}
-
-// lastStopReason reads the reason of the latest stop, only while the project is stopped.
-func (s *Service) lastStopReason(ctx context.Context, envID, projectID, status string) string {
-	if status != StatusStopped {
-		return ""
-	}
-	var reason sql.NullString
-	if err := s.DB.QueryRowContext(ctx, `SELECT payload->>'reason' FROM delivery_v2_events
- WHERE env_id=$1 AND project_id=$2 AND event_type='project.stopped' ORDER BY seq DESC LIMIT 1`, envID, projectID).Scan(&reason); err != nil {
-		return ""
-	}
-	return reason.String
 }
 
 // AdvanceNextStep advances currentStep ONLY when the current step's backend gate is satisfied.
