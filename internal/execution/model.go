@@ -110,6 +110,12 @@ func (p StepPolicy) EffectiveOnFailure() string {
 	return OnFailureFail
 }
 
+// Compare the exact fraction. Rounding one failure in three down to 33%
+// would admit the next batch at a 33% limit.
+func (p StepPolicy) exceedsFailureTolerance(failed, total int) bool {
+	return failed > 0 && int64(failed)*100 > int64(total)*int64(p.FailureTolerancePercent)
+}
+
 // EffectiveCancelOthers reports whether sibling targets should be cancelled when
 // failure tolerance is exceeded (default true, preserving legacy fail-all semantics).
 func (p StepPolicy) EffectiveCancelOthers() bool {

@@ -625,14 +625,7 @@ func (s *Service) AdvanceRun(ctx context.Context, runID string) (bool, error) {
 			}
 		}
 
-		// Check whether failure tolerance has been exceeded.
-		toleranceExceeded := false
-		if totalTargets > 0 && failedCount > 0 {
-			failPct := (failedCount * 100) / totalTargets
-			if failPct > st.Policy.FailureTolerancePercent || (st.Policy.FailureTolerancePercent == 0 && failedCount > 0) {
-				toleranceExceeded = true
-			}
-		}
+		toleranceExceeded := st.Policy.exceedsFailureTolerance(failedCount, totalTargets)
 		if toleranceExceeded && st.Policy.EffectiveCancelOthers() {
 			// Cancel remaining pending targets in this step when fail-fast tolerance exceeded.
 			cancelReason := "同步骤失败数超过容错阈值，取消后续目标"
@@ -1334,11 +1327,7 @@ func (s *Service) recomputeStepAndRunStatusTx(ctx context.Context, tx *sql.Tx, r
 				derived = StatusSucceeded
 			}
 		} else {
-			failPct := 0
-			if total > 0 {
-				failPct = (nFailExhausted * 100) / total
-			}
-			withinTolerance := nFailExhausted > 0 && st.Policy.FailureTolerancePercent > 0 && failPct <= st.Policy.FailureTolerancePercent
+			withinTolerance := nFailExhausted > 0 && !st.Policy.exceedsFailureTolerance(nFailExhausted, total)
 			// The tolerance applies to failures, not to work left
 			// undispatched by the overall deadline.
 			mayContinue := withinTolerance || (nFailExhausted > 0 && st.Policy.EffectiveOnFailure() == OnFailureContinue)
