@@ -1,8 +1,11 @@
 package execution
 
 import (
+	"context"
+	"database/sql"
 	"fmt"
 	"strings"
+	"time"
 )
 
 // A nil executor means a failed prerequisite has already blocked the
@@ -105,4 +108,63 @@ func (st *Step) prerequisites(byKey map[string]*Step) (bool, *Step) {
 		}
 	}
 	return ready, nil
+}
+
+// A pending step is not itself runnable while its parents are waiting.
+// Walk the reverse edges on failure so even a reverse-ordered chain or
+// diamond closes in one transaction and each target is reported once.
+func (s *Service) pendingWorkTx(ctx context.Context, tx *sql.Tx, run *Run, now time.Time) (bool, int, error) {
+	byKey := make(map[string]*Step, len(run.Steps))
+	var failed []*Step
+	for i := range run.Steps {
+		st := &run.Steps[i]
+		byKey[st.StepKey] = st
+		if st.Status == StatusFailed || st.Status == StatusCancelled {
+			failed = append(failed, st)
+		}
+	}
+
+	var children map[string][]*Step
+	if len(failed) > 0 {
+		children = make(map[string][]*Step)
+	}
+	ready := false
+	for i := range run.Steps {
+		st := &run.Steps[i]
+		if st.Status != StatusPending {
+			continue
+		}
+		if ok, _ := st.prerequisites(byKey); ok {
+			if children == nil {
+				return true, 0, nil
+			}
+			ready = true
+		} else if children != nil {
+			for _, key := range st.DependsOn {
+				children[key] = append(children[key], st)
+			}
+		}
+	}
+	if children == nil {
+		return ready, 0, nil
+	}
+
+	initial := len(failed)
+	var cancelled []string
+	for i := 0; i < len(failed); i++ {
+		dep := failed[i]
+		for _, st := range children[dep.StepKey] {
+			if st.Status != StatusPending {
+				continue
+			}
+			if err := cancelDependentTx(ctx, tx, run.EnvID, st, dep, now, &cancelled); err != nil {
+				return false, 0, err
+			}
+			failed = append(failed, st)
+		}
+	}
+	if err := s.notifyTargetsTerminalTx(ctx, tx, run.ID, cancelled); err != nil {
+		return false, 0, err
+	}
+	return ready, len(failed) - initial, nil
 }

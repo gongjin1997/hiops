@@ -1122,11 +1122,6 @@ func (s *Service) recomputeLoadedRunTx(ctx context.Context, tx *sql.Tx, run Run,
 		if err := appendEventTx(ctx, tx, runID, run.EnvID, st.ID, "", "step."+status, status, message, nil); err != nil {
 			return err
 		}
-		if finished == nil {
-			continue
-		}
-		// Re-trigger immediately so dependent DAG steps start on the next pass without poll lag.
-		considerDue(now)
 	}
 
 	// Derive run-level status across all steps.
@@ -1154,39 +1149,24 @@ func (s *Service) recomputeLoadedRunTx(ctx context.Context, tx *sql.Tx, run Run,
 		}
 	}
 
+	hasReady := false
 	if rPending > 0 {
-		stepByKey := make(map[string]*Step, len(run.Steps))
-		for i := range run.Steps {
-			stepByKey[run.Steps[i].StepKey] = &run.Steps[i]
-		}
-		var cancelled []string
-		for i := range run.Steps {
-			st := &run.Steps[i]
-			if st.Status != StatusPending {
-				continue
-			}
-			for _, key := range st.DependsOn {
-				dep := stepByKey[key]
-				if dep == nil || (dep.Status != StatusFailed && dep.Status != StatusCancelled) {
-					continue
-				}
-				if err := cancelDependentTx(ctx, tx, run.EnvID, st, dep, now, &cancelled); err != nil {
-					return err
-				}
-				rPending--
-				rCancel++
-				break
-			}
-		}
-		if err := s.notifyTargetsTerminalTx(ctx, tx, runID, cancelled); err != nil {
+		ready, cancelled, err := s.pendingWorkTx(ctx, tx, &run, now)
+		if err != nil {
 			return err
 		}
-		if rPending > 0 {
+		rPending -= cancelled
+		rCancel += cancelled
+		hasReady = ready
+		if ready {
 			considerDue(now)
 		}
 	}
 
-	if rPending > 0 || rRunning > 0 {
+	// A blocked descendant must not hide an actionable parent or turn
+	// a delayed retry into a tight loop. Leave a malformed pending-only
+	// graph runnable for planAdvance to diagnose and isolate.
+	if hasReady || rRunning > 0 || (rPending > 0 && rManual == 0 && rUnconf == 0) {
 		// A delay or retry interval must not postpone the deadline check.
 		if run.expired(now) {
 			considerDue(now)
@@ -1205,10 +1185,11 @@ func (s *Service) recomputeLoadedRunTx(ctx context.Context, tx *sql.Tx, run Run,
 		return err
 	}
 	if rUnconf > 0 {
-		dueVal := now.Add(500 * time.Millisecond)
-		if nextDue != nil {
-			dueVal = *nextDue
+		considerDue(now.Add(500 * time.Millisecond))
+		if run.Deadline != nil && !run.expired(now) {
+			considerDue(*run.Deadline)
 		}
+		dueVal := *nextDue
 		_, err := tx.ExecContext(ctx, `UPDATE exec_runs SET status=$2, due=$3, updated_at=$4 WHERE id=$1`, runID, StatusUnconfirmed, dueVal, now)
 		return err
 	}
