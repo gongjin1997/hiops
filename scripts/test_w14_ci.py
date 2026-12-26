@@ -154,6 +154,19 @@ class W14StrictPassTest(unittest.TestCase):
             self.assertEqual(total, 12)
             self.assertEqual(passed, 12)
 
+    def test_strict_pass_reports_blocked_run_before_reading_menu_files(self):
+        for result, message in [
+            ({"exit": 2}, "规则自测未通过"),
+            ({"exit": 2, "ruleChecks": {"passed": 1}}, "菜单检查未启动"),
+        ]:
+            with self.subTest(message=message), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                data = json.dumps(result).encode()
+                (root / "summary.json").write_bytes(data)
+                (root / "SHA256SUMS").write_text(f"{hashlib.sha256(data).hexdigest()}  summary.json\n")
+                with self.assertRaisesRegex(ValueError, message):
+                    self.report.strict_pass(root)
+
     def test_strict_pass_rejects_non_pg16(self):
         def mutate(summary, *_):
             summary["menus"]["pg"] = "15.8 (Debian)"

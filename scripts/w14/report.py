@@ -171,6 +171,8 @@ def verify_checksums(target):
 def strict_pass(target):
     checked = verify_checksums(target)
     summary = read(target / 'summary.json')
+    check(summary.get('ruleChecks', {}).get('passed', 0) > 0, 'W14 规则自测未通过')
+    check(bool(summary.get('menus')), 'W14 菜单检查未启动')
     data = target / 'menus'
     profiles = read(data / 'profiles.json')
     rows = read(data / 'matrix.json')
@@ -184,7 +186,6 @@ def strict_pass(target):
     check(not (summary.get('only') or ''), 'CI 门禁禁止按菜单子集过滤巡检')
     check(not result.get('filter'), 'CI 门禁禁止存在菜单过滤条件')
     check(str(summary.get('menus', {}).get('pg', '')).startswith('16.'), '需要全新 PostgreSQL 16 实例')
-    check(summary.get('ruleChecks', {}).get('passed', 0) > 0, 'W14 规则自测未通过')
     check(
         result.get('viewports') == [[1280, 720], [1366, 768], [1536, 864], [1920, 1080]],
         '四档视口组合不完整',
@@ -228,7 +229,10 @@ if __name__=='__main__':
         total=audit(target,read(target/'summary.json'),read(data/'profiles.json'),read(data/'matrix.json'),read(data/'result.json'))
         print(f'核对 {checked} 个文件，{total} 张截图。此结果只证明证据完整。')
     elif len(sys.argv)>2 and sys.argv[2]=='--strict-pass':
-        checked,total,passed=strict_pass(target)
+        try:
+            checked,total,passed=strict_pass(target)
+        except (ValueError, OSError) as error:
+            raise SystemExit(f'FAIL W14 {error}') from None
         print(f'PASS W14 严格门禁：{passed} 组全绿，核对 {checked} 个文件与 {total} 张截图（PG16、四档、双角色全覆盖）。')
     else:
         print(report(target))

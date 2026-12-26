@@ -174,13 +174,20 @@ async function main() {
       ).includes('clipped'),
       'clipped form action',
     )
+    // The main area has 632px below the header and both paddings at 1280×720.
+    // Let flex stretch the scroll container, and keep the overflowing report inside it.
+    const report =
+      '<div class="scroll" style="overflow:auto;flex:1"><section class="card" style="height:1200px">报告</section></div>'
+    const reportLayout = await probeRaw(report)
     expect(
-      !(
-        await probe(
-          '<div class="scroll" style="height:640px; overflow:auto;flex:1"><section class="card" style="height:1200px">报告</section></div>',
-        )
-      ).includes('cardBottom'),
+      reportLayout.outerBottoms.length === 1 &&
+        reportLayout.outerBottoms[0] === 16 &&
+        !layout(reportLayout).includes('cardBottom'),
       'report scroll container owns bottom',
+    )
+    expect(
+      (await probe(report, '.scroll{height:640px}')).includes('cardBottom'),
+      'oversized report scroll container fails cardBottom',
     )
     // Foundation Panel positive & negative layout checks
     expect(

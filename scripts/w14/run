@@ -92,7 +92,12 @@ def build(src, work, env, summary):
                    image=command(*DOCKER, 'image', 'inspect', 'postgres:16', '--format', '{{.Id}}'))
     for name in ('walk.cjs','rules.cjs','measure.cjs','selftest.cjs'):
         command(env['QA_NODE'], '--check', CODE/name, env=env)
-    summary['ruleChecks'] = json.loads(command(env['QA_NODE'], CODE/'selftest.cjs', env=env, timeout=45))
+    try:
+        summary['ruleChecks'] = json.loads(command(env['QA_NODE'], CODE/'selftest.cjs', env=env, timeout=45))
+    except sp.CalledProcessError as error:
+        # This local, static detector test runs before any application or database starts.
+        reason = (error.stderr or '').strip().splitlines()
+        raise RuntimeError('W14 规则自测失败 ' + (reason[0][:180] if reason else error_name(error))) from error
     require(summary['ruleChecks']['passed'] > 0, '规则专项没有运行')
     proc = sp.run(['go', 'test', '-c', '-overlay', overlay, '-o', work/'menus.test',
                    './internal/app/test'], cwd=src, env=env,
