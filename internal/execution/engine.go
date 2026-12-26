@@ -329,33 +329,7 @@ func (s *Service) CreateRunTx(ctx context.Context, tx *sql.Tx, req CreateRunRequ
 		return Run{}, err
 	}
 
-	policyJSON, _ := json.Marshal(req.Policy)
-	var deadline any
-	if req.Policy.OverallTimeoutSeconds > 0 {
-		t := time.Now().UTC().Add(time.Duration(req.Policy.OverallTimeoutSeconds) * time.Second)
-		deadline = t
-	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO exec_runs(
- id, env_id, kind, name, service_name, source_ref, parent_run_id,
- actor, actor_type, status, policy_json, inputs_json, idempotency_key, deadline, due
-) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,now())`,
-		runID, req.EnvID, req.Kind, req.Name, req.ServiceName, req.SourceRef, req.ParentRunID,
-		req.Actor, req.ActorType, StatusPending, policyJSON, defaultJSON(req.Inputs, "{}"), req.IdempotencyKey, deadline,
-	); err != nil {
-		return Run{}, err
-	}
-
-	if err := insertStepsTx(ctx, tx, runID, prepared); err != nil {
-		return Run{}, err
-	}
-	if err := insertTargetsTx(ctx, tx, runID, prepared); err != nil {
-		return Run{}, err
-	}
-
-	if err := appendEventTx(ctx, tx, runID, req.EnvID, "", "", "run.created", StatusPending, "执行任务已受理", nil); err != nil {
-		return Run{}, err
-	}
-	return s.loadRunTx(ctx, tx, runID, true)
+	return insertRunTx(ctx, tx, runID, req, prepared)
 }
 
 func appendEventTx(ctx context.Context, tx *sql.Tx, runID, envID, stepID, targetID, eventType, status, message string, payload any) error {
@@ -1571,132 +1545,27 @@ func (s *Service) GetRunTx(ctx context.Context, tx *sql.Tx, envID, runID string)
 }
 
 func (s *Service) loadRunTx(ctx context.Context, tx *sql.Tx, runID string, withDetails bool) (Run, error) {
-	var run Run
-	var policyRaw, inputsRaw, summaryRaw []byte
-	var deadline, startedAt, finishedAt sql.NullTime
-	err := tx.QueryRowContext(ctx, `SELECT
- id, env_id, kind, name, service_name, source_ref, parent_run_id,
- actor, actor_type, status, policy_json, inputs_json, summary_json,
- error_message, error_count, manual_reason, idempotency_key,
- deadline, created_at, started_at, finished_at, updated_at
-FROM exec_runs WHERE id=$1`, runID).Scan(
-		&run.ID, &run.EnvID, &run.Kind, &run.Name, &run.ServiceName, &run.SourceRef, &run.ParentRunID,
-		&run.Actor, &run.ActorType, &run.Status, &policyRaw, &inputsRaw, &summaryRaw,
-		&run.ErrorMessage, &run.ErrorCount, &run.ManualReason, &run.IdempotencyKey,
-		&deadline, &run.CreatedAt, &startedAt, &finishedAt, &run.UpdatedAt,
-	)
-	if err != nil {
-		return Run{}, err
+	run, err := scanRun(tx.QueryRowContext(ctx, `SELECT `+runColumns+` FROM exec_runs WHERE id=$1`, runID))
+	if err != nil || !withDetails {
+		return run, err
 	}
-	_ = json.Unmarshal(policyRaw, &run.Policy)
-	run.Inputs = inputsRaw
-	run.Summary = summaryRaw
-	if deadline.Valid {
-		t := deadline.Time
-		run.Deadline = &t
-	}
-	if startedAt.Valid {
-		t := startedAt.Time
-		run.StartedAt = &t
-	}
-	if finishedAt.Valid {
-		t := finishedAt.Time
-		run.FinishedAt = &t
-	}
-	if !withDetails {
-		return run, nil
-	}
-
-	stepRows, err := tx.QueryContext(ctx, `SELECT
- id, run_id, step_key, name, executor_type, position, depends_on, input_json, policy_json,
- status, summary_json, error_message, started_at, finished_at, updated_at
+	stepRows, err := tx.QueryContext(ctx, `SELECT `+stepColumns+`
 FROM exec_steps WHERE run_id=$1 ORDER BY position ASC, id ASC`, runID)
 	if err != nil {
 		return Run{}, err
 	}
-	stepIndex := make(map[string]int)
-	for stepRows.Next() {
-		var st Step
-		var depsRaw, inRaw, polRaw, sumRaw []byte
-		var sAt, fAt sql.NullTime
-		if err := stepRows.Scan(
-			&st.ID, &st.RunID, &st.StepKey, &st.Name, &st.ExecutorType, &st.Position, &depsRaw, &inRaw, &polRaw,
-			&st.Status, &sumRaw, &st.ErrorMessage, &sAt, &fAt, &st.UpdatedAt,
-		); err != nil {
-			stepRows.Close()
-			return Run{}, err
-		}
-		_ = json.Unmarshal(depsRaw, &st.DependsOn)
-		st.Input = inRaw
-		_ = json.Unmarshal(polRaw, &st.Policy)
-		st.Summary = sumRaw
-		if sAt.Valid {
-			t := sAt.Time
-			st.StartedAt = &t
-		}
-		if fAt.Valid {
-			t := fAt.Time
-			st.FinishedAt = &t
-		}
-		stepIndex[st.ID] = len(run.Steps)
-		run.Steps = append(run.Steps, st)
-	}
-	if err := stepRows.Close(); err != nil {
-		return Run{}, err
-	}
-	if err := stepRows.Err(); err != nil {
+	run.Steps, err = scanSteps(stepRows)
+	if err != nil {
 		return Run{}, err
 	}
 
-	tgtRows, err := tx.QueryContext(ctx, `SELECT
- id, run_id, step_id, target_kind, target_key, service_name, batch_index, ordinal,
- status, attempt_count, max_attempts, external_ref, receipt_json, output_json,
- error_message, next_retry_at, deadline, started_at, finished_at, updated_at
+	tgtRows, err := tx.QueryContext(ctx, `SELECT `+targetColumns+`
 FROM exec_targets WHERE run_id=$1 ORDER BY batch_index ASC, ordinal ASC, id ASC`, runID)
 	if err != nil {
 		return Run{}, err
 	}
 	targetStepIdx := make(map[string][2]int)
-	for tgtRows.Next() {
-		var tgt Target
-		var recRaw, outRaw []byte
-		var nr, dl, sAt, fAt sql.NullTime
-		if err := tgtRows.Scan(
-			&tgt.ID, &tgt.RunID, &tgt.StepID, &tgt.TargetKind, &tgt.TargetKey, &tgt.ServiceName, &tgt.BatchIndex, &tgt.Ordinal,
-			&tgt.Status, &tgt.AttemptCount, &tgt.MaxAttempts, &tgt.ExternalRef, &recRaw, &outRaw,
-			&tgt.ErrorMessage, &nr, &dl, &sAt, &fAt, &tgt.UpdatedAt,
-		); err != nil {
-			tgtRows.Close()
-			return Run{}, err
-		}
-		tgt.Receipt = recRaw
-		tgt.Output = outRaw
-		if nr.Valid {
-			t := nr.Time
-			tgt.NextRetryAt = &t
-		}
-		if dl.Valid {
-			t := dl.Time
-			tgt.Deadline = &t
-		}
-		if sAt.Valid {
-			t := sAt.Time
-			tgt.StartedAt = &t
-		}
-		if fAt.Valid {
-			t := fAt.Time
-			tgt.FinishedAt = &t
-		}
-		if sIdx, ok := stepIndex[tgt.StepID]; ok {
-			tIdx := len(run.Steps[sIdx].Targets)
-			run.Steps[sIdx].Targets = append(run.Steps[sIdx].Targets, tgt)
-			targetStepIdx[tgt.ID] = [2]int{sIdx, tIdx}
-		}
-	}
-	if err := tgtRows.Close(); err != nil {
-		return Run{}, err
-	}
-	if err := tgtRows.Err(); err != nil {
+	if err := scanTargets(tgtRows, run.Steps, targetStepIdx); err != nil {
 		return Run{}, err
 	}
 

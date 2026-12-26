@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"testing"
 	"time"
@@ -270,8 +271,8 @@ ALTER TABLE exec_targets ADD CONSTRAINT reject_last_target CHECK (target_key <> 
 		t.Fatal("missing external target")
 	}
 	replay, err := s.CreateRun(ctx, req)
-	if err != nil || replay.ID != run.ID {
-		t.Fatalf("idempotent replay failed: %v", err)
+	if err != nil || !reflect.DeepEqual(replay, run) {
+		t.Fatalf("admission and idempotent replay differ: %v", err)
 	}
 	failed := admissionRequest(t, []string{"new-host", "reject-last"})
 	if _, err := s.CreateRun(ctx, failed); err == nil {
@@ -296,12 +297,18 @@ func TestSingleTargetAdmissionPostgres(t *testing.T) {
 	ctx := t.Context()
 	s := admissionService(t)
 	req := admissionRequest(t, []string{" 节点,a "})
+	req.Policy.OverallTimeoutSeconds = 3600
+	req.Inputs = json.RawMessage(`{"z":null,"a":9007199254740993}`)
 	run, err := s.CreateRun(ctx, req)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(run.Steps) != 1 || len(run.Steps[0].Targets) != 1 {
 		t.Fatal("missing single host")
+	}
+	persisted, err := s.GetRun(ctx, req.EnvID, run.ID)
+	if err != nil || !reflect.DeepEqual(persisted, run) {
+		t.Fatalf("admission and persisted single target run differ: %v", err)
 	}
 	step := run.Steps[0]
 	target := step.Targets[0]
@@ -327,5 +334,35 @@ func TestSingleTargetAdmissionPostgres(t *testing.T) {
 	}
 	if err := execution.AcquireTargetLocksTx(ctx, tx, "other", "", keys); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestAdmissionRequiresCompleteLedgerPostgres(t *testing.T) {
+	for _, table := range []string{"exec_runs", "exec_steps", "exec_targets"} {
+		t.Run(table, func(t *testing.T) {
+			ctx := t.Context()
+			s := admissionService(t)
+			// Simulate an insert that PostgreSQL accepts but omits from the ledger.
+			if _, err := s.DB.ExecContext(ctx, `CREATE FUNCTION omit_admission_row() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+ RETURN NULL;
+END $$;
+CREATE TRIGGER omit_row BEFORE INSERT ON `+table+` FOR EACH ROW EXECUTE FUNCTION omit_admission_row()`); err != nil {
+				t.Fatal(err)
+			}
+			req := admissionRequest(t, []string{"first", "second"})
+			if _, err := s.CreateRun(ctx, req); err == nil {
+				t.Fatalf("accepted a run missing rows from %s", table)
+			}
+			var count int
+			if err := s.DB.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM exec_runs)
+ + (SELECT count(*) FROM exec_steps) + (SELECT count(*) FROM exec_targets)
+ + (SELECT count(*) FROM exec_target_locks) + (SELECT count(*) FROM exec_events)`).Scan(&count); err != nil {
+				t.Fatal(err)
+			}
+			if count != 0 {
+				t.Fatalf("failed admission left %d records", count)
+			}
+		})
 	}
 }

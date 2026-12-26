@@ -1,11 +1,14 @@
 package execution
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
+	"time"
 
 	"github.com/lib/pq"
 
@@ -50,9 +53,70 @@ func prepareTargets(targets []TargetSpec, service string) []preparedTarget {
 	return out
 }
 
+// A fresh run has no attempts. Build its response from INSERT RETURNING,
+// without rescanning the three ledgers or querying the empty attempt table.
+func insertRunTx(ctx context.Context, tx *sql.Tx, runID string, req CreateRunRequest, prepared []preparedStep) (Run, error) {
+	policyJSON, _ := json.Marshal(req.Policy)
+	var deadline any
+	if req.Policy.OverallTimeoutSeconds > 0 {
+		t := time.Now().UTC().Add(time.Duration(req.Policy.OverallTimeoutSeconds) * time.Second)
+		deadline = t
+	}
+	run, err := scanRun(tx.QueryRowContext(ctx, `INSERT INTO exec_runs(
+ id, env_id, kind, name, service_name, source_ref, parent_run_id,
+ actor, actor_type, status, policy_json, inputs_json, idempotency_key, deadline, due
+) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,now()) RETURNING `+runColumns,
+		runID, req.EnvID, req.Kind, req.Name, req.ServiceName, req.SourceRef, req.ParentRunID,
+		req.Actor, req.ActorType, StatusPending, policyJSON, defaultJSON(req.Inputs, "{}"), req.IdempotencyKey, deadline,
+	))
+	if err != nil {
+		return Run{}, err
+	}
+
+	stepRows, err := insertStepsTx(ctx, tx, runID, prepared)
+	if err != nil {
+		return Run{}, err
+	}
+	run.Steps, err = scanSteps(stepRows)
+	if err != nil {
+		return Run{}, err
+	}
+	if len(run.Steps) != len(prepared) {
+		return Run{}, fmt.Errorf("execution admission: wrote %d of %d steps", len(run.Steps), len(prepared))
+	}
+
+	// RETURNING has no ordering guarantee. Restore the same per-step order
+	// as loadRunTx before returning the run to its caller.
+	slices.SortFunc(run.Steps, func(a, b Step) int { return cmp.Compare(a.Position, b.Position) })
+	for i, st := range run.Steps {
+		if st.ID != prepared[i].id || st.Position != i {
+			return Run{}, fmt.Errorf("execution admission: unexpected step at position %d", i)
+		}
+		run.Steps[i].Targets = make([]Target, 0, len(prepared[i].targets))
+	}
+	targetRows, err := insertTargetsTx(ctx, tx, runID, prepared)
+	if err != nil {
+		return Run{}, err
+	}
+	if err := scanTargets(targetRows, run.Steps, nil); err != nil {
+		return Run{}, err
+	}
+	for i, st := range run.Steps {
+		if len(st.Targets) != len(prepared[i].targets) {
+			return Run{}, fmt.Errorf("execution admission: wrote %d of %d targets for step %d", len(st.Targets), len(prepared[i].targets), i)
+		}
+		slices.SortFunc(st.Targets, func(a, b Target) int { return cmp.Compare(a.Ordinal, b.Ordinal) })
+	}
+
+	if err := appendEventTx(ctx, tx, runID, req.EnvID, "", "", "run.created", StatusPending, "执行任务已受理", nil); err != nil {
+		return Run{}, err
+	}
+	return run, nil
+}
+
 // PostgreSQL arrays preserve JSON null, large numbers and literal text keys.
 // Keep a fixed number of bind parameters regardless of step and target count.
-func insertStepsTx(ctx context.Context, tx *sql.Tx, runID string, steps []preparedStep) error {
+func insertStepsTx(ctx context.Context, tx *sql.Tx, runID string, steps []preparedStep) (*sql.Rows, error) {
 	n := len(steps)
 	ids, keys := make(pq.StringArray, n), make(pq.StringArray, n)
 	names, executors := make(pq.StringArray, n), make(pq.StringArray, n)
@@ -65,11 +129,11 @@ func insertStepsTx(ctx context.Context, tx *sql.Tx, runID string, steps []prepar
 		}
 		depsJSON, err := json.Marshal(deps)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		policy, err := json.Marshal(spec.Policy)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		ids[i], keys[i], names[i], executors[i] = step.id, spec.Key, spec.Name, spec.ExecutorType
 		dependencies[i], inputs[i], policies[i] = string(depsJSON), string(defaultJSON(spec.Input, "{}")), string(policy)
@@ -77,17 +141,17 @@ func insertStepsTx(ctx context.Context, tx *sql.Tx, runID string, steps []prepar
 	const insert = `INSERT INTO exec_steps(
  id, run_id, step_key, name, executor_type, position, depends_on, input_json, policy_json, status) `
 	if n == 1 {
-		return insertAdmissionRows(ctx, tx, 1, insert+`VALUES ($1,$2,$3,$4,$5,0,$6,$7,$8,$9)`,
+		return tx.QueryContext(ctx, insert+`VALUES ($1,$2,$3,$4,$5,0,$6,$7,$8,$9) RETURNING `+stepColumns,
 			ids[0], runID, keys[0], names[0], executors[0], dependencies[0], inputs[0], policies[0], StatusPending)
 	}
-	return insertAdmissionRows(ctx, tx, n, insert+`
+	return tx.QueryContext(ctx, insert+`
  SELECT id,$1,step_key,name,executor_type,ord-1,deps,inputs,policy,$2
  FROM unnest($3::text[],$4::text[],$5::text[],$6::text[],$7::jsonb[],$8::jsonb[],$9::jsonb[])
- WITH ORDINALITY AS s(id,step_key,name,executor_type,deps,inputs,policy,ord)`,
+ WITH ORDINALITY AS s(id,step_key,name,executor_type,deps,inputs,policy,ord) RETURNING `+stepColumns,
 		runID, StatusPending, ids, keys, names, executors, dependencies, inputs, policies)
 }
 
-func insertTargetsTx(ctx context.Context, tx *sql.Tx, runID string, steps []preparedStep) error {
+func insertTargetsTx(ctx context.Context, tx *sql.Tx, runID string, steps []preparedStep) (*sql.Rows, error) {
 	n := 0
 	for _, step := range steps {
 		n += len(step.targets)
@@ -112,28 +176,12 @@ func insertTargetsTx(ctx context.Context, tx *sql.Tx, runID string, steps []prep
 	const insert = `INSERT INTO exec_targets(
  id, run_id, step_id, target_kind, target_key, service_name, batch_index, ordinal, status, max_attempts) `
 	if n == 1 {
-		return insertAdmissionRows(ctx, tx, 1, insert+`VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+		return tx.QueryContext(ctx, insert+`VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING `+targetColumns,
 			ids[0], runID, stepIDs[0], kinds[0], keys[0], services[0], batches[0], ordinals[0], StatusPending, limits[0])
 	}
-	return insertAdmissionRows(ctx, tx, n, insert+`
+	return tx.QueryContext(ctx, insert+`
  SELECT id,$1,step_id,kind,key,service,batch,ord,$2,attempts
  FROM unnest($3::text[],$4::text[],$5::text[],$6::text[],$7::text[],$8::int[],$9::int[],$10::int[])
- AS t(id,step_id,kind,key,service,batch,ord,attempts)`,
+ AS t(id,step_id,kind,key,service,batch,ord,attempts) RETURNING `+targetColumns,
 		runID, StatusPending, ids, stepIDs, kinds, keys, services, batches, ordinals, limits)
-}
-
-// Do not publish run.created if either table received an incomplete batch.
-func insertAdmissionRows(ctx context.Context, tx *sql.Tx, expected int, query string, args ...any) error {
-	result, err := tx.ExecContext(ctx, query, args...)
-	if err != nil {
-		return err
-	}
-	written, err := result.RowsAffected()
-	if err != nil {
-		return err
-	}
-	if written != int64(expected) {
-		return fmt.Errorf("execution admission: wrote %d of %d rows", written, expected)
-	}
-	return nil
 }
