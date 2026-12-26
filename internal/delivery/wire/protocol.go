@@ -30,12 +30,6 @@ func Str(v any) string {
 	return string(raw)
 }
 
-func AsObject(v any) Object { o, _ := v.(map[string]any); return o }
-
-type RuleArgumentError string
-
-func (e RuleArgumentError) Error() string { return string(e) }
-
 func ParameterValueSensitive(value, tag string) bool {
 	return tag == "1" || tag == "true" || recordformat.Protected(value)
 }

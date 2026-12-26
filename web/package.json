@@ -7,9 +7,10 @@
   "scripts": {
     "dev": "vite",
     "typecheck": "tsc -b",
-    "lint": "eslint . && node scripts/check-design.mjs && node scripts/check-rules.mjs && node scripts/check-contract.mjs && node scripts/audit-colors.mjs --check",
+    "lint": "eslint . && npm run check:unused && node scripts/check-design.mjs && node scripts/check-rules.mjs && node scripts/check-contract.mjs && node scripts/audit-colors.mjs --check",
     "format": "prettier --write \"src/**/*.{ts,tsx,css}\"",
     "test": "vitest run",
+    "check:unused": "knip --no-progress --no-config-hints && knip --no-progress --no-config-hints --production && node scripts/check-messages.mjs",
     "check:nav": "vitest run src/app/test/routes.test.ts",
     "check:compat": "node scripts/check-compat.mjs",
     "build": "npm run typecheck && npm run check:nav && vite build --outDir ../internal/web/dist --emptyOutDir && node scripts/check-compat.mjs ../internal/web/dist"
@@ -83,6 +84,7 @@
     "eslint-plugin-react-refresh": "0.5.8",
     "globals": "17.15.1",
     "jsdom": "31.2.0",
+    "knip": "6.58.0",
     "postcss": "8.5.35",
     "prettier": "3.10.3",
     "prettier-plugin-tailwindcss": "0.8.1",

@@ -2,11 +2,7 @@ package artifact
 
 import (
 	_ "embed"
-	"encoding/json"
-	"regexp"
-	"unicode/utf8"
 
-	"hiops/internal/delivery/wire"
 	hiopsstore "hiops/internal/store"
 )
 
@@ -24,31 +20,3 @@ CREATE TABLE ` + hiopsstore.BootstrapTablePrefix + `path_rule (
  UNIQUE(family,ruleset_id,name)
 );
 CREATE INDEX ` + hiopsstore.BootstrapTablePrefix + `path_rule_time ON ` + hiopsstore.BootstrapTablePrefix + `path_rule(family,ruleset_id,updated_at,id);` + rulesSeed
-
-var ruleEnglish = regexp.MustCompile(`^[A-Za-z0-9 _-]{1,64}$`)
-var ruleChinese = regexp.MustCompile(`^[一-龥A-Za-z0-9._-]{1,64}$`)
-var rulePattern = regexp.MustCompile(`^[A-Za-z0-9_:/{}.\-]{1,512}$`)
-
-func ruleVariables(v any) ([]byte, error) {
-	if v == nil {
-		return []byte("[]"), nil
-	}
-	if text, ok := v.(string); ok {
-		var data []any
-		if json.Unmarshal([]byte(text), &data) != nil || data == nil {
-			return nil, wire.RuleArgumentError("变量列表格式错误")
-		}
-		v = data
-	}
-	list, ok := v.([]any)
-	if !ok || len(list) > 200 {
-		return nil, wire.RuleArgumentError("变量列表格式错误")
-	}
-	for _, item := range list {
-		obj := wire.AsObject(item)
-		if !wire.RuleVariable.MatchString(wire.Str(obj["varname"])) || !wire.RuleVariable.MatchString(wire.Str(obj["mapfield"])) || utf8.RuneCountInString(wire.Str(obj["splitrule"])) > 128 {
-			return nil, wire.RuleArgumentError("变量名、映射字段或取值规则无效")
-		}
-	}
-	return json.Marshal(list)
-}

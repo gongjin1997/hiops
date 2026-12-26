@@ -2,7 +2,7 @@
 # Hand Infra OPS 统一 CI 门禁脚本（本地与 GitHub CI 共用）。
 # 用法：
 #   ./scripts/ci                执行完整提交门禁：docs、checks、frontend、go-test 四个阶段依次执行
-#   ./scripts/ci --only 阶段    只执行列出的阶段，逗号分隔。docs：禁用词、文档里的接口路径和章节引用；checks：目录规范、接口类型、Go 编译/vet/静态检查、CI 脚本自测；frontend：前端检查与构建；go-test：单元与临时 PG 集成测试；w14：独立全新 PG16 新装全站逐页自动巡检（四档视口与双角色严格清零门禁）
+#   ./scripts/ci --only 阶段    只执行列出的阶段，逗号分隔。docs：禁用词、文档里的接口路径和章节引用；checks：目录规范、没用的代码、接口类型、Go 编译/vet/静态检查、CI 脚本自测；frontend：前端检查与构建；go-test：单元与临时 PG 集成测试；w14：独立全新 PG16 新装全站逐页自动巡检（四档视口与双角色严格清零门禁）
 #   ./scripts/ci --shard I/N    只跑第 I 片（共 N 片）。go-test：按 scripts/ci_go_timings.json 记录的耗时分包，见 scripts/ci_shard.py；
 #                               frontend：vitest --shard 按文件分，lint、构建和产物检查只在第 1 片做
 #   ./scripts/ci --quick        go-test 阶段跳过临时 PostgreSQL 集成测试（仅用于快速本地预检，提交前须跑完整 ./scripts/ci）
@@ -93,12 +93,17 @@ go run ./tools/designapicheck
 end_step "docs api and reference check"
 fi
 
-# 阶段 checks：目录规范、接口类型、Go 编译/vet/静态检查、CI 脚本自测
+# 阶段 checks：目录规范、没用的代码、接口类型、Go 编译/vet/静态检查、CI 脚本自测
 if want checks; then
 # 目录规范检查（目录文件数上限、测试放 test/ 目录；存量违规见 tools/layout.baseline，只能缩减）
 begin_step "layout check"
 go run ./tools/layoutcheck
 end_step "layout check"
+
+# 没有程序用到的函数和包（开发指南「不留没用的东西」）
+begin_step "unused code check"
+go run ./tools/unusedcode
+end_step "unused code check"
 
 # OpenAPI 3.1 拼写（ISS-24）与前端 TypeScript 类型同步检查
 begin_step "openapi & ts schema check"
