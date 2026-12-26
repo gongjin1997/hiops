@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -17,6 +18,7 @@ import (
 	"os/user"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -38,11 +40,26 @@ var (
 	agentBinErr  error
 )
 
+const agentBinPrefix = "hiops-sample-agent-bin-"
+
+// removeStaleAgentBuilds deletes the builds of test processes that are gone. A test process has no
+// place to clean up after its last test, so the next one does it.
+func removeStaleAgentBuilds() {
+	dirs, _ := filepath.Glob(filepath.Join(os.TempDir(), agentBinPrefix+"*"))
+	for _, dir := range dirs {
+		owner, _, _ := strings.Cut(strings.TrimPrefix(filepath.Base(dir), agentBinPrefix), "-")
+		if pid, err := strconv.Atoi(owner); err == nil && errors.Is(syscall.Kill(pid, 0), syscall.ESRCH) {
+			_ = os.RemoveAll(dir)
+		}
+	}
+}
+
 // BuildAgentBinary compiles cmd/hiops-agent once per test process into a private directory.
 func BuildAgentBinary(t testing.TB) string {
 	t.Helper()
 	agentBinOnce.Do(func() {
-		dir, err := os.MkdirTemp("", "hiops-sample-agent-bin-*")
+		removeStaleAgentBuilds()
+		dir, err := os.MkdirTemp("", fmt.Sprintf("%s%d-*", agentBinPrefix, os.Getpid()))
 		if err != nil {
 			agentBinErr = err
 			return
