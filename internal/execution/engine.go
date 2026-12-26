@@ -530,12 +530,11 @@ func (s *Service) AdvanceRun(ctx context.Context, runID string) (bool, error) {
 		}
 		return true, nil
 	}
+	var blocked dependencyStops
 	for _, ready := range plan {
 		st, exec := ready.step, ready.executor
 		if ready.blocker != nil {
-			if err := cancelDependentTx(ctx, tx, run.EnvID, st, ready.blocker, now, &phase1TerminalTargets); err != nil {
-				return false, err
-			}
+			blocked.add(st, ready.blocker, now)
 			stateChanged = true
 			continue
 		}
@@ -637,6 +636,11 @@ func (s *Service) AdvanceRun(ctx context.Context, runID string) (bool, error) {
 			return false, err
 		}
 	}
+
+	if err := blocked.writeTx(ctx, tx, run.ID, run.EnvID, now); err != nil {
+		return false, err
+	}
+	phase1TerminalTargets = append(phase1TerminalTargets, blocked.targets...)
 
 	// Pure control points and transactional configuration writes have
 	// no remote job to reconcile if a callback fails. Commit the attempt
@@ -1017,37 +1021,6 @@ func (s *Service) recordRunInternalErrorTx(ctx context.Context, tx *sql.Tx, run 
 	_, err := tx.ExecContext(ctx, `UPDATE exec_runs SET error_count=$2, error_message=$3, due=$4, updated_at=$5 WHERE id=$1`,
 		run.ID, newCount, msg, now.Add(backoff), now)
 	return err
-}
-
-// cancelDependentTx persists the same explanation on the step and on each
-// newly cancelled target. Delivery reads the target, including in the pass
-// where the prerequisite itself first becomes terminal.
-func cancelDependentTx(ctx context.Context, tx *sql.Tx, envID string, st, dep *Step, now time.Time, terminal *[]string) error {
-	name := strings.TrimSpace(dep.Name)
-	if name == "" {
-		name = dep.StepKey
-	}
-	cause := "失败"
-	if dep.Status == StatusCancelled {
-		cause = "已取消"
-	}
-	reason := fmt.Sprintf("前置步骤『%s』%s，未执行", name, cause)
-	if _, err := tx.ExecContext(ctx, `UPDATE exec_steps SET status=$2, error_message=$4, finished_at=$3, updated_at=$3 WHERE id=$1`, st.ID, StatusCancelled, now, reason); err != nil {
-		return err
-	}
-	if _, err := tx.ExecContext(ctx, `UPDATE exec_targets SET status=$2, error_message=$4, finished_at=$3, updated_at=$3 WHERE step_id=$1 AND status='pending'`, st.ID, StatusCancelled, now, reason); err != nil {
-		return err
-	}
-	st.Status, st.ErrorMessage = StatusCancelled, reason
-	for i := range st.Targets {
-		t := &st.Targets[i]
-		if t.Status != StatusPending {
-			continue
-		}
-		t.Status, t.ErrorMessage = StatusCancelled, reason
-		*terminal = append(*terminal, t.ID)
-	}
-	return appendEventTx(ctx, tx, st.RunID, envID, st.ID, "", "step.cancelled", StatusCancelled, reason, nil)
 }
 
 // recomputeStepAndRunStatusTx derives step statuses from their targets and run status

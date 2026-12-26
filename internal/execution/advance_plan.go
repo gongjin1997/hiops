@@ -76,6 +76,9 @@ func (s *Service) planAdvance(run *Run, expired bool) ([]readyStep, error) {
 		} else {
 			ready, blocker := st.prerequisites(byKey)
 			if blocker != nil {
+				if st.Status != StatusPending {
+					return nil, fmt.Errorf("已启动步骤 %q 的前置步骤 %q 未成功", st.StepKey, blocker.StepKey)
+				}
 				plan = append(plan, readyStep{step: st, blocker: blocker})
 				continue
 			}
@@ -149,22 +152,22 @@ func (s *Service) pendingWorkTx(ctx context.Context, tx *sql.Tx, run *Run, now t
 		return ready, 0, nil
 	}
 
-	initial := len(failed)
-	var cancelled []string
+	var blocked dependencyStops
 	for i := 0; i < len(failed); i++ {
 		dep := failed[i]
 		for _, st := range children[dep.StepKey] {
 			if st.Status != StatusPending {
 				continue
 			}
-			if err := cancelDependentTx(ctx, tx, run.EnvID, st, dep, now, &cancelled); err != nil {
-				return false, 0, err
-			}
+			blocked.add(st, dep, now)
 			failed = append(failed, st)
 		}
 	}
-	if err := s.notifyTargetsTerminalTx(ctx, tx, run.ID, cancelled); err != nil {
+	if err := blocked.writeTx(ctx, tx, run.ID, run.EnvID, now); err != nil {
 		return false, 0, err
 	}
-	return ready, len(failed) - initial, nil
+	if err := s.notifyTargetsTerminalTx(ctx, tx, run.ID, blocked.targets); err != nil {
+		return false, 0, err
+	}
+	return ready, len(blocked.steps), nil
 }
