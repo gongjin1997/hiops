@@ -7,6 +7,8 @@ import (
 	"errors"
 	"regexp"
 
+	"github.com/lib/pq"
+
 	"hiops/internal/agentproto"
 	"hiops/internal/exec"
 	"hiops/internal/execution"
@@ -112,22 +114,40 @@ func resolve(ctx context.Context, tx *sql.Tx, p *hoststep.Plan, names []string, 
 	if err != nil || len(nodes) == 0 || len(nodes) != len(names) {
 		return nil, errTarget
 	}
+	ids := make([]string, len(nodes))
 	for i, n := range nodes {
 		if n.Channel != exec.ChannelAgent || n.HostName != names[i] || n.NodeID == "" || n.CredentialHash == "" {
 			return nil, errTarget
 		}
-		// Match ResolveHostChannelsTx's blocking FOR SHARE (bounded by ctx) rather than NOWAIT:
-		// live hiops-agent heartbeats/sync ACKs continuously update node_agents.last_seen and
-		// ops_node_script_sync.synced_at, so NOWAIT causes spurious 55P03 dispatch failures.
-		err := tx.QueryRowContext(ctx, `SELECT coalesce(n.address,'') FROM node_agents n JOIN ops_node_script_sync s
+		ids[i] = n.NodeID
+	}
+	// The resolver already locked the nodes. Wait for concurrent sync ACKs in
+	// the same deterministic order instead of rejecting ordinary heartbeats.
+	rows, err := tx.QueryContext(ctx, `SELECT n.id FROM node_agents n JOIN ops_node_script_sync s
  ON s.project_id=n.project_id AND s.node_id=n.id AND s.node_name=n.name
- WHERE n.project_id=$1 AND n.id=$2 AND n.name=$3 AND n.last_seen>=clock_timestamp()-`+agentproto.OnlineWindowSQL+`
- AND n.disabled_at IS NULL AND n.retired_at IS NULL AND s.synced_revision>=$4 AND s.synced_digests @> jsonb_build_array($5::text)
- FOR SHARE OF n,s`, p.Env, n.NodeID, n.HostName, p.Revision, p.Digest).Scan(&nodes[i].Address)
-		if err != nil {
+ WHERE n.project_id=$1 AND n.id=ANY($2) AND n.last_seen>=statement_timestamp()-`+agentproto.OnlineWindowSQL+`
+ AND n.disabled_at IS NULL AND n.retired_at IS NULL AND s.synced_revision>=$3 AND s.synced_digests @> jsonb_build_array($4::text)
+ ORDER BY n.id FOR SHARE OF s`, p.Env, pq.Array(ids), p.Revision, p.Digest)
+	if err != nil {
+		return nil, errTarget
+	}
+	defer rows.Close()
+	synced := make(map[string]bool, len(nodes))
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
 			return nil, errTarget
 		}
-		stamp := nodeStamp(n.NodeID, n.NodeEnvironment, n.CredentialHash, n.HostName, nodes[i].Address)
+		synced[id] = true
+	}
+	if rows.Err() != nil {
+		return nil, errTarget
+	}
+	for _, n := range nodes {
+		if !synced[n.NodeID] {
+			return nil, errTarget
+		}
+		stamp := nodeStamp(n.NodeID, n.NodeEnvironment, n.CredentialHash, n.HostName, n.Address)
 		if initial {
 			p.Nodes[n.HostName] = stamp
 		}

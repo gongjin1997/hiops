@@ -15,6 +15,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lib/pq"
+
 	"hiops/internal/agentproto"
 	"hiops/internal/exec"
 	"hiops/internal/httpx"
@@ -1028,27 +1030,43 @@ func verifyAgentTargetsScriptSyncedTx(ctx context.Context, tx *sql.Tx, app, dige
 	}
 	var hasSyncTable bool
 	if err := tx.QueryRowContext(ctx, `SELECT to_regclass('ops_node_script_sync') IS NOT NULL`).Scan(&hasSyncTable); err != nil || !hasSyncTable {
-		return nil
+		return err
+	}
+	ids := make([]string, len(targets))
+	for i, tgt := range targets {
+		ids[i] = tgt.NodeID
+	}
+	// A sync acknowledgment belongs to the node in the named environment at
+	// that time. A previous name must not attest to the current registration.
+	syncRows, err := tx.QueryContext(ctx, `SELECT node_id,project_id,node_name,coalesce(synced_digests @> jsonb_build_array($2::text), false)
+ FROM ops_node_script_sync WHERE node_id=ANY($1) ORDER BY node_id FOR SHARE`, pq.Array(ids), digest)
+	if err != nil {
+		return err
+	}
+	defer syncRows.Close()
+	type receipt struct {
+		project, name string
+		synced        bool
+	}
+	byID := make(map[string]receipt, len(ids))
+	for syncRows.Next() {
+		var id string
+		var rec receipt
+		if err := syncRows.Scan(&id, &rec.project, &rec.name, &rec.synced); err != nil {
+			return err
+		}
+		byID[id] = rec
+	}
+	if err := syncRows.Err(); err != nil {
+		return err
 	}
 	var missing []string
 	for _, tgt := range targets {
-		if tgt.NodeID == "" {
+		rec, ok := byID[tgt.NodeID]
+		if !ok && !hasApproved {
 			continue
 		}
-		var rawDigests []byte
-		err := tx.QueryRowContext(ctx, `SELECT synced_digests FROM ops_node_script_sync WHERE node_id=$1`, tgt.NodeID).Scan(&rawDigests)
-		if errors.Is(err, sql.ErrNoRows) {
-			if hasApproved {
-				missing = append(missing, tgt.HostName)
-			}
-			continue
-		}
-		if err != nil {
-			return err
-		}
-		var digests []string
-		_ = json.Unmarshal(rawDigests, &digests)
-		if !slices.Contains(digests, digest) {
+		if !ok || rec.project != tgt.Environment || rec.name != tgt.HostName || !rec.synced {
 			missing = append(missing, tgt.HostName)
 		}
 	}

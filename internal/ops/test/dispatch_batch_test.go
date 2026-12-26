@@ -1,11 +1,14 @@
 package ops_test
 
 import (
+	"errors"
 	"fmt"
+	"strings"
 	"testing"
 
 	"hiops/internal/agentproto"
 	"hiops/internal/exec"
+	"hiops/internal/httpx"
 	"hiops/internal/ops"
 	"hiops/internal/testkit"
 )
@@ -40,6 +43,36 @@ CREATE TABLE ops_basic_targets(id text PRIMARY KEY,job text,task text REFERENCES
 		var count int
 		if err := tx.QueryRow("SELECT count(*) FROM ops_tasks").Scan(&count); err != nil || count != 0 {
 			t.Fatalf("validation left %d staged tasks: %v", count, err)
+		}
+	})
+	t.Run("script sync bound to environment and current name", func(t *testing.T) {
+		tx, err := db.BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback()
+		_, err = tx.Exec(`CREATE TABLE ops_scripts(appid text,script_name text, script_status text,approved_at timestamptz, sha256 text,content text,param_rules jsonb);
+CREATE TABLE ops_node_script_sync(node_id text PRIMARY KEY,project_id text,node_name text,synced_digests jsonb);
+INSERT INTO ops_scripts VALUES('app','example','approved',now(),encode(sha256('example'::bytea),'hex'),'example','{}');
+INSERT INTO ops_node_script_sync SELECT n.id,CASE WHEN n.id='node-2' THEN 'other' ELSE n.project_id END,
+ CASE WHEN n.id='node-3' THEN 'renamed' ELSE n.name END,jsonb_build_array(s.sha256) FROM node_agents n CROSS JOIN ops_scripts s;`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		in := ops.BasicJobInput{Type: "runscript", Timeout: 180, Servers: []ops.BasicServer{{HostName: "host-3"}, {HostName: "host-1"}, {HostName: "host-2"}}}
+		dispatch := func() error {
+			_, e := (&ops.Service{}).DispatchBasicJobTx(ctx, tx, "env", "app", "actor", "script", "runscript", in, agentproto.OperationWork{ScriptDigest: agentproto.ScriptContentDigest("example")})
+			return e
+		}
+		var rejected *httpx.ReleaseError
+		if err := dispatch(); !errors.As(err, &rejected) || rejected.Status != 422 || !strings.Contains(rejected.Message, "[host-3, host-2]") {
+			t.Fatalf("expected mismatched sync records in request order, got %v", err)
+		}
+		if _, err = tx.Exec(`UPDATE ops_node_script_sync s SET project_id=n.project_id,node_name=n.name FROM node_agents n WHERE n.id=s.node_id`); err != nil {
+			t.Fatal(err)
+		}
+		if err := dispatch(); err != nil {
+			t.Fatal(err)
 		}
 	})
 	for _, viaDeployment := range []bool{false, true} {
