@@ -42,7 +42,7 @@ func BenchmarkCancelPendingPostgres(b *testing.B) {
 }
 
 func TestCancelBatchPostgres(t *testing.T) {
-	for _, mode := range []string{"pending", "mixed", "omit target", "omit event", "omit step", "omit run", "omit run event"} {
+	for _, mode := range []string{"pending", "mixed", "omit target", "omit event", "omit step", "omit run", "omit run event", "omit lock"} {
 		t.Run(mode, func(t *testing.T) {
 			ctx := t.Context()
 			s := admissionService(t)
@@ -89,6 +89,8 @@ func TestCancelBatchPostgres(t *testing.T) {
 				retrySQL(t, s, `CREATE TRIGGER omit BEFORE UPDATE ON exec_targets FOR EACH ROW WHEN (OLD.target_key='node-040') EXECUTE FUNCTION omit_cancel()`)
 			case "omit event":
 				retrySQL(t, s, `CREATE TRIGGER omit BEFORE INSERT ON exec_events FOR EACH ROW WHEN (NEW.event_type='target.cancel_requested') EXECUTE FUNCTION omit_cancel()`)
+			case "omit lock":
+				retrySQL(t, s, `CREATE TRIGGER omit BEFORE DELETE ON exec_target_locks FOR EACH ROW WHEN (OLD.target_key='node-040') EXECUTE FUNCTION omit_cancel()`)
 			case "omit step":
 				retrySQL(t, s, `CREATE TRIGGER omit BEFORE UPDATE ON exec_steps FOR EACH ROW WHEN (OLD.step_key='apply') EXECUTE FUNCTION omit_cancel()`)
 			case "omit run event":
@@ -138,5 +140,26 @@ func TestCancelBatchPostgres(t *testing.T) {
 				t.Errorf("after reconciliation status=%s closed=%d", final.Status, len(closed))
 			}
 		})
+	}
+}
+
+func TestCancelManualAttemptsPostgres(t *testing.T) {
+	var queried []string
+	s, run := resolutionRun(t, execution.StatusManualIntervention, &queried)
+	ctx := t.Context()
+	input := execution.ResolutionInput{ActorID: "operator", Rationale: "等待真实回执"}
+	got, err := s.CancelRun(ctx, run.EnvID, run.ID, input)
+	if err != nil || got.Status != execution.StatusUnconfirmed || resolutionLocks(t, s, run.ID) != 2 {
+		t.Fatalf("premature terminal status=%s err=%v", got.Status, err)
+	}
+	for _, st := range got.Steps {
+		tgt := st.Targets[0]
+		if st.Status != execution.StatusUnconfirmed || tgt.Status != execution.StatusUnconfirmed || tgt.Attempts[0].FinishedAt != nil || tgt.ExternalRef != "job-"+tgt.TargetKey {
+			t.Fatalf("lost in-flight attempt %s", st.StepKey)
+		}
+	}
+	got, err = s.ReconcileTarget(ctx, run.EnvID, run.ID, input)
+	if err != nil || got.Status != execution.StatusSucceeded || resolutionLocks(t, s, run.ID) != 0 || len(queried) != 2 {
+		t.Fatalf("reconcile status=%s queried=%v err=%v", got.Status, queried, err)
 	}
 }

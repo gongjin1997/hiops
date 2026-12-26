@@ -43,6 +43,11 @@ func (s *Service) loadRunTx(ctx context.Context, tx *sql.Tx, runID string, depth
 	if err != nil || depth == runHeader {
 		return run, err
 	}
+	return loadRunDetailsTx(ctx, tx, run, depth)
+}
+
+func loadRunDetailsTx(ctx context.Context, tx *sql.Tx, run Run, depth runReadDepth) (Run, error) {
+	runID := run.ID
 	stepRows, err := tx.QueryContext(ctx, `SELECT `+stepColumns+`
 FROM exec_steps WHERE run_id=$1 ORDER BY position ASC, id ASC`, runID)
 	if err != nil {
