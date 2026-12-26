@@ -7,6 +7,7 @@ import (
 
 	api "hiops/internal/deploy/api"
 	"hiops/internal/execution"
+	"hiops/internal/testkit/sampleproduct"
 )
 
 // Inject a failure on the final post-commit read only. An already admitted
@@ -44,5 +45,47 @@ func TestStackCommittedResponse(t *testing.T) {
 				t.Fatalf("status=%s sends=%d", f.run.Status, f.sends.Load())
 			}
 		})
+	}
+}
+
+func TestStackActionAuditAtomicPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	base := "/api/v1/environments/" + h.EnvID + "/deploy"
+	db := h.EnvDB()
+	var tpl api.TemplateRecord
+	h.API("POST", base+"/templates", api.TemplateRecord{Name: "audit", Steps: []api.TemplateStep{{Key: "start", Name: "start", Type: "startStep", Policy: execution.StepPolicy{StartAfterSeconds: 600}}}}, 201, &tpl)
+	var st api.StackRecord
+	h.API("POST", base+"/stacks", apiMap{"templateId": tpl.ID}, 202, &st)
+	if st.ID == "" || st.ExecutionRunID == "" || st.Status != execution.StatusRunning {
+		t.Fatalf("admission status=%s", st.Status)
+	}
+	writeFixture(t, h.DB, `CREATE FUNCTION skip_stack_audit() RETURNS trigger LANGUAGE plpgsql AS $$
+ BEGIN IF NEW.action IN ('deploy.stack.cancel','deploy.stack.retry') THEN RETURN NULL; END IF; RETURN NEW; END $$`)
+	for _, action := range []string{"cancel", "retry"} {
+		path := base + "/stacks/" + st.ID + "/actions/" + action
+		writeFixture(t, h.DB, `CREATE TRIGGER omit_stack BEFORE INSERT ON audit_env_events FOR EACH ROW EXECUTE FUNCTION skip_stack_audit()`)
+		before := deploymentState(t, db)
+		resp := h.DoRaw("POST", path, apiMap{}, nil)
+		resp.Body.Close()
+		if after := deploymentState(t, db); resp.StatusCode != 409 || after != before {
+			t.Fatalf("%s HTTP %d before=%s after=%s", action, resp.StatusCode, before, after)
+		}
+		writeFixture(t, h.DB, `DROP TRIGGER omit_stack ON audit_env_events`)
+		var updated api.StackRecord
+		h.API("POST", path, apiMap{}, 200, &updated)
+		want := execution.StatusCancelled
+		if action == "retry" {
+			want = execution.StatusRunning
+		}
+		if updated.Status != want || updated.ExecutionRunID != st.ExecutionRunID {
+			t.Fatalf("%s after recovery status=%s", action, updated.Status)
+		}
+		var count int
+		if err := h.DB.QueryRowContext(t.Context(), `SELECT count(*) FROM audit_env_events d
+   JOIN audit_env_events e ON e.project_id=d.project_id AND e.actor_id=d.actor_id AND e.resource_id=d.detail->>'executionRunId'
+   WHERE d.project_id=$1 AND d.action=$2 AND d.resource_id=$3 AND d.resource_type='deploy'
+    AND e.action=$4 AND e.resource_id=$5 AND e.resource_type='execution'`, h.EnvID, "deploy.stack."+action, st.ID, "execution."+action, st.ExecutionRunID).Scan(&count); err != nil || count != 1 {
+			t.Fatalf("linked %s audits=%d err=%v", action, count, err)
+		}
 	}
 }

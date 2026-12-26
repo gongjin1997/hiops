@@ -17,7 +17,6 @@ import (
 	"strings"
 	"time"
 
-	"hiops/internal/audit"
 	"hiops/internal/deploy/api/listpage"
 	"hiops/internal/deploy/api/sqlfiles"
 	"hiops/internal/deploy/api/stackparams"
@@ -1755,11 +1754,14 @@ func writeStackActionError(w http.ResponseWriter, r *http.Request, action string
 	}
 	reqID := deployAPIRequestID(w, r)
 	log.Printf("request failed id=%s: deploy stack action=%s (type=%T)", reqID, action, err)
-	if action == "cancel" {
+	switch action {
+	case "cancel":
 		httpx.Fail(w, http.StatusConflict, "取消部署堆栈执行未能确认，请核对执行记录")
-		return
+	case "retry", "resume":
+		httpx.Fail(w, http.StatusConflict, "重试部署堆栈执行未能确认，请核对执行记录")
+	default:
+		httpx.Fail(w, http.StatusConflict, "堆栈操作结果未能确认，请核对执行记录")
 	}
-	httpx.Fail(w, http.StatusConflict, "重试部署堆栈执行未能确认，请核对执行记录")
 }
 
 func (s *Service) handleStackAction(w http.ResponseWriter, r *http.Request) {
@@ -1838,6 +1840,7 @@ func (s *Service) handleStackAction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	in.ActorID, in.ActorName, in.ActorType = actor.ID, actor.Username, actor.SubjectType
+	in.Origin = &execution.ActionOrigin{Action: "deploy.stack." + action, ResourceType: "deploy", ResourceID: id}
 	var run execution.Run
 	switch action {
 	case "cancel":
@@ -1877,7 +1880,6 @@ func (s *Service) handleStackAction(w http.ResponseWriter, r *http.Request) {
 	}
 	st.Status = run.Status
 	st.Run = &run
-	s.recordEnvAudit(r.Context(), envID, actor, "deploy.stack."+action, id, map[string]any{"executionRunId": run.ID})
 	(templateScope{envID, appID}).filterStackParameters(r.Context(), envDB, &st, nil)
 	httpx.WriteJSON(w, http.StatusOK, st)
 }
@@ -1994,27 +1996,6 @@ func projectVersionTemplate(tpl *TemplateRecord) {
 			}
 		}
 	}
-}
-
-func (s *Service) recordEnvAudit(ctx context.Context, envID string, actor httpx.Actor, action, resID string, detail map[string]any) {
-	if s.ControlDB == nil {
-		return
-	}
-	actorType := actor.SubjectType
-	if actorType == "" || actorType == store.SubjectTypePersonalToken {
-		actorType = "user"
-	}
-	_ = audit.RecordEnv(ctx, s.ControlDB, audit.Event{
-		ProjectID:    envID,
-		ActorType:    actorType,
-		ActorID:      actor.ID,
-		ActorName:    actor.Username,
-		Action:       action,
-		ResourceType: "deploy",
-		ResourceID:   resID,
-		Outcome:      "success",
-		Detail:       detail,
-	})
 }
 
 // StackMember identifies the exact content admitted for one group member.

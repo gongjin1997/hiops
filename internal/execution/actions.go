@@ -14,12 +14,22 @@ import (
 // ResolutionInput carries actor identity and optional target selector and rationale
 // for audited manual intervention actions (方案 6.7 / P5-15).
 type ResolutionInput struct {
-	TargetID  string `json:"targetId,omitempty" label:"目标编号"`
-	StepID    string `json:"stepId,omitempty" label:"步骤编号"`
-	Rationale string `json:"rationale,omitempty" label:"处理依据"`
-	ActorID   string `json:"-"`
-	ActorName string `json:"-"`
-	ActorType string `json:"-"`
+	TargetID  string        `json:"targetId,omitempty" label:"目标编号"`
+	StepID    string        `json:"stepId,omitempty" label:"步骤编号"`
+	Rationale string        `json:"rationale,omitempty" label:"处理依据"`
+	ActorID   string        `json:"-"`
+	ActorName string        `json:"-"`
+	ActorType string        `json:"-"`
+	Origin    *ActionOrigin `json:"-"`
+}
+
+// ActionOrigin names the business record that initiated a kernel command.
+// The server supplies it. Its audit shares the execution actor, environment
+// and transaction, and refers to the exact run affected by this action.
+type ActionOrigin struct {
+	Action       string
+	ResourceType string
+	ResourceID   string
 }
 
 // commitAction makes the decision, target locks, events and environment
@@ -42,6 +52,15 @@ func (in ResolutionInput) commitAction(ctx context.Context, tx *sql.Tx, run Run,
 	}
 	if err := audit.RecordEnv(ctx, tx, event); err != nil {
 		return fmt.Errorf("未能登记执行审计: %w", err)
+	}
+	if origin := in.Origin; origin != nil {
+		event.Action = origin.Action
+		event.ResourceType = origin.ResourceType
+		event.ResourceID = origin.ResourceID
+		event.Detail = map[string]any{"executionRunId": run.ID}
+		if err := audit.RecordEnv(ctx, tx, event); err != nil {
+			return fmt.Errorf("未能登记关联业务审计: %w", err)
+		}
 	}
 	return tx.Commit()
 }
