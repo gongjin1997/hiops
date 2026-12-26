@@ -472,12 +472,6 @@ func (a *atomicInt64) Load() int64 {
 // are never held across network/agent I/O.
 func (s *Service) AdvanceRun(ctx context.Context, runID string) (bool, error) {
 	// Phase 1: Under per-run lock, inspect run/steps/targets and determine actions to execute outside tx.
-	type dispatchWork struct {
-		step   Step
-		target Target
-		exec   StepExecutor
-		req    DispatchRequest
-	}
 	type queryWork struct {
 		step   Step
 		target Target
@@ -631,6 +625,7 @@ func (s *Service) AdvanceRun(ctx context.Context, runID string) (bool, error) {
 			}
 		}
 
+		start := len(dispatches)
 		for ti := range st.Targets {
 			tgt := &st.Targets[ti]
 			switch tgt.Status {
@@ -672,14 +667,13 @@ func (s *Service) AdvanceRun(ctx context.Context, runID string) (bool, error) {
 				if tgt.BatchIndex > minIncompleteBatch || runningCount >= maxConc {
 					continue
 				}
-				req, err := startAttemptTx(ctx, tx, &run, st, tgt, exec, now)
-				if err != nil {
-					return false, err
-				}
+				dispatches = append(dispatches, prepareDispatch(&run, st, tgt, exec))
 				runningCount++
 				stateChanged = true
-				dispatches = append(dispatches, dispatchWork{step: *st, target: *tgt, exec: exec, req: req})
 			}
+		}
+		if err := reserveAttemptsTx(ctx, tx, dispatches[start:], now); err != nil {
+			return false, err
 		}
 	}
 
@@ -687,7 +681,7 @@ func (s *Service) AdvanceRun(ctx context.Context, runID string) (bool, error) {
 	pending := dispatches[:0]
 	for _, d := range dispatches {
 		if cfg, ok := d.exec.(configUpdateExecutor); ok {
-			if err := cfg.apply(ctx, tx, run, d.step, d.target, d.req.IdempotencyKey, d.req.AttemptNo, now); err != nil {
+			if err := cfg.apply(ctx, tx, run, *d.step, *d.target, d.req.IdempotencyKey, d.req.AttemptNo, now); err != nil {
 				return false, err
 			}
 			phase1TerminalTargets = append(phase1TerminalTargets, d.target.ID)
@@ -928,7 +922,7 @@ func (s *Service) AdvanceRun(ctx context.Context, runID string) (bool, error) {
 			_ = appendEventTx(ctx, tx2, runID, runEnvID, o.work.step.ID, o.work.target.ID, "target.dispatched", StatusRunning, o.res.Message, map[string]any{"externalRef": o.res.ExternalRef})
 			continue
 		}
-		closed, err := writeResultTx(ctx, tx2, runEnvID, &o.work.step, &o.work.target, curStatus, o.res, now2, nil)
+		closed, err := writeResultTx(ctx, tx2, runEnvID, o.work.step, o.work.target, curStatus, o.res, now2, nil)
 		if err != nil {
 			return true, err
 		}

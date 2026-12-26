@@ -148,43 +148,45 @@ func TestPendingRetryKeepsAPIProofPostgres(t *testing.T) {
 }
 
 func TestAttemptStartAtomicPostgres(t *testing.T) {
-	for _, table := range []string{"exec_targets", "exec_attempts"} {
-		t.Run(table, func(t *testing.T) {
-			ctx := t.Context()
-			s := admissionService(t)
-			run, err := s.CreateRun(ctx, admissionRequest(t, []string{"first", "second"}))
-			if err != nil {
-				t.Fatal(err)
-			}
-			// Omit exactly the second target or attempt. Even the first dispatch
-			// must wait for the entire transaction to be durably recorded.
-			retrySQL(t, s, `CREATE FUNCTION omit_second() RETURNS trigger LANGUAGE plpgsql AS $$
+	for _, hosts := range [][]string{{"second"}, {"first", "second"}} {
+		for _, table := range []string{"exec_targets", "exec_attempts"} {
+			t.Run(table+"/"+hosts[0], func(t *testing.T) {
+				ctx := t.Context()
+				s := admissionService(t)
+				run, err := s.CreateRun(ctx, admissionRequest(t, hosts))
+				if err != nil {
+					t.Fatal(err)
+				}
+				// Omit one target or attempt. Even the first dispatch
+				// must wait for the entire transaction to be durably recorded.
+				retrySQL(t, s, `CREATE FUNCTION omit_second() RETURNS trigger LANGUAGE plpgsql AS $$
      BEGIN IF (to_jsonb(NEW)->>'target_key'='second' OR to_jsonb(NEW)->>'target_id'=(SELECT id FROM exec_targets WHERE target_key='second')) THEN RETURN NULL; END IF; RETURN NEW; END $$;
      CREATE TRIGGER omit_second BEFORE UPDATE OR INSERT ON `+table+` FOR EACH ROW EXECUTE FUNCTION omit_second()`)
-			calls := 0
-			s.Registry.MustRegister(&customProbeExecutor{typ: "admissionProbe", hosts: true, hook: func(execution.DispatchRequest) (execution.DispatchResult, error) {
-				calls++
-				return execution.DispatchResult{Done: true, Status: execution.StatusSucceeded}, nil
-			}})
-			if _, err := s.AdvanceRun(ctx, run.ID); err == nil || calls != 0 {
-				t.Fatalf("omitted write: dispatches=%d error=%v", calls, err)
-			}
-			got, err := s.GetRun(ctx, run.EnvID, run.ID)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if got.Status != execution.StatusPending {
-				t.Fatalf("partial run start %s", got.Status)
-			}
-			for _, target := range got.Steps[0].Targets {
-				if target.Status != execution.StatusPending || target.AttemptCount != 0 || len(target.Attempts) != 0 {
-					t.Fatalf("partial attempt for %s", target.TargetKey)
+				calls := 0
+				s.Registry.MustRegister(&customProbeExecutor{typ: "admissionProbe", hosts: true, hook: func(execution.DispatchRequest) (execution.DispatchResult, error) {
+					calls++
+					return execution.DispatchResult{Done: true, Status: execution.StatusSucceeded}, nil
+				}})
+				if _, err := s.AdvanceRun(ctx, run.ID); err == nil || calls != 0 {
+					t.Fatalf("omitted write: dispatches=%d error=%v", calls, err)
 				}
-			}
-			retrySQL(t, s, `DROP TRIGGER omit_second ON `+table)
-			if got = advanceProbe(t, s, got); got.Status != execution.StatusSucceeded || calls != 2 {
-				t.Fatalf("recovery: dispatches=%d status=%s", calls, got.Status)
-			}
-		})
+				got, err := s.GetRun(ctx, run.EnvID, run.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got.Status != execution.StatusPending {
+					t.Fatalf("partial run start %s", got.Status)
+				}
+				for _, target := range got.Steps[0].Targets {
+					if target.Status != execution.StatusPending || target.AttemptCount != 0 || len(target.Attempts) != 0 {
+						t.Fatalf("partial attempt for %s", target.TargetKey)
+					}
+				}
+				retrySQL(t, s, `DROP TRIGGER omit_second ON `+table)
+				if got = advanceProbe(t, s, got); got.Status != execution.StatusSucceeded || calls != len(hosts) {
+					t.Fatalf("recovery: dispatches=%d status=%s", calls, got.Status)
+				}
+			})
+		}
 	}
 }
