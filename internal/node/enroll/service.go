@@ -9,8 +9,6 @@ import (
 	"hiops/internal/release"
 )
 
-
-
 type Service struct {
 	DB      *sql.DB
 	RootDB  *sql.DB

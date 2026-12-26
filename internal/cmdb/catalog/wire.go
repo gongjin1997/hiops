@@ -27,7 +27,6 @@ const (
 	SystemUserKind  = "cmdb_system_user_t"
 	SystemUserHost  = "cmdb_system_user_host_t"
 
-
 	HostLifecyclePlanned     = "planned"
 	HostLifecycleActive      = "active"
 	HostLifecycleMaintenance = "maintenance"
@@ -35,14 +34,11 @@ const (
 
 	HostChannelAgent = "agent"
 	HostChannelNone  = "none"
-
-
 )
 
 var (
 	HostNamePattern = regexp.MustCompile("^[A-Za-z0-9_.-]+$")
 )
-
 
 func isStandardSQLState(code string) bool {
 	if len(code) != 5 {

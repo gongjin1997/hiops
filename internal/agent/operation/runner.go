@@ -7,9 +7,6 @@ import (
 	"hiops/internal/agent/transport"
 )
 
-
-
-
 type Runner struct {
 	*transport.Client
 	// registryTag is the ETag of the script registry this node verified,

@@ -209,7 +209,7 @@ func catalogString(value string, maxBytes int) bool {
 		!strings.ContainsAny(value, "\x00\r\n")
 }
 
-func catalogConflict(err error) bool {
+func CatalogConflict(err error) bool {
 	var state interface{ SQLState() string }
 	return errors.As(err, &state) && state.SQLState() == "23505"
 }
@@ -314,7 +314,7 @@ func (s *Service) catalogCreateNode(w http.ResponseWriter, r *http.Request) {
 	node, err := scanCatalogNode(tx.QueryRowContext(ctx, `INSERT INTO node_agents
 		(id,project_id,name,environment,address,token_hash)
 		VALUES ($1,$2,$3,$4,$5,$6) RETURNING `+CatalogNodeColumns, store.UID(), projectID, input.Name, input.Environment, input.Address, hash))
-	if catalogConflict(err) {
+	if CatalogConflict(err) {
 		httpx.Fail(w, http.StatusConflict, "此环境已有同名节点")
 		return
 	}
@@ -582,7 +582,7 @@ func (s *Service) catalogCreateConfig(w http.ResponseWriter, r *http.Request) {
 			(id,appid,project_id,group_name,environment,file_name,file_kind,description,current_version,created_by,updated_by,release_application)
 			SELECT $1,$2,$2,$3,$3,$4,'release','',1,$5,$5,$6 WHERE NOT EXISTS
 			(SELECT 1 FROM config_files WHERE appid=$2 AND group_name=$3 AND file_name=$4)`, config.ID, projectID, config.Environment, config.Name, actor.ID, config.Application)
-		if catalogConflict(err) {
+		if CatalogConflict(err) {
 			conflict = true
 			return nil
 		}
@@ -906,7 +906,7 @@ func (s *Service) insertCatalogArtifact(w http.ResponseWriter, r *http.Request, 
 		}
 		return err
 	})
-	if catalogConflict(err) {
+	if CatalogConflict(err) {
 		httpx.Fail(w, http.StatusConflict, "同名软件的这个版本已存在")
 		return
 	}

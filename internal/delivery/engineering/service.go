@@ -6,7 +6,6 @@ import (
 	"hiops/internal/observe"
 )
 
-
 func RunSchema() string                  { return engineeringRunSchema }
 func TemplateQueueIndexesSchema() string { return engineeringTemplateQueueIndexesSchema }
 

@@ -39,7 +39,6 @@ type NodeEnrollmentRequest struct {
 	ReplaceCredential bool   `json:"replaceCredential,omitempty" label:"更换节点凭据" desc:"接入已登记节点时明确确认更换节点凭据"`
 }
 
-
 type enrollmentNode struct {
 	id, name, address, environment, version, credential string
 	disabled, retired, seen                             bool

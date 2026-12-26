@@ -54,14 +54,10 @@ func StagingDirectory() string {
 	return filepath.Join(os.TempDir(), "hiops-downloads-"+strconv.Itoa(os.Geteuid()))
 }
 
-func stagingDirectory() string {
-	return StagingDirectory()
-}
-
 // NewDownloadStage creates a workspace held by an exclusive operating-system lock until
 // release is called or the process exits. Call release after closing its files.
 func NewDownloadStage() (directory string, release func(), err error) {
-	return newStage(stagingDirectory())
+	return newStage(StagingDirectory())
 }
 
 func newStage(base string) (string, func(), error) {
@@ -244,7 +240,7 @@ func sweep(ctx context.Context, base string, cutoff time.Time) (int, error) {
 // RunDownloadStageReaper starts cleanup at startup and repeats on this host. Multiple hiops
 // processes can share one staging directory without deleting active transfers.
 func RunDownloadStageReaper(ctx context.Context) {
-	run(ctx, stagingDirectory(), sweepPeriod)
+	run(ctx, StagingDirectory(), sweepPeriod)
 }
 
 func run(ctx context.Context, directory string, period time.Duration) {

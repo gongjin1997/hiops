@@ -181,7 +181,6 @@ type FlowRunNamedActionRequest struct {
 	ConfirmEnvironment string `json:"confirmEnvironment,omitempty" label:"生产环境确认名称" desc:"生产环境执行重试或续跑时须填写当前环境名称"`
 }
 
-
 func (f *FlowTemplateSpec) normalize() error {
 	var fe httpx.FieldErrors
 	f.Name = strings.TrimSpace(f.Name)

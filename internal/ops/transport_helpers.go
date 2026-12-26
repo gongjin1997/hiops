@@ -47,10 +47,6 @@ func PublicStackConfigResult(fingerprint string, out agentproto.OperationResult)
 	return out
 }
 
-func publicStackConfigResult(fingerprint string, out agentproto.OperationResult) agentproto.OperationResult {
-	return PublicStackConfigResult(fingerprint, out)
-}
-
 func ReadServiceCheckWork(ctx context.Context, tx *sql.Tx, job string) (agentproto.ServiceCheckWork, error) {
 	var raw []byte
 	var meta agentproto.ServiceCheckWork
@@ -61,8 +57,4 @@ func ReadServiceCheckWork(ctx context.Context, tx *sql.Tx, job string) (agentpro
 	}
 	err = json.Unmarshal(raw, &meta)
 	return meta, err
-}
-
-func readServiceCheckWork(ctx context.Context, tx *sql.Tx, job string) (agentproto.ServiceCheckWork, error) {
-	return ReadServiceCheckWork(ctx, tx, job)
 }

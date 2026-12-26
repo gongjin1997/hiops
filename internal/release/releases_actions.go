@@ -455,7 +455,7 @@ func releaseAggregate(current string, cancel bool, total, queued, running, succe
 	}
 }
 
-func releaseConflictIfMissing(err error, message string) error {
+func ReleaseConflictIfMissing(err error, message string) error {
 	if errors.Is(err, sql.ErrNoRows) {
 		return httpx.ReleaseConflict(message)
 	}

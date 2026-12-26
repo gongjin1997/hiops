@@ -15,12 +15,9 @@ import (
 	"hiops/internal/store"
 )
 
-
-
 func AccessPoliciesSchema() string {
 	return accessPoliciesSchema
 }
-
 
 type loginLimiter struct {
 	mu            sync.Mutex

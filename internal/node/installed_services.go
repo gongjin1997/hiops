@@ -87,7 +87,6 @@ type NodeInstalledServiceOperationRequest struct {
 	Action      string `json:"action" label:"服务动作" desc:"对已安装服务执行的控制动作" required:"true" enum:"start,stop,restart,status"`
 }
 
-
 func (s *Service) registerInstalledServices(mux *http.ServeMux) {
 	s.registerEnvironmentAlias(mux, "GET", "/host-services", perm.PermNodeAgentRead, "查询环境已安装主机服务列表", nil, s.listInstalledServices)
 	s.registerEnvironmentAlias(mux, "GET", "/host-services/{node}/operations", perm.PermNodeAgentRead, "查询节点已安装服务操作记录", nil, s.listInstalledServiceOperations)

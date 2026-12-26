@@ -313,7 +313,7 @@ FROM (SELECT * FROM release_events WHERE release_id=$1 ORDER BY seq DESC LIMIT 5
 	return rows.Err()
 }
 
-func (s *Service) readReleaseDetail(ctx context.Context, project, id string) (ReleaseRecord, error) {
+func (s *Service) ReadReleaseDetail(ctx context.Context, project, id string) (ReleaseRecord, error) {
 	tx, err := s.DB.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
 	if err != nil {
 		return ReleaseRecord{}, err
@@ -402,7 +402,7 @@ func (s *Service) getRelease(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) writeReleaseDetail(w http.ResponseWriter, r *http.Request, id string, status int) {
-	release, err := s.readReleaseDetail(r.Context(), r.PathValue("project"), id)
+	release, err := s.ReadReleaseDetail(r.Context(), r.PathValue("project"), id)
 	if err != nil {
 		httpx.RespondReleaseError(w, err)
 		return

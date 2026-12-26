@@ -530,7 +530,7 @@ func (s *Service) reportBasicOperation(w http.ResponseWriter, r *http.Request) {
 	}
 	serviceCheck := strings.HasPrefix(c.fingerprint, ServiceCheckFingerprintPrefix)
 	if serviceCheck {
-		checkMeta, err := readServiceCheckWork(r.Context(), tx, c.job)
+		checkMeta, err := ReadServiceCheckWork(r.Context(), tx, c.job)
 		if err != nil {
 			httpx.InternalError(w, err)
 			return
@@ -554,7 +554,7 @@ func (s *Service) reportBasicOperation(w http.ResponseWriter, r *http.Request) {
 	}
 	if c.status != "running" {
 		var prior agentproto.OperationResult
-		if json.Unmarshal(c.receipt, &prior) != nil || !prior.Equal(publicStackConfigResult(c.fingerprint, out)) {
+		if json.Unmarshal(c.receipt, &prior) != nil || !prior.Equal(PublicStackConfigResult(c.fingerprint, out)) {
 			httpx.Fail(w, 409, "节点已提交其他回执")
 			return
 		}
@@ -581,7 +581,7 @@ func (s *Service) reportBasicOperation(w http.ResponseWriter, r *http.Request) {
 		}
 		out = agentproto.OperationResult{Canceled: out.Canceled, Message: message}
 	}
-	published := publicStackConfigResult(c.fingerprint, out)
+	published := PublicStackConfigResult(c.fingerprint, out)
 	if e = completeBasicTarget(r.Context(), tx, c, a.name, published); e != nil {
 		httpx.InternalError(w, e)
 		return

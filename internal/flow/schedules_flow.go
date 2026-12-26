@@ -78,7 +78,6 @@ type FlowScheduleBinding struct {
 	NodeIDs         []string `json:"nodeIds,omitempty" label:"覆盖目标节点编号列表" desc:"最多绑定 1000 个节点"`
 }
 
-
 func bindScheduledTemplate(raw []byte, bindings map[string]FlowScheduleBinding) (FlowTemplateSpec, error) {
 	var spec FlowTemplateSpec
 	if err := json.Unmarshal(raw, &spec); err != nil {

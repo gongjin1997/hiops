@@ -837,7 +837,6 @@ type OpsLegacyScriptEntry struct {
 	Outputs     []string          `json:"outputs,omitempty" label:"公开输出变量" desc:"脚本公开输出变量名列表"`
 }
 
-
 // ImportLegacyNodeScriptRegistryTx imports legacy host-local JSON registration files
 // into ops_script_t as approved scripts during migration (P3-07, 方案 3.7).
 func ImportLegacyNodeScriptRegistryTx(ctx context.Context, tx *sql.Tx, app, actor string, rawJSON []byte, readFile func(string) ([]byte, error)) (LegacyImportResult, error) {

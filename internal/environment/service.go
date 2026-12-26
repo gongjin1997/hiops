@@ -11,8 +11,6 @@ import (
 	"hiops/internal/store"
 )
 
-
-
 type Service struct {
 	DB     *sql.DB
 	RootDB *sql.DB

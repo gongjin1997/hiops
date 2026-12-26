@@ -107,7 +107,7 @@ func TouchReleaseAgent(ctx context.Context, tx *sql.Tx, a ReleaseAgentIdentity) 
 	return err
 }
 
-func randomReleaseLease() (string, error) {
+func RandomReleaseLease() (string, error) {
 	value := make([]byte, 32)
 	if _, err := rand.Read(value); err != nil {
 		return "", err
@@ -239,7 +239,7 @@ func (s *Service) heartbeatReleaseAgent(w http.ResponseWriter, r *http.Request) 
 }
 
 func (s *Service) takeReleaseTask(ctx context.Context, tx *sql.Tx, agent ReleaseAgentIdentity, softwareInstall bool) (*ReleaseWork, error) {
-	if err := recoverReleaseTasks(ctx, tx, agent.Project, agent.ID); err != nil {
+	if err := RecoverReleaseTasks(ctx, tx, agent.Project, agent.ID); err != nil {
 		return nil, err
 	}
 	if err := keepPollingNodeTasksQueued(ctx, tx, agent, softwareInstall); err != nil {
@@ -308,7 +308,7 @@ ORDER BY t.queue_seq LIMIT 1`, agent.ID, agent.Project, agent.Environment, maxRe
 		}
 		return nil, refreshRelease(ctx, tx, work.ReleaseID)
 	}
-	lease, err := randomReleaseLease()
+	lease, err := RandomReleaseLease()
 	if err != nil {
 		return nil, err
 	}
@@ -385,7 +385,7 @@ AND t.lease_hash=$5 AND t.lease_until>clock_timestamp() AND NOT r.cancel_request
 		err = tx.Commit()
 	}
 	if err != nil {
-		httpx.RespondReleaseError(w, releaseConflictIfMissing(err, "任务不可领取或租约已失效"))
+		httpx.RespondReleaseError(w, ReleaseConflictIfMissing(err, "任务不可领取或租约已失效"))
 		return
 	}
 	// Enforce per-release concurrent download cap (问题 28b / P5-05).
@@ -540,7 +540,7 @@ FROM release_tasks t JOIN release_records r ON r.id=t.release_id
 WHERE t.id=$1 AND t.node_id=$2 AND r.project_id=$3 AND r.environment=$4 AND t.lease_hash=$5`, task, agent.ID, agent.Project, agent.Environment, ReleaseHash([]byte(report.LeaseToken))).
 		Scan(&release, &application, &current, &attempt, &progress, &currentMessage, &queue, &active, &result.CancelRequested, &uncertain)
 	if err != nil {
-		return result, releaseConflictIfMissing(err, "任务不可用或租约已失效")
+		return result, ReleaseConflictIfMissing(err, "任务不可用或租约已失效")
 	}
 	payload, err := json.Marshal(report)
 	if err != nil {
@@ -617,7 +617,7 @@ WHERE release_installations.queue_seq <= EXCLUDED.queue_seq`, agent.ID, applicat
 	return result, refreshRelease(ctx, tx, release)
 }
 
-func recoverReleaseTasks(ctx context.Context, tx *sql.Tx, project, node string) error {
+func RecoverReleaseTasks(ctx context.Context, tx *sql.Tx, project, node string) error {
 	rows, err := tx.QueryContext(ctx, `
 SELECT t.id,t.release_id,t.node_id,t.status,t.attempt,t.progress,r.cancel_requested,t.result_uncertain,
 	t.expires_at<=clock_timestamp(),n.environment<>r.environment
@@ -688,7 +688,7 @@ available_at=clock_timestamp()+interval '3 seconds',updated_at=clock_timestamp()
 	return nil
 }
 
-func (s *Service) sweepReleaseProject(ctx context.Context, project string) error {
+func (s *Service) SweepReleaseProject(ctx context.Context, project string) error {
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -697,7 +697,7 @@ func (s *Service) sweepReleaseProject(ctx context.Context, project string) error
 	if err := store.LockReleaseProject(ctx, tx, project); err != nil {
 		return err
 	}
-	if err := recoverReleaseTasks(ctx, tx, project, ""); err != nil {
+	if err := RecoverReleaseTasks(ctx, tx, project, ""); err != nil {
 		return err
 	}
 	return tx.Commit()

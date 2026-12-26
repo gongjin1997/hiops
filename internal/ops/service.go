@@ -13,7 +13,6 @@ const (
 	ModelFileFingerprintPrefix       = "model-send-file-v1/"
 	StackConfigFileFingerprintPrefix = "stack-config-file-v1/"
 	ServiceCheckFingerprintPrefix    = "service-check-v1/"
-
 )
 
 func BasicNodeOperationsSchema() string { return basicNodeOperationsSchema }
@@ -24,7 +23,6 @@ func BasicNodeOperationsSchema() string { return basicNodeOperationsSchema }
 const BasicTargetCancelSchema = `
 ALTER TABLE ops_basic_targets ADD COLUMN IF NOT EXISTS cancel_requested_at timestamptz;
 `
-
 
 func (c BasicClaim) Parameters() json.RawMessage { return c.parameters }
 

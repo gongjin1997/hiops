@@ -59,19 +59,8 @@ func (s Service) registerDeclared(m *http.ServeMux, spec httpx.RouteSpec, h http
 func (s Service) actor(w http.ResponseWriter, r *http.Request) (Actor, bool) {
 	return s.ActorAuth(w, r)
 }
-func (s Service) allowPasswordAttempt(r *http.Request) bool { return s.AllowPasswordAttempt(r) }
-func (s Service) sealSecret(owner string, plain []byte) ([]byte, error) {
-	return s.SealSecret(owner, plain)
-}
-func (s Service) openSecret(owner string, ciphertext []byte) ([]byte, error) {
-	return s.OpenSecret(owner, ciphertext)
-}
-
 func ssoSecretOwner(kind string) string {
 	return "iam-sso-provider:" + kind
-}
-func (s Service) issueSession(w http.ResponseWriter, r *http.Request, userID, passHash string) (Actor, error) {
-	return s.IssueSession(w, r, userID, passHash)
 }
 func (s Service) RegisterRoutes(m *http.ServeMux) { s.registerSSORoutes(m) }
 
@@ -175,7 +164,7 @@ FROM iam_sso_providers WHERE kind=$1`, kind).
 	rec.GroupMapping = map[string]string{}
 	_ = json.Unmarshal(mapRaw, &rec.GroupMapping)
 	if len(secretCipher) > 0 {
-		plain, err := s.openSecret(ssoSecretOwner(kind), secretCipher)
+		plain, err := s.OpenSecret(ssoSecretOwner(kind), secretCipher)
 		if err != nil {
 			return nil, fmt.Errorf("解密单点登录凭据失败：%w", err)
 		}
@@ -266,7 +255,7 @@ func (s Service) handleUpsertSSOProvider(w http.ResponseWriter, r *http.Request)
 		if *in.Secret == "" {
 			secretCipher = nil
 		} else {
-			sealed, err := s.sealSecret(ssoSecretOwner(kind), []byte(*in.Secret))
+			sealed, err := s.SealSecret(ssoSecretOwner(kind), []byte(*in.Secret))
 			if err != nil {
 				internalError(w, err)
 				return
@@ -1096,7 +1085,7 @@ VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING`,
 	if err := tx.Commit(); err != nil {
 		return Actor{}, err
 	}
-	return s.issueSession(w, r, userID, passHash)
+	return s.IssueSession(w, r, userID, passHash)
 }
 
 func syncSSOGroupsTx(ctx context.Context, tx *sql.Tx, rec *ssoProviderRecord, userID string, extGroups []string) error {
@@ -1414,7 +1403,7 @@ func VerifyJWKS(ctx context.Context, client *http.Client, jwksURI, alg, kid stri
 }
 
 func (s Service) handleLDAPLogin(w http.ResponseWriter, r *http.Request) {
-	if !s.allowPasswordAttempt(r) {
+	if !s.AllowPasswordAttempt(r) {
 		fail(w, http.StatusTooManyRequests, "登录次数过多，请稍后再试")
 		return
 	}

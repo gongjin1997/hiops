@@ -81,14 +81,12 @@ func (s *Snowflake) nextAt(millis int64) (string, error) {
 	return strconv.FormatInt((millis-1680278400000)<<22|s.workerBits|s.sequence, 10), nil
 }
 
-
 func NewSnowflakeForTest(workerBits int64) *Snowflake {
 	return &Snowflake{lastMillis: -1, workerBits: workerBits}
 }
 
 func (s *Snowflake) NextAtForTest(millis int64) (string, error) { return s.nextAt(millis) }
 func (s *Snowflake) LastMillisForTest() int64                   { return s.lastMillis }
-
 
 func (c *ModelClock) ObserveForTest(elapsed, wall time.Time) time.Time {
 	return c.observe(elapsed, wall)

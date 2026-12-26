@@ -261,13 +261,7 @@ func (s *Service) SyncIncidents(ctx context.Context, p string) error {
 	return tx.Commit()
 }
 
-// SweepIncidents synchronizes operational incidents across all environments and
-// trims short-lived rate and API telemetry counters.
 func (s *Service) SweepIncidents(ctx context.Context) error {
-	return s.sweepIncidents(ctx)
-}
-
-func (s *Service) sweepIncidents(ctx context.Context) error {
 	if err := s.sampleOnlineNodes(ctx); err != nil {
 		return err
 	}

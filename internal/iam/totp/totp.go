@@ -32,7 +32,6 @@ type Service struct {
 	IsAdminMFARequired   func(ctx context.Context, userID string) bool
 }
 
-
 func totpSecretOwner(userID string) string {
 	return "iam-mfa-totp:" + userID
 }

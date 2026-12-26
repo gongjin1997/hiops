@@ -1,6 +1,5 @@
 package provision
 
-
 func NewSupervisorForTest(opts SupervisorOptions) *Supervisor {
 	return &Supervisor{opts: opts}
 }

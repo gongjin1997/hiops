@@ -66,7 +66,6 @@ type FlowScheduleCreateRequest struct {
 	Bindings     map[string]FlowScheduleBinding `json:"bindings" label:"部署步骤参数覆盖绑定" desc:"按部署步骤标识覆盖制品、配置版本或目标节点，可选"`
 }
 
-
 type ScheduleRecord struct {
 	FlowScheduleCreateRequest
 	ID            string     `json:"id"`

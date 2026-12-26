@@ -15,9 +15,6 @@ import (
 	"hiops/internal/agent/transport"
 )
 
-
-
-
 type Manager struct {
 	*transport.Client
 	Services            map[ServiceKey]ServicePolicy
