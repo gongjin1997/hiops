@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/lib/pq"
+
 	"hiops/internal/httpx"
 )
 
@@ -46,4 +48,18 @@ func SignedByHiops(r *http.Request, body []byte, secret string) bool {
 	mac := hmac.New(sha256.New, []byte(secret))
 	_, _ = mac.Write([]byte(httpx.CanonicalHiopsHMACString(r.Method, r.URL, body, date)))
 	return hmac.Equal(got, mac.Sum(nil))
+}
+
+// SeedLegacyRetirements 只在旧台账中标记退役，保留节点登记和心跳，验证两套台账的兼容性。
+func SeedLegacyRetirements(ctx context.Context, db *sql.DB, project string, nodes ...string) error {
+	_, err := db.ExecContext(ctx, `WITH groups AS (
+ INSERT INTO cmdb_inventory_groups(project_id,id,tree,parent_id,name) VALUES
+ ($1,'test-b','business',NULL,'lab-b'),($1,'test-r','resource',NULL,'lab-r') ON CONFLICT DO NOTHING
+ ), models AS (
+ INSERT INTO cmdb_inventory_models(project_id,id,name,fields) VALUES ($1,'lab-model','test-model','[]') ON CONFLICT DO NOTHING
+ )
+ INSERT INTO cmdb_inventory_assets(project_id,id,model_id,name,external_key,environment,business_group,resource_group,node_id,attrs,retired_at)
+ SELECT $1,'old-'||id,'lab-model','old-'||id,'old-'||id,'staging','test-b','test-r',id,'{}',now()
+ FROM unnest($2::text[]) AS n(id)`, project, pq.Array(nodes))
+	return err
 }

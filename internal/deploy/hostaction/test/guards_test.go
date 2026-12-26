@@ -172,6 +172,7 @@ func TestD27DriftPostgres(t *testing.T) {
 		{"UPDATE ops_scripts SET registry_revision=9999 WHERE script_name='act-0'", "UPDATE ops_scripts SET registry_revision=2 WHERE script_name='act-0'"},
 		{"UPDATE ops_node_script_sync SET synced_digests='[]' WHERE node_name='node-b'", "UPDATE ops_node_script_sync SET synced_digests=(SELECT synced_digests FROM ops_node_script_sync WHERE node_name='node-a')"},
 		{"UPDATE node_agents SET disabled_at=now() WHERE name='node-b'", "UPDATE node_agents SET disabled_at=NULL WHERE name='node-b'"},
+		{"UPDATE node_agents SET last_seen=now()+interval '10 min' WHERE name='node-b'", "UPDATE node_agents SET last_seen=now() WHERE name='node-b'"},
 		{"UPDATE node_agents SET retired_at=now() WHERE name='node-b'", "UPDATE node_agents SET retired_at=NULL WHERE name='node-b'"},
 	} {
 		f.sql(pair[0])

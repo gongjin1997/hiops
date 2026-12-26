@@ -6,8 +6,17 @@ import "hiops/internal/agentproto"
 // 以数据库事务时间为准，让同一快照中的总数与明细使用同一时点，排除未来时间。
 // 需要显示退役状态的列表单独取 NodeRetired，其余调用方用 NodeOnline。
 func AgentResponding(alias string) string {
-	return "(" + alias + ".disabled_at IS NULL AND " + alias + ".token_hash<>'' AND coalesce(" +
-		alias + ".last_seen BETWEEN now()-" + agentproto.OnlineWindowSQL + " AND now(),false))"
+	return "(" + alias + ".disabled_at IS NULL AND " + alias + ".token_hash<>'' AND " + heartbeat(alias, "now()") + ")"
+}
+
+// LockedHeartbeat 只给已经核对接入状态并锁住节点的派发事务用。
+// 锁等待期间节点可能刚上报过心跳，所以要按本条查询的时间核对。
+func LockedHeartbeat(alias string) string {
+	return heartbeat(alias, "statement_timestamp()")
+}
+
+func heartbeat(alias, at string) string {
+	return "coalesce(" + alias + ".last_seen BETWEEN " + at + "-" + agentproto.OnlineWindowSQL + " AND " + at + ",false)"
 }
 
 // NodeOnline 排除新旧台账已退役的节点。

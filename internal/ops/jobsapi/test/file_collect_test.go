@@ -591,6 +591,10 @@ func TestOpsCollectStaleAndForeignPostgres(t *testing.T) {
 	other.EnvID = "main"
 	// The node is registered in this environment only.
 	collectRequest(t, &other, "POST", collectURL(&other), req, nil, 422, nil)
+	if _, err := h.DB.Exec(`UPDATE node_agents SET last_seen=now()+interval '10 minutes' WHERE id=$1`, p.client.Opts.NodeID); err != nil {
+		t.Fatal(err)
+	}
+	collectRequest(t, h, "POST", collectURL(h), req, nil, 422, nil)
 	if _, err := h.DB.Exec(`UPDATE node_agents SET last_seen=now()-interval '10 minutes' WHERE id=$1`, p.client.Opts.NodeID); err != nil {
 		t.Fatal(err)
 	}

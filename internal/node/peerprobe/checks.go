@@ -7,7 +7,7 @@ import (
 	"net/http"
 	"time"
 
-	"hiops/internal/agentproto"
+	"hiops/internal/cmdb/hostref"
 	"hiops/internal/httpx"
 )
 
@@ -56,8 +56,8 @@ func (s *Service) listPeerProbePermits(w http.ResponseWriter, r *http.Request) {
 	project, source := r.PathValue("project"), r.PathValue("source")
 	ctx := r.Context()
 	out := PeerProbePermitList{SourceNode: source, Items: []PeerProbePermitItem{}}
-	err := s.DB.QueryRowContext(ctx, `SELECT disabled_at IS NULL AND retired_at IS NULL AND coalesce(last_seen>clock_timestamp()-`+agentproto.OnlineWindowSQL+`,false)
- FROM node_agents WHERE project_id=$1 AND id=$2`, project, source).Scan(&out.SourceOnline)
+	err := s.DB.QueryRowContext(ctx, `SELECT `+hostref.NodeOnline("n")+`
+ FROM node_agents n WHERE project_id=$1 AND id=$2`, project, source).Scan(&out.SourceOnline)
 	if errors.Is(err, sql.ErrNoRows) {
 		httpx.Fail(w, http.StatusNotFound, "当前环境没有这个登记节点")
 		return
@@ -114,12 +114,11 @@ func (s *Service) startPeerProbe(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var address, target string
-	var enabled, online bool
-	err := s.DB.QueryRowContext(r.Context(), `SELECT coalesce(s.address,''),s.disabled_at IS NULL AND s.retired_at IS NULL,
- coalesce(s.last_seen>clock_timestamp()-`+agentproto.OnlineWindowSQL+`,false),host(p.target_address)
+	var online bool
+	err := s.DB.QueryRowContext(r.Context(), `SELECT coalesce(s.address,''),`+hostref.NodeOnline("s")+`,host(p.target_address)
  FROM node_agents s JOIN node_peer_permits p ON p.project_id=s.project_id AND p.source_node=s.id
  WHERE s.project_id=$1 AND s.id=$2 AND p.target_node=$3 AND p.target_port=$4`, project, source, input.TargetNode, input.Port).
-		Scan(&address, &enabled, &online, &target)
+		Scan(&address, &online, &target)
 	if errors.Is(err, sql.ErrNoRows) {
 		httpx.Fail(w, http.StatusNotFound, "没有这条探测许可，请先授予许可再检查")
 		return
@@ -128,7 +127,7 @@ func (s *Service) startPeerProbe(w http.ResponseWriter, r *http.Request) {
 		httpx.InternalError(w, err)
 		return
 	}
-	if !enabled || !online || net.ParseIP(address) == nil {
+	if !online || net.ParseIP(address) == nil {
 		httpx.Fail(w, http.StatusConflict, "源节点不在线或没有可用地址，不能发起检查")
 		return
 	}

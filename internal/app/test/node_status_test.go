@@ -5,6 +5,7 @@ import (
 
 	"hiops/internal/cmdb/host"
 	"hiops/internal/release"
+	"hiops/internal/testkit"
 )
 
 // 同一批节点在主机资产、发布、巡检、概览和告警中应有一致的在线依据。
@@ -16,12 +17,10 @@ func TestNodeStatusAcrossViewsPostgres(t *testing.T) {
 	if _, err := s.DB.ExecContext(ctx, `INSERT INTO node_agents(id,project_id,name,environment,address,token_hash,last_seen,host_asset_id,disabled_at,retired_at)
  SELECT 'n'||i,'main','lab-'||i,'staging','192.0.2.'||i,CASE WHEN i IN (5,10) THEN '' ELSE 'test-'||i END,
  CASE WHEN i=6 THEN now()+interval '5 minutes' WHEN i IN (7,8,10) THEN now()-interval '3 minutes' WHEN i=9 THEN NULL ELSE now() END,
- 'asset-'||i,CASE WHEN i=2 THEN now() END,CASE WHEN i=4 THEN now() END FROM generate_series(1,10) i;
- INSERT INTO cmdb_inventory_groups(project_id,id,tree,parent_id,name) VALUES
- ('main','test-b','business',NULL,'lab-b'),('main','test-r','resource',NULL,'lab-r');
- INSERT INTO cmdb_inventory_models(project_id,id,name,fields) VALUES ('main','lab-model','test-model','[]');
- INSERT INTO cmdb_inventory_assets(project_id,id,model_id,name,external_key,environment,business_group,resource_group,node_id,attrs,retired_at)
- SELECT 'main','old-'||i,'lab-model','old-'||i,'old-'||i,'staging','test-b','test-r','n'||i,'{}',now() FROM unnest(ARRAY[3,8]) i;`); err != nil {
+ 'asset-'||i,CASE WHEN i=2 THEN now() END,CASE WHEN i=4 THEN now() END FROM generate_series(1,10) i`); err != nil {
+		t.Fatal(err)
+	}
+	if err := testkit.SeedLegacyRetirements(ctx, s.DB, "main", "n3", "n8"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := mainEnvDB(t, s).ExecContext(ctx, `INSERT INTO cmdb_instances(kind,id,payload)
@@ -44,6 +43,23 @@ func TestNodeStatusAcrossViewsPostgres(t *testing.T) {
 			if n.ID == "n9" && n.Status != "registered" {
 				t.Error("尚未上报的已登记节点必须保持登记状态")
 			}
+		}
+	}
+	if _, err := s.DB.ExecContext(ctx, `UPDATE node_agents SET poll_observed_at=last_seen, reported_version='1.2.3'`); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ id, status string }{
+		{"n1", "reported"}, {"n2", "disabled"}, {"n3", "disabled"}, {"n4", "disabled"}, {"n5", "disabled"}, {"n6", "stale"}, {"n7", "stale"},
+	} {
+		var runtime release.AgentRuntimeReport
+		identityRequest(t, h, "GET", base+"/nodes/"+tc.id+"/runtime", nil, admin, 200, &runtime)
+		if runtime.Status != tc.status || (runtime.Version != "") != (tc.id == "n1") {
+			t.Errorf("%s 版本回报状态=%s", tc.id, runtime.Status)
+		}
+		var permits struct{ SourceOnline bool }
+		identityRequest(t, h, "GET", base+"/nodes/"+tc.id+"/peer-permits", nil, admin, 200, &permits)
+		if permits.SourceOnline != (tc.id == "n1") {
+			t.Errorf("%s 源节点在线=%t", tc.id, permits.SourceOnline)
 		}
 	}
 	var assets struct{ Items []host.HostAssetView }

@@ -10,6 +10,7 @@ import (
 	"github.com/lib/pq"
 
 	"hiops/internal/agentproto"
+	"hiops/internal/cmdb/hostref"
 	"hiops/internal/exec"
 	"hiops/internal/execution"
 	"hiops/internal/execution/hoststep"
@@ -125,8 +126,8 @@ func resolve(ctx context.Context, tx *sql.Tx, p *hoststep.Plan, names []string, 
 	// the same deterministic order instead of rejecting ordinary heartbeats.
 	rows, err := tx.QueryContext(ctx, `SELECT n.id FROM node_agents n JOIN ops_node_script_sync s
  ON s.project_id=n.project_id AND s.node_id=n.id AND s.node_name=n.name
- WHERE n.project_id=$1 AND n.id=ANY($2) AND n.last_seen>=statement_timestamp()-`+agentproto.OnlineWindowSQL+`
- AND n.disabled_at IS NULL AND n.retired_at IS NULL AND s.synced_revision>=$3 AND s.synced_digests @> jsonb_build_array($4::text)
+ WHERE n.project_id=$1 AND n.id=ANY($2) AND `+hostref.LockedHeartbeat("n")+`
+ AND s.synced_revision>=$3 AND s.synced_digests @> jsonb_build_array($4::text)
  ORDER BY n.id FOR SHARE OF s`, p.Env, pq.Array(ids), p.Revision, p.Digest)
 	if err != nil {
 		return nil, errTarget

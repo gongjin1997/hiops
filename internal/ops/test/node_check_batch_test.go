@@ -29,12 +29,10 @@ func TestCheckNodeFilesBatchPostgres(t *testing.T) {
 	}
 	if _, err := db.ExecContext(ctx, `INSERT INTO node_agents(id,project_id,name,environment,address,token_hash,last_seen,disabled_at,retired_at)
  SELECT 'node-'||i,'main','lab-'||i,'staging','192.0.2.'||i,CASE WHEN i=36 THEN '' ELSE 'test-'||i END,now(),
- CASE WHEN i=33 THEN now() END, CASE WHEN i=34 THEN now() END FROM generate_series(1,36) i;
- INSERT INTO cmdb_inventory_groups(project_id,id,tree,parent_id,name) VALUES
- ('main','test-b','business',NULL,'lab-b'),('main','test-r','resource',NULL,'lab-r');
- INSERT INTO cmdb_inventory_models(project_id,id,name,fields) VALUES ('main','lab-model','test-model','[]');
- INSERT INTO cmdb_inventory_assets(project_id,id,model_id,name,external_key,environment,business_group,resource_group,node_id,attrs,retired_at) VALUES
- ('main','old','lab-model','old','old','staging','test-b','test-r','node-35','{}',now());`); err != nil {
+ CASE WHEN i=33 THEN now() END, CASE WHEN i=34 THEN now() END FROM generate_series(1,36) i`); err != nil {
+		t.Fatal(err)
+	}
+	if err := testkit.SeedLegacyRetirements(ctx, db, "main", "node-35"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := env.ExecContext(ctx, `CREATE TABLE check_inserts(name text);
