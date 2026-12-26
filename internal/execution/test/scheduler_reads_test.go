@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"reflect"
 	"testing"
+	"time"
 
 	"hiops/internal/execution"
 )
@@ -113,5 +114,166 @@ func BenchmarkAdvanceStepsPostgres(b *testing.B) {
 			}
 			benchmarkAdvance(b, req)
 		})
+	}
+}
+
+func dueProbe(t *testing.T, s *execution.Service, host, envID string, age int) execution.Run {
+	t.Helper()
+	req := admissionRequest(t, []string{host})
+	req.EnvID = envID
+	run, err := s.CreateRun(t.Context(), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	retrySQL(t, s, `UPDATE exec_runs SET due=statement_timestamp()-$2::int * interval '1 minute' WHERE id=$1`, run.ID, age)
+	return run
+}
+
+func checkScheduled(t *testing.T, s *execution.Service, run execution.Run, want string) {
+	t.Helper()
+	current, err := s.GetRun(t.Context(), run.EnvID, run.ID)
+	if err != nil || current.Status != want {
+		t.Fatalf("%s status=%s want=%s err=%v", run.Steps[0].Targets[0].TargetKey, current.Status, want, err)
+	}
+}
+
+func TestAdvanceBatchSkipsBusyPostgres(t *testing.T) {
+	for _, mode := range []string{"advisory", "row", "all environments"} {
+		t.Run(mode, func(t *testing.T) {
+			s := admissionService(t)
+			locked := dueProbe(t, s, "blocked", "main", 5)
+			ready := dueProbe(t, s, "ready", "main", 3)
+			other := dueProbe(t, s, "other", "other", 4)
+			later := dueProbe(t, s, "later", "main", -60)
+			tx, err := s.DB.BeginTx(t.Context(), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tx.Rollback()
+			if mode == "row" {
+				_, err = tx.ExecContext(t.Context(), `SELECT id FROM exec_runs WHERE id=$1 FOR UPDATE`, locked.ID)
+			} else {
+				err = execution.LockRunTx(t.Context(), tx, locked.EnvID, locked.ID)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			selected := "main"
+			if mode == "all environments" {
+				selected = ""
+				ready, other = other, ready
+			}
+			// Release the lock only after the batch returns. A waiting worker
+			// cannot run the next due execution before this deadline.
+			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+			defer cancel()
+			cfg := execution.AdvanceConfig{BatchSize: 1, Concurrency: 2}
+			n, err := s.AdvanceBatch(ctx, selected, cfg)
+			if err != nil || n != 1 || ctx.Err() != nil {
+				t.Fatalf("blocked first execution stalled batch n=%d err=%v ctx=%v", n, err, ctx.Err())
+			}
+			checkScheduled(t, s, locked, execution.StatusPending)
+			checkScheduled(t, s, ready, execution.StatusSucceeded)
+			checkScheduled(t, s, other, execution.StatusPending)
+			checkScheduled(t, s, later, execution.StatusPending)
+			if err := tx.Rollback(); err != nil {
+				t.Fatal(err)
+			}
+			if n, err = s.AdvanceBatch(ctx, selected, cfg); err != nil || n != 1 {
+				t.Fatalf("after unlock n=%d err=%v", n, err)
+			}
+			checkScheduled(t, s, locked, execution.StatusSucceeded)
+			checkScheduled(t, s, other, execution.StatusPending)
+		})
+	}
+}
+
+func TestAdvanceBatchRechecksDuePostgres(t *testing.T) {
+	s := admissionService(t)
+	first := dueProbe(t, s, "first", "main", 6)
+	moved := dueProbe(t, s, "moved", "main", 5)
+	next := dueProbe(t, s, "next", "main", 4)
+	extra := dueProbe(t, s, "extra", "main", 3)
+	var sent []string
+	s.Registry.MustRegister(&customProbeExecutor{typ: "admissionProbe", hosts: true, hook: func(d execution.DispatchRequest) (execution.DispatchResult, error) {
+		sent = append(sent, d.TargetKey)
+		if d.RunID == first.ID {
+			_, err := s.DB.ExecContext(t.Context(), `UPDATE exec_runs SET due=statement_timestamp()+interval '1 hour' WHERE id=$1`, moved.ID)
+			if err != nil {
+				t.Error(err)
+			}
+		}
+		return execution.DispatchResult{Done: true, Status: execution.StatusSucceeded}, nil
+	}})
+	n, err := s.AdvanceBatch(t.Context(), "main", execution.AdvanceConfig{BatchSize: 2, Concurrency: 1})
+	if err != nil || n != 2 || !reflect.DeepEqual(sent, []string{"first", "next"}) {
+		t.Fatalf("stale selection n=%d sent=%v err=%v", n, sent, err)
+	}
+	checkScheduled(t, s, moved, execution.StatusPending)
+	checkScheduled(t, s, next, execution.StatusSucceeded)
+	checkScheduled(t, s, extra, execution.StatusPending)
+	// Direct advancement is explicit and need not wait for the next poll.
+	if _, err := s.AdvanceRun(t.Context(), moved.ID); err != nil {
+		t.Fatal(err)
+	}
+	checkScheduled(t, s, moved, execution.StatusSucceeded)
+}
+
+// A second scheduler must make progress while the first is still writing
+// its terminal callback. Both share a small pool with one spare connection.
+func TestAdvanceBatchConcurrentPostgres(t *testing.T) {
+	s := admissionService(t)
+	s.DB.SetMaxOpenConns(2)
+	peer := execution.NewService(execution.Options{DB: s.DB, Registry: s.Registry})
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	req := admissionRequest(t, []string{"one"})
+	req.Steps = []execution.StepSpec{{Key: "start", ExecutorType: "startStep"}}
+	first, err := s.CreateRun(ctx, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	retrySQL(t, s, `UPDATE exec_runs SET due=statement_timestamp()-interval '10 minutes' WHERE id=$1`, first.ID)
+	second := dueProbe(t, s, "next", first.EnvID, 5)
+	ready, release := make(chan struct{}), make(chan struct{})
+	s.OnRunTerminal = func(_ context.Context, _ *sql.Tx, r execution.Run) error {
+		if r.ID != first.ID {
+			return fmt.Errorf("unexpected first run")
+		}
+		close(ready)
+		select {
+		case <-release:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	cfg := execution.AdvanceConfig{BatchSize: 1, Concurrency: 1}
+	done := make(chan error, 1)
+	go func() {
+		n, err := s.AdvanceBatch(ctx, first.EnvID, cfg)
+		if err == nil && n != 1 {
+			err = fmt.Errorf("first batch size=%d", n)
+		}
+		done <- err
+	}()
+	select {
+	case <-ready:
+	case err := <-done:
+		t.Fatalf("first scheduler returned before callback: %v", err)
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	n, peerErr := peer.AdvanceBatch(ctx, first.EnvID, cfg)
+	close(release)
+	if err := <-done; err != nil || n != 1 || peerErr != nil {
+		t.Fatalf("first=%v peer count=%d err=%v", err, n, peerErr)
+	}
+	for _, run := range []execution.Run{first, second} {
+		checkScheduled(t, s, run, execution.StatusSucceeded)
+		var attempts int
+		if err := s.DB.QueryRowContext(ctx, `SELECT count(*) FROM exec_attempts WHERE run_id=$1`, run.ID).Scan(&attempts); err != nil || attempts != 1 {
+			t.Fatalf("attempts=%d err=%v", attempts, err)
+		}
 	}
 }

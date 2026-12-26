@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"net/http"
 	"strings"
 	"sync"
@@ -356,119 +355,16 @@ func appendEventTx(ctx context.Context, tx *sql.Tx, runID, envID, stepID, target
 	return nil
 }
 
-// AdvanceWithBurst runs up to AdvanceCfg.MaxBurst rounds of AdvanceBatch while backlog exists (问题 29).
-func (s *Service) AdvanceWithBurst(ctx context.Context, envID string) (int, error) {
-	cfg := s.AdvanceCfg.Normalized()
-	total := 0
-	for round := 0; round < cfg.MaxBurst; round++ {
-		if ctx.Err() != nil {
-			return total, ctx.Err()
-		}
-		n, err := s.AdvanceBatch(ctx, envID, cfg)
-		total += n
-		if err != nil {
-			return total, err
-		}
-		if n < cfg.BatchSize {
-			break
-		}
-	}
-	return total, nil
-}
-
-// AdvanceBatch claims up to cfg.BatchSize due runs (non-blocking SKIP LOCKED, NO env-wide lock!)
-// and advances them concurrently under per-execution locks (问题 29).
-func (s *Service) AdvanceBatch(ctx context.Context, envID string, cfg AdvanceConfig) (int, error) {
-	cfg = cfg.Normalized()
-	var claimed []string
-	query := `SELECT id FROM exec_runs
- WHERE status IN ('pending','running','unconfirmed') AND due <= clock_timestamp()`
-	var args []any
-	if strings.TrimSpace(envID) != "" {
-		query += ` AND env_id = $1 ORDER BY due ASC, created_at ASC LIMIT $2`
-		args = []any{strings.TrimSpace(envID), cfg.BatchSize}
-	} else {
-		query += ` ORDER BY due ASC, created_at ASC LIMIT $1`
-		args = []any{cfg.BatchSize}
-	}
-	rows, err := s.DB.QueryContext(ctx, query, args...)
-	if err != nil {
-		return 0, err
-	}
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			rows.Close()
-			return 0, err
-		}
-		claimed = append(claimed, id)
-	}
-	if err := rows.Close(); err != nil {
-		return 0, err
-	}
-	if err := rows.Err(); err != nil {
-		return 0, err
-	}
-	if len(claimed) == 0 {
-		return 0, nil
-	}
-
-	workers := cfg.Concurrency
-	if workers > len(claimed) {
-		workers = len(claimed)
-	}
-	ch := make(chan string, len(claimed))
-	for _, id := range claimed {
-		ch <- id
-	}
-	close(ch)
-
-	var advanced atomicInt64
-	var wg sync.WaitGroup
-	for i := 0; i < workers; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for runID := range ch {
-				if ctx.Err() != nil {
-					return
-				}
-				worked, err := s.AdvanceRun(ctx, runID)
-				if err != nil {
-					log.Printf("execution advance run=%s: %v", runID, err)
-					continue
-				}
-				if worked {
-					advanced.Add(1)
-				}
-			}
-		}()
-	}
-	wg.Wait()
-	return int(advanced.Load()), nil
-}
-
-type atomicInt64 struct {
-	mu sync.Mutex
-	v  int64
-}
-
-func (a *atomicInt64) Add(n int64) {
-	a.mu.Lock()
-	a.v += n
-	a.mu.Unlock()
-}
-
-func (a *atomicInt64) Load() int64 {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	return a.v
-}
-
 // AdvanceRun progresses a single execution run one cycle under its per-execution lock.
 // External StepExecutor Dispatch/Query calls run OUTSIDE database transactions so locks
 // are never held across network/agent I/O.
 func (s *Service) AdvanceRun(ctx context.Context, runID string) (bool, error) {
+	return s.advanceRun(ctx, runID, "")
+}
+
+// scheduledEnv is supplied only by the due-work poller. Explicit callers
+// still wait for the run lock and can request an immediate refresh.
+func (s *Service) advanceRun(ctx context.Context, runID, scheduledEnv string) (bool, error) {
 	// Phase 1: Under per-run lock, inspect run/steps/targets and determine actions to execute outside tx.
 	var dispatches []dispatchWork
 	var queries []queryWork
@@ -481,16 +377,22 @@ func (s *Service) AdvanceRun(ctx context.Context, runID string) (bool, error) {
 	}
 	defer tx.Rollback()
 
-	if err := tx.QueryRowContext(ctx, `SELECT env_id FROM exec_runs WHERE id=$1`, runID).Scan(&runEnvID); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return false, nil
+	var run Run
+	if scheduledEnv != "" {
+		run, err = claimDueRunTx(ctx, tx, scheduledEnv, runID)
+		runEnvID = scheduledEnv
+	} else {
+		if err := tx.QueryRowContext(ctx, `SELECT env_id FROM exec_runs WHERE id=$1`, runID).Scan(&runEnvID); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return false, nil
+			}
+			return false, err
 		}
-		return false, err
+		if err := LockRunTx(ctx, tx, runEnvID, runID); err != nil {
+			return false, err
+		}
+		run, err = s.loadRunTx(ctx, tx, runID, runWithTargets)
 	}
-	if err := LockRunTx(ctx, tx, runEnvID, runID); err != nil {
-		return false, err
-	}
-	run, err := s.loadRunTx(ctx, tx, runID, runWithTargets)
 	if err != nil {
 		return false, err
 	}

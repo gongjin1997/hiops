@@ -48,12 +48,16 @@ func (c TargetLockConflict) Error() string {
 
 func (c TargetLockConflict) Unwrap() error { return ErrTargetLocked }
 
+func runLockName(envID, runID string) string {
+	return "hiops:exec:run:" + strings.TrimSpace(envID) + ":" + strings.TrimSpace(runID)
+}
+
 // LockRunTx acquires the Level-1 per-execution transaction advisory lock.
 // Runs in the same environment proceed concurrently under distinct run IDs (问题 29).
 func LockRunTx(ctx context.Context, tx *sql.Tx, envID, runID string) error {
 	_, err := tx.ExecContext(ctx,
 		`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`,
-		"hiops:exec:run:"+strings.TrimSpace(envID)+":"+strings.TrimSpace(runID),
+		runLockName(envID, runID),
 	)
 	return err
 }
