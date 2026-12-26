@@ -947,9 +947,8 @@ func (s *Service) AdvanceRun(ctx context.Context, runID string) (bool, error) {
 			}
 			continue
 		}
-		recJSON := defaultJSON(o.res.Receipt, "{}")
-		outJSON := defaultJSON(o.res.Output, "{}")
-		if !o.res.Done {
+		if !o.res.Done && strings.TrimSpace(o.res.ExternalRef) != "" {
+			recJSON := defaultJSON(o.res.Receipt, "{}")
 			if _, err := tx2.ExecContext(ctx, `UPDATE exec_attempts SET external_ref=$3, message=$4 WHERE target_id=$1 AND attempt_no=$2`,
 				o.work.target.ID, o.work.req.AttemptNo, o.res.ExternalRef, o.res.Message); err != nil {
 				return true, err
@@ -961,77 +960,21 @@ func (s *Service) AdvanceRun(ctx context.Context, runID string) (bool, error) {
 			_ = appendEventTx(ctx, tx2, runID, runEnvID, o.work.step.ID, o.work.target.ID, "target.dispatched", StatusRunning, o.res.Message, map[string]any{"externalRef": o.res.ExternalRef})
 			continue
 		}
-		st := o.res.Status
-		if !ValidStatus(st) {
-			rawStatus := strings.TrimSpace(st)
-			if rawStatus == "" {
-				rawStatus = "<空>"
-			}
-			msg := "核对结果不可识别：" + rawStatus
-			if _, err := tx2.ExecContext(ctx, `UPDATE exec_targets SET status=$2, external_ref=$3, receipt_json=$4, output_json=$5, error_message=$6, updated_at=$7 WHERE id=$1`,
-				o.work.target.ID, StatusUnconfirmed, o.res.ExternalRef, recJSON, outJSON, msg, now2); err != nil {
-				return true, err
-			}
-			_ = appendEventTx(ctx, tx2, runID, runEnvID, o.work.step.ID, o.work.target.ID, "target.unrecognized_status", StatusUnconfirmed, msg, map[string]any{"rawStatus": st})
-			continue
-		}
-		if st == StatusFailed && curStatus == StatusRunning && !cancelRequested && o.work.target.hasAttemptsLeft() {
-			nextAt := now2.Add(o.work.step.Policy.EffectiveRetryInterval())
-			if err := finishAttemptTx(ctx, tx2, o.work.target.ID, o.work.req.AttemptNo, StatusFailed, o.res.ExternalRef, o.res.Message, outJSON, now2); err != nil {
-				return true, err
-			}
-			if _, err := tx2.ExecContext(ctx, `UPDATE exec_targets SET status=$2, external_ref=$3, receipt_json=$4, output_json=$5, error_message=$6, next_retry_at=$7, updated_at=$8 WHERE id=$1`,
-				o.work.target.ID, StatusFailed, o.res.ExternalRef, recJSON, outJSON, o.res.Message, nextAt, now2); err != nil {
-				return true, err
-			}
-			_ = appendEventTx(ctx, tx2, runID, runEnvID, o.work.step.ID, o.work.target.ID, "target.retry_scheduled", StatusFailed, o.res.Message, nil)
-			continue
-		}
-		if !IsTerminalStatus(st) {
-			if _, err := tx2.ExecContext(ctx, `UPDATE exec_attempts SET status=$3, external_ref=CASE WHEN $4<>'' THEN $4 ELSE external_ref END, message=$5, output_json=$6 WHERE target_id=$1 AND attempt_no=$2`,
-				o.work.target.ID, o.work.req.AttemptNo, st, o.res.ExternalRef, o.res.Message, outJSON); err != nil {
-				return true, err
-			}
-			if _, err := tx2.ExecContext(ctx, `UPDATE exec_targets SET status=$2, external_ref=CASE WHEN $3<>'' THEN $3 ELSE external_ref END, receipt_json=$4, output_json=$5, error_message=$6, updated_at=$7 WHERE id=$1`,
-				o.work.target.ID, st, o.res.ExternalRef, recJSON, outJSON, errMsgIfFailed(st, o.res.Message), now2); err != nil {
-				return true, err
-			}
-			_ = appendEventTx(ctx, tx2, runID, runEnvID, o.work.step.ID, o.work.target.ID, "target."+st, st, o.res.Message, nil)
-			continue
-		}
-		if err := finishAttemptTx(ctx, tx2, o.work.target.ID, o.work.req.AttemptNo, st, o.res.ExternalRef, o.res.Message, outJSON, now2); err != nil {
+		closed, err := writeResultTx(ctx, tx2, runEnvID, &o.work.step, &o.work.target, curStatus, o.res, now2, nil)
+		if err != nil {
 			return true, err
 		}
-		if curStatus == StatusUnconfirmed && st == StatusFailed {
-			if _, err := tx2.ExecContext(ctx, `UPDATE exec_targets SET status=$2, external_ref=CASE WHEN $3<>'' THEN $3 ELSE external_ref END, receipt_json=$4, output_json=$5, error_message=$6, max_attempts=attempt_count, next_retry_at=NULL, finished_at=$7, updated_at=$7 WHERE id=$1`,
-				o.work.target.ID, st, o.res.ExternalRef, recJSON, outJSON, errMsgIfFailed(st, o.res.Message), now2); err != nil {
-				return true, err
-			}
-		} else {
-			if _, err := tx2.ExecContext(ctx, `UPDATE exec_targets SET status=$2, external_ref=CASE WHEN $3<>'' THEN $3 ELSE external_ref END, receipt_json=$4, output_json=$5, error_message=$6, finished_at=$7, updated_at=$7 WHERE id=$1`,
-				o.work.target.ID, st, o.res.ExternalRef, recJSON, outJSON, errMsgIfFailed(st, o.res.Message), now2); err != nil {
-				return true, err
-			}
+		if closed {
+			phase3TerminalTargets = append(phase3TerminalTargets, o.work.target.ID)
 		}
-		evt := "target." + st
-		if curStatus == StatusUnconfirmed {
-			evt = "target.late_writeback"
-		}
-		_ = appendEventTx(ctx, tx2, runID, runEnvID, o.work.step.ID, o.work.target.ID, evt, st, o.res.Message, nil)
-		phase3TerminalTargets = append(phase3TerminalTargets, o.work.target.ID)
 	}
 
 	for _, o := range qOutcomes {
-		var curStatus string
-		qErr := tx2.QueryRowContext(ctx, `SELECT status FROM exec_targets WHERE id=$1 AND attempt_count=$2 AND external_ref=$3 FOR UPDATE`,
-			o.work.target.ID, o.work.target.AttemptCount, o.work.target.ExternalRef).Scan(&curStatus)
-		if errors.Is(qErr, sql.ErrNoRows) {
-			continue
+		curStatus, current, err := currentQueryTx(ctx, tx2, &o.work.target, false)
+		if err != nil {
+			return true, err
 		}
-		if qErr != nil {
-			return true, qErr
-		}
-		if curStatus != StatusRunning && curStatus != StatusUnconfirmed {
+		if !current {
 			continue
 		}
 		if o.err != nil {
@@ -1046,65 +989,13 @@ func (s *Service) AdvanceRun(ctx context.Context, runID string) (bool, error) {
 		if !o.res.Done {
 			continue
 		}
-		st := o.res.Status
-		if !ValidStatus(st) {
-			rawStatus := strings.TrimSpace(st)
-			if rawStatus == "" {
-				rawStatus = "<空>"
-			}
-			msg := "核对结果不可识别：" + rawStatus
-			if _, err := tx2.ExecContext(ctx, `UPDATE exec_targets SET status=$2, error_message=$3, updated_at=$4 WHERE id=$1`,
-				o.work.target.ID, StatusUnconfirmed, msg, now2); err != nil {
-				return true, err
-			}
-			_ = appendEventTx(ctx, tx2, runID, runEnvID, o.work.step.ID, o.work.target.ID, "target.unrecognized_status", StatusUnconfirmed, msg, map[string]any{"rawStatus": st})
-			continue
-		}
-		outJSON := defaultJSON(o.res.Output, "{}")
-		if st == StatusFailed && curStatus == StatusRunning && o.work.target.hasAttemptsLeft() {
-			nextAt := now2.Add(o.work.step.Policy.EffectiveRetryInterval())
-			if err := finishAttemptTx(ctx, tx2, o.work.target.ID, o.work.target.AttemptCount, StatusFailed, o.work.target.ExternalRef, o.res.Message, outJSON, now2); err != nil {
-				return true, err
-			}
-			if _, err := tx2.ExecContext(ctx, `UPDATE exec_targets SET status=$2, output_json=$3, error_message=$4, next_retry_at=$5, updated_at=$6 WHERE id=$1`,
-				o.work.target.ID, StatusFailed, outJSON, o.res.Message, nextAt, now2); err != nil {
-				return true, err
-			}
-			_ = appendEventTx(ctx, tx2, runID, runEnvID, o.work.step.ID, o.work.target.ID, "target.retry_scheduled", StatusFailed, o.res.Message, nil)
-			continue
-		}
-		if !IsTerminalStatus(st) {
-			if _, err := tx2.ExecContext(ctx, `UPDATE exec_attempts SET status=$3, external_ref=CASE WHEN $4<>'' THEN $4 ELSE external_ref END, message=$5, output_json=$6 WHERE target_id=$1 AND attempt_no=$2`,
-				o.work.target.ID, o.work.target.AttemptCount, st, o.work.target.ExternalRef, o.res.Message, outJSON); err != nil {
-				return true, err
-			}
-			if _, err := tx2.ExecContext(ctx, `UPDATE exec_targets SET status=$2, output_json=$3, error_message=$4, updated_at=$5 WHERE id=$1`,
-				o.work.target.ID, st, outJSON, errMsgIfFailed(st, o.res.Message), now2); err != nil {
-				return true, err
-			}
-			_ = appendEventTx(ctx, tx2, runID, runEnvID, o.work.step.ID, o.work.target.ID, "target."+st, st, o.res.Message, nil)
-			continue
-		}
-		if err := finishAttemptTx(ctx, tx2, o.work.target.ID, o.work.target.AttemptCount, st, o.work.target.ExternalRef, o.res.Message, outJSON, now2); err != nil {
+		closed, err := writeResultTx(ctx, tx2, runEnvID, &o.work.step, &o.work.target, curStatus, o.res.observed(o.work.target.ExternalRef), now2, nil)
+		if err != nil {
 			return true, err
 		}
-		if curStatus == StatusUnconfirmed && st == StatusFailed {
-			if _, err := tx2.ExecContext(ctx, `UPDATE exec_targets SET status=$2, output_json=$3, error_message=$4, max_attempts=attempt_count, next_retry_at=NULL, finished_at=$5, updated_at=$5 WHERE id=$1`,
-				o.work.target.ID, st, outJSON, errMsgIfFailed(st, o.res.Message), now2); err != nil {
-				return true, err
-			}
-		} else {
-			if _, err := tx2.ExecContext(ctx, `UPDATE exec_targets SET status=$2, output_json=$3, error_message=$4, finished_at=$5, updated_at=$5 WHERE id=$1`,
-				o.work.target.ID, st, outJSON, errMsgIfFailed(st, o.res.Message), now2); err != nil {
-				return true, err
-			}
+		if closed {
+			phase3TerminalTargets = append(phase3TerminalTargets, o.work.target.ID)
 		}
-		evt := "target." + st
-		if curStatus == StatusUnconfirmed {
-			evt = "target.late_writeback"
-		}
-		_ = appendEventTx(ctx, tx2, runID, runEnvID, o.work.step.ID, o.work.target.ID, evt, st, o.res.Message, nil)
-		phase3TerminalTargets = append(phase3TerminalTargets, o.work.target.ID)
 	}
 
 	if internalErr != nil {

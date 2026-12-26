@@ -46,7 +46,7 @@ type DispatchRequest struct {
 }
 
 // DispatchResult conveys the immediate outcome of StepExecutor.Dispatch.
-// If Done is true, Status MUST be a terminal status (succeeded/failed/skipped/cancelled).
+// Done requires a terminal result or an explicit unconfirmed/manual decision.
 // If Done is false, ExternalRef identifies the asynchronous operation for subsequent Query calls.
 type DispatchResult struct {
 	Done        bool

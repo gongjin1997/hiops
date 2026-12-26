@@ -237,7 +237,7 @@ func (c *apiConn) QueryContext(_ context.Context, q string, args []driver.NamedV
 		return rows, nil
 	case has("event_type='target.cancel_requested'"):
 		return singleAPI(false)
-	case has("SELECT status FROM exec_targets WHERE id=$1 AND attempt_count=$2 AND external_ref=$3"):
+	case has("SELECT t.status,t.max_attempts,r.status FROM exec_targets t"):
 		if len(r.Steps) == 0 {
 			return none, nil
 		}
@@ -245,7 +245,7 @@ func (c *apiConn) QueryContext(_ context.Context, q string, args []driver.NamedV
 		if target.ID != arg(1) || int64(target.AttemptCount) != arg(2) || target.ExternalRef != arg(3) {
 			return none, nil
 		}
-		return singleAPI(target.Status)
+		return singleAPI(target.Status, int64(target.MaxAttempts), r.Status)
 	case has("SELECT t.status, t.external_ref, r.status, t.deadline, r.deadline"):
 		for _, step := range r.Steps {
 			for _, target := range step.Targets {
@@ -384,11 +384,13 @@ func (c *apiConn) ExecContext(_ context.Context, q string, args []driver.NamedVa
 				if has("attempt_count=$3") {
 					t.AttemptCount = int(arg(3).(int64))
 				}
-				if has("receipt_json=$4") {
+				if has("receipt_json=$4") || has("receipt_json=COALESCE($4::jsonb,receipt_json)") {
 					if str(3) != "" || !has("CASE WHEN $3<>''") {
 						t.ExternalRef = str(3)
 					}
-					t.Receipt = arg(4).([]byte)
+					if receipt, ok := arg(4).([]byte); ok {
+						t.Receipt = receipt
+					}
 					if len(args) >= 5 {
 						if b, ok := arg(5).([]byte); ok {
 							t.Output = b

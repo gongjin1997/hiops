@@ -2,8 +2,6 @@ package execution
 
 import (
 	"context"
-	"database/sql"
-	"errors"
 	"strings"
 	"time"
 )
@@ -81,68 +79,25 @@ func (s *Service) ReconcileTarget(ctx context.Context, envID, runID string, in R
 		return Run{}, err
 	}
 	now := time.Now().UTC()
-	reconciled := 0
 	var reconciledTargets []string
 	for _, p := range probes {
-		var curStatus string
-		qErr := tx.QueryRowContext(ctx, `SELECT status FROM exec_targets WHERE id=$1 AND attempt_count=$2 AND external_ref=$3 FOR UPDATE`,
-			p.target.ID, p.target.AttemptCount, p.target.ExternalRef).Scan(&curStatus)
-		if errors.Is(qErr, sql.ErrNoRows) {
-			continue
-		}
-		if qErr != nil {
-			return Run{}, qErr
-		}
-		if curStatus != StatusRunning && curStatus != StatusUnconfirmed && curStatus != StatusManualIntervention {
-			continue
-		}
 		if !p.ok || !p.res.Done {
 			continue
 		}
-		st := p.res.Status
-		if !ValidStatus(st) {
-			rawStatus := strings.TrimSpace(st)
-			if rawStatus == "" {
-				rawStatus = "<空>"
-			}
-			msg := "核对结果不可识别：" + rawStatus
-			if _, err := tx.ExecContext(ctx, `UPDATE exec_targets SET status=$2, error_message=$3, updated_at=$4 WHERE id=$1`,
-				p.target.ID, StatusUnconfirmed, msg, now); err != nil {
-				return Run{}, err
-			}
-			_ = appendEventTx(ctx, tx, runID, envID, p.step.ID, p.target.ID, "target.reconcile_unrecognized", StatusUnconfirmed, msg, map[string]any{"actor": in.ActorID, "rawStatus": st})
-			continue
-		}
-		outJSON := defaultJSON(p.res.Output, "{}")
-		if !IsTerminalStatus(st) {
-			if _, err := tx.ExecContext(ctx, `UPDATE exec_attempts SET status=$3, external_ref=CASE WHEN $4<>'' THEN $4 ELSE external_ref END, message=$5, output_json=$6 WHERE target_id=$1 AND attempt_no=$2`,
-				p.target.ID, p.target.AttemptCount, st, p.target.ExternalRef, p.res.Message, outJSON); err != nil {
-				return Run{}, err
-			}
-			if _, err := tx.ExecContext(ctx, `UPDATE exec_targets SET status=$2, output_json=$3, error_message=$4, updated_at=$5 WHERE id=$1`,
-				p.target.ID, st, outJSON, errMsgIfFailed(st, p.res.Message), now); err != nil {
-				return Run{}, err
-			}
-			_ = appendEventTx(ctx, tx, runID, envID, p.step.ID, p.target.ID, "target.reconciled", st, "人工核对状态更新: "+p.res.Message, map[string]any{"actor": in.ActorID, "rationale": strings.TrimSpace(in.Rationale)})
-			continue
-		}
-		if err := finishAttemptTx(ctx, tx, p.target.ID, p.target.AttemptCount, st, p.target.ExternalRef, p.res.Message, outJSON, now); err != nil {
+		curStatus, current, err := currentQueryTx(ctx, tx, &p.target, true)
+		if err != nil {
 			return Run{}, err
 		}
-		if st == StatusFailed && curStatus == StatusUnconfirmed {
-			if _, err := tx.ExecContext(ctx, `UPDATE exec_targets SET status=$2, output_json=$3, error_message=$4, max_attempts=attempt_count, next_retry_at=NULL, finished_at=$5, updated_at=$5 WHERE id=$1`,
-				p.target.ID, st, outJSON, errMsgIfFailed(st, p.res.Message), now); err != nil {
-				return Run{}, err
-			}
-		} else {
-			if _, err := tx.ExecContext(ctx, `UPDATE exec_targets SET status=$2, output_json=$3, error_message=$4, finished_at=$5, updated_at=$5 WHERE id=$1`,
-				p.target.ID, st, outJSON, errMsgIfFailed(st, p.res.Message), now); err != nil {
-				return Run{}, err
-			}
+		if !current {
+			continue
 		}
-		_ = appendEventTx(ctx, tx, runID, envID, p.step.ID, p.target.ID, "target.reconciled", st, "人工核对回写终态: "+p.res.Message, map[string]any{"actor": in.ActorID, "rationale": strings.TrimSpace(in.Rationale)})
-		reconciledTargets = append(reconciledTargets, p.target.ID)
-		reconciled++
+		closed, err := writeResultTx(ctx, tx, envID, &p.step, &p.target, curStatus, p.res.observed(p.target.ExternalRef), now, &in)
+		if err != nil {
+			return Run{}, err
+		}
+		if closed {
+			reconciledTargets = append(reconciledTargets, p.target.ID)
+		}
 	}
 	if err := s.resumeResolvedTx(ctx, tx, runID, now, reconciledTargets, ""); err != nil {
 		return Run{}, err
@@ -158,7 +113,7 @@ func (s *Service) ReconcileTarget(ctx context.Context, envID, runID string, in R
 		"stepId":     in.StepID,
 		"targetId":   in.TargetID,
 		"rationale":  strings.TrimSpace(in.Rationale),
-		"reconciled": reconciled,
+		"reconciled": len(reconciledTargets),
 	})
 	return updated, nil
 }
