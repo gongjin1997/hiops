@@ -66,7 +66,7 @@
 <text class="s" x="574.2" y="390.5" text-anchor="middle">资产、拓扑、采集</text>
 <rect class="box" x="695.0" y="346" width="221.5" height="58" rx="10"/>
 <text class="t" x="805.8" y="370.5" text-anchor="middle">node</text>
-<text class="s" x="805.8" y="390.5" text-anchor="middle">接入、Agent、Salt</text>
+<text class="s" x="805.8" y="390.5" text-anchor="middle">接入、领任务、巡检</text>
 <rect class="box" x="926.5" y="346" width="221.5" height="58" rx="10"/>
 <text class="t" x="1037.2" y="370.5" text-anchor="middle">configcenter</text>
 <text class="s" x="1037.2" y="390.5" text-anchor="middle">配置、字典</text>

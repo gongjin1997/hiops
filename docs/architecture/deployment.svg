@@ -80,9 +80,10 @@
 <text class="s" x="72" y="681.5">每 3 秒问一次有没有任务，出错最长退避 30 秒</text>
 <text class="s" x="72" y="700.5">回环以外的地址必须是 HTTPS</text>
 <rect class="box" x="430" y="606" width="340" height="120" rx="10"/>
-<text class="t" x="446" y="652.0">只有 Salt Minion</text>
-<text class="s" x="446" y="672.0">平台调 Salt API，由主控下发</text>
-<text class="s" x="446" y="691.0">主控按环境登记，可以有多个</text>
+<text class="t" x="446" y="642.5">对主机的要求</text>
+<text class="s" x="446" y="662.5">Linux，x86_64 或 ARM64</text>
+<text class="s" x="446" y="681.5">有 systemd；没有就前台运行</text>
+<text class="s" x="446" y="700.5">一个程序文件，不装依赖</text>
 <rect class="box" x="804" y="606" width="340" height="120" rx="10"/>
 <text class="t" x="820" y="652.0">容器集群</text>
 <text class="s" x="820" y="672.0">平台用 kubeconfig 直连</text>
@@ -91,7 +92,6 @@
 <path class="lh" d="M330 606 L330 510 L720 510 L720 470" marker-end="url(#h)"/>
 <rect x="402.5" y="502" width="235.0" height="18" fill="#faf8f4"/>
 <text class="s a" x="520" y="515" text-anchor="middle">节点只出站，平台侧不用开到主机的端口</text>
-<path class="l" d="M1010 470 L1010 590 L600 590 L600 606" marker-end="url(#g)"/>
 <path class="l" d="M1060 470 L1060 606" marker-end="url(#g)"/>
-<text class="n" x="32" y="784">橙色是节点主动发起的连接，灰色是平台发起的连接。装法一同样可以连 Salt 主控和容器集群，图中省略。</text>
+<text class="n" x="32" y="784">橙色是节点主动发起的连接，灰色是平台发起的连接。装法一同样可以连容器集群，图中省略。</text>
 </svg>

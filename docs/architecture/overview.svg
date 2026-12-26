@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 820" width="1200" height="820" role="img" aria-labelledby="t d">
 <title id="t">系统全景</title>
-<desc id="d">浏览器、自动化客户端和业务应用访问 hiops 服务端；服务端读写 PostgreSQL，直连外部系统、Salt 主控和 Kubernetes；目标主机上的 hiops-agent 主动连接服务端领取任务</desc>
+<desc id="d">浏览器、自动化客户端和业务应用访问 hiops 服务端；服务端读写 PostgreSQL，直连外部系统和 Kubernetes；目标主机上的 hiops-agent 主动连接服务端领取任务</desc>
 <style>
   text{font-family:Figtree,'Noto Sans SC','Source Han Sans SC','PingFang SC','Microsoft YaHei','Noto Sans CJK SC',sans-serif;fill:#2a2722}
   .h{font-size:15px;font-weight:600}
@@ -80,7 +80,7 @@
 <text class="s" x="609.9" y="410.5" text-anchor="middle">步骤图、状态、事件</text>
 <rect class="box" x="700.7" y="364" width="161.3" height="62" rx="10"/>
 <text class="t" x="781.4" y="390.5" text-anchor="middle">派发路由</text>
-<text class="s" x="781.4" y="410.5" text-anchor="middle">给每台主机选通道</text>
+<text class="s" x="781.4" y="410.5" text-anchor="middle">派给主机的 Agent</text>
 <text class="n" x="358" y="448">公共能力</text>
 <rect class="box" x="358.0" y="458" width="92.8" height="62" rx="10"/>
 <text class="t" x="404.4" y="484.5" text-anchor="middle">权限</text>
@@ -118,17 +118,18 @@
 <text class="t" x="48" y="691.0">PostgreSQL 16</text>
 <text class="s" x="48" y="711.0">public：平台级数据</text>
 <text class="s" x="48" y="730.0">env_…：每个环境一份</text>
-<rect class="grp" x="340" y="620" width="280" height="168" rx="14"/>
+<rect class="grp" x="340" y="620" width="540" height="168" rx="14"/>
 <text class="h" x="358" y="647">目标主机</text>
 <rect class="core" x="358" y="662" width="244" height="104" rx="10"/>
 <text class="t" x="374" y="690.5">hiops-agent</text>
 <text class="s" x="374" y="710.5">主动连接平台领任务</text>
 <text class="s" x="374" y="729.5">执行脚本、收发文件、装软件</text>
 <text class="s" x="374" y="748.5">systemd 管理，可自升级</text>
-<rect class="box" x="660" y="650" width="220" height="110" rx="10"/>
-<text class="t" x="676" y="691.0">Salt 主控</text>
-<text class="s" x="676" y="711.0">可选的第二条通道</text>
-<text class="s" x="676" y="730.0">管理已有的 Minion</text>
+<rect class="box" x="654" y="662" width="208" height="104" rx="10"/>
+<text class="t" x="670" y="700.0">主机上的东西</text>
+<text class="s" x="670" y="720.0">平台装的软件、系统服务</text>
+<text class="s" x="670" y="739.0">配置文件、日志</text>
+<path class="lh" d="M602 714 L654 714" marker-end="url(#h)"/>
 <rect class="box" x="952" y="650" width="216" height="110" rx="10"/>
 <text class="t" x="968" y="691.0">Kubernetes 集群</text>
 <text class="s" x="968" y="711.0">可选，平台直连</text>
@@ -147,9 +148,6 @@
 <path class="lh" d="M480 662 L480 540" marker-end="url(#h)"/>
 <rect x="431.2" y="585" width="97.5" height="18" fill="#faf8f4"/>
 <text class="s a" x="480" y="598" text-anchor="middle">领任务、交回执</text>
-<path class="l" d="M770 540 L770 650" marker-end="url(#g)"/>
-<rect x="737.4" y="585" width="65.2" height="18" fill="#faf8f4"/>
-<text class="s" x="770" y="598" text-anchor="middle">Salt API</text>
 <path class="l" d="M840 540 L840 582 L1060 582 L1060 650" marker-end="url(#g)"/>
 <rect x="930.0" y="574" width="60.0" height="18" fill="#faf8f4"/>
 <text class="s" x="960" y="587" text-anchor="middle">集群接口</text>

@@ -65,30 +65,27 @@
 <text class="s" x="662" y="301.0">结束时释放目标</text>
 <rect class="box" x="646" y="352" width="214" height="100" rx="10"/>
 <text class="t" x="662" y="388.0">派发路由</text>
-<text class="s" x="662" y="408.0">每台主机选一条通道</text>
-<text class="s" x="662" y="427.0">退役的主机拒绝</text>
+<text class="s" x="662" y="408.0">找到主机上的 hiops-agent</text>
+<text class="s" x="662" y="427.0">退役、没接入的拒绝</text>
 <rect class="grp" x="926" y="40" width="242" height="440" rx="14"/>
 <text class="h" x="944" y="67">4 到目标</text>
-<rect class="box" x="944" y="84" width="206" height="78" rx="10"/>
-<text class="t" x="960" y="118.5">平台自己执行</text>
-<text class="s" x="960" y="138.5">SQL、接口调用</text>
-<rect class="box" x="944" y="178" width="206" height="78" rx="10"/>
-<text class="t" x="960" y="212.5">Kubernetes 接口</text>
-<text class="s" x="960" y="232.5">容器部署</text>
-<rect class="box" x="944" y="272" width="206" height="78" rx="10"/>
-<text class="t" x="960" y="306.5">hiops-agent</text>
-<text class="s" x="960" y="326.5">主机上优先用它</text>
-<rect class="box" x="944" y="366" width="206" height="78" rx="10"/>
-<text class="t" x="960" y="400.5">Salt</text>
-<text class="s" x="960" y="420.5">没有可用的 Agent 时</text>
+<rect class="box" x="944" y="84" width="206" height="116" rx="10"/>
+<text class="t" x="960" y="137.5">平台自己执行</text>
+<text class="s" x="960" y="157.5">SQL、接口调用</text>
+<rect class="box" x="944" y="226" width="206" height="100" rx="10"/>
+<text class="t" x="960" y="271.5">Kubernetes 接口</text>
+<text class="s" x="960" y="291.5">容器部署</text>
+<rect class="box" x="944" y="352" width="206" height="100" rx="10"/>
+<text class="t" x="960" y="388.0">hiops-agent</text>
+<text class="s" x="960" y="408.0">主机上的事都由它做</text>
+<text class="s" x="960" y="427.0">主动来领，平台不连主机</text>
 <path class="lh" d="M264 142 L348 142" marker-end="url(#h)"/>
 <path class="lh" d="M562 142 L646 142" marker-end="url(#h)"/>
 <path class="l" d="M753 200 L753 226" marker-end="url(#g)"/>
 <path class="l" d="M753 326 L753 352" marker-end="url(#g)"/>
-<path class="l" d="M860 276 L902 276 L902 123 L944 123" marker-end="url(#g)"/>
-<path class="l" d="M902 217 L944 217" marker-end="url(#g)"/>
-<path class="lh" d="M860 405 L902 405 L902 311 L944 311" marker-end="url(#h)"/>
-<path class="lh" d="M902 405 L944 405" marker-end="url(#h)"/>
+<path class="l" d="M860 276 L944 276" marker-end="url(#g)"/>
+<path class="l" d="M902 276 L902 142 L944 142" marker-end="url(#g)"/>
+<path class="lh" d="M860 402 L944 402" marker-end="url(#h)"/>
 <rect class="grp" x="32" y="556" width="1136" height="196" rx="14"/>
 <text class="h" x="50" y="583">5 回执</text>
 <rect class="core" x="50" y="602" width="264" height="126" rx="10"/>
