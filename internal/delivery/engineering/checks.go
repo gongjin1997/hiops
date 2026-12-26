@@ -11,9 +11,8 @@ import (
 	"strings"
 	"time"
 
-	"hiops/internal/cmdb/hostref"
-
 	"hiops/internal/agentproto"
+	"hiops/internal/cmdb/hostref"
 	depstack "hiops/internal/deploy/stack"
 	execpkg "hiops/internal/exec"
 	"hiops/internal/observe"
@@ -37,141 +36,58 @@ type dispatchedNodeCheckJob struct {
 	TargetHosts []string `json:"targetHosts"`
 }
 
-func writtenHosts(names []string) []string {
-	out := make([]string, 0, len(names))
-	for _, name := range names {
-		if name = strings.TrimSpace(name); name != "" {
-			out = append(out, name)
+func hasCheckHost(hosts []string) bool {
+	for _, host := range hosts {
+		if strings.TrimSpace(host) != "" {
+			return true
 		}
 	}
-	return out
+	return false
 }
 
-// ResolveNodeCheckTargets finds the hosts written in the check definition.
+// ResolveNodeCheckTargets pins known agent identities across attempts. The
+// result ledger is keyed by host name, so it cannot represent two different
+// machines with the same name. Do not silently discard one of them.
 func (s *Service) ResolveNodeCheckTargets(ctx context.Context, tx *sql.Tx, project string, targetHosts []string) ([]execpkg.Target, error) {
-	candidates := writtenHosts(targetHosts)
-	if len(candidates) == 0 {
+	matches, err := hostref.Lookup(ctx, tx, project, targetHosts, tx)
+	if err != nil {
+		return nil, err
+	}
+	if len(matches) == 0 {
 		return nil, errCheckTargetsPendingConfig
 	}
 
-	var hasCMDB bool
-	if err := tx.QueryRowContext(ctx, `SELECT to_regclass('cmdb_instances') IS NOT NULL`).Scan(&hasCMDB); err != nil {
-		return nil, err
-	}
-
-	resolved := make([]execpkg.Target, 0, len(candidates))
-	seen := make(map[string]bool, len(candidates))
-	for _, cand := range candidates {
-		tgt, err := resolveCheckHostAssetTx(ctx, tx, project, cand, hasCMDB)
-		if err != nil {
-			return nil, err
+	resolved := make([]execpkg.Target, 0, len(matches))
+	byName := make(map[string]int, len(matches))
+	for _, m := range matches {
+		switch {
+		case m.ID == "":
+			return nil, fmt.Errorf("未找到已登记的目标主机资产：%s", m.Ref)
+		case m.Retired:
+			return nil, fmt.Errorf("目标主机 %s 已退役，不能执行服务检查", m.Ref)
+		case m.Disabled:
+			return nil, fmt.Errorf("目标主机 %s 已停用，不能执行服务检查", m.Ref)
+		case m.Ambiguous:
+			return nil, fmt.Errorf("目标主机标识 %s 匹配到多个在用主机，请使用唯一主机名或编号", m.Ref)
+		case strings.TrimSpace(m.Name) == "":
+			return nil, fmt.Errorf("目标主机 %s 缺少主机名，请先补全资产信息", m.Ref)
 		}
-		key := tgt.HostName
-		if key == "" {
-			key = tgt.HostID
+		if i, ok := byName[m.Name]; ok {
+			previous := &resolved[i]
+			sameNode := previous.NodeID != "" && previous.NodeID == m.NodeID
+			sameAsset := previous.HostID == m.ID && previous.NodeID == m.NodeID
+			if !(sameNode || sameAsset) || previous.Address != "" && m.Address != "" && previous.Address != m.Address {
+				return nil, fmt.Errorf("服务检查无法区分同名主机 %s，请核对目标列表", m.Name)
+			}
+			if previous.Address == "" {
+				previous.Address = m.Address
+			}
+			continue
 		}
-		if !seen[key] {
-			seen[key] = true
-			resolved = append(resolved, tgt)
-		}
+		byName[m.Name] = len(resolved)
+		resolved = append(resolved, execpkg.Target{HostID: m.ID, HostName: m.Name, Address: m.Address, Environment: project, NodeID: m.NodeID})
 	}
 	return resolved, nil
-}
-
-func resolveCheckHostAssetTx(ctx context.Context, tx *sql.Tx, project, cand string, hasCMDB bool) (execpkg.Target, error) {
-	// 1. Hosts with hiops-agent
-	rows, err := tx.QueryContext(ctx, `SELECT id,name,coalesce(address,'') FROM node_agents
- WHERE project_id=$1 AND disabled_at IS NULL AND retired_at IS NULL AND (id=$2 OR name=$2 OR address=$2)
- ORDER BY id ASC LIMIT 2`, project, cand)
-	if err != nil {
-		return execpkg.Target{}, err
-	}
-	var nodeMatches []execpkg.Target
-	for rows.Next() {
-		var t execpkg.Target
-		if err = rows.Scan(&t.HostID, &t.HostName, &t.Address); err != nil {
-			rows.Close()
-			return execpkg.Target{}, err
-		}
-		t.Environment = project
-		nodeMatches = append(nodeMatches, t)
-	}
-	if err = rows.Err(); err != nil {
-		rows.Close()
-		return execpkg.Target{}, err
-	}
-	rows.Close()
-	if len(nodeMatches) > 1 {
-		return execpkg.Target{}, fmt.Errorf("目标主机标识 %s 匹配到多个节点，请使用唯一主机名或编号", cand)
-	}
-	if len(nodeMatches) == 1 {
-		return nodeMatches[0], nil
-	}
-
-	// 2. Native host assets (inventory_assets, covering hosts without hiops-agent)
-	assetRows, err := tx.QueryContext(ctx, `SELECT id,name,coalesce(attrs->>'ip', attrs->>'address', '') FROM cmdb_inventory_assets
- WHERE project_id=$1 AND retired_at IS NULL
-   AND (id=$2 OR name=$2 OR external_key=$2 OR coalesce(attrs->>'ip','')=$2 OR coalesce(attrs->>'address','')=$2)
- ORDER BY id ASC LIMIT 2`, project, cand)
-	if err != nil {
-		return execpkg.Target{}, err
-	}
-	var assetMatches []execpkg.Target
-	for assetRows.Next() {
-		var t execpkg.Target
-		if err = assetRows.Scan(&t.HostID, &t.HostName, &t.Address); err != nil {
-			assetRows.Close()
-			return execpkg.Target{}, err
-		}
-		t.Environment = project
-		assetMatches = append(assetMatches, t)
-	}
-	if err = assetRows.Err(); err != nil {
-		assetRows.Close()
-		return execpkg.Target{}, err
-	}
-	assetRows.Close()
-	if len(assetMatches) > 1 {
-		return execpkg.Target{}, fmt.Errorf("目标主机标识 %s 匹配到多个主机资产，请使用唯一主机名或编号", cand)
-	}
-	if len(assetMatches) == 1 {
-		return assetMatches[0], nil
-	}
-
-	// 3. CMDB host assets (cmdb_host_t)
-	if hasCMDB {
-		cmdbRows, err := tx.QueryContext(ctx, `SELECT id, coalesce(payload->>'host_name',''), coalesce(payload->>'host_innerip','')
- FROM cmdb_instances
- WHERE `+hostref.InUse("cmdb_instances")+`
-   AND (id=$1 OR payload->>'host_name'=$1 OR payload->>'host_innerip'=$1)
- ORDER BY id ASC LIMIT 2`, cand)
-		if err != nil {
-			return execpkg.Target{}, err
-		}
-		var cmdbMatches []execpkg.Target
-		for cmdbRows.Next() {
-			var t execpkg.Target
-			if err = cmdbRows.Scan(&t.HostID, &t.HostName, &t.Address); err != nil {
-				cmdbRows.Close()
-				return execpkg.Target{}, err
-			}
-			t.Environment = project
-			cmdbMatches = append(cmdbMatches, t)
-		}
-		if err = cmdbRows.Err(); err != nil {
-			cmdbRows.Close()
-			return execpkg.Target{}, err
-		}
-		cmdbRows.Close()
-		if len(cmdbMatches) > 1 {
-			return execpkg.Target{}, fmt.Errorf("目标主机标识 %s 匹配到多个 CMDB 主机资产，请使用唯一主机名或编号", cand)
-		}
-		if len(cmdbMatches) == 1 {
-			return cmdbMatches[0], nil
-		}
-	}
-
-	return execpkg.Target{}, fmt.Errorf("未找到已登记的目标主机资产：%s", cand)
 }
 
 func (s *Service) BuildServiceCheckWork(ctx context.Context, tx *sql.Tx, app string, def observe.CheckDefinition) (*agentproto.ServiceCheckWork, error) {
@@ -398,7 +314,7 @@ func (s *Service) RunNodeServiceCheck(ctx context.Context, project, actor string
 	if len(hosts) == 0 {
 		hosts = def.Config.TargetHosts
 	}
-	if observe.IsPendingConfig(def) || len(writtenHosts(hosts)) == 0 {
+	if observe.IsPendingConfig(def) || !hasCheckHost(hosts) {
 		now := time.Now()
 		msg := serviceCheckPendingMessage
 		if !observe.IsPendingConfig(def) {
