@@ -10,6 +10,7 @@ import (
 	"github.com/lib/pq"
 
 	"hiops/internal/agentproto"
+	"hiops/internal/cmdb/hostref"
 	"hiops/internal/store"
 )
 
@@ -25,32 +26,88 @@ type NodeCheck struct {
 
 // QueueNodeCheckTx 登记一次节点检查，返回目标编号。节点下次轮询时领取。
 func QueueNodeCheckTx(ctx context.Context, tx *sql.Tx, c NodeCheck) (string, error) {
-	params, err := json.Marshal(c.Work)
+	ids, err := queueNodeChecksTx(ctx, tx, []NodeCheck{c})
 	if err != nil {
 		return "", err
 	}
-	job, task, target := store.UID(), store.UID(), store.UID()
-	for _, step := range []struct {
-		query string
-		args  []any
-	}{
-		{`INSERT INTO ops_jobs(job_oid,job_name,appid,job_group,status,content,timeout,apply_type,four_name,created_by,last_updated_by,created_date,last_updated_date,start_time)
- VALUES($1,$2,$3,'runscript','running',$4,$5,1,$6,$7,$7,clock_timestamp(),clock_timestamp(),clock_timestamp())`,
-			[]any{job, c.Name, c.App, string(params), c.Work.Timeout, c.Parent, c.Actor}},
-		{`INSERT INTO ops_basic_jobs(job,kind,parameters,requester,request_key,fingerprint,deadline)
- VALUES($1,'runscript',$2,$3,NULL,$4,clock_timestamp()+make_interval(secs=>$5))`,
-			[]any{job, string(params), c.Actor, ServiceCheckFingerprintPrefix + c.Origin, c.Deadline.Seconds()}},
-		{`INSERT INTO ops_tasks(id,job_oid,status,task_type,order_by_task,timeout_second,created_date)
- VALUES($1,$2,'new','runscript',1,$3,clock_timestamp())`, []any{task, job, c.Work.Timeout}},
-		{`INSERT INTO ops_task_hosts(task_oid,host_name) VALUES($1,$2)`, []any{task, c.HostName}},
-		{`INSERT INTO ops_basic_targets(id,job,task,node_id,node_name,address,environment,credential_hash,ordinal,status)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8,1,'queued')`, []any{target, job, task, c.NodeID, c.HostName, c.Address, c.Zone, c.KeyHash}},
-	} {
-		if _, err := tx.ExecContext(ctx, step.query, step.args...); err != nil {
-			return "", err
-		}
+	return ids[0], nil
+}
+
+// 批量登记同一轮巡检。每个节点仍有独立的作业、超时与指纹，某个节点失败
+// 不影响其他节点领取。用事先生成的编号关联各表，不依赖 RETURNING 返回顺序。
+func queueNodeChecksTx(ctx context.Context, tx *sql.Tx, checks []NodeCheck) ([]string, error) {
+	if len(checks) == 0 {
+		return nil, nil
 	}
-	return target, nil
+	type row struct {
+		Job         string  `json:"job"`
+		Task        string  `json:"task"`
+		Target      string  `json:"target"`
+		App         string  `json:"app"`
+		Name        string  `json:"name"`
+		Actor       string  `json:"actor"`
+		Parent      string  `json:"parent"`
+		Fingerprint string  `json:"fingerprint"`
+		Params      string  `json:"params"`
+		Timeout     int     `json:"timeout"`
+		Seconds     float64 `json:"seconds"`
+		Node        string  `json:"node"`
+		Host        string  `json:"host"`
+		Address     string  `json:"address"`
+		Zone        string  `json:"zone"`
+		KeyHash     string  `json:"key_hash"`
+	}
+	rows := make([]row, len(checks))
+	ids := make([]string, len(checks))
+	for i, c := range checks {
+		params, err := json.Marshal(c.Work)
+		if err != nil {
+			return nil, err
+		}
+		ids[i] = store.UID()
+		rows[i] = row{Job: store.UID(), Task: store.UID(), Target: ids[i], App: c.App, Name: c.Name,
+			Actor: c.Actor, Parent: c.Parent, Fingerprint: ServiceCheckFingerprintPrefix + c.Origin,
+			Params: string(params), Timeout: c.Work.Timeout, Seconds: c.Deadline.Seconds(),
+			Node: c.NodeID, Host: c.HostName, Address: c.Address, Zone: c.Zone, KeyHash: c.KeyHash}
+	}
+	data, err := json.Marshal(rows)
+	if err != nil {
+		return nil, err
+	}
+	res, err := tx.ExecContext(ctx, `WITH checks AS (
+ SELECT * FROM jsonb_to_recordset($1::jsonb) AS c(
+   job text,task text,target text,app text,name text,actor text,parent text,fingerprint text,
+   params text,timeout int,seconds double precision,node text,host text,address text,zone text,key_hash text)
+), jobs AS (
+ INSERT INTO ops_jobs(job_oid,job_name,appid,job_group,status,content,timeout,apply_type,four_name,created_by,last_updated_by,created_date,last_updated_date,start_time)
+ SELECT job,name,app,'runscript','running',params,timeout,1,parent,actor,actor,clock_timestamp(),clock_timestamp(),clock_timestamp()
+ FROM checks RETURNING job_oid
+), basic AS (
+ INSERT INTO ops_basic_jobs(job,kind,parameters,requester,request_key,fingerprint,deadline)
+ SELECT job,'runscript',params::jsonb,actor,NULL,fingerprint,clock_timestamp()+make_interval(secs=>seconds)
+ FROM checks JOIN jobs ON job_oid=job RETURNING job
+), tasks AS (
+ INSERT INTO ops_tasks(id,job_oid,status,task_type,order_by_task,timeout_second,created_date)
+ SELECT task,job,'new','runscript',1,timeout,clock_timestamp()
+ FROM checks JOIN basic USING(job) RETURNING id
+), hosts AS (
+ INSERT INTO ops_task_hosts(task_oid,host_name)
+ SELECT task,host FROM checks JOIN tasks ON id=task RETURNING task_oid
+)
+ INSERT INTO ops_basic_targets(id,job,task,node_id,node_name,address,environment,credential_hash,ordinal,status)
+ SELECT target,job,task,node,host,address,zone,key_hash,1,'queued'
+ FROM checks JOIN hosts ON task_oid=task`, string(data))
+	if err != nil {
+		return nil, err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return nil, err
+	}
+	if n != int64(len(checks)) {
+		return nil, errors.New("未能登记全部节点检查")
+	}
+	return ids, nil
 }
 
 const nodeFilePoll = 250 * time.Millisecond
@@ -67,13 +124,10 @@ func CheckNodeFiles(ctx context.Context, db *sql.DB, env, app string, nodes []st
 		return nil, err
 	}
 	targets := make([]string, 0, len(queued))
-	for target := range queued {
-		targets = append(targets, target)
-	}
 	answers := map[string]agentproto.ServiceCheckResult{}
 	timer := time.NewTicker(nodeFilePoll)
 	defer timer.Stop()
-	for len(answers) < len(queued) {
+	for len(queued) > 0 {
 		select {
 		case <-ctx.Done():
 			// 到时间就用已有的回答，调用方自己被取消才算失败。
@@ -82,6 +136,10 @@ func CheckNodeFiles(ctx context.Context, db *sql.DB, env, app string, nodes []st
 			}
 			return nil, ctx.Err()
 		case <-timer.C:
+		}
+		targets = targets[:0]
+		for target := range queued {
+			targets = append(targets, target)
 		}
 		rows, err := db.QueryContext(ctx, `SELECT id,coalesce(receipt::text,'') FROM ops_basic_targets WHERE id=ANY($1) AND status NOT IN ('queued','running')`, pq.Array(targets))
 		if err != nil {
@@ -101,6 +159,7 @@ func CheckNodeFiles(ctx context.Context, db *sql.DB, env, app string, nodes []st
 				result.ServiceCheck = &agentproto.ServiceCheckResult{Message: result.Message}
 			}
 			answers[queued[target]] = *result.ServiceCheck
+			delete(queued, target)
 		}
 		if closed := errors.Join(err, rows.Err(), rows.Close()); closed != nil {
 			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
@@ -118,8 +177,9 @@ func queueNodeFiles(ctx context.Context, db *sql.DB, env, app string, nodes []st
 		return nil, err
 	}
 	defer tx.Rollback()
-	rows, err := tx.QueryContext(ctx, `SELECT id,name,coalesce(address,''),environment,token_hash FROM node_agents
- WHERE project_id=$1 AND id=ANY($2) AND disabled_at IS NULL AND retired_at IS NULL ORDER BY id FOR SHARE`, env, pq.Array(nodes))
+	rows, err := tx.QueryContext(ctx, `SELECT n.id,n.name,coalesce(n.address,''),n.environment,n.token_hash FROM node_agents n
+ WHERE n.project_id=$1 AND n.id=ANY($2) AND n.disabled_at IS NULL AND n.token_hash<>''
+ AND NOT `+hostref.NodeRetired("n")+` ORDER BY n.id FOR SHARE OF n`, env, pq.Array(nodes))
 	if err != nil {
 		return nil, err
 	}
@@ -137,13 +197,13 @@ func queueNodeFiles(ctx context.Context, db *sql.DB, env, app string, nodes []st
 	if err = errors.Join(rows.Err(), rows.Close()); err != nil {
 		return nil, err
 	}
-	queued := map[string]string{}
-	for _, c := range checks {
-		target, err := QueueNodeCheckTx(ctx, tx, c)
-		if err != nil {
-			return nil, err
-		}
-		queued[target] = c.NodeID
+	ids, err := queueNodeChecksTx(ctx, tx, checks)
+	if err != nil {
+		return nil, err
+	}
+	queued := make(map[string]string, len(ids))
+	for i, id := range ids {
+		queued[id] = checks[i].NodeID
 	}
 	return queued, tx.Commit()
 }
