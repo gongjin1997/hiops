@@ -274,6 +274,9 @@ func (c *apiConn) QueryContext(_ context.Context, q string, args []driver.NamedV
 			return singleAPI(r.ID)
 		}
 		return none, nil
+	case has("WITH released AS (") && has("DELETE FROM exec_target_locks"):
+		// API steps have no instance locks. Still require the correct owner.
+		return singleAPI(arg(1) == r.ID)
 	case has("SELECT env_id FROM exec_runs"):
 		return singleAPI(r.EnvID)
 	// A fresh insert returns the same columns as a later read.
@@ -364,14 +367,34 @@ func (c *apiConn) ExecContext(_ context.Context, q string, args []driver.NamedVa
 	case has("UPDATE exec_runs SET error_count=0"):
 		// P-09: a clean pass resets the consecutive internal-error count; the
 		// synthetic run never records errors, so there is nothing to reset.
-	case has("UPDATE exec_runs SET status"):
+	case has("UPDATE exec_runs SET status=$4") && has("INSERT INTO exec_events"):
+		if r.ID != str(1) || r.EnvID != str(2) || r.Status != str(3) {
+			return driver.RowsAffected(0), nil
+		}
+		r.Status = str(4)
+		c.events = append(c.events, str(7))
+	case has("UPDATE exec_runs SET status=$2,due="), has("UPDATE exec_runs SET status=$2,error_count=0"):
+		if r.ID != str(1) || r.Status != str(5) {
+			return driver.RowsAffected(0), nil
+		}
 		r.Status = str(2)
-	case has("UPDATE exec_steps SET status"):
-		for i, s := range r.Steps {
-			if s.ID == str(1) {
-				r.Steps[i].Status = str(2)
+	case has("UPDATE exec_steps SET status=$4") && has("INSERT INTO exec_events"):
+		for i, st := range r.Steps {
+			if st.ID == str(1) && r.ID == str(2) && st.Status == str(3) && r.EnvID == str(7) {
+				r.Steps[i].Status = str(4)
+				c.events = append(c.events, str(8))
+				return driver.RowsAffected(1), nil
 			}
 		}
+		return driver.RowsAffected(0), nil
+	case has("UPDATE exec_steps SET status=$2,") && has("WHERE id=$1 AND run_id=$4"):
+		for i, st := range r.Steps {
+			if st.ID == str(1) && r.ID == str(4) {
+				r.Steps[i].Status = str(2)
+				return driver.RowsAffected(1), nil
+			}
+		}
+		return driver.RowsAffected(0), nil
 	case has("UPDATE exec_targets"):
 		for i, s := range r.Steps {
 			for j, old := range s.Targets {
@@ -402,7 +425,7 @@ func (c *apiConn) ExecContext(_ context.Context, q string, args []driver.NamedVa
 		}
 	case has("INSERT INTO exec_events"):
 		c.events = append(c.events, str(7))
-	case has("pg_advisory_xact_lock"), has("SET LOCAL search_path"), has("set_config('search_path"), has("exec_attempts"), has("DELETE FROM exec_target_locks"), has("audit_"):
+	case has("pg_advisory_xact_lock"), has("SET LOCAL search_path"), has("set_config('search_path"), has("exec_attempts"), has("audit_"):
 	default:
 		c.t.Errorf("unhandled synthetic write %.52s", q)
 		return nil, errors.New("unexpected statement")
