@@ -422,7 +422,7 @@ describe('预检的独立状态和豁免', () => {
       .mockResolvedValueOnce(Response.json(run(versionA)))
       .mockResolvedValueOnce(Response.json(run(versionB, [warning])))
     mount(data)
-    expect(screen.getByText(/可以逐项豁免，理由选填/)).toBeTruthy()
+    expect(screen.getByText(/节点离线问题可按提示逐项豁免/)).toBeTruthy()
     const b = panel(/1\.1/)
     expect(await b.findByText(/erp-02正在维护/)).toBeTruthy()
     expect(b.getByText('主机维护')).toBeTruthy()
