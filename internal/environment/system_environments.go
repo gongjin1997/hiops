@@ -242,7 +242,7 @@ func (s *Service) listEnvironments(w http.ResponseWriter, r *http.Request) {
 	}
 	rows, err := s.DB.QueryContext(r.Context(), accessibleEnvironments, actor.ID, environmentSessionKey(r), s.LegacyProject())
 	if err != nil {
-		httpx.InternalError(w, err)
+		httpx.ReadError(w, r, err)
 		return
 	}
 	defer rows.Close()
@@ -250,14 +250,14 @@ func (s *Service) listEnvironments(w http.ResponseWriter, r *http.Request) {
 	for rows.Next() {
 		v, err := s.scanEnvironment(rows)
 		if err != nil {
-			httpx.InternalError(w, err)
+			httpx.ReadError(w, r, err)
 			return
 		}
 		v.Selected = len(out) == 0
 		out = append(out, v)
 	}
 	if err = rows.Err(); err != nil {
-		httpx.InternalError(w, err)
+		httpx.ReadError(w, r, err)
 		return
 	}
 	httpx.WriteJSON(w, 200, out)

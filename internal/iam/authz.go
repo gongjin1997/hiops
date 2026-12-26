@@ -421,7 +421,7 @@ func (s *Service) EnforcePasswordGate(w http.ResponseWriter, r *http.Request, ac
 	}
 	blocked, err := s.PasswordGateRequired(r.Context(), actor.ID)
 	if err != nil {
-		httpx.InternalError(w, err)
+		httpx.ReadError(w, r, err)
 		return false
 	}
 	if blocked {
@@ -451,7 +451,7 @@ func (s *Service) AuthorizeMiddleware(spec httpx.RouteSpec, next http.HandlerFun
 				return
 			}
 			if err != nil {
-				httpx.InternalError(w, err)
+				httpx.ReadError(w, r, err)
 				return
 			}
 			if bt.OwnerType != iamperm.SubjectUser {
@@ -529,7 +529,7 @@ func (s *Service) AuthorizeMiddleware(spec httpx.RouteSpec, next http.HandlerFun
 			if routeLevel < iamperm.LevelPlatform {
 				maxLv, hasAny, err := userMaxEnvLevel(r.Context(), s.DB, actor.ID)
 				if err != nil {
-					httpx.InternalError(w, err)
+					httpx.ReadError(w, r, err)
 					return
 				}
 				if iamperm.Decide(false, maxLv, hasAny, routeLevel) {
@@ -583,7 +583,7 @@ func (s *Service) AuthorizeMiddleware(spec httpx.RouteSpec, next http.HandlerFun
 			if spec.PlatformPermission == "" {
 				var envExists bool
 				if err := s.DB.QueryRowContext(r.Context(), `SELECT EXISTS(SELECT 1 FROM env_environments WHERE id=$1 AND deleted_at IS NULL)`, envID).Scan(&envExists); err != nil {
-					httpx.InternalError(w, err)
+					httpx.ReadError(w, r, err)
 					return
 				}
 				if !envExists {
@@ -614,7 +614,7 @@ func (s *Service) AuthorizeMiddleware(spec httpx.RouteSpec, next http.HandlerFun
 
 		memberLv, hasMember, err := liveUserEnvLevel(r.Context(), s.DB, envID, actor.ID)
 		if err != nil {
-			httpx.InternalError(w, err)
+			httpx.ReadError(w, r, err)
 			return
 		}
 		if !hasMember {

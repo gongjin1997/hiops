@@ -189,7 +189,7 @@ func (s *Service) Actor(w http.ResponseWriter, r *http.Request) (httpx.Actor, bo
 		return httpx.Actor{}, false
 	}
 	if err != nil {
-		httpx.InternalError(w, err)
+		httpx.ReadError(w, r, err)
 		return httpx.Actor{}, false
 	}
 	return a, true

@@ -1,6 +1,7 @@
 package httpx
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
@@ -9,6 +10,8 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
+
+	"github.com/lib/pq"
 )
 
 // Canonical /api/v1 error codes (方案 3.4, P5-01).
@@ -281,6 +284,20 @@ func SetRequestID(dst, src http.Header) string {
 // Even formatting an error can expose database values or request contents.
 func InternalError(w http.ResponseWriter, err error) {
 	writeInternalError(w, ErrCodeInternal, err)
+}
+
+// ReadError handles failed reads for an HTTP request. Leaving a page can
+// cancel both the GET and its database query. lib/pq reports SQLSTATE 57014
+// if PostgreSQL sees that cancellation first. A live request, a deadline,
+// a failed write or an unrelated database error still needs a failure ID.
+func ReadError(w http.ResponseWriter, r *http.Request, err error) {
+	if r.Method == http.MethodGet && r.Context().Err() == context.Canceled {
+		var pg *pq.Error
+		if errors.Is(err, context.Canceled) || errors.As(err, &pg) && pg.Code == "57014" {
+			return
+		}
+	}
+	InternalError(w, err)
 }
 
 func writeInternalError(w http.ResponseWriter, code string, err error) {

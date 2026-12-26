@@ -2,6 +2,7 @@ package httpx_test
 
 import (
 	"bytes"
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -15,6 +16,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/lib/pq"
 
 	"hiops/internal/audit"
 	"hiops/internal/httpx"
@@ -103,6 +106,42 @@ func TestE02InternalError(t *testing.T) {
 			}
 			httpx.InternalError(rec, errors.New("SYNTHETIC_DATABASE\nSYNTHETIC_PRIVATE"))
 			checkFailure(t, rec, dst, tc.want, httpx.ErrCodeInternal)
+		})
+	}
+}
+
+func TestReadErrorCanceledRequest(t *testing.T) {
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+	expired, done := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
+	defer done()
+	queryCanceled := fmt.Errorf("query: %w", &pq.Error{Code: "57014", Message: "SYNTHETIC_PRIVATE"})
+	for _, tc := range []struct {
+		name, method string
+		ctx          context.Context
+		err          error
+		disconnected bool
+	}{
+		{"left page", "GET", canceled, fmt.Errorf("rows: %w", context.Canceled), true},
+		{"query canceled during navigation", "GET", canceled, queryCanceled, true},
+		{"live request", "GET", t.Context(), context.Canceled, false},
+		{"database timeout", "GET", t.Context(), queryCanceled, false},
+		{"request deadline", "GET", expired, queryCanceled, false},
+		{"storage failure", "GET", canceled, &pq.Error{Code: "58030", Message: "SYNTHETIC_PRIVATE"}, false},
+		{"mutation", "POST", canceled, context.Canceled, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dst := captureFailures(t)
+			rec := httptest.NewRecorder()
+			r := httptest.NewRequestWithContext(tc.ctx, tc.method, "/api/v1/environments", nil)
+			httpx.ReadError(rec, r, tc.err)
+			if tc.disconnected {
+				if rec.Body.Len() != 0 || rec.Header().Get(correlationHeader) != "" || dst.Len() != 0 {
+					t.Fatal("disconnected reader generated an internal failure")
+				}
+				return
+			}
+			checkFailure(t, rec, dst, "", httpx.ErrCodeInternal)
 		})
 	}
 }
