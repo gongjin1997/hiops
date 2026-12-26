@@ -7,9 +7,10 @@ import (
 	"database/sql"
 	"errors"
 	"net/http"
-
 	"sync"
 	"time"
+
+	"github.com/lib/pq"
 
 	"hiops/internal/agentproto"
 	"hiops/internal/environment/filestore"
@@ -102,6 +103,7 @@ func Scoped(ctx context.Context, tx *sql.Tx, env string, fn func() error) error 
 type Plan struct {
 	Collection    *agentproto.CollectionOptions `json:"collection,omitempty"`
 	DirectoryHash string                        `json:"directoryHash,omitempty"`
+	nodes         map[string]string             // node IDs pinned by Check, never supplied in JSON
 	storage       filestore.Ref                 // resolved inside the admission transaction, never from JSON
 	Hosts         []string                      `json:"hosts"`
 	Path          string                        `json:"path"`
@@ -170,17 +172,22 @@ func (p *Plan) Check(ctx context.Context, tx *sql.Tx, env, actor, key string, fi
 		if err != nil {
 			return err
 		}
+		ids := make([]string, len(targets))
+		for i, target := range targets {
+			ids[i] = target.NodeID
+		}
+		var online int
+		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM node_agents WHERE project_id=$1 AND id=ANY($2)
+ AND last_seen>statement_timestamp()-`+agentproto.OnlineWindowSQL, env, pq.Array(ids)).Scan(&online); err != nil {
+			return err
+		}
+		if online != len(targets) {
+			fields.Add("hosts", "所选节点当前不在线")
+			return nil
+		}
+		p.nodes = make(map[string]string, len(targets))
 		p.Users = make(map[string]string, len(targets))
 		for _, node := range targets {
-			var online bool
-			err := tx.QueryRowContext(ctx, `SELECT coalesce(last_seen>clock_timestamp()-`+agentproto.OnlineWindowSQL+`,false) FROM node_agents WHERE project_id=$1 AND id=$2`, env, node.NodeID).Scan(&online)
-			if err != nil {
-				return err
-			}
-			if !online {
-				fields.Add("hosts", "所选节点当前不在线")
-				return nil
-			}
 			app, user := available(env, node.NodeID, node.CredentialHash, p.Collection != nil)
 			if app == "" && p.Collection != nil {
 				return ErrOptions
@@ -189,6 +196,7 @@ func (p *Plan) Check(ctx context.Context, tx *sql.Tx, env, actor, key string, fi
 				return ErrDenied
 			}
 			p.App = app
+			p.nodes[node.HostName] = node.NodeID
 			p.Users[node.HostName] = user
 		}
 		if err := authorized(ctx, tx, env, actor, *p); err != nil {

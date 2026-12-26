@@ -308,6 +308,13 @@ func TestOpsCollectPeerFilesPostgres(t *testing.T) {
 	h.UseCollectionStore()
 	a, b := newPeer(t, h, "sample-one"), newPeer(t, h, "sample-two")
 	run := peerRun(t, h, a.host, b.host)
+	for _, target := range run.Steps[0].Targets {
+		want := map[string]string{a.host: a.client.Opts.NodeID, b.host: b.client.Opts.NodeID}
+		var node string
+		if err := h.EnvDB().QueryRow(`SELECT node_id FROM ops_basic_targets WHERE id=$1`, target.ID).Scan(&node); err != nil || node != want[target.TargetKey] {
+			t.Fatalf("wrong node for %s: %s %v", target.TargetKey, node, err)
+		}
+	}
 	files := map[string][]byte{a.host: []byte("private-marker-a\x00\n"), b.host: []byte("private-marker-b\x00\n")}
 	for _, p := range []*collectionPeer{a, b} {
 		w := p.claim(t)

@@ -89,6 +89,10 @@ func (Executor) ExpandTargets(ctx context.Context, r execution.ExpandRequest) ([
 // One existing pushfile job per target. Enqueue and execution admission share
 // a transaction. A job cannot be claimed until the kernel dispatches it.
 func (p Plan) enqueue(ctx context.Context, tx *sql.Tx, run execution.Run, t execution.Target) error {
+	nodeID := p.nodes[t.TargetKey]
+	if nodeID == "" {
+		return ErrDenied
+	}
 	job, task := store.UID(), store.UID()
 	loc := location{Ref: p.storage, Object: "collect/" + store.UID()}
 	pin := loc.pin(run.EnvID, job, t.ID)
@@ -126,7 +130,7 @@ func (p Plan) enqueue(ctx context.Context, tx *sql.Tx, run execution.Run, t exec
 	var id string
 	return tx.QueryRowContext(ctx, `INSERT INTO ops_basic_targets(id,job,task,node_id,node_name,address,environment,credential_hash,ordinal,status,transport)
  SELECT $1,$2,$3,id,name,address,environment,token_hash,1,'queued','agent' FROM node_agents
- WHERE project_id=$4 AND name=$5 AND disabled_at IS NULL AND retired_at IS NULL RETURNING id`, t.ID, job, task, run.EnvID, t.TargetKey).Scan(&id)
+ WHERE project_id=$4 AND name=$5 AND id=$6 AND disabled_at IS NULL AND retired_at IS NULL RETURNING id`, t.ID, job, task, run.EnvID, t.TargetKey, nodeID).Scan(&id)
 }
 
 func (e Executor) Dispatch(_ context.Context, r execution.DispatchRequest) (execution.DispatchResult, error) {
