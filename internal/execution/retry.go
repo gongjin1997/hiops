@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"time"
 
@@ -134,12 +135,15 @@ func updateRetryMembers(ctx context.Context, tx *sql.Tx, runID string, ids []str
 // lock, so checking just the terminal run status is insufficient.
 func sameRetryObservation(before, locked Run) bool {
 	if before.ID != locked.ID || before.EnvID != locked.EnvID || before.Status != locked.Status ||
-		!before.UpdatedAt.Equal(locked.UpdatedAt) || len(before.Steps) != len(locked.Steps) {
+		before.Kind != locked.Kind || before.SourceRef != locked.SourceRef || before.ServiceName != locked.ServiceName ||
+		before.Actor != locked.Actor || before.ActorType != locked.ActorType || before.Policy != locked.Policy ||
+		!bytes.Equal(before.Inputs, locked.Inputs) || !before.UpdatedAt.Equal(locked.UpdatedAt) || len(before.Steps) != len(locked.Steps) {
 		return false
 	}
 	for i := range before.Steps {
 		a, b := &before.Steps[i], &locked.Steps[i]
 		if a.ID != b.ID || a.StepKey != b.StepKey || a.Status != b.Status || a.ExecutorType != b.ExecutorType ||
+			a.Position != b.Position || !reflect.DeepEqual(a.Policy, b.Policy) ||
 			!a.UpdatedAt.Equal(b.UpdatedAt) || !slices.Equal(a.DependsOn, b.DependsOn) ||
 			!bytes.Equal(a.Input, b.Input) || len(a.Targets) != len(b.Targets) {
 			return false
@@ -147,7 +151,8 @@ func sameRetryObservation(before, locked Run) bool {
 		for j := range a.Targets {
 			x, y := &a.Targets[j], &b.Targets[j]
 			if x.ID != y.ID || x.Status != y.Status || x.AttemptCount != y.AttemptCount || x.ExternalRef != y.ExternalRef ||
-				x.TargetKind != y.TargetKind || x.TargetKey != y.TargetKey || !x.UpdatedAt.Equal(y.UpdatedAt) || !bytes.Equal(x.Receipt, y.Receipt) {
+				x.TargetKind != y.TargetKind || x.TargetKey != y.TargetKey || x.ServiceName != y.ServiceName ||
+				x.BatchIndex != y.BatchIndex || x.Ordinal != y.Ordinal || x.MaxAttempts != y.MaxAttempts || !x.UpdatedAt.Equal(y.UpdatedAt) || !bytes.Equal(x.Receipt, y.Receipt) {
 				return false
 			}
 		}
@@ -164,6 +169,15 @@ func (s *Service) RetryRun(ctx context.Context, envID, runID string, in Resoluti
 	if err != nil {
 		return Run{}, err
 	}
+	return s.RetryObservedRun(ctx, cur, in)
+}
+
+// RetryObservedRun binds any deployment availability or ownership checks to
+// the exact run they examined. Callers pass a server-side GetRun snapshot,
+// never a request body. Probe external jobs outside the run lock, then
+// revalidate the same selection, inputs and attempts under the lock.
+func (s *Service) RetryObservedRun(ctx context.Context, cur Run, in ResolutionInput) (Run, error) {
+	envID, runID := cur.EnvID, cur.ID
 	if cur.Kind == KindOpsJob && isFileCollection(cur) {
 		return Run{}, httpx.Rejection("文件收集请重新选择目标并确认授权后新建作业")
 	}
@@ -206,7 +220,7 @@ func (s *Service) RetryRun(ctx context.Context, envID, runID string, in Resoluti
 				if hoststep.Fields(st.ExecutorType) != nil && (qErr != nil || qRes.Status == StatusSucceeded) {
 					return Run{}, httpx.Rejection("请核对主机操作原回执，不能重复执行")
 				}
-				if qErr != nil {
+				if qErr != nil || (qRes.Done && !IsTerminalStatus(qRes.Status)) {
 					return Run{}, ErrRetryProbeFailed
 				}
 				if !qRes.Done {

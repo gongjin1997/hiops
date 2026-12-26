@@ -45,6 +45,14 @@ func TestRetryRejectsChangedObservationPostgres(t *testing.T) {
 		{"unconfirmed", "UPDATE exec_targets SET status='unconfirmed' WHERE run_id=$1"},
 		{"new attempt", "UPDATE exec_targets SET attempt_count=attempt_count+1 WHERE run_id=$1"},
 		{"new external work", "UPDATE exec_targets SET external_ref='job-2' WHERE run_id=$1"},
+		{"source", "UPDATE exec_runs SET source_ref='changed' WHERE id=$1"},
+		{"actor", "UPDATE exec_runs SET actor='other' WHERE id=$1"},
+		{"service", "UPDATE exec_runs SET service_name='changed' WHERE id=$1"},
+		{"new budget", "UPDATE exec_runs SET policy_json='{\"overallTimeoutSeconds\":5}' WHERE id=$1"},
+		{"new step policy", "UPDATE exec_steps SET policy_json='{\"batchSize\":1}' WHERE run_id=$1"},
+		{"different lock", "UPDATE exec_targets SET service_name='changed' WHERE run_id=$1"},
+		{"different batch", "UPDATE exec_targets SET batch_index=batch_index+1 WHERE run_id=$1"},
+		{"different retry limit", "UPDATE exec_targets SET max_attempts=max_attempts+1 WHERE run_id=$1"},
 		{"external query unavailable", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -75,6 +83,78 @@ func TestRetryRejectsChangedObservationPostgres(t *testing.T) {
  (SELECT count(*) FROM exec_targets WHERE run_id=$1 AND (status='pending' OR external_ref=''))`, run.ID).
 				Scan(&events, &locks, &resets); err != nil || events+locks+resets != 0 {
 				t.Fatalf("rejected retry changed state: events=%d locks=%d resets=%d err=%v", events, locks, resets, err)
+			}
+		})
+	}
+}
+
+func TestRetryRequiresTerminalProbePostgres(t *testing.T) {
+	for _, status := range []string{"", "unknown", execution.StatusRunning, execution.StatusPending, execution.StatusUnconfirmed, execution.StatusManualIntervention, execution.StatusFailed, execution.StatusCancelled} {
+		t.Run(status, func(t *testing.T) {
+			s, run := failedProbeRun(t)
+			retrySQL(t, s, "UPDATE exec_targets SET external_ref='job-1' WHERE run_id=$1", run.ID)
+			calls := 0
+			s.Registry.MustRegister(&customProbeExecutor{typ: "admissionProbe", hosts: true, qHook: func(q execution.QueryRequest) (execution.QueryResult, error) {
+				calls++
+				return execution.QueryResult{Done: true, Status: status}, nil
+			}})
+			_, err := s.RetryRun(t.Context(), run.EnvID, run.ID, execution.ResolutionInput{})
+			if calls != 1 {
+				t.Fatalf("queries=%d", calls)
+			}
+			if execution.IsTerminalStatus(status) {
+				if err != nil || resolutionLocks(t, s, run.ID) != 1 {
+					t.Fatalf("retry refused: %v", err)
+				}
+				return
+			}
+			if !errors.Is(err, execution.ErrRetryProbeFailed) {
+				t.Fatalf("accepted ambiguous status %q: %v", status, err)
+			}
+			latest, err := s.GetRun(t.Context(), run.EnvID, run.ID)
+			if err != nil || latest.Status != execution.StatusFailed || latest.Steps[0].Targets[0].ExternalRef != "job-1" || resolutionLocks(t, s, run.ID) != 0 {
+				t.Fatalf("probe changed the run, status=%s err=%v", latest.Status, err)
+			}
+		})
+	}
+}
+
+// Availability is computed from a server-side snapshot before RetryRun
+// takes its per-run lock. The eligibility set must not grow in between.
+func TestRetryCheckedSnapshotPostgres(t *testing.T) {
+	for _, mode := range []string{"unchanged", "new failed step", "different input"} {
+		t.Run(mode, func(t *testing.T) {
+			s, run := failedProbeRun(t, dependencyProbe(t, "first"), dependencyProbe(t, "other"))
+			retrySQL(t, s, "UPDATE exec_steps SET status='succeeded' WHERE run_id=$1 AND step_key='other'", run.ID)
+			retrySQL(t, s, "UPDATE exec_targets SET status='succeeded' WHERE run_id=$1 AND target_key='other'", run.ID)
+			checked, err := s.GetRun(t.Context(), run.EnvID, run.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			selected := execution.RetryStepIDs(checked, "")
+			if len(selected) != 1 || !selected[checked.Steps[0].ID] {
+				t.Fatal("unexpected initial selection")
+			}
+			switch mode {
+			case "new failed step":
+				retrySQL(t, s, "UPDATE exec_steps SET status='failed' WHERE run_id=$1 AND step_key='other'", run.ID)
+				retrySQL(t, s, "UPDATE exec_targets SET status='failed' WHERE run_id=$1 AND target_key='other'", run.ID)
+			case "different input":
+				retrySQL(t, s, `UPDATE exec_steps SET input_json='{"hosts":["new"]}' WHERE run_id=$1 AND step_key='first'`, run.ID)
+			}
+			got, err := s.RetryObservedRun(t.Context(), checked, execution.ResolutionInput{})
+			if mode == "unchanged" {
+				if err != nil || got.Status != execution.StatusRunning || got.Steps[1].Status != execution.StatusSucceeded || resolutionLocks(t, s, run.ID) != 1 {
+					t.Fatalf("retry run=%s err=%v", got.Status, err)
+				}
+				return
+			}
+			if !errors.Is(err, execution.ErrRetryStateChanged) || resolutionLocks(t, s, run.ID) != 0 {
+				t.Fatalf("changed run accepted: status=%s err=%v", got.Status, err)
+			}
+			var retried int
+			if err := s.DB.QueryRowContext(t.Context(), "SELECT count(*) FROM exec_events WHERE run_id=$1 AND event_type='run.retried'", run.ID).Scan(&retried); err != nil || retried != 0 {
+				t.Fatalf("retry events=%d err=%v", retried, err)
 			}
 		})
 	}

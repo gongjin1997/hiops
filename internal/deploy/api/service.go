@@ -1859,7 +1859,7 @@ func (s *Service) handleStackAction(w http.ResponseWriter, r *http.Request) {
 			httpx.FailFields(w, fields)
 			return
 		}
-		run, err = s.ExecutionService.RetryRun(r.Context(), envID, st.ExecutionRunID, in)
+		run, err = s.ExecutionService.RetryObservedRun(r.Context(), current, in)
 		if err == nil {
 			_, _ = s.ExecutionService.AdvanceRun(r.Context(), run.ID)
 			run, _ = s.ExecutionService.GetRun(r.Context(), envID, run.ID)
