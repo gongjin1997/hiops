@@ -246,6 +246,15 @@ func (c *apiConn) QueryContext(_ context.Context, q string, args []driver.NamedV
 			return none, nil
 		}
 		return singleAPI(target.Status)
+	case has("SELECT t.status, t.external_ref, r.status, t.deadline, r.deadline"):
+		for _, step := range r.Steps {
+			for _, target := range step.Targets {
+				if target.ID == arg(1) && int64(target.AttemptCount) == arg(2) && r.ID == arg(3) && step.ID == arg(4) {
+					return singleAPI(target.Status, target.ExternalRef, r.Status, nil, nil)
+				}
+			}
+		}
+		return none, nil
 	case has("SELECT status, external_ref FROM exec_targets WHERE id=$1 AND attempt_count=$2"):
 		if len(r.Steps) == 0 {
 			return none, nil

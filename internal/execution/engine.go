@@ -681,10 +681,12 @@ func (s *Service) AdvanceRun(ctx context.Context, runID string) (bool, error) {
 					tgt.Status = StatusUnconfirmed
 					stateChanged = true
 					_ = appendEventTx(ctx, tx, runID, run.EnvID, st.ID, tgt.ID, "target.unconfirmed", StatusUnconfirmed, "等待超时转待核对（不取消其他目标）", nil)
-					queries = append(queries, queryWork{step: *st, target: *tgt, exec: exec, envID: run.EnvID, actor: run.Actor})
-					continue
 				}
-				queries = append(queries, queryWork{step: *st, target: *tgt, exec: exec, envID: run.EnvID, actor: run.Actor})
+				// Another worker may still be dispatching. Without a reference
+				// there is no asynchronous job we can safely query.
+				if tgt.ExternalRef != "" {
+					queries = append(queries, queryWork{step: *st, target: *tgt, exec: exec, envID: run.EnvID, actor: run.Actor})
+				}
 
 			case StatusUnconfirmed:
 				if tgt.ExternalRef != "" {
@@ -761,8 +763,10 @@ func (s *Service) AdvanceRun(ctx context.Context, runID string) (bool, error) {
 
 	var dOutcomes []dispatchOutcome
 	for _, w := range dispatches {
-		res, err := w.exec.Dispatch(ctx, w.req)
-		dOutcomes = append(dOutcomes, dispatchOutcome{work: w, res: res, err: err})
+		res, err, current := s.dispatchReserved(ctx, w.exec, w.req)
+		if current {
+			dOutcomes = append(dOutcomes, dispatchOutcome{work: w, res: res, err: err})
+		}
 	}
 
 	var qOutcomes []queryOutcome
@@ -1127,7 +1131,7 @@ func isRetryableFailure(tgt Target, pol StepPolicy) bool {
 }
 
 func errMsgIfFailed(st, msg string) string {
-	if st == StatusFailed || st == StatusUnconfirmed || st == StatusManualIntervention {
+	if st == StatusFailed || st == StatusUnconfirmed || st == StatusManualIntervention || st == StatusCancelled {
 		return msg
 	}
 	return ""

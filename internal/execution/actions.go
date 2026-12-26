@@ -86,14 +86,11 @@ func (s *Service) CancelRun(ctx context.Context, envID, runID string, in Resolut
 			if IsTerminalStatus(tgt.Status) {
 				continue
 			}
-			// B20 #1: Dispatched in-flight targets (external_ref != "") transition to unconfirmed
-			// ("已请求停止，等待节点确认") until external cancellation/receipt is confirmed.
-			// P-04: a target whose dispatch is still running here has no external_ref yet. Keep
-			// treating it as in-flight across repeated CancelRun calls while this attempt is still
-			// dispatching, retain its lock, and let Phase 3 send the late Cancel.
-			activeAttempt, hasDisp := s.inflightDispatches.Load(tgt.ID)
-			dispatching := hasDisp && activeAttempt == tgt.AttemptCount && (tgt.Status == StatusRunning || tgt.Status == StatusUnconfirmed)
-			if dispatching || ((tgt.Status == StatusRunning || tgt.Status == StatusUnconfirmed) && tgt.ExternalRef != "") {
+			// Dispatch may belong to a different worker. The durable
+			// attempt, not a local map, determines whether it's safe to
+			// release a lock. The dispatcher will either skip the queued
+			// work or report its real result and send a late Cancel.
+			if (tgt.Status == StatusRunning || tgt.Status == StatusUnconfirmed) && (tgt.AttemptCount > 0 || tgt.ExternalRef != "") {
 				inFlightTargets = append(inFlightTargets, inFlightTarget{id: tgt.ID, stepID: st.ID, attempt: tgt.AttemptCount})
 				inFlightStepIDs[st.ID] = true
 				svc := tgt.ServiceName
