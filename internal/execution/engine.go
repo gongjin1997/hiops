@@ -578,6 +578,7 @@ func (s *Service) AdvanceRun(ctx context.Context, runID string) (bool, error) {
 		}
 
 		start := len(dispatches)
+		var timedOut []string
 		for ti := range st.Targets {
 			tgt := &st.Targets[ti]
 			switch tgt.Status {
@@ -587,12 +588,9 @@ func (s *Service) AdvanceRun(ctx context.Context, runID string) (bool, error) {
 				}
 				// Timeout check -> transition to unconfirmed (Issue 25: do NOT cancel siblings!).
 				if overallExpired || (tgt.Deadline != nil && !now.Before(*tgt.Deadline)) {
-					if _, err := tx.ExecContext(ctx, `UPDATE exec_targets SET status=$2, error_message='等待执行结果超时，已转待核对', updated_at=$3 WHERE id=$1`, tgt.ID, StatusUnconfirmed, now); err != nil {
-						return false, err
-					}
-					tgt.Status = StatusUnconfirmed
+					timedOut = append(timedOut, tgt.ID)
+					tgt.Status, tgt.ErrorMessage, tgt.UpdatedAt = StatusUnconfirmed, timeoutMessage, now
 					stateChanged = true
-					_ = appendEventTx(ctx, tx, runID, run.EnvID, st.ID, tgt.ID, "target.unconfirmed", StatusUnconfirmed, "等待超时转待核对（不取消其他目标）", nil)
 				}
 				// Another worker may still be dispatching. Without a reference
 				// there is no asynchronous job we can safely query.
@@ -623,6 +621,9 @@ func (s *Service) AdvanceRun(ctx context.Context, runID string) (bool, error) {
 				runningCount++
 				stateChanged = true
 			}
+		}
+		if err := timeoutTargetsTx(ctx, tx, runID, runEnvID, timedOut, now); err != nil {
+			return false, err
 		}
 		if err := reserveAttemptsTx(ctx, tx, dispatches[start:], now); err != nil {
 			return false, err

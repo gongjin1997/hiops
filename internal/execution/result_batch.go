@@ -37,9 +37,9 @@ func canBatchDispatch(res DispatchResult) bool {
 	return strings.TrimSpace(res.ExternalRef) != ""
 }
 
-// Only successful completions and accepted jobs on the original running
-// attempts can be written together. A single error, timeout, late cancel
-// or superseded attempt sends the round through per-target reconciliation.
+// Only successful completions and accepted jobs can be written together.
+// A late query must still match the exact external job. A stale dispatch,
+// error or superseded attempt falls back to per-target reconciliation.
 func writeBatchResultsTx(ctx context.Context, tx *sql.Tx, runID, envID string, dispatches []dispatchOutcome, queries []queryOutcome, now time.Time) ([]string, bool, error) {
 	n := len(dispatches) + len(queries)
 	if n < 2 {
@@ -102,12 +102,13 @@ func writeBatchResultsTx(ctx context.Context, tx *sql.Tx, runID, envID string, d
 	// rows, so the ordinary path below can still apply valid late results.
 	var matched, logged int
 	err := tx.QueryRowContext(ctx, `WITH live AS (
- SELECT t.id,t.step_id,t.attempt_count,q.ref,q.state,q.msg,q.receipt,q.output,q.ord
+ SELECT t.id,t.step_id,t.attempt_count,t.status='unconfirmed' AS late,q.ref,q.state,q.msg,q.receipt,q.output,q.ord
  FROM unnest($3::text[],$4::int[],$5::text[],$6::text[],$7::text[],$8::text[],$9::text[])
  WITH ORDINALITY AS q(id,attempt,ref,state,msg,receipt,output,ord)
  JOIN exec_targets t ON t.id=q.id AND t.attempt_count=q.attempt
- WHERE t.run_id=$1 AND t.status='running' AND (q.ord<=$11 OR t.external_ref=q.ref)
-  AND EXISTS(SELECT 1 FROM exec_runs WHERE id=$1 AND status='running')
+ WHERE t.run_id=$1 AND (t.status='running' OR (q.ord>$11 AND t.status='unconfirmed'))
+  AND (q.ord<=$11 OR t.external_ref=q.ref)
+  AND EXISTS(SELECT 1 FROM exec_runs WHERE id=$1 AND status IN ('running','unconfirmed'))
  FOR UPDATE OF t
  ), recorded AS (
  UPDATE exec_attempts a SET status=q.state,message=q.msg,
@@ -116,7 +117,7 @@ func writeBatchResultsTx(ctx context.Context, tx *sql.Tx, runID, envID string, d
   finished_at=CASE WHEN q.state='running' THEN NULL ELSE $10::timestamptz END
  FROM live q WHERE (SELECT count(*) FROM live)=$12
   AND a.target_id=q.id AND a.attempt_no=q.attempt_count AND a.finished_at IS NULL
- RETURNING q.id,q.ref,q.state,q.msg,q.receipt,q.ord,a.output_json,a.finished_at
+ RETURNING q.id,q.late,q.ref,q.state,q.msg,q.receipt,q.ord,a.output_json,a.finished_at
  ), written AS (
  UPDATE exec_targets t SET status=r.state,error_message='',next_retry_at=NULL,updated_at=$10,
   external_ref=COALESCE(NULLIF(r.ref,''),t.external_ref),
@@ -124,11 +125,11 @@ func writeBatchResultsTx(ctx context.Context, tx *sql.Tx, runID, envID string, d
   output_json=CASE WHEN r.state='running' THEN t.output_json ELSE r.output_json END,
   finished_at=r.finished_at
  FROM recorded r WHERE t.id=r.id AND t.run_id=$1
- RETURNING t.id,t.step_id,t.external_ref,t.status,r.msg,r.ord
+ RETURNING t.id,t.step_id,t.external_ref,t.status,r.late,r.msg,r.ord
  ), logged AS (
  INSERT INTO exec_events(run_id,env_id,step_id,target_id,event_type,status,message,payload_json)
  SELECT $1,$2,step_id,id,
-  CASE WHEN status='running' THEN 'target.dispatched' ELSE 'target.'||status END,
+  CASE WHEN late THEN 'target.late_writeback' WHEN status='running' THEN 'target.dispatched' ELSE 'target.'||status END,
   status,msg,CASE WHEN status='running' THEN jsonb_build_object('externalRef',external_ref) ELSE '{}'::jsonb END
  FROM written ORDER BY ord RETURNING 1
  ) SELECT (SELECT count(*) FROM live),(SELECT count(*) FROM logged)`,
