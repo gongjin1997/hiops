@@ -1406,7 +1406,7 @@ FROM delivery_v2_projects WHERE env_id=$1 AND id=$2 `+lock, envID, projectID))
 	if err != nil {
 		return err
 	}
-	run, err := s.ExecutionService.GetRunTx(ctx, tx, envID, proj.ExecutionRunID)
+	run, err := s.ExecutionService.GetRunProgressTx(ctx, tx, envID, proj.ExecutionRunID)
 	if err != nil {
 		return err
 	}
@@ -1934,7 +1934,7 @@ func (s *Service) syncVerifyRunTx(ctx context.Context, tx *sql.Tx, envID string,
 	if s.ExecutionService == nil || proj.VerifyRunID == "" {
 		return nil
 	}
-	run, err := s.ExecutionService.GetRunTx(ctx, tx, envID, proj.VerifyRunID)
+	run, err := s.ExecutionService.GetRunProgressTx(ctx, tx, envID, proj.VerifyRunID)
 	if err != nil {
 		return err
 	}

@@ -1,6 +1,8 @@
 package execution_test
 
 import (
+	"database/sql"
+	"errors"
 	"reflect"
 	"testing"
 
@@ -100,5 +102,60 @@ func BenchmarkRunHistoryPostgres(b *testing.B) {
 				}
 			}
 		})
+	}
+}
+
+func TestRunProgressHistoryPostgres(t *testing.T) {
+	s, counter := countedExecution(t)
+	ctx := t.Context()
+	run, err := s.CreateRun(ctx, admissionRequest(t, []string{"one"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	run = advanceProbe(t, s, run)
+	if len(run.Steps[0].Targets[0].Attempts) != 1 {
+		t.Fatal("completed target must have one attempt")
+	}
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	check := func(envID string, n int, calls int64) {
+		t.Helper()
+		counter.calls.Store(0)
+		progress, err := s.GetRunProgressTx(ctx, tx, envID, run.ID)
+		if envID != run.EnvID {
+			if !errors.Is(err, sql.ErrNoRows) {
+				t.Fatalf("unexpected environment error: %v", err)
+			}
+		} else {
+			if err != nil {
+				t.Fatal(err)
+			}
+			target := progress.Steps[0].Targets[0]
+			if target.AttemptCount != 1 || len(target.Attempts) != n {
+				t.Errorf("status=%s attempt=%d len(history)=%d", progress.Status, target.AttemptCount, len(target.Attempts))
+			}
+		}
+		if got := counter.calls.Load(); got != calls {
+			t.Errorf("database statements=%d want=%d", got, calls)
+		}
+	}
+	check("another-env", 0, 1)
+	check(run.EnvID, 0, 3)
+	// Unconfirmed runs can have pending receipt work. Include their
+	// attempts so a caller can distinguish a live rollout from a lost job.
+	if _, err := tx.ExecContext(ctx, "UPDATE exec_runs SET status='unconfirmed',finished_at=NULL WHERE id=$1", run.ID); err != nil {
+		t.Fatal(err)
+	}
+	check(run.EnvID, 1, 4)
+	if _, err := tx.ExecContext(ctx, "UPDATE exec_runs SET status='running' WHERE id=$1", run.ID); err != nil {
+		t.Fatal(err)
+	}
+	check(run.EnvID, 0, 3)
+	full, err := s.GetRunTx(ctx, tx, run.EnvID, run.ID)
+	if err != nil || len(full.Steps[0].Targets[0].Attempts) != 1 {
+		t.Fatalf("detail lost history: %v", err)
 	}
 }
