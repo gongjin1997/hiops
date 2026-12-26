@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"testing"
 
@@ -18,9 +17,7 @@ func TestDataIsLocalToTheMatchedBytes(t *testing.T) {
 	root := filepath.Join("..", "..", "..", "..")
 	for _, tc := range []struct{ pattern, kind, anchor string }{
 		{"web/package-lock.json", "SRI", `"integrity":`},
-		{"licenses/*/*COPYRIGHT*", "attribution", "Portions Copyright"},
 		{"internal/web/dist/assets/*.js", "LR", "stateData:"},
-		{"internal/web/dist/assets/*.js", "math", "uniform "},
 	} {
 		t.Run(tc.kind, func(t *testing.T) {
 			files, err := filepath.Glob(filepath.Join(root, tc.pattern))
@@ -49,12 +46,8 @@ func TestDataIsLocalToTheMatchedBytes(t *testing.T) {
 					switch tc.kind {
 					case "SRI":
 						lines[i] = `"extra":"` + term + `",` + lines[i]
-					case "attribution":
-						lines[i] += " / " + term
 					case "LR":
 						lines[i] += "; /* " + term + " */"
-					case "math":
-						lines[i] = " /* " + term + " */ " + lines[i]
 					}
 					modified := []byte(strings.Join(lines, "\n"))
 					blocked, other := checker.Inspect("renamed.txt", modified, rules)
@@ -95,31 +88,6 @@ func TestFieldSyntaxAloneDoesNotConferDataStatus(t *testing.T) {
 			if len(hits) == 0 || len(classified) > 0 {
 				t.Fatalf("missed rule %d", sample.id)
 			}
-		}
-	}
-}
-
-func TestShaderMathRequiresMatchingMetadataAndComment(t *testing.T) {
-	rules := []checker.Rule{{ID: 1, Kind: "s", Regexp: regexp.MustCompile("(?i)newton")}}
-	src := "render(`NewtonianField`,{},`\nuniform float radius;\nvoid main(){\n// Newtonian force\n}`)"
-	for _, tc := range []struct {
-		src                 string
-		blocked, classified int
-	}{
-		{src, 0, 2},
-		{strings.Replace(src, "// Newtonian", "// uniform", 1), 1, 0},
-		{strings.Replace(src, "uniform", "untyped", 1), 2, 0},
-		{strings.Replace(src, "radius", "newton", 1), 1, 2},
-		{strings.Replace(src, "force", "force newton", 1), 1, 2},
-		{strings.Replace(src, "ianField", "ianNewtonField", 1), 1, 2},
-	} {
-		hits, notes := checker.Inspect("arbitrary", []byte(tc.src), rules)
-		total := 0
-		for _, h := range hits {
-			total += h.Count
-		}
-		if total != tc.blocked || len(notes) != tc.classified {
-			t.Fatalf("got %d / %d, want %d / %d", total, len(notes), tc.blocked, tc.classified)
 		}
 	}
 }

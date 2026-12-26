@@ -115,54 +115,6 @@ func tableLength(raw []byte) int {
 	return count
 }
 
-// A Debian copyright notice has separate authors, copyright and license
-// sections. Identify only a legal holder on a complete attribution line.
-var holderLine = regexp.MustCompile(`(?m)^[ \t]+(?:Portions )?Copyright © [0-9]{4}(?:[–-][0-9]{4})? ([\pL][\pL .&,'-]+(?:Inc\.|Ltd\.|Limited|Corporation|Corp\.|LLC))\r?$`)
-
-// A shader descriptor can contain a mathematical eponym in both its name
-// and its embedded source. Identify adjectival roots only when a full word
-// in a line comment agrees with a camel-case component of the metadata.
-// No shader identifier, expression, function body or other text is elided.
-var (
-	shaderDescriptor   = regexp.MustCompile("\x60([a-zA-Z0-9_]+)\x60,[{][^\x60]*[}],\x60")
-	uniformDeclaration = regexp.MustCompile(`(?m)^[ \t]*uniform\s+\w+\s+\w+\s*;`)
-	shaderEntry        = regexp.MustCompile(`\bvoid\s+main\s*\(\s*(?:void)?\s*\)\s*\{`)
-	lineComment        = regexp.MustCompile(`(?m)^[ \t]*//[^\r\n]*`)
-	adjective          = regexp.MustCompile(`\b[A-Z][a-z]{3,}ian\b`)
-)
-
-func shaderTerms(data []byte) []span {
-	if !bytes.Contains(data, []byte("uniform")) {
-		return nil
-	}
-	var out []span
-	for _, m := range shaderDescriptor.FindAllSubmatchIndex(data, -1) {
-		body, _, ok := bytes.Cut(data[m[1]:], []byte{96})
-		if !ok || !uniformDeclaration.Match(body) || !shaderEntry.Match(body) {
-			continue
-		}
-		label := string(data[m[2]:m[3]])
-		parts := SplitWords(label)
-		for _, comment := range lineComment.FindAllIndex(body, -1) {
-			line := body[comment[0]:comment[1]]
-			for _, q := range adjective.FindAllIndex(line, -1) {
-				word := string(line[q[0]:q[1]])
-				pos := m[2]
-				for _, part := range parts {
-					pos += strings.Index(string(data[pos:m[3]]), part)
-					if part == word {
-						start := m[1] + comment[0] + q[0]
-						root := len(word) - len("ian")
-						out = append(out, span{pos, pos + root, "math"}, span{start, start + root, "math"})
-					}
-					pos += len(part)
-				}
-			}
-		}
-	}
-	return out
-}
-
 // Capture only literal values of a canonical versioned format. In particular
 // a Go string, another property, an appended line or an unknown format can
 // never qualify. All matches, including these, remain in the raw report.
@@ -199,15 +151,5 @@ func dataRanges(data []byte) []span {
 			}
 		}
 	}
-	if _, rest, ok := bytes.Cut(data, []byte("\nUpstream Authors:\n")); ok {
-		if _, rest, ok = bytes.Cut(rest, []byte("\nCopyright:\n")); ok {
-			start := len(data) - len(rest)
-			if section, _, ok := bytes.Cut(rest, []byte("\nLicense:\n")); ok {
-				for _, m := range holderLine.FindAllSubmatchIndex(section, -1) {
-					out = append(out, span{start + m[2], start + m[3], "attribution"})
-				}
-			}
-		}
-	}
-	return append(out, shaderTerms(data)...)
+	return out
 }

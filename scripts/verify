@@ -9,9 +9,7 @@ if [[ "${1:-}" == --browser ]];then browser=1;shift;fi
 if [[ $# != 0 ]];then echo '用法：scripts/verify [--browser]' >&2;exit 2;fi
 if [[ "$browser" == 1 ]];then node -e 'require(process.env.PLAYWRIGHT_MODULE || "playwright")';fi
 verify_dir="$(mktemp -d -t hiops-verify.XXXXXXXX)"
-test_registry=""
 cleanup(){
- if [[ -n "$test_registry" ]];then docker rm -f "$test_registry" >/dev/null 2>&1 || true;fi
  for state in "$verify_dir/restored-twice" "$verify_dir/restored" "$verify_dir/source";do
   [[ -d "$state" ]] || continue
   stamp="$(printf '%s' "$state" | sha256sum | cut -c1-12)"
@@ -32,17 +30,6 @@ if p.parent==Path(tempfile.gettempdir()).resolve() and p.name.startswith('hiops-
 PY
 }
 trap cleanup EXIT
-if [[ -z "${HIOPS_TEST_OCI_REGISTRY:-}" ]];then
- test_registry="hiops-verify-registry-$(basename "$verify_dir" | cut -d'.' -f2)"
- docker run -d --rm --name "$test_registry" --publish 127.0.0.1::5000 --tmpfs /var/lib/registry registry:2.8.3 >/dev/null
- registry_address=$(docker port "$test_registry" 5000/tcp)
- export HIOPS_TEST_OCI_REGISTRY="http://$registry_address"
- for _ in {1..30};do
-  if curl --noproxy '*' -fsS --max-time 1 "$HIOPS_TEST_OCI_REGISTRY/v2/" >/dev/null 2>&1;then break;fi
-  sleep .2
- done
- curl --noproxy '*' -fsS --max-time 2 "$HIOPS_TEST_OCI_REGISTRY/v2/" >/dev/null
-fi
 read -r port dbport restored_port restored_dbport repeated_port repeated_dbport < <(python3 - <<'PY'
 import socket
 sockets=[socket.socket() for _ in range(6)]
@@ -139,7 +126,6 @@ node scripts/check-recovery.mjs
 HIOPS_TEST_Z7_INSTANCE="$source_instance" node scripts/check-rollout.mjs
 node scripts/check-release.cjs
 if [[ "$browser" == 1 ]];then
- python3 scripts/check-kitting-image "$verify_dir"
  node scripts/check-new-console.cjs
 fi
 python3 - <<'PY'

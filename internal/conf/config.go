@@ -255,21 +255,12 @@ var knownEnvVars = map[string]bool{
 	"HIOPS_BUILTIN_SECRET_PASS": true,
 
 	// documented test-harness variables
-	"HIOPS_PARAM":                         true,
-	"HIOPS_TEST_AGENT_BIN":                true,
-	"HIOPS_TEST_BACKGROUND_SCHEMA":        true,
-	"HIOPS_TEST_CATALOG_DSN":              true,
-	"HIOPS_TEST_CONTROL_ROUNDS":           true,
-	"HIOPS_TEST_CONTROL_SCHEMA":           true,
-	"HIOPS_TEST_DATABASE_URL":             true,
-	"HIOPS_TEST_EMPTY_STORAGE_RESUME_DSN": true,
-	"HIOPS_TEST_EXPECT_GLOBAL_WRITE_LOCK": true,
-	"HIOPS_TEST_HANDOFF_DSN":              true,
-	"HIOPS_TEST_MIDDLE_IMAGE_RESUME_DSN":  true,
-	"HIOPS_TEST_OCI_REGISTRY":             true,
-	"HIOPS_TEST_ORPHAN_DOWNLOAD_STAGE":    true,
-	"HIOPS_TEST_RELEASE_DSN":              true,
-	"HIOPS_TEST_UNIT_CONFIG":              true,
+	"HIOPS_TEST_AGENT_BIN":             true,
+	"HIOPS_TEST_CATALOG_DSN":           true,
+	"HIOPS_TEST_DATABASE_URL":          true,
+	"HIOPS_TEST_ORPHAN_DOWNLOAD_STAGE": true,
+	"HIOPS_TEST_RELEASE_DSN":           true,
+	"HIOPS_TEST_UNIT_CONFIG":           true,
 }
 
 func Default() Config {

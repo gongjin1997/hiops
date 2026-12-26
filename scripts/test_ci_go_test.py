@@ -870,7 +870,6 @@ if sys.argv[1] == "test":
         self.assertEqual(res.returncode, 0, res.stderr)
         text = ci_script.read_text(encoding="utf-8")
         self.assertIn('pg_cid="$(docker run -d --rm', text)
-        self.assertIn('reg_cid="$(docker run -d --rm', text)
         self.assertIn("reap_go_test_child", text)
         self.assertIn("trap 'on_signal 15' TERM", text)
         self.assertIn("--isolated-pg-workers", text)
@@ -882,10 +881,9 @@ if sys.argv[1] == "test":
 
         run_id = "0123456789abcdef"
         pg_cid = "1" * 64
-        reg_cid = "2" * 64
         unreg_cid = "9" * 64
 
-        def run_cleanup_case(case_pg_cid, case_reg_cid, inspect_map, ps_lines, ps_rc=0):
+        def run_cleanup_case(case_pg_cid, inspect_map, ps_lines, ps_rc=0):
             with tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 ci_dir = root / "ci_dir"
@@ -933,7 +931,6 @@ export PATH="{root}:$PATH"
 ci_run_id="{run_id}"
 ci_dir="{ci_dir}"
 pg_cid="{case_pg_cid}"
-reg_cid="{case_reg_cid}"
 go_test_pid=""
 cleanup_done=0
 {funcs_src}
@@ -948,42 +945,41 @@ cleanup
                 return r.returncode, r.stderr, rm_targets
 
         # A. Empty CIDs -> zero docker rm calls (never delete by name)
-        rc, _, rms = run_cleanup_case("", "", {}, [])
+        rc, _, rms = run_cleanup_case("", {}, [])
         self.assertEqual(rc, 0)
         self.assertEqual(rms, [])
 
         # B. inspect fails with daemon error -> zero docker rm calls, non-zero exit
-        rc, _, rms = run_cleanup_case(pg_cid, "", {pg_cid: (1, "permission denied")}, [])
+        rc, _, rms = run_cleanup_case(pg_cid, {pg_cid: (1, "permission denied")}, [])
         self.assertEqual(rc, 1)
         self.assertEqual(rms, [])
 
         # C. inspect returns empty labels or wrong role -> zero docker rm calls, non-zero exit
-        rc, _, rms = run_cleanup_case(pg_cid, "", {pg_cid: (0, f"{pg_cid}|||")}, [])
+        rc, _, rms = run_cleanup_case(pg_cid, {pg_cid: (0, f"{pg_cid}|||")}, [])
         self.assertEqual(rc, 1)
         self.assertEqual(rms, [])
-        rc, _, rms = run_cleanup_case(pg_cid, "", {pg_cid: (0, f"{pg_cid}|true|{run_id}|registry")}, [])
+        rc, _, rms = run_cleanup_case(pg_cid, {pg_cid: (0, f"{pg_cid}|true|{run_id}|registry")}, [])
         self.assertEqual(rc, 1)
         self.assertEqual(rms, [])
 
         # D. Unregistered same-label container in docker ps -> NEVER passed to docker rm
         valid_inspect = {
             pg_cid: (0, f"{pg_cid}|true|{run_id}|pg"),
-            reg_cid: (0, f"{reg_cid}|true|{run_id}|registry"),
         }
-        rc, _, rms = run_cleanup_case(pg_cid, reg_cid, valid_inspect, [unreg_cid])
+        rc, _, rms = run_cleanup_case(pg_cid, valid_inspect, [unreg_cid])
         self.assertEqual(rc, 0)
-        self.assertEqual(rms, [pg_cid, reg_cid])
+        self.assertEqual(rms, [pg_cid])
         self.assertNotIn(unreg_cid, rms)
 
         # E. docker ps failure -> non-zero exit
-        rc, _, rms = run_cleanup_case(pg_cid, reg_cid, valid_inspect, [], ps_rc=1)
+        rc, _, rms = run_cleanup_case(pg_cid, valid_inspect, [], ps_rc=1)
         self.assertEqual(rc, 1)
-        self.assertEqual(rms, [pg_cid, reg_cid])
+        self.assertEqual(rms, [pg_cid])
 
         # F. Clean valid path -> removes only exact registered IDs, exit 0
-        rc, _, rms = run_cleanup_case(pg_cid, reg_cid, valid_inspect, [])
+        rc, _, rms = run_cleanup_case(pg_cid, valid_inspect, [])
         self.assertEqual(rc, 0)
-        self.assertEqual(rms, [pg_cid, reg_cid])
+        self.assertEqual(rms, [pg_cid])
 
     def test_term_ignoring_descendant_reaped_after_leader_exits_early(self):
         """Both SIGTERM (143) and hard-timeout (124) must SIGKILL TERM-ignoring same-group descendants."""
@@ -1595,7 +1591,6 @@ if sys.argv[1] == "test":
 go_test_pid=""
 cleanup_done=0
 pg_cid=""
-reg_cid=""
 ci_dir=unused
 ci_run_id=synthetic
 docker() { test "$1" = ps && test -e finished; }

@@ -279,7 +279,7 @@ if [[ "$quick" == 1 ]]; then
   exit 0
 fi
 
-# 启动隔离的临时 PostgreSQL 16、回环 OCI Registry 与临时构建产物（绝不触碰正式实例 .local/ 或 15452/17880）
+# 启动隔离的临时 PostgreSQL 16 与临时构建产物（绝不触碰正式实例 .local/ 或 15452/17880）
 ci_workers="${CI_GO_TEST_WORKERS:-2}"
 if [[ "$ci_workers" != "1" && "$ci_workers" != "2" ]]; then
   echo "CI_GO_TEST_WORKERS 仅允许 1 或 2，当前值：$ci_workers" >&2
@@ -293,9 +293,7 @@ fi
 ci_dir="$(mktemp -d -t hiops-ci.XXXXXXXX)"
 ci_run_id="$(openssl rand -hex 8)"
 pg_name="hiops-ci-pg-${ci_run_id}"
-reg_name="hiops-ci-reg-${ci_run_id}"
 pg_cid=""
-reg_cid=""
 go_test_pid=""
 cleanup_done=0
 
@@ -360,9 +358,6 @@ cleanup() {
   if ! remove_owned_container "$pg_cid" "pg"; then
     cleanup_failed=1
   fi
-  if ! remove_owned_container "$reg_cid" "registry"; then
-    cleanup_failed=1
-  fi
   # 仅核验本次登记容器零残留；禁止按宽标签删除未登记容器，且 docker ps 失败必须报错。
   local ps_out=""
   local ps_rc=0
@@ -374,8 +369,7 @@ cleanup() {
     local found_cid=""
     while IFS= read -r found_cid; do
       [[ -z "$found_cid" ]] && continue
-      if [[ ( -n "$pg_cid" && ( "$found_cid" == "$pg_cid" || "$found_cid" == "${pg_cid}"* ) ) || \
-            ( -n "$reg_cid" && ( "$found_cid" == "$reg_cid" || "$found_cid" == "${reg_cid}"* ) ) ]]; then
+      if [[ -n "$pg_cid" && ( "$found_cid" == "$pg_cid" || "$found_cid" == "${pg_cid}"* ) ]]; then
         echo "ERROR: 本次已登记 CI 容器仍残留：$found_cid" >&2
         cleanup_failed=1
       else
@@ -405,7 +399,7 @@ trap 'on_signal 1' HUP
 trap 'on_signal 2' INT
 trap 'on_signal 15' TERM
 
-begin_step "start isolated temp PostgreSQL & OCI registry"
+begin_step "start isolated temp PostgreSQL"
 db_pass="$(openssl rand -hex 16)"
 pg_cid="$(docker run -d --rm \
   --name "$pg_name" \
@@ -436,36 +430,14 @@ if [[ -z "$pg_addr" ]]; then
   exit 1
 fi
 
-reg_cid="$(docker run -d --rm \
-  --name "$reg_name" \
-  --label "hiops.ci.owned=true" \
-  --label "hiops.ci.run_id=${ci_run_id}" \
-  --label "hiops.ci.role=registry" \
-  --publish 127.0.0.1::5000 \
-  --tmpfs /var/lib/registry:rw,size=256m \
-  registry:2.8.3)"
+end_step "start isolated temp PostgreSQL"
 
-reg_addr="$(docker port "$reg_cid" 5000/tcp | head -n 1)"
-for _ in $(seq 1 40); do
-  if curl --noproxy '*' -fsS --max-time 1 "http://$reg_addr/v2/" >/dev/null 2>&1; then
-    break
-  fi
-  sleep 0.2
-done
-curl --noproxy '*' -fsS --max-time 2 "http://$reg_addr/v2/" >/dev/null
-
-# 构建供集成测试使用的节点二进制（放在临时目录，不写入仓库）
-go build -o "$ci_dir/agent-bin" ./cmd/hiops-agent
-end_step "start isolated temp PostgreSQL & OCI registry"
-
-# 运行 Go 单元与集成测试（临时 PostgreSQL + 回环 Registry）
+# 运行 Go 单元与集成测试（临时 PostgreSQL）
 begin_step "go unit & integration tests (isolated PostgreSQL, workers=${ci_workers}, ${shard_label})"
 test_dsn="postgres://hiops_ci:${db_pass}@${pg_addr}/hiops_ci?sslmode=disable"
 export HIOPS_TEST_DATABASE_URL="$test_dsn"
 export HIOPS_TEST_CATALOG_DSN="$test_dsn"
 export HIOPS_TEST_RELEASE_DSN="$test_dsn"
-export HIOPS_TEST_OCI_REGISTRY="http://$reg_addr"
-export HIOPS_TEST_AGENT_BIN="$ci_dir/agent-bin"
 
 # 每个测试包使用当前一次性 PG16 内独占空白库（至多 2 并发），三份 DSN 同包一致，单包保持 -p 1、-count=1、-timeout=20m。
 python3 -B scripts/ci_go_test.py \
