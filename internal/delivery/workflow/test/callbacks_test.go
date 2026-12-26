@@ -18,7 +18,7 @@ func callbackFixture(t *testing.T) (*sampleproduct.ClusterHarness, execution.Run
     VALUES ('i','p',$1,'svc','host:h','check','r','s')`, h.EnvID)
 	run := execution.Run{ID: "r", EnvID: h.EnvID, SourceRef: "p", Kind: execution.KindDeliveryPlan, Status: execution.StatusSucceeded}
 	step := execution.Step{ID: "s", RunID: "r", ExecutorType: "script", Status: execution.StatusSucceeded, Targets: []execution.Target{
-		{ID: "t", RunID: "r", StepID: "s", ServiceName: "svc", TargetKey: "host:h", Status: execution.StatusSucceeded},
+		{ID: "t", RunID: "r", StepID: "s", TargetKind: execution.TargetHost, ServiceName: "svc", TargetKey: "host:h", Status: execution.StatusSucceeded},
 	}}
 	return h, run, step
 }
@@ -92,4 +92,123 @@ func TestDeliveryCallbacksPostgres(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Host and container receipts are never interchangeable. SQL bindings are
+// special: the executor names the step while the plan names the database.
+func TestDeliveryTargetBindingPostgres(t *testing.T) {
+	h, run, step := callbackFixture(t)
+	ctx := t.Context()
+	svc := h.Server.WorkflowService()
+	planExec(t, h.DB, "UPDATE delivery_v2_plan_items SET action='install' WHERE id='i'")
+	tgt := step.Targets[0]
+	for _, test := range []string{"other host", "other container", "other project", "other step", "other run", "other environment", "no owner", "legacy artifact", "wrong SQL service", "matching SQL"} {
+		t.Run(test, func(t *testing.T) {
+			tx, err := h.DB.BeginTx(ctx, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tx.Rollback()
+			r, st, target := run, step, tgt
+			var setup string
+			switch test {
+			case "other host":
+				target.TargetKey = "host:other"
+			case "other container":
+				st.ExecutorType = "containerDeploy"
+				target.TargetKind, target.TargetKey = "container", "container:other"
+				setup = "UPDATE delivery_v2_plan_items SET target_kind='container',target_key='container:svc'"
+			case "other project":
+				setup = `INSERT INTO delivery_v2_projects(id,env_id,name,product,scenario,status,execution_run_id)
+                  SELECT 'p2',env_id,'p2',product,scenario,status,execution_run_id FROM delivery_v2_projects WHERE id='p';
+                  UPDATE delivery_v2_plan_items SET project_id='p2' WHERE id='i'`
+			case "other step":
+				target.StepID = "another-step"
+			case "other run":
+				target.RunID = "old-run"
+			case "other environment":
+				setup = "UPDATE delivery_v2_plan_items SET env_id='another-env' WHERE id='i'"
+			case "no owner":
+				r.SourceRef = ""
+			case "legacy artifact":
+				st.StepKey, st.ExecutorType = "art:i:bundle", "sendArtifact"
+				target.Status, target.TargetKey = execution.StatusFailed, "host:other"
+			case "wrong SQL service", "matching SQL":
+				setup = "UPDATE delivery_v2_plan_items SET target_kind='database',target_key='database:svc',action='check' WHERE id='i'"
+				st.StepKey, st.ExecutorType = "database", "sqlTool"
+				st.Input = []byte(`{"serviceName":"svc"}`)
+				if test == "wrong SQL service" {
+					st.Input = []byte(`{"serviceName":"other"}`)
+				}
+				target.TargetKind, target.TargetKey = "external", "sqlTool:database"
+				target.Output = []byte(`{"summary":"applied","durationMs":33}`)
+			}
+			if setup != "" {
+				if _, err := tx.ExecContext(ctx, setup); err != nil {
+					t.Fatal(err)
+				}
+			}
+			st.Targets = []execution.Target{target}
+			if err := svc.ApplyTargetResultTx(ctx, tx, r, st, target); err != nil {
+				t.Fatal(err)
+			}
+			if test == "matching SQL" {
+				if err := svc.ApplyTargetResultTx(ctx, tx, r, st, target); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var status, reason string
+			var events, inventory, duration int
+			err = tx.QueryRowContext(ctx, `SELECT execution_status,reason,duration_ms,
+               (SELECT count(*) FROM delivery_v2_events),
+               (SELECT count(*) FROM delivery_live_inventory WHERE last_execution_id='r')
+               FROM delivery_v2_plan_items WHERE id='i'`).Scan(&status, &reason, &duration, &events, &inventory)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if test == "matching SQL" {
+				if status != "succeeded" || events != 1 || reason != "applied" || duration != 33 {
+					t.Errorf("SQL result=%s events=%d reason=%s duration=%d", status, events, reason, duration)
+				}
+			} else if status != "pending" || events != 0 || inventory != 0 {
+				t.Errorf("misattributed receipt: status=%s events=%d inventory=%d", status, events, inventory)
+			}
+		})
+	}
+}
+
+func TestDeliverySyncTargetBindingPostgres(t *testing.T) {
+	h, _, _ := callbackFixture(t)
+	ctx := t.Context()
+	svc := h.Server.WorkflowService()
+	planExec(t, h.DB, "UPDATE delivery_v2_plan_items SET action='install' WHERE id='i'")
+	planExec(t, h.DB, `INSERT INTO exec_runs(id,env_id,kind,source_ref,status) VALUES ('r',$1,'delivery_plan','p','running')`, h.EnvID)
+	planExec(t, h.DB, `INSERT INTO exec_steps(id,run_id,step_key,executor_type,status) VALUES ('s','r','install','script','succeeded');
+    INSERT INTO exec_targets(id,run_id,step_id,target_kind,target_key,status) VALUES ('t1','r','s','host','host:other','succeeded')`)
+	check := func(want string, writes int) {
+		t.Helper()
+		if err := svc.SyncExecution(ctx, h.EnvID, "p"); err != nil {
+			t.Fatal(err)
+		}
+		var status string
+		var inventory int
+		if err := h.DB.QueryRowContext(ctx, `SELECT execution_status,
+            (SELECT count(*) FROM delivery_live_inventory WHERE last_execution_id='r')
+            FROM delivery_v2_plan_items WHERE id='i'`).Scan(&status, &inventory); err != nil {
+			t.Fatal(err)
+		}
+		if status != want || inventory != writes {
+			t.Errorf("status=%s inventory=%d, want %s/%d", status, inventory, want, writes)
+		}
+	}
+	check("pending", 0)
+	planExec(t, h.DB, `UPDATE delivery_v2_plan_items SET execution_status='pending';
+    INSERT INTO exec_targets(id,run_id,step_id,target_kind,target_key,status) VALUES ('t2','r','s','host','host:also-other','succeeded')`)
+	check("pending", 0)
+	planExec(t, h.DB, `UPDATE exec_targets SET target_key='host:h',status='running' WHERE id='t2';
+    INSERT INTO exec_steps(id,run_id,step_key,executor_type,status) VALUES ('stage','r','art:i:bundle','sendArtifact','failed');
+    INSERT INTO exec_targets(id,run_id,step_id,target_kind,target_key,status) VALUES ('t3','r','stage','host','host:other','failed')`)
+	check("running", 0)
+	planExec(t, h.DB, "UPDATE exec_targets SET status='succeeded' WHERE id='t2'")
+	check("succeeded", 1)
 }

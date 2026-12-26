@@ -1383,100 +1383,21 @@ FROM delivery_v2_projects WHERE env_id=$1 AND id=$2 `+lock, envID, projectID))
 		return nil
 	}
 
-	stepByID := make(map[string]execution.Step, len(run.Steps))
-	artStepsByItem := make(map[string][]execution.Step)
-	artStepsBySvc := make(map[string][]execution.Step)
-	for _, st := range run.Steps {
-		stepByID[st.ID] = st
-		if strings.HasPrefix(st.StepKey, "artsvc:") {
-			svcName := parseMergedArtServiceName(st.StepKey)
-			if svcName != "" {
-				artStepsBySvc[svcName] = append(artStepsBySvc[svcName], st)
-			}
-		} else if strings.HasPrefix(st.StepKey, "art:") {
-			rest := strings.TrimPrefix(st.StepKey, "art:")
-			if idx := strings.IndexByte(rest, ':'); idx > 0 {
-				itemID := rest[:idx]
-				artStepsByItem[itemID] = append(artStepsByItem[itemID], st)
-			}
-		}
-	}
-
+	receipts := indexPlanReceipts(&run)
 	itemsChanged := false
-	for _, it := range items {
-		if it.ExecutionID != run.ID || it.ExecutionStepID == "" {
+	for i := range items {
+		it := &items[i]
+		if it.ExecutionID != run.ID || it.ExecutionStepID == "" || execution.IsTerminalStatus(it.ExecutionStatus) {
 			continue
 		}
-		st, ok := stepByID[it.ExecutionStepID]
-		if !ok {
+		matched, effectiveStatus, errMsg := receipts.lookup(it)
+		if matched.target == nil {
 			continue
 		}
-		// Terminal target transitions are written atomically inside OnTargetTerminal (ApplyTargetResultTx, B08).
-		// SyncExecution reconciles each plan item from its OWN target (execution_step_id, target_key) (B11).
-		if execution.IsTerminalStatus(it.ExecutionStatus) {
-			continue
-		}
-		var matched *execution.Target
-		for ti := range st.Targets {
-			if st.Targets[ti].TargetKey == it.TargetKey {
-				matched = &st.Targets[ti]
-				break
-			}
-		}
-		if matched == nil && len(st.Targets) == 1 {
-			matched = &st.Targets[0]
-		}
-		effectiveStatus := st.Status
-		var startedAt, finishedAt *time.Time = st.StartedAt, st.FinishedAt
-		errMsg := st.ErrorMessage
-		if matched != nil {
-			effectiveStatus = matched.Status
-			startedAt = matched.StartedAt
-			finishedAt = matched.FinishedAt
-			errMsg = matched.ErrorMessage
-		}
+		startedAt, finishedAt := matched.target.StartedAt, matched.target.FinishedAt
 		var durMS int64
 		if startedAt != nil && finishedAt != nil {
 			durMS = finishedAt.Sub(*startedAt).Milliseconds()
-		}
-		// Surface artifact staging progress/failure for this host from merged artsvc: or legacy art: steps.
-		checkArtSteps := append([]execution.Step(nil), artStepsByItem[it.ID]...)
-		checkArtSteps = append(checkArtSteps, artStepsBySvc[it.ServiceName]...)
-		for _, ast := range checkArtSteps {
-			var aTgt *execution.Target
-			for ti := range ast.Targets {
-				if ast.Targets[ti].TargetKey == it.TargetKey {
-					aTgt = &ast.Targets[ti]
-					break
-				}
-			}
-			if aTgt == nil && strings.HasPrefix(ast.StepKey, "artsvc:") {
-				continue
-			}
-			if aTgt == nil && len(ast.Targets) == 1 {
-				aTgt = &ast.Targets[0]
-			}
-			aStatus := ast.Status
-			aErr := ast.ErrorMessage
-			if aTgt != nil {
-				aStatus = aTgt.Status
-				if aTgt.ErrorMessage != "" {
-					aErr = aTgt.ErrorMessage
-				}
-			}
-			if aStatus == execution.StatusFailed || aStatus == execution.StatusUnconfirmed {
-				effectiveStatus = aStatus
-				if aErr != "" {
-					errMsg = aErr
-				}
-				break
-			}
-			if effectiveStatus == execution.StatusPending && aStatus == execution.StatusRunning {
-				effectiveStatus = execution.StatusRunning
-			}
-		}
-		if it.ExecutionStatus == execution.StatusRunning && effectiveStatus == execution.StatusPending {
-			effectiveStatus = execution.StatusRunning
 		}
 		if effectiveStatus == it.ExecutionStatus && errMsg == it.LastError {
 			continue
@@ -1490,13 +1411,7 @@ FROM delivery_v2_projects WHERE env_id=$1 AND id=$2 `+lock, envID, projectID))
 		}
 		itemsChanged = true
 		if (effectiveStatus == execution.StatusSucceeded || effectiveStatus == execution.StatusSucceededWithWarnings) && it.Action != ActionSkip && it.Action != ActionCheck {
-			var targets []execution.Target
-			if matched != nil {
-				targets = []execution.Target{*matched}
-			} else {
-				targets = st.Targets
-			}
-			if err := s.recordPlanItemInventoryTx(ctx, tx, proj, run.ID, it, st, targets); err != nil {
+			if err := s.recordPlanItemInventoryTx(ctx, tx, proj, run.ID, *it, *matched.step, matched.target); err != nil {
 				return err
 			}
 		}
@@ -1554,25 +1469,25 @@ func (s *Service) ApplyTargetResultTx(ctx context.Context, tx *sql.Tx, run execu
 	if run.Kind == execution.KindDeliveryVerify {
 		return s.applyVerifyTargetResultTx(ctx, tx, run, step, target)
 	}
-	if run.Kind != execution.KindDeliveryPlan {
+	if run.Kind != execution.KindDeliveryPlan || !ownsTarget(&run, &step, &target) || strings.TrimSpace(run.SourceRef) == "" {
 		return nil
 	}
 	// Lock owning project row BEFORE plan items to keep a strict acyclic lock order
 	// (delivery_v2_projects -> delivery_v2_plan_items -> delivery_live_inventory) with
 	// SyncExecution, RetryFailed, and StopExecution, and reject callbacks from superseded runs.
-	var lockedProj Project
-	if projectID := strings.TrimSpace(run.SourceRef); projectID != "" && strings.TrimSpace(run.EnvID) != "" {
-		var err error
-		lockedProj, err = s.lockProjectRowTx(ctx, tx, run.EnvID, projectID)
-		if err != nil {
-			if errors.Is(err, sql.ErrNoRows) {
-				return nil
-			}
-			return err
-		}
-		if lockedProj.ExecutionRunID != run.ID || lockedProj.Status == StatusAccepted || lockedProj.Status == StatusAbandoned {
-			return nil
-		}
+	lockedProj, err := s.lockProjectRowTx(ctx, tx, run.EnvID, run.SourceRef)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if lockedProj.ExecutionRunID != run.ID || (lockedProj.Status != StatusRunning && lockedProj.Status != StatusFailed && lockedProj.Status != StatusStopped) {
+		return nil
+	}
+	kind, key := planTarget(&step, &target)
+	if kind == "" || key == "" {
+		return nil
 	}
 	// Merged artifact staging step ("artsvc:svc:<service>:<action>:<verID>:<artifactID>") (B11 #5).
 	if strings.HasPrefix(step.StepKey, "artsvc:") {
@@ -1580,8 +1495,9 @@ func (s *Service) ApplyTargetResultTx(ctx context.Context, tx *sql.Tx, run execu
 		if svcName != "" && (target.Status == execution.StatusFailed || target.Status == execution.StatusUnconfirmed) {
 			_, err := tx.ExecContext(ctx, `UPDATE delivery_v2_plan_items
  SET execution_status=$3, last_error=$4, finished_at=$5
- WHERE project_id=$1 AND execution_id=$7 AND service_name=$2 AND target_key=$6`,
-				run.SourceRef, svcName, target.Status, target.ErrorMessage, target.FinishedAt, target.TargetKey, run.ID)
+ WHERE project_id=$1 AND execution_id=$7 AND service_name=$2 AND target_key=$6 AND env_id=$8 AND target_kind=$9
+ AND execution_status NOT IN ('succeeded','succeeded_with_warnings','failed','skipped','cancelled')`,
+				run.SourceRef, svcName, target.Status, target.ErrorMessage, target.FinishedAt, key, run.ID, run.EnvID, kind)
 			return err
 		}
 		return nil
@@ -1597,21 +1513,22 @@ func (s *Service) ApplyTargetResultTx(ctx context.Context, tx *sql.Tx, run execu
 		if target.Status == execution.StatusFailed || target.Status == execution.StatusUnconfirmed {
 			_, err := tx.ExecContext(ctx, `UPDATE delivery_v2_plan_items
  SET execution_status=$2, last_error=$3, finished_at=$4
- WHERE id=$1 AND execution_id=$5`, itemID, target.Status, target.ErrorMessage, target.FinishedAt, run.ID)
+ WHERE id=$1 AND execution_id=$5 AND env_id=$6 AND project_id=$7 AND target_kind=$8 AND target_key=$9
+ AND execution_status NOT IN ('succeeded','succeeded_with_warnings','failed','skipped','cancelled')`, itemID, target.Status, target.ErrorMessage, target.FinishedAt, run.ID, run.EnvID, run.SourceRef, kind, key)
 			return err
 		}
 		return nil
 	}
 
-	// Match the owning plan item by (execution_step_id, target_key), falling back to single-target step binding.
+	// Bind to the same project and concrete target used by background reconciliation.
 	var it PlanItem
 	var specRaw []byte
 	row := tx.QueryRowContext(ctx, `SELECT id, project_id, env_id, service_name, target_key, target_kind, action,
  from_version, to_version, to_version_id, template_ref, coalesce(template_version,''), coalesce(render_digest,''), artifact_digest, replicas, spec, execution_status, last_error
 FROM delivery_v2_plan_items
-WHERE execution_step_id=$1 AND execution_id=$4 AND (target_key=$2 OR $3)
-ORDER BY CASE WHEN target_key=$2 THEN 0 ELSE 1 END, seq ASC LIMIT 1 FOR UPDATE`,
-		step.ID, target.TargetKey, len(step.Targets) <= 1, run.ID)
+WHERE env_id=$1 AND project_id=$2 AND execution_id=$3 AND execution_step_id=$4
+ AND target_kind=$5 AND target_key=$6 FOR UPDATE`,
+		run.EnvID, run.SourceRef, run.ID, step.ID, kind, key)
 	if err := row.Scan(
 		&it.ID, &it.ProjectID, &it.EnvID, &it.ServiceName, &it.TargetKey, &it.TargetKind, &it.Action,
 		&it.FromVersion, &it.ToVersion, &it.ToVersionID, &it.TemplateRef, &it.TemplateVersion, &it.RenderDigest, &it.ArtifactDigest, &it.Replicas, &specRaw,
@@ -1624,8 +1541,9 @@ ORDER BY CASE WHEN target_key=$2 THEN 0 ELSE 1 END, seq ASC LIMIT 1 FOR UPDATE`,
 	}
 	_ = json.Unmarshal(specRaw, &it.Spec)
 
-	// If an owning sendArtifact step already recorded failure, keep that failure message when script step is cancelled.
-	if target.Status == execution.StatusCancelled && it.ExecutionStatus == execution.StatusFailed && strings.TrimSpace(it.LastError) != "" {
+	// Do not repeat inventory and event writes on replay or overwrite
+	// an earlier artifact failure with a downstream cancellation.
+	if execution.IsTerminalStatus(it.ExecutionStatus) {
 		return nil
 	}
 
@@ -1656,16 +1574,7 @@ ORDER BY CASE WHEN target_key=$2 THEN 0 ELSE 1 END, seq ASC LIMIT 1 FOR UPDATE`,
 	}
 
 	if (target.Status == execution.StatusSucceeded || target.Status == execution.StatusSucceededWithWarnings) && it.Action != ActionSkip && it.Action != ActionCheck {
-		proj := lockedProj
-		if proj.ID == "" {
-			if err := tx.QueryRowContext(ctx, `SELECT id, env_id, product, target_version_id, coalesce(param_snapshot_id,'')
-FROM delivery_v2_projects WHERE id=$1`, it.ProjectID).Scan(
-				&proj.ID, &proj.EnvID, &proj.Product, &proj.TargetVersionID, &proj.ParamSnapshotID,
-			); err != nil {
-				return err
-			}
-		}
-		if err := s.recordPlanItemInventoryTx(ctx, tx, proj, run.ID, it, step, []execution.Target{target}); err != nil {
+		if err := s.recordPlanItemInventoryTx(ctx, tx, lockedProj, run.ID, it, step, &target); err != nil {
 			return err
 		}
 	}
@@ -1734,7 +1643,7 @@ func (s *Service) ApplyRunTerminalTx(ctx context.Context, tx *sql.Tx, run execut
 		map[string]any{"runId": run.ID, "runStatus": run.Status, "projectStatus": nextStatus})
 }
 
-func (s *Service) recordPlanItemInventoryTx(ctx context.Context, tx *sql.Tx, proj Project, runID string, it PlanItem, step execution.Step, targets []execution.Target) error {
+func (s *Service) recordPlanItemInventoryTx(ctx context.Context, tx *sql.Tx, proj Project, runID string, it PlanItem, step execution.Step, target *execution.Target) error {
 	if s.SiteService == nil {
 		return nil
 	}
@@ -1771,10 +1680,7 @@ func (s *Service) recordPlanItemInventoryTx(ctx context.Context, tx *sql.Tx, pro
 		if strings.TrimSpace(it.RenderDigest) != "" {
 			artifactDigest = it.RenderDigest
 		}
-		for _, t := range targets {
-			if len(t.Output) == 0 {
-				continue
-			}
+		if len(target.Output) > 0 {
 			var parsed struct {
 				RenderDigest string `json:"renderDigest"`
 				LiveWorkload *struct {
@@ -1782,7 +1688,7 @@ func (s *Service) recordPlanItemInventoryTx(ctx context.Context, tx *sql.Tx, pro
 					RunningSpec   map[string]string `json:"runningSpec"`
 				} `json:"liveWorkload"`
 			}
-			if json.Unmarshal(t.Output, &parsed) == nil {
+			if json.Unmarshal(target.Output, &parsed) == nil {
 				if strings.TrimSpace(parsed.RenderDigest) != "" {
 					artifactDigest = strings.TrimSpace(parsed.RenderDigest)
 				}
@@ -1824,20 +1730,18 @@ type verifyStepInputMeta struct {
 
 func (s *Service) applyVerifyTargetResultTx(ctx context.Context, tx *sql.Tx, run execution.Run, step execution.Step, target execution.Target) error {
 	projectID := strings.TrimSpace(run.SourceRef)
-	if projectID == "" {
+	if projectID == "" || !ownsTarget(&run, &step, &target) {
 		return nil
 	}
-	if strings.TrimSpace(run.EnvID) != "" {
-		proj, err := s.lockProjectRowTx(ctx, tx, run.EnvID, projectID)
-		if err != nil {
-			if errors.Is(err, sql.ErrNoRows) {
-				return nil
-			}
-			return err
-		}
-		if proj.VerifyRunID != run.ID || proj.Status == StatusAccepted || proj.Status == StatusAbandoned {
-			return nil
-		}
+	proj, err := s.lockProjectRowTx(ctx, tx, run.EnvID, projectID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if proj.VerifyRunID != run.ID || (proj.Status != StatusVerifying && proj.Status != StatusVerifyFailed && proj.Status != StatusStopped) {
+		return nil
 	}
 	var meta verifyStepInputMeta
 	_ = json.Unmarshal(step.Input, &meta)
@@ -1856,8 +1760,7 @@ func (s *Service) applyVerifyTargetResultTx(ctx context.Context, tx *sql.Tx, run
 	var existingRaw []byte
 	if err := tx.QueryRowContext(ctx, `SELECT id, coalesce(check_details,'{}'::jsonb)
 FROM delivery_v2_plan_items
-WHERE project_id=$1 AND service_name=$2 AND target_key=$3
-ORDER BY seq ASC LIMIT 1 FOR UPDATE`, projectID, svcName, target.TargetKey).Scan(&itemID, &existingRaw); err != nil {
+WHERE project_id=$1 AND service_name=$2 AND target_key=$3 AND env_id=$4 FOR UPDATE`, projectID, svcName, target.TargetKey, run.EnvID).Scan(&itemID, &existingRaw); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}
@@ -2032,6 +1935,9 @@ func (s *Service) syncVerifyRunTx(ctx context.Context, tx *sql.Tx, envID string,
 	run, err := s.ExecutionService.GetRunTx(ctx, tx, envID, proj.VerifyRunID)
 	if err != nil {
 		return err
+	}
+	if run.Kind != execution.KindDeliveryVerify || run.SourceRef != proj.ID {
+		return nil
 	}
 	if !execution.IsTerminalStatus(run.Status) && run.Status != execution.StatusManualIntervention {
 		return nil
