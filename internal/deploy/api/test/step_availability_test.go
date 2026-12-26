@@ -380,8 +380,9 @@ func TestU02RetryFailedStepPostgres(t *testing.T) {
 	// runtime requirements. Both retry modes must check them before writing.
 	writeFixture(t, h.DB, `UPDATE exec_steps SET status='succeeded_with_warnings' WHERE run_id=$1`, stack.ExecutionRunID)
 	writeFixture(t, h.DB, `UPDATE exec_runs SET status='succeeded_with_warnings' WHERE id=$1`, stack.ExecutionRunID)
-	for _, selected := range []string{"", stack.Run.Steps[0].StepKey} {
-		rejectDeployment(t, h, db, base+"/stacks/"+stack.ID+"/actions/retry", map[string]string{"stepId": selected},
+	// Only an omitted selector denotes a whole-run retry.
+	for _, body := range []map[string]string{{}, {"stepId": stack.Run.Steps[0].StepKey}} {
+		rejectDeployment(t, h, db, base+"/stacks/"+stack.ID+"/actions/retry", body,
 			stepIssue{"steps[0].type", 0, d["sendFile"]})
 	}
 }

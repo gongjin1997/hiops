@@ -26,6 +26,9 @@ type externalCancel struct {
 // keep their instance locks until they report a real result. Signal their
 // executors only after committing the attempt-specific cancellation events.
 func (s *Service) CancelRun(ctx context.Context, envID, runID string, in ResolutionInput) (Run, error) {
+	if in.StepID != "" || in.TargetID != "" {
+		return Run{}, httpx.Rejection("取消操作适用于整次执行，不能指定步骤或目标")
+	}
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return Run{}, err

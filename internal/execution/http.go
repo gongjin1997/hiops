@@ -198,11 +198,9 @@ func (s *Service) handleRunAction(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	action := strings.ToLower(strings.TrimSpace(r.PathValue("action")))
 
-	var in ResolutionInput
-	if r.Body != nil && r.ContentLength != 0 {
-		if !httpx.DecodeLimit(w, r, &in, 64<<10) {
-			return
-		}
+	in, ok := ReadActionInput(w, r, action, nil)
+	if !ok {
+		return
 	}
 	in.ActorID = actor.ID
 	in.ActorName = actor.Name

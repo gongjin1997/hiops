@@ -1794,12 +1794,13 @@ func (s *Service) handleStackAction(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusBadRequest, "不支持的堆栈操作: "+action)
 		return
 	}
-	var body DeployStackActionRequest
-	if !deploymentBody(w, r, &body, true) {
+	var confirmEnvironment string
+	in, ok := execution.ReadActionInput(w, r, action, &confirmEnvironment)
+	if !ok {
 		return
 	}
 	if action == "retry" || action == "resume" {
-		if err := httpx.RequireProductionConfirm(r.Context(), s.ControlDB, envID, body.ConfirmEnvironment); err != nil {
+		if err := httpx.RequireProductionConfirm(r.Context(), s.ControlDB, envID, confirmEnvironment); err != nil {
 			httpx.RespondReleaseError(w, err)
 			return
 		}
@@ -1836,14 +1837,7 @@ func (s *Service) handleStackAction(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusConflict, "堆栈关联的执行记录归属不一致，拒绝执行控制操作")
 		return
 	}
-	in := execution.ResolutionInput{
-		StepID:    body.StepID,
-		TargetID:  body.TargetID,
-		Rationale: body.Rationale,
-		ActorID:   actor.ID,
-		ActorName: actor.Username,
-		ActorType: actor.SubjectType,
-	}
+	in.ActorID, in.ActorName, in.ActorType = actor.ID, actor.Username, actor.SubjectType
 	var run execution.Run
 	switch action {
 	case "cancel":
@@ -1854,7 +1848,7 @@ func (s *Service) handleStackAction(w http.ResponseWriter, r *http.Request) {
 			httpx.InternalError(w, checkErr)
 			return
 		}
-		selected := execution.RetryStepIDs(current, body.StepID)
+		selected := execution.RetryStepIDs(current, in.StepID)
 		if fields := append(availability.retryFields(current, selected), s.validateConfigRetry(r, envDB, appID, current, selected)...); len(fields) > 0 {
 			httpx.FailFields(w, fields)
 			return

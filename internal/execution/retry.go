@@ -177,6 +177,9 @@ func (s *Service) RetryRun(ctx context.Context, envID, runID string, in Resoluti
 // never a request body. Probe external jobs outside the run lock, then
 // revalidate the same selection, inputs and attempts under the lock.
 func (s *Service) RetryObservedRun(ctx context.Context, cur Run, in ResolutionInput) (Run, error) {
+	if in.TargetID != "" {
+		return Run{}, httpx.Rejection("重试时只能指定步骤，不能指定单个目标")
+	}
 	envID, runID := cur.EnvID, cur.ID
 	if cur.Kind == KindOpsJob && isFileCollection(cur) {
 		return Run{}, httpx.Rejection("文件收集请重新选择目标并确认授权后新建作业")
