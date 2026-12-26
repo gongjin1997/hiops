@@ -12,14 +12,10 @@ import (
 	"hiops/internal/testkit"
 )
 
-func checkTargetTx(t testing.TB) *sql.Tx {
+func checkTargetDB(t testing.TB) *sql.DB {
 	t.Helper()
-	tx, err := testkit.Postgres(t).BeginTx(t.Context(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = tx.Rollback() })
-	if _, err := tx.ExecContext(t.Context(), `
+	db := testkit.Postgres(t)
+	if _, err := db.ExecContext(t.Context(), `
  CREATE TABLE node_agents (
    id text PRIMARY KEY,project_id text,name text,address text,environment text DEFAULT 'staging',
    token_hash text DEFAULT 'enrolled',disabled_at timestamptz,retired_at timestamptz);
@@ -29,6 +25,16 @@ func checkTargetTx(t testing.TB) *sql.Tx {
  CREATE TABLE cmdb_instances (kind text,id text,payload jsonb,PRIMARY KEY(kind,id))`); err != nil {
 		t.Fatal(err)
 	}
+	return db
+}
+
+func checkTargetTx(t testing.TB) *sql.Tx {
+	t.Helper()
+	tx, err := checkTargetDB(t).BeginTx(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = tx.Rollback() })
 	return tx
 }
 

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -395,23 +396,30 @@ func (s *Service) RunNodeServiceCheck(ctx context.Context, project, actor string
 	if err != nil {
 		return observe.CheckRun{}, err
 	}
-	needsClose := false
+	// An interrupted observation is not a failed probe. Preserve any results
+	// already committed and leave consecutive failures and alerts unchanged.
+	// A commit error can also mean that the reply was lost, so only update
+	// a row that actually exists and is still running.
+	needsClose := bound == nil
+	defer func() {
+		if !needsClose {
+			return
+		}
+		summary := "服务检查已中断，结果未确认"
+		if bound != nil {
+			summary = "堆栈检查结果未确认"
+		}
+		detached, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		if _, closeErr := s.DB.ExecContext(detached, `UPDATE observe_check_runs SET status='failed',finished_at=clock_timestamp(),
+ summary=$3 WHERE project_id=$1 AND id=$2 AND status='running'`, project, run.ID, summary); closeErr != nil {
+			slog.ErrorContext(detached, "无法结束已中断的服务检查", "runId", run.ID, "errorType", fmt.Sprintf("%T", closeErr))
+		}
+	}()
 	if bound == nil {
 		if err = tx.Commit(); err != nil {
 			return observe.CheckRun{}, err
 		}
-	} else {
-		// A failed first handoff rolls back the run. On interruption after
-		// handoff, do not leave the accepted observation permanently running.
-		defer func() {
-			if !needsClose {
-				return
-			}
-			detached, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-			defer cancel()
-			_, _ = s.DB.ExecContext(detached, `UPDATE observe_check_runs SET status='failed',finished_at=clock_timestamp(),
-            summary='堆栈检查结果未确认' WHERE project_id=$1 AND id=$2 AND status='running'`, project, run.ID)
-		}()
 	}
 
 	attempts := def.Attempts
@@ -440,11 +448,11 @@ func (s *Service) RunNodeServiceCheck(ctx context.Context, project, actor string
 			qTx.Rollback()
 			return observe.CheckRun{}, qErr
 		}
+		needsClose = true
 		if err = qTx.Commit(); err != nil {
 			return observe.CheckRun{}, err
 		}
 
-		needsClose = bound != nil
 		attemptResults := append([]observe.CheckResult{}, immediateResults...)
 		if len(dispatchedJobs) > 0 {
 			waitLimit := time.Duration(def.TimeoutSeconds+10) * time.Second
