@@ -857,7 +857,7 @@ func (s *Service) StartExecution(ctx context.Context, envID, projectID, actorID,
 		}
 	}
 	if len(manualRemoveIDs) > 0 {
-		if err := updateAdmissionRows(ctx, tx, len(manualRemoveIDs), `UPDATE delivery_v2_plan_items
+		if err := writePlanRows(ctx, tx, len(manualRemoveIDs), `UPDATE delivery_v2_plan_items
  SET execution_status=$4, reason=$5 WHERE env_id=$1 AND project_id=$2 AND id=ANY($3)`,
 			envID, projectID, pq.Array(manualRemoveIDs), ExecStatusPendingManualConfirm,
 			"版本未提供卸载脚本，请在主机手工处理后点击“确认已下线”"); err != nil {
@@ -868,7 +868,7 @@ func (s *Service) StartExecution(ctx context.Context, envID, projectID, actorID,
 	var run execution.Run
 	var overallTimeout int
 	if len(kernelItems) == 0 && len(manualRemoveIDs) > 0 {
-		if err := updateAdmissionRows(ctx, tx, 1, `UPDATE delivery_v2_projects
+		if err := writePlanRows(ctx, tx, 1, `UPDATE delivery_v2_projects
  SET status=$3, plan_digest=$4, plan_frozen=true, current_step='deploy_run', param_snapshot_id=$5, updated_at=now()
  WHERE env_id=$1 AND id=$2`, proj.EnvID, proj.ID, StatusRunning, proj.PlanDigest, snap.ID); err != nil {
 			return Project{}, err
@@ -1212,12 +1212,12 @@ func (s *Service) dispatchKernelRunTx(ctx context.Context, tx *sql.Tx, proj Proj
 			stepIDs = append(stepIDs, stepID)
 		}
 	}
-	if err := updateAdmissionRows(ctx, tx, 1, `UPDATE delivery_v2_projects
+	if err := writePlanRows(ctx, tx, 1, `UPDATE delivery_v2_projects
  SET status=$3, plan_digest=$4, plan_frozen=true, current_step='deploy_run', execution_run_id=$5, param_snapshot_id=$6, updated_at=now()
  WHERE env_id=$1 AND id=$2`, proj.EnvID, proj.ID, StatusRunning, proj.PlanDigest, run.ID, paramSnapshotID); err != nil {
 		return execution.Run{}, 0, err
 	}
-	if err := updateAdmissionRows(ctx, tx, len(execItems), `UPDATE delivery_v2_plan_items AS item
+	if err := writePlanRows(ctx, tx, len(execItems), `UPDATE delivery_v2_plan_items AS item
  SET execution_id=$3, execution_step_id=link.step_id, execution_status='pending',
      attempt_count=item.attempt_count+1, started_at=NULL, finished_at=NULL, last_error=''
  FROM unnest($4::text[], $5::text[]) AS link(item_id, step_id)
@@ -1228,10 +1228,10 @@ func (s *Service) dispatchKernelRunTx(ctx context.Context, tx *sql.Tx, proj Proj
 	return run, overallTimeout, nil
 }
 
-// Update the project and all affected plan bindings together, whether the
-// execution was created locally or retried on a separate connection.
-// PostgreSQL does not report an error when an UPDATE matches fewer rows.
-func updateAdmissionRows(ctx context.Context, tx *sql.Tx, expected int, query string, args ...any) error {
+// Call only after locking and validating the owning project or item. A
+// suppressed write must fail the transaction before the kernel publishes
+// a receipt, inventory change or event for a state we did not persist.
+func writePlanRows(ctx context.Context, tx *sql.Tx, expected int, query string, args ...any) error {
 	result, err := tx.ExecContext(ctx, query, args...)
 	if err != nil {
 		return err
@@ -1481,16 +1481,12 @@ FROM delivery_v2_projects WHERE env_id=$1 AND id=$2 `+lock, envID, projectID))
 		if effectiveStatus == it.ExecutionStatus && errMsg == it.LastError {
 			continue
 		}
-		res, err := tx.ExecContext(ctx, `UPDATE delivery_v2_plan_items
+		if err := writePlanRows(ctx, tx, 1, `UPDATE delivery_v2_plan_items
  SET execution_status=$2, last_error=$3, duration_ms=$4, started_at=coalesce($5,started_at), finished_at=$6
  WHERE id=$1 AND execution_id=$7
    AND execution_status NOT IN ('succeeded','succeeded_with_warnings','failed','skipped','cancelled')`,
-			it.ID, effectiveStatus, errMsg, durMS, startedAt, finishedAt, run.ID)
-		if err != nil {
+			it.ID, effectiveStatus, errMsg, durMS, startedAt, finishedAt, run.ID); err != nil {
 			return err
-		}
-		if n, _ := res.RowsAffected(); n == 0 {
-			continue
 		}
 		itemsChanged = true
 		if (effectiveStatus == execution.StatusSucceeded || effectiveStatus == execution.StatusSucceededWithWarnings) && it.Action != ActionSkip && it.Action != ActionCheck {
@@ -1540,7 +1536,7 @@ FROM delivery_v2_projects WHERE env_id=$1 AND id=$2 `+lock, envID, projectID))
 		if !itemsChanged && nextStatus == proj.Status && nextStep == proj.CurrentStep {
 			return tx.Commit()
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE delivery_v2_projects
+		if err := writePlanRows(ctx, tx, 1, `UPDATE delivery_v2_projects
  SET status=$3, current_step=$4, updated_at=now()
  WHERE env_id=$1 AND id=$2 AND status='running' AND execution_run_id=$5`,
 			envID, projectID, nextStatus, nextStep, run.ID); err != nil {
@@ -1652,18 +1648,11 @@ ORDER BY CASE WHEN target_key=$2 THEN 0 ELSE 1 END, seq ASC LIMIT 1 FOR UPDATE`,
 			}
 		}
 	}
-	if sqlSummary != "" {
-		if _, err := tx.ExecContext(ctx, `UPDATE delivery_v2_plan_items
- SET execution_status=$2, last_error=$3, duration_ms=$4, started_at=coalesce($5,started_at), finished_at=$6, reason=$7
- WHERE id=$1`, it.ID, target.Status, target.ErrorMessage, durMS, target.StartedAt, target.FinishedAt, sqlSummary); err != nil {
-			return err
-		}
-	} else {
-		if _, err := tx.ExecContext(ctx, `UPDATE delivery_v2_plan_items
- SET execution_status=$2, last_error=$3, duration_ms=$4, started_at=coalesce($5,started_at), finished_at=$6
- WHERE id=$1`, it.ID, target.Status, target.ErrorMessage, durMS, target.StartedAt, target.FinishedAt); err != nil {
-			return err
-		}
+	if err := writePlanRows(ctx, tx, 1, `UPDATE delivery_v2_plan_items
+ SET execution_status=$2, last_error=$3, duration_ms=$4, started_at=coalesce($5,started_at), finished_at=$6,
+     reason=coalesce(nullif($7,''),reason)
+ WHERE id=$1 AND execution_id=$8 AND execution_step_id=$9`, it.ID, target.Status, target.ErrorMessage, durMS, target.StartedAt, target.FinishedAt, sqlSummary, run.ID, step.ID); err != nil {
+		return err
 	}
 
 	if (target.Status == execution.StatusSucceeded || target.Status == execution.StatusSucceededWithWarnings) && it.Action != ActionSkip && it.Action != ActionCheck {
@@ -1707,7 +1696,11 @@ func (s *Service) ApplyRunTerminalTx(ctx context.Context, tx *sql.Tx, run execut
 		}
 		return err
 	}
-	if proj.ExecutionRunID != run.ID {
+	// Stop still permits the individual cancellation receipts. Once the
+	// project is stopped or has advanced to verification, a delayed run
+	// callback no longer owns its status or its event stream. Failed runs
+	// can still receive a definitive result after an unconfirmed receipt.
+	if proj.ExecutionRunID != run.ID || (proj.Status != StatusRunning && proj.Status != StatusFailed) {
 		return nil
 	}
 	var nextStatus, nextStep string
@@ -1730,10 +1723,10 @@ func (s *Service) ApplyRunTerminalTx(ctx context.Context, tx *sql.Tx, run execut
 	default:
 		return nil
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE delivery_v2_projects
+	if err := writePlanRows(ctx, tx, 1, `UPDATE delivery_v2_projects
  SET status=$3, current_step=$4, updated_at=now()
- WHERE env_id=$1 AND id=$2 AND execution_run_id=$5 AND status NOT IN ('accepted','abandoned','stopped')`,
-		run.EnvID, run.SourceRef, nextStatus, nextStep, run.ID); err != nil {
+ WHERE env_id=$1 AND id=$2 AND execution_run_id=$5 AND status=$6`,
+		run.EnvID, run.SourceRef, nextStatus, nextStep, run.ID, proj.Status); err != nil {
 		return err
 	}
 	return s.appendEventTx(ctx, tx, run.SourceRef, run.EnvID, "execution.terminal", nextStep, nextStatus,
@@ -1933,13 +1926,15 @@ ORDER BY seq ASC LIMIT 1 FOR UPDATE`, projectID, svcName, target.TargetKey).Scan
 		checkStatus = "passed"
 	}
 	rawDetails, _ := json.Marshal(stored)
-	if _, err := tx.ExecContext(ctx, `UPDATE delivery_v2_plan_items SET check_status=$2, check_details=$3 WHERE id=$1`, itemID, checkStatus, rawDetails); err != nil {
+	if err := writePlanRows(ctx, tx, 1, `UPDATE delivery_v2_plan_items SET check_status=$2, check_details=$3 WHERE id=$1`, itemID, checkStatus, rawDetails); err != nil {
 		return err
 	}
 	if checkStatus == "passed" || checkStatus == "failed" {
-		_, _ = tx.ExecContext(ctx, `UPDATE delivery_live_inventory
+		if _, err := tx.ExecContext(ctx, `UPDATE delivery_live_inventory
  SET last_check_status=$3, last_check_at=now(), updated_at=now()
- WHERE env_id=$1 AND service_name=$2 AND target_key=$4`, run.EnvID, svcName, checkStatus, target.TargetKey)
+ WHERE env_id=$1 AND service_name=$2 AND target_key=$4`, run.EnvID, svcName, checkStatus, target.TargetKey); err != nil {
+			return err
+		}
 	}
 	return s.appendEventTx(ctx, tx, projectID, run.EnvID, "item.updated", "verify", checkStatus,
 		fmt.Sprintf("%s [%s] 检查 %s：%s", svcName, target.TargetKey, out.Name, out.Message), "",
@@ -1965,7 +1960,7 @@ func (s *Service) applyVerifyRunTerminalTx(ctx context.Context, tx *sql.Tx, run 
 		}
 		return err
 	}
-	if proj.VerifyRunID != run.ID {
+	if proj.VerifyRunID != run.ID || (proj.Status != StatusVerifying && proj.Status != StatusVerifyFailed) {
 		return nil
 	}
 	var failedChecks, passedChecks, unconfigChecks int
@@ -2012,10 +2007,10 @@ func (s *Service) applyVerifyRunTerminalTx(ctx context.Context, tx *sql.Tx, run 
 		nextStatus = StatusVerifyFailed
 		nextStep = "verify"
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE delivery_v2_projects
+	if err := writePlanRows(ctx, tx, 1, `UPDATE delivery_v2_projects
  SET status=$3, current_step=$4, updated_at=now()
- WHERE env_id=$1 AND id=$2 AND coalesce(verify_run_id,'')=$5 AND status NOT IN ('accepted','abandoned','stopped')`,
-		run.EnvID, projectID, nextStatus, nextStep, run.ID); err != nil {
+ WHERE env_id=$1 AND id=$2 AND verify_run_id=$5 AND status=$6`,
+		run.EnvID, projectID, nextStatus, nextStep, run.ID, proj.Status); err != nil {
 		return err
 	}
 	return s.appendEventTx(ctx, tx, projectID, run.EnvID, "verify.completed", nextStep, nextStatus,
@@ -2434,7 +2429,7 @@ func (s *Service) RetryFailed(ctx context.Context, envID, projectID string, useL
 		}
 		// The kernel already committed the retry on its own connection.
 		// If any local binding is missing, never claim success or start over.
-		if err := updateAdmissionRows(ctx, tx, 1, `UPDATE delivery_v2_projects
+		if err := writePlanRows(ctx, tx, 1, `UPDATE delivery_v2_projects
  SET status=$3,current_step='deploy_run',updated_at=now()
  WHERE env_id=$1 AND id=$2 AND execution_run_id=$4`, envID, projectID, StatusRunning, run.ID); err != nil {
 			return Project{}, retryUncertain(run.ID)
@@ -2443,7 +2438,7 @@ func (s *Service) RetryFailed(ctx context.Context, envID, projectID string, useL
 		for i, it := range toRetry {
 			itemIDs[i] = it.ID
 		}
-		if err := updateAdmissionRows(ctx, tx, len(itemIDs), `UPDATE delivery_v2_plan_items
+		if err := writePlanRows(ctx, tx, len(itemIDs), `UPDATE delivery_v2_plan_items
  SET execution_status='pending',attempt_count=attempt_count+1,started_at=NULL,finished_at=NULL,last_error=''
  WHERE env_id=$1 AND project_id=$2 AND execution_id=$3 AND id=ANY($4)`,
 			envID, projectID, run.ID, pq.Array(itemIDs)); err != nil {
@@ -3691,13 +3686,14 @@ VALUES($1,$2,$3,$4,$5,$6,$7,$8)`, projectID, envID, eventType, stepKey, status, 
 func (s *Service) appendEventTx(ctx context.Context, tx *sql.Tx, projectID, envID, eventType, stepKey, status, message, actorID string, payload any) error {
 	raw := []byte("{}")
 	if payload != nil {
-		if b, err := json.Marshal(payload); err == nil {
-			raw = b
+		var err error
+		raw, err = json.Marshal(payload)
+		if err != nil {
+			return err
 		}
 	}
-	_, err := tx.ExecContext(ctx, `INSERT INTO delivery_v2_events(project_id, env_id, event_type, step_key, status, message, payload, actor_id)
+	return writePlanRows(ctx, tx, 1, `INSERT INTO delivery_v2_events(project_id, env_id, event_type, step_key, status, message, payload, actor_id)
 VALUES($1,$2,$3,$4,$5,$6,$7,$8)`, projectID, envID, eventType, stepKey, status, message, raw, actorID)
-	return err
 }
 
 func (s *Service) recordEnvAudit(ctx context.Context, envID, actorID, actorName, actorType, action, resourceID string, detail map[string]any) {
