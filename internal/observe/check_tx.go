@@ -5,12 +5,12 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"hiops/internal/recordformat"
 	"strings"
 	"time"
 
 	"hiops/internal/audit"
 	"hiops/internal/httpx"
+	"hiops/internal/recordformat"
 	"hiops/internal/store"
 
 	"github.com/lib/pq"
@@ -122,27 +122,77 @@ func CreateRunningCheckRunTx(ctx context.Context, tx *sql.Tx, run CheckRun) (Che
 	return run, err
 }
 
-// AppendCheckResultsTx inserts per-attempt results into observe_check_results for an existing run.
+// AppendCheckResultsTx writes all targets for an attempt together. The
+// single-result path also serves platform checks.
 func AppendCheckResultsTx(ctx context.Context, tx *sql.Tx, runID string, results []CheckResult) error {
+	n := len(results)
+	if n == 0 {
+		return nil
+	}
+	const insert = `INSERT INTO observe_check_results(
+ run_id,check_id,check_name,check_type,executor,target_host,attempt,verdict,duration_ms,status_code,message,detail,checked_at) `
+	if n == 1 {
+		r := &results[0]
+		detail := prepareCheckResult(r, runID)
+		return tx.QueryRowContext(ctx, insert+`VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING id`,
+			runID, r.CheckID, r.CheckName, r.CheckType, r.Executor, r.TargetHost, r.Attempt, r.Verdict, r.DurationMS, r.StatusCode, r.Message, detail, r.CheckedAt).Scan(&r.ID)
+	}
+	ids, names, kinds := make(pq.StringArray, n), make(pq.StringArray, n), make(pq.StringArray, n)
+	executors, hosts, verdicts := make(pq.StringArray, n), make(pq.StringArray, n), make(pq.StringArray, n)
+	attempts, durations, codes := make(pq.Int64Array, n), make(pq.Int64Array, n), make(pq.Int64Array, n)
+	messages, details, times := make(pq.StringArray, n), make(pq.StringArray, n), make(pq.StringArray, n)
 	for i := range results {
-		res := &results[i]
-		res.RunID = runID
-		if res.CheckedAt.IsZero() {
-			res.CheckedAt = time.Now()
-		}
-		detailRaw, err := json.Marshal(res.Detail)
-		if err != nil || len(res.Detail) == 0 {
-			detailRaw = []byte("{}")
-		}
-		if err = tx.QueryRowContext(ctx, `INSERT INTO observe_check_results(
- run_id,check_id,check_name,check_type,executor,target_host,attempt,verdict,duration_ms,status_code,message,detail,checked_at)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING id`,
-			runID, res.CheckID, res.CheckName, res.CheckType, res.Executor, res.TargetHost, res.Attempt,
-			res.Verdict, res.DurationMS, res.StatusCode, res.Message, detailRaw, res.CheckedAt).Scan(&res.ID); err != nil {
+		r := &results[i]
+		details[i] = string(prepareCheckResult(r, runID))
+		ids[i], names[i], kinds[i] = r.CheckID, r.CheckName, r.CheckType
+		executors[i], hosts[i], verdicts[i] = r.Executor, r.TargetHost, r.Verdict
+		attempts[i], durations[i], codes[i] = int64(r.Attempt), r.DurationMS, int64(r.StatusCode)
+		messages[i], times[i] = r.Message, string(pq.FormatTimestamp(r.CheckedAt))
+	}
+	// The bigserial default assigns increasing IDs to the ordered input.
+	// Sort the returned IDs explicitly. Concurrent jobs can create gaps.
+	rows, err := tx.QueryContext(ctx, `WITH saved AS (`+insert+`
+ SELECT $1,check_id,name,kind,executor,host,attempt,verdict,duration,code,message,detail,checked_at
+ FROM unnest($2::text[],$3::text[],$4::text[],$5::text[],$6::text[],$7::int[],$8::text[],$9::bigint[],
+   $10::int[],$11::text[],$12::jsonb[],$13::timestamptz[])
+ WITH ORDINALITY AS r(check_id,name,kind,executor,host,attempt,verdict,duration,code,message,detail,checked_at,pos)
+ ORDER BY pos RETURNING id)
+ SELECT id FROM saved ORDER BY id`, runID, ids, names, kinds, executors, hosts, attempts, verdicts, durations, codes, messages, details, times)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	saved := make([]int64, 0, n)
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
 			return err
 		}
+		saved = append(saved, id)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if len(saved) != n {
+		return errors.New("未能保存全部服务检查结果")
+	}
+	for i, id := range saved {
+		results[i].ID = id
 	}
 	return nil
+}
+
+func prepareCheckResult(r *CheckResult, runID string) []byte {
+	r.RunID = runID
+	if r.CheckedAt.IsZero() {
+		r.CheckedAt = time.Now()
+	}
+	if len(r.Detail) > 0 {
+		if raw, err := json.Marshal(r.Detail); err == nil {
+			return raw
+		}
+	}
+	return []byte("{}")
 }
 
 // RecordCheckRunTx persists a completed run and its results in an existing transaction,
