@@ -1,0 +1,344 @@
+package app_test
+
+import (
+	"database/sql"
+	"encoding/json"
+	"os"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/lib/pq"
+
+	"hiops/internal/app"
+	"hiops/internal/delivery/wire"
+	"hiops/internal/keyring"
+	"hiops/internal/store"
+)
+
+var perEnvironmentBusinessTables = []string{
+	"cmdb_account_hosts", "cmdb_accounts", "cmdb_association_types", "cmdb_associations",
+	"cmdb_dynamic_groups", "cmdb_instances", "cmdb_inventory_snapshots", "cmdb_model_columns",
+	"cmdb_model_groups", "cmdb_models", "cmdb_processes", "cmdb_topology_levels", "cmdb_topology_nodes",
+	"config_client_credits", "config_client_keys", "config_dictionaries", "config_file_revisions",
+	"config_files", "config_item_histories", "config_items", "config_label_groups", "config_labels",
+	"config_master_data", "config_monitor_views",
+	"delivery_artifact_rules", "delivery_artifact_rulesets", "delivery_cert_parameters",
+	"delivery_engineering_items", "delivery_engineering_runs", "delivery_engineering_schedules",
+	"delivery_manual_parts", "delivery_manual_uploads", "delivery_object_stores",
+	"delivery_package_items", "delivery_package_versions", "delivery_package_works",
+	"delivery_parameter_import_works", "delivery_parameter_imports", "delivery_parameter_versions",
+	"delivery_project_categories", "delivery_project_progresses", "delivery_project_schedules",
+	"delivery_projects", "delivery_service_histories", "delivery_service_logs",
+	"delivery_service_specifications", "delivery_services", "delivery_snapshot_keys",
+	"delivery_specification_histories", "delivery_template_works", "delivery_third_party_packages",
+	"deploy_run_group_stacks", "deploy_run_group_versions", "deploy_run_groups", "deploy_runtime_works",
+	"deploy_stack_config_works", "deploy_stack_entries", "deploy_stack_groups", "deploy_stack_logs",
+	"deploy_stack_tasks", "deploy_stacks", "deploy_template_stack_checks", "deploy_template_stack_commands",
+	"deploy_template_versions", "deploy_templates",
+	"env_api_call_rules",
+	"gateway_calls", "gateway_rate_counters", "gateway_rules", "gateway_upstreams",
+	"ops_basic_jobs", "ops_basic_targets", "ops_job_logs", "ops_jobs", "ops_node_script_sync",
+	"ops_script_registry_meta", "ops_scripts", "ops_task_hosts", "ops_task_logs", "ops_tasks",
+	"software_artifacts", "software_transfer_batches", "software_transfer_chunks", "software_transfer_files",
+}
+
+func assertControlSchemaHasNoEnvTables(t *testing.T, db *sql.DB) {
+	t.Helper()
+	if len(perEnvironmentBusinessTables) != 84 {
+		t.Fatalf("expected 84 per-environment tables in assertion list, got %d", len(perEnvironmentBusinessTables))
+	}
+	rows, err := db.Query(`SELECT c.relname FROM pg_class c
+ JOIN pg_namespace n ON n.oid = c.relnamespace
+ WHERE n.nspname = current_schema() AND c.relkind IN ('r','p') AND c.relname = ANY($1)
+ ORDER BY c.relname`, pq.Array(perEnvironmentBusinessTables))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var leaked []string
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			t.Fatal(err)
+		}
+		leaked = append(leaked, name)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if len(leaked) != 0 {
+		t.Fatalf("control schema still contains %d per-environment tables after v141: %v", len(leaked), leaked)
+	}
+}
+
+func TestOriginalDAOStorageAtStartup(t *testing.T) {
+	key := strings.Repeat("5f", 32)
+	// A cold-start failure must also roll back the schema changes.
+	fresh := environmentTestDB(t)
+	if _, err := New(t.Context(), fresh, Options{}); err == nil {
+		t.Fatal("cold startup without credentials unexpectedly succeeded")
+	}
+	var clean bool
+	if err := fresh.QueryRow("SELECT to_regclass('store_schema_versions') IS NULL AND to_regclass('relay_schema_versions') IS NULL").Scan(&clean); err != nil || !clean {
+		t.Fatalf("failed startup leaked database changes: %v", err)
+	}
+	var workers sync.WaitGroup
+	var servers [2]*Server
+	var outcomes [2]error
+	for i := range servers {
+		workers.Go(func() {
+			servers[i], outcomes[i] = New(t.Context(), fresh, Options{AdminPassword: testEnvironmentPassword, EnvironmentDSN: os.Getenv("HIOPS_TEST_DATABASE_URL")})
+		})
+	}
+	workers.Wait()
+	for i, err := range outcomes {
+		if err != nil {
+			t.Fatal(err)
+		}
+		srv := servers[i]
+		t.Cleanup(func() { closeProjectionScopes(srv) })
+	}
+	var n int
+	if err := fresh.QueryRow("SELECT count(*) FROM iam_users WHERE id='initial-admin'").Scan(&n); err != nil || n != 1 {
+		t.Fatalf("cold startup initialized administrator %d times: %v", n, err)
+	}
+	// Verify control schema has zero per-environment tables and main env schema has zero business rows.
+	assertControlSchemaHasNoEnvTables(t, fresh)
+	var freshMainNS string
+	if err := fresh.QueryRow("SELECT namespace FROM env_storages WHERE environment_id='main'").Scan(&freshMainNS); err != nil || !strings.HasPrefix(freshMainNS, store.EnvSchemaPrefix) {
+		t.Fatalf("fresh install did not register main env schema: %q %v", freshMainNS, err)
+	}
+	freshMainDB := mainEnvDB(t, servers[0])
+	for _, table := range []string{"config_labels", "config_items", "config_label_groups", "config_master_data", "config_monitor_views", "gateway_upstreams", "gateway_rules", "gateway_calls", "gateway_rate_counters", "config_files"} {
+		query := "SELECT count(*) FROM " + table
+		if table == "config_master_data" {
+			// 资产模型初始化（K01）内置的“空闲分组”不算业务数据。
+			query += " WHERE coalesce(payload->>'appId','') <> 'cmdb_system'"
+		}
+		var count int
+		if err := freshMainDB.QueryRow(query).Scan(&count); err != nil || count != 0 {
+			t.Fatalf("startup of %s created %d business rows: %v", table, count, err)
+		}
+	}
+	// 启动时为每个环境初始化资产模型（K01）：默认环境已有且只有一个内置“空闲分组”。
+	var idleGroups int
+	if err := freshMainDB.QueryRow("SELECT count(*) FROM config_master_data WHERE payload->>'appId'='cmdb_system' AND payload->'sourceObj'->>'data'='free_group'").Scan(&idleGroups); err != nil || idleGroups != 1 {
+		t.Fatalf("startup seeded %d idle groups in main environment: %v", idleGroups, err)
+	}
+
+	// Build a genuine v72 root + sibling environment database (with legacy-prefixed env schema)
+	// and upgrade cleanly through v73..latest (including v141 schema unification) via real New() startup.
+	v72DB := environmentTestDB(t)
+	allMigrations := app.SchemaMigrations()
+	latestVersion := allMigrations[len(allMigrations)-1].Version
+	if latestVersion < 141 {
+		t.Fatalf("expected latest migration version >= 141, got %d", latestVersion)
+	}
+	var upTo72 []store.Migration
+	for _, m := range allMigrations {
+		if m.Version <= 72 {
+			upTo72 = append(upTo72, m)
+		}
+	}
+	tx72, err := v72DB.BeginTx(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.ApplyMigrations(t.Context(), tx72, upTo72); err != nil {
+		_ = tx72.Rollback()
+		t.Fatalf("apply v72 root schema: %v", err)
+	}
+	var baseSchemaName string
+	if err := tx72.QueryRowContext(t.Context(), "SELECT current_schema()").Scan(&baseSchemaName); err != nil {
+		_ = tx72.Rollback()
+		t.Fatal(err)
+	}
+	const other = "v72-other-env"
+	legacyNamespace := store.BootstrapEnvSchemaPrefix + store.TokenDigest(baseSchemaName + "\x00" + other)[:32]
+	namespace := environmentNamespace(baseSchemaName, other)
+	mainNamespace := environmentNamespace(baseSchemaName, "main")
+	t.Cleanup(func() {
+		_, _ = v72DB.Exec("DROP SCHEMA IF EXISTS " + pq.QuoteIdentifier(legacyNamespace) + " CASCADE")
+	})
+	var adminHash string
+	if err := fresh.QueryRow("SELECT password_hash FROM iam_users WHERE id='initial-admin'").Scan(&adminHash); err != nil {
+		_ = tx72.Rollback()
+		t.Fatal(err)
+	}
+	for _, stmt := range []struct {
+		q    string
+		args []any
+	}{
+		{`INSERT INTO projects(id,name) VALUES('main','默认环境'),($1,'DAO 仓库隔离验收')`, []any{other}},
+		{`INSERT INTO users(id,username,name,password_hash,is_admin,account_status) VALUES('initial-admin','admin','初始管理员',$1,true,'active')`, []any{adminHash}},
+		{`INSERT INTO memberships(project_id,user_id,role) VALUES('main','initial-admin','admin'),($1,'initial-admin','admin')`, []any{other}},
+		{`INSERT INTO ` + store.BootstrapTablePrefix + `environment_storage(environment_id,namespace,schema_version) VALUES($1,$2,72)`, []any{other, legacyNamespace}},
+		{`CREATE SCHEMA IF NOT EXISTS ` + pq.QuoteIdentifier(legacyNamespace), nil},
+	} {
+		if _, err := tx72.ExecContext(t.Context(), stmt.q, stmt.args...); err != nil {
+			_ = tx72.Rollback()
+			t.Fatalf("seed v72 root + sibling: %v", err)
+		}
+	}
+	if err := store.WithEnvironmentTables(t.Context(), tx72, legacyNamespace, func() error {
+		for _, m := range upTo72 {
+			if !m.PerEnvironment {
+				continue
+			}
+			if _, err := tx72.ExecContext(t.Context(), m.DDL); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		_ = tx72.Rollback()
+		t.Fatalf("apply v72 sibling schema: %v", err)
+	}
+	if err := tx72.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	const docID = "same-id"
+	seedV72 := func(targetSchema, id string) {
+		t.Helper()
+		txSeed, err := v72DB.BeginTx(t.Context(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer txSeed.Rollback()
+		run := func() error {
+			for _, doc := range []struct {
+				family string
+				fields map[string]any
+			}{
+				{"ops_configlabel_t", map[string]any{"confId": docID, "appId": id, "labelName": id, "unknownHistoricalField": "retain"}},
+				{"ops_configparams_t", map[string]any{"paramsId": docID, "confId": docID, "type": "string", "key": "zone", "name": "zone", "value": id}},
+				{"ops_configgrouplabel_t", map[string]any{"groupId": docID, "appId": id, "type": "config", "groupName": id}},
+				{"ops_monitor_view_t", map[string]any{"mvId": docID, "appId": id, "mvName": id, "mvBody": map[string]any{"owner": id}}},
+				{"dp_metaresource_t", map[string]any{"sourceId": docID, "appId": id, "sourceName": id, "sourceParentId": "default", "sourceType": "enterprise", "sourceObj": map[string]any{"data": id}}},
+			} {
+				raw, _ := json.Marshal(doc.fields)
+				if _, err := txSeed.Exec(`INSERT INTO legacy_config_center_docs(kind,id,payload) VALUES($1,$2,$3::jsonb)`, doc.family, docID, string(raw)); err != nil {
+					return err
+				}
+			}
+			ruleRaw, _ := json.Marshal(map[string]any{"id": docID, "appid": id, "desc": id})
+			if _, err := txSeed.Exec(`INSERT INTO legacy_limit_config(id, payload) VALUES($1, $2::jsonb)`, docID, ruleRaw); err != nil {
+				return err
+			}
+			if _, err := txSeed.Exec(`INSERT INTO legacy_request_monitor(id, api_id, create_date, status, response_info) VALUES($1, $2, $3, 'fail', $4)`,
+				docID, docID, time.Now().Format("20060102"), id); err != nil {
+				return err
+			}
+			ciphertext, err := keyring.SealCredential(key, "config/"+docID, "environment: "+id)
+			if err != nil {
+				return err
+			}
+			if _, err := txSeed.Exec("INSERT INTO "+store.BootstrapTablePrefix+"config_file(id,appid,group_name,file_name,current_version) VALUES($1,$2,'revisions','app.yml',0)", docID, id); err != nil {
+				return err
+			}
+			_, err = txSeed.Exec("INSERT INTO "+store.BootstrapTablePrefix+"config_revision(file_id,revision,contents) VALUES($1,0,$2)", docID, ciphertext)
+			return err
+		}
+		if targetSchema != "" {
+			err = store.WithEnvironmentTables(t.Context(), txSeed, targetSchema, run)
+		} else {
+			err = run()
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := txSeed.Commit(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	seedV72("", "main")
+	seedV72(legacyNamespace, other)
+
+	restarted, err := New(t.Context(), v72DB, Options{
+		EnvironmentDSN: os.Getenv("HIOPS_TEST_DATABASE_URL"),
+		Delivery:       wire.Options{CredentialKey: key},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { closeProjectionScopes(restarted) })
+
+	// (a) Control schema has ZERO of the 94 per-environment tables after upgrade to v141.
+	assertControlSchemaHasNoEnvTables(t, v72DB)
+
+	// (b) main was migrated into env_<hash> registered in env_storages with schema_version >= 141.
+	var regMainNS string
+	var regMainVer int
+	if err := v72DB.QueryRow("SELECT namespace, schema_version FROM env_storages WHERE environment_id='main'").Scan(&regMainNS, &regMainVer); err != nil || regMainNS != mainNamespace || !strings.HasPrefix(regMainNS, store.EnvSchemaPrefix) || regMainVer != latestVersion {
+		t.Fatalf("main env_storages registration mismatch: ns=%q (want %q) ver=%d (want %d) err=%v", regMainNS, mainNamespace, regMainVer, latestVersion, err)
+	}
+
+	// (c) Pre-existing legacy-prefixed sibling schema was renamed to env_<hash> and upgraded to v141.
+	var regOtherNS string
+	var regOtherVer int
+	if err := v72DB.QueryRow("SELECT namespace, schema_version FROM env_storages WHERE environment_id=$1", other).Scan(&regOtherNS, &regOtherVer); err != nil || regOtherNS != namespace || !strings.HasPrefix(regOtherNS, store.EnvSchemaPrefix) || regOtherVer != latestVersion {
+		t.Fatalf("secondary env_storages registration mismatch: ns=%q (want %q) ver=%d (want %d) err=%v", regOtherNS, namespace, regOtherVer, latestVersion, err)
+	}
+	var oldSchemaExists, newSchemaExists bool
+	if err := v72DB.QueryRow(`SELECT EXISTS(SELECT 1 FROM pg_namespace WHERE nspname=$1), EXISTS(SELECT 1 FROM pg_namespace WHERE nspname=$2)`, legacyNamespace, namespace).Scan(&oldSchemaExists, &newSchemaExists); err != nil || oldSchemaExists || !newSchemaExists {
+		t.Fatalf("expected legacy env schema %q renamed to %q: old=%t new=%t err=%v", legacyNamespace, namespace, oldSchemaExists, newSchemaExists, err)
+	}
+
+	for _, table := range []string{"node_enrollments"} {
+		for _, envNS := range []string{mainNamespace, namespace} {
+			var rootTable, localTable bool
+			if err := v72DB.QueryRow(`SELECT to_regclass($2::text) IS NOT NULL,
+ to_regclass(format('%I.%I',$1::text,$2::text)) IS NOT NULL`, envNS, table).Scan(&rootTable, &localTable); err != nil || !rootTable || localTable {
+				t.Fatalf("upgraded %s scope in %s: root=%t local=%t err=%v", table, envNS, rootTable, localTable, err)
+			}
+		}
+	}
+	var version int
+	if err := v72DB.QueryRow("SELECT max(version) FROM store_schema_versions").Scan(&version); err != nil || version != latestVersion {
+		t.Fatalf("managed file migration version: %d (want %d): %v", version, latestVersion, err)
+	}
+	for _, schema := range []string{mainNamespace, namespace} {
+		var salt int
+		if err := v72DB.QueryRow(`SELECT count(*) FROM pg_tables WHERE schemaname=$1 AND tablename LIKE '%salt%'`, schema).Scan(&salt); err != nil || salt != 0 {
+			t.Fatalf("Salt tables left in %s after the upgrade: %d %v", schema, salt, err)
+		}
+	}
+	otherDB, err := restarted.OpenEnvironmentDB(t.Context(), other)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for id, envDB := range map[string]*sql.DB{"main": mainEnvDB(t, restarted), other: otherDB} {
+		var label, item, group, view, master, rule string
+		if err := envDB.QueryRow(`SELECT (SELECT payload->>'labelName' FROM config_labels WHERE id=$1),
+ (SELECT payload->>'value' FROM config_items WHERE id=$1),
+ (SELECT payload->>'groupName' FROM config_label_groups WHERE id=$1),
+ (SELECT payload->>'mvName' FROM config_monitor_views WHERE id=$1),
+ (SELECT payload->>'sourceName' FROM config_master_data WHERE id=$1),
+ (SELECT description FROM gateway_rules WHERE id=$1)`, docID).Scan(&label, &item, &group, &view, &master, &rule); err != nil {
+			t.Fatalf("read the upgraded rows of %s: %v", id, err)
+		}
+		for name, got := range map[string]string{"label": label, "item": item, "group": group, "monitor view": view, "master data": master, "gateway rule": rule} {
+			if got != id {
+				t.Fatalf("%s of %s after the upgrade: %q", name, id, got)
+			}
+		}
+		var outcome, fileName string
+		var sealed []byte
+		if err := envDB.QueryRow(`SELECT (SELECT outcome FROM gateway_calls WHERE rule_id=$1),f.file_name,r.contents
+ FROM config_files f JOIN config_file_revisions r ON r.file_id=f.id AND r.revision=f.current_version WHERE f.id=$1`, docID).Scan(&outcome, &fileName, &sealed); err != nil {
+			t.Fatalf("read the upgraded call and file of %s: %v", id, err)
+		}
+		if text, err := keyring.OpenCredential(key, "config/"+docID, sealed); err != nil || text != "environment: "+id || outcome != "fail" || fileName != "app.yml" {
+			t.Fatalf("file or call of %s after the upgrade: %q %q %q %v", id, text, outcome, fileName, err)
+		}
+	}
+	restartedMainDB := mainEnvDB(t, restarted)
+	if err := restartedMainDB.QueryRow("SELECT to_regclass($1) IS NOT NULL AND to_regclass('legacy_config_center_docs') IS NULL AND EXISTS (SELECT 1 FROM config_labels WHERE payload ? 'unknownHistoricalField')", namespace+".gateway_calls").Scan(&clean); err != nil || !clean {
+		t.Fatalf("migration was not replayed or prior fields lost: %v", err)
+	}
+	if err := otherDB.QueryRow("SELECT to_regclass('legacy_config_center_docs') IS NULL AND EXISTS (SELECT 1 FROM config_labels WHERE payload ? 'unknownHistoricalField' AND payload->>'labelName'=$1)", other).Scan(&clean); err != nil || !clean {
+		t.Fatalf("renamed sibling environment lost historical rows: %v", err)
+	}
+}

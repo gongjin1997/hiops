@@ -81,14 +81,8 @@ func (s *Service) readSystemIntegrationsStatus(w http.ResponseWriter, r *http.Re
 	objRow, objFound, _ := loadIntegrationRow(ctx, s.DB, IntegrationScopePlatform, IntegrationKindObjectStore)
 	objView := rowToIntegrationView(IntegrationScopePlatform, IntegrationKindObjectStore, "platform", objRow, objFound)
 
-	swRow, swFound, _ := loadIntegrationRow(ctx, s.DB, IntegrationScopePlatform, IntegrationKindSoftwareObjectStore)
-	swView := rowToIntegrationView(IntegrationScopePlatform, IntegrationKindSoftwareObjectStore, "platform", swRow, swFound)
-
 	regRow, regFound, _ := loadIntegrationRow(ctx, s.DB, IntegrationScopePlatform, IntegrationKindOCIRegistry)
 	regView := rowToIntegrationView(IntegrationScopePlatform, IntegrationKindOCIRegistry, "platform", regRow, regFound)
-
-	delivRow, delivFound, _ := loadIntegrationRow(ctx, s.DB, IntegrationScopePlatform, IntegrationKindDeliveryStorage)
-	delivView := rowToIntegrationView(IntegrationScopePlatform, IntegrationKindDeliveryStorage, "platform", delivRow, delivFound)
 
 	upRow, upFound, _ := loadIntegrationRow(ctx, s.DB, IntegrationScopePlatform, IntegrationKindUpstreamDefaults)
 	upView := rowToIntegrationView(IntegrationScopePlatform, IntegrationKindUpstreamDefaults, "platform", upRow, upFound)
@@ -103,7 +97,7 @@ func (s *Service) readSystemIntegrationsStatus(w http.ResponseWriter, r *http.Re
 	}
 
 	secView, _ := s.loadSecuritySettingsView(ctx)
-	rtView, _, _ := ReadRuntimeSettings(ctx, s.DB)
+	rtView, _ := ReadRuntimeSettings(ctx, s.DB)
 	retView, _ := retention.LoadPolicy(ctx, s.DB)
 
 	policy := outbound.CurrentOutboundPolicy(ctx)
@@ -147,7 +141,7 @@ func (s *Service) readSystemIntegrationsStatus(w http.ResponseWriter, r *http.Re
 	}
 
 	// Effective registry status (platform default oci_registry OR per-env environment_registry).
-	regConfigured := regView.Configured || len(envRegistries) > 0 || strings.TrimSpace(s.Delivery.KittingRegistryURL) != ""
+	regConfigured := regView.Configured || len(envRegistries) > 0
 	regStatus, regLabel := regView.Status, regView.StatusLabel
 	if !regView.Configured && regConfigured {
 		regStatus, regLabel = "configured_untested", "已配置未测试"
@@ -190,20 +184,6 @@ func (s *Service) readSystemIntegrationsStatus(w http.ResponseWriter, r *http.Re
 				"repositoryCount":         len(repos),
 			},
 		},
-		"softwareStorage": {
-			Key:             IntegrationKindSoftwareObjectStore,
-			Name:            "软件仓库对象存储",
-			Category:        "storage",
-			Configured:      swView.Configured,
-			Enabled:         swView.Enabled,
-			Status:          swView.Status,
-			StatusLabel:     swView.StatusLabel,
-			HasCredentials:  swView.HasCredentials,
-			LastTestStatus:  swView.LastTestStatus,
-			LastTestMessage: swView.LastTestMessage,
-			LastTestedAt:    swView.LastTestedAt,
-			Summary:         swView.Config,
-		},
 		"registry": {
 			Key:             IntegrationKindOCIRegistry,
 			Name:            "镜像仓库",
@@ -221,19 +201,6 @@ func (s *Service) readSystemIntegrationsStatus(w http.ResponseWriter, r *http.Re
 				"environmentRegistryCount": len(envRegistries),
 				"platformConfig":           regView.Config,
 			},
-		},
-		"delivery": {
-			Key:             IntegrationKindDeliveryStorage,
-			Name:            "交付存储与扫描设置",
-			Category:        "delivery",
-			Configured:      delivView.Configured,
-			Enabled:         delivView.Enabled,
-			Status:          delivView.Status,
-			StatusLabel:     delivView.StatusLabel,
-			LastTestStatus:  delivView.LastTestStatus,
-			LastTestMessage: delivView.LastTestMessage,
-			LastTestedAt:    delivView.LastTestedAt,
-			Summary:         delivView.Config,
 		},
 		"upstreams": {
 			Key:             IntegrationKindUpstreamDefaults,
@@ -302,10 +269,7 @@ func (s *Service) readSystemIntegrationsStatus(w http.ResponseWriter, r *http.Re
 			Status:      "configured_tested",
 			StatusLabel: "已配置并测试通过",
 			Summary: map[string]any{
-				"externalUrl":            rtView.ExternalURL,
-				"manualUpload":           rtView.ManualUpload,
-				"maintenanceTimezone":    rtView.MaintenanceTimezone,
-				"parameterArchiveMonths": rtView.ParameterArchiveMonths,
+				"externalUrl": rtView.ExternalURL,
 			},
 		},
 	}

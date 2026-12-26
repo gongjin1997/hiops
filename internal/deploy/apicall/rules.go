@@ -13,11 +13,12 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/lib/pq"
 	"hiops/internal/deploy/urlrule"
 	"hiops/internal/httpx"
 	"hiops/internal/keyring"
 	"hiops/internal/store"
+
+	"github.com/lib/pq"
 )
 
 var (
@@ -367,66 +368,6 @@ func DeleteAPICallRuleTx(ctx context.Context, tx *sql.Tx, app, ruleID, actor str
 	return nil
 }
 
-// MatchAPICallRuleTx finds the most specific HTTPS rule structurally matching targetURL for app (Issue 8).
-func MatchAPICallRuleTx(ctx context.Context, tx *sql.Tx, app, targetURL string) (APICallRule, bool, error) {
-	if !apiCallRulesTableExists(ctx, tx) {
-		return APICallRule{}, false, nil
-	}
-	rules, err := ListAPICallRulesTx(ctx, tx, app)
-	if err != nil {
-		return APICallRule{}, false, err
-	}
-	var best APICallRule
-	bestPathLen := -1
-	found := false
-	for _, r := range rules {
-		prefix, perr := urlrule.ParseHTTPSPrefix(r.HTTPSPrefix)
-		if perr != nil {
-			continue
-		}
-		if prefix.Match(targetURL) == nil {
-			if !found || len(prefix.Path) > bestPathLen {
-				best = r
-				bestPathLen = len(prefix.Path)
-				found = true
-			}
-		}
-	}
-	return best, found, nil
-}
-
-// ValidateSendAPIStepRuleAtSaveTx structurally validates a sendAPI step's URL (concrete or
-// parameterized) against configured API call rules at template save time (Issue 8).
-func ValidateSendAPIStepRuleAtSaveTx(ctx context.Context, tx *sql.Tx, app, apiURL string) error {
-	if !apiCallRulesTableExists(ctx, tx) {
-		return nil
-	}
-	apiURL = strings.TrimSpace(apiURL)
-	if apiURL == "" {
-		return errors.New("sendAPI 步骤缺少有效 apiUrl")
-	}
-	if err := urlrule.ValidateTemplateSyntax(apiURL, true); err != nil {
-		return errors.New(sanitizeRuleURLReason(err))
-	}
-	rules, err := ListAPICallRulesTx(ctx, tx, app)
-	if err != nil {
-		return err
-	}
-	if len(rules) == 0 {
-		return errors.New("当前环境尚未配置接口调用规则，请前往「环境管理 › 接口调用」配置规则后再保存")
-	}
-	for _, r := range rules {
-		prefix, perr := urlrule.ParseHTTPSPrefix(r.HTTPSPrefix)
-		if perr != nil {
-			continue
-		}
-		if prefix.CheckTemplate(apiURL) == nil {
-			return nil
-		}
-	}
-	return errors.New("接口地址未匹配当前环境的任何接口调用规则，请前往「环境管理 › 接口调用」配置 HTTPS 规则后再保存")
-}
-
 // LoadAPICallRuleAuthTx fetches and decrypts a rule's credentials strictly in memory.
 func LoadAPICallRuleAuthTx(ctx context.Context, tx *sql.Tx, app, ruleID, credentialKey string) (authType string, creds APICallCredentials, err error) {
 	var enc string
@@ -440,11 +381,6 @@ func LoadAPICallRuleAuthTx(ctx context.Context, tx *sql.Tx, app, ruleID, credent
 	}
 	creds, err = OpenCredentials(credentialKey, app, ruleID, authType, enc)
 	return authType, creds, err
-}
-
-// CanonicalHiopsHMACString constructs the 5-line canonical signing string defined in 方案 5.7.
-func CanonicalHiopsHMACString(method string, u *url.URL, body []byte, dateRFC3339 string) string {
-	return httpx.CanonicalHiopsHMACString(method, u, body, dateRFC3339)
 }
 
 // SignHiopsHMACSHA256 computes X-Hiops-Date and X-Hiops-Signature per 方案 5.7.

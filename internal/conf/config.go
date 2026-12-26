@@ -55,8 +55,6 @@ type SecurityConfig struct {
 	CredentialKeyPreviousID   string `yaml:"credential_key_previous_id"`
 	ConfigWorkKeyFile         string `yaml:"config_work_key_file"`
 	ConfigEnvWorkKeysFile     string `yaml:"config_env_work_keys_file"`
-	SM4WorkKeyFile            string `yaml:"sm4_work_key_file"`
-	EncryptAlgorithm          string `yaml:"encrypt_algorithm"`
 }
 
 type AgentConfig struct {
@@ -71,12 +69,14 @@ type AgentConfig struct {
 	ServicesFile       string `yaml:"services_file"`
 	OperationsFile     string `yaml:"operations_file"`
 	PeerChecksFile     string `yaml:"peer_checks_file"`
-	StackStatusFile    string `yaml:"stack_status_file"`
 	ReportInventory    bool   `yaml:"report_inventory"`
 	SystemdScope       string `yaml:"systemd_scope"`
 	SupervisorState    string `yaml:"supervisor_state"`
 	SupervisorReleases string `yaml:"supervisor_releases"`
 	SupervisorTrust    string `yaml:"supervisor_trust"`
+
+	// 已停用。旧节点的配置里可能还写着它，认得它才不会在升级后启动失败。
+	StackStatusFile any `yaml:"stack_status_file"`
 }
 
 type DeliveryConfig struct {
@@ -112,14 +112,13 @@ type Secrets struct {
 	CredentialKey        string
 	ConfigWorkKey        string
 	ConfigEnvWorkKeys    string
-	SM4WorkKey           string
 	AuditHMACKey         string
 	AuditGMHMACKey       string
 	AgentToken           string
 }
 
-// SecretDirectHints returns a copy of direct-secret env vars and their required *_FILE hints.
-func SecretDirectHints() map[string]string {
+// SecretDirectHintsForTest returns a copy of direct-secret env vars and their required *_FILE hints.
+func SecretDirectHintsForTest() map[string]string {
 	out := make(map[string]string, len(secretDirectHints))
 	for k, v := range secretDirectHints {
 		out[k] = v
@@ -133,7 +132,6 @@ var secretDirectHints = map[string]string{
 	"HIOPS_SECURITY_CREDENTIAL_KEY_PREVIOUS": "HIOPS_SECURITY_CREDENTIAL_KEY_PREVIOUS_FILE",
 	"HIOPS_SECURITY_CONFIG_WORK_KEY":         "HIOPS_SECURITY_CONFIG_WORK_KEY_FILE",
 	"HIOPS_SECURITY_CONFIG_ENV_WORK_KEYS":    "HIOPS_SECURITY_CONFIG_ENV_WORK_KEYS_FILE",
-	"HIOPS_SECURITY_SM4_WORK_KEY":            "HIOPS_SECURITY_SM4_WORK_KEY_FILE",
 	"HIOPS_AUDIT_HMAC_KEY":                   "HIOPS_AUDIT_HMAC_KEY_FILE",
 	"HIOPS_AUDIT_HMAC_KEY_PREVIOUS":          "HIOPS_AUDIT_HMAC_KEY_PREVIOUS_FILE",
 	"HIOPS_AUDIT_GM_HMAC_KEY":                "HIOPS_AUDIT_GM_HMAC_KEY_FILE",
@@ -141,46 +139,48 @@ var secretDirectHints = map[string]string{
 	"HIOPS_AGENT_TOKEN":                      "HIOPS_AGENT_TOKEN_FILE",
 }
 
-// movedSystemSettingEnvHints lists environment variables that have been moved to
-// in-system database settings (方案 3.9, P4-13/P4-15) or removed, with actionable guidance.
-var movedSystemSettingEnvHints = map[string]string{
-	"HIOPS_SECURITY_OUTBOUND_ALLOWLIST":       "配置项 security.outbound_allowlist（HIOPS_SECURITY_OUTBOUND_ALLOWLIST）已迁至系统内配置，请前往“系统管理 › 集成配置 › 安全”维护",
-	"HIOPS_SECURITY_OUTBOUND_STRICT":          "配置项 security.outbound_strict（HIOPS_SECURITY_OUTBOUND_STRICT）已迁至系统内配置，请前往“系统管理 › 集成配置 › 安全”维护",
-	"HIOPS_SECURITY_SENSITIVE_WORDS":          "配置项 security.sensitive_words（HIOPS_SECURITY_SENSITIVE_WORDS）已迁至系统内配置，请前往“系统管理 › 集成配置 › 安全”维护",
-	"HIOPS_SECURITY_SESSION_TTL":              "配置项 security.session_ttl（HIOPS_SECURITY_SESSION_TTL）已移除，会话策略请前往“系统管理 › 集成配置 › 安全”（认证策略）维护",
-	"HIOPS_EXEC_SALT_ERROR_KEYWORDS":          "配置项 exec.salt_error_keywords（HIOPS_EXEC_SALT_ERROR_KEYWORDS）已移除：平台不再使用 Salt，请删掉这一项",
-	"HIOPS_SERVER_EXTERNAL_URL":               "配置项 server.external_url（HIOPS_SERVER_EXTERNAL_URL）已迁至系统内配置，请前往“系统管理 › 集成配置 › 运行与保留”维护",
-	"HIOPS_DELIVERY_PARAMETER_ARCHIVE_MONTHS": "配置项 delivery.parameter_archive_months（HIOPS_DELIVERY_PARAMETER_ARCHIVE_MONTHS）已迁至系统内配置，请前往“系统管理 › 集成配置 › 运行与保留”维护",
-	"HIOPS_SOFTWARE_MANUAL_UPLOAD":            "配置项 software.manual_upload（HIOPS_SOFTWARE_MANUAL_UPLOAD）已迁至系统内配置，请前往“系统管理 › 集成配置 › 运行与保留”维护",
-	"HIOPS_MAINTENANCE_TIMEZONE":              "配置项 maintenance.timezone（HIOPS_MAINTENANCE_TIMEZONE）已迁至系统内配置，请前往“系统管理 › 集成配置 › 运行与保留”维护",
-	"HIOPS_AUDIT_OPERATION_LOG_DAYS":          "配置项 audit.operation_log_days（HIOPS_AUDIT_OPERATION_LOG_DAYS）已迁至系统内配置，请前往“系统管理 › 集成配置 › 运行与保留”维护（统一审计保留天数见“安全”页签，下限 180 天）",
-}
-
-var movedSystemSettingYAMLHints = map[string]map[string]string{
+// movedSystemSettingHints names the settings that left the file: some are now
+// managed on a page, the others no longer exist. A value for one of them stops
+// the start with this hint, so nobody relies on a setting that has no effect.
+var movedSystemSettingHints = map[string]map[string]string{
+	"server": {
+		"external_url": "已迁至系统内配置，请前往“系统管理 › 集成配置 › 运行与保留”维护",
+	},
 	"security": {
-		"outbound_allowlist": "配置项 security.outbound_allowlist 已迁至系统内配置，请前往“系统管理 › 集成配置 › 安全”维护",
-		"outbound_strict":    "配置项 security.outbound_strict 已迁至系统内配置，请前往“系统管理 › 集成配置 › 安全”维护",
-		"sensitive_words":    "配置项 security.sensitive_words 已迁至系统内配置，请前往“系统管理 › 集成配置 › 安全”维护",
-		"session_ttl":        "配置项 security.session_ttl 已移除，会话策略请前往“系统管理 › 集成配置 › 安全”（认证策略）维护",
+		"outbound_allowlist": "已迁至系统内配置，请前往“系统管理 › 集成配置 › 安全”维护",
+		"outbound_strict":    "已迁至系统内配置，请前往“系统管理 › 集成配置 › 安全”维护",
+		"sensitive_words":    "已迁至系统内配置，请前往“系统管理 › 集成配置 › 安全”维护",
+		"session_ttl":        "已移除，会话策略请前往“系统管理 › 集成配置 › 安全”（认证策略）维护",
+		"encrypt_algorithm":  "已移除：配置密钥固定用 AES 加密，请删掉这一项",
+		"sm4_work_key_file":  "已移除：配置密钥固定用 AES 加密，请删掉这一项",
 	},
 	"exec": {
-		"salt_error_keywords": "配置项 exec.salt_error_keywords已移除：平台不再使用 Salt，请删掉这一项",
-	},
-	"server": {
-		"external_url": "配置项 server.external_url 已迁至系统内配置，请前往“系统管理 › 集成配置 › 运行与保留”维护",
+		"salt_error_keywords": "已移除：平台不再使用 Salt，请删掉这一项",
 	},
 	"delivery": {
-		"parameter_archive_months": "配置项 delivery.parameter_archive_months 已迁至系统内配置，请前往“系统管理 › 集成配置 › 运行与保留”维护",
+		"parameter_archive_months": "已移除：这一项不起作用，请删掉",
 	},
 	"software": {
-		"manual_upload": "配置项 software.manual_upload 已迁至系统内配置，请前往“系统管理 › 集成配置 › 运行与保留”维护",
+		"manual_upload": "已移除：这一项不起作用，请删掉",
 	},
 	"maintenance": {
-		"timezone": "配置项 maintenance.timezone 已迁至系统内配置，请前往“系统管理 › 集成配置 › 运行与保留”维护",
+		"timezone": "已移除：这一项不起作用，请删掉",
 	},
 	"audit": {
-		"operation_log_days": "配置项 audit.operation_log_days 已迁至系统内配置，请前往“系统管理 › 集成配置 › 运行与保留”维护（统一审计保留天数见“安全”页签，下限 180 天）",
+		"operation_log_days": "已移除：操作记录随审计一起保留，天数请前往“系统管理 › 集成配置 › 安全”维护（下限 180 天）",
 	},
+}
+
+// movedSettingEnvHint reports whether an environment variable sets one of them.
+func movedSettingEnvHint(env string) (string, bool) {
+	for section, keys := range movedSystemSettingHints {
+		for key, hint := range keys {
+			if env == "HIOPS_"+strings.ToUpper(section+"_"+key) {
+				return fmt.Sprintf("配置项 %s.%s（%s）%s", section, key, env, hint), true
+			}
+		}
+	}
+	return "", false
 }
 
 var knownEnvVars = map[string]bool{
@@ -206,8 +206,6 @@ var knownEnvVars = map[string]bool{
 	"HIOPS_SECURITY_CREDENTIAL_KEY_PREVIOUS_ID":   true,
 	"HIOPS_SECURITY_CONFIG_WORK_KEY_FILE":         true,
 	"HIOPS_SECURITY_CONFIG_ENV_WORK_KEYS_FILE":    true,
-	"HIOPS_SECURITY_SM4_WORK_KEY_FILE":            true,
-	"HIOPS_SECURITY_ENCRYPT_ALGORITHM":            true,
 
 	// agent
 	"HIOPS_AGENT_ALLOW_HTTP":           true,
@@ -224,7 +222,7 @@ var knownEnvVars = map[string]bool{
 	"HIOPS_AGENT_ROOT":                 true,
 	"HIOPS_AGENT_SERVER":               true,
 	"HIOPS_AGENT_SERVICES_FILE":        true,
-	"HIOPS_AGENT_STACK_STATUS_FILE":    true,
+	"HIOPS_AGENT_STACK_STATUS_FILE":    true, // 已停用，只为旧节点能启动
 	"HIOPS_AGENT_SUPERVISOR_RELEASES":  true,
 	"HIOPS_AGENT_SUPERVISOR_STATE":     true,
 	"HIOPS_AGENT_SUPERVISOR_TRUST":     true,
@@ -257,21 +255,12 @@ var knownEnvVars = map[string]bool{
 	"HIOPS_BUILTIN_SECRET_PASS": true,
 
 	// documented test-harness variables
-	"HIOPS_PARAM":                         true,
-	"HIOPS_TEST_AGENT_BIN":                true,
-	"HIOPS_TEST_BACKGROUND_SCHEMA":        true,
-	"HIOPS_TEST_CATALOG_DSN":              true,
-	"HIOPS_TEST_CONTROL_ROUNDS":           true,
-	"HIOPS_TEST_CONTROL_SCHEMA":           true,
-	"HIOPS_TEST_DATABASE_URL":             true,
-	"HIOPS_TEST_EMPTY_STORAGE_RESUME_DSN": true,
-	"HIOPS_TEST_EXPECT_GLOBAL_WRITE_LOCK": true,
-	"HIOPS_TEST_HANDOFF_DSN":              true,
-	"HIOPS_TEST_MIDDLE_IMAGE_RESUME_DSN":  true,
-	"HIOPS_TEST_OCI_REGISTRY":             true,
-	"HIOPS_TEST_ORPHAN_DOWNLOAD_STAGE":    true,
-	"HIOPS_TEST_RELEASE_DSN":              true,
-	"HIOPS_TEST_UNIT_CONFIG":              true,
+	"HIOPS_TEST_AGENT_BIN":             true,
+	"HIOPS_TEST_CATALOG_DSN":           true,
+	"HIOPS_TEST_DATABASE_URL":          true,
+	"HIOPS_TEST_ORPHAN_DOWNLOAD_STAGE": true,
+	"HIOPS_TEST_RELEASE_DSN":           true,
+	"HIOPS_TEST_UNIT_CONFIG":           true,
 }
 
 func Default() Config {
@@ -374,7 +363,7 @@ func parseEnv(environ []string) (map[string]string, error) {
 				}
 				continue
 			}
-			if hint, isMoved := movedSystemSettingEnvHints[key]; isMoved {
+			if hint, isMoved := movedSettingEnvHint(key); isMoved {
 				if strings.TrimSpace(value) != "" {
 					return nil, errors.New(hint)
 				}
@@ -488,8 +477,6 @@ func applyEnvOverrides(cfg *Config, env map[string]string) error {
 	setString("HIOPS_SECURITY_CREDENTIAL_KEY_PREVIOUS_ID", &cfg.Security.CredentialKeyPreviousID)
 	setString("HIOPS_SECURITY_CONFIG_WORK_KEY_FILE", &cfg.Security.ConfigWorkKeyFile)
 	setString("HIOPS_SECURITY_CONFIG_ENV_WORK_KEYS_FILE", &cfg.Security.ConfigEnvWorkKeysFile)
-	setString("HIOPS_SECURITY_SM4_WORK_KEY_FILE", &cfg.Security.SM4WorkKeyFile)
-	setString("HIOPS_SECURITY_ENCRYPT_ALGORITHM", &cfg.Security.EncryptAlgorithm)
 
 	// agent
 	setString("HIOPS_AGENT_SERVER", &cfg.Agent.Server)
@@ -505,7 +492,6 @@ func applyEnvOverrides(cfg *Config, env map[string]string) error {
 	setString("HIOPS_AGENT_SERVICES_FILE", &cfg.Agent.ServicesFile)
 	setString("HIOPS_AGENT_OPERATIONS_FILE", &cfg.Agent.OperationsFile)
 	setString("HIOPS_AGENT_PEER_CHECKS_FILE", &cfg.Agent.PeerChecksFile)
-	setString("HIOPS_AGENT_STACK_STATUS_FILE", &cfg.Agent.StackStatusFile)
 	if err := setBool("HIOPS_AGENT_REPORT_INVENTORY", &cfg.Agent.ReportInventory); err != nil {
 		return err
 	}
@@ -582,7 +568,6 @@ func loadSecrets(cfg Config, opts LoadOptions) (Secrets, error) {
 		{"security.credential_key_previous_file", cfg.Security.CredentialKeyPreviousFile, &credPrev, false},
 		{"security.config_work_key_file", cfg.Security.ConfigWorkKeyFile, &s.ConfigWorkKey, false},
 		{"security.config_env_work_keys_file", cfg.Security.ConfigEnvWorkKeysFile, &s.ConfigEnvWorkKeys, false},
-		{"security.sm4_work_key_file", cfg.Security.SM4WorkKeyFile, &s.SM4WorkKey, false},
 		{"audit.hmac_key_file", cfg.Audit.HMACKeyFile, &s.AuditHMACKey, false},
 		{"audit.hmac_key_previous_file", cfg.Audit.HMACKeyPreviousFile, &auditPrev, false},
 		{"audit.gm_hmac_key_file", cfg.Audit.GMHMACKeyFile, &s.AuditGMHMACKey, false},
@@ -660,10 +645,6 @@ func Validate(cfg Config, s Secrets) error {
 		return errors.New("database.max_idle_conns 必须介于 0 与 max_open_conns 之间")
 	}
 
-	alg := strings.ToLower(strings.TrimSpace(cfg.Security.EncryptAlgorithm))
-	if alg != "" && alg != "aes" && alg != "sm4" {
-		return errors.New("security.encrypt_algorithm 仅支持 aes 或 sm4")
-	}
 	if strings.TrimSpace(s.CredentialKey) != "" {
 		if _, err := composeCredentialKeySpec(s.CredentialKey, "", "", ""); err != nil {
 			return err
@@ -679,15 +660,6 @@ func Validate(cfg Config, s Secrets) error {
 			return err
 		}
 	}
-	if s.SM4WorkKey != "" {
-		if !validSM4Key(s.SM4WorkKey) {
-			return errors.New("HIOPS_SECURITY_SM4_WORK_KEY_FILE 内容必须为空、32 位十六进制字符串或 16 字节密钥")
-		}
-	}
-	if alg == "sm4" && strings.TrimSpace(s.SM4WorkKey) == "" {
-		return errors.New("启用 SM4 加密算法时必须配置 HIOPS_SECURITY_SM4_WORK_KEY_FILE")
-	}
-
 	if strings.TrimSpace(s.AuditHMACKey) != "" && strings.HasPrefix(strings.TrimSpace(s.AuditHMACKey), "{") {
 		if err := validateAuditKeyringJSON("audit.hmac_key_file", s.AuditHMACKey); err != nil {
 			return err
@@ -722,16 +694,6 @@ func Validate(cfg Config, s Secrets) error {
 		return errors.New("HIOPS_UPGRADE_STATE_DIR 必须为绝对路径")
 	}
 	return nil
-}
-
-func validSM4Key(raw string) bool {
-	trimmed := strings.TrimSpace(raw)
-	if len(trimmed) == 32 {
-		if b, err := hex.DecodeString(trimmed); err == nil && len(b) == 16 {
-			return true
-		}
-	}
-	return len(raw) == 16
 }
 
 func validateEnvWorkKeysJSON(raw string) error {
@@ -783,22 +745,16 @@ func textOrUnset(v string) string {
 
 // Summary formats a sanitized startup configuration overview containing no secrets.
 func (c Config) Summary(s Secrets) string {
-	alg := strings.ToLower(strings.TrimSpace(c.Security.EncryptAlgorithm))
-	if alg == "" {
-		alg = "aes"
-	}
 	var b strings.Builder
 	b.WriteString("Hand Infra OPS 启动配置摘要（不含密钥；运行设置见系统管理 › 集成配置）:\n")
 	fmt.Fprintf(&b, "  server.listen=%s server.lan_ip=%s server.secure_cookie=%t server.agent_binary=%s\n",
 		c.Server.Listen, textOrUnset(c.Server.LANIP), c.Server.SecureCookie, textOrUnset(c.Server.AgentBinary))
 	fmt.Fprintf(&b, "  database.url=%s database.max_open_conns=%d database.max_idle_conns=%d\n",
 		RedactDSN(s.DatabaseURL), c.Database.MaxOpenConns, c.Database.MaxIdleConns)
-	fmt.Fprintf(&b, "  security.encrypt_algorithm=%s security.credential_key=%s security.config_work_key=%s security.config_env_work_keys=%s security.sm4_work_key=%s security.initial_admin_password=%s\n",
-		alg,
+	fmt.Fprintf(&b, "  security.credential_key=%s security.config_work_key=%s security.config_env_work_keys=%s security.initial_admin_password=%s\n",
 		credentialKeySummary(c.Security.CredentialKeyFile, s.CredentialKey),
 		fileStatus(c.Security.ConfigWorkKeyFile, s.ConfigWorkKey),
 		fileStatus(c.Security.ConfigEnvWorkKeysFile, s.ConfigEnvWorkKeys),
-		fileStatus(c.Security.SM4WorkKeyFile, s.SM4WorkKey),
 		fileStatus(c.Security.InitialAdminPasswordFile, s.InitialAdminPassword))
 	fmt.Fprintf(&b, "  delivery.kit_root=%s delivery.precheck_max_age=%s\n", textOrUnset(c.Delivery.KitRoot), textOrUnset(c.Delivery.PrecheckMaxAge))
 	fmt.Fprintf(&b, "  software.package_root=%s software.stage_dir=%s\n",
@@ -833,14 +789,14 @@ func checkMovedYAMLKeys(raw []byte) error {
 	if _, present := top["transition"]; present {
 		return errors.New(removedSettingsHint)
 	}
-	for section, keys := range movedSystemSettingYAMLHints {
+	for section, keys := range movedSystemSettingHints {
 		sub, ok := top[section].(map[string]any)
 		if !ok {
 			continue
 		}
 		for key, hint := range keys {
 			if _, present := sub[key]; present {
-				return errors.New(hint)
+				return fmt.Errorf("配置项 %s.%s %s", section, key, hint)
 			}
 		}
 	}

@@ -10,7 +10,6 @@ import (
 	"strings"
 	"testing"
 
-	"hiops/internal/httpx"
 	"hiops/internal/web"
 )
 
@@ -66,33 +65,13 @@ func TestNewSPAServesCanonicalRoutesAssetsAndLegacyRedirects(t *testing.T) {
 		from       string
 		wantPrefix string
 	}{
-		{httpx.LegacyPrefix + "/login", "/login"},
-		{httpx.LegacyPrefix + "/activate", "/login"},
 		{"/activate", "/login"},
 		{"/activate/?code=abc", "/login"},
-		{httpx.LegacyPrefix + "/account", "/account"},
-		{httpx.LegacyPrefix + "/delivery/", "/console/env/main/delivery/projects"},
-		{httpx.LegacyPrefix + "/appdeploy/", "/console/env/main/apps/templates"},
-		{httpx.LegacyPrefix + "/cmdb/", "/console/env/main/assets/hosts"},
-		{httpx.LegacyPrefix + "/config/", "/console/env/main/config/items"},
-		{httpx.LegacyPrefix + "/systemcfg/", "/console/admin/environments"},
-		{httpx.LegacyPrefix + "/nodemanage/", "/console/env/main/assets/nodes?notice="},
-		{"/retired-sso-iam/", "/login"},
 	}
 	for _, tc := range cases {
 		rec = httptest.NewRecorder()
 		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, tc.from, nil))
-		if strings.HasPrefix(tc.from, httpx.LegacyPrefix) || strings.HasPrefix(tc.from, "/retired-sso") {
-			if rec.Code != 404 || rec.Header().Get("Location") != "" {
-				t.Fatalf("retired route %s returned %d", tc.from, rec.Code)
-			}
-			current := strings.Split(tc.wantPrefix, "?")[0]
-			w := httptest.NewRecorder()
-			h.ServeHTTP(w, httptest.NewRequest("GET", current, nil))
-			if w.Code != 200 {
-				t.Fatalf("canonical destination %s: %d", current, w.Code)
-			}
-		} else if rec.Code != http.StatusSeeOther || !strings.HasPrefix(rec.Header().Get("Location"), tc.wantPrefix) {
+		if rec.Code != http.StatusSeeOther || !strings.HasPrefix(rec.Header().Get("Location"), tc.wantPrefix) {
 			t.Fatalf("GET %s = %d loc=%q, want 303 prefix %q", tc.from, rec.Code, rec.Header().Get("Location"), tc.wantPrefix)
 		}
 	}

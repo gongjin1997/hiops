@@ -103,7 +103,7 @@ func (f *fixture) policy(allow bool) {
 
 func (f *fixture) receive(w http.ResponseWriter, r *http.Request) {
 	raw, err := io.ReadAll(r.Body)
-	valid := httpx.VerifyHiopsHMACSHA256(r, raw, signing)
+	valid := testkit.SignedByHiops(r, raw, signing)
 	if f.unsigned.Load() {
 		valid = r.Header.Get(httpx.HiopsSignatureHeader) == "" && r.Header.Get(httpx.HiopsDateHeader) == ""
 	}
@@ -221,7 +221,7 @@ func (f *fixture) create(name string, purposes ...string) notification.Channel {
 }
 func (f *fixture) drain(kind string, want int) {
 	f.t.Helper()
-	n, err := f.s.SchedulerRunner().DrainKind(f.t.Context(), kind, 20)
+	n, err := f.s.SchedulerRunner().DrainKindForTest(f.t.Context(), kind, 20)
 	if err != nil || n != want {
 		f.t.Fatalf("%s drained=%d want=%d err=%v", kind, n, want, err)
 	}

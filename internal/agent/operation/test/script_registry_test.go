@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -164,7 +165,7 @@ func TestSignedScriptRegistrySyncAndExecuteWithoutManualFile(t *testing.T) {
 		Parameters:   map[string]string{"TARGET": "web-01"},
 		Timeout:      10,
 	}
-	out, err := a.RunRegisteredOperation(context.Background(), work)
+	out, err := a.RunRegisteredOperationForTest(context.Background(), work)
 	if err != nil {
 		t.Fatalf("runRegisteredOperation via signed cache failed: %v", err)
 	}
@@ -175,14 +176,14 @@ func TestSignedScriptRegistrySyncAndExecuteWithoutManualFile(t *testing.T) {
 	// Parameter violating registered regex must be rejected.
 	badParam := *work
 	badParam.Parameters = map[string]string{"TARGET": "bad;whoami"}
-	if _, err := a.RunRegisteredOperation(context.Background(), &badParam); err == nil {
+	if _, err := a.RunRegisteredOperationForTest(context.Background(), &badParam); err == nil {
 		t.Fatal("expected parameter regex violation to be rejected")
 	}
 
 	// Unknown / unapproved script digest must be rejected.
 	unknown := *work
 	unknown.ScriptDigest = agentproto.ScriptContentDigest("echo unapproved\n")
-	if _, err := a.RunRegisteredOperation(context.Background(), &unknown); err == nil {
+	if _, err := a.RunRegisteredOperationForTest(context.Background(), &unknown); err == nil {
 		t.Fatal("expected unapproved digest to be rejected")
 	}
 }
@@ -194,7 +195,7 @@ func TestSignedScriptRegistryRejectsUnsignedTamperedTokenHashAndOldKey(t *testin
 	}
 	nodeID := "node-verify-1"
 	token := "verify-secret-token"
-	tokenHash := agentproto.TokenHashHex(token)
+	tokenHash := fmt.Sprintf("%x", sha256.Sum256([]byte(token)))
 	keyV1 := randomAgentTestKey(t)
 	keyV2 := randomAgentTestKey(t)
 	scriptBody := "#!/bin/sh\necho ok\n"
@@ -248,7 +249,7 @@ func TestSignedScriptRegistryRejectsUnsignedTamperedTokenHashAndOldKey(t *testin
 		Signature: "",
 	}
 	a1 := makeAgent(t, keyV1, 1, unsignedReg)
-	if _, err := a1.RunRegisteredOperation(context.Background(), work); err == nil || !strings.Contains(err.Error(), "签名") {
+	if _, err := a1.RunRegisteredOperationForTest(context.Background(), work); err == nil || !strings.Contains(err.Error(), "签名") {
 		t.Fatalf("expected unsigned cache rejection, got err=%v", err)
 	}
 
@@ -260,7 +261,7 @@ func TestSignedScriptRegistryRejectsUnsignedTamperedTokenHashAndOldKey(t *testin
 	badSig := signedV1
 	badSig.Signature = strings.Repeat("0", 64)
 	a2 := makeAgent(t, keyV1, 1, badSig)
-	if _, err := a2.RunRegisteredOperation(context.Background(), work); err == nil || !strings.Contains(err.Error(), "签名") {
+	if _, err := a2.RunRegisteredOperationForTest(context.Background(), work); err == nil || !strings.Contains(err.Error(), "签名") {
 		t.Fatalf("expected tampered signature rejection, got err=%v", err)
 	}
 
@@ -269,7 +270,7 @@ func TestSignedScriptRegistryRejectsUnsignedTamperedTokenHashAndOldKey(t *testin
 	tamperedBody.Scripts = append([]agentproto.SignedScriptEntry(nil), signedV1.Scripts...)
 	tamperedBody.Scripts[0].Content = "echo pwned\n"
 	a3 := makeAgent(t, keyV1, 1, tamperedBody)
-	if _, err := a3.RunRegisteredOperation(context.Background(), work); err == nil {
+	if _, err := a3.RunRegisteredOperationForTest(context.Background(), work); err == nil {
 		t.Fatal("expected tampered body rejection")
 	}
 
@@ -282,7 +283,7 @@ func TestSignedScriptRegistryRejectsUnsignedTamperedTokenHashAndOldKey(t *testin
 		t.Fatal(err)
 	}
 	aForged := makeAgent(t, keyV1, 1, forgedBundle)
-	if _, err := aForged.RunRegisteredOperation(context.Background(), work); err == nil || !strings.Contains(err.Error(), "签名") {
+	if _, err := aForged.RunRegisteredOperationForTest(context.Background(), work); err == nil || !strings.Contains(err.Error(), "签名") {
 		t.Fatalf("expected DB-forged (token_hash) bundle to be rejected, got err=%v", err)
 	}
 
@@ -313,7 +314,7 @@ func TestSignedScriptRegistryRejectsUnsignedTamperedTokenHashAndOldKey(t *testin
 
 	// 6. After key rotation to v2, old v1-key signed bundle must be rejected.
 	aRotated := makeAgent(t, keyV2, 2, signedV1)
-	if _, err := aRotated.RunRegisteredOperation(context.Background(), work); err == nil {
+	if _, err := aRotated.RunRegisteredOperationForTest(context.Background(), work); err == nil {
 		t.Fatal("expected old v1-signed bundle to be rejected after node rotated to v2")
 	}
 }
@@ -396,7 +397,7 @@ func TestSignedScriptRegistryRevocationAndPostImportOverrideOperationsFile(t *te
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := agentA.RunRegisteredOperation(context.Background(), work); err == nil || !strings.Contains(err.Error(), "撤销") {
+	if _, err := agentA.RunRegisteredOperationForTest(context.Background(), work); err == nil || !strings.Contains(err.Error(), "撤销") {
 		t.Fatalf("expected revoked script still present in OperationsFile to be rejected, got err=%v", err)
 	}
 
@@ -432,7 +433,7 @@ func TestSignedScriptRegistryRevocationAndPostImportOverrideOperationsFile(t *te
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := agentB.RunRegisteredOperation(context.Background(), work); err == nil || !strings.Contains(err.Error(), "历史脚本导入") || !strings.Contains(err.Error(), "登记该脚本") || strings.Contains(err.Error(), "批准") {
+	if _, err := agentB.RunRegisteredOperationForTest(context.Background(), work); err == nil || !strings.Contains(err.Error(), "历史脚本导入") || !strings.Contains(err.Error(), "登记该脚本") || strings.Contains(err.Error(), "批准") {
 		t.Fatalf("expected post-import OperationsFile script to be rejected with registration wording, got err=%v", err)
 	}
 
@@ -475,7 +476,7 @@ func TestSignedScriptRegistryRevocationAndPostImportOverrideOperationsFile(t *te
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := agentC.RunRegisteredOperation(context.Background(), work); err == nil || !strings.Contains(err.Error(), "节点未登记对应环境、执行账号与脚本摘要") || strings.Contains(err.Error(), "批准") {
+	if _, err := agentC.RunRegisteredOperationForTest(context.Background(), work); err == nil || !strings.Contains(err.Error(), "节点未登记对应环境、执行账号与脚本摘要") || strings.Contains(err.Error(), "批准") {
 		t.Fatalf("expected unregistered script error with registration wording, got err=%v", err)
 	}
 }
@@ -532,7 +533,7 @@ func TestSignedScriptRegistrySameContentForSeveralAccounts(t *testing.T) {
 		t.Fatalf("sync failed: %v", err)
 	}
 	run := func(account, digest string, params map[string]string) (string, error) {
-		return a.RunRegisteredOperation(context.Background(), &agentproto.OperationWork{Kind: "runscript", Application: "main", Environment: "prod",
+		return a.RunRegisteredOperationForTest(context.Background(), &agentproto.OperationWork{Kind: "runscript", Application: "main", Environment: "prod",
 			User: account, ScriptType: "shell", ScriptDigest: digest, Parameters: params, Timeout: 10})
 	}
 	if out, err := run(currentUser.Username, digest, map[string]string{"MODE": "named"}); err != nil || out != "same:named" {

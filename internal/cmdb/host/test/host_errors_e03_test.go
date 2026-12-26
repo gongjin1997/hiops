@@ -106,7 +106,7 @@ func (c *e03HostConn) QueryContext(_ context.Context, query string, _ []driver.N
 		}
 		now := time.Now().UTC()
 		return &e03HostRows{values: []driver.Value{"req-1", "host-1", "web-01", "u-op", "u-op", "测试用途", "returned", int64(2), "归还主机使用登记", now, now}}, nil
-	case strings.Contains(query, "FROM node_agents"), strings.Contains(query, "FROM node_salt_minion_bindings"), strings.Contains(query, "FROM approval_resource_requests"):
+	case strings.Contains(query, "FROM node_agents"), strings.Contains(query, "FROM approval_resource_requests"):
 		if c.controlQueryError != nil {
 			return nil, c.controlQueryError
 		}

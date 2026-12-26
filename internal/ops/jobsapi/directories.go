@@ -8,13 +8,14 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/lib/pq"
 	"hiops/internal/agentproto"
 	"hiops/internal/audit"
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
 	"hiops/internal/iam/perm"
 	"hiops/internal/store"
+
+	"github.com/lib/pq"
 )
 
 type CollectionDirectoryInput struct {

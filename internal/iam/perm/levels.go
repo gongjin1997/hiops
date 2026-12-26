@@ -94,8 +94,6 @@ var permissionLevels = map[string]Level{
 	PermSystemUserRead:         LevelPlatform,
 	PermSystemUserWrite:        LevelPlatform,
 	PermSystemRoleRead:         LevelPlatform,
-	PermSystemRoleWrite:        LevelPlatform,
-	PermSystemServiceAcctWrite: LevelPlatform,
 	PermSystemMenuWrite:        LevelPlatform,
 	PermSystemIntegrationRead:  LevelPlatform,
 	PermSystemIntegrationWrite: LevelPlatform,
@@ -105,7 +103,6 @@ var permissionLevels = map[string]Level{
 	// 管理（任务书 2.3 指定 12 项）
 	PermEnvSettingsWrite:     LevelManage,
 	PermEnvMemberWrite:       LevelManage,
-	PermEnvPolicyWrite:       LevelManage,
 	PermDeliveryParamReveal:  LevelManage,
 	PermConfigItemReveal:     LevelManage,
 	PermOpsAccountWrite:      LevelManage,
@@ -137,12 +134,8 @@ var permissionLevels = map[string]Level{
 	PermDeliveryProjectWrite:   LevelOperate,
 	PermDeliveryProjectExecute: LevelOperate,
 	PermDeliveryParamWrite:     LevelOperate,
-	PermDeliveryCatalogWrite:   LevelOperate,
-	PermDeliveryRuleWrite:      LevelOperate,
 	PermReleaseExecute:         LevelOperate,
 	PermReleaseRollback:        LevelOperate,
-	PermReleaseChangeCreate:    LevelOperate,
-	PermReleaseChangeExec:      LevelOperate,
 	PermFlowWorkflowWrite:      LevelOperate,
 	PermFlowWorkflowExecute:    LevelOperate,
 	PermFlowScheduleWrite:      LevelOperate,
@@ -163,7 +156,6 @@ var permissionLevels = map[string]Level{
 	PermOpsSoftwareWrite:       LevelOperate,
 	PermNodeInspectExecute:     LevelOperate,
 	PermNodeServiceControl:     LevelOperate,
-	PermNodeSoftwareInstall:    LevelOperate,
 	PermGatewayRuleWrite:       LevelOperate,
 	PermObserveCheckWrite:      LevelOperate,
 	PermObserveAlertHandle:     LevelOperate,
@@ -233,25 +225,6 @@ func RequiredLevel(codes ...string) (Level, bool) {
 		}
 	}
 	return lowest, found
-}
-
-// MaxEnvPermissionLevel computes the highest environment Level implied by a set of permissions.
-// Used during Z2 data migration when converting custom environment roles to manage/operate/read.
-func MaxEnvPermissionLevel(codes []string) (Level, bool) {
-	highest := LevelNone
-	for _, code := range codes {
-		lv, ok := LevelOf(strings.TrimSpace(code))
-		if !ok || lv == LevelPlatform || lv == LevelNone {
-			continue
-		}
-		if lv > highest {
-			highest = lv
-		}
-	}
-	if highest == LevelNone {
-		return LevelNone, false
-	}
-	return highest, true
 }
 
 // PlatformPermissions returns all sorted platform-level permission codes.

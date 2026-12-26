@@ -21,6 +21,7 @@ import (
 	"hiops/internal/execution"
 	"hiops/internal/httpx"
 	"hiops/internal/ops"
+	"hiops/internal/testkit"
 	"hiops/internal/testkit/sampleproduct"
 )
 
@@ -249,10 +250,10 @@ func w05CountTable(t *testing.T, db *sql.DB, query string, args ...any) int {
 //     zero K8s credential leakage).
 //  3. Hosts without hiops-agent & unified host/script guards:
 //     - Environment without an agent: all 10 host-action steps plus script & sendFile unavailable + rejected 422 on
-//     stack/run-group with zero runs and jobs, even while a host still has its old Salt binding.
+//     stack/run-group with zero runs and jobs.
 //     - Environment with agents: a host-action naming one host without an agent rejects the entire stack 422; script &
 //     sendFile to that host fail at dispatch with a safe Chinese error and zero ops_basic_targets;
-//     a target rewritten to the retired transport='salt' fails hostaction.Query.
+//     a target marked successful without a node fails hostaction.Query.
 //     - Unified guards in execution_adapter: CMDB-retired host rejected across script/sendFile/hostaction;
 //     duplicate active node_agents rejected fail-closed; script_risk_patterns blocks both hostaction and script;
 //     tampered ops_scripts content/digest mismatch fails closed with zero ops_basic_targets.
@@ -505,16 +506,8 @@ spec:
 	bareBase := bareEnvBase + "/deploy"
 	bareAppID := hBare.EnvServer().LegacyAppID()
 
-	// The host still has a Salt master and binding from an older version. That is not an execution channel.
-	var masterID int64
-	if err := bareDB.QueryRow(`INSERT INTO node_salt_masters(address,endpoint,username,secret,properties,creator,updater)
-		VALUES('192.0.2.50','https://192.0.2.50','saltapi',''::bytea,'{}','w05','w05') RETURNING id`).Scan(&masterID); err != nil {
-		t.Fatalf("insert old salt master: %v", err)
-	}
 	barePayload, _ := json.Marshal(stepMap{"id": "bare-asset-1", "appid": bareAppID, "host_name": "bare-node", "host_innerip": "192.0.2.51"})
 	writeFixture(t, bareDB, `INSERT INTO cmdb_instances(kind,id,payload) VALUES('cmdb_host_t','bare-asset-1',$1::jsonb)`, string(barePayload))
-	writeFixture(t, bareDB, `INSERT INTO node_salt_minion_bindings(app_id,asset_id,host_name,host_ip,master_id,minion_id,actor)
-		VALUES($1,'bare-asset-1','bare-node','192.0.2.51',$2,'bare-node','w05')`, bareAppID, masterID)
 	var bareScript ops.ScriptRecord
 	hBare.API(http.MethodPost, bareEnvBase+"/ops/scripts", stepMap{
 		"scriptName":  "w05-bare-env-script",
@@ -526,7 +519,7 @@ spec:
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := contract.SaveTemplateAttachment(ctx, txS, bareAppID, "bare-att.conf", "bare-att.conf", []byte("SAMPLE=NO\n"), "w05"); err != nil {
+	if err := testkit.SeedTemplateAttachment(ctx, txS, bareAppID, "bare-att.conf", "bare-att.conf", []byte("SAMPLE=NO\n"), "w05"); err != nil {
 		txS.Rollback()
 		t.Fatal(err)
 	}
@@ -650,7 +643,7 @@ spec:
 		t.Fatal("steps to a host without an agent queued ops_basic_targets")
 	}
 
-	// 2. A target rewritten to the retired transport='salt' never counts as success:
+	// 2. A target that lost its node never counts as success:
 	//    Use an isolated 0-agent harness with a synthetic online node_agents row (so no real agent races to claim it),
 	//    admit a copyFile stack, rewrite its target with a synthetic success receipt, and verify Query fails it.
 	hTamper := sampleproduct.NewClusterHarness(t, 0)
@@ -682,18 +675,18 @@ spec:
 	}, http.StatusCreated, &tCopyTpl)
 	var tStack deployapi.StackRecord
 	hTamper.API(http.MethodPost, tBase+"/stacks", stepMap{"templateId": tCopyTpl.ID}, http.StatusAccepted, &tStack)
-	// Layer 1: DB CHECK constraint rejects partial transport='salt' with node_id/credential_hash intact.
-	if _, err := tDB.Exec(`UPDATE ops_basic_targets SET transport='salt' WHERE node_name='t-node-1'`); err == nil {
-		t.Fatal("expected basic_target_transport_identity CHECK constraint to reject partial transport='salt' rewrite")
+	// Layer 1: the table refuses a target that lost its node but kept the credential.
+	if _, err := tDB.Exec(`UPDATE ops_basic_targets SET node_id=NULL WHERE node_name='t-node-1'`); err == nil {
+		t.Fatal("expected basic_target_node_identity to reject a target without a node")
 	}
-	// Layer 2: Even a CHECK-valid transport='salt' spoofed success row (NULL node_id/credential_hash/lease_hash)
-	// MUST be rejected by hostaction.Query (never marked succeeded).
-	writeFixture(t, tDB, `UPDATE ops_basic_targets SET transport='salt', node_id=NULL, credential_hash=NULL, lease_hash=NULL, status='success', finished_at=now(), receipt='{"success":true,"message":"spoofed salt"}' WHERE node_name='t-node-1'`)
+	// Layer 2: a row the table accepts, marked successful without any node, is still
+	// refused by hostaction.Query and never counts as success.
+	writeFixture(t, tDB, `UPDATE ops_basic_targets SET node_id=NULL, credential_hash=NULL, lease_hash=NULL, status='success', finished_at=now(), receipt='{"success":true,"message":"spoofed"}' WHERE node_name='t-node-1'`)
 	tFinal := w05WaitStack(t, hTamper, tBase, tStack.ID, 10*time.Second)
 	if tFinal.Status != execution.StatusFailed {
-		t.Fatalf("tampered transport='salt' host-action expected failed, got %s", tFinal.Status)
+		t.Fatalf("tampered host-action expected failed, got %s", tFinal.Status)
 	}
-	t.Log("W05 Part 3B passed: a host without an agent is refused; DB CHECK constraint + hostaction.Query both reject a rewritten transport")
+	t.Log("W05 Part 3B passed: a host without an agent is refused; DB CHECK constraint + hostaction.Query both reject a target without its node")
 
 	// =========================================================================
 	// PART 3C: Unified execution_adapter guards (CMDB retired, duplicate active
@@ -704,7 +697,7 @@ spec:
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := contract.SaveTemplateAttachment(ctx, txA, appID, "w05-guard.conf", "w05-guard.conf", []byte("GUARD=1\n"), "w05"); err != nil {
+	if err := testkit.SeedTemplateAttachment(ctx, txA, appID, "w05-guard.conf", "w05-guard.conf", []byte("GUARD=1\n"), "w05"); err != nil {
 		txA.Rollback()
 		t.Fatal(err)
 	}

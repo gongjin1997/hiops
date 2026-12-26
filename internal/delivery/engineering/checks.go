@@ -14,24 +14,19 @@ import (
 	"hiops/internal/cmdb/hostref"
 
 	"hiops/internal/agentproto"
-	"hiops/internal/deploy"
-	"hiops/internal/deploy/contract"
 	depstack "hiops/internal/deploy/stack"
 	execpkg "hiops/internal/exec"
-	"hiops/internal/httpx"
 	"hiops/internal/observe"
 	"hiops/internal/ops"
-	"hiops/internal/release"
-	"hiops/internal/scheduler"
 	"hiops/internal/store"
 )
 
 const (
-	serviceCheckPendingMessage = "存在待配置的服务检查项，请在服务目录补全检查配置后继续"
+	serviceCheckPendingMessage = "检查项还没有配置完整，请补全后再运行"
 	hostWithoutAgentMessage    = "主机没有接入 hiops-agent，不能执行检查"
 )
 
-var errCheckTargetsPendingConfig = errors.New("节点侧检查尚未配置目标主机")
+var errCheckTargetsPendingConfig = errors.New("节点上的检查还没有选择主机")
 
 type dispatchedNodeCheckJob struct {
 	JobID       string   `json:"jobId"`
@@ -42,412 +37,19 @@ type dispatchedNodeCheckJob struct {
 	TargetHosts []string `json:"targetHosts"`
 }
 
-func (s *Service) resolveEngineeringServiceChecks(ctx context.Context, tx *sql.Tx, i engineeringItem) ([]observe.CheckDefinition, error) {
-	project := s.LegacyProject()
-	options := mapField(mapField(i.config, i.stage), "config")
-	if rawIDs, ok := options["checkIds"].([]any); ok && len(rawIDs) > 0 {
-		ids := make([]string, 0, len(rawIDs))
-		for _, v := range rawIDs {
-			if id, ok := v.(string); ok && strings.TrimSpace(id) != "" {
-				ids = append(ids, strings.TrimSpace(id))
-			}
-		}
-		if len(ids) > 0 {
-			return observe.ListChecksByIDsTx(ctx, tx, project, ids)
+func writtenHosts(names []string) []string {
+	out := make([]string, 0, len(names))
+	for _, name := range names {
+		if name = strings.TrimSpace(name); name != "" {
+			out = append(out, name)
 		}
 	}
-
-	scopeIDs := []string{i.service, httpx.PortalText(i.config, "model"), httpx.PortalText(i.config, "serviceName"), httpx.PortalText(i.config, "name")}
-	serviceName := httpx.PortalText(i.config, "serviceName")
-	if serviceName == "" {
-		serviceName = httpx.PortalText(i.config, "name")
-	}
-	appID := httpx.PortalText(i.config, "app")
-	if serviceName != "" {
-		rows, err := tx.QueryContext(ctx, `SELECT id FROM delivery_services WHERE service_name=$1 AND ($2='' OR app_id=$2) ORDER BY id ASC`, serviceName, appID)
-		if err != nil {
-			return nil, err
-		}
-		for rows.Next() {
-			var cid string
-			if err = rows.Scan(&cid); err != nil {
-				rows.Close()
-				return nil, err
-			}
-			scopeIDs = append(scopeIDs, cid)
-		}
-		if err = rows.Err(); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		rows.Close()
-	}
-	return observe.ListServiceChecksByScopesTx(ctx, tx, project, scopeIDs, i.stage)
+	return out
 }
 
-func engineeringCheckTriggerType(stage string) string {
-	if stage == "start" {
-		return observe.TriggerDeliveryStart
-	}
-	return observe.TriggerDeliveryTest
-}
-
-func buildCheckItemsReceipt(results []observe.CheckResult) []any {
-	items := make([]any, 0, len(results))
-	for _, r := range results {
-		entry := httpx.PortalInput{
-			"checkId":    r.CheckID,
-			"checkName":  r.CheckName,
-			"checkType":  r.CheckType,
-			"executor":   r.Executor,
-			"targetHost": r.TargetHost,
-			"attempt":    r.Attempt,
-			"verdict":    r.Verdict,
-			"durationMs": r.DurationMS,
-			"message":    r.Message,
-		}
-		if r.StatusCode != 0 {
-			entry["statusCode"] = r.StatusCode
-		}
-		if len(r.Detail) > 0 {
-			entry["detail"] = r.Detail
-		}
-		items = append(items, entry)
-	}
-	return items
-}
-
-func populateServiceCheckReceipt(receipt httpx.PortalInput, run observe.CheckRun) {
-	receipt["provider"] = "service_check"
-	receipt["runId"] = run.ID
-	receipt["verdict"] = run.Status
-	receipt["totalItems"] = run.TotalItems
-	receipt["passedItems"] = run.PassedItems
-	receipt["passRate"] = run.PassRate
-	receipt["summary"] = run.Summary
-	receipt["checkItems"] = buildCheckItemsReceipt(run.Results)
-	if run.Status == observe.VerdictPendingConfig {
-		receipt["pendingConfig"] = true
-	} else {
-		delete(receipt, "pendingConfig")
-	}
-}
-
-func (s *Service) suspendEngineeringPendingChecks(ctx context.Context, tx *sql.Tx, i engineeringItem, pendingDefs []observe.CheckDefinition, message string) (bool, error) {
-	if message == "" {
-		message = serviceCheckPendingMessage
-	}
-	now := time.Now()
-	results := make([]observe.CheckResult, 0, max(1, len(pendingDefs)))
-	if len(pendingDefs) == 0 {
-		name := httpx.PortalText(i.config, "serviceName")
-		if name == "" {
-			name = httpx.PortalText(i.config, "name")
-		}
-		results = append(results, observe.CheckResult{
-			CheckName: name + "检查",
-			CheckType: observe.CheckTypeHTTP,
-			Executor:  observe.ExecutorPlatform,
-			Attempt:   1,
-			Verdict:   observe.VerdictPendingConfig,
-			Message:   message,
-			CheckedAt: now,
-		})
-	} else {
-		for _, def := range pendingDefs {
-			results = append(results, observe.CheckResult{
-				CheckID:   def.ID,
-				CheckName: def.Name,
-				CheckType: def.CheckType,
-				Executor:  def.Executor,
-				Attempt:   1,
-				Verdict:   observe.VerdictPendingConfig,
-				Message:   "检查项尚未配置目标地址或脚本，请补全配置",
-				CheckedAt: now,
-			})
-		}
-	}
-	run, err := observe.RecordCheckRunTx(ctx, tx, observe.CheckRun{
-		ProjectID:   s.LegacyProject(),
-		TriggerType: engineeringCheckTriggerType(i.stage),
-		TriggerRef:  i.run + ":" + i.service,
-		Status:      observe.VerdictPendingConfig,
-		TotalItems:  len(results),
-		PassedItems: 0,
-		PassRate:    0,
-		Summary:     message,
-		StartedBy:   i.actor,
-		StartedAt:   now,
-		FinishedAt:  &now,
-		Results:     results,
-	}, pendingDefs)
-	if err != nil {
-		return false, err
-	}
-	receipt := httpx.PortalInput{}
-	populateServiceCheckReceipt(receipt, run)
-
-	if _, err = tx.ExecContext(ctx, "UPDATE delivery_engineering_items SET state='cancel',detail=$3,receipt=$4 WHERE run_id=$1 AND service=$2", i.run, i.service, message, Marshal(receipt)); err != nil {
-		return false, err
-	}
-	if err = writeEngineeringLog(ctx, tx, i.service, i.stage, "suspend", message, i.actor, receipt); err != nil {
-		return false, err
-	}
-	if err = pauseEngineeringSchedule(ctx, tx, i.project, i.service, "有检查项尚未配置："+message); err != nil {
-		return false, err
-	}
-	if i.level != "M3" {
-		rows, err := tx.QueryContext(ctx, "UPDATE delivery_engineering_items SET state='cancel',detail='前置服务存在待配置检查项' WHERE run_id=$1 AND state='waiting' RETURNING service", i.run)
-		if err != nil {
-			return false, err
-		}
-		var waitingIDs []string
-		for rows.Next() {
-			var sid string
-			if err = rows.Scan(&sid); err != nil {
-				rows.Close()
-				return false, err
-			}
-			waitingIDs = append(waitingIDs, sid)
-		}
-		if err = rows.Err(); err != nil {
-			rows.Close()
-			return false, err
-		}
-		rows.Close()
-		for _, sid := range waitingIDs {
-			if err = writeEngineeringLog(ctx, tx, sid, i.stage, "suspend", "前置服务存在待配置检查项，请补全检查配置后继续", i.actor, nil); err != nil {
-				return false, err
-			}
-		}
-	}
-	if err = finishEngineeringRun(ctx, tx, i.run); err != nil {
-		return false, err
-	}
-	return true, tx.Commit()
-}
-
-func (s *Service) runEngineeringServiceChecks(ctx context.Context, tx *sql.Tx, i engineeringItem, defs []observe.CheckDefinition) (bool, error) {
-	var pendingDefs []observe.CheckDefinition
-	for _, def := range defs {
-		if observe.IsPendingConfig(def) ||
-			(def.Executor == observe.ExecutorNode && len(ExtractExplicitCheckTargetHosts(def.Config.TargetHosts, i.config)) == 0) {
-			pendingDefs = append(pendingDefs, def)
-		}
-	}
-	if len(pendingDefs) > 0 {
-		return s.suspendEngineeringPendingChecks(ctx, tx, i, pendingDefs, serviceCheckPendingMessage)
-	}
-
-	project := s.LegacyProject()
-	run, err := observe.CreateRunningCheckRunTx(ctx, tx, observe.CheckRun{
-		ProjectID:   project,
-		TriggerType: engineeringCheckTriggerType(i.stage),
-		TriggerRef:  i.run + ":" + i.service,
-		Status:      "running",
-		TotalItems:  len(defs),
-		StartedBy:   i.actor,
-		StartedAt:   time.Now(),
-	})
-	if err != nil {
-		return false, err
-	}
-
-	checkIDs := make([]string, 0, len(defs))
-	idsAny := make([]any, 0, len(defs))
-	for _, def := range defs {
-		checkIDs = append(checkIDs, def.ID)
-		idsAny = append(idsAny, def.ID)
-	}
-
-	taskID, _, err := scheduler.Enqueue(ctx, tx, scheduler.EnqueueInput{
-		Kind:      KindEngineeringCheck,
-		Env:       project,
-		DedupeKey: i.run + ":" + i.service + ":" + run.ID,
-		Payload: EngineeringCheckTaskPayload{
-			Project:    project,
-			RunID:      i.run,
-			Service:    i.service,
-			Stage:      i.stage,
-			CheckRunID: run.ID,
-			CheckIDs:   checkIDs,
-		},
-	})
-	if err != nil {
-		return false, err
-	}
-
-	receipt := httpx.PortalInput{
-		"provider":       "service_check",
-		"runId":          run.ID,
-		"checkIds":       idsAny,
-		"scheduledCheck": true,
-		"schedulerTask":  taskID,
-		"attempt":        Int(i.receipt["attempt"]) + 1,
-	}
-	const watchMessage = "已提交服务检查任务，正在后台执行"
-	if _, err = tx.ExecContext(ctx, `UPDATE delivery_engineering_items
-SET state='watch',
-    due=clock_timestamp()+make_interval(secs=>$5::double precision),
-    deadline=NULL,
-    receipt=$3,
-    detail=$4
-WHERE run_id=$1 AND service=$2`, i.run, i.service, Marshal(receipt), watchMessage, engineeringPollSeconds(i)); err != nil {
-		return false, err
-	}
-	if err = writeEngineeringLog(ctx, tx, i.service, i.stage, "run", watchMessage, i.actor, receipt); err != nil {
-		return false, err
-	}
-	return true, tx.Commit()
-}
-
-func (s *Service) watchEngineeringServiceChecks(ctx context.Context, tx *sql.Tx, receipt httpx.PortalInput) (string, string, error) {
-	runID := httpx.PortalText(receipt, "runId")
-	if runID == "" {
-		return "fail", "缺少服务检查运行编号", nil
-	}
-	if isScheduledServiceCheckReceipt(receipt) {
-		var runStatus, summary string
-		var totalItems, passedItems, passRate int
-		err := tx.QueryRowContext(ctx, `SELECT status, total_items, passed_items, pass_rate, summary
-FROM observe_check_runs WHERE project_id=$1 AND id=$2`, s.LegacyProject(), runID).Scan(
-			&runStatus, &totalItems, &passedItems, &passRate, &summary)
-		if errors.Is(err, sql.ErrNoRows) {
-			return "fail", "服务检查运行记录不存在", nil
-		}
-		if err != nil {
-			return "", "", err
-		}
-		if runStatus == "running" {
-			return "run", "服务检查正在后台执行", nil
-		}
-		rows, err := tx.QueryContext(ctx, `SELECT id, run_id, check_id, check_name, check_type, executor, target_host,
- attempt, verdict, duration_ms, status_code, message, detail, checked_at
-FROM observe_check_results WHERE run_id=$1 ORDER BY id ASC`, runID)
-		if err != nil {
-			return "", "", err
-		}
-		defer rows.Close()
-		var results []observe.CheckResult
-		for rows.Next() {
-			var res observe.CheckResult
-			var detailRaw []byte
-			if err := rows.Scan(&res.ID, &res.RunID, &res.CheckID, &res.CheckName, &res.CheckType, &res.Executor,
-				&res.TargetHost, &res.Attempt, &res.Verdict, &res.DurationMS, &res.StatusCode, &res.Message,
-				&detailRaw, &res.CheckedAt); err != nil {
-				return "", "", err
-			}
-			if len(detailRaw) > 0 {
-				_ = json.Unmarshal(detailRaw, &res.Detail)
-			}
-			results = append(results, res)
-		}
-		if err := rows.Err(); err != nil {
-			return "", "", err
-		}
-		populateServiceCheckReceipt(receipt, observe.CheckRun{
-			ID:          runID,
-			ProjectID:   s.LegacyProject(),
-			Status:      runStatus,
-			TotalItems:  totalItems,
-			PassedItems: passedItems,
-			PassRate:    passRate,
-			Summary:     summary,
-			Results:     results,
-		})
-		if runStatus == observe.VerdictPassed {
-			return "success", summary, nil
-		}
-		return "fail", summary, nil
-	}
-	var jobs []dispatchedNodeCheckJob
-	if raw, ok := receipt["nodeJobs"]; ok && raw != nil {
-		blob, _ := json.Marshal(raw)
-		_ = json.Unmarshal(blob, &jobs)
-	}
-	var collected []observe.CheckResult
-	for _, job := range jobs {
-		done, results, err := s.readNodeServiceCheckJob(ctx, tx, job.JobID, job.CheckID, job.CheckName, job.CheckType, job.Attempt)
-		if err != nil {
-			return "", "", err
-		}
-		if !done {
-			return "run", "等待节点侧服务检查完成", nil
-		}
-		collected = append(collected, results...)
-	}
-
-	if len(collected) > 0 {
-		var toAppend []observe.CheckResult
-		for _, r := range collected {
-			var exists bool
-			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(
- SELECT 1 FROM observe_check_results
- WHERE run_id=$1 AND executor=$2 AND coalesce(check_id,'')=$3 AND target_host=$4 AND attempt=$5)`,
-				runID, observe.ExecutorNode, r.CheckID, r.TargetHost, r.Attempt).Scan(&exists); err != nil {
-				return "", "", err
-			}
-			if !exists {
-				toAppend = append(toAppend, r)
-			}
-		}
-		if len(toAppend) > 0 {
-			if err := observe.AppendCheckResultsTx(ctx, tx, runID, toAppend); err != nil {
-				return "", "", err
-			}
-		}
-	}
-
-	var checkIDs []string
-	if rawIDs, ok := receipt["checkIds"].([]any); ok {
-		for _, v := range rawIDs {
-			if id, ok := v.(string); ok && id != "" {
-				checkIDs = append(checkIDs, id)
-			}
-		}
-	}
-	defs, err := observe.ListChecksByIDsTx(ctx, tx, s.LegacyProject(), checkIDs)
-	if err != nil {
-		return "", "", err
-	}
-	finalRun, err := observe.FinalizeCheckRunTx(ctx, tx, s.LegacyProject(), runID, defs)
-	if err != nil {
-		return "", "", err
-	}
-	populateServiceCheckReceipt(receipt, finalRun)
-	if finalRun.Status == observe.VerdictPassed {
-		return "success", finalRun.Summary, nil
-	}
-	return "fail", finalRun.Summary, nil
-}
-
-// ExtractExplicitCheckTargetHosts returns only explicitly configured target
-// hosts (check definition targetHosts or engineering goRelease.nodeIds).
-// Parameter-name substring heuristics are intentionally not used.
-func ExtractExplicitCheckTargetHosts(targetHosts []string, engineeringConfig httpx.PortalInput) []string {
-	candidates := make([]string, 0, len(targetHosts))
-	for _, h := range targetHosts {
-		if trimmed := strings.TrimSpace(h); trimmed != "" {
-			candidates = append(candidates, trimmed)
-		}
-	}
-	if len(candidates) == 0 && engineeringConfig != nil {
-		params := mapField(engineeringConfig, "params")
-		if native := mapField(params, "goRelease"); native != nil {
-			if ids, ok := native["nodeIds"].([]any); ok {
-				for _, v := range ids {
-					if id, ok := v.(string); ok && strings.TrimSpace(id) != "" {
-						candidates = append(candidates, strings.TrimSpace(id))
-					}
-				}
-			}
-		}
-	}
-	return candidates
-}
-
-func (s *Service) ResolveNodeCheckTargets(ctx context.Context, tx *sql.Tx, project string, targetHosts []string, engineeringConfig httpx.PortalInput) ([]execpkg.Target, error) {
-	candidates := ExtractExplicitCheckTargetHosts(targetHosts, engineeringConfig)
+// ResolveNodeCheckTargets finds the hosts written in the check definition.
+func (s *Service) ResolveNodeCheckTargets(ctx context.Context, tx *sql.Tx, project string, targetHosts []string) ([]execpkg.Target, error) {
+	candidates := writtenHosts(targetHosts)
 	if len(candidates) == 0 {
 		return nil, errCheckTargetsPendingConfig
 	}
@@ -631,15 +233,18 @@ func (s *Service) BuildServiceCheckWork(ctx context.Context, tx *sql.Tx, app str
 }
 
 func (s *Service) DispatchNodeServiceCheckTx(ctx context.Context, tx *sql.Tx, project, app, actor, runID string, def observe.CheckDefinition, spec *agentproto.ServiceCheckWork, targets []execpkg.Target, attempt int) ([]dispatchedNodeCheckJob, []observe.CheckResult, error) {
-	// ResolveHostChannelsTx takes FOR SHARE on node_agents. Node and release paths
+	// ResolveTargetsTx takes FOR SHARE on node_agents. Node and release paths
 	// lock the project first, so take the same order here to avoid a deadlock.
 	if err := store.LockReleaseProject(ctx, tx, project); err != nil {
 		return nil, nil, err
 	}
 	timeout := min(max(def.TimeoutSeconds+15, 20), 300)
 	jobID := "chkjob-" + store.UID()[:16]
-	plan := contract.IACAgentBatch{ID: jobID, Environment: project, App: app, Actor: actor, Timeout: timeout,
-		Nodes: make(map[string]contract.IACNode, len(targets))}
+	job := ops.NodeJob{ID: jobID, Environment: project, App: app, Actor: actor,
+		Kind: "runscript", Name: "服务检查:" + def.Name, Message: "节点服务检查已登记",
+		Fingerprint: ops.ServiceCheckFingerprintPrefix + runID + "/" + def.ID + "/" + store.UID()[:8],
+		Work:        agentproto.OperationWork{Timeout: timeout, User: spec.ScriptUser, ServiceCheck: spec}}
+	var hosts []string
 	var immediate []observe.CheckResult
 	matches, err := execpkg.ResolveHostBatchTx(ctx, tx, project, targets)
 	if err != nil {
@@ -659,19 +264,17 @@ func (s *Service) DispatchNodeServiceCheckTx(ctx context.Context, tx *sql.Tx, pr
 		case match.Err != nil:
 			return nil, nil, match.Err
 		}
-		plan.Hosts = append(plan.Hosts, match.Target.HostName)
-		plan.Nodes[match.Target.HostName] = contract.IACNode{Address: match.Target.Address}
+		hosts = append(hosts, match.Target.HostName)
+		job.Servers = append(job.Servers, ops.BasicServer{HostName: match.Target.HostName, Address: match.Target.Address})
 	}
-	if len(plan.Hosts) == 0 {
+	if len(hosts) == 0 {
 		return nil, immediate, nil
 	}
-	work := agentproto.OperationWork{Timeout: timeout, User: spec.ScriptUser, ServiceCheck: spec}
-	fingerprint := ops.ServiceCheckFingerprintPrefix + runID + "/" + def.ID + "/" + store.UID()[:8]
-	if _, err := s.QueueIACBasicJob(ctx, tx, plan, work, "runscript", "服务检查:"+def.Name, "节点服务检查已登记", fingerprint); err != nil {
+	if err := ops.QueueNodeJob(ctx, tx, job); err != nil {
 		return nil, nil, err
 	}
 	return []dispatchedNodeCheckJob{{JobID: jobID, CheckID: def.ID, CheckName: def.Name, CheckType: def.CheckType,
-		Attempt: attempt, TargetHosts: plan.Hosts}}, immediate, nil
+		Attempt: attempt, TargetHosts: hosts}}, immediate, nil
 }
 
 func (s *Service) readNodeServiceCheckJob(ctx context.Context, tx *sql.Tx, jobID, checkID, checkName, checkType string, attempt int) (bool, []observe.CheckResult, error) {
@@ -795,7 +398,7 @@ func (s *Service) RunNodeServiceCheck(ctx context.Context, project, actor string
 	if len(hosts) == 0 {
 		hosts = def.Config.TargetHosts
 	}
-	if observe.IsPendingConfig(def) || len(ExtractExplicitCheckTargetHosts(hosts, nil)) == 0 {
+	if observe.IsPendingConfig(def) || len(writtenHosts(hosts)) == 0 {
 		now := time.Now()
 		msg := serviceCheckPendingMessage
 		if !observe.IsPendingConfig(def) {
@@ -851,7 +454,7 @@ func (s *Service) RunNodeServiceCheck(ctx context.Context, project, actor string
 			return observe.CheckRun{}, err
 		}
 	}
-	targets, err := s.ResolveNodeCheckTargets(ctx, tx, project, hosts, nil)
+	targets, err := s.ResolveNodeCheckTargets(ctx, tx, project, hosts)
 	if err != nil {
 		return observe.CheckRun{}, &observe.CheckValidationError{Message: err.Error()}
 	}
@@ -1020,56 +623,4 @@ func (s *Service) RunNodeServiceCheck(ctx context.Context, project, actor string
 		needsClose = false
 	}
 	return finalRun, err
-}
-
-func (s *Service) advanceEngineeringCheck(ctx context.Context, tx *sql.Tx, i engineeringItem, state, message string) error {
-	if i.stage != "test" || i.runState == "cancelling" {
-		return s.completeEngineering(ctx, tx, i, state, message, i.receipt)
-	}
-	if state == "success" && i.receipt["awaitScript"] == true {
-		return s.runEngineeringScriptCheck(ctx, tx, i, i.receipt)
-	}
-	max := engineeringStageSeconds(i.config, i.stage, "maxtime")
-	attempt := Int(i.receipt["attempt"])
-	if state != "fail" || attempt < 1 || attempt >= max || max > 604800/engineeringPollSeconds(i) {
-		return s.completeEngineering(ctx, tx, i, state, message, i.receipt)
-	}
-	const summary = "检查结果失败，等待下一次检查"
-	_, err := tx.ExecContext(ctx, `UPDATE delivery_engineering_items SET
- state='waiting',due=clock_timestamp()+make_interval(secs=>$3::double precision),deadline=NULL,detail=$4
- WHERE run_id=$1 AND service=$2`, i.run, i.service, engineeringPollSeconds(i), summary)
-	if err != nil {
-		return err
-	}
-	return writeEngineeringLog(ctx, tx, i.service, i.stage, "create", summary, i.actor, i.receipt)
-}
-
-func (s *Service) runEngineeringScriptCheck(ctx context.Context, tx *sql.Tx, i engineeringItem, receipt httpx.PortalInput) error {
-	script := mapField(mapField(mapField(i.config, i.stage), "config"), "scriptTest")
-	app := httpx.PortalText(script, "appId")
-	if app == "" {
-		app = s.LegacyAppID()
-	}
-	serviceApp := httpx.PortalText(i.config, "app")
-	if app != s.LegacyAppID() && app != serviceApp {
-		return s.completeEngineering(ctx, tx, i, "fail", "检查脚本不属于已登记应用", receipt)
-	}
-	if err := release.AuthorizeChange(ctx, tx, s.LegacyProject(), i.actor, "operator"); err != nil {
-		return s.completeEngineering(ctx, tx, i, "fail", "提交人的环境权限已撤销", receipt)
-	}
-	if _, err := tx.ExecContext(ctx, "SAVEPOINT run_test_model"); err != nil {
-		return err
-	}
-	id, status, err := deploy.RunDeliveryModelWithRuntime(ctx, tx, app, i.actor, httpx.PortalText(script, "testScriptId"),
-		httpx.PortalText(i.config, "name")+"测试", app, splitEngineeringInput(script["serviceConfig"]), s.runtimeDeliveryScope(i))
-	if err != nil {
-		if _, restore := tx.ExecContext(ctx, "ROLLBACK TO SAVEPOINT run_test_model"); restore != nil {
-			return restore
-		}
-		return s.completeEngineering(ctx, tx, i, "fail", "无法发起所选模板的检查脚本", receipt)
-	}
-	delete(receipt, "awaitScript")
-	results, _ := receipt["checks"].([]any)
-	receipt["checks"] = append(results, httpx.PortalInput{"provider": "appDeploy", "jobId": id, "appId": app, "status": status})
-	return s.scheduleEngineeringWatch(ctx, tx, i, receipt, "等待脚本作业回执")
 }

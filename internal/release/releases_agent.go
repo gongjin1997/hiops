@@ -22,7 +22,7 @@ import (
 
 type ReleaseAgentIdentity struct{ ID, Project, Environment string }
 
-type releaseWork struct {
+type ReleaseWork struct {
 	PackageFormat string `json:"packageFormat,omitempty"`
 	ReleaseID     string `json:"releaseId"`
 	TaskID        string `json:"taskId"`
@@ -42,14 +42,14 @@ type releaseWork struct {
 	Reconcile     bool   `json:"reconcileOnly"`
 }
 
-type releaseTaskReport struct {
+type ReleaseTaskReport struct {
 	LeaseToken string `json:"leaseToken"`
 	Status     string `json:"status"`
 	Progress   int    `json:"progress"`
 	Message    string `json:"message"`
 }
 
-type releaseAgentView struct {
+type ReleaseAgentView struct {
 	Accepted        bool `json:"accepted"`
 	CancelRequested bool `json:"cancelRequested"`
 	LeaseSeconds    int  `json:"leaseSeconds"`
@@ -107,7 +107,7 @@ func TouchReleaseAgent(ctx context.Context, tx *sql.Tx, a ReleaseAgentIdentity) 
 	return err
 }
 
-func randomReleaseLease() (string, error) {
+func RandomReleaseLease() (string, error) {
 	value := make([]byte, 32)
 	if _, err := rand.Read(value); err != nil {
 		return "", err
@@ -176,7 +176,7 @@ func (s *Service) claimReleaseTask(w http.ResponseWriter, r *http.Request) {
 }
 
 type claimAnswer struct {
-	Work       *releaseWork `json:"work"`
+	Work       *ReleaseWork `json:"work"`
 	Operations bool         `json:"operations,omitempty"`
 	// Pending lists the other kinds of work queued for the node (N-03); nil
 	// when it could not be read, so the agent polls every kind.
@@ -238,8 +238,8 @@ func (s *Service) heartbeatReleaseAgent(w http.ResponseWriter, r *http.Request) 
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func (s *Service) takeReleaseTask(ctx context.Context, tx *sql.Tx, agent ReleaseAgentIdentity, softwareInstall bool) (*releaseWork, error) {
-	if err := recoverReleaseTasks(ctx, tx, agent.Project, agent.ID); err != nil {
+func (s *Service) takeReleaseTask(ctx context.Context, tx *sql.Tx, agent ReleaseAgentIdentity, softwareInstall bool) (*ReleaseWork, error) {
+	if err := RecoverReleaseTasks(ctx, tx, agent.Project, agent.ID); err != nil {
 		return nil, err
 	}
 	if err := keepPollingNodeTasksQueued(ctx, tx, agent, softwareInstall); err != nil {
@@ -255,7 +255,7 @@ func (s *Service) takeReleaseTask(ctx context.Context, tx *sql.Tx, agent Release
 	// its retry time or for its release's install cap no longer holds back other
 	// releases. Tasks of one application still go in queue order, and a node
 	// still runs one release task at a time.
-	var work releaseWork
+	var work ReleaseWork
 	var status, installedTask, expectedTask, previous string
 	var available, uncertain bool
 	var maxConcInstalls int
@@ -308,7 +308,7 @@ ORDER BY t.queue_seq LIMIT 1`, agent.ID, agent.Project, agent.Environment, maxRe
 		}
 		return nil, refreshRelease(ctx, tx, work.ReleaseID)
 	}
-	lease, err := randomReleaseLease()
+	lease, err := RandomReleaseLease()
 	if err != nil {
 		return nil, err
 	}
@@ -385,7 +385,7 @@ AND t.lease_hash=$5 AND t.lease_until>clock_timestamp() AND NOT r.cancel_request
 		err = tx.Commit()
 	}
 	if err != nil {
-		httpx.RespondReleaseError(w, releaseConflictIfMissing(err, "任务不可领取或租约已失效"))
+		httpx.RespondReleaseError(w, ReleaseConflictIfMissing(err, "任务不可领取或租约已失效"))
 		return
 	}
 	// Enforce per-release concurrent download cap (问题 28b / P5-05).
@@ -491,7 +491,7 @@ AND t.lease_hash=$5 AND t.lease_until>clock_timestamp() AND NOT r.cancel_request
 }
 
 func (s *Service) reportReleaseTask(w http.ResponseWriter, r *http.Request) {
-	var report releaseTaskReport
+	var report ReleaseTaskReport
 	if !httpx.Decode(w, r, &report) {
 		return
 	}
@@ -527,8 +527,8 @@ func (s *Service) reportReleaseTask(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, answer)
 }
 
-func updateReleaseReport(ctx context.Context, tx *sql.Tx, agent ReleaseAgentIdentity, task string, report releaseTaskReport, recordInventory inventoryRecorder) (releaseAgentView, error) {
-	var result releaseAgentView
+func updateReleaseReport(ctx context.Context, tx *sql.Tx, agent ReleaseAgentIdentity, task string, report ReleaseTaskReport, recordInventory inventoryRecorder) (ReleaseAgentView, error) {
+	var result ReleaseAgentView
 	var release, current, application, currentMessage string
 	var attempt, progress int
 	var queue int64
@@ -540,7 +540,7 @@ FROM release_tasks t JOIN release_records r ON r.id=t.release_id
 WHERE t.id=$1 AND t.node_id=$2 AND r.project_id=$3 AND r.environment=$4 AND t.lease_hash=$5`, task, agent.ID, agent.Project, agent.Environment, ReleaseHash([]byte(report.LeaseToken))).
 		Scan(&release, &application, &current, &attempt, &progress, &currentMessage, &queue, &active, &result.CancelRequested, &uncertain)
 	if err != nil {
-		return result, releaseConflictIfMissing(err, "任务不可用或租约已失效")
+		return result, ReleaseConflictIfMissing(err, "任务不可用或租约已失效")
 	}
 	payload, err := json.Marshal(report)
 	if err != nil {
@@ -617,7 +617,7 @@ WHERE release_installations.queue_seq <= EXCLUDED.queue_seq`, agent.ID, applicat
 	return result, refreshRelease(ctx, tx, release)
 }
 
-func recoverReleaseTasks(ctx context.Context, tx *sql.Tx, project, node string) error {
+func RecoverReleaseTasks(ctx context.Context, tx *sql.Tx, project, node string) error {
 	rows, err := tx.QueryContext(ctx, `
 SELECT t.id,t.release_id,t.node_id,t.status,t.attempt,t.progress,r.cancel_requested,t.result_uncertain,
 	t.expires_at<=clock_timestamp(),n.environment<>r.environment
@@ -688,7 +688,7 @@ available_at=clock_timestamp()+interval '3 seconds',updated_at=clock_timestamp()
 	return nil
 }
 
-func (s *Service) sweepReleaseProject(ctx context.Context, project string) error {
+func (s *Service) SweepReleaseProject(ctx context.Context, project string) error {
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -697,7 +697,7 @@ func (s *Service) sweepReleaseProject(ctx context.Context, project string) error
 	if err := store.LockReleaseProject(ctx, tx, project); err != nil {
 		return err
 	}
-	if err := recoverReleaseTasks(ctx, tx, project, ""); err != nil {
+	if err := RecoverReleaseTasks(ctx, tx, project, ""); err != nil {
 		return err
 	}
 	return tx.Commit()

@@ -24,30 +24,30 @@ import (
 )
 
 const (
-	softwareExecutable  = "executable"
-	softwareElasticTar  = "elasticsearch-tar"
+	SoftwareExecutable  = "executable"
+	SoftwareElasticTar  = "elasticsearch-tar"
 	maxSoftwareArchive  = 1 << 30
 	maxSoftwareExpanded = 4 << 30
 	maxSoftwareEntries  = 20000
 )
 
 var (
-	errSoftwarePolicy = errors.New("本地软件包策略无效")
+	ErrSoftwarePolicy = errors.New("本地软件包策略无效")
 	errSoftwareInput  = errors.New("发布的软件包格式、摘要或本机架构无效")
 	errSoftwareCache  = errors.New("节点软件缓存缺少已登记且可验证的离线包")
-	errSoftwareTree   = errors.New("已安装软件内容核验失败")
+	ErrSoftwareTree   = errors.New("已安装软件内容核验失败")
 )
 
-type softwarePackagePolicy struct {
+type SoftwarePackagePolicy struct {
 	Format   string `json:"format"`
 	CacheDir string `json:"cacheDir,omitempty"`
 }
 
-type elasticPackage = agentproto.SoftwareManifest
+type ElasticPackage = agentproto.SoftwareManifest
 
 type installedSoftware struct {
 	Format  string          `json:"format"`
-	Package elasticPackage  `json:"package,omitempty"`
+	Package ElasticPackage  `json:"package,omitempty"`
 	Entries []softwareEntry `json:"entries"`
 }
 
@@ -57,54 +57,54 @@ type softwareEntry struct {
 	Size   int64  `json:"size"`
 }
 
-func expectedSoftwarePackage(format string) *softwarePackagePolicy {
+func expectedSoftwarePackage(format string) *SoftwarePackagePolicy {
 	if format == "" {
 		return nil
 	}
-	return &softwarePackagePolicy{Format: format}
+	return &SoftwarePackagePolicy{Format: format}
 }
 
-func (a *agent) SoftwarePolicyFor(w *transport.Work) (*softwarePackagePolicy, error) {
+func (a *Manager) SoftwarePolicyFor(w *transport.Work) (*SoftwarePackagePolicy, error) {
 	if w.PackageFormat == "" {
 		return nil, nil
 	}
-	policy, ok := a.Policies()[serviceKey{w.Application, w.Environment}]
+	policy, ok := a.Policies()[ServiceKey{w.Application, w.Environment}]
 	if !ok || policy.Package == nil || policy.Package.Format != w.PackageFormat ||
 		!serviceUnitPattern.MatchString(policy.Unit) || validateSoftwarePackagePolicy(policy.Package) != nil {
-		return nil, errSoftwarePolicy
+		return nil, ErrSoftwarePolicy
 	}
 	return policy.Package, nil
 }
 
-func validateSoftwarePackagePolicy(policy *softwarePackagePolicy) error {
+func validateSoftwarePackagePolicy(policy *SoftwarePackagePolicy) error {
 	if policy == nil {
 		return nil
 	}
 	switch policy.Format {
-	case softwareExecutable:
+	case SoftwareExecutable:
 		if policy.CacheDir == "" {
 			return nil
 		}
-	case softwareElasticTar:
+	case SoftwareElasticTar:
 		if filepath.IsAbs(policy.CacheDir) && filepath.Clean(policy.CacheDir) == policy.CacheDir {
 			return nil
 		}
 	}
-	return errSoftwarePolicy
+	return ErrSoftwarePolicy
 }
 
 func SoftwareExecutablePaths(format string) []string {
 	switch format {
-	case softwareExecutable:
+	case SoftwareExecutable:
 		return []string{"program"}
-	case softwareElasticTar:
+	case SoftwareElasticTar:
 		return []string{"bin/elasticsearch", "jdk/bin/java"}
 	}
 	return nil
 }
 
-func decodeElasticPackage(path string) (elasticPackage, error) {
-	var result elasticPackage
+func decodeElasticPackage(path string) (ElasticPackage, error) {
+	var result ElasticPackage
 	raw, err := transport.ReadManagedFile(path, 4096)
 	if err != nil {
 		return result, errSoftwareInput
@@ -116,7 +116,7 @@ func decodeElasticPackage(path string) (elasticPackage, error) {
 	return manifest, nil
 }
 
-func StageSoftwarePackage(ctx context.Context, stage string, policy *softwarePackagePolicy) error {
+func StageSoftwarePackage(ctx context.Context, stage string, policy *SoftwarePackagePolicy) error {
 	if policy == nil {
 		return nil
 	}
@@ -124,10 +124,10 @@ func StageSoftwarePackage(ctx context.Context, stage string, policy *softwarePac
 	payload := filepath.Join(stage, "payload")
 	tree := filepath.Join(stage, "software")
 	if err := os.Mkdir(tree, 0755); err != nil {
-		return errSoftwareTree
+		return ErrSoftwareTree
 	}
 	switch policy.Format {
-	case softwareExecutable:
+	case SoftwareExecutable:
 		if err := verifyLinuxELF(payload); err != nil {
 			return err
 		}
@@ -135,7 +135,7 @@ func StageSoftwarePackage(ctx context.Context, stage string, policy *softwarePac
 		if err := copyExecutable(ctx, payload, program); err != nil {
 			return err
 		}
-	case softwareElasticTar:
+	case SoftwareElasticTar:
 		manifest, err := decodeElasticPackage(payload)
 		if err != nil {
 			return err
@@ -145,7 +145,7 @@ func StageSoftwarePackage(ctx context.Context, stage string, policy *softwarePac
 		}
 		installed.Package = manifest
 	default:
-		return errSoftwarePolicy
+		return ErrSoftwarePolicy
 	}
 	entryPaths := SoftwareExecutablePaths(policy.Format)
 	for _, name := range entryPaths {
@@ -155,23 +155,23 @@ func StageSoftwarePackage(ctx context.Context, stage string, policy *softwarePac
 		}
 		installed.Entries = append(installed.Entries, entry)
 	}
-	if policy.Format == softwareElasticTar {
+	if policy.Format == SoftwareElasticTar {
 		if err := verifyLinuxELF(filepath.Join(tree, "jdk/bin/java")); err != nil {
 			return err
 		}
 	}
 	raw, err := json.Marshal(installed)
 	if err != nil || transport.WriteFileSynced(filepath.Join(stage, "software.json"), raw) != nil {
-		return errSoftwareTree
+		return ErrSoftwareTree
 	}
 	if err := transport.SyncDirectory(tree); err != nil {
-		return errSoftwareTree
+		return ErrSoftwareTree
 	}
 	// Allow the registered service user to traverse this dedicated software
 	// version directory. The original payload, configuration and receipt keep
 	// the private modes assigned by the existing release installer.
 	if err := os.Chmod(stage, 0755); err != nil {
-		return errSoftwareTree
+		return ErrSoftwareTree
 	}
 	return nil
 }
@@ -187,16 +187,16 @@ func StageElasticConfiguration(ctx context.Context, stage, content string) error
 	file := elasticConfigurationPath(stage)
 	resolved, err := filepath.EvalSymlinks(file)
 	if err != nil || resolved != file {
-		return errSoftwareTree
+		return ErrSoftwareTree
 	}
 	info, err := os.Lstat(file)
 	if err != nil || !info.Mode().IsRegular() || !trustedSoftwareFile(info) {
-		return errSoftwareTree
+		return ErrSoftwareTree
 	}
 	// The staged tree is private to this install. Replace only the primary
 	// Elasticsearch configuration and retain the vendor JVM and log settings.
 	if err := os.Remove(file); err != nil {
-		return errSoftwareTree
+		return ErrSoftwareTree
 	}
 	if err := writeSoftwareFile(ctx, file, strings.NewReader(content), 0640); err != nil {
 		return err
@@ -208,12 +208,12 @@ func verifyElasticConfiguration(stage string, size int64, digest string) error {
 	file := elasticConfigurationPath(stage)
 	resolved, err := filepath.EvalSymlinks(file)
 	if err != nil || resolved != file {
-		return errSoftwareTree
+		return ErrSoftwareTree
 	}
 	info, err := os.Lstat(file)
 	if err != nil || !info.Mode().IsRegular() || !trustedSoftwareFile(info) ||
 		info.Mode().Perm()&0007 != 0 {
-		return errSoftwareTree
+		return ErrSoftwareTree
 	}
 	return verifyFileDigest(file, size, digest)
 }
@@ -255,33 +255,33 @@ func verifyLinuxELF(name string) error {
 	return nil
 }
 
-func VerifySoftwarePackage(dir string, required *softwarePackagePolicy) error {
+func VerifySoftwarePackage(dir string, required *SoftwarePackagePolicy) error {
 	raw, err := transport.ReadManagedFile(filepath.Join(dir, "software.json"), 4096)
 	if errors.Is(err, os.ErrNotExist) && required == nil {
 		// Preserve verification of versions installed before package support.
 		return nil
 	}
 	if err != nil {
-		return errSoftwareTree
+		return ErrSoftwareTree
 	}
 	var saved installedSoftware
 	if json.Unmarshal(raw, &saved) != nil || required != nil && required.Format != saved.Format {
-		return errSoftwareTree
+		return ErrSoftwareTree
 	}
 	expected := SoftwareExecutablePaths(saved.Format)
 	if len(expected) == 0 || len(expected) != len(saved.Entries) {
-		return errSoftwareTree
+		return ErrSoftwareTree
 	}
-	if saved.Format == softwareElasticTar {
+	if saved.Format == SoftwareElasticTar {
 		release, err := decodeElasticPackage(filepath.Join(dir, "payload"))
 		if err != nil || release != saved.Package {
-			return errSoftwareTree
+			return ErrSoftwareTree
 		}
 	}
 	for i, name := range expected {
 		entry, err := fingerprintSoftwareFile(filepath.Join(dir, "software"), name)
 		if err != nil || entry != saved.Entries[i] {
-			return errSoftwareTree
+			return ErrSoftwareTree
 		}
 	}
 	return nil
@@ -292,21 +292,21 @@ func fingerprintSoftwareFile(root, key string) (softwareEntry, error) {
 	filePath := filepath.Join(root, filepath.FromSlash(key))
 	resolved, err := filepath.EvalSymlinks(filePath)
 	if err != nil || resolved != filePath {
-		return entry, errSoftwareTree
+		return entry, ErrSoftwareTree
 	}
 	file, err := transport.OpenManagedFile(filePath, maxSoftwareArchive)
 	if err != nil {
-		return entry, errSoftwareTree
+		return entry, ErrSoftwareTree
 	}
 	defer file.Close()
 	stat, err := file.Stat()
 	if err != nil || stat.Size() == 0 || stat.Mode().Perm()&0111 == 0 || stat.Mode().Perm()&0022 != 0 {
-		return entry, errSoftwareTree
+		return entry, ErrSoftwareTree
 	}
 	digest := sha256.New()
 	n, err := io.Copy(digest, io.LimitReader(file, maxSoftwareArchive+1))
 	if err != nil || n != stat.Size() {
-		return entry, errSoftwareTree
+		return entry, ErrSoftwareTree
 	}
 	return softwareEntry{key, hex.EncodeToString(digest.Sum(nil)), n}, nil
 }
@@ -341,11 +341,11 @@ func openSoftwareCache(dir, digest string) (*os.File, error) {
 func enableSoftwareTraversal(directory string) error {
 	info, err := os.Lstat(directory)
 	if err != nil || !info.IsDir() || !trustedSoftwareFile(info) {
-		return errSoftwareTree
+		return ErrSoftwareTree
 	}
 	mode := info.Mode().Perm()
 	if err := os.Chmod(directory, mode|0011); err != nil {
-		return errSoftwareTree
+		return ErrSoftwareTree
 	}
 	return nil
 }
@@ -367,7 +367,7 @@ func (r softwareReader) Read(p []byte) (int, error) {
 	return r.source.Read(p)
 }
 
-func unpackElasticPackage(ctx context.Context, cache, output string, info elasticPackage) error {
+func unpackElasticPackage(ctx context.Context, cache, output string, info ElasticPackage) error {
 	file, err := openSoftwareCache(cache, info.SHA512)
 	if err != nil {
 		return errSoftwareCache
@@ -388,13 +388,13 @@ func unpackElasticPackage(ctx context.Context, cache, output string, info elasti
 func writeSoftwareFile(ctx context.Context, destination string, content io.Reader, mode os.FileMode) error {
 	file, err := os.OpenFile(destination, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
 	if err != nil {
-		return errSoftwareTree
+		return ErrSoftwareTree
 	}
 	_, writeErr := io.Copy(file, softwareReader{ctx, content})
 	syncErr := file.Sync()
 	closeErr := file.Close()
 	if writeErr != nil || syncErr != nil || closeErr != nil {
-		return errSoftwareTree
+		return ErrSoftwareTree
 	}
 	return nil
 }
@@ -447,12 +447,12 @@ func untarElasticPackage(ctx context.Context, output, version string, source *bu
 			directories[parent] = true
 		}
 		if err := os.MkdirAll(filepath.Dir(destination), 0755); err != nil {
-			return errSoftwareTree
+			return ErrSoftwareTree
 		}
 		switch entry.Typeflag {
 		case tar.TypeDir:
 			if err := os.MkdirAll(destination, 0755); err != nil {
-				return errSoftwareTree
+				return ErrSoftwareTree
 			}
 			directories[destination] = true
 		case tar.TypeReg:
@@ -486,7 +486,7 @@ func untarElasticPackage(ctx context.Context, output, version string, source *bu
 	// No tar entry can traverse a link created by an earlier entry.
 	for _, link := range symlinks {
 		if err := os.Symlink(link.target, link.location); err != nil {
-			return errSoftwareTree
+			return ErrSoftwareTree
 		}
 	}
 	for _, link := range symlinks {
@@ -497,7 +497,7 @@ func untarElasticPackage(ctx context.Context, output, version string, source *bu
 	}
 	for directory := range directories {
 		if err := transport.SyncDirectory(directory); err != nil {
-			return errSoftwareTree
+			return ErrSoftwareTree
 		}
 	}
 	return nil

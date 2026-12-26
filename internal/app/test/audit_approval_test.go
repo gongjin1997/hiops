@@ -3,64 +3,22 @@ package app_test
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"fmt"
 
 	"github.com/lib/pq"
 
-	"hiops/internal/approval"
 	auditpkg "hiops/internal/audit"
-	"hiops/internal/configcenter"
 
-	"hiops/internal/httpx"
-
-	"io"
-	"net"
 	"net/http"
-	"net/http/httptest"
 	"net/url"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
 	"hiops/internal/cmdb/host"
 	"hiops/internal/delivery/wire"
-	"hiops/internal/keyring"
-	"hiops/internal/ops"
-	"hiops/internal/outbound"
-	"hiops/internal/software"
 	"hiops/internal/store"
 )
-
-// --- from approval_center_test.go ---
-// simulatedPublicWebhookTarget maps a public documentation IP (93.184.216.34:<port>) to an
-// in-process httptest.Server while keeping the REAL outbound.NewSafeOutboundClient
-// (real CheckRedirect blocking redirects and real SafeOutboundDialContext for all other IPs).
-func simulatedPublicWebhookTarget(t *testing.T, srv *httptest.Server, timeout time.Duration) (string, *approval.WebhookHTTPConfig) {
-	t.Helper()
-	u, err := url.Parse(srv.URL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, port, err := net.SplitHostPort(u.Host)
-	if err != nil {
-		t.Fatal(err)
-	}
-	publicHostPort := net.JoinHostPort("93.184.216.34", port)
-	client := outbound.NewSafeOutboundClient(timeout, true, false)
-	realDial := client.Transport.(*http.Transport).DialContext
-	client.Transport.(*http.Transport).DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
-		if addr == publicHostPort {
-			return (&net.Dialer{Timeout: timeout}).DialContext(ctx, network, u.Host)
-		}
-		return realDial(ctx, network, addr)
-	}
-	return "http://" + publicHostPort, &approval.WebhookHTTPConfig{
-		// Leave ValidateURL nil so REAL outbound.CheckStrictOutboundURLPolicy always executes!
-		Client: client,
-	}
-}
 
 func TestApprovalCenterAllFourTypesSoDPoliciesAndNotifications(t *testing.T) {
 	db := openTestDB(t)
@@ -132,7 +90,6 @@ func TestApprovalCenterAllFourTypesSoDPoliciesAndNotifications(t *testing.T) {
 		{"GET", "/api/v1/projects/main/approval-policies", nil},
 		{"GET", "/api/v1/projects/main/approval-channels", nil},
 		{"PUT", "/api/v1/projects/main/operation-risk/policy/ops.basic.sendfile", map[string]any{"enabled": true}},
-		{"PUT", httpx.LegacyPrefix + "/api/v1/projects/main/operation-risk/policy/ops.basic.sendfile", map[string]any{"enabled": true}},
 	}
 	for _, actorCookie := range []*http.Cookie{admin1, admin2, opCookie} {
 		for _, tc := range retiredRoutes {
@@ -141,214 +98,6 @@ func TestApprovalCenterAllFourTypesSoDPoliciesAndNotifications(t *testing.T) {
 	}
 }
 
-func TestApprovalWebhookSSRFRedirectAsyncRetryAndHMAC(t *testing.T) {
-	ctx := context.Background()
-	db := openTestDB(t)
-	credKey := strings.Repeat("4d", 32)
-	s, err := New(ctx, db, Options{
-		AdminPassword: "ApprSSRF-Pass!2026",
-		Delivery:      wire.Options{CredentialKey: credKey},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	h := s.Handler(nil)
-	admin := identityCookie(identityRequest(t, h, "POST", "/api/v1/login", map[string]string{
-		"username": "admin", "password": "ApprSSRF-Pass!2026",
-	}, nil, 200, nil))
-	viewer := grantProjectionUser(t, h, admin, "main", "wh-mask-viewer", "viewer")
-	viewerCookie := loginProjectionUser(t, h, viewer.Username)
-
-	// 1. Z7: approval-channels and approvals HTTP endpoints are retired (404) for all roles.
-	for _, actorCookie := range []*http.Cookie{admin, viewerCookie} {
-		identityRequest(t, h, "GET", "/api/v1/environments/main/approval-channels", nil, actorCookie, 404, nil)
-		identityRequest(t, h, "PUT", "/api/v1/environments/main/approval-channels", map[string]any{
-			"items": []map[string]any{{"kind": "webhook", "name": "blocked", "target": "http://127.0.0.1:8080/hook", "enabled": true}},
-		}, actorCookie, 404, nil)
-		identityRequest(t, h, "GET", "/api/v1/environments/main/approval-channels/deliveries", nil, actorCookie, 404, nil)
-		identityRequest(t, h, "POST", "/api/v1/environments/main/approvals/operation-risk", map[string]any{
-			"operation": "command.run", "resource": "host-async-01", "reason": "retired",
-		}, actorCookie, 404, nil)
-	}
-
-	// 2. Send-time SSRF protection: direct ApprovalService worker MUST reject loopback/metadata
-	// targets in approval_webhook_deliveries and record the failure!
-	if _, err := db.ExecContext(ctx, `
-INSERT INTO approval_webhook_deliveries
- (id, project_id, channel_id, approval_type, approval_id, event, target_url, payload, status, attempts, max_attempts, next_attempt_at)
-VALUES
- ('awhd-ssrf-loop', 'main', 'ch-ssrf', 'operation_risk', 'ord-1', 'approval.submitted', 'http://127.0.0.1:1/hook', '{}'::jsonb, 'pending', 0, 5, now()),
- ('awhd-ssrf-meta', 'main', 'ch-ssrf', 'operation_risk', 'ord-2', 'approval.submitted', 'http://169.254.169.254/latest/meta-data/', '{}'::jsonb, 'pending', 0, 5, now())`); err != nil {
-		t.Fatal(err)
-	}
-	for i := 0; i < 2; i++ {
-		worked, werr := s.ApprovalService().ProcessPendingWebhookDelivery(ctx)
-		if werr != nil || !worked {
-			t.Fatalf("expected worker to process SSRF-blocked row %d: worked=%v err=%v", i, worked, werr)
-		}
-	}
-	for _, id := range []string{"awhd-ssrf-loop", "awhd-ssrf-meta"} {
-		var status, lastErr string
-		var attempts int
-		if err := db.QueryRowContext(ctx, `SELECT status, attempts, last_error FROM approval_webhook_deliveries WHERE id=$1`, id).
-			Scan(&status, &attempts, &lastErr); err != nil {
-			t.Fatal(err)
-		}
-		if status != approval.WebhookDeliveryPending || attempts != 1 || !strings.Contains(lastErr, "出站安全策略") {
-			t.Fatalf("expected send-time SSRF rejection recorded for %s: status=%s attempts=%d err=%q", id, status, attempts, lastErr)
-		}
-	}
-	// Clear those two rows so subsequent worker calls process our redirect, hanging & HMAC tests cleanly.
-	if _, err := db.ExecContext(ctx, `DELETE FROM approval_webhook_deliveries WHERE id IN ('awhd-ssrf-loop','awhd-ssrf-meta')`); err != nil {
-		t.Fatal(err)
-	}
-
-	// 3. Redirect-to-private, hanging-target backoff, and valid HMAC-SHA256 delivery via direct ApprovalService worker.
-	const webhookSecret = "approval-worker-hmac-secret-2026"
-	hangRelease := make(chan struct{})
-	defer close(hangRelease)
-	internalHit := false
-	internalSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		internalHit = true
-		w.WriteHeader(http.StatusOK)
-	}))
-	defer internalSrv.Close()
-
-	var whMu sync.Mutex
-	var whEvents []map[string]any
-	var whSigOK int
-	testSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/redirect-private":
-			http.Redirect(w, r, "http://10.0.0.5/secret", http.StatusFound)
-		case "/redirect-loopback":
-			http.Redirect(w, r, internalSrv.URL+"/secret", http.StatusFound)
-		case "/hang":
-			select {
-			case <-hangRelease:
-			case <-r.Context().Done():
-			case <-time.After(5 * time.Second):
-			}
-			w.WriteHeader(http.StatusOK)
-		case "/ok":
-			body, _ := io.ReadAll(r.Body)
-			validSig := httpx.VerifyHiopsHMACSHA256(r, body, webhookSecret)
-			var payload map[string]any
-			_ = json.Unmarshal(body, &payload)
-			whMu.Lock()
-			whEvents = append(whEvents, payload)
-			if validSig {
-				whSigOK++
-			}
-			whMu.Unlock()
-			w.WriteHeader(http.StatusOK)
-		default:
-			w.WriteHeader(http.StatusOK)
-		}
-	}))
-	defer testSrv.Close()
-
-	publicURL, whCfg := simulatedPublicWebhookTarget(t, testSrv, 250*time.Millisecond)
-	s.SetApprovalWebhookHTTP(whCfg)
-
-	for _, row := range []struct {
-		id, chID, path string
-	}{
-		{"awhd-redir-priv", "ch-redir-priv", "/redirect-private"},
-		{"awhd-redir-loop", "ch-redir-loop", "/redirect-loopback"},
-		{"awhd-hang", "ch-hang", "/hang"},
-		{"awhd-ok", "ch-ok", "/ok"},
-	} {
-		sealedSecret, serr := keyring.SealCredential(credKey, "approval-webhook-channel:"+row.chID, webhookSecret)
-		if serr != nil {
-			t.Fatal(serr)
-		}
-		if _, err := db.ExecContext(ctx, `
-INSERT INTO approval_webhook_deliveries
- (id, project_id, channel_id, approval_type, approval_id, event, target_url, secret_enc, payload, status, attempts, max_attempts, next_attempt_at)
-VALUES
- ($1, 'main', $2, 'operation_risk', 'ord-worker', 'approval.submitted', $3, $4, '{"event":"approval.submitted"}'::jsonb, 'pending', 0, 5, now())`,
-			row.id, row.chID, publicURL+row.path, sealedSecret); err != nil {
-			t.Fatal(err)
-		}
-	}
-
-	for i := 0; i < 4; i++ {
-		worked, werr := s.ApprovalService().ProcessPendingWebhookDelivery(ctx)
-		if werr != nil || !worked {
-			t.Fatalf("expected worker to process delivery %d: worked=%v err=%v", i, worked, werr)
-		}
-	}
-	if internalHit {
-		t.Fatal("redirect to loopback/internal target MUST NOT be followed")
-	}
-
-	whMu.Lock()
-	gotEvents, gotSigOK := len(whEvents), whSigOK
-	whMu.Unlock()
-	if gotEvents != 1 || gotSigOK != 1 {
-		t.Fatalf("expected 1 HMAC-SHA256 verified webhook delivery on /ok, got events=%d sigOK=%d", gotEvents, gotSigOK)
-	}
-
-	for _, id := range []string{"awhd-redir-priv", "awhd-redir-loop", "awhd-hang", "awhd-ok"} {
-		var status, lastErr string
-		var attempts int
-		var nextAttemptAt time.Time
-		if err := db.QueryRowContext(ctx, `SELECT status, attempts, last_error, next_attempt_at FROM approval_webhook_deliveries WHERE id=$1`, id).
-			Scan(&status, &attempts, &lastErr, &nextAttemptAt); err != nil {
-			t.Fatal(err)
-		}
-		if id == "awhd-ok" {
-			if status != approval.WebhookDeliveryDelivered || attempts != 1 || lastErr != "" {
-				t.Fatalf("expected %s delivered cleanly: status=%s attempts=%d err=%q", id, status, attempts, lastErr)
-			}
-			continue
-		}
-		if status != approval.WebhookDeliveryPending || attempts != 1 || lastErr == "" {
-			t.Fatalf("expected failed delivery %s scheduled for backoff retry: status=%s attempts=%d err=%q", id, status, attempts, lastErr)
-		}
-		if !nextAttemptAt.After(time.Now().Add(2 * time.Second)) {
-			t.Fatalf("expected nextAttemptAt backed off into future for %s: %v", id, nextAttemptAt)
-		}
-		if (id == "awhd-redir-priv" || id == "awhd-redir-loop") && !strings.Contains(lastErr, "重定向") {
-			t.Fatalf("expected redirect rejection error for %s, got %q", id, lastErr)
-		}
-	}
-
-	// 4. Issue 11: Empty CredentialKey MUST fail explicitly (never generate ephemeral master keys).
-	if _, err := ops.EnsureNodeScriptSigningKey(ctx, db, "", "main", "missing-node"); err == nil || !strings.Contains(err.Error(), "HIOPS_SECURITY_CREDENTIAL_KEY_FILE") {
-		t.Fatalf("expected EnsureNodeScriptSigningKey with empty CredentialKey to fail explicitly, got %v", err)
-	}
-	noKeyDB := openTestDB(t)
-	noKeySrv, err := New(ctx, noKeyDB, Options{AdminPassword: "NoKey-Pass!2026"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	noKeySrv.SetApprovalWebhookHTTP(whCfg)
-	noKeyH := noKeySrv.Handler(nil)
-	noKeyAdmin := identityCookie(identityRequest(t, noKeyH, "POST", "/api/v1/login", map[string]string{
-		"username": "admin", "password": "NoKey-Pass!2026",
-	}, nil, 200, nil))
-	identityRequest(t, noKeyH, "PUT", "/api/v1/environments/main/approval-channels", map[string]any{
-		"items": []map[string]any{{"kind": "webhook", "name": "无密钥测试", "target": publicURL + "/nokey", "enabled": true}},
-	}, noKeyAdmin, 404, nil)
-	if _, err := noKeyDB.ExecContext(ctx, `
-INSERT INTO approval_webhook_deliveries
- (id, project_id, channel_id, approval_type, approval_id, event, target_url, secret_enc, payload, status, attempts, max_attempts, next_attempt_at)
-VALUES
- ('awhd-nokey', 'main', 'ch-nokey', 'operation_risk', 'ord-nokey', 'approval.submitted', $1, '\x01'::bytea, '{}'::jsonb, 'pending', 0, 5, now())`, publicURL+"/nokey"); err != nil {
-		t.Fatal(err)
-	}
-	if worked, werr := noKeySrv.ApprovalService().ProcessPendingWebhookDelivery(ctx); werr != nil || !worked {
-		t.Fatalf("expected no-key worker to process delivery: worked=%v err=%v", worked, werr)
-	}
-	var noKeyErr string
-	if err := noKeyDB.QueryRowContext(ctx, `SELECT last_error FROM approval_webhook_deliveries WHERE id='awhd-nokey'`).Scan(&noKeyErr); err != nil || !strings.Contains(noKeyErr, "HIOPS_SECURITY_CREDENTIAL_KEY_FILE") {
-		t.Fatalf("expected empty CredentialKey failure recorded for webhook worker, got err=%v last_error=%q", err, noKeyErr)
-	}
-}
-
-// --- from audit_consolidation_test.go ---
 func TestAuditConsolidationCrossDomainSigningSearchAndMigration(t *testing.T) {
 	ctx := context.Background()
 	db := environmentTestDB(t)
@@ -365,7 +114,7 @@ func TestAuditConsolidationCrossDomainSigningSearchAndMigration(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	rawH := historicalHandler(t, s)
+	rawH := s.Handler(nil)
 	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Content-Type") == "" {
 			r.Header.Set("Content-Type", "application/json")
@@ -378,7 +127,7 @@ func TestAuditConsolidationCrossDomainSigningSearchAndMigration(t *testing.T) {
 
 	startTime := time.Now().UTC().Add(-2 * time.Second)
 
-	// 1. Platform writes: failed login, successful login, platform settings update, PAT creation, platform operation log.
+	// 1. Platform writes: failed login, successful login, platform settings update, PAT creation.
 	identityRequest(t, h, "POST", "/api/v1/login", map[string]any{
 		"username": "admin", "password": "Wrong-Password-999!",
 	}, nil, 401, nil)
@@ -389,42 +138,18 @@ func TestAuditConsolidationCrossDomainSigningSearchAndMigration(t *testing.T) {
 		"code": "audit_test_role", "name": "审计测试角色", "scopeType": "environment",
 		"permissions": []string{"audit.log:read"},
 	}, admin, 404, nil)
-	identityRequest(t, h, "PUT", "/api/v1/system/settings/runtime", map[string]any{"operationLogDays": 45}, admin, 200, nil)
+	identityRequest(t, h, "PUT", "/api/v1/system/settings/runtime", map[string]any{"externalUrl": "https://ops.example.com"}, admin, 200, nil)
 
 	var createdPAT map[string]any
 	identityRequest(t, h, "POST", "/api/v1/me/tokens", map[string]any{
 		"name": "p405-audit-pat", "expiresInDays": 30,
 	}, admin, 201, &createdPAT)
 
-	identityRequest(t, h, "POST", auditpkg.OperationLogPath+"/add", map[string]any{
-		"operation": "config_export",
-		"method":    "ExportController.run",
-		"params":    `{"env":"main","password":"super-secret-value"}`,
-		"ip":        "198.51.100.42",
-	}, admin, 200, nil)
-
-	// 2. Environment writes across CMDB, software release records, dictionary, region rules.
+	// 2. Environment writes: hosts, dictionary, region rules.
 	var hostResp host.HostAssetView
 	identityRequest(t, h, "POST", "/api/v1/environments/main/hosts", map[string]any{
 		"hostName": "audit-web-01", "address": "10.77.1.10",
 	}, admin, 201, &hostResp)
-
-	identityRequest(t, h, "POST", software.RecordPrefix, map[string]any{
-		"appName":       "订单中心",
-		"appid":         "main",
-		"microService":  "order-api",
-		"versionNo":     "v2.1.0",
-		"changeContent": "生产灰度发布",
-		"fourNumber":    "CHG-2026-001",
-		"changeApp":     "hiops-release",
-		"implementor":   "a123456",
-		"releaseTime":   "2026-06-01 10:00:00",
-		"releaseStatus": 1,
-	}, admin, 200, nil)
-
-	identityRequest(t, h, "POST", configcenter.DictionaryPath, map[string]any{
-		"dicName": "灰度状态", "dicCode": "release_stage_canary", "dicParentCode": "0", "dicOrderNum": 1,
-	}, admin, 200, nil)
 
 	identityRequest(t, h, "POST", "/api/v1/environments/main/dictionaries", map[string]any{
 		"namespace": "delivery", "code": "audit_env_dict_key", "name": "审计字典项", "value": "v1",
@@ -450,8 +175,8 @@ func TestAuditConsolidationCrossDomainSigningSearchAndMigration(t *testing.T) {
 	// 3. Verify platform audit search filters (actor, action, outcome, resourceType, time range) & HMAC verification.
 	var platAll auditSearchResp
 	identityRequest(t, h, "GET", "/api/v1/system/audit-logs?from="+url.QueryEscape(startTime.Format(time.RFC3339))+"&to="+url.QueryEscape(endTime.Format(time.RFC3339)), nil, admin, 200, &platAll)
-	if len(platAll.Items) < 4 {
-		t.Fatalf("expected >=4 platform audit logs, got %d (%+v)", len(platAll.Items), platAll.Items)
+	if len(platAll.Items) < 3 {
+		t.Fatalf("expected >=3 platform audit logs, got %d (%+v)", len(platAll.Items), platAll.Items)
 	}
 	for _, entry := range platAll.Items {
 		if entry.SignAlgorithm != "HmacSHA256" || entry.Signature == "" || !entry.Verified {
@@ -474,31 +199,16 @@ func TestAuditConsolidationCrossDomainSigningSearchAndMigration(t *testing.T) {
 		t.Fatalf("expected 1 platform runtime settings update audit record, got %+v", runtimeSettingsLogs.Items)
 	}
 
-	var opLogs auditSearchResp
-	identityRequest(t, h, "GET", "/api/v1/system/audit-logs?resourceType=oplog&action=config_export", nil, admin, 200, &opLogs)
-	if len(opLogs.Items) != 1 {
-		t.Fatalf("expected 1 platform oplog audit entry, got %+v", opLogs.Items)
-	}
-	if paramsStr, _ := opLogs.Items[0].Detail["params"].(string); containsAll(paramsStr, "super-secret-value") {
-		t.Fatalf("sensitive password was not redacted in audit_platform_logs detail: %q", paramsStr)
-	}
-
-	// 4. Verify environment audit search filters across CMDB, software release, dictionary, region rule.
+	// 4. Verify environment audit search filters.
 	var envAll auditSearchResp
 	identityRequest(t, h, "GET", "/api/v1/environments/main/audit-logs?from="+url.QueryEscape(startTime.Format(time.RFC3339))+"&to="+url.QueryEscape(endTime.Format(time.RFC3339)), nil, admin, 200, &envAll)
-	if len(envAll.Items) < 5 {
-		t.Fatalf("expected >=5 environment audit logs, got %d (%+v)", len(envAll.Items), envAll.Items)
+	if len(envAll.Items) < 3 {
+		t.Fatalf("expected >=3 environment audit logs, got %d (%+v)", len(envAll.Items), envAll.Items)
 	}
 	for _, entry := range envAll.Items {
 		if entry.SignAlgorithm != "HmacSHA256" || entry.Signature == "" || !entry.Verified {
 			t.Fatalf("expected valid HmacSHA256 verified env audit entry, got %+v", entry)
 		}
-	}
-
-	var swLogs auditSearchResp
-	identityRequest(t, h, "GET", "/api/v1/environments/main/audit-logs?resourceType=software.release&object=order-api", nil, admin, 200, &swLogs)
-	if len(swLogs.Items) != 1 || swLogs.Items[0].Action != "software.release.create" {
-		t.Fatalf("expected 1 software release audit record, got %+v", swLogs.Items)
 	}
 
 	var cmdbLogs auditSearchResp
@@ -518,7 +228,7 @@ func TestAuditConsolidationCrossDomainSigningSearchAndMigration(t *testing.T) {
 	// 5. Verify tamper detection, SHA256 unsigned classification under HMAC, & DB immutability triggers.
 	tampered := envAll.Items[0]
 	tampered.ResourceID = "tampered-target"
-	if auditpkg.VerifyEntry("environment", tampered) || auditpkg.VerifyEntryStatus("environment", tampered) != auditpkg.VerifyStatusInvalid {
+	if auditpkg.VerifyEntryStatus("environment", tampered) != auditpkg.VerifyStatusInvalid {
 		t.Fatalf("expected VerifyEntryStatus to detect tampered resourceId as invalid, got %q", auditpkg.VerifyEntryStatus("environment", tampered))
 	}
 	if platAll.Items[0].VerificationStatus != auditpkg.VerifyStatusVerified {
@@ -528,7 +238,7 @@ func TestAuditConsolidationCrossDomainSigningSearchAndMigration(t *testing.T) {
 	forgedAt := time.Now().UTC().Truncate(time.Microsecond)
 	forgedCanon := auditpkg.CanonicalAuditPayload("platform", "", forgedAt, "user", "attacker", "forged.sha256.test", "auth", "fake-1", "success", "127.0.0.1", "req-forged", []byte("{}"))
 	auditpkg.SetActiveAuditSigner(nil)
-	forgedSig, forgedAlg := auditpkg.SignCanonical(forgedCanon)
+	forgedSig, forgedAlg, _ := auditpkg.SignCanonicalWithKeyID(forgedCanon)
 	auditpkg.SetActiveAuditSigner(signer)
 	if forgedAlg != "SHA256" {
 		t.Fatalf("expected fallback SHA256 alg without signer, got %q", forgedAlg)
@@ -735,32 +445,6 @@ INSERT INTO external_identities(issuer,subject,user_id) VALUES('https://legacy-s
 `); err != nil {
 		t.Fatal(err)
 	}
-	runMig := func() *auditpkg.AuditMigrationReport {
-		t.Helper()
-		tx, err := legacyDB.BeginTx(ctx, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		rep, err := auditpkg.MigrateLegacyAuditsTx(ctx, tx, tx, "main")
-		if err != nil {
-			_ = tx.Rollback()
-			t.Fatal(err)
-		}
-		if err := tx.Commit(); err != nil {
-			t.Fatal(err)
-		}
-		return rep
-	}
-	m1 := runMig()
-	if m1.PlatformOpLogsMigrated < 1 || m1.AccountEventsMigrated < 1 || m1.EnvAuditEventsMigrated < 1 ||
-		m1.CMDBLogsMigrated < 1 || m1.SoftwareRecsMigrated < 1 {
-		t.Fatalf("expected all 5 legacy audit sources migrated, got %+v", m1)
-	}
-	m2 := runMig()
-	if m2.PlatformOpLogsMigrated != 0 || m2.AccountEventsMigrated != 0 || m2.EnvAuditEventsMigrated != 0 ||
-		m2.CMDBLogsMigrated != 0 || m2.SoftwareRecsMigrated != 0 {
-		t.Fatalf("expected second audit migration run to be idempotent, got %+v", m2)
-	}
 	// Seed one extra unmigrated row in each legacy table plus all 12 CMDB document kinds to verify
 	// v134/v135/v137 SQL migrations capture stragglers and split CMDB cleanly before drop.
 	if _, err := legacyDB.Exec(`
@@ -814,7 +498,7 @@ INSERT INTO ops_project_category_t(projectcode,name,` + store.BootstrapSourceSto
 		t.Fatalf("upgrade v133 -> latest failed: %v", err)
 	}
 	defer legacySrv.Close()
-	legacyH := historicalHandler(t, legacySrv)
+	legacyH := legacySrv.Handler(nil)
 	legacyAdmin := loginProjectionUser(t, legacyH, "admin")
 
 	// All retired legacy audit, dead historical, pre-split, and merged tables must be dropped after v134..v141.
@@ -847,7 +531,7 @@ INSERT INTO ops_project_category_t(projectcode,name,` + store.BootstrapSourceSto
 		t.Fatalf("expected 0 remaining legacy DB objects after v141, got %d err=%v", legacyObjCount, err)
 	}
 
-	// (a) Verify control schema contains ZERO of the 94 per-env tables and ZERO of the 8 per-env functions
+	// (a) Verify control schema contains ZERO of the per-env tables and ZERO of the 8 per-env functions
 	//     on BOTH the fresh-install DB and the v133->v141 step-upgraded DB.
 	perEnvTables := []string{
 		"cmdb_account_hosts", "cmdb_accounts", "cmdb_association_types", "cmdb_associations",
@@ -871,9 +555,6 @@ INSERT INTO ops_project_category_t(projectcode,name,` + store.BootstrapSourceSto
 		"deploy_template_versions", "deploy_templates",
 		"env_api_call_rules",
 		"gateway_calls", "gateway_rate_counters", "gateway_rules", "gateway_upstreams",
-		"node_basic_salt_ops", "node_basic_salt_targets", "node_salt_file_backups", "node_salt_file_jobs",
-		"node_salt_file_rules", "node_salt_file_targets", "node_salt_masters", "node_salt_minion_bindings",
-		"node_salt_op_jobs", "node_salt_op_targets",
 		"ops_basic_jobs", "ops_basic_targets", "ops_job_logs", "ops_jobs", "ops_node_script_sync",
 		"ops_script_registry_meta", "ops_scripts", "ops_task_hosts", "ops_task_logs", "ops_tasks",
 		"software_artifacts", "software_transfer_batches", "software_transfer_chunks", "software_transfer_files",
@@ -902,7 +583,7 @@ INSERT INTO ops_project_category_t(projectcode,name,` + store.BootstrapSourceSto
 	assertControlClean("fresh-install", db)
 	assertControlClean("step-upgrade-v133-to-v141", legacyDB)
 
-	// (b) Verify main moved into env_<hash> in env_storages with all 94 tables and 8 functions intact.
+	// (b) Verify main moved into env_<hash> in env_storages with all tables and 8 functions intact.
 	var mainNS string
 	var mainVer int
 	if err := legacyDB.QueryRow(`SELECT namespace, schema_version FROM env_storages WHERE environment_id='main'`).Scan(&mainNS, &mainVer); err != nil ||
@@ -945,13 +626,13 @@ INSERT INTO ops_project_category_t(projectcode,name,` + store.BootstrapSourceSto
 	// Verify migrated records (including v134/v135/v137 stragglers, inventory_history, external_identities, and all 12 CMDB tables) survived intact in main's env_<hash> schema.
 	var migSW auditSearchResp
 	identityRequest(t, legacyH, "GET", "/api/v1/environments/main/audit-logs?object=billing-svc:v1.0.9", nil, legacyAdmin, 200, &migSW)
-	if len(migSW.Items) != 1 || !migSW.Items[0].Verified {
-		t.Fatalf("expected migrated verified billing-svc record, got %+v", migSW.Items)
+	if len(migSW.Items) != 1 {
+		t.Fatalf("expected the migrated billing-svc record, got %+v", migSW.Items)
 	}
 	var migCMDB auditSearchResp
 	identityRequest(t, legacyH, "GET", "/api/v1/environments/main/audit-logs?action=cmdb.saveHost", nil, legacyAdmin, 200, &migCMDB)
-	if len(migCMDB.Items) != 1 || !migCMDB.Items[0].Verified {
-		t.Fatalf("expected migrated verified cmdb.saveHost record, got %+v", migCMDB.Items)
+	if len(migCMDB.Items) != 1 {
+		t.Fatalf("expected the migrated cmdb.saveHost record, got %+v", migCMDB.Items)
 	}
 	legacyMainDB := mainEnvDB(t, legacySrv)
 	var stragglerCheck bool

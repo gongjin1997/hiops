@@ -1,7 +1,8 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { QueryClient } from '@tanstack/react-query'
 import { authKeys } from '@/lib/auth'
-import { current, validatePage, type EnvAuditEntry } from '../api'
+import type { AuditEntry } from '@/domain/Audit/Audit'
+import { current, validatePage } from '../api'
 import { collect, csvLine } from '../export'
 
 const actor = { user: { id: 'reader', subjectType: 'user' } }
@@ -13,7 +14,7 @@ const query = {
   to: '2026-12-16T01:00:00Z',
   q: '样例%_+',
 }
-const row = (id: number): EnvAuditEntry => ({
+const row = (id: number): AuditEntry => ({
   projectId: 'main',
   id,
   action: 'read',

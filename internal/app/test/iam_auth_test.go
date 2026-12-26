@@ -16,8 +16,6 @@ import (
 	_ "github.com/lib/pq"
 	"golang.org/x/crypto/bcrypt"
 
-	"hiops/internal/testkit/previoushttp"
-
 	"io"
 	"math/big"
 	"net"
@@ -38,10 +36,10 @@ import (
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
 	iammenu "hiops/internal/iam/menu"
+	"hiops/internal/iam/password"
 	"hiops/internal/iam/perm"
 	"hiops/internal/keyring"
 	"hiops/internal/openapi"
-	"hiops/internal/ops"
 	"hiops/internal/store"
 
 	// --- from auth_security_test.go ---
@@ -103,7 +101,7 @@ func TestAuthArgon2idRehashAndPasswordPolicy(t *testing.T) {
 	identityRequest(t, h, "POST", "/api/v1/accounts", map[string]any{
 		"username": "first-user", "name": "首次改密用户",
 	}, adminCookie, 201, &firstUser)
-	if !iam.ValidPasswordPolicy(firstUser.TemporaryPassword) {
+	if !password.ValidPolicy(firstUser.TemporaryPassword) {
 		t.Fatalf("temporary password does not satisfy the password policy: %d chars", len(firstUser.TemporaryPassword))
 	}
 	if left := time.Until(firstUser.ExpiresAt); left < 23*time.Hour || left > 25*time.Hour {
@@ -989,7 +987,7 @@ func TestAuthLDAPSSOWithLocalMockServer(t *testing.T) {
 	if relResp.StatusCode != 200 {
 		t.Fatalf("expected LDAP auto-provisioned user to read releases (200), got %d", relResp.StatusCode)
 	}
-	auditResp, err := userClient.Get(appSrv.URL + "/api/v1/environments/main/audit")
+	auditResp, err := userClient.Get(appSrv.URL + "/api/v1/environments/main/audit-logs")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1125,7 +1123,6 @@ func runIntegrationMockLDAP(ln net.Listener) {
 	}
 }
 
-// --- from identity_test.go ---
 func TestSampleProjectRequiresLocalAccount(t *testing.T) {
 	dsn := os.Getenv("HIOPS_TEST_DATABASE_URL")
 	if dsn == "" {
@@ -1145,18 +1142,6 @@ func TestSampleProjectRequiresLocalAccount(t *testing.T) {
 	}
 	if _, ok := bootstrap["buildTime"]; !ok {
 		t.Fatalf("anonymous bootstrap missing buildTime: %v", bootstrap)
-	}
-	for _, retired := range []struct {
-		method, path string
-	}{
-		{"POST", httpx.LegacyPrefix + "/api/v1/demo"},
-		{"GET", httpx.LegacyPrefix + "/api/v1/sso/start"},
-		{"GET", httpx.LegacyPrefix + "/api/v1/sso/callback"},
-	} {
-		res := identityRequest(t, h, retired.method, retired.path, nil, nil, 404, nil)
-		if len(res.Result().Cookies()) != 0 {
-			t.Fatalf("retired endpoint issued a cookie: %s", retired.path)
-		}
 	}
 	identityRequest(t, h, "GET", httpx.APIV1Prefix+"/environments/main/nodes", nil, nil, 401, nil)
 	identityRequest(t, h, "POST", httpx.APIV1Prefix+"/login", map[string]string{"username": "demo", "password": password}, nil, 401, nil)
@@ -1470,7 +1455,6 @@ func TestProjectMembershipAndSessions(t *testing.T) {
 	do(b, "PUT", "/system/environments/main/members/unregistered", map[string]string{"role": "viewer"}, 404)
 }
 
-// --- from legacy_portal_identity_test.go ---
 func TestNativeAccountLifecycle(t *testing.T) {
 	dsn := os.Getenv("HIOPS_TEST_DATABASE_URL")
 	if dsn == "" {
@@ -1537,15 +1521,7 @@ func TestNativeAccountLifecycle(t *testing.T) {
 	adminLogin := login("admin", adminPass)
 	read(adminLogin, 200, nil)
 	admin := cookieOf(adminLogin)
-	for _, p := range []string{"/retired-sso/sso/login", "/retired-sso/sso/updateuser", "/retired-sso/sso/checkcode"} {
-		w := do("POST", p, map[string]string{"username": "admin", "password": adminPass}, nil)
-		if w.Code < 400 || len(w.Result().Cookies()) != 0 {
-			t.Fatalf("old login accepted: %s", p)
-		}
-	}
 	read(do("GET", httpx.APIV1Prefix+"/accounts", nil, nil), 401, nil)
-	read(do("GET", httpx.LegacyPrefix+"/api/v1/ui/header/user", nil, nil), 404, nil)
-	read(do("GET", httpx.LegacyPrefix+"/api/v1/ui/header/user", nil, admin), 404, nil)
 	read(do("GET", "/api/v1/me", nil, nil), 401, nil)
 	var profile struct {
 		User httpx.Actor `json:"user"`
@@ -1563,7 +1539,7 @@ func TestNativeAccountLifecycle(t *testing.T) {
 	read(do("POST", httpx.APIV1Prefix+"/accounts", map[string]any{"name": "部署人员", "username": "deployer"}, admin), 201, &first)
 	path := httpx.APIV1Prefix + "/accounts/" + first.Account.ID
 	read(do("POST", path+"/credential", nil, admin), 200, &next)
-	if next.TemporaryPassword == "" || next.TemporaryPassword == first.TemporaryPassword || !iam.ValidPasswordPolicy(next.TemporaryPassword) {
+	if next.TemporaryPassword == "" || next.TemporaryPassword == first.TemporaryPassword || !password.ValidPolicy(next.TemporaryPassword) {
 		t.Fatal("new credential")
 	}
 	// Activation codes are gone (P5-20 item 2): nothing is kept besides the password hash.
@@ -1571,7 +1547,6 @@ func TestNativeAccountLifecycle(t *testing.T) {
 	if e := db.QueryRow("SELECT count(*) FROM iam_account_credentials WHERE user_id=$1", first.Account.ID).Scan(&codes); e != nil || codes != 0 {
 		t.Fatal("activation code stored", codes, e)
 	}
-	read(do("POST", httpx.LegacyPrefix+"/api/v1/account/activate", map[string]string{"code": strings.Repeat("a", 64), "password": "DeployEnv-91!" + strings.Repeat("部署环境", 19)}, nil), 404, nil)
 	read(login("deployer", first.TemporaryPassword), 401, nil)
 	password := "DeployEnv-92!" + strings.Repeat("部署环境", 19)
 	// Two first sign-ins with the same temporary password race to set the new one: exactly one wins.
@@ -1636,7 +1611,6 @@ func TestNativeAccountLifecycle(t *testing.T) {
 	}
 }
 
-// --- from tokens_service_accounts_test.go ---
 func TestPersonalAccessTokenLifecycleAndCapping(t *testing.T) {
 	db := openTestDB(t)
 	s, err := New(context.Background(), db, Options{
@@ -1788,7 +1762,7 @@ func TestPersonalAccessTokenLifecycleAndCapping(t *testing.T) {
 	callBearer("GET", "/api/v1/environments/main/releases", nil, pat.Token, "10.1.2.4", 401, nil)
 }
 
-func TestServiceAccountsAndConfigReadKeyMigration(t *testing.T) {
+func TestPersonalTokenReadsConfigFiles(t *testing.T) {
 	db := openTestDB(t)
 	credKey := strings.Repeat("42", 32)
 	s, err := New(context.Background(), db, Options{
@@ -1850,20 +1824,6 @@ func TestServiceAccountsAndConfigReadKeyMigration(t *testing.T) {
 		}
 	}
 
-	// 1. Z7: Service account management routes are retired and return 404.
-	doAdmin("GET", "/api/v1/system/service-accounts", nil, 404, nil)
-	doAdmin("POST", "/api/v1/system/service-accounts", map[string]any{
-		"name": "ci-reader", "description": "历史服务账号",
-	}, 404, nil)
-	doAdmin("PATCH", "/api/v1/system/service-accounts/sa-retired", map[string]any{"enabled": false}, 404, nil)
-	doAdmin("DELETE", "/api/v1/system/service-accounts/sa-retired", nil, 404, nil)
-	doAdmin("GET", "/api/v1/system/service-accounts/sa-retired/tokens", nil, 404, nil)
-	doAdmin("POST", "/api/v1/system/service-accounts/sa-retired/tokens", map[string]any{
-		"name": "ci-token", "expiresInDays": 90,
-	}, 404, nil)
-	doAdmin("DELETE", "/api/v1/system/service-accounts/sa-retired/tokens/tok-retired", nil, 404, nil)
-
-	// 2. Migrate legacy "配置读取密钥" (legacy_config_client) cleanly clears legacy table.
 	sealedFile, err := keyring.SealCredential(credKey, "config/cfg-file-1", "db.host=10.0.0.10\ndb.port=5432\n")
 	if err != nil {
 		t.Fatal(err)
@@ -1874,36 +1834,6 @@ func TestServiceAccountsAndConfigReadKeyMigration(t *testing.T) {
 	}
 	if _, err := envDB.Exec(`INSERT INTO config_file_revisions(file_id,revision,contents) VALUES('cfg-file-1',1,$1)`, sealedFile); err != nil {
 		t.Fatal(err)
-	}
-	sealedClient, err := keyring.SealCredential(credKey, "config-client/legacy-reader-1", "old-secret-value")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := envDB.Exec(`INSERT INTO config_client_keys(user_id,api_secret) VALUES('legacy-reader-1',$1)`, sealedClient); err != nil {
-		t.Fatal(err)
-	}
-
-	tx, err := envDB.BeginTx(context.Background(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	migrated, err := iamtoken.MigrateConfigClientKeysToServiceAccountsTx(context.Background(), tx, "main", "system")
-	if err != nil {
-		tx.Rollback()
-		t.Fatal(err)
-	}
-	if err := tx.Commit(); err != nil {
-		t.Fatal(err)
-	}
-	if len(migrated) != 1 || !strings.HasPrefix(migrated[0].Token, iamtoken.ServiceAccountTokenPrefix) {
-		t.Fatalf("expected 1 migrated config-client SA token, got %+v", migrated)
-	}
-	// Historical service-account tokens are rejected on bearer auth (401).
-	doBearer("GET", "/api/v1/environments/main/releases", migrated[0].Token, 401, nil)
-	doBearer("POST", "/api/v1/environments/main/configs", migrated[0].Token, 401, nil)
-	var remainingLegacy int
-	if err := envDB.QueryRow(`SELECT count(*) FROM config_client_keys`).Scan(&remainingLegacy); err != nil || remainingLegacy != 0 {
-		t.Fatalf("expected legacy config_client cleared, got count=%d err=%v", remainingLegacy, err)
 	}
 	// Personal access token of a read member can fetch config files via Bearer auth.
 	var pat iamtoken.TokenCreateResponse
@@ -1939,7 +1869,6 @@ func TestServiceAccountsAndConfigReadKeyMigration(t *testing.T) {
 	doBearer("GET", "/api/v1/environments/main/config-files/fetch?group=order-svc", pat.Token, 401, nil)
 }
 
-// --- from iam_permission_matrix_test.go ---
 var routeParamPattern = regexp.MustCompile(`\{([^}]+)\}`)
 
 func substituteMatrixPath(pattern string) string {
@@ -2193,23 +2122,6 @@ func TestIAMRoutePermissionMatrix(t *testing.T) {
 		}
 	}
 
-	// Verify the retired read/write surface cannot be revived by any role.
-	for _, method := range []string{"GET", "POST", "PUT", "DELETE"} {
-		for _, a := range actors {
-			req := httptest.NewRequest(method, ops.BasicPrefix+"/script", nil)
-			if a.cookie != nil {
-				req.AddCookie(a.cookie)
-			}
-			if a.bearer != "" {
-				req.Header.Set("Authorization", "Bearer "+a.bearer)
-			}
-			rec := httptest.NewRecorder()
-			h.ServeHTTP(rec, req)
-			if rec.Code != 404 {
-				t.Errorf("retired scripts %s %s got %d", method, a.label, rec.Code)
-			}
-		}
-	}
 	// Script removal is a revocation in the current contract.
 	for method, path := range map[string]string{"GET": "/ops/scripts", "POST": "/ops/scripts", "PUT": "/ops/scripts/{scriptId}", "REVOKE": "/ops/scripts/{scriptId}/actions/revoke"} {
 		verb := method
@@ -2227,7 +2139,7 @@ func TestIAMRoutePermissionMatrix(t *testing.T) {
 		"/api/v1/environments/main/overview",
 		"/api/v1/environments/main/releases",
 		"/api/v1/environments/main/inventory",
-		"/api/v1/environments/main/audit",
+		"/api/v1/environments/main/audit-logs",
 	} {
 		identityRequest(t, h, "GET", envRoute, nil, pAdmin.cookie, http.StatusOK, nil)
 	}
@@ -2325,16 +2237,16 @@ func TestZ3SimplifiedLevelAuthzAndPortalMappingPostgres(t *testing.T) {
 	identityRequest(t, h, "GET", "/api/v1/me/permissions?environment=main", nil, operateCookie, 200, &opPerms)
 	identityRequest(t, h, "GET", "/api/v1/me/permissions?environment=main", nil, readCookie, 200, &rdPerms)
 
-	if !paPerms.IsPlatformAdmin || paPerms.Level != "manage" || len(paPerms.PlatformPermissions) != 12 || len(paPerms.EnvPermissions) != 60 || !slices.Contains(paPerms.EnvPermissions, perm.PermAuditLogRead) {
+	if !paPerms.IsPlatformAdmin || paPerms.Level != "manage" || len(paPerms.PlatformPermissions) != 10 || len(paPerms.EnvPermissions) != 54 || !slices.Contains(paPerms.EnvPermissions, perm.PermAuditLogRead) {
 		t.Fatalf("unexpected platform_admin /me/permissions: %+v", paPerms)
 	}
-	if mgrPerms.IsPlatformAdmin || mgrPerms.Level != "manage" || len(mgrPerms.PlatformPermissions) != 0 || len(mgrPerms.EnvPermissions) != 60 || !slices.Contains(mgrPerms.EnvPermissions, perm.PermAuditLogRead) {
+	if mgrPerms.IsPlatformAdmin || mgrPerms.Level != "manage" || len(mgrPerms.PlatformPermissions) != 0 || len(mgrPerms.EnvPermissions) != 54 || !slices.Contains(mgrPerms.EnvPermissions, perm.PermAuditLogRead) {
 		t.Fatalf("unexpected manage /me/permissions: %+v", mgrPerms)
 	}
 	var permCatalog iam.PermissionCatalog
 	identityRequest(t, h, "GET", "/api/v1/system/permissions", nil, pAdminCookie, 200, &permCatalog)
-	if len(permCatalog.Items) != 72 {
-		t.Fatalf("expected 72 permissions in /api/v1/system/permissions (12 platform + 60 env), got %d", len(permCatalog.Items))
+	if len(permCatalog.Items) != 64 {
+		t.Fatalf("expected 64 permissions in /api/v1/system/permissions (10 platform + 54 env), got %d", len(permCatalog.Items))
 	}
 	// P6-15 级别说明：每项带服务端判权用的最低级别，与 perm.LevelOf 一致，平台项都是 platform。
 	levelCount := map[string]int{}
@@ -2348,7 +2260,7 @@ func TestZ3SimplifiedLevelAuthzAndPortalMappingPostgres(t *testing.T) {
 		}
 		levelCount[item.Level]++
 	}
-	if levelCount["platform"] != 12 || levelCount["manage"] != 11 || levelCount["read"] != 16 || levelCount["operate"] != 33 {
+	if levelCount["platform"] != 10 || levelCount["manage"] != 10 || levelCount["read"] != 16 || levelCount["operate"] != 28 {
 		t.Fatalf("unexpected level counts in permission catalog: %v", levelCount)
 	}
 	identityRequest(t, h, "GET", "/api/v1/system/permissions", nil, manageCookie, 403, nil)
@@ -2365,7 +2277,6 @@ func TestZ3SimplifiedLevelAuthzAndPortalMappingPostgres(t *testing.T) {
 		level    string
 		platform bool
 	}{{pAdminCookie, "manage", true}, {manageCookie, "manage", false}, {operateCookie, "operate", false}, {readCookie, "read", false}} {
-		identityRequest(t, h, "GET", httpx.LegacyPrefix+"/system/api/login", nil, test.cookie, 404, nil)
 		var current mePermsResp
 		identityRequest(t, h, "GET", "/api/v1/me?environment=main", nil, test.cookie, 200, &current)
 		if current.Level != test.level || current.IsPlatformAdmin != test.platform {
@@ -2386,17 +2297,13 @@ func TestIAMNavigationAndMenuManagementNoVisibility(t *testing.T) {
 		"username": "admin", "password": "menu-iam-password-01",
 	}, nil, 200, nil))
 
-	// 1. Legacy menu visibility-options endpoint is retired (ISS-18): 404 regardless of login.
-	identityRequest(t, h, "GET", httpx.LegacyPrefix+"/system/api/menu/visibility-options", nil, nil, 404, nil)
-	identityRequest(t, h, "GET", httpx.LegacyPrefix+"/system/api/menu/visibility-options", nil, adminCookie, 404, nil)
-
-	// 2. GET /api/v1/system/menus returns 56 canonical items (11 top-level + 45 second-level, including delivery.versions), no visibility field.
+	// 2. GET /api/v1/system/menus returns 55 canonical items (11 top-level + 44 second-level, including delivery.versions), no visibility field.
 	var menuResp struct {
 		Items []menu.SystemMenuSettingView `json:"items"`
 	}
 	identityRequest(t, h, "GET", "/api/v1/system/menus", nil, adminCookie, 200, &menuResp)
-	if len(menuResp.Items) != 56 {
-		t.Fatalf("expected 56 canonical menu items (11+45), got %d", len(menuResp.Items))
+	if len(menuResp.Items) != 55 {
+		t.Fatalf("expected 55 canonical menu items (11+44), got %d", len(menuResp.Items))
 	}
 	hasVersionsMenu := false
 	for _, it := range menuResp.Items {
@@ -2706,11 +2613,10 @@ func TestSingleSourceAuthzAndFailClosedLoginPostgres(t *testing.T) {
 
 	// Issue 21a / Z3: DB read failure when querying iam_memberships MUST fail closed.
 	dec, evalErr := iam.Evaluate(t.Context(), failingEnvClassQueryer{db: db}, iam.AuthzRequest{
-		SubjectType: perm.SubjectUser,
-		SubjectID:   u3ID,
-		ScopeType:   perm.ScopeEnvironment,
-		EnvID:       "main",
-		Permission:  perm.PermOpsScriptWrite,
+		SubjectID:  u3ID,
+		ScopeType:  perm.ScopeEnvironment,
+		EnvID:      "main",
+		Permission: perm.PermOpsScriptWrite,
 	})
 	if evalErr == nil || dec.Allowed {
 		t.Fatalf("expected fail-closed error when iam_memberships query fails, got allowed=%v err=%v", dec.Allowed, evalErr)
@@ -3138,7 +3044,7 @@ func TestOpenAPIContractISS24AndTypeScriptSyncPostgres(t *testing.T) {
 	}
 }
 
-func TestLegacyWriteRouteGuardAndMultiSubjectTypeMatrixPostgres(t *testing.T) {
+func TestWritesByMembersAndTokensPostgres(t *testing.T) {
 	db := openTestDB(t)
 	s, err := New(context.Background(), db, Options{
 		AdminPassword: "Matrix-Subject-Pass!2026",
@@ -3149,39 +3055,11 @@ func TestLegacyWriteRouteGuardAndMultiSubjectTypeMatrixPostgres(t *testing.T) {
 	}
 	h := s.Handler(nil)
 
-	// 1. Validate every declared legacy write route has a valid scope and valid code-defined permission.
-	legacySpecs := previoushttp.LegacyWriteRouteSpecs()
-	if len(legacySpecs) < 100 {
-		t.Fatalf("expected comprehensive legacy write route registry (>=100 entries), got %d", len(legacySpecs))
-	}
-	for _, spec := range legacySpecs {
-		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, httptest.NewRequest(spec.Method, substituteMatrixPath(spec.Pattern), nil))
-		if rec.Code != 404 {
-			t.Fatalf("retired write %s %s = %d", spec.Method, spec.Pattern, rec.Code)
-		}
-
-		if spec.Method == "" || spec.Pattern == "" || spec.Scope == "" {
-			t.Fatalf("incomplete legacy write spec: %+v", spec)
-		}
-		if spec.Scope != httpx.ScopeAuthenticated {
-			perms := spec.EffectivePermissions()
-			if len(perms) == 0 {
-				t.Fatalf("legacy write route %s %s has no declared permission", spec.Method, spec.Pattern)
-			}
-			for _, p := range perms {
-				if !perm.ValidPermission(p) {
-					t.Fatalf("legacy write route %s %s declares unknown permission %q", spec.Method, spec.Pattern, p)
-				}
-			}
-		}
-	}
-
 	adminCookie := identityCookie(identityRequest(t, h, "POST", "/api/v1/login", map[string]string{
 		"username": "admin", "password": "Matrix-Subject-Pass!2026",
 	}, nil, 200, nil))
 
-	// Provision a read user and an operate user (with personal token) via /members; verify retired SA/bindings return 404.
+	// Provision a read user and an operate user (with personal token) via /members.
 	provisionUser := func(username, level string) (string, *http.Cookie) {
 		var created struct {
 			Account           struct{ ID string }
@@ -3204,17 +3082,6 @@ func TestLegacyWriteRouteGuardAndMultiSubjectTypeMatrixPostgres(t *testing.T) {
 	_, viewerCookie := provisionUser("mx-leg-viewer", "read")
 	opID, opCookie := provisionUser("mx-leg-oper", "operate")
 
-	// Issue a personal access token (Z3: PAT inherits owner's operate level).
-	var patNarrow struct {
-		Token string `json:"token"`
-	}
-	identityRequest(t, h, "POST", "/api/v1/me/tokens", map[string]any{
-		"name":             "narrow-read-pat",
-		"expiresInDays":    30,
-		"scopeEnvs":        []string{"main"},
-		"scopePermissions": []string{perm.PermDeliveryProjectRead, perm.PermOpsRecordRead},
-	}, opCookie, 201, &patNarrow)
-
 	// Issue a personal access token for the operator.
 	var patWrite struct {
 		Token string `json:"token"`
@@ -3226,24 +3093,10 @@ func TestLegacyWriteRouteGuardAndMultiSubjectTypeMatrixPostgres(t *testing.T) {
 		"scopePermissions": []string{perm.PermDeliveryProjectWrite, perm.PermOpsRecordRead, perm.PermConfigFileWrite},
 	}, opCookie, 201, &patWrite)
 
-	// Z7: service account and system bindings routes are retired (404).
-	identityRequest(t, h, "POST", "/api/v1/system/service-accounts", map[string]any{
-		"name": "mx-sa-oper", "description": "matrix test service account",
-	}, adminCookie, 404, nil)
-	identityRequest(t, h, "POST", "/api/v1/system/bindings", map[string]any{
-		"subjectType": perm.SubjectServiceAccount,
-		"subjectId":   "sa-retired",
-		"role":        perm.RoleEnvOperator,
-		"scopeType":   perm.ScopeEnvironment,
-		"scopeEnvId":  "main",
-	}, adminCookie, 404, nil)
-	identityRequest(t, h, "POST", "/api/v1/system/service-accounts/sa-retired/tokens", map[string]any{
-		"name": "mx-sa-token", "expiresInDays": 30,
-	}, adminCookie, 404, nil)
 	const retiredSAID = "sa-retired-probe"
 	const retiredSAToken = iamtoken.ServiceAccountTokenPrefix + "retired-disabled-token"
 
-	// 2. Verify store.AuthorizeChange strictly isolates service_account from user memberships.
+	// 1. Verify store.AuthorizeChange strictly isolates service_account from user memberships.
 	tx, err := db.BeginTx(context.Background(), nil)
 	if err != nil {
 		t.Fatal(err)
@@ -3267,7 +3120,7 @@ func TestLegacyWriteRouteGuardAndMultiSubjectTypeMatrixPostgres(t *testing.T) {
 	}
 	_ = tx.Rollback()
 
-	// 3. Test representative current write routes across user cookie, personal_token, and retired SA token.
+	// 2. Test representative write routes across user cookie, personal_token, and retired SA token.
 	callWrite := func(method, target, body string, cookie *http.Cookie, bearer string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(method, target, strings.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")
@@ -3292,7 +3145,6 @@ func TestLegacyWriteRouteGuardAndMultiSubjectTypeMatrixPostgres(t *testing.T) {
 	if rec := callWrite("POST", "/api/v1/environments/main/delivery/projects", `{}`, nil, retiredSAToken); rec.Code != http.StatusUnauthorized {
 		t.Fatalf("service account token expected 401 on current project create, got %d %s", rec.Code, rec.Body.String())
 	}
-	_ = patNarrow
 
 	// Operator (cookie or PAT) MUST be denied on current platform upgrade write (requires system.upgrade:execute).
 	if rec := callWrite("POST", "/api/v1/system/upgrades/actions/start", `{}`, opCookie, ""); rec.Code != http.StatusForbidden {
@@ -3643,10 +3495,10 @@ func TestZ7G07RetiredRoutesPermissionsMenusAndOpenAPI(t *testing.T) {
 		}
 	}
 
-	// 3. Retired permissions removed from catalog (72 total = 12 platform + 60 environment).
+	// 3. Retired permissions removed from catalog (64 total = 10 platform + 54 environment).
 	allPerms := perm.AllPermissions()
-	if len(allPerms) != 72 {
-		t.Errorf("Z7: expected 72 permissions after removing the retired ones, got %d", len(allPerms))
+	if len(allPerms) != 64 {
+		t.Errorf("Z7: expected 64 permissions after removing the retired ones, got %d", len(allPerms))
 	}
 	for _, retiredPerm := range []string{
 		"approval.request:create",
@@ -3660,7 +3512,7 @@ func TestZ7G07RetiredRoutesPermissionsMenusAndOpenAPI(t *testing.T) {
 		}
 	}
 
-	// 4. Navigation catalog matches DESIGN.md「导航」 (11 top-level + 45 second-level = 56 items).
+	// 4. Navigation catalog matches DESIGN.md「导航」 (11 top-level + 44 second-level = 55 items).
 	defs := iammenu.CanonicalNavigationDefs()
 	topCount, childCount := 0, 0
 	for _, d := range defs {
@@ -3673,8 +3525,8 @@ func TestZ7G07RetiredRoutesPermissionsMenusAndOpenAPI(t *testing.T) {
 			childCount++
 		}
 	}
-	if topCount != 11 || childCount != 45 {
-		t.Errorf("Z7: expected 11 top-level + 45 second-level menus, got %d + %d", topCount, childCount)
+	if topCount != 11 || childCount != 44 {
+		t.Errorf("Z7: expected 11 top-level + 44 second-level menus, got %d + %d", topCount, childCount)
 	}
 }
 
@@ -4083,7 +3935,6 @@ func TestP601PermVersionHeaderAndNavigationPaths(t *testing.T) {
 	}
 	identityRequest(t, h, "GET", "/api/v1/system/menus", nil, adminCookie, 200, &menuResp)
 	wantPaths := map[string]string{
-		"delivery.rules":      "/console/env/{env}/delivery/artifact-rules",
 		"delivery.catalog":    "/console/env/{env}/delivery/service-catalog",
 		"config.masterdata":   "/console/env/{env}/config/master-data",
 		"config.dictionaries": "/console/env/{env}/config/dictionary",

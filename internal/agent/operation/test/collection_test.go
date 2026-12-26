@@ -14,9 +14,10 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"golang.org/x/sys/unix"
 	"hiops/internal/agent/operation"
 	"hiops/internal/agentproto"
+
+	"golang.org/x/sys/unix"
 )
 
 // Every Linux node announces its own account, root included. The exchange

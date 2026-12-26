@@ -75,7 +75,7 @@ func TestB24P520ContainerRevisionsRenderSSAFullRollbackAsyncParallelRestartAndDr
 	envID := h.EnvID
 
 	// 1. Validate ContainerDeployExecutor rejects inline YAML & plaintext params!
-	execDirect := &k8s.ContainerDeployExecutor{DB: h.DB, CredentialKey: h.Server.ServerOptions().Delivery.CredentialKey}
+	execDirect := &k8s.ContainerDeployExecutor{DB: h.DB, CredentialKey: h.Server.OptionsForTest().Delivery.CredentialKey}
 	if err := execDirect.Validate(ctx, json.RawMessage(`{"serviceName":"svc","manifestYaml":"kind: ConfigMap"}`)); err == nil {
 		t.Fatalf("B24 #1: expected Validate to reject inline manifestYaml")
 	}
@@ -265,10 +265,10 @@ spec:
 	freshReg := execution.NewRegistry()
 	freshReg.Register(&k8s.ContainerDeployExecutor{
 		DB:            h.DB,
-		CredentialKey: h.Server.ServerOptions().Delivery.CredentialKey,
+		CredentialKey: h.Server.OptionsForTest().Delivery.CredentialKey,
 		SiteService:   h.Server.SiteService(),
 		LoadParamSnapshot: func(ctx context.Context, snapshotID, serviceName string) (map[string]string, error) {
-			snap, err := workflow.LoadParamSnapshotByID(ctx, h.DB, h.Server.ServerOptions().Delivery.CredentialKey, snapshotID)
+			snap, err := workflow.LoadParamSnapshotByID(ctx, h.DB, h.Server.OptionsForTest().Delivery.CredentialKey, snapshotID)
 			if err != nil {
 				return nil, err
 			}

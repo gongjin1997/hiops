@@ -178,8 +178,6 @@ func TestOfflineRootHelpChineseAndComplete(t *testing.T) {
 		"--exchange-prefix",
 		"--peer-checks-file",
 		"--operations-file",
-		"--iac-operations-file",
-		"--stack-status-file",
 		"--supervisor-state",
 		"--supervisor-releases",
 		"--supervisor-trust",
@@ -346,7 +344,6 @@ func TestRootFlagPreservationAndDefaults(t *testing.T) {
 				ExchangePrefix:  "/opt/hiops/files",
 				PeerChecksFile:  "/etc/hiops/peers.json",
 				OperationsFile:  "/etc/hiops/ops.json",
-				StackStatusFile: "/var/lib/hiops/stacks.json",
 				AllowHTTP:       true,
 				TokenFile:       "/etc/hiops/agent.token",
 				ReportInventory: true,
@@ -394,8 +391,6 @@ func TestRootFlagPreservationAndDefaults(t *testing.T) {
 			gotOpts.ExchangePrefix != baseCfg.Agent.ExchangePrefix ||
 			gotOpts.PeerChecksFile != baseCfg.Agent.PeerChecksFile ||
 			gotOpts.OperationsFile != baseCfg.Agent.OperationsFile ||
-			gotOpts.IACOperationsFile != "" ||
-			gotOpts.StackStatusFile != baseCfg.Agent.StackStatusFile ||
 			!gotOpts.AllowInsecureHTTP ||
 			gotOpts.PollInterval != 0 ||
 			gotOpts.Token != "secret-from-config" ||
@@ -445,6 +440,7 @@ func TestRootFlagPreservationAndDefaults(t *testing.T) {
 			"-exchange-prefix", "/srv/files",
 			"-peer-checks-file", "/tmp/peers.json",
 			"-operations-file", "/tmp/ops.json",
+			// Retired flags: an old start command must still bring the node up.
 			"-iac-operations-file", "/tmp/iac.json",
 			"-stack-status-file", "/tmp/stacks.json",
 			"-allow-http=false",
@@ -477,8 +473,6 @@ func TestRootFlagPreservationAndDefaults(t *testing.T) {
 			o.ExchangePrefix != "/srv/files" ||
 			o.PeerChecksFile != "/tmp/peers.json" ||
 			o.OperationsFile != "/tmp/ops.json" ||
-			o.IACOperationsFile != "/tmp/iac.json" ||
-			o.StackStatusFile != "/tmp/stacks.json" ||
 			o.AllowInsecureHTTP ||
 			o.PollInterval != 250*time.Millisecond ||
 			o.Token != "new-token" ||

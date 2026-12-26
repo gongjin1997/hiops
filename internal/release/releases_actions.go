@@ -210,7 +210,7 @@ func (s *Service) deriveRelease(w http.ResponseWriter, r *http.Request, operatio
 	s.writeReleaseDetail(w, r, id, status)
 }
 
-func (s *Service) DeriveReleaseTransaction(ctx context.Context, project, source, actor, operation, key string, nodes ...string) (string, bool, error) {
+func (s *Service) DeriveReleaseTransactionForTest(ctx context.Context, project, source, actor, operation, key string, nodes ...string) (string, bool, error) {
 	return s.deriveReleaseTransaction(ctx, project, source, actor, operation, key, len(nodes) > 0, nodes)
 }
 
@@ -451,7 +451,7 @@ FROM release_records r LEFT JOIN release_tasks t ON t.release_id=r.id WHERE r.id
 	return nil
 }
 
-func ReleaseAggregate(current string, cancel bool, total, queued, running, succeeded, failed, cancelled int) string {
+func ReleaseAggregateForTest(current string, cancel bool, total, queued, running, succeeded, failed, cancelled int) string {
 	return releaseAggregate(current, cancel, total, queued, running, succeeded, failed, cancelled)
 }
 
@@ -477,7 +477,7 @@ func releaseAggregate(current string, cancel bool, total, queued, running, succe
 	}
 }
 
-func releaseConflictIfMissing(err error, message string) error {
+func ReleaseConflictIfMissing(err error, message string) error {
 	if errors.Is(err, sql.ErrNoRows) {
 		return httpx.ReleaseConflict(message)
 	}

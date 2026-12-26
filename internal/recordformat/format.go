@@ -98,11 +98,6 @@ func CutFile(value string) (string, bool) {
 	return strings.CutPrefix(value, immutable.Reference.File)
 }
 
-func IsFile(value string) bool {
-	_, ok := CutFile(value)
-	return ok
-}
-
 const ParameterPrefix = "hiops:v1:"
 
 // The pattern is shared by filters in Go and PostgreSQL. Unknown

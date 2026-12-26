@@ -7,7 +7,7 @@ import _ "embed"
 //go:embed access_policies.sql
 var accessPoliciesSchema string
 
-const appAccessSchema = `
+const AppAccessSchema = `
 ALTER TABLE project_apps ADD COLUMN restricted boolean NOT NULL DEFAULT false;
 CREATE TABLE app_deploy_grants(project_id text NOT NULL,application text NOT NULL,user_id text NOT NULL,
  PRIMARY KEY(project_id,application,user_id),FOREIGN KEY(project_id,application) REFERENCES project_apps(project_id,slug),
@@ -15,7 +15,7 @@ CREATE TABLE app_deploy_grants(project_id text NOT NULL,application text NOT NUL
 `
 
 // The historical migration checksum is retained for installed databases.
-const legacyPortalIdentitySchema = `
+const LegacyPortalIdentitySchema = `
 CREATE TABLE IF NOT EXISTS legacy_portal_identity_key(
  singleton boolean PRIMARY KEY DEFAULT true CHECK(singleton),
  private_key bytea NOT NULL

@@ -75,12 +75,12 @@ func TestScanCountsPlacementAndStrictRules(t *testing.T) {
 	write(t, root, "pkg/d/d.go", "package d\n\nimport \"example.com/m/internal/testkit/db\"\n\nvar _ = db.X\n")
 	write(t, root, "internal/testkit/kit.go", "package testkit\n\nimport _ \"example.com/m/internal/testkit/db\"\n")
 	write(t, root, "internal/testkit/db/db.go", "package db\n\nconst X = 1\n")
-	write(t, root, "ui/src/app.jsx", "export default 1\n")
-	write(t, root, "ui/src/app.css", "body{}\n")
-	write(t, root, "ui/src/app.test.jsx", "test()\n")
-	write(t, root, "ui/src/README.md", "not code\n")
+	write(t, root, "web/src/app.jsx", "export default 1\n")
+	write(t, root, "web/src/app.css", "body{}\n")
+	write(t, root, "web/src/app.test.jsx", "test()\n")
+	write(t, root, "web/src/README.md", "not code\n")
 	// Not code, or not hand-written: never walked.
-	write(t, root, "ui/node_modules/x/index.js", "x\n")
+	write(t, root, "web/node_modules/x/index.js", "x\n")
 	write(t, root, "internal/web/dist/assets/index.js", "x\n")
 	write(t, root, "docs/design/mockup.js", "x\n")
 	write(t, root, ".cache/x.go", "package x\n")
@@ -88,12 +88,12 @@ func TestScanCountsPlacementAndStrictRules(t *testing.T) {
 	r := scan(t, root)
 	wantCounts := map[string]int{
 		"pkg/a": 3, "pkg/a/test": 1, "pkg/b/test": 1, "pkg/d": 1,
-		"internal/testkit": 1, "internal/testkit/db": 1, "ui/src": 2,
+		"internal/testkit": 1, "internal/testkit/db": 1, "web/src": 2,
 	}
 	if !reflect.DeepEqual(r.Counts, wantCounts) {
 		t.Errorf("Counts = %v, want %v", r.Counts, wantCounts)
 	}
-	if want := []string{"pkg/a/white_test.go", "ui/src/app.test.jsx"}; !reflect.DeepEqual(r.Tests, want) {
+	if want := []string{"pkg/a/white_test.go", "web/src/app.test.jsx"}; !reflect.DeepEqual(r.Tests, want) {
 		t.Errorf("Tests = %v, want %v", r.Tests, want)
 	}
 	if want := []string{"pkg/c/testdata"}; !reflect.DeepEqual(r.Testdata, want) {

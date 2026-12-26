@@ -25,8 +25,8 @@
   color: hsl(var(--muted-foreground));
   margin-bottom: 0.25rem;
 }
-.zone:hover:enabled,
-.picker[data-dragging] .zone:enabled {
+.zone:hover,
+.picker[data-dragging] .zone {
   border-color: hsl(var(--primary));
   background: hsl(var(--muted));
 }
@@ -34,11 +34,6 @@
   outline: 2px solid hsl(var(--primary));
   outline-offset: 2px;
   border-radius: calc(var(--radius) - 2px);
-}
-.zone:disabled {
-  background: hsl(var(--muted));
-  color: hsl(var(--muted-foreground));
-  cursor: not-allowed;
 }
 
 .hint,
@@ -54,7 +49,6 @@
 .issue {
   overflow-wrap: anywhere;
 }
-.picker > .hint,
 .notice:not(:empty) {
   margin-top: 0.25rem;
 }

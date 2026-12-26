@@ -209,7 +209,6 @@ export interface OpsScript {
   id: string
   appId: string
   paramRules: Record<string, string>
-  outputs: string[]
   scriptName: string
   scriptDesc: string
   type: string
@@ -232,7 +231,6 @@ export interface OpsScriptInput {
   executeUser: string
   grade: string
   paramRules: Record<string, string>
-  outputs: string[]
 }
 
 export interface ScriptPrecheckResult {

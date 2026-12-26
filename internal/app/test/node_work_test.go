@@ -33,7 +33,7 @@ func nodeWorkFixture(t *testing.T) (*Server, http.Handler, *http.Cookie, string)
 
 func queueWork(t *testing.T, tx *sql.Tx, app string) string {
 	t.Helper()
-	targets, err := exec.ResolveHostChannelsTx(t.Context(), tx, "main", []exec.Target{{HostName: "work-host"}})
+	targets, err := exec.ResolveTargetsTx(t.Context(), tx, "main", []exec.Target{{HostName: "work-host"}})
 	if err != nil {
 		t.Fatal(err)
 	}

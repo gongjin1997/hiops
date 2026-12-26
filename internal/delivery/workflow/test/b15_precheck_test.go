@@ -235,7 +235,7 @@ func TestB15PrecheckStaleExpiredStrictWaiveAndManifestConnectionsPostgres(t *tes
 
 // TestB15AuditTestConnectionPreservesPrecheckAndDigestErrorFailsClosedPostgres verifies the two B15 audit findings:
 //  1. Running TestConnection on k8s_cluster does NOT change updated_at/updated_by and does NOT make a passing precheck stale;
-//  2. When ComputePrecheckInputDigest fails (e.g. cancelled ctx / broken lookup), CheckPrecheckGate rejects instead of passing.
+//  2. When PrecheckInputDigestForTest fails (e.g. cancelled ctx / broken lookup), CheckServicesPrecheckGate rejects instead of passing.
 func TestB15AuditTestConnectionPreservesPrecheckAndDigestErrorFailsClosedPostgres(t *testing.T) {
 	ctx := context.Background()
 	h := sampleproduct.NewClusterHarness(t, 1)
@@ -319,17 +319,17 @@ func TestB15AuditTestConnectionPreservesPrecheckAndDigestErrorFailsClosedPostgre
 	}
 
 	// Precheck MUST still be valid (NOT stale)!
-	if ok, viols := h.Server.SiteService().CheckPrecheckGate(ctx, h.EnvID, pv.ID); !ok {
+	if ok, viols := h.Server.SiteService().CheckServicesPrecheckGate(ctx, h.EnvID, pv.ID, nil); !ok {
 		t.Fatalf("B15 audit: TestConnection caused precheck_stale! violations=%+v", viols)
 	}
 
 	// 2. Digest calculation error MUST fail closed (NOT pass)!
 	brokenSite := &site.Service{
 		DB:             h.DB,
-		VersionService: nil, // causes ComputePrecheckInputDigest to return error
+		VersionService: nil, // causes PrecheckInputDigestForTest to return error
 	}
-	if ok, viols := brokenSite.CheckPrecheckGate(ctx, h.EnvID, pv.ID); ok {
-		t.Fatalf("B15 audit: expected CheckPrecheckGate to fail closed when ComputePrecheckInputDigest errors, got ok=true")
+	if ok, viols := brokenSite.CheckServicesPrecheckGate(ctx, h.EnvID, pv.ID, nil); ok {
+		t.Fatalf("B15 audit: expected CheckServicesPrecheckGate to fail closed when PrecheckInputDigestForTest errors, got ok=true")
 	} else if len(viols) == 0 || viols[0].Code != "PRECHECK_DIGEST_ERROR" {
 		t.Fatalf("B15 audit: expected PRECHECK_DIGEST_ERROR violation, got %+v", viols)
 	}
@@ -398,7 +398,7 @@ func TestD26ProductNamedConnectionsPostgres(t *testing.T) {
 	ok := probe(0)
 	single := base + "/database-connections/" + id
 	h.API("POST", single+"/test", map[string]int{"revision": 1}, 200, nil)
-	digest, err := h.Server.SiteService().ComputePrecheckInputDigest(t.Context(), h.EnvID, pv.ID)
+	digest, err := h.Server.SiteService().PrecheckInputDigestForTest(t.Context(), h.EnvID, pv.ID)
 	if err != nil || digest != ok.InputDigest {
 		t.Fatal("test invalidated precheck", err)
 	}

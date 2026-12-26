@@ -9,8 +9,6 @@ package execution
 
 import (
 	"encoding/json"
-	"sync"
-	"sync/atomic"
 	"time"
 )
 
@@ -305,66 +303,4 @@ func (c AdvanceConfig) Normalized() AdvanceConfig {
 		c.Concurrency = 8
 	}
 	return c
-}
-
-// MetricsSnapshot summarizes execution kernel scheduler throughput and queue wait times.
-type MetricsSnapshot struct {
-	RunsAdvanced     int64   `json:"runsAdvanced"`
-	StepsDispatched  int64   `json:"stepsDispatched"`
-	ErrorsIsolated   int64   `json:"errorsIsolated"`
-	WaitSamples      int64   `json:"waitSamples"`
-	MaxWaitMillis    int64   `json:"maxWaitMillis"`
-	AvgWaitMillis    float64 `json:"avgWaitMillis"`
-	BurstRoundsTotal int64   `json:"burstRoundsTotal"`
-}
-
-// KernelMetrics tracks lock-free execution kernel telemetry (问题 29 / P5-12).
-type KernelMetrics struct {
-	runsAdvanced     atomic.Int64
-	stepsDispatched  atomic.Int64
-	errorsIsolated   atomic.Int64
-	waitSamples      atomic.Int64
-	totalWaitMicros  atomic.Int64
-	maxWaitMicros    atomic.Int64
-	burstRoundsTotal atomic.Int64
-	mu               sync.Mutex
-}
-
-// RecordWait records how long a due run waited before being advanced.
-func (m *KernelMetrics) RecordWait(d time.Duration) {
-	if m == nil || d < 0 {
-		return
-	}
-	us := d.Microseconds()
-	m.waitSamples.Add(1)
-	m.totalWaitMicros.Add(us)
-	for {
-		cur := m.maxWaitMicros.Load()
-		if us <= cur || m.maxWaitMicros.CompareAndSwap(cur, us) {
-			break
-		}
-	}
-}
-
-// Snapshot returns a point-in-time copy of kernel metrics.
-func (m *KernelMetrics) Snapshot() MetricsSnapshot {
-	if m == nil {
-		return MetricsSnapshot{}
-	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	samples := m.waitSamples.Load()
-	var avgMs float64
-	if samples > 0 {
-		avgMs = float64(m.totalWaitMicros.Load()) / float64(samples) / 1000.0
-	}
-	return MetricsSnapshot{
-		RunsAdvanced:     m.runsAdvanced.Load(),
-		StepsDispatched:  m.stepsDispatched.Load(),
-		ErrorsIsolated:   m.errorsIsolated.Load(),
-		WaitSamples:      samples,
-		MaxWaitMillis:    m.maxWaitMicros.Load() / 1000,
-		AvgWaitMillis:    avgMs,
-		BurstRoundsTotal: m.burstRoundsTotal.Load(),
-	}
 }

@@ -53,11 +53,11 @@ func jobFixtureTimeout301(t *testing.T, timeout int) *fixture {
 		if _, err := tx.ExecContext(ctx, "INSERT INTO ops_task_hosts VALUES($1,'host-1')", target); err != nil {
 			return nil, err
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO ops_basic_targets(id,job,task,node_id,node_name,address,environment,credential_hash,transport,status)
-       VALUES($1,$2,$1,'node-1','host-1','192.0.2.1','site','fixture','agent','queued')`, target, job); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO ops_basic_targets(id,job,task,node_id,node_name,address,environment,credential_hash,status)
+       VALUES($1,$2,$1,'node-1','host-1','192.0.2.1','site','fixture','queued')`, target, job); err != nil {
 			return nil, err
 		}
-		return []exec.Receipt{{JobID: job, TargetID: target, HostID: "node-1", HostName: "host-1", Address: "192.0.2.1", Channel: exec.ChannelAgent, Status: "queued"}}, nil
+		return []exec.Receipt{{JobID: job, TargetID: target, HostID: "node-1", HostName: "host-1", Address: "192.0.2.1", Status: "queued"}}, nil
 	}
 	f.expect(t, "PUT", cfgURL, template301, 200)
 	seed(t, f.db, "UPDATE deploy_template_stack_commands SET timeout_seconds=$1", timeout)
@@ -73,7 +73,7 @@ func TestStackCommand301ReadPostgres(t *testing.T) {
 	ack := f.expect(t, "POST", run301, "{}", 200)
 	job := ack["jobId"].(string)
 	rec := ack["receipt"].(map[string]any)
-	if len(rec) != 5 || rec["channel"] != "agent" || rec["jobId"] != job || rec["hostName"] != "host-1" || rec["status"] != "queued" {
+	if len(rec) != 4 || rec["jobId"] != job || rec["hostName"] != "host-1" || rec["status"] != "queued" {
 		t.Fatal("unsafe receipt")
 	}
 	var ok bool
@@ -90,10 +90,10 @@ func TestStackCommand301ReadPostgres(t *testing.T) {
 	f.finish301(t, job, "success", `{"success":true,"message":"PRIVATE_MARK"}`)
 	v := f.read(t, jobs301+job)
 	raw, _ := json.Marshal(v)
-	if v["status"] != "success" || v["finishedAt"] == nil || v["stackId"] != "stack-old" || v["templateVersion"] != "v1" || v["hostName"] != "host-1" || v["jobId"] != job || v["channel"] != "agent" || strings.Contains(string(raw), "message") || len(v) != 11 || f.calls.Load() != 1 {
+	if v["status"] != "success" || v["finishedAt"] == nil || v["stackId"] != "stack-old" || v["templateVersion"] != "v1" || v["hostName"] != "host-1" || v["jobId"] != job || strings.Contains(string(raw), "message") || len(v) != 10 || f.calls.Load() != 1 {
 		t.Fatal("terminal view")
 	}
-	t.Log("evidence command mapping and runner retained for synthetic targets, public content empty, five receipt keys and matching terminal target, no raw messages")
+	t.Log("evidence command mapping and runner retained for synthetic targets, public content empty, four receipt keys and matching terminal target, no raw messages")
 }
 
 func TestStackCommand301ResultsPostgres(t *testing.T) {

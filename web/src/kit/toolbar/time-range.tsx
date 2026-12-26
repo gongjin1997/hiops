@@ -86,7 +86,6 @@ export function TimeRangeFilter({
   allowAll,
   defaultRange = '7d',
   timezone,
-  width = 148,
 }: {
   range: string | undefined
   from?: string
@@ -95,7 +94,6 @@ export function TimeRangeFilter({
   allowAll?: boolean
   defaultRange?: RangeKey
   timezone?: string
-  width?: number
 }) {
   const T = msg.common.range
   const siteZone = useSiteTimezone()
@@ -121,10 +119,7 @@ export function TimeRangeFilter({
   return (
     <Popover open={picking} onOpenChange={setPicking}>
       <PopoverAnchor asChild>
-        <div
-          className="shrink-0"
-          style={{ width: value === 'custom' && (a || b) ? Math.max(width, 200) : width }}
-        >
+        <div className="shrink-0" style={{ width: value === 'custom' && (a || b) ? 200 : 148 }}>
           <Select
             size="sm"
             aria-label={T.label}

@@ -56,18 +56,14 @@ export class RowHeights {
 }
 
 // 调用方轮询时可能重建整批对象。没有行 ID，比较相同的连续区间，不能把每次增长都当成前插。
-export function previousStart(
-  prev: LogLine[],
-  next: LogLine[],
-  requested: boolean,
-): number | undefined {
+export function previousStart(prev: LogLine[], next: LogLine[]): number | undefined {
   const growth = next.length - prev.length
   if (!prev.length || growth < 0) return
   const same = (line: LogLine, other: LogLine) =>
     line === other || (line.text === other.text && line.level === other.level)
   const matches = (start: number) => prev.every((line, i) => same(line, next[start + i]))
   if (!growth) return matches(0) ? 0 : undefined
-  const preferEarlier = requested || (prev[0] !== next[0] && prev[0] === next[growth])
+  const preferEarlier = prev[0] !== next[0] && prev[0] === next[growth]
   if (preferEarlier && matches(growth)) return growth
   if (matches(0)) return 0
   if (!preferEarlier && matches(growth)) return growth

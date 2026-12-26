@@ -38,7 +38,7 @@ type deliveryFileLocation struct {
 	store                  objectstore.ObjectStore
 }
 
-type deliveryFileEntry struct {
+type DeliveryFileEntry struct {
 	Key      string    `json:"key"`
 	Folder   bool      `json:"folder"`
 	Modified time.Time `json:"modified,omitempty"`
@@ -51,7 +51,7 @@ type deliveryFilePage struct {
 	Source   string              `json:"source"`
 	CanWrite bool                `json:"canWrite"`
 	Prefix   string              `json:"prefix,omitempty"`
-	Entries  []deliveryFileEntry `json:"entries,omitempty"`
+	Entries  []DeliveryFileEntry `json:"entries,omitempty"`
 	Page     int                 `json:"page,omitempty"`
 	HasMore  bool                `json:"hasMore,omitempty"`
 	MaxBytes int64               `json:"maxBytes,omitempty"`
@@ -106,7 +106,7 @@ func deliveryFileCanWrite(r *http.Request, q iam.AuthzQueryer, env, actor string
 	if kind := histore.SubjectTypeFromContext(r.Context()); kind != "" && kind != histore.SubjectTypeUser {
 		return false, nil
 	}
-	d, err := iam.Evaluate(r.Context(), q, iam.AuthzRequest{SubjectType: perm.SubjectUser, SubjectID: actor, Permission: perm.PermEnvSettingsWrite, ScopeType: perm.ScopeEnvironment, EnvID: env})
+	d, err := iam.Evaluate(r.Context(), q, iam.AuthzRequest{SubjectID: actor, Permission: perm.PermEnvSettingsWrite, ScopeType: perm.ScopeEnvironment, EnvID: env})
 	return d.Allowed, err
 }
 
@@ -186,10 +186,10 @@ func (s *Service) deliveryFileLocation(w http.ResponseWriter, r *http.Request, a
 	}
 	sources := []string{}
 	if scope.store.Endpoint != "" || scope.store.DefaultBucket != "" || scope.store.AccessKey != "" ||
-		scope.store.SecretKey != "" || options.VersionSourceBucket != "" || options.TemplateTargetBucket != "" {
+		scope.store.SecretKey != "" || options.VersionSourceBucket != "" {
 		sources = append(sources, httpx.LegacyStoreTypeUpper)
 	}
-	if options.VersionSourceDir != "" || options.TemplateTargetDir != "" {
+	if options.VersionSourceDir != "" {
 		sources = append(sources, httpx.LegacyStorageTypeMountUpper)
 	}
 	if len(sources) != 0 {
@@ -286,12 +286,12 @@ func (s *Service) listDeliveryFiles(w http.ResponseWriter, r *http.Request) {
 		"prefix": prefix, "entries": result, "page": page, "hasMore": end < len(items), "maxBytes": objectstore.NativeMaxSize})
 }
 
-func deliveryFileDetails(ctx context.Context, tx *sql.Tx, app string, items []objectstore.DirectoryEntry) ([]deliveryFileEntry, error) {
-	out := make([]deliveryFileEntry, 0, len(items))
+func deliveryFileDetails(ctx context.Context, tx *sql.Tx, app string, items []objectstore.DirectoryEntry) ([]DeliveryFileEntry, error) {
+	out := make([]DeliveryFileEntry, 0, len(items))
 	indices := map[string]int{}
 	keys := []string{}
 	for _, item := range items {
-		out = append(out, deliveryFileEntry{Key: item.Key, Folder: item.Folder, Modified: item.Modified})
+		out = append(out, DeliveryFileEntry{Key: item.Key, Folder: item.Folder, Modified: item.Modified})
 		if !item.Folder {
 			key := deliveryFileRoot + item.Key
 			indices[key] = len(out) - 1

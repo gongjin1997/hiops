@@ -225,7 +225,7 @@ func lockRuleBatchActor(r *http.Request, tx *sql.Tx, env, user string) error {
 			return err
 		}
 	}
-	d, err := iam.Evaluate(ctx, tx, iam.AuthzRequest{SubjectType: perm.SubjectUser, SubjectID: user, Permission: perm.PermGatewayRuleWrite, ScopeType: perm.ScopeEnvironment, EnvID: env})
+	d, err := iam.Evaluate(ctx, tx, iam.AuthzRequest{SubjectID: user, Permission: perm.PermGatewayRuleWrite, ScopeType: perm.ScopeEnvironment, EnvID: env})
 	if err != nil {
 		return err
 	}

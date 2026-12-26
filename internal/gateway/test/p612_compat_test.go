@@ -3,7 +3,6 @@ package gateway_test
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
 	"database/sql"
@@ -12,18 +11,19 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"os"
 	"reflect"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
-	_ "github.com/lib/pq"
 	"hiops/internal/audit"
 	"hiops/internal/gateway"
 	"hiops/internal/httpx"
 	"hiops/internal/store"
+	"hiops/internal/testkit"
+
+	_ "github.com/lib/pq"
 )
 
 type capturedUpstreamHit struct {
@@ -46,39 +46,7 @@ type p612Harness struct {
 
 func newP612Harness(t *testing.T) *p612Harness {
 	t.Helper()
-	dsn := os.Getenv("HIOPS_TEST_DATABASE_URL")
-	if dsn == "" {
-		t.Skip("set HIOPS_TEST_DATABASE_URL to run PostgreSQL 16 integration tests")
-	}
-	admin, err := sql.Open("postgres", dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { admin.Close() })
-
-	schema := "p612_gw_" + strings.ToLower(rand.Text())
-	if _, err := admin.Exec("CREATE SCHEMA " + schema); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if _, err := admin.Exec("DROP SCHEMA " + schema + " CASCADE"); err != nil {
-			t.Error(err)
-		}
-	})
-	if u, err := url.Parse(dsn); err == nil && (u.Scheme == "postgres" || u.Scheme == "postgresql") {
-		q := u.Query()
-		q.Set("search_path", schema)
-		u.RawQuery = q.Encode()
-		dsn = u.String()
-	} else {
-		dsn += " search_path=" + schema
-	}
-	db, err := sql.Open("postgres", dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { db.Close() })
-
+	db := testkit.Postgres(t)
 	bootstrapDDL := `
 CREATE OR REPLACE FUNCTION deny_frozen_overwrite() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
  RAISE EXCEPTION 'immutable';
@@ -126,19 +94,13 @@ INSERT INTO iam_memberships (project_id, user_id, role) VALUES ('main', 'viewer'
 	}))
 	t.Cleanup(h.upstream.Close)
 
-	upstreamURL, err := url.Parse(h.upstream.URL)
-	if err != nil {
-		t.Fatal(err)
-	}
 	certPool := x509.NewCertPool()
 	certPool.AddCert(h.upstream.Certificate())
 	tlsCfg := &tls.Config{RootCAs: certPool, MinVersion: tls.VersionTLS12}
-	fallbackOrigins := map[string]*url.URL{"demo68": upstreamURL}
 
 	mux := http.NewServeMux()
 	ns := &gateway.NativeService{
 		DB:        db,
-		Upstreams: fallbackOrigins,
 		TLSConfig: tlsCfg,
 		Client:    h.upstream.Client(),
 		ProjectAuth: func(w http.ResponseWriter, r *http.Request, _ string) (httpx.Actor, bool) {
@@ -153,8 +115,6 @@ INSERT INTO iam_memberships (project_id, user_id, role) VALUES ('main', 'viewer'
 		},
 	}
 	ns.RegisterNativeRoutes(mux)
-	gateway.Register(mux, db, nil, gateway.Options{Now: time.Now})
-	gateway.RegisterDispatchWithTLS(mux, db, fallbackOrigins, nil, tlsCfg)
 
 	h.srv = httptest.NewServer(mux)
 	t.Cleanup(h.srv.Close)
@@ -321,7 +281,7 @@ func TestP612RouterURLTypeCompatPG16(t *testing.T) {
 		t.Fatalf("PUT router restore https failed: HTTP %d: %s", status, string(raw))
 	}
 
-	// 3. Legacy format ("http://" / "https://") and legacy /runtime/router/save both work canonically.
+	// 3. The stored form ("http://" / "https://") is accepted as input too.
 	status, raw = h.doJSON("POST", "/api/v1/environments/main/gateway/routers", map[string]any{
 		"name":       "旧格式HTTP路由",
 		"urlType":    "http://",
@@ -330,23 +290,6 @@ func TestP612RouterURLTypeCompatPG16(t *testing.T) {
 	}, nil)
 	if status != http.StatusCreated {
 		t.Fatalf("POST router with legacy http:// failed: HTTP %d: %s", status, string(raw))
-	}
-	status, raw = h.doJSON("POST", gateway.RouterPrefix+"/save", map[string]any{
-		"name":       "旧接口短协议路由",
-		"urlType":    "https",
-		"domainName": "legacy-bare.invalid",
-		"isDefault":  false,
-	}, map[string]string{"userid": "admin"})
-	if status != http.StatusOK {
-		t.Fatalf("legacy /runtime/router/save failed: HTTP %d: %s", status, string(raw))
-	}
-	var legacyResp map[string]any
-	_ = json.Unmarshal(raw, &legacyResp)
-	if legacyResp["status"] != float64(200) {
-		t.Fatalf("legacy /runtime/router/save expected status 200, got %v", legacyResp)
-	}
-	if legacyData, ok := legacyResp["data"].(map[string]any); !ok || legacyData["urlType"] != "https://" {
-		t.Fatalf("legacy save should normalize urlType to https://, got %v", legacyResp)
 	}
 
 	// 4. Pre-existing DB row with bare url_type='https' still resolves properly on dispatch and Store read-through.
@@ -506,20 +449,6 @@ func TestP612ParameterMappingCompatPG16(t *testing.T) {
 	}
 	if hit := h.lastHit(); hit.Query.Has("region") {
 		t.Fatalf("absent source param should not fabricate empty region=, got rawQuery=%q", hit.RawQuery)
-	}
-
-	// Legacy /runtime/api dispatch on the exact same stored rule also applies city -> region!
-	h.resetHits()
-	status, raw = h.doJSON("GET", gateway.DispatchPrefix+"regions?city=sapporo", nil, map[string]string{
-		"appKey": getRule.ID,
-		"appid":  "main",
-		"userid": "admin",
-	})
-	if status != http.StatusOK {
-		t.Fatalf("legacy dispatch of UI query-mapping rule failed: HTTP %d: %s", status, string(raw))
-	}
-	if hit := h.lastHit(); hit.Query.Get("region") != "sapporo" {
-		t.Fatalf("legacy dispatch did not map city->region, got rawQuery=%q", hit.RawQuery)
 	}
 
 	// 2. Strict query keys + UI router (urlType="https") + UI query mapping together end-to-end!
@@ -787,28 +716,6 @@ VALUES ($1, 'main', 'api', $1, 'main', 'demo68', $2, 'svc://demo68/v1/regions', 
 					tc.ruleID, tc.query, gotQ.Has("region"), gotQ["region"], tc.wantPresent, tc.wantRegion)
 			}
 		})
-	}
-
-	// Verify legacy /runtime/api dispatch matches exact same repeated-value parity for both legacy mapping and current query.
-	for _, tc := range []struct {
-		ruleID     string
-		wantRegion []string
-	}{
-		{"stored-legacy-map", []string{"tokyo"}},
-		{"stored-current-query", []string{"tokyo", "kobe"}},
-	} {
-		h.resetHits()
-		status, raw := h.doJSON("GET", gateway.DispatchPrefix+"regions?city=tokyo&city=kobe", nil, map[string]string{
-			"appKey": tc.ruleID,
-			"appid":  "main",
-			"userid": "admin",
-		})
-		if status != http.StatusOK || h.hitCount() != 1 {
-			t.Fatalf("legacy dispatch %s failed: status=%d hits=%d body=%s", tc.ruleID, status, h.hitCount(), string(raw))
-		}
-		if got := h.lastHit().Query["region"]; !reflect.DeepEqual(got, tc.wantRegion) {
-			t.Fatalf("legacy dispatch %s upstream region=%q, want %q", tc.ruleID, got, tc.wantRegion)
-		}
 	}
 
 	// Verify legacy fixed (empty type) and legacy body mapping parity.

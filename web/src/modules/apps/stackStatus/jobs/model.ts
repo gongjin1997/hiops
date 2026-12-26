@@ -4,9 +4,8 @@ import L from './messages.json'
 
 type Fields = Record<string, unknown>
 type Source = Pick<Context, 'env' | 'app' | 'id' | 'stack'>
-export type Channel = 'agent'
 export type Status = keyof typeof L.statuses
-export type TargetSpec = { memberId: string; host: string; channel: Channel }
+export type TargetSpec = { memberId: string; host: string }
 export type Job = {
   mode: 'legacy' | 'modern'
   jobId: string
@@ -16,7 +15,6 @@ export type Job = {
   version: string
   host?: string
   memberId?: string
-  channel?: Channel
   targetId?: string
   commandBinding?: string
   targets?: TargetSpec[]
@@ -26,7 +24,6 @@ export type TargetResult = {
   memberId: string
   targetId: string
   hostName: string
-  channel: Channel
   status: Status
   finishedAt?: string
   exitCode?: number
@@ -36,7 +33,6 @@ export type JobResult =
   | {
       mode: 'legacy'
       status: Status
-      channel: Channel
       finishedAt?: string
       targetId: string
       exitCode?: number
@@ -55,7 +51,6 @@ const object = (v: unknown): v is Fields => !!v && typeof v === 'object' && !Arr
 const identifier = (v: unknown): v is string =>
   typeof v === 'string' && v !== '' && v.trim() === v && !/[\p{Cc}\p{Cs}]/u.test(v)
 const same = (value: unknown, want: unknown) => value === undefined || value === want
-const channel = (v: unknown): v is Channel => v === 'agent'
 const validBinding = (v: unknown): v is string => typeof v === 'string' && /^[a-f0-9]{64}$/.test(v)
 const validTime = (v: unknown): v is string =>
   typeof v === 'string' &&
@@ -142,27 +137,17 @@ export function identify(ctx: Source, view: View, name: string, id: unknown): Jo
       memberId: member.key,
       templateId: ctx.stack.templateId,
       version: view.version,
-      channel: member.channel,
     }
   }
   if (view.commandMode === 'modern') {
-    if (
-      !validBinding(view.commandBinding) ||
-      view.commandTargets.length === 0 ||
-      view.commandTargets.some((t) => t.channel !== 'agent')
-    )
-      return
+    if (!validBinding(view.commandBinding) || view.commandTargets.length === 0) return
     return {
       mode: 'modern',
       jobId: id,
       name,
       commandId: cmd.id,
       commandBinding: view.commandBinding,
-      targets: view.commandTargets.map((t) => ({
-        memberId: t.key,
-        host: t.host,
-        channel: t.channel,
-      })),
+      targets: view.commandTargets.map((t) => ({ memberId: t.key, host: t.host })),
       templateId: ctx.stack.templateId,
       version: view.version,
     }
@@ -198,14 +183,12 @@ export function accepted(v: unknown, ctx: Source, view: View, name: string): Job
       !object(v.receipt) ||
       v.receipts !== undefined ||
       v.commandBinding !== undefined ||
-      !job.host ||
-      !job.channel
+      !job.host
     )
       return
     if (
       !matchesLegacy(v, ctx, job) ||
       !matchesLegacy(v.receipt, ctx, job) ||
-      v.receipt.channel !== job.channel ||
       v.receipt.status !== 'queued' ||
       v.receipt.jobId !== job.jobId ||
       v.receipt.hostName !== job.host ||
@@ -239,8 +222,6 @@ export function accepted(v: unknown, ctx: Source, view: View, name: string): Job
     if (
       !spec ||
       r.hostName !== spec.host ||
-      r.channel !== 'agent' ||
-      r.channel !== spec.channel ||
       r.status !== 'queued' ||
       r.jobId !== job.jobId ||
       !identifier(r.targetId) ||
@@ -267,12 +248,7 @@ export function stillBound(job: Job, ctx: Source, view: View) {
     return false
   if (job.mode === 'legacy') {
     return (
-      !!job.memberId &&
-      !!job.host &&
-      !!job.channel &&
-      current.memberId === job.memberId &&
-      current.channel === job.channel &&
-      current.host === job.host
+      !!job.memberId && !!job.host && current.memberId === job.memberId && current.host === job.host
     )
   }
   if (
@@ -286,7 +262,7 @@ export function stillBound(job: Job, ctx: Source, view: View) {
   const map = new Map(current.targets.map((t) => [t.memberId, t]))
   return job.targets.every((t) => {
     const m = map.get(t.memberId)
-    return !!m && m.host === t.host && m.channel === t.channel
+    return !!m && m.host === t.host
   })
 }
 
@@ -314,13 +290,10 @@ export function projectJob(v: unknown, ctx: Source, job: Job): JobResult | undef
     if (
       v.targets !== undefined ||
       !job.host ||
-      !job.channel ||
       !matchesLegacy(v, ctx, job) ||
       v.hostName !== job.host ||
       !identifier(v.targetId) ||
-      !same(job.targetId, v.targetId) ||
-      !channel(v.channel) ||
-      v.channel !== job.channel
+      !same(job.targetId, v.targetId)
     )
       return
     const exitCode = parseExitCode(status, v.exitCode)
@@ -328,7 +301,6 @@ export function projectJob(v: unknown, ctx: Source, job: Job): JobResult | undef
     return {
       mode: 'legacy',
       status,
-      channel: v.channel,
       finishedAt,
       targetId: v.targetId,
       ...(exitCode !== undefined ? { exitCode } : {}),
@@ -339,7 +311,6 @@ export function projectJob(v: unknown, ctx: Source, job: Job): JobResult | undef
     !job.targets ||
     v.targetId !== undefined ||
     v.hostName !== undefined ||
-    v.channel !== undefined ||
     v.exitCode !== undefined ||
     !Array.isArray(v.targets) ||
     v.targets.length !== job.targets.length
@@ -362,8 +333,6 @@ export function projectJob(v: unknown, ctx: Source, job: Job): JobResult | undef
     if (
       !spec ||
       raw.hostName !== spec.host ||
-      raw.channel !== 'agent' ||
-      raw.channel !== spec.channel ||
       !identifier(raw.targetId) ||
       seenTargets.has(raw.targetId) ||
       !same(job.targetIds?.[raw.memberId], raw.targetId) ||
@@ -385,7 +354,6 @@ export function projectJob(v: unknown, ctx: Source, job: Job): JobResult | undef
       memberId: raw.memberId,
       targetId: raw.targetId,
       hostName: raw.hostName,
-      channel: raw.channel,
       status: tStatus,
       finishedAt: tFin,
       ...(tExit !== undefined ? { exitCode: tExit } : {}),

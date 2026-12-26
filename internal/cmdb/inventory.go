@@ -65,7 +65,7 @@ func (s *NativeService) RegisterNativeRoutes(m *http.ServeMux) {
 	handle(httpx.RouteSpec{Method: "POST", Pattern: base + "/commands", AnyOf: []string{perm.PermCMDBAssetWrite, perm.PermCMDBModelWrite, perm.PermCMDBRequestCreate},
 		Scope: httpx.ScopeResource, Tag: "cmdb", Summary: "执行资产清单变更命令", Request: CMDBInventoryCommandRequest{}}, s.inventoryCommand)
 	handle(httpx.RouteSpec{Method: "GET", Pattern: base + "/{object}/history", Response: []InventoryHistoryEntry{}, Permission: perm.PermCMDBAssetRead,
-		Scope: httpx.ScopeResource, ScopeParam: "object", Tag: "cmdb", Summary: "查询资产对象变更历史"}, s.inventoryHistory)
+		Scope: httpx.ScopeResource, Tag: "cmdb", Summary: "查询资产对象变更历史"}, s.inventoryHistory)
 	handle(httpx.RouteSpec{Method: "GET", Pattern: "/environments/{project}/operations", Response: struct {
 		ObservedAt time.Time `json:"observedAt"`
 		Items      []opsItem `json:"items"`

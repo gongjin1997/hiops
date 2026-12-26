@@ -28,7 +28,7 @@ type SupervisorOptions struct {
 	StateDir, ReleasesDir, TrustFile string
 }
 
-type agentSupervisor struct {
+type Supervisor struct {
 	opts                    SupervisorOptions
 	client                  *transport.Client
 	child                   *exec.Cmd
@@ -61,7 +61,7 @@ func RunSupervisor(ctx context.Context, options SupervisorOptions) error {
 	if err != nil {
 		return err
 	}
-	s := agentSupervisor{opts: options, client: client}
+	s := Supervisor{opts: options, client: client}
 	defer s.Stop()
 	pending, err := readLocalProvisionJSON[provisionReceipt](s.statePath("pending-receipt.json"))
 	if err == nil && pending.ID != "" {
@@ -92,7 +92,7 @@ func RunSupervisor(ctx context.Context, options SupervisorOptions) error {
 	}
 }
 
-func (s *agentSupervisor) restartAgent(ctx context.Context) {
+func (s *Supervisor) restartAgent(ctx context.Context) {
 	if s.done != nil {
 		select {
 		case <-s.done:
@@ -108,12 +108,12 @@ func (s *agentSupervisor) restartAgent(ctx context.Context) {
 	}
 }
 
-func (s *agentSupervisor) statePath(name string) string { return filepath.Join(s.opts.StateDir, name) }
-func (s *agentSupervisor) ActivePath() string           { return s.statePath(s.BinaryName()) }
-func (s *agentSupervisor) previous() string {
+func (s *Supervisor) statePath(name string) string { return filepath.Join(s.opts.StateDir, name) }
+func (s *Supervisor) ActivePath() string           { return s.statePath(s.BinaryName()) }
+func (s *Supervisor) previous() string {
 	return filepath.Join(s.opts.StateDir, s.BinaryName()+".previous")
 }
-func (s *agentSupervisor) BinaryName() string { return "hiops-agent" }
+func (s *Supervisor) BinaryName() string { return "hiops-agent" }
 
 func readLocalProvisionJSON[T any](path string) (T, error) {
 	var out T
@@ -137,7 +137,7 @@ func readLocalProvisionJSON[T any](path string) (T, error) {
 	return out, nil
 }
 
-func (s *agentSupervisor) candidate() (agentproto.ProvisionCandidate, error) {
+func (s *Supervisor) candidate() (agentproto.ProvisionCandidate, error) {
 	value, err := readLocalProvisionJSON[agentproto.ProvisionCandidate](filepath.Join(s.opts.ReleasesDir, "release.json"))
 	if err != nil {
 		return value, err
@@ -161,7 +161,7 @@ func (s *agentSupervisor) candidate() (agentproto.ProvisionCandidate, error) {
 	return value, nil
 }
 
-func (s *agentSupervisor) openCandidate(version string) (*os.File, error) {
+func (s *Supervisor) openCandidate(version string) (*os.File, error) {
 	if !agentproto.ValidProvisionVersion(version) {
 		return nil, errors.New("节点发行版本无效")
 	}
@@ -173,7 +173,7 @@ func (s *agentSupervisor) openCandidate(version string) (*os.File, error) {
 	return root.Open(filepath.Join(version, s.BinaryName()))
 }
 
-func (s *agentSupervisor) call(ctx context.Context, path string, in, out any, headers http.Header) error {
+func (s *Supervisor) call(ctx context.Context, path string, in, out any, headers http.Header) error {
 	var body io.Reader
 	if in != nil {
 		raw, err := json.Marshal(in)
@@ -195,7 +195,7 @@ func (s *agentSupervisor) call(ctx context.Context, path string, in, out any, he
 	return json.NewDecoder(io.LimitReader(response.Body, 16<<10)).Decode(out)
 }
 
-func (s *agentSupervisor) poll(ctx context.Context) error {
+func (s *Supervisor) poll(ctx context.Context) error {
 	if err := s.flushProvisionReceipt(ctx); err != nil {
 		return err
 	}
@@ -233,7 +233,7 @@ func (s *agentSupervisor) poll(ctx context.Context) error {
 	return nil
 }
 
-func (s *agentSupervisor) loadClaimLease() error {
+func (s *Supervisor) loadClaimLease() error {
 	if s.claimLease != "" {
 		return nil
 	}
@@ -255,7 +255,7 @@ func (s *agentSupervisor) loadClaimLease() error {
 	return nil
 }
 
-func (s *agentSupervisor) flushProvisionReceipt(ctx context.Context) error {
+func (s *Supervisor) flushProvisionReceipt(ctx context.Context) error {
 	receipt := s.receipt
 	if receipt == nil {
 		return nil
@@ -281,14 +281,14 @@ func (s *agentSupervisor) flushProvisionReceipt(ctx context.Context) error {
 	return nil
 }
 
-func (s *agentSupervisor) removeProvisionFile(name string) error {
+func (s *Supervisor) removeProvisionFile(name string) error {
 	if err := os.Remove(s.statePath(name)); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 	return transport.SyncDirectory(s.opts.StateDir)
 }
 
-func (s *agentSupervisor) Stage(spec agentproto.ProvisionCandidate) (string, error) {
+func (s *Supervisor) Stage(spec agentproto.ProvisionCandidate) (string, error) {
 	trust, err := readLocalProvisionJSON[map[string]string](s.opts.TrustFile)
 	if err != nil || !agentproto.ValidProvisionVersion(spec.Version) || !agentproto.ValidProvisionDigest(spec.Digest) || trust[spec.Version] != spec.Digest {
 		return "", errors.New("任务候选不在当前本地许可内")
@@ -325,7 +325,7 @@ func (s *agentSupervisor) Stage(spec agentproto.ProvisionCandidate) (string, err
 	return path, nil
 }
 
-func (s *agentSupervisor) apply(ctx context.Context, work agentproto.ProvisionWork) agentproto.ProvisionResult {
+func (s *Supervisor) apply(ctx context.Context, work agentproto.ProvisionWork) agentproto.ProvisionResult {
 	out := agentproto.ProvisionResult{Lease: work.Lease, Status: "failed"}
 	hasActive := false
 	if _, err := os.Lstat(s.ActivePath()); err == nil {
@@ -389,7 +389,7 @@ func (s *agentSupervisor) apply(ctx context.Context, work agentproto.ProvisionWo
 	return out
 }
 
-func (s *agentSupervisor) Launch(ctx context.Context) (string, string, error) {
+func (s *Supervisor) Launch(ctx context.Context) (string, string, error) {
 	st, err := os.Lstat(s.ActivePath())
 	if err != nil || !st.Mode().IsRegular() || st.Mode().Perm()&0100 == 0 || st.Mode()&(os.ModeSetuid|os.ModeSetgid) != 0 {
 		return "", "", errors.New("当前节点入口文件无效")
@@ -411,7 +411,7 @@ func (s *agentSupervisor) Launch(ctx context.Context) (string, string, error) {
 	child.Stdout, child.Stderr = os.Stdout, os.Stderr
 	for _, v := range os.Environ() {
 		key, _, _ := strings.Cut(v, "=")
-		if key != "HIOPS_AGENT_TOKEN_FILE" && key != "HIOPS_AGENT_STACK_STATUS_FILE" && key != transport.ProvisionBootNonce && key != transport.ProvisionBootDirectory && key != transport.ProvisionExecFD && !strings.HasPrefix(key, "HIOPS_AGENT_SUPERVISOR_") {
+		if key != "HIOPS_AGENT_TOKEN_FILE" && key != transport.ProvisionBootNonce && key != transport.ProvisionBootDirectory && key != transport.ProvisionExecFD && !strings.HasPrefix(key, "HIOPS_AGENT_SUPERVISOR_") {
 			child.Env = append(child.Env, v)
 		}
 	}
@@ -423,9 +423,6 @@ func (s *agentSupervisor) Launch(ctx context.Context) (string, string, error) {
 		child.Env = append(child.Env, "HIOPS_AGENT_TOKEN_FILE="+tokenFile)
 	}
 	child.Env = append(child.Env, transport.ProvisionBootNonce+"="+nonce, transport.ProvisionBootDirectory+"="+s.opts.StateDir)
-	if opts.StackStatusFile != "" {
-		child.Env = append(child.Env, "HIOPS_AGENT_STACK_STATUS_FILE="+opts.StackStatusFile)
-	}
 	started := make(chan error, 1)
 	done := make(chan struct{})
 	go func() {
@@ -472,7 +469,7 @@ func (s *agentSupervisor) Launch(ctx context.Context) (string, string, error) {
 	}
 }
 
-func (s *agentSupervisor) Stop() {
+func (s *Supervisor) Stop() {
 	if s.child == nil {
 		return
 	}

@@ -10,9 +10,8 @@ import (
 const (
 	FieldSourceCollected = "collected"
 	FieldSourceManual    = "manual"
-	FieldSourceImported  = "imported"
 
-	fieldSourcesKey = "_field_sources"
+	FieldSourcesKey = "_field_sources"
 )
 
 // FieldProvenance records how and when a host asset field was populated.
@@ -50,12 +49,12 @@ func isEmptyHostValue(v any) bool {
 }
 
 // HostFieldSources returns a copy of the field provenance map stored on a host document.
-func HostFieldSources(host doc) map[string]FieldProvenance {
+func HostFieldSources(host Doc) map[string]FieldProvenance {
 	out := map[string]FieldProvenance{}
 	if host == nil {
 		return out
 	}
-	raw, ok := host[fieldSourcesKey].(map[string]any)
+	raw, ok := host[FieldSourcesKey].(map[string]any)
 	if !ok {
 		return out
 	}
@@ -73,17 +72,17 @@ func HostFieldSources(host doc) map[string]FieldProvenance {
 	return out
 }
 
-func ensureFieldSourcesMap(host doc) map[string]any {
-	if existing, ok := host[fieldSourcesKey].(map[string]any); ok {
+func ensureFieldSourcesMap(host Doc) map[string]any {
+	if existing, ok := host[FieldSourcesKey].(map[string]any); ok {
 		return existing
 	}
 	m := map[string]any{}
-	host[fieldSourcesKey] = m
+	host[FieldSourcesKey] = m
 	return m
 }
 
 // RecordHostFieldSources records the provenance source and timestamp for the given keys on host.
-func RecordHostFieldSources(host doc, keys []string, source string, now time.Time) {
+func RecordHostFieldSources(host Doc, keys []string, source string, now time.Time) {
 	if host == nil || len(keys) == 0 || source == "" {
 		return
 	}
@@ -110,7 +109,7 @@ func RecordHostFieldSources(host doc, keys []string, source string, now time.Tim
 }
 
 // ForgetHostFieldSources 忘掉这些字段是怎么来的，之后采集和规则可以改它们。
-func ForgetHostFieldSources(host doc, keys []string) {
+func ForgetHostFieldSources(host Doc, keys []string) {
 	sources := ensureFieldSourcesMap(host)
 	for _, key := range keys {
 		delete(sources, key)
@@ -118,7 +117,7 @@ func ForgetHostFieldSources(host doc, keys []string) {
 }
 
 // IsManualHostField reports whether key was manually authored on host and currently holds a value.
-func IsManualHostField(host doc, key string) bool {
+func IsManualHostField(host Doc, key string) bool {
 	if host == nil || isEmptyHostValue(host[key]) {
 		return false
 	}
@@ -127,7 +126,7 @@ func IsManualHostField(host doc, key string) bool {
 }
 
 // MergeCollectedHostFields merges collected attributes into host without ever overwriting manual fields.
-func MergeCollectedHostFields(host doc, collected map[string]any, now time.Time) (changed bool, skippedManual []string) {
+func MergeCollectedHostFields(host Doc, collected map[string]any, now time.Time) (changed bool, skippedManual []string) {
 	if host == nil || len(collected) == 0 {
 		return false, nil
 	}

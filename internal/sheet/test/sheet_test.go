@@ -22,7 +22,7 @@ var table = sheet.Table{Name: "主机", Limit: 3, Columns: []sheet.Column{
 
 func parse(t *testing.T, file string) *sheet.Upload {
 	t.Helper()
-	u, err := table.Parse([]byte(file))
+	u, err := table.ParseForTest([]byte(file))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -66,7 +66,7 @@ func TestExportReadsBack(t *testing.T) {
 	if help, _ := f.GetRows("填写说明"); len(help) < 5 || help[1][1] != "必填" {
 		t.Fatalf("help sheet %v", help)
 	}
-	if _, err = table.Parse(blank); err == nil || err.Error() != "表格里没有要导入的数据" {
+	if _, err = table.ParseForTest(blank); err == nil || err.Error() != "表格里没有要导入的数据" {
 		t.Fatalf("an empty template was accepted: %v", err)
 	}
 }
@@ -106,7 +106,7 @@ func TestRejectedFiles(t *testing.T) {
 		"PK\x03\x04broken":                 "表格打不开",
 		"\x89PNG\r\n\x1a\n\x00\x00":        "只支持 .xlsx 和 .csv",
 	} {
-		_, err := table.Parse([]byte(file))
+		_, err := table.ParseForTest([]byte(file))
 		if want != "" && (err == nil || !strings.Contains(err.Error(), want)) {
 			t.Errorf("%.12q: got %v, want %q", file, err, want)
 		}

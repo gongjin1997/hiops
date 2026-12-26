@@ -157,8 +157,8 @@ func splitCamelToken(runes []rune) []string {
 	return out
 }
 
-// ScanContent reports every raw match, including those in structured data.
-func ScanContent(relPath string, data []byte, rules []Rule) []Hit {
+// ScanContentForTest reports every raw match, including those in structured data.
+func ScanContentForTest(relPath string, data []byte, rules []Rule) []Hit {
 	hits, _ := scan(relPath, data, rules, nil)
 	return hits
 }

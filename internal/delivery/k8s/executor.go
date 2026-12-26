@@ -501,13 +501,6 @@ func (e *ContainerDeployExecutor) Cancel(ctx context.Context, req execution.Canc
 	return e.cancelRollout(ctx, req, "已终止容器服务部署")
 }
 
-func (e *ContainerDeployExecutor) RevokeCleanup(ctx context.Context, req execution.CancelRequest) error {
-	if e == nil {
-		return nil
-	}
-	return e.cancelRollout(ctx, req, "执行租约撤销，已终止容器服务部署")
-}
-
 func (e *ContainerDeployExecutor) cancelRollout(ctx context.Context, req execution.CancelRequest, baseMsg string) error {
 	var receipt k8sRolloutReceipt
 	if len(req.Receipt) == 0 || json.Unmarshal(req.Receipt, &receipt) != nil || receipt.ServiceName == "" {

@@ -58,7 +58,6 @@ interface BaseProps {
   /** 打开时聚焦到它，默认聚焦到第一个能填的字段 */
   initialFocus?: React.RefObject<HTMLElement | null>
   'aria-label'?: string
-  id?: string
   /** 挂到哪个元素里，默认 body；全屏显示的元素里要挂到它自己里面 */
   container?: HTMLElement | null
 }
@@ -113,8 +112,6 @@ export interface ModalProps extends BaseProps {
   /** 主操作正在进行：只锁主按钮，仍可取消；取消不了的提交另外写 locked */
   busy?: boolean
   okDisabled?: boolean
-  okRef?: React.Ref<HTMLButtonElement>
-  role?: 'dialog' | 'alertdialog'
   /** 不要标题栏、关闭按钮和内边距，内容自己排（搜索面板）；必须写 aria-label */
   bare?: boolean
 }
@@ -138,8 +135,6 @@ export function Modal(props: ModalProps) {
     danger,
     busy,
     okDisabled,
-    okRef,
-    role = 'dialog',
     bare,
     ...rest
   } = props
@@ -151,7 +146,6 @@ export function Modal(props: ModalProps) {
           {cancelText ?? msg.common.cancel}
         </Button>
         <Button
-          ref={okRef}
           variant={danger ? 'destructive' : 'default'}
           loading={busy}
           disabled={okDisabled}
@@ -170,8 +164,6 @@ export function Modal(props: ModalProps) {
           <DialogPrimitive.Overlay className={overlayClass} />
           <DialogPrimitive.Content
             ref={panel}
-            role={role}
-            id={rest.id}
             aria-label={rest['aria-label']}
             tabIndex={-1}
             aria-describedby={undefined}
@@ -227,8 +219,6 @@ export interface DrawerProps extends BaseProps {
   size?: number | 'full'
   /** bottom：手机上从底部升起的面板 */
   side?: 'right' | 'left' | 'bottom'
-  /** 标题右侧的操作 */
-  extra?: React.ReactNode
 }
 
 export function Drawer(props: DrawerProps) {
@@ -245,7 +235,6 @@ export function Drawer(props: DrawerProps) {
     className,
     size = 480,
     side = 'right',
-    extra,
     ...rest
   } = props
   const { panel, body, autoFocus, returnFocus } = useOverlay(props)
@@ -256,7 +245,6 @@ export function Drawer(props: DrawerProps) {
           <DialogPrimitive.Overlay className={overlayClass} />
           <DialogPrimitive.Content
             ref={panel}
-            id={rest.id}
             aria-label={rest['aria-label']}
             tabIndex={-1}
             aria-describedby={undefined}
@@ -288,7 +276,6 @@ export function Drawer(props: DrawerProps) {
                 </DialogPrimitive.Title>
                 {description && <div className="text-13 text-muted-foreground">{description}</div>}
               </div>
-              {extra && <div className="flex shrink-0 items-center gap-2">{extra}</div>}
             </div>
             <div
               ref={body}

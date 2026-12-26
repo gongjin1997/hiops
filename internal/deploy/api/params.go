@@ -78,8 +78,6 @@ func (p *TemplateParam) UnmarshalJSON(data []byte) error {
 		}
 	}
 	if v, ok := raw["type"]; ok {
-		out.hasRawType = true
-		out.rawType = append(json.RawMessage(nil), v...)
 		if !isJSONNull(v) {
 			if err := json.Unmarshal(v, &out.Type); err != nil {
 				out.rawTypeInvalid = true
@@ -98,7 +96,6 @@ func (p *TemplateParam) UnmarshalJSON(data []byte) error {
 				if err := json.Unmarshal(v, &b); err == nil {
 					out.DefaultValue = strconv.FormatBool(b)
 					out.rawDefaultIsBool = true
-					out.rawDefaultBoolVal = b
 				} else {
 					out.rawDefaultInvalid = true
 				}
@@ -454,8 +451,6 @@ func normalizeTemplateParamForRead(p TemplateParam) TemplateParam {
 		}
 	}
 	// Clear raw decode bookkeeping before returning/re-encoding.
-	p.rawType = nil
-	p.hasRawType = false
 	p.rawDefault = nil
 	p.hasRawDefault = false
 	p.rawDefaultBool = nil
@@ -467,7 +462,6 @@ func normalizeTemplateParamForRead(p TemplateParam) TemplateParam {
 	p.rawTypeInvalid = false
 	p.rawDefaultInvalid = false
 	p.rawDefaultIsBool = false
-	p.rawDefaultBoolVal = false
 	p.rawDefBoolInvalid = false
 	p.rawRequiredInvalid = false
 	p.rawSensitiveInvalid = false
@@ -503,11 +497,10 @@ func ValidateAndNormalizeLegacyImportParams(doc map[string]any) ([]TemplateParam
 	var fields httpx.FieldErrors
 	var out []TemplateParam
 	type paramOrigin struct {
-		idx         int
-		defField    string
-		rawDef      any
-		hasDef      bool
-		hasExplicit bool
+		idx      int
+		defField string
+		rawDef   any
+		hasDef   bool
 	}
 	origins := map[string]paramOrigin{}
 
@@ -685,11 +678,10 @@ func ValidateAndNormalizeLegacyImportParams(doc map[string]any) ([]TemplateParam
 			}
 
 			origins[key] = paramOrigin{
-				idx:         len(out),
-				defField:    defField,
-				rawDef:      rawDef,
-				hasDef:      hasDef,
-				hasExplicit: typePresent,
+				idx:      len(out),
+				defField: defField,
+				rawDef:   rawDef,
+				hasDef:   hasDef,
 			}
 			out = append(out, normalizeTemplateParamForRead(TemplateParam{
 				Key:          key,

@@ -226,12 +226,10 @@ export function DiffViewer({
   before,
   after,
   language = 'text',
-  fill,
 }: {
   before: string
   after: string
   language?: CodeLanguage
-  fill?: boolean
 }) {
   const [wide, setWide] = useState(() => window.matchMedia('(min-width: 1200px)').matches)
   useEffect(() => {
@@ -245,7 +243,6 @@ export function DiffViewer({
       className={[
         'relative flex min-h-0 flex-col overflow-hidden rounded-md border border-border-strong bg-card',
         'border-border bg-muted',
-        fill ? s.fill : '',
       ].join(' ')}
       style={{ minHeight: 240 }}
     >
@@ -253,23 +250,5 @@ export function DiffViewer({
         <DiffImpl before={before} after={after} language={language} sideBySide={wide} />
       </Suspense>
     </div>
-  )
-}
-
-/** 代码块：命令、短片段（不用编辑器），右上角复制。 */
-export function CodeBlock({ children, copyText }: { children: string; copyText?: string }) {
-  const copy = useCopy()
-  return (
-    <pre className="relative m-0 whitespace-pre-wrap rounded-md border bg-muted px-3 py-2 font-mono text-xs [overflow-wrap:anywhere]">
-      {children}
-      <span className="absolute right-1 top-1">
-        <IconButton
-          size="sm"
-          label={msg.common.copy}
-          icon={<Copy aria-hidden />}
-          onClick={() => void copy(copyText ?? children)}
-        />
-      </span>
-    </pre>
   )
 }

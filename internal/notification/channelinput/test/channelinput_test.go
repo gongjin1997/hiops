@@ -748,10 +748,10 @@ func TestAvailabilityAndErrorDistinction(t *testing.T) {
 		HasURL:   true,
 	}
 
-	if avail := channelinput.EvaluateTestable(ready); !avail.Available || avail.Code != "" || avail.Err() != nil {
+	if avail := channelinput.EvaluateTestable(ready); !avail.Available || avail.Code != "" {
 		t.Fatalf("expected ready channel testable, got %+v", avail)
 	}
-	if avail := channelinput.EvaluateAvailability(ready, channelinput.PurposeAlert); !avail.Available || avail.Err() != nil {
+	if avail := channelinput.EvaluateAvailability(ready, channelinput.PurposeAlert); !avail.Available {
 		t.Fatalf("expected alert available, got %+v", avail)
 	}
 
@@ -759,9 +759,6 @@ func TestAvailabilityAndErrorDistinction(t *testing.T) {
 	mismatch := channelinput.EvaluateAvailability(ready, channelinput.PurposeTask)
 	if mismatch.Available || mismatch.Code != channelinput.CodePurposeMismatch || mismatch.Reason == "" {
 		t.Fatalf("expected purpose_mismatch, got %+v", mismatch)
-	}
-	if !errors.Is(mismatch.Err(), channelinput.ErrChannelUnavailable) {
-		t.Fatalf("expected ErrChannelUnavailable, got %v", mismatch.Err())
 	}
 
 	// Invalid or empty purpose also unavailable
@@ -820,7 +817,6 @@ func TestAvailabilityAndErrorDistinction(t *testing.T) {
 
 	// Pairwise error distinction: duplicate name vs revision conflict vs unavailable vs field errors
 	_, fieldErr := channelinput.ParsePurpose("")
-	unavailErr := mismatch.Err()
 	revErr := channelinput.CheckRevision(1, 2)
 	dupErr := channelinput.ErrDuplicateName
 
@@ -830,6 +826,7 @@ func TestAvailabilityAndErrorDistinction(t *testing.T) {
 	if errors.Is(revErr, channelinput.ErrDuplicateName) || errors.Is(revErr, channelinput.ErrChannelUnavailable) {
 		t.Fatalf("ErrRevisionConflict must be distinct from duplicate/unavailable errors")
 	}
+	unavailErr := channelinput.ErrChannelUnavailable
 	if errors.Is(unavailErr, channelinput.ErrDuplicateName) || errors.Is(unavailErr, channelinput.ErrRevisionConflict) {
 		t.Fatalf("ErrChannelUnavailable must be distinct from duplicate/revision errors")
 	}

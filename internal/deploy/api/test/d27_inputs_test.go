@@ -19,8 +19,8 @@ import (
 	"hiops/internal/deploy/contract"
 	"hiops/internal/httpx"
 	"hiops/internal/openapi"
-	"hiops/internal/software"
 	"hiops/internal/store"
+	"hiops/internal/testkit"
 	"hiops/internal/testkit/sampleproduct"
 )
 
@@ -239,7 +239,7 @@ func TestD27LegacyTemplateAndExecutionInputsPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tx.Rollback()
-	if err := contract.SaveTemplateAttachment(t.Context(), tx, h.EnvID, "approved.txt", "approved.txt", []byte(contents), "sample"); err != nil {
+	if err := testkit.SeedTemplateAttachment(t.Context(), tx, h.EnvID, "approved.txt", "approved.txt", []byte(contents), "sample"); err != nil {
 		t.Fatal(err)
 	}
 	if err := tx.Commit(); err != nil {
@@ -411,10 +411,10 @@ func TestD27RegisteredScriptAndFileDispatchInputsPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tx.Rollback()
-	if err = contract.SaveTemplateAttachment(t.Context(), tx, h.EnvID, "text-asset", "sample.txt", []byte("sample text"), "fixture"); err != nil {
+	if err = testkit.SeedTemplateAttachment(t.Context(), tx, h.EnvID, "text-asset", "sample.txt", []byte("sample text"), "fixture"); err != nil {
 		t.Fatal(err)
 	}
-	if err = contract.SaveTemplateAttachment(t.Context(), tx, "foreign", "foreign-asset", "other.txt", []byte("other"), "fixture"); err != nil {
+	if err = testkit.SeedTemplateAttachment(t.Context(), tx, "foreign", "foreign-asset", "other.txt", []byte("other"), "fixture"); err != nil {
 		t.Fatal(err)
 	}
 	if err = tx.Commit(); err != nil {
@@ -593,7 +593,7 @@ func seedRepositoryFile(t *testing.T, h *sampleproduct.ClusterHarness, id, sourc
 	if source == "ManualUpload" {
 		key = "/" + key
 	}
-	if err := software.NewStore(db).SaveFile(t.Context(), software.File{ID: id, Name: id + ".txt", AppID: app, URL: key, Source: source}); err != nil {
+	if err := testkit.SeedRepositoryFile(t.Context(), db, app, id, id+".txt", source, key); err != nil {
 		t.Fatal(err)
 	}
 	writeFixture(t, db, `INSERT INTO software_transfer_files(appid,pathname,contents,sha256,owner_id)

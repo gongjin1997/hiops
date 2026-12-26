@@ -20,13 +20,14 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/lib/pq"
 	"hiops/internal/audit"
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
 	"hiops/internal/iam/perm"
 	"hiops/internal/outbound"
 	"hiops/internal/store"
+
+	"github.com/lib/pq"
 )
 
 var gatewaySlug = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$`)
@@ -67,7 +68,6 @@ type NativeService struct {
 	DB     *sql.DB
 	Routes *httpx.RouteRegistry
 
-	Upstreams        map[string]*url.URL
 	DefaultUpstreams func(ctx context.Context, envID string) map[string]*url.URL
 	TLSConfig        *tls.Config
 	Client           *http.Client
@@ -77,9 +77,9 @@ type NativeService struct {
 
 func (s *NativeService) fallbackUpstreams(ctx context.Context, envID string) map[string]*url.URL {
 	if s.DefaultUpstreams == nil {
-		return s.Upstreams
+		return nil
 	}
-	return mergeFallbackUpstreams(s.Upstreams, s.DefaultUpstreams(ctx, envID))
+	return s.DefaultUpstreams(ctx, envID)
 }
 
 func validGatewayLabel(v string) bool { return strings.TrimSpace(v) != "" && len(v) <= 150 }
@@ -212,34 +212,6 @@ type RuleAuthInput struct {
 	NeedAuthorize       bool     `json:"needAuthorize" label:"开启调用授权" desc:"开启后仅下方已授权应用或服务账号可调用该接口；关闭时本环境成员可直接调用"`
 	AuthAppIDs          []string `json:"authAppIds" label:"已授权应用" desc:"允许调用该接口的应用标识列表，最多 200 项，重复项会自动去重"`
 	AuthServiceAccounts []string `json:"authServiceAccounts" label:"已授权服务账号" desc:"允许调用该接口的服务账号标识列表，最多 200 项，重复项会自动去重"`
-}
-
-func ParseUpstreams(raw string) (map[string]*url.URL, error) {
-	out := map[string]*url.URL{}
-	if raw == "" {
-		return out, nil
-	}
-	var entries map[string]string
-	if e := json.Unmarshal([]byte(raw), &entries); e != nil {
-		return nil, errors.New("上游服务配置应为别名和固定地址组成的 JSON 对象")
-	}
-	for k, v := range entries {
-		u, e := url.Parse(v)
-		if e != nil || !gatewaySlug.MatchString(k) || !validPlatformUpstreamURL(u) || u.RawQuery != "" || u.RawPath != "" || strings.Contains(u.Path, "..") {
-			return nil, errors.New("上游服务需要有效别名与固定 HTTPS 地址，平台级支持本机回环 HTTP")
-		}
-		out[k] = u
-	}
-	return out, nil
-}
-
-// validPlatformUpstreamURL allows HTTPS and loopback HTTP solely for platform-level
-// upstream registrations (startup options and system integrations).
-func validPlatformUpstreamURL(u *url.URL) bool {
-	if u.User != nil || u.Host == "" || u.Fragment != "" {
-		return false
-	}
-	return u.Scheme == "https" || u.Scheme == "http" && (u.Hostname() == "127.0.0.1" || u.Hostname() == "localhost" || u.Hostname() == "::1")
 }
 
 // validEnvUpstreamURL restricts environment-level gateway upstreams strictly to HTTPS (问题 24c).
@@ -1790,11 +1762,11 @@ ORDER BY (id=$1) DESC LIMIT 1`, ruleRef).Scan(
 		dest.RawPath = ""
 
 		if rule.IsLimit {
-			rej, err := WithTx(tx).ReserveRateLimitTx(ctx, rule.ID, a.ID, rule.PerMinute, rule.PerHour, rule.PerDay)
+			rejected, err := WithTx(tx).ReserveRateLimitTx(ctx, rule.ID, a.ID, rule.PerMinute, rule.PerHour, rule.PerDay)
 			if err != nil {
 				return err
 			}
-			if rej != nil {
+			if rejected {
 				rateLimited = true
 				return nil
 			}
@@ -1938,9 +1910,6 @@ func (s *NativeService) callGateway(ctx context.Context, method, dest, call stri
 		client = outbound.NewClient(nil, outbound.Purpose{
 			Name:            "gateway-upstream",
 			PlatformPurpose: "gateway_upstream",
-			RegisteredFunc: func(c context.Context) []string {
-				return RegisteredUpstreamEndpoints(c, nil, s.Upstreams)
-			},
 		}, effTimeout, opts...)
 	}
 	res, e := client.Do(req)

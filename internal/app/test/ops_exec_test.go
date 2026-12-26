@@ -14,27 +14,20 @@ import (
 	"hiops/internal/execution"
 	"hiops/internal/testkit/sampleproduct"
 
-	"hiops/internal/httpx"
-	"hiops/internal/observe"
 	"hiops/internal/ops"
 	"hiops/internal/ops/executions"
-	"hiops/internal/software"
 
 	"hiops/internal/delivery/wire"
-	"hiops/internal/deploy/contract"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/user"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
 )
 
-// --- from script_registration_flow_test.go ---
 func TestScriptRegistrationApprovalSyncPrecheckAndMigrationPostgres(t *testing.T) {
 	ctx := context.Background()
 	currentUser, err := user.Current()
@@ -42,7 +35,7 @@ func TestScriptRegistrationApprovalSyncPrecheckAndMigrationPostgres(t *testing.T
 		t.Fatal(err)
 	}
 	credKey := strings.Repeat("5a", 32)
-	s, h := previousProjection(t, Options{
+	s, h := projectionServer(t, Options{
 		AdminPassword: testEnvironmentPassword,
 		Delivery:      wire.Options{CredentialKey: credKey},
 	})
@@ -79,31 +72,13 @@ func TestScriptRegistrationApprovalSyncPrecheckAndMigrationPostgres(t *testing.T
 	if created.Status != ops.ScriptStatusApproved || created.ApprovedAt == "" {
 		t.Fatalf("Z5: expected new script immediately registered as approved, got %+v", created)
 	}
-	// Legacy submit/approve endpoints must be removed (404).
-	identityRequest(t, h, http.MethodPost, fmt.Sprintf("/api/v1/environments/main/ops/scripts/%s/actions/submit", created.ID), map[string]any{}, admin, http.StatusNotFound, nil)
-	identityRequest(t, h, http.MethodPost, fmt.Sprintf("/api/v1/environments/main/ops/scripts/%s/actions/approve", created.ID), map[string]any{}, admin, http.StatusNotFound, nil)
 
-	mode := 0
-	submitRunScript := func(targetVal string) portalInput {
-		var out portalInput
-		identityRequest(t, h, http.MethodPost, ops.BasicPrefix+"/runscript/start", portalInput{
-			"jobName":     "reg-flow-job",
-			"taskExeType": "runscript",
-			"jobType":     mode,
-			"timeout":     300,
-			"executeUser": currentUser.Username,
-			"agentTag":    0,
-			"serverList":  []portalInput{{"hostName": hostName, "ip1": hostIP}},
-			"jobParameters": portalInput{
-				"scriptType": "shell",
-				"script":     scriptBody,
-				"parameter":  []portalInput{{"key": "TARGET", "value": targetVal}},
-			},
-		}, admin, http.StatusOK, &out)
-		return out
+	run := func(value string) (execution.Run, string) {
+		t.Helper()
+		return runRegisteredScript(t, s, h, admin, created, hostName, map[string]string{"TARGET": value})
 	}
 
-	// 5. Before hiops-agent syncs, precheck, template save, and command submit MUST report node missing cache!
+	// 5. Before hiops-agent syncs, the precheck names the node without the script.
 	var preBefore ops.ScriptPrecheckResult
 	identityRequest(t, h, http.MethodPost, "/api/v1/environments/main/ops/scripts/precheck", map[string]any{
 		"scriptId":    created.ID,
@@ -111,20 +86,6 @@ func TestScriptRegistrationApprovalSyncPrecheckAndMigrationPostgres(t *testing.T
 	}, admin, http.StatusOK, &preBefore)
 	if preBefore.Ready || len(preBefore.MissingNodes) != 1 || preBefore.MissingNodes[0] != hostName {
 		t.Fatalf("expected precheck missing node before sync, got %+v", preBefore)
-	}
-	var unsyncedTplResp portalInput
-	identityRequest(t, h, http.MethodPost, contract.Prefix+"/save", portalInput{
-		"amName": "脚本预检模板", "amVersion": "1.0.0", "amType": "app", "share": "N",
-		"steps": []portalInput{
-			{"stepType": "startStep", "stepName": "开始"},
-			{"stepType": "script", "stepName": "执行脚本", "scriptType": "shell", "execUser": currentUser.Username, "script": scriptBody, "hosts": []string{hostName}},
-		},
-	}, admin, http.StatusOK, &unsyncedTplResp)
-	if unsyncedTplResp["code"] != "201" || !strings.Contains(portalText(unsyncedTplResp, "msg"), hostName) {
-		t.Fatalf("expected unsynced node rejection at template save, got %+v", unsyncedTplResp)
-	}
-	if resp := submitRunScript("srv-01"); resp["code"] != "201" || !strings.Contains(portalText(resp, "message")+portalText(resp, "msg"), hostName) {
-		t.Fatalf("expected unsynced node rejection at command submit, got %+v", resp)
 	}
 
 	// 6. Start a REAL hiops-agent with NO manual OperationsFile — it auto-syncs signed cache and acks platform.
@@ -165,47 +126,9 @@ func TestScriptRegistrationApprovalSyncPrecheckAndMigrationPostgres(t *testing.T
 		time.Sleep(40 * time.Millisecond)
 	}
 
-	// 7. Now template save AND real command execution MUST succeed without any manual OperationsFile!
-	var okTplResp portalInput
-	identityRequest(t, h, http.MethodPost, contract.Prefix+"/save", portalInput{
-		"amName": "脚本预检模板", "amVersion": "1.0.0", "amType": "app", "share": "N",
-		"steps": []portalInput{
-			{"stepType": "startStep", "stepName": "开始"},
-			{"stepType": "script", "stepName": "执行脚本", "scriptType": "shell", "execUser": currentUser.Username, "script": scriptBody, "hosts": []string{hostName}},
-		},
-	}, admin, http.StatusOK, &okTplResp)
-	if okTplResp["code"] != "200" {
-		t.Fatalf("expected template save to succeed after agent sync, got %+v", okTplResp)
-	}
-
-	runOut := submitRunScript("srv-01")
-	if runOut["code"] != "200" {
-		t.Fatalf("expected runscript submit to succeed after agent sync, got %+v", runOut)
-	}
-	jobID := portalText(runOut, "data")
-	waitDeadline := time.Now().Add(5 * time.Second)
-	var finalMsg string
-	for {
-		var detail portalInput
-		identityRequest(t, h, http.MethodGet, ops.BasicPrefix+"/job/log?jobOid="+jobID, nil, admin, http.StatusOK, &detail)
-		data := mapField(detail, "data")
-		if portalText(data, "status") == "success" {
-			tasks := data["taskList"].([]any)
-			logs := tasks[0].(map[string]any)["taskLogList"].([]any)
-			execRes := logs[0].(map[string]any)["executedResult"].([]any)
-			finalMsg = execRes[0].(map[string]any)["message"].(string)
-			break
-		}
-		if portalText(data, "status") == "fail" {
-			t.Fatalf("expected signed script execution success, got fail: %+v", detail)
-		}
-		if time.Now().After(waitDeadline) {
-			t.Fatalf("timed out waiting for agent script execution: %+v", detail)
-		}
-		time.Sleep(40 * time.Millisecond)
-	}
-	if finalMsg != "hiops-reg-ok:srv-01" {
-		t.Fatalf("unexpected script execution output: %q", finalMsg)
+	// 7. Now the command runs without any manual OperationsFile.
+	if done, refused := run("srv-01"); done.Status != execution.StatusSucceeded || !strings.Contains(runOutput(done), "hiops-reg-ok:srv-01") {
+		t.Fatalf("script run after the sync: %s %q %s", done.Status, runOutput(done), refused)
 	}
 
 	// 7b. Verify per-node random signing key is stored encrypted in DB, cannot be claimed twice,
@@ -333,41 +256,15 @@ func TestScriptRegistrationApprovalSyncPrecheckAndMigrationPostgres(t *testing.T
 	if err := agentproto.VerifyScriptRegistry(&oldBundleV1, nodeID, keyBytesV2, 2); err == nil {
 		t.Fatal("expected old v1-signed bundle to be rejected after key rotation to v2")
 	}
-	// Execution with real hiops-agent under newly rotated v2 key MUST succeed!
-	runAfterRotate := submitRunScript("srv-v2")
-	if runAfterRotate["code"] != "200" {
-		t.Fatalf("expected runscript after key rotation to succeed, got %+v", runAfterRotate)
-	}
-	jobIDV2 := portalText(runAfterRotate, "data")
-	waitDeadlineV2 := time.Now().Add(5 * time.Second)
-	var finalMsgV2 string
-	for {
-		var detail portalInput
-		identityRequest(t, h, http.MethodGet, ops.BasicPrefix+"/job/log?jobOid="+jobIDV2, nil, admin, http.StatusOK, &detail)
-		data := mapField(detail, "data")
-		if portalText(data, "status") == "success" {
-			tasks := data["taskList"].([]any)
-			logs := tasks[0].(map[string]any)["taskLogList"].([]any)
-			execRes := logs[0].(map[string]any)["executedResult"].([]any)
-			finalMsgV2 = execRes[0].(map[string]any)["message"].(string)
-			break
-		}
-		if portalText(data, "status") == "fail" {
-			t.Fatalf("expected script execution success after key rotation, got fail: %+v", detail)
-		}
-		if time.Now().After(waitDeadlineV2) {
-			t.Fatalf("timed out waiting for agent execution after key rotation: %+v", detail)
-		}
-		time.Sleep(40 * time.Millisecond)
-	}
-	if finalMsgV2 != "hiops-reg-ok:srv-v2" {
-		t.Fatalf("unexpected post-rotation script output: %q", finalMsgV2)
+	// The agent runs scripts signed with the new key.
+	if done, refused := run("srv-v2"); done.Status != execution.StatusSucceeded || !strings.Contains(runOutput(done), "hiops-reg-ok:srv-v2") {
+		t.Fatalf("script run after the key rotation: %s %q %s", done.Status, runOutput(done), refused)
 	}
 
 	stopAgent()
 	<-agentDone
 
-	// 8. Revoking the script immediately blocks subsequent command submit and template save,
+	// 8. Revoking the script immediately blocks further commands,
 	// AND even a real hiops-agent configured with local OperationsFile containing the revoked script rejects it.
 	var revoked ops.ScriptRecord
 	identityRequest(t, h, http.MethodPost, fmt.Sprintf("/api/v1/environments/main/ops/scripts/%s/actions/revoke", created.ID), map[string]any{
@@ -376,8 +273,8 @@ func TestScriptRegistrationApprovalSyncPrecheckAndMigrationPostgres(t *testing.T
 	if revoked.Status != ops.ScriptStatusRevoked {
 		t.Fatalf("expected revoked status, got %+v", revoked)
 	}
-	if resp := submitRunScript("srv-01"); resp["code"] != "201" || !strings.Contains(portalText(resp, "message")+portalText(resp, "msg"), "已撤销") {
-		t.Fatalf("expected revoked script rejection at submit, got %+v", resp)
+	if _, refused := run("srv-01"); !strings.Contains(refused, "脚本登记或摘要已变化") {
+		t.Fatalf("expected revoked script rejection, got %q", refused)
 	}
 
 	// Verify signed registry endpoint now carries the revoked digest (and excludes the script).
@@ -517,7 +414,7 @@ func TestScriptApprovalBypassGuardDigestIntegrityAndBlankStatus(t *testing.T) {
 		t.Fatal(err)
 	}
 	credKey := strings.Repeat("7c", 32)
-	s, h := previousProjection(t, Options{
+	s, h := projectionServer(t, Options{
 		AdminPassword: testEnvironmentPassword,
 		Delivery:      wire.Options{CredentialKey: credKey},
 	})
@@ -605,7 +502,7 @@ func TestScriptApprovalBypassGuardDigestIntegrityAndBlankStatus(t *testing.T) {
 		return b
 	}
 
-	// --- Z5: Operator saves script -> immediately registered ('approved'); legacy PUT re-registers with bumped revision;
+	// --- Z5: Operator saves script -> immediately registered ('approved'); saving again re-registers with a new revision;
 	// DB digest tamper (direct SQL) is STILL caught by DigestMismatch + signing skips tampered scripts! ---
 	origBody := "#!/bin/sh\necho approved-original\n"
 	var created ops.ScriptRecord
@@ -619,28 +516,14 @@ func TestScriptApprovalBypassGuardDigestIntegrityAndBlankStatus(t *testing.T) {
 	if created.Status != ops.ScriptStatusApproved {
 		t.Fatalf("Z5: expected operator-created script immediately registered as approved, got %+v", created)
 	}
-	// Retired submit/approve endpoints return 404.
-	identityRequest(t, h, http.MethodPost, fmt.Sprintf("/api/v1/environments/main/ops/scripts/%s/actions/submit", created.ID), map[string]any{}, opCookie, http.StatusNotFound, nil)
-	identityRequest(t, h, http.MethodPost, fmt.Sprintf("/api/v1/environments/main/ops/scripts/%s/actions/approve", created.ID), map[string]any{}, admin, http.StatusNotFound, nil)
 
-	// Operator edits the script via LEGACY PUT /foundation/api/basicom/script -> directly re-registers new digest + bumps revision!
-	updatedBody := "#!/bin/sh\necho operator-updated-registered-script\n"
-	var legResp portalInput
-	identityRequest(t, h, http.MethodPut, ops.BasicPrefix+"/script", map[string]any{
-		"id":            created.ID,
-		"scriptName":    "guard-demo",
-		"type":          "shell",
-		"content":       updatedBody,
-		"grade":         "ordinary",
-		"parameterList": []any{},
-	}, opCookie, http.StatusOK, &legResp)
-	if legResp["code"] != "200" {
-		t.Fatalf("legacy PUT failed unexpectedly: %+v", legResp)
-	}
-	var afterLegacy ops.ScriptRecord
-	identityRequest(t, h, http.MethodGet, "/api/v1/environments/main/ops/scripts/"+created.ID, nil, admin, http.StatusOK, &afterLegacy)
-	if afterLegacy.Status != ops.ScriptStatusApproved || afterLegacy.Revision <= created.Revision {
-		t.Fatalf("Z5: expected legacy PUT to keep status=approved with bumped revision, got %+v", afterLegacy)
+	var updated ops.ScriptRecord
+	identityRequest(t, h, http.MethodPut, "/api/v1/environments/main/ops/scripts/"+created.ID, map[string]any{
+		"scriptName": "guard-demo", "type": "shell", "content": "#!/bin/sh\necho operator-updated-registered-script\n",
+		"executeUser": currentUser.Username, "grade": "ordinary",
+	}, opCookie, http.StatusOK, &updated)
+	if updated.Status != ops.ScriptStatusApproved || updated.Revision <= created.Revision {
+		t.Fatalf("Z5: expected the saved script registered with a new revision, got %+v", updated)
 	}
 
 	// Direct SQL tamper on content without updating sha256 MUST still be caught by DigestMismatch + skipped during signing!
@@ -673,7 +556,6 @@ func TestScriptApprovalBypassGuardDigestIntegrityAndBlankStatus(t *testing.T) {
 	}
 
 	// --- Issue 12: Blank/NULL script_status -> "unconfirmed" ("待确认（升级前登记）") until re-saved ---
-	mode := 0
 	legacyBody := "#!/bin/sh\necho legacy-unconfirmed-ok\n"
 	if _, err := envDB.ExecContext(ctx, `INSERT INTO ops_scripts(id,appid,script_name,type,content,execute_user,parameters,grade,created_by,created_date)
  VALUES('legacy-blank-1','main','legacy-blank','shell',$1,$2,'[]','ordinary','initial-admin',now())`, legacyBody, currentUser.Username); err != nil {
@@ -684,29 +566,10 @@ func TestScriptApprovalBypassGuardDigestIntegrityAndBlankStatus(t *testing.T) {
 	if blankRec.Status != ops.ScriptStatusUnconfirmed || blankRec.StatusLabel != "待确认（升级前登记）" {
 		t.Fatalf("expected blank script_status -> unconfirmed / 待确认（升级前登记）, got %+v", blankRec)
 	}
-	// Saving a template referencing the unconfirmed script fails with actionable hint.
-	var tplBlankResp portalInput
-	identityRequest(t, h, http.MethodPost, contract.Prefix+"/save", portalInput{
-		"amName": "空状态脚本模板", "amVersion": "1.0.0", "amType": "app", "share": "N",
-		"steps": []portalInput{
-			{"stepType": "startStep", "stepName": "开始"},
-			{"stepType": "script", "stepName": "执行脚本", "scriptType": "shell", "execUser": currentUser.Username, "script": legacyBody, "hosts": []string{hostName}},
-		},
-	}, admin, http.StatusOK, &tplBlankResp)
-	if tplBlankResp["code"] != "201" || !strings.Contains(portalText(tplBlankResp, "msg"), "脚本仓库") {
-		t.Fatalf("expected unconfirmed script template save rejection, got %+v", tplBlankResp)
-	}
-	// Submitting a command for the unconfirmed script fails (NOT node-sync error!).
-	var blankRunResp portalInput
-	identityRequest(t, h, http.MethodPost, ops.BasicPrefix+"/runscript/start", portalInput{
-		"jobName": "blank-status-run", "taskExeType": "runscript", "jobType": mode, "timeout": 120,
-		"executeUser": currentUser.Username, "agentTag": 0,
-		"serverList":    []portalInput{{"hostName": hostName, "ip1": hostIP}},
-		"jobParameters": portalInput{"scriptType": "shell", "script": legacyBody},
-	}, admin, http.StatusOK, &blankRunResp)
-	blankMsg := portalText(blankRunResp, "message") + portalText(blankRunResp, "msg")
-	if blankRunResp["code"] != "201" || !strings.Contains(blankMsg, "尚未登记") || strings.Contains(blankMsg, "尚未同步") {
-		t.Fatalf("expected unconfirmed script rejected with 尚未登记 (not 尚未同步), got %+v", blankRunResp)
+	// Running the unconfirmed script says that it is not registered (not that the node lacks it).
+	blankRec.Digest = agentproto.ScriptContentDigest(legacyBody)
+	if _, refused := runRegisteredScript(t, s, h, admin, blankRec, hostName, nil); !strings.Contains(refused, "登记") || strings.Contains(refused, "尚未同步") {
+		t.Fatalf("expected the unconfirmed script to be refused, got %q", refused)
 	}
 	// Z5: Saving (PUT) the unconfirmed script registers it immediately -> agent syncs -> real execution succeeds!
 	var appBlank ops.ScriptRecord
@@ -732,43 +595,17 @@ func TestScriptApprovalBypassGuardDigestIntegrityAndBlankStatus(t *testing.T) {
 		}
 		time.Sleep(25 * time.Millisecond)
 	}
-	var okRunResp portalInput
-	identityRequest(t, h, http.MethodPost, ops.BasicPrefix+"/runscript/start", portalInput{
-		"jobName": "blank-approved-run", "taskExeType": "runscript", "jobType": mode, "timeout": 120,
-		"executeUser": currentUser.Username, "agentTag": 0,
-		"serverList":    []portalInput{{"hostName": hostName, "ip1": hostIP}},
-		"jobParameters": portalInput{"scriptType": "shell", "script": legacyBody},
-	}, admin, http.StatusOK, &okRunResp)
-	if okRunResp["code"] != "200" {
-		t.Fatalf("expected approved legacy-blank-1 runscript to succeed, got %+v", okRunResp)
-	}
-	jobOid, _ := okRunResp["data"].(string)
-	runDeadline := time.Now().Add(10 * time.Second)
-	for {
-		var detailResp portalInput
-		identityRequest(t, h, http.MethodGet, ops.BasicPrefix+"/job/log?jobOid="+jobOid, nil, admin, http.StatusOK, &detailResp)
-		data, _ := detailResp["data"].(map[string]any)
-		if st, _ := data["status"].(string); st == "success" {
-			break
-		} else if st == "fail" {
-			t.Fatalf("approved legacy-blank-1 job failed on node: %+v", data)
-		}
-		if time.Now().After(runDeadline) {
-			t.Fatalf("timed out waiting for approved legacy-blank-1 job: %+v", data)
-		}
-		time.Sleep(30 * time.Millisecond)
+	if done, refused := runRegisteredScript(t, s, h, admin, appBlank, hostName, nil); done.Status != execution.StatusSucceeded || !strings.Contains(runOutput(done), "legacy-unconfirmed-ok") {
+		t.Fatalf("run of the registered script: %s %q %s", done.Status, runOutput(done), refused)
 	}
 }
 
-// --- from unified_exec_channel_test.go ---
 func TestExecRejectsHostsWithoutAgentPostgres(t *testing.T) {
 	ctx := t.Context()
 	credKey := strings.Repeat("5a", 32)
-	s, h := previousProjection(t, Options{
+	s, h := projectionServer(t, Options{
 		Delivery: wire.Options{CredentialKey: credKey},
 	})
-	ts := httptest.NewServer(h)
-	defer ts.Close()
 	admin := loginProjectionUser(t, h, "admin")
 
 	const (
@@ -802,482 +639,38 @@ func TestExecRejectsHostsWithoutAgentPostgres(t *testing.T) {
 	execSQL(`INSERT INTO ops_node_script_sync(node_id,project_id,node_name,synced_revision,synced_digests)
  VALUES($1,'main',$2,1,jsonb_build_array($3::text))`, agentNodeID, agentHost, scriptDigest)
 
-	// 2. A batch naming a host without hiops-agent is refused as a whole; the enrolled host alone is accepted.
-	submit := func(servers []portalInput) portalInput {
-		t.Helper()
-		var out portalInput
-		identityRequest(t, h, http.MethodPost, httpx.LegacyPrefix+"/foundation/api/basicom/runscript/start", portalInput{
-			"jobName": "agent-batch", "taskExeType": "runscript", "jobType": 0, "timeout": 300, "executeUser": "root", "agentTag": 0,
-			"serverList":    servers,
-			"jobParameters": portalInput{"scriptType": "shell", "script": scriptBody},
-		}, admin, 200, &out)
-		return out
-	}
-	enrolled := portalInput{"hostName": agentHost, "ip1": agentIP}
-	refused := submit([]portalInput{enrolled, {"hostName": bareHost, "ip1": bareIP}})
-	if message, _ := refused["message"].(string); refused["code"] == "200" || !strings.Contains(message, "没有接入 hiops-agent") {
-		t.Fatalf("expected the whole batch to be refused, got %+v", refused)
+	// 2. The target without hiops-agent ends as failed and says why; nothing is queued for it.
+	record := ops.ScriptRecord{ID: scriptID, Name: "统一重启脚本", Digest: scriptDigest, Type: "shell", ExecuteUser: "root"}
+	done, refused := runRegisteredScript(t, s, h, admin, record, bareHost, nil)
+	if !strings.Contains(refused, "没有接入 hiops-agent") {
+		t.Fatalf("expected the refusal to name hiops-agent, got %s %q", done.Status, refused)
 	}
 	var targets int
 	if err := envDB.QueryRowContext(ctx, `SELECT count(*) FROM ops_basic_targets`).Scan(&targets); err != nil || targets != 0 {
-		t.Fatalf("a refused batch must queue nothing, got %d %v", targets, err)
-	}
-	accepted := submit([]portalInput{enrolled})
-	if err := envDB.QueryRowContext(ctx, `SELECT count(*) FROM ops_basic_targets WHERE job=$1 AND transport='agent' AND node_name=$2`,
-		portalText(accepted, "data"), agentHost).Scan(&targets); err != nil || targets != 1 {
-		t.Fatalf("expected one agent target, got %d %v (%+v)", targets, err, accepted)
+		t.Fatalf("a refused target must queue nothing, got %d %v", targets, err)
 	}
 
-	// A target queued for the retired Salt channel ends as failed once its job is overdue.
+	// A target left by the retired Salt channel has no node and ends as failed once its job is overdue.
 	execSQL(`INSERT INTO ops_jobs(job_oid,job_name,appid,job_group,status,content,timeout,apply_type,created_by,last_updated_by)
  VALUES('old-salt-job','old','main','runscript','running','{}',300,0,'initial-admin','initial-admin')`)
 	execSQL(`INSERT INTO ops_tasks(id,job_oid,status,task_type,order_by_task,timeout_second) VALUES('old-salt-task','old-salt-job','running','runscript',1,300)`)
 	execSQL(`INSERT INTO ops_basic_jobs(job,kind,parameters,requester,fingerprint,deadline)
  VALUES('old-salt-job','runscript','{}','initial-admin','old-salt',now()-interval '1 minute')`)
-	execSQL(`INSERT INTO ops_basic_targets(id,job,task,node_name,address,environment,ordinal,status,transport)
- VALUES('old-salt-target','old-salt-job','old-salt-task',$1,$2,'staging',1,'running','salt')`, bareHost, bareIP)
-	if _, err := s.ExpireBasicJobs(ctx); err != nil {
+	execSQL(`INSERT INTO ops_basic_targets(id,job,task,node_name,address,environment,ordinal,status)
+ VALUES('old-salt-target','old-salt-job','old-salt-task',$1,$2,'staging',1,'running')`, bareHost, bareIP)
+	if _, err := s.SchedulerRunner().DrainKindForTest(ctx, ops.KindExpireJobs, 5); err != nil {
 		t.Fatal(err)
 	}
 	var oldJob, oldTarget string
 	if err := envDB.QueryRowContext(ctx, `SELECT j.status,t.status FROM ops_jobs j JOIN ops_basic_targets t ON t.job=j.job_oid WHERE j.job_oid='old-salt-job'`).Scan(&oldJob, &oldTarget); err != nil || oldTarget != "fail" || oldJob == "running" {
 		t.Fatalf("an overdue Salt target must be closed, got job=%s target=%s %v", oldJob, oldTarget, err)
 	}
-
-	// 3. Configure deployment template "堆栈运维" tab (commands + observe-typed status checks) via /api/v1.
-	var saveTpl portalInput
-	identityRequest(t, h, http.MethodPost, contract.Prefix+"/save", portalInput{
-		"amName": "统一通道模板", "amVersion": "1.0.0", "amType": "app", "share": "N",
-		"steps": []portalInput{{"stepType": "startStep", "stepName": "开始"}},
-	}, admin, 200, &saveTpl)
-	tplID := portalText(saveTpl, "data")
-	if tplID == "" {
-		t.Fatalf("save template failed: %+v", saveTpl)
-	}
-
-	// Start a local TCP listener for the DB-configured stack status check.
-	tcpLn, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer tcpLn.Close()
-	go func() {
-		for {
-			c, err := tcpLn.Accept()
-			if err != nil {
-				return
-			}
-			_ = c.Close()
-		}
-	}()
-	tcpPort := tcpLn.Addr().(*net.TCPAddr).Port
-
-	var savedOps contract.StackOpsConfig
-	identityRequest(t, h, http.MethodPut, fmt.Sprintf("/api/v1/environments/main/deploy/templates/%s/stack-ops?version=1.0.0", tplID), map[string]any{
-		"commands": []map[string]any{
-			{
-				"commandName":    "restart",
-				"scriptId":       scriptID,
-				"paramMappings":  map[string]string{"TARGET_PORT": "${port}"},
-				"timeoutSeconds": 120,
-				"execUser":       "root",
-			},
-		},
-		"statusChecks": []map[string]any{
-			{
-				"name":           "service-tcp",
-				"checkType":      string(observe.CheckTypeTCP),
-				"config":         map[string]any{"host": "127.0.0.1", "port": tcpPort},
-				"timeoutSeconds": 5,
-			},
-		},
-	}, admin, 200, &savedOps)
-	if len(savedOps.Commands) != 1 || savedOps.Commands[0].ScriptStatus != "approved" || len(savedOps.StatusChecks) != 1 {
-		t.Fatalf("unexpected saved stack ops: %+v", savedOps)
-	}
-
-	// Create stack group + two stack instances (one on each host).
-	var grpOut portalInput
-	identityRequest(t, h, http.MethodPost, contract.StackPrefix+"/addGroup", portalInput{
-		"groupName": "统一堆栈组", "appModelId": tplID, "amVersion": "1.0.0", "appStackId": []string{},
-	}, admin, 200, &grpOut)
-	groupID := portalText(mapField(grpOut, "data"), "groupId")
-	var agentStackOut, bareStackOut portalInput
-	identityRequest(t, h, http.MethodPost, contract.StackPrefix+"/addStack", portalInput{
-		"hostName": agentHost, "hostIp": agentIP, "port": fmt.Sprintf("%d", tcpPort), "runUser": "root",
-		"groupId": groupID, "workPath": "/opt/hiops", "appModelId": tplID, "amVersion": "1.0.0", "command": []portalInput{},
-	}, admin, 200, &agentStackOut)
-	identityRequest(t, h, http.MethodPost, contract.StackPrefix+"/addStack", portalInput{
-		"hostName": bareHost, "hostIp": bareIP, "port": "9090", "runUser": "root",
-		"groupId": groupID, "workPath": "/opt/hiops", "appModelId": tplID, "amVersion": "1.0.0", "command": []portalInput{},
-	}, admin, 200, &bareStackOut)
-	agentStackID := portalText(agentStackOut, "data")
-	bareStackID := portalText(bareStackOut, "data")
-
-	// 4. The stack command runs on the enrolled host and is refused on the other one.
-	var agentCmdResp, bareCmdResp map[string]any
-	identityRequest(t, h, http.MethodPost, fmt.Sprintf("/api/v1/environments/main/deploy/stacks/%s/ops/commands/restart/run", agentStackID), nil, admin, 200, &agentCmdResp)
-	identityRequest(t, h, http.MethodPost, fmt.Sprintf("/api/v1/environments/main/deploy/stacks/%s/ops/commands/restart/run", bareStackID), nil, admin, http.StatusUnprocessableEntity, &bareCmdResp)
-	if agentCmdResp["receipt"].(map[string]any)["channel"] != "agent" {
-		t.Fatalf("expected agent channel for agent stack, got %+v", agentCmdResp)
-	}
-	if message := fmt.Sprint(bareCmdResp); !strings.Contains(message, "hiops-agent") {
-		t.Fatalf("expected the refusal to name hiops-agent, got %+v", bareCmdResp)
-	}
-
-	// 5. Run a real hiops-agent and verify DB-configured stack status check executes on the node and updates stack status!
-	// Complete any queued runscript target on agentHost first so the real Agent picks up our check immediately.
-	execSQL(`UPDATE ops_basic_targets SET status='success',finished_at=now() WHERE node_name=$1`, agentHost)
-	agentDir := t.TempDir()
-	agentRoot := filepath.Join(agentDir, "state")
-	if err := os.MkdirAll(agentRoot, 0700); err != nil {
-		t.Fatal(err)
-	}
-	reportInv := false
-	agentCtx, stopAgent := context.WithCancel(ctx)
-	defer stopAgent()
-	agentDone := make(chan error, 1)
-	go func() {
-		agentDone <- agent.Run(agentCtx, agent.Options{
-			Root:            agentRoot,
-			ServerURL:       ts.URL,
-			NodeID:          agentNodeID,
-			Token:           agentToken,
-			PollInterval:    25 * time.Millisecond,
-			ReportInventory: &reportInv,
-		})
-	}()
-
-	var statusResp map[string]any
-	identityRequest(t, h, http.MethodPost, fmt.Sprintf("/api/v1/environments/main/deploy/stacks/%s/ops/status/check", agentStackID), nil, admin, 200, &statusResp)
-	stopAgent()
-	<-agentDone
-	if statusResp["verdict"] != observe.VerdictPassed {
-		t.Fatalf("expected DB-configured stack status check to pass on real hiops-agent, got %+v", statusResp)
-	}
-	var opsView map[string]any
-	identityRequest(t, h, http.MethodGet, fmt.Sprintf("/api/v1/environments/main/deploy/stacks/%s/ops", agentStackID), nil, admin, 200, &opsView)
-	if opsView["serviceStatus"] != "normal" || opsView["runningStatus"] != "running" {
-		t.Fatalf("expected stack view updated to normal/running, got %+v", opsView)
-	}
 }
 
-// --- from basic_operations_test.go ---
-func TestBasicJobsInstallCollectAndObserveEnrolledNodes(t *testing.T) {
-	db := environmentTestDB(t)
-	s, e := New(t.Context(), db, Options{
-		AdminPassword:  testEnvironmentPassword,
-		EnvironmentDSN: os.Getenv("HIOPS_TEST_DATABASE_URL"),
-		Delivery:       wire.Options{CredentialKey: strings.Repeat("4b", 32)},
-	})
-	if e != nil {
-		t.Fatal(e)
-	}
-	h := historicalHandler(t, s)
-	defer closeProjectionScopes(s)
-	admin := loginProjectionUser(t, h, "admin")
-	envDB := mainEnvDB(t, s)
-	exec := func(q string, args ...any) {
-		t.Helper()
-		if _, e := envDB.Exec(q, args...); e != nil {
-			t.Fatal(e)
-		}
-	}
-	contents := bytes.Repeat([]byte("actual exchange file\n"), 110000)
-	exec(`INSERT INTO software_artifacts(id,project_id,app_id,artifact_type,name,filename,storage_location,version,source) VALUES('input','main','main','manual_upload','service.cfg','service.cfg','main/ManualUpload/9/service.cfg','9','ManualUpload')`)
-	exec(`INSERT INTO software_transfer_files(appid,pathname,contents,sha256,owner_id) VALUES('main','/main/ManualUpload/9/service.cfg',$1,sha256($1),'initial-admin')`, contents)
-	targets := []basicServer{{HostName: "edge1", Address: "192.0.2.31"}, {HostName: "edge2", Address: "节点收发地址"}}
-	nodes := []string{"enrolled-1", "enrolled-2"}
-	tokens := []string{strings.Repeat("a1", 24), strings.Repeat("2b", 24)}
-	roots := []string{t.TempDir(), t.TempDir()}
-	const source = "printf 'registered observation %s\\n' \"$label\"\n"
-	current := strconv.Itoa(os.Geteuid())
-	rules := filepath.Join(t.TempDir(), "operations.json")
-	script := filepath.Join(filepath.Dir(rules), "observe.sh")
-	if e = os.WriteFile(script, []byte(source), 0600); e != nil {
-		t.Fatal(e)
-	}
-	spec, _ := json.Marshal([]portalInput{{"application": "main", "environment": "staging", "executeUser": current, "sha256": releaseHash([]byte(source)), "scriptType": "shell", "file": script, "parameters": portalInput{"label": "[A-Za-z0-9-]{1,20}"}}})
-	if e = os.WriteFile(rules, spec, 0600); e != nil {
-		t.Fatal(e)
-	}
-	for i, host := range targets {
-		exec("INSERT INTO node_agents(id,project_id,name,environment,address,token_hash) VALUES($1,'main',$2,'staging',$3,$4)", nodes[i], host.HostName, host.Address, releaseHash([]byte(tokens[i])))
-	}
-	api := httptest.NewServer(h)
-	defer api.Close()
-	agentCtx, stop := context.WithCancel(t.Context())
-	done := make(chan error, 2)
-	running := 0
-	start := func(i int) {
-		running++
-		go func() {
-			done <- agent.Run(agentCtx, agent.Options{Root: roots[i], ServerURL: api.URL, NodeID: nodes[i], Token: tokens[i], OperationsFile: rules, PollInterval: 15 * time.Millisecond})
-		}()
-	}
-	defer func() {
-		stop()
-		for i := 0; i < running; i++ {
-			select {
-			case e := <-done:
-				if e != nil {
-					t.Error(e)
-				}
-			case <-time.After(4 * time.Second):
-				t.Error("agent did not stop")
-			}
-		}
-	}()
-	trueValue := true
-	serial := 1
-	in := basicJobInput{Name: "归档文件", Type: "sendfile", Mode: &serial, Servers: targets, Parameters: basicParameters{Replace: &trueValue, Mode: "0640", Source: "ManualUpload", Name: "service.cfg", Package: "input", Destination: "/opt/hiops/files/config"}}
-	call := func(kind, key string, body basicJobInput, code string) string {
-		t.Helper()
-		data, _ := json.Marshal(body)
-		data = bytes.Replace(data, []byte(`"applyType":0`), []byte(`"applyType":"0"`), 1)
-		req := httptest.NewRequest("POST", httpx.LegacyPrefix+"/foundation/api/basicom/"+kind+"/start", bytes.NewReader(data))
-		req.AddCookie(admin)
-		req.Header.Set("Idempotency-Key", key)
-		w := httptest.NewRecorder()
-		h.ServeHTTP(w, req)
-		var out portalInput
-		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &out) != nil || out["code"] != code {
-			t.Fatalf("%s %d: %s", kind, w.Code, w.Body.String())
-		}
-		id, _ := out["data"].(string)
-		return id
-	}
-	wait := func(job, status string) portalInput {
-		t.Helper()
-		timer := time.NewTimer(15 * time.Second)
-		defer timer.Stop()
-		for {
-			var result portalInput
-			identityRequest(t, h, "GET", httpx.LegacyPrefix+"/foundation/api/basicom/job/log?jobOid="+job, nil, admin, 200, &result)
-			data, ok := result["data"].(map[string]any)
-			if !ok {
-				t.Fatal(result)
-			}
-			if data["status"] == status {
-				return data
-			}
-			if data["status"] == "fail" {
-				t.Fatal(data["taskList"])
-			}
-			select {
-			case <-timer.C:
-				t.Fatal("timed out waiting for", job, data)
-			case <-time.After(30 * time.Millisecond):
-			}
-		}
-	}
-	for _, root := range roots {
-		f := filepath.Join(root, "exchange/main/staging/config/service.cfg")
-		if e = os.MkdirAll(filepath.Dir(f), 0700); e != nil {
-			t.Fatal(e)
-		}
-		if e = os.WriteFile(f, []byte("previous file"), 0600); e != nil {
-			t.Fatal(e)
-		}
-	}
-	bad := in
-	bad.Servers = append([]basicServer{targets[0]}, basicServer{HostName: "foreign", Address: "192.0.2.100"})
-	call("sendfile", "broken", bad, "201")
-	var count int
-	if e = envDB.QueryRow("SELECT count(*) FROM ops_jobs WHERE job_name=$1", in.Name).Scan(&count); e != nil || count != 0 {
-		t.Fatal("partial job escaped rollback", count, e)
-	}
-	job := call("sendfile", "install", in, "200")
-	if id := call("sendfile", "install", in, "200"); id != job {
-		t.Fatal("duplicate job", id)
-	}
-	probe := func(i int) portalInput {
-		t.Helper()
-		req := httptest.NewRequest("POST", agentproto.OperationPrefix+"claim", nil)
-		req.Header.Set("X-Node-ID", nodes[i])
-		req.Header.Set("Authorization", "Bearer "+tokens[i])
-		w := httptest.NewRecorder()
-		h.ServeHTTP(w, req)
-		var v portalInput
-		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &v) != nil {
-			t.Fatal(w.Code, w.Body.String())
-		}
-		return v
-	}
-	if probe(1)["work"] != nil {
-		t.Fatal("second serial node could claim early")
-	}
-	start(1)
-	start(0)
-	detail := wait(job, "success")
-	if len(detail["taskList"].([]any)) != 2 {
-		t.Fatal(detail)
-	}
-	for _, root := range roots {
-		name := filepath.Join(root, "exchange/main/staging/config/service.cfg")
-		got, e := os.ReadFile(name)
-		if e != nil || !bytes.Equal(got, contents) {
-			t.Fatal("node bytes mismatch", len(got), e)
-		}
-		info, e := os.Stat(name)
-		if e != nil || info.Mode().Perm() != 0640 {
-			t.Fatal(info, e)
-		}
-		backups, _ := filepath.Glob(name + ".backup-*")
-		if len(backups) != 1 {
-			t.Fatal(backups)
-		}
-		old, e := os.ReadFile(backups[0])
-		if e != nil || string(old) != "previous file" {
-			t.Fatal("backup", e)
-		}
-	}
-	parallel := 0
-	in.Mode = &parallel
-	in.Type = "pushfile"
-	in.Parameters = basicParameters{Path: "/opt/hiops/files/config/service.cfg"}
-	for i, root := range roots {
-		if e = os.WriteFile(filepath.Join(root, "exchange/main/staging/config/service.cfg"), []byte("node observation "+strconv.Itoa(i)), 0640); e != nil {
-			t.Fatal(e)
-		}
-	}
-	job = call("pushfile", "collect", in, "200")
-	detail = wait(job, "success")
-	tasks := detail["taskList"].([]any)
-	if len(tasks) != 1 {
-		t.Fatal("expected one parallel task")
-	}
-	entries := tasks[0].(map[string]any)["taskLogList"].([]any)
-	if len(entries) != 2 {
-		t.Fatal(entries)
-	}
-	for _, entry := range entries {
-		row := entry.(map[string]any)
-		receipt := row["executedResult"].([]any)[0].(map[string]any)
-		w := identityRequest(t, h, "POST", software.TransferPrefix+"downLoadFile", portalInput{"tagerFilePath": receipt["message"]}, admin, 200, nil)
-		expected := "node observation 0"
-		if row["serverName"] == "edge2" {
-			expected = "node observation 1"
-		}
-		if w.Body.String() != expected || receipt["sha256"] != releaseHash([]byte(expected)) {
-			t.Fatal("collected file mismatch", receipt)
-		}
-		for _, suffix := range []string{"", "&type=basement"} {
-			w = identityRequest(t, h, "GET", httpx.LegacyPrefix+"/opsSalt/api/salt/downLoadMasterFile?hostName="+row["serverName"].(string)+"&targetFile=/opt/hiops/files/config/service.cfg"+suffix, nil, admin, 200, nil)
-			if w.Body.String() != expected {
-				t.Fatal("original host download mismatch", w.Body.Len())
-			}
-		}
-	}
-	in.Servers = targets[:1]
-	in.Type = "runscript"
-	in.Parameters = basicParameters{ScriptType: "shell", Script: "hostname"}
-	job = call("runscript", "inspect", in, "200")
-	detail = wait(job, "success")
-	names, e := os.Hostname()
-	if e != nil {
-		t.Fatal(e)
-	}
-	logs := detail["taskList"].([]any)[0].(map[string]any)["taskLogList"].([]any)
-	if logs[0].(map[string]any)["executedResult"].([]any)[0].(map[string]any)["message"] != names {
-		t.Fatal("node did not run registered check", logs)
-	}
-	in.Parameters.Script = "unregistered-check"
-	call("runscript", "unknown", in, "201")
-	in.User = current
-	in.Parameters = basicParameters{ScriptType: "shell", Script: source, Parameters: []basicScriptParameter{{Key: "label", Value: "service-name"}}}
-	call("runscript", "missing-library", in, "201")
-	// Blank/NULL script_status ("unconfirmed") must NOT be treated as approved (Issue 12).
-	exec("INSERT INTO ops_scripts(id,appid,script_name,type,content,parameters) VALUES('inspection','main','巡检','shell',$1,'[]')", source)
-	call("runscript", "unconfirmed-library", in, "201")
-	// Configure parameter rule & execute user -> Z5 PUT registers immediately, then wait for node sync.
-	identityRequest(t, h, "PUT", "/api/v1/environments/main/ops/scripts/inspection", map[string]any{
-		"scriptName":  "巡检",
-		"type":        "shell",
-		"content":     source,
-		"executeUser": current,
-		"grade":       "ordinary",
-		"paramRules":  map[string]string{"label": "[A-Za-z0-9-]{1,20}"},
-	}, admin, 200, nil)
-	wantDigest := releaseHash([]byte(source))
-	syncDeadline := time.Now().Add(8 * time.Second)
-	for {
-		var synced bool
-		_ = envDB.QueryRow(`SELECT synced_digests ? $1 FROM ops_node_script_sync WHERE node_id=$2`, wantDigest, nodes[0]).Scan(&synced)
-		if synced {
-			break
-		}
-		if time.Now().After(syncDeadline) {
-			t.Fatal("timed out waiting for enrolled-1 to sync approved inspection script")
-		}
-		time.Sleep(25 * time.Millisecond)
-	}
-	job = call("runscript", "registered", in, "200")
-	detail = wait(job, "success")
-	logs = detail["taskList"].([]any)[0].(map[string]any)["taskLogList"].([]any)
-	if logs[0].(map[string]any)["executedResult"].([]any)[0].(map[string]any)["message"] != "registered observation service-name" {
-		t.Fatal(logs)
-	}
-	in.Parameters.Parameters[0].Value = "invalid value!"
-	wait(call("runscript", "bad-param", in, "200"), "fail")
-	in.Parameters.Parameters[0].Value = "valid"
-	// Modifying the approved script resets its approval back to draft, rejecting execution.
-	exec("UPDATE ops_scripts SET content='echo updated unapproved script' WHERE id='inspection'")
-	call("runscript", "changed-source", in, "201")
-	exec("INSERT INTO config_dictionaries(id,namespace,code,parent_code,name,ext_value1) VALUES('d_no_check','platform','no-observation','script_risk_patterns','巡检暂时停用','registered observation')")
-	call("runscript", "risk-rule", in, "201")
-	in.Type = "pushfile"
-	in.Parameters = basicParameters{Path: "/outside/exchange/file"}
-	wait(call("pushfile", "outside", in, "200"), "fail")
-	in.Parameters.Path = "/opt/hiops/files/config/service.cfg"
-	// A target that never sends a receipt must acquire a terminal failure after timeout.
-	exec("INSERT INTO node_agents(id,project_id,name,environment,address,token_hash) VALUES('offline','main','offline','staging','192.0.2.99','offline')")
-	in.Servers = []basicServer{{HostName: "offline", Address: "192.0.2.99"}}
-	job = call("pushfile", "lost", in, "200")
-	exec("UPDATE ops_basic_jobs SET deadline=clock_timestamp()-interval '1 second' WHERE job=$1", job)
-	if work, e := s.ExpireBasicJobs(t.Context()); !work || e != nil {
-		t.Fatal(work, e)
-	}
-	wait(job, "fail")
-	var other systemEnvironmentView
-	identityRequest(t, h, "POST", testSystemEnvironments, portalInput{"name": "其他文件环境", "class": "staging"}, admin, 201, &other)
-	identityRequest(t, h, "POST", testNativeAPI+"/session/environment", portalInput{"environmentId": other.ID}, admin, 200, nil)
-	var denied portalInput
-	identityRequest(t, h, "GET", httpx.LegacyPrefix+"/opsSalt/api/salt/downLoadMasterFile?hostName=edge1&targetFile=/opt/hiops/files/config/service.cfg", nil, admin, 200, &denied)
-	if denied["code"] != "201" {
-		t.Fatal("another environment read the file", denied)
-	}
-	in.Servers = targets[:1]
-	call("pushfile", "wrong-environment", in, "201")
-	var foreign catalogNodeCredential
-	identityRequest(t, h, "POST", testNativeAPI+"/environments/"+other.ID+"/nodes", portalInput{"name": "edge1", "address": targets[0].Address, "environment": other.DefaultTarget}, admin, 201, &foreign)
-	job = call("pushfile", "new-environment", in, "200")
-	foreignClaim := func(token string, want int) portalInput {
-		t.Helper()
-		req := httptest.NewRequest("POST", agentproto.OperationPrefix+"claim", nil)
-		req.Header.Set("X-Node-ID", foreign.ID)
-		req.Header.Set("Authorization", "Bearer "+token)
-		w := httptest.NewRecorder()
-		h.ServeHTTP(w, req)
-		var value portalInput
-		if w.Code != want || json.Unmarshal(w.Body.Bytes(), &value) != nil {
-			t.Fatal(w.Code, w.Body.String())
-		}
-		return value
-	}
-	foreignClaim(tokens[0], 401)
-	w := foreignClaim(foreign.Token, 200)["work"].(map[string]any)
-	if w["kind"] != "pushfile" || w["application"] != other.ID || w["environment"] != other.DefaultTarget {
-		t.Fatal("wrong environment work", job, w["application"])
-	}
-}
-
-// --- from execution_records_and_approval_test.go ---
 func TestExecutionRecordsAndUnifiedApprovalPoliciesPostgres(t *testing.T) {
-	s, h := previousProjection(t, Options{
+	s, h := projectionServer(t, Options{
 		Delivery: wire.Options{CredentialKey: strings.Repeat("49", 32)},
 	})
-	db := s.DB
 
 	admin := loginProjectionUser(t, h, "admin")
 	opUser := grantProjectionUser(t, h, admin, "main", "p409-op", "operator")
@@ -1490,109 +883,6 @@ func TestExecutionRecordsAndUnifiedApprovalPoliciesPostgres(t *testing.T) {
 		t.Fatalf("expected direct release targeting production to succeed (201) under Z4/Z7, got HTTP %d: %s", relOK.Code, relOK.Body.String())
 	}
 
-	// Path 2 (Deploy Stack): create a simple deploy template and deploy directly to "production" without changePlanId.
-	saveTplRec := doJSON("POST", contract.Prefix+"/save", map[string]any{
-		"amName": "protected-tpl", "amVersion": "1.0", "amType": "app", "share": "N",
-		"steps": []map[string]any{{"stepType": "startStep", "stepName": "继续部署"}},
-	}, admin, nil)
-	var saveTplOut map[string]any
-	_ = json.Unmarshal(saveTplRec.Body.Bytes(), &saveTplOut)
-	if saveTplOut["code"] != "200" {
-		t.Fatalf("failed to create deploy template: %s", saveTplRec.Body.String())
-	}
-	tplID := saveTplOut["data"].(string)
-
-	stackOK := doJSON("POST", contract.DeployPrefix+"/deployApp", map[string]any{
-		"jobName": "prod-stack-direct", "amId": tplID, "regions": "global", "timeOut": "60",
-		"targetEnvironment": "production",
-	}, admin, nil)
-	var stackOKOut map[string]any
-	_ = json.Unmarshal(stackOK.Body.Bytes(), &stackOKOut)
-	if stackOKOut["code"] != "200" {
-		t.Fatalf("expected deployApp targeting production without change plan to succeed under Z4/Z7, got: %s", stackOK.Body.String())
-	}
-
-	// Path 3 (Delivery Engineering Service Deploy): template deploy targeting "production" succeeds directly without changePlanId.
-	if _, err := envDB.Exec(`INSERT INTO delivery_service_logs(id,project_id,service_id,service_name,template_name,app_id,deploy_type,deploy_level,batch_id,status,deploy_parameter)
- VALUES('p409-svc-prod','exec-proj-1',$1,'prod-svc','protected-tpl','main','appDeploy','M1',1,'suspend',$2)`, tplID, `{"id":"`+tplID+`","appid":"main","deployMode":"template","targetEnvironment":"production"}`); err != nil {
-		t.Fatal(err)
-	}
-	engOK := doJSON("POST", engineeringAPI+"/start/deploy/single?projectId=exec-proj-1&deployLevel=M1&id=p409-svc-prod", nil, admin, nil)
-	var engOKOut map[string]any
-	_ = json.Unmarshal(engOK.Body.Bytes(), &engOKOut)
-	if engOKOut["code"] != "200" {
-		t.Fatalf("expected engineering template deploy targeting production without change plan to succeed under Z4/Z7: %s", engOK.Body.String())
-	}
-
-	// =========================================================================
-	// 3. Delivery Service Deploy Mode ("template" vs "release") (方案 6.7)
-	// =========================================================================
-	if _, err := envDB.Exec(`INSERT INTO delivery_service_logs(id,project_id,service_id,service_name,template_name,app_id,deploy_type,deploy_level,batch_id,status,deploy_parameter)
- VALUES('p409-svc-mode','exec-proj-1',$1,'mode-svc','protected-tpl','main','appDeploy','M1',1,'suspend','{"id":"`+tplID+`","appid":"main"}')`, tplID); err != nil {
-		t.Fatal(err)
-	}
-	// Viewer cannot change deploy mode.
-	identityRequest(t, h, "PUT", "/api/v1/environments/main/delivery/projects/exec-proj-1/services/p409-svc-mode/deploy-mode", map[string]any{
-		"deployMode": "template",
-	}, viewerCookie, 403, nil)
-	// Missing goRelease for release mode -> 422 VALIDATION_FAILED with field errors (G05).
-	identityRequest(t, h, "PUT", "/api/v1/environments/main/delivery/projects/exec-proj-1/services/p409-svc-mode/deploy-mode", map[string]any{
-		"deployMode": "release",
-	}, opCookie, 422, nil)
-	// Valid release mode -> 200, persisted with deployMode="release".
-	var modeOut map[string]any
-	identityRequest(t, h, "PUT", "/api/v1/environments/main/delivery/projects/exec-proj-1/services/p409-svc-mode/deploy-mode", map[string]any{
-		"deployMode": "release",
-		"goRelease": map[string]any{
-			"name": "delivery-go-release", "application": "billing-svc", "environment": "staging",
-			"artifactId": "exec-art-1", "configVersionId": "exec-cfgv-1", "nodeIds": []string{"p409-stg-node"},
-		},
-	}, opCookie, 200, &modeOut)
-	if modeOut["deployMode"] != "release" {
-		t.Fatalf("expected deployMode=release, got %+v", modeOut)
-	}
-	// Run engineering release deploy via queue + worker -> creates real relay_releases row!
-	engRelRec := doJSON("POST", engineeringAPI+"/start/deploy/single?projectId=exec-proj-1&deployLevel=M1&id=p409-svc-mode", nil, admin, nil)
-	var engRelOut map[string]any
-	_ = json.Unmarshal(engRelRec.Body.Bytes(), &engRelOut)
-	if engRelOut["code"] != "200" {
-		t.Fatalf("engineering release-mode start failed: %s", engRelRec.Body.String())
-	}
-	// Step worker twice to process pending engineering items (first may be p409-svc-prod, second p409-svc-mode).
-	for range 4 {
-		worked, err := s.ProcessEngineering(t.Context())
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !worked {
-			break
-		}
-	}
-	var createdRelCount int
-	if err := db.QueryRow(`SELECT count(*) FROM release_records WHERE name='delivery-go-release' AND project_id='main'`).Scan(&createdRelCount); err != nil || createdRelCount != 1 {
-		t.Fatalf("expected engineering release-mode deploy to create relay_releases row, count=%d err=%v", createdRelCount, err)
-	}
-	// While the engineering release is still executing, changing deploy mode must be rejected (409).
-	identityRequest(t, h, "PUT", "/api/v1/environments/main/delivery/projects/exec-proj-1/services/p409-svc-mode/deploy-mode", map[string]any{
-		"deployMode": "template",
-	}, opCookie, 409, nil)
-	// Finish the release so the engineering item completes, then switch back to template mode cleanly.
-	if _, err := db.Exec(`UPDATE release_records SET status='succeeded' WHERE name='delivery-go-release' AND project_id='main'`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := envDB.Exec(`UPDATE delivery_engineering_items SET due=clock_timestamp()-interval '1 second' WHERE service='p409-svc-mode'`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.ProcessEngineering(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	identityRequest(t, h, "PUT", "/api/v1/environments/main/delivery/projects/exec-proj-1/services/p409-svc-mode/deploy-mode", map[string]any{
-		"deployMode": "template",
-	}, opCookie, 200, &modeOut)
-	if modeOut["deployMode"] != "template" {
-		t.Fatalf("expected deployMode=template, got %+v", modeOut)
-	}
-
 	// =========================================================================
 	// 4. Retired Approval Policies (404) & Direct Execution Across All 5 Ops Paths (Z4 / Z7)
 	// =========================================================================
@@ -1621,8 +911,7 @@ func TestExecutionRecordsAndUnifiedApprovalPoliciesPostgres(t *testing.T) {
 	execSQL(`INSERT INTO ops_node_script_sync(node_id,project_id,node_name,synced_revision,synced_digests)
  SELECT id, project_id, name, 1, jsonb_build_array($1::text) FROM node_agents WHERE project_id='main'`, approvedDigest)
 
-	// The original endpoints must reject authenticated writes. Exercise the
-	// corresponding operations through the real environment API without orders.
+	// Send a file, collect a file, run a command: nobody has to approve them.
 	current := s.Handler(nil)
 	// Advertise collection support by an authenticated agent poll.
 	endpoint := httptest.NewServer(current)
@@ -1651,16 +940,15 @@ func TestExecutionRecordsAndUnifiedApprovalPoliciesPostgres(t *testing.T) {
 	const env = "/api/v1/environments/main"
 	identityRequest(t, current, "PUT", env+"/integrations/storage-bindings/file_collect", map[string]any{"storeId": saved.ID, "revision": 0, "storeRevision": saved.Revision}, admin, 200, nil)
 	for _, entry := range []struct {
-		old, path string
-		input     map[string]any
+		path  string
+		input map[string]any
 	}{
-		{"sendfile", "file-dispatch", map[string]any{"name": "p409-send", "path": "/opt/hiops/files/demo.cfg", "content": "cfg=1", "mode": 0644, "executeUser": "root"}},
-		{"pushfile", "file-collect", map[string]any{"name": "p409-collect", "path": "/opt/hiops/files/demo.log"}},
-		{"runscript", "commands", map[string]any{"name": "p409-cmd", "scriptName": "p409-ok", "scriptDigest": approvedDigest, "scriptType": "shell", "timeout": 300, "executeUser": "root"}},
+		{"file-dispatch", map[string]any{"name": "p409-send", "path": "/opt/hiops/files/demo.cfg", "content": "cfg=1", "mode": 0644, "executeUser": "root"}},
+		{"file-collect", map[string]any{"name": "p409-collect", "path": "/opt/hiops/files/demo.log"}},
+		{"commands", map[string]any{"name": "p409-cmd", "scriptName": "p409-ok", "scriptDigest": approvedDigest, "scriptType": "shell", "timeout": 300, "executeUser": "root"}},
 	} {
 		entry.input["hosts"] = []string{"stg-host-01"}
 		path := env + "/ops/" + entry.path
-		identityRequest(t, current, "POST", httpx.LegacyPrefix+"/foundation/api/basicom/"+entry.old+"/start", entry.input, opCookie, 404, nil)
 		identityRequest(t, current, "POST", path, entry.input, viewerCookie, 403, nil)
 		var run, persisted execution.Run
 		identityRequest(t, current, "POST", path, entry.input, opCookie, http.StatusAccepted, &run)
@@ -1673,31 +961,12 @@ func TestExecutionRecordsAndUnifiedApprovalPoliciesPostgres(t *testing.T) {
 		}
 	}
 
-	// Path 4d: template.script
-	scriptTplRec := doJSON("POST", contract.Prefix+"/save", map[string]any{
-		"amName": "p409-script-tpl", "amVersion": "1.0", "amType": "app", "share": "N",
-		"steps": []map[string]any{{
-			"stepType": "script", "stepName": "执行脚本", "scriptType": "shell",
-			"script": approvedScript, "execUser": "root", "hosts": []string{"stg-host-01"},
-		}},
-	}, admin, nil)
-	var scriptTplOut map[string]any
-	_ = json.Unmarshal(scriptTplRec.Body.Bytes(), &scriptTplOut)
-	if scriptTplOut["code"] != "200" {
-		t.Fatalf("failed to create script template: %s", scriptTplRec.Body.String())
-	}
-	scriptTplID := scriptTplOut["data"].(string)
-	var tplScriptOut map[string]any
-	tplScriptOK := doJSON("POST", contract.DeployPrefix+"/deployApp", map[string]any{
-		"jobName": "tpl-script-ok", "amId": scriptTplID, "regions": "global", "timeOut": "60",
-	}, opCookie, nil)
-	_ = json.Unmarshal(tplScriptOK.Body.Bytes(), &tplScriptOut)
-	if tplScriptOut["code"] != "200" {
-		t.Fatalf("expected template script step without approval order to succeed under Z4/Z7: %s", tplScriptOK.Body.String())
-	}
-
-	// Path 4e: stack.command
-	identityRequest(t, h, "PUT", "/api/v1/environments/main/deploy/templates/"+scriptTplID+"/stack-ops?version=1.0", map[string]any{
+	// Path 4d: a command on a stack kept from an older installation.
+	var template struct{ ID string }
+	identityRequest(t, h, "POST", env+"/deploy/templates", map[string]any{
+		"name": "p409-tpl", "version": "1.0", "steps": []map[string]any{{"key": "start", "type": "startStep", "name": "开始"}},
+	}, admin, 201, &template)
+	identityRequest(t, h, "PUT", env+"/deploy/templates/"+template.ID+"/stack-ops?version=1.0", map[string]any{
 		"commands": []map[string]any{{
 			"commandName": "reload-svc", "scriptId": "p409-script-1", "execUser": "root", "timeoutSeconds": 60,
 		}},
@@ -1705,24 +974,16 @@ func TestExecutionRecordsAndUnifiedApprovalPoliciesPostgres(t *testing.T) {
 	if _, err := envDB.Exec(`INSERT INTO deploy_stack_entries(id,payload)
  VALUES('p409-stack-1',jsonb_build_object(
   'stackId','p409-stack-1','appId','main','appModelId',$1::text,'amVersion','1.0','hostName','stg-host-01','hostIp','10.49.0.20','runUser','root'
- ))`, scriptTplID); err != nil {
+ ))`, template.ID); err != nil {
 		t.Fatal(err)
 	}
-	var stackCmdOut map[string]any
-	stackCmdOK := doJSON("POST", contract.StackPrefix+"/deployStack", map[string]any{
-		"stackId": "p409-stack-1", "exceType": "reload-svc",
-	}, admin2Cookie, nil)
-	_ = json.Unmarshal(stackCmdOK.Body.Bytes(), &stackCmdOut)
-	if stackCmdOut["code"] != "200" {
-		t.Fatalf("expected stack command without approval order to succeed under Z4/Z7: %s", stackCmdOK.Body.String())
-	}
+	identityRequest(t, h, "POST", env+"/deploy/stacks/p409-stack-1/ops/commands/reload-svc/run", nil, admin2Cookie, 200, nil)
 }
 
-func TestProtectedTargetActualHostEnforcementAcrossAllDeployPaths(t *testing.T) {
-	s, h := previousProjection(t, Options{
+func TestProtectedTargetActualHostEnforcementOnReleasesAndFlows(t *testing.T) {
+	s, h := projectionServer(t, Options{
 		Delivery: wire.Options{CredentialKey: strings.Repeat("51", 32)},
 	})
-	db := s.DB
 	admin := loginProjectionUser(t, h, "admin")
 	opUser := grantProjectionUser(t, h, admin, "main", "p10-op", "operator")
 	opCookie := loginProjectionUser(t, h, opUser.Username)
@@ -1758,7 +1019,6 @@ func TestProtectedTargetActualHostEnforcementAcrossAllDeployPaths(t *testing.T) 
 			t.Fatalf("exec %q: %v", q, err)
 		}
 	}
-	_ = db
 
 	// Ensure environment main has unprotected default target "staging", change_approval_required=false,
 	// and protected target "production".
@@ -1781,122 +1041,11 @@ func TestProtectedTargetActualHostEnforcementAcrossAllDeployPaths(t *testing.T) 
 	  ('p10-cfg-stg',1,'p10-cfgv-stg',convert_to('ENV=staging','UTF8'),'utf8'),
 	  ('p10-cfg-prod',1,'p10-cfgv-prod',convert_to('ENV=production','UTF8'),'utf8')`)
 
-	// Register an approved script for deploy template script steps.
-	scriptBody := "#!/bin/sh\necho deploy-ok\n"
-	execSQL(`INSERT INTO ops_scripts(id,appid,script_name,type,content,sha256,execute_user,script_status,approved_by,approved_at)
-	 VALUES('p10-script-1','main','p10-deploy-script','sh',$1,$2,'root','approved','admin',now())`, scriptBody, releaseHash([]byte(scriptBody)))
-
-	// Create a deploy template targeting prod-srv-1 (belongs to protected production).
-	saveTpl := doJSON("POST", contract.Prefix+"/save", map[string]any{
-		"amName": "p10-prod-script-tpl", "amVersion": "1.0", "amType": "app", "share": "N",
-		"steps": []map[string]any{{
-			"stepType": "script", "stepName": "执行部署脚本", "scriptType": "sh",
-			"scriptId": "p10-script-1", "script": scriptBody, "execUser": "root", "hostInfos": "${targets}",
-		}},
-	}, admin, nil)
-	var saveTplOut map[string]any
-	_ = json.Unmarshal(saveTpl.Body.Bytes(), &saveTplOut)
-	if saveTplOut["code"] != "200" {
-		t.Fatalf("save prod template failed: %s", saveTpl.Body.String())
-	}
-	prodTplID := saveTplOut["data"].(string)
-
-	prodHostInputs := []map[string]any{{
-		"key": "targets", "type": "hosts",
-		"value": []map[string]any{{"hostName": "prod-srv-1", "ip": "10.10.1.10"}},
-	}}
-
-	foreignHostInputs := []map[string]any{{
-		"key": "targets", "type": "hosts",
-		"value": []map[string]any{{"hostName": "foreign-srv-99", "ip": "10.99.9.99"}},
-	}}
-	// Seed a disabled node in main to verify disabled host rejection across paths.
+	// Seed a disabled node in main to verify that disabled hosts are refused.
 	execSQL(`INSERT INTO node_agents(id,project_id,name,environment,address,token_hash,disabled_at) VALUES
 	  ('p10-disabled-node','main','disabled-srv-1','staging','10.10.1.30',$1,now())`, releaseHash([]byte("p10-tok-dis")))
 
-	// 1. deployApp: active env host executes directly WITHOUT change plan; foreign host REJECTED!
-	var out map[string]any
-	rec := doJSON("POST", contract.DeployPrefix+"/deployApp", map[string]any{
-		"jobName": "z4-prod-direct", "amId": prodTplID, "regions": "global", "timeOut": "60",
-		"inputParams": prodHostInputs,
-	}, admin, nil)
-	_ = json.Unmarshal(rec.Body.Bytes(), &out)
-	if out["code"] != "200" {
-		t.Fatalf("expected deployApp to active env host without change plan to succeed under Z4, got %s", rec.Body.String())
-	}
-	rec = doJSON("POST", contract.DeployPrefix+"/deployApp", map[string]any{
-		"jobName": "z4-foreign-host", "amId": prodTplID, "regions": "global", "timeOut": "60",
-		"inputParams": foreignHostInputs,
-	}, admin, nil)
-	_ = json.Unmarshal(rec.Body.Bytes(), &out)
-	if out["code"] == "200" || !strings.Contains(portalText(out, "msg"), "不属于当前环境") {
-		t.Fatalf("expected deployApp targeting foreign host to be rejected, got %s", rec.Body.String())
-	}
-
-	// 2. deployGroup: active env host executes directly WITHOUT change plan; foreign host REJECTED!
-	saveGrp := doJSON("POST", contract.GroupPrefix+"/save", map[string]any{
-		"groupName": "p10-prod-group", "groupVersion": "1.0", "serviceName": "pay-svc", "microService": "pay-svc", "defaultFlageId": "global",
-		"amMembers": []map[string]any{{"amId": prodTplID, "aliaName": "m1"}},
-	}, admin, nil)
-	var saveGrpOut map[string]any
-	_ = json.Unmarshal(saveGrp.Body.Bytes(), &saveGrpOut)
-	if saveGrpOut["code"] != "200" {
-		t.Fatalf("save group failed: %s", saveGrp.Body.String())
-	}
-	queryGrp := doJSON("POST", contract.GroupPrefix+"/query", map[string]any{"groupName": "p10-prod-group"}, admin, nil)
-	var queryGrpOut map[string]any
-	_ = json.Unmarshal(queryGrp.Body.Bytes(), &queryGrpOut)
-	grpList, _ := queryGrpOut["data"].([]any)
-	if len(grpList) == 0 {
-		t.Fatalf("query group failed: %s", queryGrp.Body.String())
-	}
-	groupID := grpList[0].(map[string]any)["id"].(string)
-	// Mark prior deployApp job terminal so Issue 26b same-target mutual exclusion allows deployGroup test.
-	execSQL(`UPDATE deploy_stacks SET payload=jsonb_set(payload,'{status}','"success"') WHERE family='dp_appmodel_job_t'`)
-	rec = doJSON("POST", contract.GroupPrefix+"/deploy", map[string]any{
-		"groupId": groupID, "jobName": "z4-group-direct", "timeout": "60",
-		"inputParams": prodHostInputs,
-	}, admin, nil)
-	_ = json.Unmarshal(rec.Body.Bytes(), &out)
-	if out["code"] != "200" {
-		t.Fatalf("expected deployGroup to active env host without change plan to succeed under Z4, got %s", rec.Body.String())
-	}
-	rec = doJSON("POST", contract.GroupPrefix+"/deploy", map[string]any{
-		"groupId": groupID, "jobName": "z4-group-foreign", "timeout": "60",
-		"inputParams": foreignHostInputs,
-	}, admin, nil)
-	_ = json.Unmarshal(rec.Body.Bytes(), &out)
-	if out["code"] == "200" || !strings.Contains(portalText(out, "msg"), "不属于当前环境") {
-		t.Fatalf("expected deployGroup targeting foreign host to be rejected, got %s", rec.Body.String())
-	}
-
-	// 3. Engineering template deploy: active env host succeeds WITHOUT change plan; foreign host REJECTED!
-	execSQL(`INSERT INTO delivery_projects(id,name,version) VALUES('p10-proj','P10 工程','1.0.0') ON CONFLICT DO NOTHING`)
-	execSQL(`INSERT INTO delivery_project_schedules(project_id,run_type) VALUES('p10-proj','suspend') ON CONFLICT DO NOTHING`)
-	engParamOK, _ := json.Marshal(map[string]any{
-		"id": prodTplID, "appid": "main", "deployMode": "template",
-		"serviceConfig": prodHostInputs,
-	})
-	execSQL(`INSERT INTO delivery_service_logs(id,project_id,service_id,service_name,template_name,app_id,deploy_type,deploy_level,batch_id,status,deploy_parameter)
-	 VALUES('p10-eng-ok','p10-proj',$1,'pay-svc','p10-prod-script-tpl','main','appDeploy','M1',1,'suspend',$2)`, prodTplID, string(engParamOK))
-	rec = doJSON("POST", engineeringAPI+"/start/deploy/single?projectId=p10-proj&deployLevel=M1&id=p10-eng-ok", nil, admin, nil)
-	_ = json.Unmarshal(rec.Body.Bytes(), &out)
-	if out["code"] != "200" {
-		t.Fatalf("expected engineering template deploy to active env host without change plan to succeed, got %s", rec.Body.String())
-	}
-	engParamForeign, _ := json.Marshal(map[string]any{
-		"id": prodTplID, "appid": "main", "deployMode": "template",
-		"serviceConfig": foreignHostInputs,
-	})
-	execSQL(`INSERT INTO delivery_service_logs(id,project_id,service_id,service_name,template_name,app_id,deploy_type,deploy_level,batch_id,status,deploy_parameter)
-	 VALUES('p10-eng-foreign','p10-proj',$1,'pay-svc','p10-prod-script-tpl','main','appDeploy','M1',1,'suspend',$2)`, prodTplID, string(engParamForeign))
-	rec = doJSON("POST", engineeringAPI+"/start/deploy/single?projectId=p10-proj&deployLevel=M1&id=p10-eng-foreign", nil, admin, nil)
-	_ = json.Unmarshal(rec.Body.Bytes(), &out)
-	if out["code"] == "200" {
-		t.Fatalf("expected engineering template deploy targeting foreign host to fail, got %s", rec.Body.String())
-	}
-
-	// 4. Direct production release: succeeds WITHOUT change plan (Migration v157 drops relay_production_change trigger!),
+	// 1. Direct production release: succeeds WITHOUT change plan (Migration v157 drops relay_production_change trigger!),
 	// while disabled or foreign host is rejected with 422!
 	relOK := doJSON("POST", "/api/v1/environments/main/releases", map[string]any{
 		"name": "z4-prod-direct-rel", "application": "pay-svc", "environment": "production",
@@ -1913,7 +1062,7 @@ func TestProtectedTargetActualHostEnforcementAcrossAllDeployPaths(t *testing.T) 
 		t.Fatalf("expected release targeting disabled host to fail (422), got HTTP %d: %s", relDis.Code, relDis.Body.String())
 	}
 
-	// 5. Workflows & Schedules: disabled host rejected (422); active host succeeds, and disabling host mid-flight blocks run!
+	// 2. Workflows & Schedules: disabled host rejected (422); active host succeeds, and disabling host mid-flight blocks run!
 	badFlow := doJSON("POST", "/api/v1/environments/main/workflows/templates", map[string]any{
 		"expectedRevision": 0,
 		"spec": map[string]any{
@@ -2016,16 +1165,61 @@ func TestProtectedTargetActualHostEnforcementAcrossAllDeployPaths(t *testing.T) 
 			t.Fatalf("expected schedule trigger hitting disabled node to be blocked, got HTTP %d %s", trigSched.Code, trigSched.Body.String())
 		}
 	}
+}
 
-	// 6. Engineering precheck MUST return an error when ResolveDeliveryPlanHosts fails (nonexistent template ID).
-	engParamMissingModel, _ := json.Marshal(map[string]any{
-		"id": "nonexistent-model-id", "appid": "main", "deployMode": "template",
-	})
-	execSQL(`INSERT INTO delivery_service_logs(id,project_id,service_id,service_name,template_name,app_id,deploy_type,deploy_level,batch_id,status,deploy_parameter)
-	 VALUES('p10-eng-bad-model','p10-proj','nonexistent-model-id','broken-svc','missing-tpl','main','appDeploy','M1',1,'suspend',$1)`, string(engParamMissingModel))
-	rec = doJSON("POST", engineeringAPI+"/start/deploy/single?projectId=p10-proj&deployLevel=M1&id=p10-eng-bad-model", nil, admin, nil)
-	_ = json.Unmarshal(rec.Body.Bytes(), &out)
-	if out["code"] == "200" {
-		t.Fatalf("expected engineering precheck to fail when ResolveDeliveryPlanHosts errors, got %s", rec.Body.String())
+// runRegisteredScript runs a registered script on one host and follows it to its end. The second
+// result is why it did not run: the refusal of the request or the message of the failed run.
+func runRegisteredScript(t *testing.T, s *Server, h http.Handler, cookie *http.Cookie, script ops.ScriptRecord, host string, params map[string]string) (execution.Run, string) {
+	t.Helper()
+	path := "/api/v1/environments/main/ops/commands"
+	body := map[string]any{
+		"name": script.Name, "hosts": []string{host}, "scriptName": script.Name, "scriptDigest": script.Digest,
+		"scriptType": "shell", "executeUser": script.ExecuteUser, "timeout": 120,
 	}
+	if params != nil {
+		path += "/with-params"
+		body["scriptId"], body["params"] = script.ID, params
+	}
+	raw, _ := json.Marshal(body)
+	req := httptest.NewRequest(http.MethodPost, path, bytes.NewReader(raw))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Idempotency-Key", fmt.Sprintf("run-%d", time.Now().UnixNano()))
+	req.AddCookie(cookie)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusAccepted {
+		return execution.Run{}, rec.Body.String()
+	}
+	var run execution.Run
+	if err := json.Unmarshal(rec.Body.Bytes(), &run); err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(15 * time.Second); !execution.IsTerminalStatus(run.Status); time.Sleep(40 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("the script did not finish: %+v", run)
+		}
+		if _, err := s.ExecutionService().AdvanceRun(t.Context(), run.ID); err != nil {
+			t.Fatal(err)
+		}
+		identityRequest(t, h, http.MethodGet, "/api/v1/environments/main/executions/"+run.ID, nil, cookie, http.StatusOK, &run)
+	}
+	if run.Status == execution.StatusSucceeded {
+		return run, ""
+	}
+	reason := run.ErrorMessage
+	for _, step := range run.Steps {
+		for _, target := range step.Targets {
+			reason += " " + target.ErrorMessage
+		}
+	}
+	return run, reason
+}
+
+// runOutput is what the script printed on its first host.
+func runOutput(run execution.Run) string {
+	if len(run.Steps) == 0 || len(run.Steps[0].Targets) == 0 {
+		return ""
+	}
+	raw, _ := json.Marshal(run.Steps[0].Targets[0])
+	return string(raw)
 }

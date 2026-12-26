@@ -27,7 +27,7 @@ const (
 
 // Every Linux node announces the account it runs as. The exchange area is
 // only needed for workspace paths; registered directories work without it.
-func (a *agent) advertiseCollection(headers http.Header) {
+func (a *Runner) advertiseCollection(headers http.Header) {
 	account := collectionAccount()
 	if account == "" {
 		return
@@ -49,11 +49,11 @@ func validCollectionWork(w *agentproto.OperationWork) bool {
 	return transport.SafeComponent(w.ID, 128) && transport.LowercaseDigest(w.Lease) &&
 		transport.SafeComponent(w.Application, 128) && transport.SafeComponent(w.Environment, 128) &&
 		agentproto.ValidCollectionUser(w.User) && agentproto.ValidCollectionSelection(w.Path, w.Collection, true) && w.Timeout > 0 && w.Timeout <= 120 &&
-		w.ModelFile == nil && w.StageArtifact == nil && w.IACScript == nil && w.ServiceCheck == nil && w.StackStatus == nil && w.Parameters == nil &&
-		w.Check == "" && w.ScriptDigest == "" && w.ScriptType == "" && w.Group == "" && w.Mode == 0 && !w.OwnerPrimaryGroup && !w.Backup && w.Size == 0 && w.SHA256 == ""
+		w.StageArtifact == nil && w.ServiceCheck == nil && w.Parameters == nil &&
+		w.ScriptDigest == "" && w.ScriptType == "" && w.Group == "" && w.Mode == 0 && !w.Backup && w.Size == 0 && w.SHA256 == ""
 }
 
-func (a *agent) collectScopedFile(ctx context.Context, w *agentproto.OperationWork) error {
+func (a *Runner) collectScopedFile(ctx context.Context, w *agentproto.OperationWork) error {
 	if !validCollectionWork(w) || a.Base == "" || a.HTTP == nil {
 		return errCollectionScope
 	}
@@ -111,7 +111,7 @@ func (a *agent) collectScopedFile(ctx context.Context, w *agentproto.OperationWo
 // collectionFile maps the work to a local path. A registered directory is
 // used as given, anywhere on the host. A workspace path maps below the
 // exchange area as <exchange>/<application>/<environment>/<file>.
-func (a *agent) collectionFile(w *agentproto.OperationWork) (string, error) {
+func (a *Runner) collectionFile(w *agentproto.OperationWork) (string, error) {
 	if w.Collection != nil && w.Collection.DirectoryID != "" {
 		if !agentproto.ValidCollectionDirectory(w.Collection.Root) || !agentproto.ValidCollectionRelative(w.Path) {
 			return "", errCollectionScope

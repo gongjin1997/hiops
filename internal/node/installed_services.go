@@ -19,7 +19,7 @@ import (
 	"hiops/internal/store"
 )
 
-const installedServicesSchema = `
+const InstalledServicesSchema = `
 ALTER TABLE relay_node_lifecycle
  DROP CONSTRAINT relay_node_lifecycle_action_check,
  ADD COLUMN installed_task_id text REFERENCES relay_release_tasks(id),
@@ -50,7 +50,7 @@ CREATE INDEX relay_installed_service_history ON relay_node_lifecycle(project_id,
 // Leave time for state reads, installation verification and the report.
 const installedServiceLeaseSeconds = 120
 
-type installedService struct {
+type InstalledService struct {
 	NodeID        string `json:"nodeId"`
 	NodeName      string `json:"nodeName"`
 	Application   string `json:"application"`
@@ -60,10 +60,10 @@ type installedService struct {
 	PackageFormat string `json:"packageFormat"`
 	Version       string `json:"version"`
 
-	LastOperation *installedServiceOperation `json:"lastOperation,omitempty"`
+	LastOperation *InstalledServiceOperation `json:"lastOperation,omitempty"`
 }
 
-type installedServiceOperation struct {
+type InstalledServiceOperation struct {
 	ID          string     `json:"id"`
 	NodeID      string     `json:"nodeId"`
 	Application string     `json:"application"`
@@ -86,8 +86,6 @@ type NodeInstalledServiceOperationRequest struct {
 	TaskID      string `json:"taskId" label:"节点任务编号" desc:"当前已确认安装的节点任务编号" required:"true" minLength:"1" maxLength:"128"`
 	Action      string `json:"action" label:"服务动作" desc:"对已安装服务执行的控制动作" required:"true" enum:"start,stop,restart,status"`
 }
-
-type installedServiceInput = NodeInstalledServiceOperationRequest
 
 func (s *Service) registerInstalledServices(mux *http.ServeMux) {
 	s.registerEnvironmentAlias(mux, "GET", "/host-services", perm.PermNodeAgentRead, "查询环境已安装主机服务列表", nil, s.listInstalledServices)
@@ -119,12 +117,12 @@ const serviceOperationFields = `id,node_id,application,installed_release_id,inst
      WHEN status='queued' AND created_at<statement_timestamp()-interval '5 minutes' THEN created_at+interval '5 minutes'
      ELSE finished_at END`
 
-func (o *installedServiceOperation) fields() []any {
+func (o *InstalledServiceOperation) fields() []any {
 	return []any{&o.ID, &o.NodeID, &o.Application, &o.ReleaseID, &o.TaskID, &o.Action, &o.Status, &o.State, &o.Health, &o.Reason, &o.CreatedAt, &o.FinishedAt}
 }
 
 // 环境里每个服务的最近一次操作
-func (s *Service) latestServiceOperations(ctx context.Context, project string) (map[string]*installedServiceOperation, error) {
+func (s *Service) latestServiceOperations(ctx context.Context, project string) (map[string]*InstalledServiceOperation, error) {
 	rows, err := s.DB.QueryContext(ctx, `SELECT DISTINCT ON (node_id,application) `+serviceOperationFields+`
  FROM node_service_operations WHERE project_id=$1 AND installed_task_id IS NOT NULL
  ORDER BY node_id,application,created_at DESC,id DESC`, project)
@@ -132,9 +130,9 @@ func (s *Service) latestServiceOperations(ctx context.Context, project string) (
 		return nil, err
 	}
 	defer rows.Close()
-	latest := map[string]*installedServiceOperation{}
+	latest := map[string]*InstalledServiceOperation{}
 	for rows.Next() {
-		var item installedServiceOperation
+		var item InstalledServiceOperation
 		if err := rows.Scan(item.fields()...); err != nil {
 			return nil, err
 		}
@@ -159,9 +157,9 @@ func (s *Service) listInstalledServices(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	defer rows.Close()
-	items := []installedService{}
+	items := []InstalledService{}
 	for rows.Next() {
-		var item installedService
+		var item InstalledService
 		if err := rows.Scan(&item.NodeID, &item.NodeName, &item.Application, &item.Environment, &item.ReleaseID, &item.TaskID, &item.PackageFormat, &item.Version); err != nil {
 			httpx.RespondReleaseError(w, err)
 			return
@@ -174,7 +172,7 @@ func (s *Service) listInstalledServices(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	httpx.WriteJSON(w, http.StatusOK, release.CatalogItems[installedService]{Items: items})
+	httpx.WriteJSON(w, http.StatusOK, release.CatalogItems[InstalledService]{Items: items})
 }
 
 func (s *Service) listInstalledServiceOperations(w http.ResponseWriter, r *http.Request) {
@@ -206,9 +204,9 @@ func (s *Service) listInstalledServiceOperations(w http.ResponseWriter, r *http.
 		return
 	}
 	defer rows.Close()
-	items := []installedServiceOperation{}
+	items := []InstalledServiceOperation{}
 	for rows.Next() {
-		var item installedServiceOperation
+		var item InstalledServiceOperation
 		if err := rows.Scan(item.fields()...); err != nil {
 			httpx.RespondReleaseError(w, err)
 			return
@@ -220,7 +218,7 @@ func (s *Service) listInstalledServiceOperations(w http.ResponseWriter, r *http.
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	httpx.WriteJSON(w, http.StatusOK, release.CatalogItems[installedServiceOperation]{Items: items})
+	httpx.WriteJSON(w, http.StatusOK, release.CatalogItems[InstalledServiceOperation]{Items: items})
 }
 
 func (s *Service) submitInstalledServiceOperation(w http.ResponseWriter, r *http.Request) {
@@ -234,7 +232,7 @@ func (s *Service) submitInstalledServiceOperation(w http.ResponseWriter, r *http
 		httpx.Fail(w, http.StatusBadRequest, "请提供有效的 Idempotency-Key")
 		return
 	}
-	var input installedServiceInput
+	var input NodeInstalledServiceOperationRequest
 	if httpx.StrictJSON(http.MaxBytesReader(w, r.Body, 4<<10), &input) != nil || !release.ValidReleaseText(node, 128) ||
 		!release.ApplicationSlug.MatchString(input.Application) || !release.ValidReleaseText(input.ReleaseID, 128) ||
 		!release.ValidReleaseText(input.TaskID, 128) || !agentproto.ValidInstalledServiceAction(input.Action) {
@@ -265,7 +263,7 @@ func readInstalledServiceAuthority(ctx context.Context, tx *sql.Tx, project, act
 	return version, err
 }
 
-func (s *Service) queueInstalledServiceOperation(r *http.Request, project, node, actor, key string, input installedServiceInput) (string, error) {
+func (s *Service) queueInstalledServiceOperation(r *http.Request, project, node, actor, key string, input NodeInstalledServiceOperationRequest) (string, error) {
 	ctx := r.Context()
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
@@ -283,7 +281,7 @@ func (s *Service) queueInstalledServiceOperation(r *http.Request, project, node,
 		return "", err
 	}
 	var id, savedNode string
-	var saved installedServiceInput
+	var saved NodeInstalledServiceOperationRequest
 	err = tx.QueryRowContext(ctx, `SELECT id,node_id,application,installed_release_id,installed_task_id,action
  FROM node_service_operations WHERE project_id=$1 AND actor=$2 AND request_key=$3 AND installed_task_id IS NOT NULL`, project, actor, key).
 		Scan(&id, &savedNode, &saved.Application, &saved.ReleaseID, &saved.TaskID, &saved.Action)
@@ -545,10 +543,10 @@ func validateInstalledServiceResult(action string, report agentproto.LifecycleRe
 func init() {
 	openapi.RegisterFragment(openapi.Fragment{Name: "host_operations", Operations: map[string]openapi.OperationOverride{
 		"GET /environments/{project}/host-services": {ResponseTypes: []any{struct {
-			Items []installedService `json:"items"`
+			Items []InstalledService `json:"items"`
 		}{}}},
 		"GET /environments/{project}/host-services/{node}/operations": {ResponseTypes: []any{struct {
-			Items []installedServiceOperation `json:"items"`
+			Items []InstalledServiceOperation `json:"items"`
 		}{}}},
 		"POST /environments/{project}/host-services/{node}/operations": {SuccessStatus: "202", QueryParameters: []map[string]any{openapi.RequestKey(true)}, ResponseTypes: []any{struct {
 			Id string `json:"id"`

@@ -17,7 +17,6 @@ import (
 
 	"hiops/internal/app"
 	"hiops/internal/delivery/k8s"
-	"hiops/internal/environment"
 	"hiops/internal/store"
 	"hiops/internal/testkit/sampleproduct"
 
@@ -467,7 +466,6 @@ func advanceUntilProjectSettled(t *testing.T, h *sampleproduct.ClusterHarness, e
 }
 
 func TestK8sClusterIntegrationAndContainerDeliveryE2EPostgres(t *testing.T) {
-	ctx := context.Background()
 	fakeK8s := newFakeK8sServer("k8s-super-secret-token-2026")
 	defer fakeK8s.close()
 
@@ -752,39 +750,7 @@ users:
 		t.Fatalf("expected running-specs updated to 4 replicas & 2/2Gi after scaleOut (%d): %s", resp.StatusCode, body)
 	}
 
-	// 6. Rollout timeout auto-rollback verification!
-	cluster, ok, err := environment.ResolveK8sCluster(ctx, h.Server.DB, h.Server.ServerOptions().Delivery.CredentialKey, envID)
-	if err != nil || !ok {
-		t.Fatalf("ResolveK8sCluster failed: ok=%v err=%v", ok, err)
-	}
-	fakeK8s.setStall(true)
-	badManifest := []byte(`apiVersion: apps/v1
-kind: Deployment
-metadata:
-  name: gateway-k8s
-  namespace: sample-erp
-spec:
-  replicas: 4
-  template:
-    spec:
-      containers:
-        - name: gateway
-          image: sample-erp/gateway-k8s:bad-9.9.9
-`)
-	resRB, errRB := k8s.DeployManifests(ctx, cluster, badManifest, k8s.ApplyOptions{
-		RolloutTimeout: 300 * time.Millisecond,
-		PollInterval:   50 * time.Millisecond,
-	})
-	if errRB == nil || !resRB.RolledBack {
-		t.Fatalf("expected rollout timeout error with RolledBack=true, got res=%+v err=%v", resRB, errRB)
-	}
-	depAfterRB := fakeK8s.currentDeployment("sample-erp", "gateway-k8s")
-	rawAfterRB, _ := json.Marshal(depAfterRB)
-	if !bytes.Contains(rawAfterRB, []byte("harbor.site.local/prod/gateway-k8s:1.0.0")) || bytes.Contains(rawAfterRB, []byte("bad-9.9.9")) {
-		t.Fatalf("expected K8s Deployment auto-rolled back to 1.0.0, got: %s", rawAfterRB)
-	}
-
-	// 7. Scenario ② Upgrade (1.0.0 -> 1.1.0): importing 1.1.0 creates pending proposal -> adopt -> upgrade -> rollback to rev100!
+	// 6. Scenario ② Upgrade (1.0.0 -> 1.1.0): importing 1.1.0 creates pending proposal -> adopt -> upgrade -> rollback to rev100!
 	fakeK8s.setStall(false)
 	v110ID := importVersion("1.1.0")
 	adoptLatestPendingManifest(t, h, envID, "gateway-k8s")

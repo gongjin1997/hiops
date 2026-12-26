@@ -3,31 +3,11 @@ import { useQuery, type QueryClient } from '@tanstack/react-query'
 import { authKeys, type Me, type Navigation } from '@/lib/auth'
 import { api, type Query } from '@/lib/request/client'
 import { envApi } from '@/lib/env'
+import type { AuditEntry } from '@/domain/Audit/Audit'
 import L from './messages.json'
 
-export interface EnvAuditEntry {
-  id: number
-  projectId?: string
-  occurredAt: string
-  actorType: string
-  actorId: string
-  actorName: string
-  action: string
-  resourceType: string
-  resourceId: string
-  outcome: string
-  sourceIp: string
-  requestId: string
-  detail?: Record<string, unknown>
-  signature: string
-  signAlgorithm: string
-  signKeyId?: string
-  verified: boolean
-  verificationStatus: 'verified' | 'unsigned' | 'invalid' | string
-}
-
 export interface EnvAuditPage {
-  items: EnvAuditEntry[]
+  items: AuditEntry[]
   hasMore: boolean
   total: number
   totalCapped?: boolean

@@ -10,12 +10,9 @@ import (
 
 	"hiops/internal/configcenter"
 
-	"hiops/internal/environment"
-
 	"hiops/internal/delivery/wire"
 
 	"hiops/internal/objectstore"
-	"hiops/internal/software"
 	"hiops/internal/store"
 )
 
@@ -144,11 +141,9 @@ func (s *Server) openLegacyEnvironment(ctx context.Context, id string) (*legacyE
 		return nil, err
 	}
 	child := &Server{
-		DB:                  db,
-		options:             s.environmentOptions(id),
-		upstreams:           s.upstreams,
-		legacyRoot:          s,
-		approvalWebhookHTTP: s.approvalWebhookHTTP,
+		DB:         db,
+		options:    s.environmentOptions(id),
+		legacyRoot: s,
 	}
 	child.bindDeliveryLibrary()
 	return &legacyEnvironment{db: db, server: child}, nil
@@ -183,31 +178,13 @@ func (s *Server) environmentOptions(id string) Options {
 	opts.LegacyAppID = id
 	// Environment-local queue and app identity. Cross-environment integration credentials
 	// must be configured explicitly before they are used in another environment.
-	opts.ConfigCenter = configcenter.Options{DefaultAppID: id, WorkKey: s.environmentConfigWorkKey(id)}
+	opts.ConfigCenter = configcenter.Options{WorkKey: s.environmentConfigWorkKey(id)}
 	opts.ConfigEnvironmentWorkKeys = nil
 	credKey := s.options.Delivery.CredentialKey
 	opts.Delivery = wire.Options{
-		CredentialKey:        credKey,
-		VersionSourceDir:     s.options.Delivery.VersionSourceDir,
-		ObjectStoreCacheRoot: s.options.Delivery.ObjectStoreCacheRoot,
+		CredentialKey:    credKey,
+		VersionSourceDir: s.options.Delivery.VersionSourceDir,
 	}
-	opts.Software = software.Options{
-		ManualUploadEnabled: func(c context.Context) (bool, bool) {
-			return environment.ReadManualUploadEnabled(c, s.DB)
-		},
-		DeleteObject: func(c context.Context, app, key string) error {
-			repo, ok := environment.ResolveSoftwareRepository(c, s.DB, credKey, id)
-			if !ok {
-				return nil
-			}
-			repo.ManualUploadFunc = func(cc context.Context) bool {
-				enabled, _ := environment.ReadManualUploadEnabled(cc, s.DB)
-				return enabled
-			}
-			return repo.DeleteObject(c, app, key)
-		},
-	}
-	opts.AppDeploy = nil
 	return opts
 }
 

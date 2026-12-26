@@ -33,7 +33,6 @@ const draft = {
   type: 'python',
   grade: 'danger',
   paramRules: { role: '[ab]' },
-  outputs: ['a', 'b'],
   executeUser: 'bound',
 }
 const row = { id: 'id + 1', appId: 'a', sha256: 'a'.repeat(64), status: 'approved', ...draft }
@@ -128,7 +127,6 @@ it('新建使用 ordinary 和显式空输出，保留表达式', async () => {
         content: '# sample',
         grade: 'ordinary',
         executeUser: '',
-        outputs: [],
         paramRules: { _port: ' (?i)word ' },
       },
     },
@@ -188,7 +186,7 @@ it('空规则、重复和过长均不写，取消后保留原稿', async () => {
   expect(field(L.name + ' 1').value).toBe('role')
   expect(writes).toHaveLength(0)
 })
-it.each([{ grade: 'normal' }, { outputs: null }, { paramRules: null }])(
+it.each([{ grade: 'normal' }, { paramRules: null }])(
   '旧稿信息不完整时不能覆盖 %#',
   async (patch) => {
     const { writes } = mount(patch)

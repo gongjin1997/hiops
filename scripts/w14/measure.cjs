@@ -269,10 +269,6 @@ module.exports = function measure() {
   }
   const slots = {
     modelCodes: tableColumnCells(['编码'], /^[a-z][a-z0-9_]{1,63}$/),
-    artifactPathRules: tableColumnCells(
-      ['对象存储路径规则', '镜像仓库路径规则'],
-      /^\{[a-z][a-z0-9_]*\}(?:[/:.-](?:\{[a-z][a-z0-9_]*\}|[a-z0-9_.-]+))+\/?$/,
-    ),
     auditObjectShortIds: tableColumnCells(
       ['对象'],
       /^(?:Salt\s+)?[\u4e00-\u9fff][\u4e00-\u9fff /]* · [0-9a-f]{8}…$/i,

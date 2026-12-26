@@ -24,10 +24,9 @@ type Service struct {
 	DB     *sql.DB
 	Routes *httpx.RouteRegistry
 
-	ActiveLocalAccount   string
-	LegacyProject        func() string
-	ActorAuth            func(w http.ResponseWriter, r *http.Request) (httpx.Actor, bool)
-	EffectivePermissions func(ctx context.Context, userID, envID string) ([]string, []string, error)
+	ActiveLocalAccount string
+	LegacyProject      func() string
+	ActorAuth          func(w http.ResponseWriter, r *http.Request) (httpx.Actor, bool)
 }
 
 func (s Service) registerDeclared(m *http.ServeMux, spec httpx.RouteSpec, h http.HandlerFunc) {
@@ -56,12 +55,10 @@ func clientIP(r *http.Request) string {
 	return strings.TrimSpace(r.RemoteAddr)
 }
 
-type TokenCreateInput = IAMTokenCreateRequest
-
-func ParseTokenExpiry(in TokenCreateInput, now time.Time) (time.Time, string) {
+func ParseTokenExpiryForTest(in IAMTokenCreateRequest, now time.Time) (time.Time, string) {
 	return parseTokenExpiry(in, now)
 }
-func GenerateOpaqueToken(prefix string) (string, string, string, error) {
+func GenerateOpaqueTokenForTest(prefix string) (string, string, string, error) {
 	return generateOpaqueToken(prefix)
 }
 
@@ -127,12 +124,8 @@ type TokenCreateResponse struct {
 }
 
 type bearerTokenIdentity struct {
-	TokenID    string
-	OwnerType  string
-	OwnerID    string
-	ScopeEnvs  []string
-	ScopePerms []string
-	Actor      Actor
+	OwnerType string
+	Actor     Actor
 }
 
 // IsIAMBearerToken reports whether the raw Authorization header carries a platform PAT or service-account token.
@@ -166,23 +159,18 @@ func (s Service) AuthenticateBearerToken(r *http.Request) (*bearerTokenIdentity,
 	}
 	ctx := r.Context()
 	var id, ownerType, ownerID, lastIP string
-	var envsRaw, permsRaw []byte
 	var lastUsed sql.NullTime
 	err := s.DB.QueryRowContext(ctx, `
-SELECT id, owner_type, owner_id, scope_envs, scope_permissions, last_used_at, last_used_ip
+SELECT id, owner_type, owner_id, last_used_at, last_used_ip
 FROM iam_tokens
 WHERE token_hash=$1 AND revoked_at IS NULL AND expires_at > clock_timestamp()`, tokenDigest(raw)).
-		Scan(&id, &ownerType, &ownerID, &envsRaw, &permsRaw, &lastUsed, &lastIP)
+		Scan(&id, &ownerType, &ownerID, &lastUsed, &lastIP)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, sql.ErrNoRows
 	}
 	if err != nil {
 		return nil, err
 	}
-
-	var scopeEnvs, scopePerms []string
-	_ = json.Unmarshal(envsRaw, &scopeEnvs)
-	_ = json.Unmarshal(permsRaw, &scopePerms)
 
 	var actor Actor
 	switch ownerType {
@@ -211,12 +199,8 @@ WHERE token_hash=$1 AND revoked_at IS NULL AND expires_at > clock_timestamp()`, 
 	}
 
 	return &bearerTokenIdentity{
-		TokenID:    id,
-		OwnerType:  ownerType,
-		OwnerID:    ownerID,
-		ScopeEnvs:  scopeEnvs,
-		ScopePerms: scopePerms,
-		Actor:      actor,
+		OwnerType: ownerType,
+		Actor:     actor,
 	}, nil
 }
 
@@ -461,125 +445,4 @@ WHERE id=$1 AND revoked_at IS NULL AND ($3='' OR owner_type=$3) AND ($4='' OR ow
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"revoked": true})
-}
-
-// MigratedConfigClientToken describes one legacy config-read key migrated to a service account token (方案 7.4/7.8).
-type MigratedConfigClientToken struct {
-	LegacyUserID     string    `json:"legacyUserId"`
-	ServiceAccountID string    `json:"serviceAccountId"`
-	TokenID          string    `json:"tokenId"`
-	Token            string    `json:"token"`
-	ExpiresAt        time.Time `json:"expiresAt"`
-}
-
-// MigrateConfigClientKeysToServiceAccountsTx converts legacy per-user config-read client secrets
-// (legacy_config_client) into service accounts bound with config.file:read and 1-year service account tokens.
-func MigrateConfigClientKeysToServiceAccountsTx(ctx context.Context, tx *sql.Tx, envID, actor string) ([]MigratedConfigClientToken, error) {
-	clientTable := "config_client_keys"
-	creditTable := "config_client_credits"
-	var hasClient, hasLegacyClient, hasSA bool
-	if err := tx.QueryRowContext(ctx, `SELECT to_regclass('config_client_keys') IS NOT NULL, to_regclass($1) IS NOT NULL, to_regclass('iam_service_accounts') IS NOT NULL`, store.BootstrapTablePrefix+"config_client").
-		Scan(&hasClient, &hasLegacyClient, &hasSA); err != nil || !hasSA {
-		return nil, err
-	}
-	if !hasClient && hasLegacyClient {
-		clientTable = store.BootstrapTablePrefix + "config_client"
-		creditTable = store.BootstrapTablePrefix + "config_credit"
-		hasClient = true
-	}
-	if !hasClient {
-		return nil, nil
-	}
-
-	rows, err := tx.QueryContext(ctx, `SELECT user_id FROM `+clientTable+` ORDER BY user_id`)
-	if err != nil {
-		return nil, err
-	}
-	var userIDs []string
-	for rows.Next() {
-		var u string
-		if err := rows.Scan(&u); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		userIDs = append(userIDs, u)
-	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return nil, err
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if len(userIDs) == 0 {
-		return nil, nil
-	}
-
-	// Ensure a minimal environment role with ONLY config.file:read exists.
-	const roleID = "role-config-file-reader"
-	const roleCode = "config_file_reader"
-	if _, err := tx.ExecContext(ctx, `
-INSERT INTO iam_roles(id,code,name,scope_type,builtin,description,created_by,updated_by)
-VALUES($1,$2,'配置文件读取服务','environment',false,'由原配置读取密钥迁移生成的最小只读角色',$3,$3)
-ON CONFLICT(code) DO NOTHING`, roleID, roleCode, actor); err != nil {
-		return nil, err
-	}
-	var resolvedRoleID string
-	if err := tx.QueryRowContext(ctx, `SELECT id FROM iam_roles WHERE code=$1`, roleCode).Scan(&resolvedRoleID); err != nil {
-		return nil, err
-	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO iam_role_permissions(role_id,permission) VALUES($1,$2) ON CONFLICT DO NOTHING`,
-		resolvedRoleID, perm.PermConfigFileRead); err != nil {
-		return nil, err
-	}
-
-	out := make([]MigratedConfigClientToken, 0, len(userIDs))
-	expiresAt := time.Now().Add(time.Duration(maxTokenLifetimeDays) * 24 * time.Hour)
-	envsJSON, _ := json.Marshal([]string{envID})
-	permsJSON, _ := json.Marshal([]string{perm.PermConfigFileRead})
-
-	for _, uID := range userIDs {
-		saID := "sa-cfg-" + tokenDigest(envID + ":" + uID)[:16]
-		saName := "config-reader-" + uID
-		if _, err := tx.ExecContext(ctx, `
-INSERT INTO iam_service_accounts(id,name,description,enabled,created_by,updated_by)
-VALUES($1,$2,$3,true,$4,$4)
-ON CONFLICT(id) DO UPDATE SET enabled=true, updated_by=EXCLUDED.updated_by, updated_at=now()`,
-			saID, saName, "由原配置读取密钥迁移的服务账号（用户 "+uID+"）", actor); err != nil {
-			return nil, err
-		}
-		if _, err := tx.ExecContext(ctx, `
-INSERT INTO iam_bindings(id,subject_type,subject_id,role_id,scope_type,scope_env_id,scope_id,created_by)
-VALUES($1,'service_account',$2,$3,'environment',$4,'',$5)
-ON CONFLICT(subject_type,subject_id,role_id,scope_type,scope_env_id,scope_id) DO NOTHING`,
-			"bind-sa-"+uid()[:12], saID, resolvedRoleID, envID, actor); err != nil {
-			return nil, err
-		}
-		raw, shownPrefix, digest, err := generateOpaqueToken(ServiceAccountTokenPrefix)
-		if err != nil {
-			return nil, err
-		}
-		tokID := "tok-cfg-" + uid()[:12]
-		if _, err := tx.ExecContext(ctx, `
-INSERT INTO iam_tokens(id,name,owner_type,owner_id,token_prefix,token_hash,scope_envs,scope_permissions,expires_at,created_by)
-VALUES($1,$2,'service_account',$3,$4,$5,$6,$7,$8,$9)`,
-			tokID, "迁移配置读取令牌", saID, shownPrefix, digest, envsJSON, permsJSON, expiresAt, actor); err != nil {
-			return nil, err
-		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM `+clientTable+` WHERE user_id=$1`, uID); err != nil {
-			return nil, err
-		}
-		var hasCredit bool
-		if err := tx.QueryRowContext(ctx, `SELECT to_regclass($1) IS NOT NULL`, creditTable).Scan(&hasCredit); err == nil && hasCredit {
-			_, _ = tx.ExecContext(ctx, `DELETE FROM `+creditTable+` WHERE user_id=$1`, uID)
-		}
-		out = append(out, MigratedConfigClientToken{
-			LegacyUserID:     uID,
-			ServiceAccountID: saID,
-			TokenID:          tokID,
-			Token:            raw,
-			ExpiresAt:        expiresAt,
-		})
-	}
-	return out, nil
 }

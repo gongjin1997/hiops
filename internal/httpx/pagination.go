@@ -14,11 +14,10 @@ const (
 )
 
 // PageParams represents normalized offset/page query parameters per 方案 3.4:
-// ?q=&filter[field]=&sort=-updatedAt&page=&pageSize=
+// ?q=&filter[field]=&page=&pageSize=
 type PageParams struct {
 	Query    string
 	Filters  map[string]string
-	Sort     string
 	Page     int
 	PageSize int
 }
@@ -31,14 +30,6 @@ func (p PageParams) Offset() int {
 	return (p.Page - 1) * p.PageSize
 }
 
-// PageResponse is the canonical offset-paginated list response envelope (DESIGN.md「数据层」).
-type PageResponse[T any] struct {
-	Items    []T   `json:"items"`
-	Total    int64 `json:"total"`
-	Page     int   `json:"page"`
-	PageSize int   `json:"pageSize"`
-}
-
 // CursorParams represents normalized cursor-paginated query parameters per 方案 3.4:
 // ?q=&limit=&before=
 type CursorParams struct {
@@ -47,13 +38,7 @@ type CursorParams struct {
 	Before string
 }
 
-// CursorResponse is the canonical cursor-paginated list response envelope (DESIGN.md「数据层」).
-type CursorResponse[T any] struct {
-	Items []T    `json:"items"`
-	Next  string `json:"next,omitempty"`
-}
-
-// ReadPageParams parses and validates standard page/pageSize/q/sort/filter[...] query parameters.
+// ReadPageParams parses and validates standard page/pageSize/q/filter[...] query parameters.
 // maxSize is clamped to MaxPageSize (200) if <= 0 or > MaxPageSize.
 func ReadPageParams(w http.ResponseWriter, r *http.Request, defaultSize, maxSize int) (PageParams, bool) {
 	if defaultSize <= 0 {
@@ -68,7 +53,6 @@ func ReadPageParams(w http.ResponseWriter, r *http.Request, defaultSize, maxSize
 	q := r.URL.Query()
 	out := PageParams{
 		Query:    strings.TrimSpace(q.Get("q")),
-		Sort:     strings.TrimSpace(q.Get("sort")),
 		Page:     1,
 		PageSize: defaultSize,
 		Filters:  map[string]string{},

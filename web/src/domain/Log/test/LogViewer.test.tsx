@@ -99,46 +99,29 @@ it('真实空数组收到首批大日志后仍从最后 2000 行开始', () => {
   expect(first()).toBe(0)
   expect(last()).toBe(14)
 })
-it('本地先逐页前翻，已读行保位，再按外部入口请求；加载中不重入', () => {
-  const onLoadEarlier = vi.fn()
-  const lines = make(6500)
-  const set = mount(lines, { hasEarlier: true, onLoadEarlier })
+it('逐页前翻，已读行保位，翻到头就不再有按钮', () => {
+  mount(make(6500))
   for (const start of [2500, 500, 0]) {
     const old = first()
     fireEvent.click(older())
     expect(region().scrollTop).toBe((old - start) * 20)
-    expect(onLoadEarlier).not.toHaveBeenCalled()
     expect(document.activeElement).toBe(region())
     home()
     expect(first()).toBe(start)
   }
-  fireEvent.click(older())
-  set({ loadingEarlier: true })
-  fireEvent.click(older())
-  expect(onLoadEarlier).toHaveBeenCalledOnce()
-  set({ loadingEarlier: false, hasEarlier: false, lines: [...make(70, -70), ...make(6500)] })
-  expect(region().scrollTop).toBe(1400)
   expect(screen.queryByText(words.logEarlier)).toBeNull()
 })
-it('外部大批前插只展开相邻页，其余仍在本地', () => {
-  const lines = make(30),
-    load = vi.fn()
-  const set = mount(lines, { hasEarlier: true, onLoadEarlier: load })
-  fireEvent.click(older())
-  set({ lines: [...make(2300, -2300), ...lines], hasEarlier: false })
+it('前面一次补进很多行时只展开相邻页，其余点按钮再看', () => {
+  const lines = make(30)
+  const set = mount(lines)
+  home()
+  set({ lines: [...make(2300, -2300), ...lines] })
   expect(region().scrollTop).toBe(40000)
   home()
   expect(first()).toBe(300)
   fireEvent.click(older())
   home()
   expect(first()).toBe(0)
-  expect(load).toHaveBeenCalledOnce()
-})
-it('没有回调或没有更多标记不伪造分页操作', () => {
-  const set = mount(make(20), { hasEarlier: true })
-  expect(screen.queryByText(words.logEarlier)).toBeNull()
-  set({ hasEarlier: false, onLoadEarlier: vi.fn() })
-  expect(screen.queryByText(words.logEarlier)).toBeNull()
 })
 it('运行中追加跟随，上滚立即停，重新启用回到底部，终态停止', () => {
   const set = mount(make(3000), { running: true })
@@ -174,8 +157,7 @@ it('暂停后在行中途前插，追加和终态不夺走位置', () => {
 it('跨本地窗口查找，首个命中、回车循环、反向与全部文字高亮', () => {
   const lines = make(10000)
   for (const i of [0, 3210, 9999]) lines[i] = { text: '[Ab.*] [ab.*]' }
-  const load = vi.fn()
-  mount(lines, { running: true, hasEarlier: true, onLoadEarlier: load })
+  mount(lines, { running: true })
   find('[ab.*]')
   expect(follow().getAttribute('aria-checked')).toBe('false')
   for (const index of [0, 3210, 9999, 0]) {
@@ -186,7 +168,6 @@ it('跨本地窗口查找，首个命中、回车循环、反向与全部文字�
   }
   enter(true)
   expect(selected()?.dataset.ln).toBe('0')
-  expect(load).not.toHaveBeenCalled()
   find('absent')
   expect(screen.getByText('0 / 0')).toBeTruthy()
   enter()
@@ -203,14 +184,6 @@ it('输入法预编辑不触发搜索，提交文字后才定位', () => {
   fireEvent.compositionEnd(search())
   expect(selected()?.dataset.ln).toBe('0')
   expect(follow().getAttribute('aria-checked')).toBe('false')
-})
-it('本地历史可用时不显示调用方加载动画', () => {
-  const load = vi.fn()
-  mount(make(2800), { hasEarlier: true, loadingEarlier: true, onLoadEarlier: load })
-  expect(older().getAttribute('aria-busy')).toBe('false')
-  fireEvent.click(older())
-  expect(load).not.toHaveBeenCalled()
-  expect(older().getAttribute('aria-busy')).toBe('true')
 })
 it('前插同词后仍定位原行，替换日志后重置过期游标', () => {
   const lines = make(50)
@@ -235,17 +208,15 @@ it('换行与全屏开关、Esc 退出，键盘可达日志区', () => {
   fireEvent.keyDown(region(), { key: 'Escape' })
   expect(screen.getByRole('button', { name: words.fullscreen })).toBeTruthy()
 })
-it('复制包含本地未展开的内容，不调用历史接口', async () => {
-  const writeText = vi.fn().mockResolvedValue(undefined),
-    load = vi.fn()
+it('复制包含没有展开的内容', async () => {
+  const writeText = vi.fn().mockResolvedValue(undefined)
   vi.stubGlobal('navigator', { clipboard: { writeText } })
   const lines = make(9001)
-  mount(lines, { hasEarlier: true, onLoadEarlier: load })
+  mount(lines)
   await act(async () => {
     fireEvent.click(screen.getByRole('button', { name: words.copy }))
   })
   expect(writeText).toHaveBeenCalledWith(lines.map((l) => l.text).join('\n'))
-  expect(load).not.toHaveBeenCalled()
 })
 it('高度索引处理实测行、重复量测、缩小、跨页和很长的折行', () => {
   const heights = new RowHeights()
@@ -282,41 +253,37 @@ it('全量高度对照与可见范围内的连续性', () => {
 })
 it('区分新旧对象、纯前插、追加、前后同时变化和替换', () => {
   const lines = make(4)
-  expect(previousStart(lines, make(5), false)).toBe(0)
-  expect(previousStart(lines, make(7, -3), false)).toBe(3)
-  expect(previousStart(lines, [...make(2, -2), ...lines, ...make(3, 5)], true)).toBe(2)
-  expect(previousStart(lines, make(9, -2), true)).toBe(2)
-  expect(previousStart(lines, make(5, 3), false)).toBeUndefined()
-  expect(previousStart(lines, make(2), true)).toBeUndefined()
+  expect(previousStart(lines, make(5))).toBe(0)
+  expect(previousStart(lines, make(7, -3))).toBe(3)
+  expect(previousStart(lines, [...make(2, -2), ...lines, ...make(3, 5)])).toBe(2)
+  expect(previousStart(lines, make(9, -2))).toBe(2)
+  expect(previousStart(lines, make(5, 3))).toBeUndefined()
+  expect(previousStart(lines, make(2))).toBeUndefined()
   const same = [{ text: 'a' }]
-  expect(previousStart(same, [{ text: 'a' }, { text: 'a' }], true)).toBe(1)
-  expect(previousStart(same, [{ text: 'a' }, { text: 'a' }], false)).toBe(0)
+  expect(previousStart(same, [{ text: 'a' }, { text: 'a' }])).toBe(0)
 })
 
-it.each([false, true])(
-  '前后同批变化且对象重建，跳过首尾相同但中间不匹配的候选，已请求 %s',
-  (requested) => {
-    const lines = ['----', 'A', '----', '----'].map((text) => ({ text }))
-    const next = ['H', '----', '----', 'A', '----', '----', 'B'].map((text) => ({ text }))
-    expect(previousStart(lines, next, requested)).toBe(2)
-    next[1] = lines[0]
-    expect(previousStart(lines, next, requested)).toBe(2)
-    next[3] = { text: '替换' }
-    expect(previousStart(lines, next, requested)).toBeUndefined()
-  },
-)
+it('前后同批变化且对象重建，跳过首尾相同但中间不匹配的候选', () => {
+  const lines = ['----', 'A', '----', '----'].map((text) => ({ text }))
+  const next = ['H', '----', '----', 'A', '----', '----', 'B'].map((text) => ({ text }))
+  expect(previousStart(lines, next)).toBe(2)
+  next[1] = lines[0]
+  expect(previousStart(lines, next)).toBe(2)
+  next[3] = { text: '替换' }
+  expect(previousStart(lines, next)).toBeUndefined()
+})
 
 it('在中间多次匹配时优先复用旧对象，重建的行必须连同级别完整匹配', () => {
   const lines: LogLine[] = [{ text: '-' }, { text: 'A', level: 'warn' }, { text: '-' }]
   const copy = lines.map((line) => ({ ...line }))
   const next: LogLine[] = [{ text: 'H' }, ...copy, ...lines, { text: 'B' }]
-  expect(previousStart(lines, next, true)).toBe(4)
+  expect(previousStart(lines, next)).toBe(4)
   const cloned = next.map((line) => ({ ...line }))
-  expect(previousStart(lines, cloned, false)).toBe(1)
+  expect(previousStart(lines, cloned)).toBe(1)
   cloned[2].level = 'error'
-  expect(previousStart(lines, cloned, false)).toBe(4)
+  expect(previousStart(lines, cloned)).toBe(4)
   cloned[5].level = 'info'
-  expect(previousStart(lines, cloned, true)).toBeUndefined()
+  expect(previousStart(lines, cloned)).toBeUndefined()
 })
 
 it('长重复前缀按输入长度限制读取次数', () => {
@@ -335,7 +302,7 @@ it('长重复前缀按输入长度限制读取次数', () => {
     line('B'),
   ]
   reads = 0
-  expect(previousStart(old, next, true)).toBe(size)
+  expect(previousStart(old, next)).toBe(size)
   expect(reads).toBeLessThan(12 * (old.length + next.length))
 })
 
@@ -344,19 +311,15 @@ it.each([
   [1600, false],
   [6500, true],
   [6500, false],
-] as const)('重复分隔行中保留原行、偏移、暂停状态和单次回调，%i 行，运行中 %s', (size, running) => {
+] as const)('重复分隔行中保留原行、偏移和暂停状态，%i 行，运行中 %s', (size, running) => {
   const lines = make(size)
   for (const i of [0, size - 2, size - 1]) lines[i] = { text: '----' }
-  const load = vi.fn()
-  const set = mount(lines, { hasEarlier: true, running, onLoadEarlier: load })
+  const set = mount(lines, { running })
   home()
   for (let left = size; left > 2000; left -= 2000) {
     fireEvent.click(older())
     home()
   }
-  expect(load).not.toHaveBeenCalled()
-  fireEvent.click(older())
-  set({ loadingEarlier: true })
   const el = region()
   el.scrollTop = 349 * 20 + 11
   fireEvent.scroll(el)
@@ -367,11 +330,10 @@ it.each([
     ...lines.map((line) => ({ ...line })),
     { text: 'B' },
   ]
-  set({ lines: next, hasEarlier: false, loadingEarlier: false })
+  set({ lines: next })
   expect(el.scrollTop).toBe(351 * 20 + 11)
   expect(el.querySelector('[data-ln="351"]')?.lastElementChild?.textContent).toBe('line-349')
   expect(follow().getAttribute('aria-checked')).toBe('false')
-  expect(load).toHaveBeenCalledOnce()
   expect(rows().length).toBeLessThanOrEqual(23)
 })
 

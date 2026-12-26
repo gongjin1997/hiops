@@ -18,7 +18,6 @@ export interface PanelTab {
   label: React.ReactNode
   /** 计数；0 也显示，说明查过、确实没有 */
   count?: number
-  disabled?: boolean
   /** 写进地址的页签：切换时替换当前地址，刷新和分享都能回到这里 */
   to?: string
 }
@@ -67,9 +66,8 @@ export function TabStrip({
           <TabsPrimitive.Trigger
             key={t.key}
             value={t.key}
-            disabled={t.disabled}
             className={cn(
-              'group/tab relative inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-45 data-[state=active]:text-foreground',
+              'group/tab relative inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/50 data-[state=active]:text-foreground',
               size === 'sm' ? 'h-9 text-13' : 'h-12 text-sm',
             )}
           >
@@ -289,27 +287,15 @@ export function PanelColumn({
 export interface SplitPanelProps extends Omit<PanelProps, 'padding' | 'children'> {
   /** 侧栏：对象列表、目录树、步骤树 */
   side: React.ReactNode
-  sidePosition?: 'start' | 'end'
   /** 手机上把侧栏收成一行按钮，点开再看；侧栏是 SideList 时不用写，它自己会收 */
   phoneSideLabel?: string
   children: React.ReactNode
 }
 
 /** 一张卡片里左右两栏：中间的分隔线可以拖动，每栏各自滚动。手机上改成上下排。 */
-export function SplitPanel({
-  side,
-  sidePosition = 'start',
-  phoneSideLabel,
-  children,
-  ...panel
-}: SplitPanelProps) {
+export function SplitPanel({ side, phoneSideLabel, children, ...panel }: SplitPanelProps) {
   const phone = usePhone()
-  const { size, handle } = usePaneSize({
-    initial: 272,
-    min: 200,
-    max: 560,
-    reverse: sidePosition === 'end',
-  })
+  const { size, handle } = usePaneSize({ initial: 272, min: 200, max: 560 })
   if (phone) {
     const box = phoneSideLabel ? (
       <CollapsedSide key="side" label={phoneSideLabel}>
@@ -327,7 +313,7 @@ export function SplitPanel({
     )
     return (
       <Panel {...panel} padding="none">
-        {sidePosition === 'start' ? [box, main] : [main, box]}
+        {[box, main]}
       </Panel>
     )
   }
@@ -365,7 +351,7 @@ export function SplitPanel({
           (panel.variant ?? 'card') === 'card' && 'overflow-hidden rounded-b-xl',
         )}
       >
-        {sidePosition === 'start' ? [sidePane, bar, mainPane] : [mainPane, bar, sidePane]}
+        {[sidePane, bar, mainPane]}
       </div>
     </Panel>
   )
@@ -401,13 +387,11 @@ export function SubTabs({
   items,
   active,
   onChange,
-  extra,
   'aria-label': ariaLabel,
 }: {
   items: PanelTab[]
   active: string
   onChange: (key: string) => void
-  extra?: React.ReactNode
   'aria-label'?: string
 }) {
   return (
@@ -420,22 +404,13 @@ export function SubTabs({
         className="flex-1"
         aria-label={ariaLabel}
       />
-      {extra}
     </div>
   )
 }
 
 /** 栏里的一段内容：自带内边距，里面竖排、间距 16。 */
-export function PaneSection({
-  children,
-  className,
-}: {
-  children: React.ReactNode
-  className?: string
-}) {
-  return (
-    <div className={cn('flex shrink-0 flex-col gap-4 p-5 max-md:p-4', className)}>{children}</div>
-  )
+export function PaneSection({ children }: { children: React.ReactNode }) {
+  return <div className="flex shrink-0 flex-col gap-4 p-5 max-md:p-4">{children}</div>
 }
 
 /** 栏里填满余下高度的一块：编辑器、预览、日志。 */

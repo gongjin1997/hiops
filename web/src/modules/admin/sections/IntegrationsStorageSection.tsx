@@ -1,17 +1,10 @@
-// 集成配置 · 对象存储、镜像仓库与交付存储分区（页面设计「集成配置」、R1）。
+// 集成配置 · 对象存储与镜像仓库分区（页面设计「集成配置」、R1）。
 import { useEffect, useState } from 'react'
 import { msg } from '@/i18n'
 import { usePermissions } from '@/lib/auth'
 import { errorText, useAction } from '@/lib/query/action'
-import {
-  adminApi,
-  adminKeys,
-  usePlatformIntegrations,
-  type IntegrationTestResult,
-  type IntegrationView,
-} from '../api'
+import { adminApi, adminKeys, usePlatformIntegrations, type IntegrationTestResult } from '../api'
 import { ObjectStores } from '../fileStores/ObjectStores'
-import { parseLineList } from '../util'
 import s from '../admin.module.css'
 import {
   Button,
@@ -20,7 +13,6 @@ import {
   FormActions,
   Input,
   Notice,
-  NumberInput,
   PasswordInput,
   SectionTitle,
   Select,
@@ -46,52 +38,23 @@ interface StorageFormVals {
   bucket: string
   region: string
   signatureVersion: string
-  sourcesText?: string
   accessKey: string
   secretKey: string
 }
 
 export function IntegrationsStorageSection() {
-  const list = usePlatformIntegrations()
-  const defaultItem = list.data?.items.find((x) => x.kind === 'object_store')
-  const swItem = list.data?.items.find((x) => x.kind === 'software_object_store')
-
   return (
     <div className={s.section}>
       <ObjectStores />
       <div className="mx-0 my-2 h-px bg-border" />
-      <ObjectStoreEditor
-        kind="object_store"
-        title={I.storage.defaultTitle}
-        desc={I.storage.defaultDesc}
-        item={defaultItem}
-        withSources={false}
-      />
-      <div className="mx-0 my-2 h-px bg-border" />
-      <ObjectStoreEditor
-        kind="software_object_store"
-        title={I.storage.softwareTitle}
-        desc={I.storage.softwareDesc}
-        item={swItem}
-        withSources
-      />
+      <DefaultObjectStore />
     </div>
   )
 }
 
-function ObjectStoreEditor({
-  kind,
-  title,
-  desc,
-  item,
-  withSources,
-}: {
-  kind: 'object_store' | 'software_object_store'
-  title: string
-  desc: string
-  item?: IntegrationView
-  withSources: boolean
-}) {
+function DefaultObjectStore() {
+  const list = usePlatformIntegrations()
+  const item = list.data?.items.find((x) => x.kind === 'object_store')
   const perms = usePermissions(undefined)
   const canWrite = perms.has('system.integration:write')
   const [form] = Form.useForm<StorageFormVals>()
@@ -101,14 +64,12 @@ function ObjectStoreEditor({
   useEffect(() => {
     if (!item) return
     const cfg = item.config ?? {}
-    const srcs = Array.isArray(cfg.sources) ? (cfg.sources as string[]).join('\n') : ''
     form.setFieldsValue({
       enabled: item.enabled,
       endpoint: String(cfg.endpoint ?? ''),
       bucket: String(cfg.bucket ?? ''),
       region: String(cfg.region ?? ''),
       signatureVersion: String(cfg.signatureVersion || 'v4'),
-      sourcesText: srcs,
       accessKey: '',
       secretKey: '',
     })
@@ -116,21 +77,21 @@ function ObjectStoreEditor({
 
   const save = useAction(
     (vals: StorageFormVals) => {
-      const config: Record<string, unknown> = {
+      const config = {
         endpoint: vals.endpoint.trim(),
         bucket: vals.bucket.trim(),
         region: vals.region.trim(),
         signatureVersion: vals.signatureVersion || 'v4',
       }
-      if (withSources) {
-        const list = parseLineList(vals.sourcesText ?? '')
-        if (list.length > 0) config.sources = list
-      }
       const credentials =
         vals.accessKey.trim() || vals.secretKey.trim()
           ? { accessKey: vals.accessKey.trim(), secretKey: vals.secretKey.trim() }
           : undefined
-      return adminApi.savePlatformIntegration(kind, { enabled: vals.enabled, config, credentials })
+      return adminApi.savePlatformIntegration('object_store', {
+        enabled: vals.enabled,
+        config,
+        credentials,
+      })
     },
     {
       invalidate: [adminKeys.integrationsList, adminKeys.integrationsStatus],
@@ -141,7 +102,6 @@ function ObjectStoreEditor({
         'config.bucket': 'bucket',
         'config.region': 'region',
         'config.signatureVersion': 'signatureVersion',
-        'config.sources': 'sourcesText',
         credentials: 'accessKey',
       },
       errorToast: false,
@@ -149,7 +109,7 @@ function ObjectStoreEditor({
     },
   )
 
-  const test = useAction(() => adminApi.testPlatformIntegration(kind), {
+  const test = useAction(() => adminApi.testPlatformIntegration('object_store'), {
     invalidate: [adminKeys.integrationsList, adminKeys.integrationsStatus],
     errorToast: false,
     onSuccess: (res) => setTestRes(res),
@@ -158,9 +118,9 @@ function ObjectStoreEditor({
   return (
     <div className="flex flex-col gap-4">
       <SectionTitle extra={item && <Status domain="integration" value={item.status} />}>
-        {title}
+        {I.storage.defaultTitle}
       </SectionTitle>
-      <span className="text-13 text-muted-foreground">{desc}</span>
+      <span className="text-13 text-muted-foreground">{I.storage.defaultDesc}</span>
       {testRes && (
         <Notice type={testRes.ok ? 'success' : 'error'}>
           {C.testResultLine(testRes.ok, testRes.message, testRes.latencyMs)}
@@ -181,11 +141,6 @@ function ObjectStoreEditor({
         <Form.Item name="region" label={ST.region}>
           <Input placeholder={ST.regionPlaceholder} />
         </Form.Item>
-        {withSources && (
-          <Form.Item name="sourcesText" label={I.storage.sources}>
-            <Textarea rows={2} />
-          </Form.Item>
-        )}
         <Form.Item
           name="accessKey"
           label={ST.accessKey}
@@ -381,126 +336,6 @@ export function IntegrationsRegistrySection() {
             extra={R.allowHttpHelp}
           >
             <Switch />
-          </Form.Item>
-          {canWrite && (
-            <FormActions>
-              {item?.configured && (
-                <Button variant="outline" loading={test.isPending} onClick={() => test.mutate()}>
-                  {C.test}
-                </Button>
-              )}
-              <Button type="submit" loading={save.isPending}>
-                {C.save}
-              </Button>
-            </FormActions>
-          )}
-        </SettingsForm>
-      </div>
-    </div>
-  )
-}
-
-interface DeliveryFormVals {
-  enabled: boolean
-  sourceBucket: string
-  templateTargetBucket: string
-  templateTargetDir: string
-  parameterSourceId: string
-  importPathKeyword: string
-  importDayCount: number
-}
-
-export function IntegrationsDeliverySection() {
-  const perms = usePermissions(undefined)
-  const canWrite = perms.has('system.integration:write')
-  const list = usePlatformIntegrations()
-  const item = list.data?.items.find((x) => x.kind === 'delivery_storage')
-  const [form] = Form.useForm<DeliveryFormVals>()
-  const enabled = !!Form.useWatch('enabled', form)
-  const [testRes, setTestRes] = useState<IntegrationTestResult | null>(null)
-
-  useEffect(() => {
-    if (!item) return
-    const cfg = item.config ?? {}
-    form.setFieldsValue({
-      enabled: item.enabled,
-      sourceBucket: String(cfg.sourceBucket ?? ''),
-      templateTargetBucket: String(cfg.templateTargetBucket ?? ''),
-      templateTargetDir: String(cfg.templateTargetDir ?? ''),
-      parameterSourceId: String(cfg.parameterSourceId ?? ''),
-      importPathKeyword: String(cfg.importPathKeyword ?? ''),
-      importDayCount: Number(cfg.importDayCount ?? 0) || 0,
-    })
-  }, [item, form])
-
-  const save = useAction(
-    (vals: DeliveryFormVals) =>
-      adminApi.savePlatformIntegration('delivery_storage', {
-        enabled: vals.enabled,
-        config: {
-          sourceBucket: vals.sourceBucket.trim(),
-          templateTargetBucket: vals.templateTargetBucket.trim(),
-          templateTargetDir: vals.templateTargetDir.trim(),
-          parameterSourceId: vals.parameterSourceId.trim(),
-          importPathKeyword: vals.importPathKeyword.trim(),
-          importDayCount: vals.importDayCount || 0,
-        },
-      }),
-    {
-      invalidate: [adminKeys.integrationsList, adminKeys.integrationsStatus],
-      success: C.saved,
-      form,
-      fieldMap: (f) => (f.startsWith('config.') ? f.slice('config.'.length) : undefined),
-      errorToast: false,
-      onSuccess: () => setTestRes(null),
-    },
-  )
-
-  const test = useAction(() => adminApi.testPlatformIntegration('delivery_storage'), {
-    invalidate: [adminKeys.integrationsList, adminKeys.integrationsStatus],
-    errorToast: false,
-    onSuccess: (res) => setTestRes(res),
-  })
-
-  return (
-    <div className={s.section}>
-      <div className="flex flex-col gap-4">
-        <SectionTitle extra={item && <Status domain="integration" value={item.status} />}>
-          {I.delivery.title}
-        </SectionTitle>
-        <span className="text-13 text-muted-foreground">{I.delivery.desc}</span>
-        {testRes && (
-          <Notice type={testRes.ok ? 'success' : 'error'}>
-            {C.testResultLine(testRes.ok, testRes.message, testRes.latencyMs)}
-          </Notice>
-        )}
-        {!!test.error && <Notice type="error">{errorText(test.error)}</Notice>}
-        <SettingsForm form={form} disabled={!canWrite} onFinish={(v) => save.mutate(v)}>
-          {!!save.error && <Notice type="error">{errorText(save.error)}</Notice>}
-          <Form.Item name="enabled" label={C.enabled} valuePropName="checked">
-            <Switch />
-          </Form.Item>
-          <Form.Item
-            name="sourceBucket"
-            label={I.delivery.sourceBucket}
-            rules={requiredWhen(enabled, I.delivery.sourceBucket)}
-          >
-            <Input />
-          </Form.Item>
-          <Form.Item name="templateTargetBucket" label={I.delivery.templateTargetBucket}>
-            <Input />
-          </Form.Item>
-          <Form.Item name="templateTargetDir" label={I.delivery.templateTargetDir}>
-            <Input />
-          </Form.Item>
-          <Form.Item name="parameterSourceId" label={I.delivery.parameterSourceId}>
-            <Input />
-          </Form.Item>
-          <Form.Item name="importPathKeyword" label={I.delivery.importPathKeyword}>
-            <Input />
-          </Form.Item>
-          <Form.Item name="importDayCount" label={I.delivery.importDayCount}>
-            <NumberInput min={0} max={3650} />
           </Form.Item>
           {canWrite && (
             <FormActions>

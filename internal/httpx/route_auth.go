@@ -30,7 +30,6 @@ type RouteSpec struct {
 	PlatformPermission string    // Optional platform-level permission that also authorizes this route (e.g. system.environment:write)
 	Scope              ScopeKind // public, authenticated, platform, environment, application, resource
 	EnvParam           string    // Path value name for environment ID (defaults to "project" for env/app/resource scopes)
-	ScopeParam         string    // Path value name for application slug or resource ID
 	DenyStatus         int       // Optional HTTP status when denied (defaults to 403)
 
 	OperationID          string   // Optional OpenAPI operationId override

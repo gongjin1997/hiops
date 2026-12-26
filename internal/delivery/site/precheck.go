@@ -48,14 +48,14 @@ func (s *Service) EffectivePrecheckMaxAge() time.Duration {
 	return defaultPrecheckMaxAge
 }
 
-// ComputePrecheckInputDigest computes a deterministic SHA-256 digest of all inputs that affect
+// PrecheckInputDigestForTest computes a deterministic SHA-256 digest of all inputs that affect
 // precheck validity for (envID, versionID) (B15 #1):
 //   - versionID
 //   - sorted service bindings, resource specifications and relevant certificate states
 //   - all environment & service parameter values (decrypted secrets included)
 //   - involved node IDs & lifecycle state
 //   - Kubernetes cluster integration revision
-func (s *Service) ComputePrecheckInputDigest(ctx context.Context, envID, versionID string) (string, error) {
+func (s *Service) PrecheckInputDigestForTest(ctx context.Context, envID, versionID string) (string, error) {
 	return s.computePrecheckInputDigest(ctx, envID, versionID, nil)
 }
 
@@ -219,13 +219,6 @@ ORDER BY service_name, revision`, envID)
 	}
 
 	return hex.EncodeToString(h.Sum(nil)), nil
-}
-
-// RunPrecheck executes per-host and environment pre-deployment checks against live platform state
-// (node online & version, exec channel, OS/disk/clock, port conflicts, DB/store connectivity,
-// version script approval readiness, and parameter completeness) (问题 41 / P5-17).
-func (s *Service) RunPrecheck(ctx context.Context, envID, versionID, actorID, actorName, actorType string) (PrecheckRun, error) {
-	return s.RunProjectPrecheck(ctx, envID, versionID, "", actorID, actorName, actorType)
 }
 
 // RunProjectPrecheck checks only the services that projectID deploys from
@@ -802,11 +795,6 @@ func (s *Service) latestCoveringPrecheck(ctx context.Context, envID, versionID s
 	}
 	defer tx.Rollback()
 	return s.loadPrecheckRunTx(ctx, tx, id)
-}
-
-// CheckPrecheckGate evaluates whether envID has a satisfied precheck run for versionID.
-func (s *Service) CheckPrecheckGate(ctx context.Context, envID, versionID string) (bool, []httpx.GateViolation) {
-	return s.CheckServicesPrecheckGate(ctx, envID, versionID, nil)
 }
 
 // CheckServicesPrecheckGate accepts the newest run that checked at least the

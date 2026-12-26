@@ -1,4 +1,3 @@
-import { cn } from '@/lib/utils'
 import { msg } from '@/i18n'
 
 /*
@@ -22,59 +21,21 @@ const CELLS: Array<[number, number]> = [
 ]
 const CURSOR: [number, number] = [5, 5]
 
-/** 标志。scale 是每格几个像素：2 → 16px，3 → 24px（侧栏、登录页），4 → 32px */
-export function LogoMark({ scale = 3, className }: { scale?: 2 | 3 | 4 | 6; className?: string }) {
-  const size = 8 * scale
-  return (
-    <svg
-      viewBox="0 0 8 8"
-      width={size}
-      height={size}
-      style={{ width: size, height: size }}
-      shapeRendering="crispEdges"
-      aria-hidden
-      className={cn('shrink-0', className)}
-    >
-      <path d={BODY} className="fill-primary" />
-      {[...CELLS, CURSOR].map(([x, y]) => (
-        <rect
-          key={`${x}-${y}`}
-          x={x}
-          y={y}
-          width={1}
-          height={1}
-          className="fill-primary-foreground"
-        />
-      ))}
-    </svg>
-  )
-}
-
 /**
  * 加载动画：标志里的格子一格一格“打”出来，再按同样顺序擦掉，光标一直闪。
  * 按步跳、不缓动，一圈 2.4 秒，看着安静。系统设置了“减少动态效果”时不动，显示完整标志。
  * 和 index.html 里首次打开时的启动动画是同一个，切页面和首次加载看起来一样。
  */
-export function PixelLoader({
-  label = msg.common.loading,
-  scale = 4,
-  className,
-}: {
-  label?: string
-  scale?: 3 | 4
-  className?: string
-}) {
-  const size = 8 * scale
+export function PixelLoader() {
   return (
     <svg
       viewBox="0 0 8 8"
-      width={size}
-      height={size}
-      style={{ width: size, height: size }}
+      width={32}
+      height={32}
       shapeRendering="crispEdges"
       role="img"
-      aria-label={label}
-      className={cn('shrink-0', className)}
+      aria-label={msg.common.loading}
+      className="shrink-0"
     >
       <path d={BODY} className="fill-primary" />
       {CELLS.map(([x, y], i) => (

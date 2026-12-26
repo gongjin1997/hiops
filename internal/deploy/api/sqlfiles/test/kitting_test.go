@@ -13,7 +13,7 @@ import (
 	"testing"
 
 	"hiops/internal/deploy/api/sqlfiles"
-	"hiops/internal/deploy/contract"
+	"hiops/internal/testkit"
 	"hiops/internal/testkit/sampleproduct"
 )
 
@@ -59,7 +59,7 @@ func inline(t *testing.T, h *sampleproduct.ClusterHarness, rel, value string) {
 		t.Fatal(err)
 	}
 	defer tx.Rollback()
-	if err = contract.SaveTemplateAttachment(t.Context(), tx, h.EnvServer().LegacyAppID(), rel, "fixture.sql", []byte(value), "fixture"); err != nil {
+	if err = testkit.SeedTemplateAttachment(t.Context(), tx, h.EnvServer().LegacyAppID(), rel, "fixture.sql", []byte(value), "fixture"); err != nil {
 		t.Fatal(err)
 	}
 	if err = tx.Commit(); err != nil {

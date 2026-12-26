@@ -7,10 +7,6 @@ import { msg } from '@/i18n'
 export const inputBase =
   'flex h-9 w-full rounded-md border border-input bg-card px-3 text-sm transition-colors placeholder:text-muted-foreground focus-visible:border-ring focus-visible:outline-none hover:border-border-strong focus-visible:ring-[3px] focus-visible:ring-ring/15 disabled:cursor-not-allowed disabled:bg-muted disabled:opacity-70 aria-[invalid=true]:border-destructive aria-[invalid=true]:focus-visible:ring-destructive/20'
 
-/** 下拉类触发器（选择、级联、树选择、日期等）统一外观 */
-export const fieldTrigger =
-  'flex h-9 w-full items-center gap-2 rounded-md border border-input bg-card px-3 text-left text-sm transition-[border-color,box-shadow] hover:border-border-strong focus-visible:border-ring focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/15 data-[state=open]:border-ring data-[state=open]:ring-[3px] data-[state=open]:ring-ring/15 disabled:cursor-not-allowed disabled:bg-muted disabled:opacity-70 aria-[invalid=true]:border-destructive'
-
 export const controlSizes = {
   sm: 'h-8 px-2.5 text-13',
   default: '',

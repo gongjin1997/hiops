@@ -2,7 +2,6 @@
 package objectstore
 
 import (
-	"bytes"
 	"context"
 	"crypto/hmac"
 	"crypto/sha1"
@@ -13,7 +12,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"sort"
 	"strings"
 	"time"
 
@@ -65,7 +63,7 @@ func (o ObjectStore) Probe(ctx context.Context) error {
 	}
 	bucket := strings.TrimSpace(o.DefaultBucket)
 	if bucket == "" {
-		resp, err := o.sendResource(ctx, http.MethodGet, "/", nil)
+		resp, err := o.do(ctx, http.MethodGet, "/", nil, nil, 0, false)
 		if err != nil {
 			return err
 		}
@@ -142,32 +140,40 @@ func (o ObjectStore) send(ctx context.Context, method, bucket, key string) (*htt
 }
 
 func (o ObjectStore) sendRequest(ctx context.Context, method, bucket, key string, query url.Values) (*http.Response, error) {
-	if bucket == "" {
-		bucket = o.DefaultBucket
-	}
-	if bucket == "" || strings.ContainsAny(bucket, "/\\") || bucket == "." || bucket == ".." {
-		return nil, ErrStoreConfiguration
+	path, err := o.objectPath(bucket, key)
+	if err != nil {
+		return nil, err
 	}
 	if key == "" && len(query) == 0 {
 		return nil, errors.New("缺少对象键")
 	}
-	return o.sendResource(ctx, method, "/"+bucket+"/"+key, query)
+	return o.do(ctx, method, path, query, nil, 0, false)
 }
 
-func (o ObjectStore) sendResource(ctx context.Context, method, path string, query url.Values) (*http.Response, error) {
-	return o.sendResourceBody(ctx, method, path, query, nil, "")
+// upload writes one object. match and none are the If-Match and If-None-Match conditions.
+func (o ObjectStore) upload(ctx context.Context, bucket, key string, body io.Reader, size int64, onlyNew bool) (*http.Response, error) {
+	path, err := o.objectPath(bucket, key)
+	if err != nil {
+		return nil, err
+	}
+	if key == "" {
+		return nil, ErrStoreConfiguration
+	}
+	return o.do(ctx, http.MethodPut, path, nil, body, size, onlyNew)
 }
 
-func (o ObjectStore) sendResourceBody(ctx context.Context, method, path string, query url.Values, body io.Reader, contentType string) (*http.Response, error) {
-	return o.sendSizedBody(ctx, method, path, query, body, contentType, -1)
+func (o ObjectStore) objectPath(bucket, key string) (string, error) {
+	if bucket == "" {
+		bucket = o.DefaultBucket
+	}
+	if bucket == "" || strings.ContainsAny(bucket, "/\\") || bucket == "." || bucket == ".." {
+		return "", ErrStoreConfiguration
+	}
+	return "/" + bucket + "/" + key, nil
 }
-func (o ObjectStore) sendSizedBody(ctx context.Context, method, path string, query url.Values, body io.Reader, contentType string, size int64, metadata ...map[string]string) (*http.Response, error) {
-	return o.sendConditionalBody(ctx, method, path, query, body, contentType, size, "", "", metadata...)
-}
-func (o ObjectStore) sendConditionalBody(ctx context.Context, method, path string, query url.Values, body io.Reader, contentType string, size int64, match, none string, metadata ...map[string]string) (*http.Response, error) {
-	return o.sendObjectRequest(ctx, method, path, query, body, contentType, size, match, none, "", "", metadata...)
-}
-func (o ObjectStore) sendObjectRequest(ctx context.Context, method, path string, query url.Values, body io.Reader, contentType string, size int64, match, none, copySource, sourceMatch string, metadata ...map[string]string) (*http.Response, error) {
+
+// do signs and sends one request. An upload (body set) is always sent as plain bytes.
+func (o ObjectStore) do(ctx context.Context, method, path string, query url.Values, body io.Reader, size int64, onlyNew bool) (*http.Response, error) {
 	u, err := o.remoteEndpoint()
 	if err != nil {
 		return nil, err
@@ -185,47 +191,18 @@ func (o ObjectStore) sendObjectRequest(ctx context.Context, method, path string,
 	if err != nil {
 		return nil, err
 	}
-	if size >= 0 {
-		req.ContentLength = size
-	}
 	date := time.Now().UTC().Format(http.TimeFormat)
 	req.Header.Set("Date", date)
-	if contentType != "" {
+	contentType := ""
+	if body != nil {
+		contentType = "application/octet-stream"
 		req.Header.Set("Content-Type", contentType)
-	}
-	if match != "" {
-		req.Header.Set("If-Match", match)
-	}
-	if none != "" {
-		req.Header.Set("If-None-Match", none)
-	}
-	var canonicalHeaders strings.Builder
-	if copySource != "" {
-		req.Header.Set("x-amz-copy-source", copySource)
-		req.Header.Set("x-amz-copy-source-if-match", sourceMatch)
-		canonicalHeaders.WriteString("x-amz-copy-source:" + copySource + "\n")
-		canonicalHeaders.WriteString("x-amz-copy-source-if-match:" + sourceMatch + "\n")
-	}
-	if len(metadata) == 1 {
-		keys := make([]string, 0, len(metadata[0]))
-		for key, value := range metadata[0] {
-			if key == "" || strings.ContainsAny(value, "\r\n\x00") {
-				return nil, errors.New("对象元数据无效")
-			}
-			for _, ch := range key {
-				if !(ch >= 'a' && ch <= 'z' || ch >= '0' && ch <= '9' || ch == '-') {
-					return nil, errors.New("对象元数据键无效")
-				}
-			}
-			keys = append(keys, key)
+		if size >= 0 {
+			req.ContentLength = size
 		}
-		sort.Strings(keys)
-		for _, key := range keys {
-			header := "x-amz-meta-" + key
-			value := strings.TrimSpace(metadata[0][key])
-			req.Header.Set(header, value)
-			canonicalHeaders.WriteString(header + ":" + value + "\n")
-		}
+	}
+	if onlyNew {
+		req.Header.Set("If-None-Match", "*")
 	}
 	sigVer, err := o.effectiveSignatureVersion()
 	if err != nil {
@@ -237,7 +214,7 @@ func (o ObjectStore) sendObjectRequest(ctx context.Context, method, path string,
 		mac := hmac.New(sha1.New, []byte(o.SecretKey))
 		// Listing controls such as list-type and continuation-token are absent from
 		// the Signature V2 canonical resource.
-		io.WriteString(mac, method+"\n\n"+contentType+"\n"+date+"\n"+canonicalHeaders.String()+resource)
+		io.WriteString(mac, method+"\n\n"+contentType+"\n"+date+"\n"+resource)
 		req.Header.Set("Authorization", "AWS "+o.AccessKey+":"+base64.StdEncoding.EncodeToString(mac.Sum(nil)))
 	}
 	client := outbound.NewClient(nil, outbound.Purpose{
@@ -262,10 +239,6 @@ func (o ObjectStore) OpenStream(ctx context.Context, bucket, key string) (io.Rea
 		return nil, 0, fmt.Errorf("对象存储下载失败（HTTP %d）", res.StatusCode)
 	}
 	return res.Body, res.ContentLength, nil
-}
-
-func (o ObjectStore) Get(ctx context.Context, bucket, key string) ([]byte, error) {
-	return o.GetWithLimit(ctx, bucket, key, 0)
 }
 
 // GetWithLimit rejects responses larger than maxBytes. A zero limit is unlimited.
@@ -295,96 +268,20 @@ func (o ObjectStore) GetWithLimit(ctx context.Context, bucket, key string, maxBy
 	return data, nil
 }
 
-// Put uploads an object to the configured path-style bucket with a signed request.
-func (o ObjectStore) Put(ctx context.Context, bucket, key, contentType string, contents []byte) error {
+// PutStream preserves the known length when forwarding a stored artifact. A
+// rejected or truncated transfer must not produce a successful item receipt.
+func (o ObjectStore) PutStream(ctx context.Context, bucket, key string, body io.Reader, size int64) error {
 	o = o.Resolve(ctx)
 	if o.IsNative() {
-		if strings.ContainsAny(contentType, "\r\n") {
-			return errors.New("对象内容类型无效")
-		}
-		return o.nativePut(ctx, bucket, key, bytes.NewReader(contents), int64(len(contents)))
+		return o.nativePut(ctx, bucket, key, body, size)
 	}
-	if bucket == "" {
-		bucket = o.DefaultBucket
-	}
-	if bucket == "" || strings.ContainsAny(bucket, "/\\") || bucket == "." || bucket == ".." {
-		return ErrStoreConfiguration
-	}
-	if key == "" || strings.ContainsAny(contentType, "\r\n") {
-		return errors.New("对象键或内容类型无效")
-	}
-	res, err := o.sendResourceBody(ctx, http.MethodPut, "/"+bucket+"/"+key, nil, bytes.NewReader(contents), contentType)
+	res, err := o.upload(ctx, bucket, key, body, size, false)
 	if err != nil {
 		return err
 	}
 	defer res.Body.Close()
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
-		return errors.New("对象上传失败")
+		return errors.New("目标制品库未确认写入")
 	}
 	return nil
-}
-
-// Repository limits software version cleanup to the application's configured sources.
-type Repository struct {
-	Store            ObjectStore
-	Sources          []string
-	ManualUpload     bool
-	ManualUploadFunc func(context.Context) bool
-}
-
-func (p Repository) DeleteObject(ctx context.Context, app, key string) error {
-	parts := strings.Split(key, "/")
-	if len(parts) < 3 || app == "" || parts[0] != app || !strings.Contains(key, ".") {
-		return nil
-	}
-	for _, part := range parts {
-		if part == "." || part == ".." || strings.Contains(part, "\\") {
-			return errors.New("制品路径无效")
-		}
-	}
-	sources := p.Sources
-	if len(sources) == 0 {
-		sources = []string{"ops", "tfs", "ManualUpload", "Local", "S3File"}
-	}
-	allowManual := p.ManualUpload
-	if p.ManualUploadFunc != nil {
-		allowManual = p.ManualUploadFunc(ctx)
-	}
-	eligible := false
-	for _, source := range sources {
-		if strings.TrimSpace(source) == parts[1] && (allowManual || !strings.EqualFold(parts[1], "ManualUpload")) {
-			eligible = true
-			break
-		}
-	}
-	if !eligible {
-		return nil
-	}
-	if p.Store.IsNative() {
-		if app != p.Store.native.app {
-			return errors.New("执行删除的所属应用与环境制品库不一致")
-		}
-		_, err := p.Store.DeleteObject(ctx, "", key)
-		return err
-	}
-	head, err := p.Store.send(ctx, http.MethodHead, "", key)
-	if err != nil {
-		return errors.New("制品仓库查询失败")
-	}
-	head.Body.Close()
-	if head.StatusCode == http.StatusNotFound {
-		return nil
-	}
-	if head.StatusCode != http.StatusOK {
-		return errors.New("制品仓库查询失败")
-	}
-	res, err := p.Store.send(ctx, http.MethodDelete, "", key)
-	if err != nil {
-		return errors.New("制品仓库删除结果待核对")
-	}
-	defer res.Body.Close()
-	if res.StatusCode == http.StatusNotFound || res.StatusCode >= 200 && res.StatusCode < 300 {
-		return nil
-	}
-	return errors.New("制品仓库删除失败")
 }

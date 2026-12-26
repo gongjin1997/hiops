@@ -24,7 +24,6 @@ export interface PhoneCardsProps<T> {
   selection?: {
     selected: React.Key[]
     onChange: (keys: React.Key[]) => void
-    disabled?: (row: T) => boolean
   }
   expansion?: Expansion<T>
   rowClassName?: (row: T) => string
@@ -74,7 +73,6 @@ function Card<T>({
           <Checkbox
             className="mt-0.5"
             checked={checked}
-            disabled={selection.disabled?.(row)}
             aria-label={msg.common.selectRow}
             onChange={(on) =>
               selection.onChange(
@@ -154,9 +152,7 @@ export function PhoneCards<T>(props: PhoneCardsProps<T>) {
       </ul>
     )
   if (rows.length === 0) return <div className="flex min-h-40 flex-1">{empty}</div>
-  const free = selection
-    ? rows.filter((r) => !selection.disabled?.(r.row)).map((r) => rowKey(r.row))
-    : []
+  const free = selection ? rows.map((r) => rowKey(r.row)) : []
   const all = free.length > 0 && free.every((k) => selection!.selected.includes(k))
   return (
     <>

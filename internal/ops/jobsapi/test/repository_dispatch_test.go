@@ -299,7 +299,7 @@ func TestOpsRepositoryPublicReceipt(t *testing.T) {
 	project := func(r agentproto.OperationResult) agentproto.OperationResult {
 		return ops.PublicStackConfigResult(fp, r)
 	}
-	original := agentproto.OperationResult{Success: true, SHA256: sampleSHA, Message: "/PRIVATE_MARK", FileMode: "PRIVATE_MARK", FileUser: "PRIVATE_MARK", OwnerPrimaryGroup: true}
+	original := agentproto.OperationResult{Success: true, SHA256: sampleSHA, Message: "/PRIVATE_MARK", FileUser: "PRIVATE_MARK"}
 	success := project(original)
 	conflicting := original
 	conflicting.Canceled = true
@@ -323,7 +323,7 @@ func TestOpsRepositoryPublicReceipt(t *testing.T) {
 		t.Fatal("status conflict")
 	}
 	raw, _ := json.Marshal([]agentproto.OperationResult{success, fail, cancel})
-	if strings.Contains(string(raw), "PRIVATE_MARK") || strings.Contains(string(raw), "ownerPrimaryGroup") {
+	if strings.Contains(string(raw), "PRIVATE_MARK") {
 		t.Fatal("receipt leak")
 	}
 	if !original.Equal(ops.PublicStackConfigResult("unrelated", original)) {

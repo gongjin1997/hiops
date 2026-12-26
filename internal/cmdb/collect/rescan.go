@@ -15,7 +15,6 @@ import (
 
 type assetScanTarget struct {
 	host     catalog.Doc
-	node     string
 	snapshot agentproto.InventorySnapshot
 }
 
@@ -23,7 +22,7 @@ func assetScanTargets(ctx context.Context, tx *sql.Tx, project, app string, name
 	if project == "" {
 		return nil, catalog.Invalid("缺少当前环境")
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT h.payload,n.id,i.payload->'snapshot'
+	rows, err := tx.QueryContext(ctx, `SELECT h.payload,i.payload->'snapshot'
  FROM cmdb_instances h JOIN cmdb_instances i ON i.kind=$1 AND i.payload->>'appid'=$2
  JOIN node_agents n ON n.id=i.id AND n.project_id=$3 AND n.disabled_at IS NULL
  WHERE h.kind=$4 AND h.payload->>'appid'=$2
@@ -42,8 +41,7 @@ func assetScanTargets(ctx context.Context, tx *sql.Tx, project, app string, name
 	var previous string
 	for rows.Next() {
 		var host, inventory []byte
-		var node string
-		if err := rows.Scan(&host, &node, &inventory); err != nil {
+		if err := rows.Scan(&host, &inventory); err != nil {
 			return nil, err
 		}
 		var destination catalog.Doc
@@ -58,7 +56,7 @@ func assetScanTargets(ctx context.Context, tx *sql.Tx, project, app string, name
 		if err := json.Unmarshal(inventory, &snapshot); err != nil {
 			return nil, err
 		}
-		targets = append(targets, assetScanTarget{destination, node, snapshot})
+		targets = append(targets, assetScanTarget{destination, snapshot})
 	}
 	if len(targets) > 10000 {
 		return nil, catalog.Invalid("单次资产复扫的目标过多")

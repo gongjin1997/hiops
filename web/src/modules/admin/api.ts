@@ -9,30 +9,9 @@ import type {
 } from '@/api/schema'
 import { api, apiUrl, enc, request, type Query } from '@/lib/request/client'
 import { directory } from './deliveryFiles/model'
+import type { AuditEntry } from '@/domain/Audit/Audit'
 import { envRoleToLevel, normalizeEnvRole } from './util'
 import { rangeToQuery } from '@/kit'
-
-/** 统一审计记录（internal/audit UnifiedAuditEntry）。操作日志与环境审计共用。 */
-export interface AuditEntry {
-  id: number
-  projectId?: string
-  occurredAt: string
-  actorType: string
-  actorId: string
-  actorName: string
-  action: string
-  resourceType: string
-  resourceId: string
-  outcome: string
-  sourceIp: string
-  requestId: string
-  detail?: Record<string, unknown>
-  signature: string
-  signAlgorithm: string
-  signKeyId?: string
-  verified: boolean
-  verificationStatus: 'verified' | 'unsigned' | 'invalid' | string
-}
 
 export interface AuditPage {
   items: AuditEntry[]
@@ -308,10 +287,6 @@ export interface SecuritySettings {
 
 export interface RuntimeSettings {
   externalUrl: string
-  parameterArchiveMonths: number
-  manualUpload: boolean
-  maintenanceTimezone: string
-  operationLogDays: number
   updatedBy?: string
   updatedAt?: string | null
 }
@@ -323,8 +298,6 @@ export interface RetentionPolicy {
   checkRunDays: number
   webhookDeliveryDays: number
   inventorySnapshotDays: number
-  manualUploadTimeoutHours: number
-  notificationDays: number
   updatedBy?: string
   updatedAt?: string | null
 }
@@ -470,7 +443,6 @@ export const adminKeys = {
   menus: ['platform', 'menus'] as const,
   integrationsStatus: ['platform', 'integrations', 'status'] as const,
   integrationsList: ['platform', 'integrations', 'list'] as const,
-  integration: (kind: string) => ['platform', 'integrations', kind] as const,
   settingsAll: ['platform', 'settings', 'all'] as const,
   authSettings: ['platform', 'auth', 'settings'] as const,
   sso: ['platform', 'sso'] as const,
@@ -775,10 +747,6 @@ const integrationOptions = (signal?: AbortSignal) =>
   signal ? { signal, expectedStatus: 200, skipAuthRedirect: true } : undefined
 
 export const adminApi = {
-  createEnvironment: (body: SystemEnvironmentInput) =>
-    api.post<SystemEnvironment>('/system/environments', body),
-  updateEnvironment: (id: string, body: SystemEnvironmentInput) =>
-    api.patch<SystemEnvironment>(`/system/environments/${enc(id)}`, body),
   /** 删除环境（P6-15，标记删除）：带修订号，别人刚改过时返回 409。 */
   deleteEnvironment: (env: Pick<SystemEnvironment, 'id' | 'revision'>) =>
     api.delete<{ deleted: boolean; id: string }>(`/system/environments/${enc(env.id)}`, {
@@ -912,8 +880,6 @@ export const adminApi = {
       credentials?: Record<string, unknown>
     },
   ) => api.put<IntegrationView>(`/system/integrations/${enc(kind)}`, body),
-  deletePlatformIntegration: (kind: string) =>
-    api.delete<unknown>(`/system/integrations/${enc(kind)}`),
   testPlatformIntegration: (kind: string) =>
     api.post<IntegrationTestResult>(`/system/integrations/${enc(kind)}/test`, {}),
   saveSiteSettings: (body: { name: string; timezone: string }) =>
@@ -924,13 +890,8 @@ export const adminApi = {
     sensitiveWords: string[]
     auditRetentionDays: number
   }) => api.put<SecuritySettings>('/system/settings/security', body),
-  saveRuntimeSettings: (body: {
-    externalUrl: string
-    parameterArchiveMonths: number
-    manualUpload: boolean
-    maintenanceTimezone: string
-    operationLogDays: number
-  }) => api.put<RuntimeSettings>('/system/settings/runtime', body),
+  saveRuntimeSettings: (body: { externalUrl: string }) =>
+    api.put<RuntimeSettings>('/system/settings/runtime', body),
   saveRetentionPolicy: (body: Partial<RetentionPolicy>) =>
     api.put<RetentionPolicy>('/system/settings/retention', body),
   saveAuthPolicy: (body: AuthPolicySettings) =>

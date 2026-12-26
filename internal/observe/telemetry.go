@@ -271,13 +271,7 @@ func (s *Service) SyncIncidents(ctx context.Context, p string) error {
 	return tx.Commit()
 }
 
-// SweepIncidents synchronizes operational incidents across all environments and
-// trims short-lived rate and API telemetry counters.
 func (s *Service) SweepIncidents(ctx context.Context) error {
-	return s.sweepIncidents(ctx)
-}
-
-func (s *Service) sweepIncidents(ctx context.Context) error {
 	if err := s.sampleOnlineNodes(ctx); err != nil {
 		return err
 	}
@@ -335,20 +329,6 @@ func (s *Service) sweepIncidents(ctx context.Context) error {
 	}
 	_, e = s.DB.ExecContext(ctx, "DELETE FROM observe_api_minute_stats WHERE minute<now()-interval '8 days'")
 	return e
-}
-func (s *Service) RunObservations(ctx context.Context) {
-	t := time.NewTicker(45 * time.Second)
-	defer t.Stop()
-	for {
-		if e := s.sweepIncidents(ctx); e != nil && ctx.Err() == nil {
-			log.Printf("incident sweep: %v", e)
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-t.C:
-		}
-	}
 }
 
 type IncidentSummary struct {

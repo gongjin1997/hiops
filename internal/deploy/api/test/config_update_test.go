@@ -670,7 +670,7 @@ func TestUpdateConfigLegacyAndCancelPostgres(t *testing.T) {
 		t.Fatal("missing lock transaction")
 	}
 	defer tx.Rollback()
-	if err := configcenter.LockConfigCenterWrites(t.Context(), tx); err != nil {
+	if yes, err := configcenter.TryLockDeploymentConfigs(t.Context(), tx); err != nil || !yes {
 		t.Fatal("cannot acquire compatibility lock")
 	}
 	if r := releaseConfig(t, h, st.ExecutionRunID); r.Status != execution.StatusFailed {

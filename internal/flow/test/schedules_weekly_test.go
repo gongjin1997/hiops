@@ -126,7 +126,7 @@ func TestWeeklySchedulePostgres(t *testing.T) {
 		}
 		a.request(t, "POST", "/workflows/templates", "operator", "", map[string]any{
 			"id": id, "expectedRevision": revision,
-			"spec": flow.FlowSpec{Name: "每周复核", Steps: []flow.FlowNode{{Key: step, Kind: "checkpoint"}}},
+			"spec": flow.FlowTemplateSpec{Name: "每周复核", Steps: []flow.FlowStepSpec{{Key: step, Kind: "checkpoint"}}},
 		}, 201, &got)
 		if got.ID == "" || id != "" && got.ID != id || got.Revision != revision+1 {
 			t.Fatalf("wrong template revision: %+v", got)
@@ -142,7 +142,7 @@ func TestWeeklySchedulePostgres(t *testing.T) {
 	march7 := time.Date(time.Now().UTC().Year()+1, time.March, 7, 23, 15, 0, 0, zone)
 	first := march7.AddDate(0, 0, int(time.Saturday-march7.Weekday()))
 	next := first.AddDate(0, 0, 7)
-	in := flow.ScheduleInput{Name: "每周复核", TemplateID: template, Revision: 1, Kind: "weekly",
+	in := flow.FlowScheduleCreateRequest{Name: "每周复核", TemplateID: template, Revision: 1, Kind: "weekly",
 		Timezone: zone.String(), LocalStart: first.Format(flow.ScheduleLocalLayout), MissedPolicy: "skip"}
 	var created, same flow.ScheduleRecord
 	a.request(t, "POST", "/schedules", "viewer", "read-only", in, 403, nil)
@@ -261,7 +261,7 @@ FROM flow_schedules CROSS JOIN slot WHERE project_id='main' AND id=$1 RETURNING 
 		}
 		runner := a.server.SchedulerRunner()
 		for _, want := range []bool{true, false} {
-			worked, err := runner.ProcessKindOnce(ctx, flow.KindFlowSchedule)
+			worked, err := runner.ProcessKindOnceForTest(ctx, flow.KindFlowSchedule)
 			if err != nil || worked != want {
 				t.Fatalf("scheduler worked=%t want=%t err=%v", worked, want, err)
 			}

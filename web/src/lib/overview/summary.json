@@ -9,7 +9,6 @@
   "channelUnknown": "没有取得有效的接入记录",
   "agentUnknown": "未取得有效的 hiops-agent 心跳信息",
   "alarmUnknown": "有心跳，未能确认告警是否已恢复",
-  "incomplete": "尚有主机状态未确认",
   "alarmFailure": "告警读取失败，无法确认全部主机状态。",
   "noAlarm": "没有读取告警的权限，无法确认全部主机状态。",
   "hostsFailure": "主机列表不完整，请重新读取。",

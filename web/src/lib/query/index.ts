@@ -27,7 +27,5 @@ export const appQueryClient = createQueryClient()
 
 /** 轮询间隔（DESIGN.md「刷新与实时数据」）：执行详情 2–5 秒，有进行中数据的列表 15 秒，运维总览 30 秒。 */
 export const REFRESH = {
-  execution: 3_000,
-  list: 15_000,
   overview: 30_000,
 } as const

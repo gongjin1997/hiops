@@ -22,13 +22,7 @@ export interface FileUploadProps<T = unknown> {
   upload: (file: File, request: UploadRequest) => Promise<T>
   /** 每个文件的上限，单位为字节。 */
   maxBytes: number
-  /** 与原生 input.accept 一致，支持扩展名、具体 MIME 和 image/* 等类型。 */
-  accept?: string
   multiple?: boolean
-  disabled?: boolean
-  variant?: 'dropzone' | 'button'
-  /** 非空时禁止添加和重试，显示原因。仍可以中止正在进行的传输。 */
-  disabledReason?: string
   /** 业务侧的客户端校验（如禁止 0 B 空文件、限制文件名长度）；返回错误文案时标为 invalid，不发起上传且不提供重试。 */
   validate?: (file: File) => string | undefined
   /** 指向选择触发按钮，供外层暂存区移除后恢复键盘焦点。 */
@@ -40,19 +34,6 @@ export function fileKey(file: File) {
   return JSON.stringify([file.name, file.size, file.lastModified])
 }
 
-function accepts(file: File, types: string[]) {
-  const name = file.name.toLowerCase()
-  const mime = file.type.toLowerCase()
-  return (
-    !types.length ||
-    types.some((type) => {
-      if (type === '*/*') return true
-      if (type.startsWith('.')) return name.endsWith(type)
-      return type.endsWith('/*') ? mime.startsWith(type.slice(0, -1)) : mime === type
-    })
-  )
-}
-
 function failureMessage(error: unknown) {
   if (!isApiError(error)) return t.retryHint
   return error.fieldErrors.find((e) => e.field === 'file')?.message || error.message || t.retryHint
@@ -61,28 +42,14 @@ function failureMessage(error: unknown) {
 export function useFileUpload<T>({
   upload,
   maxBytes,
-  accept,
   multiple = true,
-  disabled: locked,
-  disabledReason,
   validate,
   onChange,
 }: FileUploadProps<T>) {
-  const types = (accept ?? '')
-    .toLowerCase()
-    .split(',')
-    .map((s) => s.trim())
-    .filter(Boolean)
-  const allowed = types.length ? t.types.replace('{types}', types.join(', ')) : t.all
   const size = formatBytes(maxBytes)
-  const hint = [allowed, t.limit.replace('{size}', size), !multiple && t.single]
+  const hint = [t.all, t.limit.replace('{size}', size), !multiple && t.single]
     .filter(Boolean)
     .join(t.separator)
-  const disabled =
-    disabledReason ||
-    (locked || !Number.isSafeInteger(maxBytes) || maxBytes <= 0 || typeof upload !== 'function'
-      ? t.unavailable
-      : undefined)
   const [notice, setNotice] = useState('')
   const [items, setItems] = useState<UploadItem<T>[]>([])
   // 事件之间同步登记，避免同批或连续选择同一个文件时发出两次请求。
@@ -111,9 +78,8 @@ export function useFileUpload<T>({
 
   async function send(file: File) {
     const key = fileKey(file)
-    const error = !accepts(file, types)
-      ? t.wrongType.replace('{types}', allowed)
-      : file.size > maxBytes
+    const error =
+      file.size > maxBytes
         ? t.tooLarge.replace('{size}', size).replace('{excess}', formatBytes(file.size - maxBytes))
         : validate?.(file)
     if (error) {
@@ -167,7 +133,7 @@ export function useFileUpload<T>({
   }
 
   function add(files: File[]) {
-    if (disabled || !files.length) return
+    if (!files.length) return
     let duplicates = 0
     let excess = false
     for (const file of files) {
@@ -199,7 +165,7 @@ export function useFileUpload<T>({
   }
 
   function retry(item: UploadItem<T>) {
-    if (disabled || entries.current.get(fileKey(item.file)) !== item) return
+    if (entries.current.get(fileKey(item.file)) !== item) return
     if (item.status !== 'failed' && item.status !== 'stopped') return
     setNotice('')
     void send(item.file)
@@ -214,5 +180,5 @@ export function useFileUpload<T>({
     publish()
   }
 
-  return { items, hint, disabled, notice, add, abort, retry, remove }
+  return { items, hint, notice, add, abort, retry, remove }
 }

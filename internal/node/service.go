@@ -12,12 +12,6 @@ import (
 	"hiops/internal/release"
 )
 
-const (
-	NodeLifecycleSchema = nodeLifecycleSchema
-	OriginalFileCommand = originalFileCommand
-	OriginalConnection  = originalConnection
-)
-
 type Service struct {
 	DB      *sql.DB
 	RootDB  *sql.DB
@@ -30,10 +24,6 @@ type Service struct {
 	LegacyProject         func() string
 	LegacyAppID           func() string
 	OpenScopedDB          func(ctx context.Context, env string) (*sql.DB, error)
-
-	RecordLegacyAudit        func(r *http.Request, action, target string)
-	IsIACInstallProvision    func(id string) bool
-	AuthorizeIACInstallClaim func(ctx context.Context, tx *sql.Tx, agent release.ReleaseAgentIdentity, workID string) (bool, bool, error)
 }
 
 func (s *Service) controlDB() *sql.DB {
@@ -66,24 +56,16 @@ func (s *Service) peerProbeService() *peerprobe.Service {
 }
 
 func (s *Service) enrollService() *enroll.Service {
-	var rootEnroll *enroll.Service
-	if s.Root != nil {
-		rootEnroll = s.Root.enrollService()
-	}
 	return &enroll.Service{
 		DB:      s.DB,
 		RootDB:  s.controlDB(),
-		Root:    rootEnroll,
 		IAM:     s.IAM,
 		Routes:  s.Routes,
 		Release: s.Release,
 
-		EnrollmentAgentBinary:    s.EnrollmentAgentBinary,
-		LegacyProject:            s.LegacyProject,
-		LegacyAppID:              s.LegacyAppID,
-		OpenScopedDB:             s.OpenScopedDB,
-		IsIACInstallProvision:    s.IsIACInstallProvision,
-		AuthorizeIACInstallClaim: s.AuthorizeIACInstallClaim,
+		EnrollmentAgentBinary: s.EnrollmentAgentBinary,
+		LegacyProject:         s.LegacyProject,
+		LegacyAppID:           s.LegacyAppID,
 	}
 }
 
@@ -107,7 +89,3 @@ func (s *Service) registerEnvironmentAlias(m *http.ServeMux, method, suffix, per
 func (s *Service) RegisterNodeEnrollment(m *http.ServeMux) { s.enrollService().RegisterEnrollment(m) }
 func (s *Service) RegisterNodeProvision(m *http.ServeMux)  { s.enrollService().RegisterProvision(m) }
 func (s *Service) RegisterPeerProbeAPI(m *http.ServeMux)   { s.peerProbeService().RegisterAPI(m) }
-
-func (s *Service) QueueNodeProvisionTx(ctx context.Context, tx *sql.Tx, project, actor, key, nodeID, version, correlation string) (string, error) {
-	return s.enrollService().QueueProvisionTx(ctx, tx, project, actor, key, nodeID, version, correlation)
-}

@@ -309,14 +309,3 @@ export function createAnsiParser(dark = false): (line: string) => AnsiLine {
     return row.result()
   }
 }
-
-/** 去掉控制码后的文字：表格单元格、提示语等不显示颜色的地方用。多行文字逐行处理。 */
-export function stripAnsi(text: string): string {
-  if (!HAS_CONTROL.test(text.replace(/\n/g, ''))) return text
-  const parse = createAnsiParser()
-  return text
-    .replace(/\r\n/g, '\n')
-    .split('\n')
-    .map((line) => parse(line).text)
-    .join('\n')
-}

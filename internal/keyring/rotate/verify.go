@@ -494,40 +494,6 @@ WHERE key_value IS NOT NULL AND key_value ~ $1 ORDER BY id`, recordformat.Protec
 			record(scopeName, "delivery_parameter_versions", c, a, l, fails)
 		}
 
-		// 11. master_configs
-		masterTable := "node_salt_masters"
-		if ok, err := tableExists(ctx, tx, masterTable); err != nil {
-			_ = tx.Rollback()
-			return report, err
-		} else if ok {
-			var c, a, l int64
-			var fails []VerifyFailure
-			rows, err := tx.QueryContext(ctx, `SELECT id, secret,host(address),coalesce(properties->>'source'='api_v1',false) FROM `+masterTable+` WHERE octet_length(secret) > 0 ORDER BY id`)
-			if err != nil {
-				_ = tx.Rollback()
-				return report, err
-			}
-			for rows.Next() {
-				var id int64
-				var sealed []byte
-				var address string
-				var canonical bool
-				if err := rows.Scan(&id, &sealed, &address, &canonical); err != nil {
-					rows.Close()
-					_ = tx.Rollback()
-					return report, err
-				}
-				owner := keyring.SaltMasterOwner(sc.envID, id, address, canonical)
-				checkOne(scopeName, "master_configs", strconv.FormatInt(id, 10), owner, sealed, false, &c, &a, &l, &fails)
-			}
-			rows.Close()
-			if err := rows.Err(); err != nil {
-				_ = tx.Rollback()
-				return report, err
-			}
-			record(scopeName, "master_configs", c, a, l, fails)
-		}
-
 		// 12. config_revision
 		revTable := "config_file_revisions"
 		if ok, err := tableExists(ctx, tx, revTable); err != nil {

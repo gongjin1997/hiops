@@ -149,11 +149,11 @@ describe('DEF-FE-06：审计与操作日志格式化与表格列宽收口', () =
       title: `credential / ${LONG_ID}`,
     })
     expect(formatAuditObject('environment', 'inspection / read')).toEqual({
-      text: '环境 · inspection / 只读成员',
+      text: '环境 · inspection / 只读',
       title: 'environment / inspection / read',
     })
     expect(formatAuditObject('environment', 'ops-user / operate')).toEqual({
-      text: '环境 · ops-user / 环境操作员',
+      text: '环境 · ops-user / 实施',
       title: 'environment / ops-user / operate',
     })
     expect(formatAuditActor('', LONG_ID)).toBe('4796dbbe…')

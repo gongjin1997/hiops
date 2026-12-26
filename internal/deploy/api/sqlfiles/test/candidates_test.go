@@ -187,13 +187,11 @@ func TestSQLObjectUnsupportedPostgres(t *testing.T) {
 				return
 			}
 			for _, scope := range []string{"main", "platform"} {
-				for _, kind := range []string{"object_store", "delivery_storage"} {
-					execFixture(t, h.DB, `INSERT INTO env_integrations(scope,kind,config) VALUES($1,$2,'{"marker":"secret-marker"}')`, scope, kind)
-					check()
-					execFixture(t, h.DB, `UPDATE env_integrations SET enabled=false WHERE scope=$1 AND kind=$2`, scope, kind)
-					if got := list(t, h, ""); len(got.Items) != 1 {
-						t.Fatal("disabled source")
-					}
+				execFixture(t, h.DB, `INSERT INTO env_integrations(scope,kind,config) VALUES($1,'object_store','{"marker":"secret-marker"}')`, scope)
+				check()
+				execFixture(t, h.DB, `UPDATE env_integrations SET enabled=false WHERE scope=$1 AND kind='object_store'`, scope)
+				if got := list(t, h, ""); len(got.Items) != 1 {
+					t.Fatal("disabled source")
 				}
 			}
 			execFixture(t, h.EnvDB(), `ALTER TABLE software_transfer_files RENAME TO missing_transfer_files`)
@@ -201,7 +199,7 @@ func TestSQLObjectUnsupportedPostgres(t *testing.T) {
 			request(t, h, "POST", base(h)+"/templates", template(sourcePrefix+sampleKey), 500, nil, nil)
 		})
 	}
-	t.Log("evidence mount explicit injection bucket and enabled environment/platform object_store or delivery_storage rejected without fallback, sanitized errors")
+	t.Log("evidence mount explicit injection bucket and enabled environment/platform object_store rejected without fallback, sanitized errors")
 }
 
 func TestSQLObjectContractPostgres(t *testing.T) {

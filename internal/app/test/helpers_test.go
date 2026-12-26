@@ -6,28 +6,18 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
-	"encoding/pem"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"os/exec"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
-	"hiops/internal/testkit/previoushttp"
-
 	"github.com/lib/pq"
 
-	"hiops/internal/agentproto"
 	"hiops/internal/app"
-	"hiops/internal/approval"
-	"hiops/internal/delivery/engineering"
 
-	"hiops/internal/deploy/contract"
-	"hiops/internal/deploy/transport"
 	"hiops/internal/environment"
 	"hiops/internal/flow"
 	"hiops/internal/gateway"
@@ -35,48 +25,25 @@ import (
 	"hiops/internal/iam"
 	"hiops/internal/node"
 	"hiops/internal/node/enroll"
-	"hiops/internal/node/peerprobe"
-	"hiops/internal/ops"
 	"hiops/internal/release"
 	"hiops/internal/store"
 	"hiops/internal/testkit"
-	"hiops/internal/upgrade"
 )
 
 const (
-	apiV1Prefix                      = httpx.APIV1Prefix
-	legacyAPIV1Prefix                = httpx.LegacyPrefix + "/api/v1"
-	agentAPIPrefix                   = "/agent/v1"
-	legacyAgentPrefix                = httpx.LegacyPrefix + "/api/v1/agent"
-	testNativeAPI                    = apiV1Prefix
-	testSystemEnvironments           = testNativeAPI + "/system/environments"
-	testEnvironmentPassword          = "Isolated-Env-Test-Pass-01"
-	sessionCookieName                = httpx.SessionCookieName
-	baseSchema                       = store.BaseSchema
-	catalogSchema                    = release.CatalogSchema
-	releaseSchema                    = release.ReleaseSchema
-	environmentSchema                = environment.EnvironmentSchema
-	systemEnvironmentSchema          = environment.SystemEnvironmentSchema
-	nodeEnrollmentSchema             = enroll.NodeEnrollmentSchema
-	nodeLifecycleSchema              = node.NodeLifecycleSchema
-	installedServicesSchema          = node.InstalledServicesSchema
-	nodePeerProbeSchema              = peerprobe.NodePeerProbeSchema
-	nodeAgentInstallSchema           = enroll.NodeAgentInstallSchema
-	enrollmentPath                   = enroll.EnrollmentPath
-	nodeProvisionPath                = enroll.NodeProvisionPath
-	peerProbePermitPath              = peerprobe.PermitPath
-	peerProbeStatusPath              = peerprobe.StatusPath
-	retiredSaltAPI                   = httpx.LegacyPrefix + "/opsSalt/api/salt"
-	originalConnection               = node.OriginalConnection
-	installationAPI                  = upgrade.InstallationAPI
-	riskSendFile                     = approval.RiskSendFile
-	engineeringAPI                   = engineering.EngineeringAPI
-	engineeringServiceAPI            = engineering.EngineeringServiceAPI
-	engineeringTemplatePrefix        = engineering.EngineeringTemplatePrefix
-	engineeringFileApprovalField     = engineering.FileApprovalField
-	validationInstallationKey        = engineering.ValidationInstallationKey
-	stackConfigFileFingerprintPrefix = ops.StackConfigFileFingerprintPrefix
-	scheduleLocalLayout              = flow.ScheduleLocalLayout
+	apiV1Prefix             = httpx.APIV1Prefix
+	agentAPIPrefix          = "/agent/v1"
+	testNativeAPI           = apiV1Prefix
+	testSystemEnvironments  = testNativeAPI + "/system/environments"
+	testEnvironmentPassword = "Isolated-Env-Test-Pass-01"
+	sessionCookieName       = httpx.SessionCookieName
+	baseSchema              = store.BaseSchema
+	catalogSchema           = release.CatalogSchema
+	releaseSchema           = release.ReleaseSchema
+	environmentSchema       = environment.EnvironmentSchema
+	systemEnvironmentSchema = environment.SystemEnvironmentSchema
+
+	scheduleLocalLayout = flow.ScheduleLocalLayout
 )
 
 type (
@@ -89,8 +56,8 @@ type (
 	environmentMember         = environment.EnvironmentMember
 	deliveryFileEntry         = environment.DeliveryFileEntry
 	registrySettingsView      = environment.RegistrySettingsView
-	registryConfiguration     = environment.RegistryConfig
-	registrySecret            = environment.RegistrySecret
+	registryConfiguration     = environment.EnvRegistryConfiguration
+	registrySecret            = environment.EnvRegistryCredentialsInput
 	nativeAccount             = iam.NativeAccount
 	accountCredential         = iam.AccountCredential
 	gatewayInput              = gateway.NativeRuleInput
@@ -106,22 +73,19 @@ type (
 	changePlan                = release.ChangePlan
 	changeDecision            = release.ChangeDecision
 	changeBatch               = release.ChangeBatch
-	flowNode                  = flow.FlowNode
-	flowSpec                  = flow.FlowSpec
+	flowNode                  = flow.FlowStepSpec
+	flowSpec                  = flow.FlowTemplateSpec
 	scheduleRecord            = flow.ScheduleRecord
-	scheduleInput             = flow.ScheduleInput
-	scheduleBinding           = flow.ScheduleBinding
+	scheduleInput             = flow.FlowScheduleCreateRequest
+	scheduleBinding           = flow.FlowScheduleBinding
 	scheduleOccurrence        = flow.ScheduleOccurrence
-	nodeEnrollmentInput       = enroll.NodeEnrollmentInput
+	nodeEnrollmentInput       = enroll.NodeEnrollmentRequest
 	installedService          = node.InstalledService
 	installedServiceOperation = node.InstalledServiceOperation
-	installedServiceInput     = node.InstalledServiceInput
-	basicServer               = ops.BasicServer
-	basicParameters           = ops.BasicParameters
-	basicScriptParameter      = ops.BasicScriptParameter
-	basicJobInput             = ops.BasicJobInput
-	schemaMigration           = store.Migration
-	testJSONRequest           func(method, path, raw string, status int) map[string]any
+	installedServiceInput     = node.NodeInstalledServiceOperationRequest
+
+	schemaMigration = store.Migration
+	testJSONRequest func(method, path, raw string, status int) map[string]any
 )
 
 type catalogItems[T any] = release.CatalogItems[T]
@@ -158,42 +122,20 @@ func nodeLifecycleInFlight(ctx context.Context, tx *sql.Tx, nodeID string) (bool
 	return node.NodeLifecycleInFlight(ctx, tx, nodeID)
 }
 
-func uid() string                                  { return store.UID() }
-func tokenDigest(v string) string                  { return store.TokenDigest(v) }
-func releaseHash(b []byte) string                  { return release.ReleaseHash(b) }
-func portalText(m map[string]any, k string) string { return httpx.PortalText(m, k) }
-func catalogToken() (string, string, error)        { return release.CatalogToken() }
-func catalogConflict(err error) bool               { return release.CatalogConflict(err) }
+func uid() string                           { return store.UID() }
+func tokenDigest(v string) string           { return store.TokenDigest(v) }
+func releaseHash(b []byte) string           { return release.ReleaseHash(b) }
+func catalogToken() (string, string, error) { return release.CatalogTokenForTest() }
+func catalogConflict(err error) bool        { return release.CatalogConflict(err) }
 func lockReleaseProject(ctx context.Context, tx *sql.Tx, project string) error {
 	return store.LockReleaseProject(ctx, tx, project)
 }
 func updateReleaseReport(ctx context.Context, tx *sql.Tx, agent releaseAgentIdentity, task string, report releaseTaskReport) (releaseAgentView, error) {
-	return (&release.Service{}).UpdateReleaseReport(ctx, tx, agent, task, report)
+	return (&release.Service{}).UpdateReleaseReportForTest(ctx, tx, agent, task, report)
 }
 func registryCredentialsWire(cfg registryConfiguration, secret registrySecret) (string, error) {
 	return environment.RegistryCredentialsWire(cfg, secret)
 }
-func ExtractExplicitCheckTargetHosts(explicit []string, goRelease map[string]any) []string {
-	return engineering.ExtractExplicitCheckTargetHosts(explicit, goRelease)
-}
-func engineeringKey(kind, project, id string) string { return engineering.Key(kind, project, id) }
-func engineeringInt(v any) int64                     { return engineering.Int(v) }
-func marshalEngineering(v any) string                { return engineering.Marshal(v) }
-func isIACInstallProvision(id string) bool           { return transport.IsIACInstallProvision(id) }
-func validModelIACInstallAction(a string) bool       { return transport.ValidModelIACInstallAction(a) }
-func readRegisteredIACNodes(ctx context.Context, tx *sql.Tx, env, appID, actor string, names []string, native bool) (map[string]contract.IACNode, error) {
-	return transport.ReadRegisteredIACNodes(ctx, tx, env, appID, actor, names, native)
-}
-func validModelFileOrder(order contract.ModelFileOrder) bool {
-	return transport.ValidModelFileOrder(order)
-}
-func stackConfigSnapshotOwner(order contract.ModelFileOrder, fp string) string {
-	return transport.StackConfigSnapshotOwner(order, fp)
-}
-func validIACInstallOrigin(order contract.IACInstallOrder, target string) bool {
-	return transport.ValidIACInstallOrigin(order, target)
-}
-
 func attachTestCSRF(client *http.Client, req *http.Request) {
 	testkit.AttachCSRF(client, req)
 }
@@ -307,7 +249,7 @@ func identityRequest(t *testing.T, h http.Handler, method, path string, body any
 	if err != nil {
 		t.Fatal(err)
 	}
-	req := httptest.NewRequest(method, "https:/"+httpx.LegacyPrefix+".invalid"+path, bytes.NewReader(raw))
+	req := httptest.NewRequest(method, "https://hiops.invalid"+path, bytes.NewReader(raw))
 	if cookie != nil {
 		req.AddCookie(cookie)
 	}
@@ -342,7 +284,7 @@ func setFirstPassword(t *testing.T, h http.Handler, username, temporary, passwor
 		if err != nil {
 			t.Fatal(err)
 		}
-		req := httptest.NewRequest("POST", "https:/"+httpx.LegacyPrefix+".invalid"+testNativeAPI+path, bytes.NewReader(raw))
+		req := httptest.NewRequest("POST", "https://hiops.invalid"+testNativeAPI+path, bytes.NewReader(raw))
 		req.Header.Set("Content-Type", "application/json")
 		req.RemoteAddr = addr
 		for _, c := range cookies {
@@ -432,36 +374,6 @@ func mapField(m map[string]any, key string) map[string]any {
 	return v
 }
 
-// isolateTestCA reruns one test in a child process that trusts the httptest
-// certificate. It returns true in the parent, where nothing is left to do.
-func isolateTestCA(t *testing.T, name string) bool {
-	t.Helper()
-	const child = "ISOLATED_CA_TEST_CHILD"
-	if os.Getenv(child) == "1" {
-		return false
-	}
-	if os.Getenv("HIOPS_TEST_DATABASE_URL") == "" {
-		t.Skip("set HIOPS_TEST_DATABASE_URL")
-	}
-	srv := httptest.NewTLSServer(nil)
-	cert := srv.Certificate().Raw
-	srv.Close()
-	ca := filepath.Join(t.TempDir(), "ca.pem")
-	if err := os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert}), 0600); err != nil {
-		t.Fatal(err)
-	}
-	binary, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	cmd := exec.CommandContext(t.Context(), binary, "-test.run=^"+name+"$")
-	cmd.Env = append(os.Environ(), child+"=1", "SSL_CERT_FILE="+ca)
-	if output, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("isolated HTTPS integration (%s): %v\n%s", name, err, output)
-	}
-	return true
-}
-
 // seedHostAsset registers a host asset that has no hiops-agent node.
 func seedHostAsset(t *testing.T, s *Server, appID, asset, host, ip string) {
 	t.Helper()
@@ -469,73 +381,4 @@ func seedHostAsset(t *testing.T, s *Server, appID, asset, host, ip string) {
  'id',$1::text,'appid',$2::text,'host_name',$3::text,'host_innerip',$4::text))`, asset, appID, host, ip); err != nil {
 		t.Fatal(err)
 	}
-}
-
-// finishAgentScripts plays hiops-agent on one node: it claims every queued
-// script and reports success with the given output variables.
-func finishAgentScripts(t *testing.T, h http.Handler, nodeID, token string, outputs map[string]string) {
-	t.Helper()
-	post := func(path, lease string, body any) []byte {
-		t.Helper()
-		raw, err := json.Marshal(body)
-		if err != nil {
-			t.Fatal(err)
-		}
-		r := httptest.NewRequest(http.MethodPost, agentproto.OperationPrefix+path, bytes.NewReader(raw))
-		r.Header.Set("X-Node-ID", nodeID)
-		r.Header.Set("Authorization", "Bearer "+token)
-		r.Header.Set(agentproto.ScriptReceiptHeader, agentproto.ScriptReceiptVersion)
-		if lease != "" {
-			r.Header.Set("X-Lease-Token", lease)
-		}
-		w := httptest.NewRecorder()
-		h.ServeHTTP(w, r)
-		if w.Code != http.StatusOK {
-			t.Fatalf("agent %s: HTTP %d %s", path, w.Code, w.Body)
-		}
-		return w.Body.Bytes()
-	}
-	for {
-		var claim struct {
-			Work *agentproto.OperationWork `json:"work"`
-		}
-		if err := json.Unmarshal(post("claim", "", nil), &claim); err != nil {
-			t.Fatal(err)
-		}
-		if claim.Work == nil {
-			return
-		}
-		zero := 0
-		result := agentproto.OperationResult{Success: true, ExitCode: &zero, Message: "OK"}
-		if work := claim.Work; work.IACScript != nil {
-			got := map[string]string{}
-			for _, name := range work.IACScript.Outputs {
-				got[name] = outputs[name]
-			}
-			result.ExitCode = nil // these receipts carry it inside iacScript
-			result.IACScript = &agentproto.IACScriptResult{Digest: work.ScriptDigest, User: work.User, ExitCode: &zero, Outputs: got}
-		}
-		post(claim.Work.ID+"/result", claim.Work.Lease, result)
-	}
-}
-
-// Historical integration samples are explicitly opted into the previous
-// format fixture. The actual server must reject each old URL before replay.
-func historicalHandler(t testing.TB, s *Server, opt ...Options) http.Handler {
-	var o Options
-	if len(opt) > 0 {
-		o = opt[0]
-	}
-	origins, err := gateway.ParseUpstreams(o.Upstreams)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return previoushttp.Handler(t, s, func(server *Server) previoushttp.Options {
-		return previoushttp.Options{ConfigCenter: o.ConfigCenter, Software: o.Software, SM4WorkKey: o.SM4WorkKey, EncryptUseSM4: o.EncryptUseSM4, Upstreams: origins, GatewayUpstreamTLS: o.GatewayUpstreamTLS}
-	})
-}
-func previousProjection(t *testing.T, opts Options) (*Server, http.Handler) {
-	t.Helper()
-	s, _ := projectionServer(t, opts)
-	return s, historicalHandler(t, s, opts)
 }

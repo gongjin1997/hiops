@@ -13,15 +13,15 @@ import (
 	"hiops/internal/agentproto"
 )
 
-func (a *agent) ServeLifecycleOnce(ctx context.Context) error {
+func (a *Manager) ServeLifecycleOnce(ctx context.Context) error {
 	return a.serveServiceAction(ctx, agentproto.LifecycleClaimPath)
 }
 
-func (a *agent) ServeInstalledServiceOnce(ctx context.Context) error {
+func (a *Manager) ServeInstalledServiceOnce(ctx context.Context) error {
 	return a.serveServiceAction(ctx, agentproto.InstalledServicesClaimPath)
 }
 
-func (a *agent) serveServiceAction(ctx context.Context, claimPath string) error {
+func (a *Manager) serveServiceAction(ctx context.Context, claimPath string) error {
 	claimCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	response, err := a.Request(claimCtx, http.MethodPost, claimPath, "", nil)

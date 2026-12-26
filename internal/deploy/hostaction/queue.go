@@ -120,8 +120,8 @@ func Dispatch(ctx context.Context, db *sql.DB, app, kind string, r execution.Dis
 		!one(ctx, tx, `INSERT INTO ops_tasks(id,job_oid,status,task_type,order_by_task,timeout_second,created_date)
  VALUES($1,$2,'new','runscript',1,$3,clock_timestamp())`, b.Task, b.Job, p.Timeout) ||
 		!one(ctx, tx, `INSERT INTO ops_task_hosts(task_oid,host_name) VALUES($1,$2)`, b.Task, b.Host) ||
-		!one(ctx, tx, `INSERT INTO ops_basic_targets(id,job,task,node_id,node_name,address,environment,credential_hash,ordinal,status,transport)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8,1,'queued','agent')`, b.TransportID, b.Job, b.Task, n.NodeID, b.Host, n.Address, n.NodeEnvironment, n.CredentialHash) ||
+		!one(ctx, tx, `INSERT INTO ops_basic_targets(id,job,task,node_id,node_name,address,environment,credential_hash,ordinal,status)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,1,'queued')`, b.TransportID, b.Job, b.Task, n.NodeID, b.Host, n.Address, n.NodeEnvironment, n.CredentialHash) ||
 		!one(ctx, tx, `UPDATE exec_targets SET external_ref=$1 WHERE id=$2 AND external_ref=''`, fp, b.Target) ||
 		!one(ctx, tx, `UPDATE exec_attempts SET external_ref=$1 WHERE target_id=$2 AND attempt_no=$3 AND external_ref=''`, fp, b.Target, r.AttemptNo) {
 		return fail, nil
@@ -145,7 +145,7 @@ const boundJob = ` FROM ops_basic_jobs j JOIN ops_basic_targets b ON b.job=j.job
  AND j.parameters->>'scriptDigest'=s.input_json->>'Digest' AND j.parameters->>'user'=s.input_json->>'User'
  AND j.parameters->>'scriptType'='shell' AND j.parameters->>'timeout'=s.input_json->>'Timeout'
  AND j.request_key=$4||a.idempotency_key AND b.node_name=t.target_key AND t.target_kind='host'
- AND b.transport='agent' AND b.ordinal=1
+ AND b.node_id IS NOT NULL AND b.ordinal=1
  AND NOT EXISTS(SELECT 1 FROM ops_basic_targets x WHERE x.job=j.job AND x.id<>b.id)`
 
 // Claim is called only after BasicAgentTx has authenticated the exact node

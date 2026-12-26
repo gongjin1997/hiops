@@ -25,7 +25,6 @@ var (
 
 type CheckScope struct {
 	Request                      *http.Request
-	FromCatalog                  bool
 	Env, App, ID, Actor, Confirm string
 	Select                       func(context.Context, *sql.Tx, string, string, string, string, string) (string, map[string][2]string, error)
 }
@@ -40,7 +39,6 @@ type CheckMember struct {
 type CommandTarget struct {
 	MemberID string `json:"memberId" label:"成员编号"`
 	HostName string `json:"hostName" label:"主机名"`
-	Channel  string `json:"channel" label:"执行方式" enum:"agent"`
 	NodeID   string `json:"-"`
 	Address  string `json:"-"`
 }
@@ -124,12 +122,6 @@ func (s CheckScope) Read(ctx context.Context, tx *sql.Tx, lock bool) (*OpsBindin
 			return nil, sql.ErrNoRows
 		}
 		b.Doc["stackId"] = s.ID
-		if s.FromCatalog {
-			cmd, e := selectStackCommand(b.Doc, CatalogStatusName)
-			if e != nil || !stackStatusCommand(b.Doc, cmd) {
-				return nil, ErrCheckChanged
-			}
-		}
 		template, version, err = stackTemplateIdentity(ctx, tx, s.Env, s.App, b.Doc)
 		if err != nil {
 			return nil, err
@@ -145,7 +137,7 @@ func (s CheckScope) Read(ctx context.Context, tx *sql.Tx, lock bool) (*OpsBindin
 			b.Members, err = b.legacyMembers(ctx, tx)
 		}
 	} else {
-		if s.FromCatalog || b.Doc["id"] != s.ID || b.Doc.String("runGroupId") != "" || b.Doc["members"] != nil {
+		if b.Doc["id"] != s.ID || b.Doc.String("runGroupId") != "" || b.Doc["members"] != nil {
 			return nil, sql.ErrNoRows
 		}
 		template, _ = b.Doc["templateId"].(string)
@@ -204,10 +196,10 @@ func (s CheckScope) Read(ctx context.Context, tx *sql.Tx, lock bool) (*OpsBindin
 				b.CommandTargets[i] = CommandTarget{
 					MemberID: m.MemberID,
 					HostName: m.HostName,
-					Channel:  "agent",
 					NodeID:   m.NodeID,
 					Address:  m.Address,
 				}
+				// 末尾的 "agent" 是摘要格式的一部分，去掉会让页面已经拿到的绑定摘要全部失效。
 				cmdIDs = append(cmdIDs, m.MemberID, m.NodeID, m.HostName, m.Address, "agent")
 			}
 			cmdSpecs, err := buildCommandBindingSnapshotTx(ctx, tx, s.App, b.Config.Commands, lock)
@@ -263,7 +255,7 @@ func (b *OpsBinding) legacyMembers(ctx context.Context, tx *sql.Tx) ([]CheckMemb
 const opsMembersSQL = `SELECT t.id,t.target_key,n.id,coalesce(n.address,'')
  FROM exec_targets t JOIN exec_attempts a ON a.target_id=t.id AND a.step_id=t.step_id AND a.run_id=t.run_id
   AND a.attempt_no=t.attempt_count AND a.external_ref=t.external_ref AND a.status='succeeded'
- JOIN ops_basic_targets b ON t.external_ref='basic:'||$1||':'||b.id AND b.transport='agent'
+ JOIN ops_basic_targets b ON t.external_ref='basic:'||$1||':'||b.id
   AND b.status='success' AND b.receipt->'success'='true'::jsonb AND b.node_name=t.target_key
  JOIN ops_basic_jobs j ON j.job=b.job AND j.kind='runscript' AND j.requester='execution-kernel'
   AND j.parameters->>'scriptDigest'=$5 AND a.idempotency_key<>''

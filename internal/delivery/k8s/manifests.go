@@ -794,7 +794,7 @@ FROM delivery_k8s_manifest_revisions WHERE id=$1 AND env_id=$2 AND service_name=
 		return ManifestRevision{}, httpx.Rejection("只能忽略处于待确认状态的容器清单提议")
 	}
 	updated, err := scanManifestRevision(tx.QueryRowContext(ctx, `UPDATE delivery_k8s_manifest_revisions
- SET status='ignored', decided_by=$4, decided_at=now()
+ SET status='`+RevisionStatusIgnored+`', decided_by=$4, decided_at=now()
  WHERE id=$1 AND env_id=$2 AND service_name=$3
  RETURNING `+manifestRevisionCols,
 		revisionID, envID, serviceName, actorID))

@@ -32,24 +32,19 @@ type Service struct {
 	IsAdminMFARequired   func(ctx context.Context, userID string) bool
 }
 
-const RecoveryCodeCount = recoveryCodeCount
-
 func totpSecretOwner(userID string) string {
 	return "iam-mfa-totp:" + userID
 }
 
-func GenerateRecoveryCodes() ([]string, []string, error) { return generateRecoveryCodes() }
-func NormalizeRecoveryCode(code string) string           { return normalizeRecoveryCode(code) }
-func VerifyTOTPWithStep(secretBase32, code string, now time.Time) (int64, bool) {
-	return verifyTOTPWithStep(secretBase32, code, now)
-}
+func GenerateRecoveryCodesForTest() ([]string, []string, error) { return generateRecoveryCodes() }
+func NormalizeRecoveryCodeForTest(code string) string           { return normalizeRecoveryCode(code) }
 
 const (
 	totpPeriodSeconds = 30
 	totpDigits        = 6
 	totpSkewSteps     = 1
 	totpIssuer        = "Hand Infra OPS"
-	recoveryCodeCount = 8
+	RecoveryCodeCount = 8
 )
 
 // GenerateTOTPSecret creates a cryptographically random 20-byte Base32-encoded TOTP secret (RFC 6238).
@@ -85,8 +80,8 @@ func ComputeTOTPAt(secretBase32 string, t time.Time) (string, error) {
 	return fmt.Sprintf("%06d", code%1000000), nil
 }
 
-// VerifyTOTPAt verifies a 6-digit TOTP code against secretBase32 within ±1 time step.
-func VerifyTOTPAt(secretBase32, code string, now time.Time) bool {
+// VerifyTOTPAtForTest verifies a 6-digit TOTP code against secretBase32 within ±1 time step.
+func VerifyTOTPAtForTest(secretBase32, code string, now time.Time) bool {
 	_, ok := verifyTOTPWithStep(secretBase32, code, now)
 	return ok
 }
@@ -126,9 +121,9 @@ func BuildOTPAuthURI(username, secretBase32 string) string {
 }
 
 func generateRecoveryCodes() (plain []string, hashes []string, err error) {
-	plain = make([]string, 0, recoveryCodeCount)
-	hashes = make([]string, 0, recoveryCodeCount)
-	for i := 0; i < recoveryCodeCount; i++ {
+	plain = make([]string, 0, RecoveryCodeCount)
+	hashes = make([]string, 0, RecoveryCodeCount)
+	for i := 0; i < RecoveryCodeCount; i++ {
 		var b [5]byte
 		if _, err := rand.Read(b[:]); err != nil {
 			return nil, nil, err

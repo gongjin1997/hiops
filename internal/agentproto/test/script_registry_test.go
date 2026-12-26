@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"hiops/internal/agentproto"
 	"strings"
 	"testing"
@@ -73,7 +74,7 @@ func TestSignAndVerifyScriptRegistry(t *testing.T) {
 		t.Fatal("expected legacy v1 bundle to be rejected")
 	}
 	// Reject bundle forged from database nodes.token_hash (legacy derivation or raw token_hash bytes).
-	tokenHash := agentproto.TokenHashHex("node-secret-token")
+	tokenHash := fmt.Sprintf("%x", sha256.Sum256([]byte("node-secret-token")))
 	legacyMac := hmac.New(sha256.New, []byte("hiops-script-registry-v1"))
 	_, _ = legacyMac.Write([]byte(tokenHash))
 	legacyDerivedKey := legacyMac.Sum(nil)

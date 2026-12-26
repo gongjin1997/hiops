@@ -151,27 +151,4 @@ func TestAuditReadResolvesDisplayNamePreservingRawIdentityAndSignaturePostgres(t
 		t.Fatalf("env audit signature verification broken: verified=%v status=%q", gotEnv.Verified, gotEnv.VerificationStatus)
 	}
 
-	// Also verify legacy operationLogs endpoint resolves u.username instead of raw 32-hex ID.
-	mux := http.NewServeMux()
-	audit.RegisterOperationLogs(mux, db, func(http.ResponseWriter, *http.Request, bool) (httpx.PortalViewer, bool) {
-		return httpx.PortalViewer{}, true
-	}, "")
-	opReq := httptest.NewRequest(http.MethodGet, audit.OperationLogPath+"?pageNum=1&pageSize=20&operation=credential.change", nil)
-	opRec := httptest.NewRecorder()
-	mux.ServeHTTP(opRec, opReq)
-	if opRec.Code != http.StatusOK {
-		t.Fatalf("operationLogs HTTP %d: %s", opRec.Code, opRec.Body.String())
-	}
-	var opResp struct {
-		List []struct {
-			Username  string `json:"username"`
-			CreatedBy string `json:"createdBy"`
-		} `json:"list"`
-	}
-	if err := json.Unmarshal(opRec.Body.Bytes(), &opResp); err != nil {
-		t.Fatal(err)
-	}
-	if len(opResp.List) != 1 || opResp.List[0].Username != "ops-admin" || opResp.List[0].CreatedBy != "ops-admin" {
-		t.Fatalf("operationLogs unexpected actor resolution: body=%s parsed=%+v", opRec.Body.String(), opResp.List)
-	}
 }

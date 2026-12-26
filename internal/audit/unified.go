@@ -6,7 +6,6 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
-	"fmt"
 	"log"
 	"net"
 	"net/http"
@@ -94,8 +93,6 @@ type DBExec interface {
 type RequestMeta struct {
 	SourceIP  string
 	RequestID string
-	ActorType string
-	ActorName string
 }
 
 type requestMetaKey struct{}
@@ -347,13 +344,6 @@ func activeSigner() *AuditSigner {
 	return signer
 }
 
-// SignCanonical signs a canonical audit payload using the active HMAC signer (HmacSHA256 or HmacSM3),
-// falling back to a deterministic SHA-256 content digest when no HMAC key is configured.
-func SignCanonical(payload string) (signature, algorithm string) {
-	sig, alg, _ := SignCanonicalWithKeyID(payload)
-	return sig, alg
-}
-
 // SignCanonicalWithKeyID signs a canonical audit payload and returns the signature,
 // algorithm, and active signing key ID (blank for unkeyed SHA-256 digests).
 func SignCanonicalWithKeyID(payload string) (signature, algorithm, keyID string) {
@@ -401,11 +391,6 @@ func VerifyEntryStatusWithSigner(scope string, e UnifiedAuditEntry, signer *Audi
 	}
 }
 
-// VerifyEntry reports whether an audit entry carries a valid HMAC cryptographic signature.
-func VerifyEntry(scope string, e UnifiedAuditEntry) bool {
-	return VerifyEntryStatus(scope, e) == VerifyStatusVerified
-}
-
 func prepareEvent(ctx context.Context, scope string, ev Event) (Event, []byte, string, string, string) {
 	meta := RequestMetaFromContext(ctx)
 	if ev.OccurredAt.IsZero() {
@@ -423,16 +408,11 @@ func prepareEvent(ctx context.Context, scope string, ev Event) (Event, []byte, s
 	if ev.ActorType == "" {
 		if ctxSubjectType == store.SubjectTypeServiceAccount {
 			ev.ActorType = "service_account"
-		} else if meta.ActorType != "" {
-			ev.ActorType = meta.ActorType
 		} else if ctxSubjectType != "" {
 			ev.ActorType = "user"
 		}
 	}
 	ev.ActorType = normalizeActorType(ev.ActorType, ev.ActorID)
-	if ev.ActorName == "" {
-		ev.ActorName = meta.ActorName
-	}
 	if ev.ActorName == "" {
 		ev.ActorName = ev.ActorID
 	}
@@ -613,8 +593,4 @@ func RecordAccountEventDB(ctx context.Context, db DBExec, actor, subject, action
 		ResourceID:   subject,
 		Outcome:      "success",
 	})
-}
-
-func formatLegacyRef(kind string, id any) string {
-	return fmt.Sprintf("%s:%v", kind, id)
 }

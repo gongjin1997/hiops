@@ -216,16 +216,13 @@ func TestN06VersionReadersPostgres(t *testing.T) {
 			}
 		}
 	})
-	t.Run("pathAndAlias", func(t *testing.T) {
+	t.Run("path", func(t *testing.T) {
 		admin.hidden(t, n06Scripts(a, right), n06Scripts(a, missing))
 		admin.hidden(t, n06Scripts(b, left), n06Scripts(b, missing))
 		admin.get(t, n06Detail(right), 200, nil)
 		admin.get(t, n06Diff(left, right), 200, nil)
-		spoof := versionClient{h: reader.h, headers: map[string]string{httpx.CanonicalEnvHeader: b}}
+		spoof := versionClient{h: reader.h, headers: map[string]string{"X-HiOPS-Environment": b}}
 		spoof.hidden(t, n06Detail(right)+"?project="+a, n06Detail(missing)+"?project="+a)
-		reader.hidden(t, httpx.LegacyPrefix+n06Detail(right), httpx.LegacyPrefix+n06Detail(missing))
-		reader.hidden(t, httpx.LegacyPrefix+n06Diff(left, right), httpx.LegacyPrefix+n06Diff(left, missing))
-		reader.hidden(t, httpx.LegacyPrefix+n06Scripts(a, right), httpx.LegacyPrefix+n06Scripts(a, missing))
 	})
 	t.Run("dualMembershipAndRevocation", func(t *testing.T) {
 		var pat struct {

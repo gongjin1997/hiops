@@ -8,6 +8,7 @@ import { TestShell } from '@/testing/shell'
 import { authKeys } from '@/lib/auth'
 import { envKeys } from '@/lib/env'
 import { msg } from '@/i18n'
+import { groupListKey } from '@/lib/query/hosts'
 import { deliveryKeys } from '../api'
 import { ParamsPage } from '../pages/ParamsPage'
 import { fileLimit } from '../paramImport/file'
@@ -61,7 +62,7 @@ function mount({
     client.setQueryData(authKeys.navigation(env), permissions(write))
     client.setQueryData(deliveryKeys.envVersions(env), { items: withVersion ? [version] : [] })
     client.setQueryData(deliveryKeys.sitePlan(env, 'test', 'v'), { product: 'test', bindings: [] })
-    client.setQueryData(deliveryKeys.dynamicGroups(env), { items: [] })
+    client.setQueryData(groupListKey(env), { items: [] })
     client.setQueryData(deliveryKeys.globalParams(env), { items: [] })
     client.setQueryData(deliveryKeys.serviceParams(env), { items: [] })
     client.setQueryData(deliveryKeys.paramHistory(env, '', ''), { items: [] })

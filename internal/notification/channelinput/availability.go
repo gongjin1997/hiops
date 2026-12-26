@@ -1,7 +1,6 @@
 package channelinput
 
 import (
-	"fmt"
 	"strings"
 )
 
@@ -62,16 +61,4 @@ func EvaluateAvailability(state State, purpose string) Availability {
 		Code:      CodePurposeMismatch,
 		Reason:    "渠道未开启当前用途",
 	}
-}
-
-// Err returns nil when the channel is available, or an error wrapping
-// ErrChannelUnavailable otherwise.
-func (a Availability) Err() error {
-	if a.Available {
-		return nil
-	}
-	if a.Reason == "" {
-		return ErrChannelUnavailable
-	}
-	return fmt.Errorf("%w: %s", ErrChannelUnavailable, a.Reason)
 }

@@ -55,13 +55,13 @@ func TestUnifiedErrorEnvelopeAndFailGate(t *testing.T) {
 func TestPaginationAndCursorParsing(t *testing.T) {
 	t.Parallel()
 
-	req := httptest.NewRequest("GET", "/api/v1/items?q=prod&sort=-updatedAt&page=3&pageSize=50&filter[status]=active&filter[env]=main", nil)
+	req := httptest.NewRequest("GET", "/api/v1/items?q=prod&page=3&pageSize=50&filter[status]=active&filter[env]=main", nil)
 	rec := httptest.NewRecorder()
 	p, ok := httpx.ReadPageParams(rec, req, 20, 200)
 	if !ok {
 		t.Fatalf("expected valid page params, got %d %s", rec.Code, rec.Body.String())
 	}
-	if p.Query != "prod" || p.Sort != "-updatedAt" || p.Page != 3 || p.PageSize != 50 || p.Offset() != 100 {
+	if p.Query != "prod" || p.Page != 3 || p.PageSize != 50 || p.Offset() != 100 {
 		t.Fatalf("unexpected page params: %+v", p)
 	}
 	if p.Filters["status"] != "active" || p.Filters["env"] != "main" {
@@ -89,40 +89,6 @@ func TestPaginationAndCursorParsing(t *testing.T) {
 	badCurRec := httptest.NewRecorder()
 	if _, ok := httpx.ReadCursorParams(badCurRec, httptest.NewRequest("GET", "/api/v1/events?limit=500", nil), 20, 200); ok || badCurRec.Code != http.StatusBadRequest {
 		t.Fatalf("expected limit=500 rejected with 400, got ok=%v code=%d", ok, badCurRec.Code)
-	}
-}
-
-func TestRateLimiterTokenBucket(t *testing.T) {
-	t.Parallel()
-
-	now := time.Date(2026, 12, 11, 10, 0, 0, 0, time.UTC)
-	rl := httpx.NewRateLimiter(1, 2).WithClock(func() time.Time { return now })
-	handler := rl.Middleware(func(r *http.Request) string { return "actor-1" }, func(w http.ResponseWriter, r *http.Request) {
-		httpx.WriteJSON(w, http.StatusOK, map[string]bool{"ok": true})
-	})
-
-	for i := 0; i < 2; i++ {
-		rec := httptest.NewRecorder()
-		handler(rec, httptest.NewRequest("GET", "/api/v1/test", nil))
-		if rec.Code != http.StatusOK {
-			t.Fatalf("burst request %d expected 200, got %d", i+1, rec.Code)
-		}
-	}
-	rec3 := httptest.NewRecorder()
-	handler(rec3, httptest.NewRequest("GET", "/api/v1/test", nil))
-	if rec3.Code != http.StatusTooManyRequests || rec3.Header().Get("Retry-After") == "" {
-		t.Fatalf("expected 429 with Retry-After, got %d %s", rec3.Code, rec3.Body.String())
-	}
-	var env httpx.ErrorEnvelope
-	if err := json.Unmarshal(rec3.Body.Bytes(), &env); err != nil || env.Error.Code != httpx.ErrCodeRateLimited {
-		t.Fatalf("expected RATE_LIMITED error code, got %+v", env)
-	}
-
-	now = now.Add(2 * time.Second)
-	rec4 := httptest.NewRecorder()
-	handler(rec4, httptest.NewRequest("GET", "/api/v1/test", nil))
-	if rec4.Code != http.StatusOK {
-		t.Fatalf("expected refilled request 200, got %d", rec4.Code)
 	}
 }
 

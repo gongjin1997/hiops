@@ -10,6 +10,7 @@ import { msg } from '@/i18n'
 import { candidates as C } from '@/i18n/zh-CN/features/candidates'
 import { authKeys } from '@/lib/auth'
 import { envKeys } from '@/lib/env'
+import { groupListKey } from '@/lib/query/hosts'
 import { deliveryKeys } from '../../api'
 import R from '../../planMessages.json'
 import { ParamsPage } from '../ParamsPage'
@@ -36,6 +37,7 @@ function mount(
   const perms = options.grants ?? [
     'delivery.param:read',
     'delivery.param:write',
+    'delivery.param:reveal',
     'cmdb.asset:read',
     'env.settings:read',
   ]
@@ -69,7 +71,7 @@ function mount(
       parameters: [],
       certificates: [],
     })
-    qc.setQueryData(deliveryKeys.dynamicGroups(e), [])
+    qc.setQueryData(groupListKey(e), [])
     qc.setQueryData(
       deliveryKeys.globalParams(e),
       hasCustom
@@ -589,6 +591,18 @@ describe('P5-25 W09 工程参数部署规划与服务候选回归', () => {
       )
       expect(document.activeElement).toBe(searchBox)
     }
+  })
+
+  it('只有实施级别时能改加密参数，不能看明文', async () => {
+    mount({
+      tab: 'service',
+      withVersion: true,
+      withCustomParams: true,
+      grants: ['delivery.param:read', 'delivery.param:write', 'cmdb.asset:read'],
+    })
+    const row = screen.getByText('JWT_SECRET').closest('tr') as HTMLElement
+    expect(within(row).getByRole('button', { name: P.edit })).toBeTruthy()
+    expect(within(row).queryByRole('button', { name: P.reveal })).toBeNull()
   })
 
   it('D-02 版本参数没填时用同名自定义参数预填，标出未保存，修改框带上预填值', async () => {

@@ -206,7 +206,7 @@ func (i inspection) authorize(r *http.Request) error {
 		perms = append(perms, perm.PermCMDBAssetRead)
 	}
 	for _, p := range perms {
-		d, err := iam.Evaluate(ctx, i.ControlDB, iam.AuthzRequest{SubjectType: perm.SubjectUser, SubjectID: i.actor.ID, Permission: p, ScopeType: perm.ScopeEnvironment, EnvID: i.env})
+		d, err := iam.Evaluate(ctx, i.ControlDB, iam.AuthzRequest{SubjectID: i.actor.ID, Permission: p, ScopeType: perm.ScopeEnvironment, EnvID: i.env})
 		if err != nil {
 			return err
 		}

@@ -9,9 +9,9 @@ import (
 	"hiops/internal/cmdb/hostref"
 )
 
-// ResolveHostChannelsTx binds every target to exactly one enrolled agent.
+// ResolveTargetsTx binds every target to exactly one enrolled agent.
 // Jobs are atomic: report the first problem in input order, never a partial job.
-func ResolveHostChannelsTx(ctx context.Context, tx *sql.Tx, project string, targets []Target) ([]Target, error) {
+func ResolveTargetsTx(ctx context.Context, tx *sql.Tx, project string, targets []Target) ([]Target, error) {
 	matches, err := ResolveHostBatchTx(ctx, tx, project, targets)
 	if err != nil {
 		return nil, err
@@ -27,7 +27,7 @@ func ResolveHostChannelsTx(ctx context.Context, tx *sql.Tx, project string, targ
 }
 
 // HostMatch lets service checks report an unregistered host immediately while
-// other hosts are checked. Jobs and deployments must use ResolveHostChannelsTx.
+// other hosts are checked. Jobs and deployments must use ResolveTargetsTx.
 type HostMatch struct {
 	Target Target
 	Err    error
@@ -107,13 +107,12 @@ func ResolveHostBatchTx(ctx context.Context, tx *sql.Tx, project string, targets
 		case matches[i].Err == ErrHostRetired || count.retired > 0 && count.current == 0:
 			matches[i] = HostMatch{Err: ErrHostRetired}
 		case count.enabled != 1 || n.CredentialHash == "" || t.HostName == "" ||
-			t.Channel != "" && t.Channel != ChannelAgent ||
 			t.NodeID != "" && t.NodeID != n.NodeID ||
 			t.NodeEnvironment != "" && t.NodeEnvironment != n.NodeEnvironment ||
 			t.CredentialHash != "" && t.CredentialHash != n.CredentialHash:
 			matches[i] = HostMatch{Err: ErrHostUnregistered}
 		default:
-			n.HostID, n.HostName, n.Environment, n.Channel = t.HostID, t.HostName, t.Environment, ChannelAgent
+			n.HostID, n.HostName, n.Environment = t.HostID, t.HostName, t.Environment
 			if n.HostID == "" {
 				n.HostID = n.NodeID
 			}

@@ -132,7 +132,7 @@ func (t registrationTarget) create(ctx context.Context, tx *sql.Tx, pv ProductVe
 	if exists {
 		return registryScript{}, errRegistrationConflict
 	}
-	rec, err := ops.CreateScriptTx(ctx, tx, t.app, actor, ops.ScriptMutationInput{
+	rec, err := ops.CreateScriptTx(ctx, tx, t.app, actor, ops.OpsScriptMutationRequest{
 		Name: name, Description: "产品版本脚本 " + pv.Product + "@" + pv.Version + " (" + sc.Service + ")",
 		Type: scriptKind(sc.Type), Content: sc.Content, ParamRules: rules, ExecuteUser: user,
 	})

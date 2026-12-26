@@ -56,7 +56,7 @@ ORDER BY created_at, id`)
 		lock, err := s.lockImport(ctx, base, c.product, c.version)
 		if err == nil {
 			var removed bool
-			removed, err = lock.recoverImport(ctx, c.id, s.staleImportingTTL())
+			removed, err = lock.recoverImport(ctx, c.id, staleImportingTTL)
 			lock.close()
 			if removed {
 				cleaned++

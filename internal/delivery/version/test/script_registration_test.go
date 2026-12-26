@@ -363,7 +363,7 @@ func TestVersionRegistrationAtomicPostgres(t *testing.T) {
 		if registrationSnapshot(t, h) != before || registrationSnapshot(t, &other) != otherBefore {
 			t.Fatal("partial version, scripts, links, revision, artifacts or success audit")
 		}
-		dir := filepath.Join(h.Server.ServerOptions().SoftwarePackageRoot, "versions", sampleproduct.ProductCode, "1.0.0")
+		dir := filepath.Join(h.Server.OptionsForTest().SoftwarePackageRoot, "versions", sampleproduct.ProductCode, "1.0.0")
 		if _, err := os.Lstat(dir); !os.IsNotExist(err) {
 			t.Fatal("failed import published a directory")
 		}

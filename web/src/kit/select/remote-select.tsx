@@ -69,8 +69,6 @@ interface BaseProps<C extends CandidateLike> {
   'aria-describedby'?: string
   'aria-required'?: boolean
   'aria-labelledby'?: string
-  /** 默认占满所在的表单列 */
-  width?: number | '100%'
 }
 
 export interface RemoteSelectSingleProps<C extends CandidateLike> extends BaseProps<C> {
@@ -129,7 +127,6 @@ export function RemoteSelect<C extends CandidateLike>(props: RemoteSelectProps<C
     initialPage,
     loading: busy,
     id,
-    width = '100%',
   } = props
   const client = useQueryClient()
   const [open, setOpen] = useState(false)
@@ -296,7 +293,6 @@ export function RemoteSelect<C extends CandidateLike>(props: RemoteSelectProps<C
     'aria-describedby': props['aria-describedby'],
     'aria-required': props['aria-required'],
     'aria-labelledby': props['aria-labelledby'],
-    style: { width, maxWidth: '100%' },
     placeholder: placeholder ?? msg.common.choose,
     disabled,
     clearable,

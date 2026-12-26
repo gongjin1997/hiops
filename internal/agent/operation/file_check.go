@@ -18,7 +18,7 @@ import (
 // runNodeFileCheck 只读地核对一个文件的 SHA-256。路径规则和文件分发一致：
 // 收发目录前缀下的路径落到本环境的收发目录，其他绝对路径按本机路径读，链接先解析。
 // 只回答一致、不一致、不存在，或没核对成的原因，不回传内容和实际摘要。
-func (a *agent) runNodeFileCheck(ctx context.Context, w *agentproto.OperationWork, spec *agentproto.ServiceCheckWork, res *agentproto.ServiceCheckResult) {
+func (a *Runner) runNodeFileCheck(ctx context.Context, w *agentproto.OperationWork, spec *agentproto.ServiceCheckWork, res *agentproto.ServiceCheckResult) {
 	f, err := a.openCheckedFile(w, spec.FilePath)
 	if err == nil {
 		defer f.Close()
@@ -51,7 +51,7 @@ func (a *agent) runNodeFileCheck(ctx context.Context, w *agentproto.OperationWor
 	}
 }
 
-func (a *agent) openCheckedFile(w *agentproto.OperationWork, name string) (*os.File, error) {
+func (a *Runner) openCheckedFile(w *agentproto.OperationWork, name string) (*os.File, error) {
 	// O_NONBLOCK：目标是命名管道时立即返回，不会一直等写入方。
 	const flags = os.O_RDONLY | syscall.O_NONBLOCK
 	prefix, base, err := a.exchangeLocation()

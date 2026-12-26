@@ -405,7 +405,7 @@ type kernelAgentTarget struct {
 // resolveKernelAgentTargetTx enforces unified host-channel resolution (hiops-agent only,
 // fail-closed on hosts without hiops-agent, retired CMDB/inventory/node assets, or duplicate nodes).
 func resolveKernelAgentTargetTx(ctx context.Context, tx *sql.Tx, envID, host string) (kernelAgentTarget, error) {
-	resolved, err := execpkg.ResolveHostChannelsTx(ctx, tx, envID, []execpkg.Target{{HostName: host, Environment: envID}})
+	resolved, err := execpkg.ResolveTargetsTx(ctx, tx, envID, []execpkg.Target{{HostName: host, Environment: envID}})
 	if err != nil {
 		if errors.Is(err, execpkg.ErrHostRetired) {
 			return kernelAgentTarget{}, fmt.Errorf("目标主机 %s 已停用或退役，拒绝执行", host)
@@ -415,7 +415,7 @@ func resolveKernelAgentTargetTx(ctx context.Context, tx *sql.Tx, envID, host str
 		}
 		return kernelAgentTarget{}, errors.New("核对目标主机的接入状态失败")
 	}
-	if len(resolved) != 1 || resolved[0].Channel != execpkg.ChannelAgent || resolved[0].NodeID == "" || resolved[0].CredentialHash == "" {
+	if len(resolved) != 1 || resolved[0].NodeID == "" || resolved[0].CredentialHash == "" {
 		return kernelAgentTarget{}, fmt.Errorf("目标主机 %s 没有接入 hiops-agent，或者匹配到多个节点，拒绝执行", host)
 	}
 	t := kernelAgentTarget{
@@ -613,8 +613,8 @@ ORDER BY registry_revision DESC, created_date DESC, id DESC LIMIT 1`,
 	if _, err := tx.ExecContext(ctx, `INSERT INTO ops_task_hosts(task_oid,host_name) VALUES($1,$2)`, taskID, nodeName); err != nil {
 		return execution.DispatchResult{}, err
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO ops_basic_targets(id,job,task,node_id,node_name,address,environment,credential_hash,ordinal,status,transport)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8,1,'queued','agent')`,
+	if _, err := tx.ExecContext(ctx, `INSERT INTO ops_basic_targets(id,job,task,node_id,node_name,address,environment,credential_hash,ordinal,status)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,1,'queued')`,
 		targetID, jobID, taskID, nodeID, nodeName, nodeAddr, nodeEnv, tokenHash,
 	); err != nil {
 		return execution.DispatchResult{}, err
@@ -720,8 +720,8 @@ func (s *Server) dispatchKernelSendFile(ctx context.Context, req execution.Dispa
 	if _, err := tx.ExecContext(ctx, `INSERT INTO ops_task_hosts(task_oid,host_name) VALUES($1,$2)`, taskID, nodeName); err != nil {
 		return execution.DispatchResult{}, err
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO ops_basic_targets(id,job,task,node_id,node_name,address,environment,credential_hash,ordinal,status,transport)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8,1,'queued','agent')`,
+	if _, err := tx.ExecContext(ctx, `INSERT INTO ops_basic_targets(id,job,task,node_id,node_name,address,environment,credential_hash,ordinal,status)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,1,'queued')`,
 		targetID, jobID, taskID, nodeID, nodeName, nodeAddr, nodeEnv, tokenHash); err != nil {
 		return execution.DispatchResult{}, err
 	}
@@ -838,8 +838,8 @@ FROM delivery_version_artifacts WHERE version_id=$1 AND artifact_id=$2 LIMIT 1`,
 	if _, err := tx.ExecContext(ctx, `INSERT INTO ops_task_hosts(task_oid,host_name) VALUES($1,$2)`, taskID, nodeName); err != nil {
 		return execution.DispatchResult{}, err
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO ops_basic_targets(id,job,task,node_id,node_name,address,environment,credential_hash,ordinal,status,transport)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8,1,'queued','agent')`,
+	if _, err := tx.ExecContext(ctx, `INSERT INTO ops_basic_targets(id,job,task,node_id,node_name,address,environment,credential_hash,ordinal,status)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,1,'queued')`,
 		targetID, jobID, taskID, nodeID, nodeName, nodeAddr, nodeEnv, tokenHash); err != nil {
 		return execution.DispatchResult{}, err
 	}

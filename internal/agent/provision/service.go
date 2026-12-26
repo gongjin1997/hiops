@@ -1,9 +1,7 @@
 package provision
 
-type Supervisor = agentSupervisor
-
-func NewSupervisor(opts SupervisorOptions) *Supervisor {
-	return &agentSupervisor{opts: opts}
+func NewSupervisorForTest(opts SupervisorOptions) *Supervisor {
+	return &Supervisor{opts: opts}
 }
 
-func (s *Supervisor) Done() <-chan struct{} { return s.done }
+func (s *Supervisor) DoneForTest() <-chan struct{} { return s.done }

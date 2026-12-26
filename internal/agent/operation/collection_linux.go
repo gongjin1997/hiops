@@ -5,8 +5,9 @@ import (
 	"os"
 	"os/user"
 
-	"golang.org/x/sys/unix"
 	"hiops/internal/agentproto"
+
+	"golang.org/x/sys/unix"
 )
 
 // collectionAccount is the account this node program runs as. Files are read

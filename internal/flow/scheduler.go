@@ -31,12 +31,12 @@ func RegisterScheduledTasks(r *scheduler.Runner, deps ScheduledTasksDeps) error 
 	}
 	err1 := r.Register(scheduler.Registration{
 		Kind: scheduler.Kind{
-			Name:               KindFlowSchedule,
-			PollInterval:       time.Second,
-			Lease:              30 * time.Second,
-			PerEnv:             1,
-			Workers:            2,
-			DefaultMaxAttempts: 5,
+			Name:         KindFlowSchedule,
+			PollInterval: time.Second,
+			Lease:        30 * time.Second,
+			PerEnv:       1,
+			Workers:      2,
+			MaxAttempts:  5,
 		},
 		Produce: func(ctx context.Context, db *sql.DB) error {
 			rows, err := db.QueryContext(ctx, `SELECT project_id, id FROM flow_schedules

@@ -88,7 +88,7 @@ func setup(t *testing.T) *fixture {
         'host-'||i target_key,'succeeded'::text status,1 attempt_count,'basic:main:t-'||i external_ref FROM generate_series(1,3)i;
     CREATE TABLE exec_attempts AS SELECT id target_id,step_id,run_id,1 attempt_no,external_ref,status,'attempt-'||id idempotency_key FROM exec_targets;
     CREATE TABLE ops_basic_targets AS SELECT 't-'||i AS id,'job-'||i job,'node-'||i node_id,'host-'||i node_name,'192.0.2.'||i address,'site'::text environment,
-        'fixture'::text credential_hash,'agent'::text transport,'success'::text status,'{"success":true}'::jsonb receipt FROM generate_series(1,3)i;
+        'fixture'::text credential_hash,'success'::text status,'{"success":true}'::jsonb receipt FROM generate_series(1,3)i;
     CREATE TABLE ops_basic_jobs AS SELECT job,'runscript'::text kind,'execution-kernel'::text requester,jsonb_build_object('scriptDigest',sha256) AS parameters,
         encode(sha256(convert_to('kernel:'||t.run_id||':'||t.step_id||':'||t.target_key||':attempt-'||t.id,'UTF8')),'hex') AS fingerprint
         FROM ops_basic_targets b JOIN exec_targets t ON t.external_ref='basic:main:'||b.id CROSS JOIN ops_scripts;
@@ -104,7 +104,7 @@ func setup(t *testing.T) *fixture {
 	}
 	open := func(context.Context, string) (*sql.DB, string, error) { return f.db, "app-demo", nil }
 	api.NewService(api.Options{Routes: routes, ControlDB: f.db, ProjectAuth: auth, OpenEnvDB: open}).RegisterRoutes(f.mux)
-	f.svc = &stackops.Service{DB: f.db, Routes: routes, ProjectAuth: auth, LegacyProject: func() string { return "main" }, LegacyAppID: func() string { return "app-demo" },
+	f.svc = &stackops.Service{DB: f.db, Routes: routes, ProjectAuth: auth, LegacyProject: func() string { return "main" },
 		SelectMemberSteps: api.StackOpsMemberSteps, ReadStackSharedParams: api.StackOpsSharedParams, GetTemplateStackOpsTx: stack.GetTemplateStackOpsTx, SaveTemplateStackOpsTx: stack.SaveTemplateStackOpsTx,
 		AuditPlatformEvent: func(context.Context, string, string, string, string) error { return nil },
 		OpenEnvScope: func(context.Context, string) (stackops.EnvScope, func(), error) {
@@ -143,8 +143,8 @@ func (f *fixture) intercept(ctx context.Context, env, actor string, def observe.
 	f.calls.Add(1)
 	run := observe.CheckRun{ID: "private", ProjectID: env, CheckID: def.ID, TriggerRef: id, TriggerType: kind, Status: "passed"}
 	for _, target := range targets {
-		if target.Channel != exec.ChannelAgent {
-			return zero, errors.New("wrong channel")
+		if target.CredentialHash == "" {
+			return zero, errors.New("target without an agent")
 		}
 		run.Results = append(run.Results, observe.CheckResult{RunID: run.ID, CheckID: def.ID, CheckName: def.Name, CheckType: def.CheckType,
 			TargetHost: target.HostName, Executor: "node", Attempt: 1, Verdict: "passed", CheckedAt: time.Now().UTC(), Message: "PRIVATE_MARK", Detail: map[string]any{"body": "PRIVATE_MARK"}})

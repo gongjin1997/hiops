@@ -7,9 +7,7 @@
   "unavailable": "无法确认检查信息，请重试。",
   "unavailableRuns": "无法确认这项检查的运行记录，请重试。",
   "missingRuns": "找不到该检查的运行记录。",
-  "running": "运行中",
   "unknown": "未知",
-  "timeout": "超时",
   "deliveryStart": "交付启动检测",
   "deliveryTest": "交付调测",
   "stack": "堆栈检查"

@@ -1,9 +1,7 @@
 package enroll
 
 import (
-	"context"
 	"database/sql"
-	"errors"
 	"net/http"
 
 	"hiops/internal/httpx"
@@ -11,35 +9,16 @@ import (
 	"hiops/internal/release"
 )
 
-const (
-	NodeEnrollmentSchema    = nodeEnrollmentSchema
-	EnrollmentPath          = enrollmentPath
-	NodeProvisionPath       = nodeProvisionPath
-	ValidProvisionTarget    = validProvisionTarget
-	ProvisionInFlightClause = provisionInFlight
-)
-
-var (
-	ErrIACInstallClaimBusy    = errors.New("IaC 节点安装等待应用目录或模型工单")
-	ErrIACInstallClaimExpired = errors.New("IaC 节点安装工单已过截止时间")
-)
-
-type NodeEnrollmentInput = NodeEnrollmentRequest
-
 type Service struct {
 	DB      *sql.DB
 	RootDB  *sql.DB
-	Root    *Service
 	IAM     *iam.Service
 	Routes  *httpx.RouteRegistry
 	Release *release.Service
 
-	EnrollmentAgentBinary    string
-	LegacyProject            func() string
-	LegacyAppID              func() string
-	OpenScopedDB             func(ctx context.Context, env string) (*sql.DB, error)
-	IsIACInstallProvision    func(id string) bool
-	AuthorizeIACInstallClaim func(ctx context.Context, tx *sql.Tx, agent release.ReleaseAgentIdentity, workID string) (bool, bool, error)
+	EnrollmentAgentBinary string
+	LegacyProject         func() string
+	LegacyAppID           func() string
 }
 
 func (s *Service) controlDB() *sql.DB {
@@ -68,8 +47,4 @@ func (s *Service) registerEnvironmentAlias(m *http.ServeMux, method, suffix, per
 		Summary:    summary,
 		Request:    req,
 	}, h)
-}
-
-func (s *Service) isIACInstallProvision(id string) bool {
-	return s.IsIACInstallProvision != nil && s.IsIACInstallProvision(id)
 }

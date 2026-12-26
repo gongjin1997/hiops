@@ -50,7 +50,6 @@ function expectedMenus(env) {
       leaf("ledger", "交付台账", "columnheader", "验收时间"),
       leaf("versions", "产品版本", "columnheader", "版本号", { shot: "04-delivery-versions.png" }),
       leaf("params", "工程参数", "tab", "部署规划"),
-      leaf("rules", "制品规则", "searchbox", "搜索规则组", { route: "artifact-rules" }),
       leaf("catalog", "服务目录", "combobox", "产品版本", { route: "service-catalog", altRole: "button", altMarker: "去导入产品版本" }),
     ]),
     group("release", "发布管理", "release", [
@@ -131,7 +130,7 @@ async function assertMenus(page, envId, menus) {
   const { items, environmentId } = await getJSON(page, `/me/navigation?environment=${encodeURIComponent(envId)}`);
   assert.equal(environmentId, envId);
   assert.equal(items.length, 11, "一级菜单数量");
-  assert.equal(items.flatMap((g) => g.children ?? []).length, 45, "二级菜单数量");
+  assert.equal(items.flatMap((g) => g.children ?? []).length, 44, "二级菜单数量");
   const tree = (nodes) => nodes.map(({ key, name, scope, path, children }) => {
     assert.match(name, /^\p{Script=Han}{4}$/u, `${key} must be four Chinese characters`);
     assert.doesNotMatch(name, retired);

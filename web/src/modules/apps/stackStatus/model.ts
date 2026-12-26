@@ -7,7 +7,6 @@ type RecordValue = Record<string, unknown>
 type Binding = Pick<Context, 'env' | 'id' | 'app' | 'stack' | 'canLink'> & { execute?: boolean }
 type Check = { id: string; name: string; type: string }
 type Member = { key: string; host: string }
-export type CommandTarget = Member & { channel: 'agent' }
 export type CommandMode = 'legacy' | 'modern' | 'none'
 export type Row = {
   key: string
@@ -27,13 +26,13 @@ export type View = Sequence & {
   commandReady: boolean
   commandMode: CommandMode
   commandBinding: string
-  commandTargets: CommandTarget[]
+  commandTargets: Member[]
   commandUnavailableReason?: string
   stale: boolean
   verified: boolean
   hasChecks: boolean
   rows: Row[]
-  commandTarget?: CommandTarget
+  commandTarget?: Member
   commands: { id?: string; name: string; approved: boolean }[]
 }
 const UNAVAILABLE_REASONS = new Set<string>(L.unavailableReasons)
@@ -106,7 +105,7 @@ function members(data: RecordValue, ctx: Binding): Member[] {
 }
 
 // 原单成员堆栈沿用已验证成员，服务端没有单独给目标。
-function commandTarget(data: RecordValue, targets: Member[]): CommandTarget | undefined {
+function commandTarget(data: RecordValue, targets: Member[]): Member | undefined {
   if (
     data.commandExecutionAvailable !== true ||
     data.commandBinding !== undefined ||
@@ -115,7 +114,7 @@ function commandTarget(data: RecordValue, targets: Member[]): CommandTarget | un
     targets.length !== 1
   )
     return
-  return { ...targets[0], channel: 'agent' }
+  return targets[0]
 }
 
 // 现代堆栈运维命令只采信服务端独立证明的整组 hiops-agent 目标与 commandBinding，绝不借用检查成员或污染 checkBinding。
@@ -126,7 +125,7 @@ function modernCommand(
 ): {
   mode: CommandMode
   binding: string
-  targets: CommandTarget[]
+  targets: Member[]
   reason?: string
 } {
   const reason =
@@ -146,14 +145,13 @@ function modernCommand(
   }
   const seen = new Set<string>()
   const hosts = new Set<string>()
-  const targets: CommandTarget[] = []
+  const targets: Member[] = []
   for (const item of data.commandTargets) {
     if (
       !record(item) ||
       !belongs(item, ctx) ||
       !text(item.memberId) ||
       !text(item.hostName) ||
-      item.channel !== 'agent' ||
       seen.has(item.memberId) ||
       hosts.has(item.hostName)
     ) {
@@ -161,7 +159,7 @@ function modernCommand(
     }
     seen.add(item.memberId)
     hosts.add(item.hostName)
-    targets.push({ key: item.memberId, host: item.hostName, channel: 'agent' })
+    targets.push({ key: item.memberId, host: item.hostName })
   }
   return { mode: 'modern', binding: data.commandBinding, targets, reason: undefined }
 }

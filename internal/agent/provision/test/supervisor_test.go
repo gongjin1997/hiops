@@ -14,7 +14,7 @@ import (
 )
 
 func TestRoleChildSurvivesLaunchCallerExit(t *testing.T) {
-	s := provision.NewSupervisor(provision.SupervisorOptions{StateDir: t.TempDir()})
+	s := provision.NewSupervisorForTest(provision.SupervisorOptions{StateDir: t.TempDir()})
 	t.Cleanup(s.Stop)
 	payload := "#!/bin/sh\nprintf %s " + strings.Repeat("a", 64) + " > \"$HIOPS_AGENT_PROVISION_BOOT_DIR/boot-$HIOPS_AGENT_PROVISION_BOOT_NONCE\"\nexec /bin/sleep 30\n"
 	if err := os.WriteFile(s.ActivePath(), []byte(payload), 0700); err != nil {
@@ -50,7 +50,7 @@ func TestRoleChildSurvivesLaunchCallerExit(t *testing.T) {
 			break
 		}
 		select {
-		case <-s.Done():
+		case <-s.DoneForTest():
 			t.Fatal("角色进程随发起启动的 OS 线程退出")
 		case <-deadline:
 			t.Fatal("未观察到发起启动的 OS 线程退出")
@@ -58,7 +58,7 @@ func TestRoleChildSurvivesLaunchCallerExit(t *testing.T) {
 		}
 	}
 	select {
-	case <-s.Done():
+	case <-s.DoneForTest():
 		t.Fatal("角色进程随发起启动的 OS 线程退出")
 	case <-time.After(200 * time.Millisecond):
 	}

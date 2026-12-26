@@ -9,10 +9,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/lib/pq"
 	"hiops/internal/audit"
 	"hiops/internal/httpx"
 	"hiops/internal/store"
+
+	"github.com/lib/pq"
 )
 
 // LockNotificationCheck serializes subscription changes with check finalization
@@ -20,91 +21,6 @@ import (
 func LockNotificationCheck(ctx context.Context, tx *sql.Tx, project, id string) error {
 	var found bool
 	return tx.QueryRowContext(ctx, `SELECT true FROM observe_checks WHERE project_id=$1 AND id=$2 FOR UPDATE`, project, id).Scan(&found)
-}
-
-// ListChecksTx lists check definitions inside an existing transaction.
-func ListChecksTx(ctx context.Context, tx *sql.Tx, project, scopeType, scopeID, stage string) ([]CheckDefinition, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT id,project_id,scope_type,scope_id,stage,name,check_type,executor,status,config,
- startup_delay_seconds,attempts,interval_seconds,timeout_seconds,pass_threshold_percent,period_seconds,
- alert_after_failures,consecutive_failures,last_verdict,last_run_at,created_by,created_at,updated_by,updated_at
- FROM observe_checks
- WHERE project_id=$1 AND ($2='' OR scope_type=$2) AND ($3='' OR scope_id=$3) AND ($4='' OR stage=$4)
- ORDER BY created_at ASC, id ASC`, project, scopeType, scopeID, stage)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []CheckDefinition{}
-	for rows.Next() {
-		def, err := scanCheckDefinition(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, def)
-	}
-	return out, rows.Err()
-}
-
-// ListServiceChecksByScopesTx returns all non-disabled service checks for any of scopeIDs matching stage (or empty stage).
-func ListServiceChecksByScopesTx(ctx context.Context, tx *sql.Tx, project string, scopeIDs []string, stage string) ([]CheckDefinition, error) {
-	cleaned := make([]string, 0, len(scopeIDs))
-	seen := make(map[string]bool, len(scopeIDs))
-	for _, id := range scopeIDs {
-		id = strings.TrimSpace(id)
-		if id != "" && !seen[id] {
-			seen[id] = true
-			cleaned = append(cleaned, id)
-		}
-	}
-	if len(cleaned) == 0 {
-		return nil, nil
-	}
-	rows, err := tx.QueryContext(ctx, `SELECT id,project_id,scope_type,scope_id,stage,name,check_type,executor,status,config,
- startup_delay_seconds,attempts,interval_seconds,timeout_seconds,pass_threshold_percent,period_seconds,
- alert_after_failures,consecutive_failures,last_verdict,last_run_at,created_by,created_at,updated_by,updated_at
- FROM observe_checks
- WHERE project_id=$1 AND scope_type=$2 AND scope_id = ANY($3) AND status <> $4
- AND ($5='' OR stage='' OR stage=$5)
- ORDER BY created_at ASC, id ASC`, project, ScopeService, pq.Array(cleaned), CheckStatusDisabled, stage)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []CheckDefinition{}
-	for rows.Next() {
-		def, err := scanCheckDefinition(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, def)
-	}
-	return out, rows.Err()
-}
-
-// ListChecksByIDsTx loads non-disabled checks by explicit IDs within project.
-func ListChecksByIDsTx(ctx context.Context, tx *sql.Tx, project string, ids []string) ([]CheckDefinition, error) {
-	if len(ids) == 0 {
-		return nil, nil
-	}
-	rows, err := tx.QueryContext(ctx, `SELECT id,project_id,scope_type,scope_id,stage,name,check_type,executor,status,config,
- startup_delay_seconds,attempts,interval_seconds,timeout_seconds,pass_threshold_percent,period_seconds,
- alert_after_failures,consecutive_failures,last_verdict,last_run_at,created_by,created_at,updated_by,updated_at
- FROM observe_checks
- WHERE project_id=$1 AND id = ANY($2) AND status <> $3
- ORDER BY created_at ASC, id ASC`, project, pq.Array(ids), CheckStatusDisabled)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []CheckDefinition{}
-	for rows.Next() {
-		def, err := scanCheckDefinition(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, def)
-	}
-	return out, rows.Err()
 }
 
 // UpsertServiceChecksTx replaces the service-scoped check definitions for one service catalog item.
@@ -178,12 +94,6 @@ func UpsertServiceChecksTx(ctx context.Context, tx *sql.Tx, project, actor, serv
 	return saved, nil
 }
 
-// DeleteServiceChecksTx removes all checks attached to a service catalog row.
-func DeleteServiceChecksTx(ctx context.Context, tx *sql.Tx, project, serviceID string) error {
-	_, err := tx.ExecContext(ctx, `DELETE FROM observe_checks WHERE project_id=$1 AND scope_type=$2 AND scope_id=$3`, project, ScopeService, serviceID)
-	return err
-}
-
 // CreateRunningCheckRunTx creates an in-progress observe_check_runs row.
 func CreateRunningCheckRunTx(ctx context.Context, tx *sql.Tx, run CheckRun) (CheckRun, error) {
 	if run.ID == "" {
@@ -233,28 +143,6 @@ func AppendCheckResultsTx(ctx context.Context, tx *sql.Tx, runID string, results
 		}
 	}
 	return nil
-}
-
-// AppendCheckResultsDedupTx inserts results that have not already been recorded
-// for the same (run_id, executor, check_id, target_host, attempt) tuple.
-func AppendCheckResultsDedupTx(ctx context.Context, tx *sql.Tx, runID string, results []CheckResult) error {
-	var toInsert []CheckResult
-	for _, r := range results {
-		var exists bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(
- SELECT 1 FROM observe_check_results
- WHERE run_id=$1 AND executor=$2 AND coalesce(check_id,'')=$3 AND target_host=$4 AND attempt=$5)`,
-			runID, r.Executor, r.CheckID, r.TargetHost, r.Attempt).Scan(&exists); err != nil {
-			return err
-		}
-		if !exists {
-			toInsert = append(toInsert, r)
-		}
-	}
-	if len(toInsert) == 0 {
-		return nil
-	}
-	return AppendCheckResultsTx(ctx, tx, runID, toInsert)
 }
 
 // RecordCheckRunTx persists a completed run and its results in an existing transaction,

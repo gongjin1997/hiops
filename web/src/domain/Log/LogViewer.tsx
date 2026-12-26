@@ -102,9 +102,6 @@ export interface LogViewerProps {
   running?: boolean
   /** 到达终态后最后一行写明结果和退出码 */
   endNote?: ReactNode
-  hasEarlier?: boolean
-  onLoadEarlier?: () => void
-  loadingEarlier?: boolean
   filename?: string
   bordered?: boolean
   /** 工具条左侧的额外内容（如主机名） */
@@ -118,9 +115,6 @@ export function LogViewer({
   lines,
   running,
   endNote,
-  hasEarlier,
-  onLoadEarlier,
-  loadingEarlier,
   filename = 'log.txt',
   bordered,
   title,
@@ -158,7 +152,6 @@ export function LogViewer({
     hits,
   )
   const current = hits[view.cursor]
-  const loading = view.first === 0 && !!loadingEarlier
   const all = () => shown.map((line) => line.text).join('\n')
   const copy = async () => {
     if (await copyText(all())) void toast.success(msg.common.copied)
@@ -251,18 +244,14 @@ export function LogViewer({
         tabIndex={0}
       >
         <div ref={header} className="pt-2">
-          {(view.first > 0 || (hasEarlier && onLoadEarlier)) && (
+          {view.first > 0 && (
             <div className="flex justify-center px-0 pb-2 pt-1">
               <Button
                 variant="outline"
                 size="sm"
-                aria-label={msg.common.logEarlier}
-                aria-busy={loading}
-                loading={loading}
-                disabled={loading}
                 onClick={() => {
                   scroll.current?.focus({ preventScroll: true })
-                  earlier(onLoadEarlier)
+                  earlier()
                 }}
               >
                 {msg.common.logEarlier}

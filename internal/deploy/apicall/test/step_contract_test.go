@@ -1,25 +1,26 @@
 package apicall_test
 
 import (
-	"bytes"
-	"context"
-	"database/sql"
 	"encoding/json"
 	"net/http"
-	"net/http/httptest"
 	"net/netip"
-	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 
-	"hiops/internal/app"
-	delivwire "hiops/internal/delivery/wire"
 	"hiops/internal/deploy/apicall"
 	"hiops/internal/httpx"
 	"hiops/internal/outbound"
-	"hiops/internal/testkit"
 )
+
+// parseStep parses and validates a step the way the save endpoint does.
+func parseStep(raw json.RawMessage, ctx apicall.ValidationContext, path, label string, fields *httpx.FieldErrors) (apicall.NormalizedStepInput, bool) {
+	in, ok := apicall.ParseStepInput(raw, path, label, fields)
+	if !ok {
+		return apicall.NormalizedStepInput{}, false
+	}
+	return apicall.ValidateStepInput(in, ctx, path, label, fields)
+}
 
 func hasFieldError(fe *httpx.FieldErrors, wantField string) bool {
 	for _, f := range fe.List() {
@@ -111,7 +112,7 @@ func TestSendAPIStepContractValidModesAndEncoding(t *testing.T) {
 		"outParam": "status::data.status, rawBody, quoted::data.'a.b'.0"
 	}`)
 	var fe httpx.FieldErrors
-	norm, ok := apicall.ParseAndValidateStepInput(rawGET, baseCtx, "steps[0].config", "第 1 步", &fe)
+	norm, ok := parseStep(rawGET, baseCtx, "steps[0].config", "第 1 步", &fe)
 	if !ok || fe.Any() {
 		t.Fatalf("expected valid GET contract, got errors: %+v", fe.List())
 	}
@@ -126,7 +127,7 @@ func TestSendAPIStepContractValidModesAndEncoding(t *testing.T) {
 	}
 	// P-11: a slow endpoint can be given up to 300 seconds.
 	var slowFE httpx.FieldErrors
-	slow, ok := apicall.ParseAndValidateStepInput(json.RawMessage(`{"execMachine":"local","apiUrl":"https://api.example.invalid/v1/health","apiType":"GET","ruleId":"rule-v1-root","authType":"none","timeoutSeconds":300}`), baseCtx, "steps[0].config", "第 1 步", &slowFE)
+	slow, ok := parseStep(json.RawMessage(`{"execMachine":"local","apiUrl":"https://api.example.invalid/v1/health","apiType":"GET","ruleId":"rule-v1-root","authType":"none","timeoutSeconds":300}`), baseCtx, "steps[0].config", "第 1 步", &slowFE)
 	if !ok || slowFE.Any() || slow.TimeoutSeconds != 300 {
 		t.Fatalf("300 second request timeout: %+v %d", slowFE.List(), slow.TimeoutSeconds)
 	}
@@ -153,7 +154,7 @@ func TestSendAPIStepContractValidModesAndEncoding(t *testing.T) {
 		"successCode": "201"
 	}`)
 	var fe2 httpx.FieldErrors
-	norm2, ok2 := apicall.ParseAndValidateStepInput(rawJSONFields, baseCtx, "steps[1].config", "第 2 步", &fe2)
+	norm2, ok2 := parseStep(rawJSONFields, baseCtx, "steps[1].config", "第 2 步", &fe2)
 	if !ok2 || fe2.Any() {
 		t.Fatalf("expected valid templated JSON POST, got errors: %+v", fe2.List())
 	}
@@ -179,7 +180,7 @@ func TestSendAPIStepContractValidModesAndEncoding(t *testing.T) {
 		]
 	}`)
 	var fe3 httpx.FieldErrors
-	norm3, ok3 := apicall.ParseAndValidateStepInput(rawForm, baseCtx, "", "", &fe3)
+	norm3, ok3 := parseStep(rawForm, baseCtx, "", "", &fe3)
 	if !ok3 || fe3.Any() {
 		t.Fatalf("expected valid form POST, got errors: %+v", fe3.List())
 	}
@@ -199,7 +200,7 @@ func TestSendAPIStepContractValidModesAndEncoding(t *testing.T) {
 		]
 	}`)
 	var fe4 httpx.FieldErrors
-	norm4, ok4 := apicall.ParseAndValidateStepInput(rawConcreteJSON, baseCtx, "", "", &fe4)
+	norm4, ok4 := parseStep(rawConcreteJSON, baseCtx, "", "", &fe4)
 	if !ok4 || fe4.Any() {
 		t.Fatalf("expected valid concrete JSON PUT, got errors: %+v", fe4.List())
 	}
@@ -211,38 +212,31 @@ func TestSendAPIStepContractValidModesAndEncoding(t *testing.T) {
 		t.Fatalf("concrete JSON lost type fidelity: %#v", decoded)
 	}
 
-	// 6. Legacy business code rejected by default, accepted only with AllowLegacyBusinessSuccessCode=true.
+	// 6. Business codes are rejected: only HTTP status codes count.
 	rawLegacyCode := json.RawMessage(`{
 		"apiUrl": "https://api.example.invalid/v1/health",
 		"apiType": "GET",
 		"successCode": "0000"
 	}`)
 	var feStrictCode httpx.FieldErrors
-	if _, ok := apicall.ParseAndValidateStepInput(rawLegacyCode, baseCtx, "", "", &feStrictCode); ok || !hasFieldError(&feStrictCode, "successCode") {
+	if _, ok := parseStep(rawLegacyCode, baseCtx, "", "", &feStrictCode); ok || !hasFieldError(&feStrictCode, "successCode") {
 		t.Fatalf("expected non-HTTP business code rejected in strict mode, got %+v", feStrictCode.List())
-	}
-	legacyCtx := baseCtx
-	legacyCtx.AllowLegacyBusinessSuccessCode = true
-	var feLegacyCode httpx.FieldErrors
-	normLegacy, okLegacy := apicall.ParseAndValidateStepInput(rawLegacyCode, legacyCtx, "", "", &feLegacyCode)
-	if !okLegacy || normLegacy.SuccessCodeMode != apicall.SuccessCodeModeLegacyCode || normLegacy.SuccessCode != "0000" {
-		t.Fatalf("expected legacy business code preserved when allowed, got norm=%+v errs=%+v", normLegacy, feLegacyCode.List())
 	}
 
 	// 7. PolicyTimeoutSeconds caps default timeout, rejects explicit timeout > policy.
 	polCtx := baseCtx
 	polCtx.PolicyTimeoutSeconds = 15
 	var feCap httpx.FieldErrors
-	normCap, okCap := apicall.ParseAndValidateStepInput(json.RawMessage(`{"apiUrl":"https://api.example.invalid/v1/health","apiType":"GET"}`), polCtx, "", "", &feCap)
+	normCap, okCap := parseStep(json.RawMessage(`{"apiUrl":"https://api.example.invalid/v1/health","apiType":"GET"}`), polCtx, "", "", &feCap)
 	if !okCap || normCap.TimeoutSeconds != 15 {
 		t.Fatalf("expected default timeout capped by policy (15), got %d errs=%+v", normCap.TimeoutSeconds, feCap.List())
 	}
 	var feOverPol httpx.FieldErrors
-	if _, ok := apicall.ParseAndValidateStepInput(json.RawMessage(`{"apiUrl":"https://api.example.invalid/v1/health","apiType":"GET","timeoutSeconds":20}`), polCtx, "", "", &feOverPol); ok || !hasFieldError(&feOverPol, "timeoutSeconds") {
+	if _, ok := parseStep(json.RawMessage(`{"apiUrl":"https://api.example.invalid/v1/health","apiType":"GET","timeoutSeconds":20}`), polCtx, "", "", &feOverPol); ok || !hasFieldError(&feOverPol, "timeoutSeconds") {
 		t.Fatalf("expected timeoutSeconds > policy rejected, got %+v", feOverPol.List())
 	}
 	var feZeroTimeout httpx.FieldErrors
-	if _, ok := apicall.ParseAndValidateStepInput(json.RawMessage(`{"apiUrl":"https://api.example.invalid/v1/health","apiType":"GET","timeoutSeconds":0}`), baseCtx, "", "", &feZeroTimeout); ok || !hasFieldError(&feZeroTimeout, "timeoutSeconds") {
+	if _, ok := parseStep(json.RawMessage(`{"apiUrl":"https://api.example.invalid/v1/health","apiType":"GET","timeoutSeconds":0}`), baseCtx, "", "", &feZeroTimeout); ok || !hasFieldError(&feZeroTimeout, "timeoutSeconds") {
 		t.Fatalf("expected explicit timeoutSeconds=0 rejected, got %+v", feZeroTimeout.List())
 	}
 }
@@ -274,7 +268,7 @@ func TestSendAPIStepContractCapabilitiesFailClosedAndUnsupportedModes(t *testing
 		RequireExecutionReady: true,
 	}
 	var feClosed httpx.FieldErrors
-	if _, ok := apicall.ParseAndValidateStepInput(json.RawMessage(`{"apiUrl":"https://api.example.invalid/v1/health","apiType":"GET"}`), ctxClosed, "", "", &feClosed); ok || !hasFieldError(&feClosed, "execMachine") {
+	if _, ok := parseStep(json.RawMessage(`{"apiUrl":"https://api.example.invalid/v1/health","apiType":"GET"}`), ctxClosed, "", "", &feClosed); ok || !hasFieldError(&feClosed, "execMachine") {
 		t.Fatalf("expected RequireExecutionReady to fail closed on execMachine, got %+v", feClosed.List())
 	}
 
@@ -293,7 +287,7 @@ func TestSendAPIStepContractCapabilitiesFailClosedAndUnsupportedModes(t *testing
 		{"auth-migration-required", `{"apiUrl":"https://api.example.invalid/v1/health","apiType":"GET","authMigrationStatus":"需重新配置认证"}`, "authMigrationStatus"},
 	} {
 		var fe httpx.FieldErrors
-		if _, ok := apicall.ParseAndValidateStepInput(json.RawMessage(tc.raw), ctx, "", "", &fe); ok || !hasFieldError(&fe, tc.wantField) {
+		if _, ok := parseStep(json.RawMessage(tc.raw), ctx, "", "", &fe); ok || !hasFieldError(&fe, tc.wantField) {
 			t.Fatalf("%s: expected rejection on %q, got ok=%v errs=%+v", tc.name, tc.wantField, ok, fe.List())
 		}
 	}
@@ -310,26 +304,26 @@ func TestSendAPIStepContractRuleOwnershipAndStaticOutboundPolicy(t *testing.T) {
 
 	// 1. Cross-app rule isolation (beta.example.invalid belongs only to app-beta).
 	var feCrossApp httpx.FieldErrors
-	if _, ok := apicall.ParseAndValidateStepInput(json.RawMessage(`{"apiUrl":"https://beta.example.invalid/v1/ping","apiType":"GET"}`), ctx, "", "", &feCrossApp); ok || !hasFieldError(&feCrossApp, "apiUrl") {
+	if _, ok := parseStep(json.RawMessage(`{"apiUrl":"https://beta.example.invalid/v1/ping","apiType":"GET"}`), ctx, "", "", &feCrossApp); ok || !hasFieldError(&feCrossApp, "apiUrl") {
 		t.Fatalf("expected foreign-app rule NOT to match, got %+v", feCrossApp.List())
 	}
 	var feForeignRuleID httpx.FieldErrors
-	if _, ok := apicall.ParseAndValidateStepInput(json.RawMessage(`{"apiUrl":"https://api.example.invalid/v1/health","apiType":"GET","ruleId":"rule-beta-only"}`), ctx, "", "", &feForeignRuleID); ok || !hasFieldError(&feForeignRuleID, "ruleId") {
+	if _, ok := parseStep(json.RawMessage(`{"apiUrl":"https://api.example.invalid/v1/health","apiType":"GET","ruleId":"rule-beta-only"}`), ctx, "", "", &feForeignRuleID); ok || !hasFieldError(&feForeignRuleID, "ruleId") {
 		t.Fatalf("expected foreign ruleId rejected, got %+v", feForeignRuleID.List())
 	}
 	// Explicit ruleId disagreeing with longest-path match must be rejected.
 	var feWrongLongest httpx.FieldErrors
-	if _, ok := apicall.ParseAndValidateStepInput(json.RawMessage(`{"apiUrl":"https://api.example.invalid/v1/deploy/start","apiType":"POST","ruleId":"rule-v1-root"}`), ctx, "", "", &feWrongLongest); ok || !hasFieldError(&feWrongLongest, "ruleId") {
+	if _, ok := parseStep(json.RawMessage(`{"apiUrl":"https://api.example.invalid/v1/deploy/start","apiType":"POST","ruleId":"rule-v1-root"}`), ctx, "", "", &feWrongLongest); ok || !hasFieldError(&feWrongLongest, "ruleId") {
 		t.Fatalf("expected ruleId conflicting with longest-path rule rejected, got %+v", feWrongLongest.List())
 	}
 
 	// 2. Auth mismatch & missing credentials on matched rule.
 	var feAuthMismatch httpx.FieldErrors
-	if _, ok := apicall.ParseAndValidateStepInput(json.RawMessage(`{"apiUrl":"https://api.example.invalid/v1/deploy/start","apiType":"POST","authType":"none"}`), ctx, "", "", &feAuthMismatch); ok || !hasFieldError(&feAuthMismatch, "authType") {
+	if _, ok := parseStep(json.RawMessage(`{"apiUrl":"https://api.example.invalid/v1/deploy/start","apiType":"POST","authType":"none"}`), ctx, "", "", &feAuthMismatch); ok || !hasFieldError(&feAuthMismatch, "authType") {
 		t.Fatalf("expected authType mismatch rejected, got %+v", feAuthMismatch.List())
 	}
 	var feMissingCreds httpx.FieldErrors
-	if _, ok := apicall.ParseAndValidateStepInput(json.RawMessage(`{"apiUrl":"https://api.example.invalid/v1/nocred/run","apiType":"POST"}`), ctx, "", "", &feMissingCreds); ok || !hasFieldError(&feMissingCreds, "authType") {
+	if _, ok := parseStep(json.RawMessage(`{"apiUrl":"https://api.example.invalid/v1/nocred/run","apiType":"POST"}`), ctx, "", "", &feMissingCreds); ok || !hasFieldError(&feMissingCreds, "authType") {
 		t.Fatalf("expected rule missing credentials rejected on authType, got %+v", feMissingCreds.List())
 	}
 
@@ -423,7 +417,7 @@ func TestSendAPIStepContractHeadersBodyParamsOutputsAndZeroSecretEcho(t *testing
 		{"nested-header-extra", `{"apiUrl":"https://api.example.invalid/v1/a","apiType":"GET","header":[{"key":"X-A","value":"1","token":"` + sentinel + `"}]}`, "header[0]"},
 	} {
 		var fe httpx.FieldErrors
-		if _, ok := apicall.ParseAndValidateStepInput(json.RawMessage(tc.raw), ctx, "", "", &fe); ok || !hasFieldError(&fe, tc.wantField) {
+		if _, ok := parseStep(json.RawMessage(tc.raw), ctx, "", "", &fe); ok || !hasFieldError(&fe, tc.wantField) {
 			t.Fatalf("%s: expected field error on %q, got ok=%v errs=%+v", tc.name, tc.wantField, ok, fe.List())
 		}
 		assertNoSecretEcho(t, &fe, sentinel)
@@ -463,7 +457,7 @@ func TestSendAPIStepContractHeadersBodyParamsOutputsAndZeroSecretEcho(t *testing
 		{"timeout-over-300", `{"apiUrl":"https://api.example.invalid/v1/a","apiType":"GET","timeoutSeconds":301}`, "timeoutSeconds"},
 	} {
 		var fe httpx.FieldErrors
-		if _, ok := apicall.ParseAndValidateStepInput(json.RawMessage(tc.raw), ctx, "", "", &fe); ok || !hasFieldError(&fe, tc.wantField) {
+		if _, ok := parseStep(json.RawMessage(tc.raw), ctx, "", "", &fe); ok || !hasFieldError(&fe, tc.wantField) {
 			t.Fatalf("%s: expected field error on %q, got ok=%v errs=%+v", tc.name, tc.wantField, ok, fe.List())
 		}
 		assertNoSecretEcho(t, &fe, sentinel)
@@ -520,7 +514,7 @@ func TestSendAPIStepContractStructuredProtectionAndFixedErrorPaths(t *testing.T)
 			}
 			raw, _ := json.Marshal(in)
 			var fe httpx.FieldErrors
-			norm, ok := apicall.ParseAndValidateStepInput(raw, ctx, prefix, "", &fe)
+			norm, ok := parseStep(raw, ctx, prefix, "", &fe)
 			if !ok || fe.Any() || norm.Method != http.MethodPost {
 				t.Fatalf("%s: expected pass, got ok=%v errs=%+v norm=%+v", tc.name, ok, fe.List(), norm)
 			}
@@ -564,7 +558,7 @@ func TestSendAPIStepContractStructuredProtectionAndFixedErrorPaths(t *testing.T)
 			}
 			raw, _ := json.Marshal(in)
 			var fe httpx.FieldErrors
-			norm, ok := apicall.ParseAndValidateStepInput(raw, ctx, prefix, "", &fe)
+			norm, ok := parseStep(raw, ctx, prefix, "", &fe)
 			outBytes, _ := json.Marshal(norm)
 			errBytes, _ := json.Marshal(fe.List())
 			if ok {
@@ -614,259 +608,5 @@ func TestSendAPIStepContractStructuredProtectionAndFixedErrorPaths(t *testing.T)
 				t.Fatalf("%s: failed ParseStepInput retained partial output: %s", tc.name, string(parsedBytes))
 			}
 		})
-	}
-}
-
-func doAPICallJSON(t *testing.T, h http.Handler, method, path string, body any, cookie *http.Cookie, wantStatus int, dst any) []byte {
-	t.Helper()
-	var reader *bytes.Reader
-	if body != nil {
-		raw, err := json.Marshal(body)
-		if err != nil {
-			t.Fatal(err)
-		}
-		reader = bytes.NewReader(raw)
-	} else {
-		reader = bytes.NewReader(nil)
-	}
-	req := httptest.NewRequest(method, path, reader)
-	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	if cookie != nil {
-		req.AddCookie(cookie)
-	}
-	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, req)
-	if rec.Code != wantStatus {
-		t.Fatalf("%s %s: HTTP %d want %d; body=%s", method, path, rec.Code, wantStatus, rec.Body.String())
-	}
-	if dst != nil {
-		if err := json.Unmarshal(rec.Body.Bytes(), dst); err != nil {
-			t.Fatalf("decode %s: %v", rec.Body.String(), err)
-		}
-	}
-	return rec.Body.Bytes()
-}
-
-// TestSendAPIStepContractMatchesRealPostgresAPICallRules verifies the pure
-// contract validator against REAL environment-scoped rules persisted in
-// PostgreSQL 16 (via POST/GET /api/v1/environments/{project}/api-call-rules and
-// ListAPICallRulesTx / MatchAPICallRuleTx / ValidateSendAPIStepRuleAtSaveTx)
-// with purely synthetic RFC 2606 .invalid addresses and zero external access.
-func TestSendAPIStepContractMatchesRealPostgresAPICallRules(t *testing.T) {
-	ctx := context.Background()
-	dsn := testkit.PostgresDSN(t)
-	db, err := sql.Open("postgres", dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-
-	const adminPass = "APICall159-Admin!2026"
-	srv, err := app.New(ctx, db, app.Options{
-		AdminPassword:  adminPass,
-		EnvironmentDSN: dsn,
-		Delivery:       delivwire.Options{CredentialKey: strings.Repeat("7c", 32)},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer srv.Close()
-
-	h := srv.Handler(nil)
-	rawLogin, _ := json.Marshal(map[string]string{"username": "admin", "password": adminPass})
-	loginReq := httptest.NewRequest(http.MethodPost, "/api/v1/login", bytes.NewReader(rawLogin))
-	loginReq.Header.Set("Content-Type", "application/json")
-	loginRec := httptest.NewRecorder()
-	h.ServeHTTP(loginRec, loginReq)
-	if loginRec.Code != http.StatusOK {
-		t.Fatalf("admin login failed: %d %s", loginRec.Code, loginRec.Body.String())
-	}
-	var adminCookie *http.Cookie
-	for _, c := range loginRec.Result().Cookies() {
-		if c.Name == httpx.SessionCookieName {
-			adminCookie = c
-		}
-	}
-	if adminCookie == nil {
-		t.Fatal("missing admin session cookie")
-	}
-
-	// Create second isolated environment env-beta.
-	var envBeta struct {
-		ID string `json:"id"`
-	}
-	doAPICallJSON(t, h, http.MethodPost, "/api/v1/system/environments", map[string]any{
-		"name":      "apicall-beta-159",
-		"class":     "staging",
-		"stageRoot": filepath.Join(t.TempDir(), "stage-beta"),
-	}, adminCookie, http.StatusCreated, &envBeta)
-
-	// Create real rules in main (all 4 auth types + nested path prefixes) and one rule in env-beta.
-	const bearerSecret = "synthetic-bearer-token-159"
-	const basicPass = "synthetic-basic-pass-159"
-	const hmacSecret = "synthetic-hmac-secret-159"
-
-	var mainRoot, mainDeploy, mainBasic, mainHMAC, betaRule apicall.APICallRule
-	doAPICallJSON(t, h, http.MethodPost, "/api/v1/environments/main/api-call-rules", map[string]any{
-		"name":        "a-main-root",
-		"httpsPrefix": "https://api.example.invalid/v1",
-		"authType":    "none",
-	}, adminCookie, http.StatusCreated, &mainRoot)
-	doAPICallJSON(t, h, http.MethodPost, "/api/v1/environments/main/api-call-rules", map[string]any{
-		"name":        "b-main-deploy",
-		"httpsPrefix": "https://api.example.invalid/v1/deploy",
-		"authType":    "bearer",
-		"credentials": map[string]any{"token": bearerSecret},
-	}, adminCookie, http.StatusCreated, &mainDeploy)
-	doAPICallJSON(t, h, http.MethodPost, "/api/v1/environments/main/api-call-rules", map[string]any{
-		"name":        "c-main-basic",
-		"httpsPrefix": "https://basic.example.invalid/ops",
-		"authType":    "basic",
-		"credentials": map[string]any{"username": "svc-bot", "password": basicPass},
-	}, adminCookie, http.StatusCreated, &mainBasic)
-	doAPICallJSON(t, h, http.MethodPost, "/api/v1/environments/main/api-call-rules", map[string]any{
-		"name":        "d-main-hmac",
-		"httpsPrefix": "https://hmac.example.invalid/hooks",
-		"authType":    "hmac_sha256",
-		"credentials": map[string]any{"secret": hmacSecret},
-	}, adminCookie, http.StatusCreated, &mainHMAC)
-	doAPICallJSON(t, h, http.MethodPost, "/api/v1/environments/"+envBeta.ID+"/api-call-rules", map[string]any{
-		"name":        "beta-only",
-		"httpsPrefix": "https://beta.example.invalid/v1",
-		"authType":    "none",
-	}, adminCookie, http.StatusCreated, &betaRule)
-
-	// Read back via real HTTP GET endpoint — verify secrets never leak.
-	var listMain struct {
-		Items []apicall.APICallRule `json:"items"`
-	}
-	rawList := doAPICallJSON(t, h, http.MethodGet, "/api/v1/environments/main/api-call-rules", nil, adminCookie, http.StatusOK, &listMain)
-	for _, secret := range []string{bearerSecret, basicPass, hmacSecret} {
-		if strings.Contains(string(rawList), secret) {
-			t.Fatalf("GET api-call-rules leaked secret %q", secret)
-		}
-	}
-	if len(listMain.Items) != 4 {
-		t.Fatalf("expected 4 rules in main, got %d", len(listMain.Items))
-	}
-
-	mainEnv, err := srv.OpenEnvironment(ctx, "main")
-	if err != nil {
-		t.Fatal(err)
-	}
-	mainAppID := mainEnv.LegacyAppID()
-
-	// Also seed a damaged rule row in main with auth_type='bearer' and empty credentials_encrypted to verify fail-closed guard.
-	if _, err := mainEnv.DB.ExecContext(ctx, `INSERT INTO env_api_call_rules(id, app_id, name, https_prefix, auth_type, credentials_encrypted, created_by, updated_by)
-		VALUES ('rule-empty-cred-159', $1, 'e-missing-cred', 'https://nocred.example.invalid/v1', 'bearer', '', 'admin', 'admin')`, mainAppID); err != nil {
-		t.Fatalf("seed empty-cred rule: %v", err)
-	}
-
-	tx, err := mainEnv.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer tx.Rollback()
-
-	dbRules, err := apicall.ListAPICallRulesTx(ctx, tx, mainAppID)
-	if err != nil {
-		t.Fatalf("ListAPICallRulesTx: %v", err)
-	}
-	if len(dbRules) != 5 {
-		t.Fatalf("expected 5 rules from ListAPICallRulesTx, got %d", len(dbRules))
-	}
-
-	// 1-to-1 parity check: pure MatchRuleForTarget vs real MatchAPICallRuleTx (concrete URLs)
-	// and ValidateSendAPIStepRuleAtSaveTx (templated URLs).
-	for _, tc := range []struct {
-		url         string
-		wantMatched bool
-		wantRuleID  string
-	}{
-		{"https://api.example.invalid/v1/status", true, mainRoot.ID},
-		{"https://api.example.invalid/v1/deploy/run", true, mainDeploy.ID},
-		{"https://api.example.invalid/v1/deploy-evil/run", true, mainRoot.ID}, // segment boundary: falls back to /v1, NOT /v1/deploy
-		{"https://basic.example.invalid/ops/check", true, mainBasic.ID},
-		{"https://hmac.example.invalid/hooks/notify", true, mainHMAC.ID},
-		{"https://beta.example.invalid/v1/status", false, ""},     // env-beta rule isolated from main
-		{"https://api.example.invalid:8443/v1/status", false, ""}, // port mismatch
-		{"https://unknown.example.invalid/v1/status", false, ""},  // unregistered host
-	} {
-		dbRule, dbMatched, err := apicall.MatchAPICallRuleTx(ctx, tx, mainAppID, tc.url)
-		if err != nil {
-			t.Fatalf("MatchAPICallRuleTx(%s): %v", tc.url, err)
-		}
-		pureRule, pureMatched, _ := apicall.MatchRuleForTarget(dbRules, mainAppID, tc.url, false)
-		if dbMatched != tc.wantMatched || pureMatched != dbMatched {
-			t.Fatalf("url %s match mismatch: want=%v db=%v pure=%v", tc.url, tc.wantMatched, dbMatched, pureMatched)
-		}
-		if dbMatched && (dbRule.ID != tc.wantRuleID || pureRule.ID != dbRule.ID) {
-			t.Fatalf("url %s rule mismatch: want=%s db=%s pure=%s", tc.url, tc.wantRuleID, dbRule.ID, pureRule.ID)
-		}
-	}
-
-	// Templated URL parity against real ValidateSendAPIStepRuleAtSaveTx.
-	for _, tplCase := range []struct {
-		url       string
-		wantValid bool
-		wantID    string
-	}{
-		{"https://api.example.invalid/v1/deploy/${jobId}", true, mainDeploy.ID},
-		{"https://api.example.invalid/v1/deploy?job=${jobId}", true, mainDeploy.ID},
-		{"https://api.example.invalid/v1/deploy-other/${jobId}", true, mainRoot.ID},
-		{"https://beta.example.invalid/v1/${jobId}", false, ""},
-		{"https://${host}/v1/deploy", false, ""},
-	} {
-		saveErr := apicall.ValidateSendAPIStepRuleAtSaveTx(ctx, tx, mainAppID, tplCase.url)
-		pureRule, pureMatched, _ := apicall.MatchRuleForTarget(dbRules, mainAppID, tplCase.url, true)
-		if (saveErr == nil) != tplCase.wantValid || pureMatched != tplCase.wantValid {
-			t.Fatalf("template %s mismatch: want=%v saveErr=%v pureMatched=%v", tplCase.url, tplCase.wantValid, saveErr, pureMatched)
-		}
-		if tplCase.wantValid && (pureRule.ID != tplCase.wantID || !pureRule.PreMatch) {
-			t.Fatalf("template %s rule mismatch: got %+v want id=%s", tplCase.url, pureRule, tplCase.wantID)
-		}
-	}
-
-	// End-to-end ParseAndValidateStepInput with real DB rules + beta rule mixed in to verify app isolation & missing-cred guard.
-	mixedRules := append(append([]apicall.APICallRule(nil), dbRules...), betaRule)
-	valCtx := apicall.ValidationContext{
-		EnvID:            "main",
-		AppID:            mainAppID,
-		Rules:            mixedRules,
-		AllowTemplateURL: true,
-	}
-	var feOK httpx.FieldErrors
-	norm, ok := apicall.ParseAndValidateStepInput(json.RawMessage(`{
-		"apiUrl": "https://hmac.example.invalid/hooks/${eventId}",
-		"apiType": "POST",
-		"authType": "hmac_sha256",
-		"bodyFormat": "json",
-		"bodyFields": [{"key": "event", "type": "string", "value": "deploy_done"}],
-		"timeoutSeconds": 15,
-		"successCode": "200",
-		"outParam": "receiptId::data.id"
-	}`), valCtx, "steps[0].config", "第 1 步", &feOK)
-	if !ok || feOK.Any() || norm.Rule.ID != mainHMAC.ID || !norm.Rule.HasCredentials {
-		t.Fatalf("expected valid HMAC step against real PG rule, got ok=%v norm=%+v errs=%+v", ok, norm, feOK.List())
-	}
-
-	// Real DB rule with empty credentials_encrypted MUST be blocked on authType.
-	var feNoCred httpx.FieldErrors
-	if _, ok := apicall.ParseAndValidateStepInput(json.RawMessage(`{
-		"apiUrl": "https://nocred.example.invalid/v1/trigger",
-		"apiType": "POST"
-	}`), valCtx, "steps[0].config", "第 1 步", &feNoCred); ok || !hasFieldError(&feNoCred, "steps[0].config.authType") {
-		t.Fatalf("expected empty-credential DB rule rejected on steps[0].config.authType, got %+v", feNoCred.List())
-	}
-
-	// Beta rule mixed into main ValidationContext MUST NOT match main.
-	var feBetaLeak httpx.FieldErrors
-	if _, ok := apicall.ParseAndValidateStepInput(json.RawMessage(`{
-		"apiUrl": "https://beta.example.invalid/v1/ping",
-		"apiType": "GET"
-	}`), valCtx, "steps[0].config", "第 1 步", &feBetaLeak); ok || !hasFieldError(&feBetaLeak, "steps[0].config.apiUrl") {
-		t.Fatalf("expected env-beta rule rejected in main context, got %+v", feBetaLeak.List())
 	}
 }

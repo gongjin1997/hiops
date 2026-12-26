@@ -27,14 +27,6 @@ const (
 	SystemUserKind  = "cmdb_system_user_t"
 	SystemUserHost  = "cmdb_system_user_host_t"
 
-	GroupsKind       = groups
-	ModelsKind       = models
-	ColumnsKind      = columns
-	TypesKind        = types
-	AssociationsKind = associations
-	TopologyKind     = topology
-	SystemApp        = systemApp
-
 	HostLifecyclePlanned     = "planned"
 	HostLifecycleActive      = "active"
 	HostLifecycleMaintenance = "maintenance"
@@ -42,22 +34,10 @@ const (
 
 	HostChannelAgent = "agent"
 	HostChannelNone  = "none"
-
-	FieldSourcesKey = fieldSourcesKey
-
-	hostKind       = HostKind
-	systemUser     = SystemUserKind
-	systemUserHost = SystemUserHost
 )
 
 var (
 	HostNamePattern = regexp.MustCompile("^[A-Za-z0-9_.-]+$")
-)
-
-type (
-	Doc       = doc
-	Reader    = reader
-	Predicate = predicate
 )
 
 func isStandardSQLState(code string) bool {
@@ -103,7 +83,6 @@ type rejected struct {
 
 func (e rejected) Error() string               { return e.message }
 func NewRejected(status int, msg string) error { return rejected{status: status, message: msg} }
-func IsBusinessError(err error) bool           { var r rejected; return errors.As(err, &r) }
 
 // BusinessErrorMessage extracts the trusted business rejection message from err
 // without forwarding any outer wrapped error context.
@@ -149,7 +128,7 @@ func NormalizeHostLifecycle(raw string) string {
 	}
 }
 
-func IsHostDocRetired(host doc) bool {
+func IsHostDocRetired(host Doc) bool {
 	if host == nil {
 		return false
 	}
@@ -159,7 +138,7 @@ func IsHostDocRetired(host doc) bool {
 	return strings.TrimSpace(host.Str("retired_at")) != ""
 }
 
-func ComputeHostChannelType(host doc) string {
+func ComputeHostChannelType(host Doc) string {
 	if host == nil {
 		return HostChannelNone
 	}
@@ -188,7 +167,7 @@ func HostInt64(v any) int64 {
 }
 
 // TableExists 查一张表在不在。查不了要报错：把“查不了”当成“没有”，会漏掉在途作业的检查。
-func TableExists(ctx context.Context, q reader, name string) (ok bool, err error) {
+func TableExists(ctx context.Context, q Reader, name string) (ok bool, err error) {
 	err = q.QueryRowContext(ctx, `SELECT to_regclass($1) IS NOT NULL`, name).Scan(&ok)
 	return ok, err
 }

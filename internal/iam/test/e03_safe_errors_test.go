@@ -9,7 +9,6 @@ import (
 	"database/sql/driver"
 	"encoding/base64"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"go/ast"
 	"go/parser"
@@ -31,7 +30,6 @@ import (
 	"hiops/internal/app"
 	"hiops/internal/delivery/wire"
 	"hiops/internal/httpx"
-	"hiops/internal/iam"
 	"hiops/internal/iam/ldap"
 	"hiops/internal/iam/menu"
 	"hiops/internal/iam/sso"
@@ -39,8 +37,6 @@ import (
 	"hiops/internal/store"
 	"hiops/internal/testkit"
 )
-
-const iamPrivateFaultMarker = "pq: SELECT private_iam_marker FROM /private/iam_secret.sql"
 
 func assertIAMNoLeak(t *testing.T, body string, forbidden ...string) {
 	t.Helper()
@@ -260,26 +256,26 @@ func startE03MockLDAPServer(t *testing.T, mode string) (string, func()) {
 					return
 				}
 				for {
-					tag, val, err := ldap.BERReadElement(c)
+					tag, val, err := ldap.BERReadElementForTest(c)
 					if err != nil || tag != 0x30 {
 						return
 					}
 					r := bytes.NewReader(val)
-					_, idBytes, err := ldap.BERReadElement(r)
+					_, idBytes, err := ldap.BERReadElementForTest(r)
 					if err != nil || len(idBytes) == 0 {
 						return
 					}
 					msgID := int(idBytes[len(idBytes)-1])
-					opTag, opVal, err := ldap.BERReadElement(r)
+					opTag, opVal, err := ldap.BERReadElementForTest(r)
 					if err != nil {
 						return
 					}
 					switch opTag {
 					case 0x60: // BindRequest
 						br := bytes.NewReader(opVal)
-						_, _, _ = ldap.BERReadElement(br)
-						_, dnBytes, _ := ldap.BERReadElement(br)
-						_, pwBytes, _ := ldap.BERReadElement(br)
+						_, _, _ = ldap.BERReadElementForTest(br)
+						_, dnBytes, _ := ldap.BERReadElementForTest(br)
+						_, pwBytes, _ := ldap.BERReadElementForTest(br)
 						dn, pw := string(dnBytes), string(pwBytes)
 						resCode := 0
 						if mode == "service_bind_fail" && dn == "cn=svc,dc=example,dc=com" {
@@ -288,35 +284,35 @@ func startE03MockLDAPServer(t *testing.T, mode string) (string, func()) {
 							resCode = 49
 						}
 						var resp bytes.Buffer
-						resp.Write(ldap.BEREnum(resCode))
-						resp.Write(ldap.BEROctetString(""))
-						resp.Write(ldap.BEROctetString(""))
+						resp.Write(ldap.BEREnumForTest(resCode))
+						resp.Write(ldap.BEROctetStringForTest(""))
+						resp.Write(ldap.BEROctetStringForTest(""))
 						var env bytes.Buffer
-						env.Write(ldap.BERInteger(msgID))
-						env.Write(ldap.BERWrap(0x61, resp.Bytes()))
-						_, _ = c.Write(ldap.BERWrap(0x30, env.Bytes()))
+						env.Write(ldap.BERIntegerForTest(msgID))
+						env.Write(ldap.BERWrapForTest(0x61, resp.Bytes()))
+						_, _ = c.Write(ldap.BERWrapForTest(0x30, env.Bytes()))
 					case 0x63: // SearchRequest
 						var attrVals bytes.Buffer
-						attrVals.Write(ldap.BEROctetString("ldap-alice"))
+						attrVals.Write(ldap.BEROctetStringForTest("ldap-alice"))
 						var attrPair bytes.Buffer
-						attrPair.Write(ldap.BEROctetString("uid"))
-						attrPair.Write(ldap.BERWrap(0x31, attrVals.Bytes()))
+						attrPair.Write(ldap.BEROctetStringForTest("uid"))
+						attrPair.Write(ldap.BERWrapForTest(0x31, attrVals.Bytes()))
 						var entry bytes.Buffer
-						entry.Write(ldap.BEROctetString("uid=ldap-alice,ou=people,dc=example,dc=com"))
-						entry.Write(ldap.BERWrap(0x30, ldap.BERWrap(0x30, attrPair.Bytes())))
+						entry.Write(ldap.BEROctetStringForTest("uid=ldap-alice,ou=people,dc=example,dc=com"))
+						entry.Write(ldap.BERWrapForTest(0x30, ldap.BERWrapForTest(0x30, attrPair.Bytes())))
 						var env1 bytes.Buffer
-						env1.Write(ldap.BERInteger(msgID))
-						env1.Write(ldap.BERWrap(0x64, entry.Bytes()))
-						_, _ = c.Write(ldap.BERWrap(0x30, env1.Bytes()))
+						env1.Write(ldap.BERIntegerForTest(msgID))
+						env1.Write(ldap.BERWrapForTest(0x64, entry.Bytes()))
+						_, _ = c.Write(ldap.BERWrapForTest(0x30, env1.Bytes()))
 
 						var done bytes.Buffer
-						done.Write(ldap.BEREnum(0))
-						done.Write(ldap.BEROctetString(""))
-						done.Write(ldap.BEROctetString(""))
+						done.Write(ldap.BEREnumForTest(0))
+						done.Write(ldap.BEROctetStringForTest(""))
+						done.Write(ldap.BEROctetStringForTest(""))
 						var env2 bytes.Buffer
-						env2.Write(ldap.BERInteger(msgID))
-						env2.Write(ldap.BERWrap(0x65, done.Bytes()))
-						_, _ = c.Write(ldap.BERWrap(0x30, env2.Bytes()))
+						env2.Write(ldap.BERIntegerForTest(msgID))
+						env2.Write(ldap.BERWrapForTest(0x65, done.Bytes()))
+						_, _ = c.Write(ldap.BERWrapForTest(0x30, env2.Bytes()))
 					}
 				}
 			}(conn)
@@ -333,7 +329,7 @@ func TestIAME03SSOAndLDAPSafeErrors(t *testing.T) {
 		outbound.SetDefaultCache(nil)
 		outbound.SetOutboundPolicyProvider(nil)
 		outbound.SetPlatformRegisteredProvider(nil)
-		outbound.SetOutboundLookupHost(nil)
+		outbound.SetOutboundLookupHostForTest(nil)
 		sso.ResetJWKSCacheForTest()
 	})
 
@@ -428,7 +424,7 @@ func TestIAME03SSOAndLDAPSafeErrors(t *testing.T) {
 	}))
 	defer mockIdP.Close()
 
-	outbound.SetStaticOutboundPolicy(outbound.OutboundPolicy{Strict: false})
+	outbound.SetStaticOutboundPolicyForTest(outbound.OutboundPolicy{Strict: false})
 	cfgBytes, _ := json.Marshal(map[string]any{
 		"issuer":                mockIdP.URL,
 		"clientId":              "hiops-client",
@@ -519,7 +515,7 @@ func TestIAME03SSOAndLDAPSafeErrors(t *testing.T) {
 	assertIAMNoLeak(t, logBuf.String(), ldapBindSecret, userLoginSecret, "connection refused", closedAddr)
 
 	// Outbound strict refusal -> 502 safe policy message without internal IP/purpose leak.
-	outbound.SetStaticOutboundPolicy(outbound.OutboundPolicy{Strict: true})
+	outbound.SetStaticOutboundPolicyForTest(outbound.OutboundPolicy{Strict: true})
 	rec = httptest.NewRecorder()
 	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/sso/ldap/login",
 		strings.NewReader(`{"username":"ldap-alice","password":"GoodLdapPass!2026"}`)))
@@ -529,7 +525,7 @@ func TestIAME03SSOAndLDAPSafeErrors(t *testing.T) {
 	assertIAMNoLeak(t, rec.Body.String(), "127.0.0.1", closedAddr, "ldap：")
 
 	// Service bind failure (resultCode 49) & corrupt BER -> 502 without protocol/BER/result-code leak.
-	outbound.SetStaticOutboundPolicy(outbound.OutboundPolicy{Strict: false})
+	outbound.SetStaticOutboundPolicyForTest(outbound.OutboundPolicy{Strict: false})
 	for _, mode := range []string{"service_bind_fail", "corrupt_ber"} {
 		ldapURL, stop := startE03MockLDAPServer(t, mode)
 		cfgB, _ := json.Marshal(map[string]any{
@@ -590,22 +586,6 @@ func TestIAME03SSOAndLDAPSafeErrors(t *testing.T) {
 	assertFieldErrorResponse(t, rec, "items[0].key")
 	assertIAMNoLeak(t, rec.Body.String(), "secret_menu_key_marker")
 
-	// 6. Legacy AccountDirectory DB fault returns 500 with requestId and zero SQL leak.
-	e03SSODBGlobal.mu.Lock()
-	e03SSODBGlobal.data.failErr = errors.New(iamPrivateFaultMarker)
-	e03SSODBGlobal.mu.Unlock()
-	iamSvc, err := iam.NewService(db, false, func() string { return "main" })
-	if err != nil {
-		t.Fatal(err)
-	}
-	dirReq := httptest.NewRequest(http.MethodGet, "/api/v1/system/usermanager", nil)
-	dirReq.AddCookie(&http.Cookie{Name: httpx.SessionCookieName, Value: "admin-sess"})
-	dirRec := httptest.NewRecorder()
-	iamSvc.AccountDirectory(dirRec, dirReq)
-	if dirRec.Code != http.StatusInternalServerError || dirRec.Header().Get(httpx.RequestIDHeader) == "" {
-		t.Fatalf("AccountDirectory DB fault = %d header=%q body=%s", dirRec.Code, dirRec.Header().Get(httpx.RequestIDHeader), dirRec.Body.String())
-	}
-	assertIAMNoLeak(t, dirRec.Body.String(), "private_iam_marker", "pq:", "/private/")
 }
 
 func TestIAME03SSOAndLDAPEndToEndPostgres(t *testing.T) {

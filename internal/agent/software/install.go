@@ -16,7 +16,7 @@ import (
 	"hiops/internal/agentproto"
 )
 
-type manifest struct {
+type Manifest struct {
 	PackageFormat string `json:"packageFormat,omitempty"`
 	TaskID        string `json:"taskId"`
 	ReleaseID     string `json:"releaseId"`
@@ -26,8 +26,8 @@ type manifest struct {
 	Size          int64  `json:"size"`
 }
 
-func workManifest(w *transport.Work) manifest {
-	return manifest{PackageFormat: w.PackageFormat, TaskID: w.TaskID, ReleaseID: w.ReleaseID, ArtifactID: w.ArtifactID, ArtifactSHA: w.SHA256, ConfigSHA: w.ConfigSHA256, Size: w.Size}
+func workManifest(w *transport.Work) Manifest {
+	return Manifest{PackageFormat: w.PackageFormat, TaskID: w.TaskID, ReleaseID: w.ReleaseID, ArtifactID: w.ArtifactID, ArtifactSHA: w.SHA256, ConfigSHA: w.ConfigSHA256, Size: w.Size}
 }
 
 func ValidateWork(w *transport.Work) error {
@@ -44,7 +44,7 @@ func ValidateWork(w *transport.Work) error {
 	return nil
 }
 
-func (a *agent) Locations(w *transport.Work) (string, string, error) {
+func (a *Manager) Locations(w *transport.Work) (string, string, error) {
 	app, err := transport.ManagedDirectory(a.Opts.Root, w.Application)
 	if err != nil {
 		return "", "", err
@@ -57,7 +57,7 @@ func (a *agent) Locations(w *transport.Work) (string, string, error) {
 	return env, versions, err
 }
 
-func (a *agent) Stage(ctx context.Context, w *transport.Work) (string, error) {
+func (a *Manager) Stage(ctx context.Context, w *transport.Work) (string, error) {
 	policy, err := a.SoftwarePolicyFor(w)
 	if err != nil {
 		return "", err
@@ -87,7 +87,7 @@ func (a *agent) Stage(ctx context.Context, w *transport.Work) (string, error) {
 	if err = SavePayload(filepath.Join(stage, "payload"), res.Body, w.Size, w.SHA256); err != nil {
 		return "", err
 	}
-	if policy != nil && policy.Format == softwareElasticTar {
+	if policy != nil && policy.Format == SoftwareElasticTar {
 		if err = a.prepareSoftwareCache(ctx, w, policy.CacheDir, filepath.Join(stage, "payload")); err != nil {
 			return "", err
 		}
@@ -98,7 +98,7 @@ func (a *agent) Stage(ctx context.Context, w *transport.Work) (string, error) {
 	if err = transport.WriteFileSynced(filepath.Join(stage, "config"), []byte(w.Config)); err != nil {
 		return "", err
 	}
-	if policy != nil && policy.Format == softwareElasticTar {
+	if policy != nil && policy.Format == SoftwareElasticTar {
 		if err = StageElasticConfiguration(ctx, stage, w.Config); err != nil {
 			return "", err
 		}
@@ -144,7 +144,7 @@ func verifyVersion(dir string, w *transport.Work) error {
 	return verifyKnownVersion(dir, workManifest(w))
 }
 
-func verifyKnownVersion(dir string, expected manifest) error {
+func verifyKnownVersion(dir string, expected Manifest) error {
 	data, err := versionManifest(dir)
 	if err != nil {
 		return err
@@ -158,8 +158,8 @@ func verifyKnownVersion(dir string, expected manifest) error {
 	return VerifySoftwarePackage(dir, expectedSoftwarePackage(data.PackageFormat))
 }
 
-func versionManifest(dir string) (manifest, error) {
-	var data manifest
+func versionManifest(dir string) (Manifest, error) {
+	var data Manifest
 	info, err := os.Lstat(dir)
 	if err != nil {
 		return data, err
@@ -178,13 +178,13 @@ func versionManifest(dir string) (manifest, error) {
 	return data, nil
 }
 
-func validInstallManifest(data manifest) bool {
+func validInstallManifest(data Manifest) bool {
 	return safeInstallKey(data.TaskID) && transport.SafeComponent(data.ReleaseID, 128) && transport.LowercaseDigest(data.ArtifactSHA) &&
 		transport.LowercaseDigest(data.ConfigSHA) && data.Size > 0 && data.Size <= transport.MaxArtifact &&
 		(data.PackageFormat == "" || len(SoftwareExecutablePaths(data.PackageFormat)) != 0)
 }
 
-func verifyVersionFiles(dir string, data manifest) error {
+func verifyVersionFiles(dir string, data Manifest) error {
 	if err := verifyFileDigest(filepath.Join(dir, "payload"), data.Size, data.ArtifactSHA); err != nil {
 		return err
 	}
@@ -196,7 +196,7 @@ func verifyVersionFiles(dir string, data manifest) error {
 	if hex.EncodeToString(hash[:]) != data.ConfigSHA {
 		return errors.New("已安装配置摘要不一致")
 	}
-	if data.PackageFormat == softwareElasticTar {
+	if data.PackageFormat == SoftwareElasticTar {
 		return verifyElasticConfiguration(dir, int64(len(config)), data.ConfigSHA)
 	}
 	return nil
@@ -219,7 +219,7 @@ func verifyFileDigest(path string, size int64, hash string) error {
 	return nil
 }
 
-func (a *agent) VerifyCurrent(w *transport.Work) (bool, error) {
+func (a *Manager) VerifyCurrent(w *transport.Work) (bool, error) {
 	policy, err := a.SoftwarePolicyFor(w)
 	if err != nil {
 		return false, err
@@ -261,7 +261,7 @@ func CurrentInstallKey(env string) (string, error) {
 	return key, nil
 }
 
-func (a *agent) Install(ctx context.Context, w *transport.Work, staged string) error {
+func (a *Manager) Install(ctx context.Context, w *transport.Work, staged string) error {
 	policy, err := a.SoftwarePolicyFor(w)
 	if err != nil {
 		return err

@@ -15,7 +15,6 @@ function initial(lines: LogLine[], running?: boolean) {
     heights: new RowHeights(),
     width: 0,
     wrap: true,
-    requested: false,
     query: '',
     cursor: 0,
     selected: undefined as number | undefined,
@@ -84,7 +83,7 @@ export function useLogWindow(
   useLayoutEffect(() => {
     const el = scroll.current!
     if (log.lines !== lines) {
-      const added = previousStart(log.lines, lines, log.requested)
+      const added = previousStart(log.lines, lines)
       if (added === undefined) {
         Object.assign(log, initial(lines, running))
       } else if (added) {
@@ -92,7 +91,6 @@ export function useLogWindow(
         if (log.selected !== undefined) log.selected += added
         log.first = log.first ? log.first + added : Math.max(0, added - PAGE)
         log.heights = new RowHeights()
-        log.requested = false
       }
       log.lines = lines
     }
@@ -194,13 +192,9 @@ export function useLogWindow(
     update()
   }
 
-  function earlier(onLoadEarlier?: () => void) {
+  function earlier() {
     log.follow = false
-    if (log.first) log.first = Math.max(0, log.first - PAGE)
-    else if (onLoadEarlier) {
-      log.requested = true
-      onLoadEarlier()
-    }
+    log.first = Math.max(0, log.first - PAGE)
     update()
   }
 

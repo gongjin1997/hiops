@@ -18,7 +18,6 @@ type TemplateStepAdapter struct {
 	Dispatch     func(ctx context.Context, stepType string, req DispatchRequest) (DispatchResult, error)
 	Query        func(ctx context.Context, stepType string, req QueryRequest) (QueryResult, error)
 	Cancel       func(ctx context.Context, stepType string, req CancelRequest) error
-	Cleanup      func(ctx context.Context, stepType string, req CancelRequest) error
 	// Supports reports whether Dispatch implements a given stepType (W05 / G02).
 	// When nil, all non-control delegated types are considered implemented if Dispatch != nil.
 	Supports func(stepType string) bool
@@ -197,8 +196,7 @@ func (e startStepExecutor) Query(_ context.Context, req QueryRequest) (QueryResu
 	}
 	return QueryResult{Done: true, Status: StatusSucceeded, Message: "控制步骤已完成"}, nil
 }
-func (e startStepExecutor) Cancel(_ context.Context, _ CancelRequest) error        { return nil }
-func (e startStepExecutor) RevokeCleanup(_ context.Context, _ CancelRequest) error { return nil }
+func (e startStepExecutor) Cancel(_ context.Context, _ CancelRequest) error { return nil }
 
 type sleepStepExecutor struct {
 	baseBuiltinExecutor
@@ -252,8 +250,7 @@ func (e sleepStepExecutor) Query(_ context.Context, req QueryRequest) (QueryResu
 	}
 	return QueryResult{Done: false, Status: StatusRunning, Message: "延时等待中"}, nil
 }
-func (e sleepStepExecutor) Cancel(_ context.Context, _ CancelRequest) error        { return nil }
-func (e sleepStepExecutor) RevokeCleanup(_ context.Context, _ CancelRequest) error { return nil }
+func (e sleepStepExecutor) Cancel(_ context.Context, _ CancelRequest) error { return nil }
 
 type delegatedStepExecutor struct {
 	baseBuiltinExecutor
@@ -359,13 +356,6 @@ func (e delegatedStepExecutor) Cancel(ctx context.Context, req CancelRequest) er
 	}
 	return e.adapter.Cancel(ctx, e.desc.Type, req)
 }
-func (e delegatedStepExecutor) RevokeCleanup(ctx context.Context, req CancelRequest) error {
-	if e.adapter.Cleanup == nil {
-		return nil
-	}
-	return e.adapter.Cleanup(ctx, e.desc.Type, req)
-}
-
 func legacyCollection(key string, input json.RawMessage) bool {
 	if key != "file-collect" {
 		return false

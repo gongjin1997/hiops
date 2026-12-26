@@ -7,7 +7,6 @@ export const shell = {
     'delivery.ledger': '交付台账',
     'delivery.versions': '产品版本',
     'delivery.params': '工程参数',
-    'delivery.rules': '制品规则',
     'delivery.catalog': '服务目录',
     release: '发布管理',
     'release.releases': '发布记录',
@@ -67,7 +66,6 @@ export const shell = {
     'delivery.ledger': ['验收台账', '交付历史', '交付记录'],
     'delivery.versions': ['齐套版本', '版本包'],
     'delivery.params': ['规格容量', '规格参数', '部署规格历史', '环境参数', '服务参数', '证书'],
-    'delivery.rules': ['路径规则', '制品路径规则'],
     'delivery.catalog': ['服务配置', '服务列表'],
     'release.releases': ['主机软件', '软件发布'],
     'release.changes': ['变更单', '灰度发布'],
@@ -148,7 +146,6 @@ export const shell = {
     whatsNew: '改了什么',
     about: '版本信息',
     account: '账号',
-    accountCenter: '个人账号',
     logout: '退出登录',
     theme: '外观',
     themes: { light: '浅色', dark: '深色', system: '跟随系统' },
@@ -162,14 +159,13 @@ export const shell = {
     custom: '自定义',
   },
   envRole: {
-    admin: '环境管理员',
-    manage: '环境管理员',
-    operator: '环境操作员',
-    operate: '环境操作员',
-    viewer: '只读成员',
-    read: '只读成员',
-    auditor: '环境审计员',
-    owner: '环境管理员',
+    admin: '管理',
+    manage: '管理',
+    operator: '实施',
+    operate: '实施',
+    viewer: '只读',
+    read: '只读',
+    auditor: '只读',
   } as Record<string, string>,
   envPanel: {
     title: '切换环境',
@@ -202,9 +198,8 @@ export const shell = {
     items: [
       ['Ctrl / ⌘ + K', '打开搜索面板'],
       ['Esc', '关闭最上层的弹层'],
-      ['Ctrl / ⌘ + S', '在编排器和编辑器里保存'],
-      ['Ctrl / ⌘ + F', '在代码编辑器和日志里查找'],
-      ['Alt + ↑ / ↓', '在编排器里移动选中的步骤'],
+      ['Ctrl / ⌘ + S', '在代码编辑器里保存'],
+      ['Ctrl / ⌘ + F', '在代码编辑器里查找'],
       ['↑ ↓ ← →', '在树、菜单、列表框、单选组、分段控制器里移动'],
     ] as [string, string][],
   },
@@ -234,32 +229,6 @@ export const shell = {
     aliasesLine: (names: string[]) => `曾用名：${names.join('、')}`,
     offlineDocLabel: (file: string) => `配套文档 docs/${file}`,
     offlineHint: '手册已随平台安装，无需访问外网。',
-    shortcutsTitle: '常用快捷键',
-    sections: [
-      {
-        title: '环境与平台范围',
-        items: [
-          '业务功能按环境隔离，页面地址始终带有环境编号；切换环境后默认停留在当前列表页，对象详情页会自动返回所属列表。',
-          '“系统管理”与“个人账号”属于平台级范围，顶栏环境按钮显示“全局”，不带具体环境上下文。',
-          '生产环境页头底部显示红色警示线；非生产环境与平台级页面不显示该警示线。',
-        ],
-      },
-      {
-        title: '导航与全局搜索',
-        items: [
-          '左侧栏按业务分组排列，平台级“系统管理”与环境内菜单以分隔线区分；中等视口默认折叠但可手动展开，窄屏收进抽屉，手机端使用底部导航切换总览、菜单、搜索与我的。',
-          '按快捷键或点击顶栏搜索框可打开全局搜索面板，支持按现菜单名与历史旧名检索，并保留当前账号在当前环境下的最近访问（最多 5 条）。',
-          '焦点位于输入框内时，除退出弹层与保存外不触发全局快捷键。',
-        ],
-      },
-      {
-        title: '权限与菜单管理',
-        items: [
-          '侧栏、搜索与最近访问仅展示当前账号有权进入且已启用的页面；权限调整或环境成员变动后会自动同步，无权页面会即时切换为无权限或不可访问状态。',
-          '“系统管理 › 菜单管理”只调整显示名称、启用状态与排序，不控制或放宽权限。',
-        ],
-      },
-    ],
   },
   states: {
     forbiddenPageTitle: '没有权限访问此页面',
@@ -280,7 +249,5 @@ export const shell = {
     backToList: (list: string) => `返回${list}`,
     loadFailedTitle: '读取失败',
     copyErrorId: '复制错误编号',
-    wipTitle: '这个页面正在重写',
-    wipBody: '按新的设计重写中，完成后会出现在这里。',
   },
 }

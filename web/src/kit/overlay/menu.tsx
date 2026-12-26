@@ -13,7 +13,6 @@ import { cn } from '@/lib/utils'
 export type ActionDef = {
   key: string
   label: React.ReactNode
-  icon?: React.ReactNode
   danger?: boolean
 } & ({ onClick: () => void; to?: undefined } | { to: string; onClick?: undefined }) &
   ({ disabled?: false; disabledReason?: undefined } | { disabled: boolean; disabledReason: string })
@@ -60,10 +59,7 @@ export function ActionMenu({
               {i > 0 && i === firstDanger && <DropdownMenuSeparator />}
               {a.to !== undefined && !a.disabled ? (
                 <DropdownMenuItem asChild destructive={a.danger}>
-                  <Link to={a.to}>
-                    {a.icon}
-                    {body}
-                  </Link>
+                  <Link to={a.to}>{body}</Link>
                 </DropdownMenuItem>
               ) : (
                 <DropdownMenuItem
@@ -71,7 +67,6 @@ export function ActionMenu({
                   destructive={a.danger}
                   onSelect={() => a.onClick?.()}
                 >
-                  {a.icon}
                   {body}
                 </DropdownMenuItem>
               )}

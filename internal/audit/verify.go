@@ -9,7 +9,6 @@ import (
 
 // AuditTableVerifySummary summarizes cryptographic signature verification across one audit table.
 type AuditTableVerifySummary struct {
-	Table        string
 	Total        int64
 	Verified     int64
 	Unsigned     int64
@@ -46,7 +45,7 @@ func VerifyAllAuditTables(ctx context.Context, db *sql.DB, signer *AuditSigner) 
 }
 
 func verifyOneAuditTable(ctx context.Context, db *sql.DB, scope, table string, signer *AuditSigner) (AuditTableVerifySummary, error) {
-	out := AuditTableVerifySummary{Table: table}
+	out := AuditTableVerifySummary{}
 	if !auditTableExists(ctx, db, table) {
 		return out, nil
 	}

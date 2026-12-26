@@ -21,7 +21,6 @@ import {
   IntegrationsSecuritySection,
 } from '../sections/IntegrationsSecurityRuntimeSection'
 import {
-  IntegrationsDeliverySection,
   IntegrationsRegistrySection,
   IntegrationsStorageSection,
 } from '../sections/IntegrationsStorageSection'
@@ -38,34 +37,9 @@ import {
 } from '@/kit'
 
 const T = msg.admin.integrations.tabs
-const SECTIONS = [
-  'storage',
-  'registry',
-  'delivery',
-  'upstreams',
-  'sso',
-  'security',
-  'runtime',
-] as const
+const SECTIONS = ['storage', 'registry', 'upstreams', 'sso', 'security', 'runtime'] as const
 type IntegrationSection = (typeof SECTIONS)[number]
 const base = '/console/admin/integrations'
-
-// 分区对应的集成状态键；对象存储一个分区管两个连接（平台默认、软件仓库），取更需要处理的那个。
-const STATUS_KEYS: Record<IntegrationSection, string[]> = {
-  storage: ['storage', 'softwareStorage'],
-  registry: ['registry'],
-  delivery: ['delivery'],
-  upstreams: ['upstreams'],
-  sso: ['sso'],
-  security: ['security'],
-  runtime: ['runtime'],
-}
-const RANK: Record<string, number> = {
-  test_failed: 3,
-  configured_untested: 2,
-  configured_tested: 1,
-  unconfigured: 0,
-}
 
 export function IntegrationsPage() {
   const { section = 'storage' } = useParams()
@@ -80,20 +54,14 @@ export function IntegrationsPage() {
 
   usePageCrumbs([known ? { label: T[sec] } : notify && visible && { label: N.title }])
 
-  if (section === 'overview' || section === 'salt')
-    return <Navigate to={`${base}/storage`} replace />
+  if (section === 'overview') return <Navigate to={`${base}/storage`} replace />
   if (notify && model.unavailable && !denied)
     return <Navigate to={`${base}/storage`} replace state={{ notifyClosed: true }} />
   if (!known && !notify) return <NotFound />
 
   const statusOf = (key: IntegrationSection) => {
-    const all = status.data?.integrations
-    if (!all) return undefined
-    const found = STATUS_KEYS[key].map((k) => all[k]?.status).filter((x): x is string => !!x)
-    if (found.length === 0) return undefined
-    // 有一个连接测试失败或未测试就按它显示；都没配才算未配置；配了的都通过才算通过。
-    const worst = found.reduce((a, b) => ((RANK[b] ?? 0) > (RANK[a] ?? 0) ? b : a))
-    return libStatusOf('integration', worst)
+    const value = status.data?.integrations?.[key]?.status
+    return value ? libStatusOf('integration', value) : undefined
   }
   const item = (key: IntegrationSection) => ({
     key,
@@ -140,7 +108,7 @@ export function IntegrationsPage() {
             active={sec}
             groups={[
               {
-                items: [item('storage'), item('registry'), item('delivery'), item('upstreams')],
+                items: [item('storage'), item('registry'), item('upstreams')],
               },
               { items: [item('sso'), ...notificationItems, item('security'), item('runtime')] },
             ]}
@@ -176,7 +144,6 @@ export function IntegrationsPage() {
         ))}
       {sec === 'storage' && <IntegrationsStorageSection />}
       {sec === 'registry' && <IntegrationsRegistrySection />}
-      {sec === 'delivery' && <IntegrationsDeliverySection />}
       {sec === 'upstreams' && <IntegrationsUpstreamsSection />}
       {sec === 'sso' && <IntegrationsSSOSection />}
       {sec === 'security' && <IntegrationsSecuritySection />}

@@ -32,8 +32,7 @@ export function rulesForSave(rows: Row[]) {
 }
 
 export function readRows(script: OpsScript, app: string): Row[] | undefined {
-  const { id, appId, scriptName, scriptDesc, executeUser, content, grade, outputs, paramRules } =
-    script
+  const { id, appId, scriptName, scriptDesc, executeUser, content, grade, paramRules } = script
   if (
     !app ||
     appId !== app ||
@@ -50,10 +49,6 @@ export function readRows(script: OpsScript, app: string): Row[] | undefined {
     (executeUser !== undefined && typeof executeUser !== 'string') ||
     !['shell', 'python', 'sh', 'python3'].includes(script.type) ||
     !['ordinary', 'danger', 'update'].includes(grade) ||
-    !Array.isArray(outputs) ||
-    outputs.length > 100 ||
-    new Set(outputs).size !== outputs.length ||
-    outputs.some((o) => typeof o !== 'string' || !/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(o)) ||
     !paramRules ||
     typeof paramRules !== 'object' ||
     Array.isArray(paramRules)

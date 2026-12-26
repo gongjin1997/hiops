@@ -54,7 +54,7 @@ import {
 } from '../deploySteps/model'
 import { ScheduleBindings, SchedulePreview, useBindingScope } from '../deploySteps/ScheduleBindings'
 import D from '../deploySteps/messages.json'
-import { useScheduleNotifications } from '../ScheduleNotifications'
+import { useNotificationBinding } from '@/domain/NotificationBinding/NotificationBinding'
 import {
   Button,
   type Column,
@@ -138,8 +138,9 @@ function EnvironmentSchedules({ env, session }: { env: string; session?: Session
   const canManage = (r: ScheduleRecord) =>
     user?.isAdmin || current.env?.role === 'admin' || user?.id === r.ownerId
   const query = useSchedules(env, session?.key)
-  const notifications = useScheduleNotifications(
+  const notifications = useNotificationBinding(
     env,
+    'task',
     !perms.error && perms.has('flow.workflow:read'),
     query.data,
     (row) => canWrite && !!user?.id && canManage(row),

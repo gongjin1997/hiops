@@ -93,7 +93,6 @@ const targetExpansion = rowExpansion<TargetResult>({
         items={[
           { label: S.host, value: <Mono>{r.hostName}</Mono> },
           { label: S.member, value: <CopyText value={r.memberId} head={36} /> },
-          { label: L.channel, value: L[r.channel] },
           {
             label: L.finished,
             value: r.finishedAt ? <Time value={r.finishedAt} /> : msg.common.empty,
@@ -301,7 +300,6 @@ function Result({ access, job }: { access: Context; job: Job }) {
         <DescriptionList
           items={[
             { label: S.host, value: job.host },
-            { label: L.channel, value: L[result.channel] },
             {
               label: S.state,
               value: <StatusDot tone={tone}>{L.statuses[result.status]}</StatusDot>,

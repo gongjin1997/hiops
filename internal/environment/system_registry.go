@@ -15,8 +15,7 @@ import (
 	"hiops/internal/httpx"
 
 	auditpkg "hiops/internal/audit"
-	"hiops/internal/delivery/kitting/oci"
-	delivwire "hiops/internal/delivery/wire"
+	"hiops/internal/environment/ociregistry"
 	"hiops/internal/iam"
 	"hiops/internal/iam/perm"
 	"hiops/internal/keyring"
@@ -35,7 +34,7 @@ CREATE TABLE ` + store.BootstrapTablePrefix + `environment_registry (
 );
 `
 
-const environmentRegistryPrivateTLSSchema = `
+const EnvironmentRegistryPrivateTLSSchema = `
 ALTER TABLE ` + store.BootstrapTablePrefix + `environment_registry ADD COLUMN IF NOT EXISTS ca_cert_pem text NOT NULL DEFAULT '';
 ALTER TABLE ` + store.BootstrapTablePrefix + `environment_registry ADD COLUMN IF NOT EXISTS allow_insecure_http boolean NOT NULL DEFAULT false;
 `
@@ -48,7 +47,7 @@ type EnvRegistryConfiguration struct {
 	CACertPEM         string `json:"caCertPem,omitempty" label:"私有 CA 根证书（PEM）"`
 	AllowInsecureHTTP bool   `json:"allowInsecureHttp,omitempty" label:"允许局域网 HTTP 访问"`
 }
-type registrySettingsView struct {
+type RegistrySettingsView struct {
 	EnvRegistryConfiguration
 	Revision       int    `json:"revision"`
 	HasCredentials bool   `json:"hasCredentials"`
@@ -73,7 +72,7 @@ type EnvRegistrySettingsRequest struct {
 }
 
 type registryRow struct {
-	registrySettingsView
+	RegistrySettingsView
 	sealed []byte
 }
 
@@ -101,24 +100,12 @@ func registrySecretBinding(env string, cfg EnvRegistryConfiguration) string {
 	return strings.Join(parts, "\x00")
 }
 
-func (s *Service) InstalledRegistry(env string) registrySettingsView {
-	if _, view, ok := ResolveOCIRegistry(context.Background(), s.controlDB(), s.credentialKey(), env); ok {
+// inheritedRegistry is what an environment without its own registry uses.
+func (s *Service) inheritedRegistry(ctx context.Context, env string) RegistrySettingsView {
+	if view, ok := ResolveOCIRegistry(ctx, s.controlDB(), env); ok {
 		return view
 	}
-	view := registrySettingsView{Source: "unset"}
-	if env != s.LegacyProject() || s.Delivery.KittingRegistryURL == "" {
-		return view
-	}
-	target, err := oci.NormalizeRegistryTargetWithOptions(s.Delivery.KittingRegistryURL, s.Delivery.KittingRegistryNamespace, s.Delivery.KittingRegistryAllowInsecureHTTP)
-	if err != nil {
-		return view
-	}
-	view.Source = "installation"
-	view.URL, view.Namespace = target.URL, target.Namespace
-	view.CACertPEM = s.Delivery.KittingRegistryCACertPEM
-	view.AllowInsecureHTTP = s.Delivery.KittingRegistryAllowInsecureHTTP
-	view.HasCredentials = s.Delivery.KittingRegistryAuth != ""
-	return view
+	return RegistrySettingsView{Source: "unset"}
 }
 
 func (s *Service) registerRegistrySettings(m *http.ServeMux) {
@@ -136,11 +123,11 @@ func (s *Service) readRegistrySettings(w http.ResponseWriter, r *http.Request) {
 	row, err := readRegisteredRegistry(s.DB.QueryRowContext(r.Context(), selectEnvironmentRegistry, env))
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
-		httpx.WriteJSON(w, 200, s.InstalledRegistry(env))
+		httpx.WriteJSON(w, 200, s.inheritedRegistry(r.Context(), env))
 	case err != nil:
 		httpx.InternalError(w, err)
 	default:
-		httpx.WriteJSON(w, 200, row.registrySettingsView)
+		httpx.WriteJSON(w, 200, row.RegistrySettingsView)
 	}
 }
 
@@ -159,16 +146,16 @@ func (s *Service) writeRegistrySettings(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	in.CACertPEM = strings.TrimSpace(in.CACertPEM)
-	if err := oci.ValidateRegistryCACert(in.CACertPEM); err != nil {
+	if err := ociregistry.ValidateRegistryCACert(in.CACertPEM); err != nil {
 		httpx.FailField(w, "caCertPem", safeRegistryCACertError(in.CACertPEM))
 		return
 	}
-	target, err := oci.NormalizeRegistryTargetWithOptions(in.URL, in.Namespace, in.AllowInsecureHTTP)
+	target, err := ociregistry.NormalizeRegistryTargetWithOptions(in.URL, in.Namespace, in.AllowInsecureHTTP)
 	if err != nil {
 		httpx.FailField(w, "url", safeRegistryTargetError(in.URL, in.Namespace, in.AllowInsecureHTTP))
 		return
 	}
-	realm, err := oci.NormalizeRegistryRealmWithOptions(in.TokenRealm, in.AllowInsecureHTTP)
+	realm, err := ociregistry.NormalizeRegistryRealmWithOptions(in.TokenRealm, in.AllowInsecureHTTP)
 	if err != nil {
 		httpx.FailField(w, "tokenRealm", "镜像仓库固定令牌地址无效")
 		return
@@ -275,7 +262,7 @@ allow_insecure_http=excluded.allow_insecure_http,sealed_credentials=excluded.sea
 		httpx.InternalError(w, err)
 		return
 	}
-	httpx.WriteJSON(w, 200, registrySettingsView{EnvRegistryConfiguration: in.EnvRegistryConfiguration, Revision: revision, HasCredentials: len(sealed) > 0, Source: "environment"})
+	httpx.WriteJSON(w, 200, RegistrySettingsView{EnvRegistryConfiguration: in.EnvRegistryConfiguration, Revision: revision, HasCredentials: len(sealed) > 0, Source: "environment"})
 }
 
 func nullableRegistryCiphertext(raw []byte) any {
@@ -325,7 +312,7 @@ func safeRegistryCredentialError(cfg EnvRegistryConfiguration, secret EnvRegistr
 	if strings.Contains(secret.Username, ":") {
 		return "仓库认证字段无效"
 	}
-	if cfg.CACertPEM != "" && oci.ValidateRegistryCACert(cfg.CACertPEM) != nil {
+	if cfg.CACertPEM != "" && ociregistry.ValidateRegistryCACert(cfg.CACertPEM) != nil {
 		return safeRegistryCACertError(cfg.CACertPEM)
 	}
 	return "镜像仓库凭据无效"
@@ -361,7 +348,7 @@ func RegistryCredentialsWire(cfg EnvRegistryConfiguration, secret EnvRegistryCre
 	if !valid {
 		return "", newEnvValidationError("credentials", "请填写所选仓库认证方式所需的凭据")
 	}
-	target := delivwire.RegistryTarget{URL: cfg.URL, Namespace: cfg.Namespace}
+	target := ociregistry.RegistryTarget{URL: cfg.URL, Namespace: cfg.Namespace}
 	u, err := url.Parse(cfg.URL)
 	if err != nil {
 		return "", newEnvValidationError("url", "镜像仓库地址无效")
@@ -370,66 +357,8 @@ func RegistryCredentialsWire(cfg EnvRegistryConfiguration, secret EnvRegistryCre
 	if err != nil {
 		return "", newEnvValidationError("credentials", "镜像仓库凭据格式无效")
 	}
-	if err := oci.ValidRegistryCredential(target, string(raw)); err != nil {
+	if err := ociregistry.ValidRegistryCredential(target, string(raw)); err != nil {
 		return "", newEnvValidationError("credentials", safeRegistryCredentialError(cfg, secret, len(raw)))
 	}
 	return string(raw), nil
-}
-
-func (s *Service) RegistryDeliveryOptions() delivwire.Options {
-	opts := s.Delivery
-	env := s.LegacyProject()
-	rootEnv := env
-	if s.RootLegacyProject != nil {
-		rootEnv = s.RootLegacyProject()
-	}
-	defaults := opts
-	if s.RootDeliveryOptions != nil {
-		defaults = s.RootDeliveryOptions()
-	}
-	if strings.TrimSpace(opts.ObjectStoreCacheRoot) == "" {
-		opts.ObjectStoreCacheRoot = defaults.ObjectStoreCacheRoot
-	}
-	opts.ResolveDeliveryStorage = func(ctx context.Context, tx *sql.Tx) (delivwire.DeliveryStorageSettings, bool) {
-		return ResolveDeliveryStorage(ctx, s.controlQuerier(tx), env)
-	}
-	opts.ResolveRegistry = func(ctx context.Context, tx *sql.Tx) (delivwire.EnvironmentRegistry, error) {
-		row, err := readRegisteredRegistry(tx.QueryRowContext(ctx, selectEnvironmentRegistry, env))
-		if errors.Is(err, sql.ErrNoRows) {
-			if reg, _, ok := ResolveOCIRegistry(ctx, s.controlQuerier(tx), s.credentialKey(), env); ok {
-				return reg, nil
-			}
-			if rootEnv != env {
-				return delivwire.EnvironmentRegistry{}, nil
-			}
-			return delivwire.EnvironmentRegistry{
-				Target:            delivwire.RegistryTarget{URL: defaults.KittingRegistryURL, Namespace: defaults.KittingRegistryNamespace},
-				CACertPEM:         defaults.KittingRegistryCACertPEM,
-				AllowInsecureHTTP: defaults.KittingRegistryAllowInsecureHTTP,
-				Credentials:       func(delivwire.RegistryTarget) (string, error) { return defaults.KittingRegistryAuth, nil },
-			}, nil
-		}
-		if err != nil {
-			return delivwire.EnvironmentRegistry{}, err
-		}
-		target := delivwire.RegistryTarget{URL: row.URL, Namespace: row.Namespace}
-		return delivwire.EnvironmentRegistry{
-			Target:            target,
-			CACertPEM:         row.CACertPEM,
-			AllowInsecureHTTP: row.AllowInsecureHTTP,
-			Credentials: func(actual delivwire.RegistryTarget) (string, error) {
-				if target != actual {
-					return "", nil
-				}
-				if row.Mode == "anonymous" {
-					return RegistryCredentialsWire(row.EnvRegistryConfiguration, EnvRegistryCredentialsInput{})
-				}
-				clear, err := keyring.OpenCredential(opts.CredentialKey, registrySecretBinding(env, row.EnvRegistryConfiguration), row.sealed)
-				if err != nil {
-					return "", errors.New("无法解密当前环境镜像仓库凭据")
-				}
-				return clear, nil
-			}}, nil
-	}
-	return opts
 }

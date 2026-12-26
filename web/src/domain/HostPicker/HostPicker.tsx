@@ -21,6 +21,9 @@ function useEnvHosts(env: string, enabled: boolean) {
   })
 }
 
+/** 清单最多列出这么多台，其余只写数量 */
+const SHOWN = 8
+
 /**
  * 已选目标主机的清单（整页表单的摘要栏用）：主机名、IP 和接入状态。
  * 顶上一行写“共 N 台，M 台在线”；有离线或找不到的主机时用警示色，执行前就能看见。
@@ -29,12 +32,10 @@ export function TargetHostList({
   env,
   value,
   valueKey = 'id',
-  max = 8,
 }: {
   env: string
   value: string[]
   valueKey?: ValueKey
-  max?: number
 }) {
   const hosts = useEnvHosts(env, value.length > 0)
   const byKey = useMemo(
@@ -51,7 +52,7 @@ export function TargetHostList({
       >
         {T.targetSummary(rows.length, online)}
       </span>
-      {rows.slice(0, max).map(({ key, host }) => (
+      {rows.slice(0, SHOWN).map(({ key, host }) => (
         <div key={key} className="flex min-w-0 items-center gap-2 text-13">
           <span className="min-w-0 truncate font-semibold">{host?.hostName ?? key}</span>
           {host?.address && <Mono>{host.address}</Mono>}
@@ -64,8 +65,8 @@ export function TargetHostList({
           </span>
         </div>
       ))}
-      {rows.length > max && (
-        <span className="text-muted-foreground">{T.moreHosts(rows.length - max)}</span>
+      {rows.length > SHOWN && (
+        <span className="text-muted-foreground">{T.moreHosts(rows.length - SHOWN)}</span>
       )}
     </div>
   )
@@ -83,7 +84,6 @@ export interface HostPickerProps {
   disabled?: boolean
   /** 表单校验失败时的状态 */
   status?: 'error'
-  id?: string
   /** 直接放进 Form.Item 时由它传入 */
   'aria-invalid'?: boolean
 }
@@ -99,7 +99,6 @@ export function HostPicker({
   requireAgent,
   disabled,
   status,
-  id,
   'aria-invalid': invalid,
 }: HostPickerProps) {
   const [open, setOpen] = useState(false)
@@ -112,7 +111,7 @@ export function HostPicker({
   const rest = value.length - shown.length
 
   return (
-    <div className="flex min-h-8 flex-wrap items-center gap-2" id={id}>
+    <div className="flex min-h-8 flex-wrap items-center gap-2">
       {shown.map((v) => {
         const h = byKey.get(v)
         return (

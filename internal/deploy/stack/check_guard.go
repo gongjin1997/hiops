@@ -263,12 +263,12 @@ func (b *OpsBinding) PrepareDispatch(ctx context.Context, tx *sql.Tx, project, a
 	}
 	// Pin the agent of every proven node. Losing it cannot silently change the
 	// target to a different node.
-	resolved, err := exec.ResolveHostChannelsTx(ctx, tx, project, targets)
+	resolved, err := exec.ResolveTargetsTx(ctx, tx, project, targets)
 	if err != nil || len(resolved) != len(b.Members) {
 		return ErrCheckUnbound
 	}
 	for i, t := range resolved {
-		if t.Channel != exec.ChannelAgent || t.NodeID != b.Members[i].NodeID {
+		if t.NodeID != b.Members[i].NodeID {
 			return ErrCheckUnbound
 		}
 		targets[i] = t

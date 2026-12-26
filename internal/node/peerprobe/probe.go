@@ -5,7 +5,6 @@ import (
 	"errors"
 	"net"
 	"net/http"
-	"time"
 
 	"hiops/internal/agentproto"
 	auditpkg "hiops/internal/audit"
@@ -16,13 +15,13 @@ import (
 	"hiops/internal/store"
 )
 
-const peerProbePermitPath = "/nodes/{source}/peer-permits"
-const peerProbeStatusPath = "/peer-probes/{id}"
+const PermitPath = "/nodes/{source}/peer-permits"
+const StatusPath = "/peer-probes/{id}"
 
 func (s *Service) RegisterAPI(m *http.ServeMux) {
 	httpx.RegisterEnvAPI(m, s.Routes, httpx.RouteSpec{
 		Method:     "PUT",
-		Pattern:    peerProbePermitPath,
+		Pattern:    PermitPath,
 		Permission: perm.PermNodeAgentWrite,
 		Scope:      httpx.ScopeEnvironment,
 		EnvParam:   "project",
@@ -33,7 +32,7 @@ func (s *Service) RegisterAPI(m *http.ServeMux) {
 	}, s.changePeerProbePermit)
 	httpx.RegisterEnvAPI(m, s.Routes, httpx.RouteSpec{
 		Method:     "DELETE",
-		Pattern:    peerProbePermitPath,
+		Pattern:    PermitPath,
 		Permission: perm.PermNodeAgentWrite,
 		Scope:      httpx.ScopeEnvironment,
 		EnvParam:   "project",
@@ -44,7 +43,7 @@ func (s *Service) RegisterAPI(m *http.ServeMux) {
 	}, s.changePeerProbePermit)
 	httpx.RegisterEnvAPI(m, s.Routes, httpx.RouteSpec{
 		Method:     "GET",
-		Pattern:    peerProbePermitPath,
+		Pattern:    PermitPath,
 		Permission: perm.PermNodeAgentRead,
 		Scope:      httpx.ScopeEnvironment,
 		EnvParam:   "project",
@@ -66,7 +65,7 @@ func (s *Service) RegisterAPI(m *http.ServeMux) {
 	}, s.startPeerProbe)
 	httpx.RegisterEnvAPI(m, s.Routes, httpx.RouteSpec{
 		Method:     "GET",
-		Pattern:    peerProbeStatusPath,
+		Pattern:    StatusPath,
 		Permission: perm.PermNodeAgentRead,
 		Scope:      httpx.ScopeEnvironment,
 		EnvParam:   "project",
@@ -299,41 +298,4 @@ func (s *Service) QueueOriginalProbe(r *http.Request, sourceID, sourceAddress st
 		return "", err
 	}
 	return id, nil
-}
-
-func (s *Service) WaitOriginalProbes(r *http.Request, ids []string) (map[string]string, error) {
-	results := map[string]string{}
-	if len(ids) == 0 {
-		return results, nil
-	}
-	poll := time.NewTicker(120 * time.Millisecond)
-	defer poll.Stop()
-	limit := time.NewTimer(5 * time.Second)
-	defer limit.Stop()
-	for {
-		complete := true
-		for _, id := range ids {
-			st := results[id]
-			if st != "" && st != "queued" && st != "leased" {
-				continue
-			}
-			err := s.controlDB().QueryRowContext(r.Context(), `SELECT status FROM node_peer_probes
- WHERE id=$1 AND project_id=$2`, id, r.PathValue("project")).Scan(&st)
-			if err != nil {
-				return nil, err
-			}
-			results[id] = st
-			complete = complete && st != "queued" && st != "leased"
-		}
-		if complete {
-			return results, nil
-		}
-		select {
-		case <-r.Context().Done():
-			return nil, r.Context().Err()
-		case <-limit.C:
-			return results, nil
-		case <-poll.C:
-		}
-	}
 }

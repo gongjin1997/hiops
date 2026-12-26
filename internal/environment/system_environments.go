@@ -8,16 +8,17 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/lib/pq"
 	auditpkg "hiops/internal/audit"
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
 	"hiops/internal/iam/perm"
 	"hiops/internal/release"
 	"hiops/internal/store"
+
+	"github.com/lib/pq"
 )
 
-const systemEnvironmentSchema = `
+const SystemEnvironmentSchema = `
 ALTER TABLE projects
  ADD COLUMN environment_class text NOT NULL DEFAULT 'custom' CHECK (environment_class IN ('development','staging','production','custom')),
  ADD COLUMN environment_description text NOT NULL DEFAULT '',
@@ -50,7 +51,7 @@ BEGIN
 END $$;
 `
 
-type environmentView struct {
+type EnvironmentView struct {
 	AppID          string `json:"appId"`
 	ID             string `json:"id"`
 	Name           string `json:"name"`
@@ -83,8 +84,8 @@ ALTER TABLE env_environments DROP CONSTRAINT IF EXISTS projects_name_key;
 CREATE UNIQUE INDEX IF NOT EXISTS projects_name_key ON env_environments(name) WHERE deleted_at IS NULL;
 `
 
-type systemEnvironmentView struct {
-	environmentView
+type SystemEnvironmentView struct {
+	EnvironmentView
 	LocalDeploymentParameters bool   `json:"localDeploymentParameters"`
 	Protected                 bool   `json:"protected"`
 	MaintenanceReadOnly       bool   `json:"maintenanceReadOnly"`
@@ -135,7 +136,7 @@ type EnvMemberSetRequest struct {
 	Level string `json:"level,omitempty" label:"成员权限级别" enum:"manage,operate,read"`
 }
 
-type environmentMember struct {
+type EnvironmentMember struct {
 	ID       string `json:"id"`
 	Username string `json:"username"`
 	Name     string `json:"name"`
@@ -169,19 +170,19 @@ func (s *Service) RegisterSystemEnvironments(mux *http.ServeMux) {
 	s.registerRegistrySettings(mux)
 	s.registerDeliveryFiles(mux)
 	s.registerSystemIntegrations(mux)
-	s.registerDeclared(mux, httpx.RouteSpec{Method: "GET", Pattern: "/environments", Response: []environmentView{}, Scope: httpx.ScopeAuthenticated, Summary: "查询当前用户可访问的环境列表"}, s.listEnvironments)
-	s.registerDeclared(mux, httpx.RouteSpec{Method: "POST", Pattern: "/session/environment", Response: environmentView{}, Scope: httpx.ScopeAuthenticated, Summary: "切换当前登录会话的默认环境", Request: EnvSessionSelectRequest{}}, s.selectEnvironment)
-	s.registerDeclared(mux, httpx.RouteSpec{Method: "GET", Pattern: system, Response: []systemEnvironmentView{}, Permission: perm.PermSystemEnvironmentRead, AnyOf: []string{perm.PermEnvSettingsWrite}, Scope: httpx.ScopePlatform, Summary: "查询系统环境列表"}, s.readSystemEnvironments)
-	s.registerDeclared(mux, httpx.RouteSpec{Method: "POST", Pattern: system, Response: systemEnvironmentView{}, Permission: perm.PermSystemEnvironmentWrite, Scope: httpx.ScopePlatform, Summary: "创建系统环境", Request: EnvSystemCreateRequest{}}, s.createSystemEnvironment)
-	s.registerDeclared(mux, httpx.RouteSpec{Method: "GET", Pattern: system + "/{env}", Response: systemEnvironmentView{}, Permission: perm.PermEnvSettingsWrite, PlatformPermission: perm.PermSystemEnvironmentRead, Scope: httpx.ScopeEnvironment, EnvParam: "env", DenyStatus: 404, Summary: "查询指定系统环境详情"}, s.readSystemEnvironments)
-	s.registerDeclared(mux, httpx.RouteSpec{Method: "PATCH", Pattern: system + "/{env}", Response: systemEnvironmentView{}, Permission: perm.PermSystemEnvironmentWrite, Scope: httpx.ScopePlatform, Summary: "更新指定系统环境配置", Request: EnvSystemUpdateRequest{}}, s.updateSystemEnvironment)
+	s.registerDeclared(mux, httpx.RouteSpec{Method: "GET", Pattern: "/environments", Response: []EnvironmentView{}, Scope: httpx.ScopeAuthenticated, Summary: "查询当前用户可访问的环境列表"}, s.listEnvironments)
+	s.registerDeclared(mux, httpx.RouteSpec{Method: "POST", Pattern: "/session/environment", Response: EnvironmentView{}, Scope: httpx.ScopeAuthenticated, Summary: "切换当前登录会话的默认环境", Request: EnvSessionSelectRequest{}}, s.selectEnvironment)
+	s.registerDeclared(mux, httpx.RouteSpec{Method: "GET", Pattern: system, Response: []SystemEnvironmentView{}, Permission: perm.PermSystemEnvironmentRead, AnyOf: []string{perm.PermEnvSettingsWrite}, Scope: httpx.ScopePlatform, Summary: "查询系统环境列表"}, s.readSystemEnvironments)
+	s.registerDeclared(mux, httpx.RouteSpec{Method: "POST", Pattern: system, Response: SystemEnvironmentView{}, Permission: perm.PermSystemEnvironmentWrite, Scope: httpx.ScopePlatform, Summary: "创建系统环境", Request: EnvSystemCreateRequest{}}, s.createSystemEnvironment)
+	s.registerDeclared(mux, httpx.RouteSpec{Method: "GET", Pattern: system + "/{env}", Response: SystemEnvironmentView{}, Permission: perm.PermEnvSettingsWrite, PlatformPermission: perm.PermSystemEnvironmentRead, Scope: httpx.ScopeEnvironment, EnvParam: "env", DenyStatus: 404, Summary: "查询指定系统环境详情"}, s.readSystemEnvironments)
+	s.registerDeclared(mux, httpx.RouteSpec{Method: "PATCH", Pattern: system + "/{env}", Response: SystemEnvironmentView{}, Permission: perm.PermSystemEnvironmentWrite, Scope: httpx.ScopePlatform, Summary: "更新指定系统环境配置", Request: EnvSystemUpdateRequest{}}, s.updateSystemEnvironment)
 	s.registerDeclared(mux, httpx.RouteSpec{Method: "DELETE", Pattern: system + "/{env}", Response: struct {
 		Deleted bool   `json:"deleted"`
 		Id      string `json:"id"`
 	}{}, Permission: perm.PermSystemEnvironmentWrite, Scope: httpx.ScopePlatform, Summary: "删除系统环境（标记删除，数据保留；安装时创建的环境和还有执行没结束的环境不能删）"}, s.deleteSystemEnvironment)
-	s.registerDeclared(mux, httpx.RouteSpec{Method: "GET", Pattern: system + "/{env}/members", Response: []environmentMember{}, Permission: perm.PermEnvMemberWrite, PlatformPermission: perm.PermSystemEnvironmentRead, Scope: httpx.ScopeEnvironment, EnvParam: "env", DenyStatus: 404, Summary: "查询指定系统环境的成员列表"}, s.readSystemEnvironmentMembers)
-	s.registerDeclared(mux, httpx.RouteSpec{Method: "GET", Pattern: system + "/{env}/members/lookup", Response: environmentMember{}, Permission: perm.PermEnvMemberWrite, PlatformPermission: perm.PermSystemEnvironmentWrite, Scope: httpx.ScopeEnvironment, EnvParam: "env", DenyStatus: 404, Summary: "按登录名查找可授权的环境成员账号"}, s.lookupSystemEnvironmentMember)
-	s.registerDeclared(mux, httpx.RouteSpec{Method: "PUT", Pattern: system + "/{env}/members/{user}", Response: environmentMember{}, Permission: perm.PermEnvMemberWrite, PlatformPermission: perm.PermSystemEnvironmentWrite, Scope: httpx.ScopeEnvironment, EnvParam: "env", DenyStatus: 404, Summary: "设置指定系统环境的成员权限级别", Request: EnvMemberSetRequest{}}, s.writeSystemEnvironmentMember)
+	s.registerDeclared(mux, httpx.RouteSpec{Method: "GET", Pattern: system + "/{env}/members", Response: []EnvironmentMember{}, Permission: perm.PermEnvMemberWrite, PlatformPermission: perm.PermSystemEnvironmentRead, Scope: httpx.ScopeEnvironment, EnvParam: "env", DenyStatus: 404, Summary: "查询指定系统环境的成员列表"}, s.readSystemEnvironmentMembers)
+	s.registerDeclared(mux, httpx.RouteSpec{Method: "GET", Pattern: system + "/{env}/members/lookup", Response: EnvironmentMember{}, Permission: perm.PermEnvMemberWrite, PlatformPermission: perm.PermSystemEnvironmentWrite, Scope: httpx.ScopeEnvironment, EnvParam: "env", DenyStatus: 404, Summary: "按登录名查找可授权的环境成员账号"}, s.lookupSystemEnvironmentMember)
+	s.registerDeclared(mux, httpx.RouteSpec{Method: "PUT", Pattern: system + "/{env}/members/{user}", Response: EnvironmentMember{}, Permission: perm.PermEnvMemberWrite, PlatformPermission: perm.PermSystemEnvironmentWrite, Scope: httpx.ScopeEnvironment, EnvParam: "env", DenyStatus: 404, Summary: "设置指定系统环境的成员权限级别", Request: EnvMemberSetRequest{}}, s.writeSystemEnvironmentMember)
 	s.registerDeclared(mux, httpx.RouteSpec{Method: "DELETE", Pattern: system + "/{env}/members/{user}", Response: struct {
 		Ok              bool                 `json:"ok"`
 		DeletedBindings []iam.RemovedBinding `json:"deletedBindings"`
@@ -199,8 +200,8 @@ func (s *Service) publishedDeliveryAvailable(id string) bool {
 	return id != "" && (id == s.LegacyProject() || s.EnvironmentDSN != "")
 }
 
-func (s *Service) scanEnvironment(row interface{ Scan(...any) error }) (environmentView, error) {
-	var v environmentView
+func (s *Service) scanEnvironment(row interface{ Scan(...any) error }) (EnvironmentView, error) {
+	var v EnvironmentView
 	err := row.Scan(&v.ID, &v.Name, &v.Class, &v.DefaultTarget, &v.Role)
 	v.LegacyDelivery = s.publishedDeliveryAvailable(v.ID)
 	v.AppID = v.ID
@@ -210,8 +211,8 @@ func (s *Service) scanEnvironment(row interface{ Scan(...any) error }) (environm
 	return v, err
 }
 
-func (s *Service) scanSystemEnvironment(row interface{ Scan(...any) error }) (systemEnvironmentView, error) {
-	var v systemEnvironmentView
+func (s *Service) scanSystemEnvironment(row interface{ Scan(...any) error }) (SystemEnvironmentView, error) {
+	var v SystemEnvironmentView
 	err := row.Scan(&v.ID, &v.Name, &v.Class, &v.DefaultTarget, &v.Role, &v.Description, &v.Protected, &v.MaintenanceReadOnly, &v.ChangeApprovalRequired, &v.Revision, &v.LocalDeploymentParameters, &v.StageRoot)
 	if strings.TrimSpace(v.StageRoot) == "" {
 		v.StageRoot = DefaultStageRoot
@@ -227,7 +228,7 @@ func (s *Service) scanSystemEnvironment(row interface{ Scan(...any) error }) (sy
 
 // activeEnvironment takes an already authenticated actor ID. Missing preference
 // and revoked membership both fall back to the caller's first authorized scope.
-func (s *Service) ActiveEnvironment(r *http.Request, actorID string) (environmentView, error) {
+func (s *Service) ActiveEnvironment(r *http.Request, actorID string) (EnvironmentView, error) {
 	row := s.DB.QueryRowContext(r.Context(), accessibleEnvironments+` LIMIT 1`, actorID, environmentSessionKey(r), s.LegacyProject())
 	v, err := s.scanEnvironment(row)
 	v.Selected = err == nil
@@ -245,7 +246,7 @@ func (s *Service) listEnvironments(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer rows.Close()
-	out := []environmentView{}
+	out := []EnvironmentView{}
 	for rows.Next() {
 		v, err := s.scanEnvironment(rows)
 		if err != nil {
@@ -343,7 +344,7 @@ func (s *Service) readSystemEnvironments(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	defer rows.Close()
-	out := []systemEnvironmentView{}
+	out := []SystemEnvironmentView{}
 	for rows.Next() {
 		v, err := s.scanSystemEnvironment(rows)
 		if err != nil {
@@ -383,7 +384,7 @@ func environmentTarget(class string) string {
 	}
 }
 
-func (in EnvSystemUpdateRequest) apply(v *systemEnvironmentView) error {
+func (in EnvSystemUpdateRequest) apply(v *SystemEnvironmentView) error {
 	var fe httpx.FieldErrors
 	if in.LocalDeploymentParameters != nil {
 		v.LocalDeploymentParameters = *in.LocalDeploymentParameters
@@ -473,7 +474,7 @@ func (s *Service) createSystemEnvironment(w http.ResponseWriter, r *http.Request
 		return
 	}
 	in := EnvSystemUpdateRequest(rawIn)
-	v := systemEnvironmentView{environmentView: environmentView{ID: store.UID(), Class: "custom", Role: "admin"}, Revision: 1}
+	v := SystemEnvironmentView{EnvironmentView: EnvironmentView{ID: store.UID(), Class: "custom", Role: "admin"}, Revision: 1}
 	if err := in.apply(&v); err != nil {
 		if fe, ok := httpx.AsFieldErrors(err); ok {
 			httpx.FailFields(w, fe.List())
@@ -719,9 +720,9 @@ func (s *Service) readSystemEnvironmentMembers(w http.ResponseWriter, r *http.Re
 		return
 	}
 	defer rows.Close()
-	out := []environmentMember{}
+	out := []EnvironmentMember{}
 	for rows.Next() {
-		var member environmentMember
+		var member EnvironmentMember
 		if err = rows.Scan(&member.ID, &member.Username, &member.Name, &member.Role, &member.Level, &member.Status); err != nil {
 			httpx.InternalError(w, err)
 			return
@@ -744,7 +745,7 @@ func (s *Service) lookupSystemEnvironmentMember(w http.ResponseWriter, r *http.R
 		httpx.FailField(w, "username", "请输入完整登录名")
 		return
 	}
-	var member environmentMember
+	var member EnvironmentMember
 	err := s.DB.QueryRowContext(r.Context(), `SELECT u.id,u.username,u.name,u.account_status
  FROM iam_users u WHERE u.username=$1 AND `+grantableLocalAccount, username).
 		Scan(&member.ID, &member.Username, &member.Name, &member.Status)
@@ -822,7 +823,7 @@ func (s *Service) writeSystemEnvironmentMember(w http.ResponseWriter, r *http.Re
 		httpx.Fail(w, 409, "自己的环境权限需要由其他授权管理员调整")
 		return
 	}
-	var member environmentMember
+	var member EnvironmentMember
 	var grantable bool
 	err = tx.QueryRowContext(ctx, `SELECT u.id,u.username,u.name,COALESCE(m.role,''),COALESCE(m.level,''),u.account_status,`+grantableLocalAccount+`
  FROM iam_users u LEFT JOIN iam_memberships m ON m.user_id=u.id AND m.project_id=$1

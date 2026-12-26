@@ -12,44 +12,24 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"os/exec"
 	"os/user"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"sync/atomic"
-	"syscall"
 	"time"
 
 	"hiops/internal/agent/transport"
 	"hiops/internal/agentproto"
 )
 
-func (a *agent) ServeBasicOperation(ctx context.Context) error {
-	fileSlot, err := a.resumeModelFile(ctx)
-	if err != nil {
-		return err
-	}
+func (a *Runner) ServeBasicOperation(ctx context.Context) error {
 	claim, cancel := context.WithTimeout(ctx, 8*time.Second)
 	headers := http.Header{
-		agentproto.FileReceiptHeader:  {agentproto.FileReceiptVersion},
 		agentproto.ServiceCheckHeader: {agentproto.ServiceCheckVersion},
 		agentproto.FileCheckHeader:    {agentproto.FileCheckVersion},
 	}
 	a.advertiseCollection(headers)
-	if fileSlot {
-		headers.Set(agentproto.ModelFileHeader, agentproto.ModelFileVersion)
-	}
-	if filepath.IsAbs(a.Opts.StackStatusFile) {
-		headers.Set(agentproto.StackStatusHeader, agentproto.StackStatusVersion)
-	}
-	var acceptScript bool
-	if filepath.IsAbs(a.Opts.IACOperationsFile) || a.HasSignedScriptCache() {
-		acceptScript = a.IACScriptReceiptAvailable()
-	}
-	if acceptScript {
-		headers.Set(agentproto.ScriptReceiptHeader, agentproto.ScriptReceiptVersion)
-	}
 	if a.HasSignedScriptCache() {
 		headers.Set(agentproto.ScriptRegistryHeader, agentproto.ScriptRegistryVersion)
 	}
@@ -64,18 +44,8 @@ func (a *agent) ServeBasicOperation(ctx context.Context) error {
 	if e != nil || w == nil {
 		return e
 	}
-	longTimeout := w.Kind == "sendfile" && w.OwnerPrimaryGroup || w.Kind == "runscript" && w.IACScript != nil
-	if !transport.SafeComponent(w.ID, 128) || len(w.Lease) != 64 || w.Timeout < 1 || (w.Timeout > 9999 && !(longTimeout && w.Timeout <= 604800)) {
+	if !transport.SafeComponent(w.ID, 128) || len(w.Lease) != 64 || w.Timeout < 1 || w.Timeout > 9999 {
 		return errors.New("节点作业格式无效")
-	}
-	if w.IACScript != nil && (!acceptScript || !validIACScriptReceiptLease(w.Lease, w.IACScript.Deadline)) {
-		return errors.New("节点无法保存此 IaC 脚本回执")
-	}
-	if w.ModelFile != nil {
-		if !fileSlot || !validModelFileWork(w) {
-			return errors.New("节点无法保存此模型文件租约")
-		}
-		return a.acceptModelFile(ctx, w)
 	}
 	run, stop := context.WithTimeout(ctx, time.Duration(w.Timeout)*time.Second)
 	defer stop()
@@ -122,12 +92,6 @@ func (a *agent) ServeBasicOperation(ctx context.Context) error {
 	if uploaded {
 		return nil
 	}
-	if w.IACScript != nil {
-		if err := a.SaveIACScriptReceipt(w, out); err != nil {
-			return err
-		}
-		return a.ReplayIACScriptReceipt(ctx)
-	}
 	body, e := json.Marshal(out)
 	if e != nil {
 		return e
@@ -152,7 +116,57 @@ func (a *agent) ServeBasicOperation(ctx context.Context) error {
 	return e
 }
 
-func (a *agent) ApplyBasicOperation(ctx context.Context, w *agentproto.OperationWork) (agentproto.OperationResult, bool) {
+// DecodeBasicOperationClaim reads the claimed job. Jobs that read files or run
+// checks may carry only the fields this program knows.
+func DecodeBasicOperationClaim(reader io.Reader) (*agentproto.OperationWork, error) {
+	var envelope struct {
+		Work json.RawMessage `json:"work"`
+	}
+	if err := json.NewDecoder(reader).Decode(&envelope); err != nil || len(envelope.Work) == 0 {
+		return nil, err
+	}
+	var w *agentproto.OperationWork
+	if err := json.Unmarshal(envelope.Work, &w); err != nil || w == nil {
+		return nil, err
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(envelope.Work, &fields); err != nil {
+		return nil, err
+	}
+	if w.Kind == agentproto.CollectionKind || w.Kind == agentproto.ScopedCollectionKind {
+		if w.Kind == agentproto.ScopedCollectionKind {
+			d := json.NewDecoder(bytes.NewReader(fields["collection"]))
+			d.DisallowUnknownFields()
+			var opt agentproto.CollectionOptions
+			if d.Decode(&opt) != nil || w.Collection == nil || opt != *w.Collection {
+				return nil, errCollectionScope
+			}
+		}
+		if !validCollectionWork(w) {
+			return nil, errCollectionScope
+		}
+		for field := range fields {
+			switch field {
+			case "collection":
+				if w.Kind != agentproto.ScopedCollectionKind {
+					return nil, errCollectionScope
+				}
+			case "id", "lease", "kind", "application", "environment", "user", "path", "timeout":
+			default:
+				return nil, errCollectionScope
+			}
+		}
+		return w, nil
+	}
+	for key := range fields {
+		if strings.EqualFold(key, "serviceCheck") && (w.ServiceCheck == nil || !validServiceCheckWireFields(fields)) {
+			return nil, errors.New("服务检查任务包含不受支持的字段")
+		}
+	}
+	return w, nil
+}
+
+func (a *Runner) ApplyBasicOperation(ctx context.Context, w *agentproto.OperationWork) (agentproto.OperationResult, bool) {
 	if w.Kind == agentproto.CollectionKind || w.Kind == agentproto.ScopedCollectionKind {
 		err := a.collectScopedFile(ctx, w)
 		if err == nil || errors.Is(err, errBasicReceiptUnknown) {
@@ -163,63 +177,18 @@ func (a *agent) ApplyBasicOperation(ctx context.Context, w *agentproto.Operation
 	if w.ServiceCheck != nil {
 		return a.RunServiceCheck(ctx, w), false
 	}
-	if w.StackStatus != nil {
-		return a.checkStackStatus(ctx, w), false
-	}
-	if w.IACScript != nil {
-		return a.RunIACScriptOperation(ctx, w), false
-	}
 	if w.Kind == "sendfile" && w.StageArtifact != nil {
 		return a.receiveStageArtifact(ctx, w), false
 	}
 	var out agentproto.OperationResult
 	var err error
-	if w.Kind == "runscript" && w.ScriptDigest == "" {
-		err = checkBasicFileIdentity(w.User, w.Group)
-	}
-	if err == nil {
-		if w.Kind == "runscript" {
-			if w.ScriptDigest != "" {
-				out.Message, out.ExitCode, err = a.runRegisteredOperation(ctx, w)
-			} else {
-				out.Message, err = basicCheck(ctx, w.Check)
-			}
-		} else {
-			var root *os.Root
-			var file string
-			root, file, err = a.basicExchange(w)
-			if err == nil {
-				defer root.Close()
-				switch w.Kind {
-				case "sendfile":
-					err = a.receiveBasicFile(ctx, root, file, w)
-					if err == nil {
-						out.SHA256 = w.SHA256
-						out.Message = w.Path
-						if w.Backup {
-							_, missing := root.Lstat(file + agentproto.BackupSuffix(w.ID))
-							out.Message += "；" + agentproto.BackupNote(w.ID, missing == nil)
-						}
-						if w.OwnerPrimaryGroup {
-							out.FileMode = fmt.Sprintf("%04o", w.Mode)
-							out.FileUser, out.OwnerPrimaryGroup = w.User, true
-						}
-					}
-				case "pushfile":
-					err = a.collectBasicFile(ctx, root, file, w)
-					if err == nil {
-						return out, true
-					}
-					// An unacknowledged PUT may already have committed the file.
-					// Only a definitive rejection can be followed by a failure receipt.
-					if errors.Is(err, errBasicReceiptUnknown) {
-						return out, true
-					}
-				default:
-					err = errors.New("节点作业类型无效")
-				}
-			}
-		}
+	switch w.Kind {
+	case "runscript":
+		out.Message, out.ExitCode, err = a.runRegisteredOperation(ctx, w)
+	case "sendfile":
+		out, err = a.deliverFile(ctx, w)
+	default:
+		err = basicFileError("节点作业类型无效")
 	}
 	if err != nil {
 		if errors.Is(err, errBasicOperationCanceled) {
@@ -245,6 +214,24 @@ func (a *agent) ApplyBasicOperation(ctx context.Context, w *agentproto.Operation
 	return out, false
 }
 
+// deliverFile writes one distributed file to its place on this host.
+func (a *Runner) deliverFile(ctx context.Context, w *agentproto.OperationWork) (agentproto.OperationResult, error) {
+	root, file, err := a.basicExchange(w)
+	if err != nil {
+		return agentproto.OperationResult{}, err
+	}
+	defer root.Close()
+	if err := a.receiveBasicFile(ctx, root, file, w); err != nil {
+		return agentproto.OperationResult{}, err
+	}
+	out := agentproto.OperationResult{SHA256: w.SHA256, Message: w.Path}
+	if w.Backup {
+		_, missing := root.Lstat(file + agentproto.BackupSuffix(w.ID))
+		out.Message += "；" + agentproto.BackupNote(w.ID, missing == nil)
+	}
+	return out, nil
+}
+
 type basicFileError string
 
 func (e basicFileError) Error() string { return string(e) }
@@ -252,24 +239,8 @@ func (e basicFileError) Error() string { return string(e) }
 var errBasicReceiptUnknown = errors.New("服务器的文件接收结果未知")
 var errBasicOperationCanceled = errors.New("节点作业已取消")
 
-func checkBasicFileIdentity(account, group string) error {
-	if account != "" {
-		current, e := user.Current()
-		if e != nil || account != current.Username && account != current.Uid {
-			return basicFileError("请求的执行用户与当前节点服务账号不符")
-		}
-	}
-	if group != "" {
-		current, e := user.LookupGroupId(strconv.Itoa(os.Getegid()))
-		if e != nil || group != current.Name && group != current.Gid {
-			return basicFileError("请求的用户组与当前节点服务用户组不符")
-		}
-	}
-	return nil
-}
-
 // exchangeLocation 返回文件收发目录对外的路径前缀和它在本机的真实位置。
-func (a *agent) exchangeLocation() (prefix, base string, err error) {
+func (a *Runner) exchangeLocation() (prefix, base string, err error) {
 	prefix, base = a.Opts.ExchangePrefix, a.Opts.ExchangeRoot
 	if prefix == "" {
 		prefix = "/opt/hiops/files"
@@ -286,7 +257,7 @@ func (a *agent) exchangeLocation() (prefix, base string, err error) {
 	return prefix, base, nil
 }
 
-func (a *agent) basicExchange(w *agentproto.OperationWork) (*os.Root, string, error) {
+func (a *Runner) basicExchange(w *agentproto.OperationWork) (*os.Root, string, error) {
 	if !transport.SafeComponent(w.Application, 128) || !transport.SafeComponent(w.Environment, 128) || !agentproto.ValidOperationPath(w.Path) {
 		return nil, "", basicFileError("环境或节点文件路径无效")
 	}
@@ -295,8 +266,7 @@ func (a *agent) basicExchange(w *agentproto.OperationWork) (*os.Root, string, er
 		return nil, "", err
 	}
 	if !strings.HasPrefix(w.Path, prefix+"/") {
-		// Collection still has its own binding and must never follow this path.
-		if w.Kind == "sendfile" && w.Path != prefix {
+		if w.Path != prefix {
 			return openDeliveryParent(w.Path)
 		}
 		return nil, "", basicFileError("路径超出本节点的文件收发目录")
@@ -317,18 +287,12 @@ func (a *agent) basicExchange(w *agentproto.OperationWork) (*os.Root, string, er
 	return sub, filepath.FromSlash(strings.TrimPrefix(w.Path, prefix+"/")), e
 }
 
-func (a *agent) receiveBasicFile(ctx context.Context, root *os.Root, name string, w *agentproto.OperationWork, prepared ...func() error) error {
+func (a *Runner) receiveBasicFile(ctx context.Context, root *os.Root, name string, w *agentproto.OperationWork) error {
 	if len(w.SHA256) != 64 || w.Size < 0 || w.Size > (1<<30)-1 || w.Mode > 0777 {
 		return basicFileError("源文件元数据无效")
 	}
 	res, e := a.Request(ctx, "GET", agentproto.OperationPrefix+w.ID+"/file", w.Lease, nil)
 	if e != nil {
-		if w.ModelFile != nil {
-			var status *transport.ResponseError
-			if !errors.As(e, &status) || status.Temporary() {
-				return errModelFileRetry
-			}
-		}
 		return basicFileError("无法获取已登记的源文件")
 	}
 	defer res.Body.Close()
@@ -349,25 +313,10 @@ func (a *agent) receiveBasicFile(ctx context.Context, root *os.Root, name string
 	n, copyErr := io.Copy(io.MultiWriter(f, hash), io.LimitReader(res.Body, w.Size+1))
 	if copyErr != nil || n != w.Size || hex.EncodeToString(hash.Sum(nil)) != w.SHA256 {
 		f.Close()
-		if copyErr != nil && w.ModelFile != nil {
-			return errModelFileRetry
-		}
 		return basicFileError("下载内容与源快照不一致")
 	}
-	var uid, gid int
-	if w.User != "" || w.Group != "" || w.OwnerPrimaryGroup {
-		uid, gid, e = fileOwnership(w.User, w.Group)
-		if e == nil && w.OwnerPrimaryGroup {
-			if w.User == "" || w.Group != "" {
-				f.Close()
-				return basicFileError("文件属主登记无效")
-			}
-			var owner *user.User
-			owner, e = user.LookupId(strconv.Itoa(uid))
-			if e == nil {
-				gid, e = strconv.Atoi(owner.Gid)
-			}
-		}
+	if w.User != "" || w.Group != "" {
+		uid, gid, e := fileOwnership(w.User, w.Group)
 		if e == nil {
 			e = f.Chown(uid, gid)
 		}
@@ -376,17 +325,7 @@ func (a *agent) receiveBasicFile(ctx context.Context, root *os.Root, name string
 			return basicFileError("无法按请求设置目标文件的本地账号或用户组")
 		}
 	}
-	if e = f.Chmod(os.FileMode(w.Mode)); e == nil && w.OwnerPrimaryGroup {
-		var info os.FileInfo
-		info, e = f.Stat()
-		if e == nil {
-			stat, ok := info.Sys().(*syscall.Stat_t)
-			if !ok || !info.Mode().IsRegular() || info.Mode().Perm() != os.FileMode(w.Mode) || int(stat.Uid) != uid || int(stat.Gid) != gid {
-				e = basicFileError("节点文件的属主、主组或权限不符")
-			}
-		}
-	}
-	if e == nil {
+	if e = f.Chmod(os.FileMode(w.Mode)); e == nil {
 		e = f.Sync()
 	}
 	closeErr := f.Close()
@@ -395,14 +334,6 @@ func (a *agent) receiveBasicFile(ctx context.Context, root *os.Root, name string
 	}
 	if closeErr != nil {
 		return closeErr
-	}
-	if len(prepared) != 0 {
-		if err := prepared[0](); err != nil {
-			return err
-		}
-		if err := ctx.Err(); err != nil {
-			return err
-		}
 	}
 	info, e := root.Lstat(name)
 	if e != nil && !errors.Is(e, os.ErrNotExist) {
@@ -470,20 +401,7 @@ func fileOwnership(account, group string) (int, int, error) {
 	return uid, gid, err
 }
 
-func (a *agent) collectBasicFile(ctx context.Context, root *os.Root, name string, w *agentproto.OperationWork) error {
-	info, e := root.Lstat(name)
-	if e != nil || !info.Mode().IsRegular() {
-		return basicFileError("指定的受管文件不存在或不是普通文件")
-	}
-	file, e := root.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK, 0)
-	if e != nil {
-		return e
-	}
-	defer file.Close()
-	return a.uploadBasicFile(ctx, file, w, make(http.Header), (1<<30)-1)
-}
-
-func (a *agent) uploadBasicFile(ctx context.Context, file *os.File, w *agentproto.OperationWork, headers http.Header, limit int64) error {
+func (a *Runner) uploadBasicFile(ctx context.Context, file *os.File, w *agentproto.OperationWork, headers http.Header, limit int64) error {
 	info, e := file.Stat()
 	if e != nil || !info.Mode().IsRegular() {
 		return basicFileError("源文件类型或大小不支持")
@@ -540,33 +458,11 @@ func (a *agent) uploadBasicFile(ctx context.Context, file *os.File, w *agentprot
 	return errBasicReceiptUnknown
 }
 
-func basicCheck(ctx context.Context, name string) (string, error) {
-	var command *exec.Cmd
-	switch name {
-	case "hostname":
-		return os.Hostname()
-	case "uptime":
-		command = exec.CommandContext(ctx, transport.SystemProgram("uptime"))
-	case "uname -m":
-		command = exec.CommandContext(ctx, transport.SystemProgram("uname"), "-m")
-	case "uname -s":
-		command = exec.CommandContext(ctx, transport.SystemProgram("uname"), "-s")
-	default:
-		return "", basicFileError("节点未登记该检查")
-	}
-	command.Env = []string{"LC_ALL=C", "PATH=/usr/bin:/bin"}
-	data, e := command.Output()
-	if e != nil {
-		return "", basicFileError("节点检查未成功退出")
-	}
-	return strings.TrimSpace(string(data)), nil
-}
-
 // receiveStageArtifact handles B02 Step 2 delivery artifact staging:
 // - Validates relative destination inside StageRoot (default /var/lib/hiops/stage);
 // - Skips HTTP download completely if target file already exists with matching SHA-256 (idempotent);
 // - Otherwise streams from GET /operations/{id}/file in O(1) RAM, verifies SHA-256, and atomically renames.
-func (a *agent) receiveStageArtifact(ctx context.Context, w *agentproto.OperationWork) agentproto.OperationResult {
+func (a *Runner) receiveStageArtifact(ctx context.Context, w *agentproto.OperationWork) agentproto.OperationResult {
 	var out agentproto.OperationResult
 	if w.StageArtifact == nil || len(w.SHA256) != 64 || w.Size < 0 || w.Size > (1<<30)-1 {
 		out.Message = "制品下发元数据无效"

@@ -182,9 +182,9 @@ func localInterfaces() []HostInterface {
 	return out
 }
 
-func LocalMemory(proc fs.FS) int64          { return localMemory(proc) }
-func LocalProcesses(proc fs.FS) []string    { return localProcesses(proc) }
-func LocalAccounts(etc fs.FS) []HostAccount { return localAccounts(etc) }
+func LocalMemoryForTest(proc fs.FS) int64          { return localMemory(proc) }
+func LocalProcessesForTest(proc fs.FS) []string    { return localProcesses(proc) }
+func LocalAccountsForTest(etc fs.FS) []HostAccount { return localAccounts(etc) }
 
 func localMemory(proc fs.FS) int64 {
 	file, err := proc.Open("meminfo")

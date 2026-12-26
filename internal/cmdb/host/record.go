@@ -38,11 +38,6 @@ func otherHost(ctx context.Context, q catalog.Reader, app, name, address, self s
 	return catalog.First(ctx, q, p)
 }
 
-// SaveManagedHost 登记一台主机，用在组件安装这类没有环境编号的地方。
-func SaveManagedHost(ctx context.Context, tx *sql.Tx, app, actor string, in catalog.Doc) (catalog.Doc, error) {
-	return SaveManagedHostWithSource(ctx, tx, app, app, actor, in, catalog.FieldSourceManual)
-}
-
 // SaveManagedHostWithSource 登记一台主机：查重、统一基础数据、按区域规则归类，再保存。
 // 调用方要先拿资产目录的锁，查重才算数。
 func SaveManagedHostWithSource(ctx context.Context, tx *sql.Tx, project, app, actor string, in catalog.Doc, source string) (catalog.Doc, error) {
@@ -96,31 +91,4 @@ func normalize(ctx context.Context, tx *sql.Tx, app string, host catalog.Doc) er
 var fixedFields = []string{
 	"id", "appid", "host_innerip", "created_by", "created_date", "last_updated_by", "last_updated_date",
 	catalog.FieldSourcesKey, "revision", "channel_type", "lifecycle_status", "retired_at", "retired_by", "retire_reason",
-}
-
-// UpdateManagedHost 按安装结果更新一台主机，change 里没写或者是 nil 的字段不动。
-func UpdateManagedHost(ctx context.Context, tx *sql.Tx, app, actor string, change catalog.Doc) (catalog.Doc, error) {
-	host, err := HostRecord(ctx, tx, app, change.Str("id"))
-	if err != nil {
-		return nil, err
-	}
-	if host == nil {
-		return nil, catalog.Invalid(missingHost)
-	}
-	if address := change.Str("host_innerip"); address != "" && address != host.Str("host_innerip") {
-		return nil, catalog.Invalid("主机 IP 地址不能修改")
-	}
-	var keys []string
-	for key, value := range change {
-		if value != nil && !slices.Contains(fixedFields, key) {
-			host[key] = value
-			keys = append(keys, key)
-		}
-	}
-	catalog.RecordHostFieldSources(host, keys, catalog.FieldSourceManual, time.Now().UTC())
-	if err = normalize(ctx, tx, app, host); err != nil {
-		return nil, err
-	}
-	catalog.AssetChanges(host, actor, false)
-	return host, catalog.Persist(ctx, tx, catalog.HostKind, host, true)
 }

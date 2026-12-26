@@ -3,7 +3,6 @@ export const apiMsg = {
   common: {
     edit: '编辑',
     delete: '删除',
-    detail: '查看',
     save: '保存',
     create: '创建',
     enabled: '已启用',
@@ -88,7 +87,6 @@ export const apiMsg = {
     backList: '接口列表',
     tabs: { overview: '概览', auth: '授权', monitor: '监控', test: '测试' },
     facts: {
-      method: '请求方法',
       upstream: '上游服务',
       path: '请求路径',
       router: '关联路由',
@@ -105,10 +103,8 @@ export const apiMsg = {
     },
     auth: {
       needAuthorize: '开启调用授权',
-      needAuthorizeHint: '开启后仅下方授权的应用可调用该接口；关闭时本环境成员可直接调用。',
       apps: '已授权应用',
       appsPlaceholder: '选择允许调用该接口的应用',
-      noApps: '当前环境尚未配置应用，可在系统管理 › 环境管理 › 应用中维护。',
       save: '保存授权',
       saved: '接口授权已更新',
     },
@@ -227,7 +223,6 @@ export const apiMsg = {
       status: '状态码',
       elapsed: '耗时',
       outcome: '结果',
-      actions: '操作',
     },
     emptyTitle: '近 7 天没有调用记录',
     emptyDesc:

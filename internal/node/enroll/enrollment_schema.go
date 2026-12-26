@@ -1,6 +1,6 @@
 package enroll
 
-const nodeEnrollmentSchema = `
+const NodeEnrollmentSchema = `
 CREATE TABLE relay_node_enrollments (
  id text PRIMARY KEY,
  project_id text NOT NULL REFERENCES projects(id),

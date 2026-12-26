@@ -1,16 +1,15 @@
-// 列表状态（DESIGN.md「地址」「工具栏与筛选」「分页」）：关键字、筛选、排序、页码写在查询串里，刷新和分享都能还原。
-// ?q=&status=&sort=-createdAt&page=2&pageSize=20；按时间增长的列表用游标 ?before=。
+// 列表状态（DESIGN.md「地址」「工具栏与筛选」「分页」）：关键字、筛选、页码写在查询串里，刷新和分享都能还原。
+// ?q=&status=&page=2&pageSize=20；按时间增长的列表用游标 ?before=。
 import { useCallback, useMemo, useState } from 'react'
 import { useSearchParams } from '@/lib/router'
 
 export const PAGE_SIZES = [10, 20, 50, 100] as const
+const DEFAULT_PAGE_SIZE = 20
 
 export interface ListState {
   q: string
   page: number
   pageSize: number
-  /** 排序：字段名，降序前面加 - */
-  sort: string
   before: string
   filters: Record<string, string>
 }
@@ -19,7 +18,6 @@ export interface ListStateApi extends ListState {
   setQ: (q: string) => void
   setFilter: (key: string, value: string | undefined | null) => void
   setPage: (page: number, pageSize?: number) => void
-  setSort: (sort: string) => void
   setBefore: (cursor: string | undefined) => void
   reset: () => void
   /** 是否有任何筛选条件生效（决定“重置”是否出现、空态显示“未找到匹配的…”） */
@@ -31,35 +29,29 @@ export interface ListStateApi extends ListState {
 export function useListState(
   opts: {
     filterKeys?: string[]
-    defaultPageSize?: number
-    defaultSort?: string
-    prefix?: string
   } = {},
 ): ListStateApi {
   const [sp, setSp] = useSearchParams()
-  const pfx = opts.prefix ?? ''
   const keys = opts.filterKeys ?? []
   const keysSig = keys.join(',')
-  const k = (name: string) => pfx + name
 
   const state: ListState = useMemo(() => {
     const filters: Record<string, string> = {}
     for (const f of keys) {
-      const v = sp.get(k(f))
+      const v = sp.get(f)
       if (v) filters[f] = v
     }
-    const page = Math.max(1, Number(sp.get(k('page'))) || 1)
-    const ps = Number(sp.get(k('pageSize')))
+    const page = Math.max(1, Number(sp.get('page')) || 1)
+    const ps = Number(sp.get('pageSize'))
     return {
-      q: sp.get(k('q')) ?? '',
+      q: sp.get('q') ?? '',
       page,
-      pageSize: (PAGE_SIZES as readonly number[]).includes(ps) ? ps : (opts.defaultPageSize ?? 20),
-      sort: sp.get(k('sort')) ?? opts.defaultSort ?? '',
-      before: sp.get(k('before')) ?? '',
+      pageSize: (PAGE_SIZES as readonly number[]).includes(ps) ? ps : DEFAULT_PAGE_SIZE,
+      before: sp.get('before') ?? '',
       filters,
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sp, keysSig, pfx, opts.defaultPageSize, opts.defaultSort])
+  }, [sp, keysSig])
 
   const update = useCallback(
     (fn: (p: URLSearchParams) => void) => {
@@ -84,35 +76,26 @@ export function useListState(
     ...state,
     setQ: (q) =>
       update((p) => {
-        setOrDelete(p, k('q'), q.trim())
-        p.delete(k('page'))
-        p.delete(k('before'))
+        setOrDelete(p, 'q', q.trim())
+        p.delete('page')
+        p.delete('before')
       }),
     setFilter: (key, value) =>
       update((p) => {
-        setOrDelete(p, k(key), value ?? '')
-        p.delete(k('page'))
-        p.delete(k('before'))
+        setOrDelete(p, key, value ?? '')
+        p.delete('page')
+        p.delete('before')
       }),
     setPage: (page, pageSize) =>
       update((p) => {
-        setOrDelete(p, k('page'), page > 1 ? String(page) : '')
+        setOrDelete(p, 'page', page > 1 ? String(page) : '')
         if (pageSize !== undefined)
-          setOrDelete(
-            p,
-            k('pageSize'),
-            pageSize !== (opts.defaultPageSize ?? 20) ? String(pageSize) : '',
-          )
+          setOrDelete(p, 'pageSize', pageSize !== DEFAULT_PAGE_SIZE ? String(pageSize) : '')
       }),
-    setSort: (sort) =>
-      update((p) => {
-        setOrDelete(p, k('sort'), sort && sort !== opts.defaultSort ? sort : '')
-        p.delete(k('page'))
-      }),
-    setBefore: (cursor) => update((p) => setOrDelete(p, k('before'), cursor ?? '')),
+    setBefore: (cursor) => update((p) => setOrDelete(p, 'before', cursor ?? '')),
     reset: () =>
       update((p) => {
-        for (const f of [...keys, 'q', 'page', 'before']) p.delete(k(f))
+        for (const f of [...keys, 'q', 'page', 'before']) p.delete(f)
       }),
     filtered: !!state.q || Object.keys(state.filters).length > 0,
     query: {
@@ -120,7 +103,6 @@ export function useListState(
       ...(state.q ? { q: state.q } : {}),
       page: state.page,
       pageSize: state.pageSize,
-      ...(state.sort ? { sort: state.sort } : {}),
     },
   }
   return api

@@ -18,7 +18,6 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/lib/pq"
 	"hiops/internal/audit"
 	"hiops/internal/execution"
 	"hiops/internal/httpx"
@@ -27,6 +26,8 @@ import (
 	"hiops/internal/openapi"
 	"hiops/internal/ops/collect"
 	"hiops/internal/store"
+
+	"github.com/lib/pq"
 )
 
 func init() {

@@ -572,21 +572,6 @@ func queryUnifiedHistory(ctx context.Context, tx *sql.Tx, statusFilter string, l
 	return out, nil
 }
 
-func countUnifiedHistory(ctx context.Context, tx *sql.Tx, statusFilter string) (int64, error) {
-	var total int64
-	err := tx.QueryRowContext(ctx, `SELECT count(*) FROM (
- SELECT 'success' AS legacy_status
- FROM upgrade_platform_installs i
- WHERE NOT i.hidden
-  AND NOT EXISTS(SELECT 1 FROM upgrade_records u WHERE u.installation_id = i.id)
- UNION ALL
- SELECT CASE WHEN u.status IN ('waiting','queued') THEN 'running' ELSE u.status END AS legacy_status
- FROM upgrade_records u
- WHERE `+visibleUpgrade+`
-) history WHERE ($1 = '' OR legacy_status = $1)`, statusFilter).Scan(&total)
-	return total, err
-}
-
 func loadLatestPlatformInstall(ctx context.Context, tx *sql.Tx, currentSchema int, runningVersion, runningDigest string) (resolvedHistoryRecord, bool, error) {
 	var raw rawHistoryRow
 	raw.RowKind = RecordKindInstallation

@@ -39,20 +39,20 @@ func TestEnrollmentProtectsTicketAndLocalBinding(t *testing.T) {
 	if err := os.WriteFile(file, body, 0600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := enroll.ReadTicketReader(file, nil, false); err != nil {
+	if _, err := enroll.ReadTicketForTest(file, nil, false); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Chmod(file, 0644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := enroll.ReadTicketReader(file, nil, false); err == nil {
+	if _, err := enroll.ReadTicketForTest(file, nil, false); err == nil {
 		t.Fatal("read shared token file")
 	}
 	link := filepath.Join(dir, "ticket-link")
 	if err := os.Symlink(file, link); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := enroll.ReadTicketReader(link, nil, false); err == nil {
+	if _, err := enroll.ReadTicketForTest(link, nil, false); err == nil {
 		t.Fatal("followed token symlink")
 	}
 	for _, host := range []string{"https://actor@site.invalid", "https://site.invalid?q=1", "https://site.invalid/path", "http://192.0.2.11", "https://site.invalid/#", "file:///tmp/credential"} {
@@ -69,7 +69,7 @@ func TestEnrollmentProtectsTicketAndLocalBinding(t *testing.T) {
 	if err := enroll.VerifyHost(tkt.Name, tkt.Address); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := enroll.ReadTicketReader("-", strings.NewReader(string(body)+string(body)), false); err == nil {
+	if _, err := enroll.ReadTicketForTest("-", strings.NewReader(string(body)+string(body)), false); err == nil {
 		t.Fatal("accepted two ticket objects")
 	}
 }
@@ -252,7 +252,7 @@ func TestExistingEnrolledNodeUsesHostLocalPaths(t *testing.T) {
 		!strings.Contains(string(unit), "--enrollment-state "+enroll.UnitArg(customState)) {
 		t.Fatalf("unexpected systemd unit contents:\n%s", string(unit))
 	}
-	if got := provision.NewSupervisor(provision.SupervisorOptions{}).BinaryName(); got != "hiops-agent" {
+	if got := provision.NewSupervisorForTest(provision.SupervisorOptions{}).BinaryName(); got != "hiops-agent" {
 		t.Fatalf("unexpected supervisor binary name: %q", got)
 	}
 	customRoot := filepath.Join(t.TempDir(), "existing-release-root")

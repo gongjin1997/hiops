@@ -14,22 +14,6 @@ var DefaultSensitiveLogWords = []string{
 	"authorization", "cookie", "accessKeyid", "accessKey", "secretAccessKey", "APIC_JWT",
 }
 
-// ParseSensitiveLogWords parses a comma-separated sensitive keyword list,
-// falling back to DefaultSensitiveLogWords when empty.
-func ParseSensitiveLogWords(raw string) []string {
-	parts := strings.Split(raw, ",")
-	words := make([]string, 0, len(parts))
-	for _, p := range parts {
-		if v := strings.TrimSpace(p); v != "" {
-			words = append(words, v)
-		}
-	}
-	if len(words) == 0 {
-		return append([]string(nil), DefaultSensitiveLogWords...)
-	}
-	return words
-}
-
 // SensitiveLogRedactor masks values associated with sensitive keywords to
 // "******", matching legacy SensitiveLogDataConverter behavior across JSON,
 // escaped JSON, header, and key=value log lines.
@@ -113,8 +97,8 @@ func SetSensitiveLogWords(words []string) {
 	sensitiveRedactorMu.Unlock()
 }
 
-// CurrentSensitiveLogWords returns a copy of the active sensitive log keywords.
-func CurrentSensitiveLogWords() []string {
+// CurrentSensitiveLogWordsForTest returns a copy of the active sensitive log keywords.
+func CurrentSensitiveLogWordsForTest() []string {
 	sensitiveRedactorMu.RLock()
 	defer sensitiveRedactorMu.RUnlock()
 	return append([]string(nil), defaultSensitiveWords...)
@@ -137,9 +121,9 @@ type sensitiveLogWriter struct {
 	live     bool
 }
 
-// NewSensitiveLogWriter wraps dst so every log line written through standard
+// NewSensitiveLogWriterForTest wraps dst so every log line written through standard
 // Go log.SetOutput has sensitive values replaced by "******".
-func NewSensitiveLogWriter(dst io.Writer, words []string) io.Writer {
+func NewSensitiveLogWriterForTest(dst io.Writer, words []string) io.Writer {
 	return &sensitiveLogWriter{dst: dst, redactor: NewSensitiveLogRedactor(words)}
 }
 

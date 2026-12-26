@@ -217,8 +217,8 @@ func (q projectFilter) cursor(id string, at time.Time) string {
 	return httpx.EncodeCursor(projectCursor{ID: id, At: at, Scope: store.TokenDigest(string(raw))})
 }
 
-// ListProjects retains the first-page contract for existing Go callers.
-func (s *Service) ListProjects(ctx context.Context, envID, query, scenario, status string, limit int) ([]Project, error) {
+// ListProjectsForTest retains the first-page contract for existing Go callers.
+func (s *Service) ListProjectsForTest(ctx context.Context, envID, query, scenario, status string, limit int) ([]Project, error) {
 	q := projectFilter{env: envID, search: strings.TrimSpace(query), scenario: strings.TrimSpace(scenario), status: strings.TrimSpace(status)}
 	page, err := s.listProjects(ctx, q, projectCursor{}, limit)
 	return page.Items, err

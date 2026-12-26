@@ -15,36 +15,10 @@ import (
 	"hiops/internal/agent/transport"
 )
 
-const (
-	ActivationUnconfirmed = activationUnconfirmed
-	SoftwareElasticTar    = softwareElasticTar
-	SoftwareExecutable    = softwareExecutable
-)
-
-var (
-	ErrSoftwarePolicy = errSoftwarePolicy
-	ErrSoftwareTree   = errSoftwareTree
-)
-
-type (
-	Manager               = agent
-	Manifest              = manifest
-	ServiceKey            = serviceKey
-	ServicePolicy         = servicePolicy
-	UnitController        = unitController
-	SystemdController     = systemdController
-	InstalledUnitState    = installedUnitState
-	SoftwarePackagePolicy = softwarePackagePolicy
-	ElasticPackage        = elasticPackage
-	ActivationResult      = activationResult
-	ActivationReceipt     = activationReceipt
-	ActivationJournal     = activationJournal
-)
-
-type agent struct {
+type Manager struct {
 	*transport.Client
-	Services            map[serviceKey]servicePolicy
-	Units               unitController
+	Services            map[ServiceKey]ServicePolicy
+	Units               UnitController
 	Health              *http.Client
 	ActivationHeartbeat time.Duration
 
@@ -66,7 +40,7 @@ const policyRecheck = 10 * time.Second
 // Policies returns the current service policies. When the services file has
 // changed since it was last read, it is read again; a file that no longer
 // parses leaves the previous policies in force, as a restart would refuse it.
-func (a *agent) Policies() map[serviceKey]servicePolicy {
+func (a *Manager) Policies() map[ServiceKey]ServicePolicy {
 	if a.servicesFile == "" {
 		return a.Services
 	}
@@ -112,7 +86,7 @@ func NewManager(client *transport.Client, servicesFile string) (*Manager, error)
 	if err != nil {
 		return nil, err
 	}
-	return &agent{
+	return &Manager{
 		Client:        client,
 		Services:      services,
 		Units:         units,
@@ -127,7 +101,7 @@ func NewManagerForTest(opts transport.Options, base string, httpClient *http.Cli
 	if health == nil {
 		health = LocalHealthClient()
 	}
-	return &agent{
+	return &Manager{
 		Client:   &transport.Client{Base: base, Opts: opts, HTTP: httpClient},
 		Services: services,
 		Units:    units,
@@ -137,17 +111,17 @@ func NewManagerForTest(opts transport.Options, base string, httpClient *http.Cli
 
 // WatchServicesFileForTest makes a test manager read path again when it
 // changes, and makes the next read look at the file at once.
-func (a *agent) WatchServicesFileForTest(path string) {
+func (a *Manager) WatchServicesFileForTest(path string) {
 	a.policyMu.Lock()
 	a.servicesFile, a.policyChecked = path, time.Time{}
 	a.policyMu.Unlock()
 }
 
-func NewSystemdController(scope string, run func(context.Context, ...string) ([]byte, error)) SystemdController {
-	return systemdController{scope: scope, run: run}
+func NewSystemdControllerForTest(scope string, run func(context.Context, ...string) ([]byte, error)) SystemdController {
+	return SystemdController{scope: scope, run: run}
 }
 
-func (a *agent) Handle(ctx context.Context, w *transport.Work) {
+func (a *Manager) Handle(ctx context.Context, w *transport.Work) {
 	if err := ValidateWork(w); err != nil {
 		if transport.SafeComponent(w.TaskID, 128) && len(w.LeaseToken) == 64 {
 			a.Terminal(ctx, w, "failed", 0, "节点拒绝格式无效的任务")
@@ -159,7 +133,7 @@ func (a *agent) Handle(ctx context.Context, w *transport.Work) {
 		a.Terminal(ctx, w, "failed", 0, "本地安装状态无法验证")
 		return
 	}
-	policy, activeService := a.Policies()[serviceKey{w.Application, w.Environment}]
+	policy, activeService := a.Policies()[ServiceKey{w.Application, w.Environment}]
 	if a.ReflectActivation(ctx, w, current) {
 		return
 	}

@@ -74,7 +74,7 @@ func TestSubstringAndCamelCaseWholeWordMatches(t *testing.T) {
 		if sample.kind == "s" {
 			// Substring rules must match inside longer tokens and case-insensitively.
 			line := "prefix" + strings.ToUpper(sample.literal) + "suffix"
-			hits := checker.ScanContent("pkg/example.go", []byte(line), rules)
+			hits := checker.ScanContentForTest("pkg/example.go", []byte(line), rules)
 			found := false
 			for _, h := range hits {
 				if h.RuleID == sample.id && h.Line == 1 {
@@ -102,7 +102,7 @@ func TestSubstringAndCamelCaseWholeWordMatches(t *testing.T) {
 			"node_" + sample.literal + "_url",
 		}
 		for _, v := range variants {
-			hits := checker.ScanContent("pkg/example.go", []byte(v), rules)
+			hits := checker.ScanContentForTest("pkg/example.go", []byte(v), rules)
 			found := false
 			for _, h := range hits {
 				if h.RuleID == sample.id && h.Line == 1 {
@@ -136,7 +136,7 @@ func TestNoFalsePositivesOnCommonIdentifiersAndHexConstants(t *testing.T) {
 		"func splitExamples() { _ = XYZTarget; _ = abcConfig; _ = jobs; _ = apiGroup }",
 	}
 	content := strings.Join(safeLines, "\n") + "\n"
-	hits := checker.ScanContent("internal/sample/clean.go", []byte(content), rules)
+	hits := checker.ScanContentForTest("internal/sample/clean.go", []byte(content), rules)
 	if len(hits) > 0 {
 		for _, h := range hits {
 			t.Errorf("unexpected false positive: %s (line text: %s)", checker.FormatHit(h), safeLines[h.Line-1])
@@ -177,7 +177,7 @@ func TestBinaryFilesSkippedByContent(t *testing.T) {
 	if !checker.IsBinary(pngLike) {
 		t.Fatal("expected PNG-like bytes to be detected as binary")
 	}
-	if hits := checker.ScanContent("docs/fake.txt", pngLike, rules); len(hits) != 0 {
+	if hits := checker.ScanContentForTest("docs/fake.txt", pngLike, rules); len(hits) != 0 {
 		t.Fatalf("expected binary content to be skipped, got %d hits", len(hits))
 	}
 
@@ -186,7 +186,7 @@ func TestBinaryFilesSkippedByContent(t *testing.T) {
 	if !checker.IsBinary(invalidUTF8) {
 		t.Fatal("expected invalid UTF-8 bytes to be detected as binary")
 	}
-	if hits := checker.ScanContent("docs/raw.dat", invalidUTF8, rules); len(hits) != 0 {
+	if hits := checker.ScanContentForTest("docs/raw.dat", invalidUTF8, rules); len(hits) != 0 {
 		t.Fatalf("expected invalid UTF-8 binary content to be skipped, got %d hits", len(hits))
 	}
 
@@ -195,7 +195,7 @@ func TestBinaryFilesSkippedByContent(t *testing.T) {
 	if checker.IsBinary(text) {
 		t.Fatal("expected valid UTF-8 text not to be binary")
 	}
-	if hits := checker.ScanContent("docs/plain.txt", text, rules); len(hits) == 0 {
+	if hits := checker.ScanContentForTest("docs/plain.txt", text, rules); len(hits) == 0 {
 		t.Fatal("expected valid UTF-8 text containing decoded sample to trigger hit")
 	}
 }
@@ -214,7 +214,7 @@ func TestCheckerOwnSourceHasZeroHits(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if hits := checker.ScanContent("tools/forbiddenterms/"+e.Name(), data, rules); len(hits) > 0 {
+		if hits := checker.ScanContentForTest("tools/forbiddenterms/"+e.Name(), data, rules); len(hits) > 0 {
 			t.Fatalf("checker source %s has forbidden term hit: %s", e.Name(), checker.FormatHit(hits[0]))
 		}
 	}

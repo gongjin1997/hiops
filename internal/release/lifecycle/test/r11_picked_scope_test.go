@@ -283,7 +283,7 @@ func TestReleaseR11PickedScopeRetryAndRollbackPostgres(t *testing.T) {
 	}
 	// Direct Go DeriveReleaseTransaction with whitespace must ALSO reject with 422 and zero writes.
 	beforeGo := snapshotCounts(t)
-	_, _, goErr := srv.ReleaseService().DeriveReleaseTransaction(t.Context(), "main", relMixed.ID, "initial-admin", "retry", "idem-go-blank", "  ")
+	_, _, goErr := srv.ReleaseService().DeriveReleaseTransactionForTest(t.Context(), "main", relMixed.ID, "initial-admin", "retry", "idem-go-blank", "  ")
 	var relErr *httpx.ReleaseError
 	if !errors.As(goErr, &relErr) || relErr.Status != http.StatusUnprocessableEntity {
 		t.Fatalf("direct Go blank nodeIds err=%v want 422", goErr)

@@ -62,7 +62,7 @@ func TestDeriveReleaseUsesCurrentTargetsAndOriginalLimitsPostgres(t *testing.T) 
 	for _, tc := range []struct{ action, source, version string }{{"retry", "failed", "2"}, {"rollback", "current", "1"}} {
 		t.Run(tc.action, func(t *testing.T) {
 			derive := func(key string, nodes ...string) (string, bool, error) {
-				return svc.DeriveReleaseTransaction(ctx, "main", tc.source, "initial-admin", tc.action, tc.action+key, nodes...)
+				return svc.DeriveReleaseTransactionForTest(ctx, "main", tc.source, "initial-admin", tc.action, tc.action+key, nodes...)
 			}
 			_, _, err := derive("-blocked", "disabled", "retired")
 			var re *httpx.ReleaseError

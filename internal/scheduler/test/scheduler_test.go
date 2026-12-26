@@ -262,7 +262,7 @@ func TestLeaseRenewalExpiredTakeoverFencingAndExternalReconcile(t *testing.T) {
 		Scan(&st, &ref, &lastErr); err != nil {
 		t.Fatal(err)
 	}
-	if st != scheduler.StateReconcile || ref != fmt.Sprintf("ext-req-%d", extID) {
+	if st != "reconcile" || ref != fmt.Sprintf("ext-req-%d", extID) {
 		t.Fatalf("ext task state=%q ref=%q err=%q; want reconcile with preserved ref", st, ref, lastErr)
 	}
 
@@ -283,7 +283,7 @@ func TestLeaseRenewalExpiredTakeoverFencingAndExternalReconcile(t *testing.T) {
 	if err := finishTask(ctx, db, retryQuiet, "live-worker"); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.QueryRow(`SELECT state FROM scheduler_tasks WHERE id=$1`, quietID).Scan(&st); err != nil || st != scheduler.StateDone {
+	if err := db.QueryRow(`SELECT state FROM scheduler_tasks WHERE id=$1`, quietID).Scan(&st); err != nil || st != "done" {
 		t.Fatalf("quiet task state=%q err=%v, want done", st, err)
 	}
 }
@@ -296,16 +296,10 @@ func TestQueryStatusAndCleanupDoneTasks(t *testing.T) {
 	k2 := scheduler.Kind{Name: "beta.sync", PollInterval: 10 * time.Second, Lease: 30 * time.Second, PerEnv: 1}
 
 	// Enqueue one overdue task, one failed task, one done task backdated.
-	if _, _, err := scheduler.Enqueue(ctx, db, scheduler.EnqueueInput{
-		Kind:     k1.Name,
-		Env:      "main",
-		RunAfter: time.Now().Add(-3 * time.Second),
-	}); err != nil {
+	if _, _, err := scheduler.Enqueue(ctx, db, scheduler.EnqueueInput{Kind: k1.Name, Env: "main"}); err != nil {
 		t.Fatal(err)
 	}
-	failID, _, err := scheduler.Enqueue(ctx, db, scheduler.EnqueueInput{
-		Kind: k1.Name, Env: "main", MaxAttempts: 1,
-	})
+	failID, _, err := scheduler.Enqueue(ctx, db, scheduler.EnqueueInput{Kind: k1.Name, Env: "main"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -363,7 +357,7 @@ func TestQueryStatusAndCleanupDoneTasks(t *testing.T) {
 // TestSchedulerPanicIsolationAndMaxAttemptsPostgres verifies Issue 20b & Issue 27d:
 //   - Handler panics are recovered and logged without exiting the process.
 //   - Sibling environments/tasks continue executing normally.
-//   - Per-object tasks stop being claimed once they hit DefaultMaxAttempts/MaxAttempts
+//   - Per-object tasks stop being claimed once they hit MaxAttempts
 //     and appear as failed in QueryStatus.
 //   - Crashed tasks whose lease expired at max attempts transition to failed instead of reclaiming.
 func TestSchedulerPanicIsolationAndMaxAttemptsPostgres(t *testing.T) {
@@ -371,12 +365,12 @@ func TestSchedulerPanicIsolationAndMaxAttemptsPostgres(t *testing.T) {
 	db := setupSchedulerDB(t)
 
 	k := scheduler.Kind{
-		Name:               "test.panic_isolated",
-		PollInterval:       20 * time.Millisecond,
-		Lease:              2 * time.Second,
-		PerEnv:             1,
-		Workers:            1,
-		DefaultMaxAttempts: 3,
+		Name:         "test.panic_isolated",
+		PollInterval: 20 * time.Millisecond,
+		Lease:        2 * time.Second,
+		PerEnv:       1,
+		Workers:      1,
+		MaxAttempts:  3,
 	}
 	r := scheduler.NewRunner(db, "panic-runner")
 	var badAttempts, goodAttempts atomic.Int32
@@ -408,14 +402,14 @@ func TestSchedulerPanicIsolationAndMaxAttemptsPostgres(t *testing.T) {
 		if _, err := db.ExecContext(ctx, `UPDATE scheduler_tasks SET run_after=clock_timestamp()-interval '1 second' WHERE state='queued'`); err != nil {
 			t.Fatal(err)
 		}
-		_, _ = r.ProcessKindOnce(ctx, k.Name)
+		_, _ = r.ProcessKindOnceForTest(ctx, k.Name)
 	}
 
 	if goodAttempts.Load() != 1 {
 		t.Fatalf("expected healthy env-good task to succeed once despite sibling panic, got %d", goodAttempts.Load())
 	}
 	if badAttempts.Load() != 3 {
-		t.Fatalf("expected panicking env-bad task to stop at DefaultMaxAttempts=3, got %d", badAttempts.Load())
+		t.Fatalf("expected panicking env-bad task to stop at MaxAttempts=3, got %d", badAttempts.Load())
 	}
 
 	var goodState, badState, badErr string
@@ -436,11 +430,11 @@ func TestSchedulerPanicIsolationAndMaxAttemptsPostgres(t *testing.T) {
 	}
 
 	// Crashed task at attempts == max_attempts with expired lease transitions to failed on Claim.
-	crashedID, _, err := scheduler.Enqueue(ctx, db, scheduler.EnqueueInput{Kind: k.Name, Env: "env-crash", DedupeKey: "crash-1", MaxAttempts: 2})
+	crashedID, _, err := scheduler.Enqueue(ctx, db, scheduler.EnqueueInput{Kind: k.Name, Env: "env-crash", DedupeKey: "crash-1"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.ExecContext(ctx, `UPDATE scheduler_tasks SET state='running', attempts=2, lease_owner='dead', lease_until=clock_timestamp()-interval '5 seconds' WHERE id=$1`, crashedID); err != nil {
+	if _, err := db.ExecContext(ctx, `UPDATE scheduler_tasks SET state='running', attempts=3, lease_owner='dead', lease_until=clock_timestamp()-interval '5 seconds' WHERE id=$1`, crashedID); err != nil {
 		t.Fatal(err)
 	}
 	reclaimed, err := scheduler.Claim(ctx, db, k, "sweeper")
@@ -479,9 +473,9 @@ func TestEnvPollerPrunesOlderDoneRows(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	processed, err := r.DrainKind(ctx, "test.poller", 10)
+	processed, err := r.DrainKindForTest(ctx, "test.poller", 10)
 	if err != nil {
-		t.Fatalf("DrainKind failed: %v", err)
+		t.Fatalf("DrainKindForTest failed: %v", err)
 	}
 	if processed != 5 || runs.Load() != 5 {
 		t.Fatalf("expected 5 poll executions, got processed=%d runs=%d", processed, runs.Load())
@@ -556,7 +550,10 @@ func TestIdleWorkersWakeOnNewWorkNotice(t *testing.T) {
 
 	// A queued task made due early is announced with Notify.
 	time.Sleep(2 * time.Second)
-	if _, _, err := scheduler.Enqueue(ctx, db, scheduler.EnqueueInput{Kind: "sample.notify", RunAfter: time.Now().Add(time.Hour)}); err != nil {
+	if _, _, err := scheduler.Enqueue(ctx, db, scheduler.EnqueueInput{Kind: "sample.later"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, `UPDATE scheduler_tasks SET kind='sample.notify', run_after=clock_timestamp()+interval '1 hour' WHERE kind='sample.later'`); err != nil {
 		t.Fatal(err)
 	}
 	time.Sleep(100 * time.Millisecond)
@@ -564,7 +561,7 @@ func TestIdleWorkersWakeOnNewWorkNotice(t *testing.T) {
 	if _, err := db.ExecContext(ctx, `UPDATE scheduler_tasks SET run_after=clock_timestamp() WHERE kind='sample.notify' AND state='queued'`); err != nil {
 		t.Fatal(err)
 	}
-	if err := scheduler.Notify(ctx, db, "sample.notify"); err != nil {
+	if _, err := db.ExecContext(ctx, `SELECT pg_notify($1, $2)`, scheduler.NotifyChannel, "sample.notify"); err != nil {
 		t.Fatal(err)
 	}
 	select {

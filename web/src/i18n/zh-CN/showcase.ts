@@ -1,6 +1,5 @@
 // 组件总览页（/console/components）的文案
 export const showcase = {
-  title: '组件总览',
   intro: '页面用到的公共组件和它们的各种状态。改组件以后在这里看一遍浅色和深色。',
   sections: {
     color: '颜色',
@@ -47,7 +46,6 @@ export const showcase = {
     name: '工程名称',
     namePlaceholder: '例如 门户升级',
     product: '产品',
-    hosts: '主机',
     count: '并发数',
     countUnit: '台',
     start: '计划时间',
@@ -104,7 +102,6 @@ export const showcase = {
     sub: '比昨天多 1 台',
     online: '在线',
     offline: '离线',
-    unknown: '状态未知',
     toneNote: '点表示状态，颜色表示种类，两件事分开看。',
     node: '业务节点',
     module: '交易网关',

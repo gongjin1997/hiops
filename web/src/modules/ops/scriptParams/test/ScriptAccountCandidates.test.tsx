@@ -38,7 +38,6 @@ const baseScript = {
   grade: 'ordinary',
   status: 'approved',
   paramRules: {} as Record<string, string>,
-  outputs: [] as string[],
   executeUser: 'bound_user',
 }
 

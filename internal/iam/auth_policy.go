@@ -91,12 +91,6 @@ type PasswordStatus struct {
 	MFAEnrollmentRequired bool `json:"mfaEnrollmentRequired"`
 }
 
-// ValidPasswordPolicy enforces 方案 7.2: at least 12 characters (up to 128),
-// containing at least 3 of 4 character classes (uppercase, lowercase, digit, symbol/other).
-func ValidPasswordPolicy(v string) bool {
-	return password.ValidPolicy(v)
-}
-
 func (s *Service) loadAuthSettingsChecked(ctx context.Context, q AuthzQueryer) (AuthSettings, error) {
 	cfg := defaultAuthSettings()
 	var enf bool

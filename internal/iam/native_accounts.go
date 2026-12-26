@@ -15,7 +15,7 @@ import (
 	"hiops/internal/store"
 )
 
-const nativeAccountsSchema = `
+const NativeAccountsSchema = `
 ALTER TABLE users ADD COLUMN account_status text NOT NULL DEFAULT 'active' CHECK (account_status IN ('active','pending','disabled'));
 CREATE TABLE account_credentials (
   user_id text PRIMARY KEY REFERENCES users(id), digest text NOT NULL UNIQUE,
@@ -28,13 +28,13 @@ CREATE TABLE account_events (
 `
 
 // Historical migration 9 remains part of the installed schema history.
-const ssoSchema = `
+const SSOSchema = `
 CREATE TABLE IF NOT EXISTS oidc_pending(state_hash text PRIMARY KEY,nonce text NOT NULL,verifier text NOT NULL,browser_hash text NOT NULL,expires_at timestamptz NOT NULL);
 CREATE INDEX IF NOT EXISTS oidc_pending_expiry ON oidc_pending(expires_at);
 CREATE TABLE IF NOT EXISTS external_identities(issuer text NOT NULL,subject text NOT NULL,user_id text NOT NULL REFERENCES users(id),PRIMARY KEY(issuer,subject),UNIQUE(issuer,user_id));
 `
 
-const identityDirectorySchema = `
+const IdentityDirectorySchema = `
 DELETE FROM sessions;
 DELETE FROM oidc_pending;
 DELETE FROM legacy_portal_identity_key;
@@ -46,7 +46,7 @@ UPDATE users SET password_hash='disabled',account_status='disabled',is_admin=fal
 DELETE FROM memberships WHERE user_id='demo-user';
 `
 
-type nativeAccount struct {
+type NativeAccount struct {
 	ID             string `json:"id"`
 	Username       string `json:"username"`
 	Name           string `json:"name"`
@@ -79,22 +79,22 @@ type IAMPasswordChangeRequest struct {
 }
 
 // accountCredential is returned once when a temporary password is issued (DESIGN.md「一次性凭证」、页面设计「用户管理」).
-type accountCredential struct {
-	Account           nativeAccount `json:"account"`
+type AccountCredential struct {
+	Account           NativeAccount `json:"account"`
 	TemporaryPassword string        `json:"temporaryPassword" readOnly:"true"`
 	ExpiresAt         time.Time     `json:"expiresAt"`
 }
 
-func readAccount(row interface{ Scan(...any) error }) (v nativeAccount, err error) {
+func readAccount(row interface{ Scan(...any) error }) (v NativeAccount, err error) {
 	v.CredentialType = "local"
 	err = row.Scan(&v.ID, &v.Username, &v.Name, &v.IsAdmin, &v.Status)
 	return
 }
 func (s *Service) RegisterNativeAccounts(m *http.ServeMux) {
 	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/accounts", Response: []accountListView{}, Permission: perm.PermSystemUserRead, Scope: httpx.ScopePlatform, Summary: "查询平台本地用户账号列表"}, s.listNativeAccounts)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: "/accounts", Response: accountCredential{}, Permission: perm.PermSystemUserWrite, Scope: httpx.ScopePlatform, Summary: "创建平台本地用户账号并签发临时密码", Request: IAMAccountCreateRequest{}}, s.createNativeAccount)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "PATCH", Pattern: "/accounts/{account}", Response: nativeAccount{}, Permission: perm.PermSystemUserWrite, Scope: httpx.ScopePlatform, Summary: "更新平台本地用户账号信息或启停状态", Request: IAMAccountUpdateRequest{}}, s.patchNativeAccount)
-	s.registerDeclared(m, httpx.RouteSpec{NoRequestBody: true, Method: "POST", Pattern: "/accounts/{account}/credential", Response: accountCredential{}, Permission: perm.PermSystemUserWrite, Scope: httpx.ScopePlatform, Summary: "重设平台本地用户临时密码"}, s.resetNativeAccount)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: "/accounts", Response: AccountCredential{}, Permission: perm.PermSystemUserWrite, Scope: httpx.ScopePlatform, Summary: "创建平台本地用户账号并签发临时密码", Request: IAMAccountCreateRequest{}}, s.createNativeAccount)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "PATCH", Pattern: "/accounts/{account}", Response: NativeAccount{}, Permission: perm.PermSystemUserWrite, Scope: httpx.ScopePlatform, Summary: "更新平台本地用户账号信息或启停状态", Request: IAMAccountUpdateRequest{}}, s.patchNativeAccount)
+	s.registerDeclared(m, httpx.RouteSpec{NoRequestBody: true, Method: "POST", Pattern: "/accounts/{account}/credential", Response: AccountCredential{}, Permission: perm.PermSystemUserWrite, Scope: httpx.ScopePlatform, Summary: "重设平台本地用户临时密码"}, s.resetNativeAccount)
 }
 func (s *Service) AccountAdmin(w http.ResponseWriter, r *http.Request) (httpx.Actor, bool) {
 	if ac, ok := authorizedFromContext(r.Context()); ok && ac.decision.Allowed && ac.scope == httpx.ScopePlatform {
@@ -147,10 +147,9 @@ func (s *Service) AccountTransaction(r *http.Request, actor httpx.Actor) (*sql.T
 		_, admin, err = LockLocalSession(r, tx, actor.ID, false)
 		if err == nil && !admin {
 			dec, dErr := Evaluate(ctx, tx, AuthzRequest{
-				SubjectType: perm.SubjectUser,
-				SubjectID:   actor.ID,
-				AnyOf:       []string{perm.PermSystemUserWrite, perm.PermSystemEnvironmentWrite},
-				ScopeType:   perm.ScopePlatform,
+				SubjectID: actor.ID,
+				AnyOf:     []string{perm.PermSystemUserWrite, perm.PermSystemEnvironmentWrite},
+				ScopeType: perm.ScopePlatform,
 			})
 			if dErr != nil {
 				err = dErr
@@ -182,7 +181,7 @@ func (s *Service) createNativeAccount(w http.ResponseWriter, r *http.Request) {
 	}
 	var fe httpx.FieldErrors
 	normUser := strings.ToLower(strings.TrimSpace(in.Username))
-	if !usernamePattern.MatchString(normUser) || normUser == "demo" {
+	if !UsernamePattern.MatchString(normUser) || normUser == "demo" {
 		fe.Add("username", "请输入有效的本地账号（2 至 48 位字母、数字或 _.-）")
 	}
 	if !validLabel(strings.TrimSpace(in.Name)) {
@@ -217,19 +216,19 @@ func (s *Service) createNativeAccount(w http.ResponseWriter, r *http.Request) {
 }
 
 // ProvisionLocalAccount inserts a local account and issues its first temporary password.
-func ProvisionLocalAccount(ctx context.Context, tx *sql.Tx, actor, username, name string, isAdmin bool) (accountCredential, error) {
+func ProvisionLocalAccount(ctx context.Context, tx *sql.Tx, actor, username, name string, isAdmin bool) (AccountCredential, error) {
 	username = strings.ToLower(strings.TrimSpace(username))
 	name = strings.TrimSpace(name)
-	if !usernamePattern.MatchString(username) || !validLabel(name) || username == "demo" {
-		return accountCredential{}, &httpx.ReleaseError{Status: 422, Message: "请输入有效的本地账号和姓名"}
+	if !UsernamePattern.MatchString(username) || !validLabel(name) || username == "demo" {
+		return AccountCredential{}, &httpx.ReleaseError{Status: 422, Message: "请输入有效的本地账号和姓名"}
 	}
 	a, err := readAccount(tx.QueryRowContext(ctx, `INSERT INTO iam_users(id,username,name,password_hash,is_admin,account_status,must_change_password)
 VALUES ($1,$2,$3,'pending-reset',$4,'active',true) ON CONFLICT(username) DO NOTHING RETURNING `+accountColumns, store.UID(), username, name, isAdmin))
 	if errors.Is(err, sql.ErrNoRows) {
-		return accountCredential{}, &httpx.ReleaseError{Status: 409, Message: "登录名已存在"}
+		return AccountCredential{}, &httpx.ReleaseError{Status: 409, Message: "登录名已存在"}
 	}
 	if err != nil {
-		return accountCredential{}, err
+		return AccountCredential{}, err
 	}
 	issued, err := issueTemporaryPassword(ctx, tx, actor, a)
 	if err == nil && isAdmin {
@@ -241,7 +240,7 @@ VALUES ($1,$2,$3,'pending-reset',$4,'active',true) ON CONFLICT(username) DO NOTH
 	return issued, err
 }
 
-func retainAccountAdmin(ctx context.Context, tx *sql.Tx, actor string, a nativeAccount) error {
+func retainAccountAdmin(ctx context.Context, tx *sql.Tx, actor string, a NativeAccount) error {
 	if actor == a.ID {
 		return &httpx.ReleaseError{Status: 409, Message: "请由另一名平台管理员处理自己的管理资格或凭据"}
 	}
@@ -249,7 +248,7 @@ func retainAccountAdmin(ctx context.Context, tx *sql.Tx, actor string, a nativeA
 		return nil
 	}
 	var another bool
-	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM iam_users u WHERE u.id<>$1 AND u.is_admin AND `+activeLocalAccount+`)`, a.ID).Scan(&another)
+	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM iam_users u WHERE u.id<>$1 AND u.is_admin AND `+ActiveLocalAccount+`)`, a.ID).Scan(&another)
 	if err == nil && !another {
 		return &httpx.ReleaseError{Status: 409, Message: "需保留一名可登录的本地平台管理员"}
 	}
@@ -309,7 +308,7 @@ func (s *Service) modifyNativeAccount(w http.ResponseWriter, r *http.Request, up
 	}
 	httpx.WriteJSON(w, 200, result)
 }
-func updateLocalAccount(ctx context.Context, tx *sql.Tx, actor string, a nativeAccount, update *IAMAccountUpdateRequest) (nativeAccount, string, error) {
+func updateLocalAccount(ctx context.Context, tx *sql.Tx, actor string, a NativeAccount, update *IAMAccountUpdateRequest) (NativeAccount, string, error) {
 	action := "account.update"
 	var err error
 	if (update.Enabled != nil && !*update.Enabled) || (update.IsAdmin != nil && !(*update.IsAdmin) && a.IsAdmin) {
@@ -414,7 +413,7 @@ func (s *Service) changePassword(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	var previous string
-	err := s.DB.QueryRowContext(ctx, "SELECT u.password_hash FROM iam_users u WHERE u.id=$1 AND "+activeLocalAccount, actor.ID).Scan(&previous)
+	err := s.DB.QueryRowContext(ctx, "SELECT u.password_hash FROM iam_users u WHERE u.id=$1 AND "+ActiveLocalAccount, actor.ID).Scan(&previous)
 	if errors.Is(err, sql.ErrNoRows) {
 		httpx.Fail(w, 401, "会话已结束，请重新登录")
 		return
@@ -479,22 +478,22 @@ const TemporaryPasswordValidity = 24 * time.Hour
 // issueTemporaryPassword sets a fresh temporary password on the account, forces a
 // change at next login, ends every session of the account and resolves an open
 // "pending activation" upgrade leftover. The plaintext is returned exactly once.
-func issueTemporaryPassword(ctx context.Context, tx *sql.Tx, actor string, a nativeAccount) (accountCredential, error) {
+func issueTemporaryPassword(ctx context.Context, tx *sql.Tx, actor string, a NativeAccount) (AccountCredential, error) {
 	temp, err := iampassword.Generate(16)
 	if err != nil {
-		return accountCredential{}, err
+		return AccountCredential{}, err
 	}
 	hash, err := iampassword.Hash(temp)
 	if err != nil {
-		return accountCredential{}, err
+		return AccountCredential{}, err
 	}
 	var previous string
 	if err = tx.QueryRowContext(ctx, `SELECT password_hash FROM iam_users WHERE id=$1`, a.ID).Scan(&previous); err != nil {
-		return accountCredential{}, err
+		return AccountCredential{}, err
 	}
 	if isRealPasswordHash(previous) {
 		if err = recordPasswordHistoryTx(ctx, tx, a.ID, previous); err != nil {
-			return accountCredential{}, err
+			return AccountCredential{}, err
 		}
 	}
 	var expires time.Time
@@ -509,20 +508,20 @@ UPDATE iam_users
  WHERE id = $1
 RETURNING temp_password_expires_at`, a.ID, hash, TemporaryPasswordValidity.Seconds()).Scan(&expires)
 	if err != nil {
-		return accountCredential{}, err
+		return AccountCredential{}, err
 	}
 	if _, err = tx.ExecContext(ctx, `DELETE FROM iam_sessions WHERE user_id=$1`, a.ID); err != nil {
-		return accountCredential{}, err
+		return AccountCredential{}, err
 	}
 	if _, err = tx.ExecContext(ctx, `
 UPDATE upgrade_leftovers SET resolved_at = clock_timestamp(), resolved_by = $2, resolution_note = '已重设临时密码'
  WHERE category = 'pending_account' AND item_key = $1 AND resolved_at IS NULL`, a.ID, actor); err != nil {
-		return accountCredential{}, err
+		return AccountCredential{}, err
 	}
 	if a.Status != "disabled" {
 		a.Status = "active"
 	}
-	return accountCredential{Account: a, TemporaryPassword: temp, ExpiresAt: expires}, nil
+	return AccountCredential{Account: a, TemporaryPassword: temp, ExpiresAt: expires}, nil
 }
 
 func isRealPasswordHash(h string) bool {
@@ -554,7 +553,7 @@ func (s *Service) checkTemporaryPassword(ctx context.Context, userID string) err
 // accountListView is the user-management row (页面设计「用户管理」): the base account plus
 // the states the list shows — 须改密（临时密码未改或密码已过期）、已锁定、已停用.
 type accountListView struct {
-	nativeAccount
+	NativeAccount
 	Email                 string     `json:"email"`
 	MustChangePassword    bool       `json:"mustChangePassword" readOnly:"true"`
 	TempPasswordExpiresAt *time.Time `json:"tempPasswordExpiresAt,omitempty"`

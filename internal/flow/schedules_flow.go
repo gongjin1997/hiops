@@ -16,7 +16,7 @@ import (
 
 // insertFlowRun requires the caller to hold the project's write lock and authorize
 // the owner. The caller owns idempotency and commits the enclosing operation.
-func insertFlowRun(ctx context.Context, tx *sql.Tx, p, owner, template string, revision int, key, fingerprint string, spec flowSpec, changes map[string]string, executionSpec []byte, reason string) (string, error) {
+func insertFlowRun(ctx context.Context, tx *sql.Tx, p, owner, template string, revision int, key, fingerprint string, spec FlowTemplateSpec, changes map[string]string, executionSpec []byte, reason string) (string, error) {
 	used := map[string]bool{}
 	for _, n := range spec.Steps {
 		if n.Kind != "change" {
@@ -78,10 +78,8 @@ type FlowScheduleBinding struct {
 	NodeIDs         []string `json:"nodeIds,omitempty" label:"覆盖目标节点编号列表" desc:"最多绑定 1000 个节点"`
 }
 
-type scheduleBinding = FlowScheduleBinding
-
-func bindScheduledTemplate(raw []byte, bindings map[string]scheduleBinding) (flowSpec, error) {
-	var spec flowSpec
+func bindScheduledTemplate(raw []byte, bindings map[string]FlowScheduleBinding) (FlowTemplateSpec, error) {
+	var spec FlowTemplateSpec
 	if err := json.Unmarshal(raw, &spec); err != nil {
 		return spec, err
 	}
@@ -127,7 +125,7 @@ func bindScheduledTemplate(raw []byte, bindings map[string]scheduleBinding) (flo
 	return spec, spec.normalize()
 }
 
-func (s *Service) validateScheduledTarget(ctx context.Context, tx *sql.Tx, project, actor string, spec flowSpec) error {
+func (s *Service) validateScheduledTarget(ctx context.Context, tx *sql.Tx, project, actor string, spec FlowTemplateSpec) error {
 	var fe httpx.FieldErrors
 	for _, node := range spec.Steps {
 		if node.Kind != "deploy" {

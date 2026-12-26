@@ -7,7 +7,6 @@ import { ProjectDetailPage } from './pages/ProjectDetailPage'
 import { VersionsPage } from './pages/VersionsPage'
 import { VersionDetailPage } from './pages/VersionDetailPage'
 import { ParamsPage } from './pages/ParamsPage'
-import { ArtifactRulesPage } from './pages/ArtifactRulesPage'
 import { ServiceCatalogPage } from './pages/ServiceCatalogPage'
 import { NotFound, RequirePerm } from '@/kit'
 
@@ -99,14 +98,7 @@ export function Component() {
           </RequirePerm>
         }
       />
-      <Route
-        path="artifact-rules"
-        element={
-          <RequirePerm any={READ_PROJECT}>
-            <ArtifactRulesPage />
-          </RequirePerm>
-        }
-      />
+      <Route path="artifact-rules" element={<Navigate to="../versions" replace />} />
       <Route
         path="service-catalog"
         element={

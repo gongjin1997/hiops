@@ -326,8 +326,8 @@ func (q ledgerFilter) cursor(id string, at *time.Time) string {
 	return httpx.EncodeCursor(ledgerCursor{ID: id, At: at, Scope: store.TokenDigest(string(raw))})
 }
 
-// ListDeliveryLedger retains the first-page contract for existing Go callers.
-func (s *Service) ListDeliveryLedger(ctx context.Context, envID, product, ver, scenario string, limit int) ([]LedgerEntry, error) {
+// ListDeliveryLedgerForTest retains the first-page contract for existing Go callers.
+func (s *Service) ListDeliveryLedgerForTest(ctx context.Context, envID, product, ver, scenario string, limit int) ([]LedgerEntry, error) {
 	q := ledgerFilter{env: strings.TrimSpace(envID), product: strings.TrimSpace(product), version: strings.TrimSpace(ver), scenario: strings.TrimSpace(scenario)}
 	page, err := s.ledgerPage(ctx, q, ledgerCursor{}, limit)
 	return page.Items, err

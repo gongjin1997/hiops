@@ -23,7 +23,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lib/pq"
 	"hiops/internal/app"
 	"hiops/internal/delivery/wire"
 	"hiops/internal/environment"
@@ -33,6 +32,8 @@ import (
 	"hiops/internal/outbound"
 	"hiops/internal/software"
 	"hiops/internal/testkit"
+
+	"github.com/lib/pq"
 )
 
 const envPrivateFaultMarker = "pq: SELECT private_env_marker FROM /private/env_secret.sql"
@@ -268,7 +269,7 @@ func newSyntheticEnvMux(t *testing.T, hooks ...func(context.Context, *sql.Tx, st
 		outbound.SetDefaultCache(nil)
 		outbound.SetOutboundPolicyProvider(nil)
 		outbound.SetPlatformRegisteredProvider(nil)
-		outbound.SetOutboundLookupHost(nil)
+		outbound.SetOutboundLookupHostForTest(nil)
 	})
 
 	db, err := sql.Open("hiops_synthetic_env_e03", "")
@@ -310,8 +311,8 @@ func doSynthEnvReq(mux *http.ServeMux, method, path, body string, withAuth bool)
 
 func TestEnvironmentE03RegistrySettingsSafeErrorsAndContract(t *testing.T) {
 	mux := newSyntheticEnvMux(t)
-	outbound.SetStaticOutboundPolicy(outbound.OutboundPolicy{Strict: true})
-	outbound.SetOutboundLookupHost(func(_ context.Context, host string) ([]net.IP, error) {
+	outbound.SetStaticOutboundPolicyForTest(outbound.OutboundPolicy{Strict: true})
+	outbound.SetOutboundLookupHostForTest(func(_ context.Context, host string) ([]net.IP, error) {
 		switch host {
 		case "private-reg.internal":
 			return []net.IP{net.ParseIP("10.99.88.77")}, nil
@@ -392,8 +393,8 @@ func TestEnvironmentE03RegistrySettingsSafeErrorsAndContract(t *testing.T) {
 
 func TestEnvironmentE03IntegrationsValidationSafeErrors(t *testing.T) {
 	mux := newSyntheticEnvMux(t)
-	outbound.SetStaticOutboundPolicy(outbound.OutboundPolicy{Strict: true})
-	outbound.SetOutboundLookupHost(func(_ context.Context, host string) ([]net.IP, error) {
+	outbound.SetStaticOutboundPolicyForTest(outbound.OutboundPolicy{Strict: true})
+	outbound.SetOutboundLookupHostForTest(func(_ context.Context, host string) ([]net.IP, error) {
 		switch host {
 		case "private-s3.internal":
 			return []net.IP{net.ParseIP("10.99.88.71")}, nil
@@ -476,8 +477,8 @@ func TestEnvironmentE03IntegrationsValidationSafeErrors(t *testing.T) {
 	e03EnvDriverGlobal.mu.Lock()
 	e03EnvDriverGlobal.failErr = errors.New(envPrivateFaultMarker)
 	e03EnvDriverGlobal.mu.Unlock()
-	rec = doSynthEnvReq(mux, http.MethodPut, "/api/v1/system/integrations/delivery_storage",
-		`{"enabled":true,"config":{"importDayCount":7}}`, true)
+	rec = doSynthEnvReq(mux, http.MethodPut, "/api/v1/system/integrations/upstream_defaults",
+		`{"enabled":true,"config":{"items":[]}}`, true)
 	assertInternalErrorWithRequestID(t, rec)
 }
 
@@ -513,11 +514,11 @@ func TestEnvironmentE03SettingsAndHooksSafeErrors(t *testing.T) {
 		t.Fatalf("expected protected address hint, got %s", rec.Body.String())
 	}
 
-	// 2. PUT /system/settings/runtime: invalid timezone must NOT echo untrusted timezone value.
+	// 2. PUT /system/settings/runtime: an invalid address must NOT echo the untrusted value.
 	rec = doSynthEnvReq(mux, http.MethodPut, "/api/v1/system/settings/runtime",
-		`{"maintenanceTimezone":"Mars/PrivateZoneSecret"}`, true)
-	assertEnvFieldErrors(t, rec, "maintenanceTimezone")
-	assertNoLeak(t, rec.Body.String(), "Mars/PrivateZoneSecret")
+		`{"externalUrl":"ftp://private-host-secret"}`, true)
+	assertEnvFieldErrors(t, rec, "externalUrl")
+	assertNoLeak(t, rec.Body.String(), "private-host-secret")
 
 	// 3. PUT /system/settings/retention: auditRetentionDays upper/lower bounds preserve safe Chinese hints.
 	rec = doSynthEnvReq(mux, http.MethodPut, "/api/v1/system/settings/retention",
@@ -566,8 +567,7 @@ func TestEnvironmentE03IntegrationsAndRegistryEndToEndPostgres(t *testing.T) {
 		EnvironmentDSN:   dsn,
 		SoftwareStageDir: stageDir,
 		Delivery: wire.Options{
-			CredentialKey:        strings.Repeat("6b", 32),
-			ObjectStoreCacheRoot: wire.ObjectStoreCacheRootFromStageDir(stageDir),
+			CredentialKey: strings.Repeat("6b", 32),
 		},
 	})
 	if err != nil {
@@ -579,7 +579,7 @@ func TestEnvironmentE03IntegrationsAndRegistryEndToEndPostgres(t *testing.T) {
 		outbound.SetDefaultCache(nil)
 		outbound.SetOutboundPolicyProvider(nil)
 		outbound.SetPlatformRegisteredProvider(nil)
-		outbound.SetOutboundLookupHost(nil)
+		outbound.SetOutboundLookupHostForTest(nil)
 	})
 
 	ts := httptest.NewServer(srv.Handler(nil))

@@ -17,7 +17,6 @@ export interface CheckboxProps {
   children?: React.ReactNode
   id?: string
   className?: string
-  autoFocus?: boolean
   'aria-label'?: string
   'aria-labelledby'?: string
   'aria-describedby'?: string
@@ -83,21 +82,15 @@ export function CheckboxGroup<V extends string | number = string>({
   options,
   disabled: own,
   className,
-  vertical,
   ...rest
 }: GroupProps & {
   value?: V[]
   onChange?: (value: V[]) => void
   options: Choices<V>
-  vertical?: boolean
 }) {
   const disabled = useDisabled(own)
   return (
-    <div
-      role="group"
-      {...rest}
-      className={cn('flex flex-wrap gap-x-5 gap-y-2', vertical && 'flex-col', className)}
-    >
+    <div role="group" {...rest} className={cn('flex flex-wrap gap-x-5 gap-y-2', className)}>
       {normalize(options).map((o) => (
         <Checkbox
           key={String(o.value)}
@@ -190,7 +183,6 @@ export interface SwitchProps {
   checked?: boolean
   onChange?: (checked: boolean) => void
   disabled?: boolean
-  loading?: boolean
   size?: 'sm' | 'default'
   id?: string
   /** 开关右侧跟着状态变的文字 */
@@ -205,7 +197,6 @@ export function Switch({
   checked = false,
   onChange,
   disabled: own,
-  loading,
   labels,
   className,
   ...rest
@@ -216,8 +207,7 @@ export function Switch({
       {...rest}
       checked={checked}
       onCheckedChange={(v) => onChange?.(v)}
-      disabled={disabled || loading}
-      aria-busy={loading || undefined}
+      disabled={disabled}
       className={labels ? undefined : className}
     />
   )

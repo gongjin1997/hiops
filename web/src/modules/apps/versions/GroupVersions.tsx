@@ -1,43 +1,12 @@
-import { useEffect } from 'react'
 import { useQueries } from '@tanstack/react-query'
 
 import type { RunGroupMember } from '../api'
 import { blocked } from '../legacySteps/model'
 import { groupPreview } from '../groupGraph'
 import { GroupDiagram } from '../sections/GroupDiagram'
-import { hasCommon, hasRevision, templateOptions, useAppId, useVersions } from './requests'
-import { VersionSelect } from './VersionControls'
+import { hasCommon, hasRevision, templateOptions, useAppId } from './requests'
 import L from './messages.json'
-import { ErrorState, Hint, Loading, Notice } from '@/kit'
-
-export function MemberVersion({
-  env,
-  member,
-  onChange,
-}: {
-  env: string
-  member: RunGroupMember
-  onChange: (value: string) => void
-}) {
-  const list = useVersions(env, member.templateId)
-  const current = list.data?.currentVersion
-  useEffect(() => {
-    if (!list.isFetching && !list.error && current && member.templateVersion === undefined)
-      onChange(current)
-  }, [current, list.isFetching, list.error, member.templateVersion, onChange])
-  return (
-    <>
-      <VersionSelect
-        list={list}
-        version={member.templateVersion}
-        label={L.member + ' ' + member.key}
-        onChange={onChange}
-      />
-      {list.data && !list.data.items.length && <Notice>{L.empty}</Notice>}
-      {list.error && <ErrorState error={list.error} onRetry={() => void list.refetch()} />}
-    </>
-  )
-}
+import { Hint, Loading } from '@/kit'
 
 // 按模板和指定版号去重。旧组中没有版号的成员只预览当前内容，绝不将预览值写入组。
 export function useGroupPreview(env: string, members: RunGroupMember[], stored = false) {

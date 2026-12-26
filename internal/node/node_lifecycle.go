@@ -19,7 +19,7 @@ import (
 // The queue lives in the same schema as the node identity. A queued request
 // records the registered node address, environment, name and credential hash
 // so a reassignment or token rotation cannot authorize stale work.
-const nodeLifecycleSchema = `
+const NodeLifecycleSchema = `
 CREATE TABLE relay_node_lifecycle (
  id text PRIMARY KEY, project_id text NOT NULL REFERENCES projects(id),
  node_id text NOT NULL REFERENCES nodes(id), application text NOT NULL,

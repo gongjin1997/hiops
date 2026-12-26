@@ -89,12 +89,6 @@ type nativeItemResp struct {
 // and UpdateDeploymentConfigs round-trip without leaking values.
 func TestNativeConfigItemCreateEditAndCandidateChainPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
-	env, err := h.Server.OpenEnvironment(t.Context(), h.EnvID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	db, appID := env.DB, env.LegacyAppID()
-
 	// 1. Create label via native V1 API.
 	var label struct {
 		ID   string `json:"id"`
@@ -207,34 +201,6 @@ func TestNativeConfigItemCreateEditAndCandidateChainPostgres(t *testing.T) {
 	doCandidateGET(t, h, itemCandidatesURL(h.EnvID)+"?labelId="+url.QueryEscape(label.ID)+"&q=qa4-native-v2", http.StatusOK, &cand3)
 	if len(cand3.Items) != 1 || cand3.Items[0].ID != created.ID || cand3.Items[0].Name != "qa4-native-v2" {
 		t.Fatalf("candidate after key rename mismatch: %+v", cand3.Items)
-	}
-
-	// 7. Execute UpdateDeploymentConfigs against the natively created item and confirm it remains selectable.
-	tx, err := db.BeginTx(t.Context(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer tx.Rollback()
-	if err := UpdateDeploymentConfigs(t.Context(), tx, Options{}, appID, "deploy-actor", label.ID, []document{
-		{"pid": created.ID, "confId": label.ID, "key": "qa4-native-v2", "name": "qa4-native-v2", "type": "string", "value": "deploy-applied-v4"},
-	}); err != nil {
-		t.Fatalf("UpdateDeploymentConfigs on native item failed: %v", err)
-	}
-	if err := tx.Commit(); err != nil {
-		t.Fatal(err)
-	}
-	var listAfterDeploy struct {
-		Items []nativeItemResp `json:"items"`
-	}
-	doItemJSON(t, h, http.MethodGet, itemPath(h.EnvID)+"?labelId="+url.QueryEscape(label.ID), nil, http.StatusOK, &listAfterDeploy)
-	if len(listAfterDeploy.Items) != 1 || listAfterDeploy.Items[0].Value != "deploy-applied-v4" ||
-		listAfterDeploy.Items[0].Name != "qa4-native-v2" || listAfterDeploy.Items[0].Type != "string" {
-		t.Fatalf("readback after deployment update mismatch: %+v", listAfterDeploy.Items)
-	}
-	var cand4 configcenter.ConfigItemCandidateListResponse
-	rawCand4, _ := doCandidateGET(t, h, itemCandidatesURL(h.EnvID)+"?labelId="+url.QueryEscape(label.ID)+"&q=qa4-native-v2", http.StatusOK, &cand4)
-	if strings.Contains(string(rawCand4), "deploy-applied-v4") || len(cand4.Items) != 1 || cand4.Items[0].ID != created.ID {
-		t.Fatalf("candidate after deployment update mismatch: %s", string(rawCand4))
 	}
 }
 

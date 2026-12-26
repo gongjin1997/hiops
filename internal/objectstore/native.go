@@ -22,7 +22,6 @@ const nativeChunk = 512 << 10
 
 var ErrInvalidObjectKey = errors.New("环境对象键无效")
 var ErrObjectSizeMismatch = errors.New("对象流长度与声明的大小不一致")
-var ErrNativeMetadataUnsupported = errors.New("自定义对象元数据需要兼容 S3 的对象仓库")
 var nativeSequence atomic.Uint64
 
 type nativeStore struct {
@@ -170,17 +169,6 @@ func (o ObjectStore) nativeGet(ctx context.Context, bucket, key string, limit in
 	}
 	defer reader.Close()
 	return io.ReadAll(reader)
-}
-
-func (o ObjectStore) nativeExists(ctx context.Context, bucket, key string) (bool, error) {
-	pathname, err := o.nativePath(bucket, key, false)
-	if err != nil {
-		return false, err
-	}
-	var exists bool
-	err = o.native.queries().QueryRowContext(ctx, `SELECT EXISTS(
- SELECT 1 FROM software_transfer_files WHERE appid=$1 AND pathname=$2)`, o.native.app, pathname).Scan(&exists)
-	return exists, err
 }
 
 func (o ObjectStore) nativeBuckets(ctx context.Context) ([]string, error) {

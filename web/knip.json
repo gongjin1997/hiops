@@ -1,0 +1,23 @@
+{
+  "$schema": "./node_modules/knip/schema.json",
+  "entry": [
+    "src/main.tsx!",
+    "scripts/*.mjs"
+  ],
+  "project": [
+    "src/**/*.{ts,tsx}!",
+    "!src/**/test/**!",
+    "!src/testing/**!",
+    "!src/**/testkit/**!",
+    "!src/**/testing/**!",
+    "!src/**/*.test.{ts,tsx}!",
+    "scripts/*.mjs"
+  ],
+  "ignore": [
+    "src/api/schema.d.ts"
+  ],
+  "ignoreDependencies": [
+    "es-check"
+  ],
+  "ignoreExportsUsedInFile": true
+}

@@ -97,11 +97,10 @@ const (
 	ScopeService  = "service"
 	ScopeStack    = "stack"
 
-	TriggerManual        = "manual"
-	TriggerPeriodic      = "periodic"
-	TriggerDeliveryStart = "delivery_start"
-	TriggerDeliveryTest  = "delivery_test"
-	TriggerStack         = "stack"
+	TriggerManual   = "manual"
+	TriggerPeriodic = "periodic"
+
+	TriggerStack = "stack"
 
 	VerdictPassed        = "passed"
 	VerdictFailed        = "failed"

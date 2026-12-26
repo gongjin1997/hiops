@@ -33,7 +33,7 @@ INSERT INTO flow_runs VALUES ('main', 'run-1', 'running'), ('main', 'run-2', 'ca
 		t.Fatal(err)
 	}
 	for i := 0; i < 4; i++ {
-		if n, err := r.DrainKind(t.Context(), flow.KindFlowReconcile, 10); err != nil || n != 2 {
+		if n, err := r.DrainKindForTest(t.Context(), flow.KindFlowReconcile, 10); err != nil || n != 2 {
 			t.Fatalf("round %d drained %d err=%v, want the two active runs", i, n, err)
 		}
 	}

@@ -37,13 +37,13 @@ var cited = map[string]string{
 // Documents lists the living documents. Records such as the work log, decisions
 // and release notes keep what was true when written, so they are not checked.
 var Documents = []string{
-	"AGENTS.md", "README.md", "DESIGN.md", "web/README.md", "examples/README.md",
+	"AGENTS.md", "README.md", "DESIGN.md", "web/README.md",
 	"docs/架构.md", "docs/开发指南.md", "docs/design/页面设计.md",
 	"docs/接口文档.md", "docs/用户手册.md", "docs/运维手册.md", "docs/配置说明.md", "docs/发行包使用.md",
 }
 
 // codeRoots holds the directories whose comments and messages may cite documents.
-var codeRoots = []string{"cmd", "internal", "tools", "scripts", "examples", "web/src", "web/scripts"}
+var codeRoots = []string{"cmd", "internal", "tools", "scripts", "web/src", "web/scripts"}
 
 var (
 	codeExt = map[string]bool{

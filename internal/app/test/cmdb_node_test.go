@@ -7,7 +7,6 @@ import (
 	"errors"
 
 	"hiops/internal/agent"
-	"hiops/internal/configcenter"
 
 	"hiops/internal/exec"
 	"hiops/internal/httpx"
@@ -16,7 +15,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"runtime"
-	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -28,7 +26,6 @@ import (
 	"hiops/internal/delivery/wire"
 )
 
-// --- from host_asset_aggregation_test.go ---
 func TestHostAssetAggregationMasterDataAndRetireGuards(t *testing.T) {
 	ctx := context.Background()
 	db := environmentTestDB(t)
@@ -38,7 +35,7 @@ func TestHostAssetAggregationMasterDataAndRetireGuards(t *testing.T) {
 	}
 	defer s.Close()
 	envDB := mainEnvDB(t, s)
-	rawHandler := historicalHandler(t, s)
+	rawHandler := s.Handler(nil)
 	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Content-Type") == "" {
 			r.Header.Set("Content-Type", "application/json")
@@ -50,32 +47,21 @@ func TestHostAssetAggregationMasterDataAndRetireGuards(t *testing.T) {
 	// =========================================================================
 	// 1. Single Master Data Source & Deletion Protection (方案 6.13)
 	// =========================================================================
+	const masterData = "/api/v1/environments/main/master-data"
 	metaSave := func(name, typ, code, parentID string) string {
 		t.Helper()
-		var out map[string]any
-		identityRequest(t, h, "POST", configcenter.MetadataPrefix+"/save", map[string]any{
-			"sourceName": name,
-			"sourceType": typ,
-			"sourceObj":  map[string]any{"data": code},
-			"parentId":   parentID,
-			"parentCode": parentID,
-			"isUsed":     "yes",
-		}, admin, 200, &out)
-		if out["code"] != "200" {
-			t.Fatalf("metasource save failed: %+v", out)
+		var out struct{ ID string }
+		identityRequest(t, h, "POST", masterData, map[string]any{"sourceName": name, "sourceType": typ, "code": code, "parentId": parentID}, admin, 201, &out)
+		if out.ID == "" {
+			t.Fatalf("missing master data id for %s", name)
 		}
-		id, _ := out["data"].(string)
-		if id == "" {
-			t.Fatalf("missing sourceId in %+v", out)
-		}
-		return id
+		return out.ID
 	}
-	entID := metaSave("汉得集团", "enterprise", "hand-ent", "default")
+	entID := metaSave("汉得集团", "enterprise", "hand-ent", "")
 	regID := metaSave("华东一区", "region", "cn-east-1", entID)
 	zoneID := metaSave("生产核心域", "security_domain", "prod-core", regID)
 
-	// The pushCmdb channel is deleted; the legacy_cmdb_push table is dropped.
-	identityRequest(t, h, "POST", configcenter.MetadataPrefix+"/pushCmdb", map[string]any{"sourceId": entID}, admin, 404, nil)
+	// The table of the removed push to the CMDB is dropped.
 	var pushExists bool
 	if err := db.QueryRow(`SELECT to_regclass('legacy_cmdb_push') IS NOT NULL`).Scan(&pushExists); err != nil || pushExists {
 		t.Fatalf("expected legacy_cmdb_push to be dropped, exists=%v err=%v", pushExists, err)
@@ -113,14 +99,9 @@ func TestHostAssetAggregationMasterDataAndRetireGuards(t *testing.T) {
 
 	// Attempting to delete referenced enterprise/region/security_domain MUST fail and list referencing host & rule!
 	for _, delID := range []string{zoneID, regID, entID} {
-		var delOut map[string]any
-		identityRequest(t, h, "POST", configcenter.MetadataPrefix+"/delete", map[string]any{"sourceId": delID}, admin, 200, &delOut)
-		if delOut["code"] == "200" {
-			t.Fatalf("expected deleting referenced master-data node %s to be blocked, got %+v", delID, delOut)
-		}
-		msg, _ := delOut["msg"].(string)
-		if msg == "" || !containsAll(msg, "core-app-01", "核心生产归类规则") {
-			t.Fatalf("expected deletion block message to list host and region rule, got %q", msg)
+		msg := identityRequest(t, h, "DELETE", masterData+"/"+delID, nil, admin, 409, nil).Body.String()
+		if !strings.Contains(msg, "1 台主机") || delID != entID && !strings.Contains(msg, "1 条区域规则") {
+			t.Fatalf("expected the refusal to count the host and the region rule, got %q", msg)
 		}
 	}
 
@@ -133,26 +114,12 @@ func TestHostAssetAggregationMasterDataAndRetireGuards(t *testing.T) {
  ('node-p404-host','main','core-app-01','10.88.1.10','staging',$1,now())`, tokenDigest(goToken)); err != nil {
 		t.Fatal(err)
 	}
-	// A host that only has a Salt binding from an older version counts as not enrolled.
+	// A host without a node counts as not enrolled.
 	var oldHostView host.HostAssetView
 	identityRequest(t, h, "POST", "/api/v1/environments/main/hosts", map[string]any{
 		"hostName": "old-app-01",
 		"address":  "10.88.3.30",
 	}, admin, 201, &oldHostView)
-	var masterID int64
-	if err := envDB.QueryRow(`INSERT INTO node_salt_masters(address,endpoint,username,secret,properties,creator,updater)
-		VALUES('10.88.3.1'::inet,'https://salt.internal:8000','salt','\x00'::bytea,'{}'::jsonb,'initial-admin','initial-admin') RETURNING id`).Scan(&masterID); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := envDB.Exec(`UPDATE cmdb_instances SET payload = payload || jsonb_build_object('pip',$2::text) WHERE kind='cmdb_host_t' AND id=$1`,
-		oldHostView.ID, strconv.FormatInt(masterID, 10)); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := envDB.Exec(`INSERT INTO node_salt_minion_bindings(app_id,asset_id,host_name,host_ip,master_id,minion_id,actor)
-		VALUES('main',$1,'old-app-01','10.88.3.30',$2,'minion-salt-01','initial-admin')`, oldHostView.ID, masterID); err != nil {
-		t.Fatal(err)
-	}
-
 	var coreView, oldView host.HostAssetView
 	identityRequest(t, h, "GET", "/api/v1/environments/main/hosts/"+hostView.ID, nil, admin, 200, &coreView)
 	if coreView.ChannelType != catalog.HostChannelAgent || coreView.GoNodeID != "node-p404-host" {
@@ -232,8 +199,8 @@ INSERT INTO ops_tasks(id,job_oid,status,task_type,order_by_task,timeout_second)
  VALUES('task-p404','job-p404','running','runscript',1,300);
 INSERT INTO ops_basic_jobs(job,kind,parameters,requester,fingerprint,deadline)
  VALUES('job-p404','runscript','{}','initial-admin','fp-p404',now()+interval '5 minutes');
-INSERT INTO ops_basic_targets(id,job,task,node_id,node_name,address,environment,credential_hash,ordinal,status,transport)
- VALUES('bt-p404','job-p404','task-p404','node-p404-host','core-app-01','10.88.1.10','staging','h',1,'running','agent');`); err != nil {
+INSERT INTO ops_basic_targets(id,job,task,node_id,node_name,address,environment,credential_hash,ordinal,status)
+ VALUES('bt-p404','job-p404','task-p404','node-p404-host','core-app-01','10.88.1.10','staging','h',1,'running');`); err != nil {
 		t.Fatal(err)
 	}
 	identityRequest(t, h, "PUT", "/api/v1/environments/main/hosts/"+hostView.ID+"/lifecycle", map[string]any{
@@ -303,7 +270,6 @@ INSERT INTO ops_basic_targets(id,job,task,node_id,node_name,address,environment,
 
 	// 4b. A retired host must not be admitted by the current command API.
 	current := s.Handler(nil)
-	identityRequest(t, current, "POST", httpx.LegacyPrefix+"/foundation/api/basicom/runscript/start", map[string]any{"jobName": "retired_check"}, admin, 404, nil)
 	var opsRes struct {
 		Status string
 		Steps  []struct {
@@ -321,30 +287,25 @@ INSERT INTO ops_basic_targets(id,job,task,node_id,node_name,address,environment,
 		t.Fatalf("expected rejection for retired host, got %+v", target)
 	}
 
-	// 4c. Unified exec.ResolveHostChannelsTx rejects retired host with exec.ErrHostRetired.
+	// 4c. Unified exec.ResolveTargetsTx rejects retired host with exec.ErrHostRetired.
 	checkTx, err := envDB.BeginTx(ctx, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer checkTx.Rollback()
-	_, resolveErr := exec.ResolveHostChannelsTx(ctx, checkTx, "main", []exec.Target{
+	_, resolveErr := exec.ResolveTargetsTx(ctx, checkTx, "main", []exec.Target{
 		{HostName: "core-app-01", Address: "10.88.1.10", Environment: "main"},
 	})
 	if !errors.Is(resolveErr, exec.ErrHostRetired) {
 		t.Fatalf("expected exec.ErrHostRetired for retired Go host, got %v", resolveErr)
 	}
-	_, resolveOldErr := exec.ResolveHostChannelsTx(ctx, checkTx, "main", []exec.Target{
+	_, resolveOldErr := exec.ResolveTargetsTx(ctx, checkTx, "main", []exec.Target{
 		{HostName: "old-app-01", Address: "10.88.3.30", Environment: "main"},
 	})
 	if !errors.Is(resolveOldErr, exec.ErrHostRetired) {
 		t.Fatalf("expected exec.ErrHostRetired for a retired host without an agent, got %v", resolveOldErr)
 	}
 
-	// 4d. Deploy template / IAC node resolution excludes retired Go host.
-	iacNodes, err := readRegisteredIACNodes(ctx, checkTx, "main", "main", "initial-admin", []string{"core-app-01"}, true)
-	if err != nil || len(iacNodes) != 0 {
-		t.Fatalf("expected retired host to be excluded from deploy IAC nodes, got %+v err=%v", iacNodes, err)
-	}
 	_ = checkTx.Rollback()
 
 	// Clean up rule & host references and verify deleting unreferenced master data succeeds once references are removed.
@@ -352,10 +313,8 @@ INSERT INTO ops_basic_targets(id,job,task,node_id,node_name,address,environment,
 	if _, err := envDB.Exec(`DELETE FROM cmdb_instances WHERE kind='cmdb_host_t'`); err != nil {
 		t.Fatal(err)
 	}
-	var delOK map[string]any
-	identityRequest(t, h, "POST", configcenter.MetadataPrefix+"/delete", map[string]any{"sourceId": entID}, admin, 200, &delOK)
-	if delOK["code"] != "200" {
-		t.Fatalf("expected deleting unreferenced master-data tree to succeed, got %+v", delOK)
+	for _, id := range []string{zoneID, regID, entID} {
+		identityRequest(t, h, "DELETE", masterData+"/"+id, nil, admin, 200, nil)
 	}
 }
 
@@ -378,7 +337,6 @@ func containsAll(s string, subs ...string) bool {
 	return true
 }
 
-// --- from cmdb_collection_region_rules_test.go ---
 func TestHostCollectionDefaultOnProvenanceAndRegionRules(t *testing.T) {
 	db := environmentTestDB(t)
 	ctx := context.Background()
@@ -392,7 +350,7 @@ func TestHostCollectionDefaultOnProvenanceAndRegionRules(t *testing.T) {
 	}
 	defer s.Close()
 	envDB := mainEnvDB(t, s)
-	h := historicalHandler(t, s)
+	h := s.Handler(nil)
 	api := httptest.NewServer(h)
 	defer api.Close()
 
@@ -489,7 +447,7 @@ func TestHostCollectionDefaultOnProvenanceAndRegionRules(t *testing.T) {
 	if collected == nil {
 		t.Fatalf("default-on agent did not populate system info in time; latest doc=%+v", loadHost(host1ID))
 	}
-	if engineeringInt(collected["memory_size"]) <= 0 {
+	if catalog.HostInt64(collected["memory_size"]) <= 0 {
 		t.Fatalf("expected collected memory_size > 0, got %+v", collected["memory_size"])
 	}
 	sources, _ := collected["_field_sources"].(map[string]any)
@@ -553,7 +511,6 @@ func TestHostCollectionDefaultOnProvenanceAndRegionRules(t *testing.T) {
 	}
 }
 
-// --- from assets_agent_test.go ---
 func TestRegisteredNodeInventoryReachesHostPostgres(t *testing.T) {
 	dsn := os.Getenv("HIOPS_TEST_DATABASE_URL")
 	if dsn == "" {
@@ -637,7 +594,6 @@ func TestRegisteredNodeInventoryReachesHostPostgres(t *testing.T) {
 	}
 }
 
-// --- from telemetry_test.go ---
 func TestIncidentEpisodeAndIsolation(t *testing.T) {
 	dsn := os.Getenv("HIOPS_TEST_DATABASE_URL")
 	if dsn == "" {

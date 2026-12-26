@@ -141,7 +141,7 @@ func BenchmarkHostBatchPostgres(b *testing.B) {
 			return err
 		})
 		measure("resolve", batch.env, func(tx *sql.Tx) error {
-			_, err := exec.ResolveHostChannelsTx(ctx, tx, "main", batch.hosts[:size])
+			_, err := exec.ResolveTargetsTx(ctx, tx, "main", batch.hosts[:size])
 			return err
 		})
 	}

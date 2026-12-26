@@ -105,10 +105,6 @@ func TestW04AccountCommandCompilationAndPosixResolution(t *testing.T) {
 			if err != nil {
 				t.Fatalf("CompileLegacyRegisteredAction: %v", err)
 			}
-			modelSpec, _, err := step.CompileBuiltinStepToScript(tc.point)
-			if err != nil {
-				t.Fatalf("CompileBuiltinStepToScript: %v", err)
-			}
 			compiledByCase[tc.name] = newScript
 
 			// 1. New registered script uses POSIX prologue, locator helper, never widens PATH, never inlines password.
@@ -138,13 +134,7 @@ func TestW04AccountCommandCompilationAndPosixResolution(t *testing.T) {
 			if !strings.HasPrefix(legacyScript, "set -eu\n") || strings.Contains(legacyScript, "_hiops_find_account_cmd") || !strings.Contains(legacyScript, tc.wantBare) {
 				t.Fatalf("legacy registered script bytes drifted:\n%s", legacyScript)
 			}
-			// 3. Legacy model compiler stays untouched (set -euo pipefail + original bare command).
-			modelScript := modelSpec.String("script")
-			if !strings.HasPrefix(modelScript, "set -euo pipefail\n") || strings.Contains(modelScript, "_hiops_find_account_cmd") || !strings.Contains(modelScript, tc.wantBare) {
-				t.Fatalf("CompileBuiltinStepToScript must stay untouched:\n%s", modelScript)
-			}
-
-			// 4. POSIX /bin/sh syntax check under restricted PATH=/usr/bin:/bin.
+			// 3. POSIX /bin/sh syntax check under restricted PATH=/usr/bin:/bin.
 			shCheck := osexec.Command("/bin/sh", "-n")
 			shCheck.Stdin = strings.NewReader(newScript)
 			shCheck.Env = []string{"PATH=/usr/bin:/bin", "LC_ALL=C"}
@@ -297,7 +287,7 @@ func TestW04AccountLegacyRegistrationCompatibilityAndBoundariesPostgres(t *testi
 		if hasPass {
 			rules["HIOPS_BUILTIN_SECRET_PASS"] = ".+"
 		}
-		w := f.http("POST", "/api/v1/environments/main/ops/scripts", ops.ScriptMutationInput{
+		w := f.http("POST", "/api/v1/environments/main/ops/scripts", ops.OpsScriptMutationRequest{
 			Name: name, Type: "shell", Content: content, ExecuteUser: execUser, ParamRules: rules,
 		}, nil, 201)
 		var rec ops.ScriptRecord

@@ -9,9 +9,7 @@ if [[ "${1:-}" == --browser ]];then browser=1;shift;fi
 if [[ $# != 0 ]];then echo '用法：scripts/verify [--browser]' >&2;exit 2;fi
 if [[ "$browser" == 1 ]];then node -e 'require(process.env.PLAYWRIGHT_MODULE || "playwright")';fi
 verify_dir="$(mktemp -d -t hiops-verify.XXXXXXXX)"
-test_registry=""
 cleanup(){
- if [[ -n "$test_registry" ]];then docker rm -f "$test_registry" >/dev/null 2>&1 || true;fi
  for state in "$verify_dir/restored-twice" "$verify_dir/restored" "$verify_dir/source";do
   [[ -d "$state" ]] || continue
   stamp="$(printf '%s' "$state" | sha256sum | cut -c1-12)"
@@ -32,17 +30,6 @@ if p.parent==Path(tempfile.gettempdir()).resolve() and p.name.startswith('hiops-
 PY
 }
 trap cleanup EXIT
-if [[ -z "${HIOPS_TEST_OCI_REGISTRY:-}" ]];then
- test_registry="hiops-verify-registry-$(basename "$verify_dir" | cut -d'.' -f2)"
- docker run -d --rm --name "$test_registry" --publish 127.0.0.1::5000 --tmpfs /var/lib/registry registry:2.8.3 >/dev/null
- registry_address=$(docker port "$test_registry" 5000/tcp)
- export HIOPS_TEST_OCI_REGISTRY="http://$registry_address"
- for _ in {1..30};do
-  if curl --noproxy '*' -fsS --max-time 1 "$HIOPS_TEST_OCI_REGISTRY/v2/" >/dev/null 2>&1;then break;fi
-  sleep .2
- done
- curl --noproxy '*' -fsS --max-time 2 "$HIOPS_TEST_OCI_REGISTRY/v2/" >/dev/null
-fi
 read -r port dbport restored_port restored_dbport repeated_port repeated_dbport < <(python3 - <<'PY'
 import socket
 sockets=[socket.socket() for _ in range(6)]
@@ -63,13 +50,11 @@ chmod 600 "$HIOPS_STATE_DIR/config-env-work-keys.json"
 printf '%s\n' \
  'HIOPS_DATABASE_MAX_OPEN_CONNS=24' \
  'HIOPS_VERIFY_LOCAL_ONLY=local-file' \
- 'HIOPS_SECURITY_ENCRYPT_ALGORITHM=aes' \
  "HIOPS_SECURITY_CONFIG_ENV_WORK_KEYS_FILE='$HIOPS_STATE_DIR/config-env-work-keys.json'" >> "$HIOPS_STATE_DIR/hiops.env"
 "$root/scripts/local" start
 source_instance=$(printf '%s' "$HIOPS_STATE_DIR" | sha256sum | cut -c1-12)
 source_db="hiops-db-$source_instance"
 docker exec "hiops-web-$source_instance" sh -ec 'test "$HIOPS_DATABASE_MAX_OPEN_CONNS" = 24 && test -z "${HIOPS_VERIFY_LOCAL_ONLY:-}"'
-docker exec "hiops-web-$source_instance" sh -ec 'test "$HIOPS_SECURITY_ENCRYPT_ALGORITHM" = aes && test -z "${HIOPS_AGENT_STACK_STATUS_FILE:-}"'
 docker exec "hiops-web-$source_instance" sh -ec 'test "$HIOPS_SECURITY_CONFIG_ENV_WORK_KEYS_FILE" = /run/secrets/config-env-work-keys.json && test -r "$HIOPS_SECURITY_CONFIG_ENV_WORK_KEYS_FILE"'
 docker exec "hiops-web-$source_instance" sh -ec 'test "$HIOPS_DATABASE_URL_FILE" = /run/secrets/db.url && test "$HIOPS_SECURITY_CREDENTIAL_KEY_FILE" = /run/secrets/credential.key && test "$HIOPS_SECURITY_INITIAL_ADMIN_PASSWORD_FILE" = /run/secrets/admin.password'
 echo 'PASS local launcher passed only allowed HIOPS_ settings and mounted *_FILE secrets read-only'
@@ -141,7 +126,6 @@ node scripts/check-recovery.mjs
 HIOPS_TEST_Z7_INSTANCE="$source_instance" node scripts/check-rollout.mjs
 node scripts/check-release.cjs
 if [[ "$browser" == 1 ]];then
- python3 scripts/check-kitting-image "$verify_dir"
  node scripts/check-new-console.cjs
 fi
 python3 - <<'PY'

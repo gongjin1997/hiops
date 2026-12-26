@@ -5,7 +5,6 @@ import (
 	"crypto/hmac"
 	"crypto/sha1"
 	"encoding/base64"
-	"hiops/internal/httpx"
 	"hiops/internal/objectstore"
 	"io"
 	"net/http"
@@ -15,7 +14,7 @@ import (
 	"testing"
 )
 
-func TestSignedScopedRepositoryCleanup(t *testing.T) {
+func TestDeleteObjectSignsTheRequest(t *testing.T) {
 	var methods []string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		path := r.URL.EscapedPath()
@@ -33,13 +32,11 @@ func TestSignedScopedRepositoryCleanup(t *testing.T) {
 		}
 	}))
 	defer srv.Close()
-	p := objectstore.Repository{Store: objectstore.ObjectStore{Endpoint: srv.URL, DefaultBucket: "packages", AccessKey: "local", SecretKey: "fixture"}}
-	for _, key := range []string{"other/ops/a.zip", "app/ManualUpload/a.zip", "app/" + httpx.LegacyExternalArtifactSource + "/a.zip", "app/unbound/a.zip", "app/ops/v1/a b.zip"} {
-		if err := p.DeleteObject(context.Background(), "app", key); err != nil {
-			t.Fatal(err)
-		}
+	p := objectstore.ObjectStore{Endpoint: srv.URL, DefaultBucket: "packages", AccessKey: "local", SecretKey: "fixture"}
+	if removed, err := p.DeleteObject(context.Background(), "", "app/ops/v1/a b.zip"); err != nil || !removed {
+		t.Fatal(removed, err)
 	}
-	if !reflect.DeepEqual(methods, []string{"HEAD", "DELETE"}) {
+	if !reflect.DeepEqual(methods, []string{"DELETE"}) {
 		t.Fatal(methods)
 	}
 }

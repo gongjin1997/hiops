@@ -81,7 +81,7 @@ func TestReleaseConfigApplicationPostgres(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			_, err = release.ReadReleasePayload(t.Context(), tx, "main", release.ReleaseInput{Application: slug, ConfigVersionID: id.(string), ArtifactID: "sample", Environment: "staging"})
+			_, err = release.ReadReleasePayloadWithKey(t.Context(), tx, "main", release.ReleaseInput{Application: slug, ConfigVersionID: id.(string), ArtifactID: "sample", Environment: "staging"}, "")
 			tx.Rollback()
 			if (err == nil) != (slug == "app-a") {
 				t.Fatal("wrong application match", slug, err)

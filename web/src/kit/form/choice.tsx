@@ -1,11 +1,7 @@
 import * as RadioPrimitive from '@radix-ui/react-radio-group'
-import { Search } from 'lucide-react'
 import * as React from 'react'
-import { Input } from '@/components/ui/input'
-import { msg } from '@/i18n'
 import { cn } from '@/lib/utils'
 import { useDisabled } from '../controls/disabled'
-import { Checkbox } from '../controls/toggles'
 
 export interface OptionCard {
   value: string
@@ -73,123 +69,5 @@ export function OptionCards({
         </RadioPrimitive.Item>
       ))}
     </RadioPrimitive.Root>
-  )
-}
-
-export interface CheckOption {
-  value: string
-  label: React.ReactNode
-  disabled?: boolean
-  group?: string
-}
-
-/** 勾选列表：从一批同类对象里多选。顶部全选和计数；分组时组名控制整组。 */
-export function CheckList({
-  options,
-  value,
-  onChange,
-  groups,
-  label,
-  searchable,
-}: {
-  options: CheckOption[]
-  value: string[]
-  onChange: (v: string[]) => void
-  groups?: string[]
-  label: string
-  searchable?: boolean
-}) {
-  const [q, setQ] = React.useState('')
-  const selected = new Set(value)
-  const enabled = options.filter((o) => !o.disabled)
-  const shown = React.useMemo(() => {
-    const kw = q.trim().toLowerCase()
-    return kw
-      ? options.filter(
-          (o) => o.value.toLowerCase().includes(kw) || String(o.label).toLowerCase().includes(kw),
-        )
-      : options
-  }, [options, q])
-  const setMany = (vals: string[], on: boolean) => {
-    const next = new Set(value)
-    for (const v of vals) {
-      if (on) next.add(v)
-      else next.delete(v)
-    }
-    onChange([...next])
-  }
-  const state = (list: CheckOption[]) => {
-    const all = list.length > 0 && list.every((o) => selected.has(o.value))
-    return { checked: all, indeterminate: !all && list.some((o) => selected.has(o.value)) }
-  }
-  const items = (list: CheckOption[]) => (
-    <div className="flex flex-wrap gap-x-6 gap-y-2">
-      {list.map((o) => (
-        <Checkbox
-          key={o.value}
-          checked={selected.has(o.value)}
-          disabled={o.disabled}
-          onChange={(on) => onChange(on ? [...value, o.value] : value.filter((x) => x !== o.value))}
-        >
-          {o.label}
-        </Checkbox>
-      ))}
-    </div>
-  )
-  return (
-    <div role="group" aria-label={label} className="flex flex-col gap-3">
-      <div className="flex flex-wrap items-center gap-3">
-        <Checkbox
-          {...state(enabled)}
-          onChange={(on) =>
-            setMany(
-              enabled.map((o) => o.value),
-              on,
-            )
-          }
-        >
-          {msg.common.selectAll}
-        </Checkbox>
-        <span className="text-13 tabular-nums text-muted-foreground">
-          {msg.common.selectedOf(value.length, enabled.length)}
-        </span>
-        {(searchable ?? options.length > 20) && (
-          <Input
-            size="sm"
-            wrapperClassName="w-56"
-            leading={<Search aria-hidden />}
-            clearable
-            value={q}
-            onChange={(e) => setQ(e.target.value)}
-            placeholder={msg.common.search}
-            aria-label={msg.common.search}
-          />
-        )}
-      </div>
-      {groups
-        ? groups.map((g) => {
-            const list = shown.filter((o) => o.group === g)
-            if (!list.length) return null
-            const free = list.filter((o) => !o.disabled)
-            return (
-              <div key={g} className="flex flex-col gap-2">
-                <Checkbox
-                  {...state(free)}
-                  disabled={!free.length}
-                  onChange={(on) =>
-                    setMany(
-                      free.map((o) => o.value),
-                      on,
-                    )
-                  }
-                >
-                  <span className="font-medium">{g}</span>
-                </Checkbox>
-                <div className="pl-6">{items(list)}</div>
-              </div>
-            )
-          })
-        : items(shown)}
-    </div>
   )
 }

@@ -67,38 +67,6 @@ type AuditSigner struct {
 	keys      map[string]auditSigningKey
 }
 
-// EncodeAuditKeyringSpec serializes a multi-key audit HMAC keyring spec to JSON.
-func EncodeAuditKeyringSpec(active string, keys map[string]string, legacy string) (string, error) {
-	active = strings.TrimSpace(active)
-	legacy = strings.TrimSpace(legacy)
-	if active == "" || len(keys) == 0 {
-		return "", errors.New("审计签名密钥环缺少 active 或 keys 字段")
-	}
-	norm := make(map[string]string, len(keys))
-	for id, raw := range keys {
-		if !auditKeyIDPattern.MatchString(id) {
-			return "", fmt.Errorf("审计签名密钥编号 %q 只能用小写字母、数字和连字符，最长 32 个字符", id)
-		}
-		if strings.TrimSpace(raw) == "" {
-			return "", fmt.Errorf("审计签名密钥 %s 不能为空", id)
-		}
-		norm[id] = raw
-	}
-	if _, ok := norm[active]; !ok {
-		return "", fmt.Errorf("当前审计签名密钥 %s 不在密钥列表里", active)
-	}
-	if legacy != "" {
-		if _, ok := norm[legacy]; !ok {
-			return "", fmt.Errorf("旧审计签名密钥 %s 不在密钥列表里", legacy)
-		}
-	}
-	out, err := json.Marshal(AuditKeyringSpec{Active: active, Legacy: legacy, Keys: norm})
-	if err != nil {
-		return "", err
-	}
-	return string(out), nil
-}
-
 func parseAuditKeyMaterial(alg, raw string) (*AuditSigner, error) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
@@ -214,14 +182,6 @@ func (s *AuditSigner) Sign(payload string) string {
 		return "No HMAC_Material"
 	}
 	return computeAuditMAC(k, payload)
-}
-
-// Verify checks whether signature matches payload using the active key.
-func (s *AuditSigner) Verify(payload, signature string) bool {
-	if s == nil {
-		return false
-	}
-	return s.VerifyWithKeyID(payload, s.algorithm, s.activeID, signature)
 }
 
 // VerifyWithKeyID verifies signature against payload using the specified key ID

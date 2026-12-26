@@ -9,7 +9,6 @@ import {
   Unplug,
 } from 'lucide-react'
 import * as React from 'react'
-import { PixelLoader } from '@/components/common/pixel-mark'
 import { Button, ButtonSizeContext } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/misc'
 import { msg } from '@/i18n'
@@ -189,29 +188,11 @@ export function Loading({
 }
 
 /** 整页加载：页面还没有任何内容时用。 */
-export function PageLoading({ rows = 8 }: { rows?: number }) {
+export function PageLoading() {
   return (
     <Panel>
-      <Loading rows={rows} />
+      <Loading rows={8} />
     </Panel>
-  )
-}
-
-/** 切换页面时代码还没下载完：和启动画面同一个动画，300 毫秒后才出现，快的时候不闪。 */
-export function RouteLoading() {
-  const [shown, setShown] = React.useState(false)
-  React.useEffect(() => {
-    const t = window.setTimeout(() => setShown(true), 300)
-    return () => window.clearTimeout(t)
-  }, [])
-  return (
-    <div
-      role="status"
-      aria-label={msg.common.loading}
-      className="flex flex-1 items-center justify-center"
-    >
-      {shown && <PixelLoader />}
-    </div>
   )
 }
 

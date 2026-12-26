@@ -1,9 +1,7 @@
 import * as AvatarPrimitive from '@radix-ui/react-avatar'
-import * as ProgressPrimitive from '@radix-ui/react-progress'
 import * as SeparatorPrimitive from '@radix-ui/react-separator'
 import { Loader2 } from 'lucide-react'
 import * as React from 'react'
-import type { Tone } from '@/lib/dict'
 import { cn, initials } from '@/lib/utils'
 
 /* ---------- Skeleton 骨架屏 ---------- */
@@ -49,15 +47,11 @@ const avatarColors = [
 ]
 
 export function Avatar({
-  src,
   name,
   size = 'default',
-  className,
 }: {
-  src?: string | null
   name?: string | null
   size?: keyof typeof avatarSizes
-  className?: string
 }) {
   const color =
     avatarColors[
@@ -65,19 +59,8 @@ export function Avatar({
     ]
   return (
     <AvatarPrimitive.Root
-      className={cn(
-        'relative flex shrink-0 overflow-hidden rounded-full',
-        avatarSizes[size],
-        className,
-      )}
+      className={cn('relative flex shrink-0 overflow-hidden rounded-full', avatarSizes[size])}
     >
-      {src && (
-        <AvatarPrimitive.Image
-          src={src}
-          alt={name ?? ''}
-          className="aspect-square size-full object-cover"
-        />
-      )}
       <AvatarPrimitive.Fallback
         className={cn('flex size-full items-center justify-center font-medium', color)}
       >
@@ -88,53 +71,11 @@ export function Avatar({
   )
 }
 
-/* ---------- Progress 进度条 ---------- */
-const progressTone: Record<Tone, string> = {
-  neutral: 'bg-foreground/35',
-  primary: 'bg-primary',
-  success: 'bg-success',
-  warning: 'bg-warning',
-  danger: 'bg-destructive',
-  info: 'bg-info',
-}
-export function Progress({
-  value,
-  max = 100,
-  tone = 'neutral',
-  className,
-  size = 'default',
-}: {
-  value: number
-  max?: number
-  tone?: Tone
-  className?: string
-  size?: 'sm' | 'default'
-}) {
-  const pct = Math.max(0, Math.min(100, (value / max) * 100))
-  return (
-    <ProgressPrimitive.Root
-      value={value}
-      max={max}
-      className={cn(
-        'relative w-full overflow-hidden rounded-full bg-muted',
-        size === 'sm' ? 'h-1' : 'h-1.5',
-        className,
-      )}
-    >
-      <ProgressPrimitive.Indicator
-        className={cn('h-full rounded-full transition-all', progressTone[tone])}
-        style={{ width: `${pct}%` }}
-      />
-    </ProgressPrimitive.Root>
-  )
-}
-
 /* ---------- Spinner 加载 ---------- */
-export function Spinner({ className, label }: { className?: string; label?: React.ReactNode }) {
+export function Spinner({ className }: { className?: string }) {
   return (
     <span className="inline-flex items-center gap-2 text-sm text-muted-foreground">
       <Loader2 className={cn('size-4 animate-spin', className)} />
-      {label}
     </span>
   )
 }

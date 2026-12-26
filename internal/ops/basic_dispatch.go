@@ -13,7 +13,7 @@ import (
 )
 
 // DispatchBasicJobTx enqueues a job and returns receipts in server order.
-func (s *Service) DispatchBasicJobTx(ctx context.Context, tx *sql.Tx, project, app, actor, job, kind string, in basicJobInput, work agentproto.OperationWork) ([]exec.Receipt, error) {
+func (s *Service) DispatchBasicJobTx(ctx context.Context, tx *sql.Tx, project, app, actor, job, kind string, in BasicJobInput, work agentproto.OperationWork) ([]exec.Receipt, error) {
 	targets, err := resolveBasicTargets(ctx, tx, project, in.Servers)
 	if err != nil {
 		return nil, err
@@ -27,7 +27,7 @@ func (s *Service) DispatchBasicJobTx(ctx context.Context, tx *sql.Tx, project, a
 }
 
 // InsertBasicTargets is used after a deployment has prepared its job.
-func InsertBasicTargets(ctx context.Context, tx *sql.Tx, project, job string, in basicJobInput) error {
+func InsertBasicTargets(ctx context.Context, tx *sql.Tx, project, job string, in BasicJobInput) error {
 	targets, err := resolveBasicTargets(ctx, tx, project, in.Servers)
 	if err != nil {
 		return err
@@ -36,7 +36,7 @@ func InsertBasicTargets(ctx context.Context, tx *sql.Tx, project, job string, in
 	return err
 }
 
-func resolveBasicTargets(ctx context.Context, tx *sql.Tx, project string, servers []basicServer) ([]exec.Target, error) {
+func resolveBasicTargets(ctx context.Context, tx *sql.Tx, project string, servers []BasicServer) ([]exec.Target, error) {
 	if len(servers) == 0 {
 		return nil, BasicInvalid("请选择目标主机")
 	}
@@ -44,7 +44,7 @@ func resolveBasicTargets(ctx context.Context, tx *sql.Tx, project string, server
 	for i, server := range servers {
 		input[i] = exec.Target{HostName: server.HostName, Address: server.Address, Environment: project}
 	}
-	resolved, err := exec.ResolveHostChannelsTx(ctx, tx, project, input)
+	resolved, err := exec.ResolveTargetsTx(ctx, tx, project, input)
 	switch {
 	case errors.Is(err, exec.ErrHostRetired):
 		return nil, BasicInvalid("目标主机已退役，不能作为运维作业或部署目标")
@@ -57,7 +57,7 @@ func resolveBasicTargets(ctx context.Context, tx *sql.Tx, project string, server
 // insertBasicBatch writes one task chain, its host links and the agent queue
 // in three statements. Keep the existing ordinals: claimBasicOperation uses
 // equal ordinals for parallel work and waits for every lower ordinal.
-func insertBasicBatch(ctx context.Context, tx *sql.Tx, job string, in basicJobInput, targets []exec.Target) ([]exec.Receipt, error) {
+func insertBasicBatch(ctx context.Context, tx *sql.Tx, job string, in BasicJobInput, targets []exec.Target) ([]exec.Receipt, error) {
 	var tasks, parents, kinds, states []string
 	var orders []int64
 	parent := ""
@@ -88,7 +88,7 @@ func insertBasicBatch(ctx context.Context, tx *sql.Tx, job string, in basicJobIn
 		nodes[i], names[i], addresses[i] = target.NodeID, target.HostName, target.Address
 		envs[i], hashes[i] = target.NodeEnvironment, target.CredentialHash
 		receipts[i] = exec.Receipt{HostID: target.NodeID, HostName: target.HostName, Address: target.Address,
-			Channel: exec.ChannelAgent, TargetID: ids[i], JobID: job, Status: "queued"}
+			TargetID: ids[i], JobID: job, Status: "queued"}
 	}
 	order++
 	addTask("end", "new")
@@ -107,8 +107,8 @@ func insertBasicBatch(ctx context.Context, tx *sql.Tx, job string, in basicJobIn
 		return nil, err
 	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO ops_basic_targets
- (id,job,task,node_id,node_name,address,environment,credential_hash,ordinal,status,transport)
- SELECT id,$1,task,node,host,address,env,hash,seq,'queued','agent'
+ (id,job,task,node_id,node_name,address,environment,credential_hash,ordinal,status)
+ SELECT id,$1,task,node,host,address,env,hash,seq,'queued'
  FROM unnest($2::text[],$3::text[],$4::text[],$5::text[],$6::text[],$7::text[],$8::text[],$9::integer[])
  WITH ORDINALITY AS targets(id,task,node,host,address,env,hash,seq,ord) ORDER BY ord`,
 		job, pq.Array(ids), pq.Array(links), pq.Array(nodes), pq.Array(names), pq.Array(addresses), pq.Array(envs), pq.Array(hashes), pq.Array(ordinals))

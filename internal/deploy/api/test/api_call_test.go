@@ -345,7 +345,7 @@ func TestPlatformAPIOutboundRecheck(t *testing.T) {
 				f.disabled = true
 			}
 			lookups := 0
-			outbound.SetOutboundLookupHost(func(_ context.Context, name string) ([]net.IP, error) {
+			outbound.SetOutboundLookupHostForTest(func(_ context.Context, name string) ([]net.IP, error) {
 				lookups++
 				if name != "example.invalid" {
 					t.Error("invalid test host")
@@ -365,7 +365,7 @@ func TestPlatformAPIOutboundRecheck(t *testing.T) {
 				}
 				return ips, nil
 			})
-			defer outbound.SetOutboundLookupHost(nil)
+			defer outbound.SetOutboundLookupHostForTest(nil)
 			result, err := f.platform.Dispatch(t.Context(), d)
 			if err != nil || result.Status != "failed" || f.sends.Load() != 0 || f.reserveCount != 0 || (lookups == 0) != (mode == "revoked-before-lookup") {
 				t.Fatal("live outbound or authorization gate failed")

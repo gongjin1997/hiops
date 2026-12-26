@@ -11,7 +11,7 @@ import (
 
 func TestSensitiveLogRedactorAndGlobalWriter(t *testing.T) {
 	var buf bytes.Buffer
-	w := httpx.NewSensitiveLogWriter(&buf, httpx.ParseSensitiveLogWords(""))
+	w := httpx.NewSensitiveLogWriterForTest(&buf, nil)
 	logger := log.New(w, "", 0)
 	logger.Printf(`auth failed password=super-secret-1 token="tok-2" {"accessKey":"AK-3","secretAccessKey":"SK-4","APIC_JWT":"jwt-5"} \"seckey\":\"sec-6\" Authorization: Bearer-7 cookie=sid-8 normal=visible-ok`)
 
@@ -25,7 +25,7 @@ func TestSensitiveLogRedactorAndGlobalWriter(t *testing.T) {
 		t.Fatalf("redacted output unexpected: %s", got)
 	}
 
-	custom := httpx.NewSensitiveLogRedactor(httpx.ParseSensitiveLogWords("myCustomKey, anotherSecret"))
+	custom := httpx.NewSensitiveLogRedactor([]string{"myCustomKey", "anotherSecret"})
 	out := custom.Redact(`{"myCustomKey":"hidden-val","password":"not-in-custom-list"}`)
 	if strings.Contains(out, "hidden-val") || !strings.Contains(out, "not-in-custom-list") {
 		t.Fatalf("custom sensitive words mismatch: %s", out)

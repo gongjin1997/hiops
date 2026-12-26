@@ -43,7 +43,6 @@ type modernCommandRequest struct {
 	CommandName string
 	Targets     []stack.CommandTarget
 	ExecUser    string
-	ScriptID    string
 	ScriptType  string
 	Script      string
 	Digest      string
@@ -165,7 +164,6 @@ func (s *Service) runModernStackOpsCommand(
 		CommandName: commandName,
 		Targets:     bound.CommandTargets,
 		ExecUser:    user,
-		ScriptID:    chosen.ScriptID,
 		ScriptType:  scriptType,
 		Script:      scriptContent,
 		Digest:      actualDigest,
@@ -306,7 +304,7 @@ func expandModernCommandExpr(stackID, expr string, shared map[string]string) (st
 
 func lockModernCommandNodesTx(ctx context.Context, tx *sql.Tx, bound *stack.OpsBinding) error {
 	for _, m := range bound.CommandTargets {
-		if m.Channel != "agent" || m.MemberID == "" || m.NodeID == "" || m.HostName == "" || m.Address == "" {
+		if m.MemberID == "" || m.NodeID == "" || m.HostName == "" || m.Address == "" {
 			return stack.ErrCheckChanged
 		}
 		var id string
@@ -414,7 +412,7 @@ func (s *Service) queueMultiCommandTx(ctx context.Context, tx *sql.Tx, req moder
 	return receipts, nil
 }
 
-const multiCommandJobSQL = `SELECT j.fingerprint, t.id, t.node_id, t.node_name, t.address, t.transport, t.status, t.finished_at,
+const multiCommandJobSQL = `SELECT j.fingerprint, t.id, t.node_id, t.node_name, t.address, t.status, t.finished_at,
  t.receipt, j.deadline<=clock_timestamp(),
  encode(sha256(convert_to(jsonb_build_array(
    j.requester, j.digest, j.parameters, extract(epoch from j.deadline),
@@ -432,7 +430,6 @@ const multiCommandJobSQL = `SELECT j.fingerprint, t.id, t.node_id, t.node_name, 
    AND n.token_hash=t.credential_hash AND n.disabled_at IS NULL AND n.retired_at IS NULL
  WHERE o.job_oid=$1 AND o.appid=$2 AND o.job_group='runscript' AND o.job_name=$3
    AND j.parameters->>'scriptDigest'=j.digest
-   AND t.transport='agent'
    AND (SELECT count(*) FROM ops_basic_targets WHERE job=j.job)=$7
    AND (SELECT count(*) FROM ops_task_hosts WHERE task_oid=t.task)=$7
    AND (SELECT count(DISTINCT host_name) FROM ops_task_hosts WHERE task_oid=t.task)=$7
@@ -479,15 +476,15 @@ func readMultiCommandJob(ctx context.Context, tx *sql.Tx, b *stack.OpsBinding, c
 	defer rows.Close()
 
 	type rowData struct {
-		fp, targetID, nodeID, nodeName, address, channel, status, proof string
-		finished                                                        sql.NullTime
-		receipt                                                         []byte
-		expired                                                         bool
+		fp, targetID, nodeID, nodeName, address, status, proof string
+		finished                                               sql.NullTime
+		receipt                                                []byte
+		expired                                                bool
 	}
 	found := make([]rowData, 0, len(b.CommandTargets))
 	for rows.Next() {
 		var r rowData
-		if err := rows.Scan(&r.fp, &r.targetID, &r.nodeID, &r.nodeName, &r.address, &r.channel, &r.status, &r.finished, &r.receipt, &r.expired, &r.proof); err != nil {
+		if err := rows.Scan(&r.fp, &r.targetID, &r.nodeID, &r.nodeName, &r.address, &r.status, &r.finished, &r.receipt, &r.expired, &r.proof); err != nil {
 			return view, "", "", err
 		}
 		found = append(found, r)
@@ -506,16 +503,15 @@ func readMultiCommandJob(ctx context.Context, tx *sql.Tx, b *stack.OpsBinding, c
 	allHaveFinish := true
 	for i, m := range b.CommandTargets {
 		r := found[i]
-		if r.fp != fp || r.targetID == "" || r.nodeID != m.NodeID || r.nodeName != m.HostName || r.address != m.Address || r.channel != "agent" {
+		if r.fp != fp || r.targetID == "" || r.nodeID != m.NodeID || r.nodeName != m.HostName || r.address != m.Address {
 			return view, "", "", sql.ErrNoRows
 		}
-		targetProofs[i] = []string{m.MemberID, r.targetID, r.nodeName, r.channel, r.proof}
+		targetProofs[i] = []string{m.MemberID, r.targetID, r.nodeName, "agent", r.proof}
 		st, fin, code, diag := ProjectCommandReceipt(r.status, r.receipt, r.finished, r.expired)
 		targets[i] = StackCommandJobTarget{
 			MemberID:   m.MemberID,
 			TargetID:   r.targetID,
 			HostName:   r.nodeName,
-			Channel:    r.channel,
 			Status:     st,
 			FinishedAt: fin,
 			ExitCode:   code,
@@ -619,7 +615,7 @@ func bindMultiCommandJob(
 		t := v.Targets[i]
 		ack, ok := ackByHost[m.HostName]
 		if !ok || ack.HostID != m.NodeID || ack.Status != "queued" || ack.JobID != job || ack.TargetID != t.TargetID ||
-			string(ack.Channel) != t.Channel || ack.HostName != t.HostName || ack.Address != m.Address || t.Status != "queued" {
+			ack.HostName != t.HostName || ack.Address != m.Address || t.Status != "queued" {
 			return nil, stack.ErrCheckChanged
 		}
 		out[i] = StackCommandReceipt{
@@ -627,7 +623,6 @@ func bindMultiCommandJob(
 			JobID:    job,
 			TargetID: t.TargetID,
 			HostName: t.HostName,
-			Channel:  t.Channel,
 			Status:   t.Status,
 		}
 	}

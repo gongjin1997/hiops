@@ -40,7 +40,6 @@ import (
 	"hiops/internal/delivery/wire"
 )
 
-// --- from node_agent_install_test.go ---
 func TestNodeSupervisorInstallsUpgradesRollsBackPostgres(t *testing.T) {
 	oldMask := syscall.Umask(0077)
 	t.Cleanup(func() { syscall.Umask(oldMask) })
@@ -283,16 +282,13 @@ FROM cmdb_instances WHERE kind='cmdb_host_t' AND id='provision-asset'`).Scan(&st
 	identityRequest(t, router, "GET", testNativeAPI+"/environments/main/nodes/unregistered/provision", nil, observer, 404, nil)
 }
 
-// --- from node_peer_probe_test.go ---
 func TestNodePeerProbeUsesActualSourceAgentPostgres(t *testing.T) {
 	t.Run("current", func(t *testing.T) { exercisePeerSource(t, checkCurrentPeerSource) })
-	t.Run("originalConnection", func(t *testing.T) { exercisePeerSource(t, checkOriginalPeerSource) })
 }
 
 type peerSample struct {
 	db               *sql.DB
 	request          func(method, path string, data portalInput, want int) portalInput
-	original         func(path string, data portalInput) portalInput
 	permit           func(number int)
 	accepted, denied *atomic.Int32
 	listener         net.Listener
@@ -421,58 +417,7 @@ func exercisePeerSource(t *testing.T, check func(*testing.T, peerSample)) {
 		request("PUT", httpx.APIV1Prefix+"/environments/main/nodes/peer-source/peer-permits", portalInput{"targetNode": "peer-target", "port": number}, 200)
 	}
 
-	// A separate in-process mux exercises the retained legacy adapter with
-	// its real environment and session checks. It is never served by the web
-	// listener. TestRetiredHTTPEntrypointsPostgres checks the public 404s.
-	compatibility := historicalHandler(t, s)
-	original := func(path string, data portalInput) portalInput {
-		t.Helper()
-		return call(compatibility, "POST", path, data, 200)
-	}
-	check(t, peerSample{db: db, request: request, original: original, permit: permit, accepted: &accepted, denied: &deniedConnections, listener: allowed, port: port, deniedPort: deniedPort, ctx: ctx})
-}
-
-func checkOriginalPeerSource(t *testing.T, f peerSample) {
-	db, request, permit, accepted, deniedConnections := f.db, f.request, f.permit, f.accepted, f.denied
-	allowed, port, deniedPort := f.listener, f.port, f.deniedPort
-	probe := func(number int) map[string]any {
-		t.Helper()
-		got := f.original(originalConnection, portalInput{
-			"sourceIp": []string{"127.0.0.2"},
-			"targetIp": []string{net.JoinHostPort("127.0.0.1", strconv.Itoa(number))},
-		})
-		return got["data"].([]any)[0].(map[string]any)
-	}
-	if refused := probe(port); refused["id"] != nil || refused["code"] != float64(3) {
-		t.Fatal(refused)
-	}
-	permit(deniedPort)
-	refused := probe(deniedPort)
-	if refused["status"] != "refused" || deniedConnections.Load() != 0 {
-		t.Fatal(refused, deniedConnections.Load())
-	}
-	permit(port)
-	reached := probe(port)
-	if reached["status"] != "reachable" || reached["code"] != float64(0) || accepted.Load() != 1 ||
-		reached["sourceIp"] != "127.0.0.2" || reached["target"] != net.JoinHostPort("127.0.0.1", strconv.Itoa(port)) {
-		t.Fatal(reached, accepted.Load())
-	}
-	history := request("GET", httpx.APIV1Prefix+"/environments/main/peer-probes/"+reached["id"].(string), nil, 200)
-	if history["status"] != "reachable" || history["sourceNode"] != "peer-source" || history["targetNode"] != "peer-target" {
-		t.Fatal(history)
-	}
-	if err := allowed.Close(); err != nil {
-		t.Fatal(err)
-	}
-	unreachable := probe(port)
-	if unreachable["status"] != "unreachable" || unreachable["code"] != float64(1) {
-		t.Fatal(unreachable)
-	}
-	var receipts int
-	if err := db.QueryRow(`SELECT count(*) FROM node_peer_probes WHERE project_id='main'
- AND source_node='peer-source' AND target_node='peer-target' AND finished_at IS NOT NULL`).Scan(&receipts); err != nil || receipts != 3 {
-		t.Fatal(receipts, err)
-	}
+	check(t, peerSample{db: db, request: request, permit: permit, accepted: &accepted, denied: &deniedConnections, listener: allowed, port: port, deniedPort: deniedPort, ctx: ctx})
 }
 
 // Exercise only the current API. Both agents share a private server. Only
@@ -655,7 +600,6 @@ func TestNodeLocalServiceClaimedByAgentLoopPostgres(t *testing.T) {
 	}
 }
 
-// --- from installed_services_test.go ---
 const testInstalledServices = testNativeAPI + "/environments/main/host-services"
 
 func TestInstalledServiceOperationsPostgres(t *testing.T) {
@@ -983,7 +927,6 @@ func TestInstalledServiceOperationsPostgres(t *testing.T) {
 	}
 }
 
-// --- from node_enrollment_test.go ---
 const enrollmentTestPath = testNativeAPI + "/environments/main/node-enrollments"
 
 func enrollmentFixture(t *testing.T) (*Server, http.Handler, *http.Cookie, string) {
@@ -1003,7 +946,7 @@ func enrollmentAgentCall(t *testing.T, h http.Handler, path, node, token string,
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := httptest.NewRequest("POST", "https:/"+httpx.LegacyPrefix+".invalid"+path, bytes.NewReader(raw))
+	r := httptest.NewRequest("POST", "https://hiops.invalid"+path, bytes.NewReader(raw))
 	r.Header.Set("Authorization", "Bearer "+token)
 	r.Header.Set("X-Node-ID", node)
 	w := httptest.NewRecorder()
@@ -1283,7 +1226,6 @@ func TestEnrollmentWithHostAssetPostgres(t *testing.T) {
 	assertEnrollmentNodeState(t, s.DB, replaced.NodeID, "", false)
 }
 
-// --- from node_lifecycle_test.go ---
 func TestNodeLifecycleLeasesPostgres(t *testing.T) {
 	dsn := os.Getenv("HIOPS_TEST_DATABASE_URL")
 	if dsn == "" {
@@ -1322,7 +1264,7 @@ INSERT INTO iam_users(id,username,name,password_hash,is_admin) VALUES('actor','l
 	if err := tx.Commit(); err != nil {
 		t.Fatal(err)
 	}
-	s := app.NewWithDB(db, Options{})
+	s := app.NewWithDBForTest(db, Options{})
 	mux := http.NewServeMux()
 	s.ReleaseService().RegisterRoutes(mux)
 	s.NodeService().RegisterNodeLifecycle(mux)
@@ -1484,7 +1426,6 @@ INSERT INTO iam_users(id,username,name,password_hash,is_admin) VALUES('actor','l
 	}
 }
 
-// --- from catalog_test.go ---
 func TestCatalogToken(t *testing.T) {
 	first, hash, err := catalogToken()
 	if err != nil {
@@ -1591,11 +1532,11 @@ func TestNodeRuntimeReportPostgres(t *testing.T) {
 	path := base + "/" + reg.ID + "/runtime"
 	identityRequest(t, h, "GET", path, nil, nil, 401, nil)
 	identityRequest(t, h, "GET", strings.Replace(path, "/main/", "/"+other+"/", 1), nil, admin, 404, nil)
-	read := func(status, protocol string) release.AgentRuntimeReport {
+	read := func(status string) release.AgentRuntimeReport {
 		t.Helper()
 		var report release.AgentRuntimeReport
 		rec := identityRequest(t, h, "GET", path, nil, admin, 200, &report)
-		if report.EnvID != "main" || report.NodeID != reg.ID || report.Status != status || report.Protocol != protocol || strings.Contains(rec.Body.String(), reg.Token) {
+		if report.EnvID != "main" || report.NodeID != reg.ID || report.Status != status || strings.Contains(rec.Body.String(), reg.Token) {
 			t.Fatal("invalid runtime projection", report)
 		}
 		if status != "reported" && (report.Revision != "" || report.Version != "") {
@@ -1603,7 +1544,7 @@ func TestNodeRuntimeReportPostgres(t *testing.T) {
 		}
 		return report
 	}
-	if read("unknown", "").ObservedAt != nil {
+	if read("unknown").ObservedAt != nil {
 		t.Fatal("registration alone established a build")
 	}
 	ts := httptest.NewServer(h)
@@ -1616,8 +1557,8 @@ func TestNodeRuntimeReportPostgres(t *testing.T) {
 	if work, err := c.Claim(t.Context()); err != nil || work != nil {
 		t.Fatal(work, err)
 	}
-	first := read("reported", "agent-v1")
-	if first.ObservedAt == nil || first.LastLegacyPollAt != nil || first.Revision != revision || first.Version != "1.2.3" {
+	first := read("reported")
+	if first.ObservedAt == nil || first.Revision != revision || first.Version != "1.2.3" {
 		t.Fatal(first)
 	}
 	var listed release.CatalogNodeList
@@ -1630,7 +1571,7 @@ func TestNodeRuntimeReportPostgres(t *testing.T) {
 	if err := c.Heartbeat(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	second := read("reported", "agent-v1")
+	second := read("reported")
 	if second.Revision != revision+"-dirty" || second.Version != "" || !second.ObservedAt.After(*first.ObservedAt) {
 		t.Fatal(second)
 	}
@@ -1649,77 +1590,26 @@ func TestNodeRuntimeReportPostgres(t *testing.T) {
 		}
 	}
 	poll(agentproto.HeartbeatPath, "wrong", "8.9.9", 401)
-	if !read("reported", "agent-v1").ObservedAt.Equal(*second.ObservedAt) {
+	if !read("reported").ObservedAt.Equal(*second.ObservedAt) {
 		t.Fatal("failed identity changed observation")
 	}
 	if _, err = s.DB.Exec("UPDATE node_agents SET poll_observed_at=now()-interval '3 minutes' WHERE id=$1", reg.ID); err != nil {
 		t.Fatal(err)
 	}
-	read("stale", "agent-v1")
+	read("stale")
 	poll(agentproto.HeartbeatPath, reg.Token, "private-marker", 204)
-	read("unknown", "agent-v1")
-	// Historical evidence survives retirement. A rejected legacy poll cannot
-	// create or change any node observation.
-	before404 := read("unknown", "agent-v1")
-	poll(legacyAgentPrefix+"/claim", reg.Token, "", 404)
-	rejected := read("unknown", "agent-v1")
-	if rejected.LastLegacyPollAt != nil || !rejected.ObservedAt.Equal(*before404.ObservedAt) {
-		t.Fatal("retired path recorded a poll")
-	}
-	if _, err = s.DB.Exec("UPDATE node_agents SET last_legacy_poll_at=now()-interval '1 day' WHERE id=$1", reg.ID); err != nil {
-		t.Fatal(err)
-	}
-	legacy := read("unknown", "agent-v1")
-	if legacy.LastLegacyPollAt == nil {
-		t.Fatal("previous observation missing")
-	}
+	read("unknown")
 	if err := c.Heartbeat(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if !read("reported", "agent-v1").LastLegacyPollAt.Equal(*legacy.LastLegacyPollAt) {
-		t.Fatal("legacy evidence lost")
-	}
+	read("reported")
 	poll(agentproto.ReleaseClaimPath, reg.Token, "", 200)
-	read("unknown", "agent-v1")
+	read("unknown")
 	if _, err = s.DB.Exec("UPDATE node_agents SET disabled_at=now() WHERE id=$1", reg.ID); err != nil {
 		t.Fatal(err)
 	}
 	poll(agentproto.HeartbeatPath, reg.Token, "2.0.0", 401)
-	read("disabled", "agent-v1")
-}
-
-func TestCompatibilityTrafficPostgres(t *testing.T) {
-	s, h := projectionServer(t, Options{})
-	admin := loginProjectionUser(t, h, "admin")
-	const endpoint = "/api/v1/system/metrics/compatibility"
-	identityRequest(t, h, "GET", endpoint, nil, nil, 401, nil)
-	var before, after app.CompatibilityTraffic
-	identityRequest(t, h, "GET", endpoint, nil, admin, 200, &before)
-	paths := map[string]string{
-		"agent": legacyAgentPrefix + "/heartbeat", "apiAlias": legacyAPIV1Prefix + "/me", "projectsAlias": "/api/v1/projects/main/nodes", "deliveryTrack1": wire.Prefix + "/progress",
-		"archiveImage": wire.RuleFoundationPrefix + "uploadImage", "saltHistory": wire.FoundationAPI + "basicom/job/log",
-		"connection": originalConnection, "salt": retiredSaltAPI + "/login", "portal": "/healthy", "other": httpx.LegacyPrefix + "/private-marker",
-	}
-	for _, p := range paths {
-		r := httptest.NewRequest("GET", p+"?q=private-marker", nil)
-		h.ServeHTTP(httptest.NewRecorder(), r)
-	}
-	identityRequest(t, h, "GET", "/api/v1/environments/main/nodes", nil, admin, 200, nil)
-	rec := identityRequest(t, h, "GET", endpoint, nil, admin, 200, &after)
-	if !after.Since.Equal(before.Since) || after.ObservedAt.Before(after.Since) || len(after.Items) != len(paths) || strings.Contains(rec.Body.String(), "private-marker") {
-		t.Fatal(after)
-	}
-	for i, item := range after.Items {
-		if item.Requests != before.Items[i].Requests+1 || item.LastAt == nil || item.LastAt.After(after.ObservedAt) || paths[item.Family] == "" {
-			t.Fatal(item)
-		}
-	}
-	if _, err := s.DB.Exec(`UPDATE iam_users SET is_admin=false WHERE id='initial-admin';
- INSERT INTO iam_memberships(project_id,user_id,role,level) VALUES('main','initial-admin','admin','manage')
- ON CONFLICT(project_id,user_id) DO UPDATE SET role='admin',level='manage'`); err != nil {
-		t.Fatal(err)
-	}
-	identityRequest(t, h, "GET", endpoint, nil, admin, 403, nil)
+	read("disabled")
 }
 
 func TestAgentReportUpgradeFrom196Postgres(t *testing.T) {

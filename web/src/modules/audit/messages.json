@@ -16,7 +16,6 @@
   "saved": "已生成 CSV，共 {n} 条记录。",
   "progress": "已读取 {n} 条记录",
   "firstPage": "回到首页",
-  "count": "记录编号",
   "file": "环境审计",
   "readFailed": "审计记录读取失败，请重试。",
   "badDate": "时间范围无效，请调整后重试。"

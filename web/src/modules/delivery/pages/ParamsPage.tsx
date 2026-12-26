@@ -143,6 +143,7 @@ function ParamsWorkspace({ env }: { env: string }) {
   const navigate = useNavigate()
   const perms = usePermissions(env)
   const canWrite = !perms.error && perms.has('delivery.param:write')
+  const canReveal = !perms.error && perms.has('delivery.param:reveal')
   const canReadTargets = !perms.error && perms.has('env.settings:read')
   const confirm = useConfirm()
   const [revealed, setRevealed] = useState<{ key: string; value: string }>()
@@ -640,7 +641,7 @@ function ParamsWorkspace({ env }: { env: string }) {
       render: (_, r) => (
         <RowActions
           actions={[
-            canWrite && r.sensitive && r.hasValue
+            canReveal && r.sensitive && r.hasValue
               ? { key: 'rev', label: P.reveal, onClick: () => revealGlobal.mutate(r.id) }
               : false,
             canWrite ? { key: 'ed', label: P.edit, onClick: () => openEditGlobalParam(r) } : false,
@@ -719,7 +720,7 @@ function ParamsWorkspace({ env }: { env: string }) {
         <RowActions
           max={2}
           actions={[
-            canWrite && r.sensitive && r.hasValue
+            canReveal && r.sensitive && r.hasValue
               ? { key: 'rev', label: P.reveal, onClick: () => revealService.mutate(r.id) }
               : false,
             canWrite ? { key: 'ed', label: P.edit, onClick: () => openEditServiceParam(r) } : false,

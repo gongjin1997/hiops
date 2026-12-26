@@ -42,7 +42,7 @@ func TestReplacedMachinePostgres(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer tx.Rollback()
-		return exec.ResolveHostChannelsTx(t.Context(), tx, "main", []exec.Target{{HostName: name, Address: address}})
+		return exec.ResolveTargetsTx(t.Context(), tx, "main", []exec.Target{{HostName: name, Address: address}})
 	}
 	scope := func(ref string) error {
 		return node.RequireHostsInEnvironment(context.Background(), s.DB, "main", []string{ref}, envDB)
@@ -69,15 +69,6 @@ func TestReplacedMachinePostgres(t *testing.T) {
 	}
 	if err = scope(name); err != nil {
 		t.Fatalf("release target check: %v", err)
-	}
-	tx, err := envDB.BeginTx(t.Context(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	nodes, err := readRegisteredIACNodes(t.Context(), tx, "main", s.LegacyAppID(), "initial-admin", []string{name}, true)
-	_ = tx.Rollback()
-	if err != nil || nodes[name].Address != address {
-		t.Fatalf("deployment resolved %+v: %v", nodes, err)
 	}
 	var views struct{ Items []host.HostAssetView }
 	identityRequest(t, h, "GET", hosts, nil, admin, 200, &views)

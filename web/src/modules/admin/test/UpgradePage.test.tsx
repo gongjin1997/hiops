@@ -383,7 +383,13 @@ describe('升级操作与服务端约束', () => {
     const { writes } = mount({ admin: false, rows: [waiting, upgraded], left: true })
     await open(waiting.id)
     expect(screen.getByText('合成迁移遗留')).toBeTruthy()
-    for (const name of [UP.start, UP.confirmInstall, UP.clear, UP.leftovers.resolve, C.more]) {
+    for (const name of [
+      UP.start,
+      UP.confirmInstall,
+      UP.clear,
+      UP.leftovers.resolve,
+      msg.common.more,
+    ]) {
       expect(screen.queryByRole('button', { name })).toBeNull()
     }
     expect(writes).toHaveLength(0)
@@ -413,7 +419,7 @@ describe('升级操作与服务端约束', () => {
     const { writes } = mount({ rows: [item] })
     await open(item.id)
     expect(row(item.id).queryByText(UP.confirmInstall)).toBeNull()
-    expect(row(item.id).queryByRole('button', { name: C.more })).toBeNull()
+    expect(row(item.id).queryByRole('button', { name: msg.common.more })).toBeNull()
     expect(box().queryByText(UP.confirmInstall)).toBeNull()
     expect(box().queryByText(UP.clear)).toBeNull()
     expect(writes).toHaveLength(0)
@@ -457,7 +463,7 @@ describe('升级操作与服务端约束', () => {
     const { writes } = mount({ rows: [old, installed] })
     await open(old.id)
     expect(box().queryByText(UP.clear)).toBeNull()
-    expect(row(old.id).queryByRole('button', { name: C.more })).toBeNull()
+    expect(row(old.id).queryByRole('button', { name: msg.common.more })).toBeNull()
     expect(writes).toHaveLength(0)
   })
 

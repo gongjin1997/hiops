@@ -68,7 +68,7 @@ DROP FUNCTION IF EXISTS hiops_enforce_production_plan();
 DROP FUNCTION IF EXISTS relay_enforce_production_plan();
 `
 
-type changeSpec struct {
+type ChangeSpec struct {
 	PackageFormat   string          `json:"packageFormat,omitempty"`
 	Name            string          `json:"name"`
 	Application     string          `json:"application"`
@@ -83,7 +83,7 @@ type changeSpec struct {
 	PlanDigest      string          `json:"planDigest,omitempty"`
 	PlanSummary     json.RawMessage `json:"planSummary,omitempty"`
 }
-type changePlan struct {
+type ChangePlan struct {
 	ID             string          `json:"id"`
 	Requester      string          `json:"requester"`
 	RequesterName  string          `json:"requesterName"`
@@ -97,17 +97,17 @@ type changePlan struct {
 	PlanDigest     string          `json:"planDigest,omitempty"`
 	PlanSummary    json.RawMessage `json:"planSummary,omitempty"`
 	ApprovedDigest string          `json:"approvedDigest,omitempty"`
-	Spec           changeSpec      `json:"spec"`
+	Spec           ChangeSpec      `json:"spec"`
 	Created        time.Time       `json:"createdAt"`
 }
-type changeDecision struct {
+type ChangeDecision struct {
 	Action   string    `json:"action"`
 	Actor    string    `json:"actor"`
 	Reason   string    `json:"reason"`
 	Revision int       `json:"revision"`
 	At       time.Time `json:"at"`
 }
-type changeBatch struct {
+type ChangeBatch struct {
 	Index     int    `json:"index"`
 	ReleaseID string `json:"releaseId"`
 	State     string `json:"state"`
@@ -115,8 +115,8 @@ type changeBatch struct {
 
 const changeQuery = `SELECT p.id,p.requester,u.name,p.state,p.revision,p.next_batch,COALESCE(r.id,''),COALESCE(r.status,''),COALESCE(p.plan_kind,'release'),COALESCE(p.plan_ref,''),COALESCE(p.plan_digest,''),COALESCE(p.plan_summary,'{}'::jsonb),COALESCE(p.approved_digest,''),p.spec,p.created_at FROM release_change_plans p JOIN iam_users u ON u.id=p.requester LEFT JOIN release_records r ON r.id=p.active_release AND r.project_id=p.project_id `
 
-func scanChange(row interface{ Scan(...any) error }) (changePlan, error) {
-	var p changePlan
+func scanChange(row interface{ Scan(...any) error }) (ChangePlan, error) {
+	var p ChangePlan
 	var b, sumB []byte
 	err := row.Scan(&p.ID, &p.Requester, &p.RequesterName, &p.State, &p.Revision, &p.Next, &p.Active, &p.ActiveStatus, &p.PlanKind, &p.PlanRef, &p.PlanDigest, &sumB, &p.ApprovedDigest, &b, &p.Created)
 	if err == nil {
@@ -137,11 +137,11 @@ func ChangeKey(r *http.Request) (string, error) {
 func (s *Service) RegisterChanges(m *http.ServeMux) {
 	// Z7 第 4 条：变更单不再作为执行前置条件，已有历史数据仅保留只读查询。
 	p := "/environments/{project}/changes"
-	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: p, Response: []changePlan{}, Permission: perm.PermReleaseRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "查询历史变更单列表"}, s.changesList)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: p, Response: []ChangePlan{}, Permission: perm.PermReleaseRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "查询历史变更单列表"}, s.changesList)
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: p + "/{change}", Response: struct {
-		Plan    changePlan       `json:"plan"`
-		History []changeDecision `json:"history"`
-		Batches []changeBatch    `json:"batches"`
+		Plan    ChangePlan       `json:"plan"`
+		History []ChangeDecision `json:"history"`
+		Batches []ChangeBatch    `json:"batches"`
 	}{}, Permission: perm.PermReleaseRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "获取历史变更单详情"}, s.changesDetail)
 }
 func (s *Service) changesList(w http.ResponseWriter, r *http.Request) {
@@ -154,7 +154,7 @@ func (s *Service) changesList(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer rows.Close()
-	a := []changePlan{}
+	a := []ChangePlan{}
 	for rows.Next() {
 		p, e := scanChange(rows)
 		if e != nil {
@@ -190,9 +190,9 @@ func (s *Service) changesDetail(w http.ResponseWriter, r *http.Request) {
 		httpx.ChangeHTTP(w, e)
 		return
 	}
-	history := []changeDecision{}
+	history := []ChangeDecision{}
 	for rows.Next() {
-		var v changeDecision
+		var v ChangeDecision
 		if e = rows.Scan(&v.Action, &v.Actor, &v.Reason, &v.Revision, &v.At); e != nil {
 			break
 		}
@@ -211,9 +211,9 @@ func (s *Service) changesDetail(w http.ResponseWriter, r *http.Request) {
 		httpx.ChangeHTTP(w, e)
 		return
 	}
-	batches := []changeBatch{}
+	batches := []ChangeBatch{}
 	for rows.Next() {
-		var v changeBatch
+		var v ChangeBatch
 		if e = rows.Scan(&v.Index, &v.ReleaseID, &v.State); e != nil {
 			break
 		}

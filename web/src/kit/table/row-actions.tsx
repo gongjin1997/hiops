@@ -64,7 +64,6 @@ export function RowActionButton({ action: a }: { action: RowActionDef }) {
           look,
         )}
       >
-        {a.icon}
         {a.label}
       </Link>
     )
@@ -76,7 +75,6 @@ export function RowActionButton({ action: a }: { action: RowActionDef }) {
       disabled={a.disabled}
       onClick={a.onClick}
     >
-      {a.icon}
       {a.label}
     </Button>
   )

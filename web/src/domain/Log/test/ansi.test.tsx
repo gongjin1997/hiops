@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { msg } from '@/i18n'
 import { copyText } from '@/lib/compat/clipboard'
 import { logColors } from '../colors'
-import { contrast, createAnsiParser, stripAnsi } from '../ansi'
+import { contrast, createAnsiParser } from '../ansi'
 import { LogViewer, toLogLines } from '../LogViewer'
 
 vi.mock('@/lib/compat/clipboard', () => ({ copyText: vi.fn(() => Promise.resolve(true)) }))
@@ -121,10 +121,6 @@ describe('其余控制码只去掉', () => {
     expect(parse(`${E}(Bok${E}[?25l${E}[>4;2m!`)).toEqual({ text: 'ok!' })
     expect(parse(`ok${E}[31`).text).toBe('ok')
     expect(parse('a' + String.fromCharCode(0) + 'b').text).toBe('ab')
-  })
-  it('stripAnsi 逐行去掉控制码', () => {
-    expect(stripAnsi(`${E}[32mok${E}[0m\r\nnext`)).toBe('ok\nnext')
-    expect(stripAnsi('a\nb')).toBe('a\nb')
   })
 })
 

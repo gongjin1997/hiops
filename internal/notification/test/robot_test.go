@@ -27,10 +27,10 @@ func TestRobotPolicyPostgres(t *testing.T) {
 	f := newFixture(t)
 	var addr atomic.Value
 	addr.Store("203.0.113.11")
-	outbound.SetOutboundLookupHost(func(context.Context, string) ([]net.IP, error) {
+	outbound.SetOutboundLookupHostForTest(func(context.Context, string) ([]net.IP, error) {
 		return []net.IP{net.ParseIP(addr.Load().(string))}, nil
 	})
-	t.Cleanup(func() { outbound.SetOutboundLookupHost(nil) })
+	t.Cleanup(func() { outbound.SetOutboundLookupHostForTest(nil) })
 	create := object{"name": "合成渠道", "enabled": true, "kind": "wecom", "url": robotURL, "purposes": []string{"alert"}}
 	for _, list := range [][]string{{}, {"203.0.113.11"}, {"203.0.113.0/24", "open.feishu.cn"}} {
 		f.robotPolicy(list...)
@@ -149,13 +149,13 @@ func TestRobotThrottleRetryPostgres(t *testing.T) {
 	var lookups atomic.Int32
 	// Only the save and four preflight checks may resolve. A second lookup
 	// during a dial fails closed. Never resolve a real host.
-	outbound.SetOutboundLookupHost(func(context.Context, string) ([]net.IP, error) {
+	outbound.SetOutboundLookupHostForTest(func(context.Context, string) ([]net.IP, error) {
 		if lookups.Add(1) > 1 {
 			return nil, context.Canceled
 		}
 		return []net.IP{net.ParseIP("203.0.113.11")}, nil
 	})
-	t.Cleanup(func() { outbound.SetOutboundLookupHost(nil) })
+	t.Cleanup(func() { outbound.SetOutboundLookupHostForTest(nil) })
 	var c notification.Channel
 	f.call("POST", channels, admin, "test", object{"name": "限流", "enabled": true, "kind": "wecom", "url": robotURL, "purposes": []string{"alert"}}, 201, &c)
 	u, _ := url.Parse(robotURL)

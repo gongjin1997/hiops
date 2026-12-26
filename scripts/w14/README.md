@@ -16,7 +16,7 @@ F / P5-25 W14 第 2 项，原群 #51。这个目录是独立专项，复用 #42 
 ./scripts/w14/run --repo "$(git rev-parse --show-toplevel)" --ref 2b696a4b3ecec9450336bd4dfad8a6eec5a62bfd --role admin --only system.integrations
 ```
 
-- 终端首行打印输出路径。默认使用 /tmp 下的新目录。可用 `--out` 指定尚未存在的仓外目录，需有可写的父目录。使用 `--role admin`、`--role read` 或 `--only config.files,delivery.rules` 时，为选定范围出具结果。完全没有匹配的菜单键会让巡检失败。
+- 终端首行打印输出路径。默认使用 /tmp 下的新目录。可用 `--out` 指定尚未存在的仓外目录，需有可写的父目录。使用 `--role admin`、`--role read` 或 `--only config.files,delivery.catalog` 时，为选定范围出具结果。完全没有匹配的菜单键会让巡检失败。
 - **退出码 0** 表示所选矩阵完整且未发现问题。**退出码 1** 表示检查完成并发现页面、菜单、权限或接口问题。**退出码 2** 表示参数错误、运行环境或覆盖不完整、证据校验或清理失败。Go 及浏览器进程成功只表示完成采集，最终判定以入口退出码、`summary.json` 和 `menus/result.json` 为准。不要以末尾的 Go PASS 判定页面通过。
 - 解压证据后打开 `index.html`。可按身份、视口、判定筛选，搜索名称、路径或词条，展开请求和布局记录，打开截图原图。无外部依赖。执行 `python3 scripts/w14/report.py 证据目录 --verify` 校验摘要、矩阵及截图归属。离线校验结果只说明证据是否完整。
 - 可选本地检测器自检命令为 `PLAYWRIGHT_MODULE=/已安装的模块目录/playwright CHROME_BIN=/浏览器可执行文件 node scripts/w14/selftest.cjs`。一键入口会自动包含自检。静态样例与实际巡检使用不同浏览器，业务页面没有使用模拟响应。

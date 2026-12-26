@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"net/http"
-	"time"
 
 	"hiops/internal/agentproto"
 	deploy "hiops/internal/deploy/contract"
@@ -27,18 +26,12 @@ type Service struct {
 	RootDB *sql.DB
 	Routes *httpx.RouteRegistry
 
-	StackStatusRules []StackStatusRegistration
-
 	LegacyProject func() string
-	LegacyAppID   func() string
 	ProjectAuth   func(w http.ResponseWriter, r *http.Request, minRole string) (httpx.Actor, bool)
 	OpenEnvScope  func(ctx context.Context, project string) (EnvScope, func(), error)
-	ScopeForEnv   func(env string) *Service
 
 	OpsService           func() *ops.Service
 	DispatchStackTargets func(context.Context, *sql.Tx, string, string, string, string, string, ops.BasicJobInput, agentproto.OperationWork) ([]exec.Receipt, error)
-	AuthorizeIACRoute    func(ctx context.Context, tx *sql.Tx, actor, route string) (bool, error)
-	QueueIACBasicJob     func(ctx context.Context, tx *sql.Tx, plan deploy.IACAgentBatch, work agentproto.OperationWork, kind, name, message, fingerprint string, absoluteDeadline ...time.Time) (map[string]string, error)
 	RunNodeServiceCheck  func(ctx context.Context, project, actor string, def observe.CheckDefinition, targetHosts []string, triggerType, triggerRef string) (observe.CheckRun, error)
 	AuditPlatformEvent   func(ctx context.Context, project, actor, action, target string) error
 
@@ -46,11 +39,7 @@ type Service struct {
 	ReadStackSharedParams    func(context.Context, *sql.Tx, string, string, string, string, string, string) (map[string]string, error)
 	GetTemplateStackOpsTx    func(ctx context.Context, tx *sql.Tx, app, templateID, version string) (deploy.StackOpsConfig, error)
 	SaveTemplateStackOpsTx   func(ctx context.Context, tx *sql.Tx, app, templateID, version, actor string, commands []deploy.StackOpsCommand, checks []deploy.StackOpsCheck) (deploy.StackOpsConfig, error)
-	ResolveStackOpsForStack  func(ctx context.Context, tx *sql.Tx, app, stackID string) (map[string]any, deploy.StackOpsConfig, error)
 	ResolveStackParamMapping func(stack map[string]any, mappings map[string]string) map[string]string
-	UpdateStackCheckResultTx func(ctx context.Context, tx *sql.Tx, app, stackID, verdict string, results []observe.CheckResult) error
-	ReadStackStatusTarget    func(ctx context.Context, tx *sql.Tx, app, id string) (deploy.StackStatusRequest, error)
-	IsStackStatusRejection   func(err error) bool
 	RecordExternalChange     func(ctx context.Context, envID, targetKey, sourceKind, runID, summary, actor string) error
 }
 

@@ -75,7 +75,7 @@ type IAMLoginRequest struct {
 	RecoveryCode string `json:"recoveryCode,omitempty" label:"双因素恢复码" writeOnly:"true" maxLength:"32"`
 }
 
-const activeLocalAccount = `u.account_status='active' AND u.id<>'demo-user'
+const ActiveLocalAccount = `u.account_status='active' AND u.id<>'demo-user'
 AND u.password_hash NOT IN ('external-only','pending-activation','pending-reset','disabled')`
 
 type loginAttempt struct {
@@ -83,7 +83,7 @@ type loginAttempt struct {
 	From time.Time
 }
 
-var usernamePattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{1,47}$`)
+var UsernamePattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{1,47}$`)
 var ranks = map[string]int{"viewer": 1, "auditor": 1, "operator": 2, "admin": 3}
 
 func ValidPassword(v string) bool { return len(v) >= 12 && len(v) <= 72 }
@@ -131,13 +131,6 @@ func (s *Service) RegisterIdentity(m *http.ServeMux) {
 		}
 		httpx.WriteJSON(w, 200, SessionResponse{Actor: a, PasswordStatus: st})
 	})
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/environments/{project}/audit", Response: []struct {
-		Id        int64     `json:"id"`
-		Actor     string    `json:"actor"`
-		Action    string    `json:"action"`
-		Target    string    `json:"target"`
-		CreatedAt time.Time `json:"createdAt"`
-	}{}, Permission: perm.PermAuditLogRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "查询当前环境近期审计记录"}, s.listAudit)
 	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/environments/{project}/members", Response: []httpx.Actor{}, Permission: perm.PermEnvMemberRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "查询当前环境成员列表"}, s.listMembers)
 }
 
@@ -173,7 +166,7 @@ func (s *Service) SessionActor(r *http.Request) (httpx.Actor, error) {
  FROM iam_sessions s JOIN iam_users u ON u.id=s.user_id
  WHERE s.token_hash=$1 AND s.expires_at>clock_timestamp()
    AND s.last_seen_at > clock_timestamp() - ($2 * interval '1 minute')
-   AND `+activeLocalAccount, tokHash, cfg.IdleTimeoutMinutes).
+   AND `+ActiveLocalAccount, tokHash, cfg.IdleTimeoutMinutes).
 		Scan(&a.ID, &a.Name, &a.Username, &a.IsAdmin, &lastSeen)
 	if err != nil {
 		return httpx.Actor{}, err
@@ -216,7 +209,7 @@ func LockLocalSession(r *http.Request, tx *sql.Tx, actorID string, write bool) (
 	ctx := r.Context()
 	var hash string
 	var admin bool
-	err = tx.QueryRowContext(ctx, "SELECT u.password_hash,u.is_admin FROM iam_users u WHERE u.id=$1 AND "+activeLocalAccount+lock, actorID).
+	err = tx.QueryRowContext(ctx, "SELECT u.password_hash,u.is_admin FROM iam_users u WHERE u.id=$1 AND "+ActiveLocalAccount+lock, actorID).
 		Scan(&hash, &admin)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", false, &httpx.ReleaseError{Status: 401, Message: "会话已结束，请重新登录"}
@@ -376,7 +369,7 @@ func (s *Service) issueSessionWithPasswordStatus(w http.ResponseWriter, r *http.
 	}
 	var actor httpx.Actor
 	err = tx.QueryRowContext(ctx, `SELECT u.id,u.name,u.username,u.is_admin FROM iam_users u WHERE u.id=$1
-		AND u.password_hash=$2 AND `+activeLocalAccount+` FOR SHARE`, actorID, verifiedHash).
+		AND u.password_hash=$2 AND `+ActiveLocalAccount+` FOR SHARE`, actorID, verifiedHash).
 		Scan(&actor.ID, &actor.Name, &actor.Username, &actor.IsAdmin)
 	if errors.Is(err, sql.ErrNoRows) {
 		return httpx.Actor{}, PasswordStatus{}, &httpx.ReleaseError{Status: 401, Message: "账号凭据已变更，请重新登录"}
@@ -448,7 +441,7 @@ func (s *Service) login(w http.ResponseWriter, r *http.Request) {
 			SourceIP:     ip,
 		})
 		var re *httpx.ReleaseError
-		if errors.As(err, &re) && re.Status == http.StatusUnauthorized && usernamePattern.MatchString(normUser) {
+		if errors.As(err, &re) && re.Status == http.StatusUnauthorized && UsernamePattern.MatchString(normUser) {
 			locked, lErr := s.checkAndApplyLockout(r.Context(), normUser, ip)
 			if lErr != nil {
 				httpx.InternalError(w, lErr)
@@ -572,8 +565,8 @@ func (s *Service) verifyAccountPassword(ctx context.Context, username, password 
 	var id, hash string
 	var lockedUntil sql.NullTime
 	username = strings.ToLower(strings.TrimSpace(username))
-	if usernamePattern.MatchString(username) {
-		err := s.DB.QueryRowContext(ctx, "SELECT u.id,u.password_hash,u.locked_until FROM iam_users u WHERE u.username=$1 AND "+activeLocalAccount, username).
+	if UsernamePattern.MatchString(username) {
+		err := s.DB.QueryRowContext(ctx, "SELECT u.id,u.password_hash,u.locked_until FROM iam_users u WHERE u.username=$1 AND "+ActiveLocalAccount, username).
 			Scan(&id, &hash, &lockedUntil)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return "", "", err
@@ -639,34 +632,6 @@ func (s *Service) listMembers(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		out = append(out, a)
-	}
-	if err = rows.Err(); err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	httpx.WriteJSON(w, 200, out)
-}
-
-func (s *Service) listAudit(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.Project(w, r, "viewer"); !ok {
-		return
-	}
-	rows, err := s.DB.QueryContext(r.Context(), `SELECT e.id,COALESCE(u.name,nullif(e.actor_name,''),e.actor_id),e.action,e.resource_id,e.occurred_at FROM audit_env_events e LEFT JOIN iam_users u ON u.id=e.actor_id WHERE e.project_id=$1 ORDER BY e.id DESC LIMIT 300`, r.PathValue("project"))
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	defer rows.Close()
-	out := []map[string]any{}
-	for rows.Next() {
-		var id int64
-		var actor, action, target string
-		var at time.Time
-		if err := rows.Scan(&id, &actor, &action, &target, &at); err != nil {
-			httpx.InternalError(w, err)
-			return
-		}
-		out = append(out, map[string]any{"id": id, "actor": actor, "action": action, "target": target, "createdAt": at})
 	}
 	if err = rows.Err(); err != nil {
 		httpx.InternalError(w, err)

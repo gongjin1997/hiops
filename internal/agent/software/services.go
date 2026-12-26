@@ -26,31 +26,31 @@ const maxServicePolicies = 128
 
 var serviceUnitPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,100}(@[A-Za-z0-9][A-Za-z0-9_.-]{0,100})?\.service$`)
 
-type serviceKey struct{ Application, Environment string }
+type ServiceKey struct{ Application, Environment string }
 
-type servicePolicy struct {
+type ServicePolicy struct {
 	Application             string                 `json:"application"`
 	Environment             string                 `json:"environment"`
 	Unit                    string                 `json:"unit"`
 	HealthURL               string                 `json:"healthURL"`
 	RestartSeconds          int                    `json:"restartTimeoutSeconds"`
 	HealthSeconds           int                    `json:"healthTimeoutSeconds"`
-	Package                 *softwarePackagePolicy `json:"package,omitempty"`
+	Package                 *SoftwarePackagePolicy `json:"package,omitempty"`
 	HealthCAFile            string                 `json:"healthCAFile,omitempty"`
 	HealthAuthorizationFile string                 `json:"healthAuthorizationFile,omitempty"`
 }
 
-func (p servicePolicy) Key() serviceKey { return serviceKey{p.Application, p.Environment} }
+func (p ServicePolicy) Key() ServiceKey { return ServiceKey{p.Application, p.Environment} }
 
-func (p servicePolicy) restartTimeout() time.Duration {
+func (p ServicePolicy) restartTimeout() time.Duration {
 	return time.Duration(p.RestartSeconds) * time.Second
 }
 
-func (p servicePolicy) healthTimeout() time.Duration {
+func (p ServicePolicy) healthTimeout() time.Duration {
 	return time.Duration(p.HealthSeconds) * time.Second
 }
 
-func ReadServicePolicies(path string) (map[serviceKey]servicePolicy, error) {
+func ReadServicePolicies(path string) (map[ServiceKey]ServicePolicy, error) {
 	if path == "" {
 		return nil, nil
 	}
@@ -76,7 +76,7 @@ func ReadServicePolicies(path string) (map[serviceKey]servicePolicy, error) {
 		return nil, errors.New("服务策略须由 root 或节点代理账户拥有，且组和其他用户不可写")
 	}
 	var input struct {
-		Services *[]servicePolicy `json:"services"`
+		Services *[]ServicePolicy `json:"services"`
 	}
 	decoder := json.NewDecoder(io.LimitReader(file, maxBytes+1))
 	decoder.DisallowUnknownFields()
@@ -86,7 +86,7 @@ func ReadServicePolicies(path string) (map[serviceKey]servicePolicy, error) {
 	if err := decoder.Decode(&struct{}{}); err != io.EOF || input.Services == nil || len(*input.Services) > maxServicePolicies {
 		return nil, errors.New("服务策略须提供至多 128 项 services，且只含一个 JSON 对象")
 	}
-	policies := make(map[serviceKey]servicePolicy, len(*input.Services))
+	policies := make(map[ServiceKey]ServicePolicy, len(*input.Services))
 	units := make(map[string]bool, len(*input.Services))
 	for i, policy := range *input.Services {
 		if err := ValidateServicePolicy(&policy); err != nil {
@@ -101,7 +101,7 @@ func ReadServicePolicies(path string) (map[serviceKey]servicePolicy, error) {
 	return policies, nil
 }
 
-func ValidateServicePolicy(p *servicePolicy) error {
+func ValidateServicePolicy(p *ServicePolicy) error {
 	if !transport.ApplicationPattern.MatchString(p.Application) || !transport.SafeComponent(p.Environment, 80) || !serviceUnitPattern.MatchString(p.Unit) {
 		return errors.New("应用、环境或服务单元名称无效")
 	}
@@ -134,23 +134,23 @@ func ValidateServicePolicy(p *servicePolicy) error {
 	return validateSoftwarePackagePolicy(p.Package)
 }
 
-type unitController interface {
+type UnitController interface {
 	state(context.Context, string) (string, error)
 	Restart(context.Context, string) error
 	stop(context.Context, string) error
 }
 
-type systemdController struct {
+type SystemdController struct {
 	scope string
 	run   func(context.Context, ...string) ([]byte, error)
 }
 
-func localSystemd() (systemdController, error) {
+func localSystemd() (SystemdController, error) {
 	scope, env, err := SystemdLaunchEnvironment(os.Getenv)
 	if err != nil {
-		return systemdController{}, err
+		return SystemdController{}, err
 	}
-	return systemdController{scope: scope, run: func(ctx context.Context, args ...string) ([]byte, error) {
+	return SystemdController{scope: scope, run: func(ctx context.Context, args ...string) ([]byte, error) {
 		cmd := exec.CommandContext(ctx, transport.SystemProgram("systemctl"), args...)
 		cmd.Env = env
 		return cmd.Output()
@@ -184,7 +184,7 @@ func SystemdLaunchEnvironment(getenv func(string) string) (string, []string, err
 	}
 }
 
-func (s systemdController) call(ctx context.Context, args ...string) ([]byte, error) {
+func (s SystemdController) call(ctx context.Context, args ...string) ([]byte, error) {
 	if len(args) < 2 || !serviceUnitPattern.MatchString(args[len(args)-1]) {
 		return nil, errors.New("服务单元名称无效")
 	}
@@ -195,7 +195,7 @@ func (s systemdController) call(ctx context.Context, args ...string) ([]byte, er
 	return s.run(ctx, append([]string{scope, "--no-ask-password", "--no-pager"}, args...)...)
 }
 
-func (s systemdController) state(ctx context.Context, unit string) (string, error) {
+func (s SystemdController) state(ctx context.Context, unit string) (string, error) {
 	check, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	output, err := s.call(check, "show", "--property=Id,LoadState,ActiveState", "--", unit)
@@ -215,12 +215,12 @@ func (s systemdController) state(ctx context.Context, unit string) (string, erro
 	return values["ActiveState"], nil
 }
 
-func (s systemdController) Restart(ctx context.Context, unit string) error {
+func (s SystemdController) Restart(ctx context.Context, unit string) error {
 	_, err := s.call(ctx, "restart", "--", unit)
 	return err
 }
 
-func (s systemdController) stop(ctx context.Context, unit string) error {
+func (s SystemdController) stop(ctx context.Context, unit string) error {
 	_, err := s.call(ctx, "stop", "--", unit)
 	return err
 }
@@ -261,7 +261,7 @@ func localHealthClientWithRoots(roots *x509.CertPool) *http.Client {
 var errServiceRestart = errors.New("本地服务重启未确认")
 var errServiceHealth = errors.New("本地服务业务健康检查未通过")
 
-func (a *agent) RestartAndCheck(ctx context.Context, policy servicePolicy) error {
+func (a *Manager) RestartAndCheck(ctx context.Context, policy ServicePolicy) error {
 	restart, stop := context.WithTimeout(ctx, policy.restartTimeout())
 	err := a.Units.Restart(restart, policy.Unit)
 	stop()
@@ -286,7 +286,7 @@ func (a *agent) RestartAndCheck(ctx context.Context, policy servicePolicy) error
 	}
 }
 
-func probeServiceHealth(ctx context.Context, client *http.Client, policy servicePolicy, authorization string) bool {
+func probeServiceHealth(ctx context.Context, client *http.Client, policy ServicePolicy, authorization string) bool {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, policy.HealthURL, nil)
 	if err != nil {
 		return false
@@ -302,7 +302,7 @@ func probeServiceHealth(ctx context.Context, client *http.Client, policy service
 	if reply.StatusCode < 200 || reply.StatusCode >= 300 {
 		return false
 	}
-	if policy.Package != nil && policy.Package.Format == softwareElasticTar && req.URL.Path == "/_cluster/health" {
+	if policy.Package != nil && policy.Package.Format == SoftwareElasticTar && req.URL.Path == "/_cluster/health" {
 		return elasticHealthReady(reply.Body)
 	}
 	return true
@@ -319,7 +319,7 @@ func waitForServiceHealth(ctx context.Context) bool {
 	}
 }
 
-func (a *agent) HealthProbeClient(policy servicePolicy) (*http.Client, string, error) {
+func (a *Manager) HealthProbeClient(policy ServicePolicy) (*http.Client, string, error) {
 	client := a.Health
 	if policy.HealthCAFile != "" {
 		pem, err := readHealthMaterial(policy.HealthCAFile, 64<<10, false)

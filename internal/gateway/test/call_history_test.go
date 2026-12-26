@@ -133,15 +133,10 @@ func TestGatewayInvokeOutcomeMatchesMonitorPostgres(t *testing.T) {
 		}
 	}))
 	defer upstream.Close()
-	origins, err := json.Marshal(map[string]string{"fixture": upstream.URL})
-	if err != nil {
-		t.Fatal(err)
-	}
 	db := testkit.FreshDB(t, dsn)
 	srv, err := app.New(t.Context(), db, app.Options{
 		EnvironmentDSN: dsn,
 		AdminPassword:  rand.Text() + "-Aa2",
-		Upstreams:      string(origins),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -156,7 +151,7 @@ func TestGatewayInvokeOutcomeMatchesMonitorPostgres(t *testing.T) {
 	h := srv.Handler(nil)
 	do := func(method, path string, body []byte, extra map[string]string, want int) *httptest.ResponseRecorder {
 		t.Helper()
-		r := httptest.NewRequest(method, "/api/v1/environments/main/"+path, bytes.NewReader(body))
+		r := httptest.NewRequest(method, "/api/v1/"+path, bytes.NewReader(body))
 		r.AddCookie(&http.Cookie{Name: httpx.SessionCookieName, Value: session})
 		r.AddCookie(&http.Cookie{Name: httpx.CSRFCookieName, Value: csrf})
 		if method != http.MethodGet {
@@ -174,10 +169,19 @@ func TestGatewayInvokeOutcomeMatchesMonitorPostgres(t *testing.T) {
 		return w
 	}
 
+	platformUpstreams, err := json.Marshal(map[string]any{"enabled": true, "config": map[string]any{
+		"items": []map[string]any{{"alias": "fixture", "name": "样例上游", "baseUrl": upstream.URL, "timeoutMs": 5000, "enabled": true}},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	do(http.MethodPut, "system/integrations/upstream_defaults", platformUpstreams, nil, http.StatusOK)
+
+	const gw = "environments/main/gateway/"
 	var created struct {
 		ID string `json:"id"`
 	}
-	w := do(http.MethodPost, "gateway/rules", []byte(`{
+	w := do(http.MethodPost, gw+"rules", []byte(`{
 		"name":"试调结果口径核对",
 		"service":"fixture",
 		"method":"GET",
@@ -214,12 +218,12 @@ func TestGatewayInvokeOutcomeMatchesMonitorPostgres(t *testing.T) {
 		ResponseInfo   string `json:"responseInfo"`
 	}
 	for _, tc := range cases {
-		res := do(http.MethodGet, "gateway/invoke/"+created.ID+"?token=query-secret", nil, map[string]string{"action": tc.action}, tc.wantStatus)
+		res := do(http.MethodGet, gw+"invoke/"+created.ID+"?token=query-secret", nil, map[string]string{"action": tc.action}, tc.wantStatus)
 		callID := res.Header().Get(httpx.CanonicalCallIDHeader)
 		if callID == "" || callID != res.Header().Get("X-Relay-Call") {
 			t.Fatalf("%s missing call ID headers: canonical=%q relay=%q", tc.action, callID, res.Header().Get("X-Relay-Call"))
 		}
-		dw := do(http.MethodGet, "gateway/calls/"+callID, nil, nil, http.StatusOK)
+		dw := do(http.MethodGet, gw+"calls/"+callID, nil, nil, http.StatusOK)
 		var detail callDetail
 		if err := json.Unmarshal(dw.Body.Bytes(), &detail); err != nil {
 			t.Fatalf("%s decode call detail: %v", tc.action, err)
@@ -249,7 +253,7 @@ func TestGatewayInvokeOutcomeMatchesMonitorPostgres(t *testing.T) {
 		ElapsedCount int      `json:"elapsedCount"`
 		AvgElapsedMs *float64 `json:"avgElapsedMs"`
 	}
-	mw := do(http.MethodGet, "gateway/rules/"+created.ID+"/monitor?"+period, nil, nil, http.StatusOK)
+	mw := do(http.MethodGet, gw+"rules/"+created.ID+"/monitor?"+period, nil, nil, http.StatusOK)
 	if err := json.Unmarshal(mw.Body.Bytes(), &mon); err != nil {
 		t.Fatal(err)
 	}
@@ -265,7 +269,7 @@ func TestGatewayInvokeOutcomeMatchesMonitorPostgres(t *testing.T) {
 		{"ruleId=" + created.ID + "&outcome=success&" + period, 2},
 		{"ruleId=" + created.ID + "&outcome=fail&" + period, 3},
 	} {
-		lw := do(http.MethodGet, "gateway/calls?"+tc.query, nil, nil, http.StatusOK)
+		lw := do(http.MethodGet, gw+"calls?"+tc.query, nil, nil, http.StatusOK)
 		var listed struct {
 			Total int          `json:"total"`
 			Items []callDetail `json:"items"`

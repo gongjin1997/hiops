@@ -26,7 +26,6 @@ import (
 	"hiops/internal/app"
 	delivwire "hiops/internal/delivery/wire"
 	"hiops/internal/flow"
-	"hiops/internal/httpx"
 	"hiops/internal/notification"
 	"hiops/internal/outbound"
 	"hiops/internal/testkit"
@@ -248,7 +247,7 @@ func TestP607RealAgentWorkflowCheckpointAndScheduleNotificationE2EPostgres(t *te
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
-		sigOK := httpx.VerifyHiopsHMACSHA256(r, raw, webhookSecret)
+		sigOK := testkit.SignedByHiops(r, raw, webhookSecret)
 		if !sigOK || strings.Contains(string(raw), webhookSecret) || strings.Contains(string(raw), adminPass) {
 			t.Errorf("webhook signature invalid (%v) or secret leaked", sigOK)
 			w.WriteHeader(http.StatusForbidden)
@@ -428,12 +427,12 @@ func TestP607RealAgentWorkflowCheckpointAndScheduleNotificationE2EPostgres(t *te
 	// Helper: read workflow run detail + advance until a predicate holds.
 	type flowRunDetail struct {
 		Run struct {
-			ID        string        `json:"id"`
-			Owner     string        `json:"owner"`
-			State     string        `json:"state"`
-			Revision  int           `json:"revision"`
-			Spec      flow.FlowSpec `json:"spec"`
-			CreatedAt string        `json:"createdAt"`
+			ID        string                `json:"id"`
+			Owner     string                `json:"owner"`
+			State     string                `json:"state"`
+			Revision  int                   `json:"revision"`
+			Spec      flow.FlowTemplateSpec `json:"spec"`
+			CreatedAt string                `json:"createdAt"`
 		} `json:"run"`
 		Steps []struct {
 			Key       string `json:"key"`
@@ -884,7 +883,7 @@ func TestP607RealAgentWorkflowCheckpointAndScheduleNotificationE2EPostgres(t *te
 	schedRunDone := advanceUntil(occ1.WorkflowRunID, 15*time.Second, func(d flowRunDetail) bool {
 		return d.Run.State == "succeeded"
 	})
-	if n, err := srv.SchedulerRunner().DrainKind(t.Context(), notification.KindWebhook, 20); err != nil || n != 1 {
+	if n, err := srv.SchedulerRunner().DrainKindForTest(t.Context(), notification.KindWebhook, 20); err != nil || n != 1 {
 		t.Fatalf("drain succeeded task webhook: n=%d err=%v", n, err)
 	}
 	whMu.Lock()
@@ -997,7 +996,7 @@ func TestP607RealAgentWorkflowCheckpointAndScheduleNotificationE2EPostgres(t *te
 	latestRunFailed := advanceUntil(latestStart.WorkflowRunID, 15*time.Second, func(d flowRunDetail) bool {
 		return d.Run.State == "failed"
 	})
-	if n, err := srv.SchedulerRunner().DrainKind(t.Context(), notification.KindWebhook, 20); err != nil || n != 1 {
+	if n, err := srv.SchedulerRunner().DrainKindForTest(t.Context(), notification.KindWebhook, 20); err != nil || n != 1 {
 		t.Fatalf("drain failed task webhook: n=%d err=%v", n, err)
 	}
 	whMu.Lock()

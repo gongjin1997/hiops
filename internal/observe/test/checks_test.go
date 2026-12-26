@@ -16,11 +16,12 @@ import (
 	"testing"
 	"time"
 
-	_ "github.com/lib/pq"
 	auditpkg "hiops/internal/audit"
 	"hiops/internal/httpx"
 	"hiops/internal/outbound"
 	"hiops/internal/store"
+
+	_ "github.com/lib/pq"
 )
 
 func TestEvaluateAttemptsAllFourVerdicts(t *testing.T) {
@@ -196,7 +197,7 @@ func TestPlatformRunnerLocalHTTPAndTCP(t *testing.T) {
 	runner.Sleep = func(context.Context, time.Duration) error { return nil }
 
 	t.Run("HTTP user-supplied target blocks loopback even in lax global mode", func(t *testing.T) {
-		outbound.SetStaticOutboundPolicy(outbound.OutboundPolicy{Strict: false, Allowlist: nil})
+		outbound.SetStaticOutboundPolicyForTest(outbound.OutboundPolicy{Strict: false, Allowlist: nil})
 		t.Cleanup(func() { outbound.SetOutboundPolicyProvider(nil) })
 		evalBlocked, resBlocked := runner.Execute(context.Background(), observe.CheckDefinition{
 			Name:           "未放行本机拦截",
@@ -211,7 +212,7 @@ func TestPlatformRunnerLocalHTTPAndTCP(t *testing.T) {
 	})
 
 	// Explicitly allowlist 127.0.0.1 for local test fixture assertions below.
-	outbound.SetStaticOutboundPolicy(outbound.OutboundPolicy{Strict: true, Allowlist: []string{"127.0.0.1"}})
+	outbound.SetStaticOutboundPolicyForTest(outbound.OutboundPolicy{Strict: true, Allowlist: []string{"127.0.0.1"}})
 	t.Cleanup(func() { outbound.SetOutboundPolicyProvider(nil) })
 
 	t.Run("HTTP pass with header and body match", func(t *testing.T) {
@@ -346,7 +347,7 @@ func TestPlatformRunnerLocalHTTPAndTCP(t *testing.T) {
 
 	t.Run("TCP outbound SSRF strict mode blocks loopback and private unless allowlisted", func(t *testing.T) {
 		t.Cleanup(func() { outbound.SetOutboundPolicyProvider(nil) })
-		outbound.SetStaticOutboundPolicy(outbound.OutboundPolicy{Strict: true})
+		outbound.SetStaticOutboundPolicyForTest(outbound.OutboundPolicy{Strict: true})
 		evalBlocked, resBlocked := runner.Execute(context.Background(), observe.CheckDefinition{
 			Name:           "严格模式拦截回环 TCP",
 			CheckType:      observe.CheckTypeTCP,
@@ -379,7 +380,7 @@ func TestPlatformRunnerLocalHTTPAndTCP(t *testing.T) {
 			t.Fatalf("expected strict SSRF block for private IP, got eval=%+v res=%+v", evalLANBlocked, resLANBlocked)
 		}
 		// Metadata IP always blocked even with allowlist set.
-		outbound.SetStaticOutboundPolicy(outbound.OutboundPolicy{Strict: true, Allowlist: []string{"10.0.0.0/8"}})
+		outbound.SetStaticOutboundPolicyForTest(outbound.OutboundPolicy{Strict: true, Allowlist: []string{"10.0.0.0/8"}})
 		evalMeta, resMeta := runner.Execute(context.Background(), observe.CheckDefinition{
 			Name:           "白名单下仍拦截元数据地址",
 			CheckType:      observe.CheckTypeTCP,
@@ -470,7 +471,7 @@ func TestServiceCheckPostgresAndIncidentIntegration(t *testing.T) {
 	tcpHost, tcpPortStr, _ := net.SplitHostPort(tcpLn.Addr().String())
 	tcpPort, _ := strconv.Atoi(tcpPortStr)
 
-	outbound.SetStaticOutboundPolicy(outbound.OutboundPolicy{Strict: true, Allowlist: []string{"127.0.0.1"}})
+	outbound.SetStaticOutboundPolicyForTest(outbound.OutboundPolicy{Strict: true, Allowlist: []string{"127.0.0.1"}})
 	t.Cleanup(func() { outbound.SetOutboundPolicyProvider(nil) })
 
 	runner := observe.DefaultPlatformRunner()

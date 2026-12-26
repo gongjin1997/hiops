@@ -5,25 +5,13 @@ import (
 	"database/sql"
 	"encoding/json"
 	"net/http"
-	"strings"
-	"time"
 
-	"hiops/internal/agentproto"
-
-	"hiops/internal/deploy/contract"
 	"hiops/internal/httpx"
-	"hiops/internal/node"
-	"hiops/internal/objectstore"
 )
 
 const (
-	ModelFileFingerprintPrefix       = "model-send-file-v1/"
-	StackConfigFileFingerprintPrefix = "stack-config-file-v1/"
-	ServiceCheckFingerprintPrefix    = "service-check-v1/"
-
-	modelFileFingerprintPrefix       = ModelFileFingerprintPrefix
-	stackConfigFileFingerprintPrefix = StackConfigFileFingerprintPrefix
-	serviceCheckFingerprintPrefix    = ServiceCheckFingerprintPrefix
+	ModelFileFingerprintPrefix    = "model-send-file-v1/"
+	ServiceCheckFingerprintPrefix = "service-check-v1/"
 )
 
 func BasicNodeOperationsSchema() string { return basicNodeOperationsSchema }
@@ -35,62 +23,17 @@ const BasicTargetCancelSchema = `
 ALTER TABLE ops_basic_targets ADD COLUMN IF NOT EXISTS cancel_requested_at timestamptz;
 `
 
-type (
-	BasicNodeIdentity    = basicNodeIdentity
-	BasicClaim           = basicClaim
-	BasicJobInput        = basicJobInput
-	BasicServer          = basicServer
-	BasicParameters      = basicParameters
-	BasicScriptParameter = basicScriptParameter
-)
-
-func IsModelFileTransport(job, fp string) bool {
-	return strings.HasPrefix(job, contract.ModelFileTransportPrefix) || isModelFileFingerprint(fp)
-}
-
-func isModelFileFingerprint(fp string) bool {
-	return strings.HasPrefix(fp, modelFileFingerprintPrefix) || strings.HasPrefix(fp, stackConfigFileFingerprintPrefix)
-}
-
-func (a BasicNodeIdentity) ID() string      { return a.id }
-func (a BasicNodeIdentity) Project() string { return a.project }
-func (a BasicNodeIdentity) App() string     { return a.app }
-func (a BasicNodeIdentity) Env() string     { return a.env }
-func (a BasicNodeIdentity) Name() string    { return a.name }
-func (a BasicNodeIdentity) Address() string { return a.address }
-func (a BasicNodeIdentity) Hash() string    { return a.hash }
-
-func (c BasicClaim) ID() string                  { return c.id }
-func (c BasicClaim) Job() string                 { return c.job }
-func (c BasicClaim) Kind() string                { return c.kind }
-func (c BasicClaim) Status() string              { return c.status }
-func (c BasicClaim) Fingerprint() string         { return c.fingerprint }
-func (c BasicClaim) Digest() string              { return c.digest }
-func (c BasicClaim) Size() int64                 { return c.size }
-func (c BasicClaim) Deadline() time.Time         { return c.deadline }
 func (c BasicClaim) Parameters() json.RawMessage { return c.parameters }
-
-func NewBasicNodeIdentity(id, project, app, env, name, address, hash string) BasicNodeIdentity {
-	return basicNodeIdentity{id: id, project: project, app: app, env: env, name: name, address: address, hash: hash}
-}
 
 type Service struct {
 	DB            *sql.DB
 	RootDB        *sql.DB
-	Node          *node.Service
-	Storage       objectstore.ObjectStore
 	CredentialKey string
 
-	LegacyProject func() string
-	LegacyAppID   func() string
+	LegacyAppID func() string
 
-	OpenScopedEnv          func(ctx context.Context, env string) (*sql.DB, string, error)
-	AuthorizeIACComponent  func(ctx context.Context, tx *sql.Tx, actor string) (bool, error)
-	AllowModelFileHandoff  func(ctx context.Context, tx *sql.Tx, a BasicNodeIdentity, job, fingerprint, kind, target string, report bool) (contract.ModelFileOrder, bool, bool, error)
-	AllowStackStatus       func(ctx context.Context, tx *sql.Tx, a BasicNodeIdentity, job, fingerprint string, meta *agentproto.StackStatusWork) (bool, error)
-	SendModelFile          func(w http.ResponseWriter, r *http.Request, tx *sql.Tx, a BasicNodeIdentity, c BasicClaim)
-	SendStageArtifact      func(w http.ResponseWriter, r *http.Request, tx *sql.Tx, a BasicNodeIdentity, c BasicClaim) bool
-	ModelFileCredentialKey func(project string) string
+	OpenScopedEnv     func(ctx context.Context, env string) (*sql.DB, string, error)
+	SendStageArtifact func(w http.ResponseWriter, r *http.Request, tx *sql.Tx, a BasicNodeIdentity, c BasicClaim) bool
 }
 
 func (s *Service) controlDB() *sql.DB {

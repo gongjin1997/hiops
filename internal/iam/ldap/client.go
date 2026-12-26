@@ -48,29 +48,6 @@ type LDAPConfig struct {
 	InsecureTLS    bool
 }
 
-// EscapeLDAPFilter escapes user input per RFC 4515 §3 to prevent LDAP filter injection.
-func EscapeLDAPFilter(s string) string {
-	var b strings.Builder
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		switch c {
-		case '\\':
-			b.WriteString(`\5c`)
-		case '*':
-			b.WriteString(`\2a`)
-		case '(':
-			b.WriteString(`\28`)
-		case ')':
-			b.WriteString(`\29`)
-		case 0:
-			b.WriteString(`\00`)
-		default:
-			b.WriteByte(c)
-		}
-	}
-	return b.String()
-}
-
 // EscapeLDAPDN escapes special DN characters per RFC 4514 §2.4.
 func EscapeLDAPDN(s string) string {
 	var b strings.Builder
@@ -217,11 +194,10 @@ const (
 )
 
 type ldapFilterNode struct {
-	kind           ldapFilterKind
-	attr           string
-	rawParts       []string // template text segments around %s placeholders (only for value assertions)
-	hasPlaceholder bool
-	children       []*ldapFilterNode
+	kind     ldapFilterKind
+	attr     string
+	rawParts []string // template text segments around %s placeholders (only for value assertions)
+	children []*ldapFilterNode
 }
 
 // ValidateLDAPUserFilter validates an RFC 4515 LDAP search filter template (including
@@ -407,10 +383,9 @@ func (p *ldapFilterParser) parseItem() (*ldapFilterNode, error) {
 		decodedParts[i] = u
 	}
 	return &ldapFilterNode{
-		kind:           kind,
-		attr:           attr,
-		rawParts:       decodedParts,
-		hasPlaceholder: count > 0,
+		kind:     kind,
+		attr:     attr,
+		rawParts: decodedParts,
 	}, nil
 }
 
@@ -780,8 +755,8 @@ func ldapSearchFilter(conn net.Conn, msgID int, baseDN string, filter []byte) (s
 	}
 }
 
-func BERReadElement(r io.Reader) (byte, []byte, error) { return berReadElement(r) }
-func BEREnum(v int) []byte                             { return berEnum(v) }
-func BEROctetString(s string) []byte                   { return berOctetString(s) }
-func BERInteger(v int) []byte                          { return berInteger(v) }
-func BERWrap(tag byte, payload []byte) []byte          { return berWrap(tag, payload) }
+func BERReadElementForTest(r io.Reader) (byte, []byte, error) { return berReadElement(r) }
+func BEREnumForTest(v int) []byte                             { return berEnum(v) }
+func BEROctetStringForTest(s string) []byte                   { return berOctetString(s) }
+func BERIntegerForTest(v int) []byte                          { return berInteger(v) }
+func BERWrapForTest(tag byte, payload []byte) []byte          { return berWrap(tag, payload) }

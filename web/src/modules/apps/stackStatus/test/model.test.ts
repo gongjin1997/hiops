@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest'
 import { older, project, receipt, stateOf } from '../model'
+import { statusOf } from '@/lib/status'
 import L from '../messages.json'
 
 const stack = {
@@ -52,9 +53,9 @@ it('两成员四项按编号和主机交叉核对，结果顺序不影响显示'
     checks.map((c) => [c.memberId, c.targetHost, c.checkName, c.checkedAt, c.verdict]),
   )
   expect(view.rows.slice(0, 4).map((r) => stateOf(r).label)).toEqual([
-    L.passed,
-    L.failed,
-    L.timeout,
+    statusOf('stackCheck', 'passed').label,
+    statusOf('stackCheck', 'failed').label,
+    statusOf('stackCheck', 'timeout').label,
     L.unknown,
   ])
   expect(view.ready && !view.stale && !view.commandReady).toBe(true)
@@ -124,7 +125,11 @@ it.each([
 )
 it('进行中和未知状态不回显旧轮成功结果', () => {
   const running = project({ ...done, checkState: 'running' }, ctx)!
-  expect(running.rows.every((r) => !r.at && stateOf(r).label === L.running)).toBe(true)
+  expect(
+    running.rows.every(
+      (r) => !r.at && stateOf(r).label === statusOf('stackCheck', 'running').label,
+    ),
+  ).toBe(true)
   expect(
     project({ ...done, checkState: 'unknown' }, ctx)?.rows.every(
       (r) => !r.at && stateOf(r).label === L.unknown,
@@ -145,7 +150,7 @@ it('无检查时只链接已证同版，缺权限或归属时保留提示', () =
 it('现代堆栈只采信独立 commandBinding 与整组 hiops-agent commandTargets，绝不借用检查成员', () => {
   const command = { id: 'cmd', commandName: 'demo', scriptStatus: 'approved' }
   const cmdBinding = 'b'.repeat(64)
-  const cmdTargets = members.map((m) => ({ ...m, channel: 'agent' }))
+  const cmdTargets = members
   const one = { ...data, members: members.slice(0, 1), commands: [command], statusChecks: [] }
   expect(project(one, ctx)?.commandReady).toBe(false)
   // 即使 commandExecutionAvailable=true 且 members 只有 1 个，缺独立 commandBinding/commandTargets 也不能借用检查成员
@@ -163,19 +168,15 @@ it('现代堆栈只采信独立 commandBinding 与整组 hiops-agent commandTarg
   expect(modernReady.commandMode).toBe('modern')
   expect(modernReady.commandBinding).toBe(cmdBinding)
   expect(modernReady.commandTargets).toEqual(
-    members.map((m) => ({ key: m.memberId, host: m.hostName, channel: 'agent' })),
+    members.map((m) => ({ key: m.memberId, host: m.hostName })),
   )
-  // 有成员不走 hiops-agent 时整组不可用，并保留闭集原因
+  // 有成员没有接入 hiops-agent 时整组不可用，并保留闭集原因
   const reason = L.unavailableReasons[0]
   const mixed = project(
     {
       ...one,
-      commandExecutionAvailable: true,
-      commandBinding: cmdBinding,
-      commandTargets: [
-        { ...members[0], channel: 'agent' },
-        { ...members[1], channel: 'other' },
-      ],
+      commandExecutionAvailable: false,
+      commandTargets: [],
       commandUnavailableReason: reason,
     },
     ctx,

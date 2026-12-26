@@ -1,7 +1,6 @@
 package perm
 
 import (
-	"slices"
 	"strings"
 )
 
@@ -24,49 +23,42 @@ type BuiltinRoleDefinition struct {
 }
 
 const (
-	// Platform permissions (12)
+	// Platform permissions
 	PermSystemEnvironmentRead  = "system.environment:read"
 	PermSystemEnvironmentWrite = "system.environment:write"
 	PermSystemUserRead         = "system.user:read"
 	PermSystemUserWrite        = "system.user:write"
 	PermSystemRoleRead         = "system.role:read"
-	PermSystemRoleWrite        = "system.role:write"
-	PermSystemServiceAcctWrite = "system.service-account:write"
 	PermSystemMenuWrite        = "system.menu:write"
 	PermSystemIntegrationRead  = "system.integration:read"
 	PermSystemIntegrationWrite = "system.integration:write"
 	PermSystemOpLogRead        = "system.oplog:read"
 	PermSystemUpgradeExecute   = "system.upgrade:execute"
 
-	// Environment permissions (5)
+	// Environment permissions
 	PermEnvSettingsRead  = "env.settings:read"
 	PermEnvSettingsWrite = "env.settings:write"
 	PermEnvMemberRead    = "env.member:read"
 	PermEnvMemberWrite   = "env.member:write"
-	PermEnvPolicyWrite   = "env.policy:write"
 
-	// Delivery permissions (8)
+	// Delivery permissions
 	PermDeliveryProjectRead    = "delivery.project:read"
 	PermDeliveryProjectWrite   = "delivery.project:write"
 	PermDeliveryProjectExecute = "delivery.project:execute"
 	PermDeliveryParamRead      = "delivery.param:read"
 	PermDeliveryParamWrite     = "delivery.param:write"
 	PermDeliveryParamReveal    = "delivery.param:reveal"
-	PermDeliveryCatalogWrite   = "delivery.catalog:write"
-	PermDeliveryRuleWrite      = "delivery.rule:write"
 
-	// Release & Flow permissions (9)
+	// Release & Flow permissions
 	PermReleaseRead         = "release.release:read"
 	PermReleaseExecute      = "release.release:execute"
 	PermReleaseRollback     = "release.release:rollback"
-	PermReleaseChangeCreate = "release.change:create"
-	PermReleaseChangeExec   = "release.change:execute"
 	PermFlowWorkflowRead    = "flow.workflow:read"
 	PermFlowWorkflowWrite   = "flow.workflow:write"
 	PermFlowWorkflowExecute = "flow.workflow:execute"
 	PermFlowScheduleWrite   = "flow.schedule:write"
 
-	// Deploy permissions (6)
+	// Deploy permissions
 	PermDeployTemplateRead  = "deploy.template:read"
 	PermDeployTemplateWrite = "deploy.template:write"
 	PermDeployComponentWrt  = "deploy.component:write"
@@ -74,14 +66,14 @@ const (
 	PermDeployStackExecute  = "deploy.stack:execute"
 	PermDeployStackOpsExec  = "deploy.stackops:execute"
 
-	// CMDB / Asset permissions (5)
+	// CMDB / Asset permissions
 	PermCMDBAssetRead     = "cmdb.asset:read"
 	PermCMDBAssetWrite    = "cmdb.asset:write"
 	PermCMDBModelWrite    = "cmdb.model:write"
 	PermCMDBRequestCreate = "cmdb.request:create"
 	PermCMDBRegionWrite   = "cmdb.region:write"
 
-	// Config permissions (7)
+	// Config permissions
 	PermConfigItemRead        = "config.item:read"
 	PermConfigItemWrite       = "config.item:write"
 	PermConfigItemReveal      = "config.item:reveal"
@@ -90,7 +82,7 @@ const (
 	PermConfigMasterdataWrite = "config.masterdata:write"
 	PermConfigDictionaryWrite = "config.dictionary:write"
 
-	// Ops permissions (7)
+	// Ops permissions
 	PermOpsDispatchExecute = "ops.dispatch:execute"
 	PermOpsCollectExecute  = "ops.collect:execute"
 	PermOpsCommandExecute  = "ops.command:execute"
@@ -99,25 +91,24 @@ const (
 	PermOpsSoftwareWrite   = "ops.software:write"
 	PermOpsAccountWrite    = "ops.account:write"
 
-	// Node permissions (5)
-	PermNodeAgentRead       = "node.agent:read"
-	PermNodeAgentWrite      = "node.agent:write"
-	PermNodeInspectExecute  = "node.inspect:execute"
-	PermNodeServiceControl  = "node.service:control"
-	PermNodeSoftwareInstall = "node.software:install"
+	// Node permissions
+	PermNodeAgentRead      = "node.agent:read"
+	PermNodeAgentWrite     = "node.agent:write"
+	PermNodeInspectExecute = "node.inspect:execute"
+	PermNodeServiceControl = "node.service:control"
 
-	// Gateway permissions (4)
+	// Gateway permissions
 	PermGatewayRuleRead      = "gateway.rule:read"
 	PermGatewayRuleWrite     = "gateway.rule:write"
 	PermGatewayUpstreamWrite = "gateway.upstream:write"
 	PermGatewayCallRead      = "gateway.call:read"
 
-	// Observe permissions (3)
+	// Observe permissions
 	PermObserveCheckWrite  = "observe.check:write"
 	PermObserveAlertHandle = "observe.alert:handle"
 	PermObserveMetricRead  = "observe.metric:read"
 
-	// Audit permissions (1)
+	// Audit permissions
 	PermAuditLogRead = "audit.log:read"
 
 	// Built-in role codes (6)
@@ -131,12 +122,10 @@ const (
 	// Scope types
 	ScopePlatform    = "platform"
 	ScopeEnvironment = "environment"
-	ScopeApplication = "application"
-	ScopeResource    = "resource"
 
 	// Subject types
-	SubjectUser           = "user"
-	SubjectGroup          = "group"
+	SubjectUser = "user"
+
 	SubjectServiceAccount = "service_account"
 )
 
@@ -147,8 +136,6 @@ var permissionCatalog = []PermissionDefinition{
 	{PermSystemUserRead, "平台", "查看用户与令牌", ScopePlatform},
 	{PermSystemUserWrite, "平台", "管理用户与用户组", ScopePlatform},
 	{PermSystemRoleRead, "平台", "查看角色与绑定", ScopePlatform},
-	{PermSystemRoleWrite, "平台", "管理角色与绑定", ScopePlatform},
-	{PermSystemServiceAcctWrite, "平台", "管理服务账号", ScopePlatform},
 	{PermSystemMenuWrite, "平台", "管理菜单顺序与名称", ScopePlatform},
 	{PermSystemIntegrationRead, "平台", "查看集成配置", ScopePlatform},
 	{PermSystemIntegrationWrite, "平台", "管理集成配置", ScopePlatform},
@@ -159,7 +146,6 @@ var permissionCatalog = []PermissionDefinition{
 	{PermEnvSettingsWrite, "环境", "修改环境设置", ScopeEnvironment},
 	{PermEnvMemberRead, "环境", "查看环境成员", ScopeEnvironment},
 	{PermEnvMemberWrite, "环境", "管理环境成员与绑定", ScopeEnvironment},
-	{PermEnvPolicyWrite, "环境", "管理收窄与高危策略", ScopeEnvironment},
 	// 交付
 	{PermDeliveryProjectRead, "交付", "查看交付工程与目录", ScopeEnvironment},
 	{PermDeliveryProjectWrite, "交付", "维护交付工程", ScopeEnvironment},
@@ -167,14 +153,10 @@ var permissionCatalog = []PermissionDefinition{
 	{PermDeliveryParamRead, "交付", "查看工程参数", ScopeEnvironment},
 	{PermDeliveryParamWrite, "交付", "维护工程参数", ScopeEnvironment},
 	{PermDeliveryParamReveal, "交付", "查看加密工程参数明文", ScopeEnvironment},
-	{PermDeliveryCatalogWrite, "交付", "维护服务目录与检查项", ScopeEnvironment},
-	{PermDeliveryRuleWrite, "交付", "维护制品路径规则", ScopeEnvironment},
 	// 发布与编排
 	{PermReleaseRead, "发布", "查看发布与变更", ScopeEnvironment},
 	{PermReleaseExecute, "发布", "执行发布与取消重试", ScopeEnvironment},
 	{PermReleaseRollback, "发布", "回滚发布", ScopeEnvironment},
-	{PermReleaseChangeCreate, "发布", "发起变更申请", ScopeEnvironment},
-	{PermReleaseChangeExec, "发布", "放行变更批次", ScopeEnvironment},
 	{PermFlowWorkflowRead, "发布", "查看编排与定时任务", ScopeEnvironment},
 	{PermFlowWorkflowWrite, "发布", "维护编排模板", ScopeEnvironment},
 	{PermFlowWorkflowExecute, "发布", "运行编排流程", ScopeEnvironment},
@@ -213,7 +195,6 @@ var permissionCatalog = []PermissionDefinition{
 	{PermNodeAgentWrite, "节点", "接入与管理节点凭据", ScopeEnvironment},
 	{PermNodeInspectExecute, "节点", "执行节点巡检", ScopeEnvironment},
 	{PermNodeServiceControl, "节点", "控制节点服务启停", ScopeEnvironment},
-	{PermNodeSoftwareInstall, "节点", "节点软件安装", ScopeEnvironment},
 	// 接口
 	{PermGatewayRuleRead, "接口", "查看接口规则与路由", ScopeEnvironment},
 	{PermGatewayRuleWrite, "接口", "维护接口规则与路由", ScopeEnvironment},
@@ -248,12 +229,6 @@ func ValidPermission(code string) bool {
 	return ok
 }
 
-// LookupPermission returns the permission definition by code.
-func LookupPermission(code string) (PermissionDefinition, bool) {
-	p, ok := permissionIndex[code]
-	return p, ok
-}
-
 // BuiltinRoles returns the 6 immutable built-in roles defined in 方案 7.3.
 func BuiltinRoles() []BuiltinRoleDefinition {
 	platformAll := make([]string, 0, 12)
@@ -266,7 +241,6 @@ func BuiltinRoles() []BuiltinRoleDefinition {
 	operatorExcluded := map[string]bool{
 		PermEnvSettingsWrite:    true,
 		PermEnvMemberWrite:      true,
-		PermEnvPolicyWrite:      true,
 		PermDeliveryParamReveal: true,
 		PermConfigItemReveal:    true,
 		PermNodeAgentWrite:      true,
@@ -343,25 +317,6 @@ func BuiltinRoles() []BuiltinRoleDefinition {
 			Permissions: envAuditor,
 		},
 	}
-}
-
-// BuiltinRoleByCode returns a built-in role definition by its code.
-func BuiltinRoleByCode(code string) (BuiltinRoleDefinition, bool) {
-	for _, r := range BuiltinRoles() {
-		if r.Code == code {
-			return r, true
-		}
-	}
-	return BuiltinRoleDefinition{}, false
-}
-
-// RoleCodeHasPermission checks statically whether a built-in role code grants perm.
-func RoleCodeHasPermission(roleCode, perm string) bool {
-	def, ok := BuiltinRoleByCode(roleCode)
-	if !ok {
-		return false
-	}
-	return slices.Contains(def.Permissions, perm)
 }
 
 // LegacyMemberRoleToBuiltin maps legacy memberships.role values to built-in IAM role codes.

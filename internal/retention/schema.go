@@ -3,8 +3,6 @@
 // specified in 方案 3.6 and P4-17.
 package retention
 
-import ()
-
 // EnvRetentionIndexesSchema adds per-environment indexes needed for batched
 // non-blocking retention purges without full-table scans (Migration v130, PerEnvironment: true).
 const EnvRetentionIndexesSchema = `
@@ -23,8 +21,3 @@ CREATE INDEX IF NOT EXISTS approval_webhook_deliveries_retention_idx
 CREATE INDEX IF NOT EXISTS approval_notifications_retention_idx
  ON approval_notifications (created_at, id);
 `
-
-// ManualUploadTable returns the current manual upload session table name.
-func ManualUploadTable() string {
-	return "delivery_manual_uploads"
-}

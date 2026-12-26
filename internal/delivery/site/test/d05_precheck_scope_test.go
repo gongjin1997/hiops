@@ -97,7 +97,7 @@ func TestPrecheckScopedToDeliveryProjectPostgres(t *testing.T) {
 		}
 	}
 	// The whole-version gate does not accept a run that checked one service.
-	ok, wholeViolations := svc.CheckPrecheckGate(ctx, h.EnvID, pv.ID)
+	ok, wholeViolations := svc.CheckServicesPrecheckGate(ctx, h.EnvID, pv.ID, nil)
 	if ok || !slices.ContainsFunc(wholeViolations, func(v httpx.GateViolation) bool { return v.Target == "ghost-offline-host" }) {
 		t.Fatalf("whole-version gate should use the whole run and see the ghost host: ok=%v %+v", ok, wholeViolations)
 	}

@@ -11,24 +11,6 @@ import (
 	"time"
 )
 
-// ListRootPrefixes returns directory prefixes in the bucket's listing order.
-// A failed page invalidates the entire result.
-func (o ObjectStore) ListRootPrefixes(ctx context.Context, bucket string) ([]string, error) {
-	o = o.Resolve(ctx)
-	if o.IsNative() {
-		return o.nativeRootPrefixes(ctx, bucket)
-	}
-	var prefixes []string
-	err := o.listDirectoryPages(ctx, bucket, "", func(page rootPage) error {
-		prefixes = append(prefixes, page.Prefixes...)
-		return nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	return prefixes, nil
-}
-
 type DirectoryEntry struct {
 	Key      string
 	Folder   bool
@@ -41,8 +23,12 @@ func (o ObjectStore) ListDirectory(ctx context.Context, bucket, prefix string) (
 	if o.IsNative() {
 		return o.nativeDirectory(ctx, bucket, prefix)
 	}
+	query := url.Values{"list-type": {"2"}, "delimiter": {"/"}, "fetch-owner": {"false"}}
+	if prefix != "" {
+		query.Set("prefix", prefix)
+	}
 	var entries []DirectoryEntry
-	err := o.listDirectoryPages(ctx, bucket, prefix, func(page rootPage) error {
+	err := o.listObjectPages(ctx, bucket, query, func(page rootPage) error {
 		for _, key := range page.Prefixes {
 			if !directoryChild(key, prefix, true) {
 				return errors.New("对象列表前缀无效")
@@ -75,46 +61,6 @@ func directoryChild(key, prefix string, folder bool) bool {
 		name, ok = strings.CutSuffix(name, "/")
 	}
 	return ok && name != "" && !strings.Contains(name, "/")
-}
-
-func (o ObjectStore) listDirectoryPages(ctx context.Context, bucket, prefix string, visit func(rootPage) error) error {
-	query := url.Values{"list-type": {"2"}, "delimiter": {"/"}, "fetch-owner": {"false"}}
-	if prefix != "" {
-		query.Set("prefix", prefix)
-	}
-	return o.listObjectPages(ctx, bucket, query, visit)
-}
-
-// ListCopyPrefix lists the original recursive copy's files without a
-// delimiter. It validates each page against its fixed authorized prefix.
-func (o ObjectStore) ListCopyPrefix(ctx context.Context, bucket, prefix string) ([]string, error) {
-	o = o.Resolve(ctx)
-	if o.IsNative() || !validCopyBucket(bucket) || prefix == "" || !strings.HasSuffix(prefix, "/") {
-		return nil, ErrStoreConfiguration
-	}
-	query := url.Values{"list-type": {"2"}, "prefix": {prefix}}
-	keys := []string{}
-	seen := map[string]bool{}
-	err := o.listObjectPages(ctx, bucket, query, func(page rootPage) error {
-		for _, item := range page.Objects {
-			if !strings.HasPrefix(item.Key, prefix) {
-				return errors.New("对象列表超出登记的前缀范围")
-			}
-			if strings.HasSuffix(item.Key, "/") {
-				continue
-			}
-			if seen[item.Key] {
-				return errors.New("复制清单中存在重复对象")
-			}
-			seen[item.Key] = true
-			keys = append(keys, item.Key)
-		}
-		return nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	return keys, nil
 }
 
 func (o ObjectStore) listObjectPages(ctx context.Context, bucket string, query url.Values, visit func(rootPage) error) error {

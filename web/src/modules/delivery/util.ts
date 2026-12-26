@@ -3,7 +3,7 @@ import type { StepState, StepTreeItem } from '@/domain/StepTree/StepTree'
 import { msg } from '@/i18n'
 import { projectStageProgress as stageFromSummary } from '@/lib/overview/projectStage'
 import { labelOf, statusOf, type Tone } from '@/lib/status'
-import type { AcceptanceReport, ArtifactRuleVariable, DeliveryProject, PlanItem } from './api'
+import type { AcceptanceReport, DeliveryProject, PlanItem } from './api'
 
 export interface RawStepNode {
   key: string
@@ -159,11 +159,6 @@ export function specParts(raw: string | undefined, defaultUnit: string) {
   return { amount: m[1], unit: m[2] || (defaultUnit === 'm' ? 'core' : defaultUnit) }
 }
 
-export function parseSpecQuantity(raw: string | undefined, defaultUnit: string) {
-  const { amount, unit } = specParts(raw, defaultUnit)
-  return { amount: amount == null ? null : Number(amount), unit }
-}
-
 export function formatSpecQuantity(
   amount: number | string | null | undefined,
   unit: string,
@@ -171,148 +166,6 @@ export function formatSpecQuantity(
   if (amount == null || amount === '') return ''
   if (typeof amount === 'number' && (!Number.isFinite(amount) || amount <= 0)) return ''
   return unit === 'core' ? String(amount) : `${amount}${unit}`
-}
-
-/** 提取路径规则里的占位变量（兼容 {var}、${var}、{{var}}），校验是否存在未声明变量。 */
-export function extractRulePlaceholders(pattern: string): string[] {
-  const found = new Set<string>()
-  const re = /\$\{([A-Za-z0-9_.-]+)\}|\{\{\s*([A-Za-z0-9_.-]+)\s*\}\}|\{([A-Za-z0-9_.-]+)\}/g
-  let m: RegExpExecArray | null
-  while ((m = re.exec(pattern)) !== null) {
-    const name = m[1] || m[2] || m[3]
-    if (name) found.add(name)
-  }
-  return [...found]
-}
-
-export function unresolvedRuleVariables(
-  storageRule: string,
-  registryRule: string,
-  declared: string[],
-): string[] {
-  const known = new Set(declared.map((x) => x.trim()).filter(Boolean))
-  const used = new Set([
-    ...extractRulePlaceholders(storageRule),
-    ...extractRulePlaceholders(registryRule),
-  ])
-  return [...used].filter((v) => !known.has(v))
-}
-
-export interface ArtifactRuleVariableDraft {
-  varname: string
-  mapfield: string
-  splitrule: string
-  scope?: string
-  extra?: Record<string, unknown>
-}
-
-/** 对齐后端 wire.RuleVariable 与 path_rules.go ruleVariables 的字段口径。 */
-export const RULE_VARIABLE_RE = /^[A-Za-z0-9._-]{1,64}$/
-export const RULE_SPLITRULE_MAX_RUNES = 128
-export const RULE_VARIABLES_MAX = 200
-
-function unwrapRuleVariableList(raw: unknown): unknown[] {
-  if (Array.isArray(raw)) return raw
-  if (typeof raw === 'string' && raw.trim().startsWith('[')) {
-    try {
-      const parsed: unknown = JSON.parse(raw)
-      return Array.isArray(parsed) ? parsed : []
-    } catch {
-      return []
-    }
-  }
-  return []
-}
-
-export function parseVariableNames(raw: unknown): string[] {
-  const list = unwrapRuleVariableList(raw)
-  const out: string[] = []
-  for (const item of list) {
-    if (typeof item === 'string' && item.trim()) out.push(item.trim())
-    else if (item && typeof item === 'object' && !Array.isArray(item)) {
-      const rec = item as Record<string, unknown>
-      const k = rec.varname ?? rec.name ?? rec.key ?? rec.variable
-      if (typeof k === 'string' && k.trim()) out.push(k.trim())
-    }
-  }
-  return [...new Set(out)]
-}
-
-/** 将后端返回的 variables 列表转为结构化表单项，保留既有 scope 与其他扩展字段不丢失。 */
-export function parseArtifactRuleVariables(raw: unknown): ArtifactRuleVariableDraft[] {
-  const list = unwrapRuleVariableList(raw)
-  const out: ArtifactRuleVariableDraft[] = []
-  for (const item of list) {
-    if (typeof item === 'string' && item.trim()) {
-      out.push({ varname: item.trim(), mapfield: '', splitrule: '' })
-      continue
-    }
-    if (!item || typeof item !== 'object' || Array.isArray(item)) continue
-    const rec = item as Record<string, unknown>
-    const varname =
-      typeof rec.varname === 'string'
-        ? rec.varname
-        : typeof rec.name === 'string'
-          ? rec.name
-          : typeof rec.key === 'string'
-            ? rec.key
-            : typeof rec.variable === 'string'
-              ? rec.variable
-              : ''
-    const mapfield = typeof rec.mapfield === 'string' ? rec.mapfield : ''
-    const splitrule = typeof rec.splitrule === 'string' ? rec.splitrule : ''
-    const scope = typeof rec.scope === 'string' && rec.scope.trim() ? rec.scope.trim() : undefined
-    const extra: Record<string, unknown> = {}
-    for (const [k, v] of Object.entries(rec)) {
-      if (k !== 'varname' && k !== 'mapfield' && k !== 'splitrule' && k !== 'scope') {
-        extra[k] = v
-      }
-    }
-    out.push({
-      varname,
-      mapfield,
-      splitrule,
-      ...(scope ? { scope } : {}),
-      ...(Object.keys(extra).length > 0 ? { extra } : {}),
-    })
-  }
-  return out
-}
-
-/** 将结构化变量行序列化为后端 ruleVariables 可接受的对象数组，无损保留既有字段与空数组。 */
-export function serializeArtifactRuleVariables(
-  rows: ArtifactRuleVariableDraft[] | undefined,
-): ArtifactRuleVariable[] {
-  if (!Array.isArray(rows) || rows.length === 0) return []
-  return rows.map((row) => {
-    const out: ArtifactRuleVariable = {
-      ...(row.extra ?? {}),
-      varname: (row.varname ?? '').trim(),
-      mapfield: (row.mapfield ?? '').trim(),
-    }
-    // splitrule 中的空格可能是有效分隔符（如 "/ :,1"），非空时原样保留，清空后移除字段。
-    if (row.splitrule) out.splitrule = row.splitrule
-    else delete out.splitrule
-    const scope = (row.scope ?? '').trim()
-    if (scope) out.scope = scope
-    else delete out.scope
-    return out
-  })
-}
-
-/** 按后端 ruleVariables 的逐项顺序定位首个非法变量子字段，用于将 422 variables 精确标红并聚焦。 */
-export function findInvalidRuleVariableField(
-  rows: ArtifactRuleVariableDraft[] | undefined,
-): (string | number)[] | null {
-  if (!Array.isArray(rows) || rows.length === 0 || rows.length > RULE_VARIABLES_MAX) return null
-  for (let i = 0; i < rows.length; i += 1) {
-    const row = rows[i]
-    if (!RULE_VARIABLE_RE.test((row?.varname ?? '').trim())) return ['variables', i, 'varname']
-    if (!RULE_VARIABLE_RE.test((row?.mapfield ?? '').trim())) return ['variables', i, 'mapfield']
-    if (Array.from(row?.splitrule ?? '').length > RULE_SPLITRULE_MAX_RUNES)
-      return ['variables', i, 'splitrule']
-  }
-  return null
 }
 
 export function projectReadOnly(project: DeliveryProject): boolean {

@@ -16,7 +16,6 @@ import (
 
 	"golang.org/x/crypto/bcrypt"
 
-	"hiops/internal/iam"
 	"hiops/internal/iam/ldap"
 	"hiops/internal/iam/password"
 	"hiops/internal/iam/sso"
@@ -90,7 +89,7 @@ func TestValidPasswordPolicy(t *testing.T) {
 		{"中文安全密码Ab1234", true},              // Unicode + upper + lower + digit
 	}
 	for _, tc := range cases {
-		if got := iam.ValidPasswordPolicy(tc.pass); got != tc.want {
+		if got := password.ValidPolicy(tc.pass); got != tc.want {
 			t.Errorf("ValidPasswordPolicy(%q) = %v, want %v", tc.pass, got, tc.want)
 		}
 	}
@@ -107,16 +106,16 @@ func TestTOTPRFC6238AndRecoveryCodes(t *testing.T) {
 	if code != "287082" {
 		t.Fatalf("RFC 6238 vector at t=59: got %s, want 287082", code)
 	}
-	if !totp.VerifyTOTPAt(secret, code, ts) {
+	if !totp.VerifyTOTPAtForTest(secret, code, ts) {
 		t.Fatal("VerifyTOTPAt rejected exact time")
 	}
-	if !totp.VerifyTOTPAt(secret, code, ts.Add(30*time.Second)) {
+	if !totp.VerifyTOTPAtForTest(secret, code, ts.Add(30*time.Second)) {
 		t.Fatal("VerifyTOTPAt rejected +1 step skew")
 	}
-	if !totp.VerifyTOTPAt(secret, code, ts.Add(-30*time.Second)) {
+	if !totp.VerifyTOTPAtForTest(secret, code, ts.Add(-30*time.Second)) {
 		t.Fatal("VerifyTOTPAt rejected -1 step skew")
 	}
-	if totp.VerifyTOTPAt(secret, code, ts.Add(90*time.Second)) {
+	if totp.VerifyTOTPAtForTest(secret, code, ts.Add(90*time.Second)) {
 		t.Fatal("VerifyTOTPAt accepted code outside skew window")
 	}
 
@@ -125,23 +124,16 @@ func TestTOTPRFC6238AndRecoveryCodes(t *testing.T) {
 		t.Fatalf("unexpected otpauth URI: %s", uri)
 	}
 
-	plain, hashes, err := totp.GenerateRecoveryCodes()
+	plain, hashes, err := totp.GenerateRecoveryCodesForTest()
 	if err != nil || len(plain) != totp.RecoveryCodeCount || len(hashes) != totp.RecoveryCodeCount {
 		t.Fatalf("unexpected recovery codes: len=%d/%d err=%v", len(plain), len(hashes), err)
 	}
-	if store.TokenDigest(totp.NormalizeRecoveryCode(plain[0])) != hashes[0] {
+	if store.TokenDigest(totp.NormalizeRecoveryCodeForTest(plain[0])) != hashes[0] {
 		t.Fatal("recovery code digest mismatch")
 	}
 }
 
-func TestLDAPEscapingAndLoopbackAuth(t *testing.T) {
-	if got := ldap.EscapeLDAPFilter(`a*(b)\c`); got != `a\2a\28b\29\5cc` {
-		t.Fatalf("unexpected escaped LDAP filter: %q", got)
-	}
-	if got := ldap.EscapeLDAPDN(`cn=a,b+c`); got != `cn\=a\,b\+c` {
-		t.Fatalf("unexpected escaped LDAP DN: %q", got)
-	}
-
+func TestLDAPLoopbackAuth(t *testing.T) {
 	// Start minimal loopback LDAPv3 test server.
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -295,27 +287,27 @@ func TestOIDCVerifyPinnedAlgorithmRejectsAlgConfusion(t *testing.T) {
 
 	// HS256 token signed with client_secret MUST be rejected when provider pins RS256!
 	hsToken := makeJWT("HS256", true)
-	if _, err := sso.VerifyOIDCIDToken(context.Background(), nil, hsToken, "https://idp.example.invalid", "hiops-client", "n1", "https://idp.example.invalid/jwks", secret, "RS256"); err == nil {
+	if _, err := sso.VerifyOIDCIDTokenForTest(context.Background(), nil, hsToken, "https://idp.example.invalid", "hiops-client", "n1", "https://idp.example.invalid/jwks", secret, "RS256"); err == nil {
 		t.Fatal("expected HS256 token to be rejected when OIDC provider pins RS256")
 	}
 	// alg=none MUST be rejected!
 	noneToken := makeJWT("none", false)
-	if _, err := sso.VerifyOIDCIDToken(context.Background(), nil, noneToken, "https://idp.example.invalid", "hiops-client", "n1", "", secret, "HS256"); err == nil {
+	if _, err := sso.VerifyOIDCIDTokenForTest(context.Background(), nil, noneToken, "https://idp.example.invalid", "hiops-client", "n1", "", secret, "HS256"); err == nil {
 		t.Fatal("expected alg=none token to be rejected")
 	}
 	// HS256 succeeds ONLY when provider explicitly pins HS256!
-	claims, err := sso.VerifyOIDCIDToken(context.Background(), nil, hsToken, "https://idp.example.invalid", "hiops-client", "n1", "", secret, "HS256")
+	claims, err := sso.VerifyOIDCIDTokenForTest(context.Background(), nil, hsToken, "https://idp.example.invalid", "hiops-client", "n1", "", secret, "HS256")
 	if err != nil || claims["sub"] != "attacker" {
 		t.Fatalf("expected HS256 token to pass when pinned to HS256, got claims=%v err=%v", claims, err)
 	}
 }
 
 var (
-	berReadElement = ldap.BERReadElement
-	berEnum        = ldap.BEREnum
-	berOctetString = ldap.BEROctetString
-	berInteger     = ldap.BERInteger
-	berWrap        = ldap.BERWrap
+	berReadElement = ldap.BERReadElementForTest
+	berEnum        = ldap.BEREnumForTest
+	berOctetString = ldap.BEROctetStringForTest
+	berInteger     = ldap.BERIntegerForTest
+	berWrap        = ldap.BERWrapForTest
 )
 
 type mockLDAPUser struct {

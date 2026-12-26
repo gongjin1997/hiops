@@ -37,36 +37,36 @@ INSERT INTO cmdb_inventory_assets VALUES ('env','retired',now()),('other','node-
 	return tx
 }
 
-func TestResolveHostChannelsBatchPostgres(t *testing.T) {
+func TestResolveTargetsBatchPostgres(t *testing.T) {
 	tx := channelFixture(t)
 	ctx := t.Context()
 	in := []exec.Target{
 		{HostName: "beta", HostID: "asset-id"}, {HostName: "alpha"}, {HostName: "shared", Address: "right"}, {HostName: "alpha", Address: "a"},
 	}
-	got, err := exec.ResolveHostChannelsTx(ctx, tx, "env", in)
+	got, err := exec.ResolveTargetsTx(ctx, tx, "env", in)
 	if err != nil || len(got) != len(in) {
 		t.Fatalf("resolve: %v (%d)", err, len(got))
 	}
 	for i, want := range []struct{ node, address, zone string }{{"node-b", "b", "test"}, {"node-a", "a", "live"}, {"right", "right", "test"}, {"node-a", "a", "live"}} {
 		n := got[i]
-		if n.Address != want.address || n.NodeID != want.node || n.NodeEnvironment != want.zone || n.HostName != in[i].HostName || n.Environment != "env" || n.Channel != exec.ChannelAgent || n.CredentialHash == "" {
+		if n.Address != want.address || n.NodeID != want.node || n.NodeEnvironment != want.zone || n.HostName != in[i].HostName || n.Environment != "env" || n.CredentialHash == "" {
 			t.Errorf("target %d got %s / %s / %s", i, n.NodeID, n.Address, n.NodeEnvironment)
 		}
 	}
 	if got[0].HostID != "asset-id" || got[1].HostID != "node-a" || in[1].NodeID != "" || in[1].Address != "" {
 		t.Error("lost host id or mutated input")
 	}
-	for _, bad := range []exec.Target{{HostName: "missing"}, {HostName: "pending"}, {HostName: "disabled"}, {HostName: "shared"}, {HostName: "alpha", Address: "wrong"}, {HostName: "alpha", NodeID: "old", Channel: exec.ChannelAgent}} {
-		if out, err := exec.ResolveHostChannelsTx(ctx, tx, "env", []exec.Target{in[0], bad}); !errors.Is(err, exec.ErrHostUnregistered) || out != nil {
+	for _, bad := range []exec.Target{{HostName: "missing"}, {HostName: "pending"}, {HostName: "disabled"}, {HostName: "shared"}, {HostName: "alpha", Address: "wrong"}, {HostName: "alpha", NodeID: "old"}} {
+		if out, err := exec.ResolveTargetsTx(ctx, tx, "env", []exec.Target{in[0], bad}); !errors.Is(err, exec.ErrHostUnregistered) || out != nil {
 			t.Errorf("invalid %s/%s should reject the whole job: %v", bad.HostName, bad.NodeID, err)
 		}
 	}
-	if _, err := exec.ResolveHostChannelsTx(ctx, tx, "env", []exec.Target{{HostName: "gone"}}); !errors.Is(err, exec.ErrHostRetired) {
+	if _, err := exec.ResolveTargetsTx(ctx, tx, "env", []exec.Target{{HostName: "gone"}}); !errors.Is(err, exec.ErrHostRetired) {
 		t.Errorf("inventory retirement: %v", err)
 	}
 }
 
-func TestResolveHostChannelsReusedNamesPostgres(t *testing.T) {
+func TestResolveTargetsReusedNamesPostgres(t *testing.T) {
 	tx := channelFixture(t)
 	if _, err := tx.Exec(`
 CREATE TABLE cmdb_instances(kind text,payload jsonb);
@@ -79,11 +79,11 @@ INSERT INTO cmdb_instances VALUES
 		t.Fatal(err)
 	}
 	input := []exec.Target{{HostName: "alpha"}, {HostName: "shared", Address: "right"}}
-	if _, err := exec.ResolveHostChannelsTx(t.Context(), tx, "env", input); err != nil {
+	if _, err := exec.ResolveTargetsTx(t.Context(), tx, "env", input); err != nil {
 		t.Fatal(err)
 	}
 	for _, target := range []exec.Target{{HostName: "shared", Address: "left"}, {HostName: "removed"}} {
-		if _, err := exec.ResolveHostChannelsTx(t.Context(), tx, "env", []exec.Target{target, {HostName: "missing"}}); !errors.Is(err, exec.ErrHostRetired) {
+		if _, err := exec.ResolveTargetsTx(t.Context(), tx, "env", []exec.Target{target, {HostName: "missing"}}); !errors.Is(err, exec.ErrHostRetired) {
 			t.Errorf("first invalid host should be retired: %v", err)
 		}
 	}
@@ -92,7 +92,7 @@ INSERT INTO cmdb_instances VALUES
 func TestHostBatchIndependentCheckResultsPostgres(t *testing.T) {
 	tx := channelFixture(t)
 	in := []exec.Target{
-		{HostName: "missing"}, {HostName: "alpha", NodeID: "node-a", Channel: exec.ChannelAgent},
+		{HostName: "missing"}, {HostName: "alpha", NodeID: "node-a"},
 		{HostName: "gone"}, {HostName: "beta", NodeEnvironment: "old"},
 		{HostName: "beta", CredentialHash: "expired"}, {HostName: "pending"},
 	}

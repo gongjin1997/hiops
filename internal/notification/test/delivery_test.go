@@ -25,7 +25,7 @@ func (f *fixture) inFlight(c notification.Channel) (string, func()) {
 	id := f.submit(c, store.UID())
 	finished := make(chan error, 1)
 	go func() {
-		_, err := f.s.SchedulerRunner().ProcessKindOnce(f.t.Context(), notification.KindWebhook)
+		_, err := f.s.SchedulerRunner().ProcessKindOnceForTest(f.t.Context(), notification.KindWebhook)
 		finished <- err
 	}()
 	select {

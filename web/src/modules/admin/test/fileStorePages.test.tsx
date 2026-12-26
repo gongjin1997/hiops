@@ -361,13 +361,13 @@ async function envChoice(label: string) {
   fireEvent.click((await screen.findAllByText(label)).at(-1)!)
 }
 async function menuDelete() {
-  action(C.more)
+  action(msg.common.more)
   fireEvent.click(await screen.findByText(C.delete))
   await screen.findByText(L.confirmRemove)
 }
 
 describe('按环境登记多个存储', () => {
-  it('新登记明确选择环境，切换环境清除凭据，保存和显式测试分离，保留原来两种配置', async () => {
+  it('新登记明确选择环境，切换环境清除凭据，保存和显式测试分离，保留平台默认连接', async () => {
     const { writes, reads, client } = mount({
       ...registry,
       respond: () =>
@@ -384,7 +384,6 @@ describe('按环境登记多个存储', () => {
     })
     await screen.findByText(first.name, {}, { timeout: 3500 })
     expect(screen.getByText(msg.admin.integrations.storage.defaultTitle)).toBeTruthy()
-    expect(screen.getByText(msg.admin.integrations.storage.softwareTitle)).toBeTruthy()
     click(L.add)
     await screen.findByRole('dialog')
     await envChoice('Lab · lab')
@@ -562,7 +561,7 @@ describe('按环境登记多个存储', () => {
     fireEvent.click(row(second.name).getByRole('button', { name: C.test }))
     await screen.findByText(L.failed)
     expect(row().getByText(L.passed)).toBeTruthy()
-    click(C.refresh)
+    click(msg.common.refresh)
     await waitFor(() => expect(screen.getAllByText(L.untested)).toHaveLength(2))
   })
 

@@ -42,7 +42,6 @@ type K8sClusterSecret struct {
 
 // ResolvedK8sCluster is the decrypted runtime K8s connection used directly by platform server code (Decision D1).
 type ResolvedK8sCluster struct {
-	Scope                 string
 	APIServer             string
 	Namespace             string
 	CACertPEM             string
@@ -249,7 +248,6 @@ func resolveK8sFromRow(row integrationRow, credKey string) (ResolvedK8sCluster, 
 		return ResolvedK8sCluster{}, newIntegrationProbeError("Kubernetes 集群配置损坏")
 	}
 	res := ResolvedK8sCluster{
-		Scope:                 row.scope,
 		APIServer:             strings.TrimRight(strings.TrimSpace(cfg.APIServer), "/"),
 		Namespace:             strings.TrimSpace(cfg.Namespace),
 		CACertPEM:             cfg.CACertPEM,
@@ -300,24 +298,28 @@ func ResolveK8sCluster(ctx context.Context, db *sql.DB, credKey, envID string) (
 	if resolved.APIServer == "" {
 		return ResolvedK8sCluster{}, false, nil
 	}
-	// If imageRegistryHost is unset on the cluster, fall back to env/platform OCI registry host.
 	if resolved.ImageRegistryHost == "" {
-		if regRow, rok, _ := loadIntegrationRow(ctx, db, env, IntegrationKindOCIRegistry); rok && regRow.enabled {
-			var rc EnvRegistryConfiguration
-			if json.Unmarshal(regRow.configRaw, &rc) == nil && strings.TrimSpace(rc.URL) != "" {
-				resolved.ImageRegistryHost = normalizeRegistryHost(rc.URL, rc.Namespace)
-			}
-		}
-		if resolved.ImageRegistryHost == "" {
-			if regRow, rok, _ := loadIntegrationRow(ctx, db, IntegrationScopePlatform, IntegrationKindOCIRegistry); rok && regRow.enabled {
-				var rc EnvRegistryConfiguration
-				if json.Unmarshal(regRow.configRaw, &rc) == nil && strings.TrimSpace(rc.URL) != "" {
-					resolved.ImageRegistryHost = normalizeRegistryHost(rc.URL, rc.Namespace)
-				}
-			}
+		if resolved.ImageRegistryHost, err = environmentRegistryHost(ctx, db, env); err != nil {
+			return ResolvedK8sCluster{}, false, err
 		}
 	}
 	return resolved, true, nil
+}
+
+// environmentRegistryHost is where a cluster without an image address of its own pulls from:
+// the registry of the environment, else the default registry of the integrations.
+func environmentRegistryHost(ctx context.Context, db *sql.DB, env string) (string, error) {
+	row, err := readRegisteredRegistry(db.QueryRowContext(ctx, selectEnvironmentRegistry, env))
+	if err == nil {
+		return normalizeRegistryHost(row.URL, row.Namespace), nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return "", err
+	}
+	if view, ok := ResolveOCIRegistry(ctx, db, env); ok {
+		return normalizeRegistryHost(view.URL, view.Namespace), nil
+	}
+	return "", nil
 }
 
 func normalizeRegistryHost(rawURL, namespace string) string {

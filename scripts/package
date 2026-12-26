@@ -52,7 +52,7 @@ trap 'rm -rf -- "$work"' EXIT
 bundle="$work/hiops"
 mkdir -p "$bundle/bin"
 # Export only the committed runtime files. Do not copy tests, private build files or audit material.
-inputs=(licenses scripts/local scripts/backup scripts/restore scripts/restore-host-content)
+inputs=(scripts/local scripts/backup scripts/restore scripts/restore-host-content)
 inputs+=(docs/用户手册.md docs/运维手册.md docs/接口文档.md docs/开发指南.md docs/配置说明.md docs/架构.md docs/architecture)
 notes="docs/releases/$version.md"
 if git cat-file -e "$commit:$notes" 2>/dev/null; then inputs+=("$notes"); fi
@@ -62,6 +62,20 @@ git archive "$commit" -- "${inputs[@]}" | tar -xf - -C "$bundle"
 git show "$commit:docs/发行包使用.md" | sed -E 's@\]\(([^:/)]+[.]md)(#[^)]*)?\)@](docs/\1\2)@g' > "$bundle/README.md"
 go run ./tools/genapitypes -openapi > "$bundle/docs/openapi.json"
 printf '%s\n' "$commit" > "$bundle/REVISION"
+# 第三方许可证按实际编进程序和界面的依赖现取，仓库里不留副本。
+license(){
+  local name="${1//\//-}" found
+  mapfile -t found < <(find "$2/" -maxdepth 1 -type f \( -iname 'license*' -o -iname 'licence*' -o -iname 'copying*' -o -iname 'notice*' \) | LC_ALL=C sort)
+  # 没带许可证文件的包，留下它自己写明许可证和作者的 package.json。
+  if ((${#found[@]} == 0)) && grep -q '"license"' "$2/package.json" 2>/dev/null; then found=("$2/package.json"); fi
+  ((${#found[@]} > 0)) || { echo "依赖 $1 没有许可证" >&2; return 1; }
+  cat -- "${found[@]}" > "$bundle/licenses/$name.txt"
+}
+mkdir "$bundle/licenses"
+license go "$(go env GOROOT)"
+go list -deps -f '{{with .Module}}{{if not .Main}}{{.Path}} {{.Dir}}{{end}}{{end}}' ./cmd/... | LC_ALL=C sort -u > "$work/modules"
+npm ls --prefix web --omit=dev --all --parseable | tail -n +2 | sed 's@.*/node_modules/\(.*\)@\1 &@' | LC_ALL=C sort -u >> "$work/modules"
+while read -r name source; do license "$name" "$source"; done < "$work/modules"
 for program in hiops hiops-agent hiops-upgrader; do
   CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -mod=readonly -buildvcs=true -trimpath \
     -ldflags "-s -w -X hiops/internal/httpx.BuildVersion=$version -X hiops/internal/httpx.BuildTime=$built" \

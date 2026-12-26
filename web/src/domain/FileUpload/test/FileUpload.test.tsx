@@ -32,11 +32,10 @@ function receiver() {
   return { upload, attempts }
 }
 
-it('事先展示类型与大小，键盘可打开原生选择器，选择后允许重选', async () => {
+it('事先展示大小上限，键盘可打开原生选择器，选择后允许重选', async () => {
   const user = userEvent.setup()
   const { upload, attempts } = receiver()
-  render(<FileUpload maxBytes={1024} accept=".txt" upload={upload} />)
-  expect(zone().textContent).toContain('.txt')
+  render(<FileUpload maxBytes={1024} upload={upload} />)
   expect(zone().textContent).toContain('1.0 KiB')
   const spy = vi.spyOn(input(), 'click')
   await user.tab()
@@ -47,15 +46,6 @@ it('事先展示类型与大小，键盘可打开原生选择器，选择后允�
   await user.upload(input(), file)
   expect(attempts[0].file).toBe(file)
   expect(input().value).toBe('')
-})
-
-it('对话框模式仅提供普通按钮，取消选择不改变队列', () => {
-  const { upload, attempts } = receiver()
-  render(<FileUpload maxBytes={100} variant="button" upload={upload} />)
-  expect(action('选择文件').getAttribute('type')).toBe('button')
-  expect(screen.queryByText('拖入文件，或点击选择')).toBeNull()
-  select()
-  expect(attempts).toHaveLength(0)
 })
 
 it('同批和跨入口按名称、大小和修改时间去重，不吞同名新版本', () => {
@@ -73,18 +63,17 @@ it('同批和跨入口按名称、大小和修改时间去重，不吞同名新�
   expect(screen.getByText('已跳过 1 个重复文件')).toBeTruthy()
 })
 
-it('拖入和选择共用大小与类型校验，匹配扩展名、MIME 和通配符，等于上限有效', () => {
+it('拖入和选择共用大小校验，等于上限有效', () => {
   const { upload, attempts } = receiver()
-  render(<FileUpload maxBytes={3} accept=".tar.gz, IMAGE/*, text/plain" upload={upload} />)
-  drop(sample('a.TAR.GZ', 'abc', ''), sample('b.png', 'a', 'image/png'), sample('c.txt'))
-  select(sample('d.png', 'long', 'image/png'), sample('e.txt.exe', 'a', 'application/octet-stream'))
-  expect(attempts.map((a) => a.file.name)).toEqual(['a.TAR.GZ', 'b.png', 'c.txt'])
-  expect(rows()).toHaveLength(5)
-  expect(within(rows()[3]).getByRole('alert').textContent).toContain('超出上限 1 B')
-  expect(within(rows()[4]).getByRole('alert').textContent).toContain('文件类型不符')
+  render(<FileUpload maxBytes={3} upload={upload} />)
+  drop(sample('a.txt', 'abc'))
+  select(sample('b.txt', 'long'))
+  expect(attempts.map((a) => a.file.name)).toEqual(['a.txt'])
+  expect(rows()).toHaveLength(2)
+  expect(within(rows()[1]).getByRole('alert').textContent).toContain('超出上限 1 B')
   expect(screen.queryByText('重试')).toBeNull()
-  fireEvent.click(action('移除 e.txt.exe'))
-  expect(rows()).toHaveLength(4)
+  fireEvent.click(action('移除 b.txt'))
+  expect(rows()).toHaveLength(1)
 })
 
 it('单文件模式不接受多文件拖放，不覆盖已有内容', () => {
@@ -225,23 +214,6 @@ it('切换 key 和卸载时中止所有在途请求，忽略旧作用域回调',
     }
   })
   expect(onChange.mock.calls).toHaveLength(calls)
-})
-
-it('禁用后不可选择、拖入或重试，但在途任务可以中止', () => {
-  const { upload, attempts } = receiver()
-  const view = (reason?: string) => (
-    <FileUpload maxBytes={12} upload={upload} disabledReason={reason} />
-  )
-  const { rerender } = render(view())
-  select(sample('first'))
-  rerender(view('请先选择目标'))
-  expect(input().disabled).toBe(true)
-  expect(screen.getByText('请先选择目标')).toBeTruthy()
-  drop(sample('dropped'))
-  select(sample('selected'))
-  fireEvent.click(action('中止 first'))
-  expect(action('重试 first').hasAttribute('disabled')).toBe(true)
-  expect(attempts).toHaveLength(1)
 })
 
 it('同步异常不回显原始异常，重试时重新检查当前限制', () => {

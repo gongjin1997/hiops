@@ -21,27 +21,6 @@ function wrap(ui: ReactNode) {
 }
 
 describe('RemoteSelect 底座列宽自适应与交互', () => {
-  it('默认按 100% 占满所在列，显式像素宽度亦受 maxWidth: 100% 约束', () => {
-    const fetchPage = vi.fn(async () => ({ items: [] }))
-    const { container } = wrap(
-      <>
-        <RemoteSelect aria-label="默认列宽" queryKey={['rs-default']} fetchPage={fetchPage} />
-        <RemoteSelect
-          aria-label="指定宽度"
-          width={480}
-          queryKey={['rs-fixed']}
-          fetchPage={fetchPage}
-        />
-      </>,
-    )
-    const selects = container.querySelectorAll<HTMLElement>('[data-select]')
-    expect(selects).toHaveLength(2)
-    expect(selects[0]!.style.width).toBe('100%')
-    expect(selects[0]!.style.maxWidth).toBe('100%')
-    expect(selects[1]!.style.width).toBe('480px')
-    expect(selects[1]!.style.maxWidth).toBe('100%')
-  })
-
   it('支持点击与键盘方向键/回车/PageDown 选择、清除，且不自动高亮首项', async () => {
     const fetchPage = vi.fn(async (_q: string, cursor: string) => {
       if (cursor === 'p2') return { items: [{ id: 'c3', name: '候选三' }] }

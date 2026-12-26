@@ -24,7 +24,7 @@ walk(path.join(root, 'src'))
 
 const colorAllow = [
   'src/domain/Log/colors.ts',
-  'src/lib/color.ts',
+
   'src/lib/palette.ts',
   'src/lib/theme.ts',
   'src/styles/',

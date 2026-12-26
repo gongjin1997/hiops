@@ -41,15 +41,6 @@ export function refuse(status: number, message = '', fields: Record<string, stri
   )
 }
 
-/** 一个由测试决定什么时候返回的回答。 */
-export function later() {
-  let done!: (value: unknown) => void
-  const wait = new Promise((resolve) => {
-    done = resolve
-  })
-  return { wait, done: (value: unknown) => act(async () => done(value)) }
-}
-
 const matches = (route: string, call: Call) => {
   const [method, pattern] = route.includes(' ') ? route.split(' ') : ['GET', route]
   if (method !== call.method) return false

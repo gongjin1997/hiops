@@ -20,12 +20,11 @@ const PermVersionHeader = "X-HiOPS-Perm-Version"
 
 // AuthzRequest describes a single simplified authorization decision request (任务书 Z3).
 type AuthzRequest struct {
-	SubjectType string // "user"
-	SubjectID   string
-	Permission  string
-	AnyOf       []string
-	ScopeType   string // "platform" or "environment"
-	EnvID       string
+	SubjectID  string
+	Permission string
+	AnyOf      []string
+	ScopeType  string // "platform" or "environment"
+	EnvID      string
 }
 
 // AuthzDecision is the outcome of a simplified level-based authorization evaluation.
@@ -35,7 +34,6 @@ type AuthzDecision struct {
 	IsEnvAdmin      bool
 	MemberLevel     iamperm.Level
 	MatchedRoleCode string
-	Reason          string
 }
 
 type authzCtxKey struct{}
@@ -69,25 +67,6 @@ func RequestSubjectType(ctx context.Context) string {
 		return ac.subjectType
 	}
 	return iamperm.SubjectUser
-}
-
-// AuthorizedEnvRole returns the compatibility environment role ("admin"/"operator"/"viewer")
-// granted by AuthorizeMiddleware for envID, if present in ctx.
-func AuthorizedEnvRole(ctx context.Context, envID string) (string, bool) {
-	ac, ok := authorizedFromContext(ctx)
-	if !ok || !ac.decision.Allowed {
-		return "", false
-	}
-	if envID != "" && ac.envID != "" && ac.envID != envID {
-		return "", false
-	}
-	if ac.actor.IsAdmin || ac.decision.IsEnvAdmin {
-		return "admin", true
-	}
-	if role := iamperm.LevelToLegacyRole(ac.decision.MemberLevel); role != "" {
-		return role, true
-	}
-	return EffectiveRoleLabel(ac.decision.MatchedRoleCode, ac.decision.IsEnvAdmin), true
 }
 
 // EffectiveRoleLabel converts an IAM role code to the compatibility role string used by handlers.
@@ -188,17 +167,17 @@ func Evaluate(ctx context.Context, q AuthzQueryer, req AuthzRequest) (AuthzDecis
 		return AuthzDecision{Allowed: true}, nil
 	}
 	if req.SubjectID == "" {
-		return AuthzDecision{Allowed: false, Reason: "未识别的访问主体"}, nil
+		return AuthzDecision{Allowed: false}, nil
 	}
 	routeLevel, ok := iamperm.RequiredLevel(needed...)
 	if !ok {
-		return AuthzDecision{Allowed: false, Reason: "未识别的路由权限级别"}, nil
+		return AuthzDecision{Allowed: false}, nil
 	}
 
 	var isPlatformAdmin bool
 	err := q.QueryRowContext(ctx, `SELECT is_admin FROM iam_users WHERE id=$1 AND account_status='active'`, req.SubjectID).Scan(&isPlatformAdmin)
 	if errors.Is(err, sql.ErrNoRows) {
-		return AuthzDecision{Allowed: false, Reason: "账号不存在或已停用"}, nil
+		return AuthzDecision{Allowed: false}, nil
 	}
 	if err != nil {
 		return AuthzDecision{}, err
@@ -210,7 +189,7 @@ func Evaluate(ctx context.Context, q AuthzQueryer, req AuthzRequest) (AuthzDecis
 				return AuthzDecision{}, err
 			}
 			if !envExists {
-				return AuthzDecision{Allowed: false, HasEnvBinding: false, Reason: "环境不存在"}, nil
+				return AuthzDecision{Allowed: false, HasEnvBinding: false}, nil
 			}
 		}
 		return AuthzDecision{
@@ -224,7 +203,7 @@ func Evaluate(ctx context.Context, q AuthzQueryer, req AuthzRequest) (AuthzDecis
 
 	if req.ScopeType == iamperm.ScopePlatform {
 		if routeLevel == iamperm.LevelPlatform {
-			return AuthzDecision{Allowed: false, Reason: "需要平台管理员权限"}, nil
+			return AuthzDecision{Allowed: false}, nil
 		}
 		maxLv, hasAny, err := userMaxEnvLevel(ctx, q, req.SubjectID)
 		if err != nil {
@@ -239,18 +218,18 @@ func Evaluate(ctx context.Context, q AuthzQueryer, req AuthzRequest) (AuthzDecis
 				MatchedRoleCode: levelToBuiltinRoleCode(maxLv),
 			}, nil
 		}
-		return AuthzDecision{Allowed: false, Reason: "需要平台管理员权限"}, nil
+		return AuthzDecision{Allowed: false}, nil
 	}
 
 	if req.EnvID == "" {
-		return AuthzDecision{Allowed: false, Reason: "缺少目标环境标识"}, nil
+		return AuthzDecision{Allowed: false}, nil
 	}
 	memberLv, hasMember, err := UserEnvLevel(ctx, q, req.EnvID, req.SubjectID)
 	if err != nil {
 		return AuthzDecision{}, err
 	}
 	if !hasMember {
-		return AuthzDecision{Allowed: false, HasEnvBinding: false, Reason: "环境不存在"}, nil
+		return AuthzDecision{Allowed: false, HasEnvBinding: false}, nil
 	}
 	allowed := iamperm.Decide(false, memberLv, true, routeLevel)
 	dec := AuthzDecision{
@@ -260,19 +239,15 @@ func Evaluate(ctx context.Context, q AuthzQueryer, req AuthzRequest) (AuthzDecis
 		MemberLevel:     memberLv,
 		MatchedRoleCode: levelToBuiltinRoleCode(memberLv),
 	}
-	if !allowed {
-		dec.Reason = "当前成员级别无此操作权限"
-	}
 	return dec, nil
 }
 
 // HasPlatformPermission reports whether userID is an active platform administrator.
 func (s *Service) HasPlatformPermission(ctx context.Context, userID, permCode string) (bool, error) {
 	dec, err := Evaluate(ctx, s.DB, AuthzRequest{
-		SubjectType: iamperm.SubjectUser,
-		SubjectID:   userID,
-		Permission:  permCode,
-		ScopeType:   iamperm.ScopePlatform,
+		SubjectID:  userID,
+		Permission: permCode,
+		ScopeType:  iamperm.ScopePlatform,
 	})
 	if err != nil {
 		return false, err

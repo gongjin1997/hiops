@@ -17,7 +17,6 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/lib/pq"
 	"hiops/internal/app"
 	"hiops/internal/audit"
 	deployapi "hiops/internal/deploy/api"
@@ -25,6 +24,8 @@ import (
 	"hiops/internal/httpx"
 	"hiops/internal/openapi"
 	"hiops/internal/testkit/sampleproduct"
+
+	"github.com/lib/pq"
 )
 
 // TestDeployAPIV1TemplatesReadOnlySaveAsRunGroupAndStacksPostgres verifies P5-04:

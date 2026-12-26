@@ -12,7 +12,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/lib/pq"
 	"hiops/internal/agentproto"
 	deploy "hiops/internal/deploy/contract"
 	"hiops/internal/deploy/stack"
@@ -23,6 +22,8 @@ import (
 	"hiops/internal/ops"
 	"hiops/internal/release"
 	"hiops/internal/store"
+
+	"github.com/lib/pq"
 )
 
 const (
@@ -49,7 +50,6 @@ type StackCommandReceipt struct {
 	JobID    string `json:"jobId" label:"作业编号"`
 	TargetID string `json:"targetId" label:"目标作业编号"`
 	HostName string `json:"hostName" label:"主机名"`
-	Channel  string `json:"channel" label:"执行方式" enum:"agent"`
 	Status   string `json:"status" label:"受理状态"`
 }
 
@@ -376,13 +376,11 @@ func (s *Service) runStackOpsCommand(w http.ResponseWriter, r *http.Request) {
 		HostName:    hostName,
 		Address:     hostIP,
 		ExecUser:    user,
-		ScriptID:    chosen.ScriptID,
 		ScriptType:  scriptType,
 		Script:      scriptContent,
 		Digest:      release.ReleaseHash([]byte(scriptContent)),
 		Parameters:  s.ResolveStackParamMapping(bound.Doc, chosen.ParamMappings),
 		TimeoutSec:  timeout,
-		Request:     r,
 	}
 	receipt, err := scoped.Service.queueCommandTx(r.Context(), tx, req, true)
 	if err != nil {
@@ -417,18 +415,6 @@ func (s *Service) runStackOpsCommand(w http.ResponseWriter, r *http.Request) {
 		"commandName": commandName,
 		"receipt":     receipt,
 	})
-}
-
-func (s *Service) StackCommandBackend() deploy.StackCommandBackend {
-	return deploy.StackCommandBackend{
-		Queue: s.queueStackCommandTx,
-		State: s.readStackCommandStateTx,
-	}
-}
-
-// queueStackCommandTx enqueues a stack ops command for the member's hiops-agent.
-func (s *Service) queueStackCommandTx(ctx context.Context, tx *sql.Tx, req deploy.StackCommandRequest) (exec.Receipt, error) {
-	return s.queueCommandTx(ctx, tx, req, false)
 }
 
 func (s *Service) queueCommandTx(ctx context.Context, tx *sql.Tx, req deploy.StackCommandRequest, v1 bool) (exec.Receipt, error) {
@@ -500,46 +486,4 @@ func (s *Service) queueCommandTx(ctx context.Context, tx *sql.Tx, req deploy.Sta
 		return exec.Receipt{}, err
 	}
 	return receipts[0], nil
-}
-
-func (s *Service) readStackCommandStateTx(ctx context.Context, tx *sql.Tx, jobID, app string) (deploy.StackCommandStatus, error) {
-	var status, transport string
-	var receipt []byte
-	var expired bool
-	err := tx.QueryRowContext(ctx, `SELECT t.status, t.transport, coalesce(t.receipt,'{}'::jsonb), j.deadline <= clock_timestamp()
- FROM ops_basic_targets t
- JOIN ops_basic_jobs j ON j.job=t.job
- JOIN ops_jobs o ON o.job_oid=j.job
- WHERE j.job=$1 AND o.appid=$2 AND starts_with(j.fingerprint,$3)
- ORDER BY t.ordinal LIMIT 1`, jobID, app, stackCommandFingerprintPrefix).Scan(&status, &transport, &receipt, &expired)
-	if errors.Is(err, sql.ErrNoRows) {
-		return deploy.StackCommandStatus{}, nil
-	}
-	if err != nil {
-		return deploy.StackCommandStatus{}, err
-	}
-	out := deploy.StackCommandStatus{
-		Status:  status,
-		Channel: exec.Channel(transport),
-	}
-	if (status == "queued" || status == "running") && expired {
-		out.Status = "timeout"
-		out.Message = "堆栈运维命令执行超时"
-		return out, nil
-	}
-	if status == "queued" || status == "running" {
-		return out, nil
-	}
-	var res agentproto.OperationResult
-	if json.Unmarshal(receipt, &res) == nil {
-		out.Message = res.Message
-		if res.IACScript != nil {
-			out.ExitCode = res.IACScript.ExitCode
-			out.Outputs = res.IACScript.Outputs
-		}
-	}
-	if status == "failed" || status == "canceled" {
-		out.Status = "fail"
-	}
-	return out, nil
 }

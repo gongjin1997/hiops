@@ -207,9 +207,6 @@ func (e *sendAPIProbeExecutor) Query(context.Context, execution.QueryRequest) (e
 	return execution.QueryResult{Status: execution.StatusUnconfirmed, Message: execution.ErrAPICallUnknown.Error()}, nil
 }
 func (e *sendAPIProbeExecutor) Cancel(context.Context, execution.CancelRequest) error { return nil }
-func (e *sendAPIProbeExecutor) RevokeCleanup(context.Context, execution.CancelRequest) error {
-	return nil
-}
 func (e *sendAPIProbeExecutor) ValidateRetry(context.Context, *sql.Tx, execution.Run, execution.Step) error {
 	return nil
 }

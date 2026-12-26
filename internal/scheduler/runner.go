@@ -70,9 +70,6 @@ func defaultOwnerID() string {
 	return fmt.Sprintf("%s-%d-%s", host, os.Getpid(), hex.EncodeToString(suffix[:]))
 }
 
-// Owner returns this runner's lease owner identifier.
-func (r *Runner) Owner() string { return r.owner }
-
 // Register adds one task kind to the runner. Duplicate names are rejected.
 func (r *Runner) Register(reg Registration) error {
 	if reg.Handle == nil {
@@ -269,9 +266,9 @@ func (r *Runner) runListener(ctx context.Context, wakes map[string]chan struct{}
 	}
 }
 
-// ProcessKindOnce runs the producer once (if registered) and claims & executes
+// ProcessKindOnceForTest runs the producer once (if registered) and claims & executes
 // at most one due task of kindName. Intended for deterministic tests and CLI runs.
-func (r *Runner) ProcessKindOnce(ctx context.Context, kindName string) (bool, error) {
+func (r *Runner) ProcessKindOnceForTest(ctx context.Context, kindName string) (bool, error) {
 	r.mu.RLock()
 	reg, ok := r.regs[kindName]
 	r.mu.RUnlock()
@@ -286,8 +283,8 @@ func (r *Runner) ProcessKindOnce(ctx context.Context, kindName string) (bool, er
 	return r.claimAndExecute(ctx, reg, r.owner+"/"+kindName+"#once")
 }
 
-// DrainKind runs the producer once and executes up to maxTasks due tasks of kindName.
-func (r *Runner) DrainKind(ctx context.Context, kindName string, maxTasks int) (int, error) {
+// DrainKindForTest runs the producer once and executes up to maxTasks due tasks of kindName.
+func (r *Runner) DrainKindForTest(ctx context.Context, kindName string, maxTasks int) (int, error) {
 	r.mu.RLock()
 	reg, ok := r.regs[kindName]
 	r.mu.RUnlock()
@@ -338,12 +335,8 @@ func (r *Runner) claimAndExecute(ctx context.Context, reg Registration, workerID
 		// Process shutting down: let lease expire or retry cleanly without recording shutdown as failure.
 		return true, execErr
 	}
-	effectiveMax := task.MaxAttempts
-	if effectiveMax <= 0 {
-		effectiveMax = reg.Kind.DefaultMaxAttempts
-	}
-	if effectiveMax > 0 && task.Attempt >= effectiveMax {
-		failErr := fmt.Errorf("任务（%d）连续失败达到上限（%d 次，需人工处理）：%w", task.ID, effectiveMax, execErr)
+	if limit := reg.Kind.MaxAttempts; limit > 0 && task.Attempt >= limit {
+		failErr := fmt.Errorf("任务（%d）连续失败达到上限（%d 次，需人工处理）：%w", task.ID, limit, execErr)
 		if err := task.Fail(ctx, r.db, failErr); err != nil && !errors.Is(err, ErrLeaseLost) {
 			return true, err
 		}

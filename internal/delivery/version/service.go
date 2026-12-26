@@ -19,7 +19,6 @@ import (
 	"time"
 
 	auditpkg "hiops/internal/audit"
-	"hiops/internal/delivery/kitting"
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
 	"hiops/internal/iam/perm"
@@ -35,8 +34,6 @@ type Options struct {
 	DB                *sql.DB
 	KitRoot           string // Platform delivery.kit_root (HIOPS_DELIVERY_KIT_ROOT)
 	ArtifactStoreRoot string // Platform transferred artifact storage directory (defaults to SoftwarePackageRoot)
-	DefaultPublicKey  ed25519.PublicKey
-	RequireSignature  bool
 	Routes            *httpx.RouteRegistry
 
 	AccountAdmin func(w http.ResponseWriter, r *http.Request) (httpx.Actor, bool)
@@ -50,8 +47,6 @@ type Options struct {
 	OnVersionImported func(ctx context.Context, pv ProductVersion, actorID string) error
 	// OnVersionEnvSync is an optional idempotent recovery hook invoked when syncing a ready version into one environment.
 	OnVersionEnvSync func(ctx context.Context, envID string, pv ProductVersion, actorID string) error
-	// StaleImportingTTL applies only to reservations without a known owner (default 1h).
-	StaleImportingTTL time.Duration
 }
 
 // Service manages immutable Product Versions (platform-scoped Manifest v2 & env-local v1),
@@ -61,8 +56,6 @@ type Service struct {
 	DB                *sql.DB
 	KitRoot           string
 	ArtifactStoreRoot string
-	DefaultPublicKey  ed25519.PublicKey
-	RequireSignature  bool
 	Routes            *httpx.RouteRegistry
 
 	AccountAdmin func(w http.ResponseWriter, r *http.Request) (httpx.Actor, bool)
@@ -76,8 +69,6 @@ type Service struct {
 	OnVersionImported func(ctx context.Context, pv ProductVersion, actorID string) error
 	// OnVersionEnvSync is an optional idempotent recovery hook invoked when syncing a ready version into one environment.
 	OnVersionEnvSync func(ctx context.Context, envID string, pv ProductVersion, actorID string) error
-	// StaleImportingTTL applies only to reservations without a known owner (default 1h).
-	StaleImportingTTL time.Duration
 }
 
 // NewService constructs a Product Version Service.
@@ -86,8 +77,6 @@ func NewService(opts Options) *Service {
 		DB:                   opts.DB,
 		KitRoot:              opts.KitRoot,
 		ArtifactStoreRoot:    opts.ArtifactStoreRoot,
-		DefaultPublicKey:     opts.DefaultPublicKey,
-		RequireSignature:     opts.RequireSignature,
 		Routes:               opts.Routes,
 		AccountAdmin:         opts.AccountAdmin,
 		ActorAuth:            opts.ActorAuth,
@@ -96,16 +85,11 @@ func NewService(opts Options) *Service {
 		OnBeforeCopyArtifact: opts.OnBeforeCopyArtifact,
 		OnVersionImported:    opts.OnVersionImported,
 		OnVersionEnvSync:     opts.OnVersionEnvSync,
-		StaleImportingTTL:    opts.StaleImportingTTL,
 	}
 }
 
-func (s *Service) staleImportingTTL() time.Duration {
-	if s != nil && s.StaleImportingTTL > 0 {
-		return s.StaleImportingTTL
-	}
-	return time.Hour
-}
+// staleImportingTTL applies only to reservations without a known owner.
+const staleImportingTTL = 60 * time.Minute
 
 func cleanManifestRelPath(raw string) (string, string) {
 	trimmed := strings.TrimSpace(raw)
@@ -119,24 +103,22 @@ func cleanManifestRelPath(raw string) (string, string) {
 	return rel, ""
 }
 
-func validateImportPlatformRequest(req ImportRequest) (string, ed25519.PublicKey, bool, httpx.FieldErrors) {
+func validateImportPlatformRequest(req ImportRequest) (string, ed25519.PublicKey, httpx.FieldErrors) {
 	var fe httpx.FieldErrors
 	rel, pathMsg := cleanManifestRelPath(req.ManifestRelPath)
 	if pathMsg != "" {
 		fe.Add("manifestRelPath", pathMsg)
 	}
 	var pubKey ed25519.PublicKey
-	hasPubKey := false
 	if rawKey := strings.TrimSpace(req.PublicKeyBase64); rawKey != "" {
 		decoded, decErr := base64.StdEncoding.DecodeString(rawKey)
 		if decErr != nil || len(decoded) != ed25519.PublicKeySize {
 			fe.Add("publicKeyBase64", "签名公钥不是有效的 Ed25519 公钥")
 		} else {
 			pubKey = ed25519.PublicKey(decoded)
-			hasPubKey = true
 		}
 	}
-	return rel, pubKey, hasPubKey, fe
+	return rel, pubKey, fe
 }
 
 func validateImportEnvV1Request(req ImportV1Request) (string, httpx.FieldErrors) {
@@ -161,7 +143,7 @@ func (s *Service) ImportManifestV2(ctx context.Context, req ImportRequest, actor
 	if storeBase == "" {
 		return ProductVersion{}, httpx.Rejection("未配置版本制品库目录（software.package_root）")
 	}
-	relManifest, parsedKey, hasParsedKey, fe := validateImportPlatformRequest(req)
+	relManifest, parsedKey, fe := validateImportPlatformRequest(req)
 	if fe.Any() {
 		return ProductVersion{}, fe.Err()
 	}
@@ -177,12 +159,7 @@ func (s *Service) ImportManifestV2(ctx context.Context, req ImportRequest, actor
 		return ProductVersion{}, fmt.Errorf("读取清单文件 %s 失败: %w", relManifest, err)
 	}
 
-	pubKey := s.DefaultPublicKey
-	if hasParsedKey {
-		pubKey = parsedKey
-	}
-	requireSig := s.RequireSignature || req.RequireSignature
-	manifest, manifestDigest, signedVerified, err := ParseAndValidateManifestV2(rawManifest, pubKey, requireSig)
+	manifest, manifestDigest, signedVerified, err := ParseAndValidateManifestV2(rawManifest, parsedKey, req.RequireSignature)
 	if err != nil {
 		return ProductVersion{}, err
 	}
@@ -283,7 +260,7 @@ func (s *Service) ImportManifestV2(ctx context.Context, req ImportRequest, actor
 		return ProductVersion{}, err
 	}
 	defer lock.close()
-	cleanedStale, err := lock.recoverImport(ctx, "", s.staleImportingTTL())
+	cleanedStale, err := lock.recoverImport(ctx, "", staleImportingTTL)
 	if err != nil {
 		return ProductVersion{}, err
 	}
@@ -333,7 +310,7 @@ func (s *Service) ImportManifestV2(ctx context.Context, req ImportRequest, actor
 		if lock.conn != nil {
 			cleanup, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
-			if _, e := lock.recoverImport(cleanup, verID, s.staleImportingTTL()); e != nil {
+			if _, e := lock.recoverImport(cleanup, verID, staleImportingTTL); e != nil {
 				slog.Warn("版本引入失败，保留现场供启动或重试时恢复", "id", verID, "error", e)
 			}
 		}
@@ -343,7 +320,7 @@ func (s *Service) ImportManifestV2(ctx context.Context, req ImportRequest, actor
 	}
 
 	// B16 #1.2: Stream-verify & copy all artifacts into stagingDir (O(1) RAM, rejects 1-byte tamper!).
-	maxBytes := kitting.MaxArtifactTransferBytes()
+	maxBytes := maxArtifactBytes.Load()
 	artByID := make(map[string]ArtifactEntry, len(manifest.Artifactory))
 	for i := range manifest.Artifactory {
 		a := &manifest.Artifactory[i]
@@ -1123,20 +1100,6 @@ func shortDigest(d string) string {
 		return d[:12]
 	}
 	return d
-}
-
-// DiffVersions computes structured differences between two ProductVersions across services,
-// artifacts, templates, scripts, version files (SQL / container manifest), checks, specs, and parameter definitions (B14).
-func (s *Service) DiffVersions(ctx context.Context, fromID, toID string) (VersionDiff, error) {
-	from, err := s.GetVersion(ctx, fromID)
-	if err != nil {
-		return VersionDiff{}, fmt.Errorf("读取源版本失败: %w", err)
-	}
-	to, err := s.GetVersion(ctx, toID)
-	if err != nil {
-		return VersionDiff{}, fmt.Errorf("读取目标版本失败: %w", err)
-	}
-	return CompareVersions(from, to), nil
 }
 
 // CompareVersions compares two versions already read in the current environment.

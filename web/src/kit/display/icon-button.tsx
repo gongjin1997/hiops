@@ -14,19 +14,12 @@ export interface IconButtonProps extends Omit<
   icon: React.ReactNode
   /** sm 用在表格行和紧凑的列表里 */
   size?: 'sm' | 'default'
-  /** 开关类按钮的选中态 */
-  active?: boolean
   danger?: boolean
-  /** 不能点的原因，悬停显示 */
-  disabledReason?: string
 }
 
 /** 图标按钮：一定有名称和悬停提示。 */
 export const IconButton = React.forwardRef<HTMLButtonElement, IconButtonProps>(
-  (
-    { label, tip, icon, size, active, danger, disabledReason, disabled, className, ...rest },
-    ref,
-  ) => {
+  ({ label, tip, icon, size, danger, disabled, className, ...rest }, ref) => {
     const button = (
       <Button
         {...rest}
@@ -34,19 +27,14 @@ export const IconButton = React.forwardRef<HTMLButtonElement, IconButtonProps>(
         variant="quiet"
         size={size === 'sm' ? 'icon-xs' : 'icon-sm'}
         aria-label={label}
-        aria-pressed={active}
         disabled={disabled}
-        className={cn(
-          active && 'bg-accent text-foreground',
-          danger && 'hover:bg-destructive-soft hover:text-destructive',
-          className,
-        )}
+        className={cn(danger && 'hover:bg-destructive-soft hover:text-destructive', className)}
       >
         {icon}
       </Button>
     )
     return (
-      <Tooltip content={disabled && disabledReason ? disabledReason : (tip ?? label)}>
+      <Tooltip content={tip ?? label}>
         {disabled ? <span className="inline-flex cursor-not-allowed">{button}</span> : button}
       </Tooltip>
     )

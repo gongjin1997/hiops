@@ -206,18 +206,6 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 		Summary:    "确认已核对主机的台账外操作记录（B09）",
 		Request:    AcknowledgeExternalEventsRequest{},
 	}, s.handleAcknowledgeExternalEvents)
-
-	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
-		Method:     http.MethodPost,
-		Pattern:    "/environments/{project}/site/inventory/drift-check",
-		Permission: perm.PermDeliveryProjectExecute,
-		Scope:      httpx.ScopeEnvironment,
-		EnvParam:   "project",
-		Idempotent: true,
-		Summary:    "现网台账主机漂移检查（尚未启用，返回 409）",
-		Request:    DriftCheckRequest{},
-		Response:   DriftCheckReport{},
-	}, s.handleRunDriftCheck)
 }
 
 func actorSubj(r *http.Request) string {
@@ -463,25 +451,4 @@ func (s *Service) handleAcknowledgeExternalEvents(w http.ResponseWriter, r *http
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"acknowledged": n})
-}
-
-func (s *Service) handleRunDriftCheck(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.ProjectAuth(w, r, "operator")
-	if !ok {
-		return
-	}
-	var req DriftCheckRequest
-	if r.Body != nil && r.ContentLength != 0 {
-		_ = httpx.DecodeLimit(w, r, &req, 64<<10)
-	}
-	report, err := s.RunDriftCheck(r.Context(), r.PathValue("project"), strings.TrimSpace(req.Product), actor.ID, actor.Name, actorSubj(r))
-	if err != nil {
-		if errors.Is(err, ErrDriftCheckDisabled) {
-			httpx.FailCode(w, http.StatusConflict, httpx.ErrCodeConflict, ErrDriftCheckDisabled.Error(), nil)
-			return
-		}
-		httpx.InternalError(w, err)
-		return
-	}
-	httpx.WriteJSON(w, http.StatusOK, report)
 }

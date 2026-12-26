@@ -1,6 +1,5 @@
 .local/
 bin/
-ui/node_modules/
 logs/
 .env
 local.env

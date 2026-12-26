@@ -15,26 +15,9 @@ import (
 	"hiops/internal/store"
 )
 
-var UsernamePattern = usernamePattern
-
-const (
-	ActiveLocalAccount         = activeLocalAccount
-	AppAccessSchema            = appAccessSchema
-	LegacyPortalIdentitySchema = legacyPortalIdentitySchema
-	NativeAccountsSchema       = nativeAccountsSchema
-	SSOSchema                  = ssoSchema
-	IdentityDirectorySchema    = identityDirectorySchema
-	AccountDirectorySchema     = accountDirectorySchema
-)
-
 func AccessPoliciesSchema() string {
 	return accessPoliciesSchema
 }
-
-type (
-	NativeAccount     = nativeAccount
-	AccountCredential = accountCredential
-)
 
 type loginLimiter struct {
 	mu            sync.Mutex
@@ -115,12 +98,11 @@ func (s *Service) totpService() totp.Service {
 
 func (s *Service) tokenService() token.Service {
 	return token.Service{
-		DB:                   s.DB,
-		Routes:               s.Routes,
-		ActiveLocalAccount:   activeLocalAccount,
-		LegacyProject:        s.LegacyProject,
-		ActorAuth:            s.Actor,
-		EffectivePermissions: s.EffectivePermissions,
+		DB:                 s.DB,
+		Routes:             s.Routes,
+		ActiveLocalAccount: ActiveLocalAccount,
+		LegacyProject:      s.LegacyProject,
+		ActorAuth:          s.Actor,
 	}
 }
 
@@ -147,6 +129,3 @@ func (s *Service) registerDeclared(m *http.ServeMux, spec httpx.RouteSpec, h htt
 func (s *Service) RegisterTokens(m *http.ServeMux) {
 	s.tokenService().RegisterTokens(m)
 }
-
-// PolicyError represents an invalid engineering request.
-func PolicyError(message string) error { return &httpx.ReleaseError{Status: 422, Message: message} }

@@ -79,13 +79,11 @@ export interface FileFieldProps {
   'aria-label'?: string
   'aria-invalid'?: boolean
   id?: string
-  /** 文件名后面的补充说明，如大小限制 */
-  extra?: React.ReactNode
 }
 
 /** 表单里的文件字段：按钮加已选的文件名，可以移除。 */
 export const FileField = React.forwardRef<HTMLButtonElement, FileFieldProps>(
-  ({ value, onChange, accept, disabled, id, extra, ...rest }, ref) => (
+  ({ value, onChange, accept, disabled, id, ...rest }, ref) => (
     <div className="flex flex-wrap items-center gap-2 text-sm">
       <FileButton
         ref={ref}
@@ -114,7 +112,6 @@ export const FileField = React.forwardRef<HTMLButtonElement, FileFieldProps>(
       ) : (
         <span className="text-muted-foreground">{msg.common.file.none}</span>
       )}
-      {extra}
     </div>
   ),
 )

@@ -1,4 +1,4 @@
-// 运维平台前端的自定义 lint 规则（DESIGN.md 9.9），由 ui/eslint 移植。
+// 运维平台前端的自定义 lint 规则（DESIGN.md「前端工程」）。
 // 文件路径按 POSIX 斜杠判断；规则只看 src/ 下的源码。
 const CJK = /[　-〿㐀-䶿一-鿿豈-﫿＀-￯]/
 const HEX = /(^|[^\w&])#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})\b/

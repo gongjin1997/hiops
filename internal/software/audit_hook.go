@@ -20,13 +20,6 @@ var (
 	auditRecorder   AuditRecorder
 )
 
-// SetAuditRecorder registers the platform audit sink without introducing a circular package dependency.
-func SetAuditRecorder(fn AuditRecorder) {
-	auditRecorderMu.Lock()
-	auditRecorder = fn
-	auditRecorderMu.Unlock()
-}
-
 func recordSoftwareAudit(ctx context.Context, db AuditExec, project, actor, action, resourceType, resourceID, legacyRef string, detail map[string]any) error {
 	if project == "" {
 		return nil

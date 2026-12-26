@@ -399,13 +399,6 @@ func TestAdminKeyRotateAndVerifyAllStoresAndAuditRotationPostgres(t *testing.T) 
 		t.Fatalf("seed notification channel: %v", err)
 	}
 
-	// 9. Salt master password
-	saltSealed := legacySealWithAAD(t, k1, "master/main/701", []byte("salt-master-pass"))
-	if _, err := envDB.Exec(`INSERT INTO node_salt_masters(id,endpoint,address,username,secret,properties,creator,updater) OVERRIDING SYSTEM VALUE
- VALUES(701,'https://salt.invalid','192.0.2.70','saltuser',$1,'{}'::jsonb,'initial-admin','initial-admin')`, saltSealed); err != nil {
-		t.Fatalf("seed salt master: %v", err)
-	}
-
 	// 10. Seed signed platform & env audit records with ak1 (including one pre-key-id row with sign_key_id='').
 	if err := audit.RecordPlatform(t.Context(), db, audit.Event{
 		ActorID: "initial-admin", Action: "system.settings.update", ResourceType: "settings", ResourceID: "security", Outcome: "success",
@@ -513,7 +506,7 @@ func TestAdminKeyRotateAndVerifyAllStoresAndAuditRotationPostgres(t *testing.T) 
 	if err := db.QueryRow(`SELECT url_enc,signing_enc FROM notification_channels WHERE id='notify-1' AND NOT enabled AND revision=1`).Scan(&notifyURL, &notifySigning); err != nil {
 		t.Fatal(err)
 	}
-	var akB, skB, regB, ssoB, mfaB, certB, nCurB, nPrevB, whB, awhdB, saltB, revB []byte
+	var akB, skB, regB, ssoB, mfaB, certB, nCurB, nPrevB, whB, awhdB, revB []byte
 	var apiRuleEnc, gpVal, spVal string
 	if err := envDB.QueryRow(`SELECT access_keyid, secret_accesskey FROM delivery_object_stores WHERE id='repo-1'`).Scan(&akB, &skB); err != nil {
 		t.Fatal(err)
@@ -551,9 +544,6 @@ func TestAdminKeyRotateAndVerifyAllStoresAndAuditRotationPostgres(t *testing.T) 
 	if err := db.QueryRow(`SELECT secret_enc FROM approval_webhook_deliveries WHERE id='awhd-1'`).Scan(&awhdB); err != nil {
 		t.Fatal(err)
 	}
-	if err := envDB.QueryRow(`SELECT secret FROM node_salt_masters WHERE id=701`).Scan(&saltB); err != nil {
-		t.Fatal(err)
-	}
 
 	assertOpen := func(label, owner string, raw []byte, want string) {
 		t.Helper()
@@ -583,7 +573,6 @@ func TestAdminKeyRotateAndVerifyAllStoresAndAuditRotationPostgres(t *testing.T) 
 	assertOpen("notification_signing", "notification-signing:notify-1", notifySigning, "fixture-signing-value")
 	assertOpen("webhook_channel", "approval-webhook-channel:wh-1", whB, "webhook-hmac-secret-1")
 	assertOpen("webhook_delivery", "approval-webhook-channel:wh-1", awhdB, "webhook-hmac-secret-1")
-	assertOpen("salt_master", "master/main/701", saltB, "salt-master-pass")
 
 	// Verify stopping on unopenable row: corrupt one row and confirm RotateAll stops and names it.
 	if _, err := envDB.Exec(`UPDATE delivery_object_stores SET secret_accesskey=$1 WHERE id='repo-1'`, []byte("corrupted-bytes")); err != nil {

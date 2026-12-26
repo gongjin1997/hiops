@@ -51,7 +51,6 @@ type SignedScriptEntry struct {
 	Digest      string            `json:"sha256"`
 	Content     string            `json:"content"`
 	Parameters  map[string]string `json:"parameters,omitempty"`
-	Outputs     []string          `json:"outputs,omitempty"`
 }
 
 // SignedScriptRegistry is the signed bundle of approved scripts distributed to a hiops-agent.
@@ -83,12 +82,6 @@ type ScriptSigningKeyProvision struct {
 	KeyHex           string    `json:"keyHex"`
 	IssuedAt         time.Time `json:"issuedAt"`
 	PrevKeySignature string    `json:"prevKeySignature,omitempty"`
-}
-
-// TokenHashHex returns the lowercase SHA-256 hex digest matching nodes.token_hash.
-func TokenHashHex(rawToken string) string {
-	sum := sha256.Sum256([]byte(rawToken))
-	return hex.EncodeToString(sum[:])
 }
 
 // ScriptContentDigest computes the lowercase SHA-256 hex digest of script content.

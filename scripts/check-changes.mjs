@@ -627,8 +627,8 @@ for (const day of totals.days) {
 }
 assert.equal(totals.days.reduce((sum, b) => sum + b.total, 0), records.total);
 console.log("PASS U01 releases=4 active=0 independent=6 succeeded=3 cancelled=2 failed=1 days=7");
-await reader(p + "/audit/page?limit=2", "GET", undefined, undefined, 403);
-assert.ok((await peer(p + "/audit/page?limit=2")).hasMore);
+await reader(p + "/audit-logs?limit=2", "GET", undefined, undefined, 403);
+assert.ok((await peer(p + "/audit-logs?limit=2")).hasMore);
 console.log(
   "PASS retired app grants 404, membership downgrade, activation and revocation, invalidated sessions, release cancellation, terminal feed cursor, keyset release pages, full-project chart counts and audit paging",
 );

@@ -23,7 +23,7 @@ func TestReleaseAggregate(t *testing.T) {
 		{"running", true, 2, 0, 0, 0, 1, 1, "failed"},
 	}
 	for _, tc := range cases {
-		got := release.ReleaseAggregate(tc.current, tc.cancel, tc.total, tc.queued, tc.running, tc.succeeded, tc.failed, tc.cancelled)
+		got := release.ReleaseAggregateForTest(tc.current, tc.cancel, tc.total, tc.queued, tc.running, tc.succeeded, tc.failed, tc.cancelled)
 		if got != tc.want {
 			t.Errorf("aggregate %v=%s", tc, got)
 		}

@@ -27,8 +27,6 @@ export interface SideItem {
 export interface SideGroup {
   label?: React.ReactNode
   items: SideItem[]
-  /** 这一组没有项时的一句话 */
-  empty?: React.ReactNode
 }
 
 export interface SideListProps {
@@ -148,13 +146,7 @@ function Body({ label, head, search, groups, selected, onSelect, empty, create }
       >
         {total === 0 && empty ? <p className={note}>{empty}</p> : null}
         {groups.map((g, gi) =>
-          g.items.length === 0 ? (
-            g.empty && total > 0 ? (
-              <p key={gi} className={note}>
-                {g.empty}
-              </p>
-            ) : null
-          ) : (
+          g.items.length === 0 ? null : (
             <div key={gi} className="mt-3 first:mt-0">
               {g.label && (
                 <div className="px-2.5 pb-1 text-xs font-medium text-muted-foreground">

@@ -23,9 +23,6 @@ const e03CatalogCanary = "SYNTHETIC_CATALOG_FAULT_E03"
 func TestBusinessErrorMessageStripsWrappedContext(t *testing.T) {
 	inner := catalog.Invalid("明确业务拒绝原因")
 	wrapped := fmt.Errorf("pq: SELECT %s FROM /private/catalog.sql: %w", e03CatalogCanary, inner)
-	if !catalog.IsBusinessError(wrapped) {
-		t.Fatal("expected wrapped business error to match IsBusinessError")
-	}
 	msg, ok := catalog.BusinessErrorMessage(wrapped)
 	if !ok {
 		t.Fatal("expected BusinessErrorMessage to match wrapped rejected error")

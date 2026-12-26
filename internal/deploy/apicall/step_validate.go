@@ -27,22 +27,20 @@ import (
 // capability is explicitly enabled.
 type ExecutionCapabilities struct {
 	PlatformExecutorReady bool
-	RemoteExecutorReady   bool
 }
 
 // ValidationContext supplies the environment/application ownership scope,
 // sanitized API call rules snapshot (from ListAPICallRulesTx), offline outbound
 // policy, and capability flags without performing any network or DB I/O.
 type ValidationContext struct {
-	EnvID                          string
-	AppID                          string
-	Rules                          []APICallRule
-	OutboundPolicy                 *outbound.Policy
-	AllowTemplateURL               bool
-	AllowLegacyBusinessSuccessCode bool
-	PolicyTimeoutSeconds           int
-	Capabilities                   ExecutionCapabilities
-	RequireExecutionReady          bool
+	EnvID                 string
+	AppID                 string
+	Rules                 []APICallRule
+	OutboundPolicy        *outbound.Policy
+	AllowTemplateURL      bool
+	PolicyTimeoutSeconds  int
+	Capabilities          ExecutionCapabilities
+	RequireExecutionReady bool
 }
 
 // AvailabilityReport mirrors the step-library availability metadata expected by
@@ -586,21 +584,6 @@ func MatchRuleForTarget(rules []APICallRule, appID, apiURL string, allowTemplate
 	}, true, nil
 }
 
-// ParseAndValidateStepInput combines strict JSON decoding and pure semantic,
-// rule, outbound-policy, and capability validation into one G05-reporting call.
-func ParseAndValidateStepInput(raw json.RawMessage, ctx ValidationContext, path, label string, fields *httpx.FieldErrors) (NormalizedStepInput, bool) {
-	var fe httpx.FieldErrors
-	target := fields
-	if target == nil {
-		target = &fe
-	}
-	in, parsedOK := ParseStepInput(raw, path, label, target)
-	if !parsedOK {
-		return NormalizedStepInput{}, false
-	}
-	return ValidateStepInput(in, ctx, path, label, target)
-}
-
 // ValidateStepInput validates a decoded StepInput against environment/app
 // ownership, existing API call rules, offline outbound SSRF policy, HTTP method,
 // headers, receiveParams, request body, timeout, response expectations, and
@@ -687,7 +670,7 @@ func ValidateStepInput(in StepInput, ctx ValidationContext, path, label string, 
 	validateTimeout(in, ctx.PolicyTimeoutSeconds, &norm, add)
 
 	// 9. Response expectations: successCode, successTexts, outParam.
-	validateResponseExpectations(in, ctx.AllowLegacyBusinessSuccessCode, &norm, add)
+	validateResponseExpectations(in, &norm, add)
 
 	if len(target.List()) != before {
 		return NormalizedStepInput{}, false
@@ -1183,8 +1166,8 @@ func validateTimeout(in StepInput, policyTimeoutSeconds int, norm *NormalizedSte
 	norm.TimeoutSeconds = in.TimeoutSeconds
 }
 
-func validateResponseExpectations(in StepInput, allowLegacyBusinessCode bool, norm *NormalizedStepInput, add func(string, string)) {
-	// 1. successCode: empty -> HTTP 2xx; 100..599 -> exact HTTP status; legacy business code only when explicitly allowed.
+func validateResponseExpectations(in StepInput, norm *NormalizedStepInput, add func(string, string)) {
+	// 1. successCode: empty -> HTTP 2xx; 100..599 -> exact HTTP status.
 	if !isValidStepPGText(in.SuccessCode) {
 		add("successCode", "期望状态码包含无效字符")
 	} else {
@@ -1198,15 +1181,9 @@ func validateResponseExpectations(in StepInput, allowLegacyBusinessCode bool, no
 				norm.SuccessCode = code
 				norm.SuccessCodeMode = SuccessCodeModeHTTPStatus
 				norm.ExpectedHTTPStatus = n
-			} else if allowLegacyBusinessCode {
-				norm.SuccessCode = code
-				norm.SuccessCodeMode = SuccessCodeModeLegacyCode
 			} else {
 				add("successCode", "期望状态码须为空（匹配 2xx）或 100 至 599 的 HTTP 状态码")
 			}
-		} else if allowLegacyBusinessCode {
-			norm.SuccessCode = code
-			norm.SuccessCodeMode = SuccessCodeModeLegacyCode
 		} else {
 			add("successCode", "期望状态码须为空（匹配 2xx）或 100 至 599 的 HTTP 状态码")
 		}
