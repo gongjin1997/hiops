@@ -370,13 +370,17 @@ func installEnrollmentService(ctx context.Context, dir string, p enrollmentProfi
 	// A failed manager invocation leaves the same private binary and resumable
 	// claim. Replaying the operator's request can finish the service installation.
 	run := func(args ...string) error {
-		cmd := exec.CommandContext(ctx, "/usr/bin/systemctl", append([]string{"--" + scope, "--no-pager", "--no-ask-password"}, args...)...)
+		cmd := exec.CommandContext(ctx, agenttr.SystemProgram("systemctl"), append([]string{"--" + scope, "--no-pager", "--no-ask-password"}, args...)...)
 		if err := cmd.Run(); err != nil {
 			return fmt.Errorf("本机 systemd 未完成 %s（范围 %s，单元 %s）", args[0], scope, unit)
 		}
 		return nil
 	}
 	if err = run("daemon-reload"); err != nil {
+		if !system {
+			// CentOS 7 不带用户级 systemd，直接用 su、sudo 切过来的账号也连不上。
+			return fmt.Errorf("%w；本机可能没有用户级 systemd（如 CentOS 7），请用 root 执行并加 --system", err)
+		}
 		return err
 	}
 	if err = run("enable", "--now", "--", unit); err != nil {
@@ -384,7 +388,7 @@ func installEnrollmentService(ctx context.Context, dir string, p enrollmentProfi
 	}
 	if !system {
 		EnableUserLinger(func(args ...string) error {
-			return exec.CommandContext(ctx, "/usr/bin/loginctl", append([]string{"--no-ask-password"}, args...)...).Run()
+			return exec.CommandContext(ctx, agenttr.SystemProgram("loginctl"), append([]string{"--no-ask-password"}, args...)...).Run()
 		}, output)
 	}
 	return nil

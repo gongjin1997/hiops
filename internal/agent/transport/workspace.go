@@ -208,3 +208,18 @@ func ProvisionDigest(file *os.File) (string, error) {
 	}
 	return hex.EncodeToString(sum.Sum(nil)), nil
 }
+
+// SystemProgram 返回系统程序的绝对路径，只认 /usr/bin 和 /bin，不查 PATH。
+// Ubuntu 18.04、Debian 10 及更早的系统没有合并这两个目录，systemctl、loginctl、uname 只在 /bin。
+func SystemProgram(name string) string { return FindProgram(name, "/usr/bin", "/bin") }
+
+// FindProgram 按顺序找第一个存在的程序；都没有就返回第一个目录下的路径，让调用方报“找不到”。
+func FindProgram(name string, directories ...string) string {
+	for _, directory := range directories {
+		file := filepath.Join(directory, name)
+		if info, err := os.Stat(file); err == nil && info.Mode().IsRegular() {
+			return file
+		}
+	}
+	return filepath.Join(directories[0], name)
+}

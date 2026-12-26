@@ -151,7 +151,7 @@ func localSystemd() (systemdController, error) {
 		return systemdController{}, err
 	}
 	return systemdController{scope: scope, run: func(ctx context.Context, args ...string) ([]byte, error) {
-		cmd := exec.CommandContext(ctx, "/usr/bin/systemctl", args...)
+		cmd := exec.CommandContext(ctx, transport.SystemProgram("systemctl"), args...)
 		cmd.Env = env
 		return cmd.Output()
 	}}, nil

@@ -525,11 +525,11 @@ func basicCheck(ctx context.Context, name string) (string, error) {
 	case "hostname":
 		return os.Hostname()
 	case "uptime":
-		command = exec.CommandContext(ctx, "/usr/bin/uptime")
+		command = exec.CommandContext(ctx, transport.SystemProgram("uptime"))
 	case "uname -m":
-		command = exec.CommandContext(ctx, "/usr/bin/uname", "-m")
+		command = exec.CommandContext(ctx, transport.SystemProgram("uname"), "-m")
 	case "uname -s":
-		command = exec.CommandContext(ctx, "/usr/bin/uname", "-s")
+		command = exec.CommandContext(ctx, transport.SystemProgram("uname"), "-s")
 	default:
 		return "", basicFileError("节点未登记该检查")
 	}
