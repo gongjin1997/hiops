@@ -314,6 +314,9 @@ func (c *apiConn) QueryContext(_ context.Context, q string, args []driver.NamedV
 			rows.data = append(rows.data, []driver.Value{s.ID, r.ID, s.StepKey, s.Name, s.ExecutorType, int64(s.Position), deps, []byte(s.Input), policy, s.Status, []byte("{}"), "", nil, nil, s.UpdatedAt})
 		}
 		return rows, nil
+	// Match history before its nested target lookup.
+	case has("FROM exec_attempts WHERE run_id="):
+		return none, nil
 	case has("INSERT INTO exec_targets(") && has("RETURNING "):
 		runID, status, cols := c.insertColumns(args, has("unnest("))
 		if len(cols) != 8 || runID != r.ID {
@@ -343,8 +346,6 @@ func (c *apiConn) QueryContext(_ context.Context, q string, args []driver.NamedV
 			}
 		}
 		return rows, nil
-	case has("FROM exec_attempts WHERE run_id="):
-		return none, nil
 	default:
 		c.t.Errorf("unhandled synthetic read %.52s", q)
 		return nil, errors.New("unexpected statement")

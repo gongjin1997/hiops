@@ -70,9 +70,13 @@ FROM exec_targets WHERE run_id=$1 ORDER BY batch_index ASC, ordinal ASC, id ASC`
 		return run, nil
 	}
 
+	// Attempts are indexed by target, not by run. Use the run's indexed
+	// targets to avoid scanning unrelated history on every detail read.
 	attRows, err := tx.QueryContext(ctx, `SELECT
  id, run_id, step_id, target_id, attempt_no, idempotency_key, status, external_ref, message, output_json, started_at, finished_at
-FROM exec_attempts WHERE run_id=$1 ORDER BY attempt_no ASC`, runID)
+FROM exec_attempts WHERE run_id=$1
+ AND target_id IN (SELECT id FROM exec_targets WHERE run_id=$1 AND attempt_count>0)
+ORDER BY attempt_no ASC`, runID)
 	if err != nil {
 		return Run{}, err
 	}

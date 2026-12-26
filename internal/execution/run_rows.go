@@ -83,7 +83,8 @@ func scanSteps(rows *sql.Rows) ([]Step, error) {
 	return steps, rows.Err()
 }
 
-// Only a full read of an existing run needs an index for attaching attempts.
+// Attempt numbers never reset, even for a manual retry. A target with zero
+// reservations has no attempt history and needs no index entry.
 func scanTargets(rows *sql.Rows, steps []Step, attemptIndex map[string][2]int) error {
 	defer rows.Close()
 	stepIndex := make(map[string]int, len(steps))
@@ -122,7 +123,7 @@ func scanTargets(rows *sql.Rows, steps []Step, attemptIndex map[string][2]int) e
 		if sIdx, ok := stepIndex[tgt.StepID]; ok {
 			tIdx := len(steps[sIdx].Targets)
 			steps[sIdx].Targets = append(steps[sIdx].Targets, tgt)
-			if attemptIndex != nil {
+			if attemptIndex != nil && tgt.AttemptCount > 0 {
 				attemptIndex[tgt.ID] = [2]int{sIdx, tIdx}
 			}
 		}
