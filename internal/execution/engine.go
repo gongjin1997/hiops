@@ -68,6 +68,17 @@ func (s *Service) notifyTargetsTerminalTx(ctx context.Context, tx *sql.Tx, runID
 	if s.OnTargetTerminal == nil || len(targetIDs) == 0 {
 		return nil
 	}
+	run, err := s.loadRunTx(ctx, tx, runID, true)
+	if err != nil {
+		return err
+	}
+	return s.notifyLoadedTargetsTx(ctx, tx, run, targetIDs)
+}
+
+func (s *Service) notifyLoadedTargetsTx(ctx context.Context, tx *sql.Tx, run Run, targetIDs []string) error {
+	if s.OnTargetTerminal == nil || len(targetIDs) == 0 {
+		return nil
+	}
 	want := make(map[string]bool, len(targetIDs))
 	for _, id := range targetIDs {
 		if id != "" {
@@ -76,10 +87,6 @@ func (s *Service) notifyTargetsTerminalTx(ctx context.Context, tx *sql.Tx, runID
 	}
 	if len(want) == 0 {
 		return nil
-	}
-	run, err := s.loadRunTx(ctx, tx, runID, true)
-	if err != nil {
-		return err
 	}
 	for _, st := range run.Steps {
 		for _, tgt := range st.Targets {
@@ -340,9 +347,15 @@ func appendEventTx(ctx context.Context, tx *sql.Tx, runID, envID, stepID, target
 	if len(raw) == 0 {
 		raw = []byte("{}")
 	}
-	_, err := tx.ExecContext(ctx, `INSERT INTO exec_events(run_id, env_id, step_id, target_id, event_type, status, message, payload_json)
+	result, err := tx.ExecContext(ctx, `INSERT INTO exec_events(run_id, env_id, step_id, target_id, event_type, status, message, payload_json)
  VALUES($1,$2,$3,$4,$5,$6,$7,$8)`, runID, envID, stepID, targetID, eventType, status, message, raw)
-	return err
+	if err != nil {
+		return err
+	}
+	if n, err := result.RowsAffected(); err != nil || n != 1 {
+		return errors.New("未能写入执行事件")
+	}
+	return nil
 }
 
 // AdvanceWithBurst runs up to AdvanceCfg.MaxBurst rounds of AdvanceBatch while backlog exists (问题 29).
@@ -800,11 +813,7 @@ func (s *Service) AdvanceRun(ctx context.Context, runID string) (bool, error) {
 	// the target still belongs to this attempt and is still in flight before its outcome is
 	// written, so a late result never overwrites a cancelled target. Work that was started on a
 	// target the user stopped gets a Cancel after commit, so the node is told to stop.
-	type lateCancel struct {
-		exec StepExecutor
-		req  CancelRequest
-	}
-	var lateCancels []lateCancel
+	var lateCancels []externalCancel
 	for _, o := range dOutcomes {
 		curStatus, curExternalRef, current, err := inFlightAttemptStatus(ctx, tx2, o.work.target.ID, o.work.req.AttemptNo)
 		if err != nil {
@@ -821,7 +830,7 @@ func (s *Service) AdvanceRun(ctx context.Context, runID string) (bool, error) {
 		// Send late Cancel ONLY when this exact attempt was explicitly cancelled or superseded;
 		// non-cancel unconfirmed states (e.g., timeout) must never trigger spurious cancellation.
 		if started && (curStatus == StatusCancelled || curStatus == "" || (curStatus == StatusUnconfirmed && cancelRequested)) {
-			lateCancels = append(lateCancels, lateCancel{exec: o.work.exec, req: CancelRequest{
+			lateCancels = append(lateCancels, externalCancel{exec: o.work.exec, req: CancelRequest{
 				EnvID: o.work.req.EnvID, RunID: runID, StepID: o.work.step.ID, TargetID: o.work.target.ID,
 				TargetKey: o.work.target.TargetKey, ExternalRef: o.res.ExternalRef,
 				Receipt: o.res.Receipt,
