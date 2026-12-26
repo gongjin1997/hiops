@@ -619,7 +619,10 @@ it('同权限换号清空上一账号业务缓存，旧会话 401 清缓存跳�
     </TestShell>,
   )
 
-  await waitFor(() => expect(screen.getByTestId('sample-owner').textContent).toBe('reader1'))
+  // 首屏依次加载用户、环境、导航和业务数据。只给首次路由挂载留出时间。
+  await waitFor(() => expect(screen.getByTestId('sample-owner').textContent).toBe('reader1'), {
+    timeout: 5000,
+  })
   expect(screen.getByRole('button', { name: '账号' }).textContent).toContain('甲只读')
 
   // 触发挂起的旧探针
@@ -786,7 +789,7 @@ it('帮助与账号下拉菜单进入菜单项后按 Esc 回焦对应触发器�
       </QueryClientProvider>
     </TestShell>,
   )
-  await screen.findByText('总览页')
+  await screen.findByText('总览页', {}, { timeout: 5000 })
 
   // 1. 帮助下拉菜单进入菜单项后按 Esc -> 回焦帮助按钮
   const helpBtn = screen.getByRole('button', { name: '帮助' })

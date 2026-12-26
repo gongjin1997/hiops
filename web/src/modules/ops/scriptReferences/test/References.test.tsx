@@ -33,6 +33,25 @@ const search = (value: string) =>
   fireEvent.change(screen.getByLabelText(L.search), { target: { value } })
 const nav = (permissions = rights) => ({ environmentId: env, permissions })
 
+// 搜索防抖按虚拟时钟校验。请求与结果渲染仍由真实的查询组件处理。
+function searchAfterPause(value: string) {
+  const before = pages().length
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    search(value)
+    act(() => {
+      vi.advanceTimersByTime(299)
+    })
+    expect(pages()).toHaveLength(before)
+    act(() => {
+      vi.advanceTimersByTime(1)
+    })
+    expect(pages()).toHaveLength(before + 1)
+  } finally {
+    vi.useRealTimers()
+  }
+}
+
 function mount(
   reply: (q: URLSearchParams) => Response | Promise<Response> = firstPage,
   permissions = rights,
@@ -96,7 +115,7 @@ it('显式打开才按编号读取，游标原样续传，改查询回首页', a
   await screen.findByText('t1')
   await click(msg.common.nextPage)
   await screen.findByText('t2')
-  search('  End %_Template  ')
+  searchAfterPause('  End %_Template  ')
   await screen.findByText('t1')
   expect(pages().map((c) => Object.fromEntries(c.url.searchParams))).toEqual([
     { limit: '20' },
@@ -277,10 +296,10 @@ it('查询换回后不接受旧搜索的迟回', async () => {
   mount((q) => (q.get('q') === 'old' ? pending : firstPage()))
   await click(L.action)
   await screen.findByText(hit.templateId)
-  search('old')
-  await waitFor(() => expect(pages()).toHaveLength(2))
+  searchAfterPause('old')
   search('')
-  await waitFor(() => expect(pages()).toHaveLength(3))
+  // 清空搜索立即回到第一页，不等下一次防抖。
+  expect(pages()).toHaveLength(3)
   await screen.findByText(hit.templateId)
   await act(async () => {
     finish(Response.json({ ...response, items: [{ ...hit, templateName: '迟回' }] }))
