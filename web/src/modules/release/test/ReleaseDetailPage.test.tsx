@@ -554,6 +554,7 @@ describe('DEF-FE-03：发布详情终态停 SSE、续读游标、节点标识与
           projectId: 'lab',
           nodeId: NODE_3,
           nodeName: 'app-fail-03',
+          maintenance: true,
           status: 'cancelled',
           progress: 0,
           attempt: 1,
@@ -640,9 +641,12 @@ describe('DEF-FE-03：发布详情终态停 SSE、续读游标、节点标识与
     const dialog = await screen.findByRole('dialog')
     expect(within(dialog).getByLabelText('全选（2 / 2）')).toBeTruthy()
 
+    expect(within(dialog).getByText(/app-fail-03正在维护/)).toBeTruthy()
+
     // 取消全选后校验阻断，不发出请求
     fireEvent.click(within(dialog).getByLabelText('全选（2 / 2）'))
     expect(within(dialog).getByText(msg.release.releases.pickNodesRequired)).toBeTruthy()
+    expect(within(dialog).queryByText(/正在维护/)).toBeNull()
     fireEvent.click(within(dialog).getByRole('button', { name: '重试' }))
     await waitFor(() =>
       expect(

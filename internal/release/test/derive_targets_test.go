@@ -59,6 +59,16 @@ func TestDeriveReleaseUsesCurrentTargetsAndOriginalLimitsPostgres(t *testing.T) 
 	if err == nil || !strings.Contains(err.Error(), "pending（未接入）") || strings.Contains(err.Error(), "maint-") {
 		t.Errorf("new deployment should only reject the pending node: %v", err)
 	}
+	source, err := svc.ReadReleaseDetail(ctx, "main", "failed")
+	if err != nil {
+		t.Fatal(err)
+	}
+	blocked := map[string]string{"retired": "已退役", "disabled": "已停用", "pending": "未接入"}
+	for _, n := range source.Nodes {
+		if n.ReleaseBlockedReason != blocked[n.NodeID] || n.Maintenance != strings.HasPrefix(n.NodeID, "maint-") || n.Status != "failed" {
+			t.Errorf("current availability should not change the original task: %+v", n)
+		}
+	}
 	for _, tc := range []struct{ action, source, version string }{{"retry", "failed", "2"}, {"rollback", "current", "1"}} {
 		t.Run(tc.action, func(t *testing.T) {
 			derive := func(key string, nodes ...string) (string, bool, error) {
@@ -107,4 +117,24 @@ func TestDeriveReleaseUsesCurrentTargetsAndOriginalLimitsPostgres(t *testing.T) 
 			}
 		})
 	}
+	if _, err = env.Exec(`UPDATE cmdb_instances SET payload=payload||'{"lifecycle_status":"active"}'::jsonb WHERE id='host-m'`); err != nil {
+		t.Fatal(err)
+	}
+	var retryID string
+	if err = db.QueryRow(`SELECT id FROM release_records WHERE source_release_id='failed'`).Scan(&retryID); err != nil {
+		t.Fatal(err)
+	}
+	view, err := svc.ReadReleaseDetail(ctx, "main", retryID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range view.Nodes {
+		if n.Maintenance {
+			t.Fatalf("maintenance stale on %s", n.NodeID)
+		}
+	}
+	if len(view.Events) < 2 || view.Events[1].Kind != "release.maintenance" {
+		t.Fatal("current host state overwrote the historical maintenance warning")
+	}
+
 }

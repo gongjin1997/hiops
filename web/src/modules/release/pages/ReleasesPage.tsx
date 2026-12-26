@@ -19,7 +19,7 @@ import { useListState, type ListStateApi } from '@/lib/list'
 import { errorText, useAction } from '@/lib/query/action'
 import { api, enc, newIdempotencyKey } from '@/lib/request/client'
 import { labelOf, statusOptions } from '@/lib/status'
-import { releaseAction, releaseKeys, type ReleaseInput, type ReleaseRecord } from '../api'
+import { releaseKeys, type ReleaseInput, type ReleaseRecord } from '../api'
 
 import { useAccess, type Access } from '../catalog/access'
 import { Upload } from '../catalog/Upload'
@@ -29,6 +29,8 @@ import L from '../catalog/messages.json'
 import { NodePicker } from '../nodeSelection/Picker'
 import T from '../nodeSelection/text.json'
 import { useRecords } from '../records/read'
+import { useReleaseActions } from '../records/Actions'
+import { MaintenanceNotice, maintenanceNames } from '../nodeSelection/Maintenance'
 import {
   Button,
   type Column,
@@ -139,13 +141,6 @@ function EnvironmentReleases({ s, list }: { s: Access; list: ListStateApi }) {
     !catalog.busy
   const checkCandidates = useCandidateCheck(env, createOpen && s.create)
   const request = useRef<AbortController | null>(null)
-  const alive = useRef(true)
-  useLayoutEffect(() => {
-    alive.current = true
-    return () => {
-      alive.current = false
-    }
-  }, [])
   const last = useRef<{ body: string; key: string } | null>(null)
   useLayoutEffect(() => {
     const controller = new AbortController()
@@ -231,38 +226,29 @@ function EnvironmentReleases({ s, list }: { s: Access; list: ListStateApi }) {
     },
   )
 
-  const act = useAction(
-    ({
-      id,
-      action,
-      confirmEnvironment,
-    }: {
-      id: string
-      action: 'cancel' | 'retry' | 'rollback'
-      confirmEnvironment?: string
-    }) =>
-      alive.current && s.current()
-        ? releaseAction(env, id, action, { confirmEnvironment })
-        : Promise.reject(new Error(L.denied)),
-    {
-      invalidate: [releaseKeys.releases(env)],
-      onSuccess: (res, vars) => {
-        if (alive.current && s.current() && vars.action !== 'cancel' && res?.id)
-          navigate(envHref(env, `release/releases/${enc(res.id)}`))
-      },
-    },
-  )
+  const act = useReleaseActions(s)
+  const pickedNodes = Form.useWatch('nodeIds', form)
+  const maintaining = maintenanceNames(nodes.data, pickedNodes)
 
   const rows = query.error ? [] : (query.data?.items ?? [])
 
   const handleSubmit = (values: ReleaseFormValues) => {
     if (submitRelease.isPending) return
-    if (prod.isProd) {
+    const maintenance = maintenanceNames(nodes.data, values.nodeIds)
+    if (prod.isProd || maintenance.length > 0) {
       // 确认框的输入框仍能收到回车。同一次确认只创建一个发布请求，失败后允许重试。
       let pending: Promise<ReleaseRecord> | undefined
       void confirm({
-        title: R.prodConfirmTitle(values.name?.trim() || values.application.id),
-        content: R.prodConfirmBody,
+        title: prod.isProd
+          ? R.prodConfirmTitle(values.name?.trim() || values.application.id)
+          : R.maintenanceTitle,
+        content: (
+          <div className="flex flex-col gap-3">
+            {prod.isProd && <div>{R.prodConfirmBody}</div>}
+            <MaintenanceNotice names={maintenance} />
+          </div>
+        ),
+        warning: !prod.isProd,
         okText: R.submit,
         ...prod.confirmProps,
         onOk: () => {
@@ -350,38 +336,14 @@ function EnvironmentReleases({ s, list }: { s: Access; list: ListStateApi }) {
                   key: 'cancel',
                   label: R.cancel,
                   danger: true,
-                  onClick: () =>
-                    void confirm({
-                      title: R.cancelTitle(r.name),
-                      content: R.cancelBody,
-                      okText: R.cancel,
-                      danger: true,
-                      onOk: () => act.mutateAsync({ id: r.id, action: 'cancel' }),
-                    }),
+                  onClick: () => act.cancel(r),
                 }
               : false,
             canExec && (r.status === 'failed' || r.status === 'cancelled')
               ? {
                   key: 'retry',
                   label: R.retry,
-                  onClick: () => {
-                    if (prod.isProd) {
-                      void confirm({
-                        title: R.prodRetryTitle(r.name),
-                        content: R.prodRetryBody,
-                        okText: R.retry,
-                        ...prod.confirmProps,
-                        onOk: () =>
-                          act.mutateAsync({
-                            id: r.id,
-                            action: 'retry',
-                            confirmEnvironment: prod.confirmEnvironment,
-                          }),
-                      })
-                      return
-                    }
-                    act.mutate({ id: r.id, action: 'retry' })
-                  },
+                  onClick: () => act.derive(r.id, 'retry'),
                 }
               : false,
             canRollback && r.status === 'succeeded'
@@ -389,20 +351,7 @@ function EnvironmentReleases({ s, list }: { s: Access; list: ListStateApi }) {
                   key: 'rb',
                   label: R.rollback,
                   danger: true,
-                  onClick: () =>
-                    void confirm({
-                      title: prod.isProd ? R.prodRollbackTitle(r.name) : R.rollbackTitle(r.name),
-                      content: prod.isProd ? R.prodRollbackBody : R.rollbackBody,
-                      okText: R.rollback,
-                      danger: true,
-                      ...prod.confirmProps,
-                      onOk: () =>
-                        act.mutateAsync({
-                          id: r.id,
-                          action: 'rollback',
-                          confirmEnvironment: prod.confirmEnvironment,
-                        }),
-                    }),
+                  onClick: () => act.derive(r.id, 'rollback'),
                 }
               : false,
           ]}
@@ -685,10 +634,14 @@ function EnvironmentReleases({ s, list }: { s: Access; list: ListStateApi }) {
               disabled={!canPick || submitRelease.isPending}
               searchable
               options={(outdated || nodes.error || nodes.isFetching ? [] : (nodes.data ?? [])).map(
-                (n) => ({ value: n.id, label: `${n.name} (${n.address} · ${n.environment})` }),
+                (n) => ({
+                  value: n.id,
+                  label: `${n.maintenance ? R.maintenanceLabel(n.name) : n.name} (${n.address} · ${n.environment})`,
+                }),
               )}
             />
           </Form.Item>
+          <MaintenanceNotice names={maintaining} />
           <div className="grid grid-cols-12 gap-x-6">
             <div className="col-span-12 min-w-0 lg:col-span-6">
               <Form.Item name="maxConcurrentDownloads" label={R.maxDownloads}>

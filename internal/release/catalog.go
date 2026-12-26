@@ -92,7 +92,10 @@ type CatalogNode struct {
 	LastSeen    *time.Time `json:"lastSeen"`
 	DisabledAt  *time.Time `json:"disabledAt,omitempty"`
 	// AgentVersion is what the node said on its last poll, empty when it said nothing.
-	AgentVersion string `json:"agentVersion,omitempty"`
+	AgentVersion         string            `json:"agentVersion,omitempty"`
+	Maintenance          bool              `json:"maintenance,omitempty" desc:"主机当前处于维护中，提示后可以发布"`
+	ReleaseBlockedReason string            `json:"releaseBlockedReason,omitempty" desc:"当前不能参与发布的原因，心跳状态单独显示"`
+	Installation         *nodeInstallation `json:"installation,omitempty" desc:"仅在查询指定应用的节点列表时返回该应用的安装记录"`
 }
 
 type CatalogNodeCredential struct {
@@ -227,35 +230,26 @@ func (s *Service) catalogListNodes(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q := r.URL.Query()
-	if q.Has("application") {
-		application := strings.TrimSpace(q.Get("application"))
-		target := strings.TrimSpace(q.Get("environment"))
-		if !ApplicationSlug.MatchString(application) || len(q["application"]) != 1 || len(q["environment"]) > 1 || target != "" && !ValidReleaseEnvironment(target) {
-			httpx.Fail(w, http.StatusBadRequest, "应用或部署目标筛选无效")
-			return
-		}
-		s.listNodeInstallations(w, r, application, target)
+	application := strings.TrimSpace(q.Get("application"))
+	target := strings.TrimSpace(q.Get("environment"))
+	if q.Has("application") && (!ApplicationSlug.MatchString(application) || len(q["application"]) != 1 || len(q["environment"]) > 1 || target != "" && !ValidReleaseEnvironment(target)) {
+		httpx.Fail(w, http.StatusBadRequest, "应用或部署目标筛选无效")
 		return
 	}
-	rows, err := s.DB.QueryContext(r.Context(), `SELECT `+CatalogNodeColumns+` FROM node_agents
-		WHERE project_id=$1 AND ($2='' OR environment=$2)
-		ORDER BY environment, name, id`, r.PathValue("project"), strings.TrimSpace(q.Get("environment")))
+	w.Header().Set("Cache-Control", "private, no-store")
+	ctx := r.Context()
+	tx, err := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, "节点列表暂不可用")
+		httpx.InternalError(w, err)
 		return
 	}
-	defer rows.Close()
-	items := make([]CatalogNode, 0)
-	for rows.Next() {
-		item, err := scanCatalogNode(rows)
-		if err != nil {
-			httpx.Fail(w, http.StatusInternalServerError, "无法读取节点")
-			return
-		}
-		items = append(items, item)
+	defer tx.Rollback()
+	items, err := readCatalogNodes(ctx, tx, r.PathValue("project"), application, target)
+	if err == nil {
+		err = tx.Commit()
 	}
-	if rows.Err() != nil {
-		httpx.Fail(w, http.StatusInternalServerError, "无法读取节点")
+	if err != nil {
+		httpx.InternalError(w, err)
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, CatalogItems[CatalogNode]{Items: items})

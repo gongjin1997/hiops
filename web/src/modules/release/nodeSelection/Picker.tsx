@@ -5,6 +5,7 @@ import { HexGrid, HexLegend } from '@/domain/Hex/HexGrid'
 import type { Artifact } from '../catalog/data'
 import { canShowUpgrade, classify, previousOf, toggleSelection, type Option } from './installation'
 import { counts, versionGrid } from './tasks'
+import { maintenanceNames, MaintenanceNotice } from './Maintenance'
 import { useGridView } from './view'
 import T from './text.json'
 import { labelOf } from '@/lib/status'
@@ -65,7 +66,7 @@ export function NodePicker({
     return {
       id: n.id,
       state: status(n),
-      name: n.name + ' · ' + n.id,
+      name: (n.maintenance ? msg.release.releases.maintenanceLabel(n.name) : n.name) + ' · ' + n.id,
       ip: n.address,
       version: known?.artifactVersion,
       why: known
@@ -118,7 +119,11 @@ export function NodePicker({
       key: 'node',
       title: T.name,
       ellipsis: true,
-      render: (_, n) => <span title={n.id}>{n.name}</span>,
+      render: (_, n) => (
+        <span title={n.id}>
+          {n.maintenance ? msg.release.releases.maintenanceLabel(n.name) : n.name}
+        </span>
+      ),
     },
     {
       key: 'address',
@@ -191,7 +196,11 @@ export function NodePicker({
           </div>
           {view.switcher}
         </div>
-        <Hint>{T.help}</Hint>
+        {rows.some((n) => n.maintenance && selected.has(n.id)) ? (
+          <MaintenanceNotice names={maintenanceNames(rows, [...selected])} />
+        ) : (
+          <Hint>{T.help}</Hint>
+        )}
         <div className="flex flex-wrap items-center gap-2">
           <SearchInput
             width={220}

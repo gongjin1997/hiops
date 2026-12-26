@@ -92,6 +92,8 @@ it('DEF-FE-04：未选节点升级或增删不误拒已选节点，已选节点�
     stableNodes(['n2'], all, [now, make('n2', 'target', 'prior'), rollback, other], 'target'),
   ).toBe(false)
   expect(stableNodes(['n1'], all, [{ ...now, address: 'changed' }], 'target')).toBe(false)
+  expect(stableNodes(['n1'], all, [{ ...now, maintenance: true }], 'target')).toBe(false)
+  expect(stableNodes(['n1'], all, [{ ...now, name: 'renamed' }], 'target')).toBe(false)
   expect(stableNodes(['n1'], all, [{ ...now, environment: 'west' }], 'target')).toBe(false)
   expect(stableNodes(['n1'], all, [prior], 'target')).toBe(false)
 })

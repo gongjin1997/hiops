@@ -11,6 +11,8 @@ import { ReleasesPage } from '../pages/ReleasesPage'
 import { ConfirmProvider } from '@/kit'
 
 const posts: RequestInit[] = []
+let maintenance = false
+let details: Record<string, object> = {}
 let archived = false
 let postResponse: () => Response = () =>
   Response.json({ error: { message: '发布未完成' } }, { status: 409 })
@@ -59,6 +61,8 @@ function mount(
 beforeEach(() => {
   posts.length = 0
   archived = false
+  maintenance = false
+  details = {}
   postResponse = () => Response.json({ error: { message: '发布未完成' } }, { status: 409 })
   releasesPages = {}
   const style = window.getComputedStyle.bind(window)
@@ -72,6 +76,7 @@ beforeEach(() => {
       }
       const url = new URL(path, 'http://localhost')
       const key = url.pathname.split('/').pop()!
+      if (key in details) return Response.json(details[key])
       if (key === 'releases') {
         const before = url.searchParams.get('before') ?? ''
         if (releasesPages[before]) return Response.json(releasesPages[before])
@@ -104,6 +109,7 @@ beforeEach(() => {
             id: 'node',
             projectId: 'lab',
             name: '样例节点',
+            maintenance,
             environment: 'east',
             address: '192.0.2.9',
           },
@@ -177,6 +183,77 @@ it('生产确认后重新核验应用和受保护目标，提交原标识、配�
     configVersionId: 'revision',
   })
 })
+
+it('维护节点可选，非生产环境也先提示并等待确认，确认后仍可发起', async () => {
+  maintenance = true
+  mount(undefined, 'staging')
+  fireEvent.click(screen.getByText('新建发布'))
+  await choose('application', '订单应用')
+  await choose('environment', '东区集群')
+  await choose('artifactId', '订单制品 · 1.0')
+  await choose('nodeIds', '维护中 · 样例节点 (192.0.2.9 · east)')
+  expect(await screen.findByText(/样例节点正在维护/)).toBeTruthy()
+  fireEvent.click(screen.getByText('发起发布'))
+  const title = await screen.findByText('向维护中的主机发布？')
+  const modal = within(title.closest('[role="dialog"]')! as HTMLElement)
+  expect(modal.getByText(/样例节点正在维护/)).toBeTruthy()
+  expect(posts).toHaveLength(0)
+  fireEvent.click(modal.getByRole('button', { name: '发起发布' }))
+  await waitFor(() => expect(posts).toHaveLength(1))
+  expect(JSON.parse(String(posts[0].body)).nodeIds).toEqual(['node'])
+})
+
+it.each([
+  ['failed', '重试', 'staging'],
+  ['succeeded', '回滚', 'production'],
+] as const)(
+  '列表 %s 操作先重读详情，提示刚进入维护的可选主机并排除已退役主机',
+  async (status, label, envClass) => {
+    const item = {
+      id: 'rel-1',
+      name: '样例发布',
+      projectId: 'lab',
+      application: 'order-app',
+      environment: 'east',
+      operation: 'deploy',
+      status,
+      artifactName: '订单制品',
+      artifactVersion: '1.0',
+      createdAt: '2026-12-20T08:00:00Z',
+      nodeCount: 2,
+      nodes: [
+        { id: 't1', nodeId: 'n1', nodeName: 'host-1', status },
+        { id: 't2', nodeId: 'n2', nodeName: 'host-2', status },
+      ],
+    }
+    releasesPages[''] = { items: [item] }
+    details['rel-1'] = {
+      ...item,
+      nodes: [
+        { ...item.nodes[0], maintenance: true },
+        { ...item.nodes[1], releaseBlockedReason: '已退役' },
+      ],
+    }
+    mount(undefined, envClass)
+    fireEvent.click(await screen.findByRole('button', { name: label }))
+    const dialog = within(await screen.findByRole('dialog'))
+    expect(dialog.getByText(/host-1正在维护/)).toBeTruthy()
+    expect(dialog.getByText(/host-2（已退役）/)).toBeTruthy()
+    expect(dialog.getByLabelText('host-2').hasAttribute('disabled')).toBe(true)
+    const submit = dialog.getByRole('button', { name: label })
+    expect(posts).toHaveLength(0)
+    if (envClass === 'production') {
+      expect(submit.hasAttribute('disabled')).toBe(true)
+      fireEvent.change(dialog.getByLabelText(/输入环境名称/), { target: { value: '南区验证' } })
+    }
+    fireEvent.click(submit)
+    await waitFor(() => expect(posts).toHaveLength(1))
+    expect(JSON.parse(String(posts[0].body))).toEqual({
+      nodeIds: ['n1'],
+      ...(envClass === 'production' ? { confirmEnvironment: '南区验证' } : {}),
+    })
+  },
+)
 
 it('缺发布执行权限时不显示新建入口', () => {
   mount(['env.settings:read'])

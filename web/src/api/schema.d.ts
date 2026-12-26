@@ -528,9 +528,12 @@ export interface CatalogNode {
   disabledAt?: string;
   environment: string;
   id: string;
+  installation?: nodeInstallation;
   lastSeen?: string;
+  maintenance?: boolean;
   name: string;
   projectId: string;
+  releaseBlockedReason?: string;
   status: string;
 }
 
@@ -540,9 +543,12 @@ export interface CatalogNodeCredential {
   disabledAt?: string;
   environment: string;
   id: string;
+  installation?: nodeInstallation;
   lastSeen?: string;
+  maintenance?: boolean;
   name: string;
   projectId: string;
+  releaseBlockedReason?: string;
   status: string;
   token: string;
 }
@@ -3258,10 +3264,12 @@ export interface ReleaseInput {
 export interface ReleaseNode {
   attempt: number;
   id: string;
+  maintenance?: boolean;
   message: string;
   nodeId: string;
   nodeName: string;
   progress: number;
+  releaseBlockedReason?: string;
   resultUncertain: boolean;
   status: string;
   updatedAt: string;
@@ -4702,6 +4710,19 @@ export interface groupReference {
   id: string;
   name: string;
   version?: string;
+}
+
+export interface nodeInstallation {
+  application: string;
+  artifactId?: string;
+  artifactName?: string;
+  artifactVersion?: string;
+  operation?: string;
+  previousArtifactId?: string;
+  previousArtifactVersion?: string;
+  releaseId?: string;
+  state: string;
+  taskId?: string;
 }
 
 export interface opsItem {

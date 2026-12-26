@@ -65,23 +65,48 @@ func TestReleaseNodeInstallationEvidencePostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	env, err := srv.OpenEnvironmentDB(t.Context(), "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.Exec(`INSERT INTO cmdb_instances(kind,id,payload) VALUES
+ ('cmdb_host_t','m','{"id":"m","go_node_id":"restored","lifecycle_status":"maintenance"}')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO node_agents(id,project_id,name,environment,address,token_hash,retired_at)
+ VALUES ('retired','main','retired','staging','192.0.2.3','retired-hash',now()),
+ ('pending','main','pending','staging','192.0.2.4','',NULL)`); err != nil {
+		t.Fatal(err)
+	}
 	type node struct {
-		ID           string
-		Installation *struct{ State, Application, ArtifactID, ArtifactVersion, ReleaseID, TaskID, PreviousArtifactID string }
+		ID                   string
+		Maintenance          bool
+		ReleaseBlockedReason string
+		Installation         *struct{ State, Application, ArtifactID, ArtifactVersion, ReleaseID, TaskID, PreviousArtifactID string }
 	}
 	var out struct{ Items []node }
+	checkEligibility := func(n node) {
+		t.Helper()
+		want := map[string]string{"disabled": "已停用", "retired": "已退役", "pending": "未接入"}[n.ID]
+		if n.ReleaseBlockedReason != want || n.Maintenance != (n.ID == "restored") {
+			t.Fatalf("bad eligibility for %s, maintenance=%t reason=%q", n.ID, n.Maintenance, n.ReleaseBlockedReason)
+		}
+	}
 	get("nodes?environment=staging", 200, &out)
-	if len(out.Items) != 8 {
+	if len(out.Items) != 10 {
 		t.Fatal("node count", len(out.Items))
 	}
 	for _, n := range out.Items {
+		checkEligibility(n)
 		if n.Installation != nil {
 			t.Fatal("legacy read changed")
 		}
 	}
+	out.Items = nil
 	get("nodes?environment=staging&application=app", 200, &out)
-	states := map[string]string{"restored": "known", "unconfirmed": "unknown", "missing": "unregistered", "wrong": "unknown", "disabled": "unavailable", "old": "known", "failed": "unknown", "stale": "unknown"}
+	states := map[string]string{"retired": "unavailable", "pending": "unavailable", "restored": "known", "unconfirmed": "unknown", "missing": "unregistered", "wrong": "unknown", "disabled": "unavailable", "old": "known", "failed": "unknown", "stale": "unknown"}
 	for _, n := range out.Items {
+		checkEligibility(n)
 		x := n.Installation
 		if x == nil || x.Application != "app" || x.State != states[n.ID] {
 			t.Fatal("unexpected state", n.ID, x)

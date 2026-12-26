@@ -190,15 +190,17 @@ type ReleaseRecord struct {
 }
 
 type ReleaseNode struct {
-	ID              string    `json:"id"`
-	NodeID          string    `json:"nodeId"`
-	NodeName        string    `json:"nodeName"`
-	Status          string    `json:"status"`
-	Attempt         int       `json:"attempt"`
-	Progress        int       `json:"progress"`
-	Message         string    `json:"message"`
-	ResultUncertain bool      `json:"resultUncertain"`
-	UpdatedAt       time.Time `json:"updatedAt"`
+	Maintenance          bool      `json:"maintenance,omitempty" desc:"当前主机处于维护中，重试和回滚时提示"`
+	ReleaseBlockedReason string    `json:"releaseBlockedReason,omitempty" desc:"当前不能参与发布的原因，不改变历史任务结果"`
+	ID                   string    `json:"id"`
+	NodeID               string    `json:"nodeId"`
+	NodeName             string    `json:"nodeName"`
+	Status               string    `json:"status"`
+	Attempt              int       `json:"attempt"`
+	Progress             int       `json:"progress"`
+	Message              string    `json:"message"`
+	ResultUncertain      bool      `json:"resultUncertain"`
+	UpdatedAt            time.Time `json:"updatedAt"`
 }
 
 type ReleaseEvent struct {
@@ -276,6 +278,8 @@ WHERE r.project_id=$1 AND t.release_id=ANY($2) ORDER BY t.queue_seq`, releases[0
 		return err
 	}
 	defer rows.Close()
+	seen := make(map[string]bool)
+	var ids []string
 	for rows.Next() {
 		var id string
 		var n ReleaseNode
@@ -285,9 +289,37 @@ WHERE r.project_id=$1 AND t.release_id=ANY($2) ORDER BY t.queue_seq`, releases[0
 		if r := byID[id]; r != nil {
 			r.Nodes = append(r.Nodes, n)
 			r.NodeCount++
+			if !seen[n.NodeID] {
+				ids = append(ids, n.NodeID)
+				seen[n.NodeID] = true
+			}
 		}
 	}
-	return rows.Err()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	// Load current eligibility once per page. Historical task status, node names
+	// and the maintenance events recorded at enqueue time stay unchanged.
+	states, err := releaseNodeStates(ctx, tx, releases[0].ProjectID, ids)
+	if err != nil {
+		return err
+	}
+	for _, r := range releases {
+		for j := range r.Nodes {
+			node := &r.Nodes[j]
+			st, ok := states[node.NodeID]
+			node.Maintenance = st.maintenance
+			switch {
+			case !ok:
+				node.ReleaseBlockedReason = "节点不存在"
+			case st.environment != r.Environment:
+				node.ReleaseBlockedReason = "节点环境已改变"
+			default:
+				node.ReleaseBlockedReason = st.unavailable()
+			}
+		}
+	}
+	return nil
 }
 
 func releaseIDs(releases []ReleaseRecord) []string {

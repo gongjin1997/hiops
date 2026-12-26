@@ -1,18 +1,12 @@
 package release
 
 import (
-	"net/http"
+	"context"
+	"database/sql"
 	"strings"
 
-	"hiops/internal/httpx"
+	"hiops/internal/cmdb/hostref"
 )
-
-// Only the opt-in catalog read includes installation evidence. The existing
-// node detail, enrollment and credential responses do not carry this data.
-type nodeWithInstallation struct {
-	CatalogNode
-	Installation nodeInstallation `json:"installation"`
-}
 
 type nodeInstallation struct {
 	Application             string `json:"application"`
@@ -30,7 +24,7 @@ type nodeInstallation struct {
 // The installation row is authoritative. History can invalidate a stale
 // pointer, but cannot establish a version. A later definite failure does
 // not replace a confirmed installation. Each task joins at most one node.
-const nodeInstallationQuery = `WITH history AS (
+var nodeInstallationQuery = `WITH history AS (
  SELECT t.node_id,r.environment,max(t.queue_seq) FILTER (
    WHERE t.status='succeeded' OR t.result_uncertain) AS last_evidence
  FROM release_records r JOIN release_tasks t ON t.release_id=r.id
@@ -38,8 +32,7 @@ const nodeInstallationQuery = `WITH history AS (
  GROUP BY t.node_id,r.environment
 )
 SELECT n.id,n.project_id,n.name,n.environment,n.address,n.last_seen,n.disabled_at,coalesce(n.reported_version,''),
- n.retired_at IS NOT NULL OR n.token_hash='' OR EXISTS (
-   SELECT 1 FROM cmdb_inventory_assets a WHERE a.project_id=n.project_id AND a.node_id=n.id AND a.retired_at IS NOT NULL),
+ ` + hostref.NodeRetired("n") + `,n.token_hash='',
  i.node_id IS NOT NULL OR h.node_id IS NOT NULL,
  coalesce(r.id,''),coalesce(t.id,''),coalesce(r.operation,''),
  coalesce(r.artifact_id,''),coalesce(r.artifact_name,''),coalesce(r.artifact_version,''),
@@ -59,45 +52,81 @@ LEFT JOIN release_records prev ON prev.id=t.previous_release_id AND prev.project
 WHERE n.project_id=$1 AND ($3='' OR n.environment=$3)
 ORDER BY n.environment,n.name,n.id`
 
-func (s *Service) listNodeInstallations(w http.ResponseWriter, r *http.Request, application, target string) {
-	w.Header().Set("Cache-Control", "private, no-store")
-	rows, err := s.DB.QueryContext(r.Context(), nodeInstallationQuery, r.PathValue("project"), application, target)
+// The candidate list and installation history use the same snapshot and the
+// same eligibility check. Maintenance is independent of online status.
+func readCatalogNodes(ctx context.Context, tx *sql.Tx, project, application, target string) ([]CatalogNode, error) {
+	var rows *sql.Rows
+	var err error
+	if application == "" {
+		rows, err = tx.QueryContext(ctx, `SELECT `+CatalogNodeColumns+`,`+hostref.NodeRetired("n")+`,n.token_hash='' FROM node_agents n
+ WHERE n.project_id=$1 AND ($2='' OR n.environment=$2) ORDER BY n.environment,n.name,n.id`, project, target)
+	} else {
+		rows, err = tx.QueryContext(ctx, nodeInstallationQuery, project, application, target)
+	}
 	if err != nil {
-		httpx.InternalError(w, err)
-		return
+		return nil, err
 	}
 	defer rows.Close()
-	items := []nodeWithInstallation{}
+	items := make([]CatalogNode, 0)
+	var ids []string
 	for rows.Next() {
-		var unavailable, recorded bool
+		var st releaseNodeState
+		var recorded bool
 		var x nodeInstallation
-		n, err := scanCatalogNode(rows, &unavailable, &recorded, &x.ReleaseID, &x.TaskID, &x.Operation,
-			&x.ArtifactID, &x.ArtifactName, &x.ArtifactVersion, &x.PreviousArtifactID, &x.PreviousArtifactVersion)
+		cols := []any{&st.retired, &st.pending}
+		if application != "" {
+			cols = append(cols, &recorded, &x.ReleaseID, &x.TaskID, &x.Operation, &x.ArtifactID, &x.ArtifactName, &x.ArtifactVersion, &x.PreviousArtifactID, &x.PreviousArtifactVersion)
+		}
+		n, err := scanCatalogNode(rows, cols...)
 		if err != nil {
-			httpx.InternalError(w, err)
-			return
+			return nil, err
 		}
-		state := "known"
-		switch {
-		case unavailable || n.DisabledAt != nil:
-			state = "unavailable"
-		case !recorded:
-			state = "unregistered"
-		case x.TaskID == "" || x.ReleaseID == "" || strings.TrimSpace(x.ArtifactID) == "" || strings.TrimSpace(x.ArtifactVersion) == "":
-			state = "unknown"
+		st.disabled = n.DisabledAt != nil
+		n.ReleaseBlockedReason = st.unavailable()
+		if application != "" {
+			n.Installation = x.evidence(application, n.ReleaseBlockedReason != "", recorded)
 		}
-		if state != "known" {
-			x = nodeInstallation{}
-		}
-		if strings.TrimSpace(x.PreviousArtifactID) == "" || strings.TrimSpace(x.PreviousArtifactVersion) == "" {
-			x.PreviousArtifactID, x.PreviousArtifactVersion = "", ""
-		}
-		x.Application, x.State = application, state
-		items = append(items, nodeWithInstallation{CatalogNode: n, Installation: x})
+		ids = append(ids, n.ID)
+		items = append(items, n)
 	}
 	if err := rows.Err(); err != nil {
-		httpx.InternalError(w, err)
-		return
+		return nil, err
 	}
-	httpx.WriteJSON(w, http.StatusOK, CatalogItems[nodeWithInstallation]{Items: items})
+	if len(items) == 0 {
+		return items, nil
+	}
+	maintenance, err := hostref.MaintenanceNodes(ctx, tx, project, ids)
+	if err != nil {
+		return nil, err
+	}
+	if len(maintenance) > 0 {
+		byID := make(map[string]bool, len(maintenance))
+		for _, id := range maintenance {
+			byID[id] = true
+		}
+		for i := range items {
+			items[i].Maintenance = byID[items[i].ID]
+		}
+	}
+	return items, nil
+}
+
+func (x nodeInstallation) evidence(application string, unavailable, recorded bool) *nodeInstallation {
+	state := "known"
+	switch {
+	case unavailable:
+		state = "unavailable"
+	case !recorded:
+		state = "unregistered"
+	case x.TaskID == "" || x.ReleaseID == "" || strings.TrimSpace(x.ArtifactID) == "" || strings.TrimSpace(x.ArtifactVersion) == "":
+		state = "unknown"
+	}
+	if state != "known" {
+		x = nodeInstallation{}
+	}
+	if strings.TrimSpace(x.PreviousArtifactID) == "" || strings.TrimSpace(x.PreviousArtifactVersion) == "" {
+		x.PreviousArtifactID, x.PreviousArtifactVersion = "", ""
+	}
+	x.Application, x.State = application, state
+	return &x
 }

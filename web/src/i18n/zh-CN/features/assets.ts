@@ -124,7 +124,8 @@ export const assets = {
       skipped: (n: number) => `勾选的里面有 ${n} 台不需要改，跳过。`,
       lifecycleTitle: (n: number, name: string | undefined, to: string) =>
         n === 1 ? `把 ${name} 设为${to}？` : `把 ${n} 台主机设为${to}？`,
-      maintenanceBody: '维护中的主机仍然可以作为发布和作业的目标，页面上会标出来。',
+      maintenanceBody:
+        '维护期间暂停这台主机的失联告警，仍可发布和执行作业。结束维护后如仍失联，会重新告警。',
       activeBody: '已经退役的主机会恢复，有同名或同地址的在用主机时不能恢复。',
       lifecycleDone: (n: number) => `已更新 ${n} 台主机`,
     },

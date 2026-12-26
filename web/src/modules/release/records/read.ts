@@ -46,24 +46,27 @@ export function useRecords(s: Access, { filters, q, before }: Filters) {
     },
   })
 }
+export async function readDetail(s: Access, id: string, signal: AbortSignal) {
+  check(s, signal)
+  if (!valid(id)) throw new Error(L.invalid)
+  const result = await api.get<ReleaseRecord>(envApi(s.env, '/releases/' + enc(id)), {
+    signal,
+    headers: { 'Cache-Control': 'no-store' },
+    expectedStatus: 200,
+  })
+  check(s, signal)
+  if (!belongs(result, s.env) || result.id !== id || result.projectId !== s.env)
+    throw new Error(L.invalid)
+  if (!validTasks(result.nodes ?? [], id, s.env)) throw new Error(T.invalid)
+  return result
+}
+
 /** streaming 为真时事件流在推送进度，由页面在收到事件时刷新，不再 3 秒轮询。 */
 export function useDetail(s: Access, id: string, streaming = false) {
   return useQuery({
     ...fresh,
     queryKey: [...releaseKeys.release(s.env, id), s.key],
-    queryFn: async ({ signal }) => {
-      check(s, signal)
-      if (!valid(id)) throw new Error(L.invalid)
-      const result = await api.get<ReleaseRecord>(envApi(s.env, '/releases/' + enc(id)), {
-        signal,
-        expectedStatus: 200,
-      })
-      check(s, signal)
-      if (!belongs(result, s.env) || result.id !== id || result.projectId !== s.env)
-        throw new Error(L.invalid)
-      if (!validTasks(result.nodes ?? [], id, s.env)) throw new Error(T.invalid)
-      return result
-    },
+    queryFn: ({ signal }) => readDetail(s, id, signal),
     refetchInterval: (q) =>
       !streaming && !q.state.error && ['running', 'queued'].includes(q.state.data?.status ?? '')
         ? 3000

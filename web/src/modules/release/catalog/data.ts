@@ -205,9 +205,11 @@ export async function nodes(s: Access, target: string, signal: AbortSignal, appl
           n.environment === target &&
           !n.disabledAt &&
           !n.retiredAt &&
+          !n.releaseBlockedReason &&
           !['retired', 'disabled'].includes(n.status),
       )
-      .map(({ id, name, address, environment, installation }) => ({
+      .map(({ id, name, address, environment, installation, maintenance }) => ({
+        ...(maintenance ? { maintenance: true } : {}),
         id,
         name,
         address,

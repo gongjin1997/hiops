@@ -1,16 +1,14 @@
 // 发布详情（页面设计「发布记录」，执行详情模式）：展示目标节点进度与不确定回执提示、实时事件日志，支持终止、重试与回滚。
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { useNavigate, useParams } from '@/lib/router'
+import { useEffect, useMemo, useState } from 'react'
+import { useParams } from '@/lib/router'
 
 import { msg } from '@/i18n'
 import { usePageCrumbs } from '@/lib/page/meta'
 import { LogViewer } from '@/domain/Log/LogViewer'
 import { usePermissions } from '@/lib/auth'
-import { envHref, productionConfirmMeta, useCurrentEnvironment, useRequiredEnvId } from '@/lib/env'
-import { useAction } from '@/lib/query/action'
-import { enc } from '@/lib/request/client'
+import { useRequiredEnvId } from '@/lib/env'
 import { isTerminal, labelOf } from '@/lib/status'
-import { releaseAction, releaseKeys } from '../api'
+import { useReleaseActions } from '../records/Actions'
 import { releaseEventsToLogLines } from '../util'
 import { useAccess, type Access } from '../catalog/access'
 import { useDetail } from '../records/read'
@@ -20,8 +18,6 @@ import { NodeProgress, TaskFacts } from '../nodeSelection/Progress'
 import { eventsFor, nodeName } from '../nodeSelection/tasks'
 import {
   Button,
-  Checkbox,
-  CheckboxGroup,
   ConfirmProvider,
   CopyText,
   ErrorState,
@@ -40,51 +36,11 @@ import {
   StatusBadge,
   Tag,
   Time,
-  useConfirm,
 } from '@/kit'
 
 const R = msg.release.releases
 const D = R.detailPage
 const ST = msg.status.release
-
-/** 重试、回滚前勾选要处理的节点（R-11），默认全选；支持全选切换并在多节点时框内滚动。 */
-function NodePick({
-  options,
-  onChange,
-}: {
-  options: { value: string; label: string }[]
-  onChange: (ids: string[]) => void
-}) {
-  const [value, setValue] = useState(() => options.map((o) => o.value))
-  const allChecked = value.length === options.length
-  const someChecked = value.length > 0 && value.length < options.length
-  const update = (next: string[]) => {
-    setValue(next)
-    onChange(next)
-  }
-  return (
-    <div className="flex flex-col gap-2">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="font-medium">{R.pickNodes}</span>
-        <Checkbox
-          checked={allChecked}
-          indeterminate={someChecked}
-          onChange={(next) => update(next ? options.map((o) => o.value) : [])}
-        >
-          {R.pickNodesAll(value.length, options.length)}
-        </Checkbox>
-      </div>
-      <div className="max-h-[15rem] overflow-auto">
-        <CheckboxGroup
-          options={options}
-          value={value}
-          onChange={(ids) => update(ids.map(String))}
-        />
-      </div>
-      {value.length === 0 && <span className="text-destructive">{R.pickNodesRequired}</span>}
-    </div>
-  )
-}
 
 export function ReleaseDetailPage() {
   const env = useRequiredEnvId()
@@ -100,11 +56,8 @@ export function ReleaseDetailPage() {
 
 function Detail({ access, id }: { access: Access; id: string }) {
   const env = access.env
-  const { env: envObj } = useCurrentEnvironment()
-  const prod = productionConfirmMeta(envObj, env)
-  const navigate = useNavigate()
   const perms = usePermissions(env)
-  const confirm = useConfirm()
+  const act = useReleaseActions(access)
 
   const canExec = perms.has('release.release:execute')
   const canRollback = perms.has('release.release:rollback') || canExec
@@ -133,45 +86,6 @@ function Detail({ access, id }: { access: Access; id: string }) {
   const [node, setNode] = useState('')
   usePageCrumbs([rel && { label: rel.name }])
 
-  const alive = useRef(true)
-  useLayoutEffect(() => {
-    alive.current = true
-    return () => {
-      alive.current = false
-    }
-  }, [])
-  const act = useAction(
-    (
-      payload:
-        | 'cancel'
-        | 'retry'
-        | 'rollback'
-        | {
-            action: 'cancel' | 'retry' | 'rollback'
-            confirmEnvironment?: string
-            nodeIds?: string[]
-          },
-    ) =>
-      !alive.current || !access.current()
-        ? Promise.reject(new Error(L.denied))
-        : typeof payload === 'string'
-          ? releaseAction(env, id ?? '', payload)
-          : releaseAction(env, id ?? '', payload.action, {
-              ...(payload.confirmEnvironment
-                ? { confirmEnvironment: payload.confirmEnvironment }
-                : {}),
-              ...(payload.nodeIds ? { nodeIds: payload.nodeIds } : {}),
-            }),
-    {
-      invalidate: [releaseKeys.release(env, id ?? ''), releaseKeys.releases(env)],
-      onSuccess: (res, vars) => {
-        const action = typeof vars === 'string' ? vars : vars.action
-        if (alive.current && access.current() && action !== 'cancel' && res?.id && res.id !== id)
-          navigate(envHref(env, `release/releases/${enc(res.id)}`))
-      },
-    },
-  )
-
   const nodes = useMemo(
     () =>
       [...(rel?.nodes ?? [])].sort(
@@ -180,38 +94,6 @@ function Detail({ access, id }: { access: Access; id: string }) {
     [rel?.nodes],
   )
   const nodeNameMap = useMemo(() => new Map(nodes.map((n) => [n.nodeId, nodeName(n)])), [nodes])
-  const picked = useRef<string[]>([])
-  // 重试只针对失败或已取消的节点，回滚只针对安装成功的节点；多于一个时让用户勾选。
-  const pickable = (action: 'retry' | 'rollback') =>
-    nodes
-      .filter((n) =>
-        action === 'retry'
-          ? n.status === 'failed' || n.status === 'cancelled'
-          : n.status === 'succeeded',
-      )
-      .map((n) => ({ value: n.nodeId, label: nodeName(n) }))
-  const pickContent = (action: 'retry' | 'rollback', body: string) => {
-    const options = pickable(action)
-    picked.current = options.map((o) => o.value)
-    return options.length > 1 ? (
-      <div className="flex flex-col gap-3">
-        <div>{body}</div>
-        <NodePick
-          options={options}
-          onChange={(ids) => {
-            picked.current = ids
-          }}
-        />
-      </div>
-    ) : (
-      body
-    )
-  }
-  const pickedNodes = (action: 'retry' | 'rollback') => {
-    const all = pickable(action).length
-    if (picked.current.length === 0) throw new Error(R.pickNodesRequired)
-    return all > 1 && picked.current.length < all ? [...picked.current] : undefined
-  }
   const active = nodes.find((row) => row.id === node)
   const logLines = useMemo(() => {
     const events = merge(earlier.items, snapshotEvents, stream.items)
@@ -305,70 +187,22 @@ function Detail({ access, id }: { access: Access; id: string }) {
             {canExec && running && (
               <Button
                 variant="destructive-outline"
-                loading={act.isPending}
-                onClick={() =>
-                  void confirm({
-                    title: R.cancelTitle(rel.name),
-                    content: R.cancelBody,
-                    okText: R.cancel,
-                    danger: true,
-                    onOk: () => act.mutateAsync('cancel'),
-                  })
-                }
+                loading={act.busy}
+                onClick={() => act.cancel(rel)}
               >
                 {R.cancel}
               </Button>
             )}
             {canExec && (rel.status === 'failed' || rel.status === 'cancelled') && (
-              <Button
-                loading={act.isPending}
-                onClick={() => {
-                  if (prod.isProd || pickable('retry').length > 1) {
-                    void confirm({
-                      title: prod.isProd ? R.prodRetryTitle(rel.name) : R.retryPickTitle(rel.name),
-                      content: pickContent(
-                        'retry',
-                        prod.isProd ? R.prodRetryBody : R.retryPickBody,
-                      ),
-                      okText: R.retry,
-                      ...prod.confirmProps,
-                      onOk: () =>
-                        act.mutateAsync({
-                          action: 'retry',
-                          confirmEnvironment: prod.confirmEnvironment,
-                          nodeIds: pickedNodes('retry'),
-                        }),
-                    })
-                    return
-                  }
-                  act.mutate('retry')
-                }}
-              >
+              <Button loading={act.busy} onClick={() => act.derive(rel.id, 'retry')}>
                 {R.retry}
               </Button>
             )}
-            {canRollback && !running && pickable('rollback').length > 0 && (
+            {canRollback && !running && nodes.some((n) => n.status === 'succeeded') && (
               <Button
                 variant="destructive-outline"
-                loading={act.isPending}
-                onClick={() =>
-                  void confirm({
-                    title: prod.isProd ? R.prodRollbackTitle(rel.name) : R.rollbackTitle(rel.name),
-                    content: pickContent(
-                      'rollback',
-                      prod.isProd ? R.prodRollbackBody : R.rollbackBody,
-                    ),
-                    okText: R.rollback,
-                    danger: true,
-                    ...prod.confirmProps,
-                    onOk: () =>
-                      act.mutateAsync({
-                        action: 'rollback',
-                        confirmEnvironment: prod.confirmEnvironment,
-                        nodeIds: pickedNodes('rollback'),
-                      }),
-                  })
-                }
+                loading={act.busy}
+                onClick={() => act.derive(rel.id, 'rollback')}
               >
                 {R.rollback}
               </Button>

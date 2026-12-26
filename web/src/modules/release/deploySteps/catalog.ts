@@ -139,9 +139,10 @@ export async function inputs(
           n.environment === target &&
           !n.disabledAt &&
           !n.retiredAt &&
+          !n.releaseBlockedReason &&
           !['disabled', 'retired'].includes(n.status),
       )
-      .map((n) => ({ id: n.id, name: n.name })),
+      .map((n) => ({ id: n.id, name: n.name, ...(n.maintenance ? { maintenance: true } : {}) })),
     (r) => r.id,
   )
   const configs = unique(files, (f) => f.id).filter(

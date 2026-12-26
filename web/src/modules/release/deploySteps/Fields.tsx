@@ -7,6 +7,7 @@ import { inputs, message, sources, validRelease } from './catalog'
 import { effective, fields, formats, receipt, type Binding } from './model'
 import { ownerLabel } from '../catalog/ownership'
 import { MAX_RELEASE_NODES } from '../nodeLimit'
+import { maintenanceNames, MaintenanceNotice } from '../nodeSelection/Maintenance'
 import L from './messages.json'
 import { Button, Checkbox, Field, Hint, Input, Notice, NumberInput, Select } from '@/kit'
 
@@ -229,12 +230,17 @@ export function DeployFields({
           multiple
           maxTags={5}
           max={MAX_RELEASE_NODES}
-          options={options(items?.nodes)}
+          options={options(
+            items?.nodes.map((n) =>
+              n.maintenance ? { ...n, name: msg.release.releases.maintenanceLabel(n.name) } : n,
+            ),
+          )}
           loading={catalog.isFetching}
           value={release.nodeIds}
           onChange={(ids) => mutate({ nodeIds: ids.map(String) })}
         />
       </Field>
+      <MaintenanceNotice names={maintenanceNames(items?.nodes, release.nodeIds)} />
       {items && (!items.history.length || !items.nodes.length) ? (
         <Notice type="warning">{L.empty}</Notice>
       ) : baseData &&

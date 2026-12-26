@@ -29,6 +29,8 @@ export interface NodeOpt {
   environment: string
   status: string
   disabledAt?: string | null
+  maintenance?: boolean
+  releaseBlockedReason?: string
 }
 
 export interface ArtifactOpt {
