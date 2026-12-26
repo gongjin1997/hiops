@@ -145,10 +145,8 @@ export interface AgentBuildList {
 
 export interface AgentRuntimeReport {
   envId: string;
-  lastLegacyPollAt?: string;
   nodeId: string;
   observedAt?: string;
-  protocol?: "agent-v1" | "legacy";
   revision?: string;
   status: "reported" | "unknown" | "stale" | "disabled";
   version?: string;

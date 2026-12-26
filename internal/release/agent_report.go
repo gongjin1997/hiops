@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"net/http"
-
 	"time"
 
 	"hiops/internal/agentproto"
@@ -22,19 +21,17 @@ const AgentReportSchema = `ALTER TABLE node_agents
  ADD COLUMN IF NOT EXISTS last_legacy_poll_at timestamptz;`
 
 type AgentRuntimeReport struct {
-	EnvID            string     `json:"envId" label:"环境编号"`
-	NodeID           string     `json:"nodeId" label:"节点编号"`
-	Status           string     `json:"status" label:"版本回报状态" enum:"reported,unknown,stale,disabled"`
-	Version          string     `json:"version,omitempty" label:"节点自报版本"`
-	Revision         string     `json:"revision,omitempty" label:"节点自报提交，含本地改动时带 dirty 后缀"`
-	Protocol         string     `json:"protocol,omitempty" label:"最近一次领取或心跳实际使用的协议" enum:"agent-v1,legacy"`
-	ObservedAt       *time.Time `json:"observedAt,omitempty" label:"服务端收到轮询的时间"`
-	LastLegacyPollAt *time.Time `json:"lastLegacyPollAt,omitempty" label:"此节点最近使用旧领取或心跳路径的时间"`
+	EnvID      string     `json:"envId" label:"环境编号"`
+	NodeID     string     `json:"nodeId" label:"节点编号"`
+	Status     string     `json:"status" label:"版本回报状态" enum:"reported,unknown,stale,disabled"`
+	Version    string     `json:"version,omitempty" label:"节点自报版本"`
+	Revision   string     `json:"revision,omitempty" label:"节点自报提交，含本地改动时带 dirty 后缀"`
+	ObservedAt *time.Time `json:"observedAt,omitempty" label:"服务端收到轮询的时间"`
 }
 
 // This replaces the existing last_seen update only on claim and heartbeat.
-// Both paths have already authenticated the node. Older clients clear a stale
-// build on their next poll. Do not retain arbitrary request header values.
+// Both paths have already authenticated the node. A client that sends no build
+// clears the previous one. Do not retain arbitrary request header values.
 func recordPoll(ctx context.Context, db interface {
 	ExecContext(context.Context, string, ...any) (sql.Result, error)
 }, r *http.Request) (bool, error) {
@@ -46,10 +43,8 @@ func recordPoll(ctx context.Context, db interface {
 	if len(r.Header.Values(agentproto.AgentRevisionHeader)) != 1 || !agentproto.ValidAgentRevision(revision) {
 		revision = ""
 	}
-	// Only the authenticated /agent/v1 handlers call recordPoll. Historical
-	// protocol timestamps remain available on reads and are never rewritten.
 	result, err := db.ExecContext(ctx, `UPDATE node_agents SET last_seen=statement_timestamp(),
-  reported_version=NULLIF($3,''),reported_revision=NULLIF($4,''),poll_protocol='agent-v1',poll_observed_at=statement_timestamp()
+  reported_version=NULLIF($3,''),reported_revision=NULLIF($4,''),poll_observed_at=statement_timestamp()
  WHERE id=$1 AND token_hash=$2 AND disabled_at IS NULL`, id, hash, version, revision)
 	if err != nil {
 		return false, err
@@ -65,10 +60,10 @@ func (s *Service) agentRuntimeReport(w http.ResponseWriter, r *http.Request) {
 	}
 	out := AgentRuntimeReport{EnvID: r.PathValue("project"), NodeID: r.PathValue("node")}
 	var disabled, fresh bool
-	err := s.DB.QueryRowContext(r.Context(), `SELECT coalesce(reported_version,''),coalesce(reported_revision,''),coalesce(poll_protocol,''),
- poll_observed_at,last_legacy_poll_at,disabled_at IS NOT NULL OR retired_at IS NOT NULL OR token_hash='',
+	err := s.DB.QueryRowContext(r.Context(), `SELECT coalesce(reported_version,''),coalesce(reported_revision,''),
+ poll_observed_at,disabled_at IS NOT NULL OR retired_at IS NOT NULL OR token_hash='',
  coalesce(poll_observed_at>statement_timestamp()-`+agentproto.OnlineWindowSQL+` AND last_seen>=poll_observed_at,false)
- FROM node_agents WHERE project_id=$1 AND id=$2`, out.EnvID, out.NodeID).Scan(&out.Version, &out.Revision, &out.Protocol, &out.ObservedAt, &out.LastLegacyPollAt, &disabled, &fresh)
+ FROM node_agents WHERE project_id=$1 AND id=$2`, out.EnvID, out.NodeID).Scan(&out.Version, &out.Revision, &out.ObservedAt, &disabled, &fresh)
 	if errors.Is(err, sql.ErrNoRows) {
 		httpx.Fail(w, 404, "当前环境未登记此节点")
 		return

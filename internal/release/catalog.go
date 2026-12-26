@@ -161,7 +161,7 @@ type ReleaseConfigUpdateRequest struct {
 
 func (s *Service) RegisterCatalog(mux *http.ServeMux) {
 	const base = "/environments/{project}"
-	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: base + "/nodes/{node}/runtime", Permission: perm.PermNodeAgentRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "nodes", OperationID: "getNodeRuntimeReport", Summary: "查询节点最近轮询的构建标识和协议，缺报或失效显示未知", Response: AgentRuntimeReport{}}, s.agentRuntimeReport)
+	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: base + "/nodes/{node}/runtime", Permission: perm.PermNodeAgentRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "nodes", OperationID: "getNodeRuntimeReport", Summary: "查询节点最近轮询的构建标识，缺报或失效显示未知", Response: AgentRuntimeReport{}}, s.agentRuntimeReport)
 	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: base + "/nodes", Response: CatalogNodeList{}, Permission: perm.PermNodeAgentRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "查询环境执行节点列表"}, s.catalogListNodes)
 	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Method: "POST", Pattern: base + "/nodes", Response: CatalogNodeCredential{}, Permission: perm.PermNodeAgentWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "登记环境执行节点", Request: ReleaseNodeCreateRequest{}}, s.catalogCreateNode)
 	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{NoRequestBody: true, Method: "POST", Pattern: base + "/nodes/{node}/offline", Response: CatalogNode{}, Permission: perm.PermNodeAgentWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "停用环境执行节点"}, s.catalogOfflineNode)
@@ -391,7 +391,7 @@ func (s *Service) catalogRotateNode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	node, err := scanCatalogNode(tx.QueryRowContext(ctx, `UPDATE node_agents SET token_hash=$3,disabled_at=NULL,last_seen=NULL,
- reported_version=NULL,reported_revision=NULL,poll_protocol=NULL,poll_observed_at=NULL
+ reported_version=NULL,reported_revision=NULL,poll_observed_at=NULL
 		WHERE project_id=$1 AND id=$2 RETURNING `+CatalogNodeColumns, projectID, id, hash))
 	if errors.Is(err, sql.ErrNoRows) {
 		httpx.Fail(w, http.StatusNotFound, "节点不存在")

@@ -36,11 +36,6 @@ func TestNoLegacyDBIdentifiersInRuntimeCode(t *testing.T) {
 		"internal/store/rename_migrations.go": true,
 		"internal/app/migrations.go":          true,
 	}
-	exemptFuncs := map[string]bool{
-		"internal/iam/token/tokens.go:MigrateConfigClientKeysToServiceAccountsTx":  true,
-		"internal/delivery/artifact/unified_rules.go:MigrateLegacyArtifactRulesTx": true,
-		"internal/software/unified_artifacts.go:MigrateLegacyArtifactsTx":          true,
-	}
 
 	var violations []string
 	fset := token.NewFileSet()
@@ -72,10 +67,6 @@ func TestNoLegacyDBIdentifiersInRuntimeCode(t *testing.T) {
 			for _, decl := range file.Decls {
 				fn, ok := decl.(*ast.FuncDecl)
 				if !ok || fn.Body == nil {
-					continue
-				}
-				funcKey := relSlash + ":" + fn.Name.Name
-				if exemptFuncs[funcKey] {
 					continue
 				}
 				ast.Inspect(fn.Body, func(n ast.Node) bool {

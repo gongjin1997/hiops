@@ -1532,11 +1532,11 @@ func TestNodeRuntimeReportPostgres(t *testing.T) {
 	path := base + "/" + reg.ID + "/runtime"
 	identityRequest(t, h, "GET", path, nil, nil, 401, nil)
 	identityRequest(t, h, "GET", strings.Replace(path, "/main/", "/"+other+"/", 1), nil, admin, 404, nil)
-	read := func(status, protocol string) release.AgentRuntimeReport {
+	read := func(status string) release.AgentRuntimeReport {
 		t.Helper()
 		var report release.AgentRuntimeReport
 		rec := identityRequest(t, h, "GET", path, nil, admin, 200, &report)
-		if report.EnvID != "main" || report.NodeID != reg.ID || report.Status != status || report.Protocol != protocol || strings.Contains(rec.Body.String(), reg.Token) {
+		if report.EnvID != "main" || report.NodeID != reg.ID || report.Status != status || strings.Contains(rec.Body.String(), reg.Token) {
 			t.Fatal("invalid runtime projection", report)
 		}
 		if status != "reported" && (report.Revision != "" || report.Version != "") {
@@ -1544,7 +1544,7 @@ func TestNodeRuntimeReportPostgres(t *testing.T) {
 		}
 		return report
 	}
-	if read("unknown", "").ObservedAt != nil {
+	if read("unknown").ObservedAt != nil {
 		t.Fatal("registration alone established a build")
 	}
 	ts := httptest.NewServer(h)
@@ -1557,8 +1557,8 @@ func TestNodeRuntimeReportPostgres(t *testing.T) {
 	if work, err := c.Claim(t.Context()); err != nil || work != nil {
 		t.Fatal(work, err)
 	}
-	first := read("reported", "agent-v1")
-	if first.ObservedAt == nil || first.LastLegacyPollAt != nil || first.Revision != revision || first.Version != "1.2.3" {
+	first := read("reported")
+	if first.ObservedAt == nil || first.Revision != revision || first.Version != "1.2.3" {
 		t.Fatal(first)
 	}
 	var listed release.CatalogNodeList
@@ -1571,7 +1571,7 @@ func TestNodeRuntimeReportPostgres(t *testing.T) {
 	if err := c.Heartbeat(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	second := read("reported", "agent-v1")
+	second := read("reported")
 	if second.Revision != revision+"-dirty" || second.Version != "" || !second.ObservedAt.After(*first.ObservedAt) {
 		t.Fatal(second)
 	}
@@ -1590,42 +1590,26 @@ func TestNodeRuntimeReportPostgres(t *testing.T) {
 		}
 	}
 	poll(agentproto.HeartbeatPath, "wrong", "8.9.9", 401)
-	if !read("reported", "agent-v1").ObservedAt.Equal(*second.ObservedAt) {
+	if !read("reported").ObservedAt.Equal(*second.ObservedAt) {
 		t.Fatal("failed identity changed observation")
 	}
 	if _, err = s.DB.Exec("UPDATE node_agents SET poll_observed_at=now()-interval '3 minutes' WHERE id=$1", reg.ID); err != nil {
 		t.Fatal(err)
 	}
-	read("stale", "agent-v1")
+	read("stale")
 	poll(agentproto.HeartbeatPath, reg.Token, "private-marker", 204)
-	read("unknown", "agent-v1")
-	// Historical evidence survives retirement. A rejected legacy poll cannot
-	// create or change any node observation.
-	before404 := read("unknown", "agent-v1")
-	rejected := read("unknown", "agent-v1")
-	if rejected.LastLegacyPollAt != nil || !rejected.ObservedAt.Equal(*before404.ObservedAt) {
-		t.Fatal("retired path recorded a poll")
-	}
-	if _, err = s.DB.Exec("UPDATE node_agents SET last_legacy_poll_at=now()-interval '1 day' WHERE id=$1", reg.ID); err != nil {
-		t.Fatal(err)
-	}
-	legacy := read("unknown", "agent-v1")
-	if legacy.LastLegacyPollAt == nil {
-		t.Fatal("previous observation missing")
-	}
+	read("unknown")
 	if err := c.Heartbeat(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if !read("reported", "agent-v1").LastLegacyPollAt.Equal(*legacy.LastLegacyPollAt) {
-		t.Fatal("legacy evidence lost")
-	}
+	read("reported")
 	poll(agentproto.ReleaseClaimPath, reg.Token, "", 200)
-	read("unknown", "agent-v1")
+	read("unknown")
 	if _, err = s.DB.Exec("UPDATE node_agents SET disabled_at=now() WHERE id=$1", reg.ID); err != nil {
 		t.Fatal(err)
 	}
 	poll(agentproto.HeartbeatPath, reg.Token, "2.0.0", 401)
-	read("disabled", "agent-v1")
+	read("disabled")
 }
 
 func TestAgentReportUpgradeFrom196Postgres(t *testing.T) {
