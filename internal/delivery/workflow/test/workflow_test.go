@@ -1704,7 +1704,7 @@ func TestP604ProjectPlanReportLedgerInventoryLinkagePostgres(t *testing.T) {
 		"product":   "p604-link-prod",
 		"versionId": ver.ID,
 		"bindings": []map[string]any{{
-			"serviceName": "orders-api", "targetEnvironment": "host", "hosts": []string{nodeName}, "replicas": 1,
+			"serviceName": "orders-api", "targetEnvironment": h.Agents[0].Environment, "hosts": []string{nodeName}, "replicas": 1,
 		}},
 		"parameters": []map[string]any{{
 			"key": "APP_REGION", "scope": "environment", "value": "ap-northeast",

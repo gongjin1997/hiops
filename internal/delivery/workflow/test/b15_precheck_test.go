@@ -474,7 +474,7 @@ func TestTerminalProjectStepTreeFrozenAfterPrecheckExpiryPostgres(t *testing.T) 
 	base := "/api/v1/environments/" + h.EnvID
 	h.API(http.MethodPut, base+"/site/plan", map[string]any{
 		"product": "term-freeze-prod", "versionId": pv.ID,
-		"bindings":   []map[string]any{{"serviceName": "cache-node", "targetEnvironment": "host", "hosts": []string{nodeName}, "replicas": 1}},
+		"bindings":   []map[string]any{{"serviceName": "cache-node", "targetEnvironment": h.Agents[0].Environment, "hosts": []string{nodeName}, "replicas": 1}},
 		"parameters": []map[string]any{{"key": "CLUSTER_REGION", "scope": "environment", "value": "cn-east"}},
 	}, http.StatusOK, nil)
 
