@@ -224,8 +224,9 @@ func TestInspectionFilePostgres(t *testing.T) {
 	f := newFixture(t)
 	f.seed()
 	f.exec(f.db, `UPDATE node_agents SET last_seen=now()-interval '3 min' WHERE id='node-006'`)
-	p := f.call("候选", obj{"mode": "candidates", "limit": 7}, 200)
-	req := obj{"mode": "check", "targets": selections(p, 7), "file": obj{"path": "/etc/app/a.conf", "sha256": "sha256:" + strings.Repeat("A", 64)}}
+	f.exec(f.db, `UPDATE node_agents SET token_hash='' WHERE id='node-008'`)
+	p := f.call("候选", obj{"mode": "candidates", "limit": 8}, 200)
+	req := obj{"mode": "check", "targets": selections(p, 8), "file": obj{"path": "/etc/app/a.conf", "sha256": "sha256:" + strings.Repeat("A", 64)}}
 	for _, bad := range []obj{file("a.conf"), file("/etc/../a.conf"), {"path": "/etc/a.conf", "sha256": digest}, {"path": "/etc/a.conf", "sha256": "sha256:1234"}} {
 		f.call("文件参数", obj{"mode": "check", "targets": selections(p, 1), "file": bad}, 422)
 	}
@@ -243,6 +244,7 @@ func TestInspectionFilePostgres(t *testing.T) {
 		{"ok", "unchecked", "节点没有给出核对结论，请复查"},
 		{"timeout", "unchecked", ""},
 		{"ok", "unchecked", "节点没有在时限内完成核对，请稍后复查"},
+		{"unregistered", "unchecked", ""},
 	} {
 		if v := got.Items[j]; [3]string{v.Status, v.FileStatus, v.Reason} != want {
 			t.Fatalf("第 %d 台：%+v，要 %v", j+1, v, want)

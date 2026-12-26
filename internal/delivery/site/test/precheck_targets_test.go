@@ -138,6 +138,13 @@ func TestPrecheckMaintenanceWarningPostgres(t *testing.T) {
 		t.Fatal("stored precheck lost its maintenance warning")
 	}
 	h.StopAgent(target)
+	if _, err := h.DB.ExecContext(ctx, "UPDATE node_agents SET last_seen=now()+interval '5 minutes' WHERE id=$1", target.NodeID); err != nil {
+		t.Fatal(err)
+	}
+	future := check()
+	if future.GateSatisfied || !hasFailedNode(future, target.Name) {
+		t.Fatal("a future timestamp is not a heartbeat")
+	}
 	if _, err := h.DB.ExecContext(ctx, "UPDATE node_agents SET last_seen=now()-interval '1 hour' WHERE id=$1", target.NodeID); err != nil {
 		t.Fatal(err)
 	}

@@ -5,7 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 
-	"hiops/internal/agentproto"
+	"hiops/internal/cmdb/hostref"
 	"hiops/internal/store"
 )
 
@@ -29,8 +29,8 @@ func (s *Service) sampleOnlineNodes(ctx context.Context) error {
  )
  INSERT INTO observe_node_minute_stats(project_id,minute,online,nodes)
  SELECT p.id,date_trunc('minute',now()),
- count(n.id) FILTER (WHERE n.disabled_at IS NULL AND n.last_seen>=now()-`+agentproto.OnlineWindowSQL+`), count(n.id)
- FROM env_environments p JOIN node_agents n ON n.project_id=p.id AND n.retired_at IS NULL
+ count(n.id) FILTER (WHERE `+hostref.AgentResponding("n")+`), count(n.id)
+ FROM env_environments p JOIN node_agents n ON n.project_id=p.id AND NOT `+hostref.NodeRetired("n")+`
  WHERE p.deleted_at IS NULL GROUP BY p.id
  ON CONFLICT(project_id,minute) DO UPDATE SET online=EXCLUDED.online,nodes=EXCLUDED.nodes`)
 	return err

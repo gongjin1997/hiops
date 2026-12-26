@@ -371,7 +371,7 @@ func (s *Service) RunProjectPrecheck(ctx context.Context, envID, versionID, proj
 		addItem("planning_hosts", "", "", "部署规划主机检查", PrecheckFailed, "尚未为该产品的任何主机服务规划目标主机", nil)
 	}
 
-	targets.check(now, addItem)
+	targets.check(addItem)
 
 	// 4. Database connectivity check: probe manifest-declared connections (B15 #3),
 	// with legacy DB_JDBC_URL/DB_USERNAME/DB_PASSWORD compatibility and warning when undeclared.

@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"net/http"
 	"strings"
-	"time"
 
 	"github.com/lib/pq"
 
@@ -106,8 +105,8 @@ func (i inspection) nodesOf(ctx context.Context, hosts []*host) error {
 		assets, nodes = append(assets, h.Asset), append(nodes, h.Node)
 	}
 	// 在线与否按读到心跳那一刻的数据库时间算，不按巡检开始时间。
-	rows, err := i.ControlDB.QueryContext(ctx, `SELECT statement_timestamp(),a.asset,a.node,n.id,n.host_asset_id,n.last_seen,n.disabled_at,
- n.retired_at IS NOT NULL OR EXISTS(SELECT 1 FROM cmdb_inventory_assets x WHERE x.project_id=$1 AND x.node_id=n.id AND x.retired_at IS NOT NULL)
+	rows, err := i.ControlDB.QueryContext(ctx, `SELECT a.asset,a.node,n.id,n.host_asset_id,n.disabled_at IS NOT NULL,
+ n.token_hash<>'',`+hostref.NodeRetired("n")+`,`+hostref.AgentResponding("n")+`
  FROM unnest($2::text[],$3::text[]) a(asset,node)
  JOIN node_agents n ON n.project_id=$1 AND ((a.node<>'' AND n.id=a.node) OR n.host_asset_id=a.asset)`, i.env, pq.Array(assets), pq.Array(nodes))
 	if err != nil {
@@ -121,17 +120,18 @@ func (i inspection) nodesOf(ctx context.Context, hosts []*host) error {
 	found := map[string]node{}
 	for rows.Next() {
 		var asset, wanted, id, linked string
-		var observed time.Time
-		var seen, disabled sql.NullTime
-		var retired bool
-		if err = rows.Scan(&observed, &asset, &wanted, &id, &linked, &seen, &disabled, &retired); err != nil {
+		var disabled, registered, retired, responding bool
+		if err = rows.Scan(&asset, &wanted, &id, &linked, &disabled, &registered, &retired, &responding); err != nil {
 			return err
 		}
 		_, duplicate := found[asset]
 		n := node{id: id, status: "timeout", conflict: duplicate || wanted != "" && wanted != id || linked != "" && asset != linked || retired}
-		if disabled.Valid {
+		switch {
+		case disabled:
 			n.status = "disabled"
-		} else if recent(observed, seen) {
+		case !registered:
+			n.status = "unregistered"
+		case responding:
 			n.status = "ok"
 		}
 		found[asset] = n

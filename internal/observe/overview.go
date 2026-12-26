@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"hiops/internal/agentproto"
+	"hiops/internal/cmdb/hostref"
 	"hiops/internal/environment"
 	"hiops/internal/httpx"
 	"hiops/internal/store"
@@ -75,8 +75,8 @@ func (s *Service) ProjectOverview(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback()
 	var online, nodes, configs, artifacts int64
-	e = tx.QueryRowContext(ctx, `SELECT
- (SELECT count(*) FROM node_agents WHERE project_id=$1 AND disabled_at IS NULL AND retired_at IS NULL AND last_seen>=now()-`+agentproto.OnlineWindowSQL+`),(SELECT count(*) FROM node_agents WHERE project_id=$1 AND retired_at IS NULL)`, p).Scan(&online, &nodes)
+	e = tx.QueryRowContext(ctx, `SELECT count(*) FILTER (WHERE `+hostref.AgentResponding("n")+`),count(*)
+ FROM node_agents n WHERE n.project_id=$1 AND NOT `+hostref.NodeRetired("n"), p).Scan(&online, &nodes)
 	if e != nil {
 		httpx.InternalError(w, e)
 		return

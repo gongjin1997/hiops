@@ -32,7 +32,7 @@ var nodeInstallationQuery = `WITH history AS (
  GROUP BY t.node_id,r.environment
 )
 SELECT n.id,n.project_id,n.name,n.environment,n.address,n.last_seen,n.disabled_at,coalesce(n.reported_version,''),
- ` + hostref.NodeRetired("n") + `,n.token_hash='',
+ ` + hostref.AgentResponding("n") + `,` + hostref.NodeRetired("n") + `,n.token_hash='',
  i.node_id IS NOT NULL OR h.node_id IS NOT NULL,
  coalesce(r.id,''),coalesce(t.id,''),coalesce(r.operation,''),
  coalesce(r.artifact_id,''),coalesce(r.artifact_name,''),coalesce(r.artifact_version,''),
@@ -58,8 +58,8 @@ func readCatalogNodes(ctx context.Context, tx *sql.Tx, project, application, tar
 	var rows *sql.Rows
 	var err error
 	if application == "" {
-		rows, err = tx.QueryContext(ctx, `SELECT `+CatalogNodeColumns+`,`+hostref.NodeRetired("n")+`,n.token_hash='' FROM node_agents n
- WHERE n.project_id=$1 AND ($2='' OR n.environment=$2) ORDER BY n.environment,n.name,n.id`, project, target)
+		rows, err = tx.QueryContext(ctx, `SELECT `+catalogNodeColumns+`,`+hostref.NodeRetired("node_agents")+`,token_hash='' FROM node_agents
+ WHERE project_id=$1 AND ($2='' OR environment=$2) ORDER BY environment,name,id`, project, target)
 	} else {
 		rows, err = tx.QueryContext(ctx, nodeInstallationQuery, project, application, target)
 	}
@@ -82,6 +82,9 @@ func readCatalogNodes(ctx context.Context, tx *sql.Tx, project, application, tar
 			return nil, err
 		}
 		st.disabled = n.DisabledAt != nil
+		if st.retired {
+			n.Status = "offline"
+		}
 		n.ReleaseBlockedReason = st.unavailable()
 		if application != "" {
 			n.Installation = x.evidence(application, n.ReleaseBlockedReason != "", recorded)

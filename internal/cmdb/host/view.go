@@ -7,8 +7,8 @@ import (
 	"net/http"
 	"strings"
 
-	"hiops/internal/agentproto"
 	"hiops/internal/cmdb/catalog"
+	"hiops/internal/cmdb/hostref"
 	"hiops/internal/cmdb/topology"
 	"hiops/internal/httpx"
 )
@@ -108,9 +108,8 @@ func loadFacts(ctx context.Context, q catalog.Reader, env, app string) (f facts,
 func loadNodes(ctx context.Context, q catalog.Reader, env string) (nodeIndex, error) {
 	index := nodeIndex{byID: map[string]liveNode{}, byAsset: map[string]liveNode{}, byNameIP: map[[2]string]liveNode{}}
 	rows, err := q.QueryContext(ctx, `SELECT id,name,coalesce(address,''),environment,coalesce(host_asset_id,''),
- coalesce(disabled_at IS NULL AND retired_at IS NULL AND last_seen >= statement_timestamp() - `+agentproto.OnlineWindowSQL+`,false),
- disabled_at IS NOT NULL,retired_at IS NOT NULL
- FROM node_agents WHERE project_id=$1 ORDER BY (retired_at IS NULL),(disabled_at IS NULL),id`, env)
+ `+hostref.AgentResponding("n")+`,disabled_at IS NOT NULL,`+hostref.NodeRetired("n")+` AS retired
+ FROM node_agents n WHERE project_id=$1 ORDER BY retired DESC,(disabled_at IS NULL),id`, env)
 	if err != nil {
 		return index, err
 	}
@@ -121,6 +120,7 @@ func loadNodes(ctx context.Context, q catalog.Reader, env string) (nodeIndex, er
 		if err = rows.Scan(&node.id, &name, &address, &node.env, &asset, &node.online, &node.disabled, &node.retired); err != nil {
 			return index, err
 		}
+		node.online = node.online && !node.retired
 		index.byID[node.id] = node
 		if asset != "" {
 			index.byAsset[asset] = node

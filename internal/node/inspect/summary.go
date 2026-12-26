@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"time"
 
-	"hiops/internal/agentproto"
+	"hiops/internal/cmdb/hostref"
 	"hiops/internal/httpx"
 	"hiops/internal/store"
 )
@@ -33,14 +33,13 @@ func (i inspection) summary(ctx context.Context, out map[string]any) error {
 	}
 	defer tx.Rollback()
 	var total, online, active int
-	var observed time.Time
-	if err = tx.QueryRowContext(ctx, `SELECT statement_timestamp(), count(*),count(*) FILTER (WHERE disabled_at IS NULL AND retired_at IS NULL
- AND last_seen BETWEEN statement_timestamp() - `+agentproto.OnlineWindowSQL+` AND statement_timestamp())
- FROM node_agents WHERE project_id=$1`, i.env).Scan(&observed, &total, &online); err != nil {
+	if err = tx.QueryRowContext(ctx, `SELECT count(*),count(*) FILTER (WHERE `+hostref.NodeOnline("n")+`)
+ FROM node_agents n WHERE project_id=$1`, i.env).Scan(&total, &online); err != nil {
 		return err
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT id,name,coalesce(address,''),coalesce(environment,''),last_seen,disabled_at,retired_at
- FROM node_agents WHERE project_id=$1 AND ($3='' OR (name,id)>($2,$3)) ORDER BY name,id LIMIT $4`, i.env, c.Name, c.Node, summaryPage+1)
+	rows, err := tx.QueryContext(ctx, `SELECT id,name,coalesce(address,''),coalesce(environment,''),last_seen,
+ disabled_at IS NOT NULL,token_hash<>'',`+hostref.NodeRetired("n")+`,`+hostref.AgentResponding("n")+`
+ FROM node_agents n WHERE project_id=$1 AND ($3='' OR (name,id)>($2,$3)) ORDER BY name,id LIMIT $4`, i.env, c.Name, c.Node, summaryPage+1)
 	if err != nil {
 		return err
 	}
@@ -52,17 +51,20 @@ func (i inspection) summary(ctx context.Context, out map[string]any) error {
 			break
 		}
 		var addr, env string
-		var seen, disabled, retired sql.NullTime
-		if err = rows.Scan(&c.Node, &c.Name, &addr, &env, &seen, &disabled, &retired); err != nil {
+		var seen sql.NullTime
+		var disabled, registered, retired, responding bool
+		if err = rows.Scan(&c.Node, &c.Name, &addr, &env, &seen, &disabled, &registered, &retired, &responding); err != nil {
 			return err
 		}
 		status, detail := "offline", "心跳超时或未上报"
 		switch {
-		case retired.Valid:
+		case retired:
 			status, detail = "retired", "节点已退服"
-		case disabled.Valid:
+		case disabled:
 			status, detail = "disabled", "节点已停用"
-		case recent(observed, seen):
+		case !registered:
+			detail = "节点尚未完成接入"
+		case responding:
 			status, detail = "online", fmt.Sprintf("hiops-agent 心跳正常（%s）", seen.Time.UTC().Format(time.RFC3339))
 			active++
 		}
@@ -77,8 +79,4 @@ func (i inspection) summary(ctx context.Context, out map[string]any) error {
 	out["nodeTotal"], out["onlineTotal"] = total, online
 	out["totalNodes"], out["onlineNodes"], out["nodeFindings"] = len(nodes), active, nodes
 	return tx.Commit()
-}
-
-func recent(now time.Time, seen sql.NullTime) bool {
-	return seen.Valid && !seen.Time.After(now) && now.Sub(seen.Time) <= agentproto.OnlineWindow
 }

@@ -179,16 +179,17 @@ func (s *Service) RegisterCatalog(mux *http.ServeMux) {
 	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: base + "/artifacts/{artifact}/download", Permission: perm.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "下载发布软件制品"}, s.catalogDownloadArtifact)
 }
 
-const CatalogNodeColumns = "id, project_id, name, environment, address, last_seen, disabled_at, coalesce(reported_version,'')"
+var catalogNodeColumns = "id, project_id, name, environment, address, last_seen, disabled_at, coalesce(reported_version,'')," + hostref.AgentResponding("node_agents")
 
 func scanCatalogNode(row CatalogScanner, extra ...any) (CatalogNode, error) {
 	var n CatalogNode
-	cols := []any{&n.ID, &n.ProjectID, &n.Name, &n.Environment, &n.Address, &n.LastSeen, &n.DisabledAt, &n.AgentVersion}
+	var responding bool
+	cols := []any{&n.ID, &n.ProjectID, &n.Name, &n.Environment, &n.Address, &n.LastSeen, &n.DisabledAt, &n.AgentVersion, &responding}
 	err := row.Scan(append(cols, extra...)...)
 	switch {
 	case n.DisabledAt != nil:
 		n.Status = "offline"
-	case n.LastSeen != nil && time.Since(*n.LastSeen) < agentproto.OnlineWindow:
+	case responding:
 		n.Status = "online"
 	case n.LastSeen != nil:
 		n.Status = "offline"
@@ -308,7 +309,7 @@ func (s *Service) catalogCreateNode(w http.ResponseWriter, r *http.Request) {
 	}
 	node, err := scanCatalogNode(tx.QueryRowContext(ctx, `INSERT INTO node_agents
 		(id,project_id,name,environment,address,token_hash)
-		VALUES ($1,$2,$3,$4,$5,$6) RETURNING `+CatalogNodeColumns, store.UID(), projectID, input.Name, input.Environment, input.Address, hash))
+		VALUES ($1,$2,$3,$4,$5,$6) RETURNING `+catalogNodeColumns, store.UID(), projectID, input.Name, input.Environment, input.Address, hash))
 	if CatalogConflict(err) {
 		httpx.Fail(w, http.StatusConflict, "此环境已有同名节点")
 		return
@@ -366,7 +367,7 @@ func (s *Service) catalogOfflineNode(w http.ResponseWriter, r *http.Request) {
 	}
 	node, err := scanCatalogNode(tx.QueryRowContext(ctx, `UPDATE node_agents
 		SET disabled_at=COALESCE(disabled_at,now())
-		WHERE project_id=$1 AND id=$2 RETURNING `+CatalogNodeColumns, projectID, id))
+		WHERE project_id=$1 AND id=$2 RETURNING `+catalogNodeColumns, projectID, id))
 	if errors.Is(err, sql.ErrNoRows) {
 		httpx.Fail(w, http.StatusNotFound, "节点不存在")
 		return
@@ -401,7 +402,7 @@ func (s *Service) catalogRotateNode(w http.ResponseWriter, r *http.Request) {
 	}
 	node, err := scanCatalogNode(tx.QueryRowContext(ctx, `UPDATE node_agents SET token_hash=$3,disabled_at=NULL,last_seen=NULL,
  reported_version=NULL,reported_revision=NULL,poll_observed_at=NULL
-		WHERE project_id=$1 AND id=$2 RETURNING `+CatalogNodeColumns, projectID, id, hash))
+		WHERE project_id=$1 AND id=$2 RETURNING `+catalogNodeColumns, projectID, id, hash))
 	if errors.Is(err, sql.ErrNoRows) {
 		httpx.Fail(w, http.StatusNotFound, "节点不存在")
 		return

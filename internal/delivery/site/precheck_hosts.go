@@ -7,9 +7,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
-	"time"
 
-	"hiops/internal/agentproto"
 	"hiops/internal/cmdb/hostref"
 
 	"github.com/lib/pq"
@@ -18,7 +16,7 @@ import (
 type precheckNode struct {
 	id, address, environment      string
 	disabled, retired, registered bool
-	seen                          sql.NullTime
+	responding                    bool
 }
 
 // A host name is unique within a deployment target, not across the project.
@@ -60,7 +58,7 @@ func (s *Service) readPrecheckHosts(ctx context.Context, envID string, bindings 
 		query = tx.QueryContext
 	}
 	rows, err := query(ctx, `SELECT n.name,n.id,coalesce(n.address,''),coalesce(n.environment,''),
- n.disabled_at IS NOT NULL,`+hostref.NodeRetired("n")+`,coalesce(n.token_hash,'')<>'',n.last_seen
+ n.disabled_at IS NOT NULL,`+hostref.NodeRetired("n")+`,coalesce(n.token_hash,'')<>'',`+hostref.AgentResponding("n")+`
  FROM node_agents n WHERE n.project_id=$1 AND n.name=ANY($2) ORDER BY n.name,n.id`, envID, pq.Array(h.names))
 	if err != nil {
 		return h, err
@@ -70,7 +68,7 @@ func (s *Service) readPrecheckHosts(ctx context.Context, envID string, bindings 
 	for rows.Next() {
 		var name string
 		var n precheckNode
-		if err = rows.Scan(&name, &n.id, &n.address, &n.environment, &n.disabled, &n.retired, &n.registered, &n.seen); err != nil {
+		if err = rows.Scan(&name, &n.id, &n.address, &n.environment, &n.disabled, &n.retired, &n.registered, &n.responding); err != nil {
 			return h, err
 		}
 		h.nodes[name] = append(h.nodes[name], n)
@@ -92,7 +90,7 @@ func (s *Service) readPrecheckHosts(ctx context.Context, envID string, bindings 
 	return h, nil
 }
 
-func (h precheckHosts) check(now time.Time, addItem func(category, host, service, name, status, message string, details any)) {
+func (h precheckHosts) check(addItem func(category, host, service, name, status, message string, details any)) {
 	for _, host := range h.names {
 		services := h.services[host]
 		label := strings.Join(services, ",")
@@ -130,7 +128,7 @@ func (h precheckHosts) check(now time.Time, addItem func(category, host, service
 			addItem("node_maintenance", host, label, "主机维护状态", PrecheckWarning,
 				fmt.Sprintf("主机 %s 正在维护，请核对维护安排。这条提醒不阻止部署。", host), map[string]any{"nodeId": node.id})
 		}
-		if !node.seen.Valid || now.Sub(node.seen.Time) > agentproto.OnlineWindow {
+		if !node.responding {
 			addItem("node_online", host, label, "主机接入与在线检查", PrecheckFailed, fmt.Sprintf("主机 %s 节点当前离线或心跳超时", host), nil)
 		} else {
 			addItem("node_online", host, label, "主机接入与在线检查", PrecheckPassed,
