@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"hiops/internal/execution"
+	"hiops/internal/scheduler"
 )
 
 func TestRunTerminalCallbackSnapshotPostgres(t *testing.T) {
@@ -275,5 +276,42 @@ func TestAdvanceBatchConcurrentPostgres(t *testing.T) {
 		if err := s.DB.QueryRowContext(ctx, `SELECT count(*) FROM exec_attempts WHERE run_id=$1`, run.ID).Scan(&attempts); err != nil || attempts != 1 {
 			t.Fatalf("attempts=%d err=%v", attempts, err)
 		}
+	}
+}
+
+// The first 128 environments already have active poll tasks. They must not
+// starve the following ones or cost two extra round trips per environment.
+func TestExecutionPollerBacklogPostgres(t *testing.T) {
+	s, count := countedExecution(t)
+	retrySQL(t, s, scheduler.Schema+`
+ INSERT INTO exec_runs(id,env_id,kind)
+ SELECT 'run-'||i,'busy-'||i,'template' FROM generate_series(1,128) AS i;
+ INSERT INTO scheduler_tasks(kind,env,dedupe_key,state)
+ SELECT 'execution.advance',env_id,'poll:'||env_id,'reconcile' FROM exec_runs;`)
+	ready := dueProbe(t, s, "first", "z-ready", 1)
+	also := dueProbe(t, s, "second", "z-ready", 1)
+	later := dueProbe(t, s, "later", "z-later", -60)
+	runner := scheduler.NewRunner(s.DB, "poller-test")
+	if err := s.RegisterScheduledTasks(runner); err != nil {
+		t.Fatal(err)
+	}
+	count.calls.Store(0)
+	processed, err := runner.ProcessKindOnceForTest(t.Context(), execution.KindExecutionAdvance)
+	calls := count.calls.Load()
+	t.Logf("128 existing active environments + one ready: processed=%t driver calls=%d", processed, calls)
+	if err != nil || !processed || calls > 72 {
+		t.Fatalf("ready environment missed or excessive lookups: processed=%t calls=%d err=%v", processed, calls, err)
+	}
+	checkScheduled(t, s, ready, execution.StatusSucceeded)
+	checkScheduled(t, s, also, execution.StatusSucceeded)
+	checkScheduled(t, s, later, execution.StatusPending)
+	count.calls.Store(0)
+	if again, err := runner.ProcessKindOnceForTest(t.Context(), execution.KindExecutionAdvance); err != nil || again || count.calls.Load() > 8 {
+		t.Fatalf("idle repeat processed=%v calls=%d err=%v", again, count.calls.Load(), err)
+	}
+	var all, active, finished int
+	if err := s.DB.QueryRowContext(t.Context(), `SELECT count(*),count(*) FILTER(WHERE state='reconcile'),
+   count(*) FILTER(WHERE env='z-ready' AND state='done' AND dedupe_key='poll:z-ready' AND kind='execution.advance') FROM scheduler_tasks`).Scan(&all, &active, &finished); err != nil || all != 129 || active != 128 || finished != 1 {
+		t.Fatalf("tasks=%d active=%d finished=%d err=%v", all, active, finished, err)
 	}
 }

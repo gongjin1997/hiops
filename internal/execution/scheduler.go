@@ -30,31 +30,8 @@ func (s *Service) RegisterScheduledTasks(r *scheduler.Runner) error {
 		Name:         KindExecutionAdvance,
 		PollInterval: cfg.PollInterval,
 		Lease:        30 * time.Second,
-		ListEnvs: func(ctx context.Context) []string {
-			rows, err := s.DB.QueryContext(ctx, `SELECT DISTINCT env_id FROM exec_runs
- WHERE status IN ('pending','running','unconfirmed') AND due <= statement_timestamp()
- ORDER BY env_id LIMIT 128`)
-			if err != nil {
-				return nil
-			}
-			defer rows.Close()
-			var envs []string
-			for rows.Next() {
-				var e string
-				if err := rows.Scan(&e); err == nil && e != "" {
-					envs = append(envs, e)
-				}
-			}
-			if err := rows.Err(); err != nil {
-				return nil
-			}
-			return envs
-		},
-		HasWork: func(ctx context.Context, envID string) bool {
-			return scheduler.QueryExists(ctx, s.DB,
-				`SELECT 1 FROM exec_runs WHERE env_id=$1 AND status IN ('pending','running','unconfirmed') AND due <= statement_timestamp()`,
-				envID)
-		},
+		ReadyQuery: `SELECT env_id FROM exec_runs
+ WHERE status IN ('pending','running','unconfirmed') AND due <= statement_timestamp()`,
 		Run: func(ctx context.Context, envID string) (bool, error) {
 			n, err := s.AdvanceWithBurst(ctx, envID)
 			return n > 0, err

@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lib/pq"
+
 	"hiops/internal/scheduler"
 	"hiops/internal/testkit"
 )
@@ -609,5 +611,83 @@ func TestNextIdleWaitBacksOffOnlyWithNotices(t *testing.T) {
 	slow := 15 * time.Minute
 	if got := scheduler.NextIdleWait(slow, slow, true); got != slow {
 		t.Fatalf("kinds slower than the cap keep their interval, got %v", got)
+	}
+}
+
+func TestEnvPollerReadyQueryPostgres(t *testing.T) {
+	dsn := testkit.PostgresDSN(t)
+	db, err := sql.Open("postgres", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	const kind = "test.batch.ready"
+	if _, err := db.ExecContext(ctx, scheduler.Schema+`
+  ALTER TABLE scheduler_tasks ADD CHECK(env<>'reject');
+  INSERT INTO scheduler_tasks(kind,env,dedupe_key,state,run_after,lease_until)
+   SELECT 'test.batch.ready',s,'poll:'||s,s,now()+interval '1 day',now()+interval '1 day'
+   FROM unnest(ARRAY['queued','running','reconcile']) s`); err != nil {
+		t.Fatal(err)
+	}
+	r := scheduler.NewRunner(db, "batch")
+	var seen []string
+	cfg := scheduler.EnvPollerConfig{Name: kind, ReadyQuery: "SELECT env FROM ready_work", Run: func(_ context.Context, env string) (bool, error) {
+		seen = append(seen, env)
+		return false, nil
+	}}
+	if err := scheduler.RegisterEnvPoller(r, cfg); err != nil {
+		t.Fatal(err)
+	}
+	cfg.ListEnvs = func(context.Context) []string { return []string{"second-source"} }
+	if err := scheduler.RegisterEnvPoller(scheduler.NewRunner(db, "invalid"), cfg); err == nil {
+		t.Fatal("accepted ambiguous poll sources")
+	}
+	if _, err = r.ProcessKindOnceForTest(ctx, kind); err == nil {
+		t.Fatal("source read failure ignored")
+	}
+	if _, err = db.ExecContext(ctx, `CREATE TABLE ready_work(env text);
+ INSERT INTO ready_work VALUES ('queued'),('running'),('reconcile'),('live'),(' live '),('live'),(''),(' '),(NULL),('reject')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = r.ProcessKindOnceForTest(ctx, kind); err == nil {
+		t.Fatal("poll batch failure ignored")
+	}
+	var count int
+	if err = db.QueryRowContext(ctx, "SELECT count(*) FROM scheduler_tasks").Scan(&count); err != nil || count != 3 {
+		t.Fatalf("partial batch count=%d err=%v", count, err)
+	}
+	if _, err = db.ExecContext(ctx, "DELETE FROM ready_work WHERE env='reject'"); err != nil {
+		t.Fatal(err)
+	}
+	listener := pq.NewListener(dsn, 10*time.Millisecond, time.Second, nil)
+	defer listener.Close()
+	if err = listener.Listen(scheduler.NotifyChannel); err != nil {
+		t.Fatal(err)
+	}
+	processed, err := r.ProcessKindOnceForTest(ctx, kind)
+	if err != nil || !processed || len(seen) != 1 || seen[0] != "live" {
+		t.Fatalf("processed=%v seen=%v err=%v", processed, seen, err)
+	}
+	for {
+		select {
+		case msg := <-listener.Notify:
+			if msg == nil || msg.Extra != kind {
+				continue
+			}
+		case <-ctx.Done():
+			t.Fatal("no wake-up after enqueue")
+		}
+		break
+	}
+	if _, err = db.ExecContext(ctx, "DELETE FROM ready_work WHERE btrim(env)='live'"); err != nil {
+		t.Fatal(err)
+	}
+	if processed, err = r.ProcessKindOnceForTest(ctx, kind); err != nil || processed {
+		t.Fatalf("duplicate active poll: %v err=%v", processed, err)
+	}
+	if err = db.QueryRowContext(ctx, "SELECT count(*) FROM scheduler_tasks").Scan(&count); err != nil || count != 4 {
+		t.Fatalf("tasks=%d err=%v", count, err)
 	}
 }

@@ -3,7 +3,9 @@ package scheduler
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"log"
+	"strings"
 	"time"
 )
 
@@ -16,13 +18,20 @@ type EnvPollerConfig struct {
 	PollInterval time.Duration
 	Lease        time.Duration
 	MaxBurst     int
-	ListEnvs     func(context.Context) []string
-	HasWork      func(ctx context.Context, envID string) bool
-	Run          func(ctx context.Context, envID string) (bool, error)
+	// ReadyQuery is a constant, parameter-free SELECT of environment IDs
+	// in the scheduler database. Use ListEnvs/HasWork for separate stores.
+	ReadyQuery string
+	ListEnvs   func(context.Context) []string
+	HasWork    func(ctx context.Context, envID string) bool
+	Run        func(ctx context.Context, envID string) (bool, error)
 }
 
 // RegisterEnvPoller registers a per-environment polling task kind on r.
 func RegisterEnvPoller(r *Runner, cfg EnvPollerConfig) error {
+	cfg.Name = strings.TrimSpace(cfg.Name)
+	if cfg.ReadyQuery != "" && (cfg.ListEnvs != nil || cfg.HasWork != nil) {
+		return errors.New("环境调度只能设置一种待处理环境来源")
+	}
 	maxBurst := cfg.MaxBurst
 	if maxBurst <= 0 {
 		maxBurst = 16
@@ -36,6 +45,9 @@ func RegisterEnvPoller(r *Runner, cfg EnvPollerConfig) error {
 			Workers:      2,
 		},
 		Produce: func(ctx context.Context, db *sql.DB) error {
+			if cfg.ReadyQuery != "" {
+				return enqueueReadyPolls(ctx, db, cfg.Name, cfg.ReadyQuery)
+			}
 			if cfg.ListEnvs == nil {
 				return nil
 			}
@@ -85,6 +97,28 @@ func RegisterEnvPoller(r *Runner, cfg EnvPollerConfig) error {
 			return nil
 		},
 	})
+}
+
+// enqueueReadyPolls uses one snapshot for discovery and enqueue. Never
+// truncate the environment list before deduplication. Stable insertion
+// order and the active-task unique index handle concurrent producers.
+// Only a successful insert needs a wake-up, delivered on commit.
+func enqueueReadyPolls(ctx context.Context, db *sql.DB, kind, readyQuery string) error {
+	_, err := db.ExecContext(ctx, `WITH ready(env) AS (`+readyQuery+`),
+ candidates AS (SELECT DISTINCT btrim(env) AS env FROM ready WHERE btrim(env)<>''),
+ ins AS (
+ INSERT INTO scheduler_tasks(kind,env,dedupe_key,state,run_after)
+ SELECT $1,c.env,'poll:'||c.env,'queued',statement_timestamp()
+ FROM candidates c
+ WHERE NOT EXISTS (SELECT 1 FROM scheduler_tasks active
+   WHERE active.kind=$1 AND active.env=c.env AND active.dedupe_key='poll:'||c.env
+    AND active.state IN ('queued','running','reconcile'))
+ ORDER BY c.env
+ ON CONFLICT (kind,env,dedupe_key) WHERE dedupe_key IS NOT NULL AND state IN ('queued','running','reconcile')
+ DO NOTHING RETURNING id
+ )
+ SELECT pg_notify('`+NotifyChannel+`',$1::text) FROM ins LIMIT 1`, kind)
+	return err
 }
 
 // PruneOlderDonePolls removes previously completed rows sharing the same

@@ -22,31 +22,8 @@ func (s *Service) RegisterScheduledTasks(r *scheduler.Runner) error {
 		Name:         KindDeliverySync,
 		PollInterval: 5 * time.Second,
 		Lease:        30 * time.Second,
-		ListEnvs: func(ctx context.Context) []string {
-			rows, err := s.DB.QueryContext(ctx, `SELECT DISTINCT env_id FROM delivery_v2_projects
- WHERE status IN ('running','verifying') AND (execution_run_id <> '' OR coalesce(verify_run_id,'') <> '')
- ORDER BY env_id LIMIT 128`)
-			if err != nil {
-				return nil
-			}
-			defer rows.Close()
-			var envs []string
-			for rows.Next() {
-				var e string
-				if err := rows.Scan(&e); err == nil && e != "" {
-					envs = append(envs, e)
-				}
-			}
-			if err := rows.Err(); err != nil {
-				return nil
-			}
-			return envs
-		},
-		HasWork: func(ctx context.Context, envID string) bool {
-			return scheduler.QueryExists(ctx, s.DB,
-				`SELECT 1 FROM delivery_v2_projects WHERE env_id=$1 AND status IN ('running','verifying') AND (execution_run_id <> '' OR coalesce(verify_run_id,'') <> '')`,
-				envID)
-		},
+		ReadyQuery: `SELECT env_id FROM delivery_v2_projects
+ WHERE status IN ('running','verifying') AND (execution_run_id <> '' OR coalesce(verify_run_id,'') <> '')`,
 		Run: func(ctx context.Context, envID string) (bool, error) {
 			return s.SyncActiveProjects(ctx, envID)
 		},
