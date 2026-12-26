@@ -10,41 +10,30 @@ import (
 	"hiops/internal/cmdb/hostref"
 )
 
-// inFlight 是会挡住退役和删除的事。每一条按顺序查，message 后面接“退役”或“删除”。
-// 条件里 $1 是环境编号，$2 主机编号，$3 主机的全部节点，$4 主机名，$5 IP。
-// 环境库里没有的表说明这个环境没用过那项功能，跳过；查不了要报错，不能当成没有。
-var inFlight = []struct{ table, where, message string }{
-	{"approval_resource_requests", `project_id=$1 AND asset_id=ANY($2) AND state IN ('requested','assigned')`, "主机仍有未结或已分配的资源申请，无法"},
-	{"release_tasks", `node_id=ANY($3) AND status IN ('queued','running')`, "主机仍有在途发布任务或节点操作，无法"},
-	{"node_service_operations", `node_id=ANY($3) AND status IN ('queued','leased')`, "主机仍有在途发布任务或节点操作，无法"},
-	{"node_agent_installs", `node_id=ANY($3) AND status IN ('queued','leased')`, "主机仍有在途发布任务或节点操作，无法"},
-	{"ops_basic_targets", `status IN ('queued','running') AND (node_id=ANY($3) OR ($4<>'' AND node_name=$4 AND ($5='' OR address=$5)))`, "主机仍有在途运维作业，无法"},
-}
-
 // busyReason 说明主机现在为什么不能退役或删除，空串表示可以。
 func busyReason(ctx context.Context, tx *sql.Tx, env string, host catalog.Doc, verb string) (string, error) {
+	if exists, err := catalog.TableExists(ctx, tx, "approval_resource_requests"); err != nil {
+		return "", err
+	} else if exists {
+		var busy bool
+		if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM approval_resource_requests
+ WHERE project_id=$1 AND asset_id=ANY($2) AND state IN ('requested','assigned'))`,
+			env, pq.Array(assetIDs(host))).Scan(&busy); err != nil {
+			return "", err
+		}
+		if busy {
+			return "主机仍有未结或已分配的资源申请，无法" + verb, nil
+		}
+	}
 	nodes, err := hostNodes(ctx, tx, env, host)
 	if err != nil {
 		return "", err
 	}
-	for _, check := range inFlight {
-		if exists, err := catalog.TableExists(ctx, tx, check.table); err != nil {
-			return "", err
-		} else if !exists {
-			continue
-		}
-		var busy bool
-		// 每条条件只用到一部分参数，先在 WITH 里写明类型，数据库才肯接受没用到的那些。
-		if err = tx.QueryRowContext(ctx, `WITH typed AS (SELECT $1::text,$2::text[],$3::text[],$4::text,$5::text)
- SELECT EXISTS(SELECT 1 FROM `+check.table+` WHERE `+check.where+`)`,
-			env, pq.Array(assetIDs(host)), pq.Array(nodes), host.Str("host_name"), host.Str("host_innerip")).Scan(&busy); err != nil {
-			return "", err
-		}
-		if busy {
-			return check.message + verb, nil
-		}
+	kind, err := hostref.PendingWork(ctx, tx, env, nodes, host.Str("host_name"), host.Str("host_innerip"))
+	if err != nil || kind == "" {
+		return "", err
 	}
-	return "", nil
+	return "主机仍有在途" + kind + "，无法" + verb, nil
 }
 
 // sameNode 是“这个节点属于这台主机”的条件：主机上记的编号、节点上记的主机，或者名称和地址都对得上。
@@ -59,7 +48,8 @@ func nodeArgs(env string, host catalog.Doc) []any {
 }
 
 func hostNodes(ctx context.Context, tx *sql.Tx, env string, host catalog.Doc) ([]string, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT id FROM node_agents WHERE `+sameNode, nodeArgs(env, host)...)
+	// 派发会持有 FOR SHARE 直到作业入队提交，先等它完成再查占用。
+	rows, err := tx.QueryContext(ctx, `SELECT id FROM node_agents WHERE `+sameNode+` ORDER BY id FOR NO KEY UPDATE`, nodeArgs(env, host)...)
 	if err != nil {
 		return nil, err
 	}

@@ -350,21 +350,16 @@ func reissueEnrollmentNode(ctx context.Context, tx *sql.Tx, binding enrollmentBi
 func ensureEnrollmentNodeIdle(ctx context.Context, tx *sql.Tx, project string, node enrollmentNode) error {
 	var blocked bool
 	err := tx.QueryRowContext(ctx, `SELECT
- EXISTS (SELECT 1 FROM release_tasks WHERE node_id=$1 AND status IN ('queued','running'))
- OR EXISTS (SELECT 1 FROM node_service_operations WHERE node_id=$1 AND status IN ('queued','leased'))
- OR EXISTS (SELECT 1 FROM node_agent_installs WHERE node_id=$1 AND status IN ('queued','leased'))
- OR EXISTS (SELECT 1 FROM node_agent_candidates WHERE node_id=$1 AND token_hash=$2)
+ EXISTS (SELECT 1 FROM node_agent_candidates WHERE node_id=$1 AND token_hash=$2)
  OR EXISTS (SELECT 1 FROM node_agent_boot_observations WHERE node_id=$1)`, node.id, node.credential).Scan(&blocked)
 	if err != nil {
 		return err
 	}
 	if !blocked {
 		err = store.WithEnvironmentTablesIfScoped(ctx, tx, project, func() error {
-			var hasBasic bool
-			if err := tx.QueryRowContext(ctx, `SELECT to_regclass('ops_basic_targets') IS NOT NULL`).Scan(&hasBasic); err != nil || !hasBasic {
-				return err
-			}
-			return tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM ops_basic_targets WHERE node_id=$1 AND status IN ('queued','running'))`, node.id).Scan(&blocked)
+			kind, err := hostref.PendingWork(ctx, tx, project, []string{node.id}, "", "")
+			blocked = kind != ""
+			return err
 		})
 		if err != nil {
 			return err

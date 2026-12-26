@@ -164,7 +164,7 @@ func eachHost(hosts []catalog.Doc, undone string, do func(catalog.Doc) error) er
 func move(ctx context.Context, tx *sql.Tx, scope catalog.Scope, host catalog.Doc, status, reason string) (bool, error) {
 	from := catalog.NormalizeHostLifecycle(host.Str("lifecycle_status"))
 	wasRetired, retire := catalog.IsHostDocRetired(host), status == catalog.HostLifecycleRetired
-	if retire && !wasRetired {
+	if retire {
 		blocked, err := busyReason(ctx, tx, scope.Env, host, "退役")
 		if err != nil {
 			return false, err

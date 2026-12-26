@@ -11,6 +11,7 @@ import (
 	"errors"
 	"hiops/internal/agentproto"
 	"hiops/internal/audit"
+	"hiops/internal/cmdb/hostref"
 	"hiops/internal/configcenter"
 	"hiops/internal/httpx"
 
@@ -342,17 +343,31 @@ func (s *Service) catalogOfflineNode(w http.ResponseWriter, r *http.Request) {
 		httpx.ChangeHTTP(w, err)
 		return
 	}
-	if err = store.LockReleaseProject(ctx, tx, projectID); err != nil {
+	// AuthorizeChange 已拿环境锁。运维作业也能单独持有节点共享锁入队，
+	// 所以先等节点行锁，再用下一条语句读取已提交的任务。
+	var locked string
+	err = tx.QueryRowContext(ctx, `SELECT id FROM node_agents
+ WHERE project_id=$1 AND id=$2 FOR NO KEY UPDATE`, projectID, id).Scan(&locked)
+	if errors.Is(err, sql.ErrNoRows) {
+		httpx.Fail(w, http.StatusNotFound, "节点不存在")
+		return
+	}
+	if err != nil {
 		httpx.InternalError(w, err)
 		return
 	}
-	var active bool
-	if err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM release_tasks t JOIN release_records r ON r.id=t.release_id WHERE r.project_id=$1 AND t.node_id=$2 AND t.status IN ('running','queued'))", projectID, id).Scan(&active); err != nil {
+	var kind string
+	err = store.WithEnvironmentTablesIfScoped(ctx, tx, projectID, func() error {
+		var err error
+		kind, err = hostref.PendingWork(ctx, tx, projectID, []string{locked}, "", "")
+		return err
+	})
+	if err != nil {
 		httpx.InternalError(w, err)
 		return
 	}
-	if active {
-		httpx.Fail(w, 409, "节点仍有在途任务，请先处理任务再停用")
+	if kind != "" {
+		httpx.Fail(w, http.StatusConflict, "节点仍有在途"+kind+"，请先处理任务再停用")
 		return
 	}
 	node, err := scanCatalogNode(tx.QueryRowContext(ctx, `UPDATE node_agents
