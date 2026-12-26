@@ -6,12 +6,16 @@ import (
 	"database/sql/driver"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/lib/pq"
 
 	"hiops/internal/deploy/apicall"
 	"hiops/internal/execution"
@@ -82,12 +86,36 @@ func (c *apiConn) Commit() error {
 	}
 	return nil
 }
+
+// Both admission inserts pass the run and initial status once for a batch.
+// Normalize the single VALUES form to the same column ordering as UNNEST.
+func (c *apiConn) insertColumns(args []driver.NamedValue, batch bool) (string, string, []pq.StringArray) {
+	columns := make([]pq.StringArray, 0, len(args)-2)
+	if !batch {
+		for i, arg := range args {
+			if i != 1 && i != 8 {
+				columns = append(columns, pq.StringArray{fmt.Sprint(arg.Value)})
+			}
+		}
+		return args[1].Value.(string), args[8].Value.(string), columns
+	}
+	for _, arg := range args[2:] {
+		var col pq.StringArray
+		if err := col.Scan(arg.Value); err != nil || len(col) == 0 || len(columns) > 0 && len(col) != len(columns[0]) {
+			c.t.Fatal("invalid admission array")
+		}
+		columns = append(columns, col)
+	}
+	return args[0].Value.(string), args[1].Value.(string), columns
+}
+
 func (c *apiConn) QueryContext(_ context.Context, q string, args []driver.NamedValue) (driver.Rows, error) {
 	arg := func(i int) any { return args[i-1].Value }
 	has := func(s string) bool { return strings.Contains(q, s) }
 	now := time.Now()
 	none := &apiRows{}
-	r := c.run
+	r := &c.run
+	str := func(i int) string { return arg(i).(string) }
 	switch {
 	case has("FROM iam_users"):
 		if c.disabled || arg(1) != apiActor {
@@ -239,6 +267,11 @@ func (c *apiConn) QueryContext(_ context.Context, q string, args []driver.NamedV
 		return none, nil
 	case has("SELECT env_id FROM exec_runs"):
 		return singleAPI(r.EnvID)
+	// A fresh insert returns the same columns as a later read.
+	case has("INSERT INTO exec_runs(") && has("RETURNING "):
+		*r = execution.Run{ID: str(1), EnvID: str(2), Kind: str(3), Name: str(4), ServiceName: str(5), SourceRef: str(6), Actor: str(8), ActorType: str(9), Status: str(10),
+			Inputs: arg(12).([]byte), IdempotencyKey: str(13), CreatedAt: now, UpdatedAt: now}
+		fallthrough
 	case has("FROM exec_runs WHERE id="):
 		if arg(1) == "read-error" {
 			return nil, errors.New(testMarker)
@@ -250,19 +283,54 @@ func (c *apiConn) QueryContext(_ context.Context, q string, args []driver.NamedV
 		if len(inputs) == 0 {
 			inputs = []byte("{}")
 		}
-		return singleAPI(r.ID, r.EnvID, r.Kind, r.Name, "", r.SourceRef, "", r.Actor, r.ActorType, r.Status, []byte("{}"), inputs, []byte("{}"), "", int64(0), "", "", nil, now, nil, nil, now)
+		return singleAPI(r.ID, r.EnvID, r.Kind, r.Name, r.ServiceName, r.SourceRef, "", r.Actor, r.ActorType, r.Status, []byte("{}"), inputs, []byte("{}"), "", int64(0), "", r.IdempotencyKey, nil, r.CreatedAt, nil, nil, r.UpdatedAt)
+	case has("INSERT INTO exec_steps(") && has("RETURNING "):
+		runID, status, cols := c.insertColumns(args, has("unnest("))
+		if len(cols) != 7 || runID != r.ID {
+			c.t.Fatal("unexpected step binding")
+		}
+		for i, id := range cols[0] {
+			step := execution.Step{ID: id, RunID: runID, StepKey: cols[1][i], Name: cols[2][i], ExecutorType: cols[3][i], Status: status, Position: i, Input: []byte(cols[5][i]), UpdatedAt: now}
+			if json.Unmarshal([]byte(cols[6][i]), &step.Policy) != nil || json.Unmarshal([]byte(cols[4][i]), &step.DependsOn) != nil {
+				c.t.Fatal("step policy or dependencies not encoded")
+			}
+			r.Steps = append(r.Steps, step)
+		}
+		fallthrough
 	case has("FROM exec_steps WHERE run_id="):
 		rows := &apiRows{}
 		for _, s := range r.Steps {
 			policy, _ := json.Marshal(s.Policy)
-			rows.data = append(rows.data, []driver.Value{s.ID, r.ID, s.StepKey, s.Name, s.ExecutorType, int64(s.Position), []byte("[]"), []byte(s.Input), policy, s.Status, []byte("{}"), "", nil, nil, now})
+			deps, _ := json.Marshal(s.DependsOn)
+			rows.data = append(rows.data, []driver.Value{s.ID, r.ID, s.StepKey, s.Name, s.ExecutorType, int64(s.Position), deps, []byte(s.Input), policy, s.Status, []byte("{}"), "", nil, nil, s.UpdatedAt})
 		}
 		return rows, nil
+	case has("INSERT INTO exec_targets(") && has("RETURNING "):
+		runID, status, cols := c.insertColumns(args, has("unnest("))
+		if len(cols) != 8 || runID != r.ID {
+			c.t.Fatal("unexpected target binding")
+		}
+		steps := make(map[string]*execution.Step, len(r.Steps))
+		for i := range r.Steps {
+			steps[r.Steps[i].ID] = &r.Steps[i]
+		}
+		for i, id := range cols[0] {
+			step := steps[cols[1][i]]
+			batch, e1 := strconv.Atoi(cols[5][i])
+			ordinal, e2 := strconv.Atoi(cols[6][i])
+			limit, e3 := strconv.Atoi(cols[7][i])
+			if step == nil || e1 != nil || e2 != nil || e3 != nil {
+				c.t.Fatal("invalid target or rollout settings")
+			}
+			step.Targets = append(step.Targets, execution.Target{ID: id, RunID: runID, StepID: step.ID, TargetKind: cols[2][i], TargetKey: cols[3][i],
+				ServiceName: cols[4][i], Status: status, BatchIndex: batch, Ordinal: ordinal, MaxAttempts: limit, UpdatedAt: now})
+		}
+		fallthrough
 	case has("FROM exec_targets WHERE run_id="):
 		rows := &apiRows{}
 		for _, s := range r.Steps {
 			for _, t := range s.Targets {
-				rows.data = append(rows.data, []driver.Value{t.ID, r.ID, s.ID, t.TargetKind, t.TargetKey, "", int64(0), int64(0), t.Status, int64(t.AttemptCount), int64(1), t.ExternalRef, []byte(t.Receipt), []byte(t.Output), "", nil, now.Add(time.Minute), nil, nil, now})
+				rows.data = append(rows.data, []driver.Value{t.ID, r.ID, s.ID, t.TargetKind, t.TargetKey, t.ServiceName, int64(t.BatchIndex), int64(t.Ordinal), t.Status, int64(t.AttemptCount), int64(max(1, t.MaxAttempts)), t.ExternalRef, []byte(t.Receipt), []byte(t.Output), "", nil, now.Add(time.Minute), nil, nil, t.UpdatedAt})
 			}
 		}
 		return rows, nil
@@ -283,17 +351,6 @@ func (c *apiConn) ExecContext(_ context.Context, q string, args []driver.NamedVa
 		c.docs["versions/"+str(1)] = arg(2).([]byte)
 	case has("INSERT INTO deploy_"), has("UPDATE deploy_templates SET payload=$2 WHERE family='dp_appmodel_t' AND id=$1"):
 		c.docs[str(1)] = arg(2).([]byte)
-	case has("INSERT INTO exec_runs"):
-		*r = execution.Run{ID: str(1), EnvID: str(2), Kind: str(3), Name: str(4), SourceRef: str(6), Actor: str(8), ActorType: str(9), Status: str(10), IdempotencyKey: str(13)}
-	case has("INSERT INTO exec_steps"):
-		s := execution.Step{ID: str(1), StepKey: str(3), Name: str(4), ExecutorType: str(5), Status: str(10), Input: arg(8).([]byte)}
-		if json.Unmarshal(arg(9).([]byte), &s.Policy) != nil {
-			c.t.Error("policy not encoded")
-		}
-		r.Steps = append(r.Steps, s)
-	case has("INSERT INTO exec_targets"):
-		s := &r.Steps[len(r.Steps)-1]
-		s.Targets = append(s.Targets, execution.Target{ID: str(1), TargetKind: str(4), TargetKey: str(5), Status: str(9)})
 	case has("UPDATE exec_runs SET error_count=0"):
 		// P-09: a clean pass resets the consecutive internal-error count; the
 		// synthetic run never records errors, so there is nothing to reset.
