@@ -183,6 +183,14 @@ END $$;
 		t.Fatal(err)
 	}
 
+	// Reserve the writer before the timed section. Opening a new connection
+	// measures connection setup, not lock contention on the audit table.
+	writer, err := db.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writer.Close()
+
 	// Session 2: run PurgeExpiredAuditPartitions concurrently.
 	var (
 		wg       sync.WaitGroup
@@ -198,12 +206,32 @@ END $$;
 		purgeDur = time.Since(start)
 	}()
 
-	// Give Session 2 a moment to enter DETACH CONCURRENTLY waiting on Session 1's virtualxid.
-	time.Sleep(100 * time.Millisecond)
+	defer wg.Wait()
+	// Time the INSERT only while this partition is pending detach and a
+	// backend is actually waiting on session 1. A fixed sleep could allow
+	// the write to finish before the purge even reached DETACH.
+	waitUntil := time.Now().Add(3 * time.Second)
+	for {
+		var waiting bool
+		if err := tx1.QueryRowContext(ctx, `
+ SELECT EXISTS (SELECT 1 FROM pg_inherits
+   WHERE inhrelid='audit_platform_logs_y2025m03'::regclass AND inhdetachpending)
+ AND EXISTS (SELECT 1 FROM pg_locks WHERE locktype='virtualxid' AND NOT granted
+   AND pg_backend_pid()=ANY(pg_blocking_pids(pid)))`).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		if waiting {
+			break
+		}
+		if time.Now().After(waitUntil) {
+			t.Fatal("did not observe DETACH CONCURRENTLY waiting on the open writer")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
 
 	// Session 3: concurrent writer MUST NOT be blocked by partition cleanup.
 	writeStart := time.Now()
-	if err := auditpkg.RecordPlatform(ctx, db, auditpkg.Event{
+	if err := auditpkg.RecordPlatform(ctx, writer, auditpkg.Event{
 		OccurredAt:   now,
 		ActorID:      "session-3",
 		Action:       "platform.concurrent_writer",
@@ -213,7 +241,9 @@ END $$;
 	}); err != nil {
 		t.Fatalf("concurrent writer session-3 failed during partition purge: %v", err)
 	}
-	if elapsed := time.Since(writeStart); elapsed > 250*time.Millisecond {
+	elapsed := time.Since(writeStart)
+	t.Logf("audit writer during DETACH: %s", elapsed)
+	if elapsed > 250*time.Millisecond {
 		t.Fatalf("concurrent writer session-3 was blocked by partition purge for %s", elapsed)
 	}
 
@@ -238,8 +268,7 @@ END $$;
 	if err := db.QueryRowContext(ctx, `
 SELECT i.inhdetachpending
 FROM pg_inherits i
-JOIN pg_class c ON c.oid = i.inhrelid
-WHERE c.relname = 'audit_platform_logs_y2025m03'`).Scan(&detachPending); err != nil || !detachPending {
+WHERE i.inhrelid='audit_platform_logs_y2025m03'::regclass`).Scan(&detachPending); err != nil || !detachPending {
 		t.Fatalf("expected audit_platform_logs_y2025m03 to be marked inhdetachpending=true, got pending=%t err=%v", detachPending, err)
 	}
 
