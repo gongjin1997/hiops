@@ -31,19 +31,25 @@ func precheckServices(items []PlanItem, versionID string) []string {
 
 // Use exactly the same gate for the project view and the start command. The
 // version on a removal is its source, never a deployment precheck target.
-func (s *Service) projectPrechecks(ctx context.Context, p Project, items []PlanItem) []httpx.GateViolation {
+func (s *Service) projectPrechecks(ctx context.Context, p Project, items []PlanItem) (string, []httpx.GateViolation) {
 	if p.Scenario == ScenarioDialingTest || p.Scenario == ScenarioRollback && p.Status == StatusAccepted {
-		return nil
+		return "", nil
 	}
+	var approved string
 	var violations []httpx.GateViolation
 	check := func(id, label string) {
 		var issues []httpx.GateViolation
 		if s.SiteService == nil {
 			issues = []httpx.GateViolation{{Gate: "precheck", Code: "PRECHECK_ERROR", Message: "现场预检服务不可用"}}
 		} else {
-			ok, details := s.SiteService.CheckServicesPrecheckGate(ctx, p.EnvID, id, precheckServices(items, id))
-			if ok {
-				return
+			digest, details := s.SiteService.ApprovedPrecheckParams(ctx, p.EnvID, id, precheckServices(items, id))
+			if digest != "" && len(details) == 0 {
+				if approved == "" || approved == digest {
+					approved = digest
+					return
+				}
+				// All versions of a rollback use the same product parameters.
+				details = []httpx.GateViolation{changedParamsViolation()}
 			}
 			issues = details
 			if len(issues) == 0 {
@@ -63,10 +69,10 @@ func (s *Service) projectPrechecks(ctx context.Context, p Project, items []PlanI
 	}
 	if p.Scenario != ScenarioRollback {
 		if strings.TrimSpace(p.TargetVersionID) == "" {
-			return []httpx.GateViolation{{Gate: "precheck", Code: "PRECHECK_REQUIRED", Message: "缺少工程目标版本，请重新规划"}}
+			return "", []httpx.GateViolation{{Gate: "precheck", Code: "PRECHECK_REQUIRED", Message: "缺少工程目标版本，请重新规划"}}
 		}
 		check(p.TargetVersionID, p.TargetVersion)
-		return violations
+		return approved, violations
 	}
 	// The query orders items by sequence. Check the first occurrence of each
 	// pending rollback ID, even if two distinct IDs have the same display name.
@@ -93,7 +99,11 @@ func (s *Service) projectPrechecks(ctx context.Context, p Project, items []PlanI
 		}
 		check(id, it.ToVersion)
 	}
-	return violations
+	return approved, violations
+}
+
+func changedParamsViolation() httpx.GateViolation {
+	return httpx.GateViolation{Gate: "precheck", Code: "precheck_stale", Message: "预检后部署参数有变化，请重新预检"}
 }
 
 // A replan can replace item IDs without changing the canonical digest.

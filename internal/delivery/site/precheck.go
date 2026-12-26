@@ -55,7 +55,8 @@ func (s *Service) EffectivePrecheckMaxAge() time.Duration {
 //   - deployment targets and checked nodes’ identities, registration and lifecycle state
 //   - Kubernetes cluster integration revision
 func (s *Service) PrecheckInputDigestForTest(ctx context.Context, envID, versionID string) (string, error) {
-	return s.computePrecheckInputDigest(ctx, envID, versionID, nil)
+	input, _, err := s.computePrecheckInputDigest(ctx, envID, versionID, nil)
+	return input, err
 }
 
 // Internal only. Never attach plain parameters to the public SitePlanView.
@@ -96,23 +97,27 @@ func (s *Service) readPrecheckPlan(ctx context.Context, envID, product string) (
 
 // computePrecheckInputDigest adds the checked service scope (D-05). An empty
 // scope covers the whole version.
-func (s *Service) computePrecheckInputDigest(ctx context.Context, envID, versionID string, scope []string) (string, error) {
+func (s *Service) computePrecheckInputDigest(ctx context.Context, envID, versionID string, scope []string) (input, params string, err error) {
 	if s.VersionService == nil {
-		return "", errors.New("未挂载产品版本服务")
+		return "", "", errors.New("未挂载产品版本服务")
 	}
 	pv, err := s.VersionService.GetVersion(ctx, versionID)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	plan, err := s.readPrecheckPlan(ctx, envID, pv.Product)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	hosts, err := s.readPrecheckHosts(ctx, envID, plan.bindings, scope, false)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
-	return s.precheckDigest(ctx, envID, pv, plan, scope, hosts)
+	input, err = s.precheckDigest(ctx, envID, pv, plan, scope, hosts)
+	if err != nil {
+		return "", "", err
+	}
+	return input, computeParamDigest(plan.params), nil
 }
 
 // Use the same planning and certificate snapshot for checks and for the
@@ -775,16 +780,24 @@ func (s *Service) latestCoveringPrecheck(ctx context.Context, envID, versionID s
 // given services (D-05): a delivery that touches two services is not held by
 // an offline host of a third. Empty services means the whole version.
 func (s *Service) CheckServicesPrecheckGate(ctx context.Context, envID, versionID string, services []string) (bool, []httpx.GateViolation) {
+	approved, issues := s.ApprovedPrecheckParams(ctx, envID, versionID, services)
+	return approved != "" && len(issues) == 0, issues
+}
+
+// ApprovedPrecheckParams returns the parameter digest from the input snapshot
+// matched against the stored precheck. Admission compares it with the frozen
+// execution snapshot, even when the project lock had to wait.
+func (s *Service) ApprovedPrecheckParams(ctx context.Context, envID, versionID string, services []string) (string, []httpx.GateViolation) {
 	run, err := s.latestCoveringPrecheck(ctx, envID, versionID, services)
 	if errors.Is(err, sql.ErrNoRows) {
-		return false, []httpx.GateViolation{{
+		return "", []httpx.GateViolation{{
 			Gate:    "precheck",
 			Code:    "PRECHECK_REQUIRED",
 			Message: "尚未执行当前版本的部署前预检，不能开始部署",
 		}}
 	}
 	if err != nil {
-		return false, []httpx.GateViolation{{
+		return "", []httpx.GateViolation{{
 			Gate:    "precheck",
 			Code:    "PRECHECK_ERROR",
 			Message: "读取部署前预检结果失败，请检查预检记录",
@@ -792,7 +805,7 @@ func (s *Service) CheckServicesPrecheckGate(ctx context.Context, envID, versionI
 	}
 	// B15 #1: Check precheck expiration (default 24h, configurable via delivery.precheck_max_age).
 	if maxAge := s.EffectivePrecheckMaxAge(); time.Since(run.CreatedAt) > maxAge {
-		return false, []httpx.GateViolation{{
+		return "", []httpx.GateViolation{{
 			Gate:    "precheck",
 			Code:    "precheck_expired",
 			Message: fmt.Sprintf("预检结果已超过有效期（%s），请重新预检", maxAge),
@@ -800,23 +813,23 @@ func (s *Service) CheckServicesPrecheckGate(ctx context.Context, envID, versionI
 	}
 	// B15 #1: Verify precheck input_digest matches current version/plan/params/nodes/cluster state.
 	// Fail closed if the current digest cannot be computed.
-	curDigest, derr := s.computePrecheckInputDigest(ctx, envID, versionID, run.Services)
+	curDigest, paramDigest, derr := s.computePrecheckInputDigest(ctx, envID, versionID, run.Services)
 	if perr, ok := errors.AsType[*paramReadError](derr); ok {
-		return false, []httpx.GateViolation{{
+		return "", []httpx.GateViolation{{
 			Gate:    "params",
 			Code:    "params_unavailable",
 			Message: perr.Error(),
 		}}
 	}
 	if derr != nil || curDigest == "" {
-		return false, []httpx.GateViolation{{
+		return "", []httpx.GateViolation{{
 			Gate:    "precheck",
 			Code:    "PRECHECK_DIGEST_ERROR",
 			Message: "无法计算预检输入摘要，禁止开始执行",
 		}}
 	}
 	if strings.TrimSpace(run.InputDigest) != curDigest {
-		return false, []httpx.GateViolation{{
+		return "", []httpx.GateViolation{{
 			Gate:    "precheck",
 			Code:    "precheck_stale",
 			Message: "预检后部署规划或参数有变化，请重新预检",
@@ -846,9 +859,9 @@ func (s *Service) CheckServicesPrecheckGate(ctx context.Context, envID, versionI
 				Message: "部署前预检未通过，不能开始部署",
 			})
 		}
-		return false, violations
+		return "", violations
 	}
-	return true, nil
+	return paramDigest, nil
 }
 
 func (s *Service) loadPrecheckRunTx(ctx context.Context, tx *sql.Tx, runID string) (PrecheckRun, error) {
