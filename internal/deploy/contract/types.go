@@ -216,7 +216,6 @@ type StackCommandRequest struct {
 
 type StackCommandStatus struct {
 	Status   string
-	Channel  exec.Channel
 	ExitCode *int
 	Message  string
 	Outputs  map[string]string

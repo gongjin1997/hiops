@@ -117,7 +117,7 @@ func (s *Service) QueueStackStatus(ctx context.Context, tx *sql.Tx, req deploy.S
 	work := agentproto.OperationWork{Timeout: stackStatusTimeout, StackStatus: &agentproto.StackStatusWork{
 		EnvironmentID: env, ServiceID: rule.ID, Selector: rule.selector(),
 	}}
-	if _, err = execpkg.ResolveHostChannelsTx(ctx, tx, env, []execpkg.Target{{HostID: node, HostName: req.Host, Address: req.Address}}); err != nil {
+	if _, err = execpkg.ResolveTargetsTx(ctx, tx, env, []execpkg.Target{{HostID: node, HostName: req.Host, Address: req.Address}}); err != nil {
 		if errors.Is(err, execpkg.ErrHostRetired) {
 			return deploy.IACScriptRejection("目标主机已退役，不能执行堆栈状态检查")
 		}

@@ -1,7 +1,6 @@
-// Package saltschema 只保留已下线的 Salt 通道当年建表的迁移语句。
+// Package saltschema 只有已下线的 Salt 通道的迁移语句：当年怎么建的表，最后怎么删掉。
 //
-// 迁移按内容校验，改一个字符老库就升级不了，所以原样留着。表里的历史数据也留着，
-// 平台不再读写它们；还没做完的作业到期后，由通用的超时处理记为失败。
+// 建表语句按内容校验，改一个字符新库就装不上，所以原样留着；迁移 200 把它们建的东西删掉。
 package saltschema
 
 import "hiops/internal/store"
@@ -166,3 +165,22 @@ CREATE INDEX ` + store.BootstrapTablePrefix + `salt_op_targets_due ON ` + store.
 // ManagedFileJob 对应迁移 196。
 const ManagedFileJob = `ALTER TABLE node_salt_file_jobs ADD COLUMN managed_backup boolean;
 ALTER TABLE node_salt_file_targets ADD COLUMN backup_path text;`
+
+// Drop 对应迁移 200。10 张表只给 Salt 用，连同里面的主控密码一起删掉。作业记录留着：
+// 没做完的 Salt 作业没有节点来领，到期后由通用的超时处理记为失败。
+// 那些行的节点编号是空的，新的约束只要求节点编号、凭据和租约要么都有要么都没有。
+const Drop = `DROP TABLE node_basic_salt_ops,node_basic_salt_targets,node_salt_file_backups,node_salt_file_jobs,node_salt_file_rules,
+ node_salt_file_targets,node_salt_masters,node_salt_minion_bindings,node_salt_op_jobs,node_salt_op_targets;
+ALTER TABLE ops_basic_targets DROP COLUMN transport,
+ ADD CONSTRAINT basic_target_node_identity CHECK((node_id IS NULL)=(credential_hash IS NULL) AND (node_id IS NOT NULL OR lease_hash IS NULL));
+ALTER TABLE ops_task_logs DROP COLUMN salt_job_oid;
+UPDATE config_dictionaries SET ext_value4='0102' WHERE namespace='platform' AND parent_code='serviceType' AND ext_value4='0103';
+DELETE FROM config_dictionaries WHERE namespace='platform' AND parent_code='serviceType' AND code='0103';`
+
+// DropShared 对应迁移 201：各处还存着的 Salt 权限，和“把受管文件迁走”这类做不了的升级待办。
+// 令牌的范围只有这一项时不动，清空就等于不限范围。
+const DropShared = `DELETE FROM iam_role_permissions WHERE permission='node.salt:write';
+UPDATE iam_policies SET deny_permissions=deny_permissions-'node.salt:write' WHERE deny_permissions ? 'node.salt:write';
+UPDATE iam_tokens SET scope_permissions=scope_permissions-'node.salt:write'
+ WHERE scope_permissions ? 'node.salt:write' AND jsonb_array_length(scope_permissions)>1;
+DELETE FROM upgrade_leftovers WHERE category='salt_file_move_required';`

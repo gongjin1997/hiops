@@ -124,8 +124,8 @@ func (p Plan) enqueue(ctx context.Context, tx *sql.Tx, run execution.Run, t exec
 		return err
 	}
 	var id string
-	return tx.QueryRowContext(ctx, `INSERT INTO ops_basic_targets(id,job,task,node_id,node_name,address,environment,credential_hash,ordinal,status,transport)
- SELECT $1,$2,$3,id,name,address,environment,token_hash,1,'queued','agent' FROM node_agents
+	return tx.QueryRowContext(ctx, `INSERT INTO ops_basic_targets(id,job,task,node_id,node_name,address,environment,credential_hash,ordinal,status)
+ SELECT $1,$2,$3,id,name,address,environment,token_hash,1,'queued' FROM node_agents
  WHERE project_id=$4 AND name=$5 AND disabled_at IS NULL AND retired_at IS NULL RETURNING id`, t.ID, job, task, run.EnvID, t.TargetKey).Scan(&id)
 }
 

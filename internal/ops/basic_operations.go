@@ -292,7 +292,7 @@ func (s opsService) jobDetails(w http.ResponseWriter, r *http.Request) {
  'parentOid',t.parent_oid,'timeoutSecond',t.timeout_second,'taskParams',t.task_params,'createdDate',t.created_date,'taskHostList',
  coalesce((SELECT jsonb_agg(jsonb_build_object('id',h.id,'hostName',h.host_name,'taskOid',h.task_oid) ORDER BY h.id) FROM ops_task_hosts h WHERE h.task_oid=t.id),'[]'::jsonb),
  'taskLogList',coalesce((SELECT jsonb_agg(jsonb_strip_nulls(jsonb_build_object('id',l.id,'taskOid',l.task_oid,'jobExeLogOid',l.job_exe_log_oid,'type',l.type,
- 'saltJobOid',l.salt_job_oid,'source',l.source,'status',CASE WHEN lower(j.status)='fail' AND lower(l.status)='running' THEN 'fail' ELSE l.status END,
+ 'source',l.source,'status',CASE WHEN lower(j.status)='fail' AND lower(l.status)='running' THEN 'fail' ELSE l.status END,
  'executedResult',nullif(l.executed_result,'')::jsonb,'serverName',l.server_name,'createdDate',l.created_date)) ORDER BY l.id) FROM ops_task_logs l WHERE l.task_oid=t.id),'[]'::jsonb))) ORDER BY t.order_by_task,t.id)
  FROM ops_tasks t WHERE t.job_oid=j.job_oid AND lower(t.task_type) NOT IN ('start','end')),'[]'::jsonb))) FROM ops_jobs j WHERE j.job_oid=$1 AND j.appid=$2`
 	var raw json.RawMessage

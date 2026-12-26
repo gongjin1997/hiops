@@ -286,6 +286,8 @@ func SchemaMigrations() []store.Migration {
 		{Version: 197, Name: "记录节点正常轮询时报告的构建标识和实际协议", DDL: release.AgentReportSchema, PerEnvironment: false},
 		{Version: 198, Name: "交付计划项记录不能执行的原因，其余计划项照常生成", DDL: workflow.PlanIssueSchema, PerEnvironment: false},
 		{Version: 199, Name: "交付版本可以停用，停用后不出现在新建交付工程里", DDL: version.VersionDisableSchema, PerEnvironment: false},
+		{Version: 200, Name: "删掉已下线的 Salt 留下的表和列", DDL: saltschema.Drop, PerEnvironment: true},
+		{Version: 201, Name: "去掉 Salt 的权限和升级待办", DDL: saltschema.DropShared, PerEnvironment: false},
 	}
 }
 

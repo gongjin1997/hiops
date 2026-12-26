@@ -202,7 +202,7 @@ it('普通部署执行权不能执行运维检查或命令', async () => {
       json({
         ...start,
         commandBinding: 'b'.repeat(64),
-        commandTargets: members.map((m) => ({ ...m, channel: 'agent' })),
+        commandTargets: members,
         commands: [{ id: 'one', commandName: 'sample', scriptStatus: 'approved' }],
         commandExecutionAvailable: true,
       }),
@@ -220,7 +220,7 @@ it('仅有命令时仍可返回原版运维页签，历史版本只读', async (
         ...start,
         statusChecks: [],
         commandBinding: 'b'.repeat(64),
-        commandTargets: members.map((m) => ({ ...m, channel: 'agent' })),
+        commandTargets: members,
         commands: [{ id: 'one', commandName: 'sample', scriptStatus: 'approved' }],
         commandExecutionAvailable: true,
       }),

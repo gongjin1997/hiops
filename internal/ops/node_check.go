@@ -43,8 +43,8 @@ func QueueNodeCheckTx(ctx context.Context, tx *sql.Tx, c NodeCheck) (string, err
 		{`INSERT INTO ops_tasks(id,job_oid,status,task_type,order_by_task,timeout_second,created_date)
  VALUES($1,$2,'new','runscript',1,$3,clock_timestamp())`, []any{task, job, c.Work.Timeout}},
 		{`INSERT INTO ops_task_hosts(task_oid,host_name) VALUES($1,$2)`, []any{task, c.HostName}},
-		{`INSERT INTO ops_basic_targets(id,job,task,node_id,node_name,address,environment,credential_hash,ordinal,status,transport)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8,1,'queued','agent')`, []any{target, job, task, c.NodeID, c.HostName, c.Address, c.Zone, c.KeyHash}},
+		{`INSERT INTO ops_basic_targets(id,job,task,node_id,node_name,address,environment,credential_hash,ordinal,status)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,1,'queued')`, []any{target, job, task, c.NodeID, c.HostName, c.Address, c.Zone, c.KeyHash}},
 	} {
 		if _, err := tx.ExecContext(ctx, step.query, step.args...); err != nil {
 			return "", err

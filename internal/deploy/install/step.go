@@ -27,7 +27,6 @@ func (s Service) CanInstallModelNode(ctx context.Context, tx *sql.Tx, app, actor
 }
 
 func DeploymentInstallSpec(step contract.Document) (contract.ModelInstallSpec, error) {
-	// Older templates also carry masterIp. It named the Salt master and is ignored.
 	spec := contract.ModelInstallSpec{Address: step.String("minionIp"), Name: step.String("minionHostName"), Output: step.String("outParam")}
 	if err := ValidateInstallTarget(spec, true); err != nil {
 		return spec, err

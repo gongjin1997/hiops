@@ -49,7 +49,6 @@ type StackCommandReceipt struct {
 	JobID    string `json:"jobId" label:"作业编号"`
 	TargetID string `json:"targetId" label:"目标作业编号"`
 	HostName string `json:"hostName" label:"主机名"`
-	Channel  string `json:"channel" label:"执行方式" enum:"agent"`
 	Status   string `json:"status" label:"受理状态"`
 }
 
@@ -503,25 +502,22 @@ func (s *Service) queueCommandTx(ctx context.Context, tx *sql.Tx, req deploy.Sta
 }
 
 func (s *Service) readStackCommandStateTx(ctx context.Context, tx *sql.Tx, jobID, app string) (deploy.StackCommandStatus, error) {
-	var status, transport string
+	var status string
 	var receipt []byte
 	var expired bool
-	err := tx.QueryRowContext(ctx, `SELECT t.status, t.transport, coalesce(t.receipt,'{}'::jsonb), j.deadline <= clock_timestamp()
+	err := tx.QueryRowContext(ctx, `SELECT t.status, coalesce(t.receipt,'{}'::jsonb), j.deadline <= clock_timestamp()
  FROM ops_basic_targets t
  JOIN ops_basic_jobs j ON j.job=t.job
  JOIN ops_jobs o ON o.job_oid=j.job
  WHERE j.job=$1 AND o.appid=$2 AND starts_with(j.fingerprint,$3)
- ORDER BY t.ordinal LIMIT 1`, jobID, app, stackCommandFingerprintPrefix).Scan(&status, &transport, &receipt, &expired)
+ ORDER BY t.ordinal LIMIT 1`, jobID, app, stackCommandFingerprintPrefix).Scan(&status, &receipt, &expired)
 	if errors.Is(err, sql.ErrNoRows) {
 		return deploy.StackCommandStatus{}, nil
 	}
 	if err != nil {
 		return deploy.StackCommandStatus{}, err
 	}
-	out := deploy.StackCommandStatus{
-		Status:  status,
-		Channel: exec.Channel(transport),
-	}
+	out := deploy.StackCommandStatus{Status: status}
 	if (status == "queued" || status == "running") && expired {
 		out.Status = "timeout"
 		out.Message = "堆栈运维命令执行超时"

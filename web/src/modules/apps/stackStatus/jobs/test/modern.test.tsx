@@ -35,8 +35,8 @@ const binding1 = 'a1'.repeat(32)
 const binding2 = 'b2'.repeat(32)
 const jobId = '0123456789abcdef'.repeat(2)
 const commandTargets = [
-  { memberId: 'm-1', hostName: 'node-a', channel: 'agent' },
-  { memberId: 'm-2', hostName: 'node-b', channel: 'agent' },
+  { memberId: 'm-1', hostName: 'node-a' },
+  { memberId: 'm-2', hostName: 'node-b' },
 ]
 const opsView = {
   stackId: stack.id,
@@ -66,7 +66,6 @@ const ack = {
       jobId,
       targetId: 'tgt-1',
       hostName: 'node-a',
-      channel: 'agent',
       status: 'queued',
     },
     {
@@ -74,7 +73,6 @@ const ack = {
       jobId,
       targetId: 'tgt-2',
       hostName: 'node-b',
-      channel: 'agent',
       status: 'queued',
     },
   ],
@@ -93,7 +91,6 @@ const jobDone = {
       memberId: 'm-1',
       targetId: 'tgt-1',
       hostName: 'node-a',
-      channel: 'agent',
       status: 'success',
       finishedAt: '2026-12-18T02:04:00Z',
       exitCode: 0,
@@ -102,7 +99,6 @@ const jobDone = {
       memberId: 'm-2',
       targetId: 'tgt-2',
       hostName: 'node-b',
-      channel: 'agent',
       status: 'fail',
       finishedAt: '2026-12-18T02:05:00Z',
       exitCode: 2,
@@ -266,11 +262,10 @@ it('现代整栈命令仅采信独立 commandBinding 与整组 hiops-agent，不
     { commandBinding: 'A'.repeat(64) },
     { commandBinding: 'short' },
     { commandTargets: [] },
-    { commandTargets: [commandTargets[0], { ...commandTargets[1], channel: 'other' }] },
     { commandTargets: [commandTargets[0], commandTargets[0]] },
     { commandTargets: [commandTargets[0], { ...commandTargets[1], hostName: 'node-a' }] },
     { commandTargets: [{ ...commandTargets[0], appId: 'other' }] },
-    { commandTarget: { memberId: stack.id, hostName: 'node-a', channel: 'other' } },
+    { commandTarget: { memberId: stack.id, hostName: 'node-a' } },
   ]) {
     expect(project({ ...opsView, ...bad }, ctx)?.commandReady).toBe(false)
   }
@@ -288,11 +283,10 @@ it('现代受理与逐机投影核对绑定、目标集合、汇总状态、可�
     stillBound(job, ctx, project({ ...opsView, commandTargets: [commandTargets[0]] }, ctx)!),
   ).toBe(false)
 
-  // 受理缺机、错绑定、其他通道或混用单机 receipt 一律拒绝
+  // 受理缺机、错绑定或混用单机 receipt 一律拒绝
   for (const badAck of [
     { commandBinding: binding2 },
     { receipts: ack.receipts.slice(0, 1) },
-    { receipts: [{ ...ack.receipts[0], channel: 'other' }, ack.receipts[1]] },
     { receipts: [{ ...ack.receipts[0], targetId: 'tgt-2' }, ack.receipts[1]] },
     { receipt: ack.receipts[0] },
   ]) {
@@ -498,7 +492,6 @@ it('整栈逐机结果紧凑列直显主机与成员、状态、退出码和安�
   expect(within(targetTable).getByRole('columnheader', { name: S.state })).toBeTruthy()
   expect(within(targetTable).getByRole('columnheader', { name: L.exit })).toBeTruthy()
   expect(within(targetTable).getByRole('columnheader', { name: L.diagnostic })).toBeTruthy()
-  expect(within(targetTable).queryByRole('columnheader', { name: L.channel })).toBeNull()
   expect(within(targetTable).queryByRole('columnheader', { name: L.finished })).toBeNull()
 
   // 每台主机与成员归属、退出码、闭集诊断直接可见
@@ -509,14 +502,13 @@ it('整栈逐机结果紧凑列直显主机与成员、状态、退出码和安�
   expect(screen.getByText('0')).toBeTruthy()
   expect(screen.getByText('42')).toBeTruthy()
 
-  // 展开次要详情查看完整成员编号、执行方式、完成时间、状态、退出码与诊断
+  // 展开次要详情查看完整成员编号、完成时间、状态、退出码与诊断
   const expandBtn = screen.getByRole('button', { name: `${L.showTarget} · node-b · m-2` })
   expect(expandBtn.getAttribute('aria-expanded')).toBe('false')
   fireEvent.click(expandBtn)
   const group = await screen.findByRole('group', { name: `${L.targetDetail} · node-b · m-2` })
   expect(within(group).getByText('node-b')).toBeTruthy()
   expect(within(group).getByText('m-2')).toBeTruthy()
-  expect(within(group).getByText(L.agent)).toBeTruthy()
   expect(within(group).getByText('42')).toBeTruthy()
   expect(within(group).getByText('目标节点受限环境缺少 /usr/bin/python3')).toBeTruthy()
   expect(within(group).getByText(L.finished)).toBeTruthy()
@@ -533,8 +525,8 @@ it('32 位成员编号在逐机表单元格中段省略且展开详情保留完�
   const m1Hex = '046e5b7896ae3c9c9bc1ee6cce85404c'
   const m2Hex = '9118840c4ff82399d972ec85bbe8e61a'
   const hexTargets = [
-    { memberId: m1Hex, hostName: 'p608-agent-1', channel: 'agent' },
-    { memberId: m2Hex, hostName: 'p608-agent-2', channel: 'agent' },
+    { memberId: m1Hex, hostName: 'p608-agent-1' },
+    { memberId: m2Hex, hostName: 'p608-agent-2' },
   ]
   mount({
     ops: () =>
@@ -557,7 +549,6 @@ it('32 位成员编号在逐机表单元格中段省略且展开详情保留完�
             memberId: m1Hex,
             targetId: 'tgt-hex-1',
             hostName: 'p608-agent-1',
-            channel: 'agent',
             status: 'unknown',
             diagnostic: '未收到可核验的节点执行回执',
           },
@@ -565,7 +556,6 @@ it('32 位成员编号在逐机表单元格中段省略且展开详情保留完�
             memberId: m2Hex,
             targetId: 'tgt-hex-2',
             hostName: 'p608-agent-2',
-            channel: 'agent',
             status: 'fail',
             finishedAt: '2026-12-20T13:16:30.738824Z',
             exitCode: 42,

@@ -209,7 +209,6 @@ func RotateAll(ctx context.Context, db *sql.DB, kr *keyring.Keyring, installedEn
 			{"env_api_call_rules", rotateAPICallRules},
 			{"delivery_cert_parameters", rotateCertificates},
 			{"delivery_parameter_versions", rotateDeployParameters},
-			{"master_configs", rotateSaltMasters},
 			{"config_revision", rotateConfigRevisions},
 			{"config_client", rotateConfigClients},
 		}
@@ -941,57 +940,6 @@ ORDER BY id LIMIT $3 FOR UPDATE SKIP LOCKED`, recordformat.ProtectedPattern(), c
 			return total, nil
 		}
 	}
-}
-
-func rotateSaltMasters(ctx context.Context, db *sql.DB, sc envScope, kr *keyring.Keyring, batch int) (int64, error) {
-	table := "node_salt_masters"
-	hdr := keyring.Header(kr.Active())
-	return runBatches(ctx, func() (int, error) {
-		tx, err := beginScopedTx(ctx, db, sc.schema, false)
-		if err != nil {
-			return 0, err
-		}
-		defer tx.Rollback()
-		if ok, err := tableExists(ctx, tx, table); err != nil || !ok {
-			return 0, err
-		}
-		rows, err := tx.QueryContext(ctx, `SELECT id, secret,host(address),coalesce(properties->>'source'='api_v1',false) FROM `+table+`
-WHERE octet_length(secret) > 0 AND substring(secret FROM 1 FOR $1) IS DISTINCT FROM $2
-ORDER BY id LIMIT $3 FOR UPDATE SKIP LOCKED`, len(hdr), hdr, batch)
-		if err != nil {
-			return 0, err
-		}
-		type item struct {
-			id        int64
-			sealed    []byte
-			address   string
-			canonical bool
-		}
-		var todo []item
-		for rows.Next() {
-			var it item
-			if err := rows.Scan(&it.id, &it.sealed, &it.address, &it.canonical); err != nil {
-				rows.Close()
-				return 0, err
-			}
-			todo = append(todo, it)
-		}
-		rows.Close()
-		if err := rows.Err(); err != nil {
-			return 0, err
-		}
-		for _, it := range todo {
-			owner := keyring.SaltMasterOwner(sc.envID, it.id, it.address, it.canonical)
-			plain, err := kr.Open(owner, it.sealed)
-			if err != nil {
-				return 0, fmt.Errorf("表 %s.%s 记录 id=%d（%s）无法解开，轮换已停止: %w", sc.schema, table, it.id, owner, err)
-			}
-			if _, err := tx.ExecContext(ctx, `UPDATE `+table+` SET secret=$2 WHERE id=$1`, it.id, kr.Seal(owner, plain)); err != nil {
-				return 0, err
-			}
-		}
-		return len(todo), tx.Commit()
-	})
 }
 
 func rotateConfigRevisions(ctx context.Context, db *sql.DB, sc envScope, kr *keyring.Keyring, batch int) (int64, error) {

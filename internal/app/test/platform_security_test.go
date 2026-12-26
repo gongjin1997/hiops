@@ -630,9 +630,13 @@ func TestBuiltInSeedDataIntegrity(t *testing.T) {
 	if err := dictRows.Err(); err != nil {
 		t.Fatal(err)
 	}
-	// 52 rows from dictionary.sql + 3 filePermission modes (0600, 0640, 0644) from migration 94.
-	if totalDict != 55 {
-		t.Fatalf("expected 55 built-in dictionary rows, got %d", totalDict)
+	// 52 rows from dictionary.sql + 3 filePermission modes (0600, 0640, 0644) from migration 94
+	// - the Salt error type (0103) dropped by migration 200.
+	if totalDict != 54 {
+		t.Fatalf("expected 54 built-in dictionary rows, got %d", totalDict)
+	}
+	if _, left := entries["0103"]; left {
+		t.Fatal("the Salt error type must be gone")
 	}
 	if _, hasRetiredGroup := entries["PROD_CONFIG"]; hasRetiredGroup {
 		t.Fatal("retired product catalog group must not be seeded")

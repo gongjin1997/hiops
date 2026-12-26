@@ -631,7 +631,7 @@ func (s *Service) BuildServiceCheckWork(ctx context.Context, tx *sql.Tx, app str
 }
 
 func (s *Service) DispatchNodeServiceCheckTx(ctx context.Context, tx *sql.Tx, project, app, actor, runID string, def observe.CheckDefinition, spec *agentproto.ServiceCheckWork, targets []execpkg.Target, attempt int) ([]dispatchedNodeCheckJob, []observe.CheckResult, error) {
-	// ResolveHostChannelsTx takes FOR SHARE on node_agents. Node and release paths
+	// ResolveTargetsTx takes FOR SHARE on node_agents. Node and release paths
 	// lock the project first, so take the same order here to avoid a deadlock.
 	if err := store.LockReleaseProject(ctx, tx, project); err != nil {
 		return nil, nil, err
@@ -642,7 +642,7 @@ func (s *Service) DispatchNodeServiceCheckTx(ctx context.Context, tx *sql.Tx, pr
 		Nodes: make(map[string]contract.IACNode, len(targets))}
 	var immediate []observe.CheckResult
 	for _, target := range targets {
-		resolved, err := execpkg.ResolveHostChannelsTx(ctx, tx, project, []execpkg.Target{target})
+		resolved, err := execpkg.ResolveTargetsTx(ctx, tx, project, []execpkg.Target{target})
 		switch {
 		case errors.Is(err, execpkg.ErrHostRetired):
 			return nil, nil, errors.New("目标主机已退役，不能执行服务检查")

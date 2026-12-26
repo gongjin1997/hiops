@@ -16,7 +16,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"runtime"
-	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -133,26 +132,12 @@ func TestHostAssetAggregationMasterDataAndRetireGuards(t *testing.T) {
  ('node-p404-host','main','core-app-01','10.88.1.10','staging',$1,now())`, tokenDigest(goToken)); err != nil {
 		t.Fatal(err)
 	}
-	// A host that only has a Salt binding from an older version counts as not enrolled.
+	// A host without a node counts as not enrolled.
 	var oldHostView host.HostAssetView
 	identityRequest(t, h, "POST", "/api/v1/environments/main/hosts", map[string]any{
 		"hostName": "old-app-01",
 		"address":  "10.88.3.30",
 	}, admin, 201, &oldHostView)
-	var masterID int64
-	if err := envDB.QueryRow(`INSERT INTO node_salt_masters(address,endpoint,username,secret,properties,creator,updater)
-		VALUES('10.88.3.1'::inet,'https://salt.internal:8000','salt','\x00'::bytea,'{}'::jsonb,'initial-admin','initial-admin') RETURNING id`).Scan(&masterID); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := envDB.Exec(`UPDATE cmdb_instances SET payload = payload || jsonb_build_object('pip',$2::text) WHERE kind='cmdb_host_t' AND id=$1`,
-		oldHostView.ID, strconv.FormatInt(masterID, 10)); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := envDB.Exec(`INSERT INTO node_salt_minion_bindings(app_id,asset_id,host_name,host_ip,master_id,minion_id,actor)
-		VALUES('main',$1,'old-app-01','10.88.3.30',$2,'minion-salt-01','initial-admin')`, oldHostView.ID, masterID); err != nil {
-		t.Fatal(err)
-	}
-
 	var coreView, oldView host.HostAssetView
 	identityRequest(t, h, "GET", "/api/v1/environments/main/hosts/"+hostView.ID, nil, admin, 200, &coreView)
 	if coreView.ChannelType != catalog.HostChannelAgent || coreView.GoNodeID != "node-p404-host" {
@@ -232,8 +217,8 @@ INSERT INTO ops_tasks(id,job_oid,status,task_type,order_by_task,timeout_second)
  VALUES('task-p404','job-p404','running','runscript',1,300);
 INSERT INTO ops_basic_jobs(job,kind,parameters,requester,fingerprint,deadline)
  VALUES('job-p404','runscript','{}','initial-admin','fp-p404',now()+interval '5 minutes');
-INSERT INTO ops_basic_targets(id,job,task,node_id,node_name,address,environment,credential_hash,ordinal,status,transport)
- VALUES('bt-p404','job-p404','task-p404','node-p404-host','core-app-01','10.88.1.10','staging','h',1,'running','agent');`); err != nil {
+INSERT INTO ops_basic_targets(id,job,task,node_id,node_name,address,environment,credential_hash,ordinal,status)
+ VALUES('bt-p404','job-p404','task-p404','node-p404-host','core-app-01','10.88.1.10','staging','h',1,'running');`); err != nil {
 		t.Fatal(err)
 	}
 	identityRequest(t, h, "PUT", "/api/v1/environments/main/hosts/"+hostView.ID+"/lifecycle", map[string]any{
@@ -321,19 +306,19 @@ INSERT INTO ops_basic_targets(id,job,task,node_id,node_name,address,environment,
 		t.Fatalf("expected rejection for retired host, got %+v", target)
 	}
 
-	// 4c. Unified exec.ResolveHostChannelsTx rejects retired host with exec.ErrHostRetired.
+	// 4c. Unified exec.ResolveTargetsTx rejects retired host with exec.ErrHostRetired.
 	checkTx, err := envDB.BeginTx(ctx, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer checkTx.Rollback()
-	_, resolveErr := exec.ResolveHostChannelsTx(ctx, checkTx, "main", []exec.Target{
+	_, resolveErr := exec.ResolveTargetsTx(ctx, checkTx, "main", []exec.Target{
 		{HostName: "core-app-01", Address: "10.88.1.10", Environment: "main"},
 	})
 	if !errors.Is(resolveErr, exec.ErrHostRetired) {
 		t.Fatalf("expected exec.ErrHostRetired for retired Go host, got %v", resolveErr)
 	}
-	_, resolveOldErr := exec.ResolveHostChannelsTx(ctx, checkTx, "main", []exec.Target{
+	_, resolveOldErr := exec.ResolveTargetsTx(ctx, checkTx, "main", []exec.Target{
 		{HostName: "old-app-01", Address: "10.88.3.30", Environment: "main"},
 	})
 	if !errors.Is(resolveOldErr, exec.ErrHostRetired) {

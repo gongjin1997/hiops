@@ -48,7 +48,6 @@ const (
 	GroupArchiveFamily        = "appdeploy_group_archive"
 	ComponentTemplateFamily   = "ops_component_template_t"
 	UploadFamily              = "appdeploy_upload"
-	SaltRemoteCopyFamily      = "salt_remote_copy_t"
 	IACJobFamily              = "iac_job_t"
 	IACSubJobFamily           = "iac_sub_job_t"
 	TimeFormat                = "2006-01-02 15:04:05"
@@ -306,7 +305,7 @@ func TableForFamily(family string) (table string, hasFamily bool) {
 		return "deploy_stacks", true
 	case ModelGroupJobFamily:
 		return "deploy_run_group_stacks", false
-	case TaskFamily, IACSubJobFamily, SaltRemoteCopyFamily, DeletedTaskFamily:
+	case TaskFamily, IACSubJobFamily, DeletedTaskFamily:
 		return "deploy_stack_tasks", true
 	case TaskLogFamily, JobLogFamily, StackLogFamily, DeletedTaskLogFamily, DeletedJobLogFamily:
 		return "deploy_stack_logs", true

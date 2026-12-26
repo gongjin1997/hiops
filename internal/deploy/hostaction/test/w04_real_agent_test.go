@@ -698,7 +698,7 @@ FROM unnest(array['w04_k1','w04_k2']) id`); err != nil {
 	// Verify 10 real leased agent executions in ops_basic_targets (5 steps x 2 hosts, empty ops_jobs.content).
 	var realFileAgentCount int
 	if err := db.QueryRow(`SELECT count(*) FROM ops_jobs o JOIN ops_basic_targets t ON t.job=o.job_oid
-WHERE o.four_name=$1 AND o.content='{}' AND t.transport='agent' AND t.status='success' AND coalesce(t.lease_hash,'')<>'' AND t.finished_at IS NOT NULL`,
+WHERE o.four_name=$1 AND o.content='{}' AND t.status='success' AND coalesce(t.lease_hash,'')<>'' AND t.finished_at IS NOT NULL`,
 		fileStack.ExecutionRunID).Scan(&realFileAgentCount); err != nil || realFileAgentCount != 10 {
 		t.Fatalf("Suite B expected 10 real leased agent targets, got %d err=%v", realFileAgentCount, err)
 	}
@@ -812,7 +812,7 @@ WHERE o.four_name=$1 AND o.content='{}' AND t.transport='agent' AND t.status='su
 	_, c1Events := verifySameRunReadback(t, h, envBase, idempStack.ID, idempStack.ExecutionRunID, execution.StatusSucceeded, 3)
 	var realC1Count int
 	if err := db.QueryRow(`SELECT count(*) FROM ops_jobs o JOIN ops_basic_targets t ON t.job=o.job_oid
-WHERE o.four_name=$1 AND o.content='{}' AND t.transport='agent' AND t.status='success' AND coalesce(t.lease_hash,'')<>''`,
+WHERE o.four_name=$1 AND o.content='{}' AND t.status='success' AND coalesce(t.lease_hash,'')<>''`,
 		idempStack.ExecutionRunID).Scan(&realC1Count); err != nil || realC1Count != 6 {
 		t.Fatalf("Suite C1 expected 6 real leased agent targets, got %d err=%v", realC1Count, err)
 	}
@@ -859,7 +859,7 @@ WHERE o.four_name=$1 AND o.content='{}' AND t.transport='agent' AND t.status='su
 	for time.Now().Before(isoDeadline) {
 		_, _ = h.Server.ExecutionService().AdvanceWithBurst(ctx, h.EnvID)
 		if err := db.QueryRow(`SELECT count(*) FROM ops_jobs o JOIN ops_basic_targets t ON t.job=o.job_oid
-WHERE o.four_name=$1 AND o.content='{}' AND t.transport='agent' AND t.lease_hash IS NULL`,
+WHERE o.four_name=$1 AND o.content='{}' AND t.lease_hash IS NULL`,
 			isoStack.ExecutionRunID).Scan(&queuedIso); err == nil && queuedIso == 2 {
 			break
 		}
@@ -898,7 +898,7 @@ WHERE o.four_name=$1 AND o.content='{}' AND t.transport='agent' AND t.lease_hash
 		}
 		c2Detail, c2Events = verifySameRunReadback(t, h, envBase, secParStack.ID, secParStack.ExecutionRunID, execution.StatusFailed, 2)
 		if err := db.QueryRow(`SELECT count(*) FROM ops_jobs o JOIN ops_basic_targets t ON t.job=o.job_oid
-WHERE o.four_name=$1 AND o.content='{}' AND t.transport='agent' AND coalesce(t.lease_hash,'')<>'' AND t.finished_at IS NOT NULL`,
+WHERE o.four_name=$1 AND o.content='{}' AND coalesce(t.lease_hash,'')<>'' AND t.finished_at IS NOT NULL`,
 			secParStack.ExecutionRunID).Scan(&realC2Leased); err != nil || realC2Leased < 2 {
 			t.Fatalf("Suite C2b expected >=2 real leased agent targets for dual-host addUser refusal, got %d err=%v", realC2Leased, err)
 		}
@@ -933,7 +933,7 @@ WHERE o.four_name=$1 AND o.content='{}' AND t.transport='agent' AND coalesce(t.l
 		}
 		c2Detail, c2Events = verifySameRunReadback(t, h, envBase, secStack.ID, secStack.ExecutionRunID, execution.StatusSucceeded, 2)
 		if err := db.QueryRow(`SELECT count(*) FROM ops_jobs o JOIN ops_basic_targets t ON t.job=o.job_oid
-WHERE o.four_name=$1 AND o.content='{}' AND t.transport='agent' AND t.status='success' AND coalesce(t.lease_hash,'')<>''`,
+WHERE o.four_name=$1 AND o.content='{}' AND t.status='success' AND coalesce(t.lease_hash,'')<>''`,
 			secStack.ExecutionRunID).Scan(&realC2Leased); err != nil || realC2Leased != 4 {
 			t.Fatalf("Suite C2b disposable isolated expected 4 succeeded leased targets, got %d err=%v", realC2Leased, err)
 		}

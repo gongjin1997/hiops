@@ -38,7 +38,6 @@ INSERT INTO ops_scripts(id, appid, script_name, type, content, sha256, script_st
 
 	var queueCount atomic.Int32
 	var receivedParams map[string]string
-	var lastChannel exec.Channel
 	stateMap := map[string]contract.StackCommandStatus{}
 
 	mux := http.NewServeMux()
@@ -58,17 +57,13 @@ INSERT INTO ops_scripts(id, appid, script_name, type, content, sha256, script_st
 					t.Fatal("unexpected stack command identity, account or timeout")
 				}
 				receivedParams = req.Parameters
-				ch := exec.ChannelAgent
-				lastChannel = ch
 				stateMap[req.JobID] = contract.StackCommandStatus{
 					Status:  "success",
-					Channel: ch,
-					Message: "unified-exec-ok:" + string(ch),
+					Message: "unified-exec-ok",
 				}
 				return exec.Receipt{
 					HostName: req.HostName,
 					Address:  req.Address,
-					Channel:  ch,
 					TargetID: "tgt-" + req.JobID,
 					JobID:    req.JobID,
 					Status:   "queued",
@@ -200,23 +195,23 @@ INSERT INTO ops_scripts(id, appid, script_name, type, content, sha256, script_st
 	// Execute DB-configured command on hiops-agent stack host.
 	agentRun := call("POST", route, "owner", body(contract.Document{"stackId": agentStack, "exceType": "restart"}), "200")
 	agentJobID := agentRun.String("jobId")
-	if agentJobID == "" || lastChannel != exec.ChannelAgent || receivedParams["PORT"] != "443" || receivedParams["MODE"] != "graceful" {
-		t.Fatalf("unexpected agent stack command run: %+v ch=%s params=%+v", agentRun, lastChannel, receivedParams)
+	if agentJobID == "" || receivedParams["PORT"] != "443" || receivedParams["MODE"] != "graceful" {
+		t.Fatalf("unexpected agent stack command run: %+v params=%+v", agentRun, receivedParams)
 	}
 	// Querying stack log refreshes terminal receipt from unified backend.
 	agentLogs := call("POST", contract.StackPrefix+"/queryStackLog", "owner", body(contract.Document{"stackId": agentStack, "stackLogId": agentJobID}), "200").Objects("data")
-	if len(agentLogs) != 1 || agentLogs[0].String("status") != "success" || !strings.Contains(fmtJSON(agentLogs[0]), "unified-exec-ok:agent") {
+	if len(agentLogs) != 1 || agentLogs[0].String("status") != "success" || !strings.Contains(fmtJSON(agentLogs[0]), "unified-exec-ok") {
 		t.Fatalf("expected refreshed agent stack log, got %+v", agentLogs)
 	}
 
 	// Execute the same DB-configured command on the second stack host.
 	secondRun := call("POST", route, "owner", body(contract.Document{"stackId": secondStack, "exceType": "restart"}), "200")
 	secondJobID := secondRun.String("jobId")
-	if secondJobID == "" || lastChannel != exec.ChannelAgent || receivedParams["PORT"] != "8443" {
-		t.Fatalf("unexpected second stack command run: %+v ch=%s params=%+v", secondRun, lastChannel, receivedParams)
+	if secondJobID == "" || receivedParams["PORT"] != "8443" {
+		t.Fatalf("unexpected second stack command run: %+v params=%+v", secondRun, receivedParams)
 	}
 	secondLogs := call("POST", contract.StackPrefix+"/queryStackLog", "owner", body(contract.Document{"stackId": secondStack, "stackLogId": secondJobID}), "200").Objects("data")
-	if len(secondLogs) != 1 || secondLogs[0].String("status") != "success" || !strings.Contains(fmtJSON(secondLogs[0]), "unified-exec-ok:agent") {
+	if len(secondLogs) != 1 || secondLogs[0].String("status") != "success" || !strings.Contains(fmtJSON(secondLogs[0]), "unified-exec-ok") {
 		t.Fatalf("expected refreshed second stack log, got %+v", secondLogs)
 	}
 	if queueCount.Load() != 2 {

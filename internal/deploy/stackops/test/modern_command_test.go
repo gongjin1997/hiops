@@ -77,14 +77,14 @@ func modernCommandFixture(t *testing.T, timeout int) *fixture {
 			if _, err := tx.ExecContext(ctx, "INSERT INTO ops_task_hosts VALUES($1,$2)", taskID, srv.HostName); err != nil {
 				return nil, err
 			}
-			if _, err := tx.ExecContext(ctx, `INSERT INTO ops_basic_targets(id,job,task,node_id,node_name,address,environment,credential_hash,transport,status)
-				VALUES($1,$2,$3,$4,$5,$6,'site','fixture','agent','queued')`, targetID, job, taskID, nodeID, srv.HostName, srv.Address); err != nil {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO ops_basic_targets(id,job,task,node_id,node_name,address,environment,credential_hash,status)
+				VALUES($1,$2,$3,$4,$5,$6,'site','fixture','queued')`, targetID, job, taskID, nodeID, srv.HostName, srv.Address); err != nil {
 				return nil, err
 			}
 			receipts[i] = exec.Receipt{
 				JobID: job, TargetID: targetID, HostID: nodeID,
 				HostName: srv.HostName, Address: srv.Address,
-				Channel: exec.ChannelAgent, Status: "queued",
+				Status: "queued",
 			}
 		}
 		return receipts, nil
@@ -169,7 +169,7 @@ func TestModernStackCommandDualMemberLifecycleAndExitCodesPostgres(t *testing.T)
 	}
 	for i, wantHost := range []string{"host-1", "host-2"} {
 		m := targets[i].(map[string]any)
-		if m["hostName"] != wantHost || m["channel"] != "agent" || m["memberId"] == "" || m["address"] != nil || m["nodeId"] != nil {
+		if m["hostName"] != wantHost || m["memberId"] == "" || m["address"] != nil || m["nodeId"] != nil {
 			t.Fatalf("unsafe or mismatched commandTarget[%d]: %+v", i, m)
 		}
 	}
@@ -375,13 +375,13 @@ func TestModernStackCommandInputValidationAndAuthPostgres(t *testing.T) {
 	}
 	seed(t, f.db, `UPDATE deploy_template_stack_commands SET param_mappings='{"zone":"${envTag}","fixed":"steady","sid":"${stackId}"}'::jsonb WHERE id='cmd-modern-1'`)
 
-	// 5. Members last deployed over the retired Salt channel: whole group unavailable, zero checkBinding pollution, 409 on run.
+	// 5. Members whose last deployment has no node (rows from before Salt was retired): whole group unavailable, zero checkBinding pollution, 409 on run.
 	for _, tc := range []struct {
 		name string
 		sql  string
 	}{
-		{"one-old-salt-member", "UPDATE ops_basic_targets SET transport='salt' WHERE id='t-2'"},
-		{"all-old-salt-members", "UPDATE ops_basic_targets SET transport='salt' WHERE id IN ('t-1','t-2')"},
+		{"one-member-without-a-node", "UPDATE ops_basic_targets SET node_id=NULL WHERE id='t-2'"},
+		{"all-members-without-a-node", "UPDATE ops_basic_targets SET node_id=NULL WHERE id IN ('t-1','t-2')"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			g := modernCommandFixture(t, 60)
@@ -427,8 +427,8 @@ func TestModernStackCommandOwnershipDriftAndRollbackPostgres(t *testing.T) {
 		{"wrong-host", `UPDATE ops_basic_targets SET node_name='host-3' WHERE id LIKE 'mtgt-%-2'`},
 		{"other-node", `UPDATE ops_basic_targets SET node_id='node-3' WHERE id LIKE 'mtgt-%-2'`},
 		{"missing-target", `DELETE FROM ops_basic_targets WHERE id LIKE 'mtgt-%-2'`},
-		{"extra-target", `INSERT INTO ops_basic_targets(id,job,task,node_id,node_name,address,environment,credential_hash,transport,status,receipt,finished_at) SELECT id||'-x',job,task,node_id,node_name,address,environment,credential_hash,transport,status,receipt,finished_at FROM ops_basic_targets WHERE id LIKE 'mtgt-%-1'`},
-		{"transport-changed", `UPDATE ops_basic_targets SET transport='salt' WHERE id LIKE 'mtgt-%-2'`},
+		{"extra-target", `INSERT INTO ops_basic_targets(id,job,task,node_id,node_name,address,environment,credential_hash,status,receipt,finished_at) SELECT id||'-x',job,task,node_id,node_name,address,environment,credential_hash,status,receipt,finished_at FROM ops_basic_targets WHERE id LIKE 'mtgt-%-1'`},
+		{"node-cleared", `UPDATE ops_basic_targets SET node_id=NULL WHERE id LIKE 'mtgt-%-2'`},
 		{"moved-task", `UPDATE ops_tasks SET job_oid='other' WHERE id LIKE 'task-%'`},
 		{"missing-task-host", `DELETE FROM ops_task_hosts WHERE host_name='host-2'`},
 		{"other-mapping", `UPDATE deploy_template_stack_commands SET param_mappings='{"zone":"staging-1","fixed":"steady","sid":"${stackId}"}'::jsonb WHERE id='cmd-modern-1'`},
@@ -635,7 +635,7 @@ func TestModernStackCommandDualRealAgentEndToEndPostgres(t *testing.T) {
 		t.Fatalf("expected 2-node success job: %+v", okJob)
 	}
 	for _, tg := range okJob.Targets {
-		if tg.Status != "success" || tg.Channel != "agent" || tg.ExitCode == nil || *tg.ExitCode != 0 || tg.FinishedAt == "" || tg.Diagnostic != "" {
+		if tg.Status != "success" || tg.ExitCode == nil || *tg.ExitCode != 0 || tg.FinishedAt == "" || tg.Diagnostic != "" {
 			t.Fatalf("expected real exitCode=0 on %+v", tg)
 		}
 	}
@@ -659,7 +659,7 @@ func TestModernStackCommandDualRealAgentEndToEndPostgres(t *testing.T) {
 		t.Fatalf("expected 2-node fail job: %+v", failJob)
 	}
 	for _, tg := range failJob.Targets {
-		if tg.Status != "fail" || tg.Channel != "agent" || tg.ExitCode == nil || *tg.ExitCode != 42 || tg.FinishedAt == "" || tg.Diagnostic != "已登记脚本非零退出" {
+		if tg.Status != "fail" || tg.ExitCode == nil || *tg.ExitCode != 42 || tg.FinishedAt == "" || tg.Diagnostic != "已登记脚本非零退出" {
 			t.Fatalf("expected real exitCode=42 on %+v", tg)
 		}
 	}
@@ -702,8 +702,8 @@ func TestModernStackCommandDualRealAgentEndToEndPostgres(t *testing.T) {
 	if err := h.DB.QueryRow(`SELECT environment,token_hash,coalesce(address,'') FROM node_agents WHERE id=$1`, node1ID).Scan(&envName, &credHash, &node1Addr); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(`INSERT INTO ops_basic_targets(id,job,task,node_id,node_name,address,environment,credential_hash,ordinal,status,transport,lease_hash)
-		VALUES($1,$2,$3,$4,$5,$6,$7,$8,1,'running','agent',$9)`,
+	if _, err := db.Exec(`INSERT INTO ops_basic_targets(id,job,task,node_id,node_name,address,environment,credential_hash,ordinal,status,lease_hash)
+		VALUES($1,$2,$3,$4,$5,$6,$7,$8,1,'running',$9)`,
 		synTarget, synJob, synTask, node1ID, node1, node1Addr, envName, credHash, store.TokenDigest(synLease)); err != nil {
 		t.Fatal(err)
 	}
@@ -785,14 +785,14 @@ func TestModernStackCommandSameVersionConfigDriftAndConcurrencyPostgres(t *testi
 			if _, err := tx.ExecContext(ctx, "INSERT INTO ops_task_hosts VALUES($1,$2)", taskID, srv.HostName); err != nil {
 				return nil, err
 			}
-			if _, err := tx.ExecContext(ctx, `INSERT INTO ops_basic_targets(id,job,task,node_id,node_name,address,environment,credential_hash,transport,status)
-				VALUES($1,$2,$3,$4,$5,$6,'site','fixture','agent','queued')`, targetID, job, taskID, nodeID, srv.HostName, srv.Address); err != nil {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO ops_basic_targets(id,job,task,node_id,node_name,address,environment,credential_hash,status)
+				VALUES($1,$2,$3,$4,$5,$6,'site','fixture','queued')`, targetID, job, taskID, nodeID, srv.HostName, srv.Address); err != nil {
 				return nil, err
 			}
 			receipts[i] = exec.Receipt{
 				JobID: job, TargetID: targetID, HostID: nodeID,
 				HostName: srv.HostName, Address: srv.Address,
-				Channel: exec.ChannelAgent, Status: "queued",
+				Status: "queued",
 			}
 		}
 		return receipts, nil

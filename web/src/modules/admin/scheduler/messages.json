@@ -30,13 +30,10 @@
     "engineering.template": "工程模板导入和校验",
     "flow.reconcile": "编排推进",
     "flow.schedule": "定时触发",
-    "node.salt_remote_copy": "跨主控文件复制",
     "notification.webhook": "通知渠道投递",
     "observe.incidents": "告警事件更新",
     "observe.periodic_check": "周期服务检查",
     "release.sweep": "发布租约回收",
-    "salt.file_job": "Salt 文件作业",
-    "salt.original_op": "Salt 操作作业",
     "software.stage_cleanup": "下载暂存清理",
     "system.maintenance": "维护清理"
   }

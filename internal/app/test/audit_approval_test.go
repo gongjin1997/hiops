@@ -847,7 +847,7 @@ INSERT INTO ops_project_category_t(projectcode,name,` + store.BootstrapSourceSto
 		t.Fatalf("expected 0 remaining legacy DB objects after v141, got %d err=%v", legacyObjCount, err)
 	}
 
-	// (a) Verify control schema contains ZERO of the 94 per-env tables and ZERO of the 8 per-env functions
+	// (a) Verify control schema contains ZERO of the per-env tables and ZERO of the 8 per-env functions
 	//     on BOTH the fresh-install DB and the v133->v141 step-upgraded DB.
 	perEnvTables := []string{
 		"cmdb_account_hosts", "cmdb_accounts", "cmdb_association_types", "cmdb_associations",
@@ -871,9 +871,6 @@ INSERT INTO ops_project_category_t(projectcode,name,` + store.BootstrapSourceSto
 		"deploy_template_versions", "deploy_templates",
 		"env_api_call_rules",
 		"gateway_calls", "gateway_rate_counters", "gateway_rules", "gateway_upstreams",
-		"node_basic_salt_ops", "node_basic_salt_targets", "node_salt_file_backups", "node_salt_file_jobs",
-		"node_salt_file_rules", "node_salt_file_targets", "node_salt_masters", "node_salt_minion_bindings",
-		"node_salt_op_jobs", "node_salt_op_targets",
 		"ops_basic_jobs", "ops_basic_targets", "ops_job_logs", "ops_jobs", "ops_node_script_sync",
 		"ops_script_registry_meta", "ops_scripts", "ops_task_hosts", "ops_task_logs", "ops_tasks",
 		"software_artifacts", "software_transfer_batches", "software_transfer_chunks", "software_transfer_files",
@@ -902,7 +899,7 @@ INSERT INTO ops_project_category_t(projectcode,name,` + store.BootstrapSourceSto
 	assertControlClean("fresh-install", db)
 	assertControlClean("step-upgrade-v133-to-v141", legacyDB)
 
-	// (b) Verify main moved into env_<hash> in env_storages with all 94 tables and 8 functions intact.
+	// (b) Verify main moved into env_<hash> in env_storages with all tables and 8 functions intact.
 	var mainNS string
 	var mainVer int
 	if err := legacyDB.QueryRow(`SELECT namespace, schema_version FROM env_storages WHERE environment_id='main'`).Scan(&mainNS, &mainVer); err != nil ||

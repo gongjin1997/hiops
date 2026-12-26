@@ -7,11 +7,11 @@ import (
 	"hiops/internal/cmdb/hostref"
 )
 
-// ResolveHostChannelsTx binds each target in a batch to its enrolled hiops-agent
+// ResolveTargetsTx binds each target in a batch to its enrolled hiops-agent
 // inside an open transaction. Retired host assets or nodes are always rejected
 // with ErrHostRetired (方案 6.1); a retired machine whose name was given to a new
 // one does not count. A host without exactly one active node is ErrHostUnregistered.
-func ResolveHostChannelsTx(ctx context.Context, tx *sql.Tx, project string, targets []Target) ([]Target, error) {
+func ResolveTargetsTx(ctx context.Context, tx *sql.Tx, project string, targets []Target) ([]Target, error) {
 	var hasCMDB bool
 	_ = tx.QueryRowContext(ctx, `SELECT to_regclass('cmdb_instances') IS NOT NULL`).Scan(&hasCMDB)
 	out := make([]Target, len(targets))
@@ -37,7 +37,7 @@ func ResolveHostChannelsTx(ctx context.Context, tx *sql.Tx, project string, targ
 		if nodeRetired {
 			return nil, ErrHostRetired
 		}
-		if resolved.Channel != "" {
+		if resolved.CredentialHash != "" { // 已经解析过
 			out[i] = resolved
 			continue
 		}
@@ -64,7 +64,6 @@ func ResolveHostChannelsTx(ctx context.Context, tx *sql.Tx, project string, targ
 		if count != 1 {
 			return nil, ErrHostUnregistered
 		}
-		resolved.Channel = ChannelAgent
 		if resolved.HostID == "" {
 			resolved.HostID = resolved.NodeID
 		}

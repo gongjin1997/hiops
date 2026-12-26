@@ -823,19 +823,19 @@ func TestExecRejectsHostsWithoutAgentPostgres(t *testing.T) {
 		t.Fatalf("a refused batch must queue nothing, got %d %v", targets, err)
 	}
 	accepted := submit([]portalInput{enrolled})
-	if err := envDB.QueryRowContext(ctx, `SELECT count(*) FROM ops_basic_targets WHERE job=$1 AND transport='agent' AND node_name=$2`,
+	if err := envDB.QueryRowContext(ctx, `SELECT count(*) FROM ops_basic_targets WHERE job=$1 AND node_name=$2`,
 		portalText(accepted, "data"), agentHost).Scan(&targets); err != nil || targets != 1 {
 		t.Fatalf("expected one agent target, got %d %v (%+v)", targets, err, accepted)
 	}
 
-	// A target queued for the retired Salt channel ends as failed once its job is overdue.
+	// A target left by the retired Salt channel has no node and ends as failed once its job is overdue.
 	execSQL(`INSERT INTO ops_jobs(job_oid,job_name,appid,job_group,status,content,timeout,apply_type,created_by,last_updated_by)
  VALUES('old-salt-job','old','main','runscript','running','{}',300,0,'initial-admin','initial-admin')`)
 	execSQL(`INSERT INTO ops_tasks(id,job_oid,status,task_type,order_by_task,timeout_second) VALUES('old-salt-task','old-salt-job','running','runscript',1,300)`)
 	execSQL(`INSERT INTO ops_basic_jobs(job,kind,parameters,requester,fingerprint,deadline)
  VALUES('old-salt-job','runscript','{}','initial-admin','old-salt',now()-interval '1 minute')`)
-	execSQL(`INSERT INTO ops_basic_targets(id,job,task,node_name,address,environment,ordinal,status,transport)
- VALUES('old-salt-target','old-salt-job','old-salt-task',$1,$2,'staging',1,'running','salt')`, bareHost, bareIP)
+	execSQL(`INSERT INTO ops_basic_targets(id,job,task,node_name,address,environment,ordinal,status)
+ VALUES('old-salt-target','old-salt-job','old-salt-task',$1,$2,'staging',1,'running')`, bareHost, bareIP)
 	if _, err := s.ExpireBasicJobs(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -918,8 +918,8 @@ func TestExecRejectsHostsWithoutAgentPostgres(t *testing.T) {
 	var agentCmdResp, bareCmdResp map[string]any
 	identityRequest(t, h, http.MethodPost, fmt.Sprintf("/api/v1/environments/main/deploy/stacks/%s/ops/commands/restart/run", agentStackID), nil, admin, 200, &agentCmdResp)
 	identityRequest(t, h, http.MethodPost, fmt.Sprintf("/api/v1/environments/main/deploy/stacks/%s/ops/commands/restart/run", bareStackID), nil, admin, http.StatusUnprocessableEntity, &bareCmdResp)
-	if agentCmdResp["receipt"].(map[string]any)["channel"] != "agent" {
-		t.Fatalf("expected agent channel for agent stack, got %+v", agentCmdResp)
+	if agentCmdResp["receipt"].(map[string]any)["status"] != "queued" {
+		t.Fatalf("expected the command to be queued on the enrolled host, got %+v", agentCmdResp)
 	}
 	if message := fmt.Sprint(bareCmdResp); !strings.Contains(message, "hiops-agent") {
 		t.Fatalf("expected the refusal to name hiops-agent, got %+v", bareCmdResp)

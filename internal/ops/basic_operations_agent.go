@@ -198,7 +198,7 @@ func (s *Service) claimBasicOperation(w http.ResponseWriter, r *http.Request) {
 	var deadline time.Time
 	e = tx.QueryRowContext(ctx, `SELECT t.id,j.kind,t.job,t.task,j.parameters,coalesce(j.digest,''),coalesce(j.size_bytes,0),j.fingerprint,j.deadline
  FROM ops_basic_targets t JOIN ops_basic_jobs j ON j.job=t.job
- WHERE t.transport='agent' AND t.node_id=$1 AND t.environment=$2 AND t.node_name=$3 AND t.address=$4 AND t.credential_hash=$5 AND t.status='queued' AND j.deadline>clock_timestamp()
+ WHERE t.node_id=$1 AND t.environment=$2 AND t.node_name=$3 AND t.address=$4 AND t.credential_hash=$5 AND t.status='queued' AND j.deadline>clock_timestamp()
  AND (coalesce(j.parameters->>'ownerPrimaryGroup','false')<>'true' OR $6)
  AND (NOT jsonb_exists(j.parameters,'iacScript') OR $7)
  AND (NOT starts_with(j.fingerprint,$8) OR $9)
@@ -400,7 +400,7 @@ func (s *Service) claimBasicOperation(w http.ResponseWriter, r *http.Request) {
 		httpx.InternalError(w, e)
 		return
 	}
-	res, e := tx.ExecContext(ctx, "UPDATE ops_basic_targets SET status='running',lease_hash=$2 WHERE id=$1 AND status='queued' AND transport='agent'", id, store.TokenDigest(work.Lease))
+	res, e := tx.ExecContext(ctx, "UPDATE ops_basic_targets SET status='running',lease_hash=$2 WHERE id=$1 AND status='queued'", id, store.TokenDigest(work.Lease))
 	if e != nil {
 		httpx.InternalError(w, e)
 		return
@@ -448,7 +448,7 @@ func LoadBasicClaim(r *http.Request, tx *sql.Tx, a basicNodeIdentity) (basicClai
 	var timely bool
 	e := tx.QueryRowContext(r.Context(), `SELECT t.job,t.task,j.kind,t.status,coalesce(t.lease_hash,''),j.deadline>clock_timestamp(),coalesce(j.digest,''),coalesce(j.size_bytes,0),j.requester,coalesce(j.parameters->>'path',''),t.receipt,coalesce(j.parameters,'{}'::jsonb),coalesce(j.parameters->>'ownerPrimaryGroup','false')='true',coalesce(j.parameters->>'user',''),coalesce(j.parameters->>'mode','0'),jsonb_exists(j.parameters,'iacScript'),coalesce(j.parameters->>'scriptDigest',''),j.fingerprint,j.deadline
  FROM ops_basic_targets t JOIN ops_basic_jobs j ON j.job=t.job
- WHERE t.transport='agent' AND t.id=$1 AND t.node_id=$2 AND t.environment=$3 AND t.node_name=$4 AND t.address=$5 AND t.credential_hash=$6 FOR UPDATE OF j`, c.id, a.id, a.env, a.name, a.address, a.hash).Scan(&c.job, &c.task, &c.kind, &c.status, &hash, &timely, &c.digest, &c.size, &c.owner, &c.pathname, &c.receipt, &c.parameters, &c.requiresOwner, &c.fileUser, &c.fileMode, &c.nativeScript, &c.scriptDigest, &c.fingerprint, &c.deadline)
+ WHERE t.id=$1 AND t.node_id=$2 AND t.environment=$3 AND t.node_name=$4 AND t.address=$5 AND t.credential_hash=$6 FOR UPDATE OF j`, c.id, a.id, a.env, a.name, a.address, a.hash).Scan(&c.job, &c.task, &c.kind, &c.status, &hash, &timely, &c.digest, &c.size, &c.owner, &c.pathname, &c.receipt, &c.parameters, &c.requiresOwner, &c.fileUser, &c.fileMode, &c.nativeScript, &c.scriptDigest, &c.fingerprint, &c.deadline)
 	if errors.Is(e, sql.ErrNoRows) {
 		return c, &httpx.ReleaseError{Status: 404, Message: "该节点没有此作业"}
 	}
@@ -599,7 +599,7 @@ func (s *Service) heartbeatBasicOperation(w http.ResponseWriter, r *http.Request
 	var cancelReq sql.NullTime
 	e = tx.QueryRowContext(r.Context(), `SELECT t.status, coalesce(t.lease_hash,''), t.cancel_requested_at
  FROM ops_basic_targets t
- WHERE t.transport='agent' AND t.id=$1 AND t.node_id=$2 AND t.environment=$3 AND t.node_name=$4 AND t.address=$5 AND t.credential_hash=$6`,
+ WHERE t.id=$1 AND t.node_id=$2 AND t.environment=$3 AND t.node_name=$4 AND t.address=$5 AND t.credential_hash=$6`,
 		targetID, a.id, a.env, a.name, a.address, a.hash).Scan(&status, &hash, &cancelReq)
 	if errors.Is(e, sql.ErrNoRows) {
 		httpx.Fail(w, 404, "该节点没有此作业")

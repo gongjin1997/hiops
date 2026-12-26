@@ -28,7 +28,6 @@ type StackCommandJobTarget struct {
 	MemberID   string `json:"memberId" label:"成员编号"`
 	TargetID   string `json:"targetId" label:"目标作业编号"`
 	HostName   string `json:"hostName" label:"主机名"`
-	Channel    string `json:"channel" label:"执行方式" enum:"agent"`
 	Status     string `json:"status" label:"执行状态" enum:"queued,running,success,fail,canceled,timeout,unknown"`
 	FinishedAt string `json:"finishedAt,omitempty" label:"完成时间"`
 	ExitCode   *int   `json:"exitCode,omitempty" label:"退出码"`
@@ -48,7 +47,6 @@ type StackCommandJob struct {
 	CommandName     string                  `json:"commandName" label:"运维命令名称"`
 	TargetID        string                  `json:"targetId,omitempty" label:"目标作业编号"`
 	HostName        string                  `json:"hostName,omitempty" label:"主机名"`
-	Channel         string                  `json:"channel,omitempty" label:"执行方式"`
 	Status          string                  `json:"status" label:"执行状态"`
 	FinishedAt      string                  `json:"finishedAt,omitempty" label:"完成时间"`
 	ExitCode        *int                    `json:"exitCode,omitempty" label:"退出码"`
@@ -156,10 +154,11 @@ func stackCommand(b *stack.OpsBinding, name string) *contract.StackOpsCommand {
 }
 
 // Both the admission and the read path use the same ownership proof. Include
-// immutable transport identity and configuration, never mutable job status.
-// Only a digest of private input leaves PostgreSQL. The five trailing nulls held
-// Salt fields; they keep the fingerprint of earlier jobs readable.
-const commandJobSQL = `SELECT j.fingerprint,t.id,t.node_name,t.transport,t.status,t.finished_at,t.receipt,j.deadline<=clock_timestamp(),
+// immutable node identity and configuration, never mutable job status.
+// Only a digest of private input leaves PostgreSQL. The five trailing nulls and
+// the "agent" item below are part of the fingerprint format: dropping them would
+// make every earlier job unreadable.
+const commandJobSQL = `SELECT j.fingerprint,t.id,t.node_name,t.status,t.finished_at,t.receipt,j.deadline<=clock_timestamp(),
  encode(sha256(convert_to(jsonb_build_array(j.requester,j.digest,j.parameters,extract(epoch from j.deadline),
     x.registry_revision,x.execute_user,x.type,t.task,t.node_id,t.address,t.environment,t.credential_hash,
     null::text,null::text,null::text,null::text,null::text)::text,'UTF8')),'hex')
@@ -171,7 +170,7 @@ const commandJobSQL = `SELECT j.fingerprint,t.id,t.node_name,t.transport,t.statu
    AND j.parameters->>'scriptDigest'=j.digest AND ($9='' OR t.node_id=$9)
    AND (SELECT count(*) FROM ops_basic_targets WHERE job=j.job)=1
    AND (SELECT count(*)=1 AND bool_and(host_name=t.node_name) FROM ops_task_hosts WHERE task_oid=t.task)
-   AND t.transport='agent' AND t.node_id=$7 AND EXISTS (
+   AND t.node_id=$7 AND EXISTS (
        SELECT FROM node_agents n WHERE n.project_id=$8 AND n.id=t.node_id AND n.name=t.node_name AND n.address=t.address
        AND n.environment=t.environment AND n.token_hash=t.credential_hash AND n.disabled_at IS NULL AND n.retired_at IS NULL)`
 
@@ -189,7 +188,7 @@ func readCommandJob(ctx context.Context, tx *sql.Tx, b *stack.OpsBinding, cmd co
 	var receiptRaw []byte
 	var expired bool
 	err := tx.QueryRowContext(ctx, commandJobSQL, job, b.App, "堆栈运维:"+cmd.CommandName, host, addr, cmd.ScriptID, node, b.Env, hostID).
-		Scan(&fp, &view.TargetID, &view.HostName, &view.Channel, &view.Status, &finished, &receiptRaw, &expired, &proof)
+		Scan(&fp, &view.TargetID, &view.HostName, &view.Status, &finished, &receiptRaw, &expired, &proof)
 	if err != nil {
 		return view, "", "", err
 	}
@@ -199,7 +198,7 @@ func readCommandJob(ctx context.Context, tx *sql.Tx, b *stack.OpsBinding, cmd co
 	// Do not link command jobs to the independently editable status checks.
 	stamp, err := json.Marshal([]any{b.Env, b.App, b.ID, b.Doc.String("groupId"), b.Doc.String("runUser"), b.Doc.String("port"),
 		cmd.ID, cmd.CommandName, cmd.TemplateID, cmd.TemplateVersion, cmd.ScriptID, cmd.TimeoutSeconds, cmd.ExecUser,
-		cmd.ParamMappings, stack.ResolveStackParamMappings(b.Doc, cmd.ParamMappings), job, view.TargetID, view.HostName, view.Channel, proof})
+		cmd.ParamMappings, stack.ResolveStackParamMappings(b.Doc, cmd.ParamMappings), job, view.TargetID, view.HostName, "agent", proof})
 	if err != nil {
 		return view, "", "", err
 	}
@@ -333,7 +332,7 @@ func bindCommandJob(ctx context.Context, tx *sql.Tx, b *stack.OpsBinding, c cont
 		return exec.Receipt{}, err
 	}
 	if err != nil || fp != stackCommandFingerprintPrefix+b.ID+"/"+job || v.Status != "queued" ||
-		ack.HostID == "" || ack.Status != "queued" || ack.JobID != job || ack.TargetID != v.TargetID || string(ack.Channel) != v.Channel || ack.HostName != v.HostName || ack.Address != b.Doc.String("hostIp") {
+		ack.HostID == "" || ack.Status != "queued" || ack.JobID != job || ack.TargetID != v.TargetID || ack.HostName != v.HostName || ack.Address != b.Doc.String("hostIp") {
 		return exec.Receipt{}, stack.ErrCheckChanged
 	}
 	r, err := tx.ExecContext(ctx, "UPDATE ops_basic_jobs SET fingerprint=$3 WHERE job=$1 AND fingerprint=$2", job, fp, expected)
@@ -343,5 +342,5 @@ func bindCommandJob(ctx context.Context, tx *sql.Tx, b *stack.OpsBinding, c cont
 	if n, e := r.RowsAffected(); e != nil || n != 1 {
 		return exec.Receipt{}, stack.ErrCheckChanged
 	}
-	return exec.Receipt{JobID: job, TargetID: v.TargetID, Channel: ack.Channel, HostName: v.HostName, Status: v.Status}, nil
+	return exec.Receipt{JobID: job, TargetID: v.TargetID, HostName: v.HostName, Status: v.Status}, nil
 }

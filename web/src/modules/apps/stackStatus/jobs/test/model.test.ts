@@ -38,7 +38,6 @@ const ack = {
     jobId,
     status: 'queued',
     targetId: 'target-one',
-    channel: 'agent',
     hostName: member.hostName,
   },
 }
@@ -52,7 +51,6 @@ const dto = {
   hostName: member.hostName,
   commandId: cmd.id,
   targetId: 'target-one',
-  channel: 'agent',
   status: 'success',
   exitCode: 0,
   finishedAt: '2026-10-01T03:02:01Z',
@@ -110,7 +108,6 @@ it('只保留可核对字段，保留可证退出码且不透传扩展内容', (
   expect(projectJob({ ...dto, ...extra }, ctx, job)).toEqual({
     mode: 'legacy',
     status: 'success',
-    channel: 'agent',
     targetId: 'target-one',
     finishedAt: dto.finishedAt,
     exitCode: 0,
@@ -129,11 +126,9 @@ it.each([
   { memberId: 'other' },
   { templateId: 'old' },
   { templateVersion: 'v2' },
-  { channel: 'other' },
   { targetId: undefined },
   { targetId: 'another' },
   { commandId: undefined },
-  { channel: 'local' },
   { finishedAt: undefined },
   { finishedAt: null },
   { finishedAt: 'bad' },
@@ -166,7 +161,6 @@ it.each(['fail', 'canceled', 'success'])(
       mode: 'legacy',
       status,
       targetId: 'target-one',
-      channel: 'agent',
       finishedAt: dto.finishedAt,
     })
     expect(res).not.toHaveProperty('exitCode')
@@ -182,7 +176,6 @@ it('仅采信与终态一致的整数退出码（success=0，fail=1..255），�
   expect(projectJob({ ...dto, status: 'success', exitCode: 0 }, ctx, job)).toEqual({
     mode: 'legacy',
     status: 'success',
-    channel: 'agent',
     targetId: 'target-one',
     finishedAt: dto.finishedAt,
     exitCode: 0,
@@ -190,7 +183,6 @@ it('仅采信与终态一致的整数退出码（success=0，fail=1..255），�
   expect(projectJob({ ...dto, status: 'fail', exitCode: 127 }, ctx, job)).toEqual({
     mode: 'legacy',
     status: 'fail',
-    channel: 'agent',
     targetId: 'target-one',
     finishedAt: dto.finishedAt,
     exitCode: 127,
@@ -198,7 +190,6 @@ it('仅采信与终态一致的整数退出码（success=0，fail=1..255），�
   expect(projectJob({ ...dto, status: 'fail', exitCode: 255 }, ctx, job)).toEqual({
     mode: 'legacy',
     status: 'fail',
-    channel: 'agent',
     targetId: 'target-one',
     finishedAt: dto.finishedAt,
     exitCode: 255,

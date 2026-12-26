@@ -490,18 +490,18 @@ func (s *Service) DispatchBasicJobTx(ctx context.Context, tx *sql.Tx, project, a
 		}
 		id := store.UID()
 		if _, err := tx.ExecContext(ctx, `INSERT INTO ops_basic_targets
- (id,job,task,node_id,node_name,address,environment,credential_hash,ordinal,status,transport)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'queued','agent')`, id, job, slots[i].task, target.NodeID, target.HostName, target.Address, target.NodeEnvironment, target.CredentialHash, slots[i].order); err != nil {
+ (id,job,task,node_id,node_name,address,environment,credential_hash,ordinal,status)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'queued')`, id, job, slots[i].task, target.NodeID, target.HostName, target.Address, target.NodeEnvironment, target.CredentialHash, slots[i].order); err != nil {
 			return nil, err
 		}
 		receipts[i] = exec.Receipt{HostID: target.NodeID, HostName: target.HostName, Address: target.Address,
-			Channel: exec.ChannelAgent, TargetID: id, JobID: job, Status: "queued"}
+			TargetID: id, JobID: job, Status: "queued"}
 	}
 	return receipts, nil
 }
 
 func resolveBasicTargets(ctx context.Context, tx *sql.Tx, project string, targets []exec.Target) ([]exec.Target, error) {
-	resolved, err := exec.ResolveHostChannelsTx(ctx, tx, project, targets)
+	resolved, err := exec.ResolveTargetsTx(ctx, tx, project, targets)
 	switch {
 	case errors.Is(err, exec.ErrHostRetired):
 		return nil, BasicInvalid("目标主机已退役，不能作为运维作业或部署目标")
@@ -545,8 +545,8 @@ func InsertResolvedBasicTargets(ctx context.Context, tx *sql.Tx, job string, in 
 		}
 		targetID := store.UID()
 		if _, err := tx.ExecContext(ctx, `INSERT INTO ops_basic_targets
- (id,job,task,node_id,node_name,address,environment,credential_hash,ordinal,status,transport)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'queued','agent')`, targetID, job, parent, target.nodeID, server.HostName, server.Address, target.environment, target.credentialHash, order); err != nil {
+ (id,job,task,node_id,node_name,address,environment,credential_hash,ordinal,status)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'queued')`, targetID, job, parent, target.nodeID, server.HostName, server.Address, target.environment, target.credentialHash, order); err != nil {
 			return err
 		}
 	}

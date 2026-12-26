@@ -181,7 +181,6 @@ type ScriptMutationInput = OpsScriptMutationRequest
 
 type ScriptNodeSyncStatus struct {
 	HostName   string `json:"hostName"`
-	Channel    string `json:"channel"`
 	NodeID     string `json:"nodeId,omitempty"`
 	Registered bool   `json:"registered"`
 	Reason     string `json:"reason,omitempty"`
@@ -795,7 +794,6 @@ func PrecheckScriptTargetsTx(ctx context.Context, tx *sql.Tx, project, app, scri
 			}
 			res.Nodes = append(res.Nodes, ScriptNodeSyncStatus{
 				HostName:   host,
-				Channel:    "agent",
 				NodeID:     nodeID,
 				Registered: synced,
 				Reason:     reason,
@@ -810,7 +808,6 @@ func PrecheckScriptTargetsTx(ctx context.Context, tx *sql.Tx, project, app, scri
 		}
 		res.Nodes = append(res.Nodes, ScriptNodeSyncStatus{
 			HostName:   host,
-			Channel:    "unknown",
 			Registered: false,
 			Reason:     "主机没有接入 hiops-agent",
 		})

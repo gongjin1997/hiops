@@ -108,15 +108,15 @@ func resolve(ctx context.Context, tx *sql.Tx, p *hoststep.Plan, names []string, 
 	for i, h := range names {
 		targets[i] = exec.Target{HostName: h, Environment: p.Env}
 	}
-	nodes, err := exec.ResolveHostChannelsTx(ctx, tx, p.Env, targets)
+	nodes, err := exec.ResolveTargetsTx(ctx, tx, p.Env, targets)
 	if err != nil || len(nodes) == 0 || len(nodes) != len(names) {
 		return nil, errTarget
 	}
 	for i, n := range nodes {
-		if n.Channel != exec.ChannelAgent || n.HostName != names[i] || n.NodeID == "" || n.CredentialHash == "" {
+		if n.HostName != names[i] || n.NodeID == "" || n.CredentialHash == "" {
 			return nil, errTarget
 		}
-		// Match ResolveHostChannelsTx's blocking FOR SHARE (bounded by ctx) rather than NOWAIT:
+		// Match ResolveTargetsTx's blocking FOR SHARE (bounded by ctx) rather than NOWAIT:
 		// live hiops-agent heartbeats/sync ACKs continuously update node_agents.last_seen and
 		// ops_node_script_sync.synced_at, so NOWAIT causes spurious 55P03 dispatch failures.
 		err := tx.QueryRowContext(ctx, `SELECT coalesce(n.address,'') FROM node_agents n JOIN ops_node_script_sync s

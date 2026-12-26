@@ -46,9 +46,6 @@ var perEnvironmentBusinessTables = []string{
 	"deploy_template_versions", "deploy_templates",
 	"env_api_call_rules",
 	"gateway_calls", "gateway_rate_counters", "gateway_rules", "gateway_upstreams",
-	"node_basic_salt_ops", "node_basic_salt_targets", "node_salt_file_backups", "node_salt_file_jobs",
-	"node_salt_file_rules", "node_salt_file_targets", "node_salt_masters", "node_salt_minion_bindings",
-	"node_salt_op_jobs", "node_salt_op_targets",
 	"ops_basic_jobs", "ops_basic_targets", "ops_job_logs", "ops_jobs", "ops_node_script_sync",
 	"ops_script_registry_meta", "ops_scripts", "ops_task_hosts", "ops_task_logs", "ops_tasks",
 	"software_artifacts", "software_transfer_batches", "software_transfer_chunks", "software_transfer_files",
@@ -56,8 +53,8 @@ var perEnvironmentBusinessTables = []string{
 
 func assertControlSchemaHasNoEnvTables(t *testing.T, db *sql.DB) {
 	t.Helper()
-	if len(perEnvironmentBusinessTables) != 94 {
-		t.Fatalf("expected 94 per-environment tables in assertion list, got %d", len(perEnvironmentBusinessTables))
+	if len(perEnvironmentBusinessTables) != 84 {
+		t.Fatalf("expected 84 per-environment tables in assertion list, got %d", len(perEnvironmentBusinessTables))
 	}
 	rows, err := db.Query(`SELECT c.relname FROM pg_class c
  JOIN pg_namespace n ON n.oid = c.relnamespace
@@ -313,15 +310,9 @@ func TestOriginalDAOStorageAtStartup(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, schema := range []string{mainNamespace, namespace} {
-		var canCreateParents sql.NullBool
-		paths := pq.QuoteIdentifier(schema) + ".node_salt_file_jobs"
-		foundation := pq.QuoteIdentifier(schema) + ".node_basic_salt_targets"
-		if err := v72DB.QueryRow("SELECT make_dirs FROM " + paths + " LIMIT 1").Scan(&canCreateParents); err != sql.ErrNoRows {
-			t.Fatalf("upgraded directory intent column in %s: %v", paths, err)
-		}
-		var started sql.NullBool
-		if err := v72DB.QueryRow("SELECT attributes_started FROM " + foundation + " LIMIT 1").Scan(&started); err != sql.ErrNoRows {
-			t.Fatalf("upgraded Foundation Salt target table in %s: %v", foundation, err)
+		var salt int
+		if err := v72DB.QueryRow(`SELECT count(*) FROM pg_tables WHERE schemaname=$1 AND tablename LIKE '%salt%'`, schema).Scan(&salt); err != nil || salt != 0 {
+			t.Fatalf("Salt tables left in %s after the upgrade: %d %v", schema, salt, err)
 		}
 	}
 	h := historicalHandler(t, restarted)

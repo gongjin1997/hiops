@@ -215,7 +215,7 @@ func (s Service) deployStackCommandUnified(r *http.Request, app, actor string, s
 	row := contract.Document{
 		"logId": jobID, "stackId": stackID, "appId": app, "createBy": actor, "createDate": now,
 		"hostName": host, "hostIp": address, "port": current["port"], "execUser": user,
-		"exeType": commandName, "scriptId": resolvedID, "channel": string(receipt.Channel),
+		"exeType": commandName, "scriptId": resolvedID,
 		"executor": stackUnifiedExecutor, "status": "running",
 		"targetId": receipt.TargetID, "timeOut": timeout, "execResult": []contract.Document{},
 	}
@@ -227,7 +227,7 @@ func (s Service) deployStackCommandUnified(r *http.Request, app, actor string, s
 		return contract.Reply{}, err
 	}
 	s.Record(r, "stack.deploy", jobID)
-	return contract.Reply{Code: "200", Fields: contract.Document{"jobId": jobID, "channel": string(receipt.Channel), "targetId": receipt.TargetID}}, nil
+	return contract.Reply{Code: "200", Fields: contract.Document{"jobId": jobID, "targetId": receipt.TargetID}}, nil
 }
 
 func selectStackCommand(stack contract.Document, name string) (contract.Document, error) {
@@ -320,9 +320,6 @@ func (s Service) RefreshStackScript(ctx context.Context, app, stack, logID strin
 	default:
 		row["status"] = "fail"
 		addStackScriptLog(row, "failLog", st.Message)
-	}
-	if st.Channel != "" {
-		row["channel"] = string(st.Channel)
 	}
 	if st.ExitCode != nil {
 		row["exitCode"] = *st.ExitCode

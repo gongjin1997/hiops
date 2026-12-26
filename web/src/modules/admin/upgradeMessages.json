@@ -56,7 +56,6 @@
   "process": "去处理",
   "accountTip": "请在用户管理中重设临时密码，完成后系统会自动标记。",
   "categories": {
-    "salt_file_move_required": "受管文件需迁移",
     "invalid_api_call_rule": "接口调用规则待检查",
     "node_missing_signing_key": "节点签名密钥缺失",
     "config_import_error": "配置导入失败",

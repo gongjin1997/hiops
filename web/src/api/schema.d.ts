@@ -735,7 +735,6 @@ export interface CommandResult {
 }
 
 export interface CommandTarget {
-  channel: "agent";
   hostName: string;
   memberId: string;
 }
@@ -3590,7 +3589,6 @@ export interface ScriptNodeStatusPage {
 }
 
 export interface ScriptNodeSyncStatus {
-  channel: string;
   hostName: string;
   nodeId?: string;
   reason?: string;
@@ -3963,7 +3961,6 @@ export interface SpecParamView {
 }
 
 export interface StackCommandJob {
-  channel?: string;
   commandId: string;
   commandName: string;
   exitCode?: number;
@@ -3979,7 +3976,6 @@ export interface StackCommandJob {
 }
 
 export interface StackCommandJobTarget {
-  channel: "agent";
   diagnostic?: string;
   exitCode?: number;
   finishedAt?: string;
@@ -3990,7 +3986,6 @@ export interface StackCommandJobTarget {
 }
 
 export interface StackCommandReceipt {
-  channel: "agent";
   hostName: string;
   jobId: string;
   memberId?: string;

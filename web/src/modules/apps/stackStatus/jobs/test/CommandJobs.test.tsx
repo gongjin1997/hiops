@@ -47,7 +47,7 @@ const ack = {
   stackId: stack.id,
   commandName,
   jobId,
-  receipt: { channel: 'agent', hostName, jobId, targetId: 'target-one', status: 'queued' },
+  receipt: { hostName, jobId, targetId: 'target-one', status: 'queued' },
 }
 const reply = (body: unknown, status = 200) => Response.json(body, { status })
 const delayed = () => {
@@ -185,8 +185,8 @@ it.each([
   { jobId: undefined },
   { jobId: '../invalid' },
   { templateVersion: 'v2' },
-  { receipt: { channel: 'agent', hostName: 'other' } },
-  { receipt: { channel: 'agent', jobId: 'different' } },
+  { receipt: { hostName: 'other' } },
+  { receipt: { jobId: 'different' } },
   { receipt: {} },
   { receipt: null },
   { appId: 'wrong' },
@@ -276,7 +276,6 @@ it('同一编号显式再次查询时重新读取，不重复命令', async () =
 it('手动查询后换目标拒绝刷新结果，原编号保留', async () => {
   const result = {
     ...ack,
-    channel: 'agent',
     hostName,
     templateId: stack.templateId,
     templateVersion: stack.templateVersion,
@@ -315,7 +314,6 @@ it('作业读取中撤权再返回有效同号结果，不串入新权限', asyn
         commandId: command.id,
         hostName,
         targetId: 'target-one',
-        channel: 'agent',
         status: 'queued',
       }),
     ),

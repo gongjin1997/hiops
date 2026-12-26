@@ -50,7 +50,7 @@ func lookup(ctx context.Context, tx *sql.Tx, env, id string) (binding, error) {
  JOIN exec_steps s ON s.id=k.step_id AND s.run_id=k.run_id JOIN exec_runs r ON r.id=s.run_id
  WHERE t.id=$1 AND r.env_id=$2 AND r.kind='ops_job' AND s.executor_type=$3 AND s.step_key='file-collect'
  AND k.target_kind='host' AND k.target_key=t.node_name AND r.id=o.four_name AND j.requester=r.actor
- AND j.fingerprint=$4 AND j.kind='pushfile' AND t.transport='agent'
+ AND j.fingerprint=$4 AND j.kind='pushfile'
  AND (j.parameters->'collection') IS NOT DISTINCT FROM (s.input_json->'collection')
  AND o.created_by='execution-kernel' AND j.parameters->>'path'=s.input_json->>'path'
  AND j.parameters->>'user'=coalesce(s.input_json->'nodeUsers'->>t.node_name,s.input_json->>'executeUser')

@@ -723,7 +723,7 @@ func TestOpsCollectRealAgentsPostgres(t *testing.T) {
 		}
 		var bound bool
 		if err := h.EnvDB().QueryRow(`SELECT j.requester=$1 AND t.receipt->>'fileUser'=$2 AND j.digest=$3 AND t.status='success'
-  AND t.transport='agent' AND t.lease_hash IS NOT NULL AND t.finished_at IS NOT NULL AND t.node_name=$4 AND j.payload IS NULL AND j.parameters->>'archivePin'<>''
+  AND t.lease_hash IS NOT NULL AND t.finished_at IS NOT NULL AND t.node_name=$4 AND j.payload IS NULL AND j.parameters->>'archivePin'<>''
   FROM ops_basic_jobs j JOIN ops_basic_targets t ON t.job=j.job WHERE t.id=$5`, run.Actor, user, result.SHA256, target.TargetKey, target.ID).Scan(&bound); err != nil || !bound {
 			t.Fatal("missing authenticated agent receipt or sealed bytes")
 		}

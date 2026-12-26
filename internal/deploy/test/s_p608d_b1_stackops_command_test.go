@@ -457,7 +457,6 @@ esac
 		t.Fatal("commandBinding must be cryptographically independent from checkBinding")
 	}
 	if len(ops1.CommandTargets) != 2 || ops1.CommandTargets[0].HostName != hosts[0] || ops1.CommandTargets[1].HostName != hosts[1] ||
-		ops1.CommandTargets[0].Channel != "agent" || ops1.CommandTargets[1].Channel != "agent" ||
 		ops1.CommandTargets[0].MemberID == "" || ops1.CommandTargets[1].MemberID == "" ||
 		ops1.CommandTargets[0].MemberID == ops1.CommandTargets[1].MemberID {
 		t.Fatalf("unexpected commandTargets: %+v", ops1.CommandTargets)
@@ -520,7 +519,7 @@ esac
 	receiptByHost := map[string]stackops.StackCommandReceipt{}
 	for i, rc := range runResp.Receipts {
 		if rc.JobID != runResp.JobID || rc.MemberID != ops2.CommandTargets[i].MemberID ||
-			rc.HostName != ops2.CommandTargets[i].HostName || rc.Channel != "agent" || rc.Status != "queued" || rc.TargetID == "" {
+			rc.HostName != ops2.CommandTargets[i].HostName || rc.Status != "queued" || rc.TargetID == "" {
 			t.Fatalf("unexpected receipt[%d]: %+v", i, rc)
 		}
 		receiptByHost[rc.HostName] = rc
@@ -556,7 +555,7 @@ esac
 	byHost := map[string]stackops.StackCommandJobTarget{}
 	for _, tg := range finalJob.Targets {
 		rc := receiptByHost[tg.HostName]
-		if tg.MemberID != rc.MemberID || tg.TargetID != rc.TargetID || tg.Channel != "agent" {
+		if tg.MemberID != rc.MemberID || tg.TargetID != rc.TargetID {
 			t.Fatalf("target attribution mismatch: target=%+v receipt=%+v", tg, rc)
 		}
 		byHost[tg.HostName] = tg
@@ -950,8 +949,8 @@ func TestSP608DB1AdversarialGuardsUnknownExitAndPartialAtomicityPostgres(t *test
 		t.Fatalf("revoked operator PAT GET job4 got HTTP %d body=%s", code, string(raw))
 	}
 
-	// 6. One member was last deployed over the retired Salt channel: the whole group is refused.
-	b1ExecSQL(t, envDB, `UPDATE ops_basic_targets b SET transport='salt', node_id=NULL, credential_hash=NULL, lease_hash=NULL
+	// 6. The last deployment of one member has no node (rows from before Salt was retired): the whole group is refused.
+	b1ExecSQL(t, envDB, `UPDATE ops_basic_targets b SET node_id=NULL, credential_hash=NULL, lease_hash=NULL
 		FROM exec_targets t WHERE t.run_id=$1 AND t.target_key='node-b' AND t.external_ref='basic:'||$2||':'||b.id`,
 		stack2.ExecutionRunID, h.EnvID)
 	var opsMixed b1OpsView
@@ -996,7 +995,7 @@ func TestSP608DB1AdversarialGuardsUnknownExitAndPartialAtomicityPostgres(t *test
 	var legacyRun stackops.DeployStackOpsCommandRunResponse
 	h.API(http.MethodPost, legacyRunPath, b1Map{}, http.StatusOK, &legacyRun)
 	if len(legacyRun.JobID) != 32 || legacyRun.Receipt == nil || len(legacyRun.Receipts) != 0 || legacyRun.CommandBinding != "" ||
-		legacyRun.Receipt.HostName != "node-a" || legacyRun.Receipt.Channel != "agent" || legacyRun.Receipt.Status != "queued" {
+		legacyRun.Receipt.HostName != "node-a" || legacyRun.Receipt.Status != "queued" {
 		t.Fatalf("legacy POST run response mismatch: %+v", legacyRun)
 	}
 	wLeg := b1ClaimAgentWork(t, h, "node-a")
@@ -1007,7 +1006,7 @@ func TestSP608DB1AdversarialGuardsUnknownExitAndPartialAtomicityPostgres(t *test
 
 	var legacyJob stackops.StackCommandJob
 	h.API(http.MethodGet, envBase+"/stacks/"+legacyID+"/ops/commands/cmd-main/jobs/"+legacyRun.JobID, nil, http.StatusOK, &legacyJob)
-	if legacyJob.Status != "success" || legacyJob.HostName != "node-a" || legacyJob.Channel != "agent" ||
+	if legacyJob.Status != "success" || legacyJob.HostName != "node-a" ||
 		legacyJob.TargetID != legacyRun.Receipt.TargetID || legacyJob.FinishedAt == "" ||
 		legacyJob.ExitCode == nil || *legacyJob.ExitCode != 0 || len(legacyJob.Targets) != 0 {
 		t.Fatalf("legacy GET job readback mismatch: %+v", legacyJob)
