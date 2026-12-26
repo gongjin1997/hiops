@@ -3935,7 +3935,6 @@ func TestP601PermVersionHeaderAndNavigationPaths(t *testing.T) {
 	}
 	identityRequest(t, h, "GET", "/api/v1/system/menus", nil, adminCookie, 200, &menuResp)
 	wantPaths := map[string]string{
-		"delivery.rules":      "/console/env/{env}/delivery/artifact-rules",
 		"delivery.catalog":    "/console/env/{env}/delivery/service-catalog",
 		"config.masterdata":   "/console/env/{env}/config/master-data",
 		"config.dictionaries": "/console/env/{env}/config/dictionary",

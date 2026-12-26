@@ -169,44 +169,6 @@ export interface ArtifactEntry {
   version: string;
 }
 
-export interface ArtifactRuleInput {
-  name: string;
-  nameCn: string;
-  registryRule?: string;
-  rulesetId: string;
-  storageRule: string;
-  variables?: Record<string, unknown>;
-}
-
-export interface ArtifactRuleResponse {
-  createdAt: string;
-  createdBy: string;
-  id: string;
-  name: string;
-  nameCn: string;
-  registryRule: string;
-  rulesetId: string;
-  storageRule: string;
-  updatedAt: string;
-  updatedBy: string;
-  variables?: Record<string, unknown>[];
-}
-
-export interface ArtifactRulesetInput {
-  description?: string;
-  name: string;
-}
-
-export interface ArtifactRulesetRecord {
-  createdAt: string;
-  createdBy: string;
-  description: string;
-  id: string;
-  name: string;
-  updatedAt: string;
-  updatedBy: string;
-}
-
 export interface AssignHostsRequest {
   ids: string[];
   regionId?: string;
@@ -4837,22 +4799,6 @@ export interface APIPaths {
   };
   "/environments/{project}/applications": {
     get: { operationId: "getEnvironmentsProjectApplications"; scope: "environment"; error: ErrorEnvelope };
-  };
-  "/environments/{project}/artifact-rules": {
-    get: { operationId: "getEnvironmentsProjectArtifactRules"; scope: "environment"; error: ErrorEnvelope };
-    post: { operationId: "postEnvironmentsProjectArtifactRules"; scope: "environment"; error: ErrorEnvelope };
-  };
-  "/environments/{project}/artifact-rules/{id}": {
-    delete: { operationId: "deleteEnvironmentsProjectArtifactRulesId"; scope: "environment"; error: ErrorEnvelope };
-    put: { operationId: "putEnvironmentsProjectArtifactRulesId"; scope: "environment"; error: ErrorEnvelope };
-  };
-  "/environments/{project}/artifact-rulesets": {
-    get: { operationId: "getEnvironmentsProjectArtifactRulesets"; scope: "environment"; error: ErrorEnvelope };
-    post: { operationId: "postEnvironmentsProjectArtifactRulesets"; scope: "environment"; error: ErrorEnvelope };
-  };
-  "/environments/{project}/artifact-rulesets/{id}": {
-    delete: { operationId: "deleteEnvironmentsProjectArtifactRulesetsId"; scope: "environment"; error: ErrorEnvelope };
-    put: { operationId: "putEnvironmentsProjectArtifactRulesetsId"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{project}/artifacts": {
     get: { operationId: "getEnvironmentsProjectArtifacts"; scope: "environment"; error: ErrorEnvelope };

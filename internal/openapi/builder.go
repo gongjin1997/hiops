@@ -420,7 +420,7 @@ func inferTag(pattern string) string {
 		return "system"
 	case strings.HasPrefix(p, "system/"), strings.HasPrefix(p, "accounts"), strings.HasPrefix(p, "environments") && !strings.Contains(p, "/"):
 		return "system"
-	case strings.Contains(p, "/delivery"), strings.Contains(p, "/artifact-rule"):
+	case strings.Contains(p, "/delivery"):
 		return "delivery"
 	case strings.Contains(p, "/deploy"), strings.Contains(p, "/stack"), strings.Contains(p, "/api-call-rules"):
 		return "deploy"

@@ -314,7 +314,7 @@ async function main() {
       'route identifiers on metrics',
     )
     expect(
-      wording(['Base Image'], 'delivery.rules').hits.some((x) => x.type === 'englishWord'),
+      wording(['Base Image'], 'delivery.catalog').hits.some((x) => x.type === 'englishWord'),
       'English built-in name',
     )
     expect(
@@ -412,43 +412,6 @@ async function main() {
         )
       ).hits.some((x) => x.token === 'failed'),
       'config.dictionaries hint with extra english fails',
-    )
-    // 3. delivery.rules {var} path-rule columns vs 规则名称
-    expect(
-      !(
-        await probeWording(
-          '<section class="card fill"><table><thead><tr><th>规则名称</th><th>对象存储路径规则</th><th>镜像仓库路径规则</th></tr></thead><tbody><tr><td>基础镜像</td><td>{deploy_version}/backend/deployment/runtimes/</td><td>{repo}/{orga}/{image_name}:{image_version}</td></tr><tr><td>交付清单</td><td>{deploy_version}/backend/deployment/{deploy_version}.json</td><td>—</td></tr></tbody></table></section>',
-          'delivery.rules',
-        )
-      ).hits.length,
-      'delivery.rules path template columns allowed',
-    )
-    expect(
-      (
-        await probeWording(
-          '<section class="card fill"><table><thead><tr><th>规则名称</th><th>对象存储路径规则</th></tr></thead><tbody><tr><td>基础镜像 Base Image</td><td>{deploy_version}/images/{service_name}/</td></tr></tbody></table></section>',
-          'delivery.rules',
-        )
-      ).hits.some((x) => x.type === 'englishWord' && x.token === 'Base'),
-      'delivery.rules English built-in name still fails',
-    )
-    expect(
-      (
-        await probeWording(
-          '<section class="card fill"><table><thead><tr><th>规则名称</th><th>对象存储路径规则</th></tr></thead><tbody><tr><td>{deploy_version}/images/{service_name}/</td><td>—</td></tr></tbody></table></section>',
-          'delivery.rules',
-        )
-      ).hits.some((x) => x.type === 'internalCode' && x.token === 'deploy_version'),
-      'delivery.rules path template in name column fails',
-    )
-    expect(
-      (
-        await probeWording(
-          '<section class="card fill"><table><thead><tr><th>规则名称</th><th>对象存储路径规则</th></tr></thead><tbody><tr><td>镜像</td><td>{deploy_version}/images/ error</td></tr></tbody></table></section>',
-          'delivery.rules',
-        )
-      ).hits.some((x) => x.type === 'englishMessage'),
-      'delivery.rules path column with trailing error fails',
     )
     // 4. ops.collect documented inline directory paths & 以 root 运行
     expect(

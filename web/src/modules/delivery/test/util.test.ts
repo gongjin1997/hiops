@@ -2,22 +2,16 @@
 import { describe, expect, it } from 'vitest'
 import { ApiError, applyFormFieldErrors } from '@/lib/request/errors'
 import {
-  extractRulePlaceholders,
   findDownstreamServices,
-  findInvalidRuleVariableField,
   flattenStepTree,
   formatSpecQuantity,
   isPrecheckWaivable,
   leafStepKeys,
   neighborSteps,
-  parseArtifactRuleVariables,
   parseSpecQuantity,
-  parseVariableNames,
   planItemRemark,
   projectStageProgress,
-  serializeArtifactRuleVariables,
   tierOrder,
-  unresolvedRuleVariables,
   verifyPassRate,
   type RawStepNode,
 } from '../util'
@@ -149,75 +143,6 @@ describe('delivery/util', () => {
     expect(formatSpecQuantity(500, 'm')).toBe('500m')
     expect(formatSpecQuantity(2, 'core')).toBe('2')
     expect(formatSpecQuantity(0, 'Gi')).toBe('')
-  })
-
-  it('extracts rule placeholders and detects unresolved variables', () => {
-    expect(
-      extractRulePlaceholders('/releases/${product}/{{ version }}/{service_name}/pkg.tar.gz'),
-    ).toEqual(['product', 'version', 'service_name'])
-    expect(
-      unresolvedRuleVariables('/a/${product}/${version}', 'reg/${env}/img', ['product', 'version']),
-    ).toEqual(['env'])
-    expect(
-      unresolvedRuleVariables(
-        '{deploy_version}/images/{service_name}/',
-        '{repo}/{orga}/{image_name}:{image_version}',
-        ['deploy_version', 'service_name', 'repo', 'orga'],
-      ),
-    ).toEqual(['image_name', 'image_version'])
-    expect(
-      parseVariableNames([
-        { varname: 'deploy_version', mapfield: 'version' },
-        'version',
-        { name: 'product' },
-        { key: 'env' },
-        'version',
-      ]),
-    ).toEqual(['deploy_version', 'version', 'product', 'env'])
-  })
-
-  it('parses, serializes, and locates invalid structured artifact rule variables without dropping existing fields', () => {
-    const raw = [
-      { varname: 'deploy_version', mapfield: 'version', scope: 'version', vendorMeta: { keep: 1 } },
-      { varname: 'image_name', mapfield: 'pathname', splitrule: '/ :,1', scope: 'package' },
-    ]
-    const drafts = parseArtifactRuleVariables(raw)
-    expect(drafts).toEqual([
-      {
-        varname: 'deploy_version',
-        mapfield: 'version',
-        splitrule: '',
-        scope: 'version',
-        extra: { vendorMeta: { keep: 1 } },
-      },
-      { varname: 'image_name', mapfield: 'pathname', splitrule: '/ :,1', scope: 'package' },
-    ])
-    expect(serializeArtifactRuleVariables(drafts)).toEqual([
-      { vendorMeta: { keep: 1 }, varname: 'deploy_version', mapfield: 'version', scope: 'version' },
-      { varname: 'image_name', mapfield: 'pathname', splitrule: '/ :,1', scope: 'package' },
-    ])
-    expect(serializeArtifactRuleVariables([])).toEqual([])
-    expect(parseArtifactRuleVariables(null)).toEqual([])
-
-    expect(findInvalidRuleVariableField(drafts)).toBeNull()
-    expect(findInvalidRuleVariableField([])).toBeNull()
-    expect(
-      findInvalidRuleVariableField([
-        { varname: 'deploy_version', mapfield: 'version', splitrule: '' },
-        { varname: 'bad var!', mapfield: 'path', splitrule: '' },
-      ]),
-    ).toEqual(['variables', 1, 'varname'])
-    expect(
-      findInvalidRuleVariableField([
-        { varname: 'deploy_version', mapfield: 'version', splitrule: '' },
-        { varname: 'service_name', mapfield: 'bad/field', splitrule: '' },
-      ]),
-    ).toEqual(['variables', 1, 'mapfield'])
-    expect(
-      findInvalidRuleVariableField([
-        { varname: 'deploy_version', mapfield: 'version', splitrule: '中'.repeat(129) },
-      ]),
-    ).toEqual(['variables', 0, 'splitrule'])
   })
 
   it('enforces non-waivable precheck rules, displays backend item remarks verbatim, and derives verify pass rate from backend summary', () => {

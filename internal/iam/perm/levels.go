@@ -138,7 +138,6 @@ var permissionLevels = map[string]Level{
 	PermDeliveryProjectExecute: LevelOperate,
 	PermDeliveryParamWrite:     LevelOperate,
 	PermDeliveryCatalogWrite:   LevelOperate,
-	PermDeliveryRuleWrite:      LevelOperate,
 	PermReleaseExecute:         LevelOperate,
 	PermReleaseRollback:        LevelOperate,
 	PermReleaseChangeCreate:    LevelOperate,

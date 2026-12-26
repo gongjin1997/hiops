@@ -136,7 +136,6 @@ export const monitor = {
       'delivery/ledger': '交付台账',
       'delivery/projects': '交付工程',
       'delivery/params': '参数模板',
-      'delivery/rules': '制品规则',
       'delivery/versions': '产品版本',
       'delivery/catalog': '服务目录',
       'site/prechecks': '现场预检',

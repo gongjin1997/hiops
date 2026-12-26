@@ -12,8 +12,8 @@ import (
 
 func TestPermissionCatalogAndBuiltinRoles(t *testing.T) {
 	perms := perm.AllPermissions()
-	if len(perms) != 72 {
-		t.Fatalf("expected 72 code-defined permissions, got %d", len(perms))
+	if len(perms) != 71 {
+		t.Fatalf("expected 71 code-defined permissions, got %d", len(perms))
 	}
 
 	seen := map[string]bool{}
@@ -144,8 +144,8 @@ func TestCanonicalNavigationAndPermissionComputation(t *testing.T) {
 			childCount++
 		}
 	}
-	if topCount != 11 || childCount != 45 {
-		t.Fatalf("expected 11 top-level and 45 second-level menus, got %d and %d", topCount, childCount)
+	if topCount != 11 || childCount != 44 {
+		t.Fatalf("expected 11 top-level and 44 second-level menus, got %d and %d", topCount, childCount)
 	}
 
 	keySet := func(nodes []menu.NavigationNode) map[string]bool {

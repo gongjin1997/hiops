@@ -22,7 +22,6 @@ import (
 	"hiops/internal/cmdb/region"
 	"hiops/internal/cmdb/topology"
 	"hiops/internal/configcenter"
-	"hiops/internal/delivery/artifact"
 	"hiops/internal/delivery/engineering"
 	"hiops/internal/delivery/k8s"
 	"hiops/internal/delivery/parameter"
@@ -1022,31 +1021,6 @@ func (s *Server) buildHandler() http.Handler {
 		Deleted bool   `json:"deleted"`
 		Id      string `json:"id"`
 	}{}, Permission: perm.PermConfigDictionaryWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, dictSvc.Delete)
-	ruleSvc := artifact.UnifiedArtifactRulesService{
-		ControlDB:   s.DB,
-		EnvDB:       envDBOpener,
-		ProjectAuth: iamSvc.Project,
-	}
-	httpx.RegisterAPI(m, s.routes, httpx.RouteSpec{Method: "GET", Pattern: "/environments/{project}/artifact-rulesets", Response: struct {
-		Items []artifact.ArtifactRulesetRecord `json:"items"`
-		Total int                              `json:"total"`
-	}{}, Permission: perm.PermDeliveryProjectRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "delivery", Summary: "查询制品规则集列表"}, ruleSvc.ListRulesets)
-	httpx.RegisterAPI(m, s.routes, httpx.RouteSpec{Method: "POST", Pattern: "/environments/{project}/artifact-rulesets", Permission: perm.PermDeliveryRuleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "delivery", Summary: "新建制品规则集", Request: artifact.ArtifactRulesetInput{}, Response: artifact.ArtifactRulesetRecord{}}, ruleSvc.CreateRuleset)
-	httpx.RegisterAPI(m, s.routes, httpx.RouteSpec{Method: "PUT", Pattern: "/environments/{project}/artifact-rulesets/{id}", Permission: perm.PermDeliveryRuleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "delivery", Summary: "修改制品规则集", Request: artifact.ArtifactRulesetInput{}, Response: artifact.ArtifactRulesetRecord{}}, ruleSvc.UpdateRuleset)
-	httpx.RegisterAPI(m, s.routes, httpx.RouteSpec{Method: "DELETE", Pattern: "/environments/{project}/artifact-rulesets/{id}", Response: struct {
-		Deleted bool   `json:"deleted"`
-		Id      string `json:"id"`
-	}{}, Permission: perm.PermDeliveryRuleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "delivery", Summary: "删除制品规则集"}, ruleSvc.DeleteRuleset)
-	httpx.RegisterAPI(m, s.routes, httpx.RouteSpec{Method: "GET", Pattern: "/environments/{project}/artifact-rules", Response: struct {
-		Items []artifact.ArtifactRuleResponse `json:"items"`
-		Total int                             `json:"total"`
-	}{}, Permission: perm.PermDeliveryProjectRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "delivery", Summary: "查询制品路径规则列表"}, ruleSvc.ListRules)
-	httpx.RegisterAPI(m, s.routes, httpx.RouteSpec{Method: "POST", Pattern: "/environments/{project}/artifact-rules", Permission: perm.PermDeliveryRuleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "delivery", Summary: "新建制品路径规则", Request: artifact.ArtifactRuleInput{}, Response: artifact.ArtifactRuleResponse{}}, ruleSvc.CreateRule)
-	httpx.RegisterAPI(m, s.routes, httpx.RouteSpec{Method: "PUT", Pattern: "/environments/{project}/artifact-rules/{id}", Permission: perm.PermDeliveryRuleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "delivery", Summary: "修改制品路径规则", Request: artifact.ArtifactRuleInput{}, Response: artifact.ArtifactRuleResponse{}}, ruleSvc.UpdateRule)
-	httpx.RegisterAPI(m, s.routes, httpx.RouteSpec{Method: "DELETE", Pattern: "/environments/{project}/artifact-rules/{id}", Response: struct {
-		Deleted bool   `json:"deleted"`
-		Id      string `json:"id"`
-	}{}, Permission: perm.PermDeliveryRuleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "delivery", Summary: "删除制品路径规则"}, ruleSvc.DeleteRule)
 	softArtSvc := software.UnifiedArtifactService{
 		ControlDB: s.DB,
 		EnvDB:     envDBOpener,

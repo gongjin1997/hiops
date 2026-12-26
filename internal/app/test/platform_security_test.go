@@ -1824,7 +1824,7 @@ func TestMigrationDigestsFrozen(t *testing.T) {
 }
 
 // TestDeliveryDomainOpenAPIContracts verifies P5-24 G01 for the delivery domain:
-// every write route under delivery/site/product-versions/artifact-rules declares a typed Request schema,
+// every write route under delivery/site/product-versions declares a typed Request schema,
 // a Chinese summary, and Chinese title (label tag) on every field.
 func TestDeliveryDomainOpenAPIContracts(t *testing.T) {
 	doc, specs := app.CollectOpenAPIWithSpecs()
@@ -1832,8 +1832,7 @@ func TestDeliveryDomainOpenAPIContracts(t *testing.T) {
 		p := spec.Pattern
 		return strings.Contains(p, "/delivery/") ||
 			strings.Contains(p, "/site/") ||
-			strings.Contains(p, "/product-versions") ||
-			strings.Contains(p, "/artifact-rules")
+			strings.Contains(p, "/product-versions")
 	}
 	var matched int
 	for _, s := range specs {
@@ -1888,8 +1887,6 @@ func TestDeliveryDomainFieldErrorsPostgres(t *testing.T) {
 	assertFieldErr("POST", "/api/v1/environments/main/site/prechecks", map[string]any{"versionId": ""}, "versionId")
 	assertFieldErr("POST", "/api/v1/environments/main/site/inventory/confirm", map[string]any{"serviceName": ""}, "serviceName")
 	assertFieldErr("POST", "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": ""}, "manifestRelPath")
-	assertFieldErr("POST", "/api/v1/environments/main/artifact-rulesets", map[string]any{"name": ""}, "name")
-	assertFieldErr("POST", "/api/v1/environments/main/artifact-rules", map[string]any{"rulesetId": "", "name": "", "nameCn": "", "storageRule": ""}, "rulesetId")
 }
 
 // TestDeliveryParamsG04AndK02Postgres verifies P5-24 G04 & K02 end-to-end:

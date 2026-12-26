@@ -26,7 +26,6 @@ const shortIds = /(?<![0-9A-Za-z_])[0-9a-f]{8,}…/gi
 const iso = /\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:\d\d)?/g
 const modelCodeSlot = /^[a-z][a-z0-9_]{1,63}$/
 const dictCodeSlot = /^[A-Za-z][A-Za-z0-9_.-]{1,63}$/
-const artifactPathRuleSlot = /^\{[a-z][a-z0-9_]*\}(?:[/:.-](?:\{[a-z][a-z0-9_]*\}|[a-z0-9_.-]+))+\/?$/
 const auditObjectShortIdSlot = /^(?:Salt\s+)?[\u4e00-\u9fff][\u4e00-\u9fff /]* · [0-9a-f]{8}…$/i
 
 function makeSlotCounts(values, pattern) {
@@ -56,8 +55,6 @@ function wording(lines, key = '', slots = null) {
   const modelCodes = key === 'assets.models' ? makeSlotCounts(slots?.modelCodes, modelCodeSlot) : new Map()
   const dictCategoryCodes =
     key === 'config.dictionaries' ? makeSlotCounts(slots?.dictCategoryCodes, dictCodeSlot) : new Map()
-  const artifactPathRules =
-    key === 'delivery.rules' ? makeSlotCounts(slots?.artifactPathRules, artifactPathRuleSlot) : new Map()
   const auditObjectShortIds = isAuditPage
     ? makeSlotCounts(slots?.auditObjectShortIds, auditObjectShortIdSlot)
     : new Map()
@@ -77,7 +74,6 @@ function wording(lines, key = '', slots = null) {
     if (
       takeSlot(modelCodes, line) ||
       takeSlot(dictCategoryCodes, line) ||
-      takeSlot(artifactPathRules, line) ||
       takeSlot(auditObjectShortIds, line)
     ) {
       known.add(line)

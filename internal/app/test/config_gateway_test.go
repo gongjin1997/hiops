@@ -14,7 +14,6 @@ import (
 	"hiops/internal/keyring"
 	"hiops/internal/testkit"
 
-	"hiops/internal/delivery/artifact"
 	"hiops/internal/delivery/wire"
 
 	"io"
@@ -67,26 +66,6 @@ func TestArtifactAndRulesConsolidationPostgres(t *testing.T) {
 	if hasOldArt || hasOldFile || hasOldVer || hasOldRel || hasOldSets || hasOldRules {
 		t.Fatalf("legacy tables not dropped: artifacts=%t file=%t ver=%t rel=%t sets=%t rules=%t",
 			hasOldArt, hasOldFile, hasOldVer, hasOldRel, hasOldSets, hasOldRules)
-	}
-
-	// 2. Rulesets and rules through /api/v1; a viewer reads them but cannot write.
-	var ruleset, rule struct{ ID string }
-	identityRequest(t, h, "POST", "/api/v1/environments/main/artifact-rulesets", map[string]any{
-		"name": "共享制品规则集", "description": "交付侧创建",
-	}, admin, 201, &ruleset)
-	ruleBody := map[string]any{
-		"rulesetId": ruleset.ID, "name": "SharedAppPkg", "nameCn": "共享应用包",
-		"storageRule": "{deploy_version}/apps/{service}/", "registryRule": "{repo}/{orga}/{name}:{ver}",
-		"variables": []map[string]string{{"varname": "deploy_version", "scope": "version", "mapfield": "version"}},
-	}
-	identityRequest(t, h, "POST", "/api/v1/environments/main/artifact-rules", ruleBody, viewerCookie, 403, nil)
-	identityRequest(t, h, "POST", "/api/v1/environments/main/artifact-rules", ruleBody, admin, 201, &rule)
-	ruleBody["nameCn"], ruleBody["storageRule"] = "统一更新规则", "{deploy_version}/unified/{service}/"
-	identityRequest(t, h, "PUT", "/api/v1/environments/main/artifact-rules/"+rule.ID, ruleBody, admin, 200, nil)
-	var rules struct{ Items []artifact.ArtifactRuleRecord }
-	identityRequest(t, h, "GET", "/api/v1/environments/main/artifact-rules?rulesetId="+ruleset.ID, nil, viewerCookie, 200, &rules)
-	if len(rules.Items) != 1 || rules.Items[0].ID != rule.ID || rules.Items[0].StorageRule != "{deploy_version}/unified/{service}/" {
-		t.Fatalf("rules after the update: %+v", rules)
 	}
 
 	// 3. Producer 1: Release artifact uploaded via /api/v1/environments/main/artifacts -> lands in software_artifacts.

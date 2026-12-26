@@ -178,8 +178,6 @@ func TestOfflineRootHelpChineseAndComplete(t *testing.T) {
 		"--exchange-prefix",
 		"--peer-checks-file",
 		"--operations-file",
-		"--iac-operations-file",
-		"--stack-status-file",
 		"--supervisor-state",
 		"--supervisor-releases",
 		"--supervisor-trust",

@@ -71,7 +71,6 @@ func TestZ1PermissionLevelsCompletenessAndTable(t *testing.T) {
 			perm.PermDeliveryProjectExecute,
 			perm.PermDeliveryParamWrite,
 			perm.PermDeliveryCatalogWrite,
-			perm.PermDeliveryRuleWrite,
 			perm.PermReleaseExecute,
 			perm.PermReleaseRollback,
 			perm.PermFlowWorkflowWrite,

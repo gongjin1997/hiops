@@ -56,8 +56,6 @@ export const deliveryKeys = {
     [env, 'delivery', 'inventory', product, serviceName] as const,
   runningSpecs: (env: string, product: string) =>
     [env, 'delivery', 'running-specs', product] as const,
-  rulesets: (env: string) => [env, 'delivery', 'rulesets'] as const,
-  rules: (env: string, rulesetId: string) => [env, 'delivery', 'rules', rulesetId] as const,
   dynamicGroups: groupListKey,
 }
 
@@ -1157,78 +1155,3 @@ export const readLiveWorkload = (
 
 export const useDynamicGroupOptions = (env: string) =>
   useQuery({ ...groupListQuery(env), select: (d) => itemsOf(d), retry: false })
-
-// ───────────── 统一制品规则 ─────────────
-
-export interface ArtifactRuleset {
-  id: string
-  name: string
-  description: string
-  updatedAt: string
-}
-
-export interface ArtifactRuleVariable {
-  varname: string
-  mapfield: string
-  splitrule?: string
-  scope?: string
-  [extra: string]: unknown
-}
-
-export interface ArtifactRule {
-  id: string
-  rulesetId: string
-  name: string
-  nameCn: string
-  storageRule: string
-  registryRule: string
-  variables?: unknown
-  updatedAt: string
-}
-
-export const useArtifactRulesets = (env: string) =>
-  useQuery({
-    queryKey: deliveryKeys.rulesets(env),
-    queryFn: () => api.get<{ items: ArtifactRuleset[] }>(envApi(env, '/artifact-rulesets')),
-    select: (d) => itemsOf(d),
-  })
-
-export const saveArtifactRuleset = (
-  env: string,
-  id: string | undefined,
-  body: { name: string; description: string },
-) =>
-  id
-    ? api.put<ArtifactRuleset>(envApi(env, `/artifact-rulesets/${enc(id)}`), body)
-    : api.post<ArtifactRuleset>(envApi(env, '/artifact-rulesets'), body)
-
-export const deleteArtifactRuleset = (env: string, id: string) =>
-  api.delete<unknown>(envApi(env, `/artifact-rulesets/${enc(id)}`))
-
-export const useArtifactRules = (env: string, rulesetId: string | undefined) =>
-  useQuery({
-    queryKey: deliveryKeys.rules(env, rulesetId ?? ''),
-    queryFn: () =>
-      api.get<{ items: ArtifactRule[] }>(envApi(env, '/artifact-rules'), { query: { rulesetId } }),
-    select: (d) => itemsOf(d),
-    enabled: !!rulesetId,
-  })
-
-export const saveArtifactRule = (
-  env: string,
-  id: string | undefined,
-  body: {
-    rulesetId: string
-    name: string
-    nameCn: string
-    storageRule: string
-    registryRule: string
-    variables: ArtifactRuleVariable[]
-  },
-) =>
-  id
-    ? api.put<ArtifactRule>(envApi(env, `/artifact-rules/${enc(id)}`), body)
-    : api.post<ArtifactRule>(envApi(env, '/artifact-rules'), body)
-
-export const deleteArtifactRule = (env: string, id: string) =>
-  api.delete<unknown>(envApi(env, `/artifact-rules/${enc(id)}`))

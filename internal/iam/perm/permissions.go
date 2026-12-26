@@ -52,7 +52,6 @@ const (
 	PermDeliveryParamWrite     = "delivery.param:write"
 	PermDeliveryParamReveal    = "delivery.param:reveal"
 	PermDeliveryCatalogWrite   = "delivery.catalog:write"
-	PermDeliveryRuleWrite      = "delivery.rule:write"
 
 	// Release & Flow permissions (9)
 	PermReleaseRead         = "release.release:read"
@@ -165,7 +164,6 @@ var permissionCatalog = []PermissionDefinition{
 	{PermDeliveryParamWrite, "交付", "维护工程参数", ScopeEnvironment},
 	{PermDeliveryParamReveal, "交付", "查看加密工程参数明文", ScopeEnvironment},
 	{PermDeliveryCatalogWrite, "交付", "维护服务目录与检查项", ScopeEnvironment},
-	{PermDeliveryRuleWrite, "交付", "维护制品路径规则", ScopeEnvironment},
 	// 发布与编排
 	{PermReleaseRead, "发布", "查看发布与变更", ScopeEnvironment},
 	{PermReleaseExecute, "发布", "执行发布与取消重试", ScopeEnvironment},
