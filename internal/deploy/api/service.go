@@ -1854,10 +1854,6 @@ func (s *Service) handleStackAction(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		run, err = s.ExecutionService.RetryObservedRun(r.Context(), current, in)
-		if err == nil {
-			_, _ = s.ExecutionService.AdvanceRun(r.Context(), run.ID)
-			run, _ = s.ExecutionService.GetRun(r.Context(), envID, run.ID)
-		}
 	// P-08: results that are unconfirmed or wait for a person can be settled from
 	// the stack itself, as on the execution page.
 	case "reconcile":
@@ -1867,10 +1863,6 @@ func (s *Service) handleStackAction(w http.ResponseWriter, r *http.Request) {
 	case "abandon":
 		run, err = s.ExecutionService.AbandonTarget(r.Context(), envID, st.ExecutionRunID, in)
 	}
-	if err == nil && (action == "reconcile" || action == "confirm-succeeded" || action == "abandon") {
-		_, _ = s.ExecutionService.AdvanceRun(r.Context(), run.ID)
-		run, _ = s.ExecutionService.GetRun(r.Context(), envID, run.ID)
-	}
 	if err != nil {
 		var reason httpx.Rejection
 		if (action == "reconcile" || action == "confirm-succeeded" || action == "abandon") && errors.As(err, &reason) {
@@ -1879,6 +1871,9 @@ func (s *Service) handleStackAction(w http.ResponseWriter, r *http.Request) {
 		}
 		writeStackActionError(w, r, action, err)
 		return
+	}
+	if action != "cancel" {
+		run = s.ExecutionService.AdvanceCommitted(r.Context(), run)
 	}
 	st.Status = run.Status
 	st.Run = &run
@@ -2361,11 +2356,7 @@ func (s *Service) admitStack(w http.ResponseWriter, r *http.Request, db *sql.DB,
 	if !scope.commit(w, r, tx, actor, action, st.ID, detail) {
 		return
 	}
-	// No dispatch before commit. If refresh fails, keep the committed IDs.
-	_, _ = s.ExecutionService.AdvanceRun(ctx, run.ID)
-	if fresh, err := s.ExecutionService.GetRun(ctx, scope.env, run.ID); err == nil {
-		run = fresh
-	}
+	run = s.ExecutionService.AdvanceCommitted(ctx, run)
 	st.Run, st.Status = &run, run.Status
 	httpx.WriteJSON(w, 202, st)
 }

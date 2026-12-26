@@ -109,13 +109,7 @@ func (s *Service) startCollection(w http.ResponseWriter, r *http.Request, actor 
 		httpx.InternalError(w, err)
 		return
 	}
-	// The response only acknowledges admission. Query the persisted run for
-	// per-host results, even if synchronous advancement was interrupted.
-	if _, err := s.ExecutionService.AdvanceRun(ctx, run.ID); err == nil {
-		if cur, err := s.ExecutionService.GetRun(ctx, env, run.ID); err == nil {
-			run = cur
-		}
-	}
+	run = s.ExecutionService.AdvanceCommitted(ctx, run)
 	httpx.WriteJSON(w, http.StatusAccepted, run)
 }
 

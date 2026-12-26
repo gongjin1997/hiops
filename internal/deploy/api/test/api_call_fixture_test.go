@@ -37,6 +37,7 @@ type apiFixture struct {
 	platform                                                                        *apicall.Platform
 	envName, envClass, ns, level, prefix, ruleApp, ruleID, auth, encrypted, version string
 	missing, locked, disabled, revoked, noPolicy, broken, loseCommit                bool
+	failCompletedRead                                                               bool
 	reserveCount, authReads                                                         int
 	sends                                                                           atomic.Int32
 	docs                                                                            map[string][]byte
@@ -285,7 +286,7 @@ func (c *apiConn) QueryContext(_ context.Context, q string, args []driver.NamedV
 			Inputs: arg(12).([]byte), IdempotencyKey: str(13), CreatedAt: now, UpdatedAt: now}
 		fallthrough
 	case has("FROM exec_runs WHERE id="):
-		if arg(1) == "read-error" {
+		if arg(1) == "read-error" || c.failCompletedRead && r.Status == execution.StatusSucceeded {
 			return nil, errors.New(testMarker)
 		}
 		if arg(1) != r.ID {

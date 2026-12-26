@@ -134,9 +134,7 @@ func updateRetryMembers(ctx context.Context, tx *sql.Tx, runID string, ids []str
 // the observed attempt. An intervening retry can finish before we take the
 // lock, so checking just the terminal run status is insufficient.
 func sameRetryObservation(before, locked Run) bool {
-	if before.ID != locked.ID || before.EnvID != locked.EnvID || before.Status != locked.Status ||
-		before.Kind != locked.Kind || before.SourceRef != locked.SourceRef || before.ServiceName != locked.ServiceName ||
-		before.Actor != locked.Actor || before.ActorType != locked.ActorType || before.Policy != locked.Policy ||
+	if !sameRunOrigin(before, locked) || before.Status != locked.Status || before.Policy != locked.Policy ||
 		!bytes.Equal(before.Inputs, locked.Inputs) || !before.UpdatedAt.Equal(locked.UpdatedAt) || len(before.Steps) != len(locked.Steps) {
 		return false
 	}

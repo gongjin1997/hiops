@@ -310,8 +310,7 @@ func (s *Service) handleFileDispatch(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusConflict, execution.AdmissionMessage(err))
 		return
 	}
-	_, _ = s.ExecutionService.AdvanceRun(r.Context(), run.ID)
-	run, _ = s.ExecutionService.GetRun(r.Context(), envID, run.ID)
+	run = s.ExecutionService.AdvanceCommitted(r.Context(), run)
 	s.recordEnvAudit(r.Context(), envID, actor, "ops.file_dispatch.create", run.ID, map[string]any{"path": req.Path, "hosts": req.Hosts, "backup": req.Backup})
 	httpx.WriteJSON(w, http.StatusAccepted, run)
 }
@@ -372,8 +371,7 @@ func (s *Service) handleExecuteCommand(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusConflict, execution.AdmissionMessage(err))
 		return
 	}
-	_, _ = s.ExecutionService.AdvanceRun(r.Context(), run.ID)
-	run, _ = s.ExecutionService.GetRun(r.Context(), envID, run.ID)
+	run = s.ExecutionService.AdvanceCommitted(r.Context(), run)
 	s.recordEnvAudit(r.Context(), envID, actor, "ops.command.execute", run.ID, map[string]any{"scriptName": req.ScriptName, "hosts": req.Hosts})
 	httpx.WriteJSON(w, http.StatusAccepted, run)
 }
