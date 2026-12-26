@@ -541,7 +541,7 @@ async function checkInspection(page, nodes, env) {
   assert.ok(report.onlineTotal >= 0 && report.nodeTotal >= report.onlineTotal);
   await drawer.getByText(new RegExp(` ${report.nodeTotal} · .+ ${report.onlineTotal}$`)).waitFor();
   const agents = await assertVisibleSectionTitle(drawer, "节点心跳");
-  await assertVisibleTableBody(agents, named(agents, "columnheader", "节点名称"), "节点心跳 列头 节点名称");
+  await assertVisibleTableBody(agents, named(agents, "columnheader", "名称"), "节点心跳 列头 名称");
   await assertVisibleTableBody(
     agents,
     report.nodeFindings.length
