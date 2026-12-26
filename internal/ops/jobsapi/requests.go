@@ -62,6 +62,7 @@ type FileDispatchRequest struct {
 	ExecuteUser        string        `json:"executeUser,omitempty" label:"目标文件属主" desc:"目标文件属主的系统用户名，省略时不指定属主，不切换执行身份"`
 	Group              string        `json:"group,omitempty" label:"目标属组"`
 	Mode               int           `json:"mode,omitempty" label:"文件权限模式" desc:"UNIX 权限整型值（上限 511，对应八进制 0777；0 或省略沿用 0600）" minimum:"0" maximum:"511"`
+	Backup             bool          `json:"backup,omitempty" label:"覆盖前备份原文件" desc:"备份和目标文件在同一目录，文件名加 .backup- 和作业目标编号"`
 	Policy             OpsStepPolicy `json:"policy,omitempty" label:"执行策略"`
 	ConfirmEnvironment string        `json:"confirmEnvironment,omitempty" label:"生产环境确认名称" desc:"生产环境执行时须填写当前环境名称以完成二次确认"`
 }

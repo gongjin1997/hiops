@@ -142,8 +142,8 @@ func assertOpsPostDocContracts(t *testing.T, doc openapi.Document) {
 	// 2. FileDispatchRequest + OpsStepPolicy
 	dispatchSchema, _ := doc.Components.Schemas["FileDispatchRequest"].(map[string]any)
 	dispatchProps, _ := dispatchSchema["properties"].(map[string]any)
-	if len(dispatchProps) != 9 {
-		t.Fatalf("FileDispatchRequest expected 9 properties, got %d: %#v", len(dispatchProps), dispatchProps)
+	if len(dispatchProps) != 10 {
+		t.Fatalf("FileDispatchRequest expected 10 properties, got %d: %#v", len(dispatchProps), dispatchProps)
 	}
 	if req := asStrings(dispatchSchema["required"]); !slices.Equal(req, []string{"hosts", "path"}) {
 		t.Fatalf("FileDispatchRequest required = %v, want [hosts path]", req)
@@ -178,6 +178,9 @@ func assertOpsPostDocContracts(t *testing.T, doc openapi.Document) {
 		!strings.Contains(desc, "0777") ||
 		!strings.Contains(desc, "0600") {
 		t.Fatalf("FileDispatchRequest.mode description = %q, want 511/0777 bound and 0600 default", desc)
+	}
+	if backup, _ := dispatchProps["backup"].(map[string]any); backup["type"] != "boolean" {
+		t.Fatalf("FileDispatchRequest.backup = %#v, want boolean", backup)
 	}
 	policyProp, _ := dispatchProps["policy"].(map[string]any)
 	if ref, _ := policyProp["$ref"].(string); ref != "#/components/schemas/OpsStepPolicy" {

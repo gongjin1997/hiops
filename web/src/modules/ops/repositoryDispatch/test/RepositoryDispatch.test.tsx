@@ -173,6 +173,16 @@ it('显式二次确认，只传来源编号和摘要，绝不发送草稿或默�
     repositoryFileSha256: file.sha256,
   })
 })
+it('勾选备份才传 backup，确认框同时换说明', async () => {
+  mount()
+  await ready()
+  expect(screen.getByText(D.overwriteNote)).toBeTruthy()
+  fireEvent.click(screen.getByRole('checkbox', { name: D.backup }))
+  expect(screen.queryByText(D.overwriteNote)).toBeNull()
+  await submit()
+  await screen.findByText('内存回执')
+  expect(JSON.parse(String(writes()[0].init.body)).backup).toBe(true)
+})
 it.each([400, 403, 404, 409, 422, 500, 200])(
   '仓库提交 %i 不泄漏错误，不降级或自动重发',
   async (status) => {

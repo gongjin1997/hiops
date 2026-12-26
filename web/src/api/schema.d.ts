@@ -1731,6 +1731,7 @@ export interface FileCollectRequest {
 }
 
 export interface FileDispatchRequest {
+  backup?: boolean;
   confirmEnvironment?: string;
   content?: string;
   executeUser?: string;
@@ -2729,6 +2730,7 @@ export interface OpsLegacyScriptImportRequest {
 }
 
 export interface OpsRepositoryDispatchRequest {
+  backup?: boolean;
   confirmEnvironment?: string;
   executeUser?: string;
   group?: string;

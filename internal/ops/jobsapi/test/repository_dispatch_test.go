@@ -329,6 +329,19 @@ func TestOpsRepositoryPublicReceipt(t *testing.T) {
 	if !original.Equal(ops.PublicStackConfigResult("unrelated", original)) {
 		t.Fatal("other transport changed")
 	}
+	// 备份说明可以给人看，但只认节点程序的固定格式，不能借它带出目标路径。
+	noted := original
+	for _, existed := range []bool{true, false} {
+		note := agentproto.BackupNote("0123abcd", existed)
+		noted.Message = "/PRIVATE_MARK；" + note
+		if got := project(noted).Message; got != "仓库文件已分发；"+note {
+			t.Fatalf("backup note: %q", got)
+		}
+	}
+	noted.Message = "/PRIVATE_MARK；原文件已在同目录备份，文件名后缀为 .backup-../PRIVATE_MARK"
+	if got := project(noted).Message; got != "仓库文件已分发" {
+		t.Fatalf("backup note leaked: %q", got)
+	}
 	t.Log("evidence same-result projection matches, state and successful digest conflict, failure cancellation omit sha and untrusted fields")
 }
 

@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"os"
@@ -239,5 +240,65 @@ func TestOpsJobsKernelDispatchCommandFileAndEncryptedAccountsPostgres(t *testing
 	}, http.StatusCreated, &again)
 	if again.ID == "" || again.ID == acct.ID || again.HasSecret {
 		t.Fatalf("expected a new account under the freed name, got %+v", again)
+	}
+}
+
+// 真实节点程序：选了备份就先留原文件再覆盖；原来没有文件时说明没有备份；不选不留。
+func TestOpsFileDispatchBackupWithRealAgentPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 1)
+	dir := filepath.Join(h.Agents[0].ExchangeDir, h.EnvServer().LegacyAppID(), h.Agents[0].Environment)
+	file := filepath.Join(dir, "backup.conf")
+	backups := func() []string {
+		t.Helper()
+		found, err := filepath.Glob(file + ".backup-*")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return found
+	}
+	send := func(content string, backup bool) string {
+		t.Helper()
+		var run execution.Run
+		h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/ops/file-dispatch", map[string]any{
+			"hosts": []string{h.Agents[0].Name}, "path": "/opt/hiops/files/backup.conf", "content": content, "mode": 0o600, "backup": backup,
+		}, http.StatusAccepted, &run)
+		for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
+			_, _ = h.Server.ExecutionService().AdvanceRun(t.Context(), run.ID)
+			if r, err := h.Server.ExecutionService().GetRun(t.Context(), h.EnvID, run.ID); err == nil && execution.IsTerminalStatus(r.Status) {
+				run = r
+				break
+			}
+		}
+		if run.Status != execution.StatusSucceeded || len(run.Steps) != 1 || len(run.Steps[0].Targets) != 1 {
+			t.Fatalf("分发没有成功：%+v", run)
+		}
+		if got, err := os.ReadFile(file); err != nil || string(got) != content {
+			t.Fatalf("目标文件不对：%q %v", got, err)
+		}
+		var out struct {
+			Message string `json:"message"`
+		}
+		if err := json.Unmarshal(run.Steps[0].Targets[0].Output, &out); err != nil {
+			t.Fatal(err)
+		}
+		return out.Message
+	}
+
+	if message := send("one\n", true); !strings.Contains(message, "目标位置原来没有文件，没有备份") || len(backups()) != 0 {
+		t.Fatalf("原来没有文件时不该有备份：%q %v", message, backups())
+	}
+	message := send("two\n", true)
+	kept := backups()
+	if len(kept) != 1 {
+		t.Fatalf("应该留一份备份：%v", kept)
+	}
+	if old, err := os.ReadFile(kept[0]); err != nil || string(old) != "one\n" {
+		t.Fatalf("备份内容不是原文件：%q %v", old, err)
+	}
+	if _, suffix, ok := strings.Cut(filepath.Base(kept[0]), "backup.conf"); !ok || !strings.HasSuffix(message, "原文件已在同目录备份，文件名后缀为 "+suffix) {
+		t.Fatalf("执行结果没有写明备份文件名：%q %v", message, kept)
+	}
+	if message = send("three\n", false); strings.Contains(message, "备份") || len(backups()) != 1 {
+		t.Fatalf("没选备份时不该再留：%q %v", message, backups())
 	}
 }

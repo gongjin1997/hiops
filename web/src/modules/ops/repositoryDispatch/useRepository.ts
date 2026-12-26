@@ -76,7 +76,7 @@ export function useRepository(env: string, scope?: string) {
     const current = () => signal && !signal.aborted && scope && currentScope(client, env) === scope
     if (!file || issues.source || !current()) throw new Error(L.denied)
     // 白名单组装，内联草稿、仓库文件名和存储地址都不进入请求。
-    const { name, hosts, path, executeUser, group, mode, confirmEnvironment } = target
+    const { name, hosts, path, executeUser, group, mode, backup, confirmEnvironment } = target
     const body = {
       name,
       hosts,
@@ -84,6 +84,7 @@ export function useRepository(env: string, scope?: string) {
       executeUser,
       group,
       mode,
+      backup,
       confirmEnvironment,
       repositoryFileId: file.id,
       repositoryFileSha256: file.sha256,

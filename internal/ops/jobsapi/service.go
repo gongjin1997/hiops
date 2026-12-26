@@ -290,6 +290,7 @@ func (s *Service) handleFileDispatch(w http.ResponseWriter, r *http.Request) {
 		"user":    req.ExecuteUser,
 		"group":   req.Group,
 		"mode":    req.Mode,
+		"backup":  req.Backup,
 	})
 	run, err := s.ExecutionService.CreateRun(r.Context(), execution.CreateRunRequest{
 		EnvID:     envID,
@@ -311,7 +312,7 @@ func (s *Service) handleFileDispatch(w http.ResponseWriter, r *http.Request) {
 	}
 	_, _ = s.ExecutionService.AdvanceRun(r.Context(), run.ID)
 	run, _ = s.ExecutionService.GetRun(r.Context(), envID, run.ID)
-	s.recordEnvAudit(r.Context(), envID, actor, "ops.file_dispatch.create", run.ID, map[string]any{"path": req.Path, "hosts": req.Hosts})
+	s.recordEnvAudit(r.Context(), envID, actor, "ops.file_dispatch.create", run.ID, map[string]any{"path": req.Path, "hosts": req.Hosts, "backup": req.Backup})
 	httpx.WriteJSON(w, http.StatusAccepted, run)
 }
 

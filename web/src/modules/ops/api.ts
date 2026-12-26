@@ -69,6 +69,7 @@ export const dispatchOpsFile = (
     executeUser?: string
     group?: string
     mode?: number
+    backup?: boolean
     confirmEnvironment?: string
   },
 ) => api.post<KernelRun>(envApi(env, '/ops/file-dispatch'), body, { idempotent: true })

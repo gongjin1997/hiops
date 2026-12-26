@@ -42,6 +42,7 @@ type OpsRepositoryDispatchRequest struct {
 	ExecuteUser          string        `json:"executeUser,omitempty" label:"目标文件属主"`
 	Group                string        `json:"group,omitempty" label:"目标属组"`
 	Mode                 int           `json:"mode,omitempty" label:"文件权限模式" minimum:"0" maximum:"511"`
+	Backup               bool          `json:"backup,omitempty" label:"覆盖前备份原文件" desc:"备份和目标文件在同一目录，文件名加 .backup- 和作业目标编号"`
 	Policy               OpsStepPolicy `json:"policy,omitempty" label:"执行策略"`
 	ConfirmEnvironment   string        `json:"confirmEnvironment,omitempty" label:"生产环境确认名称"`
 }
@@ -209,7 +210,7 @@ func (s *Service) admitRepositoryFile(w http.ResponseWriter, r *http.Request, tx
 	if !fileAvailable(w, err) {
 		return
 	}
-	input, err := json.Marshal(map[string]any{"hosts": req.Hosts, "path": req.Path, "content": string(body), "user": req.ExecuteUser, "group": req.Group, "mode": req.Mode})
+	input, err := json.Marshal(map[string]any{"hosts": req.Hosts, "path": req.Path, "content": string(body), "user": req.ExecuteUser, "group": req.Group, "mode": req.Mode, "backup": req.Backup})
 	if err != nil {
 		httpx.InternalError(w, err)
 		return

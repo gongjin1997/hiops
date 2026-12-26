@@ -655,6 +655,7 @@ func (s *Server) dispatchKernelSendFile(ctx context.Context, req execution.Dispa
 		User    string `json:"user"`
 		Group   string `json:"group"`
 		Mode    int    `json:"mode"`
+		Backup  bool   `json:"backup"`
 		Timeout int    `json:"timeout"`
 	}
 	if err := json.Unmarshal(req.StepInput, &in); err != nil {
@@ -684,6 +685,7 @@ func (s *Server) dispatchKernelSendFile(ctx context.Context, req execution.Dispa
 		Group:   in.Group,
 		Path:    in.Path,
 		Mode:    uint32(mode),
+		Backup:  in.Backup,
 		Timeout: timeout,
 	}
 	paramsJSON, _ := json.Marshal(work)

@@ -19,6 +19,7 @@ import { isValidAbsolutePath, parseOctalMode } from '../util'
 import {
   AsideSection,
   Button,
+  Checkbox,
   ConfirmProvider,
   DescriptionList,
   Field,
@@ -55,6 +56,7 @@ function DispatchForm({ env, scope }: { env: string; scope?: string }) {
   const [path, setPath] = useState('')
   const [group, setGroup] = useState('')
   const [mode, setMode] = useState('0644')
+  const [backup, setBackup] = useState(false)
   const [content, setContent] = useState('')
 
   const repo = useRepository(env, scope)
@@ -62,7 +64,15 @@ function DispatchForm({ env, scope }: { env: string; scope?: string }) {
   const hidden = issues.source === L.denied
   const [reading, setReading] = useState(false)
   const job = useAccountJob(env, {
-    dirty: !!name || !!hosts.length || !!path || !!group || mode !== '0644' || !!content || !!file,
+    dirty:
+      !!name ||
+      !!hosts.length ||
+      !!path ||
+      !!group ||
+      mode !== '0644' ||
+      backup ||
+      !!content ||
+      !!file,
     success: D.submitted,
     send: (executeUser, confirmEnvironment) => {
       const target = {
@@ -72,6 +82,7 @@ function DispatchForm({ env, scope }: { env: string; scope?: string }) {
         executeUser,
         group: group.trim() || undefined,
         mode: parseOctalMode(mode),
+        backup: backup || undefined,
         confirmEnvironment,
       }
       return file ? repo.send(target) : dispatchOpsFile(env, { ...target, content })
@@ -113,7 +124,7 @@ function DispatchForm({ env, scope }: { env: string; scope?: string }) {
                 { label: D.group, value: group.trim() || D.defaultGroup },
               ]}
             />
-            {D.overwriteNote}
+            {backup ? D.backupNote : D.overwriteNote}
           </div>
         ),
         okText: D.submit,
@@ -172,7 +183,9 @@ function DispatchForm({ env, scope }: { env: string; scope?: string }) {
                   : []),
               ]}
             />
-            <span className="text-13 text-muted-foreground">{D.overwriteNote}</span>
+            <span className="text-13 text-muted-foreground">
+              {backup ? D.backupNote : D.overwriteNote}
+            </span>
           </AsideSection>
           <AsideSection title={D.hosts}>
             <TargetHostList env={env} value={hosts} valueKey="hostName" />
@@ -259,6 +272,10 @@ function DispatchForm({ env, scope }: { env: string; scope?: string }) {
           </Field>
         </div>
       </div>
+
+      <Checkbox disabled={job.busy} checked={backup} onChange={setBackup}>
+        {D.backup}
+      </Checkbox>
 
       <div className="flex flex-col gap-2">
         <div className="flex flex-wrap items-center justify-between gap-2">

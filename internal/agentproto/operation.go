@@ -366,3 +366,14 @@ func ValidOperationPath(s string) bool {
 	}
 	return path.Clean(s) == s
 }
+
+// BackupSuffix 是覆盖前备份的文件名后缀。备份和目标文件在同一个目录。
+func BackupSuffix(id string) string { return ".backup-" + id }
+
+// BackupNote 说明这次覆盖前有没有备份。不带目标路径，隐藏路径的作业也能直接展示。
+func BackupNote(id string, existed bool) string {
+	if !existed {
+		return "目标位置原来没有文件，没有备份"
+	}
+	return "原文件已在同目录备份，文件名后缀为 " + BackupSuffix(id)
+}

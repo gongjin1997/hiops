@@ -195,6 +195,10 @@ func (a *agent) ApplyBasicOperation(ctx context.Context, w *agentproto.Operation
 					if err == nil {
 						out.SHA256 = w.SHA256
 						out.Message = w.Path
+						if w.Backup {
+							_, missing := root.Lstat(file + agentproto.BackupSuffix(w.ID))
+							out.Message += "；" + agentproto.BackupNote(w.ID, missing == nil)
+						}
 						if w.OwnerPrimaryGroup {
 							out.FileMode = fmt.Sprintf("%04o", w.Mode)
 							out.FileUser, out.OwnerPrimaryGroup = w.User, true
@@ -400,7 +404,15 @@ func (a *agent) receiveBasicFile(ctx context.Context, root *os.Root, name string
 			return basicFileError("目标路径已被非普通文件占用")
 		}
 		if w.Backup {
-			if e = root.Link(name, name+".backup-"+w.ID); e != nil {
+			// 作业编号只用一次。备份已经在，说明这是同一作业重试，保留最早那份。
+			backup := name + agentproto.BackupSuffix(w.ID)
+			if e = root.Link(name, backup); errors.Is(e, os.ErrExist) {
+				var kept os.FileInfo
+				if kept, e = root.Lstat(backup); e == nil && !kept.Mode().IsRegular() {
+					e = basicFileError("备份路径已被非普通文件占用")
+				}
+			}
+			if e != nil {
 				return e
 			}
 		}

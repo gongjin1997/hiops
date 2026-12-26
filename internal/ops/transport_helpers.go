@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -50,6 +51,9 @@ func loadModelScriptOutputs(ctx context.Context, tx *sql.Tx, job string) ([]stri
 // transfers. It is assigned by the server, never supplied by a node.
 const RepositoryFileFingerprint = "ops-repository-file-v1/"
 
+// 只放行节点程序固定格式的备份说明（agentproto.BackupNote），其他文字可能带目标路径。
+var repositoryBackupNote = regexp.MustCompile(`^(目标位置原来没有文件，没有备份|原文件已在同目录备份，文件名后缀为 \.backup-[0-9A-Za-z_-]{1,128})$`)
+
 func PublicStackConfigResult(fingerprint string, out agentproto.OperationResult) agentproto.OperationResult {
 	if strings.HasPrefix(fingerprint, hostaction.Prefix) {
 		return hostaction.Project(out)
@@ -63,7 +67,13 @@ func PublicStackConfigResult(fingerprint string, out agentproto.OperationResult)
 			return agentproto.OperationResult{Message: "仓库文件分发状态无效"}
 		}
 		if out.Success {
-			return agentproto.OperationResult{Success: true, SHA256: out.SHA256, Message: "仓库文件已分发"}
+			message := "仓库文件已分发"
+			if i := strings.LastIndex(out.Message, "；"); i >= 0 {
+				if note := out.Message[i+len("；"):]; repositoryBackupNote.MatchString(note) {
+					message += "；" + note
+				}
+			}
+			return agentproto.OperationResult{Success: true, SHA256: out.SHA256, Message: message}
 		}
 		if out.Canceled {
 			return agentproto.OperationResult{Canceled: true, Message: "仓库文件分发已取消"}
