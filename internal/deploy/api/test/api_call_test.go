@@ -484,6 +484,7 @@ func TestPlatformAPIStateAndManualRetry(t *testing.T) {
 					target.Receipt = json.RawMessage(`{"state":"sending"}`)
 				}
 				selected = "parent"
+				st.DependsOn = []string{selected}
 				f.run.Steps = []execution.Step{{ID: selected, StepKey: selected, ExecutorType: "startStep", Status: "failed", Targets: []execution.Target{{ID: "parent-target", TargetKind: "external", TargetKey: "control", Status: "failed"}}}}
 			}
 			f.run.Steps = append(f.run.Steps, st)

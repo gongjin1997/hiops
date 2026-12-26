@@ -1724,7 +1724,10 @@ func stackActionPublicMessage(action string, err error) (string, bool) {
 		"接口请求已有发送记录，不能重发，请先核对上游结果",
 		"请核对主机操作原回执，不能重复执行",
 		"接口调用的原授权、规则或能力已变化，请重新核对",
-		"没有可重试的失败步骤":
+		execution.ErrRetryExecutorMissing.Error(),
+		execution.ErrRetryProbeFailed.Error(),
+		execution.ErrRetryStateChanged.Error(),
+		execution.ErrNoRetrySteps.Error():
 		return msg, true
 	}
 	if strings.HasPrefix(msg, "目标 ") && strings.HasSuffix(msg, " 处于待核对状态，先对待核对项做核对、确认成功或放弃") {
@@ -1851,7 +1854,8 @@ func (s *Service) handleStackAction(w http.ResponseWriter, r *http.Request) {
 			httpx.InternalError(w, checkErr)
 			return
 		}
-		if fields := append(availability.retryFields(current, body.StepID), s.validateConfigRetry(r, envDB, appID, current, body.StepID)...); len(fields) > 0 {
+		selected := execution.RetryStepIDs(current, body.StepID)
+		if fields := append(availability.retryFields(current, selected), s.validateConfigRetry(r, envDB, appID, current, selected)...); len(fields) > 0 {
 			httpx.FailFields(w, fields)
 			return
 		}

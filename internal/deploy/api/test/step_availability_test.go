@@ -332,7 +332,7 @@ func TestU02RetryUsesExecutionStepsAndLiveConditionsPostgres(t *testing.T) {
 	}
 	h.API(http.MethodPost, base+"/stacks", body, http.StatusAccepted, nil)
 	h.API(http.MethodPost, actions+"retry", map[string]string{"stepId": "unknown"}, http.StatusConflict, nil)
-	// Retrying just one cancelled step also resets the other cancelled steps.
+	// All cancelled descendants of the selected start step are checked.
 	rejectDeployment(t, h, db, actions+"retry", map[string]string{"stepId": "start"},
 		stepIssue{"steps[1].type", 1, d["sendFile"]}, stepIssue{"steps[3].type", 3, d["script"]},
 		stepIssue{"steps[4].type", 4, d["containerDeploy"]})
@@ -375,6 +375,15 @@ func TestU02RetryFailedStepPostgres(t *testing.T) {
 	d := stepLibrary(t, h, h.EnvID, false, false, false)
 	rejectDeployment(t, h, db, base+"/stacks/"+stack.ID+"/actions/retry", map[string]string{"stepId": stack.Run.Steps[0].ID},
 		stepIssue{"steps[0].type", 0, d["sendFile"]})
+
+	// A failed target in a step that tolerated the failure has the same
+	// runtime requirements. Both retry modes must check them before writing.
+	writeFixture(t, h.DB, `UPDATE exec_steps SET status='succeeded_with_warnings' WHERE run_id=$1`, stack.ExecutionRunID)
+	writeFixture(t, h.DB, `UPDATE exec_runs SET status='succeeded_with_warnings' WHERE id=$1`, stack.ExecutionRunID)
+	for _, selected := range []string{"", stack.Run.Steps[0].StepKey} {
+		rejectDeployment(t, h, db, base+"/stacks/"+stack.ID+"/actions/retry", map[string]string{"stepId": selected},
+			stepIssue{"steps[0].type", 0, d["sendFile"]})
+	}
 }
 
 func TestU02ExcludedTemplateTypesPostgres(t *testing.T) {

@@ -254,15 +254,10 @@ func (s *Service) deploymentSpecs(r *http.Request, builder stepContext, fields *
 	return specs, nil
 }
 
-func (s *Service) validateConfigRetry(r *http.Request, db *sql.DB, app string, run execution.Run, stepID string) []httpx.FieldError {
+func (s *Service) validateConfigRetry(r *http.Request, db *sql.DB, app string, run execution.Run, selected map[string]bool) []httpx.FieldError {
 	var fields httpx.FieldErrors
 	for _, st := range run.Steps {
-		if st.ExecutorType != configupdate.Type && hoststep.Fields(st.ExecutorType) == nil {
-			continue
-		}
-		selected := stepID == "" || st.ID == stepID || st.StepKey == stepID
-		retryable := st.Status == execution.StatusFailed || st.Status == execution.StatusManualIntervention
-		if st.Status != execution.StatusCancelled && !(selected && retryable) {
+		if !selected[st.ID] || (st.ExecutorType != configupdate.Type && hoststep.Fields(st.ExecutorType) == nil) {
 			continue
 		}
 		if hoststep.Fields(st.ExecutorType) != nil {

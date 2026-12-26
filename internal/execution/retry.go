@@ -1,0 +1,300 @@
+package execution
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"slices"
+	"time"
+
+	"github.com/lib/pq"
+
+	"hiops/internal/execution/hoststep"
+	"hiops/internal/httpx"
+)
+
+const (
+	ErrRetryExecutorMissing httpx.Rejection = "无法核对上一次作业，请先确认执行器可用"
+	ErrRetryProbeFailed     httpx.Rejection = "无法核对上一次作业，请确认原作业状态后再重试"
+	ErrRetryStateChanged    httpx.Rejection = "核对期间执行状态已变化，请刷新后再重试"
+	ErrNoRetrySteps         httpx.Rejection = "没有可重试的失败步骤，请先核对前置步骤"
+)
+
+// RetryStepIDs is shared by deployment availability checks and the kernel.
+// Whole-run retries prefer failed or cancelled work over warnings. A single
+// step resumes only cancelled descendants whose other prerequisites are
+// already successful or are themselves included in this retry.
+func RetryStepIDs(run Run, selector string) map[string]bool {
+	if run.Status == StatusRunning || run.Status == StatusPending {
+		return nil
+	}
+	selected := make(map[string]bool)
+	if selector == "" {
+		for _, st := range run.Steps {
+			if retryableState(st.Status, false) {
+				selected[st.ID] = true
+			}
+		}
+		if len(selected) == 0 {
+			for _, st := range run.Steps {
+				if st.Status == StatusSucceededWithWarnings {
+					selected[st.ID] = true
+				}
+			}
+		}
+		return selected
+	}
+
+	var root *Step
+	success := make(map[string]bool, len(run.Steps))
+	for i := range run.Steps {
+		st := &run.Steps[i]
+		success[st.StepKey] = IsSuccessLikeStatus(st.Status)
+		if st.ID == selector || root == nil && st.StepKey == selector {
+			root = st
+		}
+	}
+	if root == nil || !retryableState(root.Status, true) {
+		return nil
+	}
+	for _, key := range root.DependsOn {
+		if !success[key] {
+			return nil
+		}
+	}
+	selected[root.ID] = true
+
+	// Steps are not necessarily persisted in topological order. Count
+	// prerequisites once so a join cannot restart through only one parent.
+	children := make(map[string][]int)
+	waiting := make([]int, len(run.Steps))
+	for i, st := range run.Steps {
+		if st.Status != StatusCancelled || st.ID == root.ID {
+			continue
+		}
+		for _, dep := range st.DependsOn {
+			if !success[dep] || dep == root.StepKey {
+				children[dep] = append(children[dep], i)
+				waiting[i]++
+			}
+		}
+	}
+	queue := []string{root.StepKey}
+	for len(queue) > 0 {
+		key := queue[0]
+		queue = queue[1:]
+		for _, i := range children[key] {
+			waiting[i]--
+			if waiting[i] == 0 {
+				st := &run.Steps[i]
+				selected[st.ID] = true
+				queue = append(queue, st.StepKey)
+			}
+		}
+	}
+	return selected
+}
+
+func retryableState(status string, warnings bool) bool {
+	return status == StatusFailed || status == StatusCancelled || status == StatusManualIntervention ||
+		warnings && status == StatusSucceededWithWarnings
+}
+
+func updateRetryMembers(ctx context.Context, tx *sql.Tx, runID string, ids []string, now time.Time, query string) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	var idArg any
+	if len(ids) == 1 {
+		query += " WHERE id=$1 AND run_id=$4"
+		idArg = ids[0]
+	} else {
+		query += " WHERE id=ANY($1) AND run_id=$4"
+		idArg = pq.StringArray(ids)
+	}
+	result, err := tx.ExecContext(ctx, query, idArg, StatusPending, now, runID)
+	if err != nil {
+		return err
+	}
+	n, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n != int64(len(ids)) {
+		return errors.New("未能重置全部重试步骤或目标")
+	}
+	return nil
+}
+
+// Retry probes do not hold the run lock. A completed probe belongs only to
+// the observed attempt. An intervening retry can finish before we take the
+// lock, so checking just the terminal run status is insufficient.
+func sameRetryObservation(before, locked Run) bool {
+	if before.ID != locked.ID || before.EnvID != locked.EnvID || before.Status != locked.Status ||
+		!before.UpdatedAt.Equal(locked.UpdatedAt) || len(before.Steps) != len(locked.Steps) {
+		return false
+	}
+	for i := range before.Steps {
+		a, b := &before.Steps[i], &locked.Steps[i]
+		if a.ID != b.ID || a.StepKey != b.StepKey || a.Status != b.Status || a.ExecutorType != b.ExecutorType ||
+			!a.UpdatedAt.Equal(b.UpdatedAt) || !slices.Equal(a.DependsOn, b.DependsOn) ||
+			!bytes.Equal(a.Input, b.Input) || len(a.Targets) != len(b.Targets) {
+			return false
+		}
+		for j := range a.Targets {
+			x, y := &a.Targets[j], &b.Targets[j]
+			if x.ID != y.ID || x.Status != y.Status || x.AttemptCount != y.AttemptCount || x.ExternalRef != y.ExternalRef ||
+				x.TargetKind != y.TargetKind || x.TargetKey != y.TargetKey || !x.UpdatedAt.Equal(y.UpdatedAt) || !bytes.Equal(x.Receipt, y.Receipt) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// RetryRun resets failed steps/targets (or a specific stepId) to pending for re-execution,
+// ALWAYS checking live external status via StepExecutor.Query BEFORE allowing retry so an
+// in-flight external job is never duplicated (问题 26 / P5-15).
+func (s *Service) RetryRun(ctx context.Context, envID, runID string, in ResolutionInput) (Run, error) {
+	// Step 1: Read current run & check any targets with external_ref outside DB lock.
+	cur, err := s.GetRun(ctx, envID, runID)
+	if err != nil {
+		return Run{}, err
+	}
+	if cur.Kind == KindOpsJob && isFileCollection(cur) {
+		return Run{}, httpx.Rejection("文件收集请重新选择目标并确认授权后新建作业")
+	}
+	if cur.Status == StatusRunning || cur.Status == StatusPending {
+		return Run{}, httpx.Rejection("执行尚在运行中，不能重复重试")
+	}
+	selected := RetryStepIDs(cur, in.StepID)
+	for _, st := range cur.Steps {
+		if in.StepID != "" && !selected[st.ID] {
+			continue
+		}
+		exec, ok := s.Registry.Get(st.ExecutorType)
+		for _, tgt := range st.Targets {
+			if tgt.Status == StatusUnconfirmed || tgt.Status == StatusManualIntervention {
+				return Run{}, httpx.Rejection(fmt.Sprintf("目标 %s 处于待核对状态，先对待核对项做核对、确认成功或放弃", tgt.TargetKey))
+			}
+			if !selected[st.ID] || !retryableState(tgt.Status, true) {
+				continue
+			}
+			if st.ExecutorType == APICallType && tgt.ExternalRef != "" {
+				return Run{}, httpx.Rejection("接口请求已有发送记录，不能重发，请先核对上游结果")
+			}
+			if tgt.ExternalRef != "" {
+				if !ok {
+					return Run{}, ErrRetryExecutorMissing
+				}
+				qRes, qErr := exec.Query(ctx, QueryRequest{
+					EnvID:       envID,
+					RunID:       runID,
+					StepID:      st.ID,
+					StepKey:     st.StepKey,
+					TargetID:    tgt.ID,
+					TargetKind:  tgt.TargetKind,
+					TargetKey:   tgt.TargetKey,
+					Actor:       cur.Actor,
+					ExternalRef: tgt.ExternalRef,
+					Receipt:     tgt.Receipt,
+					StepInput:   st.Input,
+				})
+				if hoststep.Fields(st.ExecutorType) != nil && (qErr != nil || qRes.Status == StatusSucceeded) {
+					return Run{}, httpx.Rejection("请核对主机操作原回执，不能重复执行")
+				}
+				if qErr != nil {
+					return Run{}, ErrRetryProbeFailed
+				}
+				if !qRes.Done {
+					return Run{}, httpx.Rejection(fmt.Sprintf("目标 %s 上一次关联作业（%s）仍在运行中，拒绝重复重试", tgt.TargetKey, tgt.ExternalRef))
+				}
+			}
+		}
+	}
+
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return Run{}, err
+	}
+	defer tx.Rollback()
+
+	if err := LockRunTx(ctx, tx, envID, runID); err != nil {
+		return Run{}, err
+	}
+	run, err := s.loadRunTx(ctx, tx, runID, true)
+	if err != nil {
+		return Run{}, err
+	}
+
+	if !sameRetryObservation(cur, run) {
+		return Run{}, ErrRetryStateChanged
+	}
+	if err := s.checkAPIRetry(ctx, tx, run, selected); err != nil {
+		return Run{}, err
+	}
+	// Re-acquire service-instance target locks for targets being retried!
+	var lockKeys []TargetLockKey
+	var retryStepIDs []string
+	var retryTargetIDs []string
+	for _, st := range run.Steps {
+		if !selected[st.ID] {
+			continue
+		}
+		retryStepIDs = append(retryStepIDs, st.ID)
+		for _, tgt := range st.Targets {
+			if retryableState(tgt.Status, true) {
+				retryTargetIDs = append(retryTargetIDs, tgt.ID)
+				svc := tgt.ServiceName
+				if svc == "" {
+					svc = run.ServiceName
+				}
+				if svc != "" && (tgt.TargetKind == TargetHost || tgt.TargetKind == TargetContainer) {
+					lockKeys = append(lockKeys, TargetLockKey{EnvID: envID, ServiceName: svc, TargetKey: tgt.TargetKey})
+				}
+			}
+		}
+	}
+	if len(retryStepIDs) == 0 {
+		return Run{}, ErrNoRetrySteps
+	}
+	if err := AcquireTargetLocksTx(ctx, tx, runID, run.Kind, lockKeys); err != nil {
+		return Run{}, err
+	}
+
+	now := time.Now().UTC()
+	if err := updateRetryMembers(ctx, tx, runID, retryStepIDs, now, `UPDATE exec_steps SET status=$2,
+ error_message='',finished_at=NULL,updated_at=$3`); err != nil {
+		return Run{}, err
+	}
+	if err := updateRetryMembers(ctx, tx, runID, retryTargetIDs, now, `UPDATE exec_targets SET status=$2,
+ max_attempts=GREATEST(max_attempts,attempt_count+1),external_ref='',error_message='',next_retry_at=NULL,finished_at=NULL,updated_at=$3`); err != nil {
+		return Run{}, err
+	}
+	result, err := tx.ExecContext(ctx, `UPDATE exec_runs SET status=$2,error_count=0,error_message='',manual_reason='',
+ finished_at=NULL,due=$3,updated_at=$3 WHERE id=$1 AND env_id=$4 AND status=$5`, runID, StatusRunning, now, envID, run.Status)
+	if err != nil {
+		return Run{}, err
+	}
+	n, err := result.RowsAffected()
+	if err != nil {
+		return Run{}, err
+	}
+	if n != 1 {
+		return Run{}, errors.New("未能重置重试任务")
+	}
+	if err := appendEventTx(ctx, tx, runID, envID, in.StepID, "", "run.retried", StatusRunning, "人工触发重试失败步骤", map[string]any{"actor": in.ActorID}); err != nil {
+		return Run{}, err
+	}
+	updated, err := s.loadRunTx(ctx, tx, runID, true)
+	if err != nil {
+		return Run{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return Run{}, err
+	}
+	s.recordAudit(ctx, envID, in.ActorID, in.ActorName, in.ActorType, "execution.retry", runID, map[string]any{"stepId": in.StepID})
+	return updated, nil
+}

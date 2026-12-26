@@ -91,17 +91,9 @@ type APIRetryValidator interface {
 	ValidateRetry(context.Context, *sql.Tx, Run, Step) error
 }
 
-func (s *Service) checkAPIRetry(ctx context.Context, tx *sql.Tx, run Run, stepID string) error {
+func (s *Service) checkAPIRetry(ctx context.Context, tx *sql.Tx, run Run, selected map[string]bool) error {
 	for _, st := range run.Steps {
-		if st.ExecutorType != APICallType {
-			continue
-		}
-		selected := stepID == "" || st.ID == stepID || st.StepKey == stepID
-		cancelled := st.Status == StatusCancelled
-		for _, target := range st.Targets {
-			cancelled = cancelled || target.Status == StatusCancelled
-		}
-		if !cancelled && !(selected && (st.Status == StatusFailed || st.Status == StatusManualIntervention)) {
+		if st.ExecutorType != APICallType || !selected[st.ID] {
 			continue
 		}
 		if len(st.Targets) != 1 {

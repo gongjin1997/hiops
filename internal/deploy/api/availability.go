@@ -200,30 +200,12 @@ func (a *stepAvailability) checkStep(fields *httpx.FieldErrors, member, index in
 	}
 }
 
-func (a *stepAvailability) retryFields(run execution.Run, stepID string) []httpx.FieldError {
-	// Leave invalid run states and step selections to the kernel's conflict checks.
-	if run.Status == execution.StatusRunning || run.Status == execution.StatusPending {
-		return nil
-	}
+func (a *stepAvailability) retryFields(run execution.Run, selected map[string]bool) []httpx.FieldError {
 	var fields httpx.FieldErrors
-	matched := false
 	for _, step := range run.Steps {
-		selected := stepID == "" || step.ID == stepID || step.StepKey == stepID
-		switch step.Status {
-		case execution.StatusCancelled:
-			// RetryRun resets all cancelled steps, even on a targeted retry.
-		case execution.StatusFailed, execution.StatusManualIntervention:
-			if !selected {
-				continue
-			}
-		default:
-			continue
+		if selected[step.ID] {
+			a.checkStep(&fields, 0, step.Position, step.ExecutorType, step.Input)
 		}
-		matched = matched || selected
-		a.checkStep(&fields, 0, step.Position, step.ExecutorType, step.Input)
-	}
-	if !matched {
-		return nil
 	}
 	return fields.List()
 }
