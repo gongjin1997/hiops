@@ -42,16 +42,13 @@ func (s *Service) RecordExecutionSuccessTx(ctx context.Context, tx *sql.Tx, entr
 		filesJSON = []byte("{}")
 	}
 
-	// Preserve current version as previous_version when upgrading to a different version!
-	var prevVer, prevVerID string
-	_ = tx.QueryRowContext(ctx, `SELECT version, version_id FROM delivery_live_inventory
- WHERE env_id=$1 AND service_name=$2 AND target_key=$3`, entry.EnvID, entry.ServiceName, entry.TargetKey).Scan(&prevVer, &prevVerID)
-	if prevVer != "" && prevVer != entry.Version {
-		entry.PreviousVersion = prevVer
-		entry.PreviousVersionID = prevVerID
-	}
-
-	_, err := tx.ExecContext(ctx, `INSERT INTO delivery_live_inventory(
+	// Select both rollback fields from the same locked row. Two imports can
+	// share a version label. Fall back to labels only when a historical
+	// entry has no version ID. Replaying a receipt must keep the prior pair.
+	const changed = `(CASE WHEN delivery_live_inventory.version_id<>'' AND EXCLUDED.version_id<>''
+        THEN delivery_live_inventory.version_id<>EXCLUDED.version_id
+        ELSE delivery_live_inventory.version<>'' AND delivery_live_inventory.version<>EXCLUDED.version END)`
+	return requireInventoryWrite(tx.ExecContext(ctx, `INSERT INTO delivery_live_inventory(
  env_id, service_name, target_key, target_kind, product, version, version_id,
  previous_version, previous_version_id, template_ref, template_version, artifact_digest,
  param_snapshot_digest, running_replicas, running_spec, managed_files, expected_process,
@@ -60,8 +57,8 @@ func (s *Service) RecordExecutionSuccessTx(ctx context.Context, tx *sql.Tx, entr
 ON CONFLICT(env_id, service_name, target_key) DO UPDATE SET
  target_kind=EXCLUDED.target_kind,
  product=CASE WHEN EXCLUDED.product<>'' THEN EXCLUDED.product ELSE delivery_live_inventory.product END,
- previous_version=CASE WHEN delivery_live_inventory.version<>'' AND delivery_live_inventory.version<>EXCLUDED.version THEN delivery_live_inventory.version ELSE delivery_live_inventory.previous_version END,
- previous_version_id=CASE WHEN delivery_live_inventory.version_id<>'' AND delivery_live_inventory.version_id<>EXCLUDED.version_id THEN delivery_live_inventory.version_id ELSE delivery_live_inventory.previous_version_id END,
+ previous_version=CASE WHEN `+changed+` THEN delivery_live_inventory.version ELSE delivery_live_inventory.previous_version END,
+ previous_version_id=CASE WHEN `+changed+` THEN delivery_live_inventory.version_id ELSE delivery_live_inventory.previous_version_id END,
  version=EXCLUDED.version,
  version_id=EXCLUDED.version_id,
  template_ref=EXCLUDED.template_ref,
@@ -81,8 +78,21 @@ ON CONFLICT(env_id, service_name, target_key) DO UPDATE SET
 		entry.PreviousVersion, entry.PreviousVersionID, entry.TemplateRef, entry.TemplateVersion, entry.ArtifactDigest,
 		entry.ParamSnapshotDigest, entry.RunningReplicas, specJSON, filesJSON, entry.ExpectedProcess,
 		entry.LastExecutionID, entry.LastCheckStatus, entry.LastCheckAt, entry.SourceStatus,
-	)
-	return err
+	))
+}
+
+func requireInventoryWrite(result sql.Result, err error) error {
+	if err != nil {
+		return err
+	}
+	n, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n != 1 {
+		return errors.New("未能完整登记现网台账变更")
+	}
+	return nil
 }
 
 // RecordExecutionSuccess opens a transaction and records one verified live inventory entry.
@@ -187,17 +197,24 @@ func (s *Service) RecordExternalChangeIfTrackedTx(ctx context.Context, tx *sql.T
 	default:
 		sourceKind = "ops_job"
 	}
-	var tracked bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM delivery_live_inventory WHERE env_id=$1 AND target_key=$2)`, envID, targetKey).Scan(&tracked); err != nil {
+	// Take one statement snapshot. No tracked instance is a normal no-op,
+	// while a missing event for a tracked instance must abort the caller.
+	var complete bool
+	err := tx.QueryRowContext(ctx, `WITH tracked AS (
+ SELECT 1 FROM delivery_live_inventory WHERE env_id=$2 AND target_key=$3 LIMIT 1
+), recorded AS (
+ INSERT INTO delivery_live_inventory_events(id,env_id,target_key,source_kind,run_id,summary,actor,at)
+ SELECT $1,$2,$3,$4,$5,$6,$7,now() FROM tracked RETURNING 1
+)
+SELECT EXISTS(SELECT 1 FROM tracked)=EXISTS(SELECT 1 FROM recorded)`,
+		store.UID(), envID, targetKey, sourceKind, strings.TrimSpace(runID), strings.TrimSpace(summary), strings.TrimSpace(actor)).Scan(&complete)
+	if err != nil {
 		return err
 	}
-	if !tracked {
-		return nil
+	if !complete {
+		return errors.New("未能登记现网台账外部变更")
 	}
-	_, err := tx.ExecContext(ctx, `INSERT INTO delivery_live_inventory_events(id, env_id, target_key, source_kind, run_id, summary, actor, at)
-VALUES($1,$2,$3,$4,$5,$6,$7,now())`,
-		store.UID(), envID, targetKey, sourceKind, strings.TrimSpace(runID), strings.TrimSpace(summary), strings.TrimSpace(actor))
-	return err
+	return nil
 }
 
 // DeleteLiveInventoryWithAuditTx archives a removed service instance into delivery_live_inventory_events
@@ -212,7 +229,7 @@ func (s *Service) DeleteLiveInventoryWithAuditTx(ctx context.Context, tx *sql.Tx
 	}
 	var prevVer, prevKind string
 	err := tx.QueryRowContext(ctx, `SELECT coalesce(version,''), coalesce(target_kind,'host')
-FROM delivery_live_inventory WHERE env_id=$1 AND service_name=$2 AND target_key=$3`, envID, serviceName, targetKey).Scan(&prevVer, &prevKind)
+FROM delivery_live_inventory WHERE env_id=$1 AND service_name=$2 AND target_key=$3 FOR UPDATE`, envID, serviceName, targetKey).Scan(&prevVer, &prevKind)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
@@ -229,15 +246,14 @@ FROM delivery_live_inventory WHERE env_id=$1 AND service_name=$2 AND target_key=
 	if who == "" {
 		who = "system"
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO delivery_live_inventory_events(
+	if err := requireInventoryWrite(tx.ExecContext(ctx, `INSERT INTO delivery_live_inventory_events(
  id, env_id, target_key, source_kind, run_id, summary, actor, at, acknowledged_by, acknowledged_at
 ) VALUES($1,$2,$3,'delivery_remove',$4,$5,$6,now(),$6,now())`,
-		store.UID(), envID, targetKey, strings.TrimSpace(runID), msg, who); err != nil {
+		store.UID(), envID, targetKey, strings.TrimSpace(runID), msg, who)); err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, `DELETE FROM delivery_live_inventory WHERE env_id=$1 AND service_name=$2 AND target_key=$3`,
-		envID, serviceName, targetKey)
-	return err
+	return requireInventoryWrite(tx.ExecContext(ctx, `DELETE FROM delivery_live_inventory WHERE env_id=$1 AND service_name=$2 AND target_key=$3`,
+		envID, serviceName, targetKey))
 }
 
 // RecordExternalChangeIfTracked opens a transaction and records an external change event if tracked (B09).
