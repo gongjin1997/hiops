@@ -44,8 +44,7 @@ func (*Platform) IdempotencyKey(r execution.DispatchRequest) string {
 func (*Platform) Query(context.Context, execution.QueryRequest) (execution.QueryResult, error) {
 	return execution.QueryResult{Status: execution.StatusUnconfirmed, Message: execution.ErrAPICallUnknown.Error()}, nil
 }
-func (*Platform) Cancel(context.Context, execution.CancelRequest) error        { return nil }
-func (*Platform) RevokeCleanup(context.Context, execution.CancelRequest) error { return nil }
+func (*Platform) Cancel(context.Context, execution.CancelRequest) error { return nil }
 
 type receipt struct {
 	State      string `json:"state"`

@@ -44,9 +44,6 @@ func (syntheticUndeclaredExecutor) Query(context.Context, execution.QueryRequest
 	return execution.QueryResult{Done: true, Status: execution.StatusSucceeded}, nil
 }
 func (syntheticUndeclaredExecutor) Cancel(context.Context, execution.CancelRequest) error { return nil }
-func (syntheticUndeclaredExecutor) RevokeCleanup(context.Context, execution.CancelRequest) error {
-	return nil
-}
 
 // TestD27AllExecutableStepLibraryContractsPostgres verifies that GET /deploy/step-types
 // exposes exact inputFields for all 16 executable template types, distinguishes declared

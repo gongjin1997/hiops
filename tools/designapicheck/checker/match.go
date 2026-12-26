@@ -10,7 +10,6 @@ import (
 
 type openAPIEntry struct {
 	originalPattern string
-	normalizedPath  string
 	methods         map[string]map[string]bool // METHOD -> set of declared query param names
 }
 
@@ -185,7 +184,6 @@ func buildOpenAPIIndex(doc openapi.Document) (map[string][]openAPIEntry, int) {
 		}
 		index[norm] = append(index[norm], openAPIEntry{
 			originalPattern: rawPattern,
-			normalizedPath:  norm,
 			methods:         methods,
 		})
 	}

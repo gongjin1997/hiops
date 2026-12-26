@@ -93,8 +93,6 @@ type DBExec interface {
 type RequestMeta struct {
 	SourceIP  string
 	RequestID string
-	ActorType string
-	ActorName string
 }
 
 type requestMetaKey struct{}
@@ -410,16 +408,11 @@ func prepareEvent(ctx context.Context, scope string, ev Event) (Event, []byte, s
 	if ev.ActorType == "" {
 		if ctxSubjectType == store.SubjectTypeServiceAccount {
 			ev.ActorType = "service_account"
-		} else if meta.ActorType != "" {
-			ev.ActorType = meta.ActorType
 		} else if ctxSubjectType != "" {
 			ev.ActorType = "user"
 		}
 	}
 	ev.ActorType = normalizeActorType(ev.ActorType, ev.ActorID)
-	if ev.ActorName == "" {
-		ev.ActorName = meta.ActorName
-	}
 	if ev.ActorName == "" {
 		ev.ActorName = ev.ActorID
 	}

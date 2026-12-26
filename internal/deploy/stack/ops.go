@@ -380,11 +380,6 @@ func SaveTemplateStackOpsTx(ctx context.Context, tx *sql.Tx, app, templateID, te
 	return GetTemplateStackOpsTx(ctx, tx, app, templateID, templateVersion)
 }
 
-// ResolveStackTemplateIdentityTx returns the template ID and version pinned by a stack.
-func ResolveStackTemplateIdentityTx(ctx context.Context, tx *sql.Tx, app string, stack contract.Document) (templateID, templateVersion string, err error) {
-	return stackTemplateIdentity(ctx, tx, "", app, stack)
-}
-
 func stackTemplateIdentity(ctx context.Context, tx *sql.Tx, env, app string, stack contract.Document) (templateID, templateVersion string, err error) {
 	templateID, templateVersion = stack.String("appModelId"), stack.String("amVersion")
 	if groupID := stack.String("groupId"); groupID != "" {
@@ -439,40 +434,6 @@ func stackTemplateIdentity(ctx context.Context, tx *sql.Tx, env, app string, sta
 	return templateID, templateVersion, nil
 }
 
-// ResolveStackOpsForStackTx loads the stack's pinned template version ops config
-// without crossing to an unversioned configuration. Also flags whether a
-// newer template version has updated ops config.
-func ResolveStackOpsForStackTx(ctx context.Context, tx *sql.Tx, app, stackID string) (contract.Document, contract.StackOpsConfig, error) {
-	stack, err := contract.FindDocument(ctx, tx, contract.StackDataFamily, stackID, "stackId", app, false)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, contract.StackOpsConfig{}, contract.ModelError("运维堆栈不存在或不可访问")
-	}
-	if err != nil {
-		return nil, contract.StackOpsConfig{}, err
-	}
-	templateID, templateVersion, err := ResolveStackTemplateIdentityTx(ctx, tx, app, stack)
-	if err != nil {
-		return nil, contract.StackOpsConfig{}, err
-	}
-	if templateID == "" || templateVersion == "" {
-		return stack, contract.StackOpsConfig{TemplateID: templateID, Commands: []contract.StackOpsCommand{}, StatusChecks: []contract.StackOpsCheck{}}, nil
-	}
-	cfg, err := GetTemplateStackOpsTx(ctx, tx, app, templateID, templateVersion)
-	if err != nil {
-		return nil, contract.StackOpsConfig{}, err
-	}
-	if stackOpsTablesExist(ctx, tx) && templateVersion != "" {
-		var newer bool
-		_ = tx.QueryRowContext(ctx, `SELECT EXISTS(
- SELECT 1 FROM deploy_template_stack_commands WHERE app_id=$1 AND template_id=$2 AND template_version<>'' AND template_version<>$3
- UNION ALL
- SELECT 1 FROM deploy_template_stack_checks WHERE app_id=$1 AND template_id=$2 AND template_version<>'' AND template_version<>$3
-)`, app, templateID, templateVersion).Scan(&newer)
-		cfg.HasNewerOpsConfig = newer
-	}
-	return stack, cfg, nil
-}
-
 // ResolveStackParamMappings resolves stack command parameter mappings against
 // stack fields (${hostName}, ${hostIp}, ${port}, ${workPath}, ${logPath}, ${runUser}, ${stackId})
 // or literal values.
@@ -495,34 +456,6 @@ func ResolveStackParamMappings(stack contract.Document, mappings map[string]stri
 		out[k] = replacer.Replace(v)
 	}
 	return out
-}
-
-// UpdateStackCheckResultTx persists the latest DB-configured stack status check result.
-func UpdateStackCheckResultTx(ctx context.Context, tx *sql.Tx, app, stackID, verdict string, results []observe.CheckResult) error {
-	rawResults, err := json.Marshal(results)
-	if err != nil {
-		return err
-	}
-	serviceStatus := "abnormal"
-	runningStatus := "abnormal"
-	if verdict == observe.VerdictPassed {
-		serviceStatus = "normal"
-		runningStatus = "running"
-	} else if verdict == observe.VerdictPendingConfig {
-		serviceStatus = "unknown"
-		runningStatus = "unknown"
-	}
-	now := time.Now().Format(contract.TimeFormat)
-	_, err = tx.ExecContext(ctx, `UPDATE deploy_stack_entries
- SET payload = payload || jsonb_build_object(
-  'runningStatus', $3::text,
-  'serviceStatus', $4::text,
-  'lastStatusCheckAt', $5::text,
-  'statusCheckResults', $6::jsonb
- )
- WHERE id=$1 AND payload->>'appId'=$2`,
-		stackID, app, runningStatus, serviceStatus, now, string(rawResults))
-	return err
 }
 
 // LockStackCommand checks the exact command selected before waiting for the

@@ -31,12 +31,12 @@ const (
 	StackLogFamily        = "dp_stack_log_t"
 	StackConfigWorkFamily = "stack_config_work"
 
-	GroupArchiveFamily        = "appdeploy_group_archive"
-	ComponentTemplateFamily   = "ops_component_template_t"
-	UploadFamily              = "appdeploy_upload"
-	IACJobFamily              = "iac_job_t"
-	IACSubJobFamily           = "iac_sub_job_t"
-	TimeFormat                = "2006-01-02 15:04:05"
+	GroupArchiveFamily      = "appdeploy_group_archive"
+	ComponentTemplateFamily = "ops_component_template_t"
+	UploadFamily            = "appdeploy_upload"
+	IACJobFamily            = "iac_job_t"
+	IACSubJobFamily         = "iac_sub_job_t"
+
 	VersionedModelFamily      = "dp_appmodel_new_t"
 	VersionedModelGroupFamily = "dp_appmodelgroup_new_t"
 )

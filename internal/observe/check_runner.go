@@ -21,9 +21,6 @@ const (
 
 // PlatformRunner executes platform-side HTTP and TCP service checks with outbound SSRF protection.
 type PlatformRunner struct {
-	// PolicyCheck validates outbound URLs (and synthetic http://host:port for TCP) against SSRF rules.
-	// Defaults to outbound.CheckOutboundURLPolicy when nil.
-	PolicyCheck func(ctx context.Context, rawURL string) error
 	// Sleep waits for startup delay or retry interval; defaults to context-aware timer.
 	Sleep func(ctx context.Context, d time.Duration) error
 	// Now returns current time; defaults to time.Now.
@@ -58,9 +55,6 @@ func contextSleep(ctx context.Context, d time.Duration) error {
 }
 
 func (r *PlatformRunner) policyCheck(ctx context.Context, rawURL string) error {
-	if r != nil && r.PolicyCheck != nil {
-		return r.PolicyCheck(ctx, rawURL)
-	}
 	return outbound.CheckPurposeURL(ctx, nil, serviceCheckPurpose, rawURL)
 }
 
@@ -246,22 +240,9 @@ func (r *PlatformRunner) runHTTP(ctx context.Context, def CheckDefinition, attem
 		return res
 	}
 
-	var client *http.Client
-	if r != nil && r.PolicyCheck != nil {
-		tr := &http.Transport{
-			Proxy:               nil,
-			DialContext:         r.safeDialContext(timeout),
-			ForceAttemptHTTP2:   false,
-			DisableKeepAlives:   true,
-			TLSHandshakeTimeout: timeout,
-		}
+	client := outbound.NewClient(nil, serviceCheckPurpose, timeout, outbound.WithDisableKeepAlives(true))
+	if tr, ok := client.Transport.(*http.Transport); ok {
 		defer tr.CloseIdleConnections()
-		client = outbound.NewClient(nil, serviceCheckPurpose, timeout, outbound.WithCustomTransport(tr))
-	} else {
-		client = outbound.NewClient(nil, serviceCheckPurpose, timeout, outbound.WithDisableKeepAlives(true))
-		if tr, ok := client.Transport.(*http.Transport); ok {
-			defer tr.CloseIdleConnections()
-		}
 	}
 
 	req, err := http.NewRequestWithContext(ctx, def.Config.Method, def.Config.URL, nil)

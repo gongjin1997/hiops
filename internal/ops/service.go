@@ -7,8 +7,6 @@ import (
 	"net/http"
 
 	"hiops/internal/httpx"
-	"hiops/internal/node"
-	"hiops/internal/objectstore"
 )
 
 const (
@@ -42,12 +40,9 @@ func (c BasicClaim) Parameters() json.RawMessage { return c.parameters }
 type Service struct {
 	DB            *sql.DB
 	RootDB        *sql.DB
-	Node          *node.Service
-	Storage       objectstore.ObjectStore
 	CredentialKey string
 
-	LegacyProject func() string
-	LegacyAppID   func() string
+	LegacyAppID func() string
 
 	OpenScopedEnv     func(ctx context.Context, env string) (*sql.DB, string, error)
 	SendStageArtifact func(w http.ResponseWriter, r *http.Request, tx *sql.Tx, a BasicNodeIdentity, c BasicClaim) bool

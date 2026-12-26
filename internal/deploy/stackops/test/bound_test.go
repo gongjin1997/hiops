@@ -104,7 +104,7 @@ func setup(t *testing.T) *fixture {
 	}
 	open := func(context.Context, string) (*sql.DB, string, error) { return f.db, "app-demo", nil }
 	api.NewService(api.Options{Routes: routes, ControlDB: f.db, ProjectAuth: auth, OpenEnvDB: open}).RegisterRoutes(f.mux)
-	f.svc = &stackops.Service{DB: f.db, Routes: routes, ProjectAuth: auth, LegacyProject: func() string { return "main" }, LegacyAppID: func() string { return "app-demo" },
+	f.svc = &stackops.Service{DB: f.db, Routes: routes, ProjectAuth: auth, LegacyProject: func() string { return "main" },
 		SelectMemberSteps: api.StackOpsMemberSteps, ReadStackSharedParams: api.StackOpsSharedParams, GetTemplateStackOpsTx: stack.GetTemplateStackOpsTx, SaveTemplateStackOpsTx: stack.SaveTemplateStackOpsTx,
 		AuditPlatformEvent: func(context.Context, string, string, string, string) error { return nil },
 		OpenEnvScope: func(context.Context, string) (stackops.EnvScope, func(), error) {

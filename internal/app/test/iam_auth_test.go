@@ -2613,11 +2613,10 @@ func TestSingleSourceAuthzAndFailClosedLoginPostgres(t *testing.T) {
 
 	// Issue 21a / Z3: DB read failure when querying iam_memberships MUST fail closed.
 	dec, evalErr := iam.Evaluate(t.Context(), failingEnvClassQueryer{db: db}, iam.AuthzRequest{
-		SubjectType: perm.SubjectUser,
-		SubjectID:   u3ID,
-		ScopeType:   perm.ScopeEnvironment,
-		EnvID:       "main",
-		Permission:  perm.PermOpsScriptWrite,
+		SubjectID:  u3ID,
+		ScopeType:  perm.ScopeEnvironment,
+		EnvID:      "main",
+		Permission: perm.PermOpsScriptWrite,
 	})
 	if evalErr == nil || dec.Allowed {
 		t.Fatalf("expected fail-closed error when iam_memberships query fails, got allowed=%v err=%v", dec.Allowed, evalErr)

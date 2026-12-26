@@ -28,8 +28,6 @@ type Service struct {
 	LegacyProject         func() string
 	LegacyAppID           func() string
 	OpenScopedDB          func(ctx context.Context, env string) (*sql.DB, error)
-
-	RecordLegacyAudit func(r *http.Request, action, target string)
 }
 
 func (s *Service) controlDB() *sql.DB {
@@ -62,14 +60,9 @@ func (s *Service) peerProbeService() *peerprobe.Service {
 }
 
 func (s *Service) enrollService() *enroll.Service {
-	var rootEnroll *enroll.Service
-	if s.Root != nil {
-		rootEnroll = s.Root.enrollService()
-	}
 	return &enroll.Service{
 		DB:      s.DB,
 		RootDB:  s.controlDB(),
-		Root:    rootEnroll,
 		IAM:     s.IAM,
 		Routes:  s.Routes,
 		Release: s.Release,
@@ -77,7 +70,6 @@ func (s *Service) enrollService() *enroll.Service {
 		EnrollmentAgentBinary: s.EnrollmentAgentBinary,
 		LegacyProject:         s.LegacyProject,
 		LegacyAppID:           s.LegacyAppID,
-		OpenScopedDB:          s.OpenScopedDB,
 	}
 }
 

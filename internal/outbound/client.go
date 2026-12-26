@@ -21,7 +21,6 @@ type Purpose struct {
 	Name            string
 	PlatformPurpose string
 	Registered      []string
-	RegisteredFunc  func(context.Context) []string
 	UserSupplied    bool
 }
 
@@ -30,8 +29,6 @@ type clientOptions struct {
 	disableCompression bool
 	disableKeepAlives  bool
 	useLastResponse    bool
-	maxRedirects       int
-	customTransport    http.RoundTripper
 }
 
 // ClientOption customizes a purpose-scoped outbound HTTP client.
@@ -58,12 +55,6 @@ func WithUseLastResponse() ClientOption {
 	return func(o *clientOptions) { o.useLastResponse = true }
 }
 
-// WithCustomTransport replaces the underlying RoundTripper (intended solely for
-// explicit test-injected transports such as httptest TLS fixtures).
-func WithCustomTransport(tr http.RoundTripper) ClientOption {
-	return func(o *clientOptions) { o.customTransport = tr }
-}
-
 type registeredEndpointKey struct{}
 
 func isRegisteredEndpoint(ctx context.Context, staticSet map[string]bool, purpose Purpose, addr string) bool {
@@ -85,9 +76,6 @@ func isRegisteredEndpoint(ctx context.Context, staticSet map[string]bool, purpos
 			}
 		}
 		return false
-	}
-	if purpose.RegisteredFunc != nil && matchRaw(purpose.RegisteredFunc(ctx)) {
-		return true
 	}
 	if purpose.PlatformPurpose != "" && matchRaw(platformRegisteredEndpoints(ctx, purpose.PlatformPurpose)) {
 		return true
@@ -268,8 +256,7 @@ func DialContext(cache *Cache, purpose Purpose, timeout time.Duration) func(ctx 
 }
 
 // NewClient constructs a purpose-scoped outbound HTTP client (方案 3.9, P4-15).
-// It never uses HTTP proxies, never follows redirects unless explicitly enabled
-// with re-validation, and checks every resolved IP address at dial time.
+// It never uses HTTP proxies, never follows redirects, and checks every resolved IP address at dial time.
 func NewClient(cache *Cache, purpose Purpose, timeout time.Duration, opts ...ClientOption) *http.Client {
 	if timeout <= 0 {
 		timeout = 10 * time.Second
@@ -293,37 +280,22 @@ func NewClient(cache *Cache, purpose Purpose, timeout time.Duration, opts ...Cli
 		}
 	}
 
-	var transport http.RoundTripper
-	if cfg.customTransport != nil {
-		transport = cfg.customTransport
-	} else {
-		tr := &http.Transport{
-			Proxy:                  nil,
-			DialContext:            dialContext,
-			TLSClientConfig:        tlsCfg,
-			TLSHandshakeTimeout:    timeout,
-			ResponseHeaderTimeout:  timeout,
-			MaxResponseHeaderBytes: 64 << 10,
-			DisableCompression:     cfg.disableCompression,
-			DisableKeepAlives:      cfg.disableKeepAlives,
-		}
-		transport = tr
+	transport := &http.Transport{
+		Proxy:                  nil,
+		DialContext:            dialContext,
+		TLSClientConfig:        tlsCfg,
+		TLSHandshakeTimeout:    timeout,
+		ResponseHeaderTimeout:  timeout,
+		MaxResponseHeaderBytes: 64 << 10,
+		DisableCompression:     cfg.disableCompression,
+		DisableKeepAlives:      cfg.disableKeepAlives,
 	}
 
-	checkRedirect := func(req *http.Request, via []*http.Request) error {
+	checkRedirect := func(*http.Request, []*http.Request) error {
 		if cfg.useLastResponse {
 			return http.ErrUseLastResponse
 		}
-		if cfg.maxRedirects <= 0 {
-			return ErrRedirect
-		}
-		if len(via) >= cfg.maxRedirects {
-			return fmt.Errorf("%w：重定向次数过多", ErrRedirect)
-		}
-		if err := CheckPurposeURL(req.Context(), cache, purpose, req.URL.String()); err != nil {
-			return fmt.Errorf("重定向目标被出站安全策略拦截: %w", err)
-		}
-		return nil
+		return ErrRedirect
 	}
 
 	return &http.Client{

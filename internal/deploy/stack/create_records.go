@@ -8,9 +8,6 @@ type ModelStackOrigin struct {
 	App, Actor, Job, Task, Model string
 }
 
-const CatalogStatusName = "状态检查"
-const CatalogStatusBuiltin = "stack-status-v1"
-
 func (o ModelStackOrigin) groupID() string {
 	return contract.ResourceNetworkID("model-stack-group-v1", o.App, o.Job, o.Task)[:32]
 }

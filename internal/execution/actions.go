@@ -213,10 +213,8 @@ func (s *Service) CancelRun(ctx context.Context, envID, runID string, in Resolut
 				StepID:      tc.step.ID,
 				TargetID:    tc.target.ID,
 				TargetKey:   tc.target.TargetKey,
-				Actor:       in.ActorID,
 				ExternalRef: tc.target.ExternalRef,
 				Receipt:     tc.target.Receipt,
-				Reason:      reason,
 			})
 		}
 		s.recordAudit(ctx, envID, in.ActorID, in.ActorName, in.ActorType, "execution.cancel", runID, map[string]any{"rationale": reason, "inFlightTargets": len(inFlightTargets)})
@@ -295,7 +293,6 @@ func (s *Service) RetryRun(ctx context.Context, envID, runID string, in Resoluti
 					TargetID:    tgt.ID,
 					TargetKind:  tgt.TargetKind,
 					TargetKey:   tgt.TargetKey,
-					ServiceName: tgt.ServiceName,
 					Actor:       cur.Actor,
 					ExternalRef: tgt.ExternalRef,
 					Receipt:     tgt.Receipt,
@@ -446,7 +443,6 @@ func (s *Service) ReconcileTarget(ctx context.Context, envID, runID string, in R
 				TargetID:    tgt.ID,
 				TargetKind:  tgt.TargetKind,
 				TargetKey:   tgt.TargetKey,
-				ServiceName: tgt.ServiceName,
 				Actor:       run.Actor,
 				ExternalRef: tgt.ExternalRef,
 				Receipt:     tgt.Receipt,

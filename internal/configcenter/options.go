@@ -2,6 +2,5 @@
 package configcenter
 
 type Options struct {
-	DefaultAppID string
-	WorkKey      string
+	WorkKey string
 }

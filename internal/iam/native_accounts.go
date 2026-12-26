@@ -147,10 +147,9 @@ func (s *Service) AccountTransaction(r *http.Request, actor httpx.Actor) (*sql.T
 		_, admin, err = LockLocalSession(r, tx, actor.ID, false)
 		if err == nil && !admin {
 			dec, dErr := Evaluate(ctx, tx, AuthzRequest{
-				SubjectType: perm.SubjectUser,
-				SubjectID:   actor.ID,
-				AnyOf:       []string{perm.PermSystemUserWrite, perm.PermSystemEnvironmentWrite},
-				ScopeType:   perm.ScopePlatform,
+				SubjectID: actor.ID,
+				AnyOf:     []string{perm.PermSystemUserWrite, perm.PermSystemEnvironmentWrite},
+				ScopeType: perm.ScopePlatform,
 			})
 			if dErr != nil {
 				err = dErr

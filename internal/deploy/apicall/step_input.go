@@ -36,7 +36,6 @@ const (
 	// Response success-code interpretation modes.
 	SuccessCodeModeHTTP2xx    = "http_2xx"
 	SuccessCodeModeHTTPStatus = "http_status"
-	SuccessCodeModeLegacyCode = "legacy_business_code"
 
 	// Platform sendAPI limits aligned with internal/deploy/step/sendapi.go.
 	MaxStepURLBytes              = 4096

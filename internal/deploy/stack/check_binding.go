@@ -25,7 +25,6 @@ var (
 
 type CheckScope struct {
 	Request                      *http.Request
-	FromCatalog                  bool
 	Env, App, ID, Actor, Confirm string
 	Select                       func(context.Context, *sql.Tx, string, string, string, string, string) (string, map[string][2]string, error)
 }
@@ -123,12 +122,6 @@ func (s CheckScope) Read(ctx context.Context, tx *sql.Tx, lock bool) (*OpsBindin
 			return nil, sql.ErrNoRows
 		}
 		b.Doc["stackId"] = s.ID
-		if s.FromCatalog {
-			cmd, e := selectStackCommand(b.Doc, CatalogStatusName)
-			if e != nil || !stackStatusCommand(b.Doc, cmd) {
-				return nil, ErrCheckChanged
-			}
-		}
 		template, version, err = stackTemplateIdentity(ctx, tx, s.Env, s.App, b.Doc)
 		if err != nil {
 			return nil, err
@@ -144,7 +137,7 @@ func (s CheckScope) Read(ctx context.Context, tx *sql.Tx, lock bool) (*OpsBindin
 			b.Members, err = b.legacyMembers(ctx, tx)
 		}
 	} else {
-		if s.FromCatalog || b.Doc["id"] != s.ID || b.Doc.String("runGroupId") != "" || b.Doc["members"] != nil {
+		if b.Doc["id"] != s.ID || b.Doc.String("runGroupId") != "" || b.Doc["members"] != nil {
 			return nil, sql.ErrNoRows
 		}
 		template, _ = b.Doc["templateId"].(string)

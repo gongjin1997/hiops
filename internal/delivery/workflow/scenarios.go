@@ -7,7 +7,6 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"hiops/internal/delivery/site"
 	"hiops/internal/execution"
 	"hiops/internal/httpx"
 )
@@ -268,7 +267,6 @@ type EvalContext struct {
 	Project        Project
 	PlanItems      []PlanItem
 	Summary        ProjectSummary
-	Precheck       *site.PrecheckRun
 	PrecheckOK     bool
 	PrecheckReason string
 	ParamsValid    bool
@@ -409,7 +407,7 @@ func applyStepEvaluation(node *StepNode, ec EvalContext) {
 	hasPlan := len(ec.PlanItems) > 0 && ec.Project.PlanDigest != ""
 	// Z5: version scripts are auto-registered without approval gating.
 	scriptsOK := true
-	precheckOK := ec.Project.Scenario == ScenarioDialingTest || ec.PrecheckOK || (ec.Precheck != nil && ec.Precheck.GateSatisfied)
+	precheckOK := ec.Project.Scenario == ScenarioDialingTest || ec.PrecheckOK
 	execDone := ec.Summary.RunningItems == 0 && ec.Summary.FailedItems == 0 && ec.Summary.UnconfirmedItems == 0 &&
 		(ec.Summary.ExecutableItems == 0 || ec.Summary.SucceededItems+ec.Summary.WaivedItems >= ec.Summary.ExecutableItems)
 	checksDone := ec.Summary.ChecksFailed == 0 && ec.Summary.ChecksPending == 0
@@ -480,14 +478,10 @@ func applyStepEvaluation(node *StepNode, ec EvalContext) {
 		} else if ec.PrecheckReason != "" {
 			node.Status = StepStatusBlocked
 			node.GateReason = ec.PrecheckReason
-		} else if ec.Precheck == nil {
+		} else {
 			node.Status = StepStatusPending
 			node.GateSatisfied = false
 			node.GateReason = "尚未执行部署前预检"
-		} else {
-			node.Status = StepStatusFailed
-			node.GateSatisfied = false
-			node.GateReason = fmt.Sprintf("预检存在 %d 项未通过，请修复或带理由豁免", ec.Precheck.FailedCount)
 		}
 	case "prepare":
 		if hasPlan && scriptsOK && ec.ParamsValid && precheckOK {

@@ -24,10 +24,9 @@ type Service struct {
 	DB     *sql.DB
 	Routes *httpx.RouteRegistry
 
-	ActiveLocalAccount   string
-	LegacyProject        func() string
-	ActorAuth            func(w http.ResponseWriter, r *http.Request) (httpx.Actor, bool)
-	EffectivePermissions func(ctx context.Context, userID, envID string) ([]string, []string, error)
+	ActiveLocalAccount string
+	LegacyProject      func() string
+	ActorAuth          func(w http.ResponseWriter, r *http.Request) (httpx.Actor, bool)
 }
 
 func (s Service) registerDeclared(m *http.ServeMux, spec httpx.RouteSpec, h http.HandlerFunc) {
@@ -127,12 +126,8 @@ type TokenCreateResponse struct {
 }
 
 type bearerTokenIdentity struct {
-	TokenID    string
-	OwnerType  string
-	OwnerID    string
-	ScopeEnvs  []string
-	ScopePerms []string
-	Actor      Actor
+	OwnerType string
+	Actor     Actor
 }
 
 // IsIAMBearerToken reports whether the raw Authorization header carries a platform PAT or service-account token.
@@ -166,23 +161,18 @@ func (s Service) AuthenticateBearerToken(r *http.Request) (*bearerTokenIdentity,
 	}
 	ctx := r.Context()
 	var id, ownerType, ownerID, lastIP string
-	var envsRaw, permsRaw []byte
 	var lastUsed sql.NullTime
 	err := s.DB.QueryRowContext(ctx, `
-SELECT id, owner_type, owner_id, scope_envs, scope_permissions, last_used_at, last_used_ip
+SELECT id, owner_type, owner_id, last_used_at, last_used_ip
 FROM iam_tokens
 WHERE token_hash=$1 AND revoked_at IS NULL AND expires_at > clock_timestamp()`, tokenDigest(raw)).
-		Scan(&id, &ownerType, &ownerID, &envsRaw, &permsRaw, &lastUsed, &lastIP)
+		Scan(&id, &ownerType, &ownerID, &lastUsed, &lastIP)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, sql.ErrNoRows
 	}
 	if err != nil {
 		return nil, err
 	}
-
-	var scopeEnvs, scopePerms []string
-	_ = json.Unmarshal(envsRaw, &scopeEnvs)
-	_ = json.Unmarshal(permsRaw, &scopePerms)
 
 	var actor Actor
 	switch ownerType {
@@ -211,12 +201,8 @@ WHERE token_hash=$1 AND revoked_at IS NULL AND expires_at > clock_timestamp()`, 
 	}
 
 	return &bearerTokenIdentity{
-		TokenID:    id,
-		OwnerType:  ownerType,
-		OwnerID:    ownerID,
-		ScopeEnvs:  scopeEnvs,
-		ScopePerms: scopePerms,
-		Actor:      actor,
+		OwnerType: ownerType,
+		Actor:     actor,
 	}, nil
 }
 

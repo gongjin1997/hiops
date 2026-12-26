@@ -1,8 +1,6 @@
 package contract
 
 import (
-	"net/http"
-
 	"hiops/internal/observe"
 )
 
@@ -52,11 +50,9 @@ type StackCommandRequest struct {
 	HostName    string
 	Address     string
 	ExecUser    string
-	ScriptID    string
 	ScriptType  string
 	Script      string
 	Digest      string
 	Parameters  map[string]string
 	TimeoutSec  int
-	Request     *http.Request
 }

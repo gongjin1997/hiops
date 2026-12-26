@@ -22,7 +22,6 @@ type TargetSpec struct {
 // ExpandRequest supplies run/step context when expanding a step into concrete targets.
 type ExpandRequest struct {
 	EnvID       string
-	RunID       string
 	StepKey     string
 	ServiceName string
 	RunInputs   json.RawMessage
@@ -40,11 +39,9 @@ type DispatchRequest struct {
 	TargetID       string
 	TargetKind     string
 	TargetKey      string
-	ServiceName    string
 	Actor          string
 	AttemptNo      int
 	IdempotencyKey string
-	RunInputs      json.RawMessage
 	StepInput      json.RawMessage
 }
 
@@ -69,7 +66,6 @@ type QueryRequest struct {
 	TargetID    string
 	TargetKind  string
 	TargetKey   string
-	ServiceName string
 	Actor       string
 	ExternalRef string
 	Receipt     json.RawMessage
@@ -84,17 +80,15 @@ type QueryResult struct {
 	Output  json.RawMessage
 }
 
-// CancelRequest supplies context to StepExecutor.Cancel and RevokeCleanup.
+// CancelRequest supplies context to StepExecutor.Cancel.
 type CancelRequest struct {
 	EnvID       string
 	RunID       string
 	StepID      string
 	TargetID    string
 	TargetKey   string
-	Actor       string
 	ExternalRef string
 	Receipt     json.RawMessage
-	Reason      string
 }
 
 // StepExecutor is the unified pluggable contract for every step type in Hand Infra OPS
@@ -107,7 +101,6 @@ type StepExecutor interface {
 	Dispatch(ctx context.Context, req DispatchRequest) (DispatchResult, error)
 	Query(ctx context.Context, req QueryRequest) (QueryResult, error)
 	Cancel(ctx context.Context, req CancelRequest) error
-	RevokeCleanup(ctx context.Context, req CancelRequest) error
 	TargetsHosts() bool
 	IdempotencyKey(req DispatchRequest) string
 }

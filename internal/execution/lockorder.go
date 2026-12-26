@@ -33,7 +33,6 @@ var (
 
 // TargetLockConflict provides details on which existing run holds a conflicting lock.
 type TargetLockConflict struct {
-	EnvID       string
 	ServiceName string
 	TargetKey   string
 	HolderRunID string
@@ -116,7 +115,6 @@ func AcquireTargetLocksTx(ctx context.Context, tx *sql.Tx, runID, ownerKind stri
 					continue
 				}
 				return TargetLockConflict{
-					EnvID:       k.EnvID,
 					ServiceName: k.ServiceName,
 					TargetKey:   k.TargetKey,
 					HolderRunID: holder,

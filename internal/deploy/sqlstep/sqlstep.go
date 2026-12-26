@@ -22,7 +22,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"time"
 
@@ -41,7 +40,6 @@ var (
 
 var (
 	riskyJDBCProps = []string{"allowloadlocalinfile", "allowurlinlocalinfile", "socketfactory"}
-	identifier     = regexp.MustCompile(`^[a-z_][a-z0-9_]{0,62}$`)
 )
 
 func deepURLDecode(input string) string {
@@ -181,13 +179,6 @@ type Step struct {
 	Statements []string // optional pre-split statements; falls back to []string{Script}
 	Force      bool
 
-	VersionTable   string
-	PendingRenames []string
-	// LegacyReadTable is an optional read-only compatibility table checked inside
-	// the same advisory-locked transaction until P4-14 removes hardcoded legacy names.
-	LegacyReadTable string
-
-	WaitTimeout      time.Duration // waiting for another step on the same version table; default 1 minute
 	LockTimeout      time.Duration // DDL/DML waiting for a table lock; default 5 seconds
 	StatementTimeout time.Duration // statement execution limit; default 10 minutes
 }
@@ -203,19 +194,7 @@ const (
 // Apply executes s inside one advisory-locked transaction with bounded lock and
 // statement timeouts.
 func Apply(ctx context.Context, db *sql.DB, s Step) (Outcome, string, error) {
-	table := strings.TrimSpace(s.VersionTable)
-	if table == "" {
-		table = DefaultVersionTable
-	}
-	toValidate := append([]string{table}, s.PendingRenames...)
-	if s.LegacyReadTable != "" {
-		toValidate = append(toValidate, s.LegacyReadTable)
-	}
-	for _, name := range toValidate {
-		if !identifier.MatchString(name) {
-			return 0, "", fmt.Errorf("表名 %q 只能用小写字母、数字和下划线", name)
-		}
-	}
+	const table = DefaultVersionTable
 	stmts := s.Statements
 	if len(stmts) == 0 && strings.TrimSpace(s.Script) != "" {
 		stmts = []string{s.Script}
@@ -236,7 +215,7 @@ func Apply(ctx context.Context, db *sql.DB, s Step) (Outcome, string, error) {
 	}
 	defer tx.Rollback()
 
-	if err := setLocal(ctx, tx, "lock_timeout", orDuration(s.WaitTimeout, time.Minute)); err != nil {
+	if err := setLocal(ctx, tx, "lock_timeout", time.Minute); err != nil {
 		return 0, "", err
 	}
 	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('sqlstep:' || current_schema() || '.' || $1, 0))`, table); err != nil {
@@ -247,9 +226,6 @@ func Apply(ctx context.Context, db *sql.DB, s Step) (Outcome, string, error) {
 	}
 	if err := setLocal(ctx, tx, "statement_timeout", orDuration(s.StatementTimeout, 10*time.Minute)); err != nil {
 		return 0, "", err
-	}
-	if err := renamePending(ctx, tx, table, s.PendingRenames); err != nil {
-		return 0, "", classify(err)
 	}
 	if _, err := tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS `+table+` (
  sql_version text PRIMARY KEY,
@@ -273,17 +249,7 @@ func Apply(ctx context.Context, db *sql.DB, s Step) (Outcome, string, error) {
 				}
 				return 0, digest, ErrDigestChanged
 			}
-		} else if errors.Is(err, sql.ErrNoRows) {
-			if !s.Force && s.LegacyReadTable != "" {
-				var legacyExists bool
-				if regErr := tx.QueryRowContext(ctx, `SELECT to_regclass($1) IS NOT NULL`, s.LegacyReadTable).Scan(&legacyExists); regErr == nil && legacyExists {
-					var legacyFound int
-					if qErr := tx.QueryRowContext(ctx, `SELECT 1 FROM `+s.LegacyReadTable+` WHERE version=$1 LIMIT 1`, version).Scan(&legacyFound); qErr == nil && legacyFound == 1 {
-						return AlreadyApplied, digest, classify(tx.Commit())
-					}
-				}
-			}
-		} else {
+		} else if !errors.Is(err, sql.ErrNoRows) {
 			return 0, "", classify(err)
 		}
 	}
@@ -311,23 +277,6 @@ func Apply(ctx context.Context, db *sql.DB, s Step) (Outcome, string, error) {
 		return 0, "", classify(err)
 	}
 	return Applied, digest, nil
-}
-
-func renamePending(ctx context.Context, tx *sql.Tx, table string, pending []string) error {
-	var exists bool
-	if err := tx.QueryRowContext(ctx, `SELECT to_regclass($1) IS NOT NULL`, table).Scan(&exists); err != nil || exists {
-		return err
-	}
-	for _, old := range pending {
-		if err := tx.QueryRowContext(ctx, `SELECT to_regclass($1) IS NOT NULL`, old).Scan(&exists); err != nil {
-			return err
-		}
-		if exists {
-			_, err := tx.ExecContext(ctx, `ALTER TABLE `+old+` RENAME TO `+table)
-			return err
-		}
-	}
-	return nil
 }
 
 func setLocal(ctx context.Context, tx *sql.Tx, name string, d time.Duration) error {

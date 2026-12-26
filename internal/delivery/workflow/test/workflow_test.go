@@ -1376,9 +1376,6 @@ func (e *d4RecordingExecutor) Query(_ context.Context, _ execution.QueryRequest)
 	return execution.QueryResult{Done: true, Status: execution.StatusSucceeded}, nil
 }
 func (e *d4RecordingExecutor) Cancel(_ context.Context, _ execution.CancelRequest) error { return nil }
-func (e *d4RecordingExecutor) RevokeCleanup(_ context.Context, _ execution.CancelRequest) error {
-	return nil
-}
 
 // TestP520Item1D4TierBarrierM3ParallelFailureAndRollbackPostgres verifies P5-20 #1 (Decision D4)
 // end-to-end against real PostgreSQL and the execution kernel:

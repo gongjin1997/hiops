@@ -178,7 +178,7 @@ func (s *Server) environmentOptions(id string) Options {
 	opts.LegacyAppID = id
 	// Environment-local queue and app identity. Cross-environment integration credentials
 	// must be configured explicitly before they are used in another environment.
-	opts.ConfigCenter = configcenter.Options{DefaultAppID: id, WorkKey: s.environmentConfigWorkKey(id)}
+	opts.ConfigCenter = configcenter.Options{WorkKey: s.environmentConfigWorkKey(id)}
 	opts.ConfigEnvironmentWorkKeys = nil
 	credKey := s.options.Delivery.CredentialKey
 	opts.Delivery = wire.Options{

@@ -14,15 +14,12 @@ import (
 type MasterDataNode struct {
 	SourceID     string
 	SourceName   string
-	SourceType   string
 	Code         string
-	AppID        string
 	ParentID     string
 	GrandID      string
 	Level        string // LevelTenant、LevelRegion、LevelZone，或者空
 	EnterpriseID string
 	RegionID     string
-	Payload      doc
 }
 
 // MasterData 是一个环境的企业、区域、安全域。一次读完再查，避免一台主机查一遍库。
@@ -106,13 +103,10 @@ func LoadMasterData(ctx context.Context, q reader, app string) (MasterData, erro
 		node := MasterDataNode{
 			SourceID:   sourceID,
 			SourceName: strings.TrimSpace(payload.Str("sourceName")),
-			SourceType: sourceType,
 			Code:       masterDataRawCode(payload),
-			AppID:      strings.TrimSpace(payload.Str("appId")),
 			ParentID:   parentID,
 			GrandID:    grandID,
 			Level:      masterDataLevel(sourceType, parentID),
-			Payload:    payload,
 		}
 		if node.SourceName == "" {
 			node.SourceName = node.Code

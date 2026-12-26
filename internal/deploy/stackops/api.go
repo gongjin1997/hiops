@@ -376,13 +376,11 @@ func (s *Service) runStackOpsCommand(w http.ResponseWriter, r *http.Request) {
 		HostName:    hostName,
 		Address:     hostIP,
 		ExecUser:    user,
-		ScriptID:    chosen.ScriptID,
 		ScriptType:  scriptType,
 		Script:      scriptContent,
 		Digest:      release.ReleaseHash([]byte(scriptContent)),
 		Parameters:  s.ResolveStackParamMapping(bound.Doc, chosen.ParamMappings),
 		TimeoutSec:  timeout,
-		Request:     r,
 	}
 	receipt, err := scoped.Service.queueCommandTx(r.Context(), tx, req, true)
 	if err != nil {

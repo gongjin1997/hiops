@@ -31,11 +31,6 @@ func val(s *string) string {
 	return *s
 }
 
-type rateRejection struct {
-	unit      string
-	max, last int64
-}
-
 type parameterAction int
 
 const (

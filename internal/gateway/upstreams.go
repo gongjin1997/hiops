@@ -57,13 +57,8 @@ type UpstreamInput struct {
 
 // ResolvedUpstream is a validated runtime upstream endpoint with its timeout.
 type ResolvedUpstream struct {
-	ID              string
-	Alias           string
-	Name            string
-	URL             *url.URL
-	Timeout         time.Duration
-	HealthCheckPath string
-	Source          string
+	URL     *url.URL
+	Timeout time.Duration
 }
 
 func validateUpstreamInput(ctx context.Context, in UpstreamInput, requireAlias bool) (UpstreamInput, *url.URL, error) {
@@ -86,11 +81,8 @@ func ResolveUpstreams(ctx context.Context, db database, fallback map[string]*url
 		}
 		cp := *u
 		resolved[alias] = &ResolvedUpstream{
-			Alias:   alias,
-			Name:    alias,
 			URL:     &cp,
 			Timeout: time.Duration(defaultUpstreamTimeoutMs) * time.Millisecond,
-			Source:  "transition",
 		}
 	}
 	rows, err := db.QueryContext(ctx, `SELECT id, alias, name, base_url, timeout_ms, health_check_path, enabled FROM gateway_upstreams ORDER BY alias`)
@@ -117,13 +109,8 @@ func ResolveUpstreams(ctx context.Context, db database, fallback map[string]*url
 			timeoutMs = defaultUpstreamTimeoutMs
 		}
 		resolved[alias] = &ResolvedUpstream{
-			ID:              id,
-			Alias:           alias,
-			Name:            name,
-			URL:             u,
-			Timeout:         time.Duration(timeoutMs) * time.Millisecond,
-			HealthCheckPath: healthPath,
-			Source:          "database",
+			URL:     u,
+			Timeout: time.Duration(timeoutMs) * time.Millisecond,
 		}
 	}
 	return resolved, rows.Err()

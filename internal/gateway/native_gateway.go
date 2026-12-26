@@ -1762,11 +1762,11 @@ ORDER BY (id=$1) DESC LIMIT 1`, ruleRef).Scan(
 		dest.RawPath = ""
 
 		if rule.IsLimit {
-			rej, err := WithTx(tx).ReserveRateLimitTx(ctx, rule.ID, a.ID, rule.PerMinute, rule.PerHour, rule.PerDay)
+			rejected, err := WithTx(tx).ReserveRateLimitTx(ctx, rule.ID, a.ID, rule.PerMinute, rule.PerHour, rule.PerDay)
 			if err != nil {
 				return err
 			}
-			if rej != nil {
+			if rejected {
 				rateLimited = true
 				return nil
 			}

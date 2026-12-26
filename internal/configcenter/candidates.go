@@ -480,17 +480,17 @@ func (a V1API) handleListItemCandidates(w http.ResponseWriter, r *http.Request) 
 
 // StackLabel and StackValue are internal projections. Never project a value
 // before verifying its label, ownership, ordinary type and protection flags.
-type StackLabel struct{ ID, Name, Version string }
+type StackLabel struct{ ID, Name string }
 type StackValue struct {
-	ID, Key, Label, Kind, Version string
-	Value                         sql.NullString
+	Key, Label, Kind string
+	Value            sql.NullString
 }
 
 // ReadStackLabels uses the same label scope as the picker. Do not drop
 // unsuitable matching items: the caller must block default substitution.
 func ReadStackLabels(ctx context.Context, tx *sql.Tx, app, env string, labels, keys []string) ([]StackLabel, []StackValue, error) {
 	rows, err := tx.QueryContext(ctx, eligibleLabelsCTE+`
- SELECT e.id,e.label_name,l.xmin::text FROM eligible_labels e JOIN config_labels l ON e.id=l.id
+ SELECT e.id,e.label_name FROM eligible_labels e JOIN config_labels l ON e.id=l.id
  WHERE e.label_name<>'' AND e.id=ANY($3::text[]) AND coalesce(nullif(l.payload->>'appid',''),$1)=$1
  ORDER BY e.id COLLATE "C"`, app, env, pq.Array(labels))
 	if err != nil {
@@ -499,7 +499,7 @@ func ReadStackLabels(ctx context.Context, tx *sql.Tx, app, env string, labels, k
 	var selected []StackLabel
 	for rows.Next() {
 		var l StackLabel
-		if err = rows.Scan(&l.ID, &l.Name, &l.Version); err != nil {
+		if err = rows.Scan(&l.ID, &l.Name); err != nil {
 			rows.Close()
 			return nil, nil, err
 		}
@@ -520,12 +520,12 @@ func ReadStackLabels(ctx context.Context, tx *sql.Tx, app, env string, labels, k
 	// A conflicting alias is a blocked match even when only labelId names
 	// a selected label. Keep all protected fields inside PostgreSQL.
 	const read = `WITH chosen AS (
- SELECT id,xmin::text AS ver,payload AS p,btrim(payload->>'key') AS k,
+ SELECT id,payload AS p,btrim(payload->>'key') AS k,
  lower(btrim(payload->>'type')) AS kind FROM config_items
  WHERE (payload->>'confId'=ANY($3::text[]) OR payload->>'labelId'=ANY($3::text[]))
  AND btrim(payload->>'key')=ANY($4::text[])
  )
- SELECT id,k,coalesce(p->>'confId',''),coalesce(kind,''),ver,
+ SELECT k,coalesce(p->>'confId',''),coalesce(kind,''),
  CASE WHEN id<>'' AND jsonb_typeof(p->'key')='string' AND p->>'key'=k
  AND jsonb_typeof(p->'confId')='string' AND p->>'confId'=ANY($3::text[])
  AND coalesce(p->>'labelId',p->>'confId')=p->>'confId'
@@ -550,7 +550,7 @@ func ReadStackLabels(ctx context.Context, tx *sql.Tx, app, env string, labels, k
 	var values []StackValue
 	for rows.Next() {
 		var x StackValue
-		if err = rows.Scan(&x.ID, &x.Key, &x.Label, &x.Kind, &x.Version, &x.Value); err != nil {
+		if err = rows.Scan(&x.Key, &x.Label, &x.Kind, &x.Value); err != nil {
 			return nil, nil, err
 		}
 		values = append(values, x)

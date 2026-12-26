@@ -115,12 +115,11 @@ func (s *Service) totpService() totp.Service {
 
 func (s *Service) tokenService() token.Service {
 	return token.Service{
-		DB:                   s.DB,
-		Routes:               s.Routes,
-		ActiveLocalAccount:   activeLocalAccount,
-		LegacyProject:        s.LegacyProject,
-		ActorAuth:            s.Actor,
-		EffectivePermissions: s.EffectivePermissions,
+		DB:                 s.DB,
+		Routes:             s.Routes,
+		ActiveLocalAccount: activeLocalAccount,
+		LegacyProject:      s.LegacyProject,
+		ActorAuth:          s.Actor,
 	}
 }
 

@@ -174,8 +174,6 @@ type TemplateParam struct {
 	Required     bool   `json:"required,omitempty" label:"是否必填"`
 	Sensitive    bool   `json:"sensitive,omitempty" label:"是否敏感"`
 
-	rawType             json.RawMessage
-	hasRawType          bool
 	rawDefault          json.RawMessage
 	hasRawDefault       bool
 	rawDefaultBool      json.RawMessage
@@ -187,7 +185,6 @@ type TemplateParam struct {
 	rawTypeInvalid      bool
 	rawDefaultInvalid   bool
 	rawDefaultIsBool    bool
-	rawDefaultBoolVal   bool
 	rawDefBoolInvalid   bool
 	rawRequiredInvalid  bool
 	rawSensitiveInvalid bool

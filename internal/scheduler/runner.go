@@ -335,12 +335,8 @@ func (r *Runner) claimAndExecute(ctx context.Context, reg Registration, workerID
 		// Process shutting down: let lease expire or retry cleanly without recording shutdown as failure.
 		return true, execErr
 	}
-	effectiveMax := task.MaxAttempts
-	if effectiveMax <= 0 {
-		effectiveMax = reg.Kind.DefaultMaxAttempts
-	}
-	if effectiveMax > 0 && task.Attempt >= effectiveMax {
-		failErr := fmt.Errorf("任务（%d）连续失败达到上限（%d 次，需人工处理）：%w", task.ID, effectiveMax, execErr)
+	if limit := reg.Kind.MaxAttempts; limit > 0 && task.Attempt >= limit {
+		failErr := fmt.Errorf("任务（%d）连续失败达到上限（%d 次，需人工处理）：%w", task.ID, limit, execErr)
 		if err := task.Fail(ctx, r.db, failErr); err != nil && !errors.Is(err, ErrLeaseLost) {
 			return true, err
 		}

@@ -177,27 +177,13 @@ func TestClientsByPurpose(t *testing.T) {
 	}
 
 	// Registered infrastructure endpoint passes ONLY through its own purpose client.
-	salt := outbound.NewClient(broken, outbound.Purpose{Name: "salt-master", Registered: []string{server.URL}}, timeout)
-	if err := doGet(salt, server.URL); err != nil {
-		t.Errorf("registered salt endpoint through salt purpose failed: %v", err)
+	registry := outbound.NewClient(broken, outbound.Purpose{Name: "oci-registry", Registered: []string{server.URL}}, timeout)
+	if err := doGet(registry, server.URL); err != nil {
+		t.Errorf("registered endpoint through its own purpose failed: %v", err)
 	}
 	store := outbound.NewClient(broken, outbound.Purpose{Name: "object-store", Registered: []string{"10.0.0.5:9000"}}, timeout)
 	if err := doGet(store, server.URL); !errors.Is(err, outbound.ErrDenied) {
-		t.Errorf("salt endpoint through object-store client: %v, want ErrDenied", err)
-	}
-
-	// Dynamic RegisteredFunc grants and revokes immediately.
-	var dynAllowed []string
-	gw := outbound.NewClient(broken, outbound.Purpose{
-		Name:           "gateway-upstream",
-		RegisteredFunc: func(context.Context) []string { return dynAllowed },
-	}, timeout)
-	if err := doGet(gw, server.URL); !errors.Is(err, outbound.ErrDenied) {
-		t.Errorf("unregistered dynamic upstream: %v, want ErrDenied", err)
-	}
-	dynAllowed = []string{server.URL}
-	if err := doGet(gw, server.URL); err != nil {
-		t.Errorf("dynamically registered upstream failed: %v", err)
+		t.Errorf("registry endpoint through object-store client: %v, want ErrDenied", err)
 	}
 
 	// Redirects are refused by default and Proxy is always nil.

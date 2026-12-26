@@ -32,7 +32,6 @@ import (
 	"hiops/internal/delivery/workflow"
 	deployapi "hiops/internal/deploy/api"
 	"hiops/internal/deploy/apicall"
-	"hiops/internal/deploy/contract"
 	"hiops/internal/deploy/model"
 	depstack "hiops/internal/deploy/stack"
 	"hiops/internal/deploy/stackops"
@@ -335,7 +334,6 @@ func (s *Server) NodeService() *node.Service {
 			}
 			return scoped.db, nil
 		},
-		RecordLegacyAudit: s.recordLegacyAudit,
 	}
 }
 
@@ -348,12 +346,9 @@ func (s *Server) OpsService() *ops.Service {
 	return &ops.Service{
 		DB:            s.DB,
 		RootDB:        root.DB,
-		Node:          s.NodeService(),
-		Storage:       s.options.Delivery.Storage,
 		CredentialKey: credKey,
 
-		LegacyProject: s.LegacyProject,
-		LegacyAppID:   s.LegacyAppID,
+		LegacyAppID: s.LegacyAppID,
 		OpenScopedEnv: func(ctx context.Context, env string) (*sql.DB, string, error) {
 			scoped, err := root.legacyEnvironment(ctx, env)
 			if err != nil {
@@ -504,7 +499,6 @@ func (s *Server) StackOpsService() *stackops.Service {
 		RootDB:        root.DB,
 		Routes:        s.routes,
 		LegacyProject: s.LegacyProject,
-		LegacyAppID:   s.LegacyAppID,
 		ProjectAuth:   s.IAMService().Project,
 		OpenEnvScope: func(ctx context.Context, project string) (stackops.EnvScope, func(), error) {
 			scoped, cleanup, err := s.openStackOpsScope(ctx, project)
@@ -524,15 +518,10 @@ func (s *Server) StackOpsService() *stackops.Service {
 		ReadStackSharedParams:  deployapi.StackOpsSharedParams,
 		GetTemplateStackOpsTx:  depstack.GetTemplateStackOpsTx,
 		SaveTemplateStackOpsTx: depstack.SaveTemplateStackOpsTx,
-		ResolveStackOpsForStack: func(ctx context.Context, tx *sql.Tx, app, stackID string) (map[string]any, contract.StackOpsConfig, error) {
-			doc, cfg, err := depstack.ResolveStackOpsForStackTx(ctx, tx, app, stackID)
-			return map[string]any(doc), cfg, err
-		},
 		ResolveStackParamMapping: func(stack map[string]any, mappings map[string]string) map[string]string {
 			return depstack.ResolveStackParamMappings(stack, mappings)
 		},
-		UpdateStackCheckResultTx: depstack.UpdateStackCheckResultTx,
-		RecordExternalChange:     root.SiteService().RecordExternalChangeIfTracked,
+		RecordExternalChange: root.SiteService().RecordExternalChangeIfTracked,
 	}
 }
 
@@ -841,7 +830,6 @@ func (s *Server) UpgradeService() *upgrade.Service {
 		Source:           s.options.Upgrade,
 		AccountAdmin:     s.IAMService().AccountAdmin,
 		LockLocalSession: iam.LockLocalSession,
-		AccountEvent:     iam.AccountEvent,
 	}
 }
 

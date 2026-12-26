@@ -203,7 +203,6 @@ func e06MountCustomService(s *app.Server, db *sql.DB, src upgrade.Source, runVer
 		Source:           src,
 		AccountAdmin:     s.IAMService().AccountAdmin,
 		LockLocalSession: iam.LockLocalSession,
-		AccountEvent:     iam.AccountEvent,
 		RunningVersion:   runVer,
 		RunningDigest:    runDig,
 	}

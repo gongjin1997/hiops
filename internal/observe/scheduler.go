@@ -23,12 +23,12 @@ type ScheduledTasksDeps struct {
 func RegisterScheduledTasks(r *scheduler.Runner, deps ScheduledTasksDeps) error {
 	err1 := r.Register(scheduler.Registration{
 		Kind: scheduler.Kind{
-			Name:               KindPeriodicCheck,
-			PollInterval:       5 * time.Second,
-			Lease:              120 * time.Second,
-			PerEnv:             4,
-			Workers:            4,
-			DefaultMaxAttempts: 5,
+			Name:         KindPeriodicCheck,
+			PollInterval: 5 * time.Second,
+			Lease:        120 * time.Second,
+			PerEnv:       4,
+			Workers:      4,
+			MaxAttempts:  5,
 		},
 		Produce: ProduceDuePeriodicChecks,
 		Handle:  deps.ExecutePeriodicCheck,

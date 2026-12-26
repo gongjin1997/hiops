@@ -38,8 +38,6 @@ type Options struct {
 
 	ProjectAuth func(w http.ResponseWriter, r *http.Request, minRole string) (httpx.Actor, bool)
 	OpenEnvDB   func(ctx context.Context, envID string) (*sql.DB, string, error)
-	// Optional hook to inspect live file SHA-256 and process status on a host during drift checks.
-	InspectHostFiles func(ctx context.Context, envID, targetKey string, paths []string) (fileDigests map[string]string, runningProcs []string, err error)
 	// GroupHosts 查出环境里每个动态分组现在匹配到的主机名。
 	GroupHosts func(ctx context.Context, envID string) (map[string][]string, error)
 }
@@ -54,7 +52,6 @@ type Service struct {
 
 	ProjectAuth               func(w http.ResponseWriter, r *http.Request, minRole string) (httpx.Actor, bool)
 	OpenEnvDB                 func(ctx context.Context, envID string) (*sql.DB, string, error)
-	InspectHostFiles          func(ctx context.Context, envID, targetKey string, paths []string) (map[string]string, []string, error)
 	GroupHosts                func(ctx context.Context, envID string) (map[string][]string, error)
 	OnBeforeRecordInventoryTx func(ctx context.Context, tx *sql.Tx, entry LiveInventoryEntry) error
 	OnSitePlanSaved           func(ctx context.Context, envID, product, versionID string, bindings []ServiceBinding, actorID string)
@@ -63,15 +60,14 @@ type Service struct {
 // NewService creates a Site Service instance.
 func NewService(opts Options) *Service {
 	return &Service{
-		DB:               opts.DB,
-		CredentialKey:    opts.CredentialKey,
-		VersionService:   opts.VersionService,
-		PrecheckMaxAge:   opts.PrecheckMaxAge,
-		Routes:           opts.Routes,
-		ProjectAuth:      opts.ProjectAuth,
-		OpenEnvDB:        opts.OpenEnvDB,
-		InspectHostFiles: opts.InspectHostFiles,
-		GroupHosts:       opts.GroupHosts,
+		DB:             opts.DB,
+		CredentialKey:  opts.CredentialKey,
+		VersionService: opts.VersionService,
+		PrecheckMaxAge: opts.PrecheckMaxAge,
+		Routes:         opts.Routes,
+		ProjectAuth:    opts.ProjectAuth,
+		OpenEnvDB:      opts.OpenEnvDB,
+		GroupHosts:     opts.GroupHosts,
 	}
 }
 

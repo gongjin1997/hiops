@@ -13,8 +13,8 @@ import (
 // StackDefault is a read-only projection for stack admission. A NULL
 // value means the selected source must not be used, even as a fallback.
 type StackDefault struct {
-	ID, Name, Key, Version string
-	Value                  sql.NullString
+	Key   string
+	Value sql.NullString
 }
 
 // ReadStackDefaults preserves ReadDeploymentGlobalDefaults' current-row,
@@ -24,7 +24,7 @@ func ReadStackDefaults(ctx context.Context, tx *sql.Tx, app string, keys []strin
 		return nil, nil
 	}
 	const query = `SELECT DISTINCT ON (translate(key_name,'.-','__') COLLATE "C")
- id,key_name,translate(key_name,'.-','__'),xmin::text,
+ translate(key_name,'.-','__'),
  CASE WHEN coalesce(encrypt_tag,'') IN ('','0','false') THEN
  CASE WHEN key_value !~ $3 AND NOT starts_with(key_value,$4) AND NOT starts_with(key_value,$5)
  THEN key_value END END
@@ -40,7 +40,7 @@ func ReadStackDefaults(ctx context.Context, tx *sql.Tx, app string, keys []strin
 	var out []StackDefault
 	for rows.Next() {
 		var item StackDefault
-		if err = rows.Scan(&item.ID, &item.Name, &item.Key, &item.Version, &item.Value); err != nil {
+		if err = rows.Scan(&item.Key, &item.Value); err != nil {
 			return nil, err
 		}
 		out = append(out, item)

@@ -294,7 +294,7 @@ func (s *Service) handleImportPlatformVersion(w http.ResponseWriter, r *http.Req
 	if !decodeRegistration(w, r, &req, 1<<20) {
 		return
 	}
-	if _, _, _, fe := validateImportPlatformRequest(req); fe.Any() {
+	if _, _, fe := validateImportPlatformRequest(req); fe.Any() {
 		httpx.FailFields(w, fe.List())
 		return
 	}

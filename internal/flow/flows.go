@@ -529,7 +529,7 @@ func checkDeliveryProjects(r *http.Request, tx *sql.Tx, env string, a httpx.Acto
 		}
 	}
 	for _, permission := range []string{perm.PermFlowWorkflowWrite, perm.PermDeliveryProjectRead} {
-		d, err := iam.Evaluate(ctx, tx, iam.AuthzRequest{SubjectType: perm.SubjectUser, SubjectID: a.ID, Permission: permission, ScopeType: perm.ScopeEnvironment, EnvID: env})
+		d, err := iam.Evaluate(ctx, tx, iam.AuthzRequest{SubjectID: a.ID, Permission: permission, ScopeType: perm.ScopeEnvironment, EnvID: env})
 		if err != nil {
 			return err
 		}

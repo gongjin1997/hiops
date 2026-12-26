@@ -26,7 +26,6 @@ type Options struct {
 	Routes   *httpx.RouteRegistry
 
 	ProjectAuth      func(w http.ResponseWriter, r *http.Request, minRole string) (httpx.Actor, bool)
-	Advance          AdvanceConfig
 	OnTargetTerminal func(ctx context.Context, tx *sql.Tx, run Run, step Step, target Target) error
 	OnRunTerminal    func(ctx context.Context, tx *sql.Tx, run Run) error
 }
@@ -57,7 +56,7 @@ func NewService(opts Options) *Service {
 		Registry:         reg,
 		Routes:           opts.Routes,
 		ProjectAuth:      opts.ProjectAuth,
-		AdvanceCfg:       opts.Advance.Normalized(),
+		AdvanceCfg:       AdvanceConfig{}.Normalized(),
 		OnTargetTerminal: opts.OnTargetTerminal,
 		OnRunTerminal:    opts.OnRunTerminal,
 	}
@@ -302,7 +301,6 @@ func (s *Service) CreateRunTx(ctx context.Context, tx *sql.Tx, req CreateRunRequ
 		}
 		targets, err := exec.ExpandTargets(ctx, ExpandRequest{
 			EnvID:       req.EnvID,
-			RunID:       runID,
 			StepKey:     st.Key,
 			ServiceName: req.ServiceName,
 			RunInputs:   req.Inputs,
@@ -452,12 +450,8 @@ func (s *Service) AdvanceWithBurst(ctx context.Context, envID string) (int, erro
 // and advances them concurrently under per-execution locks (问题 29).
 func (s *Service) AdvanceBatch(ctx context.Context, envID string, cfg AdvanceConfig) (int, error) {
 	cfg = cfg.Normalized()
-	type claimedRun struct {
-		id  string
-		due time.Time
-	}
-	var claimed []claimedRun
-	query := `SELECT id, due FROM exec_runs
+	var claimed []string
+	query := `SELECT id FROM exec_runs
  WHERE status IN ('pending','running','unconfirmed') AND due <= clock_timestamp()`
 	var args []any
 	if strings.TrimSpace(envID) != "" {
@@ -472,12 +466,12 @@ func (s *Service) AdvanceBatch(ctx context.Context, envID string, cfg AdvanceCon
 		return 0, err
 	}
 	for rows.Next() {
-		var cr claimedRun
-		if err := rows.Scan(&cr.id, &cr.due); err != nil {
+		var id string
+		if err := rows.Scan(&id); err != nil {
 			rows.Close()
 			return 0, err
 		}
-		claimed = append(claimed, cr)
+		claimed = append(claimed, id)
 	}
 	if err := rows.Close(); err != nil {
 		return 0, err
@@ -494,8 +488,8 @@ func (s *Service) AdvanceBatch(ctx context.Context, envID string, cfg AdvanceCon
 		workers = len(claimed)
 	}
 	ch := make(chan string, len(claimed))
-	for _, cr := range claimed {
-		ch <- cr.id
+	for _, id := range claimed {
+		ch <- id
 	}
 	close(ch)
 
@@ -547,14 +541,13 @@ func (a *atomicInt64) Load() int64 {
 func (s *Service) AdvanceRun(ctx context.Context, runID string) (bool, error) {
 	// Phase 1: Under per-run lock, inspect run/steps/targets and determine actions to execute outside tx.
 	type dispatchWork struct {
-		step     Step
-		target   Target
-		exec     StepExecutor
-		runInput json.RawMessage
-		envID    string
-		actor    string
-		idemKey  string
-		attempt  int
+		step    Step
+		target  Target
+		exec    StepExecutor
+		envID   string
+		actor   string
+		idemKey string
+		attempt int
 	}
 	type queryWork struct {
 		step   Step
@@ -785,18 +778,16 @@ func (s *Service) AdvanceRun(ctx context.Context, runID string) (bool, error) {
 				}
 				attemptNo := tgt.AttemptCount + 1
 				dReq := DispatchRequest{
-					EnvID:       run.EnvID,
-					RunID:       runID,
-					StepID:      st.ID,
-					StepKey:     st.StepKey,
-					TargetID:    tgt.ID,
-					TargetKind:  tgt.TargetKind,
-					TargetKey:   tgt.TargetKey,
-					ServiceName: tgt.ServiceName,
-					Actor:       run.Actor,
-					AttemptNo:   attemptNo,
-					RunInputs:   run.Inputs,
-					StepInput:   st.Input,
+					EnvID:      run.EnvID,
+					RunID:      runID,
+					StepID:     st.ID,
+					StepKey:    st.StepKey,
+					TargetID:   tgt.ID,
+					TargetKind: tgt.TargetKind,
+					TargetKey:  tgt.TargetKey,
+					Actor:      run.Actor,
+					AttemptNo:  attemptNo,
+					StepInput:  st.Input,
 				}
 				idem := exec.IdempotencyKey(dReq)
 				if idem == "" {
@@ -821,7 +812,7 @@ func (s *Service) AdvanceRun(ctx context.Context, runID string) (bool, error) {
 				runningCount++
 				stateChanged = true
 				dispatches = append(dispatches, dispatchWork{
-					step: *st, target: *tgt, exec: exec, runInput: run.Inputs,
+					step: *st, target: *tgt, exec: exec,
 					envID: run.EnvID, actor: run.Actor, idemKey: idem, attempt: attemptNo,
 				})
 
@@ -833,18 +824,16 @@ func (s *Service) AdvanceRun(ctx context.Context, runID string) (bool, error) {
 					}
 					attemptNo := tgt.AttemptCount + 1
 					dReq := DispatchRequest{
-						EnvID:       run.EnvID,
-						RunID:       runID,
-						StepID:      st.ID,
-						StepKey:     st.StepKey,
-						TargetID:    tgt.ID,
-						TargetKind:  tgt.TargetKind,
-						TargetKey:   tgt.TargetKey,
-						ServiceName: tgt.ServiceName,
-						Actor:       run.Actor,
-						AttemptNo:   attemptNo,
-						RunInputs:   run.Inputs,
-						StepInput:   st.Input,
+						EnvID:      run.EnvID,
+						RunID:      runID,
+						StepID:     st.ID,
+						StepKey:    st.StepKey,
+						TargetID:   tgt.ID,
+						TargetKind: tgt.TargetKind,
+						TargetKey:  tgt.TargetKey,
+						Actor:      run.Actor,
+						AttemptNo:  attemptNo,
+						StepInput:  st.Input,
 					}
 					idem := exec.IdempotencyKey(dReq)
 					if idem == "" {
@@ -870,7 +859,7 @@ func (s *Service) AdvanceRun(ctx context.Context, runID string) (bool, error) {
 					stateChanged = true
 					_ = appendEventTx(ctx, tx, runID, run.EnvID, st.ID, tgt.ID, "target.retry", StatusRunning, fmt.Sprintf("开始第 %d 次重试", attemptNo), nil)
 					dispatches = append(dispatches, dispatchWork{
-						step: *st, target: *tgt, exec: exec, runInput: run.Inputs,
+						step: *st, target: *tgt, exec: exec,
 						envID: run.EnvID, actor: run.Actor, idemKey: idem, attempt: attemptNo,
 					})
 				}
@@ -931,11 +920,9 @@ func (s *Service) AdvanceRun(ctx context.Context, runID string) (bool, error) {
 			TargetID:       w.target.ID,
 			TargetKind:     w.target.TargetKind,
 			TargetKey:      w.target.TargetKey,
-			ServiceName:    w.target.ServiceName,
 			Actor:          w.actor,
 			AttemptNo:      w.attempt,
 			IdempotencyKey: w.idemKey,
-			RunInputs:      w.runInput,
 			StepInput:      w.step.Input,
 		})
 		dOutcomes = append(dOutcomes, dispatchOutcome{work: w, res: res, err: err})
@@ -951,7 +938,6 @@ func (s *Service) AdvanceRun(ctx context.Context, runID string) (bool, error) {
 			TargetID:    w.target.ID,
 			TargetKind:  w.target.TargetKind,
 			TargetKey:   w.target.TargetKey,
-			ServiceName: w.target.ServiceName,
 			Actor:       w.actor,
 			ExternalRef: w.target.ExternalRef,
 			Receipt:     w.target.Receipt,
@@ -1004,8 +990,8 @@ func (s *Service) AdvanceRun(ctx context.Context, runID string) (bool, error) {
 		if started && (curStatus == StatusCancelled || curStatus == "" || (curStatus == StatusUnconfirmed && cancelRequested)) {
 			lateCancels = append(lateCancels, lateCancel{exec: o.work.exec, req: CancelRequest{
 				EnvID: o.work.envID, RunID: runID, StepID: o.work.step.ID, TargetID: o.work.target.ID,
-				TargetKey: o.work.target.TargetKey, Actor: o.work.actor, ExternalRef: o.res.ExternalRef,
-				Receipt: o.res.Receipt, Reason: "执行已取消",
+				TargetKey: o.work.target.TargetKey, ExternalRef: o.res.ExternalRef,
+				Receipt: o.res.Receipt,
 			}})
 		}
 		if !current {

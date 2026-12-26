@@ -202,9 +202,6 @@ func (e *customProbeExecutor) Query(_ context.Context, req execution.QueryReques
 	return execution.QueryResult{Done: true, Status: execution.StatusSucceeded, Message: "query-ok"}, nil
 }
 func (e *customProbeExecutor) Cancel(_ context.Context, _ execution.CancelRequest) error { return nil }
-func (e *customProbeExecutor) RevokeCleanup(_ context.Context, _ execution.CancelRequest) error {
-	return nil
-}
 
 // TestMigrationV146ThreeWayPostgres verifies Migration v146 across fresh install,
 // idempotent replay, and step upgrade from v145 with existing rows (开发指南「加一张表或改表」).

@@ -192,7 +192,7 @@ func (s *Service) claimBasicOperation(w http.ResponseWriter, r *http.Request) {
 	var encoded []byte
 	var fingerprint string
 	var deadline time.Time
-	e = tx.QueryRowContext(ctx, `SELECT t.id,j.kind,t.job,t.task,j.parameters,coalesce(j.digest,''),coalesce(j.size_bytes,0),j.fingerprint,j.deadline
+	e = tx.QueryRowContext(ctx, `SELECT t.id,j.kind,t.job,t.task,j.parameters,coalesce(j.digest,''),coalesce(j.size_bytes,0),j.fingerprint
  FROM ops_basic_targets t JOIN ops_basic_jobs j ON j.job=t.job
  WHERE t.node_id=$1 AND t.environment=$2 AND t.node_name=$3 AND t.address=$4 AND t.credential_hash=$5 AND t.status='queued' AND j.deadline>clock_timestamp()
  AND (NOT starts_with(j.fingerprint,$6) OR $7)
@@ -320,7 +320,6 @@ type basicClaim struct {
 	receipt                                              []byte
 	parameters                                           json.RawMessage
 	fingerprint                                          string
-	deadline                                             time.Time
 }
 
 func LoadBasicClaim(r *http.Request, tx *sql.Tx, a basicNodeIdentity) (basicClaim, error) {
@@ -331,9 +330,9 @@ func LoadBasicClaim(r *http.Request, tx *sql.Tx, a basicNodeIdentity) (basicClai
 	}
 	var hash string
 	var timely bool
-	e := tx.QueryRowContext(r.Context(), `SELECT t.job,t.task,j.kind,t.status,coalesce(t.lease_hash,''),j.deadline>clock_timestamp(),coalesce(j.digest,''),coalesce(j.size_bytes,0),j.requester,coalesce(j.parameters->>'path',''),t.receipt,coalesce(j.parameters,'{}'::jsonb),j.fingerprint,j.deadline
+	e := tx.QueryRowContext(r.Context(), `SELECT t.job,t.task,j.kind,t.status,coalesce(t.lease_hash,''),j.deadline>clock_timestamp(),coalesce(j.digest,''),coalesce(j.size_bytes,0),j.requester,coalesce(j.parameters->>'path',''),t.receipt,coalesce(j.parameters,'{}'::jsonb),j.fingerprint
  FROM ops_basic_targets t JOIN ops_basic_jobs j ON j.job=t.job
- WHERE t.id=$1 AND t.node_id=$2 AND t.environment=$3 AND t.node_name=$4 AND t.address=$5 AND t.credential_hash=$6 FOR UPDATE OF j`, c.id, a.id, a.env, a.name, a.address, a.hash).Scan(&c.job, &c.task, &c.kind, &c.status, &hash, &timely, &c.digest, &c.size, &c.owner, &c.pathname, &c.receipt, &c.parameters, &c.fingerprint, &c.deadline)
+ WHERE t.id=$1 AND t.node_id=$2 AND t.environment=$3 AND t.node_name=$4 AND t.address=$5 AND t.credential_hash=$6 FOR UPDATE OF j`, c.id, a.id, a.env, a.name, a.address, a.hash).Scan(&c.job, &c.task, &c.kind, &c.status, &hash, &timely, &c.digest, &c.size, &c.owner, &c.pathname, &c.receipt, &c.parameters, &c.fingerprint)
 	if errors.Is(e, sql.ErrNoRows) {
 		return c, &httpx.ReleaseError{Status: 404, Message: "该节点没有此作业"}
 	}

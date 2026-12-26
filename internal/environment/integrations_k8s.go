@@ -42,7 +42,6 @@ type K8sClusterSecret struct {
 
 // ResolvedK8sCluster is the decrypted runtime K8s connection used directly by platform server code (Decision D1).
 type ResolvedK8sCluster struct {
-	Scope                 string
 	APIServer             string
 	Namespace             string
 	CACertPEM             string
@@ -249,7 +248,6 @@ func resolveK8sFromRow(row integrationRow, credKey string) (ResolvedK8sCluster, 
 		return ResolvedK8sCluster{}, newIntegrationProbeError("Kubernetes 集群配置损坏")
 	}
 	res := ResolvedK8sCluster{
-		Scope:                 row.scope,
 		APIServer:             strings.TrimRight(strings.TrimSpace(cfg.APIServer), "/"),
 		Namespace:             strings.TrimSpace(cfg.Namespace),
 		CACertPEM:             cfg.CACertPEM,

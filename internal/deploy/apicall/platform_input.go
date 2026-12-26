@@ -244,7 +244,7 @@ func SafeStoredInput(raw []byte) bool {
 	validateRequestBody(in, strings.ToUpper(strings.TrimSpace(in.Method)), &n, add)
 	validateRequestHeaders(in.Headers, &n, add)
 	validateReceiveParams(in.ReceiveParams, &n, add)
-	validateResponseExpectations(in, false, &n, add)
+	validateResponseExpectations(in, &n, add)
 	if fields.Any() || n.BodyFormat == BodyFormatRaw || n.BodyFormat == BodyFormatJSON && n.Body != "" && !UnambiguousJSON([]byte(n.Body)) {
 		return false
 	}

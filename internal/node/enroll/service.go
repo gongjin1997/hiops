@@ -1,7 +1,6 @@
 package enroll
 
 import (
-	"context"
 	"database/sql"
 	"net/http"
 
@@ -23,7 +22,6 @@ type NodeEnrollmentInput = NodeEnrollmentRequest
 type Service struct {
 	DB      *sql.DB
 	RootDB  *sql.DB
-	Root    *Service
 	IAM     *iam.Service
 	Routes  *httpx.RouteRegistry
 	Release *release.Service
@@ -31,7 +29,6 @@ type Service struct {
 	EnrollmentAgentBinary string
 	LegacyProject         func() string
 	LegacyAppID           func() string
-	OpenScopedDB          func(ctx context.Context, env string) (*sql.DB, error)
 }
 
 func (s *Service) controlDB() *sql.DB {

@@ -27,7 +27,6 @@ type Service struct {
 	Routes *httpx.RouteRegistry
 
 	LegacyProject func() string
-	LegacyAppID   func() string
 	ProjectAuth   func(w http.ResponseWriter, r *http.Request, minRole string) (httpx.Actor, bool)
 	OpenEnvScope  func(ctx context.Context, project string) (EnvScope, func(), error)
 
@@ -40,9 +39,7 @@ type Service struct {
 	ReadStackSharedParams    func(context.Context, *sql.Tx, string, string, string, string, string, string) (map[string]string, error)
 	GetTemplateStackOpsTx    func(ctx context.Context, tx *sql.Tx, app, templateID, version string) (deploy.StackOpsConfig, error)
 	SaveTemplateStackOpsTx   func(ctx context.Context, tx *sql.Tx, app, templateID, version, actor string, commands []deploy.StackOpsCommand, checks []deploy.StackOpsCheck) (deploy.StackOpsConfig, error)
-	ResolveStackOpsForStack  func(ctx context.Context, tx *sql.Tx, app, stackID string) (map[string]any, deploy.StackOpsConfig, error)
 	ResolveStackParamMapping func(stack map[string]any, mappings map[string]string) map[string]string
-	UpdateStackCheckResultTx func(ctx context.Context, tx *sql.Tx, app, stackID, verdict string, results []observe.CheckResult) error
 	RecordExternalChange     func(ctx context.Context, envID, targetKey, sourceKind, runID, summary, actor string) error
 }
 

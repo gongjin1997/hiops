@@ -106,7 +106,7 @@ func deliveryFileCanWrite(r *http.Request, q iam.AuthzQueryer, env, actor string
 	if kind := histore.SubjectTypeFromContext(r.Context()); kind != "" && kind != histore.SubjectTypeUser {
 		return false, nil
 	}
-	d, err := iam.Evaluate(r.Context(), q, iam.AuthzRequest{SubjectType: perm.SubjectUser, SubjectID: actor, Permission: perm.PermEnvSettingsWrite, ScopeType: perm.ScopeEnvironment, EnvID: env})
+	d, err := iam.Evaluate(r.Context(), q, iam.AuthzRequest{SubjectID: actor, Permission: perm.PermEnvSettingsWrite, ScopeType: perm.ScopeEnvironment, EnvID: env})
 	return d.Allowed, err
 }
 

@@ -194,11 +194,10 @@ const (
 )
 
 type ldapFilterNode struct {
-	kind           ldapFilterKind
-	attr           string
-	rawParts       []string // template text segments around %s placeholders (only for value assertions)
-	hasPlaceholder bool
-	children       []*ldapFilterNode
+	kind     ldapFilterKind
+	attr     string
+	rawParts []string // template text segments around %s placeholders (only for value assertions)
+	children []*ldapFilterNode
 }
 
 // ValidateLDAPUserFilter validates an RFC 4515 LDAP search filter template (including
@@ -384,10 +383,9 @@ func (p *ldapFilterParser) parseItem() (*ldapFilterNode, error) {
 		decodedParts[i] = u
 	}
 	return &ldapFilterNode{
-		kind:           kind,
-		attr:           attr,
-		rawParts:       decodedParts,
-		hasPlaceholder: count > 0,
+		kind:     kind,
+		attr:     attr,
+		rawParts: decodedParts,
 	}, nil
 }
 

@@ -231,9 +231,3 @@ func (e Executor) Cancel(ctx context.Context, r execution.CancelRequest) error {
 	}
 	return tx.Commit()
 }
-func (e Executor) RevokeCleanup(ctx context.Context, r execution.CancelRequest) error {
-	if r.ExternalRef != "" && r.ExternalRef != Prefix+r.TargetID {
-		return ErrDenied
-	}
-	return e.Cancel(ctx, r)
-}

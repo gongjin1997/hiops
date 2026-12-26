@@ -17,17 +17,16 @@ import (
 var ErrLeaseLost = errors.New("任务租约已失效，结果不能写入")
 
 // Kind describes one registered class of background task.
-// DefaultMaxAttempts sets a default retry ceiling for per-object task kinds when
-// EnqueueInput.MaxAttempts is 0. Environment-wide polling kinds (poll:<env>) must
-// leave DefaultMaxAttempts at 0 so errors are isolated to individual business objects
+// MaxAttempts sets the retry ceiling for per-object task kinds. Environment-wide
+// polling kinds (poll:<env>) must leave it at 0 so errors are isolated to individual business objects
 // instead of halting the environment queue (方案 3.8, 问题 20 & 27).
 type Kind struct {
-	Name               string
-	PollInterval       time.Duration
-	Lease              time.Duration
-	PerEnv             int
-	Workers            int
-	DefaultMaxAttempts int
+	Name         string
+	PollInterval time.Duration
+	Lease        time.Duration
+	PerEnv       int
+	Workers      int
+	MaxAttempts  int
 }
 
 func (k Kind) normalized() (Kind, error) {
@@ -63,12 +62,10 @@ type QueryRowExecer interface {
 
 // EnqueueInput describes a task to insert into scheduler_tasks.
 type EnqueueInput struct {
-	Kind        string
-	Env         string
-	DedupeKey   string
-	Payload     any
-	RunAfter    time.Time
-	MaxAttempts int
+	Kind      string
+	Env       string
+	DedupeKey string
+	Payload   any
 }
 
 // Task represents one claimed scheduler task with its fencing attempt token.
@@ -79,9 +76,7 @@ type Task struct {
 	DedupeKey   string
 	Payload     []byte
 	Attempt     int
-	MaxAttempts int
 	ExternalRef string
-	LastError   string
 
 	kind    Kind
 	settled bool
@@ -173,23 +168,15 @@ func Enqueue(ctx context.Context, db QueryRowExecer, in EnqueueInput) (int64, bo
 	if dk := strings.TrimSpace(in.DedupeKey); dk != "" {
 		dedupeArg = dk
 	}
-	var runAfterArg any
-	if !in.RunAfter.IsZero() {
-		runAfterArg = in.RunAfter
-	}
-	maxAttempts := in.MaxAttempts
-	if maxAttempts < 0 {
-		maxAttempts = 0
-	}
 
 	var id int64
 	if dedupeArg != nil {
 		err = db.QueryRowContext(ctx, `WITH ins AS (INSERT INTO scheduler_tasks
- (kind, env, dedupe_key, payload, state, run_after, max_attempts)
-VALUES ($1, $2, $3, $4::jsonb, 'queued', COALESCE($5, clock_timestamp()), $6)
+ (kind, env, dedupe_key, payload, state, run_after)
+VALUES ($1, $2, $3, $4::jsonb, 'queued', clock_timestamp())
 ON CONFLICT (kind, env, dedupe_key) WHERE dedupe_key IS NOT NULL AND state IN ('queued', 'running', 'reconcile')
 DO NOTHING
-RETURNING id`+notifyInserted, kind, env, dedupeArg, string(payload), runAfterArg, maxAttempts).Scan(&id)
+RETURNING id`+notifyInserted, kind, env, dedupeArg, string(payload)).Scan(&id)
 		if errors.Is(err, sql.ErrNoRows) {
 			return 0, false, nil
 		}
@@ -199,9 +186,9 @@ RETURNING id`+notifyInserted, kind, env, dedupeArg, string(payload), runAfterArg
 		return id, true, nil
 	}
 	err = db.QueryRowContext(ctx, `WITH ins AS (INSERT INTO scheduler_tasks
- (kind, env, payload, state, run_after, max_attempts)
-VALUES ($1, $2, $3::jsonb, 'queued', COALESCE($4, clock_timestamp()), $5)
-RETURNING id`+notifyInserted, kind, env, string(payload), runAfterArg, maxAttempts).Scan(&id)
+ (kind, env, payload, state, run_after)
+VALUES ($1, $2, $3::jsonb, 'queued', clock_timestamp())
+RETURNING id`+notifyInserted, kind, env, string(payload)).Scan(&id)
 	if err != nil {
 		return 0, false, err
 	}
@@ -241,10 +228,9 @@ SET state='failed',
     last_error=CASE WHEN last_error='' THEN '达到最大重试次数（需人工处理）' ELSE last_error END,
     updated_at=clock_timestamp()
 WHERE kind=$1
-  AND (CASE WHEN max_attempts > 0 THEN max_attempts ELSE $2 END) > 0
-  AND attempts >= (CASE WHEN max_attempts > 0 THEN max_attempts ELSE $2 END)
+  AND $2::int > 0 AND attempts >= $2
   AND (state='queued' OR (state='running' AND lease_until < clock_timestamp()))`,
-		k.Name, k.DefaultMaxAttempts)
+		k.Name, k.MaxAttempts)
 	if err != nil {
 		return nil, err
 	}
@@ -263,17 +249,16 @@ WHERE t.id = (
   WHERE c.kind=$1
     AND c.run_after <= clock_timestamp()
     AND (c.state='queued' OR (c.state='running' AND c.lease_until < clock_timestamp()))
-    AND ((CASE WHEN c.max_attempts > 0 THEN c.max_attempts ELSE $5 END) <= 0
-         OR c.attempts < (CASE WHEN c.max_attempts > 0 THEN c.max_attempts ELSE $5 END))
+    AND ($5::int <= 0 OR c.attempts < $5)
     AND (SELECT count(*) FROM scheduler_tasks r
          WHERE r.kind=c.kind AND r.env=c.env AND r.state='running' AND r.lease_until >= clock_timestamp()) < $4
   ORDER BY c.run_after ASC, c.id ASC
   LIMIT 1
   FOR UPDATE SKIP LOCKED
 )
-RETURNING t.id, t.env, t.dedupe_key, t.payload, t.attempts, CASE WHEN t.max_attempts > 0 THEN t.max_attempts ELSE $5 END, COALESCE(t.external_ref, ''), t.last_error`,
-		k.Name, owner, millis(k.Lease), k.PerEnv, k.DefaultMaxAttempts).Scan(
-		&t.ID, &t.Env, &dedupe, &t.Payload, &t.Attempt, &t.MaxAttempts, &t.ExternalRef, &t.LastError)
+RETURNING t.id, t.env, t.dedupe_key, t.payload, t.attempts, COALESCE(t.external_ref, '')`,
+		k.Name, owner, millis(k.Lease), k.PerEnv, k.MaxAttempts).Scan(
+		&t.ID, &t.Env, &dedupe, &t.Payload, &t.Attempt, &t.ExternalRef)
 	if errors.Is(err, sql.ErrNoRows) {
 		if failedExhausted > 0 {
 			if cErr := tx.Commit(); cErr != nil {
@@ -344,7 +329,6 @@ func (t *Task) Fail(ctx context.Context, db Execer, cause error) error {
 	if err := t.fenced(ctx, db, `state='failed', lease_owner=NULL, lease_until=NULL, last_error=$3, finished_at=clock_timestamp()`, msg); err != nil {
 		return err
 	}
-	t.LastError = msg
 	t.settled = true
 	return nil
 }
@@ -359,7 +343,6 @@ func (t *Task) Retry(ctx context.Context, db Execer, after time.Duration, cause 
  run_after=clock_timestamp() + ($3::bigint * interval '1 millisecond'), last_error=$4`, millis(after), msg); err != nil {
 		return err
 	}
-	t.LastError = msg
 	t.settled = true
 	return nil
 }
@@ -377,7 +360,6 @@ func (t *Task) RetryClearExternal(ctx context.Context, db Execer, after time.Dur
 		return err
 	}
 	t.ExternalRef = ""
-	t.LastError = msg
 	t.settled = true
 	return nil
 }
@@ -408,7 +390,6 @@ func (t *Task) Reconcile(ctx context.Context, db Execer, reason string) error {
 	if err := t.fenced(ctx, db, `state='reconcile', lease_owner=NULL, lease_until=NULL, last_error=$3`, reason); err != nil {
 		return err
 	}
-	t.LastError = reason
 	t.settled = true
 	return nil
 }

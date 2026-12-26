@@ -54,7 +54,6 @@ type OperationOverride struct {
 	Summary           string
 	Description       string
 	Tag               string
-	OperationID       string
 	RequestSchema     string // Component schema name (e.g. "LoginRequest")
 	ResponseSchema    string // Component schema name (e.g. "MeResponse")
 	SuccessStatus     string // Defaults to "200" (or "202" if spec.AsyncAccepted)
@@ -210,10 +209,7 @@ func Build(specs []httpx.RouteSpec, extraFragments ...Fragment) Document {
 		}
 		usedTags[tag] = true
 
-		opID := ov.OperationID
-		if opID == "" {
-			opID = spec.OperationID
-		}
+		opID := spec.OperationID
 		if opID == "" {
 			opID = buildOperationID(spec.Method, spec.Pattern)
 		}

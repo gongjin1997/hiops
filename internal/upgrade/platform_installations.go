@@ -16,7 +16,6 @@ type Service struct {
 	Source           Source
 	AccountAdmin     func(http.ResponseWriter, *http.Request) (httpx.Actor, bool)
 	LockLocalSession func(*http.Request, *sql.Tx, string, bool) (string, bool, error)
-	AccountEvent     func(context.Context, *sql.Tx, string, string, string) error
 	// RunningVersion optionally overrides httpx.RuntimeBuildInfo for evidenced running version lookup.
 	RunningVersion func() string
 	// RunningDigest optionally overrides the running executable SHA-256 digest lookup.

@@ -21,12 +21,10 @@ const sealedSnapshotPrefix = "sealed:"
 // ParamSnapshot represents a frozen encrypted snapshot of site parameter values
 // bound to a delivery project execution (B05).
 type ParamSnapshot struct {
-	ID        string
-	ProjectID string
-	CreatedAt time.Time
-	Digest    string
-	Plain     map[string]string
-	Redacted  []RedactedParamEntry
+	ID       string
+	Digest   string
+	Plain    map[string]string
+	Redacted []RedactedParamEntry
 }
 
 func (s *Service) effectiveCredentialKey() string {
@@ -152,9 +150,9 @@ func LoadParamSnapshotByID(ctx context.Context, db *sql.DB, credKey, snapshotID 
 	var snap ParamSnapshot
 	var valuesEnc string
 	var redRaw []byte
-	err := db.QueryRowContext(ctx, `SELECT id, project_id, created_at, digest, values_enc, redacted_json
+	err := db.QueryRowContext(ctx, `SELECT id, digest, values_enc, redacted_json
 FROM delivery_v2_param_snapshots WHERE id=$1`, snapshotID).Scan(
-		&snap.ID, &snap.ProjectID, &snap.CreatedAt, &snap.Digest, &valuesEnc, &redRaw,
+		&snap.ID, &snap.Digest, &valuesEnc, &redRaw,
 	)
 	if err != nil {
 		return ParamSnapshot{}, fmt.Errorf("读取参数快照 %s 失败: %w", snapshotID, err)
@@ -207,11 +205,9 @@ func (s *Service) createParamSnapshotTx(ctx context.Context, tx *sql.Tx, proj Pr
 		return ParamSnapshot{}, fmt.Errorf("保存参数快照失败: %w", err)
 	}
 	return ParamSnapshot{
-		ID:        snapID,
-		ProjectID: proj.ID,
-		CreatedAt: now,
-		Digest:    digest,
-		Plain:     plain,
-		Redacted:  redacted,
+		ID:       snapID,
+		Digest:   digest,
+		Plain:    plain,
+		Redacted: redacted,
 	}, nil
 }

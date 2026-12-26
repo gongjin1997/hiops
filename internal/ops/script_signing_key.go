@@ -67,7 +67,6 @@ func generateRandomNodeSigningKey() ([]byte, string, error) {
 
 // NodeScriptSigningKeyState holds the decrypted per-node signing key and metadata.
 type NodeScriptSigningKeyState struct {
-	NodeID          string
 	KeyVersion      int
 	Key             []byte
 	PendingDelivery bool
@@ -151,7 +150,6 @@ func EnsureNodeScriptSigningKey(ctx context.Context, db *sql.DB, credentialKey, 
 		return out, err
 	}
 	out = NodeScriptSigningKeyState{
-		NodeID:          nodeID,
 		KeyVersion:      version,
 		Key:             keyBytes,
 		PendingDelivery: pending,

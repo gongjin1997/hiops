@@ -43,7 +43,6 @@ type modernCommandRequest struct {
 	CommandName string
 	Targets     []stack.CommandTarget
 	ExecUser    string
-	ScriptID    string
 	ScriptType  string
 	Script      string
 	Digest      string
@@ -165,7 +164,6 @@ func (s *Service) runModernStackOpsCommand(
 		CommandName: commandName,
 		Targets:     bound.CommandTargets,
 		ExecUser:    user,
-		ScriptID:    chosen.ScriptID,
 		ScriptType:  scriptType,
 		Script:      scriptContent,
 		Digest:      actualDigest,

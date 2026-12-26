@@ -135,8 +135,8 @@ ON CONFLICT (id) DO UPDATE SET
 }
 
 // ReserveRateLimitTx enforces per-minute, per-hour, and per-day quotas in the unified
-// gateway_rate_counters table. Returns a non-nil rateRejection when a quota is exceeded.
-func (s *Store) ReserveRateLimitTx(ctx context.Context, ruleID, callerKey string, perMinute, perHour, perDay int) (*rateRejection, error) {
+// gateway_rate_counters table. It reports whether a quota is exceeded.
+func (s *Store) ReserveRateLimitTx(ctx context.Context, ruleID, callerKey string, perMinute, perHour, perDay int) (rejected bool, err error) {
 	if perMinute <= 0 && perHour <= 0 && perDay <= 0 {
 		perMinute, perHour, perDay = 1000, 6000, 10000
 	}
@@ -162,13 +162,13 @@ ON CONFLICT (rule_id, caller_key, unit) DO UPDATE SET
  updated_at = now()
 RETURNING hits`, ruleID, callerKey, period.unit, period.seconds).Scan(&count)
 		if err != nil {
-			return nil, err
+			return false, err
 		}
 		if count > period.max {
-			return &rateRejection{unit: period.unit, max: period.max, last: count - 1}, nil
+			return true, nil
 		}
 	}
-	return nil, nil
+	return false, nil
 }
 
 func hasText(s string) bool {

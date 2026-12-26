@@ -214,7 +214,7 @@ func TestSendAPIStepContractValidModesAndEncoding(t *testing.T) {
 		t.Fatalf("concrete JSON lost type fidelity: %#v", decoded)
 	}
 
-	// 6. Legacy business code rejected by default, accepted only with AllowLegacyBusinessSuccessCode=true.
+	// 6. Business codes are rejected: only HTTP status codes count.
 	rawLegacyCode := json.RawMessage(`{
 		"apiUrl": "https://api.example.invalid/v1/health",
 		"apiType": "GET",
@@ -223,13 +223,6 @@ func TestSendAPIStepContractValidModesAndEncoding(t *testing.T) {
 	var feStrictCode httpx.FieldErrors
 	if _, ok := parseStep(rawLegacyCode, baseCtx, "", "", &feStrictCode); ok || !hasFieldError(&feStrictCode, "successCode") {
 		t.Fatalf("expected non-HTTP business code rejected in strict mode, got %+v", feStrictCode.List())
-	}
-	legacyCtx := baseCtx
-	legacyCtx.AllowLegacyBusinessSuccessCode = true
-	var feLegacyCode httpx.FieldErrors
-	normLegacy, okLegacy := parseStep(rawLegacyCode, legacyCtx, "", "", &feLegacyCode)
-	if !okLegacy || normLegacy.SuccessCodeMode != apicall.SuccessCodeModeLegacyCode || normLegacy.SuccessCode != "0000" {
-		t.Fatalf("expected legacy business code preserved when allowed, got norm=%+v errs=%+v", normLegacy, feLegacyCode.List())
 	}
 
 	// 7. PolicyTimeoutSeconds caps default timeout, rejects explicit timeout > policy.
