@@ -79,11 +79,7 @@ func prepareTargets(targets []TargetSpec, service string) []preparedTarget {
 // without rescanning the three ledgers or querying the empty attempt table.
 func insertRunTx(ctx context.Context, tx *sql.Tx, runID string, req CreateRunRequest, prepared []preparedStep) (Run, error) {
 	policyJSON, _ := json.Marshal(req.Policy)
-	var deadline any
-	if req.Policy.OverallTimeoutSeconds > 0 {
-		t := time.Now().UTC().Add(time.Duration(req.Policy.OverallTimeoutSeconds) * time.Second)
-		deadline = t
-	}
+	deadline := deadlineAfter(time.Now().UTC(), req.Policy.OverallTimeoutSeconds)
 	run, err := scanRun(tx.QueryRowContext(ctx, `INSERT INTO exec_runs(
  id, env_id, kind, name, service_name, source_ref, parent_run_id,
  actor, actor_type, status, policy_json, inputs_json, idempotency_key, deadline, due

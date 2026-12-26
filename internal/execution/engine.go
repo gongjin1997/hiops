@@ -460,13 +460,10 @@ func (a *atomicInt64) Load() int64 {
 func (s *Service) AdvanceRun(ctx context.Context, runID string) (bool, error) {
 	// Phase 1: Under per-run lock, inspect run/steps/targets and determine actions to execute outside tx.
 	type dispatchWork struct {
-		step    Step
-		target  Target
-		exec    StepExecutor
-		envID   string
-		actor   string
-		idemKey string
-		attempt int
+		step   Step
+		target Target
+		exec   StepExecutor
+		req    DispatchRequest
 	}
 	type queryWork struct {
 		step   Step
@@ -685,103 +682,24 @@ func (s *Service) AdvanceRun(ctx context.Context, runID string) (bool, error) {
 					queries = append(queries, queryWork{step: *st, target: *tgt, exec: exec, envID: run.EnvID, actor: run.Actor})
 				}
 
-			case StatusPending:
-				if toleranceExceeded && st.Policy.EffectiveCancelOthers() {
-					continue
-				}
-				if tgt.BatchIndex > minIncompleteBatch {
-					continue
-				}
-				if runningCount >= maxConc {
-					continue
-				}
-				attemptNo := tgt.AttemptCount + 1
-				dReq := DispatchRequest{
-					EnvID:      run.EnvID,
-					RunID:      runID,
-					StepID:     st.ID,
-					StepKey:    st.StepKey,
-					TargetID:   tgt.ID,
-					TargetKind: tgt.TargetKind,
-					TargetKey:  tgt.TargetKey,
-					Actor:      run.Actor,
-					AttemptNo:  attemptNo,
-					StepInput:  st.Input,
-				}
-				idem := exec.IdempotencyKey(dReq)
-				if idem == "" {
-					idem = DefaultIdempotencyKey(dReq)
-				}
-				var tgtDeadline any
-				if st.Policy.TimeoutSeconds > 0 {
-					t := now.Add(time.Duration(st.Policy.TimeoutSeconds) * time.Second)
-					tgtDeadline = t
-				}
-				if _, err := tx.ExecContext(ctx, `UPDATE exec_targets
- SET status=$2, attempt_count=$3, started_at=COALESCE(started_at,$4), deadline=$5, next_retry_at=NULL, updated_at=$4
- WHERE id=$1`, tgt.ID, StatusRunning, attemptNo, now, tgtDeadline); err != nil {
-					return false, err
-				}
-				if _, err := tx.ExecContext(ctx, `INSERT INTO exec_attempts(id, run_id, step_id, target_id, attempt_no, idempotency_key, status, started_at)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8)`, store.UID(), runID, st.ID, tgt.ID, attemptNo, idem, StatusRunning, now); err != nil {
-					return false, err
-				}
-				tgt.Status = StatusRunning
-				tgt.AttemptCount = attemptNo
-				runningCount++
-				stateChanged = true
-				dispatches = append(dispatches, dispatchWork{
-					step: *st, target: *tgt, exec: exec,
-					envID: run.EnvID, actor: run.Actor, idemKey: idem, attempt: attemptNo,
-				})
-
-			case StatusFailed:
-				// Retryable failed target once next_retry_at is due!
-				if tgt.AttemptCount < tgt.MaxAttempts && (tgt.NextRetryAt == nil || !now.Before(*tgt.NextRetryAt)) {
-					if runningCount >= maxConc {
+			case StatusPending, StatusFailed:
+				if tgt.Status == StatusPending {
+					if toleranceExceeded && st.Policy.EffectiveCancelOthers() {
 						continue
 					}
-					attemptNo := tgt.AttemptCount + 1
-					dReq := DispatchRequest{
-						EnvID:      run.EnvID,
-						RunID:      runID,
-						StepID:     st.ID,
-						StepKey:    st.StepKey,
-						TargetID:   tgt.ID,
-						TargetKind: tgt.TargetKind,
-						TargetKey:  tgt.TargetKey,
-						Actor:      run.Actor,
-						AttemptNo:  attemptNo,
-						StepInput:  st.Input,
-					}
-					idem := exec.IdempotencyKey(dReq)
-					if idem == "" {
-						idem = DefaultIdempotencyKey(dReq)
-					}
-					var tgtDeadline any
-					if st.Policy.TimeoutSeconds > 0 {
-						t := now.Add(time.Duration(st.Policy.TimeoutSeconds) * time.Second)
-						tgtDeadline = t
-					}
-					if _, err := tx.ExecContext(ctx, `UPDATE exec_targets
- SET status=$2, attempt_count=$3, error_message='', deadline=$4, next_retry_at=NULL, finished_at=NULL, updated_at=$5
- WHERE id=$1`, tgt.ID, StatusRunning, attemptNo, tgtDeadline, now); err != nil {
-						return false, err
-					}
-					if _, err := tx.ExecContext(ctx, `INSERT INTO exec_attempts(id, run_id, step_id, target_id, attempt_no, idempotency_key, status, started_at)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8)`, store.UID(), runID, st.ID, tgt.ID, attemptNo, idem, StatusRunning, now); err != nil {
-						return false, err
-					}
-					tgt.Status = StatusRunning
-					tgt.AttemptCount = attemptNo
-					runningCount++
-					stateChanged = true
-					_ = appendEventTx(ctx, tx, runID, run.EnvID, st.ID, tgt.ID, "target.retry", StatusRunning, fmt.Sprintf("开始第 %d 次重试", attemptNo), nil)
-					dispatches = append(dispatches, dispatchWork{
-						step: *st, target: *tgt, exec: exec,
-						envID: run.EnvID, actor: run.Actor, idemKey: idem, attempt: attemptNo,
-					})
+				} else if tgt.AttemptCount >= tgt.MaxAttempts || (tgt.NextRetryAt != nil && now.Before(*tgt.NextRetryAt)) {
+					continue
 				}
+				if tgt.BatchIndex > minIncompleteBatch || runningCount >= maxConc {
+					continue
+				}
+				req, err := startAttemptTx(ctx, tx, &run, st, tgt, exec, now)
+				if err != nil {
+					return false, err
+				}
+				runningCount++
+				stateChanged = true
+				dispatches = append(dispatches, dispatchWork{step: *st, target: *tgt, exec: exec, req: req})
 			}
 		}
 	}
@@ -790,7 +708,7 @@ func (s *Service) AdvanceRun(ctx context.Context, runID string) (bool, error) {
 	pending := dispatches[:0]
 	for _, d := range dispatches {
 		if cfg, ok := d.exec.(configUpdateExecutor); ok {
-			if err := cfg.apply(ctx, tx, run, d.step, d.target, d.idemKey, d.attempt, now); err != nil {
+			if err := cfg.apply(ctx, tx, run, d.step, d.target, d.req.IdempotencyKey, d.req.AttemptNo, now); err != nil {
 				return false, err
 			}
 			phase1TerminalTargets = append(phase1TerminalTargets, d.target.ID)
@@ -806,11 +724,11 @@ func (s *Service) AdvanceRun(ctx context.Context, runID string) (bool, error) {
 		return false, err
 	}
 	for _, d := range dispatches {
-		s.inflightDispatches.Store(d.target.ID, d.attempt)
+		s.inflightDispatches.Store(d.target.ID, d.req.AttemptNo)
 	}
 	defer func() {
 		for _, d := range dispatches {
-			s.inflightDispatches.CompareAndDelete(d.target.ID, d.attempt)
+			s.inflightDispatches.CompareAndDelete(d.target.ID, d.req.AttemptNo)
 		}
 	}()
 	if err := tx.Commit(); err != nil {
@@ -831,19 +749,7 @@ func (s *Service) AdvanceRun(ctx context.Context, runID string) (bool, error) {
 
 	var dOutcomes []dispatchOutcome
 	for _, w := range dispatches {
-		res, err := w.exec.Dispatch(ctx, DispatchRequest{
-			EnvID:          w.envID,
-			RunID:          runID,
-			StepID:         w.step.ID,
-			StepKey:        w.step.StepKey,
-			TargetID:       w.target.ID,
-			TargetKind:     w.target.TargetKind,
-			TargetKey:      w.target.TargetKey,
-			Actor:          w.actor,
-			AttemptNo:      w.attempt,
-			IdempotencyKey: w.idemKey,
-			StepInput:      w.step.Input,
-		})
+		res, err := w.exec.Dispatch(ctx, w.req)
 		dOutcomes = append(dOutcomes, dispatchOutcome{work: w, res: res, err: err})
 	}
 
@@ -892,13 +798,13 @@ func (s *Service) AdvanceRun(ctx context.Context, runID string) (bool, error) {
 	}
 	var lateCancels []lateCancel
 	for _, o := range dOutcomes {
-		curStatus, curExternalRef, current, err := inFlightAttemptStatus(ctx, tx2, o.work.target.ID, o.work.attempt)
+		curStatus, curExternalRef, current, err := inFlightAttemptStatus(ctx, tx2, o.work.target.ID, o.work.req.AttemptNo)
 		if err != nil {
 			return true, err
 		}
 		cancelRequested := false
 		if curStatus == StatusUnconfirmed {
-			cancelRequested, err = isAttemptCancelRequestedTx(ctx, tx2, runID, o.work.target.ID, o.work.attempt)
+			cancelRequested, err = isAttemptCancelRequestedTx(ctx, tx2, runID, o.work.target.ID, o.work.req.AttemptNo)
 			if err != nil {
 				return true, err
 			}
@@ -908,7 +814,7 @@ func (s *Service) AdvanceRun(ctx context.Context, runID string) (bool, error) {
 		// non-cancel unconfirmed states (e.g., timeout) must never trigger spurious cancellation.
 		if started && (curStatus == StatusCancelled || curStatus == "" || (curStatus == StatusUnconfirmed && cancelRequested)) {
 			lateCancels = append(lateCancels, lateCancel{exec: o.work.exec, req: CancelRequest{
-				EnvID: o.work.envID, RunID: runID, StepID: o.work.step.ID, TargetID: o.work.target.ID,
+				EnvID: o.work.req.EnvID, RunID: runID, StepID: o.work.step.ID, TargetID: o.work.target.ID,
 				TargetKey: o.work.target.TargetKey, ExternalRef: o.res.ExternalRef,
 				Receipt: o.res.Receipt,
 			}})
@@ -924,10 +830,10 @@ func (s *Service) AdvanceRun(ctx context.Context, runID string) (bool, error) {
 					}
 				}
 				if _, err := tx2.ExecContext(ctx, `UPDATE exec_attempts SET external_ref=$3, message=$4 WHERE target_id=$1 AND attempt_no=$2`,
-					o.work.target.ID, o.work.attempt, o.res.ExternalRef, msg); err != nil {
+					o.work.target.ID, o.work.req.AttemptNo, o.res.ExternalRef, msg); err != nil {
 					return true, err
 				}
-				_ = appendEventTx(ctx, tx2, runID, runEnvID, o.work.step.ID, o.work.target.ID, "target.dispatched_after_cancel", evtStatus, msg, map[string]any{"externalRef": o.res.ExternalRef, "attempt": o.work.attempt})
+				_ = appendEventTx(ctx, tx2, runID, runEnvID, o.work.step.ID, o.work.target.ID, "target.dispatched_after_cancel", evtStatus, msg, map[string]any{"externalRef": o.res.ExternalRef, "attempt": o.work.req.AttemptNo})
 			}
 			continue
 		}
@@ -951,7 +857,7 @@ func (s *Service) AdvanceRun(ctx context.Context, runID string) (bool, error) {
 					}
 					if _, err := tx2.ExecContext(ctx, `UPDATE exec_attempts
  SET external_ref=CASE WHEN external_ref<>'' THEN external_ref ELSE $3 END
- WHERE target_id=$1 AND attempt_no=$2`, o.work.target.ID, o.work.attempt, ref); err != nil {
+ WHERE target_id=$1 AND attempt_no=$2`, o.work.target.ID, o.work.req.AttemptNo, ref); err != nil {
 						return true, err
 					}
 				}
@@ -961,7 +867,7 @@ func (s *Service) AdvanceRun(ctx context.Context, runID string) (bool, error) {
 				msg := "执行已取消，接口调用未发送"
 				recJSON := defaultJSON(o.res.Receipt, `{"state":"not_sent"}`)
 				outJSON := defaultJSON(o.res.Output, string(recJSON))
-				if err := finishAttemptTx(ctx, tx2, o.work.target.ID, o.work.attempt, StatusCancelled, "", msg, outJSON, now2); err != nil {
+				if err := finishAttemptTx(ctx, tx2, o.work.target.ID, o.work.req.AttemptNo, StatusCancelled, "", msg, outJSON, now2); err != nil {
 					return true, err
 				}
 				if _, err := tx2.ExecContext(ctx, `UPDATE exec_targets SET status=$2, receipt_json=$3, output_json=$4, error_message=$5, max_attempts=attempt_count, next_retry_at=NULL, finished_at=$6, updated_at=$6 WHERE id=$1`,
@@ -982,7 +888,7 @@ func (s *Service) AdvanceRun(ctx context.Context, runID string) (bool, error) {
 			// Never schedule automatic retries after cancellation or unconfirmed transition.
 			if curStatus == StatusRunning && isRetryableFailure(o.work.target, o.work.step.Policy) {
 				nextAt := now2.Add(o.work.step.Policy.EffectiveRetryInterval())
-				if err := finishAttemptTx(ctx, tx2, o.work.target.ID, o.work.attempt, StatusFailed, "", o.err.Error(), nil, now2); err != nil {
+				if err := finishAttemptTx(ctx, tx2, o.work.target.ID, o.work.req.AttemptNo, StatusFailed, "", o.err.Error(), nil, now2); err != nil {
 					return true, err
 				}
 				if _, err := tx2.ExecContext(ctx, `UPDATE exec_targets SET status=$2, error_message=$3, next_retry_at=$4, updated_at=$5 WHERE id=$1`,
@@ -997,7 +903,7 @@ func (s *Service) AdvanceRun(ctx context.Context, runID string) (bool, error) {
 					termStatus = StatusCancelled
 					termMsg = "执行已取消，下发已中止"
 				}
-				if err := finishAttemptTx(ctx, tx2, o.work.target.ID, o.work.attempt, termStatus, "", termMsg, nil, now2); err != nil {
+				if err := finishAttemptTx(ctx, tx2, o.work.target.ID, o.work.req.AttemptNo, termStatus, "", termMsg, nil, now2); err != nil {
 					return true, err
 				}
 				if _, err := tx2.ExecContext(ctx, `UPDATE exec_targets SET status=$2, error_message=$3, max_attempts=attempt_count, next_retry_at=NULL, finished_at=$4, updated_at=$4 WHERE id=$1`,
@@ -1017,7 +923,7 @@ func (s *Service) AdvanceRun(ctx context.Context, runID string) (bool, error) {
 		outJSON := defaultJSON(o.res.Output, "{}")
 		if !o.res.Done {
 			if _, err := tx2.ExecContext(ctx, `UPDATE exec_attempts SET external_ref=$3, message=$4 WHERE target_id=$1 AND attempt_no=$2`,
-				o.work.target.ID, o.work.attempt, o.res.ExternalRef, o.res.Message); err != nil {
+				o.work.target.ID, o.work.req.AttemptNo, o.res.ExternalRef, o.res.Message); err != nil {
 				return true, err
 			}
 			if _, err := tx2.ExecContext(ctx, `UPDATE exec_targets SET external_ref=$2, receipt_json=$3, updated_at=$4 WHERE id=$1`,
@@ -1043,7 +949,7 @@ func (s *Service) AdvanceRun(ctx context.Context, runID string) (bool, error) {
 		}
 		if st == StatusFailed && curStatus == StatusRunning && !cancelRequested && isRetryableFailure(o.work.target, o.work.step.Policy) {
 			nextAt := now2.Add(o.work.step.Policy.EffectiveRetryInterval())
-			if err := finishAttemptTx(ctx, tx2, o.work.target.ID, o.work.attempt, StatusFailed, o.res.ExternalRef, o.res.Message, outJSON, now2); err != nil {
+			if err := finishAttemptTx(ctx, tx2, o.work.target.ID, o.work.req.AttemptNo, StatusFailed, o.res.ExternalRef, o.res.Message, outJSON, now2); err != nil {
 				return true, err
 			}
 			if _, err := tx2.ExecContext(ctx, `UPDATE exec_targets SET status=$2, external_ref=$3, receipt_json=$4, output_json=$5, error_message=$6, next_retry_at=$7, updated_at=$8 WHERE id=$1`,
@@ -1055,7 +961,7 @@ func (s *Service) AdvanceRun(ctx context.Context, runID string) (bool, error) {
 		}
 		if !IsTerminalStatus(st) {
 			if _, err := tx2.ExecContext(ctx, `UPDATE exec_attempts SET status=$3, external_ref=CASE WHEN $4<>'' THEN $4 ELSE external_ref END, message=$5, output_json=$6 WHERE target_id=$1 AND attempt_no=$2`,
-				o.work.target.ID, o.work.attempt, st, o.res.ExternalRef, o.res.Message, outJSON); err != nil {
+				o.work.target.ID, o.work.req.AttemptNo, st, o.res.ExternalRef, o.res.Message, outJSON); err != nil {
 				return true, err
 			}
 			if _, err := tx2.ExecContext(ctx, `UPDATE exec_targets SET status=$2, external_ref=CASE WHEN $3<>'' THEN $3 ELSE external_ref END, receipt_json=$4, output_json=$5, error_message=$6, updated_at=$7 WHERE id=$1`,
@@ -1065,7 +971,7 @@ func (s *Service) AdvanceRun(ctx context.Context, runID string) (bool, error) {
 			_ = appendEventTx(ctx, tx2, runID, runEnvID, o.work.step.ID, o.work.target.ID, "target."+st, st, o.res.Message, nil)
 			continue
 		}
-		if err := finishAttemptTx(ctx, tx2, o.work.target.ID, o.work.attempt, st, o.res.ExternalRef, o.res.Message, outJSON, now2); err != nil {
+		if err := finishAttemptTx(ctx, tx2, o.work.target.ID, o.work.req.AttemptNo, st, o.res.ExternalRef, o.res.Message, outJSON, now2); err != nil {
 			return true, err
 		}
 		if curStatus == StatusUnconfirmed && st == StatusFailed {

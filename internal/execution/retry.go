@@ -102,7 +102,7 @@ func retryableState(status string, warnings bool) bool {
 		warnings && status == StatusSucceededWithWarnings
 }
 
-func updateRetryMembers(ctx context.Context, tx *sql.Tx, runID string, ids []string, now time.Time, query string) error {
+func updateRetryMembers(ctx context.Context, tx *sql.Tx, runID string, ids []string, now time.Time, query string, extra ...any) error {
 	if len(ids) == 0 {
 		return nil
 	}
@@ -114,7 +114,8 @@ func updateRetryMembers(ctx context.Context, tx *sql.Tx, runID string, ids []str
 		query += " WHERE id=ANY($1) AND run_id=$4"
 		idArg = pq.StringArray(ids)
 	}
-	result, err := tx.ExecContext(ctx, query, idArg, StatusPending, now, runID)
+	args := append([]any{idArg, StatusPending, now, runID}, extra...)
+	result, err := tx.ExecContext(ctx, query, args...)
 	if err != nil {
 		return err
 	}
@@ -239,11 +240,17 @@ func (s *Service) RetryRun(ctx context.Context, envID, runID string, in Resoluti
 	var lockKeys []TargetLockKey
 	var retryStepIDs []string
 	var retryTargetIDs []string
+	var preserveReceipts pq.StringArray
 	for _, st := range run.Steps {
 		if !selected[st.ID] {
 			continue
 		}
 		retryStepIDs = append(retryStepIDs, st.ID)
+		// Keep the original batch receipt for local writes. A sendAPI
+		// target also needs its not_sent proof if cancelled while pending.
+		if st.ExecutorType == "updateConfig" || st.ExecutorType == APICallType {
+			preserveReceipts = append(preserveReceipts, st.ID)
+		}
 		for _, tgt := range st.Targets {
 			if retryableState(tgt.Status, true) {
 				retryTargetIDs = append(retryTargetIDs, tgt.ID)
@@ -266,15 +273,18 @@ func (s *Service) RetryRun(ctx context.Context, envID, runID string, in Resoluti
 
 	now := time.Now().UTC()
 	if err := updateRetryMembers(ctx, tx, runID, retryStepIDs, now, `UPDATE exec_steps SET status=$2,
- error_message='',finished_at=NULL,updated_at=$3`); err != nil {
+ error_message='',started_at=NULL,finished_at=NULL,summary_json='{}',updated_at=$3`); err != nil {
 		return Run{}, err
 	}
 	if err := updateRetryMembers(ctx, tx, runID, retryTargetIDs, now, `UPDATE exec_targets SET status=$2,
- max_attempts=GREATEST(max_attempts,attempt_count+1),external_ref='',error_message='',next_retry_at=NULL,finished_at=NULL,updated_at=$3`); err != nil {
+ max_attempts=GREATEST(max_attempts,attempt_count+1),external_ref='',error_message='',output_json='{}',
+ receipt_json=CASE WHEN step_id=ANY($5) THEN receipt_json ELSE '{}'::jsonb END,
+ next_retry_at=NULL,deadline=NULL,started_at=NULL,finished_at=NULL,updated_at=$3`, preserveReceipts); err != nil {
 		return Run{}, err
 	}
 	result, err := tx.ExecContext(ctx, `UPDATE exec_runs SET status=$2,error_count=0,error_message='',manual_reason='',
- finished_at=NULL,due=$3,updated_at=$3 WHERE id=$1 AND env_id=$4 AND status=$5`, runID, StatusRunning, now, envID, run.Status)
+ summary_json='{}',finished_at=NULL,due=$3,updated_at=$3,deadline=$6 WHERE id=$1 AND env_id=$4 AND status=$5`,
+		runID, StatusRunning, now, envID, run.Status, deadlineAfter(now, run.Policy.OverallTimeoutSeconds))
 	if err != nil {
 		return Run{}, err
 	}
