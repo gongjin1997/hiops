@@ -532,60 +532,28 @@ func (s *Service) AdvanceRun(ctx context.Context, runID string) (bool, error) {
 		_ = appendEventTx(ctx, tx, runID, run.EnvID, "", "", "run.started", StatusRunning, "执行开始", nil)
 	}
 
-	// Build step lookup by key for DAG dependency checks.
-	stepByKey := make(map[string]*Step, len(run.Steps))
-	for i := range run.Steps {
-		stepByKey[run.Steps[i].StepKey] = &run.Steps[i]
+	plan, planErr := s.planAdvance(&run, overallExpired)
+	if planErr != nil {
+		if err := s.notifyTargetsTerminalTx(ctx, tx, runID, phase1TerminalTargets); err != nil {
+			return false, err
+		}
+		if err := s.recordRunInternalErrorTx(ctx, tx, &run, planErr, now); err != nil {
+			return false, err
+		}
+		if err := tx.Commit(); err != nil {
+			return false, err
+		}
+		return true, nil
 	}
-
-	for i := range run.Steps {
-		st := &run.Steps[i]
-		if IsTerminalStatus(st.Status) || st.Status == StatusManualIntervention {
-			continue
-		}
-		// A delayed step that never dispatched needs no executor to
-		// finish closing its expired queue.
-		if overallExpired && !st.hasInFlightTarget() {
-			continue
-		}
-		// Check DAG dependencies.
-		depsReady := true
-		var blocker *Step
-		for _, depKey := range st.DependsOn {
-			dep, ok := stepByKey[depKey]
-			if !ok {
-				continue
-			}
-			if dep.Status == StatusFailed || dep.Status == StatusCancelled {
-				blocker = dep
-				break
-			}
-			if !IsSuccessLikeStatus(dep.Status) {
-				depsReady = false
-			}
-		}
-		if blocker != nil {
-			if err := cancelDependentTx(ctx, tx, run.EnvID, st, blocker, now, &phase1TerminalTargets); err != nil {
+	for _, ready := range plan {
+		st, exec := ready.step, ready.executor
+		if ready.blocker != nil {
+			if err := cancelDependentTx(ctx, tx, run.EnvID, st, ready.blocker, now, &phase1TerminalTargets); err != nil {
 				return false, err
 			}
 			stateChanged = true
 			continue
 		}
-		if !depsReady {
-			continue
-		}
-
-		exec, ok := s.Registry.Get(st.ExecutorType)
-		if !ok {
-			if err := s.recordRunInternalErrorTx(ctx, tx, &run, fmt.Errorf("未注册的执行器类型 %q", st.ExecutorType), now); err != nil {
-				return false, err
-			}
-			if err := tx.Commit(); err != nil {
-				return false, err
-			}
-			return true, nil
-		}
-
 		if st.Status == StatusPending {
 			if _, err := tx.ExecContext(ctx, `UPDATE exec_steps SET status=$2, started_at=COALESCE(started_at,$3), updated_at=$3 WHERE id=$1`, st.ID, StatusRunning, now); err != nil {
 				return false, err
@@ -1013,7 +981,9 @@ func (s *Service) AdvanceRun(ctx context.Context, runID string) (bool, error) {
 		// P-09: internal errors count only while they come one after another; a
 		// clean pass starts the count again instead of freezing the run after five
 		// errors spread over its whole life.
-		if _, err := tx2.ExecContext(ctx, `UPDATE exec_runs SET error_count=0 WHERE id=$1 AND error_count>0`, runID); err != nil {
+		if _, err := tx2.ExecContext(ctx, `UPDATE exec_runs SET error_count=0,
+ error_message=CASE WHEN status='running' THEN '' ELSE error_message END
+ WHERE id=$1 AND error_count>0 AND status IN ('running','unconfirmed')`, runID); err != nil {
 			return true, err
 		}
 		if err := s.recomputeStepAndRunStatusTx(ctx, tx2, runID, now2, phase3TerminalTargets); err != nil {
@@ -1054,9 +1024,10 @@ func finishAttemptTx(ctx context.Context, tx *sql.Tx, targetID string, attemptNo
 func (s *Service) recordRunInternalErrorTx(ctx context.Context, tx *sql.Tx, run *Run, cause error, now time.Time) error {
 	newCount := run.ErrorCount + 1
 	maxErr := run.Policy.EffectiveMaxErrors()
-	msg := cause.Error()
+	// Database text must be valid UTF-8, including after the byte limit.
+	msg := strings.ToValidUTF8(strings.ReplaceAll(cause.Error(), "\x00", "�"), "�")
 	if len(msg) > 1000 {
-		msg = msg[:997] + "..."
+		msg = strings.ToValidUTF8(msg[:997], "") + "..."
 	}
 	if newCount >= maxErr {
 		reason := fmt.Sprintf("连续内部异常 %d 次，已隔离转需人工处理：%s", newCount, msg)
