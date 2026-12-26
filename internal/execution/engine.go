@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"math"
 	"net/http"
 	"strings"
 	"sync"
@@ -561,39 +560,9 @@ func (s *Service) AdvanceRun(ctx context.Context, runID string) (bool, error) {
 			}
 		}
 
-		// Determine active batch & target states within this step.
-		// Only advance batch N+1 once all targets in batch N are terminal (or unconfirmed does NOT cancel siblings, Issue 25!).
-		minIncompleteBatch := math.MaxInt
-		runningCount := 0
-		failedCount := 0
-		totalTargets := len(st.Targets)
-		for _, tgt := range st.Targets {
-			switch tgt.Status {
-			case StatusRunning:
-				runningCount++
-				if tgt.BatchIndex < minIncompleteBatch {
-					minIncompleteBatch = tgt.BatchIndex
-				}
-			case StatusPending:
-				if tgt.BatchIndex < minIncompleteBatch {
-					minIncompleteBatch = tgt.BatchIndex
-				}
-			case StatusFailed:
-				if tgt.hasAttemptsLeft() {
-					if tgt.BatchIndex < minIncompleteBatch {
-						minIncompleteBatch = tgt.BatchIndex
-					}
-				} else {
-					failedCount++
-				}
-			case StatusUnconfirmed, StatusManualIntervention:
-				// Unconfirmed does NOT block unrelated siblings within the same batch,
-				// but step itself remains unconfirmed/running until resolved.
-			}
-		}
-
-		toleranceExceeded := st.Policy.exceedsFailureTolerance(failedCount, totalTargets)
-		if toleranceExceeded && st.Policy.EffectiveCancelOthers() {
+		progress := st.progress(now)
+		runningCount := progress.running
+		if progress.stopQueue {
 			// Stop both new targets and previously scheduled retries.
 			cancelReason := "同步骤失败数超过容错阈值，取消后续目标"
 			if st.Policy.BatchSize > 0 {
@@ -650,13 +619,13 @@ func (s *Service) AdvanceRun(ctx context.Context, runID string) (bool, error) {
 					continue
 				}
 				if tgt.Status == StatusPending {
-					if toleranceExceeded && st.Policy.EffectiveCancelOthers() {
+					if progress.stopQueue {
 						continue
 					}
 				} else if !tgt.hasAttemptsLeft() || (tgt.NextRetryAt != nil && now.Before(*tgt.NextRetryAt)) {
 					continue
 				}
-				if tgt.BatchIndex > minIncompleteBatch || runningCount >= maxConc {
+				if tgt.BatchIndex > progress.batch || runningCount >= maxConc {
 					continue
 				}
 				dispatches = append(dispatches, prepareDispatch(&run, st, tgt, exec))
@@ -1120,107 +1089,42 @@ func (s *Service) recomputeLoadedRunTx(ctx context.Context, tx *sql.Tx, run Run,
 		if st.Status == StatusPending {
 			continue
 		}
-		var nPending, nRunning, nSucc, nWarn, nFailExhausted, nFailRetry, nUnconf, nManual, nSkip, nCancel int
-		for _, tgt := range st.Targets {
-			switch tgt.Status {
-			case StatusPending:
-				nPending++
-			case StatusRunning:
-				nRunning++
-			case StatusSucceeded:
-				nSucc++
-			case StatusSucceededWithWarnings:
-				nWarn++
-			case StatusFailed:
-				if tgt.hasAttemptsLeft() {
-					nFailRetry++
-					if tgt.NextRetryAt != nil {
-						considerDue(*tgt.NextRetryAt)
-					} else {
-						considerDue(now)
-					}
-				} else {
-					nFailExhausted++
-				}
-			case StatusUnconfirmed:
-				nUnconf++
-			case StatusManualIntervention:
-				nManual++
-			case StatusSkipped:
-				nSkip++
-			case StatusCancelled:
-				nCancel++
-			}
-		}
-
-		// Step still has active/retryable work.
-		if nPending > 0 || nRunning > 0 || nFailRetry > 0 {
-			if nRunning > 0 || (nFailRetry > 0 && st.Policy.EffectiveCancelOthers() && st.Policy.exceedsFailureTolerance(nFailExhausted, len(st.Targets))) {
-				// Do not wait for the retry timer to close a stopped queue.
-				considerDue(now)
-			} else if nPending > 0 {
-				if st.Policy.StartAfterSeconds > 0 && st.StartedAt != nil {
-					readyAt := st.StartedAt.Add(time.Duration(st.Policy.StartAfterSeconds) * time.Second)
-					if now.Before(readyAt) {
-						considerDue(readyAt)
-						continue
-					}
-				}
-				considerDue(now)
-			}
-			continue
-		}
-		if nManual > 0 {
-			if st.Status != StatusManualIntervention {
-				if _, err := tx.ExecContext(ctx, `UPDATE exec_steps SET status=$2, updated_at=$3 WHERE id=$1`, st.ID, StatusManualIntervention, now); err != nil {
-					return err
-				}
-				st.Status = StatusManualIntervention
-				_ = appendEventTx(ctx, tx, runID, run.EnvID, st.ID, "", "step.manual_intervention", StatusManualIntervention, "步骤存在需人工处理的目标", nil)
-			}
-			continue
-		}
-		if nUnconf > 0 {
-			if st.Status != StatusUnconfirmed {
-				if _, err := tx.ExecContext(ctx, `UPDATE exec_steps SET status=$2, updated_at=$3 WHERE id=$1`, st.ID, StatusUnconfirmed, now); err != nil {
-					return err
-				}
-				st.Status = StatusUnconfirmed
-				_ = appendEventTx(ctx, tx, runID, run.EnvID, st.ID, "", "step.unconfirmed", StatusUnconfirmed, "步骤存在待核对目标", nil)
-			}
+		p := st.progress(now)
+		if p.unconfirmed > 0 {
 			considerDue(now.Add(500 * time.Millisecond))
+		}
+		var status, message string
+		if due, active := p.nextWork(st, now); active {
+			considerDue(due)
+			status, message = StatusRunning, "步骤恢复执行"
+		} else if p.manual > 0 {
+			status, message = StatusManualIntervention, "步骤存在需人工处理的目标"
+		} else if p.unconfirmed > 0 {
+			status, message = StatusUnconfirmed, "步骤存在待核对目标"
+		} else {
+			status, message = p.finalStatus(st, run.expired(now)), "步骤结束: "+st.Name
+		}
+		if st.Status == status {
 			continue
 		}
-
-		// All targets in this step have finalized! Derive step status via policy.
-		total := len(st.Targets)
-		var derived string
-		if nFailExhausted == 0 && nCancel == 0 {
-			if nWarn > 0 {
-				derived = StatusSucceededWithWarnings
-			} else if nSucc == 0 && nSkip == total {
-				derived = StatusSkipped
-			} else {
-				derived = StatusSucceeded
-			}
-		} else {
-			withinTolerance := nFailExhausted > 0 && !st.Policy.exceedsFailureTolerance(nFailExhausted, total)
-			// The tolerance applies to failures, not to work left
-			// undispatched by the overall deadline.
-			mayContinue := withinTolerance || (nFailExhausted > 0 && st.Policy.EffectiveOnFailure() == OnFailureContinue)
-			if mayContinue && !(nCancel > 0 && run.expired(now)) {
-				derived = StatusSucceededWithWarnings
-			} else if nFailExhausted > 0 {
-				derived = StatusFailed
-			} else {
-				derived = StatusCancelled
-			}
+		var finished *time.Time
+		if IsTerminalStatus(status) {
+			finished = &now
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE exec_steps SET status=$2, finished_at=$3, updated_at=$3 WHERE id=$1`, st.ID, derived, now); err != nil {
+		res, err := tx.ExecContext(ctx, `UPDATE exec_steps SET status=$2, finished_at=$3, updated_at=$4 WHERE id=$1 AND status=$5`, st.ID, status, finished, now, st.Status)
+		if err != nil {
 			return err
 		}
-		st.Status = derived
-		_ = appendEventTx(ctx, tx, runID, run.EnvID, st.ID, "", "step."+derived, derived, "步骤结束: "+st.Name, nil)
+		if n, err := res.RowsAffected(); err != nil || n != 1 {
+			return errors.New("未能更新执行步骤状态")
+		}
+		st.Status, st.FinishedAt = status, finished
+		if err := appendEventTx(ctx, tx, runID, run.EnvID, st.ID, "", "step."+status, status, message, nil); err != nil {
+			return err
+		}
+		if finished == nil {
+			continue
+		}
 		// Re-trigger immediately so dependent DAG steps start on the next pass without poll lag.
 		considerDue(now)
 	}
