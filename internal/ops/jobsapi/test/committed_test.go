@@ -140,3 +140,53 @@ func TestOpsJobAdmissionAtomicPostgres(t *testing.T) {
 		}
 	}
 }
+
+func TestOpsAccountAuditAtomicPostgres(t *testing.T) {
+	for _, mode := range []string{"audit failure", "skip write", "skip audit", "commit failure"} {
+		t.Run(mode, func(t *testing.T) {
+			svc, mux := committedJobService(t, nil)
+			ctx := t.Context()
+			ddl := jobsapi.Schema + jobsapi.SoftDeleteSchema + `
+   INSERT INTO ops_execution_accounts(id,env_id,name,username,secret_enc) VALUES('held','test','prior','operator','fixture');
+   CREATE FUNCTION skip_test_record() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NULL; END $$;
+   CREATE FUNCTION deny_test_record() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'synthetic audit write'; END $$;`
+			switch mode {
+			case "audit failure":
+				ddl += `CREATE TRIGGER deny_insert BEFORE INSERT ON audit_env_events FOR EACH ROW EXECUTE FUNCTION deny_test_record()`
+			case "commit failure":
+				ddl += `CREATE CONSTRAINT TRIGGER deny_insert AFTER INSERT ON audit_env_events DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION deny_test_record()`
+			case "skip write":
+				ddl += `CREATE TRIGGER skip_change BEFORE INSERT OR UPDATE ON ops_execution_accounts FOR EACH ROW EXECUTE FUNCTION skip_test_record()`
+			case "skip audit":
+				ddl += `CREATE TRIGGER skip_insert BEFORE INSERT ON audit_env_events FOR EACH ROW EXECUTE FUNCTION skip_test_record()`
+			}
+			if _, err := svc.DB.ExecContext(ctx, ddl); err != nil {
+				t.Fatal(err)
+			}
+			for _, method := range []string{"POST", "DELETE"} {
+				url := "/api/v1/environments/test/ops/accounts"
+				body := `{"name":"new","username":"operator"}`
+				want := 500
+				if method == "DELETE" {
+					url += "/held"
+					body = ""
+					if mode == "skip write" {
+						want = 404
+					}
+				}
+				req := httptest.NewRequestWithContext(ctx, method, url, strings.NewReader(body))
+				req.Header.Set("Content-Type", "application/json")
+				w := httptest.NewRecorder()
+				mux.ServeHTTP(w, req)
+				var total, live, audits int
+				if err := svc.DB.QueryRowContext(ctx, `SELECT count(*),count(*) FILTER(WHERE id='held' AND deleted_at IS NULL AND secret_enc='fixture'),
+     (SELECT count(*) FROM audit_env_events) FROM ops_execution_accounts`).Scan(&total, &live, &audits); err != nil {
+					t.Fatal(err)
+				}
+				if w.Code != want || total != 1 || live != 1 || audits != 0 || strings.Contains(w.Body.String(), "synthetic audit write") {
+					t.Errorf("%s HTTP %d rows=%d unchanged=%d audits=%d", method, w.Code, total, live, audits)
+				}
+			}
+		})
+	}
+}

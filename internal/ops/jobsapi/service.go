@@ -632,11 +632,19 @@ func (s *Service) handleCreateAccount(w http.ResponseWriter, r *http.Request) {
 		}
 		secretEnc = "sealed:" + base64.StdEncoding.EncodeToString(sealed)
 	}
+	ctx := r.Context()
+	tx, err := s.ControlDB.BeginTx(ctx, nil)
+	if err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
+	defer tx.Rollback()
 	now := time.Now().UTC()
-	if _, err := s.ControlDB.ExecContext(r.Context(), `INSERT INTO ops_execution_accounts(
+	var createdID string
+	if err := tx.QueryRowContext(ctx, `INSERT INTO ops_execution_accounts(
  id, env_id, name, username, auth_kind, secret_enc, description, created_by, created_at, updated_at
-) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$9)`,
-		id, envID, name, username, authKind, secretEnc, desc, actor.ID, now); err != nil {
+) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$9) RETURNING id`,
+		id, envID, name, username, authKind, secretEnc, desc, actor.ID, now).Scan(&createdID); err != nil {
 		var pgErr *pq.Error
 		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
 			httpx.Fail(w, http.StatusConflict, "执行账号名称已存在")
@@ -645,7 +653,14 @@ func (s *Service) handleCreateAccount(w http.ResponseWriter, r *http.Request) {
 		httpx.InternalError(w, err)
 		return
 	}
-	s.recordEnvAudit(r.Context(), envID, actor, "ops.account.create", id, map[string]any{"name": name, "username": username, "authKind": authKind})
+	if createdID != id {
+		httpx.InternalError(w, errors.New("未能确认新增执行账号"))
+		return
+	}
+	event := opsAuditEvent(envID, actor, "ops.account.create", id, map[string]any{"name": name, "username": username, "authKind": authKind})
+	if !commitOpsChange(w, ctx, tx, event) {
+		return
+	}
 	httpx.WriteJSON(w, http.StatusCreated, ExecutionAccountView{
 		ID:          id,
 		EnvID:       envID,
@@ -670,26 +685,33 @@ func (s *Service) handleDeleteAccount(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusNotFound, "执行账号不存在")
 		return
 	}
-	// D61: keep the row for history and audit; clear the secret, free the name.
-	res, err := s.ControlDB.ExecContext(r.Context(), `UPDATE ops_execution_accounts SET deleted_at=now(), deleted_by=$3, secret_enc=''
- WHERE env_id=$1 AND id=$2 AND deleted_at IS NULL`, envID, id, actor.ID)
+	ctx := r.Context()
+	tx, err := s.ControlDB.BeginTx(ctx, nil)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
 	}
-	if n, _ := res.RowsAffected(); n == 0 {
+	defer tx.Rollback()
+	// D61: keep the row for history and audit; clear the secret, free the name.
+	var deletedID string
+	err = tx.QueryRowContext(ctx, `UPDATE ops_execution_accounts SET deleted_at=now(),updated_at=now(),deleted_by=$3,secret_enc=''
+ WHERE env_id=$1 AND id=$2 AND deleted_at IS NULL RETURNING id`, envID, id, actor.ID).Scan(&deletedID)
+	if errors.Is(err, sql.ErrNoRows) {
 		httpx.Fail(w, http.StatusNotFound, "执行账号不存在")
 		return
 	}
-	s.recordEnvAudit(r.Context(), envID, actor, "ops.account.delete", id, nil)
-	httpx.WriteJSON(w, http.StatusOK, map[string]bool{"deleted": true})
-}
-
-func (s *Service) recordEnvAudit(ctx context.Context, envID string, actor httpx.Actor, action, resID string, detail map[string]any) {
-	if s.ControlDB == nil {
+	if err != nil {
+		httpx.InternalError(w, err)
 		return
 	}
-	_ = audit.RecordEnv(ctx, s.ControlDB, opsAuditEvent(envID, actor, action, resID, detail))
+	if deletedID != id {
+		httpx.InternalError(w, errors.New("未能确认移除执行账号"))
+		return
+	}
+	if !commitOpsChange(w, ctx, tx, opsAuditEvent(envID, actor, "ops.account.delete", id, nil)) {
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]bool{"deleted": true})
 }
 
 func commitOpsChange(w http.ResponseWriter, ctx context.Context, tx *sql.Tx, event audit.Event) bool {
