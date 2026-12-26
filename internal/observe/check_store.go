@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -408,6 +410,44 @@ func (s *Service) handleDeleteCheck(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, 200, map[string]any{"deleted": r.PathValue("checkId")})
 }
 
+// Only omission selects the saved hosts. An explicit but invalid override
+// must not dispatch to the saved set or a partially decoded subset.
+func readNodeCheckOverride(w http.ResponseWriter, r *http.Request) (ObserveCheckRunRequest, bool) {
+	var body ObserveCheckRunRequest
+	if r.Body == nil || r.ContentLength == 0 {
+		return body, true
+	}
+	var raw *struct {
+		TargetHosts json.RawMessage `json:"targetHosts"`
+	}
+	err := httpx.StrictJSON(http.MaxBytesReader(w, r.Body, 64<<10), &raw)
+	if errors.Is(err, io.EOF) && r.ContentLength < 0 {
+		return body, true
+	}
+	if err != nil || raw == nil {
+		httpx.Fail(w, http.StatusBadRequest, "请求内容无效")
+		return body, false
+	}
+	if raw.TargetHosts == nil {
+		return body, true
+	}
+	if err := json.Unmarshal(raw.TargetHosts, &body.TargetHosts); err != nil {
+		httpx.Fail(w, http.StatusBadRequest, "目标主机列表格式无效")
+		return ObserveCheckRunRequest{}, false
+	}
+	if len(body.TargetHosts) == 0 {
+		httpx.FailField(w, "targetHosts", "请至少指定一台主机，或省略目标列表以使用检查定义")
+		return body, false
+	}
+	for i, host := range body.TargetHosts {
+		if strings.TrimSpace(host) == "" || strings.ContainsRune(host, 0) {
+			httpx.FailField(w, fmt.Sprintf("targetHosts[%d]", i), "主机标识不能为空或包含空字符")
+			return ObserveCheckRunRequest{}, false
+		}
+	}
+	return body, true
+}
+
 func (s *Service) handleRunCheck(w http.ResponseWriter, r *http.Request) {
 	actor, ok := s.ProjectAuth(w, r, "operator")
 	if !ok {
@@ -421,9 +461,9 @@ func (s *Service) handleRunCheck(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if def.Executor == ExecutorNode {
-		var body ObserveCheckRunRequest
-		if r.Body != nil && r.ContentLength != 0 {
-			_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&body)
+		body, ok := readNodeCheckOverride(w, r)
+		if !ok {
+			return
 		}
 		if s.NodeCheckRunner == nil {
 			httpx.Fail(w, 422, "节点侧检查执行器未启用")

@@ -297,3 +297,47 @@ func TestCheckWritePermissionsPostgres(t *testing.T) {
 	denied(h.EnvID, 404)
 	t.Log("anonymous 401, reader 403, operator 201 and 200, revoked or foreign 404, unchanged state on denial")
 }
+
+func TestCheckRunTargetOverridesPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	check := savedCheck(t, h, "", checkBody{
+		"name": "手动检查", "scopeType": "service", "scopeId": "sample-service", "stage": "test",
+		"executor": "node", "checkType": "tcp", "config": checkBody{"host": "localhost", "port": 8080},
+	})
+	url := checksURL(h.EnvID) + "/" + check.ID + "/run"
+	before := checkWriteState(t, h)
+	for _, tc := range []struct {
+		name   string
+		input  any
+		status int
+	}{
+		{"object required", json.RawMessage("null"), 400},
+		{"unknown field", checkBody{"targetHost": []string{"private-marker"}}, 400},
+		{"wrong shape", checkBody{"targetHosts": "private-marker"}, 400},
+		{"partially valid", checkBody{"targetHosts": []any{"private-marker", 42}}, 400},
+		{"too large", checkBody{"targetHosts": []string{strings.Repeat("x", 64<<10)}}, 400},
+		{"null list", checkBody{"targetHosts": nil}, 422},
+		{"empty list", checkBody{"targetHosts": []string{}}, 422},
+		{"empty item", checkBody{"targetHosts": []string{"private-marker", "  "}}, 422},
+		{"invalid item", checkBody{"targetHosts": []string{"private-marker\x00"}}, 422},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := writeCheck(t, h, http.MethodPost, url, tc.input, tc.status)
+			if tc.status == 422 && !bytes.Contains(raw, []byte("targetHosts")) {
+				t.Fatal("missing target field hint")
+			}
+		})
+	}
+	if after := checkWriteState(t, h); before != after {
+		t.Fatal("invalid overrides changed check state")
+	}
+	// Clients that omit the optional request body or omit targetHosts still
+	// use the saved definition and receive the ordinary pending verdict.
+	for _, input := range []any{nil, checkBody{}} {
+		raw := writeCheck(t, h, http.MethodPost, url, input, 200)
+		var run observe.CheckRun
+		if err := json.Unmarshal(raw, &run); err != nil || run.Status != observe.VerdictPendingConfig {
+			t.Fatalf("optional targets: status=%s err=%v", run.Status, err)
+		}
+	}
+}
