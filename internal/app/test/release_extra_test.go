@@ -463,7 +463,7 @@ func TestReleaseTargetsNameRejectedNodesPostgres(t *testing.T) {
 	if _, err := db.ExecContext(ctx, `UPDATE node_agents SET disabled_at=clock_timestamp() WHERE id='t-off'`); err != nil {
 		t.Fatal(err)
 	}
-	// A-03: a node whose CMDB host is in maintenance is not sent new releases.
+	// A-03: maintenance is an advisory. A disabled node remains blocked.
 	if _, err := db.ExecContext(ctx, `INSERT INTO node_agents(id,project_id,name,environment,address,token_hash) VALUES ('t-maint','main','maint node','staging','fixture',$1)`, releaseHash([]byte("t4"))); err != nil {
 		t.Fatal(err)
 	}
@@ -475,8 +475,8 @@ func TestReleaseTargetsNameRejectedNodesPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tx.Rollback()
-	targets, err := release.ReadReleaseTargets(ctx, tx, "main", "staging", []string{"t-ok"})
-	if err != nil || len(targets) != 1 || targets[0].Name != "good node" {
+	targets, err := release.ReadReleaseTargets(ctx, tx, "main", "staging", []string{"t-ok", "t-maint"})
+	if err != nil || len(targets) != 2 || targets[0].Name != "good node" || targets[0].Maintenance || !targets[1].Maintenance {
 		t.Fatalf("valid node rejected: %+v %v", targets, err)
 	}
 	_, err = release.ReadReleaseTargets(ctx, tx, "main", "staging", []string{"t-ok", "t-dev", "t-off", "t-missing", "t-maint"})
@@ -484,12 +484,12 @@ func TestReleaseTargetsNameRejectedNodesPostgres(t *testing.T) {
 	if !errors.As(err, &rejected) || rejected.Status != 422 || rejected.Code != httpx.ErrCodeValidationFailed {
 		t.Fatalf("expected a 422 VALIDATION_FAILED rejection, got %v", err)
 	}
-	for _, want := range []string{"dev node（属于 development 环境）", "off node（已停用）", "t-missing（节点不存在）", "maint node（主机维护中）"} {
+	for _, want := range []string{"dev node（属于 development 环境）", "off node（已停用）", "t-missing（节点不存在）"} {
 		if !strings.Contains(rejected.Message, want) {
 			t.Errorf("rejection %q does not mention %q", rejected.Message, want)
 		}
 	}
-	if strings.Contains(rejected.Message, "good node") {
+	if strings.Contains(rejected.Message, "good node") || strings.Contains(rejected.Message, "maint node") {
 		t.Errorf("rejection names a valid node: %q", rejected.Message)
 	}
 }

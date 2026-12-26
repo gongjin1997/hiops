@@ -281,7 +281,10 @@ func (s *Service) deriveReleaseTx(ctx context.Context, tx *sql.Tx, project, sour
 		_, size := utf8.DecodeLastRuneInString(name)
 		name = name[:len(name)-size]
 	}
-	input := ReleaseInput{Name: name, Application: parent.Application, Environment: parent.Environment}
+	input := ReleaseInput{
+		Name: name, Application: parent.Application, Environment: parent.Environment,
+		MaxConcurrentDownloads: parent.MaxConcurrentDownloads, MaxConcurrentInstalls: parent.MaxConcurrentInstalls,
+	}
 	id, err := s.InsertRelease(ctx, tx, project, actor, key, fingerprint, operation, source, input, payload, targets)
 	if err != nil {
 		return "", false, err
@@ -309,40 +312,61 @@ type skippedTarget struct{ Name, Reason string }
 // the installed version moved on, or a different previous version) are skipped instead of
 // failing the whole action; only when no node is left does the action fail.
 func deriveTargets(ctx context.Context, tx *sql.Tx, source ReleaseRecord, operation string, subset bool, picked []string) ([]ReleaseTarget, string, []skippedTarget, error) {
-	selected := make(map[string]bool, len(picked))
 	missing := make(map[string]bool, len(picked))
 	for _, id := range picked {
-		selected[id] = true
 		missing[id] = true
 	}
 	rows, err := tx.QueryContext(ctx, `
-SELECT t.node_id,n.name,t.id,t.status,COALESCE(t.previous_release_id,''),COALESCE(i.task_id,''),n.environment,
+SELECT t.node_id,t.id,t.status,COALESCE(t.previous_release_id,''),COALESCE(i.task_id,''),
        EXISTS(SELECT 1 FROM release_tasks q JOIN release_records qr ON qr.id=q.release_id
-          WHERE q.node_id=t.node_id AND q.queue_seq>t.queue_seq AND qr.application=$2 AND qr.environment=$3
+          WHERE q.node_id=t.node_id AND q.queue_seq>t.queue_seq AND qr.project_id=$4 AND qr.application=$2 AND qr.environment=$3
             AND (q.status IN ('queued','running','succeeded') OR q.result_uncertain))
-FROM release_tasks t JOIN node_agents n ON n.id=t.node_id AND n.project_id=$4
+FROM release_tasks t JOIN release_records r ON r.id=t.release_id AND r.project_id=$4
 LEFT JOIN release_installations i ON i.node_id=t.node_id AND i.application=$2 AND i.environment=$3
 WHERE t.release_id=$1 ORDER BY t.queue_seq`, source.ID, source.Application, source.Environment, source.ProjectID)
 	if err != nil {
 		return nil, "", nil, err
 	}
 	defer rows.Close()
-	targets := []ReleaseTarget{}
-	skipped := []skippedTarget{}
-	previous := ""
+	type candidate struct {
+		node, task, status, prior, installed string
+		newer                                bool
+	}
+	var candidates []candidate
+	var ids []string
 	for rows.Next() {
-		var target ReleaseTarget
-		var task, status, prior, installedTask, environment string
-		var newer bool
-		if err := rows.Scan(&target.ID, &target.Name, &task, &status, &prior, &installedTask, &environment, &newer); err != nil {
+		var c candidate
+		if err := rows.Scan(&c.node, &c.task, &c.status, &c.prior, &c.installed, &c.newer); err != nil {
 			return nil, "", nil, err
 		}
-		if subset {
-			if !selected[target.ID] {
-				continue
-			}
-			delete(missing, target.ID)
+		if subset && !missing[c.node] {
+			continue
 		}
+		delete(missing, c.node)
+		candidates = append(candidates, c)
+		ids = append(ids, c.node)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, "", nil, err
+	}
+	if len(missing) > 0 {
+		return nil, "", nil, releaseFieldError("nodeIds", "有 "+strconv.Itoa(len(missing))+" 个所选节点不在这次发布里")
+	}
+	states, err := releaseNodeStates(ctx, tx, source.ProjectID, ids)
+	if err != nil {
+		return nil, "", nil, err
+	}
+	var targets []ReleaseTarget
+	var skipped []skippedTarget
+	previous := ""
+	for _, c := range candidates {
+		st, ok := states[c.node]
+		if !ok {
+			skipped = append(skipped, skippedTarget{Name: c.node, Reason: "节点不存在"})
+			continue
+		}
+		target := ReleaseTarget{ID: c.node, Name: st.name, Maintenance: st.maintenance}
+		status := c.status
 		if operation == "retry" && status != "failed" && status != "cancelled" || operation == "rollback" && status != "succeeded" {
 			if subset {
 				reason := "该节点没有失败或取消"
@@ -354,36 +378,34 @@ WHERE t.release_id=$1 ORDER BY t.queue_seq`, source.ID, source.Application, sour
 			continue
 		}
 		skip := func(reason string) { skipped = append(skipped, skippedTarget{Name: target.Name, Reason: reason}) }
-		if environment != source.Environment {
+		if st.environment != source.Environment {
 			skip("节点环境已改变")
 			continue
 		}
-		if newer {
+		if reason := st.unavailable(); reason != "" {
+			skip(reason)
+			continue
+		}
+		if c.newer {
 			skip("节点已有更新的同应用发布")
 			continue
 		}
 		if operation == "rollback" {
-			if prior == "" {
+			if c.prior == "" {
 				skip("缺少可回滚的上一版本")
 				continue
 			}
-			if installedTask != task {
+			if c.installed != c.task {
 				skip("节点当前安装已改变")
 				continue
 			}
-			if previous != "" && previous != prior {
+			if previous != "" && previous != c.prior {
 				skip("上一版本与其他节点不同，请单独回滚")
 				continue
 			}
-			previous, target.ExpectedTask = prior, task
+			previous, target.ExpectedTask = c.prior, c.task
 		}
 		targets = append(targets, target)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, "", nil, err
-	}
-	if len(missing) > 0 {
-		return nil, "", nil, releaseFieldError("nodeIds", "有 "+strconv.Itoa(len(missing))+" 个所选节点不在这次发布里")
 	}
 	if len(targets) == 0 {
 		if len(skipped) > 0 {

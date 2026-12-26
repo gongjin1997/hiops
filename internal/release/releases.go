@@ -10,6 +10,7 @@ import (
 	"errors"
 	"hiops/internal/agentproto"
 	"hiops/internal/audit"
+	"hiops/internal/cmdb/hostref"
 	"hiops/internal/configcenter"
 	"hiops/internal/httpx"
 
@@ -227,6 +228,7 @@ type ReleaseTarget struct {
 	ID           string
 	Name         string
 	ExpectedTask string
+	Maintenance  bool
 }
 
 func (s *Service) RegisterRoutes(mux *http.ServeMux) {
@@ -666,27 +668,41 @@ func ReadReleasePayloadWithKey(ctx context.Context, tx *sql.Tx, project string, 
 	return x, nil
 }
 
-// ReadReleaseTargets resolves the selected nodes in one query and, when some cannot take part,
-// names each of them with the reason instead of a single generic rejection.
-func ReadReleaseTargets(ctx context.Context, tx *sql.Tx, project, environment string, ids []string) ([]ReleaseTarget, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT n.id,n.name,n.environment,n.disabled_at IS NOT NULL,n.retired_at IS NOT NULL,
- EXISTS(SELECT 1 FROM cmdb_inventory_assets a WHERE a.project_id=$1 AND a.node_id=n.id AND a.retired_at IS NOT NULL),
- COALESCE(n.host_asset_id,'')
+type releaseNodeState struct {
+	name, environment                       string
+	disabled, retired, pending, maintenance bool
+}
+
+func (n releaseNodeState) unavailable() string {
+	switch {
+	case n.disabled:
+		return "已停用"
+	case n.retired:
+		return "已退役"
+	case n.pending:
+		return "未接入"
+	default:
+		return ""
+	}
+}
+
+// 新发布、重试和回滚都按当前节点和主机状态判断，不能沿用上一次发布时的状态。
+func releaseNodeStates(ctx context.Context, tx *sql.Tx, project string, ids []string) (map[string]releaseNodeState, error) {
+	found := make(map[string]releaseNodeState, len(ids))
+	if len(ids) == 0 {
+		return found, nil
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT n.id,n.name,n.environment,n.disabled_at IS NOT NULL,
+ `+hostref.NodeRetired("n")+`,n.token_hash=''
  FROM node_agents n WHERE n.project_id=$1 AND n.id=ANY($2)`, project, pq.Array(ids))
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	type nodeState struct {
-		name, environment, hostAsset    string
-		disabled, retired, assetRetired bool
-		maintenance                     bool
-	}
-	found := make(map[string]nodeState, len(ids))
 	for rows.Next() {
 		var id string
-		var st nodeState
-		if err := rows.Scan(&id, &st.name, &st.environment, &st.disabled, &st.retired, &st.assetRetired, &st.hostAsset); err != nil {
+		var st releaseNodeState
+		if err := rows.Scan(&id, &st.name, &st.environment, &st.disabled, &st.retired, &st.pending); err != nil {
 			return nil, err
 		}
 		found[id] = st
@@ -694,37 +710,45 @@ func ReadReleaseTargets(ctx context.Context, tx *sql.Tx, project, environment st
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	// A-03: a node whose host asset is in maintenance is not sent new releases.
-	if err := markMaintenanceTargets(ctx, tx, project, found, func(st nodeState) string { return st.hostAsset },
-		func(id string) { st := found[id]; st.maintenance = true; found[id] = st }); err != nil {
+	err = store.WithEnvironmentTablesIfScoped(ctx, tx, project, func() error {
+		maintenance, err := hostref.MaintenanceNodes(ctx, tx, project, ids)
+		if err != nil {
+			return err
+		}
+		for _, id := range maintenance {
+			if st, ok := found[id]; ok {
+				st.maintenance = true
+				found[id] = st
+			}
+		}
+		return nil
+	})
+	return found, err
+}
+
+// ReadReleaseTargets rejects the whole selection and names the unavailable nodes.
+func ReadReleaseTargets(ctx context.Context, tx *sql.Tx, project, environment string, ids []string) ([]ReleaseTarget, error) {
+	found, err := releaseNodeStates(ctx, tx, project, ids)
+	if err != nil {
 		return nil, err
 	}
 	targets := make([]ReleaseTarget, 0, len(ids))
 	var problems []string
 	for _, id := range ids {
 		st, ok := found[id]
-		reason := ""
-		switch {
-		case !ok:
+		if !ok {
 			problems = append(problems, id+"（节点不存在）")
 			continue
-		case st.environment != environment:
+		}
+		reason := st.unavailable()
+		if st.environment != environment {
 			reason = "属于 " + st.environment + " 环境"
-		case st.disabled:
-			reason = "已停用"
-		case st.retired || st.assetRetired:
-			reason = "已退役"
-		case st.maintenance:
-			reason = "主机维护中"
 		}
 		if reason != "" {
 			problems = append(problems, st.name+"（"+reason+"）")
 			continue
 		}
-		targets = append(targets, ReleaseTarget{ID: id, Name: st.name})
+		targets = append(targets, ReleaseTarget{ID: id, Name: st.name, Maintenance: st.maintenance})
 	}
 	if len(problems) > 0 {
 		const shown = 10
@@ -734,53 +758,6 @@ func ReadReleaseTargets(ctx context.Context, tx *sql.Tx, project, environment st
 		return nil, releaseFieldError("nodeIds", "以下节点不能参与本次发布："+strings.Join(problems, "、"))
 	}
 	return targets, nil
-}
-
-// markMaintenanceTargets looks up, in the environment's CMDB, which of the nodes
-// belong to a host asset whose lifecycle is maintenance, matched by the node's
-// host asset or by the host's linked node, and calls mark for each of them.
-func markMaintenanceTargets[T any](ctx context.Context, tx *sql.Tx, project string, nodes map[string]T, asset func(T) string, mark func(id string)) error {
-	if len(nodes) == 0 {
-		return nil
-	}
-	nodeIDs := make([]string, 0, len(nodes))
-	byAsset := map[string]string{}
-	for id, st := range nodes {
-		nodeIDs = append(nodeIDs, id)
-		if a := asset(st); a != "" {
-			byAsset[a] = id
-		}
-	}
-	assets := make([]string, 0, len(byAsset))
-	for a := range byAsset {
-		assets = append(assets, a)
-	}
-	return store.WithEnvironmentTablesIfScoped(ctx, tx, project, func() error {
-		var ok bool
-		if err := tx.QueryRowContext(ctx, `SELECT to_regclass('cmdb_instances') IS NOT NULL`).Scan(&ok); err != nil || !ok {
-			return err
-		}
-		rows, err := tx.QueryContext(ctx, `SELECT id, coalesce(payload->>'go_node_id','') FROM cmdb_instances
- WHERE kind='cmdb_host_t' AND lower(coalesce(payload->>'lifecycle_status',''))='maintenance'
-   AND (id=ANY($1) OR payload->>'go_node_id'=ANY($2))`, pq.Array(assets), pq.Array(nodeIDs))
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var id, node string
-			if err := rows.Scan(&id, &node); err != nil {
-				return err
-			}
-			if n, ok := byAsset[id]; ok {
-				mark(n)
-			}
-			if _, ok := nodes[node]; ok && node != "" {
-				mark(node)
-			}
-		}
-		return rows.Err()
-	})
 }
 
 func (s *Service) InsertRelease(ctx context.Context, tx *sql.Tx, project, actor, key, fingerprint, operation, source string, input ReleaseInput, payload ReleasePayload, targets []ReleaseTarget) (string, error) {
@@ -803,7 +780,11 @@ VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,NULLIF($16,''),$17,NU
 	if err != nil {
 		return "", err
 	}
+	var maintenance []string
 	for _, target := range targets {
+		if target.Maintenance {
+			maintenance = append(maintenance, target.Name)
+		}
 		_, err := tx.ExecContext(ctx, `INSERT INTO release_tasks(id,release_id,node_id,node_name,expected_task_id) VALUES ($1,$2,$3,$4,NULLIF($5,''))`, store.UID(), id, target.ID, target.Name, target.ExpectedTask)
 		if err != nil {
 			return "", err
@@ -811,6 +792,15 @@ VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,NULLIF($16,''),$17,NU
 	}
 	if err := addReleaseEvent(ctx, tx, id, "", "", operation, "queued", 0, "发布已进入节点队列"); err != nil {
 		return "", err
+	}
+	if len(maintenance) > 0 {
+		names := strings.Join(maintenance[:min(10, len(maintenance))], "、")
+		if len(maintenance) > 10 {
+			names += "等 " + strconv.Itoa(len(maintenance)) + " 个节点"
+		}
+		if err := addReleaseEvent(ctx, tx, id, "", "", "release.maintenance", "queued", 0, "以下节点的主机处于维护中，已按选择加入发布："+names); err != nil {
+			return "", err
+		}
 	}
 	if err := audit.Record(ctx, tx, project, actor, "release."+operation, id); err != nil {
 		return "", err

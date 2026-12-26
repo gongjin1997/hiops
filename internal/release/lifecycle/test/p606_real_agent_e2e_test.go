@@ -25,6 +25,7 @@ import (
 
 	"hiops/internal/agent"
 	"hiops/internal/app"
+	"hiops/internal/delivery/wire"
 	"hiops/internal/release"
 	"hiops/internal/testkit"
 )
@@ -119,7 +120,13 @@ func TestP606RealAgentLifecycleRetryCancelEventsRollbackAndZ7Postgres(t *testing
 		t.Fatal(err)
 	}
 	adminPass := "P606-" + rand.Text() + "-Aa2!"
+	// Real agents also sync the script registry. Give the isolated test server its own ephemeral key.
+	var testKey [32]byte
+	if _, err := rand.Read(testKey[:]); err != nil {
+		t.Fatal(err)
+	}
 	srv, err := app.New(t.Context(), db, app.Options{
+		Delivery:            wire.Options{CredentialKey: hex.EncodeToString(testKey[:])},
 		EnvironmentDSN:      dsn,
 		AdminPassword:       adminPass,
 		SoftwarePackageRoot: pkgRoot,
@@ -490,7 +497,7 @@ func TestP606RealAgentLifecycleRetryCancelEventsRollbackAndZ7Postgres(t *testing
 		t.Fatalf("disabled node state = %q, want unavailable", initInst[nodeDisabled.ID].Installation.State)
 	}
 
-	// Verify node scope guards: disabled node rejected by RequireHosts, and wrong-target + maintenance (A-03) rejected by ReadReleaseTargets.
+	// Verify node scope guards: disabled node rejected by RequireHosts, and only the wrong target is rejected by ReadReleaseTargets.
 	disResp, disRaw := doJSON(http.MethodPost, "/api/v1/environments/main/releases", map[string]any{
 		"application":     "orders",
 		"environment":     "staging",
@@ -511,10 +518,8 @@ func TestP606RealAgentLifecycleRetryCancelEventsRollbackAndZ7Postgres(t *testing
 	if scopeResp.StatusCode != http.StatusUnprocessableEntity {
 		t.Fatalf("node scope rejection status=%d want 422: %s", scopeResp.StatusCode, string(scopeRaw))
 	}
-	for _, want := range []string{"p606-dev（属于 development 环境）", "p606-maint（主机维护中）"} {
-		if !strings.Contains(string(scopeRaw), want) {
-			t.Fatalf("scope 422 missing %q: %s", want, string(scopeRaw))
-		}
+	if !strings.Contains(string(scopeRaw), "p606-dev（属于 development 环境）") || strings.Contains(string(scopeRaw), "p606-maint") {
+		t.Fatalf("only the development node should be rejected: %s", scopeRaw)
 	}
 	firstNoCfgResp, firstNoCfgRaw := doJSON(http.MethodPost, "/api/v1/environments/main/releases", map[string]any{
 		"application": "orders",
@@ -1163,6 +1168,18 @@ INSERT INTO release_change_decisions(plan_id,revision,actor,action,reason) VALUE
 		}
 	}
 
+	// Maintenance is visible in the durable release events, including for API clients.
+	maintResp, maintRaw := doJSON(http.MethodPost, "/api/v1/environments/main/releases", map[string]any{
+		"application": "orders", "environment": "staging", "artifactId": artV1,
+		"configVersionId": cfgRev1.VersionID, "nodeIds": []string{nodeMaint.ID},
+	}, map[string]string{"Idempotency-Key": "p606-maintenance"})
+	var maint release.ReleaseRecord
+	if maintResp.StatusCode != http.StatusCreated || json.Unmarshal(maintRaw, &maint) != nil ||
+		len(maint.Nodes) != 1 || maint.Nodes[0].NodeID != nodeMaint.ID || len(maint.Events) != 2 ||
+		maint.Events[1].Kind != "release.maintenance" || !strings.Contains(maint.Events[1].Message, nodeMaint.Name) {
+		t.Fatalf("maintenance release must queue and warn: %d %s", maintResp.StatusCode, maintRaw)
+	}
+
 	// Optional desensitized evidence export for shared frontend/Home reuse (no tokens, cookies, or passwords).
 	if outPath := strings.TrimSpace(os.Getenv("P606_EVIDENCE_OUT")); outPath != "" {
 		evidence := map[string]any{
@@ -1173,13 +1190,14 @@ INSERT INTO release_change_decisions(plan_id,revision,actor,action,reason) VALUE
 				"configRevisionsCount":      2,
 			},
 			"guards": map[string]any{
-				"nodeScope422NamedDevDisabledMaintenance": true,
-				"r10FirstReleaseWithoutConfig422":         true,
-				"idempotencyReplay200AndConflict409":      true,
-				"readOnly200ReadsAnd403Writes":            true,
-				"nonMember404Isolation":                   true,
-				"z7LegacyChangeWriteRoutesRemovedCount":   len(legacyChangeWrites),
-				"z7ForeignActiveAndBatchStripped":         true,
+				"nodeScope422NamedDevDisabled":          true,
+				"maintenanceAcceptedWithWarning":        true,
+				"r10FirstReleaseWithoutConfig422":       true,
+				"idempotencyReplay200AndConflict409":    true,
+				"readOnly200ReadsAnd403Writes":          true,
+				"nonMember404Isolation":                 true,
+				"z7LegacyChangeWriteRoutesRemovedCount": len(legacyChangeWrites),
+				"z7ForeignActiveAndBatchStripped":       true,
 			},
 			"realAgentInstallV1": map[string]any{
 				"releaseId": relV1.ID,
