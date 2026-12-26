@@ -58,6 +58,42 @@ func (s *Service) PrecheckInputDigestForTest(ctx context.Context, envID, version
 	return s.computePrecheckInputDigest(ctx, envID, versionID, nil)
 }
 
+// Internal only. Never attach plain parameters to the public SitePlanView.
+type precheckPlan struct {
+	bindings     []ServiceBinding
+	params       map[string]string
+	certificates []SiteCertificate
+}
+
+// Read the saved inputs in one short snapshot. Close it before looking up
+// dynamic groups or probing connections, which can need another connection.
+func (s *Service) readPrecheckPlan(ctx context.Context, envID, product string) (precheckPlan, error) {
+	tx, err := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
+	if err != nil {
+		return precheckPlan{}, err
+	}
+	defer tx.Rollback()
+	bindings, err := loadSiteBindings(ctx, tx, envID, product)
+	if err != nil {
+		return precheckPlan{}, err
+	}
+	params, _, err := s.loadPlainParamMapTx(ctx, tx, envID, product)
+	if err != nil {
+		return precheckPlan{}, &paramReadError{err}
+	}
+	certs, err := listCertificates(ctx, tx, envID)
+	if err != nil {
+		return precheckPlan{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return precheckPlan{}, err
+	}
+	if err := s.expandGroups(ctx, envID, bindings); err != nil {
+		return precheckPlan{}, err
+	}
+	return precheckPlan{bindings: bindings, params: params, certificates: certs}, nil
+}
+
 // computePrecheckInputDigest adds the checked service scope (D-05). An empty
 // scope covers the whole version.
 func (s *Service) computePrecheckInputDigest(ctx context.Context, envID, versionID string, scope []string) (string, error) {
@@ -68,11 +104,11 @@ func (s *Service) computePrecheckInputDigest(ctx context.Context, envID, version
 	if err != nil {
 		return "", err
 	}
-	plan, err := s.GetSitePlan(ctx, envID, pv.Product, versionID)
+	plan, err := s.readPrecheckPlan(ctx, envID, pv.Product)
 	if err != nil {
 		return "", err
 	}
-	hosts, err := s.readPrecheckHosts(ctx, envID, plan.Bindings, scope, false)
+	hosts, err := s.readPrecheckHosts(ctx, envID, plan.bindings, scope, false)
 	if err != nil {
 		return "", err
 	}
@@ -81,12 +117,9 @@ func (s *Service) computePrecheckInputDigest(ctx context.Context, envID, version
 
 // Use the same planning and certificate snapshot for checks and for the
 // stored digest. A later edit must invalidate, not bless, an older result.
-func (s *Service) precheckDigest(ctx context.Context, envID string, pv version.ProductVersion, plan SitePlanView, scope []string, targets precheckHosts) (string, error) {
+func (s *Service) precheckDigest(ctx context.Context, envID string, pv version.ProductVersion, plan precheckPlan, scope []string, targets precheckHosts) (string, error) {
 	versionID := pv.ID
-	plainParams, _, err := s.LoadPlainParamValues(ctx, envID, pv.Product)
-	if err != nil {
-		return "", err
-	}
+	plainParams := plan.params
 
 	h := sha256.New()
 	_, _ = h.Write([]byte("ver:" + strings.TrimSpace(versionID) + "\n"))
@@ -96,7 +129,7 @@ func (s *Service) precheckDigest(ctx context.Context, envID string, pv version.P
 
 	// Other services still participate in port conflicts. Only the services
 	// checked by this run contribute deployment targets and node state.
-	bindings := append([]ServiceBinding(nil), plan.Bindings...)
+	bindings := append([]ServiceBinding(nil), plan.bindings...)
 	sort.Slice(bindings, func(i, j int) bool { return bindings[i].ServiceName < bindings[j].ServiceName })
 	for _, b := range bindings {
 		hosts := b.TargetHosts()
@@ -117,7 +150,7 @@ func (s *Service) precheckDigest(ctx context.Context, envID string, pv version.P
 			}
 		}
 	}
-	for _, c := range plan.Certificates {
+	for _, c := range plan.certificates {
 		if c.ServiceName != "" && len(scope) > 0 && !slices.Contains(scope, c.ServiceName) {
 			continue
 		}
@@ -218,7 +251,7 @@ func (s *Service) RunProjectPrecheck(ctx context.Context, envID, versionID, proj
 	if err != nil {
 		return PrecheckRun{}, fmt.Errorf("产品版本不存在: %w", err)
 	}
-	plan, err := s.GetSitePlan(ctx, envID, pv.Product, versionID)
+	plan, err := s.readPrecheckPlan(ctx, envID, pv.Product)
 	if err != nil {
 		return PrecheckRun{}, err
 	}
@@ -231,7 +264,7 @@ func (s *Service) RunProjectPrecheck(ctx context.Context, envID, versionID, proj
 	inScope := func(svc string) bool { return len(scope) == 0 || slices.Contains(scope, svc) }
 	if len(scope) > 0 {
 		pv.Services = slices.DeleteFunc(slices.Clone(pv.Services), func(sv version.ServiceSpec) bool { return !inScope(sv.Name) })
-		plan.Certificates = slices.DeleteFunc(slices.Clone(plan.Certificates), func(c SiteCertificate) bool {
+		plan.certificates = slices.DeleteFunc(slices.Clone(plan.certificates), func(c SiteCertificate) bool {
 			return c.ServiceName != "" && !inScope(c.ServiceName)
 		})
 	}
@@ -262,9 +295,9 @@ func (s *Service) RunProjectPrecheck(ctx context.Context, envID, versionID, proj
 	}
 
 	// 1. Parameter completeness & type check.
-	if len(plan.ValidationErrors) > 0 {
+	if problems := ValidateParamValues(pv.Parameters, plan.params); len(problems) > 0 {
 		addItem("params_valid", "", "", "参数定义与取值校验", PrecheckFailed,
-			strings.Join(plan.ValidationErrors, "；"), map[string]any{"errors": plan.ValidationErrors})
+			strings.Join(problems, "；"), map[string]any{"errors": problems})
 	} else {
 		addItem("params_valid", "", "", "参数定义与取值校验", PrecheckPassed, "全部必填参数已填写且类型符合版本定义", nil)
 	}
@@ -340,12 +373,12 @@ func (s *Service) RunProjectPrecheck(ctx context.Context, envID, versionID, proj
 		}
 	}
 
-	targets, err := s.readPrecheckHosts(ctx, envID, plan.Bindings, scope, true)
+	targets, err := s.readPrecheckHosts(ctx, envID, plan.bindings, scope, true)
 	if err != nil {
 		return PrecheckRun{}, fmt.Errorf("查询环境节点失败: %w", err)
 	}
 	portOwners := map[string]string{} // host:port -> serviceName
-	for _, b := range plan.Bindings {
+	for _, b := range plan.bindings {
 		if b.DynamicGroupID != "" && len(b.GroupHosts) == 0 && inScope(b.ServiceName) {
 			reason := "没有匹配到在用的主机"
 			if b.GroupMissing {
@@ -375,10 +408,7 @@ func (s *Service) RunProjectPrecheck(ctx context.Context, envID, versionID, proj
 
 	// 4. Database connectivity check: probe manifest-declared connections (B15 #3),
 	// with legacy DB_JDBC_URL/DB_USERNAME/DB_PASSWORD compatibility and warning when undeclared.
-	plainParams, _, err := s.LoadPlainParamValues(ctx, envID, pv.Product)
-	if err != nil {
-		return PrecheckRun{}, err
-	}
+	plainParams := plan.params
 	lookupConnParam := func(connName, key string) string {
 		key = strings.TrimSpace(key)
 		if key == "" {
@@ -457,7 +487,7 @@ func (s *Service) RunProjectPrecheck(ctx context.Context, envID, versionID, proj
 	}
 
 	// 5. Certificate expiry warning/failure check.
-	for _, cert := range plan.Certificates {
+	for _, cert := range plan.certificates {
 		details := map[string]any{"certificateId": cert.ID, "expiresAt": cert.ExpiresAt.UTC(), "updatedAt": cert.UpdatedAt.UTC(), "expiryStatus": cert.ExpiryStatus}
 		switch cert.ExpiryStatus {
 		case "expired":

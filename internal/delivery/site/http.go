@@ -256,7 +256,7 @@ func (s *Service) handleListCertificates(w http.ResponseWriter, r *http.Request)
 	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
 		return
 	}
-	items, err := s.ListCertificates(r.Context(), r.PathValue("project"))
+	items, err := listCertificates(r.Context(), s.DB, r.PathValue("project"))
 	if err != nil {
 		httpx.InternalError(w, err)
 		return

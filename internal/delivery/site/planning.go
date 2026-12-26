@@ -533,7 +533,6 @@ func (s *Service) LoadParamSnapshotDataTx(ctx context.Context, tx *sql.Tx, envID
 	return vals, redacted, computeParamDigest(vals), nil
 }
 
-// GetSitePlan reads the current deployment plan (bindings, redacted parameters, auto-generated host params, certificates).
 // expandGroups 给选了动态分组的绑定填上分组现在匹配到的主机。
 func (s *Service) expandGroups(ctx context.Context, envID string, bindings []ServiceBinding) error {
 	if s.GroupHosts == nil || !slices.ContainsFunc(bindings, func(b ServiceBinding) bool { return b.DynamicGroupID != "" }) {
@@ -552,44 +551,56 @@ func (s *Service) expandGroups(ctx context.Context, envID string, bindings []Ser
 	return nil
 }
 
+type siteQueryer interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}
+
+func loadSiteBindings(ctx context.Context, q siteQueryer, envID, product string) ([]ServiceBinding, error) {
+	bRows, err := q.QueryContext(ctx, `SELECT id, env_id, product, service_name, target_environment, hosts, dynamic_group_id, replicas, spec, port, work_path, updated_by, updated_at
+FROM delivery_site_service_bindings WHERE env_id=$1 AND ($2='' OR product=$2) ORDER BY service_name`, envID, product)
+	if err != nil {
+		return nil, err
+	}
+	defer bRows.Close()
+	bindings := []ServiceBinding{}
+	for bRows.Next() {
+		var b ServiceBinding
+		var hostsRaw, specRaw []byte
+		if err := bRows.Scan(&b.ID, &b.EnvID, &b.Product, &b.ServiceName, &b.TargetEnvironment, &hostsRaw, &b.DynamicGroupID, &b.Replicas, &specRaw, &b.Port, &b.WorkPath, &b.UpdatedBy, &b.UpdatedAt); err != nil {
+			return nil, err
+		}
+		_ = json.Unmarshal(hostsRaw, &b.Hosts)
+		_ = json.Unmarshal(specRaw, &b.Spec)
+		bindings = append(bindings, b)
+	}
+	return bindings, bRows.Err()
+}
+
+// GetSitePlan reads the current deployment plan (bindings, redacted parameters, auto-generated host params, certificates).
 func (s *Service) GetSitePlan(ctx context.Context, envID, product, versionID string) (SitePlanView, error) {
-	if product == "" && versionID != "" && s.VersionService != nil {
-		if pv, err := s.VersionService.GetVersion(ctx, versionID); err == nil {
-			product = pv.Product
+	var pv *version.ProductVersion
+	if versionID != "" && s.VersionService != nil {
+		if v, err := s.VersionService.GetVersion(ctx, versionID); err == nil {
+			pv = &v
+			if product == "" {
+				product = v.Product
+			}
 		}
 	}
 	view := SitePlanView{
 		EnvID:              envID,
 		Product:            product,
 		VersionID:          versionID,
-		Bindings:           []ServiceBinding{},
 		Parameters:         []ParamValueView{},
 		GeneratedHostParam: map[string]any{},
 		Certificates:       []SiteCertificate{},
 	}
 
-	bRows, err := s.DB.QueryContext(ctx, `SELECT id, env_id, product, service_name, target_environment, hosts, dynamic_group_id, replicas, spec, port, work_path, updated_by, updated_at
-FROM delivery_site_service_bindings WHERE env_id=$1 AND ($2='' OR product=$2) ORDER BY service_name`, envID, product)
+	bindings, err := loadSiteBindings(ctx, s.DB, envID, product)
 	if err != nil {
 		return SitePlanView{}, err
 	}
-	for bRows.Next() {
-		var b ServiceBinding
-		var hostsRaw, specRaw []byte
-		if err := bRows.Scan(&b.ID, &b.EnvID, &b.Product, &b.ServiceName, &b.TargetEnvironment, &hostsRaw, &b.DynamicGroupID, &b.Replicas, &specRaw, &b.Port, &b.WorkPath, &b.UpdatedBy, &b.UpdatedAt); err != nil {
-			bRows.Close()
-			return SitePlanView{}, err
-		}
-		_ = json.Unmarshal(hostsRaw, &b.Hosts)
-		_ = json.Unmarshal(specRaw, &b.Spec)
-		view.Bindings = append(view.Bindings, b)
-	}
-	if err := bRows.Close(); err != nil {
-		return SitePlanView{}, err
-	}
-	if err := bRows.Err(); err != nil {
-		return SitePlanView{}, err
-	}
+	view.Bindings = bindings
 	if err := s.expandGroups(ctx, envID, view.Bindings); err != nil {
 		return SitePlanView{}, err
 	}
@@ -641,17 +652,15 @@ FROM delivery_site_param_values WHERE env_id=$1 AND ($2='' OR product=$2) ORDER 
 		return SitePlanView{}, &paramReadError{err}
 	}
 
-	if versionID != "" && s.VersionService != nil {
-		if pv, err := s.VersionService.GetVersion(ctx, versionID); err == nil {
-			view.ValidationErrors = ValidateParamValues(pv.Parameters, plainForVal)
-			view.Suggestions = s.environmentParamSuggestions(ctx, envID, product, pv.Parameters, plainForVal)
-		}
+	if pv != nil {
+		view.ValidationErrors = ValidateParamValues(pv.Parameters, plainForVal)
+		view.Suggestions = s.environmentParamSuggestions(ctx, envID, product, pv.Parameters, plainForVal)
 	}
 	if len(decryptErrs) > 0 {
 		view.ValidationErrors = append(view.ValidationErrors, decryptErrs...)
 	}
 
-	certs, err := s.ListCertificates(ctx, envID)
+	certs, err := listCertificates(ctx, s.DB, envID)
 	if err != nil {
 		return SitePlanView{}, err
 	}
@@ -677,7 +686,7 @@ ON CONFLICT(env_id, name) DO UPDATE SET
 	s.recordEnvAudit(ctx, envID, actorID, actorName, actorType, "site.certificate.upsert", in.Name, map[string]any{
 		"expiresAt": in.ExpiresAt.UTC().Format(time.RFC3339),
 	})
-	certs, err := s.ListCertificates(ctx, envID)
+	certs, err := listCertificates(ctx, s.DB, envID)
 	if err != nil {
 		return SiteCertificate{}, err
 	}
@@ -689,9 +698,9 @@ ON CONFLICT(env_id, name) DO UPDATE SET
 	return in, nil
 }
 
-// ListCertificates lists all site certificates with live expiry countdown & warning status.
-func (s *Service) ListCertificates(ctx context.Context, envID string) ([]SiteCertificate, error) {
-	rows, err := s.DB.QueryContext(ctx, `SELECT id, env_id, name, service_name, subject, expires_at, updated_by, updated_at
+// Use the caller’s connection so expiry checks can share a precheck snapshot.
+func listCertificates(ctx context.Context, q siteQueryer, envID string) ([]SiteCertificate, error) {
+	rows, err := q.QueryContext(ctx, `SELECT id, env_id, name, service_name, subject, expires_at, updated_by, updated_at
 FROM delivery_site_certificates WHERE env_id=$1 ORDER BY expires_at ASC, name ASC`, envID)
 	if err != nil {
 		return nil, err
