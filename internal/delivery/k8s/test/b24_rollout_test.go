@@ -217,9 +217,17 @@ func TestB24P520GuardPendingRollout(t *testing.T) {
 	if !k8s.HasPendingRollout(makeRun()) {
 		t.Fatal("expired receipt still needs a terminal Query")
 	}
+	legacy := makeRun()
+	legacy.Steps[0].Targets[0].Attempts[0].Status = execution.StatusUnconfirmed
+	if !k8s.HasPendingRollout(legacy) {
+		t.Fatal("open attempt with intact rollout receipt must survive a kernel restart")
+	}
 	for name, change := range map[string]func(*execution.Run){
-		"lost reference":  func(r *execution.Run) { r.Steps[0].Targets[0].ExternalRef = "" },
-		"invalid receipt": func(r *execution.Run) { r.Steps[0].Targets[0].Receipt = json.RawMessage("{}") },
+		"terminal attempt": func(r *execution.Run) { r.Steps[0].Targets[0].Attempts[0].Status = execution.StatusFailed },
+		"different job":    func(r *execution.Run) { r.Steps[0].Targets[0].Attempts[0].ExternalRef = "other" },
+		"not a workload":   func(r *execution.Run) { r.Steps[0].Targets[0].TargetKind = execution.TargetHost },
+		"lost reference":   func(r *execution.Run) { r.Steps[0].Targets[0].ExternalRef = "" },
+		"invalid receipt":  func(r *execution.Run) { r.Steps[0].Targets[0].Receipt = json.RawMessage("{}") },
 		"cancelled": func(r *execution.Run) {
 			r.Steps[0].Targets[0].Receipt = json.RawMessage(strings.Replace(string(receipt), "{", `{"canceled":true,`, 1))
 		},

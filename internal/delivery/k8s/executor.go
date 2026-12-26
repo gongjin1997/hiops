@@ -335,11 +335,14 @@ func HasPendingRollout(run execution.Run) bool {
 			continue
 		}
 		for _, target := range step.Targets {
-			if target.Status != execution.StatusUnconfirmed || target.FinishedAt != nil || target.ExternalRef == "" || len(target.Attempts) == 0 {
+			if target.TargetKind != execution.TargetContainer || target.Status != execution.StatusUnconfirmed || target.FinishedAt != nil || target.ExternalRef == "" || len(target.Attempts) == 0 {
 				continue
 			}
 			last := target.Attempts[len(target.Attempts)-1]
-			if last.AttemptNo != target.AttemptCount || last.Status != execution.StatusRunning || last.FinishedAt != nil || last.ExternalRef != target.ExternalRef {
+			// Older kernels could also mark the open attempt unconfirmed
+			// when the target deadline elapsed before the rollout deadline.
+			open := last.Status == execution.StatusRunning || last.Status == execution.StatusUnconfirmed
+			if !open || last.AttemptNo != target.AttemptCount || last.FinishedAt != nil || last.ExternalRef != target.ExternalRef {
 				continue
 			}
 			var r k8sRolloutReceipt
