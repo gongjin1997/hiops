@@ -1,0 +1,129 @@
+package execution
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"strings"
+
+	"github.com/lib/pq"
+
+	"hiops/internal/store"
+)
+
+type preparedStep struct {
+	id      string
+	spec    StepSpec
+	targets []preparedTarget
+}
+
+type preparedTarget struct {
+	TargetSpec
+	ordinal int
+}
+
+// Resolve identity exactly once. The lock and the persisted target must refer
+// to the same instance, including when an executor omits a key or service.
+func prepareTargets(targets []TargetSpec, service string) []preparedTarget {
+	seen := make(map[string]bool, len(targets))
+	out := make([]preparedTarget, 0, len(targets))
+	for i, target := range targets {
+		target.Key = strings.TrimSpace(target.Key)
+		if target.Key == "" {
+			target.Key = fmt.Sprintf("target-%d", i)
+		}
+		if seen[target.Key] {
+			continue
+		}
+		seen[target.Key] = true
+		if target.Kind != TargetHost && target.Kind != TargetContainer {
+			target.Kind = TargetExternal
+		}
+		target.ServiceName = strings.TrimSpace(target.ServiceName)
+		if target.ServiceName == "" {
+			target.ServiceName = service
+		}
+		// Duplicate keys do not change later ordinals or rollout boundaries.
+		out = append(out, preparedTarget{TargetSpec: target, ordinal: i})
+	}
+	return out
+}
+
+// PostgreSQL arrays preserve JSON null, large numbers and literal text keys.
+// Keep a fixed number of bind parameters regardless of step and target count.
+func insertStepsTx(ctx context.Context, tx *sql.Tx, runID string, steps []preparedStep) error {
+	n := len(steps)
+	ids, keys := make(pq.StringArray, n), make(pq.StringArray, n)
+	names, executors := make(pq.StringArray, n), make(pq.StringArray, n)
+	dependencies, inputs, policies := make(pq.StringArray, n), make(pq.StringArray, n), make(pq.StringArray, n)
+	for i, step := range steps {
+		spec := step.spec
+		deps := spec.DependsOn
+		if deps == nil {
+			deps = []string{}
+		}
+		depsJSON, err := json.Marshal(deps)
+		if err != nil {
+			return err
+		}
+		policy, err := json.Marshal(spec.Policy)
+		if err != nil {
+			return err
+		}
+		ids[i], keys[i], names[i], executors[i] = step.id, spec.Key, spec.Name, spec.ExecutorType
+		dependencies[i], inputs[i], policies[i] = string(depsJSON), string(defaultJSON(spec.Input, "{}")), string(policy)
+	}
+	return insertAdmissionRows(ctx, tx, n, `INSERT INTO exec_steps(
+ id, run_id, step_key, name, executor_type, position, depends_on, input_json, policy_json, status)
+ SELECT id,$1,step_key,name,executor_type,ord-1,deps,inputs,policy,$2
+ FROM unnest($3::text[],$4::text[],$5::text[],$6::text[],$7::jsonb[],$8::jsonb[],$9::jsonb[])
+ WITH ORDINALITY AS s(id,step_key,name,executor_type,deps,inputs,policy,ord)`,
+		runID, StatusPending, ids, keys, names, executors, dependencies, inputs, policies)
+}
+
+func insertTargetsTx(ctx context.Context, tx *sql.Tx, runID string, steps []preparedStep) error {
+	n := 0
+	for _, step := range steps {
+		n += len(step.targets)
+	}
+	ids, stepIDs := make(pq.StringArray, n), make(pq.StringArray, n)
+	kinds, keys, services := make(pq.StringArray, n), make(pq.StringArray, n), make(pq.StringArray, n)
+	batches, ordinals, limits := make(pq.Int64Array, n), make(pq.Int64Array, n), make(pq.Int64Array, n)
+	i := 0
+	for _, step := range steps {
+		batchSize := step.spec.Policy.BatchSize
+		maxAttempts := max(1, 1+step.spec.Policy.RetryCount)
+		for _, target := range step.targets {
+			ids[i], stepIDs[i] = store.UID(), step.id
+			kinds[i], keys[i], services[i] = target.Kind, target.Key, target.ServiceName
+			if batchSize > 0 {
+				batches[i] = int64(target.ordinal / batchSize)
+			}
+			ordinals[i], limits[i] = int64(target.ordinal), int64(maxAttempts)
+			i++
+		}
+	}
+	return insertAdmissionRows(ctx, tx, n, `INSERT INTO exec_targets(
+ id, run_id, step_id, target_kind, target_key, service_name, batch_index, ordinal, status, max_attempts)
+ SELECT id,$1,step_id,kind,key,service,batch,ord,$2,attempts
+ FROM unnest($3::text[],$4::text[],$5::text[],$6::text[],$7::text[],$8::int[],$9::int[],$10::int[])
+ AS t(id,step_id,kind,key,service,batch,ord,attempts)`,
+		runID, StatusPending, ids, stepIDs, kinds, keys, services, batches, ordinals, limits)
+}
+
+// Do not publish run.created if either table received an incomplete batch.
+func insertAdmissionRows(ctx context.Context, tx *sql.Tx, expected int, query string, args ...any) error {
+	result, err := tx.ExecContext(ctx, query, args...)
+	if err != nil {
+		return err
+	}
+	written, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if written != int64(expected) {
+		return fmt.Errorf("execution admission: wrote %d of %d rows", written, expected)
+	}
+	return nil
+}

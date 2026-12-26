@@ -265,11 +265,6 @@ func (s *Service) CreateRunTx(ctx context.Context, tx *sql.Tx, req CreateRunRequ
 
 	runID := store.UID()
 	// Validate every step and expand concrete targets before inserting anything.
-	type preparedStep struct {
-		id      string
-		spec    StepSpec
-		targets []TargetSpec
-	}
 	prepared := make([]preparedStep, 0, len(req.Steps))
 	var lockKeys []TargetLockKey
 
@@ -312,18 +307,12 @@ func (s *Service) CreateRunTx(ctx context.Context, tx *sql.Tx, req CreateRunRequ
 		if len(targets) == 0 {
 			targets = []TargetSpec{{Kind: TargetExternal, Key: st.ExecutorType + ":" + st.Key, ServiceName: req.ServiceName}}
 		}
-		stepID := store.UID()
-		prepared = append(prepared, preparedStep{id: stepID, spec: st, targets: targets})
-		for _, tgt := range targets {
-			svc := strings.TrimSpace(tgt.ServiceName)
-			if svc == "" {
-				svc = req.ServiceName
-			}
-			if svc != "" && tgt.Key != "" && (tgt.Kind == TargetHost || tgt.Kind == TargetContainer) {
+		step := preparedStep{id: store.UID(), spec: st, targets: prepareTargets(targets, req.ServiceName)}
+		prepared = append(prepared, step)
+		for _, target := range step.targets {
+			if target.ServiceName != "" && (target.Kind == TargetHost || target.Kind == TargetContainer) {
 				lockKeys = append(lockKeys, TargetLockKey{
-					EnvID:       req.EnvID,
-					ServiceName: svc,
-					TargetKey:   tgt.Key,
+					EnvID: req.EnvID, ServiceName: target.ServiceName, TargetKey: target.Key,
 				})
 			}
 		}
@@ -356,55 +345,11 @@ func (s *Service) CreateRunTx(ctx context.Context, tx *sql.Tx, req CreateRunRequ
 		return Run{}, err
 	}
 
-	for pos, ps := range prepared {
-		depsJSON, _ := json.Marshal(ps.spec.DependsOn)
-		if len(ps.spec.DependsOn) == 0 {
-			depsJSON = []byte("[]")
-		}
-		stPolicyJSON, _ := json.Marshal(ps.spec.Policy)
-		if _, err := tx.ExecContext(ctx, `INSERT INTO exec_steps(
- id, run_id, step_key, name, executor_type, position, depends_on, input_json, policy_json, status
-) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
-			ps.id, runID, ps.spec.Key, ps.spec.Name, ps.spec.ExecutorType, pos, depsJSON,
-			defaultJSON(ps.spec.Input, "{}"), stPolicyJSON, StatusPending,
-		); err != nil {
-			return Run{}, err
-		}
-		batchSize := ps.spec.Policy.BatchSize
-		maxAttempts := 1 + ps.spec.Policy.RetryCount
-		if maxAttempts < 1 {
-			maxAttempts = 1
-		}
-		seenTarget := make(map[string]struct{}, len(ps.targets))
-		for ord, tgt := range ps.targets {
-			tk := strings.TrimSpace(tgt.Key)
-			if tk == "" {
-				tk = fmt.Sprintf("target-%d", ord)
-			}
-			if _, dup := seenTarget[tk]; dup {
-				continue
-			}
-			seenTarget[tk] = struct{}{}
-			kind := tgt.Kind
-			if kind != TargetHost && kind != TargetContainer && kind != TargetExternal {
-				kind = TargetExternal
-			}
-			svc := strings.TrimSpace(tgt.ServiceName)
-			if svc == "" {
-				svc = req.ServiceName
-			}
-			batchIdx := 0
-			if batchSize > 0 {
-				batchIdx = ord / batchSize
-			}
-			if _, err := tx.ExecContext(ctx, `INSERT INTO exec_targets(
- id, run_id, step_id, target_kind, target_key, service_name, batch_index, ordinal, status, max_attempts
-) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
-				store.UID(), runID, ps.id, kind, tk, svc, batchIdx, ord, StatusPending, maxAttempts,
-			); err != nil {
-				return Run{}, err
-			}
-		}
+	if err := insertStepsTx(ctx, tx, runID, prepared); err != nil {
+		return Run{}, err
+	}
+	if err := insertTargetsTx(ctx, tx, runID, prepared); err != nil {
+		return Run{}, err
 	}
 
 	if err := appendEventTx(ctx, tx, runID, req.EnvID, "", "", "run.created", StatusPending, "执行任务已受理", nil); err != nil {

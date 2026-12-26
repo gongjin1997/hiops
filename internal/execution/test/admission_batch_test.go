@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -207,5 +208,86 @@ func TestTargetLockBatchWaitsForConcurrentOwnerPostgres(t *testing.T) {
 				t.Fatalf("partially acquired target locks: %d", owned)
 			}
 		})
+	}
+}
+
+func TestAdmissionBatchPostgres(t *testing.T) {
+	ctx := t.Context()
+	s := admissionService(t)
+	if _, err := s.DB.ExecContext(ctx, `CREATE TABLE admission_inserts (name text);
+CREATE FUNCTION count_admission_inserts() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+ INSERT INTO admission_inserts VALUES(TG_TABLE_NAME);
+ RETURN NULL;
+END $$;
+CREATE TRIGGER step_insert AFTER INSERT ON exec_steps FOR EACH STATEMENT EXECUTE FUNCTION count_admission_inserts();
+CREATE TRIGGER target_insert AFTER INSERT ON exec_targets FOR EACH STATEMENT EXECUTE FUNCTION count_admission_inserts();
+ALTER TABLE exec_targets ADD CONSTRAINT reject_last_target CHECK (target_key <> 'reject-last')`); err != nil {
+		t.Fatal(err)
+	}
+	keys := []string{" first ", "NULL", "first", "节点,\"\\{}\t\nend", "", "last"}
+	req := admissionRequest(t, keys)
+	req.IdempotencyKey = "admission-one"
+	req.Steps[0].Policy.BatchSize = 2
+	req.Steps = append(req.Steps,
+		execution.StepSpec{Key: "check", ExecutorType: "admissionProbe", DependsOn: []string{"apply"}},
+		execution.StepSpec{Key: "verify", ExecutorType: "admissionProbe", DependsOn: []string{"apply", "check"}, Input: json.RawMessage("null")})
+	run, err := s.CreateRun(ctx, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(run.Steps) != 3 || run.Status != execution.StatusPending {
+		t.Fatalf("incomplete run: %d steps, status=%s", len(run.Steps), run.Status)
+	}
+	for i, st := range run.Steps {
+		spec := req.Steps[i]
+		if st.StepKey != spec.Key || st.Position != i || st.Name != spec.Name || st.RunID != run.ID || st.Status != execution.StatusPending ||
+			!slices.Equal(st.DependsOn, spec.DependsOn) || st.Policy != spec.Policy {
+			t.Fatalf("step %d lost input, dependencies or policy: %+v", i, st)
+		}
+	}
+	var input struct {
+		Threshold json.Number `json:"threshold"`
+	}
+	if err := json.Unmarshal(run.Steps[0].Input, &input); err != nil || input.Threshold.String() != "9007199254740993" ||
+		string(run.Steps[1].Input) != "{}" || string(run.Steps[2].Input) != "null" {
+		t.Fatal("JSON number precision, empty input or explicit JSON null changed")
+	}
+	targets := run.Steps[0].Targets
+	wantKeys := []string{"first", "NULL", keys[3], "target-4", "last"}
+	if len(targets) != len(wantKeys) {
+		t.Fatalf("got %d targets", len(targets))
+	}
+	for i, ord := range []int{0, 1, 3, 4, 5} {
+		got := targets[i]
+		if got.TargetKey != wantKeys[i] || got.Ordinal != ord || got.BatchIndex != ord/2 || got.MaxAttempts != 3 ||
+			got.RunID != run.ID || got.StepID != run.Steps[0].ID || got.TargetKind != execution.TargetHost || got.ServiceName != req.ServiceName ||
+			got.Status != execution.StatusPending {
+			t.Fatalf("target %d changed: %+v", i, got)
+		}
+	}
+	if len(run.Steps[1].Targets) != 1 || run.Steps[1].Targets[0].TargetKind != execution.TargetExternal {
+		t.Fatal("missing external target")
+	}
+	replay, err := s.CreateRun(ctx, req)
+	if err != nil || replay.ID != run.ID {
+		t.Fatalf("idempotent replay failed: %v", err)
+	}
+	failed := admissionRequest(t, []string{"new-host", "reject-last"})
+	if _, err := s.CreateRun(ctx, failed); err == nil {
+		t.Fatal("last target error must roll back admission")
+	}
+	var stepWrites, targetWrites, locks, unlocked, runs int
+	if err := s.DB.QueryRowContext(ctx, `SELECT
+ count(*) FILTER (WHERE name='exec_steps'),count(*) FILTER (WHERE name='exec_targets'),
+ (SELECT count(*) FROM exec_target_locks),
+ (SELECT count(*) FROM exec_targets t LEFT JOIN exec_target_locks l USING (run_id,service_name,target_key)
+   WHERE t.target_kind='host' AND l.run_id IS NULL),
+ (SELECT count(*) FROM exec_runs)
+FROM admission_inserts`).Scan(&stepWrites, &targetWrites, &locks, &unlocked, &runs); err != nil {
+		t.Fatal(err)
+	}
+	if stepWrites != 1 || targetWrites != 1 || locks != len(wantKeys) || unlocked != 0 || runs != 1 {
+		t.Fatalf("step inserts=%d target inserts=%d locks=%d unlocked=%d runs=%d", stepWrites, targetWrites, locks, unlocked, runs)
 	}
 }
