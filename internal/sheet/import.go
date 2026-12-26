@@ -64,17 +64,44 @@ type Outcome struct {
 // ErrPreview 表示这次只是预览：调用方要回滚事务，结果照常返回。
 var ErrPreview = errors.New("只预览，不写入")
 
-// Run 在事务里逐行执行 save。预览也走真正的写入，最后由调用方回滚，所以看到的就是写入后的样子。
+// Writer 逐行生成预览。通常 Save 直接写库，在每行的保存点内执行。
+// 提供 Flush 时 Save 必须只在内存中准备数据，全部行合法后才一次写库，预览也走同样的写入。
+type Writer struct {
+	Save  func(Row) (Outcome, error)
+	Flush func() error
+}
+
+func (w Writer) apply(ctx context.Context, tx *sql.Tx, row Row) (Outcome, error) {
+	if w.Flush != nil {
+		if err := ctx.Err(); err != nil {
+			return Outcome{}, err
+		}
+		return w.Save(row)
+	}
+	if _, err := tx.ExecContext(ctx, `SAVEPOINT import_row`); err != nil {
+		return Outcome{}, err
+	}
+	outcome, err := w.Save(row)
+	if err != nil {
+		if _, rollbackErr := tx.ExecContext(ctx, `ROLLBACK TO SAVEPOINT import_row`); rollbackErr != nil {
+			return Outcome{}, rollbackErr
+		}
+	}
+	// 回滚到保存点并不会释放它，错误较多的表格也只保留一个保存点。
+	if _, releaseErr := tx.ExecContext(ctx, `RELEASE SAVEPOINT import_row`); releaseErr != nil {
+		return Outcome{}, releaseErr
+	}
+	return outcome, err
+}
+
+// Run 在事务里逐行处理表格。预览也走真正的写入，最后由调用方回滚，所以看到的就是写入后的样子。
 // 一行出错不影响检查后面的行，但整份都不会写入。带了预览编号、结果又和预览一致时才返回 nil。
 // reason 把业务上的拒绝变成给人看的话；它不认识的错误是系统故障，直接中止。
-func (u *Upload) Run(ctx context.Context, tx *sql.Tx, save func(Row) (Outcome, error), reason func(error) (string, bool)) (SheetImportResult, error) {
+func (u *Upload) Run(ctx context.Context, tx *sql.Tx, writer Writer, reason func(error) (string, bool)) (SheetImportResult, error) {
 	result := SheetImportResult{Ignored: append([]string{}, u.Ignored...), Rows: make([]SheetImportLine, 0, len(u.Rows))}
 	for _, row := range u.Rows {
-		if _, err := tx.ExecContext(ctx, `SAVEPOINT import_row`); err != nil {
-			return result, err
-		}
 		line := SheetImportLine{Number: row.Number, Changes: []SheetImportChange{}, Problems: []SheetImportProblem{}}
-		outcome, err := save(row)
+		outcome, err := writer.apply(ctx, tx, row)
 		line.Name = outcome.Name
 		if err != nil {
 			if line.Problems = u.problems(err, reason); len(line.Problems) == 0 {
@@ -82,7 +109,6 @@ func (u *Upload) Run(ctx context.Context, tx *sql.Tx, save func(Row) (Outcome, e
 			}
 			line.Action = Failed
 			result.Failed++
-			_, err = tx.ExecContext(ctx, `ROLLBACK TO SAVEPOINT import_row`)
 		} else {
 			line.Changes = u.table.changes(outcome)
 			switch {
@@ -96,15 +122,19 @@ func (u *Upload) Run(ctx context.Context, tx *sql.Tx, save func(Row) (Outcome, e
 				line.Action = Update
 				result.Updated++
 			}
-			_, err = tx.ExecContext(ctx, `RELEASE SAVEPOINT import_row`)
-		}
-		if err != nil {
-			return result, err
 		}
 		result.Rows = append(result.Rows, line)
 	}
+	if err := ctx.Err(); err != nil {
+		return result, err
+	}
 	if result.Failed > 0 {
 		return result, ErrPreview
+	}
+	if writer.Flush != nil {
+		if err := writer.Flush(); err != nil {
+			return result, err
+		}
 	}
 	seen, err := json.Marshal(result.Rows)
 	if err != nil {

@@ -1,0 +1,103 @@
+package audit_test
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"hiops/internal/audit"
+	"hiops/internal/httpx"
+	"hiops/internal/testkit"
+)
+
+func TestAuditEnvironmentBatchPostgres(t *testing.T) {
+	ctx := t.Context()
+	db := testkit.Postgres(t)
+	if _, err := db.Exec(`CREATE FUNCTION deny_frozen_overwrite() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'immutable'; END $$;
+ CREATE TABLE iam_users(id text PRIMARY KEY,name text,username text);` + audit.UnifiedAuditSchema + audit.SignKeyIDSchema); err != nil {
+		t.Fatal(err)
+	}
+	if err := audit.RefreshPartitionState(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	signer, err := audit.ParseAuditSigner("test-only-audit-batch-0123456789abcdef", false, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	audit.SetActiveAuditSigner(signer)
+	t.Cleanup(func() { audit.SetActiveAuditSigner(nil) })
+	write := func(events []audit.Event, commit bool) error {
+		t.Helper()
+		tx, err := db.BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback()
+		if err = audit.RecordEnvBatch(ctx, tx, events); err != nil {
+			return err
+		}
+		if commit {
+			return tx.Commit()
+		}
+		return nil
+	}
+	events := []audit.Event{
+		{ProjectID: "main", ActorID: "operator", Action: "cmdb.host.create", ResourceID: "h1", RequestID: "sheet-1", Detail: map[string]any{"name": "华东\tA\nB\\C", "password": "not-for-storage"}},
+		{ProjectID: "main", ActorID: "operator", Action: "cmdb.host.create", ResourceID: "h2", RequestID: "sheet-1", Detail: map[string]any{"name": "华北", "items": []string{"a", "b"}}},
+	}
+	if err := write(events, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := write(events, true); err != nil {
+		t.Fatal(err)
+	}
+	svc := audit.SearchService{DB: db, ProjectAuth: func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool) {
+		return httpx.Actor{ID: "reader", Role: "admin", IsAdmin: true}, true
+	}}
+	req := httptest.NewRequest(http.MethodGet, "/audit-logs?limit=20", nil)
+	req.SetPathValue("project", "main")
+	rec := httptest.NewRecorder()
+	svc.ListEnvAuditLogs(rec, req)
+	var page struct{ Items []audit.UnifiedAuditEntry }
+	if rec.Code != 200 || strings.Contains(rec.Body.String(), "not-for-storage") || json.Unmarshal(rec.Body.Bytes(), &page) != nil || len(page.Items) != 2 {
+		t.Fatalf("unexpected environment audit page, status=%d count=%d", rec.Code, len(page.Items))
+	}
+	seen := map[string]bool{}
+	for _, entry := range page.Items {
+		if !entry.Verified || entry.RequestID != "sheet-1" || entry.SignKeyID != signer.ActiveKeyID() || entry.ActorID != "operator" || entry.Action != "cmdb.host.create" {
+			t.Errorf("unexpected audit metadata: %s verified=%t", entry.ResourceID, entry.Verified)
+		}
+		if entry.ResourceID == "h1" && entry.Detail["name"] != "华东\tA\nB\\C" {
+			t.Error("escaped text changed")
+		}
+		seen[entry.ResourceID] = true
+	}
+	if !seen["h1"] || !seen["h2"] {
+		t.Fatalf("unexpected resources: %v", seen)
+	}
+	if _, err := db.Exec(`ALTER TABLE audit_env_events ADD CHECK (resource_id <> 'blocked')`); err != nil {
+		t.Fatal(err)
+	}
+	events[1].ResourceID = "blocked"
+	if err := write(events, true); err == nil {
+		t.Fatal("missing batch write error")
+	}
+	var n int
+	if err := db.QueryRow(`SELECT count(*) FROM audit_env_events`).Scan(&n); err != nil || n != 2 {
+		t.Fatalf("failed batch left a partial result: %d, %v", n, err)
+	}
+	// Older entries rely on per-event conflict handling during replay.
+	events[1].ResourceID = "legacy"
+	events[0].LegacyRef = "import-1"
+	events[1].LegacyRef = "import-2"
+	for range 2 {
+		if err := write(events, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := db.QueryRow(`SELECT count(*) FROM audit_env_events`).Scan(&n); err != nil || n != 4 {
+		t.Fatalf("unexpected replay count: %d, %v", n, err)
+	}
+}

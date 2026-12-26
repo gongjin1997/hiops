@@ -85,22 +85,22 @@ func (a API) importProcesses(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	scope.Import(w, r, processTable, "cmdb.process.import", func(tx *sql.Tx) (func(sheet.Row) (sheet.Outcome, error), error) {
+	scope.Import(w, r, processTable, "cmdb.process.import", func(tx *sql.Tx, _ []sheet.Row) (sheet.Writer, error) {
 		// 没有编号时按名称认，两个人同时导入同一份表格会各建一条，所以排队。
 		if err := catalog.CatalogLock(r.Context(), tx, scope.App); err != nil {
-			return nil, err
+			return sheet.Writer{}, err
 		}
 		in := &processImporter{ctx: r.Context(), tx: tx, scope: scope, byID: map[string]storedProcess{}, byName: map[string][]string{}, rows: map[string]int{}}
 		stored, _, err := readProcesses(in.ctx, tx, scope, 0, 0)
 		if err != nil {
-			return nil, err
+			return sheet.Writer{}, err
 		}
 		for _, p := range stored {
 			in.byID[p.ID] = p
 			in.byName[p.Name] = append(in.byName[p.Name], p.ID)
 		}
 		in.book, err = loadHosts(in.ctx, tx, scope)
-		return in.save, err
+		return sheet.Writer{Save: in.save}, err
 	})
 }
 

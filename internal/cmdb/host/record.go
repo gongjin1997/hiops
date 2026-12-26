@@ -2,10 +2,13 @@ package host
 
 import (
 	"context"
+	"database/sql"
+	"encoding/json"
 	"fmt"
 	"slices"
 	"time"
 
+	"hiops/internal/audit"
 	"hiops/internal/cmdb/catalog"
 	"hiops/internal/cmdb/hostref"
 )
@@ -52,3 +55,31 @@ func finishHost(scope catalog.Scope, at places, in catalog.Doc, now time.Time) {
 
 // 系统字段不标为手工填写。
 var fixedFields = []string{"id", "appid", catalog.FieldSourcesKey, "revision", "channel_type", "lifecycle_status"}
+
+func creationAudit(scope catalog.Scope, host catalog.Doc) audit.Event {
+	return scope.AuditEvent("cmdb.host.create", host.Str("id"), map[string]any{"name": host.Str("host_name"), "address": host.Str("host_innerip")})
+}
+
+func insertHost(ctx context.Context, tx *sql.Tx, scope catalog.Scope, host catalog.Doc) error {
+	if err := catalog.Persist(ctx, tx, catalog.HostKind, host, true); err != nil {
+		return err
+	}
+	return audit.RecordEnv(ctx, tx, creationAudit(scope, host))
+}
+
+// insertHosts 在资产目录锁内一次写入所有经校验的新主机，保留表格顺序和逐台审计。
+func insertHosts(ctx context.Context, tx *sql.Tx, scope catalog.Scope, hosts []catalog.Doc) error {
+	events := make([]audit.Event, len(hosts))
+	for i, host := range hosts {
+		events[i] = creationAudit(scope, host)
+	}
+	payload, err := json.Marshal(hosts)
+	if err != nil {
+		return err
+	}
+	if _, err = tx.ExecContext(ctx, `INSERT INTO cmdb_instances(kind,id,payload)
+ SELECT $1,doc->>'id',doc FROM jsonb_array_elements($2::jsonb) WITH ORDINALITY AS rows(doc,ord) ORDER BY ord`, catalog.HostKind, string(payload)); err != nil {
+		return err
+	}
+	return audit.RecordEnvBatch(ctx, tx, events)
+}

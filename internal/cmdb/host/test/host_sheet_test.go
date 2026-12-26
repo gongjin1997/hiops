@@ -116,6 +116,20 @@ func TestHostSheetPostgres(t *testing.T) {
 	if preview.Created != 2000 || time.Since(start) > 40*time.Second {
 		t.Fatalf("created %d in %s", preview.Created, time.Since(start))
 	}
+	if len(hosts()) != 2 || countEnvAudits(t, h.DB, h.EnvID, "cmdb.host.create") != 2 {
+		t.Fatal("batch preview must roll back both hosts and audit events")
+	}
+	start = time.Now()
+	applied := assettest.Import(t, h, env+"/hosts/import", many.String(), preview.PreviewID, http.StatusOK)
+	t.Logf("2000 rows applied in %s", time.Since(start).Round(time.Millisecond))
+	if !applied.Applied || applied.Created != 2000 || countEnvAudits(t, h.DB, h.EnvID, "cmdb.host.create") != 2002 {
+		t.Fatal("each created host must have its own audit event")
+	}
+	var total, valid int
+	if err := h.EnvDB().QueryRow(`SELECT count(*),count(*) FILTER (WHERE payload->>'topology_node'=$1 AND (payload->>'revision')::int=1)
+ FROM cmdb_instances WHERE kind='cmdb_host_t' AND payload->>'host_name' LIKE 'bulk-%'`, order.ID).Scan(&total, &valid); err != nil || total != 2000 || valid != total {
+		t.Fatalf("imported hosts=%d classified=%d err=%v", total, valid, err)
+	}
 }
 
 func TestHostSheetIdentityAndRuleSnapshotPostgres(t *testing.T) {
@@ -171,5 +185,24 @@ func TestHostSheetIdentityAndRuleSnapshotPostgres(t *testing.T) {
 	reuse := assettest.Import(t, h, env+"/hosts/import", header+",web-new,192.0.2.8,\n", "", http.StatusOK)
 	if reuse.Created != 1 || reuse.Failed != 0 {
 		t.Fatalf("retired host still reserves identity: %+v", reuse)
+	}
+
+	// Even if the audit store fails after all hosts have been inserted,
+	// neither rows nor the batch summary may be committed.
+	batch := header + ",web-extra,192.0.2.31,\n,web-blocked,192.0.2.32,\n"
+	preview = assettest.Import(t, h, env+"/hosts/import", batch, "", http.StatusOK)
+	if preview.Created != 2 || preview.PreviewID == "" {
+		t.Fatal("batch preview missing")
+	}
+	if _, err := h.DB.Exec(`ALTER TABLE audit_env_events ADD CHECK (action<>'cmdb.host.create' OR detail->>'name'<>'web-blocked')`); err != nil {
+		t.Fatal(err)
+	}
+	assettest.Import(t, h, env+"/hosts/import", batch, preview.PreviewID, http.StatusUnprocessableEntity)
+	if countEnvAudits(t, h.DB, h.EnvID, "cmdb.host.create") != 2 || countEnvAudits(t, h.DB, h.EnvID, "cmdb.host.import") != 1 {
+		t.Fatal("partial audit after batch rejection")
+	}
+	h.API(http.MethodGet, env+"/hosts", nil, http.StatusOK, &list)
+	if len(list.Items) != 2 {
+		t.Fatalf("partial host insert: %d hosts", len(list.Items))
 	}
 }

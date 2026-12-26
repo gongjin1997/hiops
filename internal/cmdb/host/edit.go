@@ -230,13 +230,6 @@ func (e edit) newHost(scope catalog.Scope, at places, lifecycle, group string) (
 	return host, nil
 }
 
-func insertHost(ctx context.Context, tx *sql.Tx, scope catalog.Scope, host catalog.Doc) error {
-	if err := catalog.Persist(ctx, tx, catalog.HostKind, host, true); err != nil {
-		return err
-	}
-	return scope.Audit(ctx, tx, "cmdb.host.create", host.Str("id"), map[string]any{"name": host.Str("host_name"), "address": host.Str("host_innerip")})
-}
-
 // apply 改一台已经锁住的主机并保存。
 func (e edit) apply(ctx context.Context, tx *sql.Tx, scope catalog.Scope, at places, host catalog.Doc) error {
 	if catalog.IsHostDocRetired(host) {

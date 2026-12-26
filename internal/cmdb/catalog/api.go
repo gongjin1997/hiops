@@ -95,20 +95,20 @@ func (s Scope) commit(ctx context.Context, change func(*sql.Tx) error) error {
 	return tx.Commit()
 }
 
-// Import 读一份表格，逐行写入。没带预览凭据时只预览：照样执行一遍，再回滚。
-// action 是审计动作；prepare 在事务里做好准备，返回处理一行的函数。
-func (s Scope) Import(w http.ResponseWriter, r *http.Request, table sheet.Table, action string, prepare func(*sql.Tx) (func(sheet.Row) (sheet.Outcome, error), error)) {
+// Import 读一份表格，在同一事务里写入。没带预览凭据时只预览：照样执行一遍，再回滚。
+// action 是审计动作；prepare 在事务里做好准备，返回本次导入的写入方式。
+func (s Scope) Import(w http.ResponseWriter, r *http.Request, table sheet.Table, action string, prepare func(*sql.Tx, []sheet.Row) (sheet.Writer, error)) {
 	upload, ok := table.Receive(w, r)
 	if !ok {
 		return
 	}
 	var result sheet.SheetImportResult
 	err := s.commit(r.Context(), func(tx *sql.Tx) error {
-		save, err := prepare(tx)
+		writer, err := prepare(tx, upload.Rows)
 		if err != nil {
 			return err
 		}
-		if result, err = upload.Run(r.Context(), tx, save, reason); err != nil {
+		if result, err = upload.Run(r.Context(), tx, writer, reason); err != nil {
 			return err
 		}
 		return s.Audit(r.Context(), tx, action, s.Env, map[string]any{"created": result.Created, "updated": result.Updated})
@@ -175,10 +175,15 @@ func (s Scope) fail(w http.ResponseWriter, err error, missing string) {
 
 // Audit 把一次成功的改动记进同一个事务。
 func (s Scope) Audit(ctx context.Context, tx *sql.Tx, action, id string, detail map[string]any) error {
-	return audit.RecordEnv(ctx, tx, audit.Event{
+	return audit.RecordEnv(ctx, tx, s.AuditEvent(action, id, detail))
+}
+
+// AuditEvent 让批量写入和单条写入使用相同的审计身份和环境。
+func (s Scope) AuditEvent(action, id string, detail map[string]any) audit.Event {
+	return audit.Event{
 		ProjectID: s.Env, ActorType: s.Actor.SubjectType, ActorID: s.Actor.ID, ActorName: cmp.Or(s.Actor.Name, s.Actor.Username),
 		Action: action, ResourceType: "cmdb", ResourceID: id, Outcome: "success", Detail: detail,
-	})
+	}
 }
 
 // Stamp 是写进一条资产定义的归属和更新信息。

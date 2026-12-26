@@ -165,17 +165,21 @@ func (a API) importHosts(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	scope.Import(w, r, hostTable(places{}), "cmdb.host.import", func(tx *sql.Tx) (func(sheet.Row) (sheet.Outcome, error), error) {
+	scope.Import(w, r, hostTable(places{}), "cmdb.host.import", func(tx *sql.Tx, rows []sheet.Row) (sheet.Writer, error) {
 		if err := admit(r, tx, scope); err != nil {
-			return nil, err
+			return sheet.Writer{}, err
 		}
 		in, err := newImporter(r.Context(), tx, scope)
-		return in.save, err
+		if err != nil {
+			return sheet.Writer{}, err
+		}
+		return in.writer(rows), nil
 	})
 }
 
 // importer 处理一份主机表格。
 type importer struct {
+	pending   []catalog.Doc // 只有整份都是新增时才暂存，修改仍按行处理
 	ctx       context.Context
 	tx        *sql.Tx
 	scope     catalog.Scope
@@ -215,6 +219,22 @@ func newImporter(ctx context.Context, tx *sql.Tx, scope catalog.Scope) (*importe
 	in.at = places{master: in.facts.master, topology: in.facts.topology}
 	in.at.rules, err = region.Rules(ctx, tx, scope.Env, true)
 	return in, err
+}
+
+func (in *importer) writer(rows []sheet.Row) sheet.Writer {
+	writer := sheet.Writer{Save: in.save}
+	if len(rows) < 2 {
+		return writer
+	}
+	for _, row := range rows {
+		name, _ := row.Text("hostName")
+		if row.Values["id"] != "" || in.byName[name] != "" {
+			return writer
+		}
+	}
+	in.pending = make([]catalog.Doc, 0, len(rows))
+	writer.Flush = func() error { return insertHosts(in.ctx, in.tx, in.scope, in.pending) }
+	return writer
 }
 
 func (in *importer) cells(host catalog.Doc) sheet.Values { return cells(in.facts.view(host), in.at) }
@@ -284,6 +304,10 @@ func (in *importer) create(row sheet.Row) (catalog.Doc, error) {
 	}
 	if _, exists := in.byName[*change.name]; exists || in.byAddress[*change.address] > 0 {
 		return nil, catalog.NewRejected(http.StatusConflict, hostTaken)
+	}
+	if in.pending != nil {
+		in.pending = append(in.pending, host)
+		return host, nil
 	}
 	return host, insertHost(in.ctx, in.tx, in.scope, host)
 }
