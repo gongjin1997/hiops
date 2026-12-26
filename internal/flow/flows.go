@@ -703,7 +703,7 @@ func (s *Service) bindManualRun(ctx context.Context, tx *sql.Tx, p, actor string
 	if fe.Any() {
 		return spec, nil, scheduleFieldsError(fe)
 	}
-	if err := s.validateScheduledTarget(ctx, tx, p, actor, spec); err != nil {
+	if err := s.validateScheduledTarget(ctx, tx, p, spec); err != nil {
 		return spec, nil, err
 	}
 	raw, err := json.Marshal(spec)

@@ -128,7 +128,7 @@ func (options *Options) ConfigureConfigEnvironmentWorkKeys(raw string) error {
 }
 
 func (options *Options) bindInstalledConfigWorkKey() error {
-	return environment.BindInstalledConfigWorkKey(options.LegacyProject, defaultInstalledEnvironment, &options.ConfigCenter.WorkKey, options.ConfigEnvironmentWorkKeys)
+	return environment.BindInstalledConfigWorkKey(options.LegacyProject, store.InstalledEnvironment, &options.ConfigCenter.WorkKey, options.ConfigEnvironmentWorkKeys)
 }
 
 func (s *Server) environmentConfigWorkKey(id string) string {
@@ -142,7 +142,7 @@ func New(ctx context.Context, db *sql.DB, options Options) (*Server, error) {
 	}
 	installed := options.LegacyProject
 	if installed == "" {
-		installed = defaultInstalledEnvironment
+		installed = store.InstalledEnvironment
 	}
 	if options.AuditSigner != nil {
 		auditpkg.SetActiveAuditSigner(options.AuditSigner)
@@ -393,7 +393,7 @@ func (s *Server) EnvironmentService() *environment.Service {
 				if _, err := root.seedEnvironmentAssetCatalogTx(ctx, tx, envID); err != nil {
 					return err
 				}
-				return root.syncReadyVersionTemplatesToEnvTx(ctx, tx, envID, "", "system")
+				return root.syncReadyVersionTemplatesToEnvTx(ctx, tx, envID, "system")
 			},
 		},
 	}
@@ -834,7 +834,7 @@ func (s *Server) UpgradeService() *upgrade.Service {
 // partitions without requiring initial administrator credentials (方案 10.2).
 func MigrateSchema(ctx context.Context, db *sql.DB, installedEnv string) error {
 	if strings.TrimSpace(installedEnv) == "" {
-		installedEnv = defaultInstalledEnvironment
+		installedEnv = store.InstalledEnvironment
 	}
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
@@ -884,10 +884,6 @@ func MigrateSchema(ctx context.Context, db *sql.DB, installedEnv string) error {
 		return fmt.Errorf("初始化审计分区失败：%w", err)
 	}
 	return nil
-}
-
-func NewChildWithRootForTest(root *Server, options Options) *Server {
-	return &Server{legacyRoot: root, options: options}
 }
 
 func NewWithDBForTest(db *sql.DB, options Options) *Server {

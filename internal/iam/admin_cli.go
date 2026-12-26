@@ -24,7 +24,7 @@ type AdminInitResult struct {
 // It refuses to overwrite if any active local administrator already exists.
 // Optional beforeCommit hooks run with the plaintext password right before committing
 // so callers can persist the password file atomically and abort the DB transaction on I/O failure.
-func AdminInitAccount(ctx context.Context, db *sql.DB, username, displayName, installedProject string, beforeCommit ...func(password string) error) (AdminInitResult, error) {
+func AdminInitAccount(ctx context.Context, db *sql.DB, username, displayName string, beforeCommit ...func(password string) error) (AdminInitResult, error) {
 	username = strings.TrimSpace(username)
 	if username == "" {
 		username = "admin"
@@ -32,10 +32,6 @@ func AdminInitAccount(ctx context.Context, db *sql.DB, username, displayName, in
 	displayName = strings.TrimSpace(displayName)
 	if displayName == "" {
 		displayName = "平台管理员"
-	}
-	installedProject = strings.TrimSpace(installedProject)
-	if installedProject == "" {
-		installedProject = "main"
 	}
 	rawPass, err := password.Generate(24)
 	if err != nil {
@@ -76,7 +72,7 @@ INSERT INTO iam_users(id, username, name, password_hash, is_admin, account_statu
 VALUES($1, $2, $3, $4, true, 'active', true, now())`, adminID, username, displayName, hash); err != nil {
 		return AdminInitResult{}, err
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO env_environments(id, name) VALUES($1, '默认环境') ON CONFLICT(id) DO NOTHING`, installedProject); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO env_environments(id, name) VALUES($1, '默认环境') ON CONFLICT(id) DO NOTHING`, store.InstalledEnvironment); err != nil {
 		return AdminInitResult{}, err
 	}
 	if err := SeedBuiltinRolesTx(ctx, tx); err != nil {
@@ -85,7 +81,7 @@ VALUES($1, $2, $3, $4, true, 'active', true, now())`, adminID, username, display
 	if err := SyncLegacyPlatformAdminBindingTx(ctx, tx, adminID, true, "cli-admin"); err != nil {
 		return AdminInitResult{}, fmt.Errorf("绑定平台管理角色失败：%w", err)
 	}
-	if err := SyncLegacyMembershipBindingTx(ctx, tx, installedProject, adminID, "admin", "cli-admin"); err != nil {
+	if err := SyncLegacyMembershipBindingTx(ctx, tx, store.InstalledEnvironment, adminID, "admin", "cli-admin"); err != nil {
 		return AdminInitResult{}, fmt.Errorf("绑定环境管理角色失败：%w", err)
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO iam_password_history(id, user_id, password_hash) VALUES($1, $2, $3)`, store.UID(), adminID, hash); err != nil {

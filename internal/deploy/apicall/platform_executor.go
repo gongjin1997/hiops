@@ -164,5 +164,5 @@ func SendHTTPS(req *http.Request, limit time.Duration) (*http.Response, error) {
 	if req == nil || req.URL == nil || req.URL.Scheme != "https" || req.URL.User != nil || limit <= 0 || limit > execution.MaxAPICallSeconds*time.Second {
 		return nil, unavailable
 	}
-	return outbound.NewClient(nil, apiPurpose(), limit, outbound.WithDisableKeepAlives(true), outbound.WithDisableCompression(true)).Do(req)
+	return outbound.NewClient(nil, apiPurpose(), limit, outbound.WithDisableKeepAlives(), outbound.WithDisableCompression()).Do(req)
 }

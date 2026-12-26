@@ -76,7 +76,7 @@ func TestFieldProvenanceMergeProtectsManualValues(t *testing.T) {
 	}
 	catalog.RecordHostFieldSources(host, []string{"os_info", "region_code"}, catalog.FieldSourceManual, now)
 
-	changed, skipped := catalog.MergeCollectedHostFields(host, map[string]any{
+	changed := catalog.MergeCollectedHostFields(host, map[string]any{
 		"os_info":     "linux",
 		"uname":       "amd64",
 		"cpu":         8,
@@ -91,9 +91,6 @@ func TestFieldProvenanceMergeProtectsManualValues(t *testing.T) {
 	}
 	if host["uname"] != "amd64" || host["cpu"] != 8 {
 		t.Fatalf("collected fields were not written: %+v", host)
-	}
-	if len(skipped) != 2 {
-		t.Fatalf("expected 2 skipped manual fields, got %v", skipped)
 	}
 	sources := catalog.HostFieldSources(host)
 	if sources["os_info"].Source != catalog.FieldSourceManual || sources["uname"].Source != catalog.FieldSourceCollected {

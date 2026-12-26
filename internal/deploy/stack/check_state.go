@@ -150,7 +150,7 @@ func (b *OpsBinding) project(results []observe.CheckResult, failed bool) {
 		}
 	}
 	b.State.Finished = now.Format(time.RFC3339Nano)
-	b.State.Verdict = observe.EvaluateRun(statuses, 100).Verdict
+	b.State.Verdict = observe.EvaluateRun(statuses).Verdict
 	if b.State.Status == "unknown" {
 		b.State.Verdict = "unknown"
 	}

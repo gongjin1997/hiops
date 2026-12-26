@@ -218,7 +218,7 @@ func TestClientsByPurpose(t *testing.T) {
 			{Name: "gateway-upstream", Registered: []string{metaURL}},
 			{Name: "webhook", UserSupplied: true},
 		} {
-			if err := outbound.CheckPurposeURLForSave(context.Background(), lax, purp, metaURL); !errors.Is(err, outbound.ErrDenied) {
+			if err := outbound.CheckPurposeURLForSave(context.Background(), purp, metaURL); !errors.Is(err, outbound.ErrDenied) {
 				t.Errorf("CheckPurposeURLForSave(%s, %+v): got %v, want ErrDenied", metaURL, purp, err)
 			}
 		}

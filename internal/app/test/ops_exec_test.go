@@ -330,10 +330,6 @@ func TestScriptRegistrationApprovalSyncPrecheckAndMigrationPostgres(t *testing.T
 	// and marks the environment/nodes as LegacyImported so OperationsFile is no longer read.
 	legacyBody := "#!/bin/sh\necho migrated-legacy-script\n"
 	legacyDigest := agentproto.ScriptContentDigest(legacyBody)
-	legacyFile := filepath.Join(t.TempDir(), "legacy-op.sh")
-	if err := os.WriteFile(legacyFile, []byte(legacyBody), 0600); err != nil {
-		t.Fatal(err)
-	}
 	legacyJSON, err := json.Marshal([]map[string]any{
 		{
 			"application": "main",
@@ -341,7 +337,7 @@ func TestScriptRegistrationApprovalSyncPrecheckAndMigrationPostgres(t *testing.T
 			"executeUser": currentUser.Username,
 			"sha256":      legacyDigest,
 			"scriptType":  "shell",
-			"file":        legacyFile,
+			"content":     legacyBody,
 			"scriptName":  "legacy-node-op",
 			"parameters":  map[string]string{"ENV": `^(prod|staging)$`},
 		},
@@ -353,7 +349,7 @@ func TestScriptRegistrationApprovalSyncPrecheckAndMigrationPostgres(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	imp1, err := ops.ImportLegacyNodeScriptRegistryTx(ctx, tx, "main", "admin", legacyJSON, os.ReadFile)
+	imp1, err := ops.ImportLegacyNodeScriptRegistryTx(ctx, tx, "main", "admin", legacyJSON)
 	if err != nil {
 		tx.Rollback()
 		t.Fatalf("ImportLegacyNodeScriptRegistryTx failed: %v", err)
@@ -363,7 +359,7 @@ func TestScriptRegistrationApprovalSyncPrecheckAndMigrationPostgres(t *testing.T
 		t.Fatalf("unexpected first legacy import result: %+v", imp1)
 	}
 	// Re-importing the exact same file is idempotent (skipped=1, imported=0).
-	imp2, err := ops.ImportLegacyNodeScriptRegistryTx(ctx, tx, "main", "admin", legacyJSON, os.ReadFile)
+	imp2, err := ops.ImportLegacyNodeScriptRegistryTx(ctx, tx, "main", "admin", legacyJSON)
 	if err != nil {
 		tx.Rollback()
 		t.Fatalf("second ImportLegacyNodeScriptRegistryTx failed: %v", err)

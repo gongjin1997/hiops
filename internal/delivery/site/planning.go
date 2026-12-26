@@ -501,12 +501,12 @@ func computeParamDigest(vals map[string]string) string {
 }
 
 // LoadPlainParamValues loads decrypted parameter values (for execution/precheck only, never serialized directly to HTTP).
-func (s *Service) LoadPlainParamValues(ctx context.Context, envID, product string) (map[string]string, string, error) {
-	vals, _, digest, err := s.LoadParamSnapshotData(ctx, envID, product)
+func (s *Service) LoadPlainParamValues(ctx context.Context, envID, product string) (map[string]string, error) {
+	vals, _, _, err := s.LoadParamSnapshotData(ctx, envID, product)
 	if err != nil {
-		return nil, "", &paramReadError{err}
+		return nil, &paramReadError{err}
 	}
-	return vals, digest, nil
+	return vals, nil
 }
 
 // LoadParamSnapshotData loads decrypted parameter values, redacted entries, and SHA-256 digest

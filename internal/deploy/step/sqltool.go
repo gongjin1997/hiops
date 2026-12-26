@@ -40,7 +40,7 @@ func (s Service) loadSQLToolSource(ctx context.Context, tx contract.AttachmentQu
 		return string(data), nil
 	}
 	// 2. Check registered template attachment in unified software_artifacts.
-	if _, data, pathStr, err := contract.FindTemplateAttachment(ctx, tx, sqlFile, app); err == nil {
+	if data, pathStr, err := contract.FindTemplateAttachment(ctx, tx, sqlFile, app); err == nil {
 		if len(data) > 0 {
 			return string(data), nil
 		}

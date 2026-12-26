@@ -154,7 +154,7 @@ func (c *Connection) Validate(ctx context.Context, f *httpx.FieldErrors) {
 	// register an environment address as a platform-wide exception.
 	saveCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	if err := outbound.CheckPurposeURLForSave(saveCtx, nil, purpose, "https://"+c.endpoint()); err != nil {
+	if err := outbound.CheckPurposeURLForSave(saveCtx, purpose, "https://"+c.endpoint()); err != nil {
 		f.Add("host", "地址未通过出站策略校验，请核对环境网络与平台白名单")
 	}
 }
@@ -249,7 +249,7 @@ func (c Connection) Open(ctx context.Context) (*sql.DB, error) {
 	for _, opt := range c.Config.Settings {
 		q.Set(opt.Key, opt.Value)
 	}
-	raw, _, err := sqlstep.TargetDSN("postgres://"+c.endpoint()+"/postgres?"+q.Encode(), c.Config.Username, c.password, "")
+	raw, err := sqlstep.TargetDSN("postgres://"+c.endpoint()+"/postgres?"+q.Encode(), c.Config.Username, c.password)
 	if err != nil {
 		return nil, ErrUnavailable
 	}

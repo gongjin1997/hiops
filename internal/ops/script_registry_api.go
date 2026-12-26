@@ -319,8 +319,7 @@ func (a ScriptRegistryAPI) importLegacyOpsScripts(w http.ResponseWriter, r *http
 		return
 	}
 	defer tx.Rollback()
-	// HTTP import only accepts inline content (no arbitrary server filesystem reads).
-	result, err := ImportLegacyNodeScriptRegistryTx(r.Context(), tx, appID, actor.ID, body.Entries, nil)
+	result, err := ImportLegacyNodeScriptRegistryTx(r.Context(), tx, appID, actor.ID, body.Entries)
 	if err != nil {
 		httpx.RespondReleaseError(w, err)
 		return

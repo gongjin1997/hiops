@@ -483,7 +483,7 @@ func TestAdminKeyRotateAndVerifyAllStoresAndAuditRotationPostgres(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	credentials, err := rotate.VerifyAll(t.Context(), db, currentKey, "main")
+	credentials, err := rotate.VerifyAll(t.Context(), db, currentKey)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -582,7 +582,7 @@ func TestAdminKeyRotateAndVerifyAllStoresAndAuditRotationPostgres(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := rotate.RotateAll(t.Context(), db, krK3, "main", 2); err == nil || !strings.Contains(err.Error(), "delivery_object_stores") || !strings.Contains(err.Error(), "repo-1") {
+	if _, err := rotate.RotateAll(t.Context(), db, krK3, 2); err == nil || !strings.Contains(err.Error(), "delivery_object_stores") || !strings.Contains(err.Error(), "repo-1") {
 		t.Fatalf("expected rotate to fail naming ops_obsconfig_t/repo-1, got %v", err)
 	}
 	// Verify admin verify also returns non-zero when a row cannot be opened.

@@ -19,36 +19,16 @@ const (
 	ComponentStatusActive   = "active"
 	ComponentStatusDisabled = "已停用"
 
-	ModelFamily           = "dp_appmodel_t"
-	ModelGroupFamily      = "dp_appmodelgroup_t"
-	ModelGroupJobFamily   = "dp_appmodelgroupjob_t"
-	ModelJobFamily        = "dp_appmodel_job_t"
-	TaskFamily            = "dp_appmodel_task_t"
-	TaskLogFamily         = "dp_appmodel_tasklog_t"
-	JobLogFamily          = "dp_appmodel_joblog_t"
-	StackGroupFamily      = "dp_stack_group_t"
-	StackDataFamily       = "dp_stack_data_t"
-	StackLogFamily        = "dp_stack_log_t"
-	StackConfigWorkFamily = "stack_config_work"
+	ModelGroupJobFamily = "dp_appmodelgroupjob_t"
+	ModelJobFamily      = "dp_appmodel_job_t"
 
-	GroupArchiveFamily      = "appdeploy_group_archive"
 	ComponentTemplateFamily = "ops_component_template_t"
-	UploadFamily            = "appdeploy_upload"
-	IACJobFamily            = "iac_job_t"
-	IACSubJobFamily         = "iac_sub_job_t"
-
-	VersionedModelFamily      = "dp_appmodel_new_t"
-	VersionedModelGroupFamily = "dp_appmodelgroup_new_t"
 )
 
 // Deleted*Family rows were removed through a delete API. Every reader selects
 // by family, so the changed family hides a deleted run (with its tasks and
 // logs), component or run group while the row stays in its table (D60, D61).
 const (
-	DeletedModelJobFamily          = "dp_appmodel_job_deleted"
-	DeletedTaskFamily              = "dp_appmodel_task_deleted"
-	DeletedTaskLogFamily           = "dp_appmodel_tasklog_deleted"
-	DeletedJobLogFamily            = "dp_appmodel_joblog_deleted"
 	DeletedComponentFamily         = "dp_component_deleted"
 	DeletedComponentTemplateFamily = "ops_component_template_deleted"
 	DeletedRunGroupFamily          = "dp_appgroup_deleted"
@@ -275,40 +255,8 @@ BEGIN
 END $$;
 `
 
-// TableForFamily maps a deployment document family to its dedicated split table
-// and reports whether that table carries a family discriminator column (P4-12).
-func TableForFamily(family string) (table string, hasFamily bool) {
-	switch family {
-	case ModelFamily, ComponentTemplateFamily, UploadFamily:
-		return "deploy_templates", true
-	case VersionedModelFamily:
-		return "deploy_template_versions", false
-	case ModelGroupFamily, GroupArchiveFamily:
-		return "deploy_run_groups", true
-	case VersionedModelGroupFamily:
-		return "deploy_run_group_versions", false
-	case ModelJobFamily, IACJobFamily, "op_service_t", DeletedModelJobFamily:
-		return "deploy_stacks", true
-	case ModelGroupJobFamily:
-		return "deploy_run_group_stacks", false
-	case TaskFamily, IACSubJobFamily, DeletedTaskFamily:
-		return "deploy_stack_tasks", true
-	case TaskLogFamily, JobLogFamily, StackLogFamily, DeletedTaskLogFamily, DeletedJobLogFamily:
-		return "deploy_stack_logs", true
-	case StackGroupFamily:
-		return "deploy_stack_groups", false
-	case StackDataFamily:
-		return "deploy_stack_entries", false
-	case StackConfigWorkFamily:
-		return "deploy_stack_config_works", false
-	default:
-		return "deploy_templates", true
-	}
-}
-
 var (
-	GroupKey       = regexp.MustCompile(`^[a-zA-Z0-9._-]+$`)
-	ParameterRegex = regexp.MustCompile(`\$\{([\w-]+(?:\.[\w-]+)?)(\[[^{}]*\])*\}`)
+	GroupKey = regexp.MustCompile(`^[a-zA-Z0-9._-]+$`)
 
 	HostParameterRegex = regexp.MustCompile(`^(\$\{(\w+\.)?\w+(\[(\d,)*\d\])?\})+$`)
 	VariableRegex      = regexp.MustCompile("^[A-Za-z_][A-Za-z0-9_]*$")
@@ -381,52 +329,6 @@ func DecodeDocument(raw []byte) (Document, error) {
 	var d Document
 	err := json.Unmarshal(raw, &d)
 	return d, err
-}
-
-func FindDocument(ctx context.Context, tx *sql.Tx, family, id, idKey, app string, shared bool) (Document, error) {
-	table, hasFamily := TableForFamily(family)
-	var raw []byte
-	var err error
-	if hasFamily {
-		err = tx.QueryRowContext(ctx, `
-SELECT payload FROM `+table+` WHERE family=$1 AND id=$2
- AND (payload->>'appId'=$3 OR ($4 AND upper(payload->>'share')='Y'))`, family, id, app, shared).Scan(&raw)
-	} else {
-		err = tx.QueryRowContext(ctx, `
-SELECT payload FROM `+table+` WHERE id=$1
- AND (payload->>'appId'=$2 OR ($3 AND upper(payload->>'share')='Y'))`, id, app, shared).Scan(&raw)
-	}
-	if err != nil {
-		return nil, err
-	}
-	doc, err := DecodeDocument(raw)
-	if err == nil {
-		doc[idKey] = id
-		if family == ModelFamily {
-			if err := NormalizeInstallDeclarations(doc, doc.Objects("steps")); err != nil {
-				return nil, err
-			}
-		}
-	}
-	return doc, err
-}
-
-func SaveDocument(ctx context.Context, tx *sql.Tx, family, id string, doc Document) error {
-	raw, err := json.Marshal(doc)
-	if err != nil {
-		return err
-	}
-	table, hasFamily := TableForFamily(family)
-	if hasFamily {
-		_, err = tx.ExecContext(ctx, `
-INSERT INTO `+table+`(family,id,payload) VALUES ($1,$2,$3)
-ON CONFLICT(family,id) DO UPDATE SET payload=EXCLUDED.payload`, family, id, raw)
-		return err
-	}
-	_, err = tx.ExecContext(ctx, `
-INSERT INTO `+table+`(id,payload) VALUES ($1,$2)
-ON CONFLICT(id) DO UPDATE SET payload=EXCLUDED.payload`, id, raw)
-	return err
 }
 
 func LockModelWrites(ctx context.Context, tx *sql.Tx) error {

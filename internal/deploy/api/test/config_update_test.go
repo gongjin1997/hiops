@@ -611,9 +611,6 @@ func TestUpdateConfigStorageAndReferencesPostgres(t *testing.T) {
 	if err != nil || len(doc.Objects("configUpdateRows")) != 3 {
 		t.Fatal("ordered rows not persisted")
 	}
-	if _, err := contract.ReadModelUpdateConfigItems(doc); err == nil {
-		t.Fatal("legacy model could consume a unified batch")
-	}
 	var export struct{ Template api.TemplateRecord }
 	raw := configHTTP(t, h, "GET", base+"/templates/"+id+"/export", nil, 200, &export, nil)
 	if len(export.Template.Steps) != 1 || bytes.Contains(raw, []byte("configUpdateRows")) {

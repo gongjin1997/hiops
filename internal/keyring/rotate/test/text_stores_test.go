@@ -53,10 +53,10 @@ CREATE TABLE cmdb_accounts(id text PRIMARY KEY, payload jsonb NOT NULL)`); err !
 	}
 
 	// Before rotation the new key alone cannot open them, and verification says so.
-	if v, err := rotate.VerifyAll(ctx, db, fresh, "main"); err != nil || v.FailedCount != int64(len(fixtures)) {
+	if v, err := rotate.VerifyAll(ctx, db, fresh); err != nil || v.FailedCount != int64(len(fixtures)) {
 		t.Fatalf("verification before rotation: err=%v failed=%d", err, v.FailedCount)
 	}
-	r, err := rotate.RotateAll(ctx, db, both, "main", 1)
+	r, err := rotate.RotateAll(ctx, db, both, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -80,11 +80,11 @@ CREATE TABLE cmdb_accounts(id text PRIMARY KEY, payload jsonb NOT NULL)`); err !
 			t.Fatalf("%s does not open with the new key alone", f.store)
 		}
 	}
-	if v, err := rotate.VerifyAll(ctx, db, fresh, "main"); err != nil || !v.OK() || v.LegacyCount != 0 {
+	if v, err := rotate.VerifyAll(ctx, db, fresh); err != nil || !v.OK() || v.LegacyCount != 0 {
 		t.Fatalf("verification after rotation: err=%v report=%+v", err, v)
 	}
 	// A second run changes nothing.
-	if r, err := rotate.RotateAll(ctx, db, both, "main", 1); err != nil || r.TotalRotated != 0 {
+	if r, err := rotate.RotateAll(ctx, db, both, 1); err != nil || r.TotalRotated != 0 {
 		t.Fatalf("second rotation: err=%v rotated=%d", err, r.TotalRotated)
 	}
 }

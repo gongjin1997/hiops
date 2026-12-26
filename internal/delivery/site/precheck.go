@@ -80,7 +80,7 @@ func (s *Service) computePrecheckInputDigest(ctx context.Context, envID, version
 // stored digest. A later edit must invalidate, not bless, an older result.
 func (s *Service) precheckDigest(ctx context.Context, envID string, pv version.ProductVersion, plan SitePlanView, scope []string) (string, error) {
 	versionID := pv.ID
-	plainParams, _, err := s.LoadPlainParamValues(ctx, envID, pv.Product)
+	plainParams, err := s.LoadPlainParamValues(ctx, envID, pv.Product)
 	if err != nil {
 		return "", err
 	}
@@ -431,7 +431,7 @@ FROM node_agents WHERE project_id=$1`, envID)
 
 	// 4. Database connectivity check: probe manifest-declared connections (B15 #3),
 	// with legacy DB_JDBC_URL/DB_USERNAME/DB_PASSWORD compatibility and warning when undeclared.
-	plainParams, _, err := s.LoadPlainParamValues(ctx, envID, pv.Product)
+	plainParams, err := s.LoadPlainParamValues(ctx, envID, pv.Product)
 	if err != nil {
 		return PrecheckRun{}, err
 	}
@@ -940,7 +940,7 @@ func (d precheckDialer) DialContext(ctx context.Context, network, address string
 }
 
 func probePostgresConnectivity(ctx context.Context, rawURL, user, pass string) error {
-	dsn, _, err := sqlstep.TargetDSN(rawURL, user, pass, "")
+	dsn, err := sqlstep.TargetDSN(rawURL, user, pass)
 	if err != nil {
 		return err
 	}

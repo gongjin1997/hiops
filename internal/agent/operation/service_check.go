@@ -325,7 +325,7 @@ func (a *Runner) runNodeScriptCheck(ctx context.Context, w *agentproto.Operation
 		workDirFile = filepath.Join(a.Opts.Root, "script")
 		source = signedSrc
 	} else if allowLegacy && a.Opts.OperationsFile != "" {
-		file, err := readOperationFile(a.Opts.OperationsFile, 512<<10)
+		file, err := readLocalOperationFile(a.Opts.OperationsFile, 512<<10)
 		if err != nil {
 			res.Verdict = agentproto.CheckVerdictFailed
 			res.Message = err.Error()
@@ -359,7 +359,7 @@ func (a *Runner) runNodeScriptCheck(ctx context.Context, w *agentproto.Operation
 			return
 		}
 		wantUser = entry.User
-		src, err := verifiedOperationSource(entry, 64<<10, false)
+		src, err := verifiedOperationSource(entry)
 		if err != nil {
 			res.Verdict = agentproto.CheckVerdictFailed
 			res.Message = err.Error()

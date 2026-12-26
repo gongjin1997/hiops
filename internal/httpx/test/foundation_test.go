@@ -3,6 +3,7 @@ package httpx_test
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -181,10 +182,10 @@ func TestIdempotencyMigrationThreeWayAndMiddlewarePostgres(t *testing.T) {
 		t.Fatalf("idempotent replay failed: %v", err)
 	}
 
-	// 2. Middleware replay, conflict, required key, and 5xx non-caching behavior.
+	// 2. Middleware replay, conflict, missing key, and 5xx non-caching behavior.
 	var calls atomic.Int32
 	failNext := atomic.Bool{}
-	handler := httpx.IdempotencyMiddleware(db, time.Hour, true, func(r *http.Request) string {
+	handler := httpx.IdempotencyMiddleware(db, time.Hour, func(r *http.Request) string {
 		return "user-1"
 	}, func(w http.ResponseWriter, r *http.Request) {
 		n := calls.Add(1)
@@ -195,11 +196,21 @@ func TestIdempotencyMigrationThreeWayAndMiddlewarePostgres(t *testing.T) {
 		httpx.WriteJSON(w, http.StatusAccepted, map[string]any{"executionId": "exec-1", "attempt": n})
 	})
 
-	// Missing required key -> 400 IDEMPOTENCY_KEY_REQUIRED
-	missingRec := httptest.NewRecorder()
-	handler(missingRec, httptest.NewRequest("POST", "/api/v1/environments/main/executions", strings.NewReader(`{"a":1}`)))
-	if missingRec.Code != http.StatusBadRequest {
-		t.Fatalf("expected 400 when Idempotency-Key missing, got %d %s", missingRec.Code, missingRec.Body.String())
+	// Without a key the request simply runs; only the atomic form insists on one.
+	noKey := func() *http.Request {
+		return httptest.NewRequest("POST", "/api/v1/environments/main/executions", strings.NewReader(`{"a":1}`))
+	}
+	plainRec := httptest.NewRecorder()
+	handler(plainRec, noKey())
+	if plainRec.Code != http.StatusAccepted || calls.Swap(0) != 1 {
+		t.Fatalf("request without Idempotency-Key: %d %s", plainRec.Code, plainRec.Body.String())
+	}
+	atomicRec := httptest.NewRecorder()
+	httpx.AtomicIdempotency(db, func(*http.Request) string { return "user-1" }, func(http.ResponseWriter, *http.Request, *sql.Tx) {
+		t.Error("ran without Idempotency-Key")
+	})(atomicRec, noKey())
+	if atomicRec.Code != http.StatusBadRequest || !strings.Contains(atomicRec.Body.String(), httpx.ErrCodeIdempotencyRequired) {
+		t.Fatalf("expected 400 when Idempotency-Key missing, got %d %s", atomicRec.Code, atomicRec.Body.String())
 	}
 
 	// First call -> 500 (must NOT be cached!)

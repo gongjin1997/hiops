@@ -473,7 +473,7 @@ func (s *NativeService) createUpstream(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	validateUpstreamInputFields(r.Context(), &fe, in, true, skip)
+	validateUpstreamInputFields(r.Context(), &fe, in, skip)
 	if fe.Any() {
 		httpx.FailFields(w, fe.List())
 		return

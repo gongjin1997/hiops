@@ -17,7 +17,6 @@ import (
 	"hiops/internal/node/enroll"
 	"hiops/internal/release"
 	"hiops/internal/store"
-	"hiops/internal/testkit"
 
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
@@ -1178,54 +1177,6 @@ func TestEnrollmentKeepsExistingNodeCredentialsAndCandidatePostgres(t *testing.T
 	assertEnrollmentNodeState(t, s.DB, oldNode, tokenDigest(oldSecret), true)
 }
 
-// A ticket issued with a host asset (tickets of earlier versions) marks that host
-// observed on first contact, and is refused once the host was replaced.
-func TestEnrollmentWithHostAssetPostgres(t *testing.T) {
-	s, h, admin, digest := enrollmentFixture(t)
-	env := mainEnvDB(t, s)
-	issue := func(name, address string) (agentproto.EnrollRecord, string) {
-		t.Helper()
-		asset := testkit.SeedHost(t, env, s.LegacyAppID(), name, address, map[string]any{"agent_status": "false", "remark": "手工备注"})
-		record := issueEnrollmentFixture(t, h, enrollmentTestPath, admin, nodeEnrollmentInput{Name: name, Address: address, Environment: "staging"})
-		if _, err := s.DB.Exec(`UPDATE node_enrollments SET cmdb_app=$2,cmdb_asset=$3 WHERE id=$1`, record.ID, s.LegacyAppID(), asset); err != nil {
-			t.Fatal(err)
-		}
-		return record, asset
-	}
-	state := func(asset string) string {
-		t.Helper()
-		var status, remark string
-		if err := env.QueryRow(`SELECT payload->>'agent_status',payload->>'remark' FROM cmdb_instances WHERE kind='cmdb_host_t' AND id=$1`, asset).Scan(&status, &remark); err != nil || remark != "手工备注" {
-			t.Fatalf("host %s: remark=%q err=%v", asset, remark, err)
-		}
-		return status
-	}
-	const secret = "host-credential-generated-locally"
-	record, asset := issue("cmdb-first-host", "192.0.2.101")
-	expectEnrollmentCode(t, enrollmentAgentCall(t, h, agentproto.EnrollClaimPath, "", record.Token, enrollmentClaim(record, digest, secret)), 200)
-	if got := state(asset); got != "false" {
-		t.Fatalf("claiming already marked the host observed: %s", got)
-	}
-	expectEnrollmentCode(t, enrollmentAgentCall(t, h, agentproto.EnrollObservePath, record.NodeID, secret, enrollmentObservation(record, digest)), 200)
-	var linked string
-	if err := s.DB.QueryRow(`SELECT host_asset_id FROM node_agents WHERE id=$1`, record.NodeID).Scan(&linked); err != nil || linked != asset || state(asset) != "true" {
-		t.Fatalf("host not linked: node.host_asset_id=%q status=%s err=%v", linked, state(asset), err)
-	}
-
-	const otherSecret = "other-credential-generated-locally"
-	replaced, old := issue("cmdb-replaced-host", "192.0.2.102")
-	expectEnrollmentCode(t, enrollmentAgentCall(t, h, agentproto.EnrollClaimPath, "", replaced.Token, enrollmentClaim(replaced, digest, otherSecret)), 200)
-	if _, err := env.Exec(`DELETE FROM cmdb_instances WHERE kind='cmdb_host_t' AND id=$1`, old); err != nil {
-		t.Fatal(err)
-	}
-	successor := testkit.SeedHost(t, env, s.LegacyAppID(), "cmdb-replaced-host", "192.0.2.102", map[string]any{"agent_status": "false", "remark": "手工备注"})
-	expectEnrollmentCode(t, enrollmentAgentCall(t, h, agentproto.EnrollObservePath, replaced.NodeID, otherSecret, enrollmentObservation(replaced, digest)), 409)
-	if got := state(successor); got != "false" {
-		t.Fatalf("a ticket for a deleted host changed its successor: %s", got)
-	}
-	assertEnrollmentNodeState(t, s.DB, replaced.NodeID, "", false)
-}
-
 func TestNodeLifecycleLeasesPostgres(t *testing.T) {
 	dsn := os.Getenv("HIOPS_TEST_DATABASE_URL")
 	if dsn == "" {
@@ -1280,20 +1231,14 @@ INSERT INTO iam_users(id,username,name,password_hash,is_admin) VALUES('actor','l
 		}
 		return out
 	}
-	queue := func(action string) (string, bool, error) {
-		req := httptest.NewRequest(http.MethodPost, "/", nil)
-		req.SetPathValue("project", "managed")
-		req.Header.Set("ops-appid", "fixture-application")
-		req.Header.Set("userid", "actor")
-		return s.NodeService().QueueNodeAction(req, action, "managed-name", "192.0.2.21", "")
-	}
 	queueByID := func(action, node string) (string, bool, error) {
 		req := httptest.NewRequest(http.MethodPost, "/", nil)
 		req.SetPathValue("project", "managed")
 		req.Header.Set("ops-appid", "fixture-application")
 		req.Header.Set("userid", "actor")
-		return s.NodeService().QueueNodeAction(req, action, "", "", node)
+		return s.NodeService().QueueNodeAction(req, action, node)
 	}
+	queue := func(action string) (string, bool, error) { return queueByID(action, "node-a") }
 	if _, matched, err := queueByID("status", "node-outside"); err != nil || matched {
 		t.Fatalf("foreign ID resolution: matched=%t (%v)", matched, err)
 	}

@@ -61,13 +61,13 @@ type ResolvedUpstream struct {
 	Timeout time.Duration
 }
 
-func validateUpstreamInput(ctx context.Context, in UpstreamInput, requireAlias bool) (UpstreamInput, *url.URL, error) {
+func validateUpstreamInput(ctx context.Context, in UpstreamInput) (UpstreamInput, error) {
 	var fe httpx.FieldErrors
-	clean, u := validateUpstreamInputFields(ctx, &fe, in, requireAlias, nil)
+	clean := validateUpstreamInputFields(ctx, &fe, in, nil)
 	if fe.Any() {
-		return clean, nil, &upstreamValidationError{fields: &fe}
+		return clean, &upstreamValidationError{fields: &fe}
 	}
-	return clean, u, nil
+	return clean, nil
 }
 
 // ResolveUpstreams merges enabled DB-registered gateway_upstreams with transitional
@@ -162,7 +162,7 @@ FROM gateway_upstreams ORDER BY alias, id`)
 
 // CreateUpstream inserts a new upstream service into gateway_upstreams.
 func (s *Store) CreateUpstream(ctx context.Context, projectID, actor string, in UpstreamInput) (Upstream, error) {
-	clean, _, err := validateUpstreamInput(ctx, in, true)
+	clean, err := validateUpstreamInput(ctx, in)
 	if err != nil {
 		return Upstream{}, err
 	}
@@ -205,7 +205,7 @@ func (s *Store) UpdateUpstream(ctx context.Context, id, actor string, in Upstrea
 	if in.TimeoutMs == 0 {
 		in.TimeoutMs = current.TimeoutMs
 	}
-	clean, _, err := validateUpstreamInput(ctx, in, true)
+	clean, err := validateUpstreamInput(ctx, in)
 	if err != nil {
 		return Upstream{}, err
 	}

@@ -131,7 +131,7 @@ func checkRevision(host catalog.Doc, expected int) error {
 func saveHost(ctx context.Context, tx *sql.Tx, actor string, host catalog.Doc) error {
 	host["revision"] = hostRevision(host) + 1
 	catalog.AssetChanges(host, actor, false)
-	return catalog.Persist(ctx, tx, catalog.HostKind, host, true)
+	return catalog.Persist(ctx, tx, catalog.HostKind, host)
 }
 
 // eachHost 对一批主机做同一件事。有主机现在不能做时收齐原因一起报，整批都不改；

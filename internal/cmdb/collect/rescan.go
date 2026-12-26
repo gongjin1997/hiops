@@ -9,8 +9,6 @@ import (
 	"hiops/internal/agentproto"
 	"hiops/internal/cmdb/catalog"
 	"hiops/internal/cmdb/region"
-
-	"github.com/lib/pq"
 )
 
 type assetScanTarget struct {
@@ -18,7 +16,7 @@ type assetScanTarget struct {
 	snapshot agentproto.InventorySnapshot
 }
 
-func assetScanTargets(ctx context.Context, tx *sql.Tx, project, app string, names []string) ([]assetScanTarget, error) {
+func assetScanTargets(ctx context.Context, tx *sql.Tx, project, app string) ([]assetScanTarget, error) {
 	if project == "" {
 		return nil, catalog.Invalid("缺少当前环境")
 	}
@@ -26,13 +24,12 @@ func assetScanTargets(ctx context.Context, tx *sql.Tx, project, app string, name
  FROM cmdb_instances h JOIN cmdb_instances i ON i.kind=$1 AND i.payload->>'appid'=$2
  JOIN node_agents n ON n.id=i.id AND n.project_id=$3 AND n.disabled_at IS NULL
  WHERE h.kind=$4 AND h.payload->>'appid'=$2
-   AND (coalesce(cardinality($5::text[]),0)=0 OR h.payload->>'host_name'=ANY($5::text[]))
    AND n.name=h.payload->>'host_name' AND n.address=h.payload->>'host_innerip'
    AND NOT EXISTS (SELECT 1 FROM node_agents other WHERE other.id<>n.id AND other.project_id=n.project_id
         AND other.disabled_at IS NULL AND other.retired_at IS NULL AND other.name=n.name AND other.address=n.address)
    AND i.payload->>'registeredName'=n.name AND coalesce(i.payload->>'registeredAddress','')=coalesce(n.address,'')
    AND (i.payload->>'observedAt')::timestamptz >= now() - interval '5 minutes'
- ORDER BY h.id,n.id LIMIT 10001 FOR SHARE OF n`, NodeInventoryKind, app, project, catalog.HostKind, pq.Array(names))
+ ORDER BY h.id,n.id LIMIT 10001 FOR SHARE OF n`, NodeInventoryKind, app, project, catalog.HostKind)
 	if err != nil {
 		return nil, err
 	}
@@ -73,12 +70,12 @@ func applyHostSnapshot(ctx context.Context, tx *sql.Tx, project string, target a
 		return err
 	}
 	catalog.AssetChanges(host, actor, false)
-	return catalog.Persist(ctx, tx, catalog.HostKind, host, true)
+	return catalog.Persist(ctx, tx, catalog.HostKind, host)
 }
 
-// refreshAssetHosts writes only observations available for the named hosts.
-func RefreshAssetHosts(ctx context.Context, tx *sql.Tx, project, app, actor string, names []string) (int, error) {
-	targets, err := assetScanTargets(ctx, tx, project, app, names)
+// RefreshAssetHosts writes the observations that are available for the hosts of app.
+func RefreshAssetHosts(ctx context.Context, tx *sql.Tx, project, app, actor string) (int, error) {
+	targets, err := assetScanTargets(ctx, tx, project, app)
 	if err != nil {
 		return 0, err
 	}

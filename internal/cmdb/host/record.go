@@ -38,9 +38,9 @@ func otherHost(ctx context.Context, q catalog.Reader, app, name, address, self s
 	return catalog.First(ctx, q, p)
 }
 
-// SaveManagedHostWithSource 登记一台主机：查重、统一基础数据、按区域规则归类，再保存。
+// SaveManagedHost 登记一台主机：查重、统一基础数据、按区域规则归类，再保存。
 // 调用方要先拿资产目录的锁，查重才算数。
-func SaveManagedHostWithSource(ctx context.Context, tx *sql.Tx, project, app, actor string, in catalog.Doc, source string) (catalog.Doc, error) {
+func SaveManagedHost(ctx context.Context, tx *sql.Tx, project, app, actor string, in catalog.Doc) (catalog.Doc, error) {
 	name, address := in.Str("host_name"), in.Str("host_innerip")
 	if net.ParseIP(address) == nil {
 		return nil, catalog.Invalid("主机 IP 地址无效")
@@ -68,7 +68,7 @@ func SaveManagedHostWithSource(ctx context.Context, tx *sql.Tx, project, app, ac
 			keys = append(keys, key)
 		}
 	}
-	catalog.RecordHostFieldSources(in, keys, source, now)
+	catalog.RecordHostFieldSources(in, keys, catalog.FieldSourceManual, now)
 	if project == "" {
 		project = app
 	}
@@ -76,7 +76,7 @@ func SaveManagedHostWithSource(ctx context.Context, tx *sql.Tx, project, app, ac
 		return nil, err
 	}
 	catalog.AssetChanges(in, actor, true)
-	return in, catalog.Persist(ctx, tx, catalog.HostKind, in, true)
+	return in, catalog.Persist(ctx, tx, catalog.HostKind, in)
 }
 
 func normalize(ctx context.Context, tx *sql.Tx, app string, host catalog.Doc) error {

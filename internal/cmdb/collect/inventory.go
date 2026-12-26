@@ -116,7 +116,7 @@ WHERE kind=$1 AND id=$2`, NodeInventoryKind, id, nowStr)
 	if err := catalog.Persist(ctx, tx, NodeInventoryKind, catalog.Doc{
 		"id": id, "appid": scope, "registeredName": name, "registeredAddress": address,
 		"observedAt": nowStr, "snapshotDigest": digest, "snapshot": json.RawMessage(snapshotJSON),
-	}, true); err != nil {
+	}); err != nil {
 		return err
 	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO cmdb_inventory_snapshots
@@ -198,7 +198,7 @@ func ProjectNodeInventory(ctx context.Context, tx *sql.Tx, project, scope, id, n
 			host["lifecycle_status"] = catalog.HostLifecycleActive
 			changed = true
 		}
-		if merged, _ := catalog.MergeCollectedHostFields(host, collected, now); merged {
+		if catalog.MergeCollectedHostFields(host, collected, now) {
 			changed = true
 		}
 		if ruleChanged, err := region.ApplyTo(ctx, tx, project, host, now); err != nil {
@@ -207,7 +207,7 @@ func ProjectNodeInventory(ctx context.Context, tx *sql.Tx, project, scope, id, n
 			changed = true
 		}
 		if changed {
-			if err := catalog.Persist(ctx, tx, catalog.HostKind, host, true); err != nil {
+			if err := catalog.Persist(ctx, tx, catalog.HostKind, host); err != nil {
 				return err
 			}
 		}

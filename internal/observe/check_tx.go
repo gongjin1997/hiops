@@ -243,7 +243,7 @@ func FinalizeCheckRunTx(ctx context.Context, tx *sql.Tx, project, runID string, 
 		}
 		itemVerdicts = append(itemVerdicts, EvaluateAttempts(items, threshold).Verdict)
 	}
-	overall := EvaluateRun(itemVerdicts, 100)
+	overall := EvaluateRun(itemVerdicts)
 	now := time.Now()
 	run.Status = overall.Verdict
 	run.TotalItems = overall.TotalItems

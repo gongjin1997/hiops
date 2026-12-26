@@ -808,15 +808,14 @@ type OpsLegacyScriptEntry struct {
 	ExecuteUser string            `json:"executeUser,omitempty" label:"执行账号" desc:"脚本执行系统账号"`
 	Digest      string            `json:"sha256,omitempty" label:"内容摘要" desc:"可选的 64 位 SHA-256 校验摘要" maxLength:"64"`
 	ScriptType  string            `json:"scriptType" label:"脚本类型" desc:"脚本类型，支持 shell 或 python" required:"true" enum:"shell,python"`
-	File        string            `json:"file,omitempty" label:"历史文件路径" desc:"仅离线文件导入使用，HTTP 导入不读取服务端本地文件"`
-	Content     string            `json:"content,omitempty" label:"脚本内容" desc:"HTTP 导入时提供的脚本正文内容"`
+	Content     string            `json:"content,omitempty" label:"脚本内容" desc:"脚本正文；历史登记文件里只写了路径的条目，要先把正文填进来"`
 	ScriptName  string            `json:"scriptName,omitempty" label:"脚本名称" desc:"可选的脚本名称，留空时自动生成" maxLength:"32"`
 	Parameters  map[string]string `json:"parameters,omitempty" label:"参数校验规则" desc:"参数名到正则规则的映射"`
 }
 
 // ImportLegacyNodeScriptRegistryTx imports legacy host-local JSON registration files
 // into ops_script_t as approved scripts during migration (P3-07, 方案 3.7).
-func ImportLegacyNodeScriptRegistryTx(ctx context.Context, tx *sql.Tx, app, actor string, rawJSON []byte, readFile func(string) ([]byte, error)) (LegacyImportResult, error) {
+func ImportLegacyNodeScriptRegistryTx(ctx context.Context, tx *sql.Tx, app, actor string, rawJSON []byte) (LegacyImportResult, error) {
 	var out LegacyImportResult
 	var entries []OpsLegacyScriptEntry
 	dec := json.NewDecoder(bytes.NewReader(rawJSON))
@@ -843,15 +842,8 @@ func ImportLegacyNodeScriptRegistryTx(ctx context.Context, tx *sql.Tx, app, acto
 			return out, BasicInvalid(fmt.Sprintf("第 %d 条登记脚本类型无效: %s", idx+1, entry.ScriptType))
 		}
 		content := entry.Content
-		if content == "" && entry.File != "" && readFile != nil {
-			data, ferr := readFile(entry.File)
-			if ferr != nil {
-				return out, BasicInvalid(fmt.Sprintf("第 %d 条登记脚本文件读取失败: %v", idx+1, ferr))
-			}
-			content = string(data)
-		}
 		if strings.TrimSpace(content) == "" {
-			return out, BasicInvalid(fmt.Sprintf("第 %d 条登记脚本缺少内容或可读取的本地文件", idx+1))
+			return out, BasicInvalid(fmt.Sprintf("第 %d 条登记脚本缺少正文", idx+1))
 		}
 		computed := agentproto.ScriptContentDigest(content)
 		if entry.Digest != "" && !strings.EqualFold(entry.Digest, computed) {

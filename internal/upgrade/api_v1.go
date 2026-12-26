@@ -187,7 +187,7 @@ func (s *Service) handleV1UpgradeList(w http.ResponseWriter, r *http.Request) {
 		curVersionSource = VersionSourceRuntime
 	}
 
-	records, err := queryUnifiedHistory(ctx, tx, "", 100, 0, schemaVer, runningVersion, runningDigest)
+	records, err := queryUnifiedHistory(ctx, tx, schemaVer, runningVersion, runningDigest)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
@@ -254,14 +254,14 @@ func (s *Service) handleV1UpgradeDetail(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	defer tx.Rollback()
-	detail, err := platformUpgradeDetail(tx, r, id, false)
+	detail, err := platformUpgradeDetail(tx, r, id)
 	if errors.Is(err, sql.ErrNoRows) {
 		schemaVer, schemaErr := currentSchemaVersionTx(ctx, tx)
 		if schemaErr != nil {
 			httpx.InternalError(w, schemaErr)
 			return
 		}
-		rec, installErr := loadVisibleInstallByID(ctx, tx, id, true, schemaVer, s.evidencedRunningVersion(), s.evidencedRunningDigest())
+		rec, installErr := loadVisibleInstallByID(ctx, tx, id, schemaVer, s.evidencedRunningVersion(), s.evidencedRunningDigest())
 		if errors.Is(installErr, sql.ErrNoRows) {
 			httpx.Fail(w, http.StatusNotFound, "平台升级记录不存在")
 			return

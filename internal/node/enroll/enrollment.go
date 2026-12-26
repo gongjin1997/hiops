@@ -47,7 +47,7 @@ type enrollmentNode struct {
 type enrollmentBinding struct {
 	project, actor, actorVersion, membershipVersion string
 	projectRevision, targetRevision                 int
-	app, asset, nodeVersion, nodeID, nodeEnv        string
+	nodeVersion                                     string
 }
 
 func (s *Service) RegisterEnrollment(m *http.ServeMux) {
@@ -103,7 +103,7 @@ func (s *Service) createNodeEnrollment(w http.ResponseWriter, r *http.Request) {
 		httpx.FailFields(w, fe.List())
 		return
 	}
-	record, err := s.issueNodeEnrollment(r, actor.ID, input, "")
+	record, err := s.issueNodeEnrollment(r, actor.ID, input)
 	if err != nil {
 		httpx.RespondReleaseError(w, err)
 		return
@@ -125,7 +125,7 @@ func sameEnrollmentIP(first, second string) bool {
 	return okA && okB && a == b
 }
 
-func (s *Service) issueNodeEnrollment(r *http.Request, actor string, input NodeEnrollmentRequest, cmdbApp string) (agentproto.EnrollRecord, error) {
+func (s *Service) issueNodeEnrollment(r *http.Request, actor string, input NodeEnrollmentRequest) (agentproto.EnrollRecord, error) {
 	input.Name, input.Address, input.Environment = strings.TrimSpace(input.Name), strings.TrimSpace(input.Address), strings.TrimSpace(input.Environment)
 	ip, validIP := enrollmentIP(input.Address)
 	var fe httpx.FieldErrors
@@ -149,9 +149,7 @@ func (s *Service) issueNodeEnrollment(r *http.Request, actor string, input NodeE
 			Details: map[string]any{"fields": fe.List()},
 		}
 	}
-	if cmdbApp == "" {
-		input.Address = ip.String()
-	}
+	input.Address = ip.String()
 	build, err := s.enrollmentAgentBuild(input.Arch)
 	if errors.Is(err, errEnrollmentArchitecture) {
 		return agentproto.EnrollRecord{}, &httpx.ReleaseError{Status: 422, Message: "当前安装没有这种 CPU 架构的 hiops-agent"}
@@ -169,7 +167,7 @@ func (s *Service) issueNodeEnrollment(r *http.Request, actor string, input NodeE
 		return agentproto.EnrollRecord{}, err
 	}
 	defer tx.Rollback()
-	binding := enrollmentBinding{project: r.PathValue("project"), actor: actor, app: cmdbApp}
+	binding := enrollmentBinding{project: r.PathValue("project"), actor: actor}
 	if _, _, err = iam.LockLocalSession(r, tx, actor, false); err != nil {
 		return agentproto.EnrollRecord{}, err
 	}
@@ -178,11 +176,6 @@ func (s *Service) issueNodeEnrollment(r *http.Request, actor string, input NodeE
 	}
 	if err = readEnrollmentAuthority(ctx, tx, &binding); err != nil {
 		return agentproto.EnrollRecord{}, err
-	}
-	if cmdbApp != "" {
-		if err = s.withEnrollmentAsset(ctx, tx, &binding, input.Name, input.Address, false); err != nil {
-			return agentproto.EnrollRecord{}, err
-		}
 	}
 	nodes, err := matchingEnrollmentNodes(ctx, tx, binding.project, input.Name, input.Address)
 	if err == nil && input.NodeID == "" {
@@ -221,8 +214,8 @@ func (s *Service) issueNodeEnrollment(r *http.Request, actor string, input NodeE
 		node.id = store.UID()
 		// The normal node API compares a SHA-256 digest. An empty stored value
 		// cannot authenticate, including when the submitted bearer is empty.
-		err = tx.QueryRowContext(ctx, `INSERT INTO node_agents(id,project_id,name,address,environment,token_hash,host_asset_id)
- VALUES($1,$2,$3,$4,$5,'',$6) RETURNING xmin::text`, node.id, binding.project, input.Name, input.Address, input.Environment, binding.asset).Scan(&node.version)
+		err = tx.QueryRowContext(ctx, `INSERT INTO node_agents(id,project_id,name,address,environment,token_hash)
+ VALUES($1,$2,$3,$4,$5,'') RETURNING xmin::text`, node.id, binding.project, input.Name, input.Address, input.Environment).Scan(&node.version)
 		if release.CatalogConflict(err) {
 			return agentproto.EnrollRecord{}, &httpx.ReleaseError{Status: 409, Message: "当前部署目标已登记同名节点"}
 		}
@@ -235,10 +228,10 @@ func (s *Service) issueNodeEnrollment(r *http.Request, actor string, input NodeE
 		Environment: input.Environment, Status: "issued", Token: token}
 	err = tx.QueryRowContext(ctx, `INSERT INTO node_enrollments
  (id,project_id,node_id,actor,actor_version,membership_version,project_revision,target_revision,node_version,
- node_name,node_address,node_environment,cmdb_app,cmdb_asset,token_hash,agent_sha256)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16) RETURNING expires_at`, record.ID, binding.project, record.NodeID, binding.actor, binding.actorVersion, binding.membershipVersion,
+ node_name,node_address,node_environment,token_hash,agent_sha256)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING expires_at`, record.ID, binding.project, record.NodeID, binding.actor, binding.actorVersion, binding.membershipVersion,
 		binding.projectRevision, binding.targetRevision, binding.nodeVersion, record.Name, record.Address,
-		record.Environment, binding.app, binding.asset, store.TokenDigest(token), build.SHA256).Scan(&record.ExpiresAt)
+		record.Environment, store.TokenDigest(token), build.SHA256).Scan(&record.ExpiresAt)
 	if err == nil {
 		err = auditpkg.Record(ctx, tx, binding.project, actor, "node.enrollment.issue", record.ID)
 	}
@@ -331,15 +324,14 @@ func reissueEnrollmentNode(ctx context.Context, tx *sql.Tx, binding enrollmentBi
 		return &httpx.ReleaseError{Status: 409, Message: "节点仍有生效的接入票据，请等待到期或撤销后再签发"}
 	}
 	if node.credential == "" {
-		var previousApp, previousAsset string
-		err = tx.QueryRowContext(ctx, `SELECT cmdb_app,cmdb_asset FROM node_enrollments
- WHERE node_id=$1 ORDER BY created_at DESC,id LIMIT 1`, node.id).Scan(&previousApp, &previousAsset)
-		if errors.Is(err, sql.ErrNoRows) || err == nil && (previousApp != binding.app || previousAsset != binding.asset) {
-			return &httpx.ReleaseError{Status: 409, Message: "请从原资产所属入口为此节点重新签发"}
+		var issued bool
+		err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM node_enrollments WHERE node_id=$1)`, node.id).Scan(&issued)
+		if err == nil && !issued {
+			return &httpx.ReleaseError{Status: 409, Message: "此节点没有首次接入记录，不能重新签发票据"}
 		}
 		return err
 	}
-	if binding.app != "" || in.NodeID != node.id || !in.ReplaceCredential {
+	if in.NodeID != node.id || !in.ReplaceCredential {
 		return &httpx.ReleaseError{Status: 409, Message: "接入已登记节点需要指定 nodeId 并明确同意更换节点凭据"}
 	}
 	return ensureEnrollmentNodeIdle(ctx, tx, binding.project, node)

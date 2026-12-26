@@ -84,7 +84,7 @@ func runAdminConfigCheck(args []string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if err := conf.ValidateRequiredForRun(cfg, sec); err != nil {
+	if err := conf.ValidateRequiredForRun(sec); err != nil {
 		return err
 	}
 	if _, err := configuredPlatform(cfg, sec); err != nil {
@@ -218,7 +218,7 @@ func runAdminInit(args []string, stdout io.Writer) error {
 	}
 	audit.SetActiveAuditSigner(auditSigner)
 	wroteFile := false
-	res, err := iam.AdminInitAccount(ctx, db, username, displayName, "", func(pw string) error {
+	res, err := iam.AdminInitAccount(ctx, db, username, displayName, func(pw string) error {
 		if err := writeProtectedPasswordFile(passwordFile, pw); err != nil {
 			return err
 		}
@@ -314,7 +314,7 @@ func runAdminKeyRotate(args []string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if err := conf.ValidateRequiredForRun(cfg, sec); err != nil {
+	if err := conf.ValidateRequiredForRun(sec); err != nil {
 		return err
 	}
 	kr, err := keyring.ParseSpec(sec.CredentialKey)
@@ -341,7 +341,7 @@ func runAdminKeyRotate(args []string, stdout io.Writer) error {
 	}
 	audit.SetActiveAuditSigner(auditSigner)
 
-	report, err := rotate.RotateAll(ctx, db, kr, "", batchSize)
+	report, err := rotate.RotateAll(ctx, db, kr, batchSize)
 	if err != nil {
 		_ = audit.RecordPlatform(ctx, db, audit.Event{
 			ActorType:    "system",
@@ -402,7 +402,7 @@ func runAdminVerify(args []string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if err := conf.ValidateRequiredForRun(cfg, sec); err != nil {
+	if err := conf.ValidateRequiredForRun(sec); err != nil {
 		return err
 	}
 	kr, err := keyring.ParseSpec(sec.CredentialKey)
@@ -422,7 +422,7 @@ func runAdminVerify(args []string, stdout io.Writer) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 	defer cancel()
 
-	credReport, err := rotate.VerifyAll(ctx, db, kr, "")
+	credReport, err := rotate.VerifyAll(ctx, db, kr)
 	if err != nil {
 		return err
 	}

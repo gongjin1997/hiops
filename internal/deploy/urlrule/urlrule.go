@@ -93,7 +93,7 @@ func (p Prefix) Match(target string) error {
 
 // ValidateTemplateSyntax checks that a step URL (with or without ${...} placeholders)
 // has a static HTTPS scheme and static host so it can be verified against rules at save time.
-func ValidateTemplateSyntax(template string, httpsOnly bool) error {
+func ValidateTemplateSyntax(template string) error {
 	template = strings.TrimSpace(template)
 	if template == "" {
 		return errors.New("接口地址不能为空")
@@ -104,7 +104,7 @@ func ValidateTemplateSyntax(template string, httpsOnly bool) error {
 		if err != nil {
 			return err
 		}
-		if httpsOnly && u.Scheme != "https" {
+		if u.Scheme != "https" {
 			return errors.New("接口调用规则仅支持 HTTPS 地址")
 		}
 		_, err = cleanPath(u)
@@ -124,7 +124,7 @@ func ValidateTemplateSyntax(template string, httpsOnly bool) error {
 	if err != nil {
 		return err
 	}
-	if httpsOnly && head.Scheme != "https" {
+	if head.Scheme != "https" {
 		return errors.New("接口调用规则仅支持 HTTPS 地址")
 	}
 	if strings.Contains(strings.ToLower(tail), "%2f") || strings.Contains(strings.ToLower(tail), "%5c") || strings.Contains(tail, `\`) {

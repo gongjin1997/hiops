@@ -899,7 +899,7 @@ func validateObjectStoreIntegration(
 			// (always-denied metadata addresses are still refused).
 			purpose.Registered = []string{cfg.Endpoint}
 		}
-		if err := outbound.CheckPurposeURLForSave(ctx, nil, purpose, cfg.Endpoint); err != nil {
+		if err := outbound.CheckPurposeURLForSave(ctx, purpose, cfg.Endpoint); err != nil {
 			return nil, nil, newEnvValidationError("config.endpoint", "对象存储端点未通过出站安全策略校验，请核对端点地址与平台白名单")
 		}
 		if !validateBucketName(cfg.Bucket) {
@@ -980,11 +980,11 @@ func validateOCIRegistryIntegration(
 		if scope == IntegrationScopePlatform {
 			purpose.Registered = []string{target.URL, realm}
 		}
-		if err := outbound.CheckPurposeURLForSave(ctx, nil, purpose, target.URL); err != nil {
+		if err := outbound.CheckPurposeURLForSave(ctx, purpose, target.URL); err != nil {
 			return nil, nil, newEnvValidationError("config.url", "镜像仓库地址未通过出站安全策略校验，请核对地址与平台白名单")
 		}
 		if realm != "" {
-			if err := outbound.CheckPurposeURLForSave(ctx, nil, purpose, realm); err != nil {
+			if err := outbound.CheckPurposeURLForSave(ctx, purpose, realm); err != nil {
 				return nil, nil, newEnvValidationError("config.tokenRealm", "令牌地址未通过出站安全策略校验，请核对地址与平台白名单")
 			}
 		}
@@ -1077,7 +1077,7 @@ func validateUpstreamDefaultsIntegration(ctx context.Context, scope string, rawC
 		if scope == IntegrationScopePlatform {
 			purpose.Registered = []string{it.BaseURL}
 		}
-		if err := outbound.CheckPurposeURLForSave(ctx, nil, purpose, it.BaseURL); err != nil {
+		if err := outbound.CheckPurposeURLForSave(ctx, purpose, it.BaseURL); err != nil {
 			return nil, nil, newEnvValidationError("config.items", fmt.Sprintf("上游服务 %q 地址未通过出站安全策略校验，请核对地址与平台白名单", it.Alias))
 		}
 		if it.TimeoutMs == 0 {

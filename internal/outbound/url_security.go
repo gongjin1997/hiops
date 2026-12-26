@@ -30,10 +30,7 @@ func SetOutboundLookupHostForTest(fn func(context.Context, string) ([]net.IP, er
 	outboundLookupMu.Unlock()
 }
 
-func resolveOutboundHost(ctx context.Context, host string, override func(context.Context, string) ([]net.IP, error)) ([]net.IP, error) {
-	if override != nil {
-		return override(ctx, host)
-	}
+func resolveOutboundHost(ctx context.Context, host string) ([]net.IP, error) {
 	outboundLookupMu.RLock()
 	custom := outboundLookupHost
 	outboundLookupMu.RUnlock()

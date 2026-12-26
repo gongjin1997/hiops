@@ -11,7 +11,6 @@ import (
 	"unicode/utf8"
 
 	"hiops/internal/deploy/contract"
-	"hiops/internal/deploy/runconfig"
 	"hiops/internal/httpx"
 	"hiops/internal/observe"
 )
@@ -380,10 +379,23 @@ func SaveTemplateStackOpsTx(ctx context.Context, tx *sql.Tx, app, templateID, te
 	return GetTemplateStackOpsTx(ctx, tx, app, templateID, templateVersion)
 }
 
+// oldEngineRecord reads one stack group or run that the retired deployment engine saved.
+func oldEngineRecord(ctx context.Context, tx *sql.Tx, query, id, idKey, app string) (contract.Document, error) {
+	var raw []byte
+	if err := tx.QueryRowContext(ctx, query, id, app).Scan(&raw); err != nil {
+		return nil, err
+	}
+	doc, err := contract.DecodeDocument(raw)
+	if err == nil {
+		doc[idKey] = id
+	}
+	return doc, err
+}
+
 func stackTemplateIdentity(ctx context.Context, tx *sql.Tx, env, app string, stack contract.Document) (templateID, templateVersion string, err error) {
 	templateID, templateVersion = stack.String("appModelId"), stack.String("amVersion")
 	if groupID := stack.String("groupId"); groupID != "" {
-		group, e := contract.FindDocument(ctx, tx, contract.StackGroupFamily, groupID, "groupId", app, false)
+		group, e := oldEngineRecord(ctx, tx, `SELECT payload FROM deploy_stack_groups WHERE id=$1 AND payload->>'appId'=$2`, groupID, "groupId", app)
 		if e != nil {
 			return "", "", e
 		}
@@ -402,13 +414,13 @@ func stackTemplateIdentity(ctx context.Context, tx *sql.Tx, env, app string, sta
 				stack.String("stackId") != contract.ResourceNetworkID("model-stack-host-v1", groupID, logID)[:32] {
 				return "", "", sql.ErrNoRows
 			}
-			original, e := contract.FindDocument(ctx, tx, contract.ModelJobFamily, job, "jobId", app, false)
+			original, e := oldEngineRecord(ctx, tx, `SELECT payload FROM deploy_stacks WHERE family='`+contract.ModelJobFamily+`' AND id=$1 AND payload->>'appId'=$2`, job, "jobId", app)
 			if e != nil {
 				return "", "", e
 			}
 			list, _ := group["appStackId"].([]any)
 			if env != "" && !sameScope(original, env, app) || original.String("amId") != owner || original.String("createBy") != o.Actor || !o.owns(stack) ||
-				len(list) != 1 || list[0] != job || !runconfig.ModelTaskMember(original, o.Task, contract.CatalogStepType) {
+				len(list) != 1 || list[0] != job || !createdByTask(original, o.Task) {
 				return "", "", sql.ErrNoRows
 			}
 			if v := original.String("amVersion"); v != "" {

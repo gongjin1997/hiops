@@ -77,7 +77,3 @@ func (s *Service) RecordInstallDigestWithVersion(ctx context.Context, digest, pr
 	}
 	return tx.Commit()
 }
-
-func hiopsComponent() httpx.PortalInput {
-	return httpx.PortalInput{"serviceType": httpx.LegacyUpgradeAppValue, "serviceId": httpx.LegacyUpgradeAppValue, "projectId": httpx.LegacyUpgradeAppValue, "projectName": "Hand Infra OPS Go 服务", "healthyUrl": "/readyz"}
-}

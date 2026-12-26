@@ -1392,7 +1392,7 @@ func TestP413IntegrationsCRUDTestKeyringRotateAndSingleSourceStatusPostgres(t *t
 	if err != nil {
 		t.Fatal(err)
 	}
-	rotReport, err := rotate.RotateAll(context.Background(), s.DB, krBoth, "main", 50)
+	rotReport, err := rotate.RotateAll(context.Background(), s.DB, krBoth, 50)
 	if err != nil {
 		t.Fatalf("RotateAll failed: %v", err)
 	}
@@ -1409,7 +1409,7 @@ func TestP413IntegrationsCRUDTestKeyringRotateAndSingleSourceStatusPostgres(t *t
 	if err != nil {
 		t.Fatal(err)
 	}
-	verReport, err := rotate.VerifyAll(context.Background(), s.DB, krNewOnly, "main")
+	verReport, err := rotate.VerifyAll(context.Background(), s.DB, krNewOnly)
 	if err != nil || verReport.FailedCount != 0 || verReport.LegacyCount != 0 {
 		t.Fatalf("VerifyAll with k2-only failed: err=%v report=%+v", err, verReport)
 	}

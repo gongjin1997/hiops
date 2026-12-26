@@ -97,19 +97,19 @@ func (r *RouteRegistry) SetIdempotency(db *sql.DB, ttl time.Duration, actorScope
 	r.idemScope = actorScope
 }
 
-func validateRouteSpec(kind string, spec RouteSpec) {
+func validateRouteSpec(spec RouteSpec) {
 	if spec.Method == "" || spec.Pattern == "" {
-		panic(fmt.Sprintf("%s route missing method or pattern: %+v", kind, spec))
+		panic(fmt.Sprintf("api route missing method or pattern: %+v", spec))
 	}
 	switch spec.Scope {
 	case ScopePublic, ScopeAuthenticated:
 		return
 	case ScopePlatform, ScopeEnvironment, ScopeApplication, ScopeResource:
 		if spec.Permission == "" && len(spec.AnyOf) == 0 && spec.PlatformPermission == "" {
-			panic(fmt.Sprintf("%s route %s %s missing declared permission", kind, spec.Method, spec.Pattern))
+			panic(fmt.Sprintf("api route %s %s missing declared permission", spec.Method, spec.Pattern))
 		}
 	default:
-		panic(fmt.Sprintf("%s route %s %s missing or invalid scope %q", kind, spec.Method, spec.Pattern, spec.Scope))
+		panic(fmt.Sprintf("api route %s %s missing or invalid scope %q", spec.Method, spec.Pattern, spec.Scope))
 	}
 }
 
@@ -117,14 +117,14 @@ func validateRouteSpec(kind string, spec RouteSpec) {
 // Routes lacking an explicit scope or permission panic immediately at startup (P5-01).
 func RegisterAPI(m *http.ServeMux, reg *RouteRegistry, spec RouteSpec, h http.HandlerFunc) {
 	spec = normalizeRouteSpec(spec)
-	validateRouteSpec("api", spec)
+	validateRouteSpec(spec)
 	if reg != nil {
 		reg.mu.Lock()
 		reg.specs = append(reg.specs, spec)
 		idemDB, idemTTL, idemScope := reg.idemDB, reg.idemTTL, reg.idemScope
 		reg.mu.Unlock()
 		if spec.Idempotent && idemDB != nil {
-			h = IdempotencyMiddleware(idemDB, idemTTL, false, idemScope, h)
+			h = IdempotencyMiddleware(idemDB, idemTTL, idemScope, h)
 		}
 		if reg.authorizer != nil {
 			h = reg.authorizer(spec, h)

@@ -129,7 +129,11 @@ func MigrateComponentTemplatesTx(ctx context.Context, tx *sql.Tx) (int, error) {
 			cur.String("retiredReason") == next.String("retiredReason") {
 			continue
 		}
-		if err := contract.SaveDocument(ctx, tx, componentTemplateFamily, item.id, next); err != nil {
+		raw, err := json.Marshal(next)
+		if err != nil {
+			return migrated, err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE `+table+` SET payload=$3 WHERE family=$1 AND id=$2`, componentTemplateFamily, item.id, raw); err != nil {
 			return migrated, err
 		}
 		migrated++

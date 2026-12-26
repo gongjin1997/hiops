@@ -61,7 +61,7 @@ func (a *Runner) loadScriptSigningKey() ([]byte, int, error) {
 	if _, err := os.Stat(keyPath); errors.Is(err, os.ErrNotExist) {
 		return nil, 0, os.ErrNotExist
 	}
-	raw, err := readLocalOperationFile(keyPath, 64<<10, false)
+	raw, err := readLocalOperationFile(keyPath, 64<<10)
 	if err != nil {
 		return nil, 0, basicFileError("无法读取节点脚本签名密钥文件")
 	}
@@ -288,7 +288,7 @@ func (a *Runner) loadSignedScriptRegistry() (*agentproto.SignedScriptRegistry, e
 		}
 		return nil, err
 	}
-	raw, err := readLocalOperationFile(cachePath, 4<<20, false)
+	raw, err := readLocalOperationFile(cachePath, 4<<20)
 	if err != nil {
 		return nil, basicFileError("节点未同步已签名的脚本登记缓存")
 	}

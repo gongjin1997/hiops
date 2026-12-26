@@ -91,7 +91,7 @@ func ValidateRegistryCACert(raw string) error {
 	return nil
 }
 
-func RegistryHTTPClient(caCertPEM string, registeredEndpoints ...string) (*http.Client, error) {
+func RegistryHTTPClient(caCertPEM string) (*http.Client, error) {
 	caCertPEM = strings.TrimSpace(caCertPEM)
 	opts := []outbound.ClientOption{outbound.WithUseLastResponse()}
 	if caCertPEM != "" {

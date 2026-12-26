@@ -149,7 +149,7 @@ func (s *Service) changeDirectory(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
-	if _, err = iam.LockProjectSession(r, tx, actor.ID, env, "admin"); err != nil {
+	if err = iam.LockProjectSession(r, tx, actor.ID, env, "admin"); err != nil {
 		httpx.RespondReleaseError(w, err)
 		return
 	}

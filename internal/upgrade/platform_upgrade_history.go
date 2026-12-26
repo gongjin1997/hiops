@@ -9,13 +9,10 @@ import (
 
 const visibleUpgrade = `NOT EXISTS(SELECT 1 FROM upgrade_events e WHERE e.upgrade_id=u.id AND e.status='hidden')`
 
-func platformUpgradeDetail(tx *sql.Tx, r *http.Request, id string, serviceList bool) (any, error) {
+func platformUpgradeDetail(tx *sql.Tx, r *http.Request, id string) (any, error) {
 	rec, err := loadVisibleUpgradeByID(r.Context(), tx, id)
 	if err != nil {
 		return nil, err
-	}
-	if serviceList {
-		return []httpx.PortalInput{hiopsComponent()}, nil
 	}
 	logs, err := loadUpgradeEventLogs(r.Context(), tx, rec)
 	if err != nil {

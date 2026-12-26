@@ -251,16 +251,11 @@ WHERE username=$1 AND account_status='active' RETURNING id`, username, int(locko
 	return true, nil
 }
 
-// RevokeOtherSessionsTx revokes all sessions of userID except keepTokenHash (or keeps only the
-// single most-recently-seen session when keepTokenHash is empty during an admin role change),
-// satisfying 方案 7.2 ("改密、停用、角色变化时吊销其他会话").
-func RevokeOtherSessionsTx(ctx context.Context, tx *sql.Tx, userID, keepTokenHash string) error {
+// RevokeOtherSessionsTx keeps only the most recently seen session of userID. It runs when an
+// administrator changes somebody's role (方案 7.2「改密、停用、角色变化时吊销其他会话」).
+func RevokeOtherSessionsTx(ctx context.Context, tx *sql.Tx, userID string) error {
 	if userID == "" {
 		return nil
-	}
-	if keepTokenHash != "" {
-		_, err := tx.ExecContext(ctx, `DELETE FROM iam_sessions WHERE user_id=$1 AND token_hash<>$2`, userID, keepTokenHash)
-		return err
 	}
 	_, err := tx.ExecContext(ctx, `
 DELETE FROM iam_sessions

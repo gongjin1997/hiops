@@ -18,50 +18,31 @@ import (
 	_ "github.com/lib/pq"
 )
 
-func TestTargetDSNDefaultsToVerifyFullAndWarnsOnWeakSSLMode(t *testing.T) {
-	dsn, warnings, err := sqlstep.TargetDSN("jdbc:postgresql://db.example.com:5432/app?currentSchema=svc", "u", "p", "/etc/ssl/ca.pem")
+func TestTargetDSNDefaultsToVerifyFullAndKeepsTheChosenSSLMode(t *testing.T) {
+	dsn, err := sqlstep.TargetDSN("jdbc:postgresql://db.example.com:5432/app?currentSchema=svc", "u", "p")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
-	}
-	if len(warnings) != 0 {
-		t.Fatalf("expected no warnings for default verify-full, got %v", warnings)
 	}
 	u, err := url.Parse(dsn)
 	if err != nil {
 		t.Fatal(err)
 	}
 	q := u.Query()
-	if q.Get("sslmode") != "verify-full" || q.Get("sslrootcert") != "/etc/ssl/ca.pem" || q.Get("search_path") != "svc" {
+	if q.Get("sslmode") != "verify-full" || q.Get("search_path") != "svc" {
 		t.Fatalf("unexpected DSN query: %s", u.RawQuery)
 	}
-
-	// Explicit weaker sslmodes are kept with clear warnings.
-	for _, tc := range []struct {
-		mode string
-		want string
-	}{
-		{"disable", "明文"},
-		{"require", "不校验证书"},
-		{"verify-ca", "不校验主机名"},
-	} {
-		dsn2, warns, err := sqlstep.TargetDSN("postgres://db.example.com:5432/app?sslmode="+tc.mode, "u", "p", "")
-		if err != nil {
-			t.Fatalf("sslmode=%s unexpected err: %v", tc.mode, err)
-		}
-		if !strings.Contains(dsn2, "sslmode="+tc.mode) {
-			t.Fatalf("expected sslmode=%s preserved in %s", tc.mode, dsn2)
-		}
-		if len(warns) == 0 || !strings.Contains(warns[0], tc.want) {
-			t.Fatalf("expected warning containing %q for sslmode=%s, got %v", tc.want, tc.mode, warns)
+	for _, mode := range []string{"disable", "require", "verify-ca", "verify-full"} {
+		dsn, err := sqlstep.TargetDSN("postgres://db.example.com:5432/app?sslmode="+mode, "u", "p")
+		if err != nil || !strings.Contains(dsn, "sslmode="+mode) {
+			t.Fatalf("sslmode=%s: %s (%v)", mode, dsn, err)
 		}
 	}
 
 	// Risky JDBC properties and unsupported sslmodes are rejected.
-	if _, _, err := sqlstep.TargetDSN("jdbc:postgresql://db:5432/app?socketFactory=evil", "u", "p", ""); err == nil {
-		t.Fatal("expected risky JDBC property rejected")
-	}
-	if _, _, err := sqlstep.TargetDSN("postgres://db:5432/app?sslmode=prefer", "u", "p", ""); err == nil {
-		t.Fatal("expected unsupported sslmode=prefer rejected")
+	for _, raw := range []string{"jdbc:postgresql://db:5432/app?socketFactory=evil", "postgres://db:5432/app?sslmode=prefer"} {
+		if _, err := sqlstep.TargetDSN(raw, "u", "p"); err == nil {
+			t.Fatalf("accepted %s", raw)
+		}
 	}
 }
 

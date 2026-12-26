@@ -263,12 +263,12 @@ func loadLockedEnrollment(ctx context.Context, tx *sql.Tx, project, id string) (
 	var record storedNodeEnrollment
 	record.binding.project = project
 	err := tx.QueryRowContext(ctx, `SELECT id,node_id,node_name,node_address,node_environment,status,expires_at,
- actor,actor_version,membership_version,project_revision,target_revision,node_version,cmdb_app,cmdb_asset,
+ actor,actor_version,membership_version,project_revision,target_revision,node_version,
  token_hash,agent_sha256,coalesce(credential_hash,''),expires_at<=clock_timestamp()
  FROM node_enrollments WHERE project_id=$1 AND id=$2 FOR UPDATE`, project, id).
 		Scan(&record.ID, &record.NodeID, &record.Name, &record.Address, &record.Environment, &record.Status, &record.ExpiresAt,
 			&record.binding.actor, &record.binding.actorVersion, &record.binding.membershipVersion, &record.binding.projectRevision,
-			&record.binding.targetRevision, &record.binding.nodeVersion, &record.binding.app, &record.binding.asset, &record.tokenHash,
+			&record.binding.targetRevision, &record.binding.nodeVersion, &record.tokenHash,
 			&record.agentSHA256, &record.credential, &record.expired)
 	return record, err
 }
@@ -290,11 +290,6 @@ func (s *Service) revalidateEnrollment(ctx context.Context, tx *sql.Tx, record s
 	}
 	if record.Status != "online" && (projectRevision != binding.projectRevision || targetRevision != binding.targetRevision) {
 		return enrollmentNode{}, &httpx.ReleaseError{Status: 409, Message: "签发绑定的环境或部署目标已经变更"}
-	}
-	if binding.app != "" {
-		if err = s.withEnrollmentAsset(ctx, tx, &binding, record.Name, record.Address, false); err != nil {
-			return enrollmentNode{}, err
-		}
 	}
 	nodes, err := matchingEnrollmentNodes(ctx, tx, binding.project, record.Name, record.Address)
 	if err != nil {
@@ -326,16 +321,8 @@ func (s *Service) revalidateEnrollment(ctx context.Context, tx *sql.Tx, record s
 }
 
 func (s *Service) activateEnrollment(ctx context.Context, tx *sql.Tx, record storedNodeEnrollment, node enrollmentNode) error {
-	record.binding.nodeID = node.id
-	record.binding.nodeEnv = node.environment
-	if record.binding.app != "" {
-		if err := s.withEnrollmentAsset(ctx, tx, &record.binding, node.name, node.address, true); err != nil {
-			return err
-		}
-	}
 	if _, err := tx.ExecContext(ctx, `UPDATE node_agents SET token_hash=$2,last_seen=clock_timestamp(),
- reported_version=NULL,reported_revision=NULL,poll_observed_at=NULL,
- host_asset_id=CASE WHEN $3<>'' THEN $3 ELSE host_asset_id END WHERE id=$1`, node.id, record.credential, record.binding.asset); err != nil {
+ reported_version=NULL,reported_revision=NULL,poll_observed_at=NULL WHERE id=$1`, node.id, record.credential); err != nil {
 		return err
 	}
 	return advanceEnrollment(ctx, tx, `UPDATE node_enrollments SET status='online',observed_at=clock_timestamp()

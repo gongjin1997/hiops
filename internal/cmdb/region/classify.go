@@ -66,7 +66,7 @@ func (r *RegionRule) place(host catalog.Doc, master catalog.MasterData, overwrit
 			}
 			catalog.ForgetHostFieldSources(host, keys)
 		}
-		if merged, _ := catalog.MergeCollectedHostFields(host, to.values, now); merged {
+		if catalog.MergeCollectedHostFields(host, to.values, now) {
 			dirty = true
 		}
 		if differs {

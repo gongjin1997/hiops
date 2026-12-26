@@ -216,7 +216,7 @@ func TestE02BufferedResponsePostgres(t *testing.T) {
 				httpx.WriteJSON(w, 202, map[string]bool{"accepted": true})
 			}
 			actor := func(*http.Request) string { return "fixture" }
-			next := httpx.IdempotencyMiddleware(db, time.Hour, true, actor, perform)
+			next := httpx.IdempotencyMiddleware(db, time.Hour, actor, perform)
 			if atomic {
 				next = httpx.AtomicIdempotency(db, actor, func(w http.ResponseWriter, r *http.Request, _ *sql.Tx) { perform(w, r) })
 			}

@@ -78,11 +78,11 @@ func resolveInput(raw []byte, v ValidationContext, path string, fields *httpx.Fi
 		fields.Add(path, "步骤属性包含重复或无法确认的字段")
 		return empty, zero, false
 	}
-	input, ok := ParseStepInput(raw, path, "", fields)
+	input, ok := ParseStepInput(raw, path, fields)
 	if !ok {
 		return empty, zero, false
 	}
-	norm, ok := ValidateStepInput(input, v, path, "", fields)
+	norm, ok := ValidateStepInput(input, v, path, fields)
 	if !ok {
 		return empty, zero, false
 	}
@@ -197,7 +197,7 @@ func resolveInput(raw []byte, v ValidationContext, path string, fields *httpx.Fi
 	input.AuthType = norm.Rule.AuthType
 	input.TimeoutSeconds = norm.TimeoutSeconds
 	v.AllowTemplateURL = false
-	result, ok := ValidateStepInput(input, v, path, "", fields)
+	result, ok := ValidateStepInput(input, v, path, fields)
 	if !ok || result.IsTemplateURL || result.HasDynamicBodyRefs || result.Rule.ID != norm.Rule.ID || result.Rule.HTTPSPrefix != norm.Rule.HTTPSPrefix || result.Rule.AuthType != norm.Rule.AuthType {
 		if ok {
 			add("ruleId", "实际请求未匹配原接口规则")
@@ -225,7 +225,7 @@ func safePairs(raw string) bool {
 // A subsequent write or deployment must still pass Prepare with live policy.
 func SafeStoredInput(raw []byte) bool {
 	var fields httpx.FieldErrors
-	in, ok := ParseStepInput(raw, "config", "", &fields)
+	in, ok := ParseStepInput(raw, "config", &fields)
 	if !ok || in.AuthMigrationStatus != "" || in.OutParam != "" || in.APIURL == "" || !UnambiguousJSON(raw) {
 		return false
 	}

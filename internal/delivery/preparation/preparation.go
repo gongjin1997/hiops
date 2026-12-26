@@ -9,7 +9,8 @@ import (
 //go:embed preparation.sql
 var PreparationSchema string
 
-func Lock(ctx context.Context, tx *sql.Tx, scope string) error {
-	_, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, "legacy-delivery/"+scope)
+// LockParameters keeps two writers from changing the environment parameters at once.
+func LockParameters(ctx context.Context, tx *sql.Tx) error {
+	_, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, "legacy-delivery/parameters")
 	return err
 }

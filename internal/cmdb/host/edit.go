@@ -202,7 +202,7 @@ func (e edit) create(ctx context.Context, tx *sql.Tx, scope catalog.Scope, at pl
 		setText(host, "business_group", &group)
 	}
 	place.put(host, time.Now().UTC())
-	if host, err = SaveManagedHostWithSource(ctx, tx, scope.Env, scope.App, scope.Actor.ID, host, catalog.FieldSourceManual); err != nil {
+	if host, err = SaveManagedHost(ctx, tx, scope.Env, scope.App, scope.Actor.ID, host); err != nil {
 		return nil, err
 	}
 	return host, scope.Audit(ctx, tx, "cmdb.host.create", host.Str("id"), map[string]any{"name": *e.name, "address": *e.address})

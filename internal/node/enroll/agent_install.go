@@ -83,20 +83,20 @@ func (s *Service) queueNodeProvision(r *http.Request, project, actor, node, acti
 		return "", err
 	}
 	defer tx.Rollback()
-	if _, err = iam.LockProjectSession(r, tx, actor, project, "admin"); err != nil {
+	if err = iam.LockProjectSession(r, tx, actor, project, "admin"); err != nil {
 		return "", err
 	}
 	if err = store.LockReleaseProject(ctx, tx, project); err != nil {
 		return "", err
 	}
-	id, err := s.QueueProvisionTx(ctx, tx, project, actor, node, action, version, "")
+	id, err := s.QueueProvisionTx(ctx, tx, project, actor, node, action, version)
 	if err != nil {
 		return "", err
 	}
 	return id, tx.Commit()
 }
 
-func (s *Service) QueueProvisionTx(ctx context.Context, tx *sql.Tx, project, actor, node, action, version, requestedID string) (string, error) {
+func (s *Service) QueueProvisionTx(ctx context.Context, tx *sql.Tx, project, actor, node, action, version string) (string, error) {
 	var name, address, environment, token string
 	err := tx.QueryRowContext(ctx, `SELECT name,coalesce(address,''),environment,token_hash FROM node_agents
  WHERE id=$1 AND project_id=$2 AND disabled_at IS NULL FOR NO KEY UPDATE`, node, project).Scan(&name, &address, &environment, &token)
@@ -125,7 +125,7 @@ func (s *Service) QueueProvisionTx(ctx context.Context, tx *sql.Tx, project, act
 	err = tx.QueryRowContext(ctx, `SELECT id,action,coalesce(digest,'') FROM node_agent_installs WHERE node_id=$1
  AND status IN('queued','leased')`, node).Scan(&previous, &existingAction, &existingDigest)
 	if err == nil {
-		if requestedID != "" || existingAction != action || existingDigest != spec.Digest {
+		if existingAction != action || existingDigest != spec.Digest {
 			return "", &httpx.ReleaseError{Status: 409, Message: "节点已有待完成的安装维护"}
 		}
 		return previous, nil
@@ -133,10 +133,7 @@ func (s *Service) QueueProvisionTx(ctx context.Context, tx *sql.Tx, project, act
 	if !errors.Is(err, sql.ErrNoRows) {
 		return "", err
 	}
-	id := requestedID
-	if id == "" {
-		id = store.UID()
-	}
+	id := store.UID()
 	_, err = tx.ExecContext(ctx, `INSERT INTO node_agent_installs(id,node_id,project_id,actor,node_name,node_address,
  node_environment,node_token_hash,action,version,digest,status)
  VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,nullif($10,''),nullif($11,''),'queued')`, id, node, project, actor, name, address, environment, token, action, spec.Version, spec.Digest)

@@ -69,20 +69,19 @@ func TestEvaluateAttemptsAllFourVerdicts(t *testing.T) {
 
 func TestEvaluateRunAllFourVerdicts(t *testing.T) {
 	cases := []struct {
-		name      string
-		verdicts  []string
-		threshold int
-		want      string
+		name     string
+		verdicts []string
+		want     string
 	}{
-		{name: "passed", verdicts: []string{observe.VerdictPassed, observe.VerdictPassed}, threshold: 100, want: observe.VerdictPassed},
-		{name: "failed", verdicts: []string{observe.VerdictPassed, observe.VerdictFailed}, threshold: 100, want: observe.VerdictFailed},
-		{name: "timeout", verdicts: []string{observe.VerdictPassed, observe.VerdictTimeout}, threshold: 100, want: observe.VerdictTimeout},
-		{name: "pending_config", verdicts: []string{observe.VerdictPassed, observe.VerdictPendingConfig}, threshold: 100, want: observe.VerdictPendingConfig},
-		{name: "failed overrides pending", verdicts: []string{observe.VerdictPendingConfig, observe.VerdictFailed}, threshold: 100, want: observe.VerdictFailed},
+		{name: "passed", verdicts: []string{observe.VerdictPassed, observe.VerdictPassed}, want: observe.VerdictPassed},
+		{name: "failed", verdicts: []string{observe.VerdictPassed, observe.VerdictFailed}, want: observe.VerdictFailed},
+		{name: "timeout", verdicts: []string{observe.VerdictPassed, observe.VerdictTimeout}, want: observe.VerdictTimeout},
+		{name: "pending_config", verdicts: []string{observe.VerdictPassed, observe.VerdictPendingConfig}, want: observe.VerdictPendingConfig},
+		{name: "failed overrides pending", verdicts: []string{observe.VerdictPendingConfig, observe.VerdictFailed}, want: observe.VerdictFailed},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got := observe.EvaluateRun(tc.verdicts, tc.threshold)
+			got := observe.EvaluateRun(tc.verdicts)
 			if got.Verdict != tc.want {
 				t.Fatalf("EvaluateRun(%v) = %q, want %q (%+v)", tc.verdicts, got.Verdict, tc.want, got)
 			}
