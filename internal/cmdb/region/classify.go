@@ -93,8 +93,13 @@ func ApplyTo(ctx context.Context, tx *sql.Tx, env string, host catalog.Doc, now 
 	if err != nil {
 		return false, err
 	}
-	_, _, dirty := rule.place(host, master, false, now)
-	return dirty, nil
+	return rule.Apply(host, master, now), nil
+}
+
+// Apply 根据已匹配的规则补全归属，保留人工填写的字段。表格导入时共用一份基础数据。
+func (r *RegionRule) Apply(host catalog.Doc, master catalog.MasterData, now time.Time) bool {
+	_, _, dirty := r.place(host, master, false, now)
+	return dirty
 }
 
 // ReclassifyHostDiff describes the dry-run or applied change for one host during reclassification.

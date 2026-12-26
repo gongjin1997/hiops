@@ -208,7 +208,7 @@ func TestHostCreateSafeErrorsAndBusinessRejectionsSynthetic(t *testing.T) {
 		assertNoHostFaultLeaks(t, "save-managed-host-duplicate", rec.Body.String(), logBuf.String(), fmt.Sprint(rec.Header()))
 	})
 
-	// 3. PG constraint & driver faults during SaveManagedHostWithSource / Persist.
+	// 3. PG constraint & driver faults during insertHost / Persist.
 	for _, tc := range []struct {
 		name         string
 		err          error

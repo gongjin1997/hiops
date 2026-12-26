@@ -12,6 +12,8 @@ import (
 	"strings"
 
 	"hiops/internal/cmdb/catalog"
+	"hiops/internal/cmdb/hostref"
+	"hiops/internal/cmdb/region"
 	"hiops/internal/httpx"
 	"hiops/internal/sheet"
 )
@@ -174,31 +176,45 @@ func (a API) importHosts(w http.ResponseWriter, r *http.Request) {
 
 // importer 处理一份主机表格。
 type importer struct {
-	ctx    context.Context
-	tx     *sql.Tx
-	scope  catalog.Scope
-	facts  facts
-	at     places
-	byName map[string]string // 在用主机的主机名到编号
-	rows   map[string]int    // 已经处理过的主机编号到行号
+	ctx       context.Context
+	tx        *sql.Tx
+	scope     catalog.Scope
+	facts     facts
+	at        places
+	byName    map[string]string // 在用主机的主机名到编号
+	byAddress map[string]int    // 在用主机占用的地址，改地址后释放原地址
+	rows      map[string]int    // 已经处理过的主机编号到行号
 }
 
 func newImporter(ctx context.Context, tx *sql.Tx, scope catalog.Scope) (*importer, error) {
-	in := &importer{ctx: ctx, tx: tx, scope: scope, byName: map[string]string{}, rows: map[string]int{}}
-	views, err := All(ctx, tx, scope.Env, scope.App)
+	in := &importer{ctx: ctx, tx: tx, scope: scope, byName: map[string]string{}, byAddress: map[string]int{}, rows: map[string]int{}}
+	// admit 已持有资产目录锁。只读一次查重字段，不为每一行重新扫描增长中的主机表。
+	rows, err := tx.QueryContext(ctx, `SELECT h.id,coalesce(h.payload->>'host_name',''),coalesce(h.payload->>'host_innerip','')
+ FROM cmdb_instances h WHERE h.payload->>'appid'=$1 AND `+hostref.InUse("h"), scope.App)
 	if err != nil {
 		return nil, err
 	}
-	for _, v := range views {
-		if v.LifecycleStatus != catalog.HostLifecycleRetired {
-			in.byName[v.HostName] = v.ID
+	defer rows.Close()
+	for rows.Next() {
+		var id, name, address string
+		if err = rows.Scan(&id, &name, &address); err != nil {
+			return nil, err
 		}
+		if _, exists := in.byName[name]; exists {
+			id = "" // 台账里已有重名，不能代选其中一台。
+		}
+		in.byName[name] = id
+		in.byAddress[address]++
+	}
+	if err = rows.Err(); err != nil {
+		return nil, err
 	}
 	if in.facts, err = loadFacts(ctx, tx, scope.Env, scope.App); err != nil {
 		return nil, err
 	}
 	in.at = places{master: in.facts.master, topology: in.facts.topology}
-	return in, nil
+	in.at.rules, err = region.Rules(ctx, tx, scope.Env, true)
+	return in, err
 }
 
 func (in *importer) cells(host catalog.Doc) sheet.Values { return cells(in.facts.view(host), in.at) }
@@ -212,7 +228,8 @@ func (in *importer) save(row sheet.Row) (out sheet.Outcome, err error) {
 		if err != nil {
 			return out, err
 		}
-		in.byName[name], in.rows[host.Str("id")] = host.Str("id"), row.Number
+		in.byName[host.Str("host_name")], in.rows[host.Str("id")] = host.Str("id"), row.Number
+		in.byAddress[host.Str("host_innerip")]++
 		out.After = in.cells(host)
 		out.After["id"] = "" // 编号是写入时发的，预览里没有意义
 		return out, nil
@@ -237,8 +254,14 @@ func (in *importer) save(row sheet.Row) (out sheet.Outcome, err error) {
 	}
 	out.After = in.cells(host)
 	if renamed := host.Str("host_name"); renamed != out.Before["hostName"] {
-		delete(in.byName, out.Before["hostName"])
+		if in.byName[out.Before["hostName"]] == id {
+			delete(in.byName, out.Before["hostName"])
+		}
 		in.byName[renamed] = id
+	}
+	if address := host.Str("host_innerip"); address != out.Before["address"] {
+		in.byAddress[out.Before["address"]]--
+		in.byAddress[address]++
 	}
 	return out, nil
 }
@@ -255,7 +278,14 @@ func (in *importer) create(row sheet.Row) (catalog.Doc, error) {
 	if body.Errors.Any() {
 		return nil, &body.Errors
 	}
-	return change.create(in.ctx, in.tx, in.scope, in.at, lifecycle, "")
+	host, err := change.newHost(in.scope, in.at, lifecycle, "")
+	if err != nil {
+		return nil, err
+	}
+	if _, exists := in.byName[*change.name]; exists || in.byAddress[*change.address] > 0 {
+		return nil, catalog.NewRejected(http.StatusConflict, hostTaken)
+	}
+	return host, insertHost(in.ctx, in.tx, in.scope, host)
 }
 
 // update 只动和现在不一样的格子：没改的格子不算人工填写，之后采集和规则还能更新它。

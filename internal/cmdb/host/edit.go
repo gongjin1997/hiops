@@ -41,6 +41,7 @@ type placement struct {
 type places struct {
 	master   catalog.MasterData
 	topology topology.Directory
+	rules    []region.RegionRule
 }
 
 func loadPlaces(ctx context.Context, q catalog.Reader, scope catalog.Scope) (p places, err error) {
@@ -48,6 +49,16 @@ func loadPlaces(ctx context.Context, q catalog.Reader, scope catalog.Scope) (p p
 		p.topology, err = topology.Load(ctx, q, scope.Env, scope.App)
 	}
 	return p, err
+}
+
+// 规则和基础数据在一次修改内保持一致。导出和下载模板不需要读取规则。
+func (p places) classify(host catalog.Doc, now time.Time) {
+	if len(p.rules) == 0 {
+		return
+	}
+	if rule := region.Match(p.rules, region.ExtractHostMatchInput(host)); rule != nil {
+		rule.Apply(host, p.master, now)
+	}
 }
 
 func (b belonging) resolve(in places) (placement, error) {
@@ -167,8 +178,20 @@ func (a API) create(w http.ResponseWriter, r *http.Request) {
 				text = *group
 			}
 		}
-		host, err = in.create(r.Context(), tx, scope, at, lifecycle, text)
-		return err
+		if at.rules, err = region.Rules(r.Context(), tx, scope.Env, true); err != nil {
+			return err
+		}
+		if host, err = in.newHost(scope, at, lifecycle, text); err != nil {
+			return err
+		}
+		other, err := otherHost(r.Context(), tx, scope.App, *in.name, *in.address, "")
+		if err != nil {
+			return err
+		}
+		if other != nil {
+			return catalog.NewRejected(http.StatusConflict, hostTaken)
+		}
+		return insertHost(r.Context(), tx, scope, host)
 	}) {
 		respond(w, r, scope, http.StatusCreated, host)
 	}
@@ -189,8 +212,8 @@ func readEdit(body *httpx.JSONObject, create bool) edit {
 	}
 }
 
-// create 登记一台主机。group 是对应不到节点的业务分组文字，没有时为空。
-func (e edit) create(ctx context.Context, tx *sql.Tx, scope catalog.Scope, at places, lifecycle, group string) (catalog.Doc, error) {
+// newHost 组装一台新主机。group 是对应不到节点的业务分组文字，没有时为空。
+func (e edit) newHost(scope catalog.Scope, at places, lifecycle, group string) (catalog.Doc, error) {
 	place, err := e.to.resolve(at)
 	if err != nil {
 		return nil, err
@@ -201,11 +224,17 @@ func (e edit) create(ctx context.Context, tx *sql.Tx, scope catalog.Scope, at pl
 	if group != "" {
 		setText(host, "business_group", &group)
 	}
-	place.put(host, time.Now().UTC())
-	if host, err = SaveManagedHostWithSource(ctx, tx, scope.Env, scope.App, scope.Actor.ID, host, catalog.FieldSourceManual); err != nil {
-		return nil, err
+	now := time.Now().UTC()
+	place.put(host, now)
+	finishHost(scope, at, host, now)
+	return host, nil
+}
+
+func insertHost(ctx context.Context, tx *sql.Tx, scope catalog.Scope, host catalog.Doc) error {
+	if err := catalog.Persist(ctx, tx, catalog.HostKind, host, true); err != nil {
+		return err
 	}
-	return host, scope.Audit(ctx, tx, "cmdb.host.create", host.Str("id"), map[string]any{"name": *e.name, "address": *e.address})
+	return scope.Audit(ctx, tx, "cmdb.host.create", host.Str("id"), map[string]any{"name": host.Str("host_name"), "address": host.Str("host_innerip")})
 }
 
 // apply 改一台已经锁住的主机并保存。
@@ -226,9 +255,12 @@ func (e edit) apply(ctx context.Context, tx *sql.Tx, scope catalog.Scope, at pla
 	setLabels(host, e.labels)
 	place.put(host, time.Now().UTC())
 	if e.to.cleared() || renamed || e.labels != nil {
-		if _, err = region.ApplyTo(ctx, tx, scope.Env, host, time.Now().UTC()); err != nil {
-			return err
+		if at.rules == nil {
+			if at.rules, err = region.Rules(ctx, tx, scope.Env, true); err != nil {
+				return err
+			}
 		}
+		at.classify(host, time.Now().UTC())
 	}
 	if e.to.node != nil {
 		if err = topology.Detach(ctx, tx, scope.Env, scope.App, []string{host.Str("id")}); err != nil {
@@ -409,6 +441,11 @@ func (a API) batchAssign(w http.ResponseWriter, r *http.Request) {
 				return err
 			}
 		}
+		if to.cleared() {
+			if at.rules, err = region.Rules(ctx, tx, scope.Env, true); err != nil {
+				return err
+			}
+		}
 		return eachHost(hosts, "都没有调整", func(host catalog.Doc) error {
 			if catalog.IsHostDocRetired(host) {
 				return httpx.ReleaseConflict("已退役，请先恢复")
@@ -416,9 +453,7 @@ func (a API) batchAssign(w http.ResponseWriter, r *http.Request) {
 			before := maps.Clone(host)
 			place.put(host, time.Now().UTC())
 			if to.cleared() {
-				if _, err := region.ApplyTo(ctx, tx, scope.Env, host, time.Now().UTC()); err != nil {
-					return err
-				}
+				at.classify(host, time.Now().UTC())
 			}
 			changes := differences(before, host)
 			if len(changes) == 0 {

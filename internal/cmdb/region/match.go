@@ -77,22 +77,32 @@ func (r *RegionRule) covers(address string) bool {
 
 // Match 返回第一条命中的规则。rules 不要求排好序。
 func Match(rules []RegionRule, host HostMatchInput) *RegionRule {
-	ordered := slices.Clone(rules)
-	slices.SortStableFunc(ordered, func(a, b RegionRule) int {
-		if a.Priority != b.Priority {
-			return a.Priority - b.Priority
+	// 同一批主机共享规则，逐个匹配时不复制、排序整个规则集。
+	var best *RegionRule
+	for i := range rules {
+		rule := &rules[i]
+		if best != nil && !rule.before(best) {
+			continue
 		}
-		if order := a.CreatedAt.Compare(b.CreatedAt); order != 0 {
-			return order
-		}
-		return strings.Compare(a.ID, b.ID)
-	})
-	for i := range ordered {
-		if ordered[i].matches(host) {
-			return &ordered[i]
+		if rule.matches(host) {
+			best = rule
 		}
 	}
-	return nil
+	if best == nil {
+		return nil
+	}
+	match := *best
+	return &match
+}
+
+func (r *RegionRule) before(other *RegionRule) bool {
+	if r.Priority != other.Priority {
+		return r.Priority < other.Priority
+	}
+	if !r.CreatedAt.Equal(other.CreatedAt) {
+		return r.CreatedAt.Before(other.CreatedAt)
+	}
+	return r.ID < other.ID
 }
 
 // ExtractHostMatchInput extracts hostname, IP addresses (primary + interfaces), and labels from a host catalog.Doc.

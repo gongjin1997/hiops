@@ -117,3 +117,59 @@ func TestHostSheetPostgres(t *testing.T) {
 		t.Fatalf("created %d in %s", preview.Created, time.Since(start))
 	}
 }
+
+func TestHostSheetIdentityAndRuleSnapshotPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	env := "/api/v1/environments/" + h.EnvID
+	var manual, automatic struct{ ID string }
+	h.API(http.MethodPost, env+"/cmdb/topology", map[string]string{"name": "手工分组"}, http.StatusCreated, &manual)
+	h.API(http.MethodPost, env+"/cmdb/topology", map[string]string{"name": "自动分组"}, http.StatusCreated, &automatic)
+	if _, err := h.DB.Exec(`INSERT INTO cmdb_region_rules(id,project_id,name,hostname_patterns,target_topology_node)
+ VALUES('sheet-rule',$1,'导入归类','["web-*"]',$2)`, h.EnvID, automatic.ID); err != nil {
+		t.Fatal(err)
+	}
+	var old host.HostAssetView
+	h.API(http.MethodPost, env+"/hosts", map[string]string{"hostName": "web-old", "address": "192.0.2.7"}, http.StatusCreated, &old)
+	if old.TopologyNodeID != automatic.ID {
+		t.Fatalf("single creation missed rule: %+v", old)
+	}
+	const header = "主机编号,主机名,IP 地址,业务节点\n"
+	mixed := header + old.ID + ",web-new,192.0.2.8,手工分组\n" + ",web-old,192.0.2.7,\n"
+	// The rename must free the old address and reserve the new one. A later
+	// conflict must roll back both writes, the index and the audit records.
+	bad := assettest.Import(t, h, env+"/hosts/import", mixed+",web-clash,192.0.2.8,\n,web-clash2,192.0.2.7,\n", "", http.StatusOK)
+	if bad.Created != 1 || bad.Updated != 1 || bad.Failed != 2 || bad.PreviewID != "" || strings.Count(problems(bad), "主机名或 IP 地址在当前环境已存在") != 2 {
+		t.Fatalf("missing address conflicts: %+v", bad)
+	}
+	preview := assettest.Import(t, h, env+"/hosts/import", mixed, "", http.StatusOK)
+	if preview.Created != 1 || preview.Updated != 1 || preview.Failed != 0 || preview.PreviewID == "" {
+		t.Fatalf("mixed preview: %+v", preview)
+	}
+	if countEnvAudits(t, h.DB, h.EnvID, "cmdb.host.create") != 1 || countEnvAudits(t, h.DB, h.EnvID, "cmdb.host.update") != 0 {
+		t.Fatal("preview persisted audit events")
+	}
+	done := assettest.Import(t, h, env+"/hosts/import", mixed, preview.PreviewID, http.StatusOK)
+	if !done.Applied || countEnvAudits(t, h.DB, h.EnvID, "cmdb.host.create") != 2 || countEnvAudits(t, h.DB, h.EnvID, "cmdb.host.update") != 1 || countEnvAudits(t, h.DB, h.EnvID, "cmdb.host.import") != 1 {
+		t.Fatalf("expected one creation and one update plus the import audit: %+v", done)
+	}
+	var list host.HostListResult
+	h.API(http.MethodGet, env+"/hosts", nil, http.StatusOK, &list)
+	if len(list.Items) != 2 {
+		t.Fatalf("got %d hosts", len(list.Items))
+	}
+	for _, v := range list.Items {
+		if v.ID == old.ID {
+			if v.HostName != "web-new" || v.Address != "192.0.2.8" || v.TopologyNodeID != manual.ID {
+				t.Fatalf("manual value changed: %+v", v)
+			}
+		} else if v.HostName != "web-old" || v.Address != "192.0.2.7" || v.TopologyNodeID != automatic.ID {
+			t.Fatalf("import missed rule: %+v", v)
+		}
+	}
+	// A previously exported name and address can be reused after retirement.
+	h.API(http.MethodPut, env+"/hosts/"+old.ID+"/lifecycle", map[string]string{"status": "retired"}, http.StatusOK, nil)
+	reuse := assettest.Import(t, h, env+"/hosts/import", header+",web-new,192.0.2.8,\n", "", http.StatusOK)
+	if reuse.Created != 1 || reuse.Failed != 0 {
+		t.Fatalf("retired host still reserves identity: %+v", reuse)
+	}
+}

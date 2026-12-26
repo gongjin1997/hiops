@@ -125,3 +125,22 @@ func TestEvaluateReclassifyPreviewDoesNotMutate(t *testing.T) {
 		t.Fatalf("preview mutated source host docs: h1=%+v h2=%+v", h1, h2)
 	}
 }
+
+func TestMatchRegionRuleTieBreaksAndIsolation(t *testing.T) {
+	now := time.Now()
+	rules := []region.RegionRule{
+		{ID: "first", Priority: 2, CreatedAt: now, HostnamePatterns: []string{"app-*"}},
+		{ID: "b", Priority: 2, CreatedAt: now.Add(-time.Hour), HostnamePatterns: []string{"app-*"}},
+		{ID: "a", Priority: 2, CreatedAt: now.Add(-time.Hour), HostnamePatterns: []string{"app-*"}},
+		{ID: "unrelated", Priority: 1, CreatedAt: now, HostnamePatterns: []string{"db-*"}},
+	}
+	input := region.HostMatchInput{Hostname: "app-01"}
+	match := region.Match(rules, input)
+	if match == nil || match.ID != "a" {
+		t.Fatalf("want earlier rule then lowest ID, got %+v", match)
+	}
+	match.ID = "changed"
+	if rules[0].ID != "first" || rules[2].ID != "a" || region.Match(rules, input).ID != "a" {
+		t.Fatal("matching or editing the result changed the shared rule order or identity")
+	}
+}
