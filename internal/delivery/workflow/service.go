@@ -277,28 +277,14 @@ func (s *Service) GetProject(ctx context.Context, envID, projectID string) (Proj
 			proj = refreshed
 		}
 	}
-	decorateProjectMeta(&proj)
-
-	items, err := loadPlanItemsWith(ctx, s.DB, envID, projectID)
-	if err != nil {
+	if err := loadProjectDetails(ctx, s.DB, &proj); err != nil {
 		return Project{}, err
 	}
-	s.populatePlanItemAttempts(ctx, items)
-	waivers, err := loadWaiversWith(ctx, s.DB, projectID)
-	if err != nil {
-		return Project{}, err
-	}
-	proj.PlanItems = items
-	proj.Waivers = waivers
-
-	summary := computeProjectSummary(proj, items)
-	proj.Summary = &summary
-
 	var violations []httpx.GateViolation
 	var reasons []string
 	paramsValid := true
 	if proj.Status != StatusAccepted && proj.Status != StatusAbandoned {
-		violations = s.projectPrechecks(ctx, proj, items)
+		violations = s.projectPrechecks(ctx, proj, proj.PlanItems)
 		for _, v := range violations {
 			reasons = append(reasons, v.Message)
 		}
@@ -307,22 +293,45 @@ func (s *Service) GetProject(ctx context.Context, envID, projectID string) (Proj
 			paramsValid = err == nil && len(sp.ValidationErrors) == 0
 		}
 	}
-	proj.StepTree = EvaluateStepTree(EvalContext{
-		Project: proj, PlanItems: items, Summary: summary, ParamsValid: paramsValid,
-		PrecheckOK: len(violations) == 0, PrecheckReason: strings.Join(reasons, "；"),
-		StopReason: s.lastStopReason(ctx, envID, projectID, proj.Status),
-	})
-	proj.AllowedActions = computeAllowedActions(proj, summary, len(violations) == 0 && paramsValid)
+	return projectView(EvalContext{
+		Project: proj, ParamsValid: paramsValid, PrecheckOK: len(violations) == 0,
+		PrecheckReason: strings.Join(reasons, "；"), StopReason: s.lastStopReason(ctx, envID, projectID, proj.Status),
+	}, s.loadServiceSpecsForPlan(ctx, proj, proj.PlanItems, nil)), nil
+}
 
-	var repID string
-	if s.DB.QueryRowContext(ctx, `SELECT id FROM delivery_acceptance_reports WHERE project_id=$1 AND env_id=$2`, projectID, envID).Scan(&repID) == nil {
-		proj.AcceptanceReportID = repID
+// Both the start response and a subsequent GET expose the same plan details.
+// The caller chooses whether to read the admitted transaction or the latest state.
+func loadProjectDetails(ctx context.Context, q queryRunner, proj *Project) error {
+	items, err := loadPlanItemsWith(ctx, q, proj.EnvID, proj.ID)
+	if err != nil {
+		return err
 	}
-	svcSpecs := s.loadServiceSpecsForPlan(ctx, proj, items, nil)
-	proj.SuggestedTimeoutSeconds = ComputeOverallTimeoutSeconds(proj.Scenario, items, svcSpecs, 0)
-	proj.RolloutPolicies = ComputeRolloutPolicies(proj.Scenario, items, svcSpecs, ExecutionOverrides{})
-	proj.SkippedRollbackDatabases, proj.Warnings, proj.ReinstallItems = SummarizePlanNotices(proj.Scenario, items)
-	return proj, nil
+	populatePlanItemAttempts(ctx, q, items)
+	waivers, err := loadWaiversWith(ctx, q, proj.ID)
+	if err != nil {
+		return err
+	}
+	proj.PlanItems, proj.Waivers = items, waivers
+	err = q.QueryRowContext(ctx, `SELECT id FROM delivery_acceptance_reports WHERE project_id=$1 AND env_id=$2`, proj.ID, proj.EnvID).Scan(&proj.AcceptanceReportID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	return err
+}
+
+func projectView(ec EvalContext, specs map[string]version.ServiceSpec) Project {
+	decorateProjectMeta(&ec.Project)
+	ec.PlanItems = ec.Project.PlanItems
+	summary := computeProjectSummary(ec.Project, ec.PlanItems)
+	ec.Summary = summary
+	ec.Project.Summary = &summary
+	proj := ec.Project
+	proj.StepTree = EvaluateStepTree(ec)
+	proj.AllowedActions = computeAllowedActions(proj, summary, ec.PrecheckOK && ec.ParamsValid)
+	proj.SuggestedTimeoutSeconds = ComputeOverallTimeoutSeconds(proj.Scenario, proj.PlanItems, specs, 0)
+	proj.RolloutPolicies = ComputeRolloutPolicies(proj.Scenario, proj.PlanItems, specs, ExecutionOverrides{})
+	proj.SkippedRollbackDatabases, proj.Warnings, proj.ReinstallItems = SummarizePlanNotices(proj.Scenario, proj.PlanItems)
+	return proj
 }
 
 // GeneratePlan computes and persists the deterministic delivery plan for a project.
@@ -897,10 +906,23 @@ func (s *Service) StartExecution(ctx context.Context, envID, projectID, actorID,
 	}); err != nil {
 		return Project{}, planWriteError()
 	}
+	// Return the state admitted by this transaction. A new GetProject here
+	// would synchronously reconcile the run and repeat the prechecks, racing
+	// the scheduler and potentially reporting failure after a successful commit.
+	started, err := s.lockProjectRowTx(ctx, tx, envID, projectID)
+	if err != nil {
+		return Project{}, planWriteError()
+	}
+	if err := loadProjectDetails(ctx, tx, &started); err != nil {
+		return Project{}, planWriteError()
+	}
 	if err := tx.Commit(); err != nil {
 		return Project{}, planWriteError()
 	}
-	return s.GetProject(ctx, envID, projectID)
+	// The start gate already checked the plan and non-waivable parameters.
+	// Later GETs evaluate the then-current inputs independently.
+	specs := s.loadServiceSpecsForPlan(ctx, started, started.PlanItems, pvCache)
+	return projectView(EvalContext{Project: started, ParamsValid: true, PrecheckOK: true}, specs), nil
 }
 
 func (s *Service) loadServiceSpecsForPlan(ctx context.Context, proj Project, items []PlanItem, pvCache map[string]version.ProductVersion) map[string]version.ServiceSpec {
@@ -2583,8 +2605,8 @@ ORDER BY CASE WHEN target_key=$3 THEN 0 ELSE 1 END LIMIT 1`, execID, stepID, tar
 	return s.GetProject(ctx, envID, projectID)
 }
 
-func (s *Service) populatePlanItemAttempts(ctx context.Context, items []PlanItem) {
-	if len(items) == 0 || s.DB == nil {
+func populatePlanItemAttempts(ctx context.Context, q queryRunner, items []PlanItem) {
+	if len(items) == 0 || q == nil {
 		return
 	}
 	stepSet := map[string]bool{}
@@ -2598,7 +2620,7 @@ func (s *Service) populatePlanItemAttempts(ctx context.Context, items []PlanItem
 	if len(stepIDs) == 0 {
 		return
 	}
-	rows, err := s.DB.QueryContext(ctx, `SELECT t.step_id, t.target_key, a.attempt_no, a.status, coalesce(a.external_ref,''), coalesce(a.message,''), a.started_at, a.finished_at
+	rows, err := q.QueryContext(ctx, `SELECT t.step_id, t.target_key, a.attempt_no, a.status, coalesce(a.external_ref,''), coalesce(a.message,''), a.started_at, a.finished_at
 FROM exec_attempts a JOIN exec_targets t ON t.id = a.target_id
 WHERE t.step_id = ANY($1)
 ORDER BY a.attempt_no ASC, a.started_at ASC`, pq.Array(stepIDs))
@@ -3518,6 +3540,7 @@ func decorateProjectMeta(p *Project) {
 }
 
 type queryRunner interface {
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
 	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
 }
 

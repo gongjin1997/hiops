@@ -184,6 +184,7 @@ func TestB07AsyncStart202AndDeliverySyncSchedulerPostgres(t *testing.T) {
 	var started workflow.Project
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj.ID+"/actions/start", map[string]any{}, http.StatusAccepted, &started)
 	startElapsed := time.Since(startAt)
+	t.Logf("B07 POST start %s", startElapsed)
 	if startElapsed >= time.Second {
 		t.Fatalf("B07: expected POST /actions/start to return 202 in < 1s, took %s", startElapsed)
 	}
@@ -191,14 +192,30 @@ func TestB07AsyncStart202AndDeliverySyncSchedulerPostgres(t *testing.T) {
 		t.Fatalf("B07: expected immediate status=running after async start, got %s", started.Status)
 	}
 
+	if started.Summary == nil || started.Summary.ExecutableItems != 1 || len(started.PlanItems) != 1 ||
+		started.CurrentStep != "deploy_run" || !started.PlanFrozen || len(started.StepTree) == 0 ||
+		!slices.Contains(started.AllowedActions, "stop") || slices.Contains(started.AllowedActions, "start") {
+		t.Fatal("B07: 202 response must include the admitted plan, summary and running actions")
+	}
+	if item := started.PlanItems[0]; item.ExecutionID != started.ExecutionRunID || item.ExecutionID == "" || item.ExecutionStepID == "" ||
+		item.AttemptCount != 1 || item.ExecutionStatus != "pending" || len(item.Attempts) != 0 {
+		t.Fatalf("B07: response must reflect the queued step before scheduler progress, status=%s count=%d", item.ExecutionStatus, item.AttemptCount)
+	}
+
 	// GET project while running MUST also return quickly (< 1s) without synchronously advancing.
 	getAt := time.Now()
 	var mid workflow.Project
 	h.API(http.MethodGet, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj.ID, nil, http.StatusOK, &mid)
-	if getElapsed := time.Since(getAt); getElapsed >= time.Second {
+	getElapsed := time.Since(getAt)
+	t.Logf("B07 GET running %s", getElapsed)
+	if getElapsed >= time.Second {
 		t.Fatalf("B07: expected GET project while running to return in < 1s, took %s", getElapsed)
 	}
 
+	if mid.ExecutionRunID != started.ExecutionRunID || mid.ParamSnapshotID != started.ParamSnapshotID || mid.PlanDigest != started.PlanDigest ||
+		mid.SuggestedTimeoutSeconds != started.SuggestedTimeoutSeconds || mid.ScenarioLabel != started.ScenarioLabel || mid.StageCount != started.StageCount {
+		t.Fatal("B07: GET and the admitted project must describe the same run, plan and scenario")
+	}
 	// Wait for the real background scheduler (execution.advance + delivery.sync) to finish pg_sleep(30).
 	deadline := time.Now().Add(55 * time.Second)
 	var settled workflow.Project
