@@ -643,21 +643,9 @@ export const assets = {
     inspection: {
       start: '开始巡检',
       running: '正在巡检…',
-      intro:
-        '巡检按执行通道检查：Go Agent 节点看是否登记、是否停用、最近 2 分钟有没有心跳；Salt 主控看登记和运行状态。只读，不改任何东西。',
       empty: '还没有巡检结果',
-      emptyDesc: '点“开始巡检”检查本环境的执行通道。',
       inspectedAt: (t: string) => `巡检于 ${t}`,
-      stats: {
-        nodes: 'Go Agent 节点',
-        online: '在线',
-        masters: 'Salt 主控',
-        bindings: 'Minion 归属',
-        files: '受管文件',
-      },
-      nodeSub: (online: number, total: number) => `在线 ${online} / ${total}`,
-      nodesTitle: 'Go Agent 节点',
-      mastersTitle: 'Salt 主控',
+      nodesTitle: '节点心跳',
       onlyBad: '只看异常',
       cols: {
         name: '名称',
@@ -665,8 +653,6 @@ export const assets = {
         target: '部署目标',
         status: '状态',
         detail: '说明',
-        endpoint: 'API 地址',
-        running: '运行状态',
       },
       status: {
         online: '在线',
@@ -674,10 +660,7 @@ export const assets = {
         disabled: '已停用',
         retired: '已退服',
       } as Record<string, string>,
-      export: '导出',
       exportFile: '巡检结果.csv',
-      allGood: '所有节点都在线',
-      noMasters: '本环境没有登记 Salt 主控',
     },
   },
 

@@ -1,5 +1,5 @@
 // 按主机巡检的结果（页面设计「巡检」，D54）：统计卡一行（点一张即按它筛选）在结果卡片上面，不套在卡片里；
-// 结果卡片是工具栏、进度和提示、表格或蜂窝图。单元格只有一行：IP 跟在主机名后面，主控名跟在通道后面。
+// 结果卡片是工具栏、进度和提示、表格或蜂窝图。单元格只有一行：IP 跟在主机名后面。
 import { useState, type ReactNode } from 'react'
 
 import { useSearchParams } from '@/lib/router'
@@ -8,12 +8,11 @@ import { msg } from '@/i18n'
 import { formatTime } from '@/lib/format'
 import { saveCsv } from '@/lib/download'
 import { selectColumn } from './Picker'
-import { channels, filterHosts, type Target } from './scope'
+import { filterHosts } from './scope'
 import {
   advice,
   categories,
   category,
-  channelLabel,
   fileLabel,
   groupHosts,
   statistics,
@@ -42,7 +41,6 @@ import {
   StatTile,
   StatusDot,
   Switch,
-  Tag,
   Time,
   Toolbar,
   type ToolbarProps,
@@ -59,29 +57,17 @@ const labels = {
 export function exportRows(rows: Row[]) {
   saveCsv(
     L.filename,
-    [L.asset, L.host, L.address, L.channelName, L.minion, L.status, L.file, L.tip, L.checkedAt],
+    [L.asset, L.host, L.address, L.nodeId, L.status, L.file, L.tip, L.checkedAt],
     rows.map((r) => [
       r.id,
       r.name,
       r.address,
-      channelLabel(r),
-      r.master?.minion,
+      r.nodeId,
       status(r),
       fileLabel(r),
       advice(r),
       r.checkedAt ? formatTime(r.checkedAt) : C.empty,
     ]),
-  )
-}
-
-function Channel({ host }: { host: Target }) {
-  return host.master ? (
-    <span title={`Salt ${host.master.name}`}>
-      <Tag>Salt</Tag>
-      <Hint>{host.master.name}</Hint>
-    </span>
-  ) : (
-    <Tag>{L.agent}</Tag>
   )
 }
 
@@ -94,12 +80,16 @@ function Summary({
   active?: Category
   select: (key: Category) => void
 }) {
-  const { counts, agents, files, reasons } = statistics(rows)
+  const { counts, files, absent, reasons } = statistics(rows)
   const detail = {
     ok: '',
-    timeouts: [L.agent + ' ' + agents, 'Salt ' + (counts.timeouts - agents)].join(C.titleSep),
+    timeouts: '',
     registration: [...reasons].map(([key, n]) => key + ' ' + n).join(C.titleSep),
-    different: L.fileCount + ' ' + files + ' ' + L.count,
+    different: files
+      ? [L.fileCount + ' ' + files, ...(absent ? [L.fileText.missing + ' ' + absent] : [])].join(
+          C.titleSep,
+        )
+      : '',
   }
   return (
     <StatRow>
@@ -129,14 +119,12 @@ type ReportProps = {
   recheck: (row: Row) => void
   /** 工具栏右端的页面级操作（登记概况、导出、主按钮） */
   actions?: ReactNode
-  dispatch?: (row: Row) => ReactNode
   /** 工具栏下面的进度和提示 */
   progress?: ReactNode
   notices?: ReactNode
 }
-export function Report({ rows, busy, recheck, actions, progress, notices, dispatch }: ReportProps) {
+export function Report({ rows, busy, recheck, actions, progress, notices }: ReportProps) {
   const [term, setTerm] = useState('')
-  const [channel, setChannel] = useState<string>()
   const [onlyBad, setOnlyBad] = useState(true)
   const [selected, mark] = useState(new Set<string>())
   const [selectedOnly, limit] = useState(false)
@@ -158,7 +146,6 @@ export function Report({ rows, busy, recheck, actions, progress, notices, dispat
   const scoped = filterHosts(
     selectedOnly && selected.size ? rows.filter((r) => selected.has(r.id)) : rows,
     term,
-    channel,
   )
   const matched = scoped.filter((r) =>
     filter ? category(r) === filter : !onlyBad || category(r) !== 'ok',
@@ -175,14 +162,12 @@ export function Report({ rows, busy, recheck, actions, progress, notices, dispat
     setPage(1)
     setOnlyBad(false)
     setFilter(undefined)
-    setChannel(undefined)
     setTerm('')
   }
   function select(key: Category) {
     limit(false)
     setPage(1)
     setTerm('')
-    setChannel(undefined)
     setFilter(key === filter ? undefined : key)
     setOnlyBad(false)
   }
@@ -224,26 +209,12 @@ export function Report({ rows, busy, recheck, actions, progress, notices, dispat
       ),
     },
     {
-      key: 'channel',
-      width: 160,
-      ellipsis: true,
-      title: L.channelName,
-      render: (_, r) => <Channel host={r} />,
-    },
-    {
-      key: 'minion',
-      title: L.minion,
-      width: 124,
-      ellipsis: true,
-      render: (_, r) => r.master?.minion ?? C.empty,
-    },
-    {
       key: 'status',
       title: L.status,
       width: 116,
       render: (_, r) => <StatusDot tone={tone(r)}>{status(r)}</StatusDot>,
     },
-    { key: 'file', title: L.file, width: 96, render: (_, r) => fileLabel(r) },
+    { key: 'file', title: L.file, width: 116, render: (_, r) => fileLabel(r) },
     {
       key: 'tip',
       title: L.tip,
@@ -253,28 +224,25 @@ export function Report({ rows, busy, recheck, actions, progress, notices, dispat
     {
       key: 'ops',
       title: L.action,
-      width: dispatch ? 132 : 80,
+      width: 80,
       render: (_, r) => (
-        <div className="flex gap-2">
-          <RowActionButton
-            action={
-              busy || !r.binding
-                ? {
-                    key: 'recheck',
-                    label: L.recheck,
-                    onClick: () => check(r),
-                    disabled: true,
-                    disabledReason: r.blocked ?? '',
-                  }
-                : { key: 'recheck', label: L.recheck, onClick: () => check(r) }
-            }
-          />
-          {!busy && dispatch?.(r)}
-        </div>
+        <RowActionButton
+          action={
+            busy || !r.binding
+              ? {
+                  key: 'recheck',
+                  label: L.recheck,
+                  onClick: () => check(r),
+                  disabled: true,
+                  disabledReason: r.blocked ?? '',
+                }
+              : { key: 'recheck', label: L.recheck, onClick: () => check(r) }
+          }
+        />
       ),
     },
   ]
-  const filtered = !!(term || channel || filter || onlyBad || selectedOnly)
+  const filtered = !!(term || filter || onlyBad || selectedOnly)
   const toolbar: ToolbarProps = {
     search: {
       value: term,
@@ -284,18 +252,6 @@ export function Report({ rows, busy, recheck, actions, progress, notices, dispat
       },
       placeholder: L.query,
     },
-    filters: [
-      {
-        key: 'channel',
-        label: L.channelName,
-        options: channels(rows),
-        value: channel,
-        onChange: (k) => {
-          setChannel(k)
-          setPage(1)
-        },
-      },
-    ],
     filtered,
     onReset: reset,
     tools: candidates.length >= 20 && (
@@ -336,7 +292,7 @@ export function Report({ rows, busy, recheck, actions, progress, notices, dispat
             {L.recheck} · {reviewed.name} · {reviewed.address}
           </strong>
           <StatusDot tone={tone(reviewed)}>{status(reviewed)}</StatusDot>
-          {reviewed.master && (
+          {reviewed.file && (
             <Hint>
               {L.file} · {fileLabel(reviewed)}
             </Hint>
@@ -480,8 +436,6 @@ export function Report({ rows, busy, recheck, actions, progress, notices, dispat
                 ? [{ label: L.nodeId, value: <CopyText value={detail.nodeId} /> }]
                 : []),
               { label: L.address, value: <Mono>{detail.address}</Mono> },
-              { label: L.channelName, value: <Channel host={detail} /> },
-              { label: L.minion, value: detail.master?.minion ?? C.empty },
               {
                 label: L.status,
                 value: <StatusDot tone={tone(detail)}>{status(detail)}</StatusDot>,

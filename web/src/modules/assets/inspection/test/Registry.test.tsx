@@ -32,21 +32,12 @@ const empty = {
   envId: 'a',
   totalNodes: 0,
   onlineNodes: 0,
-  saltMasters: 0,
-  saltBindings: 0,
-  managedFiles: 0,
+  nodeTotal: 0,
+  onlineTotal: 0,
   inspectedAt: '2026-10-02T03:04:05Z',
   nodeFindings: [],
-  masterFindings: [],
 }
-const report = { ...empty, totalNodes: 1, nodeFindings: [first] }
-const master = {
-  id: 1,
-  endpoint: 'master-demo',
-  address: '192.0.2.2',
-  status: 'configured',
-  running: 'unknown',
-}
+const report = { ...empty, nodeTotal: 1, totalNodes: 1, nodeFindings: [first] }
 const replied = () => Response.json(report)
 const fail = (status: number) =>
   Response.json({ error: { message: 'private-error', details: {} } }, { status })
@@ -100,7 +91,7 @@ afterEach(() => {
   vi.restoreAllMocks()
   setUnauthenticatedHandler(null)
   for (const { path, init } of calls) {
-    expect(path).toBe('/api/v1/environments/a/salt/inspect')
+    expect(path).toBe('/api/v1/environments/a/nodes/inspect')
     expect(init.method).toBe('POST')
     expect(init.body).toBe('{}')
   }
@@ -119,7 +110,7 @@ it.each([
   expect(calls).toHaveLength(0)
 })
 
-it('只显式发起一次，零条不能当全部在线，未返回主控不能断言未登记', async () => {
+it('只显式发起一次，零条不能当全部在线', async () => {
   mount(() => Response.json(empty))
   expect(calls).toHaveLength(0)
   const trigger = await within(await drawer()).findByText(I.start)
@@ -127,29 +118,19 @@ it('只显式发起一次，零条不能当全部在线，未返回主控不能�
   fireEvent.click(trigger)
   fireEvent.click(trigger)
   await screen.findByText(L.emptyNodes)
-  expect(screen.getByText(L.emptyMasters)).toBeTruthy()
   const nodesRegion = screen.getByRole('region', { name: I.nodesTitle })
-  const mastersRegion = screen.getByRole('region', { name: I.mastersTitle })
-  // 两张明细是抽屉里的两节，用小标题分开，不再各套一张卡片
   expect(within(nodesRegion).getByRole('heading', { name: I.nodesTitle })).toBeTruthy()
-  expect(within(mastersRegion).getByRole('heading', { name: I.mastersTitle })).toBeTruthy()
-  expect(screen.getByRole('dialog').querySelector('.ant-card')).toBeNull()
-  expect(screen.queryByText(I.allGood)).toBeNull()
-  expect(screen.queryByText(I.noMasters)).toBeNull()
-  expect(screen.queryByText(L.export)).toBeNull()
+  expect(screen.queryByText(H.exportPage)).toBeNull()
   expect(calls).toHaveLength(1)
 })
 
-it('本次没有异常与没有节点分开，主控、归属和文件不混入节点格', async () => {
+it('本次没有异常与没有节点分开', async () => {
   mount(() =>
     Response.json({
       ...report,
       onlineNodes: 1,
+      onlineTotal: 1,
       nodeFindings: [{ ...first, status: 'online' }],
-      saltMasters: 1,
-      masterFindings: [master],
-      saltBindings: 220,
-      managedFiles: 321,
     }),
   )
   await start()
@@ -157,13 +138,6 @@ it('本次没有异常与没有节点分开，主控、归属和文件不混入�
   fireEvent.click(screen.getByRole('switch', { name: I.onlyBad }))
   await screen.findByText(L.noProblems)
   expect(screen.queryByText(L.emptyNodes)).toBeNull()
-  const mastersRegion = screen.getByRole('region', { name: I.mastersTitle })
-  expect(within(mastersRegion).getByRole('heading', { name: I.mastersTitle })).toBeTruthy()
-  expect(within(mastersRegion).getByText(master.endpoint)).toBeTruthy()
-  expect(screen.getByText(L.notProbed)).toBeTruthy()
-  expect(screen.getByText(L.notVerified)).toBeTruthy()
-  expect(screen.queryByText(L.masterLimit)).toBeNull()
-  expect(screen.queryByRole('grid')).toBeNull()
   expect(calls).toHaveLength(1)
 })
 
@@ -177,13 +151,13 @@ it.each([401, 403, 404, 500, 200])('重取失败或错属 %i 清除旧报告、�
   )
   await start()
   await screen.findByText(first.name)
-  expect(screen.getByText(L.export)).toBeTruthy()
+  expect(screen.getByText(H.exportPage)).toBeTruthy()
   await start()
   await screen.findByText(
     status === 200 ? L.invalid : status === 500 ? msg.common.errors.internal : L.denied,
   )
   expect(screen.queryByText(first.name)).toBeNull()
-  expect(screen.queryByText(L.export)).toBeNull()
+  expect(screen.queryByText(H.exportPage)).toBeNull()
   expect(document.body.innerHTML).not.toContain('private-error')
   expect(calls).toHaveLength(2)
 })
@@ -202,7 +176,7 @@ it.each(['切环境', '切主体', '撤权', '离开子页'])(
     await screen.findByText(first.name)
     await start()
     expect(screen.queryByText(first.name)).toBeNull()
-    expect(screen.queryByText(L.export)).toBeNull()
+    expect(screen.queryByText(H.exportPage)).toBeNull()
     if (change === '切环境')
       await act(() => router.navigate('/console/env/b/assets/nodes/inspection'))
     if (change === '切主体')
@@ -222,62 +196,41 @@ it.each(['切环境', '切主体', '撤权', '离开子页'])(
     })
     expect(redirect).not.toHaveBeenCalled()
     expect(screen.queryByText(first.name)).toBeNull()
-    expect(screen.queryByText(L.export)).toBeNull()
+    expect(screen.queryByText(H.exportPage)).toBeNull()
     expect(calls).toHaveLength(2)
   },
 )
 
-it('两种明细按本次计数，达到上限不推断下一项', () => {
-  const capped = {
-    ...report,
-    totalNodes: 200,
-    saltMasters: 100,
-    nodeFindings: Array.from({ length: 200 }, (_, i) => ({ ...first, nodeId: String(i) })),
-    masterFindings: Array.from({ length: 100 }, (_, i) => ({ ...master, id: i + 1 })),
-  }
+it('每页最多 200 个节点', () => {
+  const nodes = Array.from({ length: 201 }, (_, i) => ({ ...first, nodeId: String(i) }))
+  const capped = { ...report, nodeTotal: 201, totalNodes: 200, nodeFindings: nodes.slice(0, 200) }
   expect(matchesReport(capped, 'a')).toBe(true)
   expect(matchesReport({ ...capped, totalNodes: 201 }, 'a')).toBe(false)
-  expect(matchesReport({ ...capped, saltMasters: 101 }, 'a')).toBe(false)
-  expect(
-    matchesReport(
-      { ...capped, nodeFindings: [...capped.nodeFindings, first], totalNodes: 201 },
-      'a',
-    ),
-  ).toBe(false)
+  expect(matchesReport({ ...capped, totalNodes: 201, nodeFindings: nodes }, 'a')).toBe(false)
 })
 
 it.each([
   { totalNodes: 2 },
   { onlineNodes: 2 },
   { nodeFindings: null },
-  { masterFindings: null },
   { totalNodes: 2, nodeFindings: [first, first] },
-  { saltMasters: 2, masterFindings: [master, master] },
+  { nodeTotal: 0 },
   { inspectedAt: 'invalid' },
-  { saltBindings: -1 },
-  { managedFiles: 1.1 },
+  { onlineTotal: 1.1 },
 ])('不采信残缺或矛盾的报告 %#', (patch) => {
   expect(matchesReport({ ...report, ...patch } as typeof report, 'a')).toBe(false)
 })
 
-it('节点和主控的状态写中文，认不得的状态写“未知”，不露出原码', async () => {
-  const S = msg.status.saltMaster
+it('节点的状态写中文，认不得的状态写“未知”，不露出原码', async () => {
   const node = (status: string) => ({ ...first, nodeId: status, name: `node-${status}`, status })
-  const at = (id: number, status: string, running: string) => ({
-    ...master,
-    id,
-    endpoint: `master-${id}`,
-    status,
-    running,
-  })
   mount(() =>
     Response.json({
       ...empty,
+      nodeTotal: 4,
+      onlineTotal: 1,
       totalNodes: 4,
       onlineNodes: 1,
       nodeFindings: ['online', 'offline', 'retired', 'raw_code'].map(node),
-      saltMasters: 3,
-      masterFindings: [at(1, 'ok', 'ok'), at(2, 'fail', 'fail'), at(3, 'configured', '')],
     }),
   )
   await start()
@@ -290,8 +243,5 @@ it('节点和主控的状态写中文，认不得的状态写“未知”，不�
   await row('node-offline', I.status.offline!, 'error')
   await row('node-retired', I.status.retired!, 'neutral')
   await row('node-raw_code', L.unknown, 'neutral')
-  await row('master-1', S.ok, 'success')
-  await row('master-2', S.fail, 'error')
-  await row('master-3', S.configured, 'neutral')
   expect(document.body.textContent).not.toMatch(/(?<!node-)raw_code/)
 })

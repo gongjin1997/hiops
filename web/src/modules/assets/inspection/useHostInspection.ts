@@ -15,7 +15,7 @@ type Run = {
 }
 
 function row(h: Target, outcome: Row['outcome'], plan?: FileCheck): Row {
-  return { ...h, outcome, file: plan && h.master ? 'unchecked' : undefined }
+  return { ...h, outcome, file: plan ? 'unchecked' : undefined }
 }
 
 function replace(rows: Row[], fresh: Row[]) {
@@ -52,22 +52,16 @@ export function useHostInspection({ env, allowed }: Access) {
     setError(undefined)
     setRun({ ...plan, busy: true, stopped: false, error: undefined })
     try {
-      // 文件检查只随 Salt 批次提交，服务端在同一次请求内核对应答、归属和文件。
-      const groups = file
-        ? [ready.filter((h) => !h.master), ready.filter((h) => h.master)]
-        : [ready]
-      for (const group of groups) {
-        await runBatches(
-          group,
-          current,
-          (batch) => {
-            const work = batch.map((h) => row(h, 'working', file))
-            setRun((prev) => prev && { ...prev, rows: replace(prev.rows, work) })
-            return check(context, batch, batch[0].master ? file : undefined)
-          },
-          (_, results) => setRun((prev) => prev && { ...prev, rows: replace(prev.rows, results) }),
-        )
-      }
+      await runBatches(
+        ready,
+        current,
+        (batch) => {
+          const work = batch.map((h) => row(h, 'working', file))
+          setRun((prev) => prev && { ...prev, rows: replace(prev.rows, work) })
+          return check(context, batch, file)
+        },
+        (_, results) => setRun((prev) => prev && { ...prev, rows: replace(prev.rows, results) }),
+      )
       if (current()) setRun((prev) => prev && { ...prev, busy: false })
     } catch (e) {
       if (!current()) return

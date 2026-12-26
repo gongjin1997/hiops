@@ -1,15 +1,13 @@
 import { useState } from 'react'
 
 import { msg } from '@/i18n'
-import { changePageSelection, channels, filterHosts, type Target } from './scope'
-import { channelLabel } from './results'
+import { changePageSelection, filterHosts, type Target } from './scope'
 import L from './messages.json'
 import {
   Button,
   Checkbox,
   type Column,
   DataTable,
-  FilterSelect,
   FormDrawer,
   Hint,
   LOADED,
@@ -61,11 +59,10 @@ export function selectColumn<T extends Target>(
 // 和主机选择器相同的跨页勾选方式。只使用本次巡检可选列表，不读旧主机缓存。
 export function Picker({ hosts, value, onClose, onConfirm }: Props) {
   const [selected, setSelected] = useState(value)
-  const [channel, setChannel] = useState<string>()
   const [term, setTerm] = useState('')
   const [page, setPage] = useState(1)
   const [size, setSize] = useState(20)
-  const filtered = filterHosts(hosts, term, channel)
+  const filtered = filterHosts(hosts, term)
   const slice = filtered.slice((page - 1) * size, page * size)
   const cols: Column<Target>[] = [
     selectColumn(slice, selected, setSelected, (r) => !!r.binding && !r.blocked),
@@ -85,8 +82,12 @@ export function Picker({ hosts, value, onClose, onConfirm }: Props) {
         </div>
       ),
     },
-    { key: 'channel', title: L.channelName, render: (_, r) => channelLabel(r) },
-    { key: 'minion', title: L.minion, render: (_, r) => r.master?.minion ?? msg.common.empty },
+    {
+      key: 'node',
+      title: L.access,
+      width: 112,
+      render: (_, r) => (r.nodeId ? L.joined : r.blocked ? msg.common.empty : L.notJoined),
+    },
   ]
   return (
     <FormDrawer
@@ -113,16 +114,6 @@ export function Picker({ hosts, value, onClose, onConfirm }: Props) {
             value={term}
             onChange={(q) => {
               setTerm(q)
-              setPage(1)
-            }}
-          />
-          <FilterSelect
-            label={L.channelName}
-            options={channels(hosts)}
-            width={208}
-            value={channel}
-            onChange={(v) => {
-              setChannel(v)
               setPage(1)
             }}
           />

@@ -1,20 +1,15 @@
 import type { HexGroup } from '@/domain/Hex/HexGrid'
 import { statusOf } from '@/lib/status'
 import { msg } from '@/i18n'
-import { channelOf, type Target } from './scope'
+import type { Target } from './scope'
 import L from './messages.json'
 
-export type ResponseCode =
-  | 'ok'
-  | 'timeout'
-  | 'unregistered'
-  | 'rejected'
-  | 'denied'
-  | 'duplicateReg'
-  | 'registered'
-  | 'unchecked'
-export type Outcome = ResponseCode | 'pending' | 'working' | 'failed' | 'missing'
-export type FileResult = 'match' | 'mismatch' | 'unchecked'
+export const responses = ['ok', 'timeout', 'unregistered', 'disabled'] as const
+export type ResponseCode = (typeof responses)[number]
+/** 服务端给的结论，加上页面自己的进度：没轮到、检查中、本批读取失败、停止后没返回、归属未确认没送检。 */
+export type Outcome = ResponseCode | 'pending' | 'working' | 'failed' | 'missing' | 'unchecked'
+export const fileResults = ['match', 'mismatch', 'missing', 'unchecked'] as const
+export type FileResult = (typeof fileResults)[number]
 export type Row = Target & {
   outcome: Outcome
   file?: FileResult
@@ -27,95 +22,65 @@ export type Category = (typeof categories)[number]
 export function category(row: Row): Category | undefined {
   switch (row.outcome) {
     case 'ok':
-      return row.file === 'mismatch'
-        ? 'different'
-        : row.file === undefined || row.file === 'match'
-          ? 'ok'
-          : undefined
+      if (row.file === 'mismatch' || row.file === 'missing') return 'different'
+      return row.file === 'unchecked' ? undefined : 'ok'
     case 'timeout':
-    case 'registered':
       return 'timeouts'
     case 'unregistered':
-    case 'rejected':
-    case 'denied':
-    case 'duplicateReg':
+    case 'disabled':
       return 'registration'
   }
 }
 
-function outcomeKey(row: Row) {
-  return row.outcome === 'rejected' && !row.master
-    ? 'disabled'
-    : row.outcome === 'denied' && !row.master
-      ? 'forbidden'
-      : row.outcome
-}
-
-export function status(row: Row) {
-  return L.statusText[outcomeKey(row)]
-}
-
-export function tone(row: Row) {
-  return statusOf('inspectionOutcome', outcomeKey(row)).tone
-}
-
-export const fileLabel = (r: Row) => (r.master ? L[r.file ?? 'unchecked'] : msg.common.empty)
-export const channelLabel = (r: Target) => r.master?.name ?? 'Go Agent'
+export const status = (row: Row) => L.statusText[row.outcome]
+export const tone = (row: Row) => statusOf('inspectionOutcome', row.outcome).tone
+export const fileLabel = (r: Row) => (r.file ? L.fileText[r.file] : msg.common.empty)
 
 export function advice(row: Row) {
   if (row.reason || row.blocked) return row.reason || row.blocked!
-  if (row.outcome === 'ok') {
-    if (row.file === 'mismatch') return L.advice.mismatch
-    if (row.file === 'unchecked') return L.noFileResult
-    return msg.common.empty
-  }
-  if (!row.master) {
-    if (row.outcome === 'rejected') return L.advice.disabled
-    if (row.outcome === 'unregistered') return L.advice.agentMissing
-    if (row.outcome === 'denied') return L.advice.forbidden
-  }
-  return L.advice[row.outcome]
+  if (row.outcome !== 'ok') return L.advice[row.outcome]
+  return row.file && row.file !== 'match' ? L.fileAdvice[row.file] : msg.common.empty
 }
 
 export function gridState(r: Row) {
-  if (r.file === 'mismatch') return 'err'
+  if (category(r) === 'different') return 'err'
   if (r.outcome === 'failed' || (r.outcome === 'ok' && category(r) !== 'ok')) return 'idle'
   const t = tone(r)
   return t === 'success' ? 'ok' : t === 'warning' ? 'warn' : t === 'error' ? 'err' : 'idle'
 }
 
+/** 蜂窝图按结论分组，有问题的排在前面。 */
 export function groupHosts(rows: Row[]) {
   const groups = new Map<string, HexGroup>()
   const counts = { ok: 0, warn: 0, err: 0, idle: 0 }
+  const order = ['timeouts', 'different', 'registration', 'rest', 'ok'] as const
+  for (const key of order)
+    groups.set(key, { key, name: key === 'rest' ? L.unfinished : L[key], items: [] })
   for (const r of rows) {
-    const key = channelOf(r)
-    const group: HexGroup = groups.get(key) ?? { key, name: channelLabel(r), items: [] }
-    if (r.master && !r.blocked) group.name = channelLabel(r)
     const state = gridState(r)
     counts[state]++
-    group.items.push({
+    groups.get(category(r) ?? 'rest')!.items.push({
       id: r.id,
       name: r.name,
       ip: r.address,
       state,
       why: [status(r), fileLabel(r), advice(r)].filter((x) => x !== msg.common.empty).join(' · '),
     })
-    groups.set(key, group)
   }
-  return { groups: [...groups.values()], counts }
+  return { groups: [...groups.values()].filter((g) => g.items.length), counts }
 }
 
 export function statistics(rows: Row[]) {
   const counts = { ok: 0, timeouts: 0, registration: 0, different: 0 }
   const reasons = new Map<string, number>()
-  let agents = 0,
-    files = 0
+  let files = 0
+  let absent = 0
   for (const row of rows) {
     const key = category(row)
     if (key) counts[key]++
     if (key === 'registration') reasons.set(status(row), (reasons.get(status(row)) ?? 0) + 1)
-    if (key === 'timeouts' && !row.master) agents++
-    if (row.file === 'match' || row.file === 'mismatch') files++
+    if (row.file && row.file !== 'unchecked') files++
+    if (row.file === 'missing') absent++
   }
-  return { counts, agents, files, reasons }
+  return { counts, files, absent, reasons }
 }

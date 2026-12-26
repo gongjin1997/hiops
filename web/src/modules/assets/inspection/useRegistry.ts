@@ -1,4 +1,4 @@
-// 登记概况：Go Agent 心跳和 Salt 主控登记的一次快照，服务端按页返回。
+// 登记概况：节点心跳的一次快照，服务端按页返回。
 import { useCallback, useLayoutEffect, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { authKeys, type Me, type Navigation } from '@/lib/auth'
@@ -10,35 +10,22 @@ import H from './messages.json'
 import { internalError } from '@/kit'
 
 export const nodeLimit = 200
-export const masterLimit = 100
 
-// 旧版只返回当页计数，整体数量必须同时由服务端返回。
 export function matchesReport(report: InspectReport, env: string) {
   if (
     report?.envId !== env ||
     !Array.isArray(report.nodeFindings) ||
-    !Array.isArray(report.masterFindings) ||
-    (report.inspectedAt !== undefined &&
-      (typeof report.inspectedAt !== 'string' || !Number.isFinite(Date.parse(report.inspectedAt))))
+    typeof report.inspectedAt !== 'string' ||
+    !Number.isFinite(Date.parse(report.inspectedAt))
   )
     return false
-  const { nodeFindings: nodes, masterFindings: masters } = report
-  const { nodeTotal, onlineTotal, masterTotal, nextCursor } = report
-  if ([nodeTotal, onlineTotal, masterTotal, nextCursor].some((v) => v !== undefined)) {
-    if (
-      nodeTotal === undefined ||
-      onlineTotal === undefined ||
-      masterTotal === undefined ||
-      ![nodeTotal, onlineTotal, masterTotal].every(Number.isSafeInteger) ||
-      nodeTotal < nodes.length ||
-      onlineTotal < report.onlineNodes ||
-      nodeTotal - onlineTotal < nodes.length - report.onlineNodes ||
-      masterTotal < masters.length ||
-      (nextCursor !== undefined && (typeof nextCursor !== 'string' || !nextCursor.trim()))
-    )
-      return false
-  }
+  const { nodeFindings: nodes, nodeTotal, onlineTotal, nextCursor } = report
   return (
+    [nodeTotal, onlineTotal].every(Number.isSafeInteger) &&
+    nodeTotal >= nodes.length &&
+    onlineTotal >= report.onlineNodes &&
+    nodeTotal - onlineTotal >= nodes.length - report.onlineNodes &&
+    (nextCursor === undefined || (typeof nextCursor === 'string' && !!nextCursor.trim())) &&
     nodes.length === report.totalNodes &&
     nodes.length <= nodeLimit &&
     nodes.every(
@@ -50,42 +37,22 @@ export function matchesReport(report: InspectReport, env: string) {
         typeof n.address === 'string',
     ) &&
     new Set(nodes.map((n) => n.nodeId)).size === nodes.length &&
-    nodes.filter((n) => n.status === 'online').length === report.onlineNodes &&
-    masters.length === report.saltMasters &&
-    masters.length <= masterLimit &&
-    masters.every(
-      (m) =>
-        Number.isSafeInteger(m?.id) &&
-        typeof m.endpoint === 'string' &&
-        typeof m.status === 'string' &&
-        typeof m.running === 'string',
-    ) &&
-    new Set(masters.map((m) => m.id)).size === masters.length &&
-    [report.saltBindings, report.managedFiles].every(
-      (count) => Number.isSafeInteger(count) && count >= 0,
-    )
+    nodes.filter((n) => n.status === 'online').length === report.onlineNodes
   )
 }
 
-type Position = { cursor: string; nodes: number; masters: number }
+type Position = { cursor: string; nodes: number }
 type Result = { report?: InspectReport; error?: string; pending?: boolean; history?: Position[] }
 
 function validPage(report: InspectReport, history: Position[], previous?: InspectReport) {
   const position = history.at(-1)
-  if (report.nodeTotal === undefined) return !position
-  if (
-    position &&
-    (previous?.nodeTotal !== report.nodeTotal || previous.masterTotal !== report.masterTotal)
-  )
-    return false
+  if (position && previous?.nodeTotal !== report.nodeTotal) return false
   const nodes = (position?.nodes ?? 0) + report.totalNodes
-  const masters = (position?.masters ?? 0) + report.saltMasters
-  if (nodes > report.nodeTotal || masters > report.masterTotal!) return false
   return report.nextCursor
-    ? !!(report.totalNodes || report.saltMasters) &&
+    ? !!report.totalNodes &&
         !history.some((p) => p.cursor === report.nextCursor) &&
-        (nodes < report.nodeTotal || masters < report.masterTotal!)
-    : nodes === report.nodeTotal && masters === report.masterTotal
+        nodes < report.nodeTotal
+    : nodes === report.nodeTotal
 }
 
 export function useRegistry(env: string, actor: string, subject?: string) {
@@ -161,7 +128,6 @@ export function useRegistry(env: string, actor: string, subject?: string) {
       {
         cursor: page.nextCursor,
         nodes: (history.at(-1)?.nodes ?? 0) + page.totalNodes,
-        masters: (history.at(-1)?.masters ?? 0) + page.saltMasters,
       },
     ])
   }

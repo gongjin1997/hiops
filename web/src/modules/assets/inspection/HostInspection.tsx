@@ -1,9 +1,6 @@
 // 按主机巡检（页面设计「巡检」，D54）：巡检子页的主体。没有结果时是一张卡片：工具栏（登记概况、按主机巡检）和空态；
 // 有结果时统计卡一行在上，结果卡片在下（Report）。开始巡检的范围和检查项在对话框里选（Setup）。
 import { useEffect, useState, type ReactNode } from 'react'
-import { Link } from '@/lib/router'
-import { envHref } from '@/lib/env'
-import M from '../salt/messages.json'
 
 import { Download, Play } from 'lucide-react'
 import { msg } from '@/i18n'
@@ -63,8 +60,7 @@ export function HostInspection({
   allowed,
   canStart = true,
   overview,
-  canDispatch,
-}: Access & { canDispatch?: boolean; canStart?: boolean; overview?: ReactNode }) {
+}: Access & { canStart?: boolean; overview?: ReactNode }) {
   const [editing, edit] = useState(false)
   const { run, start, recheck, stop, error, reset, revoke } = useHostInspection({ env, allowed })
   useEffect(() => {
@@ -79,18 +75,6 @@ export function HostInspection({
     edit(true)
   }
   // 页面级操作：登记概况、导出（有结果时）和主按钮（巡检中换成“停止后续批次”）
-  const file = run?.file
-  const dispatch =
-    canDispatch && file && 'ruleVersion' in file
-      ? (row: Row) => {
-          if (row.id !== file.assetId || row.file !== 'mismatch' || !row.binding || !row.master)
-            return null
-          const query = new URLSearchParams({ assetId: row.id, ruleVersion: file.ruleVersion })
-          return (
-            <Link to={envHref(env, 'assets/nodes/salt/files') + '?' + query}>{M.dispatch}</Link>
-          )
-        }
-      : undefined
   const actions = (
     <>
       {overview}
@@ -158,7 +142,6 @@ export function HostInspection({
       )}
       {run && canStart ? (
         <Report
-          dispatch={dispatch}
           rows={run.rows}
           busy={run.busy}
           recheck={recheck}

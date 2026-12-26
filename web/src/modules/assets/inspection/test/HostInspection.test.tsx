@@ -21,7 +21,7 @@ const hosts = Array.from({ length: 33 }, (_, i) => ({
   assetId: 'host-' + i,
   hostName: 'test-' + i,
   hostIp: '192.0.2.' + (i + 1),
-  channel: 'agent',
+  nodeId: 'node-' + i,
   binding: 'a'.repeat(64),
 }))
 const page = (items: object[], total = items.length, nextCursor?: string) =>
@@ -200,339 +200,196 @@ it('缺少 cmdb.asset:read 时仅保留登记概况入口，不提供按主机�
   expect(calls).toHaveLength(0)
 })
 
-it('FE-S01/FE-S07：Picker 跨页勾选、阻断行禁用、不裸露 32 位资产编号、单台 200 条规则上限提示', async () => {
-  const opaqueSalt1 = '11111111111111111111111111111101'
-  const candidateItems = [
-    {
-      assetId: opaqueSalt1,
-      hostName: 'p609-salt-01',
-      hostIp: '192.0.2.11',
-      channel: 'salt',
-      masterId: 101,
-      masterIp: '192.0.2.101',
-      minionId: 'minion-p609-01',
-      binding: 'b'.repeat(64),
-    },
-    {
-      assetId: 'asset-p609-salt-03',
-      hostName: 'p609-salt-03',
-      hostIp: '192.0.2.13',
-      channel: 'salt',
-      masterId: 101,
-      masterIp: '192.0.2.101',
-      minionId: 'minion-p609-03',
-      blockedReason: '主机缺少有效地址，无法确认归属',
-    },
+it('选择主机：跨页勾选，归属未确认的不能选，不露出资产编号', async () => {
+  const opaque = '11111111111111111111111111111101'
+  const items = [
+    { assetId: opaque, hostName: 'pick-01', hostIp: '192.0.2.11', binding: 'b'.repeat(64) },
+    { assetId: 'blocked', hostName: 'pick-02', hostIp: '192.0.2.12', blockedReason: '归属冲突' },
     ...Array.from({ length: 22 }, (_, i) => ({
-      assetId: `asset-p609-salt-${String(i + 4).padStart(2, '0')}`,
-      hostName: `p609-salt-${String(i + 4).padStart(2, '0')}`,
-      hostIp: `192.0.2.${i + 20}`,
-      channel: 'salt',
-      masterId: 101,
-      masterIp: '192.0.2.101',
-      minionId: `minion-p609-${String(i + 4).padStart(2, '0')}`,
+      assetId: 'asset-' + (i + 3),
+      hostName: 'pick-' + String(i + 3).padStart(2, '0'),
+      hostIp: '192.0.2.' + (i + 20),
+      nodeId: 'node-' + (i + 3),
       binding: 'c'.repeat(64),
     })),
   ]
-  const rules200 = Array.from({ length: 200 }, (_, i) => ({
-    assetId: opaqueSalt1,
-    ruleVersion: `22222222-2222-4222-8222-${String(i + 1).padStart(12, '0')}`,
-    destination: `/opt/hiops/files/p609/app-${i + 1}.conf`,
-    source: `salt://file/p609/app-${i + 1}.conf`,
-    sha256: '1'.repeat(64),
-  }))
-
-  mount((_, call) => {
-    if (call.path.includes('/salt/managed-files'))
-      return Response.json({ items: rules200, total: 200 })
-    return page(candidateItems)
-  })
-
+  mount(() => page(items))
   await click(L.start)
-  const setupDialog = await screen.findByRole('dialog')
-  await within(setupDialog).findByText(new RegExp(L.planCount))
-  fireEvent.click(within(setupDialog).getByText(L.selected))
-  fireEvent.click(within(setupDialog).getByRole('button', { name: new RegExp(L.choose) }))
-
+  const setup = await screen.findByRole('dialog')
+  await within(setup).findByText(new RegExp(L.planCount))
+  fireEvent.click(within(setup).getByText(L.selected))
+  fireEvent.click(within(setup).getByRole('button', { name: new RegExp(L.choose) }))
   const dialogs = await screen.findAllByRole('dialog')
   const picker = within(dialogs[dialogs.length - 1])
-  await picker.findByText('p609-salt-01')
-  // Picker 单元格正文不透出原始 32 位十六进制 assetId
-  expect(dialogs[dialogs.length - 1].textContent).not.toContain(opaqueSalt1)
-  // 阻断行（缺 pip 的 asset-p609-salt-03）复选框不可勾选
-  const blockedRow = picker.getByText('p609-salt-03').closest('tr') as HTMLElement
-  expect((blockedRow.querySelector('[role="checkbox"]') as HTMLButtonElement).disabled).toBe(true)
-
-  // 第 1 页勾选 p609-salt-01，翻第 2 页勾选 p609-salt-24，再取消 p609-salt-24 留单台触发规则上限
-  const salt1Row = picker.getByText('p609-salt-01').closest('tr') as HTMLElement
-  fireEvent.click(salt1Row.querySelector('[role="checkbox"]') as HTMLButtonElement)
+  const row = async (name: string) =>
+    within((await picker.findByText(name)).closest('tr') as HTMLElement)
+  expect((await row('pick-01')).getByText(L.notJoined)).toBeTruthy()
+  expect((await row('pick-03')).getByText(L.joined)).toBeTruthy()
+  expect(dialogs[dialogs.length - 1].textContent).not.toContain(opaque)
+  const blocked = (await row('pick-02')).getByRole<HTMLButtonElement>('checkbox')
+  expect(blocked.disabled).toBe(true)
+  fireEvent.click((await row('pick-01')).getByRole('checkbox'))
   fireEvent.click(picker.getByRole('button', { name: /Next Page|下一页/ }))
-  const salt24Row = (await picker.findByText('p609-salt-24')).closest('tr') as HTMLElement
-  fireEvent.click(salt24Row.querySelector('[role="checkbox"]') as HTMLButtonElement)
+  fireEvent.click((await row('pick-24')).getByRole('checkbox'))
   expect(picker.getByText(/已选 2 台/)).toBeTruthy()
-  fireEvent.click(salt24Row.querySelector('[role="checkbox"]') as HTMLButtonElement)
-  expect(picker.getByText(/已选 1 台/)).toBeTruthy()
-
   fireEvent.click(picker.getByRole('button', { name: '确定' }))
   await waitFor(() => expect(screen.getAllByRole('dialog')).toHaveLength(1))
-
-  // 勾选文件一致性 -> 切到受管文件规则 -> 不透出原始 32 位 assetId 且显示 200 条上限提示
-  fireEvent.click(within(setupDialog).getByRole('checkbox', { name: L.digest }))
-  fireEvent.click(within(setupDialog).getByText(L.rule))
-  await within(setupDialog).findByText(L.limitRules)
-  expect(setupDialog.textContent).not.toContain(opaqueSalt1)
+  expect(within(setup).getByText(`${L.planCount} 2 ${L.count}`)).toBeTruthy()
 })
 
-it('FE-S02/S04/S05/S06/S08：32 台混批拆组、未核对与漂移区分、单台复查恢复、9 列 CSV 导出与蜂窝图例一致', async () => {
-  const opaqueSalt2 = '22222222222222222222222222222202'
-  const agentList = Array.from({ length: 31 }, (_, i) => ({
-    assetId: `asset-agent-${String(i + 1).padStart(2, '0')}`,
-    hostName: `p609-agent-${String(i + 1).padStart(2, '0')}`,
-    hostIp: `192.0.2.${i + 101}`,
-    channel: 'agent',
-    nodeId: `node-p609-${String(i + 1).padStart(2, '0')}`,
-    binding: 'a'.repeat(64),
-  }))
-  const saltList = Array.from({ length: 35 }, (_, i) => ({
-    assetId: i === 1 ? opaqueSalt2 : `asset-salt-${String(i + 1).padStart(2, '0')}`,
-    hostName: `p609-salt-${String(i + 1).padStart(2, '0')}`,
-    hostIp: `192.0.2.${i + 11}`,
-    channel: 'salt',
-    masterId: i < 20 ? 101 : 102,
-    masterIp: i < 20 ? '192.0.2.101' : '192.0.2.102',
-    minionId: `minion-p609-${String(i + 1).padStart(2, '0')}`,
+async function withFile(path = '/etc/app/app.conf', sha = '1'.repeat(64)) {
+  await click(L.start)
+  const setup = await screen.findByRole('dialog')
+  await within(setup).findByText(new RegExp(L.planCount))
+  fireEvent.click(within(setup).getByRole('checkbox', { name: L.digest }))
+  fireEvent.change(within(setup).getByLabelText(L.filePath), { target: { value: path } })
+  fireEvent.change(within(setup).getByLabelText(L.sha), { target: { value: sha } })
+  fireEvent.click(within(setup).getByRole('button', { name: L.submit }))
+  return setup
+}
+
+it('文件参数不对时不送检，并说明怎么填', async () => {
+  const { log } = mount(() => page(hosts.slice(0, 1)))
+  const setup = await withFile('etc/app.conf')
+  expect(within(setup).getByText(L.pathError)).toBeTruthy()
+  fireEvent.change(within(setup).getByLabelText(L.filePath), { target: { value: '/etc/a.conf' } })
+  fireEvent.change(within(setup).getByLabelText(L.sha), { target: { value: '1234' } })
+  fireEvent.click(within(setup).getByRole('button', { name: L.submit }))
+  expect(within(setup).getByText(L.shaError)).toBeTruthy()
+  expect(log.filter((c) => c.body?.mode === 'check')).toHaveLength(0)
+})
+
+it('66 台分三批核对文件：未核对与有差异分开，复查后恢复，导出含全部主机，蜂窝图图例一致', async () => {
+  const opaque = '22222222222222222222222222222202'
+  const list = Array.from({ length: 66 }, (_, i) => ({
+    assetId: i === 1 ? opaque : 'asset-' + String(i + 1).padStart(2, '0'),
+    hostName: 'lab-' + String(i + 1).padStart(2, '0'),
+    hostIp: '192.0.2.' + (i + 11),
+    nodeId: 'node-' + (i + 1),
     binding: 'b'.repeat(64),
   }))
-  const blockedList = [
+  const blocked = [
+    { assetId: 'blk-1', hostName: 'lab-blocked-1', hostIp: '', blockedReason: '节点归属有冲突' },
     {
-      assetId: 'asset-blocked-1',
-      hostName: 'p609-blocked-1',
-      hostIp: '192.0.2.250',
-      channel: 'salt',
-      masterId: 101,
-      masterIp: '192.0.2.101',
-      minionId: 'minion-blk-1',
-      blockedReason: '缺少有效地址',
-    },
-    {
-      assetId: 'asset-blocked-2',
-      hostName: 'p609-agent-blocked-01',
+      assetId: 'blk-2',
+      hostName: 'lab-blocked-2',
       hostIp: '192.0.2.251',
-      channel: 'agent',
       blockedReason: '资产未确认',
     },
   ]
-  const allCandidates = [...agentList, ...saltList, ...blockedList]
-  const byId = new Map(allCandidates.map((c) => [c.assetId, c]))
-
-  let recheckHit = 0
+  const byId = new Map(list.map((c) => [c.assetId, c]))
+  let rechecks = 0
   const { log } = mount((_, call) => {
     const body = call.body ?? {}
-    if (body.mode === 'candidates') return page(allCandidates)
-    if (body.mode === 'check') {
-      const targets = (body.targets as { assetId: string }[]) ?? []
-      if (targets.length === 1 && targets[0].assetId === opaqueSalt2) {
-        recheckHit++
-        return page([{ ...byId.get(opaqueSalt2)!, status: 'ok', fileStatus: 'match' }])
-      }
-      return page(
-        targets.map(({ assetId }) => {
-          const base = byId.get(assetId)!
-          if (assetId === opaqueSalt2) return { ...base, status: 'ok', fileStatus: 'mismatch' }
-          if (assetId === 'asset-salt-04')
-            return { ...base, status: 'ok', fileStatus: 'unchecked', reason: '未取得文件核对依据' }
-          if (assetId === 'asset-salt-05')
-            return { ...base, status: 'timeout', fileStatus: 'unchecked' }
-          if (base.channel === 'salt') return { ...base, status: 'ok', fileStatus: 'match' }
-          return { ...base, status: 'ok', fileStatus: 'unchecked' }
-        }),
-      )
+    if (body.mode === 'candidates') return page([...list, ...blocked])
+    const targets = body.targets as { assetId: string }[]
+    if (targets.length === 1) {
+      rechecks++
+      return page([{ ...byId.get(opaque)!, status: 'ok', fileStatus: 'match' }])
     }
-    return page([])
+    return page(
+      targets.map(({ assetId }) => {
+        const base = byId.get(assetId)!
+        const file = { [opaque]: 'mismatch', 'asset-03': 'missing' }[assetId]
+        if (file) return { ...base, status: 'ok', fileStatus: file }
+        if (assetId === 'asset-04')
+          return { ...base, status: 'ok', fileStatus: 'unchecked', reason: '没有读取权限' }
+        if (assetId === 'asset-05') return { ...base, status: 'timeout', fileStatus: 'unchecked' }
+        return { ...base, status: 'ok', fileStatus: 'match' }
+      }),
+    )
   })
 
-  // 捕获导出的 CSV Blob 原始字节（保留 UTF-8 BOM）
-  let exportedCsv = ''
+  let csv = ''
   const origCreate = URL.createObjectURL
   const origRevoke = URL.revokeObjectURL
-  const blobSpy = vi.fn((blob: Blob) => {
+  URL.createObjectURL = vi.fn((blob: Blob) => {
     void blob.arrayBuffer().then((buf) => {
-      exportedCsv = new TextDecoder('utf-8', { ignoreBOM: true }).decode(buf)
+      csv = new TextDecoder('utf-8', { ignoreBOM: true }).decode(buf)
     })
-    return 'blob:p609-test'
-  })
-  URL.createObjectURL = blobSpy as typeof URL.createObjectURL
+    return 'blob:test'
+  }) as typeof URL.createObjectURL
   URL.revokeObjectURL = vi.fn()
-  const anchorClick = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
-
+  vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
   try {
-    await click(L.start)
-    const setupDialog = await screen.findByRole('dialog')
-    await within(setupDialog).findByText(new RegExp(L.planCount))
-    fireEvent.click(within(setupDialog).getByRole('checkbox', { name: L.digest }))
-    fireEvent.change(within(setupDialog).getByLabelText(L.filePath), {
-      target: { value: '/opt/hiops/files/p609/app.conf' },
-    })
-    fireEvent.change(within(setupDialog).getByLabelText(L.sha), {
-      target: { value: 'sha256:' + '1'.repeat(64) },
-    })
-    fireEvent.click(within(setupDialog).getByRole('button', { name: L.submit }))
-
+    await withFile()
     await screen.findByRole('button', { name: L.export })
+    const sent = log.filter((c) => c.body?.mode === 'check').map((c) => c.body!)
+    expect(sent.map((b) => (b.targets as unknown[]).length)).toEqual([32, 32, 2])
+    for (const b of sent)
+      expect(b.file).toEqual({ path: '/etc/app/app.conf', sha256: 'sha256:' + '1'.repeat(64) })
+    expect(JSON.stringify(sent)).not.toContain('blk-')
 
-    // 1. 验证 32 台串行拆组：Batch 1 (31 Agent 无 file), Batch 2 (32 Salt 带 file), Batch 3 (3 Salt 带 file)，2 台阻断未送检
-    const checkBodies = log.filter((c) => c.body?.mode === 'check').map((c) => c.body!)
-    expect(
-      checkBodies.map((b) => ({
-        size: (b.targets as unknown[]).length,
-        hasFile: Boolean(b.file),
-      })),
-    ).toEqual([
-      { size: 31, hasFile: false },
-      { size: 32, hasFile: true },
-      { size: 3, hasFile: true },
-    ])
-    const sentIds = checkBodies.flatMap((b) =>
-      (b.targets as { assetId: string }[]).map((t) => t.assetId),
-    )
-    expect(sentIds).not.toContain('asset-blocked-1')
-    expect(sentIds).not.toContain('asset-blocked-2')
-    const longName = screen.getByRole('button', { name: 'p609-agent-blocked-01' })
-    expect(longName.closest('[title]')?.getAttribute('title')).toContain(
-      'p609-agent-blocked-01 192.0.2.251',
-    )
-
-    // 2. 验证未核对（salt-04 ok+unchecked）不计入已完成且展示“文件待核对 1 台”
+    // 04 没核对成：不算完成，单独计数
     expect(screen.getByText('65 / 68 ' + L.complete)).toBeTruthy()
     expect(screen.getByText(`${L.fileResults} 1 ${L.count}`)).toBeTruthy()
+    const different = screen.getByRole('button', { name: new RegExp(L.different) })
+    expect(different.textContent).toContain('2')
+    expect(different.textContent).toContain(L.fileText.missing + ' 1')
 
-    // 3. 验证 9 列 CSV 导出包含全部 68 行（含被 onlyBad 过滤的正常行）
     fireEvent.click(screen.getByRole('button', { name: L.export }))
-    await waitFor(() => expect(exportedCsv.length).toBeGreaterThan(0))
-    expect(exportedCsv.startsWith('\uFEFF')).toBe(true)
-    const lines = exportedCsv.slice(1).trimEnd().split('\r\n')
+    await waitFor(() => expect(csv.length).toBeGreaterThan(0))
+    expect(csv.startsWith('\uFEFF')).toBe(true)
+    const lines = csv.slice(1).trimEnd().split('\r\n')
     expect(lines[0]).toBe(
-      [
-        L.asset,
-        L.host,
-        L.address,
-        L.channelName,
-        L.minion,
-        L.status,
-        L.file,
-        L.tip,
-        L.checkedAt,
-      ].join(','),
+      [L.asset, L.host, L.address, L.nodeId, L.status, L.file, L.tip, L.checkedAt].join(','),
     )
-    expect(lines).toHaveLength(69) // 1 header + 68 rows
-    expect(lines.find((l) => l.startsWith('asset-agent-01,'))).toContain(',正常,—,')
-    expect(lines.find((l) => l.startsWith(`${opaqueSalt2},`))).toContain(',正常,不一致,')
-    expect(lines.find((l) => l.startsWith('asset-salt-04,'))).toContain(',正常,未核对,')
-    expect(anchorClick).toHaveBeenCalledTimes(1)
+    expect(lines).toHaveLength(69)
+    expect(lines.find((l) => l.startsWith(opaque + ','))).toContain(',正常,不一致,')
+    expect(lines.find((l) => l.startsWith('asset-03,'))).toContain(',正常,文件不存在,')
+    expect(lines.find((l) => l.startsWith('asset-04,'))).toContain(',正常,未核对,没有读取权限,')
 
-    // 4. 验证蜂窝图与 onlyBad/图例联动一致
     fireEvent.click(screen.getByText('蜂窝视图'))
     await screen.findByRole('grid')
     const legend = within(screen.getByRole('group', { name: '图例' }))
-    // 默认 onlyBad=true，图例“通过”按钮必须同步为未按下（aria-pressed="false"）
-    expect(legend.getByRole('button', { name: /^通过/ }).getAttribute('aria-pressed')).toBe('false')
-    // 点击“通过”图例后取消 onlyBad，变为 aria-pressed="true"
+    const passed = () => legend.getByRole('button', { name: /^通过/ }).getAttribute('aria-pressed')
+    expect(passed()).toBe('false')
     fireEvent.click(legend.getByRole('button', { name: /^通过/ }))
-    await waitFor(() =>
-      expect(legend.getByRole('button', { name: /^通过/ }).getAttribute('aria-pressed')).toBe(
-        'true',
-      ),
-    )
+    await waitFor(() => expect(passed()).toBe('true'))
     fireEvent.click(screen.getByText('表格视图'))
 
-    // 5. 点击“文件不一致”统计卡筛选出 p609-salt-02，单台复查恢复（mismatch -> match）：不裸露 32 位资产编号、统计更新、抽屉带 CopyText
     fireEvent.click(screen.getByRole('button', { name: new RegExp(L.different) }))
-    const salt2Row = (await screen.findByText('p609-salt-02')).closest('tr') as HTMLElement
-    fireEvent.click(within(salt2Row).getByRole('button', { name: L.recheck }))
-    await waitFor(() => expect(recheckHit).toBe(1))
-    const recheckStatus = await screen.findByText(
-      new RegExp(`${L.recheck} · p609-salt-02 · 192\\.0\\.2\\.12`),
-    )
-    expect(recheckStatus.textContent).not.toContain(opaqueSalt2)
-    // 点详情抽屉确认使用 CopyText（带复制按钮）
+    const drift = (await screen.findByText('lab-02')).closest('tr') as HTMLElement
+    fireEvent.click(within(drift).getByRole('button', { name: L.recheck }))
+    await waitFor(() => expect(rechecks).toBe(1))
+    const again = await screen.findByText(new RegExp(`${L.recheck} · lab-02 · 192\\.0\\.2\\.12`))
+    expect(again.textContent).not.toContain(opaque)
     fireEvent.click(
-      within(recheckStatus.closest('[role="status"]') as HTMLElement).getByRole('button', {
+      within(again.closest('[role="status"]') as HTMLElement).getByRole('button', {
         name: L.detail,
       }),
     )
-    const detailDrawer = await screen.findByRole('dialog')
-    expect(detailDrawer.querySelector('[data-copy-state]')).toBeTruthy()
+    expect((await screen.findByRole('dialog')).querySelector('[data-copy-state]')).toBeTruthy()
   } finally {
     URL.createObjectURL = origCreate
     URL.revokeObjectURL = origRevoke
   }
 })
 
-it('FE-S03：第 1 批（31 台 Agent）完成后，第 2 批在途点击停止后续批次，保留已回并标未返回/未检查且允许导出', async () => {
-  const agentList = Array.from({ length: 31 }, (_, i) => ({
-    assetId: `ag-${i + 1}`,
-    hostName: `ag-host-${i + 1}`,
-    hostIp: `192.0.2.${i + 1}`,
-    channel: 'agent',
-    binding: 'a'.repeat(64),
-  }))
-  const saltList = Array.from({ length: 35 }, (_, i) => ({
-    assetId: `sa-${i + 1}`,
-    hostName: `sa-host-${i + 1}`,
-    hostIp: `192.0.2.${i + 50}`,
-    channel: 'salt',
-    masterId: 101,
-    masterIp: '192.0.2.101',
-    minionId: `m-${i + 1}`,
-    binding: 'b'.repeat(64),
-  }))
-  const all = [...agentList, ...saltList]
-
-  let finishBatch2!: (r: Response) => void
-  const batch2Pending = new Promise<Response>((resolve) => {
-    finishBatch2 = resolve
+it('第 2 批在途时停止：保留已回的，标出未返回和未检查，仍可导出', async () => {
+  const all = Array.from({ length: 66 }, (_, i) => ({ ...hosts[0], assetId: 'h-' + i }))
+  let finish!: (r: Response) => void
+  const pending = new Promise<Response>((resolve) => {
+    finish = resolve
   })
-  const checkCalls: { size: number; hasFile: boolean; signal?: AbortSignal | null }[] = []
-
-  mount((_, call) => {
-    const body = call.body ?? {}
-    if (body.mode === 'candidates') return page(all)
-    const targets = (body.targets as { assetId: string }[]) ?? []
-    checkCalls.push({ size: targets.length, hasFile: Boolean(body.file), signal: call.signal })
-    if (checkCalls.length === 1) {
-      return page(agentList.map((a) => ({ ...a, status: 'ok', fileStatus: 'unchecked' })))
-    }
-    return batch2Pending
+  const { log } = mount((n) => {
+    if (n === 1) return page(all)
+    if (n === 2)
+      return page(all.slice(0, 32).map((h) => ({ ...h, status: 'ok', fileStatus: 'match' })))
+    return pending
   })
-
-  await click(L.start)
-  const setupDialog = await screen.findByRole('dialog')
-  await within(setupDialog).findByText(new RegExp(L.planCount))
-  fireEvent.click(within(setupDialog).getByRole('checkbox', { name: L.digest }))
-  fireEvent.change(within(setupDialog).getByLabelText(L.filePath), {
-    target: { value: '/opt/hiops/files/p609/app.conf' },
-  })
-  fireEvent.change(within(setupDialog).getByLabelText(L.sha), {
-    target: { value: 'sha256:' + '1'.repeat(64) },
-  })
-  fireEvent.click(within(setupDialog).getByRole('button', { name: L.submit }))
-
-  await waitFor(() => expect(checkCalls).toHaveLength(2))
+  await withFile()
+  await waitFor(() => expect(log).toHaveLength(3))
   await click(L.stop)
-  await waitFor(() => expect(checkCalls[1].signal?.aborted).toBe(true))
-
-  // 迟到响应不应覆盖或触发第 3 批
+  await waitFor(() => expect(log[2].signal?.aborted).toBe(true))
   await act(async () => {
-    finishBatch2(
-      page(saltList.slice(0, 32).map((s) => ({ ...s, status: 'ok', fileStatus: 'match' }))),
-    )
-    await batch2Pending
+    finish(page(all.slice(32, 64).map((h) => ({ ...h, status: 'ok', fileStatus: 'match' }))))
+    await pending
   })
-
-  expect(checkCalls).toHaveLength(2)
+  expect(log).toHaveLength(3)
   expect(screen.getByText(L.stopped)).toBeTruthy()
-  expect(screen.getByText('31 / 66 ' + L.complete)).toBeTruthy()
+  expect(screen.getByText('32 / 66 ' + L.complete)).toBeTruthy()
   expect(screen.getByText(`${L.noReply} 32 ${L.count}`)).toBeTruthy()
-  expect(screen.getByText(`${L.skipped} 3 ${L.count}`)).toBeTruthy()
+  expect(screen.getByText(`${L.skipped} 2 ${L.count}`)).toBeTruthy()
   expect(screen.getByRole('button', { name: L.export })).toBeTruthy()
 })

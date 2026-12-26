@@ -5,7 +5,7 @@ import { Button, ForbiddenState, FormDrawer, PageLoading, Panel } from '@/kit'
 import { useMe, useNavigation } from '@/lib/auth'
 import { useRequiredEnvId } from '@/lib/env'
 import { usePageCrumbs } from '@/lib/page/meta'
-import { canInspect, canInspectHosts, hasNodeAccess } from '../access'
+import { canInspect, canInspectHosts } from '../access'
 import { HostInspection } from '../inspection/HostInspection'
 import H from '../inspection/messages.json'
 import { Registry } from '../inspection/Registry'
@@ -47,7 +47,6 @@ function Inspection({ env, actor, subject }: { env: string; actor: string; subje
         env={env}
         allowed={registry.hostAllowed}
         canStart={canInspectHosts(nav.data, env)}
-        canDispatch={hasNodeAccess(nav.data, env, 'node.salt:write')}
         overview={
           <Button variant="outline" onClick={() => setOpen(true)}>
             {H.overview}

@@ -1,16 +1,13 @@
 import { expect, it, vi } from 'vitest'
 import { runBatches } from '../batches'
-import { changePageSelection, channels, filterHosts, selectTargets, type Target } from '../scope'
+import { changePageSelection, filterHosts, selectTargets, type Target } from '../scope'
 
 function hosts(count: number): Target[] {
   return Array.from({ length: count }, (_, i) => ({
     id: 'asset-' + i,
     name: '同名主机',
     address: '192.0.2.' + (i + 1),
-    master:
-      i % 2 === 0
-        ? { key: String(i / 2 + 1), name: '主控 ' + (i / 2 + 1), minion: 'unit-' + i }
-        : undefined,
+    nodeId: 'node-' + i,
   }))
 }
 
@@ -39,18 +36,15 @@ it.each([32, 33, 100, 101, 200, 201])('有权范围 %i 台按原顺序串行，�
   expect(result).toEqual(targets)
 })
 
-it('同名资产按本人选中的编号，跨页过滤不改目标，第 101 个主控可达', () => {
+it('同名资产按本人选中的编号，跨页搜索不改已选', () => {
   const rows = hosts(201)
-  expect(channels(rows)).toHaveLength(102)
-  expect(selectTargets(rows, 'all', '', new Set())).toHaveLength(201)
-  expect(selectTargets(rows, 'channel', 'agent', new Set())).toHaveLength(100)
-  expect(selectTargets(rows, 'channel', 'salt:101', new Set())).toEqual([rows[200]])
+  expect(selectTargets(rows, 'all', new Set())).toHaveLength(201)
   const first = changePageSelection(new Set(), rows.slice(0, 20), ['asset-1', 'asset-200'])
-  const next = changePageSelection(first, filterHosts(rows, ' UNIT-200 '), ['asset-200'])
+  const next = changePageSelection(first, filterHosts(rows, ' NODE-200 '), ['asset-200'])
   expect([...first]).toEqual(['asset-1'])
-  expect(selectTargets(rows, 'selected', '', next)).toEqual([rows[1], rows[200]])
+  expect(selectTargets(rows, 'selected', next)).toEqual([rows[1], rows[200]])
   expect([...changePageSelection(next, [rows[1]], [])]).toEqual(['asset-200'])
-  expect(selectTargets(rows, 'selected', '', new Set())).toEqual([])
+  expect(selectTargets(rows, 'selected', new Set())).toEqual([])
 })
 
 it('第一批未回时撤权，迟回不更新且放弃后续', async () => {
