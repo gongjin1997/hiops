@@ -3,107 +3,127 @@ package node
 import (
 	"context"
 	"database/sql"
-	"errors"
-	"fmt"
 	"net/http"
 	"strings"
 
-	"hiops/internal/cmdb/hostref"
+	"github.com/lib/pq"
 
+	"hiops/internal/cmdb/hostref"
 	"hiops/internal/httpx"
 )
 
 type hostScopeQuerier interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
 }
 
-// RequireHostsInEnvironment verifies that every host reference in hosts exists in envID
-// and is neither disabled nor retired (任务书 Z4 第 2 条). When envQ is supplied (the
-// environment-scoped DB/Tx), CMDB host records in envQ are also recognized as valid
-// hosts of envID (after checking node_agents and cmdb_inventory_assets in q for
-// disabled/retired state). Any offending hosts are returned
-// together in a 422 ReleaseError so callers reject cross-environment, missing, disabled,
-// or retired targets without any approval workflow.
+// Match each supplied reference once. Exact IDs take precedence over names and
+// addresses, even when an ID happens to be the name of a replacement host.
+var scopeNodes = `SELECT DISTINCT ON (m.ref) m.ref, ` + hostref.NodeRetired("n") + ` AS retired, n.disabled_at IS NOT NULL AS disabled
+ FROM node_agents n CROSS JOIN LATERAL (VALUES (n.id,0),(n.name,1),(n.address,2)) m(ref,priority)
+ JOIN unnest($1::text[]) AS wanted(ref) ON wanted.ref=m.ref
+ WHERE n.project_id=$2 AND (n.id=ANY($1) OR n.name=ANY($1) OR n.address=ANY($1))
+ ORDER BY m.ref,m.priority,retired,disabled,n.id`
+
+const scopeInventory = `SELECT DISTINCT ON (m.ref) m.ref, a.retired_at IS NOT NULL AS retired, false
+ FROM cmdb_inventory_assets a CROSS JOIN LATERAL (VALUES (a.id,0),(a.name,1),(a.external_key,2),
+ (a.node_id,2),(a.attrs->>'ip',2),(a.attrs->>'address',2)) m(ref,priority)
+ JOIN unnest($1::text[]) AS wanted(ref) ON wanted.ref=m.ref
+ WHERE a.project_id=$2
+ ORDER BY m.ref,m.priority,retired,a.id`
+
+var scopeCMDB = `SELECT DISTINCT ON (m.ref) m.ref, ` + hostref.Retired("h") + ` AS retired, false
+ FROM cmdb_instances h CROSS JOIN LATERAL (VALUES (h.id,0),(h.payload->>'host_name',1),(h.payload->>'host_innerip',2)) m(ref,priority)
+ JOIN unnest($1::text[]) AS wanted(ref) ON wanted.ref=m.ref
+ WHERE h.kind='cmdb_host_t'
+ ORDER BY m.ref,m.priority,retired,h.id`
+
+// Keep the caller's order for both the fallback query and the final field error.
+// A match with a disabled or retired node must never fall back to an active asset.
+func readHostScope(ctx context.Context, q hostScopeQuerier, reasons map[string]string, refs []string, query string, args ...any) ([]string, error) {
+	rows, err := q.QueryContext(ctx, query, append([]any{pq.Array(refs)}, args...)...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var ref string
+		var retired, disabled bool
+		if err := rows.Scan(&ref, &retired, &disabled); err != nil {
+			return nil, err
+		}
+		switch {
+		case retired:
+			reasons[ref] = "已退服"
+		case disabled:
+			reasons[ref] = "已停用"
+		default:
+			reasons[ref] = ""
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	var missing []string
+	for _, ref := range refs {
+		if _, ok := reasons[ref]; !ok {
+			missing = append(missing, ref)
+		}
+	}
+	return missing, nil
+}
+
+// RequireHostsInEnvironment verifies every host against the environment's
+// nodes, then its inventory, then (if given) its own CMDB. It reports all
+// invalid references together so the caller can reject the whole operation.
 func RequireHostsInEnvironment(ctx context.Context, q hostScopeQuerier, envID string, hosts []string, envQ ...hostScopeQuerier) error {
 	envID = strings.TrimSpace(envID)
 	if envID == "" || len(hosts) == 0 {
 		return nil
 	}
-	var envScoped hostScopeQuerier
-	if len(envQ) > 0 {
-		envScoped = envQ[0]
-	}
 	seen := make(map[string]bool, len(hosts))
-	var problems []string
+	refs := make([]string, 0, len(hosts))
 	for _, raw := range hosts {
 		ref := strings.TrimSpace(raw)
-		if ref == "" || seen[ref] {
-			continue
+		if ref != "" && !seen[ref] {
+			refs = append(refs, ref)
+			seen[ref] = true
 		}
-		seen[ref] = true
-
-		var nodeID string
-		var disabled, retired bool
-		err := q.QueryRowContext(ctx, `
-SELECT id, (disabled_at IS NOT NULL), `+hostref.NodeRetired("n")+` AS retired
-FROM node_agents n
-WHERE project_id=$1 AND (id=$2 OR name=$2 OR address=$2)
-ORDER BY CASE WHEN id=$2 THEN 0 WHEN name=$2 THEN 1 ELSE 2 END, retired, id
-LIMIT 1`, envID, ref).Scan(&nodeID, &disabled, &retired)
-		if err == nil {
-			switch {
-			case retired:
-				problems = append(problems, fmt.Sprintf("%s（已退服）", ref))
-			case disabled:
-				problems = append(problems, fmt.Sprintf("%s（已停用）", ref))
-			}
-			continue
-		}
-		if !errors.Is(err, sql.ErrNoRows) {
+	}
+	if len(refs) == 0 {
+		return nil
+	}
+	reasons := make(map[string]string, len(refs))
+	missing, err := readHostScope(ctx, q, reasons, refs, scopeNodes, envID)
+	if err != nil {
+		return err
+	}
+	if len(missing) > 0 {
+		missing, err = readHostScope(ctx, q, reasons, missing, scopeInventory, envID)
+		if err != nil {
 			return err
 		}
-
-		// Fallback to CMDB inventory assets scoped to envID (hosts without hiops-agent yet).
-		var assetRetired bool
-		err = q.QueryRowContext(ctx, `
-SELECT (retired_at IS NOT NULL)
-FROM cmdb_inventory_assets
-WHERE project_id=$1
-  AND (id=$2 OR name=$2 OR external_key=$2 OR node_id=$2 OR coalesce(attrs->>'ip','')=$2 OR coalesce(attrs->>'address','')=$2)
-ORDER BY CASE WHEN id=$2 THEN 0 WHEN name=$2 THEN 1 ELSE 2 END, retired_at IS NOT NULL, id
-LIMIT 1`, envID, ref).Scan(&assetRetired)
-		if err == nil {
-			if assetRetired {
-				problems = append(problems, fmt.Sprintf("%s（已退服）", ref))
-			}
-			continue
-		}
-		if !errors.Is(err, sql.ErrNoRows) {
+	}
+	if len(missing) > 0 && len(envQ) > 0 && envQ[0] != nil {
+		var hasTable bool
+		if err := envQ[0].QueryRowContext(ctx, `SELECT to_regclass('cmdb_instances') IS NOT NULL`).Scan(&hasTable); err != nil {
 			return err
 		}
-
-		// Fallback to environment-scoped CMDB host instances when envQ is provided.
-		if envScoped != nil {
-			var hasTable, known, usable bool
-			if err := envScoped.QueryRowContext(ctx, `SELECT to_regclass('cmdb_instances') IS NOT NULL`).Scan(&hasTable); err != nil {
+		if hasTable {
+			if _, err := readHostScope(ctx, envQ[0], reasons, missing, scopeCMDB); err != nil {
 				return err
 			}
-			if hasTable {
-				if err := envScoped.QueryRowContext(ctx, `
-SELECT count(*)>0, coalesce(bool_or(`+hostref.InUse("h")+`),false) FROM cmdb_instances h
-WHERE kind='cmdb_host_t' AND (id=$1 OR payload->>'host_name'=$1 OR payload->>'host_innerip'=$1)`, ref).Scan(&known, &usable); err != nil {
-					return err
-				}
-			}
-			if known && !usable {
-				problems = append(problems, fmt.Sprintf("%s（已退服）", ref))
-			}
-			if known {
-				continue
-			}
 		}
-
-		problems = append(problems, fmt.Sprintf("%s（不存在或不属于当前环境）", ref))
+	}
+	var problems []string
+	for _, ref := range refs {
+		reason, ok := reasons[ref]
+		if !ok {
+			reason = "不存在或不属于当前环境"
+		}
+		if reason != "" {
+			problems = append(problems, ref+"（"+reason+"）")
+		}
 	}
 	if len(problems) > 0 {
 		return &httpx.ReleaseError{

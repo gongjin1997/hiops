@@ -70,6 +70,15 @@ INSERT INTO node_agents(id, project_id, name, address, retired_at) VALUES
 		t.Fatalf("retired host accepted: %v", err)
 	}
 
+	// A name can be reused, but an exact ID must never follow it.
+	if _, err := db.Exec(`INSERT INTO cmdb_instances(kind,id,payload) VALUES
+ ('cmdb_host_t','alias-host','{"host_name":"replaced-old","lifecycle_status":"active"}')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := node.RequireHostsInEnvironment(ctx, db, "env-a", []string{"replaced", "replaced-old"}, db); err == nil || !strings.Contains(err.Error(), "replaced-old（已退服）") {
+		t.Fatalf("retired ID overridden by alias: %v", err)
+	}
+
 	// 2. Empty host list passes.
 	if err := node.RequireHostsInEnvironment(ctx, db, "env-a", nil); err != nil {
 		t.Fatalf("expected empty host list to pass, got %v", err)
@@ -91,5 +100,33 @@ INSERT INTO node_agents(id, project_id, name, address, retired_at) VALUES
 	}
 	if strings.Contains(relErr.Message, "host-ok") {
 		t.Fatalf("valid host-ok must not appear in error message: %q", relErr.Message)
+	}
+}
+
+// Check resolution precedence in a mixed batch. An active asset or an active
+// node whose name resembles an old ID cannot revive that retired ID.
+func TestHostScopeBatchPrecedencePostgres(t *testing.T) {
+	db := testkit.Postgres(t)
+	if _, err := db.Exec(`
+CREATE TABLE node_agents(id text PRIMARY KEY, project_id text, name text, address text, disabled_at timestamptz, retired_at timestamptz);
+CREATE TABLE cmdb_inventory_assets(project_id text, id text, name text, external_key text, node_id text, attrs jsonb, retired_at timestamptz);
+INSERT INTO node_agents VALUES
+ ('n-old','env','reused','a',NULL,now()), ('n-new','env','reused','a',NULL,NULL),
+ ('other','env','n-old','b',NULL,NULL), ('off','env','disabled','c',now(),NULL),
+ ('wrong','foreign','foreign-host','d',NULL,NULL), ('legacy','env','inventoried','e',NULL,NULL);
+INSERT INTO cmdb_inventory_assets VALUES
+ ('env','asset-1','disabled','inventory',NULL,'{"ip":"i","address":"j"}',NULL),
+ ('env','asset-2','inventoried','old','legacy','{}',now()),
+ ('foreign','asset-3','foreign-host','other',NULL,'{}',NULL);
+`); err != nil {
+		t.Fatal(err)
+	}
+	err := node.RequireHostsInEnvironment(t.Context(), db, "env", []string{
+		" reused ", "n-old", "n-new", "a", "b", "disabled", "  disabled ", "", "inventory", "i", "j", "inventoried", "foreign-host", "asset-3",
+	}, db)
+	var re *httpx.ReleaseError
+	want := "n-old（已退服）、disabled（已停用）、inventoried（已退服）、foreign-host（不存在或不属于当前环境）、asset-3（不存在或不属于当前环境）"
+	if !errors.As(err, &re) || re.Status != 422 || !strings.HasSuffix(re.Message, want) {
+		t.Fatalf("wrong batch errors: %v", err)
 	}
 }
