@@ -14,7 +14,6 @@ import (
 	"strings"
 	"time"
 
-	"hiops/internal/agentproto"
 	"hiops/internal/delivery/version"
 	"hiops/internal/deploy/sqlstep"
 	"hiops/internal/environment"
@@ -53,7 +52,7 @@ func (s *Service) EffectivePrecheckMaxAge() time.Duration {
 //   - versionID
 //   - sorted service bindings, resource specifications and relevant certificate states
 //   - all environment & service parameter values (decrypted secrets included)
-//   - involved node IDs & lifecycle state
+//   - deployment targets and checked nodes’ identities, registration and lifecycle state
 //   - Kubernetes cluster integration revision
 func (s *Service) PrecheckInputDigestForTest(ctx context.Context, envID, versionID string) (string, error) {
 	return s.computePrecheckInputDigest(ctx, envID, versionID, nil)
@@ -73,12 +72,16 @@ func (s *Service) computePrecheckInputDigest(ctx context.Context, envID, version
 	if err != nil {
 		return "", err
 	}
-	return s.precheckDigest(ctx, envID, pv, plan, scope)
+	hosts, err := s.readPrecheckHosts(ctx, envID, plan.Bindings, scope)
+	if err != nil {
+		return "", err
+	}
+	return s.precheckDigest(ctx, envID, pv, plan, scope, hosts)
 }
 
 // Use the same planning and certificate snapshot for checks and for the
 // stored digest. A later edit must invalidate, not bless, an older result.
-func (s *Service) precheckDigest(ctx context.Context, envID string, pv version.ProductVersion, plan SitePlanView, scope []string) (string, error) {
+func (s *Service) precheckDigest(ctx context.Context, envID string, pv version.ProductVersion, plan SitePlanView, scope []string, targets precheckHosts) (string, error) {
 	versionID := pv.ID
 	plainParams, _, err := s.LoadPlainParamValues(ctx, envID, pv.Product)
 	if err != nil {
@@ -91,16 +94,16 @@ func (s *Service) precheckDigest(ctx context.Context, envID string, pv version.P
 		_, _ = h.Write([]byte("scope:" + strings.Join(scope, ",") + "\n"))
 	}
 
-	// Sorted bindings (service, hosts, port, replicas) + involved host set
+	// Other services still participate in port conflicts. Only the services
+	// checked by this run contribute deployment targets and node state.
 	bindings := append([]ServiceBinding(nil), plan.Bindings...)
 	sort.Slice(bindings, func(i, j int) bool { return bindings[i].ServiceName < bindings[j].ServiceName })
-	hostSet := map[string]bool{}
 	for _, b := range bindings {
 		hosts := b.TargetHosts()
-		for _, host := range hosts {
-			hostSet[host] = true
-		}
 		slices.Sort(hosts)
+		if target, checked := targets.environments[b.ServiceName]; checked && len(hosts) > 0 {
+			_, _ = fmt.Fprintf(h, "target:%q|env=%q\n", b.ServiceName, target)
+		}
 		_, _ = fmt.Fprintf(h, "bind:%s|hosts=%s|port=%d|replicas=%d\n", b.ServiceName, strings.Join(hosts, ","), b.Port, b.Replicas)
 	}
 
@@ -133,29 +136,12 @@ func (s *Service) precheckDigest(ctx context.Context, envID string, pv version.P
 		_, _ = fmt.Fprintf(h, "param:%s=%s\n", k, plainParams[k])
 	}
 
-	// Involved node IDs & active state
-	if len(hostSet) > 0 {
-		nodeRows, qerr := s.DB.QueryContext(ctx, `SELECT id, name, coalesce(environment,''), disabled_at IS NOT NULL, retired_at IS NOT NULL
-FROM node_agents WHERE project_id=$1 ORDER BY name, id`, envID)
-		if qerr != nil {
-			return "", qerr
+	// Hash exactly the identities that were checked. A second query here
+	// could approve a replacement that appeared during a slow connection test.
+	for _, name := range targets.names {
+		for _, n := range targets.nodes[name] {
+			_, _ = fmt.Fprintf(h, "node:%q|id=%q|env=%q|dis=%t|ret=%t|registered=%t\n", name, n.id, n.environment, n.disabled, n.retired, n.registered)
 		}
-		for nodeRows.Next() {
-			var nid, name, nenv string
-			var disabled, retired bool
-			if serr := nodeRows.Scan(&nid, &name, &nenv, &disabled, &retired); serr != nil {
-				nodeRows.Close()
-				return "", serr
-			}
-			if hostSet[name] {
-				_, _ = fmt.Fprintf(h, "node:%s|id=%s|env=%s|dis=%t|ret=%t\n", name, nid, nenv, disabled, retired)
-			}
-		}
-		if rerr := nodeRows.Err(); rerr != nil {
-			nodeRows.Close()
-			return "", rerr
-		}
-		nodeRows.Close()
 	}
 
 	// Only referenced registrations affect a gate. Tests update last_test
@@ -354,7 +340,10 @@ func (s *Service) RunProjectPrecheck(ctx context.Context, envID, versionID, proj
 		}
 	}
 
-	hostServices := map[string][]string{}
+	targets, err := s.readPrecheckHosts(ctx, envID, plan.Bindings, scope)
+	if err != nil {
+		return PrecheckRun{}, fmt.Errorf("查询环境节点失败: %w", err)
+	}
 	portOwners := map[string]string{} // host:port -> serviceName
 	for _, b := range plan.Bindings {
 		if b.DynamicGroupID != "" && len(b.GroupHosts) == 0 && inScope(b.ServiceName) {
@@ -366,9 +355,6 @@ func (s *Service) RunProjectPrecheck(ctx context.Context, envID, versionID, proj
 				fmt.Sprintf("服务 %s 选的动态分组%s，请在部署参数里改选", b.ServiceName, reason), nil)
 		}
 		for _, host := range b.TargetHosts() {
-			if inScope(b.ServiceName) {
-				hostServices[host] = append(hostServices[host], b.ServiceName)
-			}
 			if b.Port > 0 {
 				pk := fmt.Sprintf("%s:%d", host, b.Port)
 				// A clash with a service outside the scope still blocks this one.
@@ -381,53 +367,11 @@ func (s *Service) RunProjectPrecheck(ctx context.Context, envID, versionID, proj
 			}
 		}
 	}
-	if hasHostServices && len(hostServices) == 0 {
+	if hasHostServices && len(targets.names) == 0 {
 		addItem("planning_hosts", "", "", "部署规划主机检查", PrecheckFailed, "尚未为该产品的任何主机服务规划目标主机", nil)
 	}
 
-	type nodeRow struct {
-		id, name, address, env        string
-		disabledAt, retiredAt, seenAt sql.NullTime
-	}
-	nodesByName := map[string]nodeRow{}
-	nRows, err := s.DB.QueryContext(ctx, `SELECT id, name, coalesce(address,''), coalesce(environment,''), disabled_at, retired_at, last_seen
-FROM node_agents WHERE project_id=$1`, envID)
-	if err != nil {
-		return PrecheckRun{}, fmt.Errorf("查询环境节点失败: %w", err)
-	}
-	for nRows.Next() {
-		var nr nodeRow
-		if err := nRows.Scan(&nr.id, &nr.name, &nr.address, &nr.env, &nr.disabledAt, &nr.retiredAt, &nr.seenAt); err != nil {
-			nRows.Close()
-			return PrecheckRun{}, fmt.Errorf("读取环境节点失败: %w", err)
-		}
-		nodesByName[nr.name] = nr
-	}
-	if err := nRows.Err(); err != nil {
-		nRows.Close()
-		return PrecheckRun{}, fmt.Errorf("遍历环境节点失败: %w", err)
-	}
-	nRows.Close()
-
-	for host, svcs := range hostServices {
-		svcLabel := strings.Join(svcs, ",")
-		nr, ok := nodesByName[host]
-		if !ok {
-			addItem("node_online", host, svcLabel, "主机接入与在线检查", PrecheckFailed, fmt.Sprintf("规划主机 %s 没有在当前环境接入 hiops-agent", host), nil)
-			continue
-		}
-		if nr.disabledAt.Valid || nr.retiredAt.Valid {
-			addItem("node_online", host, svcLabel, "主机接入与在线检查", PrecheckFailed, fmt.Sprintf("主机 %s 节点已停用或退服", host), nil)
-			continue
-		}
-		if !nr.seenAt.Valid || now.Sub(nr.seenAt.Time) > agentproto.OnlineWindow {
-			addItem("node_online", host, svcLabel, "主机接入与在线检查", PrecheckFailed, fmt.Sprintf("主机 %s 节点当前离线或心跳超时", host), nil)
-		} else {
-			addItem("node_online", host, svcLabel, "主机接入与在线检查", PrecheckPassed,
-				fmt.Sprintf("hiops-agent 在线（地址 %s，目标环境 %s）", nr.address, nr.env),
-				map[string]any{"nodeId": nr.id, "targetEnvironment": nr.env, "address": nr.address, "channel": "agent"})
-		}
-	}
+	targets.check(now, addItem)
 
 	// 4. Database connectivity check: probe manifest-declared connections (B15 #3),
 	// with legacy DB_JDBC_URL/DB_USERNAME/DB_PASSWORD compatibility and warning when undeclared.
@@ -528,7 +472,7 @@ FROM node_agents WHERE project_id=$1`, envID)
 		}
 	}
 
-	inputDigest, err := s.precheckDigest(ctx, envID, pv, plan, scope)
+	inputDigest, err := s.precheckDigest(ctx, envID, pv, plan, scope, targets)
 	if err != nil {
 		return PrecheckRun{}, fmt.Errorf("计算预检输入摘要失败: %w", err)
 	}

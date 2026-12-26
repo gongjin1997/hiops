@@ -1,7 +1,6 @@
 package site_test
 
 import (
-	"context"
 	"net/http"
 	"slices"
 	"strings"
@@ -14,10 +13,9 @@ import (
 	"hiops/internal/testkit/sampleproduct"
 )
 
-// D-05: a precheck for one delivery project checks only the services that
-// project deploys, so an offline host of another service does not hold it.
-func TestPrecheckScopedToDeliveryProjectPostgres(t *testing.T) {
-	ctx := context.Background()
+func scopedPrecheckPlan(t *testing.T) (*sampleproduct.ClusterHarness, version.ProductVersion, string) {
+	t.Helper()
+	ctx := t.Context()
 	h := sampleproduct.NewClusterHarness(t, 1)
 	h.AllowLocalOutbound()
 	if _, err := sampleproduct.BuildVersion(h.KitRoot, "1.0.0", sampleproduct.BuildOptions{}); err != nil {
@@ -64,6 +62,14 @@ func TestPrecheckScopedToDeliveryProjectPostgres(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	return h, pv, other
+}
+
+// D-05: a precheck for one delivery project checks only the services that
+// project deploys, so an offline host of another service does not hold it.
+func TestPrecheckScopedToDeliveryProjectPostgres(t *testing.T) {
+	ctx := t.Context()
+	h, pv, other := scopedPrecheckPlan(t)
 
 	var whole site.PrecheckRun
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/prechecks", map[string]any{"versionId": pv.ID}, http.StatusCreated, &whole)

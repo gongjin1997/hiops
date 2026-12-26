@@ -4,7 +4,6 @@ package site
 
 import (
 	"encoding/json"
-	"slices"
 	"strings"
 	"time"
 )
@@ -42,10 +41,14 @@ type ServiceBinding struct {
 
 // TargetHosts 是服务实际要装到的主机：直接选的，加上动态分组现在匹配到的。
 func (b ServiceBinding) TargetHosts() []string {
-	hosts := []string{}
-	for _, host := range slices.Concat(b.Hosts, b.GroupHosts) {
-		if host = strings.TrimSpace(host); host != "" && !slices.Contains(hosts, host) {
-			hosts = append(hosts, host)
+	hosts := make([]string, 0, len(b.Hosts)+len(b.GroupHosts))
+	seen := make(map[string]bool, cap(hosts))
+	for _, group := range [][]string{b.Hosts, b.GroupHosts} {
+		for _, host := range group {
+			if host = strings.TrimSpace(host); host != "" && !seen[host] {
+				seen[host] = true
+				hosts = append(hosts, host)
+			}
 		}
 	}
 	return hosts
