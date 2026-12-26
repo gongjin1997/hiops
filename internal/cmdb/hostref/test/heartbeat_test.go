@@ -1,6 +1,7 @@
 package hostref_test
 
 import (
+	"database/sql"
 	"testing"
 
 	"hiops/internal/cmdb/hostref"
@@ -42,5 +43,34 @@ func TestHeartbeatBoundaryPostgres(t *testing.T) {
 	}
 	if err := rows.Err(); err != nil || count != 9 {
 		t.Fatalf("rows=%d err=%v", count, err)
+	}
+}
+
+func TestHeartbeatBeforeFirstSnapshotPostgres(t *testing.T) {
+	ctx := t.Context()
+	db := testkit.Postgres(t)
+	if _, err := db.ExecContext(ctx, `
+ CREATE TABLE cmdb_inventory_assets (project_id text,node_id text,retired_at timestamptz);
+ CREATE TABLE node_agents (id text,project_id text,last_seen timestamptz,disabled_at timestamptz,token_hash text,retired_at timestamptz);
+ INSERT INTO node_agents(id,project_id,token_hash) VALUES ('node','env','enrolled')`); err != nil {
+		t.Fatal(err)
+	}
+	// The precheck starts its transaction before it reads the hosts. An agent
+	// can refresh last_seen on another connection before the first snapshot.
+	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if _, err := db.ExecContext(ctx, "UPDATE node_agents SET last_seen=clock_timestamp()"); err != nil {
+		t.Fatal(err)
+	}
+	var afterBegin, online, stale bool
+	if err := tx.QueryRowContext(ctx, `SELECT n.last_seen>now(),`+hostref.NodeOnline("n")+`,`+hostref.NodeStale("n")+`
+ FROM node_agents n`).Scan(&afterBegin, &online, &stale); err != nil {
+		t.Fatal(err)
+	}
+	if !afterBegin || !online || stale {
+		t.Fatalf("committed heartbeat after BEGIN: afterBegin=%v online=%v stale=%v", afterBegin, online, stale)
 	}
 }
