@@ -841,26 +841,28 @@ func (s *Service) StartExecution(ctx context.Context, envID, projectID, actorID,
 	if err := lockPlanSourcesTx(ctx, tx, proj, execItems, chains); err != nil {
 		return Project{}, err
 	}
-	var kernelItems, manualRemoveItems []PlanItem
+	var kernelItems []PlanItem
+	var manualRemoveIDs []string
 	for _, it := range execItems {
 		if it.Action == ActionRemove && it.ScriptName == "" {
-			manualRemoveItems = append(manualRemoveItems, it)
+			manualRemoveIDs = append(manualRemoveIDs, it.ID)
 		} else {
 			kernelItems = append(kernelItems, it)
 		}
 	}
-	for _, m := range manualRemoveItems {
-		if _, err := tx.ExecContext(ctx, `UPDATE delivery_v2_plan_items
- SET execution_status=$2, reason=$3 WHERE id=$1`,
-			m.ID, ExecStatusPendingManualConfirm, "版本未提供卸载脚本，请在主机手工处理后点击“确认已下线”"); err != nil {
+	if len(manualRemoveIDs) > 0 {
+		if err := updateAdmissionRows(ctx, tx, len(manualRemoveIDs), `UPDATE delivery_v2_plan_items
+ SET execution_status=$4, reason=$5 WHERE env_id=$1 AND project_id=$2 AND id=ANY($3)`,
+			envID, projectID, pq.Array(manualRemoveIDs), ExecStatusPendingManualConfirm,
+			"版本未提供卸载脚本，请在主机手工处理后点击“确认已下线”"); err != nil {
 			return Project{}, err
 		}
 	}
 
 	var run execution.Run
 	var overallTimeout int
-	if len(kernelItems) == 0 && len(manualRemoveItems) > 0 {
-		if _, err := tx.ExecContext(ctx, `UPDATE delivery_v2_projects
+	if len(kernelItems) == 0 && len(manualRemoveIDs) > 0 {
+		if err := updateAdmissionRows(ctx, tx, 1, `UPDATE delivery_v2_projects
  SET status=$3, plan_digest=$4, plan_frozen=true, current_step='deploy_run', param_snapshot_id=$5, updated_at=now()
  WHERE env_id=$1 AND id=$2`, proj.EnvID, proj.ID, StatusRunning, proj.PlanDigest, snap.ID); err != nil {
 			return Project{}, err
@@ -1002,11 +1004,9 @@ func (s *Service) dispatchKernelRunTx(ctx context.Context, tx *sql.Tx, proj Proj
 	}
 
 	steps := make([]execution.StepSpec, 0, len(groups)*2)
-	stepKeyToItems := make(map[string][]PlanItem, len(groups))
 
 	for _, g := range groups {
 		first := g.Items[0]
-		stepKeyToItems[g.StepKey] = g.Items
 
 		pv, err := getPV(g.ToVersionID)
 		if err != nil {
@@ -1194,22 +1194,49 @@ func (s *Service) dispatchKernelRunTx(ctx context.Context, tx *sql.Tx, proj Proj
 	for _, st := range run.Steps {
 		stepIDByKey[st.StepKey] = st.ID
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE delivery_v2_projects
+	itemIDs := make([]string, 0, len(execItems))
+	stepIDs := make([]string, 0, len(execItems))
+	for _, group := range groups {
+		stepID := stepIDByKey[group.StepKey]
+		if stepID == "" {
+			return execution.Run{}, 0, planWriteError()
+		}
+		for _, item := range group.Items {
+			itemIDs = append(itemIDs, item.ID)
+			stepIDs = append(stepIDs, stepID)
+		}
+	}
+	if err := updateAdmissionRows(ctx, tx, 1, `UPDATE delivery_v2_projects
  SET status=$3, plan_digest=$4, plan_frozen=true, current_step='deploy_run', execution_run_id=$5, param_snapshot_id=$6, updated_at=now()
  WHERE env_id=$1 AND id=$2`, proj.EnvID, proj.ID, StatusRunning, proj.PlanDigest, run.ID, paramSnapshotID); err != nil {
 		return execution.Run{}, 0, err
 	}
-	for stepKey, groupItems := range stepKeyToItems {
-		stepID := stepIDByKey[stepKey]
-		for _, it := range groupItems {
-			if _, err := tx.ExecContext(ctx, `UPDATE delivery_v2_plan_items
- SET execution_id=$2, execution_step_id=$3, execution_status='pending', attempt_count=attempt_count+1, started_at=NULL, finished_at=NULL, last_error=''
- WHERE id=$1`, it.ID, run.ID, stepID); err != nil {
-				return execution.Run{}, 0, err
-			}
-		}
+	if err := updateAdmissionRows(ctx, tx, len(execItems), `UPDATE delivery_v2_plan_items AS item
+ SET execution_id=$3, execution_step_id=link.step_id, execution_status='pending',
+     attempt_count=item.attempt_count+1, started_at=NULL, finished_at=NULL, last_error=''
+ FROM unnest($4::text[], $5::text[]) AS link(item_id, step_id)
+ WHERE item.env_id=$1 AND item.project_id=$2 AND item.id=link.item_id`,
+		proj.EnvID, proj.ID, run.ID, pq.Array(itemIDs), pq.Array(stepIDs)); err != nil {
+		return execution.Run{}, 0, err
 	}
 	return run, overallTimeout, nil
+}
+
+// The new run, project and all plan bindings must be visible together.
+// PostgreSQL does not report an error when an UPDATE matches fewer rows.
+func updateAdmissionRows(ctx context.Context, tx *sql.Tx, expected int, query string, args ...any) error {
+	result, err := tx.ExecContext(ctx, query, args...)
+	if err != nil {
+		return err
+	}
+	written, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if written != int64(expected) {
+		return planWriteError()
+	}
+	return nil
 }
 
 func buildStepSpecForItem(proj Project, it PlanItem, pv version.ProductVersion, svcSpec version.ServiceSpec, chain []SQLRollbackStep, paramSnapshotID string) (string, map[string]any, error) {

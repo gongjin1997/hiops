@@ -1149,11 +1149,36 @@ func TestPlanRegistrationStartPostgres(t *testing.T) {
 			f.expectRollback(t, "/actions/start", nil, 500)
 		})
 	}
+	// A suppressed update is not a SQL error. Admission must still roll back
+	// if it cannot bind every approved plan item to its execution step.
+	planExec(t, f.h.DB, `CREATE FUNCTION skip_plan_link() RETURNS trigger LANGUAGE plpgsql AS $$
+ BEGIN
+   IF OLD.seq=(SELECT max(seq) FROM delivery_v2_plan_items WHERE project_id=OLD.project_id) THEN RETURN NULL; END IF;
+   RETURN NEW;
+ END $$;
+ CREATE TRIGGER skip_link BEFORE UPDATE OF execution_id ON delivery_v2_plan_items
+ FOR EACH ROW EXECUTE FUNCTION skip_plan_link()`)
+	f.expectRollback(t, "/actions/start", nil, 500)
+	planExec(t, f.h.DB, `DROP TRIGGER skip_link ON delivery_v2_plan_items;
+ CREATE TABLE plan_links(n int);
+ CREATE FUNCTION count_plan_links() RETURNS trigger LANGUAGE plpgsql AS $$
+ BEGIN INSERT INTO plan_links VALUES(1); RETURN NULL; END $$;
+ CREATE TRIGGER count_links AFTER UPDATE OF execution_id ON delivery_v2_plan_items
+ FOR EACH STATEMENT EXECUTE FUNCTION count_plan_links()`)
 	f.register(t, 0, "local-user")
 	var got workflow.Project
 	f.h.API("POST", f.path+"/actions/start", map[string]any{}, 202, &got)
 	if !got.PlanFrozen || got.ExecutionRunID == "" || got.ParamSnapshotID == "" {
 		t.Fatal("missing kernel admission or snapshot")
+	}
+	var writes int
+	if err := f.h.DB.QueryRow(`SELECT count(*) FROM plan_links`).Scan(&writes); err != nil || writes != 1 || len(got.PlanItems) != 2 {
+		t.Fatalf("expected one binding statement for two plan items, got %d statements, %d items: %v", writes, len(got.PlanItems), err)
+	}
+	for _, item := range got.PlanItems {
+		if item.ExecutionID != got.ExecutionRunID || item.ExecutionStepID == "" || item.AttemptCount != 1 || item.ExecutionStatus != "pending" {
+			t.Fatalf("plan item %s was not bound once to its queued execution", item.ID)
+		}
 	}
 	f.assertAccounts(t, map[int]string{0: "local-user", 1: ""})
 	var n int
