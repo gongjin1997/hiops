@@ -2473,28 +2473,28 @@ func (s *Service) ResolvePlanItem(ctx context.Context, envID, projectID, mode, p
 		return Project{}, &GateError{Status: http.StatusConflict, Message: "工程已结束，不能处理待核对项"}
 	}
 
-	var execID, stepID, svcName, targetKey, execStatus string
-	if err := s.DB.QueryRowContext(ctx, `SELECT coalesce(execution_id,''), coalesce(execution_step_id,''), service_name, target_key, execution_status
-FROM delivery_v2_plan_items WHERE id=$1 AND project_id=$2`, planItemID, projectID).Scan(&execID, &stepID, &svcName, &targetKey, &execStatus); err != nil {
+	var execID, stepID, svcName, targetKey string
+	if err := s.DB.QueryRowContext(ctx, `SELECT execution_id,execution_step_id,service_name,target_key
+ FROM delivery_v2_plan_items WHERE id=$1 AND project_id=$2 AND env_id=$3`, planItemID, projectID, envID).Scan(&execID, &stepID, &svcName, &targetKey); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return Project{}, &GateError{Status: http.StatusNotFound, Message: "计划项不存在"}
 		}
 		return Project{}, err
 	}
-	if execID == "" {
-		execID = proj.ExecutionRunID
-	}
-	if execID == "" || stepID == "" {
-		return Project{}, &GateError{Status: http.StatusConflict, Message: "该计划项尚未关联内核执行记录，无法核对或人工处理"}
+	if execID == "" || stepID == "" || execID != proj.ExecutionRunID {
+		return Project{}, &GateError{Status: http.StatusConflict, Message: "计划项未关联当前执行，无法核对或人工处理"}
 	}
 
 	var targetID string
-	if err := s.DB.QueryRowContext(ctx, `SELECT id FROM exec_targets
-WHERE run_id=$1 AND step_id=$2 AND (target_key=$3 OR (SELECT count(*) FROM exec_targets WHERE step_id=$2)=1)
-ORDER BY CASE WHEN target_key=$3 THEN 0 ELSE 1 END LIMIT 1`, execID, stepID, targetKey).Scan(&targetID); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return Project{}, &GateError{Status: http.StatusNotFound, Message: "未找到对应的内核执行目标"}
-		}
+	err = s.DB.QueryRowContext(ctx, `SELECT t.id`+planReceiptJoin+`
+ JOIN delivery_v2_projects p ON p.id=i.project_id AND p.env_id=i.env_id AND p.execution_run_id=i.execution_id
+ WHERE i.id=$1 AND i.env_id=$2 AND i.project_id=$3 AND r.id=$4 AND s.id=$5
+ AND i.target_key=$6 AND i.service_name=$7 AND p.status NOT IN ('accepted','abandoned')`,
+		planItemID, envID, projectID, execID, stepID, targetKey, svcName).Scan(&targetID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Project{}, &GateError{Status: http.StatusConflict, Message: "未找到与计划项匹配的执行目标，请刷新工程后核对"}
+	}
+	if err != nil {
 		return Project{}, err
 	}
 
@@ -2563,59 +2563,36 @@ ORDER BY CASE WHEN target_key=$3 THEN 0 ELSE 1 END LIMIT 1`, execID, stepID, tar
 }
 
 func populatePlanItemAttempts(ctx context.Context, q queryRunner, items []PlanItem) error {
-	stepSet := make(map[string]bool)
-	var stepIDs []string
-	for _, it := range items {
-		if it.ExecutionStepID != "" && !stepSet[it.ExecutionStepID] {
-			stepSet[it.ExecutionStepID] = true
-			stepIDs = append(stepIDs, it.ExecutionStepID)
+	ids := make([]string, 0, len(items))
+	byID := make(map[string]*PlanItem, len(items))
+	for i := range items {
+		it := &items[i]
+		if it.ExecutionStepID != "" && it.ExecutionID != "" {
+			ids = append(ids, it.ID)
+			byID[it.ID] = it
 		}
 	}
-	if len(stepIDs) == 0 {
+	if len(ids) == 0 {
 		return nil
 	}
-	// Count targets before joining attempts. A rolling step can have just one
-	// attempted host and many unstarted ones. Only a genuinely single-target
-	// step (e.g. a database operation) may use a different plan target key.
-	rows, err := q.QueryContext(ctx, `WITH targets AS (
- SELECT id, run_id, step_id, target_key, count(*) OVER (PARTITION BY step_id) = 1 AS single_target
- FROM exec_targets WHERE step_id = ANY($1)
-)
-SELECT t.run_id, t.step_id, t.target_key, t.single_target, a.attempt_no, a.status,
-       a.external_ref, a.message, a.started_at, a.finished_at
-FROM targets t JOIN exec_attempts a ON a.target_id=t.id AND a.step_id=t.step_id AND a.run_id=t.run_id
-ORDER BY a.attempt_no, a.started_at`, pq.Array(stepIDs))
+	rows, err := q.QueryContext(ctx, `SELECT i.id,a.attempt_no,a.status,a.external_ref,a.message,a.started_at,a.finished_at`+planReceiptJoin+`
+ JOIN exec_attempts a ON a.target_id=t.id AND a.step_id=s.id AND a.run_id=r.id
+ WHERE i.id=ANY($1::text[]) ORDER BY a.attempt_no,a.started_at`, pq.StringArray(ids))
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
-	type owner struct{ run, step, target string }
-	attempts := make(map[owner][]PlanItemAttempt)
-	singleTarget := make(map[string]string)
 	for rows.Next() {
-		var key owner
-		var single bool
+		var id string
 		var att PlanItemAttempt
-		if err := rows.Scan(&key.run, &key.step, &key.target, &single, &att.AttemptNo, &att.Status, &att.ExternalRef, &att.Message, &att.StartedAt, &att.FinishedAt); err != nil {
+		if err := rows.Scan(&id, &att.AttemptNo, &att.Status, &att.ExternalRef, &att.Message, &att.StartedAt, &att.FinishedAt); err != nil {
 			return err
 		}
-		if single {
-			singleTarget[key.step] = key.target
+		if it := byID[id]; it != nil {
+			it.Attempts = append(it.Attempts, att)
 		}
-		attempts[key] = append(attempts[key], att)
 	}
-	if err := rows.Err(); err != nil {
-		return err
-	}
-	for i := range items {
-		it := &items[i]
-		target, ok := singleTarget[it.ExecutionStepID]
-		if !ok {
-			target = it.TargetKey
-		}
-		it.Attempts = attempts[owner{it.ExecutionID, it.ExecutionStepID, target}]
-	}
-	return nil
+	return rows.Err()
 }
 
 func (s *Service) SkipOrWaiveItem(ctx context.Context, envID, projectID, mode, planItemID, stepKey, reason, actorID, actorName, actorType string) (Project, error) {

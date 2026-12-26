@@ -212,3 +212,56 @@ func TestDeliverySyncTargetBindingPostgres(t *testing.T) {
 	planExec(t, h.DB, "UPDATE exec_targets SET status='succeeded' WHERE id='t2'")
 	check("succeeded", 1)
 }
+
+func TestDeliveryAttemptBindingPostgres(t *testing.T) {
+	h, _, _ := callbackFixture(t)
+	ctx := t.Context()
+	svc := h.Server.WorkflowService()
+	planExec(t, h.DB, `INSERT INTO exec_runs(id,env_id,kind,source_ref,status) VALUES ('r',$1,'delivery_plan','p','unconfirmed')`, h.EnvID)
+	planExec(t, h.DB, `UPDATE delivery_v2_projects SET status='failed' WHERE id='p';
+    UPDATE delivery_v2_plan_items SET execution_status='unconfirmed' WHERE id='i';
+    INSERT INTO exec_steps(id,run_id,step_key,executor_type,status) VALUES ('s','r','install','script','unconfirmed');
+    INSERT INTO exec_targets(id,run_id,step_id,target_kind,target_key,status,attempt_count) VALUES ('t','r','s','host','host:other','unconfirmed',1);
+    INSERT INTO exec_attempts(id,run_id,step_id,target_id,attempt_no,status,message) VALUES ('a','r','s','t',1,'unconfirmed','test-attempt')`)
+	read := func(want int) {
+		t.Helper()
+		p, err := svc.GetProject(ctx, h.EnvID, "p")
+		if err != nil || len(p.PlanItems) != 1 {
+			t.Fatalf("project: items=%d err=%v", len(p.PlanItems), err)
+		}
+		attempts := p.PlanItems[0].Attempts
+		if len(attempts) != want || (want == 1 && attempts[0].Message != "test-attempt") {
+			t.Errorf("attempts=%d want %d", len(attempts), want)
+		}
+	}
+	reject := func() {
+		t.Helper()
+		read(0)
+		if _, err := svc.ResolvePlanItem(ctx, h.EnvID, "p", "abandon-item", "i", "unmatched", "tester", "Tester", "user"); err == nil {
+			t.Fatal("operator action applied to an unrelated attempt")
+		}
+		var status string
+		if err := h.DB.QueryRowContext(ctx, `SELECT status FROM exec_targets WHERE id='t'`).Scan(&status); err != nil || status != "unconfirmed" {
+			t.Fatalf("target status=%s err=%v", status, err)
+		}
+	}
+	reject()
+	planExec(t, h.DB, "UPDATE exec_targets SET target_key='host:h'")
+	read(1)
+	planExec(t, h.DB, "UPDATE exec_runs SET source_ref='other'")
+	reject()
+	planExec(t, h.DB, `UPDATE exec_runs SET source_ref='p';
+    UPDATE exec_steps SET executor_type='sqlTool',input_json='{"serviceName":"other"}';
+    UPDATE delivery_v2_plan_items SET target_kind='database',target_key='database:svc';
+    UPDATE exec_targets SET target_kind='external',target_key='sqlTool:install'`)
+	reject()
+	planExec(t, h.DB, `UPDATE exec_steps SET input_json='{"serviceName":"svc"}'`)
+	read(1)
+	if _, err := svc.ResolvePlanItem(ctx, h.EnvID, "p", "abandon-item", "i", "matched", "tester", "Tester", "user"); err != nil {
+		t.Fatal(err)
+	}
+	var status string
+	if err := h.DB.QueryRowContext(ctx, `SELECT status FROM exec_targets WHERE id='t'`).Scan(&status); err != nil || status != "failed" {
+		t.Fatalf("resolved target status=%s err=%v", status, err)
+	}
+}
