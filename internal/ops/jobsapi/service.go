@@ -231,7 +231,7 @@ func validateOpsHosts(fe *httpx.FieldErrors, hosts []string) {
 // Legacy command and inline file requests can name a local OS identity
 // without an account record. Once managed here, a deleted username cannot
 // be used again unless another live record still authorizes that username.
-func (s *Service) checkLegacyAccount(w http.ResponseWriter, r *http.Request, username string) bool {
+func checkLegacyAccount(w http.ResponseWriter, r *http.Request, tx *sql.Tx, username string) bool {
 	if username == "" {
 		return true
 	}
@@ -240,8 +240,12 @@ func (s *Service) checkLegacyAccount(w http.ResponseWriter, r *http.Request, use
 		return false
 	}
 	var deleted bool
-	err := s.ControlDB.QueryRowContext(r.Context(), `SELECT coalesce(bool_and(deleted_at IS NOT NULL),false)
- FROM ops_execution_accounts WHERE env_id=$1 AND username=$2`, r.PathValue("project"), username).Scan(&deleted)
+	// Hold matching accounts through admission, including a concurrent
+	// soft deletion. An unmanaged OS identity remains a valid legacy input.
+	err := tx.QueryRowContext(r.Context(), `SELECT coalesce(bool_and(deleted),false) FROM (
+ SELECT deleted_at IS NOT NULL AS deleted FROM ops_execution_accounts
+ WHERE env_id=$1 AND username=$2 ORDER BY id FOR SHARE
+ ) AS accounts`, r.PathValue("project"), username).Scan(&deleted)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return false
@@ -251,6 +255,46 @@ func (s *Service) checkLegacyAccount(w http.ResponseWriter, r *http.Request, use
 		return false
 	}
 	return true
+}
+
+// Inline commands and file dispatch share admission, but unlike a source
+// job they can start synchronously once both the run and audit are durable.
+type inlineJob struct {
+	step               execution.StepSpec
+	executeUser        string
+	confirmEnvironment string
+	action             string
+	detail             map[string]any
+}
+
+func (s *Service) admitInlineJob(w http.ResponseWriter, r *http.Request, actor httpx.Actor, job inlineJob) {
+	ctx, envID := r.Context(), r.PathValue("project")
+	tx, err := s.ControlDB.BeginTx(ctx, nil)
+	if err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
+	defer tx.Rollback()
+	if err := httpx.RequireProductionConfirm(ctx, tx, envID, job.confirmEnvironment); err != nil {
+		httpx.RespondReleaseError(w, err)
+		return
+	}
+	if !checkLegacyAccount(w, r, tx, job.executeUser) {
+		return
+	}
+	run, err := s.ExecutionService.CreateRunTx(ctx, tx, execution.CreateRunRequest{
+		EnvID: envID, Kind: execution.KindOpsJob, Name: job.step.Name,
+		Actor: actor.ID, ActorType: actor.SubjectType, Steps: []execution.StepSpec{job.step},
+	})
+	if err != nil {
+		httpx.Fail(w, http.StatusConflict, execution.AdmissionMessage(err))
+		return
+	}
+	if !commitOpsChange(w, ctx, tx, opsAuditEvent(envID, actor, job.action, run.ID, job.detail)) {
+		return
+	}
+	run = s.ExecutionService.AdvanceCommitted(ctx, run)
+	httpx.WriteJSON(w, http.StatusAccepted, run)
 }
 
 func (s *Service) handleFileDispatch(w http.ResponseWriter, r *http.Request) {
@@ -271,14 +315,6 @@ func (s *Service) handleFileDispatch(w http.ResponseWriter, r *http.Request) {
 		httpx.FailFields(w, fe.List())
 		return
 	}
-	envID := r.PathValue("project")
-	if err := httpx.RequireProductionConfirm(r.Context(), s.ControlDB, envID, req.ConfirmEnvironment); err != nil {
-		httpx.RespondReleaseError(w, err)
-		return
-	}
-	if !s.checkLegacyAccount(w, r, req.ExecuteUser) {
-		return
-	}
 	name := strings.TrimSpace(req.Name)
 	if name == "" {
 		name = "文件分发:" + req.Path
@@ -292,27 +328,18 @@ func (s *Service) handleFileDispatch(w http.ResponseWriter, r *http.Request) {
 		"mode":    req.Mode,
 		"backup":  req.Backup,
 	})
-	run, err := s.ExecutionService.CreateRun(r.Context(), execution.CreateRunRequest{
-		EnvID:     envID,
-		Kind:      execution.KindOpsJob,
-		Name:      name,
-		Actor:     actor.ID,
-		ActorType: actor.SubjectType,
-		Steps: []execution.StepSpec{{
+	s.admitInlineJob(w, r, actor, inlineJob{
+		step: execution.StepSpec{
 			Key:          "file-dispatch",
 			Name:         name,
 			ExecutorType: "sendFile",
 			Input:        inp,
 			Policy:       req.Policy.toExecutionPolicy(),
-		}},
+		},
+		executeUser: req.ExecuteUser, confirmEnvironment: req.ConfirmEnvironment,
+		action: "ops.file_dispatch.create",
+		detail: map[string]any{"path": req.Path, "hosts": req.Hosts, "backup": req.Backup},
 	})
-	if err != nil {
-		httpx.Fail(w, http.StatusConflict, execution.AdmissionMessage(err))
-		return
-	}
-	run = s.ExecutionService.AdvanceCommitted(r.Context(), run)
-	s.recordEnvAudit(r.Context(), envID, actor, "ops.file_dispatch.create", run.ID, map[string]any{"path": req.Path, "hosts": req.Hosts, "backup": req.Backup})
-	httpx.WriteJSON(w, http.StatusAccepted, run)
 }
 
 func (s *Service) handleExecuteCommand(w http.ResponseWriter, r *http.Request) {
@@ -333,14 +360,6 @@ func (s *Service) handleExecuteCommand(w http.ResponseWriter, r *http.Request) {
 		httpx.FailFields(w, fe.List())
 		return
 	}
-	envID := r.PathValue("project")
-	if err := httpx.RequireProductionConfirm(r.Context(), s.ControlDB, envID, req.ConfirmEnvironment); err != nil {
-		httpx.RespondReleaseError(w, err)
-		return
-	}
-	if !s.checkLegacyAccount(w, r, req.ExecuteUser) {
-		return
-	}
 	name := strings.TrimSpace(req.Name)
 	if name == "" {
 		name = "命令执行:" + req.ScriptName
@@ -353,27 +372,18 @@ func (s *Service) handleExecuteCommand(w http.ResponseWriter, r *http.Request) {
 		"executeUser":  req.ExecuteUser,
 		"timeout":      req.Timeout,
 	})
-	run, err := s.ExecutionService.CreateRun(r.Context(), execution.CreateRunRequest{
-		EnvID:     envID,
-		Kind:      execution.KindOpsJob,
-		Name:      name,
-		Actor:     actor.ID,
-		ActorType: actor.SubjectType,
-		Steps: []execution.StepSpec{{
+	s.admitInlineJob(w, r, actor, inlineJob{
+		step: execution.StepSpec{
 			Key:          "command-exec",
 			Name:         name,
 			ExecutorType: "script",
 			Input:        inp,
 			Policy:       req.Policy.toExecutionPolicy(),
-		}},
+		},
+		executeUser: req.ExecuteUser, confirmEnvironment: req.ConfirmEnvironment,
+		action: "ops.command.execute",
+		detail: map[string]any{"scriptName": req.ScriptName, "hosts": req.Hosts},
 	})
-	if err != nil {
-		httpx.Fail(w, http.StatusConflict, execution.AdmissionMessage(err))
-		return
-	}
-	run = s.ExecutionService.AdvanceCommitted(r.Context(), run)
-	s.recordEnvAudit(r.Context(), envID, actor, "ops.command.execute", run.ID, map[string]any{"scriptName": req.ScriptName, "hosts": req.Hosts})
-	httpx.WriteJSON(w, http.StatusAccepted, run)
 }
 
 func (s *Service) handleFileCollect(w http.ResponseWriter, r *http.Request) {
@@ -679,11 +689,27 @@ func (s *Service) recordEnvAudit(ctx context.Context, envID string, actor httpx.
 	if s.ControlDB == nil {
 		return
 	}
+	_ = audit.RecordEnv(ctx, s.ControlDB, opsAuditEvent(envID, actor, action, resID, detail))
+}
+
+func commitOpsChange(w http.ResponseWriter, ctx context.Context, tx *sql.Tx, event audit.Event) bool {
+	if err := audit.RecordEnv(ctx, tx, event); err != nil {
+		httpx.InternalError(w, err)
+		return false
+	}
+	if err := tx.Commit(); err != nil {
+		httpx.InternalError(w, err)
+		return false
+	}
+	return true
+}
+
+func opsAuditEvent(envID string, actor httpx.Actor, action, resID string, detail map[string]any) audit.Event {
 	actorType := actor.SubjectType
 	if actorType == "" || actorType == store.SubjectTypePersonalToken {
 		actorType = "user"
 	}
-	_ = audit.RecordEnv(ctx, s.ControlDB, audit.Event{
+	return audit.Event{
 		ProjectID:    envID,
 		ActorType:    actorType,
 		ActorID:      actor.ID,
@@ -693,5 +719,5 @@ func (s *Service) recordEnvAudit(ctx context.Context, envID string, actor httpx.
 		ResourceID:   resID,
 		Outcome:      "success",
 		Detail:       detail,
-	})
+	}
 }

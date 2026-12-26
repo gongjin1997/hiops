@@ -60,13 +60,16 @@ func TestOpsCommittedResponsePostgres(t *testing.T) {
 				ctx, cancel := context.WithCancel(t.Context())
 				defer cancel()
 				var sent string
+				var db *sql.DB
 				svc, mux := committedJobService(t, func(_ context.Context, _ string, d execution.DispatchRequest) (execution.DispatchResult, error) {
 					if sent != "" {
 						t.Fatal("job sent twice")
 					}
 					sent = d.RunID
+					assertJobAudit(t, db, action, sent)
 					return execution.DispatchResult{Done: true, Status: execution.StatusSucceeded}, nil
 				})
+				db = svc.DB
 				want := execution.StatusSucceeded
 				if mode != "normal" {
 					want = execution.StatusPending
@@ -77,9 +80,58 @@ func TestOpsCommittedResponsePostgres(t *testing.T) {
 				if err := json.Unmarshal(resp.Body.Bytes(), &got); err != nil || resp.Code != http.StatusAccepted || got.ID == "" || got.ID != sent || got.EnvID != "test" || got.Kind != execution.KindOpsJob || got.Status != want || len(got.Steps) != 1 {
 					t.Fatalf("response HTTP %d id=%q sent=%q status=%s err=%v", resp.Code, got.ID, sent, got.Status, err)
 				}
+				assertJobAudit(t, db, action, got.ID)
 				live, err := svc.GetRun(t.Context(), got.EnvID, got.ID)
 				if err != nil || live.Status != execution.StatusSucceeded || live.Steps[0].Targets[0].AttemptCount != 1 {
 					t.Fatalf("committed status=%s err=%v", live.Status, err)
+				}
+			})
+		}
+	}
+}
+
+// The detached executor can finish after the HTTP request is interrupted.
+// The matching admission audit must already be durable at dispatch time.
+func assertJobAudit(t *testing.T, db *sql.DB, action, runID string) {
+	t.Helper()
+	want := map[string]string{"commands": "ops.command.execute", "file-dispatch": "ops.file_dispatch.create"}[action]
+	var count int
+	err := db.QueryRowContext(t.Context(), `SELECT count(*) FROM audit_env_events
+  WHERE project_id='test' AND actor_id='operator' AND actor_type='user' AND action=$1
+    AND resource_id=$2 AND resource_type='ops_job' AND outcome='success'
+    AND detail->'hosts'='["node"]'::jsonb AND NOT detail ? 'content'`, want, runID).Scan(&count)
+	if err != nil || count != 1 {
+		t.Errorf("matching admission audits=%d err=%v", count, err)
+	}
+}
+
+func TestOpsJobAdmissionAtomicPostgres(t *testing.T) {
+	for _, action := range []string{"commands", "file-dispatch"} {
+		for _, mode := range []string{"audit write", "commit"} {
+			t.Run(action+"/"+mode, func(t *testing.T) {
+				var sent int
+				svc, mux := committedJobService(t, func(context.Context, string, execution.DispatchRequest) (execution.DispatchResult, error) {
+					sent++
+					return execution.DispatchResult{Done: true, Status: execution.StatusSucceeded}, nil
+				})
+				ctx := t.Context()
+				ddl := `CREATE FUNCTION refuse_admission() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'synthetic audit fault'; END $$;`
+				if mode == "commit" {
+					ddl += `CREATE CONSTRAINT TRIGGER failed_audit AFTER INSERT ON audit_env_events DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION refuse_admission()`
+				} else {
+					ddl += `CREATE TRIGGER failed_audit BEFORE INSERT ON audit_env_events FOR EACH ROW EXECUTE FUNCTION refuse_admission()`
+				}
+				if _, err := svc.DB.ExecContext(ctx, ddl); err != nil {
+					t.Fatal(err)
+				}
+				resp := postCommittedJob(ctx, mux, action)
+				state := snapshotOpsDB(t, ctx, svc.DB)
+				if resp.Code != 500 || strings.Contains(resp.Body.String(), "synthetic audit fault") || sent != 0 || state != (opsDBSnapshot{}) {
+					t.Fatalf("response=%d dispatched=%d state=%+v", resp.Code, sent, state)
+				}
+				var count int
+				if err := svc.DB.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM exec_events)+(SELECT count(*) FROM exec_attempts)+(SELECT count(*) FROM exec_target_locks)`).Scan(&count); err != nil || count != 0 {
+					t.Fatalf("residual records=%d err=%v", count, err)
 				}
 			})
 		}
