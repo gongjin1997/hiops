@@ -102,12 +102,12 @@ func (s *Service) handleMeProfile(w http.ResponseWriter, r *http.Request) {
 	envID := strings.TrimSpace(r.URL.Query().Get("environment"))
 	isPA, envLevel, platformPerms, envPerms, err := s.EffectiveLevelAndPermissions(r.Context(), actor.ID, envID)
 	if err != nil {
-		httpx.InternalError(w, err)
+		httpx.ReadError(w, r, err)
 		return
 	}
 	st, err := s.passwordStatus(r.Context(), s.DB, actor.ID)
 	if err != nil {
-		httpx.InternalError(w, err)
+		httpx.ReadError(w, r, err)
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{
@@ -129,7 +129,7 @@ func (s *Service) handleMePermissions(w http.ResponseWriter, r *http.Request) {
 	envID := strings.TrimSpace(r.URL.Query().Get("environment"))
 	isPA, envLevel, platformPerms, envPerms, err := s.EffectiveLevelAndPermissions(r.Context(), actor.ID, envID)
 	if err != nil {
-		httpx.InternalError(w, err)
+		httpx.ReadError(w, r, err)
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{

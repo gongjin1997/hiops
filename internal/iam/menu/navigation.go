@@ -305,7 +305,7 @@ func (s NavService) HandleMeNavigation(w http.ResponseWriter, r *http.Request) {
 	}
 	platformPerms, envPerms, err := s.EffectivePermissions(r.Context(), actor.ID, envID)
 	if err != nil {
-		httpx.InternalError(w, err)
+		httpx.ReadError(w, r, err)
 		return
 	}
 	if fromSession && len(envPerms) == 0 {
@@ -313,7 +313,7 @@ func (s NavService) HandleMeNavigation(w http.ResponseWriter, r *http.Request) {
 	}
 	overrides, err := LoadMenuOverrides(r.Context(), s.DB)
 	if err != nil {
-		httpx.InternalError(w, err)
+		httpx.ReadError(w, r, err)
 		return
 	}
 	items := ComputeNavigation(platformPerms, envPerms, envID, overrides)
