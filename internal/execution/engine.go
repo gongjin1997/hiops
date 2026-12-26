@@ -1462,7 +1462,9 @@ func (s *Service) recomputeStepAndRunStatusTx(ctx context.Context, tx *sql.Tx, r
 
 // GetRun loads a complete execution run with steps, targets, and attempts.
 func (s *Service) GetRun(ctx context.Context, envID, runID string) (Run, error) {
-	tx, err := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	// The header, steps, targets and attempts are separate queries. A
+	// concurrent transition must be visible to all of them or none of them.
+	tx, err := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if err != nil {
 		return Run{}, err
 	}
