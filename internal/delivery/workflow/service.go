@@ -306,7 +306,9 @@ func loadProjectDetails(ctx context.Context, q queryRunner, proj *Project) error
 	if err != nil {
 		return err
 	}
-	populatePlanItemAttempts(ctx, q, items)
+	if err := populatePlanItemAttempts(ctx, q, items); err != nil {
+		return err
+	}
 	waivers, err := loadWaiversWith(ctx, q, proj.ID)
 	if err != nil {
 		return err
@@ -2605,11 +2607,8 @@ ORDER BY CASE WHEN target_key=$3 THEN 0 ELSE 1 END LIMIT 1`, execID, stepID, tar
 	return s.GetProject(ctx, envID, projectID)
 }
 
-func populatePlanItemAttempts(ctx context.Context, q queryRunner, items []PlanItem) {
-	if len(items) == 0 || q == nil {
-		return
-	}
-	stepSet := map[string]bool{}
+func populatePlanItemAttempts(ctx context.Context, q queryRunner, items []PlanItem) error {
+	stepSet := make(map[string]bool)
 	var stepIDs []string
 	for _, it := range items {
 		if it.ExecutionStepID != "" && !stepSet[it.ExecutionStepID] {
@@ -2618,47 +2617,52 @@ func populatePlanItemAttempts(ctx context.Context, q queryRunner, items []PlanIt
 		}
 	}
 	if len(stepIDs) == 0 {
-		return
+		return nil
 	}
-	rows, err := q.QueryContext(ctx, `SELECT t.step_id, t.target_key, a.attempt_no, a.status, coalesce(a.external_ref,''), coalesce(a.message,''), a.started_at, a.finished_at
-FROM exec_attempts a JOIN exec_targets t ON t.id = a.target_id
-WHERE t.step_id = ANY($1)
-ORDER BY a.attempt_no ASC, a.started_at ASC`, pq.Array(stepIDs))
+	// Count targets before joining attempts. A rolling step can have just one
+	// attempted host and many unstarted ones. Only a genuinely single-target
+	// step (e.g. a database operation) may use a different plan target key.
+	rows, err := q.QueryContext(ctx, `WITH targets AS (
+ SELECT id, run_id, step_id, target_key, count(*) OVER (PARTITION BY step_id) = 1 AS single_target
+ FROM exec_targets WHERE step_id = ANY($1)
+)
+SELECT t.run_id, t.step_id, t.target_key, t.single_target, a.attempt_no, a.status,
+       a.external_ref, a.message, a.started_at, a.finished_at
+FROM targets t JOIN exec_attempts a ON a.target_id=t.id AND a.step_id=t.step_id AND a.run_id=t.run_id
+ORDER BY a.attempt_no, a.started_at`, pq.Array(stepIDs))
 	if err != nil {
-		return
+		return err
 	}
 	defer rows.Close()
-	byStepTarget := map[string][]PlanItemAttempt{}
-	byStepOnly := map[string][]PlanItemAttempt{}
+	type owner struct{ run, step, target string }
+	attempts := make(map[owner][]PlanItemAttempt)
+	singleTarget := make(map[string]string)
 	for rows.Next() {
-		var sid, tkey string
+		var key owner
+		var single bool
 		var att PlanItemAttempt
-		var fin sql.NullTime
-		if err := rows.Scan(&sid, &tkey, &att.AttemptNo, &att.Status, &att.ExternalRef, &att.Message, &att.StartedAt, &fin); err != nil {
-			continue
+		if err := rows.Scan(&key.run, &key.step, &key.target, &single, &att.AttemptNo, &att.Status, &att.ExternalRef, &att.Message, &att.StartedAt, &att.FinishedAt); err != nil {
+			return err
 		}
-		if fin.Valid {
-			t := fin.Time
-			att.FinishedAt = &t
+		if single {
+			singleTarget[key.step] = key.target
 		}
-		byStepTarget[sid+"\x00"+tkey] = append(byStepTarget[sid+"\x00"+tkey], att)
-		byStepOnly[sid] = append(byStepOnly[sid], att)
+		attempts[key] = append(attempts[key], att)
 	}
-	if rows.Err() != nil {
-		return
+	if err := rows.Err(); err != nil {
+		return err
 	}
 	for i := range items {
-		sid := items[i].ExecutionStepID
-		if sid == "" {
-			continue
+		it := &items[i]
+		target, ok := singleTarget[it.ExecutionStepID]
+		if !ok {
+			target = it.TargetKey
 		}
-		if list := byStepTarget[sid+"\x00"+items[i].TargetKey]; len(list) > 0 {
-			items[i].Attempts = list
-		} else if list := byStepOnly[sid]; len(list) > 0 {
-			items[i].Attempts = list
-		}
+		it.Attempts = attempts[owner{it.ExecutionID, it.ExecutionStepID, target}]
 	}
+	return nil
 }
+
 func (s *Service) SkipOrWaiveItem(ctx context.Context, envID, projectID, mode, planItemID, stepKey, reason, actorID, actorName, actorType string) (Project, error) {
 	reason = reasonOrDefault(reason)
 	if strings.TrimSpace(planItemID) == "" {

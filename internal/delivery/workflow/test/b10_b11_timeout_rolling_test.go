@@ -352,10 +352,19 @@ WHERE s.run_id=$1 AND s.executor_type='script' ORDER BY t.ordinal ASC`, startedR
 	if byHost[hosts[0]].ExecutionStatus != "succeeded" || byHost[hosts[1]].ExecutionStatus != "failed" {
 		t.Fatalf("B11 Case 2: expected host0=succeeded, host1=failed; got h0=%s h1=%s", byHost[hosts[0]].ExecutionStatus, byHost[hosts[1]].ExecutionStatus)
 	}
+	for _, host := range hosts[:2] {
+		it := byHost[host]
+		if len(it.Attempts) != 1 || it.Attempts[0].Status != it.ExecutionStatus {
+			t.Fatalf("B11 Case 2: host %s expected only its %s attempt, got %+v", host, it.ExecutionStatus, it.Attempts)
+		}
+	}
 	for _, hSkipped := range []string{hosts[2], hosts[3]} {
 		it := byHost[hSkipped]
 		if it.ExecutionStatus != "cancelled" || !strings.Contains(it.LastError, "因前批失败未执行") {
 			t.Fatalf("B11 Case 2: expected %s cancelled with '因前批失败未执行', got status=%q err=%q", hSkipped, it.ExecutionStatus, it.LastError)
+		}
+		if len(it.Attempts) != 0 {
+			t.Errorf("B11 Case 2: skipped host %s inherited %d attempts from other hosts", hSkipped, len(it.Attempts))
 		}
 		if _, err := os.Stat(filepath.Join(markerDir, "ran-"+hSkipped)); err == nil {
 			t.Fatalf("B11 Case 2: host %s MUST NOT have executed after batch 2 failed!", hSkipped)
