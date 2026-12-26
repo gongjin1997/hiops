@@ -1,0 +1,205 @@
+package execution_test
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"reflect"
+	"slices"
+	"testing"
+
+	"hiops/internal/execution"
+	"hiops/internal/httpx"
+)
+
+// Two independent steps can both be waiting on a human decision. The client
+// may submit either step ID, step key, or the pair (step ID, target ID).
+func resolutionRun(t *testing.T, status string, queried *[]string) (*execution.Service, execution.Run) {
+	t.Helper()
+	s := admissionService(t)
+	s.Registry.MustRegister(&customProbeExecutor{typ: "admissionProbe", hosts: true, hook: func(d execution.DispatchRequest) (execution.DispatchResult, error) {
+		return execution.DispatchResult{Done: true, Status: status, ExternalRef: "job-" + d.TargetKey, Message: "waiting for confirmation", Output: []byte(`{"proof": 1}`)}, nil
+	}, qHook: func(q execution.QueryRequest) (execution.QueryResult, error) {
+		*queried = append(*queried, q.TargetKey)
+		return execution.QueryResult{Done: true, Status: execution.StatusSucceeded, Message: "received", Output: []byte(`{"proof": 1}`)}, nil
+	}})
+	req := admissionRequest(t, []string{"first"})
+	st := admissionRequest(t, []string{"second"}).Steps[0]
+	st.Key = "other"
+	req.Steps = append(req.Steps, st)
+	run, err := s.CreateRun(t.Context(), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run = advanceProbe(t, s, run)
+	if run.Status != status {
+		t.Fatalf("initial status=%s, want %s", run.Status, status)
+	}
+	return s, run
+}
+
+func resolutionLocks(t *testing.T, s *execution.Service, runID string) int {
+	t.Helper()
+	var n int
+	if err := s.DB.QueryRowContext(t.Context(), "SELECT count(*) FROM exec_target_locks WHERE run_id=$1", runID).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+func TestResolutionSelectorsPostgres(t *testing.T) {
+	for _, action := range []string{"confirm", "abandon", "reconcile"} {
+		t.Run(action, func(t *testing.T) {
+			ctx := t.Context()
+			var queried []string
+			s, run := resolutionRun(t, execution.StatusManualIntervention, &queried)
+			resolve := s.ConfirmSucceeded
+			switch action {
+			case "abandon":
+				resolve = s.AbandonTarget
+			case "reconcile":
+				resolve = s.ReconcileTarget
+			}
+			for _, in := range []execution.ResolutionInput{
+				{StepID: "removed"}, {TargetID: "removed"}, {StepID: "  "},
+				{StepID: run.Steps[0].ID, TargetID: run.Steps[1].Targets[0].ID},
+			} {
+				_, err := resolve(ctx, run.EnvID, run.ID, in)
+				var reason httpx.Rejection
+				if !errors.As(err, &reason) {
+					t.Fatalf("invalid scope %+v err=%v", in, err)
+				}
+			}
+			if after, err := s.GetRun(ctx, run.EnvID, run.ID); err != nil || !reflect.DeepEqual(after, run) || len(queried) != 0 || resolutionLocks(t, s, run.ID) != 2 {
+				t.Fatalf("invalid scope changed the run or made a query, err=%v queried=%v", err, queried)
+			}
+		})
+	}
+}
+
+func TestResolutionScopeAndAttemptsPostgres(t *testing.T) {
+	for _, status := range []string{execution.StatusManualIntervention, execution.StatusUnconfirmed} {
+		for _, action := range []string{"confirm", "abandon", "reconcile"} {
+			t.Run(status+"/"+action, func(t *testing.T) {
+				ctx := t.Context()
+				var queried, closed []string
+				s, run := resolutionRun(t, status, &queried)
+				finished := 0
+				s.OnTargetTerminal = func(_ context.Context, _ *sql.Tx, _ execution.Run, _ execution.Step, tgt execution.Target) error {
+					closed = append(closed, tgt.TargetKey)
+					if len(tgt.Attempts) != 1 || tgt.Attempts[0].Status != tgt.Status || tgt.Attempts[0].FinishedAt == nil || tgt.FinishedAt == nil || !tgt.FinishedAt.Equal(*tgt.Attempts[0].FinishedAt) || string(tgt.Attempts[0].Output) != string(tgt.Output) || tgt.Attempts[0].ExternalRef != "job-"+tgt.TargetKey {
+						t.Errorf("callback received incomplete attempt for %s", tgt.TargetKey)
+					}
+					return nil
+				}
+				s.OnRunTerminal = func(_ context.Context, _ *sql.Tx, _ execution.Run) error { finished++; return nil }
+				resolve := s.ConfirmSucceeded
+				want := execution.StatusSucceeded
+				in := execution.ResolutionInput{Rationale: "核对外部记录", StepID: run.Steps[0].ID, TargetID: run.Steps[0].Targets[0].ID}
+				switch action {
+				case "abandon":
+					resolve = s.AbandonTarget
+					want = execution.StatusFailed
+				case "reconcile":
+					resolve = s.ReconcileTarget
+					in.StepID = "apply"
+					in.TargetID = ""
+				}
+				got, err := resolve(ctx, run.EnvID, run.ID, in)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got.Status != status || got.Steps[0].Status != want || !reflect.DeepEqual(run.Steps[1], got.Steps[1]) || finished != 0 || resolutionLocks(t, s, run.ID) != 2 || !slices.Equal(closed, []string{"first"}) {
+					t.Fatalf("incorrect scope: run=%s steps=%s/%s callbacks=%v finished=%d", got.Status, got.Steps[0].Status, got.Steps[1].Status, closed, finished)
+				}
+				if action == "reconcile" && !slices.Equal(queried, []string{"first"}) {
+					t.Fatalf("queried %v", queried)
+				}
+				in.TargetID = got.Steps[1].Targets[0].ID
+				in.StepID = ""
+				got, err = resolve(ctx, run.EnvID, run.ID, in)
+				if err != nil || got.Status != want || finished != 1 || resolutionLocks(t, s, run.ID) != 0 || !slices.Equal(closed, []string{"first", "second"}) {
+					t.Fatalf("completion: err=%v run=%s callbacks=%v finished=%d", err, got.Status, closed, finished)
+				}
+			})
+		}
+	}
+}
+
+func TestResolutionAtomicPostgres(t *testing.T) {
+	for _, table := range []string{"exec_attempts", "exec_targets", "exec_events", "exec_steps", "exec_runs"} {
+		t.Run(table, func(t *testing.T) {
+			ctx := t.Context()
+			var queried []string
+			s, run := resolutionRun(t, execution.StatusManualIntervention, &queried)
+			op := "UPDATE"
+			if table == "exec_events" {
+				op = "INSERT"
+			}
+			retrySQL(t, s, `CREATE FUNCTION omit_resolution() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NULL; END $$;
+  CREATE TRIGGER omit BEFORE `+op+` ON `+table+` FOR EACH ROW EXECUTE FUNCTION omit_resolution()`)
+			_, err := s.ConfirmSucceeded(ctx, run.EnvID, run.ID, execution.ResolutionInput{TargetID: run.Steps[0].Targets[0].ID})
+			if err == nil {
+				t.Fatal("accepted incomplete resolution")
+			}
+			after, err := s.GetRun(ctx, run.EnvID, run.ID)
+			if err != nil || !reflect.DeepEqual(run, after) || resolutionLocks(t, s, run.ID) != 2 {
+				t.Fatalf("partial resolution: err=%v status=%s", err, after.Status)
+			}
+			var n int
+			if err := s.DB.QueryRowContext(ctx, "SELECT count(*) FROM exec_events WHERE run_id=$1 AND event_type='target.confirm_succeeded'", run.ID).Scan(&n); err != nil || n != 0 {
+				t.Fatalf("partial events=%d err=%v", n, err)
+			}
+		})
+	}
+}
+
+func TestResolutionIsolatedRunPostgres(t *testing.T) {
+	for _, action := range []string{"abandon", "confirm", "not dispatched"} {
+		t.Run(action, func(t *testing.T) {
+			ctx := t.Context()
+			s := admissionService(t)
+			req := admissionRequest(t, []string{"one"})
+			downstream := admissionRequest(t, []string{"two"}).Steps[0]
+			downstream.Key = "two"
+			downstream.DependsOn = []string{"apply"}
+			req.Steps = append(req.Steps, downstream)
+			s.Registry.MustRegister(&customProbeExecutor{typ: "admissionProbe", hosts: true, hook: func(d execution.DispatchRequest) (execution.DispatchResult, error) {
+				return execution.DispatchResult{ExternalRef: "ref-" + d.TargetKey}, nil
+			}})
+			run, err := s.CreateRun(ctx, req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if action != "not dispatched" {
+				run = advanceProbe(t, s, run)
+			}
+			retrySQL(t, s, "UPDATE exec_runs SET status='manual_intervention',error_count=5,manual_reason='internal failure' WHERE id=$1", run.ID)
+			if _, err := s.ConfirmSucceeded(ctx, run.EnvID, run.ID, execution.ResolutionInput{StepID: run.Steps[1].ID}); err == nil {
+				t.Fatal("accepted a decision for an unsent target")
+			}
+			if action == "not dispatched" {
+				if _, err := s.ConfirmSucceeded(ctx, run.EnvID, run.ID, execution.ResolutionInput{}); err == nil {
+					t.Fatal("accepted success with no dispatched targets")
+				}
+			}
+			if action == "confirm" {
+				got, err := s.ConfirmSucceeded(ctx, run.EnvID, run.ID, execution.ResolutionInput{})
+				if err != nil || got.Status != execution.StatusRunning || got.Steps[0].Targets[0].Attempts[0].Status != execution.StatusSucceeded ||
+					!reflect.DeepEqual(got.Steps[1], run.Steps[1]) || resolutionLocks(t, s, run.ID) != 2 {
+					t.Fatalf("should resolve only the attempted work, status=%s err=%v", got.Status, err)
+				}
+				return
+			}
+			got, err := s.AbandonTarget(ctx, run.EnvID, run.ID, execution.ResolutionInput{Rationale: "人工核实"})
+			if err != nil || got.Status != execution.StatusFailed || got.Steps[1].Targets[0].Status != execution.StatusFailed || resolutionLocks(t, s, run.ID) != 0 {
+				t.Fatalf("abandon failed status=%s err=%v", got.Status, err)
+			}
+			for _, attempt := range got.Steps[0].Targets[0].Attempts {
+				if attempt.Status != execution.StatusFailed || attempt.FinishedAt == nil {
+					t.Fatal("open attempt after abandonment")
+				}
+			}
+		})
+	}
+}
