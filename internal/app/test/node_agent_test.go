@@ -424,7 +424,7 @@ func exercisePeerSource(t *testing.T, check func(*testing.T, peerSample)) {
 	// A separate in-process mux exercises the retained legacy adapter with
 	// its real environment and session checks. It is never served by the web
 	// listener. TestRetiredHTTPEntrypointsPostgres checks the public 404s.
-	compatibility := historicalHandler(t, s)
+	compatibility := s.Handler(nil)
 	original := func(path string, data portalInput) portalInput {
 		t.Helper()
 		return call(compatibility, "POST", path, data, 200)
@@ -1322,7 +1322,7 @@ INSERT INTO iam_users(id,username,name,password_hash,is_admin) VALUES('actor','l
 	if err := tx.Commit(); err != nil {
 		t.Fatal(err)
 	}
-	s := app.NewWithDB(db, Options{})
+	s := app.NewWithDBForTest(db, Options{})
 	mux := http.NewServeMux()
 	s.ReleaseService().RegisterRoutes(mux)
 	s.NodeService().RegisterNodeLifecycle(mux)

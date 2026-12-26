@@ -273,21 +273,22 @@ ON CONFLICT (scope_key, idem_key) DO NOTHING`,
 	}
 }
 
-// PurgeExpiredIdempotencyKeys deletes expired idempotency entries in bounded batches.
+// PurgeExpiredIdempotencyKeys deletes expired idempotency entries in batches of limit rows.
 func PurgeExpiredIdempotencyKeys(ctx context.Context, db *sql.DB, limit int) (int64, error) {
-	if db == nil {
-		return 0, nil
-	}
-	if limit <= 0 {
-		limit = 2000
-	}
-	res, err := db.ExecContext(ctx, `
+	var total int64
+	for {
+		res, err := db.ExecContext(ctx, `
 DELETE FROM api_idempotency_keys
 WHERE ctid IN (
  SELECT ctid FROM api_idempotency_keys WHERE expires_at <= now() LIMIT $1
 )`, limit)
-	if err != nil {
-		return 0, err
+		if err != nil {
+			return total, err
+		}
+		n, err := res.RowsAffected()
+		total += n
+		if err != nil || n < int64(limit) {
+			return total, err
+		}
 	}
-	return res.RowsAffected()
 }

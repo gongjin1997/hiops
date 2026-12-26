@@ -30,8 +30,8 @@ import (
 	"hiops/internal/deploy/step"
 	"hiops/internal/execution"
 	"hiops/internal/ops"
-	"hiops/internal/software"
 	"hiops/internal/store"
+	"hiops/internal/testkit"
 	"hiops/internal/testkit/sampleproduct"
 )
 
@@ -418,7 +418,7 @@ FROM unnest(array['w04_k1','w04_k2']) id`); err != nil {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := contract.SaveTemplateAttachment(ctx, tx, appID, "w04-attach.conf", "w04-attach.conf", []byte(attachContent), "w04-test"); err != nil {
+	if err := testkit.SeedTemplateAttachment(ctx, tx, appID, "w04-attach.conf", "w04-attach.conf", []byte(attachContent), "w04-test"); err != nil {
 		tx.Rollback()
 		t.Fatalf("SaveTemplateAttachment: %v", err)
 	}
@@ -426,7 +426,7 @@ FROM unnest(array['w04_k1','w04_k2']) id`); err != nil {
 		t.Fatal(err)
 	}
 	const repoFileID = "w04-repo-file"
-	if err := software.NewStore(db).SaveFile(ctx, software.File{ID: repoFileID, Name: "w04-repo.conf", AppID: appID, URL: "w04/w04-repo.conf", Source: "local"}); err != nil {
+	if err := testkit.SeedRepositoryFile(ctx, db, appID, repoFileID, "w04-repo.conf", "local", "w04/w04-repo.conf"); err != nil {
 		t.Fatalf("SaveFile: %v", err)
 	}
 	if _, err := db.Exec(`INSERT INTO software_transfer_files(appid,pathname,contents,sha256,owner_id) VALUES($1,$2,$3::bytea,sha256($3::bytea),'w04-test')`,

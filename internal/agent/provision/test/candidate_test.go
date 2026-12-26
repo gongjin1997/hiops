@@ -39,7 +39,7 @@ func TestStageSelectedPreviouslyReportedLocalCandidate(t *testing.T) {
 	if err := os.WriteFile(candidate, data, 0700); err != nil {
 		t.Fatal(err)
 	}
-	s := provision.NewSupervisor(provision.SupervisorOptions{TrustFile: trust, StateDir: state, ReleasesDir: releases})
+	s := provision.NewSupervisorForTest(provision.SupervisorOptions{TrustFile: trust, StateDir: state, ReleasesDir: releases})
 	spec := agentproto.ProvisionCandidate{Version: version, Digest: digest}
 	stage, err := s.Stage(spec)
 	if err != nil {

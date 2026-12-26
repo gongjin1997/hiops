@@ -20,11 +20,8 @@ const (
 )
 
 var (
-	Register              = software.Register
-	NewStore              = software.NewStore
-	IsRead                = software.IsRead
 	UnifiedArtifactSchema = software.UnifiedArtifactSchema
-	newStage              = software.NewStage
+	newStage              = software.NewStageForTest
 	sweep                 = software.SweepStageDir
 )
 

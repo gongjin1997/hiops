@@ -871,11 +871,6 @@ func TestD4TierBarrierRollbackOrderAndDigestSensitivity(t *testing.T) {
 		t.Fatalf("rollback D4 order mismatch:\n got: %v\nwant: %v", revNames, wantRev)
 	}
 
-	// 3. Step DAG dependencies (forward):
-	//    - M1 sequential (m1-cfg depends on m1-db), cancelOthers=true
-	//    - M2 waits for ALL M1 + sequential within M2, cancelOthers=true
-	//    - M3 waits for ALL M1 & M2 (even m3-report with empty dependsOn!), parallel siblings,
-	//      m3-gateway depends on m3-order, cancelOthers=false.
 	mkItems := func(svcs []version.ServiceSpec) []workflow.PlanItem {
 		out := make([]workflow.PlanItem, 0, len(svcs))
 		for i, s := range svcs {
@@ -891,48 +886,8 @@ func TestD4TierBarrierRollbackOrderAndDigestSensitivity(t *testing.T) {
 		return out
 	}
 	fwdItems := mkItems(fwd)
-	fwdDeps, fwdCancel := workflow.BuildStepDAGDeps(fwdItems, false)
-	contains := func(list []string, target string) bool {
-		for _, v := range list {
-			if v == target {
-				return true
-			}
-		}
-		return false
-	}
-	if !fwdCancel["item:m1-db"] || !fwdCancel["item:m2-auth"] || fwdCancel["item:m3-order"] || fwdCancel["item:m3-report"] {
-		t.Fatalf("unexpected D4 cancelOthers flags: %+v", fwdCancel)
-	}
-	if !contains(fwdDeps["item:m1-cfg"], "item:m1-db") {
-		t.Fatalf("M1 must run sequentially: m1-cfg deps=%v", fwdDeps["item:m1-cfg"])
-	}
-	if !contains(fwdDeps["item:m2-auth"], "item:m1-db") || !contains(fwdDeps["item:m2-auth"], "item:m1-cfg") {
-		t.Fatalf("M2 must wait for ALL M1 steps: m2-auth deps=%v", fwdDeps["item:m2-auth"])
-	}
-	if !contains(fwdDeps["item:m3-report"], "item:m1-db") || !contains(fwdDeps["item:m3-report"], "item:m2-token") {
-		t.Fatalf("M3 service without explicit dependsOn must still wait for all M1/M2 barriers: m3-report deps=%v", fwdDeps["item:m3-report"])
-	}
-	if contains(fwdDeps["item:m3-report"], "item:m3-order") || contains(fwdDeps["item:m3-order"], "item:m3-report") {
-		t.Fatalf("unrelated M3 siblings must run in parallel: order=%v report=%v", fwdDeps["item:m3-order"], fwdDeps["item:m3-report"])
-	}
-	if !contains(fwdDeps["item:m3-gateway"], "item:m3-order") {
-		t.Fatalf("intra-tier M3 dependency m3-gateway->m3-order missing: %v", fwdDeps["item:m3-gateway"])
-	}
 
-	// 4. Step DAG dependencies (rollback): m3-order depends on m3-gateway, M2 waits for all M3, M1 waits for all M3 & M2.
-	revItems := mkItems(rev)
-	revDeps, _ := workflow.BuildStepDAGDeps(revItems, true)
-	if !contains(revDeps["item:m3-order"], "item:m3-gateway") {
-		t.Fatalf("rollback M3 must reverse intra-tier dependency (m3-order waits for m3-gateway): %v", revDeps["item:m3-order"])
-	}
-	if !contains(revDeps["item:m2-token"], "item:m3-order") || !contains(revDeps["item:m2-token"], "item:m3-report") {
-		t.Fatalf("rollback M2 must wait for all M3 steps: %v", revDeps["item:m2-token"])
-	}
-	if !contains(revDeps["item:m1-db"], "item:m1-cfg") || !contains(revDeps["item:m1-db"], "item:m2-auth") {
-		t.Fatalf("rollback M1 must wait for M2 and reverse M1 sequence: %v", revDeps["item:m1-db"])
-	}
-
-	// 5. ComputePlanDigest includes execution order (Seq).
+	// 3. ComputePlanDigest includes execution order (Seq).
 	d1 := workflow.ComputePlanDigest("d4-erp", workflow.ScenarioDeploy, "v1", fwdItems)
 	swapped := append([]workflow.PlanItem(nil), fwdItems...)
 	swapped[0].Seq, swapped[1].Seq = swapped[1].Seq, swapped[0].Seq
@@ -1206,7 +1161,7 @@ func TestLedgerNullPostgres(t *testing.T) {
 			t.Fatal("nullable cursor", pageNo)
 		}
 	}
-	old, err := f.s.WorkflowService().ListDeliveryLedger(t.Context(), "main", "EdgeProduct", "old-only", "rollback", 50)
+	old, err := f.s.WorkflowService().ListDeliveryLedgerForTest(t.Context(), "main", "EdgeProduct", "old-only", "rollback", 50)
 	if err != nil || len(old) != 1 || old[0].ID != "report-001" || old[0].AcceptedAt != nil {
 		t.Fatal("old first-page caller", err)
 	}
@@ -1252,7 +1207,7 @@ func TestProjectCandidatesPagingPostgres(t *testing.T) {
 			want = 50
 		}
 		uri := fmt.Sprintf("%s?limit=%d", candidatesPath, count)
-		legacy, err := f.s.WorkflowService().ListProjects(t.Context(), "main", "", "", "", count)
+		legacy, err := f.s.WorkflowService().ListProjectsForTest(t.Context(), "main", "", "", "", count)
 		if err != nil || len(legacy) != want {
 			t.Fatal("legacy", count)
 		}

@@ -19,7 +19,6 @@ import (
 	"time"
 
 	auditpkg "hiops/internal/audit"
-	"hiops/internal/delivery/kitting"
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
 	"hiops/internal/iam/perm"
@@ -343,7 +342,7 @@ func (s *Service) ImportManifestV2(ctx context.Context, req ImportRequest, actor
 	}
 
 	// B16 #1.2: Stream-verify & copy all artifacts into stagingDir (O(1) RAM, rejects 1-byte tamper!).
-	maxBytes := kitting.MaxArtifactTransferBytes()
+	maxBytes := maxArtifactBytes.Load()
 	artByID := make(map[string]ArtifactEntry, len(manifest.Artifactory))
 	for i := range manifest.Artifactory {
 		a := &manifest.Artifactory[i]
@@ -1123,20 +1122,6 @@ func shortDigest(d string) string {
 		return d[:12]
 	}
 	return d
-}
-
-// DiffVersions computes structured differences between two ProductVersions across services,
-// artifacts, templates, scripts, version files (SQL / container manifest), checks, specs, and parameter definitions (B14).
-func (s *Service) DiffVersions(ctx context.Context, fromID, toID string) (VersionDiff, error) {
-	from, err := s.GetVersion(ctx, fromID)
-	if err != nil {
-		return VersionDiff{}, fmt.Errorf("读取源版本失败: %w", err)
-	}
-	to, err := s.GetVersion(ctx, toID)
-	if err != nil {
-		return VersionDiff{}, fmt.Errorf("读取目标版本失败: %w", err)
-	}
-	return CompareVersions(from, to), nil
 }
 
 // CompareVersions compares two versions already read in the current environment.

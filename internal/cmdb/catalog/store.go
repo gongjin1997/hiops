@@ -352,11 +352,7 @@ func (p *predicate) Add(expression string, value any) {
 	p.Conditions = append(p.Conditions, strings.ReplaceAll(expression, "?", fmt.Sprintf("$%d", len(p.Args))))
 }
 func (p *predicate) Match(key, value string) { p.Add("payload->>'"+key+"'=?", value) }
-func (p *predicate) Optional(key, value string) {
-	if HasText(value) {
-		p.Match(key, value)
-	}
-}
+
 func (p predicate) SQL() string { return strings.Join(p.Conditions, " AND ") }
 
 // All 读出全部符合条件的记录，不截断。

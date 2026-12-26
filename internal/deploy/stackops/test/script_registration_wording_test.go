@@ -2,16 +2,12 @@ package stackops_test
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
-	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 
 	"hiops/internal/deploy/contract"
 	"hiops/internal/deploy/stack"
-	"hiops/internal/exec"
 )
 
 func TestStackAndStackOpsScriptRegistrationWordingPostgres(t *testing.T) {
@@ -57,52 +53,7 @@ func TestStackAndStackOpsScriptRegistrationWordingPostgres(t *testing.T) {
 		})
 	}
 
-	// 2. stack/deploy.go -> resolveApprovedScriptTx (stack/ops.go:515,524,532):
-	//    empty / revoked / tampered script content through legacy stack deploy endpoint.
-	base := contract.NewService(f.db, nil, nil, contract.StorageSources{
-		ParameterEnvironment: "main",
-		ParameterApp:         "app-demo",
-		StackCommandExec: contract.StackCommandBackend{
-			Queue: func(context.Context, *sql.Tx, contract.StackCommandRequest) (exec.Receipt, error) {
-				t.Fatal("rejected script must not be queued")
-				return exec.Receipt{}, nil
-			},
-		},
-	})
-	legacyMux := http.NewServeMux()
-	stack.New(base).RegisterStacks(legacyMux, func(h http.Handler) http.Handler { return h })
-	seed(t, f.db, `CREATE TABLE IF NOT EXISTS deploy_stack_logs(id text,family text,payload jsonb,PRIMARY KEY(family,id));
-        CREATE TABLE IF NOT EXISTS deploy_stack_config_works(id text,payload jsonb);
-        INSERT INTO deploy_stack_entries VALUES
-          ('stack-leg-empty','{"stackId":"stack-leg-empty","appId":"app-demo","hostName":"host-1","hostIp":"192.0.2.1","runUser":"runner","command":[{"type":"script","name":"empty","script":""}]}'),
-          ('stack-leg-revoked','{"stackId":"stack-leg-revoked","appId":"app-demo","hostName":"host-1","hostIp":"192.0.2.1","runUser":"runner","command":[{"type":"script","name":"rev","script":"echo revoked"}]}'),
-          ('stack-leg-tampered','{"stackId":"stack-leg-tampered","appId":"app-demo","hostName":"host-1","hostIp":"192.0.2.1","runUser":"runner","command":[{"type":"script","name":"tam","script":"echo modified"}]}')`)
-	deployCases := []struct {
-		name    string
-		stackID string
-		cmd     string
-		wantSub string
-	}{
-		{"empty_script", "stack-leg-empty", "empty", "未指定要执行的已登记脚本"},
-		{"revoked_script", "stack-leg-revoked", "rev", "未处于已登记状态，已禁止执行"},
-		{"tampered_script", "stack-leg-tampered", "tam", "内容与登记时不一致，已禁止执行"},
-	}
-	for _, tc := range deployCases {
-		t.Run("LegacyStackDeploy_"+tc.name, func(t *testing.T) {
-			raw, _ := json.Marshal(map[string]string{"exceType": tc.cmd, "stackId": tc.stackID})
-			r := httptest.NewRequest(http.MethodPost, contract.StackStatusDeployPath, strings.NewReader(string(raw)))
-			r.Header.Set("appid", "app-demo")
-			r.Header.Set("userid", "operator")
-			w := httptest.NewRecorder()
-			legacyMux.ServeHTTP(w, r)
-			body := w.Body.String()
-			if !strings.Contains(body, tc.wantSub) || strings.Contains(body, "批准") {
-				t.Fatalf("case %s: status=%d body=%s, want substring %q without 批准", tc.name, w.Code, body, tc.wantSub)
-			}
-		})
-	}
-
-	// 3. HTTP stackops/api.go:356 (legacy single-host) AND stackops/modern_command.go:127 (modern group):
+	// 2. HTTP stackops/api.go:356 (legacy single-host) AND stackops/modern_command.go:127 (modern group):
 	//    save valid command binding on script-demo, tamper ops_scripts.content in DB, and verify
 	//    BOTH endpoints return HTTP 422 "命令绑定的脚本内容与登记时不一致，无法执行" (no "批准").
 	cmdPayload := `{"templateVersion":"v1","commands":[{"commandName":"restart","scriptId":"script-demo","execUser":"runner","timeoutSeconds":60,"paramMappings":{"zone":"${envTag}","fixed":"steady","sid":"${stack.id}"}}],"statusChecks":[]}`

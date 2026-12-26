@@ -27,7 +27,7 @@ func TestRefreshRuntimeSettingsPicksUpOtherProcessChanges(t *testing.T) {
 	if err := environment.RefreshRuntimeSettings(ctx, db); err != nil {
 		t.Fatal(err)
 	}
-	if words := httpx.CurrentSensitiveLogWords(); !slices.Contains(words, "farmToken") {
+	if words := httpx.CurrentSensitiveLogWordsForTest(); !slices.Contains(words, "farmToken") {
 		t.Fatalf("sensitive words not refreshed: %v", words)
 	}
 
@@ -36,7 +36,7 @@ func TestRefreshRuntimeSettingsPicksUpOtherProcessChanges(t *testing.T) {
 	if err := environment.RefreshRuntimeSettings(ctx, db); err == nil {
 		t.Fatal("refresh on a closed database should report the error")
 	}
-	if words := httpx.CurrentSensitiveLogWords(); !slices.Contains(words, "farmToken") {
+	if words := httpx.CurrentSensitiveLogWordsForTest(); !slices.Contains(words, "farmToken") {
 		t.Fatalf("failed refresh dropped configured words: %v", words)
 	}
 }

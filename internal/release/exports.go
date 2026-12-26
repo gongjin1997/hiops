@@ -18,12 +18,8 @@ type (
 	ReleaseAgentView  = releaseAgentView
 )
 
-func CatalogToken() (string, string, error) {
+func CatalogTokenForTest() (string, string, error) {
 	return catalogToken()
-}
-
-func CatalogString(value string, maxBytes int) bool {
-	return catalogString(value, maxBytes)
 }
 
 func CatalogConflict(err error) bool {
@@ -34,14 +30,6 @@ func RandomReleaseLease() (string, error) {
 	return randomReleaseLease()
 }
 
-func AddReleaseEvent(ctx context.Context, tx *sql.Tx, release, task, node, kind, status string, progress int, message string) error {
-	return addReleaseEvent(ctx, tx, release, task, node, kind, status, progress, message)
-}
-
-func RefreshRelease(ctx context.Context, tx *sql.Tx, id string) error {
-	return refreshRelease(ctx, tx, id)
-}
-
 func ReleaseConflictIfMissing(err error, message string) error {
 	return releaseConflictIfMissing(err, message)
 }
@@ -50,11 +38,11 @@ func RecoverReleaseTasks(ctx context.Context, tx *sql.Tx, project, node string) 
 	return recoverReleaseTasks(ctx, tx, project, node)
 }
 
-func (s *Service) UpdateReleaseReport(ctx context.Context, tx *sql.Tx, agent ReleaseAgentIdentity, task string, report ReleaseTaskReport) (ReleaseAgentView, error) {
+func (s *Service) UpdateReleaseReportForTest(ctx context.Context, tx *sql.Tx, agent ReleaseAgentIdentity, task string, report ReleaseTaskReport) (ReleaseAgentView, error) {
 	return updateReleaseReport(ctx, tx, agent, task, report, s.RecordInventoryChangeTx)
 }
 
-func (s *Service) TakeReleaseTask(ctx context.Context, tx *sql.Tx, agent ReleaseAgentIdentity, softwareInstall bool) (*ReleaseWork, error) {
+func (s *Service) TakeReleaseTaskForTest(ctx context.Context, tx *sql.Tx, agent ReleaseAgentIdentity, softwareInstall bool) (*ReleaseWork, error) {
 	return s.takeReleaseTask(ctx, tx, agent, softwareInstall)
 }
 
@@ -62,14 +50,10 @@ func (s *Service) SweepReleaseProject(ctx context.Context, project string) error
 	return s.sweepReleaseProject(ctx, project)
 }
 
-func (s *Service) ReserveRelease(ctx context.Context, tx *sql.Tx, project, actor, key, fingerprint string, input ReleaseInput) (string, bool, error) {
-	return s.reserveRelease(ctx, tx, project, actor, key, fingerprint, input)
-}
-
 func (s *Service) ReadReleaseDetail(ctx context.Context, project, id string) (ReleaseRecord, error) {
 	return s.readReleaseDetail(ctx, project, id)
 }
 
-func (s *Service) HostSoftwareDirectory(project string, create bool) (string, error) {
+func (s *Service) HostSoftwareDirectoryForTest(project string, create bool) (string, error) {
 	return s.hostSoftwareDirectory(project, create)
 }

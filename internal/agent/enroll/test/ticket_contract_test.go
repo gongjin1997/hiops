@@ -134,11 +134,11 @@ func TestSyntheticFixtureContractProjection(t *testing.T) {
 	}
 	projectedBytes := marshalJSON(t, projected)
 
-	parsedFixture, err := enroll.ReadTicketReader("-", bytes.NewReader(ticketRaw), false)
+	parsedFixture, err := enroll.ReadTicketForTest("-", bytes.NewReader(ticketRaw), false)
 	if err != nil {
 		t.Fatalf("ReadTicketReader(fixture): %v", err)
 	}
-	parsedProjected, err := enroll.ReadTicketReader("", bytes.NewReader(projectedBytes), false)
+	parsedProjected, err := enroll.ReadTicketForTest("", bytes.NewReader(projectedBytes), false)
 	if err != nil {
 		t.Fatalf("ReadTicketReader(projected): %v", err)
 	}
@@ -148,7 +148,7 @@ func TestSyntheticFixtureContractProjection(t *testing.T) {
 
 	// 4. Passing EnrollRecord with its status field MUST fail DisallowUnknownFields without leaking token.
 	withStatus := makeTicketMap(map[string]any{"status": "issued"})
-	if _, err := enroll.ReadTicketReader("-", bytes.NewReader(marshalJSON(t, withStatus)), false); err == nil {
+	if _, err := enroll.ReadTicketForTest("-", bytes.NewReader(marshalJSON(t, withStatus)), false); err == nil {
 		t.Fatal("expected ticket containing EnrollRecord.status to be rejected")
 	} else {
 		assertNoSecretLeak(t, "status unknown-field error", err.Error(), syntheticTicketToken)
@@ -157,12 +157,12 @@ func TestSyntheticFixtureContractProjection(t *testing.T) {
 	// 5. Passing raw bare token text (old enroll-token.txt bug) MUST fail both 0600 file and pipe reads.
 	rawTokenFile := filepath.Join(t.TempDir(), "enroll-token.txt")
 	writeFileWithExactMode(t, rawTokenFile, []byte(issued.Token+"\n"), 0600)
-	if _, err := enroll.ReadTicket(rawTokenFile, nil, false); err == nil {
+	if _, err := enroll.ReadTicketForTest(rawTokenFile, nil, false); err == nil {
 		t.Fatal("expected bare token file to be rejected")
 	} else {
 		assertNoSecretLeak(t, "bare token file error", err.Error(), issued.Token)
 	}
-	if _, err := enroll.ReadTicketReader("-", strings.NewReader(issued.Token), false); err == nil {
+	if _, err := enroll.ReadTicketForTest("-", strings.NewReader(issued.Token), false); err == nil {
 		t.Fatal("expected bare token pipe to be rejected")
 	} else {
 		assertNoSecretLeak(t, "bare token pipe error", err.Error(), issued.Token)
@@ -177,7 +177,7 @@ func TestTicketFilePermissionsAndInputBoundaries(t *testing.T) {
 	for _, mode := range []os.FileMode{0600, 0400} {
 		p := filepath.Join(tmp, "valid-"+mode.String()+".json")
 		writeFileWithExactMode(t, p, ticketRaw, mode)
-		got, err := enroll.ReadTicket(p, nil, false)
+		got, err := enroll.ReadTicketForTest(p, nil, false)
 		if err != nil {
 			t.Fatalf("mode %04o rejected valid ticket: %v", mode, err)
 		}
@@ -190,7 +190,7 @@ func TestTicketFilePermissionsAndInputBoundaries(t *testing.T) {
 	for _, mode := range []os.FileMode{0640, 0604, 0644, 0666} {
 		p := filepath.Join(tmp, "open-"+mode.String()+".json")
 		writeFileWithExactMode(t, p, ticketRaw, mode)
-		_, err := enroll.ReadTicket(p, nil, false)
+		_, err := enroll.ReadTicketForTest(p, nil, false)
 		if err == nil {
 			t.Fatalf("mode %04o unexpectedly accepted", mode)
 		}
@@ -207,22 +207,22 @@ func TestTicketFilePermissionsAndInputBoundaries(t *testing.T) {
 	if err := os.Symlink(target, link); err != nil {
 		t.Fatalf("symlink: %v", err)
 	}
-	if _, err := enroll.ReadTicket(link, nil, false); err == nil {
+	if _, err := enroll.ReadTicketForTest(link, nil, false); err == nil {
 		t.Fatal("symlink ticket file unexpectedly accepted")
 	}
 
 	// Directory, nonexistent file, and named FIFO MUST be rejected.
-	if _, err := enroll.ReadTicket(tmp, nil, false); err == nil {
+	if _, err := enroll.ReadTicketForTest(tmp, nil, false); err == nil {
 		t.Fatal("directory path unexpectedly accepted as ticket file")
 	}
-	if _, err := enroll.ReadTicket(filepath.Join(tmp, "missing.json"), nil, false); err == nil {
+	if _, err := enroll.ReadTicketForTest(filepath.Join(tmp, "missing.json"), nil, false); err == nil {
 		t.Fatal("missing ticket file unexpectedly accepted")
 	}
 	fifoPath := filepath.Join(tmp, "ticket.fifo")
 	if err := syscall.Mkfifo(fifoPath, 0600); err != nil {
 		t.Fatalf("mkfifo: %v", err)
 	}
-	if _, err := enroll.ReadTicket(fifoPath, nil, false); err == nil {
+	if _, err := enroll.ReadTicketForTest(fifoPath, nil, false); err == nil {
 		t.Fatal("FIFO special file unexpectedly accepted as regular ticket file")
 	}
 
@@ -230,12 +230,12 @@ func TestTicketFilePermissionsAndInputBoundaries(t *testing.T) {
 	oversized := append(bytes.Repeat([]byte(" "), (16<<10)+32), ticketRaw...)
 	bigPath := filepath.Join(tmp, "oversized.json")
 	writeFileWithExactMode(t, bigPath, oversized, 0600)
-	if _, err := enroll.ReadTicket(bigPath, nil, false); err == nil {
+	if _, err := enroll.ReadTicketForTest(bigPath, nil, false); err == nil {
 		t.Fatal("oversized ticket file unexpectedly accepted")
 	} else {
 		assertNoSecretLeak(t, "oversized file error", err.Error(), syntheticTicketToken)
 	}
-	if _, err := enroll.ReadTicketReader("-", bytes.NewReader(oversized), false); err == nil {
+	if _, err := enroll.ReadTicketForTest("-", bytes.NewReader(oversized), false); err == nil {
 		t.Fatal("oversized stdin pipe unexpectedly accepted")
 	} else {
 		assertNoSecretLeak(t, "oversized pipe error", err.Error(), syntheticTicketToken)
@@ -243,7 +243,7 @@ func TestTicketFilePermissionsAndInputBoundaries(t *testing.T) {
 
 	// Stdin pipe: omitted path ("") and "-" both accept valid JSON; reject empty, truncated, double JSON, char device.
 	for _, path := range []string{"", "-"} {
-		got, err := enroll.ReadTicketReader(path, bytes.NewReader(ticketRaw), false)
+		got, err := enroll.ReadTicketForTest(path, bytes.NewReader(ticketRaw), false)
 		if err != nil {
 			t.Fatalf("pipe path %q rejected valid ticket: %v", path, err)
 		}
@@ -259,7 +259,7 @@ func TestTicketFilePermissionsAndInputBoundaries(t *testing.T) {
 		"trailing":    append(append([]byte{}, ticketRaw...), []byte(" trailing")...),
 	}
 	for name, payload := range badStreams {
-		if _, err := enroll.ReadTicketReader("-", bytes.NewReader(payload), false); err == nil {
+		if _, err := enroll.ReadTicketForTest("-", bytes.NewReader(payload), false); err == nil {
 			t.Fatalf("bad stdin %s unexpectedly accepted", name)
 		} else {
 			assertNoSecretLeak(t, "bad stdin "+name, err.Error(), syntheticTicketToken)
@@ -273,7 +273,7 @@ func TestTicketFilePermissionsAndInputBoundaries(t *testing.T) {
 	}
 	defer devNull.Close()
 	for _, path := range []string{"", "-"} {
-		if _, err := enroll.ReadTicket(path, devNull, false); err == nil {
+		if _, err := enroll.ReadTicketForTest(path, devNull, false); err == nil {
 			t.Fatalf("char device with path %q unexpectedly accepted", path)
 		} else if !strings.Contains(err.Error(), "--ticket-file") {
 			t.Fatalf("char device error %q missing --ticket-file guidance", err.Error())
@@ -301,7 +301,7 @@ func TestTicketSchemaAndProtocolDowngradeMatrix(t *testing.T) {
 	for _, tc := range originAccepted {
 		t.Run("origin_ok/"+tc.name, func(t *testing.T) {
 			raw := marshalJSON(t, makeTicketMap(map[string]any{"server": tc.raw}))
-			got, err := enroll.ReadTicketReader("-", bytes.NewReader(raw), tc.allowHTTP)
+			got, err := enroll.ReadTicketForTest("-", bytes.NewReader(raw), tc.allowHTTP)
 			if err != nil {
 				t.Fatalf("unexpected reject for %s (allowHTTP=%t): %v", tc.raw, tc.allowHTTP, err)
 			}
@@ -364,7 +364,7 @@ func TestTicketSchemaAndProtocolDowngradeMatrix(t *testing.T) {
 	for _, tc := range badCases {
 		t.Run("reject/"+tc.name, func(t *testing.T) {
 			raw := marshalJSON(t, makeTicketMap(tc.overrides))
-			_, err := enroll.ReadTicketReader("-", bytes.NewReader(raw), tc.allowHTTP)
+			_, err := enroll.ReadTicketForTest("-", bytes.NewReader(raw), tc.allowHTTP)
 			if err == nil {
 				t.Fatalf("case %s unexpectedly accepted", tc.name)
 			}

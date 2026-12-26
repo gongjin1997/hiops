@@ -16,16 +16,6 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// ApplyOptions carries environment registry rewrite and Site Planning replicas/resource specs.
-type ApplyOptions struct {
-	Namespace      string
-	Replicas       int
-	Spec           map[string]string // e.g. {"cpu":"2","memory":"2Gi","cpuLimit":"4","memoryLimit":"4Gi"}
-	RegistryHost   string
-	RolloutTimeout time.Duration
-	PollInterval   time.Duration
-}
-
 // LiveWorkloadSpec represents the actual running replicas, image, and resource specs read
 // directly from the Kubernetes API Server for delivery_live_inventory (Decision D1).
 type LiveWorkloadSpec struct {
@@ -305,101 +295,6 @@ func RollbackServiceObjects(
 		}
 	}
 	return firstErr == nil, firstErr
-}
-
-// DeployManifests applies YAML manifests synchronously (helper for direct unit tests)
-// using Server-Side Apply and full-service rollback. Execution kernel steps use the
-// non-blocking async ContainerDeployExecutor instead.
-func DeployManifests(ctx context.Context, cluster environment.ResolvedK8sCluster, rawManifest []byte, opts ApplyOptions) (ApplyResult, error) {
-	ns := strings.TrimSpace(opts.Namespace)
-	if ns == "" {
-		ns = cluster.Namespace
-	}
-	if ns == "" {
-		ns = "default"
-	}
-	regHost := strings.TrimSpace(opts.RegistryHost)
-	if regHost == "" {
-		regHost = cluster.ImageRegistryHost
-	}
-	bundle, err := RenderManifests(rawManifest, RenderOptions{
-		Namespace:    ns,
-		Replicas:     opts.Replicas,
-		Spec:         opts.Spec,
-		RegistryHost: regHost,
-	})
-	if err != nil {
-		return ApplyResult{}, err
-	}
-	rolloutTimeout := opts.RolloutTimeout
-	if rolloutTimeout <= 0 {
-		rolloutTimeout = time.Duration(cluster.RolloutTimeoutSeconds) * time.Second
-	}
-	if rolloutTimeout <= 0 {
-		rolloutTimeout = 180 * time.Second
-	}
-	pollInterval := opts.PollInterval
-	if pollInterval <= 0 {
-		pollInterval = 250 * time.Millisecond
-	}
-
-	client, err := environment.BuildK8sHTTPClient(cluster, 20*time.Second)
-	if err != nil {
-		return ApplyResult{}, err
-	}
-	// Snapshot previous live objects for synchronous caller rollback.
-	var prevDocs []map[string]any
-	for _, doc := range bundle.Docs {
-		kind, docNS, name := docIdentity(doc, ns)
-		if prev, exists, _ := getResource(ctx, client, cluster, kind, docNS, name); exists {
-			delete(prev, "status")
-			if pm, ok := prev["metadata"].(map[string]any); ok {
-				delete(pm, "resourceVersion")
-				delete(pm, "generation")
-			}
-			prevDocs = append(prevDocs, prev)
-		}
-	}
-
-	appliedRes, workloads, rb, err := ApplyRenderedObjects(ctx, cluster, bundle.Docs, prevDocs, ns)
-	result := ApplyResult{
-		AppliedResources: appliedRes,
-		RewrittenImages:  bundle.RewrittenImages,
-		RenderDigest:     bundle.RenderDigest,
-		RolledBack:       rb,
-	}
-	if err != nil {
-		return result, err
-	}
-	if len(workloads) == 0 {
-		return result, nil
-	}
-	deadline := time.Now().Add(rolloutTimeout)
-	for {
-		ready, ferr, live := CheckWorkloadsReadiness(ctx, cluster, workloads)
-		if ferr != nil {
-			rbOK, _ := RollbackServiceObjects(ctx, cluster, prevDocs, bundle.Docs, ns)
-			result.RolledBack = rbOK
-			return result, ferr
-		}
-		if ready {
-			result.LiveWorkload = live
-			return result, nil
-		}
-		if time.Now().After(deadline) {
-			rbOK, _ := RollbackServiceObjects(ctx, cluster, prevDocs, bundle.Docs, ns)
-			result.RolledBack = rbOK
-			if rbOK {
-				return result, fmt.Errorf("容器服务滚动发布超时（%s），已自动回滚整个服务至上一修订", rolloutTimeout)
-			}
-			return result, fmt.Errorf("容器服务滚动发布超时（%s）", rolloutTimeout)
-		}
-		select {
-		case <-ctx.Done():
-			return result, ctx.Err()
-		case <-time.After(pollInterval):
-		}
-	}
 }
 
 // ErrLiveWorkloadNotFound marks a workload that the cluster does not have, so the API can answer 404.

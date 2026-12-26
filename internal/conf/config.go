@@ -118,8 +118,8 @@ type Secrets struct {
 	AgentToken           string
 }
 
-// SecretDirectHints returns a copy of direct-secret env vars and their required *_FILE hints.
-func SecretDirectHints() map[string]string {
+// SecretDirectHintsForTest returns a copy of direct-secret env vars and their required *_FILE hints.
+func SecretDirectHintsForTest() map[string]string {
 	out := make(map[string]string, len(secretDirectHints))
 	for k, v := range secretDirectHints {
 		out[k] = v

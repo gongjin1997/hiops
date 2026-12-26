@@ -75,17 +75,6 @@ CREATE TABLE IF NOT EXISTS upgrade_migration_checkpoints (
 );
 `
 
-// LeftoverInput describes one upgrade leftover record to upsert idempotently.
-type LeftoverInput struct {
-	Migration     int
-	Category      string
-	EnvironmentID string
-	Source        string
-	ItemKey       string
-	Reason        string
-	Payload       any
-}
-
 // LeftoverItem represents one row in upgrade_leftovers.
 type LeftoverItem struct {
 	ID             int64           `json:"id"`
@@ -118,46 +107,6 @@ type LeftoverListResponse struct {
 	HasMore         bool           `json:"hasMore"`
 	UnresolvedCount int64          `json:"unresolvedCount"`
 	CategoryCounts  map[string]int `json:"categoryCounts"`
-}
-
-// UpsertLeftoverTx idempotently inserts or updates a leftover keyed by (category, source, item_key).
-func UpsertLeftoverTx(ctx context.Context, tx *sql.Tx, in LeftoverInput) error {
-	category := strings.TrimSpace(in.Category)
-	source := strings.TrimSpace(in.Source)
-	itemKey := strings.TrimSpace(in.ItemKey)
-	reason := strings.TrimSpace(in.Reason)
-	if source == "" || itemKey == "" {
-		return errors.New("升级遗留项需要提供来源与条目标识")
-	}
-	var payloadRaw []byte
-	if in.Payload == nil {
-		payloadRaw = []byte("{}")
-	} else if raw, ok := in.Payload.(json.RawMessage); ok && len(raw) > 0 {
-		payloadRaw = raw
-	} else {
-		var err error
-		payloadRaw, err = json.Marshal(in.Payload)
-		if err != nil {
-			return err
-		}
-	}
-	var existingID int64
-	err := tx.QueryRowContext(ctx, `SELECT id FROM upgrade_leftovers
- WHERE category=$1 AND source=$2 AND item_key=$3
- ORDER BY id ASC LIMIT 1`, category, source, itemKey).Scan(&existingID)
-	if err == nil {
-		_, err = tx.ExecContext(ctx, `UPDATE upgrade_leftovers
- SET migration=$2, environment_id=$3, reason=$4, payload=$5::jsonb
- WHERE id=$1`, existingID, in.Migration, strings.TrimSpace(in.EnvironmentID), reason, string(payloadRaw))
-		return err
-	}
-	if !errors.Is(err, sql.ErrNoRows) {
-		return err
-	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO upgrade_leftovers(migration, category, environment_id, source, item_key, reason, payload)
- VALUES($1,$2,$3,$4,$5,$6,$7::jsonb)`,
-		in.Migration, category, strings.TrimSpace(in.EnvironmentID), source, itemKey, reason, string(payloadRaw))
-	return err
 }
 
 // ListLeftovers queries upgrade_leftovers with cursor pagination and unresolved summary counts.

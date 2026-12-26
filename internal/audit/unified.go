@@ -6,7 +6,6 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
-	"fmt"
 	"log"
 	"net"
 	"net/http"
@@ -347,13 +346,6 @@ func activeSigner() *AuditSigner {
 	return signer
 }
 
-// SignCanonical signs a canonical audit payload using the active HMAC signer (HmacSHA256 or HmacSM3),
-// falling back to a deterministic SHA-256 content digest when no HMAC key is configured.
-func SignCanonical(payload string) (signature, algorithm string) {
-	sig, alg, _ := SignCanonicalWithKeyID(payload)
-	return sig, alg
-}
-
 // SignCanonicalWithKeyID signs a canonical audit payload and returns the signature,
 // algorithm, and active signing key ID (blank for unkeyed SHA-256 digests).
 func SignCanonicalWithKeyID(payload string) (signature, algorithm, keyID string) {
@@ -399,11 +391,6 @@ func VerifyEntryStatusWithSigner(scope string, e UnifiedAuditEntry, signer *Audi
 	default:
 		return VerifyStatusInvalid
 	}
-}
-
-// VerifyEntry reports whether an audit entry carries a valid HMAC cryptographic signature.
-func VerifyEntry(scope string, e UnifiedAuditEntry) bool {
-	return VerifyEntryStatus(scope, e) == VerifyStatusVerified
 }
 
 func prepareEvent(ctx context.Context, scope string, ev Event) (Event, []byte, string, string, string) {
@@ -613,8 +600,4 @@ func RecordAccountEventDB(ctx context.Context, db DBExec, actor, subject, action
 		ResourceID:   subject,
 		Outcome:      "success",
 	})
-}
-
-func formatLegacyRef(kind string, id any) string {
-	return fmt.Sprintf("%s:%v", kind, id)
 }

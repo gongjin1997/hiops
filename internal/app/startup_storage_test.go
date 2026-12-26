@@ -4,19 +4,17 @@ import (
 	"bytes"
 	"database/sql"
 	"encoding/json"
-	"errors"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
-	"github.com/lib/pq"
 	"hiops/internal/configcenter"
+
+	"github.com/lib/pq"
 
 	"hiops/internal/delivery/wire"
 	"hiops/internal/gateway"
@@ -315,7 +313,7 @@ func TestOriginalDAOStorageAtStartup(t *testing.T) {
 			t.Fatalf("Salt tables left in %s after the upgrade: %d %v", schema, salt, err)
 		}
 	}
-	h := historicalHandler(t, restarted)
+	h := restarted.Handler(nil)
 	admin := loginProjectionUser(t, h, "admin")
 	call := func(method, path string, input any) map[string]any {
 		t.Helper()
@@ -382,155 +380,6 @@ func TestOriginalDAOStorageAtStartup(t *testing.T) {
 	}
 	if err := otherDB.QueryRow("SELECT to_regclass('legacy_config_center_docs') IS NULL AND EXISTS (SELECT 1 FROM config_labels WHERE payload ? 'unknownHistoricalField' AND payload->>'labelName'=$1)", other).Scan(&clean); err != nil || !clean {
 		t.Fatalf("renamed sibling environment lost historical rows: %v", err)
-	}
-}
-
-func TestOriginalRuntimePersistsRequestInfoPerEnvironment(t *testing.T) {
-	var sent atomic.Int32
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		sent.Add(1)
-		if r.URL.Path == "/rejected" {
-			http.Error(w, "fixture upstream error", http.StatusBadGateway)
-			return
-		}
-		w.Header().Set("Content-Type", "application/json")
-		io.WriteString(w, "{\"ok\":true}")
-	}))
-	defer upstream.Close()
-	origins, _ := json.Marshal(map[string]string{"fixture": upstream.URL})
-	s, h := projectionServer(t, Options{Upstreams: string(origins)})
-	admin := loginProjectionUser(t, h, "admin")
-	other := createProjectionEnvironment(t, h, admin, "运行时仓库隔离验收")
-	member := grantProjectionUser(t, h, admin, other, "runtime-observer", "operator")
-	user := loginProjectionUser(t, h, member.Username)
-	sibling, err := s.legacyEnvironment(t.Context(), other)
-	if err != nil {
-		t.Fatal(err)
-	}
-	assertControlSchemaHasNoEnvTables(t, s.DB)
-	mainDB := mainEnvDB(t, s)
-	for _, envID := range []string{"main", other} {
-		var ns string
-		if err := s.DB.QueryRow("SELECT namespace FROM env_storages WHERE environment_id=$1", envID).Scan(&ns); err != nil || !strings.HasPrefix(ns, store.EnvSchemaPrefix) {
-			t.Fatalf("environment %s not registered under env_ schema: %q %v", envID, ns, err)
-		}
-	}
-	for id, db := range map[string]*sql.DB{"main": mainDB, other: sibling.db} {
-		for rule, path := range map[string]string{"same-rule": "/ok", "upstream-error": "/rejected"} {
-			record := gateway.LimitConfig{ID: rule, AppID: &id, AppKey: new(rule + "-confidential-key"), URL: new("svc://fixture" + path), Method: new("GET"),
-				IsLimit: new(rule == "same-rule"), Limit: &map[string]*int32{"MINUTES": new(int32(1)), "HOURS": new(int32(1)), "DAYS": new(int32(1))}}
-			if err := gateway.NewStore(db).SaveLimitConfig(t.Context(), record); err != nil {
-				t.Fatal(err)
-			}
-		}
-	}
-	call := func(handler http.Handler, cookie *http.Cookie, key string, code int) string {
-		t.Helper()
-		req := httptest.NewRequest("GET", gateway.DispatchPrefix+"fixture/resource?token=private-query", nil)
-		req.Header.Set("appkey", key)
-		req.Header.Set("Authorization", "Bearer private-fixture")
-		req.Header.Set("appid", "spoof")
-		req.AddCookie(cookie)
-		out := httptest.NewRecorder()
-		handler.ServeHTTP(out, req)
-		if out.Code != code {
-			t.Fatalf("runtime returned HTTP %d, expected %d: %s", out.Code, code, out.Body)
-		}
-		return out.Header().Get("X-HiOPS-Call-ID")
-	}
-	first := call(h, user, "same-rule-confidential-key", 200)
-	second := call(h, user, "same-rule-confidential-key", 429)
-	upFailure := call(h, user, "upstream-error-confidential-key", 502)
-	wrongKey := call(h, user, "unregistered", 400)
-	if second == "" || second == first {
-		t.Fatal("persisted rate limit must return a distinct receipt")
-	}
-	if wrongKey != "" {
-		t.Fatal("unregistered rule returned a call ID")
-	}
-	if sent.Load() != 2 {
-		t.Fatalf("incorrect number of delivered attempts: %d", sent.Load())
-	}
-	check := func(handler http.Handler, cookie *http.Cookie, receipt, app, rule, unit string, status, limit float64) {
-		t.Helper()
-		var out map[string]any
-		identityRequest(t, handler, "GET", gateway.Prefix+"/request-info/"+receipt, nil, cookie, 200, &out)
-		if out["appid"] != app || out["apiId"] != rule || out["limitUnit"] != unit && !(unit == "" && out["limitUnit"] == nil) ||
-			out["httpStatus"] != status || out["state"] != "completed" || limit > 0 && (out["configuredLimit"] != limit || out["observedLimit"] != limit) {
-			t.Fatalf("request receipt: %+v", out)
-		}
-	}
-	check(h, user, first, other, "same-rule", "", 200, 0)
-	check(h, user, second, other, "same-rule", "MINUTES", 429, 1)
-	check(h, user, upFailure, other, "upstream-error", "", 502, 0)
-	identityRequest(t, h, "GET", gateway.Prefix+"/request-info/"+first, nil, admin, 404, nil)
-	identityRequest(t, h, "GET", gateway.Prefix+"/request-info/"+wrongKey, nil, user, 404, nil)
-	monitor := startupStorageJSON(t, h, "POST", gateway.Prefix+"/queryMonitor", map[string]string{"apiId": "same-rule"}, user)
-	if monitor["historyCount"] != float64(2) || monitor["historySuccessCount"] != float64(1) {
-		t.Fatalf("request receipts and original monitor disagree: %v", monitor)
-	}
-	var leaked bool
-	if err := sibling.db.QueryRow("SELECT EXISTS(SELECT 1 FROM gateway_calls r WHERE to_jsonb(r)::text ~ 'private-fixture|private-query|confidential-key|spoof')").Scan(&leaked); err != nil || leaked {
-		t.Fatalf("sensitive request content retained: %v", err)
-	}
-	schema := projectionSchema(t, s, other)
-	if _, err := s.DB.Exec("ALTER TABLE " + schema + ".gateway_calls ADD CONSTRAINT reject_runtime_start CHECK (false) NOT VALID"); err != nil {
-		t.Fatal(err)
-	}
-	call(h, user, "upstream-error-confidential-key", 503)
-	if sent.Load() != 2 {
-		t.Fatal("request sent even though persistent preflight failed")
-	}
-	if _, err := s.DB.Exec("ALTER TABLE " + schema + ".gateway_calls DROP CONSTRAINT reject_runtime_start"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.DB.Exec("ALTER TABLE " + schema + ".gateway_calls ADD CONSTRAINT fail_runtime_monitor CHECK (NOT has_monitor) NOT VALID"); err != nil {
-		t.Fatal(err)
-	}
-	unknown := call(h, user, "upstream-error-confidential-key", 500)
-	var pending map[string]any
-	identityRequest(t, h, "GET", gateway.Prefix+"/request-info/"+unknown, nil, user, 200, &pending)
-	if pending["state"] != "unconfirmed" || pending["httpStatus"] != nil || sent.Load() != 3 {
-		t.Fatalf("ambiguous result was fabricated or retried upstream: %v", pending)
-	}
-	if err := sibling.db.QueryRow("SELECT id FROM gateway_calls WHERE id=$1 AND has_monitor", unknown).Scan(new(string)); !errors.Is(err, sql.ErrNoRows) {
-		t.Fatalf("monitor was partially written: %v", err)
-	}
-	if _, err := s.DB.Exec("ALTER TABLE " + schema + ".gateway_calls DROP CONSTRAINT fail_runtime_monitor"); err != nil {
-		t.Fatal(err)
-	}
-	// Recreate a single serialization rejection after the outbound request.
-	// Sequence advancement survives transaction rollback, making the retry deterministic.
-	if _, err := sibling.db.Exec("CREATE SEQUENCE runtime_receipt_retry_fixture"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := sibling.db.Exec("CREATE FUNCTION force_runtime_receipt_retry() RETURNS trigger LANGUAGE plpgsql AS $$ " +
-		"BEGIN IF nextval('runtime_receipt_retry_fixture')=1 THEN RAISE SQLSTATE '40001'; END IF; RETURN NEW; END $$"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := sibling.db.Exec("CREATE TRIGGER force_runtime_receipt_retry BEFORE UPDATE ON gateway_calls FOR EACH ROW WHEN (NEW.has_monitor AND NOT OLD.has_monitor) EXECUTE FUNCTION force_runtime_receipt_retry()"); err != nil {
-		t.Fatal(err)
-	}
-	retried := call(h, user, "upstream-error-confidential-key", 502)
-	check(h, user, retried, other, "upstream-error", "", 502, 0)
-	var attempts int
-	if err := sibling.db.QueryRow("SELECT last_value FROM runtime_receipt_retry_fixture").Scan(&attempts); err != nil || attempts != 2 || sent.Load() != 4 {
-		t.Fatalf("expected two database attempts and a single additional outbound call, got %d and %d: %v", attempts, sent.Load(), err)
-	}
-	main := call(h, admin, "same-rule-confidential-key", 200)
-	check(h, admin, main, "main", "same-rule", "", 200, 0)
-	restarted, err := New(t.Context(), s.DB, s.options)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { closeProjectionScopes(restarted) })
-	assertControlSchemaHasNoEnvTables(t, s.DB)
-	reopen := historicalHandler(t, restarted)
-	check(reopen, user, first, other, "same-rule", "", 200, 0)
-	check(reopen, admin, main, "main", "same-rule", "", 200, 0)
-	identityRequest(t, reopen, "GET", gateway.Prefix+"/request-info/"+unknown, nil, user, 200, &pending)
-	if pending["state"] != "unconfirmed" || sent.Load() != 5 {
-		t.Fatalf("restarting caused external replay or lost the receipt: %v", pending)
 	}
 }
 

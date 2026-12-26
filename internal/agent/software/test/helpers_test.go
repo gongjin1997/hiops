@@ -41,7 +41,7 @@ func newAgent(opts Options) (*agent, error) {
 }
 
 func newSystemd(scope string, run func(context.Context, ...string) ([]byte, error)) software.SystemdController {
-	return software.NewSystemdController(scope, run)
+	return software.NewSystemdControllerForTest(scope, run)
 }
 
 func validateWork(w *work) error { return software.ValidateWork(w) }

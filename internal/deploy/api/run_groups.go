@@ -572,16 +572,6 @@ func ValidateRunGroupCompositeStepKeys(fields *httpx.FieldErrors, members []RunG
 	}
 }
 
-// ValidateRunGroupExecution runs both ValidateRunGroupMembers and
-// ValidateRunGroupCompositeStepKeys without mutating members or templates.
-func ValidateRunGroupExecution(fields *httpx.FieldErrors, members []RunGroupMember, memberTemplates []TemplateRecord) {
-	if fields == nil {
-		return
-	}
-	ValidateRunGroupMembers(fields, members)
-	ValidateRunGroupCompositeStepKeys(fields, members, memberTemplates)
-}
-
 func canReachRunGroupMember(adj [][]int, from, target int) bool {
 	if from == target {
 		return true

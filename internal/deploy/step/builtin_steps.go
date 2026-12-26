@@ -100,16 +100,6 @@ func isBuiltinAccountStep(kind string) bool {
 	}
 }
 
-// compileBuiltinStepToScript validates and compiles one of the 10 built-in
-// user/group or file steps into a normalized modelScriptSpec document so it
-// runs on hiops-agent.
-func CompileBuiltinStepToScript(point contract.Document) (contract.Document, []contract.ModelScriptExport, error) {
-	if point["v1HostCredential"] != nil {
-		return nil, nil, contract.ModelError("受保护的主机口令只允许通过原部署模板发起")
-	}
-	return compileBuiltin(point, builtinModeLegacyModel)
-}
-
 func compileRegisteredAction(point contract.Document, mode builtinCompileMode) (string, error) {
 	if point["script"] != nil || point["scriptParams"] != nil || point["exportParams"] != nil || point.String("execUser") == "" || point["hosts"] == nil {
 		return "", contract.ModelError("主机操作不能包含自定义脚本或参数")
@@ -480,92 +470,3 @@ else:
    check(m.name)
    if not (m.isfile() or m.isdir()): raise SystemExit("unsafe tar entry")
   tf.extractall(dst)`
-
-func IsRemoteSendAPIStep(point contract.Document) bool {
-	return point != nil &&
-		point.String("stepType") == "sendAPI" &&
-		strings.EqualFold(strings.TrimSpace(point.String("execMachine")), "remote")
-}
-
-// compileRemoteSendAPIToScript compiles a sendAPI step with execMachine=remote
-// into a controlled POSIX curl script executed on managed target hosts via
-// hiops-agent (model_script.go), preserving method/headers/body/status check.
-func CompileRemoteSendAPIToScript(point contract.Document) (contract.Document, []contract.ModelScriptExport, error) {
-	apiURL := strings.TrimSpace(point.String("apiUrl"))
-	if apiURL == "" || len(apiURL) > 2048 || strings.ContainsAny(apiURL, "\x00\r\n") {
-		return nil, nil, contract.ModelError("远程 sendAPI 步骤缺少有效 apiUrl")
-	}
-	if !strings.Contains(apiURL, "${") && !runconfig.HasDeploymentFunction(apiURL) {
-		lower := strings.ToLower(apiURL)
-		if !strings.HasPrefix(lower, "http://") && !strings.HasPrefix(lower, "https://") {
-			return nil, nil, contract.ModelError("远程 sendAPI 仅允许 http/https 协议")
-		}
-	}
-	method := strings.ToUpper(strings.TrimSpace(point.String("apiType")))
-	switch method {
-	case "GET", "POST", "PUT", "DELETE", "PATCH", "HEAD":
-	default:
-		return nil, nil, contract.ModelError("远程 sendAPI 的 apiType 无效")
-	}
-	successCode := strings.TrimSpace(point.String("successCode"))
-	if successCode == "" {
-		successCode = "200"
-	}
-	if _, err := strconv.Atoi(successCode); err != nil {
-		return nil, nil, contract.ModelError("远程 sendAPI 的 successCode 须为 HTTP 状态码整数")
-	}
-
-	var curlArgs []string
-	curlArgs = append(curlArgs, "curl", "-sS", "--max-time", "30", "-X", shellSingleQuote(method))
-	for _, h := range point.Objects("headerList") {
-		k := strings.TrimSpace(h.String("key"))
-		v := h.String("value")
-		if k == "" || strings.ContainsAny(k+v, "\x00\r\n:") {
-			continue
-		}
-		curlArgs = append(curlArgs, "-H", shellSingleQuote(k+": "+v))
-	}
-	body := point.String("body")
-	if body != "" {
-		if len(body) > 16384 || strings.ContainsRune(body, '\x00') {
-			return nil, nil, contract.ModelError("远程 sendAPI 请求体超出限制")
-		}
-		curlArgs = append(curlArgs, "-H", "'Content-Type: application/json'", "--data-raw", shellSingleQuote(body))
-	}
-	curlArgs = append(curlArgs, "-w", `'\n%{http_code}'`, shellSingleQuote(apiURL))
-
-	script := strings.Join([]string{
-		"set -euo pipefail",
-		"RESP=$(" + strings.Join(curlArgs, " ") + ")",
-		`CODE=$(printf '%s\n' "$RESP" | tail -n 1)`,
-		`BODY=$(printf '%s\n' "$RESP" | sed '$d')`,
-		`printf '%s\n' "$BODY"`,
-		fmt.Sprintf(`test "$CODE" = %s || { echo "remote sendAPI expected %s got $CODE" >&2; exit 1; }`, shellSingleQuote(successCode), successCode),
-	}, "\n")
-
-	compiled := contract.Document{
-		"stepName":   point.String("stepName"),
-		"stepType":   "script",
-		"scriptType": "sh",
-		"execUser":   contract.DefaultString(point.String("execUser"), "root"),
-		"script":     script,
-	}
-	if point["hosts"] != nil {
-		compiled["hosts"] = point["hosts"]
-	} else {
-		hostInfos := strings.TrimSpace(point.String("hostInfos"))
-		if hostInfos == "" {
-			hostInfos = `[{"hostName":"default","ip":"default"}]`
-		}
-		compiled["hostInfos"] = hostInfos
-	}
-	if t := point.String("timeOut"); t != "" {
-		compiled["timeOut"] = t
-	}
-	spec, exports, err := ModelScriptSpec(compiled)
-	if err != nil {
-		return nil, nil, err
-	}
-	spec["builtinStepType"] = "sendAPI:remote"
-	return spec, exports, nil
-}

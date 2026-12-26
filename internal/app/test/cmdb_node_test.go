@@ -37,7 +37,7 @@ func TestHostAssetAggregationMasterDataAndRetireGuards(t *testing.T) {
 	}
 	defer s.Close()
 	envDB := mainEnvDB(t, s)
-	rawHandler := historicalHandler(t, s)
+	rawHandler := s.Handler(nil)
 	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Content-Type") == "" {
 			r.Header.Set("Content-Type", "application/json")
@@ -377,7 +377,7 @@ func TestHostCollectionDefaultOnProvenanceAndRegionRules(t *testing.T) {
 	}
 	defer s.Close()
 	envDB := mainEnvDB(t, s)
-	h := historicalHandler(t, s)
+	h := s.Handler(nil)
 	api := httptest.NewServer(h)
 	defer api.Close()
 

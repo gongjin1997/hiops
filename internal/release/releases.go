@@ -26,8 +26,9 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/lib/pq"
 	"hiops/internal/iam/perm"
+
+	"github.com/lib/pq"
 )
 
 // Service owns catalog (nodes, configs, artifacts), releases, changes, SSE events, and host software packages.
@@ -549,10 +550,6 @@ func findReleaseRequest(ctx context.Context, tx *sql.Tx, project, actor, key, fi
 		return "", httpx.ReleaseConflict("该幂等键已用于不同的发布请求")
 	}
 	return id, nil
-}
-
-func ReadReleasePayload(ctx context.Context, tx *sql.Tx, project string, input ReleaseInput) (ReleasePayload, error) {
-	return ReadReleasePayloadWithKey(ctx, tx, project, input, "")
 }
 
 // ReadReleasePayloadWithKey resolves artifact metadata and a unified config file revision

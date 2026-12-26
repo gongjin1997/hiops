@@ -7,8 +7,9 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/lib/pq"
 	"hiops/internal/httpx"
+
+	"github.com/lib/pq"
 )
 
 // Match the safe candidates contract. Validate optional legacy identifiers

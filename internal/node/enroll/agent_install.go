@@ -125,7 +125,7 @@ func (s *Service) QueueProvisionTx(ctx context.Context, tx *sql.Tx, project, act
 	err = tx.QueryRowContext(ctx, `SELECT id,action,coalesce(digest,'') FROM node_agent_installs WHERE node_id=$1
  AND status IN('queued','leased')`, node).Scan(&previous, &existingAction, &existingDigest)
 	if err == nil {
-		if requestedID != "" || s.isIACInstallProvision(previous) || existingAction != action || existingDigest != spec.Digest {
+		if requestedID != "" || existingAction != action || existingDigest != spec.Digest {
 			return "", &httpx.ReleaseError{Status: 409, Message: "节点已有待完成的安装维护"}
 		}
 		return previous, nil
@@ -267,31 +267,6 @@ func (s *Service) claimNodeProvision(w http.ResponseWriter, r *http.Request) {
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		httpx.RespondReleaseError(w, err)
 		return
-	}
-	if s.isIACInstallProvision(work.ID) {
-		allowed, expired, err := true, false, error(nil)
-		if s.AuthorizeIACInstallClaim != nil {
-			allowed, expired, err = s.AuthorizeIACInstallClaim(ctx, tx, agent, work.ID)
-		}
-		if errors.Is(err, ErrIACInstallClaimBusy) {
-			httpx.WriteJSON(w, 200, httpx.PortalInput{"work": nil})
-			return
-		}
-		if err != nil {
-			httpx.RespondReleaseError(w, err)
-			return
-		}
-		if !allowed {
-			state := "failed"
-			if expired {
-				state = "expired"
-			}
-			if _, err := tx.ExecContext(ctx, "UPDATE node_agent_installs SET status=$2,finished_at=clock_timestamp() WHERE id=$1", work.ID, state); err != nil {
-				httpx.RespondReleaseError(w, err)
-				return
-			}
-			work.ID = ""
-		}
 	}
 	if err = tx.Commit(); err != nil {
 		httpx.RespondReleaseError(w, err)

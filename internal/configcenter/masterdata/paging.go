@@ -335,7 +335,7 @@ func isRootParentSentinel(parent string) bool {
 	return strings.EqualFold(parent, "default")
 }
 
-// QueryPage executes a deterministic, keyset-paginated read over
+// QueryPageForTest executes a deterministic, keyset-paginated read over
 // config_master_data ordered by sequence ASC, id ASC.
 //
 // It applies unified ownership filtering across list, count, and parent EXISTS
@@ -343,7 +343,7 @@ func isRootParentSentinel(parent string) bool {
 // parentId, sourceObj, sourceGrandId), keeps legacy root sentinels ("",
 // "default", "0") non-orphan, and marks true orphan nodes against the full
 // visible environment set without false positives across pages or filters.
-func QueryPage(ctx context.Context, envDB *sql.DB, req PageQuery) (PageResponse, error) {
+func QueryPageForTest(ctx context.Context, envDB *sql.DB, req PageQuery) (PageResponse, error) {
 	cur, hasCursor, fe := validatePageQuery(&req, "", false, false, false, false, false)
 	if fe != nil {
 		return PageResponse{}, fe

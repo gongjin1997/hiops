@@ -18,11 +18,12 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/lib/pq"
 	"hiops/internal/deploy/sqlstep"
 	"hiops/internal/httpx"
 	"hiops/internal/keyring"
 	"hiops/internal/outbound"
+
+	"github.com/lib/pq"
 )
 
 const Schema = `

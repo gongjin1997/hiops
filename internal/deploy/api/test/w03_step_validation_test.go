@@ -1398,7 +1398,7 @@ func TestW03VersionTemplateSyncFailureFeedbackRecoveryAndUserProtectionPostgres(
 		t.Fatalf("expected fresh app.New startup backfill to materialize all 4 bundled templates in env2, got %d err=%v", env2Count, err)
 	}
 
-	// 5. Idempotency & original same-name user template protection across repeated SyncBundledVersionTemplates calls:
+	// 5. Idempotency & original same-name user template protection across restarts:
 	var userBefore, bundledBefore string
 	if err := env1DB.QueryRowContext(ctx, `SELECT xmin::text||'|'||payload::text FROM deploy_templates WHERE family='dp_appmodel_t' AND id=$1`, userSameName.ID).Scan(&userBefore); err != nil {
 		t.Fatal(err)
@@ -1407,9 +1407,11 @@ func TestW03VersionTemplateSyncFailureFeedbackRecoveryAndUserProtectionPostgres(
 		t.Fatal(err)
 	}
 	for round := 0; round < 2; round++ {
-		if err := reopened.SyncBundledVersionTemplates(ctx, "", imported.ID, "operator"); err != nil {
-			t.Fatalf("SyncBundledVersionTemplates round %d failed: %v", round, err)
+		again, err := app.New(ctx, h.DB, freshOpts)
+		if err != nil {
+			t.Fatalf("restart %d failed: %v", round, err)
 		}
+		_ = again.Close()
 	}
 	var userAfter, bundledAfter string
 	if err := env1DB.QueryRowContext(ctx, `SELECT xmin::text||'|'||payload::text FROM deploy_templates WHERE family='dp_appmodel_t' AND id=$1`, userSameName.ID).Scan(&userAfter); err != nil {

@@ -8,7 +8,6 @@ import (
 	"net/url"
 	"os"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 
@@ -235,22 +234,4 @@ func TestGatewayRuleMonitorPostgres(t *testing.T) {
 	get(path+period, 404, nil)
 	grant("main", "viewer")
 	get(path+period, 200, &result)
-}
-
-func TestGatewayLegacyMonitorFullHistoryPostgres(t *testing.T) {
-	db := runtimeTestDB(t)
-	if _, err := db.Exec(`INSERT INTO gateway_calls(id,rule_id,has_monitor,monitor_day,outcome)
- SELECT 'sample-'||i,'orders',true,'20250101',CASE WHEN i%2=0 THEN 'success' ELSE 'fail' END FROM generate_series(1,10002)i`); err != nil {
-		t.Fatal(err)
-	}
-	mux := http.NewServeMux()
-	Register(mux, db, nil, Options{Now: func() time.Time { return time.Date(2025, 1, 1, 12, 0, 0, 0, time.UTC) }})
-	r := httptest.NewRequest("POST", Prefix+"/queryMonitor", strings.NewReader(`{"apiId":"orders"}`))
-	r.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	mux.ServeHTTP(w, r)
-	var m struct{ HistoryCount, HistorySuccessCount, TodayCount, SuccessCount int }
-	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &m) != nil || m.HistoryCount != 10002 || m.HistorySuccessCount != 5001 || m.TodayCount != 10002 || m.SuccessCount != 5001 {
-		t.Fatalf("legacy totals %+v", m)
-	}
 }

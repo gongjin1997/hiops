@@ -30,7 +30,6 @@ import (
 	"hiops/internal/outbound"
 	"hiops/internal/software"
 	"hiops/internal/testkit"
-	"hiops/internal/testkit/previoushttp"
 )
 
 var (
@@ -124,15 +123,6 @@ type ClusterHarness struct {
 // NewClusterHarness boots a fresh isolated platform server with a random environment name
 // and enrolls+starts agentCount real hiops-agent OS processes.
 func NewClusterHarness(t testing.TB, agentCount int) *ClusterHarness {
-	return newClusterHarness(t, agentCount, false)
-}
-
-// NewPreviousClusterHarness is only for scenarios creating pre-upgrade data.
-// Every historical request also verifies retirement on the production server.
-func NewPreviousClusterHarness(t testing.TB, agentCount int) *ClusterHarness {
-	return newClusterHarness(t, agentCount, true)
-}
-func newClusterHarness(t testing.TB, agentCount int, historical bool) *ClusterHarness {
 	t.Helper()
 	dsn := testkit.PostgresDSN(t)
 	db, err := sql.Open("postgres", dsn)
@@ -180,11 +170,7 @@ func newClusterHarness(t testing.TB, agentCount int, historical bool) *ClusterHa
 	}
 	t.Cleanup(func() { srv.Close() })
 
-	handler := srv.Handler(nil)
-	if historical {
-		handler = previoushttp.Handler(t, srv, func(*app.Server) previoushttp.Options { return previoushttp.Options{} })
-	}
-	ts := httptest.NewServer(handler)
+	ts := httptest.NewServer(srv.Handler(nil))
 	t.Cleanup(ts.Close)
 
 	t.Cleanup(func() {

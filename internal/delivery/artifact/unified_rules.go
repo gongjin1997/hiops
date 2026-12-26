@@ -12,10 +12,11 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/lib/pq"
 	"hiops/internal/audit"
 	"hiops/internal/httpx"
 	hiopsstore "hiops/internal/store"
+
+	"github.com/lib/pq"
 )
 
 // UnifiedArtifactRulesSchema creates the single shared artifact ruleset and rule tables
@@ -142,166 +143,6 @@ BEGIN
  DROP TABLE IF EXISTS ` + hiopsstore.BootstrapTablePrefix + `path_ruleset;
 END $$;
 `
-
-// ArtifactRuleConflict records a naming or ID collision where the delivery ruleset/rule
-// was retained over an ops/foundation duplicate during migration (方案 10.1).
-type ArtifactRuleConflict struct {
-	Kind           string `json:"kind"` // "ruleset" or "rule"
-	Name           string `json:"name"`
-	RetainedID     string `json:"retainedId"`
-	SkippedID      string `json:"skippedId"`
-	SkippedFamily  string `json:"skippedFamily"`
-	TargetRuleset  string `json:"targetRuleset,omitempty"`
-	ResolutionNote string `json:"resolutionNote"`
-}
-
-// ArtifactRuleMigrationReport summarizes idempotent legacy artifact rule consolidation.
-type ArtifactRuleMigrationReport struct {
-	RulesetsMigrated int64                  `json:"rulesetsMigrated"`
-	RulesMigrated    int64                  `json:"rulesMigrated"`
-	Conflicts        []ArtifactRuleConflict `json:"conflicts"`
-}
-
-// MigrateLegacyArtifactRulesTx idempotently merges any legacy dual-family path_ruleset / path_rule
-// rows into delivery_artifact_rulesets and delivery_artifact_rules, keeping delivery ("model")
-// entries on conflict and returning every skipped conflict for the upgrade report (方案 10.1).
-func MigrateLegacyArtifactRulesTx(ctx context.Context, tx *sql.Tx) (ArtifactRuleMigrationReport, error) {
-	report := ArtifactRuleMigrationReport{Conflicts: []ArtifactRuleConflict{}}
-	var hasLegacySets, hasLegacyRules bool
-	if err := tx.QueryRowContext(ctx, `SELECT to_regclass('`+hiopsstore.BootstrapTablePrefix+`path_ruleset') IS NOT NULL,
- to_regclass('`+hiopsstore.BootstrapTablePrefix+`path_rule') IS NOT NULL`).Scan(&hasLegacySets, &hasLegacyRules); err != nil {
-		return report, err
-	}
-	if !hasLegacySets {
-		return report, nil
-	}
-
-	type legacySet struct {
-		family, id, name, desc, creator, updater string
-		createdAt, updatedAt                     time.Time
-	}
-	rows, err := tx.QueryContext(ctx, `SELECT family, id, name, coalesce(description,''), creator, updater, created_at, updated_at
- FROM `+hiopsstore.BootstrapTablePrefix+`path_ruleset
- ORDER BY CASE WHEN family='model' THEN 0 ELSE 1 END, created_at, id`)
-	if err != nil {
-		return report, err
-	}
-	var legacySets []legacySet
-	for rows.Next() {
-		var s legacySet
-		if err := rows.Scan(&s.family, &s.id, &s.name, &s.desc, &s.creator, &s.updater, &s.createdAt, &s.updatedAt); err != nil {
-			rows.Close()
-			return report, err
-		}
-		legacySets = append(legacySets, s)
-	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return report, err
-	}
-	rows.Close()
-
-	// Map (family, old_id) -> unified ruleset id.
-	setIDMap := map[string]string{}
-	for _, s := range legacySets {
-		var existingID string
-		err := tx.QueryRowContext(ctx, `SELECT id FROM delivery_artifact_rulesets WHERE id=$1 OR name=$2 LIMIT 1`, s.id, s.name).Scan(&existingID)
-		if err == nil {
-			setIDMap[s.family+":"+s.id] = existingID
-			if s.family != "model" {
-				report.Conflicts = append(report.Conflicts, ArtifactRuleConflict{
-					Kind:           "ruleset",
-					Name:           s.name,
-					RetainedID:     existingID,
-					SkippedID:      s.id,
-					SkippedFamily:  s.family,
-					ResolutionNote: "同名或同编号规则集冲突，保留交付侧规则集",
-				})
-			}
-			continue
-		}
-		if !errors.Is(err, sql.ErrNoRows) {
-			return report, err
-		}
-		res, err := tx.ExecContext(ctx, `INSERT INTO delivery_artifact_rulesets(id, name, description, creator, updater, created_at, updated_at)
- VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING`, s.id, s.name, s.desc, s.creator, s.updater, s.createdAt, s.updatedAt)
-		if err != nil {
-			return report, err
-		}
-		if n, _ := res.RowsAffected(); n > 0 {
-			report.RulesetsMigrated += n
-		}
-		setIDMap[s.family+":"+s.id] = s.id
-	}
-
-	if hasLegacyRules {
-		type legacyRule struct {
-			family, id, rulesetID, name, nameCN, storageRule, registryRule string
-			variables                                                      []byte
-			creator, updater                                               string
-			createdAt, updatedAt                                           time.Time
-		}
-		rRows, err := tx.QueryContext(ctx, `SELECT family, id, ruleset_id, name, coalesce(name_cn,''),
- coalesce(`+hiopsstore.BootstrapStoreRule+`,''), coalesce(`+hiopsstore.BootstrapRegistryRule+`,''),
- variables, creator, updater, created_at, updated_at
- FROM `+hiopsstore.BootstrapTablePrefix+`path_rule
- ORDER BY CASE WHEN family='model' THEN 0 ELSE 1 END, created_at, id`)
-		if err != nil {
-			return report, err
-		}
-		var legacyRules []legacyRule
-		for rRows.Next() {
-			var r legacyRule
-			if err := rRows.Scan(&r.family, &r.id, &r.rulesetID, &r.name, &r.nameCN, &r.storageRule, &r.registryRule, &r.variables, &r.creator, &r.updater, &r.createdAt, &r.updatedAt); err != nil {
-				rRows.Close()
-				return report, err
-			}
-			legacyRules = append(legacyRules, r)
-		}
-		if err := rRows.Err(); err != nil {
-			rRows.Close()
-			return report, err
-		}
-		rRows.Close()
-
-		for _, r := range legacyRules {
-			targetSet := setIDMap[r.family+":"+r.rulesetID]
-			if targetSet == "" {
-				targetSet = r.rulesetID
-			}
-			var existingID string
-			err := tx.QueryRowContext(ctx, `SELECT id FROM delivery_artifact_rules WHERE id=$1 OR (ruleset_id=$2 AND name=$3) LIMIT 1`, r.id, targetSet, r.name).Scan(&existingID)
-			if err == nil {
-				if r.family != "model" {
-					report.Conflicts = append(report.Conflicts, ArtifactRuleConflict{
-						Kind:           "rule",
-						Name:           r.name,
-						RetainedID:     existingID,
-						SkippedID:      r.id,
-						SkippedFamily:  r.family,
-						TargetRuleset:  targetSet,
-						ResolutionNote: "同一规则集下同名或同编号规则冲突，保留交付侧规则",
-					})
-				}
-				continue
-			}
-			if !errors.Is(err, sql.ErrNoRows) {
-				return report, err
-			}
-			res, err := tx.ExecContext(ctx, `INSERT INTO delivery_artifact_rules(
- id, ruleset_id, name, name_cn, storage_rule, registry_rule, variables, creator, updater, created_at, updated_at)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) ON CONFLICT DO NOTHING`,
-				r.id, targetSet, r.name, r.nameCN, r.storageRule, r.registryRule, r.variables, r.creator, r.updater, r.createdAt, r.updatedAt)
-			if err != nil {
-				return report, err
-			}
-			if n, _ := res.RowsAffected(); n > 0 {
-				report.RulesMigrated += n
-			}
-		}
-	}
-	return report, nil
-}
 
 // ArtifactRulesetRecord represents one unified artifact ruleset in /api/v1.
 type ArtifactRulesetRecord struct {

@@ -27,18 +27,17 @@ var (
 )
 
 type (
-	Manager               = agent
-	Manifest              = manifest
-	ServiceKey            = serviceKey
-	ServicePolicy         = servicePolicy
-	UnitController        = unitController
-	SystemdController     = systemdController
-	InstalledUnitState    = installedUnitState
+	Manager           = agent
+	Manifest          = manifest
+	ServiceKey        = serviceKey
+	ServicePolicy     = servicePolicy
+	UnitController    = unitController
+	SystemdController = systemdController
+
 	SoftwarePackagePolicy = softwarePackagePolicy
 	ElasticPackage        = elasticPackage
 	ActivationResult      = activationResult
 	ActivationReceipt     = activationReceipt
-	ActivationJournal     = activationJournal
 )
 
 type agent struct {
@@ -143,7 +142,7 @@ func (a *agent) WatchServicesFileForTest(path string) {
 	a.policyMu.Unlock()
 }
 
-func NewSystemdController(scope string, run func(context.Context, ...string) ([]byte, error)) SystemdController {
+func NewSystemdControllerForTest(scope string, run func(context.Context, ...string) ([]byte, error)) SystemdController {
 	return systemdController{scope: scope, run: run}
 }
 

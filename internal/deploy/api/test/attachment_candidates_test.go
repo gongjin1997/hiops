@@ -18,6 +18,7 @@ import (
 	"hiops/internal/deploy/contract"
 	"hiops/internal/httpx"
 	"hiops/internal/openapi"
+	"hiops/internal/testkit"
 	"hiops/internal/testkit/sampleproduct"
 )
 
@@ -34,7 +35,7 @@ func seedCandidate(t *testing.T, h *sampleproduct.ClusterHarness, id, name strin
 		t.Fatal(err)
 	}
 	defer tx.Rollback()
-	if err = contract.SaveTemplateAttachment(t.Context(), tx, h.EnvServer().LegacyAppID(), id, name, data, "fixture"); err != nil {
+	if err = testkit.SeedTemplateAttachment(t.Context(), tx, h.EnvServer().LegacyAppID(), id, name, data, "fixture"); err != nil {
 		t.Fatal(err)
 	}
 	if err = tx.Commit(); err != nil {

@@ -27,7 +27,7 @@ func TestAuditHMACSignerStandardAndGuomi(t *testing.T) {
 		t.Fatalf("sha signer init failed: %v %v", shaSigner, err)
 	}
 	sig := shaSigner.Sign("test-audit-message")
-	if len(sig) != 64 || strings.ToUpper(sig) != sig || !shaSigner.Verify("test-audit-message", sig) || shaSigner.Verify("tampered", sig) {
+	if len(sig) != 64 || strings.ToUpper(sig) != sig || !verifies(shaSigner, "test-audit-message", sig) || verifies(shaSigner, "tampered", sig) {
 		t.Fatalf("HmacSHA256 sign/verify failed: %q", sig)
 	}
 
@@ -36,7 +36,7 @@ func TestAuditHMACSignerStandardAndGuomi(t *testing.T) {
 		t.Fatalf("sm3 signer init failed: %v %v", sm3Signer, err)
 	}
 	sm3Sig := sm3Signer.Sign("test-audit-message")
-	if len(sm3Sig) != 64 || strings.ToUpper(sm3Sig) != sm3Sig || !sm3Signer.Verify("test-audit-message", sm3Sig) || sm3Sig == sig {
+	if len(sm3Sig) != 64 || strings.ToUpper(sm3Sig) != sm3Sig || !verifies(sm3Signer, "test-audit-message", sm3Sig) || sm3Sig == sig {
 		t.Fatalf("HmacSM3 sign/verify failed: %q", sm3Sig)
 	}
 
@@ -86,13 +86,7 @@ func TestAuditSignerRotationVerifiesOldAndNewRecordsByKeyID(t *testing.T) {
 	eK1.SignKeyID = signerK1.ActiveKeyID()
 
 	// 3. Rotate to k2 while retaining k1 as legacy verification key.
-	spec, err := auditpkg.EncodeAuditKeyringSpec("k2", map[string]string{
-		"k1": "audit-hmac-secret-k1",
-		"k2": "audit-hmac-secret-k2",
-	}, "k1")
-	if err != nil {
-		t.Fatal(err)
-	}
+	spec := `{"active":"k2","legacy":"k1","keys":{"k1":"audit-hmac-secret-k1","k2":"audit-hmac-secret-k2"}}`
 	signerRotated, err := auditpkg.ParseAuditSigner(spec, false, "")
 	if err != nil {
 		t.Fatal(err)
@@ -141,4 +135,8 @@ func TestAuditSignerRotationVerifiesOldAndNewRecordsByKeyID(t *testing.T) {
 	if got := auditpkg.VerifyEntryStatusWithSigner("platform", unsigned, signerRotated); got != auditpkg.VerifyStatusUnsigned {
 		t.Fatalf("unsigned: expected unsigned, got %q", got)
 	}
+}
+
+func verifies(s *auditpkg.AuditSigner, payload, signature string) bool {
+	return s.VerifyWithKeyID(payload, s.Algorithm(), s.ActiveKeyID(), signature)
 }

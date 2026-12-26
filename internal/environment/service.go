@@ -17,7 +17,6 @@ const (
 	LegacyMaintenanceSchema = legacyMaintenanceSchema
 
 	EnvironmentRegistryPrivateTLSSchema = environmentRegistryPrivateTLSSchema
-	DeliveryFileRoot                    = deliveryFileRoot
 )
 
 type (
@@ -56,14 +55,6 @@ func (s *Service) controlDB() *sql.DB {
 		return s.RootDB
 	}
 	return s.DB
-}
-
-func (s *Service) controlQuerier(tx *sql.Tx) IntegrationQuerier {
-	ctrl := s.controlDB()
-	if tx != nil && (ctrl == nil || s.DB == ctrl) {
-		return tx
-	}
-	return ctrl
 }
 
 func (s *Service) withEnvTables(ctx context.Context, tx *sql.Tx, project string, createIfMissing bool, fn func() error) error {

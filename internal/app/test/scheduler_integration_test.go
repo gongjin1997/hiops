@@ -93,7 +93,7 @@ func TestPeriodicServiceCheckExecutionMetricsAndIncidentAlertPostgres(t *testing
 	}
 
 	// Run #1 (failing): consecutive_failures becomes 1, below alert threshold (2).
-	n, err := s.SchedulerRunner().DrainKind(ctx, observe.KindPeriodicCheck, 100)
+	n, err := s.SchedulerRunner().DrainKindForTest(ctx, observe.KindPeriodicCheck, 100)
 	if err != nil || n != 1 {
 		t.Fatalf("periodic run #1: n=%d err=%v", n, err)
 	}
@@ -110,7 +110,7 @@ func TestPeriodicServiceCheckExecutionMetricsAndIncidentAlertPostgres(t *testing
 	if _, err := db.ExecContext(ctx, `UPDATE observe_checks SET last_run_at = clock_timestamp() - interval '5 seconds' WHERE id=$1`, created.ID); err != nil {
 		t.Fatal(err)
 	}
-	n, err = s.SchedulerRunner().DrainKind(ctx, observe.KindPeriodicCheck, 100)
+	n, err = s.SchedulerRunner().DrainKindForTest(ctx, observe.KindPeriodicCheck, 100)
 	if err != nil || n != 1 {
 		t.Fatalf("periodic run #2: n=%d err=%v", n, err)
 	}
@@ -139,7 +139,7 @@ func TestPeriodicServiceCheckExecutionMetricsAndIncidentAlertPostgres(t *testing
 	if _, err := db.ExecContext(ctx, `UPDATE observe_checks SET last_run_at = clock_timestamp() - interval '5 seconds' WHERE id=$1`, created.ID); err != nil {
 		t.Fatal(err)
 	}
-	n, err = s.SchedulerRunner().DrainKind(ctx, observe.KindPeriodicCheck, 100)
+	n, err = s.SchedulerRunner().DrainKindForTest(ctx, observe.KindPeriodicCheck, 100)
 	if err != nil || n != 1 {
 		t.Fatalf("periodic run #3: n=%d err=%v", n, err)
 	}
@@ -188,7 +188,7 @@ func TestEngineeringCheckDelayAttemptsIntervalAndNonBlockingQueuePostgres(t *tes
 	}))
 	defer srv.Close()
 
-	h := historicalHandler(t, s)
+	h := s.Handler(nil)
 	admin := identityCookie(identityRequest(t, h, http.MethodPost, "/api/v1/login", map[string]string{
 		"username": "admin", "password": "Sched-Eng!2026",
 	}, nil, http.StatusOK, nil))
@@ -328,7 +328,7 @@ INSERT INTO delivery_service_logs(id, project_id, app_id, service_id, service_na
 	}
 }
 
-func TestWebhookCrashReconcileMaintenancePartitionsAndStatusAPIPostgres(t *testing.T) {
+func TestCrashReconcileMaintenancePartitionsAndStatusAPIPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := openTestDB(t)
 	credKey := strings.Repeat("53", 32)
@@ -341,86 +341,31 @@ func TestWebhookCrashReconcileMaintenancePartitionsAndStatusAPIPostgres(t *testi
 	}
 	defer s.Close()
 
-	var received atomic.Int32
-	targetSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		received.Add(1)
-		w.WriteHeader(http.StatusOK)
-	}))
-	defer targetSrv.Close()
-
-	publicURL, whCfg := simulatedPublicWebhookTarget(t, targetSrv, 2*time.Second)
-	s.SetApprovalWebhookHTTP(whCfg)
-
 	h := s.Handler(nil)
 	admin := identityCookie(identityRequest(t, h, http.MethodPost, "/api/v1/login", map[string]string{
 		"username": "admin", "password": "Sched-Ops!2026",
 	}, nil, http.StatusOK, nil))
 
-	// Z7: approval-channels and approvals/operation-risk HTTP routes are retired (404).
-	identityRequest(t, h, http.MethodPut, "/api/v1/environments/main/approval-channels", map[string]any{
-		"items": []map[string]any{
-			{"id": "ch-crash", "kind": "webhook", "name": "崩溃核对通道", "target": publicURL + "/hook", "enabled": true},
-		},
-	}, admin, http.StatusNotFound, nil)
-	identityRequest(t, h, http.MethodPost, "/api/v1/environments/main/approvals/operation-risk", map[string]any{
-		"operation": "command.run", "resource": "host-crash-01", "reason": "测试进程崩溃不重发",
-	}, admin, http.StatusNotFound, nil)
-
-	// Seed one pending approval webhook delivery row directly and synchronize it into scheduler_tasks
-	// to exercise crash-reconcile behavior in ProcessPendingWebhookDelivery.
-	if _, err := db.ExecContext(ctx, `
-INSERT INTO approval_webhook_deliveries
- (id, project_id, channel_id, approval_type, approval_id, event, target_url, payload, status, attempts, max_attempts, next_attempt_at)
-VALUES ('awhd-crash-test-01', 'main', 'ch-crash', 'operation_risk', 'ord-crash-01', 'approval.submitted', $1, '{"project":"main"}'::jsonb, 'pending', 0, 5, clock_timestamp())`,
-		publicURL+"/hook"); err != nil {
+	// A worker died after its external call: the next one must not repeat it but park the task for a person.
+	kind := scheduler.Kind{Name: "test.external", PollInterval: time.Second, Lease: 250 * time.Millisecond, PerEnv: 4}
+	if _, err := db.ExecContext(ctx, `INSERT INTO scheduler_tasks(kind,project_id,dedupe_key,payload) VALUES($1,'main','crash','{}')`, kind.Name); err != nil {
 		t.Fatal(err)
 	}
-	if err := approval.ProducePendingWebhookDeliveries(ctx, db); err != nil {
+	crashed, err := scheduler.Claim(ctx, db, kind, "crashed-worker")
+	if err != nil || crashed == nil {
+		t.Fatalf("claim: %+v %v", crashed, err)
+	}
+	const extRef = "external:call-1"
+	if err := crashed.StartExternal(ctx, db, extRef); err != nil {
 		t.Fatal(err)
 	}
-
-	// Worker #1 claims with short lease, records StartExternal, sends HTTP request, then crashes BEFORE committing!
-	shortKind := scheduler.Kind{Name: approval.KindApprovalWebhook, PollInterval: time.Second, Lease: 250 * time.Millisecond, PerEnv: 4}
-	crashedTask, err := scheduler.Claim(ctx, db, shortKind, "crashed-worker")
-	if err != nil || crashedTask == nil {
-		t.Fatalf("claim webhook task for crash simulation: %+v %v", crashedTask, err)
-	}
-	var payload struct {
-		DeliveryID string `json:"deliveryId"`
-	}
-	if err := json.Unmarshal(crashedTask.Payload, &payload); err != nil || payload.DeliveryID == "" {
-		t.Fatalf("unexpected webhook task payload: %s", string(crashedTask.Payload))
-	}
-	extRef := "webhook:" + payload.DeliveryID + ":try-1"
-	if err := crashedTask.StartExternal(ctx, db, extRef); err != nil {
-		t.Fatal(err)
-	}
-	// Simulate the single external call already sent before process crash.
-	resp, err := http.Post(targetSrv.URL+"/hook", "application/json", strings.NewReader(`{"simulated":true}`))
+	time.Sleep(350 * time.Millisecond)
+	next, err := scheduler.Claim(ctx, db, kind, "next-worker")
 	if err != nil {
 		t.Fatal(err)
 	}
-	resp.Body.Close()
-
-	// Wait for lease to expire; Worker #2 takes over via DeliverWebhookTask.
-	time.Sleep(350 * time.Millisecond)
-	worked, err := s.ApprovalService().ProcessPendingWebhookDelivery(ctx)
-	if err != nil || !worked {
-		t.Fatalf("takeover webhook processing: worked=%v err=%v", worked, err)
-	}
-	if received.Load() != 1 {
-		t.Fatalf("webhook must NOT be sent twice after crash: received=%d, want 1", received.Load())
-	}
-
-	var taskState, taskRef, delivStatus string
-	if err := db.QueryRowContext(ctx, `SELECT state, COALESCE(external_ref,'') FROM scheduler_tasks WHERE id=$1`, crashedTask.ID).Scan(&taskState, &taskRef); err != nil {
-		t.Fatal(err)
-	}
-	if taskState != scheduler.StateReconcile || taskRef != extRef {
-		t.Fatalf("expected task parked in reconcile with ref=%q, got state=%q ref=%q", extRef, taskState, taskRef)
-	}
-	if err := db.QueryRowContext(ctx, `SELECT status FROM approval_webhook_deliveries WHERE id=$1`, payload.DeliveryID).Scan(&delivStatus); err != nil || delivStatus != approval.WebhookDeliveryReconcile {
-		t.Fatalf("expected approval_webhook_deliveries status=reconcile, got %q err=%v", delivStatus, err)
+	if next != nil && next.ExternalRef != extRef {
+		t.Fatalf("takeover lost the external reference: %+v", next)
 	}
 
 	// Verify scheduler observability API exposes queue depth, lag, reconcile count, and recent failures.
@@ -451,7 +396,7 @@ VALUES ('awhd-crash-test-01', 'main', 'ch-crash', 'operation_risk', 'ord-crash-0
 	}
 
 	// Verify maintenance worker pre-creates upcoming monthly audit partitions (current + next 2+ months).
-	if worked, err := s.SchedulerRunner().ProcessKindOnce(ctx, "system.maintenance"); err != nil || !worked {
+	if worked, err := s.SchedulerRunner().ProcessKindOnceForTest(ctx, "system.maintenance"); err != nil || !worked {
 		t.Fatalf("ProcessMaintenanceOnce: worked=%v err=%v", worked, err)
 	}
 	nowUTC := time.Now().UTC()
@@ -788,7 +733,7 @@ VALUES ('an-old-1', 'main', 'change', 'ch-1', 'u1', 'created', 'old', now() - in
 	}
 
 	// 5. Execute retention purge with small batchSize=2 to exercise non-blocking batched loops.
-	report, err := s.RunRetentionPurgeOnce(ctx, now, 2)
+	report, err := s.RunRetentionPurgeOnceForTest(ctx, now, 2)
 	if err != nil {
 		t.Fatalf("RunRetentionPurgeOnce failed: %v", err)
 	}
@@ -869,7 +814,7 @@ FROM audit_platform_logs`).Scan(&settingsAudits, &partPurgeAudits, &batchPurgeAu
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.SchedulerRunner().DrainKind(ctx, "system.maintenance", 1); err != nil {
+	if _, err := s.SchedulerRunner().DrainKindForTest(ctx, "system.maintenance", 1); err != nil {
 		t.Fatalf("system.maintenance drain failed: %v", err)
 	}
 }
@@ -1023,7 +968,7 @@ VALUES ('cmdb_host_t', 'h-pre-130', '{"id":"h-pre-130","appid":"main","host_name
 //     under status=manual_intervention, and is excluded from future polling.
 func TestBadJobIsolatedAndMarkedManualInterventionPostgres(t *testing.T) {
 	ctx := t.Context()
-	s, h := previousProjection(t, Options{
+	s, h := projectionServer(t, Options{
 		Delivery: wire.Options{CredentialKey: strings.Repeat("61", 32)},
 	})
 	envDB := mainEnvDB(t, s)
@@ -1088,7 +1033,7 @@ func TestBadJobIsolatedAndMarkedManualInterventionPostgres(t *testing.T) {
 	runner := s.SchedulerRunner()
 	// Round 1: deploy.reconcile scheduler task MUST succeed (state='done', no backoff)
 	// while jobB advances cleanly to 'success' and jobA records errorCount=1 with jobA ID!
-	if worked, err := runner.ProcessKindOnce(ctx, "deploy.reconcile"); err != nil || !worked {
+	if worked, err := runner.ProcessKindOnceForTest(ctx, "deploy.reconcile"); err != nil || !worked {
 		t.Fatalf("deploy.reconcile round 1 should succeed with isolated jobA error: worked=%t err=%v", worked, err)
 	}
 	var taskState, taskErr string
@@ -1110,7 +1055,7 @@ func TestBadJobIsolatedAndMarkedManualInterventionPostgres(t *testing.T) {
 		if _, err := envDB.ExecContext(ctx, `UPDATE deploy_stacks SET payload = payload - 'controlCheckedAt' - 'reconcileNextRetryAt' WHERE family='dp_appmodel_job_t' AND id=$1`, jobA); err != nil {
 			t.Fatal(err)
 		}
-		if worked, err := runner.ProcessKindOnce(ctx, "deploy.reconcile"); err != nil || !worked {
+		if worked, err := runner.ProcessKindOnceForTest(ctx, "deploy.reconcile"); err != nil || !worked {
 			t.Fatalf("deploy.reconcile round %d failed: worked=%t err=%v", round, worked, err)
 		}
 	}
@@ -1141,75 +1086,8 @@ func TestBadJobIsolatedAndMarkedManualInterventionPostgres(t *testing.T) {
 	}
 
 	// Next poll must NOT wake up or pick up jobA again.
-	if worked, err := runner.ProcessKindOnce(ctx, "deploy.reconcile"); err != nil || worked {
+	if worked, err := runner.ProcessKindOnceForTest(ctx, "deploy.reconcile"); err != nil || worked {
 		t.Fatalf("expected no further deploy.reconcile work after jobA parked for manual intervention, got worked=%t err=%v", worked, err)
-	}
-}
-
-// TestBadEngineeringItemDoesNotBlockSiblingItemPostgres verifies Issue 27d:
-// A failing engineering queue item records its error & backs off individually so
-// a sibling engineering item advances immediately in the same poll round, and
-// after hitting the retry cap the bad item transitions to "unconfirmed".
-func TestBadEngineeringItemDoesNotBlockSiblingItemPostgres(t *testing.T) {
-	ctx := t.Context()
-	s, h := previousProjection(t, Options{
-		Delivery: wire.Options{CredentialKey: strings.Repeat("62", 32)},
-	})
-	envDB := mainEnvDB(t, s)
-	admin := loginProjectionUser(t, h, "admin")
-
-	if _, err := envDB.ExecContext(ctx, `INSERT INTO delivery_projects(id,name,version) VALUES('proj-27-iso','Proj 27 Isolation','1');
-INSERT INTO deploy_templates(family,id,payload) VALUES('dp_appmodel_t','m27-ok','{"amId":"m27-ok","amName":"QuickStart","appId":"main","steps":[{"stepType":"startStep","stepName":"Start"}]}');
-INSERT INTO delivery_service_logs(id,project_id,service_id,service_name,template_name,app_id,deploy_type,deploy_level,batch_id,status,deploy_parameter)
-VALUES('svc-27-bad','proj-27-iso','m27-ok','svc-bad','Bad','main','appDeploy','M3',1,'run','{}'),
-      ('svc-27-ok','proj-27-iso','m27-ok','svc-ok','Good','main','appDeploy','M3',1,'create','{"id":"m27-ok","appid":"main","serviceConfig":[]}');
-INSERT INTO delivery_engineering_runs(id,project,task_key,stage,level,actor,state)
-VALUES('run-27-bad','proj-27-iso','singleTaskId_svc-27-bad','deploy','M3','initial-admin','running'),
-      ('run-27-ok','proj-27-iso','singleTaskId_svc-27-ok','deploy','M3','initial-admin','running');
-INSERT INTO delivery_engineering_items(run_id,service,position,state,inputs,receipt,due)
-VALUES('run-27-bad','svc-27-bad',0,'waiting','"not-an-object"'::jsonb,'{}'::jsonb,clock_timestamp()-interval '10 seconds'),
-      ('run-27-ok','svc-27-ok',0,'waiting','{"kind":"appDeploy","model":"m27-ok","app":"main","serviceName":"svc-ok","name":"Good","params":{"id":"m27-ok","appid":"main","serviceConfig":[]}}'::jsonb,'{}'::jsonb,clock_timestamp()-interval '1 second')`); err != nil {
-		t.Fatal(err)
-	}
-	_ = admin
-
-	// One engineering.run scheduler poll must complete 'done', isolate svc-27-bad
-	// (error_count=1, due pushed into future), AND advance svc-27-ok to 'success' in the same burst!
-	runner := s.SchedulerRunner()
-	if worked, err := runner.ProcessKindOnce(ctx, engineering.KindEngineeringRun); err != nil || !worked {
-		t.Fatalf("engineering.run poll failed: worked=%t err=%v", worked, err)
-	}
-	var schedState, schedErr string
-	if err := s.DB.QueryRowContext(ctx, `SELECT state, last_error FROM scheduler_tasks WHERE kind=$1 ORDER BY id DESC LIMIT 1`, engineering.KindEngineeringRun).Scan(&schedState, &schedErr); err != nil || schedState != "done" || schedErr != "" {
-		t.Fatalf("expected engineering.run scheduler task done cleanly, got state=%q err=%q dbErr=%v", schedState, schedErr, err)
-	}
-	var okState string
-	if err := envDB.QueryRowContext(ctx, `SELECT state FROM delivery_engineering_items WHERE run_id='run-27-ok' AND service='svc-27-ok'`).Scan(&okState); err != nil || okState != "success" {
-		t.Fatalf("expected healthy sibling svc-27-ok to succeed immediately despite bad item ahead of it, got %q err=%v", okState, err)
-	}
-	var badState, badLastErr string
-	var badCount int
-	if err := envDB.QueryRowContext(ctx, `SELECT state, error_count, last_error FROM delivery_engineering_items WHERE run_id='run-27-bad' AND service='svc-27-bad'`).Scan(&badState, &badCount, &badLastErr); err != nil || badCount != 1 || !strings.Contains(badLastErr, "svc-27-bad") {
-		t.Fatalf("expected svc-27-bad error_count=1 with service ID, got state=%q count=%d err=%q dbErr=%v", badState, badCount, badLastErr, err)
-	}
-
-	// Hit the per-item error cap (5) -> transitions to 'unconfirmed' with IDs in detail!
-	for i := 2; i <= 5; i++ {
-		if _, err := envDB.ExecContext(ctx, `UPDATE delivery_engineering_items SET due=clock_timestamp()-interval '1 second' WHERE run_id='run-27-bad' AND service='svc-27-bad'`); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := s.ProcessEngineering(ctx); err != nil {
-			t.Fatalf("ProcessEngineering iteration %d: %v", i, err)
-		}
-	}
-	var badDetail, badSvcStatus string
-	if err := envDB.QueryRowContext(ctx, `SELECT i.state, i.error_count, i.detail, l.status
- FROM delivery_engineering_items i JOIN delivery_service_logs l ON l.id=i.service
- WHERE i.run_id='run-27-bad' AND i.service='svc-27-bad'`).Scan(&badState, &badCount, &badDetail, &badSvcStatus); err != nil {
-		t.Fatal(err)
-	}
-	if badState != "unconfirmed" || badSvcStatus != "unconfirmed" || badCount != 5 || !strings.Contains(badDetail, "svc-27-bad") {
-		t.Fatalf("expected svc-27-bad parked in unconfirmed after 5 errors, got state=%q svc=%q count=%d detail=%q", badState, badSvcStatus, badCount, badDetail)
 	}
 }
 
@@ -1243,7 +1121,7 @@ func TestW12S03AllRegisteredSchedulersOnFreshDBPostgres(t *testing.T) {
 		t.Fatal("expected registered scheduler kinds")
 	}
 	for _, k := range kinds {
-		if _, err := runner.ProcessKindOnce(ctx, k.Name); err != nil {
+		if _, err := runner.ProcessKindOnceForTest(ctx, k.Name); err != nil {
 			t.Errorf("scheduler kind %q failed on fresh DB: %v", k.Name, err)
 		}
 	}

@@ -92,40 +92,6 @@ func TestPaginationAndCursorParsing(t *testing.T) {
 	}
 }
 
-func TestRateLimiterTokenBucket(t *testing.T) {
-	t.Parallel()
-
-	now := time.Date(2026, 12, 11, 10, 0, 0, 0, time.UTC)
-	rl := httpx.NewRateLimiter(1, 2).WithClock(func() time.Time { return now })
-	handler := rl.Middleware(func(r *http.Request) string { return "actor-1" }, func(w http.ResponseWriter, r *http.Request) {
-		httpx.WriteJSON(w, http.StatusOK, map[string]bool{"ok": true})
-	})
-
-	for i := 0; i < 2; i++ {
-		rec := httptest.NewRecorder()
-		handler(rec, httptest.NewRequest("GET", "/api/v1/test", nil))
-		if rec.Code != http.StatusOK {
-			t.Fatalf("burst request %d expected 200, got %d", i+1, rec.Code)
-		}
-	}
-	rec3 := httptest.NewRecorder()
-	handler(rec3, httptest.NewRequest("GET", "/api/v1/test", nil))
-	if rec3.Code != http.StatusTooManyRequests || rec3.Header().Get("Retry-After") == "" {
-		t.Fatalf("expected 429 with Retry-After, got %d %s", rec3.Code, rec3.Body.String())
-	}
-	var env httpx.ErrorEnvelope
-	if err := json.Unmarshal(rec3.Body.Bytes(), &env); err != nil || env.Error.Code != httpx.ErrCodeRateLimited {
-		t.Fatalf("expected RATE_LIMITED error code, got %+v", env)
-	}
-
-	now = now.Add(2 * time.Second)
-	rec4 := httptest.NewRecorder()
-	handler(rec4, httptest.NewRequest("GET", "/api/v1/test", nil))
-	if rec4.Code != http.StatusOK {
-		t.Fatalf("expected refilled request 200, got %d", rec4.Code)
-	}
-}
-
 func TestSSEWriterAndLastEventID(t *testing.T) {
 	t.Parallel()
 

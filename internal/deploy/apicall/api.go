@@ -9,11 +9,12 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/lib/pq"
 	"hiops/internal/httpx"
 	"hiops/internal/iam/perm"
 	"hiops/internal/openapi"
 	"hiops/internal/outbound"
+
+	"github.com/lib/pq"
 )
 
 func init() {

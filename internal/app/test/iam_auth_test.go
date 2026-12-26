@@ -38,6 +38,7 @@ import (
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
 	iammenu "hiops/internal/iam/menu"
+	"hiops/internal/iam/password"
 	"hiops/internal/iam/perm"
 	"hiops/internal/keyring"
 	"hiops/internal/openapi"
@@ -103,7 +104,7 @@ func TestAuthArgon2idRehashAndPasswordPolicy(t *testing.T) {
 	identityRequest(t, h, "POST", "/api/v1/accounts", map[string]any{
 		"username": "first-user", "name": "首次改密用户",
 	}, adminCookie, 201, &firstUser)
-	if !iam.ValidPasswordPolicy(firstUser.TemporaryPassword) {
+	if !password.ValidPolicy(firstUser.TemporaryPassword) {
 		t.Fatalf("temporary password does not satisfy the password policy: %d chars", len(firstUser.TemporaryPassword))
 	}
 	if left := time.Until(firstUser.ExpiresAt); left < 23*time.Hour || left > 25*time.Hour {
@@ -1563,7 +1564,7 @@ func TestNativeAccountLifecycle(t *testing.T) {
 	read(do("POST", httpx.APIV1Prefix+"/accounts", map[string]any{"name": "部署人员", "username": "deployer"}, admin), 201, &first)
 	path := httpx.APIV1Prefix + "/accounts/" + first.Account.ID
 	read(do("POST", path+"/credential", nil, admin), 200, &next)
-	if next.TemporaryPassword == "" || next.TemporaryPassword == first.TemporaryPassword || !iam.ValidPasswordPolicy(next.TemporaryPassword) {
+	if next.TemporaryPassword == "" || next.TemporaryPassword == first.TemporaryPassword || !password.ValidPolicy(next.TemporaryPassword) {
 		t.Fatal("new credential")
 	}
 	// Activation codes are gone (P5-20 item 2): nothing is kept besides the password hash.
@@ -1863,7 +1864,7 @@ func TestServiceAccountsAndConfigReadKeyMigration(t *testing.T) {
 	}, 404, nil)
 	doAdmin("DELETE", "/api/v1/system/service-accounts/sa-retired/tokens/tok-retired", nil, 404, nil)
 
-	// 2. Migrate legacy "配置读取密钥" (legacy_config_client) cleanly clears legacy table.
+	// 2. Personal tokens read configuration files.
 	sealedFile, err := keyring.SealCredential(credKey, "config/cfg-file-1", "db.host=10.0.0.10\ndb.port=5432\n")
 	if err != nil {
 		t.Fatal(err)

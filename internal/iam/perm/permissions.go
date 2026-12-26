@@ -1,7 +1,6 @@
 package perm
 
 import (
-	"slices"
 	"strings"
 )
 
@@ -131,12 +130,10 @@ const (
 	// Scope types
 	ScopePlatform    = "platform"
 	ScopeEnvironment = "environment"
-	ScopeApplication = "application"
-	ScopeResource    = "resource"
 
 	// Subject types
-	SubjectUser           = "user"
-	SubjectGroup          = "group"
+	SubjectUser = "user"
+
 	SubjectServiceAccount = "service_account"
 )
 
@@ -248,12 +245,6 @@ func ValidPermission(code string) bool {
 	return ok
 }
 
-// LookupPermission returns the permission definition by code.
-func LookupPermission(code string) (PermissionDefinition, bool) {
-	p, ok := permissionIndex[code]
-	return p, ok
-}
-
 // BuiltinRoles returns the 6 immutable built-in roles defined in 方案 7.3.
 func BuiltinRoles() []BuiltinRoleDefinition {
 	platformAll := make([]string, 0, 12)
@@ -343,25 +334,6 @@ func BuiltinRoles() []BuiltinRoleDefinition {
 			Permissions: envAuditor,
 		},
 	}
-}
-
-// BuiltinRoleByCode returns a built-in role definition by its code.
-func BuiltinRoleByCode(code string) (BuiltinRoleDefinition, bool) {
-	for _, r := range BuiltinRoles() {
-		if r.Code == code {
-			return r, true
-		}
-	}
-	return BuiltinRoleDefinition{}, false
-}
-
-// RoleCodeHasPermission checks statically whether a built-in role code grants perm.
-func RoleCodeHasPermission(roleCode, perm string) bool {
-	def, ok := BuiltinRoleByCode(roleCode)
-	if !ok {
-		return false
-	}
-	return slices.Contains(def.Permissions, perm)
 }
 
 // LegacyMemberRoleToBuiltin maps legacy memberships.role values to built-in IAM role codes.

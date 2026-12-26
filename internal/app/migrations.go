@@ -16,7 +16,6 @@ import (
 	"hiops/internal/delivery/artifact"
 	"hiops/internal/delivery/engineering"
 	"hiops/internal/delivery/k8s"
-	"hiops/internal/delivery/kitting"
 	"hiops/internal/delivery/parameter"
 	"hiops/internal/delivery/preparation"
 	"hiops/internal/delivery/site"
@@ -150,7 +149,7 @@ func SchemaMigrations() []store.Migration {
 		{Version: 52, Name: "环境文件收发与分片回执", DDL: software.TransferSchema, PerEnvironment: true},
 		{Version: 53, Name: "环境业务权限集、接口规则与成员绑定", DDL: iam.AccessPoliciesSchema(), PerEnvironment: false},
 		{Version: 54, Name: "工程版本和制品明细", DDL: artifact.PackageSchema, PerEnvironment: true},
-		{Version: 55, Name: "制品检查与传送回执队列", DDL: kitting.PackageWorkSchema, PerEnvironment: true},
+		{Version: 55, Name: "制品检查与传送回执队列", DDL: artifact.PackageWorkSchema, PerEnvironment: true},
 		{Version: 56, Name: "交付工程服务参数文件导入", DDL: parameter.ParameterImportSchema, PerEnvironment: true},
 		{Version: 57, Name: "环境执行主节点连接登记", DDL: saltschema.MasterConfig, PerEnvironment: true},
 		{Version: 58, Name: "Go 平台发行与就绪记录", DDL: upgrade.InstallationSchema, PerEnvironment: false},
@@ -160,7 +159,7 @@ func SchemaMigrations() []store.Migration {
 		{Version: 63, Name: "环境高风险操作审批及一次性凭据", DDL: approval.Schema, PerEnvironment: false},
 		{Version: 64, Name: "平台发行候选、升级审批及安装回执", DDL: upgrade.PlatformUpgradeSchema, PerEnvironment: false},
 		{Version: 65, Name: "基础运维的文件快照及逐节点作业回执", DDL: ops.BasicNodeOperationsSchema(), PerEnvironment: true},
-		{Version: 66, Name: "制品解包和镜像任务状态", DDL: kitting.KittingWorkSchema, PerEnvironment: true},
+		{Version: 66, Name: "制品解包和镜像任务状态", DDL: artifact.KittingWorkSchema, PerEnvironment: true},
 		{Version: 67, Name: "工程第八阶段模板导入与校验队列", DDL: engineering.EngineeringTemplateQueueSchema, PerEnvironment: true},
 		{Version: 68, Name: "登记节点间的连通性测试和回执", DDL: peerprobe.NodePeerProbeSchema, PerEnvironment: false},
 		{Version: 69, Name: "节点程序候选、安装请求和启动回执", DDL: enroll.NodeAgentInstallSchema, PerEnvironment: false},

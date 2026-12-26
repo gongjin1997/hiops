@@ -14,10 +14,8 @@ package scheduler
 const PlatformEnv = "_platform"
 
 const (
-	StateQueued    = "queued"
-	StateRunning   = "running"
-	StateDone      = "done"
-	StateFailed    = "failed"
+	StateDone = "done"
+
 	StateReconcile = "reconcile"
 )
 

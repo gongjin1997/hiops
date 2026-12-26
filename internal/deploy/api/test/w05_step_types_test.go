@@ -21,6 +21,7 @@ import (
 	"hiops/internal/execution"
 	"hiops/internal/httpx"
 	"hiops/internal/ops"
+	"hiops/internal/testkit"
 	"hiops/internal/testkit/sampleproduct"
 )
 
@@ -518,7 +519,7 @@ spec:
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := contract.SaveTemplateAttachment(ctx, txS, bareAppID, "bare-att.conf", "bare-att.conf", []byte("SAMPLE=NO\n"), "w05"); err != nil {
+	if err := testkit.SeedTemplateAttachment(ctx, txS, bareAppID, "bare-att.conf", "bare-att.conf", []byte("SAMPLE=NO\n"), "w05"); err != nil {
 		txS.Rollback()
 		t.Fatal(err)
 	}
@@ -696,7 +697,7 @@ spec:
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := contract.SaveTemplateAttachment(ctx, txA, appID, "w05-guard.conf", "w05-guard.conf", []byte("GUARD=1\n"), "w05"); err != nil {
+	if err := testkit.SeedTemplateAttachment(ctx, txA, appID, "w05-guard.conf", "w05-guard.conf", []byte("GUARD=1\n"), "w05"); err != nil {
 		txA.Rollback()
 		t.Fatal(err)
 	}

@@ -23,9 +23,9 @@ import (
 
 	"hiops/internal/httpx"
 
-	"hiops/internal/delivery/kitting/oci"
 	"hiops/internal/delivery/wire"
 	"hiops/internal/environment/filestore"
+	"hiops/internal/environment/ociregistry"
 	"hiops/internal/iam/perm"
 	"hiops/internal/keyring"
 	"hiops/internal/objectstore"
@@ -1007,18 +1007,18 @@ func validateOCIRegistryIntegration(
 		return nil, nil, newEnvValidationError("config", "镜像仓库配置格式无效")
 	}
 	cfg.CACertPEM = strings.TrimSpace(cfg.CACertPEM)
-	if err := oci.ValidateRegistryCACert(cfg.CACertPEM); err != nil {
+	if err := ociregistry.ValidateRegistryCACert(cfg.CACertPEM); err != nil {
 		return nil, nil, newEnvValidationError("config.caCertPem", safeRegistryCACertError(cfg.CACertPEM))
 	}
 	if cfg.Mode == "" {
 		cfg.Mode = "anonymous"
 	}
 	if enabled || strings.TrimSpace(cfg.URL) != "" {
-		target, err := oci.NormalizeRegistryTargetWithOptions(cfg.URL, cfg.Namespace, cfg.AllowInsecureHTTP)
+		target, err := ociregistry.NormalizeRegistryTargetWithOptions(cfg.URL, cfg.Namespace, cfg.AllowInsecureHTTP)
 		if err != nil {
 			return nil, nil, newEnvValidationError("config.url", safeRegistryTargetError(cfg.URL, cfg.Namespace, cfg.AllowInsecureHTTP))
 		}
-		realm, err := oci.NormalizeRegistryRealmWithOptions(cfg.TokenRealm, cfg.AllowInsecureHTTP)
+		realm, err := ociregistry.NormalizeRegistryRealmWithOptions(cfg.TokenRealm, cfg.AllowInsecureHTTP)
 		if err != nil {
 			return nil, nil, newEnvValidationError("config.tokenRealm", "镜像仓库固定令牌地址无效")
 		}
@@ -1227,7 +1227,7 @@ func (s *Service) runIntegrationProbe(ctx context.Context, row integrationRow) e
 				return newIntegrationProbeError("无法解密镜像仓库凭据")
 			}
 		}
-		return classifyOCIRegistryProbeError(oci.ProbeRegistry(ctx, cfg.URL, creds, cfg.CACertPEM, cfg.AllowInsecureHTTP))
+		return classifyOCIRegistryProbeError(ociregistry.ProbeRegistry(ctx, cfg.URL, creds, cfg.CACertPEM, cfg.AllowInsecureHTTP))
 	case IntegrationKindDeliveryStorage:
 		var cfg deliveryStorageIntegrationConfig
 		if err := json.Unmarshal(row.configRaw, &cfg); err != nil {

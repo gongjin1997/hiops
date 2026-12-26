@@ -40,7 +40,6 @@ type Service struct {
 
 	ProjectAuth        func(w http.ResponseWriter, r *http.Request, minRole string) (httpx.Actor, bool)
 	AdvanceCfg         AdvanceConfig
-	Metrics            *KernelMetrics
 	OnTargetTerminal   func(ctx context.Context, tx *sql.Tx, run Run, step Step, target Target) error
 	OnRunTerminal      func(ctx context.Context, tx *sql.Tx, run Run) error
 	inflightDispatches sync.Map
@@ -59,7 +58,6 @@ func NewService(opts Options) *Service {
 		Routes:           opts.Routes,
 		ProjectAuth:      opts.ProjectAuth,
 		AdvanceCfg:       opts.Advance.Normalized(),
-		Metrics:          &KernelMetrics{},
 		OnTargetTerminal: opts.OnTargetTerminal,
 		OnRunTerminal:    opts.OnRunTerminal,
 	}
@@ -443,9 +441,6 @@ func (s *Service) AdvanceWithBurst(ctx context.Context, envID string) (int, erro
 		if err != nil {
 			return total, err
 		}
-		if n > 0 {
-			s.Metrics.burstRoundsTotal.Add(1)
-		}
 		if n < cfg.BatchSize {
 			break
 		}
@@ -492,11 +487,6 @@ func (s *Service) AdvanceBatch(ctx context.Context, envID string, cfg AdvanceCon
 	}
 	if len(claimed) == 0 {
 		return 0, nil
-	}
-
-	now := time.Now()
-	for _, cr := range claimed {
-		s.Metrics.RecordWait(now.Sub(cr.due))
 	}
 
 	workers := cfg.Concurrency
@@ -933,7 +923,6 @@ func (s *Service) AdvanceRun(ctx context.Context, runID string) (bool, error) {
 
 	var dOutcomes []dispatchOutcome
 	for _, w := range dispatches {
-		s.Metrics.stepsDispatched.Add(1)
 		res, err := w.exec.Dispatch(ctx, DispatchRequest{
 			EnvID:          w.envID,
 			RunID:          runID,
@@ -972,9 +961,6 @@ func (s *Service) AdvanceRun(ctx context.Context, runID string) (bool, error) {
 	}
 
 	if len(dOutcomes) == 0 && len(qOutcomes) == 0 {
-		if stateChanged {
-			s.Metrics.runsAdvanced.Add(1)
-		}
 		return stateChanged, nil
 	}
 
@@ -1306,7 +1292,6 @@ func (s *Service) AdvanceRun(ctx context.Context, runID string) (bool, error) {
 	for _, lc := range lateCancels {
 		_ = lc.exec.Cancel(ctx, lc.req)
 	}
-	s.Metrics.runsAdvanced.Add(1)
 	return true, nil
 }
 
@@ -1343,7 +1328,6 @@ func (s *Service) recordRunInternalErrorTx(ctx context.Context, tx *sql.Tx, run 
 		msg = msg[:997] + "..."
 	}
 	if newCount >= maxErr {
-		s.Metrics.errorsIsolated.Add(1)
 		reason := fmt.Sprintf("连续内部异常 %d 次，已隔离转需人工处理：%s", newCount, msg)
 		if _, err := tx.ExecContext(ctx, `UPDATE exec_runs
  SET status=$2, error_count=$3, error_message=$4, manual_reason=$5, due=$6, updated_at=$7

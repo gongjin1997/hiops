@@ -427,21 +427,7 @@ func TestConfigCenterCandidatesOver200PaginationAndSearchPostgres(t *testing.T) 
 		t.Fatalf("labelId=lbl-001 returned %d items, want %d", len(seenLbl1), len(wantLbl1IDs))
 	}
 
-	// 4. Verify returned candidate (id->pid, labelId->confId) is directly accepted by UpdateDeploymentConfigs.
-	sample := seenItems["itm-003"]
-	tx, err := db.BeginTx(t.Context(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer tx.Rollback()
-	if err := UpdateDeploymentConfigs(t.Context(), tx, Options{}, appID, "tester", sample.LabelID, []map[string]any{
-		{"pid": sample.ID, "confId": sample.LabelID, "key": sample.Key, "name": sample.Name, "type": sample.Type, "value": "verified-update"},
-	}); err != nil {
-		t.Fatalf("UpdateDeploymentConfigs rejected candidate (%s, %s): %v", sample.ID, sample.LabelID, err)
-	}
-	_ = tx.Rollback()
-
-	// 5. Literal q search (case-insensitive, %/_ literal, whitespace-normalized cursor, value never searchable).
+	// 4. Literal q search (case-insensitive, %/_ literal, whitespace-normalized cursor, value never searchable).
 	var qLbl configcenter.ConfigLabelCandidateListResponse
 	doCandidateGET(t, h, labelCandidatesURL(h.EnvID)+"?q="+url.QueryEscape("100%_"), http.StatusOK, &qLbl)
 	if len(qLbl.Items) != 1 || qLbl.Items[0].ID != "lbl-pct" {

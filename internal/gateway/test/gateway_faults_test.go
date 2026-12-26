@@ -13,9 +13,11 @@ import (
 	"testing"
 	"unicode"
 
-	"github.com/lib/pq"
 	"hiops/internal/gateway"
 	"hiops/internal/httpx"
+	"hiops/internal/testkit"
+
+	"github.com/lib/pq"
 )
 
 // Use only process-local handlers and a fake RoundTripper. These tests do
@@ -36,8 +38,8 @@ func (f *gatewayFixture) RoundTrip(*http.Request) (*http.Response, error) {
 
 func newGatewayFixture(t *testing.T) *gatewayFixture {
 	t.Helper()
-	f := &gatewayFixture{db: runtimeTestDB(t), mux: http.NewServeMux()}
-	if _, err := f.db.Exec(`CREATE TABLE env_environments(id text PRIMARY KEY);
+	f := &gatewayFixture{db: testkit.Postgres(t), mux: http.NewServeMux()}
+	if _, err := f.db.Exec(gateway.Schema + gateway.ManageSchema + gateway.DispatchSchema + gateway.RequestInfoSchema + gateway.UnifiedGatewayEnvSchema + `CREATE TABLE env_environments(id text PRIMARY KEY);
  CREATE TABLE iam_users(id text PRIMARY KEY,is_admin boolean,account_status text);
  CREATE TABLE iam_memberships(project_id text,user_id text,role text);
  INSERT INTO env_environments VALUES ('main');
@@ -46,7 +48,9 @@ func newGatewayFixture(t *testing.T) *gatewayFixture {
 	}
 	svc := gateway.NativeService{
 		DB: f.db, Client: &http.Client{Transport: f},
-		Upstreams: map[string]*url.URL{"demo68": {Scheme: "https", Host: "fixture.invalid"}},
+		DefaultUpstreams: func(context.Context, string) map[string]*url.URL {
+			return map[string]*url.URL{"demo68": {Scheme: "https", Host: "fixture.invalid"}}
+		},
 		ProjectAuth: func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool) {
 			return httpx.Actor{ID: "admin", IsAdmin: true}, true
 		},

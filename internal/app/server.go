@@ -14,7 +14,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"hiops/internal/approval"
 	auditpkg "hiops/internal/audit"
 	"hiops/internal/cmdb"
 	"hiops/internal/cmdb/catalog"
@@ -26,7 +25,6 @@ import (
 	"hiops/internal/delivery/artifact"
 	"hiops/internal/delivery/engineering"
 	"hiops/internal/delivery/k8s"
-	"hiops/internal/delivery/kitting"
 	"hiops/internal/delivery/parameter"
 	"hiops/internal/delivery/site"
 	"hiops/internal/delivery/version"
@@ -35,12 +33,9 @@ import (
 	deployapi "hiops/internal/deploy/api"
 	"hiops/internal/deploy/apicall"
 	"hiops/internal/deploy/contract"
-	"hiops/internal/deploy/install"
 	"hiops/internal/deploy/model"
-	"hiops/internal/deploy/modelfile"
 	depstack "hiops/internal/deploy/stack"
 	"hiops/internal/deploy/stackops"
-	"hiops/internal/deploy/transport"
 	"hiops/internal/environment"
 	"hiops/internal/execution"
 	"hiops/internal/flow"
@@ -74,24 +69,17 @@ type Options struct {
 	Upgrade                   upgrade.Source
 	EnvironmentDSN            string
 	Software                  software.Options
-	SoftwareRepository        *objectstore.Repository
 	Delivery                  wire.Options
 	ConfigCenter              configcenter.Options
 	ConfigEnvironmentWorkKeys map[string]string
 	SM4WorkKey                []byte
 	EncryptUseSM4             bool
 	AuditSigner               *auditpkg.AuditSigner
-	IACFileRules              contract.IACFileRegistry
-	IACScriptRules            contract.IACScriptRegistry
-	StackStatusRules          []stackops.StackStatusRegistration
-	AppDeploy                 *contract.Provider
 	LegacyProject             string
 	LegacyAppID               string
-	Upstreams                 string
 	AdminPassword             string
 	SecureCookie              bool
 	StrictCSRF                bool
-	ApprovalWebhookHTTP       *approval.WebhookHTTPConfig
 	GatewayUpstreamTLS        *tls.Config
 }
 
@@ -103,7 +91,6 @@ type Server struct {
 	scopes                 map[string]*legacyEnvironment
 	openingScopes          map[string]*environmentOpen
 	environmentConnections store.EnvironmentConnections
-	upstreams              map[string]*url.URL
 	DB                     *sql.DB
 	options                Options
 	iamSvc                 *iam.Service
@@ -115,21 +102,20 @@ type Server struct {
 	routes                 *httpx.RouteRegistry
 	handlerOnce            sync.Once
 	handler                http.Handler
-	approvalWebhookHTTP    *approval.WebhookHTTPConfig
 	stageArtifactDownloads atomic.Int64
 }
 
-// StageArtifactDownloadCount returns the total number of product-version stage artifact
+// StageArtifactDownloadsForTest returns the total number of product-version stage artifact
 // downloads served to hiops-agent nodes (used for B02 idempotent retry verification).
-func (s *Server) StageArtifactDownloadCount() int64 {
+func (s *Server) StageArtifactDownloadsForTest() int64 {
 	if s == nil {
 		return 0
 	}
 	return s.platformServer().stageArtifactDownloads.Load()
 }
 
-// ResetStageArtifactDownloadCount resets the stage artifact download counter.
-func (s *Server) ResetStageArtifactDownloadCount() {
+// ResetStageArtifactDownloadsForTest resets the stage artifact download counter.
+func (s *Server) ResetStageArtifactDownloadsForTest() {
 	if s == nil {
 		return
 	}
@@ -192,16 +178,7 @@ func New(ctx context.Context, db *sql.DB, options Options) (*Server, error) {
 	if options.Software.DeleteObject == nil {
 		credKey := options.Delivery.CredentialKey
 		envID := installed
-		staticRepo := options.SoftwareRepository
 		options.Software.DeleteObject = func(c context.Context, app, key string) error {
-			if staticRepo != nil {
-				repo := *staticRepo
-				repo.ManualUploadFunc = func(cc context.Context) bool {
-					enabled, _ := environment.ReadManualUploadEnabled(cc, db)
-					return enabled
-				}
-				return repo.DeleteObject(c, app, key)
-			}
 			repo, ok := environment.ResolveSoftwareRepository(c, db, credKey, envID)
 			if !ok {
 				return nil
@@ -213,7 +190,7 @@ func New(ctx context.Context, db *sql.DB, options Options) (*Server, error) {
 			return repo.DeleteObject(c, app, key)
 		}
 	}
-	s := &Server{DB: db, options: options, approvalWebhookHTTP: options.ApprovalWebhookHTTP}
+	s := &Server{DB: db, options: options}
 	iamSvc, err := iam.NewService(db, options.SecureCookie, s.LegacyProject)
 	if err != nil {
 		return nil, err
@@ -225,26 +202,12 @@ func New(ctx context.Context, db *sql.DB, options Options) (*Server, error) {
 	}
 	s.iamSvc = iamSvc
 	s.bindDeliveryLibrary()
-	s.upstreams, err = gateway.ParseUpstreams(options.Upstreams)
-	if err != nil {
-		return nil, err
-	}
 	startupPlatformEndpoints := map[string][]string{}
 	if ep := strings.TrimSpace(options.Delivery.Storage.Endpoint); ep != "" {
 		startupPlatformEndpoints["object_store"] = append(startupPlatformEndpoints["object_store"], ep)
 	}
-	if options.SoftwareRepository != nil {
-		if ep := strings.TrimSpace(options.SoftwareRepository.Store.Endpoint); ep != "" {
-			startupPlatformEndpoints["object_store"] = append(startupPlatformEndpoints["object_store"], ep)
-		}
-	}
 	if ep := strings.TrimSpace(options.Delivery.KittingRegistryURL); ep != "" {
 		startupPlatformEndpoints["oci_registry"] = append(startupPlatformEndpoints["oci_registry"], ep)
-	}
-	for _, u := range s.upstreams {
-		if u != nil {
-			startupPlatformEndpoints["gateway_upstream"] = append(startupPlatformEndpoints["gateway_upstream"], u.String())
-		}
 	}
 	outbound.SetPlatformRegisteredProvider(func(c context.Context, purpose string) []string {
 		return environment.PlatformRegisteredEndpoints(c, db, purpose, startupPlatformEndpoints)
@@ -389,7 +352,6 @@ func (s *Server) NodeService() *node.Service {
 	if root != s {
 		rootNode = root.NodeService()
 	}
-	tr := s.DeployTransport()
 	return &node.Service{
 		DB:      s.DB,
 		RootDB:  root.DB,
@@ -408,9 +370,7 @@ func (s *Server) NodeService() *node.Service {
 			}
 			return scoped.db, nil
 		},
-		RecordLegacyAudit:        s.recordLegacyAudit,
-		IsIACInstallProvision:    transport.IsIACInstallProvision,
-		AuthorizeIACInstallClaim: tr.AuthorizeIACInstallClaim,
+		RecordLegacyAudit: s.recordLegacyAudit,
 	}
 }
 
@@ -420,7 +380,6 @@ func (s *Server) OpsService() *ops.Service {
 	if credKey == "" {
 		credKey = s.options.Delivery.CredentialKey
 	}
-	tr := s.DeployTransport()
 	return &ops.Service{
 		DB:            s.DB,
 		RootDB:        root.DB,
@@ -437,17 +396,7 @@ func (s *Server) OpsService() *ops.Service {
 			}
 			return scoped.db, scoped.server.LegacyAppID(), nil
 		},
-		AuthorizeIACComponent: tr.AuthorizeIACComponent,
-		AllowModelFileHandoff: tr.AllowModelFileHandoff,
-		AllowStackStatus:      s.StackOpsService().AllowStackStatus,
-		SendModelFile:         tr.SendModelFile,
-		SendStageArtifact:     root.sendKernelStageArtifact,
-		ModelFileCredentialKey: func(project string) string {
-			if project == s.LegacyProject() {
-				return s.options.Delivery.CredentialKey
-			}
-			return s.environmentOptions(project).Delivery.CredentialKey
-		},
+		SendStageArtifact: root.sendKernelStageArtifact,
 	}
 }
 
@@ -557,7 +506,6 @@ func (s *Server) IAMService() *iam.Service {
 func (s *Server) EngineeringService() *engineering.Service {
 	root := s.platformServer()
 	iamSvc := s.IAMService()
-	tr := s.DeployTransport()
 	return &engineering.Service{
 		DB:     s.DB,
 		RootDB: root.DB,
@@ -573,11 +521,9 @@ func (s *Server) EngineeringService() *engineering.Service {
 				return environment.ResolveDeliveryStorage(ctx, root.DB, s.LegacyProject())
 			},
 		},
-		AppDeploy:      s.options.AppDeploy,
-		IACScriptRules: root.options.IACScriptRules,
-		LegacyProject:  s.LegacyProject,
-		LegacyAppID:    s.LegacyAppID,
-		ProjectAuth:    iamSvc.Project,
+		LegacyProject: s.LegacyProject,
+		LegacyAppID:   s.LegacyAppID,
+		ProjectAuth:   iamSvc.Project,
 		OpenEnvDB: func(ctx context.Context, project string) (*sql.DB, func(), error) {
 			scoped, cleanup, err := s.openStackOpsScope(ctx, project)
 			if err != nil {
@@ -585,49 +531,9 @@ func (s *Server) EngineeringService() *engineering.Service {
 			}
 			return scoped.DB, cleanup, nil
 		},
-		ObserveService:                      s.ObserveService,
-		OpsService:                          s.OpsService,
-		IACAgentBackend:                     s.IACAgentBackend,
-		IACInstallMinionBackend:             s.IACInstallMinionBackend,
-		ApproveModelFile:                    tr.ApproveModelFile,
-		ModelFileRiskAllowed:                transport.ModelFileRiskAllowed,
-		QueueIACBasicJob:                    transport.QueueIACBasicJob,
-		TryStackStatusWriteLock:             ops.TryStackStatusWriteLock,
-		ReserveRelease:                      s.ReleaseService().ReserveRelease,
-		AuthorizeDeploymentAction:           s.authorizeDeploymentAction,
-		AuthorizeRuntimeGlobalWrite:         s.authorizeRuntimeGlobalWrite,
-		AuthorizeParameterDefaults:          s.authorizeParameterDefaults,
-		AuthorizeDeploymentDictionary:       s.authorizeDeploymentDictionary,
-		AuthorizeProtectedParameterDefaults: s.authorizeProtectedParameterDefaults,
-		ReadTemplateValues:                  parameter.ReadTemplateValues,
-		ReadTemplateApplicationValues:       parameter.ReadTemplateApplicationValues,
-		ResolveTemplateServiceParameters:    parameter.ResolveTemplateServiceParameters,
-		CaptureTemplateServiceParameters:    parameter.CaptureTemplateServiceParameters,
+		ObserveService: s.ObserveService,
+		OpsService:     s.OpsService,
 	}
-}
-
-func (s *Server) ProcessEngineering(ctx context.Context) (bool, error) {
-	target, err := s.installedServer(ctx)
-	if err != nil {
-		return false, err
-	}
-	return target.EngineeringService().ProcessEngineering(ctx)
-}
-
-func (s *Server) ProcessEngineeringCheck(ctx context.Context) (bool, error) {
-	target, err := s.installedServer(ctx)
-	if err != nil {
-		return false, err
-	}
-	return target.EngineeringService().ProcessEngineeringCheck(ctx)
-}
-
-func (s *Server) ProcessEngineeringTemplates(ctx context.Context) (bool, error) {
-	target, err := s.installedServer(ctx)
-	if err != nil {
-		return false, err
-	}
-	return target.EngineeringService().ProcessEngineeringTemplates(ctx)
 }
 
 func (s *Server) runNodeServiceCheck(ctx context.Context, project, actor string, def observe.CheckDefinition, targetHosts []string, triggerType, triggerRef string) (observe.CheckRun, error) {
@@ -658,82 +564,15 @@ func (s *Server) auditPlatformEvent(ctx context.Context, project, actor, action,
 	return auditpkg.RecordEnvSimple(ctx, s.platformServer().DB, project, actor, action, target)
 }
 
-func (s *Server) DeployTransport() *transport.Service {
-	root := s.platformServer()
-	scriptRules := make([]contract.IACScriptRule, 0, len(root.options.IACScriptRules))
-	for _, r := range root.options.IACScriptRules {
-		scriptRules = append(scriptRules, r)
-	}
-	return &transport.Service{
-		DB:                s.DB,
-		CredentialKey:     s.options.Delivery.CredentialKey,
-		ScriptRules:       scriptRules,
-		AdmitsFile:        root.options.IACFileRules.AdmitsModelFile,
-		LegacyProject:     s.LegacyProject,
-		LegacyAppID:       s.LegacyAppID,
-		RootLegacyProject: root.LegacyProject,
-		RootLegacyAppID:   root.LegacyAppID,
-		OpsService:        s.OpsService,
-		BasicAgentTx: func(r *http.Request) (*sql.Tx, ops.BasicNodeIdentity, error) {
-			return s.OpsService().BasicAgentTx(r)
-		},
-		QueueNodeProvisionTx: func(ctx context.Context, tx *sql.Tx, project, actor, nodeID, action, targetVersion, explicitID string) (string, error) {
-			return s.NodeService().QueueNodeProvisionTx(ctx, tx, project, actor, nodeID, action, targetVersion, explicitID)
-		},
-		ScopeForEnvironment: func(env string) *transport.Service {
-			if s.LegacyProject() == env {
-				return s.DeployTransport()
-			}
-			return (&Server{DB: s.DB, options: s.environmentOptions(env), legacyRoot: root}).DeployTransport()
-		},
-		AuthorizeDeploymentAction:           s.authorizeDeploymentAction,
-		AuthorizeParameterDefaults:          s.authorizeParameterDefaults,
-		AuthorizeDeploymentDictionary:       s.authorizeDeploymentDictionary,
-		AuthorizeProtectedParameterDefaults: s.authorizeProtectedParameterDefaults,
-		StackConfigClaimAllowed:             depstack.StackConfigClaimAllowed,
-		ModelFileClaimAllowed: func(ctx context.Context, tx *sql.Tx, env string, order contract.ModelFileOrder, host, target, credentialKey string, observation bool) (bool, bool, error) {
-			provider := s.options.AppDeploy
-			if env != s.LegacyProject() {
-				provider = s.environmentOptions(env).AppDeploy
-			}
-			return modelfile.ModelFileClaimAllowed(ctx, tx, order, host, target, provider, credentialKey, observation)
-		},
-		ModelInstallClaimAllowed: func(ctx context.Context, tx *sql.Tx, project, app, actor, action, modelJob, modelTask, targetID string) (bool, bool, error) {
-			provider := root.options.AppDeploy
-			if project != root.LegacyProject() {
-				provider = root.environmentOptions(project).AppDeploy
-			}
-			return install.ModelInstallClaimAllowed(ctx, tx, app, actor, action, modelJob, modelTask, targetID, provider)
-		},
-	}
-}
-
-func (s *Server) IACAgentBackend() contract.IACAgentOperations {
-	t := s.DeployTransport()
-	return contract.IACAgentOperations{
-		Authorize:    t.AuthorizeIACComponent,
-		Files:        s.options.IACFileRules,
-		ModelFiles:   t.ModelFileTransport(),
-		ModelScripts: t.ModelScriptTransport(),
-		Scripts:      s.options.IACScriptRules,
-		Nodes:        t.NativeIACNodes,
-	}
-}
-
-func (s *Server) IACInstallMinionBackend() contract.IACInstallMinionBackend {
-	return s.DeployTransport().IACInstallMinionBackend()
-}
-
 func (s *Server) StackOpsService() *stackops.Service {
 	root := s.platformServer()
 	return &stackops.Service{
-		DB:               s.DB,
-		RootDB:           root.DB,
-		Routes:           s.routes,
-		StackStatusRules: root.options.StackStatusRules,
-		LegacyProject:    s.LegacyProject,
-		LegacyAppID:      s.LegacyAppID,
-		ProjectAuth:      s.IAMService().Project,
+		DB:            s.DB,
+		RootDB:        root.DB,
+		Routes:        s.routes,
+		LegacyProject: s.LegacyProject,
+		LegacyAppID:   s.LegacyAppID,
+		ProjectAuth:   s.IAMService().Project,
 		OpenEnvScope: func(ctx context.Context, project string) (stackops.EnvScope, func(), error) {
 			scoped, cleanup, err := s.openStackOpsScope(ctx, project)
 			if err != nil {
@@ -745,15 +584,7 @@ func (s *Server) StackOpsService() *stackops.Service {
 				Service: scoped.StackOpsService(),
 			}, cleanup, nil
 		},
-		ScopeForEnv: func(env string) *stackops.Service {
-			if s.LegacyProject() == env {
-				return s.StackOpsService()
-			}
-			return (&Server{options: s.environmentOptions(env), legacyRoot: root}).StackOpsService()
-		},
 		OpsService:             s.OpsService,
-		AuthorizeIACRoute:      s.DeployTransport().AuthorizeIACRoute,
-		QueueIACBasicJob:       transport.QueueIACBasicJob,
 		RunNodeServiceCheck:    s.runNodeServiceCheck,
 		AuditPlatformEvent:     s.auditPlatformEvent,
 		SelectMemberSteps:      deployapi.StackOpsMemberSteps,
@@ -768,18 +599,8 @@ func (s *Server) StackOpsService() *stackops.Service {
 			return depstack.ResolveStackParamMappings(stack, mappings)
 		},
 		UpdateStackCheckResultTx: depstack.UpdateStackCheckResultTx,
-		ReadStackStatusTarget:    depstack.ReadStackStatusTarget,
-		IsStackStatusRejection:   depstack.IsStackStatusRejection,
 		RecordExternalChange:     root.SiteService().RecordExternalChangeIfTracked,
 	}
-}
-
-func (s *Server) runStackOpsChecks(ctx context.Context, app, actor, stackID, hostName, address string, checks []contract.StackOpsCheck) ([]observe.CheckResult, string, error) {
-	target, err := s.installedServer(ctx)
-	if err != nil {
-		return nil, "", err
-	}
-	return target.StackOpsService().RunStackOpsChecks(ctx, app, actor, stackID, hostName, address, checks)
 }
 
 func (s *Server) ReleaseService() *release.Service {
@@ -820,21 +641,11 @@ func (s *Server) FlowService() *flow.Service {
 	}
 }
 
-func (s *Server) ApprovalService() *approval.Service {
-	root := s.platformServer()
-	credKey := root.options.Delivery.CredentialKey
-	if credKey == "" {
-		credKey = s.options.Delivery.CredentialKey
-	}
-	return &approval.Service{DB: s.DB, CredentialKey: credKey, WebhookHTTP: root.approvalWebhookHTTP}
-}
-
 func (s *Server) GatewayService() *gateway.NativeService {
 	root := s.platformServer()
 	return &gateway.NativeService{
 		DB:        s.DB,
 		Routes:    s.routes,
-		Upstreams: s.upstreams,
 		TLSConfig: root.options.GatewayUpstreamTLS,
 		DefaultUpstreams: func(ctx context.Context, envID string) map[string]*url.URL {
 			return environment.ResolveUpstreamDefaults(ctx, root.DB, envID)
@@ -1157,16 +968,12 @@ func MigrateSchema(ctx context.Context, db *sql.DB, installedEnv string) error {
 	return nil
 }
 
-func NewChildWithRoot(root *Server, options Options) *Server {
-	return &Server{legacyRoot: root, options: options, approvalWebhookHTTP: options.ApprovalWebhookHTTP}
+func NewChildWithRootForTest(root *Server, options Options) *Server {
+	return &Server{legacyRoot: root, options: options}
 }
 
-func NewWithDB(db *sql.DB, options Options) *Server {
-	return &Server{DB: db, options: options, approvalWebhookHTTP: options.ApprovalWebhookHTTP}
-}
-
-func (s *Server) SetApprovalWebhookHTTP(cfg *approval.WebhookHTTPConfig) {
-	s.platformServer().approvalWebhookHTTP = cfg
+func NewWithDBForTest(db *sql.DB, options Options) *Server {
+	return &Server{DB: db, options: options}
 }
 
 func (s *Server) OpenEnvironmentDB(ctx context.Context, envID string) (*sql.DB, error) {
@@ -1185,7 +992,7 @@ func (s *Server) OpenEnvironment(ctx context.Context, envID string) (*Server, er
 	return scope.server, nil
 }
 
-func (s *Server) ServerOptions() Options { return s.options }
+func (s *Server) OptionsForTest() Options { return s.options }
 
 // OpenAPIDocument builds the OpenAPI 3.1.0 specification for all registered /api/v1 routes.
 func (s *Server) OpenAPIDocument() openapi.Document {
@@ -1412,16 +1219,6 @@ func (s *Server) buildHandler() http.Handler {
 		Routes:        s.routes,
 		ProjectAuth:   iamSvc.Project,
 	}.RegisterRoutes(m)
-	kitting.ImageAPI{
-		ProjectAuth: iamSvc.Project,
-		Open: func(ctx context.Context, env string) (*sql.DB, wire.Options, error) {
-			target, err := s.platformServer().OpenEnvironment(ctx, env)
-			if err != nil {
-				return nil, wire.Options{}, err
-			}
-			return target.DB, target.EnvironmentService().RegistryDeliveryOptions(), nil
-		},
-	}.RegisterRoutes(m, s.routes)
 	s.WorkflowService().RegisterRoutes(m)
 	deployapi.NewService(deployapi.Options{
 		ConfigCredentialKey: s.options.Delivery.CredentialKey,
@@ -1486,7 +1283,6 @@ func (s *Server) buildHandler() http.Handler {
 		ReadReleaseDetail:     relSvc.ReadReleaseDetail,
 		KernelEvents:          execSvc.ServeEventsSSE,
 	}.RegisterRoutes(m)
-	s.EngineeringService().RegisterDeliveryServiceDeployModeRoute(m)
 	ops.ScriptRegistryAPI{
 		Ops:         s.OpsService(),
 		Routes:      s.routes,

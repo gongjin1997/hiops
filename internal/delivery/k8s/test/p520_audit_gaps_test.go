@@ -518,7 +518,7 @@ func TestP520Item4c4e4fFreezeDispatchFirstInstallRetryAndRestartFailurePostgres(
 	freshReg := execution.NewRegistry()
 	freshReg.Register(&k8s.ContainerDeployExecutor{
 		DB:            h.DB,
-		CredentialKey: h.Server.ServerOptions().Delivery.CredentialKey,
+		CredentialKey: h.Server.OptionsForTest().Delivery.CredentialKey,
 		SiteService:   h.Server.SiteService(),
 	})
 	freshSvc := execution.NewService(execution.Options{

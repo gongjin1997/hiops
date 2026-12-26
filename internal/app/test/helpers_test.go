@@ -17,8 +17,6 @@ import (
 	"testing"
 	"time"
 
-	"hiops/internal/testkit/previoushttp"
-
 	"github.com/lib/pq"
 
 	"hiops/internal/agentproto"
@@ -161,14 +159,13 @@ func nodeLifecycleInFlight(ctx context.Context, tx *sql.Tx, nodeID string) (bool
 func uid() string                                  { return store.UID() }
 func tokenDigest(v string) string                  { return store.TokenDigest(v) }
 func releaseHash(b []byte) string                  { return release.ReleaseHash(b) }
-func portalText(m map[string]any, k string) string { return httpx.PortalText(m, k) }
-func catalogToken() (string, string, error)        { return release.CatalogToken() }
+func catalogToken() (string, string, error)        { return release.CatalogTokenForTest() }
 func catalogConflict(err error) bool               { return release.CatalogConflict(err) }
 func lockReleaseProject(ctx context.Context, tx *sql.Tx, project string) error {
 	return store.LockReleaseProject(ctx, tx, project)
 }
 func updateReleaseReport(ctx context.Context, tx *sql.Tx, agent releaseAgentIdentity, task string, report releaseTaskReport) (releaseAgentView, error) {
-	return (&release.Service{}).UpdateReleaseReport(ctx, tx, agent, task, report)
+	return (&release.Service{}).UpdateReleaseReportForTest(ctx, tx, agent, task, report)
 }
 func registryCredentialsWire(cfg registryConfiguration, secret registrySecret) (string, error) {
 	return environment.RegistryCredentialsWire(cfg, secret)
@@ -176,24 +173,6 @@ func registryCredentialsWire(cfg registryConfiguration, secret registrySecret) (
 func ExtractExplicitCheckTargetHosts(explicit []string, goRelease map[string]any) []string {
 	return engineering.ExtractExplicitCheckTargetHosts(explicit, goRelease)
 }
-func engineeringKey(kind, project, id string) string { return engineering.Key(kind, project, id) }
-func engineeringInt(v any) int64                     { return engineering.Int(v) }
-func marshalEngineering(v any) string                { return engineering.Marshal(v) }
-func isIACInstallProvision(id string) bool           { return transport.IsIACInstallProvision(id) }
-func validModelIACInstallAction(a string) bool       { return transport.ValidModelIACInstallAction(a) }
-func readRegisteredIACNodes(ctx context.Context, tx *sql.Tx, env, appID, actor string, names []string, native bool) (map[string]contract.IACNode, error) {
-	return transport.ReadRegisteredIACNodes(ctx, tx, env, appID, actor, names, native)
-}
-func validModelFileOrder(order contract.ModelFileOrder) bool {
-	return transport.ValidModelFileOrder(order)
-}
-func stackConfigSnapshotOwner(order contract.ModelFileOrder, fp string) string {
-	return transport.StackConfigSnapshotOwner(order, fp)
-}
-func validIACInstallOrigin(order contract.IACInstallOrder, target string) bool {
-	return transport.ValidIACInstallOrigin(order, target)
-}
-
 func attachTestCSRF(client *http.Client, req *http.Request) {
 	testkit.AttachCSRF(client, req)
 }
@@ -517,25 +496,4 @@ func finishAgentScripts(t *testing.T, h http.Handler, nodeID, token string, outp
 		}
 		post(claim.Work.ID+"/result", claim.Work.Lease, result)
 	}
-}
-
-// Historical integration samples are explicitly opted into the previous
-// format fixture. The actual server must reject each old URL before replay.
-func historicalHandler(t testing.TB, s *Server, opt ...Options) http.Handler {
-	var o Options
-	if len(opt) > 0 {
-		o = opt[0]
-	}
-	origins, err := gateway.ParseUpstreams(o.Upstreams)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return previoushttp.Handler(t, s, func(server *Server) previoushttp.Options {
-		return previoushttp.Options{ConfigCenter: o.ConfigCenter, Software: o.Software, SM4WorkKey: o.SM4WorkKey, EncryptUseSM4: o.EncryptUseSM4, Upstreams: origins, GatewayUpstreamTLS: o.GatewayUpstreamTLS}
-	})
-}
-func previousProjection(t *testing.T, opts Options) (*Server, http.Handler) {
-	t.Helper()
-	s, _ := projectionServer(t, opts)
-	return s, historicalHandler(t, s, opts)
 }

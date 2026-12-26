@@ -295,20 +295,20 @@ func (s *Service) ExecuteDueSchedule(ctx context.Context, project, id string, no
 		return err
 	}
 	decision := calendar.due(*schedule.NextRunAt, now, schedule.MissedPolicy)
-	if !decision.skippedThrough.IsZero() {
+	if !decision.SkippedThrough.IsZero() {
 		x := scheduledOccurrence(schedule, *schedule.NextRunAt)
-		x.State, x.SkippedThrough, x.Reason = "skipped", &decision.skippedThrough, "按错过策略合并跳过该时间段"
+		x.State, x.SkippedThrough, x.Reason = "skipped", &decision.SkippedThrough, "按错过策略合并跳过该时间段"
 		if _, err := s.saveScheduledSlot(ctx, tx, schedule, &x); err != nil {
 			return err
 		}
 	}
 	state := "active"
-	if !decision.eligible.IsZero() {
+	if !decision.Eligible.IsZero() {
 		// R-09: a blocked slot is kept (it can be replayed) but no longer pauses the
 		// whole plan, so a node that was offline once does not stop every later run.
 		// Only an owner who may no longer run the plan still pauses it, since every
 		// later slot would be blocked the same way.
-		x := scheduledOccurrence(schedule, decision.eligible)
+		x := scheduledOccurrence(schedule, decision.Eligible)
 		if _, err := s.saveScheduledSlot(ctx, tx, schedule, &x); err != nil {
 			return err
 		}
@@ -317,10 +317,10 @@ func (s *Service) ExecuteDueSchedule(ctx context.Context, project, id string, no
 		}
 	}
 	var next *time.Time
-	if decision.next.IsZero() {
+	if decision.Next.IsZero() {
 		state = "completed"
 	} else {
-		next = &decision.next
+		next = &decision.Next
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE flow_schedules SET state=$3,next_run_at=$4,updated_at=clock_timestamp() WHERE project_id=$1 AND id=$2`, project, id, state, next); err != nil {
 		return err

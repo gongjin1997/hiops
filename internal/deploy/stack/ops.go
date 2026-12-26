@@ -2,9 +2,7 @@ package stack
 
 import (
 	"context"
-	"crypto/sha256"
 	"database/sql"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -497,41 +495,6 @@ func ResolveStackParamMappings(stack contract.Document, mappings map[string]stri
 		out[k] = replacer.Replace(v)
 	}
 	return out
-}
-
-func resolveApprovedScriptTx(ctx context.Context, tx *sql.Tx, app, scriptID, fallbackContent string) (id, scriptType, content, digest string, err error) {
-	if !contract.ScriptTableExists(ctx, tx) {
-		return "", "", "", "", contract.ModelError("脚本仓库尚未初始化")
-	}
-	var rawStatus sql.NullString
-	var storedDigest sql.NullString
-	if scriptID != "" {
-		err = tx.QueryRowContext(ctx, `SELECT id, lower(coalesce(type,'shell')), coalesce(content,''), script_status, coalesce(sha256,'') FROM ops_scripts WHERE appid=$1 AND id=$2 FOR SHARE`, app, scriptID).
-			Scan(&id, &scriptType, &content, &rawStatus, &storedDigest)
-	} else if fallbackContent != "" {
-		err = tx.QueryRowContext(ctx, `SELECT id, lower(coalesce(type,'shell')), coalesce(content,''), script_status, coalesce(sha256,'') FROM ops_scripts WHERE appid=$1 AND content=$2 ORDER BY created_date DESC LIMIT 1`, app, fallbackContent).
-			Scan(&id, &scriptType, &content, &rawStatus, &storedDigest)
-	} else {
-		return "", "", "", "", contract.ModelError("未指定要执行的已登记脚本")
-	}
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", "", "", "", contract.ModelError("命令绑定的脚本未在当前环境脚本仓库中登记")
-	}
-	if err != nil {
-		return "", "", "", "", err
-	}
-	if strings.ToLower(strings.TrimSpace(rawStatus.String)) != "approved" {
-		return "", "", "", "", contract.ModelError("命令绑定的脚本未处于已登记状态，已禁止执行")
-	}
-	if scriptType == "" {
-		scriptType = "shell"
-	}
-	sum := sha256.Sum256([]byte(content))
-	digest = hex.EncodeToString(sum[:])
-	if !strings.EqualFold(strings.TrimSpace(storedDigest.String), digest) {
-		return "", "", "", "", contract.ModelError("命令绑定的脚本内容与登记时不一致，已禁止执行")
-	}
-	return id, scriptType, content, digest, nil
 }
 
 // UpdateStackCheckResultTx persists the latest DB-configured stack status check result.

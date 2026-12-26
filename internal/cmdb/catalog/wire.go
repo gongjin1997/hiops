@@ -45,7 +45,6 @@ const (
 
 	FieldSourcesKey = fieldSourcesKey
 
-	hostKind       = HostKind
 	systemUser     = SystemUserKind
 	systemUserHost = SystemUserHost
 )
@@ -103,7 +102,6 @@ type rejected struct {
 
 func (e rejected) Error() string               { return e.message }
 func NewRejected(status int, msg string) error { return rejected{status: status, message: msg} }
-func IsBusinessError(err error) bool           { var r rejected; return errors.As(err, &r) }
 
 // BusinessErrorMessage extracts the trusted business rejection message from err
 // without forwarding any outer wrapped error context.

@@ -18,7 +18,6 @@ import (
 	"hiops/internal/outbound"
 	"hiops/internal/software"
 	"hiops/internal/testkit"
-	"hiops/internal/testkit/previoushttp"
 )
 
 type objStoreEnvTestClient struct {
@@ -59,7 +58,7 @@ func newObjStoreAppInstance(t *testing.T, stageDir string) (*app.Server, *objSto
 
 	// Only pre-upgrade stores expose cachePath. Compare the on-disk layout
 	// with the current integration API, which must reject user-provided cache paths.
-	ts := httptest.NewServer(previoushttp.Handler(t, srv, func(*app.Server) previoushttp.Options { return previoushttp.Options{} }))
+	ts := httptest.NewServer(srv.Handler(nil))
 	t.Cleanup(ts.Close)
 
 	c := &objStoreEnvTestClient{t: t, http: ts}

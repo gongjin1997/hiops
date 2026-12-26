@@ -216,8 +216,8 @@ func NewCache(load Loader, ttl time.Duration) *Cache {
 	return &Cache{load: load, ttl: ttl, now: time.Now, stale: true}
 }
 
-// SetClock replaces the cache clock (for deterministic tests).
-func (c *Cache) SetClock(now func() time.Time) {
+// SetClockForTest replaces the cache clock (for deterministic tests).
+func (c *Cache) SetClockForTest(now func() time.Time) {
 	c.mu.Lock()
 	c.now = now
 	c.mu.Unlock()

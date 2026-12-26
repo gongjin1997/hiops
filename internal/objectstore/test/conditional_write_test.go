@@ -39,7 +39,7 @@ func TestNativePutAtVersionChecksExistingContents(t *testing.T) {
 	if err := tx.Commit(); err != nil {
 		t.Fatal(err)
 	}
-	bytes, err := store.Get(ctx, "", name)
+	bytes, err := store.GetLimited(ctx, "", name, 100)
 	if err != nil || string(bytes) != "new" {
 		t.Fatal(string(bytes), err)
 	}

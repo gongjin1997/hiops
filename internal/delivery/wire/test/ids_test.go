@@ -11,22 +11,22 @@ import (
 
 func TestNumberSequenceWithClockRollbackAndRollover(t *testing.T) {
 	const start = int64(1790000000000)
-	g := wire.NewSnowflake(77 << 12)
+	g := wire.NewSnowflakeForTest(77 << 12)
 	last := int64(-1)
 	for i := 0; i < 10000; i++ {
 		wall := start
 		if i > 5 {
 			wall -= 30000
 		}
-		n, err := g.NextAt(wall)
+		n, err := g.NextAtForTest(wall)
 		id, e := strconv.ParseInt(n, 10, 64)
 		if err != nil || e != nil || id <= last || id>>12&1023 != 77 {
 			t.Fatal(i, n, err, e)
 		}
 		last = id
 	}
-	if g.LastMillis() != start+2 {
-		t.Fatal(g.LastMillis())
+	if g.LastMillisForTest() != start+2 {
+		t.Fatal(g.LastMillisForTest())
 	}
 	const workers = 12
 	ids := make(chan string, workers*500)
@@ -36,7 +36,7 @@ func TestNumberSequenceWithClockRollbackAndRollover(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			for range 500 {
-				value, _ := g.NextAt(start + 1)
+				value, _ := g.NextAtForTest(start + 1)
 				ids <- value
 			}
 		}()
@@ -58,7 +58,7 @@ func TestModelTimestampsRemainOrderedAcrossClockCorrections(t *testing.T) {
 	for _, entry := range []struct{ elapsed, wall, want time.Duration }{
 		{0, 0, 0}, {time.Second, -time.Minute, time.Second}, {2 * time.Second, -59 * time.Second, 2 * time.Second}, {3 * time.Second, time.Hour, time.Hour}, {4 * time.Second, 0, time.Hour + time.Second},
 	} {
-		got := c.Observe(start.Add(entry.elapsed), start.Add(entry.wall))
+		got := c.ObserveForTest(start.Add(entry.elapsed), start.Add(entry.wall))
 		if !got.Equal(start.Add(entry.want)) {
 			t.Fatalf("%v: got %s", entry, got)
 		}

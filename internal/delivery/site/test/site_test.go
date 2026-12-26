@@ -230,9 +230,9 @@ func TestPrecheckGateWaiverAndLiveInventoryDriftDetectionPostgres(t *testing.T) 
 	if failedRun.GateSatisfied || failedRun.FailedCount < 1 {
 		t.Fatalf("expected precheck to fail on ghost host, got %+v", failedRun)
 	}
-	okGate, violations := h.Server.SiteService().CheckPrecheckGate(ctx, h.EnvID, pv.ID)
+	okGate, violations := h.Server.SiteService().CheckServicesPrecheckGate(ctx, h.EnvID, pv.ID, nil)
 	if okGate || len(violations) < 1 {
-		t.Fatalf("expected CheckPrecheckGate to block deployment, got ok=%v violations=%+v", okGate, violations)
+		t.Fatalf("expected CheckServicesPrecheckGate to block deployment, got ok=%v violations=%+v", okGate, violations)
 	}
 
 	// B15: Fake host_resources & exec_channel must be gone; D-05: waiving node_online is allowed.

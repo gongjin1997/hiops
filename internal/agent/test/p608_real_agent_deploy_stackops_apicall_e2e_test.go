@@ -30,10 +30,8 @@ import (
 	delivwire "hiops/internal/delivery/wire"
 	deployapi "hiops/internal/deploy/api"
 	"hiops/internal/deploy/apicall"
-	"hiops/internal/deploy/contract"
 	"hiops/internal/deploy/stackops"
 	"hiops/internal/execution"
-	"hiops/internal/httpx"
 	"hiops/internal/ops"
 	"hiops/internal/outbound"
 	"hiops/internal/testkit"
@@ -330,7 +328,7 @@ func TestP608RealAgentDeployStackOpsAndSendAPIE2EPostgres(t *testing.T) {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
-		sigOK := httpx.VerifyHiopsHMACSHA256(r, raw, hmacSecret)
+		sigOK := testkit.SignedByHiops(r, raw, hmacSecret)
 		if !sigOK || strings.Contains(string(raw), hmacSecret) || strings.Contains(string(raw), deploySecret) {
 			w.WriteHeader(http.StatusForbidden)
 			return
@@ -520,7 +518,7 @@ func TestP608RealAgentDeployStackOpsAndSendAPIE2EPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := contract.SaveTemplateAttachment(t.Context(), attTx, mainAppID, attachmentID, attachmentName, attachmentBody, "admin"); err != nil {
+	if err := testkit.SeedTemplateAttachment(t.Context(), attTx, mainAppID, attachmentID, attachmentName, attachmentBody, "admin"); err != nil {
 		_ = attTx.Rollback()
 		t.Fatal(err)
 	}

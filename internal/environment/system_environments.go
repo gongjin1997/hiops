@@ -8,13 +8,14 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/lib/pq"
 	auditpkg "hiops/internal/audit"
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
 	"hiops/internal/iam/perm"
 	"hiops/internal/release"
 	"hiops/internal/store"
+
+	"github.com/lib/pq"
 )
 
 const systemEnvironmentSchema = `

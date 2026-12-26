@@ -156,8 +156,8 @@ func (u *Upload) take(part *multipart.Part) error {
 	return nil
 }
 
-// Parse 读一份表格的内容，不经过 HTTP。
-func (t Table) Parse(file []byte) (*Upload, error) {
+// ParseForTest 读一份表格的内容，不经过 HTTP。
+func (t Table) ParseForTest(file []byte) (*Upload, error) {
 	u := &Upload{table: t, file: file}
 	return u, u.parse()
 }

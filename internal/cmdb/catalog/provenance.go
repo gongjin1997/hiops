@@ -10,7 +10,6 @@ import (
 const (
 	FieldSourceCollected = "collected"
 	FieldSourceManual    = "manual"
-	FieldSourceImported  = "imported"
 
 	fieldSourcesKey = "_field_sources"
 )

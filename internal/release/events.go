@@ -173,7 +173,7 @@ func isReleaseFeedRevokedError(err error) bool {
 }
 
 // An authorization check and its event batch share one snapshot; a stream revalidates its credential on every batch.
-func (s *Service) ReleaseFeed(ctx context.Context, project, release, session string, after int64) ([]ReleaseEvent, int64, error) {
+func (s *Service) ReleaseFeedForTest(ctx context.Context, project, release, session string, after int64) ([]ReleaseEvent, int64, error) {
 	return s.releaseFeed(ctx, project, release, releaseEventCredential{
 		Kind:   releaseEventAuthSession,
 		Digest: session,

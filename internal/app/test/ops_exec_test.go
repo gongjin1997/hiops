@@ -42,7 +42,7 @@ func TestScriptRegistrationApprovalSyncPrecheckAndMigrationPostgres(t *testing.T
 		t.Fatal(err)
 	}
 	credKey := strings.Repeat("5a", 32)
-	s, h := previousProjection(t, Options{
+	s, h := projectionServer(t, Options{
 		AdminPassword: testEnvironmentPassword,
 		Delivery:      wire.Options{CredentialKey: credKey},
 	})
@@ -517,7 +517,7 @@ func TestScriptApprovalBypassGuardDigestIntegrityAndBlankStatus(t *testing.T) {
 		t.Fatal(err)
 	}
 	credKey := strings.Repeat("7c", 32)
-	s, h := previousProjection(t, Options{
+	s, h := projectionServer(t, Options{
 		AdminPassword: testEnvironmentPassword,
 		Delivery:      wire.Options{CredentialKey: credKey},
 	})
@@ -764,7 +764,7 @@ func TestScriptApprovalBypassGuardDigestIntegrityAndBlankStatus(t *testing.T) {
 func TestExecRejectsHostsWithoutAgentPostgres(t *testing.T) {
 	ctx := t.Context()
 	credKey := strings.Repeat("5a", 32)
-	s, h := previousProjection(t, Options{
+	s, h := projectionServer(t, Options{
 		Delivery: wire.Options{CredentialKey: credKey},
 	})
 	ts := httptest.NewServer(h)
@@ -973,7 +973,7 @@ func TestBasicJobsInstallCollectAndObserveEnrolledNodes(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	h := historicalHandler(t, s)
+	h := s.Handler(nil)
 	defer closeProjectionScopes(s)
 	admin := loginProjectionUser(t, h, "admin")
 	envDB := mainEnvDB(t, s)
@@ -1274,7 +1274,7 @@ func TestBasicJobsInstallCollectAndObserveEnrolledNodes(t *testing.T) {
 
 // --- from execution_records_and_approval_test.go ---
 func TestExecutionRecordsAndUnifiedApprovalPoliciesPostgres(t *testing.T) {
-	s, h := previousProjection(t, Options{
+	s, h := projectionServer(t, Options{
 		Delivery: wire.Options{CredentialKey: strings.Repeat("49", 32)},
 	})
 	db := s.DB
@@ -1512,87 +1512,6 @@ func TestExecutionRecordsAndUnifiedApprovalPoliciesPostgres(t *testing.T) {
 		t.Fatalf("expected deployApp targeting production without change plan to succeed under Z4/Z7, got: %s", stackOK.Body.String())
 	}
 
-	// Path 3 (Delivery Engineering Service Deploy): template deploy targeting "production" succeeds directly without changePlanId.
-	if _, err := envDB.Exec(`INSERT INTO delivery_service_logs(id,project_id,service_id,service_name,template_name,app_id,deploy_type,deploy_level,batch_id,status,deploy_parameter)
- VALUES('p409-svc-prod','exec-proj-1',$1,'prod-svc','protected-tpl','main','appDeploy','M1',1,'suspend',$2)`, tplID, `{"id":"`+tplID+`","appid":"main","deployMode":"template","targetEnvironment":"production"}`); err != nil {
-		t.Fatal(err)
-	}
-	engOK := doJSON("POST", engineeringAPI+"/start/deploy/single?projectId=exec-proj-1&deployLevel=M1&id=p409-svc-prod", nil, admin, nil)
-	var engOKOut map[string]any
-	_ = json.Unmarshal(engOK.Body.Bytes(), &engOKOut)
-	if engOKOut["code"] != "200" {
-		t.Fatalf("expected engineering template deploy targeting production without change plan to succeed under Z4/Z7: %s", engOK.Body.String())
-	}
-
-	// =========================================================================
-	// 3. Delivery Service Deploy Mode ("template" vs "release") (方案 6.7)
-	// =========================================================================
-	if _, err := envDB.Exec(`INSERT INTO delivery_service_logs(id,project_id,service_id,service_name,template_name,app_id,deploy_type,deploy_level,batch_id,status,deploy_parameter)
- VALUES('p409-svc-mode','exec-proj-1',$1,'mode-svc','protected-tpl','main','appDeploy','M1',1,'suspend','{"id":"`+tplID+`","appid":"main"}')`, tplID); err != nil {
-		t.Fatal(err)
-	}
-	// Viewer cannot change deploy mode.
-	identityRequest(t, h, "PUT", "/api/v1/environments/main/delivery/projects/exec-proj-1/services/p409-svc-mode/deploy-mode", map[string]any{
-		"deployMode": "template",
-	}, viewerCookie, 403, nil)
-	// Missing goRelease for release mode -> 422 VALIDATION_FAILED with field errors (G05).
-	identityRequest(t, h, "PUT", "/api/v1/environments/main/delivery/projects/exec-proj-1/services/p409-svc-mode/deploy-mode", map[string]any{
-		"deployMode": "release",
-	}, opCookie, 422, nil)
-	// Valid release mode -> 200, persisted with deployMode="release".
-	var modeOut map[string]any
-	identityRequest(t, h, "PUT", "/api/v1/environments/main/delivery/projects/exec-proj-1/services/p409-svc-mode/deploy-mode", map[string]any{
-		"deployMode": "release",
-		"goRelease": map[string]any{
-			"name": "delivery-go-release", "application": "billing-svc", "environment": "staging",
-			"artifactId": "exec-art-1", "configVersionId": "exec-cfgv-1", "nodeIds": []string{"p409-stg-node"},
-		},
-	}, opCookie, 200, &modeOut)
-	if modeOut["deployMode"] != "release" {
-		t.Fatalf("expected deployMode=release, got %+v", modeOut)
-	}
-	// Run engineering release deploy via queue + worker -> creates real relay_releases row!
-	engRelRec := doJSON("POST", engineeringAPI+"/start/deploy/single?projectId=exec-proj-1&deployLevel=M1&id=p409-svc-mode", nil, admin, nil)
-	var engRelOut map[string]any
-	_ = json.Unmarshal(engRelRec.Body.Bytes(), &engRelOut)
-	if engRelOut["code"] != "200" {
-		t.Fatalf("engineering release-mode start failed: %s", engRelRec.Body.String())
-	}
-	// Step worker twice to process pending engineering items (first may be p409-svc-prod, second p409-svc-mode).
-	for range 4 {
-		worked, err := s.ProcessEngineering(t.Context())
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !worked {
-			break
-		}
-	}
-	var createdRelCount int
-	if err := db.QueryRow(`SELECT count(*) FROM release_records WHERE name='delivery-go-release' AND project_id='main'`).Scan(&createdRelCount); err != nil || createdRelCount != 1 {
-		t.Fatalf("expected engineering release-mode deploy to create relay_releases row, count=%d err=%v", createdRelCount, err)
-	}
-	// While the engineering release is still executing, changing deploy mode must be rejected (409).
-	identityRequest(t, h, "PUT", "/api/v1/environments/main/delivery/projects/exec-proj-1/services/p409-svc-mode/deploy-mode", map[string]any{
-		"deployMode": "template",
-	}, opCookie, 409, nil)
-	// Finish the release so the engineering item completes, then switch back to template mode cleanly.
-	if _, err := db.Exec(`UPDATE release_records SET status='succeeded' WHERE name='delivery-go-release' AND project_id='main'`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := envDB.Exec(`UPDATE delivery_engineering_items SET due=clock_timestamp()-interval '1 second' WHERE service='p409-svc-mode'`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.ProcessEngineering(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	identityRequest(t, h, "PUT", "/api/v1/environments/main/delivery/projects/exec-proj-1/services/p409-svc-mode/deploy-mode", map[string]any{
-		"deployMode": "template",
-	}, opCookie, 200, &modeOut)
-	if modeOut["deployMode"] != "template" {
-		t.Fatalf("expected deployMode=template, got %+v", modeOut)
-	}
-
 	// =========================================================================
 	// 4. Retired Approval Policies (404) & Direct Execution Across All 5 Ops Paths (Z4 / Z7)
 	// =========================================================================
@@ -1719,7 +1638,7 @@ func TestExecutionRecordsAndUnifiedApprovalPoliciesPostgres(t *testing.T) {
 }
 
 func TestProtectedTargetActualHostEnforcementAcrossAllDeployPaths(t *testing.T) {
-	s, h := previousProjection(t, Options{
+	s, h := projectionServer(t, Options{
 		Delivery: wire.Options{CredentialKey: strings.Repeat("51", 32)},
 	})
 	db := s.DB

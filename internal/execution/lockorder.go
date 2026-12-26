@@ -56,16 +56,6 @@ func LockRunTx(ctx context.Context, tx *sql.Tx, envID, runID string) error {
 	return err
 }
 
-// LockTemplateWriteTx acquires an isolated lock for template definition mutations,
-// completely decoupled from execution run advancement (问题 29 / P5-15).
-func LockTemplateWriteTx(ctx context.Context, tx *sql.Tx, envID, templateID string) error {
-	_, err := tx.ExecContext(ctx,
-		`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`,
-		"hiops:template:write:"+strings.TrimSpace(envID)+":"+strings.TrimSpace(templateID),
-	)
-	return err
-}
-
 // NormalizeTargetLocks deduplicates and sorts TargetLockKeys deterministically
 // so multi-target admission transactions never deadlock on exec_target_locks.
 func NormalizeTargetLocks(keys []TargetLockKey) []TargetLockKey {
@@ -146,41 +136,4 @@ func AcquireTargetLocksTx(ctx context.Context, tx *sql.Tx, runID, ownerKind stri
 func ReleaseTargetLocksTx(ctx context.Context, tx *sql.Tx, runID string) error {
 	_, err := tx.ExecContext(ctx, `DELETE FROM exec_target_locks WHERE run_id=$1`, strings.TrimSpace(runID))
 	return err
-}
-
-// LockNodeAgentsTx acquires Level-3 FOR SHARE row locks on node_agents in deterministic
-// sorted ID order, ALWAYS strictly after Level-1 and Level-2 locks.
-func LockNodeAgentsTx(ctx context.Context, tx *sql.Tx, envID string, nodeIDs []string) error {
-	if len(nodeIDs) == 0 {
-		return nil
-	}
-	sorted := make([]string, 0, len(nodeIDs))
-	seen := make(map[string]struct{}, len(nodeIDs))
-	for _, id := range nodeIDs {
-		id = strings.TrimSpace(id)
-		if id == "" {
-			continue
-		}
-		if _, ok := seen[id]; ok {
-			continue
-		}
-		seen[id] = struct{}{}
-		sorted = append(sorted, id)
-	}
-	if len(sorted) == 0 {
-		return nil
-	}
-	sort.Strings(sorted)
-	rows, err := tx.QueryContext(ctx, `SELECT id FROM node_agents WHERE project_id=$1 AND id = ANY($2) ORDER BY id FOR SHARE`, envID, pq.Array(sorted))
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return err
-		}
-	}
-	return rows.Err()
 }

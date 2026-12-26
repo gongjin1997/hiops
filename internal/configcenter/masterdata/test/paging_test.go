@@ -806,19 +806,19 @@ func TestMasterDataPagingOwnershipConflictMissingSeqAndPGTextPostgres(t *testing
 }
 
 func TestQueryMasterDataPageDirectEdgeCases(t *testing.T) {
-	resp, err := masterdata.QueryPage(context.Background(), nil, masterdata.PageQuery{EnvID: "main", AppID: "main"})
+	resp, err := masterdata.QueryPageForTest(context.Background(), nil, masterdata.PageQuery{EnvID: "main", AppID: "main"})
 	if err != nil {
 		t.Fatalf("nil DB query failed: %v", err)
 	}
 	if resp.Total != 0 || resp.Items == nil || len(resp.Items) != 0 || resp.NextCursor != "" {
 		t.Fatalf("unexpected nil DB response: %#v", resp)
 	}
-	_, err = masterdata.QueryPage(context.Background(), nil, masterdata.PageQuery{Limit: -1})
+	_, err = masterdata.QueryPageForTest(context.Background(), nil, masterdata.PageQuery{Limit: -1})
 	fe, ok := httpx.AsFieldErrors(err)
 	if !ok || len(fe.List()) != 1 || fe.List()[0].Field != "limit" {
 		t.Fatalf("expected limit field error, got err=%v", err)
 	}
-	_, err = masterdata.QueryPage(context.Background(), nil, masterdata.PageQuery{
+	_, err = masterdata.QueryPageForTest(context.Background(), nil, masterdata.PageQuery{
 		EnvID:      "main\x00",
 		AppID:      string([]byte{0xff}),
 		Subject:    "sub\x00",

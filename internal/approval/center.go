@@ -2,30 +2,6 @@ package approval
 
 import "hiops/internal/store"
 
-const (
-	RiskClearInstallation = "platform.installation.clear"
-	RiskSendFile          = "basicom.sendfile"
-	RiskPushFile          = "basicom.pushfile"
-	RiskRunScript         = "basicom.runscript"
-	RiskTemplateScript    = "template.script"
-	RiskStackCommand      = "stack.command"
-)
-
-// AllHighRiskOperations lists the historical high-risk operation catalog retained until Z8 cleanup.
-var AllHighRiskOperations = []struct {
-	Code        string `json:"code"`
-	LegacyCode  string `json:"legacyCode"`
-	Label       string `json:"label"`
-	Description string `json:"description"`
-}{
-	{Code: "file.dispatch", LegacyCode: RiskSendFile, Label: "文件分发", Description: "向目标主机批量分发文件"},
-	{Code: "file.collect", LegacyCode: RiskPushFile, Label: "文件收集", Description: "从目标主机批量拉取收集文件"},
-	{Code: "command.run", LegacyCode: RiskRunScript, Label: "命令执行", Description: "在目标主机执行运维脚本或命令"},
-	{Code: "template.script", LegacyCode: RiskTemplateScript, Label: "模板脚本步骤", Description: "部署模板或交付工程中的脚本执行步骤"},
-	{Code: "stack.command", LegacyCode: RiskStackCommand, Label: "堆栈运维命令", Description: "部署堆栈上执行的运维命令"},
-	{Code: RiskClearInstallation, LegacyCode: RiskClearInstallation, Label: "清理安装历史", Description: "清理平台历史安装记录"},
-}
-
 // CenterSchema adds approval_policies, approval_notification_channels, and approval_notifications (Migration v108).
 // Retained until Z8 drops retired approval tables.
 const CenterSchema = `

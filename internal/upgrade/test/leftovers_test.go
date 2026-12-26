@@ -69,25 +69,8 @@ VALUES (143, 'iam_memberships', 'main:u-1', '冲突以角色绑定为准', '{"me
 		t.Fatalf("unexpected step-upgraded leftover list: %+v", list)
 	}
 
-	// Idempotent upsert must not duplicate.
-	tx, err := stepDB.BeginTx(ctx, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for range 2 {
-		if err := upgrade.UpsertLeftoverTx(ctx, tx, upgrade.LeftoverInput{
-			Migration:     144,
-			Category:      "sendapi_reauth",
-			EnvironmentID: "main",
-			Source:        "deploy_templates",
-			ItemKey:       "tpl-1",
-			Reason:        "原网关签名步骤需重新配置认证",
-			Payload:       map[string]any{"steps": 2},
-		}); err != nil {
-			t.Fatalf("UpsertLeftoverTx: %v", err)
-		}
-	}
-	if err := tx.Commit(); err != nil {
+	if _, err := stepDB.ExecContext(ctx, `INSERT INTO upgrade_leftovers(migration,category,environment_id,source,item_key,reason,payload)
+ VALUES(144,'sendapi_reauth','main','deploy_templates','tpl-1','原网关签名步骤需重新配置认证','{"steps":2}')`); err != nil {
 		t.Fatal(err)
 	}
 
@@ -96,7 +79,7 @@ VALUES (143, 'iam_memberships', 'main:u-1', '冲突以角色绑定为准', '{"me
 		t.Fatal(err)
 	}
 	if list2.UnresolvedCount != 2 || len(list2.Items) != 2 {
-		t.Fatalf("expected 2 unresolved leftovers after idempotent upsert, got %+v", list2)
+		t.Fatalf("expected 2 unresolved leftovers, got %+v", list2)
 	}
 
 	// Resolve second item and verify signed audit row written inside tx.

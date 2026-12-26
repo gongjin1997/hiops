@@ -6,24 +6,17 @@ import (
 	"net/http"
 	"time"
 
-	"hiops/internal/agentproto"
 	"hiops/internal/exec"
 	"hiops/internal/httpx"
 	"hiops/internal/observe"
 )
 
 const (
-	ServicePrefix              = httpx.LegacyPrefix + "/opsAppDeploy/api"
-	Prefix                     = ServicePrefix + "/appModel"
-	DeployPrefix               = ServicePrefix + "/deploy"
-	GroupPrefix                = ServicePrefix + "/appModelGroup"
-	StackPrefix                = ServicePrefix + "/stack"
-	StackStatusDeployPath      = StackPrefix + "/deployStack"
-	ModelFileTransportPrefix   = "model-file-"
-	ModelScriptTransportPrefix = "modelscript-"
-	IACInstallMinionExecutor   = "native-install-minion"
-	IACInstallMinionIDPrefix   = "iac-minion-"
-	ModelInstallIDPrefix       = "model-minion-"
+	ServicePrefix = httpx.LegacyPrefix + "/opsAppDeploy/api"
+	Prefix        = ServicePrefix + "/appModel"
+	DeployPrefix  = ServicePrefix + "/deploy"
+	GroupPrefix   = ServicePrefix + "/appModelGroup"
+	StackPrefix   = ServicePrefix + "/stack"
 )
 
 type IACNode struct{ Address, Binding string }
@@ -86,15 +79,6 @@ type ModelFileTransport struct {
 	Approve func(*http.Request, *sql.Tx, string, string, string) (string, error)
 }
 
-// MatchIACFileReceipt verifies the registered file properties against the node's receipt.
-func MatchIACFileReceipt(out agentproto.OperationResult, target, user, digest, mode string) *ModelFileReceipt {
-	if !out.Success || !out.OwnerPrimaryGroup || out.SHA256 != digest || out.Message != target ||
-		out.FileUser != user || out.FileMode != mode || out.IACScript != nil || out.StackStatus != nil {
-		return nil
-	}
-	return &ModelFileReceipt{SHA256: digest, Target: target, User: user, Mode: mode, OwnerPrimaryGroup: true}
-}
-
 type ModelScriptOrder struct {
 	IACAgentBatch
 	Action            string
@@ -148,10 +132,6 @@ type IACInstallMinionBackend struct {
 	AdmitModel     func(context.Context, *sql.Tx, IACInstallOrder, []IACInstallTarget) (IACInstallAssets, error)
 	Observe        func(context.Context, *sql.Tx, IACInstallOrder, IACInstallTarget) (string, error)
 }
-
-type IACInstallRejection string
-
-func (e IACInstallRejection) Error() string { return string(e) }
 
 type StackStatusRequest struct {
 	ID, App, Actor, Stack, Host, Address, Port, Rule string

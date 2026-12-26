@@ -12,7 +12,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/lib/pq"
 	"hiops/internal/agentproto"
 	deploy "hiops/internal/deploy/contract"
 	"hiops/internal/deploy/stack"
@@ -23,6 +22,8 @@ import (
 	"hiops/internal/ops"
 	"hiops/internal/release"
 	"hiops/internal/store"
+
+	"github.com/lib/pq"
 )
 
 const (
@@ -418,18 +419,6 @@ func (s *Service) runStackOpsCommand(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (s *Service) StackCommandBackend() deploy.StackCommandBackend {
-	return deploy.StackCommandBackend{
-		Queue: s.queueStackCommandTx,
-		State: s.readStackCommandStateTx,
-	}
-}
-
-// queueStackCommandTx enqueues a stack ops command for the member's hiops-agent.
-func (s *Service) queueStackCommandTx(ctx context.Context, tx *sql.Tx, req deploy.StackCommandRequest) (exec.Receipt, error) {
-	return s.queueCommandTx(ctx, tx, req, false)
-}
-
 func (s *Service) queueCommandTx(ctx context.Context, tx *sql.Tx, req deploy.StackCommandRequest, v1 bool) (exec.Receipt, error) {
 	if err := ops.CheckBasicScriptRules(ctx, tx, req.Script); err != nil {
 		var rejected *httpx.ReleaseError
@@ -499,43 +488,4 @@ func (s *Service) queueCommandTx(ctx context.Context, tx *sql.Tx, req deploy.Sta
 		return exec.Receipt{}, err
 	}
 	return receipts[0], nil
-}
-
-func (s *Service) readStackCommandStateTx(ctx context.Context, tx *sql.Tx, jobID, app string) (deploy.StackCommandStatus, error) {
-	var status string
-	var receipt []byte
-	var expired bool
-	err := tx.QueryRowContext(ctx, `SELECT t.status, coalesce(t.receipt,'{}'::jsonb), j.deadline <= clock_timestamp()
- FROM ops_basic_targets t
- JOIN ops_basic_jobs j ON j.job=t.job
- JOIN ops_jobs o ON o.job_oid=j.job
- WHERE j.job=$1 AND o.appid=$2 AND starts_with(j.fingerprint,$3)
- ORDER BY t.ordinal LIMIT 1`, jobID, app, stackCommandFingerprintPrefix).Scan(&status, &receipt, &expired)
-	if errors.Is(err, sql.ErrNoRows) {
-		return deploy.StackCommandStatus{}, nil
-	}
-	if err != nil {
-		return deploy.StackCommandStatus{}, err
-	}
-	out := deploy.StackCommandStatus{Status: status}
-	if (status == "queued" || status == "running") && expired {
-		out.Status = "timeout"
-		out.Message = "堆栈运维命令执行超时"
-		return out, nil
-	}
-	if status == "queued" || status == "running" {
-		return out, nil
-	}
-	var res agentproto.OperationResult
-	if json.Unmarshal(receipt, &res) == nil {
-		out.Message = res.Message
-		if res.IACScript != nil {
-			out.ExitCode = res.IACScript.ExitCode
-			out.Outputs = res.IACScript.Outputs
-		}
-	}
-	if status == "failed" || status == "canceled" {
-		out.Status = "fail"
-	}
-	return out, nil
 }

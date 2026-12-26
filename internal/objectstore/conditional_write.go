@@ -11,7 +11,6 @@ import (
 
 	"io"
 	"net/http"
-	"strings"
 )
 
 var ErrObjectVersionChanged = errors.New("对象版本已变更")
@@ -44,19 +43,13 @@ func (o ObjectStore) PutStreamAtVersion(ctx context.Context, bucket, key string,
 	if o.IsNative() {
 		return o.putNativeAtVersion(ctx, bucket, key, body, size, previous)
 	}
-	if bucket == "" {
-		bucket = o.DefaultBucket
-	}
-	if bucket == "" || strings.ContainsAny(bucket, "/\\") || bucket == "." || bucket == ".." || key == "" {
-		return ErrStoreConfiguration
-	}
 	var match, none string
 	if previous.Exists {
 		match = strongObjectETag(previous.ETag)
 	} else {
 		none = "*"
 	}
-	res, err := o.sendConditionalBody(ctx, http.MethodPut, "/"+bucket+"/"+key, nil, body, "application/octet-stream", size, match, none)
+	res, err := o.upload(ctx, bucket, key, body, size, match, none)
 	if err != nil {
 		return err
 	}

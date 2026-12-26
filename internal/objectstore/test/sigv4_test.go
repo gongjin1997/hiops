@@ -69,7 +69,6 @@ type minioStrictS3 struct {
 type minioStoredObj struct {
 	body []byte
 	etag string
-	meta map[string]string
 }
 
 func newMinIOStrictServer(t *testing.T, ak, sk, region string) (*httptest.Server, *minioStrictS3) {
@@ -202,28 +201,6 @@ func (m *minioStrictS3) serveHTTP(w http.ResponseWriter, r *http.Request) {
 
 	switch r.Method {
 	case http.MethodPut:
-		if copySrc := r.Header.Get("x-amz-copy-source"); copySrc != "" {
-			srcKey := strings.TrimPrefix(copySrc, "/")
-			srcObj, ok := m.objects[srcKey]
-			if !ok {
-				w.WriteHeader(http.StatusNotFound)
-				return
-			}
-			if want := r.Header.Get("x-amz-copy-source-if-match"); want != "" && want != srcObj.etag {
-				w.WriteHeader(http.StatusPreconditionFailed)
-				return
-			}
-			if r.Header.Get("If-None-Match") == "*" {
-				if _, exists := m.objects[fullKey]; exists {
-					w.WriteHeader(http.StatusPreconditionFailed)
-					return
-				}
-			}
-			m.objects[fullKey] = minioStoredObj{body: append([]byte(nil), srcObj.body...), etag: srcObj.etag, meta: srcObj.meta}
-			w.Header().Set("Content-Type", "application/xml")
-			_, _ = w.Write([]byte(`<CopyObjectResult><ETag>` + srcObj.etag + `</ETag></CopyObjectResult>`))
-			return
-		}
 		if r.Header.Get("If-None-Match") == "*" {
 			if _, exists := m.objects[fullKey]; exists {
 				w.WriteHeader(http.StatusPreconditionFailed)
@@ -240,14 +217,7 @@ func (m *minioStrictS3) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		sum := sha256.Sum256(body)
 		etag := `"` + hex.EncodeToString(sum[:16]) + `"`
-		meta := map[string]string{}
-		for hk, hv := range r.Header {
-			lk := strings.ToLower(hk)
-			if strings.HasPrefix(lk, "x-amz-meta-") && len(hv) > 0 {
-				meta[strings.TrimPrefix(lk, "x-amz-meta-")] = hv[0]
-			}
-		}
-		m.objects[fullKey] = minioStoredObj{body: body, etag: etag, meta: meta}
+		m.objects[fullKey] = minioStoredObj{body: body, etag: etag}
 		w.Header().Set("ETag", etag)
 		w.WriteHeader(http.StatusOK)
 	case http.MethodHead:
@@ -274,7 +244,7 @@ func (m *minioStrictS3) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func TestMinIOSigV4FullCRUDCopyListAndSigV2Rejected(t *testing.T) {
+func TestMinIOSigV4AndSigV2Rejected(t *testing.T) {
 	srv, backend := newMinIOStrictServer(t, "minioadmin", "miniosecret123", "cn-north-1")
 	ctx := context.Background()
 
@@ -285,14 +255,14 @@ func TestMinIOSigV4FullCRUDCopyListAndSigV2Rejected(t *testing.T) {
 		AccessKey:     "minioadmin",
 		SecretKey:     "miniosecret123",
 	}
-	if err := v2Store.Put(ctx, "hiops-test", "pkg/hello.txt", "text/plain", []byte("hi")); err == nil {
+	if err := v2Store.PutStream(ctx, "hiops-test", "pkg/hello.txt", strings.NewReader("hi"), 2); err == nil {
 		t.Fatal("expected SigV2 request to be rejected by SigV4-only MinIO server")
 	}
 	if backend.sigV2 == 0 {
 		t.Fatal("expected server to observe SigV2 attempt")
 	}
 
-	// 2. SigV4 MUST succeed for Put, Get, Exists, PutStreamWithMetadata, PutStreamAtVersion, CopyObjectAtVersion, ListDirectory, Delete.
+	// 2. Every operation must succeed with SigV4.
 	v4Store := objectstore.ObjectStore{
 		Endpoint:         srv.URL,
 		DefaultBucket:    "hiops-test",
@@ -304,44 +274,26 @@ func TestMinIOSigV4FullCRUDCopyListAndSigV2Rejected(t *testing.T) {
 	if err := v4Store.ValidateOptional("object_storage"); err != nil {
 		t.Fatalf("valid SigV4 store rejected: %v", err)
 	}
-	if err := v4Store.Put(ctx, "hiops-test", "releases/v1/应用包.tar.gz", "application/gzip", []byte("payload-v1")); err != nil {
-		t.Fatalf("SigV4 Put failed: %v", err)
+	if err := v4Store.PutStream(ctx, "hiops-test", "releases/v1/应用包.tar.gz", strings.NewReader("payload-v1"), 10); err != nil {
+		t.Fatalf("SigV4 PutStream failed: %v", err)
 	}
-	got, err := v4Store.Get(ctx, "hiops-test", "releases/v1/应用包.tar.gz")
+	got, err := v4Store.GetLimited(ctx, "hiops-test", "releases/v1/应用包.tar.gz", 100)
 	if err != nil || string(got) != "payload-v1" {
-		t.Fatalf("SigV4 Get mismatch: %q err=%v", string(got), err)
-	}
-	exists, err := v4Store.ObjectExists(ctx, "hiops-test", "releases/v1/应用包.tar.gz")
-	if err != nil || !exists {
-		t.Fatalf("SigV4 ObjectExists failed: exists=%v err=%v", exists, err)
-	}
-	if err := v4Store.PutStreamWithMetadata(ctx, "hiops-test", "releases/v1/meta.bin", bytes.NewReader([]byte("meta-body")), 9, map[string]string{"sha256": "abc123"}); err != nil {
-		t.Fatalf("SigV4 PutStreamWithMetadata failed: %v", err)
-	}
-	if backend.objects["hiops-test/releases/v1/meta.bin"].meta["sha256"] != "abc123" {
-		t.Fatalf("metadata not preserved: %#v", backend.objects["hiops-test/releases/v1/meta.bin"].meta)
-	}
-	srcETag := backend.objects["hiops-test/releases/v1/meta.bin"].etag
-	if err := v4Store.CopyObjectAtVersion(ctx, "hiops-test", "releases/v1/meta.bin", "hiops-test", "releases/v2/meta-copy.bin", srcETag, objectstore.ObjectVersion{}); err != nil {
-		t.Fatalf("SigV4 CopyObjectAtVersion failed: %v", err)
-	}
-	copied, err := v4Store.Get(ctx, "hiops-test", "releases/v2/meta-copy.bin")
-	if err != nil || string(copied) != "meta-body" {
-		t.Fatalf("SigV4 copied object mismatch: %q err=%v", string(copied), err)
+		t.Fatalf("SigV4 GetLimited mismatch: %q err=%v", string(got), err)
 	}
 	// Conditional conflict check
-	if err := v4Store.PutStreamAtVersion(ctx, "hiops-test", "releases/v2/meta-copy.bin", bytes.NewReader([]byte("x")), 1, objectstore.ObjectVersion{}); !errors.Is(err, objectstore.ErrObjectVersionChanged) {
+	if err := v4Store.PutStreamAtVersion(ctx, "hiops-test", "releases/v1/应用包.tar.gz", bytes.NewReader([]byte("x")), 1, objectstore.ObjectVersion{}); !errors.Is(err, objectstore.ErrObjectVersionChanged) {
 		t.Fatalf("expected objectstore.ErrObjectVersionChanged on existing object, got %v", err)
 	}
 	entries, err := v4Store.ListDirectory(ctx, "hiops-test", "releases/")
-	if err != nil || len(entries) < 2 {
+	if err != nil || len(entries) != 1 || !entries[0].Folder {
 		t.Fatalf("SigV4 ListDirectory failed: %#v err=%v", entries, err)
 	}
-	if _, err := v4Store.DeleteObject(ctx, "hiops-test", "releases/v2/meta-copy.bin"); err != nil {
+	if _, err := v4Store.DeleteObject(ctx, "hiops-test", "releases/v1/应用包.tar.gz"); err != nil {
 		t.Fatalf("SigV4 DeleteObject failed: %v", err)
 	}
-	if backend.sigV4 < 8 {
-		t.Fatalf("expected >=8 verified SigV4 requests, got %d", backend.sigV4)
+	if backend.sigV4 < 5 {
+		t.Fatalf("expected >=5 verified SigV4 requests, got %d", backend.sigV4)
 	}
 
 	// 3. Invalid SignatureVersion or Region must fail closed in ValidateOptional.

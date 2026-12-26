@@ -14,7 +14,6 @@ import (
 
 const (
 	NodeLifecycleSchema = nodeLifecycleSchema
-	OriginalFileCommand = originalFileCommand
 	OriginalConnection  = originalConnection
 )
 
@@ -31,9 +30,7 @@ type Service struct {
 	LegacyAppID           func() string
 	OpenScopedDB          func(ctx context.Context, env string) (*sql.DB, error)
 
-	RecordLegacyAudit        func(r *http.Request, action, target string)
-	IsIACInstallProvision    func(id string) bool
-	AuthorizeIACInstallClaim func(ctx context.Context, tx *sql.Tx, agent release.ReleaseAgentIdentity, workID string) (bool, bool, error)
+	RecordLegacyAudit func(r *http.Request, action, target string)
 }
 
 func (s *Service) controlDB() *sql.DB {
@@ -78,12 +75,10 @@ func (s *Service) enrollService() *enroll.Service {
 		Routes:  s.Routes,
 		Release: s.Release,
 
-		EnrollmentAgentBinary:    s.EnrollmentAgentBinary,
-		LegacyProject:            s.LegacyProject,
-		LegacyAppID:              s.LegacyAppID,
-		OpenScopedDB:             s.OpenScopedDB,
-		IsIACInstallProvision:    s.IsIACInstallProvision,
-		AuthorizeIACInstallClaim: s.AuthorizeIACInstallClaim,
+		EnrollmentAgentBinary: s.EnrollmentAgentBinary,
+		LegacyProject:         s.LegacyProject,
+		LegacyAppID:           s.LegacyAppID,
+		OpenScopedDB:          s.OpenScopedDB,
 	}
 }
 
@@ -107,7 +102,3 @@ func (s *Service) registerEnvironmentAlias(m *http.ServeMux, method, suffix, per
 func (s *Service) RegisterNodeEnrollment(m *http.ServeMux) { s.enrollService().RegisterEnrollment(m) }
 func (s *Service) RegisterNodeProvision(m *http.ServeMux)  { s.enrollService().RegisterProvision(m) }
 func (s *Service) RegisterPeerProbeAPI(m *http.ServeMux)   { s.peerProbeService().RegisterAPI(m) }
-
-func (s *Service) QueueNodeProvisionTx(ctx context.Context, tx *sql.Tx, project, actor, key, nodeID, version, correlation string) (string, error) {
-	return s.enrollService().QueueProvisionTx(ctx, tx, project, actor, key, nodeID, version, correlation)
-}

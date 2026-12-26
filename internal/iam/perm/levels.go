@@ -235,25 +235,6 @@ func RequiredLevel(codes ...string) (Level, bool) {
 	return lowest, found
 }
 
-// MaxEnvPermissionLevel computes the highest environment Level implied by a set of permissions.
-// Used during Z2 data migration when converting custom environment roles to manage/operate/read.
-func MaxEnvPermissionLevel(codes []string) (Level, bool) {
-	highest := LevelNone
-	for _, code := range codes {
-		lv, ok := LevelOf(strings.TrimSpace(code))
-		if !ok || lv == LevelPlatform || lv == LevelNone {
-			continue
-		}
-		if lv > highest {
-			highest = lv
-		}
-	}
-	if highest == LevelNone {
-		return LevelNone, false
-	}
-	return highest, true
-}
-
 // PlatformPermissions returns all sorted platform-level permission codes.
 func PlatformPermissions() []string {
 	out := make([]string, 0, 12)

@@ -166,17 +166,3 @@ func (o ObjectStore) nativeDirectory(ctx context.Context, bucket, prefix string)
 	}
 	return append(folders, files...), nil
 }
-
-func (o ObjectStore) nativeRootPrefixes(ctx context.Context, bucket string) ([]string, error) {
-	entries, err := o.nativeDirectory(ctx, bucket, "")
-	if err != nil {
-		return nil, err
-	}
-	prefixes := []string{}
-	for _, entry := range entries {
-		if entry.Folder {
-			prefixes = append(prefixes, entry.Key)
-		}
-	}
-	return prefixes, nil
-}

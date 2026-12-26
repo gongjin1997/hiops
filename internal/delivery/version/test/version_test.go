@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"hiops/internal/app"
-	"hiops/internal/delivery/kitting"
 	"hiops/internal/delivery/version"
 	delivwire "hiops/internal/delivery/wire"
 	"hiops/internal/httpx"
@@ -127,9 +126,9 @@ func TestProductVersionImportDiffSigningTamperAndBatchScriptApprovalPostgres(t *
 		t.Fatal(err)
 	}
 
-	// 1. Configurable transfer size cap (问题 28d): cap at 64 KiB -> 512 KiB artifact rejected!
-	kitting.SetMaxArtifactTransferBytes(64 << 10)
-	t.Cleanup(func() { kitting.SetMaxArtifactTransferBytes(kitting.DefaultMaxVerifiedArtifactBytes) })
+	// 1. A file larger than the limit is refused.
+	restoreLimit := version.SetMaxArtifactBytesForTest(64 << 10)
+	t.Cleanup(restoreLimit)
 	overCapResp := h.DoRaw(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{
 		"manifestRelPath": "1.0.0/" + sampleproduct.ProductCode + "/manifest-v2.json",
 		"publicKeyBase64": pubB64,
@@ -138,7 +137,7 @@ func TestProductVersionImportDiffSigningTamperAndBatchScriptApprovalPostgres(t *
 	if overCapResp.StatusCode == http.StatusCreated {
 		t.Fatal("expected import exceeding configurable transfer size cap to be rejected")
 	}
-	kitting.SetMaxArtifactTransferBytes(kitting.DefaultMaxVerifiedArtifactBytes)
+	restoreLimit()
 
 	// 2. Import 1.0.0 with Ed25519 signature -> succeeds EVEN BEFORE any script is approved!
 	var v100 version.ProductVersion

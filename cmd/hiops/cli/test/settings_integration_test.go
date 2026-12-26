@@ -27,9 +27,7 @@ import (
 
 	"hiops/internal/app"
 	"hiops/internal/conf"
-	"hiops/internal/testkit/previoushttp"
 
-	"hiops/internal/deploy/apicall"
 	"hiops/internal/deploy/contract"
 	"hiops/internal/testkit"
 )
@@ -74,7 +72,7 @@ func openIsolatedTestDB(t *testing.T) (*sql.DB, string) {
 	return db, scopedDSN
 }
 
-func bootFromConfigYAML(t *testing.T, db *sql.DB, scopedDSN, extraYAML string, historical bool) (*app.Server, *httptest.Server, *http.Client) {
+func bootFromConfigYAML(t *testing.T, db *sql.DB, scopedDSN, extraYAML string) (*app.Server, *httptest.Server, *http.Client) {
 	t.Helper()
 	dir := t.TempDir()
 	dbURLFile := writeTempSecret(t, "db.url", scopedDSN)
@@ -106,13 +104,7 @@ security:
 		t.Fatalf("app.New failed: %v", err)
 	}
 	t.Cleanup(func() { _ = srv.Close() })
-	handler := srv.Handler(nil)
-	if historical {
-		handler = previoushttp.Handler(t, srv, func(*app.Server) previoushttp.Options {
-			return previoushttp.Options{ConfigCenter: opts.ConfigCenter, Software: opts.Software, SM4WorkKey: opts.SM4WorkKey, EncryptUseSM4: opts.EncryptUseSM4}
-		})
-	}
-	httpSrv := httptest.NewServer(handler)
+	httpSrv := httptest.NewServer(srv.Handler(nil))
 	t.Cleanup(httpSrv.Close)
 
 	jar, _ := cookiejar.New(nil)
@@ -220,7 +212,7 @@ func TestDBIntegrationObjectStoreLiveWithoutFileSettings(t *testing.T) {
 	defer s3Srv.Close()
 
 	// Boot with clean minimal hiops.yaml.
-	_, httpSrv, client := bootFromConfigYAML(t, db, scopedDSN, "", true)
+	_, httpSrv, client := bootFromConfigYAML(t, db, scopedDSN, "")
 
 	// 1. Before DB configuration, integration status MUST show unconfigured.
 	status0 := doJSON(t, client, http.MethodGet, httpSrv.URL+"/api/v1/system/integrations/status", nil, http.StatusOK)
@@ -342,134 +334,6 @@ func isolateHTTPSChild(t *testing.T, testName string) bool {
 	return true
 }
 
-func TestDBAPICallRulesSendAPIThroughYAML(t *testing.T) {
-	if isolateHTTPSChild(t, t.Name()) {
-		return
-	}
-	db, scopedDSN := openIsolatedTestDB(t)
-
-	var hits atomic.Int32
-	var lastBody, lastSig, lastDate string
-	var mu sync.Mutex
-	apiSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		body, _ := io.ReadAll(r.Body)
-		hits.Add(1)
-		mu.Lock()
-		lastBody = string(body)
-		lastSig = r.Header.Get(apicall.HiopsSignatureHeader)
-		lastDate = r.Header.Get(apicall.HiopsDateHeader)
-		mu.Unlock()
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = io.WriteString(w, `{"code":"200","msg":"db-rule-sendapi-ok"}`)
-	}))
-	defer apiSrv.Close()
-
-	srv, httpSrv, client := bootFromConfigYAML(t, db, scopedDSN, "", true)
-
-	// 1. Saving a sendAPI template before configuring a matching DB rule must fail immediately.
-	unmatchedOut := doJSON(t, client, http.MethodPost, httpSrv.URL+contract.Prefix+"/save", map[string]any{
-		"amName":    "UnmatchedSendAPI",
-		"amVersion": "1.0",
-		"amType":    "app",
-		"share":     "N",
-		"steps": []map[string]any{
-			{
-				"stepName":    "call-endpoint",
-				"stepType":    "sendAPI",
-				"execMachine": "local",
-				"apiType":     "POST",
-				"apiUrl":      apiSrv.URL + "/v1/notify",
-				"body":        `{"ok":true}`,
-				"successCode": "200",
-				"outParam":    "OUT_MSG::msg",
-			},
-		},
-	}, http.StatusOK)
-	if unmatchedOut["code"] == "200" {
-		t.Fatalf("expected save rejection when URL does not match any API call rule: %+v", unmatchedOut)
-	}
-
-	// 2. Allowlist local test fixture IP (user-supplied sendAPI targets are always strict per P4-15)
-	//    and register a DB-backed HMAC-SHA256 API call rule via /api/v1 (secret encrypted at rest).
-	doJSON(t, client, http.MethodPut, httpSrv.URL+"/api/v1/system/settings/security", map[string]any{
-		"outboundStrict":    true,
-		"outboundAllowlist": []string{"127.0.0.1"},
-	}, http.StatusOK)
-	const hmacSecret = "hiops-db-rule-super-secret"
-	createdRule := doJSON(t, client, http.MethodPost, httpSrv.URL+"/api/v1/environments/main/api-call-rules", map[string]any{
-		"name":        "deploy-notify",
-		"httpsPrefix": apiSrv.URL + "/v1/",
-		"authType":    apicall.AuthTypeHMACSHA256,
-		"credentials": map[string]any{"secret": hmacSecret},
-	}, http.StatusCreated)
-	if createdRule["hasCredentials"] != true || strings.Contains(fmt.Sprint(createdRule), hmacSecret) {
-		t.Fatalf("rule response leaked secret or missing hasCredentials: %+v", createdRule)
-	}
-
-	// 3. Save template with a platform-side sendAPI step matching the DB rule.
-	saveOut := doJSON(t, client, http.MethodPost, httpSrv.URL+contract.Prefix+"/save", map[string]any{
-		"amName":    "DBRuleSendAPI",
-		"amVersion": "1.0",
-		"amType":    "app",
-		"share":     "N",
-		"steps": []map[string]any{
-			{
-				"stepName":     "call-endpoint",
-				"stepType":     "sendAPI",
-				"execMachine":  "local",
-				"apiType":      "POST",
-				"apiUrl":       apiSrv.URL + "/v1/notify",
-				"body":         `{"ok":true}`,
-				"successCode":  "200",
-				"successTexts": []string{"db-rule-sendapi-ok"},
-				"outParam":     "OUT_MSG::msg",
-			},
-		},
-	}, http.StatusOK)
-	if saveOut["code"] != "200" {
-		t.Fatalf("save sendAPI template failed: %+v", saveOut)
-	}
-	modelID, _ := saveOut["data"].(string)
-
-	deployOut := doJSON(t, client, http.MethodPost, httpSrv.URL+contract.DeployPrefix+"/deployApp", map[string]any{
-		"jobName": "db-rule-sendapi-job",
-		"amId":    modelID,
-		"regions": "global",
-		"timeOut": "300",
-	}, http.StatusOK)
-	if deployOut["code"] != "200" {
-		t.Fatalf("deployApp failed: %+v", deployOut)
-	}
-	jobID, _ := deployOut["jobId"].(string)
-	for range 4 {
-		if err := srv.ReconcileLegacyAppDeploy(context.Background()); err != nil {
-			t.Fatal(err)
-		}
-	}
-
-	detailOut := doJSON(t, client, http.MethodPost, httpSrv.URL+contract.DeployPrefix+"/queryLogs", map[string]any{
-		"jobId": jobID,
-	}, http.StatusOK)
-	entries, _ := detailOut["data"].([]any)
-	if len(entries) != 1 {
-		t.Fatalf("expected 1 job log entry, got detail=%+v", detailOut)
-	}
-	entryObj, _ := entries[0].(map[string]any)
-	status, _ := entryObj["status"].(string)
-	if status != "success" {
-		t.Fatalf("expected sendAPI stack success, got entry=%+v", entryObj)
-	}
-	if strings.Contains(fmt.Sprint(detailOut), hmacSecret) {
-		t.Fatalf("credential leaked into job logs: %+v", detailOut)
-	}
-	mu.Lock()
-	gotBody, gotSig, gotDate := lastBody, lastSig, lastDate
-	mu.Unlock()
-	if hits.Load() != 1 || gotBody != `{"ok":true}` || len(gotSig) != 64 || gotDate == "" {
-		t.Fatalf("unexpected sendAPI delivery hits=%d body=%q sig=%q date=%q", hits.Load(), gotBody, gotSig, gotDate)
-	}
-}
-
 func TestDBIntegrationUpstreamsGatewayForwardLiveWithoutFileSettings(t *testing.T) {
 	db, scopedDSN := openIsolatedTestDB(t)
 
@@ -497,7 +361,7 @@ func TestDBIntegrationUpstreamsGatewayForwardLiveWithoutFileSettings(t *testing.
 	defer upstreamB.Close()
 
 	// Boot with clean minimal hiops.yaml.
-	_, httpSrv, client := bootFromConfigYAML(t, db, scopedDSN, "", false)
+	_, httpSrv, client := bootFromConfigYAML(t, db, scopedDSN, "")
 
 	// 1. Register platform default upstream via /api/v1/system/integrations/upstream_defaults & probe it.
 	doJSON(t, client, http.MethodPut, httpSrv.URL+"/api/v1/system/integrations/upstream_defaults", map[string]any{

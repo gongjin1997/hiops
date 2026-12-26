@@ -9,10 +9,11 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/lib/pq"
 	"hiops/internal/httpx"
 	"hiops/internal/iam/token"
 	"hiops/internal/store"
+
+	"github.com/lib/pq"
 )
 
 // DeleteDeps wires the environment/control DB handles and audit callback for

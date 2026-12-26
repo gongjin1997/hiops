@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"strconv"
@@ -199,14 +198,6 @@ func InventoryError(w http.ResponseWriter, err error) {
 
 // PortalInput is an alias for dynamic JSON payloads used by portal routes.
 type PortalInput = map[string]any
-
-// PortalText returns a string rendering of in[key], or "" if nil/missing.
-func PortalText(in PortalInput, key string) string {
-	if val := in[key]; val != nil {
-		return fmt.Sprint(val)
-	}
-	return ""
-}
 
 // LongTransferTimeout is how long one file upload or download may take. The server's
 // default read and write deadlines are 2 minutes, which cut a 128 MB file off on links

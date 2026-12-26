@@ -1065,7 +1065,7 @@ func (f planRegistryFixture) stageAdmission(t *testing.T) {
 		planExec(t, h.DB, `INSERT INTO cmdb_inventory_assets(project_id,id,model_id,name,external_key,environment,business_group,resource_group,attrs) VALUES
  ($1,$2,'lab-model',$2,$2,'staging','test-b','test-r','{}')`, h.EnvID, host)
 		pv := f.versions[i]
-		digest, err := h.Server.SiteService().ComputePrecheckInputDigest(t.Context(), h.EnvID, pv.ID)
+		digest, err := h.Server.SiteService().PrecheckInputDigestForTest(t.Context(), h.EnvID, pv.ID)
 		if err != nil {
 			t.Fatal(err)
 		}

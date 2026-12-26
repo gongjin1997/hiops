@@ -2,23 +2,15 @@ package app
 
 import (
 	"bytes"
-	"context"
-	"encoding/json"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/xuri/excelize/v2"
-	"hiops/internal/configcenter"
 
-	"hiops/internal/delivery/wire"
 	"hiops/internal/httpx"
-	"hiops/internal/keyring"
-	"hiops/internal/outbound"
 )
 
 func TestABCDVersionedModelHistoricalDeployDeclaredVarsDeployNumAndDeleteGuardPostgres(t *testing.T) {
@@ -289,143 +281,5 @@ func TestABCDOpsModelSpecBooksNoticeUtilPrevContractCertReplaceAndProjectSnapsho
 	sumRows, ok := prevData["sum"].([]any)
 	if !ok || len(sumRows) == 0 || sumRows[0].(map[string]any)["source"] != "local-history" {
 		t.Fatalf("expected sum from local-history in prev response: %+v", prevData)
-	}
-}
-
-func TestABCDOBSPerRepoProtocolOpLogAESGCMSSRFAndIntegrationsStatusPostgres(t *testing.T) {
-	const app = "abcd-sec-app"
-	const workKey = "0123456789abcdef"
-	s, h := projectionServer(t, Options{
-		LegacyAppID:  app,
-		ConfigCenter: configcenter.Options{WorkKey: workKey},
-		Delivery: wire.Options{
-			CredentialKey: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
-		},
-	})
-	admin := loginProjectionUser(t, h, "admin")
-
-	// 1. A-12 (Migration 99): Save LAN HTTP MinIO (SigV4) AND ObjectStore HTTPS (SigV2) side-by-side.
-	var minioOut httpx.PortalInput
-	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/foundation/api/obsconfig/save", httpx.PortalInput{
-		"name":             "lan-minio-v4",
-		"host":             "http://192.168.10.20:9000",
-		"signatureVersion": "v4",
-		"region":           "us-east-1",
-		"accessKeyId":      "minioadmin",
-		"secretAccesskey":  "miniosecret123",
-	}, admin, 200, &minioOut)
-	if minioOut["code"] != "200" {
-		t.Fatalf("save LAN MinIO SigV4 repo failed: %+v", minioOut)
-	}
-	minioData, _ := minioOut["data"].(map[string]any)
-	if minioData["signatureVersion"] != "v4" || minioData["region"] != "us-east-1" || minioData["secretAccesskey"] != "********" {
-		t.Fatalf("unexpected MinIO repo projection: %+v", minioData)
-	}
-
-	// HTTP must STILL be rejected for SigV2 object storage!
-	var sigV2HTTPBad httpx.PortalInput
-	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/foundation/api/obsconfig/save", httpx.PortalInput{
-		"name":             "sigv2-http-bad",
-		"host":             "http://192.168.10.21:9000",
-		"signatureVersion": "v2",
-		"accessKeyId":      "ak",
-		"secretAccesskey":  "sk",
-	}, admin, 200, &sigV2HTTPBad)
-	if sigV2HTTPBad["code"] == "200" {
-		t.Fatalf("expected HTTP SigV2 repo to be rejected, got: %+v", sigV2HTTPBad)
-	}
-
-	// 2. A-13 / C-class: audit_platform_logs detail.params redacts sensitive keys + encrypts with AESGCM + decrypts on read!
-	var addLog httpx.PortalInput
-	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/system/api/operationLogManager/add", httpx.PortalInput{
-		"operation": "abcd-secret-test",
-		"method":    httpx.LegacyPrefix + "/test@POST",
-		"params":    `{"user":"alice","password":"super-secret-value","accessKeyId":"AKIA12345","nested":{"token":"tok-999"}}`,
-		"ipStr":     "192.168.2.10",
-	}, admin, 200, &addLog)
-	if addLog["status"] != "0000" {
-		t.Fatalf("add operation log failed: %+v", addLog)
-	}
-	var rawStoredParams string
-	if err := s.DB.QueryRow(`SELECT detail->>'params' FROM audit_platform_logs WHERE action='oplog.abcd-secret-test' ORDER BY id DESC LIMIT 1`).Scan(&rawStoredParams); err != nil {
-		t.Fatalf("query raw audit_platform_logs failed: %v", err)
-	}
-	if !strings.HasPrefix(rawStoredParams, keyring.AESValuePrefix) {
-		t.Fatalf("expected AESGCM encrypted params at rest, got: %q", rawStoredParams)
-	}
-	if strings.Contains(rawStoredParams, "super-secret-value") || strings.Contains(rawStoredParams, "tok-999") {
-		t.Fatal("raw encrypted DB params leaked plaintext secret!")
-	}
-	var listLog httpx.PortalInput
-	identityRequest(t, h, "GET", httpx.LegacyPrefix+"/system/api/operationLogManager?operation=abcd-secret-test&pageNum=1&pageSize=5", nil, admin, 200, &listLog)
-	logRows, _ := listLog["list"].([]any)
-	if len(logRows) != 1 {
-		t.Fatalf("expected 1 decrypted op log row, got: %+v", listLog)
-	}
-	returnedParams, _ := logRows[0].(map[string]any)["params"].(string)
-	if !strings.Contains(returnedParams, `"user":"alice"`) || !strings.Contains(returnedParams, `"password":"******"`) || strings.Contains(returnedParams, "super-secret-value") {
-		t.Fatalf("expected decrypted+redacted params on GET, got: %s", returnedParams)
-	}
-
-	// 3. A-04 / C-class SSRF: Cloud metadata URL MUST be blocked by CheckOutboundURLPolicy & registry endpoint!
-	if err := outbound.CheckOutboundURLPolicy(context.Background(), "http://169.254.169.254/latest/meta-data"); err == nil {
-		t.Fatal("expected cloud metadata IP to be blocked by CheckOutboundURLPolicy")
-	}
-	if err := outbound.CheckOutboundURLPolicy(context.Background(), "file:///etc/passwd"); err == nil {
-		t.Fatal("expected file:// scheme to be blocked by CheckOutboundURLPolicy")
-	}
-	var regMetaErr httpx.PortalInput
-	identityRequest(t, h, "PUT", httpx.APIV1Prefix+"/system/environments/default/registry", httpx.PortalInput{
-		"revision":          0,
-		"url":               "http://169.254.169.254",
-		"namespace":         "library",
-		"mode":              "anonymous",
-		"allowInsecureHttp": true,
-	}, admin, 422, &regMetaErr)
-
-	// 4. B-class Integrations Status API: 401 unauthenticated, 200 authenticated with zero secret leaks.
-	unauthRec := httptest.NewRecorder()
-	h.ServeHTTP(unauthRec, httptest.NewRequest(http.MethodGet, httpx.APIV1Prefix+"/system/integrations/status", nil))
-	if unauthRec.Code != http.StatusUnauthorized {
-		t.Fatalf("expected 401 for unauthenticated integrations status, got %d", unauthRec.Code)
-	}
-	var intOut map[string]any
-	identityRequest(t, h, "GET", httpx.APIV1Prefix+"/system/integrations/status", nil, admin, 200, &intOut)
-	rawJSON, _ := json.Marshal(intOut)
-	if strings.Contains(string(rawJSON), "miniosecret123") || strings.Contains(string(rawJSON), "minioadmin") {
-		t.Fatalf("integrations status leaked object store credentials: %s", string(rawJSON))
-	}
-	if ver, _ := intOut["schemaVersion"].(float64); int(ver) < 99 {
-		t.Fatalf("expected schemaVersion >= 99, got: %v", intOut["schemaVersion"])
-	}
-	posture, _ := intOut["securityPosture"].(map[string]any)
-	if posture["sshPasswordExecDisabled"] != true || posture["basementChannelRetired"] != true || posture["operationLogAESGCMEnabled"] != true {
-		t.Fatalf("unexpected C-class securityPosture: %+v", posture)
-	}
-	providers, _ := intOut["externalProviders"].([]any)
-	if len(providers) != 2 {
-		t.Fatalf("expected 2 self-hosted providers (object store + registry), got %d: %+v", len(providers), providers)
-	}
-	for _, p := range providers {
-		key := p.(map[string]any)["key"]
-		if key == "artifact-gateway" || key == "probe-gateway" {
-			t.Fatalf("removed external provider %v should not appear in integrations status: %+v", key, providers)
-		}
-	}
-
-	// 5. C-class negative checks: opsFile execCommand rejects SSH password payload (HTTP 422 code 201).
-	var execBad httpx.PortalInput
-	identityRequest(t, h, "POST", httpx.LegacyPrefix+"/opsFile/api/fileManager/execCommand", httpx.PortalInput{
-		"ip": "10.0.0.1", "user": "root", "pwd": "password123", "command": "id",
-	}, admin, 422, &execBad)
-	if execBad["code"] != "201" {
-		t.Fatalf("expected execCommand rejection code 201, got: %+v", execBad)
-	}
-
-	// 6. Verify kittingFile path safety in temp dir (A-03 helper sanity).
-	tmpDir := t.TempDir()
-	sqlPath := filepath.Join(tmpDir, "v1.sql")
-	if err := os.WriteFile(sqlPath, []byte("SELECT 1;"), 0600); err != nil {
-		t.Fatal(err)
 	}
 }

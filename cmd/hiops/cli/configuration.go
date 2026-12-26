@@ -15,7 +15,7 @@ import (
 	"hiops/internal/upgrade"
 )
 
-func ConfiguredPlatform(cfg conf.Config, sec conf.Secrets) (app.Options, error) {
+func ConfiguredPlatformForTest(cfg conf.Config, sec conf.Secrets) (app.Options, error) {
 	return configuredPlatform(cfg, sec)
 }
 

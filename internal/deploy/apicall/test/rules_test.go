@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"hiops/internal/deploy/apicall"
+	"hiops/internal/httpx"
 )
 
 func TestApplyAPICallAuthAllModesAndHMACVector(t *testing.T) {
@@ -57,7 +58,7 @@ func TestApplyAPICallAuthAllModesAndHMACVector(t *testing.T) {
 		t.Fatalf("test vector body sha mismatch: got %s", hex.EncodeToString(bodySum[:]))
 	}
 	wantCanonical := "POST\n/v1/deploy\na=0&a=1&z=2\n" + wantBodySHA + "\n2026-12-08T12:00:00Z"
-	if gotCanonical := apicall.CanonicalHiopsHMACString(reqHMAC.Method, reqHMAC.URL, body, "2026-12-08T12:00:00Z"); gotCanonical != wantCanonical {
+	if gotCanonical := httpx.CanonicalHiopsHMACString(reqHMAC.Method, reqHMAC.URL, body, "2026-12-08T12:00:00Z"); gotCanonical != wantCanonical {
 		t.Fatalf("canonical string mismatch:\ngot:\n%s\nwant:\n%s", gotCanonical, wantCanonical)
 	}
 	const fixedExpectedSig = "ae0c20e3bf7bfdc7591dd0d26524247802942bc89ada840c9fe785d6aba6aaaa"

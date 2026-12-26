@@ -51,7 +51,7 @@ func TestPermissionCatalogAndBuiltinRoles(t *testing.T) {
 	}
 
 	// platform_admin: all 12 system.*, ZERO environment permissions
-	pa, ok := perm.BuiltinRoleByCode(perm.RolePlatformAdmin)
+	pa, ok := builtinRole(perm.RolePlatformAdmin)
 	if !ok || pa.ScopeType != perm.ScopePlatform || len(pa.Permissions) != 12 {
 		t.Fatalf("unexpected platform_admin definition: %+v", pa)
 	}
@@ -62,7 +62,7 @@ func TestPermissionCatalogAndBuiltinRoles(t *testing.T) {
 	}
 
 	// platform_auditor: read-only system permissions + oplog
-	paud, ok := perm.BuiltinRoleByCode(perm.RolePlatformAuditor)
+	paud, ok := builtinRole(perm.RolePlatformAuditor)
 	if !ok || paud.ScopeType != perm.ScopePlatform {
 		t.Fatalf("unexpected platform_auditor definition: %+v", paud)
 	}
@@ -76,7 +76,7 @@ func TestPermissionCatalogAndBuiltinRoles(t *testing.T) {
 	}
 
 	// env_admin: all 60 environment permissions, ZERO platform permissions
-	ea, ok := perm.BuiltinRoleByCode(perm.RoleEnvAdmin)
+	ea, ok := builtinRole(perm.RoleEnvAdmin)
 	if !ok || ea.ScopeType != perm.ScopeEnvironment || len(ea.Permissions) != 60 {
 		t.Fatalf("unexpected env_admin definition: %+v", ea)
 	}
@@ -87,7 +87,7 @@ func TestPermissionCatalogAndBuiltinRoles(t *testing.T) {
 	}
 
 	// env_operator: verify exact exclusions per 方案 7.3
-	eo, ok := perm.BuiltinRoleByCode(perm.RoleEnvOperator)
+	eo, ok := builtinRole(perm.RoleEnvOperator)
 	if !ok || eo.ScopeType != perm.ScopeEnvironment {
 		t.Fatalf("unexpected env_operator definition: %+v", eo)
 	}
@@ -101,7 +101,7 @@ func TestPermissionCatalogAndBuiltinRoles(t *testing.T) {
 		perm.PermAuditLogRead,
 	}
 	for _, ex := range operatorExcluded {
-		if perm.RoleCodeHasPermission(perm.RoleEnvOperator, ex) {
+		if roleAllows(perm.RoleEnvOperator, ex) {
 			t.Fatalf("env_operator must NOT hold %s", ex)
 		}
 	}
@@ -114,19 +114,19 @@ func TestPermissionCatalogAndBuiltinRoles(t *testing.T) {
 		perm.PermGatewayRuleWrite,
 		perm.PermObserveAlertHandle,
 	} {
-		if !perm.RoleCodeHasPermission(perm.RoleEnvOperator, inc) {
+		if !roleAllows(perm.RoleEnvOperator, inc) {
 			t.Fatalf("env_operator must hold %s", inc)
 		}
 	}
 
 	// env_viewer vs env_auditor: audit.log:read separation
-	if perm.RoleCodeHasPermission(perm.RoleEnvViewer, perm.PermAuditLogRead) {
+	if roleAllows(perm.RoleEnvViewer, perm.PermAuditLogRead) {
 		t.Fatal("env_viewer must NOT hold audit.log:read")
 	}
-	if !perm.RoleCodeHasPermission(perm.RoleEnvAuditor, perm.PermAuditLogRead) {
+	if !roleAllows(perm.RoleEnvAuditor, perm.PermAuditLogRead) {
 		t.Fatal("env_auditor MUST hold audit.log:read")
 	}
-	if perm.RoleCodeHasPermission(perm.RoleEnvAuditor, perm.PermReleaseExecute) || perm.RoleCodeHasPermission(perm.RoleEnvViewer, perm.PermOpsDispatchExecute) {
+	if roleAllows(perm.RoleEnvAuditor, perm.PermReleaseExecute) || roleAllows(perm.RoleEnvViewer, perm.PermOpsDispatchExecute) {
 		t.Fatal("viewer/auditor roles must not hold write/execute permissions")
 	}
 }
@@ -160,7 +160,7 @@ func TestCanonicalNavigationAndPermissionComputation(t *testing.T) {
 	}
 
 	// 1. platform_admin with zero environment permissions sees ONLY system management.
-	paDef, _ := perm.BuiltinRoleByCode(perm.RolePlatformAdmin)
+	paDef, _ := builtinRole(perm.RolePlatformAdmin)
 	paNav := keySet(menu.ComputeNavigation(paDef.Permissions, nil, "main", nil))
 	if !paNav["system"] || !paNav["system.menus"] || !paNav["system.upgrade"] {
 		t.Fatalf("platform_admin should see full system menu, got %v", paNav)
@@ -170,14 +170,14 @@ func TestCanonicalNavigationAndPermissionComputation(t *testing.T) {
 	}
 
 	// 2. platform_auditor sees read-only system submenus, not menus/upgrade.
-	paudDef, _ := perm.BuiltinRoleByCode(perm.RolePlatformAuditor)
+	paudDef, _ := builtinRole(perm.RolePlatformAuditor)
 	paudNav := keySet(menu.ComputeNavigation(paudDef.Permissions, nil, "main", nil))
 	if !paudNav["system"] || !paudNav["system.oplogs"] || paudNav["system.menus"] || paudNav["system.upgrade"] {
 		t.Fatalf("unexpected platform_auditor nav: %v", paudNav)
 	}
 
 	// 3. env_viewer sees env read menus, NOT audit, NOT approvals, NOT ops execute items, NOT system.
-	evDef, _ := perm.BuiltinRoleByCode(perm.RoleEnvViewer)
+	evDef, _ := builtinRole(perm.RoleEnvViewer)
 	evNav := keySet(menu.ComputeNavigation(nil, evDef.Permissions, "main", nil))
 	if !evNav["overview"] || !evNav["delivery.projects"] || !evNav["delivery.versions"] || !evNav["ops.records"] {
 		t.Fatalf("env_viewer missing read menus: %v", evNav)
@@ -187,21 +187,21 @@ func TestCanonicalNavigationAndPermissionComputation(t *testing.T) {
 	}
 
 	// 4. env_auditor adds audit menu over env_viewer.
-	eaudDef, _ := perm.BuiltinRoleByCode(perm.RoleEnvAuditor)
+	eaudDef, _ := builtinRole(perm.RoleEnvAuditor)
 	eaudNav := keySet(menu.ComputeNavigation(nil, eaudDef.Permissions, "main", nil))
 	if !eaudNav["audit"] || eaudNav["ops.command"] || eaudNav["system"] {
 		t.Fatalf("unexpected env_auditor nav: %v", eaudNav)
 	}
 
 	// 5. env_operator sees ops execute items, still NOT approvals, audit or system.
-	eoDef, _ := perm.BuiltinRoleByCode(perm.RoleEnvOperator)
+	eoDef, _ := builtinRole(perm.RoleEnvOperator)
 	eoNav := keySet(menu.ComputeNavigation(nil, eoDef.Permissions, "main", nil))
 	if eoNav["approvals"] || !eoNav["ops.dispatch"] || !eoNav["ops.command"] || eoNav["audit"] || eoNav["system"] {
 		t.Fatalf("unexpected env_operator nav: %v", eoNav)
 	}
 
 	// 6. env_admin sees all 10 env menus including audit, still NOT approvals or system.
-	eaDef, _ := perm.BuiltinRoleByCode(perm.RoleEnvAdmin)
+	eaDef, _ := builtinRole(perm.RoleEnvAdmin)
 	eaTree := menu.ComputeNavigation(nil, eaDef.Permissions, "main", nil)
 	if len(eaTree) != 10 {
 		t.Fatalf("expected 10 env top-level menus for env_admin, got %d", len(eaTree))
@@ -244,4 +244,18 @@ func TestCanonicalNavigationAndPermissionComputation(t *testing.T) {
 			t.Fatalf("menu %s path = %q, want %q", k, byKey[k], want)
 		}
 	}
+}
+
+func builtinRole(code string) (perm.BuiltinRoleDefinition, bool) {
+	for _, r := range perm.BuiltinRoles() {
+		if r.Code == code {
+			return r, true
+		}
+	}
+	return perm.BuiltinRoleDefinition{}, false
+}
+
+func roleAllows(code, permission string) bool {
+	r, _ := builtinRole(code)
+	return slices.Contains(r.Permissions, permission)
 }

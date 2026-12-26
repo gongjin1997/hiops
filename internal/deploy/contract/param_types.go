@@ -18,22 +18,6 @@ const (
 	ParamTypeAPIBool = "bool"
 )
 
-// NormalizeLegacyParamType normalizes a template parameter type into the legacy
-// deploy-engine vocabulary ("string", "hosts", "boolean"). An empty string
-// defaults to "string" for compatibility with historical templates.
-func NormalizeLegacyParamType(raw string) (string, bool) {
-	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case "", ParamTypeString:
-		return ParamTypeString, true
-	case ParamTypeHosts, ParamTypeAPIHost:
-		return ParamTypeHosts, true
-	case ParamTypeBoolean, ParamTypeAPIBool:
-		return ParamTypeBoolean, true
-	default:
-		return "", false
-	}
-}
-
 // NormalizeAPIParamType normalizes a template parameter type into the canonical
 // /api/v1 vocabulary ("string", "host", "bool"). An empty string defaults to
 // "string" for compatibility with historical templates.

@@ -6,7 +6,6 @@ import (
 	"errors"
 	auditpkg "hiops/internal/audit"
 	"hiops/internal/store"
-	"strconv"
 	"time"
 )
 
@@ -23,31 +22,6 @@ type MaintenanceOptions struct {
 	LogDays       int
 	ArchiveMonths int
 	LogDaysSet    bool
-}
-
-func ParseMaintenanceOptions(zone, logDays, archiveMonths string) (MaintenanceOptions, error) {
-	o := MaintenanceOptions{Zone: time.Local}
-	var e error
-	if zone != "" {
-		o.Zone, e = time.LoadLocation(zone)
-		if e != nil {
-			return o, errors.New("定时维护时区无效")
-		}
-	}
-	if logDays != "" {
-		o.LogDays, e = strconv.Atoi(logDays)
-		if e != nil || o.LogDays < 0 || o.LogDays > 36500 {
-			return o, errors.New("操作日志保留天数须介于 0 和 36500 之间")
-		}
-		o.LogDaysSet = true
-	}
-	if archiveMonths != "" {
-		o.ArchiveMonths, e = strconv.Atoi(archiveMonths)
-		if e != nil || o.ArchiveMonths < 0 || o.ArchiveMonths > 1200 {
-			return o, errors.New("工程参数历史保留月数须介于 0 和 1200 之间")
-		}
-	}
-	return o, nil
 }
 
 func (s *Service) ProcessLegacyMaintenance(ctx context.Context) (bool, error) {

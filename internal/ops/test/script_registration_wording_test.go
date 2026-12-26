@@ -9,8 +9,6 @@ import (
 
 	"hiops/cmd/hiops-agent/cli"
 	"hiops/internal/delivery/engineering"
-	"hiops/internal/deploy/contract"
-	"hiops/internal/deploy/model"
 	"hiops/internal/execution"
 	"hiops/internal/httpx"
 	"hiops/internal/observe"
@@ -204,37 +202,4 @@ VALUES
 		t.Fatalf("BuildServiceCheckWork tampered error unexpected: %v", err)
 	}
 
-	// 4. deploy/model.PrepareSteps script step checks (missing / revoked / tampered / unsynced) use registration wording.
-	stepCases := []struct {
-		name    string
-		script  string
-		hosts   []any
-		wantSub string
-	}{
-		{"missing", "echo never-registered", nil, "新建并保存登记"},
-		{"revoked", "echo revoked", nil, "尚未登记为可执行"},
-		{"tampered", "echo changed", nil, "内容与登记时不一致"},
-		{"unsynced", "echo ok", []any{"host-unsynced"}, "尚未同步已登记脚本"},
-	}
-	for _, tc := range stepCases {
-		t.Run("ModelPrepareSteps_"+tc.name, func(t *testing.T) {
-			step := contract.Document{
-				"stepType":   "script",
-				"stepName":   "测试脚本",
-				"scriptType": "shell",
-				"execUser":   "runner",
-				"script":     tc.script,
-			}
-			if len(tc.hosts) > 0 {
-				step["hosts"] = tc.hosts
-			}
-			err := model.PrepareSteps(ctx, tx, "app-demo", "tpl-1", contract.Document{}, []contract.Document{step})
-			if err == nil {
-				t.Fatalf("case %s: expected error", tc.name)
-			}
-			if !strings.Contains(err.Error(), tc.wantSub) || strings.Contains(err.Error(), "批准") {
-				t.Fatalf("case %s: got %q, want %q without 批准", tc.name, err.Error(), tc.wantSub)
-			}
-		})
-	}
 }

@@ -13,8 +13,9 @@ import (
 	"testing"
 	"time"
 
-	_ "github.com/lib/pq"
 	"hiops/internal/deploy/sqlstep"
+
+	_ "github.com/lib/pq"
 )
 
 func TestTargetDSNDefaultsToVerifyFullAndWarnsOnWeakSSLMode(t *testing.T) {

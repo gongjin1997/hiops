@@ -11,30 +11,17 @@ import (
 	"time"
 
 	auditpkg "hiops/internal/audit"
-	"hiops/internal/delivery/engineering"
-	"hiops/internal/delivery/kitting"
-	"hiops/internal/delivery/parameter"
-	"hiops/internal/delivery/wire"
-	"hiops/internal/deploy/group"
 	"hiops/internal/flow"
 	"hiops/internal/httpx"
 	"hiops/internal/iam/perm"
 	"hiops/internal/observe"
+	"hiops/internal/ops"
 	"hiops/internal/ops/collect"
 	"hiops/internal/release"
 	"hiops/internal/retention"
 	"hiops/internal/scheduler"
 	"hiops/internal/software"
 )
-
-type EnvironmentQueue struct {
-	interval time.Duration
-	run      func(*Server, context.Context) (bool, error)
-}
-
-func NewEnvironmentQueue(interval time.Duration, run func(*Server, context.Context) (bool, error)) EnvironmentQueue {
-	return EnvironmentQueue{interval: interval, run: run}
-}
 
 // envDirectoryCache shares one periodic lookup of initialized environment IDs
 // across all per-environment task producers so N queues perform 1 catalog read.
@@ -153,48 +140,21 @@ func (s *Server) SchedulerRunnerWithOwner(owner string) *scheduler.Runner {
 		}
 		return target.DB, nil
 	}
-	runOnEnv := func(fn func(*Server, context.Context) (bool, error)) func(context.Context, string) (bool, error) {
-		return func(ctx context.Context, envID string) (bool, error) {
-			target, err := s.targetEnvironment(ctx, envID)
-			if err != nil {
-				return false, err
-			}
-			return fn(target, ctx)
-		}
-	}
 	logReg := func(domain string, err error) {
 		if err != nil {
 			log.Printf("scheduler register %s: %v", domain, err)
 		}
 	}
 
-	logReg("engineering", engineering.RegisterScheduledTasks(r, engineering.ScheduledTasksDeps{
-		ListEnvs:       dir.list,
-		OpenEnvDB:      openEnvDB,
-		RunEngineering: runOnEnv((*Server).ProcessEngineering),
-
-		RunCheckTask: func(ctx context.Context, task *scheduler.Task) error {
-			target, err := s.targetEnvironment(ctx, task.Env)
-			if err != nil {
-				return err
-			}
-			return target.EngineeringService().RunEngineeringCheckTask(ctx, task)
-		},
-	}))
-	logReg("kitting", kitting.RegisterScheduledTasks(r, kitting.ScheduledTasksDeps{
-		ListEnvs:   dir.list,
-		OpenEnvDB:  openEnvDB,
-		RunPackage: runOnEnv((*Server).processPackageWork),
-	}))
-	logReg("deploy", group.RegisterScheduledTasks(r, group.ScheduledTasksDeps{
+	logReg("ops", ops.RegisterScheduledTasks(r, ops.ScheduledTasksDeps{
 		ListEnvs:  dir.list,
 		OpenEnvDB: openEnvDB,
-		RunReconcile: func(ctx context.Context, envID string) (bool, error) {
+		Expire: func(ctx context.Context, envID string) (bool, error) {
 			target, err := s.targetEnvironment(ctx, envID)
 			if err != nil {
 				return false, err
 			}
-			return false, target.ReconcileLegacyAppDeploy(ctx)
+			return target.ExpireBasicJobs(ctx)
 		},
 	}))
 	logReg("observe", observe.RegisterScheduledTasks(r, observe.ScheduledTasksDeps{
@@ -275,12 +235,16 @@ func (s *Server) runMaintenanceSweep(ctx context.Context, dir *envDirectoryCache
 	if _, err := scheduler.CleanupDoneTasks(ctx, s.DB, 7*24*time.Hour, 500); err != nil {
 		errs = append(errs, fmt.Errorf("清理已完成调度任务: %w", err))
 	}
+	// 5. Drop expired request keys; each holds a full response body.
+	if _, err := httpx.PurgeExpiredIdempotencyKeys(ctx, s.DB, 500); err != nil {
+		errs = append(errs, fmt.Errorf("清理过期的防重复提交记录: %w", err))
+	}
 	return errors.Join(errs...)
 }
 
-// RunRetentionPurgeOnce executes one full control-plane and per-environment data retention
+// RunRetentionPurgeOnceForTest executes one full control-plane and per-environment data retention
 // purge cycle using the active retention policy in system_settings (方案 3.6, P4-17).
-func (s *Server) RunRetentionPurgeOnce(ctx context.Context, now time.Time, batchSize int) (retention.PurgeReport, error) {
+func (s *Server) RunRetentionPurgeOnceForTest(ctx context.Context, now time.Time, batchSize int) (retention.PurgeReport, error) {
 	envs, err := s.initializedEnvironmentIDs(ctx)
 	if err != nil {
 		envs = []string{s.LegacyProject()}
@@ -320,78 +284,6 @@ func (s *Server) runRetentionPurge(ctx context.Context, envs []string, now time.
 	return report, errors.Join(errs...)
 }
 
-// RunEnvironmentQueues executes custom environment queues on the unified scheduler
-// using one shared environment directory cache.
-func (s *Server) RunEnvironmentQueues(ctx context.Context, queues ...EnvironmentQueue) {
-	if len(queues) == 0 {
-		return
-	}
-	minInterval := queues[0].interval
-	for _, q := range queues[1:] {
-		if q.interval > 0 && q.interval < minInterval {
-			minInterval = q.interval
-		}
-	}
-	if minInterval <= 0 {
-		minInterval = time.Second
-	}
-	dir := newEnvDirectoryCache(s, minInterval)
-	r := scheduler.NewRunner(s.DB, "")
-	for idx, q := range queues {
-		q := q
-		kindName := fmt.Sprintf("env.queue.%d", idx)
-		poll := q.interval
-		if poll <= 0 {
-			poll = time.Second
-		}
-		if err := r.Register(scheduler.Registration{
-			Kind: scheduler.Kind{
-				Name:         kindName,
-				PollInterval: poll,
-				Lease:        30 * time.Second,
-				PerEnv:       1,
-				Workers:      4,
-			},
-			Produce: func(ctx context.Context, db *sql.DB) error {
-				for _, envID := range dir.list(ctx) {
-					if _, _, err := scheduler.Enqueue(ctx, db, scheduler.EnqueueInput{
-						Kind:      kindName,
-						Env:       envID,
-						DedupeKey: "tick:" + envID,
-					}); err != nil {
-						return err
-					}
-				}
-				return nil
-			},
-			Handle: func(ctx context.Context, task *scheduler.Task) error {
-				target, err := s.targetEnvironment(ctx, task.Env)
-				if err != nil {
-					return task.CompleteDB(ctx, s.DB)
-				}
-				more, runErr := q.run(target, ctx)
-				if err := task.CompleteDB(ctx, s.DB); err != nil {
-					return err
-				}
-				scheduler.PruneOlderDonePolls(ctx, s.DB, task)
-				if more && runErr == nil && ctx.Err() == nil {
-					if _, _, err := scheduler.Enqueue(ctx, s.DB, scheduler.EnqueueInput{
-						Kind:      kindName,
-						Env:       task.Env,
-						DedupeKey: "tick:" + task.Env,
-					}); err != nil {
-						log.Printf("scheduler %s env=%s re-enqueue: %v", kindName, task.Env, err)
-					}
-				}
-				return nil
-			},
-		}); err != nil {
-			log.Printf("scheduler register %s: %v", kindName, err)
-		}
-	}
-	r.Run(ctx)
-}
-
 func (s *Server) registerSchedulerRoutes(m *http.ServeMux) {
 	httpx.RegisterAPI(m, s.routes, httpx.RouteSpec{
 		Method:  "GET",
@@ -413,27 +305,4 @@ func (s *Server) handleSchedulerStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, report)
-}
-
-func (s *Server) ProcessParameterImports(ctx context.Context) (bool, error) {
-	target, err := s.installedServer(ctx)
-	if err != nil {
-		return false, err
-	}
-	if target != s {
-		return target.ProcessParameterImports(ctx)
-	}
-	opts := s.options.Delivery
-	opts.ParameterImport = s.parameterImportScope()
-	return parameter.ProcessParameterImport(ctx, s.DB, opts)
-}
-
-func (s *Server) parameterImportScope() wire.ParameterImportScope {
-	return wire.ParameterImportScope{
-		Environment: s.LegacyProject(), Application: s.LegacyAppID(), Authorize: s.authorizeParameterImport,
-	}
-}
-
-func (s *Server) authorizeParameterImport(ctx context.Context, tx *sql.Tx, actor string, stable bool) (bool, error) {
-	return s.authorizeDeploymentAction(ctx, tx, actor, parameter.ServiceParameterImportPath, stable)
 }

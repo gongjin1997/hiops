@@ -12,24 +12,24 @@ import (
 func TestTokenHelpersAndExpiryValidation(t *testing.T) {
 	now := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
 
-	if _, msg := token.ParseTokenExpiry(token.TokenCreateInput{}, now); msg == "" {
+	if _, msg := token.ParseTokenExpiryForTest(token.TokenCreateInput{}, now); msg == "" {
 		t.Fatal("missing expiry must be rejected")
 	}
-	if _, msg := token.ParseTokenExpiry(token.TokenCreateInput{ExpiresInDays: 366}, now); msg == "" {
+	if _, msg := token.ParseTokenExpiryForTest(token.TokenCreateInput{ExpiresInDays: 366}, now); msg == "" {
 		t.Fatal("expiry > 365 days must be rejected")
 	}
-	if _, msg := token.ParseTokenExpiry(token.TokenCreateInput{ExpiresAt: now.Add(-time.Hour).Format(time.RFC3339)}, now); msg == "" {
+	if _, msg := token.ParseTokenExpiryForTest(token.TokenCreateInput{ExpiresAt: now.Add(-time.Hour).Format(time.RFC3339)}, now); msg == "" {
 		t.Fatal("past expiry must be rejected")
 	}
-	if _, msg := token.ParseTokenExpiry(token.TokenCreateInput{ExpiresAt: now.Add(400 * 24 * time.Hour).Format(time.RFC3339)}, now); msg == "" {
+	if _, msg := token.ParseTokenExpiryForTest(token.TokenCreateInput{ExpiresAt: now.Add(400 * 24 * time.Hour).Format(time.RFC3339)}, now); msg == "" {
 		t.Fatal("RFC3339 expiry > 1 year must be rejected")
 	}
-	exp, msg := token.ParseTokenExpiry(token.TokenCreateInput{ExpiresInDays: 30}, now)
+	exp, msg := token.ParseTokenExpiryForTest(token.TokenCreateInput{ExpiresInDays: 30}, now)
 	if msg != "" || exp.Sub(now) != 30*24*time.Hour {
 		t.Fatalf("unexpected 30-day expiry: exp=%v msg=%q", exp, msg)
 	}
 
-	raw, pref, dig, err := token.GenerateOpaqueToken(token.PATTokenPrefix)
+	raw, pref, dig, err := token.GenerateOpaqueTokenForTest(token.PATTokenPrefix)
 	if err != nil {
 		t.Fatal(err)
 	}

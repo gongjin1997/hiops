@@ -24,7 +24,6 @@ import (
 	"hiops/internal/httpx"
 	"hiops/internal/store"
 	"hiops/internal/testkit"
-	"hiops/internal/testkit/previoushttp"
 )
 
 type testHarness struct {
@@ -403,7 +402,6 @@ func TestStepExecutorExtensibilityAndSSEStreamPostgres(t *testing.T) {
 func TestServiceInstanceTargetLockAcrossDifferentTemplatesPostgres(t *testing.T) {
 	ctx := context.Background()
 	th := newHarness(t)
-	th.handler = previoushttp.Handler(t, th.srv, func(*app.Server) previoushttp.Options { return previoushttp.Options{} })
 	envDB, err := th.srv.OpenEnvironmentDB(ctx, th.envID)
 	if err != nil {
 		t.Fatal(err)
@@ -916,10 +914,9 @@ func TestThroughputBenchmark100ConcurrentRuns20StepsPostgres(t *testing.T) {
 		}
 	}
 	runDur := time.Since(tRunStart)
-	snap := execSvc.Metrics.Snapshot()
 	stepIntervalMs := float64(runDur.Milliseconds()) / float64(stepsPerRun)
-	t.Logf("P5-15 Benchmark (100 concurrent runs x 20 DAG steps = 2000 steps): create=%s, execute=%s, avg_step_interval=%.1fms, burst_calls=%d, steps_dispatched=%d, avg_wait=%.1fms, max_wait=%dms",
-		createDur.Round(time.Millisecond), runDur.Round(time.Millisecond), stepIntervalMs, rounds, snap.StepsDispatched, snap.AvgWaitMillis, snap.MaxWaitMillis)
+	t.Logf("P5-15 Benchmark (100 concurrent runs x 20 DAG steps = 2000 steps): create=%s, execute=%s, avg_step_interval=%.1fms, burst_calls=%d",
+		createDur.Round(time.Millisecond), runDur.Round(time.Millisecond), stepIntervalMs, rounds)
 
 	if os.Getenv("HIOPS_BENCH_STRICT") == "1" && runDur > 30*time.Second {
 		t.Fatalf("benchmark exceeded strict 30s budget: %s", runDur)

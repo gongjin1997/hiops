@@ -102,14 +102,6 @@ func (s *Service) RecordExecutionSuccess(ctx context.Context, entry LiveInventor
 	return tx.Commit()
 }
 
-// UpdateCheckStatus updates last_check_status & last_check_at for a service in the live ledger.
-func (s *Service) UpdateCheckStatus(ctx context.Context, envID, serviceName, status string) error {
-	_, err := s.DB.ExecContext(ctx, `UPDATE delivery_live_inventory
- SET last_check_status=$3, last_check_at=now(), updated_at=now()
- WHERE env_id=$1 AND service_name=$2`, envID, serviceName, status)
-	return err
-}
-
 // ListLiveInventory returns all live inventory ledger entries for an environment (optionally filtered by product/service).
 func (s *Service) ListLiveInventory(ctx context.Context, envID, product, serviceName string) ([]LiveInventoryEntry, error) {
 	rows, err := s.DB.QueryContext(ctx, `SELECT

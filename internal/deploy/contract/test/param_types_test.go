@@ -7,60 +7,6 @@ import (
 	"hiops/internal/deploy/contract"
 )
 
-func TestNormalizeParamTypes(t *testing.T) {
-	legacyCases := []struct {
-		raw  string
-		want string
-		ok   bool
-	}{
-		{"", contract.ParamTypeString, true},
-		{"string", contract.ParamTypeString, true},
-		{" STRING ", contract.ParamTypeString, true},
-		{"hosts", contract.ParamTypeHosts, true},
-		{"host", contract.ParamTypeHosts, true},
-		{"boolean", contract.ParamTypeBoolean, true},
-		{"bool", contract.ParamTypeBoolean, true},
-		{"Boolean", contract.ParamTypeBoolean, true},
-		{"number", "", false},
-		{"int", "", false},
-		{"secret", "", false},
-		{"array", "", false},
-		{"object", "", false},
-		{"magic", "", false},
-	}
-	for _, tc := range legacyCases {
-		got, ok := contract.NormalizeLegacyParamType(tc.raw)
-		if got != tc.want || ok != tc.ok {
-			t.Errorf("NormalizeLegacyParamType(%q) = (%q, %v), want (%q, %v)", tc.raw, got, ok, tc.want, tc.ok)
-		}
-	}
-
-	apiCases := []struct {
-		raw  string
-		want string
-		ok   bool
-	}{
-		{"", contract.ParamTypeString, true},
-		{"string", contract.ParamTypeString, true},
-		{"host", contract.ParamTypeAPIHost, true},
-		{"hosts", contract.ParamTypeAPIHost, true},
-		{"bool", contract.ParamTypeAPIBool, true},
-		{"boolean", contract.ParamTypeAPIBool, true},
-		{"BOOL", contract.ParamTypeAPIBool, true},
-		{"number", "", false},
-		{"secret", "", false},
-		{"int", "", false},
-		{"json", "", false},
-		{"magic", "", false},
-	}
-	for _, tc := range apiCases {
-		got, ok := contract.NormalizeAPIParamType(tc.raw)
-		if got != tc.want || ok != tc.ok {
-			t.Errorf("NormalizeAPIParamType(%q) = (%q, %v), want (%q, %v)", tc.raw, got, ok, tc.want, tc.ok)
-		}
-	}
-}
-
 func TestParseStrictBoolValueDistinguishesUnprovidedFromFalse(t *testing.T) {
 	cases := []struct {
 		name     string

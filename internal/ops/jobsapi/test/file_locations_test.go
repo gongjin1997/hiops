@@ -128,12 +128,12 @@ func TestFileStoreFrozenAcrossSwitchPostgres(t *testing.T) {
 	}
 	collectRequest(t, h, "GET", l1, nil, nil, 410, nil)
 	a.Fail("DELETE")
-	if _, err := h.Server.RunRetentionPurgeOnce(t.Context(), time.Now(), 5); err == nil || a.Calls("DELETE") != 1 || !archived(t, h, id) || a.Read(k1) == nil {
+	if _, err := h.Server.RunRetentionPurgeOnceForTest(t.Context(), time.Now(), 5); err == nil || a.Calls("DELETE") != 1 || !archived(t, h, id) || a.Read(k1) == nil {
 		t.Fatal("failed cleanup discarded locator")
 	}
 	collectRequest(t, h, "DELETE", path, v, nil, 409, nil)
 	a.Fail("")
-	if _, err := h.Server.RunRetentionPurgeOnce(t.Context(), time.Now(), 5); err != nil {
+	if _, err := h.Server.RunRetentionPurgeOnceForTest(t.Context(), time.Now(), 5); err != nil {
 		t.Fatal("cleanup retry failed", err)
 	}
 	if archived(t, h, id) || a.Read(k1) != nil || a.Calls("DELETE") != 2 || b.Calls("DELETE") != 0 || !bytes.Equal(two, collectRequest(t, h, "GET", l2, nil, nil, 200, nil)) {

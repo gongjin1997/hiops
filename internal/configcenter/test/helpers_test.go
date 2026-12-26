@@ -9,38 +9,11 @@ import (
 	"hiops/internal/configcenter"
 )
 
-const (
-	Prefix                     = configcenter.Prefix
-	Schema                     = configcenter.SplitSchema
-	ManagerPrefix              = configcenter.ManagerPrefix
-	MetadataPrefix             = configcenter.MetadataPrefix
-	MonitorPath                = configcenter.MonitorPath
-	DeploymentConfigUpdatePath = configcenter.DeploymentConfigUpdatePath
-	encryptedPrefix            = configcenter.EncryptedPrefix
-	configCompatibilityLock    = configcenter.ConfigCompatibilityLock
-)
-
-var (
-	Register                 = configcenter.Register
-	IsRead                   = configcenter.IsRead
-	UpdateDeploymentConfigs  = configcenter.UpdateDeploymentConfigs
-	TryLockDeploymentConfigs = configcenter.TryLockDeploymentConfigs
-	lockConfigCenterWrites   = configcenter.LockConfigCenterWrites
-	encryptPassword          = configcenter.EncryptPassword
-	decryptPassword          = configcenter.DecryptPassword
-	get                      = configcenter.GetDocument
-	insert                   = configcenter.InsertDocument
-	labels                   = configcenter.LabelsCollection
-	configs                  = configcenter.ConfigsCollection
-	views                    = configcenter.ViewsCollection
-	metadata                 = configcenter.MetadataCollection
-)
+const encryptedPrefix = configcenter.EncryptedPrefix
 
 type (
-	Options                   = configcenter.Options
-	DeploymentConfigRejection = configcenter.DeploymentConfigRejection
-	document                  = configcenter.Document
-	dbRunner                  = configcenter.DBRunner
+	Options  = configcenter.Options
+	document = map[string]any
 )
 
 func compact(item any) []byte {

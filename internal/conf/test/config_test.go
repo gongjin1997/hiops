@@ -176,7 +176,7 @@ func TestLoadRejectsUnknownEnvAndDirectSecretsAndPasswordInDatabaseURL(t *testin
 	if _, _, err := conf.Load("", []string{"HIOPS_SERVER_PORT=8080"}); err == nil || !strings.Contains(err.Error(), "HIOPS_SERVER_PORT") {
 		t.Fatalf("expected typo HIOPS_SERVER_PORT error, got: %v", err)
 	}
-	for envKey, wantHint := range conf.SecretDirectHints() {
+	for envKey, wantHint := range conf.SecretDirectHintsForTest() {
 		_, _, err := conf.Load("", []string{envKey + "=plaintext-secret-value"})
 		if err == nil || !strings.Contains(err.Error(), wantHint) || strings.Contains(err.Error(), "plaintext-secret-value") {
 			t.Fatalf("direct secret %s should be rejected with hint %s and no leak, got: %v", envKey, wantHint, err)

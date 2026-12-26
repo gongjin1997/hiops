@@ -12,10 +12,11 @@ import (
 	"hiops/internal/delivery/artifact"
 	"hiops/internal/httpx"
 	"hiops/internal/store"
+	"hiops/internal/testkit"
 )
 
 func TestArtifactRuleMissingRulesetReturnsG05Field422Postgres(t *testing.T) {
-	db := isolatedDB(t)
+	db := testkit.Postgres(t)
 	if _, err := db.Exec(artifact.RulesSchema + artifact.UnifiedArtifactRulesSchema + store.EnvTableRenamesDDL); err != nil {
 		t.Fatal(err)
 	}

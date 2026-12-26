@@ -77,7 +77,7 @@ func (w *basicOutput) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-func (a *agent) RunRegisteredOperation(ctx context.Context, w *agentproto.OperationWork) (string, error) {
+func (a *agent) RunRegisteredOperationForTest(ctx context.Context, w *agentproto.OperationWork) (string, error) {
 	out, _, err := a.runRegisteredOperation(ctx, w)
 	return out, err
 }

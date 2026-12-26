@@ -85,12 +85,6 @@ type ScriptSigningKeyProvision struct {
 	PrevKeySignature string    `json:"prevKeySignature,omitempty"`
 }
 
-// TokenHashHex returns the lowercase SHA-256 hex digest matching nodes.token_hash.
-func TokenHashHex(rawToken string) string {
-	sum := sha256.Sum256([]byte(rawToken))
-	return hex.EncodeToString(sum[:])
-}
-
 // ScriptContentDigest computes the lowercase SHA-256 hex digest of script content.
 func ScriptContentDigest(content string) string {
 	sum := sha256.Sum256([]byte(content))

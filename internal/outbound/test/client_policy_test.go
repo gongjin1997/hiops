@@ -93,7 +93,7 @@ func TestCacheNeverRelaxesOnFailure(t *testing.T) {
 	loader := &fakeLoader{err: errors.New("connection pool exhausted")}
 	cache := outbound.NewCache(loader.load, time.Minute)
 	now := time.Unix(1_800_000_000, 0)
-	cache.SetClock(func() time.Time { return now })
+	cache.SetClockForTest(func() time.Time { return now })
 
 	if p := cache.Policy(ctx); !p.Strict {
 		t.Fatal("unloaded cache must fail closed (strict=true)")
@@ -258,7 +258,7 @@ func TestClientsByPurpose(t *testing.T) {
 			return outbound.Policy{}, ctx.Err()
 		}
 	}, time.Second)
-	slowCache.SetClock(func() time.Time {
+	slowCache.SetClockForTest(func() time.Time {
 		nowMu.Lock()
 		defer nowMu.Unlock()
 		return curNow

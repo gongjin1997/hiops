@@ -48,7 +48,7 @@ func TestNotificationConcurrentWritesPostgres(t *testing.T) {
 	work := make(chan error, 2)
 	for i := 0; i < 2; i++ {
 		go func() {
-			_, err := f.s.SchedulerRunner().ProcessKindOnce(t.Context(), notification.KindWebhook)
+			_, err := f.s.SchedulerRunner().ProcessKindOnceForTest(t.Context(), notification.KindWebhook)
 			work <- err
 		}()
 	}

@@ -5,8 +5,8 @@ import (
 	"net"
 )
 
-// NewSubnetListener wraps a listener so only peers on subnet are accepted.
-func NewSubnetListener(l net.Listener, subnet *net.IPNet) net.Listener {
+// NewSubnetListenerForTest wraps a listener so only peers on subnet are accepted.
+func NewSubnetListenerForTest(l net.Listener, subnet *net.IPNet) net.Listener {
 	return subnetListener{Listener: l, subnet: subnet}
 }
 

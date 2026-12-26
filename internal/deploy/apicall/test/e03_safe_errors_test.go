@@ -15,11 +15,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lib/pq"
 	"hiops/internal/audit"
 	"hiops/internal/deploy/apicall"
 	"hiops/internal/httpx"
 	"hiops/internal/testkit"
+
+	"github.com/lib/pq"
 )
 
 const (

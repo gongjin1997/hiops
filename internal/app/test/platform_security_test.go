@@ -168,7 +168,7 @@ func TestOutboundPolicyFailClosedOnDBReadFailureAndAPICallDNSRebinding(t *testin
 	t.Cleanup(func() {
 		outbound.SetOutboundPolicyProvider(nil)
 		outbound.SetDefaultCache(nil)
-		outbound.SetOutboundLookupHost(nil)
+		outbound.SetOutboundLookupHostForTest(nil)
 	})
 
 	// 1. Fresh cache whose DB load fails immediately MUST fail closed (strict=true, empty allowlist).
@@ -232,8 +232,8 @@ func TestOutboundPolicyFailClosedOnDBReadFailureAndAPICallDNSRebinding(t *testin
 		t.Fatalf("expected platform HTTP check to remain blocked during DB outage, got %+v", chkRes)
 	}
 
-	// 3. API call step (sendAPI) with DNS rebinding: 1st lookup returns public IP (93.184.216.34),
-	//    2nd lookup at dial time returns 127.0.0.1 -> SafeOutboundClient MUST reject with 0 hits!
+	// 3. DNS rebinding: the first lookup returns a public address, the one made
+	//    while connecting returns 127.0.0.1 -> refused with 0 hits.
 	u, err := url.Parse(localTarget.URL)
 	if err != nil {
 		t.Fatal(err)
@@ -246,7 +246,7 @@ func TestOutboundPolicyFailClosedOnDBReadFailureAndAPICallDNSRebinding(t *testin
 	rebindBase := "https://" + net.JoinHostPort(rebindHost, port)
 
 	var lookups atomic.Int32
-	outbound.SetOutboundLookupHost(func(ctx context.Context, host string) ([]net.IP, error) {
+	outbound.SetOutboundLookupHostForTest(func(ctx context.Context, host string) ([]net.IP, error) {
 		if strings.EqualFold(host, rebindHost) {
 			if lookups.Add(1) == 1 {
 				return []net.IP{net.ParseIP("93.184.216.34")}, nil
@@ -264,54 +264,15 @@ func TestOutboundPolicyFailClosedOnDBReadFailureAndAPICallDNSRebinding(t *testin
 		return out, nil
 	})
 
-	// Register API call rule for https://rebind.example.test:<port>/v1 and save a sendAPI model.
-	identityRequest(t, h, http.MethodPost, "/api/v1/environments/main/api-call-rules", map[string]any{
-		"name":        "rebind-rule",
-		"httpsPrefix": rebindBase + "/v1",
-		"authType":    apicall.AuthTypeNone,
-	}, admin, http.StatusCreated, nil)
-
-	modelRaw, _ := json.Marshal(portalInput{
-		"amId": "model-rebind-api", "amName": "DNS重绑定测试", "amVersion": "1.0", "amType": "app", "appId": "main",
-		"steps": []portalInput{{
-			"stepName": "rebind-call", "stepType": "sendAPI", "apiType": "GET",
-			"apiUrl": rebindBase + "/v1/deploy", "successCode": "200",
-		}},
-	})
-	envDB := mainEnvDB(t, s)
-	if _, err := envDB.Exec(`INSERT INTO deploy_templates(family,id,payload) VALUES('dp_appmodel_t','model-rebind-api',$1::jsonb)`, string(modelRaw)); err != nil {
-		t.Fatal(err)
+	rebound := runner.ExecuteAttempt(t.Context(), observe.CheckDefinition{
+		CheckType: observe.CheckTypeHTTP, Executor: observe.ExecutorPlatform, TimeoutSeconds: 3,
+		Config: observe.CheckConfig{URL: rebindBase + "/v1", ExpectStatusMin: 200, ExpectStatusMax: 299},
+	}, 1)
+	if rebound.Verdict != observe.VerdictFailed || hits.Load() != 0 || !strings.Contains(rebound.Message, "出站地址防护") {
+		t.Fatalf("expected DNS rebinding to be refused with 0 hits, got %+v hits=%d", rebound, hits.Load())
 	}
-	var deployOut portalInput
-	identityRequest(t, historicalHandler(t, s), http.MethodPost, httpx.LegacyPrefix+"/opsAppDeploy/api/deploy/deployApp", portalInput{
-		"jobName": "rebind-job", "amId": "model-rebind-api", "regions": "global", "timeOut": "60",
-	}, admin, http.StatusOK, &deployOut)
-	if deployOut["code"] != "200" {
-		t.Fatalf("deployApp failed: %+v", deployOut)
-	}
-	jobID := deployOut["jobId"].(string)
-	for range 3 {
-		if err := s.ReconcileLegacyAppDeploy(t.Context()); err != nil {
-			t.Fatal(err)
-		}
-	}
-	var jobStatus, taskLogPayload string
-	if err := envDB.QueryRow(`SELECT payload->>'status' FROM deploy_stacks WHERE family='dp_appmodel_job_t' AND id=$1`, jobID).Scan(&jobStatus); err != nil {
-		t.Fatal(err)
-	}
-	_ = envDB.QueryRow(`SELECT l.payload::text
-		FROM deploy_stack_logs l
-		JOIN deploy_stack_tasks t ON t.family='dp_appmodel_task_t' AND t.id=l.payload->>'taskId'
-		WHERE l.family='dp_appmodel_tasklog_t' AND t.payload->>'jobId'=$1
-		LIMIT 1`, jobID).Scan(&taskLogPayload)
-	if jobStatus != "fail" || hits.Load() != 0 {
-		t.Fatalf("expected DNS rebinding sendAPI step to fail with 0 hits, got status=%q hits=%d log=%s", jobStatus, hits.Load(), taskLogPayload)
-	}
-	if lookups.Load() < 2 {
-		t.Fatalf("expected >=2 DNS lookups (precheck + dial-time), got %d", lookups.Load())
-	}
-	if !strings.Contains(taskLogPayload, "不允许访问内网地址") && !strings.Contains(taskLogPayload, "出站安全校验") {
-		t.Fatalf("expected outbound SSRF denial message in task log payload, got %s", taskLogPayload)
+	if lookups.Load() == 0 {
+		t.Fatal("the rebinding host was never resolved")
 	}
 }
 
@@ -815,7 +776,7 @@ func TestNativeEnvironmentOperationAliases(t *testing.T) {
 // The standard cluster fixture mounts a kit directory. Leave the environment's
 // native store enabled here so the upload, import and SQL picker share real rows.
 func TestSystemDeliveryImportAndDispatchPostgres(t *testing.T) {
-	s, handler := previousProjection(t, Options{})
+	s, handler := projectionServer(t, Options{})
 	server := httptest.NewServer(handler)
 	t.Cleanup(server.Close)
 	admin := loginProjectionUser(t, handler, "admin")
@@ -923,7 +884,7 @@ func TestEnvironmentDeliveryFilesPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	handler := historicalHandler(t, s)
+	handler := s.Handler(nil)
 	admin := loginProjectionUser(t, handler, "admin")
 	adminAdd := func(name string) string {
 		t.Helper()
@@ -1183,7 +1144,7 @@ func TestInstalledBinaryHistoryAndPublishedPage(t *testing.T) {
 	errs := make(chan error, 3)
 	for range 3 {
 		wg.Add(1)
-		go func() { defer wg.Done(); errs <- s.UpgradeService().RecordInstallDigest(ctx, actual) }()
+		go func() { defer wg.Done(); errs <- s.UpgradeService().RecordInstallDigestForTest(ctx, actual) }()
 	}
 	wg.Wait()
 	close(errs)
@@ -1193,10 +1154,10 @@ func TestInstalledBinaryHistoryAndPublishedPage(t *testing.T) {
 		}
 	}
 	other := strings.Repeat("a", 64)
-	if e = s.UpgradeService().RecordInstallDigest(ctx, other); e != nil {
+	if e = s.UpgradeService().RecordInstallDigestForTest(ctx, other); e != nil {
 		t.Fatal(e)
 	}
-	if e = s.UpgradeService().RecordInstallDigest(ctx, actual); e != nil {
+	if e = s.UpgradeService().RecordInstallDigestForTest(ctx, actual); e != nil {
 		t.Fatal(e)
 	}
 	// Compare the historical page projection with the current list and detail.
@@ -1208,7 +1169,7 @@ func TestInstalledBinaryHistoryAndPublishedPage(t *testing.T) {
 	if len(history) != 3 || history[0].(map[string]any)["binaryDigest"] != actual || history[1].(map[string]any)["binaryDigest"] != other {
 		t.Fatal("current installation ordering")
 	}
-	previous := historicalHandler(t, s)
+	previous := s.Handler(nil)
 	get := func(method, path string, cookie *http.Cookie, status int) portalInput {
 		t.Helper()
 		var out portalInput
@@ -1701,7 +1662,7 @@ VALUES('store-legacy-v2','legacy-store','https://s3.example.internal','\x01'::by
 	req.Header.Set("chunkindex", "0")
 	req.AddCookie(admin)
 	rec := httptest.NewRecorder()
-	historicalHandler(t, srv).ServeHTTP(rec, req)
+	srv.Handler(nil).ServeHTTP(rec, req)
 	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"200"`) {
 		t.Fatalf("staged chunk upload failed: code=%d body=%s", rec.Code, rec.Body.String())
 	}
@@ -1776,7 +1737,7 @@ func TestIssue24PlatformOnlyRegisteredOutboundAndCredentialReentryPostgres(t *te
 	caPool := x509.NewCertPool()
 	caPool.AddCert(gwTLS.Certificate())
 
-	s, h := previousProjection(t, Options{
+	s, h := projectionServer(t, Options{
 		Delivery:           wire.Options{CredentialKey: strings.Repeat("6f", 32)},
 		GatewayUpstreamTLS: &tls.Config{RootCAs: caPool, MinVersion: tls.VersionTLS12},
 	})
@@ -2303,7 +2264,7 @@ func TestSiteSettingsBootstrapG06Postgres(t *testing.T) {
 // - creating a new environment seeds its asset catalog in the same transaction;
 // - POST .../cmdb/api/init is idempotent and creates no duplicate records.
 func TestNewEnvironmentSeedsAssetCatalogK01Postgres(t *testing.T) {
-	_, h := previousProjection(t, Options{})
+	_, h := projectionServer(t, Options{})
 	admin := loginProjectionUser(t, h, "admin")
 
 	type modelList struct {
@@ -2419,7 +2380,7 @@ func TestRetentionPurgesOldExecutionAndDeliveryEventsPostgres(t *testing.T) {
  ('f12-done','main','f12 done','sample-erp','deploy','accepted',$1), ('f12-open','main','f12 open','sample-erp','deploy','planned',NULL)`, old)
 	exec(`INSERT INTO delivery_v2_events(project_id, env_id, event_type) VALUES
  ('f12-done','main','project.accepted'), ('f12-open','main','plan.generated')`)
-	if _, err := s.RunRetentionPurgeOnce(t.Context(), time.Now(), 50); err != nil {
+	if _, err := s.RunRetentionPurgeOnceForTest(t.Context(), time.Now(), 50); err != nil {
 		t.Fatal(err)
 	}
 	count := func(q string) int {

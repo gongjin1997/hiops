@@ -208,7 +208,6 @@ func e06MountCustomService(s *app.Server, db *sql.DB, src upgrade.Source, runVer
 		RunningDigest:    runDig,
 	}
 	mux := http.NewServeMux()
-	svc.RegisterRoutes(mux)
 	svc.RegisterV1Routes(mux, httpx.NewRouteRegistry(s.IAMService().AuthorizeMiddleware))
 	return svc, mux
 }
@@ -237,7 +236,7 @@ func TestE06FirstInstallDedupAndNoExecutableActionsPostgres(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			errs <- svc.RecordInstallDigest(ctx, digest1)
+			errs <- svc.RecordInstallDigestForTest(ctx, digest1)
 		}()
 	}
 	wg.Wait()
@@ -529,7 +528,7 @@ func TestE06UpgradeSuccessFailureCandidateAndRollbackPostgres(t *testing.T) {
 	// 5. Return to previously upgraded image rel.BinaryDigest without ldflags recovers 2.5.0.1 from status='success' release record.
 	curVer = "dev"
 	curDig = rel.BinaryDigest
-	if err := svc.RecordInstallDigest(ctx, rel.BinaryDigest); err != nil {
+	if err := svc.RecordInstallDigestForTest(ctx, rel.BinaryDigest); err != nil {
 		t.Fatal(err)
 	}
 	afterRB2 := e06DoJSON(t, h, http.MethodGet, "/api/v1/system/upgrades", nil, adminCookies, http.StatusOK)

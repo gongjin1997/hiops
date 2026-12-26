@@ -1,9 +1,7 @@
 package execution
 
 import (
-	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"strconv"
@@ -361,65 +359,4 @@ func (s *Service) ServeEventsSSE(w http.ResponseWriter, r *http.Request, project
 			}
 		}
 	}
-}
-
-// KernelListRow is a compact summary row returned for unified execution listing (internal/ops/executions).
-type KernelListRow struct {
-	ID          string
-	EnvID       string
-	Kind        string
-	Name        string
-	ServiceName string
-	SourceRef   string
-	Status      string
-	Actor       string
-	Summary     string
-	CreatedAt   time.Time
-	StartedAt   *time.Time
-	FinishedAt  *time.Time
-}
-
-// ListKernelRows queries exec_runs for the unified execution records view (P4-09 -> P5-15).
-func ListKernelRows(ctx context.Context, db *sql.DB, envID string, limit int) ([]KernelListRow, error) {
-	if limit <= 0 || limit > 500 {
-		limit = 200
-	}
-	var exists bool
-	if err := db.QueryRowContext(ctx, `SELECT to_regclass('exec_runs') IS NOT NULL`).Scan(&exists); err != nil || !exists {
-		return nil, nil
-	}
-	rows, err := db.QueryContext(ctx, `SELECT id, env_id, kind, name, service_name, source_ref, status, actor,
- coalesce(nullif(manual_reason,''), nullif(error_message,''), summary_json::text), created_at, started_at, finished_at
-FROM exec_runs WHERE env_id=$1 ORDER BY created_at DESC, id DESC LIMIT $2`, envID, limit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []KernelListRow
-	for rows.Next() {
-		var r KernelListRow
-		var sAt, fAt sql.NullTime
-		if err := rows.Scan(&r.ID, &r.EnvID, &r.Kind, &r.Name, &r.ServiceName, &r.SourceRef, &r.Status, &r.Actor, &r.Summary, &r.CreatedAt, &sAt, &fAt); err != nil {
-			return nil, err
-		}
-		if sAt.Valid {
-			t := sAt.Time
-			r.StartedAt = &t
-		}
-		if fAt.Valid {
-			t := fAt.Time
-			r.FinishedAt = &t
-		}
-		if r.Summary == "{}" {
-			r.Summary = ""
-		}
-		out = append(out, r)
-	}
-	return out, rows.Err()
-}
-
-// MarshalEventJSON helper for tests or downstream emitters.
-func MarshalEventJSON(v any) json.RawMessage {
-	raw, _ := json.Marshal(v)
-	return raw
 }

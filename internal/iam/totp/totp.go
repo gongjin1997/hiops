@@ -38,11 +38,8 @@ func totpSecretOwner(userID string) string {
 	return "iam-mfa-totp:" + userID
 }
 
-func GenerateRecoveryCodes() ([]string, []string, error) { return generateRecoveryCodes() }
-func NormalizeRecoveryCode(code string) string           { return normalizeRecoveryCode(code) }
-func VerifyTOTPWithStep(secretBase32, code string, now time.Time) (int64, bool) {
-	return verifyTOTPWithStep(secretBase32, code, now)
-}
+func GenerateRecoveryCodesForTest() ([]string, []string, error) { return generateRecoveryCodes() }
+func NormalizeRecoveryCodeForTest(code string) string           { return normalizeRecoveryCode(code) }
 
 const (
 	totpPeriodSeconds = 30
@@ -85,8 +82,8 @@ func ComputeTOTPAt(secretBase32 string, t time.Time) (string, error) {
 	return fmt.Sprintf("%06d", code%1000000), nil
 }
 
-// VerifyTOTPAt verifies a 6-digit TOTP code against secretBase32 within ±1 time step.
-func VerifyTOTPAt(secretBase32, code string, now time.Time) bool {
+// VerifyTOTPAtForTest verifies a 6-digit TOTP code against secretBase32 within ±1 time step.
+func VerifyTOTPAtForTest(secretBase32, code string, now time.Time) bool {
 	_, ok := verifyTOTPWithStep(secretBase32, code, now)
 	return ok
 }

@@ -89,62 +89,6 @@ func (s *Server) SyncVersionTemplatesForEnv(ctx context.Context, envID string, p
 	return nil
 }
 
-// SyncBundledVersionTemplates idempotently recovers missing bundled templates for one or all
-// environments and one or all ready product versions without overwriting any existing template.
-func (s *Server) SyncBundledVersionTemplates(ctx context.Context, envID, versionID, actorID string) error {
-	root := s.platformServer()
-	envID = strings.TrimSpace(envID)
-	versionID = strings.TrimSpace(versionID)
-	var envIDs []string
-	if envID != "" {
-		var exists bool
-		if err := root.DB.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM env_environments WHERE id=$1 AND deleted_at IS NULL)`, envID).Scan(&exists); err != nil {
-			return err
-		}
-		if !exists {
-			return fmt.Errorf("目标环境 %s 不存在", envID)
-		}
-		envIDs = []string{envID}
-	} else {
-		rows, err := root.DB.QueryContext(ctx, `SELECT id FROM env_environments WHERE deleted_at IS NULL ORDER BY id`)
-		if err != nil {
-			return err
-		}
-		for rows.Next() {
-			var id string
-			if err := rows.Scan(&id); err != nil {
-				rows.Close()
-				return err
-			}
-			envIDs = append(envIDs, id)
-		}
-		if err := rows.Close(); err != nil {
-			return err
-		}
-		if err := rows.Err(); err != nil {
-			return err
-		}
-	}
-
-	var errs []error
-	for _, targetEnv := range envIDs {
-		tx, err := root.DB.BeginTx(ctx, nil)
-		if err != nil {
-			errs = append(errs, err)
-			continue
-		}
-		if err := root.syncReadyVersionTemplatesToEnvTx(ctx, tx, targetEnv, versionID, actorID); err != nil {
-			_ = tx.Rollback()
-			errs = append(errs, err)
-			continue
-		}
-		if err := tx.Commit(); err != nil {
-			errs = append(errs, err)
-		}
-	}
-	return errors.Join(errs...)
-}
-
 func (s *Server) backfillBundledVersionTemplatesTx(ctx context.Context, tx *sql.Tx) error {
 	root := s.platformServer()
 	var hasReady bool

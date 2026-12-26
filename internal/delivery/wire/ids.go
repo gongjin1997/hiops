@@ -83,15 +83,17 @@ func (s *snowflake) nextAt(millis int64) (string, error) {
 
 type Snowflake = snowflake
 
-func NewSnowflake(workerBits int64) *Snowflake {
+func NewSnowflakeForTest(workerBits int64) *Snowflake {
 	return &snowflake{lastMillis: -1, workerBits: workerBits}
 }
 
-func (s *snowflake) NextAt(millis int64) (string, error) { return s.nextAt(millis) }
-func (s *snowflake) LastMillis() int64                   { return s.lastMillis }
+func (s *snowflake) NextAtForTest(millis int64) (string, error) { return s.nextAt(millis) }
+func (s *snowflake) LastMillisForTest() int64                   { return s.lastMillis }
 
 type ModelClock = modelClock
 
-func (c *modelClock) Observe(elapsed, wall time.Time) time.Time { return c.observe(elapsed, wall) }
+func (c *modelClock) ObserveForTest(elapsed, wall time.Time) time.Time {
+	return c.observe(elapsed, wall)
+}
 
 func NewID() (string, error) { return ids.nextAt(CurrentTime().UnixMilli()) }

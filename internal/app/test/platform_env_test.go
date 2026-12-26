@@ -9,14 +9,11 @@ import (
 	"hiops/internal/app"
 	"hiops/internal/recordformat"
 
-	delivparam "hiops/internal/delivery/parameter"
 	"hiops/internal/delivery/wire"
 	"hiops/internal/environment"
 	"hiops/internal/flow"
 	"hiops/internal/httpx"
-	"hiops/internal/objectstore"
 	"hiops/internal/store"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -25,7 +22,6 @@ import (
 	"sort"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -301,47 +297,14 @@ FROM flow_versions v CROSS JOIN slot WHERE v.project_id=$1 AND v.template='revie
 		t.Fatalf("deleted environment row: by=%q members=%d audits=%d err=%v", deletedBy, members, audits, err)
 	}
 
-	// Background work: the due schedule does not fire and per-environment queues skip the environment.
+	// Background work: the due schedule does not fire.
 	runner := s.SchedulerRunner()
-	if worked, err := runner.ProcessKindOnce(ctx, flow.KindFlowSchedule); err != nil || worked {
+	if worked, err := runner.ProcessKindOnceForTest(ctx, flow.KindFlowSchedule); err != nil || worked {
 		t.Fatalf("deleted environment's schedule fired: worked=%t err=%v", worked, err)
-	}
-	seen := make(chan string, 8)
-	queueCtx, stop := context.WithCancel(ctx)
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		s.RunEnvironmentQueues(queueCtx, app.NewEnvironmentQueue(time.Hour, func(scope *Server, _ context.Context) (bool, error) {
-			seen <- scope.LegacyProject()
-			return false, nil
-		}))
-	}()
-	ticked := map[string]bool{}
-	for wait := time.After(4 * time.Second); !ticked["main"]; {
-		select {
-		case id := <-seen:
-			ticked[id] = true
-		case <-wait:
-			t.Fatal("the installed environment got no queue tick")
-		}
-	}
-	for grace := time.After(500 * time.Millisecond); ; {
-		select {
-		case id := <-seen:
-			ticked[id] = true
-			continue
-		case <-grace:
-		}
-		break
-	}
-	stop()
-	<-done
-	if ticked[env.ID] {
-		t.Fatalf("deleted environment got a queue tick: %v", ticked)
 	}
 	// Control: the same schedule fires once the mark is taken away.
 	exec(`UPDATE env_environments SET deleted_at=NULL WHERE id=$1`, env.ID)
-	if worked, err := runner.ProcessKindOnce(ctx, flow.KindFlowSchedule); err != nil || !worked {
+	if worked, err := runner.ProcessKindOnceForTest(ctx, flow.KindFlowSchedule); err != nil || !worked {
 		t.Fatalf("restored environment's schedule did not fire: worked=%t err=%v", worked, err)
 	}
 	exec(`UPDATE env_environments SET deleted_at=clock_timestamp() WHERE id=$1`, env.ID)
@@ -466,39 +429,6 @@ func TestEnvironmentRegistrySettingsPostgres(t *testing.T) {
 		t.Fatal(view)
 	}
 	identityRequest(t, h, "GET", path(a), nil, nil, 401, nil)
-	runtime := func(env string, credentialKey string) wire.EnvironmentRegistry {
-		t.Helper()
-		child := app.NewChildWithRoot(s, Options{LegacyProject: env, Delivery: wire.Options{CredentialKey: credentialKey}})
-		tx, err := db.BeginTx(t.Context(), nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer tx.Rollback()
-		result, err := child.EnvironmentService().RegistryDeliveryOptions().ResolveRegistry(t.Context(), tx)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return result
-	}
-	first := runtime(a, key)
-	secret, err := first.Credentials(first.Target)
-	if err != nil || !strings.Contains(secret, "registry-fixture-secret") {
-		t.Fatal("same scope lookup failed", err)
-	}
-	wrong := first.Target
-	wrong.Namespace = "other"
-	secret, err = first.Credentials(wrong)
-	if err != nil || secret != "" {
-		t.Fatal("a different namespace received a credential")
-	}
-	second := runtime(b, key)
-	if second.Credentials != nil || second.Target.URL != "" {
-		t.Fatal("new environment received other registry's configuration")
-	}
-	wrongKey := runtime(a, strings.Repeat("29", 32))
-	if secret, err := wrongKey.Credentials(wrongKey.Target); err == nil || secret != "" {
-		t.Fatal("wrong key did not fail closed")
-	}
 	var n int
 	if err := db.QueryRow(`SELECT count(*) FROM audit_env_events WHERE project_id=$1 AND action='environment.registry.update'`, a).Scan(&n); err != nil || n != 2 {
 		t.Fatal(n, err)
@@ -527,7 +457,7 @@ func TestEnvironmentRegistrySettingsPostgres(t *testing.T) {
 }
 
 func TestInstalledRegistryOmitsInvalidCredentialBearingURL(t *testing.T) {
-	server := app.NewWithDB(nil, Options{Delivery: wire.Options{
+	server := app.NewWithDBForTest(nil, Options{Delivery: wire.Options{
 		KittingRegistryURL:       "https://accidental-user:fixture-secret@invalid.example",
 		KittingRegistryNamespace: "legacy",
 	}})
@@ -600,12 +530,12 @@ func TestSharedEnvironmentSessionsResetBeforeReassignment(t *testing.T) {
 	ctx := t.Context()
 	var pool store.EnvironmentConnections
 	defer pool.Close()
-	left, err := pool.Open(s.ServerOptions().EnvironmentDSN, probes[0].path)
+	left, err := pool.Open(s.OptionsForTest().EnvironmentDSN, probes[0].path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer left.Close()
-	right, err := pool.Open(s.ServerOptions().EnvironmentDSN, probes[1].path)
+	right, err := pool.Open(s.OptionsForTest().EnvironmentDSN, probes[1].path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -665,7 +595,7 @@ func TestMeasureEnvironmentConnectionPolicies(t *testing.T) {
 		t.Run(policy, func(t *testing.T) {
 			var pool store.EnvironmentConnections
 			defer pool.Close()
-			dsn := environmentMeasurementDSN(t, s.ServerOptions().EnvironmentDSN, policy)
+			dsn := environmentMeasurementDSN(t, s.OptionsForTest().EnvironmentDSN, policy)
 			dbs := make([]*sql.DB, 0, n)
 			for _, probe := range probes {
 				var db *sql.DB
@@ -867,133 +797,6 @@ func TestSharedEnvironmentSessionsDiscardDeadConnectionsAndClose(t *testing.T) {
 	}
 }
 
-// --- from environment_queue_test.go ---
-func TestSlowEnvironmentDoesNotHoldOtherArtifactQueues(t *testing.T) {
-	db := environmentTestDB(t)
-	s, err := New(t.Context(), db, Options{AdminPassword: testEnvironmentPassword, EnvironmentDSN: os.Getenv("HIOPS_TEST_DATABASE_URL")})
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, id := range []string{"slow-env", "healthy-env"} {
-		if _, err = db.Exec("INSERT INTO env_environments(id,name) VALUES($1,$1)", id); err != nil {
-			t.Fatal(err)
-		}
-		if _, err = s.OpenEnvironment(t.Context(), id); err != nil {
-			t.Fatal(err)
-		}
-	}
-	ctx, cancel := context.WithCancel(t.Context())
-	closed := make(chan struct{})
-	defer func() { cancel(); <-closed }()
-	started := make(chan struct{})
-	scanned := make(chan struct{}, 1)
-	finished := make(chan struct{})
-	ready := atomic.Bool{}
-	var passes, slowCalls, concurrent atomic.Int32
-	go func() {
-		defer close(closed)
-		s.RunEnvironmentQueues(ctx, app.NewEnvironmentQueue(50*time.Millisecond, func(env *Server, c context.Context) (bool, error) {
-			switch env.LegacyProject() {
-			case s.LegacyProject():
-				if slowCalls.Add(1) == 1 {
-					close(started)
-				}
-				<-c.Done()
-				return false, c.Err()
-			case "slow-env":
-				return false, errors.New("isolated provider unavailable")
-			case "healthy-env":
-				if concurrent.Add(1) != 1 {
-					t.Error("same environment claimed by this worker twice")
-				}
-				defer concurrent.Add(-1)
-				if !ready.Load() {
-					select {
-					case scanned <- struct{}{}:
-					default:
-					}
-					return false, nil
-				}
-				switch passes.Add(1) {
-				case 1:
-					return true, nil
-				case 2:
-					close(finished)
-				}
-			}
-			return false, nil
-		}))
-	}()
-	wait := func(c <-chan struct{}) {
-		t.Helper()
-		select {
-		case <-c:
-		case <-time.After(4 * time.Second):
-			t.Fatal("healthy scope stopped behind a busy or failed scope")
-		}
-	}
-	wait(started)
-	wait(scanned)
-	ready.Store(true)
-	wait(finished)
-	if slowCalls.Load() != 1 {
-		t.Fatal("slow scope was executed concurrently", slowCalls.Load())
-	}
-}
-
-func TestQueuesReadOneSharedEnvironmentDirectory(t *testing.T) {
-	s, _ := projectionServer(t, Options{})
-	const other = "shared-directory-fixture"
-	if _, err := s.DB.Exec("INSERT INTO env_environments(id,name) VALUES($1,$1)", other); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.OpenEnvironment(t.Context(), "main"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.OpenEnvironment(t.Context(), other); err != nil {
-		t.Fatal(err)
-	}
-	// Count executions in PostgreSQL instead of inferring them from Go timers.
-	_, err := s.DB.Exec(`CREATE SEQUENCE env_directory_reads;
-ALTER TABLE env_storages RENAME TO directory_entries;
-CREATE VIEW env_storages AS WITH tick AS MATERIALIZED (SELECT nextval('env_directory_reads') AS n) SELECT d.* FROM directory_entries d CROSS JOIN tick WHERE tick.n > 0`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if _, err := s.DB.Exec("DROP VIEW env_storages; ALTER TABLE directory_entries RENAME TO env_storages"); err != nil {
-			t.Error(err)
-		}
-	})
-	ctx, cancel := context.WithCancel(t.Context())
-	completed := make(chan struct{})
-	seen := make(chan int, 6)
-	defer func() { cancel(); <-completed }()
-	var queues []app.EnvironmentQueue
-	for i := 0; i < 6; i++ {
-		queues = append(queues, app.NewEnvironmentQueue(time.Hour, func(env *Server, ctx context.Context) (bool, error) {
-			if env.LegacyProject() == other {
-				seen <- i
-			}
-			return false, nil
-		}))
-	}
-	go func() { defer close(completed); s.RunEnvironmentQueues(ctx, queues...) }()
-	delivered := map[int]bool{}
-	for len(delivered) < len(queues) {
-		select {
-		case i := <-seen:
-			delivered[i] = true
-		case <-time.After(4 * time.Second):
-			t.Fatal("scheduled scope missing", delivered)
-		}
-	}
-	var reads int
-	if err := s.DB.QueryRow("SELECT last_value FROM env_directory_reads").Scan(&reads); err != nil || reads != 1 {
-		t.Fatalf("six queues should share the initial database read: %d, %v", reads, err)
-	}
-}
-
 func TestColdEnvironmentDoesNotExhaustOtherScopeConnections(t *testing.T) {
 	s, _ := projectionServer(t, Options{})
 	s.DB.SetMaxOpenConns(3)
@@ -1090,303 +893,3 @@ func TestColdEnvironmentDoesNotExhaustOtherScopeConnections(t *testing.T) {
 	}
 }
 
-// --- from deployment_background_test.go ---
-func TestDeploymentBackgroundResumesAfterProcessRestart(t *testing.T) {
-	if schema := os.Getenv("HIOPS_TEST_BACKGROUND_SCHEMA"); schema != "" {
-		runDeploymentSchedulerProcess(t, schema)
-		return
-	}
-	server, h := previousProjection(t, Options{})
-	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
-	defer cancel()
-	admin := loginProjectionUser(t, h, "admin")
-	peer := createProjectionEnvironment(t, h, admin, "后台隔离回放")
-	other, err := server.OpenEnvironment(ctx, peer)
-	if err != nil {
-		t.Fatal(err)
-	}
-	const fixture = "bg-project"
-	seed := func(db *sql.DB, app, parameter string) {
-		t.Helper()
-		if _, err := db.Exec(`INSERT INTO delivery_projects(id,name,version,type)
- VALUES ('bg-project','测试工程','1','upgrade')`); err != nil {
-			t.Fatal(err)
-		}
-		progress := portalInput{
-			"6": portalInput{"keep": true},
-			"8": portalInput{"templateList": []portalInput{{"id": "bg-validate", "appid": app, "deployType": "appDeploy", "templateType": "model", "status": "success"}}},
-		}
-		if _, err := db.Exec("INSERT INTO delivery_project_progresses(id,deploy_preparation) VALUES($1,$2)", fixture, marshalEngineering(progress)); err != nil {
-			t.Fatal(err)
-		}
-		for _, model := range []portalInput{
-			{"amId": "bg-validate", "appId": app, "stepParams": []portalInput{{"name": parameter}}},
-			{"amId": "bg-check", "appId": app, "steps": []portalInput{{"stepType": "startStep", "stepName": "检查"}}},
-		} {
-			if _, err := db.Exec("INSERT INTO deploy_templates(family,id,payload) VALUES('dp_appmodel_t',$1,$2)", model["amId"], marshalEngineering(model)); err != nil {
-				t.Fatal(err)
-			}
-		}
-		if _, err := db.Exec(`INSERT INTO delivery_service_logs(id,project_id,app_id,service_id,service_name,deploy_type,deploy_level,batch_id,stage,status,dialing_test)
- VALUES ('bg-service',$1,$2,'bg-check','安全本地检查','appDeploy','M2',1,'test','fail',
- '{"delay":60,"config":{"scriptTestConfig":"require","scriptTest":{"testScriptId":"bg-check"}}}')`, fixture, app); err != nil {
-			t.Fatal(err)
-		}
-	}
-	mainDB := mainEnvDB(t, server)
-	seed(mainDB, "main", "provided")
-	seed(other.DB, peer, "absent")
-	if _, err = mainDB.Exec(`INSERT INTO delivery_parameter_versions(id,key_name,key_value,parameter_type,version_tag,appid,version_time)
- VALUES('bg-param','provided','present','global','last','main',1)`); err != nil {
-		t.Fatal(err)
-	}
-	queue := func(environment string, test bool) {
-		t.Helper()
-		identityRequest(t, h, "POST", testNativeAPI+"/session/environment", portalInput{"environmentId": environment}, admin, 200, nil)
-		var result portalInput
-		identityRequest(t, h, "POST", engineeringTemplatePrefix+"/validate/async?projectId="+fixture, []string{"bg-validate", "bg-validate"}, admin, 200, &result)
-		if !recSuccess(result) {
-			t.Fatal(result)
-		}
-		if test {
-			identityRequest(t, h, "POST", engineeringAPI+"/start/test/single?projectId="+fixture+"&deployLevel=M2&id=bg-service", nil, admin, 200, &result)
-			if !recSuccess(result) {
-				t.Fatal(result)
-			}
-		}
-	}
-	queue("main", true)
-	queue(peer, false)
-	if _, err = mainDB.Exec("UPDATE delivery_template_works SET state=CASE WHEN validation_inputs IS NULL THEN 'running' ELSE 'snapshot_running' END,lease='previous-process',expires=clock_timestamp()-interval '1 second'"); err != nil {
-		t.Fatal(err)
-	}
-	var schema string
-	if err = server.DB.QueryRow("SELECT current_schema()").Scan(&schema); err != nil {
-		t.Fatal(err)
-	}
-	verify := func(db *sql.DB, templateStatus string, jobs int) error {
-		var state, raw, preparation string
-		var count int
-		err := db.QueryRow(`SELECT state,result::text,(SELECT count(*) FROM deploy_stacks WHERE family='dp_appmodel_job_t'),
- (SELECT deploy_preparation FROM delivery_project_progresses WHERE id='bg-project')
- FROM delivery_template_works WHERE entry_key='bg-validate' AND result IS NOT NULL`).Scan(&state, &raw, &count, &preparation)
-		var result portalInput
-		if err != nil || json.Unmarshal([]byte(raw), &result) != nil || state != "done" || portalText(result, "status") != templateStatus || count != jobs {
-			return fmt.Errorf("template status=%s jobs=%d (%v)", raw, count, err)
-		}
-		var progress portalInput
-		if json.Unmarshal([]byte(preparation), &progress) != nil || mapField(progress, "6")["keep"] != true ||
-			portalText(mapField(mapField(mapField(progress, "8"), "templateValidate"), "bg-validate"), "status") != templateStatus {
-			return fmt.Errorf("legacy preparation and queue result diverged")
-		}
-		return nil
-	}
-	wait := func(label string, check func() error) {
-		t.Helper()
-		deadline := time.NewTimer(10 * time.Second)
-		defer deadline.Stop()
-		interval := time.NewTicker(75 * time.Millisecond)
-		defer interval.Stop()
-		for {
-			if err := check(); err == nil {
-				return
-			}
-			select {
-			case <-deadline.C:
-				t.Fatalf("%s: %v", label, check())
-			case <-interval.C:
-			}
-		}
-	}
-	start := func() func() {
-		t.Helper()
-		worker, stop := context.WithCancel(ctx)
-		binary, err := os.Executable()
-		if err != nil {
-			stop()
-			t.Fatal(err)
-		}
-		command := exec.CommandContext(worker, binary, "-test.run", "^TestDeploymentBackgroundResumesAfterProcessRestart$")
-		command.Env = append(os.Environ(), "HIOPS_TEST_BACKGROUND_SCHEMA="+schema)
-		if err = command.Start(); err != nil {
-			stop()
-			t.Fatal(err)
-		}
-		return sync.OnceFunc(func() { stop(); _ = command.Wait() })
-	}
-	first := start()
-	defer first()
-	wait("reclaimed expired validation lease", func() error { return verify(mainDB, "success", 0) })
-	wait("second environment produced its own failed validation", func() error { return verify(other.DB, "fail", 0) })
-	first()
-	var pending bool
-	if err = mainDB.QueryRow("SELECT state='waiting' AND due>clock_timestamp() FROM delivery_engineering_items WHERE service='bg-service'").Scan(&pending); err != nil || !pending {
-		t.Fatal(pending, err)
-	}
-	if _, err = mainDB.Exec("UPDATE delivery_engineering_items SET due=clock_timestamp() WHERE service='bg-service'"); err != nil {
-		t.Fatal(err)
-	}
-	second := start()
-	defer second()
-	wait("registered worker resumed delayed script test and committed receipt", func() error {
-		if err := verify(mainDB, "success", 1); err != nil {
-			return err
-		}
-		var phase string
-		if err := mainDB.QueryRow("SELECT stage||'/'||status FROM delivery_service_logs WHERE id='bg-service'").Scan(&phase); err != nil {
-			return err
-		}
-		if phase != "test/success" {
-			return fmt.Errorf("stage %s", phase)
-		}
-		return verify(other.DB, "fail", 0)
-	})
-}
-
-func runDeploymentSchedulerProcess(t *testing.T, schema string) {
-	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
-	defer cancel()
-	dsn := os.Getenv("HIOPS_TEST_DATABASE_URL")
-	u, err := url.Parse(dsn)
-	if err != nil || u.Scheme != "postgres" && u.Scheme != "postgresql" {
-		t.Fatal("expected isolated PostgreSQL URL")
-	}
-	query := u.Query()
-	query.Set("search_path", schema)
-	u.RawQuery = query.Encode()
-	db, err := sql.Open("postgres", u.String())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	server, err := New(ctx, db, Options{
-		AdminPassword:  testEnvironmentPassword,
-		EnvironmentDSN: dsn,
-		Delivery:       wire.Options{CredentialKey: strings.Repeat("5c", 32)},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	// The production runner must not write the retired first-track progress.
-	for _, kind := range server.SchedulerRunner().Kinds() {
-		if kind.Name == "engineering.template" || kind.Name == "delivery.param_import" {
-			t.Fatalf("retired progress writer still registered: %s", kind.Name)
-		}
-	}
-	// Only this pre-upgrade fixture replays the historical validation lease.
-	go server.RunEnvironmentQueues(ctx, app.NewEnvironmentQueue(time.Second, (*Server).ProcessEngineeringTemplates))
-	server.RunSchedulers(ctx)
-}
-
-// --- from parameter_import_worker_test.go ---
-func TestParameterImportUsesTheAcceptedEnvironment(t *testing.T) {
-	s, handler := previousProjection(t, Options{LegacyAppID: "installed-app"})
-	admin := loginProjectionUser(t, handler, "admin")
-	mainScope, err := s.OpenEnvironment(t.Context(), "main")
-	if err != nil {
-		t.Fatal(err)
-	}
-	childID := createProjectionEnvironment(t, handler, admin, "Parameter files")
-	child, err := s.OpenEnvironment(t.Context(), childID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, target := range []*Server{mainScope, child} {
-		if _, err := target.DB.Exec(`INSERT INTO delivery_projects(id,name,version) VALUES('same-project','fixture','v1');
- INSERT INTO delivery_project_progresses(id,deploy_preparation) VALUES('same-project','{"6":{"keep":true}}')`); err != nil {
-			t.Fatal(err)
-		}
-		body := fmt.Sprintf(`[{"mapping":"same-stack","name":"same-key","appid":%q,"value":%q}]`, target.LegacyAppID(), target.LegacyProject())
-		deliveryOpts := target.ServerOptions().Delivery
-		if err := deliveryOpts.Storage.PutStream(t.Context(), deliveryOpts.VersionSourceBucket, "v1/service_config/same.json", strings.NewReader(body), int64(len(body))); err != nil {
-			t.Fatal(err)
-		}
-		var accepted portalInput
-		path := delivparam.ServiceParameterImportPath + "?projectId=same-project&viewEnvironment=" + url.QueryEscape(target.LegacyProject())
-		identityRequest(t, handler, "POST", path, []portalInput{{"filePath": "same.json"}}, admin, 200, &accepted)
-		if accepted["data"] != "成功导入1个文件" {
-			t.Fatal("import was not accepted in its requested environment")
-		}
-		var environment, app, actor string
-		if err := target.DB.QueryRow(`SELECT environment,application,actor FROM delivery_parameter_import_works WHERE project='same-project'`).Scan(&environment, &app, &actor); err != nil ||
-			environment != target.LegacyProject() || app != target.LegacyAppID() || actor != "initial-admin" {
-			t.Fatal("queue scope was not taken from the authenticated environment", err)
-		}
-		target.DB.SetMaxOpenConns(1)
-	}
-	if did, err := s.ProcessParameterImports(t.Context()); !did || err != nil {
-		t.Fatal("root environment made no progress", did, err)
-	}
-	var pending, written int
-	if err := child.DB.QueryRow(`SELECT (SELECT count(*) FROM delivery_parameter_import_works),
- (SELECT count(*) FROM delivery_parameter_versions WHERE key_name='same-key')`).Scan(&pending, &written); err != nil || pending != 1 || written != 0 {
-		t.Fatal("root worker touched the child environment", pending, written, err)
-	}
-	if did, err := child.ProcessParameterImports(t.Context()); !did || err != nil {
-		t.Fatal("child environment made no progress", did, err)
-	}
-	for _, target := range []*Server{mainScope, child} {
-		var app, value string
-		if err := target.DB.QueryRow(`SELECT appid,key_value FROM delivery_parameter_versions WHERE key_name='same-key'`).Scan(&app, &value); err != nil ||
-			app != target.LegacyAppID() || value != target.LegacyProject() {
-			t.Fatal("native file or parameters crossed environment identity", err)
-		}
-	}
-}
-
-func TestParameterImportRechecksApplicationGrantAndRoute(t *testing.T) {
-	var calls atomic.Int32
-	store := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		calls.Add(1)
-		io.WriteString(w, `[{"mapping":"fixture","name":"allowed","value":"fixture","appid":"bound-app"}]`)
-	}))
-	defer store.Close()
-	s, handler := previousProjection(t, Options{LegacyAppID: "bound-app", Delivery: wire.Options{
-		VersionSourceBucket: "versions", Storage: objectstore.ObjectStore{Endpoint: store.URL, AccessKey: "fixture", SecretKey: "fixture"},
-	}})
-	admin := loginProjectionUser(t, handler, "admin")
-	operator := grantProjectionUser(t, handler, admin, "main", "import-operator", "operator")
-	user := loginProjectionUser(t, handler, operator.Username)
-	mainDB := mainEnvDB(t, s)
-	if _, err := s.DB.Exec(`INSERT INTO env_apps(project_id,slug,name) VALUES('main','bound-app','fixture')`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := mainDB.Exec(`INSERT INTO delivery_projects(id,name,version) VALUES('permissions','fixture','v1');
- INSERT INTO delivery_project_progresses(id,deploy_preparation) VALUES('permissions','{}')`); err != nil {
-		t.Fatal(err)
-	}
-	path := delivparam.ServiceParameterImportPath + "?projectId=permissions"
-	file := []portalInput{{"filePath": "params.json"}}
-	var accepted portalInput
-	identityRequest(t, handler, "POST", path, file, user, 200, &accepted)
-	if accepted["data"] != "成功导入1个文件" {
-		t.Fatal("fixture was not accepted before app restriction")
-	}
-	// Z7: app-access and runtime policy management endpoints are retired (404);
-	// parameter import rechecks the actor's active environment membership level.
-	appAccess := testSystemEnvironments + "/main/apps/bound-app/access"
-	identityRequest(t, handler, "GET", appAccess, nil, admin, 404, nil)
-	identityRequest(t, handler, "PUT", appAccess, portalInput{"revision": 1, "restricted": true, "users": []string{}}, admin, 404, nil)
-	identityRequest(t, handler, "GET", testSystemEnvironments+"/main/policies/rolesmanager", nil, admin, 404, nil)
-
-	memberPath := testSystemEnvironments + "/main/members/" + operator.ID
-	identityRequest(t, handler, "PUT", memberPath, map[string]string{"level": "read"}, admin, 200, nil)
-	if did, err := s.ProcessParameterImports(t.Context()); !did || err != nil || calls.Load() != 0 {
-		t.Fatal("downgraded membership level allowed an object read", did, err, calls.Load())
-	}
-	identityRequest(t, handler, "POST", path, file, user, 403, nil)
-
-	identityRequest(t, handler, "PUT", memberPath, map[string]string{"level": "operate"}, admin, 200, nil)
-	identityRequest(t, handler, "POST", path, file, user, 200, &accepted)
-	if accepted["data"] != "成功导入1个文件" {
-		t.Fatal("restored operate membership did not admit import")
-	}
-	if did, err := s.ProcessParameterImports(t.Context()); !did || err != nil || calls.Load() != 1 {
-		t.Fatal("permitted object read did not complete exactly once", did, err, calls.Load())
-	}
-	var actor string
-	if err := mainDB.QueryRow(`SELECT created_by FROM delivery_parameter_versions WHERE key_name='allowed'`).Scan(&actor); err != nil || actor != operator.ID {
-		t.Fatal("row audit actor differs from original authenticated writer", err)
-	}
-}

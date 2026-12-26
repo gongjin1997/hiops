@@ -65,23 +65,3 @@ func SignHiopsHMACSHA256(req *http.Request, body []byte, secret string, now time
 	sigHex = hex.EncodeToString(mac.Sum(nil))
 	return dateHeader, sigHex
 }
-
-// VerifyHiopsHMACSHA256 verifies a request signed per 方案 5.7 using secret.
-func VerifyHiopsHMACSHA256(req *http.Request, body []byte, secret string) bool {
-	if req == nil || secret == "" {
-		return false
-	}
-	dateHeader := strings.TrimSpace(req.Header.Get(HiopsDateHeader))
-	sigHex := strings.ToLower(strings.TrimSpace(req.Header.Get(HiopsSignatureHeader)))
-	if dateHeader == "" || len(sigHex) != 64 {
-		return false
-	}
-	got, err := hex.DecodeString(sigHex)
-	if err != nil || len(got) != sha256.Size {
-		return false
-	}
-	canonical := CanonicalHiopsHMACString(req.Method, req.URL, body, dateHeader)
-	mac := hmac.New(sha256.New, []byte(secret))
-	_, _ = mac.Write([]byte(canonical))
-	return hmac.Equal(got, mac.Sum(nil))
-}

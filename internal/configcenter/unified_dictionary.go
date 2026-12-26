@@ -10,13 +10,14 @@ import (
 	"strings"
 	"time"
 
-	"github.com/lib/pq"
 	"hiops/internal/audit"
 	"hiops/internal/configcenter/dictionarybook"
 	"hiops/internal/httpx"
 	"hiops/internal/iam/token"
 	"hiops/internal/openapi"
 	"hiops/internal/store"
+
+	"github.com/lib/pq"
 )
 
 func init() {
@@ -130,82 +131,6 @@ END $$;
 // NormalizeDeliveryDictionaryLabel replaces the retired "拨测标签" wording with "检查标签" (方案 6.4).
 func NormalizeDeliveryDictionaryLabel(s string) string {
 	return strings.ReplaceAll(s, "拨测标签", "检查标签")
-}
-
-// DictionaryMigrationReport summarizes idempotent legacy dictionary consolidation.
-type DictionaryMigrationReport struct {
-	PlatformMigrated   int64 `json:"platformMigrated"`
-	DeliveryMigrated   int64 `json:"deliveryMigrated"`
-	RenamedCheckLabels int64 `json:"renamedCheckLabels"`
-}
-
-// MigrateLegacyDictionariesTx idempotently migrates rows from sys_data_dictionary_t and
-// legacy_deploy_config (if still present in an upgraded schema) into config_dictionaries
-// and normalizes "拨测标签" -> "检查标签" in the delivery namespace.
-func MigrateLegacyDictionariesTx(ctx context.Context, tx *sql.Tx) (*DictionaryMigrationReport, error) {
-	rep := &DictionaryMigrationReport{}
-	var hasPlat, hasDeliv bool
-	if err := tx.QueryRowContext(ctx, `SELECT to_regclass('sys_data_dictionary_t') IS NOT NULL, to_regclass('legacy_deploy_config') IS NOT NULL`).Scan(&hasPlat, &hasDeliv); err != nil {
-		return nil, err
-	}
-	if hasPlat {
-		res, err := tx.ExecContext(ctx, `
-INSERT INTO config_dictionaries(
- id, dic_id, namespace, parent_id, parent_code, item_type,
- code, name, value, order_num, description,
- ext_value1, ext_value2, ext_value3, ext_value4, remark,
- created_by, created_at, updated_by, updated_at
-)
-SELECT
- 'plat_' || dic_id::text, dic_id, 'platform', '0', coalesce(dic_parent_code, '0'), '',
- dic_code, dic_name, dic_ext_value1, dic_order_num, dic_desc,
- dic_ext_value1, dic_ext_value2, dic_ext_value3, dic_ext_value4, dic_remark,
- created_by, coalesce(created_date, now()), last_updated_by, coalesce(last_updated_date, now())
-FROM sys_data_dictionary_t
-ON CONFLICT (namespace, code) DO NOTHING`)
-		if err != nil {
-			return nil, err
-		}
-		rep.PlatformMigrated, _ = res.RowsAffected()
-		_, _ = tx.ExecContext(ctx, `SELECT setval(pg_get_serial_sequence('config_dictionaries', 'dic_id'), GREATEST(COALESCE((SELECT MAX(dic_id) FROM config_dictionaries), 1), 1), true)`)
-	}
-	if hasDeliv {
-		res, err := tx.ExecContext(ctx, `
-INSERT INTO config_dictionaries(
- id, namespace, parent_id, parent_code, item_type,
- code, name, value, description,
- ext_value1, ext_value2, ext_value3,
- created_by, created_at, updated_by, updated_at
-)
-SELECT
- id, 'delivery', coalesce(pid, '0'), coalesce(pid, '0'), type,
- key_name,
- replace(coalesce(nullif(description, ''), key_name), '拨测标签', '检查标签'),
- replace(value, '拨测标签', '检查标签'),
- replace(description, '拨测标签', '检查标签'),
- ext_value1, ext_value2, ext_value3,
- created_by, coalesce(created_time AT TIME ZONE 'UTC', now()),
- last_updated_by, coalesce(last_updated_time AT TIME ZONE 'UTC', now())
-FROM legacy_deploy_config
-ON CONFLICT (namespace, code) DO NOTHING`)
-		if err != nil {
-			return nil, err
-		}
-		rep.DeliveryMigrated, _ = res.RowsAffected()
-	}
-	res, err := tx.ExecContext(ctx, `
-UPDATE config_dictionaries
-SET name = replace(name, '拨测标签', '检查标签'),
-    description = replace(description, '拨测标签', '检查标签'),
-    value = replace(value, '拨测标签', '检查标签'),
-    updated_at = now()
-WHERE namespace = 'delivery'
-  AND (strpos(coalesce(name,''), '拨测标签') > 0 OR strpos(coalesce(description,''), '拨测标签') > 0 OR strpos(coalesce(value,''), '拨测标签') > 0)`)
-	if err != nil {
-		return nil, err
-	}
-	rep.RenamedCheckLabels, _ = res.RowsAffected()
-	return rep, nil
 }
 
 // UnifiedDictionaryItem is the API representation of a row in config_dictionaries.

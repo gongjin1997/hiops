@@ -586,21 +586,6 @@ func MatchRuleForTarget(rules []APICallRule, appID, apiURL string, allowTemplate
 	}, true, nil
 }
 
-// ParseAndValidateStepInput combines strict JSON decoding and pure semantic,
-// rule, outbound-policy, and capability validation into one G05-reporting call.
-func ParseAndValidateStepInput(raw json.RawMessage, ctx ValidationContext, path, label string, fields *httpx.FieldErrors) (NormalizedStepInput, bool) {
-	var fe httpx.FieldErrors
-	target := fields
-	if target == nil {
-		target = &fe
-	}
-	in, parsedOK := ParseStepInput(raw, path, label, target)
-	if !parsedOK {
-		return NormalizedStepInput{}, false
-	}
-	return ValidateStepInput(in, ctx, path, label, target)
-}
-
 // ValidateStepInput validates a decoded StepInput against environment/app
 // ownership, existing API call rules, offline outbound SSRF policy, HTTP method,
 // headers, receiveParams, request body, timeout, response expectations, and

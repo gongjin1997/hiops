@@ -17,7 +17,6 @@ import (
 
 const (
 	maxHTTPCheckBodyBytes = 256 << 10
-	maxHTTPCheckRedirects = 3
 )
 
 // PlatformRunner executes platform-side HTTP and TCP service checks with outbound SSRF protection.

@@ -1148,7 +1148,7 @@ func TestReleaseEventsResumeDisconnectAndLastEventIDCompletenessPostgres(t *test
 	}
 
 	// Verify exported legacy ReleaseFeed still rejects invalid/forged session digests cleanly.
-	_, _, err := h.srv.ReleaseService().ReleaseFeed(t.Context(), "main", h.relA1, store.TokenDigest("nonexistent"), 0)
+	_, _, err := h.srv.ReleaseService().ReleaseFeedForTest(t.Context(), "main", h.relA1, store.TokenDigest("nonexistent"), 0)
 	var rerr *httpx.ReleaseError
 	if !errors.As(err, &rerr) || (rerr.Status != http.StatusUnauthorized && rerr.Status != http.StatusForbidden) {
 		t.Fatalf("legacy ReleaseFeed invalid session err=%v want 401/403 ReleaseError", err)

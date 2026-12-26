@@ -54,7 +54,7 @@ func newSwAgent(opts Options, base string, httpClient *http.Client, services map
 }
 
 func newSystemd(scope string, run func(context.Context, ...string) ([]byte, error)) software.SystemdController {
-	return software.NewSystemdController(scope, run)
+	return software.NewSystemdControllerForTest(scope, run)
 }
 
 func lockRoot(root string) (*os.File, error) { return transport.LockRoot(root) }

@@ -10,7 +10,6 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/lib/pq"
 	"hiops/internal/audit"
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
@@ -18,6 +17,8 @@ import (
 	"hiops/internal/objectstore"
 	"hiops/internal/openapi"
 	"hiops/internal/store"
+
+	"github.com/lib/pq"
 )
 
 type API struct {

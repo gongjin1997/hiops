@@ -31,26 +31,12 @@ func (p PageParams) Offset() int {
 	return (p.Page - 1) * p.PageSize
 }
 
-// PageResponse is the canonical offset-paginated list response envelope (DESIGN.md「数据层」).
-type PageResponse[T any] struct {
-	Items    []T   `json:"items"`
-	Total    int64 `json:"total"`
-	Page     int   `json:"page"`
-	PageSize int   `json:"pageSize"`
-}
-
 // CursorParams represents normalized cursor-paginated query parameters per 方案 3.4:
 // ?q=&limit=&before=
 type CursorParams struct {
 	Query  string
 	Limit  int
 	Before string
-}
-
-// CursorResponse is the canonical cursor-paginated list response envelope (DESIGN.md「数据层」).
-type CursorResponse[T any] struct {
-	Items []T    `json:"items"`
-	Next  string `json:"next,omitempty"`
 }
 
 // ReadPageParams parses and validates standard page/pageSize/q/sort/filter[...] query parameters.

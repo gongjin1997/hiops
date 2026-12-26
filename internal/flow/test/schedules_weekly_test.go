@@ -261,7 +261,7 @@ FROM flow_schedules CROSS JOIN slot WHERE project_id='main' AND id=$1 RETURNING 
 		}
 		runner := a.server.SchedulerRunner()
 		for _, want := range []bool{true, false} {
-			worked, err := runner.ProcessKindOnce(ctx, flow.KindFlowSchedule)
+			worked, err := runner.ProcessKindOnceForTest(ctx, flow.KindFlowSchedule)
 			if err != nil || worked != want {
 				t.Fatalf("scheduler worked=%t want=%t err=%v", worked, want, err)
 			}

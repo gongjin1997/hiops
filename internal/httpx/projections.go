@@ -5,9 +5,8 @@ package httpx
 const (
 	LegacyPrefix = "/retired"
 
-	LegacySecretPrefix  = "hiops:v1:"
-	LegacyFileScheme    = "HiopsFile:"
-	LegacyPackageScheme = "HiopsPackage:"
+	LegacySecretPrefix = "hiops:v1:"
+	LegacyFileScheme   = "HiopsFile:"
 
 	LegacyComponentType         = "native"
 	LegacyComponentTypeExternal = "external"
@@ -19,39 +18,21 @@ const (
 	LegacyUpgradeStageStart     = "startPlatform"
 	LegacyWatchProvider         = "release"
 	LegacyAuditServicePrefix    = "service.admin."
-	LegacyAuditControllerPrefix = "controller."
 
-	LegacyLangCookie       = "_LANG"
-	LegacyTextCheckSegment = "common"
+	LegacyProbeType = "PROBE"
 
-	LegacyTemplateReleaseRoot  = "templateRelease"
-	LegacyDisableUploadSetting = "disableObjectUpload"
-	LegacyGlobalParamSegment   = "global-parameters"
-
-	LegacyProbeType              = "PROBE"
-	LegacyProbeTestConfigKey     = "probeTestConfig"
-	LegacyProbeTestKey           = "probeTest"
 	LegacyExternalArtifactSource = "external"
 	LegacyStoreType              = "object"
 	LegacyStoreTypeUpper         = "OBJECT"
-	LegacyFieldSourceStore       = "sourceObjectStore"
-	LegacyFieldTargetStore       = "targetObjectStore"
-	LegacyFieldSourceStoreName   = "sourceObjectStoreName"
-	LegacyFieldTargetStoreName   = "targetObjectStoreName"
-	LegacyFieldStoreConfigID     = "objectStoreConfigId"
 
 	LegacyStoreConfigFromKey     = "object.config.from"
 	LegacyGlobalStoreEndpointKey = "Global.object-endpoint"
 	LegacyStoreMinIOKey          = "object-minio"
 	LegacyStoreScheme            = "object://"
 
-	LegacyDeleteStoreSuccessMsg = "delete object storage config success"
-
 	LegacyDeployTypeContainer   = "container"
 	LegacyStorageTypeMount      = "mount"
 	LegacyStorageTypeMountUpper = "MOUNT"
-	LegacyInstallKindPing       = "nodePing"
-	LegacyFnRandomDBPwd         = "randomDatabasePwd"
-	LegacyStepDBOp              = "databaseOp"
-	LegacyStepDBOpLower         = "databaseop"
+
+	LegacyFnRandomDBPwd = "randomDatabasePwd"
 )

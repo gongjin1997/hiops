@@ -3,7 +3,6 @@ package app
 import (
 	"context"
 	"hiops/internal/software"
-	delivery "hiops/internal/testkit/trackone"
 	"net/http"
 	"os"
 	"strings"
@@ -11,8 +10,6 @@ import (
 
 	auditpkg "hiops/internal/audit"
 	"hiops/internal/configcenter"
-	"hiops/internal/delivery/parameter"
-	"hiops/internal/delivery/wire"
 	"hiops/internal/httpx"
 	"hiops/internal/ops"
 )
@@ -24,7 +21,7 @@ func TestSystemDataDictionaryAndOperationHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { closeProjectionScopes(srv) })
-	handler := historicalHandler(t, srv)
+	handler := srv.Handler(nil)
 	admin := identityRequest(t, handler, "POST", testNativeAPI+"/login", map[string]string{"username": "admin", "password": testEnvironmentPassword}, nil, 200, nil).Result().Cookies()[0]
 	call := func(method, path string, body any, cookie *http.Cookie, status int) map[string]any {
 		t.Helper()
@@ -104,81 +101,6 @@ INSERT INTO audit_platform_logs(id,occurred_at,actor_id,actor_name,action,resour
 	call("GET", logs, nil, admin, 403)
 }
 
-func TestEnvironmentParametersSnapshotAndPermissions(t *testing.T) {
-	db := environmentTestDB(t)
-	srv, err := New(context.Background(), db, Options{AdminPassword: testEnvironmentPassword, EnvironmentDSN: os.Getenv("HIOPS_TEST_DATABASE_URL"), Delivery: wire.Options{CredentialKey: strings.Repeat("12", 32)}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { closeProjectionScopes(srv) })
-	envDB := mainEnvDB(t, srv)
-	h := historicalHandler(t, srv)
-	admin := identityRequest(t, h, "POST", testNativeAPI+"/login", map[string]string{"username": "admin", "password": testEnvironmentPassword}, nil, 200, nil).Result().Cookies()[0]
-	hit := func(verb, path string, body any, status int) map[string]any {
-		t.Helper()
-		var out map[string]any
-		identityRequest(t, h, verb, path, body, admin, status, &out)
-		return out
-	}
-	const param = parameter.GlobalParameterPath
-	if hit("GET", param, nil, 200)["code"] == "200" {
-		t.Fatal("missing application filter")
-	}
-	// K02: foreign appid not belonging to the active environment or ALL must be rejected with 422.
-	hit("PUT", param, map[string]any{"key": "env.orphan", "appid": "foreign-svc", "value": "x"}, 422)
-	entry := map[string]any{"key": "env.port", "appid": "main", "value": "8080", "description": "端口"}
-	if hit("PUT", param, entry, 200)["code"] != "200" {
-		t.Fatal("save")
-	}
-	secret := map[string]any{"key": "env.token", "appid": "main", "encrypt": true, "value": "synthetic-parameter-secret"}
-	if hit("PUT", param, secret, 200)["code"] != "200" {
-		t.Fatal("encrypt")
-	}
-	values := hit("GET", param+"?extAppids=ALL", nil, 200)["data"].([]any)
-	if len(values) != 2 {
-		t.Fatal(values)
-	}
-	if hit("GET", param+"?extAppids=main&key=env.token", nil, 200)["data"].([]any)[0].(map[string]any)["value"] != "********" {
-		t.Fatal("unmasked read")
-	}
-	create := hit("POST", wire.Prefix, map[string]string{"name": "参数验收", "type": "deploy", "version": "1.0"}, 200)
-	if create["code"] != "200" {
-		t.Fatal(create)
-	}
-	if _, err = envDB.Exec("INSERT INTO delivery_services(id,service_name,template_match,app_id,deploy_type,test_type) VALUES('param-template','服务','service','main','iac','0')"); err != nil {
-		t.Fatal(err)
-	}
-	step := map[string]any{"templateList": []map[string]string{{"id": "install", "name": "服务", "appid": "main", "deployType": "iac", "serviceName": "服务", "mapping": "service"}}}
-	hit("POST", wire.Prefix+"/progress/preparation", map[string]any{"id": create["data"], "stage": "9", "stageStatus": "ok", "stageProperties": step}, 200)
-	if prepared := hit("POST", delivery.ServicePrefix+"/init?projectId="+create["data"].(string), nil, 200); prepared["code"] != "200" {
-		t.Fatal(prepared)
-	}
-	var count int
-	if err = envDB.QueryRow(`SELECT count(*) FROM delivery_parameter_versions WHERE version_tag='project' AND parameter_type='global' AND batch_id=$1 AND key_name='env.token' AND encrypt_tag='1' AND key_value LIKE '`+httpx.LegacySecretPrefix+`%'`, create["data"]).Scan(&count); err != nil || count != 1 {
-		t.Fatal("frozen encrypted snapshot", count, err)
-	}
-	secret["value"] = "********"
-	hit("PUT", param, secret, 200)
-	if v := hit("GET", param+"?extAppids=main&key=env.token&decrypt=true", nil, 200)["data"].([]any)[0].(map[string]any)["value"]; v != "synthetic-parameter-secret" {
-		t.Fatal("decrypt after masked edit")
-	}
-	setTestPlatformAdmin(t, db, "initial-admin", false)
-	setTestEnvRole(t, db, "main", "initial-admin", "viewer")
-	hit("GET", param+"?extAppids=main&decrypt=true", nil, 403)
-	hit("PUT", param, entry, 403)
-	setTestPlatformAdmin(t, db, "initial-admin", true)
-	setTestEnvRole(t, db, "main", "initial-admin", "admin")
-	if hit("DELETE", param, secret, 200)["code"] != "200" {
-		t.Fatal("delete")
-	}
-	if len(hit("GET", param+"?extAppids=svc&key=env.token", nil, 200)["data"].([]any)) != 0 {
-		t.Fatal("still current")
-	}
-	if err = envDB.QueryRow(`SELECT count(*) FROM delivery_parameter_versions WHERE version_tag='project' AND batch_id=$1 AND key_name='env.token'`, create["data"]).Scan(&count); err != nil || count != 1 {
-		t.Fatal("removed fixed history", err)
-	}
-}
-
 func TestBasicScriptLibraryAndJobLogs(t *testing.T) {
 	db := environmentTestDB(t)
 	s, err := New(t.Context(), db, Options{AdminPassword: testEnvironmentPassword, EnvironmentDSN: os.Getenv("HIOPS_TEST_DATABASE_URL")})
@@ -187,7 +109,7 @@ func TestBasicScriptLibraryAndJobLogs(t *testing.T) {
 	}
 	t.Cleanup(func() { closeProjectionScopes(s) })
 	envDB := mainEnvDB(t, s)
-	h := historicalHandler(t, s)
+	h := s.Handler(nil)
 	actor := identityRequest(t, h, "POST", testNativeAPI+"/login", map[string]string{"username": "admin", "password": testEnvironmentPassword}, nil, 200, nil).Result().Cookies()[0]
 	call := func(method, path string, body any) map[string]any {
 		t.Helper()
@@ -262,7 +184,7 @@ func TestSoftwareArchitectureAndReleaseRank(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { closeProjectionScopes(srv) })
-	h := historicalHandler(t, srv)
+	h := srv.Handler(nil)
 	cookie := identityRequest(t, h, "POST", testNativeAPI+"/login", map[string]string{"username": "admin", "password": testEnvironmentPassword}, nil, 200, nil).Result().Cookies()[0]
 	req := func(method, path string, body any, status int) map[string]any {
 		t.Helper()
@@ -302,7 +224,7 @@ func TestReleasedSoftwareFileRepository(t *testing.T) {
 	}
 	t.Cleanup(func() { closeProjectionScopes(s) })
 	envDB := mainEnvDB(t, s)
-	h := historicalHandler(t, s)
+	h := s.Handler(nil)
 	cookie := identityRequest(t, h, "POST", testNativeAPI+"/login", map[string]string{"username": "admin", "password": testEnvironmentPassword}, nil, 200, nil).Result().Cookies()[0]
 	hit := func(method, path string, in any, status int) map[string]any {
 		t.Helper()

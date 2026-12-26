@@ -658,67 +658,6 @@ func RemoveUserEnvLevelTx(ctx context.Context, tx *sql.Tx, envID, userID string)
 	return err
 }
 
-// RecomputeUserEnvMembershipFromBindingsTx synchronizes iam_memberships for (envID, userID)
-// when transitional iam_bindings routes add or delete bindings before Z7 removes those routes.
-func RecomputeUserEnvMembershipFromBindingsTx(ctx context.Context, tx *sql.Tx, envID, userID string) error {
-	if envID == "" || userID == "" || userID == "demo-user" {
-		return nil
-	}
-	simplified, err := hasSimplifiedMembershipsTableTx(ctx, tx)
-	if err != nil || !simplified {
-		return err
-	}
-	var maxRank int
-	err = tx.QueryRowContext(ctx, `
-SELECT COALESCE(MAX(rank), 0) FROM (
-  SELECT CASE
-    WHEN r.builtin THEN CASE r.code WHEN 'env_admin' THEN 3 WHEN 'env_operator' THEN 2 ELSE 1 END
-    ELSE COALESCE((
-      SELECT MAX(CASE
-        WHEN rp.permission IN (
-          'env.settings:write','env.member:write','env.policy:write',
-          'delivery.param:reveal','config.item:reveal','ops.account:write',
-          'node.agent:write','node.salt:write','gateway.upstream:write',
-          'cmdb.model:write','cmdb.region:write','audit.log:read',
-          'approval.request:decide','ops.script:approve','release.change:accept'
-        ) THEN 3
-        WHEN rp.permission NOT LIKE 'system.%' AND rp.permission NOT LIKE '%:read' THEN 2
-        WHEN rp.permission NOT LIKE 'system.%' THEN 1
-        ELSE 0 END)
-      FROM iam_role_permissions rp WHERE rp.role_id = r.id
-    ), 0)
-  END AS rank
-  FROM iam_bindings b
-  JOIN iam_roles r ON r.id = b.role_id
-  WHERE b.scope_env_id = $1 AND b.scope_type = 'environment'
-    AND ((b.subject_type = 'user' AND b.subject_id = $2)
-      OR (b.subject_type = 'group' AND b.subject_id IN (SELECT group_id FROM iam_group_members WHERE user_id = $2)))
-) t`, envID, userID).Scan(&maxRank)
-	if err != nil {
-		return err
-	}
-	if maxRank <= 0 {
-		_, err = tx.ExecContext(ctx, `DELETE FROM iam_memberships WHERE project_id=$1 AND user_id=$2`, envID, userID)
-		return err
-	}
-	lv := iamperm.LevelRead
-	if maxRank >= 3 {
-		lv = iamperm.LevelManage
-	} else if maxRank == 2 {
-		lv = iamperm.LevelOperate
-	}
-	_, err = tx.ExecContext(ctx, `
-INSERT INTO iam_memberships(project_id, user_id, role, level, updated_at)
-SELECT $1, $2, $3, $4, now()
-WHERE EXISTS(SELECT 1 FROM env_environments WHERE id=$1)
-  AND EXISTS(SELECT 1 FROM iam_users WHERE id=$2)
-ON CONFLICT(project_id, user_id) DO UPDATE SET
-  role = EXCLUDED.role,
-  level = EXCLUDED.level,
-  updated_at = now()`, envID, userID, iamperm.LevelToLegacyRole(lv), lv.String())
-	return err
-}
-
 // RemoveAllUserEnvBindingsTx removes EVERY direct iam_bindings row (both built-in
 // and custom roles across environment, application, and resource scopes) for userID
 // in envID, cleans up dependent session/policy-member pointers, and returns the

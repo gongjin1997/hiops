@@ -17,13 +17,14 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lib/pq"
 	"hiops/internal/audit"
 	"hiops/internal/deploy/contract"
 	"hiops/internal/deploy/stack"
 	"hiops/internal/deploy/stackops"
 	"hiops/internal/httpx"
 	"hiops/internal/testkit"
+
+	"github.com/lib/pq"
 )
 
 const stackOpsSQLCanary = "SYNTHETIC_STACKOPS_SQL_CANARY_8821"

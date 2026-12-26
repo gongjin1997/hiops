@@ -62,7 +62,7 @@ func TestDataIsLocalToTheMatchedBytes(t *testing.T) {
 						t.Fatal("neighbour suppressed")
 					}
 					rawCount := 0
-					for _, h := range checker.ScanContent("renamed.txt", modified, rules) {
+					for _, h := range checker.ScanContentForTest("renamed.txt", modified, rules) {
 						rawCount += h.Count
 					}
 					accounted := len(other)

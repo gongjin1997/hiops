@@ -5,9 +5,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lib/pq"
 	"hiops/internal/deploy/apicall"
 	"hiops/internal/testkit"
+
+	"github.com/lib/pq"
 )
 
 // TestAPICallRuleSoftDeleteMigrationPostgres: migration 193 (D61) on a table

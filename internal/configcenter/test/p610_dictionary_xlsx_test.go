@@ -13,11 +13,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/xuri/excelize/v2"
 	"hiops/internal/configcenter"
 	"hiops/internal/configcenter/dictionarybook"
 	"hiops/internal/httpx"
 	"hiops/internal/testkit/sampleproduct"
+
+	"github.com/xuri/excelize/v2"
 )
 
 var xlsxDimRe = regexp.MustCompile(`<dimension\s+ref="([^"]+)"\s*/?>`)

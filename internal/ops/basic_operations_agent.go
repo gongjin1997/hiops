@@ -6,7 +6,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
 	"path"
 	"strconv"
@@ -14,10 +13,7 @@ import (
 	"time"
 
 	"hiops/internal/agentproto"
-	"hiops/internal/deploy/contract"
 	"hiops/internal/deploy/hostaction"
-	"hiops/internal/deploy/stack"
-	execpkg "hiops/internal/exec"
 	"hiops/internal/httpx"
 	"hiops/internal/ops/collect"
 	"hiops/internal/release"
@@ -199,22 +195,12 @@ func (s *Service) claimBasicOperation(w http.ResponseWriter, r *http.Request) {
 	e = tx.QueryRowContext(ctx, `SELECT t.id,j.kind,t.job,t.task,j.parameters,coalesce(j.digest,''),coalesce(j.size_bytes,0),j.fingerprint,j.deadline
  FROM ops_basic_targets t JOIN ops_basic_jobs j ON j.job=t.job
  WHERE t.node_id=$1 AND t.environment=$2 AND t.node_name=$3 AND t.address=$4 AND t.credential_hash=$5 AND t.status='queued' AND j.deadline>clock_timestamp()
- AND (coalesce(j.parameters->>'ownerPrimaryGroup','false')<>'true' OR $6)
- AND (NOT jsonb_exists(j.parameters,'iacScript') OR $7)
- AND (NOT starts_with(j.fingerprint,$8) OR $9)
- AND ((NOT starts_with(j.fingerprint,$10) AND NOT starts_with(j.job,$11) AND NOT starts_with(j.fingerprint,$13)) OR $12)
- AND (NOT starts_with(j.fingerprint,$14) OR $15)
- AND (NOT starts_with(j.fingerprint,$16) OR ($17::text<>'' AND j.parameters->>'user'=$17
- AND (NOT jsonb_exists(j.parameters,'collection') OR $18)
+ AND (NOT starts_with(j.fingerprint,$6) OR $7)
+ AND (NOT starts_with(j.fingerprint,$8) OR ($9::text<>'' AND j.parameters->>'user'=$9
+ AND (NOT jsonb_exists(j.parameters,'collection') OR $10)
  AND EXISTS(SELECT 1 FROM exec_targets k WHERE k.id=t.id AND k.status='running' AND k.external_ref=j.fingerprint)))
  AND NOT EXISTS(SELECT 1 FROM ops_basic_targets prev WHERE prev.job=t.job AND prev.ordinal<t.ordinal AND prev.status<>'success')
  ORDER BY j.deadline,t.ordinal,t.id LIMIT 1 FOR UPDATE OF j SKIP LOCKED`, a.id, a.env, a.name, a.address, a.hash,
-		r.Header.Get(agentproto.FileReceiptHeader) == agentproto.FileReceiptVersion,
-		r.Header.Get(agentproto.ScriptReceiptHeader) == agentproto.ScriptReceiptVersion,
-		stackStatusFingerprint, r.Header.Get(agentproto.StackStatusHeader) == agentproto.StackStatusVersion,
-		modelFileFingerprintPrefix, contract.ModelFileTransportPrefix,
-		r.Header.Get(agentproto.ModelFileHeader) == agentproto.ModelFileVersion,
-		stackConfigFileFingerprintPrefix,
 		serviceCheckFingerprintPrefix, r.Header.Get(agentproto.ServiceCheckHeader) == agentproto.ServiceCheckVersion, collect.Prefix, collectUser, collect.SupportsOptions(r)).
 		Scan(&id, &kind, &job, &task, &encoded, &digest, &size, &fingerprint, &deadline)
 	if errors.Is(e, sql.ErrNoRows) {
@@ -265,9 +251,7 @@ func (s *Service) claimBasicOperation(w http.ResponseWriter, r *http.Request) {
 		}
 		work = agentproto.OperationWork{User: work.User, Path: work.Path, Timeout: 120, Collection: options}
 	}
-	stackStatus := strings.HasPrefix(fingerprint, stackStatusFingerprint)
 	serviceCheck := strings.HasPrefix(fingerprint, serviceCheckFingerprintPrefix)
-	modelFile := IsModelFileTransport(job, fingerprint)
 	if serviceCheck {
 		refused := ""
 		if work.ServiceCheck == nil || !work.ServiceCheck.Valid() {
@@ -290,99 +274,6 @@ func (s *Service) claimBasicOperation(w http.ResponseWriter, r *http.Request) {
 		}
 		work.ServiceCheck.Deadline = deadline.UTC()
 		work = agentproto.OperationWork{Timeout: work.Timeout, User: work.User, ServiceCheck: work.ServiceCheck}
-	} else if modelFile {
-		order, allowed, busy, err := s.AllowModelFileHandoff(ctx, tx, a, job, fingerprint, kind, id, false)
-		if err != nil {
-			httpx.InternalError(w, err)
-			return
-		}
-		if busy {
-			httpx.WriteJSON(w, http.StatusOK, map[string]any{"work": nil})
-			return
-		}
-		if order.StackConfig != nil && (digest != order.SHA256 || size != order.StackConfig.Size) {
-			allowed = false
-		}
-		if !allowed {
-			if err = completeBasicTarget(ctx, tx, basicClaim{id: id, job: job, task: task, kind: kind}, a.name,
-				agentproto.OperationResult{Message: "模型文件分发授权或登记已变更"}); err != nil {
-				httpx.InternalError(w, err)
-				return
-			}
-			if err = tx.Commit(); err != nil {
-				httpx.InternalError(w, err)
-				return
-			}
-			httpx.WriteJSON(w, http.StatusOK, map[string]any{"work": nil})
-			return
-		}
-		work = iacFileWork(order.IACFileHandoff)
-		work.ModelFile = &agentproto.ModelFileWork{Deadline: deadline.UTC()}
-	} else if work.IACScript != nil && strings.HasPrefix(job, contract.ModelScriptTransportPrefix) {
-		names, err := loadModelScriptOutputs(ctx, tx, job)
-		if err != nil {
-			httpx.InternalError(w, err)
-			return
-		}
-		work.IACScript.Outputs = names
-		work.IACScript.Deadline = deadline.UTC()
-		// IaC script claims carry their digest in ScriptDigest and explicitly forbid
-		// file-transfer SHA256/Size wire fields on the agent side.
-		digest, size = "", 0
-	} else if stackStatus {
-		// Node and transport rows are already locked. A membership change
-		// can own this environment while waiting on a node row.
-		var ready bool
-		if e = tx.QueryRowContext(ctx, "SELECT pg_try_advisory_xact_lock(hashtextextended($1,0))", "hiops:release:project:"+a.project).Scan(&ready); e != nil {
-			httpx.InternalError(w, e)
-			return
-		}
-		if !ready {
-			httpx.WriteJSON(w, http.StatusOK, map[string]any{"work": nil})
-			return
-		}
-
-		var permitted bool
-		var err error
-		message := "当前环境的堆栈状态检查授权或登记已变更"
-		var locked bool
-		locked, err = tryStackStatusWriteLock(ctx, tx)
-		if err != nil {
-			httpx.InternalError(w, err)
-			return
-		}
-		if !locked {
-			httpx.WriteJSON(w, 200, map[string]any{"work": nil})
-			return
-		}
-		permitted, err = s.AllowStackStatus(ctx, tx, a, job, fingerprint, work.StackStatus)
-		if work.StackStatus != nil {
-			work.StackStatus.Deadline = deadline.UTC()
-			work = agentproto.OperationWork{Timeout: work.Timeout, StackStatus: work.StackStatus}
-		}
-		if err != nil {
-			httpx.InternalError(w, err)
-			return
-		}
-		if !permitted {
-			out := agentproto.OperationResult{Message: message}
-			if stackStatus {
-				if err = stack.PublishStackStatus(ctx, tx, a.app, job, agentproto.StackUnknown, false, false); err != nil {
-					httpx.InternalError(w, err)
-					return
-				}
-			}
-			if err = completeBasicTarget(ctx, tx, basicClaim{id: id, job: job, task: task, kind: kind}, a.name, out); err != nil {
-				httpx.InternalError(w, err)
-				return
-			}
-			if err = tx.Commit(); err != nil {
-				httpx.InternalError(w, err)
-				return
-			}
-			httpx.WriteJSON(w, 200, map[string]any{"work": nil})
-			return
-		}
 	}
 	work.ID, work.Kind, work.Application, work.Environment, work.SHA256, work.Size = id, kind, a.app, a.env, digest, size
 	if strings.HasPrefix(fingerprint, collect.Prefix) {
@@ -390,8 +281,6 @@ func (s *Service) claimBasicOperation(w http.ResponseWriter, r *http.Request) {
 		if work.Collection != nil {
 			work.Kind = agentproto.ScopedCollectionKind
 		}
-	} else if stackStatus {
-		work.Kind = "stackStatus"
 	} else if serviceCheck {
 		work.Kind = "check"
 	}
@@ -430,10 +319,6 @@ type basicClaim struct {
 	size                                                 int64
 	receipt                                              []byte
 	parameters                                           json.RawMessage
-	requiresOwner                                        bool
-	fileUser, fileMode                                   string
-	nativeScript                                         bool
-	scriptDigest                                         string
 	fingerprint                                          string
 	deadline                                             time.Time
 }
@@ -446,9 +331,9 @@ func LoadBasicClaim(r *http.Request, tx *sql.Tx, a basicNodeIdentity) (basicClai
 	}
 	var hash string
 	var timely bool
-	e := tx.QueryRowContext(r.Context(), `SELECT t.job,t.task,j.kind,t.status,coalesce(t.lease_hash,''),j.deadline>clock_timestamp(),coalesce(j.digest,''),coalesce(j.size_bytes,0),j.requester,coalesce(j.parameters->>'path',''),t.receipt,coalesce(j.parameters,'{}'::jsonb),coalesce(j.parameters->>'ownerPrimaryGroup','false')='true',coalesce(j.parameters->>'user',''),coalesce(j.parameters->>'mode','0'),jsonb_exists(j.parameters,'iacScript'),coalesce(j.parameters->>'scriptDigest',''),j.fingerprint,j.deadline
+	e := tx.QueryRowContext(r.Context(), `SELECT t.job,t.task,j.kind,t.status,coalesce(t.lease_hash,''),j.deadline>clock_timestamp(),coalesce(j.digest,''),coalesce(j.size_bytes,0),j.requester,coalesce(j.parameters->>'path',''),t.receipt,coalesce(j.parameters,'{}'::jsonb),j.fingerprint,j.deadline
  FROM ops_basic_targets t JOIN ops_basic_jobs j ON j.job=t.job
- WHERE t.id=$1 AND t.node_id=$2 AND t.environment=$3 AND t.node_name=$4 AND t.address=$5 AND t.credential_hash=$6 FOR UPDATE OF j`, c.id, a.id, a.env, a.name, a.address, a.hash).Scan(&c.job, &c.task, &c.kind, &c.status, &hash, &timely, &c.digest, &c.size, &c.owner, &c.pathname, &c.receipt, &c.parameters, &c.requiresOwner, &c.fileUser, &c.fileMode, &c.nativeScript, &c.scriptDigest, &c.fingerprint, &c.deadline)
+ WHERE t.id=$1 AND t.node_id=$2 AND t.environment=$3 AND t.node_name=$4 AND t.address=$5 AND t.credential_hash=$6 FOR UPDATE OF j`, c.id, a.id, a.env, a.name, a.address, a.hash).Scan(&c.job, &c.task, &c.kind, &c.status, &hash, &timely, &c.digest, &c.size, &c.owner, &c.pathname, &c.receipt, &c.parameters, &c.fingerprint, &c.deadline)
 	if errors.Is(e, sql.ErrNoRows) {
 		return c, &httpx.ReleaseError{Status: 404, Message: "该节点没有此作业"}
 	}
@@ -482,15 +367,7 @@ func (s *Service) basicOperationFile(w http.ResponseWriter, r *http.Request) {
 			httpx.Fail(w, 409, "此作业没有可领取的文件")
 			return
 		}
-		if IsModelFileTransport(c.job, c.fingerprint) {
-			s.SendModelFile(w, r, tx, a, c)
-			return
-		}
 		if s.SendStageArtifact != nil && s.SendStageArtifact(w, r, tx, a, c) {
-			return
-		}
-		if c.requiresOwner {
-			httpx.Fail(w, 403, "文件分发授权或登记已变更")
 			return
 		}
 		w.Header().Set("Content-Type", "application/octet-stream")
@@ -645,74 +522,11 @@ func (s *Service) reportBasicOperation(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var out agentproto.OperationResult
-	var statusMeta agentproto.StackStatusWork
-	statusWork, e := readStackStatusWork(r.Context(), tx, c.job, &statusMeta)
-	if e != nil {
-		httpx.InternalError(w, e)
-		return
-	}
-	if statusWork {
-		if !readStackStatusReceipt(w, r, &out) {
-			return
-		}
-	} else if IsModelFileTransport(c.job, c.fingerprint) {
-		if !readModelFileReceipt(w, r, &out) {
-			return
-		}
-	} else if c.nativeScript {
-		if !execpkg.ReadIACScriptReceipt(w, r, &out) {
-			return
-		}
-	} else if !httpx.Decode(w, r, &out) {
+	if !httpx.Decode(w, r, &out) {
 		return
 	}
 	if len(out.Message) > 8192 || strings.ContainsRune(out.Message, '\x00') {
 		httpx.Fail(w, 422, "回执内容无效")
-		return
-	}
-	if statusWork {
-		if !out.StackStatus.ValidFor(&statusMeta, out.Success) || out.Message != "" || out.IACScript != nil || out.ExitCode != nil ||
-			out.SHA256 != "" || out.FileMode != "" || out.FileUser != "" || out.OwnerPrimaryGroup {
-			httpx.Fail(w, 422, "回执与本次堆栈检查不符")
-			return
-		}
-		if c.status == "running" {
-			ready, err := tryStackStatusWriteLock(r.Context(), tx)
-			if err != nil || !ready {
-				httpx.Fail(w, 503, "堆栈状态检查待核对")
-				return
-			}
-			e = tx.QueryRowContext(r.Context(), "SELECT pg_try_advisory_xact_lock(hashtextextended($1,0))", "hiops:release:project:"+a.project).Scan(&ready)
-			if e != nil || !ready {
-				httpx.Fail(w, 503, "堆栈状态检查待核对")
-				return
-			}
-			var fp string
-			e = tx.QueryRowContext(r.Context(), "SELECT fingerprint FROM ops_basic_jobs WHERE job=$1", c.job).Scan(&fp)
-			if e != nil {
-				httpx.InternalError(w, e)
-				return
-			}
-			permitted, err := s.AllowStackStatus(r.Context(), tx, a, c.job, fp, &statusMeta)
-			if err != nil {
-				httpx.InternalError(w, err)
-				return
-			}
-			var expired bool
-			if err := tx.QueryRowContext(r.Context(), "SELECT deadline<=clock_timestamp() FROM ops_basic_jobs WHERE job=$1", c.job).Scan(&expired); err != nil {
-				httpx.InternalError(w, err)
-				return
-			}
-			if !permitted || expired {
-				out.Success, out.StackStatus.State = false, agentproto.StackUnknown
-			}
-			if err := stack.PublishStackStatus(r.Context(), tx, a.app, c.job, out.StackStatus.State, expired, permitted); err != nil {
-				httpx.InternalError(w, err)
-				return
-			}
-		}
-	} else if out.StackStatus != nil {
-		httpx.Fail(w, 422, "本作业不接收堆栈状态检查回执")
 		return
 	}
 	serviceCheck := strings.HasPrefix(c.fingerprint, serviceCheckFingerprintPrefix)
@@ -722,7 +536,7 @@ func (s *Service) reportBasicOperation(w http.ResponseWriter, r *http.Request) {
 			httpx.InternalError(w, err)
 			return
 		}
-		if !out.ServiceCheck.ValidFor(&checkMeta, out.Success) || out.StackStatus != nil || out.IACScript != nil || out.ExitCode != nil ||
+		if !out.ServiceCheck.ValidFor(&checkMeta, out.Success) || out.ExitCode != nil ||
 			out.SHA256 != "" || out.FileMode != "" || out.FileUser != "" || out.OwnerPrimaryGroup {
 			httpx.Fail(w, 422, "回执与本次服务检查不符")
 			return
@@ -748,46 +562,6 @@ func (s *Service) reportBasicOperation(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteJSON(w, 200, out)
 		return
 	}
-	var completedFile contract.ModelFileOrder
-	if IsModelFileTransport(c.job, c.fingerprint) {
-		order, allowed, busy, err := s.AllowModelFileHandoff(r.Context(), tx, a, c.job, c.fingerprint, c.kind, c.id, true)
-		if err != nil {
-			httpx.InternalError(w, err)
-			return
-		}
-		if busy {
-			httpx.Fail(w, http.StatusServiceUnavailable, "模型文件回执暂缓")
-			return
-		}
-		if !allowed || !time.Now().Before(c.deadline) || order.StackConfig != nil && !modelFileClaimMatches(c, order) {
-			httpx.Fail(w, http.StatusForbidden, "模型文件回执权限、归属或有效期已变更")
-			return
-		}
-		if out.Success && (!modelFileDownloadStarted(c.receipt) ||
-			contract.MatchIACFileReceipt(out, order.Target, order.User, order.SHA256, fmt.Sprintf("%04o", order.Mode)) == nil) {
-			httpx.Fail(w, http.StatusUnprocessableEntity, "模型文件回执未确认登记内容或合法下载")
-			return
-		}
-		completedFile = order
-	}
-	if c.nativeScript {
-		names, err := loadModelScriptOutputs(r.Context(), tx, c.job)
-		if err != nil {
-			if errors.Is(err, sql.ErrNoRows) {
-				httpx.Fail(w, 409, "节点脚本任务与环境不符")
-			} else {
-				httpx.InternalError(w, err)
-			}
-			return
-		}
-		if !out.IACScript.ValidFor(c.scriptDigest, c.fileUser, names, out.Success) || out.ExitCode != nil || out.SHA256 != "" || out.FileMode != "" || out.FileUser != "" || out.OwnerPrimaryGroup {
-			httpx.Fail(w, 422, "脚本回执与该节点的摘要、账号、输出或退出状态不符")
-			return
-		}
-	} else if out.IACScript != nil {
-		httpx.Fail(w, 422, "本作业不接收 IaC 脚本回执")
-		return
-	}
 	if out.ExitCode != nil {
 		code := *out.ExitCode
 		if c.kind != "runscript" || out.Canceled || code < 0 || code > 255 || (out.Success && code != 0) || (!out.Success && code == 0) {
@@ -798,13 +572,6 @@ func (s *Service) reportBasicOperation(w http.ResponseWriter, r *http.Request) {
 	if out.Success && (c.kind == "pushfile" || c.kind == "sendfile" && (out.SHA256 == "" || out.SHA256 != c.digest)) {
 		httpx.Fail(w, 422, "缺少已核验的文件回执")
 		return
-	}
-	if c.requiresOwner && out.Success {
-		mode, err := strconv.ParseUint(c.fileMode, 10, 32)
-		if err != nil || out.Message != c.pathname || !out.OwnerPrimaryGroup || out.FileUser != c.fileUser || out.FileMode != fmt.Sprintf("%04o", mode) {
-			httpx.Fail(w, 422, "文件落地的路径、属主或权限回执不符")
-			return
-		}
 	}
 	if strings.HasPrefix(c.fingerprint, collect.Prefix) {
 		// Keep the node's own reason, such as a missing file or no read access
@@ -819,13 +586,6 @@ func (s *Service) reportBasicOperation(w http.ResponseWriter, r *http.Request) {
 	if e = completeBasicTarget(r.Context(), tx, c, a.name, published); e != nil {
 		httpx.InternalError(w, e)
 		return
-	}
-	if completedFile.StackConfig != nil {
-		key := s.ModelFileCredentialKey(a.project)
-		if e := stack.PublishStackConfigReceipt(r.Context(), tx, completedFile, a.name, c.id, published, key); e != nil {
-			httpx.InternalError(w, e)
-			return
-		}
 	}
 	if e = tx.Commit(); e != nil {
 		httpx.InternalError(w, e)
@@ -907,15 +667,6 @@ func (s *Service) ExpireBasicJob(ctx context.Context) (bool, error) {
 	}
 	if e != nil {
 		return false, e
-	}
-	if strings.HasPrefix(fingerprint, stackStatusFingerprint) {
-		ok, err := tryStackStatusWriteLock(ctx, tx)
-		if err != nil || !ok {
-			return false, err
-		}
-		if err := stack.PublishStackStatus(ctx, tx, app, job, agentproto.StackUnknown, true, false); err != nil {
-			return false, err
-		}
 	}
 	_, e = tx.ExecContext(ctx, `WITH expired AS (UPDATE ops_basic_targets SET status='fail',finished_at=clock_timestamp(),receipt='{"success":false,"message":"作业超时，节点结果未确认"}' WHERE job=$1 AND status IN ('queued','running') RETURNING task,node_name,receipt)
  INSERT INTO ops_task_logs(task_oid,type,source,status,server_name,executed_result,created_date) SELECT task,'timeout','Go','fail',node_name,jsonb_build_array(receipt||jsonb_build_object('logtype','fail','time',to_char(clock_timestamp(),'YYYY-MM-DD HH24:MI:SS')))::text,clock_timestamp() FROM expired`, job)

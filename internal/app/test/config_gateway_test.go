@@ -36,7 +36,7 @@ import (
 
 // --- from artifact_and_rules_consolidation_test.go ---
 func TestArtifactAndRulesConsolidationPostgres(t *testing.T) {
-	s, h := previousProjection(t, Options{
+	s, h := projectionServer(t, Options{
 		Delivery: wire.Options{CredentialKey: strings.Repeat("48", 32)},
 	})
 	db := s.DB
@@ -303,94 +303,6 @@ func TestArtifactAndRulesConsolidationPostgres(t *testing.T) {
 		t.Fatalf("expected overview artifacts >= 4, got %+v", ov)
 	}
 
-	// 7. Verify idempotent legacy migration helpers (conflict reporting + delivery wins + 4-source artifact merge).
-	_ = db
-	tx, err := envDB.BeginTx(t.Context(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer tx.Rollback()
-	if _, err := tx.ExecContext(t.Context(), `
-CREATE TEMP TABLE `+store.BootstrapTablePrefix+`path_ruleset (
- family text NOT NULL, id text NOT NULL, name text NOT NULL, description text, creator text NOT NULL, updater text NOT NULL,
- created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now()
-);
-CREATE TEMP TABLE `+store.BootstrapTablePrefix+`path_rule (
- family text NOT NULL, id text NOT NULL, ruleset_id text NOT NULL, name text NOT NULL, name_cn text, `+store.BootstrapStoreRule+` text, `+store.BootstrapRegistryRule+` text, variables jsonb NOT NULL DEFAULT '[]'::jsonb,
- creator text NOT NULL, updater text NOT NULL, created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now()
-);
-INSERT INTO `+store.BootstrapTablePrefix+`path_ruleset(family,id,name,description,creator,updater) VALUES
- ('model','mig-set-m','迁移冲突集','交付优先','m','m'),
- ('foundation','mig-set-f','迁移冲突集','运维被覆盖','f','f'),
- ('foundation','mig-set-only-f','运维独有集','保留','f','f');
-INSERT INTO `+store.BootstrapTablePrefix+`path_rule(family,id,ruleset_id,name,name_cn,`+store.BootstrapStoreRule+`,`+store.BootstrapRegistryRule+`,creator,updater) VALUES
- ('model','mig-r-m','mig-set-m','ConflictRule','交付规则','model/{ver}/','','m','m'),
- ('foundation','mig-r-f','mig-set-f','ConflictRule','运维规则','ops/{ver}/','','f','f'),
- ('foundation','mig-r-only-f','mig-set-only-f','OpsOnlyRule','运维独有','ops-only/{ver}/','','f','f');
-`); err != nil {
-		t.Fatal(err)
-	}
-	ruleRep1, err := artifact.MigrateLegacyArtifactRulesTx(t.Context(), tx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if ruleRep1.RulesetsMigrated != 2 || ruleRep1.RulesMigrated != 2 || len(ruleRep1.Conflicts) != 2 {
-		t.Fatalf("unexpected rule migration report: %+v", ruleRep1)
-	}
-	var keptRuleStorage string
-	if err := tx.QueryRowContext(t.Context(), `SELECT storage_rule FROM delivery_artifact_rules WHERE id='mig-r-m'`).Scan(&keptRuleStorage); err != nil || keptRuleStorage != "model/{ver}/" {
-		t.Fatalf("delivery rule did not win conflict: %q err=%v", keptRuleStorage, err)
-	}
-	ruleRep2, err := artifact.MigrateLegacyArtifactRulesTx(t.Context(), tx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if ruleRep2.RulesetsMigrated != 0 || ruleRep2.RulesMigrated != 0 {
-		t.Fatalf("expected second rule migration run to be idempotent, got %+v", ruleRep2)
-	}
-
-	if _, err := tx.ExecContext(t.Context(), `
-CREATE TEMP TABLE ops_file_t (
- id varchar(32) PRIMARY KEY, file_name varchar(1024), version varchar(32), file_url varchar(1024),
- signature_url varchar(1024), type varchar(32), body text, source varchar(32), file_md5 varchar(1024),
- s3_file_oid varchar(32), file_size varchar(32), appid varchar(100), created_date timestamptz(6),
- created_by varchar(32), last_updated_by varchar(32), last_updated_date timestamptz(6)
-);
-CREATE TEMP TABLE ops_soft_version_manager_t (
- id varchar(50) PRIMARY KEY, appid varchar(100), project_id text, project_name text, micro_service text,
- four_type text, four_number text, tag text, change_content text, file_name text, file_url text,
- version_type text, version_no text, source varchar(10), plan_implementer text, release_time timestamptz(6),
- created_by varchar(50), created_date timestamptz(6), last_updated_by varchar(50), last_updated_date timestamptz(6)
-);
-CREATE TEMP TABLE ops_softversion_package_relations_t (
- id varchar(64) PRIMARY KEY, file_id varchar(32), external_id varchar(64), type varchar(32),
- created_date varchar(32), created_by varchar(32)
-);
-CREATE TEMP TABLE artifacts (
- id text PRIMARY KEY, project_id text NOT NULL, name text NOT NULL, version text NOT NULL,
- filename text NOT NULL, sha256 text NOT NULL, body bytea NOT NULL
-);
-INSERT INTO ops_file_t(id,file_name,version,file_url,source,file_size,appid) VALUES('mig-file-1','legacy.tgz','1.0','main/legacy.tgz','S3File','1024','main');
-INSERT INTO ops_soft_version_manager_t(id,appid,project_id,micro_service,version_no,file_name,file_url,source,change_content) VALUES('mig-ver-1','main','main','legacy-svc','1.0','legacy.tgz','main/legacy.tgz','S3File','old notes');
-INSERT INTO ops_softversion_package_relations_t(id,file_id,external_id,type) VALUES('mig-rel-1','mig-file-1','mig-ver-1','foundation');
-INSERT INTO artifacts(id,project_id,name,version,filename,sha256,body) VALUES('mig-rel-art','main','legacy-rel','9.9.9','rel.bin','1111111111111111111111111111111111111111111111111111111111111111','relbytes'::bytea);
-`); err != nil {
-		t.Fatal(err)
-	}
-	artRep1, err := software.MigrateLegacyArtifactsTx(t.Context(), tx, "main")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if artRep1.FilesMigrated != 1 || artRep1.VersionsMigrated != 1 || artRep1.ReleasesMigrated != 1 {
-		t.Fatalf("unexpected artifact migration report: %+v", artRep1)
-	}
-	artRep2, err := software.MigrateLegacyArtifactsTx(t.Context(), tx, "main")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if artRep2.FilesMigrated != 0 || artRep2.VersionsMigrated != 0 || artRep2.ReleasesMigrated != 0 {
-		t.Fatalf("expected second artifact migration run to be idempotent, got %+v", artRep2)
-	}
 }
 
 // --- from config_convergence_test.go ---
@@ -408,7 +320,7 @@ func TestConfigConvergenceThreeStoresReleaseAndExplicitSettings(t *testing.T) {
 	}
 	defer s.Close()
 	envDB := mainEnvDB(t, s)
-	rawH := historicalHandler(t, s)
+	rawH := s.Handler(nil)
 	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Content-Type") == "" {
 			r.Header.Set("Content-Type", "application/json")
@@ -616,50 +528,6 @@ func TestConfigConvergenceThreeStoresReleaseAndExplicitSettings(t *testing.T) {
 		t.Fatalf("expected overview configs >= 2 from unified config_file, got %+v", ov)
 	}
 
-	// 5. Verify idempotent P4-14 migration helpers for legacy parameter_sets & config_sets/versions/origins.
-	if _, err := db.Exec(`
-CREATE TABLE parameter_sets(project_id text, environment text, tag text, revision int, body jsonb);
-CREATE TABLE parameter_history(project_id text, environment text, tag text, revision int, body jsonb, actor text, at timestamptz DEFAULT now());
-CREATE TABLE config_sets(id text PRIMARY KEY, project_id text, name text, environment text, current_version int);
-CREATE TABLE config_versions(id text PRIMARY KEY, project_id text, config_id text, name text, version int, content text, environment text);
-CREATE TABLE config_origins(version_id text PRIMARY KEY, project_id text, source_kind text, source_ref text);
-INSERT INTO parameter_sets VALUES('main','development','legacy-tag',1,'{"alpha":"1"}');
-INSERT INTO parameter_history VALUES('main','development','legacy-tag',1,'{"alpha":"1"}','initial-admin',now());
-INSERT INTO config_sets VALUES('mig-cfg-1','main','legacy-snap','development',1);
-INSERT INTO config_versions VALUES('mig-ver-1','main','mig-cfg-1','legacy-snap',1,'K=V','development');
-INSERT INTO config_origins VALUES('mig-ver-1','main','materialize','development/legacy-tag@1');
-`); err != nil {
-		t.Fatal(err)
-	}
-	runMig := func() (int64, int64, int64, int64) {
-		t.Helper()
-		tx, err := envDB.BeginTx(ctx, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		ps, ph, err := configcenter.MigrateParameterSetsToConfigCenterTx(ctx, tx, tx, "main")
-		if err != nil {
-			_ = tx.Rollback()
-			t.Fatal(err)
-		}
-		cf, cr, err := configcenter.MigrateConfigSnapshotsToConfigFilesTx(ctx, tx, tx, "main")
-		if err != nil {
-			_ = tx.Rollback()
-			t.Fatal(err)
-		}
-		if err := tx.Commit(); err != nil {
-			t.Fatal(err)
-		}
-		return ps, ph, cf, cr
-	}
-	ps1, ph1, cf1, cr1 := runMig()
-	if ps1 != 1 || ph1 != 1 || cf1 != 1 || cr1 != 1 {
-		t.Fatalf("expected 1/1/1/1 migrated on first pass, got %d/%d/%d/%d", ps1, ph1, cf1, cr1)
-	}
-	ps2, ph2, cf2, cr2 := runMig()
-	if ps2 != 0 || ph2 != 0 || cf2 != 0 || cr2 != 0 {
-		t.Fatalf("expected 0/0/0/0 on idempotent second pass, got %d/%d/%d/%d", ps2, ph2, cf2, cr2)
-	}
 }
 
 // --- from dictionary_consolidation_test.go ---
@@ -673,7 +541,7 @@ func TestDictionaryConsolidationNamespacesAndMigration(t *testing.T) {
 	}
 	defer s.Close()
 	envDB := mainEnvDB(t, s)
-	rawH := historicalHandler(t, s)
+	rawH := s.Handler(nil)
 	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Content-Type") == "" {
 			r.Header.Set("Content-Type", "application/json")
@@ -806,58 +674,6 @@ func TestDictionaryConsolidationNamespacesAndMigration(t *testing.T) {
 		t.Fatalf("expected signed audit entry for dictionary delete, got %+v", auditResp.Items)
 	}
 
-	// 6. Test idempotent MigrateLegacyDictionariesTx when legacy tables are temporarily populated.
-	if _, err := db.Exec(`
-CREATE TABLE sys_data_dictionary_t (
- dic_id integer GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
- dic_code varchar(512) NOT NULL UNIQUE, dic_name varchar(64) NOT NULL,
- dic_parent_code varchar(512) NOT NULL DEFAULT '0', dic_order_num integer,
- dic_desc varchar(2048), dic_ext_value1 varchar(512), dic_ext_value2 varchar(512),
- dic_ext_value3 varchar(512), dic_ext_value4 varchar(512), dic_remark varchar(512),
- last_updated_date timestamptz NOT NULL DEFAULT now(), last_updated_by text,
- created_by text, created_date timestamptz NOT NULL DEFAULT now()
-);
-INSERT INTO sys_data_dictionary_t(dic_id,dic_code,dic_name,dic_ext_value1) VALUES(9901,'mig_plat_key','迁移平台字典','p-val');
-CREATE TABLE legacy_deploy_config (
- id varchar(64) PRIMARY KEY, pid varchar(64), type varchar(64) NOT NULL, key_name varchar(64) NOT NULL,
- value text, ext_value1 text, ext_value2 text, ext_value3 text, description varchar(255),
- created_by varchar(64), created_time timestamp, last_updated_by varchar(64), last_updated_time timestamp
-);
-INSERT INTO legacy_deploy_config(id,pid,type,key_name,value,description) VALUES('mig_deliv_1','0','text','mig_dial_tag','拨测标签值','旧拨测标签');
-`); err != nil {
-		t.Fatal(err)
-	}
-	runMig := func() *configcenter.DictionaryMigrationReport {
-		t.Helper()
-		mtx, err := envDB.BeginTx(ctx, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		rep, err := configcenter.MigrateLegacyDictionariesTx(ctx, mtx)
-		if err != nil {
-			_ = mtx.Rollback()
-			t.Fatal(err)
-		}
-		if err := mtx.Commit(); err != nil {
-			t.Fatal(err)
-		}
-		return rep
-	}
-	r1 := runMig()
-	if r1.PlatformMigrated != 1 || r1.DeliveryMigrated != 1 {
-		t.Fatalf("expected 1 platform + 1 delivery migrated, got %+v", r1)
-	}
-	r2 := runMig()
-	if r2.PlatformMigrated != 0 || r2.DeliveryMigrated != 0 || r2.RenamedCheckLabels != 0 {
-		t.Fatalf("expected second run idempotent, got %+v", r2)
-	}
-	var migratedName, migratedVal string
-	if err := envDB.QueryRow(`SELECT name, value FROM config_dictionaries WHERE namespace='delivery' AND code='mig_dial_tag'`).Scan(&migratedName, &migratedVal); err != nil {
-		t.Fatal(err)
-	}
-	if migratedName != "旧检查标签" || migratedVal != "检查标签值" {
-		t.Fatalf("expected migrated delivery label normalized to 检查标签, got name=%q val=%q", migratedName, migratedVal)
-	}
 }
 
 // --- from gateway_consolidation_test.go ---
@@ -896,7 +712,7 @@ func TestGatewayConsolidationUpstreamsMigrationAndExternalAuth(t *testing.T) {
 	caPool.AddCert(upstreamB.Certificate())
 
 	// Start with ZERO env-var upstreams; all upstreams are registered in DB via API.
-	s, h := previousProjection(t, Options{Upstreams: "", GatewayUpstreamTLS: &tls.Config{RootCAs: caPool, MinVersion: tls.VersionTLS12}})
+	s, h := projectionServer(t, Options{Upstreams: "", GatewayUpstreamTLS: &tls.Config{RootCAs: caPool, MinVersion: tls.VersionTLS12}})
 	envDB := mainEnvDB(t, s)
 	admin := loginProjectionUser(t, h, "admin")
 
@@ -998,134 +814,20 @@ func TestGatewayConsolidationUpstreamsMigrationAndExternalAuth(t *testing.T) {
 		"enabled": false,
 	}, admin, 200, nil)
 	identityRequest(t, h, "GET", gwBase+"/invoke/default?env=stage", nil, admin, 503, nil)
-	// Re-enable pointing back to A for migration equivalence tests.
 	identityRequest(t, h, "PUT", gwBase+"/upstreams/"+createdUp.ID, map[string]any{
 		"baseUrl": upstreamA.URL, "enabled": true,
 	}, admin, 200, nil)
 
-	// 3. Migrate legacy rules + router via idempotent MigrateLegacyGatewayTx and verify identical forwarding.
-	tx, err := envDB.BeginTx(t.Context(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = tx.Exec(`
-CREATE TEMP TABLE legacy_limit_config (id text PRIMARY KEY, create_date text COLLATE "C", last_update_date text COLLATE "C", payload jsonb NOT NULL);
-CREATE TEMP TABLE legacy_runtime_router (id text PRIMARY KEY, name text, is_default boolean, url_type text, domain_name text);
-CREATE TEMP TABLE legacy_request_data (id text PRIMARY KEY, api_id text, create_date text COLLATE "C", payload jsonb NOT NULL);
-CREATE TEMP TABLE legacy_request_monitor (id text PRIMARY KEY, api_id text, create_date text COLLATE "C", status text, response_info text);
-CREATE TEMP TABLE legacy_runtime_request_info (id text PRIMARY KEY, app_id text NOT NULL, api_id text NOT NULL, method text NOT NULL, http_status integer, created_at timestamptz NOT NULL, completed_at timestamptz, limit_unit text, configured_limit bigint, observed_limit bigint);
-CREATE TEMP TABLE legacy_runtime_rate (app_id text NOT NULL, api_id text NOT NULL, unit text NOT NULL, period bigint NOT NULL, hits integer NOT NULL, PRIMARY KEY(app_id, api_id, unit));
-`)
-	if err != nil {
-		tx.Rollback()
-		t.Fatal(err)
-	}
-	legacyRulePayload, _ := json.Marshal(gateway.LimitConfig{
-		ID:            "migrated-legacy-rule",
-		AppID:         new("main"),
-		AppKey:        new("migrated-key-01"),
-		URL:           new("svc://orders/v1/items/{region}"),
-		Method:        new("GET"),
-		Description:   new("迁移的旧接口规则"),
-		URIVariables:  &map[string]any{"region": "east"},
-		IsLimit:       new(true),
-		Limit:         &map[string]*int32{"MINUTES": new(int32(2))},
-		NeedAuthorize: new(true),
-		AuthAppIDs:    &[]map[string]*string{{"appid": new("partner-app")}},
-		Parameters: &[]gateway.Parameter{
-			{Type: new("config"), Target: new("header"), Name: new("X-Static"), Value: new("from-legacy")},
-		},
-	})
-	if _, err := tx.Exec(`INSERT INTO legacy_limit_config(id, payload) VALUES('migrated-legacy-rule', $1::jsonb)`, legacyRulePayload); err != nil {
-		tx.Rollback()
-		t.Fatal(err)
-	}
-	if _, err := tx.Exec(`INSERT INTO legacy_runtime_router(id, name, is_default, url_type, domain_name) VALUES('migrated-router', '迁移默认路由', false, 'https://', 'router.example.invalid')`); err != nil {
-		tx.Rollback()
-		t.Fatal(err)
-	}
-	report1, err := gateway.MigrateLegacyGatewayTx(t.Context(), tx, "main")
-	if err != nil {
-		tx.Rollback()
-		t.Fatalf("MigrateLegacyGatewayTx first run failed: %v", err)
-	}
-	if report1.RulesMigrated != 1 || report1.RoutersMigrated != 1 {
-		tx.Rollback()
-		t.Fatalf("unexpected migration report: %+v", report1)
-	}
-	report2, err := gateway.MigrateLegacyGatewayTx(t.Context(), tx, "main")
-	if err != nil {
-		tx.Rollback()
-		t.Fatalf("MigrateLegacyGatewayTx second (idempotent) run failed: %v", err)
-	}
-	if report2.RulesMigrated != 0 || report2.RoutersMigrated != 0 {
-		tx.Rollback()
-		t.Fatalf("expected idempotent 0 rows on second run, got %+v", report2)
-	}
-	if _, err := tx.Exec(`DROP TABLE pg_temp.legacy_limit_config, pg_temp.legacy_runtime_router, pg_temp.legacy_request_data, pg_temp.legacy_request_monitor, pg_temp.legacy_runtime_request_info, pg_temp.legacy_runtime_rate`); err != nil {
-		tx.Rollback()
-		t.Fatal(err)
-	}
-	if err := tx.Commit(); err != nil {
-		t.Fatal(err)
-	}
-
-	// Verify migrated legacy rule produces IDENTICAL forwarding via BOTH /api/v1 invoke AND /runtime/api dispatch!
-	var viaNative map[string]any
-	reqNat := httptest.NewRequest("GET", gwBase+"/invoke/migrated-legacy-rule?page=2", nil)
-	reqNat.AddCookie(admin)
-	recNat := httptest.NewRecorder()
-	h.ServeHTTP(recNat, reqNat)
-	if recNat.Code != 200 {
-		t.Fatalf("native invoke of migrated legacy rule failed: %d %s", recNat.Code, recNat.Body.String())
-	}
-	_ = json.Unmarshal(recNat.Body.Bytes(), &viaNative)
-
-	reqLegacy := httptest.NewRequest("GET", gateway.DispatchPrefix+"items/query?page=2", nil)
-	reqLegacy.AddCookie(admin)
-	reqLegacy.Header.Set("appkey", "migrated-key-01")
-	recLegacy := httptest.NewRecorder()
-	h.ServeHTTP(recLegacy, reqLegacy)
-	if recLegacy.Code != 200 {
-		t.Fatalf("legacy dispatch of migrated legacy rule failed: %d %s", recLegacy.Code, recLegacy.Body.String())
-	}
-	var viaLegacy map[string]any
-	_ = json.Unmarshal(recLegacy.Body.Bytes(), &viaLegacy)
-
-	if viaNative["backend"] != viaLegacy["backend"] ||
-		viaNative["path"] != "/v1/items/east" || viaLegacy["path"] != "/v1/items/east" ||
-		viaNative["query"] != "page=2" || viaLegacy["query"] != "page=2" ||
-		viaNative["static"] != "from-legacy" || viaLegacy["static"] != "from-legacy" {
-		t.Fatalf("forwarding mismatch between native (%v) and legacy (%v)", viaNative, viaLegacy)
-	}
-
-	// Verify spoofed X-Caller-App mismatched with platform-determined app is rejected (403).
+	// 3. A caller cannot claim to be another application.
 	for _, spoof := range []string{"partner-app", "unauthorized-partner"} {
-		reqBadApp := httptest.NewRequest("GET", gwBase+"/invoke/migrated-legacy-rule", nil)
-		reqBadApp.AddCookie(admin)
-		reqBadApp.Header.Set("X-Caller-App", spoof)
-		recBadApp := httptest.NewRecorder()
-		h.ServeHTTP(recBadApp, reqBadApp)
-		if recBadApp.Code != 403 {
-			t.Fatalf("expected 403 for spoofed X-Caller-App=%q, got %d: %s", spoof, recBadApp.Code, recBadApp.Body.String())
+		req := httptest.NewRequest("GET", gwBase+"/invoke/"+nativeRuleID, nil)
+		req.AddCookie(admin)
+		req.Header.Set("X-Caller-App", spoof)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != 403 {
+			t.Fatalf("expected 403 for spoofed X-Caller-App=%q, got %d: %s", spoof, rec.Code, rec.Body.String())
 		}
-	}
-
-	// Verify unified rate limit (perMinute=2) triggers 429 on 3rd call by same actor.
-	reqNat2 := httptest.NewRequest("GET", gwBase+"/invoke/migrated-legacy-rule?page=3", nil)
-	reqNat2.AddCookie(admin)
-	reqNat2.Header.Set("X-Caller-App", "main")
-	recNat2 := httptest.NewRecorder()
-	h.ServeHTTP(recNat2, reqNat2)
-	if recNat2.Code != 200 {
-		t.Fatalf("expected 2nd call within quota to succeed, got %d: %s", recNat2.Code, recNat2.Body.String())
-	}
-	reqNat3 := httptest.NewRequest("GET", gwBase+"/invoke/migrated-legacy-rule?page=4", nil)
-	reqNat3.AddCookie(admin)
-	recNat3 := httptest.NewRecorder()
-	h.ServeHTTP(recNat3, reqNat3)
-	if recNat3.Code != 429 {
-		t.Fatalf("expected 429 on 3rd call exceeding perMinute=2, got %d: %s", recNat3.Code, recNat3.Body.String())
 	}
 
 	// 4. Verify retired service-account & binding routes return 404 (Z7), while user PATs
@@ -1274,7 +976,7 @@ func TestGatewayRulesAndQuota(t *testing.T) {
 	}
 	defer s.Close()
 	envDB := mainEnvDB(t, s)
-	api := httptest.NewServer(historicalHandler(t, s))
+	api := httptest.NewServer(s.Handler(nil))
 	defer api.Close()
 	jar, _ := cookiejar.New(nil)
 	c := &http.Client{Jar: jar}
@@ -1335,7 +1037,7 @@ func TestGatewayProjectionInAuthorizedEnvironment(t *testing.T) {
 	}))
 	defer upstream.Close()
 	origins, _ := json.Marshal(map[string]string{"fixture": upstream.URL})
-	s, h := previousProjection(t, Options{Upstreams: string(origins), LegacyAppID: "installed-app"})
+	s, h := projectionServer(t, Options{Upstreams: string(origins), LegacyAppID: "installed-app"})
 	db := s.DB
 	// First use must not need a second connection while the rule transaction holds the first.
 	db.SetMaxOpenConns(1)
@@ -1411,7 +1113,7 @@ func TestGatewayProjectionInAuthorizedEnvironment(t *testing.T) {
 }
 
 func TestNativeCMDBQueuePreservesEnvironmentAndMemberRights(t *testing.T) {
-	s, h := previousProjection(t, Options{})
+	s, h := projectionServer(t, Options{})
 	admin := loginProjectionUser(t, h, "admin")
 	blue := createProjectionEnvironment(t, h, admin, "CMDB 蓝环境")
 	green := createProjectionEnvironment(t, h, admin, "CMDB 绿环境")
@@ -1473,7 +1175,7 @@ func TestGatewayExternalCallerAuthAndLegacyParityPostgres(t *testing.T) {
 	caPool := x509.NewCertPool()
 	caPool.AddCert(upstream.Certificate())
 
-	s, h := previousProjection(t, Options{GatewayUpstreamTLS: &tls.Config{RootCAs: caPool, MinVersion: tls.VersionTLS12}})
+	s, h := projectionServer(t, Options{GatewayUpstreamTLS: &tls.Config{RootCAs: caPool, MinVersion: tls.VersionTLS12}})
 	admin := loginProjectionUser(t, h, "admin")
 	envDB := mainEnvDB(t, s)
 	gwBase := testNativeAPI + "/environments/main/gateway"
@@ -1735,7 +1437,7 @@ func TestGatewayBoundCallerPostgres(t *testing.T) {
 	defer upstream.Close()
 	pool := x509.NewCertPool()
 	pool.AddCert(upstream.Certificate())
-	_, h := previousProjection(t, Options{LegacyAppID: bound, GatewayUpstreamTLS: &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}})
+	_, h := projectionServer(t, Options{LegacyAppID: bound, GatewayUpstreamTLS: &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}})
 	admin := loginProjectionUser(t, h, "admin")
 	other := createProjectionEnvironment(t, h, admin, "隔离区")
 	user := grantProjectionUser(t, h, admin, "main", "tester-706", "operator")

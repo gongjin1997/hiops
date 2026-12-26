@@ -58,12 +58,6 @@ func WithUseLastResponse() ClientOption {
 	return func(o *clientOptions) { o.useLastResponse = true }
 }
 
-// WithMaxRedirects allows up to n redirects when each redirect target passes
-// the exact same purpose policy check (default 0: redirects refused).
-func WithMaxRedirects(n int) ClientOption {
-	return func(o *clientOptions) { o.maxRedirects = n }
-}
-
 // WithCustomTransport replaces the underlying RoundTripper (intended solely for
 // explicit test-injected transports such as httptest TLS fixtures).
 func WithCustomTransport(tr http.RoundTripper) ClientOption {

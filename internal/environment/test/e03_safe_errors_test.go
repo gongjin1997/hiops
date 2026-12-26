@@ -23,7 +23,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lib/pq"
 	"hiops/internal/app"
 	"hiops/internal/delivery/wire"
 	"hiops/internal/environment"
@@ -33,6 +32,8 @@ import (
 	"hiops/internal/outbound"
 	"hiops/internal/software"
 	"hiops/internal/testkit"
+
+	"github.com/lib/pq"
 )
 
 const envPrivateFaultMarker = "pq: SELECT private_env_marker FROM /private/env_secret.sql"
@@ -268,7 +269,7 @@ func newSyntheticEnvMux(t *testing.T, hooks ...func(context.Context, *sql.Tx, st
 		outbound.SetDefaultCache(nil)
 		outbound.SetOutboundPolicyProvider(nil)
 		outbound.SetPlatformRegisteredProvider(nil)
-		outbound.SetOutboundLookupHost(nil)
+		outbound.SetOutboundLookupHostForTest(nil)
 	})
 
 	db, err := sql.Open("hiops_synthetic_env_e03", "")
@@ -310,8 +311,8 @@ func doSynthEnvReq(mux *http.ServeMux, method, path, body string, withAuth bool)
 
 func TestEnvironmentE03RegistrySettingsSafeErrorsAndContract(t *testing.T) {
 	mux := newSyntheticEnvMux(t)
-	outbound.SetStaticOutboundPolicy(outbound.OutboundPolicy{Strict: true})
-	outbound.SetOutboundLookupHost(func(_ context.Context, host string) ([]net.IP, error) {
+	outbound.SetStaticOutboundPolicyForTest(outbound.OutboundPolicy{Strict: true})
+	outbound.SetOutboundLookupHostForTest(func(_ context.Context, host string) ([]net.IP, error) {
 		switch host {
 		case "private-reg.internal":
 			return []net.IP{net.ParseIP("10.99.88.77")}, nil
@@ -392,8 +393,8 @@ func TestEnvironmentE03RegistrySettingsSafeErrorsAndContract(t *testing.T) {
 
 func TestEnvironmentE03IntegrationsValidationSafeErrors(t *testing.T) {
 	mux := newSyntheticEnvMux(t)
-	outbound.SetStaticOutboundPolicy(outbound.OutboundPolicy{Strict: true})
-	outbound.SetOutboundLookupHost(func(_ context.Context, host string) ([]net.IP, error) {
+	outbound.SetStaticOutboundPolicyForTest(outbound.OutboundPolicy{Strict: true})
+	outbound.SetOutboundLookupHostForTest(func(_ context.Context, host string) ([]net.IP, error) {
 		switch host {
 		case "private-s3.internal":
 			return []net.IP{net.ParseIP("10.99.88.71")}, nil
@@ -579,7 +580,7 @@ func TestEnvironmentE03IntegrationsAndRegistryEndToEndPostgres(t *testing.T) {
 		outbound.SetDefaultCache(nil)
 		outbound.SetOutboundPolicyProvider(nil)
 		outbound.SetPlatformRegisteredProvider(nil)
-		outbound.SetOutboundLookupHost(nil)
+		outbound.SetOutboundLookupHostForTest(nil)
 	})
 
 	ts := httptest.NewServer(srv.Handler(nil))

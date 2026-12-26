@@ -147,6 +147,3 @@ func (s *Service) registerDeclared(m *http.ServeMux, spec httpx.RouteSpec, h htt
 func (s *Service) RegisterTokens(m *http.ServeMux) {
 	s.tokenService().RegisterTokens(m)
 }
-
-// PolicyError represents an invalid engineering request.
-func PolicyError(message string) error { return &httpx.ReleaseError{Status: 422, Message: message} }

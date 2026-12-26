@@ -28,7 +28,7 @@ const (
 	sweepPeriod = 15 * time.Minute
 )
 
-func NewStage(base string) (string, func(), error) { return newStage(base) }
+func NewStageForTest(base string) (string, func(), error) { return newStage(base) }
 func SweepStageDir(ctx context.Context, base string, cutoff time.Time) (int, error) {
 	return sweep(ctx, base, cutoff)
 }

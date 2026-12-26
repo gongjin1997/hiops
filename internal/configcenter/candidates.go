@@ -14,12 +14,13 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/lib/pq"
 	"hiops/internal/httpx"
 	"hiops/internal/iam/perm"
 	"hiops/internal/keyring"
 	"hiops/internal/openapi"
 	"hiops/internal/store"
+
+	"github.com/lib/pq"
 )
 
 const (

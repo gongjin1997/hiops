@@ -74,58 +74,12 @@ type Options struct {
 	TemplateTargetBucket             string
 }
 
-// Resolved returns a copy of Options with live DB-backed object storage and
-// delivery storage overrides applied (P4-13).
-func (o Options) Resolved(ctx context.Context) Options {
-	return o.ResolvedTx(ctx, nil)
-}
-
-// ResolvedTx applies live DB-backed object storage and delivery storage overrides
-// using tx when running inside an open transaction (avoiding extra pool connections).
-func (o Options) ResolvedTx(ctx context.Context, tx *sql.Tx) Options {
-	wasNative := o.Storage.IsNative()
-	if tx != nil {
-		o.Storage = o.Storage.WithTx(tx)
-	}
-	o.Storage = o.Storage.Resolve(ctx)
-	if wasNative && !o.Storage.IsNative() && (o.VersionSourceBucket == "" || o.VersionSourceBucket == objectstore.NativeBucket) {
-		o.VersionSourceBucket = o.Storage.DefaultBucket
-	}
-	if o.ResolveDeliveryStorage != nil {
-		if ds, ok := o.ResolveDeliveryStorage(ctx, tx); ok {
-			if ds.SourceBucket != "" {
-				o.VersionSourceBucket = ds.SourceBucket
-			}
-			if ds.TemplateTargetDir != "" {
-				o.TemplateTargetDir = ds.TemplateTargetDir
-			}
-			if ds.TemplateTargetBucket != "" {
-				o.TemplateTargetBucket = ds.TemplateTargetBucket
-			}
-			if ds.ParameterSourceID != "" {
-				o.ParameterImportSourceID = ParameterImportSourceID(o.VersionSourceDir, ds.ParameterSourceID)
-			}
-			if ds.ImportPathKeyword != "" {
-				o.ImportPathKeyword = ds.ImportPathKeyword
-			}
-			if ds.ImportDayCount > 0 {
-				o.ImportDayCount = ds.ImportDayCount
-			}
-		}
-	}
-	return o
-}
-
 // ParameterImportScope is set by the environment's authenticated dispatcher.
 // Authorize rechecks the original admission action. When stable is true the
 // authorization must stay valid for the remainder of the transaction.
 type ParameterImportScope struct {
 	Environment, Application string
 	Authorize                func(ctx context.Context, tx *sql.Tx, actor string, stable bool) (bool, error)
-}
-
-func (s ParameterImportScope) Bound() bool {
-	return s.Environment != "" && s.Application != "" && s.Authorize != nil
 }
 
 // ParameterImportSourceID binds queued reads to the configured source across
@@ -161,27 +115,4 @@ type EnvironmentRegistry struct {
 	CACertPEM         string
 	AllowInsecureHTTP bool
 	Credentials       func(RegistryTarget) (string, error)
-}
-
-func (r EnvironmentRegistry) RuleValues() Object {
-	host := strings.TrimSuffix(strings.TrimPrefix(strings.TrimPrefix(r.Target.URL, "https://"), "http://"), "/")
-	return Object{"imageRepo": host, "imageOrga": r.Target.Namespace}
-}
-
-func (o Options) EnvironmentRegistry(ctx context.Context, tx *sql.Tx) (EnvironmentRegistry, error) {
-	if o.ResolveRegistry != nil {
-		return o.ResolveRegistry(ctx, tx)
-	}
-	return EnvironmentRegistry{
-		Target:            RegistryTarget{URL: o.KittingRegistryURL, Namespace: o.KittingRegistryNamespace},
-		CACertPEM:         o.KittingRegistryCACertPEM,
-		AllowInsecureHTTP: o.KittingRegistryAllowInsecureHTTP,
-		Credentials:       func(RegistryTarget) (string, error) { return o.KittingRegistryAuth, nil },
-	}, nil
-}
-
-func PinKittingRegistry(meta Object, target RegistryTarget) {
-	if target.URL != "" && target.Namespace != "" {
-		meta["registryURL"], meta["registryNamespace"] = target.URL, target.Namespace
-	}
 }

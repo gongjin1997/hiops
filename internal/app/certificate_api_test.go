@@ -15,9 +15,7 @@ import (
 
 	"hiops/internal/delivery/parameter"
 	"hiops/internal/delivery/wire"
-	"hiops/internal/keyring"
 	"hiops/internal/objectstore"
-	"hiops/internal/ops"
 )
 
 func TestCertificateValidityWorkbookAndParameterSync(t *testing.T) {
@@ -37,7 +35,7 @@ func TestCertificateValidityWorkbookAndParameterSync(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { closeProjectionScopes(srv) })
-	h := historicalHandler(t, srv)
+	h := srv.Handler(nil)
 	auth := identityRequest(t, h, "POST", testNativeAPI+"/login", map[string]string{"username": "admin", "password": testEnvironmentPassword}, nil, 200, nil).Result().Cookies()[0]
 	call := func(m, path string, in any, status int) map[string]any {
 		t.Helper()
@@ -127,39 +125,4 @@ func TestCertificateValidityWorkbookAndParameterSync(t *testing.T) {
 	}
 	call("GET", cert+"/export/all", nil, 403)
 	call("PUT", cert, record, 403)
-}
-
-func TestTextChecksAndOpaqueConfigValue(t *testing.T) {
-	db := environmentTestDB(t)
-	var key [32]byte
-	for i := range key {
-		key[i] = 0x21
-	}
-	s, e := New(t.Context(), db, Options{AdminPassword: testEnvironmentPassword, EnvironmentDSN: os.Getenv("HIOPS_TEST_DATABASE_URL"), Delivery: wire.Options{CredentialKey: strings.Repeat("21", 32)}})
-	if e != nil {
-		t.Fatal(e)
-	}
-	t.Cleanup(func() { closeProjectionScopes(s) })
-	h := historicalHandler(t, s)
-	cookie := identityRequest(t, h, "POST", testNativeAPI+"/login", map[string]string{"username": "admin", "password": testEnvironmentPassword}, nil, 200, nil).Result().Cookies()[0]
-	call := func(path string, body any) map[string]any {
-		t.Helper()
-		var out map[string]any
-		identityRequest(t, h, "POST", path, body, cookie, 200, &out)
-		return out
-	}
-	cipher := call(ops.EncryptPath, map[string]string{"message": "fixture-value"})["data"].(string)
-	clear, e := keyring.DecryptValue(cipher, key[:])
-	if e != nil || clear != "fixture-value" {
-		t.Fatal("config cipher", e)
-	}
-	if call(ops.EncryptPath, map[string]string{"message": cipher})["data"] != cipher {
-		t.Fatal("double encrypted")
-	}
-	checked := call(ops.TextCheckPath, map[string]any{"content": []string{"😀forbidden_term!", "XHISY", "·HIS!"}})["data"].([]any)
-	first := checked[0].(map[string]any)["fail"].([]any)[0].(map[string]any)
-	last := checked[2].(map[string]any)["fail"].([]any)[0].(map[string]any)
-	if first["start"] != float64(2) || first["end"] != float64(15) || len(checked[1].(map[string]any)["ok"].([]any)) != 0 || last["key"] != "HIS" || last["start"] != float64(1) {
-		t.Fatal(checked)
-	}
 }

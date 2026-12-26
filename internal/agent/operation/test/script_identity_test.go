@@ -34,7 +34,7 @@ func TestRegisteredScriptAccountEnvironment(t *testing.T) {
 			t.Fatal(err)
 		}
 		a := newTestAgent(Options{Root: dir, OperationsFile: config}, "", nil)
-		return a.RunRegisteredOperation(t.Context(), &agentproto.OperationWork{Kind: "runscript", Application: "demo", Environment: "stage", User: name, ScriptType: "shell", ScriptDigest: record.Digest, Timeout: 10})
+		return a.RunRegisteredOperationForTest(t.Context(), &agentproto.OperationWork{Kind: "runscript", Application: "demo", Environment: "stage", User: name, ScriptType: "shell", ScriptDigest: record.Digest, Timeout: 10})
 	}
 	cwd := current.HomeDir
 	if info, err := os.Stat(cwd); err != nil || !info.IsDir() {

@@ -155,7 +155,7 @@ func (c ScheduleCalendar) lastAt(t time.Time) time.Time {
 }
 
 type scheduleDue struct {
-	eligible, skippedThrough, next time.Time
+	Eligible, SkippedThrough, Next time.Time
 }
 
 func (c ScheduleCalendar) due(next, now time.Time, policy string) scheduleDue {
@@ -167,16 +167,16 @@ func (c ScheduleCalendar) due(next, now time.Time, policy string) scheduleDue {
 	if latest.Before(next) {
 		latest = next
 	}
-	d.next = c.nextAfter(now)
+	d.Next = c.nextAfter(now)
 	if policy == "skip" && now.Sub(latest) > scheduleGrace {
-		d.skippedThrough = latest
+		d.SkippedThrough = latest
 		return d
 	}
-	d.eligible = latest
+	d.Eligible = latest
 	if latest.After(next) {
-		d.skippedThrough = c.lastAt(latest.Add(-time.Nanosecond))
-		if d.skippedThrough.Before(next) {
-			d.skippedThrough = next
+		d.SkippedThrough = c.lastAt(latest.Add(-time.Nanosecond))
+		if d.SkippedThrough.Before(next) {
+			d.SkippedThrough = next
 		}
 	}
 	return d

@@ -142,14 +142,6 @@ func DeriveParameters(steps []Document) ([]Document, []string) {
 	return params, references
 }
 
-// StripModelInstallCredentials removes only the old remote-login fields.
-// Preserves unrelated steps and the exact text of common YAML unless it
-// actually contains credentials to omit.
-func StripModelInstallCredentials(step Document) error {
-	_, err := CleanInstallFields(step, 0, nil)
-	return err
-}
-
 func CleanInstallFields(step Document, depth int, removed map[string]bool) (bool, error) {
 	switch step.String("stepType") {
 	case "installMinion":

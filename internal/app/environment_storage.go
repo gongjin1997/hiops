@@ -144,11 +144,9 @@ func (s *Server) openLegacyEnvironment(ctx context.Context, id string) (*legacyE
 		return nil, err
 	}
 	child := &Server{
-		DB:                  db,
-		options:             s.environmentOptions(id),
-		upstreams:           s.upstreams,
-		legacyRoot:          s,
-		approvalWebhookHTTP: s.approvalWebhookHTTP,
+		DB:         db,
+		options:    s.environmentOptions(id),
+		legacyRoot: s,
 	}
 	child.bindDeliveryLibrary()
 	return &legacyEnvironment{db: db, server: child}, nil
@@ -207,7 +205,6 @@ func (s *Server) environmentOptions(id string) Options {
 			return repo.DeleteObject(c, app, key)
 		},
 	}
-	opts.AppDeploy = nil
 	return opts
 }
 

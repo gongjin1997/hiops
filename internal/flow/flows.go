@@ -182,7 +182,6 @@ type FlowRunNamedActionRequest struct {
 }
 
 type (
-	flowNode = FlowStepSpec
 	flowSpec = FlowTemplateSpec
 )
 

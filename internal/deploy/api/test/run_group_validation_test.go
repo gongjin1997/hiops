@@ -143,7 +143,8 @@ func TestRunGroupValidationUnit(t *testing.T) {
 	}
 	var fe httpx.FieldErrors
 	deployapi.ValidateRunGroupCreate(&fe, deployapi.RunGroupRecord{Name: "合法菱形运行组", Members: validMembers})
-	deployapi.ValidateRunGroupExecution(&fe, validMembers, validTemplates)
+	deployapi.ValidateRunGroupMembers(&fe, validMembers)
+	deployapi.ValidateRunGroupCompositeStepKeys(&fe, validMembers, validTemplates)
 	if fe.Any() {
 		t.Fatalf("expected valid run group to pass, got %+v", fe.List())
 	}
@@ -255,7 +256,8 @@ func TestRunGroupValidationUnit(t *testing.T) {
 			{ID: "t2", Steps: []deployapi.TemplateStep{{Key: "c", Type: "startStep"}}},
 		}
 		var fe httpx.FieldErrors
-		deployapi.ValidateRunGroupExecution(&fe, members, templates)
+		deployapi.ValidateRunGroupMembers(&fe, members)
+		deployapi.ValidateRunGroupCompositeStepKeys(&fe, members, templates)
 		got := collectRunGroupFields(t, &fe)
 		want := []string{"members[1].key", "members[1].steps[0].key"}
 		if !slices.Equal(fieldPaths(got), want) {
@@ -414,7 +416,8 @@ func TestRunGroupValidationRealPostgresCompatAndDefectGuard(t *testing.T) {
 	}
 	var fe httpx.FieldErrors
 	deployapi.ValidateRunGroupCreate(&fe, aliasGroupReq)
-	deployapi.ValidateRunGroupExecution(&fe, aliasGroupReq.Members, []deployapi.TemplateRecord{tplA, tplB})
+	deployapi.ValidateRunGroupMembers(&fe, aliasGroupReq.Members)
+	deployapi.ValidateRunGroupCompositeStepKeys(&fe, aliasGroupReq.Members, []deployapi.TemplateRecord{tplA, tplB})
 	if fe.Any() {
 		t.Fatalf("valid empty-key alias group failed validation: %+v", fe.List())
 	}
@@ -456,7 +459,8 @@ func TestRunGroupValidationRealPostgresCompatAndDefectGuard(t *testing.T) {
 	}
 	fe = httpx.FieldErrors{}
 	deployapi.ValidateRunGroupCreate(&fe, diamondReq)
-	deployapi.ValidateRunGroupExecution(&fe, diamondReq.Members, []deployapi.TemplateRecord{tplA, tplB, tplB, tplA})
+	deployapi.ValidateRunGroupMembers(&fe, diamondReq.Members)
+	deployapi.ValidateRunGroupCompositeStepKeys(&fe, diamondReq.Members, []deployapi.TemplateRecord{tplA, tplB, tplB, tplA})
 	if fe.Any() {
 		t.Fatalf("valid diamond group failed validation: %+v", fe.List())
 	}
@@ -553,7 +557,8 @@ func TestRunGroupValidationRealPostgresCompatAndDefectGuard(t *testing.T) {
 	})
 	loadedBroken, _ := loadStoredGroup(brokenID)
 	var feBroken httpx.FieldErrors
-	deployapi.ValidateRunGroupExecution(&feBroken, loadedBroken.Members, []deployapi.TemplateRecord{tplA, tplB, tplA})
+	deployapi.ValidateRunGroupMembers(&feBroken, loadedBroken.Members)
+	deployapi.ValidateRunGroupCompositeStepKeys(&feBroken, loadedBroken.Members, []deployapi.TemplateRecord{tplA, tplB, tplA})
 	gotBroken := collectRunGroupFields(t, &feBroken)
 	if !slices.Equal(fieldPaths(gotBroken), []string{"members[0].dependsOn[0]", "members[2].dependsOn[0]"}) {
 		t.Fatalf("stored broken group fields = %v, want [members[0].dependsOn[0] members[2].dependsOn[0]]", fieldPaths(gotBroken))
@@ -571,7 +576,8 @@ func TestRunGroupValidationRealPostgresCompatAndDefectGuard(t *testing.T) {
 	})
 	loadedColon, _ := loadStoredGroup(colonID)
 	var feColon httpx.FieldErrors
-	deployapi.ValidateRunGroupExecution(&feColon, loadedColon.Members, []deployapi.TemplateRecord{tplColon, tplTail})
+	deployapi.ValidateRunGroupMembers(&feColon, loadedColon.Members)
+	deployapi.ValidateRunGroupCompositeStepKeys(&feColon, loadedColon.Members, []deployapi.TemplateRecord{tplColon, tplTail})
 	gotColon := collectRunGroupFields(t, &feColon)
 	if !slices.Equal(fieldPaths(gotColon), []string{"members[1].key", "members[1].steps[0].key"}) {
 		t.Fatalf("stored colon group fields = %v, want [members[1].key members[1].steps[0].key]", fieldPaths(gotColon))

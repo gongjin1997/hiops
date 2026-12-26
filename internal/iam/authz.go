@@ -71,25 +71,6 @@ func RequestSubjectType(ctx context.Context) string {
 	return iamperm.SubjectUser
 }
 
-// AuthorizedEnvRole returns the compatibility environment role ("admin"/"operator"/"viewer")
-// granted by AuthorizeMiddleware for envID, if present in ctx.
-func AuthorizedEnvRole(ctx context.Context, envID string) (string, bool) {
-	ac, ok := authorizedFromContext(ctx)
-	if !ok || !ac.decision.Allowed {
-		return "", false
-	}
-	if envID != "" && ac.envID != "" && ac.envID != envID {
-		return "", false
-	}
-	if ac.actor.IsAdmin || ac.decision.IsEnvAdmin {
-		return "admin", true
-	}
-	if role := iamperm.LevelToLegacyRole(ac.decision.MemberLevel); role != "" {
-		return role, true
-	}
-	return EffectiveRoleLabel(ac.decision.MatchedRoleCode, ac.decision.IsEnvAdmin), true
-}
-
 // EffectiveRoleLabel converts an IAM role code to the compatibility role string used by handlers.
 func EffectiveRoleLabel(roleCode string, isEnvAdmin bool) string {
 	if isEnvAdmin || roleCode == iamperm.RoleEnvAdmin || roleCode == iamperm.RolePlatformAdmin {

@@ -408,7 +408,7 @@ func TestSchedulerPanicIsolationAndMaxAttemptsPostgres(t *testing.T) {
 		if _, err := db.ExecContext(ctx, `UPDATE scheduler_tasks SET run_after=clock_timestamp()-interval '1 second' WHERE state='queued'`); err != nil {
 			t.Fatal(err)
 		}
-		_, _ = r.ProcessKindOnce(ctx, k.Name)
+		_, _ = r.ProcessKindOnceForTest(ctx, k.Name)
 	}
 
 	if goodAttempts.Load() != 1 {
@@ -479,9 +479,9 @@ func TestEnvPollerPrunesOlderDoneRows(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	processed, err := r.DrainKind(ctx, "test.poller", 10)
+	processed, err := r.DrainKindForTest(ctx, "test.poller", 10)
 	if err != nil {
-		t.Fatalf("DrainKind failed: %v", err)
+		t.Fatalf("DrainKindForTest failed: %v", err)
 	}
 	if processed != 5 || runs.Load() != 5 {
 		t.Fatalf("expected 5 poll executions, got processed=%d runs=%d", processed, runs.Load())
@@ -564,7 +564,7 @@ func TestIdleWorkersWakeOnNewWorkNotice(t *testing.T) {
 	if _, err := db.ExecContext(ctx, `UPDATE scheduler_tasks SET run_after=clock_timestamp() WHERE kind='sample.notify' AND state='queued'`); err != nil {
 		t.Fatal(err)
 	}
-	if err := scheduler.Notify(ctx, db, "sample.notify"); err != nil {
+	if _, err := db.ExecContext(ctx, `SELECT pg_notify($1, $2)`, scheduler.NotifyChannel, "sample.notify"); err != nil {
 		t.Fatal(err)
 	}
 	select {

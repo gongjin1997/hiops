@@ -161,9 +161,6 @@ func EncodeSpec(active string, keys map[string]string, legacy string) (string, e
 // Active returns the ID of the key currently sealing new values.
 func (k *Keyring) Active() string { return k.active }
 
-// Legacy returns the ID of the key allowed to open legacy headerless values.
-func (k *Keyring) Legacy() string { return k.legacy }
-
 // KeyIDs returns all configured key IDs in sorted order.
 func (k *Keyring) KeyIDs() []string {
 	ids := make([]string, 0, len(k.keys))

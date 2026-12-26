@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"hiops/internal/deploy/contract"
-	"hiops/internal/deploy/model"
 	"hiops/internal/httpx"
 	"hiops/internal/store"
 	"hiops/internal/testkit/sampleproduct"
@@ -185,7 +184,7 @@ func TestTemplateVersionsBindingPostgres(t *testing.T) {
 }
 
 func TestTemplateVersionsIsolationPostgres(t *testing.T) {
-	h := sampleproduct.NewPreviousClusterHarness(t, 0)
+	h := sampleproduct.NewClusterHarness(t, 0)
 	var other struct{ ID string }
 	configHTTP(t, h, "POST", "/api/v1/system/environments", stepMap{"name": "other-template", "class": "staging", "stageRoot": filepath.Join(t.TempDir(), "stage")}, 201, &other, nil)
 	base := configURL(h)
@@ -265,7 +264,7 @@ func legacyVersionSave(t *testing.T, h *sampleproduct.ClusterHarness, id, v stri
 }
 
 func TestTemplateVersionsLegacyPostgres(t *testing.T) {
-	h := sampleproduct.NewPreviousClusterHarness(t, 0)
+	h := sampleproduct.NewClusterHarness(t, 0)
 	id := legacyVersionSave(t, h, "", "old", true)
 	legacyVersionSave(t, h, id, "latest", true)
 	db := h.EnvDB()
@@ -302,21 +301,6 @@ func TestTemplateVersionsLegacyPostgres(t *testing.T) {
 	now := versionsOf(t, h, path, "next")
 	if now["old"].DeployCount != 8 || now["old"].Revision != v["old"].Revision || now["latest"].Revision != v["latest"].Revision {
 		t.Fatal("legacy version changed or count doubled")
-	}
-	tx, err := db.Begin()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer tx.Rollback()
-	if err = model.IncrementVersionedModelDeployNum(t.Context(), tx, app, id, "old"); err != nil {
-		t.Fatal(err)
-	}
-	if err = tx.Commit(); err != nil {
-		t.Fatal(err)
-	}
-	changed := versionsOf(t, h, path, "next")
-	if changed["old"].DeployCount != 9 || changed["old"].Revision != now["old"].Revision {
-		t.Fatal("legacy counter invalidated revision")
 	}
 	var intact bool
 	if err := db.QueryRow(`SELECT v.payload->>'extra'='9007199254740993' AND v.payload#>>'{versions,0,deployNum}'='8'
@@ -472,7 +456,7 @@ func TestTemplateVersionsConcurrentPostgres(t *testing.T) {
 }
 
 func TestTemplateVersionsMixedGroupPostgres(t *testing.T) {
-	h := sampleproduct.NewPreviousClusterHarness(t, 0)
+	h := sampleproduct.NewClusterHarness(t, 0)
 	base := configURL(h)
 	id := configSave(t, h, versionInput("a"))
 	path := base + "/templates/" + id
@@ -580,7 +564,7 @@ func TestTemplateVersionsControlledAPI(t *testing.T) {
 }
 
 func TestTemplateVersionsLegacyWritersPostgres(t *testing.T) {
-	h := sampleproduct.NewPreviousClusterHarness(t, 0)
+	h := sampleproduct.NewClusterHarness(t, 0)
 	base := configURL(h)
 	product := versionInput("owned")
 	product["readOnly"] = true
@@ -697,7 +681,7 @@ func boundVersionStack(t *testing.T, h *sampleproduct.ClusterHarness, id string)
 }
 
 func TestTemplateVersionsBridgeHistoryPostgres(t *testing.T) {
-	h := sampleproduct.NewPreviousClusterHarness(t, 0)
+	h := sampleproduct.NewClusterHarness(t, 0)
 	db := h.EnvDB()
 	base := configURL(h)
 	const id = "before-versions"
@@ -732,7 +716,7 @@ func TestTemplateVersionsBridgeHistoryPostgres(t *testing.T) {
 }
 
 func TestTemplateVersionsBridgeGroupPostgres(t *testing.T) {
-	h := sampleproduct.NewPreviousClusterHarness(t, 0)
+	h := sampleproduct.NewClusterHarness(t, 0)
 	base := configURL(h)
 	in := stepMap{"amType": "app", "share": "N", "amVersion": "before", "amName": "group-member",
 		"steps": []stepMap{{"stepName": "first", "stepType": "startStep"}}}
@@ -773,7 +757,7 @@ func TestTemplateVersionsBridgeGroupPostgres(t *testing.T) {
 // A matching number in the parent alone does not prove that a deployed
 // bridge can be reconstructed. Earlier model-only updates could drift.
 func TestTemplateVersionsDivergedBridgePostgres(t *testing.T) {
-	h := sampleproduct.NewPreviousClusterHarness(t, 0)
+	h := sampleproduct.NewClusterHarness(t, 0)
 	id := legacyVersionSave(t, h, "", "one", true)
 	writeFixture(t, h.EnvDB(), `UPDATE deploy_templates SET payload=jsonb_set(payload,'{steps,0,stepName}','"bridge-only"') WHERE family='dp_appmodel_t' AND id=$1`, id)
 	st := boundVersionStack(t, h, id)

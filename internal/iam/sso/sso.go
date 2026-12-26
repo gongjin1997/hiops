@@ -75,7 +75,7 @@ func (s Service) issueSession(w http.ResponseWriter, r *http.Request, userID, pa
 }
 func (s Service) RegisterRoutes(m *http.ServeMux) { s.registerSSORoutes(m) }
 
-func VerifyOIDCIDToken(ctx context.Context, client *http.Client, rawToken, issuer, clientID, expectedNonce, jwksURI, clientSecret, expectedAlg string) (map[string]any, error) {
+func VerifyOIDCIDTokenForTest(ctx context.Context, client *http.Client, rawToken, issuer, clientID, expectedNonce, jwksURI, clientSecret, expectedAlg string) (map[string]any, error) {
 	return verifyOIDCIDToken(ctx, client, rawToken, issuer, clientID, expectedNonce, jwksURI, clientSecret, expectedAlg)
 }
 

@@ -153,13 +153,6 @@ const notifyInserted = `)
 , n AS (SELECT pg_notify('` + NotifyChannel + `', $1::text) FROM ins)
 SELECT ins.id FROM ins CROSS JOIN n`
 
-// Notify tells listening runners that kind has work due now. Use it after an
-// UPDATE that makes an existing queued task due early; Enqueue notifies by itself.
-func Notify(ctx context.Context, db Execer, kind string) error {
-	_, err := db.ExecContext(ctx, `SELECT pg_notify($1, $2)`, NotifyChannel, strings.TrimSpace(kind))
-	return err
-}
-
 // Enqueue inserts a task into scheduler_tasks. When DedupeKey is non-empty and
 // an active task (queued, running, or reconcile) with the same (kind, env, dedupe_key)
 // already exists, Enqueue returns (0, false, nil) without inserting a duplicate.

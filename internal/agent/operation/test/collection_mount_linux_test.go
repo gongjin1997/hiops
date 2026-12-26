@@ -15,8 +15,9 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"golang.org/x/sys/unix"
 	"hiops/internal/agentproto"
+
+	"golang.org/x/sys/unix"
 )
 
 func TestCollectionRegisteredRoot(t *testing.T) {

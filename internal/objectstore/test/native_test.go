@@ -7,14 +7,10 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"hiops/internal/objectstore"
 	"hiops/internal/store"
 	"io"
-	"mime/multipart"
-	"net/http"
-	"net/http/httptest"
 	"net/url"
 	"os"
 	"slices"
@@ -23,8 +19,9 @@ import (
 	"testing"
 	"time"
 
-	_ "github.com/lib/pq"
 	"hiops/internal/software"
+
+	_ "github.com/lib/pq"
 )
 
 const nativeChunk = 512 << 10
@@ -76,61 +73,38 @@ func nativeTestDB(t *testing.T) *sql.DB {
 	return db
 }
 
-func TestNativeLibrarySharesCompletedUploadsAndScopesPaths(t *testing.T) {
+func put(t *testing.T, store objectstore.ObjectStore, key string, contents []byte) {
+	t.Helper()
+	if err := store.PutStream(t.Context(), "", key, bytes.NewReader(contents), int64(len(contents))); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func names(entries []objectstore.DirectoryEntry) (keys []string) {
+	for _, entry := range entries {
+		keys = append(keys, entry.Key)
+	}
+	return keys
+}
+
+func TestNativeLibraryScopesPaths(t *testing.T) {
 	db := nativeTestDB(t)
 	ctx := t.Context()
 	store := objectstore.Native(db, "app")
 	other := objectstore.Native(db, "other")
-	mux := http.NewServeMux()
-	software.RegisterTransfer(mux, db, nil)
-	upload := func(id, app, folder, name string, part, total int, data []byte, want string) {
-		t.Helper()
-		var body bytes.Buffer
-		form := multipart.NewWriter(&body)
-		for k, v := range map[string]string{"fileId": id, "orgName": name, "savePath": folder, "fileSize": strconv.Itoa(total)} {
-			if err := form.WriteField(k, v); err != nil {
-				t.Fatal(err)
-			}
-		}
-		w, err := form.CreateFormFile("file", strconv.Itoa(part))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err = w.Write(data); err != nil {
-			t.Fatal(err)
-		}
-		if err = form.Close(); err != nil {
-			t.Fatal(err)
-		}
-		req := httptest.NewRequest(http.MethodPost, software.TransferPrefix+"upLoadFile", &body)
-		req.Header.Set("Content-Type", form.FormDataContentType())
-		req.Header.Set("appid", app)
-		req.Header.Set("userid", "fixture-uploader")
-		reply := httptest.NewRecorder()
-		mux.ServeHTTP(reply, req)
-		var result struct{ Code string }
-		if err := json.Unmarshal(reply.Body.Bytes(), &result); err != nil || result.Code != want {
-			t.Fatalf("upload code=%q want %q (%v)", result.Code, want, err)
-		}
-	}
-	buckets, err := store.ListBuckets(ctx)
-	if err != nil || !slices.Equal(buckets, []string{objectstore.NativeBucket}) {
-		t.Fatal(buckets, err)
-	}
 	const key = "packages/版本 %20.tar"
 	first := []byte{0, 16, 255}
 	last := []byte{4, 32, 128}
-	upload("batch", "app", "/delivery/packages", "版本 %20.tar", 0, 6, first, "202")
-	if exists, err := store.ObjectExists(ctx, "", key); err != nil || exists {
-		t.Fatal("incomplete upload visible", exists, err)
-	}
-	if list, err := store.ListDirectory(ctx, "", "packages/"); err != nil || len(list) != 0 {
-		t.Fatal("incomplete upload listed", list, err)
-	}
-	upload("batch", "app", "/delivery/packages", "版本 %20.tar", 1, 6, last, "200")
-	upload("batch", "other", "/delivery/foreign", "hidden", 0, 7, []byte("foreign"), "200")
-	upload("historic", "app", "/old-root", "historic", 0, 3, []byte("old"), "200")
 	want := append(first, last...)
+	if err := store.WithOwner("fixture-uploader").PutStream(ctx, "", key, io.MultiReader(bytes.NewReader(first), bytes.NewReader(last)), 6); err != nil {
+		t.Fatal(err)
+	}
+	put(t, other, "foreign/hidden", []byte("foreign"))
+	// A file of the same application outside the library is not part of it.
+	if _, err := db.ExecContext(ctx, `INSERT INTO software_transfer_files(appid,pathname,contents,sha256,owner_id)
+ VALUES('app','/old-root/historic','old',sha256('old'),'fixture-uploader')`); err != nil {
+		t.Fatal(err)
+	}
 	got, err := store.GetLimited(ctx, objectstore.NativeBucket, key, 6)
 	if err != nil || !bytes.Equal(got, want) {
 		t.Fatal("uploaded bytes differ", got, err)
@@ -138,27 +112,25 @@ func TestNativeLibrarySharesCompletedUploadsAndScopesPaths(t *testing.T) {
 	if _, err = store.GetLimited(ctx, "", key, 5); !errors.Is(err, objectstore.ErrObjectTooLarge) {
 		t.Fatal("byte limit", err)
 	}
-	if _, err = other.Get(ctx, "", key); !errors.Is(err, objectstore.ErrObjectNotFound) {
+	if _, err = other.GetLimited(ctx, "", key, 100); !errors.Is(err, objectstore.ErrObjectNotFound) {
 		t.Fatal("other app read", err)
 	}
-	if _, err = store.Get(ctx, "", "foreign/hidden"); !errors.Is(err, objectstore.ErrObjectNotFound) {
+	if _, err = store.GetLimited(ctx, "", "foreign/hidden", 100); !errors.Is(err, objectstore.ErrObjectNotFound) {
 		t.Fatal("private object appears in local app", err)
 	}
-	if _, err = store.Get(ctx, "other-bucket", key); !errors.Is(err, objectstore.ErrStoreConfiguration) {
+	if _, err = store.GetLimited(ctx, "other-bucket", key, 100); !errors.Is(err, objectstore.ErrStoreConfiguration) {
 		t.Fatal("other bucket read", err)
 	}
 	for _, wrong := range []string{"/delivery/" + key, "a/../b", "a//b", "a/./b", "a\\b", "a\x00b", "a/b/"} {
-		if _, err = store.Get(ctx, "", wrong); !errors.Is(err, objectstore.ErrInvalidObjectKey) {
+		if _, err = store.GetLimited(ctx, "", wrong, 100); !errors.Is(err, objectstore.ErrInvalidObjectKey) {
 			t.Fatalf("%q accepted: %v", wrong, err)
 		}
 	}
-	if err = store.WithOwner("fixture-native").Put(ctx, "", "empty", "", nil); err != nil {
-		t.Fatal(err)
-	}
-	if empty, err := store.Get(ctx, "", "empty"); err != nil || len(empty) != 0 {
+	put(t, store, "empty", nil)
+	if empty, err := store.GetLimited(ctx, "", "empty", 100); err != nil || len(empty) != 0 {
 		t.Fatal("empty file", empty, err)
 	}
-	if roots, err := store.ListRootPrefixes(ctx, "delivery"); err != nil || !slices.Equal(roots, []string{"packages/"}) {
+	if roots, err := store.ListDirectory(ctx, objectstore.NativeBucket, ""); err != nil || !slices.Equal(names(roots), []string{"packages/", "empty"}) {
 		t.Fatal(roots, err)
 	}
 	list, err := store.ListDirectory(ctx, "", "packages/")
@@ -171,26 +143,6 @@ func TestNativeLibrarySharesCompletedUploadsAndScopesPaths(t *testing.T) {
 		digest != hex.EncodeToString(sum[:]) || owner != "fixture-uploader" {
 		t.Fatal("manual upload digest/owner", digest, owner, err)
 	}
-	nativeBytes := []byte{255, 0, 42, 10, 61}
-	if err := store.WithOwner("fixture-native").Put(ctx, "", "package-copy", "application/octet-stream", nativeBytes); err != nil {
-		t.Fatal(err)
-	}
-	nativeSum := sha256.Sum256(nativeBytes)
-	for _, example := range []struct {
-		path  string
-		bytes []byte
-		hash  string
-	}{{"/delivery/package-copy", nativeBytes, hex.EncodeToString(nativeSum[:])}, {"/old-root/historic", []byte("old"), ""}} {
-		raw, _ := json.Marshal(map[string]string{"tagerFilePath": example.path})
-		download := httptest.NewRequest("POST", software.TransferPrefix+"downLoadFile", bytes.NewReader(raw))
-		download.Header.Set("appid", "app")
-		served := httptest.NewRecorder()
-		mux.ServeHTTP(served, download)
-		if served.Header().Get("Content-Length") != strconv.Itoa(len(example.bytes)) || !bytes.Equal(served.Body.Bytes(), example.bytes) ||
-			example.hash != "" && served.Header().Get("ETag") != `"`+example.hash+`"` {
-			t.Fatal("legacy file service did not return the stored bytes", example.path)
-		}
-	}
 	if deleted, err := other.DeleteObject(ctx, "", key); err != nil || deleted {
 		t.Fatal("another app removed a file", deleted, err)
 	}
@@ -199,9 +151,6 @@ func TestNativeLibrarySharesCompletedUploadsAndScopesPaths(t *testing.T) {
 	}
 	if deleted, err := store.DeleteObject(ctx, "", key); err != nil || deleted {
 		t.Fatal("repeat deletion", deleted, err)
-	}
-	if _, err := (objectstore.ObjectStore{DefaultBucket: objectstore.NativeBucket}).ListBuckets(ctx); !errors.Is(err, objectstore.ErrStoreConfiguration) {
-		t.Fatal("unconfigured external storage appeared as a local source", err)
 	}
 }
 
@@ -212,9 +161,7 @@ func TestNativeLibraryRetainsVersionAndRollsBackFailedStream(t *testing.T) {
 	const key = "package"
 	old := bytes.Repeat([]byte{12, 0, 15, 255}, nativeChunk)
 	next := bytes.Repeat([]byte{4, 2, 0}, nativeChunk)
-	if err := store.Put(ctx, "", key, "", old); err != nil {
-		t.Fatal(err)
-	}
+	put(t, store, key, old)
 	reader, size, err := store.OpenObject(ctx, "", key)
 	if err != nil || size != int64(len(old)) {
 		t.Fatal(size, err)
@@ -224,9 +171,7 @@ func TestNativeLibraryRetainsVersionAndRollsBackFailedStream(t *testing.T) {
 	if _, err = io.ReadFull(reader, first); err != nil {
 		t.Fatal(err)
 	}
-	if err = store.Put(ctx, "", key, "", next); err != nil {
-		t.Fatal(err)
-	}
+	put(t, store, key, next)
 	rest, err := io.ReadAll(reader)
 	if err != nil || !bytes.Equal(append(first, rest...), old) {
 		t.Fatal("concurrent replacement mixed data", err)
@@ -248,10 +193,7 @@ func TestNativeLibraryRetainsVersionAndRollsBackFailedStream(t *testing.T) {
 	if err := store.PutStream(ctx, "", key, strings.NewReader(""), objectstore.NativeMaxSize+1); !errors.Is(err, objectstore.ErrObjectTooLarge) {
 		t.Fatal("large stream accepted", err)
 	}
-	if err := store.PutStreamWithMetadata(ctx, "", key, strings.NewReader("not objectstore"), 7, map[string]string{"source": "tag"}); !errors.Is(err, objectstore.ErrNativeMetadataUnsupported) {
-		t.Fatal("storage claimed to persist provider metadata", err)
-	}
-	if got, err := store.Get(ctx, "", key); err != nil || !bytes.Equal(got, next) {
+	if got, err := store.GetLimited(ctx, "", key, objectstore.NativeMaxSize); err != nil || !bytes.Equal(got, next) {
 		t.Fatal("failed stream replaced committed version", err)
 	}
 	wantErr := errors.New("fixture reading failed after two chunks")
@@ -263,8 +205,8 @@ func TestNativeLibraryRetainsVersionAndRollsBackFailedStream(t *testing.T) {
 	if err := store.PutStream(ctx, "", "interrupted", pr, int64(len(old))); !errors.Is(err, wantErr) {
 		t.Fatal("interrupted stream", err)
 	}
-	if exists, err := store.ObjectExists(ctx, "", "interrupted"); err != nil || exists {
-		t.Fatal("partially written file published", exists, err)
+	if _, err := store.GetLimited(ctx, "", "interrupted", 100); !errors.Is(err, objectstore.ErrObjectNotFound) {
+		t.Fatal("partially written file published", err)
 	}
 }
 
@@ -287,7 +229,7 @@ func TestNativeLibraryBorrowsAllFourTransactions(t *testing.T) {
 		go func() {
 			store := objectstore.Native(db, "app").WithTx(tx).WithOwner("actor-" + strconv.Itoa(i))
 			source := "copy-" + strconv.Itoa(i) + "/src"
-			if err := store.Put(ctx, "", source, "", input); err != nil {
+			if err := store.PutStream(ctx, "", source, bytes.NewReader(input), int64(len(input))); err != nil {
 				done <- err
 				return
 			}
@@ -309,7 +251,7 @@ func TestNativeLibraryBorrowsAllFourTransactions(t *testing.T) {
 				done <- errors.New("failed write did not roll back to its savepoint")
 				return
 			}
-			if got, err := store.Get(ctx, "", source+"-copy"); err != nil || !bytes.Equal(got, input) {
+			if got, err := store.GetLimited(ctx, "", source+"-copy", objectstore.NativeMaxSize); err != nil || !bytes.Equal(got, input) {
 				done <- errors.Join(errors.New("transactional object bytes changed"), err)
 				return
 			}
@@ -340,8 +282,8 @@ func TestNativeLibraryBorrowsAllFourTransactions(t *testing.T) {
 		}
 	}
 	store := objectstore.Native(db, "app")
-	entries, err := store.ListRootPrefixes(ctx, "")
-	if err != nil || !slices.Equal(entries, []string{"copy-0/", "copy-2/"}) {
+	entries, err := store.ListDirectory(ctx, "", "")
+	if err != nil || !slices.Equal(names(entries), []string{"copy-0/", "copy-2/"}) {
 		t.Fatal("rollback and commits did not preserve ownership of paths", entries, err)
 	}
 }

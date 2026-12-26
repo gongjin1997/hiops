@@ -326,20 +326,6 @@ func (s *Service) sweepIncidents(ctx context.Context) error {
 	_, e = s.DB.ExecContext(ctx, "DELETE FROM observe_api_minute_stats WHERE minute<now()-interval '8 days'")
 	return e
 }
-func (s *Service) RunObservations(ctx context.Context) {
-	t := time.NewTicker(45 * time.Second)
-	defer t.Stop()
-	for {
-		if e := s.sweepIncidents(ctx); e != nil && ctx.Err() == nil {
-			log.Printf("incident sweep: %v", e)
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-t.C:
-		}
-	}
-}
 
 type IncidentSummary struct {
 	ID               string     `json:"id"`

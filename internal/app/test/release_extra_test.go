@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+
 	_ "github.com/lib/pq"
 
 	"io"
@@ -55,7 +56,7 @@ func TestHostSoftwareDistributionAndLeasePostgres(t *testing.T) {
 	put("main", digest, []byte("wrong bytes"), admin, 422)
 	put("main", digest, bundle, admin, 200)
 	put("main", digest, bundle, admin, 200)
-	dir, err := s.ReleaseService().HostSoftwareDirectory("main", false)
+	dir, err := s.ReleaseService().HostSoftwareDirectoryForTest("main", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -198,7 +199,7 @@ func TestReleaseTransactionsPostgres(t *testing.T) {
 		if err := lockReleaseProject(ctx, tx, agent.Project); err != nil {
 			t.Fatal(err)
 		}
-		w, err := s.ReleaseService().TakeReleaseTask(ctx, tx, agent, false)
+		w, err := s.ReleaseService().TakeReleaseTaskForTest(ctx, tx, agent, false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -217,7 +218,7 @@ func TestReleaseTransactionsPostgres(t *testing.T) {
 		if err := lockReleaseProject(ctx, tx, identity.Project); err != nil {
 			t.Fatal(err)
 		}
-		result, err := s.ReleaseService().UpdateReleaseReport(ctx, tx, identity, work.TaskID, releaseTaskReport{LeaseToken: work.LeaseToken, Status: status, Progress: progress, Message: "fixture"})
+		result, err := s.ReleaseService().UpdateReleaseReportForTest(ctx, tx, identity, work.TaskID, releaseTaskReport{LeaseToken: work.LeaseToken, Status: status, Progress: progress, Message: "fixture"})
 		if err != nil {
 			return err
 		}
@@ -297,7 +298,7 @@ func TestReleaseTransactionsPostgres(t *testing.T) {
 	expectConflict(report(agent, b, "succeeded", 100))
 	requireReport(recovered, "succeeded", 100)
 
-	back, fresh, err := s.ReleaseService().DeriveReleaseTransaction(ctx, "main", second, "initial-admin", "rollback", "k-back")
+	back, fresh, err := s.ReleaseService().DeriveReleaseTransactionForTest(ctx, "main", second, "initial-admin", "rollback", "k-back")
 	if err != nil || !fresh {
 		t.Fatalf("rollback failed: %s %v", back, err)
 	}
@@ -306,7 +307,7 @@ func TestReleaseTransactionsPostgres(t *testing.T) {
 		t.Fatalf("rollback did not restore previous artifact: %+v", rb)
 	}
 	requireReport(rb, "failed", 90)
-	retry, fresh, err := s.ReleaseService().DeriveReleaseTransaction(ctx, "main", back, "initial-admin", "retry", "k-retry")
+	retry, fresh, err := s.ReleaseService().DeriveReleaseTransactionForTest(ctx, "main", back, "initial-admin", "retry", "k-retry")
 	if err != nil || !fresh {
 		t.Fatalf("retry failed: %s %v", retry, err)
 	}
@@ -374,7 +375,7 @@ func TestReleaseRetrySkipsBlockedNodesPostgres(t *testing.T) {
 		if err := lockReleaseProject(ctx, tx, agent.Project); err != nil {
 			t.Fatal(err)
 		}
-		w, err := s.ReleaseService().TakeReleaseTask(ctx, tx, agent, false)
+		w, err := s.ReleaseService().TakeReleaseTaskForTest(ctx, tx, agent, false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -417,7 +418,7 @@ func TestReleaseRetrySkipsBlockedNodesPostgres(t *testing.T) {
 	// node one moves to another environment.
 	run(`UPDATE node_agents SET environment='development' WHERE id=$1`, n1.ID)
 
-	retry, fresh, err := s.ReleaseService().DeriveReleaseTransaction(ctx, "main", first, "initial-admin", "retry", "d-retry")
+	retry, fresh, err := s.ReleaseService().DeriveReleaseTransactionForTest(ctx, "main", first, "initial-admin", "retry", "d-retry")
 	if err != nil || !fresh {
 		t.Fatalf("retry should skip the moved node and keep node two: %s %v", retry, err)
 	}
@@ -434,7 +435,7 @@ func TestReleaseRetrySkipsBlockedNodesPostgres(t *testing.T) {
 	}
 
 	// The queued retry is now a newer release for node two, so a second retry has nothing left.
-	_, _, err = s.ReleaseService().DeriveReleaseTransaction(ctx, "main", first, "initial-admin", "retry", "d-retry-2")
+	_, _, err = s.ReleaseService().DeriveReleaseTransactionForTest(ctx, "main", first, "initial-admin", "retry", "d-retry-2")
 	var conflict *releaseError
 	if !errors.As(err, &conflict) || conflict.Status != 409 || !strings.Contains(conflict.Message, "node two（节点已有更新的同应用发布）") {
 		t.Fatalf("expected a conflict that names the blocked nodes, got %v", err)
@@ -665,7 +666,7 @@ func TestReleaseOptionalNameConfigAndPickedNodesPostgres(t *testing.T) {
 		if err := lockReleaseProject(ctx, tx, agent.Project); err != nil {
 			t.Fatal(err)
 		}
-		w, err := s.ReleaseService().TakeReleaseTask(ctx, tx, agent, false)
+		w, err := s.ReleaseService().TakeReleaseTaskForTest(ctx, tx, agent, false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -717,11 +718,11 @@ func TestReleaseOptionalNameConfigAndPickedNodesPostgres(t *testing.T) {
 	}
 
 	// R-11: a node outside the release is rejected; a picked node limits the retry.
-	_, _, err = s.ReleaseService().DeriveReleaseTransaction(ctx, "main", first, "initial-admin", "retry", "o-retry-bad", "o-missing")
+	_, _, err = s.ReleaseService().DeriveReleaseTransactionForTest(ctx, "main", first, "initial-admin", "retry", "o-retry-bad", "o-missing")
 	if !errors.As(err, &rejected) || rejected.Status != 422 {
 		t.Fatalf("retry with a node outside the release should be rejected, got %v", err)
 	}
-	retry, fresh, err := s.ReleaseService().DeriveReleaseTransaction(ctx, "main", first, "initial-admin", "retry", "o-retry", n2.ID)
+	retry, fresh, err := s.ReleaseService().DeriveReleaseTransactionForTest(ctx, "main", first, "initial-admin", "retry", "o-retry", n2.ID)
 	if err != nil || !fresh {
 		t.Fatalf("retry of node two failed: %s %v", retry, err)
 	}
