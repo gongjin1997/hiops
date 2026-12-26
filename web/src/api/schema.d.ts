@@ -1416,29 +1416,6 @@ export interface Document {
   tags?: Tag[];
 }
 
-export interface DriftCheckReport {
-  checkedAt: string;
-  checkedCount: number;
-  drifted: boolean;
-  driftedCount: number;
-  envId: string;
-  findings?: DriftFinding[];
-}
-
-export interface DriftCheckRequest {
-  product?: string;
-}
-
-export interface DriftFinding {
-  actualDigest?: string;
-  expectedDigest?: string;
-  kind: string;
-  message: string;
-  pathOrProcess: string;
-  serviceName: string;
-  targetKey: string;
-}
-
 export interface EnrollRecord {
   address: string;
   environment: string;
@@ -4805,14 +4782,8 @@ export interface APIPaths {
   "/environments/{project}/artifacts/{artifact}/download": {
     get: { operationId: "getEnvironmentsProjectArtifactsArtifactDownload"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{project}/audit": {
-    get: { operationId: "getEnvironmentsProjectAudit"; scope: "environment"; error: ErrorEnvelope };
-  };
   "/environments/{project}/audit-logs": {
     get: { operationId: "getEnvironmentsProjectAuditLogs"; scope: "environment"; error: ErrorEnvelope };
-  };
-  "/environments/{project}/audit/page": {
-    get: { operationId: "getEnvironmentsProjectAuditPage"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{project}/changes": {
     get: { operationId: "getEnvironmentsProjectChanges"; scope: "environment"; error: ErrorEnvelope };
@@ -5146,9 +5117,6 @@ export interface APIPaths {
   "/environments/{project}/executions": {
     get: { operationId: "getEnvironmentsProjectExecutions"; scope: "environment"; error: ErrorEnvelope };
     post: { operationId: "postEnvironmentsProjectExecutions"; scope: "environment"; error: ErrorEnvelope };
-  };
-  "/environments/{project}/executions/step-types": {
-    get: { operationId: "getEnvironmentsProjectExecutionsStepTypes"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{project}/executions/{id}": {
     get: { operationId: "getEnvironmentsProjectExecutionsId"; scope: "environment"; error: ErrorEnvelope };
@@ -5577,9 +5545,6 @@ export interface APIPaths {
   };
   "/environments/{project}/site/inventory/confirm": {
     post: { operationId: "postEnvironmentsProjectSiteInventoryConfirm"; scope: "environment"; error: ErrorEnvelope };
-  };
-  "/environments/{project}/site/inventory/drift-check": {
-    post: { operationId: "postEnvironmentsProjectSiteInventoryDriftCheck"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{project}/site/inventory/running-specs": {
     get: { operationId: "getEnvironmentsProjectSiteInventoryRunningSpecs"; scope: "environment"; error: ErrorEnvelope };

@@ -131,13 +131,6 @@ func (s *Service) RegisterIdentity(m *http.ServeMux) {
 		}
 		httpx.WriteJSON(w, 200, SessionResponse{Actor: a, PasswordStatus: st})
 	})
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/environments/{project}/audit", Response: []struct {
-		Id        int64     `json:"id"`
-		Actor     string    `json:"actor"`
-		Action    string    `json:"action"`
-		Target    string    `json:"target"`
-		CreatedAt time.Time `json:"createdAt"`
-	}{}, Permission: perm.PermAuditLogRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "查询当前环境近期审计记录"}, s.listAudit)
 	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/environments/{project}/members", Response: []httpx.Actor{}, Permission: perm.PermEnvMemberRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "查询当前环境成员列表"}, s.listMembers)
 }
 
@@ -639,34 +632,6 @@ func (s *Service) listMembers(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		out = append(out, a)
-	}
-	if err = rows.Err(); err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	httpx.WriteJSON(w, 200, out)
-}
-
-func (s *Service) listAudit(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.Project(w, r, "viewer"); !ok {
-		return
-	}
-	rows, err := s.DB.QueryContext(r.Context(), `SELECT e.id,COALESCE(u.name,nullif(e.actor_name,''),e.actor_id),e.action,e.resource_id,e.occurred_at FROM audit_env_events e LEFT JOIN iam_users u ON u.id=e.actor_id WHERE e.project_id=$1 ORDER BY e.id DESC LIMIT 300`, r.PathValue("project"))
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	defer rows.Close()
-	out := []map[string]any{}
-	for rows.Next() {
-		var id int64
-		var actor, action, target string
-		var at time.Time
-		if err := rows.Scan(&id, &actor, &action, &target, &at); err != nil {
-			httpx.InternalError(w, err)
-			return
-		}
-		out = append(out, map[string]any{"id": id, "actor": actor, "action": action, "target": target, "createdAt": at})
 	}
 	if err = rows.Err(); err != nil {
 		httpx.InternalError(w, err)

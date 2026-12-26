@@ -12,10 +12,6 @@ import (
 	"hiops/internal/store"
 )
 
-// ErrDriftCheckDisabled indicates host-level managed-file drift check is disabled until
-// Agent-side file hashing (Y07) is implemented (B25).
-var ErrDriftCheckDisabled = errors.New("漂移检查尚未启用")
-
 // RecordExecutionSuccessTx updates delivery_live_inventory ONLY when an execution or
 // confirmed reconciliation succeeds (方案 6.14 / P5-17). Previous version is preserved
 // automatically so Scenario ⑤ rollback always knows the exact prior version!
@@ -550,10 +546,4 @@ func (s *Service) ConfirmInferredEntry(ctx context.Context, envID, serviceName, 
 	}
 	s.recordEnvAudit(ctx, envID, actorID, actorName, actorType, "site.inventory.confirm", serviceName+"@"+targetKey, nil)
 	return nil
-}
-
-// RunDriftCheck is disabled for host targets until Agent-side managed-file verification (Y07)
-// is implemented, avoiding misleading 0-drift reports (B25).
-func (s *Service) RunDriftCheck(_ context.Context, _, _, _, _, _ string) (DriftCheckReport, error) {
-	return DriftCheckReport{}, ErrDriftCheckDisabled
 }

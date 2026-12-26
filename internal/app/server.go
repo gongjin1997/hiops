@@ -987,8 +987,6 @@ func (s *Server) buildHandler() http.Handler {
 	iamSvc.RegisterNativeAccounts(m)
 	envSvc := s.EnvironmentService()
 	envSvc.RegisterSystemEnvironments(m)
-	auditPages := auditpkg.PageService{DB: s.DB, ProjectAuth: iamSvc.Project}
-	httpx.RegisterAPI(m, s.routes, httpx.RouteSpec{Summary: "分页查询当前环境的审计事件", Method: "GET", Pattern: "/environments/{project}/audit/page", Permission: perm.PermAuditLogRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, auditPages.ProjectAudit)
 	auditSearch := auditpkg.SearchService{DB: s.DB, PlatformAuth: iamSvc.Actor, ProjectAuth: iamSvc.Project}
 	httpx.RegisterAPI(m, s.routes, httpx.RouteSpec{Summary: "检索平台审计日志", Method: "GET", Pattern: "/system/audit-logs", Permission: perm.PermSystemOpLogRead, Scope: httpx.ScopePlatform}, auditSearch.ListPlatformAuditLogs)
 	httpx.RegisterAPI(m, s.routes, httpx.RouteSpec{Summary: "检索环境审计日志", Method: "GET", Pattern: "/environments/{project}/audit-logs", Permission: perm.PermAuditLogRead, Scope: httpx.ScopeEnvironment, EnvParam: "project"}, auditSearch.ListEnvAuditLogs)

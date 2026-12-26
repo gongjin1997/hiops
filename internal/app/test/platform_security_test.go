@@ -337,7 +337,7 @@ func TestCanonicalRoutePrefixesAndLegacyAgentCompatibility(t *testing.T) {
 		"/api/v1/system/environments",
 		"/api/v1/system/integrations/status",
 		"/api/v1/environments/main/overview",
-		"/api/v1/environments/main/audit",
+		"/api/v1/environments/main/audit-logs",
 		"/api/v1/environments/main/members",
 		"/api/v1/environments/main/nodes",
 		"/api/v1/environments/main/configs",
@@ -357,8 +357,8 @@ func TestCanonicalRoutePrefixesAndLegacyAgentCompatibility(t *testing.T) {
 	}
 	for _, p := range canonicalAPIGets {
 		rec := identityRequest(t, h, http.MethodGet, p, nil, cookie, http.StatusOK, nil)
-		if rec.Header().Get("Cache-Control") != "no-store" {
-			t.Fatalf("GET %s: Cache-Control=%q want=no-store", p, rec.Header().Get("Cache-Control"))
+		if !strings.Contains(rec.Header().Get("Cache-Control"), "no-store") {
+			t.Fatalf("GET %s: Cache-Control=%q does not forbid storing", p, rec.Header().Get("Cache-Control"))
 		}
 	}
 

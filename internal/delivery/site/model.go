@@ -1,5 +1,5 @@
 // Package site implements environment-scoped Deployment Planning, Prechecks,
-// and the Live Inventory Ledger with drift detection (方案 6.14, P5-17).
+// and the Live Inventory Ledger (方案 6.14, P5-17).
 package site
 
 import (
@@ -151,11 +151,6 @@ type ConfirmInferredRequest struct {
 	TargetKey   string `json:"targetKey" label:"目标标识" required:"true"`
 }
 
-// DriftCheckRequest requests a drift check scoped to an optional product name.
-type DriftCheckRequest struct {
-	Product string `json:"product,omitempty" label:"产品名称" maxLength:"128"`
-}
-
 // AcknowledgeExternalEventsRequest marks all unacknowledged external change events on a tracked host as reviewed (B09).
 type AcknowledgeExternalEventsRequest struct {
 	TargetKey string `json:"targetKey" label:"目标主机" required:"true"`
@@ -241,25 +236,4 @@ type LiveInventoryEntry struct {
 	UpdatedAt            time.Time                `json:"updatedAt"`
 	ExternalChanges      int                      `json:"externalChanges"`
 	RecentExternalEvents []InventoryExternalEvent `json:"recentExternalEvents,omitempty"`
-}
-
-// DriftFinding reports one detected discrepancy between a node's actual files/processes and the ledger.
-type DriftFinding struct {
-	ServiceName    string `json:"serviceName"`
-	TargetKey      string `json:"targetKey"`
-	Kind           string `json:"kind"` // file_modified, file_missing, process_missing
-	PathOrProcess  string `json:"pathOrProcess"`
-	ExpectedDigest string `json:"expectedDigest,omitempty"`
-	ActualDigest   string `json:"actualDigest,omitempty"`
-	Message        string `json:"message"`
-}
-
-// DriftCheckReport summarizes drift check results across an environment's live ledger.
-type DriftCheckReport struct {
-	EnvID        string         `json:"envId"`
-	CheckedCount int            `json:"checkedCount"`
-	DriftedCount int            `json:"driftedCount"`
-	Drifted      bool           `json:"drifted"`
-	Findings     []DriftFinding `json:"findings"`
-	CheckedAt    time.Time      `json:"checkedAt"`
 }

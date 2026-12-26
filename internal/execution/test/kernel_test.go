@@ -273,7 +273,6 @@ func TestMigrationV146ThreeWayPostgres(t *testing.T) {
 
 // TestStepExecutorExtensibilityAndSSEStreamPostgres verifies:
 //   - Registering a new step type ("customProbe") needs ONLY 1 Register() call with zero edits elsewhere
-//   - GET /executions/step-types returns it
 //   - POST /executions with Idempotency-Key returns 202 and replays cleanly
 //   - GET /executions shows the kernel run in the unified view
 //   - GET /executions/{id}/events streams SSE and resumes strictly after Last-Event-ID
@@ -285,22 +284,6 @@ func TestStepExecutorExtensibilityAndSSEStreamPostgres(t *testing.T) {
 	probe := &customProbeExecutor{typ: "customProbe", hosts: true}
 	if err := execSvc.Registry.Register(probe); err != nil {
 		t.Fatalf("Register customProbe: %v", err)
-	}
-
-	// Step types API lists the newly registered executor without touching any other file.
-	var stepTypes struct {
-		Items []execution.ExecutorDescriptor `json:"items"`
-	}
-	th.api(http.MethodGet, "/api/v1/environments/"+th.envID+"/executions/step-types", nil, nil, http.StatusOK, &stepTypes)
-	foundCustom := false
-	for _, it := range stepTypes.Items {
-		if it.Type == "customProbe" && it.TargetsHosts {
-			foundCustom = true
-			break
-		}
-	}
-	if !foundCustom {
-		t.Fatalf("expected customProbe in step-types API, got %+v", stepTypes.Items)
 	}
 
 	// Create DAG run via HTTP with Idempotency-Key -> 202 Accepted.

@@ -83,15 +83,6 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
 		Method:     http.MethodGet,
-		Pattern:    "/environments/{project}/executions/step-types",
-		Permission: perm.PermOpsRecordRead,
-		Scope:      httpx.ScopeEnvironment,
-		EnvParam:   "project",
-		Summary:    "列出执行内核已注册的步骤执行器能力清单",
-	}, s.handleListStepTypes)
-
-	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
-		Method:     http.MethodGet,
 		Pattern:    "/environments/{project}/executions/{id}",
 		Permission: perm.PermOpsRecordRead,
 		Scope:      httpx.ScopeEnvironment,
@@ -178,17 +169,6 @@ func (s *Service) handleCreateRun(w http.ResponseWriter, r *http.Request) {
 		"serviceName": run.ServiceName,
 	})
 	httpx.WriteJSON(w, http.StatusAccepted, run)
-}
-
-func (s *Service) handleListStepTypes(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
-		return
-	}
-	items := s.Registry.List()
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{
-		"items": items,
-		"total": len(items),
-	})
 }
 
 func (s *Service) handleGetRun(w http.ResponseWriter, r *http.Request) {

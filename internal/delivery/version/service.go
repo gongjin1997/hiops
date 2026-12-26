@@ -89,7 +89,7 @@ func NewService(opts Options) *Service {
 }
 
 // staleImportingTTL applies only to reservations without a known owner.
-const staleImportingTTL = time.Hour
+const staleImportingTTL = 60 * time.Minute
 
 func cleanManifestRelPath(raw string) (string, string) {
 	trimmed := strings.TrimSpace(raw)

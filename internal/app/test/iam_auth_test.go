@@ -987,7 +987,7 @@ func TestAuthLDAPSSOWithLocalMockServer(t *testing.T) {
 	if relResp.StatusCode != 200 {
 		t.Fatalf("expected LDAP auto-provisioned user to read releases (200), got %d", relResp.StatusCode)
 	}
-	auditResp, err := userClient.Get(appSrv.URL + "/api/v1/environments/main/audit")
+	auditResp, err := userClient.Get(appSrv.URL + "/api/v1/environments/main/audit-logs")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2139,7 +2139,7 @@ func TestIAMRoutePermissionMatrix(t *testing.T) {
 		"/api/v1/environments/main/overview",
 		"/api/v1/environments/main/releases",
 		"/api/v1/environments/main/inventory",
-		"/api/v1/environments/main/audit",
+		"/api/v1/environments/main/audit-logs",
 	} {
 		identityRequest(t, h, "GET", envRoute, nil, pAdmin.cookie, http.StatusOK, nil)
 	}
@@ -2237,16 +2237,16 @@ func TestZ3SimplifiedLevelAuthzAndPortalMappingPostgres(t *testing.T) {
 	identityRequest(t, h, "GET", "/api/v1/me/permissions?environment=main", nil, operateCookie, 200, &opPerms)
 	identityRequest(t, h, "GET", "/api/v1/me/permissions?environment=main", nil, readCookie, 200, &rdPerms)
 
-	if !paPerms.IsPlatformAdmin || paPerms.Level != "manage" || len(paPerms.PlatformPermissions) != 12 || len(paPerms.EnvPermissions) != 60 || !slices.Contains(paPerms.EnvPermissions, perm.PermAuditLogRead) {
+	if !paPerms.IsPlatformAdmin || paPerms.Level != "manage" || len(paPerms.PlatformPermissions) != 10 || len(paPerms.EnvPermissions) != 54 || !slices.Contains(paPerms.EnvPermissions, perm.PermAuditLogRead) {
 		t.Fatalf("unexpected platform_admin /me/permissions: %+v", paPerms)
 	}
-	if mgrPerms.IsPlatformAdmin || mgrPerms.Level != "manage" || len(mgrPerms.PlatformPermissions) != 0 || len(mgrPerms.EnvPermissions) != 60 || !slices.Contains(mgrPerms.EnvPermissions, perm.PermAuditLogRead) {
+	if mgrPerms.IsPlatformAdmin || mgrPerms.Level != "manage" || len(mgrPerms.PlatformPermissions) != 0 || len(mgrPerms.EnvPermissions) != 54 || !slices.Contains(mgrPerms.EnvPermissions, perm.PermAuditLogRead) {
 		t.Fatalf("unexpected manage /me/permissions: %+v", mgrPerms)
 	}
 	var permCatalog iam.PermissionCatalog
 	identityRequest(t, h, "GET", "/api/v1/system/permissions", nil, pAdminCookie, 200, &permCatalog)
-	if len(permCatalog.Items) != 72 {
-		t.Fatalf("expected 72 permissions in /api/v1/system/permissions (12 platform + 60 env), got %d", len(permCatalog.Items))
+	if len(permCatalog.Items) != 64 {
+		t.Fatalf("expected 64 permissions in /api/v1/system/permissions (10 platform + 54 env), got %d", len(permCatalog.Items))
 	}
 	// P6-15 级别说明：每项带服务端判权用的最低级别，与 perm.LevelOf 一致，平台项都是 platform。
 	levelCount := map[string]int{}
@@ -2260,7 +2260,7 @@ func TestZ3SimplifiedLevelAuthzAndPortalMappingPostgres(t *testing.T) {
 		}
 		levelCount[item.Level]++
 	}
-	if levelCount["platform"] != 12 || levelCount["manage"] != 11 || levelCount["read"] != 16 || levelCount["operate"] != 33 {
+	if levelCount["platform"] != 10 || levelCount["manage"] != 10 || levelCount["read"] != 16 || levelCount["operate"] != 28 {
 		t.Fatalf("unexpected level counts in permission catalog: %v", levelCount)
 	}
 	identityRequest(t, h, "GET", "/api/v1/system/permissions", nil, manageCookie, 403, nil)
@@ -2297,13 +2297,13 @@ func TestIAMNavigationAndMenuManagementNoVisibility(t *testing.T) {
 		"username": "admin", "password": "menu-iam-password-01",
 	}, nil, 200, nil))
 
-	// 2. GET /api/v1/system/menus returns 56 canonical items (11 top-level + 45 second-level, including delivery.versions), no visibility field.
+	// 2. GET /api/v1/system/menus returns 55 canonical items (11 top-level + 44 second-level, including delivery.versions), no visibility field.
 	var menuResp struct {
 		Items []menu.SystemMenuSettingView `json:"items"`
 	}
 	identityRequest(t, h, "GET", "/api/v1/system/menus", nil, adminCookie, 200, &menuResp)
-	if len(menuResp.Items) != 56 {
-		t.Fatalf("expected 56 canonical menu items (11+45), got %d", len(menuResp.Items))
+	if len(menuResp.Items) != 55 {
+		t.Fatalf("expected 55 canonical menu items (11+44), got %d", len(menuResp.Items))
 	}
 	hasVersionsMenu := false
 	for _, it := range menuResp.Items {
@@ -3495,10 +3495,10 @@ func TestZ7G07RetiredRoutesPermissionsMenusAndOpenAPI(t *testing.T) {
 		}
 	}
 
-	// 3. Retired permissions removed from catalog (72 total = 12 platform + 60 environment).
+	// 3. Retired permissions removed from catalog (64 total = 10 platform + 54 environment).
 	allPerms := perm.AllPermissions()
-	if len(allPerms) != 72 {
-		t.Errorf("Z7: expected 72 permissions after removing the retired ones, got %d", len(allPerms))
+	if len(allPerms) != 64 {
+		t.Errorf("Z7: expected 64 permissions after removing the retired ones, got %d", len(allPerms))
 	}
 	for _, retiredPerm := range []string{
 		"approval.request:create",
@@ -3512,7 +3512,7 @@ func TestZ7G07RetiredRoutesPermissionsMenusAndOpenAPI(t *testing.T) {
 		}
 	}
 
-	// 4. Navigation catalog matches DESIGN.md「导航」 (11 top-level + 45 second-level = 56 items).
+	// 4. Navigation catalog matches DESIGN.md「导航」 (11 top-level + 44 second-level = 55 items).
 	defs := iammenu.CanonicalNavigationDefs()
 	topCount, childCount := 0, 0
 	for _, d := range defs {
@@ -3525,8 +3525,8 @@ func TestZ7G07RetiredRoutesPermissionsMenusAndOpenAPI(t *testing.T) {
 			childCount++
 		}
 	}
-	if topCount != 11 || childCount != 45 {
-		t.Errorf("Z7: expected 11 top-level + 45 second-level menus, got %d + %d", topCount, childCount)
+	if topCount != 11 || childCount != 44 {
+		t.Errorf("Z7: expected 11 top-level + 44 second-level menus, got %d + %d", topCount, childCount)
 	}
 }
 

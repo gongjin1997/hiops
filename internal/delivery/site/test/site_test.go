@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
-	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -188,15 +187,14 @@ func TestSitePlanningValidationAutoHostParamsAndCertificatesPostgres(t *testing.
 	}
 }
 
-// TestPrecheckGateWaiverAndLiveInventoryDriftDetectionPostgres exercises P5-17 with 3 real
+// TestPrecheckGateWaiverAndLiveInventoryPostgres exercises P5-17 with 3 real
 // hiops-agent OS subprocesses:
 //   - Failing precheck blocks deployment gate
 //   - Waiving failed precheck item with rationale satisfies gate + audits
 //   - Real online 3-agent + approved scripts + live PG DB precheck passes natively
 //   - Live inventory running specs read from ledger
-//   - Manual file modification on host detected immediately by drift check
 //   - Historical inferred inventory bootstrap + human confirmation
-func TestPrecheckGateWaiverAndLiveInventoryDriftDetectionPostgres(t *testing.T) {
+func TestPrecheckGateWaiverAndLiveInventoryPostgres(t *testing.T) {
 	ctx := context.Background()
 	h := sampleproduct.NewClusterHarness(t, 3)
 	h.AllowLocalOutbound()
@@ -296,7 +294,7 @@ func TestPrecheckGateWaiverAndLiveInventoryDriftDetectionPostgres(t *testing.T) 
 		t.Fatalf("expected real 3-agent + live DB + approved scripts precheck to pass cleanly, got %+v", passedRun)
 	}
 
-	// Live inventory ledger + running specs + drift detection on a real node file!
+	// Live inventory ledger + running specs
 	cfgFile := filepath.Join(h.Agents[0].RootDir, "cfg-core.conf")
 	origContent := []byte("CFG_CORE_VERSION=1.0.0\n")
 	if err := os.WriteFile(cfgFile, origContent, 0o600); err != nil {
@@ -330,15 +328,6 @@ func TestPrecheckGateWaiverAndLiveInventoryDriftDetectionPostgres(t *testing.T) 
 	h.API(http.MethodGet, "/api/v1/environments/"+h.EnvID+"/site/inventory/running-specs?product="+sampleproduct.ProductCode, nil, http.StatusOK, &specs)
 	if len(specs.Items) != 1 || specs.Items[0]["serviceName"] != "cfg-core" || specs.Items[0]["runningVersion"] != "1.0.0" {
 		t.Fatalf("unexpected running specs from ledger: %+v", specs)
-	}
-
-	// B25: Host drift check is disabled until Agent-side managed-file hashing (Y07) is implemented;
-	// endpoint MUST return HTTP 409 "漂移检查尚未启用" instead of a misleading 0-drift report.
-	driftResp := h.DoRaw(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/inventory/drift-check", map[string]any{"product": sampleproduct.ProductCode}, nil)
-	driftBody, _ := io.ReadAll(driftResp.Body)
-	_ = driftResp.Body.Close()
-	if driftResp.StatusCode != http.StatusConflict || !strings.Contains(string(driftBody), "漂移检查尚未启用") {
-		t.Fatalf("B25: expected 409 '漂移检查尚未启用' on host drift-check, got %d: %s", driftResp.StatusCode, string(driftBody))
 	}
 
 	// Bootstrap inferred ledger from historical succeeded delivery_service_logs + confirm!
