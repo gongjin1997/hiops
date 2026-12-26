@@ -11,7 +11,6 @@ import (
 )
 
 const (
-	MaskedStorageKey      = "********"
 	ProtectedGlobalPrefix = httpx.LegacySecretPrefix
 )
 

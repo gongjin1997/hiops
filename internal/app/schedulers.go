@@ -125,13 +125,7 @@ func (s *Server) RunSchedulers(ctx context.Context) {
 // SchedulerRunner builds a unified scheduler runner with every platform and
 // per-environment background task kind registered.
 func (s *Server) SchedulerRunner() *scheduler.Runner {
-	return s.SchedulerRunnerWithOwner("")
-}
-
-// SchedulerRunnerWithOwner builds a unified scheduler runner with an explicit
-// lease owner identifier (useful for multi-worker integration tests).
-func (s *Server) SchedulerRunnerWithOwner(owner string) *scheduler.Runner {
-	r := scheduler.NewRunner(s.DB, owner)
+	r := scheduler.NewRunner(s.DB)
 	dir := newEnvDirectoryCache(s, time.Second)
 	openEnvDB := func(ctx context.Context, envID string) (*sql.DB, error) {
 		target, err := s.targetEnvironment(ctx, envID)

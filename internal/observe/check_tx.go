@@ -12,8 +12,6 @@ import (
 	"hiops/internal/audit"
 	"hiops/internal/httpx"
 	"hiops/internal/store"
-
-	"github.com/lib/pq"
 )
 
 // LockNotificationCheck serializes subscription changes with check finalization
@@ -23,75 +21,28 @@ func LockNotificationCheck(ctx context.Context, tx *sql.Tx, project, id string) 
 	return tx.QueryRowContext(ctx, `SELECT true FROM observe_checks WHERE project_id=$1 AND id=$2 FOR UPDATE`, project, id).Scan(&found)
 }
 
-// UpsertServiceChecksTx replaces the service-scoped check definitions for one service catalog item.
-func UpsertServiceChecksTx(ctx context.Context, tx *sql.Tx, project, actor, serviceID string, defs []CheckDefinition) ([]CheckDefinition, error) {
-	normalized := make([]CheckDefinition, 0, len(defs))
-	keepIDs := make([]string, 0, len(defs))
+// insertServiceChecks stores the first checks of a service.
+func insertServiceChecks(ctx context.Context, tx *sql.Tx, actor string, defs []CheckDefinition) error {
 	for _, def := range defs {
-		def.ProjectID = project
-		def.ScopeType = ScopeService
-		def.ScopeID = serviceID
 		if err := NormalizeAndValidateCheck(&def, true); err != nil {
-			return nil, err
+			return err
 		}
-		if def.ID == "" {
-			def.ID = "chk_" + store.UID()[:16]
-		}
-		normalized = append(normalized, def)
-		keepIDs = append(keepIDs, def.ID)
-	}
-	if len(keepIDs) == 0 {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM observe_checks WHERE project_id=$1 AND scope_type=$2 AND scope_id=$3`, project, ScopeService, serviceID); err != nil {
-			return nil, err
-		}
-		return []CheckDefinition{}, nil
-	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM observe_checks WHERE project_id=$1 AND scope_type=$2 AND scope_id=$3 AND NOT (id = ANY($4))`,
-		project, ScopeService, serviceID, pq.Array(keepIDs)); err != nil {
-		return nil, err
-	}
-	saved := make([]CheckDefinition, 0, len(normalized))
-	for _, def := range normalized {
 		cfgRaw, err := marshalCheckConfig(def.Config)
 		if err != nil {
-			return nil, err
+			return err
 		}
-		err = tx.QueryRowContext(ctx, `INSERT INTO observe_checks(
+		if _, err = tx.ExecContext(ctx, `INSERT INTO observe_checks(
  id,project_id,scope_type,scope_id,stage,name,check_type,executor,status,config,
  startup_delay_seconds,attempts,interval_seconds,timeout_seconds,pass_threshold_percent,
  period_seconds,alert_after_failures,created_by,updated_by)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$18)
- ON CONFLICT(id) DO UPDATE SET
-  scope_type=EXCLUDED.scope_type,
-  scope_id=EXCLUDED.scope_id,
-  stage=EXCLUDED.stage,
-  name=EXCLUDED.name,
-  check_type=EXCLUDED.check_type,
-  executor=EXCLUDED.executor,
-  status=EXCLUDED.status,
-  config=EXCLUDED.config,
-  startup_delay_seconds=EXCLUDED.startup_delay_seconds,
-  attempts=EXCLUDED.attempts,
-  interval_seconds=EXCLUDED.interval_seconds,
-  timeout_seconds=EXCLUDED.timeout_seconds,
-  pass_threshold_percent=EXCLUDED.pass_threshold_percent,
-  period_seconds=EXCLUDED.period_seconds,
-  alert_after_failures=EXCLUDED.alert_after_failures,
-  updated_by=EXCLUDED.updated_by,
-  updated_at=now()
- WHERE observe_checks.project_id=$2
- RETURNING consecutive_failures,last_verdict,last_run_at,created_by,created_at,updated_at`,
-			def.ID, project, def.ScopeType, def.ScopeID, def.Stage, def.Name, def.CheckType, def.Executor, def.Status, cfgRaw,
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$18)`,
+			"chk_"+store.UID()[:16], def.ProjectID, def.ScopeType, def.ScopeID, def.Stage, def.Name, def.CheckType, def.Executor, def.Status, cfgRaw,
 			def.StartupDelaySeconds, def.Attempts, def.IntervalSeconds, def.TimeoutSeconds, def.PassThresholdPercent,
-			def.PeriodSeconds, def.AlertAfterFailures, actor).Scan(
-			&def.ConsecutiveFailures, &def.LastVerdict, &def.LastRunAt, &def.CreatedBy, &def.CreatedAt, &def.UpdatedAt)
-		if err != nil {
-			return nil, err
+			def.PeriodSeconds, def.AlertAfterFailures, actor); err != nil {
+			return err
 		}
-		def.UpdatedBy = actor
-		saved = append(saved, def)
 	}
-	return saved, nil
+	return nil
 }
 
 // CreateRunningCheckRunTx creates an in-progress observe_check_runs row.
@@ -314,20 +265,20 @@ RETURNING consecutive_failures`,
 // on legacy_deploy_service_list into observe_checks rows idempotently (方案 5.1).
 // External probe rows become platform HTTP checks with empty URL and status='pending_config';
 // SCRIPT rows become node script checks referencing test_script_id.
-func MigrateLegacyServiceChecksTx(ctx context.Context, tx *sql.Tx, project, actor string) (int, error) {
+func MigrateLegacyServiceChecksTx(ctx context.Context, tx *sql.Tx, project, actor string) error {
 	var hasCatalog, hasChecks bool
 	if err := tx.QueryRowContext(ctx, `SELECT to_regclass('delivery_services') IS NOT NULL, to_regclass('observe_checks') IS NOT NULL`).Scan(&hasCatalog, &hasChecks); err != nil {
-		return 0, err
+		return err
 	}
 	if !hasCatalog || !hasChecks {
-		return 0, nil
+		return nil
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT id, service_name, coalesce(test_type,''), coalesce(test_script_id,''),
  coalesce(start_delay,0), coalesce(start_interval,5), coalesce(start_timeout,10),
  coalesce(test_delay,0), coalesce(test_interval,5), coalesce(test_maxtime,1)
  FROM delivery_services WHERE coalesce(test_type,'') <> '' ORDER BY id ASC`)
 	if err != nil {
-		return 0, err
+		return err
 	}
 	type legacyRow struct {
 		id, name, testType, scriptID     string
@@ -339,13 +290,13 @@ func MigrateLegacyServiceChecksTx(ctx context.Context, tx *sql.Tx, project, acto
 		var r legacyRow
 		if err = rows.Scan(&r.id, &r.name, &r.testType, &r.scriptID, &r.startDelay, &r.startInt, &r.startTO, &r.testDelay, &r.testInt, &r.testAttempts); err != nil {
 			rows.Close()
-			return 0, err
+			return err
 		}
 		pending = append(pending, r)
 	}
 	if err = rows.Err(); err != nil {
 		rows.Close()
-		return 0, err
+		return err
 	}
 	rows.Close()
 
@@ -359,12 +310,11 @@ func MigrateLegacyServiceChecksTx(ctx context.Context, tx *sql.Tx, project, acto
 		return v
 	}
 
-	created := 0
 	for _, r := range pending {
 		var exists bool
 		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM observe_checks WHERE project_id=$1 AND scope_type=$2 AND scope_id=$3)`,
 			project, ScopeService, r.id).Scan(&exists); err != nil {
-			return created, err
+			return err
 		}
 		if exists {
 			continue
@@ -426,13 +376,9 @@ func MigrateLegacyServiceChecksTx(ctx context.Context, tx *sql.Tx, project, acto
 				PassThresholdPercent: 100,
 			})
 		}
-		if len(defs) > 0 {
-			saved, err := UpsertServiceChecksTx(ctx, tx, project, actor, r.id, defs)
-			if err != nil {
-				return created, err
-			}
-			created += len(saved)
+		if err := insertServiceChecks(ctx, tx, actor, defs); err != nil {
+			return err
 		}
 	}
-	return created, nil
+	return nil
 }

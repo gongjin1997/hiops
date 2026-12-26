@@ -119,7 +119,7 @@ func TestSampleProductFixtureAndManifestIntegrity(t *testing.T) {
 func TestConcurrentChecksReleaseAndHeartbeatsPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 3)
 	h.AllowLocalOutbound()
-	defer h.StartScheduler("concurrency-worker")()
+	defer h.StartScheduler()()
 
 	healthSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)

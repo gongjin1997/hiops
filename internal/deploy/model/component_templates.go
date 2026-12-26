@@ -79,19 +79,19 @@ func normalizeComponentTemplateForRead(doc contract.Document) contract.Document 
 // MigrateComponentTemplatesTx upgrades legacy native component templates to
 // the converged "通用" type (JSON/YAML) and marks retired external types/TF
 // templates as "已停用" (viewable and deletable, but not editable or usable).
-func MigrateComponentTemplatesTx(ctx context.Context, tx *sql.Tx) (int, error) {
+func MigrateComponentTemplatesTx(ctx context.Context, tx *sql.Tx) error {
 	const table = "deploy_templates"
 	var exists bool
 	if err := tx.QueryRowContext(ctx, `SELECT to_regclass($1) IS NOT NULL`, table).Scan(&exists); err != nil {
-		return 0, err
+		return err
 	}
 	if !exists {
-		return 0, nil
+		return nil
 	}
 	rows, err := tx.QueryContext(ctx,
 		`SELECT id, payload FROM `+table+` WHERE family=$1 ORDER BY seq ASC`, componentTemplateFamily)
 	if err != nil {
-		return 0, err
+		return err
 	}
 	type entry struct {
 		id  string
@@ -103,22 +103,21 @@ func MigrateComponentTemplatesTx(ctx context.Context, tx *sql.Tx) (int, error) {
 		var raw []byte
 		if err := rows.Scan(&id, &raw); err != nil {
 			rows.Close()
-			return 0, err
+			return err
 		}
 		var d contract.Document
 		if err := json.Unmarshal(raw, &d); err != nil {
 			rows.Close()
-			return 0, err
+			return err
 		}
 		list = append(list, entry{id: id, doc: d})
 	}
 	if err := rows.Err(); err != nil {
 		rows.Close()
-		return 0, err
+		return err
 	}
 	rows.Close()
 
-	migrated := 0
 	for _, item := range list {
 		cur := item.doc
 		next := normalizeComponentTemplateForRead(cur)
@@ -131,12 +130,11 @@ func MigrateComponentTemplatesTx(ctx context.Context, tx *sql.Tx) (int, error) {
 		}
 		raw, err := json.Marshal(next)
 		if err != nil {
-			return migrated, err
+			return err
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE `+table+` SET payload=$3 WHERE family=$1 AND id=$2`, componentTemplateFamily, item.id, raw); err != nil {
-			return migrated, err
+			return err
 		}
-		migrated++
 	}
-	return migrated, nil
+	return nil
 }

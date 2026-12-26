@@ -100,7 +100,7 @@ begin_step "layout check"
 go run ./tools/layoutcheck
 end_step "layout check"
 
-# 没有程序用到的函数和包（开发指南「不留没用的东西」）
+# 没有程序用到的函数、包、常量，和永远只传一个值的参数（开发指南「不留没用的东西」）
 begin_step "unused code check"
 go run ./tools/unusedcode
 end_step "unused code check"

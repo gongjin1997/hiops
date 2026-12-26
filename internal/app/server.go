@@ -231,10 +231,10 @@ func New(ctx context.Context, db *sql.DB, options Options) (*Server, error) {
 			return nil, fmt.Errorf("准备已有环境存储失败：%w", err)
 		}
 		if err = store.WithEnvironmentScope(ctx, tx, instNS, func() error {
-			if _, err := observe.MigrateLegacyServiceChecksTx(ctx, tx, installed, "system"); err != nil {
+			if err := observe.MigrateLegacyServiceChecksTx(ctx, tx, installed, "system"); err != nil {
 				return fmt.Errorf("迁移旧服务检查失败：%w", err)
 			}
-			if _, err := model.MigrateComponentTemplatesTx(ctx, tx); err != nil {
+			if err := model.MigrateComponentTemplatesTx(ctx, tx); err != nil {
 				return fmt.Errorf("迁移组件模板失败：%w", err)
 			}
 			return nil
@@ -866,10 +866,10 @@ func MigrateSchema(ctx context.Context, db *sql.DB, installedEnv string) error {
 			return fmt.Errorf("准备已有环境存储失败：%w", err)
 		}
 		if err = store.WithEnvironmentScope(ctx, tx, instNS, func() error {
-			if _, err := observe.MigrateLegacyServiceChecksTx(ctx, tx, installedEnv, "system"); err != nil {
+			if err := observe.MigrateLegacyServiceChecksTx(ctx, tx, installedEnv, "system"); err != nil {
 				return fmt.Errorf("迁移旧服务检查失败：%w", err)
 			}
-			if _, err := model.MigrateComponentTemplatesTx(ctx, tx); err != nil {
+			if err := model.MigrateComponentTemplatesTx(ctx, tx); err != nil {
 				return fmt.Errorf("迁移组件模板失败：%w", err)
 			}
 			return nil

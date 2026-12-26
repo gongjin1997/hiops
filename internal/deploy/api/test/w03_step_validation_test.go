@@ -523,7 +523,7 @@ func TestW03AllLegacyTypesAmbiguousReadOnlyAndSampleProductPostgres(t *testing.T
 	}
 
 	// Start scheduler and execute the adapted template across real PG16 + 2 real hiops-agents.
-	stopSched := h.StartScheduler("w03-sample-sched")
+	stopSched := h.StartScheduler()
 	defer stopSched()
 
 	var stack deployapi.StackRecord
@@ -768,7 +768,7 @@ WHERE project_id=$1 AND synced_digests @> jsonb_build_array($2::text, $3::text)`
 		"parameters": stepMap{},
 	}, "parameters.TARGET_HOSTS", "steps[0].hosts")
 
-	stopSched := h.StartScheduler("w03-formal-sample-sched")
+	stopSched := h.StartScheduler()
 	defer stopSched()
 
 	waitStack := func(stackID string) deployapi.StackRecord {

@@ -321,7 +321,7 @@ func b1DrainAdvance(t *testing.T, h *sampleproduct.ClusterHarness, runID string)
 //     attributed per memberId/targetId/hostName with closed-set diagnostics and zero stdout/stderr/secret leakage.
 func TestSP608DB1ModernWholeStackCommandDualRealAgentsPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 2)
-	stopSched := h.StartScheduler("b1-real-sched")
+	stopSched := h.StartScheduler()
 	defer stopSched()
 
 	hosts := h.AgentNames()

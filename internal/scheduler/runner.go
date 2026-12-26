@@ -48,19 +48,16 @@ type Runner struct {
 // querying every PollInterval, and wake as soon as work is queued.
 func (r *Runner) EnableNotify(dsn string) { r.notifyDSN = dsn }
 
-// NewRunner creates a unified scheduler runner bound to db and worker owner ID.
-func NewRunner(db *sql.DB, owner string) *Runner {
-	if owner == "" {
-		owner = defaultOwnerID()
-	}
+// NewRunner creates a unified scheduler runner bound to db. It leases tasks under a name of its own.
+func NewRunner(db *sql.DB) *Runner {
 	return &Runner{
 		db:    db,
-		owner: owner,
+		owner: newOwnerID(),
 		regs:  make(map[string]Registration),
 	}
 }
 
-func defaultOwnerID() string {
+func newOwnerID() string {
 	host, _ := os.Hostname()
 	if host == "" {
 		host = "node"

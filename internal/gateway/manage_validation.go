@@ -427,28 +427,26 @@ func decodeUpstreamUpdateInput(w http.ResponseWriter, r *http.Request) (Upstream
 	return in, fe, skip, true
 }
 
-func validateUpstreamBaseURLField(ctx context.Context, raw string, fe *httpx.FieldErrors) *url.URL {
+func validateUpstreamBaseURLField(ctx context.Context, raw string, fe *httpx.FieldErrors) {
 	if len(raw) > maxUpstreamBaseURLLen {
 		fe.Add("baseUrl", "基础地址长度不能超过 512 个字符")
-		return nil
+		return
 	}
 	if strings.ContainsAny(raw, " \t\r\n") {
 		fe.Add("baseUrl", "环境级上游服务仅支持固定 HTTPS 地址，且不能包含凭据、查询参数、片段或相对路径")
-		return nil
+		return
 	}
 	u, err := url.Parse(raw)
 	if err != nil || !validEnvUpstreamURL(u) || u.ForceQuery || u.RawQuery != "" || u.RawPath != "" || strings.Contains(raw, "#") || strings.Contains(u.Path, "..") {
 		fe.Add("baseUrl", "环境级上游服务仅支持固定 HTTPS 地址，且不能包含凭据、查询参数、片段或相对路径")
-		return nil
+		return
 	}
 	if err := outbound.CheckPurposeURLForSave(ctx, outbound.Purpose{
 		Name:            "gateway-upstream",
 		PlatformPurpose: "gateway_upstream",
 	}, raw); err != nil {
 		fe.Add("baseUrl", "基础地址未通过出站安全策略校验，请确认地址符合固定 HTTPS 出站限制")
-		return nil
 	}
-	return u
 }
 
 func validateUpstreamInputFields(ctx context.Context, fe *httpx.FieldErrors, in UpstreamInput, skip map[string]bool) UpstreamInput {

@@ -139,7 +139,7 @@ WHERE pi.project_id=$1 AND pi.execution_status='succeeded'
 func TestB07AsyncStart202AndDeliverySyncSchedulerPostgres(t *testing.T) {
 	ctx := context.Background()
 	h := sampleproduct.NewClusterHarness(t, 0)
-	h.StartScheduler("b07-worker")
+	h.StartScheduler()
 
 	jdbcURL, pgUser, pgPass, _ := h.PGTargetSchema()
 	sqlBody := "SELECT pg_sleep(30);\n"

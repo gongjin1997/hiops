@@ -290,20 +290,20 @@ func (s *Service) ServeEventsSSE(w http.ResponseWriter, r *http.Request, project
 		}
 	}
 
-	sendBatch := func() (int, error) {
+	sendBatch := func() error {
 		events, lerr := s.ListEventsAfter(r.Context(), project, runID, lastSeq, 200)
 		if lerr != nil {
-			return 0, lerr
+			return lerr
 		}
 		for _, ev := range events {
 			if err := sse.SendEvent(strconv.FormatInt(ev.Seq, 10), ev.EventType, ev); err != nil {
-				return 0, err
+				return err
 			}
 			lastSeq = ev.Seq
 		}
-		return len(events), nil
+		return nil
 	}
-	if _, err := sendBatch(); err != nil {
+	if err := sendBatch(); err != nil {
 		return
 	}
 	if IsTerminalStatus(run.Status) || r.URL.Query().Get("follow") == "false" {
@@ -325,7 +325,7 @@ func (s *Service) ServeEventsSSE(w http.ResponseWriter, r *http.Request, project
 				return
 			}
 		case <-pollTicker.C:
-			if _, err := sendBatch(); err != nil {
+			if err := sendBatch(); err != nil {
 				return
 			}
 			cur, gerr := s.GetRun(r.Context(), project, runID)
@@ -333,7 +333,7 @@ func (s *Service) ServeEventsSSE(w http.ResponseWriter, r *http.Request, project
 				return
 			}
 			if IsTerminalStatus(cur.Status) {
-				_, _ = sendBatch()
+				_ = sendBatch()
 				_ = sse.SendEvent(strconv.FormatInt(lastSeq, 10), "stream.end", map[string]any{"runId": runID, "status": cur.Status})
 				return
 			}

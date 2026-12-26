@@ -317,7 +317,7 @@ func p608PFReportAgentResult(t *testing.T, h *sampleproduct.ClusterHarness, host
 //   - valid literals and expanded vars are physically received identically by both real nodes.
 func TestP608PostFixF1ScriptTemplateVarsAndRulesPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 2)
-	stopSched := h.StartScheduler("p608-pf-f1-sched")
+	stopSched := h.StartScheduler()
 	defer stopSched()
 
 	hosts := h.AgentNames()
