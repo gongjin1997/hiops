@@ -502,7 +502,15 @@ func (s *Service) AdvanceRun(ctx context.Context, runID string) (bool, error) {
 	}
 
 	now := time.Now().UTC()
-	if run.Status == StatusPending {
+	overallExpired := run.expired(now)
+	var phase1TerminalTargets []string
+	if overallExpired {
+		phase1TerminalTargets, err = expireQueueTx(ctx, tx, &run, now)
+		if err != nil {
+			return false, err
+		}
+		stateChanged = len(phase1TerminalTargets) > 0
+	} else if run.Status == StatusPending {
 		if _, err := tx.ExecContext(ctx, `UPDATE exec_runs SET status=$2, started_at=COALESCE(started_at, $3), updated_at=$3 WHERE id=$1`, runID, StatusRunning, now); err != nil {
 			return false, err
 		}
@@ -517,13 +525,14 @@ func (s *Service) AdvanceRun(ctx context.Context, runID string) (bool, error) {
 		stepByKey[run.Steps[i].StepKey] = &run.Steps[i]
 	}
 
-	// Overall run deadline check: transition running targets to unconfirmed (never auto-cancel siblings silently).
-	overallExpired := run.Deadline != nil && !now.Before(*run.Deadline)
-	var phase1TerminalTargets []string
-
 	for i := range run.Steps {
 		st := &run.Steps[i]
 		if IsTerminalStatus(st.Status) || st.Status == StatusManualIntervention {
+			continue
+		}
+		// A delayed step that never dispatched needs no executor to
+		// finish closing its expired queue.
+		if overallExpired && !st.hasInFlightTarget() {
 			continue
 		}
 		// Check DAG dependencies.
@@ -683,6 +692,9 @@ func (s *Service) AdvanceRun(ctx context.Context, runID string) (bool, error) {
 				}
 
 			case StatusPending, StatusFailed:
+				if overallExpired {
+					continue
+				}
 				if tgt.Status == StatusPending {
 					if toleranceExceeded && st.Policy.EffectiveCancelOthers() {
 						continue
@@ -1299,7 +1311,10 @@ func (s *Service) recomputeStepAndRunStatusTx(ctx context.Context, tx *sql.Tx, r
 				failPct = (nFailExhausted * 100) / total
 			}
 			withinTolerance := nFailExhausted > 0 && st.Policy.FailureTolerancePercent > 0 && failPct <= st.Policy.FailureTolerancePercent
-			if withinTolerance || (nFailExhausted > 0 && st.Policy.EffectiveOnFailure() == OnFailureContinue) {
+			// The tolerance applies to failures, not to work left
+			// undispatched by the overall deadline.
+			mayContinue := withinTolerance || (nFailExhausted > 0 && st.Policy.EffectiveOnFailure() == OnFailureContinue)
+			if mayContinue && !(nCancel > 0 && run.expired(now)) {
 				derived = StatusSucceededWithWarnings
 			} else if nFailExhausted > 0 {
 				derived = StatusFailed
@@ -1374,6 +1389,12 @@ func (s *Service) recomputeStepAndRunStatusTx(ctx context.Context, tx *sql.Tx, r
 	}
 
 	if rPending > 0 || rRunning > 0 {
+		// A delay or retry interval must not postpone the deadline check.
+		if run.expired(now) {
+			considerDue(now)
+		} else if run.Deadline != nil {
+			considerDue(*run.Deadline)
+		}
 		dueVal := now
 		if nextDue != nil {
 			dueVal = *nextDue
@@ -1398,6 +1419,8 @@ func (s *Service) recomputeStepAndRunStatusTx(ctx context.Context, tx *sql.Tx, r
 	switch {
 	case rFail > 0:
 		finalRunStatus = StatusFailed
+	case rCancel > 0 && run.expired(now):
+		finalRunStatus = StatusCancelled
 	case rWarn > 0:
 		finalRunStatus = StatusSucceededWithWarnings
 	case rCancel > 0:
