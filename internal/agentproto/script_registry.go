@@ -40,7 +40,7 @@ var (
 	sha256HexPattern       = regexp.MustCompile(`^[0-9a-f]{64}$`)
 )
 
-// SignedScriptEntry describes one platform-approved script cached on a Go Agent node.
+// SignedScriptEntry describes one platform-approved script cached on a hiops-agent node.
 type SignedScriptEntry struct {
 	ScriptID    string            `json:"scriptId"`
 	ScriptName  string            `json:"scriptName"`
@@ -54,7 +54,7 @@ type SignedScriptEntry struct {
 	Outputs     []string          `json:"outputs,omitempty"`
 }
 
-// SignedScriptRegistry is the signed bundle of approved scripts distributed to a Go Agent.
+// SignedScriptRegistry is the signed bundle of approved scripts distributed to a hiops-agent.
 type SignedScriptRegistry struct {
 	Version        string              `json:"version"`
 	NodeID         string              `json:"nodeId"`
@@ -68,7 +68,7 @@ type SignedScriptRegistry struct {
 	Signature      string              `json:"signature"`
 }
 
-// ScriptRegistryAck is sent by a Go Agent after verifying and persisting the signed cache.
+// ScriptRegistryAck is sent by a hiops-agent after verifying and persisting the signed cache.
 type ScriptRegistryAck struct {
 	Revision   int64    `json:"revision"`
 	KeyVersion int      `json:"keyVersion,omitempty"`

@@ -420,18 +420,18 @@ FROM node_agents WHERE project_id=$1`, envID)
 		svcLabel := strings.Join(svcs, ",")
 		nr, ok := nodesByName[host]
 		if !ok {
-			addItem("node_online", host, svcLabel, "节点在线与执行通道检查", PrecheckFailed, fmt.Sprintf("规划主机 %s 未在当前环境接入 Go Agent，无可用执行通道", host), nil)
+			addItem("node_online", host, svcLabel, "主机接入与在线检查", PrecheckFailed, fmt.Sprintf("规划主机 %s 没有在当前环境接入 hiops-agent", host), nil)
 			continue
 		}
 		if nr.disabledAt.Valid || nr.retiredAt.Valid {
-			addItem("node_online", host, svcLabel, "节点在线与执行通道检查", PrecheckFailed, fmt.Sprintf("主机 %s 节点已停用或退服", host), nil)
+			addItem("node_online", host, svcLabel, "主机接入与在线检查", PrecheckFailed, fmt.Sprintf("主机 %s 节点已停用或退服", host), nil)
 			continue
 		}
 		if !nr.seenAt.Valid || now.Sub(nr.seenAt.Time) > agentproto.OnlineWindow {
-			addItem("node_online", host, svcLabel, "节点在线与执行通道检查", PrecheckFailed, fmt.Sprintf("主机 %s 节点当前离线或心跳超时", host), nil)
+			addItem("node_online", host, svcLabel, "主机接入与在线检查", PrecheckFailed, fmt.Sprintf("主机 %s 节点当前离线或心跳超时", host), nil)
 		} else {
-			addItem("node_online", host, svcLabel, "节点在线与执行通道检查", PrecheckPassed,
-				fmt.Sprintf("节点在线且 Go Agent 执行通道已就绪（地址 %s，目标环境 %s）", nr.address, nr.env),
+			addItem("node_online", host, svcLabel, "主机接入与在线检查", PrecheckPassed,
+				fmt.Sprintf("hiops-agent 在线（地址 %s，目标环境 %s）", nr.address, nr.env),
 				map[string]any{"nodeId": nr.id, "targetEnvironment": nr.env, "address": nr.address, "channel": "agent"})
 		}
 	}

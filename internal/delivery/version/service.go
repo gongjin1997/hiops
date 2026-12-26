@@ -1356,7 +1356,7 @@ func CompareVersions(from, to ProductVersion) VersionDiff {
 
 // RegisterArtifactsIntoEnv registers transferred package/release artifacts from versionID into
 // envID's unified software_artifacts table (storage_kind='local') so POST /environments/{env}/releases
-// can deploy them directly to real Go Agents with O(1) RAM streaming (问题 28c / P5-16).
+// can deploy them directly to real hiops-agent nodes with O(1) RAM streaming (问题 28c / P5-16).
 func (s *Service) RegisterArtifactsIntoEnv(ctx context.Context, envID, versionID, actorID, actorName, actorType string) ([]map[string]any, error) {
 	actor := registrationActor{actorID, actorName, actorType}
 	target, err := s.registrationTarget(ctx, envID, actor, RegisterVersionScriptsRequest{})

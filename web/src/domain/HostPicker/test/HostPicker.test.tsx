@@ -86,7 +86,7 @@ it('按业务节点筛选，换筛选后之前选的还在', async () => {
   await waitFor(() => expect(value()).toEqual(['1', '2']))
 })
 
-it('只能选有 Go Agent 的；粘贴的列表里没找到或不能选的逐个列出', async () => {
+it('只能选有 hiops-agent 的；粘贴的列表里没找到或不能选的逐个列出', async () => {
   const value = await mount({ requireAgent: true, valueKey: 'hostName' })
   const drawer = await open()
   expect(box(drawer, '5').disabled).toBe(true)

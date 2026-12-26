@@ -164,7 +164,7 @@ type p608SharedSnapshot struct {
 }
 
 // TestP608RealAgentDeployStackOpsAndSendAPIE2EPostgres verifies all three P6-08 backend gaps
-// end-to-end against isolated PostgreSQL 16 (3 DSNs), 2 real Go Agents (signed script auto-sync,
+// end-to-end against isolated PostgreSQL 16 (3 DSNs), 2 real hiops-agent nodes (signed script auto-sync,
 // physical disk write + SHA-256 readback, real script & stack-ops command/check execution),
 // and an isolated local HTTPS sendAPI receiver under strict loopback-only outbound allowlist.
 func TestP608RealAgentDeployStackOpsAndSendAPIE2EPostgres(t *testing.T) {
@@ -412,7 +412,7 @@ func TestP608RealAgentDeployStackOpsAndSendAPIE2EPostgres(t *testing.T) {
 		t.Fatalf("decode api-call-rule failed: err=%v hasCredentials=%v", err, createdRule.HasCredentials)
 	}
 
-	// Start isolated local TCP listener and HTTP health server for real Go Agent stack-ops status checks.
+	// Start isolated local TCP listener and HTTP health server for real hiops-agent stack-ops status checks.
 	tcpListener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -439,7 +439,7 @@ func TestP608RealAgentDeployStackOpsAndSendAPIE2EPostgres(t *testing.T) {
 	}))
 	t.Cleanup(healthSrv.Close)
 
-	// Register 2 dedicated real Go Agents in main environment.
+	// Register 2 dedicated real hiops-agent nodes in main environment.
 	type nodeCred struct {
 		ID    string `json:"id"`
 		Name  string `json:"name"`
@@ -465,7 +465,7 @@ func TestP608RealAgentDeployStackOpsAndSendAPIE2EPostgres(t *testing.T) {
 	}
 	sort.Slice(nodes, func(i, j int) bool { return nodes[i].Name < nodes[j].Name })
 
-	// Launch 2 dedicated real Go Agents with separate isolated 0700 roots & exchange roots.
+	// Launch 2 dedicated real hiops-agent nodes with separate isolated 0700 roots & exchange roots.
 	agentCtx, stopAgents := context.WithCancel(t.Context())
 	var agentWG sync.WaitGroup
 	agentExchangeRoots := make(map[string]string, len(nodes))
@@ -532,7 +532,7 @@ func TestP608RealAgentDeployStackOpsAndSendAPIE2EPostgres(t *testing.T) {
 		t.Fatalf("template-attachments candidate readback failed: status=%d", candResp.StatusCode)
 	}
 
-	// Register 4 scripts via real /ops/scripts API (auto-registered as approved; Go Agents auto-sync signed cache).
+	// Register 4 scripts via real /ops/scripts API (auto-registered as approved; hiops-agent nodes auto-sync signed cache).
 	registerScript := func(name, desc, content string, rules map[string]string) ops.ScriptRecord {
 		t.Helper()
 		r, b := doJSON(adminClient, http.MethodPost, "/api/v1/environments/main/ops/scripts", map[string]any{
@@ -579,7 +579,7 @@ func TestP608RealAgentDeployStackOpsAndSendAPIE2EPostgres(t *testing.T) {
 		map[string]string{"MODE": `ok|fail`},
 	)
 
-	// Wait for BOTH real Go Agents to sync signed script registry for all 4 scripts.
+	// Wait for BOTH real hiops-agent nodes to sync signed script registry for all 4 scripts.
 	hostNames := []string{nodes[0].Name, nodes[1].Name}
 	waitScriptSynced := func(scriptID string) {
 		t.Helper()
@@ -596,7 +596,7 @@ func TestP608RealAgentDeployStackOpsAndSendAPIE2EPostgres(t *testing.T) {
 				}
 			}
 			if time.Now().After(deadline) {
-				t.Fatalf("timed out waiting for dual Go Agents to sync script %s", scriptID)
+				t.Fatalf("timed out waiting for dual hiops-agent nodes to sync script %s", scriptID)
 			}
 			time.Sleep(50 * time.Millisecond)
 		}
@@ -694,7 +694,7 @@ func TestP608RealAgentDeployStackOpsAndSendAPIE2EPostgres(t *testing.T) {
 		t.Fatalf("GET /deploy/templates/%s failed: status=%d", tplV1.ID, tplDetailResp.StatusCode)
 	}
 
-	// Configure StackOps for template version 1.0.0 (2 commands + 3 real Go Agent checks: tcp, http, script).
+	// Configure StackOps for template version 1.0.0 (2 commands + 3 real hiops-agent checks: tcp, http, script).
 	opsSaveV1Resp, _ := doJSON(adminClient, http.MethodPut, "/api/v1/environments/main/deploy/templates/"+tplV1.ID+"/stack-ops", map[string]any{
 		"templateVersion": "1.0.0",
 		"commands": []map[string]any{
@@ -762,7 +762,7 @@ func TestP608RealAgentDeployStackOpsAndSendAPIE2EPostgres(t *testing.T) {
 		t.Fatalf("decode primary stack failed: %v", err)
 	}
 
-	// Drive Execution Kernel AdvanceRun while BOTH real Go Agents claim and complete sendFile & script,
+	// Drive Execution Kernel AdvanceRun while BOTH real hiops-agent nodes claim and complete sendFile & script,
 	// then sendAPI dispatches to local isolated TLS receiver.
 	waitRunTerminal := func(envID, runID string) execution.Run {
 		t.Helper()
@@ -796,7 +796,7 @@ func TestP608RealAgentDeployStackOpsAndSendAPIE2EPostgres(t *testing.T) {
 		t.Fatalf("expected 3 steps in primary run, got %d", len(finalRun.Steps))
 	}
 
-	// Verify physical disk files written by BOTH real Go Agents and SHA-256 digests!
+	// Verify physical disk files written by BOTH real hiops-agent nodes and SHA-256 digests!
 	diskReadbacks := make([]p608DiskReadback, 0, len(hostNames))
 	for _, host := range hostNames {
 		physPath := filepath.Join(agentExchangeRoots[host], mainAppID, "staging", "p608", "app-config.conf")
@@ -981,7 +981,7 @@ func TestP608RealAgentDeployStackOpsAndSendAPIE2EPostgres(t *testing.T) {
 	}
 	cmdTargets, _ := opsView1["commandTargets"].([]any)
 	if len(cmdTargets) != 2 {
-		t.Fatalf("expected 2 proven Go Agent commandTargets, got %d", len(cmdTargets))
+		t.Fatalf("expected 2 proven hiops-agent commandTargets, got %d", len(cmdTargets))
 	}
 
 	// Execute real dual-agent fixed-version status checks (tcp + http + registered script).
@@ -1021,7 +1021,7 @@ func TestP608RealAgentDeployStackOpsAndSendAPIE2EPostgres(t *testing.T) {
 		t.Fatalf("GET /ops after check did not reflect normal/running status: status=%d", opsViewResp2.StatusCode)
 	}
 
-	// Execute modern whole-stack command "reload" (exit 0 on BOTH real Go Agents).
+	// Execute modern whole-stack command "reload" (exit 0 on BOTH real hiops-agent nodes).
 	pollCommandJob := func(cmdName, jobID string) (stackops.StackCommandJob, []byte) {
 		t.Helper()
 		deadline := time.Now().Add(15 * time.Second)
@@ -1064,7 +1064,7 @@ func TestP608RealAgentDeployStackOpsAndSendAPIE2EPostgres(t *testing.T) {
 		}
 	}
 
-	// Execute modern whole-stack command "fail-check" (exit 42 on BOTH real Go Agents).
+	// Execute modern whole-stack command "fail-check" (exit 42 on BOTH real hiops-agent nodes).
 	failRunResp, failRunRaw := doJSON(adminClient, http.MethodPost, "/api/v1/environments/main/deploy/stacks/"+primaryStack.ID+"/ops/commands/fail-check/run", map[string]any{
 		"expectedBinding": cmdBinding,
 	}, nil)

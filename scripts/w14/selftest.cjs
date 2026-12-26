@@ -585,7 +585,7 @@ async function main() {
       )
     }
     expect(
-      !wording(['Go Agent 支持 HTTP 和 PostgreSQL', '阈值 20 MiB', '2026-01-02 10:00:03']).hits.length,
+      !wording(['hiops-agent 支持 HTTP 和 PostgreSQL', '阈值 20 MiB', '2026-01-02 10:00:03']).hits.length,
       'valid terms',
     )
     for (const [row, type] of [

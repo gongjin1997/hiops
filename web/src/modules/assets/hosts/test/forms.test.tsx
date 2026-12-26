@@ -113,7 +113,7 @@ it('编辑只提交改了的字段；没改就关掉，不发请求', async () =
   ])
 })
 
-it('接入了执行通道的主机，名称和地址不能改，其他照样能改', async () => {
+it('接入了 hiops-agent 的主机，名称和地址不能改，其他照样能改', async () => {
   mount({ goNodeId: 'n1', channelType: 'agent' })
   await open(H.edit)
   expect(field('hostName').disabled).toBe(true)

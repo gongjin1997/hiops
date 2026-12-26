@@ -159,6 +159,8 @@ func (c *apiConn) QueryContext(_ context.Context, q string, args []driver.NamedV
 		return singleAPI("attempt-id")
 	case has("node_agents"):
 		return singleAPI(false, false)
+	case has("FROM ops_scripts"):
+		return singleAPI(false)
 	case has("env_database_connections"):
 		return none, nil
 	case has("FROM config_items"):

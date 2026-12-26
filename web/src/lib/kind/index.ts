@@ -30,7 +30,7 @@ interface KindInfo {
 
 const kinds = {
   host: { icon: Server, hue: 'blue' },
-  // 执行通道
+  // hiops-agent
   agent: { icon: Bot, hue: 'teal' },
   none: { icon: Unplug },
   // 业务拓扑的三级

@@ -50,7 +50,7 @@ func TestScriptRegistrationApprovalSyncPrecheckAndMigrationPostgres(t *testing.T
 	ts := httptest.NewServer(h)
 	defer ts.Close()
 
-	// Register one Go Agent node (no manual OperationsFile will ever be created).
+	// Register one hiops-agent node (no manual OperationsFile will ever be created).
 	const (
 		nodeID    = "node-reg-flow-1"
 		hostName  = "agent-reg-1"
@@ -103,7 +103,7 @@ func TestScriptRegistrationApprovalSyncPrecheckAndMigrationPostgres(t *testing.T
 		return out
 	}
 
-	// 5. Before Go Agent syncs, precheck, template save, and command submit MUST report node missing cache!
+	// 5. Before hiops-agent syncs, precheck, template save, and command submit MUST report node missing cache!
 	var preBefore ops.ScriptPrecheckResult
 	identityRequest(t, h, http.MethodPost, "/api/v1/environments/main/ops/scripts/precheck", map[string]any{
 		"scriptId":    created.ID,
@@ -127,7 +127,7 @@ func TestScriptRegistrationApprovalSyncPrecheckAndMigrationPostgres(t *testing.T
 		t.Fatalf("expected unsynced node rejection at command submit, got %+v", resp)
 	}
 
-	// 6. Start a REAL Go Agent with NO manual OperationsFile — it auto-syncs signed cache and acks platform.
+	// 6. Start a REAL hiops-agent with NO manual OperationsFile — it auto-syncs signed cache and acks platform.
 	agentRoot := filepath.Join(t.TempDir(), "state")
 	if err := os.MkdirAll(agentRoot, 0700); err != nil {
 		t.Fatal(err)
@@ -160,7 +160,7 @@ func TestScriptRegistrationApprovalSyncPrecheckAndMigrationPostgres(t *testing.T
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("timed out waiting for Go Agent signed script registry sync: %+v", preAfter)
+			t.Fatalf("timed out waiting for hiops-agent signed script registry sync: %+v", preAfter)
 		}
 		time.Sleep(40 * time.Millisecond)
 	}
@@ -299,7 +299,7 @@ func TestScriptRegistrationApprovalSyncPrecheckAndMigrationPostgres(t *testing.T
 		t.Fatal(err)
 	}
 
-	// 7c. Rotate node signing key via platform API (v1 -> v2); real Go Agent automatically
+	// 7c. Rotate node signing key via platform API (v1 -> v2); real hiops-agent automatically
 	// picks up the chained v2 key, rejects old v1-signed bundles, and executes with v2!
 	var rotRes ops.NodeScriptKeyRotationResult
 	identityRequest(t, h, http.MethodPost, fmt.Sprintf("/api/v1/environments/main/ops/scripts/nodes/%s/rotate-key", nodeID), nil, admin, http.StatusOK, &rotRes)
@@ -318,7 +318,7 @@ func TestScriptRegistrationApprovalSyncPrecheckAndMigrationPostgres(t *testing.T
 			break
 		}
 		if time.Now().After(rotDeadline) {
-			t.Fatalf("timed out waiting for real Go Agent to adopt rotated key v2 (last=%+v)", keyFileV2)
+			t.Fatalf("timed out waiting for real hiops-agent to adopt rotated key v2 (last=%+v)", keyFileV2)
 		}
 		time.Sleep(40 * time.Millisecond)
 	}
@@ -333,7 +333,7 @@ func TestScriptRegistrationApprovalSyncPrecheckAndMigrationPostgres(t *testing.T
 	if err := agentproto.VerifyScriptRegistry(&oldBundleV1, nodeID, keyBytesV2, 2); err == nil {
 		t.Fatal("expected old v1-signed bundle to be rejected after key rotation to v2")
 	}
-	// Execution with real Go Agent under newly rotated v2 key MUST succeed!
+	// Execution with real hiops-agent under newly rotated v2 key MUST succeed!
 	runAfterRotate := submitRunScript("srv-v2")
 	if runAfterRotate["code"] != "200" {
 		t.Fatalf("expected runscript after key rotation to succeed, got %+v", runAfterRotate)
@@ -368,7 +368,7 @@ func TestScriptRegistrationApprovalSyncPrecheckAndMigrationPostgres(t *testing.T
 	<-agentDone
 
 	// 8. Revoking the script immediately blocks subsequent command submit and template save,
-	// AND even a real Go Agent configured with local OperationsFile containing the revoked script rejects it.
+	// AND even a real hiops-agent configured with local OperationsFile containing the revoked script rejects it.
 	var revoked ops.ScriptRecord
 	identityRequest(t, h, http.MethodPost, fmt.Sprintf("/api/v1/environments/main/ops/scripts/%s/actions/revoke", created.ID), map[string]any{
 		"comment": "发现变更，撤销批准",
@@ -509,7 +509,7 @@ func TestScriptRegistrationApprovalSyncPrecheckAndMigrationPostgres(t *testing.T
 //     skipped by bundle signing and flagged "内容与批准时不一致" in the script list.
 //   - Issue 12: blank/NULL script_status shows "待确认（升级前登记）", fails template save & job
 //     precheck with "尚未批准" (distinct from node-sync), can be submitted directly, approved
-//     (with reviewed digest binding), synced, and executed on a real Go Agent.
+//     (with reviewed digest binding), synced, and executed on a real hiops-agent.
 func TestScriptApprovalBypassGuardDigestIntegrityAndBlankStatus(t *testing.T) {
 	ctx := context.Background()
 	currentUser, err := user.Current()
@@ -538,7 +538,7 @@ func TestScriptApprovalBypassGuardDigestIntegrityAndBlankStatus(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Start a real Go Agent so signing key claim + bundle sync + execution are verified end-to-end.
+	// Start a real hiops-agent so signing key claim + bundle sync + execution are verified end-to-end.
 	agentCtx, stopAgent := context.WithCancel(ctx)
 	agentDone := make(chan error, 1)
 	agentRoot := t.TempDir()
@@ -925,7 +925,7 @@ func TestExecRejectsHostsWithoutAgentPostgres(t *testing.T) {
 		t.Fatalf("expected the refusal to name hiops-agent, got %+v", bareCmdResp)
 	}
 
-	// 5. Run a real Go Agent and verify DB-configured stack status check executes on the node and updates stack status!
+	// 5. Run a real hiops-agent and verify DB-configured stack status check executes on the node and updates stack status!
 	// Complete any queued runscript target on agentHost first so the real Agent picks up our check immediately.
 	execSQL(`UPDATE ops_basic_targets SET status='success',finished_at=now() WHERE node_name=$1`, agentHost)
 	agentDir := t.TempDir()
@@ -953,7 +953,7 @@ func TestExecRejectsHostsWithoutAgentPostgres(t *testing.T) {
 	stopAgent()
 	<-agentDone
 	if statusResp["verdict"] != observe.VerdictPassed {
-		t.Fatalf("expected DB-configured stack status check to pass on real Go Agent, got %+v", statusResp)
+		t.Fatalf("expected DB-configured stack status check to pass on real hiops-agent, got %+v", statusResp)
 	}
 	var opsView map[string]any
 	identityRequest(t, h, http.MethodGet, fmt.Sprintf("/api/v1/environments/main/deploy/stacks/%s/ops", agentStackID), nil, admin, 200, &opsView)

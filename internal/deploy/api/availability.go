@@ -131,7 +131,7 @@ func (s *Service) loadStepAvailability(ctx context.Context, envID string, envDB 
 				d.UnavailableReason = noOnlineAgentReason
 				d.FixPath = "/console/env/" + envID + "/assets/nodes"
 			case !script || !synced:
-				d.UnavailableReason = "请登记执行账号及 Shell 脚本并同步至在线 Go Agent"
+				d.UnavailableReason = "请登记执行账号及 Shell 脚本并同步至在线 hiops-agent"
 				d.FixPath = "/console/env/" + envID + "/ops/scripts"
 			}
 		}

@@ -118,7 +118,7 @@ function commandTarget(data: RecordValue, targets: Member[]): CommandTarget | un
   return { ...targets[0], channel: 'agent' }
 }
 
-// 现代堆栈运维命令只采信服务端独立证明的整组 Go Agent 目标与 commandBinding，绝不借用检查成员或污染 checkBinding。
+// 现代堆栈运维命令只采信服务端独立证明的整组 hiops-agent 目标与 commandBinding，绝不借用检查成员或污染 checkBinding。
 function modernCommand(
   data: RecordValue,
   ctx: Binding,

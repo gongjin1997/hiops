@@ -209,7 +209,7 @@ export function StepOrchestrator({
         sharedNotes: [] as { reason: string; href?: string }[],
       }
     }
-    // 同一原因（如“本环境还没有在线的 Go Agent”）卡住多个类型时，只在最上面说一次，各项只标“待配置”，免得每一项都重复一整句。
+    // 同一原因（如“本环境还没有在线的 hiops-agent”）卡住多个类型时，只在最上面说一次，各项只标“待配置”，免得每一项都重复一整句。
     // 顶部提示渲染在非禁用提示区，避免 disabled 菜单项阻断“去配置”链接点击与键盘聚焦。
     const reasonOf = (d: (typeof list)[number]) => d.unavailableReason || S.unmetDefault
     const tally = new Map<string, number>()

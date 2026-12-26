@@ -37,7 +37,7 @@ import (
 )
 
 // buildExecutionAdapter wires real platform domain executors (PostgreSQL sqlTool,
-// Go Agent signed runscript & sendFile, and platform/node serviceCheck) into the
+// hiops-agent signed runscript & sendFile, and platform/node serviceCheck) into the
 // P5-15 unified Execution Kernel.
 func (s *Server) buildExecutionAdapter() execution.TemplateStepAdapter {
 	root := s.platformServer()
@@ -402,7 +402,7 @@ type kernelAgentTarget struct {
 	tokenHash string
 }
 
-// resolveKernelAgentTargetTx enforces unified host-channel resolution (Go Agent only,
+// resolveKernelAgentTargetTx enforces unified host-channel resolution (hiops-agent only,
 // fail-closed on hosts without hiops-agent, retired CMDB/inventory/node assets, or duplicate nodes).
 func resolveKernelAgentTargetTx(ctx context.Context, tx *sql.Tx, envID, host string) (kernelAgentTarget, error) {
 	resolved, err := execpkg.ResolveHostChannelsTx(ctx, tx, envID, []execpkg.Target{{HostName: host, Environment: envID}})
@@ -411,12 +411,12 @@ func resolveKernelAgentTargetTx(ctx context.Context, tx *sql.Tx, envID, host str
 			return kernelAgentTarget{}, fmt.Errorf("目标主机 %s 已停用或退役，拒绝执行", host)
 		}
 		if errors.Is(err, execpkg.ErrHostUnregistered) {
-			return kernelAgentTarget{}, fmt.Errorf("目标主机 %s 未唯一登记可用的 Go Agent，拒绝执行", host)
+			return kernelAgentTarget{}, fmt.Errorf("目标主机 %s 没有接入 hiops-agent，或者匹配到多个节点，拒绝执行", host)
 		}
-		return kernelAgentTarget{}, errors.New("核验目标主机执行通道失败")
+		return kernelAgentTarget{}, errors.New("核对目标主机的接入状态失败")
 	}
 	if len(resolved) != 1 || resolved[0].Channel != execpkg.ChannelAgent || resolved[0].NodeID == "" || resolved[0].CredentialHash == "" {
-		return kernelAgentTarget{}, fmt.Errorf("目标主机 %s 未唯一登记可用的 Go Agent，拒绝执行", host)
+		return kernelAgentTarget{}, fmt.Errorf("目标主机 %s 没有接入 hiops-agent，或者匹配到多个节点，拒绝执行", host)
 	}
 	t := kernelAgentTarget{
 		nodeID:    resolved[0].NodeID,
@@ -427,7 +427,7 @@ func resolveKernelAgentTargetTx(ctx context.Context, tx *sql.Tx, envID, host str
 	if err := tx.QueryRowContext(ctx, `SELECT coalesce(address,'') FROM node_agents
 WHERE project_id=$1 AND id=$2 AND name=$3 AND disabled_at IS NULL AND retired_at IS NULL`,
 		envID, t.nodeID, t.nodeName).Scan(&t.nodeAddr); err != nil {
-		return kernelAgentTarget{}, fmt.Errorf("目标主机 %s 未唯一登记可用的 Go Agent，拒绝执行", host)
+		return kernelAgentTarget{}, fmt.Errorf("目标主机 %s 没有接入 hiops-agent，或者匹配到多个节点，拒绝执行", host)
 	}
 	return t, nil
 }
@@ -736,7 +736,7 @@ func (s *Server) dispatchKernelSendFile(ctx context.Context, req execution.Dispa
 	}, nil
 }
 
-// dispatchKernelSendArtifact queues a streaming stage-artifact download work order on Go Agent (B02 Step 2).
+// dispatchKernelSendArtifact queues a streaming stage-artifact download work order on hiops-agent (B02 Step 2).
 func (s *Server) dispatchKernelSendArtifact(ctx context.Context, req execution.DispatchRequest) (execution.DispatchResult, error) {
 	var in struct {
 		Action      string `json:"action"`
@@ -854,7 +854,7 @@ FROM delivery_version_artifacts WHERE version_id=$1 AND artifact_id=$2 LIMIT 1`,
 	}, nil
 }
 
-// sendKernelStageArtifact streams a product-version artifact directly from local storage to Go Agent
+// sendKernelStageArtifact streams a product-version artifact directly from local storage to hiops-agent
 // in O(1) memory when handling GET /operations/{id}/file for sendArtifact work orders (B02 Step 2).
 func (s *Server) sendKernelStageArtifact(w http.ResponseWriter, r *http.Request, _ *sql.Tx, _ ops.BasicNodeIdentity, c ops.BasicClaim) bool {
 	if len(c.Parameters()) == 0 {

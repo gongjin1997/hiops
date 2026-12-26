@@ -197,7 +197,7 @@ INSERT INTO ops_scripts(id, appid, script_name, type, content, sha256, script_st
 		t.Fatal("foreign or unregistered command was queued")
 	}
 
-	// Execute DB-configured command on Go Agent stack host.
+	// Execute DB-configured command on hiops-agent stack host.
 	agentRun := call("POST", route, "owner", body(contract.Document{"stackId": agentStack, "exceType": "restart"}), "200")
 	agentJobID := agentRun.String("jobId")
 	if agentJobID == "" || lastChannel != exec.ChannelAgent || receivedParams["PORT"] != "443" || receivedParams["MODE"] != "graceful" {

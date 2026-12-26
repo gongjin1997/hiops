@@ -259,7 +259,7 @@ describe('G02/P6-08 F2：内置主机步骤登记引导、权限门控与建栈 
         category: 'host',
         targetsHosts: true,
         available: false,
-        unavailableReason: '本环境还没有在线的 Go Agent',
+        unavailableReason: '本环境还没有在线的 hiops-agent',
         requires: ['host_channel', 'registered_script'],
         description: uncompressDesc,
         inputFields: [

@@ -222,7 +222,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-it('现代整栈命令仅采信独立 commandBinding 与整组 Go Agent，不依赖 checkBinding 且拒绝其他通道和错属主机', () => {
+it('现代整栈命令仅采信独立 commandBinding 与整组 hiops-agent，不依赖 checkBinding 且拒绝其他通道和错属主机', () => {
   // 独立于 checkBinding 和 members：无状态检查、无 checkBinding、members 为空时仍可按 commandTargets 启用命令
   const view = project(
     { ...opsView, checkBinding: undefined, members: [], bindingState: 'unverified' },
@@ -509,7 +509,7 @@ it('整栈逐机结果紧凑列直显主机与成员、状态、退出码和安�
   expect(screen.getByText('0')).toBeTruthy()
   expect(screen.getByText('42')).toBeTruthy()
 
-  // 展开次要详情查看完整成员编号、执行通道、完成时间、状态、退出码与诊断
+  // 展开次要详情查看完整成员编号、执行方式、完成时间、状态、退出码与诊断
   const expandBtn = screen.getByRole('button', { name: `${L.showTarget} · node-b · m-2` })
   expect(expandBtn.getAttribute('aria-expanded')).toBe('false')
   fireEvent.click(expandBtn)

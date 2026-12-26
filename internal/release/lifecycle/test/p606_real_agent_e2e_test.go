@@ -101,12 +101,12 @@ func waitForReleaseTerminal(t *testing.T, doJSON func(string, string, any, map[s
 }
 
 // TestP606RealAgentLifecycleRetryCancelEventsRollbackAndZ7Postgres exercises all four P6-06
-// areas end-to-end against isolated PostgreSQL 16 and dedicated real Go Agent loops:
+// areas end-to-end against isolated PostgreSQL 16 and dedicated real hiops-agent loops:
 //  1. Candidates, R-10 optional name/config inheritance, node scope (A-03 maintenance/disabled/wrong target), permissions & PAT;
-//  2. Real Go Agent installation of inline and >64 KiB local-file artifacts with on-disk symlink/SHA-256/config verification;
-//  3. Real Go Agent failure, R-11 partial-node retry, live PAT SSE disconnect & Last-Event-ID resume;
-//  4. Real Go Agent in-flight + queued cancel without modifying on-disk symlink;
-//  5. Real Go Agent product-native partial-node and remaining-node rollback with on-disk & previousOf verification;
+//  2. Real hiops-agent installation of inline and >64 KiB local-file artifacts with on-disk symlink/SHA-256/config verification;
+//  3. Real hiops-agent failure, R-11 partial-node retry, live PAT SSE disconnect & Last-Event-ID resume;
+//  4. Real hiops-agent in-flight + queued cancel without modifying on-disk symlink;
+//  5. Real hiops-agent product-native partial-node and remaining-node rollback with on-disk & previousOf verification;
 //  6. Release list filters/cursor pagination, production confirm, and Z7 read-only change history boundaries.
 func TestP606RealAgentLifecycleRetryCancelEventsRollbackAndZ7Postgres(t *testing.T) {
 	dsn := os.Getenv(testkit.DatabaseEnv)
@@ -268,7 +268,7 @@ func TestP606RealAgentLifecycleRetryCancelEventsRollbackAndZ7Postgres(t *testing
 		t.Fatalf("deployment-targets candidate check failed: %d %s", tgtCandResp.StatusCode, string(tgtCandRaw))
 	}
 
-	// Register 3 active staging nodes (for real Go Agents) + 1 disabled + 1 wrong-target + 1 maintenance node.
+	// Register 3 active staging nodes (for real hiops-agent nodes) + 1 disabled + 1 wrong-target + 1 maintenance node.
 	type nodeCred struct {
 		ID    string `json:"id"`
 		Name  string `json:"name"`
@@ -318,7 +318,7 @@ func TestP606RealAgentLifecycleRetryCancelEventsRollbackAndZ7Postgres(t *testing
 		t.Fatal(err)
 	}
 
-	// Start 3 dedicated real Go Agent loops with isolated 0700 roots.
+	// Start 3 dedicated real hiops-agent loops with isolated 0700 roots.
 	agentCtx, stopAgents := context.WithCancel(t.Context())
 	var agentWG sync.WaitGroup
 	agentRoots := make([]string, len(agents))
@@ -352,7 +352,7 @@ func TestP606RealAgentLifecycleRetryCancelEventsRollbackAndZ7Postgres(t *testing
 		agentWG.Wait()
 	})
 
-	// Wait until all 3 real Go Agents have polled at least once (status=online).
+	// Wait until all 3 real hiops-agent nodes have polled at least once (status=online).
 	deadline := time.Now().Add(10 * time.Second)
 	for {
 		r, b := doJSON(http.MethodGet, "/api/v1/environments/main/nodes?environment=staging", nil, nil)
@@ -375,7 +375,7 @@ func TestP606RealAgentLifecycleRetryCancelEventsRollbackAndZ7Postgres(t *testing
 			}
 		}
 		if time.Now().After(deadline) {
-			t.Fatal("real Go Agents did not report online in time")
+			t.Fatal("real hiops-agent nodes did not report online in time")
 		}
 		time.Sleep(40 * time.Millisecond)
 	}
@@ -527,7 +527,7 @@ func TestP606RealAgentLifecycleRetryCancelEventsRollbackAndZ7Postgres(t *testing
 	}
 
 	// =========================================================================
-	// 1. Real Go Agent Release 1 (v1.0.0 + cfg rev 1 + R-10 auto-name + idempotency)
+	// 1. Real hiops-agent Release 1 (v1.0.0 + cfg rev 1 + R-10 auto-name + idempotency)
 	// =========================================================================
 	v1Req := map[string]any{
 		"application":     "orders",
@@ -574,7 +574,7 @@ func TestP606RealAgentLifecycleRetryCancelEventsRollbackAndZ7Postgres(t *testing
 	}
 
 	// =========================================================================
-	// 2. Real Go Agent Partial Failure (v2.0.0 >64 KiB local file) + Live PAT SSE Disconnect/Resume
+	// 2. Real hiops-agent Partial Failure (v2.0.0 >64 KiB local file) + Live PAT SSE Disconnect/Resume
 	// =========================================================================
 	// Force real permanent staging failure (EACCES) on agent-2 and agent-3 while agent-1 succeeds.
 	for _, idx := range []int{1, 2} {
@@ -698,7 +698,7 @@ func TestP606RealAgentLifecycleRetryCancelEventsRollbackAndZ7Postgres(t *testing
 	}
 
 	// =========================================================================
-	// 3. Real Go Agent R-11 Partial-Node Failure Retry ([agent-2] ONLY, then [agent-3])
+	// 3. Real hiops-agent R-11 Partial-Node Failure Retry ([agent-2] ONLY, then [agent-3])
 	// =========================================================================
 	for _, idx := range []int{1, 2} {
 		if err := os.Chmod(filepath.Join(agentRoots[idx], "orders", "staging", "versions"), 0700); err != nil {
@@ -768,7 +768,7 @@ func TestP606RealAgentLifecycleRetryCancelEventsRollbackAndZ7Postgres(t *testing
 	}
 
 	// =========================================================================
-	// 4. Real Go Agent Product-Native Rollback (R-11 partial [agent-1, agent-3] + remaining [agent-2])
+	// 4. Real hiops-agent Product-Native Rollback (R-11 partial [agent-1, agent-3] + remaining [agent-2])
 	// =========================================================================
 	createAndWait := func(key, appName, artID, cfgID string, ids []string) release.ReleaseRecord {
 		t.Helper()
@@ -854,7 +854,7 @@ func TestP606RealAgentLifecycleRetryCancelEventsRollbackAndZ7Postgres(t *testing
 	}
 
 	// =========================================================================
-	// 5. Real Go Agent In-Flight + Queued Cancel (zero disk switch on either node!)
+	// 5. Real hiops-agent In-Flight + Queued Cancel (zero disk switch on either node!)
 	// =========================================================================
 	reached, releaseGate := armDownloadHold(agents[0].ID, agents[1].ID)
 	defer releaseGate()
@@ -900,7 +900,7 @@ func TestP606RealAgentLifecycleRetryCancelEventsRollbackAndZ7Postgres(t *testing
 		t.Fatalf("mid-cancel states unexpected: status=%s cancelReq=%v active=%s queued=%s nodes=%v", midCancel.Status, midCancel.CancelRequested, activeCancelNodeID, queuedCancelNodeID, midStates)
 	}
 
-	// Release gate: real Go Agent-1 completes download, reports 90%, gets cancelRequested=true, aborts BEFORE SwitchCurrent!
+	// Release gate: real hiops-agent-1 completes download, reports 90%, gets cancelRequested=true, aborts BEFORE SwitchCurrent!
 	releaseGate()
 	relCancel = waitForReleaseTerminal(t, doJSON, "main", relCancel.ID, 15*time.Second)
 	if relCancel.Status != "cancelled" {

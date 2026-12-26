@@ -128,17 +128,17 @@ func uploadP607Artifact(t *testing.T, ts *httptest.Server, client *http.Client, 
 }
 
 // TestP607RealAgentWorkflowCheckpointAndScheduleNotificationE2EPostgres verifies all six P6-07 areas
-// end-to-end against isolated PostgreSQL 16 (3 DSNs), dedicated real Go Agent loops, isolated schedule
+// end-to-end against isolated PostgreSQL 16 (3 DSNs), dedicated real hiops-agent loops, isolated schedule
 // clock instants, and an isolated in-process TLS Webhook receiver (zero external traffic):
 //  1. Template DAG dependency/cycle/deliveryProject validation and revision pinning;
-//  2. Same-run failure on branch A (real Go Agent EACCES) blocking a2 while independent branch B
-//     waits at human checkpoint, accepts approval, and executes real Go Agent disk deployment;
-//  3. Resume/retry recovering only failed branch A on real Go Agent with strictly causal flow_events
+//  2. Same-run failure on branch A (real hiops-agent EACCES) blocking a2 while independent branch B
+//     waits at human checkpoint, accepts approval, and executes real hiops-agent disk deployment;
+//  3. Resume/retry recovering only failed branch A on real hiops-agent with strictly causal flow_events
 //     order (resume before running) and leaving already-succeeded branch B untouched on disk;
 //  4. R-08 manual bindings override + R-03 cancel stopping in-flight release while keeping prior results;
 //  5. Weekly schedule across timezone/DST boundary (site Asia/Tokyo vs schedule America/Los_Angeles)
 //     with pinned rev 1, node+artifact+config overrides, 8-worker concurrent admission dedup, replay dedup,
-//     real Go Agent install + checkpoint approval + terminal readback + HMAC-signed HTTPS notification to
+//     real hiops-agent install + checkpoint approval + terminal readback + HMAC-signed HTTPS notification to
 //     isolated local receiver;
 //  6. Weekly missed policies (skip & latest with isolated clock), checkpoint reject -> failed webhook,
 //     R-08 edit (paused preservation + notification binding carryover) & R-09 cross-revision anti-overlap,
@@ -295,7 +295,7 @@ func TestP607RealAgentWorkflowCheckpointAndScheduleNotificationE2EPostgres(t *te
 	}
 	_ = json.Unmarshal(chRaw, &whChannel)
 
-	// Register applications & 2 dedicated real Go Agents + 1 wrong-target node.
+	// Register applications & 2 dedicated real hiops-agent nodes + 1 wrong-target node.
 	for _, appSpec := range []struct{ slug, name string }{
 		{"flow-app-a", "编排核心服务A"},
 		{"flow-app-b", "编排独立服务B"},
@@ -334,7 +334,7 @@ func TestP607RealAgentWorkflowCheckpointAndScheduleNotificationE2EPostgres(t *te
 	sort.Slice(agents, func(i, j int) bool { return agents[i].ID < agents[j].ID })
 	nodeDev := regNode("p607-dev-only", "development", "192.0.2.33")
 
-	// Launch 2 dedicated real Go Agent loops in isolated 0700 roots.
+	// Launch 2 dedicated real hiops-agent loops in isolated 0700 roots.
 	agentCtx, stopAgents := context.WithCancel(t.Context())
 	var agentWG sync.WaitGroup
 	agentRoots := make([]string, len(agents))
@@ -368,7 +368,7 @@ func TestP607RealAgentWorkflowCheckpointAndScheduleNotificationE2EPostgres(t *te
 		agentWG.Wait()
 	})
 
-	// Wait until both real Go Agents report online.
+	// Wait until both real hiops-agent nodes report online.
 	deadline := time.Now().Add(10 * time.Second)
 	for {
 		r, b := doJSON(http.MethodGet, "/api/v1/environments/main/nodes?environment=staging", nil, nil)
@@ -391,7 +391,7 @@ func TestP607RealAgentWorkflowCheckpointAndScheduleNotificationE2EPostgres(t *te
 			}
 		}
 		if time.Now().After(deadline) {
-			t.Fatal("real Go Agents did not report online in time")
+			t.Fatal("real hiops-agent nodes did not report online in time")
 		}
 		time.Sleep(35 * time.Millisecond)
 	}
@@ -530,7 +530,7 @@ func TestP607RealAgentWorkflowCheckpointAndScheduleNotificationE2EPostgres(t *te
 	}
 
 	// =========================================================================
-	// 2. Parallel Branches + Real Go Agent Failure & Checkpoint-Gated Deployment + Resume Event Order
+	// 2. Parallel Branches + Real hiops-agent Failure & Checkpoint-Gated Deployment + Resume Event Order
 	// =========================================================================
 	// Branch A (agent-1): a1_deploy (v1) -> a2_deploy (v2)
 	// Branch B (agent-2): b1_gate (checkpoint) -> b2_deploy (v1)
@@ -564,7 +564,7 @@ func TestP607RealAgentWorkflowCheckpointAndScheduleNotificationE2EPostgres(t *te
 	}
 	_ = json.Unmarshal(wfTplRaw, &wfTpl)
 
-	// Force deterministic real Go Agent staging failure (EACCES) on agent-1 for flow-app-a.
+	// Force deterministic real hiops-agent staging failure (EACCES) on agent-1 for flow-app-a.
 	a1VersionsDir := filepath.Join(agentRoots[0], "flow-app-a", "staging", "versions")
 	if err := os.MkdirAll(a1VersionsDir, 0700); err != nil {
 		t.Fatal(err)
@@ -666,7 +666,7 @@ func TestP607RealAgentWorkflowCheckpointAndScheduleNotificationE2EPostgres(t *te
 		t.Fatalf("non-member workflow detail status=%d want 404", st)
 	}
 
-	// Approve checkpoint b1_gate -> repeat decision MUST 409 -> real Go Agent agent-2 deploys b2_deploy onto disk!
+	// Approve checkpoint b1_gate -> repeat decision MUST 409 -> real hiops-agent agent-2 deploys b2_deploy onto disk!
 	if r, b := doJSON(http.MethodPost, "/api/v1/environments/main/workflows/runs/"+run1.ID+"/actions", map[string]any{
 		"action": "approve", "key": "b1_gate", "reason": "独立分支检查点确认放行",
 	}, nil); r.StatusCode != http.StatusOK {
@@ -859,7 +859,7 @@ func TestP607RealAgentWorkflowCheckpointAndScheduleNotificationE2EPostgres(t *te
 		t.Fatalf("replay duplicated run: got=%s want=%s", repOcc.WorkflowRunID, occ1.WorkflowRunID)
 	}
 
-	// Real Go Agent deploys overridden artV2 + cfgRev2 onto agent-2 (NOT agent-1!), then waits at sched_gate!
+	// Real hiops-agent deploys overridden artV2 + cfgRev2 onto agent-2 (NOT agent-1!), then waits at sched_gate!
 	schedRunWaiting := advanceUntil(occ1.WorkflowRunID, 15*time.Second, func(d flowRunDetail) bool {
 		st := stepMap(d)
 		return d.Run.Revision == 1 && st["deploy_main"] == "succeeded" && st["sched_gate"] == "waiting"

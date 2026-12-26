@@ -242,7 +242,7 @@ export const status = {
     revoked: '已撤销',
     expired: '已过期',
   },
-  /** Go Agent 节点 */
+  /** hiops-agent 节点 */
   agent: {
     registered: '已登记未上报',
     online: '在线',

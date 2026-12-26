@@ -60,7 +60,7 @@ it('名称进详情；业务节点、状态、通道都写明；列可以自己�
   )
   expect(r.getByText('模块')).toBeTruthy()
   expect(r.getByText(msg.status.hostLifecycle.active)).toBeTruthy()
-  expect(r.getByText('Go Agent')).toBeTruthy()
+  expect(r.getByText('hiops-agent')).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: msg.common.columnSettings }))
   const columns = await screen.findByRole('list', { name: msg.common.columnSettings })
   const region = within(columns).getByRole('checkbox', { name: H.cols.region })

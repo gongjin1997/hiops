@@ -173,7 +173,7 @@ const tones: { [D in StatusDomain]: Record<keyof Labels[D], Tone> } = {
   schedulerFailure: { queued: P, running: P, done: S, failed: E, reconcile: W },
   enrollment: { issued: P, claimed: P, online: S, revoked: N, expired: N },
   agent: { registered: N, online: S, offline: E, disabled: N, maintenance: W, retired: N },
-  // 登记的进程在主机上的情况，来自 Go Agent 最近一次检查
+  // 登记的进程在主机上的情况，来自 hiops-agent 最近一次检查
   process: { running: S, missing: E, unknown: N },
   importRow: { create: S, update: P, same: N, error: E },
   hostLifecycle: { planned: P, active: S, maintenance: W, retired: N },

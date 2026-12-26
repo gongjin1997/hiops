@@ -1,4 +1,4 @@
-// 概览：配置、归属、执行通道、磁盘和网卡。IP、生命周期、通道标签已在左栏，这里不重复。
+// 概览：配置、归属、hiops-agent、磁盘和网卡。IP、生命周期、接入状态已在左栏，这里不重复。
 import { msg } from '@/i18n'
 import {
   DescriptionList,

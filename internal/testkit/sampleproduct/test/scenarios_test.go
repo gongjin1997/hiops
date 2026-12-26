@@ -129,7 +129,7 @@ func TestSampleProductFixtureAndManifestIntegrity(t *testing.T) {
 
 // TestScenario1FullDeployBaselinePostgres executes Scenario ① end-to-end against 3 real
 // hiops-agent OS subprocesses and a randomized environment on the existing Track-1 APIs.
-// It validates real PostgreSQL sqlTool execution, real Go Agent script execution, real
+// It validates real PostgreSQL sqlTool execution, real hiops-agent script execution, real
 // service checks, Track-1 minimum protections (问题 39c / P5-14), and logs the exact
 // Track-1 manual-bookkeeping gaps to be replaced by P5-15..P5-18 & P5-03.
 func TestScenario1FullDeployBaselinePostgres(t *testing.T) {
@@ -218,7 +218,7 @@ func TestScenario1FullDeployBaselinePostgres(t *testing.T) {
 		"name":        "样例产品基线全量部署",
 		"version":     "1.0.0",
 		"type":        "deploy",
-		"description": "P5-14 场景① 基线验收（3 真实 Go Agent + 随机环境）",
+		"description": "P5-14 场景① 基线验收（3 真实 hiops-agent + 随机环境）",
 	}, http.StatusOK, &createdProj)
 	projectID, _ := createdProj["data"].(string)
 	if !legacySuccess(createdProj) || projectID == "" {

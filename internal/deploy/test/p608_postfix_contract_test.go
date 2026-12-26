@@ -908,7 +908,7 @@ func TestP608PostFixF2BuiltinRegistrationAndAuthzPostgres(t *testing.T) {
 	}
 	p608PFAckSignedRegistry(t, h, "node-a", 1, []string{unrelated.Digest, diffRec.Digest, exactRec.Digest})
 	p608PFAckSignedRegistry(t, h, "node-b", 2, []string{unrelated.Digest, diffRec.Digest})
-	assertStack422("partial-node-sync", stackBody("/srv/p608-a"), "已同步该登记的 Go Agent")
+	assertStack422("partial-node-sync", stackBody("/srv/p608-a"), "已同步该登记的 hiops-agent")
 
 	dupRec := p608PFRegisterScript(t, h, "p608-pf-f2-exact-a-dup", compiled, "runner", map[string]string{}, false)
 	p608PFAckSignedRegistry(t, h, "node-a", 1, []string{unrelated.Digest, diffRec.Digest, exactRec.Digest})

@@ -22,7 +22,7 @@ const passwordParam = "HIOPS_BUILTIN_SECRET_PASS"
 var (
 	errDenied   = errors.New("主机操作执行权限、生产确认或令牌无效")
 	errRegistry = errors.New("请核对当前应用的唯一签名脚本登记、摘要、执行账号与参数规则")
-	errTarget   = errors.New("请选择本环境唯一在线、未退役且已同步该登记的 Go Agent")
+	errTarget   = errors.New("请选择本环境唯一在线、未退役且已同步该登记的 hiops-agent")
 )
 
 func authorize(ctx context.Context, tx *sql.Tx, p hoststep.Plan) error {

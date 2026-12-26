@@ -611,7 +611,7 @@ esac
 	if prodRun.JobID == "" || prodRun.JobID == runResp.JobID {
 		t.Fatalf("expected new production jobId, got %+v", prodRun)
 	}
-	t.Log("S-P608D-B1 dual real Go Agents whole-stack command & per-host exitCode readback verified")
+	t.Log("S-P608D-B1 dual real hiops-agent nodes whole-stack command & per-host exitCode readback verified")
 }
 
 // TestSP608DB1AdversarialGuardsUnknownExitAndPartialAtomicityPostgres independently verifies

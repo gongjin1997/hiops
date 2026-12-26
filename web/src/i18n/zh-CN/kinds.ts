@@ -1,7 +1,7 @@
 // 对象种类的名称（lib/kind）。
 export const kinds = {
   host: '主机',
-  agent: 'Go Agent',
+  agent: 'hiops-agent',
   none: '未接入',
   business: '业务',
   set: '集群',

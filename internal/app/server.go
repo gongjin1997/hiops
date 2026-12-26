@@ -120,7 +120,7 @@ type Server struct {
 }
 
 // StageArtifactDownloadCount returns the total number of product-version stage artifact
-// downloads served to Go Agents (used for B02 idempotent retry verification).
+// downloads served to hiops-agent nodes (used for B02 idempotent retry verification).
 func (s *Server) StageArtifactDownloadCount() int64 {
 	if s == nil {
 		return 0

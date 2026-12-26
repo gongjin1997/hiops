@@ -113,7 +113,7 @@ var scenarioRegistry = []ScenarioDefinition{
 				Children: []StepTemplate{
 					{Key: "version_scripts", Label: "脚本登记与制品核对", Stage: "部署前准备", Description: "版本脚本在引入与规划时自动登记并同步至节点，核对制品摘要与脚本清单", DataSource: "产品版本库与脚本仓库", ActionHint: "核对版本脚本登记状态与制品摘要"},
 					{Key: "site_plan_params", Label: "现场规划与参数确认", Stage: "部署前准备", Description: "核对服务到主机映射、实例规格与必填参数取值", DataSource: "现场部署规划与参数库", ActionHint: "核对目标主机和参数值"},
-					{Key: "precheck", Label: "部署前检查", Stage: "部署前准备", Description: "逐主机检查节点在线、执行通道、端口冲突、数据库连通性与证书有效期", DataSource: "现场预检结果", ActionHint: "执行预检，修复失败项或逐项豁免并填写理由"},
+					{Key: "precheck", Label: "部署前检查", Stage: "部署前准备", Description: "逐主机检查接入和在线、端口冲突、数据库连通性与证书有效期", DataSource: "现场预检结果", ActionHint: "执行预检，修复失败项或逐项豁免并填写理由"},
 				},
 			},
 			{
@@ -189,7 +189,7 @@ var scenarioRegistry = []ScenarioDefinition{
 				ActionHint:  "完成新增节点预检后进入下一步",
 				Children: []StepTemplate{
 					{Key: "site_plan_params", Label: "规格与新增主机确认", Stage: "扩容前准备", Description: "对比现网台账运行中规格与目标规划", DataSource: "现场部署规划与现网台账", ActionHint: "确认扩容主机与副本规格"},
-					{Key: "precheck", Label: "扩容前检查", Stage: "扩容前准备", Description: "验证新增主机在线、执行通道与连通性", DataSource: "现场预检", ActionHint: "执行预检"},
+					{Key: "precheck", Label: "扩容前检查", Stage: "扩容前准备", Description: "检查新增主机的接入、在线和连通性", DataSource: "现场预检", ActionHint: "执行预检"},
 				},
 			},
 			{

@@ -1,4 +1,4 @@
-// 主机的蜂窝视图（DESIGN.md「蜂窝图」）：一格一台，按模块、区域、安全域或执行通道分组。
+// 主机的蜂窝视图（DESIGN.md「蜂窝图」）：一格一台，按模块、区域、安全域或接入状态分组。
 import { useMemo, useState } from 'react'
 import { HexGrid, HexLegend, hexSizeFor } from '@/domain/Hex/HexGrid'
 import { msg } from '@/i18n'

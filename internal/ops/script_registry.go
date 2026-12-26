@@ -480,7 +480,7 @@ func CreateScriptTx(ctx context.Context, tx *sql.Tx, app, actor string, in Scrip
 	outputsJSON, _ := json.Marshal(in.Outputs)
 	legacyParams := legacyParamListFromRules(in.ParamRules)
 	// Z5: saving a script immediately registers it as executable (approved + SHA-256 + bumped revision)
-	// so Go Agents pull the signed script registry without any separate submit/approve step.
+	// so hiops-agent nodes pull the signed script registry without any separate submit/approve step.
 	rev, err := bumpScriptRegistryRevisionTx(ctx, tx, app)
 	if err != nil {
 		return ScriptRecord{}, err
@@ -519,7 +519,7 @@ func UpdateScriptTx(ctx context.Context, tx *sql.Tx, app, id, actor string, in S
 	outputsJSON, _ := json.Marshal(in.Outputs)
 	legacyParams := legacyParamListFromRules(in.ParamRules)
 	// Z5: editing & saving a script directly re-registers its updated digest and rules as executable
-	// and bumps registry_revision so Go Agents immediately pull the updated signed registry.
+	// and bumps registry_revision so hiops-agent nodes immediately pull the updated signed registry.
 	rev, err := bumpScriptRegistryRevisionTx(ctx, tx, app)
 	if err != nil {
 		return ScriptRecord{}, err
@@ -558,7 +558,7 @@ func RevokeScriptTx(ctx context.Context, tx *sql.Tx, app, id, actor, comment str
 }
 
 // BuildSignedScriptRegistryTx builds and signs the bundle of all approved scripts
-// and revoked script digests for one Go Agent node using its per-node random signing key.
+// and revoked script digests for one hiops-agent node using its per-node random signing key.
 func BuildSignedScriptRegistryTx(ctx context.Context, tx *sql.Tx, project, app, nodeID, nodeEnv string, signingKey []byte, keyVersion int, legacyImported bool) (agentproto.SignedScriptRegistry, error) {
 	rev, err := currentScriptRegistryRevisionTx(ctx, tx, app)
 	if err != nil {
@@ -662,7 +662,7 @@ func BuildSignedScriptRegistryTx(ctx context.Context, tx *sql.Tx, project, app, 
 	return bundle, nil
 }
 
-// RecordNodeScriptSyncTx records which approved script digests a Go Agent has verified and cached locally.
+// RecordNodeScriptSyncTx records which approved script digests a hiops-agent has verified and cached locally.
 func RecordNodeScriptSyncTx(ctx context.Context, tx *sql.Tx, project, nodeID, nodeName string, ack agentproto.ScriptRegistryAck) error {
 	clean := make([]string, 0, len(ack.Digests))
 	seen := map[string]bool{}
@@ -686,7 +686,7 @@ func RecordNodeScriptSyncTx(ctx context.Context, tx *sql.Tx, project, nodeID, no
 	return err
 }
 
-// PrecheckScriptTargetsTx checks script approval status and whether target Go Agent nodes
+// PrecheckScriptTargetsTx checks script approval status and whether target hiops-agent nodes
 // have synced the approved script digest in their signed local registration cache.
 func PrecheckScriptTargetsTx(ctx context.Context, tx *sql.Tx, project, app, scriptID, scriptType, content string, targetHosts []string) (ScriptPrecheckResult, error) {
 	res := ScriptPrecheckResult{
@@ -978,7 +978,7 @@ func nonNilSlice(in []string) []string {
 }
 
 // verifyAgentTargetsScriptSyncedTx enforces submit-time target-node pre-check for
-// Go Agent targets executing approved scripts managed via the approval workflow.
+// hiops-agent targets executing approved scripts managed via the approval workflow.
 func verifyAgentTargetsScriptSyncedTx(ctx context.Context, tx *sql.Tx, app, digest string, targets []exec.Target) error {
 	if len(targets) == 0 || digest == "" {
 		return nil

@@ -77,7 +77,7 @@ function HostDetail({ env, id }: { env: string; id: string }) {
     [topology.data, host?.topologyNodeId],
   )
 
-  // 执行通道并进了概览，旧地址带过去
+  // 接入信息并进了概览，旧地址带过去
   if (section === 'channels') return <Navigate to={`${base}/overview`} replace />
   if (!known) return <NotFound />
   if (query.isLoading)

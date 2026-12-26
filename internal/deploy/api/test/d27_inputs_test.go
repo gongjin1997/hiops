@@ -966,7 +966,7 @@ func TestRepositoryRechecksAfterLockPostgres(t *testing.T) {
 
 // TestP608F1ScriptParamsAndLegacyScriptParamsDualNodePostgres verifies F1:
 //   - stepContext.script resolves template variables consistently in BOTH config.params and legacy scriptParams
-//   - legal values reach BOTH target Go Agents (actual execution & received env vars)
+//   - legal values reach BOTH target hiops-agent nodes (actual execution & received env vars)
 //   - illegal values, undeclared/malformed/nested/sensitive refs, run-group sibling sensitive overrides,
 //     and param_rules mismatches are rejected with 422 before creating any stack or run
 //   - literal values, param_rules, and legacy flat scriptParams template round-trips stay intact.
@@ -1010,7 +1010,7 @@ printf 'MARKER=%%s\nTAG=%%s\nENABLED=%%s\nLIT=%%s\nHOSTS=%%s\nHOST=%%s\n' "$SP60
 		t.Fatal("missing script registration")
 	}
 
-	// Wait for both real Go Agents to sync the newly registered signed script bundle.
+	// Wait for both real hiops-agent nodes to sync the newly registered signed script bundle.
 	syncDeadline := time.Now().Add(15 * time.Second)
 	for {
 		var synced int
@@ -1019,7 +1019,7 @@ printf 'MARKER=%%s\nTAG=%%s\nENABLED=%%s\nLIT=%%s\nHOSTS=%%s\nHOST=%%s\n' "$SP60
 			break
 		}
 		if time.Now().After(syncDeadline) {
-			t.Fatal("timed out waiting for both Go Agents to sync p608-f1-dual script")
+			t.Fatal("timed out waiting for both hiops-agent nodes to sync p608-f1-dual script")
 		}
 		time.Sleep(150 * time.Millisecond)
 	}
@@ -1310,7 +1310,7 @@ printf 'MARKER=%%s\nTAG=%%s\nENABLED=%%s\nLIT=%%s\nHOSTS=%%s\nHOST=%%s\n' "$SP60
 				t.Fatalf("unexpected expanded step input for %s: %+v", tc.name, stepIn)
 			}
 
-			// Advance execution kernel until BOTH real Go Agents execute and report completion.
+			// Advance execution kernel until BOTH real hiops-agent nodes execute and report completion.
 			deadline := time.Now().Add(20 * time.Second)
 			var final deployapi.StackRecord
 			for {
@@ -1328,7 +1328,7 @@ printf 'MARKER=%%s\nTAG=%%s\nENABLED=%%s\nLIT=%%s\nHOSTS=%%s\nHOST=%%s\n' "$SP60
 				t.Fatalf("stack %s status=%s want succeeded (run=%+v)", tc.name, final.Status, final.Run)
 			}
 
-			// Verify actual files written by BOTH real Go Agents match expected expanded env vars!
+			// Verify actual files written by BOTH real hiops-agent nodes match expected expanded env vars!
 			for _, host := range []string{node1, node2} {
 				raw, err := os.ReadFile(filepath.Join(outDir, host+".out"))
 				if err != nil {

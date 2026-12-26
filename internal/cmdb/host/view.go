@@ -23,10 +23,10 @@ type HostAssetView struct {
 	RetiredAt         string            `json:"retiredAt,omitempty" label:"退役时间" desc:"主机退役时间（RFC3339）"`
 	RetireReason      string            `json:"retireReason,omitempty" label:"退役原因" desc:"主机退役原因说明"`
 	Revision          int               `json:"revision" label:"修订版本" desc:"主机资产修订版本号"`
-	ChannelType       string            `json:"channelType" label:"执行通道" desc:"agent 表示已接入 hiops-agent，none 表示未接入"`
-	GoNodeID          string            `json:"goNodeId,omitempty" label:"Go Agent 节点编号" desc:"关联的 Go Agent 执行节点唯一编号"`
-	GoNodeEnvironment string            `json:"goNodeEnvironment,omitempty" label:"节点归属目标" desc:"Go Agent 节点登记的部署目标环境"`
-	GoNodeOnline      bool              `json:"goNodeOnline" label:"Go Agent 在线状态" desc:"Go Agent 节点最近两分钟内是否有有效心跳"`
+	ChannelType       string            `json:"channelType" label:"接入状态" desc:"agent 表示已接入 hiops-agent，none 表示未接入"`
+	GoNodeID          string            `json:"goNodeId,omitempty" label:"hiops-agent 节点编号" desc:"关联的 hiops-agent 执行节点唯一编号"`
+	GoNodeEnvironment string            `json:"goNodeEnvironment,omitempty" label:"节点归属目标" desc:"hiops-agent 节点登记的部署目标环境"`
+	GoNodeOnline      bool              `json:"goNodeOnline" label:"hiops-agent 在线状态" desc:"hiops-agent 节点最近两分钟内是否有有效心跳"`
 	EnterpriseID      string            `json:"enterpriseId,omitempty" label:"企业编号" desc:"基础数据中的所属企业标识"`
 	RegionID          string            `json:"regionId,omitempty" label:"区域编号" desc:"基础数据中的所属区域标识"`
 	RegionCode        string            `json:"regionCode,omitempty" label:"区域编码" desc:"所属区域编码"`

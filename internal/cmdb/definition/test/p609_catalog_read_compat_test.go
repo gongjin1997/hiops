@@ -157,7 +157,7 @@ func TestCMDBV1DynamicGroupsHostLedgerPostgres(t *testing.T) {
 	_ = createHost(envA, "web82-auto", "192.0.2.102", "planned")
 	_ = createHost(envA, "web82-maint", "192.0.2.103", "maintenance")
 
-	// 2. Offline & disabled Go Agent linked to active host ledger entries, plus an orphan online node_agents-only row.
+	// 2. Offline & disabled hiops-agent linked to active host ledger entries, plus an orphan online node_agents-only row.
 	offlineHostID := createHost(envA, "pool82-offline", "192.0.2.110", "active")
 	disabledHostID := createHost(envA, "pool82-disabled", "192.0.2.111", "active")
 	if _, err := h.DB.Exec(`INSERT INTO node_agents(id, project_id, name, address, environment, token_hash, host_asset_id, last_seen, disabled_at, retired_at) VALUES

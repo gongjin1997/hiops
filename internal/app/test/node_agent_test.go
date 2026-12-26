@@ -221,7 +221,7 @@ VALUES ('cmdb_host_t','provision-asset','{"id":"provision-asset","appid":"main",
 	identityRequest(t, router, "POST", testNativeAPI+"/environments/main/nodes/unregistered/provision", input, admin, 404, nil)
 	installedID := submit("install", "1.0.0")
 	awaitReceipt(installedID, "succeeded", "1.0.0")
-	wait("local inventory from installed Go Agent", func() bool {
+	wait("local inventory from installed hiops-agent", func() bool {
 		var state string
 		return envDB.QueryRowContext(ctx, `SELECT coalesce(payload->>'agent_status','')
 FROM cmdb_instances WHERE kind='cmdb_host_t' AND id='provision-asset'`).Scan(&state) == nil && state == "true"

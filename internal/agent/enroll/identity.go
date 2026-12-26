@@ -230,7 +230,7 @@ func matchEnrollmentRecord(p enrollmentProfile, r agentproto.EnrollRecord) error
 func CurrentAgentDigest() (string, error) {
 	f, err := os.Open("/proc/self/exe")
 	if err != nil {
-		return "", fmt.Errorf("读取本机 Go Agent: %w", err)
+		return "", fmt.Errorf("读取本机 hiops-agent: %w", err)
 	}
 	defer f.Close()
 	return transport.ProvisionDigest(f)

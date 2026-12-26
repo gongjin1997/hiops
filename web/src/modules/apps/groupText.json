@@ -55,7 +55,7 @@
     "delUser": "删除用户",
     "updateUser": "修改用户",
     "createStack": "服务进程纳管",
-    "installMinion": "节点通道部署",
+    "installMinion": "安装 hiops-agent",
     "common": "通用编排步骤",
     "app": "嵌套子模板",
     "releaseInstall": "软件包发布安装",

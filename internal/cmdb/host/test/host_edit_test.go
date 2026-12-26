@@ -66,7 +66,7 @@ func TestHostEditAndBatchPostgres(t *testing.T) {
 		t.Fatalf("%d edits audited, want 2", got)
 	}
 
-	// 接入了执行通道，名称和 IP 不能再改，别的可以。
+	// 接入了 hiops-agent，名称和 IP 不能再改，别的可以。
 	if _, err := h.DB.Exec(`INSERT INTO node_agents(id,project_id,name,address,environment,token_hash,last_seen,host_asset_id)
  VALUES($1,$2,'edit-b','192.0.2.12','staging',$3,now(),$4)`, "edit-node", h.EnvID, store.UID(), b.ID); err != nil {
 		t.Fatal(err)

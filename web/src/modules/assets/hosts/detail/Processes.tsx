@@ -1,4 +1,4 @@
-// 进程：登记在这台主机上的进程，和 Go Agent 最近一次看到的情况。
+// 进程：登记在这台主机上的进程，和 hiops-agent 最近一次看到的情况。
 import { msg } from '@/i18n'
 import { type Column, DataTable, KindName, Mono, Status, Time, TIME_WIDTH } from '@/kit'
 import { type Host, type ProcessDef, type ProcessHost, useProcesses } from '../../api'

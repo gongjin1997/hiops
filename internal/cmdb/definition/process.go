@@ -47,7 +47,7 @@ type CMDBProcessHost struct {
 	HostName        string `json:"hostName" label:"主机名"`
 	Address         string `json:"address" label:"IP 地址"`
 	LifecycleStatus string `json:"lifecycleStatus" label:"生命周期"`
-	State           string `json:"state" label:"运行情况" enum:"running,missing,unknown" desc:"running 最近一次采集看到了这个进程，missing 没看到，unknown 没法判断：没填进程名、主机没接入 Go Agent 或采集已过期"`
+	State           string `json:"state" label:"运行情况" enum:"running,missing,unknown" desc:"running 最近一次采集看到了这个进程，missing 没看到，unknown 没法判断：没填进程名、主机没接入 hiops-agent 或采集已过期"`
 	ObservedAt      string `json:"observedAt" label:"采集时间" desc:"判断依据的采集时间，没有时为空"`
 }
 

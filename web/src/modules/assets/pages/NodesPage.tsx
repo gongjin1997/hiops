@@ -1,4 +1,4 @@
-// 执行节点（页面设计「执行节点」，列表模式）：本环境的 Go Agent 节点，表格和蜂窝两种视图。
+// 执行节点（页面设计「执行节点」，列表模式）：本环境的 hiops-agent 节点，表格和蜂窝两种视图。
 // 巡检从工具栏进入，是单独的页面，不分页签（D54）。
 import { useMemo, useState } from 'react'
 import { Hexagon, List, Plus } from 'lucide-react'

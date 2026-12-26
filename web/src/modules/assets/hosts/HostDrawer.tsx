@@ -1,4 +1,4 @@
-// 添加、编辑主机。编辑只提交改过的字段；接入了执行通道或还在规划里的主机，名称和 IP 不能改。
+// 添加、编辑主机。编辑只提交改过的字段；接入了 hiops-agent 或还在规划里的主机，名称和 IP 不能改。
 import { msg } from '@/i18n'
 import { Form, FormDrawer, FormSection, Input, Notice, Select, Textarea } from '@/kit'
 import {

@@ -6,9 +6,9 @@
   "failed": "读取失败，请刷新重试",
   "missing": "未确认",
   "retired": "已退役",
-  "channelUnknown": "缺少有效的执行通道记录",
-  "agentUnknown": "未取得有效的 Go Agent 心跳信息",
-  "alarmUnknown": "通道有心跳，未能确认告警是否已恢复",
+  "channelUnknown": "没有取得有效的接入记录",
+  "agentUnknown": "未取得有效的 hiops-agent 心跳信息",
+  "alarmUnknown": "有心跳，未能确认告警是否已恢复",
   "incomplete": "尚有主机状态未确认",
   "alarmFailure": "告警读取失败，无法确认全部主机状态。",
   "noAlarm": "没有读取告警的权限，无法确认全部主机状态。",
@@ -17,6 +17,6 @@
   "health": "节点健康",
   "bad": "异常主机",
   "confirmed": "已确认异常",
-  "lostAlert": "Go Agent 心跳已失效，有未恢复告警",
+  "lostAlert": "hiops-agent 心跳已失效，有未恢复告警",
   "noHealth": "仅列出已确认的异常，仍有主机状态未确认。"
 }

@@ -480,7 +480,7 @@ func TestModernStackCommandOwnershipDriftAndRollbackPostgres(t *testing.T) {
 	}
 }
 
-func TestModernStackCommandDualRealGoAgentEndToEndPostgres(t *testing.T) {
+func TestModernStackCommandDualRealAgentEndToEndPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 2)
 	currentUser, err := user.Current()
 	if err != nil {
@@ -512,7 +512,7 @@ func TestModernStackCommandDualRealGoAgentEndToEndPostgres(t *testing.T) {
 				return reg.ID, reg.SHA256
 			}
 			if time.Now().After(deadline) {
-				t.Fatalf("timed out waiting for both real Go Agents to sync %s", name)
+				t.Fatalf("timed out waiting for both real hiops-agent nodes to sync %s", name)
 			}
 			time.Sleep(150 * time.Millisecond)
 		}
@@ -582,7 +582,7 @@ func TestModernStackCommandDualRealGoAgentEndToEndPostgres(t *testing.T) {
 		"statusChecks": []map[string]any{},
 	}, http.StatusOK, nil)
 
-	// Verify GET /ops exposes 2 verified Go Agent commandTargets and independent 64-hex commandBinding.
+	// Verify GET /ops exposes 2 verified hiops-agent commandTargets and independent 64-hex commandBinding.
 	var opsView map[string]any
 	h.API(http.MethodGet, base+"/deploy/stacks/"+st.ID+"/ops", nil, http.StatusOK, &opsView)
 	cmdBinding, _ := opsView["commandBinding"].(string)
@@ -622,7 +622,7 @@ func TestModernStackCommandDualRealGoAgentEndToEndPostgres(t *testing.T) {
 		}
 	}
 
-	// Execute "start" (exit 0) across both real Go Agents under ONE jobId.
+	// Execute "start" (exit 0) across both real hiops-agent nodes under ONE jobId.
 	var runOK stackops.DeployStackOpsCommandRunResponse
 	h.API(http.MethodPost, base+"/deploy/stacks/"+st.ID+"/ops/commands/start/run", map[string]any{
 		"expectedBinding": cmdBinding,
@@ -642,14 +642,14 @@ func TestModernStackCommandDualRealGoAgentEndToEndPostgres(t *testing.T) {
 	// Verify shared parameter + literal + stackId reached the real agent execution.
 	matches, _ := filepath.Glob(okMarker + ".*")
 	if len(matches) == 0 {
-		t.Fatal("expected marker file written by real Go Agent script")
+		t.Fatal("expected marker file written by real hiops-agent script")
 	}
 	content, err := os.ReadFile(matches[0])
 	if err != nil || string(content) != "prod-blue:steady:"+st.ID {
 		t.Fatalf("unexpected marker file content %q (err=%v)", string(content), err)
 	}
 
-	// Execute "probe42" (exit 42) across both real Go Agents under ONE jobId.
+	// Execute "probe42" (exit 42) across both real hiops-agent nodes under ONE jobId.
 	var run42 stackops.DeployStackOpsCommandRunResponse
 	h.API(http.MethodPost, base+"/deploy/stacks/"+st.ID+"/ops/commands/probe42/run", map[string]any{
 		"expectedBinding": cmdBinding,

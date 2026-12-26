@@ -8,7 +8,7 @@ import { archive, checkInstalled, client, issue, origin as base, releaseInput, r
 
 const adminPassword = process.env.HIOPS_ADMIN_PASSWORD,
   bin = process.env.HIOPS_TEST_AGENT_BIN;
-assert.ok(bin, "Set HIOPS_TEST_AGENT_BIN to the isolated Go agent binary");
+assert.ok(bin, "Set HIOPS_TEST_AGENT_BIN to the isolated hiops-agent binary");
 const tag = randomUUID().slice(0, 8),
   root = mkdtempSync(join(tmpdir(), "hiops-rollout-")),
   children = [];
@@ -16,7 +16,7 @@ async function wait(read) {
   const deadline = Date.now() + 100000;
   while (Date.now() < deadline) {
     if (children.some(c => c.launchFailed || c.exitCode !== null || c.signalCode))
-      throw Error("Go agent exited before rollout completed");
+      throw Error("hiops-agent exited before rollout completed");
     const r = await read();
     if (r) return r;
     await new Promise((ok) => setTimeout(ok, 220));
@@ -167,7 +167,7 @@ try {
   assert.equal(tasks.size, 6);
   assert.equal((await op(p + "/changes")).length, 3);
   console.log(
-    "PASS two independent Go agents, three confirmed two-wave releases, 6 physical installations, canary gate, unchanged second node before release, exact build and config bytes, version rollback",
+    "PASS two independent hiops-agent nodes, three confirmed two-wave releases, 6 physical installations, canary gate, unchanged second node before release, exact build and config bytes, version rollback",
   );
 } finally {
   for (const child of children) child.kill("SIGTERM");

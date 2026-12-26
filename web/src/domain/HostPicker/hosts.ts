@@ -11,7 +11,7 @@ export interface PickerHost {
   topologyNodeName?: string
 }
 
-/** 值用主机编号还是主机名（执行通道按节点名称寻址的作业用主机名） */
+/** 值用主机编号还是主机名（作业按节点名称找主机，用主机名） */
 export type ValueKey = 'id' | 'hostName'
 
 export const keyOf = (h: PickerHost, key: ValueKey) => (key === 'id' ? h.id : h.hostName)

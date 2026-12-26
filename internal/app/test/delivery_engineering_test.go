@@ -757,7 +757,7 @@ func TestEngineeringServiceChecksWithRealAgentNoExternalServices(t *testing.T) {
 
 	admin := loginProjectionUser(t, h, "admin")
 
-	// Register an ops script in ops_script_t and register it on the local real Go Agent.
+	// Register an ops script in ops_script_t and register it on the local real hiops-agent.
 	curUser, err := user.Current()
 	if err != nil {
 		t.Fatal(err)
@@ -793,7 +793,7 @@ func TestEngineeringServiceChecksWithRealAgentNoExternalServices(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Enroll a real Go Agent node.
+	// Enroll a real hiops-agent node.
 	nodeToken := "svc-check-agent-token-0123456789abcdef"
 	if _, err := db.Exec(`INSERT INTO node_agents(id,project_id,name,address,environment,token_hash)
  VALUES('check-node-1','main','app-node-1','127.0.0.1','staging',$1)`, tokenDigest(nodeToken)); err != nil {
@@ -1010,7 +1010,7 @@ func TestEngineeringServiceChecksWithRealAgentNoExternalServices(t *testing.T) {
 		return "", ""
 	}
 
-	// 4. Resume start stage -> platform HTTP + real Go Agent process check MUST PASS!
+	// 4. Resume start stage -> platform HTTP + real hiops-agent process check MUST PASS!
 	startStatus, startDoc := driveStage("start")
 	if startStatus != "success" {
 		t.Fatalf("expected start stage success, got %q (%s)", startStatus, startDoc)
@@ -1023,7 +1023,7 @@ func TestEngineeringServiceChecksWithRealAgentNoExternalServices(t *testing.T) {
 		t.Fatalf("expected startSummary checkItems and passRate=100, got %s", startDoc)
 	}
 
-	// 5. Run test stage -> platform TCP + real Go Agent local HTTP + real Go Agent registered script check MUST PASS!
+	// 5. Run test stage -> platform TCP + real hiops-agent local HTTP + real hiops-agent registered script check MUST PASS!
 	testStatus, testDoc := driveStage("test")
 	if testStatus != "success" {
 		t.Fatalf("expected test stage success, got %q (%s)", testStatus, testDoc)
@@ -1223,7 +1223,7 @@ func TestEngineeringServiceChecksReportHostsWithoutAgent(t *testing.T) {
 		gotByHost[r.TargetHost] = struct{ verdict, msg string }{r.Verdict, r.Message}
 	}
 	if gotByHost[agentHost].verdict != observe.VerdictPassed {
-		t.Fatalf("expected Go Agent host %s to pass via Dispatch, got %+v", agentHost, gotByHost[agentHost])
+		t.Fatalf("expected hiops-agent host %s to pass via Dispatch, got %+v", agentHost, gotByHost[agentHost])
 	}
 	if gotByHost[bareHost].verdict != observe.VerdictFailed || gotByHost[bareHost].msg != engineering.HostWithoutAgentMessage {
 		t.Fatalf("expected host %s to report %q, got %+v", bareHost, engineering.HostWithoutAgentMessage, gotByHost[bareHost])

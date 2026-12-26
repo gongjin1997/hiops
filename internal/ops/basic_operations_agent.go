@@ -835,7 +835,7 @@ func (s *Service) reportBasicOperation(w http.ResponseWriter, r *http.Request) {
 }
 
 func completeBasicTarget(ctx context.Context, tx *sql.Tx, c basicClaim, host string, out agentproto.OperationResult) error {
-	return completeBasicTargetFrom(ctx, tx, c, host, out, "Go Agent")
+	return completeBasicTargetFrom(ctx, tx, c, host, out, "hiops-agent")
 }
 
 func completeBasicTargetFrom(ctx context.Context, tx *sql.Tx, c basicClaim, host string, out agentproto.OperationResult, source string) error {

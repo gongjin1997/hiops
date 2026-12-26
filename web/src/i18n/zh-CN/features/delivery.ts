@@ -378,7 +378,7 @@ export const delivery = {
     } as Record<string, string>,
     category: {
       node_online: '节点在线',
-      exec_channel: '执行通道',
+      exec_channel: '主机接入',
       host_resources: '主机资源',
       port_check: '端口',
       connectivity_db: '数据库连通',

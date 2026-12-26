@@ -178,7 +178,7 @@ func (q nodeQuery) registered(ctx context.Context, tx *sql.Tx) (registration, st
 	return s, stamp, nil
 }
 
-// Page only eligible Go agents and bind the receipt by project, id AND
+// Page only eligible nodes and bind the receipt by project, id AND
 // current name. Validate array shape before testing membership of a digest.
 const nodeStatusQuery = `WITH page AS MATERIALIZED (
  SELECT n.id,n.name,n.script_signing_key_rotated_at FROM node_agents n WHERE n.project_id=$1

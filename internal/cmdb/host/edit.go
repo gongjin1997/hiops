@@ -319,7 +319,7 @@ func differences(before, after catalog.Doc) map[string]any {
 	return out
 }
 
-// rename 改主机名和 IP。已经接入执行通道的主机不能改：节点靠名称和地址认主机，改了就对不上。
+// rename 改主机名和 IP。已经接入 hiops-agent 的主机不能改：节点靠名称和地址认主机，改了就对不上。
 // 写进部署规划的主机不能改名，规划里记的是主机名。
 func rename(ctx context.Context, tx *sql.Tx, scope catalog.Scope, host catalog.Doc, name, address *string) (bool, error) {
 	newName, newAddress := host.Str("host_name"), host.Str("host_innerip")
@@ -348,7 +348,7 @@ func rename(ctx context.Context, tx *sql.Tx, scope catalog.Scope, host catalog.D
 		return false, err
 	}
 	if len(nodes) > 0 || catalog.ComputeHostChannelType(host) != catalog.HostChannelNone {
-		return reject("主机已接入执行通道，名称和 IP 不能改")
+		return reject("主机已接入 hiops-agent，名称和 IP 不能改")
 	}
 	if nameChanged {
 		var planned bool

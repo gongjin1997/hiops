@@ -22,7 +22,7 @@ function useEnvHosts(env: string, enabled: boolean) {
 }
 
 /**
- * 已选目标主机的清单（整页表单的摘要栏用）：主机名、IP、执行通道和在线状态。
+ * 已选目标主机的清单（整页表单的摘要栏用）：主机名、IP 和接入状态。
  * 顶上一行写“共 N 台，M 台在线”；有离线或找不到的主机时用警示色，执行前就能看见。
  */
 export function TargetHostList({
@@ -76,9 +76,9 @@ export interface HostPickerProps {
   /** 已选主机：按 valueKey 取主机的编号或主机名 */
   value?: string[]
   onChange?: (value: string[]) => void
-  /** 值用主机编号（默认）还是主机名（执行通道按节点名称寻址的作业用主机名） */
+  /** 值用主机编号（默认）还是主机名（作业按节点名称找主机，用主机名） */
   valueKey?: ValueKey
-  /** 只能选有 Go Agent 通道的主机（运维作业经 Go Agent 执行） */
+  /** 只能选有 hiops-agent 通道的主机（运维作业经 hiops-agent 执行） */
   requireAgent?: boolean
   disabled?: boolean
   /** 表单校验失败时的状态 */

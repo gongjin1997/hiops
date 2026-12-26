@@ -40,7 +40,7 @@ type CheckMember struct {
 type CommandTarget struct {
 	MemberID string `json:"memberId" label:"成员编号"`
 	HostName string `json:"hostName" label:"主机名"`
-	Channel  string `json:"channel" label:"执行通道" enum:"agent"`
+	Channel  string `json:"channel" label:"执行方式" enum:"agent"`
 	NodeID   string `json:"-"`
 	Address  string `json:"-"`
 }

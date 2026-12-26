@@ -49,7 +49,7 @@ type StackCommandReceipt struct {
 	JobID    string `json:"jobId" label:"作业编号"`
 	TargetID string `json:"targetId" label:"目标作业编号"`
 	HostName string `json:"hostName" label:"主机名"`
-	Channel  string `json:"channel" label:"执行通道" enum:"agent"`
+	Channel  string `json:"channel" label:"执行方式" enum:"agent"`
 	Status   string `json:"status" label:"受理状态"`
 }
 
@@ -496,7 +496,7 @@ func (s *Service) queueCommandTx(ctx context.Context, tx *sql.Tx, req deploy.Sta
 		return exec.Receipt{}, deploy.IACScriptRejection("堆栈运维命令未返回有效主机回执")
 	}
 	if _, err = tx.ExecContext(ctx, `INSERT INTO ops_job_logs(id,job_oid,running_log,created_date,created_by)
- VALUES($1,$1,jsonb_build_array(jsonb_build_object('taskType','start','message','已通过统一执行通道登记堆栈运维命令'))::text,clock_timestamp(),$2)`, req.JobID, req.Actor); err != nil {
+ VALUES($1,$1,jsonb_build_array(jsonb_build_object('taskType','start','message','已登记堆栈运维命令，等待 hiops-agent 执行'))::text,clock_timestamp(),$2)`, req.JobID, req.Actor); err != nil {
 		return exec.Receipt{}, err
 	}
 	return receipts[0], nil

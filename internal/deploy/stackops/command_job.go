@@ -28,7 +28,7 @@ type StackCommandJobTarget struct {
 	MemberID   string `json:"memberId" label:"成员编号"`
 	TargetID   string `json:"targetId" label:"目标作业编号"`
 	HostName   string `json:"hostName" label:"主机名"`
-	Channel    string `json:"channel" label:"执行通道" enum:"agent"`
+	Channel    string `json:"channel" label:"执行方式" enum:"agent"`
 	Status     string `json:"status" label:"执行状态" enum:"queued,running,success,fail,canceled,timeout,unknown"`
 	FinishedAt string `json:"finishedAt,omitempty" label:"完成时间"`
 	ExitCode   *int   `json:"exitCode,omitempty" label:"退出码"`
@@ -48,7 +48,7 @@ type StackCommandJob struct {
 	CommandName     string                  `json:"commandName" label:"运维命令名称"`
 	TargetID        string                  `json:"targetId,omitempty" label:"目标作业编号"`
 	HostName        string                  `json:"hostName,omitempty" label:"主机名"`
-	Channel         string                  `json:"channel,omitempty" label:"执行通道"`
+	Channel         string                  `json:"channel,omitempty" label:"执行方式"`
 	Status          string                  `json:"status" label:"执行状态"`
 	FinishedAt      string                  `json:"finishedAt,omitempty" label:"完成时间"`
 	ExitCode        *int                    `json:"exitCode,omitempty" label:"退出码"`

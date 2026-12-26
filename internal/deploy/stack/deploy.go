@@ -115,7 +115,7 @@ func (s Service) runDBStackStatusChecks(r *http.Request, scope CheckScope) (cont
 
 func (s Service) deployStackCommandUnified(r *http.Request, app, actor string, stack contract.Document, commandName string, dbCmd *contract.StackOpsCommand, legacyCmd contract.Document) (contract.Reply, error) {
 	if s.StackCommandExec.Queue == nil {
-		return contract.Reply{}, contract.ModelError("当前环境未启用统一堆栈命令执行通道")
+		return contract.Reply{}, contract.ModelError("当前环境没有启用堆栈运维命令")
 	}
 	host := stack.String("hostName")
 	address := stack.String("hostIp")
@@ -219,7 +219,7 @@ func (s Service) deployStackCommandUnified(r *http.Request, app, actor string, s
 		"executor": stackUnifiedExecutor, "status": "running",
 		"targetId": receipt.TargetID, "timeOut": timeout, "execResult": []contract.Document{},
 	}
-	addStackScriptLog(row, "start", "已通过统一执行通道("+string(receipt.Channel)+")派发堆栈命令")
+	addStackScriptLog(row, "start", "已派发给主机上的 hiops-agent")
 	if err := contract.SaveDocument(ctx, tx, contract.StackLogFamily, jobID, row); err != nil {
 		return contract.Reply{}, err
 	}

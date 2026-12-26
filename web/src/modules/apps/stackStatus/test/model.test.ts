@@ -142,7 +142,7 @@ it('无检查时只链接已证同版，缺权限或归属时保留提示', () =
     project(noChecks, { ...ctx, stack: { ...stack, templateVersion: undefined } }),
   ).toBeUndefined()
 })
-it('现代堆栈只采信独立 commandBinding 与整组 Go Agent commandTargets，绝不借用检查成员', () => {
+it('现代堆栈只采信独立 commandBinding 与整组 hiops-agent commandTargets，绝不借用检查成员', () => {
   const command = { id: 'cmd', commandName: 'demo', scriptStatus: 'approved' }
   const cmdBinding = 'b'.repeat(64)
   const cmdTargets = members.map((m) => ({ ...m, channel: 'agent' }))

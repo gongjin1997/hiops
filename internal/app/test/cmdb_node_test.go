@@ -127,7 +127,7 @@ func TestHostAssetAggregationMasterDataAndRetireGuards(t *testing.T) {
 	// =========================================================================
 	// 2. hiops-agent enrollment of a host
 	// =========================================================================
-	// Seed a Go Agent node with the host's name and address.
+	// Seed a hiops-agent node with the host's name and address.
 	goToken := "p404-node-token-0123456789abcdef"
 	if _, err := db.Exec(`INSERT INTO node_agents(id,project_id,name,address,environment,token_hash,last_seen) VALUES
  ('node-p404-host','main','core-app-01','10.88.1.10','staging',$1,now())`, tokenDigest(goToken)); err != nil {
@@ -285,7 +285,7 @@ INSERT INTO ops_basic_targets(id,job,task,node_id,node_name,address,environment,
 	// =========================================================================
 	// 4. Retired Hosts Rejected as Release, Ops Job, Exec & Deploy Targets
 	// =========================================================================
-	// 4a. Release targeting retired Go Agent node -> rejected (422 via Z4 host-scope check).
+	// 4a. Release targeting retired hiops-agent node -> rejected (422 via Z4 host-scope check).
 	var relErr struct {
 		Error httpx.ErrorBody `json:"error"`
 	}
@@ -434,7 +434,7 @@ func TestHostCollectionDefaultOnProvenanceAndRegionRules(t *testing.T) {
 		t.Fatalf("expected automatic region classification on create, got %+v", created)
 	}
 
-	// 3. Enroll web-01 as a Go Agent node and run agent WITHOUT HIOPS_AGENT_REPORT_INVENTORY env var (default ON).
+	// 3. Enroll web-01 as a hiops-agent node and run agent WITHOUT HIOPS_AGENT_REPORT_INVENTORY env var (default ON).
 	nodeToken := "p303-inventory-agent-token-0123456789"
 	if _, err := db.Exec(`INSERT INTO node_agents(id,project_id,name,address,environment,token_hash)
  VALUES('p303-node-1','main','web-01','10.20.1.15','staging',$1)`, tokenDigest(nodeToken)); err != nil {

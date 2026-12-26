@@ -407,7 +407,7 @@ func (s *Service) queueMultiCommandTx(ctx context.Context, tx *sql.Tx, req moder
 		return nil, deploy.IACScriptRejection("堆栈运维命令未返回完整的主机回执")
 	}
 	if _, err = tx.ExecContext(ctx, `INSERT INTO ops_job_logs(id,job_oid,running_log,created_date,created_by)
- VALUES($1,$1,jsonb_build_array(jsonb_build_object('taskType','start','message','已通过统一执行通道登记整栈运维命令'))::text,clock_timestamp(),$2)`,
+ VALUES($1,$1,jsonb_build_array(jsonb_build_object('taskType','start','message','已登记整栈运维命令，等待各主机的 hiops-agent 执行'))::text,clock_timestamp(),$2)`,
 		req.JobID, req.Actor); err != nil {
 		return nil, err
 	}

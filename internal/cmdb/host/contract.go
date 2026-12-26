@@ -21,8 +21,8 @@ type CreateHostRequest struct {
 // UpdateHostRequest 修改一台主机。没写的字段不动；写空串是清空。
 type UpdateHostRequest struct {
 	Revision       int                `json:"revision" label:"当前主机修订" desc:"提交前读取的主机修订号，过期返回冲突" required:"true" minimum:"1"`
-	HostName       *string            `json:"hostName,omitempty" label:"主机名" desc:"接入了 Go Agent 的主机不能改" minLength:"1" maxLength:"32" pattern:"^[A-Za-z0-9_.-]+$"`
-	Address        *string            `json:"address,omitempty" label:"IP 地址" desc:"接入了 Go Agent 的主机不能改" minLength:"1" maxLength:"64"`
+	HostName       *string            `json:"hostName,omitempty" label:"主机名" desc:"接入了 hiops-agent 的主机不能改" minLength:"1" maxLength:"32" pattern:"^[A-Za-z0-9_.-]+$"`
+	Address        *string            `json:"address,omitempty" label:"IP 地址" desc:"接入了 hiops-agent 的主机不能改" minLength:"1" maxLength:"64"`
 	RegionID       *string            `json:"regionId,omitempty" label:"区域" desc:"清空后按区域规则自动归类" maxLength:"128"`
 	SecurityZoneID *string            `json:"securityZoneId,omitempty" label:"安全域" desc:"清空后按区域规则自动归类" maxLength:"128"`
 	TopologyNodeID *string            `json:"topologyNodeId,omitempty" label:"业务节点" desc:"业务拓扑节点编号，清空后从业务拓扑里拿下来" maxLength:"128"`
@@ -96,7 +96,7 @@ func init() {
 	}
 	c.Ops["PUT "+base+"/{hostId}"] = openapi.OperationOverride{
 		RequestSchema: "UpdateHostRequest", ResponseSchema: "HostAssetView",
-		Description: "修改主机资产。没写的字段不动，写空串是清空；区域、安全域清空后按区域规则重新归类。手工填的归属之后不会被采集和规则改掉。接入了 Go Agent、或者写进了部署规划的主机不能改主机名，前者也不能改 IP。",
+		Description: "修改主机资产。没写的字段不动，写空串是清空；区域、安全域清空后按区域规则重新归类。手工填的归属之后不会被采集和规则改掉。接入了 hiops-agent、或者写进了部署规划的主机不能改主机名，前者也不能改 IP。",
 	}
 	c.Ops["POST "+base+"/batch-assign"] = openapi.OperationOverride{
 		RequestSchema: "AssignHostsRequest", ResponseSchema: "HostBatchResult",
@@ -108,7 +108,7 @@ func init() {
 	}
 	c.Ops["POST "+base+"/batch-delete"] = openapi.OperationOverride{
 		RequestSchema: "DeleteHostsRequest", ResponseSchema: "DeleteHostsResult",
-		Description: "标记删除一批主机（1 至 100 台）：主机从列表、业务树和执行目标里移除，数据保留，名称和地址可以再登记；绑定的 Go 节点一起标记退役。有未结束的使用登记或在途作业的主机不能删，一台不能删时整批都不删（409，写明主机和原因）；有主机不存在或已删除时 404。",
+		Description: "标记删除一批主机（1 至 100 台）：主机从列表、业务树和执行目标里移除，数据保留，名称和地址可以再登记；绑定的 hiops-agent 节点一起标记退役。有未结束的使用登记或在途作业的主机不能删，一台不能删时整批都不删（409，写明主机和原因）；有主机不存在或已删除时 404。",
 	}
 	c.Ops["PUT "+base+"/{hostId}/lifecycle"] = openapi.OperationOverride{
 		RequestSchema: "UpdateHostLifecycleRequest", ResponseSchema: "HostAssetView",
