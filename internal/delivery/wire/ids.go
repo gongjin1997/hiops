@@ -9,12 +9,12 @@ import (
 	"time"
 )
 
-type snowflake struct {
+type Snowflake struct {
 	sync.Mutex
 	lastMillis, sequence, workerBits int64
 }
 
-var ids = snowflake{lastMillis: -1, workerBits: legacyWorkerBits()}
+var ids = Snowflake{lastMillis: -1, workerBits: legacyWorkerBits()}
 
 func legacyWorkerBits() int64 {
 	var datacenter int64
@@ -36,15 +36,15 @@ func legacyWorkerBits() int64 {
 
 // CurrentTime advances by elapsed monotonic time across a backward clock
 // correction. Forward corrections update the wall-clock anchor immediately.
-type modelClock struct {
+type ModelClock struct {
 	sync.Mutex
 	anchor time.Time
 	wall   time.Time
 }
 
-var releaseClock modelClock
+var releaseClock ModelClock
 
-func (c *modelClock) observe(elapsed, wall time.Time) time.Time {
+func (c *ModelClock) observe(elapsed, wall time.Time) time.Time {
 	if c.anchor.IsZero() {
 		c.anchor, c.wall = elapsed, wall
 		return wall
@@ -64,7 +64,7 @@ func CurrentTime() time.Time {
 	return releaseClock.observe(now, now.Round(0))
 }
 
-func (s *snowflake) nextAt(millis int64) (string, error) {
+func (s *Snowflake) nextAt(millis int64) (string, error) {
 	s.Lock()
 	defer s.Unlock()
 	if millis <= s.lastMillis {
@@ -81,18 +81,16 @@ func (s *snowflake) nextAt(millis int64) (string, error) {
 	return strconv.FormatInt((millis-1680278400000)<<22|s.workerBits|s.sequence, 10), nil
 }
 
-type Snowflake = snowflake
 
 func NewSnowflakeForTest(workerBits int64) *Snowflake {
-	return &snowflake{lastMillis: -1, workerBits: workerBits}
+	return &Snowflake{lastMillis: -1, workerBits: workerBits}
 }
 
-func (s *snowflake) NextAtForTest(millis int64) (string, error) { return s.nextAt(millis) }
-func (s *snowflake) LastMillisForTest() int64                   { return s.lastMillis }
+func (s *Snowflake) NextAtForTest(millis int64) (string, error) { return s.nextAt(millis) }
+func (s *Snowflake) LastMillisForTest() int64                   { return s.lastMillis }
 
-type ModelClock = modelClock
 
-func (c *modelClock) ObserveForTest(elapsed, wall time.Time) time.Time {
+func (c *ModelClock) ObserveForTest(elapsed, wall time.Time) time.Time {
 	return c.observe(elapsed, wall)
 }
 

@@ -23,14 +23,14 @@ import (
 )
 
 const (
-	modelFileDirectory = ".hiops-model-file"
+	ModelFileDirectory = ".hiops-model-file"
 	modelFileRecord    = "pending.json"
 	modelFileMaxRecord = 16 << 10
 )
 
 var errModelFileRetry = errors.New("节点模型文件传输暂缓")
 
-type pendingModelFile struct {
+type PendingModelFile struct {
 	Binding  string                      `json:"binding"`
 	Work     agentproto.OperationWork    `json:"work"`
 	Prepared bool                        `json:"prepared,omitempty"`
@@ -45,17 +45,17 @@ func validModelFileWork(w *agentproto.OperationWork) bool {
 		w.IACScript == nil && w.StackStatus == nil && w.ScriptDigest == "" && w.ScriptType == "" && w.Check == "" && len(w.Parameters) == 0
 }
 
-func (a *agent) modelFileBinding() string {
+func (a *Runner) modelFileBinding() string {
 	sum := sha256.Sum256([]byte("model-file-v1\x00" + a.iacScriptReceiptBinding()))
 	return hex.EncodeToString(sum[:])
 }
 
-func (a *agent) HasPendingModelFile() bool {
-	_, err := os.Lstat(filepath.Join(a.Opts.Root, modelFileDirectory, modelFileRecord))
+func (a *Runner) HasPendingModelFile() bool {
+	_, err := os.Lstat(filepath.Join(a.Opts.Root, ModelFileDirectory, modelFileRecord))
 	return err == nil
 }
 
-func (a *agent) LoadPendingModelFile(dir string) (*pendingModelFile, error) {
+func (a *Runner) LoadPendingModelFile(dir string) (*PendingModelFile, error) {
 	path := filepath.Join(dir, modelFileRecord)
 	info, err := os.Lstat(path)
 	if errors.Is(err, os.ErrNotExist) {
@@ -65,7 +65,7 @@ func (a *agent) LoadPendingModelFile(dir string) (*pendingModelFile, error) {
 		return nil, errIACScriptReceiptPrivate
 	}
 	raw, err := transport.ReadManagedFile(path, modelFileMaxRecord)
-	var record pendingModelFile
+	var record PendingModelFile
 	if err != nil || len(raw) > modelFileMaxRecord || json.Unmarshal(raw, &record) != nil || !validModelFileWork(&record.Work) ||
 		!transport.LowercaseDigest(record.Binding) || record.Result != nil &&
 		(record.Result.IACScript != nil || record.Result.StackStatus != nil || record.Result.Success &&
@@ -75,8 +75,8 @@ func (a *agent) LoadPendingModelFile(dir string) (*pendingModelFile, error) {
 	return &record, nil
 }
 
-func (a *agent) resumeModelFile(ctx context.Context) (bool, error) {
-	dir, err := a.privateAgentWorkDirectory(modelFileDirectory, true)
+func (a *Runner) resumeModelFile(ctx context.Context) (bool, error) {
+	dir, err := a.privateAgentWorkDirectory(ModelFileDirectory, true)
 	if err != nil {
 		// Old BASIC operations keep working on installations without this slot.
 		return false, nil
@@ -92,8 +92,8 @@ func (a *agent) resumeModelFile(ctx context.Context) (bool, error) {
 	return false, a.continueModelFile(ctx, dir, record)
 }
 
-func (a *agent) acceptModelFile(ctx context.Context, w *agentproto.OperationWork) error {
-	dir, err := a.privateAgentWorkDirectory(modelFileDirectory, false)
+func (a *Runner) acceptModelFile(ctx context.Context, w *agentproto.OperationWork) error {
+	dir, err := a.privateAgentWorkDirectory(ModelFileDirectory, false)
 	if err != nil {
 		return err
 	}
@@ -111,14 +111,14 @@ func (a *agent) acceptModelFile(ctx context.Context, w *agentproto.OperationWork
 			}
 		}
 	}
-	record := &pendingModelFile{Binding: a.modelFileBinding(), Work: *w}
+	record := &PendingModelFile{Binding: a.modelFileBinding(), Work: *w}
 	if err := SavePendingModelFile(dir, record); err != nil {
 		return err
 	}
 	return a.continueModelFile(ctx, dir, record)
 }
 
-func SavePendingModelFile(dir string, record *pendingModelFile) error {
+func SavePendingModelFile(dir string, record *PendingModelFile) error {
 	if err := transport.WriteJSON(filepath.Join(dir, modelFileRecord), record); err != nil {
 		return errors.New("无法保存节点模型文件租约或回执")
 	}
@@ -140,7 +140,7 @@ func ModelFileSuccess(w *agentproto.OperationWork) agentproto.OperationResult {
 		FileUser: w.User, OwnerPrimaryGroup: true}
 }
 
-func (a *agent) continueModelFile(ctx context.Context, dir string, record *pendingModelFile) error {
+func (a *Runner) continueModelFile(ctx context.Context, dir string, record *PendingModelFile) error {
 	w := &record.Work
 	run, cancel := context.WithDeadline(ctx, w.ModelFile.Deadline)
 	defer cancel()
@@ -185,7 +185,7 @@ func (a *agent) continueModelFile(ctx context.Context, dir string, record *pendi
 	return removePendingModelFile(dir)
 }
 
-func (a *agent) installModelFile(ctx context.Context, dir string, record *pendingModelFile) error {
+func (a *Runner) installModelFile(ctx context.Context, dir string, record *PendingModelFile) error {
 	w := &record.Work
 	root, name, err := a.basicExchange(w)
 	if err != nil {

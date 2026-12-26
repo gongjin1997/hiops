@@ -15,26 +15,12 @@ import (
 	"hiops/internal/store"
 )
 
-var UsernamePattern = usernamePattern
 
-const (
-	ActiveLocalAccount         = activeLocalAccount
-	AppAccessSchema            = appAccessSchema
-	LegacyPortalIdentitySchema = legacyPortalIdentitySchema
-	NativeAccountsSchema       = nativeAccountsSchema
-	SSOSchema                  = ssoSchema
-	IdentityDirectorySchema    = identityDirectorySchema
-	AccountDirectorySchema     = accountDirectorySchema
-)
 
 func AccessPoliciesSchema() string {
 	return accessPoliciesSchema
 }
 
-type (
-	NativeAccount     = nativeAccount
-	AccountCredential = accountCredential
-)
 
 type loginLimiter struct {
 	mu            sync.Mutex
@@ -117,7 +103,7 @@ func (s *Service) tokenService() token.Service {
 	return token.Service{
 		DB:                 s.DB,
 		Routes:             s.Routes,
-		ActiveLocalAccount: activeLocalAccount,
+		ActiveLocalAccount: ActiveLocalAccount,
 		LegacyProject:      s.LegacyProject,
 		ActorAuth:          s.Actor,
 	}

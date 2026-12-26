@@ -9,15 +9,7 @@ import (
 	"hiops/internal/release"
 )
 
-const (
-	NodeEnrollmentSchema = nodeEnrollmentSchema
-	EnrollmentPath       = enrollmentPath
-	NodeProvisionPath    = nodeProvisionPath
 
-	ProvisionInFlightClause = provisionInFlight
-)
-
-type NodeEnrollmentInput = NodeEnrollmentRequest
 
 type Service struct {
 	DB      *sql.DB

@@ -8,7 +8,7 @@ import (
 	"hiops/internal/release"
 )
 
-const scheduleLocalLayout = "2006-01-02T15:04"
+const ScheduleLocalLayout = "2006-01-02T15:04"
 const scheduleGrace = time.Minute
 
 type ScheduleCalendar struct {
@@ -32,8 +32,8 @@ func parseScheduleCalendar(kind, timezone, localStart string, fe *httpx.FieldErr
 			zone = loaded
 		}
 	}
-	start, err := time.Parse(scheduleLocalLayout, localStart)
-	startValid := err == nil && start.Format(scheduleLocalLayout) == localStart && start.Year() >= 2000 && start.Year() <= 9998
+	start, err := time.Parse(ScheduleLocalLayout, localStart)
+	startValid := err == nil && start.Format(ScheduleLocalLayout) == localStart && start.Year() >= 2000 && start.Year() <= 9998
 	if !startValid {
 		fe.Add("localStart", "请输入有效的当地时间，精确到分钟")
 		return ScheduleCalendar{}
@@ -75,7 +75,7 @@ func (c ScheduleCalendar) slot(day time.Time) time.Time {
 		candidate := wall.Add(-time.Duration(offset) * time.Second)
 		candidateLocal := candidate.In(c.zone)
 		_, boundary := local.ZoneBounds()
-		if candidateLocal.Second() == 0 && candidateLocal.Format(scheduleLocalLayout) == wall.Format(scheduleLocalLayout) &&
+		if candidateLocal.Second() == 0 && candidateLocal.Format(ScheduleLocalLayout) == wall.Format(ScheduleLocalLayout) &&
 			(earliest.IsZero() || candidate.Before(earliest)) {
 			earliest = candidate
 		}
@@ -154,12 +154,12 @@ func (c ScheduleCalendar) lastAt(t time.Time) time.Time {
 	return time.Time{}
 }
 
-type scheduleDue struct {
+type ScheduleDue struct {
 	Eligible, SkippedThrough, Next time.Time
 }
 
-func (c ScheduleCalendar) due(next, now time.Time, policy string) scheduleDue {
-	var d scheduleDue
+func (c ScheduleCalendar) due(next, now time.Time, policy string) ScheduleDue {
+	var d ScheduleDue
 	if next.IsZero() || next.After(now) {
 		return d
 	}

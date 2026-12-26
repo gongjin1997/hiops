@@ -18,7 +18,7 @@ func CatalogLock(ctx context.Context, tx *sql.Tx, app string) error {
 	return err
 }
 
-func AssetChanges(d doc, actor string, created bool) {
+func AssetChanges(d Doc, actor string, created bool) {
 	d["last_updated_by"], d["last_updated_date"] = actor, Stamp()
 	if created {
 		d["created_by"], d["created_date"] = actor, d["last_updated_date"]

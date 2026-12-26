@@ -12,13 +12,13 @@ import (
 )
 
 const (
-	groups       = "modelgroup"
-	models       = "model"
-	columns      = "modelcolumns"
-	types        = "association"
-	associations = "modelassociation"
-	topology     = "businessmodel"
-	systemApp    = "cmdb_system"
+	GroupsKind       = "modelgroup"
+	ModelsKind       = "model"
+	ColumnsKind      = "modelcolumns"
+	TypesKind        = "association"
+	AssociationsKind = "modelassociation"
+	TopologyKind     = "businessmodel"
+	SystemApp        = "cmdb_system"
 )
 
 // Schema stores the original document families as independently keyed rows (historical v17 DDL).
@@ -291,17 +291,17 @@ END $$;
 // that table carries a kind discriminator column (P4-12).
 func TableForKind(kind string) (table string, hasKindCol bool) {
 	switch kind {
-	case models:
+	case ModelsKind:
 		return "cmdb_models", false
-	case groups:
+	case GroupsKind:
 		return "cmdb_model_groups", false
-	case columns:
+	case ColumnsKind:
 		return "cmdb_model_columns", false
-	case types:
+	case TypesKind:
 		return "cmdb_association_types", false
-	case associations:
+	case AssociationsKind:
 		return "cmdb_associations", false
-	case topology:
+	case TopologyKind:
 		return "cmdb_topology_levels", false
 	case bizCatalog:
 		return "cmdb_topology_nodes", false
@@ -309,54 +309,54 @@ func TableForKind(kind string) (table string, hasKindCol bool) {
 		return "cmdb_dynamic_groups", false
 	case processCatalog, hostProcessCatalog:
 		return "cmdb_processes", true
-	case systemUser:
+	case SystemUserKind:
 		return "cmdb_accounts", false
-	case systemUserHost:
+	case SystemUserHost:
 		return "cmdb_account_hosts", false
 	default:
 		return "cmdb_instances", true
 	}
 }
 
-type doc map[string]any
+type Doc map[string]any
 
-func (d doc) Str(key string) string { v, _ := d[key].(string); return v }
-func (d doc) Shown(key string) string {
+func (d Doc) Str(key string) string { v, _ := d[key].(string); return v }
+func (d Doc) Shown(key string) string {
 	if d[key] == nil {
 		return "null"
 	}
 	return d.Str(key)
 }
 
-type reader interface {
+type Reader interface {
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 }
 
-type predicate struct {
+type Predicate struct {
 	Table      string
 	Conditions []string
 	Args       []any
 	Lock       bool // 读出来要改，锁住这些行
 }
 
-func Where(kind string) predicate {
+func Where(kind string) Predicate {
 	table, hasKind := TableForKind(kind)
 	if hasKind {
-		return predicate{Table: table, Conditions: []string{"kind=$1"}, Args: []any{kind}}
+		return Predicate{Table: table, Conditions: []string{"kind=$1"}, Args: []any{kind}}
 	}
-	return predicate{Table: table, Conditions: []string{"TRUE"}, Args: nil}
+	return Predicate{Table: table, Conditions: []string{"TRUE"}, Args: nil}
 }
-func (p *predicate) Add(expression string, value any) {
+func (p *Predicate) Add(expression string, value any) {
 	p.Args = append(p.Args, value)
 	p.Conditions = append(p.Conditions, strings.ReplaceAll(expression, "?", fmt.Sprintf("$%d", len(p.Args))))
 }
-func (p *predicate) Match(key, value string) { p.Add("payload->>'"+key+"'=?", value) }
+func (p *Predicate) Match(key, value string) { p.Add("payload->>'"+key+"'=?", value) }
 
-func (p predicate) SQL() string { return strings.Join(p.Conditions, " AND ") }
+func (p Predicate) SQL() string { return strings.Join(p.Conditions, " AND ") }
 
 // All 读出全部符合条件的记录，不截断。
-func All(ctx context.Context, q reader, p predicate, sort string) ([]doc, error) {
+func All(ctx context.Context, q Reader, p Predicate, sort string) ([]Doc, error) {
 	statement := "SELECT payload FROM " + p.Table + " WHERE " + p.SQL() + " ORDER BY " + sort
 	if p.Lock {
 		statement += " FOR UPDATE"
@@ -366,7 +366,7 @@ func All(ctx context.Context, q reader, p predicate, sort string) ([]doc, error)
 		return nil, err
 	}
 	defer rows.Close()
-	out := make([]doc, 0)
+	out := make([]Doc, 0)
 	for rows.Next() {
 		d, err := ScanDocument(rows)
 		if err != nil {
@@ -377,19 +377,19 @@ func All(ctx context.Context, q reader, p predicate, sort string) ([]doc, error)
 	return out, rows.Err()
 }
 
-func ScanDocument(row interface{ Scan(...any) error }) (doc, error) {
+func ScanDocument(row interface{ Scan(...any) error }) (Doc, error) {
 	var payload []byte
 	if err := row.Scan(&payload); err != nil {
 		return nil, err
 	}
-	var d doc
+	var d Doc
 	decoder := json.NewDecoder(strings.NewReader(string(payload)))
 	decoder.UseNumber()
 	err := decoder.Decode(&d)
 	return d, err
 }
 
-func First(ctx context.Context, q reader, p predicate) (doc, error) {
+func First(ctx context.Context, q Reader, p Predicate) (Doc, error) {
 	d, err := ScanDocument(q.QueryRowContext(ctx, "SELECT payload FROM "+p.Table+" WHERE "+p.SQL()+" ORDER BY seq LIMIT 1", p.Args...))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
@@ -397,14 +397,14 @@ func First(ctx context.Context, q reader, p predicate) (doc, error) {
 	return d, err
 }
 
-func ByID(ctx context.Context, q reader, kind, id string) (doc, error) {
+func ByID(ctx context.Context, q Reader, kind, id string) (Doc, error) {
 	p := Where(kind)
 	p.Add("id=?", id)
 	return First(ctx, q, p)
 }
 
-func Persist(ctx context.Context, tx *sql.Tx, kind string, d doc, replace bool) error {
-	fields := make(doc, len(d))
+func Persist(ctx context.Context, tx *sql.Tx, kind string, d Doc, replace bool) error {
+	fields := make(Doc, len(d))
 	for k, v := range d {
 		if v != nil {
 			fields[k] = v

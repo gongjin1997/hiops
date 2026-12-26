@@ -136,11 +136,11 @@ func (s *Service) ackSignedScriptRegistry(w http.ResponseWriter, r *http.Request
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
-type basicNodeIdentity struct{ id, project, app, env, name, address, hash string }
+type BasicNodeIdentity struct{ id, project, app, env, name, address, hash string }
 
-func (s *Service) BasicAgentTx(r *http.Request) (*sql.Tx, basicNodeIdentity, error) {
+func (s *Service) BasicAgentTx(r *http.Request) (*sql.Tx, BasicNodeIdentity, error) {
 	id, hash := release.AgentHeader(r)
-	a := basicNodeIdentity{id: id, hash: hash}
+	a := BasicNodeIdentity{id: id, hash: hash}
 	denied := &httpx.ReleaseError{Status: 401, Message: "节点身份无效"}
 	if id == "" {
 		return nil, a, denied
@@ -192,7 +192,7 @@ func (s *Service) claimBasicOperation(w http.ResponseWriter, r *http.Request) {
 	var encoded []byte
 	var fingerprint string
 	var deadline time.Time
-	e = tx.QueryRowContext(ctx, `SELECT t.id,j.kind,t.job,t.task,j.parameters,coalesce(j.digest,''),coalesce(j.size_bytes,0),j.fingerprint
+	e = tx.QueryRowContext(ctx, `SELECT t.id,j.kind,t.job,t.task,j.parameters,coalesce(j.digest,''),coalesce(j.size_bytes,0),j.fingerprint,j.deadline
  FROM ops_basic_targets t JOIN ops_basic_jobs j ON j.job=t.job
  WHERE t.node_id=$1 AND t.environment=$2 AND t.node_name=$3 AND t.address=$4 AND t.credential_hash=$5 AND t.status='queued' AND j.deadline>clock_timestamp()
  AND (NOT starts_with(j.fingerprint,$6) OR $7)
@@ -201,7 +201,7 @@ func (s *Service) claimBasicOperation(w http.ResponseWriter, r *http.Request) {
  AND EXISTS(SELECT 1 FROM exec_targets k WHERE k.id=t.id AND k.status='running' AND k.external_ref=j.fingerprint)))
  AND NOT EXISTS(SELECT 1 FROM ops_basic_targets prev WHERE prev.job=t.job AND prev.ordinal<t.ordinal AND prev.status<>'success')
  ORDER BY j.deadline,t.ordinal,t.id LIMIT 1 FOR UPDATE OF j SKIP LOCKED`, a.id, a.env, a.name, a.address, a.hash,
-		serviceCheckFingerprintPrefix, r.Header.Get(agentproto.ServiceCheckHeader) == agentproto.ServiceCheckVersion, collect.Prefix, collectUser, collect.SupportsOptions(r)).
+		ServiceCheckFingerprintPrefix, r.Header.Get(agentproto.ServiceCheckHeader) == agentproto.ServiceCheckVersion, collect.Prefix, collectUser, collect.SupportsOptions(r)).
 		Scan(&id, &kind, &job, &task, &encoded, &digest, &size, &fingerprint, &deadline)
 	if errors.Is(e, sql.ErrNoRows) {
 		httpx.WriteJSON(w, 200, map[string]any{"work": nil})
@@ -221,7 +221,7 @@ func (s *Service) claimBasicOperation(w http.ResponseWriter, r *http.Request) {
 		work, allowed = hostaction.Claim(ctx, tx, s.CredentialKey, a.project, a.app, a.id, a.name, id, job, fingerprint)
 		if !allowed {
 			out := hostaction.Project(agentproto.OperationResult{})
-			if err := completeBasicTarget(ctx, tx, basicClaim{id: id, job: job, task: task, kind: kind}, a.name, out); err != nil || tx.Commit() != nil {
+			if err := completeBasicTarget(ctx, tx, BasicClaim{id: id, job: job, task: task, kind: kind}, a.name, out); err != nil || tx.Commit() != nil {
 				httpx.Fail(w, 503, "主机操作待核对")
 				return
 			}
@@ -232,7 +232,7 @@ func (s *Service) claimBasicOperation(w http.ResponseWriter, r *http.Request) {
 	if strings.HasPrefix(fingerprint, collect.Prefix) {
 		options, err := collect.ClaimOptions(r, tx, a.project, a.app, id)
 		if err != nil {
-			err = completeBasicTarget(ctx, tx, basicClaim{id: id, job: job, task: task, kind: kind}, a.name, agentproto.OperationResult{Message: "文件收集授权已失效"})
+			err = completeBasicTarget(ctx, tx, BasicClaim{id: id, job: job, task: task, kind: kind}, a.name, agentproto.OperationResult{Message: "文件收集授权已失效"})
 			if err == nil {
 				err = tx.Commit()
 			}
@@ -251,7 +251,7 @@ func (s *Service) claimBasicOperation(w http.ResponseWriter, r *http.Request) {
 		}
 		work = agentproto.OperationWork{User: work.User, Path: work.Path, Timeout: 120, Collection: options}
 	}
-	serviceCheck := strings.HasPrefix(fingerprint, serviceCheckFingerprintPrefix)
+	serviceCheck := strings.HasPrefix(fingerprint, ServiceCheckFingerprintPrefix)
 	if serviceCheck {
 		refused := ""
 		if work.ServiceCheck == nil || !work.ServiceCheck.Valid() {
@@ -260,7 +260,7 @@ func (s *Service) claimBasicOperation(w http.ResponseWriter, r *http.Request) {
 			refused = "节点程序版本过旧，升级后才能核对文件"
 		}
 		if refused != "" {
-			if err := completeBasicTarget(ctx, tx, basicClaim{id: id, job: job, task: task, kind: kind}, a.name,
+			if err := completeBasicTarget(ctx, tx, BasicClaim{id: id, job: job, task: task, kind: kind}, a.name,
 				agentproto.OperationResult{Message: refused}); err != nil {
 				httpx.InternalError(w, err)
 				return
@@ -314,7 +314,7 @@ func (s *Service) claimBasicOperation(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, 200, map[string]any{"work": work})
 }
 
-type basicClaim struct {
+type BasicClaim struct {
 	id, job, task, kind, status, digest, owner, pathname string
 	size                                                 int64
 	receipt                                              []byte
@@ -322,8 +322,8 @@ type basicClaim struct {
 	fingerprint                                          string
 }
 
-func LoadBasicClaim(r *http.Request, tx *sql.Tx, a basicNodeIdentity) (basicClaim, error) {
-	c := basicClaim{id: r.PathValue("target")}
+func LoadBasicClaim(r *http.Request, tx *sql.Tx, a BasicNodeIdentity) (BasicClaim, error) {
+	c := BasicClaim{id: r.PathValue("target")}
 	lease := r.Header.Get("X-Lease-Token")
 	if len(lease) != 64 {
 		return c, &httpx.ReleaseError{Status: 403, Message: "作业领取凭据无效"}
@@ -528,7 +528,7 @@ func (s *Service) reportBasicOperation(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, 422, "回执内容无效")
 		return
 	}
-	serviceCheck := strings.HasPrefix(c.fingerprint, serviceCheckFingerprintPrefix)
+	serviceCheck := strings.HasPrefix(c.fingerprint, ServiceCheckFingerprintPrefix)
 	if serviceCheck {
 		checkMeta, err := readServiceCheckWork(r.Context(), tx, c.job)
 		if err != nil {
@@ -593,11 +593,11 @@ func (s *Service) reportBasicOperation(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, 200, out)
 }
 
-func completeBasicTarget(ctx context.Context, tx *sql.Tx, c basicClaim, host string, out agentproto.OperationResult) error {
+func completeBasicTarget(ctx context.Context, tx *sql.Tx, c BasicClaim, host string, out agentproto.OperationResult) error {
 	return completeBasicTargetFrom(ctx, tx, c, host, out, "hiops-agent")
 }
 
-func completeBasicTargetFrom(ctx context.Context, tx *sql.Tx, c basicClaim, host string, out agentproto.OperationResult, source string) error {
+func completeBasicTargetFrom(ctx context.Context, tx *sql.Tx, c BasicClaim, host string, out agentproto.OperationResult, source string) error {
 	state := "fail"
 	if out.Success {
 		state = "success"
@@ -680,7 +680,7 @@ func (s *Service) ExpireBasicJob(ctx context.Context) (bool, error) {
 
 // receiveStream releases the claim transaction before reading the body.
 // The frozen locator remains durable even if the final receipt rolls back.
-func (s *Service) receiveStream(w http.ResponseWriter, r *http.Request, tx *sql.Tx, a basicNodeIdentity, c basicClaim, digest string) {
+func (s *Service) receiveStream(w http.ResponseWriter, r *http.Request, tx *sql.Tx, a BasicNodeIdentity, c BasicClaim, digest string) {
 	transfer, err := collect.PrepareStream(r, tx, s.CredentialKey, a.project, a.app, c.id, digest)
 	if err != nil {
 		httpx.Fail(w, 422, "收集流未协商或文件大小不受支持")

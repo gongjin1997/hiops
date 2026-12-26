@@ -11,7 +11,7 @@ import (
 
 // managedFileStatus describes files in the active installation for a locally
 // configured application. It never returns paths or file contents.
-func ManagedFileStatus(root string, key serviceKey) agentproto.ManagedFiles {
+func ManagedFileStatus(root string, key ServiceKey) agentproto.ManagedFiles {
 	item := agentproto.ManagedFiles{Application: key.Application, Environment: key.Environment, Status: "unavailable"}
 	if !transport.ApplicationPattern.MatchString(key.Application) || !transport.SafeComponent(key.Environment, 80) {
 		return item
@@ -70,7 +70,7 @@ func ManagedFileStatus(root string, key serviceKey) agentproto.ManagedFiles {
 	return item
 }
 
-func (a *agent) LocalManagedFiles() []agentproto.ManagedFiles {
+func (a *Manager) LocalManagedFiles() []agentproto.ManagedFiles {
 	items := make([]agentproto.ManagedFiles, 0, len(a.Policies()))
 	for key := range a.Policies() {
 		items = append(items, ManagedFileStatus(a.Opts.Root, key))

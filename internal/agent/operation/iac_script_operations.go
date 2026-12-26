@@ -24,7 +24,7 @@ const (
 	maxIACScriptReport        = agentproto.MaxIACScriptOutputBytes + agentproto.MaxIACScriptOutputNames + 2*iacScriptReportTokenBytes + 1
 )
 
-type iacRegisteredOperation struct {
+type IACRegisteredOperation struct {
 	RegisteredOperation
 	EnvironmentID string   `json:"environmentId"`
 	Outputs       []string `json:"outputs,omitempty"`
@@ -151,7 +151,7 @@ func validIACScriptWireFields(fields map[string]json.RawMessage) bool {
 	return true
 }
 
-func (a *agent) registeredIACOperation(w *agentproto.OperationWork) (*iacRegisteredOperation, error) {
+func (a *Runner) registeredIACOperation(w *agentproto.OperationWork) (*IACRegisteredOperation, error) {
 	binding := agentproto.IACScriptResult{Digest: w.ScriptDigest, User: w.User}
 	if w.Kind != "runscript" || w.ScriptType != "shell" && w.ScriptType != "sh" ||
 		!transport.ApplicationPattern.MatchString(w.Application) || !transport.SafeComponent(w.Environment, 80) || !transport.SafeComponent(w.IACScript.EnvironmentID, 128) ||
@@ -164,13 +164,13 @@ func (a *agent) registeredIACOperation(w *agentproto.OperationWork) (*iacRegiste
 	if err != nil {
 		return nil, err
 	}
-	var entries []iacRegisteredOperation
+	var entries []IACRegisteredOperation
 	decoder := json.NewDecoder(bytes.NewReader(file))
 	decoder.DisallowUnknownFields()
 	if decoder.Decode(&entries) != nil || entries == nil || decoder.Decode(new(any)) != io.EOF || len(entries) > 256 {
 		return nil, basicFileError("节点 IaC 运维脚本登记格式错误")
 	}
-	var entry *iacRegisteredOperation
+	var entry *IACRegisteredOperation
 	for i := range entries {
 		row := &entries[i]
 		if row.Application == w.Application && row.Environment == w.Environment && row.EnvironmentID == w.IACScript.EnvironmentID &&
@@ -195,7 +195,7 @@ func (a *agent) registeredIACOperation(w *agentproto.OperationWork) (*iacRegiste
 	return entry, nil
 }
 
-func (a *agent) RunIACScriptOperation(ctx context.Context, w *agentproto.OperationWork) agentproto.OperationResult {
+func (a *Runner) RunIACScriptOperation(ctx context.Context, w *agentproto.OperationWork) agentproto.OperationResult {
 	result := agentproto.OperationResult{IACScript: &agentproto.IACScriptResult{Digest: w.ScriptDigest, User: w.User}}
 	deadline := w.IACScript.Deadline
 	if deadline.IsZero() || !time.Now().Before(deadline) {
@@ -205,7 +205,7 @@ func (a *agent) RunIACScriptOperation(ctx context.Context, w *agentproto.Operati
 	ctx, cancel := context.WithDeadline(ctx, deadline)
 	defer cancel()
 	var (
-		entry  *iacRegisteredOperation
+		entry  *IACRegisteredOperation
 		source []byte
 		err    error
 	)
@@ -238,8 +238,8 @@ func (a *agent) RunIACScriptOperation(ctx context.Context, w *agentproto.Operati
 				return result
 			}
 		}
-		entry = &iacRegisteredOperation{
-			RegisteredOperation: registeredOperation{
+		entry = &IACRegisteredOperation{
+			RegisteredOperation: RegisteredOperation{
 				Application: signed.Application,
 				Environment: signed.Environment,
 				User:        execUser,
@@ -273,7 +273,7 @@ func (a *agent) RunIACScriptOperation(ctx context.Context, w *agentproto.Operati
 	return executeIACScript(ctx, entry, source, w.IACScript.Outputs, result)
 }
 
-func executeIACScript(ctx context.Context, entry *iacRegisteredOperation, source []byte, names []string, result agentproto.OperationResult) agentproto.OperationResult {
+func executeIACScript(ctx context.Context, entry *IACRegisteredOperation, source []byte, names []string, result agentproto.OperationResult) agentproto.OperationResult {
 	var writer *os.File
 	var reports <-chan iacScriptReport
 	var reportToken string

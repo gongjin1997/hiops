@@ -12,9 +12,6 @@ import (
 	"hiops/internal/release"
 )
 
-const (
-	NodeLifecycleSchema = nodeLifecycleSchema
-)
 
 type Service struct {
 	DB      *sql.DB

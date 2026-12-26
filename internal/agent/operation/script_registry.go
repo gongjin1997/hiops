@@ -20,31 +20,31 @@ import (
 )
 
 const (
-	signedScriptRegistryFilename = "script-registry.signed.json"
-	scriptSigningKeyFilename     = "script-signing.key.json"
+	SignedScriptRegistryFilename = "script-registry.signed.json"
+	ScriptSigningKeyFilename     = "script-signing.key.json"
 )
 
-type persistedScriptSigningKey struct {
+type PersistedScriptSigningKey struct {
 	NodeID     string `json:"nodeId"`
 	KeyVersion int    `json:"keyVersion"`
 	KeyHex     string `json:"keyHex"`
 }
 
-func (a *agent) signedScriptCachePath() string {
+func (a *Runner) signedScriptCachePath() string {
 	if strings.TrimSpace(a.Opts.Root) == "" {
 		return ""
 	}
-	return filepath.Join(a.Opts.Root, signedScriptRegistryFilename)
+	return filepath.Join(a.Opts.Root, SignedScriptRegistryFilename)
 }
 
-func (a *agent) scriptSigningKeyPath() string {
+func (a *Runner) scriptSigningKeyPath() string {
 	if strings.TrimSpace(a.Opts.Root) == "" {
 		return ""
 	}
-	return filepath.Join(a.Opts.Root, scriptSigningKeyFilename)
+	return filepath.Join(a.Opts.Root, ScriptSigningKeyFilename)
 }
 
-func (a *agent) HasSignedScriptCache() bool {
+func (a *Runner) HasSignedScriptCache() bool {
 	p := a.signedScriptCachePath()
 	if p == "" {
 		return false
@@ -53,7 +53,7 @@ func (a *agent) HasSignedScriptCache() bool {
 	return err == nil && info.Mode().IsRegular()
 }
 
-func (a *agent) loadScriptSigningKey() ([]byte, int, error) {
+func (a *Runner) loadScriptSigningKey() ([]byte, int, error) {
 	keyPath := a.scriptSigningKeyPath()
 	if keyPath == "" {
 		return nil, 0, basicFileError("节点未配置脚本登记密钥目录")
@@ -65,7 +65,7 @@ func (a *agent) loadScriptSigningKey() ([]byte, int, error) {
 	if err != nil {
 		return nil, 0, basicFileError("无法读取节点脚本签名密钥文件")
 	}
-	var stored persistedScriptSigningKey
+	var stored PersistedScriptSigningKey
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&stored); err != nil || dec.Decode(new(any)) != io.EOF {
@@ -84,7 +84,7 @@ func (a *agent) loadScriptSigningKey() ([]byte, int, error) {
 	return keyBytes, stored.KeyVersion, nil
 }
 
-func (a *agent) saveScriptSigningKey(keyBytes []byte, version int) error {
+func (a *Runner) saveScriptSigningKey(keyBytes []byte, version int) error {
 	keyPath := a.scriptSigningKeyPath()
 	if keyPath == "" {
 		return basicFileError("节点未配置脚本登记密钥目录")
@@ -92,7 +92,7 @@ func (a *agent) saveScriptSigningKey(keyBytes []byte, version int) error {
 	if len(keyBytes) != agentproto.ScriptSigningKeyBytes || version < 1 {
 		return basicFileError("节点脚本签名密钥无效")
 	}
-	encoded, err := json.Marshal(persistedScriptSigningKey{
+	encoded, err := json.Marshal(PersistedScriptSigningKey{
 		NodeID:     a.Opts.NodeID,
 		KeyVersion: version,
 		KeyHex:     hex.EncodeToString(keyBytes),
@@ -103,7 +103,7 @@ func (a *agent) saveScriptSigningKey(keyBytes []byte, version int) error {
 	return writeSignedScriptCacheAtomic(keyPath, encoded)
 }
 
-func (a *agent) claimScriptSigningKey(ctx context.Context, currentKey []byte, currentVersion int) ([]byte, int, error) {
+func (a *Runner) claimScriptSigningKey(ctx context.Context, currentKey []byte, currentVersion int) ([]byte, int, error) {
 	callCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
 	resp, err := a.RequestHeaders(callCtx, http.MethodPost, agentproto.ScriptRegistryKeyPath, "", nil, http.Header{
@@ -137,7 +137,7 @@ func (a *agent) claimScriptSigningKey(ctx context.Context, currentKey []byte, cu
 // provisions or rotates the node's independent random signing key over the authenticated channel
 // when needed, verifies the v2 HMAC-SHA256 signature and every content digest before writing
 // the local cache atomically, and acknowledges synced digests back to the platform.
-func (a *agent) SyncScriptRegistry(ctx context.Context) error {
+func (a *Runner) SyncScriptRegistry(ctx context.Context) error {
 	cachePath := a.signedScriptCachePath()
 	if cachePath == "" || strings.TrimSpace(a.Opts.Token) == "" {
 		return nil
@@ -276,7 +276,7 @@ func writeSignedScriptCacheAtomic(target string, data []byte) error {
 
 // loadSignedScriptRegistry reads and strictly verifies the local signed cache
 // using the node's persisted random signing key and monotonic minimum key version.
-func (a *agent) loadSignedScriptRegistry() (*agentproto.SignedScriptRegistry, error) {
+func (a *Runner) loadSignedScriptRegistry() (*agentproto.SignedScriptRegistry, error) {
 	cachePath := a.signedScriptCachePath()
 	if cachePath == "" {
 		return nil, basicFileError("节点未配置脚本登记缓存目录")
@@ -356,7 +356,7 @@ func findSignedScriptInBundle(reg *agentproto.SignedScriptRegistry, app, env, ex
 // Legacy local OperationsFile / IACOperationsFile compatibility (allowLegacy=true) is ONLY
 // permitted when the script is NOT revoked by the platform AND the environment has NOT
 // completed import-legacy. Compatibility fallback is scheduled for removal in P8-01.
-func (a *agent) resolveSignedScriptPolicy(ctx context.Context, app, env, execUser, scriptType, digest string, hasLegacyFile bool) (*agentproto.SignedScriptEntry, []byte, bool, error) {
+func (a *Runner) resolveSignedScriptPolicy(ctx context.Context, app, env, execUser, scriptType, digest string, hasLegacyFile bool) (*agentproto.SignedScriptEntry, []byte, bool, error) {
 	var reg *agentproto.SignedScriptRegistry
 	if a.HasSignedScriptCache() {
 		loaded, err := a.loadSignedScriptRegistry()

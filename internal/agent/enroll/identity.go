@@ -21,9 +21,9 @@ import (
 	"hiops/internal/agentproto"
 )
 
-const enrollmentProfileFile = "enrollment.json"
+const ProfileFile = "enrollment.json"
 
-type enrollmentProfile struct {
+type Profile struct {
 	Version     int    `json:"version"`
 	Server      string `json:"server"`
 	ID          string `json:"id"`
@@ -163,16 +163,16 @@ func VerifyHost(name, address string) error {
 	return errors.New("票据登记的地址不在本机网络接口上")
 }
 
-func newEnrollmentProfile(t agentproto.EnrollTicket, digest string, allowHTTP bool) (enrollmentProfile, error) {
+func newEnrollmentProfile(t agentproto.EnrollTicket, digest string, allowHTTP bool) (Profile, error) {
 	private := make([]byte, 32)
 	if _, err := rand.Read(private); err != nil {
-		return enrollmentProfile{}, err
+		return Profile{}, err
 	}
-	return enrollmentProfile{Version: 1, Server: t.Server, ID: t.ID, NodeID: t.NodeID, Name: t.Name, Address: t.Address, Environment: t.Environment, Credential: hex.EncodeToString(private), AgentSHA256: digest, AllowHTTP: allowHTTP, Phase: "prepared"}, nil
+	return Profile{Version: 1, Server: t.Server, ID: t.ID, NodeID: t.NodeID, Name: t.Name, Address: t.Address, Environment: t.Environment, Credential: hex.EncodeToString(private), AgentSHA256: digest, AllowHTTP: allowHTTP, Phase: "prepared"}, nil
 }
-func ReadProfile(dir string) (enrollmentProfile, error) {
-	var p enrollmentProfile
-	raw, err := privateEnrollmentFile(filepath.Join(dir, enrollmentProfileFile), 16<<10)
+func ReadProfile(dir string) (Profile, error) {
+	var p Profile
+	raw, err := privateEnrollmentFile(filepath.Join(dir, ProfileFile), 16<<10)
 	if err != nil {
 		return p, err
 	}
@@ -188,12 +188,12 @@ func ReadProfile(dir string) (enrollmentProfile, error) {
 	return p, nil
 }
 
-func SaveProfile(dir string, p enrollmentProfile) error {
+func SaveProfile(dir string, p Profile) error {
 	content, err := json.Marshal(p)
 	if err != nil {
 		return err
 	}
-	return writeEnrollmentFile(dir, enrollmentProfileFile, content, 0600)
+	return writeEnrollmentFile(dir, ProfileFile, content, 0600)
 }
 func writeEnrollmentFile(dir, name string, data []byte, mode os.FileMode) error {
 	f, err := os.CreateTemp(dir, ".enrollment-*")
@@ -219,7 +219,7 @@ func writeEnrollmentFile(dir, name string, data []byte, mode os.FileMode) error 
 	}
 	return transport.SyncDirectory(dir)
 }
-func matchEnrollmentRecord(p enrollmentProfile, r agentproto.EnrollRecord) error {
+func matchEnrollmentRecord(p Profile, r agentproto.EnrollRecord) error {
 	ip1, e1 := netip.ParseAddr(p.Address)
 	ip2, e2 := netip.ParseAddr(r.Address)
 	if r.ID != p.ID || r.NodeID != p.NodeID || r.Name != p.Name || r.Environment != p.Environment || e1 != nil || e2 != nil || ip1.Unmap() != ip2.Unmap() {

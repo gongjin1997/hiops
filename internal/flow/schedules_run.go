@@ -129,8 +129,8 @@ func noteTriggerReason(ctx context.Context, tx *sql.Tx, project, run, actor, rea
 	return flowEvent(ctx, tx, project, run, "", "trigger", actor, reason)
 }
 
-func (s *Service) RunScheduleManually(ctx context.Context, project, id, actor, requestKey, reason string) (scheduleOccurrence, bool, error) {
-	var empty scheduleOccurrence
+func (s *Service) RunScheduleManually(ctx context.Context, project, id, actor, requestKey, reason string) (ScheduleOccurrence, bool, error) {
+	var empty ScheduleOccurrence
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return empty, false, err
@@ -158,7 +158,7 @@ WHERE project_id=$1 AND schedule_id=$2 AND requested_by=$3 AND request_key=$4`, 
 	if schedule.State == "cancelled" {
 		return empty, false, scheduleCancelled()
 	}
-	occurrence := scheduleOccurrence{ID: store.UID(), ScheduleID: id, RequestedBy: actor, Trigger: "manual"}
+	occurrence := ScheduleOccurrence{ID: store.UID(), ScheduleID: id, RequestedBy: actor, Trigger: "manual"}
 	if err := s.launchScheduleOccurrence(ctx, tx, schedule, &occurrence); err != nil {
 		return empty, false, err
 	}
@@ -188,8 +188,8 @@ func (s *Service) replaySchedule(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, x)
 }
 
-func (s *Service) ReplayScheduleOccurrence(ctx context.Context, project, id, occurrence, actor, reason string) (scheduleOccurrence, error) {
-	var empty scheduleOccurrence
+func (s *Service) ReplayScheduleOccurrence(ctx context.Context, project, id, occurrence, actor, reason string) (ScheduleOccurrence, error) {
+	var empty ScheduleOccurrence
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return empty, err
@@ -236,7 +236,7 @@ WHERE project_id=$1 AND id=$2 RETURNING updated_at`, project, x.ID, x.State, x.W
 	return x, tx.Commit()
 }
 
-func (s *Service) launchScheduleOccurrence(ctx context.Context, tx *sql.Tx, schedule ScheduleRecord, occurrence *scheduleOccurrence) error {
+func (s *Service) launchScheduleOccurrence(ctx context.Context, tx *sql.Tx, schedule ScheduleRecord, occurrence *ScheduleOccurrence) error {
 	run, err := s.startScheduledTemplate(ctx, tx, schedule, occurrence.ID)
 	if err == nil {
 		occurrence.State, occurrence.WorkflowRunID, occurrence.Reason = "started", run, "已受理编排运行"
@@ -251,7 +251,7 @@ func (s *Service) launchScheduleOccurrence(ctx context.Context, tx *sql.Tx, sche
 	return nil
 }
 
-func insertScheduleOccurrence(ctx context.Context, tx *sql.Tx, project string, x *scheduleOccurrence, key string) error {
+func insertScheduleOccurrence(ctx context.Context, tx *sql.Tx, project string, x *ScheduleOccurrence, key string) error {
 	err := tx.QueryRowContext(ctx, `INSERT INTO flow_schedule_occurrences(project_id,id,schedule_id,requested_by,trigger_kind,scheduled_at,skipped_through,request_key,state,workflow_run_id,reason,blocked_reason)
 VALUES($1,$2,$3,$4,$5,$6,$7,NULLIF($8,''),$9,NULLIF($10,''),$11,$12) RETURNING created_at,updated_at`, project, x.ID, x.ScheduleID,
 		x.RequestedBy, x.Trigger, x.ScheduledAt, x.SkippedThrough, key, x.State, x.WorkflowRunID, x.Reason, x.BlockedReason).Scan(&x.CreatedAt, &x.UpdatedAt)
@@ -328,11 +328,11 @@ func (s *Service) ExecuteDueSchedule(ctx context.Context, project, id string, no
 	return tx.Commit()
 }
 
-func scheduledOccurrence(schedule ScheduleRecord, at time.Time) scheduleOccurrence {
-	return scheduleOccurrence{ID: store.UID(), ScheduleID: schedule.ID, RequestedBy: schedule.OwnerID, Trigger: "scheduled", ScheduledAt: &at}
+func scheduledOccurrence(schedule ScheduleRecord, at time.Time) ScheduleOccurrence {
+	return ScheduleOccurrence{ID: store.UID(), ScheduleID: schedule.ID, RequestedBy: schedule.OwnerID, Trigger: "scheduled", ScheduledAt: &at}
 }
 
-func (s *Service) saveScheduledSlot(ctx context.Context, tx *sql.Tx, schedule ScheduleRecord, x *scheduleOccurrence) (string, error) {
+func (s *Service) saveScheduledSlot(ctx context.Context, tx *sql.Tx, schedule ScheduleRecord, x *ScheduleOccurrence) (string, error) {
 	var existing string
 	err := tx.QueryRowContext(ctx, `SELECT state FROM flow_schedule_occurrences WHERE project_id=$1 AND schedule_id=$2 AND scheduled_at=$3`, schedule.ProjectID, schedule.ID, x.ScheduledAt).Scan(&existing)
 	if err == nil {

@@ -5,18 +5,7 @@ import (
 	"database/sql"
 )
 
-const MaxConfigurationBytes = maxConfigurationBytes
 
-type (
-	CatalogConfig     = catalogConfig
-	ChangeSpec        = changeSpec
-	ChangePlan        = changePlan
-	ChangeDecision    = changeDecision
-	ChangeBatch       = changeBatch
-	ReleaseWork       = releaseWork
-	ReleaseTaskReport = releaseTaskReport
-	ReleaseAgentView  = releaseAgentView
-)
 
 func CatalogTokenForTest() (string, string, error) {
 	return catalogToken()

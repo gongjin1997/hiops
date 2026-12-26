@@ -287,7 +287,7 @@ func TestW04AccountLegacyRegistrationCompatibilityAndBoundariesPostgres(t *testi
 		if hasPass {
 			rules["HIOPS_BUILTIN_SECRET_PASS"] = ".+"
 		}
-		w := f.http("POST", "/api/v1/environments/main/ops/scripts", ops.ScriptMutationInput{
+		w := f.http("POST", "/api/v1/environments/main/ops/scripts", ops.OpsScriptMutationRequest{
 			Name: name, Type: "shell", Content: content, ExecuteUser: execUser, ParamRules: rules,
 		}, nil, 201)
 		var rec ops.ScriptRecord

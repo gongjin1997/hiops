@@ -15,7 +15,7 @@ import (
 	"hiops/internal/store"
 )
 
-const nodeProvisionPath = "/nodes/{node}/provision"
+const NodeProvisionPath = "/nodes/{node}/provision"
 
 // NodeProvisionRequest is the request payload for POST
 // /environments/{project}/nodes/{node}/provision (P5-24 G01/G05).
@@ -25,9 +25,9 @@ type NodeProvisionRequest struct {
 }
 
 func (s *Service) RegisterProvision(m *http.ServeMux) {
-	s.registerEnvironmentAlias(m, "POST", nodeProvisionPath, perm.PermNodeAgentWrite, "提交节点 Agent 安装维护任务", NodeProvisionRequest{}, s.submitNodeProvision)
+	s.registerEnvironmentAlias(m, "POST", NodeProvisionPath, perm.PermNodeAgentWrite, "提交节点 Agent 安装维护任务", NodeProvisionRequest{}, s.submitNodeProvision)
 	s.registerMaintenance(m)
-	s.registerEnvironmentAlias(m, "GET", nodeProvisionPath+"/{id}", perm.PermNodeAgentRead, "查询节点 Agent 安装维护任务状态", nil, s.readNodeProvision)
+	s.registerEnvironmentAlias(m, "GET", NodeProvisionPath+"/{id}", perm.PermNodeAgentRead, "查询节点 Agent 安装维护任务状态", nil, s.readNodeProvision)
 	s.handleAgentRoute(m, "POST", agentproto.ProvisionCandidatePath, s.receiveNodeAgentCandidate)
 	s.handleAgentRoute(m, "POST", agentproto.ProvisionClaimPath, s.claimNodeProvision)
 	s.handleAgentRoute(m, "POST", agentproto.ProvisionObservePath, s.observeNodeAgentBoot)
@@ -220,12 +220,12 @@ const validProvisionTarget = `
  AND coalesce(n.address,'')=q.node_address AND n.environment=q.node_environment AND n.token_hash=q.node_token_hash
  AND (u.is_admin OR m.role='admin'))`
 
-const provisionInFlight = `status='leased' AND lease_until>=clock_timestamp()`
+const ProvisionInFlightClause = `status='leased' AND lease_until>=clock_timestamp()`
 
 func ProvisionInFlight(ctx context.Context, tx *sql.Tx, node string) (bool, error) {
 	var active bool
 	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM node_agent_installs
- WHERE node_id=$1 AND `+provisionInFlight+`)`, node).Scan(&active)
+ WHERE node_id=$1 AND `+ProvisionInFlightClause+`)`, node).Scan(&active)
 	return active, err
 }
 

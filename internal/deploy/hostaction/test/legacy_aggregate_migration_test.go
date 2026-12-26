@@ -757,7 +757,7 @@ func TestW05MigratedLegacyAggregateExecutabilityAndAmbiguityGuardPostgres(t *tes
 			t.Fatalf("compile migrated step %d (%v): %v", i, st["type"], err)
 		}
 		var created ops.ScriptRecord
-		h.API(http.MethodPost, envBase+"/ops/scripts", ops.ScriptMutationInput{
+		h.API(http.MethodPost, envBase+"/ops/scripts", ops.OpsScriptMutationRequest{
 			Name: fmt.Sprintf("w05-mig-%d-%s", i, st["type"]), Type: "shell", Content: compiled, ExecuteUser: execUser,
 		}, http.StatusCreated, &created)
 		digests = append(digests, created.Digest)

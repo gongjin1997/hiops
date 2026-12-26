@@ -16,7 +16,7 @@ import (
 	"hiops/internal/agentproto"
 )
 
-type stackStatusPolicy struct {
+type StackStatusPolicy struct {
 	ID            string  `json:"id"`
 	EnvironmentID string  `json:"environmentId"`
 	Application   string  `json:"application"`
@@ -28,7 +28,7 @@ type stackStatusPolicy struct {
 	UID           *uint32 `json:"uid"`
 }
 
-func (a *agent) checkStackStatus(ctx context.Context, w *agentproto.OperationWork) agentproto.OperationResult {
+func (a *Runner) checkStackStatus(ctx context.Context, w *agentproto.OperationWork) agentproto.OperationResult {
 	target := w.StackStatus
 	result := agentproto.OperationResult{StackStatus: &agentproto.StackStatusResult{
 		ServiceID: target.ServiceID, Selector: target.Selector, State: agentproto.StackUnknown,
@@ -51,18 +51,18 @@ func (a *agent) checkStackStatus(ctx context.Context, w *agentproto.OperationWor
 	return result
 }
 
-func (a *agent) stackStatusPolicy(w *agentproto.OperationWork) *stackStatusPolicy {
+func (a *Runner) stackStatusPolicy(w *agentproto.OperationWork) *StackStatusPolicy {
 	raw, err := readStackStatusFile(a.Opts.StackStatusFile, 64<<10)
 	if err != nil {
 		return nil
 	}
-	var entries []stackStatusPolicy
+	var entries []StackStatusPolicy
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
 	if decoder.Decode(&entries) != nil || decoder.Decode(new(any)) != io.EOF || len(entries) == 0 || len(entries) > 128 {
 		return nil
 	}
-	var policy *stackStatusPolicy
+	var policy *StackStatusPolicy
 	for i := range entries {
 		entry := &entries[i]
 		if entry.ID != w.StackStatus.ServiceID || entry.Application != w.Application || entry.Environment != w.Environment ||
@@ -116,7 +116,7 @@ func stackStatusPID(path string) (string, bool) {
 	return text, err == nil && strconv.FormatUint(pid, 10) == text
 }
 
-func LocalStackStatus(ctx context.Context, policy stackStatusPolicy) string {
+func LocalStackStatus(ctx context.Context, policy StackStatusPolicy) string {
 	pid, ok := stackStatusPID(policy.PIDFile)
 	if !ok || ctx.Err() != nil {
 		return agentproto.StackUnknown
@@ -143,7 +143,7 @@ func LocalStackStatus(ctx context.Context, policy stackStatusPolicy) string {
 	return agentproto.StackRunning
 }
 
-func stackProcessIdentity(proc string, policy stackStatusPolicy) (string, bool) {
+func stackProcessIdentity(proc string, policy StackStatusPolicy) (string, bool) {
 	executable, err := os.Readlink(filepath.Join(proc, "exe"))
 	if err != nil || executable != policy.Executable {
 		return "", false

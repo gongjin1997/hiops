@@ -79,7 +79,7 @@ CREATE INDEX IF NOT EXISTS catalog_config_versions_project_environment_name
 `
 
 const maxArtifactBytes = 128 << 20
-const maxConfigurationBytes = 1 << 20
+const MaxConfigurationBytes = 1 << 20
 
 type CatalogNode struct {
 	ID          string     `json:"id"`
@@ -104,7 +104,7 @@ type CatalogNodeCredential struct {
 const ReleaseApplicationSchema = `ALTER TABLE config_files
  ADD COLUMN IF NOT EXISTS release_application text NOT NULL DEFAULT '';`
 
-type catalogConfig struct {
+type CatalogConfig struct {
 	Application string `json:"application,omitempty"`
 	ID          string `json:"id"`
 	Name        string `json:"name"`
@@ -131,7 +131,7 @@ type CatalogItems[T any] struct {
 }
 
 type CatalogNodeList CatalogItems[CatalogNode]
-type CatalogConfigList CatalogItems[catalogConfig]
+type CatalogConfigList CatalogItems[CatalogConfig]
 type CatalogArtifactList CatalogItems[catalogArtifact]
 
 type CatalogScanner interface {
@@ -167,8 +167,8 @@ func (s *Service) RegisterCatalog(mux *http.ServeMux) {
 	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{NoRequestBody: true, Method: "POST", Pattern: base + "/nodes/{node}/offline", Response: CatalogNode{}, Permission: perm.PermNodeAgentWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "停用环境执行节点"}, s.catalogOfflineNode)
 	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{NoRequestBody: true, Method: "POST", Pattern: base + "/nodes/{node}/rotate", Response: CatalogNodeCredential{}, Permission: perm.PermNodeAgentWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "轮换执行节点访问密钥"}, s.catalogRotateNode)
 	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: base + "/configs", Response: CatalogConfigList{}, Permission: perm.PermConfigFileRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "查询发布配置文件列表"}, s.catalogListConfigs)
-	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Method: "POST", Pattern: base + "/configs", Response: catalogConfig{}, Permission: perm.PermConfigFileWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "新建发布配置文件", Request: ReleaseConfigCreateRequest{}}, s.catalogCreateConfig)
-	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Method: "PUT", Pattern: base + "/configs/{config}", Response: catalogConfig{}, Permission: perm.PermConfigFileWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "更新发布配置文件并生成新修订", Request: ReleaseConfigUpdateRequest{}}, s.catalogUpdateConfig)
+	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Method: "POST", Pattern: base + "/configs", Response: CatalogConfig{}, Permission: perm.PermConfigFileWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "新建发布配置文件", Request: ReleaseConfigCreateRequest{}}, s.catalogCreateConfig)
+	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Method: "PUT", Pattern: base + "/configs/{config}", Response: CatalogConfig{}, Permission: perm.PermConfigFileWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "更新发布配置文件并生成新修订", Request: ReleaseConfigUpdateRequest{}}, s.catalogUpdateConfig)
 	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: base + "/configs/{config}/versions", Response: CatalogConfigList{}, Permission: perm.PermConfigFileRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "查询发布配置文件修订历史"}, s.catalogConfigHistory)
 	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: base + "/artifacts", Response: CatalogArtifactList{}, Permission: perm.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "查询发布制品列表"}, s.catalogListArtifacts)
 	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Request: ReleaseArtifactUpload{}, RequestMediaType: "multipart/form-data", Method: "POST", Pattern: base + "/artifacts", Response: catalogArtifact{}, Permission: perm.PermOpsSoftwareWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "上传发布软件制品"}, s.catalogUploadArtifact)
@@ -423,7 +423,7 @@ func (s *Service) catalogListConfigs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
-	items := make([]catalogConfig, 0)
+	items := make([]CatalogConfig, 0)
 	err = s.withEnvTables(ctx, tx, projectID, false, func() error {
 		rows, err := tx.QueryContext(ctx, `SELECT f.id, f.file_name, f.environment, f.release_application, r.revision, r.version_id, r.contents, r.content_encoding
  FROM config_files f
@@ -435,7 +435,7 @@ func (s *Service) catalogListConfigs(w http.ResponseWriter, r *http.Request) {
 		}
 		defer rows.Close()
 		for rows.Next() {
-			var c catalogConfig
+			var c CatalogConfig
 			var raw []byte
 			var enc string
 			if err := rows.Scan(&c.ID, &c.Name, &c.Environment, &c.Application, &c.Version, &c.VersionID, &raw, &enc); err != nil {
@@ -453,7 +453,7 @@ func (s *Service) catalogListConfigs(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusInternalServerError, "配置列表暂不可用")
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, CatalogItems[catalogConfig]{Items: items})
+	httpx.WriteJSON(w, http.StatusOK, CatalogItems[CatalogConfig]{Items: items})
 }
 
 func (s *Service) catalogConfigHistory(w http.ResponseWriter, r *http.Request) {
@@ -467,7 +467,7 @@ func (s *Service) catalogConfigHistory(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
-	items := make([]catalogConfig, 0)
+	items := make([]CatalogConfig, 0)
 	err = s.withEnvTables(ctx, tx, projectID, false, func() error {
 		rows, err := tx.QueryContext(ctx, `SELECT f.id, f.file_name, f.environment, f.release_application, r.revision, r.version_id, r.contents, r.content_encoding
  FROM config_files f
@@ -479,7 +479,7 @@ func (s *Service) catalogConfigHistory(w http.ResponseWriter, r *http.Request) {
 		}
 		defer rows.Close()
 		for rows.Next() {
-			var c catalogConfig
+			var c CatalogConfig
 			var raw []byte
 			var enc string
 			if err := rows.Scan(&c.ID, &c.Name, &c.Environment, &c.Application, &c.Version, &c.VersionID, &raw, &enc); err != nil {
@@ -501,11 +501,11 @@ func (s *Service) catalogConfigHistory(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusNotFound, "配置不存在")
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, CatalogItems[catalogConfig]{Items: items})
+	httpx.WriteJSON(w, http.StatusOK, CatalogItems[CatalogConfig]{Items: items})
 }
 
 func catalogContentValid(content *string) bool {
-	return content != nil && len(*content) <= maxConfigurationBytes && utf8.ValidString(*content) &&
+	return content != nil && len(*content) <= MaxConfigurationBytes && utf8.ValidString(*content) &&
 		!strings.ContainsRune(*content, '\x00')
 }
 
@@ -515,7 +515,7 @@ func (s *Service) catalogCreateConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var input ReleaseConfigCreateRequest
-	if !httpx.DecodeLimit(w, r, &input, 6*maxConfigurationBytes+4096) {
+	if !httpx.DecodeLimit(w, r, &input, 6*MaxConfigurationBytes+4096) {
 		return
 	}
 	input.Name = strings.TrimSpace(input.Name)
@@ -574,7 +574,7 @@ func (s *Service) catalogCreateConfig(w http.ResponseWriter, r *http.Request) {
 		httpx.FailFields(w, dbFe.List())
 		return
 	}
-	config := catalogConfig{ID: store.UID(), Application: input.Application, Name: input.Name, Environment: input.Environment, Version: 1,
+	config := CatalogConfig{ID: store.UID(), Application: input.Application, Name: input.Name, Environment: input.Environment, Version: 1,
 		VersionID: store.UID(), Content: *input.Content}
 	var conflict bool
 	err = s.withEnvTables(ctx, tx, projectID, true, func() error {
@@ -619,7 +619,7 @@ func (s *Service) catalogUpdateConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var input ReleaseConfigUpdateRequest
-	if !httpx.DecodeLimit(w, r, &input, 6*maxConfigurationBytes+4096) {
+	if !httpx.DecodeLimit(w, r, &input, 6*MaxConfigurationBytes+4096) {
 		return
 	}
 	var fe httpx.FieldErrors
@@ -644,7 +644,7 @@ func (s *Service) catalogUpdateConfig(w http.ResponseWriter, r *http.Request) {
 		httpx.ChangeHTTP(w, err)
 		return
 	}
-	config := catalogConfig{ID: id, VersionID: store.UID(), Content: *input.Content}
+	config := CatalogConfig{ID: id, VersionID: store.UID(), Content: *input.Content}
 	statusCode := 0
 	statusMsg := ""
 	unchanged := false

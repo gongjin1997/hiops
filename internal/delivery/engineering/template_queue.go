@@ -6,7 +6,7 @@ import (
 	"hiops/internal/store"
 )
 
-const engineeringTemplateQueueSchema = `CREATE TABLE ` + store.BootstrapTablePrefix + `engineering_template_work (
+const EngineeringTemplateQueueSchema = `CREATE TABLE ` + store.BootstrapTablePrefix + `engineering_template_work (
  project text NOT NULL REFERENCES legacy_deploy_progress(id) ON DELETE CASCADE,
  operation text NOT NULL CHECK(operation IN ('import','validate')),
  entry_key text NOT NULL, signature text NOT NULL, requested jsonb NOT NULL, actor text NOT NULL,

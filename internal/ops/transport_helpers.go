@@ -55,7 +55,7 @@ func ReadServiceCheckWork(ctx context.Context, tx *sql.Tx, job string) (agentpro
 	var raw []byte
 	var meta agentproto.ServiceCheckWork
 	err := tx.QueryRowContext(ctx, `SELECT parameters->'serviceCheck' FROM ops_basic_jobs
- WHERE job=$1 AND starts_with(fingerprint,$2)`, job, serviceCheckFingerprintPrefix).Scan(&raw)
+ WHERE job=$1 AND starts_with(fingerprint,$2)`, job, ServiceCheckFingerprintPrefix).Scan(&raw)
 	if err != nil {
 		return meta, err
 	}

@@ -11,22 +11,7 @@ import (
 	"hiops/internal/store"
 )
 
-const (
-	EnvironmentSchema       = environmentSchema
-	SystemEnvironmentSchema = systemEnvironmentSchema
 
-	EnvironmentRegistryPrivateTLSSchema = environmentRegistryPrivateTLSSchema
-)
-
-type (
-	EnvironmentView       = environmentView
-	SystemEnvironmentView = systemEnvironmentView
-	EnvironmentMember     = environmentMember
-	DeliveryFileEntry     = deliveryFileEntry
-	RegistrySettingsView  = registrySettingsView
-	RegistryConfig        = EnvRegistryConfiguration
-	RegistrySecret        = EnvRegistryCredentialsInput
-)
 
 type Service struct {
 	DB     *sql.DB

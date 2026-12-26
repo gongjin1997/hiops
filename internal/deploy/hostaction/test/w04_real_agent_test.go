@@ -668,7 +668,7 @@ FROM unnest(array['w04_k1','w04_k2']) id`); err != nil {
 			t.Fatalf("compile %v: %v", st["type"], err)
 		}
 		var created ops.ScriptRecord
-		h.API(http.MethodPost, envBase+"/ops/scripts", ops.ScriptMutationInput{
+		h.API(http.MethodPost, envBase+"/ops/scripts", ops.OpsScriptMutationRequest{
 			Name: fmt.Sprintf("w04-fileop-%d-%s", i, st["type"]), Type: "shell", Content: compiled, ExecuteUser: execUser,
 		}, http.StatusCreated, &created)
 		fileDigests = append(fileDigests, created.Digest)
@@ -768,7 +768,7 @@ WHERE o.four_name=$1 AND o.content='{}' AND t.status='success' AND coalesce(t.le
 			rules["HIOPS_BUILTIN_SECRET_PASS"] = ".+"
 		}
 		var created ops.ScriptRecord
-		h.API(http.MethodPost, envBase+"/ops/scripts", ops.ScriptMutationInput{
+		h.API(http.MethodPost, envBase+"/ops/scripts", ops.OpsScriptMutationRequest{
 			Name: fmt.Sprintf("w04-acct-%d-%s", i, st["type"]), Type: "shell", Content: compiled, ExecuteUser: execUser, ParamRules: rules,
 		}, http.StatusCreated, &created)
 		acctDigests = append(acctDigests, created.Digest)

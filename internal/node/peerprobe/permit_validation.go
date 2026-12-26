@@ -17,7 +17,7 @@ const (
 )
 
 func init() {
-	const canonicalPath = "/environments/{project}" + peerProbePermitPath
+	const canonicalPath = "/environments/{project}" + PermitPath
 	schemas := map[string]any{}
 	openapi.ReflectSchema(PeerProbePermitRequest{}, schemas)
 	openapi.ReflectSchema(PeerProbePermitView{}, schemas)
@@ -46,7 +46,7 @@ func init() {
 				ResponseSchema: "PeerProbeStatusView",
 				Description:    "按已授予的许可让源节点连接目标节点的 TCP 端口一次，受理后返回 202 和探测编号，用 GET /peer-probes/{id} 读结果；没有许可返回 404，源节点不在线、队列已满或登记刚变更返回 409。",
 			},
-			"GET /environments/{project}" + peerProbeStatusPath: {
+			"GET /environments/{project}" + StatusPath: {
 				ResponseSchema: "PeerProbeStatusView",
 				Description:    "读取一次节点间连通性探测的状态；排队超过 30 秒没人领取或领取后租约过期的显示为 expired。",
 			},

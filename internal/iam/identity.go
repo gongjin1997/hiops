@@ -75,7 +75,7 @@ type IAMLoginRequest struct {
 	RecoveryCode string `json:"recoveryCode,omitempty" label:"双因素恢复码" writeOnly:"true" maxLength:"32"`
 }
 
-const activeLocalAccount = `u.account_status='active' AND u.id<>'demo-user'
+const ActiveLocalAccount = `u.account_status='active' AND u.id<>'demo-user'
 AND u.password_hash NOT IN ('external-only','pending-activation','pending-reset','disabled')`
 
 type loginAttempt struct {
@@ -83,7 +83,7 @@ type loginAttempt struct {
 	From time.Time
 }
 
-var usernamePattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{1,47}$`)
+var UsernamePattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{1,47}$`)
 var ranks = map[string]int{"viewer": 1, "auditor": 1, "operator": 2, "admin": 3}
 
 func ValidPassword(v string) bool { return len(v) >= 12 && len(v) <= 72 }
@@ -173,7 +173,7 @@ func (s *Service) SessionActor(r *http.Request) (httpx.Actor, error) {
  FROM iam_sessions s JOIN iam_users u ON u.id=s.user_id
  WHERE s.token_hash=$1 AND s.expires_at>clock_timestamp()
    AND s.last_seen_at > clock_timestamp() - ($2 * interval '1 minute')
-   AND `+activeLocalAccount, tokHash, cfg.IdleTimeoutMinutes).
+   AND `+ActiveLocalAccount, tokHash, cfg.IdleTimeoutMinutes).
 		Scan(&a.ID, &a.Name, &a.Username, &a.IsAdmin, &lastSeen)
 	if err != nil {
 		return httpx.Actor{}, err
@@ -216,7 +216,7 @@ func LockLocalSession(r *http.Request, tx *sql.Tx, actorID string, write bool) (
 	ctx := r.Context()
 	var hash string
 	var admin bool
-	err = tx.QueryRowContext(ctx, "SELECT u.password_hash,u.is_admin FROM iam_users u WHERE u.id=$1 AND "+activeLocalAccount+lock, actorID).
+	err = tx.QueryRowContext(ctx, "SELECT u.password_hash,u.is_admin FROM iam_users u WHERE u.id=$1 AND "+ActiveLocalAccount+lock, actorID).
 		Scan(&hash, &admin)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", false, &httpx.ReleaseError{Status: 401, Message: "会话已结束，请重新登录"}
@@ -376,7 +376,7 @@ func (s *Service) issueSessionWithPasswordStatus(w http.ResponseWriter, r *http.
 	}
 	var actor httpx.Actor
 	err = tx.QueryRowContext(ctx, `SELECT u.id,u.name,u.username,u.is_admin FROM iam_users u WHERE u.id=$1
-		AND u.password_hash=$2 AND `+activeLocalAccount+` FOR SHARE`, actorID, verifiedHash).
+		AND u.password_hash=$2 AND `+ActiveLocalAccount+` FOR SHARE`, actorID, verifiedHash).
 		Scan(&actor.ID, &actor.Name, &actor.Username, &actor.IsAdmin)
 	if errors.Is(err, sql.ErrNoRows) {
 		return httpx.Actor{}, PasswordStatus{}, &httpx.ReleaseError{Status: 401, Message: "账号凭据已变更，请重新登录"}
@@ -448,7 +448,7 @@ func (s *Service) login(w http.ResponseWriter, r *http.Request) {
 			SourceIP:     ip,
 		})
 		var re *httpx.ReleaseError
-		if errors.As(err, &re) && re.Status == http.StatusUnauthorized && usernamePattern.MatchString(normUser) {
+		if errors.As(err, &re) && re.Status == http.StatusUnauthorized && UsernamePattern.MatchString(normUser) {
 			locked, lErr := s.checkAndApplyLockout(r.Context(), normUser, ip)
 			if lErr != nil {
 				httpx.InternalError(w, lErr)
@@ -572,8 +572,8 @@ func (s *Service) verifyAccountPassword(ctx context.Context, username, password 
 	var id, hash string
 	var lockedUntil sql.NullTime
 	username = strings.ToLower(strings.TrimSpace(username))
-	if usernamePattern.MatchString(username) {
-		err := s.DB.QueryRowContext(ctx, "SELECT u.id,u.password_hash,u.locked_until FROM iam_users u WHERE u.username=$1 AND "+activeLocalAccount, username).
+	if UsernamePattern.MatchString(username) {
+		err := s.DB.QueryRowContext(ctx, "SELECT u.id,u.password_hash,u.locked_until FROM iam_users u WHERE u.username=$1 AND "+ActiveLocalAccount, username).
 			Scan(&id, &hash, &lockedUntil)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return "", "", err

@@ -66,10 +66,9 @@ type FlowScheduleCreateRequest struct {
 	Bindings     map[string]FlowScheduleBinding `json:"bindings" label:"部署步骤参数覆盖绑定" desc:"按部署步骤标识覆盖制品、配置版本或目标节点，可选"`
 }
 
-type scheduleInput = FlowScheduleCreateRequest
 
 type ScheduleRecord struct {
-	scheduleInput
+	FlowScheduleCreateRequest
 	ID            string     `json:"id"`
 	ProjectID     string     `json:"projectId"`
 	OwnerID       string     `json:"ownerId"`
@@ -82,7 +81,7 @@ type ScheduleRecord struct {
 	fingerprint   string
 }
 
-type scheduleOccurrence struct {
+type ScheduleOccurrence struct {
 	ID             string     `json:"id"`
 	ScheduleID     string     `json:"scheduleId"`
 	RequestedBy    string     `json:"requestedBy"`
@@ -105,14 +104,14 @@ func (s *Service) RegisterSchedules(m *http.ServeMux) {
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "POST", Pattern: path, Response: ScheduleRecord{}, Permission: perm.PermFlowScheduleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "创建编排定时任务", Request: FlowScheduleCreateRequest{}}, s.createSchedule)
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: path + "/{schedule}", Response: struct {
 		Schedule    ScheduleRecord       `json:"schedule"`
-		Occurrences []scheduleOccurrence `json:"occurrences"`
+		Occurrences []ScheduleOccurrence `json:"occurrences"`
 	}{}, Permission: perm.PermFlowWorkflowRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "获取定时任务详情与触发记录"}, s.getSchedule)
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "PUT", Pattern: path + "/{schedule}", Response: ScheduleRecord{}, Permission: perm.PermFlowScheduleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "修改定时任务（取消原计划并按新定义建立同名计划，原触发记录保留）", Request: FlowScheduleCreateRequest{}}, s.updateSchedule)
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{NoRequestBody: true, Method: "POST", Pattern: path + "/{schedule}/pause", Response: ScheduleRecord{}, Permission: perm.PermFlowScheduleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "暂停定时任务"}, s.pauseSchedule)
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{NoRequestBody: true, Method: "POST", Pattern: path + "/{schedule}/resume", Response: ScheduleRecord{}, Permission: perm.PermFlowScheduleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "恢复定时任务"}, s.resumeSchedule)
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{NoRequestBody: true, Method: "POST", Pattern: path + "/{schedule}/cancel", Response: ScheduleRecord{}, Permission: perm.PermFlowScheduleWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "取消定时任务（不再触发，已触发的运行和记录保留）"}, s.cancelSchedule)
-	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Request: ScheduleTriggerRequest{}, RequestOptional: true, Method: "POST", Pattern: path + "/{schedule}/runs", Response: scheduleOccurrence{}, Permission: perm.PermFlowWorkflowExecute, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "手动触发一次定时任务"}, s.manuallyRunSchedule)
-	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Request: ScheduleTriggerRequest{}, RequestOptional: true, Method: "POST", Pattern: path + "/{schedule}/runs/{occurrence}/replay", Response: scheduleOccurrence{}, Permission: perm.PermFlowWorkflowExecute, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "重放被阻塞的定时任务触发记录"}, s.replaySchedule)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Request: ScheduleTriggerRequest{}, RequestOptional: true, Method: "POST", Pattern: path + "/{schedule}/runs", Response: ScheduleOccurrence{}, Permission: perm.PermFlowWorkflowExecute, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "手动触发一次定时任务"}, s.manuallyRunSchedule)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Request: ScheduleTriggerRequest{}, RequestOptional: true, Method: "POST", Pattern: path + "/{schedule}/runs/{occurrence}/replay", Response: ScheduleOccurrence{}, Permission: perm.PermFlowWorkflowExecute, Scope: httpx.ScopeEnvironment, EnvParam: "project", Summary: "重放被阻塞的定时任务触发记录"}, s.replaySchedule)
 }
 
 const scheduleFields = `s.id,s.project_id,s.owner_id,s.name,s.template_id,t.name,s.revision,s.kind,s.timezone,s.local_start,s.missed_policy,
@@ -133,8 +132,8 @@ func scanScheduleRecord(row release.ReleaseScanner) (ScheduleRecord, error) {
 	return x, err
 }
 
-func scanScheduleOccurrence(row release.ReleaseScanner) (scheduleOccurrence, error) {
-	var x scheduleOccurrence
+func scanScheduleOccurrence(row release.ReleaseScanner) (ScheduleOccurrence, error) {
+	var x ScheduleOccurrence
 	err := row.Scan(&x.ID, &x.ScheduleID, &x.RequestedBy, &x.Trigger, &x.ScheduledAt, &x.SkippedThrough, &x.State, &x.WorkflowRunID,
 		&x.Reason, &x.BlockedReason, &x.CreatedAt, &x.UpdatedAt)
 	return x, err
@@ -193,13 +192,13 @@ func (s *Service) getSchedule(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"schedule": schedule, "occurrences": occurrences})
 }
 
-func listScheduleOccurrences(ctx context.Context, tx *sql.Tx, project, id string) ([]scheduleOccurrence, error) {
+func listScheduleOccurrences(ctx context.Context, tx *sql.Tx, project, id string) ([]ScheduleOccurrence, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT `+occurrenceFields+` FROM flow_schedule_occurrences WHERE project_id=$1 AND schedule_id=$2 ORDER BY created_at DESC,id DESC LIMIT 200`, project, id)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	occurrences := []scheduleOccurrence{}
+	occurrences := []ScheduleOccurrence{}
 	for rows.Next() {
 		x, err := scanScheduleOccurrence(rows)
 		if err != nil {
@@ -237,7 +236,7 @@ func scheduleFieldError(field, message string) error {
 	return scheduleFieldsError(fe)
 }
 
-func normalizeSchedule(in *scheduleInput) (ScheduleCalendar, error) {
+func normalizeSchedule(in *FlowScheduleCreateRequest) (ScheduleCalendar, error) {
 	in.Name = strings.TrimSpace(in.Name)
 	var fe httpx.FieldErrors
 	if !release.ValidReleaseText(in.Name, 150) {
@@ -253,7 +252,7 @@ func normalizeSchedule(in *scheduleInput) (ScheduleCalendar, error) {
 		fe.Add("missedPolicy", "请选择错过时的处理方式")
 	}
 	if in.Bindings == nil {
-		in.Bindings = map[string]scheduleBinding{}
+		in.Bindings = map[string]FlowScheduleBinding{}
 	}
 	normalizeBindings(&fe, in.Bindings)
 	cal := parseScheduleCalendar(in.Kind, in.Timezone, in.LocalStart, &fe)
@@ -265,7 +264,7 @@ func normalizeSchedule(in *scheduleInput) (ScheduleCalendar, error) {
 
 // normalizeBindings trims and checks deploy step overrides, for a schedule and for a
 // workflow started by hand (R-08), and reports problems under bindings.<step>.
-func normalizeBindings(fe *httpx.FieldErrors, bindings map[string]scheduleBinding) {
+func normalizeBindings(fe *httpx.FieldErrors, bindings map[string]FlowScheduleBinding) {
 	if len(bindings) > 100 {
 		fe.Add("bindings", "参数绑定数量不能超过 100 项")
 	} else {
@@ -338,7 +337,7 @@ func (s *Service) createSchedule(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	var in scheduleInput
+	var in FlowScheduleCreateRequest
 	if !httpx.Decode(w, r, &in) {
 		return
 	}
@@ -364,7 +363,7 @@ func (s *Service) createSchedule(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, status, schedule)
 }
 
-func (s *Service) CreateScheduleInProject(ctx context.Context, project, actor, key string, in scheduleInput, calendar ScheduleCalendar) (ScheduleRecord, bool, error) {
+func (s *Service) CreateScheduleInProject(ctx context.Context, project, actor, key string, in FlowScheduleCreateRequest, calendar ScheduleCalendar) (ScheduleRecord, bool, error) {
 	var empty ScheduleRecord
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
@@ -403,7 +402,7 @@ func (s *Service) CreateScheduleInProject(ctx context.Context, project, actor, k
 // active. When replaced is set, the new one takes its place (R-08): a paused
 // plan stays paused, and it joins the old plan's lineage so the overlap guard
 // still sees the runs the old plan started.
-func (s *Service) insertScheduleTx(ctx context.Context, tx *sql.Tx, project, actor, key, fingerprint string, in scheduleInput, calendar ScheduleCalendar, replaced *ScheduleRecord) (ScheduleRecord, error) {
+func (s *Service) insertScheduleTx(ctx context.Context, tx *sql.Tx, project, actor, key, fingerprint string, in FlowScheduleCreateRequest, calendar ScheduleCalendar, replaced *ScheduleRecord) (ScheduleRecord, error) {
 	var empty ScheduleRecord
 	var raw []byte
 	if err := tx.QueryRowContext(ctx, `SELECT spec FROM flow_versions WHERE project_id=$1 AND template=$2 AND revision=$3`, project, in.TemplateID, in.Revision).Scan(&raw); err != nil {
@@ -462,7 +461,7 @@ func (s *Service) updateSchedule(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	var in scheduleInput
+	var in FlowScheduleCreateRequest
 	if !httpx.Decode(w, r, &in) {
 		return
 	}
@@ -479,7 +478,7 @@ func (s *Service) updateSchedule(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, updated)
 }
 
-func (s *Service) ReplaceSchedule(ctx context.Context, project, id, actor string, in scheduleInput, calendar ScheduleCalendar) (ScheduleRecord, error) {
+func (s *Service) ReplaceSchedule(ctx context.Context, project, id, actor string, in FlowScheduleCreateRequest, calendar ScheduleCalendar) (ScheduleRecord, error) {
 	var empty ScheduleRecord
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {

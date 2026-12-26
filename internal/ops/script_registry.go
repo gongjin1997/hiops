@@ -177,7 +177,6 @@ type OpsScriptMutationRequest struct {
 }
 
 // ScriptMutationInput preserves backwards compatibility for existing callers.
-type ScriptMutationInput = OpsScriptMutationRequest
 
 type ScriptNodeSyncStatus struct {
 	HostName   string `json:"hostName"`
@@ -311,7 +310,7 @@ func validateScriptMutationFields(in OpsScriptMutationRequest) *httpx.FieldError
 	return &fe
 }
 
-func validateScriptMutation(in *ScriptMutationInput) error {
+func validateScriptMutation(in *OpsScriptMutationRequest) error {
 	in.Name = strings.TrimSpace(in.Name)
 	if !dictName.MatchString(in.Name) {
 		return BasicInvalid("脚本名称无效（1-32 位中文、字母、数字或 ._ -）")
@@ -452,7 +451,7 @@ func GetScriptTx(ctx context.Context, tx *sql.Tx, app, id string) (ScriptRecord,
 	return rec, err
 }
 
-func CreateScriptTx(ctx context.Context, tx *sql.Tx, app, actor string, in ScriptMutationInput) (ScriptRecord, error) {
+func CreateScriptTx(ctx context.Context, tx *sql.Tx, app, actor string, in OpsScriptMutationRequest) (ScriptRecord, error) {
 	if err := validateScriptMutation(&in); err != nil {
 		return ScriptRecord{}, err
 	}
@@ -493,7 +492,7 @@ func CreateScriptTx(ctx context.Context, tx *sql.Tx, app, actor string, in Scrip
 	return GetScriptTx(ctx, tx, app, id)
 }
 
-func UpdateScriptTx(ctx context.Context, tx *sql.Tx, app, id, actor string, in ScriptMutationInput) (ScriptRecord, error) {
+func UpdateScriptTx(ctx context.Context, tx *sql.Tx, app, id, actor string, in OpsScriptMutationRequest) (ScriptRecord, error) {
 	if err := validateScriptMutation(&in); err != nil {
 		return ScriptRecord{}, err
 	}
@@ -838,13 +837,12 @@ type OpsLegacyScriptEntry struct {
 	Outputs     []string          `json:"outputs,omitempty" label:"公开输出变量" desc:"脚本公开输出变量名列表"`
 }
 
-type legacyNodeOperationEntry = OpsLegacyScriptEntry
 
 // ImportLegacyNodeScriptRegistryTx imports legacy host-local JSON registration files
 // into ops_script_t as approved scripts during migration (P3-07, 方案 3.7).
 func ImportLegacyNodeScriptRegistryTx(ctx context.Context, tx *sql.Tx, app, actor string, rawJSON []byte, readFile func(string) ([]byte, error)) (LegacyImportResult, error) {
 	var out LegacyImportResult
-	var entries []legacyNodeOperationEntry
+	var entries []OpsLegacyScriptEntry
 	dec := json.NewDecoder(bytes.NewReader(rawJSON))
 	if err := dec.Decode(&entries); err != nil || dec.Decode(new(any)) != io.EOF || len(entries) == 0 {
 		return out, BasicInvalid("节点历史脚本登记文件格式无效或为空")

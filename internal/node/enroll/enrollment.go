@@ -24,7 +24,7 @@ import (
 	"hiops/internal/store"
 )
 
-const enrollmentPath = "/environments/{project}/node-enrollments"
+const EnrollmentPath = "/environments/{project}/node-enrollments"
 
 var enrollmentHostName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,252}$`)
 
@@ -39,7 +39,6 @@ type NodeEnrollmentRequest struct {
 	ReplaceCredential bool   `json:"replaceCredential,omitempty" label:"更换节点凭据" desc:"接入已登记节点时明确确认更换节点凭据"`
 }
 
-type nodeEnrollmentInput = NodeEnrollmentRequest
 
 type enrollmentNode struct {
 	id, name, address, environment, version, credential string
@@ -53,14 +52,14 @@ type enrollmentBinding struct {
 }
 
 func (s *Service) RegisterEnrollment(m *http.ServeMux) {
-	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: enrollmentPath, Response: agentproto.EnrollRecord{}, Permission: perm.PermNodeAgentWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "node", Summary: "签发节点首次接入票据", Request: NodeEnrollmentRequest{}}, s.createNodeEnrollment)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: enrollmentPath, Response: struct {
+	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: EnrollmentPath, Response: agentproto.EnrollRecord{}, Permission: perm.PermNodeAgentWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "node", Summary: "签发节点首次接入票据", Request: NodeEnrollmentRequest{}}, s.createNodeEnrollment)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: EnrollmentPath, Response: struct {
 		Items []agentproto.EnrollRecord `json:"items"`
 	}{}, Permission: perm.PermNodeAgentRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "node", Summary: "查询节点首次接入票据列表"}, s.listNodeEnrollments)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: enrollmentPath + "/{id}", Response: agentproto.EnrollRecord{}, Permission: perm.PermNodeAgentRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "node", Summary: "查询节点首次接入票据详情"}, s.getNodeEnrollment)
-	s.registerDeclared(m, httpx.RouteSpec{NoRequestBody: true, Method: "POST", Pattern: enrollmentPath + "/{id}/revoke", Response: agentproto.EnrollRecord{}, Permission: perm.PermNodeAgentWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "node", Summary: "撤销节点首次接入票据"}, s.revokeNodeEnrollment)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: enrollmentPath + "/agent", Permission: perm.PermNodeAgentRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "node", Summary: "下载节点首次接入的 hiops-agent 程序"}, s.downloadEnrollmentAgent)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: enrollmentPath + "/agent/builds", Response: AgentBuildList{}, Permission: perm.PermNodeAgentRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "node", OperationID: "listEnrollmentAgentBuilds", Summary: "查询可下载的 hiops-agent 程序和 CPU 架构"}, s.listEnrollmentAgents)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: EnrollmentPath + "/{id}", Response: agentproto.EnrollRecord{}, Permission: perm.PermNodeAgentRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "node", Summary: "查询节点首次接入票据详情"}, s.getNodeEnrollment)
+	s.registerDeclared(m, httpx.RouteSpec{NoRequestBody: true, Method: "POST", Pattern: EnrollmentPath + "/{id}/revoke", Response: agentproto.EnrollRecord{}, Permission: perm.PermNodeAgentWrite, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "node", Summary: "撤销节点首次接入票据"}, s.revokeNodeEnrollment)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: EnrollmentPath + "/agent", Permission: perm.PermNodeAgentRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "node", Summary: "下载节点首次接入的 hiops-agent 程序"}, s.downloadEnrollmentAgent)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: EnrollmentPath + "/agent/builds", Response: AgentBuildList{}, Permission: perm.PermNodeAgentRead, Scope: httpx.ScopeEnvironment, EnvParam: "project", Tag: "node", OperationID: "listEnrollmentAgentBuilds", Summary: "查询可下载的 hiops-agent 程序和 CPU 架构"}, s.listEnrollmentAgents)
 	s.handleAgentRoute(m, "POST", agentproto.EnrollClaimPath, s.claimNodeEnrollment)
 	s.handleAgentRoute(m, "POST", agentproto.EnrollObservePath, s.observeNodeEnrollment)
 }
@@ -127,7 +126,7 @@ func sameEnrollmentIP(first, second string) bool {
 	return okA && okB && a == b
 }
 
-func (s *Service) issueNodeEnrollment(r *http.Request, actor string, input nodeEnrollmentInput, cmdbApp string) (agentproto.EnrollRecord, error) {
+func (s *Service) issueNodeEnrollment(r *http.Request, actor string, input NodeEnrollmentRequest, cmdbApp string) (agentproto.EnrollRecord, error) {
 	input.Name, input.Address, input.Environment = strings.TrimSpace(input.Name), strings.TrimSpace(input.Address), strings.TrimSpace(input.Environment)
 	ip, validIP := enrollmentIP(input.Address)
 	var fe httpx.FieldErrors
@@ -317,7 +316,7 @@ func releaseRetiredNames(ctx context.Context, tx *sql.Tx, nodes []enrollmentNode
 	return kept, nil
 }
 
-func reissueEnrollmentNode(ctx context.Context, tx *sql.Tx, binding enrollmentBinding, node enrollmentNode, in nodeEnrollmentInput) error {
+func reissueEnrollmentNode(ctx context.Context, tx *sql.Tx, binding enrollmentBinding, node enrollmentNode, in NodeEnrollmentRequest) error {
 	_, err := tx.ExecContext(ctx, `UPDATE node_enrollments SET status='expired',credential_hash=NULL
  WHERE node_id=$1 AND status IN ('issued','claimed') AND expires_at<=clock_timestamp()`, node.id)
 	if err != nil {
@@ -430,14 +429,14 @@ func enrollmentBearer(r *http.Request) string {
 
 func init() {
 	openapi.RegisterFragment(openapi.Fragment{Name: "node_enrollment", Operations: map[string]openapi.OperationOverride{
-		"POST " + enrollmentPath: {SuccessStatus: "201"},
-		"GET " + enrollmentPath + "/agent": {QueryParameters: []map[string]any{{"name": "arch", "in": "query", "description": "CPU 架构，省略时下载主程序",
+		"POST " + EnrollmentPath: {SuccessStatus: "201"},
+		"GET " + EnrollmentPath + "/agent": {QueryParameters: []map[string]any{{"name": "arch", "in": "query", "description": "CPU 架构，省略时下载主程序",
 			"schema": map[string]any{"type": "string", "enum": []string{"amd64", "arm64"}}}}, SuccessMediaTypes: []string{"application/octet-stream"}, ResponseHeaders: map[string]any{"X-HiOPS-Agent-SHA256": map[string]any{"description": "节点程序 SHA-256 摘要", "schema": map[string]any{"type": "string"}}}},
-		"POST /environments/{project}" + nodeProvisionPath: {SuccessStatus: "202", ResponseTypes: []any{struct {
+		"POST /environments/{project}" + NodeProvisionPath: {SuccessStatus: "202", ResponseTypes: []any{struct {
 			Id     string `json:"id"`
 			Status string `json:"status"`
 		}{}}},
-		"GET /environments/{project}" + nodeProvisionPath + "/{id}": {ResponseTypes: []any{struct {
+		"GET /environments/{project}" + NodeProvisionPath + "/{id}": {ResponseTypes: []any{struct {
 			Action         string `json:"action"`
 			Status         string `json:"status"`
 			Version        string `json:"version"`

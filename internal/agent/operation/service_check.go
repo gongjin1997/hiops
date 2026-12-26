@@ -27,7 +27,7 @@ const (
 	maxNodeHTTPCheckRedirects = 3
 )
 
-func (a *agent) RunServiceCheck(ctx context.Context, w *agentproto.OperationWork) agentproto.OperationResult {
+func (a *Runner) RunServiceCheck(ctx context.Context, w *agentproto.OperationWork) agentproto.OperationResult {
 	spec := w.ServiceCheck
 	if spec == nil {
 		return agentproto.OperationResult{
@@ -299,7 +299,7 @@ func RunNodeProcessCheck(ctx context.Context, procRoot string, spec *agentproto.
 	}
 }
 
-func (a *agent) runNodeScriptCheck(ctx context.Context, w *agentproto.OperationWork, spec *agentproto.ServiceCheckWork, res *agentproto.ServiceCheckResult) {
+func (a *Runner) runNodeScriptCheck(ctx context.Context, w *agentproto.OperationWork, spec *agentproto.ServiceCheckWork, res *agentproto.ServiceCheckResult) {
 	wantUser := spec.ScriptUser
 	if wantUser == "" {
 		wantUser = w.User
@@ -331,7 +331,7 @@ func (a *agent) runNodeScriptCheck(ctx context.Context, w *agentproto.OperationW
 			res.Message = err.Error()
 			return
 		}
-		var entries []registeredOperation
+		var entries []RegisteredOperation
 		decoder := json.NewDecoder(bytes.NewReader(file))
 		decoder.DisallowUnknownFields()
 		if decoder.Decode(&entries) != nil || decoder.Decode(new(any)) != io.EOF || len(entries) > 256 {
@@ -339,7 +339,7 @@ func (a *agent) runNodeScriptCheck(ctx context.Context, w *agentproto.OperationW
 			res.Message = "节点运维命令登记格式错误"
 			return
 		}
-		var entry *registeredOperation
+		var entry *RegisteredOperation
 		for i := range entries {
 			row := &entries[i]
 			if row.Application == w.Application && row.Environment == w.Environment &&

@@ -22,7 +22,7 @@ import (
 
 type ReleaseAgentIdentity struct{ ID, Project, Environment string }
 
-type releaseWork struct {
+type ReleaseWork struct {
 	PackageFormat string `json:"packageFormat,omitempty"`
 	ReleaseID     string `json:"releaseId"`
 	TaskID        string `json:"taskId"`
@@ -42,14 +42,14 @@ type releaseWork struct {
 	Reconcile     bool   `json:"reconcileOnly"`
 }
 
-type releaseTaskReport struct {
+type ReleaseTaskReport struct {
 	LeaseToken string `json:"leaseToken"`
 	Status     string `json:"status"`
 	Progress   int    `json:"progress"`
 	Message    string `json:"message"`
 }
 
-type releaseAgentView struct {
+type ReleaseAgentView struct {
 	Accepted        bool `json:"accepted"`
 	CancelRequested bool `json:"cancelRequested"`
 	LeaseSeconds    int  `json:"leaseSeconds"`
@@ -176,7 +176,7 @@ func (s *Service) claimReleaseTask(w http.ResponseWriter, r *http.Request) {
 }
 
 type claimAnswer struct {
-	Work       *releaseWork `json:"work"`
+	Work       *ReleaseWork `json:"work"`
 	Operations bool         `json:"operations,omitempty"`
 	// Pending lists the other kinds of work queued for the node (N-03); nil
 	// when it could not be read, so the agent polls every kind.
@@ -238,7 +238,7 @@ func (s *Service) heartbeatReleaseAgent(w http.ResponseWriter, r *http.Request) 
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func (s *Service) takeReleaseTask(ctx context.Context, tx *sql.Tx, agent ReleaseAgentIdentity, softwareInstall bool) (*releaseWork, error) {
+func (s *Service) takeReleaseTask(ctx context.Context, tx *sql.Tx, agent ReleaseAgentIdentity, softwareInstall bool) (*ReleaseWork, error) {
 	if err := recoverReleaseTasks(ctx, tx, agent.Project, agent.ID); err != nil {
 		return nil, err
 	}
@@ -255,7 +255,7 @@ func (s *Service) takeReleaseTask(ctx context.Context, tx *sql.Tx, agent Release
 	// its retry time or for its release's install cap no longer holds back other
 	// releases. Tasks of one application still go in queue order, and a node
 	// still runs one release task at a time.
-	var work releaseWork
+	var work ReleaseWork
 	var status, installedTask, expectedTask, previous string
 	var available, uncertain bool
 	var maxConcInstalls int
@@ -491,7 +491,7 @@ AND t.lease_hash=$5 AND t.lease_until>clock_timestamp() AND NOT r.cancel_request
 }
 
 func (s *Service) reportReleaseTask(w http.ResponseWriter, r *http.Request) {
-	var report releaseTaskReport
+	var report ReleaseTaskReport
 	if !httpx.Decode(w, r, &report) {
 		return
 	}
@@ -527,8 +527,8 @@ func (s *Service) reportReleaseTask(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, answer)
 }
 
-func updateReleaseReport(ctx context.Context, tx *sql.Tx, agent ReleaseAgentIdentity, task string, report releaseTaskReport, recordInventory inventoryRecorder) (releaseAgentView, error) {
-	var result releaseAgentView
+func updateReleaseReport(ctx context.Context, tx *sql.Tx, agent ReleaseAgentIdentity, task string, report ReleaseTaskReport, recordInventory inventoryRecorder) (ReleaseAgentView, error) {
+	var result ReleaseAgentView
 	var release, current, application, currentMessage string
 	var attempt, progress int
 	var queue int64

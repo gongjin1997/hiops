@@ -427,12 +427,12 @@ func TestP607RealAgentWorkflowCheckpointAndScheduleNotificationE2EPostgres(t *te
 	// Helper: read workflow run detail + advance until a predicate holds.
 	type flowRunDetail struct {
 		Run struct {
-			ID        string        `json:"id"`
-			Owner     string        `json:"owner"`
-			State     string        `json:"state"`
-			Revision  int           `json:"revision"`
-			Spec      flow.FlowSpec `json:"spec"`
-			CreatedAt string        `json:"createdAt"`
+			ID        string                `json:"id"`
+			Owner     string                `json:"owner"`
+			State     string                `json:"state"`
+			Revision  int                   `json:"revision"`
+			Spec      flow.FlowTemplateSpec `json:"spec"`
+			CreatedAt string                `json:"createdAt"`
 		} `json:"run"`
 		Steps []struct {
 			Key       string `json:"key"`

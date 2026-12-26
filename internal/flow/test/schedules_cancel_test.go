@@ -50,10 +50,10 @@ func TestScheduleCancelPostgres(t *testing.T) {
 	var template struct{ ID string }
 	a.request(t, "POST", "/workflows/templates", "operator", "", map[string]any{
 		"expectedRevision": 0,
-		"spec":             flow.FlowSpec{Name: "取消测试", Steps: []flow.FlowNode{{Key: "check", Kind: "checkpoint"}}},
+		"spec":             flow.FlowTemplateSpec{Name: "取消测试", Steps: []flow.FlowStepSpec{{Key: "check", Kind: "checkpoint"}}},
 	}, 201, &template)
 	start := time.Now().UTC().Add(48 * time.Hour).Truncate(time.Minute)
-	in := flow.ScheduleInput{Name: "每日巡检", TemplateID: template.ID, Revision: 1, Kind: "daily",
+	in := flow.FlowScheduleCreateRequest{Name: "每日巡检", TemplateID: template.ID, Revision: 1, Kind: "daily",
 		Timezone: "UTC", LocalStart: start.Format(flow.ScheduleLocalLayout), MissedPolicy: "skip"}
 	var plan flow.ScheduleRecord
 	a.request(t, "POST", "/schedules", "operator", "cancel-create", in, 201, &plan)

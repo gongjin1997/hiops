@@ -9,10 +9,6 @@ import (
 	"hiops/internal/release"
 )
 
-const (
-	PermitPath = peerProbePermitPath
-	StatusPath = peerProbeStatusPath
-)
 
 type Service struct {
 	DB      *sql.DB

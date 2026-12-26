@@ -14,7 +14,6 @@ const (
 	StackConfigFileFingerprintPrefix = "stack-config-file-v1/"
 	ServiceCheckFingerprintPrefix    = "service-check-v1/"
 
-	serviceCheckFingerprintPrefix = ServiceCheckFingerprintPrefix
 )
 
 func BasicNodeOperationsSchema() string { return basicNodeOperationsSchema }
@@ -26,14 +25,6 @@ const BasicTargetCancelSchema = `
 ALTER TABLE ops_basic_targets ADD COLUMN IF NOT EXISTS cancel_requested_at timestamptz;
 `
 
-type (
-	BasicNodeIdentity    = basicNodeIdentity
-	BasicClaim           = basicClaim
-	BasicJobInput        = basicJobInput
-	BasicServer          = basicServer
-	BasicParameters      = basicParameters
-	BasicScriptParameter = basicScriptParameter
-)
 
 func (c BasicClaim) Parameters() json.RawMessage { return c.parameters }
 

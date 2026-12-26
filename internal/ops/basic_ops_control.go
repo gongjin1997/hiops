@@ -16,12 +16,12 @@ import (
 //go:embed basic_operations.sql
 var basicNodeOperationsSchema string
 
-type basicServer struct {
+type BasicServer struct {
 	HostName string `json:"hostName"`
 	Address  string `json:"ip1"`
 }
 
-type basicParameters struct {
+type BasicParameters struct {
 	Mode        string                 `json:"mode,omitempty"`
 	Group       string                 `json:"group,omitempty"`
 	Name        string                 `json:"fileName,omitempty"`
@@ -32,26 +32,26 @@ type basicParameters struct {
 	Path        string                 `json:"fileUrl,omitempty"`
 	ScriptType  string                 `json:"scriptType,omitempty"`
 	Script      string                 `json:"script,omitempty"`
-	Parameters  []basicScriptParameter `json:"parameter,omitempty"`
+	Parameters  []BasicScriptParameter `json:"parameter,omitempty"`
 }
 
-type basicScriptParameter struct {
+type BasicScriptParameter struct {
 	Key         string `json:"key"`
 	Value       string `json:"value"`
 	Description string `json:"desc,omitempty"`
 }
 
-type basicJobInput struct {
+type BasicJobInput struct {
 	Name       string          `json:"jobName"`
 	Type       string          `json:"taskExeType"`
 	Mode       *int            `json:"jobType"`
 	Timeout    int             `json:"timeout"`
-	Servers    []basicServer   `json:"serverList"`
+	Servers    []BasicServer   `json:"serverList"`
 	User       string          `json:"executeUser"`
 	ApplyType  int             `json:"applyType"`
 	Reference  string          `json:"fourName"`
 	AgentTag   int             `json:"agentTag"`
-	Parameters basicParameters `json:"jobParameters"`
+	Parameters BasicParameters `json:"jobParameters"`
 }
 
 var basicIdentity = regexp.MustCompile(`^[a-zA-Z0-9._-]+$`)
@@ -77,11 +77,11 @@ func basicScriptRuleDigest(ctx context.Context, tx *sql.Tx, script *string) (str
 }
 
 type basicTargetPlan struct {
-	server                              basicServer
+	server                              BasicServer
 	nodeID, environment, credentialHash string
 }
 
-func ResolveBasicNativeTargets(ctx context.Context, tx *sql.Tx, project string, servers []basicServer) ([]basicTargetPlan, error) {
+func ResolveBasicNativeTargets(ctx context.Context, tx *sql.Tx, project string, servers []BasicServer) ([]basicTargetPlan, error) {
 	input := make([]exec.Target, len(servers))
 	for i, server := range servers {
 		input[i] = exec.Target{
@@ -97,7 +97,7 @@ func ResolveBasicNativeTargets(ctx context.Context, tx *sql.Tx, project string, 
 	targets := make([]basicTargetPlan, len(resolved))
 	for i, item := range resolved {
 		targets[i] = basicTargetPlan{
-			server:         basicServer{HostName: item.HostName, Address: item.Address},
+			server:         BasicServer{HostName: item.HostName, Address: item.Address},
 			nodeID:         item.NodeID,
 			environment:    item.NodeEnvironment,
 			credentialHash: item.CredentialHash,
@@ -108,7 +108,7 @@ func ResolveBasicNativeTargets(ctx context.Context, tx *sql.Tx, project string, 
 
 // DispatchBasicJobTx enqueues one ops, template or stack job for the hiops-agent
 // of every listed server and returns receipts in server order.
-func (s *Service) DispatchBasicJobTx(ctx context.Context, tx *sql.Tx, project, app, actor, job, kind string, in basicJobInput, work agentproto.OperationWork) ([]exec.Receipt, error) {
+func (s *Service) DispatchBasicJobTx(ctx context.Context, tx *sql.Tx, project, app, actor, job, kind string, in BasicJobInput, work agentproto.OperationWork) ([]exec.Receipt, error) {
 	mode := 0
 	if in.Mode != nil {
 		mode = *in.Mode
@@ -186,7 +186,7 @@ func resolveBasicTargets(ctx context.Context, tx *sql.Tx, project string, target
 	return resolved, err
 }
 
-func InsertBasicTargets(ctx context.Context, tx *sql.Tx, project, job string, in basicJobInput) error {
+func InsertBasicTargets(ctx context.Context, tx *sql.Tx, project, job string, in BasicJobInput) error {
 	targets, err := ResolveBasicNativeTargets(ctx, tx, project, in.Servers)
 	if err != nil {
 		return err
@@ -194,7 +194,7 @@ func InsertBasicTargets(ctx context.Context, tx *sql.Tx, project, job string, in
 	return InsertResolvedBasicTargets(ctx, tx, job, in, targets)
 }
 
-func InsertResolvedBasicTargets(ctx context.Context, tx *sql.Tx, job string, in basicJobInput, targets []basicTargetPlan) error {
+func InsertResolvedBasicTargets(ctx context.Context, tx *sql.Tx, job string, in BasicJobInput, targets []basicTargetPlan) error {
 	parent := store.UID()
 	create := func(id, previous, kind, state string, order int) error {
 		_, e := tx.ExecContext(ctx, `INSERT INTO ops_tasks(id,job_oid,status,task_type,order_by_task,parent_oid,timeout_second,created_date)

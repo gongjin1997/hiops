@@ -13,12 +13,12 @@ type lifecycleController interface {
 	reload(context.Context, string) error
 }
 
-func (s systemdController) start(ctx context.Context, unit string) error {
+func (s SystemdController) start(ctx context.Context, unit string) error {
 	_, err := s.call(ctx, "start", "--", unit)
 	return err
 }
 
-func (s systemdController) reload(ctx context.Context, unit string) error {
+func (s SystemdController) reload(ctx context.Context, unit string) error {
 	_, err := s.call(ctx, "reload", "--", unit)
 	return err
 }
@@ -27,14 +27,14 @@ func (s systemdController) reload(ctx context.Context, unit string) error {
 // the node poll for the local service actions (status, start, reload, stop) queued from the
 // nodes page: without a policy it could only fail them, and every claim takes the
 // environment's agent lock on the server.
-func (a *agent) HasServicePolicies() bool {
+func (a *Manager) HasServicePolicies() bool {
 	return len(a.Policies()) > 0
 }
 
 // applyLifecycle controls a local service selected by its installed policy.
 // Request values cannot select a systemd unit or supply command arguments.
-func (a *agent) ApplyLifecycle(ctx context.Context, application, environment, action string) (string, error) {
-	policy, ok := a.Policies()[serviceKey{application, environment}]
+func (a *Manager) ApplyLifecycle(ctx context.Context, application, environment, action string) (string, error) {
+	policy, ok := a.Policies()[ServiceKey{application, environment}]
 	if !ok {
 		return "", errors.New("本地未登记该应用和环境的服务策略")
 	}

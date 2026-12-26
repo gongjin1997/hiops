@@ -17,13 +17,13 @@ import (
 var errInstalledServiceBinding = errors.New("无法确认固定服务使用当前安装")
 
 type installedServiceController interface {
-	unitController
+	UnitController
 	start(context.Context, string) error
 	installedState(context.Context, string, string) (installedUnitState, error)
 	resetFailed(context.Context, string) error
 }
 
-func (a *agent) HasInstalledServicePolicies() bool {
+func (a *Manager) HasInstalledServicePolicies() bool {
 	for _, policy := range a.Policies() {
 		if policy.Package != nil && len(SoftwareExecutablePaths(policy.Package.Format)) != 0 {
 			return true
@@ -43,14 +43,14 @@ func validInstalledWork(item *agentproto.LifecycleWork) bool {
 	return agentproto.ValidInstalledServiceAction(item.Action)
 }
 
-func (a *agent) ApplyInstalledService(ctx context.Context, item *agentproto.LifecycleWork) agentproto.LifecycleResult {
+func (a *Manager) ApplyInstalledService(ctx context.Context, item *agentproto.LifecycleWork) agentproto.LifecycleResult {
 	out := agentproto.LifecycleResult{Lease: item.Lease, Health: agentproto.HealthUnknown}
 	fail := func(reason string) agentproto.LifecycleResult {
 		out.Reason = reason
 		return out
 	}
 
-	policy, ok := a.Policies()[serviceKey{item.Application, item.Environment}]
+	policy, ok := a.Policies()[ServiceKey{item.Application, item.Environment}]
 	if !ok || policy.Package == nil || policy.Package.Format != item.Installed.PackageFormat {
 		return fail(agentproto.ReasonPolicyUnavailable)
 	}
@@ -165,7 +165,7 @@ func (a *agent) ApplyInstalledService(ctx context.Context, item *agentproto.Life
 	return fail(agentproto.ReasonServiceUnavailable)
 }
 
-func stopInstalledService(ctx context.Context, controller installedServiceController, policy servicePolicy, before installedUnitState,
+func stopInstalledService(ctx context.Context, controller installedServiceController, policy ServicePolicy, before installedUnitState,
 	observe func(context.Context) (installedUnitState, error), lease string) agentproto.LifecycleResult {
 	stopped := controller.stop(ctx, policy.Unit) == nil
 	for {
@@ -175,7 +175,7 @@ func stopInstalledService(ctx context.Context, controller installedServiceContro
 			case "inactive":
 				return agentproto.LifecycleResult{Lease: lease, State: "inactive", Health: agentproto.HealthNotRunning, Success: true}
 			case "failed":
-				if stopped && policy.Package.Format == softwareElasticTar && after.elasticShutdownOf(before) {
+				if stopped && policy.Package.Format == SoftwareElasticTar && after.elasticShutdownOf(before) {
 					stopped = false
 					// The vendor launcher may exit with 128+SIGTERM after a
 					// successful graceful stop if the unit predates SuccessExitStatus=143.
@@ -223,7 +223,7 @@ func UnconfirmedInstalledService(lease string) agentproto.LifecycleResult {
 	return agentproto.LifecycleResult{Lease: lease, Health: agentproto.HealthUnknown, Reason: agentproto.ReasonActionUnconfirmed, Uncertain: true}
 }
 
-func (a *agent) verifyInstalledService(policy servicePolicy, installation *agentproto.LifecycleInstallation) (string, error) {
+func (a *Manager) verifyInstalledService(policy ServicePolicy, installation *agentproto.LifecycleInstallation) (string, error) {
 	env := filepath.Join(a.Opts.Root, policy.Application, policy.Environment)
 	dir := filepath.Join(env, "versions", installation.TaskID)
 	receiptPath := filepath.Join(env, activationOutcomesName, installation.TaskID+".json")
@@ -256,14 +256,14 @@ func (a *agent) verifyInstalledService(policy servicePolicy, installation *agent
 			return "", errInstalledServiceBinding
 		}
 	}
-	if data.PackageFormat == softwareElasticTar && (!trustedInstalledPath(a.Opts.Root, elasticConfigurationPath(dir)) ||
+	if data.PackageFormat == SoftwareElasticTar && (!trustedInstalledPath(a.Opts.Root, elasticConfigurationPath(dir)) ||
 		!trustedInstalledPath(a.Opts.Root, filepath.Join(dir, "software.json"))) {
 		return "", errInstalledServiceBinding
 	}
 	if err := verifyVersionFiles(dir, data); err != nil {
 		return "", errInstalledServiceBinding
 	}
-	if data.PackageFormat == softwareExecutable {
+	if data.PackageFormat == SoftwareExecutable {
 		// The installed ELF is a copy of the uploaded payload. Confirm its digest
 		// directly against the release identity rather than trusting an editable receipt.
 		program := filepath.Join(dir, "software", executables[0])
@@ -299,12 +299,12 @@ func trustedInstalledPath(root, path string) bool {
 	}
 }
 
-func (s systemdController) resetFailed(ctx context.Context, unit string) error {
+func (s SystemdController) resetFailed(ctx context.Context, unit string) error {
 	_, err := s.call(ctx, "reset-failed", "--", unit)
 	return err
 }
 
-func (s systemdController) installedState(ctx context.Context, unit, executable string) (installedUnitState, error) {
+func (s SystemdController) installedState(ctx context.Context, unit, executable string) (installedUnitState, error) {
 	check, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	output, err := s.call(check, "show", "--all",

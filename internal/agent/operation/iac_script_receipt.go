@@ -20,13 +20,13 @@ import (
 )
 
 const (
-	iacScriptReceiptDir  = ".hiops-iac-script-receipt"
-	iacScriptReceiptName = "pending.json"
+	IACScriptReceiptDir  = ".hiops-iac-script-receipt"
+	IACScriptReceiptName = "pending.json"
 	iacScriptReceiptMax  = 512 << 10
 )
 
 var errIACScriptReceiptPrivate = errors.New("节点 IaC 回执目录或文件不是专用私有存储")
-var errIACScriptReceiptBinding = errors.New("节点 IaC 回执属于另一安装或登记身份")
+var ErrIACScriptReceiptBinding = errors.New("节点 IaC 回执属于另一安装或登记身份")
 
 // Run holds the installation flock for the lifetime of this single slot.
 // A saved result is the only restart record. Recovery never executes scripts.
@@ -40,7 +40,7 @@ type pendingIACScriptReceipt struct {
 	Result   agentproto.OperationResult `json:"result"`
 }
 
-func (a *agent) iacScriptReceiptBinding() string {
+func (a *Runner) iacScriptReceiptBinding() string {
 	token := sha256.Sum256([]byte(a.Opts.Token))
 	bound := sha256.Sum256([]byte(strings.Join([]string{"iac-script-receipt-v1", a.Opts.Root, a.Base, a.Opts.NodeID, hex.EncodeToString(token[:])}, "\x00")))
 	return hex.EncodeToString(bound[:])
@@ -50,11 +50,11 @@ func validIACScriptReceiptLease(lease string, deadline time.Time) bool {
 	return transport.LowercaseDigest(lease) && !deadline.IsZero() && !deadline.After(time.Now().Add(7*24*time.Hour+time.Minute))
 }
 
-func (a *agent) iacScriptReceiptDirectory(create bool) (string, error) {
-	return a.privateAgentWorkDirectory(iacScriptReceiptDir, create)
+func (a *Runner) iacScriptReceiptDirectory(create bool) (string, error) {
+	return a.privateAgentWorkDirectory(IACScriptReceiptDir, create)
 }
 
-func (a *agent) privateAgentWorkDirectory(name string, create bool) (string, error) {
+func (a *Runner) privateAgentWorkDirectory(name string, create bool) (string, error) {
 	if !filepath.IsAbs(a.Opts.Root) {
 		return "", errIACScriptReceiptPrivate
 	}
@@ -84,7 +84,7 @@ func iacScriptReceiptOwned(info os.FileInfo, mode os.FileMode) bool {
 }
 
 func loadIACScriptReceipt(dir string) (*pendingIACScriptReceipt, error) {
-	path := filepath.Join(dir, iacScriptReceiptName)
+	path := filepath.Join(dir, IACScriptReceiptName)
 	info, err := os.Lstat(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
@@ -102,7 +102,7 @@ func loadIACScriptReceipt(dir string) (*pendingIACScriptReceipt, error) {
 	return &receipt, nil
 }
 
-func (a *agent) IACScriptReceiptAvailable() bool {
+func (a *Runner) IACScriptReceiptAvailable() bool {
 	dir, err := a.iacScriptReceiptDirectory(true)
 	if err != nil {
 		return false
@@ -111,7 +111,7 @@ func (a *agent) IACScriptReceiptAvailable() bool {
 	return err == nil && receipt == nil
 }
 
-func (a *agent) SaveIACScriptReceipt(w *agentproto.OperationWork, result agentproto.OperationResult) error {
+func (a *Runner) SaveIACScriptReceipt(w *agentproto.OperationWork, result agentproto.OperationResult) error {
 	dir, err := a.iacScriptReceiptDirectory(false)
 	if err != nil {
 		return errIACScriptReceiptPrivate
@@ -134,14 +134,14 @@ func (a *agent) SaveIACScriptReceipt(w *agentproto.OperationWork, result agentpr
 	}
 	receipt := pendingIACScriptReceipt{Version: 1, Binding: a.iacScriptReceiptBinding(), Target: w.ID, Lease: w.Lease,
 		Deadline: w.IACScript.Deadline.UTC(), Names: w.IACScript.Outputs, Result: result}
-	if err := transport.WriteJSON(filepath.Join(dir, iacScriptReceiptName), receipt); err != nil {
+	if err := transport.WriteJSON(filepath.Join(dir, IACScriptReceiptName), receipt); err != nil {
 		return errors.New("无法持久保存节点 IaC 脚本回执")
 	}
 	return nil
 }
 
 func removeIACScriptReceipt(dir string) error {
-	if err := os.Remove(filepath.Join(dir, iacScriptReceiptName)); err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err := os.Remove(filepath.Join(dir, IACScriptReceiptName)); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return errIACScriptReceiptPrivate
 	}
 	if err := transport.SyncDirectory(dir); err != nil {
@@ -150,7 +150,7 @@ func removeIACScriptReceipt(dir string) error {
 	return nil
 }
 
-func (a *agent) ReplayIACScriptReceipt(ctx context.Context) error {
+func (a *Runner) ReplayIACScriptReceipt(ctx context.Context) error {
 	dir, err := a.iacScriptReceiptDirectory(false)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
@@ -166,7 +166,7 @@ func (a *agent) ReplayIACScriptReceipt(ctx context.Context) error {
 		return removeIACScriptReceipt(dir)
 	}
 	if receipt.Binding != a.iacScriptReceiptBinding() {
-		return errIACScriptReceiptBinding
+		return ErrIACScriptReceiptBinding
 	}
 	if err := transport.SyncDirectory(dir); err != nil {
 		return errIACScriptReceiptPrivate

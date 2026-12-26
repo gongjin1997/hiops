@@ -381,13 +381,13 @@ func TestScheduleCompletedRejectsUpdatePostgres(t *testing.T) {
 	}
 	a.request(t, "POST", "/workflows/templates", "operator", "", map[string]any{
 		"expectedRevision": 0,
-		"spec":             flow.FlowSpec{Name: "一次任务防修改模板", Steps: []flow.FlowNode{{Key: "cp", Kind: "checkpoint"}}},
+		"spec":             flow.FlowTemplateSpec{Name: "一次任务防修改模板", Steps: []flow.FlowStepSpec{{Key: "cp", Kind: "checkpoint"}}},
 	}, 201, &tpl)
 	start := time.Now().UTC().Add(2 * time.Hour).Truncate(time.Minute)
-	in := flow.ScheduleInput{
+	in := flow.FlowScheduleCreateRequest{
 		Name: "已完成一次任务", TemplateID: tpl.ID, Revision: tpl.Revision, Kind: "once",
 		Timezone: "UTC", LocalStart: start.Format(flow.ScheduleLocalLayout), MissedPolicy: "latest",
-		Bindings: map[string]flow.ScheduleBinding{},
+		Bindings: map[string]flow.FlowScheduleBinding{},
 	}
 	var created flow.ScheduleRecord
 	a.request(t, "POST", "/schedules", "operator", "once-complete-create", in, 201, &created)

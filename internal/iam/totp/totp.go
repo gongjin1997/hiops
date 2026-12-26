@@ -32,7 +32,6 @@ type Service struct {
 	IsAdminMFARequired   func(ctx context.Context, userID string) bool
 }
 
-const RecoveryCodeCount = recoveryCodeCount
 
 func totpSecretOwner(userID string) string {
 	return "iam-mfa-totp:" + userID
@@ -46,7 +45,7 @@ const (
 	totpDigits        = 6
 	totpSkewSteps     = 1
 	totpIssuer        = "Hand Infra OPS"
-	recoveryCodeCount = 8
+	RecoveryCodeCount = 8
 )
 
 // GenerateTOTPSecret creates a cryptographically random 20-byte Base32-encoded TOTP secret (RFC 6238).
@@ -123,9 +122,9 @@ func BuildOTPAuthURI(username, secretBase32 string) string {
 }
 
 func generateRecoveryCodes() (plain []string, hashes []string, err error) {
-	plain = make([]string, 0, recoveryCodeCount)
-	hashes = make([]string, 0, recoveryCodeCount)
-	for i := 0; i < recoveryCodeCount; i++ {
+	plain = make([]string, 0, RecoveryCodeCount)
+	hashes = make([]string, 0, RecoveryCodeCount)
+	for i := 0; i < RecoveryCodeCount; i++ {
 		var b [5]byte
 		if _, err := rand.Read(b[:]); err != nil {
 			return nil, nil, err

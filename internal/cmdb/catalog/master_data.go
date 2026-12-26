@@ -31,7 +31,7 @@ const (
 	LevelZone   = "m_security_area"
 )
 
-func masterDataRawCode(payload doc) string {
+func masterDataRawCode(payload Doc) string {
 	if obj, ok := payload["sourceObj"].(map[string]any); ok {
 		if v := strings.TrimSpace(JavaValue(obj["data"])); v != "" {
 			return v
@@ -67,7 +67,7 @@ func masterDataLevel(sourceType, parentID string) string {
 }
 
 // LoadMasterData 读出当前应用能用的基础数据，并算好每个节点属于哪个企业、哪个区域。
-func LoadMasterData(ctx context.Context, q reader, app string) (MasterData, error) {
+func LoadMasterData(ctx context.Context, q Reader, app string) (MasterData, error) {
 	query := `SELECT id, payload FROM config_master_data WHERE true`
 	args := []any{}
 	if HasText(app) {
@@ -89,7 +89,7 @@ func LoadMasterData(ctx context.Context, q reader, app string) (MasterData, erro
 		if err = rows.Scan(&id, &raw); err != nil {
 			return nil, err
 		}
-		var payload doc
+		var payload Doc
 		if err = json.Unmarshal(raw, &payload); err != nil {
 			return nil, err
 		}
@@ -251,11 +251,11 @@ func SeedIdleMasterDataGroup(ctx context.Context, tx *sql.Tx) error {
 	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(
 		SELECT 1 FROM config_master_data
 		WHERE payload->>'appId'=$1 AND payload->'sourceObj'->>'data'='free_group'
-	)`, systemApp).Scan(&exists); err != nil || exists {
+	)`, SystemApp).Scan(&exists); err != nil || exists {
 		return err
 	}
 	group := Where(bizCatalog)
-	group.Match("appid", systemApp)
+	group.Match("appid", SystemApp)
 	group.Match("objId", "m_tenant")
 	group.Match("objName", "空闲分组")
 	existing, err := First(ctx, tx, group)
@@ -267,15 +267,15 @@ func SeedIdleMasterDataGroup(ctx context.Context, tx *sql.Tx) error {
 		id = existing.Str("instId")
 	}
 	if existing == nil {
-		if err := Persist(ctx, tx, bizCatalog, doc{"id": NewID(true), "instId": id, "objId": "m_tenant", "objName": "空闲分组", "appid": systemApp, "type": 1, "groupType": 0}, true); err != nil {
+		if err := Persist(ctx, tx, bizCatalog, Doc{"id": NewID(true), "instId": id, "objId": "m_tenant", "objName": "空闲分组", "appid": SystemApp, "type": 1, "groupType": 0}, true); err != nil {
 			return err
 		}
 	}
 	now := Stamp()
-	metaDoc := doc{
+	metaDoc := Doc{
 		"sourceId":         id,
 		"sourceName":       "空闲分组",
-		"appId":            systemApp,
+		"appId":            SystemApp,
 		"sourceType":       "enterprise",
 		"isUsed":           "yes",
 		"isShare":          "yes",
@@ -283,7 +283,7 @@ func SeedIdleMasterDataGroup(ctx context.Context, tx *sql.Tx) error {
 		"sourceParentCode": "default",
 		"sourceGrandId":    "",
 		"sourceGrandCode":  "",
-		"sourceObj":        doc{"data": "free_group"},
+		"sourceObj":        Doc{"data": "free_group"},
 		"type":             "0",
 		"createBy":         "system",
 		"createDate":       now,
@@ -300,7 +300,7 @@ func SeedIdleMasterDataGroup(ctx context.Context, tx *sql.Tx) error {
 
 // Normalize 把主机上写的企业、区域、安全域统一成基础数据里的编号、编码和名称。
 // 写了安全域时，区域和企业跟着安全域走；同时写了区域的，以写的为准。
-func (m MasterData) Normalize(host doc) {
+func (m MasterData) Normalize(host Doc) {
 	pick := func(level string, keys ...string) *MasterDataNode {
 		for _, key := range keys {
 			if node := m.Find(level, host.Str(key)); node != nil {

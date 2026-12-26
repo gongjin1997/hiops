@@ -21,7 +21,7 @@ import (
 	"hiops/internal/agentproto"
 )
 
-type registeredOperation struct {
+type RegisteredOperation struct {
 	Application string            `json:"application"`
 	Environment string            `json:"environment"`
 	User        string            `json:"executeUser"`
@@ -77,12 +77,12 @@ func (w *basicOutput) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-func (a *agent) RunRegisteredOperationForTest(ctx context.Context, w *agentproto.OperationWork) (string, error) {
+func (a *Runner) RunRegisteredOperationForTest(ctx context.Context, w *agentproto.OperationWork) (string, error) {
 	out, _, err := a.runRegisteredOperation(ctx, w)
 	return out, err
 }
 
-func (a *agent) runRegisteredOperation(ctx context.Context, w *agentproto.OperationWork) (string, *int, error) {
+func (a *Runner) runRegisteredOperation(ctx context.Context, w *agentproto.OperationWork) (string, *int, error) {
 	var (
 		execUser    string
 		scriptType  string
@@ -126,13 +126,13 @@ func (a *agent) runRegisteredOperation(ctx context.Context, w *agentproto.Operat
 		if e != nil {
 			return "", nil, e
 		}
-		var entries []registeredOperation
+		var entries []RegisteredOperation
 		decoder := json.NewDecoder(bytes.NewReader(file))
 		decoder.DisallowUnknownFields()
 		if decoder.Decode(&entries) != nil || decoder.Decode(new(any)) != io.EOF || len(entries) > 256 {
 			return "", nil, basicFileError("节点运维命令登记格式错误")
 		}
-		var entry *registeredOperation
+		var entry *RegisteredOperation
 		for i := range entries {
 			row := &entries[i]
 			if row.Application == w.Application && row.Environment == w.Environment && row.User == w.User && row.Type == w.ScriptType && row.Digest == w.ScriptDigest {
@@ -233,7 +233,7 @@ func (a *agent) runRegisteredOperation(ctx context.Context, w *agentproto.Operat
 	return strings.TrimSpace(strings.ToValidUTF8(output.data.String(), "")), exitCode, nil
 }
 
-func verifiedOperationSource(entry *registeredOperation, limit int64, trusted bool) ([]byte, error) {
+func verifiedOperationSource(entry *RegisteredOperation, limit int64, trusted bool) ([]byte, error) {
 	source, err := readLocalOperationFile(entry.File, limit, trusted)
 	if err != nil {
 		return nil, err

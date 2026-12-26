@@ -89,8 +89,8 @@ func Enroll(ctx context.Context, opts EnrollmentOptions, input io.Reader, output
 	}
 }
 
-func Stage(ctx context.Context, dir string, t agentproto.EnrollTicket, digest string, allowHTTP bool) (enrollmentProfile, error) {
-	var p enrollmentProfile
+func Stage(ctx context.Context, dir string, t agentproto.EnrollTicket, digest string, allowHTTP bool) (Profile, error) {
+	var p Profile
 	lock, err := agenttr.LockNodeDirectory(dir, ".enrollment.lock")
 	if err != nil {
 		return p, err
@@ -197,8 +197,8 @@ func postEnrollment(ctx context.Context, origin, path, node, secret string, body
 	return receipt, nil
 }
 
-func ApplyProfile(opts *agenttr.Options) (enrollmentProfile, error) {
-	var p enrollmentProfile
+func ApplyProfile(opts *agenttr.Options) (Profile, error) {
+	var p Profile
 	dir, err := Directory(opts.EnrollmentDir)
 	if err != nil {
 		return p, err
@@ -220,7 +220,7 @@ func ApplyProfile(opts *agenttr.Options) (enrollmentProfile, error) {
 	return p, nil
 }
 
-func Confirm(ctx context.Context, dir string, p enrollmentProfile) error {
+func Confirm(ctx context.Context, dir string, p Profile) error {
 	if p.Phase == "online" {
 		return nil
 	}
@@ -340,7 +340,7 @@ WantedBy=%s
 	return []byte(content), nil
 }
 
-func installEnrollmentService(ctx context.Context, dir string, p enrollmentProfile, system bool, output io.Writer) error {
+func installEnrollmentService(ctx context.Context, dir string, p Profile, system bool, output io.Writer) error {
 	binary, err := installEnrollmentExecutable(dir, p.AgentSHA256)
 	if err != nil {
 		return err

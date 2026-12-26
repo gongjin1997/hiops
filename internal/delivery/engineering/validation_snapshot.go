@@ -6,7 +6,7 @@ import (
 
 // Older workers claim only queued/running. The constraint also prevents an
 // older API from overwriting an accepted snapshot during a rolling upgrade.
-const engineeringValidationSnapshotSchema = `
+const ValidationSnapshotSchema = `
 ALTER TABLE ` + store.BootstrapTablePrefix + `engineering_template_work ADD COLUMN IF NOT EXISTS validation_inputs bytea;
 ALTER TABLE ` + store.BootstrapTablePrefix + `engineering_template_work DROP CONSTRAINT IF EXISTS ` + store.BootstrapTablePrefix + `engineering_template_work_state_check;
 ALTER TABLE ` + store.BootstrapTablePrefix + `engineering_template_work DROP CONSTRAINT IF EXISTS ` + store.BootstrapTablePrefix + `engineering_work_input_state;

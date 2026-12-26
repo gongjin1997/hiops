@@ -15,13 +15,13 @@ import (
 	"hiops/internal/store"
 )
 
-const peerProbePermitPath = "/nodes/{source}/peer-permits"
-const peerProbeStatusPath = "/peer-probes/{id}"
+const PermitPath = "/nodes/{source}/peer-permits"
+const StatusPath = "/peer-probes/{id}"
 
 func (s *Service) RegisterAPI(m *http.ServeMux) {
 	httpx.RegisterEnvAPI(m, s.Routes, httpx.RouteSpec{
 		Method:     "PUT",
-		Pattern:    peerProbePermitPath,
+		Pattern:    PermitPath,
 		Permission: perm.PermNodeAgentWrite,
 		Scope:      httpx.ScopeEnvironment,
 		EnvParam:   "project",
@@ -32,7 +32,7 @@ func (s *Service) RegisterAPI(m *http.ServeMux) {
 	}, s.changePeerProbePermit)
 	httpx.RegisterEnvAPI(m, s.Routes, httpx.RouteSpec{
 		Method:     "DELETE",
-		Pattern:    peerProbePermitPath,
+		Pattern:    PermitPath,
 		Permission: perm.PermNodeAgentWrite,
 		Scope:      httpx.ScopeEnvironment,
 		EnvParam:   "project",
@@ -43,7 +43,7 @@ func (s *Service) RegisterAPI(m *http.ServeMux) {
 	}, s.changePeerProbePermit)
 	httpx.RegisterEnvAPI(m, s.Routes, httpx.RouteSpec{
 		Method:     "GET",
-		Pattern:    peerProbePermitPath,
+		Pattern:    PermitPath,
 		Permission: perm.PermNodeAgentRead,
 		Scope:      httpx.ScopeEnvironment,
 		EnvParam:   "project",
@@ -65,7 +65,7 @@ func (s *Service) RegisterAPI(m *http.ServeMux) {
 	}, s.startPeerProbe)
 	httpx.RegisterEnvAPI(m, s.Routes, httpx.RouteSpec{
 		Method:     "GET",
-		Pattern:    peerProbeStatusPath,
+		Pattern:    StatusPath,
 		Permission: perm.PermNodeAgentRead,
 		Scope:      httpx.ScopeEnvironment,
 		EnvParam:   "project",

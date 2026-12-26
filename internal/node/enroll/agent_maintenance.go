@@ -41,7 +41,7 @@ type NodeAgentMaintenance struct {
 func (s *Service) registerMaintenance(m *http.ServeMux) {
 	httpx.RegisterEnvAPI(m, s.Routes, httpx.RouteSpec{
 		Method:     "GET",
-		Pattern:    nodeProvisionPath,
+		Pattern:    NodeProvisionPath,
 		Permission: perm.PermNodeAgentRead,
 		Scope:      httpx.ScopeEnvironment,
 		EnvParam:   "project",

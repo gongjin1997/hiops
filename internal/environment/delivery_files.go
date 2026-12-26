@@ -38,7 +38,7 @@ type deliveryFileLocation struct {
 	store                  objectstore.ObjectStore
 }
 
-type deliveryFileEntry struct {
+type DeliveryFileEntry struct {
 	Key      string    `json:"key"`
 	Folder   bool      `json:"folder"`
 	Modified time.Time `json:"modified,omitempty"`
@@ -51,7 +51,7 @@ type deliveryFilePage struct {
 	Source   string              `json:"source"`
 	CanWrite bool                `json:"canWrite"`
 	Prefix   string              `json:"prefix,omitempty"`
-	Entries  []deliveryFileEntry `json:"entries,omitempty"`
+	Entries  []DeliveryFileEntry `json:"entries,omitempty"`
 	Page     int                 `json:"page,omitempty"`
 	HasMore  bool                `json:"hasMore,omitempty"`
 	MaxBytes int64               `json:"maxBytes,omitempty"`
@@ -286,12 +286,12 @@ func (s *Service) listDeliveryFiles(w http.ResponseWriter, r *http.Request) {
 		"prefix": prefix, "entries": result, "page": page, "hasMore": end < len(items), "maxBytes": objectstore.NativeMaxSize})
 }
 
-func deliveryFileDetails(ctx context.Context, tx *sql.Tx, app string, items []objectstore.DirectoryEntry) ([]deliveryFileEntry, error) {
-	out := make([]deliveryFileEntry, 0, len(items))
+func deliveryFileDetails(ctx context.Context, tx *sql.Tx, app string, items []objectstore.DirectoryEntry) ([]DeliveryFileEntry, error) {
+	out := make([]DeliveryFileEntry, 0, len(items))
 	indices := map[string]int{}
 	keys := []string{}
 	for _, item := range items {
-		out = append(out, deliveryFileEntry{Key: item.Key, Folder: item.Folder, Modified: item.Modified})
+		out = append(out, DeliveryFileEntry{Key: item.Key, Folder: item.Folder, Modified: item.Modified})
 		if !item.Folder {
 			key := deliveryFileRoot + item.Key
 			indices[key] = len(out) - 1

@@ -34,7 +34,7 @@ CREATE TABLE ` + store.BootstrapTablePrefix + `environment_registry (
 );
 `
 
-const environmentRegistryPrivateTLSSchema = `
+const EnvironmentRegistryPrivateTLSSchema = `
 ALTER TABLE ` + store.BootstrapTablePrefix + `environment_registry ADD COLUMN IF NOT EXISTS ca_cert_pem text NOT NULL DEFAULT '';
 ALTER TABLE ` + store.BootstrapTablePrefix + `environment_registry ADD COLUMN IF NOT EXISTS allow_insecure_http boolean NOT NULL DEFAULT false;
 `
@@ -47,7 +47,7 @@ type EnvRegistryConfiguration struct {
 	CACertPEM         string `json:"caCertPem,omitempty" label:"私有 CA 根证书（PEM）"`
 	AllowInsecureHTTP bool   `json:"allowInsecureHttp,omitempty" label:"允许局域网 HTTP 访问"`
 }
-type registrySettingsView struct {
+type RegistrySettingsView struct {
 	EnvRegistryConfiguration
 	Revision       int    `json:"revision"`
 	HasCredentials bool   `json:"hasCredentials"`
@@ -72,7 +72,7 @@ type EnvRegistrySettingsRequest struct {
 }
 
 type registryRow struct {
-	registrySettingsView
+	RegistrySettingsView
 	sealed []byte
 }
 
@@ -101,11 +101,11 @@ func registrySecretBinding(env string, cfg EnvRegistryConfiguration) string {
 }
 
 // inheritedRegistry is what an environment without its own registry uses.
-func (s *Service) inheritedRegistry(ctx context.Context, env string) registrySettingsView {
+func (s *Service) inheritedRegistry(ctx context.Context, env string) RegistrySettingsView {
 	if view, ok := ResolveOCIRegistry(ctx, s.controlDB(), env); ok {
 		return view
 	}
-	return registrySettingsView{Source: "unset"}
+	return RegistrySettingsView{Source: "unset"}
 }
 
 func (s *Service) registerRegistrySettings(m *http.ServeMux) {
@@ -127,7 +127,7 @@ func (s *Service) readRegistrySettings(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 		httpx.InternalError(w, err)
 	default:
-		httpx.WriteJSON(w, 200, row.registrySettingsView)
+		httpx.WriteJSON(w, 200, row.RegistrySettingsView)
 	}
 }
 
@@ -262,7 +262,7 @@ allow_insecure_http=excluded.allow_insecure_http,sealed_credentials=excluded.sea
 		httpx.InternalError(w, err)
 		return
 	}
-	httpx.WriteJSON(w, 200, registrySettingsView{EnvRegistryConfiguration: in.EnvRegistryConfiguration, Revision: revision, HasCredentials: len(sealed) > 0, Source: "environment"})
+	httpx.WriteJSON(w, 200, RegistrySettingsView{EnvRegistryConfiguration: in.EnvRegistryConfiguration, Revision: revision, HasCredentials: len(sealed) > 0, Source: "environment"})
 }
 
 func nullableRegistryCiphertext(raw []byte) any {

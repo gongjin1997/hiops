@@ -181,11 +181,8 @@ type FlowRunNamedActionRequest struct {
 	ConfirmEnvironment string `json:"confirmEnvironment,omitempty" label:"生产环境确认名称" desc:"生产环境执行重试或续跑时须填写当前环境名称"`
 }
 
-type (
-	flowSpec = FlowTemplateSpec
-)
 
-func (f *flowSpec) normalize() error {
+func (f *FlowTemplateSpec) normalize() error {
 	var fe httpx.FieldErrors
 	f.Name = strings.TrimSpace(f.Name)
 	if !httpx.ValidLabel(f.Name) {
@@ -488,7 +485,7 @@ func (s *Service) saveFlow(w http.ResponseWriter, r *http.Request) {
 // Before normalization only reject malformed IDs. With an authorized set,
 // report every unavailable reference at its original step, never the ID or
 // whether a delivery project exists in another environment.
-func deliveryProjectFields(spec flowSpec, allowed map[string]bool) *httpx.FieldErrors {
+func deliveryProjectFields(spec FlowTemplateSpec, allowed map[string]bool) *httpx.FieldErrors {
 	var fields httpx.FieldErrors
 	if len(spec.Steps) > 100 {
 		return &fields
@@ -505,7 +502,7 @@ func deliveryProjectFields(spec flowSpec, allowed map[string]bool) *httpx.FieldE
 	return &fields
 }
 
-func checkDeliveryProjects(r *http.Request, tx *sql.Tx, env string, a httpx.Actor, spec flowSpec) error {
+func checkDeliveryProjects(r *http.Request, tx *sql.Tx, env string, a httpx.Actor, spec FlowTemplateSpec) error {
 	var ids []string
 	for _, n := range spec.Steps {
 		if n.Kind == "delivery_plan" {
@@ -627,7 +624,7 @@ func (s *Service) startFlow(w http.ResponseWriter, r *http.Request) {
 		httpx.InventoryError(w, e)
 		return
 	}
-	var spec flowSpec
+	var spec FlowTemplateSpec
 	e = tx.QueryRowContext(ctx, "SELECT spec FROM flow_versions WHERE project_id=$1 AND template=$2 AND revision=$3", p, in.Template, in.Revision).Scan(&raw)
 	if e == nil {
 		e = json.Unmarshal(raw, &spec)
@@ -666,7 +663,7 @@ func (s *Service) startFlow(w http.ResponseWriter, r *http.Request) {
 // bindManualRun applies a manual run's deploy step overrides (R-08), checks the
 // resulting releases the way a schedule's are checked, and returns the spec this run
 // executes, which is kept with the run.
-func (s *Service) bindManualRun(ctx context.Context, tx *sql.Tx, p, actor string, spec flowSpec, bindings map[string]FlowScheduleBinding) (flowSpec, []byte, error) {
+func (s *Service) bindManualRun(ctx context.Context, tx *sql.Tx, p, actor string, spec FlowTemplateSpec, bindings map[string]FlowScheduleBinding) (FlowTemplateSpec, []byte, error) {
 	var fe httpx.FieldErrors
 	if len(bindings) > 100 {
 		fe.Add("bindings", "参数绑定数量不能超过 100 项")
@@ -826,7 +823,7 @@ func (s *Service) executeFlowAction(w http.ResponseWriter, r *http.Request, acti
 				httpx.InventoryError(w, e)
 				return
 			}
-			var spec flowSpec
+			var spec FlowTemplateSpec
 			if e = json.Unmarshal(specRaw, &spec); e != nil {
 				httpx.InventoryError(w, e)
 				return
@@ -984,7 +981,7 @@ func loadFlowStepStatesTx(ctx context.Context, tx *sql.Tx, p, id string) (map[st
 // retryableDownstreamSkipped returns only skipped steps reachable from rootKey
 // whose remaining upstream dependencies are not failed or skipped, so retrying
 // a single failed step does not churn unrelated failed branches.
-func retryableDownstreamSkipped(spec flowSpec, states map[string]string, rootKey string) []string {
+func retryableDownstreamSkipped(spec FlowTemplateSpec, states map[string]string, rootKey string) []string {
 	reset := map[string]bool{rootKey: true}
 	var out []string
 	for {
@@ -1102,7 +1099,7 @@ func (s *Service) AdvanceFlow(ctx context.Context, p, id string) error {
 	if state != "running" && state != "cancelling" {
 		return nil
 	}
-	var spec flowSpec
+	var spec FlowTemplateSpec
 	if e = json.Unmarshal(raw, &spec); e != nil {
 		return e
 	}

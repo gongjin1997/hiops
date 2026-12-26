@@ -19,12 +19,9 @@ import (
 )
 
 const (
-	StagePrefix = stagePrefix
-	StageMarker = stageMarker
-	Retention   = retention
-	stagePrefix = "transfer-"
-	stageMarker = ".hiops-download-stage-v1"
-	retention   = 24 * time.Hour
+	StagePrefix = "transfer-"
+	StageMarker = ".hiops-download-stage-v1"
+	Retention   = 24 * time.Hour
 	sweepPeriod = 15 * time.Minute
 )
 
@@ -74,7 +71,7 @@ func newStage(base string) (string, func(), error) {
 	}
 	var random [16]byte
 	_, _ = rand.Read(random[:])
-	name := stagePrefix + hex.EncodeToString(random[:])
+	name := StagePrefix + hex.EncodeToString(random[:])
 	if err = root.Mkdir(name, 0700); err != nil {
 		root.Close()
 		return "", nil, err
@@ -95,7 +92,7 @@ func newStage(base string) (string, func(), error) {
 	}
 	if err == nil {
 		var marker *os.File
-		marker, err = root.OpenFile(filepath.Join(name, stageMarker), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+		marker, err = root.OpenFile(filepath.Join(name, StageMarker), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 		if err == nil {
 			err = marker.Close()
 		}
@@ -141,7 +138,7 @@ func privateDirectory(info os.FileInfo) bool {
 }
 
 func isStageName(name string) bool {
-	suffix, ok := strings.CutPrefix(name, stagePrefix)
+	suffix, ok := strings.CutPrefix(name, StagePrefix)
 	if !ok || len(suffix) != 32 {
 		return false
 	}
@@ -188,7 +185,7 @@ func sweepStage(root *os.Root, directory string, cutoff time.Time) (bool, error)
 	if !privateDirectory(current) || !os.SameFile(opened, current) || !current.ModTime().Before(cutoff) {
 		return false, nil
 	}
-	marker, err := root.Lstat(filepath.Join(directory, stageMarker))
+	marker, err := root.Lstat(filepath.Join(directory, StageMarker))
 	if errors.Is(err, fs.ErrNotExist) {
 		return false, nil
 	}
@@ -254,7 +251,7 @@ func run(ctx context.Context, directory string, period time.Duration) {
 	ticker := time.NewTicker(period)
 	defer ticker.Stop()
 	for ctx.Err() == nil {
-		count, err := sweep(ctx, directory, time.Now().Add(-retention))
+		count, err := sweep(ctx, directory, time.Now().Add(-Retention))
 		if count > 0 {
 			log.Printf("回收 %d 个过期下载暂存目录", count)
 		}

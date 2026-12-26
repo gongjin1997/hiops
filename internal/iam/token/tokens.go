@@ -55,9 +55,8 @@ func clientIP(r *http.Request) string {
 	return strings.TrimSpace(r.RemoteAddr)
 }
 
-type TokenCreateInput = IAMTokenCreateRequest
 
-func ParseTokenExpiryForTest(in TokenCreateInput, now time.Time) (time.Time, string) {
+func ParseTokenExpiryForTest(in IAMTokenCreateRequest, now time.Time) (time.Time, string) {
 	return parseTokenExpiry(in, now)
 }
 func GenerateOpaqueTokenForTest(prefix string) (string, string, string, error) {

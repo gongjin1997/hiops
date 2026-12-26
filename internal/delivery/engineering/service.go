@@ -6,10 +6,6 @@ import (
 	"hiops/internal/observe"
 )
 
-const (
-	EngineeringTemplateQueueSchema = engineeringTemplateQueueSchema
-	ValidationSnapshotSchema       = engineeringValidationSnapshotSchema
-)
 
 func RunSchema() string                  { return engineeringRunSchema }
 func TemplateQueueIndexesSchema() string { return engineeringTemplateQueueIndexesSchema }

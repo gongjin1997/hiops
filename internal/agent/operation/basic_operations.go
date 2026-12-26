@@ -25,7 +25,7 @@ import (
 	"hiops/internal/agentproto"
 )
 
-func (a *agent) ServeBasicOperation(ctx context.Context) error {
+func (a *Runner) ServeBasicOperation(ctx context.Context) error {
 	fileSlot, err := a.resumeModelFile(ctx)
 	if err != nil {
 		return err
@@ -152,7 +152,7 @@ func (a *agent) ServeBasicOperation(ctx context.Context) error {
 	return e
 }
 
-func (a *agent) ApplyBasicOperation(ctx context.Context, w *agentproto.OperationWork) (agentproto.OperationResult, bool) {
+func (a *Runner) ApplyBasicOperation(ctx context.Context, w *agentproto.OperationWork) (agentproto.OperationResult, bool) {
 	if w.Kind == agentproto.CollectionKind || w.Kind == agentproto.ScopedCollectionKind {
 		err := a.collectScopedFile(ctx, w)
 		if err == nil || errors.Is(err, errBasicReceiptUnknown) {
@@ -269,7 +269,7 @@ func checkBasicFileIdentity(account, group string) error {
 }
 
 // exchangeLocation 返回文件收发目录对外的路径前缀和它在本机的真实位置。
-func (a *agent) exchangeLocation() (prefix, base string, err error) {
+func (a *Runner) exchangeLocation() (prefix, base string, err error) {
 	prefix, base = a.Opts.ExchangePrefix, a.Opts.ExchangeRoot
 	if prefix == "" {
 		prefix = "/opt/hiops/files"
@@ -286,7 +286,7 @@ func (a *agent) exchangeLocation() (prefix, base string, err error) {
 	return prefix, base, nil
 }
 
-func (a *agent) basicExchange(w *agentproto.OperationWork) (*os.Root, string, error) {
+func (a *Runner) basicExchange(w *agentproto.OperationWork) (*os.Root, string, error) {
 	if !transport.SafeComponent(w.Application, 128) || !transport.SafeComponent(w.Environment, 128) || !agentproto.ValidOperationPath(w.Path) {
 		return nil, "", basicFileError("环境或节点文件路径无效")
 	}
@@ -317,7 +317,7 @@ func (a *agent) basicExchange(w *agentproto.OperationWork) (*os.Root, string, er
 	return sub, filepath.FromSlash(strings.TrimPrefix(w.Path, prefix+"/")), e
 }
 
-func (a *agent) receiveBasicFile(ctx context.Context, root *os.Root, name string, w *agentproto.OperationWork, prepared ...func() error) error {
+func (a *Runner) receiveBasicFile(ctx context.Context, root *os.Root, name string, w *agentproto.OperationWork, prepared ...func() error) error {
 	if len(w.SHA256) != 64 || w.Size < 0 || w.Size > (1<<30)-1 || w.Mode > 0777 {
 		return basicFileError("源文件元数据无效")
 	}
@@ -470,7 +470,7 @@ func fileOwnership(account, group string) (int, int, error) {
 	return uid, gid, err
 }
 
-func (a *agent) collectBasicFile(ctx context.Context, root *os.Root, name string, w *agentproto.OperationWork) error {
+func (a *Runner) collectBasicFile(ctx context.Context, root *os.Root, name string, w *agentproto.OperationWork) error {
 	info, e := root.Lstat(name)
 	if e != nil || !info.Mode().IsRegular() {
 		return basicFileError("指定的受管文件不存在或不是普通文件")
@@ -483,7 +483,7 @@ func (a *agent) collectBasicFile(ctx context.Context, root *os.Root, name string
 	return a.uploadBasicFile(ctx, file, w, make(http.Header), (1<<30)-1)
 }
 
-func (a *agent) uploadBasicFile(ctx context.Context, file *os.File, w *agentproto.OperationWork, headers http.Header, limit int64) error {
+func (a *Runner) uploadBasicFile(ctx context.Context, file *os.File, w *agentproto.OperationWork, headers http.Header, limit int64) error {
 	info, e := file.Stat()
 	if e != nil || !info.Mode().IsRegular() {
 		return basicFileError("源文件类型或大小不支持")
@@ -566,7 +566,7 @@ func basicCheck(ctx context.Context, name string) (string, error) {
 // - Validates relative destination inside StageRoot (default /var/lib/hiops/stage);
 // - Skips HTTP download completely if target file already exists with matching SHA-256 (idempotent);
 // - Otherwise streams from GET /operations/{id}/file in O(1) RAM, verifies SHA-256, and atomically renames.
-func (a *agent) receiveStageArtifact(ctx context.Context, w *agentproto.OperationWork) agentproto.OperationResult {
+func (a *Runner) receiveStageArtifact(ctx context.Context, w *agentproto.OperationWork) agentproto.OperationResult {
 	var out agentproto.OperationResult
 	if w.StageArtifact == nil || len(w.SHA256) != 64 || w.Size < 0 || w.Size > (1<<30)-1 {
 		out.Message = "制品下发元数据无效"
