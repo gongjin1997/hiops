@@ -51,7 +51,6 @@ type SignedScriptEntry struct {
 	Digest      string            `json:"sha256"`
 	Content     string            `json:"content"`
 	Parameters  map[string]string `json:"parameters,omitempty"`
-	Outputs     []string          `json:"outputs,omitempty"`
 }
 
 // SignedScriptRegistry is the signed bundle of approved scripts distributed to a hiops-agent.

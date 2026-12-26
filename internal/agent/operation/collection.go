@@ -49,8 +49,8 @@ func validCollectionWork(w *agentproto.OperationWork) bool {
 	return transport.SafeComponent(w.ID, 128) && transport.LowercaseDigest(w.Lease) &&
 		transport.SafeComponent(w.Application, 128) && transport.SafeComponent(w.Environment, 128) &&
 		agentproto.ValidCollectionUser(w.User) && agentproto.ValidCollectionSelection(w.Path, w.Collection, true) && w.Timeout > 0 && w.Timeout <= 120 &&
-		w.ModelFile == nil && w.StageArtifact == nil && w.IACScript == nil && w.ServiceCheck == nil && w.StackStatus == nil && w.Parameters == nil &&
-		w.Check == "" && w.ScriptDigest == "" && w.ScriptType == "" && w.Group == "" && w.Mode == 0 && !w.OwnerPrimaryGroup && !w.Backup && w.Size == 0 && w.SHA256 == ""
+		w.StageArtifact == nil && w.ServiceCheck == nil && w.Parameters == nil &&
+		w.ScriptDigest == "" && w.ScriptType == "" && w.Group == "" && w.Mode == 0 && !w.Backup && w.Size == 0 && w.SHA256 == ""
 }
 
 func (a *Runner) collectScopedFile(ctx context.Context, w *agentproto.OperationWork) error {

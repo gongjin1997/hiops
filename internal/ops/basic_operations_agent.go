@@ -536,7 +536,7 @@ func (s *Service) reportBasicOperation(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if !out.ServiceCheck.ValidFor(&checkMeta, out.Success) || out.ExitCode != nil ||
-			out.SHA256 != "" || out.FileMode != "" || out.FileUser != "" || out.OwnerPrimaryGroup {
+			out.SHA256 != "" || out.FileUser != "" {
 			httpx.Fail(w, 422, "回执与本次服务检查不符")
 			return
 		}

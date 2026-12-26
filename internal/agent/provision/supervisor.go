@@ -411,7 +411,7 @@ func (s *Supervisor) Launch(ctx context.Context) (string, string, error) {
 	child.Stdout, child.Stderr = os.Stdout, os.Stderr
 	for _, v := range os.Environ() {
 		key, _, _ := strings.Cut(v, "=")
-		if key != "HIOPS_AGENT_TOKEN_FILE" && key != "HIOPS_AGENT_STACK_STATUS_FILE" && key != transport.ProvisionBootNonce && key != transport.ProvisionBootDirectory && key != transport.ProvisionExecFD && !strings.HasPrefix(key, "HIOPS_AGENT_SUPERVISOR_") {
+		if key != "HIOPS_AGENT_TOKEN_FILE" && key != transport.ProvisionBootNonce && key != transport.ProvisionBootDirectory && key != transport.ProvisionExecFD && !strings.HasPrefix(key, "HIOPS_AGENT_SUPERVISOR_") {
 			child.Env = append(child.Env, v)
 		}
 	}
@@ -423,9 +423,6 @@ func (s *Supervisor) Launch(ctx context.Context) (string, string, error) {
 		child.Env = append(child.Env, "HIOPS_AGENT_TOKEN_FILE="+tokenFile)
 	}
 	child.Env = append(child.Env, transport.ProvisionBootNonce+"="+nonce, transport.ProvisionBootDirectory+"="+s.opts.StateDir)
-	if opts.StackStatusFile != "" {
-		child.Env = append(child.Env, "HIOPS_AGENT_STACK_STATUS_FILE="+opts.StackStatusFile)
-	}
 	started := make(chan error, 1)
 	done := make(chan struct{})
 	go func() {

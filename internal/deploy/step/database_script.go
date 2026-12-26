@@ -11,10 +11,19 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"hiops/internal/deploy/contract"
 	"hiops/internal/deploy/sqlstep"
 	"hiops/internal/environment/dbconn"
 	"hiops/internal/httpx"
 )
+
+type Service struct {
+	contract.Service
+}
+
+func New(base contract.Service) Service {
+	return Service{Service: base}
+}
 
 // DatabaseScript is the public config of a name-based template step. Explicit
 // fields keep credentials, URI overrides and delivery-only data out of templates.

@@ -11,7 +11,6 @@ import (
 
 func TestStartupRejectsMalformedSecurityConfig(t *testing.T) {
 	badCred := writeTempSecret(t, "bad-cred", "secret-too-short")
-	badSM4 := writeTempSecret(t, "bad-sm4", "bad-sm4-secret")
 	badWork := writeTempSecret(t, "bad-work", "fixture-invalid")
 
 	cases := []struct {
@@ -28,19 +27,6 @@ func TestStartupRejectsMalformedSecurityConfig(t *testing.T) {
 			name:   "bad config work key",
 			env:    []string{"HIOPS_SECURITY_CONFIG_WORK_KEY_FILE=" + badWork},
 			secret: "fixture-invalid",
-		},
-		{
-			name:   "bad sm4 work key",
-			env:    []string{"HIOPS_SECURITY_SM4_WORK_KEY_FILE=" + badSM4},
-			secret: "bad-sm4-secret",
-		},
-		{
-			name: "sm4 algorithm without sm4 key",
-			env:  []string{"HIOPS_SECURITY_ENCRYPT_ALGORITHM=sm4"},
-		},
-		{
-			name: "unknown encrypt algorithm",
-			env:  []string{"HIOPS_SECURITY_ENCRYPT_ALGORITHM=des"},
 		},
 		{
 			name: "guomi hmac enabled without key",
@@ -69,12 +55,9 @@ func TestStartupRejectsMalformedSecurityConfig(t *testing.T) {
 
 	t.Run("valid hardened startup config", func(t *testing.T) {
 		credFile := writeTempSecret(t, "cred.key", strings.Repeat("a1", 32))
-		sm4File := writeTempSecret(t, "sm4.key", strings.Repeat("b2", 16))
 		gmFile := writeTempSecret(t, "gm.key", "gm-audit-key")
 		cfg, sec, err := conf.Load("", []string{
 			"HIOPS_SECURITY_CREDENTIAL_KEY_FILE=" + credFile,
-			"HIOPS_SECURITY_SM4_WORK_KEY_FILE=" + sm4File,
-			"HIOPS_SECURITY_ENCRYPT_ALGORITHM=sm4",
 			"HIOPS_AUDIT_GM_HMAC_ENABLED=true",
 			"HIOPS_AUDIT_GM_HMAC_KEY_FILE=" + gmFile,
 		})
@@ -85,8 +68,8 @@ func TestStartupRejectsMalformedSecurityConfig(t *testing.T) {
 		if err != nil {
 			t.Fatalf("valid startup config rejected: %v", err)
 		}
-		if !opts.EncryptUseSM4 || len(opts.SM4WorkKey) != 16 || opts.AuditSigner == nil || opts.AuditSigner.Algorithm() != "HmacSM3" {
-			t.Fatalf("options not populated cleanly: useSM4=%v sm4Len=%d signer=%v", opts.EncryptUseSM4, len(opts.SM4WorkKey), opts.AuditSigner)
+		if opts.AuditSigner == nil || opts.AuditSigner.Algorithm() != "HmacSM3" {
+			t.Fatalf("options not populated cleanly: signer=%v", opts.AuditSigner)
 		}
 	})
 }

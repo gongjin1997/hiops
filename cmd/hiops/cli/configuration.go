@@ -23,12 +23,6 @@ func configuredPlatform(cfg conf.Config, sec conf.Secrets) (app.Options, error) 
 	if err := keyring.ValidateCredentialKey(sec.CredentialKey); err != nil {
 		return app.Options{}, err
 	}
-	sm4WorkKey, err := keyring.ParseSM4WorkKey(sec.SM4WorkKey)
-	if err != nil {
-		return app.Options{}, err
-	}
-	encryptAlg := strings.ToLower(strings.TrimSpace(cfg.Security.EncryptAlgorithm))
-	encryptUseSM4 := encryptAlg == "sm4"
 	auditSigner, err := audit.ParseAuditSigner(sec.AuditHMACKey, cfg.Audit.GMHMACEnabled, sec.AuditGMHMACKey)
 	if err != nil {
 		return app.Options{}, err
@@ -48,8 +42,6 @@ func configuredPlatform(cfg conf.Config, sec conf.Secrets) (app.Options, error) 
 			PrecheckMaxAge:   parseDurationDefault(cfg.Delivery.PrecheckMaxAge, 24*time.Hour),
 		},
 		ConfigCenter:  configcenter.Options{WorkKey: sec.ConfigWorkKey},
-		SM4WorkKey:    sm4WorkKey,
-		EncryptUseSM4: encryptUseSM4,
 		AuditSigner:   auditSigner,
 		AdminPassword: sec.InitialAdminPassword,
 		SecureCookie:  cfg.Server.SecureCookie,

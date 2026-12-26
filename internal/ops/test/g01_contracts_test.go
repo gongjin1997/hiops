@@ -186,7 +186,6 @@ func TestOpsScriptMutationFormValidationG05Synthetic(t *testing.T) {
 			ExecuteUser: "bad user!",
 			Grade:       "invalid-grade",
 			ParamRules:  map[string]string{"1bad": "[unclosed"},
-			Outputs:     []string{"1bad"},
 		})
 		req := httptest.NewRequest(tc.method, tc.path, bytes.NewReader(payload))
 		req.Header.Set("Content-Type", "application/json")
@@ -213,7 +212,7 @@ func TestOpsScriptMutationFormValidationG05Synthetic(t *testing.T) {
 		for _, f := range env.Error.Details.Fields {
 			got = append(got, f.Field)
 		}
-		for _, want := range []string{"scriptName", "type", "content", "executeUser", "grade", "paramRules", "outputs"} {
+		for _, want := range []string{"scriptName", "type", "content", "executeUser", "grade", "paramRules"} {
 			if !slices.Contains(got, want) {
 				t.Fatalf("%s %s missing field error %q in %v", tc.method, tc.path, want, got)
 			}

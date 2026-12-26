@@ -102,8 +102,6 @@ const rootHelpText = `Hand Infra OPS（汉得基础架构运维平台）节点�
   --exchange-prefix <路径>      任务中映射到文件交换目录的绝对路径前缀
   --peer-checks-file <文件>     本地登记的对等节点与服务端口连通性检查清单
   --operations-file <文件>      本地已登记的运维脚本与参数定义文件
-  --iac-operations-file <文件>  本地已登记的 IaC 脚本与公开输出定义文件
-  --stack-status-file <文件>    本地受信任的堆栈服务状态登记文件
 
 本地监督器选项（启用本机自更新与失败回退时使用）:
   --supervisor-state <目录>     本地已批准节点发行与监督状态的私有目录（非空时以监督器模式启动）

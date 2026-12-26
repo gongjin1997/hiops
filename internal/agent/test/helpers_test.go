@@ -19,28 +19,23 @@ import (
 )
 
 const (
-	iacScriptReceiptDir  = operation.IACScriptReceiptDir
-	iacScriptReceiptName = operation.IACScriptReceiptName
-	softwareElasticTar   = software.SoftwareElasticTar
-	softwareExecutable   = software.SoftwareExecutable
+	softwareElasticTar = software.SoftwareElasticTar
+	softwareExecutable = software.SoftwareExecutable
 )
 
-var errIACScriptReceiptBinding = operation.ErrIACScriptReceiptBinding
-
 type (
-	Options                = transport.Options
-	opAgent                = operation.Runner
-	swAgent                = software.Manager
-	registeredOperation    = operation.RegisteredOperation
-	iacRegisteredOperation = operation.IACRegisteredOperation
-	manifest               = software.Manifest
-	serviceKey             = software.ServiceKey
-	servicePolicy          = software.ServicePolicy
-	softwarePackagePolicy  = software.SoftwarePackagePolicy
-	elasticPackage         = software.ElasticPackage
-	activationResult       = software.ActivationResult
-	activationReceipt      = software.ActivationReceipt
-	enrollmentProfile      = enroll.Profile
+	Options               = transport.Options
+	opAgent               = operation.Runner
+	swAgent               = software.Manager
+	registeredOperation   = operation.RegisteredOperation
+	manifest              = software.Manifest
+	serviceKey            = software.ServiceKey
+	servicePolicy         = software.ServicePolicy
+	softwarePackagePolicy = software.SoftwarePackagePolicy
+	elasticPackage        = software.ElasticPackage
+	activationResult      = software.ActivationResult
+	activationReceipt     = software.ActivationReceipt
+	enrollmentProfile     = enroll.Profile
 )
 
 func Run(ctx context.Context, opts Options) error { return agent.Run(ctx, opts) }

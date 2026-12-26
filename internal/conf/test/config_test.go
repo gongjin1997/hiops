@@ -20,7 +20,6 @@ func writeSecret(t *testing.T, name, value string) string {
 func TestLoadYAMLAndEnvOverrides(t *testing.T) {
 	dir := t.TempDir()
 	credFile := writeSecret(t, "cred.key", strings.Repeat("a1", 32)+"\n")
-	sm4File := writeSecret(t, "sm4.key", strings.Repeat("b2", 16)+"\n")
 	gmKeyFile := writeSecret(t, "gm.key", "super-secret-gm-key\n")
 	workKeyFile := writeSecret(t, "work.key", "0123456789abcdef\n")
 	adminFile := writeSecret(t, "admin.pass", "InitAdminPass!23\n")
@@ -39,8 +38,6 @@ security:
   initial_admin_password_file: "` + adminFile + `"
   credential_key_file: "` + credFile + `"
   config_work_key_file: "` + workKeyFile + `"
-  sm4_work_key_file: "` + sm4File + `"
-  encrypt_algorithm: "sm4"
 delivery:
   kit_root: "/srv/kits"
 software:
@@ -67,14 +64,14 @@ audit:
 	if cfg.Database.MaxOpenConns != 40 || cfg.Delivery.KitRoot != "/srv/kits" {
 		t.Fatalf("unexpected startup config: maxOpen=%d kitRoot=%q", cfg.Database.MaxOpenConns, cfg.Delivery.KitRoot)
 	}
-	if sec.CredentialKey != strings.Repeat("a1", 32) || sec.SM4WorkKey != strings.Repeat("b2", 16) ||
+	if sec.CredentialKey != strings.Repeat("a1", 32) ||
 		sec.AuditGMHMACKey != "super-secret-gm-key" || sec.ConfigWorkKey != "0123456789abcdef" ||
 		sec.InitialAdminPassword != "InitAdminPass!23" {
 		t.Fatal("secret files were not loaded cleanly")
 	}
 
 	summary := cfg.Summary(sec)
-	for _, secret := range []string{"SecretDBPass99", "super-secret-gm-key", "0123456789abcdef", "InitAdminPass!23", strings.Repeat("a1", 32), strings.Repeat("b2", 16)} {
+	for _, secret := range []string{"SecretDBPass99", "super-secret-gm-key", "0123456789abcdef", "InitAdminPass!23", strings.Repeat("a1", 32)} {
 		if strings.Contains(summary, secret) {
 			t.Fatalf("config summary leaked secret %q:\n%s", secret, summary)
 		}
@@ -98,10 +95,12 @@ func TestMovedOutboundSettingsAndWarnings(t *testing.T) {
 		{"session_ttl", "security:\n  session_ttl: \"12h\"\n", "系统管理 › 集成配置 › 安全"},
 		{"salt_error_keywords", "exec:\n  salt_error_keywords: \"fatal\"\n", "平台不再使用 Salt，请删掉这一项"},
 		{"external_url", "server:\n  external_url: \"https://ops.example.internal\"\n", "系统管理 › 集成配置 › 运行与保留"},
-		{"parameter_archive_months", "delivery:\n  parameter_archive_months: 6\n", "系统管理 › 集成配置 › 运行与保留"},
-		{"manual_upload", "software:\n  manual_upload: true\n", "系统管理 › 集成配置 › 运行与保留"},
-		{"maintenance_timezone", "maintenance:\n  timezone: \"Asia/Shanghai\"\n", "系统管理 › 集成配置 › 运行与保留"},
-		{"operation_log_days", "audit:\n  operation_log_days: 90\n", "系统管理 › 集成配置 › 运行与保留"},
+		{"encrypt_algorithm", "security:\n  encrypt_algorithm: \"sm4\"\n", "配置密钥固定用 AES 加密，请删掉这一项"},
+		{"sm4_work_key_file", "security:\n  sm4_work_key_file: \"/run/secrets/sm4.key\"\n", "配置密钥固定用 AES 加密，请删掉这一项"},
+		{"parameter_archive_months", "delivery:\n  parameter_archive_months: 6\n", "这一项不起作用，请删掉"},
+		{"manual_upload", "software:\n  manual_upload: true\n", "这一项不起作用，请删掉"},
+		{"maintenance_timezone", "maintenance:\n  timezone: \"Asia/Shanghai\"\n", "这一项不起作用，请删掉"},
+		{"operation_log_days", "audit:\n  operation_log_days: 90\n", "操作记录随审计一起保留"},
 	}
 	for _, tc := range yamlMovedCases {
 		p := filepath.Join(dir, tc.name+".yaml")
@@ -123,10 +122,12 @@ func TestMovedOutboundSettingsAndWarnings(t *testing.T) {
 		{"HIOPS_SECURITY_SESSION_TTL=12h", "系统管理 › 集成配置 › 安全"},
 		{"HIOPS_EXEC_SALT_ERROR_KEYWORDS=fatal", "平台不再使用 Salt，请删掉这一项"},
 		{"HIOPS_SERVER_EXTERNAL_URL=https://ops.example.internal", "系统管理 › 集成配置 › 运行与保留"},
-		{"HIOPS_DELIVERY_PARAMETER_ARCHIVE_MONTHS=6", "系统管理 › 集成配置 › 运行与保留"},
-		{"HIOPS_SOFTWARE_MANUAL_UPLOAD=true", "系统管理 › 集成配置 › 运行与保留"},
-		{"HIOPS_MAINTENANCE_TIMEZONE=Asia/Shanghai", "系统管理 › 集成配置 › 运行与保留"},
-		{"HIOPS_AUDIT_OPERATION_LOG_DAYS=90", "系统管理 › 集成配置 › 运行与保留"},
+		{"HIOPS_SECURITY_ENCRYPT_ALGORITHM=sm4", "配置密钥固定用 AES 加密，请删掉这一项"},
+		{"HIOPS_SECURITY_SM4_WORK_KEY_FILE=/run/secrets/sm4.key", "配置密钥固定用 AES 加密，请删掉这一项"},
+		{"HIOPS_DELIVERY_PARAMETER_ARCHIVE_MONTHS=6", "这一项不起作用，请删掉"},
+		{"HIOPS_SOFTWARE_MANUAL_UPLOAD=true", "这一项不起作用，请删掉"},
+		{"HIOPS_MAINTENANCE_TIMEZONE=Asia/Shanghai", "这一项不起作用，请删掉"},
+		{"HIOPS_AUDIT_OPERATION_LOG_DAYS=90", "操作记录随审计一起保留"},
 	}
 	for _, tc := range envMovedCases {
 		if _, _, err := conf.Load("", []string{tc.kv}); err == nil || !strings.Contains(err.Error(), tc.wantHint) {
@@ -227,6 +228,19 @@ func TestValidateRequiredForRun(t *testing.T) {
 	}
 }
 
+// A node keeps its old settings file when hiops-agent is upgraded. The retired
+// stack status setting must not stop it from starting.
+func TestRetiredNodeSettingStillLoads(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "node.yaml")
+	if err := os.WriteFile(p, []byte("agent:\n  node_id: node-01\n  stack_status_file: /etc/hiops/stacks.json\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, _, err := conf.Load(p, []string{"HIOPS_AGENT_STACK_STATUS_FILE=/etc/hiops/stacks.json"})
+	if err != nil || cfg.Agent.NodeID != "node-01" {
+		t.Fatalf("node settings rejected: %v", err)
+	}
+}
+
 func TestLoadRejectsUnknownYAMLKeyAndBadValues(t *testing.T) {
 	badYAML := filepath.Join(t.TempDir(), "bad.yaml")
 	if err := os.WriteFile(badYAML, []byte("server:\n  unknown_key: 1\n"), 0600); err != nil {
@@ -242,7 +256,6 @@ func TestLoadRejectsUnknownYAMLKeyAndBadValues(t *testing.T) {
 
 	badCred := writeSecret(t, "bad-cred", "short-secret-value")
 	badWork := writeSecret(t, "bad-work", "short-work")
-	badSM4 := writeSecret(t, "bad-sm4", "bad-sm4-key")
 	badEnvKeys := writeSecret(t, "bad-env-keys", `{"env1":"too-short"}`)
 
 	cases := []struct {
@@ -254,9 +267,6 @@ func TestLoadRejectsUnknownYAMLKeyAndBadValues(t *testing.T) {
 		{"bad credential key", []string{"HIOPS_SECURITY_CREDENTIAL_KEY_FILE=" + badCred}, "short-secret-value"},
 		{"bad config work key", []string{"HIOPS_SECURITY_CONFIG_WORK_KEY_FILE=" + badWork}, "short-work"},
 		{"bad env work keys", []string{"HIOPS_SECURITY_CONFIG_ENV_WORK_KEYS_FILE=" + badEnvKeys}, "too-short"},
-		{"bad sm4 key", []string{"HIOPS_SECURITY_SM4_WORK_KEY_FILE=" + badSM4}, "bad-sm4-key"},
-		{"sm4 without key", []string{"HIOPS_SECURITY_ENCRYPT_ALGORITHM=sm4"}, ""},
-		{"unknown encrypt alg", []string{"HIOPS_SECURITY_ENCRYPT_ALGORITHM=des"}, ""},
 		{"gm hmac without key", []string{"HIOPS_AUDIT_GM_HMAC_ENABLED=true"}, ""},
 		{"bad bool", []string{"HIOPS_SERVER_SECURE_COOKIE=maybe"}, ""},
 		{"bad systemd scope", []string{"HIOPS_AGENT_SYSTEMD_SCOPE=global"}, ""},

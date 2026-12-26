@@ -13,8 +13,3 @@ type ModelUpdateConfigItem struct {
 	Type  string `json:"type"`
 	Name  string `json:"name"`
 }
-
-type ModelScriptExport struct {
-	Key   string `json:"key"`
-	Value string `json:"value"`
-}

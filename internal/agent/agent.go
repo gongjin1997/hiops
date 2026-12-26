@@ -80,7 +80,6 @@ func Run(ctx context.Context, opts Options) error {
 	cleanup := time.NewTimer(time.Duration(rand.Float64() * float64(a.Opts.PollInterval)))
 	defer cleanup.Stop()
 	failures := 0
-	var receiptPending bool
 	// N-02: one operation (an install, a large file, a script) can keep the loop below from
 	// polling for many minutes. A separate goroutine sends a heartbeat whenever the loop has
 	// not polled for a heartbeat interval, so the node stays online meanwhile.
@@ -119,14 +118,6 @@ func Run(ctx context.Context, opts Options) error {
 			return nil
 		case <-cleanup.C:
 		}
-		if err := a.op.ReplayIACScriptReceipt(ctx); err != nil && ctx.Err() == nil {
-			if !receiptPending {
-				log.Printf("hiops-agent: IaC 脚本回执待确认: %v", err)
-			}
-			receiptPending = true
-		} else {
-			receiptPending = false
-		}
 		if reportInventory && !time.Now().Before(nextInventoryReport) {
 			nextInventoryReport = time.Now().Add(inventoryInterval)
 			if err := a.reportLocalAssets(ctx); err != nil && ctx.Err() == nil {
@@ -162,8 +153,8 @@ func Run(ctx context.Context, opts Options) error {
 					log.Printf("hiops-agent: 节点连接回执: %v", err)
 				}
 			}
-			if w == nil && (a.Operations || a.op.HasPendingModelFile()) {
-				if a.Operations && !time.Now().Before(nextScriptSync) {
+			if w == nil && a.Operations {
+				if !time.Now().Before(nextScriptSync) {
 					nextScriptSync = time.Now().Add(scriptSyncInterval)
 					if err := a.op.SyncScriptRegistry(ctx); err != nil && ctx.Err() == nil {
 						log.Printf("hiops-agent: 同步脚本登记: %v", err)

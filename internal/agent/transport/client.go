@@ -17,21 +17,19 @@ import (
 )
 
 type Options struct {
-	BuildVersion      string
-	BuildRevision     string
-	EnrollmentDir     string
-	ServerURL         string
-	NodeID            string
-	Token             string
-	Root              string
-	ServicesFile      string
-	ExchangeRoot      string
-	ExchangePrefix    string
-	OperationsFile    string
-	IACOperationsFile string
-	StackStatusFile   string
-	PeerChecksFile    string
-	PollInterval      time.Duration
+	BuildVersion   string
+	BuildRevision  string
+	EnrollmentDir  string
+	ServerURL      string
+	NodeID         string
+	Token          string
+	Root           string
+	ServicesFile   string
+	ExchangeRoot   string
+	ExchangePrefix string
+	OperationsFile string
+	PeerChecksFile string
+	PollInterval   time.Duration
 	// HeartbeatInterval is how long the node may go without polling before it sends a
 	// heartbeat (default 30 seconds).
 	HeartbeatInterval time.Duration

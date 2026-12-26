@@ -435,8 +435,8 @@ func seedHostAsset(t *testing.T, s *Server, appID, asset, host, ip string) {
 }
 
 // finishAgentScripts plays hiops-agent on one node: it claims every queued
-// script and reports success with the given output variables.
-func finishAgentScripts(t *testing.T, h http.Handler, nodeID, token string, outputs map[string]string) {
+// script and reports success.
+func finishAgentScripts(t *testing.T, h http.Handler, nodeID, token string) {
 	t.Helper()
 	post := func(path, lease string, body any) []byte {
 		t.Helper()
@@ -447,7 +447,6 @@ func finishAgentScripts(t *testing.T, h http.Handler, nodeID, token string, outp
 		r := httptest.NewRequest(http.MethodPost, agentproto.OperationPrefix+path, bytes.NewReader(raw))
 		r.Header.Set("X-Node-ID", nodeID)
 		r.Header.Set("Authorization", "Bearer "+token)
-		r.Header.Set(agentproto.ScriptReceiptHeader, agentproto.ScriptReceiptVersion)
 		if lease != "" {
 			r.Header.Set("X-Lease-Token", lease)
 		}
@@ -470,14 +469,6 @@ func finishAgentScripts(t *testing.T, h http.Handler, nodeID, token string, outp
 		}
 		zero := 0
 		result := agentproto.OperationResult{Success: true, ExitCode: &zero, Message: "OK"}
-		if work := claim.Work; work.IACScript != nil {
-			got := map[string]string{}
-			for _, name := range work.IACScript.Outputs {
-				got[name] = outputs[name]
-			}
-			result.ExitCode = nil // these receipts carry it inside iacScript
-			result.IACScript = &agentproto.IACScriptResult{Digest: work.ScriptDigest, User: work.User, ExitCode: &zero, Outputs: got}
-		}
 		post(claim.Work.ID+"/result", claim.Work.Lease, result)
 	}
 }

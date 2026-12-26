@@ -69,8 +69,6 @@ type Options struct {
 	Delivery                  wire.Options
 	ConfigCenter              configcenter.Options
 	ConfigEnvironmentWorkKeys map[string]string
-	SM4WorkKey                []byte
-	EncryptUseSM4             bool
 	AuditSigner               *auditpkg.AuditSigner
 	LegacyProject             string
 	LegacyAppID               string

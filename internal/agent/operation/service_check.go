@@ -250,7 +250,7 @@ func RunNodeProcessCheck(ctx context.Context, procRoot string, spec *agentproto.
 		}
 		procDir := filepath.Join(procRoot, entry.Name())
 		// Skip zombie/dead processes if /proc/<pid>/stat is readable.
-		if statRaw, err := readStackProcFile(filepath.Join(procDir, "stat"), 8<<10); err == nil {
+		if statRaw, err := readProcFile(filepath.Join(procDir, "stat"), 8<<10); err == nil {
 			text := string(statRaw)
 			if end := strings.LastIndex(text, ")"); end >= 0 {
 				fields := strings.Fields(text[end+1:])
@@ -259,8 +259,8 @@ func RunNodeProcessCheck(ctx context.Context, procRoot string, spec *agentproto.
 				}
 			}
 		}
-		commRaw, commErr := readStackProcFile(filepath.Join(procDir, "comm"), 4<<10)
-		cmdlineRaw, cmdErr := readStackProcFile(filepath.Join(procDir, "cmdline"), 32<<10)
+		commRaw, commErr := readProcFile(filepath.Join(procDir, "comm"), 4<<10)
+		cmdlineRaw, cmdErr := readProcFile(filepath.Join(procDir, "cmdline"), 32<<10)
 		if commErr != nil && cmdErr != nil {
 			continue
 		}
@@ -459,6 +459,19 @@ func (a *Runner) runNodeScriptCheck(ctx context.Context, w *agentproto.Operation
 	} else {
 		res.Message = fmt.Sprintf("检查脚本退出码 %d（期望 %d）", exitCode, wantExit)
 	}
+}
+
+func readProcFile(path string, max int64) ([]byte, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	raw, err := io.ReadAll(io.LimitReader(file, max+1))
+	if int64(len(raw)) > max {
+		return nil, os.ErrInvalid
+	}
+	return raw, err
 }
 
 func validServiceCheckWireFields(fields map[string]json.RawMessage) bool {

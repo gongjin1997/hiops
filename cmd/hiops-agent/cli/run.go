@@ -207,8 +207,6 @@ func bindRootFlags(fs *flag.FlagSet, defaults conf.AgentConfig, configDefault st
 	fs.StringVar(&target.options.ExchangePrefix, "exchange-prefix", defaults.ExchangePrefix, "映射到文件交换目录的绝对路径前缀")
 	fs.StringVar(&target.options.PeerChecksFile, "peer-checks-file", defaults.PeerChecksFile, "本地对等节点与服务端口检查清单")
 	fs.StringVar(&target.options.OperationsFile, "operations-file", defaults.OperationsFile, "本地已登记运维脚本与参数定义文件")
-	fs.StringVar(&target.options.IACOperationsFile, "iac-operations-file", "", "本地已登记 IaC 脚本与公开输出定义文件")
-	fs.StringVar(&target.options.StackStatusFile, "stack-status-file", defaults.StackStatusFile, "本地受信任堆栈服务状态登记文件")
 	fs.BoolVar(&target.options.AllowInsecureHTTP, "allow-http", defaults.AllowHTTP, "允许以明文 HTTP 连接非回环平台地址（危险，仅限可信内网）")
 	fs.DurationVar(&target.options.PollInterval, "poll", 0, "心跳与任务领取轮询间隔覆盖")
 	fs.StringVar(target.tokenFile, "token-file", defaults.TokenFile, "节点认证令牌文件路径")
@@ -216,6 +214,11 @@ func bindRootFlags(fs *flag.FlagSet, defaults conf.AgentConfig, configDefault st
 	fs.StringVar(&target.supervisor.ReleasesDir, "supervisor-releases", defaults.SupervisorReleases, "本地候选发行版本目录")
 	fs.StringVar(&target.supervisor.TrustFile, "supervisor-trust", defaults.SupervisorTrust, "本地版本号到 SHA-256 摘要的批准清单文件")
 	fs.BoolVar(target.showVersion, "version", false, "离线显示程序版本信息并退出")
+	// Start commands written for an older version may still pass these. They have
+	// no effect, but refusing them would take the node offline after an upgrade.
+	for _, name := range []string{"iac-operations-file", "stack-status-file"} {
+		fs.String(name, "", "已停用，写了也不起作用")
+	}
 }
 
 func runVersion(args []string, stdout io.Writer) error {

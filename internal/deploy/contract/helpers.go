@@ -51,13 +51,6 @@ func ReadIACHosts(raw any) ([]string, error) {
 	return out, nil
 }
 
-func DefaultString(v, fallback string) string {
-	if strings.TrimSpace(v) == "" {
-		return fallback
-	}
-	return v
-}
-
 func FirstNonEmpty(values ...string) string {
 	for _, v := range values {
 		if strings.TrimSpace(v) != "" {
@@ -65,16 +58,4 @@ func FirstNonEmpty(values ...string) string {
 		}
 	}
 	return ""
-}
-
-// IsBuiltinScriptStep reports whether kind is one of the 10 built-in
-// ScriptSteps (addGroup/delGroup/addUser/delUser/updateUser) or
-// FileSteps (copyFile/deleteFile/sedProfile/uncompress/updatePermissions).
-func IsBuiltinScriptStep(kind string) bool {
-	switch kind {
-	case "addGroup", "delGroup", "addUser", "delUser", "updateUser",
-		"copyFile", "deleteFile", "sedProfile", "uncompress", "updatePermissions":
-		return true
-	}
-	return false
 }

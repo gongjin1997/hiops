@@ -1,6 +1,6 @@
 // Package hostaction prepares and verifies registered host operations for
-// deployment templates. The legacy model compiler remains the source of the
-// command and parameter contract. No client script or extra arguments enter it.
+// deployment templates. Package step compiles the command. No client script or
+// extra arguments enter it.
 package hostaction
 
 import (
