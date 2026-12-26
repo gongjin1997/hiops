@@ -78,7 +78,7 @@ func writeResultTx(ctx context.Context, tx *sql.Tx, envID string, step *Step, tg
 	}
 	// A late failure after a timeout, cancellation or human intervention
 	// closes this attempt without issuing another external request.
-	exhausted := status == StatusFailed && nextRetry == nil
+	exhausted := status == StatusFailed && nextRetry == nil || status == StatusCancelled && current == StatusUnconfirmed
 	event, eventMessage := "target."+status, message
 	switch {
 	case invalid:
@@ -130,4 +130,55 @@ func writeResultTx(ctx context.Context, tx *sql.Tx, envID string, step *Step, tg
 		return false, err
 	}
 	return targetEnd != nil, nil
+}
+
+// A dispatch error does not prove that the request was rejected. A job
+// reference in either the reply or the live reservation takes precedence:
+// preserve the evidence and wait for the original result.
+func (o dispatchOutcome) observed(current, liveRef string, cancelRequested bool) (DispatchResult, bool) {
+	res := o.res
+	if o.err == nil {
+		return res, true
+	}
+	if strings.TrimSpace(liveRef) != "" || strings.TrimSpace(res.ExternalRef) != "" {
+		if liveRef != "" && res.ExternalRef != liveRef {
+			res.ExternalRef = liveRef
+			res.Receipt = nil
+		}
+		res.Done, res.Status = true, StatusUnconfirmed
+		res.Message = "下发返回任务编号，但结果待核对"
+		return res, true
+	}
+	if current == StatusUnconfirmed {
+		// Do not replace a timeout with a transport error. An explicit
+		// stop may still settle an interrupted request without a job.
+		if !cancelRequested {
+			return DispatchResult{}, false
+		}
+		if errors.Is(o.err, context.Canceled) {
+			return DispatchResult{Done: true, Status: StatusCancelled, Message: "执行已取消，下发已中止"}, true
+		}
+	} else if interrupted(o.err) {
+		res.Status, res.Done = StatusUnconfirmed, true
+		res.Message = "下发中断，执行结果待核对"
+		return res, true
+	}
+	return DispatchResult{Done: true, Status: StatusFailed, Message: o.err.Error()}, true
+}
+
+// Acknowledgement and completion have different semantics. Accepting a
+// job never closes an attempt or reopens one that was already stopped.
+func acceptDispatchTx(ctx context.Context, tx *sql.Tx, envID string, work dispatchWork, current string, res DispatchResult, now time.Time) error {
+	return writeTransitionTx(ctx, tx, `WITH recorded AS (
+ UPDATE exec_attempts SET status=$3,external_ref=$4,message=$5
+ WHERE target_id=$1 AND attempt_no=$2 AND status IN ('running','unconfirmed') AND finished_at IS NULL
+ RETURNING target_id
+ ), accepted AS (
+ UPDATE exec_targets SET external_ref=$4,receipt_json=$6,updated_at=$7
+ WHERE id=$1 AND attempt_count=$2 AND status=$3 AND id IN (SELECT target_id FROM recorded)
+ RETURNING run_id,step_id,id,status,external_ref
+ )
+ INSERT INTO exec_events(run_id,env_id,step_id,target_id,event_type,status,message,payload_json)
+ SELECT run_id,$8,step_id,id,'target.dispatched',status,$5,jsonb_build_object('externalRef',external_ref) FROM accepted`,
+		work.target.ID, work.req.AttemptNo, current, res.ExternalRef, res.Message, defaultJSON(res.Receipt, "{}"), now, envID)
 }
