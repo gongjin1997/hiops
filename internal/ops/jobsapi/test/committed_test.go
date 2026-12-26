@@ -107,7 +107,7 @@ func assertJobAudit(t *testing.T, db *sql.DB, action, runID string) {
 
 func TestOpsJobAdmissionAtomicPostgres(t *testing.T) {
 	for _, action := range []string{"commands", "file-dispatch"} {
-		for _, mode := range []string{"audit write", "commit"} {
+		for _, mode := range []string{"audit write", "commit", "omitted row"} {
 			t.Run(action+"/"+mode, func(t *testing.T) {
 				var sent int
 				svc, mux := committedJobService(t, func(context.Context, string, execution.DispatchRequest) (execution.DispatchResult, error) {
@@ -116,6 +116,9 @@ func TestOpsJobAdmissionAtomicPostgres(t *testing.T) {
 				})
 				ctx := t.Context()
 				ddl := `CREATE FUNCTION refuse_admission() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'synthetic audit fault'; END $$;`
+				if mode == "omitted row" {
+					ddl = strings.Replace(ddl, "RAISE EXCEPTION 'synthetic audit fault'", "RETURN NULL", 1)
+				}
 				if mode == "commit" {
 					ddl += `CREATE CONSTRAINT TRIGGER failed_audit AFTER INSERT ON audit_env_events DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION refuse_admission()`
 				} else {

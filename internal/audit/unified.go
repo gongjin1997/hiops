@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"log"
 	"net"
 	"net/http"
@@ -462,6 +463,39 @@ func auditTableExists(ctx context.Context, db DBExec, table string) bool {
 	return ok
 }
 
+// A BEFORE trigger can suppress an INSERT without returning a SQL error.
+// Only legacy replay has an explicit conflict clause that permits zero rows.
+func checkAuditRows(result sql.Result, want int, replay bool) (bool, error) {
+	if result == nil {
+		return false, errors.New("无法确认审计写入结果")
+	}
+	n, err := result.RowsAffected()
+	if err != nil {
+		return false, err
+	}
+	if replay && n == 0 {
+		return false, nil
+	}
+	if n != int64(want) {
+		return false, errors.New("审计记录未完整写入")
+	}
+	return true, nil
+}
+
+func finishAuditInsert(result sql.Result, err error, scope string, ev Event) error {
+	if err != nil {
+		return err
+	}
+	inserted, err := checkAuditRows(result, 1, ev.LegacyRef != "")
+	if err != nil || !inserted {
+		return err
+	}
+	if signer := activeSigner(); signer != nil {
+		log.Printf("security_audit %s", signer.FormatSignedAuditRecord(ev.OccurredAt, scope, ev.ActorID, ev.Action, ev.ResourceID))
+	}
+	return nil
+}
+
 // RecordPlatform writes a signed event to audit_platform_logs.
 // Unlike the previous silent-skip behavior, if audit_platform_logs is missing the INSERT
 // returns an explicit database error. Live writes in the pre-created partition window perform
@@ -485,28 +519,24 @@ func RecordPlatform(ctx context.Context, db DBExec, ev Event) error {
 			conflictClause = ` ON CONFLICT (legacy_ref) WHERE legacy_ref <> '' DO NOTHING`
 		}
 	}
+	var result sql.Result
 	var err error
 	if auditSignKeyIDColumnPresent.Load() {
-		_, err = db.ExecContext(ctx, `INSERT INTO audit_platform_logs(
+		result, err = db.ExecContext(ctx, `INSERT INTO audit_platform_logs(
  occurred_at, actor_type, actor_id, actor_name, action, resource_type, resource_id,
  outcome, source_ip, request_id, detail, signature, sign_algorithm, sign_key_id, legacy_ref
 ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::jsonb,$12,$13,$14,$15)`+conflictClause,
 			ev.OccurredAt, ev.ActorType, ev.ActorID, ev.ActorName, ev.Action, ev.ResourceType, ev.ResourceID,
 			ev.Outcome, ev.SourceIP, ev.RequestID, string(detailRaw), sig, alg, keyID, ev.LegacyRef)
 	} else {
-		_, err = db.ExecContext(ctx, `INSERT INTO audit_platform_logs(
+		result, err = db.ExecContext(ctx, `INSERT INTO audit_platform_logs(
  occurred_at, actor_type, actor_id, actor_name, action, resource_type, resource_id,
  outcome, source_ip, request_id, detail, signature, sign_algorithm, legacy_ref
 ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::jsonb,$12,$13,$14)`+conflictClause,
 			ev.OccurredAt, ev.ActorType, ev.ActorID, ev.ActorName, ev.Action, ev.ResourceType, ev.ResourceID,
 			ev.Outcome, ev.SourceIP, ev.RequestID, string(detailRaw), sig, alg, ev.LegacyRef)
 	}
-	if err == nil {
-		if signer := activeSigner(); signer != nil {
-			log.Printf("security_audit %s", signer.FormatSignedAuditRecord(ev.OccurredAt, "platform", ev.ActorID, ev.Action, ev.ResourceID))
-		}
-	}
-	return err
+	return finishAuditInsert(result, err, "platform", ev)
 }
 
 // RecordEnv writes a signed event to audit_env_events (or routes platform-only actions to audit_platform_logs).
@@ -540,28 +570,24 @@ func RecordEnv(ctx context.Context, db DBExec, ev Event) error {
 			conflictClause = ` ON CONFLICT (project_id, legacy_ref) WHERE legacy_ref <> '' DO NOTHING`
 		}
 	}
+	var result sql.Result
 	var err error
 	if auditSignKeyIDColumnPresent.Load() {
-		_, err = db.ExecContext(ctx, `INSERT INTO audit_env_events(
+		result, err = db.ExecContext(ctx, `INSERT INTO audit_env_events(
  project_id, occurred_at, actor_type, actor_id, actor_name, action, resource_type, resource_id,
  outcome, source_ip, request_id, detail, signature, sign_algorithm, sign_key_id, legacy_ref
 ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::jsonb,$13,$14,$15,$16)`+conflictClause,
 			ev.ProjectID, ev.OccurredAt, ev.ActorType, ev.ActorID, ev.ActorName, ev.Action, ev.ResourceType, ev.ResourceID,
 			ev.Outcome, ev.SourceIP, ev.RequestID, string(detailRaw), sig, alg, keyID, ev.LegacyRef)
 	} else {
-		_, err = db.ExecContext(ctx, `INSERT INTO audit_env_events(
+		result, err = db.ExecContext(ctx, `INSERT INTO audit_env_events(
  project_id, occurred_at, actor_type, actor_id, actor_name, action, resource_type, resource_id,
  outcome, source_ip, request_id, detail, signature, sign_algorithm, legacy_ref
 ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::jsonb,$13,$14,$15)`+conflictClause,
 			ev.ProjectID, ev.OccurredAt, ev.ActorType, ev.ActorID, ev.ActorName, ev.Action, ev.ResourceType, ev.ResourceID,
 			ev.Outcome, ev.SourceIP, ev.RequestID, string(detailRaw), sig, alg, ev.LegacyRef)
 	}
-	if err == nil {
-		if signer := activeSigner(); signer != nil {
-			log.Printf("security_audit %s", signer.FormatSignedAuditRecord(ev.OccurredAt, ev.ProjectID, ev.ActorID, ev.Action, ev.ResourceID))
-		}
-	}
-	return err
+	return finishAuditInsert(result, err, ev.ProjectID, ev)
 }
 
 // RecordEnvSimple records a business write in the unified signed audit_env_events

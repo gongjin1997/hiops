@@ -53,7 +53,11 @@ func RecordEnvBatch(ctx context.Context, tx *sql.Tx, events []Event) error {
 			logs = append(logs, signer.FormatSignedAuditRecord(ev.OccurredAt, ev.ProjectID, ev.ActorID, ev.Action, ev.ResourceID))
 		}
 	}
-	if _, err = stmt.ExecContext(ctx); err != nil {
+	result, err := stmt.ExecContext(ctx)
+	if err != nil {
+		return err
+	}
+	if _, err = checkAuditRows(result, len(events), false); err != nil {
 		return err
 	}
 	for _, record := range logs {

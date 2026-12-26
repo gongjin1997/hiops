@@ -101,3 +101,57 @@ func TestAuditEnvironmentBatchPostgres(t *testing.T) {
 		t.Fatalf("unexpected replay count: %d, %v", n, err)
 	}
 }
+
+// PostgreSQL can accept a statement but drop a row via a BEFORE trigger.
+// Current writes must acknowledge every event, including COPY flushes.
+// Legacy import keeps its explicit ON CONFLICT replay contract.
+func TestAuditInsertCountPostgres(t *testing.T) {
+	ctx := t.Context()
+	db := testkit.Postgres(t)
+	if _, err := db.ExecContext(ctx, `
+ CREATE FUNCTION deny_frozen_overwrite() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'immutable'; END $$;`+audit.UnifiedAuditSchema+audit.SignKeyIDSchema+`
+ CREATE FUNCTION skip_audit_test() RETURNS trigger LANGUAGE plpgsql AS $$
+ BEGIN IF NEW.resource_id='skip' THEN RETURN NULL; END IF; RETURN NEW; END $$;
+ CREATE TRIGGER test_skip BEFORE INSERT ON audit_platform_logs FOR EACH ROW EXECUTE FUNCTION skip_audit_test();
+ CREATE TRIGGER test_skip BEFORE INSERT ON audit_env_events FOR EACH ROW EXECUTE FUNCTION skip_audit_test()`); err != nil {
+		t.Fatal(err)
+	}
+	if err := audit.RefreshPartitionState(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	event := audit.Event{ProjectID: "main", Action: "cmdb.host.create", ResourceID: "skip", ActorID: "operator"}
+	if err := audit.RecordEnv(ctx, db, event); err == nil {
+		t.Error("missed skipped environment event")
+	}
+	if err := audit.RecordPlatform(ctx, db, event); err == nil {
+		t.Error("missed skipped platform event")
+	}
+	good := event
+	good.ResourceID = "present"
+	for _, events := range [][]audit.Event{{event}, {good, event, good}} {
+		tx, err := db.BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = audit.RecordEnvBatch(ctx, tx, events)
+		if rollbackErr := tx.Rollback(); rollbackErr != nil {
+			t.Fatal(rollbackErr)
+		}
+		if err == nil {
+			t.Errorf("missed partial write of %d events", len(events))
+		}
+	}
+	good.LegacyRef = "fixture"
+	for range 2 {
+		if err := audit.RecordPlatform(ctx, db, good); err != nil {
+			t.Fatal(err)
+		}
+		if err := audit.RecordEnv(ctx, db, good); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var env, platform int
+	if err := db.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM audit_env_events),(SELECT count(*) FROM audit_platform_logs)`).Scan(&env, &platform); err != nil || env != 1 || platform != 1 {
+		t.Fatalf("environment=%d platform=%d err=%v", env, platform, err)
+	}
+}
