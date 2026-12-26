@@ -99,6 +99,11 @@ func AcquireTargetLocksTx(ctx context.Context, tx *sql.Tx, runID, ownerKind stri
 	if ownerKind == "" {
 		ownerKind = "kernel"
 	}
+	// One INSERT ... ON CONFLICT DO NOTHING is already atomic for one
+	// instance. Avoid two savepoint round trips on the common single host path.
+	if len(sorted) == 1 {
+		return insertTargetLocksTx(ctx, tx, runID, ownerKind, sorted)
+	}
 	// A single savepoint keeps the whole batch atomic even when the caller
 	// handles a business conflict and continues using the outer transaction.
 	if _, err := tx.ExecContext(ctx, `SAVEPOINT exec_lock_acquire`); err != nil {

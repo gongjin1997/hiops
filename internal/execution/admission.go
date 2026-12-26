@@ -74,8 +74,13 @@ func insertStepsTx(ctx context.Context, tx *sql.Tx, runID string, steps []prepar
 		ids[i], keys[i], names[i], executors[i] = step.id, spec.Key, spec.Name, spec.ExecutorType
 		dependencies[i], inputs[i], policies[i] = string(depsJSON), string(defaultJSON(spec.Input, "{}")), string(policy)
 	}
-	return insertAdmissionRows(ctx, tx, n, `INSERT INTO exec_steps(
- id, run_id, step_key, name, executor_type, position, depends_on, input_json, policy_json, status)
+	const insert = `INSERT INTO exec_steps(
+ id, run_id, step_key, name, executor_type, position, depends_on, input_json, policy_json, status) `
+	if n == 1 {
+		return insertAdmissionRows(ctx, tx, 1, insert+`VALUES ($1,$2,$3,$4,$5,0,$6,$7,$8,$9)`,
+			ids[0], runID, keys[0], names[0], executors[0], dependencies[0], inputs[0], policies[0], StatusPending)
+	}
+	return insertAdmissionRows(ctx, tx, n, insert+`
  SELECT id,$1,step_key,name,executor_type,ord-1,deps,inputs,policy,$2
  FROM unnest($3::text[],$4::text[],$5::text[],$6::text[],$7::jsonb[],$8::jsonb[],$9::jsonb[])
  WITH ORDINALITY AS s(id,step_key,name,executor_type,deps,inputs,policy,ord)`,
@@ -104,8 +109,13 @@ func insertTargetsTx(ctx context.Context, tx *sql.Tx, runID string, steps []prep
 			i++
 		}
 	}
-	return insertAdmissionRows(ctx, tx, n, `INSERT INTO exec_targets(
- id, run_id, step_id, target_kind, target_key, service_name, batch_index, ordinal, status, max_attempts)
+	const insert = `INSERT INTO exec_targets(
+ id, run_id, step_id, target_kind, target_key, service_name, batch_index, ordinal, status, max_attempts) `
+	if n == 1 {
+		return insertAdmissionRows(ctx, tx, 1, insert+`VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+			ids[0], runID, stepIDs[0], kinds[0], keys[0], services[0], batches[0], ordinals[0], StatusPending, limits[0])
+	}
+	return insertAdmissionRows(ctx, tx, n, insert+`
  SELECT id,$1,step_id,kind,key,service,batch,ord,$2,attempts
  FROM unnest($3::text[],$4::text[],$5::text[],$6::text[],$7::text[],$8::int[],$9::int[],$10::int[])
  AS t(id,step_id,kind,key,service,batch,ord,attempts)`,

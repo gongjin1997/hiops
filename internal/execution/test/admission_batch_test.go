@@ -291,3 +291,41 @@ FROM admission_inserts`).Scan(&stepWrites, &targetWrites, &locks, &unlocked, &ru
 		t.Fatalf("step inserts=%d target inserts=%d locks=%d unlocked=%d runs=%d", stepWrites, targetWrites, locks, unlocked, runs)
 	}
 }
+
+func TestSingleTargetAdmissionPostgres(t *testing.T) {
+	ctx := t.Context()
+	s := admissionService(t)
+	req := admissionRequest(t, []string{" 节点,a "})
+	run, err := s.CreateRun(ctx, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(run.Steps) != 1 || len(run.Steps[0].Targets) != 1 {
+		t.Fatal("missing single host")
+	}
+	step := run.Steps[0]
+	target := step.Targets[0]
+	if step.Position != 0 || step.StepKey != "apply" || step.Policy.BatchSize != 10 || len(step.DependsOn) != 0 ||
+		target.TargetKey != "节点,a" || target.Ordinal != 0 || target.BatchIndex != 0 || target.MaxAttempts != 3 || target.ServiceName != req.ServiceName {
+		t.Fatalf("single host lost rollout settings: %+v", target)
+	}
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	keys := []execution.TargetLockKey{{EnvID: req.EnvID, ServiceName: req.ServiceName, TargetKey: target.TargetKey}}
+	if err := execution.AcquireTargetLocksTx(ctx, tx, run.ID, "", keys); err != nil {
+		t.Fatal(err)
+	}
+	var conflict execution.TargetLockConflict
+	if err := execution.AcquireTargetLocksTx(ctx, tx, "other", "", keys); !errors.As(err, &conflict) || conflict.HolderRunID != run.ID || conflict.OwnerKind != req.Kind {
+		t.Fatalf("incorrect single instance owner: %v", err)
+	}
+	if err := execution.ReleaseTargetLocksTx(ctx, tx, run.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := execution.AcquireTargetLocksTx(ctx, tx, "other", "", keys); err != nil {
+		t.Fatal(err)
+	}
+}
