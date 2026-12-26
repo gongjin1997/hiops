@@ -225,7 +225,7 @@ func (s *Service) RetryRun(ctx context.Context, envID, runID string, in Resoluti
 	if err := LockRunTx(ctx, tx, envID, runID); err != nil {
 		return Run{}, err
 	}
-	run, err := s.loadRunTx(ctx, tx, runID, true)
+	run, err := s.loadRunTx(ctx, tx, runID, runWithHistory)
 	if err != nil {
 		return Run{}, err
 	}
@@ -298,7 +298,7 @@ func (s *Service) RetryRun(ctx context.Context, envID, runID string, in Resoluti
 	if err := appendEventTx(ctx, tx, runID, envID, in.StepID, "", "run.retried", StatusRunning, "人工触发重试失败步骤", map[string]any{"actor": in.ActorID}); err != nil {
 		return Run{}, err
 	}
-	updated, err := s.loadRunTx(ctx, tx, runID, true)
+	updated, err := s.loadRunTx(ctx, tx, runID, runWithHistory)
 	if err != nil {
 		return Run{}, err
 	}

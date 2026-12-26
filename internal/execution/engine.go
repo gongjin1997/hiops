@@ -68,7 +68,7 @@ func (s *Service) notifyTargetsTerminalTx(ctx context.Context, tx *sql.Tx, runID
 	if s.OnTargetTerminal == nil || len(targetIDs) == 0 {
 		return nil
 	}
-	run, err := s.loadRunTx(ctx, tx, runID, true)
+	run, err := s.loadRunTx(ctx, tx, runID, runWithHistory)
 	if err != nil {
 		return err
 	}
@@ -259,7 +259,7 @@ func (s *Service) CreateRunTx(ctx context.Context, tx *sql.Tx, req CreateRunRequ
 			if strings.HasPrefix(req.IdempotencyKey, "api-run:") {
 				return Run{}, runRejection{errors.New("接口部署已受理，请先核对原执行记录")}
 			}
-			return s.loadRunTx(ctx, tx, existingID, true)
+			return s.loadRunTx(ctx, tx, existingID, runWithHistory)
 		}
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return Run{}, err
@@ -506,7 +506,7 @@ func (s *Service) AdvanceRun(ctx context.Context, runID string) (bool, error) {
 	if err := LockRunTx(ctx, tx, runEnvID, runID); err != nil {
 		return false, err
 	}
-	run, err := s.loadRunTx(ctx, tx, runID, true)
+	run, err := s.loadRunTx(ctx, tx, runID, runWithTargets)
 	if err != nil {
 		return false, err
 	}
@@ -728,10 +728,14 @@ func (s *Service) AdvanceRun(ctx context.Context, runID string) (bool, error) {
 		pending = append(pending, d)
 	}
 	dispatches = pending
-	if err := s.notifyTargetsTerminalTx(ctx, tx, runID, phase1TerminalTargets); err != nil {
-		return false, err
+	// The reservation phase updates the locked in-memory state together
+	// with its rows. Only local completions need a fresh callback snapshot.
+	if len(phase1TerminalTargets) == 0 {
+		err = s.recomputeLoadedRunTx(ctx, tx, run, now)
+	} else {
+		err = s.recomputeStepAndRunStatusTx(ctx, tx, runID, now, phase1TerminalTargets)
 	}
-	if err := s.recomputeStepAndRunStatusTx(ctx, tx, runID, now); err != nil {
+	if err != nil {
 		return false, err
 	}
 	for _, d := range dispatches {
@@ -1103,16 +1107,16 @@ func (s *Service) AdvanceRun(ctx context.Context, runID string) (bool, error) {
 		phase3TerminalTargets = append(phase3TerminalTargets, o.work.target.ID)
 	}
 
-	if err := s.notifyTargetsTerminalTx(ctx, tx2, runID, phase3TerminalTargets); err != nil {
-		return true, err
-	}
-
 	if internalErr != nil {
-		loaded, lerr := s.loadRunTx(ctx, tx2, runID, false)
-		if lerr == nil {
-			if err := s.recordRunInternalErrorTx(ctx, tx2, &loaded, internalErr, now2); err != nil {
-				return true, err
-			}
+		if err := s.notifyTargetsTerminalTx(ctx, tx2, runID, phase3TerminalTargets); err != nil {
+			return true, err
+		}
+		loaded, err := s.loadRunTx(ctx, tx2, runID, runHeader)
+		if err != nil {
+			return true, err
+		}
+		if err := s.recordRunInternalErrorTx(ctx, tx2, &loaded, internalErr, now2); err != nil {
+			return true, err
 		}
 	} else {
 		// P-09: internal errors count only while they come one after another; a
@@ -1121,7 +1125,7 @@ func (s *Service) AdvanceRun(ctx context.Context, runID string) (bool, error) {
 		if _, err := tx2.ExecContext(ctx, `UPDATE exec_runs SET error_count=0 WHERE id=$1 AND error_count>0`, runID); err != nil {
 			return true, err
 		}
-		if err := s.recomputeStepAndRunStatusTx(ctx, tx2, runID, now2); err != nil {
+		if err := s.recomputeStepAndRunStatusTx(ctx, tx2, runID, now2, phase3TerminalTargets); err != nil {
 			return true, err
 		}
 	}
@@ -1211,11 +1215,23 @@ func cancelDependentTx(ctx context.Context, tx *sql.Tx, envID string, st, dep *S
 
 // recomputeStepAndRunStatusTx derives step statuses from their targets and run status
 // from all steps, releasing exec_target_locks atomically upon reaching any terminal status.
-func (s *Service) recomputeStepAndRunStatusTx(ctx context.Context, tx *sql.Tx, runID string, now time.Time) error {
-	run, err := s.loadRunTx(ctx, tx, runID, true)
+func (s *Service) recomputeStepAndRunStatusTx(ctx context.Context, tx *sql.Tx, runID string, now time.Time, terminal []string) error {
+	depth := runWithTargets
+	if s.OnTargetTerminal != nil && len(terminal) > 0 {
+		depth = runWithHistory
+	}
+	run, err := s.loadRunTx(ctx, tx, runID, depth)
 	if err != nil {
 		return err
 	}
+	if err := s.notifyLoadedTargetsTx(ctx, tx, run, terminal); err != nil {
+		return err
+	}
+	return s.recomputeLoadedRunTx(ctx, tx, run, now)
+}
+
+func (s *Service) recomputeLoadedRunTx(ctx context.Context, tx *sql.Tx, run Run, now time.Time) error {
+	runID := run.ID
 	if IsTerminalStatus(run.Status) || run.Status == StatusManualIntervention {
 		return nil
 	}
@@ -1409,11 +1425,11 @@ func (s *Service) recomputeStepAndRunStatusTx(ctx context.Context, tx *sql.Tx, r
 		if nextDue != nil {
 			dueVal = *nextDue
 		}
-		_, err = tx.ExecContext(ctx, `UPDATE exec_runs SET status=$2, due=$3, updated_at=$4 WHERE id=$1`, runID, StatusRunning, dueVal, now)
+		_, err := tx.ExecContext(ctx, `UPDATE exec_runs SET status=$2, due=$3, updated_at=$4 WHERE id=$1`, runID, StatusRunning, dueVal, now)
 		return err
 	}
 	if rManual > 0 {
-		_, err = tx.ExecContext(ctx, `UPDATE exec_runs SET status=$2, due=$3, updated_at=$4 WHERE id=$1`, runID, StatusManualIntervention, now.Add(time.Hour), now)
+		_, err := tx.ExecContext(ctx, `UPDATE exec_runs SET status=$2, due=$3, updated_at=$4 WHERE id=$1`, runID, StatusManualIntervention, now.Add(time.Hour), now)
 		return err
 	}
 	if rUnconf > 0 {
@@ -1421,7 +1437,7 @@ func (s *Service) recomputeStepAndRunStatusTx(ctx context.Context, tx *sql.Tx, r
 		if nextDue != nil {
 			dueVal = *nextDue
 		}
-		_, err = tx.ExecContext(ctx, `UPDATE exec_runs SET status=$2, due=$3, updated_at=$4 WHERE id=$1`, runID, StatusUnconfirmed, dueVal, now)
+		_, err := tx.ExecContext(ctx, `UPDATE exec_runs SET status=$2, due=$3, updated_at=$4 WHERE id=$1`, runID, StatusUnconfirmed, dueVal, now)
 		return err
 	}
 
@@ -1451,95 +1467,14 @@ func (s *Service) recomputeStepAndRunStatusTx(ctx context.Context, tx *sql.Tx, r
 		return err
 	}
 	if s.OnRunTerminal != nil {
-		run.Status = finalRunStatus
-		run.FinishedAt = &now
-		if err := s.OnRunTerminal(ctx, tx, run); err != nil {
+		// Include all final step timestamps, cancellations and attempt history.
+		final, err := s.loadRunTx(ctx, tx, runID, runWithHistory)
+		if err != nil {
 			return err
 		}
+		return s.OnRunTerminal(ctx, tx, final)
 	}
 	return nil
-}
-
-// GetRun loads a complete execution run with steps, targets, and attempts.
-func (s *Service) GetRun(ctx context.Context, envID, runID string) (Run, error) {
-	// The header, steps, targets and attempts are separate queries. A
-	// concurrent transition must be visible to all of them or none of them.
-	tx, err := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
-	if err != nil {
-		return Run{}, err
-	}
-	defer tx.Rollback()
-	return s.GetRunTx(ctx, tx, envID, runID)
-}
-
-// GetRunTx loads a complete execution run using an existing transaction so callers
-// holding workflow row locks read the fresh committed run state on the same connection.
-func (s *Service) GetRunTx(ctx context.Context, tx *sql.Tx, envID, runID string) (Run, error) {
-	run, err := s.loadRunTx(ctx, tx, runID, true)
-	if err != nil {
-		return Run{}, err
-	}
-	if envID != "" && run.EnvID != envID {
-		return Run{}, sql.ErrNoRows
-	}
-	return run, nil
-}
-
-func (s *Service) loadRunTx(ctx context.Context, tx *sql.Tx, runID string, withDetails bool) (Run, error) {
-	run, err := scanRun(tx.QueryRowContext(ctx, `SELECT `+runColumns+` FROM exec_runs WHERE id=$1`, runID))
-	if err != nil || !withDetails {
-		return run, err
-	}
-	stepRows, err := tx.QueryContext(ctx, `SELECT `+stepColumns+`
-FROM exec_steps WHERE run_id=$1 ORDER BY position ASC, id ASC`, runID)
-	if err != nil {
-		return Run{}, err
-	}
-	run.Steps, err = scanSteps(stepRows)
-	if err != nil {
-		return Run{}, err
-	}
-
-	tgtRows, err := tx.QueryContext(ctx, `SELECT `+targetColumns+`
-FROM exec_targets WHERE run_id=$1 ORDER BY batch_index ASC, ordinal ASC, id ASC`, runID)
-	if err != nil {
-		return Run{}, err
-	}
-	targetStepIdx := make(map[string][2]int)
-	if err := scanTargets(tgtRows, run.Steps, targetStepIdx); err != nil {
-		return Run{}, err
-	}
-
-	attRows, err := tx.QueryContext(ctx, `SELECT
- id, run_id, step_id, target_id, attempt_no, idempotency_key, status, external_ref, message, output_json, started_at, finished_at
-FROM exec_attempts WHERE run_id=$1 ORDER BY attempt_no ASC`, runID)
-	if err != nil {
-		return Run{}, err
-	}
-	for attRows.Next() {
-		var att Attempt
-		var outRaw []byte
-		var fAt sql.NullTime
-		if err := attRows.Scan(
-			&att.ID, &att.RunID, &att.StepID, &att.TargetID, &att.AttemptNo, &att.IdempotencyKey,
-			&att.Status, &att.ExternalRef, &att.Message, &outRaw, &att.StartedAt, &fAt,
-		); err != nil {
-			attRows.Close()
-			return Run{}, err
-		}
-		att.Output = outRaw
-		if fAt.Valid {
-			t := fAt.Time
-			att.FinishedAt = &t
-		}
-		if pos, ok := targetStepIdx[att.TargetID]; ok {
-			run.Steps[pos[0]].Targets[pos[1]].Attempts = append(run.Steps[pos[0]].Targets[pos[1]].Attempts, att)
-		}
-	}
-	if err := attRows.Close(); err != nil {
-		return Run{}, err
-	}
-	return run, attRows.Err()
 }
 
 // ListEventsAfter reads append-only execution events strictly after afterSeq (for SSE & Last-Event-ID resume).

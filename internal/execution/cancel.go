@@ -34,7 +34,7 @@ func (s *Service) CancelRun(ctx context.Context, envID, runID string, in Resolut
 	if err := LockRunTx(ctx, tx, envID, runID); err != nil {
 		return Run{}, err
 	}
-	run, err := s.loadRunTx(ctx, tx, runID, true)
+	run, err := s.loadRunTx(ctx, tx, runID, runWithTargets)
 	if err != nil {
 		return Run{}, err
 	}
@@ -143,7 +143,7 @@ func (s *Service) CancelRun(ctx context.Context, envID, runID string, in Resolut
 	if err := appendEventTx(ctx, tx, runID, envID, "", "", event, status, message, map[string]any{"actor": in.ActorID, "rationale": reason}); err != nil {
 		return Run{}, err
 	}
-	updated, err := s.loadRunTx(ctx, tx, runID, true)
+	updated, err := s.loadRunTx(ctx, tx, runID, runWithHistory)
 	if err != nil {
 		return Run{}, err
 	}

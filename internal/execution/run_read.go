@@ -1,0 +1,103 @@
+package execution
+
+import (
+	"context"
+	"database/sql"
+)
+
+// GetRun loads a complete execution run with steps, targets, and attempts.
+func (s *Service) GetRun(ctx context.Context, envID, runID string) (Run, error) {
+	// The header, steps, targets and attempts are separate queries. A
+	// concurrent transition must be visible to all of them or none of them.
+	tx, err := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
+	if err != nil {
+		return Run{}, err
+	}
+	defer tx.Rollback()
+	return s.GetRunTx(ctx, tx, envID, runID)
+}
+
+// GetRunTx loads a complete execution run using an existing transaction so callers
+// holding workflow row locks read the fresh committed run state on the same connection.
+func (s *Service) GetRunTx(ctx context.Context, tx *sql.Tx, envID, runID string) (Run, error) {
+	run, err := s.loadRunTx(ctx, tx, runID, runWithHistory)
+	if err != nil {
+		return Run{}, err
+	}
+	if envID != "" && run.EnvID != envID {
+		return Run{}, sql.ErrNoRows
+	}
+	return run, nil
+}
+
+type runReadDepth uint8
+
+const (
+	runHeader runReadDepth = iota
+	runWithTargets
+	runWithHistory
+)
+
+func (s *Service) loadRunTx(ctx context.Context, tx *sql.Tx, runID string, depth runReadDepth) (Run, error) {
+	run, err := scanRun(tx.QueryRowContext(ctx, `SELECT `+runColumns+` FROM exec_runs WHERE id=$1`, runID))
+	if err != nil || depth == runHeader {
+		return run, err
+	}
+	stepRows, err := tx.QueryContext(ctx, `SELECT `+stepColumns+`
+FROM exec_steps WHERE run_id=$1 ORDER BY position ASC, id ASC`, runID)
+	if err != nil {
+		return Run{}, err
+	}
+	run.Steps, err = scanSteps(stepRows)
+	if err != nil {
+		return Run{}, err
+	}
+
+	tgtRows, err := tx.QueryContext(ctx, `SELECT `+targetColumns+`
+FROM exec_targets WHERE run_id=$1 ORDER BY batch_index ASC, ordinal ASC, id ASC`, runID)
+	if err != nil {
+		return Run{}, err
+	}
+	var targetStepIdx map[string][2]int
+	if depth == runWithHistory {
+		targetStepIdx = make(map[string][2]int)
+	}
+	if err := scanTargets(tgtRows, run.Steps, targetStepIdx); err != nil {
+		return Run{}, err
+	}
+
+	if len(targetStepIdx) == 0 {
+		return run, nil
+	}
+
+	attRows, err := tx.QueryContext(ctx, `SELECT
+ id, run_id, step_id, target_id, attempt_no, idempotency_key, status, external_ref, message, output_json, started_at, finished_at
+FROM exec_attempts WHERE run_id=$1 ORDER BY attempt_no ASC`, runID)
+	if err != nil {
+		return Run{}, err
+	}
+	for attRows.Next() {
+		var att Attempt
+		var outRaw []byte
+		var fAt sql.NullTime
+		if err := attRows.Scan(
+			&att.ID, &att.RunID, &att.StepID, &att.TargetID, &att.AttemptNo, &att.IdempotencyKey,
+			&att.Status, &att.ExternalRef, &att.Message, &outRaw, &att.StartedAt, &fAt,
+		); err != nil {
+			attRows.Close()
+			return Run{}, err
+		}
+		att.Output = outRaw
+		if fAt.Valid {
+			t := fAt.Time
+			att.FinishedAt = &t
+		}
+		if pos, ok := targetStepIdx[att.TargetID]; ok {
+			run.Steps[pos[0]].Targets[pos[1]].Attempts = append(run.Steps[pos[0]].Targets[pos[1]].Attempts, att)
+		}
+	}
+	if err := attRows.Close(); err != nil {
+		return Run{}, err
+	}
+	return run, attRows.Err()
+}

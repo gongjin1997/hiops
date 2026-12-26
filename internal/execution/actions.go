@@ -145,13 +145,10 @@ func (s *Service) ReconcileTarget(ctx context.Context, envID, runID string, in R
 			return Run{}, err
 		}
 	}
-	if err := s.notifyTargetsTerminalTx(ctx, tx, runID, reconciledTargets); err != nil {
+	if err := s.recomputeStepAndRunStatusTx(ctx, tx, runID, now, reconciledTargets); err != nil {
 		return Run{}, err
 	}
-	if err := s.recomputeStepAndRunStatusTx(ctx, tx, runID, now); err != nil {
-		return Run{}, err
-	}
-	updated, err := s.loadRunTx(ctx, tx, runID, true)
+	updated, err := s.loadRunTx(ctx, tx, runID, runWithHistory)
 	if err != nil {
 		return Run{}, err
 	}
@@ -183,7 +180,7 @@ func (s *Service) ConfirmSucceeded(ctx context.Context, envID, runID string, in 
 	if err := LockRunTx(ctx, tx, envID, runID); err != nil {
 		return Run{}, err
 	}
-	run, err := s.loadRunTx(ctx, tx, runID, true)
+	run, err := s.loadRunTx(ctx, tx, runID, runWithTargets)
 	if err != nil {
 		return Run{}, err
 	}
@@ -263,13 +260,10 @@ func (s *Service) ConfirmSucceeded(ctx context.Context, envID, runID string, in 
 		}
 		_ = appendEventTx(ctx, tx, runID, envID, "", "", "run.confirm_succeeded", StatusSucceeded, "人工确认成功："+rationale, map[string]any{"actor": in.ActorID, "rationale": rationale})
 	}
-	if err := s.notifyTargetsTerminalTx(ctx, tx, runID, confirmedTargets); err != nil {
+	if err := s.recomputeStepAndRunStatusTx(ctx, tx, runID, now, confirmedTargets); err != nil {
 		return Run{}, err
 	}
-	if err := s.recomputeStepAndRunStatusTx(ctx, tx, runID, now); err != nil {
-		return Run{}, err
-	}
-	updated, err := s.loadRunTx(ctx, tx, runID, true)
+	updated, err := s.loadRunTx(ctx, tx, runID, runWithHistory)
 	if err != nil {
 		return Run{}, err
 	}
@@ -302,7 +296,7 @@ func (s *Service) AbandonTarget(ctx context.Context, envID, runID string, in Res
 	if err := LockRunTx(ctx, tx, envID, runID); err != nil {
 		return Run{}, err
 	}
-	run, err := s.loadRunTx(ctx, tx, runID, true)
+	run, err := s.loadRunTx(ctx, tx, runID, runWithTargets)
 	if err != nil {
 		return Run{}, err
 	}
@@ -375,14 +369,11 @@ func (s *Service) AbandonTarget(ctx context.Context, envID, runID string, in Res
 			return Run{}, err
 		}
 	} else {
-		if err := s.notifyTargetsTerminalTx(ctx, tx, runID, abandonedTargets); err != nil {
-			return Run{}, err
-		}
-		if err := s.recomputeStepAndRunStatusTx(ctx, tx, runID, now); err != nil {
+		if err := s.recomputeStepAndRunStatusTx(ctx, tx, runID, now, abandonedTargets); err != nil {
 			return Run{}, err
 		}
 	}
-	updated, err := s.loadRunTx(ctx, tx, runID, true)
+	updated, err := s.loadRunTx(ctx, tx, runID, runWithHistory)
 	if err != nil {
 		return Run{}, err
 	}
