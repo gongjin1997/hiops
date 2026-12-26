@@ -17,6 +17,7 @@ import (
 
 	"hiops/internal/agentproto"
 	"hiops/internal/audit"
+	"hiops/internal/cmdb/hostref"
 	"hiops/internal/execution"
 	"hiops/internal/httpx"
 
@@ -201,6 +202,7 @@ func (s *Service) readTelemetry(w http.ResponseWriter, r *http.Request) {
 // The same snapshot determines both newly detected and recovered source episodes.
 const incidentSources = `WITH sources AS MATERIALIZED (
  SELECT 'node' AS kind,id AS source_id,name FROM node_agents WHERE project_id=$1 AND disabled_at IS NULL AND retired_at IS NULL AND last_seen<now()-` + agentproto.OnlineWindowSQL + `
+ AND NOT (id=ANY(coalesce($5::text[],ARRAY[]::text[])))
  UNION ALL SELECT 'job',id,name FROM unnest($2::text[],$3::text[]) AS job(id,name)
  UNION ALL SELECT 'release',id,name FROM release_records WHERE project_id=$1 AND status='failed' AND updated_at>=now()-interval '7 days'
  UNION ALL SELECT 'uncertain',t.id,n.name FROM release_tasks t JOIN release_records r ON r.id=t.release_id JOIN node_agents n ON n.id=t.node_id AND n.project_id=r.project_id WHERE r.project_id=$1 AND t.result_uncertain
@@ -218,8 +220,10 @@ const incidentSources = `WITH sources AS MATERIALIZED (
  UPDATE observe_incidents i SET source_resolved_at=now(),state=CASE WHEN i.state='closed' THEN 'closed' ELSE 'resolved' END,revision=i.revision+1
  WHERE i.project_id=$1 AND i.source_resolved_at IS NULL AND (i.kind<>'job' OR $4::boolean)
  AND NOT EXISTS(SELECT 1 FROM sources s WHERE s.kind=i.kind AND s.source_id=i.source_id)
- RETURNING i.id,i.revision)
- INSERT INTO observe_incident_histories(incident,revision,actor,action,reason) SELECT id,revision,'worker','resolve','本轮观测已无该异常' FROM recovered`
+ RETURNING i.id,i.revision,i.kind,i.source_id)
+ INSERT INTO observe_incident_histories(incident,revision,actor,action,reason)
+ SELECT id,revision,'worker','resolve',CASE WHEN kind='node' AND source_id=ANY($5::text[])
+ THEN '主机进入维护，暂停节点失联告警，维护结束后重新判断' ELSE '本轮观测已无该异常' END FROM recovered`
 
 func (s *Service) SyncIncidents(ctx context.Context, p string) error {
 	tx, e := s.DB.BeginTx(ctx, nil)
@@ -255,7 +259,13 @@ func (s *Service) SyncIncidents(ctx context.Context, p string) error {
 		}
 		jobsRead = e == nil
 	}
-	if _, e = tx.ExecContext(ctx, incidentSources, p, pq.Array(ids), pq.Array(names), jobsRead); e != nil {
+	// Maintenance pauses only node disconnect incidents. Do not alter heartbeat
+	// evidence, failed releases, failed jobs or service checks on the same host.
+	maintenance, err := hostref.MaintenanceNodes(ctx, tx, p, nil)
+	if err != nil {
+		return err
+	}
+	if _, e = tx.ExecContext(ctx, incidentSources, p, pq.Array(ids), pq.Array(names), jobsRead, pq.Array(maintenance)); e != nil {
 		return e
 	}
 	return tx.Commit()

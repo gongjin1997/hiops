@@ -710,20 +710,17 @@ func releaseNodeStates(ctx context.Context, tx *sql.Tx, project string, ids []st
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	err = store.WithEnvironmentTablesIfScoped(ctx, tx, project, func() error {
-		maintenance, err := hostref.MaintenanceNodes(ctx, tx, project, ids)
-		if err != nil {
-			return err
+	maintenance, err := hostref.MaintenanceNodes(ctx, tx, project, ids)
+	if err != nil {
+		return nil, err
+	}
+	for _, id := range maintenance {
+		if st, ok := found[id]; ok {
+			st.maintenance = true
+			found[id] = st
 		}
-		for _, id := range maintenance {
-			if st, ok := found[id]; ok {
-				st.maintenance = true
-				found[id] = st
-			}
-		}
-		return nil
-	})
-	return found, err
+	}
+	return found, nil
 }
 
 // ReadReleaseTargets rejects the whole selection and names the unavailable nodes.

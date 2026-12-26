@@ -5,12 +5,27 @@ import (
 	"database/sql"
 
 	"github.com/lib/pq"
+
+	"hiops/internal/store"
 )
 
 // MaintenanceNodes 在当前环境的台账里找维护中的节点。ids 为 nil 时看整个环境。
 // 主机和节点两边都能记录关联，不能只保留同一资产下的最后一个节点。
 // 旧数据两边都没记编号时才按主机名和地址一起匹配。
 func MaintenanceNodes(ctx context.Context, tx *sql.Tx, env string, ids []string) ([]string, error) {
+	if ids != nil && len(ids) == 0 {
+		return nil, nil
+	}
+	var nodes []string
+	err := store.WithEnvironmentTablesIfScoped(ctx, tx, env, func() error {
+		var err error
+		nodes, err = readMaintenanceNodes(ctx, tx, env, ids)
+		return err
+	})
+	return nodes, err
+}
+
+func readMaintenanceNodes(ctx context.Context, tx *sql.Tx, env string, ids []string) ([]string, error) {
 	var hasCMDB bool
 	if err := tx.QueryRowContext(ctx, `SELECT to_regclass('cmdb_instances') IS NOT NULL`).Scan(&hasCMDB); err != nil || !hasCMDB {
 		return nil, err
