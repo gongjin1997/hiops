@@ -676,4 +676,24 @@ func TestHostBoundAgentBeforeFirstHeartbeat(t *testing.T) {
 	if len(seen) != 2 {
 		t.Fatal("missing assets")
 	}
+
+	// A disabled node can still have a recent heartbeat. Keep the distinction
+	// from an offline node so job pickers can prevent an invalid selection.
+	read := func(disabled, online bool) {
+		t.Helper()
+		var body host.HostAssetView
+		identityRequest(t, h, "GET", "/api/v1/environments/main/hosts/bound", nil, c, 200, &body)
+		if body.ID != "bound" || body.GoNodeID != "registered" || body.GoNodeDisabled != disabled || body.GoNodeOnline != online {
+			t.Fatalf("node %s disabled=%t online=%t, want disabled=%t online=%t", body.GoNodeID, body.GoNodeDisabled, body.GoNodeOnline, disabled, online)
+		}
+	}
+	read(false, false)
+	if _, err := s.DB.Exec("UPDATE node_agents SET disabled_at=now(),last_seen=now() WHERE id='registered'"); err != nil {
+		t.Fatal(err)
+	}
+	read(true, false)
+	if _, err := s.DB.Exec("UPDATE node_agents SET disabled_at=NULL WHERE id='registered'"); err != nil {
+		t.Fatal(err)
+	}
+	read(false, true)
 }

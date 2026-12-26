@@ -26,6 +26,7 @@ type HostAssetView struct {
 	ChannelType       string            `json:"channelType" label:"接入状态" desc:"agent 表示已接入 hiops-agent，none 表示未接入"`
 	GoNodeID          string            `json:"goNodeId,omitempty" label:"hiops-agent 节点编号" desc:"关联的 hiops-agent 执行节点唯一编号"`
 	GoNodeEnvironment string            `json:"goNodeEnvironment,omitempty" label:"节点归属目标" desc:"hiops-agent 节点登记的部署目标环境"`
+	GoNodeDisabled    bool              `json:"goNodeDisabled,omitempty" label:"节点已停用" desc:"已停用的节点不能接收作业，和暂时离线的节点不同"`
 	GoNodeOnline      bool              `json:"goNodeOnline" label:"hiops-agent 在线状态" desc:"hiops-agent 节点最近两分钟内是否有有效心跳"`
 	EnterpriseID      string            `json:"enterpriseId,omitempty" label:"企业编号" desc:"基础数据中的所属企业标识"`
 	RegionID          string            `json:"regionId,omitempty" label:"区域编号" desc:"基础数据中的所属区域标识"`
@@ -80,8 +81,8 @@ type facts struct {
 }
 
 type liveNode struct {
-	id, env         string
-	online, retired bool
+	id, env                   string
+	online, disabled, retired bool
 }
 
 type nodeIndex struct {
@@ -103,13 +104,13 @@ func loadFacts(ctx context.Context, q catalog.Reader, env, app string) (f facts,
 	return f, err
 }
 
-// 同一台主机能对上多个节点时，在用的排在后面，盖过已退役的。
+// 同一台主机能对上多个节点时，在用且启用的排在最后，盖过已退役或停用的。
 func loadNodes(ctx context.Context, q catalog.Reader, env string) (nodeIndex, error) {
 	index := nodeIndex{byID: map[string]liveNode{}, byAsset: map[string]liveNode{}, byNameIP: map[[2]string]liveNode{}}
 	rows, err := q.QueryContext(ctx, `SELECT id,name,coalesce(address,''),environment,coalesce(host_asset_id,''),
  coalesce(disabled_at IS NULL AND retired_at IS NULL AND last_seen >= statement_timestamp() - `+agentproto.OnlineWindowSQL+`,false),
- retired_at IS NOT NULL
- FROM node_agents WHERE project_id=$1 ORDER BY (retired_at IS NULL),id`, env)
+ disabled_at IS NOT NULL,retired_at IS NOT NULL
+ FROM node_agents WHERE project_id=$1 ORDER BY (retired_at IS NULL),(disabled_at IS NULL),id`, env)
 	if err != nil {
 		return index, err
 	}
@@ -117,7 +118,7 @@ func loadNodes(ctx context.Context, q catalog.Reader, env string) (nodeIndex, er
 	for rows.Next() {
 		var node liveNode
 		var name, address, asset string
-		if err = rows.Scan(&node.id, &name, &address, &node.env, &asset, &node.online, &node.retired); err != nil {
+		if err = rows.Scan(&node.id, &name, &address, &node.env, &asset, &node.online, &node.disabled, &node.retired); err != nil {
 			return index, err
 		}
 		index.byID[node.id] = node
@@ -170,6 +171,7 @@ func (f facts) view(host catalog.Doc) HostAssetView {
 	}
 	if node, ok := f.nodes.of(host); ok {
 		v.GoNodeID, v.GoNodeEnvironment, v.GoNodeOnline = node.id, node.env, node.online
+		v.GoNodeDisabled = node.disabled && !node.retired
 		if node.retired {
 			v.LifecycleStatus = catalog.HostLifecycleRetired
 		}

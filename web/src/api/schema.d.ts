@@ -1921,6 +1921,7 @@ export interface HostAssetView {
   disks?: HostDisk[];
   enterpriseId?: string;
   fieldSources?: Record<string, unknown>;
+  goNodeDisabled?: boolean;
   goNodeEnvironment?: string;
   goNodeId?: string;
   goNodeOnline: boolean;
