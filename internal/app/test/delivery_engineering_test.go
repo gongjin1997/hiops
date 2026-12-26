@@ -315,6 +315,32 @@ func TestServiceChecksReportHostsWithoutAgent(t *testing.T) {
 		t.Fatalf("expected host %s to report %q, got %+v", bareHost, noAgent, gotByHost[bareHost])
 	}
 
+	// A registered node that never polls must not turn a completed sibling
+	// into a timeout at the end of the synchronous wait.
+	t.Run("keep completed receipts when another agent does not reply", func(t *testing.T) {
+		const waitingHost = "mix-waiting-host"
+		if _, err := db.Exec(`INSERT INTO node_agents(id,project_id,name,address,environment,token_hash)
+ VALUES('mix-check-waiting','main',$1,'192.0.2.31','staging','enrolled')`, waitingHost); err != nil {
+			t.Fatal(err)
+		}
+		var partial observe.CheckRun
+		identityRequest(t, h, http.MethodPost, "/api/v1/environments/main/checks/"+tcpCheckID+"/run",
+			map[string]any{"targetHosts": []string{waitingHost, agentHost}}, admin, http.StatusOK, &partial)
+		verdicts := make(map[string]string)
+		for _, r := range partial.Results {
+			verdicts[r.TargetHost] = r.Verdict
+		}
+		if len(partial.Results) != 2 || verdicts[agentHost] != observe.VerdictPassed || verdicts[waitingHost] != observe.VerdictTimeout {
+			t.Fatalf("lost completed result at timeout: %v", verdicts)
+		}
+		var passed, timedOut int
+		if err := db.QueryRow(`SELECT count(*) FILTER (WHERE target_host=$2 AND verdict='passed'),
+ count(*) FILTER (WHERE target_host=$3 AND verdict='timeout') FROM observe_check_results WHERE run_id=$1`,
+			partial.ID, agentHost, waitingHost).Scan(&passed, &timedOut); err != nil || passed != 1 || timedOut != 1 {
+			t.Fatalf("persisted partial results: passed=%d timeout=%d err=%v", passed, timedOut, err)
+		}
+	})
+
 	// 2. A node check without hosts does not run; it says that it still needs them.
 	var noHosts struct{ ID string }
 	identityRequest(t, h, http.MethodPost, "/api/v1/environments/main/checks", map[string]any{
