@@ -43,8 +43,6 @@ export const release = {
     pickNodesRequired: '请至少选择一个节点',
     maintenanceTitle: '向维护中的主机发布？',
     maintenanceLabel: (name: string) => `维护中 · ${name}`,
-    maintenanceNotice: (names: string, count: number) =>
-      `${names}${count > 3 ? `等 ${count} 个节点` : ''}正在维护。请确认维护安排后再继续。`,
     blockedNode: (name: string, reason: string) => `${name}（${reason}）`,
     excluded: (names: string, count: number) =>
       `已排除 ${count} 个当前不可用的节点，包括 ${names}。`,

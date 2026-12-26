@@ -8,17 +8,26 @@ import { hostListQuery } from '@/lib/query/hosts'
 import { itemsOf } from '@/lib/request/client'
 import { ChannelTags } from './ChannelTags'
 import { PickerDrawer } from './PickerDrawer'
-import { keyOf, type PickerHost, type ValueKey } from './hosts'
+import {
+  hostAgentState,
+  indexHosts,
+  maintainingHosts,
+  type PickerHost,
+  type ValueKey,
+} from './hosts'
+import { MaintenanceNotice } from './Maintenance'
 
 const T = msg.assets.hostPicker
 
 /** 本环境的主机资产（与资产管理的主机列表共用缓存）。 */
-function useEnvHosts(env: string, enabled: boolean) {
-  return useQuery({
+function useEnvHosts(env: string, enabled: boolean, valueKey: ValueKey) {
+  const hosts = useQuery({
     ...hostListQuery<PickerHost>(env),
     select: (d) => itemsOf(d),
     enabled: enabled && !!env,
   })
+  const byKey = useMemo(() => indexHosts(hosts.data ?? [], valueKey), [hosts.data, valueKey])
+  return { hosts, byKey }
 }
 
 /** 清单最多列出这么多台，其余只写数量 */
@@ -37,20 +46,22 @@ export function TargetHostList({
   value: string[]
   valueKey?: ValueKey
 }) {
-  const hosts = useEnvHosts(env, value.length > 0)
-  const byKey = useMemo(
-    () => new Map((hosts.data ?? []).map((h) => [keyOf(h, valueKey), h])),
-    [hosts.data, valueKey],
-  )
+  const { byKey } = useEnvHosts(env, value.length > 0, valueKey)
   if (value.length === 0) return <span className="text-13 text-muted-foreground">{T.noTarget}</span>
   const rows = value.map((v) => ({ key: v, host: byKey.get(v) }))
-  const online = rows.filter((r) => r.host?.goNodeOnline).length
+  const maintaining = maintainingHosts(byKey, value).length
+  const online = rows.filter((r) => r.host && hostAgentState(r.host) === 'online').length
   return (
     <div className="flex min-w-0 flex-col gap-1.5">
       <span
-        className={online < rows.length ? 'text-13 text-warning' : 'text-13 text-muted-foreground'}
+        className={
+          online < rows.length || maintaining > 0
+            ? 'text-13 text-warning'
+            : 'text-13 text-muted-foreground'
+        }
       >
         {T.targetSummary(rows.length, online)}
+        {maintaining > 0 && T.maintenanceCount(maintaining)}
       </span>
       {rows.slice(0, SHOWN).map(({ key, host }) => (
         <div key={key} className="flex min-w-0 items-center gap-2 text-13">
@@ -60,7 +71,9 @@ export function TargetHostList({
             {host ? (
               <ChannelTags host={host} />
             ) : (
-              <span className="text-muted-foreground">{T.unknownHost}</span>
+              <span className="text-muted-foreground">
+                {host === null ? T.duplicate : T.unknownHost}
+              </span>
             )}
           </span>
         </div>
@@ -102,11 +115,8 @@ export function HostPicker({
   'aria-invalid': invalid,
 }: HostPickerProps) {
   const [open, setOpen] = useState(false)
-  const hosts = useEnvHosts(env, true)
-  const byKey = useMemo(
-    () => new Map((hosts.data ?? []).map((h) => [keyOf(h, valueKey), h])),
-    [hosts.data, valueKey],
-  )
+  const { hosts, byKey } = useEnvHosts(env, true, valueKey)
+  const maintenance = maintainingHosts(byKey, value)
   const shown = value.slice(0, VISIBLE_TAGS)
   const rest = value.length - shown.length
 
@@ -138,10 +148,17 @@ export function HostPicker({
           {T.clearAll}
         </Button>
       )}
+      {maintenance.length > 0 && (
+        <div className="min-w-0 basis-full">
+          <MaintenanceNotice names={maintenance} />
+        </div>
+      )}
       {open && (
         <PickerDrawer
+          key={env}
           env={env}
           hosts={hosts.data ?? []}
+          byKey={byKey}
           query={hosts}
           initial={value}
           valueKey={valueKey}

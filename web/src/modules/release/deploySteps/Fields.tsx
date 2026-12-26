@@ -7,7 +7,7 @@ import { inputs, message, sources, validRelease } from './catalog'
 import { effective, fields, formats, receipt, type Binding } from './model'
 import { ownerLabel } from '../catalog/ownership'
 import { MAX_RELEASE_NODES } from '../nodeLimit'
-import { maintenanceNames, MaintenanceNotice } from '../nodeSelection/Maintenance'
+import { maintenanceNames, MaintenanceNotice } from '@/domain/HostPicker/Maintenance'
 import L from './messages.json'
 import { Button, Checkbox, Field, Hint, Input, Notice, NumberInput, Select } from '@/kit'
 

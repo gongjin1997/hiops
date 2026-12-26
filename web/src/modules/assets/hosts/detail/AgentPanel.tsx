@@ -14,6 +14,7 @@ import {
   Time,
   useConfirm,
 } from '@/kit'
+import { hostAgentState } from '@/domain/HostPicker/hosts'
 import { useNavigation } from '@/lib/auth'
 import { envHref } from '@/lib/env'
 import { useAction } from '@/lib/query/action'
@@ -36,7 +37,7 @@ export function AgentPanel({ env, host }: { env: string; host: Host }) {
 
   const node = canRead ? nodes.data?.find((n) => n.id === host.goNodeId) : undefined
   // 没有读节点的权限时，在不在线看主机资料里的结论
-  const state = node ? agentStatus(node) : host.goNodeOnline ? 'online' : 'offline'
+  const state = node ? agentStatus(node) : hostAgentState(host)
 
   const rotate = useAction((id: string) => rotateNode(env, id), {
     invalidate: [assetKeys.nodes(env), assetKeys.hosts(env)],

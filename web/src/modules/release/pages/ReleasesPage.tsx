@@ -30,7 +30,7 @@ import { NodePicker } from '../nodeSelection/Picker'
 import T from '../nodeSelection/text.json'
 import { useRecords } from '../records/read'
 import { useReleaseActions } from '../records/Actions'
-import { MaintenanceNotice, maintenanceNames } from '../nodeSelection/Maintenance'
+import { MaintenanceNotice, maintenanceNames } from '@/domain/HostPicker/Maintenance'
 import {
   Button,
   type Column,

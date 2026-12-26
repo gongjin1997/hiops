@@ -19,7 +19,15 @@ import {
 import { groupListQuery } from '@/lib/query/hosts'
 import { itemsOf } from '@/lib/request/client'
 import { ChannelTags } from './ChannelTags'
-import { hasAgent, keyOf, type PickerHost, splitHostList, type ValueKey } from './hosts'
+import {
+  hasAgent,
+  indexHosts,
+  type HostIndex,
+  keyOf,
+  type PickerHost,
+  splitHostList,
+  type ValueKey,
+} from './hosts'
 
 const T = msg.assets.hostPicker
 
@@ -34,6 +42,7 @@ const NO_FILTER: Filters = { q: '', channel: undefined, group: undefined, node: 
 export function PickerDrawer({
   env,
   hosts,
+  byKey,
   query,
   initial,
   valueKey,
@@ -43,6 +52,7 @@ export function PickerDrawer({
 }: {
   env: string
   hosts: PickerHost[]
+  byKey: HostIndex
   query: { isLoading: boolean; isFetching: boolean; error: unknown; refetch: () => unknown }
   initial: string[]
   valueKey: ValueKey
@@ -50,13 +60,17 @@ export function PickerDrawer({
   onCancel: () => void
   onConfirm: (v: string[]) => void
 }) {
-  const [selected, setSelected] = useState<string[]>(initial)
+  const [selected, setSelected] = useState<string[]>(() => [...new Set(initial)])
   const [filters, setFilters] = useState(NO_FILTER)
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(20)
   const [pasteOpen, setPasteOpen] = useState(false)
   const [paste, setPaste] = useState('')
-  const [pasteResult, setPasteResult] = useState<{ matched: number; missing: string[] }>()
+  const [pasteResult, setPasteResult] = useState<{
+    matched: number
+    missing: string[]
+    ambiguous: string[]
+  }>()
   // 分组读不到不妨碍选主机，只是少一个筛选
   const groups = useQuery({ ...groupListQuery(env), select: (d) => itemsOf(d) })
   const nodes = useMemo(
@@ -71,7 +85,24 @@ export function PickerDrawer({
     setPage(1)
   }
   const usable = (h: PickerHost) =>
-    h.lifecycleStatus !== 'retired' && (!requireAgent || hasAgent(h))
+    byKey.get(keyOf(h, valueKey))?.id === h.id &&
+    (!requireAgent || (hasAgent(h) && !h.goNodeDisabled))
+  const unavailable =
+    query.isLoading || query.error
+      ? []
+      : selected.filter((key) => {
+          const host = byKey.get(key)
+          return !host || !usable(host)
+        })
+
+  const selectionError =
+    selected.length > 0 && query.error
+      ? T.checkFailed
+      : selected.length > 0 && query.isLoading
+        ? msg.common.loading
+        : unavailable.length
+          ? T.unavailable
+          : undefined
 
   const matched = useMemo(() => {
     const terms = splitHostList(q.toLowerCase())
@@ -102,20 +133,24 @@ export function PickerDrawer({
   const left = found.filter((k) => !picked.has(k)).length
 
   const applyPaste = () => {
-    const hits: string[] = []
+    const references = indexHosts(hosts, 'paste')
+    const hits = new Set<string>()
     const missing: string[] = []
+    const ambiguous: string[] = []
     for (const text of splitHostList(paste)) {
-      const host = hosts.find((h) => h.address === text || h.hostName === text)
-      if (host && usable(host)) hits.push(keyOf(host, valueKey))
+      const host = references.get(text)
+      if (host === null || (host && byKey.get(keyOf(host, valueKey)) === null)) ambiguous.push(text)
+      else if (host && usable(host)) hits.add(keyOf(host, valueKey))
       else missing.push(text)
     }
-    add(hits)
-    setPasteResult({ matched: hits.length, missing })
+    add([...hits])
+    setPasteResult({ matched: hits.size, missing, ambiguous })
   }
 
   const note = (h: PickerHost) => {
     if (h.lifecycleStatus === 'retired') return T.retired
-    if (!usable(h)) return T.noAgent
+    if (byKey.get(keyOf(h, valueKey)) === null) return T.duplicate
+    if (!usable(h)) return T.cannotPick
     return h.lifecycleStatus === 'maintenance' ? T.maintenance : msg.common.empty
   }
 
@@ -136,7 +171,7 @@ export function PickerDrawer({
       ),
       render: (_, h) => (
         <Checkbox
-          checked={picked.has(keyOf(h, valueKey))}
+          checked={usable(h) && picked.has(keyOf(h, valueKey))}
           disabled={!usable(h)}
           onChange={(on) => toggle([keyOf(h, valueKey)], on)}
           aria-label={T.selectOne(h.hostName)}
@@ -149,21 +184,27 @@ export function PickerDrawer({
       ellipsis: true,
       render: (_, h) => <span className="font-semibold">{h.hostName}</span>,
     },
-    { key: 'ip', title: T.cols.ip, width: 136, render: (_, h) => <Mono>{h.address}</Mono> },
+    {
+      key: 'ip',
+      title: T.cols.ip,
+      width: 152,
+      ellipsis: true,
+      render: (_, h) => <Mono>{h.address}</Mono>,
+    },
     {
       key: 'node',
       title: T.cols.node,
-      width: 128,
+      width: 96,
       ellipsis: true,
       render: (_, h) => h.topologyNodeName || msg.common.empty,
     },
     {
       key: 'channel',
       title: T.cols.channel,
-      width: 148,
+      width: 108,
       render: (_, h) => <ChannelTags host={h} />,
     },
-    { key: 'note', title: T.cols.note, width: 96, render: (_, h) => note(h) },
+    { key: 'note', title: T.cols.note, width: 88, render: (_, h) => note(h) },
   ]
 
   return (
@@ -171,11 +212,21 @@ export function PickerDrawer({
       open
       title={T.title}
       onClose={onCancel}
-      onSubmit={() => onConfirm(selected)}
+      onSubmit={() => {
+        if (!selectionError) onConfirm(selected)
+      }}
+      error={selectionError}
       submitText={msg.common.ok}
       dirty={false}
       extraFooter={
-        <span className="mr-auto text-muted-foreground">{T.selectedCount(selected.length)}</span>
+        <>
+          <span className="mr-auto text-muted-foreground">{T.selectedCount(selected.length)}</span>
+          {unavailable.length > 0 && (
+            <Button variant="ghost" onClick={() => drop(unavailable)}>
+              {T.removeUnavailable(unavailable.length)}
+            </Button>
+          )}
+        </>
       }
     >
       <div className="flex h-full min-h-0 flex-col gap-3">
@@ -232,22 +283,30 @@ export function PickerDrawer({
           <div className="flex flex-col gap-2 rounded-md bg-muted p-3">
             <Textarea
               value={paste}
-              onChange={(e) => setPaste(e.target.value)}
+              onChange={(e) => {
+                setPaste(e.target.value)
+                setPasteResult(undefined)
+              }}
               placeholder={T.pastePlaceholder}
               autoResize={{ minRows: 3, maxRows: 6 }}
               aria-label={T.paste}
             />
-            <div className="flex items-center gap-3">
+            <div className="flex flex-wrap items-center gap-3">
               <Button variant="outline" onClick={applyPaste} disabled={!paste.trim()}>
                 {T.pasteApply}
               </Button>
               {pasteResult && (
-                <span className="text-13 text-muted-foreground">
+                <span className="min-w-0 break-all text-13 text-muted-foreground">
                   {T.pasteMatched(pasteResult.matched)}
                   {pasteResult.missing.length > 0 &&
                     T.pasteMissing(
                       pasteResult.missing.length,
                       pasteResult.missing.slice(0, 5).join(msg.common.listSep),
+                    )}
+                  {pasteResult.ambiguous.length > 0 &&
+                    T.pasteAmbiguous(
+                      pasteResult.ambiguous.length,
+                      pasteResult.ambiguous.slice(0, 5).join(msg.common.listSep),
                     )}
                 </span>
               )}

@@ -304,7 +304,7 @@ export const delivery = {
   },
   precheck: {
     intro:
-      '先生成执行计划再检查；不通过的项修复后重查，证书、数据库连通、端口和节点在线四类可以逐项豁免，要写理由。',
+      '先生成执行计划再检查。未通过的项目请修复后重查。证书、数据库连通、端口和节点在线可以逐项豁免，理由选填。',
     notCheckedNote: '未检查：磁盘、内存、端口占用（规划中）',
     run: '执行检查',
     rerun: '重新检查',
@@ -341,6 +341,7 @@ export const delivery = {
     } as Record<string, string>,
     category: {
       node_online: '节点在线',
+      node_maintenance: '主机维护',
       exec_channel: '主机接入',
       host_resources: '主机资源',
       port_check: '端口',

@@ -3,6 +3,7 @@ import { useSearchParams } from '@/lib/router'
 import { useIsMutating, useMutation, useQueryClient } from '@tanstack/react-query'
 
 import { msg } from '@/i18n'
+import { MaintenanceNotice } from '@/domain/HostPicker/Maintenance'
 import { HexGrid, HexLegend, hexSizeFor, type HexGroup } from '@/domain/Hex/HexGrid'
 import { errorText } from '@/lib/query/action'
 import { isApiError } from '@/lib/request/errors'
@@ -119,6 +120,21 @@ export function VersionPrecheck({
     operation.mutate(op)
   }
   const items = useMemo(() => run?.items ?? [], [run])
+  const maintenance = useMemo(
+    () => [
+      ...new Set(
+        items.flatMap((it) =>
+          it.category === 'node_maintenance' &&
+          it.status === 'warning' &&
+          it.targetHost &&
+          it.runId === run?.id
+            ? [it.targetHost]
+            : [],
+        ),
+      ),
+    ],
+    [items, run?.id],
+  )
   const waivable = (item: PrecheckItem) =>
     canExec &&
     !!run &&
@@ -224,6 +240,7 @@ export function VersionPrecheck({
           </span>
         </div>
       )}
+      {!precheck.error && <MaintenanceNotice names={maintenance} />}
       {precheck.isPending ? (
         <Loading rows={2} />
       ) : precheck.error ? (

@@ -1,6 +1,6 @@
 // 资产管理分组的文案（DESIGN.md「蜂窝图」「文案」、页面设计「资产管理」）。
 export const assets = {
-  /** 主机选择抽屉（components/HostPicker，DESIGN.md「输入与选择」） */
+  /** 主机选择抽屉（domain/HostPicker，DESIGN.md「输入与选择」） */
   hostPicker: {
     title: '选择主机',
     choose: '选择主机',
@@ -19,12 +19,14 @@ export const assets = {
     moreHosts: (n: number) => `还有 ${n} 台`,
     agentOnline: 'hiops-agent 在线（2 分钟内有心跳）',
     agentOffline: 'hiops-agent 离线',
+    agentDisabled: '节点已停用',
+    checkFailed: '读取主机失败，请重试后再确认。',
     paste: '粘贴 IP 列表',
     pastePlaceholder: '每行一个 IP 或主机名，也可以用逗号、空格分隔',
     pasteApply: '按列表选中',
     pasteMatched: (n: number) => `选中 ${n} 台`,
     pasteMissing: (n: number, sample: string) => `，${n} 个没有找到或不能选：${sample}`,
-    agentOnlyNote: '运维作业由 hiops-agent 执行，没有接入的主机不能选。',
+    agentOnlyNote: '运维作业由 hiops-agent 执行。未接入或节点已停用的主机不能选。',
     cols: {
       name: '主机名',
       ip: 'IP 地址',
@@ -36,7 +38,14 @@ export const assets = {
     pickFound: (n: number) => `选中筛出的 ${n} 台`,
     retired: '已退役',
     maintenance: '维护中',
-    noAgent: '没有接入 hiops-agent',
+    maintenanceCount: (count: number) => `，${count} 台维护中`,
+    maintenanceNotice: (names: string, count: number) =>
+      `${names}${count > 3 ? `等 ${count} 个节点` : ''}正在维护。请确认维护安排后再继续。`,
+    duplicate: '主机重名',
+    pasteAmbiguous: (n: number, sample: string) => `，${n} 个值匹配多台主机，请核对 ${sample}`,
+    removeUnavailable: (n: number) => `移除不可用的 ${n} 台`,
+    unavailable: '选择中有不可用或重名的主机，请核对后移除。',
+    cannotPick: '不能选择',
     selectPage: '选择本页全部主机',
     selectOne: (name: string) => `选择 ${name}`,
     selectedCount: (n: number) => `已选 ${n} 台`,

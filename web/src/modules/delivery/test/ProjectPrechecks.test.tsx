@@ -118,7 +118,7 @@ function run(versionId: string, items: PrecheckItem[] = []): PrecheckRun {
     passedCount: failedCount ? 0 : 1,
     failedCount,
     waivedCount: 0,
-    warningCount: 0,
+    warningCount: items.filter((item) => item.status === 'warning').length,
     createdAt: '2026-12-12T12:00:00Z',
     actor: 'tester',
     items,
@@ -408,6 +408,28 @@ describe('预检的独立状态和豁免', () => {
     expect(
       screen.queryByRole('button', { name: /豁免|执行检查|重新检查|生成计划|重新规划/ }),
     ).toBeNull()
+  })
+
+  it('维护提醒只出现在对应版本，显示目标主机并保留重新检查入口，不要求豁免', async () => {
+    const data = project()
+    const warning = failure('node_maintenance', {
+      targetHost: 'erp-02',
+      serviceName: 'cfg-core',
+      status: 'warning',
+      message: '核对维护安排后可以继续',
+    })
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(Response.json(run(versionA)))
+      .mockResolvedValueOnce(Response.json(run(versionB, [warning])))
+    mount(data)
+    expect(screen.getByText(/可以逐项豁免，理由选填/)).toBeTruthy()
+    const b = panel(/1\.1/)
+    expect(await b.findByText(/erp-02正在维护/)).toBeTruthy()
+    expect(b.getByText('主机维护')).toBeTruthy()
+    expect(b.queryByRole('button', { name: '豁免' })).toBeNull()
+    expect(b.getByRole('button', { name: '重新检查' })).toBeTruthy()
+    expect(panel(/1\.0/).queryByText(/正在维护/)).toBeNull()
+    expect(calls('POST')).toHaveLength(0)
   })
 
   it('只允许当前检查记录的四类失败项豁免（含节点在线），理由选填，重读对应版本和详情', async () => {

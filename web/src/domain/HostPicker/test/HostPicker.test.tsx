@@ -4,7 +4,7 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { expect, it } from 'vitest'
 import { msg } from '@/i18n'
 import { list, mountEnv, refuse } from '@/testing/env'
-import { HostPicker } from '../HostPicker'
+import { HostPicker, TargetHostList } from '../HostPicker'
 import type { ValueKey } from '../hosts'
 
 const T = msg.assets.hostPicker
@@ -28,10 +28,14 @@ const hosts = [
 ]
 const groups = [{ id: 'g', name: '核心库', conditions: [], matchedHostIds: ['2', '3', '4'] }]
 
-async function mount(props: { valueKey?: ValueKey; requireAgent?: boolean } = {}, routes = {}) {
+async function mount(
+  props: { valueKey?: ValueKey; requireAgent?: boolean } = {},
+  routes = {},
+  initial: string[] = [],
+) {
   let value: string[] = []
   const Page = () => {
-    const [v, set] = useState<string[]>([])
+    const [v, set] = useState<string[]>(initial)
     value = v
     return <HostPicker env="lab" value={v} onChange={set} {...props} />
   }
@@ -43,8 +47,8 @@ async function mount(props: { valueKey?: ValueKey; requireAgent?: boolean } = {}
   })
   return () => value
 }
-const open = async () => {
-  fireEvent.click(await screen.findByRole('button', { name: T.choose }))
+const open = async (name = T.choose) => {
+  fireEvent.click(await screen.findByRole('button', { name }))
   const drawer = within(await screen.findByRole('dialog'))
   await drawer.findByText('host-1')
   return drawer
@@ -109,4 +113,109 @@ it('分组读不到时照样能选主机；筛空了可以一键清除', async (
   expect(await drawer.findByText(T.noMatch)).toBeTruthy()
   fireEvent.click(drawer.getByRole('button', { name: msg.common.clearFilters }))
   expect(await drawer.findByText('host-1')).toBeTruthy()
+})
+
+const pasteInto = (drawer: ReturnType<typeof within>, text: string) => {
+  fireEvent.click(drawer.getByRole('button', { name: T.paste }))
+  fireEvent.change(drawer.getByRole('textbox', { name: T.paste }), { target: { value: text } })
+  fireEvent.click(drawer.getByRole('button', { name: T.pasteApply }))
+}
+
+it('粘贴时跳过已退役的同名主机，同一台按主机名和地址只算一次，选完仍提示维护', async () => {
+  const current = host('3', { lifecycleStatus: 'maintenance' })
+  const old = { ...current, id: 'old', lifecycleStatus: 'retired' }
+  const value = await mount({ valueKey: 'hostName' }, { '/hosts': list([host('1'), old, current]) })
+  const drawer = await open()
+  pasteInto(drawer, 'host-3, 10.0.0.3, host-3')
+  expect(drawer.getByText(T.pasteMatched(1))).toBeTruthy()
+  expect(drawer.getByText(T.selectedCount(1))).toBeTruthy()
+  const checks = drawer.getAllByRole('checkbox', { name: T.selectOne('host-3') })
+  expect(checks.map((x) => x.getAttribute('aria-checked'))).toEqual(['false', 'true'])
+  confirm(drawer)
+  await waitFor(() => expect(value()).toEqual(['host-3']))
+  expect(await screen.findByText(/host-3正在维护/)).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: T.removeOne('host-3') }))
+  expect(screen.queryByText(/正在维护/)).toBeNull()
+})
+
+it('粘贴地址有歧义时不代选，粘贴主机名仍可以选中唯一的资产编号', async () => {
+  const value = await mount(
+    {},
+    { '/hosts': list([host('1'), host('2', { address: '10.0.0.1' }), host('3')]) },
+  )
+  const drawer = await open()
+  pasteInto(drawer, '10.0.0.1, host-3, 10.0.0.3')
+  expect(drawer.getByText(/匹配多台主机.*10\.0\.0\.1/)).toBeTruthy()
+  expect(drawer.getByText(T.selectedCount(1))).toBeTruthy()
+  confirm(drawer)
+  await waitFor(() => expect(value()).toEqual(['3']))
+})
+
+it('按名称派发时同名的在用主机不能混选，失效的原选择要显式移除', async () => {
+  const value = await mount(
+    { valueKey: 'hostName', requireAgent: true },
+    { '/hosts': list([host('1'), host('2'), host('3', { hostName: 'host-2' })]) },
+    ['host-1', 'host-2'],
+  )
+  const drawer = await open(T.change)
+  const duplicates = drawer.getAllByRole('checkbox', { name: T.selectOne('host-2') })
+  expect(duplicates.every((c) => (c as HTMLButtonElement).disabled)).toBe(true)
+  expect(drawer.getAllByText('主机重名')).toHaveLength(2)
+  confirm(drawer)
+  expect(value()).toEqual(['host-1', 'host-2'])
+  fireEvent.click(drawer.getByRole('button', { name: /移除不可用/ }))
+  confirm(drawer)
+  await waitFor(() => expect(value()).toEqual(['host-1']))
+})
+
+it('停用的节点不能接作业，未停用的离线节点仍可选', async () => {
+  const value = await mount(
+    { valueKey: 'hostName', requireAgent: true },
+    {
+      '/hosts': list([
+        host('1', { goNodeDisabled: true, goNodeOnline: false }),
+        host('2', { goNodeOnline: false }),
+      ]),
+    },
+  )
+  const drawer = await open()
+  expect(box(drawer, '1').disabled).toBe(true)
+  expect(drawer.getByText('已停用')).toBeTruthy()
+  expect(drawer.getByText(T.cannotPick)).toBeTruthy()
+  expect(box(drawer, '2').disabled).toBe(false)
+  pasteInto(drawer, '10.0.0.1 host-2')
+  expect(drawer.getByText(T.pasteMatched(1) + T.pasteMissing(1, '10.0.0.1'))).toBeTruthy()
+  confirm(drawer)
+  await waitFor(() => expect(value()).toEqual(['host-2']))
+})
+
+it('目标清单统计折叠主机的维护状态，不把同名旧主机或已停用节点计入在线', async () => {
+  const current = Array.from({ length: 10 }, (_, i) =>
+    host(
+      String(i + 1),
+      i === 0 ? { goNodeDisabled: true } : i === 9 ? { lifecycleStatus: 'maintenance' } : {},
+    ),
+  )
+  const old = host('old', { hostName: 'host-10', lifecycleStatus: 'retired', goNodeOnline: false })
+  const names = current.map((h) => h.hostName)
+  await mountEnv({
+    page: () => <TargetHostList env="lab" value={names} valueKey="hostName" />,
+    at: 'assets',
+    perms: ['cmdb.asset:read'],
+    routes: { '/hosts': list([...current, old]) },
+  })
+  expect(await screen.findByText(T.targetSummary(10, 9) + T.maintenanceCount(1))).toBeTruthy()
+  expect(screen.getByText(T.moreHosts(2))).toBeTruthy()
+  expect(screen.queryByText('host-10')).toBeNull()
+})
+
+it('选主机资产时仍可选已停用节点对应的在用主机', async () => {
+  const value = await mount(
+    {},
+    { '/hosts': list([host('1', { goNodeDisabled: true, goNodeOnline: false })]) },
+  )
+  const drawer = await open()
+  fireEvent.click(box(drawer, '1'))
+  confirm(drawer)
+  await waitFor(() => expect(value()).toEqual(['1']))
 })

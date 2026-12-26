@@ -10,7 +10,7 @@ import { isTerminal } from '@/lib/status'
 import { releaseAction, releaseKeys, type ReleaseNodeTask, type ReleaseRecord } from '../api'
 import type { Access } from '../catalog/access'
 import L from '../catalog/messages.json'
-import { MaintenanceNotice } from '../nodeSelection/Maintenance'
+import { MaintenanceNotice } from '@/domain/HostPicker/Maintenance'
 import { nodeName } from '../nodeSelection/tasks'
 import { readDetail } from './read'
 
