@@ -612,7 +612,7 @@ func (s *Service) AdvanceRun(ctx context.Context, runID string) (bool, error) {
 					minIncompleteBatch = tgt.BatchIndex
 				}
 			case StatusFailed:
-				if tgt.AttemptCount < tgt.MaxAttempts {
+				if tgt.hasAttemptsLeft() {
 					if tgt.BatchIndex < minIncompleteBatch {
 						minIncompleteBatch = tgt.BatchIndex
 					}
@@ -627,27 +627,18 @@ func (s *Service) AdvanceRun(ctx context.Context, runID string) (bool, error) {
 
 		toleranceExceeded := st.Policy.exceedsFailureTolerance(failedCount, totalTargets)
 		if toleranceExceeded && st.Policy.EffectiveCancelOthers() {
-			// Cancel remaining pending targets in this step when fail-fast tolerance exceeded.
+			// Stop both new targets and previously scheduled retries.
 			cancelReason := "同步骤失败数超过容错阈值，取消后续目标"
 			if st.Policy.BatchSize > 0 {
 				cancelReason = "因前批失败未执行"
 			}
-			res, err := tx.ExecContext(ctx, `UPDATE exec_targets SET status=$2, error_message=$4, finished_at=$3, updated_at=$3
- WHERE step_id=$1 AND status='pending'`, st.ID, StatusCancelled, now, cancelReason)
-			if err != nil {
-				return false, err
-			}
-			if n, _ := res.RowsAffected(); n > 0 {
-				stateChanged = true
-				for ti := range st.Targets {
-					if st.Targets[ti].Status == StatusPending {
-						st.Targets[ti].Status = StatusCancelled
-						st.Targets[ti].ErrorMessage = cancelReason
-						finished := now
-						st.Targets[ti].FinishedAt = &finished
-						phase1TerminalTargets = append(phase1TerminalTargets, st.Targets[ti].ID)
-					}
+			start := len(phase1TerminalTargets)
+			phase1TerminalTargets, _ = st.stopQueuedTargets(phase1TerminalTargets, cancelReason, now)
+			if len(phase1TerminalTargets) > start {
+				if err := stopQueuedTargetsTx(ctx, tx, runID, phase1TerminalTargets[start:], cancelReason, now); err != nil {
+					return false, err
 				}
+				stateChanged = true
 			}
 		}
 
@@ -694,7 +685,7 @@ func (s *Service) AdvanceRun(ctx context.Context, runID string) (bool, error) {
 					if toleranceExceeded && st.Policy.EffectiveCancelOthers() {
 						continue
 					}
-				} else if tgt.AttemptCount >= tgt.MaxAttempts || (tgt.NextRetryAt != nil && now.Before(*tgt.NextRetryAt)) {
+				} else if !tgt.hasAttemptsLeft() || (tgt.NextRetryAt != nil && now.Before(*tgt.NextRetryAt)) {
 					continue
 				}
 				if tgt.BatchIndex > minIncompleteBatch || runningCount >= maxConc {
@@ -910,7 +901,7 @@ func (s *Service) AdvanceRun(ctx context.Context, runID string) (bool, error) {
 			}
 			// Check if executor returned a permanent/domain failure vs internal error.
 			// Never schedule automatic retries after cancellation or unconfirmed transition.
-			if curStatus == StatusRunning && isRetryableFailure(o.work.target, o.work.step.Policy) {
+			if curStatus == StatusRunning && o.work.target.hasAttemptsLeft() {
 				nextAt := now2.Add(o.work.step.Policy.EffectiveRetryInterval())
 				if err := finishAttemptTx(ctx, tx2, o.work.target.ID, o.work.req.AttemptNo, StatusFailed, "", o.err.Error(), nil, now2); err != nil {
 					return true, err
@@ -971,7 +962,7 @@ func (s *Service) AdvanceRun(ctx context.Context, runID string) (bool, error) {
 			_ = appendEventTx(ctx, tx2, runID, runEnvID, o.work.step.ID, o.work.target.ID, "target.unrecognized_status", StatusUnconfirmed, msg, map[string]any{"rawStatus": st})
 			continue
 		}
-		if st == StatusFailed && curStatus == StatusRunning && !cancelRequested && isRetryableFailure(o.work.target, o.work.step.Policy) {
+		if st == StatusFailed && curStatus == StatusRunning && !cancelRequested && o.work.target.hasAttemptsLeft() {
 			nextAt := now2.Add(o.work.step.Policy.EffectiveRetryInterval())
 			if err := finishAttemptTx(ctx, tx2, o.work.target.ID, o.work.req.AttemptNo, StatusFailed, o.res.ExternalRef, o.res.Message, outJSON, now2); err != nil {
 				return true, err
@@ -1057,7 +1048,7 @@ func (s *Service) AdvanceRun(ctx context.Context, runID string) (bool, error) {
 			continue
 		}
 		outJSON := defaultJSON(o.res.Output, "{}")
-		if st == StatusFailed && curStatus == StatusRunning && isRetryableFailure(o.work.target, o.work.step.Policy) {
+		if st == StatusFailed && curStatus == StatusRunning && o.work.target.hasAttemptsLeft() {
 			nextAt := now2.Add(o.work.step.Policy.EffectiveRetryInterval())
 			if err := finishAttemptTx(ctx, tx2, o.work.target.ID, o.work.target.AttemptCount, StatusFailed, o.work.target.ExternalRef, o.res.Message, outJSON, now2); err != nil {
 				return true, err
@@ -1137,14 +1128,6 @@ func (s *Service) AdvanceRun(ctx context.Context, runID string) (bool, error) {
 
 func interrupted(err error) bool {
 	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
-}
-
-func isRetryableFailure(tgt Target, pol StepPolicy) bool {
-	maxAttempts := tgt.MaxAttempts
-	if maxAttempts < 1+pol.RetryCount {
-		maxAttempts = 1 + pol.RetryCount
-	}
-	return tgt.AttemptCount < maxAttempts
 }
 
 func errMsgIfFailed(st, msg string) string {
@@ -1256,7 +1239,7 @@ func (s *Service) recomputeStepAndRunStatusTx(ctx context.Context, tx *sql.Tx, r
 			case StatusSucceededWithWarnings:
 				nWarn++
 			case StatusFailed:
-				if tgt.AttemptCount < tgt.MaxAttempts {
+				if tgt.hasAttemptsLeft() {
 					nFailRetry++
 					if tgt.NextRetryAt != nil {
 						considerDue(*tgt.NextRetryAt)
@@ -1279,7 +1262,8 @@ func (s *Service) recomputeStepAndRunStatusTx(ctx context.Context, tx *sql.Tx, r
 
 		// Step still has active/retryable work.
 		if nPending > 0 || nRunning > 0 || nFailRetry > 0 {
-			if nRunning > 0 {
+			if nRunning > 0 || (nFailRetry > 0 && st.Policy.EffectiveCancelOthers() && st.Policy.exceedsFailureTolerance(nFailExhausted, len(st.Targets))) {
+				// Do not wait for the retry timer to close a stopped queue.
 				considerDue(now)
 			} else if nPending > 0 {
 				if st.Policy.StartAfterSeconds > 0 && st.StartedAt != nil {

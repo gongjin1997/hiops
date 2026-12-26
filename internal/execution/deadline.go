@@ -42,19 +42,9 @@ func expireQueueTx(ctx context.Context, tx *sql.Tx, run *Run, now time.Time) ([]
 			st.Status = StatusCancelled
 			steps = append(steps, st.ID)
 		}
-		for j := range st.Targets {
-			t := &st.Targets[j]
-			switch {
-			case t.Status == StatusPending:
-				t.Status = StatusCancelled
-			case t.Status == StatusFailed && t.AttemptCount < t.MaxAttempts:
-				stoppedRetries++
-			default:
-				continue
-			}
-			t.MaxAttempts = t.AttemptCount
-			targets = append(targets, t.ID)
-		}
+		var retries int
+		targets, retries = st.stopQueuedTargets(targets, expiredPendingMessage, now)
+		stoppedRetries += retries
 	}
 	if len(targets) == 0 && len(steps) == 0 {
 		return nil, nil
@@ -69,18 +59,8 @@ func expireQueueTx(ctx context.Context, tx *sql.Tx, run *Run, now time.Time) ([]
 			return nil, errors.New("未能结束全部超时步骤")
 		}
 	}
-	if len(targets) > 0 {
-		res, err := tx.ExecContext(ctx, `UPDATE exec_targets SET
- status=CASE WHEN status='pending' THEN 'cancelled' ELSE status END,
- error_message=CASE WHEN status='pending' THEN $3 ELSE error_message END,
- max_attempts=attempt_count,next_retry_at=NULL,finished_at=COALESCE(finished_at,$4),updated_at=$4
- WHERE run_id=$1 AND id=ANY($2) AND (status='pending' OR (status='failed' AND attempt_count<max_attempts))`, run.ID, pq.StringArray(targets), expiredPendingMessage, now)
-		if err != nil {
-			return nil, err
-		}
-		if n, err := res.RowsAffected(); err != nil || n != int64(len(targets)) {
-			return nil, errors.New("未能结束全部超时目标")
-		}
+	if err := stopQueuedTargetsTx(ctx, tx, run.ID, targets, expiredPendingMessage, now); err != nil {
+		return nil, err
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE exec_runs SET error_message=$2,updated_at=$3 WHERE id=$1`, run.ID, expiredQueueMessage, now); err != nil {
 		return nil, err

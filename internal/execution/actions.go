@@ -78,7 +78,7 @@ func (s *Service) CancelRun(ctx context.Context, envID, runID string, in Resolut
 		}
 		exec, ok := s.Registry.Get(st.ExecutorType)
 		for _, tgt := range st.Targets {
-			if tgt.Status == StatusFailed && tgt.AttemptCount < tgt.MaxAttempts {
+			if tgt.Status == StatusFailed && tgt.hasAttemptsLeft() {
 				// Prevent a previously failed target awaiting next_retry_at from auto-retrying after cancel.
 				retryStoppedTargets = append(retryStoppedTargets, tgt.ID)
 				continue
