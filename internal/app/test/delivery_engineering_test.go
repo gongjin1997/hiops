@@ -1849,8 +1849,8 @@ func TestAppModelScriptAndSendAPIAndPauseResumePostgres(t *testing.T) {
 		"outboundAllowlist": []string{"127.0.0.1"},
 	}, admin, http.StatusOK, nil)
 	const nodeID, nodeToken = "ms-node-1", "model-script-local-node-fixture"
-	if _, err := envDB.Exec(`INSERT INTO node_agents(id,project_id,name,address,environment,token_hash)
- VALUES($1,'main','ms-host-1','192.0.2.95','staging',$2)`, nodeID, tokenDigest(nodeToken)); err != nil {
+	if _, err := envDB.Exec(`INSERT INTO node_agents(id,project_id,name,address,environment,token_hash,last_seen)
+ VALUES($1,'main','ms-host-1','192.0.2.95','staging',$2,clock_timestamp())`, nodeID, tokenDigest(nodeToken)); err != nil {
 		t.Fatal(err)
 	}
 
@@ -2031,8 +2031,8 @@ func TestEngineeringDialingScriptAndBatchCancelPropagationPostgres(t *testing.T)
 	envDB := mainEnvDB(t, s)
 	admin := loginProjectionUser(t, h, "admin")
 	const nodeID, nodeToken = "eng-node-1", "engineering-script-local-node-fixture"
-	if _, err := envDB.Exec(`INSERT INTO node_agents(id,project_id,name,address,environment,token_hash)
- VALUES($1,'main','eng-host-1','192.0.2.96','staging',$2)`, nodeID, tokenDigest(nodeToken)); err != nil {
+	if _, err := envDB.Exec(`INSERT INTO node_agents(id,project_id,name,address,environment,token_hash,last_seen)
+ VALUES($1,'main','eng-host-1','192.0.2.96','staging',$2,clock_timestamp())`, nodeID, tokenDigest(nodeToken)); err != nil {
 		t.Fatal(err)
 	}
 
